@@ -1,0 +1,158 @@
+namespace server
+
+priv fn custom_icon_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
+    b.add_with_plan(http.Method.Get, "/api/projects/{project}/icon", 1510, read)?
+    b.add(http.Method.Put, "/api/projects/{project}/icon", 1511, http.RoutePolicy { max_body: .Some(8388608), body_plan: .Worker { max_bytes: .Some(8388608) } })?
+    b.add_with_plan(http.Method.Delete, "/api/projects/{project}/icon", 1512, read)?
+    b.add_with_plan(http.Method.Post, "/api/projects/{project}/icon/discover", 1513, .Worker { max_bytes: .Some(65536) })?
+    b.add_with_plan(http.Method.Get, "/api/provider/{provider}/logo", 1514, read)?
+    b.add(http.Method.Put, "/api/provider/{provider}/logo", 1515, http.RoutePolicy { max_body: .Some(2097152), body_plan: .Worker { max_bytes: .Some(2097152) } })?
+    b.add_with_plan(http.Method.Delete, "/api/provider/{provider}/logo", 1516, read)?
+}
+
+priv fn custom_icon_route(id: u32) -> bool { id >= 1510 && id <= 1516 }
+
+priv fn icon_error(route: u32) -> http.Response {
+    problem(500, match route {
+        1510 => "Failed to load project icon",
+        1511 => "Failed to upload project icon",
+        1512 => "Failed to remove project icon",
+        1513 => "Failed to discover project icon",
+        1514 => "Failed to read provider logo",
+        1515 => "Failed to upload provider logo",
+        _ => "Failed to remove provider logo",
+    })
+}
+
+priv fn icon_skip(project: std.json.Value, force: bool) -> Option<http.Response> {
+    if force || icon_text(icon_field(project, "iconImage"), "source") != "custom" { return .None }
+    .Some(json(200, "{\"project\":${project.encode()},\"skipped\":true,\"reason\":\"custom-icon-present\"}"))
+}
+
+priv fn icon_metadata(image: CustomImage, provider: bool, stamp: u64) -> std.json.Value {
+    if image.mime.is_empty() { return .Null }
+    let value = std.json.object()
+    value.push("mime", .Str(image.mime.clone()))
+    value.push("updatedAt", std.json.Value.from_u64(stamp))
+    if !provider { value.push("source", .Str(if image.path.is_empty() { "custom" } else { "auto" })) }
+    value.finish()
+}
+
+priv fn icon_change(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    mut reader: ocsettings.Reader, key: IconKey, image: CustomImage, expected_path: str, force: bool) -> http.Response
+    needs { std.os.Libc, std.sys.Fs, std.sys.Clock, occapabilities.Idna } {
+    let bad = icon_error(meta.route_id)
+    if !valid_profile(config) { return bad }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return bad
+    defer dir.close_quiet()
+    if !writer_dir(config, dir) { return bad }
+    let lock = icon_exclusive(dir, "settings.json.lock") ?? return bad
+    defer std.os.close_quiet(move lock)
+    defer {
+        if (try lock.fstat()) is .Ok(st) && agent_owned(dir, "settings.json.lock", std.sys.stat_ino(st)) {
+            dir.unlink_at("settings.json.lock", 0) ?? ()
+        }
+    }
+    let .Some(settings) = agent_file("${config.profile.path}/settings.json") else { return bad }
+    let .Some(prefs) = agent_file("${config.profile.path}/preferences.json") else { return bad }
+    let fresh = ocsettings.Reader.new(config.profile.path)
+    let .Some(snapshot) = icon_snapshot(config, mut fresh) else { return bad }
+    let record = icon_record(snapshot, key)
+    let path = if key.provider { "" } else { icon_text(record, "path") }
+    if !key.provider && path.is_empty() { return problem(404, "Project not found") }
+    if !expected_path.is_empty() {
+        if path != expected_path { return problem(409, "Project changed") }
+        if icon_skip(record, force) is .Some(skip) { return skip }
+    }
+    let previous = if key.provider { record.clone() } else { icon_field(record, "iconImage") }
+    let stamp = std.num.max((std.sys.Clock.wall().ns / 1000000).to_u64(), (icon_field(previous, "updatedAt").as_u64() ?? 0) + 1)
+    if stamp >= 9007199254740991 { return bad }
+    let value = icon_metadata(image, key.provider, stamp)
+    let name = ""
+    if !value.is_null() {
+        let ext = image_ext(image.mime)
+        name = if key.provider { "${key.prefix}$stamp.$ext" } else { "${key.prefix}$ext" }
+    }
+    let source = occomposer.IconSource { dir: config.profile.path.clone(), root: config.root.clone(),
+        settings: settings.raw.clone() ?? "{}", preferences: prefs.raw.clone() ?? "" }
+    let .Some(docs) = occomposer.icon_documents(source, key.id, path, value, stamp) else { return bad }
+    if !valid_profile(config) || !call_live(pages, meta) { return problem(401, "Authentication required") }
+    if !icon_publish(dir, key, name, image.bytes, settings, prefs, docs) { return bad }
+    let .Some(updated) = icon_snapshot(config, mut reader) else { return bad }
+    let saved = icon_record(updated, key)
+    if key.provider {
+        if saved != value { return bad }
+        return json(200, "{\"logo\":${saved.encode()}}")
+    }
+    let stored = icon_field(saved, "iconImage")
+    if saved.is_null() || stored.is_null() != value.is_null() || icon_text(stored, "mime") != icon_text(value, "mime") ||
+        icon_text(stored, "source") != icon_text(value, "source") || icon_field(stored, "updatedAt") != icon_field(value, "updatedAt") {
+        return bad
+    }
+    let result = std.json.object()
+    result.push("project", saved)
+    if !image.path.is_empty() { result.push("discoveredPath", .Str(image.path.clone())) }
+    let .Some(env) = config.policy else { return bad }
+    if !env.policy().workflows.enabled {
+        let fields: Map<str, std.json.Value> = std.json.decode(updated.encode()) ?? return bad
+        fields.insert("agentWorkflowToolEnabled", .Bool(false))
+        result.push("settings", std.json.Value.parse(std.json.encode(fields)) ?? return bad)
+    } else { result.push("settings", updated) }
+    json(200, result.finish().encode())
+}
+
+priv fn custom_icon_http(req: http.Request, meta: http.RequestMeta, config: Access, reader: std.sync.Mutex<ocsettings.Reader>,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { std.os.Libc, std.sys.Fs, std.sys.Clock, occapabilities.Idna } {
+    if !valid_profile(config) { return problem(503, "Private profile unavailable") }
+    let provider = req.route_id >= 1514
+    let id = ""
+    std.enc.push_percent_decode(mut id, req.param(0) ?? "") ?? return problem(400, "Invalid ID")
+    id = id.trim()
+    if id.is_empty() || (provider && icon_units(id) > 128) {
+        return problem(400, if provider { "providerId is required" } else { "projectId is required" })
+    }
+    let key = icon_key(id, provider)
+    let query = request_query(std.text.from_utf8_slice(req.query()) ?? "%") ?? return problem(400, "Invalid query")
+    let scoped = false
+    for (name, value) in query {
+        if name != "directory" && name != "location[directory]" { continue }
+        if scoped || value != config.root { return problem(403, "Directory not authorized") }
+        scoped = true
+    }
+    let body: std.json.Value = .Null
+    if !req.body_bytes().is_empty() {
+        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return problem(415, "Expected application/json")
+        }
+        body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+    }
+    if req.method() == http.Method.Get {
+        return reader.with { mut _state =>
+            let fresh = ocsettings.Reader.new(config.profile.path)
+            let .Some(settings) = icon_snapshot(config, mut fresh) else { return icon_error(req.route_id) }
+            let record = icon_record(settings, key)
+            if !provider && record.is_null() { return problem(404, "Project not found") }
+            icon_read(config, key, record, query)
+        }
+    }
+    let force = icon_field(body, "force").as_bool() ?? false
+    let path = ""
+    let image = CustomImage {}
+    if req.route_id == 1513 {
+        let initial = reader.with { mut _state =>
+            let fresh = ocsettings.Reader.new(config.profile.path)
+            icon_snapshot(config, mut fresh)
+        }
+        let .Some(settings) = initial else { return icon_error(req.route_id) }
+        let project = icon_record(settings, key)
+        if project.is_null() { return problem(404, "Project not found") }
+        if icon_skip(project, force) is .Some(skip) { return skip }
+        path = icon_text(project, "path")
+        image = match favicon(config, path) { .Ok(found) => found, .Err(r) => return r }
+    } else if req.method() == http.Method.Put {
+        image = match icon_upload(body, provider) { .Ok(parsed) => parsed, .Err(r) => return r }
+    }
+    reader.with { mut state => icon_change(config, meta, pages, mut state, key, image, path, force) }
+}

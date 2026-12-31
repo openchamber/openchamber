@@ -1,0 +1,140 @@
+namespace server
+
+// Keep the peer grant live through target reads, queue admission and save.
+priv layer TimerPeerGate(config:Access,req:http.Request,call:occaller.Call,meta:http.RequestMeta,
+    pages:std.sync.Shared<std.sync.Mutex<Pages>>,reader:std.sync.Mutex<ocsettings.Reader>): DispatchGate
+    needs { occapabilities.Idna,ocpairing.Native,std.sys.Fs,std.os.Libc,std.sys.Clock } {
+    fn current() -> bool {
+        call_live(pages,meta) && timer_project(config).is_some() && peer_gate(req,call,config,reader).is_none()
+    }
+}
+
+priv fn timer_control(req:http.Request,call:occaller.Call,meta:http.RequestMeta,config:Access,
+    pages:std.sync.Shared<std.sync.Mutex<Pages>>,reader:std.sync.Mutex<ocsettings.Reader>,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
+    needs { IndexProcess,std.sys.Process,ocrepo.Native,FetchNative,MoveWriters,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,ocpairing.Native } {
+    let task = field_text(call.input,"taskId").trim()
+    if call.action == "schedule.status" { return local_timer_http(req,meta,config,pages,queue,call.action,call.input) }
+    if task.is_empty() {
+        if call.action != "schedule.create" && call.action != "schedule.list" {
+            return call_error(call,400,"taskId is required")
+        }
+        if call.directory.is_empty() && field_text(call.input,"directory").trim().is_empty() &&
+            field_text(call.input,"projectId").trim().is_empty() {
+            return call_error(call,400,"projectId or directory is required")
+        }
+    }
+    let selected = match timer_identity(config,call.input) {
+        .Ok(value) => value,
+        .Err(reason) => return call_error(call,reason.status,reason.message,reason.code),
+    }
+    if call.caller is .Hub(_) {
+        provide { TimerPeerGate(selected,req,call,meta,pages,reader) } {
+            return call_reply(dispatch_finish(call,timer_agent_action(selected,call,queue)))
+        }
+    }
+    // Keep the launch scope for the global scheduler summary.
+    let input = if field_text(call.input,"directory").trim().is_empty() {
+        lead_merge(call.input,squad_fields([("projectId",.Str(ocknowledge.project_id(selected.root)))]))
+    } else { call.input.clone() }
+    if call.action == "schedule.run" {
+        let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400,"Invalid JSON")
+        if !answer_unique(body) { return problem(400,"Invalid request") }
+        return local_manual(req,meta,config,pages,queue,task,input)
+    }
+    local_timer_http(req,meta,config,pages,queue,call.action,input)
+}
+
+// A caller directory is only a default for calls without an identity. A
+// failed read cannot establish that an ID is unique in the other projects.
+priv fn timer_identity(config:Access,input:std.json.Value) -> Result<Access,occaller.Failure>
+    needs { std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    let task = field_text(input,"taskId").trim()
+    let project = field_text(input,"projectId").trim()
+    let dir = field_text(input,"directory").trim()
+    if !project.is_empty() && !dir.is_empty() {
+        return .Err(occaller.Failure { status:400,message:"Provide only one of projectId or directory" })
+    }
+    if !project.is_empty() || !dir.is_empty() || task.is_empty() {
+        let id = if project == "openchamber:chats" { ocknowledge.project_id(chats_root(config)) }
+            else if !project.is_empty() { project.clone() }
+            else { ocknowledge.project_id(if dir.is_empty() { config.root.clone() } else { dir.clone() }) }
+        let .Some(selected) = timer_select(config,id) else {
+            return .Err(occaller.Failure { status:404,message:"Project not found" })
+        }
+        return .Ok(selected)
+    }
+    let unavailable = occaller.Failure { status:503,message:"Schedule unavailable" }
+    if !timer_store(config) { return .Err(unavailable) }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("${config.profile.path}/settings.json",8388608) ?? return .Err(unavailable)
+    let doc = std.json.Value.parse_bytes(raw) ?? return .Err(unavailable)
+    if !answer_unique(doc) || !queue_value(doc,"projects").is_array() { return .Err(unavailable) }
+    let rows = call_projects_for_schedule(doc,config)
+    let found = ocprojectstore.task_projects("${config.profile.path}/projects",rows,task) ?? return .Err(unavailable)
+    if found.len() > 1 {
+        return .Err(occaller.Failure { status:409,message:"Several projects have this taskId. Choose projectId." })
+    }
+    if found.is_empty() {
+        return .Err(occaller.Failure { status:404,message:"Scheduled task not found: $task",code:"task_not_found" })
+    }
+    let .Some(selected) = timer_select(config,found[0]) else {
+        return .Err(occaller.Failure { status:403,message:"Local project access required" })
+    }
+    .Ok(selected)
+}
+
+priv fn call_projects_for_schedule(doc:std.json.Value,config:Access) -> Vec<str> {
+    let ids:Vec<str> = [ocknowledge.project_id(chats_root(config))]
+    let rows = queue_value(doc,"projects")
+    for i in 0..rows.len() {
+        let row = rows.at_view(i) ?? continue
+        let id = ocknowledge.project_id(field_text(row,"path"))
+        if !id.is_empty() && !ids.contains(id) { ids.push(id) }
+    }
+    ids
+}
+
+priv fn timer_agent_action(selected:Access,call:occaller.Call,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> ocdispatch.Reply
+    needs { IndexProcess,std.sys.Process,ocrepo.Native,FetchNative,DispatchGate,MoveWriters,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna } {
+    let denied = dispatch_failure(403,"Local project access required")
+    if selected.writer_pin.path != "schedule.lock" || !dispatch_allowed(selected) || !timer_store(selected) { return denied }
+    let project = timer_project(selected) ?? return denied
+    let id = field_text(call.input,"taskId").trim()
+    if call.action == "schedule.run" {
+        let hub = match call.caller { .Hub(peer) => peer.clone(), _ => "" }
+        let reply = local_run_task(selected,project,queue,id,true,"",call.session,hub)
+        return ocdispatch.Reply { status:reply.status,json:timer_body(reply).encode() }
+    }
+    for _ in 0..5 {
+        let loaded = if call.action == "schedule.list" { local_schedule(selected,project) } else { local_released(selected,project,queue) }
+        let view = loaded ?? return dispatch_failure(503,"Schedule unavailable")
+        if call.caller is .Hub(peer) {
+            view.scope.access.caller = .Hub
+            view.scope.hub = peer.clone()
+        } else {
+            view.scope.access.caller = .Plugin
+            view.scope.access.session = call.session.clone()
+        }
+        let reply = timer_apply(selected,mut view,182,queue,call.action,id,call.input)
+        if view.again { continue }
+        return ocdispatch.Reply { status:reply.status,json:timer_body(reply).encode() }
+    }
+    dispatch_failure(409,"Schedule is not idle")
+}
+
+priv fn timer_default_candidate(input:std.json.Value) -> bool {
+    !field_text(input,"check").trim().is_empty() && input.get_view("targetSessionId").is_none() &&
+        !queue_flag(input,"runInWorktree") && !queue_flag(input,"permissionAutoAccept") &&
+        (queue_value(input,"target").is_null() || field_text(queue_value(input,"target"),"kind") == "local")
+}
+
+priv fn timer_check_owner(config:Access,session:DispatchSession,id:str) -> Option<bool>
+    needs { DispatchGate,std.sys.Fs,std.os.Libc,std.sys.Clock } {
+    let oc = squad_link(session.row)
+    if queue_value(queue_value(oc,"lead"),"at").as_f64().is_some() || !session.parent.is_empty() { return .Some(true) }
+    let lock = work_owner(config) ?? return .None
+    defer release_results(move lock)
+    for entry in lock.file.journal.pending() {
+        if entry.follow && entry.parent == id { return .Some(true) }
+    }
+    .Some(false)
+}

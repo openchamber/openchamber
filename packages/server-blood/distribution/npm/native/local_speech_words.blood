@@ -1,0 +1,77 @@
+namespace core
+
+// Keep dictionaries in their caller's Map. Japanese uses the cheapest reading,
+// Chinese uses the longest phrase and ASR vocabulary requires complete coverage.
+priv fn local_words(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = c.text(c.arg(0))?
+    let dictionary = c.arg(1)
+    let mode = c.text(c.arg(2))?
+    let positions: Vec<u64> = [0]
+    for i in 1..=text.len() { if text.is_char_boundary(i) { positions.push(i) } }
+    let limit = if mode == "zh" { 10 } else { core.napi.js_f64(c.env, c.arg(3))?.to_u64() }
+    let pieces: Vec<u64> = []
+    let sentence: Vec<u64> = []
+    let reading = ""
+    let start: u64 = 0
+    while start + 1 < positions.len() {
+        let end = std.num.min(start + std.num.max(1, limit), positions.len() - 1)
+        while end > start + 1 {
+            let key = c.string(text[positions[start]..positions[end]].clone())?
+            if core.napi.js_is_true(c.env, c.method(dictionary, "has", [key])?)? { break }
+            end -= 1
+        }
+        let word = text[positions[start]..positions[end]].clone()
+        let key = c.string(word)?
+        if mode == "asr" {
+            if pieces.len() == 6 || !core.napi.js_is_true(c.env, c.method(dictionary, "has", [key])?)? { return c.undefined() }
+            pieces.push(key)
+        } else {
+            let value = c.method(dictionary, "get", [key])?
+            if mode == "ja" {
+                if core.napi.js_truthy(c.env, value)? { reading.push(c.text(c.get(value, "reading")?)?) } else { reading.push(word) }
+            } else if core.napi.js_truthy(c.env, value)? {
+                let count = core.napi.js_len(c.env, value)?
+                if !sentence.is_empty() && sentence.len() + count.to_u64() > 400 {
+                    pieces.push(core.napi.js_list(c.env, sentence)?)
+                    sentence.clear()
+                }
+                for i in 0..count { sentence.push(core.napi.js_at(c.env, value, i)?) }
+            }
+        }
+        start = end
+    }
+    if mode == "ja" { return c.string(reading)? }
+    if !sentence.is_empty() { pieces.push(core.napi.js_list(c.env, sentence)?) }
+    core.napi.js_list(c.env, pieces)?
+}
+
+priv fn local_sentences(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let lines = c.arg(0)
+    let output: Vec<u64> = []
+    let merge = core.napi.js_is_true(c.env, c.arg(2))?
+    let prev: u64 = 0
+    let size: u64 = 0
+    for i in 0..core.napi.js_len(c.env, lines)? {
+        let line = core.napi.js_at(c.env, lines, i)?
+        let phones: Vec<u64> = []
+        for j in 0..core.napi.js_len(c.env, line)? {
+            let phone = core.napi.js_at(c.env, line, j)?
+            if !merge {
+                if !core.napi.js_is_true(c.env, c.method(c.arg(1), "has", [phone])?)? { continue }
+                phones.push(phone)
+                if core.napi.js_f64(c.env, phone)? == 46.0 { phones.push(c.number(32.0)?) }
+            } else { phones.push(phone) }
+        }
+        let n = phones.len()
+        if n == 0 { continue }
+        if merge && size > 0 && n <= 10 && (size + n + 4 < 50 || n < 3) && size + n <= 400 {
+            let _ = c.method(prev, "push", phones)?
+            size += n
+        } else {
+            prev = core.napi.js_list(c.env, phones)?
+            output.push(prev)
+            size = n
+        }
+    }
+    core.napi.js_list(c.env, output)?
+}

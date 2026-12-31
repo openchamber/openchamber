@@ -1,0 +1,230 @@
+namespace server
+
+// v3 wire limit: base64 of the transcript, encoded carried files and
+// envelope metadata, plus room for the signature.
+priv const MOVE_WIRE_BYTES: u64 = 65248828
+
+@derive(std.Json)
+priv struct NodeMoveInput {
+    projectDirectory: str,
+    push: bool,
+}
+
+priv fn move_source_id(value: str) -> bool {
+    if value == "local" { return true }
+    if value.len() != 12 { return false }
+    for c in value.chars() {
+        if !(c >= 48 && c <= 57) && !(c >= 97 && c <= 102) { return false }
+    }
+    true
+}
+
+priv fn move_session_id(value: str) -> bool {
+    if !value.starts_with("ses_") || value.len() < 12 || value.len() > 68 { return false }
+    for c in value[4..value.len()].chars() {
+        if !(c >= 48 && c <= 57) && !(c >= 65 && c <= 90) && !(c >= 97 && c <= 122) { return false }
+    }
+    true
+}
+
+priv fn move_owner_close(dir: i32) needs { PushDisk } {
+    let _ = relay_call(dir, "move-owner-stop", std.json.object().finish())
+    PushDisk.unlock(dir)
+}
+
+priv fn move_owner_step(dir: i32, input: std.json.Value, size: u64 = 262144) -> std.json.Value needs { PushDisk } {
+    let bytes = std.bytes.Bytes.zeroed(size)
+    let count = provide { std.mem.Arena } {
+        let frame = std.ffi.CStr.from_str(input.encode()) ?? return .Null
+        PushDisk.relay(dir, frame, mut bytes.slice_mut(0, size))
+    }
+    if count <= 0 { return .Null }
+    std.json.Value.parse_bytes(bytes.view_of()[0..count.to_u64()]) ?? .Null
+}
+
+priv fn move_owner_exchange(dir: i32, peer: MachinePeer, config: Access, wire: str) -> str
+    needs { PushDisk, http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    if peer.port == 0 { return "" }
+    if wire.is_empty() {
+        let proof = machine_json(peer, "/api/openchamber/node/projects/files/key", .None) ?? return ""
+        let fields = std.json.object()
+        fields.push("serverId", .Str(peer.server_id.clone()))
+        fields.push("body", push_change(std.json.object().finish(), "proof", proof.clone()))
+        if relay_call(dir, "project-verify", fields.finish()).is_null() || !project_pin_key(config, peer, proof) { return "" }
+        return proof.encode()
+    }
+    if !machine_answers(peer.port,peer.server_id) { return "" }
+    let request = http.ClientRequest.post("http://127.0.0.1:${peer.port}/api/openchamber/node/session-move/v3").with_json_body(wire)
+    request = request.with_header("Authorization", "Bearer ${peer.token}") ?? return ""
+    let reply = http.Client.execute(request.with_max_response_bytes(MOVE_WIRE_BYTES).with_timeout(http.ClientTimeout { total_ms: 60000 })) ?? return ""
+    if reply.status != 200 { return "" }
+    // Keep the exact signed JSON, including field order and number spelling.
+    std.text.from_utf8_slice(reply.body) ?? ""
+}
+
+priv fn node_session_move(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<FileWrites>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
+    needs { DesktopChannel, MoveWriters, PushDisk, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let access = call_access(req, config)
+    if access.authority is .Denied || !call_live(pages, meta) { return problem(401, "Unauthorized") }
+    if access.authority is .Hub(_) {
+        return json(403, r#"{"code":"no_transit","error":"Start a move from the window that sees both computers"}"#)
+    }
+    let .Some(store) = node_store(config) else { return problem(503, "Machine configuration unavailable") }
+    if !store.hubs_allowed {
+        return json(403, r#"{"code":"enterprise_mode","error":"Remote machines are disabled"}"#)
+    }
+    let fields = std.json.object()
+    if meta.route_id == 1941 {
+        let invalid = json(400, r#"{"code":"invalid_request","error":"Name the project folder there"}"#)
+        let raw = std.text.from_utf8_slice(req.body_bytes()) ?? return invalid
+        let input = std.json.decode<NodeMoveInput>(raw) ?? return invalid
+        if input.projectDirectory.is_empty() || input.projectDirectory.len() > 4096 { return invalid }
+        fields.push("directory", .Str(input.projectDirectory))
+        fields.push("push", .Bool(input.push))
+    }
+    let bad_source = json(400, r#"{"code":"invalid_request","error":"Name the source computer"}"#)
+    let query = std.text.from_utf8_slice(req.query()) ?? return bad_source
+    let pairs = http.parse_query_pairs(query) ?? return bad_source
+    let source: Option<str> = .None
+    for (key, value) in pairs {
+        if key != "source" { continue }
+        if source.is_some() || !move_source_id(value) { return bad_source }
+        source = .Some(value.clone())
+    }
+    let from = source ?? "local"
+    let target = req.param(0) ?? ""
+    let registry = node_list(config, ocnodes.Request { store, caller: .Owner }, cold_nodes())
+    if !valid_profile(config) || !call_live(pages, meta) { return problem(401, "Unauthorized") }
+    if registry.status != 200 { return json(registry.status, move registry.body) }
+    let nodes = (std.json.Value.parse(registry.body) ?? .Null).get("nodes") ?? .Null
+    if !nodes.is_array() { return problem(503, "Machine configuration unavailable") }
+    if meta.route_id == 1943 {
+        let session = req.param(0) ?? ""
+        if !move_session_id(session) { return json(200, r#"{"redirect":null}"#) }
+        let dir = push_profile_lock(config)
+        if dir < 0 { return problem(503, "Move journal unavailable") }
+        defer move_owner_close(dir)
+        let step = move_owner_step(dir, push_change(std.json.Value.parse(r#"{"op":"move-owner-redirect"}"#) ?? .Null,
+            "body", push_change(std.json.object().finish(), "session", .Str(session))))
+        let body = step.get("body") ?? return problem(503, "Move journal unavailable")
+        let redirect = body.get("redirect") ?? return problem(503, "Move journal unavailable")
+        let id = field_text(redirect, "nodeId")
+        if !id.is_empty() {
+            for i in 0..nodes.len() {
+                if field_text(nodes.at(i) ?? .Null, "id") == id { return json(200, body.encode()) }
+            }
+            let hidden = std.json.object()
+            for key in ["nodeId", "machine", "sessionId", "directory", "at"] {
+                hidden.push(key.clone(), redirect.get(key) ?? .Null)
+            }
+            hidden.push("key", .Null)
+            return json(200, push_change(body, "redirect", hidden.finish()).encode())
+        }
+        return json(200, body.encode())
+    }
+    let known_source = from == "local"
+    let known_target = target == "local"
+    let source_name = "This computer"
+    let target_name = "This computer"
+    for i in 0..nodes.len() {
+        let .Some(node) = nodes.at_view(i) else { continue }
+        let id = field_text(node, "id")
+        if id == from {
+            known_source = true
+            source_name = field_text(node, "name")
+        }
+        if id == target {
+            known_target = true
+            target_name = field_text(node, "name")
+        }
+    }
+    if !known_source || !known_target {
+        return json(404, r#"{"code":"node_not_found","error":"There is no such machine"}"#)
+    }
+    if from == target {
+        return json(400, r#"{"code":"invalid_request","error":"Choose a different machine"}"#)
+    }
+    if !move_session_id(req.param(1) ?? "") {
+        return json(400, r#"{"code":"invalid_session","error":"Name a session"}"#)
+    }
+    let insecure = json(409, r#"{"code":"insecure_route","error":"Update OpenChamber on both computers before moving a session"}"#)
+    let session = req.param(1) ?? ""
+    let .Some(root) = writes.with({ mut state => state.root.clone() }) else { return insecure }
+    if refusal(config, root.path, false) is .Some(answer) { return answer }
+    let servers = Map.new<str, str>()
+    for id in [from.clone(), target.clone()] {
+        let server = config.server_id.clone()
+        if id != "local" {
+            let peer = verified_machine(config, id) ?? return insecure
+            server = peer.server_id.clone()
+        }
+        servers.insert(id.clone(), server.clone())
+        let endpoint = std.json.object()
+        endpoint.push("id", .Str(id.clone()))
+        endpoint.push("server", .Str(server))
+        endpoint.push("name", .Str(if id == from { source_name.clone() } else { target_name.clone() }))
+        fields.push(if id == from { "source" } else { "target" }, endpoint.finish())
+    }
+    fields.push("session", .Str(session.clone()))
+    if from == "local" || target == "local" {
+        let raw = project_native(config, root, "project-origin", "", std.json.object().finish()) ?? return insecure
+        let url = field_text(std.json.Value.parse(raw) ?? .Null, "url")
+        let identity = ocsatellite.identity_of(url) ?? return insecure
+        fields.push("origin", .Str(url))
+        fields.push("identity", .Str(identity))
+        fields.push("dev", std.json.Value.parse("${root.dev}") ?? return insecure)
+        fields.push("inode", std.json.Value.parse("${root.inode}") ?? return insecure)
+        if from == "local" {
+            let present = move_local_session(config, pages, meta, session)
+            // A committed retry may already have removed the source. The
+            // coordinator consults the durable job before requiring a plan.
+            if !present && meta.route_id == 1940 { return insecure }
+            fields.push("localSession", .Bool(present))
+        }
+        if meta.route_id == 1941 {
+            let core = move_core(config) ?? return insecure
+            fields.push("core", core)
+        }
+    }
+    let initial = std.json.object()
+    initial.push("op", .Str(if meta.route_id == 1940 { "move-owner-plan" } else { "move-owner-start" }))
+    initial.push("serverId", .Str(config.server_id.clone()))
+    initial.push("path", .Str(root.path.clone()))
+    initial.push("body", fields.finish())
+    let dir = push_profile_lock(config)
+    if dir < 0 { return insecure }
+    defer move_owner_close(dir)
+    let reserve = from == "local" && meta.route_id == 1941
+    if reserve && !move_source_reserve(dir, session) { return problem(409, "Session is busy") }
+    defer { if reserve { move_source_drop(dir) } }
+    if reserve && !move_queue_idle(queue, session) { return problem(409, "Session has queued messages") }
+    let frame = initial.finish()
+    for _ in 0..24 {
+        if !call_live(pages, meta) || !root.current() { return insecure }
+        if machine_action_guard(req, config) is .Some(answer) { return answer }
+        let step = move_owner_step(dir, frame)
+        if (step.get("bytes") ?? .Null).as_u64() is .Some(size) {
+            if size <= 262144 || size > MOVE_WIRE_BYTES { return insecure }
+            let next = std.json.object()
+            next.push("op", .Str("move-owner-next"))
+            step = move_owner_step(dir, next.finish(), size)
+        }
+        if (step.get("status") ?? .Null).as_u64() is .Some(status) {
+            if status < 200 || status > 599 { return insecure }
+            return json(status.to_u16(), (step.get("body") ?? return insecure).encode())
+        }
+        let id = field_text(step, "peer")
+        let expected = servers.get(id) ?? return insecure
+        let peer = verified_machine(config, id) ?? return insecure
+        if peer.server_id != expected || !call_live(pages, meta) { return insecure }
+        if machine_action_guard(req, config) is .Some(answer) { return answer }
+        let reply = move_owner_exchange(dir, peer, config, field_text(step, "wire"))
+        let next = std.json.object()
+        next.push("op", .Str("move-owner-next"))
+        next.push("content", .Str(reply))
+        frame = next.finish()
+    }
+    insecure
+}

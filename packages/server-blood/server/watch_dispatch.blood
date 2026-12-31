@@ -1,0 +1,148 @@
+namespace server
+
+priv fn watch_context(config: Access, session: DispatchSession, count: u64) -> Option<ocwatch.Context>
+    needs { std.sys.Random, std.sys.Clock } {
+    let oc = (session.row.get("metadata") ?? .Null).get("openchamber") ?? .Null
+    let lead = oc.get("lead") ?? .Null
+    let marked = (lead.get("at") ?? .Null).as_f64().is_some()
+    if !session.parent.is_empty() || (!lead.is_null() && (!config.lead_private || !marked)) { return .None }
+    let seed = std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)
+    let nonce = "${seed[0..8]}-${seed[8..12]}-4${seed[13..16]}-8${seed[17..20]}-${seed[20..32]}"
+    let ids: Vec<str> = []
+    for _ in 0..count {
+        let bytes = std.sys.Random.bytes(16) ?? return .None
+        ids.push("msg_${std.enc.hex_str(bytes)}")
+    }
+    .Some(ocwatch.Context { owner: config.watch_owner.clone(), now: machine_time(), nonce, messages: move ids,
+        state: if session.archived { .Archived } else { .Active }, lead: .Some(marked) })
+}
+
+priv fn watch_call(config: Access, call: occaller.Call, usage: std.json.Value) -> ocdispatch.Reply
+    needs { WatchStore, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock } {
+    let denied = dispatch_failure(403, "Watch not authorized")
+    let unavailable = dispatch_failure(503, "Watch unavailable")
+    if config.watch_owner.is_empty() || call.session != config.watch_owner || call.directory != config.root { return denied }
+    let op: ocwatch.Op = match call.action {
+        "watch.start" => .Start, "watch.stop" => .Stop, "watch.list" => .List, "watch.read" => .Read,
+        _ => return denied,
+    }
+    let owner = work_owner(config) ?? return unavailable
+    defer release_results(move owner)
+    if owner.file.fork_pending || owner.file.quarantined.contains(call.session) { return denied }
+    let .Some(session) = dispatch_session(config, call.session) else { return denied }
+    let writing = op is .Start || op is .Stop
+    let .Some(ctx) = watch_context(config, session, if writing { 65 } else { 0 }) else { return denied }
+    ctx.usage = usage.clone()
+    if !dispatch_allowed(config) { return denied }
+    let .Some(reply) = WatchStore.apply(ctx, op, call.input) else { return unavailable }
+    if writing && reply.status == 200 { let _ = WatchStore.arm(.Some(machine_time())) }
+    ocdispatch.Reply { status: reply.status, json: reply.json.clone() }
+}
+
+// Only the supervisor can supply runtime challenges. Give it the pinned
+// owner's next deadline, never a global minimum from a different owner.
+priv fn watch_schedule(config: Access) -> str
+    needs { WatchStore, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock } {
+    let retry = machine_time() + 30000
+    let unavailable = "{\"status\":503,\"nextDueAt\":$retry}"
+    let _ = WatchStore.arm(.Some(retry))
+    if !watch_replay(config,Map.new()) || !dispatch_allowed(config) { return unavailable }
+    let ctx = ocwatch.Context { owner: config.watch_owner.clone(), now: machine_time() }
+    let .Some(reply) = WatchStore.apply(ctx, .List, std.json.object().finish()) else { return unavailable }
+    let doc = std.json.Value.parse(reply.json) ?? return unavailable
+    let rows = doc.get("subscriptions") ?? return unavailable
+    let next: Option<u64> = .None
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { return unavailable }
+        if field_text(row, "mode") != "batch" { continue }
+        let .Some(at) = (row.get("nextDueAt") ?? .Null).as_u64() else { continue }
+        if at < (next ?? std.u64.MAX) { next = .Some(at) }
+    }
+    let due = WatchStore.arm(next)
+    if due is .Some(at) { return "{\"status\":200,\"nextDueAt\":$at}" }
+    r#"{"status":200,"nextDueAt":null}"#
+}
+
+priv fn watch_replay(config: Access, heard: Map<str,u64>) -> bool
+    needs { WatchStore, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock } {
+    if config.watch_owner.is_empty() { return false }
+    let saved = replay_results(config, heard, { owner, previous, next =>
+        WatchStore.replace_child(owner,previous,next)
+    }) { post, target =>
+        if post.parent != config.watch_owner || target.archived { return .None }
+        let .Some(ctx) = watch_context(config, target, 0) else { return .None }
+        if !dispatch_allowed(config) { return .None }
+        let .Some(result) = WatchStore.accept(ctx, post, true, target.row) else { return .None }
+        .Some(!(result is .Deliver))
+    }
+    if !saved || !dispatch_allowed(config) { return false }
+    let lock = result_owner(config) ?? return false
+    defer release_results(move lock)
+    let id = config.watch_owner.clone()
+    if lock.file.fork_pending || lock.file.quarantined.contains(id) { return false }
+    let .Some(tickets) = WatchStore.due(machine_time()) else { return false }
+    for ticket in tickets {
+        if ticket.owner != id || !ticket.provider.is_empty() { continue }
+        let .Some(row) = dispatch_session(config, id) else { return false }
+        let .Some(ctx) = watch_context(config, row, 1) else { return false }
+        if !dispatch_allowed(config) || !WatchStore.advance(ctx, ticket) { return false }
+    }
+    let .Some(row) = dispatch_session(config, id) else { return false }
+    let .Some(ctx) = watch_context(config, row, 1) else { return false }
+    if row.archived { return false }
+    if ctx.lead == .Some(true) && config.supervised.is_none() {
+        let .Some(active) = dispatch_active(config) else { return false }
+        let working = false
+        for entry in lock.file.journal.pending() {
+            if entry.parent == id && (active.get_view(entry.child).is_some() || !entry.saved_turn.is_empty()) { working = true }
+        }
+        if !dispatch_allowed(config) || (!working && !WatchStore.stopped(ctx)) { return false }
+    }
+    let .Some(batch) = WatchStore.deliveries(ctx) else { return false }
+    let alarms = false
+    for item in batch {
+        let kind = field_text(queue_value(item,"metadata"),"kind")
+        if kind == "alarm" {
+            alarms = true
+            continue
+        }
+        let .Some(target) = dispatch_session(config, id) else { return false }
+        if target.archived || watch_context(config, target, 0).is_none() { return false }
+        let .Some(fresh) = WatchStore.deliveries(ctx) else { return false }
+        if !fresh.contains(item) || !dispatch_allowed(config) { return false }
+        if ctx.lead == .Some(true) && (kind == "batch" || kind == "overview") {
+            if !WatchStore.ack(id,field_text(item,"id"),204) { return false }
+            continue
+        }
+        let body = std.json.object()
+        for key in ["id", "description", "metadata", "text"] { body.push(key, item.get(key) ?? .Null) }
+        body.push("delivery", .Str(if kind == "quota" && ctx.lead == .Some(true) { "queue" } else { "steer" }))
+        body.push("resume", .Bool(true))
+        let .Some(reply) = execute(config, "/api/session/$id/synthetic", .Some(body.finish().encode())) else { return false }
+        if !dispatch_allowed(config) || !WatchStore.ack(id, field_text(item, "id"), reply.status) { return false }
+    }
+    if alarms {
+        let active = dispatch_active(config) ?? return false
+        let inbox = queue_read(config,"/api/session/$id/inbox") ?? return false
+        if !inbox.is_array() { return false }
+        let busy = active.get_view(id).is_some() || ocwatch.waking(inbox)
+        let target = dispatch_session(config,id) ?? return false
+        if target.archived || watch_context(config,target,0).is_none() || !dispatch_allowed(config) { return false }
+        let idle = queue_value(queue_value(target.row,"time"),"idle").as_u64() ?? 0
+        for entry in batch {
+            let stopped = queue_value(entry,"stoppedAt").as_u64() ?? continue
+            if (busy || idle >= stopped) && !WatchStore.ack(id,field_text(entry,"id"),204) { return false }
+        }
+        if busy { return false }
+        let item = WatchStore.ready_alarm(ctx) ?? return false
+        let body = std.json.object()
+        for key in ["id","description","metadata","text"] { body.push(key,item.get(key) ?? .Null) }
+        body.push("delivery",.Str("queue"))
+        body.push("resume",.Bool(true))
+        let reply = execute(config,"/api/session/$id/synthetic",.Some(body.finish().encode())) ?? return false
+        if !dispatch_allowed(config) || !WatchStore.ack(id,field_text(item,"id"),reply.status) { return false }
+        let remaining = WatchStore.deliveries(ctx) ?? return false
+        if !remaining.is_empty() { return false }
+    }
+    true
+}

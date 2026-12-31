@@ -1,0 +1,4 @@
+account.apnsGroups account_apns_groups call
+account.apnsClear account_apns_clear call
+account.apnsPayload account_apns_payload call
+account.apnsResult account_apns_result call

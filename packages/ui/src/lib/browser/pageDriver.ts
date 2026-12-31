@@ -333,27 +333,30 @@ export const createPageDriver = ({
     );
   };
 
-  const click = (parameters: PageActionParameters) => input(async () => {
+  const click = (parameters: PageActionParameters) => input(async (expiresAt) => {
     const point = await pointOf(await resolveTarget(parameters, true));
+    expireAt(expiresAt);
     await watched('click', { frameId: point.frameId, x: point.x, y: point.y });
     const answer = nameInto({ clicked: true }, parameters.ref, point.selector);
     if (point.label) answer.label = point.label;
     return answer;
   });
 
-  const hover = (parameters: PageActionParameters) => input(async () => {
+  const hover = (parameters: PageActionParameters) => input(async (expiresAt) => {
     const point = await pointOf(await resolveTarget(parameters, true), false);
+    expireAt(expiresAt);
     await watched('hover', { frameId: point.frameId, x: point.x, y: point.y });
     const answer = nameInto({ hovered: true }, parameters.ref, point.selector);
     if (point.label) answer.label = point.label;
     return answer;
   });
 
-  const drag = (parameters: PageActionParameters) => input(async () => {
+  const drag = (parameters: PageActionParameters) => input(async (expiresAt) => {
     const source = await resolveTarget(parameters);
     const destination = await resolve(nonEmpty(parameters.to), nonEmpty(parameters.toSelector), null);
     const destinationName = nonEmpty(parameters.to) ?? nonEmpty(parameters.toSelector);
     const { draggable } = await evaluate(source.frameId, buildDraggableScript(source.target), draggableSchema, source.name);
+    expireAt(expiresAt);
     if (draggable) {
       if (source.frameId !== destination.frameId) throw new Error('An HTML drag can only drop inside the same frame of the page');
       const { accepted } = await evaluate(source.frameId, buildHtmlDragScript(source.target, destination.target), htmlDragSchema, source.name);
@@ -363,6 +366,7 @@ export const createPageDriver = ({
     }
     const to = await pointOf(destination, false);
     const from = await pointOf(source, false);
+    expireAt(expiresAt);
     await watched('drag', {
       from: { frameId: from.frameId, x: from.x, y: from.y },
       to: { frameId: to.frameId, x: to.x, y: to.y },
@@ -402,24 +406,27 @@ export const createPageDriver = ({
     return { pressed: key };
   }, deadline);
 
-  const select = async (parameters: PageActionParameters): Promise<JsonObject> => {
+  const select = async (parameters: PageActionParameters, expiresAt: number): Promise<JsonObject> => {
     await ensureNoDialog();
     const resolved = await resolveTarget(parameters);
+    expireAt(expiresAt);
     const result = await record(resolved.frameId, buildSelectScript(resolved.target, { label: parameters.label, value: parameters.value }), resolved.name);
     if (resolved.frame) delete result.selector;
     if (parameters.ref) result.ref = parameters.ref;
     return result;
   };
 
-  const scroll = async (parameters: PageActionParameters): Promise<JsonObject> => {
+  const scroll = async (parameters: PageActionParameters, expiresAt: number): Promise<JsonObject> => {
     await ensureNoDialog();
     if (nonEmpty(parameters.ref) || nonEmpty(parameters.selector)) {
       const resolved = await resolveTarget(parameters);
+      expireAt(expiresAt);
       return record(resolved.frameId, buildScrollToScript(resolved.target), resolved.name);
     }
     const direction = nonEmpty(parameters.direction);
     if (!direction) throw new Error('browser.scroll requires direction, ref or selector');
     const frames = await listFrames();
+    expireAt(expiresAt);
     return record(frames[0].frameId, buildScrollScript({ direction }));
   };
 
@@ -434,11 +441,12 @@ export const createPageDriver = ({
     return Object.assign({ ...styles, ...placement }, parameters.ref ? { ref: parameters.ref } : null);
   };
 
-  const upload = async (parameters: PageActionParameters, stagedPaths: string[]): Promise<JsonObject> => {
+  const upload = async (parameters: PageActionParameters, stagedPaths: string[], expiresAt: number): Promise<JsonObject> => {
     await ensureNoDialog();
     const resolved = await resolveTarget(parameters);
     const { multiple } = await evaluate(resolved.frameId, buildFileInputScript(resolved.target), fileInputSchema, resolved.name);
     if (stagedPaths.length > 1 && !multiple) throw new Error('This file input takes one file; pass one path');
+    expireAt(expiresAt);
     await drive('setFiles', { frameId: resolved.frameId, expression: buildElementExpression(resolved.target), files: stagedPaths });
     return { uploaded: stagedPaths.length };
   };

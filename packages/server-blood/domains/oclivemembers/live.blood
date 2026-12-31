@@ -1,0 +1,67 @@
+namespace oclivemembers
+
+@derive(Eq, std.Json)
+pub struct Owner {
+    pub account: str,
+    pub device: str,
+    pub epoch: u64,
+    pub expires_ms: u64,
+}
+
+@derive(Eq, std.Json)
+pub struct Binding {
+    pub generation: str,
+    pub machine: str,
+    pub runtime: str,
+    pub space: str,
+}
+
+@derive(std.Json)
+pub struct Device {
+    pub id: str,
+    pub revoked: bool,
+}
+
+@derive(std.Json)
+pub struct Members {
+    pub device: str,
+    pub head: str,
+    pub devices: Vec<Device>,
+}
+
+// All three reads belong to one supervisor writer and one live profile.
+pub service Source {
+    fn lease() -> Option<Owner>;
+    fn members(account: str) -> Option<Members>;
+    fn binding() -> Option<Binding>;
+}
+
+priv fn valid(id: str) -> bool {
+    !id.is_empty() && id.trim() == id && !id.contains("\0")
+}
+
+pub layer Adapter: ocprincipal.Host needs { Source, std.sys.Clock } {
+    fn current(account: str) -> Option<ocprincipal.Live> {
+        let bound = Source.binding()?
+        if !valid(bound.generation) || !valid(bound.machine) || !valid(bound.runtime)
+            || (!bound.space.is_empty() && !valid(bound.space)) { return .None }
+        let owner = Source.lease()?
+        if !valid(account) || account != owner.account || !valid(owner.device) { return .None }
+        let keys = Source.members(account)?
+        if keys.device != owner.device || !valid(keys.head) { return .None }
+        let devices: Vec<str> = []
+        let seen: Set<str> = Set.new()
+        for device in keys.devices {
+            if !valid(device.id) || !seen.insert(device.id.clone()) { return .None }
+            if !device.revoked { devices.push(device.id.clone()) }
+        }
+        if !devices.contains(owner.device) || Source.lease()? != owner || Source.binding()? != bound { return .None }
+        let now = std.sys.Clock.wall().ns
+        if now <= 0 || (now / 1000000).to_u64() > owner.expires_ms { return .None }
+        .Some(ocprincipal.Live {
+            account: account.clone(), epoch: owner.epoch, expires_ms: owner.expires_ms,
+            head: keys.head.clone(), devices,
+            instance: ocpolicy.Instance { machine: bound.machine.clone(), runtime: bound.runtime.clone(), space: bound.space.clone() },
+        })
+    }
+}

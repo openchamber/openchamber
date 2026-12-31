@@ -1,0 +1,92 @@
+namespace core
+
+priv fn sync_decision(c: Call, kind: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    c.set(result, "type", c.string(kind)?)?
+    result
+}
+
+priv fn sync_apply(c: Call, item: u64, status: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = sync_decision(c, "apply")?
+    c.set(result, "item", item)?
+    c.set(result, "then", c.string(status)?)?
+    result
+}
+
+priv fn sync_default(c: Call, source: u64, key: str, fallback: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, source)? { return fallback }
+    let value = c.get(source, key)?
+    if account_missing(c, value)? || core.napi.js_same(c.env, value, c.null())? { return fallback }
+    value
+}
+
+// Return undefined only for the branch that needs an asynchronous local read.
+pub fn account_reconcile(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let state = c.get(input, "state")?
+    let remote = c.get(input, "remote")?
+    let local = c.get(input, "local")?
+    let base = sync_default(c, state, "baseHash", c.null())?
+    let hash = if core.napi.js_truthy(c.env, local)? { c.get(local, "hash")? } else { sync_default(c, state, "localHash", c.null())? }
+    let changed = !core.napi.js_same(c.env, hash, base)?
+    if !core.napi.js_truthy(c.env, remote)? {
+        let status = sync_default(c, state, "status", c.null())?
+        if !changed || core.napi.js_is(c.env, status, "needs-update")? || core.napi.js_is(c.env, status, "conflict")? {
+            return sync_decision(c, "none")?
+        }
+        return sync_decision(c, "upload")?
+    }
+    let version = c.get(remote, "schemaVersion")?
+    let supported = c.get(c.get(input, "adapter")?, "schemaVersion")?
+    if core.napi.js_type(c.env, version)? is .Number {
+        if core.napi.js_type(c.env, supported)? is .Number {
+            if core.napi.js_f64(c.env, version)? > core.napi.js_f64(c.env, supported)? {
+                let result = sync_decision(c, "hold")?
+                c.set(result, "status", c.string("needs-update")?)?
+                let schema = tunnel_field(c, remote, "schemaVersion")?
+                c.set(result, "reason", c.string("Written by a newer OpenChamber (schema $schema)")?)?
+                return result
+            }
+        }
+    }
+    let deleted = core.napi.js_same(c.env, hash, c.null())?
+    if core.napi.js_truthy(c.env, c.get(remote, "retirement")?)? {
+        return sync_decision(c, if deleted { "record" } else { "upload" })?
+    }
+    if core.napi.js_same(c.env, hash, c.get(input, "remoteHash")?)? { return sync_decision(c, "record")? }
+    let item = c.get(remote, "item")?
+    if !changed { return sync_apply(c, item, "synced")? }
+    if core.napi.js_same(c.env, item, c.null())? { return sync_decision(c, "upload")? }
+    let choice = c.get(input, "firstSyncChoice")?
+    if core.napi.js_same(c.env, base, c.null())? && core.napi.js_truthy(c.env, choice)? {
+        if core.napi.js_is(c.env, choice, "account")? { return sync_apply(c, item, "synced")? }
+        return sync_decision(c, "upload")?
+    }
+    if deleted { return sync_apply(c, item, "synced")? }
+    c.undefined()
+}
+
+pub fn account_merge_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.arg(0)
+    let kind = c.text(c.get(result, "type")?)?
+    if kind == "take-local" { return sync_decision(c, "upload")? }
+    if kind == "take-remote" { return sync_apply(c, c.arg(1), "synced")? }
+    if kind == "merged" { return sync_apply(c, c.get(result, "item")?, "dirty")? }
+    let count = core.napi.js_len(c.env, c.get(result, "regions")?)?
+    let conflict = sync_decision(c, "conflict")?
+    c.set(conflict, "reason", c.string("$count conflicting region(s)")?)?
+    conflict
+}
+
+pub fn account_later_side(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let remote = c.arg(1)
+    if core.napi.js_truthy(c.env, c.arg(0))? {
+        let record = c.get(remote, "record")?
+        let remote_time = core.napi.js_f64(c.env, c.get(record, "t")?)?
+        let local_time = core.napi.js_f64(c.env, c.arg(2))?
+        if local_time > remote_time || (local_time == remote_time && c.text(c.arg(3))? >= c.text(c.get(record, "device")?)?) {
+            return sync_decision(c, "upload")?
+        }
+    }
+    sync_apply(c, c.get(remote, "item")?, "synced")?
+}

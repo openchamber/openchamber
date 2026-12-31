@@ -265,7 +265,7 @@
     "autoDeleteAfterDays": {
       "scope": "instance"
     },
-    "nodeAgentSlots": {
+    "nodeIcon": {
       "scope": "instance"
     },
     "autoIncludesLocal": {
@@ -612,6 +612,13 @@
     },
     "fileEditorWrapLines": {
       "scope": "profile"
+    },
+    "fileEditorLineBlame": {
+      "scope": "profile",
+      "surfaces": [
+        "web",
+        "desktop"
+      ]
     },
     "confirmFileTreeMove": {
       "scope": "profile"
@@ -1128,6 +1135,10 @@
       "scope": "device",
       "local": true
     },
+    "sidebarFoldedForSide": {
+      "scope": "device",
+      "local": true
+    },
     "sidebarWidth": {
       "scope": "device",
       "local": true
@@ -1165,6 +1176,10 @@
       "local": true
     },
     "contextSurfaceZones": {
+      "scope": "device",
+      "local": true
+    },
+    "sharedContextPanels": {
       "scope": "device",
       "local": true
     },

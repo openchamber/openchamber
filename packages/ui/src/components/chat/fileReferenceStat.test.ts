@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
-import { fileReferenceExists, isLookupableFilePath } from './fileReferenceStat';
+import { fileReferenceExists, isLookupableFilePath, lookupFilesByName } from './fileReferenceStat';
 
 const originalFetch = globalThis.fetch;
 
@@ -107,5 +107,13 @@ describe('isLookupableFilePath', () => {
     expect(isLookupableFilePath('scripts/../intro.md')).toBe(false);
     expect(isLookupableFilePath('scripts//intro.md')).toBe(false);
     expect(isLookupableFilePath(`${'a'.repeat(256)}.md`)).toBe(false);
+  });
+});
+
+describe('lookupFilesByName', () => {
+  test('names a file another machine found by the session directory key', async () => {
+    stubFetchWith(() => Response.json({ paths: ['/home/me/repo/docs/scripts/intro.md'] }));
+    expect(await lookupFilesByName('intro.md', '/nodes/0123456789ab/home/me/repo'))
+      .toEqual(['/nodes/0123456789ab/home/me/repo/docs/scripts/intro.md']);
   });
 });

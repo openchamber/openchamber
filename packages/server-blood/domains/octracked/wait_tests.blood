@@ -1,0 +1,25 @@
+namespace octracked
+
+test "wait tabs keep only the project, host and pull number of the journal entry" {
+    for host in ["github.com","enterprise.test"] {
+        for tab in ["","/files?view=split#diff","/commits/abc","/checks","/changes/"] {
+            let batch = wait_batch("https://www.$host/Org/App/pull/42$tab") ?? fail std.NotFound {}
+            assert batch.provider == "github" && batch.instance == host
+            let t = batch.pulls.get(0)?
+            assert t.owner == "Org" && t.repo == "App" && t.number == 42 && t.queue_removal
+        }
+    }
+    for site in ["https://gitlab.com","https://lab.test:8443","http://127.0.0.1:4010"] {
+        for tab in ["","/diffs?commit_id=abc#note","/commits","/pipelines"] {
+            let batch = wait_batch("$site/group/sub/team/app/-/merge_requests/12$tab") ?? fail std.NotFound {}
+            assert batch.provider == "gitlab" && batch.instance == site
+            let t = batch.pulls.get(0)?
+            assert t.owner == "group/sub/team" && t.repo == "app" && t.number == 12 && !t.queue_removal
+        }
+    }
+    for address in ["github.com:8443/org/app/pull/1","user@github.com/org/app/pull/1",
+        "github.com/org/app/pull/0/files","github.com/org/app/pull/42files",
+        "lab.test/org/app/-/merge_requests/9007199254740992","lab.test/org/../app/-/merge_requests/2"] {
+        assert wait_batch("https://$address").is_none()
+    }
+}

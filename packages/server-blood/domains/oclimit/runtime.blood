@@ -1,0 +1,193 @@
+namespace oclimit
+
+priv struct Ticket {
+    opened: u64
+    session: str
+    marker: str
+    announcement: std.json.Value
+}
+
+pub struct Runtime {
+    exhausted: Map<str, f64>
+    switched: Map<str, u64>
+    settled: Map<str, u64>
+    tickets: Map<str, Ticket>
+    hold: str = ""
+    queue: Map<u64, u64>
+    serial: u64 = 0
+}
+
+pub fn Runtime.new() -> Runtime {
+    Runtime {
+        exhausted: Map.new(), switched: Map.new(), settled: Map.new(),
+        tickets: Map.new(), queue: Map.new(),
+    }
+}
+
+// Reports and external writes take a slot. Settlement bypasses this queue.
+pub fn Runtime.enqueue(mut r: Runtime, now: u64) -> u64 {
+    r.serial += 1
+    r.queue.insert(r.serial, now)
+    r.serial
+}
+
+pub fn Runtime.cancel(mut r: Runtime, slot: u64) {
+    let _ = r.queue.shift_remove(slot)
+}
+
+pub fn Runtime.ready(r: Runtime, slot: u64, now: u64) -> bool {
+    if r.queue.len() == 0 || r.queue.keys_view()[0] != slot { return false }
+    if r.tickets.get_view(r.hold) is .Some(t) { return now >= t.opened + 20000 }
+    true
+}
+
+pub fn Runtime.write_allowed(r: Runtime, slot: u64, now: u64) -> bool {
+    let .Some(since) = r.queue.lookup(slot) else { return false }
+    now < since + 15000 && r.ready(slot, now)
+}
+
+priv fn forget(mut marks: Map<str, u64>, now: u64) {
+    let stale: Vec<str> = []
+    for key in marks.keys_view() {
+        if (marks.lookup(key) ?? now) + 60000 <= now { stale.push(key.clone()) }
+    }
+    for key in stale { let _ = marks.remove(key) }
+}
+
+priv fn expire(mut r: Runtime, now: u64) {
+    forget(mut r.switched, now)
+    forget(mut r.settled, now)
+    let stale: Vec<str> = []
+    for key in r.tickets.keys_view() {
+        if r.tickets.get_view(key) is .Some(t) {
+            if t.opened + 60000 <= now { stale.push(key.clone()) }
+        }
+    }
+    for key in stale { let _ = r.tickets.remove(key) }
+}
+
+pub fn Runtime.finish_write(mut r: Runtime, slot: u64, confirmed: str, now: u64) {
+    if !r.ready(slot, now) { return }
+    if confirmed != "" {
+        expire(mut r, now)
+        r.switched.insert(confirmed.clone(), now)
+    }
+    r.cancel(slot)
+}
+
+priv fn choose(mut r: Runtime, input: Report, now: u64) -> Option<Account> {
+    let n = input.accounts.len()
+    let start: u64 = 0
+    for i in 0..n {
+        if input.accounts[i].id == input.active { start = i + 1; break }
+    }
+    for i in 0..n {
+        let candidate = input.accounts[(start + i) % n]
+        if candidate.id == input.active { continue }
+        if (r.exhausted.lookup(candidate.id) ?? 0.0) > now.to_f64() { continue }
+        let _ = r.exhausted.remove(candidate.id)
+        return .Some(candidate.clone())
+    }
+    .None
+}
+
+priv fn announcement(input: Report, id: str, label: str, model: std.json.Value) -> std.json.Value {
+    let props = std.json.object()
+    props.push("sessionId", .Str(input.session.clone()))
+    props.push("providerId", .Str(input.provider.clone()))
+    if id != "" {
+        let previous: std.json.Value = .Null
+        for account in input.accounts {
+            if account.id == input.active { previous = .Str(account.label.clone()); break }
+        }
+        props.push("kind", .Str("account"))
+        props.push("fromAccount", previous)
+        props.push("toAccount", .Str(label.clone()))
+    } else {
+        props.push("kind", .Str("model"))
+        props.push("modelId", .Str(input.model.clone()))
+        props.push("toProviderId", field(model, "providerID"))
+        props.push("toModelId", field(model, "id"))
+    }
+    props.finish()
+}
+
+priv fn pair(session: str, account: str) -> str { "${session.len()}:$session:$account" }
+
+priv fn decide(mut r: Runtime, input: Report, settings: std.json.Value, now: u64, token: str) -> std.json.Value {
+    let .Some(until) = input.until else { return parse(r#"{"action":"none"}"#) }
+    expire(mut r, now)
+    if input.active != "" {
+        let key = pair(input.session, input.active)
+        if r.switched.lookup(input.active) is .Some(at) {
+            if !r.settled.contains(key) || (r.settled.lookup(key) ?? 0) < at {
+                r.settled.insert(key, now)
+                return parse(r#"{"action":"retry"}"#)
+            }
+        }
+        r.exhausted.insert(input.active.clone(), until)
+    }
+    let answer = std.json.object()
+    let marker = ""
+    let event: std.json.Value = .Null
+    let next: Option<Account> = if opted_in(settings, input.provider) { choose(mut r, input, now) } else { .None }
+    if next is .Some(account) {
+        r.settled.insert(pair(input.session, account.id), now)
+        if !r.switched.contains(account.id) {
+            marker = account.id.clone()
+            r.switched.insert(marker.clone(), now)
+            event = announcement(input, marker, account.label, .Null)
+        }
+        answer.push("action", .Str("use-credential"))
+        answer.push("credentialID", .Str(account.id.clone()))
+        answer.push("resetAt", parse(std.json.encode(until)))
+    } else {
+        let model = fallback(settings)
+        if model.is_null() || (text(model, "providerID") == input.provider && text(model, "id") == input.model) {
+            return parse(r#"{"action":"none","exhausted":true}"#)
+        }
+        event = announcement(input, "", "", model)
+        answer.push("action", .Str("switch-model"))
+        answer.push("model", model)
+    }
+    r.hold = token.clone()
+    r.tickets.insert(token.clone(), Ticket {
+        opened: now, session: input.session.clone(), marker: marker, announcement: event,
+    })
+    answer.push("ticket", .Str(token.clone()))
+    answer.finish()
+}
+
+pub struct Reply {
+    pub status: u64 = 200
+    pub body: std.json.Value
+    pub event: std.json.Value = .Null
+}
+
+priv fn settle(mut r: Runtime, token: str, applied: bool, borrowed: bool) -> Reply {
+    let .Some(t) = r.tickets.remove(token) else { return Reply { body: parse(r#"{"settled":false}"#) } }
+    if r.hold == token { r.hold = "" }
+    let reply = Reply { body: parse(r#"{"settled":true}"#) }
+    if !applied {
+        if t.marker != "" && r.switched.lookup(t.marker) == .Some(t.opened) {
+            let _ = r.switched.remove(t.marker)
+            let _ = r.settled.remove(pair(t.session, t.marker))
+        }
+    } else if t.announcement.is_object() {
+        let event = std.json.object()
+        event.push("type", .Str("openchamber:limit-failover"))
+        let props = std.json.object()
+        for key in ["kind", "sessionId", "providerId", "fromAccount", "toAccount", "modelId", "toProviderId", "toModelId"] {
+            if t.announcement.get_view(key).is_some() { props.push(key, field(t.announcement, key)) }
+        }
+        if t.marker != "" { props.push("borrowed", .Bool(borrowed)) }
+        event.push("properties", props.finish())
+        reply.event = event.finish()
+    }
+    reply
+}
+
+pub fn Runtime.disconnected(mut r: Runtime, reply: Reply) {
+    let ticket = text(reply.body, "ticket")
+    if ticket != "" { let _ = settle(mut r, ticket, false, false) }
+}

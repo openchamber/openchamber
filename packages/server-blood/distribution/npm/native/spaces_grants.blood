@@ -1,0 +1,109 @@
+namespace core
+
+priv fn grant_equal(c: Call, a: u64, b: u64, fields: [str]) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for field in fields {
+        if !core.napi.js_same(c.env, spaces_optional(c, a, field)?, spaces_optional(c, b, field)?)? { return false }
+    }
+    true
+}
+
+priv fn grant_same_list(c: Call, a: u64, b: u64, field: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let left = spaces_optional(c, a, field)?
+    let right = spaces_optional(c, b, field)?
+    let n: u32 = if core.napi.js_truthy(c.env, left)? { core.napi.js_len(c.env, left)? } else { 0 }
+    if !core.napi.js_truthy(c.env, right)? { return n == 0 }
+    if core.napi.js_len(c.env, right)? != n { return false }
+    for i in 0..n.to_u64() {
+        if !core.napi.js_same(c.env, core.napi.js_at(c.env, left, i.to_u32())?, core.napi.js_at(c.env, right, i.to_u32())?)? { return false }
+    }
+    true
+}
+
+priv fn grant_subscope(c: Call, a: u64, b: u64, field: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let left = spaces_optional(c, a, field)?
+    let right = spaces_optional(c, b, field)?
+    if !core.napi.js_truthy(c.env, left)? { return !core.napi.js_truthy(c.env, right)? }
+    if !core.napi.js_truthy(c.env, right)? { return false }
+    match field {
+        "oauth" => grant_equal(c, left, right, ["authorizeUrl", "tokenUrl"])?,
+        "sourceControl" => grant_equal(c, left, right, ["custom"])? && grant_same_list(c, left, right, "defaultInstances")?,
+        "sessionEvents" => grant_equal(c, left, right, ["content"])? && grant_same_list(c, left, right, "events")?,
+        "sessionControl" => grant_equal(c, left, right, ["content"])?,
+        "notifications" => grant_equal(c, left, right, ["kind", "origin"])?,
+        "tracker" => grant_equal(c, c.get(left, "instances")?, c.get(right, "instances")?, ["kind", "origin"])? &&
+            grant_subscope(c, left, right, "oauth")? && grant_same_list(c, left, right, "urls")?,
+        "quota" => grant_same_list(c, left, right, "providers")?,
+        "links" => grant_equal(c, left, right, ["action", "origin", "identifier"])? &&
+            grant_same_list(c, left, right, "keys")? && grant_same_list(c, left, right, "urls")?,
+        _ => false
+    }
+}
+
+priv fn grant_widgets(c: Call, a: u64, b: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let old = spaces_optional(c, a, "inlineWidgets")?
+    let new = c.get(b, "inlineWidgets")?
+    if !core.napi.js_truthy(c.env, old)? { return false }
+    let count = core.napi.js_len(c.env, old)?
+    if !core.napi.js_truthy(c.env, new)? { return count == 0 }
+    if count != core.napi.js_len(c.env, new)? { return false }
+    let separator = c.string("\n")?
+    for i in 0..count.to_u64() {
+        let left = core.napi.js_at(c.env, old, i.to_u32())?
+        let right = core.napi.js_at(c.env, new, i.to_u32())?
+        if !core.napi.js_truthy(c.env, right)? || !grant_equal(c, left, right, ["name", "origin", "identifier", "content"])? ||
+            !grant_same_list(c, left, right, "urls")? { return false }
+        let x = c.method(c.get(left, "args")?, "join", [separator])?
+        let y = c.method(c.get(right, "args")?, "join", [separator])?
+        if !core.napi.js_same(c.env, x, y)? { return false }
+    }
+    true
+}
+
+priv fn guest_granted(c: Call, a: u64, b: u64, kind: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    match kind {
+        "inlineWidgets" => return grant_widgets(c, a, b)?,
+        "links" => return core.napi.js_truthy(c.env, spaces_optional(c, a, kind)?)? && grant_subscope(c, a, b, kind)?,
+        "network" => return core.napi.js_truthy(c.env, spaces_optional(c, a, "apiOrigin")?)? &&
+            grant_equal(c, a, b, ["apiOrigin"])? && grant_subscope(c, a, b, "oauth")?,
+        "filesystem" | "origins" | "urlSchemes" | "wake" => return core.napi.js_truthy(c.env, spaces_optional(c, a, kind)?)? &&
+            grant_same_list(c, a, b, kind)?,
+        "service" | "transcript" | "sessionControl" => {},
+        _ => return true
+    }
+    let left = spaces_optional(c, a, "service")?
+    if !core.napi.js_truthy(c.env, left)? { return false }
+    let right = c.get(b, "service")?
+    if kind == "sessionControl" {
+        return core.napi.js_truthy(c.env, c.get(left, kind)?)? && grant_subscope(c, left, right, kind)?
+    }
+    if kind == "transcript" {
+        let events = spaces_optional(c, c.get(left, "sessionEvents")?, "content")?
+        let control = spaces_optional(c, c.get(left, "sessionControl")?, "content")?
+        return (core.napi.js_truthy(c.env, events)? || core.napi.js_truthy(c.env, control)?) &&
+            grant_subscope(c, left, right, "sessionEvents")? && grant_subscope(c, left, right, "sessionControl")?
+    }
+    for field in ["exec", "sockets", "schedule"] {
+        if !grant_same_list(c, left, right, field)? { return false }
+    }
+    for field in ["keepRunning", "mentions"] {
+        if core.napi.js_truthy(c.env, c.get(left, field)?)? != core.napi.js_truthy(c.env, spaces_optional(c, right, field)?)? { return false }
+    }
+    for field in ["sourceControl", "sessionEvents", "notifications", "tracker", "quota", "sessionControl"] {
+        if !grant_subscope(c, left, right, field)? { return false }
+    }
+    true
+}
+
+pub fn guest_target(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(guest_granted(c, c.arg(0), c.arg(1), "network")?)
+}
+
+pub fn guest_grants(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let granted = c.arg(0)
+    let result: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, granted)?.to_u64() {
+        let entry = core.napi.js_at(c.env, granted, i.to_u32())?
+        if guest_granted(c, c.arg(1), c.arg(2), c.text(entry)?)? { result.push(entry) }
+    }
+    core.napi.js_list(c.env, result)?
+}

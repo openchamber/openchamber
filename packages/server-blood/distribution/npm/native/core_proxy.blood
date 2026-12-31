@@ -1,0 +1,123 @@
+namespace core
+
+priv fn gateway_class(c: Call, code: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !(core.napi.js_type(c.env, code)? is .Text) { return "" }
+    match c.text(code)? {
+        "ECONNREFUSED" => "connection_refused",
+        "ECONNRESET" => "connection_reset",
+        "ETIMEDOUT" | "ESOCKETTIMEDOUT" => "timeout",
+        "ENOTFOUND" | "EAI_AGAIN" => "dns_failed",
+        _ => "",
+    }
+}
+
+pub fn core_gateway_class_of(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = gateway_class(c, c.cfg_opt(c.arg(0), "code")?)?
+    if name == "" { c.undefined() } else { c.string(name)? }
+}
+
+priv fn gateway_text(c: Call, read: u64, error: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.call(read, c.undefined(), [c.cfg_opt(error, "message")?])?
+}
+
+priv fn gateway_failure_class(c: Call, error: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = gateway_class(c, c.cfg_opt(error, "code")?)?
+    if name == "" { name = gateway_class(c, c.cfg_opt(c.cfg_opt(error, "cause")?, "code")?)? }
+    if name == "" { "error" } else { name }
+}
+
+// Reading a hostile error can throw; the log line then keeps whatever was read before it.
+priv fn gateway_details(c: Call, error: u64, read: u64, out: u64, timed: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !timed { c.set(out, "kind", c.string(gateway_failure_class(c, error)?)?)? }
+    let message = gateway_text(c, read, error)?
+    if !missing_value(c, message)? { c.set(out, "message", message)? }
+    c.set(out, "cause", gateway_text(c, read, c.cfg_opt(error, "cause")?)?)?
+}
+
+pub fn core_gateway_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let verb = c.arg(0)
+    let known = c.cis(verb, "GET")? || c.cis(verb, "POST")? || c.cis(verb, "PUT")? || c.cis(verb, "PATCH")? || c.cis(verb, "DELETE")?
+    let method = if known { c.text(verb)? } else { "OTHER" }
+    let timed = c.ct(c.arg(4))?
+    let out = c.co(["kind", "message", "cause"], [c.string(if timed { "timeout" } else { "error" })?, c.string("unavailable")?, c.null()])?
+    gateway_details(c, c.arg(3), c.arg(5), out, timed) catch { core.napi.Thrown { .. } => { let _ = core.napi.js_catch(c.env) } }
+    let message = c.text(c.get(out, "message")?)?
+    let cause = c.get(out, "cause")?
+    let tail = ""
+    if c.ct(cause)? && c.text(cause)? != message { tail = " cause=\"${c.text(cause)?}\"" }
+    c.string("method=$method route=${c.text(c.arg(1))?} function=${c.text(c.arg(2))?} class=${c.text(c.get(out, "kind")?)?} message=\"$message\"$tail")?
+}
+
+pub fn core_gateway_timeout(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let code = c.cfg_opt(c.arg(0), "code")?
+    if c.cis(code, "ETIMEDOUT")? || c.cis(code, "ESOCKETTIMEDOUT")? { return c.boolean(true) }
+    let message = c.cfg_opt(c.arg(0), "message")?
+    if !(core.napi.js_type(c.env, message)? is .Text) { return c.boolean(false) }
+    let text = c.text(c.method(message, "toLowerCase", [])?)?
+    c.boolean(text.contains("timeout") || text.contains("timed out"))
+}
+
+pub fn core_gateway_target(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !(core.napi.js_type(c.env, c.arg(0))? is .Text) { return c.null() }
+    let text = c.method(c.arg(0), "trim", [])?
+    if !c.ct(text)? { return c.null() }
+    c.method(text, "replace", [c.cre("/+$", "")?, c.string("")?])?
+}
+
+priv fn gateway_filled(c: Call, body: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    match core.napi.js_type(c.env, body)? {
+        .Text => c.ct(body)?,
+        .Object => {
+            if core.napi.js_is_array(c.env, body)? { core.napi.js_len(c.env, body)? > 0 } else { folder_keys(c, body)?.len() > 0 }
+        }
+        _ => true,
+    }
+}
+
+pub fn core_gateway_body(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let method = c.arg(0)
+    let body = c.arg(1)
+    let none = c.string("")?
+    if c.cis(method, "GET")? || c.cis(method, "HEAD")? || missing_value(c, body)? { return none }
+    if !c.ct(c.arg(3))? && !gateway_filled(c, body)? { return none }
+    let kind = c.text(c.method(c.arg(2), "toLowerCase", [])?)?
+    if kind.contains("application/json") { return c.string("json")? }
+    if kind.contains("application/x-www-form-urlencoded") { return c.string("form")? }
+    if core.napi.js_type(c.env, body)? is .Text { c.string("text")? } else { none }
+}
+
+pub fn core_gateway_form(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let body = c.arg(0)
+    if !(core.napi.js_type(c.env, body)? is .Object) { return c.string(c.cs(body)?)? }
+    for key in folder_keys(c, body)? {
+        let value = c.get(body, c.text(key)?)?
+        let rows = if core.napi.js_is_array(c.env, value)? { value } else { core.napi.js_list(c.env, [value])? }
+        for entry in folder_rows(c, rows)? {
+            if missing_value(c, entry)? { continue }
+            let _ = c.method(c.arg(1), "append", [key, c.string(c.cs(entry)?)?])?
+        }
+    }
+    c.method(c.arg(1), "toString", [])?
+}
+
+// Returns the failed checkout, true when every folder is usable, or null to keep waiting.
+pub fn core_gateway_gate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ready = true
+    for row in folder_rows(c, c.arg(0))? {
+        let status = c.get(row, "status")?
+        if c.cis(status, "failed")? { return row }
+        let phase = c.get(row, "phase")?
+        if !c.cis(status, "ready")? && !c.cis(phase, "git-ready")? && !c.cis(phase, "setup-ready")? { ready = false }
+    }
+    if ready { c.boolean(true) } else { c.null() }
+}
+
+pub fn core_gateway_session(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let page = c.arg(0)
+    if !core_record(c, page)? { return c.null() }
+    let data = c.get(page, "data")?
+    let wrapped = core.napi.js_type(c.env, data)? is .Object
+    let session = if wrapped { data } else { page }
+    if !(core.napi.js_type(c.env, c.get(session, "id")?)? is .Text) { return c.null() }
+    c.co(["session", "wrapped"], [session, c.boolean(wrapped)])?
+}

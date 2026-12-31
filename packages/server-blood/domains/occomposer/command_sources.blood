@@ -1,0 +1,104 @@
+namespace occomposer
+
+priv fn known(path: str) -> std.json.Value { if path.is_empty() { .Null } else { .Str(path.clone()) } }
+
+priv fn names_of(fields: std.json.Value) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for key in keys_of(fields) { out.push(.Str(key.clone())) }
+    .List { items: out.items }
+}
+
+priv struct CommandFile {
+    path: str = ""
+    target: str = ""
+    scope: str = ""
+    present: bool = false
+}
+
+priv fn command_bound(p: Paths, scope: str) -> str {
+    if scope == "user" { p.config.clone() } else if p.worktree.is_empty() { p.directory.clone() } else { p.worktree.clone() }
+}
+
+priv fn command_target(p: Paths, scope: str, path: str) -> str needs { std.sys.Fs } fails { Error } {
+    let bound = command_bound(p, scope)
+    let target = std.sys.Fs.resolve(path) ?? fail Error {}
+    if !target.starts_with("$bound/") || target.contains("/.git/") || !target.ends_with(".md") { fail Error {} }
+    target
+}
+
+// Keep the visible name for metadata and deletion. Writes follow the link.
+priv fn md_place(p: Paths, root: str, name: str) -> CommandFile needs { std.sys.Fs } fails { Error } {
+    let candidate = CommandFile { scope: if root == p.config { "user" } else { "project" } }
+    for dir in ["commands", "command"] {
+        let path = "$root/$dir/$name.md"
+        let target = command_target(p, candidate.scope, path)?
+        let present = exists(target)?
+        if present || dir == "commands" {
+            candidate.path = path.clone()
+            candidate.target = target.clone()
+            candidate.present = present
+        }
+        if present { break }
+    }
+    candidate
+}
+
+priv fn file_place(place: CommandFile) -> std.json.Value {
+    let out = std.json.object()
+    out.push("exists", .Bool(place.present))
+    out.push("path", known(place.path))
+    out.finish()
+}
+
+// Web names a file for a command that no config defines too: the custom one,
+// then the project's, then the user's.
+priv fn config_place(p: Paths) -> str needs { std.sys.Fs } fails { Error } {
+    if !p.custom.is_empty() { return p.custom.clone() }
+    if !p.directory.is_empty() {
+        for file in [".opencode/opencode.json", ".opencode/opencode.jsonc", "opencode.json", "opencode.jsonc"] {
+            let path = "${p.directory}/$file"
+            if follow(p.directory, path)?.is_some() { return path }
+        }
+        return "${p.directory}/.opencode/opencode.json"
+    }
+    let base = "${p.config}/opencode.json"
+    if follow(p.config, base)?.is_none() && follow(p.config, "${base}c")?.is_some() { return "${base}c" }
+    base
+}
+
+priv fn command_sources(p: Paths, name: str) -> Reply needs { std.sys.Fs } fails { Error } {
+    valid_entity(name)?
+    let project = if p.directory.is_empty() { CommandFile {} } else { md_place(p, "${p.directory}/.opencode", name)? }
+    let user = md_place(p, p.config, name)?
+    let json = lookup(layers(p)?, "commands", name)?
+    let md = if project.present || user.present { command(p, name)? } else { Source {} }
+
+    let written = std.json.object()
+    written.push("exists", .Bool(project.present || user.present))
+    written.push("path", known(md.path))
+    written.push("scope", known(md.scope))
+    written.push("legacy", .Bool(md.legacy))
+    written.push("fields", names_of(entity(md.fields, md.body)))
+
+    let defined = json.kind != "none"
+    let config = std.json.object()
+    config.push("exists", .Bool(defined))
+    config.push("path", .Str(if defined { json.path.clone() } else { config_place(p)? }))
+    config.push("scope", known(json.scope))
+    config.push("sectionKey", if !defined { .Null } else { .Str(if json.legacy { "command" } else { "commands" }) })
+    config.push("legacy", .Bool(json.legacy))
+    config.push("fields", names_of(entity(json.fields, "")))
+
+    let sources = std.json.object()
+    sources.push("md", written.finish())
+    sources.push("json", config.finish())
+    sources.push("projectMd", file_place(project))
+    sources.push("userMd", file_place(user))
+
+    let out = std.json.object()
+    out.push("name", .Str(name.clone()))
+    out.push("sources", sources.finish())
+    out.push("scope", known(if md.scope.is_empty() { json.scope } else { md.scope }))
+    out.push("isBuiltIn", .Bool(!project.present && !user.present && !defined))
+    Reply { json: out.finish().encode() }
+}

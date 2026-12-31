@@ -1,0 +1,7 @@
+git.publicationTips git_publication_tips call
+git.lfsArgs git_lfs_args call
+git.lfsHeaders git_lfs_headers call
+git.lfsContext git_lfs_context call
+git.objectAuthority git_object_authority call
+git.objectFailure git_object_failure call
+git.objectContext git_object_context call

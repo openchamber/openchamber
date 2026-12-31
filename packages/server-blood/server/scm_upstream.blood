@@ -1,0 +1,204 @@
+namespace server
+
+// Reads the fork parent of the bound repository. The host-supplied grant
+// selects the peer; a provider response can only name a repository on it.
+priv struct UpGrant {
+    binding: ScmBinding
+    raw: str
+    peer: str
+}
+
+priv struct UpName {
+    owner: str
+    name: str
+    url: str
+}
+
+priv fn up_get(u: UpGrant, url: str, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<std.json.Value>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let g = std.json.decode<ScmGrant>(u.raw) ?? return .None
+    if g.binding != u.binding || !gl_current(g,dir,config,meta,pages) ||
+        (config.scm_fixture && u.binding.provider == "github" && result_raw(dir,"github-peer.json") != .Some(u.peer.clone())) { return .None }
+    let request = http.ClientRequest.get(url)
+    let reply = so_send(g,dir,config,request.with_max_response_bytes(262144).with_timeout(http.ClientTimeout {
+        total_ms: 5000, connect_ms: 1000, headers_ms: 4000
+    })) ?? return .None
+    if reply.status != 200 { return .None }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .None
+    if !doc.is_object() || !answer_unique(doc) { return .None }
+    .Some(move doc)
+}
+
+priv fn up_identity(b: ScmBinding) -> str {
+    "\"provider\":${std.json.encode(b.provider)},\"instance\":${std.json.encode(b.instance)}"
+}
+
+priv fn up_reply(b: ScmBinding, project: str) -> str {
+    let fork = project != "null"
+    "{\"identity\":{${up_identity(b)}},\"isFork\":$fork,\"upstream\":$project}"
+}
+
+priv fn up_id(row: std.json.Value) -> Option<u64> {
+    let id = (row.get("id") ?? .Null).as_u64()?
+    if id > 9007199254740991 { return .None }
+    .Some(id)
+}
+
+// `path` is already lowercase. Repository hosts compare paths without case.
+priv fn up_on(url: str, instance: str, path: str) -> bool {
+    let value = std.text.ascii_lower_str(url)
+    let root = "${std.text.ascii_lower_str(instance)}/$path"
+    value == root || value == "$root/" || value == "$root.git"
+}
+
+priv fn up_related(row: std.json.Value) -> Option<UpName> {
+    let owner = field_text(row.get("owner") ?? .Null,"login")
+    let name = field_text(row,"name")
+    if !scm_project_part(owner) || !scm_project_part(name) { return .None }
+    .Some(UpName { owner: owner.clone(), name: name.clone(), url: field_text(row,"html_url") })
+}
+
+priv fn up_same(item: UpName, owner: str, name: str) -> bool {
+    item.owner.eq_ignore_ascii_case(owner) && item.name.eq_ignore_ascii_case(name)
+}
+
+// Parent wins over source. Both are skipped when they name the origin itself.
+// An empty owner is a repository without an upstream; `.None` is bad metadata.
+priv fn up_github_parent(b: ScmBinding, doc: std.json.Value) -> Option<UpName> {
+    let fork = (doc.get("fork") ?? .Null).as_bool()?
+    let owner = b.owner.clone()
+    let name = b.repo.clone()
+    if up_related(doc) is .Some(canonical) {
+        owner = canonical.owner.clone()
+        name = canonical.name.clone()
+    }
+    let found = UpName { owner: "", name: "", url: "" }
+    let related = false
+    for key in ["parent","source"] {
+        let row = doc.get(key) ?? .Null
+        if row.is_null() { continue }
+        let item = up_related(row)?
+        related = true
+        if found.owner.is_empty() && !up_same(item,owner,name) {
+            found.owner = item.owner.clone()
+            found.name = item.name.clone()
+            found.url = item.url.clone()
+        }
+    }
+    if fork && !related { return .None }
+    .Some(move found)
+}
+
+priv fn up_github_project(b: ScmBinding, up: UpName, branch: str, sha: str) -> str {
+    let path = "${up.owner}/${up.name}"
+    let url = "https://${b.instance}/$path"
+    if up.url.starts_with("https://") || up.url.starts_with("http://") { url = up.url.clone() }
+    // Only origin exists in a supported checkout. A renamed fork's stale
+    // remote can still be the one that names the parent.
+    let remote = if b.owner == up.owner && b.repo == up.name { "\"origin\"" } else { "null" }
+    let tip = if sha.is_empty() { "null" } else { std.json.encode(sha) }
+    let result = "{${up_identity(b)},\"id\":${std.json.encode(path)},\"owner\":${std.json.encode(up.owner)},\"name\":${std.json.encode(up.name)}"
+    result.push(",\"url\":${std.json.encode(url)},\"defaultBranch\":${std.json.encode(branch)}")
+    result.push(",\"defaultBranchSha\":$tip,\"remoteName\":$remote}")
+    result
+}
+
+priv fn up_github(u: UpGrant, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<str>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let b = u.binding
+    let doc = up_get(u,github_root(b,u.peer),dir,config,meta,pages)?
+    let up = up_github_parent(b,doc)?
+    if up.owner.is_empty() { return .Some(up_reply(b,"null")) }
+    let root = "${github_base(b,u.peer)}/repos/${up.owner}/${up.name}"
+    let info = up_get(u,root,dir,config,meta,pages)?
+    let branch = scm_key(field_text(info,"default_branch"))
+    if branch.is_empty() { return .None }
+    let encoded = ""
+    std.enc.push_percent(mut encoded,"heads/$branch",.Component)
+    let head = up_get(u,"$root/git/ref/$encoded",dir,config,meta,pages)?
+    let sha = field_text(head.get("object") ?? .Null,"sha")
+    .Some(up_reply(b,up_github_project(b,up,branch,sha)))
+}
+
+// Gitea and Forgejo share the repository document.
+priv fn up_gitea_project(b: ScmBinding, row: std.json.Value) -> Option<str> {
+    let id = up_id(row)?
+    let owner = field_text(row.get("owner") ?? .Null,"login")
+    let name = field_text(row,"name")
+    if !scm_project_part(owner) || !scm_project_part(name) { return .None }
+    let path = std.text.ascii_lower_str("$owner/$name")
+    let url = field_text(row,"html_url")
+    if !up_on(url,b.instance,path) { return .None }
+    if !(row.get("clone_url") ?? .Null).is_null() && !up_on(field_text(row,"clone_url"),b.instance,path) { return .None }
+    let result = "{${up_identity(b)},\"id\":\"$id\",\"owner\":${std.json.encode(owner)},\"name\":${std.json.encode(name)},\"url\":${std.json.encode(url)}"
+    result.push(github_optional(row,"clone_url","cloneUrl"))
+    result.push(github_optional(row,"ssh_url","sshUrl"))
+    result.push(github_optional(row,"default_branch","defaultBranch"))
+    result.push("}")
+    .Some(move result)
+}
+
+priv fn up_gitea(u: UpGrant, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<str>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let b = u.binding
+    let api = "${b.instance}/api/v1"
+    let doc = up_get(u,"$api/repos/${b.owner}/${b.repo}",dir,config,meta,pages)?
+    if up_gitea_project(b,doc).is_none() { return .None }
+    let .Some(id) = up_id(doc.get("parent") ?? .Null) else { return .Some(up_reply(b,"null")) }
+    // The embedded parent can be partial. Read it by its stable number.
+    let parent = up_get(u,"$api/repositories/$id",dir,config,meta,pages)?
+    if up_id(parent) != .Some(id) { return .None }
+    .Some(up_reply(b,up_gitea_project(b,parent)?))
+}
+
+priv fn up_gitlab_project(b: ScmBinding, row: std.json.Value) -> Option<str> {
+    let id = gl_id(row,"id")
+    let full = field_text(row,"path_with_namespace")
+    let parts = full.split("/")
+    if id == 0 || parts.len() < 2 { return .None }
+    for part in parts { if !scm_project_part(part) { return .None } }
+    let name = parts[parts.len() - 1].clone()
+    let owner = full[0..full.len() - name.len() - 1].clone()
+    let path = std.text.ascii_lower_str(full)
+    let url = field_text(row,"web_url")
+    if !up_on(url,b.instance,path) { return .None }
+    if !(row.get("http_url_to_repo") ?? .Null).is_null() && !up_on(field_text(row,"http_url_to_repo"),b.instance,path) { return .None }
+    if !(row.get("ssh_url_to_repo") ?? .Null).is_null() {
+        let ssh = std.text.ascii_lower_str(field_text(row,"ssh_url_to_repo"))
+        if !ssh.ends_with(":$path.git") && !(ssh.starts_with("ssh://") && ssh.ends_with("/$path.git")) { return .None }
+    }
+    let result = "{${up_identity(b)},\"id\":\"$id\",\"owner\":${std.json.encode(owner)},\"name\":${std.json.encode(name)},\"url\":${std.json.encode(url)}"
+    result.push(github_optional(row,"http_url_to_repo","cloneUrl"))
+    result.push(github_optional(row,"ssh_url_to_repo","sshUrl"))
+    result.push(github_optional(row,"default_branch","defaultBranch"))
+    result.push("}")
+    .Some(move result)
+}
+
+// `info` is the project gl_execute has just read for the pinned grant.
+priv fn up_gitlab(g: ScmGrant, info: std.json.Value, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<str>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let b = g.binding
+    if gl_id(info,"id") != g.projectId || field_text(info,"path_with_namespace") != "${b.owner}/${b.repo}" ||
+        up_gitlab_project(b,info).is_none() { return .None }
+    let fork = info.get("forked_from_project") ?? .Null
+    if fork.is_null() { return .Some(up_reply(b,"null")) }
+    let id = gl_id(fork,"id")
+    if id == 0 { return .None }
+    let parent = gl_call(g,"$id",.Get,.Null,dir,config,meta,pages)?
+    if gl_id(parent,"id") != id { return .None }
+    .Some(up_reply(b,up_gitlab_project(b,parent)?))
+}
+
+priv fn up_execute(u: UpGrant, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> ScmReply
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let result = if u.binding.provider == "github" { up_github(u,dir,config,meta,pages) }
+        else { up_gitea(u,dir,config,meta,pages) }
+    let .Some(body) = result else { return scm_error(502,"MALFORMED_PROVIDER_RESPONSE") }
+    ScmReply { status: 200, json: body }
+}

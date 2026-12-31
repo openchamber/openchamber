@@ -1,0 +1,201 @@
+namespace core
+
+priv fn squad_proof(c: Call, report: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_nonempty(c, report, "evidence")? || squad_nonempty(c, report, "artifacts")?
+}
+
+priv fn squad_check_report(c: Call, task: u64, report: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let assigned = squad_nonempty(c, report, "tasks")?
+    let question = dispatch_flag(c, report, "question")?
+    let state = squad_read(c, report, "state")?
+    if dispatch_flag(c, task, "replyTo")? && (assigned || (question && dispatch_flag(c, report, "target")? && !pool_is(c, report, "target", "owner")?)) { squad_fail(c, "A read-only reply cannot assign tasks or request another role. Ask the owner instead.")? }
+    if state == "progress" || state == "waiting" { return }
+    if state == "needs-decision" && !question { squad_fail(c, "Include the question for the owner")? }
+    let outcome = squad_fallback(c, report, "outcome", "")?
+    if squad_nonempty(c, report, "decisions")? || question || state == "failed" || outcome == "blocked" { return }
+    let more = squad_has_phase(c, task)?
+    if outcome == "ready" && !more { squad_fail(c, "This is the final phase. Report pass, fail or partial")? }
+    if more && (outcome.is_empty() || outcome == "pass") { squad_fail(c, "Report ready when this phase is complete")? }
+    let required = dispatch_flag(c, c.get(task, "attempt")?, "reportRequired")?
+    let verify = dispatch_flag(c, task, "verifies")?
+    let legacy = dispatch_flag(c, task, "legacyVerify")?
+    if (verify || (legacy && required)) && outcome.is_empty() { squad_fail(c, "Verification needs an explicit outcome")? }
+    let findings = squad_nonempty(c, report, "findings")?
+    if (verify || legacy) && outcome == "pass" && findings { squad_fail(c, "Report open verification findings as fail or partial")? }
+    if squad_proof(c, report)? { return }
+    if required && !assigned && !findings && outcome != "fail" && outcome != "partial" { squad_fail(c, "Provide evidence for completed work")? }
+    if (verify || legacy || dispatch_flag(c, task, "requireAcceptance")?) && outcome == "pass" { squad_fail(c, "Verification needs evidence")? }
+}
+
+pub fn squad_validate_report(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_check_report(c, c.arg(0), c.arg(1))?
+    c.undefined()
+}
+
+priv fn squad_report_failure(c: Call, pool: u64, task: u64, report: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_check_report(c, task, report)?
+    let state = squad_read(c, report, "state")?
+    let outcome = squad_read(c, report, "outcome")?
+    if state == "waiting" || state == "progress" { return c.string("The worker stopped before its final report.")? }
+    if state == "failed" { return c.get(report, "summary")? }
+    if dispatch_flag(c, report, "question")? { return c.get(report, "question")? }
+    if outcome == "blocked" || state == "needs-decision" { return c.get(report, "summary")? }
+    if squad_nonempty(c, report, "tasks")? { return c.undefined() }
+    if pool_is(c, task, "key", "discovery")? && pool_is(c, task, "role", "discover")? && squad_items(c, pool)?.len() == 1 { return c.string("Discovery returned no work. What should the squad investigate?")? }
+    if !squad_proof(c, report)? && !squad_nonempty(c, report, "decisions")? && !squad_nonempty(c, report, "findings")? && outcome != "fail" && outcome != "partial" { return c.string("The worker returned no evidence. What proof should it provide?")? }
+    c.undefined()
+}
+
+priv fn squad_close_attempt(c: Call, report: u64, failure: u64, idle: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = squad_port(c, "closeAttempt", [c.arg(1), c.arg(2), report, failure, c.arg(5), idle, c.arg(7)])?
+}
+
+priv fn squad_resolve_attempt(c: Call, pool: u64, task: u64, report: u64, resolution: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let reason = c.get(resolution, "reason")?
+    squad_remove(c, task, "outcome")?
+    c.set(task, "accepted", c.boolean(false))?
+    squad_close_attempt(c, report, c.string("Stopped by the owner: ${c.text(reason)?}")?, c.arg(6))?
+    c.set(task, "reason", reason)?
+    if pool_is(c, resolution, "decision", "cancel")? {
+        squad_set_text(c, task, "state", "cancelled")?
+        let _ = squad_port(c, "readdressPending", [pool, task])?
+        let author = squad_author(c, pool, task)?
+        if pool_is(c, author, "outcome", "pass")? { squad_acceptance(c, pool, author)? }
+        squad_cancel_branch(c, pool, task, reason)?
+    } else {
+        squad_requeue(c, task)?
+        squad_decision_log(c, task, squad_read(c, resolution, "decision")?, reason, c.get(pool, "owner")?)?
+    }
+}
+
+priv fn squad_last_reply(c: Call, task: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let closed = squad_history(c, task)?
+    if squad_truth(c, closed)? && squad_truth(c, c.arg(3))? { c.set(closed, "lastReply", squad_port(c, "lastReplyExcerpt", [c.arg(3)])?)? }
+}
+
+priv fn squad_save_report(c: Call, pool: u64, task: u64, report: u64, failure: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in ["summary", "evidence", "findings", "artifacts"] { c.set(task, key, c.get(report, key)?)? }
+    let question = c.get(report, "question")?
+    if squad_truth(c, failure)? && !squad_same(c, question, failure)? { return false }
+    let source = c.get(task, "key")?
+    let tasks = c.get(report, "tasks")?
+    if !dispatch_flag(c, pool, "requests")? { squad_new_tasks(c, pool, tasks, source)? }
+    else if squad_same(c, task, squad_manager(c, pool)?)? && other_length(c, tasks)? > 0 {
+        let added: Vec<u64> = []
+        for row in squad_rows(c, tasks)? { if !squad_truth(c, squad_lookup(c, pool, c.get(row, "key")?)?)? { added.push(row) } }
+        squad_new_tasks(c, pool, core.napi.js_list(c.env, added)?, source)?
+    }
+    if !squad_truth(c, question)? || !squad_same(c, question, failure)? { return false }
+    c.set(task, "continueAfterQuestion", c.boolean(true))?
+    if !dispatch_flag(c, report, "target")? || pool_is(c, report, "target", "owner")? { return false }
+    let id = c.string("help-${c.text(squad_port(c, "randomUUID", [])?)?}")?
+    squad_add(c, c.get(task, "dependsOn")?, id)?
+    let helper = squad_obj(c, ["key", "brief", "role", "dependsOn", "resources"], [id, question, c.get(report, "target")?, squad_array(c)?, squad_array(c)?])?
+    squad_new_tasks(c, pool, core.napi.js_list(c.env, [helper])?, source)?
+    squad_requeue(c, task)?
+    true
+}
+
+priv fn squad_complete(c: Call, pool: u64, task: u64, report: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_set_text(c, task, "state", "done")?
+    let key = c.get(task, "key")?
+    let all = c.get(pool, "tasks")?
+    let check = squad_truth(c, pool_verifier(c, all, key)?)?
+    let pass = pool_is(c, task, "outcome", "pass")?
+    let required = dispatch_flag(c, task, "requireAcceptance")?
+    let accepted = pass && !required && !check
+    c.set(task, "accepted", c.boolean(accepted))?
+    let author = squad_author(c, pool, task)?
+    let verified = squad_truth(c, author)? && !dispatch_flag(c, author, "closed")?
+    if verified {
+        c.set(author, "accepted", c.boolean(accepted && !dispatch_flag(c, author, "requireAcceptance")?))?
+        if pool_is(c, task, "outcome", "fail")? {
+            let lines: Vec<str> = [squad_fallback(c, task, "summary", "")?]
+            for row in squad_rows(c, c.get(task, "findings")?)? { lines.push("${squad_read(c, row, "id")?}: ${squad_read(c, row, "title")?}. ${squad_read(c, row, "detail")?}") }
+            if squad_rework(c, author, task, squad_cut(c, c.string(std.text.join(lines, "\n"))?, 8000.0)?, false)? { return }
+        }
+    }
+    let member = dispatch_flag(c, pool, "requests")? && !dispatch_flag(c, task, "replyTo")? && !squad_same(c, task, squad_manager(c, pool)?)?
+    let reserved = member && squad_lead(c, pool, task)?
+    if member {
+        let request = squad_pending_request(c, pool)?
+        if squad_truth(c, request)? { c.set(request, "memberEvent", c.boolean(true))? }
+        if !reserved && (!pass || squad_nonempty(c, task, "findings")? || squad_nonempty(c, report, "tasks")?) { c.set(pool, "changedInstructions", c.boolean(true))? } else { squad_progress(c, pool)? }
+    }
+    if !pass {
+        let held = for row in squad_items(c, pool)? {
+            if squad_includes(c, pool_deps(c, all, row)?, key)? && !pool_satisfied(c, all, row, key, task)? { break true }
+        } else { false }
+        if verified || reserved || held { squad_correction(c, pool, task, false)? }
+    } else if required && !check { squad_acceptance(c, pool, task)? }
+    if verified && accepted && dispatch_flag(c, author, "requireAcceptance")? { squad_acceptance(c, pool, author)? }
+    let _ = squad_port(c, "readdressPending", [pool, task])?
+    squad_finish(c, pool)?
+}
+
+pub fn squad_settle(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.arg(1)
+    let task = c.arg(2)
+    let attempt = c.get(task, "attempt")?
+    let stopping = pool_is(c, pool, "state", "stopping")?
+    let resolution = pref_get(c, attempt, "resolution")?
+    let report = pref_get(c, attempt, "report")?
+    let failure = c.arg(4)
+    if !stopping && squad_truth(c, resolution)? && !pool_is(c, resolution, "decision", "finish")? {
+        squad_resolve_attempt(c, pool, task, report, resolution)?
+        return c.undefined()
+    }
+    if squad_truth(c, squad_port(c, "parkCoordinator", [pool, task, report, failure, c.arg(5), c.arg(6), c.arg(7)])?)? {
+        squad_last_reply(c, task)?
+        return c.undefined()
+    }
+    let stall = pref_get(c, attempt, "providerStall")?
+    if squad_truth(c, stall)? && !squad_truth(c, report)? && !stopping {
+        failure = squad_port(c, "providerFailure", [stall])?
+        let resume = !dispatch_flag(c, task, "providerRetry")? && squad_truth(c, c.arg(6))?
+        let count = pool_number(c, task, "reworks")?
+        let fresh = !pool_is(c, task, "providerRetry", "fresh")? && count < squad_max_rework(c, task, c.undefined())?
+        if resume || fresh {
+            c.set(task, "continuation", c.get(stall, "continuation")?)?
+            squad_close_attempt(c, c.undefined(), failure, if resume { c.arg(6) } else { c.undefined() })?
+            squad_set_text(c, task, "providerRetry", if resume { "resume" } else { "fresh" })?
+            if !resume { squad_put(c, task, "reworks", count + 1.0)? }
+            squad_requeue(c, task)?
+            return c.undefined()
+        }
+    }
+    squad_clear(c, task, ["providerRetry", "continuation"])?
+    if !squad_truth(c, report)? && dispatch_flag(c, attempt, "reportRequired")? { failure = dispatch_default(c, failure, c.string("The worker ended without submitting a final report. What should it retry?")?)? }
+    if !squad_truth(c, failure)? && !stopping {
+        if !squad_truth(c, report)? {
+            let parsed = squad_port(c, "readReport", [c.arg(3)])?
+            if !dispatch_flag(c, parsed, "success")? { core.napi.js_throw(c.env, c.get(parsed, "error")?)? }
+            report = c.get(parsed, "data")?
+        }
+        failure = squad_report_failure(c, pool, task, report)?
+    }
+    c.set(task, "outcome", if squad_truth(c, failure)? { c.undefined() } else { squad_with(c, report, "outcome", c.string("pass")?)? })?
+    c.set(task, "accepted", c.boolean(false))?
+    if stopping { squad_remove(c, task, "outcome")? }
+    let answered = dispatch_flag(c, attempt, "questionAnswered")?
+    if squad_nonempty(c, report, "knowledge")? { let _ = squad_port(c, "remember", [pool, c.get(report, "knowledge")?, task])? }
+    squad_close_attempt(c, report, failure, c.arg(6))?
+    if !squad_truth(c, report)? { squad_last_reply(c, task)? }
+    if stopping {
+        squad_set_text(c, task, "state", "cancelled")?
+        squad_finish(c, pool)?
+        return c.undefined()
+    }
+    if squad_truth(c, report)? && squad_save_report(c, pool, task, report, failure)? { return c.undefined() }
+    if squad_truth(c, failure)? {
+        if answered { squad_requeue(c, task)?
+            return c.undefined()
+        }
+        squad_set_text(c, task, "state", "blocked")?
+        if !dispatch_flag(c, task, "question")? || !squad_same(c, c.get(task, "question")?, pref_get(c, report, "question")?)? { squad_ask_blocked(c, pool, task, failure)? }
+    } else if pool_is(c, task, "outcome", "ready")? {
+        squad_put(c, task, "phaseIndex", pool_number(c, task, "phaseIndex")? + 1.0)?
+        squad_requeue(c, task)?
+    } else { squad_complete(c, pool, task, report)? }
+    c.undefined()
+}

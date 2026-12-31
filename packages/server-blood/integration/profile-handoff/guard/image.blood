@@ -1,0 +1,6 @@
+namespace ownerguard
+
+/// Pinned at image build. Never read from the environment or arguments.
+priv const BUN: str = "/opt/openchamber/libexec/owner-bun"
+
+priv const LOAD: str = "/opt/openchamber/packages/server-blood/load.cjs"

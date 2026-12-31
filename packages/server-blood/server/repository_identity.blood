@@ -1,0 +1,98 @@
+namespace server
+
+// A repository keeps its ID when the device number changes after a remount.
+// Web shares these files, their format and their lock, so either server can
+// create a record and the other must read it.
+priv fn identity_record(ids: str, name: str) -> Option<std.json.Value> needs { std.sys.Fs, std.os.Libc } {
+    if repo_missing(ids) { return .Some(.Null) }
+    if std.os.target() is .Windows {
+        if private_directory(ids).path.is_empty() { return .None }
+    } else {
+        // Web creates this folder with the umask. The profile above it is private.
+        let info = std.os.lstat(ids) ?? return .None
+        if directory(ids).is_empty() || std.sys.stat_meta(info).kind != .Dir ||
+            std.os.current_euid() != .Some(std.sys.stat_uid(info)) { return .None }
+    }
+    let path = "$ids/$name"
+    if repo_missing(path) { return .Some(.Null) }
+    let record = std.json.Value.parse(repo_text(path) ?? return .None) ?? return .None
+    let ino = field_text(record,"ino")
+    let id = field_text(record,"repositoryId")
+    if !answer_unique(record) || record.len() != 4 || (record.get("version") ?? .Null).as_u64() != .Some(1) ||
+        ino.is_empty() || id.len() != 48 || !id.starts_with("repo_") ||
+        ((record.get("birthtimeMs") ?? .Null).as_f64() ?? return .None) <= 0.0 { return .None }
+    for c in ino.chars() { if c < '0' || c > '9' { return .None } }
+    for c in id[5..].chars() {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') { return .None }
+    }
+    .Some(record)
+}
+
+// Zero when the filesystem has no creation time. With probe, also when that
+// time moves with a write, because then it can't identify the directory.
+priv fn identity_born(dir: str, probe: bool) -> f64 needs { FetchNative } {
+    provide { std.mem.Arena } {
+        let name = std.ffi.CStr.from_str(dir) ?? return 0.0
+        FetchNative.born(name,if probe { 1 } else { 0 })
+    }
+}
+
+priv fn identity_same(record: std.json.Value, ino: u64, born: f64) -> bool {
+    field_text(record,"ino") == "$ino" && (record.get("birthtimeMs") ?? .Null).as_f64() == .Some(born)
+}
+
+priv fn contributor_repository(dir: str, profile: str)
+    -> Option<str> needs { std.sys.Fs, std.os.Libc, FetchNative } {
+    let info = std.os.lstat(dir) ?? return .None
+    let ino = std.sys.stat_ino(info)
+    let legacy = "repo_${fetch_digest("$dir\0${std.sys.stat_dev(info)}\0$ino")}"
+    let ids = "$profile/repository-identities"
+    let name = "${fetch_digest(dir)}.json"
+    let record = identity_record(ids,name)?
+    let born = identity_born(dir,false)
+    if identity_same(record,ino,born) { return .Some(field_text(record,"repositoryId")) }
+    if record.is_null() && born <= 0.0 { return .Some(legacy) }
+    if identity_save(dir,profile,name,ino,legacy) is .Some(id) { return .Some(id) }
+    // Without a record the ID is the one a record would have held, so a busy
+    // lock or a full disk must not refuse the repository.
+    if record.is_null() && identity_record(ids,name) == .Some(.Null) { return .Some(legacy) }
+    .None
+}
+
+// None leaves the store as it was.
+priv fn identity_save(dir: str, profile: str, name: str, ino: u64, legacy: str)
+    -> Option<str> needs { std.sys.Fs, std.os.Libc, FetchNative } {
+    let ids = "$profile/repository-identities"
+    if repo_missing(ids) {
+        let parent = std.os.DirFd.open_dir(profile) ?? return .None
+        defer parent.close_quiet()
+        parent.mkdir_at_bytes(std.bytes.of_str("repository-identities"),0o700) catch {
+            std.os.Errno { code } => { if code != std.os.EEXIST { return .None } }
+        }
+    }
+    let folder = std.os.DirFd.open_dir(ids) ?? return .None
+    defer folder.close_quiet()
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let pin = source_lock_take(folder,"$name.lock")?
+    defer source_lock_release(folder,pin)
+    let record = identity_record(ids,name)?
+    if identity_same(record,ino,identity_born(dir,false)) { return .Some(field_text(record,"repositoryId")) }
+    let born = identity_born(dir,true)
+    if std.sys.stat_ino(std.os.lstat(dir) ?? return .None) != ino || born <= 0.0 { return .None }
+    let time = std.json.encode(born)
+    let id = if record.is_null() { legacy.clone() } else { "repo_${fetch_digest("repository-v3\0$dir\0$ino\0$time")}" }
+    let (pid,nonce) = std.sys.Fs.temp_seed(name)
+    let temp = "$name.$pid.$nonce.tmp"
+    let output = folder.open_at_bytes(std.bytes.of_str(temp),flags,0o600) ?? return .None
+    let saved = false
+    defer { if !saved { folder.unlink_at(temp,0) ?? () } }
+    {
+        defer std.os.close_quiet(move output)
+        std.os.write_all(output,"{\"version\":1,\"ino\":\"$ino\",\"birthtimeMs\":$time,\"repositoryId\":\"$id\"}\n") ?? return .None
+        std.os.sync(output) ?? return .None
+    }
+    ocdirlock.rename_at(folder,temp,folder,name) ?? return .None
+    saved = true
+    folder.sync() ?? ()
+    .Some(id)
+}

@@ -1,0 +1,75 @@
+namespace server
+
+// Only an isolated execution host can provide this service. A process handle,
+// inherited descriptor, HTTP request or replayed event is insufficient.
+priv service ExecuteSource {
+    fn trusted_and_alive(child: ocinvocation.Child) -> bool;
+    fn scope_of(session: str) -> Option<ocinvocation.Scope>;
+    fn cancelled(execution: ocinvocation.Execution) -> bool;
+    fn settings() -> Option<std.json.Value>;
+}
+
+priv struct Executions {
+    registry: ocinvocation.Registry
+    active: Option<ocinvocation.Child> = .None
+    token: str = ""
+}
+
+priv fn executions_new() -> Executions { Executions { registry: ocinvocation.Registry.new() } }
+
+priv fn retire_source(mut state: Executions, child: ocinvocation.Child) {
+    let .Some(current) = state.active else { return }
+    if current.generation != child.generation || current.pid != child.pid || current.owner != child.owner { return }
+    state.registry.retire(child)
+    state.active = .None
+    state.token = ""
+}
+
+priv fn retire_active(mut state: Executions) {
+    if state.active is .Some(child) { retire_source(mut state, child.clone()) }
+}
+
+priv fn attach_source(mut state: Executions, child: ocinvocation.Child, token: str) -> bool needs { ExecuteSource } {
+    if token.len() < 32 || !ExecuteSource.trusted_and_alive(child) || !state.registry.attach(child) { return false }
+    state.active = .Some(child.clone())
+    state.token = token.clone()
+    true
+}
+
+priv fn begin_execute(mut state: Executions, child: ocinvocation.Child, frame: ocinvocation.Execution, authorization: str)
+    -> Result<ocinvocation.Accepted, ocinvocation.Failure> needs { ExecuteSource } {
+    if !ExecuteSource.trusted_and_alive(child) {
+        retire_source(mut state, child)
+        return .Err(.Denied)
+    }
+    let .Some(scope) = ExecuteSource.scope_of(frame.session) else { return .Err(.Denied) }
+    let access = occaller.Access { authority: .Denied, child_token: state.token.clone(), authorization: authorization.clone(),
+        same_machine: true, cancelled: ExecuteSource.cancelled(frame) }
+    state.registry.begin(child, scope, frame, access)
+}
+
+// The only supported dispatch is a synchronous, local projection. Never
+// accept a second body or forward the ticket to the HTTP control route.
+priv fn execute_private(owner: std.sync.Mutex<Executions>, child: ocinvocation.Child,
+    frame: ocinvocation.Execution, authorization: str) -> Result<occaller.Reply, ocinvocation.Failure> needs { ExecuteSource } {
+    let accepted = owner.with { mut state => begin_execute(mut state, child, frame, authorization) }
+    let pending = match accepted {
+        .Ok(value) => value,
+        .Err(reason) => return .Err(reason.clone()),
+    }
+    defer owner.with { mut state => state.registry.end(pending.ticket) }
+    let .Some(doc) = ExecuteSource.settings() else { return .Err(.Denied) }
+    owner.with { mut state =>
+        if !ExecuteSource.trusted_and_alive(child) {
+            retire_source(mut state, child)
+            return .Err(.Denied)
+        }
+        let .Some(fresh) = ExecuteSource.scope_of(frame.session) else { return .Err(.Denied) }
+        if ExecuteSource.cancelled(frame) || !state.registry.current(child, pending.ticket, fresh) ||
+            (doc.get("agentControlToolEnabled") ?? .Bool(true)) != .Bool(true) { return .Err(.Denied) }
+        if pending.call.action != "models.list" || !(pending.call.input.get("target") ?? .Null).is_null() {
+            return .Err(.Refused(occaller.finish(pending.call, .Error(occaller.Failure { status: 501, message: "Action unavailable on this server" }))))
+        }
+        .Ok(occaller.finish(pending.call, .Success(model_preferences(doc))))
+    }
+}

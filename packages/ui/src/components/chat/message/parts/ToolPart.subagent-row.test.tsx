@@ -28,8 +28,6 @@ const themeContext: ThemeContextValue = {
   importTheme: unexpectedThemeChange,
   deleteImportedTheme: unexpectedThemeChange,
   customThemeIds: [],
-  isSystemPreference: false,
-  setSystemPreference: unexpectedThemeChange,
   themeMode: 'light',
   setThemeMode: unexpectedThemeChange,
   lightThemeId: theme.metadata.id,
@@ -152,7 +150,7 @@ const childActivity = (sessionID: string) => ({
   part: { [`${sessionID}-message`]: [{ ...patchPart(['src/child-work.ts']), sessionID, messageID: `${sessionID}-message` }] },
 });
 
-const openButton = (container: HTMLElement) => container.querySelector('button[aria-label="Open Explore subtask"]');
+const openButton = (container: HTMLElement) => container.querySelector('button[aria-label="Open explore subtask"]');
 
 test('a finished subagent is one row with its duration and an open action, never its child activity', async () => {
   await withHarness(parent, false, async (store, container) => {

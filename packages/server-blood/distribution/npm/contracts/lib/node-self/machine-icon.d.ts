@@ -1,0 +1,25 @@
+import { z } from 'zod';
+import type { SettingsDocument } from '../settings/settings-helpers.js';
+export declare const machineIcon: z.ZodEnum<{
+    apple: "apple";
+    cloud: "cloud";
+    container: "container";
+    cpu: "cpu";
+    docker: "docker";
+    globe: "globe";
+    laptop: "laptop";
+    linux: "linux";
+    mini: "mini";
+    monitor: "monitor";
+    "raspberry-pi": "raspberry-pi";
+    server: "server";
+    terminal: "terminal";
+    tower: "tower";
+    windows: "windows";
+}>;
+export type MachineIcon = z.infer<typeof machineIcon>;
+export declare function deviceIcon(model: string, chassis: string): MachineIcon;
+declare function detectIcon(): Promise<MachineIcon>;
+export type SaveMachineIcon = (changes: (current: SettingsDocument) => SettingsDocument) => Promise<void>;
+export declare function seedMachineIcon(save: SaveMachineIcon, detect?: typeof detectIcon): Promise<void>;
+export {};

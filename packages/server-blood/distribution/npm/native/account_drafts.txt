@@ -1,0 +1,6 @@
+account.draftKey account_draft_key call
+account.draftRank account_draft_rank call
+account.draftAttachment account_draft_attachment call
+account.draftLinks account_draft_links call
+account.draftLocal account_draft_local call
+account.draftOwner account_draft_owner call

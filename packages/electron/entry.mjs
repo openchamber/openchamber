@@ -9,17 +9,19 @@ import { enableMainProcessCompileCache } from './compile-cache.mjs';
 import { startIdleHeapTrim } from './idle-heap-trim.mjs';
 import { shouldIgnoreLoopbackConnectionLimit } from './startup-url-selection.mjs';
 import { configureDevDataDir } from './dev-data-dir.mjs';
-import { assignInjectedEnv } from '@openchamber/web/server/lib/injected-env.js';
-import { widenThreadPool } from '@openchamber/web/server/lib/directory-reachability/thread-pool.js';
+import { assignInjectedEnv } from '../host-shared/lib/injected-env.js';
+import { widenThreadPool } from '../host-shared/lib/directory-reachability/thread-pool.js';
 import {
   APP_USER_MODEL_ID,
   UI_PROTOCOL,
   createEarlyWindow,
   deferAppEventsUntilMainLoads,
   isDev,
+  reclaimQuitSignals,
   recordEarlyStartupMark,
   shellEnvironmentProbeDelaysWindow,
   shouldStartInBackground,
+  startLinuxWindowBlur,
   startShellEnvironmentProbe,
 } from './early-startup.mjs';
 
@@ -103,6 +105,7 @@ app.on('child-process-gone', (_event, details) => {
 });
 
 deferAppEventsUntilMainLoads();
+await startLinuxWindowBlur();
 
 app.whenReady().then(async () => {
   recordEarlyStartupMark('electron.app.ready');
@@ -131,6 +134,7 @@ app.whenReady().then(async () => {
     }
     configureDevDataDir(process.env, false);
   }
+  await reclaimQuitSignals();
   return import('./main.mjs');
 }).catch((error) => {
   console.error('[electron] startup failed before the main module loaded:', error);

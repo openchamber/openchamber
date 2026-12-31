@@ -1,0 +1,59 @@
+namespace core
+
+pub fn account_restart_notice(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ids = c.get(c.arg(0), "sessionIds")?
+    let size = core.napi.js_len(c.env, ids)?
+    if size == 0 { return c.null() }
+    let resume = size == core.napi.js_len(c.env, c.get(c.arg(0), "autoResumeSessionIds")?)?
+    let multiple = size > 1
+    let body = if multiple {
+        if resume { "OpenCode restarted during running responses. The chats will resume automatically; send a message in each chat if one does not." }
+        else { "OpenCode restarted during running responses. Send a message in each chat to continue." }
+    } else {
+        if resume { "OpenCode restarted during a running response. The chat will resume automatically; send a message if it does not." }
+        else { "OpenCode restarted during a running response. Send a message to continue." }
+    }
+    let notice = c.object()?
+    c.set(notice, "title", c.string(if multiple { "Chats interrupted" } else { "Chat interrupted" })?)?
+    c.set(notice, "body", c.string(body)?)?
+    c.set(notice, "tag", c.string("opencode-restart-interrupted")?)?
+    c.set(notice, "kind", c.string(if resume { "opencode-restart-resuming" } else { "opencode-restart-interrupted" })?)?
+    c.set(notice, "sessionId", core.napi.js_at(c.env, ids, 0)?)?
+    notice
+}
+
+pub fn account_descendant_claims(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let iter = c.method(c.arg(0), "entries", [])?
+    let claims = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    let object = core.napi.js_global(c.env, "Object")?
+    loop {
+        let next = c.method(iter, "next", [])?
+        if core.napi.js_truthy(c.env, c.get(next, "done")?)? { break }
+        let pair = c.get(next, "value")?
+        let claim = core.napi.js_at(c.env, pair, 1)?
+        let session = c.get(claim, "sessionId")?
+        if core.napi.js_same(c.env, session, c.arg(1))? { continue }
+        if !core.napi.js_truthy(c.env, c.get(claim, "nid")?)? && !core.napi.js_truthy(c.env, c.get(claim, "nativeNid")?)? { continue }
+        let space = sync_default(c, claim, "spaceId", c.null())?
+        if core.napi.js_same(c.env, space, c.null())? { space = c.call(c.arg(3), c.undefined(), [session])? }
+        if !core.napi.js_same(c.env, space, c.arg(2))? { continue }
+        let copy = c.method(object, "assign", [c.object()?, claim])?
+        let _ = c.method(claims, "set", [core.napi.js_at(c.env, pair, 0)?, copy])?
+    }
+    claims
+}
+
+pub fn account_descendant_tags(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let iter = c.method(c.arg(0), "entries", [])?
+    let tags = core.napi.js_list(c.env, [])?
+    loop {
+        let next = c.method(iter, "next", [])?
+        if core.napi.js_truthy(c.env, c.get(next, "done")?)? { break }
+        let pair = c.get(next, "value")?
+        let session = c.get(core.napi.js_at(c.env, pair, 1)?, "sessionId")?
+        if core.napi.js_truthy(c.env, c.method(c.arg(1), "has", [session])?)? || core.napi.js_truthy(c.env, c.method(c.arg(2), "has", [session])?)? {
+            let _ = c.method(tags, "push", [core.napi.js_at(c.env, pair, 0)?])?
+        }
+    }
+    tags
+}

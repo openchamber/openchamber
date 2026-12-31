@@ -1,0 +1,186 @@
+namespace occlassify
+
+pub struct Refused {
+    pub status: u16
+    pub message: str
+}
+
+/// The stored files, by the names the web server uses.
+@derive(Copy, Eq)
+pub enum Slot { Token, Source, Endpoint, GeminiKey, GeminiModel }
+
+pub fn Slot.file(slot: Slot) -> str {
+    match slot {
+        .Token => "routing-auth.json",
+        .Source => "classification.json",
+        .Endpoint => "classifier-endpoint.json",
+        .GeminiKey => "classifier-gemini-key.json",
+        .GeminiModel => "classifier-gemini-model.json",
+    }
+}
+
+/// One file to replace, or to delete when `text` is `.None`.
+pub struct Write {
+    pub slot: Slot
+    pub text: Option<str> = .None
+}
+
+@derive(Copy)
+pub enum Change { SetToken, ClearToken, SetSource, SetGeminiKey, ClearGeminiKey, SetGeminiModel, SetCustom, ClearCustom }
+
+priv const ENTERPRISE: str = "Not available in enterprise mode: this server keeps conversations with the model providers configured in OpenCode."
+priv const PINNED: str = "The custom endpoint is set by your administrator and cannot be changed here"
+
+priv fn State.open(s: State) fails { Refused } {
+    if s.enterprise { fail Refused { status: 403, message: ENTERPRISE } }
+}
+
+priv fn State.unpinned(s: State) fails { Refused } {
+    if s.pin.is_some() { fail Refused { status: 409, message: PINNED } }
+}
+
+priv fn file(value: std.json.Value) -> str { "${std.json.format_pretty(value.encode()) ?? value.encode()}\n" }
+
+priv fn single(key: str, value: str) -> str {
+    let out = std.json.object()
+    out.push(key, .Str(value.clone()))
+    file(out.finish())
+}
+
+priv fn pick(source: str) -> Write {
+    let out = std.json.object()
+    out.push("version", std.json.Value.from_u64(1))
+    out.push("source", .Str(source.clone()))
+    Write { slot: .Source, text: .Some(file(out.finish())) }
+}
+
+// What String(value) prints for the value in the refusal below.
+priv fn printed(value: std.json.Value, present: bool) -> str {
+    if !present { return "undefined" }
+    if value is .Str(s) { return s.clone() }
+    if value.is_object() { return "[object Object]" }
+    if value.is_array() {
+        let parts: Vec<str> = []
+        for i in 0..value.len() {
+            let item = value.at(i) ?? .Null
+            parts.push(if item.is_null() { "" } else { printed(item, true) })
+        }
+        return std.text.join(parts, ",")
+    }
+    value.encode()
+}
+
+priv struct Input {
+    url: str
+    model: str
+    key: str = ""
+    // An absent or empty key keeps the saved one. Null removes it.
+    keep: bool = false
+    drop: bool = false
+    decisions: bool = false
+}
+
+priv fn input(body: std.json.Value) -> Input fails { Refused } {
+    let bad = Refused { status: 400, message: "A URL and a model are required" }
+    let url = trim((body.get("url") ?? .Null).as_str() ?? fail bad)
+    let model = trim((body.get("model") ?? .Null).as_str() ?? fail bad)
+    if url.is_empty() || units(url) > 2000 || model.is_empty() || units(model) > 200 { fail bad }
+    let result = Input { url, model, keep: true }
+    if body.get_view("key") is .Some(key) {
+        if key.is_null() { result.keep = false; result.drop = true }
+        else {
+            result.key = trim(key.as_str() ?? fail bad)
+            if units(result.key) > 4000 { fail bad }
+            result.keep = result.key.is_empty()
+        }
+    }
+    if body.get_view("format") is .Some(format) {
+        if !format.is_null() {
+            if format.as_str() != .Some("decisions") { fail Refused { status: 400, message: "Unknown endpoint format" } }
+            result.decisions = true
+        }
+    }
+    result
+}
+
+// The saved key belongs to its URL. It never follows the form to another one.
+priv fn State.typed(s: State, form: Input) -> Endpoint fails { Refused } {
+    let url = address(form.url) catch { e => fail Refused { status: 400, message: e.message() } }
+    let key = form.key.clone()
+    if form.keep && s.saved is .Some(old) && old.url == url { key = old.key.clone() }
+    Endpoint { url, model: form.model.clone(), key, decisions: form.decisions }
+}
+
+/// Validates one request body and returns the files to write, in order. All of
+/// them belong to one change. Nothing is written on a refusal.
+pub fn State.plan(s: State, change: Change, body: std.json.Value) -> Vec<Write> fails { Refused } {
+    match change {
+        .ClearToken => [Write { slot: .Token }],
+        .ClearGeminiKey => [Write { slot: .GeminiKey }],
+        .ClearCustom => {
+            s.unpinned()?
+            [Write { slot: .Endpoint }]
+        },
+        .SetToken => {
+            let token = trim((body.get("token") ?? .Null).as_str() ?? "")
+            if token.is_empty() || units(token) > 4000 { fail Refused { status: 400, message: "A Jev API key is required" } }
+            s.open()?
+            [Write { slot: .Token, text: .Some(single("token", token)) }, pick("typesafe")]
+        },
+        .SetGeminiKey => {
+            let key = visible((body.get("key") ?? .Null).as_str() ?? "") ?? fail Refused { status: 400, message: "A Gemini API key is required, without spaces or control characters" }
+            s.open()?
+            [Write { slot: .GeminiKey, text: .Some(single("key", key)) }, pick("gemini")]
+        },
+        .SetGeminiModel => {
+            s.open()?
+            let model = (body.get("model") ?? .Null).as_str() ?? ""
+            if !models().contains(model) { fail Refused { status: 400, message: "Choose Gemini Decision 1 or Gemini Decision 2" } }
+            [Write { slot: .GeminiModel, text: .Some(single("model", model)) }]
+        },
+        .SetSource => {
+            let value = body.get("source") ?? .Null
+            let source = value.as_str() ?? ""
+            if !sources().contains(source) {
+                fail Refused { status: 400, message: "Unknown classification provider: ${printed(value, body.get_view("source").is_some())}" }
+            }
+            if source != "off" && !(source == "custom" && s.pin.is_some()) { s.open()? }
+            [pick(source)]
+        },
+        .SetCustom => {
+            s.unpinned()?
+            s.open()?
+            let form = input(body)?
+            let endpoint = s.typed(form)?
+            let item = std.json.object()
+            item.push("url", .Str(endpoint.url.clone()))
+            item.push("model", .Str(endpoint.model.clone()))
+            if !endpoint.key.is_empty() { item.push("key", .Str(endpoint.key.clone())) }
+            if endpoint.decisions { item.push("format", .Str("decisions")) }
+            let out = std.json.object()
+            out.push("version", std.json.Value.from_u64(1))
+            out.push("endpoint", item.finish())
+            let result: Vec<Write> = [Write { slot: .Endpoint, text: .Some(file(out.finish())) }]
+            // Removing only the key leaves the user's pick alone.
+            if !form.drop { result.push(pick("custom")) }
+            result
+        },
+    }
+}
+
+/// The endpoint the Test button checks: the typed form, the saved custom
+/// endpoint, or the source Auto and Assist may ask. `.None` means there is none:
+/// a stand-in with a key would pass the test while Auto keeps refusing it.
+pub fn State.probe(s: State, body: std.json.Value, machine: bool) -> Option<Target> fails { Refused } {
+    let draft = body.get("custom") ?? .Null
+    if !draft.is_null() {
+        s.unpinned()?
+        s.open()?
+        return .Some(custom_target(s.typed(input(draft)?)?))
+    }
+    if machine && (body.get("savedCustom") ?? .Null) == .Bool(true) {
+        if s.pin.is_none() { s.open()? }
+        return .Some(custom_target(custom_endpoint(s) ?? return .None))
+    }
+    if s.auto() { s.target() } else { .None }
+}

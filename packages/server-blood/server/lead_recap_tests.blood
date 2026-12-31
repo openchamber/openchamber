@@ -1,0 +1,26 @@
+namespace server
+
+test "recap uses confident user prose and maps it to supported locale tags" {
+    assert(recap_language(oclead.recap_prose("Build release candidate successfully completed.")) == "")
+    assert(recap_language(oclead.recap_prose("Can you check the release?")) == "en")
+    assert(recap_language(oclead.recap_prose("Перевір це\n> The release is ready.")) == "uk")
+    assert(recap_language(oclead.recap_prose("请检查这个项目的最新进展。")) == "zh-CN")
+    assert(recap_language(oclead.recap_prose("Você pode verificar se a versão está pronta?")) == "pt-BR")
+}
+
+test "recap only charges long cooldowns for actual requests and separates discovery failures" {
+    let receipt = ModelReceipt {}
+    assert(field_text(recap_response(404,.Null,receipt).body,"reason") == "")
+    receipt.choice = .Some(ModelChoice {})
+    assert(field_text(recap_response(404,.Null,receipt).body,"reason") == "not-configured")
+    receipt.choice = .Some(ModelChoice { provider:"local",id:"tiny" })
+    assert(field_text(recap_response(404,.Null,receipt).body,"reason") == "")
+    receipt.catalog = true
+    let missing = recap_response(404,.Null,receipt)
+    assert(field_text(missing.body,"reason") == "no-response" && !queue_flag(missing.body,"requested"))
+    receipt.requested = true
+    let blank = recap_response(200,.Null,receipt)
+    assert(field_text(blank.body,"reason") == "no-response" && queue_flag(blank.body,"requested"))
+    let trust = recap_response(403,std.json.Value.parse(r#"{"code":"opencode_trust_required"}"#) ?? .Null,receipt)
+    assert(queue_flag(trust.body,"trust") && queue_flag(trust.body,"requested"))
+}

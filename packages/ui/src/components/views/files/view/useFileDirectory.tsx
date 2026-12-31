@@ -68,7 +68,7 @@ export function useFileDirectory({ fileDocument, layout, scope, tabs, files }: {
       try {
         const respectGitignore = !showGitignored;
         const entries = files.listDirectory
-          ? (await files.listDirectory(normalizedDir, { respectGitignore })).entries
+          ? (await files.listDirectory(normalizedDir, { directory: root || undefined, respectGitignore })).entries
           : await opencodeClient.listLocalDirectory(normalizedDir, { respectGitignore });
         if (!isCurrentRequest()) return;
         const mapped = mapDirectoryEntries(normalizedDir, entries);

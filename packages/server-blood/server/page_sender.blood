@@ -1,0 +1,150 @@
+namespace server
+
+priv fn inbox_serves(config:Access,row:std.json.Value) -> bool needs { LaunchImage } {
+    !config.image.api.is_empty() && field_text(row,"base") == config.image.relay.clone() &&
+        page_rpc("serves",row.encode()) == .Some(.Bool(true))
+}
+
+priv fn inbox_sync(config:Access,dir:std.os.DirFd,mut event:str) needs { LaunchImage, std.sys.Fs, std.os.Libc } {
+    let request = std.json.object()
+    request.push("base",.Str(config.image.relay.clone()))
+    let .Some(entries) = page_rpc("inbox",request.finish().encode()) else { return }
+    for i in 0..entries.len() {
+        let .Some(item) = entries.at_view(i) else { continue }
+        let entry = item.to_owned()
+        let id = field_text(entry,"id")
+        if !page_name(id,true) || !id.starts_with("ra_") { continue }
+        let .Some(raw) = result_raw(dir,"$id.json") else { continue }
+        let status = field_text(entry,"status")
+        let next = if raw.is_empty() {
+            if status != "open" { continue }
+            let .Some(data) = page_rpc("receive",entry.encode()) else { continue }
+            let row = queue_value(data,"row")
+            if field_text(row,"id") != id || !inbox_serves(config,row) { continue }
+            let .Some(old) = result_raw(dir,"$id.html") else { continue }
+            if !checkpoint(dir,config,"$id.html",old,field_text(data,"html")) { continue }
+            row.clone()
+        } else {
+            let .Some(row) = page_record(raw,id,true) else { continue }
+            if !inbox_serves(config,row) || field_text(row,"status") != "open" || status == "open" ||
+                field_text(queue_value(row,"account"),"fromAccountId") != field_text(entry,"fromAccountId") { continue }
+            page_set(row,"status",.Str(status.clone()))
+        }
+        if inbox_serves(config,next) && checkpoint(dir,config,"$id.json",raw,next.encode()) { event = page_changed(next,true) }
+    }
+}
+
+priv fn inbox_reply(config:Access,dir:std.os.DirFd,row:std.json.Value,raw:str,input:std.json.Value,now:u64,mut event:str)
+    -> http.Response needs { LaunchImage, std.sys.Fs, std.os.Libc } {
+    if field_text(input,"summary").trim().is_empty() { return problem(400,"summary is required") }
+    if queue_value(row,"answer").is_object() { return problem(409,"The answer was already sent") }
+    if !queue_flag(row,"wantsAnswer") { return problem(409,"This page does not take an answer") }
+    if field_text(row,"status") != "open" || (queue_value(row,"expiresAt").as_u64() ?? 0) <= now {
+        return problem(409,"The page no longer takes an answer")
+    }
+    let request = page_set(row,"input",input.clone())
+    let .Some(reply) = page_rpc("reply",request.encode()) else { return page_remote() }
+    if queue_flag(reply,"invalid") { return problem(400,"Invalid answer") }
+    if queue_flag(reply,"oversize") { return problem(413,"Answer too large") }
+    if !"answered cancelled expired".split(" ").contains(field_text(reply,"status")) || !inbox_serves(config,row) { return page_remote() }
+    let next = page_set(page_set(row,"status",queue_value(reply,"status")),"answer",queue_value(reply,"answer"))
+    let id = field_text(row,"id")
+    if !checkpoint(dir,config,"$id.json",raw,next.encode()) { return page_bad_store() }
+    event = page_changed(next,true)
+    if !queue_value(reply,"answer").is_object() { return problem(409,"The page no longer takes an answer") }
+    json(200,inbox_view(next,false,now).encode())
+}
+
+priv fn page_rpc(op:str, body:str) -> Option<std.json.Value> needs { LaunchImage } {
+    let request = std.json.object()
+    request.push("op",.Str(op.clone()))
+    request.push("body",.Str(body.clone()))
+    let input = request.finish().encode()
+    let bytes = std.bytes.Bytes.zeroed(262144)
+    let n = LaunchImage.page_io(input,mut bytes.slice_mut(0,262144))
+    if n == 0 || n > 262144 { return .None }
+    let doc = std.json.Value.parse_bytes(bytes.view_of()[0..n]) ?? return .None
+    if !answer_unique(doc) { return .None }
+    .Some(move doc)
+}
+
+priv fn page_online(config: Access) -> bool needs { std.sys.Fs, occapabilities.Idna } {
+    let .Some(env) = config.policy else { return false }
+    let policy = env.policy()
+    !config.image.api.is_empty() && !config.image.relay.is_empty() && !config.image.enterprise &&
+        !policy.enterpriseMode && policy.policyError.is_none()
+}
+
+priv fn page_access(group: std.json.Value) -> Option<std.json.Value> needs { LaunchImage } {
+    let request = std.json.object()
+    page_pick(mut request,group,"sessionId callId")
+    page_rpc("current",request.finish().encode())
+}
+
+priv fn page_send(config: Access, dir: std.os.DirFd, mut group: std.json.Value, input: std.json.Value, mut event: str)
+    -> http.Response needs { LaunchImage, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let id = field_text(group,"id")
+    if (queue_value(group,"expiresAt").as_u64() ?? 0) <= queue_now() + 300000 { return problem(409,"The page expired") }
+    let html = field_text(input,"html")
+    if html.trim().is_empty() { return problem(400,"html is required") }
+    if field_text(group,"documentState") == "preparing" {
+        let doc = std.json.object()
+        doc.push("v",std.json.Value.from_u64(1))
+        doc.push("html",.Str(html.clone()))
+        doc.push("title",queue_value(group,"title"))
+        let source = queue_value(input,"source")
+        if field_text(source,"format") == "html" && !field_text(source,"text").is_empty() {
+            let data = std.json.object()
+            page_pick(mut data,source,"format text summary")
+            doc.push("source",data.finish())
+        }
+        let ready = page_set(page_set(group,"document",doc.finish()),"documentState",.Str("ready"))
+        let old = result_raw(dir,"$id.html") ?? return page_bad_store()
+        if !checkpoint(dir,config,"$id.html",old,html) || !checkpoint(dir,config,"$id.json",group.encode(),ready.encode()) {
+            return page_bad_store()
+        }
+        group = move ready
+        event = page_changed(group,false)
+    }
+    let rows = queue_value(group,"recipients")
+    let sent = false
+    for i in 0..rows.len() {
+        let .Some(item) = rows.at_view(i) else { return page_bad_store() }
+        if !"preparing failed".split(" ").contains(field_text(item,"status")) { continue }
+        sent = true
+        let row = item.to_owned()
+        if !queue_value(row,"seal").is_object() {
+            let .Some(seal) = page_op("seal",group,row) else { continue }
+            row = page_set(row,"seal",move seal)
+            if !page_save(config,dir,mut group,i,row,mut event) { return page_bad_store() }
+        }
+        let ok = page_op("post",group,row) == .Some(.Bool(true))
+        row = page_set(row,"status",.Str(if ok { "open" } else { "failed" }))
+        if ok {
+            row = page_set(row,"reached",.Bool(true))
+            row = page_set(row,"sentAt",std.json.Value.from_u64(queue_now()))
+        }
+        if !page_save(config,dir,mut group,i,row,mut event) { return page_bad_store() }
+    }
+    if !sent { return problem(409,"No page to upload") }
+    json(200,sent_view(group,"detail",queue_now()).encode())
+}
+
+priv fn page_withdraw(config: Access, dir: std.os.DirFd, mut group: std.json.Value, recipient: str, mut event: str)
+    -> http.Response needs { LaunchImage, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let rows = queue_value(group,"recipients")
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { return page_bad_store() }
+        if field_text(row,"recipientId") != recipient { continue }
+        let status = field_text(row,"status")
+        if status == "answered" || status == "expired" { return problem(409,"Page already settled") }
+        if status != "cancelled" {
+            let next = page_observe(group,row,true) ?? return page_remote()
+            if !page_save(config,dir,mut group,i,next,mut event) { return page_bad_store() }
+            if field_text(next,"status") != "cancelled" { return problem(409,"Page already settled") }
+        }
+        return json(200,sent_view(group,"detail",queue_now()).encode())
+    }
+    problem(404,"No such recipient")
+}
+

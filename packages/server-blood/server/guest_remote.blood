@@ -1,0 +1,96 @@
+namespace server
+
+priv fn remote_zip(config: Access, url: str) -> Option<PackageBytes>
+    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    if !guest_policy(config) { return .None }
+    let id = provide { std.mem.Arena } {
+        FetchNative.guest_zip(std.ffi.CStr.from_str(url) ?? return .None)
+    }
+    let size = FetchNative.models_state(id)
+    while size == 0 {
+        std.sys.Clock.sleep(NATIVE_WAIT)
+        size = FetchNative.models_state(id)
+    }
+    if size < 0 { return .None }
+    let bytes = std.bytes.Bytes.zeroed(size.to_u64())
+    FetchNative.models_read(id,mut bytes.slice_mut(0,size.to_u64()))
+    if !guest_policy(config) { return .None }
+    uploaded_package(bytes.view_of())
+}
+
+// Pass only a key from the selected profile to ssh. Never retry a missing
+// profile with the user's default key.
+priv fn guest_ssh_command(config: Access, identity: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let home = gh_home(config)
+    let cmd = "/usr/bin/ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
+    let key = ""
+    if !identity.is_empty() && identity != "global" {
+        let raw = agent_file("${config.profile.path}/git-identities.json")?.raw?
+        if ocskills.identities(.Some(raw.clone())).is_none() { return .None }
+        let doc = std.json.Value.parse(raw) ?? return .None
+        if !answer_unique(doc) { return .None }
+        let profiles = doc.get("profiles") ?? return .None
+        let found = false
+        for i in 0..profiles.len() {
+            let row = profiles.at(i) ?? return .None
+            if field_text(row,"id") != identity { continue }
+            found = true
+            key = field_text(row,"sshKey")
+            if key.is_empty() && !field_text(row,"sshCredentialId").is_empty() { return .None }
+            break
+        }
+        if !found || !key.is_empty() && resolved_path(key) != key { return .None }
+    }
+    // OpenSSH normally takes its home from passwd, even when HOME is set.
+    // A disposable profile must never consult that user's keys or config.
+    if config.durable.home.is_empty() {
+        let root = "$home/.ssh"
+        if !home.starts_with("${config.profile.path}/") || resolved_path(root) != root { return .None }
+        if key.is_empty() { key = "$root/id_ed25519" }
+        if !key.starts_with("$root/") || resolved_path(key) != key { return .None }
+        cmd.push(" -F none -o IdentityAgent=none -o UserKnownHostsFile=${sb_shell_path("$root/known_hosts")?}")
+    }
+    if !key.is_empty() { cmd.push(" -i ${sb_shell_path(key)?} -o IdentitiesOnly=yes") }
+    .Some(move cmd)
+}
+
+priv fn remote_package(config: Access, source: ReleaseSource) -> Result<PackageBytes,str>
+    needs { FetchNative, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    let failed: Result<PackageBytes,str> = .Err("clone-failed")
+    if !guest_policy(config) { return failed }
+    if release_https(source.url) { return .Ok(download_package(config,source) ?? return failed) }
+    if !release_ssh(source.url) || !source.name.is_empty() && !release_name(source.name) { return failed }
+    let ssh = guest_ssh_command(config,source.identity) ?? return failed
+    let seed = std.enc.hex_str(std.sys.Random.bytes(12) ?? return failed)
+    let folder = "${SKILL_TEMP}extension-$seed"
+    let dir = std.os.DirFd.open_dir("/tmp") ?? return failed
+    defer dir.close_quiet()
+    dir.mkdir_at_bytes(std.bytes.of_str(folder),0o700) ?? return failed
+    defer skill_drop(folder)
+    let root = "/tmp/$folder"
+    let cmd = std.sys.command("/usr/bin/git")
+    cmd.cwd = root.clone()
+    let env: Vec<str> = ["PATH=/usr/bin:/bin","HOME=${gh_home(config)}","LC_ALL=C",
+        "GIT_CONFIG_NOSYSTEM=1","GIT_CONFIG_GLOBAL=/dev/null","GIT_TERMINAL_PROMPT=0",
+        "GIT_ALLOW_PROTOCOL=ssh","GIT_SSH_VARIANT=ssh","GIT_SSH_COMMAND=$ssh"]
+    for (name,value) in config.opencode_env {
+        if name == "SSH_AUTH_SOCK" { env.push("SSH_AUTH_SOCK=$value") }
+    }
+    cmd.env = .Some(env)
+    cmd.timeout_ns = 30000000000
+    cmd.args = ["-c","core.hooksPath=/dev/null","clone","--template=","--depth=1","--single-branch","--quiet"]
+    if !source.name.is_empty() { cmd.args.push("--branch"); cmd.args.push(source.name.clone()) }
+    cmd.args.push("--")
+    cmd.args.push(source.url.clone())
+    cmd.args.push("repo")
+    let output = std.sys.Process.run_status(cmd) ?? return failed
+    if output.status != .Code(0) {
+        if output.stderr.contains("Permission denied (publickey") { return .Err("clone-auth-failed") }
+        return failed
+    }
+    if !guest_policy(config) { return failed }
+    let data = directory_package("$root/repo") ?? return .Err("invalid-manifest")
+    data.commit = (sb_command("$root/repo","/usr/bin/git",["rev-parse","--verify","HEAD^{commit}"]) ?? return failed).trim()
+    if !local_commit_id(data.commit) { return failed }
+    .Ok(move data)
+}

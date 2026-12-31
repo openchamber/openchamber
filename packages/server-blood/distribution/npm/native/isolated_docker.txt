@@ -1,0 +1,9 @@
+isolated.dockerSize isolated_docker_size call
+isolated.diskTotals isolated_disk_totals call
+isolated.dockerInventory isolated_docker_inventory call
+isolated.dockerStatus isolated_docker_status call
+isolated.volumeAction isolated_volume_action call
+isolated.execArgs isolated_exec_args call
+isolated.dockerRemedy isolated_docker_remedy call
+isolated.dockerMemory isolated_docker_memory call
+isolated.colimaStart isolated_colima_start call

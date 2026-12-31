@@ -34,7 +34,7 @@ describe('issue #3036 stale persisted models', () => {
     const { useSelectionStore } = await import('@/sync/selection-store');
     const { useSessionUIStore } = await import('@/sync/session-ui-store');
     const { useContextStore } = await import('@/stores/contextStore');
-    const { createWebAPIs } = await import('../../../../../web/src/api/index');
+    const { createWebAPIs } = await import('../../../../browser/src/api/index');
     const configBefore = useConfigStore.getState();
     const selectionsBefore = useSelectionStore.getState();
     const sessionBefore = useSessionUIStore.getState();
@@ -63,7 +63,7 @@ describe('issue #3036 stale persisted models', () => {
     const themeContext: ThemeContextValue = {
       currentTheme: theme, availableThemes: [theme], customThemeIds: [], customThemesLoading: false,
       reloadCustomThemes: async () => {}, importTheme: async () => theme, deleteImportedTheme: async () => {},
-      setTheme: () => {}, isSystemPreference: false, setSystemPreference: () => {},
+      setTheme: () => {},
       themeMode: 'light', setThemeMode: () => {}, lightThemeId: theme.metadata.id, darkThemeId: theme.metadata.id,
       setLightThemePreference: () => {}, setDarkThemePreference: () => {},
     };

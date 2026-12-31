@@ -1,0 +1,103 @@
+namespace core
+
+pub fn self_update_onboarding(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let env = c.arg(0)
+    let skip = c.get(env, "OPENCHAMBER_SKIP_ONBOARDING")?
+    let development = c.cis(c.get(env, "OPENCHAMBER_ALLOW_DEV_ORIGINS")?, "1")? || c.cis(c.get(env, "OPENCHAMBER_ELECTRON_DEV")?, "1")?
+    c.boolean(c.cis(skip, "1")? || development && !c.cis(skip, "0")?)
+}
+
+priv fn self_update_lower(c: Call, value: str) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.text(c.method(c.string(value)?, "toLowerCase", [])?)?
+}
+
+priv fn self_update_device(c: Call, agent: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !(core.napi.js_type(c.env, agent)? is .Text) || !c.ct(agent)? { return "unknown" }
+    let text = self_update_lower(c, c.text(agent)?)?
+    if text.contains("ipad") || text.contains("tablet") { return "tablet" }
+    if text.contains("mobi") || text.contains("android") || text.contains("iphone") { return "mobile" }
+    "desktop"
+}
+
+pub fn self_update_request(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let query = c.arg(0)
+    let request = c.object()?
+    for key in ["appType", "deviceClass", "platform", "arch", "instanceMode", "currentVersion", "installId"] {
+        let value = c.cs_trim(c.get(query, key)?)?
+        c.set(request, key, if value.is_empty() { c.undefined() } else { c.string(value)? })?
+    }
+    if !c.ct(c.get(request, "deviceClass")?)? { c.set(request, "deviceClass", c.string(self_update_device(c, c.arg(1))?)?)? }
+    let app = c.get(request, "appType")?
+    let web = !c.cgiven(app)? || c.cis(app, "web")?
+    if web && !c.cgiven(c.get(request, "currentVersion")?)? { c.set(request, "currentVersion", c.arg(3))? }
+    let report = self_update_lower(c, c.cs_trim(c.get(query, "reportUsage")?)?)?
+    c.set(request, "reportUsage", c.boolean(!c.ct(c.arg(2))? && report != "false" && report != "0" && report != "no"))?
+    request
+}
+
+priv fn self_update_supervised(c: Call, env: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.cs_trim(c.get(env, "SUPERVISOR_ENABLED")?)? == "1"
+}
+
+// The unit name reaches a shell command, so anything outside the plain set is refused.
+pub fn self_update_unit(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let env = c.arg(0)
+    if !c.ct(c.get(env, "INVOCATION_ID")?)? || self_update_supervised(c, env)? { return c.null() }
+    let configured = c.cs_trim(c.get(env, "OPENCHAMBER_SYSTEMD_UNIT")?)?
+    let unit = if configured.is_empty() { "openchamber.service" } else { configured }
+    let name = c.string(unit)?
+    if c.ct(c.method(c.cre(r"^[A-Za-z0-9:_.@-]+\.service$", "")?, "test", [name])?)? { name } else { c.null() }
+}
+
+pub fn self_update_supervisor(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let env = c.arg(0)
+    let name = c.get(env, "SUPERVISOR_PROCESS_NAME")?
+    if !self_update_supervised(c, env)? || !c.ct(name)? { return c.null() }
+    let group = c.get(env, "SUPERVISOR_GROUP_NAME")?
+    let owner = c.cs(if c.ct(group)? { group } else { name })?
+    let program = "$owner:${c.cs(name)?}"
+    if c.ct(c.method(c.cre(r"[\s*]", "")?, "test", [c.string(program)?])?)? { return c.null() }
+    let query: Vec<u64> = []
+    let restart = "'supervisorctl'"
+    let server = c.get(env, "SUPERVISOR_SERVER_URL")?
+    if c.ct(server)? {
+        query.push(c.string("-s")?)
+        query.push(server)
+        restart.push(" '-s' ")
+        restart.push(self_update_single(c.cs(server)?))
+    }
+    query.push(c.string("pid")?)
+    query.push(c.string(program)?)
+    restart.push(" 'restart' ")
+    restart.push(self_update_single(program))
+    c.co(["query", "restart"], [core.napi.js_list(c.env, query)?, c.string(restart)?])?
+}
+
+// Supervisor starts the server directly, so no instance file names the launch mode there.
+pub fn self_update_launch_mode(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let foreground = c.cis(c.get(c.arg(0), "launchMode")?, "foreground")? || !c.ct(c.arg(1))? && self_update_supervised(c, c.arg(2))?
+    c.string(if foreground { "foreground" } else { "daemon" })?
+}
+
+pub fn self_update_block(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let launch = c.arg(1)
+    let known = c.ct(launch)?
+    let restarts = known && (c.ct(c.get(launch, "supervisorRestartCommand")?)? || c.ct(c.get(launch, "isLaunchdService")?)? ||
+        c.ct(c.get(launch, "systemdServiceUnit")?)?)
+    if c.ct(c.arg(0))? { return if restarts { c.null() } else { c.string("container")? } }
+    if !known { return c.string("manual-install")? }
+    if restarts || !c.cis(c.get(launch, "launchMode")?, "foreground")? { return c.null() }
+    c.string("service-manager")?
+}
+
+// The job installs into the target the server came from, whatever the manager's own environment says.
+pub fn self_update_environment(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let env = c.arg(0)
+    let path = c.get(env, "PATH")?
+    let flags: Vec<u64> = [c.string("--setenv=PATH=${if c.ct(path)? { c.cs(path)? } else { "" }}")?]
+    for name in ["HOME", "NPM_CONFIG_PREFIX", "npm_config_prefix", "BUN_INSTALL", "PNPM_HOME"] {
+        let value = c.get(env, name)?
+        if c.ct(value)? { flags.push(c.string("--setenv=$name=${c.cs(value)?}")?) }
+    }
+    core.napi.js_list(c.env, flags)?
+}

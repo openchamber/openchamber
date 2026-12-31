@@ -14,6 +14,7 @@ import { withContextIds } from "./synthetic-context-part"
 import { restorePageReferences } from "./restore-page-references"
 import { readContextPart, type ContextPartMetadata } from "@/lib/messages/contextParts"
 import { dirStoreForSession, getSessionLastAssistantModel } from "./session-actions"
+import { getKnownSession } from "./known-session"
 import { useSessionUIStore } from "./session-ui-store"
 
 export type InboxClient = {
@@ -117,7 +118,7 @@ function restoreToComposer(sessionId: string, steer: SteerSnapshot, composerTarg
 }
 
 function sessionSendConfig(sessionId: string): QueuedMessageSendConfig | undefined {
-  const session = dirStoreForSession(sessionId).store.getState().session.find((candidate) => candidate.id === sessionId)
+  const session = dirStoreForSession(sessionId).store.getState().session.find((candidate) => candidate.id === sessionId) ?? getKnownSession(sessionId)
   const model = session?.model
     ? { providerID: session.model.providerID, modelID: session.model.id, ...(session.model.variant && { variant: session.model.variant }) }
     : getSessionLastAssistantModel(sessionId)

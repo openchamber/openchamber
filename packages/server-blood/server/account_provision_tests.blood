@@ -1,0 +1,165 @@
+namespace server
+
+// One machine's answers by "METHOD path", used in order. The last one stays.
+priv layer ScriptedMachine(log: std.sync.Shared<std.sync.Mutex<Vec<str>>>, script: std.sync.Shared<std.sync.Mutex<Map<str, Vec<str>>>>, own: Vec<str>, code: str, stop_after: u64, clock: u64): ProvisionIO {
+    fn call(method: str, path: str, body: str) -> Option<MachineAnswer> {
+        let key = "$method ${path.replace(ACCOUNT_BASE, "")}"
+        log.with_mutex { mut l => l.push(if body.is_empty() { key.clone() } else { "$key $body" }) }
+        let raw = script.with_mutex { mut s =>
+            let .Some(rows) = s.lookup(key) else { return "" }
+            let first = rows[0].clone()
+            if rows.len() > 1 { s.insert(key.clone(), rows.slice(1, rows.len())) }
+            move first
+        }
+        if raw == "lost" { return .None }
+        if raw.is_empty() { return .Some(MachineAnswer { status: 200, data: std.json.Value.parse("{}") ?? .Null }) }
+        .Some(MachineAnswer { status: std.num.parse_u64(raw[0..3]) ?? 0, data: std.json.Value.parse(raw[4..raw.len()]) ?? .Null })
+    }
+    fn later(path: str) { log.with_mutex { mut l => l.push("later ${path.replace(ACCOUNT_BASE, "")}") } }
+    fn cancelled() -> bool { stop_after != 0 && log.with_mutex({ mut l => l.len() >= stop_after }) }
+    fn invitation(_account: str) -> str { code.clone() }
+    fn accounts() -> Vec<str> { own.clone() }
+    fn email() -> str { "me@example.invalid" }
+    fn now() -> u64 { clock }
+}
+
+priv const NOT_NEEDED: str = r#"200 {"consent":{"state":"not-needed","expiresAt":null}}"#
+priv const SIGNED: str = r#"200 {"available":true,"accounts":[{"id":"acc","email":"me@example.invalid"}],"signIn":null,"reachable":true}"#
+priv const SIGNED_OUT: str = r#"200 {"available":true,"accounts":[],"signIn":null,"reachable":true}"#
+
+priv fn keys_row(state: str, more: str) -> str {
+    "200 {\"accounts\":[{\"accountId\":\"acc\",\"keys\":\"$state\",\"syncs\":true,\"enrolment\":null,\"enrolmentEnded\":null,\"error\":null$more}]}"
+}
+
+priv fn scripted(rows: Vec<(str, Vec<str>)>) -> Map<str, Vec<str>> {
+    let out: Map<str, Vec<str>> = Map.new()
+    for (key, answers) in rows { out.insert(key.clone(), answers.clone()) }
+    out
+}
+
+priv fn new_run() -> ProvisionRun { ProvisionRun { job: ProvisionJob { node: "0123456789ab", started: 1 } } }
+
+// Steps until the run ends or `turns` polls passed.
+priv fn drive(mut run: ProvisionRun, rows: Vec<(str, Vec<str>)>, turns: u64, own: Vec<str> = ["acc"], code: str = "", stop_after: u64 = 0) -> Vec<str> {
+    let log = std.sync.Shared.new_mutex(Vec.new<str>())
+    defer log.release_mutex()
+    let script = std.sync.Shared.new_mutex(scripted(rows))
+    defer script.release_mutex()
+    for turn in 0..turns {
+        provide { ScriptedMachine(log, script, own, code, stop_after, 100000 + turn * 1500) } { provision_step(mut run) }
+        if run.job.state != "running" { break }
+    }
+    log.with_mutex { mut l => l.clone() }
+}
+
+test "a machine is asked, signed in, admitted by the hub's invitation and synced" {
+    let run = new_run()
+    let flow = r#"{"userCode":"ABCD","verificationUri":"https://x.invalid/verify","verificationUriComplete":null,"expiresAt":9,"state":"waiting"}"#
+    let asked = drive(mut run, [
+        ("GET $CONSENT_PATH", ["200 {\"consent\":null}", r#"200 {"consent":{"state":"allowed","expiresAt":5}}"#]),
+        ("POST $CONSENT_PATH", [r#"200 {"consent":{"state":"pending","expiresAt":5}}"#]),
+        ("GET /status", [SIGNED_OUT.clone(), "200 {\"available\":true,\"accounts\":[],\"signIn\":$flow}", SIGNED.clone()]),
+        ("GET /keys", [keys_row("needs-enrolment", ""), keys_row("ready", "")]),
+        ("GET /sync/status", [
+            r#"200 {"configured":true,"policy":{"accountSync":true},"kinds":{"settings":{"enabled":true},"plans":{"enabled":false}},"status":{"namespaces":{"settings":{"state":"needs-choice","lastSyncedAt":null,"deferred":[],"skipped":[]},"plans":{"state":"syncing","lastSyncedAt":null,"deferred":[],"skipped":[]}}}}"#,
+            r#"200 {"configured":true,"policy":{"accountSync":true},"kinds":{"settings":{"enabled":true}},"status":{"namespaces":{"settings":{"state":"syncing","lastSyncedAt":null,"deferred":[],"skipped":[]}}}}"#,
+            r#"200 {"configured":true,"policy":{"accountSync":true},"kinds":{"settings":{"enabled":true}},"status":{"namespaces":{"settings":{"state":"idle","lastSyncedAt":7,"deferred":[1,2],"skipped":[]}}}}"#]),
+        ("GET /sign-ins", [r#"200 {"logins":[{"provider":"github","account":"1","label":"me","instance":null}]}"#]),
+    ], 9, ["acc"], "ABCDEFGHJKMN")
+    assert run.job.code == "" && run.job.state == "done"
+    assert asked == ["GET $CONSENT_PATH", "POST $CONSENT_PATH {\"email\":\"me@example.invalid\"}", "GET $CONSENT_PATH",
+        "GET /status", "POST /sign-in {}", "GET /status", "GET /status", "GET /keys",
+        "POST /accounts/acc/keys/enrol {\"code\":\"ABCDEFGHJKMN\"}", "GET /keys", "GET /sync/status",
+        "POST /sync/first-sync {\"choice\":\"account\"}", "GET /sync/status", "later /sync/now", "GET /sync/status", "GET /sign-ins"]
+    let view = provision_view(run.job)
+    assert view.contains(r#""state":"done","awaitingConsent":false,"signIn":null,"account":{"accountId":"acc","email":"me@example.invalid"}"#)
+    assert view.contains(r#""invited":true,"awaitingMatch":false,"keysReady":true,"syncing":null,"synced":{"kinds":1,"held":2},"logins":[{"provider":"github""#)
+}
+
+test "a match code holds the run until the person says it was picked" {
+    let run = new_run()
+    let waiting = r#","enrolment":{"code":"ABCD-EFGH-JKMN","expiresAt":9,"link":"openchamber://add-device?a=acc","check":"111111","match":"452671","matchConfirmed":false}"#
+    let row = keys_row("waiting-approval", "").replace(",\"enrolment\":null", waiting)
+    let rows: Vec<(str, Vec<str>)> = [("GET $CONSENT_PATH", [NOT_NEEDED.clone()]), ("GET /status", [SIGNED.clone()]),
+        ("GET /keys", [keys_row("needs-enrolment", ""), row])]
+    let asked = drive(mut run, rows, 4)
+    assert run.job.matching && run.phase == .Match && !run.job.invited
+    assert asked[asked.len() - 1] == "GET /keys"
+    assert provision_view(run.job).contains(r#""match":"452671""#)
+    let book = ProvisionBook {}
+    let node = run.job.node.clone()
+    book.runs.insert(node.clone(), move run)
+    assert provision_due(mut book, std.u64.MAX).is_empty()
+    provision_seen(mut book, node)
+    assert provision_due(mut book, 0) == [node.clone()]
+    let next = book.runs.lookup(node) ?? new_run()
+    let done = drive(mut next, [("GET /keys", [keys_row("ready", "")]), ("GET /sync/status", [r#"200 {"configured":false,"policy":{"accountSync":false},"kinds":{},"status":null}"#])], 1)
+    assert done == ["POST /accounts/acc/keys/enrol/match-seen {}", "GET /keys", "GET /sync/status"]
+    assert next.job.state == "done" && next.job.sync_off && !next.job.matching
+}
+
+priv fn consent(state: str) -> str { "200 {\"consent\":{\"state\":\"$state\",\"expiresAt\":5}}" }
+
+test "every refusal ends with main's code" {
+    let pending = consent("pending")
+    let ended = keys_row("needs-enrolment", "").replace("\"enrolmentEnded\":null", "\"enrolmentEnded\":\"denied\"")
+    let cases: Vec<(str, str, Vec<str>)> = [
+        ("needs_update", "GET $CONSENT_PATH", ["404 {\"error\":\"Not found\"}"]),
+        ("accounts_unavailable", "GET $CONSENT_PATH", [r#"404 {"error":"Accounts are not available on this server","code":"not_launched"}"#]),
+        ("consent_declined", "GET $CONSENT_PATH", [pending.clone(), consent("declined")]),
+        ("consent_timeout", "GET $CONSENT_PATH", [pending.clone(), consent("expired")]),
+        ("consent_required", "GET $CONSENT_PATH", [pending.clone(), "200 {\"consent\":null}"]),
+        ("request_failed", "GET $CONSENT_PATH", ["lost"]),
+        ("consent_required", "GET /status", [r#"403 {"error":"x","code":"consent_required"}"#]),
+        ("enterprise_mode", "GET /status", [r#"200 {"available":false,"reason":"enterprise_mode"}"#]),
+        ("other_account", "GET /status", [SIGNED.replace("\"acc\"", "\"other\"")]),
+        ("sign_in_ended", "GET /status", [SIGNED_OUT.clone(), SIGNED_OUT.replace("\"signIn\":null", "\"signIn\":{\"state\":\"denied\"}")]),
+        ("unreachable", "POST /sign-in", [r#"502 {"error":"x","code":"unreachable"}"#]),
+        ("other_account_syncs", "GET /keys", [keys_row("ready", "").replace("\"syncs\":true", "\"syncs\":false")]),
+        ("keys_broken", "GET /keys", [keys_row("revoked", "")]),
+        ("enrolment_ended", "GET /keys", [keys_row("needs-enrolment", ""), ended]),
+        ("sync_failed", "GET /sync/status", [r#"200 {"configured":true,"policy":{"accountSync":true},"kinds":{},"status":{"namespaces":{"plans":{"state":"error","lastSyncedAt":null,"deferred":[],"error":{"message":"no"}}}}}"#]),
+        ("request_failed", "GET /sync/status", ["500 {\"error\":\"broken\"}"]),
+    ]
+    for (code, key, answers) in cases {
+        let rows: Vec<(str, Vec<str>)> = []
+        for (name, normal) in [("GET $CONSENT_PATH", NOT_NEEDED), ("GET /status", if key == "POST /sign-in" { SIGNED_OUT } else { SIGNED }), ("GET /keys", keys_row("ready", ""))] {
+            if name != key { rows.push((name.clone(), [normal.clone()])) }
+        }
+        rows.push((key.clone(), answers.clone()))
+        let run = new_run()
+        let _ = drive(mut run, rows, 3)
+        assert run.job.code == code && run.job.state == "failed"
+    }
+}
+
+test "a cancelled run stops asking and takes back what it left" {
+    let run = new_run()
+    let flow = SIGNED_OUT.replace("\"signIn\":null", "\"signIn\":{\"userCode\":\"A\",\"verificationUri\":\"u\",\"state\":\"waiting\"}")
+    let rows: Vec<(str, Vec<str>)> = [("GET $CONSENT_PATH", [NOT_NEEDED.clone()]), ("GET /status", [SIGNED_OUT.clone(), flow])]
+    assert drive(mut run, rows, 5, ["acc"], "", 2).len() == 2
+    assert run.job.state == "cancelled" && run.job.code == "cancelled"
+
+    let book = ProvisionBook {}
+    let node = "0123456789ab"
+    assert provision_shown(book, node) == r#"{"job":null}"#
+    let first = provision_start(mut book, node, 10)
+    assert first.contains(r#""state":"running""#) && provision_start(mut book, node, 11) == first
+    // The lane was past the enrolment when the person pressed Cancel.
+    assert provision_due(mut book, 12) == [node.clone()] && provision_due(mut book, 12).is_empty()
+    let lane = book.runs.lookup(node) ?? new_run()
+    lane.job.account = "acc"
+    lane.job.enrolment = std.json.Value.parse("{\"code\":\"x\"}")?
+    provision_cancel(mut book, node, 13)
+    assert provision_keep(mut book, node, lane) == ["$ACCOUNT_BASE/sign-in", "$ACCOUNT_BASE/accounts/acc/keys/enrol"]
+    assert provision_shown(book, node).contains(r#""state":"cancelled""#)
+    let _ = book.busy.remove(node)
+    // A second start is a new run, and the old lane cannot write into it.
+    assert provision_start(mut book, node, 14).contains(r#""state":"running","awaitingConsent":false"#)
+    let _ = provision_keep(mut book, node, lane)
+    assert (book.runs.lookup(node) ?? new_run()).job.account == ""
+    // While the other computer still asks, only that question is withdrawn.
+    let asking = book.runs.lookup(node) ?? new_run()
+    asking.job.consenting = true
+    assert provision_undo(asking) == [CONSENT_PATH.clone()]
+}

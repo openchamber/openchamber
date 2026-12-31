@@ -1,0 +1,309 @@
+namespace server
+
+priv fn relay_hub_route(id: u32) -> bool { id == 191 || id == 1805 || id == 44 || id == 1908 || id == 1910 || id == 1923 ||
+    (id >= 2642 && id <= 2644) }
+
+priv fn relay_owner_host(config: Access) -> bool {
+    config.supervised.is_none() && config.move_session.is_empty() && config.satellite.is_empty()
+}
+
+// Every change of Relay runs one at a time and reads its state after taking
+// the turn: enabling, disabling, a new identity, an invitation and the check of
+// who still needs Relay. The push lock cannot serve here, a slow push holds it.
+priv const RELAY_TURN: str = ".relay-turn"
+
+priv linear struct RelayTurn { dir: std.os.DirFd, lock: std.os.Fd }
+
+priv fn RelayTurn.close_quiet(move turn: RelayTurn) needs { std.os.Libc } {
+    let RelayTurn { dir, lock } = move turn
+    ocdirlock.release(move lock)
+    dir.close_quiet()
+}
+
+priv fn relay_turn(config: Access) -> RelayTurn needs { std.sys.Fs, std.os.Libc } fails { ocdirlock.Refused, std.os.Errno } {
+    if !valid_profile(config) { fail ocdirlock.Refused {} }
+    let dir = std.os.DirFd.open_dir_nofollow(config.profile.path)?
+    errdefer dir.close_quiet()
+    let flags = std.os.O_RDWR | std.os.O_CREAT | std.os.O_CLOEXEC | std.os.O_NONBLOCK | std.os.o_nofollow()
+    let lock = dir.open_at_bytes(std.bytes.of_str(RELAY_TURN),flags,0o600)?
+    errdefer ocdirlock.release(move lock)
+    ocdirlock.turn(dir,RELAY_TURN,lock,true)?
+    RelayTurn { dir, lock }
+}
+
+priv fn relay_stop() needs { PushDisk } {
+    let _ = relay_call(-1,"host-stop",.Null)
+}
+
+priv fn relay_revision() -> str needs { std.sys.Fs } {
+    // The host reads the same file and stops when it changes.
+    policy_revision_at(match std.os.target() {
+        .MacOs => "/Library/Application Support/OpenChamber/policy.json",
+        .Windows => "C:/ProgramData/OpenChamber/policy.json",
+        _ => "/etc/openchamber/policy.json",
+    })
+}
+
+priv fn policy_revision_at(path:str) -> str needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path,1048576) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return "absent",
+        std.sys.IoError { .. } => return "",
+    }
+    std.enc.base64_str(std.crypto.sha256(raw.view_of()),.UrlNoPad)
+}
+
+priv fn relay_input(url: str, id: str, revision: str, version: str, port: u16 = 0) -> std.json.Value {
+    let fields = std.json.object()
+    fields.push("path",.Str(url.clone()))
+    fields.push("serverId",.Str(id.clone()))
+    fields.push("content",.Str(revision.clone()))
+    fields.push("message",.Str(version.clone()))
+    fields.push("key",.Str("$port"))
+    fields.finish()
+}
+
+priv fn relay_load(config: Access, mut state: ocsettings.Reader) -> Option<ocsettings.Relay> needs { std.sys.Fs } {
+    let status = state.read(ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() }).settings
+    if status == .Invalid || status == .Unavailable || status == .Blank { return .None }
+    .Some(state.relay())
+}
+
+priv fn relay_address_for(saved: ocsettings.Relay, policy: occapabilities.RelayPolicy) -> str needs { occapabilities.Idna } {
+    policy.url.clone() ?? (occapabilities.relay_address(saved.url) ?? RELAY_DEFAULT)
+}
+
+// What an open Relay needs, or nothing where policy or this system has none.
+priv struct RelayPlace { url: str, revision: str, enabled: bool, key: std.json.Value }
+
+priv fn relay_place(config: Access, mut state: ocsettings.Reader) -> Option<RelayPlace>
+    needs { std.sys.Fs, occapabilities.Idna } {
+    if !relay_open(config) { return .None }
+    let (revision,policy) = publication_policy(config.policy?,config.relay_pin)
+    let saved = relay_load(config,mut state)?
+    .Some(RelayPlace { url: relay_address_for(saved,policy), revision, enabled: saved.enabled, key: saved.key.clone() })
+}
+
+/// Whether this server may offer Relay at all, switched on or not.
+priv fn relay_open(config: Access) -> bool needs { std.sys.Fs, occapabilities.Idna } {
+    let env = config.policy ?? return false
+    let (revision,policy) = publication_policy(env,config.relay_pin)
+    relay_owner_host(config) && !revision.is_empty() && (!policy.enterprise || policy.url.is_some())
+}
+
+// The identity file has both keys once Relay was prepared here.
+priv fn relay_encryption(config: Access) -> Option<std.json.Value> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("${config.profile.path}/relay-identity.json",1048576) ?? return .None
+    let doc = std.json.Value.parse_bytes(bytes.view_of()) ?? return .None
+    let key = ocsettings.relay_public(doc.get("encryptionKey") ?? .Null)
+    if relay_server_id(key).is_none() { return .None }
+    let out = std.json.object()
+    for name in ["crv","kty","x","y"] { out.push(name.clone(),.Str(field_text(key,name))) }
+    .Some(out.finish())
+}
+
+priv fn relay_prepare(config: Access, at: RelayPlace) -> Option<str> needs { PushDisk, std.sys.Fs, std.os.Libc } {
+    let .Ok(id) = relay_identity(config,at.key) else { return .None }
+    if !id.is_empty() && at.key.is_null() && relay_encryption(config).is_some() { return .Some(id) }
+    let dir = push_profile_lock(config)
+    if dir < 0 { return .None }
+    defer PushDisk.unlock(dir)
+    let next = field_text(relay_call(dir,"host-prepare",relay_input(at.url,id,at.revision,config.version)),"id")
+    if next.is_empty() || relay_encryption(config).is_none() { return .None }
+    .Some(next)
+}
+
+priv fn relay_running(config: Access, at: RelayPlace, id: str) -> bool needs { PushDisk } {
+    let state = field_text(relay_call(-1,"host-status",relay_input(at.url,id,at.revision,config.version)),"state")
+    !state.is_empty() && state != "disabled"
+}
+
+priv fn relay_start(config: Access, url: str, id: str, revision: str, port: u16) -> bool needs { PushDisk, std.sys.Fs, std.os.Libc } {
+    let dir = push_profile_lock(config)
+    if dir < 0 { return false }
+    defer PushDisk.unlock(dir)
+    // Only the channel this process opens can mark a request as its own.
+    let proof = relay_proof(config)
+    if proof.is_empty() || !valid_profile(config) { return false }
+    let input = push_change(relay_input(url,id,revision,config.version,port),"relayProof",.Str(proof))
+    field_text(relay_call(dir,"host-start",input),"id") == id
+}
+
+priv fn relay_save(config: Access, state: ocsettings.Reader, enabled: bool, url: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    valid_profile(config) && state.save_relay(config.profile.dev,config.profile.inode,enabled,url)
+}
+
+priv fn relay_offer(config: Access, at: RelayPlace, id: str) -> Option<str> needs { std.sys.Fs } {
+    let key = relay_encryption(config)?
+    .Some("{\"type\":\"relay\",\"relayUrl\":${std.json.encode(at.url)},\"serverId\":${std.json.encode(id)},\"hostEncPubJwk\":${key.encode()},\"priority\":30}")
+}
+
+// An invitation switches Relay on. It does not wait for the connection: the
+// host keeps trying, and the address and keys in the invitation stay the same.
+priv fn relay_ensure(config: Access, _turn: RelayTurn, port: u16) -> Option<str>
+    needs { PushDisk, std.sys.Fs, occapabilities.Idna, std.os.Libc } {
+    let state = ocsettings.Reader.new(config.profile.path)
+    let at = relay_place(config,mut state)?
+    let id = relay_prepare(config,at)?
+    if !at.enabled && !relay_save(config,state,true,at.url) { return .None }
+    if !relay_running(config,at,id) && !relay_start(config,at.url,id,at.revision,port) { return .None }
+    relay_offer(config,at,id)
+}
+
+/// The route for a device that is already paired. It never switches Relay on.
+priv fn relay_candidate(config: Access, _turn: RelayTurn) -> Option<str>
+    needs { PushDisk, std.sys.Fs, occapabilities.Idna, std.os.Libc } {
+    let state = ocsettings.Reader.new(config.profile.path)
+    let at = relay_place(config,mut state)?
+    if !at.enabled { return .None }
+    let id = relay_prepare(config,at)?
+    relay_offer(config,at,id)
+}
+
+// Invitations first: a redeemed one leaves the list only after its device is
+// stored, so reading in this order never misses both. No answer means unknown.
+priv fn relay_demand(config: Access) -> Option<bool>
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let store = device_store(config)?
+    let pending = store.pending() ?? return .None
+    for invite in pending { if invite.usesRelay { return .Some(true) } }
+    let rows = store.clients() ?? return .None
+    for row in rows {
+        if (row.get("usable") ?? .Null) != .Bool(true) { continue }
+        if (row.get("usesRelay") ?? .Null) == .Bool(true) || (row.get("lastTransport") ?? .Null).as_str() == .Some("relay") { return .Some(true) }
+    }
+    .Some(false)
+}
+
+// Relay runs exactly while a device or an invitation needs it.
+priv fn relay_settle(config: Access, turn: RelayTurn, port: u16)
+    needs { PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna, ocpairing.Native, std.sys.Clock } {
+    let needed = relay_demand(config) ?? return
+    if needed && relay_open(config) {
+        let _ = relay_ensure(config,turn,port)
+        return
+    }
+    relay_stop()
+    if needed { return }
+    let state = ocsettings.Reader.new(config.profile.path)
+    let .Some(saved) = relay_load(config,mut state) else { return }
+    if saved.enabled { let _ = relay_save(config,state,false,saved.url) }
+}
+
+priv fn relay_reconcile(config: Access, port: u16)
+    needs { PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna, ocpairing.Native, std.sys.Clock } {
+    if !relay_owner_host(config) { return }
+    let turn = relay_turn(config) ?? return
+    defer turn.close_quiet()
+    relay_settle(config,turn,port)
+}
+
+/// Runs until the server stops. An invitation can expire without a request.
+priv fn relay_loop(config: Access, stop: std.sync.Channel<u8>)
+    needs { PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna, ocpairing.Native, std.sys.Clock } {
+    if !relay_owner_host(config) || !valid_profile(config) { return }
+    loop {
+        relay_reconcile(config,config.port)
+        if !(stop.recv_timeout(60000000000) is .Err(.Timeout)) { return }
+    }
+}
+
+/// Devices and invitations, with Relay following them.
+priv fn relay_pairing(req: http.Request, config: Access, rate: std.sync.Mutex<Rate>, mut ended: Vec<str>, port: u16) -> http.Response
+    needs { PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna, ocpairing.Native, std.sys.Clock } {
+    let route = req.route_id
+    if relay_owner_host(config) && (route == 1810 || (route == 42 && owner_request(req,config))) {
+        let turn = relay_turn(config) ?? return problem(503,"Private profile unavailable")
+        defer turn.close_quiet()
+        let wanted: std.json.Value = if route == 42 {
+            (std.json.Value.parse_bytes(req.body_bytes()) ?? .Null).get("includeRelay") ?? .Null
+        } else { .Null }
+        let relay: Option<str> = if wanted == .Bool(true) { relay_ensure(config,turn,port) }
+            else if wanted == .Bool(false) { .None } else { relay_candidate(config,turn) }
+        let reply = rate.with { mut limit => pairing_request(req,config,mut limit,mut ended,relay) }
+        // The invitation is stored or refused by now, and nobody else had the turn.
+        if route == 42 { relay_settle(config,turn,port) }
+        return reply
+    }
+    let reply = rate.with { mut limit => pairing_request(req,config,mut limit,mut ended,.None) }
+    // Stopping Relay under a request that came through it would lose the answer.
+    // relay_loop stops it later. The revoked key itself is dead already.
+    if reply.status == 200 && !relayed(req,config) && (route == 43 || route == 44 || route == 45 || route == 1807) {
+        relay_reconcile(config,port)
+    }
+    reply
+}
+
+priv fn relay_request(req: http.Request, config: Access, reader: std.sync.Mutex<ocsettings.Reader>, port: u16 = 0) -> http.Response
+    needs { PushDisk, std.sys.Fs, occapabilities.Idna, std.os.Libc } {
+    let turn = relay_turn(config) ?? return problem(503,"Private profile unavailable")
+    defer turn.close_quiet()
+    let .Some(env) = config.policy else { return problem(503,"Policy unavailable") }
+    let (revision,policy) = publication_policy(env,config.relay_pin)
+    let blocked = policy.enterprise && policy.url.is_none()
+    let enable = req.route_id == 1795
+    let disable = req.route_id == 1796
+    let reset = req.route_id == 1797
+    if blocked || disable { relay_stop() }
+    if enable && blocked { return json(403,"{\"error\":${std.json.encode(RELAY_BLOCKED)},\"code\":\"enterprise_mode\"}") }
+    let saved = reader.with { mut state => relay_load(config,mut state) }
+    let .Some(choice) = saved else { return problem(503,"Settings unavailable") }
+    let url = relay_address_for(choice,policy)
+    if req.header("origin") == .Some("openchamber-ui://app") {
+        let .Some(fields) = request_headers(req) else { return problem(400,"Invalid headers") }
+        if !desktop_window(config) || !authorized(fields,config.token) || !relay_owner_host(config) ||
+            req.query().len != 0 || directory_present(req) || req.body_bytes().len != 0 {
+            return problem(403,"Desktop owner required")
+        }
+        if reset && blocked { return json(403,"{\"error\":${std.json.encode(RELAY_BLOCKED)},\"code\":\"enterprise_mode\"}") }
+    }
+    if enable && req.body_bytes().len > 0 {
+        let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400,"Invalid JSON")
+        if !body.is_object() { return problem(400,"Expected a relay configuration") }
+        if body.get_view("relayUrl") is .Some(raw) {
+            let .Some(address) = raw.as_str() else { return problem(400,"Invalid relay URL") }
+            if policy.url.is_some() && address.trim() != url {
+                return json(403,r#"{"error":"The relay URL is pinned by policy.","code":"enterprise_mode"}"#)
+            }
+            url = occapabilities.relay_address(address) ?? return problem(400,"Invalid relay URL")
+        }
+    }
+    let id = match relay_identity(config,choice.key) {
+        .Ok(found) => found,
+        .Err(reason) => return problem(500,reason),
+    }
+    let unavailable = problem(503,"Relay transport unavailable")
+    // The renderer only separates an active identity conflict. A stale
+    // confirmation must not rotate keys after the host or policy changed.
+    if reset && req.header("origin") == .Some("openchamber-ui://app") {
+        if !choice.enabled || revision.is_empty() || id.is_empty() { return unavailable }
+        let live = relay_call(-1,"host-status",relay_input(url,id,revision,config.version,port))
+        if !push_yes(live,"identityConflict") || field_text(live,"state") == "disabled" {
+            return problem(409,"Relay identity conflict is no longer active")
+        }
+    }
+    if enable && revision.is_empty() { return unavailable }
+    if enable || reset {
+        let dir = push_profile_lock(config)
+        if dir < 0 { return problem(503,"Private profile unavailable") }
+        defer PushDisk.unlock(dir)
+        let action = if reset { "host-reset" } else { "host-prepare" }
+        let input = relay_input(url,if reset { "" } else { id.clone() },revision,config.version)
+        let result = relay_call(dir,action,input)
+        let next = field_text(result,"id")
+        if next.is_empty() { return unavailable }
+        if reset { relay_stop() }
+        id = next
+    }
+    if enable || disable {
+        let stored = reader.with { mut state =>
+            valid_profile(config) && state.save_relay(config.profile.dev,config.profile.inode,enable,url)
+        }
+        if !stored { return problem(500,"Could not save the relay settings") }
+    }
+    let input = relay_input(url,id,revision,config.version,port)
+    if (enable || (reset && choice.enabled && !blocked)) && !relay_start(config,url,id,revision,port) { return unavailable }
+    if !enable && !choice.enabled { relay_stop() }
+    let live = relay_call(-1,"host-status",input)
+    relay_status(config,reader,field_text(live,"state"),push_yes(live,"identityConflict"),field_text(live,"lastError"),
+        push_get(live,"connectedClients").as_u64() ?? 0)
+}

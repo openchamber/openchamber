@@ -1,0 +1,99 @@
+namespace server
+
+priv layer DefaultsGate: DispatchGate { fn current() -> bool { true } }
+
+priv const DEFAULT_MODELS: str = r#"[{"providerID":"p","id":"one","variants":[{"id":"high"}]},{"providerID":"p","id":"two","variants":[{"id":"high"}]},{"providerID":"p","id":"off","enabled":false}]"#
+
+// Agents, settings, project and OpenCode's documents in, the chosen agent and model out.
+priv fn chosen(agents: str, settings: str = "", project: str = "", entries: str = "[]", args: str = "", previous: str = "null") -> str {
+    let doc = std.json.Value.parse("{\"projects\":[{\"path\":\"/root\"$project}]$settings}") ?? .Null
+    let models = std.json.Value.parse(DEFAULT_MODELS) ?? .Null
+    let list = chat_agents(std.json.Value.parse(agents) ?? .Null)
+    let ask = std.json.Value.parse("{\"prompt\":\"go\"$args}") ?? .Null
+    let prior = std.json.Value.parse(previous) ?? .Null
+    let filled = match session_defaults("/root", doc, ask, prior, models, list, std.json.Value.parse(entries) ?? .Null) {
+        .Ok(value) => value.clone(),
+        .Err(status) => return "$status",
+    }
+    match session_options("/root", doc, filled, prior, models, list) {
+        .Ok(pick) => "${pick.agent} ${pick.model} ${pick.variant}".trim().clone(),
+        .Err(status) => "$status",
+    }
+}
+
+test "a prompt without an agent takes project, settings, OpenCode, build, then the first primary" {
+    let all = r#"[{"id":"plan","mode":"primary"},{"id":"mine","name":"My Agent","mode":"all"},{"id":"build","mode":"primary"},{"id":"task","mode":"subagent"}]"#
+    let model = r#","defaultModel":"p/one""#
+    let preset = r#"[{"info":{"default_agent":"build"}},{"info":{"default_agent":"plan"}}]"#
+    assert chosen(all, "$model,\"defaultAgent\":\"build\"", r#","defaultAgent":"mine""#, preset) == "mine one"
+    assert chosen(all, "$model,\"defaultAgent\":\"My agent\"", "", preset) == "mine one"
+    assert chosen(all, model, "", preset) == "plan one"
+    assert chosen(all, model, "", r#"[{"info":{"default_agent":"task"}}]"#) == "build one"
+    assert chosen(all, model) == "build one"
+    assert chosen(r#"[{"id":"task","mode":"subagent"},{"id":"ghost","mode":"primary","hidden":true},{"id":"mine","mode":"all"},{"id":"plan","mode":"primary"}]"#, model) == "mine one"
+}
+
+test "a default agent that is gone is an error, and the session's own agent stays" {
+    let all = r#"[{"id":"build","mode":"primary"},{"id":"plan","mode":"primary"}]"#
+    let model = r#","defaultModel":"p/one""#
+    assert chosen(all, model, r#","defaultAgent":"gone""#) == "503"
+    assert chosen(all, "$model,\"defaultAgent\":\"gone\"") == "503"
+    assert chosen(all, model, "", r#"[{"info":{"default_agent":"gone"}}]"#) == "503"
+    let prior = r#"{"agent":"plan","model":{"providerID":"p","id":"two"}}"#
+    assert chosen(all, model, r#","defaultAgent":"build""#, "[]", "", prior) == "plan two"
+    assert chosen(all, model, r#","defaultAgent":"gone""#, "[]", r#","agent":"plan""#) == "plan one"
+}
+
+test "a prompt without a model takes project, settings, agent, OpenCode, the last one, then any" {
+    let plain = r#"[{"id":"build","mode":"primary"}]"#
+    let bound = r#"[{"id":"build","mode":"primary","model":{"providerID":"p","id":"two","variant":"high"}}]"#
+    let preset = r#"[{"info":{"model":"p/two"}}]"#
+    assert chosen(bound, r#","defaultModel":"p/two""#, r#","defaultModel":"p/one","defaultVariant":"high""#) == "build one high"
+    assert chosen(bound, r#","defaultModel":"p/one""#) == "build one"
+    assert chosen(bound) == "build two high"
+    assert chosen(plain, "", "", preset) == "build two"
+    assert chosen(plain, r#","lastSelectedModel":"p/two""#) == "build two"
+    assert chosen(plain, r#","lastSelectedModel":"p/two","hiddenModels":[{"providerID":"p","modelID":"two"}]"#) == "build one"
+    assert chosen(plain, r#","defaultModel":"p/off""#, "", preset) == "build two"
+    assert chosen(plain, r#","defaultModel":"p/off""#) == "400"
+}
+
+test "control asks OpenCode for its default agent, and accepts the default variant it names" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, http.Client.Stub(http.ClientStubConfig.empty()), DefaultsGate } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-defaults")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(), path)?
+        defer { let _ = try std.sys.Fs.rename(path, home.path()) }
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(), 0o700)?
+        let folder = std.r#test.TempDir.with_prefix("defaults-project")?
+        defer folder.close_quiet()
+        let root = std.sys.Fs.resolve(folder.path())?
+        let config = Access { root: root.clone(), port: 4321, token: "owner", upstream: 4099, upstream_auth: "Basic fixture", managed: true,
+            profile: profile(path, root), options: octrust.Options { home: path.clone(), global_dirs: [] }, policy: .Some(occapabilities.PolicyEnv.capture()) }
+        http.ClientStubCtrl.on_get("/api/plugin", 200, r#"{"data":[{"id":"one"}]}"#)
+        http.ClientStubCtrl.on_get("/api/model", 200, "{\"data\":$DEFAULT_MODELS}")
+        http.ClientStubCtrl.on_get("/api/agent", 200, r#"{"data":[{"id":"build","mode":"primary"},{"id":"plan","mode":"primary"}]}"#)
+        http.ClientStubCtrl.on_get("/api/config", 200, r#"[{"type":"document","info":{"default_agent":"plan"}}]"#)
+        let doc = std.json.Value.parse("{\"projects\":[{\"path\":${std.json.encode(root)},\"defaultModel\":\"p/one\"}]}")?
+        let picked = control_selection(config, doc, std.json.Value.parse(r#"{"prompt":"go"}"#)?, .Null)
+        assert picked is .Ok(pick) && pick.agent == "plan" && pick.model == "one"
+        http.ClientStubCtrl.on_get("/api/session/active", 200, r#"{"data":{}}"#)
+        for (id, model) in [("ses_same", "one"), ("ses_moved", "two")] {
+            http.ClientStubCtrl.on_post("/api/session/$id/model", 204, "")
+            http.ClientStubCtrl.on_post("/api/session/$id/agent", 204, "")
+            let row = "{\"id\":\"$id\",\"location\":{\"directory\":${std.json.encode(root)}},\"time\":{\"created\":1},\"agent\":\"build\",\"model\":{\"id\":\"$model\",\"providerID\":\"p\",\"variant\":\"default\"}}"
+            http.ClientStubCtrl.on_get("/api/session/$id", 200, "{\"data\":$row}")
+        }
+        let choice = ControlSelection { provider: "p", model: "one", agent: "build" }
+        assert control_prepare_prompt(config, "ses_same", choice)
+        assert !control_prepare_prompt(config, "ses_moved", choice)
+        choice.variant = "high"
+        assert !control_prepare_prompt(config, "ses_same", choice)
+    }
+}

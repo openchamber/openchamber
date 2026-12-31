@@ -1,0 +1,139 @@
+namespace ocpasskey
+
+pub shareable extern service Native {
+    fn random(mut data: [u8]) -> i32 = "ocpk_random"
+    fn hash(data: [u8], mut out: [u8]) -> i32 = "ocpk_hash"
+    fn valid(xy: [u8]) -> i32 = "ocpk_valid"
+    fn verify(xy: [u8], data: [u8], sig: [u8]) -> i32 = "ocpk_verify"
+    fn ipv6(data: [u8]) -> i32 = "ocpk_ipv6"
+}
+
+@derive(Copy)
+priv enum Error { Storage, Invalid }
+
+@derive(std.Json)
+priv struct Key {
+    id: str,
+    publicKey: str,
+    rpID: str,
+    counter: u64,
+    transports: Vec<str>,
+    deviceType: str,
+    backedUp: bool,
+    createdAt: u64,
+    lastUsedAt: Option<u64> = .None,
+    label: str,
+    customLabel: Option<str> = .None,
+    accountId: Option<str> = .None,
+    accessEpoch: Option<u64> = .None,
+}
+
+@derive(std.Json)
+priv struct Store {
+    version: u64,
+    userID: str,
+    passwordBinding: str,
+    passkeys: Vec<Key>,
+}
+
+priv fn token(n: u64) -> str needs { Native } fails { Error } {
+    let b = std.bytes.Bytes.zeroed(n)
+    if Native.random(mut b.slice_mut(0, n)) != 1 { fail .Storage }
+    std.enc.base64_str(b.view_of(), .UrlNoPad)
+}
+
+priv const FILE: str = "ui-passkeys.json"
+priv const LIMIT: u64 = 4194304
+
+// The profile directory and the lock over the signing key and the store.
+pub linear struct Held {
+    dir: std.os.DirFd,
+    lock: std.os.Fd,
+}
+
+pub fn Held.close_quiet(move held: Held) needs { std.os.Libc } {
+    let Held { dir, lock } = move held
+    ocdirlock.release(move lock)
+    dir.close_quiet()
+}
+
+priv fn locked(profile: str) -> Held needs { std.os.Libc, ocuisecret.Native } fails { Error, std.os.Errno } {
+    if !ocdirlock.absolute(profile) { fail .Storage }
+    let fd = std.os.open(profile, std.os.o_directory() | std.os.o_nofollow() | std.os.O_CLOEXEC, 0)?
+    let dir = std.os.DirFd.from_raw(std.os.into_raw(move fd))
+    errdefer dir.close_quiet()
+    let st = dir.borrow().fstat()?
+    if !ocdirlock.owned(dir.borrow(), st, 0o022) { fail .Storage }
+    // Runs on the event loop, so another writer means 503 and no waiting.
+    let lock = ocuisecret.storesTurn(dir, false) ?? fail .Storage
+    Held { dir, lock }
+}
+
+priv fn save(dir: std.os.DirFd, store: Store) needs { std.os.Libc, Native } fails { Error, std.os.Errno } {
+    let raw = std.json.encode(store)
+    if raw.len() > LIMIT { fail .Storage }
+    let tmp = ".passkeys-${token(16)?}"
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC
+    let fd = dir.open_at_bytes(std.bytes.of_str(tmp), flags, 0o600)?
+    defer std.os.close_quiet(move fd)
+    errdefer dir.unlink_at(tmp, 0) ?? ()
+    std.os.write_all(fd, raw)?
+    std.os.sync(fd) ?? fail .Storage
+    ocdirlock.rename_at(dir, tmp, dir, FILE)?
+    dir.sync() ?? fail .Storage
+}
+
+priv fn read_store(dir: std.os.DirFd) -> Option<Store> needs { std.os.Libc } fails { Error, std.os.Errno } {
+    read_file(dir, .None)?
+}
+
+priv fn read_file(dir: std.os.DirFd, migration: Option<str>) -> Option<Store> needs { std.os.Libc } fails { Error, std.os.Errno } {
+    let flags = std.os.o_nofollow() | std.os.O_CLOEXEC | std.os.O_NONBLOCK
+    let fd = dir.open_at_bytes(std.bytes.of_str(FILE), flags, 0) catch {
+        std.os.Errno { code } => {
+            if code != std.os.ENOENT { fail .Storage }
+            return .None
+        },
+    }
+    defer std.os.close_quiet(move fd)
+    let st = fd.fstat()?
+    let meta = std.sys.stat_meta(st)
+    let legacy = migration.is_some() && (meta.mode & 0o7777) == 0o664
+    let refused: u16 = if legacy { 0 } else { 0o022 }
+    if !ocdirlock.owned(fd.borrow(), st, refused) || meta.kind != .File || std.sys.stat_nlink(st) != 1 || meta.len > LIMIT { fail .Storage }
+    let b = std.bytes.Bytes.zeroed(meta.len)
+    let n: u64 = 0
+    while n < meta.len {
+        let chunk = fd.read(mut b.slice_mut(n, meta.len))?
+        if chunk == 0 { fail .Storage }
+        n += chunk
+    }
+    let raw = b.to_str() catch { std.Malformed { .. } => fail .Storage }
+    let store: Store = std.json.decode(raw) catch { std.json.Bad { .. } => fail .Storage }
+    if store.version != 1 || (std.enc.base64_decode_vec(store.userID, .UrlNoPad) ?? []).len() != 32 { fail .Storage }
+    if migration is .Some(expected) {
+        if store.passwordBinding != expected { fail .Storage }
+        if legacy {
+            std.os.fchmod(fd.borrow().raw_fd(), 0o600) ?? fail .Storage
+            std.os.sync(fd) ?? fail .Storage
+        }
+    }
+    .Some(store)
+}
+
+priv fn migrate(profile: str, password: str) needs { std.os.Libc, ocuisecret.Native } fails { Error, std.os.Errno } {
+    let held = locked(profile)?
+    defer held.close_quiet()
+    let dir = held.dir
+    if !ocdirlock.owned(dir.borrow(), dir.borrow().fstat()?, 0o7077) { fail .Storage }
+    let binding = ocuisecret.readBindingLocked(dir, password) ?? fail .Storage
+    let _ = read_file(dir, .Some(binding))?
+}
+
+// Explicit offline import from a trusted web profile only. No reader calls it.
+pub fn migrate_permissions(profile: str, password: str) -> bool needs { std.os.Libc, ocuisecret.Native } {
+    if password.is_empty() { return false }
+    let result: Option<()> = try migrate(profile, password)
+    result.is_some()
+}
+

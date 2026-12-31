@@ -20,7 +20,7 @@ if (!scenario) {
       try {
         const result = spawnSync(process.execPath, [
           '--conditions=openchamber-source',
-          '--import', fileURLToPath(new URL('../web/scripts/register-server-sources.mjs', import.meta.url)),
+          '--import', fileURLToPath(new URL('../host-shared/register-sources.mjs', import.meta.url)),
           fileURLToPath(import.meta.url),
         ], {
           env: { ...process.env, OPENCHAMBER_STARTUP_TEST: mode, OPENCHAMBER_DATA_DIR: directory },
@@ -67,19 +67,13 @@ if (!scenario) {
     const navigations = [];
     const tick = () => new Promise((resolve) => setImmediate(resolve));
     const appOverrides = {
-      isPackaged: false,
-      isReady: () => true,
       whenReady: () => ({ then: (onReady) => {
         const startup = ready.promise.then(onReady);
         startupFinished.resolve(startup);
         return startup;
       } }),
       getAppPath: () => fileURLToPath(new URL('.', import.meta.url)),
-      getPath: () => directory,
-      getVersion: () => '2.7.2',
       getName: () => 'OpenChamber',
-      isDefaultProtocolClient: () => true,
-      exit: (code) => { throw new Error(`Unexpected app exit: ${code}`); },
     };
     const fetchAtEdge = async (url) => {
       requests.push(String(url));

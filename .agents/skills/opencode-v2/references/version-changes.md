@@ -18,37 +18,41 @@ For a full release comparison, check API changes between the pinned and target t
 
 Move every pin to the same tag. Update the dedicated reference checkout to that tag (`git checkout vX.Y.Z` in `~/projects/opencode` on the maintainer's machine). This selects upstream source for comparison and leaves OpenChamber's patches in the bundle scripts. If switching would disturb other work, inspect the tag separately.
 
-Run `bun install` in OpenChamber and check affected consumers. `bun run type-check` covers UI, web and VS Code. Use relevant isolated UI, web Vitest and VS Code tests for changed behavior. A new message type or event needs projection in `model.ts` and `events.ts` to render.
+Run `node scripts/check-opencode-pins.mjs` and `bun install` in OpenChamber. Check the resolved versions in `bun.lock` and run the affected Blood, UI, desktop and VS Code tests. A new message type or event needs projection in `model.ts` and `events.ts` to render.
 
-Both `@openchamber/web` (including the Docker image) and desktop bundle OpenCode's server from those npm packages
-(`packages/web/opencode-server`), and `server.mjs` there copies the
+Blood and desktop share the server built from `packages/electron/opencode-server`.
+`server.mjs` there copies the
 option mapping of OpenCode's `packages/cli/src/server-process.ts`. Diff that
 file between the tags (`git diff vOLD..vNEW -- packages/cli/src/server-process.ts packages/cli/src/node packages/cli/vite.node.config.ts`)
 and carry over every change to the `default` and `stdio` modes: a new
 environment variable, option or startup step, and a new native loader or
-rewrite in the Node build. Then `bun run --cwd packages/web prepare:opencode-server`,
-`bun run --cwd packages/electron prepare:opencode-server` and `verify:opencode-server`,
-and one real turn through the staged server
-(`packages/web/opencode-server/DOCUMENTATION.md`). A bump also runs the check in
+rewrite in the Node build. Check `scripts/opencode-session-plugins.mjs` under Electron
+against the new core, including single-core resolution and the shared lead policy.
+Run `bun run --cwd packages/electron prepare:opencode-server` and
+`bun run --cwd packages/electron verify:opencode-server`, then one real turn through
+the staged server (`packages/electron/opencode-server/DOCUMENTATION.md`).
+For the stock Linux x64 CLI, update the executable SHA256 in `Dockerfile` and
+`packages/electron/scripts/blood-resources.mjs` and the version in the adjacent
+`DOCUMENTATION.md`. A bump also runs the check in
 the parent skill’s *Patches over OpenCode's bugs*. Use the requested model or service, or a global test default when choosing one.
 
 Two pieces of the staged server keep outbound requests on HTTP/1.1 and need
 a check when `@opencode/core` moves:
 
-- `packages/web/package.json` pins the one `undici` the bundle carries, for
+- `packages/electron/package.json` pins the one `undici` the bundle carries, for
   OpenCode's imports too (`undiciPlugin`). It may be newer than the version
   `@opencode/core` pins and never older; bundling fails when it is. Keep the
   newer of the two. `opencode-server/http1-fetch.mjs`
   branches on the runtime's undici major (`process.versions.undici`), so a new
   major needs those branches checked too.
-- `packages/web/scripts/prepare-opencode-server.mjs` (`clientTlsHttp1Plugin`) patches
+- `packages/electron/scripts/bundle-opencode-server.mjs` (`clientTlsHttp1Plugin`) patches
   `@opencode/core/dist/effect/client-tls/client-tls.node.js`, inserting
   `allowH2: false` after `new Agent({ connect: {`. When upstream changes that
   text the build fails on purpose; find the `Agent` construction again and
   update the patch, or drop it when upstream already forces HTTP/1.1.
 
 A native wrapper package can be newer than `@opencode/core` names when the root
-`overrides` holds the same version as `packages/web/package.json`
+`overrides` holds the same version as the staged wrapper
 (`@parcel/watcher` today). Once the new core names that version or a later one,
 remove the override and pin the core's version.
 

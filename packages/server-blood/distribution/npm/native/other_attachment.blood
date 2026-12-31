@@ -1,0 +1,25 @@
+namespace core
+
+pub fn routing_attachments(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let files = c.arg(0)
+    let names: Vec<u64> = []
+    let count: u64 = 0
+    for i in 0..other_length(c, files)? {
+        let file = core.napi.js_at(c.env, files, i.to_u32())?
+        let uri = c.text(dispatch_default(c, c.get(file, "uri")?, c.string("")?)?)?
+        let name = c.get(file, "name")?
+        if uri.starts_with("data:") {
+            if !uri.starts_with("data:image/") { continue }
+        } else {
+            if !core.napi.js_truthy(c.env, name)? { continue }
+            let lower = c.text(c.method(name, "toLowerCase", [])?)?
+            if !origin_test(c, lower, r"[\s\S]\.(?:avif|bmp|gif|heic|heif|ico|jpeg|jpg|png|svg|webp)$")? { continue }
+        }
+        count += 1
+        if names.len() < 3 && core.napi.js_truthy(c.env, name)? { names.push(name) }
+    }
+    if count == 0 { return c.string("")? }
+    let label = if count == 1 { "an image" } else { "$count images" }
+    let list = if names.is_empty() { c.string("")? } else { dispatch_line(c, ": ", board_join(c, names, ", ")?)? }
+    board_cat(c, [c.string("\n\n[The user attached $label")?, list, c.string("]")?])?
+}

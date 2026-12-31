@@ -5,6 +5,9 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { Banner } from '@/components/ui/banner';
+import { StableLabel } from './StableLabel';
+import { useTransientFlag } from '@/hooks/useTransientFlag';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { SimpleMarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { Icon } from "@/components/icon/Icon";
@@ -14,10 +17,11 @@ import type { UpdateInfo, UpdateProgress } from '@/lib/desktop';
 import { updateProgressPercent } from './updateProgress';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { openExternalUrl } from '@/lib/url';
-import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
+import { getCurrentIntlLocale, getIntlLocale, useI18n } from '@/lib/i18n';
 import { installWebUpdate, waitForUpdateApplied } from '@/lib/web-update';
 import { formatCanaryBuild, parseCanaryVersion } from '@/lib/updateChannel';
 import { formatReleaseDate, linkReleaseNoteMentions, parseReleaseNotesMarkdown, type ReleaseNotesContent } from '@/components/update/releaseNotes';
+import { ContainerUpdateNotice } from '@/components/update/ContainerUpdateNotice';
 import { ReleaseNotesBody } from '@/components/update/ReleaseNotesBody';
 import { ReleaseIllustration } from '@/components/update/ReleaseIllustration';
 import { useUpdateStore } from '@/stores/useUpdateStore';
@@ -51,20 +55,16 @@ type NotesGroup = { heading: string; bullets: string[] };
 type ChangelogSection = {
   version: string;
   date: string;
-  start: number;
-  end: number;
   raw: string;
 };
 
 type ParsedChangelog =
   | {
       kind: 'raw';
-      title: string;
       content: string;
     }
   | {
       kind: 'sections';
-      title: string;
       sections: Array<{ version: string; dateLabel: string; content: string; canaryGroups: NotesGroup[] | null; notes: ReleaseNotesContent | null }>;
     };
 
@@ -105,7 +105,7 @@ function parseChangelogSections(body: string): ChangelogSection[] {
   return matches.map((match, idx) => {
     const end = matches[idx + 1]?.start ?? body.length;
     const raw = body.slice(match.start, end).trim();
-    return { version: match.version, date: match.date, start: match.start, end, raw };
+    return { version: match.version, date: match.date, raw };
   });
 }
 
@@ -137,7 +137,7 @@ const NotesGroupList: React.FC<{ group: NotesGroup }> = ({ group }) => {
       {hidden > 0 && (
         <button
           type="button"
-          className="mt-1 typography-meta text-[var(--primary-base)] hover:underline"
+          className="mt-1 typography-meta text-muted-foreground transition-colors hover:text-foreground"
           onClick={() => setExpanded((value) => !value)}
         >
           {expanded ? t('updateDialog.changelog.showLess') : t('updateDialog.changelog.showMore', { count: hidden })}
@@ -165,11 +165,12 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
   idleRemainingMs = 0,
   runtimeType = 'desktop',
 }) => {
-  const { t } = useI18n();
-  const [copied, setCopied] = useState(false);
+  const { t, locale } = useI18n();
+  const [copied, confirmCopied] = useTransientFlag();
   const [webUpdateState, setWebUpdateState] = useState<WebUpdateState>('idle');
   const [webError, setWebError] = useState<string | null>(null);
   const [unwritableDirectory, setUnwritableDirectory] = useState<string | null>(null);
+  const [refusedInContainer, setRefusedInContainer] = useState(false);
   const [stillRunningVersion, setStillRunningVersion] = useState<string | null>(null);
 
   const releaseUrl = info?.version
@@ -201,6 +202,10 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
 
   const isWebRuntime = runtimeType === 'web';
   const desktopHostInstall = isWebRuntime && info?.installBlocked === 'desktop-host';
+  const manualInstall = isWebRuntime && info?.installBlocked === 'manual-install';
+  const serviceManagerInstall = isWebRuntime && info?.installBlocked === 'service-manager';
+  const containerInstall = isWebRuntime && (info?.installBlocked === 'container' || refusedInContainer);
+  const webInstallBlocked = desktopHostInstall || containerInstall || manualInstall || serviceManagerInstall;
   const needsNewerOpenCode = isWebRuntime && info?.installBlocked === 'opencode-version';
   const isMobileRuntime = runtimeType === 'mobile';
   const updateCommand = unwritableDirectory ? 'sudo openchamber update' : (info?.updateCommand || 'openchamber update');
@@ -210,16 +215,14 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
       setWebUpdateState('idle');
       setWebError(null);
       setUnwritableDirectory(null);
+      setRefusedInContainer(false);
       setStillRunningVersion(null);
     }
   }, [open]);
 
   const handleCopyCommand = async () => {
     const result = await copyTextToClipboard(updateCommand);
-    if (result.ok) {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }
+    if (result.ok) confirmCopied();
   };
 
   const handleOpenExternal = useCallback(async (url: string) => {
@@ -233,6 +236,11 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
     const result = await installWebUpdate();
 
     if (!result.success) {
+      if (result.refusedInContainer) {
+        setWebUpdateState('idle');
+        setRefusedInContainer(true);
+        return;
+      }
       setWebUpdateState('error');
       setWebError(result.error || t('updateDialog.error.updateFailed'));
       setUnwritableDirectory(result.unwritableDirectory ?? null);
@@ -292,7 +300,6 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
     if (sections.length === 0) {
       return {
         kind: 'raw',
-        title: t('updateDialog.changelog.title'),
         content: linkReleaseNoteMentions(body),
       };
     }
@@ -300,7 +307,6 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
     const sorted = [...sections].sort((a, b) => compareSemverDesc(a.version, b.version));
     return {
       kind: 'sections',
-      title: t('updateDialog.changelog.title'),
       sections: sorted.map((section, index) => {
         const stripped = stripChangelogHeading(section.raw) || body;
         const content = linkReleaseNoteMentions(stripped);
@@ -313,21 +319,21 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
           : null;
         return {
           version: section.version,
-          dateLabel: canary ? formatCanaryBuild(canary, getCurrentIntlLocale(), sameDayBuild) : formatReleaseDate(section.date),
+          dateLabel: canary ? formatCanaryBuild(canary, getIntlLocale(locale), sameDayBuild) : formatReleaseDate(section.date, getIntlLocale(locale)),
           content,
           canaryGroups: canary ? splitNotesGroups(content) : null,
           notes: canary ? null : parseReleaseNotesMarkdown(stripped),
         };
       }),
     };
-  }, [info?.body, t]);
+  }, [info?.body, locale]);
 
   const first = changelog?.kind === 'sections' ? changelog.sections[0] : null;
   const latest = first?.version === info?.version ? first : null;
   const art = latest?.notes?.presentation;
   return (
     <Dialog open={open} onOpenChange={isWebUpdating ? undefined : onOpenChange}>
-      <DialogContent className={cn('@container max-w-[720px] gap-0 bg-[var(--surface-background)] p-0', changelog?.kind === 'sections' && 'h-[660px]')} showCloseButton={!isWebUpdating}>
+      <DialogContent className={cn('@container max-w-[720px] gap-0 p-0', changelog?.kind === 'sections' && 'h-[660px]')} showCloseButton={!isWebUpdating}>
         <div className={cn('relative shrink-0 px-5 pt-5 pb-4', art ? 'min-h-28 pe-[112px] @min-[361px]:pe-[148px] @min-[461px]:pe-[210px]' : 'pe-12')}>
           {art && <ReleaseIllustration presentation={art} className="pointer-events-none absolute end-0 top-[31px] w-[115px] @min-[361px]:top-5 @min-[361px]:w-[155px] @min-[461px]:end-3 @min-[461px]:top-0 @min-[461px]:w-[220px]" />}
           <p className="typography-meta text-muted-foreground">{runtimeType === 'desktop' ? 'OpenChamber Desktop' : isWebRuntime ? 'OpenChamber Server' : 'OpenChamber'}</p>
@@ -351,7 +357,7 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
                 <span className="text-muted-foreground/50">→</span>
               )}
               {info?.version && (
-                <span className="text-[var(--primary-base)] font-medium">{describeVersion(info.version, info.currentVersion)}</span>
+                <span className="text-[var(--primary-text)] font-medium">{describeVersion(info.version, info.currentVersion)}</span>
               )}
               {latest && !parseCanaryVersion(latest.version) && <span>· {latest.dateLabel}</span>}
             </div>
@@ -361,9 +367,9 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
         <div className={cn('flex-auto overflow-y-auto overlay-scrollbar-target space-y-2 px-5 pb-4', changelog && !isWebUpdating && 'min-h-24')}>
 
           {isWebRuntime && isWebUpdating && (
-            <div className="rounded-lg bg-surface-elevated/30 p-5 border border-border">
+            <div className="oc-tile rounded-[var(--oc-radius-tile)] p-4">
               <div className="flex items-center gap-3">
-                <Spinner className="h-5 w-5 text-[var(--primary-base)]" />
+                <Spinner className="size-4 text-muted-foreground" />
                 <div className="typography-ui-label text-foreground">
                   {webUpdateState === 'updating' && t('updateDialog.status.installingUpdate')}
                   {webUpdateState === 'restarting' && t('updateDialog.status.serverRestarting')}
@@ -380,7 +386,7 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
               <div key={info?.version}>
                 {changelog.kind === 'raw' ? (
                   <div
-                    className="p-4 typography-markdown-body text-foreground leading-relaxed break-words [&_a]:!text-[var(--primary-base)] [&_a]:!no-underline [&_a:hover]:!underline [&_h3]:!mt-4 [&_h3]:!mb-1.5 [&_h3]:!text-xs [&_h3]:!font-medium [&_h3]:!uppercase [&_h3]:!tracking-wide [&_h3]:!text-muted-foreground [&_h3:first-child]:!mt-0"
+                    className="p-4 typography-markdown-body text-foreground leading-relaxed break-words [&_a]:!text-[var(--primary-text)] [&_a]:!no-underline [&_a:hover]:!underline [&_h3]:!mt-4 [&_h3]:!mb-1.5 [&_h3]:!text-xs [&_h3]:!font-medium [&_h3]:!text-muted-foreground [&_h3:first-child]:!mt-0"
                     onClickCapture={(e) => {
                       const target = e.target as HTMLElement;
                       const a = target.closest('a');
@@ -400,7 +406,7 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
                       const Heading = section === latest ? 'div' : 'summary';
                       return <Wrapper key={section.version} className={section === latest ? 'pb-2' : 'py-2'}>
                         {(section !== latest || section.canaryGroups) && <Heading className="cursor-pointer typography-meta">
-                          <span className="typography-ui-label font-mono text-[var(--primary-base)] bg-[var(--primary-base)]/10 px-1.5 py-0.5 rounded">
+                          <span className="typography-ui-label font-mono rounded-[calc(5px*var(--oc-corners,1))] bg-[color-mix(in_srgb,var(--foreground)_6%,transparent)] px-1.5 py-0.5 text-foreground">
                             {section.canaryGroups ? t('updateDialog.canary.night', { date: section.dateLabel }) : `v${section.version}`}
                           </span>
                           <span className="ms-2 text-muted-foreground">
@@ -408,7 +414,7 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
                           </span>
                         </Heading>}
                         <div
-                          className="typography-markdown-body text-foreground leading-relaxed break-words [&_a]:!text-[var(--primary-base)] [&_a]:!no-underline [&_a:hover]:!underline [&_h3]:!mt-4 [&_h3]:!mb-1.5 [&_h3]:!text-xs [&_h3]:!font-medium [&_h3]:!uppercase [&_h3]:!tracking-wide [&_h3]:!text-muted-foreground [&_h3:first-child]:!mt-0"
+                          className="typography-markdown-body text-foreground leading-relaxed break-words [&_a]:!text-[var(--primary-text)] [&_a]:!no-underline [&_a:hover]:!underline [&_h3]:!mt-4 [&_h3]:!mb-1.5 [&_h3]:!text-xs [&_h3]:!font-medium [&_h3]:!text-muted-foreground [&_h3:first-child]:!mt-0"
                           onClickCapture={(e) => {
                             const target = e.target as HTMLElement;
                             const a = target.closest('a');
@@ -432,32 +438,26 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
             </div>
           )}
 
-          {isWebRuntime && info?.packageManager !== 'electron' && info?.installBlocked !== 'manual-install' && (webUpdateState === 'error' || webUpdateState === 'failed') && (
+          {isWebRuntime && info?.packageManager !== 'electron' && info?.installBlocked !== 'manual-install' && !containerInstall && (serviceManagerInstall || webUpdateState === 'error' || webUpdateState === 'failed') && (
             <div className="space-y-2 mt-4">
-              <div className="flex items-center gap-2 typography-meta text-muted-foreground">
-                <Icon name="terminal" className="h-4 w-4" />
-                <span>{t(unwritableDirectory ? 'updateDialog.fallback.runAsRoot' : 'updateDialog.fallback.updateViaTerminal')}</span>
-              </div>
-              <div className="flex items-center gap-2 p-1 ps-3 bg-surface-elevated/50 rounded-md border border-border">
+              {serviceManagerInstall ? (
+                <p className="typography-meta text-muted-foreground">
+                  {t('settings.openchamber.about.serviceManagerUpdate', { version: describeVersion(info?.version || '', info?.currentVersion) })}
+                </p>
+              ) : (
+                <div className="flex items-center gap-2 typography-meta text-muted-foreground">
+                  <Icon name="terminal" className="h-4 w-4" />
+                  <span>{t(unwritableDirectory ? 'updateDialog.fallback.runAsRoot' : 'updateDialog.fallback.updateViaTerminal')}</span>
+                </div>
+              )}
+              <div className="flex items-center gap-2 oc-tile rounded-md p-1 ps-3">
                 <ScrollableOverlay as="code" outerClassName="overlay-scrollbar-wrapper--no-gutter flex-1 min-w-0" fillContainer={false} className="font-mono text-sm text-foreground whitespace-nowrap">
                   {updateCommand}
                 </ScrollableOverlay>
-                <button
-                  onClick={handleCopyCommand}
-                  className={cn(
-                    'flex items-center justify-center p-2 rounded',
-                    'text-muted-foreground hover:text-foreground hover:bg-[var(--interactive-hover)]',
-                    'transition-colors',
-                    copied && 'text-[var(--status-success)]'
-                  )}
-                  title={copied ? t('updateDialog.actions.copied') : t('updateDialog.actions.copyCommand')}
-                >
-                  {copied ? (
-                    <Icon name="check" className="h-4 w-4" />
-                  ) : (
-                    <Icon name="clipboard" className="h-4 w-4" />
-                  )}
-                </button>
+                <Button variant="ghost" size="icon" onClick={handleCopyCommand} title={t('updateDialog.actions.copyCommand')} aria-label={t('updateDialog.actions.copyCommand')}>
+                  <Icon name={copied ? 'check' : 'clipboard'} className="size-4" />
+                </Button>
+                <span role="status" className="sr-only">{copied ? t('updateDialog.actions.copied') : null}</span>
               </div>
             </div>
           )}
@@ -468,20 +468,32 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
             </p>
           )}
 
+          {containerInstall && (
+            <div className="mt-4">
+              <ContainerUpdateNotice info={info} version={describeVersion(info?.version || '', info?.currentVersion)} />
+            </div>
+          )}
+
+          {manualInstall && (
+            <p className="mt-4 typography-meta text-muted-foreground">
+              {t('settings.openchamber.about.manualInstallUpdate', { version: describeVersion(info?.version || '', info?.currentVersion) })}
+            </p>
+          )}
+
           {needsNewerOpenCode && (
-            <p className="mt-4 typography-meta text-[var(--status-warning)]">
+            <Banner tone="warning" className="mt-4">
               {t('updateDialog.openCodeTooOld', {
                 version: describeVersion(info?.version || '', info?.currentVersion),
                 required: info?.requiredOpenCodeVersion || '',
                 current: info?.openCodeVersion || '',
               })}
-            </p>
+            </Banner>
           )}
 
         </div>
         <div className="shrink-0 border-t border-border px-5 py-3">
         {updateError && (
-          <p role="alert" className="mb-3 max-h-[18dvh] overflow-y-auto text-sm text-[var(--status-error)] [overflow-wrap:anywhere]">{updateError}</p>
+          <p role="alert" className="mb-3 max-h-[18dvh] overflow-y-auto text-sm text-[var(--error-text)] [overflow-wrap:anywhere]">{updateError}</p>
         )}
         {runtimeType === 'desktop' && downloading && (
           <div className="mb-3 space-y-2">
@@ -489,12 +501,12 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
               <span>{t('updateDialog.status.downloading')}</span>
               <span dir="ltr" className="font-mono">{formatFileSize(progress?.downloaded)}{progress?.total ? ` / ${formatFileSize(progress.total)} · ${progressPercent}%` : null}</span>
             </div>
-            <progress aria-label={t('updateDialog.status.downloading')} max={100} value={progress?.total ? progressPercent : undefined} className="block h-1 w-full accent-[var(--primary-base)]" />
+            <progress aria-label={t('updateDialog.status.downloading')} max={100} value={progress?.total ? progressPercent : undefined} className="block h-1 w-full accent-[var(--foreground)]" />
           </div>
         )}
-        {runtimeType === 'desktop' && downloaded && !installing && !idleQueued && (
-          <p className="mb-2 flex items-center gap-1 typography-meta text-[var(--status-success)]" title={info?.deferred ? t('updateDialog.deferred') : undefined}>
-            <Icon name="check" className="size-4" />{t('updateDialog.ready')}
+        {runtimeType === 'desktop' && downloaded && !idleQueued && (
+          <p className={cn('mb-2 flex items-center gap-1 typography-meta text-foreground', installing && 'invisible')} title={info?.deferred ? t('updateDialog.deferred') : undefined}>
+            <Icon name="check" className="size-4 text-[var(--status-success)]" />{t('updateDialog.ready')}
           </p>
         )}
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -508,29 +520,16 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
             GitHub
           </a>
 
-          <div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-2 [&_button]:max-w-full [&_button]:whitespace-normal">
+          <div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-2 [&_button]:h-auto [&_button]:min-h-8 [&_button]:max-w-full [&_button]:py-1 [&_button]:whitespace-normal">
             {!isWebRuntime && !isMobileRuntime && !downloaded && !downloading && !idleQueued && (
-              <button
-                onClick={onDownload}
-                className="flex items-center justify-center gap-2 px-5 py-2 rounded-md text-sm font-medium bg-[var(--primary-base)] text-[var(--primary-foreground)] hover:opacity-90 transition-opacity"
-              >
+              <Button onClick={onDownload}>
                 <Icon name="download" className="h-4 w-4" />
                 {updateError ? t('common.image.retry') : t('updateDialog.actions.downloadUpdate')}
-              </button>
+              </Button>
             )}
 
             {!isWebRuntime && !isMobileRuntime && downloading && (
               <Button onClick={() => onOpenChange(false)}>{t('updateDialog.background')}</Button>
-            )}
-
-            {!isWebRuntime && !isMobileRuntime && downloaded && installing && (
-              <button
-                disabled
-                className="flex items-center justify-center gap-2 px-5 py-2 rounded-md text-sm font-medium bg-[var(--status-success)]/50 text-white cursor-not-allowed"
-              >
-                <Spinner className="h-4 w-4" />
-                {t('updateDialog.status.restarting')}
-              </button>
             )}
 
             {idleQueued && !installing && (
@@ -540,34 +539,29 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
                     ? t(idleSeconds === 1 ? 'updateDialog.idle.countingOne' : 'updateDialog.idle.counting', { seconds: idleSeconds })
                     : t('updateDialog.idle.waiting')}
                 </p>
-                <button
-                  onClick={onCancelIdleInstall}
-                  className="flex items-center justify-center gap-2 px-5 py-2 rounded-md text-sm font-medium border border-[var(--border)] text-foreground hover:bg-[var(--interactive-hover)] transition-colors"
-                >
-                  {t('updateDialog.actions.cancelIdleInstall')}
-                </button>
+                <Button variant="outline" onClick={onCancelIdleInstall}>{t('updateDialog.actions.cancelIdleInstall')}</Button>
               </div>
             )}
 
             {offersIdleInstall && downloaded && !installing && !idleQueued && onInstallWhenIdle && (
-              <button
+              <Button
+                variant="outline"
                 onClick={() => {
                   void onInstallWhenIdle().then((queued) => { if (queued) onOpenChange(false); });
                 }}
-                className="flex items-center justify-center gap-2 px-5 py-2 rounded-md text-sm font-medium border border-[var(--border)] text-foreground hover:bg-[var(--interactive-hover)] transition-colors"
               >
                 {t('updateDialog.actions.installWhenIdle')}
-              </button>
+              </Button>
             )}
 
-            {!isWebRuntime && !isMobileRuntime && downloaded && !installing && !idleQueued && (
-              <button
-                onClick={onRestart}
-                className="flex items-center justify-center gap-2 px-5 py-2 rounded-md text-sm font-medium bg-[var(--status-success)] text-white hover:opacity-90 transition-opacity"
-              >
-                <Icon name="restart" className="h-4 w-4" />
-                {t('updateDialog.restart')}
-              </button>
+            {!isWebRuntime && !isMobileRuntime && downloaded && (installing || !idleQueued) && (
+              <Button onClick={onRestart} disabled={installing} aria-busy={installing}>
+                {installing ? <Spinner className="size-4" /> : <Icon name="restart" className="size-4" />}
+                <StableLabel
+                  value={t(installing ? 'updateDialog.status.restarting' : 'updateDialog.restart')}
+                  variants={[t('updateDialog.status.restarting'), t('updateDialog.restart')]}
+                />
+              </Button>
             )}
 
             {isMobileRuntime && (
@@ -581,34 +575,19 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
             )}
 
             {isWebRuntime && webUpdateState === 'failed' && (
-              <button
-                onClick={() => onOpenChange(false)}
-                className="flex items-center justify-center gap-2 px-5 py-2 rounded-md text-sm font-medium border border-[var(--border)] text-foreground hover:bg-[var(--interactive-hover)] transition-colors"
-              >
-                {t('dialog.common.actions.close')}
-              </button>
+              <Button variant="outline" onClick={() => onOpenChange(false)}>{t('dialog.common.actions.close')}</Button>
             )}
 
-            {isWebRuntime && !isWebUpdating && webUpdateState !== 'failed' && !desktopHostInstall && (
-              <button
-                onClick={handleWebUpdate}
-                disabled={needsNewerOpenCode}
-                className="flex items-center justify-center gap-2 px-5 py-2 rounded-md text-sm font-medium bg-[var(--primary-base)] text-[var(--primary-foreground)] hover:opacity-90 transition-opacity disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Icon name="download" className="h-4 w-4" />
-                {t('updateDialog.actions.updateNow')}
-              </button>
+            {isWebRuntime && webUpdateState !== 'failed' && !webInstallBlocked && (
+              <Button onClick={handleWebUpdate} disabled={needsNewerOpenCode || isWebUpdating} aria-busy={isWebUpdating}>
+                {isWebUpdating ? <Spinner className="size-4" /> : <Icon name="download" className="size-4" />}
+                <StableLabel
+                  value={t(isWebUpdating ? 'updateDialog.status.updating' : 'updateDialog.actions.updateNow')}
+                  variants={[t('updateDialog.status.updating'), t('updateDialog.actions.updateNow')]}
+                />
+              </Button>
             )}
 
-            {isWebRuntime && isWebUpdating && (
-              <button
-                disabled
-                className="flex items-center justify-center gap-2 px-5 py-2 rounded-md text-sm font-medium bg-[var(--primary-base)]/50 text-[var(--primary-foreground)] cursor-not-allowed"
-              >
-                <Spinner className="h-4 w-4" />
-                {t('updateDialog.status.updating')}
-              </button>
-            )}
           </div>
         </div>
         </div>

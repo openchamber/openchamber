@@ -1,0 +1,99 @@
+namespace ocpairing
+
+// Whether other machines of the account may use this computer, as
+// machine-work/machine-access.ts keeps it.
+
+priv const ACCESS_DIR: str = "machine-work"
+priv const ACCESS_FILE: str = "machine-access.json"
+
+/// A credential the account gave to a machine. A device whose kind is unknown
+/// counts as a machine until the account names it.
+pub fn account_machine(row: Map<str, std.json.Value>) -> bool {
+    if trim(text(row, "authMethod")) != "account-grant" { return false }
+    let kind = trim(text(row, "accountDeviceKind"))
+    trim(text(row, "clientKind")) == "hub" || (kind != "desktop" && kind != "mobile" && kind != "browser")
+}
+
+priv enum Stored { Absent, Choice(bool), Unreadable }
+
+priv fn stored_access(dir: std.os.DirFd) -> Stored needs { std.os.Libc } {
+    let folder = dir.open_dir_at_nofollow(ACCESS_DIR) catch {
+        std.os.Errno { code } => return if code == std.os.ENOENT { .Absent } else { .Unreadable },
+    }
+    defer folder.close_quiet()
+    let flags = std.os.o_nofollow() | std.os.O_CLOEXEC | std.os.O_NONBLOCK
+    let fd = folder.open_at_bytes(std.bytes.of_str(ACCESS_FILE), flags, 0) catch {
+        std.os.Errno { code } => return if code == std.os.ENOENT { .Absent } else { .Unreadable },
+    }
+    defer std.os.close_quiet(move fd)
+    let st = fd.fstat() ?? return .Unreadable
+    let meta = std.sys.stat_meta(st)
+    if meta.kind != .File || meta.len > 65536 { return .Unreadable }
+    let bytes = std.bytes.Bytes.zeroed(meta.len)
+    let n: u64 = 0
+    while n < meta.len {
+        let got = fd.read(mut bytes.slice_mut(n, meta.len)) ?? return .Unreadable
+        if got == 0 { break }
+        n += got
+    }
+    let doc = std.json.Value.parse_bytes(bytes.view_of()[0..n]) ?? return .Absent
+    let .Some(allow) = (doc.get("allowAccountHubs") ?? .Null).as_bool() else { return .Absent }
+    .Choice(allow)
+}
+
+// Nothing stored, or a damaged file, means the default: off in the desktop
+// app and on for a server. A file that cannot be read may say "off".
+priv fn access_in(dir: std.os.DirFd, desktop: bool) -> bool needs { std.os.Libc } {
+    match stored_access(dir) {
+        .Absent => !desktop,
+        .Choice(allow) => allow,
+        .Unreadable => false,
+    }
+}
+
+/// The switch "Let my other machines use this computer".
+pub fn Store.allows_machines(store: Store) -> bool needs { std.os.Libc, Native } {
+    let dir = opened(store.profile) ?? return false
+    defer dir.close_quiet()
+    access_in(dir, store.desktop)
+}
+
+// Read under the lock of the stores, so no credential is admitted or issued
+// while the switch turns off.
+priv fn closed_to(store: Store, held: Stores, row: Map<str, std.json.Value>) -> bool needs { std.os.Libc } {
+    account_machine(row) && !access_in(held.dir, store.desktop)
+}
+
+/// Saves the switch. Turning it off ends the machines already let in, and
+/// whatever they issued. Returns their ids for closing live streams.
+pub fn Store.allow_machines(store: Store, allow: bool) -> Vec<str>
+    needs { std.os.Libc, Native, std.sys.Clock } fails { Error, std.os.Errno }
+{
+    let held = locked(store.profile)?
+    defer held.close_quiet()
+    let before = access_in(held.dir, store.desktop)
+    held.dir.mkdir_at_bytes(std.bytes.of_str(ACCESS_DIR), 0o700) catch {
+        std.os.Errno { code } => { if code != std.os.EEXIST { fail std.os.Errno { code } } },
+    }
+    let folder = held.dir.open_dir_at_nofollow(ACCESS_DIR)?
+    defer folder.close_quiet()
+    let tmp = ".machine-access-${std.enc.hex_str(random(12))}"
+    write_pairing_tmp(folder, tmp, "{\"allowAccountHubs\":$allow}")?
+    errdefer folder.unlink_at(tmp, 0) ?? ()
+    ocdirlock.rename_at(folder, tmp, folder, ACCESS_FILE)?
+    folder.sync() ?? fail .Io
+    if allow || !before { return [] }
+    let rows = load(held, CLIENTS)?
+    let same: Vec<str> = []
+    for row in rows { if absent(row, "revokedAt") && account_machine(row) { same.push(text(row, "id")) } }
+    if same.is_empty() { return [] }
+    let stamp = iso(now())
+    let ended: Vec<str> = []
+    for row in mut rows {
+        if !same.contains(text(row, "id")) && !same.contains(text(row, "issuedBy")) { continue }
+        if absent(row, "revokedAt") { row.insert("revokedAt", .Str(stamp.clone())) }
+        ended.push(text(row, "id"))
+    }
+    save(held, CLIENTS, rows)?
+    ended
+}

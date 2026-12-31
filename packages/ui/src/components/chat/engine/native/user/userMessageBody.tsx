@@ -1,5 +1,5 @@
 import { attachmentBasename } from '@/lib/attachmentIdentity';
-import { collectOpenableAttachmentNames, isOpenableAttachmentName, type AttachmentOpenTarget } from '@/lib/messages/attachmentPreview';
+import { attachmentVideoSource, collectOpenableAttachmentNames, isOpenableAttachmentName, onlyAttachmentCitations, type AttachmentOpenTarget } from '@/lib/messages/attachmentPreview';
 import { readContextPart } from '@/lib/messages/contextParts';
 import type { FilePart, Part, TextPart } from '@/lib/opencode/model';
 import type { PromptOrigin } from '@/lib/opencode/prompt-origin';
@@ -228,14 +228,13 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
         const openable = collectOpenableAttachmentNames(files);
         const sessions = sessionMentionChipsOf(input.parts);
         const user = context.user;
-        const references = user ? referenceLinkChipsOf(
-            textParts.flatMap((part) => readContextPart(part) ? [] : [extractTextContent(part)]),
-            input.parts, user.urls, user.trackerUrls,
-        ) : NO_REFERENCES;
+        const userTexts = textParts.flatMap((part) => readContextPart(part) ? [] : [extractTextContent(part)]);
+        const references = user ? referenceLinkChipsOf(userTexts, input.parts, user.urls, user.trackerUrls) : NO_REFERENCES;
         const inlineReferenceParts = new Set([...references.values()].map(({ part }) => part));
-        const visible = inlineReferenceParts.size ? textParts.filter((part) => !inlineReferenceParts.has(part)) : textParts;
-        parts = visible;
         const fileStripParts = input.parts.filter((part): part is FilePart => part.type === 'file' && Boolean(part.mime || part.url) && !inlineReferenceParts.has(part));
+        const citationsOnly = onlyAttachmentCitations(userTexts, fileStripParts);
+        const visible = textParts.filter(part => !inlineReferenceParts.has(part) && (!citationsOnly || readContextPart(part)));
+        parts = visible;
         const deps: TextPartDependencies = {
             filenames, files, isOpenable: (name) => isOpenableAttachmentName(openable, name),
             sessions, references, expand, onMeasure: syncCollapse, openAttachment,
@@ -338,7 +337,7 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
             if (fileStripParts) {
                 stopWatchingFiles = fileStripParts.length
                     ? observeAttachmentTileVisibility(texts, input.parts, next.settings?.userMessageRenderingMode === 'plain',
-                        (covered) => syncFiles(fileStripParts.filter((part) => !covered.has(part))))
+                        (covered) => syncFiles(fileStripParts.filter((part) => !covered.has(part) || attachmentVideoSource(part))))
                     : undefined;
                 if (!fileStripParts.length) syncFiles([]);
             }

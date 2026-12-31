@@ -1,0 +1,9 @@
+namespace occaller
+
+test "terminalId wins over a chat sessionId and blank terminalId falls back to the legacy key" {
+    for (id,wanted) in [("panel","panel"),("  ","legacy")] {
+        let input = std.json.Value.parse("{\"sessionId\":\"legacy\",\"terminalId\":\"$id\",\"maxBytes\":12}")?
+        let .Ok(read) = arguments(input,"terminal.read","openchamber_terminal",false) else { assert false; return }
+        assert text(read,"sessionId") == wanted && read.get("maxBytes")?.as_u64() == .Some(12)
+    }
+}

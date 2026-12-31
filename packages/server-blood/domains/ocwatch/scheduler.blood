@@ -1,0 +1,82 @@
+namespace ocwatch
+
+pub struct Due {
+    pub owner: str,
+    pub watch: str,
+    pub provider: str,
+    revision: str,
+    stamp: u64,
+}
+
+pub fn due(db: ocorchestrator.Db, now: u64) -> Vec<Due> needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if now > 9007199254740991 { fail .Invalid }
+    let result: Vec<Due> = []
+    for row in db.all("SELECT owner,id,due,payload FROM watch_subscriptions WHERE due<=? ORDER BY due,rowid",[.Integer(now.to_i64())])? {
+        let owner = string_cell(row,0)?
+        let watch = string_cell(row,1)?
+        let .Some(.Integer(stamp)) = row.get_view(2) else { fail .Invalid }
+        let sub = stored_sub(owner,watch,payload(row,3) ?? .Null)
+        let revision = if sub is .Some(s) { s.revision.clone() } else { "" }
+        let provider = if sub is .Some(s) { text(s.cfg,"providerId") } else { "" }
+        result.push(Due { owner, watch, revision, provider, stamp: stamp.to_u64() })
+    }
+    result
+}
+
+pub fn next_due(db: ocorchestrator.Db) -> Option<u64> needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let rows = db.all("SELECT min(due) FROM watch_subscriptions",[])?
+    if rows.get_view(0) is .Some(row) && row.get_view(0) is .Some(.Integer(n)) && n >= 0 { return .Some(n.to_u64()) }
+    .None
+}
+
+pub fn recipients(db: ocorchestrator.Db) -> Vec<str> needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let owners: Vec<str> = []
+    for row in db.all("SELECT owner FROM watch_deliveries GROUP BY owner ORDER BY min(rowid)",[]) ? {
+        owners.push(string_cell(row,0)?)
+    }
+    if attention_table(db)? {
+        for row in db.all("SELECT owner FROM watch_attention WHERE json_extract(body,'$.armed')=1",[])? {
+            let id = string_cell(row,0)?
+            if !owners.contains(id) { owners.push(move id) }
+        }
+    }
+    owners
+}
+
+priv fn advance_current(db: ocorchestrator.Db, ctx: Context, ticket: Due) -> bool needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let args: Vec<ocorchestrator.Value> = [.Text(ctx.owner.clone()),.Text(ticket.watch.clone()),.Integer(ticket.stamp.to_i64())]
+    let rows = db.all("SELECT payload FROM watch_subscriptions WHERE owner=? AND id=? AND due=?",args)?
+    let .Some(row) = rows.get_view(0) else { return false }
+    let index: u64 = 0
+    let .Some(sub) = stored_sub(ctx.owner,ticket.watch,payload(row,0) ?? .Null) else {
+        if ticket.revision != "" { return false }
+        enqueue(db,ctx,ticket.watch,mut index,.Null,false,"")?
+        db.run("UPDATE watch_subscriptions SET due=NULL WHERE owner=? AND id=? AND due=?",args)?
+        return true
+    }
+    if sub.revision != ticket.revision || sub.due.as_u64() != .Some(ticket.stamp) || mode_of(sub) == "immediate" { return false }
+    if mode_of(sub) == "quota" {
+        let current = sample(sub.cfg,ctx.usage).ok() ?? .Null
+        let notice = news(sub,current)
+        if notice != "" { enqueue(db,ctx,sub.id,mut index,.Null,false,notice)? }
+        sub.unavailable = current.is_null()
+        if !current.is_null() { sub.sample = move current }
+        sub.due = next_stamp(sub,ctx.now)
+    } else {
+        enqueue(db,ctx,sub.id,mut index,.Null,false,"")?
+        sub.due = .Null
+    }
+    save(sub,db)?
+    true
+}
+
+pub fn advance(db: ocorchestrator.Db, ctx: Context, ticket: Due) -> bool needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if ctx.owner != ticket.owner || ctx.owner == "" || ctx.now > 9007199168340991 { fail .Invalid }
+    if ctx.state is .Unknown { fail .Cancelled }
+    if ctx.state is .Archived {
+        remove(db,ctx.owner,false)?
+        return false
+    }
+    if ctx.now < ticket.stamp { return false }
+    db.transaction { tx => try advance_current(tx,ctx,ticket) }?
+}

@@ -1,0 +1,96 @@
+namespace core
+
+pub fn git_index_mode(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let path = c.text(c.arg(1))?
+    let hits: u64 = 0
+    for record in c.text(c.arg(0))?.split("\0") {
+        let tab = record.find("\t") ?? record.len()
+        if tab == record.len() || record[tab + 1..record.len()] != path { continue }
+        if !core.napi.js_truthy(c.env, c.arg(2))? {
+            let end = record.find(" ") ?? tab
+            return c.string(record[0..end].clone())?
+        }
+        hits += 1
+    }
+    if core.napi.js_truthy(c.env, c.arg(2))? { return c.number(hits.to_f64())? }
+    c.null()
+}
+
+pub fn git_index_snapshot(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let paths = c.arg(1)
+    let head = core.napi.js_truthy(c.env, c.arg(2))?
+    let selected: Map<str, bool> = Map.new()
+    let length = core.napi.js_len(c.env, paths)?
+    for i in 0..length { selected.insert(c.text(core.napi.js_at(c.env, paths, i)?)?, false) }
+    let entries: Vec<u64> = []
+    let absent: Vec<u64> = []
+    for record in c.text(c.arg(0))?.split("\0") {
+        let tab = record.find("\t") ?? record.len()
+        if tab == record.len() { continue }
+        let path = record[tab + 1..record.len()].clone()
+        if length > 64 && selected.lookup(path) is .None { continue }
+        let parts = record[0..tab].clone().split(" ")
+        if !head && (parts.len() < 3 || parts[2] != "0") {
+            core.napi.js_raise(c.env, "Error", "Resolve the merge conflicts before committing.")?
+        }
+        let index = if head { 2u64 } else { 1u64 }
+        let row = c.object()?
+        c.set(row, "mode", c.string(parts[0])?)?
+        c.set(row, "oid", c.string(if index < parts.len() { parts[index].clone() } else { "" })?)?
+        c.set(row, "path", c.string(path)?)?
+        entries.push(row)
+        selected.insert(move path, true)
+    }
+    for i in 0..length {
+        let path = core.napi.js_at(c.env, paths, i)?
+        if !(selected.lookup(c.text(path)?) ?? false) { absent.push(path) }
+    }
+    let out = c.object()?
+    c.set(out, "entries", core.napi.js_list(c.env, entries)?)?
+    c.set(out, "absentPaths", core.napi.js_list(c.env, absent)?)?
+    out
+}
+
+pub fn git_index_feed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entries = c.arg(0)
+    let records: Vec<str> = []
+    for i in 0..core.napi.js_len(c.env, entries)? {
+        let entry = core.napi.js_at(c.env, entries, i)?
+        let mode = c.text(c.get(entry, "mode")?)?
+        let oid = c.text(c.get(entry, "oid")?)?
+        let path = c.text(c.get(entry, "path")?)?
+        records.push("$mode $oid\t$path\0")
+    }
+    c.string(std.text.join(records, ""))?
+}
+
+pub fn git_index_selection(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let files = c.arg(0)
+    let selected = c.arg(1)
+    let explicit = git_present(c, c.arg(2))?
+    let candidates = if explicit { c.arg(2) } else { selected }
+    let current: Map<str, bool> = Map.new()
+    let unstage: Vec<u64> = []
+    let add: Vec<u64> = []
+    let wanted = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [selected])?
+    for i in 0..core.napi.js_len(c.env, files)? {
+        let file = core.napi.js_at(c.env, files, i)?
+        let path = c.get(file, "path")?
+        let index = c.text(c.get(file, "index")?)?
+        let staged = index != " " && core.napi.js_is(c.env, c.get(file, "working_dir")?, " ")?
+        current.insert(c.text(path)?, explicit || !staged)
+        if !explicit || index.trim().is_empty() || index.trim() == "?" ||
+            core.napi.js_is_true(c.env, c.method(wanted, "has", [path])?)? { continue }
+        unstage.push(path)
+        let from = c.get(file, "from")?
+        if core.napi.js_truthy(c.env, from)? && !core.napi.js_is_true(c.env, c.method(wanted, "has", [from])?)? { unstage.push(from) }
+    }
+    for i in 0..core.napi.js_len(c.env, candidates)? {
+        let name = core.napi.js_at(c.env, candidates, i)?
+        if current.lookup(c.text(name)?) ?? false { add.push(name) }
+    }
+    let out = c.object()?
+    c.set(out, "unstage", core.napi.js_list(c.env, unstage)?)?
+    c.set(out, "add", core.napi.js_list(c.env, add)?)?
+    out
+}

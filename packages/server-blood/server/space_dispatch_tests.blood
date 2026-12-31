@@ -1,0 +1,39 @@
+namespace server
+
+test "a space receives project requests without host identity and only upgrades a socket" {
+    assert dispatch_rule("/api/config/agents").is_none()
+    assert dispatch_rule("/api/config/settings").is_some()
+    assert dispatch_rule("/api/session/ses_1/move").is_some()
+    let fields = http.ClientHeaders.new()
+    for key in ["Cookie","Authorization","X-Forwarded-Host","Origin"] { fields.set(key,"host-only") ?? () }
+    fields.set("Sec-WebSocket-Protocol","example") ?? ()
+    fields.set("X-OpenCode-Directory","/spaces/demo") ?? ()
+    for socket in [false,true] {
+        let forwarded = space_headers(fields,socket)
+        assert !forwarded.contains("host-only") && forwarded.contains("x-opencode-directory: /spaces/demo")
+        assert forwarded.contains("sec-websocket-protocol: example") == socket
+        assert forwarded.contains("Upgrade: websocket") == socket
+    }
+}
+
+test "the tools volume must belong to this owner and stay read-only" {
+    let tools = state_doc(r#"{"Name":"openchamber-tools-owner-0123456789abcdef","Labels":{"openchamber.space":"true","openchamber.space.owner":"owner","openchamber.space.role":"tools","openchamber.space.tools.key":"0123456789abcdef"}}"#)
+    let mounts = r#"[{"Type":"volume","Source":"/volume","Destination":"/opt/openchamber-tools","Name":"openchamber-tools-owner-0123456789abcdef","RW":false}]"#
+    assert ph_mounts(state_doc(mounts),"space-","owner",tools)
+    assert !ph_mounts(state_doc(mounts.replace("false","true")),"space-","owner",tools)
+    assert !ph_mounts(state_doc(mounts),"space-","another",tools)
+}
+
+test "a lost space creation receipt requires reconciliation and cannot start another create" {
+    let session = ocaccess.Session { principal:.Local, expires_ms:.Some(2) }
+    let context = ocaccess.Context { now_ms:1, relay:false, live:.Local }
+    let binding = ocspaces.Binding { enabled:true, lease:"first", owner:"local", place:"here", directory:"/work/app",
+        id:"123456abcdef", operation:"create", workspace:"/spaces/123456abcdef/app", timeout_ms:1000, start:"" }
+    let .Some(created) = ocspaces.advance(session,context,binding,.None,.None) else { assert false; return }
+    assert created.action == "create"
+    let saved: Option<str> = .Some(created.checkpoint)
+    let .Some(resumed) = ocspaces.advance(session,context,binding,saved,.None) else { assert false; return }
+    assert resumed.action == "reconcile" && resumed.ticket == created.ticket
+    binding.lease = "second"
+    assert ocspaces.advance(session,context,binding,saved,.None).is_none()
+}

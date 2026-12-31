@@ -1,0 +1,75 @@
+namespace server
+
+test "a filtered relay event is also remembered for direct delivery, a refusal is not" {
+    let key = std.enc.hex_32(std.crypto.sha256("/repo\0build"))
+    let id = "abcdefghijklmnopqrstuv"
+    let hook = std.json.Value.parse("{\"directory\":\"/repo\",\"name\":\"build\",\"key\":\"${key[0..24]}\",\"id\":\"$id\",\"seen\":{\"old\":1},\"log\":[]}")?
+    let raw = ""
+    for i in 0..21 {
+        let event = InboxEvent { id: "$i", hook: id.clone(), blob: "" }
+        let facts = std.json.Value.parse("{\"deliveryId\":\"direct-$i\"}")?
+        let outcome = if i == 0 { "filtered" } else { "refused" }
+        raw = inbox_record(raw,hook,event,facts,outcome,"",700000000+i) ?? ""
+        let .Some(rows) = automation_store(raw,"hooks") else { assert false; return }
+        assert rows.len() == 1
+        hook = rows.at(0)?
+    }
+    let seen = hook.get("seen")?
+    assert seen.get_view("old").is_none() && seen.get_view("direct-0").is_some()
+    assert seen.get_view("relay:0").is_some() && seen.get_view("relay:20").is_some()
+    assert seen.get_view("direct-20").is_none()
+    let log = hook.get("log")?
+    assert log.len() == 20 && field_text(log.at(0)?,"deliveryId") == "direct-1"
+}
+
+test "an unreadable queue blocks a direct run only in its own project" {
+    let file = AutomationFile { directory:"/one", name:"build", fingerprint:"a", catalog:.Null }
+    let raw = r#"[{"directory":"/two","name":"build","queue":[],"approved":null,"enabled":true},{"directory":"/one","name":"build","queue":["pending"],"approved":"a","enabled":true}]"#
+    let rows = std.json.Value.parse(raw)?
+    let .Some(first) = automation_match(rows,"rules",file) else { assert false; return }
+    assert !automation_direct_rule(first)
+    file.directory = "/two"
+    let .Some(second) = automation_match(rows,"rules",file) else { assert false; return }
+    assert automation_direct_rule(second)
+    assert automation_match(std.json.Value.parse(raw.replace("[]","null"))?,"rules",file).is_none()
+}
+
+priv fn inbox_plain(head: str, body: str) -> std.bytes.Bytes {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_u32_be(head.len().to_u32())
+    bytes.push_str(head)
+    bytes.push_str(body)
+    move bytes
+}
+
+test "a collect reply separates an empty mailbox from a malformed one" {
+    let empty = inbox_events(r#"{"events":[]}"#)
+    assert empty.is_some() && inbox_events("{}").is_none() && inbox_events("").is_none()
+    assert inbox_events(r#"{"events":[{"id":"a b","hookId":"h","blob":"x"}]}"#).is_none()
+    let .Some(events) = inbox_events(r#"{"events":[{"id":"e1","hookId":"h","receivedAt":1,"blob":"x"}]}"#) else {
+        assert false
+        return
+    }
+    assert events.len() == 1 && events[0].id == "e1" && events[0].hook == "h"
+    let none: Vec<str> = []
+    let ids: Vec<str> = ["e1"]
+    assert inbox_ack(none) == "" && inbox_ack(ids) == r#"{"ids":["e1"]}"#
+}
+
+test "an opened event keeps its body bytes and rejects ambiguous headers" {
+    let plain = inbox_plain(r#"{"v":1,"receivedAt":1,"headers":{"x-github-event":"push"}}"#,"{ }")
+    let .Some(mail) = inbox_mail(plain.view_of()) else {
+        assert false
+        return
+    }
+    assert mail.received_at == 1 && (mail.headers.get("X-GitHub-Event") ?? "") == "push" && plain.len() - mail.at == 3
+    let twice = inbox_plain(r#"{"v":1,"receivedAt":1,"headers":{"x-github-event":"push","X-GitHub-Event":"ping"}}"#,"{}")
+    assert inbox_mail(twice.view_of()).is_none()
+    let split = inbox_plain(r#"{"v":1,"receivedAt":1,"headers":{"x-a":"b\r\nx-github-event: push"}}"#,"{}")
+    assert inbox_mail(split.view_of()).is_none()
+    let version = inbox_plain(r#"{"v":2,"headers":{}}"#,"{}")
+    assert inbox_mail(version.view_of()).is_none()
+    let short = std.bytes.Bytes.new()
+    short.push_u32_be(9)
+    assert inbox_mail(short.view_of()).is_none()
+}

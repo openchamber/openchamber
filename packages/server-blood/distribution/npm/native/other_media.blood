@@ -1,0 +1,29 @@
+namespace core
+
+priv fn media_server(c: Call, path: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pattern = tunnel_pattern(c, r"^[\\/]{2,}(?![\\/])(?!wsl(?:\$|\.localhost)(?:[\\/](?![\\/.])|$))([^\\/]+)", "i")?
+    let result = c.method(pattern, "exec", [path])?
+    if !core.napi.js_truthy(c.env, result)? { return "" }
+    c.text(c.method(core.napi.js_at(c.env, result, 1)?, "toLowerCase", [])?)?
+}
+
+pub fn media_classify(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let server = media_server(c, c.arg(0))?
+    if server != "" && (server == "?" || server == "." || server != media_server(c, c.arg(1))?) { return c.string("foreign")? }
+    let path = c.arg(2)
+    let relative = c.method(path, "relative", [c.arg(1), c.method(path, "resolve", [c.arg(0)])?])?
+    let outside = core.napi.js_truthy(c.env, relative)? && (origin_test(c, c.text(relative)?, r"^\.\.(?:[\\/]|$)")? ||
+        core.napi.js_is_true(c.env, c.method(path, "isAbsolute", [relative])?)?)
+    c.string(if outside { "outside" } else { "within" })?
+}
+
+pub fn media_signature(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let n = other_length(c, c.arg(0))?
+    if core.napi.js_truthy(c.env, c.arg(1))? {
+        return c.boolean((n >= 8 && image_tag(c, 4, 4)? == "ftyp") || (n >= 4 && image_read(c, 0, "readUInt32BE")? == 0x1a45dfa3))
+    }
+    if n >= 8 && image_read(c, 0, "readUInt32BE")? == 0x89504e47 && image_read(c, 4, "readUInt32BE")? == 0x0d0a1a0a { return c.boolean(true) }
+    if n >= 3 && image_read(c, 0, "readUInt16BE")? == 0xffd8 && image_read(c, 2, "readUInt8")? == 255 { return c.boolean(true) }
+    let header = image_tag(c, 0, 6)?
+    c.boolean(header == "GIF87a" || header == "GIF89a" || (header.starts_with("RIFF") && image_tag(c, 8, 4)? == "WEBP"))
+}

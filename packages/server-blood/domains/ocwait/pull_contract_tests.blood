@@ -1,0 +1,81 @@
+namespace ocwait
+
+test "composer snapshot preserves PR and MR references and every check status" {
+    let j = Journal.new("repo")
+    let s = ocdispatch.Scope { caller:.Plugin,session:"ses_card",directory:"/repo",project:"repo",allowed:true,now:100 }
+    let gh = "https://github.com/acme/app/pull/7"
+    let gl = "https://lab.test/group/sub/app/-/merge_requests/7"
+    let input = std.json.Value.parse("{\"source\":\"pr\",\"url\":\"$gh\"}")?
+    let mr = std.json.Value.parse("{\"source\":\"pr\",\"url\":\"$gl\"}")?
+    assert j.apply(s,.Start,input,Context { token:"gh",provider:true }).status == 200
+    let base = std.json.Value.parse(r#"{"number":7,"state":"open","title":"Fix \"MR\""}"#)?
+    assert j.apply(s,.Start,mr,Context { token:"gl",provider:true,baseline:base }).status == 200
+    let human = s.clone()
+    human.caller = .Human
+    let snapshot = j.apply(human,.GetPulls,.Null,Context {})
+    let body = std.json.Value.parse(snapshot.json)?
+    let .List(cards) = body.get("watches")? else { assert false; return }
+    assert cards.len() == 2 && num(body,"revision") == .Some(2)
+    for i in 0..cards.len() {
+        let card = cards[i]
+        assert text(card,"sessionID") == "ses_card" && text(card,"directory") == "/repo"
+        assert num(card,"number") == .Some(7) && num(card,"startedAt") == .Some(100)
+    }
+    assert text(cards[0],"url") == gh && cards[0].get("title")?.encode() == "\"\"" && text(cards[0],"status") == "unknown"
+    assert text(cards[1],"url") == gl && text(cards[1],"title") == "Fix \"MR\"" && text(cards[1],"status") == "open"
+    for (state,status) in [("pending","pending"),("success","passed"),("failure","failed")] {
+        let next = Journal.decode("repo",j.encode()) ?? fail std.NotFound {}
+        let data = std.json.Value.parse("{\"number\":7,\"state\":\"open\",\"title\":\"PR\",\"checks\":{\"state\":\"$state\"}}")?
+        assert next.observe(s,"gh",Observation { requested:s.now,status:200,data })
+        let updated = next.event(s,true) ?? fail std.NotFound {}
+        let event = std.json.Value.parse(updated)?
+        assert text(event,"type") == "openchamber:pr-watch.updated"
+        let props = event.get("properties")?
+        let .List(rows) = props.get("watches")? else { assert false; return }
+        assert rows.len() == 2 && text(props,"sessionID") == s.session && num(props,"revision") == .Some(3)
+        assert text(rows[0],"status") == status && text(rows[0],"title") == "PR"
+        assert props.get("watch")?.encode() == cards[1].encode()
+        let current = next.apply(human,.GetPulls,.Null,Context {})
+        assert std.json.Value.parse(current.json)?.get("watches")?.encode() == props.get("watches")?.encode()
+    }
+}
+
+test "stopping one card and acknowledging the last wake clear only that session" {
+    let j = Journal.new("repo")
+    let s = ocdispatch.Scope { caller:.Plugin,session:"ses_card",directory:"/repo",project:"repo",allowed:true,now:100 }
+    let other = s.clone()
+    other.session = "ses_other"
+    let gh = std.json.Value.parse(r#"{"source":"pr","url":"https://github.com/acme/app/pull/7"}"#)?
+    let gl = std.json.Value.parse(r#"{"source":"pr","url":"https://lab.test/group/sub/app/-/merge_requests/7"}"#)?
+    assert j.apply(s,.Start,gh,Context { token:"gh",provider:true }).status == 200
+    assert j.apply(s,.Start,gl,Context { token:"gl",provider:true }).status == 200
+    assert j.apply(other,.Start,gh,Context { token:"other",provider:true }).status == 200
+    let human = s.clone()
+    human.caller = .Human
+    let foreign = human.clone()
+    foreign.project = "elsewhere"
+    assert j.event(foreign,true).is_none() && j.apply(foreign,.GetPulls,.Null,Context {}).status == 403
+    assert j.apply(foreign,.DeletePulls,gh,Context {}).status == 403
+    let stop = j.apply(human,.DeletePulls,gh,Context {})
+    let .List(rest) = std.json.Value.parse(stop.json)?.get("watching")? else { assert false; return }
+    assert rest.len() == 1 && text(rest[0],"url") == text(gl,"url")
+    let closed = Observation { requested:100,status:200,data:std.json.Value.parse(r#"{"state":"closed","number":7}"#)? }
+    assert !j.observe(s,"gh",closed) && !j.observe(other,"gl",closed)
+    assert j.observe(s,"gl",closed)
+    let saved = Journal.decode("repo",j.encode()) ?? fail std.NotFound {}
+    let waking_event = saved.event(s,true) ?? fail std.NotFound {}
+    let props = std.json.Value.parse(waking_event)?.get("properties")?
+    assert num(props,"revision") == .Some(5) && text(props.get("watch")?,"status") == "waking"
+    let post = saved.tick(s,"gl","msg_closed",true) ?? fail std.NotFound {}
+    assert saved.ack(s,post,200)
+    let cleared = saved.event(s,true) ?? fail std.NotFound {}
+    let empty = std.json.Value.parse(cleared)?.get("properties")?
+    assert num(empty,"revision") == .Some(6) && empty.get("watch")? is .Null && empty.get("watches")?.encode() == "[]"
+    let remaining = saved.apply(human,.GetPulls,.Null,Context {})
+    let .List(rows) = std.json.Value.parse(remaining.json)?.get("watches")? else { assert false; return }
+    assert rows.len() == 1 && text(rows[0],"sessionID") == other.session && text(rows[0],"url") == text(gh,"url")
+    human.session = other.session.clone()
+    let all = saved.apply(human,.DeletePulls,.Null,Context {})
+    assert std.json.Value.parse(all.json)?.get("stopped")?.encode() == "true"
+    assert saved.pending().is_empty()
+}

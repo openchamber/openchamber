@@ -1,0 +1,225 @@
+namespace core
+
+priv fn gh_provider_identity(c: Call, provider: u64, host: u64, account: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = gh_obj(c, "provider", provider)?
+    c.set(out, "instance", host)?
+    c.set(out, "accountId", account)?
+    out
+}
+priv fn gh_unavailable(c: Call, host: u64, account: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string("GitHub account is unavailable")?])?
+    c.set(error, "status", c.number(401.0)?)?
+    c.set(error, "sourceControlAccountUnavailable", c.boolean(true))?
+    if gh_truth(c, account)? { c.set(error, "sourceControlIdentity", gh_provider_identity(c, c.string("github")?, host, account)?)? }
+    core.napi.js_throw(c.env, error)?
+}
+priv fn gh_session_account(c: Call, session: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let account = c.method(gh_req(c, "sessions")?, "get", [session])?
+    if !gh_truth(c, account)? { gh_unavailable(c, gh_field(c, session, "instance")?, gh_field(c, session, "accountId")?)? }
+    account
+}
+pub fn gh_account_of(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_session_account(c, c.arg(0))? }
+pub fn gh_octokit_of(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.get(gh_session_account(c, c.arg(0))?, "octokit")? }
+priv fn gh_session_for(c: Call, client: u64, user: u64, account: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let fields = gh_obj(c, "instance", gh_req(c, "host")?)?
+    let named = gh_truth(c, account)?
+    c.set(fields, "accountId", if named { gh_req(c, "accountId")? } else { c.string("")? })?
+    c.set(fields, "credentialRevision", if named { c.get(account, "credentialRevision")? } else { c.null() })?
+    c.set(fields, "providerUserId", if named { c.get(account, "providerUserId")? } else { c.string("")? })?
+    let source = gh_field(c, account, "source")?
+    let cli = gh_is(c, source, "cli")?
+    c.set(fields, "secretKind", c.string(if cli { "cli" } else if gh_is(c, source, "pat")? { "pat" } else { "oauth" })?)?
+    c.set(fields, "persisted", c.boolean(named && !cli))?
+    let session = core.napi.js_freeze(c.env, fields)?
+    let value = gh_obj(c, "octokit", client)?
+    c.set(value, "user", gh_or_null(c, user)?)?
+    let _ = c.method(gh_req(c, "sessions")?, "set", [session, value])?
+    session
+}
+priv fn gh_provider_host(c: Call, value: u64, trim: bool, dot: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = c.string(gh_name(c, value)?)?
+    let host = if trim { gh_normal_name(c, name)? } else { gh_lower(c, name)? }
+    if dot && host.ends_with(".") { host = host[0..host.len() - 1].clone() }
+    c.string(if trim && host.is_empty() { "github.com" } else { host.clone() })?
+}
+pub fn gh_provider_resolve_account(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = gh_provider_frame(c)?
+    c.set(frame, "host", gh_provider_host(c, c.get(c.arg(0), "instance")?, true, false)?)?
+    let id = c.get(c.arg(0), "accountId")?
+    c.set(frame, "accountId", if gh_defined(c, id)? { id } else { c.string("")? })?
+    gh_provider_load(c, frame, "accountLoaded")?
+}
+pub fn gh_account_loaded(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.get(c.arg(0), "octokit")?
+    gh_put(c, "github", api)?
+    let id = gh_req(c, "accountId")?
+    if gh_truth(c, id)? {
+        let options = gh_obj(c, "onUnauthorized", c.closure("github.onUnauthorized", c.receiver())?)?
+        return gh_next(c, c.method(api, "getOctokitForAccountId", [id, options])?, "accountFound")?
+    }
+    gh_current_client(c)?
+}
+pub fn gh_account_found(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let host = gh_req(c, "host")?
+    let account = c.arg(0)
+    let actual = gh_path(c, account, ["octokit", "openChamberHost"])?
+    if gh_truth(c, account)? && (!gh_truth(c, actual)? || gh_eq(c, actual, host)?) { return gh_session_for(c, c.get(account, "octokit")?, c.get(account, "user")?, account)? }
+    if !gh_truth(c, gh_input(c, "orCurrent")?)? { gh_unavailable(c, host, gh_req(c, "accountId")?)? }
+    gh_current_client(c)?
+}
+priv fn gh_current_client(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let host = gh_req(c, "host")?
+    gh_picker_client(c, if gh_is(c, host, "github.com")? { c.string("")? } else { host }, "currentClient")?
+}
+pub fn gh_current_ready(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let host = gh_req(c, "host")?
+    if !gh_truth(c, c.arg(0))? { gh_unavailable(c, host, gh_req(c, "accountId")?)? }
+    gh_put(c, "octokit", c.arg(0))?
+    gh_next(c, gh_dep(c, "getGitHubAuthForHost", [host])?, "currentUser")?
+}
+pub fn gh_current_user(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_session_for(c, gh_req(c, "octokit")?, gh_field(c, c.arg(0), "user")?, c.null())? }
+priv fn gh_invalidated(c: Call, identity: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let events = gh_option(c, "events")?
+    if gh_missing(c, events)? { return c.undefined() }
+    c.method(events, "invalidated", [identity])?
+}
+pub fn gh_on_unauthorized(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gh_truth(c, c.arg(1))? { return c.undefined() }
+    gh_next(c, gh_invalidated(c, c.arg(0))?, "fallback")?
+}
+pub fn gh_invalidate_identity(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = gh_identity(c, c.arg(0))?
+    c.set(value, "persisted", c.arg(1))?
+    c.call(c.closure("github.invalidateAccount", c.receiver())?, c.undefined(), [value])?
+}
+pub fn gh_invalidate_account(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = gh_provider_frame(c)?
+    let identity = gh_provider_identity(c, gh_nested(c, "descriptor", "id")?, c.get(c.arg(0), "instance")?, c.get(c.arg(0), "accountId")?)?
+    gh_provider_wait(c, frame, gh_invalidated(c, identity)?, "accountInvalidated")?
+}
+pub fn gh_account_invalidated(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let persisted = gh_input(c, "persisted")?
+    if gh_defined(c, persisted)? && !gh_truth(c, persisted)? { return c.boolean(false) }
+    let value = gh_dep(c, "markGitHubAuthAccountInvalidForHost", [gh_input(c, "instance")?, gh_input(c, "accountId")?, c.string("unauthorized")?])?
+    gh_put(c, "fallback", c.boolean(false))?
+    gh_next(c, value, "fallback")?
+}
+pub fn gh_owns_host(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let host = gh_provider_host(c, c.get(c.arg(0), "host")?, false, false)?
+    if gh_is(c, host, "github.com")? || gh_truth(c, c.method(c.get(c.arg(0), "knownInstances")?, "includes", [host])?)? { return host }
+    c.null()
+}
+pub fn gh_current_id(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = gh_provider_frame(c)?
+    let host = gh_provider_host(c, c.get(c.arg(0), "instance")?, true, true)?
+    c.set(frame, "host", host)?
+    gh_provider_wait(c, frame, gh_dep(c, "isGhCliActiveForHost", [host])?, "cliActive")?
+}
+priv fn gh_saved_id(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_next(c, gh_dep(c, "getGitHubAuthForHost", [gh_req(c, "host")?])?, "savedId")? }
+pub fn gh_saved_id_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_or_null(c, gh_field(c, c.arg(0), "accountId")?)? }
+pub fn gh_cli_active(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_truth(c, c.arg(0))? { return gh_saved_id(c)? }
+    gh_next(c, gh_dep(c, "isGhCliDisabledForHost", [gh_req(c, "host")?])?, "cliDisabled")?
+}
+pub fn gh_cli_disabled(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gh_truth(c, c.arg(0))? { return gh_saved_id(c)? }
+    gh_next(c, gh_dep(c, "getGhCliLoginForHost", [gh_req(c, "host")?])?, "cliLogin")?
+}
+pub fn gh_cli_login(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_next(c, gh_dep(c, "getGhCliToken", [gh_req(c, "host")?, c.arg(0)])?, "cliToken")? }
+pub fn gh_cli_token(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_truth(c, c.arg(0))? { return gh_saved_id(c)? }
+    gh_put(c, "token", c.arg(0))?
+    gh_provider_load(c, c.receiver(), "cliLoaded")?
+}
+pub fn gh_cli_loaded(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let read = c.closure("github.cliUser", c.receiver())?
+    gh_await(c, try c.call(read, c.undefined(), [c.get(c.arg(0), "octokit")?]), c.receiver(), "github.cliId", "github.cliError")?
+}
+pub fn gh_cli_user(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.method(c.arg(0), "createOctokit", [gh_req(c, "token")?, c.string("")?, gh_req(c, "host")?])?
+    c.method(gh_path(c, api, ["rest", "users"])?, "getAuthenticated", [])?
+}
+pub fn gh_cli_id(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = gh_path(c, c.arg(0), ["data", "id"])?
+    let host = c.text(gh_req(c, "host")?)?
+    if host == "github.com" { return gh_dep(c, "githubCliAccountId", [id])? }
+    c.string("$host#cli:${gh_string(c, id)?}")?
+}
+pub fn gh_cli_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_has_status(c, c.arg(0), 401.0)? { core.napi.js_throw(c.env, c.arg(0))? }
+    c.null()
+}
+priv fn gh_enterprise_hosts(c: Call, frame: u64, next: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let enterprise = gh_req(c, "enterprise")?
+    let value = if gh_missing(c, gh_field(c, enterprise, "listInstances")?)? { c.undefined() } else { c.method(enterprise, "listInstances", [])? }
+    gh_provider_wait(c, frame, value, next)?
+}
+pub fn gh_list_instances(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = gh_identity(c, c.receiver())?
+    c.set(frame, "trusted", gh_array_from(c, gh_dep(c, "listTrustedGitHubHosts", [])?)?)?
+    gh_enterprise_hosts(c, frame, "instancesReady")?
+}
+pub fn gh_instances_ready(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let trusted = gh_req(c, "trusted")?
+    for host in gh_values(c, c.arg(0))? { gh_push(c, trusted, host)? }
+    gh_array_from(c, core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [trusted])?)?
+}
+pub fn gh_list_connected(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = gh_identity(c, c.receiver())?
+    c.set(frame, "connected", gh_array_empty(c)?)?
+    gh_provider_wait(c, frame, gh_dep(c, "getGitHubAuthAccounts", [])?, "cloudAccounts")?
+}
+priv fn gh_collect_accounts(c: Call, host: u64, rows: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for row in gh_values(c, rows)? {
+        if !gh_is(c, gh_field(c, row, "status")?, "valid")? || !gh_truth(c, c.get(row, "credentialId")?)? { continue }
+        let identity = gh_provider_identity(c, gh_nested(c, "descriptor", "id")?, host, c.get(row, "credentialId")?)?
+        let value = gh_obj(c, "account", identity)?
+        c.set(value, "user", c.get(row, "user")?)?
+        c.set(value, "credential", gh_from(c, row, ["credentialRevision", "providerUserId"])?)?
+        gh_push(c, gh_req(c, "connected")?, value)?
+    }
+}
+pub fn gh_cloud_accounts(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_collect_accounts(c, c.string("github.com")?, c.arg(0))?
+    gh_enterprise_hosts(c, c.receiver(), "enterpriseAccounts")?
+}
+pub fn gh_enterprise_accounts(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_put(c, "hosts", if gh_missing(c, c.arg(0))? { gh_array_empty(c)? } else { gh_array_from(c, c.arg(0))? })?
+    gh_next_instance(c)?
+}
+priv fn gh_next_instance(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let hosts = gh_req(c, "hosts")?
+    if core.napi.js_len(c.env, hosts)? == 0 { return gh_req(c, "connected")? }
+    let host = c.method(hosts, "shift", [])?
+    gh_put(c, "host", host)?
+    gh_next(c, c.method(gh_req(c, "enterprise")?, "readInstance", [host])?, "instanceRead")?
+}
+pub fn gh_instance_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_collect_accounts(c, gh_req(c, "host")?, gh_field(c, c.arg(0), "accounts")?)?
+    gh_next_instance(c)?
+}
+pub fn gh_provider_credential(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let host = gh_provider_host(c, c.get(c.arg(0), "instance")?, false, false)?
+    let id = c.get(c.arg(0), "credentialId")?
+    let cli = gh_match(c, id, "^([^#]+)#cli:")?
+    if !gh_truth(c, host)? || (!gh_missing(c, cli)? && gh_lower(c, c.get(cli, "1")?)? != c.text(host)?) { return c.null() }
+    let frame = gh_provider_frame(c)?
+    c.set(frame, "host", host)?
+    let value = gh_dep(c, "getGitHubAuthByAccountId", [id, c.get(c.arg(0), "credentialRevision")?])?
+    gh_provider_wait(c, frame, value, "storedCredential")?
+}
+pub fn gh_stored_credential(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_missing(c, c.arg(0))? { return gh_credential_result(c)? }
+    gh_provider_load(c, c.receiver(), "cliCredential")?
+}
+pub fn gh_cli_credential(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.method(c.get(c.arg(0), "octokit")?, "getGitHubCliCredential", [gh_input(c, "credentialId")?, gh_input(c, "credentialRevision")?])?
+    gh_next(c, value, "credentialResult")?
+}
+pub fn gh_credential_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let account = c.arg(0)
+    if !gh_truth(c, account)? || !gh_name(c, c.get(account, "providerUserId")?)?.starts_with("${c.text(gh_req(c, "host")?)?}#") { return c.null() }
+    let out = gh_from(c, account, ["credentialId", "credentialRevision", "providerUserId", "status", "source", "user"])?
+    c.set(out, "secret", c.get(account, "accessToken")?)?
+    out
+}

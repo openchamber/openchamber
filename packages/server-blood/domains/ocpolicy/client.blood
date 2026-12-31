@@ -1,0 +1,62 @@
+namespace ocpolicy
+
+// Bound to the current authenticated window by the supervisor. The registry
+// row alone cannot authenticate a client or establish live account membership.
+pub service Clients {
+    fn authenticated_id() -> Option<str>;
+    fn usable(id: str, account: str, device: str) -> bool;
+    fn instance() -> Option<Instance>;
+}
+
+pub struct Instance {
+    pub machine: str,
+    pub runtime: str,
+    pub space: str,
+}
+
+priv fn text(row: Map<str, std.json.Value>, key: str) -> str {
+    (row.get(key) ?? .Null).as_str() ?? ""
+}
+
+pub fn principal(profile: str) -> Option<Principal> needs { std.sys.Fs, Clients } {
+    let id = Clients.authenticated_id()?
+    if id.trim().is_empty() || !safe(profile) { return .None }
+    let path = std.path.join(profile, "remote-clients.json")
+    let info = std.sys.Fs.lstat(path) ?? return .None
+    if !(info.kind is .File) || info.len > 16777216 || !ocdirlock.private_at(path, info, 0o077, 0) { return .None }
+    let raw = std.sys.Fs.read_text(path) ?? return .None
+    let root: Map<str, std.json.Value> = std.json.decode(raw) ?? return .None
+    if (root.get("version") ?? .Null).as_u64() != .Some(1) { return .None }
+    let entries = root.get("clients") ?? return .None
+    let rows: Vec<Map<str, std.json.Value>> = std.json.decode(std.json.encode(entries)) ?? return .None
+    let ids: Set<str> = Set.new()
+    let account = ""
+    let device = ""
+    for row in rows {
+        let key = text(row, "id")
+        if key.is_empty() || !ids.insert(key.clone()) { return .None }
+        if key != id { continue }
+        let revoked = row.get("revokedAt") ?? return .None
+        if text(row, "authMethod") != "account-grant" || !(revoked is .Null) {
+            return .None
+        }
+        let kind = text(row, "accountDeviceKind")
+        if kind != "desktop" && kind != "mobile" && kind != "browser" { return .None }
+        let client = text(row, "clientKind")
+        if client != "desktop" && client != "mobile" && client != "browser" { return .None }
+        account = text(row, "accountId")
+        device = text(row, "proofDeviceId")
+    }
+    if account.is_empty() || device.is_empty() { return .None }
+    let instance = Clients.instance()?
+    if Clients.authenticated_id() != .Some(id.clone()) || !Clients.usable(id, account, device) { return .None }
+    let result = Principal {
+        identity: ocauthority.Identity {
+            owner: account, device, machine: instance.machine.clone(),
+            runtime: instance.runtime.clone(), space: instance.space.clone(),
+        },
+        account_owner: true, usable: true, person: true, runtime_bound: true, space_known: true,
+    }
+    if identity(result).is_none() { return .None }
+    .Some(move result)
+}

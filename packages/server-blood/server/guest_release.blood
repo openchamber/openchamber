@@ -1,0 +1,160 @@
+namespace server
+
+priv fn release_word(text: str, extra: str) -> bool {
+    for c in text.chars() {
+        if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' { continue }
+        let allowed = false
+        for e in extra.chars() { if c == e { allowed = true } }
+        if !allowed { return false }
+    }
+    true
+}
+
+priv fn release_https(url: str) -> bool {
+    if !url.starts_with("https://") { return false }
+    for c in url.chars() { if c <= 32 || c == 127 || c == '\\' { return false } }
+    let rest = url[8..].clone()
+    let end = rest.find("/") ?? rest.len()
+    let host = rest[0..end].clone()
+    if host.is_empty() || host.starts_with(":") || host.contains("@") || host.contains("?") { return false }
+    let parsed = http.parse_url("https://$host/") ?? return false
+    release_host(parsed.host)
+}
+
+priv fn release_host(host: str) -> bool {
+    let literal = host.starts_with("[") && host.ends_with("]")
+    let bare = if literal { host[1..host.len()-1].clone() } else { host.clone() }
+    match http.parse_ip(bare) {
+        .Some(.V4 { addr }) => addr >> 24 != 0 && addr >> 16 != 0xa9fe,
+        .Some(.V6 { hi,lo }) => hi >> 54 != 0x3fa && !(hi == 0 && (lo == 0 ||
+            lo >> 32 == 0xffff && ((lo >> 24) & 255 == 0 || (lo >> 16) & 65535 == 0xa9fe))),
+        .None => !literal,
+    }
+}
+
+priv fn release_zip(url: str) -> bool {
+    let end = url.find("?") ?? url.len()
+    release_https(url) && std.text.ascii_lower_str(url[0..end].clone()).ends_with(".zip")
+}
+
+priv fn release_ssh(url: str) -> bool {
+    let uri = url.starts_with("ssh://")
+    let rest = if uri { url[6..].clone() } else { url.clone() }
+    let split = rest.find(if uri { "/" } else { ":" }) ?? return false
+    let login = rest[0..split].clone().split("@")
+    let path = rest[split + 1..].clone()
+    if login.len() > 2 || path.is_empty() || !release_word(path,"_./~-") || path.starts_with("-") ||
+        path == "/" || path.starts_with("/-") || path.starts_with("//") || uri && path.starts_with("/") { return false }
+    for part in path.split("/") { if part == ".." { return false } }
+    let host = login[login.len() - 1].clone()
+    if uri {
+        let parsed = http.parse_url("https://$host/") ?? return false
+        host = parsed.host.clone()
+    }
+    if host.is_empty() || !release_host(host) { return false }
+    if !uri || !host.starts_with("[") {
+        if !release_word(host,"._-") || !release_word(host[0..1].clone(),"") { return false }
+    }
+    if login.len() == 1 { return uri || host.contains(".") }
+    !login[0].is_empty() && !login[0].starts_with(".") && !login[0].starts_with("-") && release_word(login[0],"_.-")
+}
+
+// Pinned catalogs only use the address to select an approved mirror.
+// Dynamic catalogs also check guest_policy before fetching a release.
+priv fn release_source(raw: str, identity: str) -> Result<ReleaseSource,str> {
+    let hash = raw.find("#") ?? raw.len()
+    let url = raw[0..hash].clone()
+    let name = if hash < raw.len() { raw[hash + 1..].clone() } else { "" }
+    if (url.find("://") ?? 0) == 3 && std.text.ascii_lower_str(url[0..3].clone()) == "ssh" {
+        url = "ssh://${url[6..]}"
+    }
+    if release_zip(url) { return .Err("extract-failed") }
+    if !release_https(url) && !release_ssh(url) { return .Err("invalid-url") }
+    if hash < raw.len() && !release_name(name) { return .Err("invalid-url") }
+    .Ok(ReleaseSource { url, name, identity: identity.clone() })
+}
+
+priv fn release_mirror(directory: str, url: str) -> Option<str> needs { std.sys.Fs } {
+    let base = std.path.parent(directory) ?? return .None
+    let path = "$base/${local_hash(url)}.git"
+    if (std.sys.Fs.resolve(path) ?? "") != path { return .None }
+    .Some(move path)
+}
+
+priv fn release_tip(mirror: str, name: str) -> Option<str> needs { GuestFiles } {
+    provide { std.mem.Arena } {
+        let root = std.ffi.CStr.from_str(mirror) ?? return .None
+        let label = std.ffi.CStr.from_str(name) ?? return .None
+        let out = std.bytes.Bytes.zeroed(40)
+        if GuestFiles.release_tip(root,label,mut out.slice_mut(0,40)) != 40 { return .None }
+        let hex = out.to_str() ?? return .None
+        .Some(move hex)
+    }
+}
+
+priv fn release_digest(mirror: str, commit: str, path: str) -> str needs { GuestFiles } {
+    provide { std.mem.Arena } {
+        let root = std.ffi.CStr.from_str(mirror) ?? return ""
+        let id = std.ffi.CStr.from_str(commit) ?? return ""
+        let file = std.ffi.CStr.from_str(path) ?? return ""
+        let none = std.bytes.Bytes.new()
+        let size = GuestFiles.release_blob(root,id,file,mut none.slice_mut(0,0))
+        if size < 0 { return "" }
+        let n = size.to_u64()
+        let out = std.bytes.Bytes.zeroed(n)
+        if n > 0 && GuestFiles.release_blob(root,id,file,mut out.slice_mut(0,n)) != size { return "" }
+        std.enc.hex_32(std.crypto.sha256(out.view_of()))
+    }
+}
+
+// The commit must contain the exact bytes approved by the image catalogue.
+// A ref cannot introduce a commit or package that the catalogue lacks.
+priv fn release_commit(c: LocalCatalog, mirror: str, url: str, commit: str) -> Option<LocalPin> needs { GuestFiles } {
+    let found: Option<LocalPin> = .None
+    for pin in c.pins {
+        if pin.origin != url || pin.commit != commit { continue }
+        if found.is_some() { return .None }
+        found = .Some(pin.clone())
+    }
+    let pin = found?
+    if !pin.allowed || release_digest(mirror,commit,"package.json") != pin.manifest ||
+        release_digest(mirror,commit,"index.html") != pin.panel ||
+        release_digest(mirror,commit,"service.mjs") != pin.entry { return .None }
+    if !pin.actions.plugin.is_empty() &&
+        release_digest(mirror,commit,"plugin/index.mjs") != pin.actions.plugin { return .None }
+    .Some(move pin)
+}
+
+priv fn release_install(c: LocalCatalog, source: ReleaseSource) -> Option<LocalPin> needs { GuestFiles, std.sys.Fs } {
+    if c.pins.is_empty() { return .None }
+    // An installer can bind the bare URL to a reviewed baseline and its
+    // explicit successors. Never use a snapshot to satisfy a ref or a failed
+    // mirror read. Path-only policies do not grant URL installation.
+    let baseline: Option<LocalPin> = .None
+    for candidate in c.pins {
+        if candidate.origin != source.url || !candidate.snapshot || !candidate.previous.is_empty() { continue }
+        if baseline.is_some() || !source.name.is_empty() { return .None }
+        baseline = .Some(candidate.clone())
+    }
+    if baseline is .Some(first) { return local_pin(c,first.directory) }
+    let mirror = release_mirror(c.pins[0].directory,source.url)?
+    let commit = release_tip(mirror,source.name)?
+    let pin = release_commit(c,mirror,source.url,commit)?
+    local_pin(c,pin.directory)
+}
+
+// None means the source could not be read. An empty commit means it was read
+// but selects no approved release. Only the first keeps an earlier offer.
+priv fn release_lookup(c: LocalCatalog, item: LocalGuest) -> Option<str> needs { GuestFiles, std.sys.Fs } {
+    let mirror = release_mirror(item.pin.directory,item.source.url)?
+    let commit = release_tip(mirror,item.source.name)?
+    if release_commit(c,mirror,item.source.url,commit).is_none() { return .Some("") }
+    .Some(move commit)
+}
+
+priv fn release_refresh(mut c: LocalCatalog) needs { GuestFiles, std.sys.Fs } {
+    for i in 0..c.rows.len() {
+        if c.rows[i].source.url.is_empty() || c.rows[i].pin.snapshot { continue }
+        if release_lookup(c,c.rows[i]) is .Some(tip) { c.rows[i].tip = tip.clone() }
+    }
+}

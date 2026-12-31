@@ -2,14 +2,16 @@ import React from 'react';
 import { useRevertBarHidden } from '@/sync/revert-bar-visibility';
 import type { Part } from '@/lib/opencode/model';
 import { Icon } from '@/components/icon/Icon';
-import { Button } from '@/components/ui/button';
+import { ActivityItem } from './composer/ui/SessionActivity';
+import { useSessionActivity } from './composer/ui/activityDisclosure';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { toast } from '@/components/ui';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/lib/i18n';
 import { useSourceControlDescriptorOf, type SourceControlDescriptorOf } from '@/lib/source-control/providers/registry';
 import { clearStagedRevert } from '@/sync/session-actions';
 import { attachmentBasename } from '@/lib/attachmentIdentity';
-import { useDirectorySync } from '@/sync/sync-context';
+import { useDirectorySync, useSession } from '@/sync/sync-context';
 import { readSubagentRun } from '@/lib/opencode/subagent-run';
 import { attachSyntheticContext } from './lib/attachSyntheticContext';
 import { getPromptPreviewText } from './lib/messagePreview';
@@ -46,12 +48,13 @@ export const RevertedMessagesStrip: React.FC<RevertedMessagesStripProps> = React
     const [expandedFor, setExpandedFor] = React.useState<string | null>(null);
     const listId = React.useId();
     const revertedStateRef = React.useRef<RevertedMessageDockState>(EMPTY_REVERTED_MESSAGE_DOCK_STATE);
+    const session = useSession(sessionId, directory);
     const revertedState = useDirectorySync(
         React.useCallback((state) => {
-            const next = buildRevertedMessageDockState(state, sessionId, revertedStateRef.current);
+            const next = buildRevertedMessageDockState(state, sessionId, revertedStateRef.current, session);
             revertedStateRef.current = next;
             return next;
-        }, [sessionId]),
+        }, [session, sessionId]),
         directory,
     );
     const noTextContent = t('chat.revertPopover.noTextContent');
@@ -65,6 +68,7 @@ export const RevertedMessagesStrip: React.FC<RevertedMessagesStripProps> = React
     }, [descriptorOf, noTextContent, revertedState, t]);
 
     const takenBack = useRevertBarHidden(sessionId, revertedState.revertMessageID);
+    const activity = useSessionActivity();
 
     if (!sessionId || !revertedState.revertMessageID || items.length === 0 || takenBack) return null;
 
@@ -90,12 +94,14 @@ export const RevertedMessagesStrip: React.FC<RevertedMessagesStripProps> = React
                         variant="ghost"
                         size="sm"
                         disabled={restoring}
+                        aria-busy={restoring}
                         onClick={() => { void restore(); }}
                         onMouseDown={(event) => event.preventDefault()}
-                        className="typography-meta shrink-0 text-primary/80 hover:bg-transparent hover:text-primary"
+                        className="typography-meta shrink-0 text-foreground"
                     >
-                        {restoring ? <Icon name="loader-4" className="size-3 animate-spin" aria-hidden="true" /> : null}
-                        {items.length === 1 ? t('chat.revertPopover.restore') : t('chat.revertPopover.restoreAll')}
+                        <ButtonFeedback state={restoring ? 'pending' : null}>
+                            {items.length === 1 ? t('chat.revertPopover.restore') : t('chat.revertPopover.restoreAll')}
+                        </ButtonFeedback>
                     </Button>
                 </span>
             </TooltipTrigger>
@@ -103,13 +109,23 @@ export const RevertedMessagesStrip: React.FC<RevertedMessagesStripProps> = React
         </Tooltip>
     );
 
+    if (activity && items.length > 1) return (
+        <ActivityItem kind="reverted" icon="arrow-go-back" label={t('chat.revertPopover.staged', { count: items.length })}
+            count={items.length} title={t('chat.revertPopover.title')} quick={restoreButton} groupAction={restoreButton}>
+            <div className="px-3 pb-1 typography-meta">
+                {items.map(item => <div key={item.id} dir="auto" className="truncate py-1">{item.text}</div>)}
+            </div>
+        </ActivityItem>
+    );
     if (items.length === 1) {
         return (
+            <ActivityItem kind="reverted" icon="arrow-go-back" label={t('chat.revertPopover.staged', { count: 1 })} count={1} quick={restoreButton}>
             <div role="group" className={`${ROW_CLASS} border-b border-edge`} aria-label={t('chat.revertPopover.title')}>
                 <Icon name="arrow-go-back" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <span className="min-w-0 flex-1 truncate typography-meta text-muted-foreground">{items[0].text}</span>
                 {restoreButton}
             </div>
+            </ActivityItem>
         );
     }
 
@@ -129,7 +145,7 @@ export const RevertedMessagesStrip: React.FC<RevertedMessagesStripProps> = React
                             onMouseDown={(event) => event.preventDefault()}
                             aria-expanded={expanded}
                             aria-controls={expanded ? listId : undefined}
-                            className="min-w-0 flex-1 shrink justify-start gap-2 px-0 typography-meta font-normal normal-case text-muted-foreground hover:!bg-transparent hover:text-foreground has-[>svg]:px-0"
+                            className="min-w-0 flex-1 shrink justify-start gap-2 px-0 typography-meta font-normal normal-case has-[>svg]:px-0"
                         >
                             <Icon name="arrow-go-back" className="size-3.5 shrink-0" aria-hidden="true" />
                             <span className="min-w-0 truncate text-start">

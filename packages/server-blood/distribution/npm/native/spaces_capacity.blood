@@ -1,0 +1,21 @@
+namespace core
+
+pub fn machine_capacity(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let math = core.napi.js_global(c.env, "Math")?
+    let threads = c.number(spaces_num(c, c.arg(0), "cores")? / 2.0)?
+    let memory = c.number(spaces_num(c, c.arg(0), "totalMemoryBytes")? / 4294967296.0)?
+    let limited = c.method(math, "min", [c.number(64.0)?, threads, memory])?
+    c.method(math, "max", [c.number(1.0)?, c.method(math, "floor", [limited])?])?
+}
+
+pub fn machine_usage(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let roots = c.arg(0)
+    let reservations = c.method(c.arg(1), "outstanding", [roots])?
+    let busy = spaces_num(c, roots, "size")? + core.napi.js_f64(c.env, reservations)?
+    let result = c.object()?
+    let free = core.napi.js_f64(c.env, c.arg(2))? - busy
+    c.set(result, "total", c.arg(2))?
+    c.set(result, "busy", c.number(busy)?)?
+    c.set(result, "free", c.number(if free < 0.0 { 0.0 } else { free })?)?
+    result
+}

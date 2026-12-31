@@ -1,0 +1,100 @@
+namespace core
+
+pub fn watch_find(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let fallback = c.undefined()
+    for i in 0..other_length(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        let config = c.get(row, "config")?
+        if core.napi.js_is(c.env, c.get(config, "mode")?, "quota")? { continue }
+        let ids = c.get(config, "childIds")?
+        if core.napi.js_truthy(c.env, ids)? {
+            if core.napi.js_is_true(c.env, c.method(ids, "includes", [c.arg(1)])?)? { return row }
+        } else if core.napi.js_type(c.env, fallback)? == .Undefined { fallback = row }
+    }
+    fallback
+}
+
+pub fn watch_classify(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let meta = c.arg(0)
+    let lead = core.napi.js_is_true(c.env, c.arg(1))?
+    let status = c.get(meta, "status")?
+    let state = c.get(meta, "state")?
+    let waiting = core.napi.js_is(c.env, status, "waiting")?
+    let question = core.napi.js_is(c.env, status, "needs-decision")?
+    let missing = false
+    let deferred = lead
+    let reported = dispatch_default(c, status, state)?
+    if lead {
+        let cause = c.get(meta, "cause")?
+        let none = !core.napi.js_truthy(c.env, status)?
+        waiting = waiting || core.napi.js_is(c.env, cause, "works")? || core.napi.js_is(c.env, cause, "asks")? ||
+            (none && core.napi.js_is(c.env, cause, "reply")?)
+        missing = !waiting && none && !dispatch_flag(c, meta, "oneShot")?
+        if waiting { reported = c.string("waiting")? }
+        else if none { reported = if missing { c.arg(4) } else { c.string("done")? } }
+    } else {
+        let urgent = !core.napi.js_is(c.env, state, "completed")? || question || core.napi.js_is(c.env, status, "failed")? || dispatch_flag(c, meta, "wakesLead")?
+        deferred = !urgent && (waiting || !core.napi.js_is(c.env, c.arg(2), "immediate")?)
+    }
+    let result = c.object()?
+    c.set(result, "state", reported)?
+    c.set(result, "waiting", c.boolean(waiting))?
+    c.set(result, "question", c.boolean(question))?
+    c.set(result, "missing", c.boolean(missing))?
+    c.set(result, "deferred", c.boolean(deferred))?
+    c.set(result, "pending", c.boolean(!lead && deferred && !waiting && core.napi.js_is_true(c.env, c.arg(3))?))?
+    result
+}
+
+pub fn watch_share(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let reports = c.arg(0)
+    let lines = c.arg(1)
+    let count = other_length(c, reports)?
+    let room = 8000.0 - other_length(c, c.method(lines, "join", [c.string("\n")?])?)?.to_f64()
+    for i in 0..count {
+        let report = core.napi.js_at(c.env, reports, i.to_u32())?
+        room -= other_length(c, c.get(report, "head")?)?.to_f64() + 1.0
+    }
+    let sorted = c.method(c.method(reports, "slice", [])?, "sort", [c.arg(2)])?
+    for i in 0..count {
+        let report = core.napi.js_at(c.env, sorted, i.to_u32())?
+        let text = c.get(report, "text")?
+        let share = if room > 0.0 { (room / (count - i).to_f64()).to_u64() } else { 0 }
+        if other_length(c, text)? > share {
+            let end = if share == 0 { 0.0 } else { share.to_f64() - 1.0 }
+            text = c.method(c.method(text, "slice", [c.number(0.0)?, c.number(end)?])?, "concat", [c.string("…")?])?
+            c.set(report, "text", text)?
+        }
+        room -= other_length(c, text)?.to_f64()
+    }
+    for i in 0..count {
+        let report = core.napi.js_at(c.env, reports, i.to_u32())?
+        let line = c.method(c.get(report, "head")?, "concat", [c.get(report, "text")?])?
+        let _ = c.method(lines, "push", [line])?
+    }
+    c.method(c.method(lines, "join", [c.string("\n")?])?, "slice", [c.number(0.0)?, c.number(8000.0)?])?
+}
+
+pub fn watch_page(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let limit = core.napi.js_f64(c.env, c.arg(1))?.to_u64()
+    let events: Vec<u64> = []
+    let size: u64 = 0
+    let cursor = c.null()
+    let count = other_length(c, rows)?
+    for i in 0..count {
+        if i == limit { break }
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        let event = c.call(c.arg(2), c.undefined(), [row])?
+        size += other_length(c, c.get(event, "text")?)?
+        if i > 0 && size > 64000 { break }
+        events.push(event)
+        cursor = c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [c.get(row, "seq")?])?
+    }
+    let result = c.object()?
+    c.set(result, "hasMore", c.boolean(events.len().to_f64() < count.to_f64()))?
+    c.set(result, "cursor", cursor)?
+    c.set(result, "events", core.napi.js_list(c.env, events)?)?
+    result
+}

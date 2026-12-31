@@ -8,6 +8,7 @@ import type { Session } from '@/lib/opencode/model';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { isSessionDirectoryAdmitted } from '@/sync/session-admission-rule';
 import { useSelectedNestedSessionFolder } from '@/sync/session-admission';
+import { useSessionsAwaitingDeleteStore } from '@/sync/session-optimistic-edits';
 import { useSessionSelector } from '@/sync/sync-context';
 import { ensureSpaceArchives, useSpaceArchiveOf } from '@/lib/spaces/space-archives';
 import { movedToOf } from '@/lib/locations/machine-work-api';
@@ -28,6 +29,9 @@ export const usePromptSession = (sessionId: string | null, directory: string | u
     const live = useSessionSelector(sessionId, directory, selectPromptSession, shallow);
     return live ?? listed;
 };
+
+export const useSessionAwaitsDelete = (sessionId: string | null): boolean =>
+    useSessionsAwaitingDeleteStore((state) => sessionId !== null && state.ids.has(sessionId));
 
 export const useSessionPromptReadOnly = ({
     currentSessionId,
@@ -50,7 +54,8 @@ export const useSessionPromptReadOnly = ({
     const selectedNestedFolder = useSelectedNestedSessionFolder(currentSessionId, ownDirectory);
     const movedTo = movedToOf(currentSession?.metadata, currentSessionId);
     const folderGone = useWatchedFolderGone(currentSessionId ? ownDirectory : null);
-    const promptReadOnly = spaceArchive !== null || movedTo !== null || resolveChatPromptReadOnly(
+    const awaitsDelete = useSessionAwaitsDelete(currentSessionId);
+    const promptReadOnly = awaitsDelete || spaceArchive !== null || movedTo !== null || resolveChatPromptReadOnly(
         currentSession,
         allowPromptingSubagentSessions,
         readOnly,

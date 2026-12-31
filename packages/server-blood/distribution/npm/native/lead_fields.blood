@@ -1,0 +1,44 @@
+namespace core
+
+pub fn lead_fields(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, c.arg(0))? != .Text { return c.null() }
+    let action = c.text(c.arg(0))?
+    let digest = action == "lead.digest"
+    let internal = c.lead_truth(c.arg(4))?
+    let allowed = Vec.new<str>()
+    if digest { allowed = ["questions", "suggestions"] }
+    else if action == "lead.decisions" {
+        for field in folder_rows(c, c.arg(3))? { allowed.push(c.text(field)?) }
+        allowed.push("before")
+    } else if action != "lead.brief" { return c.null() }
+    let common: Vec<str> = ["action", "sessionId", "directory", "projectId"]
+    let unknown = Vec.new<str>()
+    let hints = ""
+    let entries = c.method(core.napi.js_global(c.env, "Object")?, "entries", [c.arg(1)])?
+    for row in folder_rows(c, entries)? {
+        let key = c.text(core.napi.js_at(c.env, row, 0)?)?
+        let value = core.napi.js_at(c.env, row, 1)?
+        if common.contains(key) || allowed.contains(key) || (internal && digest && (key == "news" || key == "tracks")) { continue }
+        if digest && key == "strands" {
+            if core.napi.js_type(c.env, value)? == .Undefined { continue }
+        } else if core.napi.js_is_true(c.env, c.get(c.method(c.arg(2), "safeParse", [value])?, "success")?)? { continue }
+        if digest {
+            hints.push(match key {
+                "news" => " Overview summarizes changes automatically. Send news to Chat with lead.publish.",
+                "needsYou" => " What needs the user goes in questions, a card each: { id, title, about, question, options, recommended }.",
+                "now" => " Overview summarizes changes automatically.",
+                "tracks" | "strands" => " Work status lives on lead.board.",
+                _ => "",
+            })
+        }
+        unknown.push(key)
+    }
+    if unknown.is_empty() { return c.null() }
+    let names = std.text.join(unknown, ", ")
+    if action == "lead.brief" { return c.string("lead.brief takes no parameters ($names). Edit the Markdown file directly. Nothing was saved.")? }
+    if hints.is_empty() && !internal {
+        hints = if digest { " Use questions for the user or lead.publish for Chat." } else { " Record a decision with topic, decision and reason." }
+    }
+    let expected = if digest { "questions, suggestions" } else { std.text.join(allowed, ", ") }
+    c.string("$action has no $names; it takes $expected.$hints Nothing was saved.")?
+}

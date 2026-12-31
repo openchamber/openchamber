@@ -1,0 +1,76 @@
+namespace ocauthority
+
+priv fn evidence() -> Snapshot {
+    Snapshot {
+        scope: Scope {
+            owner: "owner", machine: "local", runtime: "runtime", project: "project",
+            directory: "/one", session: "ses_one", action: "schedule.run",
+            model: "provider/model", device: "device", space: "",
+        },
+        revision: "r1", settings: .Allowed, trust: .Allowed, membership: .Allowed,
+        isolation: .Allowed, grant: .Allowed,
+    }
+}
+
+test "a replacement scope cannot authorize an in-flight effect" {
+    let proof = evidence()
+    let target = proof.scope.clone()
+    let .Ok(lease) = admit_snapshot(target, .Some(proof.clone())) else { assert(false); return }
+    for i in 0..10 {
+        let changed = proof.clone()
+        match i {
+            0 => { changed.scope.owner = "other" },
+            1 => { changed.scope.machine = "other" },
+            2 => { changed.scope.runtime = "other" },
+            3 => { changed.scope.project = "other" },
+            4 => { changed.scope.directory = "/one/sub" },
+            5 => { changed.scope.session = "" },
+            6 => { changed.scope.action = "wait.start" },
+            7 => { changed.scope.model = "" },
+            8 => { changed.scope.device = "other" },
+            _ => { changed.scope.space = "isolated" },
+        }
+        assert(admit_snapshot(target, .Some(changed.clone())) is .Err(.Denied))
+        assert(current_snapshot(lease, target, .Some(changed.clone())) == .Denied)
+        assert(current_snapshot(lease, changed.scope, .Some(changed.clone())) == .Denied)
+    }
+}
+
+test "every source is required and explicit denial wins over uncertainty" {
+    let proof = evidence()
+    let target = proof.scope.clone()
+    let .Ok(lease) = admit_snapshot(target, .Some(proof.clone())) else { assert(false); return }
+    assert(current_snapshot(lease, target, .None) == .Unknown)
+    for i in 0..5 {
+        let states: Vec<Decision> = [.Denied, .Unknown]
+        for state in states {
+            let changed = proof.clone()
+            match i {
+                0 => { changed.settings = state },
+                1 => { changed.trust = state },
+                2 => { changed.membership = state },
+                3 => { changed.isolation = state },
+                _ => { changed.grant = state },
+            }
+            assert(current_snapshot(lease, target, .Some(changed.clone())) == state)
+            assert(admit_snapshot(target, .Some(changed.clone())) is .Err(_))
+        }
+    }
+    proof.revision = ""
+    assert(current_snapshot(lease, target, .Some(proof.clone())) == .Unknown)
+    proof.membership = .Unknown
+    proof.settings = .Denied
+    assert(current_snapshot(lease, target, .Some(proof.clone())) == .Denied)
+}
+
+test "project admission is distinct from the subsequent session send" {
+    let proof = evidence()
+    proof.scope.session = ""
+    proof.scope.model = ""
+    proof.scope.device = ""
+    let .Ok(lease) = admit_snapshot(proof.scope, .Some(proof.clone())) else { assert(false); return }
+    proof.scope.session = "ses_new"
+    assert(current_snapshot(lease, proof.scope, .Some(proof.clone())) == .Denied)
+    proof.scope.runtime = " "
+    assert(admit_snapshot(proof.scope, .Some(proof.clone())) is .Err(.Unknown))
+}

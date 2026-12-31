@@ -16,6 +16,7 @@ export const BUILTIN_ACTIONS = [
   'subagent',
   'question',
   'external_directory',
+  'opencode_api',
 ] as const;
 
 export const OPENCHAMBER_ACTIONS = ['openchamber', 'openchamber_schedule', 'openchamber_web', 'openchamber_memory', 'openchamber_knowledge', 'openchamber_notify', 'openchamber_usage', 'openchamber_actions', 'openchamber_render', 'openchamber_image', 'openchamber_secret'] as const;
@@ -35,13 +36,6 @@ const LEGACY_ACTIONS: ReadonlySet<string> = new Set([
 ]);
 
 const isLegacyAction = (action: string): boolean => LEGACY_ACTIONS.has(action);
-
-const OPENCODE_DEFAULT_RULES: readonly PermissionRule[] = [
-  { action: '*', resource: '*', effect: 'allow' },
-  { action: 'read', resource: '*.env', effect: 'ask' },
-  { action: 'read', resource: '*.env.*', effect: 'ask' },
-  { action: 'read', resource: '*.env.example', effect: 'allow' },
-];
 
 export interface PatternRule {
   pattern: string;
@@ -162,11 +156,10 @@ export const effectiveEffect = (
   layers: { global: readonly PermissionRule[]; agentGlobal: PermissionEffect | null },
 ): PermissionEffect => {
   const combined: PermissionRule[] = [
-    ...OPENCODE_DEFAULT_RULES,
     ...layers.global,
     ...(layers.agentGlobal ? [{ action: '*', resource: '*', effect: layers.agentGlobal }] : []),
   ];
-  let effect: PermissionEffect = 'ask';
+  let effect: PermissionEffect = 'allow';
   for (const rule of combined) {
     if (rule.resource !== '*') continue;
     if (rule.action === '*' || rule.action === action) effect = rule.effect;

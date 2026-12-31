@@ -1,0 +1,49 @@
+namespace ocrouting
+
+priv fn duration_ms(raw: str) -> u64 {
+    let s = std.text.ascii_lower_str(trim(raw))
+    let end: u64 = 0
+    let decimal = false
+    while end < s.len() {
+        let c = s.byte(end)
+        if c == '.' && !decimal && end > 0 { decimal = true }
+        else if c < '0' || c > '9' { break }
+        end += 1
+    }
+    if end == 0 || s.byte(end - 1) == '.' { return 1800000 }
+    let scale: f64 = match trim(s[end..s.len()]) {
+        "ms" | "millis" | "millisecond" | "milliseconds" => 1.0,
+        "s" | "second" | "seconds" => 1000.0,
+        "m" | "minute" | "minutes" => 60000.0,
+        "h" | "hour" | "hours" => 3600000.0,
+        _ => return 1800000,
+    }
+    let value = (std.num.parse_f64(s[0..end]) ?? 0.0) * scale
+    if value <= 0.0 || value > 9007199254740991.0 { return 1800000 }
+    let ms = value.to_u64()
+    if ms.to_f64() < value { ms + 1 } else { ms }
+}
+
+/// Extra time beyond the default five-minute prompt cache.
+pub fn warming_ms(entries: str) -> u64 {
+    let docs = std.json.decode<std.json.Value>(entries) ?? .Null
+    if !docs.is_array() { return 0 }
+    let duration: u64 = 0
+    for i in 0..docs.len() {
+        let entry = docs.at(i) ?? .Null
+        if !entry.is_object() { return 0 }
+        let info = field(entry, "info")
+        if info == .Null { continue }
+        if !info.is_object() { return 0 }
+        if !names(info).contains("warming") { continue }
+        let warming = field(info, "warming")
+        if warming.is_bool() {
+            duration = if warming == .Bool(true) { 1800000 } else { 0 }
+        } else {
+            if !warming.is_object() { return 0 }
+            if names(warming).contains("duration") && !field(warming, "duration").is_str() { return 0 }
+            duration = duration_ms(text(warming, "duration"))
+        }
+    }
+    duration
+}

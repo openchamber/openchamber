@@ -1,0 +1,216 @@
+namespace core
+
+priv fn appearance_directory(c: Call, value: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let path = c.text(settings_trim(c, value)?)?.replace("\\", "/")
+    if path == "/" { return path }
+    let end = path.len()
+    while end > 0 && path.byte(end - 1) == '/' { end -= 1 }
+    path[0..end].clone()
+}
+
+pub fn appearance_pwa_sessions(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let root = appearance_directory(c, c.arg(1))?
+    if root == "" { return c.arg(0) }
+    let prefix = if root == "/" { "/" } else { "$root/" }
+    let out: Vec<u64> = []
+    for session in c.citems(c.arg(0))? {
+        let path = appearance_directory(c, c.copt(session, "directory")?)?
+        if path != "" && (path == root || path.starts_with(prefix)) { out.push(session) }
+    }
+    core.napi.js_list(c.env, out)?
+}
+
+priv fn appearance_number(c: Call, value: u64) -> Option<f64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = if settings_text(c, value)? && c.ct(settings_trim(c, value)?)? { c.number(small_number(c, value)?)? } else { value }
+    if settings_finite(c, input)? { .Some(core.napi.js_f64(c.env, input)?) } else { .None }
+}
+
+priv fn appearance_updated(c: Call, session: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let time = c.get(session, "time")?
+    if !settings_fields(c, time)? { return 0.0 }
+    if appearance_number(c, c.get(time, "updated")?)? is .Some(at) { return at }
+    appearance_number(c, c.get(time, "created")?)? ?? 0.0
+}
+
+priv fn appearance_cut(c: Call, text: u64, size: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(text, "slice", [c.number(0.0)?, c.number(size)?])?
+}
+
+priv fn appearance_icon(c: Call, src: str, sizes: str, purpose: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let icon = c.co(["src", "sizes", "type"], [c.string(src)?, c.string(sizes)?, c.string("image/png")?])?
+    if purpose != "" { c.set(icon, "purpose", c.string(purpose)?)? }
+    icon
+}
+
+priv fn appearance_shortcut(c: Call, name: u64, short: u64, description: str, url: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let icons = core.napi.js_list(c.env, [appearance_icon(c, "/pwa-192.png", "192x192", "")?])?
+    c.co(["name", "short_name", "description", "url", "icons"], [name, short, c.string(description)?, url, icons])?
+}
+
+pub fn appearance_pwa_shortcuts(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let seen = settings_set(c)?
+    let ids: Vec<u64> = []
+    let titles: Vec<u64> = []
+    let times: Vec<f64> = []
+    for session in c.citems(c.arg(0))? {
+        if !settings_fields(c, session)? { continue }
+        let id = appearance_cut(c, settings_trim(c, c.get(session, "id")?)?, 160.0)?
+        if !c.ct(id)? || settings_seen(c, seen, id)? { continue }
+        let fallback = c.string("Session ${ids.len() + 1}")?
+        titles.push(appearance_cut(c, c.call(c.arg(1), c.undefined(), [c.get(session, "title")?, fallback])?, 48.0)?)
+        ids.push(id)
+        times.push(appearance_updated(c, session)?)
+    }
+    let out: Vec<u64> = []
+    let taken = Set.new<u64>()
+    while out.len() < 3 && out.len() < ids.len() {
+        let next = ids.len()
+        for i in 0..ids.len() {
+            if !taken.contains(i) && (next == ids.len() || times[i] > times[next]) { next = i }
+        }
+        let _ = taken.insert(next)
+        let path = c.method(c.string("/?session=")?, "concat", [c.call(c.cg("encodeURIComponent")?, c.undefined(), [ids[next]])?])?
+        out.push(appearance_shortcut(c, titles[next], appearance_cut(c, titles[next], 32.0)?, "Open recent session", path)?)
+    }
+    core.napi.js_list(c.env, out)?
+}
+
+priv fn appearance_app_name(c: Call, query: u64, stored: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = stored
+    for key in ["pwa_name", "app_name", "appName"] {
+        let value = c.copt(query, key)?
+        if !settings_text(c, value)? { continue }
+        name = c.call(c.arg(2), c.undefined(), [value, c.string("")?])?
+        break
+    }
+    if c.ct(name)? { name } else { c.string("OpenChamber")? }
+}
+
+pub fn appearance_pwa_manifest(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let query = c.arg(0)
+    let name = appearance_app_name(c, query, c.get(c.arg(1), "name")?)?
+    let turn = c.copt(query, "orientation")?
+    let orientation = if settings_text(c, turn)? { c.call(c.arg(3), c.undefined(), [turn, c.string("system")?])? } else { c.get(c.arg(1), "orientation")? }
+    let out = c.co(["name", "short_name"], [name, appearance_cut(c, name, 30.0)?])?
+    for (key, value) in [("description", "Work with one coding agent or coordinate dozens. Continue the same session from your browser or phone."),
+        ("id", "/"), ("start_url", "/"), ("scope", "/"), ("display", "standalone")] { c.set(out, key, c.string(value)?)? }
+    c.set(out, "display_override", core.napi.js_list(c.env, [c.string("window-controls-overlay")?])?)?
+    c.set(out, "background_color", c.string("#151313")?)?
+    c.set(out, "theme_color", c.string("#edb449")?)?
+    if settings_one_of(c, orientation, ["portrait", "landscape"])? {
+        c.set(out, "orientation", c.method(orientation, "concat", [c.string("-primary")?])?)?
+    }
+    let icons: Vec<u64> = []
+    for (src, sizes, purpose) in [("/pwa-192.png", "192x192", "any"), ("/pwa-512.png", "512x512", "any"),
+        ("/pwa-maskable-192.png", "192x192", "any maskable"), ("/pwa-maskable-512.png", "512x512", "any maskable"),
+        ("/apple-touch-icon-180x180.png", "180x180", "any"), ("/apple-touch-icon-152x152.png", "152x152", "any"),
+        ("/favicon-32.png", "32x32", ""), ("/favicon-16.png", "16x16", "")] { icons.push(appearance_icon(c, src, sizes, purpose)?) }
+    c.set(out, "icons", core.napi.js_list(c.env, icons)?)?
+    let settings = appearance_shortcut(c, c.string("Appearance Settings")?, c.string("Settings")?, "Open appearance settings", c.string("/?settings=appearance")?)?
+    let shortcuts: Vec<u64> = [settings]
+    for item in c.citems(c.arg(4))? { shortcuts.push(item) }
+    c.set(out, "shortcuts", core.napi.js_list(c.env, shortcuts)?)?
+    let categories: Vec<u64> = []
+    for word in ["developer", "tools", "productivity"] { categories.push(c.string(word)?) }
+    c.set(out, "categories", core.napi.js_list(c.env, categories)?)?
+    c.set(out, "lang", c.string("en")?)?
+    out
+}
+
+/// Resolves a file one theme file names. Nothing outside the package is read.
+pub fn appearance_theme_path(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let reference = c.text(c.arg(1))?
+    if reference.starts_with("/") || reference.contains("\\") || reference.contains(":") || reference.contains("\u{0}") {
+        return c.cfg_error("Invalid theme reference")?
+    }
+    let parts: Vec<str> = []
+    let depth: u64 = 0
+    let folders = c.text(c.arg(0))?.split("/")
+    let names = folders.slice(0, folders.len() - 1)
+    for part in reference.split("/") { names.push(part.clone()) }
+    for part in names {
+        if part == "" || part == "." { continue }
+        if part != ".." {
+            parts = parts.slice(0, depth)
+            parts.push(part.clone())
+            depth += 1
+            continue
+        }
+        if depth == 0 { return c.cfg_error("Theme reference escapes package")? }
+        depth -= 1
+    }
+    parts = parts.slice(0, depth)
+    if parts.len() < 2 || parts[0] != "extension" { return c.cfg_error("Theme reference escapes package")? }
+    let path = std.text.join(parts, "/")
+    c.string(if reference.ends_with("/") { "$path/" } else { path })?
+}
+
+pub fn appearance_theme_layer(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parent = c.arg(0)
+    let own = c.arg(1)
+    let out = c.cfg_merge(c.ccopy(parent)?, own)?
+    c.cdelete(out, "include")?
+    let rules = c.citems(c.copt(parent, "tokenColors")?)?
+    for rule in c.citems(c.arg(2))? { rules.push(rule) }
+    for key in ["colors", "tokenColors", "semanticTokenColors"] {
+        let joined = key == "tokenColors"
+        c.set(out, key, if joined { core.napi.js_list(c.env, rules)? } else { c.cfg_merge(c.ccopy(c.copt(parent, key)?)?, c.get(own, key)?)? })?
+    }
+    out
+}
+
+priv fn appearance_comment(text: str, from: u64) -> u64 {
+    if from + 1 >= text.len() || text.byte(from) != '/' { return from }
+    let i = from + 2
+    if text.byte(from + 1) == '/' {
+        while i < text.len() && text.byte(i) != '\n' && text.byte(i) != '\r' { i += 1 }
+        return i
+    }
+    if text.byte(from + 1) != '*' { return from }
+    while i + 1 < text.len() {
+        if text.byte(i) == '*' && text.byte(i + 1) == '/' { return i + 2 }
+        i += 1
+    }
+    from
+}
+
+/// Drops the comments and trailing commas VS Code allows in theme files.
+/// Any other mistake stays in the text for JSON.parse to refuse.
+pub fn appearance_plain_json(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = c.text(c.arg(0))?
+    let out = Vec.with_capacity<u8>(text.len())
+    let comma: u64 = 0
+    let last: u8 = '['
+    let quoted = false
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if quoted {
+            out.push(b)
+            if b == '\\' && i + 1 < text.len() {
+                i += 1
+                out.push(text.byte(i))
+            }
+            quoted = b != '"'
+            i += 1
+            continue
+        }
+        let next = appearance_comment(text, i)
+        if next > i {
+            out.push(' ')
+            i = next
+            continue
+        }
+        if (b == ']' || b == '}') && comma > 0 { out[comma - 1] = ' ' }
+        if b != ' ' && b != '\t' && b != '\n' && b != '\r' {
+            let value = last != '[' && last != '{' && last != ',' && last != ':'
+            comma = if b == ',' && value { out.len() + 1 } else { 0 }
+            last = b
+        }
+        quoted = b == '"'
+        out.push(b)
+        i += 1
+    }
+    let plain = std.text.from_utf8(out) catch { std.Malformed { .. } => text }
+    c.string(plain)?
+}

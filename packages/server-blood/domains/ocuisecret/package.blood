@@ -1,0 +1,8 @@
+Package {
+    name: "ocuisecret"
+    deps: [Dep { name: "ocdirlock", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["ocui_normalize", "ocui_override", "ocui_hmac", "ocui_digest"]
+        common: Link { c_sources: ["native.c"], libs: ["icuuc", "crypto"] }
+    }
+}

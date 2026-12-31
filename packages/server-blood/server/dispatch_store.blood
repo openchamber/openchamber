@@ -1,0 +1,151 @@
+namespace server
+
+// The private dispatch host holds this lock from the baseline read through
+// prompt admission and registration, or from reconciliation through ack.
+priv const RESULTS: str = "dispatch-results.blood.json"
+priv const RECEIPTS: str = "dispatch-receipts.blood.json"
+priv const RESULT_LIMIT: u64 = 67108864
+
+@derive(std.Json)
+priv struct ResultFile {
+    pub root: str,
+    pub runtime: str,
+    pub machine: str,
+    pub journal: ocdispatch.Journal,
+    pub fork_pending: bool = false,
+    pub quarantined: Vec<str> = [],
+}
+
+priv struct ResultOwner {
+    priv dir: std.os.DirFd,
+    priv lock: std.os.Fd,
+    priv original: str,
+    priv receipts: str = "",
+    priv file: ResultFile,
+}
+
+priv fn release_results(move owner: ResultOwner) needs { std.os.Libc } {
+    let ResultOwner { dir, lock, .. } = move owner
+    dir.close_quiet()
+    ocdirlock.release(move lock)
+}
+
+priv fn result_raw(dir: std.os.DirFd, name: str = RESULTS, limit: u64 = RESULT_LIMIT) -> Option<str> needs { std.os.Libc } {
+    let flags = std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let fd = dir.open_at_bytes(std.bytes.of_str(name), flags, 0) catch {
+        std.os.Errno { code } => {
+            if code == std.os.ENOENT { return .Some("") }
+            return .None
+        },
+    }
+    defer std.os.close_quiet(move fd)
+    let st = fd.fstat() ?? return .None
+    let meta = std.sys.stat_meta(st)
+    if meta.kind != .File || meta.len == 0 || meta.len > limit || std.sys.stat_nlink(st) != 1 ||
+        !private_file(st) || !ocdirlock.owned(fd.borrow(), st, 0o077) { return .None }
+    let bytes = std.bytes.Bytes.zeroed(meta.len + 1)
+    let n: u64 = 0
+    while n <= meta.len {
+        let got = fd.read(mut bytes.slice_mut(n, meta.len + 1)) ?? return .None
+        if got == 0 { break }
+        n += got
+    }
+    if n != meta.len { return .None }
+    try std.text.from_utf8_slice(bytes.view_of()[0..n])
+}
+
+priv fn result_file(config: Access, raw: str) -> Option<ResultFile> {
+    let runtime = if config.managed { "managed" } else { "local:${config.upstream}" }
+    if raw.is_empty() {
+        return .Some(ResultFile { root: config.root.clone(), runtime, machine: config.server_id.clone(), journal: ocdispatch.Journal.new() })
+    }
+    let value = std.json.decode<ResultFile>(raw) ?? return .None
+    if value.root != config.root || value.runtime != runtime || value.machine != config.server_id ||
+        ocdispatch.Journal.decode(value.journal.encode()).is_none() { return .None }
+    for pair in value.journal.pending() {
+        if !safe_id(pair.parent) || !safe_id(pair.child) { return .None }
+    }
+    .Some(move value)
+}
+
+priv fn result_owner(config: Access) -> ResultOwner needs { std.sys.Fs, std.os.Libc } fails { std.os.Errno } {
+    if config.upstream == 0 { fail std.os.Errno { code: std.os.EINVAL } }
+    read_result_owner(config)?
+}
+
+priv fn read_result_owner(config: Access) -> ResultOwner needs { std.sys.Fs, std.os.Libc } fails { std.os.Errno } {
+    if !valid_profile(config) { fail std.os.Errno { code: std.os.EINVAL } }
+    let dir = std.os.DirFd.open_dir(config.profile.path)?
+    errdefer dir.close_quiet()
+    let stat = dir.fstatat(".", std.os.AT_SYMLINK_NOFOLLOW)?
+    if std.sys.stat_dev(stat) != config.profile.dev || std.sys.stat_ino(stat) != config.profile.inode {
+        fail std.os.Errno { code: std.os.EINVAL }
+    }
+    let lock = ocdirlock.lock_target(dir)?
+    errdefer ocdirlock.release(move lock)
+    std.os.flock(lock, .ExclusiveNonBlocking)?
+    let .Some(original) = result_raw(dir, project_state(config, config.root, RESULTS)) else { fail std.os.Errno { code: std.os.EINVAL } }
+    let .Some((file,receipts)) = registration_snapshot(config,dir,original) else { fail std.os.Errno { code: std.os.EINVAL } }
+    ResultOwner { dir, lock, original, file, receipts }
+}
+
+priv fn save_results(mut owner: ResultOwner, config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if owner.receipts.is_empty() {
+        let next = std.json.encode(owner.file)
+        if !checkpoint(owner.dir, config, project_state(config, config.root, RESULTS), owner.original, next) { return false }
+        owner.original = move next
+        return true
+    }
+    let saved = owner.file.clone()
+    saved.journal.admitted()
+    let next = std.json.encode(saved)
+    if !checkpoint(owner.dir, config, project_state(config, config.root, RESULTS), owner.original, next) { return false }
+    owner.file = move saved
+    owner.original = move next
+    let name = project_state(config,config.root,RECEIPTS)
+    if result_raw(owner.dir,name) == .Some(owner.receipts.clone()) {
+        owner.dir.unlink_at(name,0) ?? ()
+        owner.dir.sync() ?? ()
+    }
+    owner.receipts = ""
+    true
+}
+
+priv fn checkpoint(dir: std.os.DirFd, config: Access, name: str, original: str, next: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if next.len() > RESULT_LIMIT || !valid_profile(config) { return false }
+    if next == original { return result_raw(dir, name) == .Some(next.clone()) }
+    let (pid, nonce) = std.sys.Fs.temp_seed(name)
+    let temp = ".$name.$pid.$nonce.tmp"
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let output = dir.open_at_bytes(std.bytes.of_str(temp), flags, 0o600) ?? return false
+    let committed = false
+    defer { if !committed { dir.unlink_at(temp, 0) ?? () } }
+    // Close the writable descriptor before publishing. Otherwise inotify
+    // sees CLOSE_WRITE on the final path after its single atomic MOVED_TO.
+    let fd = {
+        defer std.os.close_quiet(move output)
+        std.os.write_all(output, next) ?? return false
+        std.os.sync(output) ?? return false
+        let written = output.fstat() ?? return false
+        let pin = dir.open_at_bytes(std.bytes.of_str(temp), std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow(), 0) ?? return false
+        if !checkpoint_same(pin,std.sys.stat_ino(written)) {
+            std.os.close_quiet(move pin)
+            return false
+        }
+        move pin
+    }
+    defer std.os.close_quiet(move fd)
+    let before = dir.fstatat(temp, std.os.AT_SYMLINK_NOFOLLOW) ?? return false
+    let ours = fd.fstat() ?? return false
+    if std.sys.stat_ino(before) != std.sys.stat_ino(ours) || std.sys.stat_nlink(before) != 1 ||
+        !valid_profile(config) || result_raw(dir, name) != .Some(original.clone()) { return false }
+    ocdirlock.rename_at(dir, temp, dir, name) ?? return false
+    committed = true
+    dir.sync() ?? return false
+    valid_profile(config) && result_raw(dir, name) == .Some(next.clone())
+}
+
+priv fn checkpoint_same(fd:std.os.Fd, inode:u64) -> bool needs { std.os.Libc } {
+    let row = fd.fstat() ?? return false
+    std.sys.stat_ino(row) == inode
+}

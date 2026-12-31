@@ -1,0 +1,2 @@
+spaces.shutdownStart shutdown_start call
+spaces.shutdownUpdate shutdown_update call

@@ -1,0 +1,102 @@
+namespace ocorchestrator
+
+priv fn duplicate(db: Db) needs { Native } fails { Error } {
+    db.run("INSERT INTO lead_clocks VALUES('a',1)", [])?
+    db.run("INSERT INTO lead_clocks VALUES('a',2)", [])?
+}
+
+priv fn fixture() needs { Native, std.sys.Env, std.sys.Fs } fails { std.sys.IoError, Error } {
+    let temp = std.r#test.TempDir.with_prefix("ocorchestrator")?
+    defer temp.close_quiet()
+    let dir = temp.join("private")?
+    if present(dir, .Watch)? { fail .Invalid }
+    let db = open(dir)?
+    defer db.close()
+    if !present(dir, .Squad)? { fail .Invalid }
+    let rows = db.all("SELECT ?,?,?,?,?", [.Null,.Integer(-7),.Real(1.25),.Text("a'b"),.Blob([0,255,1])])?
+    if rows.len() != 1 || rows[0].len() != 5 { fail .Invalid }
+    if !(rows[0][0] is .Null) { fail .Invalid }
+    let .Integer(n) = rows[0][1] else { fail .Invalid }
+    let .Real(cost) = rows[0][2] else { fail .Invalid }
+    let .Text(text) = rows[0][3] else { fail .Invalid }
+    let .Blob(content) = rows[0][4] else { fail .Invalid }
+    if n != -7 || cost != 1.25 || text != "a'b" || content != [0,255,1] { fail .Invalid }
+    let result: Result<(), Error> = try db.transaction { tx => try duplicate(tx) }
+    if !(result is .Err(.Database)) { fail .Invalid }
+    if db.scalar("SELECT count(*) FROM lead_clocks")? != 0 { fail .Invalid }
+    if (try db.run("DELETE FROM lead_clocks WHERE owner=?", [])).is_ok() { fail .Invalid }
+}
+
+test "typed bindings and rollback after constraint failure" {
+    provide { std.sys.Host, Native } {
+        let result: Option<()> = try fixture()
+        assert(result.is_some())
+    }
+}
+
+priv fn migrate_marks() needs { Native, std.sys.Env, std.sys.Fs } fails { Error, std.sys.IoError } {
+    let temp = std.r#test.TempDir.with_prefix("marks")?
+    defer temp.close_quiet()
+    let dir = temp.join("private")?
+    let _ = {
+        let db = open(dir)?
+        defer db.close()
+        exec(db,"DROP TABLE board_marks; INSERT INTO lead_clocks VALUES('ses_a',10); PRAGMA user_version=9")?
+    }
+    let _ = {
+        let db = open(dir)?
+        defer db.close()
+        assert(version(db)? == 13 && db.scalar("SELECT elapsed FROM lead_clocks")? == 10)
+        db.run("INSERT INTO board_marks VALUES('ses_a','ses_b',10,11)",[])?
+    }
+    let db = open(dir)?
+    defer db.close()
+    assert(db.scalar("SELECT through FROM board_marks")? == 10)
+}
+
+test "upgrade version nine to the shared work board without touching existing lead history" {
+    provide { std.sys.Host, Native } {
+        let result: Option<()> = try migrate_marks()
+        assert(result.is_some())
+    }
+}
+
+priv fn migrate_watch() needs { Native, std.sys.Env, std.sys.Fs } fails { Error, std.sys.IoError } {
+    let temp = std.r#test.TempDir.with_prefix("watch-import")?
+    defer temp.close_quiet()
+    let dir = temp.path()
+    std.sys.Fs.make_dir_all("$dir/watch")?
+    let old = connect("$dir/watch/watch.sqlite",1)?
+    defer old.close()
+    exec(old,"""
+        CREATE TABLE subscriptions(owner,id,due,payload);
+        CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT,owner,id,watch,child,deferred,pending,batch,payload);
+        INSERT INTO events(seq,owner,id,payload) VALUES(1,'owner','saved','{}'),(7,'owner','removed','{}');
+        DELETE FROM events WHERE seq=7;
+        """)?
+    // The last table is missing. Nothing from the first two may commit.
+    let failed = try {
+        let unexpected = open(dir)?
+        unexpected.close()
+        false
+    } catch { Error.Invalid => true, _ => ? }
+    assert(failed)
+    let empty = connect("$dir/openchamber.sqlite",0)?
+    defer empty.close()
+    assert(version(empty)? == 0)
+    assert(empty.scalar("SELECT count(*) FROM sqlite_master WHERE name='watch_events'")? == 0)
+    exec(old,"CREATE TABLE deliveries(id,owner,payload)")?
+    let migrated = open(dir)?
+    defer migrated.close()
+    migrated.run("INSERT INTO watch_events(owner,id,payload) VALUES('owner','next','{}')",[])?
+    assert(migrated.scalar("SELECT seq FROM watch_events WHERE id='next'")? == 8)
+    assert(migrated.scalar("SELECT count(*) FROM watch_events WHERE id='saved'")? == 1)
+    assert(old.scalar("SELECT count(*) FROM events")? == 1)
+}
+
+test "a failed watch import rolls back and retry preserves the deleted cursor high-water mark" {
+    provide { std.sys.Host, Native } {
+        let result: Option<()> = try migrate_watch()
+        assert(result.is_some())
+    }
+}

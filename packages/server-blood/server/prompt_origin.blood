@@ -1,0 +1,86 @@
+namespace server
+
+// Private to one supervised generation. Never serialize this book or an entry.
+priv struct PromptBook {
+    instance:str,
+    generation:str,
+    serial:u64 = 0,
+    active:Map<str,PromptEntry> = Map.new(),
+    ended:Set<str> = Set.new(),
+}
+
+priv struct PromptEntry {
+    session:str,
+    client:AgentIdentity,
+    admitted:bool = false,
+}
+
+// The authenticated submit handler calls this after validating the account,
+// project and target. The submitted message ID must come from this function.
+priv fn prompt_reserve(mut book:PromptBook,session:str,bearer:str) -> Option<str> needs { std.sys.Random } {
+    if book.instance.is_empty() || book.generation.is_empty() || !session.starts_with("ses_") || !safe_id(session) ||
+        !bearer.starts_with("oc_client_") || bearer.len() <= 10 || bearer.len() > 256 ||
+        book.serial == std.u64.MAX || book.active.len() >= 512 || book.ended.len() >= 65536 { return .None }
+    let user = "msg_${std.enc.hex_str(std.sys.Random.bytes(24) ?? return .None)}"
+    if book.active.contains(user) { return .None }
+    book.serial += 1
+    book.active.insert(user.clone(),PromptEntry { session:session.clone(),
+        client:AgentIdentity { bearer:bearer.clone(), revision:book.serial } })
+    .Some(move user)
+}
+
+// Only the trusted prompt transport's direct successful response is an ACK.
+// On an uncertain submit, a malformed response or a duplicate, drop the entry.
+priv fn prompt_ack(mut book:PromptBook,user:str,ack:std.json.Value) -> bool {
+    let .Some(entry) = book.active.remove(user) else { return false }
+    if entry.admitted || !answer_unique(ack) || field_text(ack,"id") != user ||
+        field_text(ack,"sessionID") != entry.session || field_text(ack,"type") != "user" { return false }
+    entry.admitted = true
+    book.active.insert(user.clone(),move entry)
+    true
+}
+
+priv fn prompt_retire(mut book:PromptBook,user:str) {
+    let _ = book.active.remove(user)
+}
+
+priv fn prompt_invalidate(mut book:PromptBook) {
+    book.active.clear()
+}
+
+priv fn prompt_live(book:PromptBook,call:CoreCall,instance:str,user:str) -> Option<AgentIdentity> {
+    if instance != book.instance || call.generation != book.generation || book.ended.contains(call.execution) ||
+        book.ended.len() >= 65536 { return .None }
+    let entry = book.active.lookup(user)?
+    if !entry.admitted || entry.session != call.session { return .None }
+    .Some(entry.client.clone())
+}
+
+// The transport owns the live assistant mapping. The caller cannot supply a
+// user ID through the tool arguments. Check the original immutable execution
+// on both sides of the lookup without holding the book across IPC.
+priv layer PromptOrigin(config:Access,call:CoreCall,proof:ManagedExecution,
+    book:std.sync.Shared<std.sync.Mutex<PromptBook>>): AgentOrigin needs { CoreChannel, ochandoff.Channel, ocruntimebinding.Wire } {
+    fn lookup(instance:str,generation:str,session:str,message:str,execution:str) -> Option<AgentIdentity> {
+        if instance != proof.instance || generation != proof.generation || session != call.session ||
+            execution != call.execution || message != proof.message || !managed_execute_current(config,call,proof) { return .None }
+        let user = field_text(proof.frame,"userMessageID")
+        if !user.starts_with("msg_") || !safe_id(user) || user == message { return .None }
+        let identity = book.with_mutex { mut state => prompt_live(state,call,instance,user) }?
+        if !managed_execute_current(config,call,proof) { return .None }
+        let latest = book.with_mutex { mut state => prompt_live(state,call,instance,user) }?
+        if latest.revision != identity.revision || latest.bearer != identity.bearer { return .None }
+        .Some(move latest)
+    }
+
+    fn finish(instance:str,generation:str,session:str,message:str,execution:str) {
+        if instance == proof.instance && generation == proof.generation && session == call.session &&
+            message == proof.message && execution == call.execution {
+            book.with_mutex { mut state =>
+                if instance == state.instance && generation == state.generation && state.ended.len() < 65536 {
+                    let _ = state.ended.insert(execution.clone())
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,198 @@
+namespace server
+
+priv const GUEST_ROW: str = r#"{"id":"print-queue","name":"Print queue","icon":"icon.svg","entry":"panel/index.html","capabilities":{"requested":["sessions"],"granted":["sessions"]}}"#
+
+priv fn guest_value(raw: str) -> std.json.Value { std.json.Value.parse(raw) ?? .Null }
+
+priv fn guest_with(fields: str) -> std.json.Value { guest_value("${GUEST_ROW[0..GUEST_ROW.len() - 1]},$fields}") }
+
+test "a row keeps what a panel needs and nothing private" {
+    let plain = guest_value(GUEST_ROW)
+    assert node_guest_row(plain) == .Some(plain.clone())
+    let row = node_guest_row(guest_with(r#""origins":["https://example.com"],"path":"/home/me/ext","storageId":"one","enabled":true"#)) ?? .Null
+    assert row.get_view("origins").is_none() && row.get_view("path").is_none()
+    assert field_text(row, "storageId") == "one" && queue_value(row, "enabled") == .Bool(true)
+    for bad in [r#"{"id":"../up"}"#, GUEST_ROW.replace("print-queue", "Print"), GUEST_ROW.replace("panel/index.html", "oauth/status"),
+        GUEST_ROW.replace("\"icon.svg\"", "7"), GUEST_ROW.replace("\"granted\"", "\"other\"")] {
+        assert node_guest_row(guest_value(bad)).is_none()
+    }
+}
+
+test "a file name never reaches a route of the machine" {
+    for good in ["panel/index.html", "pack/drawings/cat.png", "a@b/c-d.JS", "logos/a.svg"] { assert node_guest_path(good) }
+    for bad in ["oauth/status", "service/status", "../other/index.html", "a/../../oauth/status", "%2e%2e/x.js", "/etc/passwd.txt",
+        "index.html?x=1", ".env", "pack/.drawings/cat.png", "a//b.js", "a.b c", ""] { assert !node_guest_path(bad) }
+    let deep = ""
+    for _ in 0..17 { deep.push("dir/") }
+    assert !node_guest_path("${deep}cat.png")
+}
+
+test "a broken rule leaves the extension without that rule" {
+    let links = r#""links":{"action":"open","keys":["DEMO"],"urls":{"origin":"https://tasks.example.com","identifierPattern":"^\\d{1,16}$","patterns":[{"path":"^/tasks/(\\d{1,16})(?:/|$)"}],"itemTemplate":"/tasks/{id}"}}"#
+    let good = guest_with(links)
+    assert queue_value(node_guest_row(good) ?? .Null, "links") == queue_value(good, "links")
+    // An expression that no manifest compiles to never reaches the window.
+    assert (node_guest_row(guest_with(links.replace(r"^/tasks/(\\d{1,16})(?:/|$)", r"^/((a+)+)+$"))) ?? .Null).get_view("links").is_none()
+    assert (node_guest_row(guest_with(links.replace("\"open\"", "\"attach\""))) ?? .Null).get_view("links").is_none()
+    let hidden = guest_value(good.encode().replace(r#""entry":"panel/index.html","#, ""))
+    assert (node_guest_row(hidden) ?? .Null).get_view("links").is_none()
+    for (field, valid, wrong) in [
+        ("tools", r#"[{"match":"demo_*","title":"Demo {input.id}"}]"#, r#"[{"match":"("}]"#),
+        ("tools", r#"[{"match":"a","output":"card","card":{"title":"{output.name}","link":{"label":"Open","url":"https://{settings.site}/{output.id}"}}}]"#,
+            r#"[{"match":"a","output":"card","card":{"title":"{output.name}","link":{"label":"Open","url":"https://good.example{output.id}/"}}}]"#),
+        ("providerLogos", r#"{"openrouter":"logos/openrouter.svg"}"#, r#"{"openrouter":"../up.svg"}"#),
+        ("toolLinkSettings", r#"{"site":"demo"}"#, r#"{"Site":"demo"}"#),
+        ("commands", r#"[{"name":"print-status","description":"Check the queue"}]"#, r#"[{"name":"Print"}]"#),
+        ("actions", r#"[{"id":"print","label":"Print","where":"message","mode":"background"}]"#, r#"[{"where":"unknown"}]"#),
+        ("iconPacks", r#"[{"id":"painted","name":"Painted","icons":{"cat":"pack/cat.png"}}]"#, r#"[{"id":"painted","name":"Painted","icons":{}}]"#),
+        ("blocks", r#"[{"name":"JobCard","description":"A job","args":["id"],"entry":"blocks/job.html","height":80,"answers":true}]"#,
+            r#"[{"name":"JobCard","description":"A job","args":["a b"],"entry":"blocks/job.html"}]"#),
+        ("backgroundEntry", r#""background/main.html""#, r#""../index.html""#),
+        ("inlineWidgets", r#"[{"name":"Ticket","args":["id"],"content":false,"urls":{"origin":"https://tasks.example.com","identifierPattern":"^\\d{1,16}$","patterns":[{"path":"^/t/(\\d{1,16})(?:/|$)"}]},"description":"A ticket","widget":{"parts":[{"text":"{id}"},{"button":{"label":"Show","title":"Show","action":{"block":{"name":"JobCard","args":{"id":"{id}"}}}}}]}}]"#,
+            r#"[{"name":"Ticket","description":"A ticket","args":["id"],"urls":null,"widget":{"parts":[{"text":"{id}"}]},"content":false}]"#),
+    ] {
+        let row = guest_with("\"$field\":$valid")
+        let shown = queue_value(node_guest_row(row) ?? .Null, field)
+        if shown != queue_value(row, field) { std.test.fail_msg("$field: ${shown.encode()}") }
+        assert (node_guest_row(guest_with("\"$field\":$wrong")) ?? .Null).get_view(field).is_none()
+    }
+    let block = r#""blocks":[{"name":"DeskDiagram","description":"A diagram","args":["spec"],"jsonArgs":["missing"],"entry":"diagram.html"}]"#
+    let kept = queue_value(node_guest_row(guest_with(block)) ?? .Null, "blocks").at(0)?
+    assert kept.get_view("jsonArgs").is_none() && field_text(kept, "name") == "DeskDiagram"
+}
+
+priv fn start_body(directory: str, extra: str) -> str {
+    "{\"directory\":\"$directory\",\"message\":{\"channel\":\"openchamber.sdk\",\"v\":1,\"type\":\"start-session\",\"id\":\"r1\",\"payload\":{\"providerId\":\"print-queue\",\"id\":\"T1\",\"title\":\"Ticket\",\"url\":\"https://example.org/T1\"$extra}}}"
+}
+
+test "a start names only a folder and a grant the machine reported" {
+    let guests = guest_value(r#"[{"id":"print-queue","storageId":"one","capabilities":{"requested":["sessions"],"granted":["sessions"]}}]"#)
+    let projects = guest_value(r#"[{"directory":"/shop","projectId":"shop","worktrees":[{"directory":"/shop/tree","branch":"fix"}]},{"directory":"/bare"}]"#)
+    for (folder, extra, code, place) in [("/shop", "", "", "/shop"), ("/shop/tree", "", "", "/shop/tree"), ("/bare", "", "", "/bare"),
+        ("/shop/tree", r#","projectId":"shop""#, "", "/shop"), ("/shop", r#","worktree":true"#, "", "/shop"),
+        ("/shop", r#","worktree":{"kind":"existing","directory":"/shop/tree"}"#, "", "/shop/tree"),
+        ("/elsewhere", "", "NO_DIRECTORY", ""), ("/shop", r#","projectId":"another""#, "NO_DIRECTORY", ""),
+        ("/shop", r#","worktree":{"kind":"existing","directory":"/elsewhere"}"#, "NOT_FOUND", ""),
+        ("/shop", r#","text":"Review""#, "NOT_GRANTED", "")] {
+        let .Some(start) = node_guest_message(guest_value(start_body(folder, extra))) else { assert false; return }
+        match node_guest_target("print-queue", "one", start, guests, projects, "0badcafe") {
+            .Ok(target) => { assert code.is_empty() && target.directory == place },
+            .Err(reason) => { assert reason.code == code },
+        }
+    }
+    let .Some(start) = node_guest_message(guest_value(start_body("/shop", r#","worktree":true"#))) else { assert false; return }
+    let .Ok(made) = node_guest_target("print-queue", "one", start, guests, projects, "0badcafe") else { assert false; return }
+    assert made.name == "issue-t1-0badcafe"
+    let .Err(other) = node_guest_target("print-queue", "two", start, guests, projects, "0badcafe") else { assert false; return }
+    assert other.code == "UNSUPPORTED"
+    assert node_guest_message(guest_value(start_body("/shop", r#","worktree":{"kind":"new","path":"/x"}"#))).is_none()
+    assert node_guest_address("https://example.org/T1") && node_guest_address("linear://issue/1")
+    assert !node_guest_address("javascript:alert(1)") && !node_guest_address("file:///etc/passwd")
+}
+
+priv layer GuestsApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
+    needs { DesktopChannel, PushDisk, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { node_guest_routes(mut b)? }
+    fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict { admission(req, project_access(req, config), BrowserSession {}) }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        pages.with_mutex { mut p => p.calls.insert(meta.conn_id.slot, CallTicket { id: meta.request_id, browser: 0, until: 0 }) }
+        .Reply(node_guest_request(req, meta, config, pages))
+    }
+}
+
+priv fn guest_req(method: str, path: str, body: str, auth: str = "owner") -> http.TestReq {
+    let req = if method == "PUT" { http.TestReq.put(path) } else if method == "POST" { http.TestReq.post(path) } else { http.TestReq.get(path) }
+    req = req.host("localhost:4321")
+    if !body.is_empty() { req = req.body_json(body) }
+    if auth.is_empty() { req } else { req.bearer(auth) }
+}
+
+test "the hub asks the machine only what the person allowed" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-guests")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(), path)?
+        defer { let _ = try std.sys.Fs.rename(path, home.path()) }
+        let folder = std.r#test.TempDir.with_prefix("guests-project")?
+        defer folder.close_quiet()
+        let root = std.sys.Fs.resolve(folder.path())?
+        let config = Access { root: root.clone(), port: 4321, token: "owner", upstream: 4099, managed: true, server_id: "server-hub-a-identity",
+            profile: profile(path, root), policy: .Some(occapabilities.PolicyEnv.capture()) }
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let store = store_for(config)
+        let invite = store.issue(ocpairing.Options { uses_relay: true })?
+        let grant = store.redeem(ocpairing.Redemption { pairingId: invite.id.clone(), secret: invite.secret.clone(), clientKind: "hub", hubServerId: "server-other-hub-identity" })?
+        let other = grant.clientToken.clone()
+        http.ClientStubCtrl.on_get("/health", 200, r#"{"serverId":"server-peer-b-identity"}"#)
+        http.ClientStubCtrl.on_get("/api/openchamber/node/status", 200, r#"{"v":1,"serverId":"server-peer-b-identity","slots":{"total":1,"busy":0,"free":1}}"#)
+        http.ClientStubCtrl.on_get("/api/client-auth/clients", 200, r#"{"clients":[{"id":"client-b","clientKind":"hub"}]}"#)
+        let row = GUEST_ROW.replace(r#"["sessions"]"#, r#"["sessions","prompt"]"#).replace(r#""name""#, r#""storageId":"one","name""#)
+        http.ClientStubCtrl.on_get("/api/guests", 200, "{\"guests\":[$row,{\"id\":\"../up\"}]}")
+        http.ClientStubCtrl.on_get("/api/openchamber/node/projects", 200, r#"{"projects":[{"directory":"/shop","worktrees":[]}]}"#)
+        let far = "http://127.0.0.1:5001"
+        http.ClientStubCtrl.on(.Post, .Url { url: "$far/api/guests/print-queue/generate" }, 200, r#"{"ok":true,"result":{"text":"Ready"}}"#)
+        http.ClientStubCtrl.on(.Get, .Url { url: "$far/api/guests/print-queue/panel/index.html" }, 200, "<script>1</script>")
+        http.ClientStubCtrl.on(.Post, .Url { url: "$far/api/guests/print-queue/service/request?locale=pt-BR" }, 200, r#"{"status":200,"body":"{}"}"#)
+        http.ClientStubCtrl.on(.Get, .Url { url: "$far/api/guests/print-queue/service/status" }, 401, r#"{"error":"Unauthorized"}"#)
+        http.ClientStubCtrl.on(.Post, .Url { url: "$far/api/openchamber/sessions" }, 200, r#"{"sessionId":"ses_1","directory":"/shop","promptDispatched":false}"#)
+        http.ClientStubCtrl.on(.Post, .Url { url: "$far/api/openchamber/sessions/ses_1/links" }, 200, "{}")
+        http.ClientStubCtrl.on(.Post, .Url { url: "$far/api/openchamber/sessions/ses_1/send" }, 503, "{}")
+        provide { GuestsApp(config, pages) } {
+            let app = http.TestServer.new()?
+            let base = "/api/openchamber/nodes/$CREATE_NODE/guests"
+            let own = "$base/print-queue"
+            told(app.call(guest_req("GET", base, "")), 404, "node_not_found")
+            create_book(path, r#"{"kind":"direct","url":"http://127.0.0.1:5001"}"#)?
+            http.ClientStubCtrl.clear_requests()
+            // Every route, without a key and with the key of another hub.
+            let start = start_body("/shop", r#","text":"Review T1""#)
+            for (method, target, body) in [("GET", base.clone(), ""), ("GET", "$base/chat-permissions", ""), ("PUT", "$own/chat-permission", r#"{"allowed":null}"#),
+                ("POST", "$own/file", r#"{"path":"a.js"}"#), ("POST", "$own/call", r#"{"call":"service-status"}"#), ("POST", "$own/start-session", start.clone()),
+                ("POST", "$own/generate", r#"{"prompt":"Hi"}"#)] {
+                told(app.call(guest_req(method, target, body, "")), 401, "Authentication required")
+                told(app.call(guest_req(method, target, body, other)), 403, "hub_internal_only")
+                told(app.call(guest_req(method, target.replace(CREATE_NODE, "ffffffffffff"), body)), 404, "node_not_found")
+            }
+            told(app.call(guest_req("POST", "$own/file", r#"{"path":"oauth/status"}"#)), 400, "invalid_request")
+            told(app.call(guest_req("POST", "$own/call", r#"{"call":"files","payload":{}}"#)), 400, "HOST_REJECTED")
+            told(app.call(guest_req("PUT", "$own/chat-permission", r#"{"allowed":true}"#)), 400, "invalid_permission")
+            // No decision yet: neither model nor chat, and not one request leaves.
+            told(app.call(guest_req("POST", "$own/generate", r#"{"prompt":"Hi"}"#)), 403, "UNSUPPORTED")
+            told(app.call(guest_req("POST", "$own/start-session", start)), 403, "UNSUPPORTED")
+            assert http.ClientStubCtrl.requests().is_empty()
+
+            told(app.call(guest_req("GET", base, "")), 200, "print-queue")
+            let file = app.call(guest_req("POST", "$own/file", r#"{"path":"panel/index.html"}"#))
+            assert file.status == 200 && file.header("content-disposition") == .Some("attachment")
+            assert file.header("content-type") == .Some("application/octet-stream")
+            told(app.call(guest_req("POST", "$own/call?locale=pt-BR", r#"{"call":"service","payload":{"method":"GET","path":"/jobs"}}"#)), 200, "\"status\":200")
+            told(app.call(guest_req("POST", "$own/call", r#"{"call":"service-status"}"#)), 502, "Unauthorized")
+
+            told(app.call(guest_req("PUT", "$own/chat-permission", r#"{"allowed":true,"storageId":"old"}"#)), 200, "true")
+            told(app.call(guest_req("POST", "$own/generate", r#"{"prompt":"Hi"}"#)), 403, "UNSUPPORTED")
+            told(app.call(guest_req("PUT", "$own/chat-permission", r#"{"allowed":true,"storageId":"one"}"#)), 200, "true")
+            told(app.call(guest_req("GET", "$base/chat-permissions", "")), 200, r#"{"print-queue":{"allowed":true,"storageId":"one"}}"#)
+            told(app.call(guest_req("POST", "$own/generate", r#"{"prompt":"Hi"}"#)), 200, "Ready")
+            http.ClientStubCtrl.clear_requests()
+            // The chat exists, so a failed first message is part of the answer.
+            told(app.call(guest_req("POST", "$own/start-session", start)), 200, r#""sent":"failed","linked":true"#)
+            let posts: Vec<str> = []
+            for call in http.ClientStubCtrl.requests() {
+                if call.method != .Post { continue }
+                assert call.headers.get("authorization") == .Some("Bearer $CREATE_TOKEN")
+                if call.body is .Json { data } { posts.push(data.clone()) }
+            }
+            assert posts.len() == 3 && posts[0] == r#"{"directory":"/shop","title":"T1 Ticket"}"#
+            assert posts[1].contains("\"id\":\"guest:node:$CREATE_NODE:print-queue:T1\"") && posts[1].contains(r#""storageId":"one""#)
+            assert posts[2] == r#"{"directory":"/shop","prompt":"Review T1"}"#
+            told(app.call(guest_req("PUT", "$own/chat-permission", r#"{"allowed":null}"#)), 200, "true")
+            told(app.call(guest_req("GET", "$base/chat-permissions", "")), 200, "{}")
+            told(app.call(guest_req("POST", "$own/start-session", start)), 403, "UNSUPPORTED")
+        }
+    }
+}

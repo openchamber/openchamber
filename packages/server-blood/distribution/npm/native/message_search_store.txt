@@ -1,0 +1,9 @@
+messageSearch.open ms_open call
+messageSearch.migrate ms_migrate call
+messageSearch.close ms_close call
+messageSearch.session ms_session call
+messageSearch.upsert ms_upsert call
+messageSearch.write ms_write call
+messageSearch.put ms_put call
+messageSearch.ids ms_ids call
+messageSearch.counts ms_counts call

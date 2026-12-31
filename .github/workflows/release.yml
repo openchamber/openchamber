@@ -21,12 +21,13 @@ on:
         default: false
         type: boolean
       finish_published_release:
-        description: 'Finish a release whose macOS build failed: build and add only macOS, rebuild Windows update manifests from existing installers, and skip npm, Windows and Linux. With dry_run, only validate the macOS build'
+        description: 'Recheck Nix and Linux upgrades, add macOS and rebuild Windows manifests from existing installers. Skip npm and Windows and Linux desktop builds.'
         required: false
         default: false
         type: boolean
 
 env:
+  OPENCHAMBER_RUNTIME: blood
   CARGO_INCREMENTAL: 0
   RUST_BACKTRACE: short
   CONTAINER_IMAGE: ghcr.io/openchamber/openchamber
@@ -36,11 +37,11 @@ permissions:
   contents: write
 
 jobs:
-  create-release:
+  version:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
-      release_id: ${{ steps.create_release.outputs.id }}
-      release_upload_url: ${{ steps.create_release.outputs.upload_url }}
       version: ${{ steps.get_version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -69,6 +70,7 @@ jobs:
           import { RELEASE_PACKAGE_FILES } from './scripts/bump-version.mjs';
 
           for (const path of RELEASE_PACKAGE_FILES) {
+            if (path === 'packages/web/package.json') continue;
             const { version } = JSON.parse(readFileSync(path, 'utf8'));
             if (version !== process.env.VERSION) {
               throw new Error(`${path} builds version ${version}; dry-run input is ${process.env.VERSION}`);
@@ -76,6 +78,35 @@ jobs:
           }
           NODE
 
+  nix:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/nix-eval.yml
+    with:
+      ref: ${{ github.sha }}
+
+  lifecycle:
+    needs: [version, shared-web]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-lifecycle.yml
+    with:
+      ref: ${{ github.sha }}
+      stable: ${{ needs.version.outputs.version }}
+      candidate: ${{ needs.version.outputs.version }}
+      artifact_id: ${{ needs.shared-web.outputs.linux_id }}
+      sha256: ${{ needs.shared-web.outputs.linux_sha256 }}
+
+  # A finishing run can write directly to an already public release.
+  create-release:
+    needs: [version, nix, lifecycle]
+    runs-on: ubuntu-latest
+    outputs:
+      release_id: ${{ steps.create_release.outputs.id }}
+      release_upload_url: ${{ steps.create_release.outputs.upload_url }}
+      version: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
@@ -89,7 +120,7 @@ jobs:
         if: ${{ github.event.inputs.dry_run != 'true' }}
         id: release_notes
         env:
-          VERSION: ${{ steps.get_version.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           title=$(node scripts/changelog/release-notes.mjs "$VERSION" artifacts/release-notes.md)
           echo "name=OpenChamber v$VERSION: $title" >> "$GITHUB_OUTPUT"
@@ -99,7 +130,7 @@ jobs:
         id: create_release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
-          tag_name: v${{ steps.get_version.outputs.version }}
+          tag_name: v${{ needs.version.outputs.version }}
           # Every upload step sets draft: true. Without it the action
           # publishes the draft after uploading, and updaters would see the
           # release before every platform and manifest is on it. Only
@@ -113,8 +144,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   publish-npm:
-    needs: create-release
-    if: ${{ github.event.inputs.finish_published_release != 'true' && github.event.inputs.skip_npm != 'true' }}
+    needs: [create-release, shared-web, desktop-direct, build-desktop-electron-macos, build-desktop-electron-windows, build-desktop-electron-linux, build-container-image]
+    if: ${{ github.event.inputs.finish_published_release != 'true' }}
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -125,59 +156,79 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '26'
+          node-version: '24'
           registry-url: 'https://registry.npmjs.org'
 
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Build packages
-        run: bun run build
-
       - name: Build and verify the npm release archive
-        working-directory: packages/web
-        run: bun run check:packed-install --keep-tarball
+        uses: ./.github/actions/pack-npm
+        with:
+          version: ${{ needs.create-release.outputs.version }}
+          runtime: ${{ needs.shared-web.outputs.runtime }}
+          artifact_id: ${{ needs.shared-web.outputs.linux_id }}
+          sha256: ${{ needs.shared-web.outputs.linux_sha256 }}
+          arm64_id: ${{ needs.shared-web.outputs.linux_arm64_id }}
+          arm64_sha256: ${{ needs.shared-web.outputs.linux_arm64_sha256 }}
+          desktop_receipts: ${{ toJSON(needs.desktop-direct.outputs) }}
 
-      # Both packages are packed and published with bun so the
-      # `workspace:*` link from @openchamber/web to @openchamber/sdk is
-      # rewritten to the released version. npm leaves it in place and the
-      # published tarball then fails to install.
-      - name: Publish SDK to npm
-        if: ${{ github.event.inputs.dry_run != 'true' }}
-        working-directory: packages/sdk
-        run: bun publish --access public
+      - name: Publish pinned native components
+        if: ${{ github.event.inputs.dry_run != 'true' && github.event.inputs.skip_npm != 'true' }}
         env:
+          NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ needs.create-release.outputs.version }}
+        run: node packages/server-blood/distribution/npm/publish.mjs "$VERSION" latest
+      - name: Publish SDK to npm
+        if: ${{ github.event.inputs.dry_run != 'true' && github.event.inputs.skip_npm != 'true' }}
+        run: bun publish "./openchamber-sdk-${VERSION}.tgz" --access public
+        env:
+          VERSION: ${{ needs.create-release.outputs.version }}
           NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Upload npm tarball to release
-        if: ${{ github.event.inputs.dry_run != 'true' }}
+        if: ${{ github.event.inputs.dry_run != 'true' && github.event.inputs.skip_npm != 'true' }}
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: v${{ needs.create-release.outputs.version }}
           draft: true
-          files: packages/web/openchamber-web-${{ needs.create-release.outputs.version }}.tgz
+          files: openchamber-web-${{ needs.create-release.outputs.version }}.tgz
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Publish to npm
-        if: ${{ github.event.inputs.dry_run != 'true' }}
-        working-directory: packages/web
+        if: ${{ github.event.inputs.dry_run != 'true' && github.event.inputs.skip_npm != 'true' }}
         run: bun publish "./openchamber-web-${VERSION}.tgz" --access public
         env:
           VERSION: ${{ needs.create-release.outputs.version }}
           NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   shared-web:
-    needs: create-release
-    if: ${{ github.event.inputs.finish_published_release != 'true' }}
+    needs: version
     permissions:
       contents: read
     uses: ./.github/workflows/build-shared-web.yml
     with:
+      linux_release: true
+      runtime: blood
       ref: ${{ github.sha }}
 
+  desktop-direct:
+    needs: [create-release, shared-web]
+    uses: ./.github/workflows/build-desktop-direct.yml
+    with:
+      release_checks: true
+      ref: ${{ github.sha }}
+      runtime: ${{ needs.shared-web.outputs.runtime }}
+      ui_id: ${{ needs.shared-web.outputs.artifact_id }}
+      web_digest: ${{ needs.shared-web.outputs.web_digest }}
+      mac: true
+      windows: ${{ github.event.inputs.finish_published_release != 'true' }}
+      dry_run: ${{ github.event.inputs.dry_run == 'true' }}
+    secrets:
+      APPLE_CERTIFICATE: ${{ github.event.inputs.dry_run != 'true' && secrets.APPLE_CERTIFICATE || '' }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ github.event.inputs.dry_run != 'true' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+      APPLE_TEAM_ID: ${{ github.event.inputs.dry_run != 'true' && secrets.APPLE_TEAM_ID || '' }}
+
   build-desktop-electron-macos:
-    needs: create-release
+    needs: [create-release, shared-web, desktop-direct]
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -221,6 +272,17 @@ jobs:
           restore-keys: |
             opencode-server-${{ runner.os }}-${{ matrix.arch }}-
 
+      - name: Restore native desktop distribution
+        uses: ./.github/actions/restore-desktop-direct
+        env:
+          UI_DIGEST: ${{ needs.shared-web.outputs.ui_digest }}
+          OC_MAC_DRY_RUN: ${{ github.event.inputs.dry_run == 'true' && '1' || '0' }}
+          OC_MAC_CHECK_CLI: '1'
+          OC_MAC_TEAM_ID: ${{ github.event.inputs.dry_run != 'true' && secrets.APPLE_TEAM_ID || '' }}
+        with:
+          arch: ${{ matrix.arch }}
+          receipt: ${{ needs.desktop-direct.outputs[format('darwin_{0}', matrix.arch)] }}
+
       - name: Install Apple Certificate
         if: ${{ github.event.inputs.dry_run != 'true' }}
         env:
@@ -255,22 +317,8 @@ jobs:
           # cross-building (runner is arm64; x64 matrix needs the hint).
           ELECTRON_BUILDER_ARCH: ${{ matrix.arch }}
         run: |
-          bun run build:web-assets
-          bun run prepare:opencode-server
-          bun run verify:opencode-server
-          bun run prepare:ripgrep
-          bun run build:notifier
-          bun run bundle:main
-          # npmRebuild=false in package.json, so electron-builder won't
-          # recompile native deps on its own — we must rebuild against the
-          # target Electron ABI before packaging, otherwise node-pty/bun-pty
-          # crash on require inside the packaged app.
-          bun run rebuild:native
-          if [[ "$DRY_RUN" == true ]]; then
-            CSC_IDENTITY_AUTO_DISCOVERY=false bunx electron-builder --mac --${{ matrix.arch }} --publish=never -c.mac.notarize=false
-          else
-            bunx electron-builder --mac --${{ matrix.arch }} --publish=never
-          fi
+          if [[ "$DRY_RUN" == true ]]; then export CSC_IDENTITY_AUTO_DISCOVERY=false; fi
+          bun run package:blood
           bun run verify:opencode-server:packaged
 
       - name: Check the built macOS version
@@ -364,7 +412,7 @@ jobs:
           retention-days: 1
 
   build-desktop-electron-windows:
-    needs: [create-release, shared-web]
+    needs: [create-release, shared-web, desktop-direct]
     if: ${{ github.event.inputs.finish_published_release != 'true' }}
     # windows-latest currently resolves to a runner with Visual Studio 18,
     # which this electron/node-gyp stack does not detect correctly.
@@ -409,44 +457,13 @@ jobs:
           restore-keys: |
             opencode-server-${{ runner.os }}-${{ matrix.arch }}-
 
-      - name: Restore shared web assets
-        uses: ./.github/actions/restore-shared-web
+      - name: Restore native desktop distribution
+        uses: ./.github/actions/restore-desktop-direct
+        env:
+          UI_DIGEST: ${{ needs.shared-web.outputs.ui_digest }}
         with:
-          artifact_id: ${{ needs.shared-web.outputs.artifact_id }}
-          web_digest: ${{ needs.shared-web.outputs.web_digest }}
-
-      - name: Build web assets
-        env:
-          OPENCHAMBER_REUSE_WEB_ASSETS: '1'
-        working-directory: packages/electron
-        run: bun run build:web-assets
-
-      - name: Prepare bundled OpenCode server
-        working-directory: packages/electron
-        shell: bash
-        env:
-          # Windows arm64 builds on an x64 runner; OpenCode and ripgrep need the target arch.
-          OPENCHAMBER_TARGET_ARCH: ${{ matrix.arch }}
-        run: |
-          bun run prepare:opencode-server
-          bun run verify:opencode-server
-          bun run prepare:ripgrep
-          bun run build:notifier
-
-      - name: Bundle main process
-        working-directory: packages/electron
-        run: bun run bundle:main
-
-      - name: Rebuild native modules
-        working-directory: packages/electron
-        shell: bash
-        env:
-          # Cross-compile for ARM64 target from x64 runner.
-          ELECTRON_BUILDER_ARCH: ${{ matrix.arch }}
-        # npmRebuild=false in package.json, so electron-builder won't
-        # recompile native deps on its own — we must rebuild against the
-        # target Electron ABI before packaging.
-        run: node ./scripts/rebuild-native.mjs
+          arch: ${{ matrix.arch }}
+          receipt: ${{ needs.desktop-direct.outputs[format('win32_{0}', matrix.arch)] }}
 
       - name: Build Windows app
         working-directory: packages/electron
@@ -455,7 +472,7 @@ jobs:
           # verify:opencode-server:packaged checks the bundled server against the target arch.
           OPENCHAMBER_TARGET_ARCH: ${{ matrix.arch }}
         run: |
-          node ./scripts/package.mjs --win --${{ matrix.arch }} --publish=never
+          bun run package:blood
           bun run verify:opencode-server:packaged
 
       - name: Upload installer to release
@@ -493,6 +510,9 @@ jobs:
 
   build-desktop-electron-linux:
     needs: [create-release, shared-web]
+    env:
+      DIRECT_ID: ${{ needs.shared-web.outputs[matrix.id_key] }}
+      DIRECT_SHA256: ${{ needs.shared-web.outputs[matrix.sha_key] }}
     if: ${{ github.event.inputs.finish_published_release != 'true' }}
     strategy:
       fail-fast: false
@@ -501,6 +521,8 @@ jobs:
           - runner: blacksmith-4vcpu-ubuntu-2404
             arch: x64
             host_arch: x86_64
+            id_key: linux_id
+            sha_key: linux_sha256
             artifact_arch: x86_64
             deb_arch: amd64
             rpm_arch: x86_64
@@ -508,6 +530,8 @@ jobs:
           - runner: blacksmith-4vcpu-ubuntu-2404-arm
             arch: arm64
             host_arch: aarch64
+            id_key: linux_arm64_id
+            sha_key: linux_arm64_sha256
             artifact_arch: arm64
             deb_arch: arm64
             rpm_arch: aarch64
@@ -571,32 +595,22 @@ jobs:
           bun run test:architecture
           bun run test:updater
 
-      - name: Restore shared web assets
-        uses: ./.github/actions/restore-shared-web
+      - name: Restore Linux direct
+        uses: ./.github/actions/restore-linux-direct
         with:
-          artifact_id: ${{ needs.shared-web.outputs.artifact_id }}
-          web_digest: ${{ needs.shared-web.outputs.web_digest }}
+          artifact_id: ${{ env.DIRECT_ID }}
+          sha256: ${{ env.DIRECT_SHA256 }}
+          desktop: 'true'
 
       - name: Build and package Linux AppImage, .deb and .rpm
         working-directory: packages/electron
         env:
-          DRY_RUN: ${{ github.event.inputs.dry_run }}
           OPENCHAMBER_TARGET_ARCH: ${{ matrix.arch }}
-          OPENCHAMBER_REUSE_WEB_ASSETS: '1'
         run: |
           set -euo pipefail
-          bun run build:web-assets
-          bun run prepare:opencode-server
-          bun run verify:opencode-server
-          bun run prepare:ripgrep
-          bun run build:notifier
-          bun run bundle:main
-          bun run rebuild:native
-          node ./scripts/package.mjs --linux --${{ matrix.arch }} --publish=never
+          bun run package:blood
           bun run verify:opencode-server:packaged
-          if [[ "$DRY_RUN" != true ]]; then
-            bun run verify:linux-appimage
-          fi
+          bun run verify:linux-appimage
 
       - name: Validate Linux update manifest
         working-directory: packages/electron
@@ -746,9 +760,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   finalize-release:
-    needs: [create-release, shared-web, build-desktop-electron-macos, build-desktop-electron-windows, build-desktop-electron-linux, publish-electron-linux, publish-npm, combine-electron-manifests]
+    needs: [create-release, shared-web, build-desktop-electron-macos, build-desktop-electron-windows, build-desktop-electron-linux, publish-electron-linux, publish-npm, combine-electron-manifests, build-container-image]
     # Jobs a finishing run skips count as done; any failure still stops the release.
-    if: ${{ !cancelled() && !failure() && github.event.inputs.dry_run != 'true' }}
+    if: ${{ !cancelled() && !failure() && needs.create-release.result == 'success' && github.event.inputs.dry_run != 'true' }}
     runs-on: ubuntu-latest
     outputs:
       # The steps after publishing (Discord, website) can fail on their own;
@@ -953,7 +967,7 @@ jobs:
   # pushed by digest only, so nothing carries a tag until the release is
   # public. A failed image build does not hold back the release.
   build-container-image:
-    needs: create-release
+    needs: [create-release, shared-web]
     if: ${{ github.repository == 'openchamber/openchamber' && github.event.inputs.finish_published_release != 'true' }}
     strategy:
       fail-fast: false
@@ -961,9 +975,13 @@ jobs:
         include:
           - platform: linux/amd64
             arch: amd64
+            id_key: linux_id
+            sha_key: linux_sha256
             runner: blacksmith-4vcpu-ubuntu-2404
           - platform: linux/arm64
             arch: arm64
+            id_key: linux_arm64_id
+            sha_key: linux_arm64_sha256
             runner: blacksmith-4vcpu-ubuntu-2404-arm
     runs-on: ${{ matrix.runner }}
     permissions:
@@ -971,6 +989,8 @@ jobs:
       packages: write
     env:
       PUSH: ${{ github.event.inputs.dry_run != 'true' }}
+      DIRECT_ID: ${{ needs.shared-web.outputs[matrix.id_key] }}
+      DIRECT_SHA256: ${{ needs.shared-web.outputs[matrix.sha_key] }}
     steps:
       # Dry runs use the selected commit; they do not create a release tag.
       - id: checkout
@@ -988,11 +1008,21 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Restore Linux direct
+        uses: ./.github/actions/restore-linux-direct
+        with:
+          artifact_id: ${{ env.DIRECT_ID }}
+          sha256: ${{ env.DIRECT_SHA256 }}
+
       - name: Build image
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: .
+          context: ${{ runner.temp }}/linux-direct
+          file: Dockerfile
+          build-args: |
+            BLOOD_ARCHIVE=direct.tar.gz
+            BLOOD_SHA256=${{ env.DIRECT_SHA256 }}
           platforms: ${{ matrix.platform }}
           provenance: false
           # The source label links the package to this repository. Title,
@@ -1006,7 +1036,22 @@ jobs:
             org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.version=${{ needs.create-release.outputs.version }}
             org.opencontainers.image.revision=${{ steps.checkout.outputs.commit }}
-          outputs: type=image,name=${{ env.CONTAINER_IMAGE }},push-by-digest=true,name-canonical=true,push=${{ env.PUSH }}
+          outputs: |
+            type=docker,name=openchamber-check:${{ matrix.arch }}
+            type=image,name=${{ env.CONTAINER_IMAGE }},push-by-digest=true,name-canonical=true,push=${{ env.PUSH }}
+
+      - name: Verify the image with an isolated Compose profile
+        run: bash scripts/docker-lifecycle.sh "openchamber-check:${{ matrix.arch }}"
+
+      - name: Check out the migration baseline
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: cc3aa12a9c3dffddcc1dc313845407c6b20800d9
+          path: legacy-reference
+          persist-credentials: false
+
+      - name: Upgrade a Compose profile and roll back
+        run: bash scripts/docker-migration.sh "openchamber-check:${{ matrix.arch }}"
 
       - name: Save digest
         if: ${{ env.PUSH == 'true' }}

@@ -1,0 +1,623 @@
+namespace server
+
+priv layer HandlerTicket: DispatchGate {
+    fn current() -> bool { true }
+}
+
+// The Core readback must follow the actual move request. A successful POST
+// alone is not proof that the session changed directories.
+priv layer HandlerCore: http.Client needs { http.Client } {
+    let moved: std.sync.Mutex<bool> = std.sync.Mutex.new(false)
+    fn open(req:http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        if req.url.ends_with("/ses_owner/move") && req.method == .Post {
+            moved.with { mut flag => flag = true }
+        }
+        if req.url.ends_with("/ses_owner/inbox") && req.method == .Get && moved.with({ mut flag => flag }) {
+            let next = req.clone()
+            next.url.push("/after")
+            return http.Client.open(next)?
+        }
+        http.Client.open(req)?
+    }
+    fn read_body(mut handle:http.BodyHandle,max_bytes:u64) -> http.ClientBodyChunk fails { http.ClientError } {
+        http.Client.read_body(mut handle,max_bytes)?
+    }
+    fn close_body(move handle:http.BodyHandle) fails { http.ClientError } { http.Client.close_body(move handle)? }
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64) -> Vec<Result<http.ClientResponse,http.ClientError>> {
+        http.Client.execute_all(reqs,max_in_flight)
+    }
+}
+
+test "agent listing pages after filtering and never shows another owner's children to peers" {
+    let rows = std.json.Value.parse(r#"{"parentID":"ses_a","data":[{"id":"ses_self","metadata":{"openchamber":{"kind":"operator-child","parentID":"ses_a"}}},{"id":"ses_other","metadata":{"openchamber":{"kind":"operator-child","parentID":"ses_b"}}},{"id":"ses_one","metadata":{"openchamber":{"kind":"operator-child","parentID":"ses_a"}}},{"id":"ses_two","metadata":{"openchamber":{"kind":"operator-child","parentID":"ses_a"}}}],"active":{}}"#)?
+    let input = ocsession.Input { op:.List,directory:"/p",caller:"ses_self",body:r#"{"peers":true,"limit":1}"#,now:1 }
+    let result = agent_page(input,rows)
+    assert result.status == 200
+    let page = std.json.Value.parse(result.json)?
+    assert field_text(page,"cursor") == "ses_one"
+    assert queue_value(page,"sessions").len() == 1
+    assert !result.json.contains("ses_other") && !result.json.contains("ses_two")
+    input.body = r#"{"mine":true,"peers":true}"#
+    assert agent_page(input,rows).status == 400
+    let report = std.json.Value.parse(r#"{"state":"waiting","at":1,"summary":"Review","afterIdleId":"private","waitingOn":[{"kind":"shell","id":"job_a","label":"run tests","directory":"/private"}]}"#)?
+    let watched = std.json.Value.parse(r#"[{"id":"job_a","ended":true}]"#)?
+    let shown = agent_list_report(report,watched).encode()
+    assert shown.contains("shell job_a (run tests): ended") && !shown.contains("private")
+    let children: Vec<std.json.Value> = []
+    for i in 0..11 {
+        children.push(std.json.Value.parse("{\"id\":\"ses_$i\",\"metadata\":{\"openchamber\":{\"kind\":\"operator-child\",\"parentID\":\"ses_self\"}}}")?)
+    }
+    input.body = r#"{"mine":true}"#
+    let first = agent_page(input,squad_fields([("data",queue_list(children))]))
+    let filtered = std.json.Value.parse(first.json)?
+    assert(queue_value(filtered,"sessions").len() == 10 && field_text(filtered,"cursor") == "ses_9")
+}
+
+test "a pending move is not proof for a different session, destination or competing steer" {
+    let item = r#"{"type":"move","id":"msg_move","sessionID":"ses_a","delivery":"steer","payload":{"location":{"directory":"/reader"}}}"#
+    let inbox = std.json.Value.parse("[$item]")?
+    assert agent_move_item(inbox,"ses_b","/reader").is_none()
+    assert agent_move_item(inbox,"ses_a","/other").is_none()
+    assert agent_move_item(std.json.Value.parse("[$item,$item]")?,"ses_a","/reader").is_none()
+    assert agent_move_item(std.json.Value.parse("[$item]".replace("steer","queue"))?,"ses_a","/reader").is_none()
+}
+
+test "session lists page within confirmed projects and stop only interrupts an owned session" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, IndexProcess, ocrepo.Native, FetchNative, ModelCollation, HandlerTicket } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(env.clone()) } { std.r#test.TempDir.with_prefix("oc-profile-actions")? }
+        defer home.close_quiet()
+        let checkout = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("actions-project")? }
+        defer checkout.close_quiet()
+        let root = std.sys.Fs.resolve(checkout.path())?
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+        let config = Access { root:root.clone(),port:4321,token:"",upstream:1,upstream_auth:"Basic fixture",managed:true,
+            profile:profile(path,root),options:octrust.Options { home:path.clone(),global_dirs:[] },policy:.Some(occapabilities.PolicyEnv.capture()) }
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let queue = std.sync.Shared.new_mutex(notice_probe())
+        defer queue.release_mutex()
+        let empty: Option<AgentTransfer> = .None
+        let transfer = std.sync.Mutex.new(empty)
+        defer { let _ = transfer.into_inner() }
+        let session = r#"{"id":"ses_owner","title":"Task","time":{},"location":{"directory":"ROOT"},"metadata":{"openchamber":{"linked_issues":[{"id":"a/b#1","number":1,"kind":"issue","title":"One","url":"https://github.com/a/b/issues/1"}]}}}"#.replace("ROOT",root)
+        let child = r#"{"id":"ses_child","time":{"created":42},"location":{"directory":"ROOT"},"metadata":{"openchamber":{"parentID":"ses_owner","kind":"operator-child"}}}"#.replace("ROOT",root)
+        let foreign = child.replace("ses_child","ses_foreign").replace("ses_owner","ses_other")
+        let stub = http.ClientStubConfig { routes:[
+            http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_owner" },200,"{\"data\":$session}"),
+            http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_child" },200,"{\"data\":$child}"),
+            http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_foreign" },200,"{\"data\":$foreign}"),
+            http.StubRoute.text(.Get,.Exact { path:"/api/session/active" },200,r#"{"data":{}}"#),
+            http.StubRoute.text(.Get,.Target { target:"/api/session?limit=500" },200,"{\"data\":[$session,$foreign,$child]}"),
+            http.StubRoute.text(.Post,.Exact { path:"/api/session/ses_child/interrupt" },200,r#"{"interrupted":true}"#),
+            http.StubRoute.text(.Patch,.Exact { path:"/api/session/ses_child" },204,""),
+            http.StubRoute.text(.Patch,.Exact { path:"/api/session/ses_owner" },204,""),
+        ] }
+        provide { http.Client.Stub(move stub) } {
+            assert dispatch_allowed(config)
+            let .Some(owner) = dispatch_session(config,"ses_owner") else { assert false; return }
+            for (action,raw,expected) in [
+                ("session.list",r#"{"mine":true}"#,"ses_child"),
+                ("session.list",r#"{"mine":true,"cursor":"ses_owner","limit":1}"#,"ses_child"),
+                ("session.list",r#"{"cursor":"ses_missing"}"#,"no longer available"),
+                ("session.stop",r#"{"sessionId":"ses_child"}"#,r#""stopped":true"#),
+                ("session.archive",r#"{"sessionId":"ses_child"}"#,r#""archived":true"#),
+                ("session.stop",r#"{"sessionId":"ses_foreign"}"#,"ownWork"),
+                ("session.archive",r#"{"sessionId":"ses_foreign"}"#,"ownWork"),
+                ("session.link",r#"{"title":"Two","url":"https://github.com/a/b/issues/2","kind":"issue"}"#,"a/b#2"),
+                ("session.unlink",r##"{"identifier":"#1"}"##,"a/b#1"),
+                ("work.name",r#"{"title":"New"}"#,r#""named":false"#),
+                ("machines.list","{}","thisComputer"),
+                ("session.moveToWorktree",r#"{"worktree":"test"}"#,"Worktree not authorized"),
+            ] {
+                let call = occaller.Call { caller:.Agent,directory:root.clone(),session:"ses_owner",tool:"openchamber",action:action.clone(),
+                    input:lead_merge(std.json.Value.parse(raw)?,squad_fields([("action",.Str(action.clone()))])) }
+                assert local_handler(action)
+                let result = local_handlers(config,call,pages,queue,owner,transfer)
+                if !result.body.contains(expected) { std.test.fail_msg("$action: ${result.body}") }
+                if action == "session.list" { assert !result.body.contains("ses_foreign") }
+            }
+        }
+        if !(std.os.target() is .Linux) { return }
+        let other = std.r#test.TempDir.with_prefix("actions-second")?
+        defer other.close_quiet()
+        let second = std.sys.Fs.resolve(other.path())?
+        let .Some(profile_pin) = folder_pin(path) else { assert false; return }
+        let .Some(project_pin) = folder_pin(second) else { assert false; return }
+        assert project_save(dir,std.json.encode(ProjectGrants { profile:profile_pin,projects:[project_pin] }))
+        let moved = child.replace(root,second)
+        let outside = child.replace("ses_child","ses_unknown").replace(root,"/unconfirmed")
+        let leads = ""
+        for i in 0..11 {
+            leads.push(",{\"id\":\"ses_lead_$i\",\"time\":{},\"location\":{\"directory\":${std.json.encode(root)}},\"metadata\":{\"openchamber\":{\"lead\":{\"at\":1}}}}")
+        }
+        let multi = http.ClientStubConfig { routes:[
+            http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_child" },200,"{\"data\":$moved}"),
+            http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_owner" },200,"{\"data\":$session}"),
+            http.StubRoute.text(.Get,.Target { target:"/api/session?limit=500" },200,"{\"data\":[$session,$outside,$moved$leads]}"),
+            http.StubRoute.text(.Get,.Exact { path:"/api/session/active" },200,r#"{"data":{}}"#),
+            http.StubRoute.text(.Post,.Exact { path:"/api/session/ses_child/interrupt" },200,r#"{"interrupted":false}"#),
+        ] }
+        provide { http.Client.Stub(move multi) } {
+            let call = occaller.Call { caller:.Agent,directory:root.clone(),session:"ses_owner",tool:"openchamber",action:"session.list",
+                input:std.json.Value.parse(r#"{"mine":true}"#)? }
+            let local = agent_sessions(config,call,pages,"",.Null)
+            assert(local.status == 200 && !local.json.contains("ses_child"))
+            call.input = std.json.Value.parse(r#"{"leads":true}"#)?
+            let first = std.json.Value.parse(agent_sessions(config,call,pages,"",.Null).json)?
+            assert(queue_value(first,"sessions").len() == 10 && field_text(first,"cursor") == "ses_lead_9")
+            call.input = lead_merge(call.input,squad_fields([("cursor",queue_value(first,"cursor"))]))
+            let last = std.json.Value.parse(agent_sessions(config,call,pages,"",.Null).json)?
+            assert(queue_value(last,"sessions").len() == 1 && field_text(queue_value(last,"sessions").at(0)?,"id") == "ses_lead_10")
+            assert(last.get("cursor")?.is_null())
+            call.input = std.json.Value.parse(r#"{"mine":true,"allProjects":true}"#)?
+            let all = agent_sessions(config,call,pages,"",.Null)
+            assert(all.status == 200 && all.json.contains("ses_child") && !all.json.contains("ses_unknown"))
+            assert(queue_value(std.json.Value.parse(all.json)?,"directory").is_null())
+            call.input = lead_merge(call.input,squad_fields([("directory",.Str(root.clone()))]))
+            assert(!agent_sessions(config,call,pages,"",.Null).json.contains("ses_child"))
+            call.input = squad_fields([("projectId",.Str(ocknowledge.project_id(second))),("mine",.Bool(true))])
+            assert(agent_sessions(config,call,pages,"",.Null).json.contains("ses_child"))
+            call.action = "session.stop"
+            call.input = std.json.Value.parse(r#"{"sessionId":"ses_child"}"#)?
+            let owner = DispatchSession { row:.Null,parent:"",title:"",archived:false,report:.Null }
+            let stopped = local_handlers(config,call,pages,queue,owner,transfer)
+            if !stopped.body.contains(r#""stopped":false"#) { std.test.fail_msg(stopped.body) }
+            call.input = std.json.Value.parse(r#"{"sessionId":"ses_owner"}"#)?
+            assert(local_handlers(config,call,pages,queue,owner,transfer).body.contains("ownWork"))
+            call.input = std.json.Value.parse(r#"{"sessionId":"ses_child"}"#)?
+            assert project_save(dir,std.json.encode(ProjectGrants {}))
+            assert(!local_handlers(config,call,pages,queue,owner,transfer).body.contains("stopped"))
+        }
+    }
+}
+
+priv fn handler_chmod(path:str, mode:u32) needs { std.os.Libc } fails { std.os.Errno } {
+    let fd = std.os.open(path,std.os.O_CLOEXEC,0)?
+    defer std.os.close_quiet(move fd)
+    std.os.fchmod(fd.borrow().raw_fd(),mode)?
+}
+
+priv enum MovedPart { Later, Damaged, Interrupted }
+
+priv fn moved_actions(part: MovedPart) needs { std.test.Asserts, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, IndexProcess, ocrepo.Native, FetchNative, ModelCollation, DispatchGate } fails { ocfolders.Error, std.sys.Nonzero, std.json.Bad, std.Malformed, std.sys.IoError, std.os.Errno, std.NotFound } {
+    std.sys.Fs.make_dir_all(temporary_prefix())?
+    let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+    let home = provide { std.sys.Env.Fixed(env.clone()) } { std.r#test.TempDir.with_prefix("oc-profile-actions")? }
+    defer home.close_quiet()
+    let checkout = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("actions-project")? }
+    defer checkout.close_quiet()
+    let root = std.sys.Fs.resolve(checkout.path())?
+    let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+    std.sys.Fs.rename(home.path(),path)?
+    defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+    let dir = std.os.DirFd.open_dir(path)?
+    defer dir.close_quiet()
+    std.os.fchmod(dir.raw_fd(),0o700)?
+    let config = Access { root:root.clone(),port:4321,token:"",upstream:1,upstream_auth:"Basic fixture",managed:true,
+        profile:profile(path,root),options:octrust.Options { home:path.clone(),global_dirs:[] },policy:.Some(occapabilities.PolicyEnv.capture()) }
+    let pages = std.sync.Shared.new_mutex(pages_new())
+    defer pages.release_mutex()
+    let queue = std.sync.Shared.new_mutex(notice_probe())
+    defer queue.release_mutex()
+    let empty: Option<AgentTransfer> = .None
+    let transfer = std.sync.Mutex.new(empty)
+    defer { let _ = transfer.into_inner() }
+    let session = r#"{"id":"ses_owner","title":"Task","time":{},"location":{"directory":"ROOT"},"metadata":{"openchamber":{"linked_issues":[{"id":"a/b#1","number":1,"kind":"issue","title":"One","url":"https://github.com/a/b/issues/1"}]}}}"#.replace("ROOT",root)
+    let child = r#"{"id":"ses_child","time":{"created":42},"location":{"directory":"ROOT"},"metadata":{"openchamber":{"parentID":"ses_owner","kind":"operator-child"}}}"#.replace("ROOT",root)
+    let cmd = std.sys.command("/bin/sh")
+    cmd.cwd = root.clone()
+    cmd.env = .Some(["PATH=/usr/bin:/bin","HOME=$path","GIT_CONFIG_NOSYSTEM=1","GIT_ALLOW_PROTOCOL=file",
+        "GIT_AUTHOR_NAME=Test","GIT_AUTHOR_EMAIL=test@example.invalid","GIT_COMMITTER_NAME=Test","GIT_COMMITTER_EMAIL=test@example.invalid"])
+    cmd.args = ["-ec","echo base > tracked; echo run > executable; chmod 755 executable"]
+    let _ = std.sys.Process.run(cmd)?
+    let regular = std.sys.stat_mode(std.os.lstat("$root/tracked")?) & 0o777
+    let shared = (regular & 0o022) != 0
+    let commands: Vec<Vec<str>> = [["init","-q","-b","main"],["add","tracked","executable"],["commit","-qm","fixture"],
+        ["branch","move-base"],["commit","--allow-empty","-qm","later"]]
+    for args in commands {
+        cmd.args = ["-ec",r#"umask 077; exec /usr/bin/git "$@""#,"git"]
+        for arg in args { cmd.args.push(arg.clone()) }
+        let _ = std.sys.Process.run(cmd)?
+    }
+    let admin = std.os.DirFd.open_dir("$root/.git")?
+    defer admin.close_quiet()
+    std.os.fchmod(admin.raw_fd(),0o700)?
+    config.git_origin = repo_bind(root)
+    config.git_writes = true
+    let .Some(origin) = config.git_origin else { assert false; return }
+    let linked = "$root/linked"
+    cmd.args = ["-ec",r#"umask 077; exec /usr/bin/git "$@""#,"git","worktree","add","-q","-b","reader-title",linked.clone()]
+    let _ = std.sys.Process.run(cmd)?
+    let naming = config.clone()
+    naming.root = linked.clone()
+    naming.git_origin = repo_bind(linked)
+    let named = session.replace(root,linked)
+    let naming_core = http.ClientStubConfig { routes:[
+        http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_owner" },200,"{\"data\":$named}"),
+    ] }
+    provide { http.Client.Stub(move naming_core) } {
+        let .Some(owner) = dispatch_session(naming,"ses_owner") else { assert false; return }
+        let call = occaller.Call { caller:.Agent,directory:linked.clone(),session:"ses_owner",tool:"openchamber",action:"work.name",
+            input:std.json.Value.parse(r#"{"action":"work.name","title":"Reader title","branch":"do-not-rename"}"#)? }
+        let git_config = "${origin.common_dir}/config"
+        let original = std.sys.Fs.read_text(git_config)?
+        assert (std.sys.stat_mode(std.os.lstat(git_config)?) & 0o777) == 0o600
+        let fd = std.os.open(git_config,std.os.O_CLOEXEC,0)?
+        defer std.os.close_quiet(move fd)
+        std.os.fchmod(fd.borrow().raw_fd(),0o664)?
+        let denied = local_handlers(naming,call,pages,queue,owner,transfer)
+        assert !queue_flag(std.json.Value.parse(denied.body)?,"ok")
+        assert (std.sys.stat_mode(std.os.lstat(git_config)?) & 0o777) == 0o664
+        assert std.sys.Fs.read_text(git_config)? == original
+        std.os.fchmod(fd.borrow().raw_fd(),0o600)?
+        let result = local_handlers(naming,call,pages,queue,owner,transfer)
+        if !result.body.contains(r#""named":true"#) { std.test.fail_msg(result.body) }
+        let .Some(checkout) = naming.git_origin else { assert false; return }
+        let .Some(row) = tree_registration(checkout) else { assert false; return }
+        assert row.branch == "reader-title" && row.title == "Reader title"
+        assert (std.sys.stat_mode(std.os.lstat(git_config)?) & 0o777) == 0o600
+    }
+    let .Some(tree) = tree_scope(config,origin,root,.Null,182) else { assert false; return }
+    std.sys.Fs.remove("$root/tracked")?
+    std.sys.write_text("$root/tracked","changed\n")?
+    assert repo_text("$root/tracked") == .Some("changed\n")
+    if !(part is .Later) {
+        // Lose the Core reply after admission. The next runtime sees the
+        // committed child but has no invocation, transfer slot or POST route.
+        let recovery = "${tree.root}/recovery"
+        let journal = "${tree.journal}.move-ses_child"
+        std.sys.write_text("$root/one","first\n")?
+        std.sys.write_text("$root/two","second\n")?
+        std.sys.write_text("$root/tool","third\n")?
+        // Trusted sources. The process mask must not decide whether they move.
+        let modes: Vec<(str,u32)> = [("one",0o600),("two",0o644),("tool",0o755)]
+        for (name,mode) in modes { handler_chmod("$root/$name",mode)? }
+        let sources: Vec<str> = []
+        for (name,_) in modes {
+            let st = std.os.lstat("$root/$name")?
+            sources.push("${std.sys.stat_ino(st)}:${std.sys.stat_mode(st)}")
+        }
+        let interrupted = http.ClientStubConfig { routes:[
+            http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_owner" },200,"{\"data\":$session}"),
+            http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_child" },200,"{\"data\":$child}"),
+            http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_child/inbox" },200,r#"{"data":[]}"#),
+            http.StubRoute.text(.Post,.Exact { path:"/api/session/ses_child/move" },502,""),
+        ] }
+        provide { http.Client.Stub(move interrupted) } {
+            let .Some(owner) = dispatch_session(config,"ses_owner") else { assert false; return }
+            let call = occaller.Call { caller:.Agent,directory:root.clone(),session:"ses_owner",tool:"openchamber",action:"session.moveToWorktree",
+                message:"msg_child",call_id:"call_child",
+                input:std.json.Value.parse(r#"{"action":"session.moveToWorktree","sessionId":"ses_child","worktree":"recovery","branch":"feature/recovery","folder":"Recovered","carry":["one","two","tool"]}"#)? }
+            let result = local_handlers(config,call,pages,queue,owner,transfer)
+            assert !queue_flag(std.json.Value.parse(result.body)?,"ok")
+            assert transfer.with({ mut item => item.is_none() })
+            agent_recover_moves(config,queue)
+            if !std.sys.Fs.exists(journal)? { std.test.fail_msg("Missing move journal: ${result.body}") }
+            if !result.body.contains("Failed to move the session into the worktree") { std.test.fail_msg(result.body) }
+            assert std.sys.Fs.read_text("$root/one")? == "first\n"
+            let .Some(created) = tree_owned(tree,recovery) else { assert false; return }
+            for file in ["$recovery/.git","${created.git_dir}/HEAD","${created.git_dir}/gitdir",
+                "${created.git_dir}/commondir","${created.git_dir}/index"] {
+                assert (std.sys.stat_mode(std.os.lstat(file)?) & 0o777) == (regular & 0o644)
+            }
+            assert (std.sys.stat_mode(std.os.lstat("$recovery/tracked")?) & 0o777) == regular
+            assert (std.sys.stat_mode(std.os.lstat("$recovery/executable")?) & 0o777) == (regular | 0o100 | ((regular & 0o044) >> 2))
+            // Git applied the process mask, then MOVE withheld what each
+            // source denies. The originals keep their inode and permissions.
+            for i in 0..modes.len() {
+                let (name,mode) = modes[i]
+                let st = std.os.lstat("$root/$name")?
+                assert "${std.sys.stat_ino(st)}:${std.sys.stat_mode(st)}" == sources[i]
+                let expected = if (regular & 0o044) == 0 { mode & 0o700 } else { mode }
+                let copied = std.sys.stat_mode(std.os.lstat("$recovery/$name")?) & 0o777
+                if copied != expected { std.test.fail_msg("$name $copied, expected $expected") }
+            }
+            assert field_text(std.json.Value.parse(std.sys.Fs.read_text(journal)?)?,"phase") == "relocate" && repo_missing("$journal.copies")
+            if part is .Damaged {
+                // Die inside the copy phase, then retry the same request.
+                let copying = std.sys.Fs.read_text(journal)?.replace(r#""phase":"relocate""#,r#""phase":"copy""#)
+                let claim = field_text(std.json.Value.parse(copying)?,"claim")
+                let stamps: Vec<str> = []
+                for (name,_) in modes {
+                    let .Some(stamp) = move_copy_stamp(origin,created,name,true) else { assert false; return }
+                    stamps.push(std.json.encode(stamp))
+                }
+                let progress = r#"{"claim":"CLAIM","started":3,"stamps":[FIRST]}"#.replace("CLAIM",claim).replace("FIRST","${stamps[0]},${stamps[1]}")
+                for fault in ["foreign","inode","wide","writable","symlink"] {
+                    std.sys.write_text(journal,copying)?
+                    let _ = try std.sys.Fs.remove("$journal.agent")
+                    // An unstamped copy in flight must still be as private as its source.
+                    if fault == "foreign" { let _ = try std.sys.Fs.remove("$journal.copies") }
+                    else if fault == "wide" { std.sys.write_text("$journal.copies",r#"{"claim":"CLAIM","started":1,"stamps":[]}"#.replace("CLAIM",claim))? }
+                    else { std.sys.write_text("$journal.copies",progress)? }
+                    std.sys.Fs.rename("$recovery/one","$path/own-one")?
+                    if fault == "symlink" { std.sys.Fs.symlink("$path/own-one","$recovery/one")? }
+                    else if fault == "inode" || fault == "wide" || fault == "writable" {
+                        std.sys.write_text("$recovery/one","first\n")?
+                        let mode: u32 = match fault { "wide" => 0o644, "writable" => 0o664, _ => 0o600 }
+                        handler_chmod("$recovery/one",mode)?
+                    } else { std.sys.Fs.rename("$path/own-one","$recovery/one")? }
+                    let before = std.sys.stat_ino(std.os.lstat("$recovery/one")?)
+                    let refused = local_handlers(config,call,pages,queue,owner,transfer)
+                    if !refused.body.contains("Check both worktrees") && !refused.body.contains("Move not authorized") {
+                        std.test.fail_msg("$fault: ${refused.body}")
+                    }
+                    assert std.sys.Fs.read_text(journal)? == copying && repo_missing("$journal.agent")
+                    assert std.sys.stat_ino(std.os.lstat("$recovery/one")?) == before
+                    assert std.sys.Fs.read_text("$root/one")? == "first\n"
+                    if fault == "symlink" || fault == "inode" || fault == "wide" || fault == "writable" {
+                        std.sys.Fs.remove("$recovery/one")?
+                        std.sys.Fs.rename("$path/own-one","$recovery/one")?
+                    }
+                }
+                // The last copy finished without a stamp, then never started writing.
+                for missing in [false,true] {
+                    std.sys.write_text(journal,copying)?
+                    std.sys.write_text("$journal.copies",progress)?
+                    let _ = try std.sys.Fs.remove("$journal.agent")
+                    if missing { std.sys.Fs.remove("$recovery/tool")? }
+                    let _ = local_handlers(config,call,pages,queue,owner,transfer)
+                    assert field_text(std.json.Value.parse(std.sys.Fs.read_text(journal)?)?,"phase") == "relocate"
+                    assert repo_missing("$journal.copies") && !repo_missing("$journal.agent")
+                    assert move_copy_stamp(origin,created,"one",true) == .Some(std.json.decode<str>(stamps[0])?)
+                    assert (std.sys.stat_mode(std.os.lstat("$recovery/tool")?) & 0o700) == 0o700
+                }
+                if shared {
+                    let blocked = call.clone()
+                    blocked.input = std.json.Value.parse(call.input.encode().replace("ses_child","ses_tracked").replace("recovery","unsafe").replace(r#""one","two","tool""#,r#""tracked""#))?
+                    let other = http.ClientStubConfig { routes:[
+                        http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_tracked" },200,"{\"data\":${child.replace("ses_child","ses_tracked")}}"),
+                    ] }
+                    provide { http.Client.Stub(move other) } {
+                        let refusal = local_handlers(config,blocked,pages,queue,owner,transfer)
+                        if !refusal.body.contains("Move not authorized") { std.test.fail_msg(refusal.body) }
+                    }
+                    assert std.sys.Fs.read_text("${tree.root}/unsafe/tracked")? == "base\n"
+                    assert (std.sys.stat_mode(std.os.lstat("${tree.root}/unsafe/tracked")?) & 0o777) == regular
+                    assert std.sys.Fs.read_text("$root/tracked")? == "changed\n"
+                }
+                return
+            }
+        }
+        let raw = std.sys.Fs.read_text(journal)?
+        assert field_text(std.json.Value.parse(raw)?,"phase") == "relocate"
+        let ticket = std.sys.Fs.read_text("$journal.agent")?
+        let committed = child.replace(root,recovery)
+        for stale in [committed.replace("42}","43}"),committed.replace("ses_owner","ses_other"),committed.replace("ses_child","ses_old")] {
+            let wrong = http.ClientStubConfig { routes:[
+                http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_child" },200,"{\"data\":$stale}"),
+                http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_child/inbox" },200,r#"{"data":[]}"#),
+            ] }
+            provide { http.Client.Stub(move wrong) } {
+                agent_recover_moves(config,queue)
+                assert std.sys.Fs.read_text(journal)? == raw && std.sys.Fs.exists("$root/one")?
+            }
+        }
+        let steer = r#"{"data":[{"type":"move","id":"msg_other","sessionID":"ses_child","delivery":"steer","payload":{"location":{"directory":"TARGET"}}}]}"#.replace("TARGET",recovery)
+        let restart = http.ClientStubConfig { routes:[
+            http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_child" },200,"{\"data\":$committed}"),
+            http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_child/inbox" },200,steer),
+        ] }
+        provide { http.Client.Stub(move restart) } {
+            agent_recover_moves(config,queue)
+            assert std.sys.Fs.read_text(journal)? == raw && std.sys.Fs.exists("$root/one")?
+        }
+        let restart_clean = http.ClientStubConfig { routes:[
+            http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_child" },200,"{\"data\":$committed}"),
+            http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_child/inbox" },200,r#"{"data":[]}"#),
+        ] }
+        provide { http.Client.Stub(move restart_clean) } {
+            std.sys.Fs.remove("$journal.agent")?
+            agent_recover_moves(config,queue)
+            assert std.sys.Fs.read_text(journal)? == raw
+            std.sys.write_text("$journal.agent",ticket)?
+            std.sys.write_text(journal,raw.replace("first","forged"))?
+            agent_recover_moves(config,queue)
+            assert std.sys.Fs.read_text("$root/one")? == "first\n"
+            std.sys.write_text(journal,raw)?
+            let seal = "${field_text(std.json.Value.parse(raw)?,"target_admin")}/openchamber-move"
+            let binding = std.sys.Fs.read_text(seal)?
+            std.sys.write_text(seal,binding.replace("claim","stale"))?
+            agent_recover_moves(config,queue)
+            assert std.sys.Fs.read_text(journal)? == raw && std.sys.Fs.exists("$root/one")?
+            std.sys.write_text(seal,binding)?
+            let head = "$root/.git/refs/heads/main"
+            let original = std.sys.Fs.read_text(head)?
+            std.sys.write_text(head,std.sys.Fs.read_text("$root/.git/refs/heads/move-base")?)?
+            agent_recover_moves(config,queue)
+            assert std.sys.Fs.read_text(journal)? == raw && std.sys.Fs.exists("$root/one")?
+            std.sys.write_text(head,original)?
+            for folder in [root.clone(),recovery.clone()] {
+                // Recovery pins the destination inode. Put the original back;
+                // rewriting the same bytes can create a different file.
+                std.sys.Fs.rename("$folder/two","$path/saved-two")?
+                std.sys.write_text("$folder/two","changed\n")?
+                agent_recover_moves(config,queue)
+                assert std.sys.Fs.read_text(journal)? == raw && std.sys.Fs.read_text("$root/one")? == "first\n"
+                assert std.sys.Fs.read_text("$folder/two")? == "changed\n"
+                std.sys.Fs.rename("$path/saved-two","$folder/two")?
+            }
+            std.sys.Fs.remove("$root/one")?
+            agent_recover_moves(config,queue)
+            let done = std.sys.Fs.read_text(journal)?
+            assert field_text(std.json.Value.parse(done)?,"phase") == "done"
+            assert field_text(queue_value(std.json.Value.parse(done)?,"receipt"),"sessionId") == "ses_child"
+            assert repo_missing("$root/two") && repo_missing("$root/tool") && repo_missing("$journal.agent")
+            assert std.sys.Fs.read_text("$recovery/one")? == "first\n" && std.sys.Fs.read_text("$recovery/two")? == "second\n"
+            let folders = ocfolders.read(path)?
+            assert folders.json.contains("worktree:$recovery")
+            agent_recover_moves(config,queue)
+            assert std.sys.Fs.read_text(journal)? == done && ocfolders.read(path)?.json == folders.json
+        }
+        return
+    }
+    for name in ["plain","placed"] {
+        let id = "ses_$name"
+        let row = child.replace("ses_child",id)
+        let plain = http.ClientStubConfig { routes:[
+            http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_owner" },200,"{\"data\":$session}"),
+            http.StubRoute.text(.Get,.Exact { path:"/api/session/$id" },200,"{\"data\":$row}"),
+            http.StubRoute.text(.Get,.Exact { path:"/api/session/$id/inbox" },200,r#"{"data":[]}"#),
+            http.StubRoute.text(.Post,.Exact { path:"/api/session/$id/move" },502,""),
+        ] }
+        provide { http.Client.Stub(move plain) } {
+            let .Some(owner) = dispatch_session(config,"ses_owner") else { assert false; return }
+            let call = occaller.Call { caller:.Agent,directory:root.clone(),session:"ses_owner",tool:"openchamber",action:"session.moveToWorktree",
+                message:"msg_child",call_id:"call_child",
+                input:std.json.Value.parse(r#"{"action":"session.moveToWorktree","sessionId":"ses_NAME","worktree":"NAME","branch":"feature/NAME","folder":"Recovered"}"#.replace("NAME",name))? }
+            let result = local_handlers(config,call,pages,queue,owner,transfer)
+            assert !queue_flag(std.json.Value.parse(result.body)?,"ok")
+        }
+        let file = "${tree.journal}.move-$id"
+        let target = "${tree.root}/$name"
+        if name == "placed" {
+            // Crash between saving done and applying the folder plan.
+            std.sys.write_text(file,std.sys.Fs.read_text(file)?.replace(r#""relocate""#,r#""done""#))?
+        }
+        let after = row.replace(root,target)
+        let ready = http.ClientStubConfig { routes:[
+            http.StubRoute.text(.Get,.Exact { path:"/api/session/$id" },200,"{\"data\":$after}"),
+            http.StubRoute.text(.Get,.Exact { path:"/api/session/$id/inbox" },200,r#"{"data":[]}"#),
+        ] }
+        provide { http.Client.Stub(move ready) } {
+            agent_recover_moves(config,queue)
+            let done = std.sys.Fs.read_text(file)?
+            let rec = std.json.Value.parse(done)?
+            assert field_text(rec,"phase") == "done" && repo_missing("$file.agent")
+            assert queue_value(queue_value(rec,"receipt"),"changesMoved") == .Bool(false)
+            assert ocfolders.read(path)?.json.contains("worktree:$target")
+            agent_recover_moves(config,queue)
+            assert std.sys.Fs.read_text(file)? == done
+        }
+    }
+    let dest = "${tree.root}/reader"
+    std.sys.write_text("$root/draft.txt","carry my draft\n")?
+    handler_chmod("$root/draft.txt",0o600)?
+    let pending = r#"{"data":[{"id":"msg_move","sessionID":"ses_owner","type":"move","delivery":"steer","payload":{"location":{"directory":"TARGET"}}}]}"#.replace("TARGET",dest)
+    let core = http.ClientStubConfig { routes:[
+        http.StubRoute.text(.Get,.Exact { path:"/api/session/active" },200,r#"{"data":{"ses_owner":{}}}"#),
+        http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_owner" },200,"{\"data\":$session}"),
+        http.StubRoute.text(.Post,.Exact { path:"/api/session/ses_owner/move" },204,""),
+        http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_owner/inbox" },200,r#"{"data":[]}"#),
+        http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_owner/inbox/after" },200,pending),
+    ] }
+    provide { http.Client.Stub(move core) } {
+        provide { HandlerCore } {
+            let .Some(owner) = dispatch_session(config,"ses_owner") else { assert false; return }
+            let call = occaller.Call { caller:.Agent,directory:root.clone(),session:"ses_owner",tool:"openchamber",action:"session.moveToWorktree",
+                message:"msg_one",call_id:"call_one",
+                input:std.json.Value.parse(r#"{"action":"session.moveToWorktree","worktree":"reader","branch":"feature/reader","startRef":"move-base","folder":"Reading","carry":["draft.txt"]}"#)? }
+            for bad in ["../draft.txt",".git/config","/etc/hosts"] {
+                let blocked = call.clone()
+                blocked.input = std.json.Value.parse(call.input.encode().replace("draft.txt",bad))?
+                let denied = local_handlers(config,blocked,pages,queue,owner,transfer)
+                assert !queue_flag(std.json.Value.parse(denied.body)?,"ok")
+                assert repo_missing(dest)
+            }
+            let result = local_handlers(config,call,pages,queue,owner,transfer)
+            if !result.body.contains(dest) { std.test.fail_msg(result.body) }
+            assert queue_flag(std.json.Value.parse(result.body)?,"ok")
+            assert std.sys.Fs.read_text("$dest/draft.txt")? == "carry my draft\n"
+            assert (std.sys.stat_mode(std.os.lstat("$dest/draft.txt")?) & 0o777) == 0o600
+            assert repo_missing("$root/draft.txt")
+            assert result.body.contains("Reading")
+            let saved = ocfolders.read(path)?
+            assert saved.json.contains("worktree:$dest")
+            let .Some(created) = tree_owned(tree,dest) else { assert false; return }
+            let .Some(row) = tree_registration(created) else { assert false; return }
+            assert row.branch == "feature/reader"
+            assert row.head == std.sys.Fs.read_text("$root/.git/refs/heads/move-base")?.trim()
+            assert row.head != std.sys.Fs.read_text("$root/.git/refs/heads/main")?.trim()
+            let .Some(proof) = transfer.with({ mut item => item.clone() }) else { assert false; return }
+            assert agent_transfer_current(config,proof)
+            let frame = ocinvocation.Execution { session:call.session.clone(),tool:call.tool.clone(),input:call.input.clone(),
+                message:call.message.clone(),call_id:call.call_id.clone() }
+            assert agent_transfer_allowed(config,proof,frame)
+            assert proof.inbox == "msg_move"
+            let stale = proof.clone()
+            stale.inbox = "msg_stale"
+            assert !agent_transfer_allowed(config,stale,frame)
+            assert agent_move_location(config,proof,std.json.Value.parse(session.replace(root,dest))?)
+            frame.call_id = "call_other"
+            assert !agent_transfer_allowed(config,proof,frame)
+            frame.call_id = call.call_id.clone()
+            let rename = frame.clone()
+            rename.call_id = "call_name"
+            rename.input = std.json.Value.parse(r#"{"action":"work.name","title":"Reader title"}"#)?
+            assert agent_owner_transfer(config,rename).is_none()
+            let changed = session.replace(root,dest)
+            let relocated = http.ClientStubConfig { routes:[
+                http.StubRoute.text(.Get,.Exact { path:"/api/session/active" },200,r#"{"data":{"ses_owner":{}}}"#),
+                http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_owner" },200,"{\"data\":$changed}"),
+                http.StubRoute.text(.Get,.Exact { path:"/api/form" },200,r#"{"data":[]}"#),
+                http.StubRoute.text(.Get,.Exact { path:"/api/permission/request" },200,r#"{"data":[]}"#),
+                http.StubRoute.text(.Get,.Prefix { prefix:"/api/session/ses_owner/message" },200,
+                    r#"{"data":[{"sessionID":"ses_owner","type":"user","text":"before move"}]}"#),
+            ] }
+            provide { http.Client.Stub(move relocated) } {
+                let .Some(grant) = agent_owner_transfer(config,rename) else { assert false; return }
+                assert agent_transfer_allowed(config,grant,rename)
+                let other = rename.clone()
+                other.input = std.json.Value.parse(r#"{"action":"work.name","sessionId":"ses_other","title":"Wrong"}"#)?
+                assert agent_owner_transfer(config,other).is_none()
+                let history = rename.clone()
+                history.call_id = "call_history"
+                history.input = std.json.Value.parse(r#"{"action":"session.messages","sessionId":"ses_owner"}"#)?
+                let .Some(read) = agent_owner_transfer(config,history) else { assert false; return }
+                assert agent_transfer_allowed(config,read,history)
+                assert !agent_transfer_allowed(config,grant,history)
+                let query = call.clone()
+                query.action = "session.messages"
+                query.input = history.input.clone()
+                query.call_id = history.call_id.clone()
+                let reply = local_agent_history(config,query,pages,"ses_owner",dest)
+                if !reply.body.contains("before move") { std.test.fail_msg(reply.body) }
+                history.input = std.json.Value.parse(r#"{"action":"session.messages","sessionId":"ses_other"}"#)?
+                assert agent_owner_transfer(config,history).is_none()
+                let journal = "${tree.journal}.move-ses_owner"
+                let done = std.sys.Fs.read_text(journal)?
+                std.sys.write_text(journal,done.replace(r#""done""#,r#""relocate""#))?
+                assert !agent_transfer_allowed(config,grant,rename)
+                assert !agent_transfer_current(config,read)
+                std.sys.write_text(journal,done)?
+                assert agent_transfer_allowed(config,grant,rename)
+            }
+            std.sys.write_text("$path/settings.json",r#"{"agentControlToolEnabled":false}"#)?
+            assert !agent_transfer_allowed(config,proof,frame)
+            let foreign = proof.clone()
+            foreign.session = "ses_other"
+            assert !agent_transfer_current(config,foreign)
+            let journal = "${tree.journal}.move-ses_owner"
+            let before = std.sys.Fs.read_text(journal)?
+            std.sys.write_text(journal,before.replace("ses_owner","ses_other"))?
+            assert !agent_transfer_current(config,proof)
+            std.sys.write_text(journal,before.replace(proof.claim,"expired"))?
+            assert !agent_transfer_current(config,proof)
+            std.sys.write_text(journal,before)?
+            std.sys.Fs.remove(tree_marker(tree,dest))?
+            assert !agent_transfer_current(config,proof)
+        }
+    }
+}
+
+test "managed actions follow a committed worktree move" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, IndexProcess, ocrepo.Native, FetchNative, ModelCollation, HandlerTicket } { moved_actions(.Later)? }
+}
+
+test "an interrupted worktree move recovers its receipt once" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, IndexProcess, ocrepo.Native, FetchNative, ModelCollation, HandlerTicket } { moved_actions(.Interrupted)? }
+}
+
+test "a worktree move that died while copying refuses a changed copy and then finishes" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, IndexProcess, ocrepo.Native, FetchNative, ModelCollation, HandlerTicket } { moved_actions(.Damaged)? }
+}

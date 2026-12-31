@@ -1,0 +1,150 @@
+namespace server
+
+// The web store can use this address for host ownership. Keep the fixture
+// confined to its already authorized loopback host, even for metadata.
+priv fn sl_ssh(raw: str) -> Option<str> {
+    let address = raw.trim()
+    if address.starts_with("ssh://") {
+        address = address[6..address.len()].clone()
+        if address.ends_with("/") { address = address[0..address.len()-1].clone() }
+    }
+    let parts = address.split("@")
+    if parts.len() > 2 || parts.is_empty() { return .None }
+    if parts.len() == 2 && !scm_project_part(parts[0]) { return .None }
+    let target = parts[parts.len()-1].split(":")
+    if target.is_empty() || target[0] != "127.0.0.1" || target.len() > 2 { return .None }
+    let port: u64 = 22
+    if target.len() == 2 {
+        if target[1].is_empty() || target[1].len() > 5 { return .None }
+        for c in target[1].chars() { if c < 48 || c > 57 { return .None } }
+        port = std.num.parse_u64(target[1]) ?? return .None
+        if port == 0 || port > 65535 { return .None }
+    }
+    .Some(if port == 22 { "ssh://127.0.0.1" } else { "ssh://127.0.0.1:$port" })
+}
+
+priv fn sl_version(url: str, token: str) -> Option<str> needs { http.Client } {
+    for pass in 0..2 {
+        let req = http.ClientRequest.get(url)
+        if pass == 1 { req = req.with_header("Authorization","token $token") ?? return .None }
+        let reply = http.Client.execute(req.with_max_response_bytes(8192).with_timeout(http.ClientTimeout {
+            total_ms: 3000, connect_ms: 1000, headers_ms: 2000
+        })) ?? return .None
+        if reply.status == 401 || reply.status == 403 { continue }
+        if reply.status != 200 { return .None }
+        let value = std.json.Value.parse_bytes(reply.body) ?? return .None
+        if !answer_unique(value) { return .None }
+        return (value.get("version") ?? .Null).as_str()
+    }
+    .None
+}
+
+priv fn sl_supported(version: str) -> bool {
+    let chunks = version.split("+gitea-")
+    if chunks.is_empty() || chunks.len() > 2 { return false }
+    let name = chunks[chunks.len()-1].clone()
+    if name.starts_with("v") { name = name[1..name.len()].clone() }
+    let parts = name.split(".")
+    if parts.len() < 2 { return false }
+    let major = std.num.parse_u64(parts[0]) ?? return false
+    let minor = std.num.parse_u64(parts[1]) ?? return false
+    major > 1 || (major == 1 && minor >= 21)
+}
+
+priv fn sl_probe(state: SiState, token: str) -> Option<ScmReply> needs { http.Client } {
+    let .Some(version) = sl_version("${state.instance}/api/v1/version",token) else {
+        return .Some(scm_error(502,"MALFORMED_PROVIDER_RESPONSE"))
+    }
+    let forge = version.contains("+gitea-")
+    if !forge {
+        if sl_version("${state.instance}/api/forgejo/v1/version",token) is .Some(actual) {
+            forge = true
+            version = actual
+        }
+    }
+    if !sl_supported(version) { return .Some(scm_error(400,"UNSUPPORTED_PROVIDER_VERSION")) }
+    if forge != (state.provider == "forgejo") { return .Some(scm_error(409,"SOURCE_CONTROL_INSTANCE_OTHER_PROVIDER")) }
+    .None
+}
+
+priv fn si_lifecycle(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, dir: std.os.DirFd, state: SiState, body: std.json.Value) -> ScmReply
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocrepo.Native, FetchNative, http.Client } {
+    let invalid = scm_error(400,"INVALID_SOURCE_CONTROL_AUTH")
+    let busy = scm_error(503,"SOURCE_CONTROL_MUTATIONS_UNAVAILABLE")
+    let rows = state.item.get("credentials") ?? return busy
+    let active = state.item.get("activeCredentialId") ?? .Null
+    let disabled = (state.item.get("cliDisabled") ?? .Null).as_bool() ?? return busy
+    let ssh = field_text(state.item,"sshUrl")
+    let result = invalid.clone()
+    let kept: buf<std.json.Value> = std.buf.new()
+    let remove = ""
+    if req.route_id == 687 {
+        let pairs = parameters(req) ?? return invalid
+        for (key,value) in pairs { if key == "accountId" { remove = value.clone() } }
+        if remove.is_empty() || remove.trim() != remove {
+            return ScmReply { status: 400, json: r#"{"error":"accountId is required"}"# }
+        }
+    }
+    let first = ""
+    let found = false
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return busy
+        let id = field_text(row,"credentialId")
+        if id == remove {
+            found = true
+        } else {
+            if first.is_empty() { first = id }
+            kept.push(row.clone())
+        }
+    }
+    if req.route_id == 687 {
+        if !found { return sa_ok(r#"{"removed":false}"#) }
+        if active.as_str() == .Some(remove.clone()) {
+            active = if first.is_empty() { .Null } else { .Str(first) }
+        }
+        result = sa_ok(r#"{"removed":true}"#)
+    } else if req.route_id == 689 && state.provider == "gitea" {
+        disabled = (body.get("disabled") ?? .Bool(false)).as_bool() ?? return invalid
+        result = sa_ok("{\"available\":false,\"disabled\":$disabled}")
+    } else if req.route_id == 691 {
+        let input = body.get("sshUrl") ?? .Null
+        if !input.is_null() && input.as_str().is_none() {
+            return ScmReply { status: 400, json: r#"{"error":"sshUrl must be a string"}"# }
+        }
+        let raw = (input.as_str() ?? "").trim()
+        ssh = if raw.is_empty() { "" } else { sl_ssh(raw) ?? return scm_error(400,"INVALID_SSH_URL") }
+        let value = if ssh.is_empty() { "null" } else { std.json.encode(ssh) }
+        result = sa_ok("{\"sshUrl\":$value}")
+    } else if req.route_id == 693 {
+        let token = field_text(body,"token").trim()
+        if token.is_empty() { return ScmReply { status: 400, json: r#"{"error":"token is required"}"# } }
+        if !si_token(token) { return invalid }
+        if rows.len() >= 8 { return busy }
+        let user = si_verify(state,token) ?? return scm_error(401,"INVALID_TOKEN")
+        let id = (user.get("id") ?? .Null).as_u64() ?? return busy
+        if sl_probe(state,token) is .Some(failure) { return failure }
+        let uuid = std.Uuid.v4() ?? return busy
+        let key = "occred:v1:${state.provider}:${uuid.text()}:r1"
+        let credential = std.json.object()
+        credential.push("credentialId",.Str(key.clone()))
+        credential.push("revision",std.json.Value.from_u64(1))
+        credential.push("providerUserId",.Str("${state.instance}#$id"))
+        credential.push("token",.Str(token))
+        credential.push("user",user)
+        credential.push("source",.Str("pat"))
+        credential.push("scope",.Str(""))
+        credential.push("status",.Str("valid"))
+        kept.push(credential.finish())
+        active = .Str(key)
+        result = sa_ok("{\"connected\":true,\"user\":${std.json.encode(user)}}")
+    } else { return scm_error(501,"SOURCE_CONTROL_CAPABILITY_UNSUPPORTED") }
+    let item = std.json.object()
+    item.push("activeCredentialId",active)
+    item.push("credentials",.List { items: kept })
+    item.push("cliDisabled",.Bool(disabled))
+    item.push("cliActive",.Bool(false))
+    if !ssh.is_empty() { item.push("sshUrl",.Str(ssh)) }
+    if !si_save(state,item.finish(),dir,config,meta,pages) { return busy }
+    result
+}

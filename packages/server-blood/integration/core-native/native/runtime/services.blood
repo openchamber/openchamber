@@ -1,0 +1,177 @@
+namespace core.runtime
+
+// The instances Core itself imports.
+priv fn module(env: u64, file: str, name: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_get(env, core.napi.js_dist(env, file)?, name)?
+}
+
+priv fn opencode(env: u64, file: str, name: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    module(env, "@opencode/core/dist/$file.js", name)?
+}
+
+priv fn shared(env: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let me = core.napi.js_object(env)?
+    core.napi.js_set(env, me, "effect", module(env, "effect/dist/index.js", "Effect")?)?
+    me
+}
+
+// The Darwin library is built with the image, so the recipe pins it there.
+priv fn pinned_filter() -> (str, str) needs { Host } {
+    let data = std.bytes.Bytes.zeroed(64)
+    Host.digest(mut data.slice_mut(0,64))
+    let name = if std.os.target() is .MacOs { "live-noexec.dylib" } else { "live-noexec.so" }
+    (name, std.text.from_utf8_slice(data.view_of()) ?? "")
+}
+
+/// This image is only valid with the pinned, process-wide exec filter.
+pub fn guard(env: u64) needs { core.napi.Napi, Host } fails { core.napi.Thrown } {
+    let addon = core.napi.js_str(env, core.napi.js_addon_path(env)?)?
+    let (library, expected) = pinned_filter()
+    let file = "${std.path.parent(addon) ?? ""}/$library"
+    let fs = core.napi.js_builtin(env, "node:fs")?
+    let bytes = core.napi.js_method(env, fs, "readFileSync", [core.napi.js_text(env, file)?])?
+    let hash = core.napi.js_method(env, core.napi.js_builtin(env, "node:crypto")?, "createHash", [core.napi.js_text(env, "sha256")?])?
+    let _ = core.napi.js_method(env, hash, "update", [bytes])?
+    let digest = core.napi.js_method(env, hash, "digest", [core.napi.js_text(env, "hex")?])?
+    if !core.napi.js_is(env, digest, expected)? {
+        core.napi.js_raise(env, "Error", "Unsupported managed execution filter")?
+    }
+    let reason = std.bytes.Bytes.zeroed(1024)
+    let loaded = Host.filter(std.bytes.of_str("$file\0"), mut reason.slice_mut(0, 1024))
+    if loaded < 0 {
+        let text = std.text.from_utf8_lossy(reason.view_of())
+        let end = text.find("\0") ?? text.len()
+        core.napi.js_raise(env, "Error", "Failed to open library \"$file\": ${text[0..end]}")?
+    }
+    if loaded != 1 { core.napi.js_raise(env, "Error", "Managed execution guard unavailable")? }
+}
+
+// node.replace(node.mapLayer(layer => ...)): the same node and wiring, with
+// `change` applied to the service it builds. `verb` is map, or flatMap for a
+// change that is itself an Effect.
+priv fn altered(env: u64, me: u64, node: u64, service: u64, verb: str, change: u64) -> u64
+    needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let own = core.napi.js_object(env)?
+    core.napi.js_set(env, own, "effect", core.napi.js_get(env, me, "effect")?)?
+    core.napi.js_set(env, own, "layer", core.napi.js_get(env, me, "layer")?)?
+    core.napi.js_set(env, own, "service", service)?
+    core.napi.js_set(env, own, "verb", core.napi.js_text(env, verb)?)?
+    core.napi.js_set(env, own, "change", change)?
+    let mapped = core.napi.js_method(env, node, "mapLayer", [later(env, own, "layer")?])?
+    core.napi.js_method(env, node, "replace", [mapped])?
+}
+
+// layer => Layer.effect(service, Effect[verb](service, change)).pipe(Layer.provide(layer))
+priv fn layer(env: u64, own: u64, base: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let service = core.napi.js_get(env, own, "service")?
+    let verb = core.napi.js_str(env, core.napi.js_get(env, own, "verb")?)?
+    let value = fx(env, own, verb, [service, core.napi.js_get(env, own, "change")?])?
+    let kit = core.napi.js_get(env, own, "layer")?
+    core.napi.js_method(env, kit, "provide", [core.napi.js_method(env, kit, "effect", [service, value])?, base])?
+}
+
+// { ...service, [name]: method }
+priv fn override(env: u64, service: u64, name: str, method: u64) -> u64
+    needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let copy = core.napi.js_object(env)?
+    let _ = core.napi.js_method(env, core.napi.js_global(env, "Object")?, "assign", [copy, service])?
+    core.napi.js_set(env, copy, name, method)?
+    copy
+}
+
+// The trusted plugin always comes first, ahead of the built-in ones. Missing
+// it fails the location instead of running Core without managed execution.
+priv fn registry(env: u64, me: u64, value: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let owner = core.napi.js_u64(env, core.napi.js_get(env, me, "owner")?)? ?? 0
+    let plugin = core.turns.trusted(env, owner)?
+    let origin = core.napi.js_object(env)?
+    core.napi.js_set(env, origin, "type", core.napi.js_text(env, "builtin")?)?
+    let managed = override(env, plugin, "revision", core.napi.js_text(env, "internal")?)?
+    core.napi.js_set(env, managed, "source", origin)?
+    let own = core.napi.js_object(env)?
+    core.napi.js_set(env, own, "service", value)?
+    core.napi.js_set(env, own, "first", core.napi.js_list(env, [managed])?)?
+    override(env, value, "activate", later(env, own, "activate")?)?
+}
+
+// (plugins, failures) => service.activate([managed, ...plugins], failures)
+priv fn activate_first(env: u64, own: u64, plugins: u64, failures: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let all = core.napi.js_method(env, core.napi.js_get(env, own, "first")?, "concat", [plugins])?
+    core.napi.js_method(env, core.napi.js_get(env, own, "service")?, "activate", [all, failures])?
+}
+
+priv fn unregistered(env: u64, me: u64, value: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    override(env, value, "all", later(env, me, "none")?)?
+}
+
+priv fn configured(env: u64, holder: u64, options: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let target = core.napi.js_method(env, holder, "configured", [options])?
+    core.napi.js_method(env, core.napi.js_get(env, holder, "node")?, "replace", [target])?
+}
+
+/// The layer of the paired Core. Only built-in plugins and the one registered
+/// in `owner` can activate: configured, SDK and instance plugins never load.
+/// `book` learns the author of every live step.
+pub fn services(env: u64, database: str, owner: u64, book: u64) -> u64
+    needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let me = shared(env)?
+    core.napi.js_set(env, me, "layer", module(env, "effect/dist/index.js", "Layer")?)?
+    core.napi.js_set(env, me, "owner", core.napi.js_bigint(env, owner)?)?
+    let db = opencode(env, "database/database", "Database")?
+    let config = opencode(env, "config", "Config")?
+    let models = opencode(env, "models-dev", "ModelsDev")?
+    let plugins = opencode(env, "plugin", "Plugin")?
+    let source = opencode(env, "config/plugin/source", "ConfigPluginSource")?
+    let sdk = opencode(env, "plugin/sdk", "SdkPlugins")?
+    let instance = opencode(env, "plugin/instance", "InstancePlugins")?
+    let inbox = opencode(env, "session/inbox", "SessionInbox")?
+    let compaction = opencode(env, "session/compaction", "SessionCompaction")?
+    let runner = opencode(env, "session/runner/llm", "SessionRunnerLLM")?
+    let graph = module(env, "@opencode/util/dist/effect/layer-node.js", "LayerNode")?
+
+    // Every replaced declaration must belong to the graph Core will build.
+    let tags = core.napi.js_get(env, module(env, "@opencode/util/dist/effect/app-node.js", "tags")?, "values")?
+    let root = opencode(env, "instance", "graph")?
+    for (tag, holder) in [("location", plugins), ("location", source), ("location", instance), ("location", compaction),
+        ("location", runner), ("global", sdk), ("global", inbox)] {
+        let found = core.napi.js_method(env, graph, "tagged", [root, core.napi.js_get(env, tags, tag)?])?
+        let known = core.napi.js_method(env, found, "includes", [core.napi.js_get(env, holder, "node")?])?
+        if !core.napi.js_is_true(env, known)? { core.napi.js_raise(env, "Error", "Unsupported private runtime")? }
+    }
+
+    let off = core.napi.js_bool(env, false)
+    let where_ = core.napi.js_object(env)?
+    core.napi.js_set(env, where_, "path", core.napi.js_text(env, database)?)?
+    let private = core.napi.js_object(env)?
+    core.napi.js_set(env, private, "project", off)?
+    core.napi.js_set(env, private, "claude", off)?
+    let offline = core.napi.js_object(env)?
+    core.napi.js_set(env, offline, "fetch", off)?
+    core.napi.js_set(env, offline, "snapshot", off)?
+    let plugin_node = core.napi.js_get(env, plugins, "node")?
+    let source_node = core.napi.js_get(env, source, "node")?
+    let sdk_node = core.napi.js_get(env, sdk, "node")?
+    let instance_node = core.napi.js_get(env, instance, "node")?
+    let bound = core.napi.js_method(env, instance, "bound", [core.napi.js_list(env, [])?])?
+    let steps = step_state(env, me, book)?
+    let replacements = core.napi.js_list(env, [
+        configured(env, db, where_)?,
+        configured(env, config, private)?,
+        configured(env, models, offline)?,
+        core.napi.js_method(env, source_node, "replace", [core.napi.js_get(env, source, "empty")?])?,
+        core.napi.js_method(env, instance_node, "replace", [bound])?,
+        altered(env, me, sdk_node, core.napi.js_get(env, sdk, "Service")?, "map", later(env, me, "unregistered")?)?,
+        altered(env, me, plugin_node, core.napi.js_get(env, plugins, "Service")?, "map", later(env, me, "registry")?)?,
+        altered(env, me, core.napi.js_get(env, inbox, "node")?, core.napi.js_get(env, inbox, "Service")?, "flatMap", later(env, steps, "inbox")?)?,
+        altered(env, me, core.napi.js_get(env, compaction, "node")?, core.napi.js_get(env, compaction, "Service")?, "map", later(env, steps, "compaction")?)?,
+        altered(env, me, core.napi.js_get(env, runner, "node")?, opencode(env, "session/runner/index", "Service")?, "map", later(env, steps, "runner")?)?,
+    ])?
+    let nodes: Vec<u64> = []
+    for (file, name) in [("session", "Session"), ("job", "Job"), ("project", "Project"), ("location-service-map", "LocationServiceMap"),
+        ("bus", "Bus"), ("session/projector", "SessionProjector"), ("database/database", "Database")] {
+        nodes.push(core.napi.js_get(env, opencode(env, file, name)?, "node")?)
+    }
+    let group = core.napi.js_method(env, graph, "group", [core.napi.js_list(env, nodes)?])?
+    let build = opencode(env, "effect/app-node-builder", "build")?
+    core.napi.js_call(env, core.napi.js_undefined(env), build, [group, replacements])?
+}

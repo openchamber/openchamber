@@ -1,0 +1,6 @@
+control.watch ctl_watch call
+control.waitStart ctl_wait_start call
+control.waitList ctl_wait_list call
+control.waitStop ctl_wait_stop call
+control.waitReplace ctl_wait_replace call
+control.hold ctl_hold call

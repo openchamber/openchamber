@@ -1,0 +1,18 @@
+namespace ocunlockedsource
+
+priv fn observe() -> Option<Observation> needs { Wire, ocruntimebinding.Wire } {
+    let binding = ocruntimebinding.current()?
+    let buf = std.bytes.Bytes.zeroed(65536)
+    let n = Wire.read(mut buf.slice_mut(0, 65536))
+    if n == 0 || n >= 65536 { return .None }
+    let line = std.text.from_utf8_slice(buf.slice_mut(0, n)) ?? return .None
+    let row: Observation = std.json.decode(line) ?? return .None
+    let value = row.unlocked
+    if row.revision == 0 || value.generation != binding.generation || value.account.is_empty()
+        || !valid_unlock(row)
+        || value.api.is_empty() || value.keys.device.is_empty() || value.keys.head.is_empty()
+        || value.incarnation.is_empty() || value.seq == 0 || value.keys_sha256.len() != 64
+        || value.accounts_sha256.len() != 64 || !ocruntimebinding.matches(row.instance, binding.generation)
+        || ocruntimebinding.current()? != binding { return .None }
+    .Some(row)
+}

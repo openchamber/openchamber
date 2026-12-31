@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { normalizeTargetArchitecture } from './target-architecture.mjs';
 import { readPeArchitecture } from './windows-executable.mjs';
 import { verifyUpdateManifest } from './verify-update-manifest.mjs';
+import { useDesktopBlood } from '../../../scripts/workspace-runtime.mjs';
 
 const ELECTRON_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SELF = path.join(ELECTRON_DIR, 'scripts', 'windows-signpath.mjs');
@@ -72,14 +73,17 @@ export const sign = async (configuration) => {
 };
 
 const runPackage = (arch, stage, dir, extraArgs) => {
-  const result = spawnSync(process.execPath, [
+  const command = useDesktopBlood ? [
+    path.join(ELECTRON_DIR, 'scripts', 'package-blood.mjs'), '--blood-ui', ...extraArgs,
+  ] : [
     path.join(ELECTRON_DIR, 'scripts', 'package.mjs'),
     '--win', `--${arch}`, '--publish=never',
     `--config.win.signtoolOptions.sign=${SELF}`,
     ...extraArgs,
-  ], {
+  ];
+  const result = spawnSync(process.execPath, command, {
     cwd: ELECTRON_DIR,
-    env: { ...process.env, [STAGE_ENV]: stage, [DIR_ENV]: dir },
+    env: { ...process.env, OPENCHAMBER_TARGET_ARCH: arch, [STAGE_ENV]: stage, [DIR_ENV]: dir },
     stdio: 'inherit',
   });
   if (result.status !== 0) throw new Error(`package.mjs failed (${result.status ?? result.signal})`);

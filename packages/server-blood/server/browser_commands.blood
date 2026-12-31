@@ -1,0 +1,438 @@
+namespace server
+
+priv struct BrowserCommands {
+    broker: Option<ocbrowser.Broker> = .None,
+    clients: Map<str, bool> = Map.new(),
+    beats: Map<u64, ControlBeat> = Map.new(),
+    context_revision: u64 = 0,
+    context_pending: bool = false,
+    context_projects: Vec<str> = [],
+    replies: Map<str, ocbrowser.Outcome> = Map.new(),
+    waiting: Map<u64, BrowserWait> = Map.new(),
+}
+
+priv struct BrowserWait {
+    conn: http.ConnId,
+    request: u64,
+    ticket: ocbrowser.Ticket,
+    call: occaller.Call,
+    parked: bool = false,
+}
+
+priv fn browser_drivers(mut state: BrowserCommands) -> Vec<ocbrowser.Client> needs { http.SseHub } {
+    let active: Vec<ocbrowser.Client> = []
+    let expired: Vec<str> = []
+    for id in state.clients.keys_view() {
+        if http.SseHub.subscriber_count(id) == 0 { expired.push(id.clone()) }
+        else { active.push(ocbrowser.Client { id: id.clone(), capable: state.clients.lookup(id) ?? false }) }
+    }
+    for id in expired { let _ = state.clients.remove(id) }
+    move active
+}
+
+// `mail` keeps what goes to viewers on paired hubs until the broker is done.
+priv layer BrowserEvents(windows: Vec<ocbrowser.Client>, mail: std.sync.Shared<std.sync.Mutex<Vec<(str,str)>>>): ocbrowser.Events needs { http.SseHub } {
+    fn clients() -> Vec<ocbrowser.Client> { windows.clone() }
+    fn write(connection: str, event: std.json.Value) -> bool {
+        for window in windows {
+            if window.id == connection && window.view.is_some() {
+                mail.with_mutex { mut held => held.push((connection.clone(),std.json.encode(event))) }
+                return true
+            }
+        }
+        http.SseHub.publish(connection,http.SseFrame.data(std.json.encode(event))) > 0
+    }
+}
+
+priv layer BrowserUrl: ocbrowser.Url {
+    fn canonical_http(value: str) -> Result<str,str> {
+        let invalid = "url must be an absolute http(s) URL"
+        let colon = value.find(":") ?? return .Err(invalid)
+        let scheme = std.text.ascii_lower_str(value[0..colon].clone())
+        if scheme != "http" && scheme != "https" { return .Err("url must use http or https") }
+        let url = "$scheme${value[colon..value.len()]}"
+        let parts = url.split("#")
+        let parsed = http.parse_url(parts[0]) ?? return .Err(invalid)
+        let port = if (scheme == "http" && parsed.port == 80) || (scheme == "https" && parsed.port == 443) {
+            ""
+        } else { ":${parsed.port}" }
+        let suffix = url[parts[0].len()..url.len()].clone()
+        .Ok("$scheme://${std.text.ascii_lower_str(parsed.host)}$port${parsed.target}$suffix")
+    }
+}
+
+priv fn browser_slug(label: str) -> str {
+    let s = std.text.ascii_lower_str(label)
+    let out = ""
+    let dash = false
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if (c >= 97 && c <= 122) || (c >= 48 && c <= 57) {
+            if dash && !out.is_empty() {
+                if out.len() >= 47 { break }
+                out.push("-")
+            }
+            out.push(s[i..i+1])
+            if out.len() >= 48 { break }
+            dash = false
+        } else { dash = true }
+    }
+    if out.is_empty() { "page" } else { move out }
+}
+
+priv layer BrowserFiles(root: str): ocbrowser.Files needs { std.os.Libc, std.sys.Random, std.sys.Clock } {
+    fn temp_root() -> str { "" }
+    fn realpath(path: str) -> Option<str> {
+        if path == root { return .Some(root.clone()) }
+        let info = ocfiles.stat(root,path) ?? return .None
+        .Some(info.path)
+    }
+    fn read_regular(real: str, remaining: u64) -> Result<Vec<u8>,str> {
+        let bytes = ocfiles.read(root,real,remaining) catch {
+            e => return .Err(if e == .TooLarge { "The files are larger than an upload may be (25 MB together)" } else { "$real is not a file" }),
+        }
+        .Ok(move bytes)
+    }
+    fn token() -> str { std.enc.base64_str(std.sys.Random.bytes(24) ?? return "",.UrlNoPad) }
+    fn save(directory: str, machine_root: Option<str>, label: str, base64: str, mime: str) -> Result<str,str> {
+        if directory != root || (machine_root ?? root.clone()) != root { return .Err("The capture must stay inside the session folder") }
+        let bytes = std.enc.base64_decode_vec(base64,.Standard) ?? return .Err("The browser returned no image")
+        let ext = if mime == "image/png" { "png" } else if mime == "image/webp" { "webp" } else { "jpg" }
+        let stamp = std.time.format_rfc3339(std.sys.Clock.wall()).replace(":","-").replace(".","-").replace("Z","")
+        let name = "${browser_slug(label)}-$stamp.$ext"
+        let failure = "Cannot save the screenshot"
+        let folder = ocdirlock.placed(root,".openchamber/screenshots") ?? return .Err(failure)
+        let dir = agent_dir(folder) ?? return .Err(failure)
+        defer dir.close_quiet()
+        let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+        let fd = dir.open_at_bytes(std.bytes.of_str(name),flags,0o600) ?? return .Err(failure)
+        defer std.os.close_quiet(move fd)
+        if (try std.os.write_all(fd,bytes)).is_err() {
+            dir.unlink_at(name,0) ?? ()
+            return .Err(failure)
+        }
+        .Ok("${folder[root.len()+1..folder.len()]}/$name")
+    }
+}
+
+priv struct ControlBeat {
+    connection_id: str = "",
+    account_owner: bool = false,
+    opened: u64,
+    conn: http.ConnId,
+    interval: u64,
+    due: u64,
+    context_revision: u64,
+    files: Vec<str> = [],
+    file_bytes: u64 = 0,
+}
+
+// Duplex runs outside the SSE reactor. Keep each request on its existing
+// connection so disconnect, logout and ticket replacement discard it.
+priv fn window_file(mut p: Pages, event: str) -> bool needs { std.sys.Clock } {
+    queue_window_event(mut p,event,false)
+}
+
+priv fn queue_window_event(mut p: Pages, event: str, account_only: bool) -> bool needs { std.sys.Clock } {
+    if p.admission.closed { return false }
+    let now = std.sys.Clock.now()
+    let recipients: Vec<u64> = []
+    let slow: Vec<http.ConnId> = []
+    p.browser_commands.beats.for_each { request, beat =>
+        if p.calls.lookup(beat.conn.slot) is .Some(ticket) && ticket.id == request &&
+            (ticket.until == 0 || ticket.until > now) && !p.revoked.contains(beat.conn.raw()) &&
+            (!account_only || beat.account_owner) {
+            if beat.file_bytes + event.len() <= TOOL_BACKLOG { recipients.push(request) }
+            else if beat.file_bytes > 0 { slow.push(beat.conn) }
+        }
+    }
+    // Close a stream that stopped reading. Its window reads the state again on reconnect.
+    for conn in slow { p.revoked.insert(conn.raw(),conn) }
+    for request in recipients {
+        let .Some(beat) = p.browser_commands.beats.remove(request) else { continue }
+        beat.files.push(event.clone())
+        beat.file_bytes += event.len()
+        p.browser_commands.beats.insert(request,move beat)
+    }
+    if !recipients.is_empty() { p.browser_commands.context_pending = true }
+    !recipients.is_empty()
+}
+
+priv fn project_context_changed(pages: std.sync.Shared<std.sync.Mutex<Pages>>, project: str = "") {
+    pages.with_mutex { mut p =>
+        if !p.browser_commands.beats.is_empty() {
+            p.browser_commands.context_revision += 1
+            p.browser_commands.context_projects.push(project.clone())
+            p.browser_commands.context_pending = true
+        }
+    }
+}
+
+priv fn notices_sent(conn: http.ConnId, notices: Vec<str>) -> bool needs { http.SseHub } {
+    for notice in notices { if !http.SseHub.push_to(conn,http.SseFrame.data(notice.clone())) { return false } }
+    true
+}
+
+priv fn control_tick(mut p: Pages, notices: Vec<str>, scheduled: Vec<ScheduleNotice>, root: str) needs { http.SseHub, std.sys.Clock } {
+    node_control_publish(mut p,notices)
+    let remote = std.mem.take(mut p.node_events.notices)
+    let now = std.sys.Clock.now()
+    let revision = p.browser_commands.context_revision
+    let projects = std.mem.take(mut p.browser_commands.context_projects)
+    p.browser_commands.context_pending = false
+    let due: Vec<u64> = []
+    p.browser_commands.beats.for_each { request, beat =>
+        if !beat.files.is_empty() || !scheduled.is_empty() || !notices.is_empty() || !remote.is_empty() || now >= beat.due || beat.context_revision != revision { due.push(request) }
+    }
+    for request in due {
+        let .Some(beat) = p.browser_commands.beats.remove(request) else { continue }
+        let .Some(ticket) = p.calls.lookup(beat.conn.slot) else { continue }
+        if ticket.id != request { continue }
+        // Expiry can fall between the session sweep and this delivery.
+        if (ticket.until != 0 && now >= ticket.until) || p.revoked.contains(beat.conn.raw()) {
+            p.revoked.insert(beat.conn.raw(), beat.conn)
+            continue
+        }
+        if !beat.files.is_empty() {
+            let failed = for event in beat.files {
+                if p.admission.closed || !http.SseHub.push_to(beat.conn,http.SseFrame.data(event.clone())) { break true }
+            } else { false }
+            if failed {
+                p.revoked.insert(beat.conn.raw(), beat.conn)
+                continue
+            }
+            beat.files.clear()
+            beat.file_bytes = 0
+        }
+        // Only notify streams already open when this project changed.
+        if beat.context_revision != revision && !p.admission.closed {
+            let sent = true
+            for offset in beat.context_revision..revision {
+                let key = projects[projects.len() - (revision - offset)]
+                let id = std.json.encode(if key.is_empty() { ocknowledge.project_id(root) } else { key.clone() })
+                let frame = "{\"type\":\"openchamber:project-context-changed\",\"properties\":{\"projectId\":$id}}"
+                if !http.SseHub.push_to(beat.conn,http.SseFrame.data(frame.clone())) { sent = false; break }
+            }
+            if !sent {
+                p.revoked.insert(beat.conn.raw(), beat.conn)
+                continue
+            }
+        }
+        beat.context_revision = revision
+        let failed = for i in schedule_first(scheduled,beat.opened)..scheduled.len() {
+            if !http.SseHub.push_to(beat.conn,http.SseFrame.data(scheduled[i].frame.clone())) {
+                break true
+            }
+        } else { false }
+        if failed {
+            p.revoked.insert(beat.conn.raw(), beat.conn)
+            continue
+        }
+        // Reconnecting reads the state again. A skipped notice would stay lost.
+        if !notices_sent(beat.conn,notices) || !notices_sent(beat.conn,remote) {
+            p.revoked.insert(beat.conn.raw(), beat.conn)
+            continue
+        }
+        if now >= beat.due {
+            let data = "{\"type\":\"openchamber:heartbeat\",\"properties\":{\"timestamp\":${machine_time()}}}"
+            if !http.SseHub.push_to(beat.conn,http.SseFrame.data(data)) {
+                p.revoked.insert(beat.conn.raw(), beat.conn)
+                continue
+            }
+            beat.due = now + beat.interval
+        }
+        p.browser_commands.beats.insert(request,move beat)
+    }
+}
+
+priv fn browser_stream(meta: http.RequestMeta, req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> http.Outcome needs { http.SseHub, std.sys.Random, std.sys.Clock } {
+    let id = std.enc.hex_str(std.sys.Random.bytes(16) ?? return .Abort)
+    let args = parameters(req) ?? return .Reply(problem(400,"Invalid query"))
+    let capable = false
+    let fields = request_headers(req) ?? return .Abort
+    // Admission has verified the owner bearer or browser cookie. Device
+    // bearers and one-use URL grants never receive account projections.
+    let account_owner = authorized(fields,config.token) ||
+        (fields.get("cookie").is_some() && fields.get("authorization").is_none())
+    let interval: u64 = 25000
+    for (key,value) in args {
+        if key == "browser" && value == "1" { capable = true }
+        if key == URL_KEY { account_owner = false }
+        if key == "heartbeat" { interval = std.num.clamp(std.num.parse_u64(value.trim()) ?? 25000,15000,30000) }
+    }
+    // A device sees what a browser sees. It cannot answer the owner's callbacks.
+    let web = pages.with_mutex { mut p => if p.calls.lookup(meta.conn_id.slot) is .Some(ticket) { ticket.browser != 0 } else { true } }
+    if web && capable { return .Reply(problem(401,"Authentication required")) }
+    if !http.SseHub.subscribe(meta.conn_id,id) { return .Reply(problem(503,"Too many browser connections")) }
+    let opened = std.sys.Clock.now()
+    let ready = "{\"type\":\"openchamber:event-stream-ready\",\"properties\":{\"connectionId\":\"$id\",\"connectedAt\":${machine_time()}}}"
+    if !http.SseHub.push_to(meta.conn_id,http.SseFrame.data(ready)) { return .Abort }
+    pages.with_mutex { mut p =>
+        let ns = interval * 1000000
+        let revision = p.browser_commands.context_revision
+        p.browser_commands.beats.insert(meta.request_id, ControlBeat { conn: meta.conn_id, connection_id: id.clone(), interval: ns, account_owner,
+            opened, due: opened + ns, context_revision: revision })
+        // Even a display-only broker client receives browser.open and needs bearer-only callbacks.
+        if !web {
+            let _ = browser_drivers(mut p.browser_commands)
+            p.browser_commands.clients.insert(id.clone(),capable)
+        }
+    }
+    .Sse { head: http.ResponseHead.sse() }
+}
+
+priv fn browser_now() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
+
+priv fn browser_callbacks(meta: http.RequestMeta, req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    origin: ocbrowser.Origin = .Local) -> http.Outcome needs { http.SseHub, std.sys.Random, std.sys.Clock, std.os.Libc } {
+    if meta.route_id == 407 { return browser_stream(meta,req,config,pages) }
+    let path = std.text.from_utf8_slice(req.path()) ?? return .Abort
+    let body = std.text.from_utf8_slice(req.body_bytes()) ?? return .Reply(problem(400,"A JSON body is required"))
+    let epoch = std.enc.hex_str(std.sys.Random.bytes(16) ?? return .Abort)
+    let mail = std.sync.Shared.new_mutex(Vec.new<(str,str)>())
+    defer mail.release_mutex()
+    let reply = pages.with_mutex { mut p =>
+        let drivers = browser_drivers(mut p.browser_commands)
+        view_drivers(p.tool_streams,mut drivers)
+        let broker = std.mem.replace(mut p.browser_commands.broker,.None) ?? ocbrowser.Broker.new(epoch)
+        let now = browser_now()
+        for done in broker.tick(now) { p.browser_commands.replies.insert(done.id.clone(),done.outcome.clone()) }
+        let answer = provide { BrowserEvents(drivers,mail), BrowserFiles(config.root) } {
+            if meta.route_id == 654 { broker.get(path,origin,now) }
+            else { broker.post(path,body,origin) }
+        }
+        p.browser_commands.broker = .Some(move broker)
+        if answer.completion is .Some(done) { p.browser_commands.replies.insert(done.id.clone(),done.outcome.clone()) }
+        move answer
+    }
+    if reply.download is .Some(bytes) {
+        return .Reply(http.Response { status: 200, content_type: "application/octet-stream", headers: "", body: .Bytes(move bytes) })
+    }
+    .Reply(json(reply.status,std.json.encode(reply.json)))
+}
+
+priv fn browser_call(call: occaller.Call, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { http.SseHub, std.sys.Random, std.sys.Clock, std.os.Libc } {
+    let epoch = std.enc.hex_str(std.sys.Random.bytes(16) ?? return problem(503,"Browser unavailable"))
+    let mail = std.sync.Shared.new_mutex(Vec.new<(str,str)>())
+    defer mail.release_mutex()
+    pages.with_mutex { mut p =>
+        let .Some(active) = p.calls.lookup(meta.conn_id.slot) else { return problem(499,"Browser action was cancelled") }
+        if p.admission.closed || active.id != meta.request_id { return problem(499,"Browser action was cancelled") }
+        if p.browser_commands.waiting.len() >= 16 { return problem(503,"Too many pending browser actions") }
+        let drivers = browser_drivers(mut p.browser_commands)
+        view_drivers(p.tool_streams,mut drivers)
+        let broker = std.mem.replace(mut p.browser_commands.broker,.None) ?? ocbrowser.Broker.new(epoch)
+        let result = provide { BrowserEvents(drivers,mail), BrowserFiles(config.root), BrowserUrl } {
+            broker.control(call,browser_now(),false)
+        }
+        view_deliver(mut p.tool_streams,mail.with_mutex { mut held => std.mem.take(mut held) })
+        p.browser_commands.broker = .Some(move broker)
+        let ticket = match result {
+            .Ok(t) => t,
+            .Err(reason) => return call_reply(move reason),
+        }
+        p.browser_commands.waiting.insert(meta.conn_id.raw(),BrowserWait {
+            conn: meta.conn_id, request: meta.request_id, ticket, call: call.clone(),
+        })
+        // The worker has finished admission. BrowserLane holds this completion
+        // by connection generation until the browser supplies the HTTP status.
+        http.Response.status(202)
+    }
+}
+
+priv struct BrowserReady {
+    waiting: BrowserWait,
+    outcome: ocbrowser.Outcome,
+}
+
+priv fn browser_collect(mut p: Pages, now: u64) -> Vec<BrowserReady> {
+    let ready: Vec<BrowserReady> = []
+    let state = std.mem.replace(mut p.browser_commands.broker,.None)
+    let .Some(broker) = state else { return [] }
+    let remove: Vec<u64> = []
+    let completed: Vec<u64> = []
+    for key in p.browser_commands.waiting.keys_view() {
+        let .Some(w) = p.browser_commands.waiting.get_view(key) else { continue }
+        let live = if p.calls.lookup(w.conn.slot) is .Some(active) { active.id == w.request } else { false }
+        if !live || p.admission.closed {
+            let _ = broker.cancel(w.ticket.id)
+            let _ = p.browser_commands.replies.remove(w.ticket.id)
+            if live && !w.parked { continue }
+            if live {
+                p.browser_commands.replies.insert(w.ticket.id.clone(),ocbrowser.Outcome { status: 503, error: "Server stopping" })
+                completed.push(key)
+            } else { remove.push(key) }
+        } else if w.parked {
+            if w.ticket.deadline <= now {
+                for done in broker.tick(now) { p.browser_commands.replies.insert(done.id.clone(),done.outcome.clone()) }
+            }
+            if p.browser_commands.replies.contains(w.ticket.id) { completed.push(key) }
+        }
+    }
+    for key in remove { let _ = p.browser_commands.waiting.remove(key) }
+    for key in completed {
+        let .Some(waiting) = p.browser_commands.waiting.remove(key) else { continue }
+        let .Some(outcome) = p.browser_commands.replies.remove(waiting.ticket.id) else { continue }
+        ready.push(BrowserReady { waiting, outcome })
+    }
+    p.browser_commands.broker = .Some(move broker)
+    move ready
+}
+
+priv fn browser_finish(config: Access, item: BrowserReady) -> http.Response needs { std.sys.Fs, std.os.Libc } {
+    if item.outcome.status == 200 {
+        if !valid_profile(config) { return problem(503, "Private profile unavailable") }
+        if refusal(config, config.root, false) is .Some(answer) { return answer }
+    }
+    call_reply(ocbrowser.control_reply(item.waiting.call,item.outcome))
+}
+
+priv layer BrowserLane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.WorkerLane
+    needs { http.WorkerLane, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    fn is_active() -> bool { http.WorkerLane.is_active() }
+    fn is_closed() -> bool { http.WorkerLane.is_closed() }
+    fn max_response_bytes() -> u64 { http.WorkerLane.max_response_bytes() }
+    fn claim_reactor(id: u64, move wake: http.OffloadWake) -> bool { http.WorkerLane.claim_reactor(id,move wake) }
+    fn release_reactor(id: u64) {
+        pages.with_mutex { mut p => p.browser_commands = BrowserCommands {} }
+        http.WorkerLane.release_reactor(id)
+    }
+    fn try_submit(id: u64, conn: http.ConnId, meta: http.RequestMeta, move req: http.Request, move body: http.CompletedBody)
+        -> Result<(), (http.Overloaded, http.Request)> {
+        archive_keep(pages,meta)
+        let taken = http.WorkerLane.try_submit(id,conn,meta,move req,move body)
+        if taken is .Err(_) { archive_done(pages,meta) }
+        move taken
+    }
+    fn in_flight() -> u64 {
+        http.WorkerLane.in_flight() + pages.with_mutex { mut p => p.browser_commands.waiting.len() }
+    }
+    fn drain_into(id: u64, mut out: Vec<http.OffloadResult<http.Outcome>>) -> u64 {
+        let before = out.len()
+        let results: Vec<http.OffloadResult<http.Outcome>> = []
+        let _ = http.WorkerLane.drain_into(id,mut results)
+        for item in move results {
+            let key = item.conn.raw()
+            let park = pages.with_mutex { mut p =>
+                // Refused in line, so no worker took it off.
+                let _ = p.archiving.remove(key)
+                let .Some(w) = p.browser_commands.waiting.remove(key) else { return false }
+                w.parked = true
+                p.browser_commands.waiting.insert(key,move w)
+                true
+            }
+            if !park { out.push(move item) }
+        }
+        let ready = pages.with_mutex { mut p =>
+            if p.browser_commands.waiting.is_empty() { return [] }
+            browser_collect(mut p,browser_now())
+        }
+        for item in ready {
+            out.push(http.OffloadResult { conn: item.waiting.conn, value: .Reply(browser_finish(config,item)) })
+        }
+        out.len() - before
+    }
+}

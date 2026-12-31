@@ -31,7 +31,7 @@ globalThis.fetch = (async (input) => {
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
 const { RuntimeAPIProvider } = await import('@/contexts/RuntimeAPIProvider');
-const { createWebAPIs } = await import('../../../../web/src/api');
+const { createWebAPIs } = await import('../../../browser/src/api');
 const { CommandPalette } = await import('./CommandPalette');
 const { SyncProvider } = await import('@/sync/sync-context');
 const { OpenCode } = await import('@opencode/client');

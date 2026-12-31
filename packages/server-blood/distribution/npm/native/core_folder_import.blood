@@ -1,0 +1,101 @@
+namespace core
+
+priv fn folder_import_one(c: Call, rows: u64, row: u64, parent: u64, filed: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.get(row, "id")?
+    let target = folder_find(c, rows, id)?
+    if missing_value(c, target)? {
+        let name = folder_norm(c, row)?
+        for existing in folder_rows(c, rows)? {
+            if core.napi.js_same(c.env, folder_parent(c, existing)?, parent)? && core.napi.js_same(c.env, folder_norm(c, existing)?, name)? {
+                target = existing
+                break
+            }
+        }
+    }
+    let fresh = Vec.new<u64>()
+    for member in folder_rows(c, c.get(row, "sessionIds")?)? {
+        if folder_has(c, filed, member)? { continue }
+        let _ = c.method(filed, "add", [member])?
+        fresh.push(member)
+    }
+    let ids = core.napi.js_list(c.env, fresh)?
+    if !missing_value(c, target)? {
+        if !fresh.is_empty() {
+            let incoming = folder_object(c, "assign", [c.object()?, row])?
+            c.set(incoming, "sessionIds", ids)?
+            let index = c.method(rows, "indexOf", [target])?
+            let _ = c.method(rows, "splice", [index, c.number(1.0)?, folder_join(c, target, incoming, target)?])?
+        }
+        return c.get(target, "id")?
+    }
+    let item = c.object()?
+    c.set(item, "id", id)?
+    c.set(item, "name", wire_trim(c, row, "name")?)?
+    c.set(item, "sessionIds", ids)?
+    c.set(item, "createdAt", c.get(row, "createdAt")?)?
+    c.set(item, "parentId", parent)?
+    let _ = c.method(rows, "push", [item])?
+    id
+}
+
+priv fn folder_import_scope(c: Call, rows: u64, incoming: u64, removed: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let filed = folder_set(c, rows, "sessionIds")?
+    for id in folder_keys(c, removed)? { let _ = c.method(filed, "add", [id])? }
+    let pending = Vec.new<u64>()
+    for row in folder_rows(c, incoming)? {
+        if event_text(c, c.get(row, "id")?)? && event_text(c, wire_trim(c, row, "name")?)? { pending.push(row) }
+    }
+    let queue = core.napi.js_list(c.env, pending)?
+    let known = folder_set(c, queue, "id")?
+    let aliases = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    while activity_size(c, queue)? > 0 {
+        let index: f64 = 0.0
+        let at: f64 = 0.0
+        for entry in folder_rows(c, queue)? {
+            let parent = folder_parent(c, entry)?
+            if !event_text(c, parent)? || !folder_has(c, known, parent)? || folder_has(c, aliases, parent)? {
+                index = at
+                break
+            }
+            at += 1.0
+        }
+        let popped = c.method(queue, "splice", [c.number(index)?, c.number(1.0)?])?
+        let row = core.napi.js_at(c.env, popped, 0)?
+        let source = folder_parent(c, row)?
+        let parent = c.null()
+        if event_text(c, source)? {
+            if folder_has(c, aliases, source)? { parent = c.method(aliases, "get", [source])? }
+            else if !folder_has(c, known, source)? && !missing_value(c, folder_find(c, rows, source)?)? { parent = source }
+        }
+        let mapped = folder_import_one(c, rows, row, parent, filed)?
+        let _ = c.method(aliases, "set", [c.get(row, "id")?, mapped])?
+    }
+}
+
+priv fn folder_recent(c: Call, dest: u64, stored: u64, merge: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let now = core.napi.js_f64(c.env, c.arg(2))?
+    for id in folder_keys(c, stored)? {
+        let key = c.text(id)?
+        let timestamp = delta_count(c, stored, key)?
+        if now - timestamp > 2592000000.0 { continue }
+        if merge { timestamp = std.num.max(timestamp, stream_number(c, c.get(dest, key)?, 0.0)?) }
+        c.set(dest, key, c.number(timestamp)?)?
+    }
+}
+
+priv fn folder_import(c: Call, previous: u64, deleted: u64, removed: u64, change: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    folder_recent(c, deleted, c.get(change, "deletedFolderIds")?, true)?
+    let incoming = c.get(change, "foldersMap")?
+    let next = folder_object(c, "assign", [folder_dict(c)?, previous])?
+    for scope in folder_keys(c, incoming)? {
+        let key = c.text(scope)?
+        let rows = folder_prune(c, c.get(previous, key)?, deleted)?
+        folder_import_scope(c, rows, folder_prune(c, c.get(incoming, key)?, deleted)?, c.get(removed, key)?)?
+        c.set(next, key, rows)?
+    }
+    for scope in folder_keys(c, next)? {
+        let key = c.text(scope)?
+        c.set(next, key, folder_prune(c, c.get(next, key)?, deleted)?)?
+    }
+    next
+}

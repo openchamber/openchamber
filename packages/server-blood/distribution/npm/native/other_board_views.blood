@@ -1,0 +1,233 @@
+namespace core
+
+priv fn board_cat(c: Call, args: Vec<u64>) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(core.napi.js_list(c.env, args)?, "join", [c.string("")?])?
+}
+
+priv fn board_num(c: Call, value: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? != .Number { return 0.0 }
+    core.napi.js_f64(c.env, value)?
+}
+
+priv fn board_clip(c: Call, text: u64, limit: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let line = c.method(report_replace(c, text, r"\s+", "g", " ")?, "trim", [])?
+    if other_length(c, line)?.to_f64() <= limit { return line }
+    let short = c.method(line, "slice", [c.number(0.0)?, c.number(limit - 1.0)?])?
+    board_cat(c, [short, c.string("…")?])?
+}
+
+pub fn board_line(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    board_clip(c, c.arg(0), board_num(c, c.arg(1))?)?
+}
+
+priv fn board_elapsed(c: Call, from: u64, to: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let delta = board_num(c, to)? - board_num(c, from)?
+    if delta < 0.0 { return 0 }
+    (delta / 60000.0).to_u64()
+}
+
+pub fn board_minutes(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.number(board_elapsed(c, c.arg(0), c.arg(1))?.to_f64())?
+}
+
+priv fn board_duration(c: Call, from: u64, to: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let minutes = board_elapsed(c, from, to)?
+    if minutes < 120 { return c.string("$minutes min")? }
+    if minutes < 2880 { return c.string("${minutes / 60} h")? }
+    c.string("${minutes / 1440} days")?
+}
+
+pub fn board_age(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    board_duration(c, c.arg(0), c.arg(1))?
+}
+
+priv fn board_stamp(c: Call, prefix: str, time: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, time)? != .Number { return c.string("")? }
+    let date = core.napi.js_new(c.env, core.napi.js_global(c.env, "Date")?, [time])?
+    dispatch_line(c, prefix, c.method(date, "toISOString", [])?)?
+}
+
+priv fn board_wait(c: Call, what: u64, since: u64, output: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    board_cat(c, [c.string("waits for ")?, board_clip(c, what, 82.0)?, board_stamp(c, " since ", since)?, board_stamp(c, ", last output ", output)?])?
+}
+
+pub fn board_waiting(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    board_wait(c, c.arg(0), c.arg(1), c.arg(2))?
+}
+
+pub fn board_observe(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let sessions = c.get(c.arg(0), "sessions")?
+    let map = core.napi.js_global(c.env, "Map")?
+    let set = core.napi.js_global(c.env, "Set")?
+    let live = core.napi.js_new(c.env, map, [])?
+    let held = core.napi.js_new(c.env, set, [])?
+    let known = core.napi.js_new(c.env, set, [])?
+    let reports = core.napi.js_new(c.env, map, [])?
+    for i in 0..other_length(c, sessions)? {
+        let row = core.napi.js_at(c.env, sessions, i.to_u32())?
+        let id = c.get(row, "id")?
+        let directory = c.get(row, "directory")?
+        let node = if core.napi.js_truthy(c.env, directory)? { c.call(c.arg(2), c.undefined(), [directory])? } else { c.null() }
+        let remote = core.napi.js_truthy(c.env, node)?
+        let key = if remote { board_cat(c, [c.get(node, "nodeId")?, c.string(":")?, id])? } else { id }
+        let status = c.get(row, "status")?
+        let kind = pref_get(c, status, "type")?
+        let seen = core.napi.js_type(c.env, status)? != .Undefined
+        for name in ["unknown", "unreachable", "refused"] {
+            if core.napi.js_is(c.env, kind, name)? { seen = false }
+        }
+        if seen { let _ = c.method(known, "add", [key])? }
+        let waiting = core.napi.js_is(c.env, kind, "waiting")?
+        let busy = core.napi.js_is(c.env, kind, "busy")?
+        if waiting { let _ = c.method(held, "add", [key])? }
+        if busy { let _ = c.method(live, "set", [key, c.arg(1)])? }
+        let report = c.get(row, "report")?
+        let updated = c.get(row, "updated")?
+        if core.napi.js_truthy(c.env, report)? {
+            let result = pool_fields(c, report, ["state", "at"])?
+            let text = c.get(report, "summary")?
+            if dispatch_flag(c, report, "question")? { text = board_cat(c, [text, c.string(" Question: ")?, c.get(report, "question")?])? }
+            c.set(result, "text", text)?
+            let _ = c.method(reports, "set", [key, result])?
+        } else if remote && seen && !waiting && !busy && core.napi.js_type(c.env, updated)? != .Undefined {
+            let result = c.object()?
+            c.set(result, "state", c.string("done")?)?
+            c.set(result, "at", updated)?
+            c.set(result, "text", board_cat(c, [c.string("Its turn ended. Its report is kept on its machine: read session.messages with sessionId ")?, id, c.string(".")?])?)?
+            let _ = c.method(reports, "set", [key, result])?
+        }
+    }
+    let out = c.object()?
+    c.set(out, "live", live)?
+    c.set(out, "held", held)?
+    c.set(out, "known", known)?
+    c.set(out, "reports", reports)?
+    out
+}
+
+priv fn board_split(c: Call, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let slash = c.method(id, "indexOf", [c.string("/")?])?
+    let ref = c.object()?
+    let squad = c.method(id, "slice", [c.number(0.0)?, slash])?
+    c.set(ref, "poolId", c.method(c.arg(3), "storedId", [squad])?)?
+    c.set(ref, "key", c.method(id, "slice", [c.number(board_num(c, slash)? + 1.0)?])?)?
+    ref
+}
+
+priv fn board_machine(c: Call, item: u64, ref: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !dispatch_flag(c, item, "machine")? || !dispatch_flag(c, item, "sessionId")? { return c.null() }
+    if !core.napi.js_truthy(c.env, ref)? {
+        return dispatch_default(c, c.method(c.arg(3), "node", [c.get(item, "sessionId")?])?, c.null())?
+    }
+    let tasks = c.method(c.arg(3), "tasks", [c.get(ref, "poolId")?])?
+    if !core.napi.js_truthy(c.env, tasks)? { return c.null() }
+    for i in 0..other_length(c, tasks)? {
+        let task = core.napi.js_at(c.env, tasks, i.to_u32())?
+        if !core.napi.js_same(c.env, c.get(task, "key")?, c.get(ref, "key")?)? { continue }
+        let attempt = c.get(task, "attempt")?
+        if core.napi.js_truthy(c.env, attempt)? {
+            return dispatch_default(c, pref_get(c, c.get(attempt, "placed")?, "nodeId")?, c.null())?
+        }
+        let history = c.get(task, "history")?
+        if !core.napi.js_truthy(c.env, history)? { return c.null() }
+        return dispatch_default(c, pref_get(c, c.method(history, "at", [c.number(-1.0)?])?, "machineId")?, c.null())?
+    }
+    c.null()
+}
+
+priv fn board_count(c: Call, counts: u64, ref: u64, amount: f64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let key = c.text(c.get(ref, "poolId")?)?
+    c.set(counts, key, c.number(board_num(c, c.get(counts, key)?)? + amount)?)?
+}
+
+pub fn board_user(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let board = c.arg(1)
+    let lists = c.arg(2)
+    let items = c.get(board, "items")?
+    let result = c.object()?
+    c.set(result, "sessionId", c.arg(0))?
+    for field in ["complete", "unread", "spend"] { c.set(result, field, c.get(board, field)?)? }
+    let waiting = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [pref_get(c, lists, "waiting")?])?
+    let sections = c.object()?
+    let counts = c.object()?
+    let tokens = c.object()?
+    let pending: Vec<u64> = []
+    let asks: Vec<u64> = []
+    let asking: f64 = 0.0
+    let runs = core.napi.js_truthy(c.env, pref_get(c, lists, "runs")?)?
+    let groups = c.object()?
+    for name in ["stuck", "agents", "finished", "runs"] { c.set(groups, name, core.napi.js_list(c.env, [])?)? }
+    for i in 0..other_length(c, items)? {
+        let item = core.napi.js_at(c.env, items, i.to_u32())?
+        let task = pool_is(c, item, "kind", "task")?
+        let run = pool_is(c, item, "kind", "run")?
+        let working = pool_is(c, item, "state", "working")?
+        let decision = pool_is(c, item, "state", "needs decision")?
+        if run && decision { asking += 1.0 }
+        let ref = if task { board_split(c, c.get(item, "id")?)? } else { c.null() }
+        if task && dispatch_flag(c, item, "tokens")? { board_count(c, tokens, ref, board_num(c, c.get(item, "tokens")?)?)? }
+        let session = c.get(item, "sessionId")?
+        let active = core.napi.js_truthy(c.env, session)?
+        let cause = pref_get(c, c.get(item, "cause")?, "code")?
+        let held = core.napi.js_is(c.env, cause, "asksInSession")?
+        if !held && task && working && active {
+            let node = board_machine(c, item, ref)?
+            let key = if core.napi.js_truthy(c.env, node)? { board_cat(c, [node, c.string(":")?, session])? } else { session }
+            held = core.napi.js_truthy(c.env, c.call(c.get(c.arg(3), "isHeld")?, c.undefined(), [key])?)?
+        }
+        if held || (active && track_has(c, waiting, session)? && (!task || decision || working)) {
+            if active && held {
+                let ask = pool_fields(c, item, ["sessionId", "title"])?
+                c.set(ask, "nodeId", board_machine(c, item, ref)?)?
+                asks.push(ask)
+            }
+            if active && task {
+                let entry = pool_fields(c, ref, ["poolId"])?
+                c.set(entry, "sessionId", session)?
+                c.set(entry, "running", c.boolean(working))?
+                pending.push(entry)
+            }
+            continue
+        }
+        if run && decision { continue }
+        let stuck = pool_is(c, item, "state", "stopped")? || dispatch_flag(c, item, "stuck")? ||
+            core.napi.js_is(c.env, cause, "correctionLimit")? || core.napi.js_is(c.env, cause, "machineSilent")?
+        if task && !stuck { continue }
+        let name = if stuck { "stuck" } else if working || decision || pool_is(c, item, "state", "ready")? ||
+            pool_is(c, item, "state", "planned")? { "agents" } else if run && runs { "runs" } else { "finished" }
+        let _ = c.method(c.get(groups, name)?, "push", [item])?
+        if task { board_count(c, counts, ref, 1.0)? }
+    }
+    for name in ["stuck", "agents", "finished", "runs"] {
+        if name == "runs" && !runs { continue }
+        let group = c.method(c.get(groups, name)?, "sort", [c.get(c.arg(3), "newest")?])?
+        let default_size = match name { "stuck" => 6.0, "agents" => 12.0, _ => 10.0 }
+        let limit = dispatch_default(c, pref_get(c, lists, name)?, c.number(default_size)?)?
+        let total = other_length(c, group)?
+        let shown: Vec<u64> = []
+        for i in 0..total {
+            if i.to_f64() >= board_num(c, limit)? { break }
+            let item = core.napi.js_at(c.env, group, i.to_u32())?
+            let ref = if pool_is(c, item, "kind", "task")? { board_split(c, c.get(item, "id")?)? } else { c.null() }
+            let row = pool_fields(c, item, ["id", "kind", "title", "state", "since"])?
+            c.set(row, "cause", dispatch_default(c, c.get(item, "cause")?, c.null())?)?
+            c.set(row, "sessionId", c.get(item, "sessionId")?)?
+            c.set(row, "nodeId", board_machine(c, item, ref)?)?
+            c.set(row, "task", ref)?
+            shown.push(row)
+        }
+        let section = c.object()?
+        c.set(section, "total", c.number(total.to_f64())?)?
+        c.set(section, "more", c.boolean(total.to_f64() > board_num(c, limit)?))?
+        c.set(section, "items", core.napi.js_list(c.env, shown)?)?
+        c.set(sections, name, section)?
+    }
+    c.set(result, "asking", c.number(asking)?)?
+    c.set(result, "at", c.get(board, "at")?)?
+    c.set(result, "asks", core.napi.js_list(c.env, asks)?)?
+    c.set(result, "stuckTasks", counts)?
+    c.set(result, "waitingTasks", core.napi.js_list(c.env, pending)?)?
+    c.set(result, "squadTokens", tokens)?
+    c.set(result, "sections", sections)?
+    result
+}

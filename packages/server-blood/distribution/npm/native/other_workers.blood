@@ -1,0 +1,169 @@
+namespace core
+
+priv fn pool_independent(c: Call, item: u64, profile: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = dispatch_default(c, c.get(item, "worker")?, c.get(profile, "worker")?)?
+    dispatch_flag(c, item, "verifies")? || dispatch_flag(c, item, "legacyVerify")? || core.napi.js_is(c.env, name, "fresh")?
+}
+
+pub fn pool_worker(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if pool_independent(c, c.arg(0), c.arg(1))? { return c.undefined() }
+    dispatch_default(c, c.get(c.arg(0), "worker")?, c.get(c.arg(1), "worker")?)?
+}
+
+priv fn pool_binding_name(c: Call, item: u64, worker: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    dispatch_default(c, worker, dispatch_line(c, "@", c.get(item, "key")?)?)?
+}
+
+pub fn pool_resume(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let item = c.arg(0)
+    let profile = c.arg(1)
+    let rows = c.get(c.arg(2), "bindings")?
+    let worker = pool_worker(c)?
+    let result = c.object()?
+    c.set(result, "worker", worker)?
+    if dispatch_flag(c, item, "replyTo")? || !core.napi.js_truthy(c.env, rows)? { return result }
+    let continuing = pool_is(c, item, "providerRetry", "resume")? || dispatch_flag(c, item, "continueAfterQuestion")? || alarm_value(c, c.get(item, "phaseIndex")?)? > 0.0 ||
+        (dispatch_flag(c, item, "reworks")? && !pool_independent(c, item, profile)?)
+    if !core.napi.js_truthy(c.env, worker)? && !continuing { return result }
+    let name = pool_binding_name(c, item, worker)?
+    for i in 0..other_length(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        if !core.napi.js_same(c.env, c.get(row, "name")?, name)? { continue }
+        if !core.napi.js_same(c.env, c.get(row, "model")?, c.get(profile, "model")?)? { break }
+        if !dispatch_equal(c, c.arg(3), c.get(row, "target")?, c.get(profile, "target")?)? { break }
+        c.set(result, "afterIdleId", c.get(row, "idleId")?)?
+        for key in ["sessionId", "placed", "baseline"] { c.set(result, key, c.get(row, key)?)? }
+        break
+    }
+    result
+}
+
+priv fn pool_spent(c: Call, attempt: u64, total: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let base = c.get(attempt, "baseline")?
+    let unknown = dispatch_flag(c, attempt, "afterIdleId")? && !core.napi.js_truthy(c.env, base)?
+    let missing = unknown
+    let result = c.object()?
+    for key in ["tokens", "cost"] {
+        let current = pref_get(c, total, key)?
+        let delta: f64 = 0.0
+        if unknown || core.napi.js_type(c.env, current)? == .Undefined { missing = true }
+        else {
+            delta = core.napi.js_f64(c.env, current)? - alarm_value(c, pref_get(c, base, key)?)?
+            if delta < 0.0 { missing = true; delta = 0.0 }
+        }
+        c.set(result, key, c.number(delta)?)?
+    }
+    c.set(result, "missing", c.boolean(missing))?
+    result
+}
+
+pub fn pool_delta(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    pool_spent(c, c.arg(0), c.arg(1))?
+}
+
+priv fn pool_baseline(c: Call, usage: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, usage)? { return c.undefined() }
+    let baseline = c.object()?
+    let tokens: f64 = 0.0
+    for key in ["input", "output", "reasoning", "cacheRead", "cacheWrite"] {
+        tokens += core.napi.js_f64(c.env, c.get(usage, key)?)?
+    }
+    c.set(baseline, "tokens", c.number(tokens)?)?
+    c.set(baseline, "cost", c.get(usage, "cost")?)?
+    c.set(baseline, "missing", c.boolean(false))?
+    baseline
+}
+
+priv fn pool_charge(c: Call, item: u64, attempt: u64, base: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !dispatch_flag(c, attempt, "sessionId")? { return c.undefined() }
+    let spent = pool_spent(c, attempt, base)?
+    let past = c.get(item, "spent")?
+    let sum = c.object()?
+    for key in ["tokens", "cost"] {
+        c.set(sum, key, c.number(alarm_value(c, pref_get(c, past, key)?)? + alarm_value(c, c.get(spent, key)?)?)?)?
+    }
+    let missing = if core.napi.js_truthy(c.env, past)? { dispatch_flag(c, past, "missing")? } else { dispatch_flag(c, item, "sessionId")? }
+    c.set(sum, "missing", c.boolean(missing || dispatch_flag(c, spent, "missing")?))?
+    c.set(item, "spent", sum)?
+    spent
+}
+
+priv fn pool_rebind(c: Call, item: u64, attempt: u64, base: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if dispatch_flag(c, item, "replyTo")? { return }
+    let name = pool_binding_name(c, item, c.get(attempt, "worker")?)?
+    let rows = c.get(c.arg(0), "bindings")?
+    let kept: Vec<u64> = []
+    if core.napi.js_truthy(c.env, rows)? {
+        for i in 0..other_length(c, rows)? {
+            let row = core.napi.js_at(c.env, rows, i.to_u32())?
+            if !core.napi.js_same(c.env, c.get(row, "name")?, name)? { kept.push(row) }
+        }
+    }
+    if dispatch_flag(c, attempt, "sessionId")? && core.napi.js_truthy(c.env, c.arg(5))? {
+        let row = c.object()?
+        c.set(row, "name", name)?
+        c.set(row, "sessionId", c.get(attempt, "sessionId")?)?
+        c.set(row, "idleId", c.arg(5))?
+        for key in ["model", "target"] { c.set(row, key, c.get(c.get(attempt, "profile")?, key)?)? }
+        c.set(row, "placed", c.get(attempt, "placed")?)?
+        c.set(row, "baseline", base)?
+        kept.push(row)
+    }
+    c.set(c.arg(0), "bindings", core.napi.js_list(c.env, kept)?)?
+}
+
+pub fn pool_close(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let item = c.arg(1)
+    let attempt = c.get(item, "attempt")?
+    if !core.napi.js_truthy(c.env, attempt)? {
+        core.napi.js_throw(c.env, core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string("The task has no current worker")?])?)?
+        return c.undefined()
+    }
+    let base = pool_baseline(c, c.arg(4))?
+    let spent = pool_charge(c, item, attempt, base)?
+    pool_rebind(c, item, attempt, base)?
+    let placed = c.get(attempt, "placed")?
+    let machine = c.null()
+    if core.napi.js_truthy(c.env, placed)? {
+        machine = c.object()?
+        for key in ["nodeId", "name"] { c.set(machine, key, c.get(placed, key)?)? }
+    }
+    c.set(item, "machine", machine)?
+    c.set(item, "sessionId", c.get(attempt, "sessionId")?)?
+    c.set(item, "model", c.get(c.get(attempt, "profile")?, "model")?)?
+    c.set(item, "finishedAt", c.method(core.napi.js_global(c.env, "Date")?, "now", [])?)?
+    let row = c.object()?
+    c.set(row, "attempt", c.get(item, "attempts")?)?
+    for key in ["worker", "sessionId"] { c.set(row, key, c.get(attempt, key)?)? }
+    c.set(row, "machine", pref_get(c, placed, "name")?)?
+    c.set(row, "machineId", pref_get(c, placed, "nodeId")?)?
+    c.set(row, "model", c.get(item, "model")?)?
+    c.set(row, "startedAt", c.get(attempt, "claimedAt")?)?
+    c.set(row, "finishedAt", c.get(item, "finishedAt")?)?
+    c.set(row, "spent", spent)?
+    c.set(row, "context", c.arg(6))?
+    let reason = c.arg(3)
+    if core.napi.js_truthy(c.env, reason)? { reason = c.method(reason, "slice", [c.number(0.0)?, c.number(8000.0)?])? }
+    if !core.napi.js_truthy(c.env, reason)? { reason = c.get(item, "reason")? }
+    if !core.napi.js_truthy(c.env, reason)? { reason = c.get(item, "answer")? }
+    c.set(row, "reason", reason)?
+    let phases = c.get(item, "phases")?
+    let phase = c.undefined()
+    if core.napi.js_truthy(c.env, phases)? {
+        let index = alarm_value(c, c.get(item, "phaseIndex")?)?.to_u32()
+        phase = pref_get(c, core.napi.js_at(c.env, phases, index)?, "name")?
+    }
+    c.set(row, "phase", phase)?
+    c.set(row, "report", c.arg(2))?
+    c.set(row, "updates", c.get(attempt, "updates")?)?
+    c.set(row, "outcome", c.get(item, "outcome")?)?
+    c.set(row, "requestedHelp", c.get(attempt, "requestedHelp")?)?
+    let history = c.get(item, "history")?
+    if !core.napi.js_truthy(c.env, history)? {
+        history = core.napi.js_list(c.env, [])?
+        c.set(item, "history", history)?
+    }
+    let _ = c.method(history, "push", [row])?
+    let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "deleteProperty", [item, c.string("attempt")?])?
+    c.undefined()
+}

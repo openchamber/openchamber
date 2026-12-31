@@ -1,0 +1,6 @@
+584fab7e0a2e5efc2655fcf181f5949bf2fb506fbec0994c042cdf57b3ed277b  include/sherpa-onnx/c-api/c-api.h
+b247e711c6b90cb06ffc37548ce7aaffe1e1c30d7974831e3acd2f560afb74d7  include/phon/src/c-api.h
+845630c4cd7cdc7dd39abc982fb8288ec232202a4a3828259d73dfde89cc41a7  lib/liboc_espeak.so
+cf47be134d8917db2ad372d4630d08f8f78ac681a9b134eab36049af024de872  lib/liboc_piper.so
+4b3607aebd1784b26b6f9b20e4bd974c7ab8287043e4d095cb7d2cb40b5e566e  lib/libonnxruntime.so
+a90f21e18a473b0d026f8ad4ec8b01f1c4b4e78bb7f6e72aecc34b23f80de448  lib/libsherpa-onnx-c-api.so

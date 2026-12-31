@@ -1,0 +1,33 @@
+namespace core
+
+priv fn metadata_merge(c: Call, previous: u64, patch: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pairs = if core_record(c, previous)? { folder_object(c, "entries", [previous])? } else { core.napi.js_list(c.env, [])? }
+    if !core_record(c, patch)? { return folder_object(c, "fromEntries", [pairs])? }
+    let fields = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [pairs])?
+    for pair in folder_rows(c, folder_object(c, "entries", [patch])?)? {
+        let key = core.napi.js_at(c.env, pair, 0)?
+        let value = core.napi.js_at(c.env, pair, 1)?
+        if core.napi.js_type(c.env, value)? is .Null {
+            let _ = c.method(fields, "delete", [key])?
+            continue
+        }
+        if core_record(c, value)? { value = metadata_merge(c, c.method(fields, "get", [key])?, value)? }
+        let _ = c.method(fields, "set", [key, value])?
+    }
+    folder_object(c, "fromEntries", [fields])?
+}
+
+pub fn core_metadata_merge(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    metadata_merge(c, c.arg(0), c.arg(1))?
+}
+
+pub fn core_metadata_legacy(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(1)
+    if !core_record(c, c.arg(0))? { return c.null() }
+    for pair in folder_rows(c, folder_object(c, "entries", [c.arg(0)])?)? {
+        let key = c.method(core.napi.js_at(c.env, pair, 0)?, "trim", [])?
+        let item = core.napi.js_at(c.env, pair, 1)?
+        if event_text(c, key)? && core_record(c, item)? { let _ = c.method(rows, "set", [key, item])? }
+    }
+    rows
+}

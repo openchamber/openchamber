@@ -1,0 +1,7 @@
+account.highestSeen account_highest_seen call
+account.latestRows account_latest_rows call
+account.batchCommits account_batch_commits call
+account.deleteGuard account_delete_guard call
+account.retirement account_retirement call
+account.retireCandidate account_retire_candidate call
+account.remoteRecord account_remote_record call

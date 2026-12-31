@@ -1,0 +1,228 @@
+namespace oclinear
+
+priv fn user(v: std.json.Value) -> std.json.Value {
+    let id = text(v,"id")
+    if id == "" { return .Null }
+    let out = std.json.object()
+    out.push("id",.Str(id))
+    for k in ["name","displayName","email","avatarUrl"] { out.push(k,nullable(text(v,k))) }
+    out.finish()
+}
+priv fn organization(v: std.json.Value) -> std.json.Value {
+    let id = text(v,"id")
+    let name = text(v,"name")
+    if id == "" || name == "" { return .Null }
+    let out = std.json.object()
+    out.push("id",.Str(id))
+    out.push("name",.Str(name))
+    out.push("urlKey",nullable(text(v,"urlKey")))
+    out.finish()
+}
+priv fn workspace_id(v: std.json.Value) -> str {
+    let org = text(field(v,"organization"),"id")
+    let uid = text(field(v,"user"),"id")
+    fallback(text(v,"workspaceId"),fallback(org,if uid == "" { "legacy" } else { "user:$uid" }))
+}
+priv fn account(s: State, id: str) -> std.json.Value {
+    for row in s.accounts { if text(row,"workspaceId") == id { return row.clone() } }
+    .Null
+}
+priv fn save(mut s: State, entry: std.json.Value) {
+    let id = workspace_id(entry)
+    let next = put(entry,"workspaceId",.Str(id.clone()))
+    s.auth_changed = true
+    for i in 0..s.accounts.len() {
+        if text(s.accounts[i],"workspaceId") == id {
+            let _ = s.accounts.replace(i,move next) ?? .Null
+            return
+        }
+    }
+    s.accounts.push(next)
+}
+priv fn clear(mut s: State, id: str) {
+    let remaining: Vec<std.json.Value> = []
+    for row in s.accounts {
+        if text(row,"workspaceId") != id { remaining.push(row.clone()) }
+    }
+    s.accounts = move remaining
+    if s.active == id {
+        s.active = if s.accounts.is_empty() { "" } else { text(s.accounts[0],"workspaceId") }
+    }
+    s.auth_changed = true
+}
+
+priv fn document(raw: str) -> std.json.Value {
+    if raw.trim() == "" { parse("{}") } else { parse(raw) }
+}
+
+// Missing files are empty strings. The owner must distinguish failed reads.
+pub fn restore(auth: str, mapping_json: str, record_json: str, settings: str, env: str) -> State {
+    let s = State {
+        settings: document(settings), env: document(env),
+        mapping: document(mapping_json), records: document(record_json)
+    }
+    s.malformed_mapping = !s.mapping.is_object()
+    s.malformed_records = !s.records.is_object()
+    let doc = parse(auth)
+    let workspaces = field(doc,"workspaces")
+    let source: Vec<std.json.Value> = if workspaces.is_array() { rows(workspaces) } else { [doc.clone()] }
+    for item in source {
+        let token = text(item,"accessToken")
+        if token == "" { continue }
+        let entry = std.json.object()
+        entry.push("accessToken",.Str(token))
+        entry.push("refreshToken",nullable(text(item,"refreshToken")))
+        entry.push("tokenType",.Str(fallback(text(item,"tokenType"),"bearer")))
+        entry.push("scope",.Str(text(item,"scope")))
+        entry.push("user",user(field(item,"user")))
+        entry.push("organization",organization(field(item,"organization")))
+        entry.push("workspaceId",nullable(text(item,"workspaceId")))
+        for k in ["expiresAt","createdAt","authorizedAt"] {
+            let value = field(item,k)
+            if k == "authorizedAt" && (value.as_u64() ?? 0) == 0 { value = field(item,"createdAt") }
+            entry.push(k,if value.is_number() { value } else { .Null })
+        }
+        let row = entry.finish()
+        let id = workspace_id(row)
+        if !account(s,id).is_null() { s.auth_changed = true; continue }
+        if flag(item,"current") && s.active == "" { s.active = id.clone() }
+        else if flag(item,"current") { s.auth_changed = true }
+        s.accounts.push(put(row,"workspaceId",.Str(id)))
+    }
+    if s.active == "" && !s.accounts.is_empty() {
+        s.active = text(s.accounts[0],"workspaceId")
+        s.auth_changed = true
+    }
+    if !workspaces.is_array() && !s.accounts.is_empty() { s.auth_changed = true }
+    s
+}
+
+// Private storage only. An empty result means unlink linear-auth.json.
+pub fn auth_document(s: State) -> str {
+    if s.accounts.is_empty() { return "" }
+    let entries: Vec<std.json.Value> = []
+    for row in s.accounts { entries.push(put(row,"current",.Bool(text(row,"workspaceId") == s.active))) }
+    one("workspaces",list(entries)).encode()
+}
+
+pub enum Write {
+    Auth(str)
+    RemoveAuth
+    Mapping(str)
+    SessionStatus(str)
+    SessionComments(bool)
+}
+
+// Commit before returning the HTTP response, even for failed operations:
+// a 401 can evict credentials and a saved mapping can outlive a team lookup.
+pub fn flush(mut s: State, write: Write -> bool, send: Request -> Response) -> bool {
+    if s.auth_changed {
+        let doc = auth_document(s)
+        let cmd: Write = if doc == "" { .RemoveAuth } else { .Auth(doc) }
+        if !write(cmd) { return false }
+        auth_saved(mut s,send)
+    }
+    if s.mapping_changed {
+        if !write(.Mapping(s.mapping.encode())) { return false }
+        s.mapping_changed = false
+    }
+    if s.records_changed {
+        if !write(.SessionStatus(s.records.encode())) { return false }
+        s.records_changed = false
+    }
+    if s.preferences_changed {
+        if !write(.SessionComments(flag(s.settings,"linearSessionComments"))) { return false }
+        s.preferences_changed = false
+    }
+    true
+}
+
+priv fn public_status(s: State, generic: bool) -> Reply {
+    let active = account(s,s.active)
+    if active.is_null() { return offline() }
+    let accounts: Vec<std.json.Value> = []
+    let current: std.json.Value = .Null
+    for row in s.accounts {
+        let org = field(row,"organization")
+        let who = field(row,"user")
+        let is_current = text(row,"workspaceId") == s.active
+        let item = std.json.object()
+        item.push("id",field(row,"workspaceId"))
+        item.push("name",field(org,"name"))
+        item.push("current",.Bool(is_current))
+        item.push("authorizedAt",field(row,"authorizedAt"))
+        if !generic { item.push("urlKey",field(org,"urlKey")) }
+        item.push("user",if generic { person(who,true,false) } else { who })
+        let entry = item.finish()
+        if is_current { current = entry.clone() }
+        accounts.push(entry)
+    }
+    let out = std.json.object()
+    out.push("connected",.Bool(true))
+    if generic {
+        out.push("account",current)
+        out.push("accounts",list(accounts))
+    } else {
+        out.push("user",field(active,"user"))
+        out.push("organization",field(active,"organization"))
+        if text(active,"scope") != "" { out.push("scope",field(active,"scope")) }
+        out.push("workspaces",list(accounts))
+    }
+    Reply { body: out.finish().encode() }
+}
+
+priv fn activate(mut s: State, input: std.json.Value, generic: bool) -> Reply fails { Failure } {
+    let key = if generic { "accountId" } else { "organizationId" }
+    let id = text(input,key)
+    if id == "" { fail .Invalid("$key is required") }
+    if account(s,id).is_null() {
+        if generic { return error_reply(404,"Account not found","ACCOUNT_NOT_FOUND") }
+        return error_reply(404,"Linear workspace not found","")
+    }
+    s.active = id
+    s.auth_changed = true
+    public_status(s,generic)
+}
+priv fn disconnect(mut s: State, generic: bool, send: Request -> Response) -> Reply {
+    let id = s.active.clone()
+    let row = account(s,id)
+    let refresh = text(row,"refreshToken")
+    let token = fallback(refresh,text(row,"accessToken"))
+    if token != "" {
+        let hint = if refresh == "" { "access_token" } else { "refresh_token" }
+        let _ = send(form_request("revoke","token=${escape(token)}&token_type_hint=$hint"))
+    }
+    clear(mut s,id)
+    Reply { body: if generic { r#"{"removed":true}"# } else { r#"{"success":true,"removed":true}"# } }
+}
+priv fn identity(token: str, send: Request -> Response) -> std.json.Value fails { Failure } {
+    let data = graphql(token,"{ viewer { id name displayName email avatarUrl } organization { id name urlKey } }",.Null,send)?
+    let who = user(field(data,"viewer"))
+    if who.is_null() { fail .Remote("Linear GraphQL response did not include a viewer") }
+    put(one("user",who),"organization",organization(field(data,"organization")))
+}
+priv fn status(mut s: State, generic: bool, send: Request -> Response) -> Reply fails { Failure } {
+    poll(mut s,send)
+    let id = s.active.clone()
+    let token = valid_token(mut s,id,send)?
+    let info = identity(token,send) catch {
+        Failure.Offline => { clear(mut s,id); return public_status(s,generic) },
+        Failure.User(_) => return public_status(s,generic),
+        Failure.Remote(_) => return public_status(s,generic),
+        Failure.Invalid(_) => return public_status(s,generic),
+    }
+    let row = put(account(s,id),"user",field(info,"user"))
+    save(mut s,put(row,"organization",field(info,"organization")))
+    public_status(s,generic)
+}
+
+pub fn host_account(s: State) -> str {
+    let row = account(s,s.active)
+    let who = field(row,"user")
+    let label = fallback(text(who,"name"),fallback(text(who,"displayName"),text(field(row,"organization"),"name")))
+    put(one("connected",.Bool(!row.is_null())),"label",.Str(label)).encode()
+}
+pub fn host_access_token(mut s: State, send: Request -> Response) -> Option<str> {
+    let id = s.active.clone()
+    .Some(valid_token(mut s,id,send) ?? return .None)
+}

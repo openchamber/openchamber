@@ -1,0 +1,110 @@
+namespace server
+
+// Turning a task on, off, or editing one that already belongs to this device.
+// The request never selects the device: it is the one signed in here.
+priv fn here_edit(project: ocschedule.Project, scope: ocschedule.Scope, context: ocschedule.Context,
+    id: str, input: std.json.Value) -> Option<PausedEdit> {
+    if !safe_id(id) || id.len() > 200 || !context.loops.is_empty() { return .None }
+    let rows = project.config.get("scheduledTasks") ?? (std.json.Value.parse("[]") ?? return .None)
+    if !rows.is_array() || rows.len() > 200 { return .None }
+    let old = std.json.Value.Null
+    for i in 0..rows.len() {
+        let task = rows.at_view(i)?
+        if field_text(task,"id") != id { continue }
+        if !old.is_null() { return .None }
+        old = task.to_owned()
+    }
+    let ctx = context.clone()
+    let task = old.clone()
+    if !input.is_null() {
+        task = input.get("task") ?? return .None
+        let execution = queue_value(task,"execution")
+        if !paused_fields(task,"id name enabled execution schedule state targetSessionId runsOn syncEnabled") ||
+            !paused_fields(execution,"agent modelID prompt providerID useDefaults variant") ||
+            !paused_fields(queue_value(task,"schedule"),"cron date kind time times timezone weekdays") ||
+            !queue_value(task,"enabled").is_bool() || (old.is_null() && rows.len() >= 200) { return .None }
+        // Runs here need an existing session. This host creates none.
+        if queue_flag(task,"enabled") && here_session(input).is_none() { return .None }
+        if task.get_view("id").is_some() {
+            if field_text(task,"id") != id { return .None }
+        } else {
+            if !old.is_null() { return .None }
+            ctx.fresh_id = id.clone()
+        }
+    } else if old.is_null() { return .None }
+    let model = schedule_model(queue_value(task,"execution"))?
+    let candidate = project.clone()
+    let step = candidate.edit_here(scope,ctx,id,input)
+    if step.reply.status != 200 || !project.storage_change(candidate,step.effect,ctx) { return .None }
+    if step.effect is .Cancel(key) { if key.id != id || key.project != project.id { return .None } }
+    let action = if input.is_null() { "schedule.delete" } else if old.is_null() { "schedule.create" } else { "schedule.update" }
+    .Some(PausedEdit { action,model,candidate,step })
+}
+
+// The session a task would send to once it is on. None for every other edit.
+priv fn here_session(input: std.json.Value) -> Option<str> {
+    let task = input.get_view("task")?
+    if !queue_flag(task,"enabled") { return .None }
+    let session = field_text(task,"targetSessionId")
+    if !safe_id(session) || !session.starts_with("ses_") || session.len() <= 4 { return .None }
+    .Some(session)
+}
+
+priv fn here_consent(config:Access, view:ScheduleView, candidate:ocschedule.Project, id:str) -> Option<ScheduleConsent> {
+    let rows = candidate.config.get("scheduledTasks") ?? return .None
+    for i in 0..rows.len() {
+        let task = rows.at(i) ?? return .None
+        if field_text(task,"id") == id && queue_flag(task,"enabled") {
+            return .Some(consent_for(config.root,view.permit.target,view.scope.device,task,view.scope.access.now))
+        }
+    }
+    .None
+}
+
+priv fn here_publish(config:Access, mut host:OwnedHost, bearer:str, grant:ScheduleAdmission,
+    id:str, input:std.json.Value) -> Option<http.Response>
+    needs { CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
+        ocsessionmembership.Wire, ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let view = grant.view
+    let target = view.permit.target
+    let edit = here_edit(view.base.project,view.scope,view.context,id,input)?
+    if target.action != edit.action || target.model != edit.model || !(grant.event.origin is .Window) ||
+        !schedule_still_current(config,mut host,bearer,grant) { return .None }
+    let cursor = host.policy_cursor.clone()
+    let issuer = host.window_issuer[0].clone()
+    let response: Option<http.Response> = host.queue.with_mutex { mut q =>
+        if !queue_ready(q,config) { return .None }
+        // A run in progress keeps its task. Its message may have been sent.
+        if queue_value(view.base.project.config,"nativeScheduleClaims").get_view(id).is_some() { return .Some(problem(409,"Task already queued")) }
+        // One that waits unsent without a claim ends in the next pass.
+        for run in queue_runs(q) { if run.key.id == id && queue_uncertain(q,run) { return .Some(problem(409,"Task already queued")) } }
+        let .Ok(proof) = schedule_writer(config,target,view.source,view.scope) else { return .None }
+        provide { PausedGuard(config,cursor,issuer,bearer,grant) } {
+            // Turning on records the permission first and turning off ends it
+            // first. If this stops halfway, the task does not run.
+            let raw = consent_raw(config) ?? return .Some(problem(503,"Schedule write failed"))
+            let next = consent_replace(raw,target.project,id,here_consent(config,view,edit.candidate,id))
+            if !consent_write(config,raw,next) { return .Some(problem(503,"Schedule write failed")) }
+            let result = ocprojectstore.commit_import(view.source,view.scope,view.base,edit.candidate,edit.step.effect,proof)
+            if result.status != 200 {
+                // The project can be saved all the same. The old permission
+                // returns only when the file is still the one from before.
+                if ocprojectstore.load(view.source,view.scope) is .Ok(after) {
+                    if after.same_revision(view.base) { let _ = consent_write(config,next,raw) }
+                }
+                return .Some(problem(result.status,"Schedule write failed"))
+            }
+            .Some(json(200,edit.step.reply.json.clone()))
+        }
+    }
+    // The next pass arms what the project now says. Nothing old may fire first.
+    let kept: Vec<ocschedule.Alarm> = []
+    for alarm in host.alarms {
+        // An edit that keeps a slot that waits for its chat keeps its timer too.
+        if alarm.key.id != id || here_session(input).is_some() && edit.candidate.stored_slot(id) == alarm.due { kept.push(alarm.clone()) }
+    }
+    host.alarms = kept
+    host.schedule_ready = false
+    host.sender_due = 0
+    move response
+}

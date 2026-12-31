@@ -1,0 +1,283 @@
+namespace server
+
+priv const NATIVE_WAITS: str = "native-waits-v1.json"
+
+@derive(std.Json)
+priv struct RetiredAutomation {
+    pub session: str,
+    pub token: str,
+    pub automation: str,
+}
+
+@derive(std.Json)
+priv struct OwnedWaitFile {
+    pub version: u64,
+    pub owner: str,
+    pub machine: str,
+    pub runtime: str,
+    pub project: str,
+    pub directory: str,
+    pub journal: str,
+    pub retired: Vec<RetiredAutomation>,
+}
+
+priv struct OwnedWait {
+    original: str,
+    file: OwnedWaitFile,
+    journal: ocwait.Journal,
+    retry: Map<str, u64> = Map.new(),
+    broken: bool = false,
+}
+
+priv fn waits_bound(file: OwnedWaitFile, t: ocauthority.Scope) -> bool {
+    file.version == 1 && file.owner == t.owner && file.machine == t.machine && file.runtime == t.runtime &&
+        file.project == t.project && file.directory == t.directory
+}
+
+// Under the current policy lease. Never return to the web input, even if
+// the last wait was deleted. An uncertain rename stops this writer.
+priv fn waits_save(config: Access, mut state: OwnedWait, move next: ocwait.Journal) -> bool
+    needs { ochandoff.Channel, std.sys.Fs, std.os.Libc } {
+    if state.broken || !valid_profile(config) || !ochandoff.live() { return false }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    if !writer_dir(config, dir) { return false }
+    let candidate = state.file.clone()
+    let pending = next.pending()
+    for item in state.journal.pending() {
+        if item.automation.is_empty() { continue }
+        let kept = false
+        for row in pending { if row.automation == item.automation { kept = true } }
+        if !kept {
+            candidate.retired.push(RetiredAutomation { session: item.session.clone(), token: item.token.clone(),
+                automation: item.automation.clone() })
+        }
+    }
+    candidate.journal = next.encode()
+    let raw = std.json.encode(candidate)
+    if !ochandoff.live() || !checkpoint(dir, config, NATIVE_WAITS, state.original, raw) {
+        state.broken = true
+        return false
+    }
+    state.original = move raw
+    state.file = move candidate
+    state.journal = move next
+    true
+}
+
+priv fn waits_open(config: Access, writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>) -> Option<OwnedWait>
+    needs { ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let permit = writer.with_mutex({ mut _host => owned_admit(config,"wait.import") })?
+    let t = permit.target
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+    defer dir.close_quiet()
+    if !writer_dir(config, dir) { return .None }
+    let raw = result_raw(dir, NATIVE_WAITS)?
+    let waits = ""
+    let pulls = ""
+    let file = if raw.is_empty() {
+        waits = result_raw(dir, "extension-waits.json")?
+        pulls = result_raw(dir, "pr-watch.json")?
+        let imported = ocwait.from_web(t.project, if waits.is_empty() { .None } else { .Some(waits.clone()) },
+            if pulls.is_empty() { .None } else { .Some(pulls.clone()) })?
+        OwnedWaitFile { version: 1, owner: t.owner.clone(), machine: t.machine.clone(), runtime: t.runtime.clone(),
+            project: t.project.clone(), directory: t.directory.clone(), journal: imported.encode(), retired: [] }
+    } else {
+        if !answer_unique(std.json.Value.parse(raw) ?? return .None) { return .None }
+        std.json.decode<OwnedWaitFile>(raw) ?? return .None
+    }
+    if !waits_bound(file, t) { return .None }
+    let journal = ocwait.Journal.decode(t.project, file.journal)?
+    let sessions: Vec<str> = []
+    if journal.guest_waits() is .Some(envelope) {
+        let doc = std.json.Value.parse(envelope) ?? return .None
+        let .List(rows) = doc.get("waits") ?? .Null else { return .None }
+        for i in 0..rows.len() {
+            let row = rows[i].clone()
+            let id = field_text(row, "sessionID")
+            if field_text(row, "directory") != config.root || !safe_id(id) { return .None }
+            if !sessions.contains(id) { sessions.push(id.clone()) }
+        }
+    }
+    for row in journal.pending() {
+        if row.directory != config.root || !safe_id(row.session) { return .None }
+        if !sessions.contains(row.session) { sessions.push(row.session.clone()) }
+    }
+    let leases: Vec<ocauthority.Lease> = [permit.lease.clone()]
+    let targets: Vec<ocauthority.Scope> = [t.clone()]
+    if raw.is_empty() {
+        if sessions.len() > 31 { return .None }
+        for id in sessions {
+            let member = writer.with_mutex({ mut _host => owned_admit(config,"wait.import",id) })?
+            if !waits_bound(file, member.target) { return .None }
+            let row = owned_session(config,writer,member)?
+            if row.archived { return .None }
+            targets.push(member.target.clone())
+            leases.push(member.lease.clone())
+        }
+    }
+    let next = journal.clone()
+    if !next.resume(machine_time()) { return .None }
+    writer.with_mutex { mut _host =>
+        defer ochandoff.finish()
+        if targets.len() > 1 {
+            if ocauthority.current_all(leases, targets, ochandoff.lookup_all(targets)) != .Allowed ||
+                owned_project(config) != .Some(t.project.clone()) { return .None }
+        } else if !owned_current(config, permit) { return .None }
+        if raw.is_empty() && (result_raw(dir, "extension-waits.json") != .Some(waits.clone()) ||
+            result_raw(dir, "pr-watch.json") != .Some(pulls.clone())) { return .None }
+        let state = OwnedWait { original: raw.clone(), file: file.clone(), journal: journal.clone() }
+        let updated = next.clone()
+        if !waits_save(config,mut state,move updated) { return .None }
+        .Some(move state)
+    }
+}
+
+priv fn owned_wait_http(config: Access, writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, req: http.Request) -> http.Response
+    needs { ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, OwnedDispatchContext } {
+    let op: ocwait.Op = match req.route_id {
+        310 => .GetWaits, 311 => .DeleteWaits, 312 => .GetPulls, 313 => .DeletePulls,
+        _ => return problem(404, "Not found"),
+    }
+    let deleting = op == .DeleteWaits || op == .DeletePulls
+    let id = if deleting { req.param(0) ?? return problem(400, "Invalid session") } else { "" }
+    let .Some(params) = parameters(req) else { return problem(400, "Invalid wait query") }
+    let input = std.json.object()
+    for (name, value) in params {
+        if !deleting || name != (if op == .DeleteWaits { "waitId" } else { "url" }) || value.trim().is_empty() {
+            return problem(400, "Invalid wait query")
+        }
+        input.push(name, .Str(value.clone()))
+    }
+    let denied = problem(403, "Access denied")
+    let admitted: Option<(Permission,str)> = writer.with_mutex { mut host =>
+        if host.waits.is_empty() || host.waits[0].broken { return .None }
+        let dispatch = owned_dispatch_current(config,req)?
+        let permit = owned_admit(config, if deleting { "wait.delete" } else { "wait.list" }, id)?
+        .Some((permit,dispatch))
+    }
+    let .Some((permit,dispatch)) = admitted else { return denied }
+    if deleting && owned_session(config,writer,permit).is_none() { return denied }
+    let args = input.finish()
+    writer.with_mutex { mut host =>
+        if owned_dispatch_current(config,req) != .Some(dispatch.clone()) { return problem(403,"Access denied") }
+        owned_wait_apply(config,mut host.waits[0],permit,op,args,deleting)
+    }
+}
+
+priv fn owned_wait_apply(config: Access, mut state: OwnedWait, permit: Permission, op: ocwait.Op, input: std.json.Value,
+    deleting: bool) -> http.Response needs { ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let denied = problem(403,"Access denied")
+    if !waits_bound(state.file,permit.target) || state.broken { return denied }
+    defer ochandoff.finish()
+    if !owned_current(config, permit) { return denied }
+    let candidate = state.journal.clone()
+    let reply = candidate.apply(owned_dispatch(permit, .Human), op, input, ocwait.Context {})
+    if state.broken || (deleting && reply.status == 200 && !waits_save(config, mut state, move candidate)) {
+        return problem(503, "Wait store unavailable")
+    }
+    json(reply.status, reply.json.clone())
+}
+
+priv fn owned_post(config: Access, permit: Permission, body: str) -> u16 needs { ochandoff.Channel, std.os.Libc, std.sys.Fs, http.Client } {
+    let session = permit.target.session
+    let .Some(req) = owned_request(config, permit, "/api/session/$session/synthetic", .Some(body.clone())) else { return 0 }
+    if !valid_profile(config) || !ochandoff.live() { return 0 }
+    let reply = opencode_execute(req) ?? return 0
+    reply.status
+}
+
+priv layer AlarmPermit(config:Access,permit:Permission): DispatchGate
+    needs { ochandoff.Channel,std.sys.Fs,std.os.Libc } {
+    fn current() -> bool {
+        defer ochandoff.finish()
+        owned_current(config,permit)
+    }
+}
+
+priv fn owned_wait_tick(config: Access, writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, now: u64)
+    needs { ocorchestrator.Native, ocrepo.Native, FetchNative, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    let items: Vec<ocwait.Pending> = writer.with_mutex { mut host =>
+        if host.waits.is_empty() || host.waits[0].broken { return [] }
+        host.waits[0].journal.pending()
+    }
+    for item in items {
+        let admitted = writer.with_mutex { mut host => wait_delivery(config,mut host.waits[0],item,now) }
+        let .Some(permit) = admitted else { continue }
+        let .Some(row) = owned_session(config,writer,permit) else { continue }
+        if item.source == "alarm" && !item.waking && !row.archived {
+            if item.directory != permit.target.directory || item.directory != config.root { continue }
+            let .Some(peer) = permit.peer else { continue }
+            let child = config.clone()
+            child.upstream = peer.port
+            child.upstream_auth = peer.authorization.clone()
+            let reads = writer.with_mutex { mut host => host.waits[0].journal.alarm_reads(item.token) }
+            let (members,available) = provide { AlarmPermit(config,permit) } {
+                alarm_observe(child,item.session,reads)
+            }
+            let fired = writer.with_mutex { mut host =>
+                defer ochandoff.finish()
+                if host.waits.is_empty() || host.waits[0].broken || !waits_bound(host.waits[0].file,permit.target) ||
+                    !owned_current(config,permit) { return false }
+                let candidate = host.waits[0].journal.clone()
+                let matched = candidate.alarm(owned_dispatch(permit,.Hub),item.token,members,available)
+                if candidate.encode() == host.waits[0].journal.encode() { return false }
+                waits_save(config,mut host.waits[0],move candidate) && matched
+            }
+            if !fired { return }
+        }
+        writer.with_mutex { mut host => wait_deliver(config,mut host.waits[0],item,permit,row) }
+        return
+    }
+    pull_poll(config,writer,items,now)
+}
+
+priv fn wait_delivery(config: Access, mut state: OwnedWait, item: ocwait.Pending, now: u64) -> Option<Permission>
+    needs { ochandoff.Channel, std.sys.Fs, std.os.Libc } {
+    if state.broken || (!item.waking && item.source != "timer" && item.source != "alarm") || item.due > now ||
+        (state.retry.lookup(item.token) ?? 0) > now { return .None }
+    state.retry.insert(item.token.clone(),now + 5000)
+    owned_admit(config,"wait.deliver",item.session)
+}
+
+priv fn wait_deliver(config: Access, mut state: OwnedWait, item: ocwait.Pending, permit: Permission, row: DispatchSession)
+    needs { ocrepo.Native, FetchNative, ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+        if state.broken || !waits_bound(state.file, permit.target) { return }
+        let scope = owned_dispatch(permit, .Hub)
+        let candidate = state.journal.clone()
+        if row.archived {
+            let .Some(removal) = owned_admit(config, "wait.delete", item.session) else { return }
+            if !waits_bound(state.file, removal.target) { return }
+            defer ochandoff.finish()
+            if owned_current(config, removal) && candidate.deleted(owned_dispatch(removal, .Hub)) {
+                let _ = waits_save(config, mut state, move candidate)
+            }
+            return
+        }
+        let stamp: Option<CardStamp> = .None
+        if item.source == "pr" {
+            stamp = .Some(local_pull_stamp(config,item) ?? return)
+        }
+        let message = "msg_${std.enc.hex_str(std.sys.Random.bytes(16) ?? return)}"
+        let .Some(post) = candidate.tick(scope, item.token, message) else { return }
+        {
+            defer ochandoff.finish()
+            if !owned_current(config, permit) || !waits_save(config, mut state, move candidate) { return }
+        }
+        let dispatch = std.enc.hex_str(std.sys.Random.bytes(16) ?? return)
+        let policy = owned_observation(config,"wait.deliver",post.session) ?? return
+        let batch = issuer_bridge_wake(config,state,post,dispatch,policy) ?? return
+        if batch.event.policy.scope != permit.target { return }
+        let status = {
+            defer ochandoff.finish()
+            if !owned_current(config, permit) || (stamp is .Some(s) &&
+                (!owned_pull_current(state.journal,item,s) || !card_valid(config,s))) { return }
+            owned_post(config, permit, post.json)
+        }
+        defer ochandoff.finish()
+        if !owned_current(config, permit) { return }
+        let done = state.journal.clone()
+        if done.ack(scope, post, status) && waits_save(config, mut state, move done) {
+            let _ = state.retry.remove(item.token)
+        }
+}

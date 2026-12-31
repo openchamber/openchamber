@@ -1,0 +1,131 @@
+namespace core
+
+pub fn forge_flags(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let permissions = forge_field(c, c.arg(0), "permissions")?
+    let result = c.object()?
+    if core.napi.js_is(c.env, c.arg(1), "gitea")? {
+        let push = forge_field(c, permissions, "push")?
+        if core.napi.js_type(c.env, push)? is .Bool { c.set(result, "branchWriteAccess", push)? }
+    } else {
+        let branch = core.napi.js_is(c.env, c.arg(1), "branch")?
+        let minimum = if branch { 30.0 } else { 15.0 }
+        for section in ["project_access", "group_access"] {
+            let level = forge_field(c, forge_field(c, permissions, section)?, "access_level")?
+            if !forge_integer(c, level)? { continue }
+            let allowed = core.napi.js_f64(c.env, level)? >= minimum
+            c.set(result, if branch { "branchWriteAccess" } else { "writeAccess" }, c.boolean(allowed))?
+            if allowed { break }
+        }
+    }
+    result
+}
+
+priv fn forge_invalid_write(c: Call, message: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_throw(c.env, c.call(c.arg(4), c.undefined(), [c.string(message)?])?)?
+}
+
+pub fn forge_normalize_write(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let target = c.get(c.arg(2), "target")?
+    if !core.napi.js_truthy(c.env, c.get(target, "number")?)? { forge_invalid_write(c, "target number is required")? }
+    let key = c.text(c.arg(0))?
+    let value = c.call(c.arg(3), c.undefined(), [c.get(c.arg(1), key)?])?
+    if key == "base" {
+        if !core.napi.js_truthy(c.env, value)? || core.napi.js_f64(c.env, c.get(value, "length")?)? > 256.0 {
+            forge_invalid_write(c, "base is required and must fit 256 characters")?
+        }
+    } else {
+        if !core.napi.js_truthy(c.env, forge_match(c, value, "^[0-9a-f]{40}$")?)? {
+            forge_invalid_write(c, "expectedHeadSha is required and must be a 40-character lowercase hex SHA")?
+        }
+        let sha = c.get(target, "headSha")?
+        if !(core.napi.js_type(c.env, sha)? is .Undefined) && !core.napi.js_same(c.env, sha, value)? {
+            forge_invalid_write(c, "expectedHeadSha does not match the target head")?
+        }
+    }
+    let result = c.object()?
+    let digest = c.object()?
+    c.set(result, key, value)?
+    c.set(digest, key, value)?
+    c.set(result, "digest", digest)?
+    result
+}
+
+priv fn forge_write_error(c: Call, message: str, status: f64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string(message)?])?
+    c.set(error, "status", c.number(status)?)?
+    core.napi.js_throw(c.env, error)?
+}
+
+pub fn forge_confirm_base(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ok = core.napi.js_same(c.env, c.arg(0), c.arg(1))?
+    if !ok {
+        match forge_text(c, c.arg(2))? {
+            "rebase" => forge_write_error(c, "GitLab merge request head changed", 409.0)?,
+            "gitlab" => core.napi.js_raise(c.env, "Error", "GitLab returned an unexpected merge request base")?,
+            "gitea" => core.napi.js_raise(c.env, "Error", "Gitea returned an unexpected pull request base")?,
+            _ => (),
+        }
+    }
+    c.boolean(ok)
+}
+
+pub fn forge_assignees(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let issue = c.arg(0)
+    let wanted = c.arg(1)
+    let write = core.napi.js_is_true(c.env, c.arg(2))?
+    let lab = !git_present(c, c.arg(4))?
+    let label = forge_text(c, c.arg(5))?
+    if write && !core.napi.js_same(c.env, c.get(issue, "number")?, c.arg(3))? {
+        if lab { core.napi.js_raise(c.env, "Error", "GitLab returned an unexpected issue")? }
+        core.napi.js_throw(c.env, c.call(c.arg(4), c.undefined(), [c.string("$label answered an issue outside the resolved mutation target")?])?)?
+    }
+    let users = c.get(issue, "assignees")?
+    let length = if git_present(c, users)? { core.napi.js_len(c.env, users)? } else { 0 }
+    let valid = true
+    let count: u32 = 0
+    for i in 0..length {
+        let user = core.napi.js_at(c.env, users, i)?
+        if lab && !core.napi.js_truthy(c.env, user)? { continue }
+        let id = c.get(user, if lab { "id" } else { "username" })?
+        if lab && write { id = c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [id])? }
+        if !core.napi.js_is_true(c.env, c.method(wanted, "includes", [id])?)? { valid = false }
+        count += 1
+    }
+    valid = valid && count == core.napi.js_len(c.env, wanted)?
+    if !valid && write {
+        if lab { core.napi.js_raise(c.env, "Error", "GitLab returned an unexpected assignee set")? }
+        core.napi.js_throw(c.env, c.call(c.arg(4), c.undefined(), [c.string("$label answered an unexpected assignee set")?])?)?
+    }
+    c.boolean(valid)
+}
+
+pub fn forge_logins(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let users = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    for list in [forge_field(c, c.arg(1), "assignees")?, c.arg(2)] {
+        if !core.napi.js_is_array(c.env, list)? { continue }
+        for i in 0..core.napi.js_len(c.env, list)? {
+            let user = core.napi.js_at(c.env, list, i)?
+            let id = forge_field(c, user, "id")?
+            let login = forge_field(c, user, "login")?
+            if forge_integer(c, id)? && core.napi.js_type(c.env, login)? is .Text {
+                let key = c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [id])?
+                let _ = c.method(users, "set", [key, login])?
+            }
+        }
+    }
+    let out: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, c.arg(0))? {
+        let entry = core.napi.js_at(c.env, c.arg(0), i)?
+        let login = c.method(users, "get", [entry])?
+        if !git_present(c, login)? {
+            if !core.napi.js_truthy(c.env, forge_match(c, entry, r"^\d+$")?)? { login = entry }
+            else if !git_present(c, c.arg(2))? { return c.null() }
+        }
+        if !core.napi.js_truthy(c.env, login)? {
+            let label = c.text(c.arg(3))?
+            forge_write_error(c, "$label user ${c.text(entry)?} cannot be assigned in this repository", 422.0)?
+        }
+        out.push(login)
+    }
+    core.napi.js_list(c.env, out)?
+}

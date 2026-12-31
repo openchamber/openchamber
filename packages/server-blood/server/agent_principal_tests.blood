@@ -1,0 +1,135 @@
+namespace server
+
+priv struct PrincipalTest {
+    sample:Option<AgentSample>,
+    ended:bool = false,
+}
+
+priv layer PrincipalPeer(state:std.sync.Shared<std.sync.Mutex<PrincipalTest>>): AgentEvidence, AgentOrigin {
+    fn observe(_call:CoreCall,_message:str) -> Option<AgentSample> {
+        state.with_mutex { mut s => if s.ended { .None } else { s.sample.clone() } }
+    }
+    fn inventory(_instance:str,_generation:str,_session:str) -> Option<str> { .Some("roster") }
+    fn lookup(_instance:str,_generation:str,_session:str,_message:str,_execution:str) -> Option<AgentIdentity> { .None }
+    fn finish(_instance:str,_generation:str,_session:str,_message:str,_execution:str) {
+        state.with_mutex { mut s => s.ended = true }
+    }
+}
+
+test "agent principal requires the same live execute, session, origin and tool policy for nine reads" {
+    for action in ["watch.list","watch.read","lead.decisions","lead.team","squad.list","squad.status",
+        "squad.result","squad.messages","squad.knowledge"] {
+        let args = std.json.object()
+        args.push("action",.Str(action.clone()))
+        if action.starts_with("squad.") && action != "squad.list" { args.push("squadId",.Str("squad_one")) }
+        let call = CoreCall { pid:7, generation:"generation", binding:"", execution:"exec", id:"one",
+            session:"ses_one", action:action.clone(), input:args.finish() }
+        let frame = std.json.Value.parse("{\"sessionID\":\"ses_one\",\"messageID\":\"msg_one\",\"executionID\":\"exec\",\"id\":\"one\",\"machine\":\"host\",\"directory\":\"/root\",\"tool\":\"openchamber\",\"action\":\"$action\",\"input\":${call.input.encode()}}")?
+        let target = ocauthority.Scope { owner:"person", machine:"host", runtime:"runtime", device:"phone",
+            space:"", project:"project", directory:"/root", session:"ses_one", model:"", action:action.clone() }
+        let membership = SessionWitness { target, revision:1,
+            binding:ocruntimebinding.Membership { instance:"instance", generation:"generation", epoch:1 } }
+        let sample = AgentSample { origin:AgentIdentity { bearer:"oc_client_inert", revision:5 },
+            managed:ManagedExecution { frame:frame.clone(), instance:"instance", generation:"generation",
+                runtime:"runtime", message:"msg_one", revision:1 }, membership, unlocked:1,
+            projection:"session", settings:std.json.Value.parse("{}")? }
+        let state = std.sync.Shared.new_mutex(PrincipalTest { sample:.Some(sample.clone()) })
+        defer state.release_mutex()
+        let child = ocinvocation.Child { owner:"host", generation:1, pid:7 }
+        let execution = ocinvocation.Execution { session:"ses_one", message:"msg_one", call_id:"one",
+            tool:"openchamber", input:call.input.clone() }
+        let registry = std.sync.Shared.new_mutex(executions_new())
+        defer registry.release_mutex()
+        provide { PrincipalPeer(state) } {
+            let .Some(proof) = agent_begin(call,frame,child) else { assert(false); return }
+            let stale = child.clone()
+            stale.generation += 1
+            assert(agent_begin(call,frame,stale).is_none())
+            let token = "inert-authority-private-transport-token"
+            provide { AgentPrincipal(call,proof) } {
+                assert(AgentInitiator.current("instance","generation","ses_one","msg_one","exec").is_some())
+                assert(AgentInitiator.current("instance","generation","ses_one","msg_other","exec").is_none())
+                assert(AgentInitiator.roster("instance","generation","ses_one").is_some() == (action == "lead.team"))
+                assert(agent_roster("instance",call).is_some() == (action != "lead.team"))
+                assert(registry.with_mutex { mut db => attach_source(mut db,child,token) })
+                let accepted = registry.with_mutex { mut db => begin_execute(mut db,child,execution,"Bearer $token") }
+                let .Ok(pending) = accepted else { assert(false); return }
+                defer registry.with_mutex { mut db => db.registry.end(pending.ticket) }
+                provide { AgentGate(registry,child,execution,pending.ticket,"/root",false) } {
+                    assert(DispatchGate.current())
+                    for i in 0..12 {
+                        let changed = sample.clone()
+                        if i == 0 { changed.origin.revision += 1 }
+                        if i == 1 { changed.membership.revision += 1 }
+                        if i == 2 { changed.managed.revision += 1 }
+                        if i == 3 { changed.unlocked += 1 }
+                        if i == 4 { changed.origin.bearer = "oc_client_different" }
+                        if i == 5 { changed.settings = std.json.Value.parse(r#"{"agentControlToolEnabled":false}"#)? }
+                        if i == 6 { changed.managed.frame = .Null }
+                        if i == 7 { changed.membership.binding.epoch += 1 }
+                        if i == 9 { changed.settings = .Null }
+                        if i == 10 { changed.settings = std.json.Value.parse(r#"{"agentControlToolEnabled":true,"agentScheduleToolEnabled":false}"#)? }
+                        if i == 11 { changed.membership.revision = 0 }
+                        state.with_mutex { mut s => s.sample = if i == 8 { .None } else { .Some(changed.clone()) } }
+                        assert(!DispatchGate.current())
+                        assert(AgentInitiator.current("instance","generation","ses_one","msg_one","exec").is_none())
+                        if i == 5 || i == 6 || i == 8 || i == 9 || i == 11 { assert(agent_begin(call,frame,child).is_none()) }
+                        if i == 10 { assert(agent_begin(call,frame,child).is_some()) }
+                    }
+                    state.with_mutex { mut s => s.sample = .Some(sample.clone()) }
+                    let forged = execution.clone()
+                    forged.message = "msg_other"
+                    assert(ExecuteSource.cancelled(forged))
+                    forged = execution.clone()
+                    forged.input = std.json.Value.parse(r#"{"action":"watch.list","owner":"person"}"#)?
+                    assert(ExecuteSource.cancelled(forged))
+                    agent_end(proof.clone())
+                    assert(!DispatchGate.current())
+                }
+            }
+        }
+    }
+}
+
+test "agent principal without a managed owner cannot authenticate a request" {
+    let config = Access { root:"/root", port:0, token:"", upstream:0 }
+    let frame = std.json.Value.parse(r#"{"messageID":"msg_one","sessionID":"ses_one","owner":"person","revision":1}"#)?
+    let call = CoreCall { pid:7, generation:"generation", binding:"", execution:"exec", id:"one",
+        session:"ses_one", action:"watch.list", input:std.json.Value.parse(r#"{"action":"watch.list"}"#)? }
+    let child = ocinvocation.Child { owner:"host", generation:1, pid:7 }
+    provide { NoAgentOrigin, std.sys.Host, std.os.Libc, CoreChannel, ochandoff.Channel, ocruntimebinding.Wire,
+        ocsessionmembership.Wire, ocunlockedsource.Wire, ocprincipal.Native, occapabilities.Idna } {
+        assert(AgentOrigin.lookup("instance","generation","ses_one","msg_one","exec").is_none())
+        provide { NativeAgentEvidence(config) } {
+            assert(agent_begin(call,frame,child).is_none())
+        }
+    }
+}
+
+test "agent principal requires an exact single ACK and forgets retired prompt identities" {
+    let book = PromptBook { instance:"host", generation:"generation" }
+    let call = CoreCall { pid:7, generation:"generation", binding:"", execution:"exec", id:"one",
+        session:"ses_one", action:"watch.list", input:.Null }
+    provide { std.sys.Host } {
+        for variant in ["session","id","type","duplicate","retire","invalidate"] {
+            let .Some(user) = prompt_reserve(mut book,call.session,"oc_client_inert") else { assert(false); return }
+            assert(prompt_live(book,call,"host",user).is_none())
+            let reply = std.json.object()
+            reply.push("sessionID",.Str(if variant == "session" { "ses_other" } else { call.session.clone() }))
+            reply.push("id",.Str(if variant == "id" { "msg_other" } else { user.clone() }))
+            reply.push("type",.Str(if variant == "type" { "assistant" } else { "user" }))
+            let ack = reply.finish()
+            if variant == "session" || variant == "id" || variant == "type" {
+                assert(!prompt_ack(mut book,user,ack))
+            } else {
+                assert(prompt_ack(mut book,user,ack))
+                assert(prompt_live(book,call,"host",user).is_some())
+                assert(prompt_live(book,call,"elsewhere",user).is_none())
+                if variant == "duplicate" { assert(!prompt_ack(mut book,user,ack)) }
+                if variant == "retire" { prompt_retire(mut book,user) }
+                if variant == "invalidate" { prompt_invalidate(mut book) }
+            }
+            assert(prompt_live(book,call,"host",user).is_none())
+        }
+    }
+}

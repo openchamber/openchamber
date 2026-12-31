@@ -1,0 +1,407 @@
+namespace server
+
+// Markdown as one line of plain text for notices, as web's plainText.ts with
+// fences dropped. Positions are bytes.
+priv const PLAIN_SOURCE: u64 = 4000
+
+// \p{P} and \p{S} from U+0080 to U+FFFF as first and last code point, four hex
+// digits each. Web looks at UTF-16 units, so an emoji is neither.
+priv const PLAIN_MARKS: str = "00a100a900ab00ac00ae00b100b400b400b600b800bb00bb00bf00bf00d700d700f700f702c202c502d202df02e502eb02ed02ed02ef02ff03750375037e037e038403850387038703f603f604820482055a055f0589058a058d058f05be05be05c005c005c305c305c605c605f305f40606060f061b061b061d061f066a066d06d406d406de06de06e906e906fd06fe0700070d07f607f907fe07ff0830083e085e085e08880888096409650970097009f209f309fa09fb09fd09fd0a760a760af00af10b700b700bf30bfa0c770c770c7f0c7f0c840c840d4f0d4f0d790d790df40df40e3f0e3f0e4f0e4f0e5a0e5b0f010f170f1a0f1f0f340f340f360f360f380f380f3a0f3d0f850f850fbe0fc50fc70fcc0fce0fda104a104f109e109f10fb10fb136013681390139914001400166d166e169b169c16eb16ed1735173617d417d617d817db1800180a194019401944194519de19ff1a1e1a1f1aa01aa61aa81aad1b4e1b4f1b5a1b6a1b741b7f1bfc1bff1c3b1c3f1c7e1c7f1cc01cc71cd31cd31fbd1fbd1fbf1fc11fcd1fcf1fdd1fdf1fed1fef1ffd1ffe201020272030205e207a207e208a208e20a020c12100210121032106210821092114211421162118211e2123212521252127212721292129212e212e213a213b21402144214a214d214f214f218a218b219024292440244a249c24e92500277527942b732b762bff2ce52cea2cf92cfc2cfe2cff2d702d702e002e2e2e302e5d2e802e992e9b2ef32f002fd52ff02fff30013004300830203030303030363037303d303f309b309c30a030a030fb30fb319031913196319f31c031e531ef31ef3200321e322a3247325032503260327f328a32b032c033ff4dc04dffa490a4c6a4fea4ffa60da60fa673a673a67ea67ea6f2a6f7a700a716a720a721a789a78aa828a82ba836a839a874a877a8cea8cfa8f8a8faa8fca8fca92ea92fa95fa95fa9c1a9cda9dea9dfaa5caa5faa77aa79aadeaadfaaf0aaf1ab5bab5bab6aab6babebabebfb29fb29fbb2fbd2fd3efd4ffd90fd91fdc8fdcffdfcfdfffe10fe19fe30fe52fe54fe66fe68fe6bff01ff0fff1aff20ff3bff40ff5bff65ffe0ffe6ffe8ffeefffcfffd"
+
+// JavaScript's \s.
+priv fn plain_space(c: std.text.Char) -> bool { c == 65279 || (c != 133 && std.text.is_whitespace(c)) }
+
+priv fn plain_trim(text: str) -> str {
+    let start: u64 = 0
+    while start < text.len() {
+        let next = std.text.decode_char(text,start)
+        if !plain_space(next.c) { break }
+        start += next.len
+    }
+    let end = text.len()
+    while end > start {
+        let at = std.text.char_start_before(text,end)
+        if !plain_space(std.text.decode_char(text,at).c) { break }
+        end = at
+    }
+    text[start..end].clone()
+}
+
+priv fn plain_number(text: str) -> bool {
+    for i in 0..text.len() { if !std.text.is_ascii_digit(text.byte(i)) { return false } }
+    !text.is_empty()
+}
+
+priv fn plain_mark(c: std.text.Char) -> bool {
+    if c < 128 { return (c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126) }
+    if c > 65535 { return false }
+    let low: u64 = 0
+    let high = PLAIN_MARKS.len() / 8
+    while low < high {
+        let mid = (low + high) / 2
+        if c.to_u64() < plain_hex(mid * 8) { high = mid }
+        else if c.to_u64() > plain_hex(mid * 8 + 4) { low = mid + 1 }
+        else { return true }
+    }
+    false
+}
+
+priv fn plain_hex(at: u64) -> u64 {
+    let value: u64 = 0
+    for i in at..at+4 {
+        let c = PLAIN_MARKS.byte(i).to_u64()
+        value = value * 16 + (if c >= 97 { c - 87 } else { c - 48 })
+    }
+    value
+}
+
+priv fn plain_blank(text: str, at: u64) -> bool { at < text.len() && (text.byte(at) == 32 || text.byte(at) == 9) }
+
+priv fn plain_blanks(text: str, start: u64) -> u64 {
+    let i = start
+    while plain_blank(text,i) { i += 1 }
+    i
+}
+
+priv fn plain_run(text: str, start: u64) -> u64 {
+    let i = start
+    while i < text.len() && text.byte(i) == text.byte(start) { i += 1 }
+    i - start
+}
+
+// The end of a "-", "*", "+", "1." or "1)" list marker, or start without one.
+priv fn plain_item(line: str, start: u64) -> u64 {
+    if start >= line.len() { return start }
+    let c = line.byte(start)
+    if c == 42 || c == 43 || c == 45 { return start + 1 }
+    let i = start
+    while i < line.len() && i - start < 9 && std.text.is_ascii_digit(line.byte(i)) { i += 1 }
+    if i > start && i < line.len() && (line.byte(i) == 46 || line.byte(i) == 41) { i + 1 } else { start }
+}
+
+// The quote and list markers in front of a block.
+priv fn plain_container(line: str) -> u64 {
+    let end: u64 = 0
+    while true {
+        let i = plain_blanks(line,end)
+        if i < line.len() && line.byte(i) == 62 {
+            end = if plain_blank(line,i+1) { i + 2 } else { i + 1 }
+            continue
+        }
+        let marker = plain_item(line,i)
+        if marker == i || (marker < line.len() && !plain_blank(line,marker)) { break }
+        end = plain_blanks(line,marker)
+    }
+    end
+}
+
+priv fn plain_quotes(line: str) -> u64 {
+    let end: u64 = 0
+    let i = plain_blanks(line,0)
+    while i < line.len() && line.byte(i) == 62 {
+        i += 1
+        if plain_blank(line,i) { i += 1 }
+        end = i
+    }
+    end
+}
+
+priv fn plain_fence(line: str, start: u64) -> Option<(u8,u64)> {
+    if start >= line.len() || (line.byte(start) != 96 && line.byte(start) != 126) { return .None }
+    let size = plain_run(line,start)
+    if size < 3 { return .None }
+    .Some((line.byte(start),size))
+}
+
+// Replaces every fenced block with keep's answer.
+priv fn plain_fences(text: str, keep: str -> str) -> str {
+    let out: Vec<str> = []
+    let body: Vec<str> = []
+    let mark: u8 = 0
+    let width: u64 = 0
+    let quoted = false
+    for line in text.split("\n") {
+        if mark != 0 {
+            let at = plain_blanks(line,plain_quotes(line))
+            let closes = if plain_fence(line,at) is .Some((c,size)) { c == mark && size >= width && plain_blanks(line,at+size) == line.len() } else { false }
+            if closes {
+                let last = out.pop() ?? ""
+                out.push("$last${keep(plain_trim(std.text.join(body,"\n")))}")
+                body.clear()
+                mark = 0
+            } else { body.push(if quoted { line[plain_quotes(line)..line.len()].clone() } else { line.clone() }) }
+            continue
+        }
+        let start = plain_container(line)
+        let at = plain_blanks(line,start)
+        if plain_fence(line,at) is .Some((c,size)) && (c == 126 || !line[at+size..line.len()].contains("`")) {
+            out.push(line[0..start].clone())
+            mark = c
+            width = size
+            quoted = line[0..start].contains(">")
+        } else { out.push(line.clone()) }
+    }
+    if mark != 0 {
+        let last = out.pop() ?? ""
+        out.push("$last${keep(plain_trim(std.text.join(body,"\n")))}")
+    }
+    std.text.join(out,"\n")
+}
+
+priv fn plain_code(text: str, keep: str -> str) -> str {
+    let runs: Vec<(u64,u64)> = []
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) != 96 { i += 1; continue }
+        let size = plain_run(text,i)
+        runs.push((i,size))
+        i += size
+    }
+    let out = ""
+    let cursor: u64 = 0
+    let open: u64 = 0
+    while open + 1 < runs.len() {
+        let (start,size) = runs[open]
+        let close = open + 1
+        while close < runs.len() {
+            let (_,other) = runs[close]
+            if other == size { break }
+            close += 1
+        }
+        if close == runs.len() { open += 1; continue }
+        let (end,_) = runs[close]
+        out.push(text[cursor..start])
+        out.push(keep(text[start+size..end].clone()))
+        cursor = end + size
+        open = close + 1
+    }
+    out.push(text[cursor..text.len()])
+    out
+}
+
+priv fn plain_comments(text: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < text.len() {
+        let start = text.find_from("<!--",i) ?? break
+        let end = text.find_from("-->",start+4) ?? break
+        out.push(text[i..start])
+        i = end + 3
+    }
+    out.push(text[i..text.len()])
+    out
+}
+
+// [label](address) and ![label](address) leave the label.
+priv fn plain_links(text: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let open = text.find_from("[",i) ?? break
+        let end = text.find_from("]",open+1) ?? break
+        if end + 1 >= text.len() || text.byte(end+1) != 40 { i = open + 1; continue }
+        let close = text.find_from(")",end+2) ?? break
+        let start = if open > from && text.byte(open-1) == 33 { open - 1 } else { open }
+        out.push(text[from..start])
+        out.push(text[open+1..end])
+        from = close + 1
+        i = from
+    }
+    out.push(text[from..text.len()])
+    out
+}
+
+// The indented bullets of a list lose their markers. An indented line outside
+// a list is code and keeps them.
+priv fn plain_bullets(text: str) -> str {
+    let list = false
+    let out: Vec<str> = []
+    for line in text.split("\n") {
+        if plain_trim(line).is_empty() { out.push(line.clone()); continue }
+        let at = plain_blanks(line,0)
+        let deep = line.starts_with("    ")
+        for i in 0..std.num.min(at,4) {
+            if line.byte(i) == 9 { deep = true; break }
+        }
+        let c = if at < line.len() { line.byte(at) } else { 0 }
+        let bullet = (c == 42 || c == 43 || c == 45) && plain_blank(line,at+1)
+        if list && deep && bullet {
+            out.push(line[plain_blanks(line,at+1)..line.len()].clone())
+            continue
+        }
+        let marker = plain_item(line,at)
+        list = (marker > at && plain_blank(line,marker)) || (list && at > 0)
+        out.push(line.clone())
+    }
+    std.text.join(out,"\n")
+}
+
+// The end of a quote, heading, rule or bullet marker at a line start. The
+// kinds go one after another over the whole text.
+priv fn plain_marker(text: str, start: u64, kind: u64) -> u64 {
+    let i = start
+    while i < text.len() && i - start < 3 && text.byte(i) == 32 { i += 1 }
+    if i >= text.len() { return start }
+    let c = text.byte(i)
+    if kind == 0 {
+        if c != 62 { return start }
+        while i < text.len() && text.byte(i) == 62 {
+            i += 1
+            if i < text.len() {
+                let next = std.text.decode_char(text,i)
+                if plain_space(next.c) { i += next.len }
+            }
+        }
+        return i
+    }
+    if kind == 1 {
+        if c != 35 { return start }
+        let size = plain_run(text,i)
+        let end = i + size
+        while end < text.len() {
+            let next = std.text.decode_char(text,end)
+            if !plain_space(next.c) { break }
+            end += next.len
+        }
+        return if size > 6 || end == i + size { start } else { end }
+    }
+    if kind == 2 {
+        if c != 42 && c != 45 && c != 95 { return start }
+        let count: u64 = 0
+        while i < text.len() && text.byte(i) == c {
+            count += 1
+            i = plain_blanks(text,i+1)
+        }
+        return if count >= 3 && (i == text.len() || text.byte(i) == 10) { i } else { start }
+    }
+    if (c == 42 || c == 43 || c == 45) && plain_blank(text,i+1) { plain_blanks(text,i+1) } else { start }
+}
+
+priv fn plain_markers(text: str, kind: u64) -> str {
+    let out = ""
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let end = plain_marker(text,i,kind)
+        if end > i {
+            out.push(text[from..i])
+            from = end
+            i = end
+            if text.byte(end-1) == 10 { continue }
+        }
+        i = (text.find_from("\n",i) ?? break) + 1
+    }
+    out.push(text[from..text.len()])
+    out
+}
+
+@derive(Copy)
+priv struct PlainRun { start: u64, size: u64, left: u64, mark: u8, opens: bool, closes: bool }
+
+priv fn plain_emphasis_run(text: str, start: u64, size: u64) -> PlainRun {
+    let end = start + size
+    let before: std.text.Char = if start == 0 { 32 } else { std.text.decode_char(text,std.text.char_start_before(text,start)).c }
+    let after: std.text.Char = if end == text.len() { 32 } else { std.text.decode_char(text,end).c }
+    let before_mark = plain_mark(before)
+    let after_mark = plain_mark(after)
+    let left = !plain_space(after) && (!after_mark || plain_space(before) || before_mark)
+    let right = !plain_space(before) && (!before_mark || plain_space(after) || after_mark)
+    let star = text.byte(start) == 42
+    PlainRun { start, size, left: size, mark: text.byte(start), opens: left && (star || !right || before_mark), closes: right && (star || !left || after_mark) }
+}
+
+// CommonMark's delimiter algorithm. Unpaired marks stay.
+priv fn plain_emphasis(text: str) -> str {
+    let runs: Vec<PlainRun> = []
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) != 42 && text.byte(i) != 95 { i += 1; continue }
+        let size = plain_run(text,i)
+        runs.push(plain_emphasis_run(text,i,size))
+        i += size
+    }
+    let openers: Vec<u64> = []
+    // How far down each kind of closer already looked in vain.
+    let floors: Vec<u64> = [0,0,0,0,0,0,0,0,0,0,0,0]
+    for at in 0..runs.len() {
+        let run = runs[at]
+        let floor = (if run.mark == 42 { 6 } else { 0 }) + run.size % 3 * 2 + (if run.opens { 1 } else { 0 })
+        while run.closes && run.left > 0 {
+            let index = openers.len()
+            let found = false
+            while index > floors[floor] {
+                index -= 1
+                let open = runs[openers[index]]
+                let odd = (open.closes || run.opens) && (open.size + run.size) % 3 == 0 && !(open.size % 3 == 0 && run.size % 3 == 0)
+                if open.mark == run.mark && !odd { found = true; break }
+            }
+            if !found { floors[floor] = openers.len(); break }
+            let open = runs[openers[index]]
+            let used: u64 = if open.left >= 2 && run.left >= 2 { 2 } else { 1 }
+            open.left -= used
+            run.left -= used
+            runs[openers[index]] = open
+            let keep = if open.left > 0 { index + 1 } else { index }
+            while openers.len() > keep { let _ = openers.pop() ?? 0 }
+            for f in 0..floors.len() { if floors[f] > keep { floors[f] = keep } }
+        }
+        runs[at] = run
+        if run.opens && run.left > 0 { openers.push(at) }
+    }
+    let out = ""
+    let cursor: u64 = 0
+    for run in runs {
+        out.push(text[cursor..run.start])
+        out.push(text[run.start..run.start+run.left])
+        cursor = run.start + run.size
+    }
+    out.push(text[cursor..text.len()])
+    out
+}
+
+priv fn plain_text(raw: str) -> str {
+    let source = queue_prefix(plain_fences(raw.replace("\r\n","\n").replace("\r","\n")) { _code => "" },PLAIN_SOURCE)
+    // Code waits outside the text, so its marks are not read as Markdown.
+    let guard = ""
+    let c: u32 = 57344
+    while c < 63744 {
+        guard = std.text.from_scalar(c)
+        c += 1
+        if !source.contains(guard) { break }
+    }
+    let blocks: Vec<str> = []
+    let hold = "$guard"
+    let fenced = plain_fences(source) { code => blocks.push(code.clone()); "$hold${blocks.len()-1}$hold" }
+    let prose = plain_links(plain_comments(plain_code(fenced) { code => blocks.push(code.clone()); "$hold${blocks.len()-1}$hold" }))
+    prose = plain_bullets(prose)
+    for _pass in 0..3 {
+        let next = prose.clone()
+        for kind in 0..4 { next = plain_markers(next,kind) }
+        if next == prose { break }
+        prose = next
+    }
+    prose = plain_emphasis(prose)
+    for _pass in 0..blocks.len()+1 {
+        if !prose.contains(guard) { break }
+        let parts = prose.split(guard)
+        let joined = ""
+        for i in 0..parts.len() {
+            if i % 2 == 0 { joined.push(parts[i]) }
+            else {
+                let n = std.num.parse_u64(parts[i]) ?? continue
+                if n < blocks.len() { joined.push(blocks[n]) }
+            }
+        }
+        prose = joined
+    }
+    let out = ""
+    let gap = false
+    for c in prose.chars() {
+        if plain_space(c) { gap = true; continue }
+        if gap && !out.is_empty() { out.push(" ") }
+        gap = false
+        std.text.push_char(mut out,c)
+    }
+    out
+}

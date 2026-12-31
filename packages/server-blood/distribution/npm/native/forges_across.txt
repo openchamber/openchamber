@@ -1,0 +1,8 @@
+forges.acrossRequest fgx_request call
+forges.acrossReference fgx_reference call
+forges.acrossFailure fgx_failure call
+forges.acrossStart fgx_start call
+forges.acrossPage fgx_page call
+forges.acrossNext fgx_next call
+forges.acrossFinish fgx_finish call
+forges.acrossError fgx_error call

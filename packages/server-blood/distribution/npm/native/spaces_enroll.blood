@@ -1,0 +1,34 @@
+namespace core
+
+priv fn enroll_refuse(c: Call, code: str, message: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_list(c.env, [c.string(code)?, c.string(message)?])?
+}
+
+// Args: request kind, HTTP status and the machine's refusal code. Null leaves the answer to the caller.
+pub fn spaces_enroll_refusal(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = c.text(c.arg(0))?
+    let status = core.napi.js_f64(c.env, c.arg(1))?
+    if kind == "session" {
+        if status == 403.0 { return enroll_refuse(c, "password_refused_here", "This address only accepts a pairing link; password login is off for public addresses")? }
+        if status != 200.0 { return enroll_refuse(c, "wrong_password", "The machine did not accept the password")? }
+        return c.null()
+    }
+    if kind == "redeem" {
+        if status == 429.0 { return enroll_refuse(c, "pairing_rate_limited", "Too many pairing attempts on that machine; wait a minute and try again")? }
+        return c.null()
+    }
+    if status == 401.0 {
+        if kind == "exchange" { return enroll_refuse(c, "node_refused", "The machine no longer accepts the token this computer was paired with; connect it again")? }
+        return enroll_refuse(c, "password_required", "This machine has a UI password; enter it to add the machine")?
+    }
+    if status != 403.0 { return c.null() }
+    if kind == "exchange" {
+        if core.napi.js_is(c.env, c.arg(2), "account_access_revoked")? {
+            return enroll_refuse(c, "account_access_revoked", "The machine revoked this computer's access")?
+        }
+        if core.napi.js_is(c.env, c.arg(2), "hub_held_by_another_device")? {
+            return enroll_refuse(c, "hub_held_by_another_device", "Another device of yours already connected this computer as a machine there")?
+        }
+    }
+    enroll_refuse(c, "refused_by_policy", "The machine does not accept hubs")?
+}

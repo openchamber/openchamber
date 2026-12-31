@@ -1,0 +1,111 @@
+namespace octracked
+
+priv fn text(v: std.json.Value, key: str) -> str { ((v.get(key) ?? .Null).as_str() ?? "").trim() }
+priv fn lower(s: str) -> str { std.text.ascii_lower_str(s) }
+priv fn upper(s: str) -> str { std.text.ascii_upper_str(s) }
+priv fn number(v: std.json.Value, key: str) -> u64 { (v.get(key) ?? .Null).as_u64() ?? 0 }
+
+priv fn valid_code(s: str, provider: bool) -> bool {
+    if s.is_empty() || s.len() > 128 || (provider && s.len() > 32) { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c >= 97 && c <= 122 { continue }
+        if !provider && c >= 65 && c <= 90 { continue }
+        if (!provider || i > 0) && c >= 48 && c <= 57 { continue }
+        if i > 0 && (c == 45 || (!provider && (c == 46 || c == 95))) { continue }
+        return false
+    }
+    true
+}
+
+priv fn segment(s: str) -> bool {
+    for c in s.chars() { if c <= 32 || c == 47 || c == 127 || c == 160 { return false } }
+    !s.is_empty()
+}
+
+// An instance is a cache partition. It never grants permission to dial a host.
+priv fn origin(raw: str) -> Option<str> {
+    let url = lower(raw)
+    let scheme = url.split(":")[0].clone()
+    if (scheme != "http" && scheme != "https") || !url.starts_with("$scheme://") { return .None }
+    let authority = url.split("/")[2].split("?")[0].split("#")[0].clone()
+    if !segment(authority) || authority.contains("@") || authority.contains("\\") { return .None }
+    let parts = authority.split(":")
+    if parts.len() > 2 || parts[0].is_empty() { return .None }
+    let suffix = ""
+    if parts.len() == 2 && !parts[1].is_empty() {
+        let port = std.num.parse_u64(parts[1]) ?? return .None
+        if port > 65535 { return .None }
+        if port != (if scheme == "http" { 80 } else { 443 }) { suffix = ":$port" }
+    }
+    .Some("$scheme://${parts[0]}$suffix")
+}
+
+priv struct Item {
+    key: str,
+    group: str,
+    value: std.json.Value,
+    kind: str,
+    instance: str,
+    ref_key: str,
+}
+
+priv fn reference(v: std.json.Value) -> str {
+    let owner = text(v,"owner")
+    let path = if owner == "" { text(v,"repo") } else { "$owner/${text(v,"repo")}" }
+    "${lower(path)}#${number(v,"number")}"
+}
+
+priv fn parse(v: std.json.Value) -> Option<Item> {
+    let provider = text(v,"provider")
+    if !valid_code(provider,true) { return .None }
+    let scm = match provider {
+        "github" | "gitlab" | "gerrit" | "gitea" | "forgejo" => true,
+        "guest" | "link" | "external" | "repository" => return .None,
+        _ => false,
+    }
+    let kind = text(v,"kind")
+    let out = std.json.object()
+    out.push("provider",.Str(provider.clone()))
+    if !scm {
+        // This tracker resolves the active workspace, never an arbitrary account.
+        if !text(v,"accountId").is_empty() { return .None }
+        if kind != "work-item" && !(kind == "" && provider == "linear") { return .None }
+        let id = upper(text(v,"identifier"))
+        if !valid_code(id,false) { return .None }
+        out.push("kind",.Str("work-item"))
+        out.push("identifier",.Str(id.clone()))
+        let instance = ""
+        let raw = v.get("instance") ?? .Null
+        if !raw.is_null() && raw != .Str("") {
+            instance = origin((raw.as_str() ?? return .None).trim())?
+            out.push("instance",.Str(instance.clone()))
+        }
+        let group = "$provider|$instance"
+        let key = if instance == "" { "$provider|$id" } else { "$group|$id" }
+        return .Some(Item { key, group, instance, kind: "work-item", ref_key: id, value: out.finish() })
+    }
+    if kind != "pull" && kind != "issue" && !(provider == "github" && kind == "discussion") { return .None }
+    let owner = text(v,"owner")
+    let repo = text(v,"repo")
+    let n = number(v,"number")
+    if !segment(repo) || n == 0 || n > 9007199254740991 { return .None }
+    if owner != "" || provider != "gerrit" {
+        if owner.contains("/") && provider != "gitlab" && provider != "gerrit" { return .None }
+        for part in owner.split("/") { if !segment(part) { return .None } }
+    }
+    let account = text(v,"accountId")
+    let suffix = if account == "" { "" } else { "@$account" }
+    let instance = lower(text(v,"instance"))
+    if provider != "github" { instance = origin(instance)? }
+    if instance != "" { out.push("instance",.Str(instance.clone())) } else { instance = "github.com" }
+    if account != "" { out.push("accountId",.Str(account.clone())) }
+    out.push("kind",.Str(kind.clone()))
+    out.push("owner",.Str(owner.clone()))
+    out.push("repo",.Str(repo.clone()))
+    out.push("number",v.get("number") ?? return .None)
+    let ref_key = reference(v)
+    let key = "$provider|$instance|$kind|$ref_key$suffix"
+    let partition: Vec<str> = [provider,instance.clone(),account,kind.clone(),owner.clone(),repo.clone()]
+    .Some(Item { key, group: std.json.encode(partition), value: out.finish(), kind, instance, ref_key })
+}

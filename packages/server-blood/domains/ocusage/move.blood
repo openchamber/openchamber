@@ -1,0 +1,202 @@
+namespace ocusage
+
+@derive(Copy, std.Json)
+priv struct MessageTime { created: i64, completed: Option<i64> = .None }
+@derive(std.Json)
+priv struct Message {
+    type: str, time: MessageTime, model: Option<Descriptor> = .None,
+    cost: Option<f64> = .None, tokens: Option<RawTokens> = .None,
+}
+@derive(std.Json)
+priv struct Messages { data: Vec<Message>, cursor: Cursor }
+
+@derive(Copy, Eq)
+priv enum Kind { Prompt, Step, Compaction }
+priv struct Charge {
+    kind: Kind, time: i64, settled: i64, model: Option<Descriptor> = .None,
+    cost: f64 = 0.0, tokens: Tokens = zero(),
+}
+
+priv fn messages(mut r: Runtime, text: str, now: i64) -> Step needs { Native } fails { Failure } {
+    let page = std.json.decode<Messages>(text) ?? fail .Invalid
+    let session = r.transfer.moves[r.index - 1].session.clone()
+    for msg in page.data {
+        let time = msg.time.created
+        if session.fork.is_some() && time < session.time.created { continue }
+        if msg.type == "user" {
+            r.transfer.entries.push(Charge { kind: .Prompt, time, settled: time })
+        } else if msg.type == "assistant" {
+            let tokens = if msg.tokens is .Some(t) { clean(t) } else { zero() }
+            r.transfer.entries.push(Charge { kind: .Step, time, settled: msg.time.completed ?? time,
+                tokens, cost: count(msg.cost ?? 0.0), model: msg.model.clone() })
+        }
+    }
+    if now >= r.discovery_end { return transfer_failed(mut r, "Usage request timed out", true, false, now)? }
+    let remaining = std.num.min(240000, (r.discovery_end - now).to_u64())
+    if !page.data.is_empty() && page.cursor.next is .Some(next) && !next.is_empty() {
+        if !r.seen.insert(next.clone()) { fail .Invalid }
+        return fetch(mut r, .Messages, .Messages { session: session.id.clone(), cursor: next.clone() }, remaining)
+    }
+    fetch(mut r, .Log, .Log(session.id.clone()), remaining)
+}
+
+@derive(std.Json)
+priv struct LogData {
+    projectID: str = "", source: str = "", tokens: Option<RawTokens> = .None, cost: Option<f64> = .None,
+}
+@derive(std.Json)
+priv struct Event { type: str, created: i64, data: LogData }
+
+priv fn log_events(mut r: Runtime, text: str, now: i64) -> Step needs { Native } fails { Failure } {
+    let item = r.transfer.moves[r.index - 1].clone()
+    let events = std.json.decode<Vec<Event>>(text) ?? fail .Invalid
+    let since: Option<i64> = .None
+    let owners: Vec<str> = []
+    for event in events {
+        if event.type == "session.created" {
+            since = .Some(event.created)
+            owners.clear()
+            owners.push(event.data.projectID.clone())
+        } else if event.type == "session.moved" && since.is_some() {
+            owners.push(event.data.projectID.clone())
+        } else if event.type == "session.usage.recorded" && event.data.source == "compaction" {
+            let .Some(tokens) = event.data.tokens else { fail .Invalid }
+            r.transfer.entries.push(Charge { kind: .Compaction, time: event.created, settled: event.created,
+                tokens: clean(tokens), cost: count(event.data.cost ?? 0.0) })
+        }
+    }
+    let bounds = r.history.sessionBounds.get(item.session.id) ?? Bounds {}
+    if bounds.from is .Some(from) && since is .Some(first) {
+        if owners.len() > 1 && owners[owners.len() - 1] == item.destination { let _ = owners.pop() ?? fail .Invalid }
+        let original = true
+        for owner in owners { if owner != item.source { original = false } }
+        if original { bounds.from = .Some(std.num.min(first, from)) }
+    }
+    transfer(mut r.history, item, r.transfer.entries, bounds, r.started)?
+    let _ = r.delayed.remove(item.session.id)
+    r.dirty = true
+    next_move(mut r, now)?
+}
+
+priv fn add_charge(mut days: Map<str, Day>, date: str, entry: Charge, child: bool, settled: bool) {
+    let day = days.remove(date) ?? empty_day()
+    if entry.kind != .Compaction {
+        if child { day.subagents = 1.0 } else { day.sessions = 1.0 }
+    }
+    if entry.kind == .Prompt {
+        if !child { day.prompts += 1.0 }
+    } else {
+        if entry.kind == .Step { day.steps += 1.0 }
+        let tokens = if settled { entry.tokens } else { zero() }
+        let cost = if settled { entry.cost } else { 0.0 }
+        if entry.model is .Some(model) && !model.providerID.is_empty() && !model.id.is_empty() {
+            let variant: Option<str> = if model.variant == .Some("") { .None } else { model.variant.clone() }
+            let added = for existing in mut day.models {
+                if existing.providerID == model.providerID && existing.modelID == model.id && existing.variant.value == variant {
+                    existing.steps += 1.0
+                    existing.cost += cost
+                    existing.tokens = growth(existing.tokens, zero(), tokens)
+                    break true
+                }
+            } else { false }
+            if !added {
+                day.models.push(Model { providerID: model.providerID.clone(), modelID: model.id.clone(),
+                    variant: Label { value: variant }, steps: 1.0, tokens, cost })
+            }
+        } else {
+            day.unattributed.cost += cost
+            day.unattributed.tokens = growth(day.unattributed.tokens, zero(), tokens)
+        }
+    }
+    days.insert(date.clone(), move day)
+}
+
+priv fn minus(a: f64, b: f64) -> f64 {
+    if a - b > 0.000000001 { a - b } else { 0.0 }
+}
+
+priv fn minus_tokens(a: Tokens, b: Tokens) -> Tokens {
+    Tokens { input: minus(a.input,b.input), output: minus(a.output,b.output), reasoning: minus(a.reasoning,b.reasoning),
+        cacheRead: minus(a.cacheRead,b.cacheRead), cacheWrite: minus(a.cacheWrite,b.cacheWrite) }
+}
+
+priv fn subtract(move day: Day, used: Day) -> Day {
+    day.sessions = minus(day.sessions,used.sessions)
+    day.subagents = minus(day.subagents,used.subagents)
+    day.steps = minus(day.steps,used.steps)
+    day.prompts = minus(day.prompts,used.prompts)
+    day.unattributed.tokens = minus_tokens(day.unattributed.tokens,used.unattributed.tokens)
+    day.unattributed.cost = minus(day.unattributed.cost,used.unattributed.cost)
+    let charged = indexed(used.models)
+    let keep: Vec<Model> = []
+    for model in day.models {
+        let m = model.clone()
+        if charged.get_view(model_key(m)) is .Some(part) {
+            m.steps = minus(m.steps,part.steps)
+            m.cost = minus(m.cost,part.cost)
+            m.tokens = minus_tokens(m.tokens,part.tokens)
+        }
+        let t = m.tokens
+        if m.steps + m.cost + t.input + t.output + t.reasoning + t.cacheRead + t.cacheWrite > 0.0 { keep.push(m.clone()) }
+    }
+    day.models = move keep
+    move day
+}
+
+// Calculate both sides before changing the ledger. An incomplete read
+// cannot move just the source, or advance one project's raw baseline.
+priv fn transfer(mut h: History, item: Move, entries: Vec<Charge>, bounds: Bounds, at: i64) needs { Native } fails { Failure } {
+    let source = h.projects.get(item.source) ?? fail .Invalid
+    let destination = h.projects.get(item.destination) ?? fail .Invalid
+    let lo = bounds.from ?? std.i64.MIN
+    let through = bounds.through ?? std.i64.MIN
+    let cursor = if source.cursor.value is .Some(n) { n.to_i64() } else { std.i64.MIN }
+    let open = if destination.cursor.value is .Some(n) { day_key(h.timeZone,n.to_i64())? } else { "" }
+    let child = !(item.session.parentID ?? "").is_empty()
+    let recorded: Map<str, Day> = Map.new()
+    let current: Map<str, Day> = Map.new()
+    for entry in entries {
+        if entry.time < lo { continue }
+        let date = day_key(h.timeZone,entry.time)?
+        let high = std.num.max(through,cursor)
+        let settled = entry.settled <= through
+        if entry.time < cursor {
+            settled = settled || entry.settled < start(h.timeZone,date,1)? + 3600000
+        }
+        if source.cursor.value.is_some() && source.read is .Some(read) {
+            high = std.num.max(high,read.to)
+            if entry.time >= cursor { settled = settled || entry.settled <= (read.answeredAt.get(date) ?? std.i64.MIN) }
+        }
+        if entry.time < high { add_charge(mut recorded,date,entry,child,settled) }
+        if entry.time < at { add_charge(mut current,date,entry,child,entry.settled <= at) }
+    }
+    let before = h.baselines.remove(item.source) ?? Map.new()
+    for date in recorded.keys_view() {
+        let .Some(amount) = recorded.get_view(date) else { continue }
+        if before.remove(date) is .Some(base) { before.insert(date.clone(),subtract(base.clone(),amount)) }
+        let .Some(rows) = h.days.remove(date) else { continue }
+        if rows.remove(item.source) is .Some(old) {
+            let rest = subtract(old.clone(),amount)
+            if used_day(rest) || rest.sessions + rest.subagents > 0.0 || !rest.models.is_empty() {
+                rows.insert(item.source.clone(),move rest)
+            }
+        }
+        if !rows.is_empty() { h.days.insert(date.clone(),move rows) }
+    }
+    if !before.is_empty() { h.baselines.insert(item.source.clone(),move before) }
+    let after = h.baselines.remove(item.destination) ?? Map.new()
+    for date in current.keys_view() {
+        let .Some(amount) = current.get_view(date) else { continue }
+        let rows: Map<str, Day> = h.days.remove(date) ?? Map.new()
+        let old = rows.remove(item.destination) ?? empty_day()
+        rows.insert(item.destination.clone(),accumulate(old,empty_day(),amount))
+        h.days.insert(date.clone(),move rows)
+        if date >= open {
+            let old_base = after.remove(date) ?? empty_day()
+            after.insert(date.clone(),accumulate(old_base,empty_day(),amount))
+        }
+    }
+    if !after.is_empty() { h.baselines.insert(item.destination.clone(),move after) }
+    h.sessionProjects.insert(item.session.id.clone(),item.destination.clone())
+    h.sessionBounds.insert(item.session.id.clone(),Bounds { from: bounds.from, through: .Some(at) })
+}

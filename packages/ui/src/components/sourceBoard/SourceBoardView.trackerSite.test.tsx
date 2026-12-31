@@ -19,7 +19,7 @@ Object.assign(globalThis, {
 globalThis.fetch = Object.assign(() => new Promise<Response>(() => {}), globalThis.fetch);
 
 const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
-const { createWebAPIs } = await import('../../../../web/src/api/index');
+const { createWebAPIs } = await import('../../../browser/src/api/index');
 const { I18nProvider } = await import('@/lib/i18n');
 const { ThemeSystemProvider } = await import('@/contexts/ThemeSystemContext');
 const { useTrackerRegistry } = await import('@/lib/trackers/registry');

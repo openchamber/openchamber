@@ -1,0 +1,55 @@
+namespace ocguestservice
+
+// Keep only the byte count in the owner. The host retains private buffers
+// until end of stream, so overflow can still return a JSON refusal.
+pub struct Stream {
+    priv id: str,
+    priv revision: u64,
+    priv epoch: u64,
+    priv limit: u64,
+    priv received: u64 = 0,
+    priv done: bool = false,
+    priv binary: bool,
+}
+
+pub fn Runtime.open(r: Runtime, cmd: Command, epoch: u64) -> Option<Stream> {
+    let p = cmd.permit
+    let .Some(proxy) = cmd.proxy else { return .None }
+    if !(p.op is .Service || p.op is .Transfer || p.op is .Resolve || p.op is .Search) || r.id != p.id || r.revision != p.revision ||
+        r.closed || r.epoch != epoch || !(r.state is .Ready) { return .None }
+    .Some(Stream { id: r.id.clone(), revision: r.revision, epoch, limit: proxy.limit, binary: p.op is .Transfer })
+}
+
+pub fn Stream.cancel(mut s: Stream) { s.done = true }
+
+pub fn Stream.accept(mut s: Stream, runtime: Runtime, count: u64) -> Option<ocguest.Reply> {
+    if s.done || s.id != runtime.id || s.revision != runtime.revision || s.epoch != runtime.epoch ||
+        runtime.closed || !(runtime.state is .Ready) {
+        s.done = true
+        return .Some(problem(400, "CANCELLED", "The request was cancelled."))
+    }
+    if count > s.limit - s.received {
+        s.done = true
+        return .Some(problem(502, "RESPONSE_TOO_LARGE", "The service answered with more than ${s.limit} bytes."))
+    }
+    s.received += count
+    .None
+}
+
+pub fn Stream.finish(mut s: Stream, runtime: Runtime, status: u16, bytes: Vec<u8>) -> Result<Vec<u8>,ocguest.Reply> {
+    if s.accept(runtime, 0) is .Some(err) { return .Err(move err) }
+    s.done = true
+    if bytes.len() != s.received || status < 100 || status > 599 {
+        return .Err(problem(502, "REQUEST_FAILED", "Guest service request failed."))
+    }
+    let head = "{\"status\":$status}"
+    if s.binary {
+        let out = std.bytes.Bytes.with_capacity(4 + head.len() + bytes.len())
+        out.push_u32_be(head.len().to_u32())
+        out.push_str(head)
+        out.push_bytes(bytes)
+        return .Ok(std.bytes.Bytes.into_vec(move out))
+    }
+    let text = std.text.from_utf8_lossy(bytes)
+    .Ok(std.bytes.of_str("{\"status\":$status,\"body\":${std.json.encode(text)}}"))
+}

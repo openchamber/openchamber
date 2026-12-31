@@ -1,0 +1,112 @@
+namespace core
+
+priv fn board_find(c: Call, items: u64, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let names = [id, report_replace(c, id, "^pool_", "", "squad_")?, report_replace(c, id, "^[0-9a-f]{12}:", "", "")?]
+    let suffix = dispatch_line(c, "/", id)?
+    let exact: Vec<u64> = []
+    let group: Vec<u64> = []
+    let keys: Vec<u64> = []
+    for i in 0..other_length(c, items)? {
+        let item = core.napi.js_at(c.env, items, i.to_u32())?
+        let key = c.get(item, "id")?
+        for name in names {
+            if core.napi.js_same(c.env, key, name)? { exact.push(item); break }
+            let prefix = board_cat(c, [name, c.string("/")?])?
+            if core.napi.js_is_true(c.env, c.method(key, "startsWith", [prefix])?)? { group.push(item); break }
+        }
+        if core.napi.js_is_true(c.env, c.method(key, "endsWith", [suffix])?)? { keys.push(item) }
+    }
+    if !exact.is_empty() { return core.napi.js_list(c.env, exact)? }
+    if !group.is_empty() { return core.napi.js_list(c.env, group)? }
+    if keys.len() == 1 { return core.napi.js_list(c.env, keys)? }
+    core.napi.js_list(c.env, [])?
+}
+
+pub fn board_choose(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    board_find(c, c.arg(0), c.arg(1))?
+}
+
+priv fn board_accept(c: Call, rows: u64, accepted: u64, bulk: bool, mut refused: Vec<u64>) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let recent: u64 = 0
+    let taken = false
+    for i in 0..other_length(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        if !core.napi.js_is_true(c.env, c.method(c.arg(2), "canJudge", [row])?)? { continue }
+        if bulk {
+            let now = board_num(c, c.call(c.get(c.arg(2), "now")?, c.undefined(), [])?)?
+            if now - board_num(c, c.get(row, "resultAt")?)? <= 300000.0 { recent += 1; continue }
+        }
+        let _ = c.method(accepted, "set", [c.get(row, "id")?, row])?
+        taken = true
+    }
+    if bulk && taken && recent > 0 { refused.push(c.string("$recent finished within the last 5 minutes")?) }
+    taken
+}
+
+pub fn board_judge(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let items = c.get(c.arg(0), "items")?
+    let unread = c.get(c.arg(0), "unread")?
+    let accepted = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    let refused: Vec<u64> = []
+    for i in 0..other_length(c, c.arg(1))? {
+        let given = core.napi.js_at(c.env, c.arg(1), i.to_u32())?
+        if core.napi.js_is(c.env, given, "finished")? {
+            if other_length(c, unread)? > 0 {
+                let missing = c.method(unread, "join", [c.string(" and ")?])?
+                refused.push(board_cat(c, [c.string("finished, because ")?, missing, c.string(" could not be read and something may still be open. Try again")?])?)
+            } else {
+                let rows = c.method(c.arg(2), "listOf", [items, given])?
+                if !board_accept(c, rows, accepted, true, mut refused)? { refused.push(c.string("nothing finished more than 5 minutes ago is left to mark")?) }
+            }
+            continue
+        }
+        let rows = board_find(c, items, given)?
+        if board_accept(c, rows, accepted, false, mut refused)? { continue }
+        let count = other_length(c, rows)?
+        if count == 0 { refused.push(board_cat(c, [given, c.string(" is not on the board")?])?) }
+        else if count > 1 { refused.push(board_cat(c, [given, c.string(" has no finished task that only needs a mark")?])?) }
+        else {
+            let first = core.napi.js_at(c.env, rows, 0)?
+            let reason = if dispatch_flag(c, first, "settledBy")? { dispatch_line(c, "settled with ", c.get(first, "settledBy")?)? } else { c.get(first, "state")? }
+            refused.push(board_cat(c, [given, c.string(" is ")?, reason])?)
+        }
+    }
+    let rows = track_array(c, c.method(accepted, "values", [])?)?
+    let count = other_length(c, rows)?
+    let notes: Vec<u64> = []
+    if count > 0 { notes.push(c.string("Marked as judged: $count.")?) }
+    if !refused.is_empty() {
+        let rest = if refused.len() > 5 { "; and ${refused.len() - 5} more." } else { "." }
+        let first = c.method(core.napi.js_list(c.env, refused)?, "slice", [c.number(0.0)?, c.number(5.0)?])?
+        notes.push(board_cat(c, [c.string("Not marked: ")?, c.method(first, "join", [c.string("; ")?])?, c.string(rest)?])?)
+    }
+    let out = c.object()?
+    c.set(out, "accepted", rows)?
+    c.set(out, "notes", core.napi.js_list(c.env, notes)?)?
+    out
+}
+
+pub fn board_footer(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let late = core.napi.js_list(c.env, [])?
+    let now = board_num(c, c.arg(1))?
+    for i in 0..other_length(c, c.arg(0))? {
+        let pool = c.get(core.napi.js_at(c.env, c.arg(0), i.to_u32())?, "pool")?
+        let messages = c.get(pool, "messages")?
+        for j in 0..board_size(c, messages)? {
+            let message = core.napi.js_at(c.env, messages, j.to_u32())?
+            let peer = c.get(message, "peer")?
+            if !core.napi.js_truthy(c.env, peer)? || !dispatch_flag(c, peer, "incoming")? || dispatch_flag(c, peer, "seen")? || dispatch_flag(c, peer, "answered")? { continue }
+            let age = now - board_num(c, c.get(message, "at")?)?
+            if age <= 600000.0 { continue }
+            let chars = track_array(c, report_replace(c, c.get(message, "text")?, r"\s+", "g", " ")?)?
+            let text = c.method(c.method(chars, "slice", [c.number(0.0)?, c.number(80.0)?])?, "join", [c.string("")?])?
+            let title = c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [c.get(pool, "title")?])?
+            let line = board_cat(c, [c.string("Unanswered between squads: \"")?, c.get(peer, "title")?, c.string("\" asked \"")?, title, c.string("\" ${(age / 60000.0).to_u64()} min ago: ")?, text])?
+            board_alert(c, late, age, line)?
+        }
+    }
+    let lines: Vec<u64> = []
+    board_oldest(c, late, c.arg(3), mut lines)?
+    if core.napi.js_truthy(c.env, c.arg(2))? { lines.push(c.arg(2)) }
+    board_join(c, lines, "\n")?
+}

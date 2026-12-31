@@ -1,0 +1,126 @@
+namespace core
+
+priv fn shell_keep(c: Call, name: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.method(c.arg(1), "has", [name])?)?
+}
+
+priv fn shell_boundary(c: Call, rows: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let query = c.arg(2)
+    if !core_record(c, query)? || !core.napi.js_is(c.env, c.get(query, "limit")?, "200")? || input_has(c, query, "cursor")? || input_has(c, query, "type")? { return 0 }
+    if input_has(c, query, "order")? && !core.napi.js_is(c.env, c.get(query, "order")?, "desc")? { return 0 }
+    let length = activity_size(c, rows)?
+    if length <= 100 || !shell_keep(c, c.string("cold-window")?)? { return 0 }
+    let prompts: u64 = 0
+    let boundary: u64 = 0
+    for i in 0..length {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        if !event_text(c, event_field(c, row, "id")?)? { return 0 }
+        let kind = c.get(row, "type")?
+        if core.napi.js_type(c.env, kind)? != .Text { return 0 }
+        if prompts == 10 && boundary == 0 && !core.napi.js_is(c.env, kind, "synthetic")? { boundary = i }
+        if core.napi.js_is(c.env, kind, "user")? { prompts = prompts + 1 }
+    }
+    if boundary == 0 { return 0 }
+    std.num.max(boundary, 100)
+}
+
+priv fn shell_tool(c: Call, part: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = delta_copy(c, part)?
+    input_drop(c, out, "native")?
+    let native = c.get(part, "native")?
+    if !missing_value(c, native)? {
+        let exit = c.call(c.arg(3), c.undefined(), [native])?
+        if !missing_value(c, exit)? { c.set(out, "native", exit)? }
+    }
+    let state = c.get(part, "state")?
+    let status = event_field(c, state, "status")?
+    if !core.napi.js_is(c.env, status, "completed")? && !core.napi.js_is(c.env, status, "error")? { return out }
+    let name = c.get(part, "name")?
+    if core.napi.js_type(c.env, name)? is .Text {
+        if shell_keep(c, name)? { return out }
+        let kind = c.text(c.call(c.arg(4), c.undefined(), [name])?)?
+        if kind == "subagent" || kind == "task" || kind == "edit" || kind == "write" || kind == "patch" { return out }
+    }
+    let content = c.get(state, "content")?
+    let items = if core.napi.js_is_array(c.env, content)? { folder_rows(c, content)? } else { Vec.new<u64>() }
+    let metadata = c.get(state, "metadata")?
+    let kept = if core_record(c, metadata)? { delta_copy(c, metadata)? } else { c.object()? }
+    if items.len() == 0 && !input_has(c, kept, "output")? { return out }
+    input_drop(c, kept, "output")?
+    let chars: f64 = 0.0
+    for item in items {
+        if core.napi.js_is(c.env, event_field(c, item, "type")?, "text")? {
+            let text = c.get(item, "text")?
+            if event_text(c, text)? { chars = chars + delta_count(c, text, "length")? }
+        }
+    }
+    let marker = c.object()?
+    c.set(marker, "chars", c.number(chars)?)?
+    if items.len() == 1 && (core.napi.js_is(c.env, name, "execute")? || c.text(goal_string(c, name)?)?.starts_with("openchamber")) {
+        let envelope = c.call(c.arg(5), c.undefined(), [content])?
+        if !missing_value(c, envelope)? {
+            let action = c.get(envelope, "action")?
+            if work_on(c, envelope, "ok")? && (core.napi.js_is(c.env, action, "workflow.run")? || core.napi.js_is(c.env, action, "image.generate")?) { return out }
+            c.set(marker, "envelope", draft_pick(c, envelope, ["ok", "action"])?)?
+        }
+    }
+    c.set(kept, "openchamberContentShell", marker)?
+    let next = delta_copy(c, state)?
+    c.set(next, "content", action_data(c, r#"[{"type":"text","text":""}]"#)?)?
+    c.set(next, "metadata", kept)?
+    c.set(out, "state", next)?
+    out
+}
+
+priv fn shell_message(c: Call, row: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core_record(c, row)? { return row }
+    let out = delta_copy(c, row)?
+    for key in ["native", "rawFinish", "snapshot"] { input_drop(c, out, key)? }
+    let content = c.get(row, "content")?
+    if !core.napi.js_is_array(c.env, content)? { return out }
+    let parts = Vec.new<u64>()
+    for part in folder_rows(c, content)? {
+        let kind = event_field(c, part, "type")?
+        if core.napi.js_is(c.env, kind, "tool")? { parts.push(shell_tool(c, part)?) }
+        else if (core.napi.js_is(c.env, kind, "text")? || core.napi.js_is(c.env, kind, "reasoning")?) && core_has(c, part, "native")? {
+            let text = delta_copy(c, part)?
+            input_drop(c, text, "native")?
+            parts.push(text)
+        } else { parts.push(part) }
+    }
+    c.set(out, "content", core.napi.js_list(c.env, parts)?)?
+    out
+}
+
+pub fn core_shell_page(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let page = c.arg(0)
+    let rows = event_field(c, page, "data")?
+    if !core.napi.js_is_array(c.env, rows)? { return page }
+    let out = delta_copy(c, page)?
+    let limit = shell_boundary(c, rows)?
+    if limit > 0 {
+        let last = core.napi.js_at(c.env, rows, (limit - 1).to_u32())?
+        let cursor = c.get(page, "cursor")?
+        let next = if core_record(c, cursor)? { delta_copy(c, cursor)? } else { c.object()? }
+        c.set(next, "next", c.call(c.arg(6), c.undefined(), [c.get(last, "id")?])?)?
+        c.set(out, "cursor", next)?
+        c.set(out, "openchamberColdWindow", c.boolean(true))?
+    } else { limit = activity_size(c, rows)? }
+    let messages = Vec.new<u64>()
+    for i in 0..limit { messages.push(shell_message(c, core.napi.js_at(c.env, rows, i.to_u32())?)?) }
+    c.set(out, "data", core.napi.js_list(c.env, messages)?)?
+    out
+}
+
+pub fn core_message_reply(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let replies = c.arg(0)
+    let owner = c.arg(1)
+    let message = c.arg(2)
+    if missing_value(c, replies)? || core.napi.js_type(c.env, owner)? != .Text { return c.undefined() }
+    if core.napi.js_type(c.env, message)? is .Text {
+        if c.text(message)?.contains("_published_") { return c.method(replies, "get", [owner, message])? }
+        return c.undefined()
+    }
+    if core.napi.js_truthy(c.env, c.method(replies, "has", [owner])?)? { return replies }
+    c.undefined()
+}

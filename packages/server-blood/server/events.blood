@@ -1,0 +1,446 @@
+namespace server
+
+priv fn event_socket(id: u32) -> bool { id == 41 || id == 2041 }
+
+priv fn heartbeat_interval(value: str) -> u64 {
+    let ms = std.num.parse_f64(value.trim()) ?? return 15000000000
+    if !ms.is_finite() || ms <= 15000.0 { return 15000000000 }
+    if ms >= 30000.0 { return 30000000000 }
+    (ms * 1000000.0).to_u64()
+}
+
+priv struct Subscription {
+    pub folder: str,
+    pub interval: u64,
+    pub aware: bool,
+    pub cursor: str,
+    pub scoped: bool,
+    pub lines: bool = false,
+    pub visible: bool = false,
+    pub live: bool = true,
+    pub expires: u64,
+    pub browser: u64,
+}
+
+priv struct Events {
+    priv desk: DesktopWork,
+    pub core: http.ClientReactorCore,
+    // See FeedPoll.
+    pub socket: i32 = -1,
+    // The last look brought bytes, and one look takes only a part of a long answer.
+    pub fed: bool = false,
+    pub recovery: Vec<Recovery>,
+    pub refresh_at: u64 = 0,
+    pub refresh_delay: u64 = 500000000,
+    pub handles: Vec<http.BodyHandle>,
+    pub sockets: Vec<Peer>,
+    pub waiting: Map<u64, Subscription>,
+    pub hub: ocevents.Hub,
+    priv tracker: ocevents.Tracker = ocevents.Tracker.new(),
+    pub gate: ocevents.Hub,
+    pub input: std.bytes.Bytes,
+    // Events of chats whose folder is still being asked for.
+    priv held: Vec<(str, str)> = [],
+    pub running: bool = false,
+    pub seeded: bool = false,
+    pub opening: bool = false,
+    pub retry: u64 = 0,
+    // Failures in a row, for the pause before the next attempt.
+    pub failures: u64 = 0,
+    // How often the managed OpenCode was restarted when the feed last looked.
+    pub starts: u64 = 0,
+    // When the event stream opened. Zero while it is down.
+    pub since: u64 = 0,
+    pub needed: bool = false,
+    pub connected_once: bool = false,
+    pub newline: bool = false,
+    pub cr: bool = false,
+}
+
+priv fn ensure_feed(mut feeds: Vec<Events>, root: str) -> bool needs { std.sys.Random, std.sys.Poll } {
+    if !feeds.is_empty() { return true }
+    let random = std.sys.Random.bytes(16) ?? return false
+    let reactor = http.ClientReactorCore.open(http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)) ?? return false
+    feeds.push_linear(new_events(move reactor, std.enc.hex_str(random), root))
+    true
+}
+
+priv fn new_events(move core: http.ClientReactorCore, instance: str, root: str) -> Events {
+    let routes: Vec<ocevents.Route> = [ocevents.Route { directory: root.clone() }, ocevents.Route { directory: "global" }]
+    Events { core, desk: desktop_new(), recovery: Vec.new_linear<Recovery>(), handles: Vec.new_linear<http.BodyHandle>(), sockets: Vec.new_linear<Peer>(),
+        waiting: Map.new(), input: std.bytes.Bytes.new(),
+        hub: ocevents.Hub.new(instance, routes.clone(), ocevents.Limits {}),
+        gate: ocevents.Hub.new("gate", move routes, ocevents.Limits { frames: 1, bytes: 1 }) }
+}
+
+priv fn upgrade_events(mut e: Events, req: http.Request, id: u64, browser: u64, folder: str) -> http.Outcome needs { std.sys.Clock } {
+    let .Some(params) = parameters(req) else { return .Reply(problem(400, "Invalid subscription")) }
+    if e.waiting.len() + e.sockets.len() >= 16 { return .Reply(problem(503, "Event stream full")) }
+    let cursor = ""
+    let scoped = false
+    let lines = false
+    let visible = false
+    let live = true
+    let interval: u64 = 15000000000
+    let aware = false
+    for (name, value) in params {
+        if name == "directory" && !folder.is_empty() {
+            if value != folder { return .Reply(problem(403, "Directory not authorized")) }
+        }
+        else if name == "lastEventId" { cursor = value.clone() }
+        else if name == "scopedGaps" { scoped = value == "1" }
+        else if name == "lines" { lines = value == "1" }
+        else if name == "deltas" { visible = value == "visible" }
+        else if name == "reasoning" { live = value != "held" }
+        else if name == "heartbeat" {
+            interval = heartbeat_interval(value)
+            aware = folder.is_empty()
+        }
+        else { return .Reply(problem(400, "Invalid subscription")) }
+    }
+    let outcome = upgrade(req, id)
+    if outcome is .Upgrade { e.waiting.insert(id, Subscription { cursor, scoped, expires: std.sys.Clock.now() + 5000000000,
+        browser, lines, visible, live, folder: folder.clone(), interval, aware }) }
+    outcome
+}
+
+priv fn event_close(mut peer: Peer, code: u16, reason: str) {
+    if peer.closing { return }
+    let payload = std.bytes.Bytes.new()
+    payload.push_u16_be(code)
+    payload.push_str(reason)
+    http.ws_encode_frame_into(mut peer.tx, true, 8, payload.view_of(), .None)
+    peer.closing = true
+}
+
+priv fn queue(mut peer: Peer, frame: str) {
+    if peer.closing { return }
+    let pending = peer.tx.len() - peer.sent
+    if pending + frame.len() + 10 > 16777216 {
+        event_close(mut peer, 1013, "Message stream client is too slow")
+        return
+    }
+    // Avoid shifting a nearly full queue after every small partial write.
+    if peer.sent >= pending && peer.sent > 0 {
+        peer.tx.copy_within(0, peer.sent, pending)
+        peer.tx.truncate(pending)
+        peer.sent = 0
+    }
+    if pending <= 12582912 { peer.warned = false }
+    http.ws_encode_frame_into(mut peer.tx, true, 1, frame, .None)
+    let buffered = peer.tx.len() - peer.sent
+    if buffered > 12582912 && !peer.warned {
+        peer.warned = true
+        let warning = "{\"type\":\"backpressure\",\"bufferedBytes\":$buffered,\"maxBytes\":16777216}"
+        http.ws_encode_frame_into(mut peer.tx, true, 1, warning, .None)
+    }
+}
+
+priv fn send_lines(mut peer: Peer) {
+    if peer.batch.is_empty() { return }
+    let frame = std.mem.replace(mut peer.batch, "")
+    peer.chars = 0
+    queue(mut peer, frame)
+}
+
+priv fn event_frame(mut peer: Peer, frame: str) {
+    if !peer.lines { queue(mut peer, frame); return }
+    if peer.closing { return }
+    if !peer.batch.is_empty() { peer.batch.push("\n") }
+    if peer.tx.len() - peer.sent + peer.batch.len() + frame.len() + 10 > 16777216 {
+        event_close(mut peer, 1013, "Message stream client is too slow")
+        return
+    }
+    peer.batch.push(frame)
+    peer.chars += ocevents.units(frame)
+    if peer.chars >= 262144 { send_lines(mut peer) }
+}
+
+priv fn event_ready(mut peer: Peer, hub: ocevents.Hub) {
+    let resume = if peer.folder.is_empty() { hub.resume(peer.cursor, peer.scoped) }
+        else { hub.directory_resume(peer.folder, peer.cursor) }
+    peer.cursor = ""
+    peer.ready = true
+    event_frame(mut peer, resume.ready)
+    for frame in resume.frames { event_frame(mut peer, frame) }
+    send_lines(mut peer)
+}
+
+priv fn attach_events(events: std.sync.Mutex<Vec<Events>>, id: u64, move conn: http.DetachedConn) needs { std.sys.Net, std.sys.Clock } {
+    let (fd, rx): (std.os.Fd, std.bytes.Bytes) = conn.into_fd()
+    let pending = Vec.new_linear<Peer>()
+    pending.push_linear(Peer { fd, rx, client: 0 })
+    events.with { mut feeds => for e in mut feeds {
+        let .Some(sub) = e.waiting.remove(id) else { return }
+        let candidate: Option<Peer> = try pending.pop_linear()
+        if move candidate is .Some(peer) {
+            peer.browser = sub.browser
+            peer.lines = sub.lines
+            peer.deltas.enabled = sub.visible
+            peer.deltas.live = sub.live
+            peer.folder = sub.folder.clone()
+            peer.cursor = sub.cursor.clone()
+            peer.scoped = sub.scoped
+            peer.interval = sub.interval
+            peer.beat = std.sys.Clock.now() + sub.interval
+            peer.aware = sub.aware
+            if e.since != 0 { event_ready(mut peer, e.hub) }
+            else if peer.aware && e.connected_once { queue(mut peer, r#"{"type":"upstream-unavailable"}"#) }
+            e.sockets.push_linear(move peer)
+            e.running = true
+        }
+    } }
+    pending.drain_with { move peer => std.sys.Net.close_quiet(move peer.fd) }
+}
+
+priv fn broadcast(mut e: Events, frame: str) {
+    for peer in mut e.sockets { if peer.ready && peer.folder.is_empty() { event_frame(mut peer, frame) } }
+}
+
+priv fn live_event(mut e: Events, delivery: ocevents.Delivery, payload: std.json.Value, now: u64) {
+    let show = e.tracker.observe(payload)
+    for peer in mut e.sockets {
+        if !peer.ready { continue }
+        if !peer.folder.is_empty() {
+            if delivery.audience == peer.folder { event_frame(mut peer, delivery.scoped(payload)) }
+            continue
+        }
+        if !peer.deltas.enabled { event_frame(mut peer, delivery.ws); continue }
+        let frames = peer.deltas.push(delivery.ws, payload, delivery.directory, show, now)
+        for frame in frames { event_frame(mut peer, frame) }
+    }
+}
+
+priv fn publish_local(mut e: Events, changes: Vec<str>) needs { std.sys.Clock } {
+    for payload in changes {
+        let block = "data: {\"directory\":\"global\",\"payload\":$payload}"
+        if e.hub.accept(.Host, block) is .Some(delivery) {
+            // Unlike transient notices, local changes also carry replay cursors.
+            let now = std.sys.Clock.now()
+            for peer in mut e.sockets {
+                if !peer.ready || !peer.folder.is_empty() { continue }
+                let frames = peer.deltas.flush(now)
+                for frame in frames { event_frame(mut peer, frame) }
+                event_frame(mut peer, delivery.ws)
+            }
+        }
+    }
+}
+
+// Managed Core can omit the folder on execution events. After event_pass,
+// require a live placement in the original launch folder for local follow-ups.
+priv fn global_follow_up(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, payload: std.json.Value, deletion: bool = false, revert: bool = false) -> bool
+    needs { std.sys.Fs, std.os.Libc } {
+    if !config.managed || config.automation_root.path.is_empty() { return false }
+    match field_text(payload, "type") {
+        "session.execution.started" | "session.retry.scheduled" | "session.execution.succeeded" |
+        "session.execution.failed" | "session.execution.interrupted" | "session.idle" | "session.status" => {},
+        "session.deleted" => if !deletion { return false },
+        "session.revert.committed" | "session.compaction.ended" | "session.compaction.failed" => if !revert { return false },
+        _ => return false,
+    }
+    let id = field_text(payload.get("data") ?? .Null, "sessionID")
+    if !work_id(id) { return false }
+    let local = pages.with_mutex { mut p =>
+        let .Some(place) = p.places.known.get_view(id) else { return false }
+        !place.gone && place.directory == config.root && p.places.roots.contains(config.root)
+    }
+    local && valid_profile(config) && fork_root(config.root) == config.automation_root &&
+        refusal(config, config.root, false).is_none()
+}
+
+priv fn review_observe(mut p: Pages, payload: std.json.Value) {
+    let kind = field_text(payload,"type")
+    let data = payload.get("data") ?? .Null
+    let id = field_text(data,"sessionID")
+    if kind == "session.deleted" && id.is_empty() { id = field_text(data,"id") }
+    if !work_id(id) { return }
+    match kind {
+        "session.execution.started" => review_signal(mut p,id,.Busy),
+        "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" |
+        "session.idle" => review_signal(mut p,id,.Idle),
+        "session.retry.scheduled" => review_signal(mut p,id,.Retry),
+        "session.deleted" => review_signal(mut p,id,.Deleted),
+        "session.status" => {
+            match field_text(queue_value(data,"status"),"type") {
+                "retry" => review_signal(mut p,id,.Retry),
+                "busy" => review_signal(mut p,id,.Busy),
+                "idle" => review_signal(mut p,id,.Idle),
+                _ => {},
+            }
+        },
+        _ => {},
+    }
+}
+
+priv fn Events.deliver(mut e: Events, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>,
+    block: str, now: u64) needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let pass = if config.managed { pages.with_mutex { mut p => event_pass(mut p.places, mut e.held, config, block, now) } } else { EventPass.Now }
+    if pass == .Later { return }
+    // The next look at the folders is too late for session.moved itself.
+    if pages.with_mutex({ mut p => std.mem.replace(mut p.places.entered, false) }) {
+        if event_roots(config, pages, now) is .Some(roots) {
+            e.hub.folders(roots)
+            e.gate.folders(roots)
+            pages.with_mutex { mut p => p.activity.folders(roots) }
+        }
+    }
+    let found = if pass == .Now { e.gate.accept(.Host, block) } else { Option<ocevents.Delivery>.None }
+    let .Some(accepted) = move found else {
+        links.with_mutex { mut owner => children_blocked(mut owner, block) }
+        if pass == .Now { goal_unseen(pages,block,now) }
+        if pages.with_mutex({ mut p => p.indexing.generation != 0 }) {
+            search_conceal(config.root, pages, block)
+        }
+        return
+    }
+    let doc = std.json.Value.parse(accepted.ws) ?? return
+    let .Some(payload) = doc.get_view("payload") else { return }
+    desktop_change(mut e.desk,field_text(payload,"type"))
+    pages.with_mutex { mut p => output_heard(mut p.heard,payload,machine_time()) }
+    if accepted.directory == config.root {
+        pages.with_mutex { mut p => search_event(mut p.indexing, payload) }
+    } else if accepted.directory == "global" && config.managed {
+        // OpenCode omits location on archive and restore. Use the exact
+        // directory resolved by event_pass, never the active UI project.
+        let kind = field_text(payload, "type")
+        if kind == "session.archived" || kind == "session.unarchived" {
+            let id = field_text(payload.get("data") ?? .Null, "sessionID")
+            pages.with_mutex { mut p =>
+                if p.places.known.get_view(id) is .Some(place) && !place.gone && place.directory == config.root {
+                    search_event(mut p.indexing, payload)
+                }
+            }
+        }
+    }
+    let admission = pages.with_mutex { mut p => p.quiet.admit(payload, now / 1000000) }
+    // Core can send a session delta or completion with no location. Bind
+    // just the directory delivery to the same placement checked at admission.
+    let placement = ""
+    if accepted.directory == "global" {
+        let ids = event_ids(payload)
+        if ids.len() == 1 {
+            placement = if config.managed {
+                pages.with_mutex { mut p =>
+                    let .Some(place) = p.places.known.get_view(ids[0]) else { return "" }
+                    if place.gone { "" } else { place.directory.clone() }
+                }
+            } else { config.root.clone() }
+        }
+    }
+    if admission.busy is .Some(busy) {
+        let extra = "data: {\"directory\":${std.json.encode(accepted.directory)},\"payload\":${std.json.encode(busy)}}"
+        if e.hub.accept(.Host, extra, placement) is .Some(delivery) {
+            let _ = observe_event(pages, busy)
+            live_event(mut e, delivery, busy, now)
+        }
+    }
+    // A quiet compaction never reports the end of its turn to anyone else.
+    if admission.settled is .Some(settled) { queue.with_mutex { mut owner => assist_settled(mut owner, settled.id) } }
+    if admission.settled is .Some(end) { lead_sleep_settled(pages, queue, end) }
+    if !admission.forward { return }
+    let .Some(delivery) = e.hub.accept(.Host, block, placement) else { return }
+    if delivery.audience == config.root {
+        pages.with_mutex { mut p => node_event_publish(mut p,config.root,payload) }
+    }
+    let heard = observe_event(pages, payload)
+    pages.with_mutex { mut p => goal_observe(mut p,payload) }
+    if !config.inside.permission.is_empty() { pages.with_mutex { mut p => space_chat_seen(mut p,payload) } }
+    linear_admitted(config,pages,payload,accepted.sse,now)
+    let follow_up = accepted.directory == config.root ||
+        (accepted.directory == "global" && global_follow_up(config, pages, payload))
+    if follow_up {
+        pages.with_mutex { mut p =>
+            if p.review_watching { review_observe(mut p,payload) }
+        }
+    } else if accepted.directory == "global" && event_farewell(payload) && review_enabled(config) &&
+        global_follow_up(config,pages,payload,true) {
+        pages.with_mutex { mut p => if p.review_watching { review_observe(mut p,payload) } }
+    }
+    if accepted.directory == config.root {
+        let kind = field_text(payload,"type")
+        if kind == "session.execution.succeeded" || kind == "session.execution.failed" ||
+            kind == "session.execution.interrupted" || kind == "session.idle" {
+            pages.with_mutex { mut p => p.cards_changed = true }
+        }
+    }
+    if field_text(payload,"type") == "session.moved" {
+        pages.with_mutex { mut p => p.usage_moves += 1 }
+    }
+    links.with_mutex { mut owner => children_event(mut owner, payload) }
+    todos.with_mutex { mut owner => todos_event(mut owner, payload) }
+    queue.with_mutex { mut owner => queue_event(mut owner, config, payload, accepted.directory) }
+    if push_enabled(config) {
+        let folder = notice_directory(config.root,payload,accepted.directory,placement)
+        if !folder.is_empty() {
+            queue.with_mutex { mut owner =>
+                notice_observe(mut owner,payload,machine_time(),folder)
+                if owner.push_wanted { push_enqueue(mut owner,payload) }
+            }
+        }
+    }
+    if !config.assist_root.path.is_empty() && (follow_up || (accepted.directory == "global" &&
+        global_follow_up(config,pages,payload,false,true))) {
+        assist_event(config, queue, payload)
+    }
+    if !config.session_work_root.path.is_empty() && accepted.directory == config.root {
+        queue.with_mutex { mut owner => context_enqueue(mut owner, payload, accepted.directory) }
+    }
+    live_event(mut e, delivery, payload, now)
+    publish_local(mut e, heard)
+}
+
+// Events that waited for the folder of their chat.
+priv fn events_late(mut e: Events, blocks: Vec<str>, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, now: u64) needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    for block in blocks { e.deliver(config, pages, todos, queue, links, block, now) }
+}
+
+priv fn consume_events(mut e: Events, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>,
+    chunk: http.ClientBodyChunk, now: u64) -> bool needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    if !e.seeded {
+        if e.input.len() + chunk.data.len() > 16777216 { return false }
+        e.input.push_bytes(chunk.data)
+        if !chunk.done { return true }
+        let list = std.json.Value.parse_bytes(e.input.view_of()) ?? return false
+        let .Some(data) = list.get_view("data") else { return false }
+        if !data.is_array() { return false }
+        if config.managed {
+            pages.with_mutex { mut p => for i in 0..data.len() { if data.at_view(i) is .Some(row) { let _ = chat_learn_row(mut p.places, row) } } }
+        }
+        let ok = pages.with_mutex { mut p =>
+            if !p.buffers.begin(std.u64.MAX, ocproxy.Projection { path: "/api/session" }) { return false }
+            let result = p.buffers.feed(std.u64.MAX, e.input.view_of(), true)
+            p.buffers.cancel(std.u64.MAX)
+            return result is .Ready
+        }
+        if !ok { return false }
+        e.input.clear()
+        e.seeded = true
+        return true
+    }
+    let hidden = pages.with_mutex { mut p => p.buffers.hidden_ids() }
+    if !hidden.is_empty() { links.with_mutex { mut owner => children_registry(mut owner, hidden) } }
+    for id in hidden { e.gate.hide(.Host, id); e.hub.hide(.Host, id) }
+    for b in chunk.data {
+        let skip = e.cr && b == 10
+        e.cr = b == 13
+        if skip { continue }
+        if b == 10 || b == 13 {
+            if e.newline {
+                let block = opencode_text(e.input.to_str() ?? return false)
+                e.input.clear()
+                if e.failures != 0 && feed_working(block) { e.failures = 0 }
+                e.deliver(config, pages, todos, queue, links, block, now)
+            } else { e.input.push_byte(10) }
+            e.newline = true
+        } else {
+            e.newline = false
+            e.input.push_byte(b)
+        }
+        if e.input.len() > 16777216 { return false }
+    }
+    !chunk.done
+}

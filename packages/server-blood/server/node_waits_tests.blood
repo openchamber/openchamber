@@ -1,0 +1,382 @@
+namespace server
+
+priv const WAIT_ROW: str = r#"{"waitId":"wait_12345678","sessionID":"ses_remote","directory":"/srv/repo","source":"timer","extension":"OpenChamber","title":"Timer","label":null,"args":{"minutes":5},"startedAt":1,"status":"waiting"}"#
+
+priv fn wait_with(key: str, value: std.json.Value) -> std.json.Value fails { std.json.Bad } {
+    fork_replace(std.json.Value.parse(WAIT_ROW)?,key,value)
+}
+
+priv fn wait_list(rows: Vec<std.json.Value>, session: str = "") -> std.json.Value {
+    let out = std.json.object()
+    out.push("revision",std.json.Value.from_u64(2))
+    if !session.is_empty() { out.push("sessionID",.Str(session.clone())) }
+    out.push("waits",.List { items:rows.clone().items })
+    out.finish()
+}
+
+priv fn wait_notice(session: str, rows: Vec<std.json.Value>) -> std.json.Value {
+    squad_fields([("type",.Str(WAITS_UPDATED.clone())),("properties",wait_list(rows,session))])
+}
+
+priv layer WaitApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
+    needs { DesktopChannel, PushDisk, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { owned_routes(mut b)? }
+    fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        admission(req,project_access(req,config),BrowserSession {})
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if node_wait(req) && request_folder(req).starts_with("/nodes/") { return .Reply(node_wait_request(req,config,pages)) }
+        if node_wait(req) {
+            if paired_wait_ended(req,config,pages) { return .Reply(problem(401,"Authentication required")) }
+            return .Reply(http.Response.text(200,"own waits"))
+        }
+        let peer = hub(req,config) ?? return .Reply(http.Response.text(200,"own events"))
+        pages.with_mutex { mut p => p.calls.insert(meta.conn_id.slot,CallTicket { id:meta.request_id,browser:0,until:0 }) }
+        let outcome = node_event_export(req,meta,config,pages,peer.client_id)
+        pages.with_mutex { mut p =>
+            node_control_publish(mut p,[wait_notice("ses_remote",[]).encode(),
+                r#"{"type":"openchamber:node-extension-waits.updated","properties":{}}"#,
+                r#"{"type":"openchamber:settings-changed","properties":{}}"#])
+        }
+        move outcome
+    }
+    fn pull(meta: http.RequestMeta, _flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        let step = node_event_pull(meta,config,pages,mut out)
+        if step is .Wait { .Done } else { step }
+    }
+}
+
+priv fn wait_call(path: str, folder: str, auth: str, stopping: bool = false) -> http.TestReq {
+    let req = if stopping { http.TestReq.delete(path) } else { http.TestReq.get(path) }
+    if !folder.is_empty() {
+        req = req.header("x-opencode-directory",ocproxy.encode_directory(folder,false)).header("x-opencode-directory-encoding","uri")
+    }
+    req.host("localhost:4321").bearer(auth)
+}
+
+test "a machine's waits are keyed, and waits of nested machines and of this host are left out" {
+    let p = pages_new()
+    let node = CREATE_NODE.clone()
+    let nested = wait_with("directory",.Str("/nodes/0f0f0f0f0f0f/nested"))?
+    let doc = wait_list([wait_with("future",.Bool(true))?,wait_with("directory",.Null)?,nested,wait_with("directory",.Str("/nodes/$node/srv/repo"))?])
+    let rows = node_wait_snapshot(p,node,doc)
+    assert (rows.get("revision") ?? .Null).as_u64() == .Some(2)
+    let waits = rows.get("waits")?
+    assert waits.len() == 2
+    let first = waits.at(0)?
+    assert field_text(first,"directory") == "/nodes/$node/srv/repo" && first.get_view("future").is_none()
+    assert (first.get("args") ?? .Null).encode() == r#"{"minutes":5}"# && (first.get("label") ?? .Bool(false)).is_null()
+    assert (waits.at(1)?.get("directory") ?? .Null).is_null()
+    let here = Set.new<str>()
+    let _ = here.insert("ses_remote")
+    assert node_wait_snapshot(p,node,doc,here).encode() == r#"{"revision":2,"waits":[]}"#
+}
+
+test "an answer that is not a wait list never reads as an empty one" {
+    let p = pages_new()
+    for raw in ["null","[]","{}",r#"{"waits":[]}"#,r#"{"revision":1}"#,r#"{"error":"Not found"}"#] {
+        assert node_wait_snapshot(p,CREATE_NODE,std.json.Value.parse(raw)?).is_null()
+    }
+    for (key,value) in [("status",std.json.Value.Str("paused")),("startedAt",.Str("1")),("directory",.Str("")),("waitId",.Str("")),("label",.Str("")),
+        ("args",std.json.Value.parse(r#"{"minutes":{}}"#)?),("args",.Null),("runCount",.Str("1"))] {
+        assert node_wait_snapshot(p,CREATE_NODE,wait_list([std.json.Value.parse(WAIT_ROW)?,wait_with(key,value)?])).is_null()
+    }
+}
+
+test "windows get only wait events the machine speaks for, including the last removal" {
+    provide { std.sys.Host } {
+    provide { http.SseHub.Memory(http.SseHubConfig {}) } {
+    let p = pages_new()
+    let conn = http.ConnId { slot:1,gen:1 }
+    p.browser_commands.beats.insert(1,ControlBeat { opened:0,conn,due:std.u64.MAX,interval:1000,context_revision:0 })
+    p.calls.insert(conn.slot,CallTicket { id:1,browser:1,until:0 })
+    let node = CREATE_NODE.clone()
+    let row = std.json.Value.parse(WAIT_ROW)?
+    let here = Set.new<str>()
+    let _ = here.insert("ses_local")
+    let tagged = squad_fields([("type",.Str(WAITS_UPDATED.clone())),("properties",fork_replace(wait_list([],"ses_remote"),"nodeId",.Str(node.clone())))])
+    for bad in [wait_notice("ses_local",[]),wait_notice("ses_remote",[wait_with("sessionID",.Str("ses_local"))?]),
+        wait_notice("ses_remote",[row.clone(),wait_with("directory",.Str("/nodes/$node/srv/repo"))?]),wait_notice("",[]),tagged,
+        std.json.Value.parse(r#"{"type":"openchamber:settings-changed","properties":{}}"#)?] {
+        node_control_import(mut p,node,bad,here)
+    }
+    assert p.node_events.notices.is_empty()
+    node_control_import(mut p,node,wait_notice("ses_remote",[row]))
+    node_control_import(mut p,node,wait_notice("ses_remote",[]))
+    // The replayed stream gets nothing: a reconnect would bring back an old list.
+    let replayed: Vec<str> = []
+    page_notices(mut p,mut replayed)
+    assert replayed.is_empty() && p.browser_commands.context_pending
+    control_tick(mut p,[],[],"/root")
+    let batch = http.SseHub.drain_pending()
+    assert batch.len() == 2
+    let sent = std.json.Value.parse(batch[0].frame.data)?
+    let data = sent.get("properties")?
+    assert field_text(sent,"type") == "openchamber:node-extension-waits.updated"
+    assert field_text(data,"nodeId") == node && field_text(data,"sessionID") == "ses_remote"
+    assert field_text(data.get("waits")?.at(0)?,"directory") == "/nodes/$node/srv/repo"
+    assert batch[1].frame.data.contains("\"waits\":[]")
+    control_tick(mut p,[],[],"/root")
+    assert http.SseHub.drain_pending().is_empty()
+    // No window is open: nothing is kept for the next one.
+    p.browser_commands.beats = Map.new()
+    node_control_import(mut p,node,wait_notice("ses_remote",[]))
+    assert p.node_events.notices.is_empty()
+    }
+    }
+}
+
+test "a session belongs to the machine that made it until that machine's stream ends" {
+    let p = pages_new()
+    let none = Set.new<str>()
+    let made = std.json.Value.parse(r#"{"type":"session.created","data":{"sessionID":"ses_remote"}}"#)?
+    node_claim_event(mut p,"aaaaaaaaaaaa",made)
+    assert !node_session_foreign(p,"bbbbbbbbbbbb","ses_remote",none)
+    let live = Set.new<str>()
+    let _ = live.insert("aaaaaaaaaaaa")
+    let _ = live.insert("bbbbbbbbbbbb")
+    node_follow(mut p,live)
+    node_claim_event(mut p,"aaaaaaaaaaaa",made)
+    node_claim_list(mut p,"bbbbbbbbbbbb",std.json.Value.parse(r#"{"data":[{"id":"ses_remote","location":{"directory":"/b"}},{"id":"ses_other","location":{"directory":"/b"}},{"id":"ses_deep","location":{"directory":"/nodes/0f0f0f0f0f0f/x"}}]}"#)?)
+    assert node_session_foreign(p,"bbbbbbbbbbbb","ses_remote",none) && !node_session_foreign(p,"aaaaaaaaaaaa","ses_remote",none)
+    assert node_session_foreign(p,"aaaaaaaaaaaa","ses_other",none) && !node_session_foreign(p,"aaaaaaaaaaaa","ses_deep",none)
+    let gone = std.json.Value.parse(r#"{"type":"session.deleted","data":{"sessionID":"ses_remote"}}"#)?
+    node_claim_event(mut p,"bbbbbbbbbbbb",gone)
+    assert node_session_foreign(p,"bbbbbbbbbbbb","ses_remote",none)
+    node_claim_event(mut p,"aaaaaaaaaaaa",gone)
+    assert !node_session_foreign(p,"bbbbbbbbbbbb","ses_remote",none)
+    node_follow(mut p,Set.new<str>())
+    assert p.node_events.claims.is_empty()
+}
+
+test "reading and stopping waits reach the machine that owns them, and its failures stay failures" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-waits")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let folder = std.r#test.TempDir.with_prefix("waits-project")?
+        defer folder.close_quiet()
+        let root = std.sys.Fs.resolve(folder.path())?
+        let config = Access { root:root.clone(),port:4321,token:"owner",upstream:4099,managed:true,server_id:"server-hub-a-identity",
+            profile:profile(path,root),policy:.Some(occapabilities.PolicyEnv.capture()) }
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let node = "/nodes/$CREATE_NODE"
+        let waits = "/api/extension-waits"
+        let stop = "$waits/sessions/ses_remote"
+        create_book(path,r#"{"kind":"direct","url":"http://127.0.0.1:5001"}"#)?
+        provide { WaitApp(config,pages) } {
+            let app = http.TestServer.new()?
+            // Nothing answers yet: an error, never an empty list.
+            told(app.call(wait_call(waits,node,"owner")),503,"node_unreachable")
+            told(app.call(wait_call(stop,node,"owner",true)),503,"node_unreachable")
+            told(app.call(wait_call(waits,"/nodes/ffffffffffff","owner")),404,"node_not_found")
+            http.ClientStubCtrl.on_get("/health",200,r#"{"serverId":"server-peer-b-identity"}"#)
+            http.ClientStubCtrl.on_get("/api/openchamber/node/status",200,r#"{"v":1,"serverId":"server-peer-b-identity","slots":{"total":1,"busy":0,"free":1}}"#)
+            http.ClientStubCtrl.on_get("/api/client-auth/clients",200,r#"{"clients":[{"id":"client-b","clientKind":"hub"}]}"#)
+            // A machine from before this route keeps its own refusal.
+            http.ClientStubCtrl.on_get(waits,404,r#"{"error":"Not found"}"#)
+            told(app.call(wait_call(waits,node,"owner")),404,"Not found")
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.on_get("/health",200,r#"{"serverId":"server-peer-b-identity"}"#)
+            http.ClientStubCtrl.on_get("/api/openchamber/node/status",200,r#"{"v":1,"serverId":"server-peer-b-identity","slots":{"total":1,"busy":0,"free":1}}"#)
+            http.ClientStubCtrl.on_get("/api/client-auth/clients",200,r#"{"clients":[{"id":"client-b","clientKind":"hub"}]}"#)
+            http.ClientStubCtrl.on_get(waits,200,wait_list([std.json.Value.parse(WAIT_ROW)?]).encode())
+            told(app.call(wait_call(waits,node,"owner")),200,"\"directory\":\"$node/srv/repo\"")
+            http.ClientStubCtrl.on_delete(stop,200,r#"{"waiting":[]}"#)
+            http.ClientStubCtrl.clear_requests()
+            told(app.call(wait_call("$stop?waitId=wait_12345678",node,"owner",true)),200,"\"waiting\":[]")
+            let sent = http.ClientStubCtrl.requests()
+            let last = sent[sent.len()-1]
+            assert last.method == .Delete && last.url == "http://127.0.0.1:5001$stop?waitId=wait_12345678"
+            assert last.headers.get("authorization") == .Some("Bearer $CREATE_TOKEN")
+            assert last.headers.get("x-opencode-directory").is_none()
+            http.ClientStubCtrl.clear_requests()
+            for (path,place,auth,status) in [("$stop?waitId=a&directory=%2Fwork",node.clone(),"owner",403u16),("$waits?all=1",node.clone(),"owner",403),
+                (waits.clone(),"$node/nodes/x","owner",403),(waits.clone(),node.clone(),CREATE_TOKEN.clone(),401)] {
+                told(app.call(wait_call(path,place,auth,path.starts_with(stop))),status,"error")
+            }
+            // OpenCode here does not answer: what was learned from it decides.
+            let row = std.json.Value.parse("{\"id\":\"ses_remote\",\"location\":{\"directory\":\"$root\"}}")?
+            pages.with_mutex { mut p => let _ = chat_learn_row(mut p.places,row) }
+            told(app.call(wait_call(stop,node,"owner",true)),409,"session_id_conflict")
+            // A chat this server has not heard of yet.
+            http.ClientStubCtrl.on_get("/api/session/ses_fresh",200,"{}")
+            told(app.call(wait_call("$waits/sessions/ses_fresh",node,"owner",true)),409,"session_id_conflict")
+            for call in http.ClientStubCtrl.requests() { assert call.method != .Delete }
+            // Deleted here before the outage: the machine alone has it.
+            let gone = "data: {\"type\":\"session.deleted\",\"data\":{\"sessionID\":\"ses_remote\"}}\n\n"
+            let held: Vec<(str,str)> = []
+            pages.with_mutex { mut p => let _ = event_pass(mut p.places,mut held,config,gone,0) }
+            told(app.call(wait_call(waits,node,"owner")),200,"\"directory\":\"$node/srv/repo\"")
+            pages.with_mutex { mut p => let _ = chat_learn_row(mut p.places,row) }
+            // Whose wait it is cannot be said now, so the list is not an empty one.
+            assert app.call(wait_call(waits,node,"owner")).body == std.bytes.of_str("null")
+            // Its other sessions can still be stopped, and other machines are not in doubt.
+            http.ClientStubCtrl.on_delete("$waits/sessions/ses_free",200,r#"{"waiting":[]}"#)
+            told(app.call(wait_call("$waits/sessions/ses_free",node,"owner",true)),200,"\"waiting\":[]")
+            assert node_sessions_here(config,pages,["ses_free"]).unsure.is_empty()
+            // The open window hears nothing until OpenCode answers, then reads this machine again.
+            pages.with_mutex { mut p =>
+                p.browser_commands.beats.insert(1,ControlBeat { opened:0,conn:http.ConnId { slot:1,gen:1 },due:std.u64.MAX,interval:1000,context_revision:0 })
+                node_doubt_ask(mut p,std.sys.Clock.now())
+                assert p.places.wanted.contains("ses_remote")
+            }
+            chat_ask(config,pages,"ses_remote")
+            assert pages.with_mutex({ mut p => p.node_events.notices.is_empty() && p.node_events.doubts.len() == 1 })
+            // It was deleted here unseen: OpenCode no longer has it.
+            http.ClientStubCtrl.on_get("/api/session/ses_remote",404,"{}")
+            chat_ask(config,pages,"ses_remote")
+            let told_windows = pages.with_mutex { mut p => std.mem.take(mut p.node_events.notices) }
+            assert told_windows.len() == 1 && told_windows[0].contains("node-queue-stream") && told_windows[0].contains(CREATE_NODE)
+            assert pages.with_mutex({ mut p => p.node_events.doubts.is_empty() })
+            // One it does have is this host's without a doubt.
+            let own = node_sessions_here(config,pages,["ses_fresh"])
+            assert own.ids.contains("ses_fresh") && own.unsure.is_empty()
+            told(app.call(wait_call(waits,node,"owner")),200,"\"directory\":\"$node/srv/repo\"")
+            told(app.call(wait_call("$stop?waitId=wait_12345678",node,"owner",true)),200,"\"waiting\":[]")
+        }
+    }
+}
+
+test "a hung OpenCode holds up waits for one short limit, however many sessions they name" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http:true,allow_private_ips:true }) } {
+        // Connections are accepted by the system and never answered.
+        let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0),std.sys.ListenOptions { backlog:64 })?
+        defer std.sys.Net.close_quiet(move fd)
+        let config = Access { root:"/work",port:4321,token:"owner",upstream:std.sys.Net.local_port(fd)?,upstream_auth:"Basic fixture" }
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let ids: Vec<str> = []
+        for i in 0..6 {
+            ids.push("ses_twin$i")
+            pages.with_mutex { mut p => chat_learn(mut p.places,"ses_twin$i","/work","") }
+        }
+        let began = std.sys.Clock.now()
+        let _ = node_sessions_here(config,pages,ids)
+        let spent = (std.sys.Clock.now() - began) / 1000000
+        assert spent >= 1000 && spent < 2500
+        // The machine's own sessions cost no question at all.
+        began = std.sys.Clock.now()
+        let _ = node_sessions_here(config,pages,["ses_a1","ses_a2","ses_a3"])
+        assert std.sys.Clock.now() - began < 500000000
+    }
+}
+
+test "a paired hub reads and stops this machine's waits and follows them until it is revoked" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-owner")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let folder = std.r#test.TempDir.with_prefix("owner-project")?
+        defer folder.close_quiet()
+        let root = std.sys.Fs.resolve(folder.path())?
+        let config = Access { root:root.clone(),port:4321,token:"owner",relay_proof:RELAY_TEST_PROOF,upstream:4099,managed:true,server_id:"server-peer-b-identity",options:octrust.Options { home:path.clone(),global_dirs:[] },
+            profile:profile(path,root),policy:.Some(occapabilities.PolicyEnv.capture()) }
+        let store = store_for(config)
+        let invite = store.issue(ocpairing.Options { uses_relay:true })?
+        let grant = store.redeem(ocpairing.Redemption { pairingId:invite.id.clone(),secret:invite.secret.clone(),
+            clientKind:"hub",hubServerId:"server-hub-a-identity" })?
+        let hub = grant.clientToken.clone()
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let waits = "/api/extension-waits"
+        let stop = "$waits/sessions/ses_remote"
+        let events = "/api/openchamber/events?origin=own"
+        provide { WaitApp(config,pages) } {
+            let app = http.TestServer.new()?
+            for relay in [false,true] {
+                for (path,folder,status) in [(waits.clone(),"",200u16),("$stop?waitId=a","",200),(waits.clone(),"/another",403),("$waits?waitId=a","",0),("$stop?url=a","",0)] {
+                    let req = wait_call(path,folder,hub,path.starts_with(stop))
+                    let reply = app.call(if relay { relay_sent(req) } else { req })
+                    assert if status == 0 { reply.status >= 400 } else { reply.status == status }
+                }
+                let req = wait_call(events,"",hub)
+                let stream = app.call(if relay { relay_sent(req) } else { req })
+                told(stream,200,"event-stream-ready")
+                let frames = std.text.from_utf8_slice(stream.body)?
+                assert frames.contains(WAITS_UPDATED) && !frames.contains("node-extension-waits") && !frames.contains("settings-changed")
+                pages.with_mutex { mut p => p.node_events.exports = Map.new() }
+            }
+            told(app.call(wait_call("/api/openchamber/events","",hub)),401,"error")
+            told(app.call(wait_call(waits,"/nodes/$CREATE_NODE",hub)),403,"no_transit")
+            assert store.revoke(store.authenticate(hub,false)?.client_id)?
+            for (path,deleting) in [(waits.clone(),false),(stop.clone(),true),(events.clone(),false)] {
+                told(app.call(wait_call(path,"",hub,deleting)),401,"error")
+            }
+        }
+    }
+}
+
+priv layer OwnWaitApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
+    needs { ocrepo.Native, http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(http.Method.Delete,"/api/extension-waits/sessions/{id}",311)? }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        pages.with_mutex { mut p => p.calls.insert(meta.conn_id.slot,CallTicket { id:meta.request_id,browser:0,until:0 }) }
+        provide { NoGuestWait } { .Reply(local_wait_request(req,meta,config,pages)) }
+    }
+}
+
+test "a stopped wait is announced to other windows and hubs, a refused stop is not" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, ocrepo.Native, occapabilities.Idna, ocpairing.Native } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(env.clone()) } { std.r#test.TempDir.with_prefix("own-wait")? }
+        defer home.close_quiet()
+        let repo = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("own-project")? }
+        defer repo.close_quiet()
+        let root = std.sys.Fs.resolve(repo.path())?
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+        let id = ocknowledge.project_id(root)
+        std.sys.write_text("$path/settings.json","{\"projects\":[{\"id\":\"$id\",\"path\":\"$root\"}]}")?
+        let config = Access { root:root.clone(),port:4321,token:"owner",upstream:1,upstream_auth:"Basic fixture",external_core:true,
+            profile:profile(path,root),automation_root:fork_root(root),options:octrust.Options { home:path.clone(),global_dirs:[] },
+            policy:.Some(occapabilities.PolicyEnv.capture()) }
+        config.durable.home = path.clone()
+        let writer = writer_open(mut config,"schedule.lock")?
+        defer writer_close(move writer)
+        let rows: Vec<str> = []
+        for name in ["wait_0123456789abcdef","wait_fedcba9876543210"] {
+            rows.push("{\"id\":\"$name\",\"sessionID\":\"ses_one\",\"directory\":\"$root\",\"guestId\":null,\"type\":\"timer\",\"title\":\"Timer\",\"label\":\"5 min\",\"args\":{\"minutes\":5},\"state\":null,\"startedAt\":1,\"nextCheckAt\":300001,\"wake\":null}")
+        }
+        assert checkpoint(dir,config,"extension-waits.json","","{\"version\":1,\"revision\":9,\"savedAt\":1,\"waits\":[${std.text.join(rows,",")}]}")
+        let pages = std.sync.Shared.new_mutex(pages_new(root))
+        defer pages.release_mutex()
+        let core = http.ClientStubConfig { routes:[http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_one" },200,
+            "{\"data\":{\"id\":\"ses_one\",\"time\":{},\"location\":{\"directory\":\"$root\"}}}")] }
+        provide { http.Client.Stub(move core) } {
+            provide { OwnWaitApp(config,pages) } {
+                let app = http.TestServer.new()?
+                assert app.call(http.TestReq.delete("/api/extension-waits/sessions/ses_one?waitId=wait_missing").host("localhost:4321")).status == 404
+                assert pages.with_mutex({ mut p => p.routing_events.is_empty() })
+                for left in [1u64,0] {
+                    let name = if left == 1 { "?waitId=wait_0123456789abcdef" } else { "" }
+                    told(app.call(http.TestReq.delete("/api/extension-waits/sessions/ses_one$name").host("localhost:4321")),200,"\"stopped\":1")
+                    let sent = pages.with_mutex { mut p => std.mem.take(mut p.routing_events) }
+                    assert sent.len() == 1
+                    let event = std.json.Value.parse(sent[0])?
+                    assert field_text(event,"type") == WAITS_UPDATED
+                    let rows = node_wait_rows(event.get("properties")?) ?? fail std.NotFound {}
+                    assert rows.len() == left && field_text(event.get("properties")?,"sessionID") == "ses_one"
+                }
+            }
+        }
+    }
+}

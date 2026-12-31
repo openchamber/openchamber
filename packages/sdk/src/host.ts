@@ -6,7 +6,7 @@ import { guestNotifyCalls, type GuestNotifyClient } from './notify.ts';
 import { guestOpenCodePluginOptionsCalls, type GuestOpenCodePluginOptionsClient } from './opencode-plugin-client.ts';
 import { guestReadyCalls, type GuestLocaleClient } from './host-ready.ts';
 import type { GuestBlockCall, JsonValue } from './contract.ts';
-import { isGuestPopoverRequest, type GuestPopoverClosedEvent, type GuestPopoverRequest } from './popover.ts';
+import { guestPopoverEscapeHandler, guestPopoverBlockName, isGuestPopoverRequest, type GuestPopoverClosedEvent, type GuestPopoverRequest } from './popover.ts';
 import { guestNavigationCalls, type GuestNavigationClient } from './navigation.ts';
 import { createPageDirtyClient, type GuestPageDirtyClient } from './page-dirty.ts';
 import { guestSessionLinkCalls, type GuestSessionLinkClient } from './session-links.ts';
@@ -529,11 +529,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     event.preventDefault();
     requestFileSave();
   };
-  const onPopoverEscape = (event: Event): void => {
-    if (!isKeyEvent(event) || event.key !== 'Escape' || lastReady?.surface !== 'popover' || !lastReady.popover) return;
-    event.preventDefault();
-    void closePopover(lastReady.popover.id, 'escape').catch(() => undefined);
-  };
+  const onPopoverEscape = guestPopoverEscapeHandler(() => lastReady, (id) => { void closePopover(id, 'escape').catch(() => undefined); });
   const reportPopoverActivity = (): void => {
     const popover = lastReady?.surface === 'popover' ? lastReady.popover : undefined;
     if (!popover) return;
@@ -613,7 +609,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     return result;
   };
   const closePopover = (id: string, reason?: 'closed' | 'escape'): Promise<void> => (
-    lastReady?.features?.popovers !== true && !(lastReady?.surface === 'popover' && lastReady.popover?.id === id)
+    lastReady?.features?.popovers !== true && !(lastReady?.surface === 'popover' && lastReady.popover?.id === id) && guestPopoverBlockName(lastReady) !== id
       ? Promise.reject(new HostRequestError('UNSUPPORTED', 'This host does not support popovers.'))
       : request({ ...envelope, type: 'popover-close', id: nextId(ids), payload: reason ? { id, reason } : { id } })
   );

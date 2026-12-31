@@ -1,0 +1,37 @@
+namespace server
+
+// restore can skip rows, merge duplicate IDs and invent a legacy ID.
+// An explicit empty workspace list or a confirmed missing store is empty.
+// result_raw returns "" only for ENOENT; an empty file is None.
+priv fn linear_signin_rows(auth: str) -> Option<str> {
+    if auth.is_empty() { return .Some("[]") }
+    let doc = std.json.Value.parse(auth) ?? return .None
+    if !doc.is_object() || !answer_unique(doc) { return .None }
+    let count = if (try doc.get("workspaces")) is .Ok(items) {
+        if !items.is_array() || (try doc.get("accessToken")).is_ok() { return .None }
+        items.len()
+    } else { 1 }
+    let projection = oclinear.signin_workspaces(auth) ?? return .None
+    let rows = std.json.Value.parse(projection) ?? return .None
+    if !rows.is_array() || rows.len() != count { return .None }
+    for i in 0..rows.len() {
+        let row = rows.at_view(i) ?? return .None
+        let value = row.get("workspaceID") ?? return .None
+        let id = value.as_str() ?? return .None
+        if id.trim().is_empty() || id == "legacy" { return .None }
+    }
+    .Some(projection)
+}
+
+priv fn linear_signin_catalog(config: Access, current: () -> bool) -> Option<str>
+    needs { std.sys.Fs, std.os.Libc } {
+    if !current() || !valid_profile(config) { return .None }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+    defer dir.close_quiet()
+    if !valid_profile_dir(config,dir) || !current() { return .None }
+    let auth = result_raw(dir,"linear-auth.json") ?? return .None
+    let rows = linear_signin_rows(auth) ?? return .None
+    if !current() || result_raw(dir,"linear-auth.json") != .Some(auth) ||
+        !valid_profile_dir(config,dir) || !valid_profile(config) || !current() { return .None }
+    .Some(rows)
+}

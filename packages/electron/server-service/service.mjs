@@ -10,11 +10,11 @@ import { mutateDesktopSettings } from '../settings-writer.mjs';
 import { ServiceAlreadyRunning, startControlServer } from './control-server.mjs';
 import { PROTOCOL_VERSION } from './protocol.mjs';
 import { launchKeyFor, readServiceLaunch } from './launch.mjs';
+import { checkBloodConfig, requireBloodWindow, startDesktopBlood } from './blood.mjs';
 import { backgroundServerBlockedReason } from './background.mjs';
-import { checkDetachedDesktopUpdate } from './detached-update.mjs';
 import { createNativeNotifier } from './notifier.mjs';
 import { closeInheritedDescriptors } from './inherited-descriptors.mjs';
-import { parseJsonFileText } from '@openchamber/web/server/lib/shared/json-values.js';
+import { parseJsonFileText } from '../../host-shared/lib/shared/json-values.js';
 
 closeInheritedDescriptors();
 v8.setFlagsFromString('--no-sparkplug');
@@ -30,10 +30,12 @@ const log = {
 if (!process.resourcesPath && launch.resourcesPath) process.resourcesPath = launch.resourcesPath;
 enableMainProcessCompileCache({ packaged: launch.packaged, userDataDir: launch.userDataDir });
 
-const { widenThreadPool } = await import('@openchamber/web/server/lib/directory-reachability/thread-pool.js');
-widenThreadPool();
-const { provideLoginShellEnvSnapshot } = await import('@openchamber/web/server/lib/opencode/login-shell-env.js');
-provideLoginShellEnvSnapshot(launch.loginShellEnv);
+if (!launch.bloodRoot) {
+  const { widenThreadPool } = await import('../../host-shared/lib/directory-reachability/thread-pool.js');
+  widenThreadPool();
+  const { provideLoginShellEnvSnapshot } = await import('../../host-shared/lib/opencode/login-shell-env.js');
+  provideLoginShellEnvSnapshot(launch.loginShellEnv);
+}
 
 const readSettings = () => {
   try {
@@ -44,8 +46,10 @@ const readSettings = () => {
   }
 };
 
-const { isNetworkAccessBlocked } = await import('@openchamber/web/server/lib/enterprise-mode.js');
+const { isNetworkAccessBlocked } = await import('../../host-shared/lib/enterprise-mode.js');
 const config = resolveLocalServerConfig(readSettings(), { isNetworkAccessBlocked });
+const launchKey = launchKeyFor(launch.settingsPath, config, launch);
+const lifetime = new AbortController();
 
 const generation = `${process.pid}-${Date.now().toString(36)}`;
 const startedAt = Date.now();
@@ -77,7 +81,7 @@ const info = () => ({
   protocol: PROTOCOL_VERSION,
   appVersion: launch.appVersion,
   buildId: launch.buildId,
-  launchKey: launchKeyFor(launch.settingsPath, config),
+  launchKey,
   generation,
   pid: process.pid,
   startedAt,
@@ -97,6 +101,7 @@ const stop = (reason) => {
   if (stopping) return stopping;
   log.info(`[service] stopping: ${reason}`);
   state = 'stopping';
+  lifetime.abort();
   publishState();
   stopping = (async () => {
     try {
@@ -110,13 +115,68 @@ const stop = (reason) => {
   return stopping;
 };
 
+let windowToken;
+let windowMain;
+let attachingMain;
+let switching = false;
+let loginStartup;
+const activateBlood = async (token, main) => {
+  requireBloodWindow(token);
+  if (switching || stopping) throw new Error('Desktop server is changing state');
+  if (token === windowToken) {
+    windowMain = main;
+    return true;
+  }
+  attachingMain = main;
+  switching = true;
+  try {
+    checkBloodConfig(config);
+    if (handle) {
+      await handle.trustDesktopClientToken(token);
+      windowToken = token;
+      return true;
+    }
+    const chosenPort = await chooseLocalServerPort(config.storedPort, config.bindHost);
+    handle = await startDesktopBlood(launch, {
+      port: chosenPort, host: config.bindHost, uiPassword: config.uiPassword, lanActive: config.lanActive,
+      lanBlockedReason: config.lanBlockedReason,
+      desktopClientToken: token, signal: lifetime.signal, service: true,
+      onWindowTrusted: () => { windowMain = attachingMain; },
+      onDesktopNotification: (payload) => {
+        if (!stopping && !control.notifyMain(windowMain, payload) && !control.hasMain()) showWithoutMain(payload);
+      },
+      onExit: (event) => {
+        if (!event.stopping && state === 'ready') void stop('Blood server exited');
+      },
+    });
+    windowToken = token;
+    await ready();
+    return true;
+  } catch (error) {
+    startError = error.message;
+    publishState();
+    setImmediate(() => void stop('Blood desktop handshake failed'));
+    throw error;
+  } finally {
+    attachingMain = null;
+    switching = false;
+  }
+};
+
 const handlers = {
-  trustClientToken: async ({ token }) => {
-    const { trustDesktopLocalClientToken } = await import('@openchamber/web/server/lib/client-auth/desktop-local-token.js');
+  trustClientToken: async ({ token }, main) => {
+    if (launch.bloodRoot) {
+      if (!main) throw new Error('Desktop window required');
+      if (loginStartup) await loginStartup;
+      if (main.socket.destroyed) throw new Error('Desktop window disconnected during login');
+      return activateBlood(token, main);
+    }
+    const { trustDesktopLocalClientToken } = await import('../../host-shared/lib/client-auth/desktop-local-token.js');
     trustDesktopLocalClientToken(token);
     return true;
   },
-  setHostState: ({ focused, runtimeConfig }) => {
+  setHostState: ({ focused, runtimeConfig }, main) => {
+    if (launch.bloodRoot && (!main || main !== windowMain)) return false;
     hostState.focused = focused === true;
     if (runtimeConfig) hostState.runtimeConfig = runtimeConfig;
     return true;
@@ -126,7 +186,7 @@ const handlers = {
   getUpdateIdleStatus: () => (handle ? handle.getUpdateIdleStatus() : { state: 'unknown' }),
   getWorkingSessions: async () => ({
     count: handle ? await handle.getWorkingSessions() : null,
-    survivesRelaunch: await keepsRunningWithoutWindow() && launchKeyFor(launch.settingsPath, resolveLocalServerConfig(readSettings(), { isNetworkAccessBlocked })) === info().launchKey,
+    survivesRelaunch: await keepsRunningWithoutWindow() && launchKeyFor(launch.settingsPath, resolveLocalServerConfig(readSettings(), { isNetworkAccessBlocked }), launch) === info().launchKey,
   }),
   getManagedOpenCodePreflight: () => (handle ? handle.getManagedOpenCodePreflight() : false),
   getOpenCodeProcessInfo: () => handle?.getOpenCodeProcessInfo() ?? null,
@@ -148,9 +208,9 @@ const handlers = {
 };
 
 const keepsRunningWithoutWindow = async () => {
+  if (launch.bloodRoot && !windowToken && !launch.loginAgent) return false;
   if (launch.keepRunning) return true;
-  const { readEnterprisePolicy } = await import('@openchamber/web/server/lib/enterprise-mode.js');
-  return backgroundServerBlockedReason({ serviceEnabled: true, policy: readEnterprisePolicy }) === null
+  return backgroundServerBlockedReason({ serviceEnabled: true }) === null
     && readSettings().desktopKeepServerRunning !== false;
 };
 
@@ -164,9 +224,22 @@ const stopWithoutMainLater = () => {
   }, launch.leaseGraceMs);
 };
 
-const onMainDetached = (_session, remaining) => {
-  hostState.focused = false;
+const onMainDetached = (session, remaining) => {
+  if (session === attachingMain) attachingMain = null;
+  if (session === windowMain) windowMain = null;
+  if (!launch.bloodRoot || !windowMain) hostState.focused = false;
   if (remaining === 0) stopWithoutMainLater();
+};
+
+const ready = async () => {
+  port = handle.getPort();
+  state = 'ready';
+  publishState();
+  log.info(`[service] ready on port ${port}`);
+  await mutateDesktopSettings(launch.settingsPath, (root) => {
+    root.desktopLocalPort = port;
+    return root;
+  }).catch((error) => log.warn('[service] could not save the local server port:', error?.message || error));
 };
 
 try {
@@ -190,12 +263,15 @@ for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => v
 stopWithoutMainLater();
 
 const askMain = (method, withoutMain) => (control.hasMain() ? control.requestMain(method, null, { timeoutMs: 10 * 60_000 }) : withoutMain());
-const checkWithoutMain = () => checkDetachedDesktopUpdate({
-  currentVersion: launch.appVersion,
-  savedChannel: readSettings().desktopUpdateChannel,
-});
+const checkWithoutMain = async () => {
+  const { checkDetachedDesktopUpdate } = await import('./detached-update.mjs');
+  return checkDetachedDesktopUpdate({
+    currentVersion: launch.appVersion,
+    savedChannel: readSettings().desktopUpdateChannel,
+  });
+};
 
-try {
+const startWebService = async () => {
   const warning = lanBlockedWarning(config.lanBlockedReason);
   if (warning) log.warn(warning);
   applyLocalServerEnv(process.env, config, {
@@ -223,14 +299,16 @@ try {
     },
     desktopSshForward: (hostId) => (control.hasMain() ? control.requestMain('sshForward.open', { hostId }, { timeoutMs: 60_000 }) : Promise.resolve(null)),
   });
-  port = handle.getPort();
-  state = 'ready';
-  publishState();
-  log.info(`[service] ready on port ${port}`);
-  await mutateDesktopSettings(launch.settingsPath, (root) => {
-    root.desktopLocalPort = port;
-    return root;
-  }).catch((error) => log.warn('[service] could not save the local server port:', error?.message || error));
+  await ready();
+};
+
+try {
+  if (!launch.bloodRoot) await startWebService();
+  else if (launch.loginAgent) {
+    loginStartup = activateBlood(`oc_client_desktop_${crypto.randomBytes(32).toString('base64url')}`, null);
+    await loginStartup;
+    loginStartup = null;
+  }
 } catch (error) {
   startError = error instanceof Error ? error.message : String(error);
   log.warn('[service] the server failed to start:', error);

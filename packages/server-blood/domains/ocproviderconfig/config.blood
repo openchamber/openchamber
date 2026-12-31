@@ -1,0 +1,361 @@
+namespace ocproviderconfig
+
+pub struct Layer {
+    /// Empty when the layer does not exist for this request.
+    pub path: str = ""
+    pub doc: std.json.Value = .Null
+    pub invalid: bool = false
+    pub read_only: bool = false
+}
+
+pub struct Snapshot {
+    pub id: str
+    pub user: Layer
+    pub overlay: Layer = Layer {}
+    pub project: Layer = Layer {}
+    pub custom: Layer = Layer {}
+    /// Other files OpenCode merges for this checkout.
+    pub extra: Vec<Layer> = []
+    /// A merged file exists where the host has no authority to read it.
+    pub blocked: bool = false
+}
+
+pub struct Change { pub path: str, pub doc: std.json.Value }
+
+pub struct Plan {
+    pub status: u16 = 200
+    pub body: str
+    pub changes: Vec<Change> = []
+}
+
+priv fn failure(status: u16, message: str, code: str = "") -> Plan {
+    let body = put(.Null, "error", .Str(message.clone()))
+    if !code.is_empty() { body = put(body, "code", .Str(code.clone())) }
+    Plan { status, body: body.encode() }
+}
+
+priv fn secret_failure() -> Plan {
+    failure(409, "This provider keeps a key, header value or password in its configuration. Change it in the OpenCode config file.", "provider_secret_fields")
+}
+
+priv fn priority(s: Snapshot) -> Vec<Layer> {
+    [s.custom.clone(), s.project.clone(), s.overlay.clone(), s.user.clone()]
+}
+
+priv fn section(doc: std.json.Value, id: str) -> str {
+    for k in ["providers", "provider"] { if get(doc, k).is_object() && has(get(doc, k), id) { return k.clone() } }
+    ""
+}
+
+priv fn entry(doc: std.json.Value, id: str) -> std.json.Value {
+    let key = section(doc, id)
+    if key.is_empty() { .Null } else { get(get(doc, key), id) }
+}
+
+priv fn without(doc: std.json.Value, id: str, key: str) -> std.json.Value {
+    let group = get(doc, key)
+    if !group.is_object() || !has(group, id) { return doc.clone() }
+    let rest = drop(group, id)
+    if rest.len() == 0 { drop(doc, key) } else { put(doc, key, rest) }
+}
+
+priv fn holds_secret(doc: std.json.Value, id: str) -> bool {
+    secrets(get(get(doc, "providers"), id)) || secrets(get(get(doc, "provider"), id))
+}
+
+priv fn unwritable(layer: Layer) -> Option<Plan> {
+    if layer.invalid {
+        return .Some(failure(500, "OpenCode configuration at ${layer.path} contains invalid JSONC and cannot be loaded safely"))
+    }
+    if layer.read_only { return .Some(failure(500, "OpenCode configuration at ${layer.path} is read-only")) }
+    .None
+}
+
+priv fn allowed(doc: std.json.Value, id: str) -> std.json.Value {
+    let old = get(doc, "disabled_providers")
+    let items: Vec<std.json.Value> = []
+    for i in 0..old.len() {
+        let item = old.at(i) ?? .Null
+        if item.as_str() != .Some(id.clone()) { items.push(item) }
+    }
+    list(items)
+}
+
+pub fn toggle(s: Snapshot, disabled: std.json.Value) -> Plan {
+    let .Some(off) = disabled.as_bool() else { return failure(400, "disabled must be true or false") }
+    if !provider_id(s.id) { return failure(400, "Invalid provider ID") }
+    if unwritable(s.user).is_some() { return failure(500, "Failed to update disabled providers") }
+    let old = get(s.user.doc, "disabled_providers")
+    let next = if old.is_array() { allowed(s.user.doc, s.id) } else { list([]) }
+    if off {
+        let items: Vec<std.json.Value> = []
+        for i in 0..next.len() { items.push(next.at(i) ?? .Null) }
+        items.push(.Str(s.id.clone()))
+        next = list(items)
+    }
+    let doc = if next.len() == 0 { drop(s.user.doc, "disabled_providers") } else { put(s.user.doc, "disabled_providers", next) }
+    let body = std.json.object()
+    body.push("providers", next)
+    body.push("success", .Bool(true))
+    body.push("message", .Str("Provider updated."))
+    Plan { body: body.finish().encode(), changes: [Change { path: s.user.path.clone(), doc }] }
+}
+
+priv fn user_layer(s: Snapshot) -> Layer {
+    if !s.overlay.path.is_empty() && !section(s.overlay.doc, s.id).is_empty() { s.overlay.clone() } else { s.user.clone() }
+}
+
+priv fn place(layer: Layer, id: str) -> std.json.Value {
+    let out = std.json.object()
+    out.push("exists", .Bool(!section(layer.doc, id).is_empty()))
+    out.push("path", if layer.path.is_empty() { .Null } else { .Str(layer.path.clone()) })
+    out.finish()
+}
+
+priv fn inherited(s: Snapshot) -> std.json.Value {
+    let owned = false
+    for layer in priority(s) {
+        let key = section(layer.doc, s.id)
+        if key.is_empty() { continue }
+        if owned && !layer.path.is_empty() {
+            let canonical = text(entry(layer.doc, s.id), "canonical")
+            if !canonical.is_empty() { return put(put(.Null, "provider", .Str(canonical)), "path", .Str(layer.path.clone())) }
+        }
+        owned = true
+    }
+    .Null
+}
+
+priv fn places(s: Snapshot) -> std.json.Value {
+    let sources = std.json.object()
+    sources.push("user", place(user_layer(s), s.id))
+    sources.push("project", place(s.project, s.id))
+    sources.push("custom", place(s.custom, s.id))
+    sources.finish()
+}
+
+/// The view a paired computer reads: where the provider is defined, never how.
+pub fn machine_source(s: Snapshot, editable: bool) -> Plan {
+    let body = std.json.object()
+    body.push("providerId", .Str(s.id.clone()))
+    body.push("sources", put(places(s), "editableLabels", .Bool(editable)))
+    body.push("config", .Null)
+    body.push("inheritedCanonical", inherited(s))
+    Plan { body: body.finish().encode() }
+}
+
+/// `auth` is absent because the host cannot see the credential store.
+pub fn source(s: Snapshot) -> Plan {
+    let config: std.json.Value = .Null
+    let hidden = false
+    for layer in priority(s) {
+        if section(layer.doc, s.id).is_empty() { continue }
+        let raw = entry(layer.doc, s.id)
+        hidden = secrets(raw)
+        config = visible(provider_entity(raw))
+        break
+    }
+    let body = std.json.object()
+    body.push("providerId", .Str(s.id.clone()))
+    body.push("sources", places(s))
+    body.push("config", config)
+    body.push("inheritedCanonical", inherited(s))
+    if hidden { body.push("secretFieldsHidden", .Bool(true)) }
+    Plan { body: body.finish().encode() }
+}
+
+priv fn renamed(stored: std.json.Value, models: std.json.Value) -> std.json.Value {
+    let old = get(stored, "models")
+    if !old.is_object() { return stored.clone() }
+    let moved: Vec<str> = []
+    for id in keys(models) {
+        let from = get(get(models, id), "renamedFrom").as_str() ?? ""
+        if !from.is_empty() && has(old, from) { moved.push(from) }
+    }
+    if moved.is_empty() { return stored.clone() }
+    let rows = std.json.object()
+    for id in keys(models) {
+        let from = get(get(models, id), "renamedFrom").as_str() ?? ""
+        if from.is_empty() || !has(old, from) {
+            if moved.contains(id) { continue }
+            from = id.clone()
+        }
+        if has(old, from) { rows.push(id, get(old, from)) }
+    }
+    put(stored, "models", rows.finish())
+}
+
+priv fn merged_cost(old: std.json.Value, next: std.json.Value) -> std.json.Value {
+    let tiers: Vec<std.json.Value> = []
+    if next.is_object() { tiers.push(next.clone()) }
+    let base = tiers.len()
+    if old.is_array() {
+        for i in 0..old.len() {
+            let item = old.at(i) ?? .Null
+            if get(item, "tier").is_object() { tiers.push(item) }
+        }
+    } else if get(old, "tier").is_object() {
+        if next.is_null() { return old.clone() }
+        tiers.push(old.clone())
+    }
+    if tiers.len() == base { return next.clone() }
+    list(tiers)
+}
+
+priv fn merged_model(old: std.json.Value, next: std.json.Value, image: bool, switched: bool) -> std.json.Value {
+    let row = merge(old, next)
+    let pkg = text(row, "package")
+    if get(next, "type").as_str() == .Some("image") && pkg.is_empty() && image {
+        row = put(row, "package", .Str(IMAGE_PACKAGE))
+    } else if pkg == IMAGE_PACKAGE && (if get(row, "type").as_str() == .Some("image") { switched } else { has(next, "type") }) {
+        row = drop(row, "package")
+    }
+    if has(next, "limit") {
+        let limit = merge(get(old, "limit"), get(next, "limit"))
+        for k in ["context", "output"] { if get(limit, k).is_null() { limit = drop(limit, k) } }
+        row = if limit.len() == 0 { drop(row, "limit") } else { put(row, "limit", limit) }
+    }
+    if has(next, "capabilities") {
+        row = put(row, "capabilities", merge(get(old, "capabilities"), get(next, "capabilities")))
+    }
+    if get(row, "variants").is_array() && get(row, "variants").len() == 0 { row = drop(row, "variants") }
+    if has(next, "cost") {
+        let prices = merged_cost(get(old, "cost"), get(next, "cost"))
+        row = if prices.is_null() { drop(row, "cost") } else { put(row, "cost", prices) }
+    }
+    row
+}
+
+priv fn unknown_modality(id: str, old: std.json.Value, next: std.json.Value) -> str {
+    for k in ["input", "output"] {
+        let values = get(get(next, "capabilities"), k)
+        let stored = get(get(old, "capabilities"), k)
+        for i in 0..values.len() {
+            let name = (values.at(i) ?? .Null).as_str() ?? ""
+            let known = known_modality(name)
+            for j in 0..stored.len() { if (stored.at(j) ?? .Null).as_str() == .Some(name.clone()) { known = true } }
+            if !known { return "Model \"$id\" $k capabilities are invalid" }
+        }
+    }
+    ""
+}
+
+/// Set `credential` only when the caller states that a credential is stored.
+pub fn save(s: Snapshot, config: std.json.Value, scope: str, credential: bool) -> Plan {
+    if s.id.is_empty() { return failure(400, "Provider ID is required") }
+    if !config.is_object() { return failure(400, "Provider config is required") }
+    let target = match scope {
+        "user" => user_layer(s),
+        "project" => s.project.clone(),
+        "custom" => s.custom.clone(),
+        _ => return failure(400, "Invalid scope"),
+    }
+    if scope == "project" && target.path.is_empty() { return failure(400, "Working directory is required") }
+    if target.path.is_empty() { return failure(500, "Custom config path (OPENCODE_CONFIG) is not set") }
+    let legacy = section(target.doc, s.id) == "provider"
+    let raw = entry(target.doc, s.id)
+    let checked = check(s, config, text(provider_entity(raw), "package"), credential)
+    if !checked.error.is_empty() { return failure(400, checked.error) }
+    if !checked.credentials {
+        return failure(503, "Stored credentials cannot be checked here. Name an environment variable for the key.", "credential_check_unavailable")
+    }
+    if secrets(config) {
+        return failure(403, "Keys, passwords and header values cannot be saved through provider settings. Use an environment variable.", "provider_secret_refused")
+    }
+    if unwritable(target) is .Some(bad) { return bad }
+    if holds_secret(target.doc, s.id) { return secret_failure() }
+    let next = checked.config
+    let stored = renamed(raw, get(next, "models"))
+    let old = provider_entity(stored)
+    let was = text(old, "package")
+    let now = text(next, "package")
+    let rows = std.json.object()
+    for id in keys(get(next, "models")) {
+        let model = get(get(next, "models"), id)
+        let before = get(get(old, "models"), id)
+        let bad = unknown_modality(id, before, model)
+        if !bad.is_empty() { return failure(400, bad) }
+        rows.push(id, merged_model(before, model, image_capable(now), image_capable(was) && anthropic(now)))
+    }
+    let settings = merge(get(old, "settings"), get(next, "settings"))
+    if get(settings, "tls").is_null() { settings = drop(settings, "tls") }
+    let all = put(put(merge(old, next), "settings", settings), "models", rows.finish())
+    for k in ["headers", "env"] { if !has(next, k) { all = drop(all, k) } }
+    let result = provider_entity(all)
+    if !legacy { result = restore(stored, result) }
+    if has(all, "discovery") && get(all, "discovery").is_null() { result = drop(result, "discovery") }
+    let native = get(target.doc, "providers")
+    let doc = put(target.doc, "providers", put(if native.is_object() { native } else { empty() }, s.id, result))
+    doc = without(doc, s.id, "provider")
+    if get(doc, "disabled_providers").is_array() { doc = put(doc, "disabled_providers", allowed(doc, s.id)) }
+    let changes: Vec<Change> = [Change { path: target.path.clone(), doc }]
+    if target.path == s.overlay.path && get(s.user.doc, "disabled_providers").is_array() {
+        let left = allowed(s.user.doc, s.id)
+        if left.len() != get(s.user.doc, "disabled_providers").len() {
+            if unwritable(s.user) is .Some(bad) { return bad }
+            changes.push(Change { path: s.user.path.clone(), doc: put(s.user.doc, "disabled_providers", left) })
+        }
+    }
+    let body = std.json.object()
+    body.push("success", .Bool(true))
+    body.push("message", .Str("Provider ${s.id} saved."))
+    body.push("providerId", .Str(s.id.clone()))
+    body.push("path", .Str(target.path.clone()))
+    body.push("config", result)
+    Plan { body: body.finish().encode(), changes: move changes }
+}
+
+/// `.None` means the configuration could not be read or is read-only.
+priv fn removable(s: Snapshot) -> Option<bool> {
+    if s.blocked { return .None }
+    for layer in s.extra { if layer.invalid || !section(layer.doc, s.id).is_empty() { return .None } }
+    let found = false
+    for layer in priority(s) {
+        if layer.path.is_empty() { continue }
+        if layer.invalid { return .None }
+        if section(layer.doc, s.id).is_empty() { continue }
+        if layer.read_only { return .None }
+        found = true
+    }
+    .Some(found)
+}
+
+pub fn removal_check(s: Snapshot) -> Plan {
+    let .Some(found) = removable(s) else {
+        return failure(409, "The provider configuration could not be read or is read-only.")
+    }
+    Plan { body: put(.Null, "removable", .Bool(found)).encode() }
+}
+
+pub fn remove(s: Snapshot, scope: str, checkout: bool) -> Plan {
+    let layers: Vec<Layer> = match scope {
+        "auth" => return failure(409, "OpenCode 2 stores provider credentials itself. Disconnect the provider in Settings, which asks OpenCode to remove it.", "PROVIDER_CREDENTIAL_OWNED_BY_OPENCODE"),
+        "user" => [user_layer(s)],
+        "project" => [s.project.clone()],
+        "custom" => [s.custom.clone()],
+        "machine" => {
+            // Machine-wide removal also deletes accounts.
+            if !checkout { return failure(503, "The credential store is unavailable.") }
+            if removable(s) != .Some(true) || section(s.project.doc, s.id).is_empty() {
+                return failure(409, "No removable configuration in the selected checkout.")
+            }
+            [s.project.clone()]
+        },
+        "all" => [s.overlay.clone(), s.user.clone(), s.project.clone(), s.custom.clone()],
+        _ => return failure(400, "Invalid scope"),
+    }
+    let changes: Vec<Change> = []
+    for layer in layers {
+        if layer.path.is_empty() || section(layer.doc, s.id).is_empty() { continue }
+        let seen = false
+        for change in changes { if change.path == layer.path { seen = true } }
+        if seen { continue }
+        if unwritable(layer).is_some() { return failure(500, "Failed to write OpenCode configuration") }
+        if holds_secret(layer.doc, s.id) { return secret_failure() }
+        changes.push(Change { path: layer.path.clone(), doc: without(without(layer.doc, s.id, "providers"), s.id, "provider") })
+    }
+    if changes.is_empty() {
+        return Plan { body: r#"{"success":true,"removed":false,"requiresReload":false,"message":"Provider was not connected"}"# }
+    }
+    Plan { body: r#"{"success":true,"removed":true,"message":"Provider disconnected successfully."}"#, changes: move changes }
+}

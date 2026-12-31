@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
+import { compile } from 'tailwindcss';
 
 let menus: typeof import('./dropdown-menu');
 let dom: Window;
@@ -17,6 +18,7 @@ beforeEach(async () => {
     Event: dom.Event, MouseEvent: dom.MouseEvent, PointerEvent: dom.PointerEvent,
     KeyboardEvent: dom.KeyboardEvent, FocusEvent: dom.FocusEvent,
     DOMRect: dom.DOMRect, getComputedStyle: dom.getComputedStyle.bind(dom), ResizeObserver: dom.ResizeObserver,
+    MutationObserver: dom.MutationObserver,
     requestAnimationFrame: dom.requestAnimationFrame.bind(dom),
     cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom), IS_REACT_ACT_ENVIRONMENT: true,
     setTimeout: dom.setTimeout.bind(dom), clearTimeout: dom.clearTimeout.bind(dom),
@@ -386,4 +388,91 @@ test('a deferred row menu first opened by a tap returns focus to its trigger, no
   expect(menuShown()).toBe(true);
   await closeWithEscape();
   expect(document.activeElement === trigger).toBe(true);
+});
+
+const availableMenuHeight = () => Number.parseFloat(
+  document.querySelector<HTMLElement>('[data-slot="dropdown-menu-content"]')!.parentElement!.style.getPropertyValue('--available-height'),
+);
+
+test('a long menu stays above a bottom safe-area inset when it opens and when the inset changes', async () => {
+  const { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } = menus;
+  Object.defineProperty(document.documentElement, 'clientHeight', { configurable: true, value: 500 });
+  Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, value: 400 });
+  document.documentElement.style.setProperty('--oc-safe-area-bottom', '48px');
+  await act(async () => {
+    root.render(
+      <DropdownMenu defaultOpen>
+        <DropdownMenuTrigger>Display</DropdownMenuTrigger>
+        <DropdownMenuContent>
+          {Array.from({ length: 40 }, (_, index) => <DropdownMenuItem key={index}>Item {index}</DropdownMenuItem>)}
+        </DropdownMenuContent>
+      </DropdownMenu>,
+    );
+    await dom.happyDOM.waitUntilComplete();
+  });
+  const withInset = availableMenuHeight();
+
+  await act(async () => {
+    document.documentElement.style.setProperty('--oc-safe-area-bottom', '0px');
+    await dom.happyDOM.waitUntilComplete();
+  });
+  expect(availableMenuHeight() - withInset).toBe(48);
+});
+
+test('a wide menu and its scrollbar stay between unequal side insets, and a caller width cap still wins', async () => {
+  const { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } = menus;
+  const viewportWidth = 400;
+  dom.happyDOM.setViewport({ width: viewportWidth, height: 500 });
+  Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, value: viewportWidth });
+  Object.defineProperty(document.documentElement, 'clientHeight', { configurable: true, value: 500 });
+
+  // happy-dom does no layout: the popup is as wide as its 900 px label until the real CSS cap stops it.
+  const popupWidth = () => {
+    const popup = document.querySelector<HTMLElement>('[data-slot="dropdown-menu-content"]');
+    if (!popup) return 0;
+    const cap = getComputedStyle(popup).maxWidth.replace(/^calc\(|\)$|\s/g, '');
+    expect(/^\d+px(-\d+px)*$/.test(cap)).toBe(true);
+    return Math.min(900, cap.split('-').map(Number.parseFloat).reduce((total, inset) => total - inset));
+  };
+  const isMenuBox = (element: HTMLElement) => element.matches('[data-slot="dropdown-menu-content"]')
+    || element.querySelector(':scope > [data-slot="dropdown-menu-content"]') !== null;
+  Object.defineProperty(dom.HTMLElement.prototype, 'offsetWidth', {
+    configurable: true, get(this: HTMLElement) { return isMenuBox(this) ? popupWidth() : 0; },
+  });
+  Object.defineProperty(dom.HTMLElement.prototype, 'getBoundingClientRect', {
+    configurable: true, value(this: HTMLElement) {
+      return this.matches('[data-slot="dropdown-menu-trigger"]') ? new DOMRect(60, 20, 40, 20) : new DOMRect(0, 0, this.offsetWidth, 0);
+    },
+  });
+  // happy-dom's observer never reports; without one the scrollbar frame measures the popup directly.
+  Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, writable: true, value: undefined });
+
+  const openMenu = async (left: number, right: number, className?: string) => {
+    document.documentElement.style.setProperty('--oc-safe-area-left', `${left}px`);
+    document.documentElement.style.setProperty('--oc-safe-area-right', `${right}px`);
+    await act(async () => {
+      root.render(
+        <DropdownMenu key={`${left}-${right}-${className}`} defaultOpen>
+          <DropdownMenuTrigger>Actions</DropdownMenuTrigger>
+          <DropdownMenuContent className={className}><DropdownMenuItem>A very long extension action</DropdownMenuItem></DropdownMenuContent>
+        </DropdownMenu>,
+      );
+      await dom.happyDOM.waitUntilComplete();
+    });
+    const popup = document.querySelector<HTMLElement>('[data-slot="dropdown-menu-content"]')!;
+    const positioner = popup.parentElement!;
+    const start = Number.parseFloat(positioner.style.transform.replace('translate(', ''));
+    const scrollbar = positioner.querySelector<HTMLElement>(':scope > .pointer-events-none.absolute')!;
+    return { start, end: start + popup.offsetWidth, scrollbarEnd: start + Number.parseFloat(scrollbar.style.width) };
+  };
+
+  const utilities = await compile('@tailwind utilities;');
+  const { dropdownMenuScrollClass } = await import('./dropdown-menu.styles');
+  const stylesheet = document.createElement('style');
+  stylesheet.textContent = utilities.build([...dropdownMenuScrollClass.split(' '), 'max-w-[220px]']);
+  document.head.append(stylesheet);
+
+  expect(await openMenu(48, 12)).toEqual({ start: 53, end: 383, scrollbarEnd: 383 });
+  expect(await openMenu(0, 0)).toEqual({ start: 5, end: 395, scrollbarEnd: 395 });
+  expect(await openMenu(48, 12, 'max-w-[220px]')).toEqual({ start: 53, end: 273, scrollbarEnd: 273 });
 });

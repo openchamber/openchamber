@@ -1,0 +1,317 @@
+namespace server
+
+// Each approved rule owns a private one-shot wait. Its synthetic message is
+// consumed by the workflow writer, never by a session or the chat inbox.
+@derive(std.Json)
+priv struct EventWait {
+    owner: str
+    token: str
+    journal: str = ""
+    provider: str = ""
+}
+
+priv struct EventStep {
+    wait: EventWait
+    post: Option<ocwait.Post> = .None
+    stamp: Option<CardStamp> = .None
+    guest: str = ""
+    installation: str = ""
+    delay: u64 = 10000
+}
+
+priv fn event_owner(timer: AutomationTimer, directory: str) -> str {
+    let identity = "$directory\0${timer.name}\0${timer.index}\0${timer.fingerprint}\0${timer.activation}\0${timer.epoch}"
+    "workflow_${std.enc.hex_32(std.crypto.sha256(identity))}"
+}
+
+priv fn event_wait(raw: str, owner: str) -> Option<EventWait> needs { std.sys.Random } {
+    if raw != "" && raw != "off" {
+        let saved = std.json.decode<EventWait>(raw) ?? return .None
+        if saved.owner == owner {
+            if saved.token.len() != 32 || !safe_id(saved.token) { return .None }
+            return .Some(move saved)
+        }
+    }
+    .Some(EventWait { owner: owner.clone(), token: std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None) })
+}
+
+priv fn automation_event_payload(rule: std.json.Value, post: ocwait.Post) -> Option<std.json.Value> {
+    let body = std.json.Value.parse(post.json) ?? return .None
+    let meta = body.get("metadata") ?? return .None
+    if !meta.is_object() || field_text(body,"id") != post.message { return .None }
+    let payload = service_replace(meta,"kind",.Some(.Str("event")))
+    payload = service_replace(payload,"source",.Some(rule.get("event") ?? return .None))
+    payload = service_replace(payload,"args",.Some(rule.get("args") ?? return .None))
+    .Some(service_replace(payload,"description",.Some(body.get("description") ?? return .None)))
+}
+
+priv fn event_pull_step(wait: EventWait, directory: str, args: std.json.Value, account: str,
+    read: ocwait.Observation, now: u64, resumed: bool) -> Option<EventStep> {
+    let scope = ocdispatch.Scope { caller:.Plugin, allowed:true, session:wait.owner.clone(),
+        project:wait.owner.clone(), directory:directory.clone(), now }
+    let journal = if wait.journal == "" { ocwait.Journal.new(wait.owner) }
+        else { ocwait.Journal.decode(wait.owner,wait.journal)? }
+    if wait.journal == "" {
+        let input = std.json.object()
+        input.push("source",.Str("pr"))
+        input.push("args",args)
+        let context = ocwait.Context { token:wait.token.clone(), provider:true, pull_owner:account.clone(),
+            baseline_at:.Some(read.requested), baseline:if read.status == 200 { read.data.clone() } else { .Null } }
+        if read.status == 404 || journal.apply(scope,.Start,input.finish(),context).status != 200 { return .None }
+    } else {
+        let rows = journal.pending()
+        if rows.len() != 1 || rows[0].pull_owner != account || rows[0].token != wait.token ||
+            rows[0].id != field_text(args,"url").trim() || rows[0].session != wait.owner ||
+            rows[0].directory != directory || rows[0].source != "pr" { return .None }
+        if resumed && !journal.resume(now) { return .None }
+        if !rows[0].waking && !journal.observe(scope,wait.token,read) { return .None }
+    }
+    let post = journal.tick(scope,wait.token,"msg_${wait.token}",true)
+    let saved = wait.clone()
+    saved.journal = journal.encode()
+    .Some(EventStep { wait:move saved, post, delay:30000 })
+}
+
+priv fn event_pull(config: Access, timer: AutomationTimer, wait: EventWait) -> Option<EventStep>
+    needs { ocrepo.Native, FetchNative, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots,
+        std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc } {
+    let args = timer.rule.get("args") ?? return .None
+    let url = field_text(args,"url").trim()
+    if ocwait.pull_key(url).is_none() { return .None }
+    let now = machine_time()
+    if wait.journal != "" {
+        let rows = ocwait.Journal.decode(wait.owner,wait.journal)?.pending()
+        if rows.len() != 1 || rows[0].id != url || rows[0].directory != config.root { return .None }
+        let stamp = local_pull_stamp(config,rows[0])?
+        if rows[0].waking {
+            let step = event_pull_step(wait,config.root,args,local_pull_owner(stamp),
+                ocwait.Observation { requested:now, status:503, data:.Null },now,false)?
+            step.stamp = .Some(move stamp)
+            return .Some(move step)
+        }
+    }
+    let (stamp,read) = pull_observation(config,url,now)?
+    if !local_pull_bound(url,stamp) || read.status == 401 || read.status == 403 { return .None }
+    let step = event_pull_step(wait,config.root,args,local_pull_owner(stamp),read,machine_time(),timer.restored)?
+    step.stamp = .Some(move stamp)
+    .Some(move step)
+}
+
+priv fn event_provider(config:Access,view:GuestWaitView,source:Vec<str>) -> Option<str> needs { GuestWait } {
+    if source.len() != 2 || view.scope.directory != config.root { return .None }
+    let lease = GuestWait.lease(view.raw,source[0])?
+    let binding = ""
+    for spec in view.sources {
+        if spec.installation.id != source[0] || spec.name != source[1] { continue }
+        if binding != "" || !ocextworkflow.provider(spec.installation) { return .None }
+        // A live lease proves current access. Its process-local revision
+        // cannot identify a paired grant after a supervisor restart.
+        let authority = if view.wake_grants.lookup(source[0]) is .Some(grant) {
+            let identity: Vec<str> = [view.scope.owner.clone(),config.server_id.clone(),grant]
+            std.json.encode(identity)
+        } else { "${lease.revision}" }
+        binding = std.enc.hex_32(std.crypto.sha256("$authority\0${std.json.encode(spec)}"))
+    }
+    if binding == "" { return .None }
+    .Some(move binding)
+}
+
+priv fn event_guest(config: Access, timer: AutomationTimer, wait: EventWait) -> Option<EventStep>
+    needs { GuestWait, http.Client, std.sys.Random, std.sys.Clock } {
+    let view = GuestWait.read()?
+    let source = field_text(timer.rule,"event").split("/")
+    let binding = event_provider(config,view,source)?
+    let id = "wait_${wait.token}"
+    let scope = view.scope.clone()
+    scope.now = machine_time()
+    let sessions: Vec<str> = [wait.owner.clone()]
+    let receiver = if wait.journal == "" {
+        ocextworkflow.receive(ocwait.Journal.new(scope.project),scope,view.sources,[])?
+    } else { std.json.decode<ocextworkflow.Receiver>(wait.journal) ?? return .None }
+    scope.session = wait.owner.clone()
+    let step = EventStep { wait:wait.clone(), guest:source[0].clone(), installation:view.raw.clone() }
+    // A replacement service must never see its predecessor's private state.
+    if wait.journal != "" && wait.provider != binding {
+        step.wait.journal = ""
+        step.delay = 1000
+        return .Some(move step)
+    }
+    step.wait.provider = binding
+    if wait.journal == "" {
+        scope.caller = .Plugin
+        let req = receiver.request("start",id)
+        req.name = source[0].clone()
+        req.source = source[1].clone()
+        req.args = timer.rule.get("args") ?? return .None
+        let _ = receiver.register(scope,req,view.sources,sessions)?
+        let item = std.json.object()
+        item.push("id",.Str(id.clone()))
+        item.push("type",.Str(req.source.clone()))
+        item.push("args",req.args)
+        let session = std.json.object()
+        session.push("id",.Str(wait.owner.clone()))
+        session.push("directory",.Str(config.root.clone()))
+        item.push("session",session.finish())
+        let reply = guest_wait_wire(view.raw,req.name,"start",item.finish())?
+        if (reply.get("ok") ?? .Null) != .Bool(true) || !wait_fields(reply,["ok","state","label"]) ||
+            !guest_wait_state(mut req,reply) { return .None }
+        scope.now = machine_time()
+        receiver = receiver.register(scope,req,view.sources,sessions)?
+    } else {
+        let rows = receiver.subscriptions(scope)?
+        if rows.len() != 1 || rows[0].id != id || rows[0].session != wait.owner ||
+            rows[0].guest != source[0] || rows[0].kind != source[1] ||
+            rows[0].args != (timer.rule.get("args") ?? return .None) { return .None }
+        if !rows[0].waking {
+            if scope.now < rows[0].due {
+                step.delay = rows[0].due - scope.now
+                return .Some(move step)
+            }
+            view.receiver = receiver.clone()
+            let check = guest_wait_check(view,rows[0])
+            receiver = receiver.step(scope,check,view.sources,sessions)?
+            if check.kind == "complete" {
+                step.wait.journal = ""
+                step.delay = 1000
+                return .Some(move step)
+            }
+        }
+        if receiver.needs_message(scope,id) {
+            let tick = receiver.request("tick",id)
+            tick.message = "msg_${wait.token}"
+            receiver = receiver.step(scope,tick,view.sources,sessions)?
+        }
+        step.post = receiver.post(scope,id,view.sources)
+    }
+    if step.post.is_none() {
+        let rows = receiver.subscriptions(scope)?
+        if rows.len() == 1 && rows[0].due > scope.now { step.delay = rows[0].due - scope.now }
+    }
+    step.wait.journal = std.json.encode(receiver)
+    .Some(move step)
+}
+
+priv fn event_admitted(config: Access, dir: std.os.DirFd, timer: AutomationTimer, source: str)
+    -> Option<(str,std.json.Value)> needs { AutomationLease, std.os.Libc } {
+    if !AutomationLease.current() || !writer_dir(config,dir) || !work_clean(config.profile.path) ||
+        source == "" || std.enc.hex_32(std.crypto.sha256(source)) != timer.fingerprint ||
+        automation_script(config,timer.name)? != source { return .None }
+    let file = AutomationFile { directory:config.root.clone(), name:timer.name.clone(),
+        fingerprint:timer.fingerprint.clone(), catalog:.Null }
+    let raw = result_raw(dir,"workflow-triggers.json")?
+    let entry = automation_row(raw,"workflows",file)?
+    if field_text(entry,"approved") != timer.fingerprint || field_text(entry,"localClock") != timer.activation ||
+        automation_queue(entry).is_none() { return .None }
+    if timer.activation != "" {
+        let receipt = clock_read_consent(config,dir,file,entry)?
+        if (clock_rules(receipt)?.at(timer.index) ?? return .None) != timer.rule { return .None }
+    } else if config.server_id != "" { return .None }
+    .Some((move raw,move entry))
+}
+
+priv fn event_authorized(config: Access, step: EventStep) -> bool
+    needs { GuestWait, ocrepo.Native, FetchNative, std.sys.Fs, std.os.Libc } {
+    if step.stamp is .Some(stamp) { return card_valid(config,stamp) }
+    step.guest != "" && GuestWait.lease(step.installation,step.guest).is_some()
+}
+
+priv fn event_select(mut state: Pages, now: u64) -> Option<AutomationTimer> {
+    if state.admission.closed { return .None }
+    let chosen = state.cron_timers.len()
+    let oldest = now
+    for i in 0..state.cron_timers.len() {
+        let timer = state.cron_timers[i]
+        if timer.clock.calendar.is_none() && timer.clock.due <= oldest {
+            chosen = i
+            oldest = timer.clock.due
+        }
+    }
+    if chosen == state.cron_timers.len() { return .None }
+    let timer = state.cron_timers[chosen].clone()
+    state.cron_timers[chosen].clock.due = now + 10000
+    .Some(move timer)
+}
+
+priv fn event_active(pages: std.sync.Shared<std.sync.Mutex<Pages>>, timer: AutomationTimer) -> bool {
+    pages.with_mutex { mut state =>
+        if state.admission.closed { return false }
+        for current in state.cron_timers {
+            if current.index == timer.index && current.name == timer.name && current.epoch == timer.epoch &&
+                current.activation == timer.activation && current.fingerprint == timer.fingerprint { return true }
+        }
+        false
+    }
+}
+
+priv fn automation_event_pass(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { AutomationLease, AutomationVM, GuestWait, http.Client, ocrepo.Native, FetchNative, occapabilities.Idna,
+        std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc } {
+    provide { ClockVM } {
+        automation_queue_pass(config,pages)
+        event_step(config,pages)
+    }
+}
+
+// Every event goes through the durable queue. One path then starts it, so a
+// restart at any point neither loses the event nor starts it twice.
+priv fn event_step(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { AutomationLease, ClockScript, GuestWait, http.Client, ocrepo.Native, FetchNative,
+        std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc } {
+    let now = machine_time()
+    let timer = pages.with_mutex({ mut p => event_select(mut p,now) }) ?? return
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return
+    defer dir.close_quiet()
+    let source = automation_script(config,timer.name) ?? return
+    let _ = event_admitted(config,dir,timer,source) ?? return
+    let owner = event_owner(timer,config.root)
+    let key = std.enc.hex_32(std.crypto.sha256("${config.root}\0${timer.name}\0${timer.index}"))
+    let path = "workflow-event-$key.local"
+    let original = result_raw(dir,path) ?? return
+    let wait = event_wait(original,owner) ?? return
+    let before = std.json.encode(wait)
+    if original != before && !checkpoint(dir,config,path,original,before) { return }
+    // The forge or service can block. Its result has no authority until
+    // both the subscription and the local approval have been reread.
+    let step = if field_text(timer.rule,"event") == "pr" {
+        event_pull(config,timer,wait) ?? return
+    } else { event_guest(config,timer,wait) ?? return }
+    let fd = std.os.open(config.profile.path,std.os.o_directory() | std.os.o_nofollow() | std.os.O_CLOEXEC,0) ?? return
+    defer std.os.close_quiet(move fd)
+    std.os.flock(fd,.ExclusiveNonBlocking) ?? return
+    let stat = fd.fstat() ?? return
+    if std.sys.stat_dev(stat) != config.profile.dev || std.sys.stat_ino(stat) != config.profile.inode ||
+        !event_active(pages,timer) || !event_authorized(config,step) { return }
+    let (approvals,entry) = event_admitted(config,dir,timer,source) ?? return
+    let saved = if step.wait.journal == "" { "off" } else { std.json.encode(step.wait) }
+    if !checkpoint(dir,config,path,before,saved) { return }
+    let delay = step.delay
+    if step.post is .Some(post) {
+        if post.session != owner || post.message != "msg_${wait.token}" { return }
+        let payload = automation_event_payload(timer.rule,post) ?? return
+        let at = machine_time()
+        let updated = entry.clone()
+        if field_text(payload,"outcome") == "ended" {
+            updated = service_replace(entry,"lastFire",.Some(held_fire(at,timer.index,"failed","reason",
+                "The wait ended: ${field_text(payload,"summary")}")))
+        } else {
+            let slots = held_slots(config,timer.name,timer.fingerprint) ?? return
+            let item = held_item(post.message,timer.fingerprint,timer.index,payload,at,slots.limit)
+            if step.guest != "" { item = service_replace(item,"provider",.Some(.Str(step.wait.provider.clone()))) }
+            updated = held_event(entry,item,slots) ?? return
+        }
+        let next = automation_upsert(approvals,"workflows",updated) ?? return
+        if !checkpoint(dir,config,"workflow-triggers.json",approvals,next) ||
+            !checkpoint(dir,config,path,saved,"off") { return }
+        delay = 1000
+    }
+    let due = machine_time() + delay
+    pages.with_mutex { mut p =>
+        for current in mut p.cron_timers {
+            if current.index == timer.index && current.name == timer.name && current.activation == timer.activation &&
+                current.epoch == timer.epoch {
+                current.clock.due = due
+                current.restored = false
+            }
+        }
+    }
+}

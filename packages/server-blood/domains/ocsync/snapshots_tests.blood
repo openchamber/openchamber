@@ -1,0 +1,98 @@
+namespace ocsync
+
+test "a fresh active snapshot restores an expired phase without replacing retry" {
+    let d = Directory.new("host", "/repo", 1)
+    let s = d.stream()
+    assert(d.apply_at(s, "s", .Some(1), .Started(50), 100))
+    assert(d.apply_at(s, "s", .Some(2), .StatusUpdate(.Retrying(Retry {})), 200))
+    d.cleanup(86400101)
+    assert(d.activity_json(86400101, []) == "{}")
+    let read = d.begin()
+    assert(d.finish_at(read, .Some(["s"]), 86400102).is_some())
+    assert(d.activity_json(86400102, []).contains("busy"))
+    assert(d.status("s") is .Retrying(_) && d.started_at("s") == .Some(50))
+}
+
+test "a live active read restores readiness only on the current connection" {
+    let d = Directory.new("host", "/a", 9)
+    let before = d.begin()
+    let stream = d.reconnect()
+    let read = d.begin()
+    assert(!d.apply_at(stream, "a", .Some(1), .StatusUpdate(.Idle), 10))
+    assert(d.finish_at(before, .Some(["a"]), 11).is_none())
+    assert(d.sessions_json(11, Query {}).contains("\"complete\":false"))
+    assert(d.finish_at(read, .Some(["a", "b"]), 12).is_some())
+    assert(d.sessions_json(13, Query {}).contains("\"complete\":true"))
+    assert(d.sessions_json(13, Query { connected: false }).contains("\"complete\":false"))
+    assert(d.status("a") is .Idle && d.status("b") is .Busy)
+    let old = d.begin()
+    assert(d.restart(100) == ["b"])
+    assert(!d.apply_at(stream, "a", .Some(2), .Started(99), 101))
+    assert(d.finish_at(old, .Some(["a"]), 102).is_none())
+    assert(d.sessions_json(103, Query {}).contains("opencode-restart"))
+    assert(!d.sessions_json(103, Query {}).contains("\"status\":\"busy\""))
+}
+
+test "activity cooldown expires, is cancelled by busy and is cleaned up hourly" {
+    let d = Directory.new("host", "/a", 9)
+    let stream = d.stream()
+    assert(d.apply_at(stream, "s", .None, .Started(1), 2))
+    assert(d.apply_at(stream, "s", .None, .StatusUpdate(.Idle), 10))
+    assert(d.activity_json(2009, []).contains("cooldown"))
+    assert(d.activity_json(2010, []).contains("idle"))
+    assert(d.sessions_json(2010, Query {}).contains("\"turnStartedAt\":1"))
+    assert(d.apply_at(stream, "s", .None, .Started(2100), 2100))
+    assert(d.apply_at(stream, "s", .None, .Interrupted("user"), 2200))
+    assert(d.apply_at(stream, "s", .None, .StatusUpdate(.Busy), 2300))
+    assert(d.activity_json(5000, []).contains("busy"))
+    assert(!d.sessions_json(5000, Query {}).contains("turnStartedAt"))
+    assert(d.sessions_json(86402300, Query {}).contains("\"status\":\"busy\""))
+    assert(!d.sessions_json(86402301, Query {}).contains("\"status\":\"busy\""))
+    d.cleanup(86402301)
+    assert(d.activity_json(86402301, []) == "{}")
+}
+
+test "pending read reconciles each request independently and ignores old streams" {
+    let d = Directory.new("host", "/a", 1)
+    let s = d.stream()
+    assert(d.apply_at(s, "s", .Some(1), .Started(1), 2))
+    let reads = d.begin_pending()
+    assert(reads.len() == 1 && !reads[0].forms_only)
+    let reply = std.json.Value.parse(r#"{"type":"permission.replied","data":{"sessionID":"s","requestID":"answered"},"durable":{"seq":4}}"#)?
+    let _ = d.wire(s, reply, 10)
+    let earlier = std.json.Value.parse(r#"{"type":"permission.asked","data":{"sessionID":"s","id":"answered"},"durable":{"seq":3}}"#)?
+    let _ = d.wire(s, earlier, 11)
+    let p = std.json.Value.parse(r#"{"id":"answered","sessionID":"s"}"#)?
+    let f = std.json.Value.parse(r#"{"id":"choose","sessionID":"s"}"#)?
+    let snapshot = Pending { permissions: [p], forms: [f] }
+    assert(d.finish_pending(reads[0], .Some(snapshot.clone())))
+    let visible = d.sessions_json(20, Query {})
+    assert(visible.contains("choose") && !visible.contains("answered"))
+    assert(d.apply_at(s, "s", .Some(5), .StatusUpdate(.Idle), 21))
+    let forms = d.begin_pending()
+    assert(forms.len() == 1 && forms[0].forms_only)
+    assert(!d.finish_pending(forms[0], .None))
+    assert(d.sessions_json(22, Query {}).contains("choose"))
+    let obsolete = d.begin_pending()
+    let _ = d.reconnect()
+    assert(!d.finish_pending(obsolete[0], .Some(Pending { permissions: [], forms: [] })))
+    assert(d.sessions_json(23, Query {}).contains("choose"))
+    let fresh = d.begin_pending()
+    assert(d.finish_pending(fresh[0], .Some(Pending { permissions: [], forms: [] })))
+    assert(!d.sessions_json(24, Query {}).contains("choose"))
+}
+
+test "history and context do not create activity or cross directory boundaries" {
+    let d = Directory.new("host", "/repo", 1)
+    let s = d.stream()
+    let foreign = std.json.Value.parse(r#"{"type":"session.execution.started","location":{"directory":"/elsewhere"},"data":{"sessionID":"a"}}"#)?
+    let history = std.json.Value.parse(r#"{"type":"message.updated","data":{"sessionID":"a","info":{"role":"assistant","status":"running"}}}"#)?
+    let context = std.json.Value.parse(r#"{"type":"session.step.ended","data":{"sessionID":"a","assistantMessageID":"m","tokens":{"total":700}}}"#)?
+    assert(!d.wire(s, foreign, 100))
+    assert(!d.wire(s, history, 101))
+    assert(!d.wire(s, context, 102))
+    assert(d.activity_json(103, []) == "{}")
+    assert(d.sessions_json(103, Query {}).contains("\"tokens\":700"))
+    assert(!d.sessions_json(103, Query { hidden: ["a"] }).contains("700"))
+    assert(d.missing_start("a").is_none())
+}

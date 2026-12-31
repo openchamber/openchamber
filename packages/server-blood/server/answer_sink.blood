@@ -1,0 +1,11 @@
+namespace server
+
+priv shareable service AnswerSink {
+    fn accept(effect: ocanswers.Effect) -> ocanswers.ResultCode;
+    fn reset();
+}
+
+priv layer ClosedAnswerSink: AnswerSink {
+    fn accept(_effect: ocanswers.Effect) -> ocanswers.ResultCode { .Unavailable }
+    fn reset() {}
+}

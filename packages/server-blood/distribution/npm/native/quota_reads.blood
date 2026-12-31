@@ -1,0 +1,158 @@
+namespace core
+
+priv fn q_present(c: Call, v: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = core.napi.js_type(c.env, v)?
+    kind != .Undefined && kind != .Null
+}
+
+priv fn q_get(c: Call, v: u64, field: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if q_present(c, v)? { c.get(v, field)? } else { c.undefined() }
+}
+
+priv fn q_first(c: Call, entry: u64, keys: [str]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in keys {
+        let value = q_get(c, entry, key)?
+        if core.napi.js_type(c.env, value)? != .Text { continue }
+        let clean = c.method(value, "trim", [])?
+        if core.napi.js_truthy(c.env, clean)? { return clean }
+    }
+    c.null()
+}
+
+pub fn quota_key(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.text(c.arg(0))?
+    let entry = c.arg(1)
+    if id == "zenmux" { return q_first(c, entry, ["platformApiKey"])? }
+    if id == "exe-dev" { return q_get(c, entry, "usageToken")? }
+    if id == "kilo" { return q_first(c, entry, ["key", "token", "access"])? }
+    if id == "cline-pass" || id == "hyper" { return q_first(c, entry, ["key", "token"])? }
+    let key = q_get(c, entry, "key")?
+    if q_present(c, key)? && (id == "mistral" || !core.napi.js_is_true(c.env, c.arg(2))? || core.napi.js_truthy(c.env, key)?) { return key }
+    q_get(c, entry, "token")?
+}
+
+priv fn q_organization(c: Call, entry: u64, read: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let explicit = q_first(c, entry, ["kilocodeOrganizationId", "organizationId", "accountId"])?
+    if q_present(c, explicit)? { return explicit }
+    let provider = q_get(c, c.call(read, c.undefined(), [])?, "provider")?
+    let kilo = q_get(c, provider, "kilo")?
+    if !q_present(c, kilo)? { kilo = q_get(c, provider, "kilocode")? }
+    q_first(c, q_get(c, kilo, "options")?, ["kilocodeOrganizationId", "organizationId"])?
+}
+
+pub fn quota_request(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.text(c.arg(0))?
+    let headers = c.object()?
+    let options = c.object()?
+    let post = id == "exe-dev"
+    c.set(options, "method", c.string(if post { "POST" } else { "GET" })?)?
+    c.set(options, "headers", headers)?
+    if post { c.set(headers, "Accept", c.string("application/json")?)? }
+    c.set(headers, "Authorization", c.string("Bearer ${q_string(c, c.arg(1))?}")?)?
+    if post {
+        c.set(headers, "Content-Type", c.string("text/plain")?)?
+        c.set(headers, "User-Agent", c.string("OpenChamber quota provider")?)?
+        c.set(options, "body", c.string("billing credits usage --group=day --json")?)?
+    }
+    if id == "nano-gpt" || id == "kilo" { c.set(headers, "Content-Type", c.string("application/json")?)? }
+    if id != "nano-gpt" {
+        if !post { c.set(headers, "Accept-Encoding", c.string("identity")?)? }
+        c.set(options, "signal", c.method(core.napi.js_global(c.env, "AbortSignal")?, "timeout", [c.number(15000.0)?])?)?
+    }
+    if id == "kilo" {
+        let org = q_organization(c, c.arg(2), c.arg(3)) catch {
+            core.napi.Thrown { .. } => { let _ = core.napi.js_catch(c.env); c.null() },
+        }
+        if q_present(c, org)? { c.set(headers, "x-kilocode-organizationid", org)? }
+    }
+    options
+}
+
+priv fn q_amount(value: std.json.Value) -> Option<f64> {
+    if value is .Str(raw) { return .Some(std.num.parse_f64(raw.trim()) ?? return .None) }
+    value.as_f64()
+}
+
+priv fn q_balance(c: Call, id: str, doc: std.json.Value) -> Option<str> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if id == "deepinfra" {
+        let .Some(check) = doc.get_view("checklist") else { return .None }
+        let .Some(balance) = q_amount(check.get("stripe_balance") ?? .Null) else { return .None }
+        let raw = check.get("recent") ?? .Null
+        let recent: Option<f64> = if raw.is_null() || raw.is_str() && (raw.as_str() ?? "").trim().is_empty() {
+            .Some(0.0)
+        } else { q_amount(raw) }
+        let .Some(spend) = recent else { return .None }
+        let rounded = c.method(core.napi.js_global(c.env, "Math")?, "round", [c.number(-(balance + spend) * 100.0)?])?
+        let amount = core.napi.js_f64(c.env, rounded)? / 100.0
+        return .Some(if amount < 0.0 { "-$$${ocquota.money(-amount)}" } else { "$$${ocquota.money(amount)}" })
+    }
+    let .Some(rows) = doc.get_view("balance_infos") else { return .None }
+    for positive in [true, false] {
+        for currency in ["USD", "CNY"] {
+            for i in 0..rows.len() {
+                let .Some(row) = rows.at_view(i) else { continue }
+                if (row.get("currency") ?? .Null) != .Str(currency.clone()) { continue }
+                let value = q_amount(row.get("total_balance") ?? .Null)
+                if positive && (value ?? 0.0) <= 0.0 { continue }
+                let .Some(n) = value else { return .None }
+                let sign = if currency == "CNY" { "¥" } else { "$" }
+                return .Some("$sign${ocquota.money(n)}")
+            }
+        }
+    }
+    .None
+}
+
+priv fn q_credits(c: Call, a: ocquota.Adapter, status: u16, body: str) -> ocquota.Response needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if status == 401 || status == 403 { return .Failed("Session expired — please re-authenticate with ${a.name}") }
+    if status < 200 || status >= 300 { return .Failed("API error: $status") }
+    let doc = std.json.Value.parse(body) ?? return .Failed("Invalid response from provider")
+    let .Some(label) = q_balance(c, a.id, doc)? else { return .Failed("No quota data in response") }
+    let window = std.json.object()
+    for key in ["usedPercent", "remainingPercent", "windowSeconds", "resetAfterSeconds", "resetAt", "resetAtFormatted", "resetAfterFormatted"] {
+        window.push(key, .Null)
+    }
+    window.push("valueLabel", .Str(label.clone()))
+    let windows = std.json.object()
+    windows.push("credits_balance", window.finish())
+    .Success(ocquota.Sample { windows: windows.finish() })
+}
+
+pub fn quota_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let a = ocquota.Adapter { id: c.text(c.arg(0))?, name: c.text(c.arg(1))?, aliases: [] }
+    let now = core.napi.js_f64(c.env, c.arg(2))?.to_u64()
+    let at = ocquota.At { ms: now, offset: core.napi.js_f64(c.env, c.arg(3))?.to_i64() }
+    let reads: Vec<ocquota.Read> = []
+    let list = c.arg(4)
+    for i in 0..core.napi.js_len(c.env, list)?.to_u64() {
+        let item = core.napi.js_at(c.env, list, i.to_u32())?
+        if !q_present(c, item)? { reads.push(.Skipped); continue }
+        let status = core.napi.js_f64(c.env, c.get(item, "status")?)?.to_u64()
+        let raw = c.get(item, "body")?
+        let body = if core.napi.js_type(c.env, raw)? == .Text { c.text(raw)? } else { "null" }
+        reads.push(.Answer { status: std.num.min(status, 65535).to_u16(), body: body.clone() })
+    }
+    let response: ocquota.Response = if reads.is_empty() { .Missing }
+        else if (a.id == "deepinfra" || a.id == "deepseek") && reads[0] is .Answer { status, body } {
+            q_credits(c, a, status, body)?
+        } else { ocquota.normalize(a, .Key, reads, at) }
+    let reply = ocquota.local_sample(a, now, response)
+    c.method(core.napi.js_global(c.env, "JSON")?, "parse", [c.string(reply.body)?])?
+}
+
+pub fn quota_reset(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let date = core.napi.js_global(c.env, "Date")?
+    let now = core.napi.js_new(c.env, date, [c.arg(1)])?
+    let year = c.method(now, "getUTCFullYear", [])?
+    let month = core.napi.js_f64(c.env, c.method(now, "getUTCMonth", [])?)?
+    let day = core.napi.js_f64(c.env, c.method(now, "getUTCDate", [])?)?
+    if core.napi.js_is(c.env, c.arg(0), "monthly")? {
+        month += 1.0
+        day = 1.0
+    } else if core.napi.js_is(c.env, c.arg(0), "daily")? { day += 1.0 }
+    else if core.napi.js_is(c.env, c.arg(0), "weekly")? {
+        let dow = core.napi.js_f64(c.env, c.method(now, "getUTCDay", [])?)?
+        day += if dow == 0.0 { 1.0 } else { 8.0 - dow }
+    } else { return c.null() }
+    c.method(date, "UTC", [year, c.number(month)?, c.number(day)?])?
+}

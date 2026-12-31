@@ -9,7 +9,7 @@ const directory = mkdtempSync(path.join(os.tmpdir(), 'oc-selection-'));
 const dataDirectory = process.env.OPENCHAMBER_DATA_DIR;
 process.env.OPENCHAMBER_DATA_DIR = directory;
 const { handlers, electron: { clipboard }, hooks } = installNativeElectron({ directory });
-await import('../web/scripts/register-server-sources.mjs');
+await import('../host-shared/register-sources.mjs');
 const cwd = process.cwd();
 const resourcesPath = Object.getOwnPropertyDescriptor(process, 'resourcesPath');
 Object.defineProperty(process, 'resourcesPath', { value: directory, configurable: true });

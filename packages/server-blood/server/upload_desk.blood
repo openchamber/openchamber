@@ -1,0 +1,161 @@
+namespace server
+
+// One task holds every upload that has no lane: those waiting for one, and
+// refused ones whose client is still sending. Lanes only copy bytes to disk, so
+// neither kind keeps a lane busy.
+priv const UPLOAD_OPEN: u64 = UPLOAD_LANES + UPLOAD_QUEUE
+// As long as the reactor waits for a client it has refused.
+priv const UPLOAD_FAREWELL: u64 = 2000000000
+priv const UPLOAD_TURN: u64 = 1000000
+priv const UPLOAD_DRAIN: u64 = 5000000
+priv const UPLOAD_SWEEP: u64 = 20000000
+
+// Closing a socket with unread bytes resets it, and the reset can destroy an
+// answer the client has not read yet. So a refused client gets the end of the
+// answer first, and its bytes are dropped until it closes or time runs out.
+priv linear struct UploadExit { fd: std.os.Fd, until: u64 }
+
+priv fn upload_release(move fd: std.os.Fd, pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { std.sys.Net } {
+    std.sys.Net.close_quiet(move fd)
+    pages.with_mutex { mut p => if p.uploads_open > 0 { p.uploads_open -= 1 } }
+}
+
+priv fn upload_leave(move fd: std.os.Fd) -> UploadExit needs { std.sys.Net, std.sys.Clock } {
+    std.sys.Net.shutdown_write(fd) ?? ()
+    UploadExit { fd, until: std.sys.Clock.now() + UPLOAD_FAREWELL }
+}
+
+// Nothing was sent on this socket yet, so the short answer fits at once.
+priv fn upload_turn_away(move job: UploadJob, said: UploadAnswer, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> UploadExit
+    needs { std.sys.Net, std.sys.Clock } {
+    let UploadJob { head, fd, early: _ } = move job
+    pages.with_mutex { mut p => let _ = p.calls.remove(upload_slot(head.id)) }
+    let _ = std.sys.Net.send_from(fd, upload_reply(said, head.attachment, pages), 0) ?? 0
+    upload_leave(move fd)
+}
+
+// True once nothing is left to wait for.
+priv fn upload_gone(fd: std.os.Fd, until: u64, mut scratch: std.bytes.Bytes) -> bool needs { std.sys.Net, std.sys.Clock } {
+    if std.sys.Clock.now() >= until { return true }
+    for _ in 0..8 {
+        scratch.clear()
+        let n = std.sys.Net.recv_upto(fd, mut scratch, UPLOAD_PIECE) catch {
+            std.sys.IoError { kind, .. } => return kind != std.sys.IoKind.WouldBlock,
+        }
+        if n == 0 { return true }
+    }
+    false
+}
+
+priv fn upload_farewell(mut leaving: Vec<UploadExit>, mut scratch: std.bytes.Bytes, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { std.sys.Net, std.sys.Clock } {
+    let old = std.mem.replace(mut leaving, Vec.new_linear<UploadExit>())
+    for exit in move old {
+        let UploadExit { fd, until } = move exit
+        if upload_gone(fd, until, mut scratch) { upload_release(move fd, pages) }
+        else { leaving.push_linear(UploadExit { fd, until }) }
+    }
+}
+
+// Gives free lanes to the oldest uploads and turns away those that lost their
+// authority, so a sign-out never waits for a lane.
+priv fn upload_assign(mut waiting: Vec<UploadJob>, mut leaving: Vec<UploadExit>, ready: std.sync.Channel<UploadJob>,
+    idle: std.sync.Atomic<u64>, pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { std.sys.Net, std.sys.Clock } {
+    let old = std.mem.replace(mut waiting, Vec.new_linear<UploadJob>())
+    for job in move old {
+        if upload_lost(pages, job.head.id) is .Some(said) {
+            leaving.push_linear(upload_turn_away(move job, said, pages))
+        } else if idle.load(.Acquire) == 0 {
+            waiting.push_linear(move job)
+        } else {
+            let _ = idle.fetch_sub(1, .AcqRel)
+            match move ready.try_send(move job) {
+                .Ok(_) => (),
+                .Err(failed) => match move failed {
+                    .Full { item } | .Closed { item } => {
+                        let _ = idle.fetch_add(1, .AcqRel)
+                        waiting.push_linear(move item)
+                    },
+                },
+            }
+        }
+    }
+}
+
+priv fn upload_desk(uploads: std.sync.Channel<UploadJob>, ready: std.sync.Channel<UploadJob>, gone: std.sync.Channel<UploadExit>,
+    idle: std.sync.Atomic<u64>, pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { std.sys.Net, std.sys.Clock } {
+    let waiting = Vec.new_linear<UploadJob>()
+    let leaving = Vec.new_linear<UploadExit>()
+    let scratch = std.bytes.Bytes.new()
+    let sweep: u64 = 0
+    let drain: u64 = 0
+    let open = true
+    while open {
+        // A lane reports its exit before it counts as idle, so an idle crew
+        // seen here has nothing left to report after the next loop.
+        let calm = idle.load(.Acquire) == UPLOAD_LANES
+        while gone.try_recv() is .Ok(exit) { leaving.push_linear(move exit) }
+        if calm && waiting.is_empty_linear() && leaving.is_empty_linear() {
+            scratch = std.bytes.Bytes.new()
+            match move (try uploads.recv()) {
+                .Ok(job) => waiting.push_linear(move job),
+                .Err(_) => open = false,
+            }
+        } else {
+            match move uploads.recv_timeout(UPLOAD_TURN) {
+                .Ok(job) => waiting.push_linear(move job),
+                .Err(.Timeout) => (),
+                .Err(_) => open = false,
+            }
+        }
+        while uploads.try_recv() is .Ok(job) { waiting.push_linear(move job) }
+        let now = std.sys.Clock.now()
+        if open && !waiting.is_empty_linear() && (idle.load(.Acquire) > 0 || now >= sweep) {
+            upload_assign(mut waiting, mut leaving, ready, idle, pages)
+            sweep = now + UPLOAD_SWEEP
+        }
+        if !leaving.is_empty_linear() && now >= drain {
+            upload_farewell(mut leaving, mut scratch, pages)
+            drain = now + UPLOAD_DRAIN
+        }
+    }
+    // The server is stopping and waits for nobody.
+    waiting.drain_with { move job =>
+        let UploadExit { fd, until: _ } = upload_turn_away(move job, upload_said(503, "Server stopping"), pages)
+        upload_release(move fd, pages)
+    }
+    leaving.drain_with { move exit =>
+        let UploadExit { fd, until: _ } = move exit
+        upload_release(move fd, pages)
+    }
+}
+
+// The forks of a loop live in their own scope. In the scope of a caller a release
+// build refuses the forks that come after them, although `blood check` passes.
+priv fn upload_crew(ready: std.sync.Channel<UploadJob>, gone: std.sync.Channel<UploadExit>, idle: std.sync.Atomic<u64>, config: Access,
+    limit: u64, root: Option<ocfiles.Root>, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc, std.tasks.Tasks } {
+    scope {
+        let lanes = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for _ in 0..UPLOAD_LANES { lanes.push_linear(fork { upload_loop(ready, gone, idle, config, limit, root, pages) }) }
+        lanes.drain_with { move lane => std.tasks.Task.join_ok<()>(move lane) }
+    }
+}
+
+priv fn upload_lanes(uploads: std.sync.Channel<UploadJob>, config: Access, limit: u64, root: Option<ocfiles.Root>,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc, std.tasks.Tasks } {
+    let ready = std.sync.Channel.new<UploadJob>(UPLOAD_LANES)
+    defer ready.close_drain(|move job: UploadJob| { upload_drop(move job, pages) })
+    let gone = std.sync.Channel.new<UploadExit>(UPLOAD_OPEN)
+    defer gone.close_drain(|move exit: UploadExit| {
+        let UploadExit { fd, until: _ } = move exit
+        upload_release(move fd, pages)
+    })
+    let idle: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(UPLOAD_LANES)
+    scope {
+        let crew = fork { upload_crew(ready, gone, idle, config, limit, root, pages) }
+        upload_desk(uploads, ready, gone, idle, pages)
+        ready.close()
+        std.tasks.Task.join_ok<()>(move crew)
+    }
+}

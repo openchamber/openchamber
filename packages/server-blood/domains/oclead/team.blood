@@ -1,0 +1,241 @@
+namespace oclead
+
+priv fn report_text(report: std.json.Value) -> str {
+    let body = text(report,"text")
+    let header = "Status: ${text(report,"state")}\n"
+    if text(report,"source") == "session" && body.starts_with(header) { return body[header.len()..body.len()].clone() }
+    body
+}
+
+priv fn shortened(value: str) -> str {
+    let line = normalized(value,false)
+    if units(line) <= 240 { return line }
+    "${cut(line,239)}…"
+}
+
+priv fn usage(items: Vec<std.json.Value>, key: str) -> std.json.Value {
+    let total: f64 = 0.0
+    let any = false
+    for item in items {
+        if field(item,key).as_f64() is .Some(n) {
+            total += n
+            any = true
+        }
+    }
+    if !items.is_empty() && !any { return .Null }
+    parsed(std.json.encode(total))
+}
+
+priv fn missing(items: Vec<std.json.Value>, key: str) -> u64 {
+    let n: u64 = 0
+    for item in items { if field(item,key).is_null() { n += 1 } }
+    n
+}
+
+priv fn squad_row(pool: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    for key in ["squadId","state","total","done","running","blocked","queued","limit","claimable","oldestQueuedAt","tokens","cost","spendMissing"] {
+        out.push(key,field(pool,key))
+    }
+    out.push("goal",.Str(shortened(text(pool,"goal"))))
+    let waiting: Vec<std.json.Value> = []
+    let omitted: u64 = 0
+    for task in rows(field(pool,"tasks")) {
+        let reasons = field(task,"waitingFor")
+        if reasons.len() == 0 { continue }
+        if waiting.len() == 20 { omitted += 1 }
+        else { waiting.push(parsed("{\"key\":${quoted(text(task,"key"))},\"reasons\":${reasons.encode()}}")) }
+    }
+    out.push("waiting",parsed(std.json.encode(waiting)))
+    out.push("waitingOmitted",number(omitted))
+    out.finish()
+}
+
+priv fn archived_worker(worker: std.json.Value) -> bool {
+    let archived = field(worker,"archived")
+    !archived.is_null() && archived != .Bool(false)
+}
+
+priv fn member(db: ocorchestrator.Db, s: Scope, worker: std.json.Value, below: Vec<std.json.Value>, waits: Vec<std.json.Value>, connected: bool) -> std.json.Value needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let id = text(worker,"id")
+    let machine = text(worker,"machine")
+    let key = if machine == "" { id.clone() } else { "$machine:$id" }
+    let reports = db.all("SELECT body FROM lead_facts WHERE owner=? AND json_extract(body,'$.source')='session' AND json_extract(body,'$.sessionId')=? AND coalesce(json_extract(body,'$.machineId'),'')=? ORDER BY sequence DESC LIMIT 1",[.Text(s.session.clone()),.Text(id.clone()),.Text(machine.clone())])?
+    let assignments = db.all("SELECT json_object('id',id,'direction',direction,'sent',sent,'total',count(*) OVER ()) FROM lead_assignments WHERE owner=? AND member=? ORDER BY sent DESC,rowid DESC LIMIT 1",[.Text(s.session.clone()),.Text(key.clone())])?
+    let report: std.json.Value = if reports.is_empty() { .Null } else { std.json.Value.parse(string_cell(reports[0],0)?) ?? fail .Invalid }
+    // Ordinary owners have no Lead evidence journal. Core keeps the last
+    // report on the owned session even when no Lead was appointed.
+    let saved = field(worker,"report")
+    if machine == "" && count(saved,"at") > count(report,"at") && count(saved,"at") <= s.now &&
+        field(saved,"summary").is_str() {
+        report = put(saved,"text",field(saved,"summary"))
+    }
+    let assignment: std.json.Value = if assignments.is_empty() { .Null } else { std.json.Value.parse(string_cell(assignments[0],0)?) ?? fail .Invalid }
+    let mut_state = if count(report,"at") >= count(assignment,"sent") { text(report,"state") } else { "" }
+    if mut_state == "error" || mut_state == "cancelled" { mut_state = "failed" }
+    let active: u64 = 0
+    if connected {
+        for row in below { if !archived_worker(row) && field(row,"live").as_u64().is_some() { active += 1 } }
+    }
+    let entry: std.json.Value = .Null
+    let delivery = field(worker,"deliveryProblemAt")
+    let stall = field(worker,"providerStall")
+    for row in waits {
+        if text(row,"parentSessionId") != s.session || text(row,"sessionId") != key || !field(row,"remoteOwner").is_null() { continue }
+        if flag(row,"deliveryProblem") { delivery = field(row,"dispatchedAt") }
+        if has(field(row,"provider"),"stall") { stall = field(field(row,"provider"),"stall") }
+        if !field(row,"waiting").is_null() || has(field(row,"episode"),"openTurn") ||
+            !field(row,"held").is_null() || !field(row,"watching").is_null() { entry = row.clone() }
+    }
+    let waiting = field(entry,"waiting")
+    let held = field(entry,"held")
+    let remote = machine != "" && mut_state == "waiting"
+    let measured = if has(field(entry,"episode"),"openTurn") { field(entry,"episode") } else if remote && waiting.is_null() { field(report,"wait") } else { waiting.clone() }
+    let wait = std.json.object()
+    let since = field(held,"since")
+    let standing = !held.is_null() || !field(entry,"watching").is_null() ||
+        (entry.is_null() && remote && !flag(field(report,"wait"),"escalated"))
+    if !waiting.is_null() && !flag(waiting,"escalated") {
+        // A wait on nothing gets one check-in. After it, nothing keeps it open.
+        if field(waiting,"on").len() == 0 && count(waiting,"checkIns") == 0 { standing = true }
+        for item in rows(field(waiting,"on")) { if !flag(item,"ended") { standing = true } }
+    }
+    let show = !measured.is_null() || !held.is_null() || !field(entry,"watching").is_null() || remote
+    if show {
+        if !measured.is_null() { since = field(measured,"since") }
+        let start = since.as_u64() ?? s.now
+        let age = (s.now - std.num.min(start,s.now)) / 60000
+        wait.push("since",since)
+        wait.push("ageMinutes",if since.is_null() { .Null } else { number(age) })
+        let first = field(measured,"first")
+        wait.push("firstEstimate",if first.is_null() { field(measured,"minutes") } else { first })
+        wait.push("estimate",field(measured,"minutes"))
+        wait.push("reports",if measured.is_null() { .Null } else { measured.get("reports") ?? number(1) })
+        wait.push("for",if measured.is_null() { .Null } else { .Str(shortened(text(measured,"waitingFor"))) })
+        let running: Vec<str> = []
+        let items: Vec<std.json.Value> = []
+        let output: std.json.Value = .Null
+        for item in rows(field(measured,"on")) {
+            let shown = std.json.object()
+            for key in ["kind","id"] { shown.push(key,field(item,key)) }
+            shown.push("label",.Str(cut(text(item,"label"),120)))
+            if field(item,"lastOutputAt").as_u64() is .Some(at) {
+                shown.push("lastOutputAt",number(at))
+                if output.is_null() || at > (output.as_u64() ?? 0) { output = number(at) }
+            }
+            if flag(item,"ended") { shown.push("ended",.Bool(true)) }
+            items.push(shown.finish())
+            if flag(item,"ended") { continue }
+            let label = cut(normalized(text(item,"label"),false),120)
+            let description = "${text(item,"kind")} ${text(item,"id")}"
+            if label != "" { description.push(" ($label)") }
+            running.push(move description)
+        }
+        wait.push("on",parsed(std.json.encode(items)))
+        wait.push("lastOutputAt",output)
+        wait.push("running",parsed(std.json.encode(running)))
+    }
+    let state = "unknown"
+    let stamp: std.json.Value = .Null
+    if delivery.as_u64() is .Some(at) {
+        state = "failed"
+        stamp = delivery
+        report = parsed("{\"at\":$at,\"state\":\"failed\",\"text\":\"Result delivery failed to register. Retrying automatically.\"}")
+    } else if (connected && flag(worker,"held")) || flag(waiting,"blocked") { state = "blocked" }
+    else if connected && field(worker,"live").as_u64().is_some() {
+        state = "working"
+        stamp = field(worker,"live")
+    } else if standing {
+        state = "waiting"
+        stamp = if since.is_null() && remote { field(report,"at") } else { since }
+    } else if "done failed needs-decision".split(" ").contains(mut_state) {
+        state = mut_state
+        stamp = field(report,"at")
+    } else if connected && flag(worker,"known") {
+        if active > 0 || field(worker,"job").as_u64().is_some() {
+            state = "waiting"
+            stamp = field(worker,"job")
+        } else {
+            state = "idle"
+            stamp = if count(worker,"idle") > 0 { field(worker,"idle") } else { field(report,"at") }
+        }
+    }
+    let out = std.json.object()
+    out.push("sessionId",.Str(id))
+    for name in ["title","machine","model","tokens","cost"] { out.push(name,field(worker,name)) }
+    out.push("state",.Str(state.clone()))
+    out.push("stateSince",stamp)
+    if !stall.is_null() { out.push("providerStall",stall) }
+    if machine != "" { out.push("machineId",.Str(machine.clone())) }
+    out.push("idle",.Bool(state == "idle"))
+    if show { out.push("wait",wait.finish()) }
+    let progress = std.num.max(count(worker,"idle"),count(report,"at"))
+    out.push("lastProgressAt",worker.get("step") ?? (if progress > 0 { number(progress) } else { .Null }))
+    let last = parsed("{\"state\":${field(report,"state").encode()},\"at\":${field(report,"at").encode()},\"summary\":${quoted(shortened(report_text(report)))}}")
+    out.push("lastReport",if report.is_null() { .Null } else { last })
+    out.push("assignmentId",field(assignment,"id"))
+    out.push("assignedAt",field(assignment,"sent"))
+    out.push("assignments",number(count(assignment,"total")))
+    let direction = field(assignment,"direction")
+    if direction.is_null() && text(assignment,"id") != "" {
+        let links = db.all("SELECT id FROM lead_directions WHERE owner=? AND EXISTS (SELECT 1 FROM json_each(body,'$.assignmentIds') WHERE value=?) ORDER BY rowid LIMIT 1",[.Text(s.session.clone()),.Text(text(assignment,"id"))])?
+        if !links.is_empty() { direction = .Str(string_cell(links[0],0)?) }
+    }
+    out.push("trackId",direction)
+    out.push("subtree",parsed("{\"agents\":${below.len()},\"active\":$active,\"tokens\":${usage(below,"tokens").encode()},\"cost\":${usage(below,"cost").encode()}}"))
+    out.finish()
+}
+
+priv fn team(db: ocorchestrator.Db, s: Scope, io: Request -> Reply) -> Reply needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let snapshot = get(io,"inventory",s.session)
+    if snapshot.status != 200 { return snapshot }
+    let v = snapshot.body.clone()
+    if text(v,"owner") != s.session || !field(v,"workers").is_array() || !field(v,"squads").is_array() || !field(v,"waits").is_array() { fail .Invalid }
+    let all = rows(field(v,"workers"))
+    let lead: std.json.Value = .Null
+    let members: Vec<std.json.Value> = []
+    let workers: Vec<std.json.Value> = []
+    let seen: Vec<str> = []
+    for item in all {
+        let id = text(item,"id")
+        if id == "" { fail .Invalid }
+        let key = "${text(item,"machine")}:$id"
+        if seen.contains(key) { continue }
+        seen.push(key)
+        if id == s.session && text(item,"machine") == "" { lead = item.clone() }
+        else { workers.push(item.clone()) }
+    }
+    for item in workers {
+        if text(item,"parentID") != s.session || archived_worker(item) || (text(item,"kind") != "operator-child" && !flag(item,"delegated")) { continue }
+        let branch: Vec<str> = [text(item,"id")]
+        let below: Vec<std.json.Value> = []
+        let pos: u64 = 0
+        while pos < branch.len() {
+            for other in workers {
+                if text(other,"parentID") != branch[pos] || text(other,"machine") != text(item,"machine") || branch.contains(text(other,"id")) { continue }
+                below.push(other.clone())
+                branch.push(text(other,"id"))
+            }
+            pos += 1
+        }
+        members.push(member(db,s,item,below,rows(field(v,"waits")),flag(v,"snapshot"))?)
+    }
+    let totals = std.json.object()
+    totals.push("members",number(members.len()))
+    for state in ["working","waiting","idle","needs-decision","blocked","failed","done","unknown"] {
+        let n: u64 = 0
+        for item in members { if text(item,"state") == state { n += 1 } }
+        totals.push(if state == "needs-decision" { "needsDecision" } else { state.clone() },number(n))
+    }
+    totals.push("tokens",usage(workers,"tokens"))
+    totals.push("cost",usage(workers,"cost"))
+    totals.push("missingTokens",number(missing(workers,"tokens")))
+    totals.push("missingCost",number(missing(workers,"cost")))
+    totals.push("lead",parsed("{\"tokens\":${field(lead,"tokens").encode()},\"cost\":${field(lead,"cost").encode()}}"))
+    let squads: Vec<std.json.Value> = []
+    for squad in rows(field(v,"squads")) {
+        if text(squad,"state") != "done" && text(squad,"state") != "stopped" { squads.push(squad_row(squad)) }
+    }
+    let complete = flag(v,"complete") && flag(v,"snapshot")
+    ok(parsed("{\"at\":${s.now},\"complete\":$complete,\"totals\":${totals.finish().encode()},\"members\":${std.json.encode(members)},\"squads\":${std.json.encode(squads)}}"))
+}

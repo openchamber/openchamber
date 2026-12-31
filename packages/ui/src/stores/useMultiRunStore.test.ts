@@ -33,6 +33,7 @@ const membershipDirectories: Array<string | null> = [];
 const worktreeCreates: Array<{ directory: string | null; body: Metadata }> = [];
 const operationOrder: string[] = [];
 const dispatchedSessionIds: string[] = [];
+const dispatchedFiles = new Map<string, string[]>();
 const deletedSessionIds: string[] = [];
 const dispatchedParts = new Map<string, Array<{ text: string; synthetic: boolean }>>();
 const goalWrites: Array<{ sessionId: string; directory: string; objective: string; tokenBudget: number | null }> = [];
@@ -108,6 +109,7 @@ environment.respond(async (url, init) => {
       if (rejectPromptFor === sessionId) return Response.json({ _tag: 'InvalidRequestError', message: 'prompt rejected' }, { status: 400 });
       operationOrder.push(`prompt:${sessionId}`);
       dispatchedSessionIds.push(sessionId);
+      dispatchedFiles.set(sessionId, z.array(z.object({ uri: z.string() })).parse(body.files ?? []).map(({ uri }) => uri));
       return Response.json({ data: {} });
     }
     if (action === 'synthetic') {
@@ -197,6 +199,7 @@ beforeEach(async () => {
   );
   membershipDirectories.length = registeredDirectories.length = worktreeCreates.length = operationOrder.length = dispatchedSessionIds.length = deletedSessionIds.length = goalWrites.length = clearedGoals.length = 0;
   dispatchedParts.clear();
+  dispatchedFiles.clear();
   sessions.clear();
   objectiveFiles.clear();
   rejectGoalFor = rejectPromptFor = null;
@@ -215,6 +218,27 @@ afterEach(async () => {
 environment.cleanup(() => { loader.dispose(); childStores.disposeAll(); });
 
 describe('useMultiRunStore', () => {
+  test('parallel dispatch preserves disk video sizes for shared and per-group attachments', async () => {
+    const previous = useConfigStore.getState().getModelMetadata;
+    useConfigStore.setState({ getModelMetadata: (providerId, id) => ({ providerId, id, modalities: { input: ['text', 'video'] } }) });
+    const clip = (filename: string) => ({ filename, mime: 'text/plain', url: `file:///repo/${filename}`, size: 1024 });
+    try {
+      await useMultiRunStore.getState().createMultiRun({
+        name: 'Watch clips', isolateRuns: false, files: [clip('shared.mp4')],
+        groups: [{ prompt: 'Watch clips', files: [clip('group.mp4')], models: [
+          { providerID: 'google', modelID: 'gemini' }, { providerID: 'openrouter', modelID: 'gemini' },
+        ] }],
+      });
+      await settleDispatch();
+      const direct = dispatchedFiles.get('ses_multirun') ?? [];
+      expect(direct.filter((url) => url.startsWith('file:'))).toEqual(['file:///repo/shared.mp4', 'file:///repo/group.mp4']);
+      const fallback = dispatchedFiles.get('ses_multirun_2') ?? [];
+      expect(fallback).toHaveLength(2);
+      for (const url of fallback) expect(atob(url.split(',')[1])).toContain('1024 bytes');
+    } finally {
+      useConfigStore.setState({ getModelMetadata: previous });
+    }
+  });
   test('registers created sessions without waiting for a sidebar refresh', async () => {
     expect((await run())?.sessionIds).toEqual(['ses_multirun']);
     expect(upsertedSessions().map((session) => session.id)).toEqual(['ses_multirun']);

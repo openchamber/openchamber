@@ -1,0 +1,159 @@
+namespace ocsearch
+
+priv fn messages(dir: str) needs { Native, std.sys.Fs } fails { Error, std.sys.IoError } {
+    let store = Store.open(dir)?
+    assert((std.sys.Fs.stat(store.path)?.mode & 0o777) == 0o600)
+    let a = Session { id: "a", directory: "/one", title: "Test" }
+    let b = Session { id: "b", directory: "/two", archived: .Some(100) }
+    store.sync(a, Batch { records: [
+        Message { id: "x", created: 8, text: "common\n<terminal_context>\nprivate\n</terminal_context>" },
+        Message { id: "y", created: 9, text: "Common common ПРИВІТ" },
+    ], next: "opaque", synced: .Some(13) })?
+    store.sync(b, Batch { records: [Message { id: "z", created: 9, text: "common" }] })?
+    let reopened = Store.open(dir)?
+    let .Some(c) = reopened.checkpoint("a")? else { fail .InvalidRow }
+    assert(c.user_anchor == .Some("y") && c.user_cursor == .Some("opaque") && c.synced == .Some(13))
+    let page = reopened.search(Query { q: "common", limit: 1 })?
+    assert(page.next == .Some("9:z") && page.hits[0].archived)
+    let second = reopened.search(Query { q: "common", before: page.next ?? "", limit: 1 })?
+    assert(second.next == .Some("9:y") && second.hits[0].matchCount == 2)
+    let first = store.search(Query { q: "common", ascending: true, limit: 1 })?
+    assert(first.next == .Some("8:x"))
+    assert(store.search(Query { q: "common", ascending: true, before: "9:y" })?.hits.len() == 1)
+    assert(store.search(Query { q: "common", lifecycle: .Active })?.hits.len() == 2)
+    assert(store.search(Query { q: "common", directories: ["/one"], session: "b" })?.hits.is_empty())
+    assert(store.search(Query { q: "private" })?.hits.is_empty())
+    assert(store.search(Query { q: "xx 🐱🐱" })?.status == "query-too-short")
+    assert(store.search(Query { q: "привіт" })?.hits[0].snippet == "Common common ПРИВІТ")
+    let group = store.search(Query { q: "common", grouped: true, exclude: ["b"], limit: 1 })?
+    let .Some(t) = group.totals else { fail .InvalidRow }
+    assert(group.next == .Some("9:b") && t.sessions == 1 && t.byDirectory.lookup("/one") == .Some(1))
+    let after = store.search(Query { q: "common", grouped: true, before: "9:b", limit: 1 })?
+    assert(after.hits[0].sessionId == "a" && after.hits[0].matchCount == 2 && after.totals.is_none() && after.next.is_none())
+    assert((try store.search(Query { q: "common", grouped: true, before: "bad" })).is_err())
+    assert(store.search(Query { q: "common", before: "bad" })?.hits.len() == 3)
+    assert((try store.sync(b, Batch { records: [
+        Message { id: "new", created: 10, text: "rollback" },
+        Message { id: "x", created: 8, text: "rollback" },
+    ] })).is_err())
+    assert(store.search(Query { q: "rollback" })?.hits.is_empty())
+    store.sync(a, Batch { records: [Message { id: "y", created: 9, text: "changed" }] })?
+    assert(store.search(Query { q: "common", grouped: true, before: "8:a" })?.hits.is_empty())
+    assert(store.search(Query { q: "changed" })?.hits.len() == 1)
+    store.remove("a", "y")?
+    assert(store.search(Query { q: "changed" })?.hits.is_empty())
+    store.reconcile(.None)?
+    assert(store.counts()?.sessions == 2)
+    store.reconcile(.Some([a]))?
+    assert(store.counts()?.lifecycleComplete && store.counts()?.messages == 1)
+    store.delete("a")?
+    assert(Store.open(dir)?.search(Query { q: "common" })?.hits.is_empty())
+}
+
+priv fn settled(dir: str) needs { Native } fails { Error } {
+    let store = Store.open(dir)?
+    let session = Session { id: "a", directory: "/one" }
+    let one = Message { id: "m", created: 4, completed: .Some(5), text_parts: ["alpha", "  beta "] }
+    let two = Message { id: "n", created: 6, text_parts: ["draft"] }
+    store.sync(session, Batch { role: .Assistant, records: [one.clone(), two.clone()], next: "skip" })?
+    let .Some(c) = store.checkpoint("a")? else { fail .InvalidRow }
+    assert(c.assistant_cursor.is_none() && store.counts()?.messages == 1)
+    assert(store.search(Query { q: "alpha beta", role: .Some(.Assistant) })?.hits[0].snippet == "alpha beta")
+    two.completed = .Some(7)
+    store.sync(session, Batch { role: .Assistant, records: [one.clone(), two.clone()], next: "now" })?
+    assert(store.search(Query { q: "draft" })?.hits.len() == 1)
+    session.revert = .Some("n")
+    session.cutoff = .Some(6)
+    store.sync(session, Batch { role: .Assistant, records: [one.clone(), two], next: "hidden" })?
+    let .Some(r) = Store.open(dir)?.checkpoint("a")? else { fail .InvalidRow }
+    assert(r.assistant_cursor.is_none() && r.revert == .Some("n") && store.counts()?.messages == 1)
+    session.cutoff = .None
+    store.sync(session, Batch { role: .Assistant, records: [one] })?
+    assert(store.counts()?.messages == 0)
+    store.maintain(true)?
+}
+
+priv fn migration(dir: str) needs { Native } fails { Error } {
+    let path = std.path.join(dir, "message-search.sqlite")
+    {
+        let db = connect(path, 1)?
+        defer db.close()
+        db.exec("""
+            CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+            INSERT INTO meta VALUES('schema','3'),('reasoning','1');
+            CREATE TABLE sessions(id TEXT PRIMARY KEY,directory TEXT NOT NULL,title TEXT DEFAULT '',created_at INTEGER DEFAULT 0,
+                revert_id TEXT,user_cursor TEXT,assistant_cursor TEXT,user_anchor TEXT,assistant_anchor TEXT,synced_updated_at INTEGER,archived_at INTEGER);
+            INSERT INTO sessions(id,directory,user_cursor) VALUES('a','/legacy','old');
+            CREATE TABLE messages(seq INTEGER PRIMARY KEY,id TEXT UNIQUE,message_id TEXT,session_id TEXT,role TEXT,created_at INTEGER,text TEXT);
+            INSERT INTO messages VALUES(1,'m','m','a','user',1,'legacy'),(2,'r','r','a','reasoning',2,'secret');
+            CREATE TRIGGER reject_delete BEFORE DELETE ON messages BEGIN SELECT raise(ABORT,'busy'); END;
+            """)?
+    }
+    assert((try Store.open(dir)).is_err())
+    {
+        let db = connect(path, 0)?
+        defer db.close()
+        assert(db.version()? == "3" && db.scalar("SELECT count(*) FROM messages")? == 2)
+        db.exec("DROP TRIGGER reject_delete")?
+    }
+    let store = Store.open(dir)?
+    let .Some(saved) = store.checkpoint("a")? else { fail .InvalidRow }
+    assert(saved.user_cursor == .Some("old"))
+    assert(store.search(Query { q: "legacy" })?.hits.len() == 1)
+    assert(store.search(Query { q: "secret" })?.hits.is_empty())
+    let db = connect(path, 0)?
+    defer db.close()
+    assert(db.version()? == "5")
+    db.exec("INSERT INTO messages_fts(messages_fts,rank) VALUES('integrity-check',1)")?
+}
+
+priv fn totals_cap(dir: str) needs { Native } fails { Error } {
+    let store = Store.open(dir)?
+    {
+        let db = connect(store.path, 0)?
+        defer db.close()
+        db.exec("""
+            INSERT INTO sessions(id,directory) VALUES('legacy','/all');
+            WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20000)
+            INSERT INTO messages(id,message_id,session_id,role,created_at,text)
+            SELECT 'row-'||i,'msg-'||(i/2),'legacy','user',1700000000000+i,'needle' FROM n
+            """)?
+    }
+    let q = Query { q: "needle", grouped: true }
+    let page = store.search(q)?
+    assert(page.totals.is_none() && page.hits[0].matchCount == 10001)
+    let flat = store.search(Query { q: "needle", limit: 1, before: "1700000020000:row-20000" })?
+    assert(flat.hits[0].messageId == "msg-9999" && flat.next == .Some("1700000019999:row-19999"))
+    store.remove("legacy", "msg-10000")?
+    let .Some(totals) = store.search(q)?.totals else { fail .InvalidRow }
+    assert(totals.sessions == 1)
+}
+
+priv fn fixtures() needs { Native, std.sys.Env, std.sys.Fs } fails { std.sys.IoError, Error } {
+    let temp = std.r#test.TempDir.with_prefix("ocsearch")?
+    defer temp.close_quiet()
+    let first = temp.join("first")?
+    let live = temp.join("live")?
+    let legacy = temp.join("legacy")?
+    std.sys.Fs.create_dir_mode(first, 0o700)?
+    std.sys.Fs.create_dir_mode(live, 0o700)?
+    std.sys.Fs.create_dir_mode(legacy, 0o700)?
+    messages(first)?
+    totals_cap(first)?
+    settled(live)?
+    migration(legacy)?
+}
+
+test "FTS snapshots, role checkpoints, deletion, failed migration and retry" {
+    provide { std.sys.Host, Native } {
+        let result: Option<()> = try fixtures()
+        assert(result.is_some())
+    }
+}
+
+test "quoted terms and overlapping snippets" {
+    assert(expression(words("a b abc\"z cde")) == "\"abc\"\"z\" AND \"cde\"")
+    let hit = snippet("abcdef xyz", ["abc", "cde", "xyz"])
+    assert(hit.text == "abcdef xyz" && hit.count == 3)
+    assert(snippet("ΚΟΣΜΟΣ", ["κοσμος"]).count == 1)
+}

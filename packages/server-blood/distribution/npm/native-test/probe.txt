@@ -1,0 +1,5 @@
+probe.bind probe_bind call
+probe.invoke probe_invoke call
+probe.async probe_invoke async
+probe.resume probe_resume async
+probe.pipe probe_pipe async

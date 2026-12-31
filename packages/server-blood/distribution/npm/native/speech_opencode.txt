@@ -1,0 +1,4 @@
+speech.model speech_model call
+speech.sniff speech_sniff call
+speech.failure speech_failure call
+speech.catalog speech_catalog call

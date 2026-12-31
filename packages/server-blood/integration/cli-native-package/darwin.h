@@ -1,0 +1,101 @@
+#define OC_CLI_CLIENT
+#include "darwin-control.h"
+#include "darwin_code.h"
+
+static void pin_image(Record *rec) {
+    const char *digest = owner ? OC_OWNER_HASH : OC_SERVER_HASH;
+    for (size_t i = 0; i < sizeof rec->cdhash; ++i)
+        if (sscanf(digest + i * 2, "%2hhx", &rec->cdhash[i]) != 1) fail("Invalid signed image identity");
+}
+
+static unsigned long long start_ticks(int pid) {
+    struct proc_bsdinfo info;
+    return oc_process(pid, &info) ? info.pbi_start_tvsec * 1000000ULL + info.pbi_start_tvusec : 0;
+}
+
+static bool current_directory(int pid, FileId id) {
+    struct proc_vnodepathinfo paths;
+    struct vinfo_stat *s = &paths.pvi_cdir.vip_vi.vi_stat;
+    return proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &paths, sizeof paths) == sizeof paths &&
+        equal_id(id, (FileId){s->vst_dev, s->vst_ino});
+}
+
+static bool original_directory(int pid) {
+    struct stat s;
+    return !stat(".", &s) && current_directory(pid, (FileId){s.st_dev, s.st_ino});
+}
+
+static bool matches(const Record *rec) {
+    char exe[PROC_PIDPATHINFO_MAXSIZE];
+    struct vnode_fdinfo log;
+    struct vinfo_stat *s = &log.pvi.vi_stat;
+    struct stat image;
+    return rec->ticks && start_ticks(rec->pid) == rec->ticks &&
+        proc_pidfdinfo(rec->pid, STDERR_FILENO, PROC_PIDFDVNODEINFO, &log, sizeof log) == sizeof log &&
+        equal_id(rec->log, (FileId){s->vst_dev, s->vst_ino}) && current_directory(rec->pid, rec->project) &&
+        proc_pidpath(rec->pid, exe, sizeof exe) > 0 &&
+        ((owner && oc_owner_exe(bindir, exe)) ||
+         (!stat(server, &image) && same_path(AT_FDCWD, exe, (FileId){image.st_dev, image.st_ino}))) &&
+        ocode_matches(rec->pid, rec->cdhash) && start_ticks(rec->pid) == rec->ticks;
+}
+
+// Relative names avoid Darwin's short sun_path limit even in a long npm prefix.
+static int control_socket(int port, bool create) {
+    int cwd = open(".", O_DIRECTORY|O_CLOEXEC);
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    struct sockaddr_un addr = {.sun_family=AF_UNIX, .sun_len=sizeof addr};
+    snprintf(addr.sun_path, sizeof addr.sun_path, ".cli-%d.sock", port);
+    if (cwd < 0 || fd < 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) || fchdir(profile))
+        fail("Cannot open local control socket");
+    // Both profile locks are held. No journal exists yet, so an orphaned
+    // socket here can only predate the launch gate or a removed instance.
+    struct stat stale;
+    if (create && !lstat(addr.sun_path, &stale) && S_ISSOCK(stale.st_mode) && stale.st_uid == geteuid())
+        unlink(addr.sun_path);
+    bool ok = create ? (!bind(fd, (struct sockaddr *)&addr, sizeof addr) && !listen(fd, 4)) :
+        (oc_bounded(fd) && !connect(fd, (struct sockaddr *)&addr, sizeof addr));
+    if (fchdir(cwd)) fail("Cannot restore project directory");
+    close(cwd);
+    if (!ok) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static int control_request(const Record *rec, char op) {
+    int fd = control_socket(rec->port, false);
+    pid_t pid;
+    socklen_t len = sizeof pid;
+    char hello;
+    // LOCAL_PEERPID reports the last process to use the socket. Wait for
+    // the daemon's greeting before checking it and the kernel start time.
+    if (fd >= 0 && oc_transfer(fd, &hello, 1, 0) && hello == 'C' &&
+        !getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &len) && pid == rec->pid &&
+        matches(rec) && oc_transfer(fd, &op, 1, 1)) return fd;
+    if (fd >= 0) close(fd);
+    return -1;
+}
+
+// Verify the accepted half before sending any HTTP request, including
+// credentials. The caller rechecks the journal after this probe.
+static bool accepted(int pid, int server_port, int client_port) {
+    int size = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, NULL, 0);
+    if (size <= 0 || size > INT_MAX / 2) return false;
+    struct proc_fdinfo *fds = malloc(size * 2);
+    if (!fds) return false;
+    int n = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, fds, size * 2);
+    bool found = false;
+    for (int i = 0; i < n / (int)sizeof *fds && !found; ++i) {
+        struct socket_fdinfo info;
+        if (fds[i].proc_fdtype != PROX_FDTYPE_SOCKET ||
+            proc_pidfdinfo(pid, fds[i].proc_fd, PROC_PIDFDSOCKETINFO, &info, sizeof info) != sizeof info ||
+            info.psi.soi_kind != SOCKINFO_TCP || info.psi.soi_family != AF_INET) continue;
+        struct in_sockinfo *ip = &info.psi.soi_proto.pri_tcp.tcpsi_ini;
+        found = ip->insi_lport == htons(server_port) && ip->insi_fport == htons(client_port) &&
+            ip->insi_laddr.ina_46.i46a_addr4.s_addr == htonl(INADDR_LOOPBACK) &&
+            ip->insi_faddr.ina_46.i46a_addr4.s_addr == htonl(INADDR_LOOPBACK);
+    }
+    free(fds);
+    return found;
+}

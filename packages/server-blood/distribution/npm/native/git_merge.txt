@@ -1,0 +1,3 @@
+git.mergeFailure git_merge_failure call
+git.mergeDetails git_merge_details call
+git.writeInput git_write_input call

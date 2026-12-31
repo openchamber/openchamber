@@ -1,0 +1,3 @@
+account.profileChange account_profile_change call
+account.profileResult account_profile_result call
+account.snippetResult account_snippet_result call

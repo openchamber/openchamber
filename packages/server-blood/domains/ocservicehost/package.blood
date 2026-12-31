@@ -1,0 +1,9 @@
+Package {
+    name: "ocservicehost"
+    deps: [Dep { name: "ocdirlock", allow_ffi: true },
+        Dep { name: "ocguest" }
+        Dep { name: "ocguestservice" }
+        Dep { name: "ocprocess", caps: [.Process, .Fs, .Random, .Clock], allow_ffi: true }
+        Dep { name: "http", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

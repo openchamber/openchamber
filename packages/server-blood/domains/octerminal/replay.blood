@@ -1,0 +1,166 @@
+namespace octerminal
+
+@derive(Copy, std.Eq)
+priv enum Control { Plain, Intro, Escape, Csi, Osc, String }
+
+priv struct Replay {
+    theme: Theme = Theme {},
+    kind: Control = .Plain,
+    pending: std.bytes.Bytes,
+    escaped: bool = false,
+    discard: bool = false,
+    subscribed: bool = false,
+}
+
+@derive(std.Eq)
+priv struct Theme {
+    light: bool = false,
+    foreground: str = "",
+    background: str = "",
+}
+
+priv fn updated(base: Theme, args: Options) -> Theme {
+    Theme {
+        light: if args.theme == "light" { true } else if args.theme == "dark" { false } else { base.light },
+        foreground: args.foreground.clone() ?? base.foreground.clone(),
+        background: args.background.clone() ?? base.background.clone(),
+    }
+}
+
+priv fn mode_report(theme: Theme) -> str {
+    if theme.light { "\x1b[?997;2n" } else { "\x1b[?997;1n" }
+}
+
+priv fn apply_theme(mut t: Terminal, args: Options) {
+    let theme = updated(t.replay.theme, args)
+    if theme != t.replay.theme && t.replay.subscribed && !t.exited && t.input.len() < 4194280 {
+        t.input.push_str(mode_report(theme))
+    }
+    t.replay.theme = theme
+}
+
+priv fn color_channels(color: str) -> Option<Vec<u8>> {
+    let channels: Vec<u8> = []
+    let text = color.trim()
+    if text.starts_with("#") && (text.len() == 4 || text.len() == 7) {
+        let step: u64 = if text.len() == 4 { 1 } else { 2 }
+        for i in 0..3 {
+            let .Some(hi) = std.enc.hex_nibble(text.byte(1 + i * step)) else { return .None }
+            let .Some(lo) = std.enc.hex_nibble(text.byte((i + 1) * step)) else { return .None }
+            channels.push(hi * 16 + lo)
+        }
+        return .Some(channels)
+    }
+    if !text.starts_with("rgb(") && !text.starts_with("rgba(") { return .None }
+    let offset: u64 = if text.starts_with("rgb(") { 4 } else { 5 }
+    let tail = text[offset..text.len()].clone()
+    let parts = tail.split(",")
+    if parts.len() < 3 { return .None }
+    for i in 0..3 {
+        let part = parts[i].trim()
+        let end: u64 = 0
+        while end < part.len() && part.byte(end) >= 48 && part.byte(end) <= 57 { end += 1 }
+        if end == 0 || (i != 2 && end != part.len()) { return .None }
+        let n = std.num.parse_u64(part[0..end]) ?? 255
+        channels.push(std.num.min(n, 255).to_u8())
+    }
+    .Some(channels)
+}
+
+priv fn answer_color(mut input: std.bytes.Bytes, code: str, color: str) {
+    if input.len() > 4194272 { return }
+    let .Some(channels) = color_channels(color) else { return }
+    let words: Vec<str> = []
+    for channel in channels {
+        let hex = std.enc.hex_str([channel, channel])
+        words.push(move hex)
+    }
+    let rgb = std.text.join(words, "/")
+    input.push_str("\x1b]$code;rgb:$rgb\x1b\\")
+}
+
+priv fn classify(code: u32) -> Control {
+    match code {
+        155 => .Csi,
+        157 => .Osc,
+        144 | 158 | 159 => .String,
+        27 => .Intro,
+        _ => .Plain,
+    }
+}
+
+priv fn filter_control(mut state: Replay, mut input: std.bytes.Bytes, raw: str) -> bool {
+    if state.kind != .Csi && state.kind != .Osc { return false }
+    // Both ESC + final and the equivalent C1 scalar occupy two UTF-8 bytes.
+    let body = raw[2..raw.len()]
+    if state.kind == .Osc {
+        if body == "10;?\x07" || body == "10;?\x1b\\" { answer_color(mut input, "10", state.theme.foreground) }
+        if body == "11;?\x07" || body == "11;?\x1b\\" { answer_color(mut input, "11", state.theme.background) }
+        for code in ["10", "11", "12"] {
+            if body.starts_with("$code;?") || body.starts_with("$code;rgb:") { return true }
+        }
+        return false
+    }
+    if body == "?2031h" || body == "?2031l" {
+        state.subscribed = body.ends_with("h")
+        return true
+    }
+    if input.len() < 4194280 {
+        if body == "c" || body == "0c" { input.push_str("\x1b[?1;2c") }
+        if body == "?996n" || body == "?997n" { input.push_str(mode_report(state.theme)) }
+        if body == "?2031$$p" {
+            input.push_str(if state.subscribed { "\x1b[?2031;1$$y" } else { "\x1b[?2031;2$$y" })
+        }
+    }
+    if body.ends_with("n") { return true }
+    if body.starts_with("?2031") && (body.ends_with("$$p") || body.ends_with("$$y")) { return true }
+    if !body.ends_with("R") && !body.ends_with("c") { return false }
+    for i in 0..body.len() - 1 {
+        let b = body.byte(i)
+        if (b < 48 || b > 57) && b != 59 && b != 63 && !(b == 62 && body.ends_with("c")) { return false }
+    }
+    true
+}
+
+// Keep raw bytes for live rendering, but never replay device queries on attach.
+// Oversize controls stay in discard mode until their terminator arrives.
+priv fn replay(mut state: Replay, mut input: std.bytes.Bytes, data: str) -> str {
+    if state.kind == .Plain && !data.contains("\x1b") && !data.contains("\u{90}") &&
+        !data.contains("\u{9b}") && !data.contains("\u{9d}") && !data.contains("\u{9e}") && !data.contains("\u{9f}") {
+        return data.clone()
+    }
+    let out = std.bytes.Bytes.new()
+    for code in data.chars() {
+        if state.kind == .Plain {
+            state.kind = classify(code)
+            if state.kind == .Plain { out.push_scalar(code); continue }
+            state.pending.push_scalar(code)
+            continue
+        }
+        if !state.discard {
+            state.pending.push_scalar(code)
+            state.discard = state.pending.len() > 8192
+        }
+        if state.kind == .Intro {
+            let kind = if code >= 64 && code <= 95 { classify(code + 64) } else { Control.Plain }
+            if kind != .Plain { state.kind = kind; continue }
+            state.kind = .Escape
+        }
+        let complete = match state.kind {
+            .Csi => code >= 64 && code <= 126,
+            .Escape => code < 32 || code > 47,
+            _ => code == 7 || code == 156 || (state.escaped && code == 92),
+        }
+        state.escaped = code == 27
+        if !complete { continue }
+        if !state.discard {
+            let raw = state.pending.to_str() ?? ""
+            if !filter_control(mut state, mut input, raw) { out.push_str(raw) }
+        }
+        state.pending.clear()
+        state.kind = .Plain
+        state.discard = false
+        state.escaped = false
+    }
+    std.bytes.Bytes.into_str_lossy(move out)
+}

@@ -1,0 +1,1643 @@
+/// Pure in-memory HTTP client cookie jar (RFC 6265 §5).
+///
+/// Reuses [[SameSite]] from `form.blood`, HTTP byte/host helpers from `http.blood` and
+/// `h1/fetch.blood`, and civil calendar validation from `std.time`. Callers supply `now_secs`
+/// (Unix epoch seconds) explicitly so storage, expiry, and matching stay deterministic with no
+/// ambient clock or I/O across native, VM, Wasm, and simulated-network runs.
+///
+/// Implements `Set-Cookie` parsing, `Max-Age` (preceding `Expires`, saturating on overflow,
+/// `<= 0` deleting immediately), RFC 6265 §5.1.1 `Expires` parsing (covering `1601..=9999`,
+/// `70..=99 -> 1970..=1999`, `00..=69 -> 2000..=2069`, hyphenated `01-Jan-1970`, single-digit
+/// days, and case-insensitive months), domain-matching with IP literal protection, default-path
+/// and path-boundary matching, `Secure` protection (withheld on non-HTTPS requests, and
+/// non-HTTPS responses cannot create or overwrite `Secure` cookies), RFC 6265bis `__Secure-` /
+/// `__Host-` name prefixes, RFC 6265 §5.4 ordering (longer path first, then earlier creation),
+/// and bounded capacity (RFC 6265 §6.1).
+///
+/// Single-label `Domain` attributes (including trailing-dot FQDNs such as `Domain=com.`) are
+/// rejected when they do not equal the request host and treated as host-only when they do (such as
+/// `localhost`), and `Domain` attributes containing empty labels (such as `Domain=..` or
+/// `Domain=..com`) are rejected. There is no built-in multi-label Public Suffix List (callers
+/// needing rules for suffixes like `co.uk` should filter `Set-Cookie` headers before storing),
+/// hostnames are ASCII-only (callers should
+/// pass punycode A-labels for IDNs), and `SameSite` is parsed and stored on [[StoredCookie]]
+/// without cross-site filtering (a single-URL lookup carries no initiator site).
+namespace http
+
+/// Default maximum `name.len() + value.len()` in bytes for a single stored cookie (RFC 6265 §6.1).
+pub const COOKIE_DEFAULT_MAX_BYTES: u64 = 4096
+
+/// Default maximum stored cookies per domain (RFC 6265 §6.1).
+pub const COOKIE_DEFAULT_MAX_PER_DOMAIN: u64 = 50
+
+/// Default maximum stored cookies across a [[CookieJar]] (RFC 6265 §6.1).
+pub const COOKIE_DEFAULT_MAX_COOKIES: u64 = 3000
+
+/// Maximum trimmed attribute-value length in bytes; longer attributes are ignored (RFC 6265bis §5.6).
+priv const COOKIE_MAX_ATTR_VALUE_BYTES: u64 = 1024
+
+/// Capacity bounds enforced by [[CookieJar]] (RFC 6265 §6.1).
+///
+/// A cookie whose `name.len() + value.len()` exceeds `max_cookie_bytes` is rejected. Setting
+/// `max_per_domain` or `max_cookies` to `0` rejects all new cookies.
+@derive(Eq, Show, Copy)
+pub struct CookieJarLimits {
+    pub max_cookie_bytes: u64 = COOKIE_DEFAULT_MAX_BYTES,
+    pub max_per_domain: u64 = COOKIE_DEFAULT_MAX_PER_DOMAIN,
+    pub max_cookies: u64 = COOKIE_DEFAULT_MAX_COOKIES,
+}
+
+/// Returns RFC 6265 §6.1 default limits (4096 bytes per cookie, 50 per domain, 3000 total).
+pub fn CookieJarLimits.default() -> CookieJarLimits {
+    CookieJarLimits {}
+}
+
+/// One cookie held inside a [[CookieJar]].
+///
+/// `domain` is ASCII-lowercased (with IPv6 brackets stripped). `expires_at` is `None` for
+/// session cookies and `Some(unix_secs)` for persistent cookies. `creation_seq` is a monotonic
+/// jar-assigned sequence number preserved across in-place replacement of `(name, domain, path)`.
+@derive(Eq, Show)
+pub struct StoredCookie {
+    pub name: str,
+    pub value: str,
+    pub domain: str,
+    pub path: str,
+    pub host_only: bool,
+    pub secure: bool,
+    pub http_only: bool,
+    pub same_site: Option<SameSite>,
+    pub expires_at: Option<i64>,
+    pub creation_seq: u64,
+}
+
+priv fn StoredCookie.dup(c: StoredCookie) -> StoredCookie {
+    StoredCookie {
+        name: c.name.clone(),
+        value: c.value.clone(),
+        domain: c.domain.clone(),
+        path: c.path.clone(),
+        host_only: c.host_only,
+        secure: c.secure,
+        http_only: c.http_only,
+        same_site: c.same_site,
+        expires_at: c.expires_at,
+        creation_seq: c.creation_seq,
+    }
+}
+
+/// Canonical per-domain index set: avoids allocating a `Set` for single-cookie domains while
+/// staying uniquely determined by `entries` (demoting back to `One` at len 1).
+@derive(Eq)
+priv enum DomainBucket {
+    One { idx: u64 },
+    Many { indices: Set<u64> },
+}
+
+/// Sentinel stored in `CookieJar.slot_idx` when a slot has been released to `slot_free`.
+priv const COOKIE_SLOT_NONE: u64 = std.u64.MAX
+
+/// Minimum consumed prefix or excess length before compacting a `CookieEvictQueue`.
+priv const COOKIE_EVICT_COMPACT_SLACK: u64 = 64u64
+
+@derive(Copy)
+priv struct CookieEvictNode {
+    priv seq: u64,
+    priv slot: u64,
+}
+
+@derive(Copy)
+priv struct CookieExpiryNode {
+    priv expires_at: i64,
+    priv seq: u64,
+    priv slot: u64,
+}
+
+/// Per-class (`0` non-`Secure`, `1` `Secure`) lazy eviction order over `CookieJar` slots.
+///
+/// New insertions append to `fifo` in ascending `creation_seq` order (`head` is the next unread
+/// position). In-place updates that flip `secure` keep their original `creation_seq` and push
+/// into `flipped` (a binary min-heap ordered by `(seq, slot)`, left empty until a flip occurs).
+/// Stale entries from removals, expirations, slot reuse, or flips are skipped on pop. Full
+/// compaction runs once either buffer exceeds `2 * entries.len() + COOKIE_EVICT_COMPACT_SLACK`,
+/// checked on insert, `secure`-flip, and non-empty `prune_expired`; `evict_pop_oldest` compacts
+/// the consumed `fifo` prefix; `clear`, empty `prune_expired`, and `swap_delete` on the last
+/// entry reset everything (non-empty `swap_delete` does not compact). Once `next_seq` saturates
+/// at `std.u64.MAX`, both queues are cleared and `evict_oldest` uses the linear-scan fallback.
+priv struct CookieEvictQueue {
+    priv fifo: Vec<CookieEvictNode> = [],
+    priv head: u64 = 0u64,
+    priv flipped: Vec<CookieEvictNode> = [],
+}
+
+/// In-memory HTTP client cookie store. Internal fields are private so uniqueness, lowercased
+/// domains, `creation_seq` ordering, and [[CookieJarLimits]] invariants always hold.
+///
+/// Internal string indexes use `std.SecureMap` keyed by a single per-jar `std.crypto.SipKey`
+/// (drawn from [[std.sys.Random]] by [[CookieJar.new]], or supplied explicitly via
+/// [[CookieJar.with_key]]) to resist
+/// hash-flooding; the key is preserved across [[CookieJar.clear]].
+///
+/// When capacity is reached, eviction removes expired cookies first, then non-`Secure` cookies
+/// before `Secure` cookies (refusing to let non-HTTPS writes evict `Secure` cookies), breaking
+/// ties by earliest `creation_seq` rather than last-access time so [[CookieJar.cookie_header]]
+/// and [[CookieJar.matching_cookies]] stay read-only.
+pub struct CookieJar {
+    priv entries: Vec<StoredCookie> = [],
+    priv next_seq: u64 = 0,
+    priv limits: CookieJarLimits = CookieJarLimits.default(),
+    priv has_expiry: bool = false,
+    /// Lower bound on live persistent entries' `expires_at`, tightened lazily by `prune_expired`.
+    priv min_expires_at: i64 = std.i64.MAX,
+    priv by_domain: std.SecureMap<str, DomainBucket>,
+    priv secure_by_name: std.SecureMap<str, DomainBucket>,
+    priv entry_idx: std.SecureMap<str, u64>,
+    priv entry_slot: Vec<u64> = [],
+    priv slot_idx: Vec<u64> = [],
+    priv slot_free: Vec<u64> = [],
+    priv evict_queues: [CookieEvictQueue; 2] = [CookieEvictQueue {}, CookieEvictQueue {}],
+    priv expiry_heap: Vec<CookieExpiryNode> = [],
+}
+
+/// Compares logical jar state (`entries` order-independently via `entry_idx`, `next_seq`,
+/// `limits`), ignoring the lazy `has_expiry`/`min_expires_at` lower bound, `expiry_heap`,
+/// eviction queues and slot table, and index maps (and their `SipKey`) uniquely derived from
+/// `entries`.
+impl std.Eq for CookieJar {
+    fn eq(a: Self, b: Self) -> bool {
+        if a.next_seq != b.next_seq || a.limits != b.limits || a.entries.len() != b.entries.len() {
+            return false
+        }
+        for i in 0u64..a.entries.len() {
+            let ea = a.entries[i]
+            let key: str = cookie_entry_key(ea.name, ea.domain, ea.path)
+            match b.entry_idx.get_cloned_str(key) {
+                .Some(bi) => if bi >= b.entries.len() || !(ea == b.entries[bi]) { return false },
+                .None => return false,
+            }
+        }
+        true
+    }
+}
+
+priv fn cookie_entry_key(name: str, domain: str, path: str) -> str {
+    "${name.len()}:${name}:${domain.len()}:${domain}:${path}"
+}
+
+priv fn CookieJar.note_expiry(mut jar: CookieJar, expires_at: Option<i64>) {
+    if expires_at is .Some(t) {
+        if !jar.has_expiry || t < jar.min_expires_at {
+            jar.has_expiry = true
+            jar.min_expires_at = t
+        }
+    }
+}
+
+priv fn bucket_add_idx(mut map: std.SecureMap<str, DomainBucket>, key: str, idx: u64) {
+    let prev_len: u64 = map.len()
+    let at: u64 = map.ensure_str(key, .One { idx })
+    if at == prev_len {
+        return
+    }
+    map.with_value_mut(at, |mut b: DomainBucket| {
+        let next: DomainBucket = match move b {
+            .One { idx: prev } => if prev == idx {
+                .One { idx: prev }
+            } else {
+                let s: Set<u64> = Set.new()
+                let _ = s.insert(prev)
+                let _ = s.insert(idx)
+                .Many { indices: move s }
+            },
+            .Many { indices } => {
+                let _ = indices.insert(idx)
+                .Many { indices: move indices }
+            },
+        }
+        b = move next
+    })
+}
+
+priv fn bucket_remove_idx(mut map: std.SecureMap<str, DomainBucket>, key: str, idx: u64) {
+    match map.index_of_str_opt(key) {
+        .None => (),
+        .Some(at) => {
+            let empty: bool = false
+            map.with_value_mut(at, |mut b: DomainBucket| {
+                let next: DomainBucket = match move b {
+                    .One { idx: prev } => {
+                        if prev == idx { empty = true }
+                        .One { idx: prev }
+                    },
+                    .Many { indices } => {
+                        let _ = indices.remove(idx)
+                        let n: u64 = indices.len()
+                        if n == 1u64 {
+                            .One { idx: indices.items_view()[0u64] }
+                        } else if n > 1u64 {
+                            .Many { indices: move indices }
+                        } else {
+                            empty = true
+                            .Many { indices: move indices }
+                        }
+                    },
+                }
+                b = move next
+            })
+            if empty { let _ = map.remove(key) }
+        },
+    }
+}
+
+priv fn bucket_move_idx(mut map: std.SecureMap<str, DomainBucket>, key: str, from: u64, to: u64) {
+    match map.index_of_str_opt(key) {
+        .None => {
+            let _ = map.ensure_str(key, .One { idx: to })
+        },
+        .Some(at) => map.with_value_mut(at, |mut b: DomainBucket| {
+            let next: DomainBucket = match move b {
+                .One { .. } => .One { idx: to },
+                .Many { indices } => {
+                    let _ = indices.remove(from)
+                    let _ = indices.insert(to)
+                    if indices.len() == 1u64 {
+                        .One { idx: indices.items_view()[0u64] }
+                    } else {
+                        .Many { indices: move indices }
+                    }
+                },
+            }
+            b = move next
+        }),
+    }
+}
+
+/// Creates an empty cookie jar enforcing `limits` (defaulting to [[CookieJarLimits.default]]),
+/// drawing a single 128-bit `std.crypto.SipKey` from [[std.sys.Random]] to seed its internal
+/// `std.SecureMap` indexes. For deterministic tests or callers without [[std.sys.Random]], use
+/// [[CookieJar.with_key]].
+pub fn CookieJar.new(limits: CookieJarLimits = CookieJarLimits {}) -> CookieJar needs { std.sys.Random } fails { std.sys.IoError } {
+    CookieJar.with_key(http_random_sip_key()?, limits)
+}
+
+/// Creates an empty cookie jar enforcing `limits` (defaulting to [[CookieJarLimits.default]])
+/// and seeding its internal `std.SecureMap` indexes with the explicit `key` (pure and
+/// infallible; for deterministic tests or caller-managed keys).
+pub fn CookieJar.with_key(key: std.crypto.SipKey, limits: CookieJarLimits = CookieJarLimits {}) -> CookieJar {
+    CookieJar {
+        limits,
+        by_domain: std.SecureMap.with_key<str, DomainBucket>(key),
+        secure_by_name: std.SecureMap.with_key<str, DomainBucket>(key),
+        entry_idx: std.SecureMap.with_key<str, u64>(key),
+    }
+}
+
+/// Returns the capacity limits configured on `jar`.
+pub fn CookieJar.limits(jar: CookieJar) -> CookieJarLimits {
+    jar.limits
+}
+
+/// Returns the number of cookies currently stored in `jar` (including not-yet-pruned expired ones).
+pub fn CookieJar.len(jar: CookieJar) -> u64 {
+    jar.entries.len()
+}
+
+/// Returns `true` when `jar` holds no stored cookies.
+pub fn CookieJar.is_empty(jar: CookieJar) -> bool {
+    jar.entries.is_empty()
+}
+
+/// Removes all cookies from `jar`, including session cookies, preserving the jar's `SipKey`.
+pub fn CookieJar.clear(mut jar: CookieJar) {
+    jar.entries.clear()
+    jar.by_domain.clear()
+    jar.secure_by_name.clear()
+    jar.entry_idx.clear()
+    jar.has_expiry = false
+    jar.min_expires_at = std.i64.MAX
+    jar.evict_reset()
+}
+
+/// Removes all persistent cookies whose `expires_at <= now_secs`. Session cookies are kept.
+pub fn CookieJar.prune_expired(mut jar: CookieJar, now_secs: i64) {
+    if !jar.has_expiry || now_secs < jar.min_expires_at {
+        return
+    }
+    if jar.next_seq < std.u64.MAX {
+        let deleted: bool = false
+        while !jar.expiry_heap.is_empty() && jar.expiry_heap[0u64].expires_at <= now_secs {
+            let node: CookieExpiryNode = cookie_expiry_heap_pop(mut jar.expiry_heap)
+            if jar.expiry_node_live(node) is .Some(idx) {
+                jar.swap_delete(idx)
+                deleted = true
+            }
+        }
+        while !jar.expiry_heap.is_empty() {
+            if jar.expiry_node_live(jar.expiry_heap[0u64]) is .Some(_) {
+                jar.has_expiry = true
+                jar.min_expires_at = jar.expiry_heap[0u64].expires_at
+                if deleted {
+                    jar.evict_maybe_compact(0u64, false)
+                    jar.evict_maybe_compact(1u64, true)
+                }
+                jar.expiry_maybe_compact()
+                return
+            }
+            let _ = cookie_expiry_heap_pop(mut jar.expiry_heap)
+        }
+        jar.has_expiry = false
+        jar.min_expires_at = std.i64.MAX
+        if deleted && !jar.entries.is_empty() {
+            jar.evict_maybe_compact(0u64, false)
+            jar.evict_maybe_compact(1u64, true)
+        }
+        return
+    }
+    let write: u64 = 0
+    let has_exp: bool = false
+    let min_exp: i64 = std.i64.MAX
+    for read in 0..jar.entries.len() {
+        let exp: Option<i64> = jar.entries[read].expires_at
+        if !cookie_is_expired(exp, now_secs) {
+            if write != read {
+                let key: str = cookie_entry_key(jar.entries[read].name, jar.entries[read].domain, jar.entries[read].path)
+                jar.entry_idx.insert(move key, write)
+                bucket_move_idx(mut jar.by_domain, jar.entries[read].domain, read, write)
+                if jar.entries[read].secure {
+                    bucket_move_idx(mut jar.secure_by_name, jar.entries[read].name, read, write)
+                }
+                let moved_slot: u64 = jar.entry_slot[read]
+                jar.entry_slot[write] = moved_slot
+                jar.slot_idx[moved_slot] = write
+                jar.entries.swap(write, read)
+            }
+            if exp is .Some(t) && (!has_exp || t < min_exp) {
+                has_exp = true
+                min_exp = t
+            }
+            write += 1
+        } else {
+            let key: str = cookie_entry_key(jar.entries[read].name, jar.entries[read].domain, jar.entries[read].path)
+            let _ = jar.entry_idx.remove(key)
+            bucket_remove_idx(mut jar.by_domain, jar.entries[read].domain, read)
+            if jar.entries[read].secure {
+                bucket_remove_idx(mut jar.secure_by_name, jar.entries[read].name, read)
+            }
+            let old_slot: u64 = jar.entry_slot[read]
+            jar.slot_idx[old_slot] = COOKIE_SLOT_NONE
+            jar.slot_free.push(old_slot)
+        }
+    }
+    jar.entries.truncate(write)
+    jar.entry_slot.truncate(write)
+    jar.has_expiry = has_exp
+    jar.min_expires_at = min_exp
+    if write == 0u64 {
+        jar.evict_reset()
+    } else if jar.next_seq < std.u64.MAX {
+        jar.evict_maybe_compact(0u64, false)
+        jar.evict_maybe_compact(1u64, true)
+    }
+}
+
+/// Parses a single `Set-Cookie` header value (without the `Set-Cookie:` prefix) for a response
+/// from `(host, path, is_https)` at Unix epoch second `now_secs`, updating `jar`.
+///
+/// `host` must not include a port (bracketed IPv6 like `[::1]` and bare IPv6 like `::1` are both
+/// accepted). `path` may include `?query` or `#fragment`, which are stripped for default-path
+/// computation. Attributes whose trimmed value exceeds 1024 bytes are ignored. `Max-Age`
+/// overrides `Expires`; `Max-Age <= 0` or an `Expires` at or before `now_secs` removes any
+/// matching `(name, domain, path)` cookie without storing a new one.
+///
+/// Returns `true` when the header is valid and applied (stored, replaced, or immediately expired),
+/// and `false` when rejected (malformed syntax, control bytes, non-token name, disallowed or
+/// invalid host/domain, `Secure` shadowing/violation, `SameSite=None` without `Secure`,
+/// `__Secure-`/`__Host-` violation, oversize, or insufficient capacity without evicting a
+/// `Secure` cookie from a non-HTTPS write).
+pub fn CookieJar.store_set_cookie(
+    mut jar: CookieJar,
+    host: str,
+    path: str,
+    is_https: bool,
+    header: str,
+    now_secs: i64,
+) -> bool {
+    let .Some((canon_host, host_is_ip)) = canonical_cookie_host(host) else { return false }
+    let hb: [u8] = header
+    let hn: u64 = hb.len()
+    if http.field_value_end(hb, 0, hn) < hn {
+        return false
+    }
+
+    let semi: u64 = scan_byte_inner(hb, 0, hn, ';')
+    let eq: u64 = scan_byte_inner(hb, 0, semi, '=')
+    if eq >= semi {
+        return false
+    }
+
+    let n0: u64 = 0
+    let n1: u64 = 0
+    trim_ows(hb, 0, eq, mut n0, mut n1)
+    if n0 >= n1 || http.token_end(hb, n0, n1) < n1 {
+        return false
+    }
+
+    let v0: u64 = 0
+    let v1: u64 = 0
+    trim_ows(hb, eq + 1, semi, mut v0, mut v1)
+    let name_len: u64 = n1 - n0
+    let val_len: u64 = v1 - v0
+    if name_len > jar.limits.max_cookie_bytes || val_len > jar.limits.max_cookie_bytes - name_len {
+        return false
+    }
+
+    let max_age_exp: Option<i64> = .None
+    let expires_attr: Option<i64> = .None
+    let domain_attr: Option<(u64, u64)> = .None
+    let path_attr: Option<(u64, u64)> = .None
+    let secure: bool = false
+    let http_only: bool = false
+    let same_site: Option<SameSite> = .None
+
+    let at: u64 = if semi < hn { semi + 1 } else { hn }
+    while at < hn {
+        let next: u64 = scan_byte_inner(hb, at, hn, ';')
+        let aeq: u64 = scan_byte_inner(hb, at, next, '=')
+        let k0: u64 = 0
+        let k1: u64 = 0
+        trim_ows(hb, at, aeq, mut k0, mut k1)
+        let av0: u64 = aeq
+        let av1: u64 = aeq
+        if aeq < next {
+            trim_ows(hb, aeq + 1, next, mut av0, mut av1)
+        }
+        at = if next < hn { next + 1 } else { hn }
+        // RFC 6265bis §5.6 step 6: ignore attributes whose trimmed value exceeds 1024 bytes.
+        if av1 - av0 > COOKIE_MAX_ATTR_VALUE_BYTES {
+            continue
+        }
+        match k1 - k0 {
+            4u64 => if std.bytes.eq_ignore_ascii_case(hb, k0, k1, "path") {
+                if av0 < av1 && hb[av0] == '/' {
+                    path_attr = .Some((av0, av1))
+                } else {
+                    path_attr = .None
+                }
+            },
+            6u64 => if std.bytes.eq_ignore_ascii_case(hb, k0, k1, "domain") {
+                if av0 < av1 {
+                    domain_attr = .Some((av0, av1))
+                }
+            } else if std.bytes.eq_ignore_ascii_case(hb, k0, k1, "secure") {
+                secure = true
+            },
+            7u64 => if std.bytes.eq_ignore_ascii_case(hb, k0, k1, "max-age") {
+                if parse_cookie_max_age(hb, av0, av1, now_secs) is .Some(t) {
+                    max_age_exp = .Some(t)
+                }
+            } else if std.bytes.eq_ignore_ascii_case(hb, k0, k1, "expires") {
+                if parse_cookie_expires(hb, av0, av1) is .Some(t) {
+                    expires_attr = .Some(t)
+                }
+            },
+            8u64 => if std.bytes.eq_ignore_ascii_case(hb, k0, k1, "httponly") {
+                http_only = true
+            } else if std.bytes.eq_ignore_ascii_case(hb, k0, k1, "samesite") {
+                same_site = cookie_parse_same_site(hb, av0, av1)
+            },
+            _ => (),
+        }
+    }
+
+    if secure && !is_https {
+        return false
+    }
+    if same_site is .Some(SameSite.None) && !secure {
+        return false
+    }
+
+    let (domain, host_only): (str, bool) = if domain_attr is .Some((d0, d1)) {
+        let ds: u64 = if hb[d0] == '.' { d0 + 1 } else { d0 }
+        let .Some(cookie_domain) = valid_cookie_domain(hb, ds, d1) else { return false }
+        if !cookie_domain_matches(canon_host, host_is_ip, cookie_domain) {
+            return false
+        }
+        let single_label: bool = if host_is_ip {
+            false
+        } else {
+            let labels: u64 = match cookie_domain_label_count(cookie_domain) {
+                .Some(n) => n,
+                .None => return false,
+            }
+            if labels <= 1u64 {
+                if canon_host != cookie_domain {
+                    return false
+                }
+                true
+            } else {
+                false
+            }
+        }
+        (move cookie_domain, host_is_ip || single_label)
+    } else {
+        (move canon_host, true)
+    }
+
+    let cookie_path: str = match path_attr {
+        .Some((p0, p1)) => header[p0..p1].clone(),
+        .None => cookie_default_path(path),
+    }
+
+    if !cookie_has_valid_prefix(
+        hb,
+        n0,
+        n1,
+        secure,
+        is_https,
+        domain_attr is .None,
+        path_attr is .Some(_),
+        cookie_path,
+    ) {
+        return false
+    }
+
+    let expires_at: Option<i64> = match max_age_exp {
+        .Some(t) => .Some(t),
+        .None => expires_attr,
+    }
+    let expired: bool = cookie_is_expired(expires_at, now_secs)
+    let name: str = header[n0..n1].clone()
+
+    jar.prune_expired(now_secs)
+
+    if !is_https {
+        if jar.shadows_secure_cookie(name, domain, host_is_ip, cookie_path) {
+            return false
+        }
+    }
+
+    let entry_key: str = cookie_entry_key(name, domain, cookie_path)
+    if jar.entry_idx.get_cloned_str(entry_key) is .Some(idx) {
+        if expired {
+            jar.swap_delete(idx)
+            return true
+        }
+        let created: u64 = jar.entries[idx].creation_seq
+        let old_exp: Option<i64> = jar.entries[idx].expires_at
+        let old_sec: bool = jar.entries[idx].secure
+        if old_sec != secure {
+            if old_sec {
+                bucket_remove_idx(mut jar.secure_by_name, name, idx)
+            } else {
+                bucket_add_idx(mut jar.secure_by_name, name, idx)
+            }
+        }
+        jar.entries[idx] = StoredCookie {
+            name: move name,
+            value: header[v0..v1].clone(),
+            domain: move domain,
+            path: move cookie_path,
+            host_only,
+            secure,
+            http_only,
+            same_site,
+            expires_at,
+            creation_seq: created,
+        }
+        if old_sec != secure && jar.next_seq < std.u64.MAX {
+            let slot: u64 = jar.entry_slot[idx]
+            let qi: u64 = if secure { 1u64 } else { 0u64 }
+            cookie_evict_heap_push(mut jar.evict_queues[qi].flipped, CookieEvictNode { seq: created, slot })
+            jar.evict_maybe_compact(qi, secure)
+        }
+        if old_exp != expires_at {
+            jar.note_expiry(expires_at)
+            if jar.next_seq < std.u64.MAX {
+                jar.expiry_push(expires_at, created, jar.entry_slot[idx])
+            }
+        }
+        return true
+    }
+
+    if expired {
+        return true
+    }
+    if jar.limits.max_per_domain == 0 || jar.limits.max_cookies == 0 {
+        return false
+    }
+
+    while jar.count_domain(domain) >= jar.limits.max_per_domain {
+        if !jar.evict_oldest(true, domain, is_https) {
+            return false
+        }
+    }
+    while jar.entries.len() >= jar.limits.max_cookies {
+        if !jar.evict_oldest(false, "", is_https) {
+            return false
+        }
+    }
+
+    let idx: u64 = jar.entries.len()
+    jar.entry_idx.insert(move entry_key, idx)
+    bucket_add_idx(mut jar.by_domain, domain, idx)
+    if secure { bucket_add_idx(mut jar.secure_by_name, name, idx) }
+    jar.note_expiry(expires_at)
+    let seq: u64 = jar.next_seq
+    jar.next_seq = jar.next_seq.saturating_add(1)
+    jar.entries.push(StoredCookie {
+        name: move name,
+        value: header[v0..v1].clone(),
+        domain: move domain,
+        path: move cookie_path,
+        host_only,
+        secure,
+        http_only,
+        same_site,
+        expires_at,
+        creation_seq: seq,
+    })
+    let slot: u64 = jar.evict_alloc_slot(idx)
+    jar.entry_slot.push(slot)
+    if jar.next_seq < std.u64.MAX {
+        let qi: u64 = if secure { 1u64 } else { 0u64 }
+        jar.evict_queues[qi].fifo.push(CookieEvictNode { seq, slot })
+        jar.evict_maybe_compact(qi, secure)
+        jar.expiry_push(expires_at, seq, slot)
+    } else {
+        jar.evict_clear_queues()
+    }
+    true
+}
+
+/// Returns the formatted `Cookie` header value (`name1=val1; name2=val2`) for a request to
+/// `(host, path, is_https)` at Unix epoch second `now_secs`, ordered per RFC 6265 §5.4 (longer
+/// path first, ties broken by earlier creation), or `None` when no cookie matches.
+pub fn CookieJar.cookie_header(
+    jar: CookieJar,
+    host: str,
+    path: str,
+    is_https: bool,
+    now_secs: i64,
+) -> Option<str> {
+    let picked: Vec<(u64, u64, u64)> = jar.matching_keys(host, path, is_https, now_secs)
+    if picked.is_empty() {
+        return .None
+    }
+    let total: u64 = (picked.len() - 1) * 2
+    for i in 0..picked.len() {
+        let (idx, _, _) = picked[i]
+        total += jar.entries[idx].name.len() + 1 + jar.entries[idx].value.len()
+    }
+    let out: str = std.text.with_capacity(total)
+    for i in 0..picked.len() {
+        if i > 0 {
+            out.push("; ")
+        }
+        let (idx, _, _) = picked[i]
+        out.push(jar.entries[idx].name)
+        out.push("=")
+        out.push(jar.entries[idx].value)
+    }
+    .Some(move out)
+}
+
+/// Returns cloned snapshots of all non-expired cookies matching `(host, path, is_https)` at
+/// `now_secs`, ordered per RFC 6265 §5.4 (longer path first, then earlier creation).
+pub fn CookieJar.matching_cookies(
+    jar: CookieJar,
+    host: str,
+    path: str,
+    is_https: bool,
+    now_secs: i64,
+) -> Vec<StoredCookie> {
+    let picked: Vec<(u64, u64, u64)> = jar.matching_keys(host, path, is_https, now_secs)
+    let out: Vec<StoredCookie> = Vec.with_capacity(picked.len())
+    for i in 0..picked.len() {
+        let (idx, _, _) = picked[i]
+        out.push(jar.entries[idx].dup())
+    }
+    out
+}
+
+@inline
+priv fn cookie_try_pick(
+    entries: Vec<StoredCookie>,
+    i: u64,
+    exact: bool,
+    rp: [u8],
+    is_https: bool,
+    now_secs: i64,
+    mut picked: Vec<(u64, u64, u64)>,
+) {
+    if (!exact && entries[i].host_only)
+        || cookie_is_expired(entries[i].expires_at, now_secs)
+        || (entries[i].secure && !is_https)
+        || !cookie_raw_path_matches(rp, entries[i].path) {
+        return
+    }
+    picked.push((i, entries[i].path.len(), entries[i].creation_seq))
+}
+
+priv fn CookieJar.matching_keys(
+    jar: CookieJar,
+    host: str,
+    path: str,
+    is_https: bool,
+    now_secs: i64,
+) -> Vec<(u64, u64, u64)> {
+    let .Some((canon_host, host_is_ip)) = canonical_cookie_host(host) else { return [] }
+    let rp_end: u64 = cookie_path_end(path)
+    let rp: [u8] = if rp_end == 0 { "/" } else { path[0..rp_end] }
+    let picked: Vec<(u64, u64, u64)> = []
+    let hb: [u8] = canon_host
+    let hlen: u64 = hb.len()
+    let start: u64 = 0u64
+    loop {
+        let exact: bool = start == 0u64
+        let found = if exact { jar.by_domain.get_view_str(canon_host) } else { jar.by_domain.get_view_str(canon_host[start..hlen]) }
+        match found {
+            .None => (),
+            .Some(.One { idx: i }) => {
+                cookie_try_pick(jar.entries, i, exact, rp, is_https, now_secs, mut picked)
+            },
+            .Some(.Many { indices }) => {
+                for i in indices.items_view() {
+                    cookie_try_pick(jar.entries, i, exact, rp, is_https, now_secs, mut picked)
+                }
+            },
+        }
+        if host_is_ip || start >= hlen { break }
+        let dot: u64 = std.bytes.find_byte(hb, start, hlen, '.')
+        if dot >= hlen || dot + 1u64 >= hlen { break }
+        start = dot + 1u64
+    }
+    picked.sort_by(|a, b| {
+        let (_, pa, sa) = a
+        let (_, pb, sb) = b
+        if pa > pb {
+            Ordering.Less
+        } else if pa < pb {
+            Ordering.Greater
+        } else if sa < sb {
+            Ordering.Less
+        } else if sa > sb {
+            Ordering.Greater
+        } else {
+            Ordering.Equal
+        }
+    })
+    picked
+}
+
+priv fn CookieJar.count_domain(jar: CookieJar, domain: str) -> u64 {
+    match jar.by_domain.get_view_str(domain) {
+        .None => 0u64,
+        .Some(.One { .. }) => 1u64,
+        .Some(.Many { indices }) => indices.len(),
+    }
+}
+
+priv fn CookieJar.swap_delete(mut jar: CookieJar, idx: u64) {
+    let old_key: str = cookie_entry_key(jar.entries[idx].name, jar.entries[idx].domain, jar.entries[idx].path)
+    let _ = jar.entry_idx.remove(old_key)
+    bucket_remove_idx(mut jar.by_domain, jar.entries[idx].domain, idx)
+    if jar.entries[idx].secure {
+        bucket_remove_idx(mut jar.secure_by_name, jar.entries[idx].name, idx)
+    }
+    let old_slot: u64 = jar.entry_slot[idx]
+    jar.slot_idx[old_slot] = COOKIE_SLOT_NONE
+    jar.slot_free.push(old_slot)
+    let last: u64 = jar.entries.len() - 1
+    if idx != last {
+        let moved_key: str = cookie_entry_key(jar.entries[last].name, jar.entries[last].domain, jar.entries[last].path)
+        jar.entry_idx.insert(move moved_key, idx)
+        bucket_move_idx(mut jar.by_domain, jar.entries[last].domain, last, idx)
+        if jar.entries[last].secure {
+            bucket_move_idx(mut jar.secure_by_name, jar.entries[last].name, last, idx)
+        }
+        let moved_slot: u64 = jar.entry_slot[last]
+        jar.entry_slot[idx] = moved_slot
+        jar.slot_idx[moved_slot] = idx
+        jar.entries.swap(idx, last)
+    }
+    jar.entries.truncate(last)
+    jar.entry_slot.truncate(last)
+    if last == 0u64 {
+        jar.has_expiry = false
+        jar.min_expires_at = std.i64.MAX
+        jar.evict_reset()
+    }
+}
+
+/// RFC 6265bis §5.7 step 16: whether an unexpired `Secure` cookie would be shadowed by a
+/// non-HTTPS cookie with `(name, domain, cookie_path)`. Assumes expired entries were pruned.
+priv fn CookieJar.shadows_secure_cookie(
+    jar: CookieJar,
+    name: str,
+    domain: str,
+    domain_is_ip: bool,
+    cookie_path: str,
+) -> bool {
+    let .Some(bucket) = jar.secure_by_name.get_view_str(name) else { return false }
+    let single: [u64; 1] = [0u64]
+    let idxs: [u64] = match bucket {
+        .One { idx } => { single[0] = idx; single },
+        .Many { indices } => indices.items_view(),
+    }
+    for k in 0..idxs.len() {
+        let i: u64 = idxs[k]
+        // A Domain cookie from a DNS host can cover subdomains even if its domain looks numeric.
+        let e_is_ip: bool = jar.entries[i].host_only && is_cookie_ip_host(jar.entries[i].domain)
+        let dom_overlap: bool = cookie_domain_matches(domain, domain_is_ip, jar.entries[i].domain)
+            || cookie_domain_matches(jar.entries[i].domain, e_is_ip, domain)
+        if !dom_overlap {
+            continue
+        }
+        if cookie_path == jar.entries[i].path
+            || cookie_raw_path_matches(cookie_path, jar.entries[i].path)
+        {
+            return true
+        }
+    }
+    false
+}
+
+@inline
+priv fn cookie_evict_lt(a: CookieEvictNode, b: CookieEvictNode) -> bool {
+    a.seq < b.seq || (a.seq == b.seq && a.slot < b.slot)
+}
+
+priv fn cookie_evict_heap_push(mut h: Vec<CookieEvictNode>, item: CookieEvictNode) {
+    let i: u64 = h.len()
+    h.push(item)
+    while i > 0u64 {
+        let p: u64 = (i - 1u64) >> 1u64
+        let parent: CookieEvictNode = h[p]
+        if !cookie_evict_lt(item, parent) { break }
+        h[i] = parent
+        i = p
+    }
+    h[i] = item
+}
+
+priv fn cookie_evict_heap_pop(mut h: Vec<CookieEvictNode>) -> CookieEvictNode {
+    let top: CookieEvictNode = h[0u64]
+    let last_idx: u64 = h.len() - 1u64
+    let last: CookieEvictNode = h[last_idx]
+    h.truncate(last_idx)
+    if last_idx > 0u64 {
+        let i: u64 = 0u64
+        loop {
+            let l: u64 = (i << 1u64) + 1u64
+            if l >= last_idx { break }
+            let r: u64 = l + 1u64
+            let best: u64 = if r < last_idx {
+                let lv: CookieEvictNode = h[l]
+                let rv: CookieEvictNode = h[r]
+                if cookie_evict_lt(rv, lv) { r } else { l }
+            } else {
+                l
+            }
+            let bv: CookieEvictNode = h[best]
+            if !cookie_evict_lt(bv, last) { break }
+            h[i] = bv
+            i = best
+        }
+        h[i] = last
+    }
+    top
+}
+
+priv fn cookie_expiry_lt(a: CookieExpiryNode, b: CookieExpiryNode) -> bool {
+    a.expires_at < b.expires_at || (a.expires_at == b.expires_at && (a.seq < b.seq || (a.seq == b.seq && a.slot < b.slot)))
+}
+
+priv fn cookie_expiry_heap_push(mut h: Vec<CookieExpiryNode>, item: CookieExpiryNode) {
+    let i: u64 = h.len()
+    h.push(item)
+    while i > 0u64 {
+        let p: u64 = (i - 1u64) >> 1u64
+        let parent: CookieExpiryNode = h[p]
+        if !cookie_expiry_lt(item, parent) { break }
+        h[i] = parent
+        i = p
+    }
+    h[i] = item
+}
+
+priv fn cookie_expiry_heap_pop(mut h: Vec<CookieExpiryNode>) -> CookieExpiryNode {
+    let top: CookieExpiryNode = h[0u64]
+    let last_idx: u64 = h.len() - 1u64
+    let last: CookieExpiryNode = h[last_idx]
+    h.truncate(last_idx)
+    if last_idx > 0u64 {
+        let i: u64 = 0u64
+        loop {
+            let l: u64 = (i << 1u64) + 1u64
+            if l >= last_idx { break }
+            let r: u64 = l + 1u64
+            let best: u64 = if r < last_idx && cookie_expiry_lt(h[r], h[l]) { r } else { l }
+            let bv: CookieExpiryNode = h[best]
+            if !cookie_expiry_lt(bv, last) { break }
+            h[i] = bv
+            i = best
+        }
+        h[i] = last
+    }
+    top
+}
+
+priv fn CookieJar.expiry_node_live(jar: CookieJar, node: CookieExpiryNode) -> Option<u64> {
+    if node.slot >= jar.slot_idx.len() { return .None }
+    let idx: u64 = jar.slot_idx[node.slot]
+    if idx == COOKIE_SLOT_NONE { return .None }
+    if jar.entries[idx].creation_seq != node.seq { return .None }
+    if jar.entries[idx].expires_at == Option.Some(node.expires_at) { .Some(idx) } else { .None }
+}
+
+priv fn CookieJar.expiry_maybe_compact(mut jar: CookieJar) {
+    let n: u64 = jar.entries.len()
+    let cap: u64 = n.saturating_mul(2u64).saturating_add(COOKIE_EVICT_COMPACT_SLACK)
+    if jar.expiry_heap.len() <= cap { return }
+    jar.expiry_heap.clear()
+    for idx in 0u64..n {
+        if jar.entries[idx].expires_at is .Some(t) {
+            cookie_expiry_heap_push(mut jar.expiry_heap, CookieExpiryNode {
+                expires_at: t,
+                seq: jar.entries[idx].creation_seq,
+                slot: jar.entry_slot[idx],
+            })
+        }
+    }
+}
+
+priv fn CookieJar.expiry_push(mut jar: CookieJar, expires_at: Option<i64>, seq: u64, slot: u64) {
+    if expires_at is .Some(t) {
+        cookie_expiry_heap_push(mut jar.expiry_heap, CookieExpiryNode { expires_at: t, seq, slot })
+        jar.expiry_maybe_compact()
+    }
+}
+
+priv fn CookieJar.evict_clear_queues(mut jar: CookieJar) {
+    jar.expiry_heap.clear()
+    jar.evict_queues[0u64].fifo.clear()
+    jar.evict_queues[0u64].head = 0u64
+    jar.evict_queues[0u64].flipped.clear()
+    jar.evict_queues[1u64].fifo.clear()
+    jar.evict_queues[1u64].head = 0u64
+    jar.evict_queues[1u64].flipped.clear()
+}
+
+priv fn CookieJar.evict_reset(mut jar: CookieJar) {
+    jar.entry_slot.clear()
+    jar.slot_idx.clear()
+    jar.slot_free.clear()
+    jar.evict_clear_queues()
+}
+
+priv fn CookieJar.evict_alloc_slot(mut jar: CookieJar, idx: u64) -> u64 {
+    if jar.slot_free.try_pop() is .Some(slot) {
+        jar.slot_idx[slot] = idx
+        return slot
+    }
+    let slot: u64 = jar.slot_idx.len()
+    jar.slot_idx.push(idx)
+    slot
+}
+
+@inline
+priv fn CookieJar.evict_node_live(jar: CookieJar, node: CookieEvictNode, want_secure: bool) -> Option<u64> {
+    if node.slot >= jar.slot_idx.len() {
+        return .None
+    }
+    let idx: u64 = jar.slot_idx[node.slot]
+    if idx == COOKIE_SLOT_NONE || idx >= jar.entries.len() {
+        return .None
+    }
+    if jar.entries[idx].creation_seq != node.seq || jar.entries[idx].secure != want_secure {
+        return .None
+    }
+    .Some(idx)
+}
+
+priv fn CookieJar.evict_maybe_compact_head(mut jar: CookieJar, qi: u64) {
+    let head: u64 = jar.evict_queues[qi].head
+    let len: u64 = jar.evict_queues[qi].fifo.len()
+    if head >= len {
+        jar.evict_queues[qi].fifo.clear()
+        jar.evict_queues[qi].head = 0u64
+    } else if head >= COOKIE_EVICT_COMPACT_SLACK && head >= len - head {
+        let rem: u64 = len - head
+        jar.evict_queues[qi].fifo.copy_within(0u64, head, rem)
+        jar.evict_queues[qi].fifo.truncate(rem)
+        jar.evict_queues[qi].head = 0u64
+    }
+}
+
+priv fn CookieJar.evict_compact(mut jar: CookieJar, qi: u64, want_secure: bool) {
+    let head: u64 = jar.evict_queues[qi].head
+    let len: u64 = jar.evict_queues[qi].fifo.len()
+    let write: u64 = 0u64
+    for read in head..len {
+        let node: CookieEvictNode = jar.evict_queues[qi].fifo[read]
+        if jar.evict_node_live(node, want_secure) is .Some(_) {
+            if write != read {
+                jar.evict_queues[qi].fifo[write] = node
+            }
+            write += 1u64
+        }
+    }
+    jar.evict_queues[qi].fifo.truncate(write)
+    jar.evict_queues[qi].head = 0u64
+    if jar.evict_queues[qi].flipped.is_empty() {
+        return
+    }
+    let live_cap: u64 = jar.entries.len()
+    let sum_cap: u64 = write + jar.evict_queues[qi].flipped.len()
+    let cap: u64 = if sum_cap < live_cap { sum_cap } else { live_cap }
+    let merged: Vec<CookieEvictNode> = Vec.with_capacity(cap)
+    let fi: u64 = 0u64
+    let has_heap: bool = false
+    let heap_top: CookieEvictNode = CookieEvictNode { seq: 0u64, slot: 0u64 }
+    let has_prev: bool = false
+    let prev: CookieEvictNode = CookieEvictNode { seq: 0u64, slot: 0u64 }
+    loop {
+        while !has_heap && !jar.evict_queues[qi].flipped.is_empty() {
+            let cand: CookieEvictNode = cookie_evict_heap_pop(mut jar.evict_queues[qi].flipped)
+            if jar.evict_node_live(cand, want_secure) is .Some(_) {
+                heap_top = cand
+                has_heap = true
+            }
+        }
+        let has_fifo: bool = fi < write
+        if !has_fifo && !has_heap {
+            break
+        }
+        let take: CookieEvictNode = if has_fifo {
+            let fv: CookieEvictNode = jar.evict_queues[qi].fifo[fi]
+            if !has_heap || cookie_evict_lt(fv, heap_top) {
+                fi += 1u64
+                fv
+            } else {
+                has_heap = false
+                heap_top
+            }
+        } else {
+            has_heap = false
+            heap_top
+        }
+        if !has_prev || take.seq != prev.seq || take.slot != prev.slot {
+            merged.push(take)
+            prev = take
+            has_prev = true
+        }
+    }
+    jar.evict_queues[qi].fifo = move merged
+    jar.evict_queues[qi].head = 0u64
+}
+
+priv fn CookieJar.evict_maybe_compact(mut jar: CookieJar, qi: u64, want_secure: bool) {
+    let limit: u64 = jar.entries.len() * 2u64 + COOKIE_EVICT_COMPACT_SLACK
+    if jar.evict_queues[qi].fifo.len() <= limit && jar.evict_queues[qi].flipped.len() <= limit {
+        return
+    }
+    jar.evict_compact(qi, want_secure)
+}
+
+priv fn CookieJar.evict_pop_oldest(mut jar: CookieJar, want_secure: bool) -> Option<u64> {
+    let qi: u64 = if want_secure { 1u64 } else { 0u64 }
+    let has_fifo: bool = false
+    let fifo_node: CookieEvictNode = CookieEvictNode { seq: 0u64, slot: 0u64 }
+    let fifo_idx: u64 = 0u64
+    let h: u64 = jar.evict_queues[qi].head
+    let n: u64 = jar.evict_queues[qi].fifo.len()
+    while h < n {
+        let cand: CookieEvictNode = jar.evict_queues[qi].fifo[h]
+        if jar.evict_node_live(cand, want_secure) is .Some(idx) {
+            fifo_node = cand
+            fifo_idx = idx
+            has_fifo = true
+            break
+        }
+        h += 1u64
+    }
+    jar.evict_queues[qi].head = h
+    if !has_fifo && h > 0u64 {
+        jar.evict_queues[qi].fifo.clear()
+        jar.evict_queues[qi].head = 0u64
+    }
+    if jar.evict_queues[qi].flipped.is_empty() {
+        if !has_fifo {
+            return .None
+        }
+        jar.evict_queues[qi].head = h + 1u64
+        jar.evict_maybe_compact_head(qi)
+        return .Some(fifo_idx)
+    }
+    let has_heap: bool = false
+    let heap_node: CookieEvictNode = CookieEvictNode { seq: 0u64, slot: 0u64 }
+    let heap_idx: u64 = 0u64
+    while !jar.evict_queues[qi].flipped.is_empty() {
+        let cand: CookieEvictNode = jar.evict_queues[qi].flipped[0u64]
+        if jar.evict_node_live(cand, want_secure) is .Some(idx) {
+            heap_node = cand
+            heap_idx = idx
+            has_heap = true
+            break
+        }
+        let _ = cookie_evict_heap_pop(mut jar.evict_queues[qi].flipped)
+    }
+    if !has_fifo && !has_heap {
+        return .None
+    }
+    if has_fifo && (!has_heap || cookie_evict_lt(fifo_node, heap_node)) {
+        jar.evict_queues[qi].head = h + 1u64
+        jar.evict_maybe_compact_head(qi)
+        return .Some(fifo_idx)
+    }
+    let _ = cookie_evict_heap_pop(mut jar.evict_queues[qi].flipped)
+    if has_fifo {
+        jar.evict_maybe_compact_head(qi)
+    }
+    .Some(heap_idx)
+}
+
+priv fn cookie_pick_victim(entries: Vec<StoredCookie>, i: u64, allow_secure: bool, mut victim: Option<(u64, bool, u64)>) {
+    let sec: bool = entries[i].secure
+    if sec && !allow_secure { return }
+    let seq: u64 = entries[i].creation_seq
+    let take: bool = match victim {
+        .Some((_, best_sec, best_seq)) => (!sec && best_sec) || (sec == best_sec && seq < best_seq),
+        .None => true,
+    }
+    if take { victim = .Some((i, sec, seq)) }
+}
+
+priv fn CookieJar.evict_oldest(
+    mut jar: CookieJar,
+    filter_domain: bool,
+    domain: str,
+    allow_secure: bool,
+) -> bool {
+    if !filter_domain && jar.next_seq < std.u64.MAX {
+        if jar.evict_pop_oldest(false) is .Some(idx) {
+            jar.swap_delete(idx)
+            return true
+        }
+        if allow_secure {
+            if jar.evict_pop_oldest(true) is .Some(idx) {
+                jar.swap_delete(idx)
+                return true
+            }
+        }
+        return false
+    }
+    let victim: Option<(u64, bool, u64)> = .None
+    if filter_domain {
+        match jar.by_domain.get_view_str(domain) {
+            .None => (),
+            .Some(.One { idx: i }) => cookie_pick_victim(jar.entries, i, allow_secure, mut victim),
+            .Some(.Many { indices }) => {
+                for i in indices.items_view() {
+                    cookie_pick_victim(jar.entries, i, allow_secure, mut victim)
+                }
+            },
+        }
+    } else {
+        for i in 0..jar.entries.len() {
+            cookie_pick_victim(jar.entries, i, allow_secure, mut victim)
+        }
+    }
+    if victim is .Some((idx, _, _)) {
+        jar.swap_delete(idx)
+        true
+    } else {
+        false
+    }
+}
+
+priv fn cookie_is_expired(expires_at: Option<i64>, now_secs: i64) -> bool {
+    match expires_at {
+        .Some(t) => t <= now_secs,
+        .None => false,
+    }
+}
+
+priv fn cookie_parse_same_site(hb: [u8], from: u64, to: u64) -> Option<SameSite> {
+    if std.bytes.eq_ignore_ascii_case(hb, from, to, "strict") {
+        .Some(SameSite.Strict)
+    } else if std.bytes.eq_ignore_ascii_case(hb, from, to, "lax") {
+        .Some(SameSite.Lax)
+    } else if std.bytes.eq_ignore_ascii_case(hb, from, to, "none") {
+        .Some(SameSite.None)
+    } else {
+        .None
+    }
+}
+
+priv fn cookie_has_valid_prefix(
+    hb: [u8],
+    n0: u64,
+    n1: u64,
+    secure: bool,
+    is_https: bool,
+    no_domain_attr: bool,
+    has_path_attr: bool,
+    cookie_path: str,
+) -> bool {
+    let len: u64 = n1 - n0
+    if len >= 9 && std.bytes.eq_ignore_ascii_case(hb, n0, n0 + 9, "__secure-") {
+        return secure && is_https
+    }
+    if len >= 7 && std.bytes.eq_ignore_ascii_case(hb, n0, n0 + 7, "__host-") {
+        return secure && is_https && no_domain_attr && has_path_attr && cookie_path == "/"
+    }
+    true
+}
+
+priv const COOKIE_ASCII_UPPER: std.bytes.ByteSet = std.bytes.ByteSet.from_bitmap([0u64, 0x0000000007fffffeu64, 0u64, 0u64])
+
+priv fn cookie_lower_ascii_bytes(bs: [u8], from: u64, to: u64) -> Option<str> {
+    let sub: [u8] = bs[from..to]
+    let n: u64 = sub.len
+    let first: u64 = if n >= 24u64 {
+        COOKIE_ASCII_UPPER.find_first(sub, 0u64) ?? n
+    } else {
+        let pos: u64 = n
+        for i in 0..n {
+            let b: u8 = sub[i]
+            if b >= 'A' && b <= 'Z' { pos = i; break }
+        }
+        pos
+    }
+    if first == n {
+        return try { .Some(std.bytes.to_str(sub)?) } catch { std.Malformed { .. } => .None }
+    }
+    let buf: Vec<u8> = Vec.with_capacity_u8(n)
+    if first > 0u64 { buf.push_bytes(sub[0..first]) }
+    for i in first..n {
+        buf.push(std.text.ascii_lower(sub[i]))
+    }
+    try {
+        .Some((move buf).into_str()?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+}
+
+priv fn is_cookie_host_byte(b: u8) -> bool {
+    b > ' '
+        && b < 127
+        && b != '/'
+        && b != '?'
+        && b != '#'
+        && b != '@'
+        && b != ';'
+        && b != '\\'
+        && b != '['
+        && b != ']'
+}
+
+priv fn is_cookie_ip_host(canon: str) -> bool {
+    let cb: [u8] = canon
+    let n: u64 = cb.len()
+    tls.looks_like_ipv4(cb) || ipv6_literal_ok(cb, 0, n)
+}
+
+/// Canonicalizes a request host to lowercase ASCII (stripping brackets around IPv6 literals)
+/// and reports whether it is an IP address literal (IPv4, IPv6, or non-canonical numeric/hex IPv4).
+priv fn canonical_cookie_host(host: str) -> Option<(str, bool)> {
+    let hb: [u8] = host
+    let n: u64 = hb.len()
+    if n == 0 {
+        return .None
+    }
+    if hb[0] == '[' || hb[n - 1] == ']' {
+        if n < 4 || hb[0] != '[' || hb[n - 1] != ']' {
+            return .None
+        }
+        if !ipv6_literal_ok(hb, 1, n - 1) {
+            return .None
+        }
+        let lower: str = cookie_lower_ascii_bytes(hb, 1, n - 1)?
+        return .Some((move lower, true))
+    }
+    let has_colon: bool = false
+    for i in 0..n {
+        let b: u8 = hb[i]
+        if !is_cookie_host_byte(b) {
+            return .None
+        }
+        if b == ':' {
+            has_colon = true
+        }
+    }
+    if has_colon {
+        if !ipv6_literal_ok(hb, 0, n) {
+            return .None
+        }
+        let lower: str = cookie_lower_ascii_bytes(hb, 0, n)?
+        return .Some((move lower, true))
+    }
+    if hb[0] == '.' {
+        return .None
+    }
+    let lower: str = cookie_lower_ascii_bytes(hb, 0, n)?
+    let is_ip: bool = tls.looks_like_ipv4(hb)
+    .Some((move lower, is_ip))
+}
+
+priv fn valid_cookie_domain(hb: [u8], from: u64, to: u64) -> Option<str> {
+    if from >= to {
+        return .None
+    }
+    for i in from..to {
+        if !is_cookie_host_byte(hb[i]) {
+            return .None
+        }
+    }
+    cookie_lower_ascii_bytes(hb, from, to)
+}
+
+/// Counts non-empty dot-separated labels in `domain` after trimming trailing `'.'` bytes.
+/// Returns `None` when `domain` has no non-empty labels or contains a leading/consecutive `'.'`.
+priv fn cookie_domain_label_count(domain: str) -> Option<u64> {
+    let db: [u8] = domain
+    let end: u64 = db.len()
+    while end > 0 && db[end - 1] == '.' {
+        end -= 1
+    }
+    if end == 0 {
+        return Option.None
+    }
+    let labels: u64 = 1
+    let label_len: u64 = 0
+    for i in 0..end {
+        if db[i] == '.' {
+            if label_len == 0 {
+                return Option.None
+            }
+            labels += 1
+            label_len = 0
+        } else {
+            label_len += 1
+        }
+    }
+    Option.Some(labels)
+}
+
+/// RFC 6265 §5.1.3 domain-matching between canonicalized lowercase strings.
+priv fn cookie_domain_matches(canon_host: str, host_is_ip: bool, domain: str) -> bool {
+    if domain.len() == 0 {
+        return false
+    }
+    if canon_host == domain {
+        return true
+    }
+    if host_is_ip || canon_host.len() <= domain.len() {
+        return false
+    }
+    let prefix_len: u64 = canon_host.len() - domain.len()
+    let hb: [u8] = canon_host
+    hb[prefix_len - 1] == '.' && std.bytes.eq(hb[prefix_len..hb.len()], domain)
+}
+
+priv fn cookie_path_end(path: str) -> u64 {
+    let pb: [u8] = path
+    std.bytes.find_byte2(pb, 0, pb.len(), '?', '#')
+}
+
+/// RFC 6265 §5.1.4 default-path algorithm, stripping any `?query` or `#fragment` first.
+priv fn cookie_default_path(req_path: str) -> str {
+    let end: u64 = cookie_path_end(req_path)
+    let pb: [u8] = req_path
+    if end == 0 || pb[0] != '/' {
+        return "/"
+    }
+    match std.bytes.rfind_byte(pb[0..end], '/') {
+        .Some(last) if last > 0 => req_path[0..last].clone(),
+        .Some(_) | .None => "/",
+    }
+}
+
+/// RFC 6265 §5.1.4 path-matching on verbatim path bytes without `?`/`#` stripping.
+priv fn cookie_raw_path_matches(path: [u8], cookie_path: [u8]) -> bool {
+    let rlen: u64 = path.len()
+    let clen: u64 = cookie_path.len()
+    if clen == 0 || rlen < clen {
+        return false
+    }
+    if !std.bytes.eq(path[0..clen], cookie_path) {
+        return false
+    }
+    rlen == clen || cookie_path[clen - 1] == '/' || path[clen] == '/'
+}
+
+priv fn add_i64_u64_saturating(now_secs: i64, delta: u64) -> i64 {
+    let max_i64_u: u64 = std.i64.MAX.to_u64()
+    if now_secs >= 0 {
+        let room: u64 = max_i64_u - now_secs.to_u64()
+        if delta >= room { std.i64.MAX } else { now_secs + delta.to_i64() }
+    } else {
+        let to_zero: u64 = (-(now_secs + 1)).to_u64() + 1
+        if delta < to_zero {
+            let mag_minus_1: u64 = to_zero - delta - 1
+            -1 - mag_minus_1.to_i64()
+        } else {
+            let above_zero: u64 = delta - to_zero
+            if above_zero >= max_i64_u { std.i64.MAX } else { above_zero.to_i64() }
+        }
+    }
+}
+
+/// RFC 6265 §5.2.2 `Max-Age` parsing with exact `u64` accumulation before clamping to `i64`.
+priv fn parse_cookie_max_age(hb: [u8], from: u64, to: u64, now_secs: i64) -> Option<i64> {
+    if from >= to {
+        return .None
+    }
+    let neg: bool = hb[from] == '-'
+    let i: u64 = if neg { from + 1 } else { from }
+    if i >= to {
+        return .None
+    }
+    let max_u: u64 = std.u64.MAX
+    let max_div10: u64 = max_u / 10
+    let max_rem10: u64 = max_u % 10
+    let acc: u64 = 0
+    let saturated: bool = false
+    while i < to {
+        let b: u8 = hb[i]
+        if !std.text.is_ascii_digit(b) {
+            return .None
+        }
+        if !neg && !saturated {
+            let d: u64 = (b - '0').to_u64()
+            if acc > max_div10 || (acc == max_div10 && d > max_rem10) {
+                acc = max_u
+                saturated = true
+            } else {
+                acc = acc * 10 + d
+            }
+        }
+        i += 1
+    }
+    if neg || acc == 0 {
+        .Some(std.i64.MIN)
+    } else {
+        .Some(add_i64_u64_saturating(now_secs, acc))
+    }
+}
+
+priv fn is_cookie_date_delim(b: u8) -> bool {
+    b == '\t'
+        || (b >= ' ' && b <= '/')
+        || (b >= ';' && b <= '@')
+        || (b >= '[' && b <= '`')
+        || (b >= '{' && b <= '~')
+}
+
+priv fn parse_cookie_1_or_2(bs: [u8], at: u64, to: u64, mut next: u64) -> Option<u32> {
+    if at >= to || !std.text.is_ascii_digit(bs[at]) {
+        return .None
+    }
+    let v: u32 = (bs[at] - '0').to_u32()
+    let i: u64 = at + 1
+    if i < to && std.text.is_ascii_digit(bs[i]) {
+        v = v * 10 + (bs[i] - '0').to_u32()
+        i += 1
+    }
+    next = i
+    .Some(v)
+}
+
+priv fn parse_cookie_time(bs: [u8], from: u64, to: u64) -> Option<(u32, u32, u32)> {
+    let i: u64 = from
+    let h: u32 = parse_cookie_1_or_2(bs, i, to, mut i)?
+    if i >= to || bs[i] != ':' {
+        return .None
+    }
+    i += 1
+    let m: u32 = parse_cookie_1_or_2(bs, i, to, mut i)?
+    if i >= to || bs[i] != ':' {
+        return .None
+    }
+    i += 1
+    let s: u32 = parse_cookie_1_or_2(bs, i, to, mut i)?
+    if i < to && std.text.is_ascii_digit(bs[i]) {
+        return .None
+    }
+    .Some((h, m, s))
+}
+
+priv fn parse_cookie_digits(bs: [u8], from: u64, to: u64, min_len: u64, max_len: u64) -> Option<u32> {
+    let i: u64 = from
+    let v: u32 = 0
+    while i < to && std.text.is_ascii_digit(bs[i]) {
+        if i - from < max_len {
+            v = v * 10 + (bs[i] - '0').to_u32()
+        }
+        i += 1
+    }
+    let dlen: u64 = i - from
+    if dlen < min_len || dlen > max_len {
+        .None
+    } else {
+        .Some(v)
+    }
+}
+
+priv fn parse_cookie_month(bs: [u8], from: u64, to: u64) -> Option<u8> {
+    if to - from < 3 {
+        return .None
+    }
+    let a: u32 = (bs[from] | 0x20u8).to_u32()
+    let b: u32 = (bs[from + 1u64] | 0x20u8).to_u32()
+    let c: u32 = (bs[from + 2u64] | 0x20u8).to_u32()
+    match (a << 16u32) | (b << 8u32) | c {
+        0x6a616eu32 => .Some(1u8), // jan
+        0x666562u32 => .Some(2u8), // feb
+        0x6d6172u32 => .Some(3u8), // mar
+        0x617072u32 => .Some(4u8), // apr
+        0x6d6179u32 => .Some(5u8), // may
+        0x6a756eu32 => .Some(6u8), // jun
+        0x6a756cu32 => .Some(7u8), // jul
+        0x617567u32 => .Some(8u8), // aug
+        0x736570u32 => .Some(9u8), // sep
+        0x6f6374u32 => .Some(10u8), // oct
+        0x6e6f76u32 => .Some(11u8), // nov
+        0x646563u32 => .Some(12u8), // dec
+        _ => .None,
+    }
+}
+
+/// RFC 6265 §5.1.1 cookie-date parser returning Unix epoch seconds.
+///
+/// Implements the RFC 6265 token algorithm directly (rather than `http.parse_date`, which
+/// follows strict RFC 9110 §5.6.7 and caps `Timestamp` at `1677..=2262`, rejects hyphenated
+/// `01-Jan-1970`, single-digit days, mixed-case months, and mismatched weekdays, and accepts
+/// `23:59:60` leap seconds), while reusing `std.time.date` and `std.time.days_from_civil`.
+priv fn parse_cookie_expires(bs: [u8], from: u64, to: u64) -> Option<i64> {
+    let found_time: bool = false
+    let found_day: bool = false
+    let found_month: bool = false
+    let found_year: bool = false
+    let hour: u32 = 0
+    let minute: u32 = 0
+    let second: u32 = 0
+    let day: u32 = 0
+    let month: u8 = 0
+    let year: u32 = 0
+
+    let i: u64 = from
+    while i < to {
+        while i < to && is_cookie_date_delim(bs[i]) {
+            i += 1
+        }
+        let t0: u64 = i
+        while i < to && !is_cookie_date_delim(bs[i]) {
+            i += 1
+        }
+        if t0 >= i {
+            break
+        }
+        if !found_time && parse_cookie_time(bs, t0, i) is .Some((h, m, s)) {
+            hour = h
+            minute = m
+            second = s
+            found_time = true
+        } else if !found_day && parse_cookie_digits(bs, t0, i, 1, 2) is .Some(d) {
+            day = d
+            found_day = true
+        } else if !found_month && parse_cookie_month(bs, t0, i) is .Some(mo) {
+            month = mo
+            found_month = true
+        } else if !found_year && parse_cookie_digits(bs, t0, i, 2, 4) is .Some(y) {
+            year = y
+            found_year = true
+        }
+    }
+
+    if !found_time || !found_day || !found_month || !found_year {
+        return .None
+    }
+    if year >= 70 && year <= 99 {
+        year += 1900
+    } else if year <= 69 {
+        year += 2000
+    }
+    if day < 1 || day > 31 || year < 1601 || hour > 23 || minute > 59 || second > 59 {
+        return .None
+    }
+    let date: std.time.Date = try {
+        std.time.date(year.to_i32(), std.time.Month(month), std.time.Day(day.to_u8()))?
+    } catch {
+        std.Malformed { .. } => return .None,
+    }
+    let days: i64 = std.time.days_from_civil(date)
+    let tod: i64 = hour.to_i64() * 3600 + minute.to_i64() * 60 + second.to_i64()
+    try {
+        .Some(days.checked_mul(86_400)?.checked_add(tod)?)
+    } catch {
+        std.Overflow { .. } => .None,
+    }
+}

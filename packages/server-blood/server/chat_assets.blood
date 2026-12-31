@@ -1,0 +1,154 @@
+namespace server
+
+priv fn chat_get(config: Access, lookup: occhatassets.Lookup) -> occaller.Reply needs { http.Client } {
+    let failed = occaller.Reply { status: 503, body: "" }
+    if config.upstream == 0 { return failed }
+    let req = signed_request(config, lookup.target, .None) ?? return failed
+    let reply = opencode_execute(req.with_timeout(http.ClientTimeout { total_ms: lookup.timeout_ms })
+        .with_max_response_bytes(16777216)) ?? return failed
+    occaller.Reply { status: reply.status, body: std.text.from_utf8_slice(reply.body) ?? "" }
+}
+
+priv fn chat_post(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> http.Response needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    if !valid_profile(config) { return problem(503, "Private profile unavailable") }
+    if refusal(config, config.root, false) is .Some(response) { return response }
+    let session = req.param(0) ?? return problem(400, "Invalid session")
+    let body = std.text.from_utf8_slice(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+    let batch = occhatassets.Grants.new()
+    let reply = occhatassets.post(session, body, { directory =>
+        if ocdirlock.wire(directory) == config.root { occhatassets.Directory { path: config.root.clone() } }
+        else { occhatassets.Directory { error: "Invalid directory" } }
+    }, { lookup => chat_get(config, lookup) }, mut batch, machine_time())
+    if !call_live(pages, meta) { return problem(401, "Authentication required") }
+    if refusal(config, config.root, false) is .Some(response) { return response }
+    if reply.status == 200 {
+        pages.with_mutex { mut p => occhatassets.commit(mut p.chat_grants, batch, machine_time()) }
+    }
+    call_reply(move reply)
+}
+
+// Queue only on current windows and matching session-scoped tool streams.
+priv fn local_viewer(config: Access, call: occaller.Call, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> occaller.Reply needs { DispatchGate, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let dir = field_text(call.input,"directory").trim()
+    let path = field_text(call.input,"path").trim()
+    let denied = occaller.finish(call,.Error(occaller.Failure { status:403,message:"File unavailable in this project" }))
+    if !dir.is_empty() && dir != config.root { return denied }
+    if path.is_empty() { return occaller.finish(call,.Error(occaller.Failure { status:400,message:"path is required for file.open" })) }
+    let full = ocdirlock.joined(config.root,path)
+    let info = ocfiles.stat(config.root,full) catch { error => {
+        if error == ocfiles.Error.Missing { return occaller.finish(call,.Error(occaller.Failure { status:404,message:"File not found: $full" })) }
+        if error == ocfiles.Error.NotFile { return occaller.finish(call,.Error(occaller.Failure { status:400,message:"Not a file: $full" })) }
+        return denied
+    } }
+    if !dispatch_allowed(config) { return denied }
+    let event = "{\"type\":\"openchamber:file-open-request\",\"properties\":{\"path\":${std.json.encode(full)},\"directory\":${std.json.encode(config.root)},\"sessionId\":${std.json.encode(call.session)}}}"
+    let sent = pages.with_mutex { mut p =>
+        if p.admission.closed { return false }
+        let listeners = tool_queue(mut p.tool_streams,[event.clone()])
+        window_file(mut p,event) || listeners > 0
+    }
+    if !sent { return occaller.finish(call,.Error(occaller.Failure { status:503,message:"No OpenChamber window is connected to show the file" })) }
+    let result = std.json.object()
+    result.push("path",.Str(full))
+    result.push("size",std.json.Value.from_u64(info.size))
+    result.push("opened",.Bool(true))
+    occaller.finish(call,.Success(result.finish()))
+}
+
+priv fn chat_viewer(call: occaller.Call, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta)
+    -> http.Response needs { http.SseHub, std.sys.Clock, std.os.Libc } {
+    let reply = occhatassets.control(call, true) { event =>
+        if !call_live(pages, meta) { return 0 }
+        let windows = pages.with_mutex { mut p => browser_drivers(mut p.browser_commands) }
+        let count: u64 = 0
+        for window in windows {
+            if http.SseHub.publish(window.id, http.SseFrame.data(event.clone())) > 0 { count += 1 }
+        }
+        count + tool_publish(pages, [event.clone()])
+    }
+    let .Some(answer) = reply else { return call_error(call, 501, "Action unavailable") }
+    call_reply(move answer)
+}
+
+// Each map entry owns one fd. The reactor closes it on disconnect, EOF or read failure.
+@derive(Copy)
+priv struct ChatStream { raw: i32, pos: u64, end: u64 }
+
+priv fn chat_close(mut p: Pages, id: u64) needs { std.os.Libc } {
+    if p.chat_streams.remove(id) is .Some(entry) { std.os.close_quiet(std.os.from_raw(entry.raw)) }
+}
+
+priv fn chat_pull(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: u64, mut out: std.bytes.Bytes)
+    -> http.PullStep needs { std.sys.Fs, std.os.Libc } {
+    let .Some(entry) = pages.with_mutex({ mut p => p.chat_streams.remove(id) }) else { return .Abort }
+    let fd = std.os.from_raw(entry.raw)
+    let amount = std.num.min(entry.end - entry.pos, 32768)
+    let chunk = std.bytes.Bytes.with_capacity(amount)
+    let count = std.sys.Fs.read_at(fd, entry.pos, amount, mut chunk) ?? 0
+    if count == 0 { std.os.close_quiet(move fd); return .Abort }
+    out.push_bytes(chunk.view_of())
+    entry.pos += count
+    if entry.pos == entry.end { std.os.close_quiet(move fd); return .Done }
+    entry.raw = std.os.into_raw(move fd)
+    pages.with_mutex { mut p => p.chat_streams.insert(id, entry) }
+    .More
+}
+
+@derive(Copy)
+priv struct ChatRange { start: u64 = 0, end: u64, partial: bool = false }
+
+priv fn chat_range(range: str, size: u64) -> ChatRange {
+    let all = ChatRange { end: size }
+    if !range.starts_with("bytes=") || range == "bytes=-" { return all }
+    let parts = range[6..range.len()].clone().split("-")
+    if parts.len() != 2 || !decimal(parts[0]) || !decimal(parts[1]) { return all }
+    let a = std.num.parse_u64(parts[0]) ?? size
+    let b = std.num.parse_u64(parts[1]) ?? size
+    let start = if parts[0].is_empty() { size - std.num.min(b, size) } else { a }
+    let end = if parts[0].is_empty() || b >= size { size } else { b + 1 }
+    ChatRange { start, end, partial: true }
+}
+
+priv fn chat_raw(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> http.Outcome needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let pairs = parameters(req) ?? return .Reply(problem(400, "Invalid query"))
+    let path = ""
+    let grant = ""
+    let outside = false
+    let download = false
+    for (name, value) in pairs {
+        if name == "path" { path = value.clone() }
+        else if name == "directory" {
+            if value != config.root { return .Reply(problem(403, "Directory not authorized")) }
+        } else if name == "allowOutsideWorkspace" { outside = value == "true" }
+        else if name == "outsideFileGrant" { grant = value.clone() }
+        else if name == "download" { download = value == "true" }
+        else if name != "optional" && name != "respectGitignore" { return .Reply(problem(400, "Invalid query")) }
+    }
+    let target = read_path(path, config.options.home)
+    // Like the web server, ignore a grant nobody needs any more.
+    if outside && leaves_project(req, config, pages, target) {
+        path = ocfiles.canonical_file(normalized_path(target)) catch { error => return .Reply(file_error(error, 18, target, false)) }
+        grant = ""
+    } else if !grant.is_empty() {
+        if !outside || !valid_profile(config) { return .Reply(problem(403, "Invalid grant")) }
+        if refusal(config, config.root, false) is .Some(answer) { return .Reply(answer) }
+        if !config.embedded_dir.is_empty() { path = wire_path(path) }
+        let ok = pages.with_mutex { mut p => occhatassets.allows(p.chat_grants, grant, path, machine_time()) }
+        if !ok && !embedded_file(req,config,path) { return .Reply(problem(403, "Invalid grant")) }
+    } else {
+        path = target
+        if path.is_empty() || path.contains("\0") { return .Reply(problem(400, "Path is required")) }
+        let info = ocfiles.stat(config.root, path) catch { error => return .Reply(file_error(error, 18, path, false)) }
+        path = info.path.clone()
+    }
+    let fd = ocfiles.open_canonical(path) catch { error => return .Reply(file_error(error, 18, path, false)) }
+    let size = std.sys.stat_meta(fd.fstat() ?? { std.os.close_quiet(move fd); return .Abort }).len
+    if !grant.is_empty() && !embedded_file(req,config,path) && !occhatassets.supported(fd, path, size) {
+        std.os.close_quiet(move fd)
+        return .Reply(problem(403, "Invalid media"))
+    }
+    file_send(move fd, content_type(mime(path)), raw_headers(path, download), size, (req.header("range") ?? "").trim(), meta, pages)
+}

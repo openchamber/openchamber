@@ -1,0 +1,137 @@
+namespace server
+
+priv fn local_usage_enabled(config:Access) -> bool needs { std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    let .Some(env) = config.policy else { return false }
+    let policy = env.policy()
+    if policy.enterpriseMode || policy.policyError.is_some() { return false }
+    let .Some(doc) = duplex_settings(config) else { return false }
+    (doc.get("agentUsageToolEnabled") ?? .Null) == .Bool(true)
+}
+
+priv fn local_sample(config:Access, quota:std.sync.Mutex<ocquota.Registry>, a:ocquota.Adapter) -> Option<ocquota.Reply>
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,std.sys.Net,std.sys.Poll,std.sys.Dns,std.sys.TlsRoots,occapabilities.Idna } {
+    let look = quota.with { mut r => r.look() }
+    let src = quota_sources(config,a.id,a.aliases)?
+    let now = machine_time()
+    let identity = quota_identity(a.id,src.login,now)
+    let turn:Option<u64> = quota.with { mut r => r.choose(a.id,src.mark,look) }
+    identity.turn = turn ?? return .None
+    let step = quota.with { mut r => r.begin(a.id,identity,now) }
+    let until = std.sys.Clock.now() + QUOTA_BUDGET
+    let reply = match step {
+        .Done(done) => done.clone(),
+        .Join(ticket) => {
+            loop {
+                if std.sys.Clock.now() >= until || !dispatch_allowed(config) || !local_usage_enabled(config) ||
+                    !quota.with({ mut r => r.holds(a.id,identity.turn) }) {
+                    quota.with { mut r => r.leave(ticket) }
+                    return .None
+                }
+                if quota.with({ mut r => r.joined(ticket) }) is .Some(done) { break done.clone() }
+                std.sys.Clock.sleep(std.time.Duration { ns:10000000 })
+            }
+        },
+        .Fetch(job) => {
+            let response = provide { http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {}) } {
+                quota_fetch(a,config,src,ocquota.At { ms:now,offset:0 },quota) { ask =>
+                    let clock = std.sys.Clock.now()
+                    if clock >= until || !dispatch_allowed(config) || !local_usage_enabled(config) || quota_stale(quota,job.ticket) {
+                        return QuotaHeard { read:.Failed }
+                    }
+                    quota_send(ask,(until-clock)/1000000)
+                }
+            }
+            let after = quota.with { mut r => r.look() }
+            let fresh = quota_sources(config,a.id,a.aliases)
+            let finished:Option<ocquota.Reply> = quota.with { mut r =>
+                if fresh is .Some(next) && r.choose(a.id,next.mark,after) == .Some(identity.turn) {
+                    return r.finish(job.ticket,response,identity.selection,machine_time())
+                }
+                r.abandon(job.ticket)
+                Option<ocquota.Reply>.None
+            }
+            finished ?? return .None
+        },
+    }
+    if reply.status != 200 { return .None }
+    .Some(reply)
+}
+
+priv fn local_usage(config:Access,quota:std.sync.Mutex<ocquota.Registry>,id:str) -> ocdispatch.Reply
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,std.sys.Net,std.sys.Poll,std.sys.Dns,std.sys.TlsRoots,occapabilities.Idna } {
+    let off = dispatch_failure(403,"The usage tool is turned off in OpenChamber settings")
+    if !local_usage_enabled(config) || !dispatch_allowed(config) { return off }
+    let known = quota.with { mut r => r.usage_page() }
+    let ids:Vec<str> = []
+    for a in known { ids.push(a.id.clone()) }
+    if !id.is_empty() && !ids.contains(id) {
+        return dispatch_failure(400,"Unknown providerId: $id. Use one of: ${std.text.join(ids,", ")}")
+    }
+    let discovery = ocquota.discovery(quota_entries(config),[],quota_logins(config))
+    let samples:Map<str,ocquota.Reply> = Map.new()
+    for a in known {
+        if !id.is_empty() && a.id != id || discovery is .Ready(_) && !ocquota.ready(a,discovery) { continue }
+        if !local_usage_enabled(config) || !dispatch_allowed(config) { return off }
+        if local_sample(config,quota,a) is .Some(row) { samples.insert(a.id.clone(),row.clone()) }
+    }
+    if !local_usage_enabled(config) || !dispatch_allowed(config) { return off }
+    let reply = ocquota.local_usage(known,id,discovery,machine_time(),samples)
+    ocdispatch.Reply { status:reply.status,json:reply.body.clone() }
+}
+
+// One provider's reading, or the status and error that refused it.
+priv fn local_answer(config:Access,quota:std.sync.Mutex<ocquota.Registry>,id:str) -> std.json.Value
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,std.sys.Net,std.sys.Poll,std.sys.Dns,std.sys.TlsRoots,occapabilities.Idna } {
+    if id.is_empty() { return .Null }
+    let reply = local_usage(config,quota,id)
+    let body = quota_json(reply.json)
+    if reply.status != 200 {
+        return squad_fields([("status",std.json.Value.parse("${reply.status}") ?? .Null),("error",.Str(field_text(body,"error")))])
+    }
+    let row = (body.get("providers") ?? .Null).at(0) ?? return .Null
+    if field_text(row,"providerId") == id { row } else { .Null }
+}
+
+priv fn local_reading(config:Access,quota:std.sync.Mutex<ocquota.Registry>,id:str) -> std.json.Value
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,std.sys.Net,std.sys.Poll,std.sys.Dns,std.sys.TlsRoots,occapabilities.Idna } {
+    let row = local_answer(config,quota,id)
+    if row.get_view("status").is_some() { .Null } else { row }
+}
+
+priv fn local_quota_tick(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    quota:std.sync.Mutex<ocquota.Registry>)
+    needs { http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,std.sys.Net,std.sys.Poll,std.sys.Dns,std.sys.TlsRoots,
+        ocorchestrator.Native,occapabilities.Idna } {
+    if !config.managed || config.supervised.is_some() || !config.satellite.is_empty() || !config.move_session.is_empty() ||
+        !(std.sys.Fs.exists("${config.profile.path}/openchamber.sqlite") ?? return) { return }
+    let db = orchestrator(config)
+    let timer = std.sync.Mutex.new(WatchTimer {})
+    defer {
+        orchestrator_stop(move db,timer)
+        let _ = timer.into_inner()
+    }
+    provide { TimerGate(config,pages) } { local_quota_due(config,queue,quota,db,timer) }
+}
+
+priv fn local_quota_due(config:Access,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,quota:std.sync.Mutex<ocquota.Registry>,
+    db:std.sync.Mutex<Vec<ocorchestrator.Host>>,timer:std.sync.Mutex<WatchTimer>)
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,std.sys.Net,std.sys.Poll,std.sys.Dns,std.sys.TlsRoots,
+        ocorchestrator.Native,occapabilities.Idna } {
+    provide { WatchDatabase(db,timer) } {
+        let readings:Map<str,std.json.Value> = Map.new()
+        for ticket in WatchStore.due(machine_time()) ?? [] {
+            if ticket.provider.is_empty() || !local_team_current(config,ticket.owner) { continue }
+            if !readings.contains(ticket.provider) {
+                readings.insert(ticket.provider.clone(),local_reading(config,quota,ticket.provider))
+            }
+            if !local_team_current(config,ticket.owner) || !dispatch_allowed(config) { continue }
+            let scoped = config.clone()
+            scoped.watch_owner = ticket.owner.clone()
+            scoped.lead_private = true
+            let row = dispatch_session(scoped,ticket.owner) ?? continue
+            let ctx = watch_context(scoped,row,1) ?? continue
+            if local_usage_enabled(scoped) { ctx.usage = readings.lookup(ticket.provider) ?? .Null }
+            if WatchStore.advance(ctx,ticket) { queue.with_mutex { mut q => q.team_due = 0 } }
+        }
+    }
+}

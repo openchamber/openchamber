@@ -1,0 +1,18 @@
+namespace octrackerhost
+
+// Use the same state and exchange function as /api/linear. Extension calls
+// must be resolved against the live, approved catalog by the service owner.
+pub fn dispatch(registry: octrackers.Registry, req: octrackers.Request,
+    mut state: oclinear.State, send: oclinear.Request -> oclinear.Response,
+    extension: octrackers.Call -> octrackers.Outcome) -> Option<octrackers.Reply> {
+    match octrackers.prepare(registry, req) {
+        .Outside => .None,
+        .Done(reply) => .Some(reply),
+        .Call(call) => {
+            if call.provider != "linear" { return .Some(octrackers.complete(call, extension(call))) }
+            let reply = oclinear.tracker(mut state, call.action, call.input, send)
+            if reply.status == 200 { return .Some(octrackers.complete(call, .Success(reply.body))) }
+            .Some(octrackers.Reply { status: reply.status, body: reply.body, html: reply.html })
+        },
+    }
+}

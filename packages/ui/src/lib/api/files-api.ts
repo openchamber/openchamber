@@ -1,6 +1,7 @@
 import type { DirectoryListResult, FileContentSearchOutcome, FileContentSearchQuery, FileSearchQuery, FileSearchResult } from './types';
 
 interface ListDirectoryOptions {
+  directory?: string;
   respectGitignore?: boolean;
 }
 
@@ -53,7 +54,7 @@ export interface FilesAPI {
   statFile?(path: string, options?: FileReadOptions): Promise<{ path: string; isFile: boolean; size: number; mtimeMs?: number }>;
   readFile?(path: string, options?: FileReadOptions): Promise<TextFileReadResult>;
   readFileBinary?(path: string, options?: FileReadOptions): Promise<{ dataUrl: string; path: string }>;
-  writeFile?(path: string, content: string, options?: { encoding?: FileTextEncoding }): Promise<{ success: boolean; path: string }>;
+  writeFile?(path: string, content: string, options?: { encoding?: FileTextEncoding; directory?: string }): Promise<{ success: boolean; path: string }>;
   createFile?(path: string): Promise<{ success: boolean; path: string }>;
   uploadFile?(path: string, file: Blob, options?: { overwrite?: boolean; directory?: string }): Promise<{ success: boolean; path: string }>;
   delete?(path: string): Promise<{ success: boolean }>;

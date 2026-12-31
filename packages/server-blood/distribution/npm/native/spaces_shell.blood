@@ -1,0 +1,118 @@
+namespace core
+
+priv fn shell_ids() -> Vec<str> {
+    ["bash", "zsh", "sh", "fish", "pwsh", "powershell", "cmd", "dash", "ksh", "nu"]
+}
+
+priv fn shell_name(c: Call, value: u64, preference: bool) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? != .Text { return "" }
+    let name = if preference {
+        c.method(value, "trim", [])?
+    } else {
+        let filename = c.method(value, "replace", [wf_pattern(c, r"^[\s\S]*[/\\]")?, c.string("")?])?
+        c.method(filename, "replace", [wf_pattern(c, r"\.exe$", "i")?, c.string("")?])?
+    }
+    let id = c.text(c.method(name, "toLowerCase", [])?)?
+    if preference && id == "auto" { return "auto" }
+    for known in shell_ids() {
+        if known == id { return id }
+    }
+    ""
+}
+
+pub fn shell_normalize(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = shell_name(c, c.arg(0), !core.napi.js_is_true(c.env, c.arg(1))?)?
+    if id.is_empty() { c.null() } else { c.string(id)? }
+}
+
+priv fn shell_flag(id: str, windows: bool) -> str {
+    if id == "bash" || id == "zsh" || id == "ksh" { return "-l" }
+    if id == "fish" || id == "nu" { return "--login" }
+    if id == "pwsh" && !windows { return "-Login" }
+    ""
+}
+
+pub fn shell_login(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let flag = shell_flag(shell_name(c, c.arg(0), false)?, core.napi.js_is(c.env, c.arg(1), "win32")?)
+    if flag.is_empty() { return c.null() }
+    core.napi.js_list(c.env, [c.string(flag)?])?
+}
+
+pub fn shell_launch(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = shell_name(c, c.arg(0), false)?
+    let args: Vec<u64> = []
+    if core.napi.js_truthy(c.env, c.arg(3))? {
+        let flag = shell_flag(id, core.napi.js_is(c.env, c.arg(4), "win32")?)
+        if flag.is_empty() {
+            let label = if id.is_empty() { c.text(c.arg(0))? } else { id.clone() }
+            core.napi.js_raise(c.env, "Error", "Terminal shell \"$label\" does not support login mode")?
+        }
+        args.push(c.string(flag)?)
+    }
+    if !core.napi.js_is(c.env, c.arg(1), "interactive")? {
+        let command = if core.napi.js_type(c.env, c.arg(2))? == .Text { c.method(c.arg(2), "trim", [])? } else { c.null() }
+        if !core.napi.js_truthy(c.env, command)? { core.napi.js_raise(c.env, "Error", "Terminal command is required")? }
+        if id == "cmd" {
+            args.push(c.string("/d")?)
+            args.push(c.string("/s")?)
+            args.push(c.string("/c")?)
+        } else if id == "pwsh" || id == "powershell" { args.push(c.string("-Command")?) }
+        else {
+            if id != "nu" { args.push(c.string("-i")?) }
+            args.push(c.string("-c")?)
+        }
+        args.push(command)
+    }
+    let result = c.object()?
+    c.set(result, "executable", c.arg(0))?
+    c.set(result, "args", core.napi.js_list(c.env, args)?)?
+    result
+}
+
+pub fn shell_candidates(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let env = c.arg(0)
+    let windows = core.napi.js_is(c.env, c.arg(1), "win32")?
+    let configured = c.arg(3)
+    let listing = core.napi.js_is_array(c.env, configured)?
+    let out: Vec<u64> = [c.get(env, "OPENCHAMBER_TERMINAL_SHELL")?, c.get(env, "SHELL")?]
+    if windows {
+        out.push(c.get(env, "ComSpec")?)
+        let root = c.get(env, "SystemRoot")?
+        if !core.napi.js_truthy(c.env, root)? { root = c.string("C:\\Windows")? }
+        out.push(c.method(c.arg(2), "join", [root, c.string("System32")?, c.string("WindowsPowerShell")?, c.string("v1.0")?, c.string("powershell.exe")?])?)
+        for name in ["pwsh.exe", "powershell.exe", "cmd.exe"] { out.push(c.string(name)?) }
+    } else if listing {
+        for i in 0..core.napi.js_len(c.env, configured)?.to_u64() {
+            let line = c.method(core.napi.js_at(c.env, configured, i.to_u32())?, "trim", [])?
+            if core.napi.js_truthy(c.env, line)? && !c.text(line)?.starts_with("#") { out.push(line) }
+        }
+    }
+    if listing {
+        for id in shell_ids() { out.push(c.string(id)?) }
+    }
+    if !windows {
+        for name in ["/bin/zsh", "/bin/bash", "/bin/sh"] { out.push(c.string(name)?) }
+        if !listing {
+            for name in ["zsh", "bash", "sh"] { out.push(c.string(name)?) }
+        }
+    }
+    core.napi.js_list(c.env, out)?
+}
+
+pub fn shell_choice(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.text(c.arg(0))?
+    let label = match id {
+        "auto" => "Auto",
+        "pwsh" => "PowerShell",
+        "powershell" => "Windows PowerShell",
+        "cmd" => "Command Prompt",
+        _ => id.clone(),
+    }
+    let result = c.object()?
+    c.set(result, "id", c.arg(0))?
+    c.set(result, "name", c.string(label)?)?
+    c.set(result, "executable", c.arg(1))?
+    let flag = shell_flag(shell_name(c, c.arg(1), false)?, core.napi.js_is(c.env, c.arg(2), "win32")?)
+    c.set(result, "supportsLogin", c.boolean(!flag.is_empty()))?
+    result
+}

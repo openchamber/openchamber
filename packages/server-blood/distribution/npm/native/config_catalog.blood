@@ -1,0 +1,58 @@
+namespace core
+
+priv fn config_repo_match(c: Call, row: u64, repo: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_same(c.env, c.get(row, "sourceId")?, c.arg(4))? || !core.napi.js_same(c.env, c.get(row, "skillDir")?, c.arg(5))? { return false }
+    let stored = c.cfg("parseSkillRepoSource", [c.cfg("asNonEmptyString", [c.get(row, "sourceRef")?])?])?
+    if !c.cfg_has(c.get(stored, "ok")?)? || !core.napi.js_same(c.env, c.get(stored, "ref")?, c.get(repo, "ref")?)? { return false }
+    let host = c.cfg("lower", [c.get(repo, "host")?])?
+    if !core.napi.js_same(c.env, c.cfg("lower", [c.get(stored, "host")?])?, host)? { return false }
+    let a = c.get(stored, "normalizedRepo")?
+    let b = c.get(repo, "normalizedRepo")?
+    if c.cfg_eq(host, "github.com")? { return core.napi.js_same(c.env, c.cfg("lower", [a])?, c.cfg("lower", [b])?)? }
+    core.napi.js_same(c.env, a, b)?
+}
+
+pub fn config_catalog(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let records = c.arg(2)
+    let name = c.arg(3)
+    if c.cfg_eq(c.arg(1), "check")? {
+        let id = if c.cfg_has(records)? { c.cfg("readSkillInstallationId", [records])? } else { c.null() }
+        if core.napi.js_type(c.env, name)? != .Null && (!c.cfg_has(id)? || !core.napi.js_same(c.env, id, name)?) { return c.cfg_error("The installed skill changed. Refresh the catalog.")? }
+        return id
+    }
+    let out = c.object()?
+    c.set(out, "isInstalled", c.boolean(false))?
+    if !c.cfg_has(c.cfg("validSkillFolder", [name])?)? { return out }
+    let legacy = !c.cfg_has(records)? || core.napi.js_len(c.env, records)? == 0
+    let matches: u64 = 0
+    let unreadable = false
+    let found = c.undefined()
+    if !legacy {
+        for row in c.cfg_rows(records)? {
+            if !config_repo_match(c, row, c.arg(8))? { continue }
+            let id = c.get(row, "installationId")?
+            if !c.cfg_has(id)? { legacy = true
+                continue }
+            let scope = c.get(row, "scope")?
+            let source = c.get(row, "source")?
+            if c.cfg_eq(scope, "project")? {
+                if !c.cfg_has(c.arg(6))? || !core.napi.js_same(c.env, c.arg(6), c.get(row, "directory")?)? { continue }
+            } else if !c.cfg_eq(scope, "user")? { continue }
+            if !c.cfg_eq(source, "opencode")? && !c.cfg_eq(source, "agents")? && !c.cfg_eq(source, "claude")? { continue }
+            let folder = c.cfg("getSkillDirAt", [row, name, c.arg(6)])?
+            if !c.cfg_has(folder)? { continue }
+            let actual = c.cfg("readSkillInstallationId", [folder]) catch { core.napi.Thrown { .. } => {
+                let _ = core.napi.js_catch(c.env)
+                unreadable = true
+                c.undefined()
+            } }
+            if core.napi.js_same(c.env, id, actual)? { matches += 1
+                found = row }
+        }
+    }
+    if matches == 1 && !unreadable {
+        for k in ["scope", "source", "installationId"] { c.set(out, k, c.get(found, k)?)? }
+    }
+    c.set(out, "isInstalled", c.boolean(unreadable || matches > 0 || (legacy && c.cfg_has(c.arg(7))?)))?
+    out
+}

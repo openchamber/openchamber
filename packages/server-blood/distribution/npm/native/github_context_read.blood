@@ -1,0 +1,229 @@
+namespace core
+
+priv fn gh_context_start(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let scope = c.object()?
+    gh_copy(c, scope, gh_input(c, "session")?, ["accountId", "credentialRevision"])?
+    let context = gh_input(c, "context")?
+    for key in ["repositoryId", "bindingRevision"] { c.set(scope, key, gh_field(c, context, key)?)? }
+    c.set(scope, "primaryRemote", gh_req(c, "remote")?)?
+    c.set(scope, "number", gh_input(c, "number")?)?
+    let requested = gh_req(c, "requested")?
+    let id = if gh_truth(c, requested)? { c.string(gh_repo_id(c, requested)?)? } else { c.null() }
+    let key = gh_json(c, core.napi.js_list(c.env, [gh_req(c, "directory")?, gh_input(c, "number")?, gh_input(c, "includeDiff")?, c.boolean(core.napi.js_is_true(c.env, gh_input(c, "includeReferences")?)?), id, scope, c.boolean(core.napi.js_is_true(c.env, gh_field(c, context, "linked")?)?)])?)?
+    let cache = gh_req(c, "cache")?
+    let cached = c.method(cache, "read", [key, gh_input(c, "includeCIDetails")?])?
+    if !gh_truth(c, cached)? {
+        gh_put(c, "scope", scope)?
+        gh_put(c, "key", key)?
+        gh_put(c, "epoch", c.method(cache, "begin", [])?)?
+    }
+    cached
+}
+
+priv fn gh_read_parts(c: Call, payload: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_put(c, "pull", payload)?
+    gh_put(c, "sha", gh_path(c, payload, ["head", "sha"])?)?
+    let input = c.object()?
+    gh_copy(c, input, c.receiver(), ["octokit", "identity"])?
+    c.set(input, "number", gh_input(c, "number")?)?
+    c.set(input, "route", gh_route(c, gh_req(c, "repo")?)?)?
+    c.set(input, "requestedReviewers", c.get(payload, "requested_reviewers")?)?
+    c.set(input, "readChecks", c.closure("github.checkRead", c.receiver())?)?
+    c.set(input, "readDiff", c.closure("github.diffRead", c.receiver())?)?
+    gh_next(c, gh_dep(c, "readPullContextParts", [input])?, "contextRead")?
+}
+
+pub fn gh_diff_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_truth(c, gh_input(c, "includeDiff")?)? { return c.undefined() }
+    let query = gh_route(c, gh_req(c, "repo")?)?
+    c.set(query, "pull_number", gh_input(c, "number")?)?
+    gh_accept(c, query, "application/vnd.github.v3.diff")?
+    let response = c.method(gh_req(c, "octokit")?, "request", [c.string("GET /repos/{owner}/{repo}/pulls/{pull_number}")?, query])?
+    gh_next(c, response, "diffBody")?
+}
+pub fn gh_diff_body(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let body = gh_field(c, c.arg(0), "data")?
+    if !gh_str(c, body)? { gh_invalid(c, "GitHub returned an invalid pull request diff")? }
+    body
+}
+
+pub fn gh_check_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_truth(c, gh_req(c, "sha")?)? { return c.null() }
+    gh_next(c, gh_invoke(c, "load", [])?, "checksLoaded")?
+}
+pub fn gh_checks_loaded(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_put(c, "checksApi", c.get(c.arg(0), "checks")?)?
+    let pending: Vec<u64> = []
+    for runs in [true, false] {
+        let query = gh_route(c, gh_req(c, "repo")?)?
+        c.set(query, "ref", gh_req(c, "sha")?)?
+        c.set(query, "per_page", c.number(100.0)?)?
+        let response = if runs { gh_rest(c, "checks", "listForRef", query)? } else { gh_rest(c, "repos", "getCombinedStatusForRef", query)? }
+        let step = if runs { "github.checkRuns" } else { "github.checkStatuses" }
+        pending.push(gh_catch(c, c.method(response, "then", [c.closure(step, c.receiver())?])?, "emptyRemote")?)
+    }
+    gh_all(c, c.receiver(), pending, "github.checksJoined")?
+}
+pub fn gh_check_runs(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let runs = gh_dep(c, "requireGitHubCheckRuns", [gh_path(c, c.arg(0), ["data", "check_runs"])?])?
+    c.method(gh_req(c, "checksApi")?, "dedupeCheckRuns", [runs])?
+}
+pub fn gh_check_statuses(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_dep(c, "requireGitHubStatuses", [gh_path(c, c.arg(0), ["data", "statuses"])?])? }
+pub fn gh_checks_joined(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let runs = c.get(c.arg(0), "0")?
+    let statuses = c.get(c.arg(0), "1")?
+    let summary = c.method(gh_req(c, "checksApi")?, "summarizeCheckRead", [runs, statuses])?
+    let out = c.object()?
+    c.set(out, "summary", summary)?
+    c.set(out, "checkRuns", if gh_missing(c, runs)? { gh_array_empty(c)? } else { runs })?
+    c.set(out, "statuses", if gh_missing(c, statuses)? { gh_array_empty(c)? } else { statuses })?
+    out
+}
+
+priv fn gh_number_value(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [value])? }
+priv fn gh_job_info(c: Call, run: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let url = c.get(run, "details_url")?
+    if !gh_str(c, url)? { return c.null() }
+    let pattern = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string(r"/actions/runs/(\d+)(?:/job/(\d+))?")?])?
+    let parts = c.method(pattern, "exec", [url])?
+    if gh_missing(c, parts)? { return c.null() }
+    let id = gh_number_value(c, c.get(parts, "1")?)?
+    if !gh_truth(c, id)? || !gh_truth(c, c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [id])?)? { return c.null() }
+    let dto = c.object()?
+    let job = c.get(parts, "2")?
+    c.set(dto, "runId", id)?
+    c.set(dto, "jobId", if gh_truth(c, job)? { gh_number_value(c, job)? } else { c.null() })?
+    c.set(dto, "detailsUrl", url)?
+    dto
+}
+
+pub fn gh_context_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_put(c, "parts", c.arg(0))?
+    let checks = c.get(c.arg(0), "checks")?
+    let runs = gh_field(c, checks, "checkRuns")?
+    if !gh_truth(c, gh_field(c, checks, "summary")?)? || !gh_truth(c, gh_input(c, "includeCIDetails")?)? || gh_values(c, runs)?.is_empty() { return gh_context_finish(c)? }
+    let jobs = gh_map_new(c)?
+    let failed = gh_array_empty(c)?
+    for run in gh_values(c, runs)? {
+        let ids = gh_job_info(c, run)?
+        if gh_truth(c, ids)? { let _ = c.method(jobs, "set", [c.get(ids, "runId")?, gh_array_empty(c)?])? }
+        let conclusion = c.get(run, "conclusion")?
+        if !gh_truth(c, c.get(run, "id")?)? || !gh_str(c, conclusion)? { continue }
+        let tag = gh_lower(c, conclusion)?
+        if tag != "success" && tag != "neutral" && tag != "skipped" && !tag.is_empty() { gh_push(c, failed, c.get(run, "id")?)? }
+    }
+    gh_put(c, "jobs", jobs)?
+    gh_put(c, "jobIds", gh_array_from(c, c.method(jobs, "keys", [])?)?)?
+    gh_put(c, "annotations", gh_map_new(c)?)?
+    gh_put(c, "failed", failed)?
+    gh_next_job(c)?
+}
+
+priv fn gh_next_job(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.method(gh_req(c, "jobIds")?, "shift", [])?
+    if !gh_defined(c, id)? { return gh_next_annotation(c)? }
+    gh_put(c, "runId", id)?
+    let query = gh_route(c, gh_req(c, "repo")?)?
+    c.set(query, "run_id", id)?
+    c.set(query, "per_page", c.number(100.0)?)?
+    let read = c.closure("github.jobsRead", c.receiver())?
+    let result = gh_catch(c, c.call(read, c.undefined(), [query])?, "emptyRemote")?
+    gh_next(c, result, "jobsNext")?
+}
+pub fn gh_jobs_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_next(c, gh_rest(c, "actions", "listJobsForWorkflowRun", c.arg(0))?, "jobsValidate")? }
+pub fn gh_jobs_validate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_dep(c, "requireGitHubWorkflowJobs", [gh_path(c, c.arg(0), ["data", "jobs"])?])? }
+pub fn gh_jobs_next(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gh_truth(c, c.arg(0))? { let _ = c.method(gh_req(c, "jobs")?, "set", [gh_req(c, "runId")?, c.arg(0)])? }
+    gh_next_job(c)?
+}
+priv fn gh_next_annotation(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.method(gh_req(c, "failed")?, "shift", [])?
+    if !gh_defined(c, id)? { return gh_context_finish(c)? }
+    gh_put(c, "runId", id)?
+    gh_put(c, "chunks", gh_array_empty(c)?)?
+    gh_annotation_page(c, 1.0)?
+}
+priv fn gh_annotation_page(c: Call, page: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let query = gh_route(c, gh_req(c, "repo")?)?
+    c.set(query, "check_run_id", gh_req(c, "runId")?)?
+    c.set(query, "per_page", c.number(50.0)?)?
+    c.set(query, "page", c.number(page)?)?
+    gh_put(c, "page", c.number(page)?)?
+    let read = c.closure("github.annotationsRead", c.receiver())?
+    gh_next(c, gh_catch(c, c.call(read, c.undefined(), [query])?, "emptyRemote")?, "annotationsNext")?
+}
+pub fn gh_annotations_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_rest(c, "checks", "listAnnotations", c.arg(0))? }
+pub fn gh_annotations_next(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = gh_field(c, c.arg(0), "data")?
+    let chunks = gh_req(c, "chunks")?
+    if gh_array(c, data)? {
+        for entry in gh_values(c, data)? { gh_push(c, chunks, entry)? }
+        let page = core.napi.js_f64(c.env, gh_req(c, "page")?)?
+        if page < 3.0 && core.napi.js_len(c.env, data)? >= 50 { return gh_annotation_page(c, page + 1.0)? }
+    }
+    if core.napi.js_len(c.env, chunks)? > 0 { let _ = c.method(gh_req(c, "annotations")?, "set", [gh_req(c, "runId")?, gh_dep(c, "mapAnnotations", [chunks])?])? }
+    gh_next_annotation(c)?
+}
+
+priv fn gh_job_details(c: Call, run: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    if !gh_truth(c, gh_req(c, "jobs")?)? { return out }
+    let ids = gh_job_info(c, run)?
+    let mapped = c.undefined()
+    if gh_truth(c, ids)? {
+        let jobs = gh_get_map(c, c.receiver(), "jobs", c.get(ids, "runId")?)?
+        let jobId = c.get(ids, "jobId")?
+        let job = c.null()
+        for row in gh_values(c, jobs)? {
+            if gh_truth(c, jobId)? && core.napi.js_same(c.env, jobId, c.get(row, "id")?)? { job = row; break }
+            if gh_missing(c, job)? && core.napi.js_same(c.env, c.get(row, "name")?, c.get(run, "name")?)? { job = row }
+        }
+        c.set(ids, "job", job)?
+        mapped = gh_dep(c, "mapWorkflowJob", [ids])?
+    }
+    c.set(out, "job", mapped)?
+    c.set(out, "annotations", gh_get_map(c, c.receiver(), "annotations", c.get(run, "id")?)?)?
+    out
+}
+
+priv fn gh_context_finish(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parts = gh_req(c, "parts")?
+    let identity = gh_req(c, "identity")?
+    let checks = c.get(parts, "checks")?
+    let ci = c.null()
+    if gh_truth(c, checks)? {
+        let summary = c.get(checks, "summary")?
+        let rows: Vec<u64> = []
+        if gh_truth(c, summary)? {
+            for run in gh_values(c, c.get(checks, "checkRuns")?)? { rows.push(gh_dep(c, "mapCheckRun", [run, gh_job_details(c, run)?, identity])?) }
+            for status in gh_values(c, c.get(checks, "statuses")?)? { rows.push(gh_dep(c, "mapCommitStatus", [status, identity])?) }
+        }
+        ci = if rows.is_empty() { gh_dep(c, "mapCI", [summary])? } else { gh_dep(c, "mapCI", [summary, core.napi.js_list(c.env, rows)?])? }
+    }
+    let out = c.object()?
+    let project = gh_req(c, "project")?
+    let pull = gh_req(c, "pull")?
+    c.set(out, "identity", identity)?
+    c.set(out, "fetchedAt", c.number(gh_now(c)?)?)?
+    c.set(out, "project", project)?
+    c.set(out, "changeRequest", gh_dep(c, "mapChangeRequest", [pull, project, identity])?)?
+    gh_copy(c, out, parts, ["issueComments", "reviewComments"])?
+    let _ = gh_merge_into(c, out, c.get(parts, "reviewFields")?)?
+    c.set(out, "files", c.get(parts, "files")?)?
+    c.set(out, "ci", ci)?
+    let diff = c.get(parts, "diff")?
+    if gh_truth(c, diff)? { c.set(out, "diff", diff)? }
+    if gh_plain(c, c.get(pull, "stack")?)? {
+        let query = gh_route(c, gh_req(c, "repo")?)?
+        c.set(query, "octokit", gh_req(c, "octokit")?)?
+        c.set(query, "number", gh_input(c, "number")?)?
+        gh_put(c, "out", out)?
+        return gh_next(c, gh_catch(c, gh_dep(c, "fetchPullStack", [query])?, "fallback")?, "contextStack")?
+    }
+    gh_refs_or_result(c, out)?
+}
+pub fn gh_context_stack(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = gh_req(c, "out")?
+    if gh_defined(c, c.arg(0))? { c.set(out, "stack", c.arg(0))? }
+    gh_refs_or_result(c, out)?
+}

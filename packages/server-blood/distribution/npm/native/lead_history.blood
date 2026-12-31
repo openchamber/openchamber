@@ -1,0 +1,133 @@
+namespace core
+
+priv fn history_push(c: Call, map: u64, key: u64, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let list = c.lead_at(map, key)?
+    if !c.lead_truth(list)? {
+        list = core.napi.js_list(c.env, [])?
+        c.lead_put(map, key, list)?
+    }
+    let _ = c.method(list, "push", [value])?
+    list
+}
+
+priv fn history_key(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !c.text(value)?.starts_with("job:") { return value }
+    c.method(value, "slice", [c.number(4.0)?])?
+}
+
+pub fn lead_dependencies(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let members = lead_new(c, "Map")?
+    c.lead_dict(["track", "invalidate"], [c.closure("lead.track", members)?, c.closure("lead.invalidate", members)?])?
+}
+
+pub fn lead_history_track(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in c.lead_iter(c.arg(1))? {
+        let ids = c.lead_at(c.receiver(), key)?
+        if !c.lead_truth(ids)? {
+            ids = lead_new(c, "Set")?
+            c.lead_put(c.receiver(), key, ids)?
+        }
+        c.lead_add(ids, c.arg(0))?
+    }
+    c.undefined()
+}
+
+pub fn lead_invalidate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for id in c.lead_iter(c.lead_at(c.receiver(), history_key(c, c.arg(1))?)?)? { c.lead_add(c.arg(0), id)? }
+    c.undefined()
+}
+
+priv fn interval_add(c: Call, state: u64, rows: u64, delta: f64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let number = core.napi.js_global(c.env, "Number")?
+    for row in folder_rows(c, rows)? {
+        let member = c.string(lead_string(c, c.get(row, "member")?)?)?
+        let started = c.call(number, c.undefined(), [c.get(row, "started")?])?
+        let ended = c.call(number, c.undefined(), [c.get(row, "ended")?])?
+        let span = c.lead_dict(["member", "started", "ended"], [member, started, ended])?
+        let _ = history_push(c, c.get(state, "buckets")?, member, span)?
+    }
+    c.set(state, "count", c.number(c.lead_num(state, "count")? + delta + activity_size(c, rows)?.to_f64())?)?
+}
+
+pub fn lead_interval_index(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.lead_dict(["journal", "owner", "buckets", "count"], [c.arg(0), c.arg(1), lead_new(c, "Map")?, c.number(0.0)?])?
+    let _ = chat_db(c, state)?
+    let rows = c.lead_sql(chat_db(c, state)?, "all", "SELECT member,started,ended FROM lead_intervals WHERE owner=? ORDER BY started", [c.arg(1)])?
+    interval_add(c, state, rows, 0.0)?
+    c.lead_dict(["snapshot", "refresh", "size"], [c.closure("lead.intervals.snapshot", state)?, c.closure("lead.intervals.refresh", state)?, c.closure("lead.intervals.size", state)?])?
+}
+
+pub fn lead_interval_size(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.get(c.receiver(), "count")?
+}
+
+pub fn lead_interval_refresh(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let list = c.lead_at(c.get(state, "buckets")?, c.arg(0))?
+    let last = if c.lead_truth(list)? { c.method(list, "at", [c.number(-1.0)?])? } else { c.undefined() }
+    let since = index_default(c, event_field(c, last, "started")?, c.number(0.0)?)?
+    let rows = c.lead_sql(chat_db(c, state)?, "all", "SELECT member,started,ended FROM lead_intervals WHERE owner=? AND member=? AND started>=? ORDER BY started", [c.get(state, "owner")?, c.arg(0), since])?
+    if c.lead_truth(last)? { let _ = c.method(list, "pop", [])? }
+    interval_add(c, state, rows, if c.lead_truth(last)? { -1.0 } else { 0.0 })?
+    c.undefined()
+}
+
+pub fn lead_interval_snapshot(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.lead_dict(["buckets", "live", "now"], [c.get(c.receiver(), "buckets")?, c.arg(0), c.arg(1)])?
+    let timed = c.lead_dict(["has"], [c.closure("lead.intervals.has", state)?])?
+    c.lead_dict(["timed", "intervalsOf"], [timed, c.closure("lead.intervals.of", state)?])?
+}
+
+pub fn lead_interval_has(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    for key in [c.arg(0), job_key(c, c.arg(0))?] {
+        let list = c.lead_at(c.get(state, "buckets")?, key)?
+        if !missing_value(c, list)? && activity_size(c, list)? > 0 { return c.boolean(true) }
+    }
+    let live = c.get(state, "live")?
+    c.boolean(c.lead_has(live, c.arg(0))? || c.lead_has(live, job_key(c, c.arg(0))?)?)
+}
+
+pub fn lead_interval_values(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let out = Vec.new<u64>()
+    for key in [c.arg(0), job_key(c, c.arg(0))?] {
+        for span in folder_rows(c, c.lead_at(c.get(state, "buckets")?, key)?)? { out.push(span) }
+        let started = c.lead_at(c.get(state, "live")?, key)?
+        if core.napi.js_type(c.env, started)? != .Undefined {
+            out.push(c.lead_dict(["member", "started", "ended", "running"], [key, started, c.get(state, "now")?, c.boolean(true)])?)
+        }
+    }
+    core.napi.js_list(c.env, out)?
+}
+
+priv fn evidence_link(c: Call, track: u64, kind: str, link: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let target = link
+    if kind == "report" { target = c.method(link, "slice", [c.number(0.0)?, c.method(link, "lastIndexOf", [c.string("/")?])?])? }
+    if kind == "report" || kind == "member" {
+        let colon = core.napi.js_f64(c.env, c.method(target, "indexOf", [c.string(":")?])?)?
+        target = c.method(target, "slice", [c.number(colon + 1.0)?])?
+    }
+    core.napi.js_list(c.env, [track, c.string(kind)?, link, target])?
+}
+
+pub fn lead_direction_evidence(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pages = lead_new(c, "Map")?
+    let links = Vec.new<u64>()
+    for item in folder_rows(c, c.arg(3))? {
+        let id = c.get(item, "id")?
+        for field in ["citations", "pools", "members", "reports"] {
+            let kind = match field { "citations" => "id", "pools" => "pool", "members" => "member", _ => "report" }
+            for key in c.lead_iter(c.get(item, field)?)? { links.push(evidence_link(c, id, kind, key)?) }
+        }
+    }
+    if links.is_empty() { return pages }
+    let sql = r"WITH links AS MATERIALIZED ( SELECT json_extract(value,'$[0]') AS track,json_extract(value,'$[1]') AS kind, json_extract(value,'$[2]') AS link,json_extract(value,'$[3]') AS target FROM json_each(?) ), matches AS ( SELECT track,sequence FROM links l JOIN lead_facts f ON f.owner=? AND f.id=l.target WHERE l.kind='id' UNION SELECT track,sequence FROM links l JOIN lead_facts f ON f.owner=? AND json_extract(f.body,'$.poolId')=l.target WHERE l.kind='pool' UNION SELECT track,sequence FROM links l JOIN lead_facts f ON f.owner=? AND json_extract(f.body,'$.sessionId')=l.target WHERE l.kind IN ('member','report') AND l.link=COALESCE(json_extract(f.body,'$.machineId')||':','')||l.target|| CASE WHEN l.kind='report' THEN '/'||json_extract(f.body,'$.assignment.id') ELSE '' END ), ranked AS (SELECT track,sequence,ROW_NUMBER() OVER(PARTITION BY track ORDER BY sequence DESC) AS position FROM matches) SELECT track,body FROM ranked JOIN lead_facts USING(sequence) WHERE position<=40 ORDER BY sequence DESC"
+    let owner = c.arg(2)
+    let rows = c.lead_sql(c.method(c.arg(1), "database", [])?, "all", sql, [c.lead_json(core.napi.js_list(c.env, links)?)?, owner, owner, owner])?
+    for row in folder_rows(c, rows)? {
+        let track = c.string(lead_string(c, c.get(row, "track")?)?)?
+        let _ = history_push(c, pages, track, c.lead_decode(c.arg(0), c.get(row, "body")?)?)?
+    }
+    pages
+}

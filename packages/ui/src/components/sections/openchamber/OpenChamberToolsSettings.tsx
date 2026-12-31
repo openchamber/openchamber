@@ -1,11 +1,15 @@
 import * as React from 'react';
+import { useVideoModel } from '@/hooks/useVideoModel';
 
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { SettingsChipGroup, SettingsControlGroup, SettingsNewBadge, SettingsSection } from '@/components/sections/shared/SettingsSection';
 import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
 import { Switch } from '@/components/ui/switch';
-import { Checkbox } from '@/components/ui/checkbox';
+import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { shouldDismissDropdown } from '@/components/ui/dropdown-navigation';
+import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
 import {
   Select,
   SelectContent,
@@ -19,11 +23,13 @@ import { loadGuestCatalog } from '@/lib/guests/load-catalog';
 import { useGuestsStore } from '@/lib/guests/store';
 import { opencodeClient } from '@/lib/opencode/client';
 import { updateDesktopSettings } from '@/lib/persistence';
+import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { useAgentMemoryStore } from '@/stores/useAgentMemoryStore';
 import { parseModelIdentifier } from '@/lib/modelIdentifier';
 import { useUIStore } from '@/stores/useUIStore';
 import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
 import { useManagedByText } from '@/hooks/useManagedByText';
+import { cn } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
 import { isDesktopShell } from '@/lib/desktop';
 
@@ -48,23 +54,34 @@ const TOOL_OPTION_TRIGGER_CLASS = 'ms-auto w-auto min-w-0 max-w-[16rem]';
 const ToolRow: React.FC<ToolRowProps> = ({ icon, title, summary, ariaLabel, checked, onChange, settingsItem, children, reveals = [], managedBy = null }) => (
   <div className="py-2">
     <div data-settings-item={settingsItem} className="flex items-start gap-3">
+      <Switch
+        checked={checked}
+        onCheckedChange={onChange}
+        disabled={managedBy !== null}
+        aria-label={ariaLabel}
+        className="mt-0.5 data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50"
+      />
       <Icon name={icon} className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1.5">
-          <div className="min-w-0 truncate typography-ui-label text-foreground">{title}</div>
+          <div
+            className={cn('min-w-0 truncate typography-ui-label text-foreground', managedBy === null && 'cursor-pointer')}
+            onClick={managedBy === null ? () => onChange(!checked) : undefined}
+          >
+            {title}
+          </div>
           <SettingsNewBadge items={checked ? [settingsItem] : [settingsItem, ...reveals]} />
         </div>
         <p className="typography-meta text-muted-foreground">{summary}</p>
         {managedBy ? <p className="typography-meta text-muted-foreground">{managedBy}</p> : null}
       </div>
-      <Switch checked={checked} onCheckedChange={onChange} disabled={managedBy !== null} aria-label={ariaLabel} className="mt-0.5" />
     </div>
     {children}
   </div>
 );
 
 const ToolOption: React.FC<{ settingsItem: string; label: string; info?: string; children: React.ReactNode }> = ({ settingsItem, label, info, children }) => (
-  <div data-settings-item={settingsItem} className="mt-2 flex min-w-0 items-center gap-2 ps-7">
+  <div data-settings-item={settingsItem} className="mt-2 flex min-w-0 items-center gap-2 ps-[4.25rem] pointer-coarse:ps-[4.75rem]">
     <span className="truncate typography-meta text-muted-foreground">{label}</span>
     <SettingsNewBadge items={[settingsItem]} />
     {info ? <SettingsInfoHint>{info}</SettingsInfoHint> : null}
@@ -72,7 +89,59 @@ const ToolOption: React.FC<{ settingsItem: string; label: string; info?: string;
   </div>
 );
 
+function VideoModelField() {
+  const { t } = useI18n();
+  const [open, setOpen] = React.useState(false);
+  const { config, models, saving, choose } = useVideoModel();
+  const select = (value: string | null) => {
+    setOpen(false);
+    void choose(value);
+  };
+  const label = t('settings.openchamber.tools.videoModel.label');
+  const selected = models?.find(item => item.value === config?.model);
+  const placeholder = config === null || models === null ? t('settings.openchamber.tools.imageModel.loadFailed')
+    : !config || !models ? t('common.loading')
+    : config.disabled ? t('common.unavailable')
+    : !models.length ? t('settings.openchamber.tools.videoModel.empty') : t('chat.modelControls.default');
+  return (
+    <div data-settings-item="sessions.agent-video-model" className="flex min-w-0 items-center gap-3 py-2">
+      <Icon name="file-video" className="size-4 shrink-0 text-muted-foreground" />
+      <span className="typography-ui-label">{label}</span>
+      <DropdownMenu open={open} onOpenChange={setOpen}>
+        <DropdownMenuTrigger asChild>
+          <button type="button" aria-label={label} className={dropdownTriggerVariants({ className: TOOL_OPTION_TRIGGER_CLASS })}
+            disabled={!config || config.disabled || saving || (!models?.length && !config.model)}>
+            <span className="truncate">{selected?.name ?? (config?.model
+              ? t('settings.openchamber.tools.imageModel.unavailable', { model: config.model }) : placeholder)}</span>
+            <Icon name="arrow-down-s" className="size-4 shrink-0" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent portalToBody align="end" className="flex max-h-[min(var(--available-height),24rem)] w-[min(23rem,var(--available-width))] flex-col overflow-hidden p-0">
+          <Command onKeyDown={event => { if (!shouldDismissDropdown(event)) event.stopPropagation(); }}>
+            <CommandInput autoFocus placeholder={t('chat.modelControls.searchModels')} />
+            <CommandList>
+              <CommandEmpty>{t('multirun.modelMultiSelect.search.noResults')}</CommandEmpty>
+              <CommandItem onSelect={() => select(null)}>
+                {t('chat.modelControls.default')}
+                {!config?.model && <Icon name="check" className="ms-auto size-4" />}
+              </CommandItem>
+              {models?.map(item => (
+                <CommandItem key={item.value} value={`${item.name} ${item.value}`} onSelect={() => select(item.value)}>
+                  <span className="truncate">{item.name}</span>
+                  <span className="truncate text-muted-foreground">{item.providerID}</span>
+                  {selected === item && <Icon name="check" className="ms-auto size-4" />}
+                </CommandItem>
+              ))}
+            </CommandList>
+          </Command>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+}
+
 export const OpenChamberToolsSettings: React.FC = () => {
+  const runtime = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
   const { t } = useI18n();
   const agentControlToolEnabled = useUIStore((state) => state.agentControlToolEnabled);
   const setAgentControlToolEnabled = useUIStore((state) => state.setAgentControlToolEnabled);
@@ -175,7 +244,7 @@ export const OpenChamberToolsSettings: React.FC = () => {
   const [imageModels, setImageModels] = React.useState<{ status: 'loading' | 'failed' } | { status: 'ready'; models: Array<{ value: string; name: string; providerID: string }> }>({ status: 'loading' });
   React.useEffect(() => {
     let cancelled = false;
-    opencodeClient.listImageModels().then(
+    opencodeClient.listMediaModels('image').then(
       (models) => { if (!cancelled) setImageModels({ status: 'ready', models }); },
       () => { if (!cancelled) setImageModels({ status: 'failed' }); },
     );
@@ -272,7 +341,7 @@ export const OpenChamberToolsSettings: React.FC = () => {
             managedBy={workflowPolicy.enabled ? null : managedBy}
           >
             {agentWorkflowToolEnabled ? (
-              <div data-settings-item="sessions.agent-workflow-auto-approve" className="mt-2 flex min-w-0 items-center gap-2 ps-7">
+              <div data-settings-item="sessions.agent-workflow-auto-approve" className="mt-2 flex min-w-0 items-center gap-2 ps-[4.25rem] pointer-coarse:ps-[4.75rem]">
                 <span className="truncate typography-meta text-muted-foreground">
                   {t('settings.openchamber.tools.workflowAutoApprove.label')}
                 </span>
@@ -347,19 +416,18 @@ export const OpenChamberToolsSettings: React.FC = () => {
             </ToolOption>
           ) : null}
           {agentWebToolEnabled && isDesktopShell() ? (
-            <div data-settings-item="sessions.agent-browser-logins" className="mt-2 flex min-w-0 items-center gap-2 ps-7">
-              <Checkbox
+            <div data-settings-item="sessions.agent-browser-logins" className="mt-2 flex min-w-0 items-center gap-2 ps-[4.25rem] pointer-coarse:ps-[4.75rem]">
+              <Switch
                 checked={agentBrowserSharesLogins}
-                onChange={setAgentBrowserSharesLogins}
-                ariaLabel={t('settings.openchamber.tools.agentBrowserLogins.label')}
+                onCheckedChange={setAgentBrowserSharesLogins}
+                aria-label={t('settings.openchamber.tools.agentBrowserLogins.label')}
               />
-              <button
-                type="button"
-                className="truncate typography-meta text-muted-foreground"
+              <span
+                className="cursor-pointer truncate typography-meta text-muted-foreground"
                 onClick={() => setAgentBrowserSharesLogins(!agentBrowserSharesLogins)}
               >
                 {t('settings.openchamber.tools.agentBrowserLogins.label')}
-              </button>
+              </span>
               <SettingsNewBadge items={['sessions.agent-browser-logins']} />
               <SettingsInfoHint>{t('settings.openchamber.tools.agentBrowserLogins.info')}</SettingsInfoHint>
             </div>
@@ -449,6 +517,7 @@ export const OpenChamberToolsSettings: React.FC = () => {
             </ToolOption>
           ) : null}
         </ToolRow>
+        <VideoModelField key={runtime} />
         <ToolRow
           icon="shield-keyhole"
           settingsItem="sessions.agent-secret-tool"
@@ -482,19 +551,18 @@ export const OpenChamberToolsSettings: React.FC = () => {
             ariaLabel={t('settings.openchamber.tools.field.agentMemoryToolAria')}
           >
             {agentMemoryToolEnabled ? (
-              <div data-settings-item="sessions.agent-memory-dreaming" className="mt-2 flex min-w-0 items-center gap-2 ps-7">
-                <Checkbox
+              <div data-settings-item="sessions.agent-memory-dreaming" className="mt-2 flex min-w-0 items-center gap-2 ps-[4.25rem] pointer-coarse:ps-[4.75rem]">
+                <Switch
                   checked={agentMemoryDreamingEnabled}
-                  onChange={handleDreamingChange}
-                  ariaLabel={t('settings.openchamber.tools.dreaming.aria')}
+                  onCheckedChange={handleDreamingChange}
+                  aria-label={t('settings.openchamber.tools.dreaming.aria')}
                 />
-                <button
-                  type="button"
-                  className="truncate typography-meta text-muted-foreground"
+                <span
+                  className="cursor-pointer truncate typography-meta text-muted-foreground"
                   onClick={() => handleDreamingChange(!agentMemoryDreamingEnabled)}
                 >
                   {t('settings.openchamber.tools.dreaming.label')}
-                </button>
+                </span>
                 <SettingsNewBadge items={['sessions.agent-memory-dreaming', 'sessions.agent-memory-dreaming-model']} />
                 <SettingsInfoHint>{t('settings.openchamber.tools.dreaming.info')}</SettingsInfoHint>
                 <div data-settings-item="sessions.agent-memory-dreaming-model" className="ms-auto flex min-w-0 items-center gap-2">

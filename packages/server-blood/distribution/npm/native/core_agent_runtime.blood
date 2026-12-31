@@ -1,0 +1,136 @@
+namespace core
+
+priv fn agent_result(c: Call, version: u64, action: u64, ok: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    c.set(result, "schemaVersion", version)?
+    c.set(result, "ok", c.boolean(ok))?
+    c.set(result, "action", if core.napi.js_truthy(c.env, action)? { action } else { c.string("unknown")? })?
+    result
+}
+
+priv fn agent_failure(c: Call, version: u64, action: u64, message: u64, usage: bool, fields: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = agent_result(c, version, action, false)?
+    if !missing_value(c, fields)? && work_on(c, fields, "partial")? {
+        let data = c.object()?
+        for key in ["partial", "partialAction", "sessionId", "directory"] { c.set(data, key, c.get(fields, key)?)? }
+        c.set(result, "data", data)?
+    }
+    let error = c.object()?
+    c.set(error, "message", message)?
+    let code = event_field(c, fields, "code")?
+    if core.napi.js_type(c.env, code)? is .Text { c.set(error, "code", code)? }
+    c.set(error, "kind", c.string(if usage { "usage" } else { "runtime" })?)?
+    c.set(result, "error", error)?
+    result
+}
+
+pub fn core_agent_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let call = c.arg(1)
+    let action = c.get(call, "action")?
+    if input_has(c, call, "message")? {
+        let fields = c.get(call, "fields")?
+        let status = c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [event_field(c, fields, "statusCode")?])?
+        let n = core.napi.js_f64(c.env, status)?
+        return agent_failure(c, c.arg(0), action, c.get(call, "message")?, n >= 400.0 && n < 499.0, fields)?
+    }
+    let result = agent_result(c, c.arg(0), action, true)?
+    if input_has(c, call, "data")? { c.set(result, "data", c.get(call, "data")?)? }
+    if core.napi.js_truthy(c.env, c.get(call, "note")?)? { c.set(result, "note", c.get(call, "note")?)? }
+    result
+}
+
+priv fn agent_validation(c: Call, api: u64, action: u64, input: u64, names: u64, tool: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let target = c.get(input, "target")?
+    if core.napi.js_truthy(c.env, target)? && work_on(c, c.method(c.get(api, "automaticTarget")?, "safeParse", [target])?, "success")? {
+        return c.get(api, "automaticTargetError")?
+    }
+    for key in ["agentOnlyUsageError", "leadFieldError"] {
+        let issue = c.method(api, key, [action, input])?
+        if !missing_value(c, issue)? { return issue }
+    }
+    let shared = c.undefined()
+    let catalog = c.get(api, "catalog")?
+    for key in ["control", "schedule", "web", "memory", "knowledge", "secret", "terminal", "actions", "workflow"] {
+        let row = c.get(catalog, key)?
+        if core.napi.js_same(c.env, c.get(row, "name")?, tool)? {
+            shared = folder_object(c, "keys", [c.get(row, "fields")?])?
+            break
+        }
+    }
+    let issue = c.method(api, "unknownParameterError", [input, names, c.get(api, "nested")?, action, c.get(api, "guards")?, shared])?
+    if !missing_value(c, issue)? { return issue }
+    for key in ["all", "schedule", "memory", "knowledge", "notify", "render", "image", "workflow", "secret"] {
+        let fields = if key == "all" { c.get(api, "all")? } else { c.get(c.get(catalog, key)?, "fields")? }
+        for field in folder_keys(c, fields)? {
+            let name = c.text(field)?
+            let value = c.get(input, name)?
+            if core.napi.js_type(c.env, value)? is .Undefined { continue }
+            if core.napi.js_type(c.env, value)? is .Bool { continue }
+            let kind = c.get(c.get(fields, name)?, "type")?
+            if core.napi.js_is_array(c.env, kind)? { kind = core.napi.js_at(c.env, kind, 0)? }
+            if core.napi.js_is(c.env, kind, "boolean")? { return c.string("$name must be a boolean")? }
+        }
+    }
+    c.null()
+}
+
+pub fn core_agent_prepare(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.arg(0)
+    let payload = c.arg(1)
+    let version = c.get(api, "version")?
+    let read = c.method(api, "readAgentCall", [c.get(payload, "input")?])?
+    let tool = c.method(api, "trim", [c.get(payload, "tool")?])?
+    let requested = c.get(read, "requested")?
+    let resolution = c.method(api, "resolve", [requested, tool])?
+    if input_has(c, resolution, "error")? {
+        return agent_failure(c, version, requested, c.get(resolution, "error")?, true, c.null())?
+    }
+    let action = c.get(resolution, "action")?
+    let name = c.text(action)?
+    let names = c.method(c.get(api, "parameters")?, "get", [action])?
+    if missing_value(c, names)? { return agent_failure(c, version, action, c.string("Unsupported OpenChamber action: $name")?, true, c.null())? }
+    let accepted = c.method(api, "acceptInput", [action, c.get(read, "given")?])?
+    let input = delta_copy(c, c.get(accepted, "input")?)?
+    c.set(input, "action", action)?
+    let fence = c.null()
+    if name.starts_with("squad.") || (name == "report.send" && core.napi.js_same(c.env, tool, c.get(api, "report")?)?) {
+        fence = c.method(api, "trim", [c.get(payload, "poolFence")?])?
+    }
+    if name == "report.send" && !missing_value(c, fence)? { names = c.get(api, "workerFields")? }
+    else if name == "wait.start" && core.napi.js_is(c.env, c.method(api, "trim", [c.get(input, "source")?])?, "pr")? {
+        names = c.method(names, "concat", [c.string("url")?])?
+    }
+    let issue = agent_validation(c, api, action, input, names, tool)?
+    if !missing_value(c, issue)? { return agent_failure(c, version, action, issue, true, c.null())? }
+    if !core.napi.js_truthy(c.env, c.arg(2))? {
+        return agent_failure(c, version, action, c.string("OpenChamber control service is unavailable")?, false, c.null())?
+    }
+    let request = c.object()?
+    c.set(request, "input", input)?
+    c.set(request, "action", action)?
+    c.set(request, "note", c.get(accepted, "note")?)?
+    c.set(request, "fence", fence)?
+    c.set(request, "session", c.method(api, "trim", [c.get(payload, "sessionID")?])?)?
+    c.set(request, "project", c.boolean(lead_contains(c, c.get(api, "projects")?, action)?))?
+    if !lead_contains(c, c.get(api, "knowledge")?, action)? && !name.starts_with("secret.") && name != "workflow.advance" && !core_has(c, input, "roundPlan")? {
+        let directory = c.method(api, "trim", [c.get(payload, "contextDirectory")?])?
+        if !missing_value(c, directory)? { c.set(request, "directory", directory)? }
+    }
+    request
+}
+
+pub fn core_agent_event(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let event = c.arg(0)
+    let data = c.get(event, "properties")?
+    let id = c.call(c.arg(1), c.undefined(), [c.get(data, "sessionID")?])?
+    if missing_value(c, id)? { return c.undefined() }
+    let kind = c.text(c.get(event, "type")?)?
+    if kind == "session.idle" && work_on(c, data, "aborted")? { let _ = c.call(c.arg(2), c.undefined(), [id])? }
+    if (kind == "session.idle" || kind == "session.error") && !missing_value(c, c.arg(3))? {
+        let _ = c.call(c.arg(3), c.undefined(), [id])?
+    }
+    if (kind == "session.archived" || kind == "session.deleted") && !missing_value(c, c.arg(4))? {
+        let _ = c.method(c.arg(4), "stopSessionRuns", [id])?
+    }
+    c.undefined()
+}

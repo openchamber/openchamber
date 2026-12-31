@@ -1,0 +1,261 @@
+namespace ocrouting
+
+@derive(Copy)
+pub enum Error { InvalidBody, InvalidConfig, NoFallback, NotAuto, Stale }
+
+pub struct Model {
+    pub provider: str
+    pub id: str
+    pub variant: str = ""
+}
+
+pub struct CatalogEntry {
+    pub provider: str
+    pub id: str
+    pub variants: Vec<str> = []
+}
+
+pub struct Context {
+    pub available: bool = false
+    pub turns: Vec<Turn> = []
+    pub last: Option<Model> = .None
+    pub idle_ms: u64 = 0
+    pub session_warm: bool = false
+    pub warming_ms: u64 = 0
+    pub catalog: Vec<CatalogEntry> = []
+    pub current_agent: Option<str> = .None
+}
+
+priv struct Routed {
+    agent: str
+    previous: str
+}
+
+pub struct Router {
+    marks: Map<str, u64>
+    agents: Map<str, Routed>
+    revision: u64 = 0
+}
+
+pub fn Router.new() -> Router {
+    Router { marks: Map.new(), agents: Map.new() }
+}
+
+priv fn parse(body: str) -> std.json.Value fails { Error } {
+    std.json.decode<std.json.Value>(body) catch { std.json.Bad { .. } => fail .InvalidBody }
+}
+
+// Validate the full wire body iteratively. Only routing fields need owned
+// values: opaque metadata can nest beyond the recursive Value decoder's limit.
+priv fn prompt(body: str) -> std.json.Value fails { Error } {
+    let doc = std.json.Doc.parse_with(body, std.json.ParseOptions { max_depth: body.len() }) ?? fail .InvalidBody
+    let root = doc.root()
+    let result = std.json.object()
+    for key in ["agent", "answer", "name", "text", "files"] {
+        let .Some(entry) = root.get(key) else { continue }
+        let value = std.json.Value.parse_bytes(entry.raw_bytes()) ?? fail .InvalidBody
+        result.push(key, value)
+    }
+    result.finish()
+}
+
+pub fn create(body: str) -> str fails { Error } {
+    let doc = parse(body)?
+    if !sentinel(field(doc, "model")) { return body.clone() }
+    let result = std.json.object()
+    for key in names(doc) {
+        if key != "model" { result.push(key, field(doc, key)) }
+    }
+    std.json.encode(result.finish())
+}
+
+pub fn Router.note(mut r: Router, id: str, body: str) -> bool fails { Error } {
+    let auto = sentinel(field(parse(body)?, "model"))
+    if id.is_empty() { return false }
+    let _ = r.marks.shift_remove(id)
+    if !auto {
+        let _ = r.agents.shift_remove(id)
+        return false
+    }
+    r.revision += 1
+    r.marks.insert(id.clone(), r.revision)
+    if r.marks.len() > 1000 {
+        let oldest = r.marks.keys_view()[0].clone()
+        let _ = r.marks.shift_remove(oldest)
+    }
+    true
+}
+
+pub fn Router.auto(r: Router, id: str) -> bool { r.marks.contains(id) }
+
+pub struct Attempt {
+    session: str
+    revision: u64
+    config: Config
+    context: Context
+    composer: str
+    request: Option<str>
+}
+
+pub fn Router.begin(r: Router, id: str, body: str, stored: str, context: Context) -> Attempt fails { Error } {
+    let .Some(revision) = r.marks.lookup(id) else { fail .NotAuto }
+    let doc = prompt(body)?
+    let policy = config(stored)?
+    let request: Option<str> = if context.available && policy.enabled && policy.categories.len() >= 2 {
+        .Some(question_for(policy.categories, context.turns, doc))
+    } else { .None }
+    Attempt {
+        session: id.clone(), revision: revision, config: policy, context: context.clone(),
+        composer: trim(text(doc, "agent")), request: request,
+    }
+}
+
+pub fn Attempt.question(a: Attempt) -> Option<str> { a.request.clone() }
+
+pub struct Selection {
+    pub model: Model
+    pub agent: str
+    pub category_agent: str = ""
+    pub category: str = ""
+    pub held_from: str = ""
+    pub reason: str
+    pub confidence: f64 = 0.0
+}
+
+pub fn Selection.model_body(s: Selection) -> str {
+    let model = std.json.object()
+    model.push("providerID", .Str(s.model.provider.clone()))
+    model.push("id", .Str(s.model.id.clone()))
+    if !s.model.variant.is_empty() { model.push("variant", .Str(s.model.variant.clone())) }
+    "{\"model\":${std.json.encode(model.finish())}}"
+}
+
+pub fn Selection.agent_body(s: Selection) -> Option<str> {
+    if s.agent.is_empty() { return .None }
+    .Some("{\"agent\":${std.json.encode(s.agent)}}")
+}
+
+priv fn same(a: Model, b: Model) -> bool { a.provider == b.provider && a.id == b.id }
+
+priv fn effective(c: Category, composer: str) -> str {
+    if c.agent.is_empty() { composer.clone() } else { c.agent.clone() }
+}
+
+priv fn cache_choice(a: Attempt, chosen: Category, composer: str) -> Category {
+    let .Some(last) = a.context.last else { return chosen.clone() }
+    if !a.config.preserve || chosen.rank == 0 || same(chosen.model, last) { return chosen.clone() }
+    let idle = a.context.idle_ms
+    if idle >= 300000 && !a.context.session_warm && idle - 300000 >= a.context.warming_ms { return chosen.clone() }
+    let best = chosen.clone()
+    for c in a.config.categories {
+        if c.rank > best.rank && same(c.model, last) && effective(c, composer) == effective(chosen, composer) {
+            best = c.clone()
+        }
+    }
+    best
+}
+
+priv fn decide(a: Attempt, reply: Option<str>, composer: str) -> Selection {
+    let result = Selection { model: a.config.fallback.clone(), agent: a.composer.clone(), reason: "not-ready" }
+    if a.request.is_none() { return result }
+    result.reason = "error"
+    let .Some(raw) = reply else { return result }
+    let doc = std.json.decode<std.json.Value>(raw) ?? .Null
+    let answers = field(doc, "answers")
+    if !answers.is_object() { return result }
+    result.reason = "unknown-category"
+    let answer = field(answers, "category")
+    let .Some(choice) = field(answer, "choice").as_str() else { return result }
+    let .Some(confidence) = field(answer, "confidence").as_f64() else { return result }
+    result.confidence = confidence
+    for c in a.config.categories {
+        if c.id != choice { continue }
+        if confidence < a.config.minimum {
+            result.reason = "low-confidence"
+            return result
+        }
+        let chosen = cache_choice(a, c, composer)
+        result.reason = "routed"
+        result.category = chosen.id.clone()
+        if chosen.id != choice { result.held_from = choice.clone() }
+        result.model = chosen.model.clone()
+        result.category_agent = chosen.agent.clone()
+        if !chosen.agent.is_empty() { result.agent = chosen.agent.clone() }
+        break
+    }
+    result
+}
+
+priv fn restore(mut r: Router, a: Attempt, mut result: Selection) {
+    let .Some(current) = a.context.current_agent else { return }
+    let old = r.agents.lookup(a.session)
+    let previous = current.clone()
+    if old is .Some(saved) {
+        if saved.agent == current {
+            previous = saved.previous.clone()
+            if result.category_agent.is_empty() && (a.composer.is_empty() || a.composer == current) {
+                result.agent = previous.clone()
+                return
+            }
+        }
+    }
+    let _ = r.agents.shift_remove(a.session)
+    if result.category_agent.is_empty() || previous.is_empty() || previous == result.category_agent { return }
+    r.agents.insert(a.session.clone(), Routed { agent: result.category_agent.clone(), previous: previous })
+    if r.agents.len() > 1000 {
+        let oldest = r.agents.keys_view()[0].clone()
+        let _ = r.agents.shift_remove(oldest)
+    }
+}
+
+pub fn Router.finish(mut r: Router, move a: Attempt, reply: Option<str>) -> Selection fails { Error } {
+    if r.marks.lookup(a.session) != .Some(a.revision) { fail .Stale }
+    let composer = a.composer.clone()
+    if r.agents.lookup(a.session) is .Some(old) {
+        if old.agent == composer { composer = old.previous.clone() }
+    }
+    let result = decide(a, reply, composer)
+    if !result.model.variant.is_empty() {
+        for entry in a.context.catalog {
+            if entry.provider == result.model.provider && entry.id == result.model.id {
+                if !entry.variants.contains(result.model.variant) { result.model.variant = "" }
+                break
+            }
+        }
+    }
+    restore(mut r, a, mut result)
+    result
+}
+
+pub fn Router.route(mut r: Router, move a: Attempt, ask: (str) -> Option<str>) -> Selection fails { Error } {
+    let reply: Option<str> = if a.request is .Some(q) { ask(q) } else { .None }
+    r.finish(move a, reply)?
+}
+
+pub enum Step { ModelSwitch(str), AgentSwitch(str), Forward, Stop }
+
+pub struct Send {
+    model: Option<str>
+    agent: Option<str>
+    done: bool = false
+}
+
+pub fn Selection.send(s: Selection) -> Send {
+    Send { model: .Some(s.model_body()), agent: s.agent_body() }
+}
+
+/// Start with true, then pass the success of the preceding operation.
+pub fn Send.next(mut send: Send, ok: bool) -> Step {
+    if !ok || send.done {
+        send.done = true
+        return .Stop
+    }
+    if std.mem.replace(mut send.model, .None) is .Some(body) {
+        return .ModelSwitch(body)
+    }
+    if std.mem.replace(mut send.agent, .None) is .Some(body) {
+        return .AgentSwitch(body)
+    }
+    send.done = true
+    .Forward
+}

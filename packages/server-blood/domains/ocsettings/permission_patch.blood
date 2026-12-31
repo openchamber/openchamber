@@ -1,0 +1,216 @@
+namespace ocsettings
+
+priv const POLICY: str = "permissionAutoAccept"
+priv const SETTINGS: str = "settings.json"
+priv const SETTINGS_LOCK: str = "settings.json.lock"
+priv const SETTINGS_LIMIT: u64 = 16777216
+
+@derive(Copy)
+priv struct Refused {}
+
+priv fn unique_fields(value: std.json.Value) -> bool {
+    if !value.is_object() { return false }
+    let seen = Set.new<str>()
+    for k in keys_of(value) {
+        if !seen.insert(k.clone()) { return false }
+    }
+    true
+}
+
+// Match storedPolicySchema before Stored.load. A single empty key invalidates
+// the whole record; Zod excludes __proto__ and maps bad values to null.
+priv fn stored_policy(current: std.json.Value) -> std.json.Value fails { Refused } {
+    let sessions = field(current, "sessions")
+    if !unique_fields(current) || (sessions.is_object() && !unique_fields(sessions)) { fail Refused {} }
+    let modes = std.json.object()
+    if sessions.get_view("").is_none() {
+        for id in keys_of(sessions) {
+            if id == "__proto__" { continue }
+            let value = field(sessions, id)
+            let valid_mode = choices("permissionDefaultMode").split(" ").contains(value.as_str() ?? "")
+            modes.push(id, if value.is_bool() || valid_mode { value } else { .Null })
+        }
+    }
+    let item = std.json.object()
+    item.push("sessions", modes.finish())
+    item.push("revision", std.json.Value.from_u64(version(current, "revision")))
+    item.finish()
+}
+
+// Stored.pending() normalizes legacy booleans and removes migrated entries.
+// It cannot create a session or change an existing string mode.
+priv fn checked_policy(current: std.json.Value, expected: std.json.Value, pending: str, safety: bool) -> std.json.Value fails { Refused } {
+    if pending.len() > SETTINGS_LIMIT || stored_policy(current)? != expected { fail Refused {} }
+    let old = field(expected, "sessions")
+    if old.len() == 0 { fail Refused {} }
+    let revision = field(expected, "revision").as_u64() ?? fail Refused {}
+    if revision >= 9007199254740991 { fail Refused {} }
+    let patch = std.json.Doc.parse_with(pending, std.json.ParseOptions { surrogates: .Reject }) ?? fail Refused {}
+    let root = patch.to_value()
+    let policy = field(root, POLICY)
+    let sessions = field(policy, "sessions")
+    if !root.is_object() || root.len() != 1 || !policy.is_object() || policy.len() != 2 ||
+        field(policy, "revision").as_u64() != .Some(revision + 1) || !unique_fields(sessions) { fail Refused {} }
+    for id in keys_of(sessions) {
+        let previous = field(old, id)
+        let mode = text(sessions, id)
+        if id.is_empty() || mode.is_empty() { fail Refused {} }
+        let allowed = if previous is .Bool(enabled) {
+            if !enabled { "ask" } else if safety { "safety" } else { "auto" }
+        } else { previous.as_str() ?? "" }
+        if allowed != mode { fail Refused {} }
+    }
+    policy
+}
+
+priv struct PolicySpan {
+    value: std.json.Value
+    start: u64
+    end: u64
+}
+
+priv fn policy_span(source: str, selected: str = POLICY) -> Option<PolicySpan> fails { Refused } {
+    let bom: u64 = if source.starts_with("\u{feff}") { 3 } else { 0 }
+    let bytes = source[bom..source.len()].clone()
+    let doc = std.json.Doc.parse_with(bytes, std.json.ParseOptions { max_depth: 1024 }) ?? fail Refused {}
+    if !valid_document(doc.to_value(), false) { fail Refused {} }
+    let root = doc.root()
+    let fields = root.fields()
+    let delimiter = std.json.skip_ws(bytes, 0)
+    let result: Option<PolicySpan> = .None
+    while fields.next(root) is .Some(entry) {
+        let start = std.json.skip_ws(bytes, delimiter + 1)
+        let .Some(span) = std.json.scan_string_span(bytes, start, .Replace) else { fail Refused {} }
+        let colon = std.json.skip_ws(bytes, span.end)
+        let offset = std.json.skip_ws(bytes, colon + 1)
+        let raw = entry.value.raw_bytes()
+        let end = offset + raw.len()
+        delimiter = std.json.skip_ws(bytes, end)
+        if !entry.key_eq(selected) { continue }
+        if result.is_some() { fail Refused {} }
+        let policy = std.json.Doc.parse_bytes_with(raw, std.json.ParseOptions { surrogates: .Reject }) ?? fail Refused {}
+        result = .Some(PolicySpan { value: policy.to_value(), start: bom + offset, end: bom + end })
+    }
+    result
+}
+
+// Splice only the value. Re-encoding the full document would rewrite unknown
+// keys, large numbers, unpaired UTF-16 escapes and the user's formatting.
+priv fn permission_edit(source: str, expected: std.json.Value, pending: str, safety: bool) -> str fails { Refused } {
+    let .Some(span) = policy_span(source)? else { fail Refused {} }
+    let next = checked_policy(span.value, expected, pending, safety)?
+    let result = source[0..span.start].clone()
+    result.push(next.encode())
+    result.push(source[span.end..source.len()])
+    if result.len() > SETTINGS_LIMIT { fail Refused {} }
+    result
+}
+
+/// Never derive grants from the display snapshot or its last valid cache.
+pub fn Reader.permission_source(reader: Reader, dev: u64, inode: u64) -> Option<std.json.Value> needs { std.os.Libc } {
+    let dir = profile_dir(reader.directory, dev, inode) ?? return .None
+    defer dir.close_quiet()
+    let source = read_instance(dir) catch {
+        std.os.Errno { code } => {
+            if code == std.os.ENOENT { return .Some(.Null) }
+            return .None
+        },
+        Refused {} => return .None,
+    }
+    let span = policy_span(source.data) ?? return .None
+    let .Some(policy) = span else { return .Some(.Null) }
+    (try stored_policy(policy.value)).ok()
+}
+
+priv fn profile_dir(path: str, dev: u64, inode: u64) -> std.os.DirFd needs { std.os.Libc } fails { Refused, std.os.Errno } {
+    if !ocdirlock.below_root(path) { fail Refused {} }
+    let dir = ocdirlock.descend(path)?
+    errdefer dir.close_quiet()
+    let st = dir.fstatat(".", std.os.AT_SYMLINK_NOFOLLOW)?
+    if std.sys.stat_dev(st) != dev || std.sys.stat_ino(st) != inode || !ocdirlock.numbered(st) ||
+        !ocdirlock.exclusive_mode(dir.borrow(), st, 0o700) { fail Refused {} }
+    dir
+}
+
+priv struct Source {
+    st: std.sys.CStat
+    data: str
+}
+
+priv fn read_instance(dir: std.os.DirFd, name: str = SETTINGS) -> Source needs { std.os.Libc } fails { Refused, std.os.Errno } {
+    let flags = std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let fd = dir.open_at_bytes(std.bytes.of_str(name), flags, 0)?
+    defer std.os.close_quiet(move fd)
+    let st = fd.fstat()?
+    let meta = std.sys.stat_meta(st)
+    if meta.kind != .File || meta.len > SETTINGS_LIMIT || std.sys.stat_nlink(st) != 1 ||
+        !ocdirlock.owned(fd.borrow(), st, 0o7000) { fail Refused {} }
+    let bytes = std.bytes.Bytes.zeroed(meta.len + 1)
+    let n: u64 = 0
+    while n <= meta.len {
+        let got = fd.read(mut bytes.slice_mut(n, meta.len + 1))?
+        if got == 0 { break }
+        n += got
+    }
+    if n != meta.len { fail Refused {} }
+    let data = std.text.from_utf8_slice(bytes.view_of()[0..n]) ?? fail Refused {}
+    Source { st, data }
+}
+
+priv fn exclusive(dir: std.os.DirFd, name: str) -> std.os.Fd needs { std.os.Libc } fails { std.os.Errno } {
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+    dir.open_at_bytes(std.bytes.of_str(name), flags, 0o600)?
+}
+
+priv fn owned(dir: std.os.DirFd, name: str, fd: std.os.Fd) -> bool needs { std.os.Libc } {
+    let st = dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW) ?? return false
+    std.sys.stat_nlink(st) == 1 && ocdirlock.same(st, fd.fstat() ?? return false)
+}
+
+priv fn unlink_owned(dir: std.os.DirFd, name: str, fd: std.os.Fd) needs { std.os.Libc } {
+    if owned(dir, name, fd) { dir.unlink_at(name, 0) ?? () }
+}
+
+priv fn commit_patch(path: str, dev: u64, inode: u64, expected: std.json.Value, pending: str, safety: bool) -> std.json.Value
+    needs { std.sys.Fs, std.os.Libc } fails { Refused, std.os.Errno } {
+    let dir = profile_dir(path, dev, inode)?
+    defer dir.close_quiet()
+    let lock = exclusive(dir, SETTINGS_LOCK)?
+    defer std.os.close_quiet(move lock)
+    errdefer unlink_owned(dir, SETTINGS_LOCK, lock)
+    let (pid, nonce) = std.sys.Fs.temp_seed(SETTINGS)
+    let before = read_instance(dir)?
+    let next = permission_edit(before.data, expected, pending, safety)?
+    let temp = ".settings.json.$pid.$nonce.tmp"
+    let fd = exclusive(dir, temp)?
+    defer std.os.close_quiet(move fd)
+    errdefer unlink_owned(dir, temp, fd)
+    if std.sys.stat_gid(fd.fstat()?) != std.sys.stat_gid(before.st) { fail Refused {} }
+    std.os.write_all(fd, next)?
+    std.os.fchmod(fd.borrow().raw_fd(), (std.sys.stat_mode(before.st) & 0o777).to_u32())?
+    std.os.sync(fd)?
+    let check = profile_dir(path, dev, inode)?
+    defer check.close_quiet()
+    let latest = read_instance(dir)?
+    if !ocdirlock.same(before.st, latest.st) || before.data != latest.data || std.sys.stat_mode(before.st) != std.sys.stat_mode(latest.st) ||
+        std.sys.stat_gid(before.st) != std.sys.stat_gid(latest.st) || !owned(dir, temp, fd) || !owned(dir, SETTINGS_LOCK, lock) { fail Refused {} }
+    ocdirlock.rename_at(dir, temp, dir, SETTINGS)?
+    dir.sync()?
+    let current = profile_dir(path, dev, inode)?
+    defer current.close_quiet()
+    if !owned(current, SETTINGS, fd) || read_instance(current)?.data != next { fail Refused {} }
+    let start: u64 = if next.starts_with("\u{feff}") { 3 } else { 0 }
+    let parsed = std.json.Doc.parse_with(next[start..next.len()], std.json.ParseOptions { max_depth: 1024 }) ?? fail Refused {}
+    if !owned(dir, SETTINGS_LOCK, lock) { fail Refused {} }
+    dir.unlink_at(SETTINGS_LOCK, 0)?
+    parsed.to_value()
+}
+
+/// Run inside the profile's shared reader mutex. Only acknowledge Stored.pending()
+/// after true. On false reload from disk before planning another migration.
+pub fn Reader.permission_patch(mut reader: Reader, dev: u64, inode: u64, expected: std.json.Value, pending: str, safety: bool) -> bool
+    needs { std.sys.Fs, std.os.Libc } {
+    let updated = commit_patch(reader.directory, dev, inode, expected, pending, safety) ?? return false
+    reader.instance = updated
+    true
+}

@@ -1,10 +1,11 @@
 # Tool-use bench
 
-Checks whether an agent reaches OpenChamber's own tools (`openchamber`, `openchamber_memory`, `openchamber_schedule` and the rest) when it should. Most of them sit behind OpenCode's Code Mode (`packages/web/server/lib/agent-tool/DOCUMENTATION.md`), so a change to their descriptions, catalog lines or the session guidance is checked here. It also records what a session costs in context: the size of the first request of every run.
+Checks whether an agent reaches OpenChamber's own tools (`openchamber`, `openchamber_memory`, `openchamber_schedule` and the rest) when it should. It checks Code Mode calls and direct calls and records the size of the first request of every run.
 
 ## Run
 
 ```sh
+export OPENCHAMBER_HMR_BLOOD=/absolute/private/unpacked-package
 node scripts/tool-use-bench/bench.mjs run --models zai-coding-plan/glm-5.3-flash,openai/gpt-6.1-sol --samples 2
 node scripts/tool-use-bench/bench.mjs report ~/.cache/openchamber-tool-use-bench/<run>
 node scripts/tool-use-bench/bench.mjs regrade ~/.cache/openchamber-tool-use-bench/<run>
@@ -18,7 +19,7 @@ node scripts/tool-use-bench/bench.mjs regrade ~/.cache/openchamber-tool-use-benc
 
 ## What a run is
 
-- Each model gets an isolated OpenChamber server (`packages/web/server/index.js` from this checkout) with its own HOME, XDG folders and OpenChamber data folder, and the OpenCode binary of the installed app. No `OPENCODE_*`, `OPENCHAMBER_*` or `GIT_*` variable of your shell reaches it or the bench's git commands. The bench stops if the port is taken or the server sees any real session.
+- Each model gets an isolated Blood server with its own HOME, XDG folders and OpenChamber data folder under `~/.cache/openchamber/tool-use-bench`. It uses the unpacked package's OpenCode unless you set `OPENCODE_BINARY`. The bench stops if the port is taken or the server sees any real session.
 - Every OpenChamber tool except image generation is on. OpenCode gets two stand-in MCP servers from `fake-mcp.mjs`, 3000 and 60 tools, so the Code Mode catalog is as crowded as with a large API server connected.
 - The instance gets copies of your OpenCode credential rows for the providers under test, and the whole folder is deleted at the end.
 - Before each run the bench clears what the previous one saved (memory, todos, schedules), resets the demo project and removes extra worktrees and branches. A session is created on the model, synced with session knowledge as a real session is, and given the case's prompt. The run ends when the session goes idle, when the agent waits for the user (`asked`: a question, a page with `awaitAnswer`, a secret request), at the timeout, or after 2 minutes without any change. A run that stalls or ends in a provider error counts as an error and stays out of pass rates. Sessions the agent dispatched are interrupted.

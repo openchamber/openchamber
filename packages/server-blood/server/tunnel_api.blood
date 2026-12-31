@@ -1,0 +1,167 @@
+namespace server
+
+priv fn tunnel_active(owner: TunnelOwner, port: u16, ttl: TunnelTtl) -> str {
+    let active = tunnel_optional(owner.mode)
+    "\"url\":${std.json.encode(tunnel_optional(owner.url))},\"providerMetadata\":${owner.metadata},\"bootstrapExpiresAt\":${std.json.encode(owner.deadline)},\"policy\":\"tunnel-gated\",\"activeTunnelMode\":${std.json.encode(active)},\"activeSessions\":${remote_summary(owner)},\"localPort\":$port,\"ttlConfig\":${std.json.encode(ttl)}"
+}
+
+priv fn tunnel_status(owner: TunnelOwner, config: Access, port: u16, settings: std.json.Value, book: TunnelBook, provider: str) -> http.Response
+    needs { occapabilities.Idna, std.sys.Fs } {
+    let entries: Vec<TunnelSummary> = []
+    for row in book.entries { entries.push(TunnelSummary { id: row.id.clone(), name: row.name.clone(), hostname: row.hostname.clone() }) }
+    let has_token = !entries.is_empty() || !tunnel_first(settings,["managedRemoteTunnelToken","namedTunnelToken"]).is_empty()
+    let hostname = tunnel_optional(ocsettings.hostname(tunnel_first(settings,["managedRemoteTunnelHostname","namedTunnelHostname"])))
+    let active = !owner.url.is_empty()
+    let policy = if active { "" } else { "\"enterpriseMode\":${tunnel_enterprise(config)}," }
+    let mode = if active { owner.mode.clone() } else { std.text.ascii_lower_str(field_text(settings,"tunnelMode").trim()) }
+    if !"quick managed-remote managed-local serve funnel".split(" ").contains(mode) { mode = "quick" }
+    let common = tunnel_active(owner,port,tunnel_ttl(settings,.Null))
+    json(200,"{\"active\":$active,$policy\"mode\":\"$mode\",\"provider\":\"$provider\",\"hasBootstrapToken\":${!owner.bootstrap.is_empty()},\"hasManagedRemoteTunnelToken\":$has_token,\"managedRemoteTunnelHostname\":${std.json.encode(hostname)},\"managedRemoteTunnelPresets\":${std.json.encode(entries)},\"managedRemoteTunnelTokenPresetIds\":${std.json.encode(tunnel_ids(book))},$common}")
+}
+
+priv fn tunnel_validate(mut input: TunnelInput, body: std.json.Value, settings: std.json.Value, descriptor: std.json.Value) -> Option<http.Response> {
+    let intent = std.text.ascii_lower_str(field_text(body,"intent").trim())
+    let expected = field_text(descriptor,"intent")
+    if "private-network persistent-public ephemeral-public".split(" ").contains(intent) && intent != expected {
+        return .Some(tunnel_error(422,"validation_error","Tunnel intent '$intent' does not match mode '${input.mode}' (expected '$expected')"))
+    }
+    let allowed = std.json.decode<Vec<u64>>((descriptor.get("httpsPorts") ?? .Null).encode()) ?? []
+    let port = body.get("httpsPort") ?? .Null
+    if !port.is_null() && port.as_str() != .Some("") {
+        if allowed.is_empty() {
+            return .Some(tunnel_error(422,"validation_error","Provider '${input.provider}' does not take an HTTPS port"))
+        }
+        let value = std.num.parse_u64((port.as_str() ?? port.encode()).trim()) ?? 0
+        if !allowed.contains(value) { return .Some(tunnel_error(422,"validation_error","HTTPS port must be one of 443, 8443, 10000")) }
+        input.https = value
+    } else if port.is_null() {
+        let saved = (settings.get("tunnelHttpsPort") ?? .Null).as_u64() ?? 0
+        if allowed.contains(saved) { input.https = saved }
+    }
+    if input.mode == "managed-remote" {
+        if input.token.is_empty() { return .Some(tunnel_error(422,"validation_error","Managed remote tunnel token is required")) }
+        if input.host.is_empty() { return .Some(tunnel_error(422,"validation_error","Managed remote tunnel hostname is required")) }
+    }
+    .None
+}
+
+priv fn tunnel_request(req: http.Request, meta: http.RequestMeta, config: Access, home: str,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut owner: TunnelOwner) -> http.Response
+    needs { TunnelIO, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    if !call_live(pages,meta) { return problem(401,"Authentication required") }
+    let route = meta.route_id
+    let start = route == 1346
+    if route == 1340 { return json(200,tunnel_registry()) }
+    let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
+    if !owner.url.is_empty() && (TunnelIO.state(1) != 1 || tunnel_enterprise(config)) { tunnel_close(mut owner) }
+    if owner.deadline is .Some(limit) && now >= limit { owner.bootstrap = ""; owner.deadline = .None }
+    remote_prune(mut owner.links,now)
+    let invalidated = owner.links.visits.len()
+    let revoked: u64 = if owner.bootstrap.is_empty() { 0 } else { 1 }
+    if route == 1347 {
+        tunnel_close(mut owner)
+        return json(200,"{\"ok\":true,\"revokedBootstrapCount\":$revoked,\"invalidatedSessionCount\":$invalidated}")
+    }
+    if start && tunnel_enterprise(config) { return tunnel_blocked() }
+    if start && config.ui_password.is_empty() {
+        return tunnel_error(403,"ui_password_required","A UI password is required before starting a public tunnel. Restart OpenChamber with --ui-password.")
+    }
+    if !valid_profile(config) { return problem(503,"Private profile unavailable") }
+    let params = std.json.object()
+    let pairs = parameters(req) ?? return problem(400,"Invalid query")
+    for (key,value) in pairs { params.push(key,.Str(value.clone())) }
+    let query = params.finish()
+    let body = std.json.object().finish()
+    if !req.body_bytes().is_empty() {
+        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return problem(415,"Expected application/json")
+        }
+        body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400,"Invalid JSON")
+        if !body.is_object() || !answer_unique(body) { return problem(400,"Invalid JSON") }
+    }
+    let source = if start { body.clone() } else { query.clone() }
+    let file = agent_file("${config.profile.path}/settings.json") ?? return problem(503,"Settings unavailable")
+    let settings = std.json.Value.parse(file.raw ?? "{}") ?? return problem(503,"Settings unavailable")
+    let provider = if route == 1342 { "" } else { std.text.ascii_lower_str(field_text(source,"provider").trim()) }
+    if start && !provider.is_empty() && tunnel_modes(provider).is_empty() {
+        return tunnel_error(422,"provider_unsupported","Unsupported tunnel provider: $provider")
+    }
+    if provider.is_empty() && !start { provider = owner.provider.clone() }
+    if provider.is_empty() { provider = std.text.ascii_lower_str(field_text(settings,"tunnelProvider").trim()) }
+    if tunnel_modes(provider).is_empty() { provider = "cloudflare" }
+    if route == 1341 { return json(200,std.json.encode(tunnel_dependency(provider))) }
+    let book = tunnel_book(config.profile.path,now) ?? return problem(500,"Failed to read managed remote tunnel tokens")
+    if route == 1342 { return tunnel_status(owner,config,pages.with_mutex { mut p => p.diagnostic_port },settings,book,provider) }
+    let failed = json(500,r#"{"ok":false,"error":"Failed to save managed remote tunnel token"}"#)
+    if route == 1345 {
+        let next = TunnelPreset { id: field_text(body,"presetId").trim(), name: field_text(body,"presetName").trim(),
+            hostname: ocsettings.hostname(field_text(body,"managedRemoteTunnelHostname")), token: field_text(body,"managedRemoteTunnelToken").trim(), updatedAt: now }
+        if next.id.is_empty() || next.name.is_empty() || next.hostname.is_empty() || next.token.is_empty() {
+            return json(400,r#"{"ok":false,"error":"presetId, presetName, managedRemoteTunnelHostname and managedRemoteTunnelToken are required"}"#)
+        }
+        if !tunnel_save(mut book,next,config,meta,pages) { return failed }
+        return json(200,"{\"ok\":true,\"managedRemoteTunnelTokenPresetIds\":${std.json.encode(tunnel_ids(book))}}")
+    }
+    let mode = std.text.ascii_lower_str(field_text(source,"mode").trim())
+    if start && mode.is_empty() { mode = std.text.ascii_lower_str(field_text(settings,"tunnelMode").trim()) }
+    if start && mode.is_empty() { mode = "quick" }
+    if start && !"quick managed-remote managed-local serve funnel".split(" ").contains(mode) {
+        return tunnel_error(422,"mode_unsupported","Unsupported tunnel mode: $mode")
+    }
+    let descriptor = std.json.Value.Null
+    for row in tunnel_modes(provider) {
+        if field_text(row,"key") == mode { descriptor = row.clone() }
+    }
+    if !mode.is_empty() && descriptor.is_null() {
+        return tunnel_error(if start { 422 } else { 400 },"mode_unsupported","Provider '$provider' does not support mode '$mode'")
+    }
+    let input = TunnelInput { provider: provider.clone(), mode: mode.clone() }
+    for key in ["hostname","tunnelHostname","managedRemoteTunnelHostname"] {
+        input.host = ocsettings.hostname(field_text(source,key))
+        if !input.host.is_empty() { break }
+    }
+    if input.host.is_empty() { input.host = ocsettings.hostname(tunnel_first(settings,["managedRemoteTunnelHostname","namedTunnelHostname"])) }
+    let id = field_text(source,"managedRemoteTunnelPresetId").trim()
+    input.token = tunnel_token(body,settings,book,id,input.host)
+    let path = field_text(source,"configPath").trim()
+    if path.is_empty() { path = field_text(settings,"managedLocalTunnelConfigPath").trim() }
+    if (!path.is_empty() || (provider == "cloudflare" && (!start || mode == "managed-local"))) && !tunnel_config(mut input,home,path) {
+        return tunnel_error(if start { 422 } else { 400 },"validation_error","Config path must be within the home directory ($home). Got: ${input.path}")
+    }
+    if !start {
+        let fallback = !book.entries.is_empty() || field_text(query,"hasSavedManagedRemoteProfile") == "1"
+        for key in ["managedRemoteTunnelTokenProvided","tunnelTokenProvided","tokenProvided","managedRemoteTunnelHostnameProvided","tunnelHostnameProvided","hostnameProvided"] {
+            if (body.get(key) ?? .Null) == .Bool(true) { fallback = false }
+        }
+        return tunnel_doctor(tunnel_dependency(provider),input,fallback)
+    }
+    if tunnel_validate(mut input,body,settings,descriptor) is .Some(answer) { return answer }
+    if mode == "managed-remote" {
+        let name = field_text(body,"managedRemoteTunnelPresetName").trim()
+        let next = TunnelPreset { id: tunnel_optional(id) ?? input.host.clone(), name: tunnel_optional(name) ?? input.host.clone(),
+            hostname: input.host.clone(), token: input.token.clone(), updatedAt: now }
+        if !tunnel_save(mut book,next,config,meta,pages) { return failed }
+    }
+    let previous = owner.clone()
+    let port = pages.with_mutex { mut p => p.diagnostic_port }
+    let random = std.sys.Random.bytes(32) ?? return problem(503,"Session unavailable")
+    if tunnel_start(mut owner,input,port,config,pages,.Some(meta)) is .Some(answer) { return answer }
+    let replaced = !previous.url.is_empty() && (previous.mode != mode || previous.provider != provider || previous.url != owner.url)
+    let old = if replaced {
+        "{\"mode\":\"${previous.mode}\",\"provider\":\"${previous.provider}\",\"url\":${std.json.encode(previous.url)}}"
+    } else { "null" }
+    let ttl = tunnel_ttl(settings,body)
+    let issued = (std.sys.Clock.wall().ns / 1000000).to_u64()
+    owner.deadline = if ttl.bootstrapTtlMs is .Some(duration) { .Some(issued + duration) } else { .None }
+    let bootstrap = std.enc.base64_str(random,.UrlNoPad)
+    owner.bootstrap = std.enc.hex_32(std.crypto.sha256(bootstrap))
+    owner.claim = pages.with_mutex { mut p =>
+        let ticket = p.calls.lookup(meta.conn_id.slot)?
+        if ticket.id == meta.request_id { p.account_claims.lookup(ticket.browser) } else { .None }
+    }
+    let link = "${owner.url}/connect?t=$bootstrap"
+    let hostname: Option<str> = if provider == "cloudflare" { tunnel_optional(input.host) } else { .None }
+    let ids: Vec<str> = if provider == "cloudflare" { tunnel_ids(book) } else { [] }
+    let common = tunnel_active(owner,port,ttl)
+    json(200,"{\"ok\":true,\"mode\":\"$mode\",\"provider\":\"$provider\",\"managedRemoteTunnelHostname\":${std.json.encode(hostname)},\"managedRemoteTunnelTokenPresetIds\":${std.json.encode(ids)},\"connectUrl\":${std.json.encode(link)},\"replacedTunnel\":$replaced,\"replaced\":$old,\"revokedBootstrapCount\":${if replaced { revoked } else { 0 }},\"invalidatedSessionCount\":${if replaced { invalidated } else { 0 }},$common}")
+}

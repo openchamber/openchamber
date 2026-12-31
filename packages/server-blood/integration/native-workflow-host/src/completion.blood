@@ -1,0 +1,160 @@
+namespace wfhost
+
+// How control entered a finalizer. A missing record means it fell through.
+// Exactly one of reason, ret and target is set. origin is the instruction
+// that jumped, so its loop bookkeeping can run after the finalizer.
+@derive(std.Json)
+priv struct Completion {
+    reason: str = ""
+    ret: bool = false
+    value: str = ""
+    origin: u64 = 0
+    target: u64 = 0
+}
+
+priv fn exits(item: std.json.Value) -> bool {
+    has(item,"transfer") || field(item,"ret") == std.json.Value.Bool(true)
+}
+
+priv fn completion(item: std.json.Value, value: str, pc: u64) -> Completion fails { Failure } {
+    if field(item,"ret") == std.json.Value.Bool(true) { return Completion { ret:true, value:external(value)? } }
+    Completion { origin:pc, target:field(item,"target").as_u64() ?? 0 }
+}
+
+// A later outer iteration must enter abandoned inner loops afresh.
+priv fn drop_iterators(mut state: Continuation, body: std.json.Value, first: u64) fails { Failure } {
+    for pc in first..state.pc+1 {
+        let item = body.at(pc) ?? fail .Channel
+        if text(item,"op") == "forOf" { discard_iterator(mut state,pc,item) }
+    }
+}
+
+priv fn finalize(mut state: Continuation, body: std.json.Value, header: u64, entry: u64, done: Completion) fails { Failure } {
+    drop_iterators(mut state,body,header+1)?
+    state.locals.insert(":finally:$header",std.json.encode(done))
+    state.pc = entry
+}
+
+// Stop a return, break or continue at the innermost finalizer it crosses.
+// A loop that ends its try block jumps to the entry without crossing it.
+priv fn leave(mut state: Continuation, body: std.json.Value, done: Completion) -> bool fails { Failure } {
+    let i = state.pc
+    while i > 0 {
+        i -= 1
+        let item = body.at(i) ?? fail .Channel
+        if text(item,"op") != "try" { continue }
+        let .Some(entry) = field(item,"finally").as_u64() else { continue }
+        if entry <= state.pc || !done.ret && done.target <= entry { continue }
+        finalize(mut state,body,i,entry,done)?
+        return true
+    }
+    false
+}
+
+// A finalizer that returned or threw leaves its old record behind.
+priv fn open_try(mut state: Continuation, item: std.json.Value) {
+    if has(item,"finally") { let _ = state.locals.remove(":finally:${state.pc}") }
+}
+
+// Resume what the finalizer interrupted. A throw reaches the outer handlers.
+priv fn end_finally(mut state: Continuation, item: std.json.Value) -> str fails { Failure } {
+    let owner = field(item,"owner").as_u64() ?? fail .Channel
+    let record = state.locals.remove(":finally:$owner") ?? return ""
+    let done = std.json.decode<Completion>(record) ?? fail .Channel
+    if done.reason != "" { fail .Reject(done.reason.clone()) }
+    move record
+}
+
+priv fn error_text(raw: str) -> str {
+    let item = std.json.Value.parse(raw[7..raw.len()]) ?? std.json.Value.Null
+    let name = text(item,"name")
+    let message = text(item,"message")
+    if message == "" { return move name }
+    "$name: $message"
+}
+
+priv fn instance_of(raw: str, family: str) -> bool {
+    if !raw.starts_with(":error:") { return false }
+    let item = std.json.Value.parse(raw[7..raw.len()]) ?? std.json.Value.Null
+    family == "Error" || text(item,"name") == family
+}
+
+// node is a throw instruction or expression.
+priv fn thrown(node: std.json.Value, first: str) -> Failure fails { Failure } {
+    if has(node,"any") {
+        if first.starts_with(":error:") { return .Reject(error_text(first)) }
+        return .Reject(":throw:$first")
+    }
+    let family = text(node,"class")
+    if family == "" { return user_error(first)? }
+    let message = if first == "" { "" } else { as_js(first)? }
+    if message == "" { return .Reject(move family) }
+    .Reject("$family: $message")
+}
+
+priv fn destructure(raw: str) -> str fails { Failure } {
+    if raw != "" && raw != "null" { return "" }
+    let shown = as_js(raw)?
+    fail .Reject("TypeError: Cannot destructure $shown as it is $shown.")
+}
+
+// Capture only what the rest of the callback reads. A name its own blocks
+// bind later has no value here yet.
+priv fn capture_scope(node: std.json.Value, state: Continuation, mut locals: Map<str,str>, mut remaining: u64) fails { Failure } {
+    if text(node,"kind") == "ref" {
+        let name = text(node,"name")
+        if !locals.contains(name) && state.locals.get_view(name) is .Some(value) {
+            if value.len() > remaining { fail .Reject("Workflow value budget exceeded") }
+            remaining -= value.len()
+            locals.insert(name.clone(),value.to_owned())
+        }
+    }
+    // Defaults in a callback's pattern also read the enclosing names.
+    let parts = field(node,"parts")
+    for i in 0..parts.len() { capture_scope(field(parts.at(i) ?? fail .Channel,"node"),state,mut locals,mut remaining)? }
+    let items = field(node,"items")
+    for i in 0..items.len() { capture_scope(items.at(i) ?? fail .Channel,state,mut locals,mut remaining)? }
+}
+
+priv fn scoped(node: std.json.Value, state: Continuation, name: str, value: str, mut remaining: u64, local: bool) -> str needs { Nesting, std.sys.Clock } fails { Failure } {
+    let scope = Continuation { pc:0, seq:0, cursor:0, phase:"null", pending:"", locals:Map.new(), counts:Map.new() }
+    capture_scope(node,state,mut scope.locals,mut remaining)?
+    if name != "" { scope.locals.insert(name.clone(),value.clone()) }
+    eval_value(node,scope,mut remaining,local)?
+}
+
+priv fn guarded_kind(kind: str) -> bool {
+    kind == "throw" || kind == "attempt" || kind == "let" || kind == "instanceof" || kind == "void"
+}
+
+priv fn guarded_value(node: std.json.Value, state: Continuation, mut remaining: u64, local: bool) -> str needs { Nesting, std.sys.Clock } fails { Failure } {
+    let kind = text(node,"kind")
+    if kind == "void" { return "" }
+    let items = field(node,"items")
+    if kind == "throw" {
+        let first = if items.len() > 0 { expr(items.at(0) ?? fail .Channel,state,mut remaining)? } else { "" }
+        // The cause has no reader, but evaluating it can throw first.
+        if items.len() > 1 { let _ = expr(items.at(1) ?? fail .Channel,state,mut remaining)? }
+        fail thrown(node,first)?
+    }
+    let source = items.at(0) ?? fail .Channel
+    if kind == "instanceof" {
+        let raw = expr(source,state,mut remaining)?
+        return std.json.encode(instance_of(raw,text(node,"class")))
+    }
+    let name = text(node,"name")
+    let rest = items.at(1) ?? fail .Channel
+    if kind == "let" {
+        let value = eval_value(source,state,mut remaining,true)?
+        return scoped(rest,state,name,value,mut remaining,local)?
+    }
+    let value = eval_value(source,state,mut remaining,local) catch {
+        Failure.Channel => fail .Channel,
+        Failure.Reject(reason) => {
+            if error_kind(reason) == "" { fail .Reject(move reason) }
+            check_detail(state,reason)?
+            return scoped(rest,state,name,caught_value(reason,true),mut remaining,local)?
+        },
+    }
+    move value
+}

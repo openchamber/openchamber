@@ -1,0 +1,380 @@
+namespace server
+
+// Downloaded speech engines run native code and Python from a folder the
+// server's own user can write. Nothing in that folder says whether it is
+// intact: the archive pins and the tree digests are compiled in.
+
+priv struct SpeechAsset { name: str, url: str, bytes: u64, sha256: str }
+
+priv struct SpeechTree {
+    model: str
+    /// Folder name of this engine, the same one the Node server used.
+    dir: str
+    /// Interpreter, relative to the engine folder.
+    python: str
+    digest: str
+    assets: Vec<SpeechAsset>
+}
+
+@derive(Eq, Show)
+priv enum SpeechTreeError {
+    /// A download that does not match its pin, by asset name.
+    Asset(str)
+    /// The first path that should not be as it is, or `runtime` for the digest.
+    Changed(str)
+    Io
+}
+
+priv const SPEECH_ENTRIES: u64 = 40000
+priv const SPEECH_UNPACKED: u64 = 536870912
+
+/// `.None` means this server has no digest for the engine on this platform,
+/// so the voice must not be offered.
+priv fn speech_tree(model: str, platform: str, backend: str) -> Option<SpeechTree> {
+    let digest = speech_tree_digest(model, platform, backend)
+    if digest.is_empty() { return .None }
+    let assets = speech_tree_assets(model, platform, backend)
+    if assets.is_empty() { return .None }
+    let suffix = if model == "supertonic-3" { platform.clone() } else { "$platform-$backend" }
+    let python = if platform.starts_with("win32-") { "python/python.exe" } else { "python/bin/python3.11" }
+    .Some(SpeechTree { model: model.clone(), dir: "$model-$suffix", python, digest, assets })
+}
+
+priv fn speech_tree_message(error: SpeechTreeError) -> str {
+    match error {
+        .Asset(name) => "$name does not match its checksum. Retry the download.",
+        .Changed(_) => "The files of this voice have changed since it was installed. Reinstall the voice.",
+        .Io => "The files of this voice could not be read. Reinstall the voice.",
+    }
+}
+
+/// The downloads each engine needs, chosen as the Node server chose them.
+priv fn speech_tree_assets(model: str, platform: str, backend: str) -> Vec<SpeechAsset> {
+    let groups: Vec<str> = [platform.clone(), "$platform-$backend"]
+    if model == "holos-uk-v1" { groups.push("ipa"); groups.push("holos-$backend") }
+    else if model == "qwen3-tts-0.6b" { groups.push("qwen-$backend") }
+    else if model == "supertonic-3" && backend == "onnx" { groups.push("supertonic") }
+    else { return [] }
+    let holos = model == "holos-uk-v1"
+    if !holos && backend == "onnx" { groups.push("holos-onnx") }
+    if model == "qwen3-tts-0.6b" && backend == "onnx" { groups.push("tokenizer-$platform") }
+    let out: Vec<SpeechAsset> = []
+    for line in SPEECH_TREE_ASSETS.lines() {
+        let part = line.split(" ")
+        if part.len() != 5 || !groups.contains(part[0]) { continue }
+        if !holos {
+            if part[1] == "marisa-trie.whl" { continue }
+            // Holos lists the packages ONNX Runtime itself depends on.
+            if part[0] == "holos-onnx" && !part[1].starts_with("dep") { continue }
+        }
+        out.push(SpeechAsset { name: part[1].clone(), bytes: std.num.parse_u64(part[2]) ?? 0, sha256: part[3].clone(), url: part[4].clone() })
+    }
+    out
+}
+
+priv fn speech_archive(name: str) -> bool { name == "python.tar.gz" || name.ends_with(".whl") }
+
+/// Files a Python process loads as code. The rest of the engine folder is data.
+priv fn speech_code(path: str) -> bool {
+    path == "python" || path.starts_with("python/") || path == "runtime" || path.starts_with("runtime/") ||
+        path == "inference.py" || path == "ipa_uk.py"
+}
+
+/// Everything besides code that belongs in the engine folder.
+priv fn speech_data(tree: SpeechTree) -> Vec<SpeechAsset> {
+    let out: Vec<SpeechAsset> = []
+    for asset in tree.assets {
+        if !speech_archive(asset.name) && !speech_code(asset.name) { out.push(asset.clone()) }
+    }
+    if tree.model == "holos-uk-v1" {
+        out.push(SpeechAsset { name: "voices.npz", url: "", bytes: 3664, sha256: SPEECH_VOICES_SHA256 })
+    }
+    out
+}
+
+priv fn speech_sha256(path: str, bytes: u64) -> str needs { std.sys.Fs } fails { SpeechTreeError } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? fail .Io
+    defer std.sys.Fs.close_quiet(move fd)
+    let stat = std.sys.Fs.stat_fd(fd) ?? fail .Io
+    if stat.kind != std.sys.FileKind.File || stat.len != bytes { fail .Changed(path.clone()) }
+    let hash = std.crypto.Sha256.new()
+    let chunk = std.bytes.Bytes.with_capacity(1048576)
+    let at: u64 = 0
+    loop {
+        chunk.clear()
+        let count = std.sys.Fs.read_at(fd, at, 1048576, mut chunk) ?? fail .Io
+        if count == 0 { break }
+        at += count
+        if at > bytes { fail .Changed(path.clone()) }
+        hash.update(chunk.view_of())
+    }
+    if at != bytes { fail .Changed(path.clone()) }
+    std.enc.hex_32(hash.finish())
+}
+
+priv struct SpeechEntry { path: str, kind: std.sys.FileKind, bytes: u64, mode: str, target: str }
+
+/// Every entry below `root`, never through a symlink.
+priv fn speech_entries(root: str, windows: bool) -> Vec<SpeechEntry> needs { std.sys.Fs } fails { SpeechTreeError } {
+    // The engine folder itself may have been swapped for a link.
+    let base = std.sys.Fs.lstat(root) ?? fail .Io
+    if base.kind != std.sys.FileKind.Dir { fail .Changed(".") }
+    let out: Vec<SpeechEntry> = []
+    let folders: Vec<str> = [""]
+    while !folders.is_empty() {
+        let folder = folders.pop() ?? break
+        let listing = std.sys.Fs.list_lossless("$root/$folder") ?? fail .Io
+        if !listing.invalid.is_empty() { fail .Changed(folder) }
+        for item in listing.entries {
+            let path = if folder.is_empty() { item.name.clone() } else { "$folder/${item.name}" }
+            if out.len() >= SPEECH_ENTRIES || path.contains("\n") || path.contains("\0") { fail .Changed(path) }
+            let stat = std.sys.Fs.lstat("$root/$path") ?? fail .Io
+            let mode = stat.mode.to_u64() & 0xfff
+            let entry = SpeechEntry { path: path.clone(), kind: stat.kind, bytes: 0, mode: "-", target: "" }
+            match stat.kind {
+                .Dir => folders.push(path.clone()),
+                .File => {
+                    entry.bytes = stat.len
+                    // A private umask narrows the installed bits, so only
+                    // whether the owner may execute the file is compared.
+                    if !windows { entry.mode = if (mode & 0x40) != 0 { "x" } else { "r" } }
+                    if !windows && (mode & 0xe00) != 0 { fail .Changed(path) }
+                }
+                .Symlink => {
+                    entry.target = std.sys.Fs.read_link("$root/$path") ?? fail .Io
+                    if !speech_link(path, entry.target) { fail .Changed(path) }
+                }
+                .Other => fail .Changed(path),
+            }
+            if !windows && stat.kind != std.sys.FileKind.Symlink && (mode & 0x12) != 0 { fail .Changed(path) }
+            out.push(move entry)
+        }
+    }
+    out
+}
+
+/// The Python distribution links its own files. No link may leave it.
+priv fn speech_link(path: str, target: str) -> bool {
+    if !path.starts_with("python/") || target.is_empty() || target.starts_with("/") || target.contains("\\") ||
+        target.contains("\n") || target.contains("\0") { return false }
+    let parent = std.path.parent(path) ?? return false
+    std.path.normalize("$parent/$target").starts_with("python/")
+}
+
+/// SHA-256 over the sorted code entries: path, then the mode, size and
+/// SHA-256 of a file or the target of a link. Folders count too.
+priv fn speech_code_digest(root: str, entries: Vec<SpeechEntry>) -> str needs { std.sys.Fs } fails { SpeechTreeError } {
+    let lines: Vec<str> = []
+    for entry in entries {
+        if !speech_code(entry.path) { continue }
+        let detail = match entry.kind {
+            .File => "f ${entry.mode} ${entry.bytes} ${speech_sha256("$root/${entry.path}", entry.bytes)?}",
+            .Symlink => "l ${entry.target}",
+            _ => "d",
+        }
+        lines.push("${entry.path}\0$detail\n")
+    }
+    lines.sort()
+    let hash = std.crypto.Sha256.new()
+    for line in lines { hash.update(std.bytes.of_str(line).view_of()) }
+    std.enc.hex_32(hash.finish())
+}
+
+/// Python also searches the engine folder itself, so a stray module there
+/// would run. Only the pinned data and the code covered by the digest may exist.
+priv fn speech_data_check(tree: SpeechTree, root: str, entries: Vec<SpeechEntry>) needs { std.sys.Fs } fails { SpeechTreeError } {
+    let left: Map<str, SpeechAsset> = Map.new()
+    let folders: Set<str> = Set.new()
+    for asset in speech_data(tree) {
+        let parent = std.path.parent(asset.name) ?? ""
+        if !parent.is_empty() && parent != "." { let _ = folders.insert(parent) }
+        left.insert(asset.name.clone(), asset.clone())
+    }
+    for entry in entries {
+        if speech_code(entry.path) { continue }
+        if entry.kind == std.sys.FileKind.Dir && folders.contains(entry.path) { continue }
+        let .Some(asset) = left.remove(entry.path) else { fail .Changed(entry.path.clone()) }
+        if entry.kind != std.sys.FileKind.File || entry.bytes != asset.bytes { fail .Changed(entry.path.clone()) }
+        // Weights are gigabytes of numbers, checked by type and size.
+        // Configuration, vocabularies and dictionaries are small enough to hash.
+        if entry.path.ends_with(".onnx") || entry.path.ends_with(".safetensors") { continue }
+        if speech_sha256("$root/${entry.path}", asset.bytes)? != asset.sha256 { fail .Changed(entry.path.clone()) }
+    }
+    for name in left.keys_view() { fail .Changed(name.clone()) }
+}
+
+/// Run before every start of the engine. Reads the whole runtime, so call it
+/// off the request loop.
+priv fn speech_tree_verify(tree: SpeechTree, dir: str) needs { std.sys.Fs } fails { SpeechTreeError } {
+    // A trailing slash would make lstat follow a link in place of the folder.
+    let root = std.path.normalize(dir)
+    let entries = speech_entries(root, tree.python.ends_with(".exe"))?
+    speech_data_check(tree, root, entries)?
+    if speech_code_digest(root, entries)? != tree.digest { fail .Changed("runtime") }
+}
+
+priv fn speech_le16(b: [u8], i: u64) -> u64 { b[i].to_u64() + b[i + 1].to_u64() * 256 }
+priv fn speech_le32(b: [u8], i: u64) -> u64 { speech_le16(b, i) + speech_le16(b, i + 2) * 65536 }
+
+priv fn speech_member(name: str) -> bool {
+    if name.is_empty() || name.contains("\\") || name.contains(":") || name.contains("\0") || name.contains("\n") { return false }
+    for part in name.split("/") { if part.is_empty() || part == "." || part == ".." { return false } }
+    true
+}
+
+priv struct SpeechWriter { root: str, folders: Set<str> }
+
+priv fn SpeechWriter.folder(mut w: SpeechWriter, path: str) needs { std.sys.Fs } fails { SpeechTreeError } {
+    if path.is_empty() || path == "." || w.folders.contains(path) { return }
+    w.folder(std.path.parent(path) ?? "")?
+    std.sys.Fs.create_dir_mode("${w.root}/$path", 0x1ed) ?? fail .Io
+    let _ = w.folders.insert(path.clone())
+}
+
+priv fn SpeechWriter.file(mut w: SpeechWriter, path: str, data: [u8], executable: bool) needs { std.sys.Fs } fails { SpeechTreeError } {
+    w.folder(std.path.parent(path) ?? "")?
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str("${w.root}/$path"), .CreateNew, if executable { 0x1ed } else { 0x1a4 }) ?? fail .Io
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, data) ?? fail .Io
+}
+
+priv fn speech_field(b: [u8], from: u64, size: u64) -> Option<str> {
+    let end = from
+    while end < from + size && b[end] != 0 { end += 1 }
+    .Some(std.text.from_utf8_slice(b[from..end]) ?? return .None)
+}
+
+priv fn speech_octal(b: [u8], from: u64, size: u64) -> Option<u64> {
+    let value: u64 = 0
+    for i in from..from + size {
+        if b[i] == ' ' || b[i] == 0 { continue }
+        if b[i] < '0' || b[i] > '7' { return .None }
+        value = value * 8 + (b[i] - '0').to_u64()
+    }
+    .Some(value)
+}
+
+/// Plain USTAR files, folders and links, which is all the pinned Python
+/// distributions contain. Anything else is refused.
+priv fn SpeechWriter.tar(mut w: SpeechWriter, packed: [u8], windows: bool) needs { std.sys.Fs } fails { SpeechTreeError } {
+    let b = std.compress.gzip.decompress(packed, SPEECH_UNPACKED) ?? fail .Changed("python")
+    let bad: SpeechTreeError = .Changed("python")
+    let at: u64 = 0
+    while at + 512 <= b.len() && b[at] != 0 {
+        let base = speech_field(b, at, 100) ?? fail bad
+        let prefix = speech_field(b, at + 345, 155) ?? fail bad
+        let name = if prefix.is_empty() { base } else { "$prefix/$base" }
+        let size = speech_octal(b, at + 124, 12) ?? fail bad
+        let mode = speech_octal(b, at + 100, 8) ?? fail bad
+        let kind = b[at + 156]
+        at += 512
+        if size > b.len() - at { fail bad }
+        if kind == '5' && name.ends_with("/") { name = name[0..name.len() - 1].clone() }
+        if !speech_member(name) || !name.starts_with("python/") && name != "python" { fail bad }
+        if kind == '0' || kind == 0 { w.file(name, b[at..at + size], !windows && (mode & 0x40) != 0)? }
+        else if kind == '5' { w.folder(name)? }
+        else if kind == '2' && !windows {
+            let target = speech_field(b, at - 512 + 157, 100) ?? fail bad
+            if !speech_link(name, target) { fail bad }
+            w.folder(std.path.parent(name) ?? "")?
+            std.sys.Fs.symlink(target, "${w.root}/$name") ?? fail .Io
+        }
+        else { fail bad }
+        at += (size + 511) / 512 * 512
+    }
+}
+
+/// Wheels unpack side by side into `runtime`. Two wheels never own one path.
+priv fn SpeechWriter.wheel(mut w: SpeechWriter, b: [u8], asset: str) needs { std.sys.Fs } fails { SpeechTreeError } {
+    let bad: SpeechTreeError = .Asset(asset.clone())
+    if b.len() < 22 { fail bad }
+    let end = b.len() - 22
+    while speech_le32(b, end) != 0x06054b50 || end + 22 + speech_le16(b, end + 20) != b.len() {
+        if end == 0 || b.len() - end >= 65557 { fail bad }
+        end -= 1
+    }
+    let count = speech_le16(b, end + 10)
+    let at = speech_le32(b, end + 16)
+    if count == 65535 || at + speech_le32(b, end + 12) != end { fail bad }
+    for _ in 0..count {
+        if at + 46 > end || speech_le32(b, at) != 0x02014b50 || speech_le16(b, at + 8) % 2 != 0 { fail bad }
+        let method = speech_le16(b, at + 10)
+        let crc = speech_le32(b, at + 16)
+        let packed = speech_le32(b, at + 20)
+        let size = speech_le32(b, at + 24)
+        let length = speech_le16(b, at + 28)
+        let next = at + 46 + length + speech_le16(b, at + 30) + speech_le16(b, at + 32)
+        let from = speech_le32(b, at + 42)
+        if next > end || from + 30 > end || size > SPEECH_UNPACKED || speech_le32(b, from) != 0x04034b50 { fail bad }
+        let name = std.text.from_utf8_slice(b[at + 46..at + 46 + length]) ?? fail bad
+        at = next
+        if name.ends_with("/") {
+            let folder = name[0..name.len() - 1].clone()
+            if !speech_member(folder) { fail bad }
+            w.folder("runtime/$folder")?
+            continue
+        }
+        let data = from + 30 + speech_le16(b, from + 26) + speech_le16(b, from + 28)
+        if !speech_member(name) || data + packed > end { fail bad }
+        let plain: Vec<u8> = []
+        if method == 8 {
+            std.compress.deflate.inflate_into(b[data..data + packed], std.compress.deflate.Options { max_out: size, size_hint: size }, mut plain) ?? fail bad
+        } else if method != 0 || packed != size { fail bad }
+        let content = if method == 8 { plain.view_of() } else { b[data..data + packed] }
+        if content.len() != size || std.hash.crc32(content).to_u64() != crc { fail bad }
+        w.file("runtime/$name", content, false)?
+    }
+}
+
+/// Unpacks the pinned code archives into the empty folder `root`. Nothing
+/// from them runs here.
+priv fn speech_unpack(tree: SpeechTree, downloads: str, root: str) needs { std.sys.Fs } fails { SpeechTreeError } {
+    let writer = SpeechWriter { root: root.clone(), folders: Set.new() }
+    let windows = tree.python.ends_with(".exe")
+    for asset in tree.assets {
+        if !speech_archive(asset.name) && !speech_code(asset.name) { continue }
+        // The bytes that match the pin are the bytes unpacked.
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow("$downloads/${asset.name}", asset.bytes) ?? fail .Asset(asset.name.clone())
+        if bytes.len() != asset.bytes || std.enc.hex_32(std.crypto.sha256(bytes.view_of())) != asset.sha256 { fail .Asset(asset.name.clone()) }
+        if asset.name == "python.tar.gz" { writer.tar(bytes.view_of(), windows)? }
+        else if speech_archive(asset.name) { writer.wheel(bytes.view_of(), asset.name)? }
+        else { writer.file(asset.name, bytes.view_of(), false)? }
+    }
+}
+
+/// Installs the engine from `downloads`, which holds every asset under its
+/// name on the same filesystem as `target`. Weights are moved, not copied.
+/// A previous `target` is replaced only by a tree that passed every check.
+priv fn speech_tree_install(tree: SpeechTree, downloads: str, target: str) needs { std.sys.Fs } fails { SpeechTreeError } {
+    let place = std.path.normalize(target)
+    let parent = std.path.parent(place) ?? fail .Io
+    let (pid, nonce) = std.sys.Fs.temp_seed(place)
+    let staging = "$parent/.staging-${tree.dir}-$pid-$nonce"
+    std.sys.Fs.create_dir_mode(staging, 0x1c0) ?? fail .Io
+    errdefer { std.sys.Fs.remove_tree(staging) ?? {} }
+    speech_unpack(tree, downloads, staging)?
+    if speech_code_digest(staging, speech_entries(staging, tree.python.ends_with(".exe"))?)? != tree.digest { fail .Changed("runtime") }
+    let writer = SpeechWriter { root: staging.clone(), folders: Set.new() }
+    for asset in speech_data(tree) {
+        if asset.url.is_empty() {
+            writer.file(asset.name, std.enc.base64_decode_vec(std.bytes.of_str(SPEECH_VOICES).view_of(), .Standard) ?? fail .Io, false)?
+            continue
+        }
+        let from = "$downloads/${asset.name}"
+        let actual = speech_sha256(from, asset.bytes) ?? fail .Asset(asset.name.clone())
+        if actual != asset.sha256 { fail .Asset(asset.name.clone()) }
+        writer.folder(std.path.parent(asset.name) ?? "")?
+        std.sys.Fs.rename(from, "$staging/${asset.name}") ?? fail .Io
+    }
+    speech_data_check(tree, staging, speech_entries(staging, tree.python.ends_with(".exe"))?)?
+    let old = "$parent/.replaced-${tree.dir}-$pid-$nonce"
+    let had = std.sys.Fs.exists(place) ?? fail .Io
+    if had { std.sys.Fs.rename(place, old) ?? fail .Io }
+    std.sys.Fs.rename(staging, place) catch {
+        std.sys.IoError { .. } => {
+            if had { std.sys.Fs.rename(old, place) ?? {} }
+            fail .Io
+        }
+    }
+    if had { std.sys.Fs.remove_tree(old) ?? {} }
+}

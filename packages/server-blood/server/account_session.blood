@@ -1,0 +1,191 @@
+namespace server
+
+// Sessions opened with the owner's OpenChamber account. The native module
+// keeps the lease and the answers about browsers in memory, so every check
+// here is safe on the reactor. See SEAM in account_login.blood.
+priv const ACCOUNT_CURRENT: i32 = 1
+
+priv fn account_gate(input: std.json.Value) -> std.json.Value needs { AccountGate } {
+    let cap: u64 = 1048576
+    let output = std.bytes.Bytes.zeroed(cap)
+    let n = AccountGate.call(input.encode(),mut output.slice_mut(0,cap))
+    if n == 0 || n > cap { return .Null }
+    std.json.Value.parse_bytes(output.view_of()[0..n]) ?? .Null
+}
+
+priv fn account_ask(op: str, fields: Vec<(str,str)>) -> std.json.Value needs { AccountGate } {
+    let input = std.json.object()
+    input.push("op",.Str(op.clone()))
+    for (name,value) in fields { input.push(name,.Str(value.clone())) }
+    account_gate(input.finish())
+}
+
+// 0 ended, 1 current, 2 a check is running, 3 the browser was removed.
+priv fn account_state(config: Access, claim: ocuisecret.Claim) -> i32 needs { AccountGate, std.sys.Fs, occapabilities.Idna } {
+    if config.image.api.is_empty() || native_account_blocked(config) { return 0 }
+    AccountGate.state(claim.account,claim.browser,claim.epoch)
+}
+
+priv struct AccountTarget {
+    api: str,
+    instance: str,
+    account: str,
+    epoch: u64,
+}
+
+priv fn account_login_target(config: Access) -> Option<AccountTarget> needs { AccountGate, std.sys.Fs, occapabilities.Idna } {
+    if config.image.api.is_empty() || native_account_blocked(config) { return .None }
+    let data = account_ask("target",[])
+    let target = AccountTarget { api: field_text(data,"api"), instance: field_text(data,"instance"), account: field_text(data,"account"),
+        epoch: sync_get(data,"epoch").as_u64()? }
+    if target.api != config.image.api || target.instance.is_empty() || target.account.is_empty() { return .None }
+    .Some(move target)
+}
+
+priv fn account_ready(config: Access) -> bool needs { AccountGate, std.sys.Fs, occapabilities.Idna } {
+    account_login_target(config).is_some()
+}
+
+priv fn account_current(config: Access, account: str, epoch: u64) -> bool needs { AccountGate, std.sys.Fs, occapabilities.Idna } {
+    let target = account_login_target(config) ?? return false
+    target.account == account && epoch >= target.epoch
+}
+
+@derive(Copy, Eq)
+priv enum BrowserLive { Live, Removed, Pending }
+
+priv fn browser_live(config: Access, account: str, browser: str) -> BrowserLive needs { AccountGate, std.sys.Fs, occapabilities.Idna } {
+    match account_state(config,ocuisecret.Claim { account: account.clone(), epoch: 9007199254740991, browser: browser.clone() }) {
+        1 => .Live,
+        2 => .Pending,
+        _ => .Removed,
+    }
+}
+
+priv fn browser_membership(config: Access, account: str, device: str, sign_pub: str, fresh: bool) -> std.json.Value
+    needs { AccountGate, std.sys.Fs, occapabilities.Idna } {
+    let closed = std.json.Value.parse(r#"{"status":"unavailable","reason":"not_ready"}"#) ?? .Null
+    if account_login_target(config).is_none() { return closed }
+    let input = std.json.object()
+    input.push("op",.Str("membership"))
+    input.push("account",.Str(account.clone()))
+    input.push("device",.Str(device.clone()))
+    input.push("sign",.Str(sign_pub.clone()))
+    input.push("cached",.Bool(!fresh))
+    let reply = account_gate(input.finish())
+    if reply.is_object() { reply } else { closed }
+}
+
+priv fn browser_revision(_config: Access, account: str) -> u64 needs { AccountGate } {
+    sync_get(account_ask("revision",[("account",account.clone())]),"revision").as_u64() ?? 0
+}
+
+priv fn browser_vouch(config: Access, account: str, device: str, since: u64) -> bool
+    needs { AccountGate, std.sys.Fs, occapabilities.Idna } {
+    if account_login_target(config).is_none() { return false }
+    let input = std.json.object()
+    input.push("op",.Str("vouch"))
+    input.push("account",.Str(account.clone()))
+    input.push("device",.Str(device.clone()))
+    input.push("since",std.json.Value.from_u64(since))
+    account_gate(input.finish()) == .Bool(true)
+}
+
+// The browser's device at the account service. key_id is "" until the
+// browser sent its keys.
+@derive(std.Json)
+priv struct BrowserDevice {
+    id: str,
+    token: str,
+    key_id: str,
+}
+
+priv fn browser_device_find(_config: Access, account: str, api: str, key_ids: Vec<str>) -> Option<BrowserDevice> needs { AccountGate } {
+    if key_ids.is_empty() { return .None }
+    let input = std.json.object()
+    input.push("op",.Str("find"))
+    input.push("account",.Str(account.clone()))
+    input.push("api",.Str(api.clone()))
+    input.push("keys",std.json.Value.parse(std.json.encode(key_ids)) ?? .Null)
+    let row = account_gate(input.finish())
+    if field_text(row,"id").is_empty() { return .None }
+    .Some(BrowserDevice { id: field_text(row,"id"), token: field_text(row,"token"), key_id: field_text(row,"key_id") })
+}
+
+priv fn browser_device_save(_config: Access, account: str, key_id: str, device: BrowserDevice, api: str, enc_pub: str, sign_pub: str) -> bool
+    needs { AccountGate } {
+    account_ask("save",[("account",account.clone()),("key",key_id.clone()),("device",device.id.clone()),("token",device.token.clone()),
+        ("api",api.clone()),("enc",enc_pub.clone()),("sign",sign_pub.clone())]) == .Bool(true)
+}
+
+priv fn browser_device_drop(_config: Access, account: str, key_id: str) -> bool needs { AccountGate } {
+    account_ask("drop",[("account",account.clone()),("key",key_id.clone())]) == .Bool(true)
+}
+
+// Call last, after browser_vouch. The UI cookie is signed, so the reactor
+// restores it on the next request and a worker may issue it.
+priv fn account_session_issue(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    claim: ocuisecret.Claim, tunnel: bool) -> Option<str>
+    needs { AccountGate, TunnelIO, ocuisecret.Native, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    if account_state(config,claim) != ACCOUNT_CURRENT { return .None }
+    let wall = machine_time()
+    if tunnel {
+        if tunnel_enterprise(config) || TunnelIO.running() != 1 { return .None }
+        let ttl = tunnel_ttl(account_settings(config)?,.Null).sessionTtlMs
+        let random = std.sys.Random.bytes(32) ?? return .None
+        let value = std.enc.base64_str(random,.UrlNoPad)
+        let kept = pages.with_mutex { mut p =>
+            let .Some(owner) = std.mem.take(mut p.tunnel) else { return false }
+            remote_prune(mut owner.links,wall)
+            let open = !owner.url.is_empty() && owner.links.visits.len() < 128 && req.header("host") == .Some(owner.url.replace("https://",""))
+            if open {
+                owner.links.visits.push(RemoteVisit { digest: remote_digest(value), created: wall, seen: wall, expires: wall + ttl, claim: .Some(claim.clone()) })
+            }
+            p.tunnel = .Some(move owner)
+            open
+        }
+        return if kept { .Some(remote_cookie(value,ttl / 1000)) } else { .None }
+    }
+    if !web_available(config) { return .None }
+    let session = ocuisecret.issueSession(config.profile.path,config.ui_password,wall / 1000,(config.session_ms + 500) / 1000,"",.Some(claim.clone()))
+        ?? return .None
+    if !valid_profile(config) || account_state(config,claim) != ACCOUNT_CURRENT { return .None }
+    .Some(web_cookie(config,session.token,config.session_ms,wall,req.header("x-forwarded-proto") == .Some("https")))
+}
+
+priv fn account_settings(config: Access) -> Option<std.json.Value> needs { std.sys.Fs, std.os.Libc } {
+    let file = agent_file("${config.profile.path}/settings.json")?
+    let settings = std.json.Value.parse(file.raw ?? "{}") ?? return .None
+    if !settings.is_object() { return .None }
+    .Some(move settings)
+}
+
+// The tunnel shell asks only its own list, so an ended session leaves it here.
+priv fn account_tunnel_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, ready: bool)
+    needs { AccountGate, std.sys.Fs, occapabilities.Idna } {
+    let bound: Vec<ocuisecret.Claim> = pages.with_mutex { mut p =>
+        p.account_ready = ready
+        let found: Vec<ocuisecret.Claim> = []
+        if p.tunnel is .Some(owner) {
+            if owner.claim is .Some(claim) { found.push(claim.clone()) }
+            for visit in owner.links.visits { if visit.claim is .Some(claim) { found.push(claim.clone()) } }
+        }
+        move found
+    }
+    let ended: Vec<ocuisecret.Claim> = []
+    for claim in bound {
+        let state = account_state(config,claim)
+        if state == 0 || state == 3 { ended.push(claim.clone()) }
+    }
+    if ended.is_empty() { return }
+    pages.with_mutex { mut p =>
+        let .Some(owner) = std.mem.take(mut p.tunnel) else { return }
+        owner.links.visits = owner.links.visits.filter { visit => if visit.claim is .Some(claim) { !ended.contains(claim) } else { true } }
+        if owner.claim is .Some(claim) && ended.contains(claim) {
+            owner.claim = .None
+            owner.bootstrap = ""
+            owner.deadline = .None
+        }
+        p.tunnel = .Some(move owner)
+    }
+}

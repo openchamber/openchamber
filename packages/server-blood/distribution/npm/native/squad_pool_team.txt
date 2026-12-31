@@ -1,0 +1,2 @@
+squadPool.teamLine squad_team_line call
+squadPool.checkPublisher squad_check_publisher call

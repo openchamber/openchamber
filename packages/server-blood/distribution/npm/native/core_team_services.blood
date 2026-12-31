@@ -1,0 +1,26 @@
+namespace core
+
+// Null means the team has not been read yet, which must not look like an idle one.
+pub fn core_team_work(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let runs = c.arg(0)
+    let squads = c.arg(1)
+    let team = c.arg(2)
+    if core.napi.js_type(c.env, team)? is .Null { return team }
+    let open = false
+    for run in folder_rows(c, runs)? { if core_team_open(c, run)? { open = true } }
+    let own = c.cs_or(c.get(team, "jobs")?, c.cs_or(c.get(squads, "independentWork")?, c.boolean(open))?)?
+    let busy = c.cs_or(c.get(team, "busy")?, c.cs_or(c.get(squads, "busy")?, own)?)?
+    c.co(["busy", "independentWork", "completed"], [busy, own, c.get(squads, "completed")?])?
+}
+
+priv fn core_team_open(c: Call, run: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.get(run, "state")?
+    c.cis(state, "running")? || c.cis(state, "waiting")?
+}
+
+pub fn core_team_run(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let run = c.arg(0)
+    let owner = c.get(run, "parentSessionId")?
+    if !c.ct(owner)? || !c.ct(c.call(c.arg(1), c.undefined(), [owner])?)? { return c.null() }
+    c.co(["owner", "open"], [owner, c.boolean(core_team_open(c, run)?)])?
+}

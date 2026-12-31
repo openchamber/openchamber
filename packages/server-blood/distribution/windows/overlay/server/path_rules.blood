@@ -1,0 +1,21 @@
+namespace server
+
+priv fn wire_path(path: str) -> str { ocdirlock.wire(path) }
+priv fn path_top(path: str) -> str { ocdirlock.top(path) }
+priv fn path_rooted(path: str) -> bool { ocdirlock.rooted(path) }
+priv fn path_allowed(path: str) -> bool { ocdirlock.accepted(path) }
+priv fn normalized_path(path: str) -> str { ocdirlock.normalized(path) }
+
+priv fn private_store(path: str, info: std.sys.Stat, mask: u16, want: u16) -> bool {
+    ocdirlock.private_at(path, info, mask, want)
+}
+
+priv fn private_mode(path: str, info: std.sys.CStat, refused: u16) -> bool {
+    ocdirlock.owned_at(path, info, refused)
+}
+
+priv fn child_spelling(dir: std.os.DirFd, path: str, name: str) -> str needs { std.os.Libc } fails { std.os.Errno } {
+    ocdirlock.settled(dir, path, name)?
+}
+
+priv fn file_numbered(st: std.sys.CStat) -> bool { ocdirlock.numbered(st) }

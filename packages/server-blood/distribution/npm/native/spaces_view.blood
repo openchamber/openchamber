@@ -1,0 +1,39 @@
+namespace core
+
+pub fn machine_view_event(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let view = c.arg(0)
+    let event = c.arg(1)
+    let registered = core.napi.js_truthy(c.env, view)?
+    if !core.napi.js_truthy(c.env, event)? { return c.boolean(!registered) }
+    let name = c.text(c.get(event, "type")?)?
+    let owner = c.undefined()
+    let props = c.get(event, "properties")?
+    if name == "openchamber:browser-control-request" {
+        owner = spaces_optional(c, spaces_optional(c, props, "context")?, "sessionId")?
+    } else if name == "openchamber:file-open-request" || name == "openchamber:plan-open-request" {
+        owner = spaces_optional(c, props, "sessionId")?
+    } else if name == "openchamber:page-waiting" || name == "openchamber:page-settled" || name == "openchamber:render-later.updated" {
+        owner = spaces_optional(c, props, "sessionID")?
+    } else if name == "openchamber:workflow-run" {
+        owner = spaces_optional(c, spaces_optional(c, props, "run")?, "parentSessionId")?
+    } else if name == "openchamber:workflow-run-removed" {
+        owner = spaces_optional(c, props, "parentSessionId")?
+    } else {
+        if !registered { return c.boolean(true) }
+        if core.napi.js_is_true(c.env, c.call(c.arg(2), c.undefined(), [])?)? { return c.boolean(false) }
+        return c.boolean(name == "openchamber:heartbeat" || name == "openchamber:event-stream-ready")
+    }
+    if !registered || core.napi.js_is_true(c.env, c.call(c.arg(2), c.undefined(), [])?)? { return c.boolean(false) }
+    c.boolean(core.napi.js_same(c.env, owner, c.get(view, "sessionId")?)?)
+}
+
+pub fn machine_view_take(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let grant = c.method(c.arg(0), "get", [c.arg(2)])?
+    if !core.napi.js_truthy(c.env, grant)? { return c.null() }
+    let view = c.method(c.arg(1), "get", [c.get(grant, "client")?])?
+    if !core.napi.js_truthy(c.env, view)? || !core.napi.js_same(c.env, c.get(view, "sessionId")?, c.arg(4))? ||
+        !core.napi.js_same(c.env, c.get(view, "hub")?, c.arg(3))? || spaces_num(c, grant, "until")? <= core.napi.js_f64(c.env, c.arg(5))? ||
+        core.napi.js_is_true(c.env, c.call(c.arg(6), c.undefined(), [])?)? { return c.null() }
+    let _ = c.method(c.arg(0), "delete", [c.arg(2)])?
+    grant
+}

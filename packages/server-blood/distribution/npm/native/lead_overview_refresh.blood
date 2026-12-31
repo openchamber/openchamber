@@ -1,0 +1,125 @@
+namespace core
+
+pub fn lead_overview_start(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.get(c.receiver(), "state")?
+    let flights = c.get(state, "flights")?
+    let owner = c.arg(0)
+    let frame = overview_frame(c, state)?
+    let flight = c.lead_at(flights, owner)?
+    if !c.lead_truth(flight)? {
+        flight = delta_copy(c, frame)?
+        let controller = lead_new(c, "AbortController")?
+        c.set(flight, "controller", controller)?
+        c.set(flight, "signal", c.get(controller, "signal")?)?
+        let run = c.call(c.closure("lead.overview.run", flight)?, c.undefined(), [])?
+        c.set(flight, "done", c.method(run, "finally", [lead_step(c, flight, "finish")?])?)?
+        c.lead_put(flights, owner, flight)?
+    }
+    c.set(frame, "signal", c.get(flight, "signal")?)?
+    lead_next(c, frame, c.get(flight, "done")?, c.lead_str(c.receiver(), "name")?, "")?
+}
+
+priv fn overview_owns(c: Call, frame: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.get(frame, "state")?
+    let owner = c.get(frame, "owner")?
+    !c.lead_flag(c.get(frame, "signal")?, "aborted")? && c.lead_truth(c.lead_invoke(state, "eligible", [owner])?)? && c.lead_same(lead_invoke_optional(c, state, "identity", [owner])?, c.get(frame, "session")?)?
+}
+
+pub fn lead_overview_run(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let state = c.get(frame, "state")?
+    let owner = c.get(frame, "owner")?
+    let snapshot = overview_inputs(c, state, owner)?
+    let started = c.lead_invoke(state, "now", [])?
+    c.set(frame, "session", lead_invoke_optional(c, state, "identity", [owner])?)?
+    if !c.lead_flag(frame, "directory")? || !c.lead_truth(c.lead_invoke(state, "eligible", [owner])?)? || c.lead_flag(snapshot, "stale")? { return c.undefined() }
+    let changes = overview_changes(c, frame, snapshot)?
+    if !c.lead_flag(changes, "needed")? || overview_stale(c, frame, snapshot)? { return c.undefined() }
+    let saved = c.get(snapshot, "saved")?
+    c.set(frame, "saved", saved)?
+    c.set(frame, "through", c.get(snapshot, "through")?)?
+    c.set(frame, "changes", changes)?
+    let at = core.napi.js_f64(c.env, started)?
+    c.set(frame, "attempted", c.number(if c.lead_truth(saved)? { std.num.max(at, c.lead_num(saved, "attempted")? + 1.0) } else { std.num.max(at, 0.0) })?)?
+    if c.lead_truth(saved)? && at < core.napi.js_f64(c.env, overview_retry(c, saved)?)? {
+        if !c.lead_flag(saved, "choice")? { return c.undefined() }
+        let changed = c.lead_invoke(c.get(state, "api")?, "configuredModelChanged", [c.get(frame, "directory")?, c.get(saved, "choice")?, c.get(frame, "signal")?])?
+        return lead_next(c, frame, changed, "changed", "ignore")?
+    }
+    overview_claim(c, frame)?
+}
+
+priv fn overview_claim(c: Call, frame: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let db = chat_db(c, c.get(frame, "state")?)?
+    let sql = "INSERT INTO lead_summaries(owner,attempted,error) VALUES(?,?,'failed') ON CONFLICT(owner) DO UPDATE SET attempted=excluded.attempted,error='failed' WHERE lead_summaries.attempted=?"
+    let previous = index_default(c, event_field(c, c.get(frame, "saved")?, "attempted")?, c.null())?
+    let _ = c.lead_sql(db, "run", sql, [c.get(frame, "owner")?, c.get(frame, "attempted")?, previous])?
+    if !overview_changed(c, db)? { return c.undefined() }
+    c.set(frame, "choice", c.null())?
+    c.set(frame, "reason", c.null())?
+    c.set(frame, "failure", c.string("failed")?)?
+    let request = c.call(c.closure("lead.overview.read", frame)?, c.undefined(), [])?
+    c.method(request, "catch", [lead_step(c, frame, "failed")?])?
+}
+
+priv fn overview_reply(c: Call, frame: u64, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let args = [c.get(frame, "owner")?, c.get(frame, "directory")?, id, c.get(frame, "signal")?]
+    let read = c.lead_invoke(c.get(frame, "state")?, "readReply", args)?
+    let sub = c.lead_dict(["flow", "state", "id"], [c.get(frame, "flow")?, c.get(frame, "state")?, id])?
+    lead_next(c, sub, read, "published", "")?
+}
+
+pub fn lead_overview_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let journal = c.get(c.get(frame, "state")?, "journal")?
+    let page = c.method(journal, "page", [c.get(frame, "owner")?, c.undefined(), c.boolean(true)])?
+    c.set(frame, "choices", c.get(page, "decisions")?)?
+    let reads = Vec.new<u64>()
+    for id in draft_items(c, c.get(frame, "changes")?, "replies")? { reads.push(overview_reply(c, frame, id)?) }
+    let replies = core.napi.js_list(c.env, reads)?
+    if reads.is_empty() { return overview_language(c, frame, replies)? }
+    lead_next(c, frame, c.method(core.napi.js_global(c.env, "Promise")?, "all", [replies])?, "replies", "")?
+}
+
+priv fn overview_language(c: Call, frame: u64, replies: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.set(frame, "replies", replies)?
+    let state = c.get(frame, "state")?
+    if c.lead_flag(state, "readUserLanguage")? {
+        let target = c.lead_invoke(state, "readUserLanguage", [c.get(frame, "owner")?, c.get(frame, "directory")?, c.get(frame, "signal")?])?
+        return lead_next(c, frame, target, "language", "fallback")?
+    }
+    overview_fallback(c, frame)?
+}
+
+priv fn overview_fallback(c: Call, frame: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let latest = c.method(c.get(c.get(frame, "facts")?, "published")?, "at", [c.number(-1.0)?])?
+    let replies = c.get(frame, "replies")?
+    if activity_size(c, replies)? == 0 && c.lead_truth(latest)? { return lead_next(c, frame, overview_reply(c, frame, latest)?, "latest", "")? }
+    overview_samples(c, frame, replies)?
+}
+
+priv fn overview_samples(c: Call, frame: u64, replies: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.get(c.get(frame, "state")?, "api")?
+    for reply in folder_rows(c, c.method(replies, "sort", [c.closure("lead.summary.recent", c.string("at")?)?])?)? {
+        let target = c.lead_invoke(api, "proseLanguage", [c.get(reply, "text")?])?
+        if c.lead_truth(target)? { return overview_prompt(c, frame, target)? }
+    }
+    overview_prompt(c, frame, c.get(frame, "language")?)?
+}
+
+priv fn overview_prompt(c: Call, frame: u64, target: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !overview_owns(c, frame)? { return c.undefined() }
+    let api = c.get(c.get(frame, "state")?, "api")?
+    let summary = index_default(c, event_field(c, c.get(frame, "saved")?, "summary")?, c.string("")?)?
+    let prompt = c.lead_invoke(api, "summaryPrompt", [target, c.get(frame, "facts")?, c.get(frame, "changes")?, c.get(frame, "choices")?, c.get(frame, "replies")?, summary])?
+    c.set(frame, "prompt", prompt)?
+    overview_generate(c, frame)?
+}
+
+priv fn overview_generate(c: Call, frame: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let options = c.lead_dict(["directory", "selection", "signal", "timeoutMs", "onOverflow", "maxOutputTokens"], [c.get(frame, "directory")?, c.string("configured-only")?, c.get(frame, "signal")?, c.number(45000.0)?, c.string("error")?, c.number(600.0)?])?
+    c.set(options, "onConfiguredModel", lead_step(c, frame, "choice")?)?
+    c.set(options, "onRequest", lead_step(c, frame, "request")?)?
+    let _ = c.method(core.napi.js_global(c.env, "Object")?, "assign", [options, c.get(frame, "prompt")?])?
+    lead_next(c, frame, c.lead_invoke(c.get(frame, "state")?, "generate", [options])?, "result", "")?
+}

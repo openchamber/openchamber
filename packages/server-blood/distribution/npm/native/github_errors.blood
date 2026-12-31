@@ -1,0 +1,63 @@
+namespace core
+
+pub fn gh_failure_fields(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gh_missing(c, c.arg(0))? { return c.undefined() }
+    c.arg(0)
+}
+
+pub fn gh_status_of(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let nested = gh_path(c, c.arg(0), ["response", "status"])?
+    if gh_missing(c, nested)? { return gh_field(c, c.arg(0), "status")? }
+    nested
+}
+
+priv fn gh_error(c: Call, message: u64, code: u64, status: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let err = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [message])?
+    c.set(err, "code", code)?
+    if !(core.napi.js_type(c.env, status)? is .Undefined) { c.set(err, "status", status)? }
+    err
+}
+
+priv fn gh_invalid(c: Call, message: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_throw(c.env, gh_error(c, c.string(message)?, c.string("MALFORMED_PROVIDER_RESPONSE")?, c.undefined())?)?
+}
+
+pub fn gh_mutation_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let code = c.arg(1)
+    let status = c.arg(2)
+    if core.napi.js_type(c.env, code)? is .Undefined { code = c.string("INVALID_SOURCE_CONTROL_MUTATION_CONTEXT")? }
+    if core.napi.js_type(c.env, status)? is .Undefined { status = c.number(400.0)? }
+    gh_error(c, c.arg(0), code, status)?
+}
+
+pub fn gh_provider_rejection(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let status = gh_status_of(c)?
+    if !(core.napi.js_type(c.env, status)? is .Number) { return c.arg(0) }
+    let n = core.napi.js_f64(c.env, status)?
+    if n != 403.0 && n != 404.0 && n != 405.0 && n != 409.0 && n != 422.0 { return c.arg(0) }
+    let data = gh_path(c, c.arg(0), ["response", "data"])?
+    let errors = gh_field(c, data, "errors")?
+    let first = c.undefined()
+    if core.napi.js_is_array(c.env, errors)? { first = core.napi.js_at(c.env, errors, 0)? }
+    let detail = c.string("GitHub refused the change")?
+    for value in [first, gh_field(c, first, "message")?, gh_field(c, data, "message")?] {
+        if gh_tag(c, value, "[object String]")? && !c.text(c.method(value, "trim", [])?)?.is_empty() {
+            detail = value
+            break
+        }
+    }
+    gh_error(c, detail, c.string("SOURCE_CONTROL_MUTATION_REJECTED")?, status)?
+}
+
+pub fn gh_graphql_rejection(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let errors = gh_field(c, c.arg(0), "errors")?
+    if core.napi.js_is_array(c.env, errors)? {
+        for entry in gh_values(c, errors)? {
+            let message = gh_field(c, entry, "message")?
+            if !gh_tag(c, message, "[object String]")? { continue }
+            if !core.napi.js_truthy(c.env, message)? { break }
+            return gh_error(c, message, c.string("SOURCE_CONTROL_MUTATION_REJECTED")?, c.number(422.0)?)?
+        }
+    }
+    gh_provider_rejection(c)?
+}

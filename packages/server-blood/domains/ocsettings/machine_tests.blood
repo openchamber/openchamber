@@ -1,0 +1,12 @@
+namespace ocsettings
+
+test "the local machine toggle persists only on this instance and cannot set a slot limit" {
+    let update = std.json.Value.parse(r#"{"autoIncludesLocal":false,"nodeProjectsRoot":" /drive/projects "}"#)?
+    let (instance,prefs) = merge_settings(r#"{"nodeAgentSlots":7}"#,"",update,Options {},1,{ _ => false })?
+    let row = std.json.Value.parse(instance)?
+    assert row.get("autoIncludesLocal")? == .Bool(false)
+    assert row.get("nodeProjectsRoot")? == .Str("/drive/projects")
+    assert !prefs.contains("autoIncludesLocal")
+    assert !accepts_update(std.json.Value.parse(r#"{"nodeAgentSlots":3}"#)?,Options {},{ _ => false })
+    assert !accepts_update(std.json.Value.parse(r#"{"autoIncludesLocal":"false"}"#)?,Options {},{ _ => false })
+}

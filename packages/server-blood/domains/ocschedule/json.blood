@@ -1,0 +1,72 @@
+namespace ocschedule
+
+priv fn get(v: std.json.Value, k: str) -> std.json.Value { v.get(k) ?? .Null }
+priv fn text(v: std.json.Value, k: str) -> str { (get(v,k).as_str() ?? "").trim() }
+priv fn yes(v: std.json.Value, k: str) -> bool { get(v,k).as_bool() ?? false }
+priv fn num(v: std.json.Value, k: str) -> u64 { get(v,k).as_u64() ?? 0 }
+
+priv fn put(mut obj: std.json.Value, key: str, val: std.json.Value) {
+    let names: Vec<str> = []
+    let data: Vec<std.json.Value> = []
+    if obj is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] != key {
+                names.push(keys[i].clone())
+                data.push(values[i].clone())
+            }
+        }
+    }
+    if !val.is_null() {
+        names.push(key.clone())
+        data.push(val.clone())
+    }
+    obj = .Object { keys: names.items, values: data.items }
+}
+
+priv fn rows(v: std.json.Value) -> Vec<std.json.Value> {
+    let result: Vec<std.json.Value> = []
+    if v is .List { items } {
+        for i in 0..items.len() { result.push(items[i].clone()) }
+    }
+    result
+}
+
+priv fn units(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() { n += if c > 65535 { 2 } else { 1 } }
+    n
+}
+
+priv fn result(code: u16, json: str) -> Step {
+    Step { reply: ocdispatch.Reply { status: code, json: json.clone() } }
+}
+
+priv fn error(code: u16, message: str) -> Step {
+    result(code, "{\"error\":${std.json.encode(message)}}")
+}
+
+priv fn tasks(p: Project) -> Vec<std.json.Value> { rows(get(p.config,"scheduledTasks")) }
+
+priv fn store(mut p: Project, list: Vec<std.json.Value>) {
+    put(mut p.config,"version",.from_u64(1))
+    put(mut p.config,"scheduledTasks",.List { items: list.clone().items })
+}
+
+priv fn find(list: Vec<std.json.Value>, id: str) -> u64 {
+    for i in 0..list.len() { if text(list[i],"id") == id { return i } }
+    list.len()
+}
+
+priv fn readable(p: Project) -> bool {
+    if !p.config.is_object() { return false }
+    if p.config.get_view("nativeScheduleClaims").is_some() && !get(p.config,"nativeScheduleClaims").is_object() { return false }
+    if p.config.get_view("scheduledTasks").is_none() { return true }
+    if !get(p.config,"scheduledTasks").is_array() { return false }
+    let seen: Vec<str> = []
+    for t in tasks(p) {
+        let id = text(t,"id")
+        if id.is_empty() || seen.contains(id) || !get(t,"state").is_object() || !get(t,"execution").is_object() || !get(t,"schedule").is_object() { return false }
+        seen.push(id)
+    }
+    true
+}

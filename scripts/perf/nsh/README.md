@@ -1,7 +1,10 @@
 # Isolated desktop replay
 
 Run from the repository root on the Mac that holds the dataset. Use Node 24,
-the workspace's existing Electron distribution and a local APFS volume. Keep
+the workspace's existing Electron distribution and a local APFS volume.
+Set `OPENCHAMBER_DESKTOP_BLOOD_ROOT` to the absolute path of an unpacked
+macOS Blood package. The driver also accepts `OPENCHAMBER_HMR_BLOOD` if the
+desktop variable is unset. Keep
 the display awake, with the same monitor, scale,
 refresh setting and power mode throughout. Pause other builds and measurements.
 
@@ -39,16 +42,25 @@ to the UI stores for observation and navigation, and packages a local copy of
 Electron with the desktop preload. Its measurement entry point uses the
 packaged `openchamber-ui://app` origin. It has no single-instance handoff,
 native command handler, updater or debugging listener. Only this window's
-`webContents.debugger` receives commands. The real OpenChamber server runs in
-a separate Node process with an external OpenCode replay on authenticated
-loopback. macOS sandbox profiles constrain the two children before launch.
-The backend cannot spawn tools. The browser denies external navigation,
+`webContents.debugger` receives commands. The driver verifies `SHA256SUMS`
+and runs `libexec/server` directly. Its only upstream is the authenticated
+loopback replay in the driver. It never needs a Core executable. macOS
+sandbox profiles constrain the two children before launch. Blood can execute
+only its own image and write only to its temporary profile. Electron can
+reach only Blood. The browser denies external navigation,
 downloads, permissions, guest views and requests outside the local read paths.
 Machine rows are offline fixtures. The harness does not measure production
 main-process integrations such as tray, SSH, updater or background service control.
 
 No database copy is needed. The driver reads the local source, creates a
 sanitized settings and storage seed, and starts each mode with fresh app data.
+The seed resolves desktop overrides before writing the profile fields and
+their settings mirror. Blood requires a private `oc-profile-*` directory
+beside the workspace under `/tmp/opencode`. The launch directory is the
+mapped project of the NSH lead. The child index covers that directory and
+any additional folders confirmed for the temporary profile. A project in
+the settings seed alone does not grant access.
+The source counts still include children in other projects and worktrees.
 It prints aggregate JSON lines. Do not log raw CDP replies, settings, identifiers,
 messages or capture screen contents. A capacity failure occurs before starting
 the build unless `df -g` shows more than 40 GiB free, memory pressure reports

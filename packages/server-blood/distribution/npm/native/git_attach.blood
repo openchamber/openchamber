@@ -1,0 +1,109 @@
+namespace core
+
+pub fn git_attach_args(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let existing = core.napi.js_is(c.env, c.arg(0), "existing")?
+    let start = c.arg(1)
+    let create = git_present(c, start)?
+    let no_track = create && core.napi.js_is_true(c.env, c.get(start, "noTrack")?)?
+    let force = create && core.napi.js_is_true(c.env, c.get(start, "force")?)?
+    let command = core.napi.js_truthy(c.env, c.arg(5))?
+    let args: Vec<u64> = []
+    if command { args.push(c.string("branch")?) }
+    else {
+        for key in ["worktree", "add", "--no-checkout"] { args.push(c.string(key)?) }
+    }
+    if no_track { args.push(c.string("--no-track")?) }
+    if create {
+        if !command { args.push(c.string(if force { "-B" } else { "-b" })?) }
+        else if force { args.push(c.string("-f")?) }
+        args.push(c.arg(2))
+    }
+    if !command { args.push(c.arg(3)) }
+    let ref = if create { c.get(start, "start")? } else { c.arg(4) }
+    if command || existing || !core.napi.js_is(c.env, ref, "HEAD")? { args.push(ref) }
+    core.napi.js_list(c.env, args)?
+}
+
+pub fn git_worktree_provenance(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let source = c.arg(1)
+    let result = c.object()?
+    c.set(result, "kind", c.string("contributor-fork")?)?
+    c.set(result, "remoteName", c.get(input, "ensureRemoteName")?)?
+    c.set(result, "endpointFingerprint", c.arg(2))?
+    c.set(result, "sourceSha", c.method(c.get(input, "expectedRevision")?, "toLowerCase", [])?)?
+    c.set(result, "sourceRef", c.get(source, "headRef")?)?
+    c.set(result, "sourceProjectId", c.get(c.get(source, "sourceProject")?, "id")?)?
+    c.set(result, "targetProjectId", c.get(c.get(source, "targetProject")?, "id")?)?
+    git_copy(c, result, c.get(source, "context")?, ["provider", "instance", "accountId", "bindingRevision", "primaryRemote"])?
+    c.set(result, "projectId", c.arg(3))?
+    c.set(result, "setupCommand", c.method(c.arg(4), "trim", [])?)?
+    result
+}
+
+pub fn git_checkout_hydration(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.arg(0)
+    if !git_present(c, result)? { core.napi.js_raise(c.env, "Error", "Worktree checkout hydration returned no result")? }
+    let status = c.get(result, "status")?
+    if core.napi.js_is(c.env, status, "not-needed")? || core.napi.js_is(c.env, status, "succeeded")? { return c.undefined() }
+    let items = c.method(c.get(result, "submodules")?, "concat", [c.get(result, "lfs")?])?
+    let message = c.string("Worktree checkout hydration did not complete")?
+    let code = c.string("TRANSPORT_FAILED")?
+    for i in 0..core.napi.js_len(c.env, items)? {
+        let item = core.napi.js_at(c.env, items, i)?
+        if !core.napi.js_same(c.env, c.get(item, "status")?, status)? { continue }
+        let detail = c.get(item, "error")?
+        if git_present(c, detail)? {
+            let reason = c.get(detail, "message")?
+            let kind = c.get(detail, "code")?
+            if core.napi.js_truthy(c.env, reason)? { message = reason }
+            if core.napi.js_truthy(c.env, kind)? { code = kind }
+        }
+        break
+    }
+    let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [message])?
+    c.set(error, "code", code)?
+    c.set(error, "hydration", result)?
+    core.napi.js_throw(c.env, error)?
+    c.undefined()
+}
+
+pub fn git_checkout_remote(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let names: Vec<str> = []
+    for row in c.text(c.arg(0))?.split("\n") {
+        if row.trim() == "origin" { return c.string("origin")? }
+        if !row.trim().is_empty() { names.push(row.trim().clone()) }
+    }
+    c.string(if names.len() == 1 { names[0] } else { "" })?
+}
+
+pub fn git_worktree_preflight(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let validation = c.arg(0)
+    if core.napi.js_is_true(c.env, c.get(validation, "ok")?)? { return c.undefined() }
+    let errors = c.get(validation, "errors")?
+    let messages: Vec<u64> = []
+    let code = ""
+    for i in 0..core.napi.js_len(c.env, errors)? {
+        let item = core.napi.js_at(c.env, errors, i)?
+        let kind = c.get(item, "code")?
+        let message = c.get(item, "message")?
+        if core.napi.js_is(c.env, kind, "remote_name_collision")? {
+            let failure = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [message])?
+            c.set(failure, "code", c.string("CONTRIBUTOR_REMOTE_COLLISION")?)?
+            c.set(failure, "remoteName", c.arg(1))?
+            c.set(failure, "status", c.number(409.0)?)?
+            core.napi.js_throw(c.env, failure)?
+        }
+        if core.napi.js_is(c.env, kind, "contributor_transfer_unavailable")? { code = "CONTRIBUTOR_MANAGED_TRANSFER_REQUIRED" }
+        if core.napi.js_truthy(c.env, message)? { messages.push(message) }
+    }
+    if code.is_empty() {
+        let message = c.method(core.napi.js_list(c.env, messages)?, "join", [c.string("\n")?])?
+        core.napi.js_raise(c.env, "Error", if core.napi.js_truthy(c.env, message)? { c.text(message)? } else { "Failed to validate worktree creation" })?
+    }
+    let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string("Contributor worktree transfer requires managed credentials")?])?
+    c.set(error, "code", c.string(code)?)?
+    c.set(error, "status", c.number(409.0)?)?
+    core.napi.js_throw(c.env, error)?
+    c.undefined()
+}

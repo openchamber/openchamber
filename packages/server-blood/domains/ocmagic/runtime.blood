@@ -1,0 +1,238 @@
+namespace ocmagic
+
+pub const PROJECT_FILE: str = ".openchamber/project.json"
+
+pub struct Scope {
+    pub document: std.json.Value = .Null,
+    pub overrides: std.json.Value = .Null,
+    pub code: str = "",
+    pub reason: str = "",
+}
+
+pub fn trim(s: str) -> str {
+    let start = s.len()
+    let end: u64 = 0
+    let offset: u64 = 0
+    for c in s.chars() {
+        let next = offset + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if c != 0xfeff && (c == 0x85 || !std.text.is_whitespace(c)) {
+            if start == s.len() { start = offset }
+            end = next
+        }
+        offset = next
+    }
+    if end == 0 { return "" }
+    s[start..end].clone()
+}
+
+priv fn valid_id(id: str, project: bool = false) -> bool {
+    if id.is_empty() || (!project && id.len() > 160) { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+            c == '.' || c == '-' || c == '_' || (project && c == ':') { continue }
+        return false
+    }
+    true
+}
+
+priv fn too_long(s: str) -> bool {
+    if s.len() <= 200000 { return false }
+    let units: u64 = 0
+    for c in s.chars() {
+        units += if c > 65535 { 2 } else { 1 }
+        if units > 200000 { return true }
+    }
+    false
+}
+
+priv fn invalid_map(value: std.json.Value) -> str {
+    let .Object { keys, values } = value else { return "magicPrompts must be an object" }
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        if !valid_id(key) { return "magicPrompts has an invalid prompt id ${std.json.encode(key)}" }
+        let text = values.get(i)
+        if !text.is_str() || too_long(text.as_str() ?? "") {
+            return "magicPrompts.$key must be a string of at most 200000 characters"
+        }
+    }
+    ""
+}
+
+priv fn sanitize(value: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    if value is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if valid_id(keys.get(i)) && values.get(i).is_str() { out.push(keys.get(i), values.get(i).clone()) }
+        }
+    }
+    out.finish()
+}
+
+pub fn global_state(raw: Option<str>) -> Scope {
+    let .Some(text) = raw else { return Scope { overrides: std.json.object().finish() } }
+    let doc = std.json.Value.parse(text) ?? return Scope {
+        code: "global_prompts_invalid", reason: "Magic prompts file is not valid JSON"
+    }
+    if !doc.is_object() { return Scope { code: "global_prompts_invalid", reason: "Magic prompts file is not an object" } }
+    let overrides = sanitize(doc.get("overrides") ?? .Null)
+    Scope { document: doc, overrides }
+}
+
+priv fn valid_plans_dir(value: std.json.Value) -> bool {
+    let raw = trim(value.as_str() ?? "").replace("\\", "/")
+    if raw.starts_with("/") { return false }
+    if raw.len() >= 2 && raw.byte(1) == ':' {
+        let c = raw.byte(0)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') { return false }
+    }
+    let found = false
+    for part in raw.split("/") {
+        if part == ".." { return false }
+        if !part.is_empty() && part != "." { found = true }
+    }
+    found
+}
+
+priv fn invalid_config(doc: std.json.Value) -> str {
+    if !doc.is_object() { return "not an object" }
+    let version = doc.get("version") ?? return "unsupported version undefined"
+    if version.as_u64() != .Some(1) { return "unsupported version ${std.json.encode(version)}" }
+    for key in ["setupWorktree", "setupWorktreeWait", "teardownWorktree", "projectActions", "draftStarters", "plansDir"] {
+        let .Some(value) = doc.get_view(key) else { continue }
+        if key == "plansDir" {
+            if !value.is_null() && !valid_plans_dir(value) { return "plansDir must be a relative path inside the repository" }
+        } else if key == "setupWorktreeWait" {
+            if !value.is_bool() { return "$key must be a boolean" }
+        } else if !value.is_array() { return "$key must be an array" }
+    }
+    ""
+}
+
+pub fn project_state(raw: Option<str>) -> Scope {
+    let .Some(text) = raw else { return Scope {} }
+    let doc = std.json.Value.parse(text) ?? return Scope { code: "project_config_invalid", reason: "invalid JSON" }
+    let reason = invalid_config(doc)
+    if !reason.is_empty() { return Scope { code: "project_config_invalid", reason } }
+    let overrides = doc.get("magicPrompts") ?? return Scope { document: doc }
+    let error = invalid_map(overrides)
+    if !error.is_empty() { return Scope { code: "project_prompts_invalid", reason: error } }
+    Scope { document: doc, overrides }
+}
+
+priv fn expanded(value: std.json.Value) -> std.json.Value {
+    let additions = std.json.object()
+    for key in ["git.commit.generate", "git.pr.generate"] {
+        let .Some(legacy) = value.get_view(key) else { continue }
+        let text = legacy.as_str() ?? ""
+        let split = text.find("\n") ?? text.len()
+        let visible = trim(text[0..split])
+        let instructions = trim(text[split..text.len()])
+        if !visible.is_empty() && value.get_view("$key.visible").is_none() {
+            additions.push("$key.visible", .Str(move visible))
+        }
+        if !instructions.is_empty() && value.get_view("$key.instructions").is_none() {
+            additions.push("$key.instructions", .Str(move instructions))
+        }
+    }
+    overlay(value, additions.finish())
+}
+
+priv fn overlay(base: std.json.Value, changes: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    let replaced = Set.new<str>()
+    if changes is .Object { keys, .. } {
+        for i in 0..keys.len() { let _ = replaced.insert(keys.get(i).clone()) }
+    }
+    if base is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if !replaced.contains(keys.get(i)) { out.push(keys.get(i), values.get(i).clone()) }
+        }
+    }
+    if changes is .Object { keys, values } {
+        for i in 0..keys.len() { out.push(keys.get(i), values.get(i).clone()) }
+    }
+    out.finish()
+}
+
+pub fn effective(global: Scope, project: Scope) -> std.json.Value {
+    overlay(expanded(global.overrides), expanded(project.overrides))
+}
+
+priv fn document(current: Scope, overrides: std.json.Value, project: bool, imported: bool) -> std.json.Value {
+    let out = std.json.object()
+    out.push("version", std.json.Value.from_u64(1))
+    let name = if project { "magicPrompts" } else { "overrides" }
+    let other = false
+    if current.document is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            if key == "version" || key == name || (!project && key == "syncEmptyOverrides") { continue }
+            other = true
+            out.push(key, values.get(i).clone())
+        }
+    }
+    if project && overrides.len() == 0 {
+        if !other { return .Null }
+    } else {
+        if imported && overrides.is_object() && overrides.len() == 0 { out.push("syncEmptyOverrides", .Bool(true)) }
+        out.push(name, if overrides.is_null() { std.json.object().finish() } else { overrides.clone() })
+    }
+    out.finish()
+}
+
+// None means no write. A JSON null means remove the version-only project file.
+pub fn edit(current: Scope, project: bool, id: Option<str>, text: Option<str>) -> Option<std.json.Value> {
+    let out = std.json.object()
+    if id is .Some(key) {
+        if text.is_none() && current.overrides.get_view(key).is_none() { return .None }
+        if current.overrides is .Object { keys, values } {
+            for i in 0..keys.len() {
+                if keys.get(i) != key { out.push(keys.get(i), values.get(i).clone()) }
+            }
+        }
+        if text is .Some(value) { out.push(key, .Str(value.clone())) }
+    } else if project && current.overrides.len() == 0 { return .None }
+    .Some(document(current, out.finish(), project, false))
+}
+
+// Sync checks the unfiltered data. Invalid storage must never look like a deletion.
+pub fn sync_read(current: Scope) -> Result<std.json.Value, str> {
+    if !current.reason.is_empty() { return .Err(current.reason.clone()) }
+    let raw = current.document.get("overrides") ?? return .Ok(.Null)
+    let reason = invalid_map(raw)
+    if !reason.is_empty() { return .Err(move reason) }
+    if raw.len() == 0 && (current.document.get("syncEmptyOverrides") ?? .Null).as_bool() != .Some(true) {
+        return .Ok(.Null)
+    }
+    .Ok(move raw)
+}
+
+// The web adapter computes revisions over sorted JSON, independent of insertion order.
+priv fn same_overrides(actual: std.json.Value, expected: std.json.Value) -> bool {
+    if actual.is_null() { return expected.is_null() }
+    if actual.len() != expected.len() { return false }
+    let .Object { keys, values } = expected else { return false }
+    let entries = Map.new<str,str>()
+    for i in 0..keys.len() {
+        entries.insert(keys.get(i).clone(), values.get(i).as_str() ?? return false)
+    }
+    let .Object { keys: names, values: texts } = actual else { return false }
+    for i in 0..names.len() {
+        if entries.lookup(names.get(i)) != texts.get(i).as_str() { return false }
+    }
+    true
+}
+
+pub fn sync_import(current: Scope, expected: std.json.Value, next: std.json.Value) -> Result<std.json.Value, str> {
+    let actual = match sync_read(current) {
+        .Ok(value) => value.clone(),
+        .Err(reason) => return .Err(reason.clone()),
+    }
+    if !same_overrides(actual, expected) { return .Err("changed") }
+    if !next.is_null() {
+        let reason = invalid_map(next)
+        if !reason.is_empty() { return .Err(move reason) }
+    } else if actual.is_null() { return .Ok(current.document.clone()) }
+    .Ok(document(current, next, false, true))
+}

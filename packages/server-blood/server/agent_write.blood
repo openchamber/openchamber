@@ -1,0 +1,196 @@
+namespace server
+
+priv struct AgentEdit {
+    before: AgentFile
+    after: Option<str>
+}
+
+priv fn agent_dir(path: str) -> std.os.DirFd needs { std.os.Libc } fails { std.os.Errno } { ocdirlock.prepared(path)? }
+
+priv fn agent_current(dir: std.os.DirFd, before: AgentFile) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let parent = std.path.parent(before.path) ?? return false
+    let opened = dir.fstatat(".", std.os.AT_SYMLINK_NOFOLLOW) ?? return false
+    let named = std.os.lstat(parent) ?? return false
+    ocdirlock.same(opened, named) && agent_file(before.path) == .Some(before.clone())
+}
+
+priv fn agent_live(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    valid_profile(config) && refusal(config, config.root, false).is_none() && call_live(pages, meta)
+}
+
+priv struct AgentStage {
+    name: str
+    temp: str
+    backup: str
+    next: u64 = 0
+    previous: u64 = 0
+    published: bool = false
+}
+
+priv fn agent_stage(path: str) -> Option<AgentStage> needs { std.sys.Fs } {
+    let parent = std.path.parent(path) ?? return .None
+    let (pid, nonce) = std.sys.Fs.temp_seed(path)
+    .Some(AgentStage { name: path[parent.len() + 1..path.len()].clone(),
+        temp: ".oc-agent-$pid-$nonce.new", backup: ".oc-agent-$pid-$nonce.old" })
+}
+
+priv fn agent_owned(dir: std.os.DirFd, name: str, inode: u64) -> bool needs { std.os.Libc } {
+    if inode == 0 { return false }
+    let st = dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW) ?? return false
+    std.sys.stat_ino(st) == inode && std.sys.stat_nlink(st) == 1 && std.sys.stat_meta(st).kind == .File
+}
+
+priv fn agent_discard(dir: std.os.DirFd, stage: AgentStage) needs { std.os.Libc } {
+    if agent_owned(dir, stage.temp, stage.next) { dir.unlink_at(stage.temp, 0) ?? () }
+    if !stage.published && agent_owned(dir, stage.backup, stage.previous) { dir.unlink_at(stage.backup, 0) ?? () }
+}
+
+priv fn agent_prepare(dir: std.os.DirFd, edit: AgentEdit, mut stage: AgentStage) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if !agent_current(dir, edit.before) { return false }
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+    if edit.after is .Some(text) {
+        let fd = dir.open_at_bytes(std.bytes.of_str(stage.temp), flags, 0o600) ?? return false
+        defer std.os.close_quiet(move fd)
+        stage.next = std.sys.stat_ino(fd.fstat() ?? return false)
+        std.os.write_all(fd, text) ?? return false
+        std.os.sync(fd) ?? return false
+    }
+    if edit.before.raw is .Some(old) {
+        let copy = dir.open_at_bytes(std.bytes.of_str(stage.backup), flags, 0o600) ?? return false
+        defer std.os.close_quiet(move copy)
+        stage.previous = std.sys.stat_ino(copy.fstat() ?? return false)
+        std.os.write_all(copy, old) ?? return false
+        std.os.sync(copy) ?? return false
+    }
+    (try dir.sync()).is_ok()
+}
+
+priv fn agent_swap(dir: std.os.DirFd, edit: AgentEdit, mut stage: AgentStage) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if !agent_current(dir, edit.before) || (edit.before.raw.is_some() && !agent_owned(dir, stage.backup, stage.previous)) { return false }
+    if edit.after.is_none() {
+        dir.unlink_at(stage.name, 0) ?? return false
+    } else {
+        if !agent_owned(dir, stage.temp, stage.next) { return false }
+        ocdirlock.rename_at(dir, stage.temp, dir, stage.name) ?? return false
+    }
+    stage.published = true
+    (try dir.sync()).is_ok()
+}
+
+priv fn agent_absent(dir: std.os.DirFd, name: str) -> bool needs { std.os.Libc } {
+    let _ = dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW) catch { std.os.Errno { code } => return code == std.os.ENOENT }
+    false
+}
+
+priv fn agent_restore(dir: std.os.DirFd, edit: AgentEdit, mut stage: AgentStage) needs { std.os.Libc } {
+    if !stage.published { return }
+    if edit.after.is_some() {
+        if !agent_owned(dir, stage.name, stage.next) { return }
+    } else if !agent_absent(dir, stage.name) { return }
+    if edit.before.raw.is_some() {
+        if !agent_owned(dir, stage.backup, stage.previous) { return }
+        ocdirlock.rename_at(dir, stage.backup, dir, stage.name) ?? return
+    } else { dir.unlink_at(stage.name, 0) ?? return }
+    dir.sync() ?? return
+    stage.published = false
+}
+
+// Secure both replacements and rollback files before the first rename.
+priv fn agent_publish(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    edit: AgentEdit, prompt: Option<AgentEdit>) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let .Some(stage) = agent_stage(edit.before.path) else { return false }
+    let dir = agent_dir(std.path.parent(edit.before.path) ?? return false) ?? return false
+    defer dir.close_quiet()
+    defer agent_discard(dir, stage)
+    if !agent_prepare(dir, edit, mut stage) { return false }
+    if prompt is .Some(first) {
+        let .Some(other) = agent_stage(first.before.path) else { return false }
+        let folder = agent_dir(std.path.parent(first.before.path) ?? return false) ?? return false
+        defer folder.close_quiet()
+        defer agent_discard(folder, other)
+        if !agent_prepare(folder, first, mut other) || !agent_current(dir, edit.before) { return false }
+        if !agent_live(config, meta, pages) || !agent_swap(folder, first, mut other) ||
+            !agent_live(config, meta, pages) || !agent_swap(dir, edit, mut stage) {
+            agent_restore(dir, edit, mut stage)
+            agent_restore(folder, first, mut other)
+            return false
+        }
+        other.published = false
+    } else if !agent_live(config, meta, pages) || !agent_swap(dir, edit, mut stage) {
+        agent_restore(dir, edit, mut stage)
+        return false
+    }
+    stage.published = false
+    true
+}
+
+priv fn agent_edit(src: AgentSources, plan: ocagentconfig.Plan) -> Option<AgentEdit> {
+    let target = match plan.change {
+        .None => return .None,
+        .WriteMarkdown { path, .. } => path.clone(),
+        .WriteJson { path, .. } => path.clone(),
+        .DeleteMarkdown(path) => path.clone(),
+    }
+    for entry in src.files {
+        if entry.path != target { continue }
+        let file = entry.file
+        if file.raw.is_some() && (file.mode & 0o200) == 0 { return .None }
+        let edit = AgentEdit { before: file.clone(), after: .None }
+        if plan.change is .WriteMarkdown { raw, .. } { edit.after = .Some(raw.clone()) }
+        if plan.change is .WriteJson { doc, .. } {
+            let .Some(raw) = file.raw else { return .None }
+            let .Some(next) = occomposer.edit_config(raw, doc) else { return .None }
+            edit.after = .Some(next.clone())
+        }
+        return .Some(edit)
+    }
+    .None
+}
+
+priv fn agent_prompt_name(path: str) -> bool {
+    !"$path/".contains("/.git/") && (path.ends_with(".md") || path.ends_with(".txt"))
+}
+
+// Links in the path may lead only to a file this could name itself, in the same folder.
+priv fn agent_prompt(config: Access, plan: ocagentconfig.Plan, src: AgentSources) -> Option<AgentEdit>
+    needs { std.sys.Fs, std.os.Libc } {
+    let reference = plan.prompt_reference
+    if reference.len() <= 7 { return .None }
+    let user = entity_config_dir(config)
+    let path = reference[6..reference.len() - 1].trim()
+    if path.starts_with("./") { path = path[2..path.len()].clone() }
+    if !ocdirlock.rooted(path) { path = "$user/$path" }
+    let root = if path.starts_with("$user/") { user } else { config.root }
+    if root != user && (src.snap.project.path.is_empty() || !path.starts_with("$root/")) { return .None }
+    if std.path.normalize(path) != path || !agent_prompt_name(path) { return .None }
+    let .Some(target) = agent_follow(root, path) else { return .None }
+    if !agent_prompt_name(target) { return .None }
+    for entry in src.files {
+        if entry.path == path || entry.file.path == path || entry.link == path { return .None }
+        if entry.path == target || entry.file.path == target { return .None }
+    }
+    let .Some(before) = agent_file(target) else { return .None }
+    if before.raw.is_some() && (before.mode & 0o200) == 0 { return .None }
+    .Some(AgentEdit { before, after: .Some(plan.prompt_body.clone()) })
+}
+
+// The link this plan deletes. Its file stays, as in web.
+priv fn agent_unlinks(src: AgentSources, plan: ocagentconfig.Plan) -> Option<AgentEntry> {
+    let .DeleteMarkdown(path) = plan.change else { return .None }
+    for entry in src.files { if entry.path == path && !entry.link.is_empty() { return .Some(entry.clone()) } }
+    .None
+}
+
+priv fn agent_unlink(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, entry: AgentEntry) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let parent = std.path.parent(entry.link) ?? return false
+    let name = entry.link[parent.len() + 1..entry.link.len()]
+    let dir = agent_dir(parent) ?? return false
+    defer dir.close_quiet()
+    if !agent_live(config, meta, pages) { return false }
+    let st = dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW) ?? return false
+    if std.sys.stat_meta(st).kind != .Symlink || std.sys.stat_ino(st) != entry.link_inode { return false }
+    dir.unlink_at(name, 0) ?? return false
+    (try dir.sync()).is_ok()
+}

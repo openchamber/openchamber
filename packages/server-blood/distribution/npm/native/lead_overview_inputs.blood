@@ -1,0 +1,128 @@
+namespace core
+
+priv fn overview_count(c: Call, state: u64, sql: str, owner: u64, field: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.lead_sql(chat_db(c, state)?, "get", sql, [owner])?
+    c.method(c.get(c.get(state, "api")?, "count")?, "parse", [index_default(c, event_field(c, row, field)?, c.number(0.0)?)?])?
+}
+
+priv fn overview_watch(c: Call, state: u64, owner: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let cursor = overview_count(c, state, "SELECT cursor FROM lead_quota_cursors WHERE owner=?", owner, "cursor")?
+    while true {
+        let events = c.lead_invoke(state, "readWatch", [owner, cursor])?
+        let last = c.method(events, "at", [c.number(-1.0)?])?
+        if !c.lead_truth(last)? { break }
+        if c.lead_num(last, "seq")? <= core.napi.js_f64(c.env, cursor)? { core.napi.js_raise(c.env, "Error", "Watch did not advance")? }
+        cursor = c.get(last, "seq")?
+        let frame = c.lead_dict(["state", "owner", "events", "cursor"], [state, owner, events, cursor])?
+        let _ = c.method(chat_db(c, state)?, "transaction", [c.closure("lead.overview.write", frame)?])?
+        if activity_size(c, events)? < 40 { break }
+    }
+}
+
+priv fn overview_inputs(c: Call, state: u64, owner: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = overview_pool_input(c, state, owner)?
+    let stale = c.lead_flag(pool, "stale")?
+    if (try overview_watch(c, state, owner)) is .Err(_) { let _ = core.napi.js_catch(c.env); stale = true }
+    let through = overview_count(c, state, "SELECT MAX(sequence) AS seq FROM lead_facts WHERE owner=?", owner, "seq")?
+    let recent = c.get(state, "recent")?
+    let page = c.lead_at(recent, owner)?
+    let db = chat_db(c, state)?
+    let api = c.get(state, "api")?
+    if !c.lead_truth(page)? || !c.lead_same(c.get(page, "through")?, through)? {
+        let sql = r"SELECT body FROM lead_facts WHERE owner=? ORDER BY json_extract(body,'$.at') DESC,sequence DESC LIMIT 40"
+        let items = Vec.new<u64>()
+        let size: f64 = 0.0
+        for row in folder_rows(c, c.lead_sql(db, "all", sql, [owner])?)? {
+            let body = c.get(row, "body")?
+            size += c.lead_num(body, "length")?
+            items.push(c.lead_decode(c.get(api, "evidenceSchema")?, body)?)
+        }
+        page = c.lead_dict(["through", "evidence"], [through, core.napi.js_list(c.env, items)?])?
+        c.lead_delete(recent, owner)?
+        if size <= 500000.0 { c.lead_put(recent, owner, page)? }
+        if c.lead_num(recent, "size")? > 4.0 { c.lead_delete(recent, team_keys(c, recent)?[0])? }
+    }
+    let query = "SELECT s.*, f.reason, f.choice, f.retry FROM lead_summaries s LEFT JOIN lead_summary_failures f ON f.owner=s.owner AND f.attempted=s.attempted AND s.error IS NOT NULL WHERE s.owner=?"
+    let row = c.lead_sql(db, "get", query, [owner])?
+    let saved = if c.lead_truth(row)? { c.method(c.get(api, "summarySchema")?, "parse", [row])? } else { c.null() }
+    c.lead_dict(["stale", "pools", "evidence", "through", "saved"], [c.boolean(stale), c.get(pool, "pools")?, c.get(page, "evidence")?, through, saved])?
+}
+
+priv fn overview_changes(c: Call, frame: u64, snapshot: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.get(frame, "state")?
+    let api = c.get(state, "api")?
+    let sequence = overview_count(c, state, "SELECT MAX(sequence) AS seq FROM lead_decisions WHERE owner=?", c.get(frame, "owner")?, "seq")?
+    let saved = c.get(snapshot, "saved")?
+    let summary = event_field(c, saved, "summary")?
+    let repair = !missing_value(c, event_field(c, saved, "generated")?)? && (!c.lead_truth(c.method(summary, "trim", [])?)? || c.lead_truth(c.lead_invoke(api, "summaryLeak", [summary])?)?)
+    let basis = event_field(c, saved, "basis")?
+    let changes = c.lead_invoke(api, "summaryChanges", [c.get(frame, "facts")?, sequence, c.get(frame, "language")?, if repair { c.null() } else { basis }, c.get(snapshot, "pools")?])?
+    c.set(changes, "repair", c.boolean(repair))?
+    if repair { c.set(changes, "needed", c.boolean(!c.lead_same(basis, c.string("rejected:${c.lead_str(changes, "basis")?}")?)?))? }
+    changes
+}
+
+priv fn overview_stale(c: Call, frame: u64, snapshot: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let board = c.get(c.get(frame, "facts")?, "board")?
+    c.lead_flag(snapshot, "stale")? || !c.lead_flag(board, "complete")? || activity_size(c, c.get(board, "unread")?)? > 0
+}
+
+priv fn overview_retry(c: Call, saved: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !c.lead_truth(saved)? { return c.null() }
+    index_default(c, c.get(saved, "retry")?, c.number(c.lead_num(saved, "attempted")? + 900000.0)?)?
+}
+
+priv fn overview_view(c: Call, frame: u64, before: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.get(frame, "state")?
+    let owner = c.get(frame, "owner")?
+    let snapshot = overview_inputs(c, state, owner)?
+    let saved = c.get(snapshot, "saved")?
+    let stale = overview_stale(c, frame, snapshot)?
+    let changes = overview_changes(c, frame, snapshot)?
+    let history = c.method(c.get(state, "journal")?, "page", [owner, before])?
+    let out = c.lead_dict(["sessionId"], [owner])?
+    let _ = c.method(core.napi.js_global(c.env, "Object")?, "assign", [out, c.lead_invoke(state, "clock", [owner])?, history])?
+    c.set(out, "stale", c.boolean(stale))?
+    for key in ["pools", "evidence"] { c.set(out, key, c.get(snapshot, key)?)? }
+    let updated = status_number(c, saved, "generated")?
+    for item in draft_items(c, snapshot, "evidence")? { updated = std.num.max(updated, c.lead_num(item, "at")?) }
+    let first = c.method(c.get(history, "decisions")?, "at", [c.number(0.0)?])?
+    c.set(out, "updatedAt", c.number(std.num.max(updated, status_number(c, first, "at")?))?)?
+    c.set(out, "summary", index_default(c, event_field(c, saved, "summary")?, c.string("")?)?)?
+    c.set(out, "summaryAt", index_default(c, event_field(c, saved, "generated")?, c.null())?)?
+    c.set(out, "summaryOutdated", c.boolean(c.lead_flag(saved, "summary")? && (stale || c.lead_flag(changes, "changed")?)))?
+    let running = c.lead_has(c.get(state, "flights")?, owner)?
+    let refresh = c.lead_dict(["running", "needed", "nextAllowedAt", "error", "reason"], [c.boolean(running), c.get(changes, "needed")?, overview_retry(c, saved)?, index_default(c, event_field(c, saved, "error")?, c.null())?, index_default(c, event_field(c, saved, "reason")?, c.undefined())?])?
+    c.set(out, "refresh", refresh)?
+    out
+}
+
+priv fn overview_frame(c: Call, state: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let language = index_default(c, c.arg(3), c.get(c.get(state, "api")?, "DEFAULT_LANGUAGE")?)?
+    c.lead_dict(["state", "owner", "directory", "facts", "language", "flow"], [state, c.arg(0), c.arg(1), c.arg(2), language, c.string("lead.overview.step")?])?
+}
+
+priv fn overview_cancel(c: Call, flights: u64, owner: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.lead_at(flights, owner)?
+    if c.lead_truth(frame)? { let _ = c.method(c.get(frame, "controller")?, "abort", [])? }
+    c.lead_delete(flights, owner)?
+}
+
+pub fn lead_overview_sync(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.get(c.receiver(), "state")?
+    let owner = c.arg(0)
+    let flights = c.get(state, "flights")?
+    match c.lead_str(c.receiver(), "name")? {
+        "overview" => return overview_view(c, overview_frame(c, state)?, c.arg(1))?,
+        "recordReport" => return overview_report(c, state, owner, c.arg(2))?,
+        "syncPools" => return overview_pools(c, state, owner, c.arg(1))?,
+        "poolInput" => return overview_pool_input(c, state, owner)?,
+        "inputs" => return overview_inputs(c, state, owner)?,
+        "cancel" => overview_cancel(c, flights, owner)?,
+        _ => {
+            let _ = c.method(c.get(state, "recent")?, "clear", [])?
+            for id in team_keys(c, flights)? { overview_cancel(c, flights, id)? }
+        },
+    }
+    c.undefined()
+}

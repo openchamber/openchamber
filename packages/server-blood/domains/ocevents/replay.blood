@@ -1,0 +1,152 @@
+namespace ocevents
+
+pub struct Resume {
+    pub ready: str,
+    pub frames: Vec<str>,
+}
+
+priv fn retain(mut h: Hub, owner: Owner, ws: str, directory: str) {
+    let remote = owner != .Host
+    let entry = ocreplay.Frame {
+        event_id: h.latest.clone(), serialized_frame: ws.clone(), sequence: h.sequence,
+        owner: if remote { .Some(source(owner)) } else { .None }, directory: directory.clone(),
+    }
+    let lost = h.lost
+    if remote {
+        let gaps = std.mem.replace(mut h.gaps, Map.new())
+        h.remote.push(move entry) { old =>
+            if old.owner is .Some(name) { gaps.insert(name.clone(), old.sequence) }
+            if gaps.len() > 256 {
+                lost = std.num.max(lost, old.sequence)
+                gaps = Map.new()
+            }
+        }
+        h.gaps = gaps
+    } else {
+        h.host.push(move entry) { old => lost = std.num.max(lost, old.sequence) }
+    }
+    h.lost = lost
+}
+
+// Never expose a cursor from another folder or infer an old event's folder
+// from the current placement of a session that may have moved.
+pub fn Hub.directory_resume(h: Hub, directory: str, last_id: str) -> Resume {
+    let id = last_id.trim()
+    let result = Resume { ready: r#"{"type":"ready","scope":"directory"}"#, frames: [] }
+    if id.is_empty() { return result }
+    let found = false
+    for i in 0..h.host.len() {
+        let .Some(entry) = h.host.get(i) else { continue }
+        if entry.directory != directory { continue }
+        if !found {
+            found = entry.event_id == id
+            continue
+        }
+        let doc = std.json.Value.parse(entry.serialized_frame) ?? continue
+        result.frames.push(frame(field(doc, "payload"), entry.event_id, directory))
+    }
+    result.ready = if found { r#"{"type":"ready","scope":"directory","replayed":true}"# }
+        else { r#"{"type":"ready","scope":"directory","replayReset":true}"# }
+    result
+}
+
+/// An upstream break invalidates both retained suffixes, even if the client stayed connected.
+pub fn Hub.reconnect(mut h: Hub) {
+    h.epoch += 1
+    h.start = h.sequence
+    h.lost = h.start
+    h.latest = ""
+    h.host.clear()
+    h.remote.clear()
+    h.gaps = Map.new()
+}
+
+priv fn origin(h: Hub) -> str { "${h.prefix}start-${h.epoch}" }
+
+pub fn Hub.cursor(h: Hub) -> str {
+    if h.latest.is_empty() { origin(h) } else { h.latest.clone() }
+}
+
+priv fn position(h: Hub, id: str) -> Option<u64> {
+    if id == origin(h) { return .Some(h.start) }
+    if id.starts_with(h.prefix) && id.len() == h.prefix.len() + 12 {
+        let n = std.num.parse_u64(id[h.prefix.len()..id.len()]) ?? return .None
+        if n > h.start && n <= h.sequence && generated(h.prefix, n) == id { return .Some(n) }
+        return .None
+    }
+    for i in 0..h.host.len() {
+        let .Some(entry) = h.host.get(i) else { continue }
+        if entry.event_id == id { return .Some(entry.sequence) }
+    }
+    .None
+}
+
+priv fn fresh(h: Hub, reset: bool) -> Resume {
+    let obj = std.json.object()
+    obj.push("type", .Str("ready"))
+    obj.push("scope", .Str("global"))
+    if reset { obj.push("replayReset", .Bool(true)) }
+    obj.push("cursor", .Str(h.cursor()))
+    Resume { ready: std.json.encode(obj.finish()), frames: [] }
+}
+
+priv fn gap_frame(name: str) -> str {
+    let node = name.starts_with("node:")
+    let id = name[if node { 5 } else { 6 }..name.len()].clone()
+    let properties = std.json.object()
+    properties.push(if node { "nodeId" } else { "spaceId" }, .Str(id))
+    properties.push(if node { "state" } else { "status" }, .Str("gap"))
+    properties.push("wasReady", .Bool(true))
+    let payload = std.json.object()
+    payload.push("type", .Str(if node { "openchamber:node-stream" } else { "openchamber:space-stream" }))
+    payload.push("properties", properties.finish())
+    frame(payload.finish(), "", "global")
+}
+
+priv fn next_sequence(ring: ocreplay.Ring, index: u64) -> u64 {
+    if ring.get(index) is .Some(entry) { return entry.sequence }
+    std.u64.MAX
+}
+
+priv fn merge(h: Hub, after: u64, mut frames: Vec<str>) {
+    let i: u64 = 0
+    let j: u64 = 0
+    let last = after
+    while i < h.host.len() || j < h.remote.len() {
+        let host = next_sequence(h.host, i) < next_sequence(h.remote, j)
+        let entry = if host { h.host.get(i) } else { h.remote.get(j) }
+        if host { i += 1 } else { j += 1 }
+        if entry is .Some(item) {
+            if item.sequence > after {
+                frames.push(item.serialized_frame.clone())
+                last = item.sequence
+            }
+        }
+    }
+    if last < h.sequence {
+        let payload = std.json.object()
+        payload.push("type", .Str("openchamber:replay-cursor"))
+        frames.push(frame(payload.finish(), h.latest, ""))
+    }
+}
+
+pub fn Hub.resume(h: Hub, last_id: str, scoped_gaps: bool) -> Resume {
+    let id = last_id.trim()
+    if id.is_empty() { return fresh(h, false) }
+    let ready = "{\"type\":\"ready\",\"scope\":\"global\",\"replayed\":true}"
+    let frames: Vec<str> = []
+    if id == h.latest { return Resume { ready, frames } }
+    let .Some(after) = position(h, id) else { return fresh(h, true) }
+    if after < h.lost { return fresh(h, true) }
+    let n = h.gaps.len()
+    while n > 0 {
+        n -= 1
+        let name = h.gaps.keys_view()[n]
+        if (h.gaps.get(name) ?? 0) > after {
+            if !scoped_gaps { return fresh(h, true) }
+            frames.push(gap_frame(name))
+        }
+    }
+    merge(h, after, mut frames)
+    Resume { ready, frames }
+}

@@ -1,0 +1,20 @@
+namespace ocsatellite
+
+// Each call owns its native handles.
+pub shareable extern service Native {
+    fn ip(host: std.ffi.CStr, mut out: [u8]) -> i32 = "ocsat_ip"
+    fn origin(root: std.ffi.CStr, mut out: [u8]) -> i32 = "ocsat_origin"
+}
+
+priv fn ip_address(host: str) -> str needs { Native } fails { Error } {
+    let bytes = std.bytes.Bytes.zeroed(46)
+    provide { std.mem.Arena } {
+        let n = Native.ip(cstr(host)?, mut bytes.slice_mut(0, 46))
+        if n <= 0 { fail .InvalidUrl }
+        std.text.from_utf8_slice(bytes.view_of()[0..n.to_u64()]) catch { std.Malformed { .. } => { fail .InvalidUrl } }
+    }
+}
+
+priv fn cstr(text: str) -> std.ffi.CStr needs { std.mem.Arena } fails { Error } {
+    std.ffi.CStr.from_str(text) catch { std.Malformed { .. } => { fail .Invalid } }
+}

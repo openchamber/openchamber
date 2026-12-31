@@ -1,0 +1,329 @@
+namespace core
+
+// Public client module installed into the OpenCode plugin directory.
+pub fn core_external_source(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parts = c.arg(0)
+    let rows = Vec.new<u64>()
+    rows.push(c.string(r#"import { execFile } from "node:child_process"
+import { createHmac } from "node:crypto"
+import fs from "node:fs"
+import path from "node:path"
+
+const BRIDGE_FILE_PATH = "#)?)
+    rows.push(folder_json(c, c.get(parts, "path")?)?)
+    rows.push(c.string(r#"
+const BRIDGE_FILE_NAME = path.basename(BRIDGE_FILE_PATH)
+const BRIDGE_DIR = path.dirname(BRIDGE_FILE_PATH)
+
+const isPidAlive = (pid) => {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return error?.code === "EPERM"
+  }
+}
+
+const runCommand = (file, args) => new Promise((resolve, reject) => {
+  execFile(file, args, { timeout: 2000, windowsHide: true, env: { ...process.env, LC_ALL: "C", TZ: "UTC" } }, (error, stdout) => {
+    if (error) reject(error)
+    else resolve(String(stdout).trim())
+  })
+})
+
+const digits = (value) => {
+  if (!/^\d+$/.test(value ?? "")) throw new Error("no start time")
+  return value
+}
+
+const readProcessInstance = async (pid) => {
+  if (process.platform === "linux") {
+    const boot = (await fs.promises.readFile("/proc/sys/kernel/random/boot_id", "utf8")).trim().toLowerCase()
+    const stat = await fs.promises.readFile("/proc/" + pid + "/stat", "utf8")
+    return "linux:" + boot + ":" + digits(stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[19])
+  }
+  if (process.platform === "darwin") {
+    const boot = (await runCommand("/usr/sbin/sysctl", ["-n", "kern.bootsessionuuid"])).toLowerCase()
+    const start = (await runCommand("/bin/ps", ["-p", String(pid), "-o", "lstart="])).replace(/\s+/g, " ")
+    if (!start) throw new Error("no start time")
+    return "darwin:" + boot + ":" + start
+  }
+  if (process.platform === "win32") {
+    const binary = path.win32.join(process.env.SystemRoot || process.env.SYSTEMROOT || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+    const script = "$ErrorActionPreference = 'Stop'; $p = [System.Diagnostics.Process]::GetProcessById(" + pid + "); try { $p.StartTime.ToUniversalTime().Ticks.ToString([Globalization.CultureInfo]::InvariantCulture) } finally { $p.Dispose() }"
+    return "win32:" + digits(await runCommand(binary, ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")]))
+  }
+  throw new Error("unsupported platform")
+}
+
+const OWNER_RECHECK_MS = 60000
+let reusedOwner = null
+let checkedOwner = null
+let checkedAt = 0
+
+const verifyOwner = async () => {
+  let parsed = null
+  try { parsed = JSON.parse(fs.readFileSync(BRIDGE_FILE_PATH, "utf8")) } catch {}
+  if (!parsed || typeof parsed.instance !== "string" || !isPidAlive(parsed.pid)) return
+  const owner = parsed.pid + ":" + parsed.instance
+  if (owner === reusedOwner || (owner === checkedOwner && Date.now() - checkedAt < OWNER_RECHECK_MS)) return
+  checkedOwner = owner
+  checkedAt = Date.now()
+  const actual = await readProcessInstance(parsed.pid).catch(() => null)
+  if (actual && actual !== parsed.instance && isPidAlive(parsed.pid)) reusedOwner = owner
+}
+
+const exemptCallbackFromProxy = (endpoint) => {
+  if (!endpoint || !URL.canParse(endpoint)) return
+  const host = new URL(endpoint).hostname.replace(/^\[|\]$/g, "")
+  for (const key of ["NO_PROXY", "no_proxy"]) {
+    const entries = (process.env[key] || "").split(",").map((entry) => entry.trim()).filter(Boolean)
+    if (!entries.includes(host)) process.env[key] = [...entries, host].join(",")
+  }
+}
+
+"#)?)
+    rows.push(c.get(parts, "connection")?)
+    rows.push(c.string(r#"
+const failoverCallback = () => {
+  const connection = resolveConnection()
+  if (!connection || !connection.failoverEnabled) return null
+  return { url: new URL(LIMIT_FAILOVER_ROUTE, connection.url).href, token: connection.token }
+}
+
+const permissionCallback = () => {
+  const connection = resolveConnection()
+  if (!connection) return null
+  return { url: new URL(PERMISSION_EVALUATE_ROUTE, connection.url).href, token: connection.token }
+}
+
+const agentShellCallback = () => {
+  const connection = resolveConnection()
+  if (!connection) return null
+  return { url: new URL(AGENT_SHELL_ENVIRONMENT_ROUTE, connection.url).href, token: connection.token }
+}
+
+const toolsFingerprint = (connection) => {
+  if (!connection) return "inactive"
+  return JSON.stringify(connection.tools)
+}
+
+const skillsFingerprint = (connection) => {
+  if (!connection || !Array.isArray(connection.skills)) return "inactive"
+  return JSON.stringify(connection.skills)
+}
+
+const commandsFingerprint = (connection) => {
+  if (!connection || !Array.isArray(connection.commands)) return "inactive"
+  return JSON.stringify(connection.commands)
+}
+
+"#)?)
+    rows.push(c.get(parts, "helpers")?)
+    rows.push(c.string(r#"
+"#)?)
+    rows.push(c.get(parts, "failover")?)
+    rows.push(c.string(r#"
+"#)?)
+    rows.push(c.get(parts, "permission")?)
+    rows.push(c.string(r#"
+"#)?)
+    rows.push(c.get(parts, "shell")?)
+    rows.push(c.string(r#"
+"#)?)
+    rows.push(c.get(parts, "description")?)
+    rows.push(c.string(r#"
+"#)?)
+    rows.push(c.get(parts, "title")?)
+    rows.push(c.string(r#"
+export default {
+  id: "#)?)
+    rows.push(folder_json(c, c.get(parts, "id")?)?)
+    rows.push(c.string(r#",
+  setup: async (ctx) => {
+    await verifyOwner()
+    const { connection: initial, reason: dormantReason } = readBridge()
+    warnDormant("at setup", dormantReason)
+    let lastActive = Boolean(initial)
+    let lastTools = toolsFingerprint(initial)
+    let lastSkills = skillsFingerprint(initial)
+    let lastCommands = commandsFingerprint(initial)
+    let syncing = false
+    let syncAgain = false
+
+    let toolRegistration = null
+    const installToolTransform = async () => {
+      if (toolRegistration && typeof toolRegistration.dispose === "function") {
+        await Promise.resolve(toolRegistration.dispose()).catch(() => {})
+      }
+      toolRegistration = await ctx.tool.transform((tools) => {
+        const connection = resolveConnection()
+        if (!connection) return
+        askForShellDescription(tools)
+        const enabled = connection.tools
+"#)?)
+    rows.push(c.get(parts, "transformBody")?)
+    rows.push(c.string(r#"
+      })
+    }
+
+    const syncState = async () => {
+      if (syncing) {
+        syncAgain = true
+        return
+      }
+      syncing = true
+      try {
+        do {
+          syncAgain = false
+          await verifyOwner()
+          const { connection: current, reason } = readBridge()
+          const nextActive = Boolean(current)
+          const nextTools = toolsFingerprint(current)
+          const nextSkills = skillsFingerprint(current)
+          const nextCommands = commandsFingerprint(current)
+          const toolsChanged = nextTools !== lastTools
+          const skillsChanged = nextSkills !== lastSkills
+          const commandsChanged = nextCommands !== lastCommands
+          const activeChanged = nextActive !== lastActive
+          lastActive = nextActive
+          if (activeChanged) warnDormant("after a live connection was lost", reason)
+          lastTools = nextTools
+          lastSkills = nextSkills
+          lastCommands = nextCommands
+          if (toolsChanged) {
+            if (toolRegistration && typeof toolRegistration.dispose === "function") {
+              await installToolTransform().catch(() => {})
+            } else {
+              await ctx.tool.reload().catch(() => {})
+            }
+          }
+          if (skillsChanged && ctx.skill?.reload) await ctx.skill.reload().catch(() => {})
+          if (commandsChanged && ctx.command?.reload) await ctx.command.reload().catch(() => {})
+          if (activeChanged) await ctx.agent.reload().catch(() => {})
+        } while (syncAgain)
+      } finally {
+        syncing = false
+      }
+    }
+
+    await installToolTransform()
+    if (ctx.rpc?.register) {
+      await ctx.rpc.register({
+        id: "#)?)
+    rows.push(folder_json(c, c.get(parts, "id")?)?)
+    rows.push(c.string(r#",
+        methods: {
+          "#)?)
+    rows.push(c.get(parts, "method")?)
+    rows.push(c.string(r#": {
+            input: { type: "object", properties: { nonce: { type: "string" } }, required: ["nonce"] },
+            output: { type: "object", properties: { proof: { type: "string" } }, required: ["proof"] },
+          },
+        },
+        events: {},
+      }, {
+        "#)?)
+    rows.push(c.get(parts, "method")?)
+    rows.push(c.string(r#": async ({ nonce }) => {
+          const connection = resolveConnection()
+          if (!connection || typeof nonce !== "string" || !nonce) return { proof: "" }
+          return { proof: createHmac("sha256", connection.token).update(nonce).digest("base64url") }
+        },
+      }).catch(() => {})
+    }
+    if (ctx.skill?.transform) {
+      await ctx.skill.transform((editor) => {
+        const connection = resolveConnection()
+        if (!connection || !Array.isArray(connection.skills)) return
+        for (const skill of connection.skills) editor.add(skill)
+      })
+    }
+    if (ctx.command?.transform) {
+      await ctx.command.transform((editor) => {
+        const connection = resolveConnection()
+        if (!connection || !Array.isArray(connection.commands)) return
+        for (const cmd of connection.commands) {
+          editor.add({
+            name: cmd.name,
+            description: cmd.description,
+            execute: (input) => ctx.session.prompt({
+              ...input.prompt,
+              sessionID: input.sessionID,
+              text: cmd.template.replaceAll("$ARGUMENTS", () => (input.prompt?.text ?? "").trim()),
+              delivery: input.delivery,
+            }),
+          })
+        }
+      })
+    }
+"#)?)
+    rows.push(c.get(parts, "hooksSetup")?)
+    rows.push(c.string(r#"
+"#)?)
+    rows.push(c.get(parts, "failoverSetup")?)
+    rows.push(c.string(r#"
+"#)?)
+    rows.push(c.get(parts, "permissionSetup")?)
+    rows.push(c.string(r#"
+"#)?)
+    rows.push(c.get(parts, "titleSetup")?)
+    rows.push(c.string(r#"
+"#)?)
+    rows.push(c.get(parts, "review")?)
+    rows.push(c.string(r#"
+"#)?)
+    rows.push(c.get(parts, "shellSetup")?)
+    rows.push(c.string(r#"
+"#)?)
+    rows.push(c.get(parts, "descriptionSetup")?)
+    rows.push(c.string(r#"
+
+    let startupReorderTimer = null
+    if (lastActive && toolRegistration && typeof toolRegistration.dispose === "function") {
+      startupReorderTimer = setTimeout(() => {
+        startupReorderTimer = null
+        if (lastActive) void installToolTransform().catch(() => {})
+      }, 150)
+      if (typeof startupReorderTimer.unref === "function") startupReorderTimer.unref()
+    }
+
+    let debounceTimer = null
+    const scheduleSync = () => {
+      if (debounceTimer) clearTimeout(debounceTimer)
+      debounceTimer = setTimeout(() => {
+        debounceTimer = null
+        void syncState()
+      }, 80)
+      if (typeof debounceTimer.unref === "function") debounceTimer.unref()
+    }
+
+    let watcher = null
+    try {
+      watcher = fs.watch(BRIDGE_DIR, (_eventType, filename) => {
+        if (!filename || String(filename).startsWith(BRIDGE_FILE_NAME)) scheduleSync()
+      })
+      watcher.on("error", () => {})
+      if (typeof watcher.unref === "function") watcher.unref()
+    } catch {}
+
+    // Catch hard-killed OpenChamber processes that could not unlink the bridge file.
+    const livenessTimer = setInterval(() => {
+      if (lastActive) void syncState()
+    }, 5000)
+    if (typeof livenessTimer.unref === "function") livenessTimer.unref()
+
+    return () => {
+      if (startupReorderTimer) clearTimeout(startupReorderTimer)
+      if (debounceTimer) clearTimeout(debounceTimer)
+      clearInterval(livenessTimer)
+      if (watcher) {
+        try { watcher.close() } catch {}
+      }
+    }
+  },
+}
+"#)?)
+    c.method(core.napi.js_list(c.env, rows)?, "join", [c.string("")?])?
+}

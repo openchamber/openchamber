@@ -1,0 +1,29 @@
+namespace ocsettings
+
+test "machine icon persists on the instance and rejects unknown icons and resets" {
+    let update = std.json.Value.parse(r#"{"nodeIcon":"raspberry-pi"}"#)?
+    let (saved,prefs) = merge_settings(r#"{"nodeIcon":"auto","autoIncludesLocal":false}"#,"",update,Options {},1,{ _ => false })?
+    let data = std.json.Value.parse(saved)?
+    assert data.get("nodeIcon")? == .Str("raspberry-pi")
+    assert data.get("autoIncludesLocal")? == .Bool(false)
+    assert !prefs.contains("nodeIcon")
+    for raw in [r#""auto""#,r#"" docker ""#,r#""Docker""#,"null","1","false","[]","{}"] {
+        assert !accepts_update(std.json.Value.parse("{\"nodeIcon\":$raw}")?,Options {},{ _ => false })
+    }
+}
+
+test "an obsolete icon does not hide the rest of the instance or inherit the account icon" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/profile")?
+        std.sys.write_text("/profile/settings.json",r#"{"nodeIcon":"auto","autoIncludesLocal":true}"#)?
+        std.sys.write_text("/profile/preferences.json",r#"{"version":1,"fields":{"nodeIcon":{"value":"docker"}}}"#)?
+        let reader = Reader.new("/profile")
+        let snapshot = reader.read(Options {})
+        assert snapshot.settings == .Valid
+        let data = std.json.Value.parse(snapshot.json)?
+        assert data.get_view("nodeIcon").is_none()
+        assert data.get("autoIncludesLocal")? == .Bool(true)
+        std.sys.write_text("/profile/settings.json",r#"{"nodeIcon":"mini"}"#)?
+        assert std.json.Value.parse(reader.read(Options {}).json)?.get("nodeIcon")? == .Str("mini")
+    }
+}

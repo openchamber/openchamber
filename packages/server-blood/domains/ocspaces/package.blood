@@ -1,0 +1,1 @@
+Package { name: "ocspaces", deps: [Dep { name: "ocdirlock", allow_ffi: true }, Dep { name: "ocaccess" }] }

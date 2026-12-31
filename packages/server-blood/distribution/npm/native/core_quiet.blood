@@ -1,0 +1,122 @@
+namespace core
+
+priv fn quiet_now(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.call(c.get(c.arg(0), "now")?, c.undefined(), [])?
+}
+
+priv fn quiet_set(c: Call, key: str, value: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(c.get(c.arg(0), key)?, "set", [c.arg(1), value])?
+}
+
+pub fn core_quiet_mark(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if schedule_has(c, "running")? || schedule_has(c, "quiet")? { return c.null() }
+    let start = schedule_map(c, "starts", "get")?
+    if missing_value(c, c.arg(2))? { return start }
+    if !core.napi.js_same(c.env, start, c.arg(3))? { return c.null() }
+    let time = c.arg(2)
+    let idle = c.get(time, "idle")?
+    let viewed = c.get(time, "viewed")?
+    let since = c.arg(4)
+    let read = missing_value(c, idle)? ||
+        (!missing_value(c, viewed)? && core.napi.js_f64(c.env, viewed)? >= core.napi.js_f64(c.env, idle)?) ||
+        (!missing_value(c, since)? && core.napi.js_f64(c.env, since)? >= core.napi.js_f64(c.env, idle)?)
+    let entry = c.object()?
+    c.set(entry, "read", c.boolean(read && !core.napi.js_is_true(c.env, c.get(time, "failed")?)?))?
+    c.set(entry, "idle", idle)?
+    c.set(entry, "at", quiet_now(c)?)?
+    c.set(entry, "phase", c.string("pending")?)?
+    quiet_set(c, "pending", entry)?
+    c.undefined()
+}
+
+pub fn core_quiet_check(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if schedule_has(c, "quiet")? { return c.boolean(true) }
+    let entry = schedule_map(c, "pending", "get")?
+    if missing_value(c, entry)? { return c.boolean(false) }
+    if core.napi.js_f64(c.env, quiet_now(c)?)? - delta_count(c, entry, "at")? > 30000.0 {
+        let _ = schedule_map(c, "pending", "delete")?
+        return c.boolean(false)
+    }
+    c.boolean(true)
+}
+
+priv fn quiet_end(c: Call, turn: u64, kind: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = schedule_map(c, "running", "delete")?
+    let _ = schedule_map(c, "quiet", "delete")?
+    if missing_value(c, turn)? { return core.napi.js_list(c.env, [c.arg(2)])? }
+    let phase = c.text(c.get(turn, "phase")?)?
+    if phase == "pending" || (phase == "done" && kind != "session.execution.succeeded") {
+        return core.napi.js_list(c.env, [c.arg(2)])?
+    }
+    let end = c.get(c.arg(3), "created")?
+    if missing_value(c, end)? { end = quiet_now(c)? }
+    let idle = c.get(turn, "idle")?
+    if !missing_value(c, idle)? {
+        end = c.number(std.num.max(core.napi.js_f64(c.env, idle)? + 1.0, core.napi.js_f64(c.env, end)?))?
+    }
+    let _ = c.call(c.arg(4), c.undefined(), [c.arg(1), c.get(turn, "read")?, end, c.boolean(kind == "session.execution.failed")])?
+    core.napi.js_list(c.env, [])?
+}
+
+priv fn quiet_loud(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = schedule_map(c, "quiet", "delete")?
+    let serial = delta_count(c, c.arg(0), "serial")? + 1.0
+    c.set(c.arg(0), "serial", c.number(serial)?)?
+    let busy = c.object()?
+    let data = c.object()?
+    let status = c.object()?
+    c.set(status, "type", c.string("busy")?)?
+    c.set(data, "sessionID", c.arg(1))?
+    c.set(data, "status", status)?
+    c.set(busy, "id", c.string("oc-quiet-${serial.to_u64()}")?)?
+    c.set(busy, "type", c.string("session.status")?)?
+    c.set(busy, "data", data)?
+    wire_optional(c, busy, "location", c.get(c.arg(3), "location")?)?
+    core.napi.js_list(c.env, [busy, c.arg(2)])?
+}
+
+pub fn core_quiet_admit(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.arg(3)
+    let kind = c.text(c.get(row, "type")?)?
+    let turn = schedule_map(c, "quiet", "get")?
+    let active = !missing_value(c, turn)?
+    match kind {
+        "session.execution.started" => {
+            let _ = schedule_map(c, "running", "add")?
+            let last = schedule_map(c, "starts", "get")?
+            quiet_set(c, "starts", c.number(stream_number(c, last, 0.0)? + 1.0)?)?
+            let _ = schedule_map(c, "quiet", "delete")?
+            if core.napi.js_is_true(c.env, core_quiet_check(c)?)? {
+                quiet_set(c, "quiet", schedule_map(c, "pending", "get")?)?
+                let _ = schedule_map(c, "pending", "delete")?
+                return core.napi.js_list(c.env, [])?
+            }
+        },
+        "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" => return quiet_end(c, turn, kind)?,
+        "session.compaction.started" | "session.compaction.ended" | "session.compaction.failed" => {
+            if active {
+                let phase = if kind == "session.compaction.started" { "running" } else if kind == "session.compaction.ended" { "done" } else { "failed" }
+                c.set(turn, "phase", c.string(phase)?)?
+            }
+        },
+        "session.inbox.enqueued" | "session.inbox.delivered" => {
+            let data = c.get(row, "data")?
+            let id = c.get(data, "inboxID")?
+            if event_text(c, id)? {
+                let inputs = c.get(c.arg(0), "inputs")?
+                if kind == "session.inbox.delivered" {
+                    let compact = c.method(inputs, "delete", [id])?
+                    if active && !core.napi.js_is_true(c.env, compact)? { return quiet_loud(c)? }
+                } else if core.napi.js_is(c.env, event_field(c, c.get(data, "item")?, "type")?, "compaction")? {
+                    let _ = c.method(inputs, "add", [id])?
+                }
+            }
+        },
+        "session.step.started" => { if active { return quiet_loud(c)? } },
+        "session.deleted" => {
+            for key in ["running", "quiet", "pending", "starts"] { let _ = schedule_map(c, key, "delete")? }
+        },
+        _ => {},
+    }
+    core.napi.js_list(c.env, [c.arg(2)])?
+}

@@ -1,0 +1,142 @@
+namespace core
+
+priv fn gh_width(c: Call, text: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_f64(c.env, c.get(text, "length")?)?
+}
+
+pub fn gh_across_request(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let body = gh_parsed(c, c.get(c.arg(0), "acrossRequestSchema")?, c.arg(1))?
+    if gh_missing(c, body)? { return c.null() }
+    let seen = Set.new<str>()
+    let contexts: Vec<u64> = []
+    let directories: Vec<u64> = []
+    for item in gh_values(c, c.get(body, "contexts")?)? {
+        let dir = c.get(item, "directory")?
+        directories.push(dir)
+        if seen.insert(c.text(dir)?) { contexts.push(item) }
+    }
+    if contexts.len() > 100 { return c.null() }
+    let names = Set.new<str>()
+    let labels: Vec<u64> = []
+    for label in gh_values(c, c.get(body, "labels")?)? {
+        let name = c.method(label, "trim", [])?
+        if gh_truth(c, name)? && gh_width(c, name)? <= 256.0 && names.insert(c.text(name)?) { labels.push(name) }
+        if labels.len() == 20 { break }
+    }
+    c.set(body, "labels", core.napi.js_list(c.env, labels)?)?
+    c.set(body, "contexts", core.napi.js_list(c.env, contexts)?)?
+    c.set(body, "directories", core.napi.js_list(c.env, directories)?)?
+    body
+}
+
+priv fn gh_excerpt_dto(c: Call, item: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let current = !gh_missing(c, c.get(item, "line")?)?
+    let end = c.get(item, if current { "line" } else { "originalLine" })?
+    let start = c.get(item, if current { "startLine" } else { "originalStartLine" })?
+    if gh_missing(c, start)? { start = end }
+    let hunk = c.get(item, "diffHunk")?
+    if !gh_truth(c, hunk)? || !gh_int(c, start)? || !gh_int(c, end)? { return c.undefined() }
+    let first = core.napi.js_f64(c.env, start)?
+    let n = core.napi.js_f64(c.env, end)? - first + 1.0
+    if first < 1.0 || n < 1.0 || n > 200.0 { return c.undefined() }
+    let text = c.text(hunk)?
+    if !text.starts_with("@@") { return c.undefined() }
+    let lines: Vec<u64> = []
+    for line in text.replace("\r\n", "\n").split("\n") {
+        if line.starts_with(" ") || line.starts_with("+") { lines.push(c.string(line[1..line.len()].clone())?) }
+    }
+    if lines.len().to_f64() < n { return c.undefined() }
+    let out = c.object()?
+    c.set(out, "startLine", start)?
+    c.set(out, "lines", c.method(core.napi.js_list(c.env, lines)?, "slice", [c.number(0.0 - n)?])?)?
+    out
+}
+
+pub fn gh_excerpt(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_excerpt_dto(c, c.arg(0))? }
+
+pub fn gh_status_refs(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let refs: Vec<u64> = []
+    for text in gh_name(c, c.arg(1))?.split(",") {
+        let entry = c.method(c.string(text)?, "trim", [])?
+        if !gh_truth(c, entry)? { continue }
+        let parts = gh_match(c, entry, r"^([^/#\s]+)/([^/#\s]+)#(\d+)(?:@([^#@\s]+))?$")?
+        if gh_missing(c, parts)? || refs.len() == 30 { return c.null() }
+        let number = c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [core.napi.js_at(c.env, parts, 3)?])?
+        let item = gh_variables(c, core.napi.js_at(c.env, parts, 1)?, core.napi.js_at(c.env, parts, 2)?, number)?
+        let host = core.napi.js_at(c.env, parts, 4)?
+        if gh_truth(c, host)? && gh_lower(c, host)? != "github.com" { c.set(item, "host", c.method(host, "toLowerCase", [])?)? }
+        refs.push(item)
+    }
+    if refs.is_empty() { return c.null() }
+    c.method(c.arg(0), "parseSummaryRefs", [core.napi.js_list(c.env, refs)?])?
+}
+
+priv fn gh_search_labels(c: Call, deps: u64, labels: u64, text: u64) -> Vec<str> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let seen = Set.new<str>()
+    let out: Vec<str> = []
+    if gh_defined(c, text)? {
+        let matches = c.method(c.string(gh_string(c, text)?)?, "matchAll", [c.get(deps, "labels")?])?
+        for entry in gh_values(c, c.method(core.napi.js_global(c.env, "Array")?, "from", [matches])?)? {
+            let unquoted = c.method(core.napi.js_at(c.env, entry, 1)?, "replace", [c.get(deps, "stripQuotes")?, c.string("")?])?
+            let name = c.method(unquoted, "replace", [c.get(deps, "unescape")?, c.string("$$1")?])?
+            let _ = seen.insert(gh_lower(c, name)?)
+        }
+    }
+    for entry in gh_values(c, labels)? {
+        let label = c.method(c.string(gh_string(c, entry)?)?, "trim", [])?
+        if gh_truth(c, label)? && seen.insert(gh_lower(c, label)?) {
+            let name = c.text(c.method(label, "replace", [c.get(deps, "escape")?, c.string("\\$$&")?])?)?
+            out.push("label:\"$name\"")
+        }
+    }
+    out
+}
+
+pub fn gh_label_qualifiers(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows: Vec<u64> = []
+    for item in gh_search_labels(c, c.arg(0), c.arg(1), c.arg(2))? { rows.push(c.string(item)?) }
+    core.napi.js_list(c.env, rows)?
+}
+
+priv fn gh_query_text(c: Call, deps: u64, input: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parts: Vec<str> = []
+    let text = c.method(c.get(input, "text")?, "trim", [])?
+    let kind = c.text(c.get(input, "kind")?)?
+    for repo in gh_values(c, c.get(input, "repos")?)? {
+        parts.push("repo:${c.text(c.get(repo, "owner")?)?}/${c.text(c.get(repo, "repo")?)?}")
+    }
+    if kind != "discussion" { parts.push(if kind == "pull" { "is:pr" } else { "is:issue" }) }
+    if !gh_truth(c, c.method(deps, "searchTextNamesState", [text])?)? {
+        match gh_name(c, c.get(input, "state")?)? {
+            "open" => parts.push("is:open"),
+            "closed" => parts.push("is:closed"),
+            "merged" => parts.push(if kind == "pull" { "is:merged" } else { "is:closed" }),
+            "unanswered" => parts.push(if kind == "discussion" { "is:open is:unanswered" } else { "is:open" }),
+            _ => {},
+        }
+    }
+    if gh_missing(c, gh_match(c, text, r"(^|\s)sort:\S+")?)? { parts.push("sort:updated-desc") }
+    if !gh_truth(c, c.method(c.get(deps, "USER_PEOPLE_QUALIFIERS")?, "test", [text])?)? {
+        let people = gh_name(c, c.get(input, "people")?)?
+        if people == "assigned" && kind != "discussion" { parts.push("assignee:@me") }
+        if people == "created" { parts.push("author:@me") }
+        if people == "reviewRequested" && kind == "pull" { parts.push("review-requested:@me") }
+    }
+    if kind != "discussion" {
+        for label in gh_search_labels(c, deps, c.get(input, "labels")?, text)? { parts.push(label.clone()) }
+    }
+    if gh_truth(c, text)? { parts.push(c.text(text)?) }
+    c.string(std.text.join(parts, " "))?
+}
+
+pub fn gh_search_query(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_query_text(c, c.arg(0), c.arg(1))? }
+
+pub fn gh_pull_list(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = gh_identity(c, c.arg(1))?
+    c.set(input, "kind", c.string("pull")?)?
+    let query = c.method(c.arg(0), "buildReferenceSearchQuery", [input])?
+    if core.napi.js_is(c.env, c.get(input, "state")?, "closed")? && !gh_truth(c, c.method(c.arg(0), "searchTextNamesState", [c.get(input, "text")?])?)? {
+        return c.string("${c.text(query)?} is:unmerged")?
+    }
+    query
+}

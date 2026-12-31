@@ -1,0 +1,155 @@
+namespace core
+
+priv fn team_release(c: Call, state: u64, owner: u64, tracked: u64, id: u64, remote: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in c.lead_iter(c.lead_at(tracked, id)?)? {
+        if c.lead_has(remote, key)? { continue }
+        team_forget(c, state, key)?
+        let _ = team_optional(c, state, "roster", "finish", [owner, key])?
+    }
+    if !c.lead_flag(remote, "size")? { c.lead_delete(tracked, id)? }
+}
+
+priv fn team_pools(c: Call, state: u64, parent: u64, delta: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let owner = team_owner(c, state, parent, c.undefined())?
+    if !c.lead_truth(owner)? { return c.null() }
+    let synced = c.method(c.get(state, "overview")?, "syncPools", [parent, delta])?
+    let pools = draft_items(c, synced, "pools")?
+    let map = c.get(state, "poolMembers")?
+    let tracked = index_default(c, c.lead_at(map, parent)?, lead_new(c, "Map")?)?
+    if !c.lead_truth(delta)? {
+        let ids = lead_new(c, "Set")?
+        for pool in pools { c.lead_add(ids, c.get(pool, "poolId")?)? }
+        for id in team_keys(c, tracked)? {
+            if c.lead_has(ids, id)? { continue }
+            team_release(c, state, owner, tracked, id, lead_new(c, "Set")?)?
+            team_update(c, state, c.string("pool:${c.text(id)?}")?, c.null())?
+        }
+    }
+    for pool in pools {
+        let id = c.get(pool, "poolId")?
+        let remote = lead_new(c, "Set")?
+        let attempts = if c.lead_flag(pool, "running")? { lead_invoke_optional(c, state, "executing", [id])? } else { core.napi.js_list(c.env, [])? }
+        let clock = !c.lead_truth(attempts)?
+        for attempt in folder_rows(c, attempts)? {
+            let session = c.get(attempt, "sessionId")?
+            let machine = c.get(attempt, "machine")?
+            if !c.lead_truth(session)? { clock = true; continue }
+            if !c.lead_truth(machine)? { continue }
+            c.lead_add(remote, c.string("${c.lead_str(machine, "nodeId")?}:${c.text(session)?}")?)?
+            let row = c.lead_dict(["nodeId", "name", "parentSessionId", "sessionId", "pool", "settled"], [c.get(machine, "nodeId")?, c.get(machine, "name")?, parent, session, id, c.boolean(false)])?
+            let _ = team_optional(c, state, "roster", "record", [owner, row])?
+        }
+        team_release(c, state, owner, tracked, id, remote)?
+        if c.lead_flag(remote, "size")? || clock { c.lead_put(tracked, id, remote)? }
+        team_update(c, state, c.string("pool:${c.text(id)?}")?, if clock { owner } else { c.null() })?
+    }
+    if c.lead_flag(tracked, "size")? { c.lead_put(map, parent, tracked)? } else { c.lead_delete(map, parent)? }
+    if c.lead_flag(synced, "changed")? { owner } else { c.null() }
+}
+
+priv fn team_index(c: Call, state: u64, id: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.lead_truth(id)? {
+        if !c.lead_flag(c.lead_invoke(state, "indexed", [id])?, "leadDirectory")? { team_pause(c, state, id)? }
+        for key in c.lead_iter(c.lead_at(c.get(state, "branches")?, id)?)? {
+            if c.text(key)?.starts_with("job:") { let _ = team_optional(c, state, "background", "reconcile", [history_key(c, key)?])? }
+            else { team_reconcile(c, state, key)? }
+        }
+        if c.lead_flag(c.lead_invoke(state, "indexed", [id])?, "leadDirectory")? { let _ = team_pools(c, state, id, c.undefined())? }
+    } else {
+        let _ = team_optional(c, state, "background", "reconcile", [])?
+        for key in team_keys(c, c.get(state, "busy")?)? { team_reconcile(c, state, key)? }
+    }
+}
+
+priv fn team_disconnect(c: Call, state: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = team_optional(c, state, "recovery", "abort", [])?
+    c.set(state, "recovery", c.undefined())?
+    let _ = c.method(c.get(state, "changed")?, "clear", [])?
+    for key in ["overview", "background", "strategy"] { let _ = team_optional(c, state, key, "stop", [])? }
+    let _ = team_optional(c, state, "roster", "disconnect", [])?
+    for key in ["busy", "held", "internal", "poolMembers", "paths", "branches", "participants", "continuing", "members"] { let _ = c.method(c.get(state, key)?, "clear", [])? }
+}
+
+priv fn team_blocked(c: Call, state: u64, key: u64, requests: u64, remote: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let blocked = lead_new(c, "Set")?
+    for field in ["permissions", "forms", "pages"] {
+        if remote && field == "pages" { continue }
+        for request in draft_items(c, requests, field)? {
+            let id = c.get(request, "id")?
+            if core.napi.js_type(c.env, id)? == .Text { c.lead_add(blocked, id)? }
+        }
+    }
+    if c.lead_flag(blocked, "size")? { c.lead_put(c.get(state, "held")?, key, blocked)? }
+    else if remote { c.lead_delete(c.get(state, "held")?, key)? }
+}
+
+priv fn team_remote(c: Call, state: u64, node: u64, drop: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pending = c.undefined()
+    if drop {
+        for field in ["background", "roster"] { let _ = team_optional(c, state, field, "drop", [node])? }
+    } else { pending = c.lead_invoke(state, "pendingRequests", [])? }
+    let busy = c.get(state, "busy")?
+    let prefix = "${c.text(node)?}:"
+    for key in team_keys(c, busy)? {
+        if !c.text(key)?.starts_with(prefix) { continue }
+        if drop { team_forget(c, state, key)? }
+        else {
+            let id = c.lead_str(c.lead_at(busy, key)?, "id")?
+            team_blocked(c, state, key, c.get(pending, id)?, true)?
+            team_reconcile(c, state, key)?
+        }
+    }
+}
+
+pub fn lead_team_recover(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let _ = team_optional(c, state, "recovery", "abort", [])?
+    let controller = lead_new(c, "AbortController")?
+    c.set(state, "recovery", controller)?
+    let _ = c.method(c.get(state, "changed")?, "clear", [])?
+    let frame = c.lead_dict(["state", "controller", "flow"], [state, controller, c.string("lead.teamFlow")?])?
+    let ready = match try c.lead_invoke(state, "ready", []) {
+        .Ok(result) => result,
+        .Err(_) => {
+            let error = core.napi.js_catch(c.env)
+            let _ = c.call(lead_step(c, frame, "finally")?, c.undefined(), [])?
+            core.napi.js_throw(c.env, error)?
+            return c.undefined()
+        },
+    }
+    c.method(lead_next(c, frame, ready, "ready", "")?, "finally", [lead_step(c, frame, "finally")?])?
+}
+
+pub fn lead_team_flow(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.get(c.receiver(), "frame")?
+    let state = c.get(frame, "state")?
+    let controller = c.get(frame, "controller")?
+    let signal = c.get(controller, "signal")?
+    let changed = c.get(state, "changed")?
+    if lead_kind(c, c.receiver(), "phase", "finally")? {
+        if c.lead_same(controller, c.get(state, "recovery")?)? {
+            c.set(state, "recovery", c.undefined())?
+            let _ = c.method(changed, "clear", [])?
+        }
+        return c.undefined()
+    }
+    if c.lead_flag(signal, "aborted")? { return c.undefined() }
+    if lead_kind(c, c.receiver(), "phase", "ready")? {
+        if !c.lead_truth(c.arg(0))? || !job_enabled(c, state)? { return c.undefined() }
+        let _ = team_optional(c, state, "roster", "restore", [])?
+        let _ = team_optional(c, state, "background", "recover", [])?
+        let reads = core.napi.js_list(c.env, [c.lead_invoke(state, "live", [])?, c.lead_invoke(state, "leads", [signal])?])?
+        return lead_next(c, frame, c.method(core.napi.js_global(c.env, "Promise")?, "all", [reads])?, "live", "")?
+    }
+    let busy = c.get(state, "busy")?
+    let pending = c.lead_invoke(state, "pendingRequests", [])?
+    for id in folder_rows(c, core.napi.js_at(c.env, c.arg(0), 0)?)? {
+        if !c.lead_has(changed, id)? { c.lead_put(busy, id, c.lead_dict(["id"], [id])?)? }
+        let requests = c.get(pending, c.text(id)?)?
+        if c.lead_truth(requests)? && c.lead_has(busy, id)? { team_blocked(c, state, id, requests, false)? }
+    }
+    let _ = team_optional(c, state, "roster", "ready", [])?
+    team_index(c, state, c.undefined())?
+    for owner in folder_rows(c, core.napi.js_at(c.env, c.arg(0), 1)?)? { let _ = team_pools(c, state, c.get(owner, "id")?, c.undefined())? }
+    c.undefined()
+}

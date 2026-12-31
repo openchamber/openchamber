@@ -1,0 +1,535 @@
+namespace server
+
+priv const BROWSER_STEP_PATH: str = "/auth/account/browser"
+priv const BROWSER_STEP_COOKIE: str = "oc_account_browser"
+priv const BROWSER_STEP_MS: u64 = 900000
+priv const BROWSER_STEP_MAX: u64 = 64
+priv const BROWSER_PROOF_SKEW_MS: u64 = 300000
+
+// The sign-in callback opens a step. Its token belongs to the browser device
+// and stays in this struct: no answer, cookie or log may carry it.
+priv struct BrowserStep {
+    account: str,
+    epoch: u64,
+    tunnel: bool,
+    return_path: str,
+    instance: str,
+    api: str,
+    device: str,
+    token: str,
+    // Set for a reused device: the id of the signing key it was stored with.
+    key: str = "",
+    enc: str = "",
+    sign: str = "",
+    enrolment: str = "",
+    enrol_expires: u64 = 0,
+    challenge: str = "",
+    id: str = "",
+    created: u64 = 0,
+}
+
+// Pages keeps it, so every access is short and never waits for the network.
+priv struct BrowserSteps { list: Vec<BrowserStep> = [] }
+
+priv struct BrowserMember {
+    id: str,
+    sign: str,
+    revoked: bool,
+}
+
+// unavailable is needs_setup, not_ready or unknown when nobody can answer.
+priv struct BrowserMembers {
+    unavailable: str = "",
+    keyspace: str = "",
+    incarnation: str = "",
+    devices: Vec<BrowserMember> = [],
+}
+
+// status 0 means that the account service gave no usable answer.
+priv struct BrowserAnswer {
+    status: u16,
+    body: str,
+}
+
+// Everything the step needs from account sign-in. Implementations must not
+// log the token of a step.
+priv service BrowserHost {
+    fn now() -> u64;
+    fn current(account: str, epoch: u64) -> bool;
+    fn members(step: BrowserStep, fresh: bool) -> BrowserMembers;
+    fn call(step: BrowserStep, method: str, path: str, body: str) -> BrowserAnswer;
+    fn save(step: BrowserStep) -> bool;
+    fn drop(account: str, key: str);
+    fn revision(account: str) -> u64;
+    fn vouch(account: str, device: str, since: u64) -> bool;
+    // The Set-Cookie values of the new session.
+    fn issue(step: BrowserStep) -> Option<Vec<str>>;
+}
+
+priv struct BrowserReply {
+    status: u16 = 200,
+    body: str,
+    cookies: Vec<str> = [],
+}
+
+@derive(Copy, Eq)
+priv enum BrowserOp { Read, Cancel, Keys, Enrol, Reveal, Prove }
+
+priv fn browser_step_cookie(value: str, seconds: u64, secure: bool) -> str {
+    "$BROWSER_STEP_COOKIE=$value; Path=$BROWSER_STEP_PATH; HttpOnly; SameSite=Strict; Max-Age=$seconds${if secure { "; Secure" } else { "" }}"
+}
+
+priv fn browser_step_id(cookies: str) -> str {
+    for raw in cookies.split(";") {
+        let pair = raw.trim()
+        if pair.starts_with("$BROWSER_STEP_COOKIE=") { return pair[BROWSER_STEP_COOKIE.len() + 1..pair.len()].trim().clone() }
+    }
+    ""
+}
+
+priv fn browser_open(step: BrowserStep, now: u64) -> bool { step.created + BROWSER_STEP_MS > now }
+
+priv fn browser_random(n: u64) -> Option<str> needs { std.sys.Random } {
+    .Some(std.enc.base64_str(std.sys.Random.bytes(n) ?? return .None, .UrlNoPad))
+}
+
+// Returns the cookie that names the new step.
+priv fn browser_step_open(mut steps: BrowserSteps, start: BrowserStepStart, secure: bool) -> Option<str>
+    needs { std.sys.Clock, std.sys.Random } {
+    let id = browser_random(24)?
+    let now = machine_time()
+    steps.list = steps.list.filter { step => browser_open(step, now) }
+    let kept = steps.list.len()
+    if kept >= BROWSER_STEP_MAX { steps.list = steps.list.slice(kept + 1 - BROWSER_STEP_MAX, kept) }
+    steps.list.push(BrowserStep { id: id.clone(), created: now, account: start.claim.account.clone(), epoch: start.claim.epoch,
+        tunnel: start.tunnel, return_path: start.return_path.clone(), instance: start.instance.clone(), api: start.api.clone(),
+        device: start.device.id.clone(), token: start.device.token.clone(), key: start.device.key_id.clone() })
+    .Some(browser_step_cookie(id, BROWSER_STEP_MS / 1000, secure))
+}
+
+priv fn browser_at(steps: BrowserSteps, id: str) -> Option<u64> {
+    if id.is_empty() { return .None }
+    for i in 0..steps.list.len() { if std.crypto.ct_eq(steps.list[i].id, id) { return .Some(i) } }
+    .None
+}
+
+priv fn browser_find(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> Option<BrowserStep> {
+    pages.with_mutex { mut p => p.account_login.steps.list.get_cloned(browser_at(p.account_login.steps, id) ?? return .None) }
+}
+
+// Removal decides who ends a step: Cancel, expiry or the proof that spends it.
+priv fn browser_take(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> Option<BrowserStep> {
+    pages.with_mutex { mut p =>
+        let i = browser_at(p.account_login.steps, id) ?? return .None
+        let step = p.account_login.steps.list[i].clone()
+        p.account_login.steps.list = p.account_login.steps.list.filter { item => item.id != step.id }
+        .Some(move step)
+    }
+}
+
+priv fn browser_bytes(text: str, n: u64) -> Option<Vec<u8>> {
+    let raw = std.enc.base64_decode_vec(text, .UrlNoPad) ?? return .None
+    if raw.len() != n || std.enc.base64_str(raw, .UrlNoPad) != text { return .None }
+    .Some(move raw)
+}
+
+priv fn browser_point(text: str) -> Option<Vec<u8>> {
+    let raw = browser_bytes(text, 65)?
+    if raw[0] != 4 { return .None }
+    .Some(move raw)
+}
+
+priv fn browser_key_id(sign: str) -> Option<str> {
+    .Some(std.enc.base64_str(std.crypto.sha256(browser_point(sign)?), .UrlNoPad))
+}
+
+priv fn browser_b64(text: str) -> bool {
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') { return false }
+    }
+    true
+}
+
+priv fn browser_field(body: std.json.Value, key: str) -> Option<str> {
+    let text = body.get_view(key)?.as_str()?.clone()
+    if text.is_empty() || text.len() > 512 || !browser_b64(text) { return .None }
+    .Some(move text)
+}
+
+// account-core connect.ts: two length bytes before each part.
+priv fn browser_login_message(keys: BrowserMembers, step: BrowserStep, challenge: str, at: u64) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    let parts: Vec<str> = ["openchamber-account-v1 browser login", keys.keyspace.clone(), keys.incarnation.clone(), step.instance.clone(),
+        step.device.clone(), challenge.clone(), "$at"]
+    for part in parts {
+        out.push_u16_be(part.len().to_u16())
+        out.push_str(part)
+    }
+    let hash = std.crypto.sha256(out.view_of())
+    let result: Vec<u8> = []
+    for byte in hash { result.push(byte) }
+    result
+}
+
+priv fn browser_der(raw: Vec<u8>) -> Vec<u8> {
+    let body: Vec<u8> = []
+    for half in 0..2 {
+        let at: u64 = half * 32
+        let end = at + 32
+        while at + 1 < end && raw[at] == 0 { at += 1 }
+        let pad = raw[at] >= 128
+        body.push(2)
+        body.push((end - at + (if pad { 1 } else { 0 })).to_u8())
+        if pad { body.push(0) }
+        for i in at..end { body.push(raw[i]) }
+    }
+    let out: Vec<u8> = [48, body.len().to_u8()]
+    for byte in body { out.push(byte) }
+    out
+}
+
+// WebCrypto signs with a fixed-width r || s and hashes the message itself.
+priv fn browser_signed(sign: str, sig: str, message: Vec<u8>) -> bool needs { ocpasskey.Native } {
+    let .Some(point) = browser_point(sign) else { return false }
+    let .Some(raw) = browser_bytes(sig, 64) else { return false }
+    ocpasskey.Native.verify(point.slice(1, 65), message, browser_der(raw)) == 1
+}
+
+priv fn browser_status(keys: BrowserMembers, device: str, sign: str) -> str {
+    for member in keys.devices {
+        if member.id != device { continue }
+        if member.revoked { return "revoked" }
+        return if member.sign != sign { "other_key" } else { "member" }
+    }
+    "absent"
+}
+
+priv fn browser_state(state: str, extra: str, account: str = "") -> BrowserReply {
+    let named = if account.is_empty() { "" } else { ",\"accountId\":${std.json.encode(account)}" }
+    BrowserReply { body: "{\"state\":\"$state\"$extra$named}" }
+}
+
+priv fn browser_ended(reason: str, secure: bool, account: str = "") -> BrowserReply {
+    let reply = browser_state("ended", ",\"reason\":\"$reason\"", account)
+    reply.cookies.push(browser_step_cookie("", 0, secure))
+    move reply
+}
+
+priv fn browser_refused(code: str) -> BrowserReply {
+    BrowserReply { status: 400, body: "{\"error\":\"$code\"}" }
+}
+
+priv fn browser_offline() -> BrowserReply {
+    let reply = browser_state("unavailable", ",\"reason\":\"unknown\"")
+    reply.status = 502
+    move reply
+}
+
+priv fn browser_ok(answer: BrowserAnswer) -> Option<std.json.Value> {
+    if answer.status < 200 || answer.status > 299 { return .None }
+    let body = std.json.Value.parse(answer.body) ?? return .None
+    if !body.is_object() { return .None }
+    .Some(move body)
+}
+
+priv fn browser_enrol_path(id: str) -> str { "/v1/keys/enrolments/$id" }
+
+// Nobody waits for the outcome: a request that is gone needs no cancelling.
+priv fn browser_withdraw(step: BrowserStep, id: str) needs { BrowserHost } {
+    let _ = BrowserHost.call(step, "DELETE", browser_enrol_path(id), "")
+}
+
+priv fn browser_forget_enrolment(pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut step: BrowserStep) {
+    let old = std.mem.replace(mut step.enrolment, "")
+    pages.with_mutex { mut p =>
+        if browser_at(p.account_login.steps, step.id) is .Some(i) && p.account_login.steps.list[i].enrolment == old { p.account_login.steps.list[i].enrolment = "" }
+    }
+}
+
+// .None: the enrolment no longer answers for the step, so ask the members.
+priv fn browser_progress(pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut step: BrowserStep) -> Option<BrowserReply> needs { BrowserHost } {
+    let answer = BrowserHost.call(step, "GET", browser_enrol_path(step.enrolment), "")
+    if answer.status == 404 {
+        browser_forget_enrolment(pages, mut step)
+        return .None
+    }
+    let .Some(body) = browser_ok(answer) else { return .Some(browser_offline()) }
+    let status = (body.get("status") ?? .Null).as_str() ?? ""
+    if status == "approved" { return .None }
+    if status == "denied" || status == "expired" || status == "failed" || status == "cancelled" {
+        browser_forget_enrolment(pages, mut step)
+        let keys = BrowserHost.members(step, false)
+        if !keys.unavailable.is_empty() { return .None }
+        return .Some(browser_state("enrol", ",\"keyspace\":${std.json.encode(keys.keyspace)},\"deviceId\":${std.json.encode(step.device)},\"ended\":\"$status\"", step.account))
+    }
+    if status != "pending" { return .Some(browser_offline()) }
+    let challenge = "null"
+    let asked = body.get("challenge") ?? .Null
+    if asked != .Null {
+        let nonce = (asked.get("nonce") ?? .Null).as_str() ?? return .Some(browser_offline())
+        let approver = (asked.get("deviceId") ?? .Null).as_str() ?? return .Some(browser_offline())
+        if !browser_b64(nonce) { return .Some(browser_offline()) }
+        let keys = BrowserHost.members(step, false)
+        for member in keys.devices {
+            if member.id == approver && !member.revoked && !member.sign.is_empty() {
+                challenge = "{\"nonce\":${std.json.encode(nonce)},\"approverSignPub\":${std.json.encode(member.sign)}}"
+                break
+            }
+        }
+    }
+    let revealed = !((body.get("reveal") ?? .Null).as_str() ?? "").is_empty()
+    .Some(browser_waiting(step, challenge, revealed))
+}
+
+priv fn browser_waiting(step: BrowserStep, challenge: str, revealed: bool) -> BrowserReply {
+    browser_state("waiting", ",\"enrolmentId\":${std.json.encode(step.enrolment)},\"expiresAt\":${step.enrol_expires},\"challenge\":$challenge,\"revealed\":$revealed", step.account)
+}
+
+priv fn browser_evaluate(pages: std.sync.Shared<std.sync.Mutex<Pages>>, move step: BrowserStep, secure: bool) -> BrowserReply
+    needs { BrowserHost, std.sys.Random } {
+    if step.sign.is_empty() || step.key.is_empty() { return browser_state("keys", "", step.account) }
+    if !step.enrolment.is_empty() {
+        if browser_progress(pages, mut step) is .Some(reply) { return reply }
+    }
+    let keys = BrowserHost.members(step, true)
+    if !keys.unavailable.is_empty() {
+        return browser_state("unavailable", ",\"reason\":${std.json.encode(keys.unavailable)}", step.account)
+    }
+    let status = browser_status(keys, step.device, step.sign)
+    if status == "revoked" || status == "other_key" {
+        BrowserHost.drop(step.account, step.key)
+        let _ = browser_take(pages, step.id)
+        return browser_ended("removed", secure, step.account)
+    }
+    if status == "absent" {
+        if !step.enrolment.is_empty() { return browser_waiting(step, "null", true) }
+        return browser_state("enrol", ",\"keyspace\":${std.json.encode(keys.keyspace)},\"deviceId\":${std.json.encode(step.device)},\"ended\":null", step.account)
+    }
+    let fresh = browser_random(32) ?? return browser_offline()
+    // Polls may overlap. The first one names the challenge for all of them.
+    let challenge = pages.with_mutex { mut p =>
+        let i = browser_at(p.account_login.steps, step.id) ?? return fresh.clone()
+        if p.account_login.steps.list[i].challenge.is_empty() { p.account_login.steps.list[i].challenge = fresh.clone() }
+        p.account_login.steps.list[i].challenge.clone()
+    }
+    browser_state("prove", ",\"keyspace\":${std.json.encode(keys.keyspace)},\"incarnation\":${std.json.encode(keys.incarnation)},\"instanceId\":${std.json.encode(step.instance)},\"deviceId\":${std.json.encode(step.device)},\"challenge\":\"$challenge\"", step.account)
+}
+
+priv fn browser_keys(pages: std.sync.Shared<std.sync.Mutex<Pages>>, move step: BrowserStep, body: std.json.Value, secure: bool) -> BrowserReply
+    needs { BrowserHost, std.sys.Random } {
+    let enc = browser_field(body, "encPub") ?? return browser_refused("bad_keys")
+    let sign = browser_field(body, "signPub") ?? return browser_refused("bad_keys")
+    let key = browser_key_id(sign) ?? return browser_refused("bad_keys")
+    if browser_point(enc).is_none() { return browser_refused("bad_keys") }
+    // Two requests may race to name the key of a new device. One wins here.
+    let first: Option<bool> = pages.with_mutex { mut p =>
+        let i = browser_at(p.account_login.steps, step.id) ?? return Option.None
+        let first = p.account_login.steps.list[i].key.is_empty()
+        if !first && p.account_login.steps.list[i].key != key { return Option.Some(false) }
+        p.account_login.steps.list[i].key = key.clone()
+        p.account_login.steps.list[i].enc = enc.clone()
+        p.account_login.steps.list[i].sign = sign.clone()
+        step = p.account_login.steps.list[i].clone()
+        .Some(first)
+    }
+    let .Some(new) = first else { return browser_ended("cancelled", secure) }
+    if step.key != key {
+        let _ = browser_take(pages, step.id)
+        return browser_ended("refused", secure)
+    }
+    if new && !BrowserHost.save(step) {
+        pages.with_mutex { mut p => if browser_at(p.account_login.steps, step.id) is .Some(i) { p.account_login.steps.list[i].key = "" } }
+        return browser_offline()
+    }
+    browser_evaluate(pages, move step, secure)
+}
+
+priv fn browser_enrol(pages: std.sync.Shared<std.sync.Mutex<Pages>>, move step: BrowserStep, body: std.json.Value, secure: bool) -> BrowserReply
+    needs { BrowserHost, std.sys.Random } {
+    let id = browser_field(body, "id") ?? return browser_refused("bad_enrolment")
+    let nonce = browser_field(body, "enrolNonce") ?? return browser_refused("bad_enrolment")
+    let tag = browser_field(body, "tag") ?? return browser_refused("bad_enrolment")
+    let commit = browser_field(body, "commit") ?? return browser_refused("bad_enrolment")
+    if id.len() < 16 || id.len() > 64 || step.sign.is_empty() { return browser_refused("bad_enrolment") }
+    let request = "{\"id\":\"$id\",\"enrolNonce\":\"$nonce\",\"tag\":\"$tag\",\"commit\":\"$commit\",\"encPub\":\"${step.enc}\",\"signPub\":\"${step.sign}\"}"
+    let created = browser_ok(BrowserHost.call(step, "POST", "/v1/keys/enrolments", request)) ?? return browser_offline()
+    let expires = (created.get("expiresAt") ?? .Null).as_u64() ?? return browser_offline()
+    let current = BrowserHost.current(step.account, step.epoch)
+    let now = BrowserHost.now()
+    // Cancel takes the step under the same lock: it sees this enrolment, or
+    // this sees that the step is gone. Either way somebody withdraws it.
+    let end = pages.with_mutex { mut p =>
+        let i = browser_at(p.account_login.steps, step.id) ?? return "cancelled"
+        if !browser_open(p.account_login.steps.list[i], now) { return "expired" }
+        if !current { return "signed_out" }
+        p.account_login.steps.list[i].enrolment = id.clone()
+        p.account_login.steps.list[i].enrol_expires = expires * 1000
+        step = p.account_login.steps.list[i].clone()
+        ""
+    }
+    if end.is_empty() { return browser_evaluate(pages, move step, secure) }
+    let _ = browser_take(pages, step.id)
+    browser_withdraw(step, id)
+    let reply = browser_ended(end, secure)
+    if end == "cancelled" { reply.cookies.clear() }
+    move reply
+}
+
+priv fn browser_reveal(pages: std.sync.Shared<std.sync.Mutex<Pages>>, move step: BrowserStep, body: std.json.Value, secure: bool) -> BrowserReply
+    needs { BrowserHost, std.sys.Random } {
+    let secret = browser_field(body, "secret") ?? return browser_refused("bad_reveal")
+    if step.enrolment.is_empty() { return browser_refused("bad_reveal") }
+    let answer = BrowserHost.call(step, "POST", "${browser_enrol_path(step.enrolment)}/reveal", "{\"secret\":\"$secret\"}")
+    let ok = if browser_ok(answer) is .Some(done) { (done.get("ok") ?? .Null) == .Bool(true) } else {
+        // An earlier attempt of this browser already revealed it.
+        let failed = std.json.Value.parse(answer.body) ?? .Null
+        answer.status >= 400 && (failed.get("error") ?? .Null) == .Str("reveal_set")
+    }
+    if !ok { return browser_offline() }
+    browser_evaluate(pages, move step, secure)
+}
+
+priv fn browser_prove(pages: std.sync.Shared<std.sync.Mutex<Pages>>, move step: BrowserStep, body: std.json.Value, secure: bool) -> BrowserReply
+    needs { BrowserHost, ocpasskey.Native } {
+    let sig = browser_field(body, "sig") ?? return browser_refused("bad_proof")
+    let at = (body.get("at") ?? .Null).as_u64() ?? return browser_refused("bad_proof")
+    if at > 9007199254740991 || step.sign.is_empty() || step.key.is_empty() { return browser_refused("bad_proof") }
+    // The first attempt spends the challenge, whatever comes of it.
+    let challenge = pages.with_mutex { mut p =>
+        let i = browser_at(p.account_login.steps, step.id) ?? return ""
+        std.mem.replace(mut p.account_login.steps.list[i].challenge, "")
+    }
+    if challenge.is_empty() { return browser_refused("bad_proof") }
+    let revision = BrowserHost.revision(step.account)
+    let keys = BrowserHost.members(step, true)
+    if !keys.unavailable.is_empty() { return browser_state("unavailable", ",\"reason\":${std.json.encode(keys.unavailable)}") }
+    let status = browser_status(keys, step.device, step.sign)
+    if status == "revoked" || status == "other_key" {
+        BrowserHost.drop(step.account, step.key)
+        let _ = browser_take(pages, step.id)
+        return browser_ended("removed", secure)
+    }
+    let now = BrowserHost.now()
+    let skew = if now > at { now - at } else { at - now }
+    if status != "member" || skew > BROWSER_PROOF_SKEW_MS || !browser_signed(step.sign, sig, browser_login_message(keys, step, challenge, at)) {
+        let _ = browser_take(pages, step.id)
+        return browser_ended("refused", secure)
+    }
+    if browser_take(pages, step.id).is_none() { return browser_state("ended", ",\"reason\":\"cancelled\"") }
+    if !browser_open(step, BrowserHost.now()) { return browser_ended("expired", secure) }
+    if !BrowserHost.current(step.account, step.epoch) { return browser_ended("signed_out", secure) }
+    if !BrowserHost.vouch(step.account, step.device, revision) { return browser_ended("removed", secure) }
+    let issued = BrowserHost.issue(step)
+    let reply = if issued.is_some() { browser_state("done", ",\"returnPath\":${std.json.encode(step.return_path)}") }
+        else { browser_state("unavailable", ",\"reason\":\"unknown\"") }
+    reply.cookies = issued.unwrap_or([])
+    reply.cookies.push(browser_step_cookie("", 0, secure))
+    move reply
+}
+
+// input is Null without a JSON body, which every step but Read and Cancel refuses.
+priv fn browser_step(pages: std.sync.Shared<std.sync.Mutex<Pages>>, op: BrowserOp, cookies: str, input: std.json.Value, secure: bool) -> BrowserReply
+    needs { BrowserHost, std.sys.Random, ocpasskey.Native } {
+    let step = browser_find(pages, browser_step_id(cookies))
+    let .Some(found) = step else { return BrowserReply { status: 404, body: r#"{"state":"ended","reason":"expired"}"# } }
+    if !browser_open(found, BrowserHost.now()) { return BrowserReply { status: 404, body: r#"{"state":"ended","reason":"expired"}"# } }
+    if !BrowserHost.current(found.account, found.epoch) {
+        let _ = browser_take(pages, found.id)
+        return browser_ended("signed_out", secure)
+    }
+    match op {
+        .Read => browser_evaluate(pages, move found, secure),
+        .Keys => browser_keys(pages, move found, input, secure),
+        .Enrol => browser_enrol(pages, move found, input, secure),
+        .Reveal => browser_reveal(pages, move found, input, secure),
+        .Prove => browser_prove(pages, move found, input, secure),
+        .Cancel => {
+            let taken = browser_take(pages, found.id)
+            if taken is .Some(last) && !last.enrolment.is_empty() { browser_withdraw(last, last.enrolment) }
+            browser_ended("cancelled", secure)
+        },
+    }
+}
+
+
+priv layer KeptBrowser(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): BrowserHost
+    needs { AccountGate, TunnelIO, ocuisecret.Native, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    fn now() -> u64 { machine_time() }
+    fn current(account: str, epoch: u64) -> bool { account_current(config, account, epoch) }
+    fn members(step: BrowserStep, fresh: bool) -> BrowserMembers {
+        let reply = browser_membership(config, step.account, step.device, "", fresh)
+        let .Some(keys) = reply.get_view("members") else {
+            let reason = field_text(reply, "reason")
+            return BrowserMembers { unavailable: if reason == "needs_setup" || reason == "not_ready" { reason } else { "unknown" } }
+        }
+        let devices: Vec<BrowserMember> = []
+        let rows = keys.get("devices") ?? .Null
+        for i in 0..rows.len() {
+            let .Some(row) = rows.at_view(i) else { continue }
+            devices.push(BrowserMember { id: field_text(row, "id"), sign: field_text(row, "signPub"), revoked: (row.get("revoked") ?? .Null) != .Bool(false) })
+        }
+        BrowserMembers { keyspace: field_text(keys, "keyspace"), incarnation: field_text(keys, "incarnation"), devices }
+    }
+    fn call(step: BrowserStep, method: str, path: str, body: str) -> BrowserAnswer {
+        let lost = BrowserAnswer { status: 0, body: "" }
+        let input = std.json.object()
+        input.push("API", .Str(step.api.clone()))
+        input.push("Token", .Str(step.token.clone()))
+        input.push("Method", .Str(method.clone()))
+        input.push("Path", .Str(path.clone()))
+        input.push("Body", .Str(body.clone()))
+        let output = std.bytes.Bytes.zeroed(131072)
+        let n = AccountGate.step(input.finish().encode(), mut output.slice_mut(0, 131072))
+        if n == 0 || n > 131072 { return lost }
+        let reply = std.json.Value.parse_bytes(output.view_of()[0..n]) ?? return lost
+        BrowserAnswer { status: ((reply.get("status") ?? .Null).as_u64() ?? 0).to_u16(), body: field_text(reply, "body") }
+    }
+    fn save(step: BrowserStep) -> bool {
+        browser_device_save(config, step.account, step.key, BrowserDevice { id: step.device.clone(), token: step.token.clone(), key_id: step.key.clone() },
+            step.api, step.enc, step.sign)
+    }
+    fn drop(account: str, key: str) { let _ = browser_device_drop(config, account, key) }
+    fn revision(account: str) -> u64 { browser_revision(config, account) }
+    fn vouch(account: str, device: str, since: u64) -> bool { browser_vouch(config, account, device, since) }
+    fn issue(step: BrowserStep) -> Option<Vec<str>> {
+        let claim = ocuisecret.Claim { account: step.account.clone(), epoch: step.epoch, browser: step.device.clone() }
+        .Some([account_session_issue(req, config, pages, claim, step.tunnel)?])
+    }
+}
+
+priv fn browser_step_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
+    let post = http.BodyPlan.Worker { max_bytes: .Some(4096) }
+    b.add_with_plan(http.Method.Get, "/auth/account/browser", 2631, read)?
+    b.add_with_plan(http.Method.Delete, "/auth/account/browser", 2632, read)?
+    b.add_with_plan(http.Method.Post, "/auth/account/browser/keys", 2633, post)?
+    b.add_with_plan(http.Method.Post, "/auth/account/browser/enrolment", 2634, post)?
+    b.add_with_plan(http.Method.Post, "/auth/account/browser/enrolment/reveal", 2635, post)?
+    b.add_with_plan(http.Method.Post, "/auth/account/browser/prove", 2636, post)?
+}
+
+// account_page_head admits these without a session. The step cookie is the only
+// right they have, and browser_step checks it before anything else.
+priv fn browser_step_page(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { ocpasskey.Native, AccountGate, TunnelIO, ocuisecret.Native, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    let visit = account_visit(req, config, pages) ?? return problem(403, "Cross-origin request denied")
+    let op = match meta.route_id {
+        2631 => BrowserOp.Read,
+        2632 => BrowserOp.Cancel,
+        2633 => BrowserOp.Keys,
+        2634 => BrowserOp.Enrol,
+        2635 => BrowserOp.Reveal,
+        _ => BrowserOp.Prove,
+    }
+    let input = std.json.Value.Null
+    if !req.body_bytes().is_empty() && (req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+        input = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+    }
+    let reply = provide { KeptBrowser(req, config, pages) } {
+        browser_step(pages, op, req.header("cookie") ?? "", input, visit.secure)
+    }
+    let response = json(reply.status, reply.body.clone())
+    for line in reply.cookies { response = response.with_added_header("Set-Cookie", line) }
+    move response
+}

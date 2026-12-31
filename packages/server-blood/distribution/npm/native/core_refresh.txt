@@ -1,0 +1,6 @@
+core.refreshProfile core_refresh_profile call
+core.retireProfiles core_retire_profiles call
+core.pendingRevocation core_pending_revocation call
+core.profileEntry core_profile_entry call
+core.profileOwner core_profile_owner call
+core.profileLease core_profile_lease call

@@ -6,6 +6,7 @@ import type { DirectoryListResult } from '@/lib/api/types';
 
 type TreeRun = {
   listed: string[];
+  workspaces: (string | undefined)[];
   refresh: () => Promise<void>;
   setVisible: (visible: boolean) => void;
   store: typeof import('@/stores/useFilesViewTabsStore').useFilesViewTabsStore;
@@ -29,18 +30,19 @@ const withTree = async (directory: string, expand: (run: Pick<TreeRun, 'store'>)
   const { createRoot } = await import('react-dom/client');
   const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
   const { useFilesViewTabsStore } = await import('@/stores/useFilesViewTabsStore');
-  const { createWebAPIs } = await import('../../../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../../../browser/src/api/index');
   const { normalizePath } = await import('./treePaths');
   const { useFileTreeListing } = await import('./useFileTreeListing');
 
-  const run: TreeRun = { listed: [], refresh: async () => {}, setVisible: () => {}, store: useFilesViewTabsStore };
+  const run: TreeRun = { listed: [], workspaces: [], refresh: async () => {}, setVisible: () => {}, store: useFilesViewTabsStore };
   const web = createWebAPIs();
   const apis = {
     ...web,
     files: {
       ...web.files,
-      listDirectory: async (path: string): Promise<DirectoryListResult> => {
+      listDirectory: async (path: string, options?: { directory?: string }): Promise<DirectoryListResult> => {
         run.listed.push(path);
+        run.workspaces.push(options?.directory);
         return { directory: path, entries: [] };
       },
     },
@@ -83,6 +85,14 @@ for (const [directory, folder] of [['/', '/etc'], ['C:/', 'C:/Users']] as const)
   });
 });
 
+test('a chat tree scopes both the initial listing and expanded folders to the session', async () => {
+  const leaf = '/profile/chats/2026-12-30/session-a';
+  await withTree(leaf, ({ store }) => store.getState().expandPaths(leaf, [`${leaf}/docs`]), async (run) => {
+    expect(run.listed.sort()).toEqual([leaf, `${leaf}/docs`]);
+    expect(run.workspaces).toEqual([leaf, leaf]);
+  });
+});
+
 test('folders left expanded under a collapsed parent are listed only once the parent opens', async () => {
   await withTree('/repo', ({ store }) => store.getState().expandPaths('/repo', ['/repo/a', '/repo/a/x', '/repo/b/y', '/repo/b/y/z']), async (run) => {
     expect(run.listed.sort()).toEqual(['/repo', '/repo/a', '/repo/a/x']);
@@ -116,9 +126,10 @@ test('reopening the tree lists only what changed while it was closed, and re-lis
     const { notifyFileTreeChanged } = await import('@/lib/fileTreeChanges');
     const { RESUME_RELIST_AFTER_MS } = await import('./useFileTreeListing');
     let now = 1_000;
+    // Before the stub: fake timers bring their own performance.now.
+    jest.useFakeTimers();
     const originalNow = performance.now;
     performance.now = () => now;
-    jest.useFakeTimers();
     try {
       run.listed.length = 0;
       await act(async () => run.setVisible(false));
@@ -135,8 +146,8 @@ test('reopening the tree lists only what changed while it was closed, and re-lis
       await act(async () => run.setVisible(true));
       expect(run.listed.sort()).toEqual(['/repo', '/repo/a', '/repo/b']);
     } finally {
-      jest.useRealTimers();
       performance.now = originalNow;
+      jest.useRealTimers();
     }
   });
 });

@@ -1,0 +1,7 @@
+core.assistEvent core_assist_event call
+core.assistSchedule core_assist_schedule call
+core.assistGate core_assist_gate call
+core.assistPending core_assist_pending call
+core.assistPatch core_assist_patch call
+core.assistGenerated core_assist_generated call
+core.assistFinal core_assist_final call

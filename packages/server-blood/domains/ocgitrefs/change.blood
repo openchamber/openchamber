@@ -1,0 +1,66 @@
+namespace ocgitrefs
+
+priv fn change_error(status: u16, code: str, message: str) -> ocrepo.Reply {
+    ocrepo.Reply { status, body: "{\"error\":${q(message)},\"code\":${q(code)}}" }
+}
+
+priv fn piped(root: str, args: Vec<str>, input: str, run: (Command) -> Option<Output>) -> str fails { Failure } {
+    checked(send(Command { root: root.clone(), args: args.clone(), input: input.clone() }, run)?)?
+}
+
+priv fn trailer(root: str, message: str, run: (Command) -> Option<Output>) -> str fails { Failure } {
+    let rows = piped(root, ["interpret-trailers","--parse","--no-divider"], message, run)?
+    let found = ""
+    for row in rows.lines() {
+        if !std.text.ascii_lower_str(row).starts_with("change-id:") { continue }
+        let value = row[10..row.len()].trim()
+        if value.len() == 41 && value.starts_with("I") && full_hash(value[1..41].clone()) { found = value }
+    }
+    found
+}
+
+priv fn change_id(ctx: Context, body: std.json.Value, run: (Command) -> Option<Output>) -> ocrepo.Reply
+    needs { std.sys.Fs } fails { Failure } {
+    let root = ctx.checkout.root.clone()
+    let expected = std.text.ascii_lower_str(text(body,"expectedHead").trim())
+    if expected.len() != 40 || !full_hash(expected) { return change_error(400,"INVALID_REQUEST","expectedHead must be a full commit SHA") }
+    let branch_ref = exec(root, ["symbolic-ref","-q","HEAD"], run)?.out.trim()
+    if !branch_ref.starts_with("refs/heads/") { return change_error(409,"DETACHED_HEAD","HEAD is not on a branch") }
+    let head = git(root, ["rev-parse","--verify","HEAD^{commit}"], run)?.trim()
+    if head != expected { return change_error(409,"STALE_HEAD","HEAD moved; nothing was changed") }
+    if !git(root, ["status","--porcelain=v1","--untracked-files=no"], run)?.trim().is_empty() {
+        return change_error(409,"DIRTY_WORKTREE","Commit or stash your changes first; nothing was changed")
+    }
+    if !verify(root, "MERGE_HEAD", run)?.is_empty() { return change_error(409,"MERGE_IN_PROGRESS","A merge is in progress; nothing was changed") }
+    for name in ["CHERRY_PICK_HEAD","REVERT_HEAD","rebase-merge","rebase-apply"] {
+        if (std.sys.Fs.exists("${ctx.checkout.git_dir}/$name") ?? fail Failure { message: "Failed to verify state" }) {
+            return change_error(409,"OPERATION_IN_PROGRESS","A cherry-pick, revert, rebase or patch series is in progress; nothing was changed")
+        }
+    }
+    let message = git(root, ["log","-1","--format=%B",head.clone()], run)?
+    if !trailer(root,message,run)?.is_empty() { return change_error(409,"CHANGE_ID_PRESENT","This commit already has a Change-Id") }
+    let tree = git(root, ["rev-parse","--verify","$head^{tree}"], run)?.trim()
+    let args: Vec<str> = ["commit-tree",tree.clone()]
+    let input = "tree $tree\n"
+    for p in git(root, ["log","-1","--format=%P",head.clone()], run)?.trim().split(" ") {
+        if p.is_empty() { continue }
+        input.push("parent $p\n")
+        args.push("-p")
+        args.push(p.clone())
+    }
+    let author = git(root, ["log","-1","--format=%an%x00%ae%x00%ad","--date=raw",head.clone()], run)?.trim().split("\0")
+    if author.len() != 3 { fail Failure { message: "Invalid author" } }
+    let committer = git(root, ["var","GIT_COMMITTER_IDENT"], run)?.trim()
+    input.push("author ${author[0]} <${author[1]}> ${author[2]}\ncommitter $committer\n\n$message")
+    let digest = piped(root, ["hash-object","-t","blob","--stdin"], input, run)?.trim()
+    if digest.len() != 40 || !full_hash(digest) { fail Failure { message: "Invalid change identifier" } }
+    let id = "I$digest"
+    let amended = piped(root, ["interpret-trailers","--no-divider","--trailer","Change-Id: $id"], message, run)?
+    if trailer(root,amended,run)? != id { fail Failure { message: "Missing trailer" } }
+    let sha = checked(send(Command { root: root.clone(), args, input: amended, author }, run)?)?.trim()
+    if !full_hash(sha) { fail Failure { message: "Invalid commit" } }
+    if exec(root, ["update-ref","-m","commit (amend): add Change-Id",branch_ref,sha.clone(),head], run)?.code != 0 {
+        return change_error(409,"STALE_HEAD","HEAD moved; nothing was changed")
+    }
+    ok("{\"sha\":${q(sha)},\"changeId\":${q(id)}}")
+}

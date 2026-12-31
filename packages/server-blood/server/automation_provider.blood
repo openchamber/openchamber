@@ -1,0 +1,152 @@
+namespace server
+
+// The compiler permits one webhook anywhere among up to ten triggers.
+priv fn webhook_index(rules: std.json.Value) -> Option<u64> {
+    for i in 0..rules.len() {
+        if field_text(rules.at(i) ?? .Null,"webhook") != "" { return .Some(i) }
+    }
+    .None
+}
+
+priv fn webhook_generates(provider: str) -> bool {
+    provider == "github" || provider == "gitlab"
+}
+
+priv fn webhook_secret(provider: str) -> std.json.Value needs { std.sys.Random } {
+    if !webhook_generates(provider) { return .Null }
+    .Str(std.enc.hex_str(std.sys.Random.bytes(32) ?? return .Null))
+}
+
+priv fn webhook_body(headers: http.ClientHeaders, bytes: [u8]) -> Option<std.json.Value> {
+    let raw = std.text.from_utf8_slice(bytes) ?? return .None
+    let kind = (headers.get("content-type") ?? "").split(";")[0].trim()
+    if kind.eq_ignore_ascii_case("application/x-www-form-urlencoded") {
+        for pair in raw.split("&") {
+            let pos = pair.find("=") ?? continue
+            let key = ""
+            std.enc.push_percent_decode(mut key,pair[0..pos]) ?? continue
+            if key != "payload" { continue }
+            let json = ""
+            let encoded = pair[pos+1..pair.len()].clone()
+            std.enc.push_percent_decode(mut json,encoded.replace("+"," ")) ?? break
+            let value = std.json.Value.parse(json) ?? break
+            if value.is_object() { return .Some(move value) }
+            break
+        }
+    }
+    .Some(std.json.Value.parse(raw) ?? .Str(raw.clone()))
+}
+
+priv fn webhook_fresh(raw: str, now: u64, seconds: bool) -> bool {
+    let at = std.num.parse_f64(raw.trim()) ?? return false
+    let ms = if seconds { at * 1000.0 } else { at }
+    ms >= now.to_f64() - 300000.0 && ms <= now.to_f64() + 300000.0
+}
+
+priv fn webhook_mac(key: [u8], prefix: str, bytes: [u8], base64: bool = false) -> str {
+    let data = std.bytes.Bytes.with_capacity(prefix.len() + bytes.len)
+    data.push_str(prefix)
+    data.push_bytes(bytes)
+    let mac = std.bytes.Bytes.zeroed(32)
+    std.crypto.hmac_sha256_into(key,data.view_of(),mut mac.slice_mut(0,32))
+    if base64 { return std.enc.base64_str(mac.view_of(),.Standard) }
+    std.enc.hex_str(mac.view_of())
+}
+
+priv fn webhook_verify(provider: str, secret: str, headers: http.ClientHeaders, bytes: [u8],
+    body: std.json.Value, now: u64) -> str {
+    if provider == "generic" { return "" }
+    if secret == "" { return "No secret is set for this webhook yet: paste the one the service shows into the Workflows panel" }
+    if provider == "stripe" {
+        let timestamp = ""
+        let signatures: Vec<str> = []
+        for piece in (headers.get("stripe-signature") ?? "").split(",") {
+            let part = piece.trim()
+            if part.starts_with("t=") && timestamp == "" { timestamp = part[2..part.len()].clone() }
+            if part.starts_with("v1=") { signatures.push(part[3..part.len()].clone()) }
+        }
+        if timestamp == "" || signatures.is_empty() { return "The request has no Stripe-Signature header with t and v1" }
+        let expected = webhook_mac(secret,"$timestamp.",bytes)
+        for signature in signatures {
+            if std.crypto.ct_eq(signature,expected) {
+                if webhook_fresh(timestamp,now,true) { return "" }
+                return "The Stripe-Signature timestamp is more than 5 minutes off"
+            }
+        }
+        return "Stripe-Signature does not match the secret"
+    }
+    if provider == "standard" {
+        let id = headers.get("webhook-id") ?? ""
+        let timestamp = headers.get("webhook-timestamp") ?? ""
+        let missing = "The request lacks webhook-id, webhook-timestamp or a v1 webhook-signature"
+        if id == "" || timestamp == "" { return missing }
+        let encoded = if secret.starts_with("whsec_") { secret[6..secret.len()].clone() } else { secret.clone() }
+        let mismatch = "webhook-signature does not match the secret"
+        let key = std.enc.base64_decode_vec_with(encoded,.Standard,.Lenient) ?? return mismatch
+        if key.is_empty() { return mismatch }
+        let expected = webhook_mac(key,"$id.$timestamp.",bytes,true)
+        let found = false
+        for piece in (headers.get("webhook-signature") ?? "").split(" ") {
+            if !piece.starts_with("v1,") { continue }
+            found = true
+            if std.crypto.ct_eq(piece,"v1,$expected") {
+                if webhook_fresh(timestamp,now,true) { return "" }
+                return "webhook-timestamp is more than 5 minutes off"
+            }
+        }
+        return if found { mismatch } else { missing }
+    }
+    let header = match provider {
+        "github" => "X-Hub-Signature-256",
+        "gitlab" => "X-Gitlab-Token",
+        "linear" => "Linear-Signature",
+        "sentry" => "Sentry-Hook-Signature",
+        _ => return "Unknown webhook provider",
+    }
+    let signature = headers.get(std.text.ascii_lower_str(header)) ?? ""
+    if signature == "" { return "The request has no $header header" }
+    let expected = if provider == "gitlab" { secret.clone() } else { webhook_mac(secret,"",bytes) }
+    if provider == "github" { expected = "sha256=$expected" }
+    if !std.crypto.ct_eq(signature,expected) { return "$header does not match the secret" }
+    if provider == "linear" {
+        let at = body.get("webhookTimestamp") ?? .Null
+        if !webhook_fresh(at.as_str() ?? at.encode(),now,false) { return "webhookTimestamp is missing or more than 5 minutes off" }
+    }
+    if provider == "sentry" {
+        let at = headers.get("sentry-hook-timestamp") ?? ""
+        if at != "" && !webhook_fresh(at,now,true) { return "Sentry-Hook-Timestamp is more than 5 minutes off" }
+    }
+    ""
+}
+
+priv struct WebhookFacts {
+    event: str = ""
+    action: str = ""
+    delivery: str = ""
+    ping: bool = false
+    own: bool = false
+}
+
+priv fn webhook_facts(rule: std.json.Value, headers: http.ClientHeaders, body: std.json.Value) -> WebhookFacts {
+    let action = field_text(body,"action")
+    let kind = field_text(body,"type")
+    match field_text(rule,"webhook") {
+        "github" => WebhookFacts { event: headers.get("x-github-event") ?? "", action,
+            delivery: headers.get("x-github-delivery") ?? "", ping: headers.get("x-github-event") == .Some("ping"),
+            own: field_text(body.get("comment") ?? .Null,"body").contains("<!-- openchamber-workflow-reply -->") },
+        "gitlab" => {
+            let event = field_text(body,"object_kind")
+            let id = headers.get("x-gitlab-event-uuid") ?? ""
+            WebhookFacts { event: if event == "" { headers.get("x-gitlab-event") ?? "" } else { event },
+                action: field_text(body.get("object_attributes") ?? .Null,"action"),
+                delivery: if id == "" { headers.get("idempotency-key") ?? "" } else { id } }
+        },
+        "linear" => WebhookFacts { event: if kind == "" { headers.get("linear-event") ?? "" } else { kind },
+            action, delivery: headers.get("linear-delivery") ?? "" },
+        "sentry" => WebhookFacts { event: headers.get("sentry-hook-resource") ?? "", action,
+            delivery: headers.get("request-id") ?? "" },
+        "stripe" => WebhookFacts { event: kind, delivery: field_text(body,"id") },
+        "standard" => WebhookFacts { event: kind, delivery: headers.get("webhook-id") ?? "" },
+        _ => WebhookFacts { delivery: headers.get(std.text.ascii_lower_str(field_text(rule,"deliveryHeader"))) ?? "" },
+    }
+}

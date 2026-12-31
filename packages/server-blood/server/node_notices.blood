@@ -1,0 +1,366 @@
+namespace server
+
+// What a paired machine tells this host's windows about its extensions and
+// its sessions. Its own limits are not this host's to trust, so everything is
+// checked again on arrival.
+priv const GUESTS_CHANGED: str = "openchamber:guests-changed"
+priv const GUEST_SERVICE_EVENT: str = "openchamber:guest-service-event"
+priv const STATUSES_READY: str = "openchamber:session-statuses-ready"
+
+// Four busy extensions, each within the limits a machine sets for one.
+priv const NODE_GUEST_EVENTS: u64 = 120
+priv const NODE_GUEST_CHARS: u64 = 1024000
+priv const NODE_GUEST_DATA: u64 = 64000
+
+@derive(Copy)
+priv struct NodeSpan {
+    open: bool = false,
+    since: u64 = 0,
+    used: u64 = 0,
+}
+
+@derive(Copy)
+priv struct NodeGuestRate {
+    events: NodeSpan = NodeSpan {},
+    chars: NodeSpan = NodeSpan {},
+}
+
+priv fn node_span_room(mut span: NodeSpan, now: u64, size: u64, limit: u64) -> bool {
+    if !span.open || now - span.since >= 1000000000 {
+        span = NodeSpan { open:true,since:now,used:size }
+        return true
+    }
+    span.used += size
+    span.used <= limit
+}
+
+// Lengths are counted in UTF-16 units, as the extension SDK counts them.
+priv fn node_chars(text: str) -> u64 {
+    let n: u64 = 0
+    for c in text.chars() { n += if c > 65535 { 2 } else { 1 } }
+    n
+}
+
+priv fn node_shallow(value: std.json.Value, levels: u64) -> bool {
+    if !value.is_object() && !value.is_array() { return true }
+    if levels == 0 { return false }
+    if value is .Object { keys, values } {
+        for i in 0..keys.len() { if !node_shallow(values.get(i),levels - 1) { return false } }
+        return true
+    }
+    for i in 0..value.len() { if !node_shallow(value.at(i) ?? .Null,levels - 1) { return false } }
+    true
+}
+
+priv fn node_guest_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 64 || id.byte(0) < 97 || id.byte(0) > 122 { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if !(c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 45) { return false }
+    }
+    true
+}
+
+priv fn node_signal(id: str, kind: str) -> str { "{\"type\":\"openchamber:$kind\",\"properties\":{\"nodeId\":\"$id\"}}" }
+
+// The machine's id replaces whatever it wrote there itself, so the event can
+// never pass for one of this host's extensions. Refused ones count too.
+priv fn node_guest_event(mut p: Pages, node: str, payload: std.json.Value, now: u64) -> Option<str> {
+    let rate = p.node_events.guest_rates.lookup(node) ?? NodeGuestRate {}
+    let event = node_guest_checked(mut rate,node,payload,now)
+    p.node_events.guest_rates.insert(node.clone(),rate)
+    event
+}
+
+priv fn node_guest_checked(mut rate: NodeGuestRate, node: str, payload: std.json.Value, now: u64) -> Option<str> {
+    if !node_span_room(mut rate.events,now,1,NODE_GUEST_EVENTS) { return .None }
+    let props = payload.get("properties") ?? return .None
+    let guest = (props.get("guestId") ?? return .None).as_str()?
+    let topic = (props.get("topic") ?? return .None).as_str()?
+    let data = props.get("data") ?? return .None
+    if !node_guest_id(guest) || topic.is_empty() || node_chars(topic) > 64 || !node_shallow(data,64) { return .None }
+    let size = node_chars(data.encode())
+    if size > NODE_GUEST_DATA || !node_span_room(mut rate.chars,now,size,NODE_GUEST_CHARS) { return .None }
+    let out = squad_fields([("nodeId",.Str(node.clone())),("guestId",.Str(guest)),("topic",.Str(topic)),("data",data)])
+    .Some("{\"type\":\"openchamber:node-guest-service-event\",\"properties\":${out.encode()}}")
+}
+
+// Sees paired machines, by the same rule as the global OpenCode stream.
+priv fn node_viewer(req: http.Request, config: Access, browser: bool) -> bool {
+    node_event_host(config) && (owner_request(req,config) ||
+        (config.web_session && !config.open_ui && req.header("authorization").is_none() && browser))
+}
+
+priv fn node_status_own(req: http.Request) -> bool {
+    req.route_id == 58 && req.method() == .Get && node_event_own(req)
+}
+
+// Admission let this token in, so what is neither the owner's nor a device's
+// belongs to a paired machine.
+priv fn node_status_paired(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let auth = req.header("authorization") ?? return false
+    auth.starts_with("Bearer oc_client_") && !local_client_token(auth,config,pages) && device_key(auth,config,false).is_none()
+}
+
+// Hides every session the machine's event stream would not carry. False while
+// a running or waiting one has no known folder: the hub asks again, because a
+// shorter list would read as a request that was answered.
+priv fn node_status_scope(mut p: Pages, root: str, mut hidden: Vec<str>) -> bool {
+    let complete = true
+    let now_hidden = p.buffers.hidden_ids()
+    for id in p.activity.session_ids() {
+        if p.places.known.get_view(id) is .Some(place) {
+            if place.directory != root || place.gone { hidden.push(id.clone()) }
+            continue
+        }
+        hidden.push(id.clone())
+        if now_hidden.contains(id) || p.places.absent.contains(id) { continue }
+        if !(p.activity.status(id) is .Idle) || p.activity.waiting(id) {
+            chat_want(mut p.places,id)
+            complete = false
+        }
+    }
+    complete
+}
+
+priv struct NodeRemote {
+    // A new pairing never inherits what the old one said.
+    binding: str,
+    activity: ocsync.Directory,
+}
+
+priv fn node_remote(mut p: Pages, id: str, root: str, binding: str) -> NodeRemote {
+    let folder = if root.starts_with("/") { "/nodes/$id$root" } else { "/nodes/$id/$root" }
+    if p.node_events.remotes.remove(id) is .Some(held) && held.binding == binding && held.activity.stream().folder() == folder { return held }
+    NodeRemote { binding:binding.clone(),activity:ocsync.Directory.new("node:$id",folder,1) }
+}
+
+priv fn node_remote_event(mut p: Pages, id: str, root: str, binding: str, keyed: std.json.Value, at: u64) {
+    for session in event_ids(keyed) { if node_session_foreign(p,id,session,Set.new()) { return } }
+    let remote = node_remote(mut p,id,root,binding)
+    let stream = remote.activity.stream()
+    let _ = remote.activity.wire(stream,keyed,at)
+    p.node_events.remotes.insert(id.clone(),move remote)
+}
+
+// Nobody reads a machine without an open window, so its state would grow old.
+priv fn node_remotes_keep(mut p: Pages, kept: Set<str>, linked: Vec<str>) {
+    let gone: Vec<str> = []
+    for id in p.node_events.remotes.keys_view() { if !kept.contains(id) { gone.push(id.clone()) } }
+    for id in gone { let _ = p.node_events.remotes.remove(id) }
+    let silent: Vec<str> = []
+    for id in p.node_events.guest_rates.keys_view() { if !linked.contains(id) { silent.push(id.clone()) } }
+    for id in silent { let _ = p.node_events.guest_rates.remove(id) }
+}
+
+// One read of the machine's statuses and open requests after each connect.
+priv struct NodeSeed {
+    port: u16 = 0,
+    token: str = "",
+    route: std.json.Value = .Null,
+    server: str = "",
+    started: bool = false,
+    tries: u64 = 0,
+    due: u64 = 0,
+    held: Option<ocsync.RemoteRead> = .None,
+    body: std.bytes.Bytes = std.bytes.Bytes.new(),
+    calls: Vec<NodeConnection>,
+}
+
+priv enum NodeAnswer { Later, Failed, Refused, Doc(std.json.Value) }
+
+// main tries at once, after 250 and after 500 ms. A machine that has just
+// started its own OpenCode stream can need longer to know what runs.
+priv const NODE_SEED_TRIES: u64 = 6
+
+priv fn node_seed_new(peer: MachinePeer) -> NodeSeed {
+    NodeSeed { port:peer.port,token:peer.token.clone(),route:peer.relay.clone(),server:peer.server_id.clone(),
+        calls:Vec.new_linear<NodeConnection>() }
+}
+
+priv fn node_seed_turn(mut read: NodeRead, config: Access, book: MachineBook, pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u64)
+    needs { http.Client, PushDisk, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    if read.control || read.since == 0 { return }
+    if !read.seed.started {
+        read.seed.started = true
+        read.seed.due = now
+    }
+    let answer: NodeAnswer = .Later
+    if !read.seed.calls.is_empty_linear() { answer = node_seed_poll(mut read.seed,now) }
+    else if read.seed.due != 0 && now >= read.seed.due {
+        read.seed.due = 0
+        read.seed.held = pages.with_mutex { mut p =>
+            let remote = node_remote(mut p,read.id,read.root,read.binding)
+            let held = remote.activity.begin_remote()
+            p.node_events.remotes.insert(read.id.clone(),move remote)
+            .Some(move held)
+        }
+        answer = node_seed_ask(mut read.seed,config,now)
+    }
+    if answer is .Later { return }
+    node_connections_close(std.mem.replace(mut read.seed.calls,Vec.new_linear<NodeConnection>()))
+    read.seed.body.clear()
+    if answer is .Refused { return }
+    if answer is .Doc(doc) {
+        if queue_value(doc,"complete") != .Bool(false) {
+            node_seed_done(mut read,config,book,pages,doc)
+            return
+        }
+    }
+    read.seed.tries += 1
+    if read.seed.tries < NODE_SEED_TRIES { read.seed.due = now + 125000000 * (1u64 << read.seed.tries) }
+}
+
+priv fn node_seed_ask(mut seed: NodeSeed, config: Access, now: u64) -> NodeAnswer
+    needs { http.Client, PushDisk, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    let path = "/api/sessions/status?origin=own"
+    if seed.port == 0 {
+        let reply = machine_request(config,0,seed.route,seed.server,seed.token,path,.None) ?? return .Failed
+        return node_seed_answer(reply.status,reply.data)
+    }
+    let request = http.ClientRequest.get("http://127.0.0.1:${seed.port}$path")
+    request = request.with_header("Authorization","Bearer ${seed.token}") ?? return .Failed
+    request = request.with_header("accept","application/json") ?? return .Failed
+    request = request.with_header("accept-encoding","identity") ?? return .Failed
+    request = request.with_timeout(http.ClientTimeout { connect_ms:1000,headers_ms:10000,idle_ms:10000,total_ms:10000 })
+        .with_max_response_bytes(4194304)
+    let core = http.ClientReactorCore.open(http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)) ?? return .Failed
+    let prepared: Option<http.PreparedOpen> = try core.config().prepare_request(move request,.None,["127.0.0.1"])
+    let .Some(prep) = move prepared else {
+        core.shutdown()
+        return .Failed
+    }
+    let _ = core.submit_open(move prep,now)
+    seed.calls.push_linear(NodeConnection { core:move core,handles:Vec.new_linear<http.BodyHandle>() })
+    .Later
+}
+
+priv fn node_seed_answer(status: u64, doc: std.json.Value) -> NodeAnswer {
+    if status == 200 { return if doc.is_null() { .Failed } else { .Doc(doc.clone()) } }
+    if status >= 400 && status < 500 && status != 408 && status != 429 { .Refused } else { .Failed }
+}
+
+priv fn node_seed_poll(mut seed: NodeSeed, now: u64) -> NodeAnswer
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let connection = seed.calls.pop_linear() ?? return .Failed
+    defer seed.calls.push_linear(move connection)
+    let _ = connection.core.poll_once(.Some(0)) ?? return .Failed
+    let batch = connection.core.take_events()
+    let answer: NodeAnswer = .Later
+    batch.drain_with { move event =>
+        match move event {
+            .Opened { response, .. } => {
+                let (status,_,body) = response.into_parts()
+                if status != 200 { answer = node_seed_answer(status.to_u64(),.Null) }
+                else if connection.core.submit_read(body,65536,now).is_err() { answer = .Failed }
+                connection.handles.push_linear(move body)
+            }
+            .ReadDone { chunk, .. } => {
+                seed.body.push_bytes(chunk.data)
+                if seed.body.len() > 4194304 { answer = .Failed }
+                else if chunk.done { answer = node_seed_answer(200,std.json.Value.parse_bytes(seed.body.view_of()) ?? .Null) }
+                else { for body in connection.handles { if connection.core.submit_read(body,65536,now).is_err() { answer = .Failed } } }
+            }
+            .Closed { .. } => (),
+            .OpenFailed { .. } | .ReadFailed { .. } => answer = .Failed,
+        }
+    }
+    answer
+}
+
+priv fn node_seed_done(mut read: NodeRead, config: Access, book: MachineBook, pages: std.sync.Shared<std.sync.Mutex<Pages>>, doc: std.json.Value)
+    needs { http.Client, occapabilities.Idna, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let held = std.mem.replace(mut read.seed.held,.None) ?? return
+    let ids = pages.with_mutex { mut p => node_status_ids(p,read.id,doc) }
+    let here = node_sessions_here(config,pages,ids)
+    // The pairing can end while the answer is on its way.
+    if !machine_current(config,book) { return }
+    pages.with_mutex { mut p =>
+        node_doubt(mut p,read.id,here.unsure)
+        node_status_apply(mut p,read.id,read.root,read.binding,held,doc,ids,here.ids,machine_time())
+    }
+}
+
+priv fn node_status_rows(doc: std.json.Value, key: str) -> Vec<(str,std.json.Value)> {
+    let out: Vec<(str,std.json.Value)> = []
+    if (doc.get(key) ?? .Null) is .Object { keys, values } {
+        for i in 0..keys.len() { out.push((keys.get(i).clone(),values.get(i).clone())) }
+    }
+    out
+}
+
+// The sessions whose owner matters: a wrong status or request of theirs would
+// be seen. This host's OpenCode is asked about each of them.
+priv fn node_status_ids(p: Pages, node: str, doc: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    for (id,_) in node_status_rows(doc,"pending") { out.push(id.clone()) }
+    for (id,row) in node_status_rows(doc,"sessions") { if field_text(row,"status") == "busy" && !out.contains(id) { out.push(id.clone()) } }
+    if p.node_events.remotes.get_view(node) is .Some(remote) {
+        for id in remote.activity.session_ids() {
+            if (!(remote.activity.status(id) is .Idle) || remote.activity.waiting(id)) && !out.contains(id) { out.push(id.clone()) }
+        }
+    }
+    out
+}
+
+// None when the answer does not say what is open, as for an older machine.
+priv fn node_status_pending(node: str, doc: std.json.Value) -> Option<Map<str,ocsync.Pending>> {
+    if !(doc.get("pending") ?? return .None).is_object() { return .None }
+    let out = Map.new<str,ocsync.Pending>()
+    for (id,row) in node_status_rows(doc,"pending") {
+        if !row.is_object() { return .None }
+        let kinds: Vec<Vec<std.json.Value>> = []
+        for kind in ["permissions","forms"] {
+            let rows: Vec<std.json.Value> = []
+            if row.get_view(kind) is .Some(list) {
+                if !list.is_array() { return .None }
+                for i in 0..list.len() {
+                    let request = list.at(i) ?? return .None
+                    if !request.is_object() { return .None }
+                    rows.push(node_keyed(node,request,"directory"))
+                }
+            }
+            kinds.push(move rows)
+        }
+        out.insert(id.clone(),ocsync.Pending { permissions:kinds[0].clone(),forms:kinds[1].clone() })
+    }
+    .Some(move out)
+}
+
+priv fn node_status_apply(mut p: Pages, node: str, root: str, binding: str, held: ocsync.RemoteRead, doc: std.json.Value,
+    asked: Vec<str>, here: Set<str>, now: u64) {
+    let foreign: Set<str> = Set.new()
+    let state = ocsync.RemoteState { sessions:[],pending:.None,complete:(doc.get("complete") ?? .Null) == .Bool(true) }
+    for id in asked { if node_status_foreign(p,node,id,here) { let _ = foreign.insert(id.clone()) } }
+    for (id,row) in node_status_rows(doc,"sessions") {
+        let status = field_text(row,"status")
+        // Not asked about, so an ID this host has seen is taken for its own.
+        if !asked.contains(id) && (p.places.known.contains(id) || node_status_foreign(p,node,id,here)) { continue }
+        if foreign.contains(id) || (status != "busy" && status != "idle") { continue }
+        state.sessions.push(ocsync.RemoteSession { id:id.clone(),busy:status == "busy",started:(row.get("turnStartedAt") ?? .Null).as_u64() })
+    }
+    if node_status_pending(node,doc) is .Some(rows) {
+        let own = Map.new<str,ocsync.Pending>()
+        rows.for_each { id,row =>
+            if !foreign.contains(id) { own.insert(id.clone(),ocsync.Pending { permissions:row.permissions.clone(),forms:row.forms.clone() }) }
+        }
+        state.pending = .Some(move own)
+    }
+    // A retrying session is running: its details come with the next event.
+    for (id,row) in node_status_rows(doc,"sessions") { if field_text(row,"status") == "retry" { state.complete = false } }
+    let remote = node_remote(mut p,node,root,binding)
+    let change = remote.activity.finish_remote(held,state,now)
+    p.node_events.remotes.insert(node.clone(),move remote)
+    for row in change.statuses {
+        if foreign.contains(row.id) { continue }
+        let data = squad_fields([("sessionID",std.json.Value.Str(row.id.clone())),
+            ("status",squad_fields([("type",.Str(if row.status is .Busy { "busy" } else { "idle" }))]))])
+        node_event_window(mut p,node_event_frame(node,root,squad_fields([("type",.Str("session.status")),("data",data)])))
+    }
+    if change.pending { node_window_notice(mut p,node_signal(node,"session-statuses-ready")) }
+}
+
+priv fn node_status_foreign(p: Pages, node: str, id: str, here: Set<str>) -> bool {
+    node_session_foreign(p,node,id,here) || !(p.activity.status(id) is .Idle)
+}

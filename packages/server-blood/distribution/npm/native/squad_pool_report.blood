@@ -1,0 +1,199 @@
+namespace core
+
+priv fn squad_drop_stalls(c: Call, pool: u64, key: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kept: Vec<u64> = []
+    for note in squad_rows(c, c.get(pool, "outbox")?)? {
+        if !pool_is(c, note, "kind", "stall")? || !squad_same(c, c.get(note, "key")?, key)? { kept.push(note) }
+    }
+    c.set(pool, "outbox", core.napi.js_list(c.env, kept)?)?
+}
+
+priv fn squad_append(c: Call, row: u64, key: str, value: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let list = c.get(row, key)?
+    if !squad_truth(c, list)? {
+        list = squad_array(c)?
+        c.set(row, key, list)?
+    }
+    squad_add(c, list, value)?
+}
+
+priv fn squad_admits_report(c: Call, pool: u64, task: u64, query: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let attempt = pref_get(c, task, "attempt")?
+    if !squad_truth(c, attempt)? || !pool_is(c, task, "state", "running")? || !pool_open(c, pool)? { return false }
+    let remote = c.get(query, "remote")?
+    let session = c.get(attempt, "sessionId")?
+    let placed = c.get(attempt, "placed")?
+    if !squad_same(c, session, c.get(query, "session")?)? && (!squad_truth(c, remote)? || squad_truth(c, session)?) { return false }
+    if !squad_truth(c, remote)? { return !squad_truth(c, placed)? }
+    squad_same(c, pref_get(c, placed, "nodeId")?, c.get(remote, "nodeId")?)? && squad_same(c, c.get(task, "key")?, c.get(remote, "key")?)?
+}
+
+priv fn squad_incoming_report(c: Call, pool: u64, task: u64, query: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let store = c.arg(1)
+    let body = c.get(query, "body")?
+    let facts = squad_array(c)?
+    for entry in squad_rows(c, c.get(body, "knowledge")?)? {
+        if core.napi.js_type(c.env, entry)? == .Text { squad_add(c, facts, entry)? }
+        else { let _ = c.method(store, "publishTeam", [pool, task, c.get(entry, "key")?, c.get(entry, "text")?])? }
+    }
+    let report = squad_assign(c, c.object()?, body)?
+    c.set(report, "knowledge", facts)?
+    c.set(report, "tasks", dispatch_default(c, c.get(body, "tasks")?, squad_array(c)?)?)?
+    let help = c.get(query, "help")?
+    if squad_truth(c, help)? {
+        c.set(c.get(task, "attempt")?, "requestedHelp", c.boolean(true))?
+        c.set(report, "requestedTask", c.get(help, "task")?)?
+        c.set(report, "requestedTitle", c.get(help, "title")?)?
+        squad_set_text(c, report, "question", "Help requested for attempt ${squad_read(c, task, "attempts")?}: ${squad_read(c, help, "task")?}\nWhy: ${squad_read(c, help, "reason")?}")?
+    }
+    let artifacts = c.get(query, "artifacts")?
+    if dispatch_flag(c, artifacts, "length")? {
+        let captured = c.method(query, "capture", [])?
+        c.set(report, "artifacts", c.method(store, "saveArtifacts", [c.get(pool, "poolId")?, c.get(task, "key")?, artifacts, captured])?)?
+    }
+    report
+}
+
+priv fn squad_park_member(c: Call, pool: u64, task: u64, report: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ids = dispatch_default(c, c.get(report, "waitingOn")?, squad_array(c)?)?
+    let manager = squad_manager(c, pool)?
+    let parked = true
+    for id in squad_rows(c, ids)? {
+        let known = for item in squad_items(c, pool)? {
+            if !squad_same(c, item, task)? && !squad_same(c, item, manager)? && squad_same(c, c.get(item, "key")?, id)? { break true }
+        } else { false }
+        if !known { parked = false }
+    }
+    c.set(c.get(task, "attempt")?, "parked", c.boolean(parked))?
+    if !parked { return }
+    let _ = squad_port(c, "checkWait", [pool, task, ids])?
+    let team = core.napi.js_list(c.env, squad_team(c, pool)?)?
+    if dispatch_flag(c, pool, "requests")? && other_length(c, squad_parked_group(c, team)?)? == 0 { c.set(pool, "changedInstructions", c.boolean(true))? }
+}
+
+priv fn squad_interim(c: Call, pool: u64, task: u64, report: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let attempt = c.get(task, "attempt")?
+    squad_append(c, attempt, "updates", report)?
+    if squad_nonempty(c, report, "knowledge")? { let _ = squad_port(c, "remember", [pool, c.get(report, "knowledge")?, task])? }
+    if c.text(squad_json(c, c.get(attempt, "updates")?)?)?.len() > 262144 {
+        squad_refuse(c, "Interim reports exceed 256 KiB for this attempt. Keep the final report separate.", 413.0)?
+    }
+}
+
+priv fn squad_final(c: Call, pool: u64, task: u64, report: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let managed = dispatch_flag(c, pool, "requests")?
+    let leading = squad_same(c, task, squad_manager(c, pool)?)?
+    let tasks = c.get(report, "tasks")?
+    if other_length(c, tasks)? > 0 && (!managed || leading) {
+        for row in squad_rows(c, tasks)? {
+            let link = c.get(row, "followUp")?
+            if squad_truth(c, link)? && !squad_same(c, squad_port(c, "storedId", [c.get(link, "squadId")?])?, c.get(pool, "poolId")?)? {
+                squad_fail(c, "Only the owner can link findings from another squad")?
+            }
+        }
+        let subject = if managed { pool } else { c.call(core.napi.js_global(c.env, "structuredClone")?, c.undefined(), [pool])? }
+        let _ = squad_port(c, "enqueue", [subject, tasks, c.get(task, "key")?])?
+    }
+    c.set(c.get(task, "attempt")?, "report", report)?
+    if squad_truth(c, squad_pending_request(c, pool)?)? && !leading && !dispatch_flag(c, task, "replyTo")? && pool_is(c, report, "state", "needs-decision")? &&
+        dispatch_flag(c, report, "question")? && !squad_lead(c, pool, task)? {
+        c.set(task, "question", c.get(report, "question")?)?
+        c.set(task, "continueAfterQuestion", c.boolean(true))?
+        c.set(pool, "changedInstructions", c.boolean(true))?
+    }
+}
+
+pub fn squad_receive(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.arg(2)
+    let query = c.arg(3)
+    let task = squad_by_fence(c, pool, c.get(query, "fence")?)?
+    if !squad_admits_report(c, pool, task, query)? { return c.boolean(false) }
+    let attempt = c.get(task, "attempt")?
+    let id = c.get(query, "reportId")?
+    let known = c.get(attempt, "reportIds")?
+    if squad_truth(c, id)? && squad_truth(c, known)? && squad_includes(c, known, id)? { return c.string("duplicate")? }
+    if dispatch_flag(c, attempt, "report")? { squad_refuse(c, "Your final report for this attempt is already accepted. Nothing more to send, end your turn.", 409.0)? }
+    if dispatch_flag(c, attempt, "delivered")? || dispatch_flag(c, attempt, "resolution")? { return c.boolean(false) }
+    c.set(attempt, "sessionId", c.get(query, "session")?)?
+    if squad_truth(c, id)? { squad_append(c, attempt, "reportIds", id)? }
+    let report = squad_incoming_report(c, pool, task, query)?
+    let _ = squad_port(c, "checkPlan", [pool, task, report])?
+    squad_check_report(c, task, report)?
+    let _ = squad_port(c, "decideForSquad", [pool, task, report, c.get(query, "session")?])?
+    let request = squad_pending_request(c, pool)?
+    let leading = squad_same(c, task, squad_manager(c, pool)?)?
+    if squad_truth(c, request)? && leading {
+        if pool_is(c, report, "state", "done")? { squad_put(c, request, "rejected", 0.0)? }
+        if pool_is(c, report, "state", "needs-decision")? {
+            squad_put(c, request, "emptyPasses", 0.0)?
+            squad_remove(c, request, "passPending")?
+        }
+    }
+    let _ = squad_port(c, "recordReport", [attempt, report])?
+    squad_clear(c, attempt, ["parked", "jobRunning"])?
+    let waiting = pool_is(c, report, "state", "waiting")?
+    if waiting && !leading { squad_park_member(c, pool, task, report)? }
+    squad_drop_stalls(c, pool, c.get(task, "key")?)?
+    if waiting || pool_is(c, report, "state", "progress")? { squad_interim(c, pool, task, report)? } else { squad_final(c, pool, task, report)? }
+    c.boolean(true)
+}
+
+pub fn squad_rejected(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.arg(1)
+    let attempt = pref_get(c, squad_manager(c, pool)?, "attempt")?
+    let request = squad_pending_request(c, pool)?
+    if !squad_truth(c, request)? || !squad_truth(c, attempt)? || !squad_same(c, c.get(attempt, "fence")?, c.arg(2))? || dispatch_flag(c, attempt, "report")? { return c.boolean(false) }
+    let count = pool_number(c, request, "rejected")? + 1.0
+    squad_put(c, request, "rejected", count)?
+    if count >= 3.0 {
+        c.set(attempt, "report", squad_obj(c, ["state", "summary", "question", "knowledge", "tasks", "evidence"], [c.string("needs-decision")?,
+            c.string("Coordinator produced no result")?, squad_port(c, "missingConclusion", [pool])?, squad_array(c)?, squad_array(c)?, squad_array(c)?])?)?
+    }
+    c.boolean(true)
+}
+
+pub fn squad_accept_turn(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let turn = c.arg(2)
+    let attempt = pref_get(c, squad_lookup(c, c.arg(1), c.get(turn, "agentKey")?)?, "attempt")?
+    if !squad_truth(c, attempt)? || !squad_same(c, pref_get(c, c.get(attempt, "placed")?, "nodeId")?, c.get(turn, "nodeId")?)? ||
+        !squad_same(c, c.get(attempt, "fence")?, c.get(turn, "requestId")?)? || dispatch_flag(c, attempt, "delivered")? { return c.boolean(false) }
+    let session = c.get(attempt, "sessionId")?
+    let id = c.get(turn, "turn")?
+    if squad_truth(c, session)? {
+        let idle = dispatch_default(c, c.get(attempt, "afterIdleId")?, c.null())?
+        if !squad_same(c, id, squad_port(c, "agentTurnKey", [session, idle])?)? { return c.boolean(false) }
+    }
+    let usage = dispatch_default(c, pref_get(c, c.get(turn, "usage")?, "usage")?, c.null())?
+    c.set(attempt, "delivered", squad_obj(c, ["turn", "outcome", "usage"], [id, c.get(turn, "outcome")?, usage])?)?
+    c.boolean(true)
+}
+
+priv fn squad_remote_claim(c: Call, attempt: u64, key: u64, remote: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_same(c, key, c.get(remote, "key")?)? && squad_same(c, c.get(attempt, "fence")?, c.get(remote, "fence")?)? &&
+        squad_same(c, pref_get(c, c.get(attempt, "placed")?, "nodeId")?, c.get(remote, "nodeId")?)?
+}
+
+pub fn squad_output(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let remote = c.arg(4)
+    for task in squad_items(c, c.arg(0))? {
+        let attempt = c.get(task, "attempt")?
+        if !squad_same(c, pref_get(c, attempt, "sessionId")?, c.arg(1))? { continue }
+        let current = if squad_truth(c, remote)? { squad_remote_claim(c, attempt, c.get(task, "key")?, remote)? } else { !dispatch_flag(c, attempt, "placed")? }
+        if !current { continue }
+        if squad_unset(c, attempt, "waitSince")? || !pool_claim_live(c, attempt)? || dispatch_flag(c, attempt, "resolution")? { return c.boolean(false) }
+        let ids = pref_get(c, squad_update(c, attempt)?, "waitingOn")?
+        if dispatch_flag(c, ids, "length")? && !squad_includes(c, ids, c.arg(2))? { return c.boolean(false) }
+        let last = dispatch_default(c, c.get(attempt, "lastOutputAt")?, c.number(-1.0)?)?
+        if core.napi.js_f64(c.env, last)? >= core.napi.js_f64(c.env, c.arg(3))? { return c.boolean(false) }
+        c.set(attempt, "lastOutputAt", c.arg(3))?
+        return c.boolean(true)
+    }
+    c.boolean(false)
+}
+
+pub fn squad_observe_remote(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let remote = c.arg(4)
+    let attempt = pref_get(c, squad_lookup(c, c.arg(1), c.get(remote, "key")?)?, "attempt")?
+    if !squad_truth(c, attempt)? || !squad_same(c, c.get(attempt, "sessionId")?, c.arg(2))? || !squad_remote_claim(c, attempt, c.get(remote, "key")?, remote)? { return c.boolean(false) }
+    squad_port(c, "observeMember", [attempt, c.arg(3)])?
+}

@@ -1,0 +1,2 @@
+spaces.terminalAction spaces_terminal_action call
+spaces.terminalConflict spaces_terminal_conflict call

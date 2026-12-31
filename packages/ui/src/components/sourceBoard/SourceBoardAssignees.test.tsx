@@ -100,7 +100,7 @@ const show = async (options: ShowOptions = {}) => {
     import('./SourceBoardMetaEditors'),
     import('@/lib/i18n'),
     import('@/contexts/runtimeAPIContext'),
-    import('../../../../web/src/api/index'),
+    import('../../../browser/src/api/index'),
   ]);
   await setProvider();
   const base = createWebAPIs();
@@ -310,7 +310,7 @@ describe('a preview without an assignees control', () => {
       import('@/components/references/ReferencePreview'),
       import('@/lib/i18n'),
       import('@/contexts/runtimeAPIContext'),
-      import('../../../../web/src/api/index'),
+      import('../../../browser/src/api/index'),
     ]);
     await setProvider();
     const container = browser.document.createElement('div');

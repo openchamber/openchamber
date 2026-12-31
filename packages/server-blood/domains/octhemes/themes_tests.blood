@@ -1,0 +1,54 @@
+namespace octhemes
+
+priv const SAMPLE: str = r##"{"theme":{"metadata":{"name":" Test ","variant":"light","id":"../x"},"colors":{"primary":{"base":"#abc"},"surface":{"background":"#abc","foreground":"#abc","muted":"#abc","mutedForeground":"#abc","elevated":"#abc"},"interactive":{"border":"#abc"},"status":{"error":"#abc","warning":"#abc","success":"#abc","info":"#abc"},"syntax":{"base":{"keyword":"#abc","string":"#abc","number":"#abc","function":"#abc","variable":"#abc","type":"#abc","comment":"#abc","operator":"#abc"}}}}}"##
+
+priv fn exercise() needs { std.sys.Fs, std.sys.Env, std.os.Libc } fails { std.sys.IoError, std.json.Bad, Error } {
+    let temp = std.r#test.TempDir.with_prefix("octhemes")?
+    defer temp.close_quiet()
+    let profile = temp.join("data")?
+    std.sys.Fs.create_dir(profile)?
+    recovery(profile)?
+}
+
+priv fn recovery(profile: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.json.Bad, Error } {
+    let store = Store.new(profile)
+    assert(store.list()?.themes.is_empty())
+    let input = std.json.Value.parse(SAMPLE)?
+    let saved = store.save(input)?
+    let id = theme_id(saved.theme)
+    assert(id.starts_with("imported-vscode-") && id.len() == 40)
+    assert(store.save(input)?.theme == saved.theme)
+    let path = "$profile/themes/$id.json"
+    assert((std.sys.Fs.stat(path)?.mode & 0o777) == 0o600)
+    let cold = Store.new(profile)
+    assert(theme_id(cold.list()?.themes[0]) == id)
+    std.sys.write_text(path, "{")?
+    assert(theme_id(cold.list()?.themes[0]) == id)
+    assert(store.list()?.themes.is_empty())
+    assert((try store.save(input)).is_err())
+    assert(std.sys.Fs.read(path)? == std.bytes.of_str("{"))
+    assert(cold.delete(id)?)
+    assert(!cold.delete(id)?)
+    assert(cold.list()?.themes.is_empty())
+    assert(std.sys.Fs.list("$profile/themes")?.is_empty())
+}
+
+test "broken edits preserve only previously listed themes and imports never clobber edits" {
+    provide { std.sys.Host, std.os.Libc } {
+        let result: Option<()> = try exercise()
+        assert(result.is_some())
+    }
+}
+
+test "restrict imported roles and colors while allowing hand-authored CSS" {
+    let css = std.json.Value.parse(SAMPLE.replace("#abc", "var(--fg)")) ?? .Null
+    assert((try imported(css)).is_err())
+    assert(normalize(field(css, "theme")).is_some())
+    let bad = std.json.Value.parse(SAMPLE.replace("keyword", "keyword;body")) ?? .Null
+    assert((try imported(bad)).is_err())
+    assert(!supported("../secret.png", true))
+    assert(!supported("a\\file.ttf", false))
+    assert(!supported("a\0.png", true))
+    assert(!package_asset("aB-background-1234ffff.png", "a."))
+    assert(package_asset("a.-background-1234ffff.png", "a."))
+}

@@ -1,0 +1,342 @@
+/// Shared, transport-neutral HTTP value algebra shared across Rung 0–3:
+///
+/// - [[MethodSet]]: 32-bit `Copy` bitset of HTTP methods (bits `0..10` hold the standard
+///   [[Method]] variants; bits `10..=31` are reserved for future extension methods).
+/// - [[TraceContext]]: strict W3C Trace Context Level 1 `traceparent` parser and formatter.
+/// - [[ResponseHead]]: transport-neutral status code paired with validated [[ClientHeaders]],
+///   reused by streaming, SSE, upgrade, and response-hook heads.
+///
+/// Covers [[MethodSet]], [[MethodSet.empty]], [[MethodSet.all_standard]],
+/// [[MethodSet.of]], [[MethodSet.with]], [[MethodSet.insert]], [[MethodSet.remove]],
+/// [[MethodSet.contains]], [[MethodSet.union]], [[MethodSet.intersect]], [[MethodSet.is_empty]],
+/// [[MethodSet.len]], [[MethodSet.bits]], [[TraceContext]], [[TraceContext.parse]],
+/// [[TraceContext.format]], [[TraceContext.to_span_context]], [[TraceContext.from_span_context]],
+/// [[TraceContext.is_valid]], [[TraceContext.is_sampled]], [[TraceContext.child]],
+/// [[ResponseHead]], [[ResponseHead.new]], [[ResponseHead.ok]],
+/// [[ResponseHead.sse]], [[ResponseHead.with_header]], [[ResponseHead.with_added_header]],
+/// [[ResponseHead.with_content_type]], [[ResponseHead.header]], [[ResponseHead.content_type]].
+namespace http
+
+/// Mask covering all 10 standard [[Method]] variants (`Get` through `Query`).
+priv const STANDARD_METHOD_MASK: u32 = (1u32 << METHOD_COUNT.to_u32()) - 1u32
+
+/// Compact 32-bit `Copy` set of HTTP methods backed by `method_index` bit positions.
+@derive(Copy, std.Eq, std.Show)
+pub struct MethodSet {
+    priv mask: u32 = 0u32,
+}
+
+/// Returns an empty [[MethodSet]].
+@inline
+pub fn MethodSet.empty() -> MethodSet {
+    MethodSet { mask: 0u32 }
+}
+
+/// Returns the [[MethodSet]] containing all 10 standard [[Method]] variants.
+@inline
+pub fn MethodSet.all_standard() -> MethodSet {
+    MethodSet { mask: STANDARD_METHOD_MASK }
+}
+
+/// Returns a singleton [[MethodSet]] containing only `method`.
+@inline
+pub fn MethodSet.of(method: Method) -> MethodSet {
+    MethodSet { mask: 1u32 << method_index(method).to_u32() }
+}
+
+/// Returns a copy of `set` with `method` added.
+@inline
+pub fn MethodSet.with(set: MethodSet, method: Method) -> MethodSet {
+    MethodSet { mask: set.mask | (1u32 << method_index(method).to_u32()) }
+}
+
+/// Inserts `method` into `set` in place.
+@inline
+pub fn MethodSet.insert(mut set: MethodSet, method: Method) {
+    set.mask = set.mask | (1u32 << method_index(method).to_u32())
+}
+
+/// Removes `method` from `set` in place.
+@inline
+pub fn MethodSet.remove(mut set: MethodSet, method: Method) {
+    set.mask = set.mask & ~(1u32 << method_index(method).to_u32())
+}
+
+/// Whether `set` contains `method`.
+@inline
+pub fn MethodSet.contains(set: MethodSet, method: Method) -> bool {
+    (set.mask & (1u32 << method_index(method).to_u32())) != 0u32
+}
+
+/// Returns the union of `a` and `b`.
+@inline
+pub fn MethodSet.union(a: MethodSet, b: MethodSet) -> MethodSet {
+    MethodSet { mask: a.mask | b.mask }
+}
+
+/// Returns the intersection of `a` and `b`.
+@inline
+pub fn MethodSet.intersect(a: MethodSet, b: MethodSet) -> MethodSet {
+    MethodSet { mask: a.mask & b.mask }
+}
+
+/// Whether `set` contains no methods.
+@inline
+pub fn MethodSet.is_empty(set: MethodSet) -> bool {
+    set.mask == 0u32
+}
+
+/// Number of methods currently present in `set`.
+@inline
+pub fn MethodSet.len(set: MethodSet) -> u32 {
+    std.u32.popcount(set.mask)
+}
+
+/// Returns the underlying raw 32-bit method mask.
+@inline
+pub fn MethodSet.bits(set: MethodSet) -> u32 {
+    set.mask
+}
+
+/// Parsed W3C Trace Context Level 1 `traceparent` value (`vv-trace_id-parent_id-flags`).
+@derive(Copy, std.Eq)
+pub struct TraceContext {
+    pub version: u8 = 0u8,
+    pub trace_id: [u8; 16] = [0u8; 16],
+    pub parent_id: [u8; 8] = [0u8; 8],
+    pub flags: u8 = 0u8,
+}
+
+@inline
+priv fn trace_hex_nibble(b: u8) -> i32 {
+    if b >= 48u8 && b <= 57u8 {
+        (b - 48u8).to_i32()
+    } else if b >= 97u8 && b <= 102u8 {
+        (b - 87u8).to_i32()
+    } else {
+        -1i32
+    }
+}
+
+@inline
+priv fn trace_hex_byte(raw: [u8], off: u64) -> i32 {
+    let hi: i32 = trace_hex_nibble(raw[off])
+    if hi < 0i32 { return -1i32 }
+    let lo: i32 = trace_hex_nibble(raw[off + 1u64])
+    if lo < 0i32 { return -1i32 }
+    (hi << 4i32) | lo
+}
+
+priv const TRACE_HEX: str = "0123456789abcdef"
+
+@inline
+priv fn trace_push_hex_byte(mut out: str, b: u8) {
+    let hi: u64 = ((b >> 4u8) & 0x0fu8).to_u64()
+    let lo: u64 = (b & 0x0fu8).to_u64()
+    out.push(TRACE_HEX[hi..hi + 1u64])
+    out.push(TRACE_HEX[lo..lo + 1u64])
+}
+
+priv fn trace_all_zero_16(xs: [u8; 16]) -> bool {
+    let acc: u8 = 0u8
+    for i in 0u64..16u64 {
+        acc = acc | xs[i]
+    }
+    acc == 0u8
+}
+
+priv fn trace_all_zero_8(xs: [u8; 8]) -> bool {
+    let acc: u8 = 0u8
+    for i in 0u64..8u64 {
+        acc = acc | xs[i]
+    }
+    acc == 0u8
+}
+
+/// Parses a W3C `traceparent` header value (trims optional leading/trailing HTTP OWS).
+///
+/// Rejects uppercase hex, invalid lengths, `version == 0xff`, all-zero `trace_id`, all-zero
+/// `parent_id`, and trailing bytes on version `00`. For future versions `01..=fe`, accepts the
+/// 55-byte prefix either at end-of-string or followed by `'-'` (W3C Trace Context Level 1,
+/// "Versioning of traceparent").
+pub fn TraceContext.parse(raw: str) -> Option<TraceContext> {
+    let bytes: [u8] = raw
+    let lo: u64 = 0u64
+    let hi: u64 = bytes.len()
+    while lo < hi && (bytes[lo] == 32u8 || bytes[lo] == 9u8) {
+        lo += 1u64
+    }
+    while hi > lo && (bytes[hi - 1u64] == 32u8 || bytes[hi - 1u64] == 9u8) {
+        hi -= 1u64
+    }
+    let len: u64 = hi - lo
+    if len < 55u64 {
+        return Option.None
+    }
+    if bytes[lo + 2u64] != 45u8 || bytes[lo + 35u64] != 45u8 || bytes[lo + 52u64] != 45u8 {
+        return Option.None
+    }
+    let ver_i: i32 = trace_hex_byte(bytes, lo)
+    if ver_i < 0i32 || ver_i == 0xffi32 {
+        return Option.None
+    }
+    let version: u8 = ver_i.to_u8()
+    if version == 0u8 {
+        if len != 55u64 { return Option.None }
+    } else if len > 55u64 && bytes[lo + 55u64] != 45u8 {
+        return Option.None
+    }
+    let trace_id: [u8; 16] = [0u8; 16]
+    for i in 0u64..16u64 {
+        let v: i32 = trace_hex_byte(bytes, lo + 3u64 + i * 2u64)
+        if v < 0i32 { return Option.None }
+        trace_id[i] = v.to_u8()
+    }
+    if trace_all_zero_16(trace_id) {
+        return Option.None
+    }
+    let parent_id: [u8; 8] = [0u8; 8]
+    for i in 0u64..8u64 {
+        let v: i32 = trace_hex_byte(bytes, lo + 36u64 + i * 2u64)
+        if v < 0i32 { return Option.None }
+        parent_id[i] = v.to_u8()
+    }
+    if trace_all_zero_8(parent_id) {
+        return Option.None
+    }
+    let flags_i: i32 = trace_hex_byte(bytes, lo + 53u64)
+    if flags_i < 0i32 {
+        return Option.None
+    }
+    Option.Some(TraceContext { version, trace_id, parent_id, flags: flags_i.to_u8() })
+}
+
+/// Whether `tc` has a non-`0xff` version and non-zero `trace_id` and `parent_id`.
+pub fn TraceContext.is_valid(tc: TraceContext) -> bool {
+    tc.version != 0xffu8 && !trace_all_zero_16(tc.trace_id) && !trace_all_zero_8(tc.parent_id)
+}
+
+/// Whether the W3C `sampled` bit (`0x01`) is set on `tc.flags`.
+@inline
+pub fn TraceContext.is_sampled(tc: TraceContext) -> bool {
+    (tc.flags & 0x01u8) != 0u8
+}
+
+/// Derives a child version-`00` context preserving `tc.trace_id` with a new `parent_id` and
+/// updated `sampled` bit (clearing reserved flag bits per W3C Trace Context §3.3).
+pub fn TraceContext.child(tc: TraceContext, parent_id: [u8; 8], sampled: bool) -> TraceContext {
+    TraceContext {
+        version: 0u8,
+        trace_id: tc.trace_id,
+        parent_id,
+        flags: if sampled { 1u8 } else { 0u8 },
+    }
+}
+
+/// Formats `tc` as a canonical lowercase 55-byte version-`00` W3C `traceparent` header value.
+///
+/// Per W3C Trace Context Level 1 ("Versioning of traceparent"), because [[TraceContext.parse]]
+/// drops unknown trailing fields, any `tc.version > 0` is emitted as version `00` with unrecognized
+/// flag bits cleared (preserving only the sampled bit `0x01`). Callers that wish to forward a
+/// future-version header untouched must retain and forward the raw input header string.
+pub fn TraceContext.format(tc: TraceContext) -> str {
+    let ver: u8 = if tc.version > 0u8 { 0u8 } else { tc.version }
+    let flags: u8 = if tc.version > 0u8 { tc.flags & 0x01u8 } else { tc.flags }
+    let out: str = std.text.with_capacity(55u64)
+    trace_push_hex_byte(mut out, ver)
+    out.push("-")
+    for i in 0u64..16u64 {
+        trace_push_hex_byte(mut out, tc.trace_id[i])
+    }
+    out.push("-")
+    for i in 0u64..8u64 {
+        trace_push_hex_byte(mut out, tc.parent_id[i])
+    }
+    out.push("-")
+    trace_push_hex_byte(mut out, flags)
+    out
+}
+
+/// Converts a version-`00` [[TraceContext]] to a `std.log.SpanContext`, preserving `flags`.
+/// Returns `.None` when `tc.version != 0` or either ID is all zero.
+pub fn TraceContext.to_span_context(tc: TraceContext) -> Option<std.log.SpanContext> {
+    if tc.version != 0 { return .None }
+    let .Some(trace_id) = std.log.TraceId.from_bytes(tc.trace_id) else { return .None }
+    let .Some(span_id) = std.log.SpanId.from_u64(std.bytes.load_u64_be(tc.parent_id, 0)) else {
+        return .None
+    }
+    .Some(std.log.SpanContext { trace_id, span_id, flags: tc.flags })
+}
+
+/// Converts a `std.log.SpanContext` to a version-`00` [[TraceContext]], preserving `flags`.
+pub fn TraceContext.from_span_context(sc: std.log.SpanContext) -> TraceContext {
+    let trace_id: [u8; 16] = sc.trace_id.to_bytes()
+    let parent_id: [u8; 8] = [0u8; 8]
+    std.bytes.store_u64_be_slice(mut parent_id, 0u64, sc.span_id.as_u64())
+    TraceContext { version: 0, trace_id, parent_id, flags: sc.flags }
+}
+
+/// Transport-neutral HTTP response head pairing a status code with validated, ordered,
+/// multi-value [[ClientHeaders]]. Callers should keep hop-by-hop framing headers (such as
+/// `Connection`) out of [[ResponseHead]]; transport writers filter them before wire emission.
+@derive(std.Eq)
+pub struct ResponseHead {
+    pub status: u16 = 200u16,
+    pub headers: ClientHeaders = ClientHeaders.new(),
+}
+
+/// Creates a [[ResponseHead]] with `status` and empty headers.
+pub fn ResponseHead.new(status: u16) -> ResponseHead {
+    ResponseHead { status }
+}
+
+/// Creates a `200 OK` [[ResponseHead]] with empty headers.
+pub fn ResponseHead.ok() -> ResponseHead {
+    ResponseHead { status: 200u16 }
+}
+
+/// Creates a transport-neutral `200 OK` SSE [[ResponseHead]] (`Content-Type: text/event-stream;
+/// charset=utf-8` and `Cache-Control: no-cache`).
+pub fn ResponseHead.sse() -> ResponseHead {
+    let headers: ClientHeaders = ClientHeaders.new()
+    try {
+        headers.set("Content-Type", "text/event-stream; charset=utf-8")?
+        headers.set("Cache-Control", "no-cache")?
+    } catch {
+        err => {
+            let _ = err
+        },
+    }
+    ResponseHead { status: 200u16, headers }
+}
+
+/// Replaces any existing header matching `name` (ASCII case-insensitive) with `value`, wiping
+/// previously stored headers if validation fails.
+pub fn ResponseHead.with_header(move h: ResponseHead, name: str, value: str) -> ResponseHead fails { InvalidHeader } {
+    let ResponseHead { status, headers } = move h
+    try { headers.set(name, value)? } catch { err => { client_headers_zeroize(mut headers); fail err } }
+    ResponseHead { status, headers }
+}
+
+/// Appends `(name, value)` without replacing earlier matches (e.g. multiple `Set-Cookie` lines),
+/// wiping previously stored headers if validation fails.
+pub fn ResponseHead.with_added_header(move h: ResponseHead, name: str, value: str) -> ResponseHead fails { InvalidHeader } {
+    let ResponseHead { status, headers } = move h
+    try { headers.append(name, value)? } catch { err => { client_headers_zeroize(mut headers); fail err } }
+    ResponseHead { status, headers }
+}
+
+/// Sets `Content-Type` to `media_type`, wiping previously stored headers if validation fails.
+pub fn ResponseHead.with_content_type(move h: ResponseHead, media_type: str) -> ResponseHead fails { InvalidHeader } {
+    ResponseHead.with_header(move h, "Content-Type", media_type)?
+}
+
+/// Returns the first header value matching `name` (ASCII case-insensitive) when present and UTF-8.
+pub fn ResponseHead.header(h: ResponseHead, name: str) -> Option<str> {
+    h.headers.get(name)
+}
+
+/// Returns the first `Content-Type` header value when present and UTF-8.
+pub fn ResponseHead.content_type(h: ResponseHead) -> Option<str> {
+    h.headers.get("Content-Type")
+}

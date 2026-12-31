@@ -1,0 +1,46 @@
+namespace ocplugins
+
+// Web rewrites an entry as {package, options}. These edits also keep the fields
+// it does not know. `without` is the entry the edit removed.
+priv fn keep(layer: Layer, edit: Edit, without: Option<u64>) -> Edit {
+    let before = rows(layer.doc, "plugin")
+    for raw in rows(layer.doc, "plugins") { before.push(raw.clone()) }
+    let next = rows(edit.doc, "plugins")
+    let at: u64 = 0
+    for i in 0..before.len() {
+        if without == .Some(i) { continue }
+        next[at] = extras(before[i], next[at])
+        at += 1
+    }
+    if next.is_empty() { return edit.clone() }
+    Edit { path: edit.path.clone(), doc: put(edit.doc, "plugins", .Some(list(next))) }
+}
+
+priv fn extras(before: std.json.Value, next: std.json.Value) -> std.json.Value {
+    let .Object { keys, .. } = before else { return next.clone() }
+    if next == before { return next.clone() }
+    let .Some(entry) = item(next) else { return next.clone() }
+    let out = std.json.object()
+    out.push("package", .Str(entry.spec.clone()))
+    if !entry.options.is_null() { out.push("options", entry.options) }
+    let found = false
+    for i in 0..keys.len() {
+        let name = keys.get(i)
+        if name == "package" || name == "spec" || name == "options" { continue }
+        out.push(name, field(before, name))
+        found = true
+    }
+    if found { out.finish() } else { next.clone() }
+}
+
+pub fn keep_create(layer: Layer, body: std.json.Value) -> Edit fails { Error } {
+    keep(layer, create([layer.clone()], layer, body, false)?, .None)
+}
+
+pub fn keep_update(layer: Layer, id: str, body: std.json.Value) -> Edit fails { Error } {
+    keep(layer, update([layer.clone()], id, body, false)?, .None)
+}
+
+pub fn keep_remove(layer: Layer, id: str) -> Edit fails { Error } {
+    keep(layer, remove([layer.clone()], id, false)?, .Some(located_entry([layer.clone()], id, false)?.index))
+}

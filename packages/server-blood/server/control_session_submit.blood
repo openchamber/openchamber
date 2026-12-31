@@ -1,0 +1,44 @@
+namespace server
+
+priv fn control_prepare_prompt(config: Access, id: str, choice: ControlSelection, parent: str = "") -> bool
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    if !control_switch(config,id,choice,parent) { return false }
+    let .Some(row) = dispatch_session(config,id) else { return false }
+    let .Some(current) = dispatch_active(config) else { return false }
+    let .Some(actual) = control_inherited(row.row) else { return false }
+    // Core resolves an omitted variant to the model's default.
+    if choice.variant.is_empty() { actual.variant = "" }
+    !row.archived && row.parent == parent && actual == choice &&
+        current.get_view(id).is_none() && dispatch_allowed(config)
+}
+
+priv fn control_ack(ack: std.json.Value, id: str, strict: bool = true) -> Option<str> {
+    if strict && !answer_unique(ack) { return .None }
+    let queued = ack.get("data") ?? .Null
+    let message = field_text(queued,"id")
+    if !message.starts_with("msg_") || message.len() <= 4 || !safe_id(message) { return .None }
+    for item in [ack.clone(),queued] {
+        if (item.get("partial") ?? .Bool(false)) != .Bool(false) ||
+            (item.get("complete") ?? .Bool(true)) != .Bool(true) ||
+            (item.get("sessionID") ?? .Str(id.clone())) != .Str(id.clone()) { return .None }
+    }
+    .Some(message)
+}
+
+// Hold the dispatch lock while recording the normalized operation before its
+// first write. A lost ACK leaves only a digest, never the prompt or a retry.
+priv fn control_fence(owner: ResultOwner, config: Access, key: str, reserve: bool) -> bool
+    needs { std.sys.Fs, std.os.Libc } {
+    let name = "control-uncertain.json"
+    let .Some(raw) = result_raw(owner.dir,name) else { return false }
+    let keys: Vec<str> = []
+    if !raw.is_empty() { keys = std.json.decode<Vec<str>>(raw) ?? return false }
+    if keys.contains(key) == reserve || (reserve && keys.len() >= 4096) { return false }
+    let next: Vec<str> = []
+    for entry in keys {
+        if entry.len() != 64 { return false }
+        if entry != key { next.push(entry.clone()) }
+    }
+    if reserve { next.push(key.clone()) }
+    checkpoint(owner.dir,config,name,raw,std.json.encode(next))
+}

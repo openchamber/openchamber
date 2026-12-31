@@ -1,0 +1,35 @@
+namespace core
+
+pub fn git_ssh_origin(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let url = c.arg(1)
+    let bare = !git_present(c, url)?
+    let host = c.undefined()
+    let raw_port = c.undefined()
+    if bare {
+        let pattern = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?,
+            [c.string(r"^(?:[^@/\s]+@)?(\[[0-9a-fA-F:.]+\]|[^@:/\s?#]+)(?::(\d{1,5}))?$")?])?
+        let fields = c.method(pattern, "exec", [c.arg(0)])?
+        if !git_present(c, fields)? { return c.null() }
+        host = core.napi.js_at(c.env, fields, 1)?
+        raw_port = core.napi.js_at(c.env, fields, 2)?
+    } else {
+        if !core.napi.js_is(c.env, c.get(url, "protocol")?, "ssh:")? { return c.null() }
+        for key in ["password", "search", "hash"] {
+            if core.napi.js_truthy(c.env, c.get(url, key)?)? { return c.null() }
+        }
+        let path = c.text(c.get(url, "pathname")?)?
+        if !path.is_empty() && path != "/" { return c.null() }
+        host = c.get(url, "hostname")?
+        raw_port = c.get(url, "port")?
+    }
+    let lower = c.text(c.method(host, "toLowerCase", [])?)?
+    let name = if lower.ends_with(".") { lower[0..lower.len()-1].clone() } else { lower.clone() }
+    if name.is_empty() { return c.null() }
+    if bare && !git_test_string(c, c.string(name)?, r"^(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?|\[[0-9a-f:.]*:[0-9a-f:.]*\])$")? { return c.null() }
+    let port = if core.napi.js_truthy(c.env, raw_port)? { std.num.parse_u64(c.text(raw_port)?) ?? 0 } else { 22 }
+    if port < 1 || port > 65535 { return c.null() }
+    let out = c.object()?
+    c.set(out, "host", c.string(name)?)?
+    c.set(out, "port", c.number(port.to_f64())?)?
+    out
+}

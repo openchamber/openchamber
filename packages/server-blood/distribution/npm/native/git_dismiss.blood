@@ -1,0 +1,57 @@
+namespace core
+
+pub fn git_reviewers(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let users = c.arg(0)
+    let out: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, users)? {
+        if !core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Reflect")?, "has", [users, c.number(i.to_f64())?])?)? { continue }
+        let user = c.call(c.arg(1), c.undefined(), [core.napi.js_at(c.env, users, i)?, c.arg(2)])?
+        if !core.napi.js_truthy(c.env, user)? { continue }
+        let row = c.object()?
+        c.set(row, "id", c.get(user, "id")?)?
+        c.set(row, "login", c.get(user, "username")?)?
+        let avatar = c.get(user, "avatarUrl")?
+        if core.napi.js_truthy(c.env, avatar)? { c.set(row, "avatarUrl", avatar)? }
+        out.push(row)
+    }
+    core.napi.js_list(c.env, out)?
+}
+
+pub fn git_dismissal(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let review = c.arg(0)
+    let lab = git_present(c, c.arg(2))?
+    let confirmed = false
+    if core.napi.js_is_true(c.env, c.call(c.arg(1), c.undefined(), [review])?)? {
+        if lab {
+            confirmed = core.napi.js_same(c.env, c.get(review, "user_has_approved")?, c.boolean(false))?
+        } else {
+            let id = c.get(review, "id")?
+            if core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isSafeInteger", [id])?)? &&
+                core.napi.js_same(c.env, c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [id])?, c.arg(3))? {
+                let flag = c.get(review, "dismissed")?
+                let dismissed = core.napi.js_is_true(c.env, flag)? || core.napi.js_is(c.env, c.get(review, "state")?, "DISMISSED")?
+                confirmed = (dismissed || core.napi.js_type(c.env, flag)? is .Bool) && core.napi.js_same(c.env, c.boolean(dismissed), c.arg(4))?
+            }
+        }
+    }
+    if !confirmed && lab { return c.arg(2) }
+    let out = c.object()?
+    c.set(out, "state", c.string(if confirmed { "succeeded" } else { "outcome-unknown" })?)?
+    if confirmed { c.set(out, "result", c.object()?)? }
+    out
+}
+
+pub fn git_withdraw(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let issue = if !core.napi.js_truthy(c.env, c.get(c.get(c.arg(1), "target")?, "number")?)? { "target number is required" }
+        else if !(core.napi.js_type(c.env, c.get(input, "reviewId")?)? is .Undefined) ||
+            !(core.napi.js_type(c.env, c.get(input, "message")?)? is .Undefined) {
+            "GitLab reviews are withdrawn without a review id or message"
+        } else if core.napi.js_same(c.env, c.get(input, "dismissed")?, c.boolean(false))? { "GitLab reviews cannot be undismissed" }
+        else { "" }
+    if !issue.is_empty() { core.napi.js_throw(c.env, c.call(c.arg(2), c.undefined(), [c.string(issue)?])?)? }
+    let out = c.object()?
+    c.set(out, "dismissed", c.boolean(true))?
+    c.set(git_section(c, out, "digest")?, "dismissed", c.boolean(true))?
+    out
+}

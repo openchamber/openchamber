@@ -1,0 +1,109 @@
+namespace core.runtime
+
+// What one running drain of Core's session runner has done so far. The runner
+// has no public notion of a step's author, but every fact it depends on
+// crosses a replaceable service: the drain itself, promotion, compaction and
+// the events of the step.
+priv struct Drain {
+    session: str
+    // The runner continues the previous turn instead of starting one.
+    continuing: bool
+    settled: bool
+    promoting: bool
+    delivered: Vec<str>
+    author: str
+    step: u64
+    // Only the first assistant message a step allocates belongs to its author.
+    first: bool
+}
+
+pub struct Drains {
+    next: u64
+    live: Map<u64, Drain>
+}
+
+priv fn drains_new() -> Drains { Drains { next: 0, live: Map.new() } }
+
+priv fn drain_open(mut rows: Drains, session: str, continuing: bool) -> u64 {
+    rows.next += 1
+    rows.live.insert(rows.next, Drain {
+        session: session.clone(), continuing, settled: false, promoting: false, delivered: [], author: "", step: 0, first: false,
+    })
+    rows.next
+}
+
+priv fn drain_close(mut rows: Drains, mut book: core.turns.Book, id: u64) {
+    let .Some(d) = rows.live.remove(id) else { return }
+    if d.step != 0 { core.turns.step_close(mut book, d.session, d.step) }
+}
+
+// The runner looks for its next input. A step that ran before this is over,
+// and compaction was told in advance if its turn is over too.
+priv fn drain_turn(mut rows: Drains, mut book: core.turns.Book, id: u64) {
+    let .Some(d) = rows.live.lookup(id) else { return }
+    if d.step == 0 { return }
+    core.turns.step_close(mut book, d.session, d.step)
+    d.step = 0
+    d.continuing = !d.settled
+    rows.live.insert(id, move d)
+}
+
+priv fn drain_promote(mut rows: Drains, id: u64) {
+    let .Some(d) = rows.live.lookup(id) else { return }
+    d.promoting = true
+    d.delivered = []
+    rows.live.insert(id, move d)
+}
+
+priv fn drain_delivered(mut rows: Drains, id: u64, message: str) {
+    let .Some(d) = rows.live.lookup(id) else { return }
+    if !d.promoting { return }
+    d.delivered.push(message.clone())
+    rows.live.insert(id, move d)
+}
+
+// The message whose sender could be the author: the only one promoted, at the
+// start of a turn. Empty when nobody is. A turn that continues without new
+// input keeps the author it has. `count` is negative when control input came
+// first.
+priv fn drain_promoted(mut rows: Drains, id: u64, count: f64) -> str {
+    let .Some(d) = rows.live.lookup(id) else { return "" }
+    let single = if count == 1.0 && !d.continuing && d.delivered.len() == 1 { d.delivered[0].clone() } else { "" }
+    if count != 0.0 || !d.continuing { d.author = "" }
+    d.promoting = false
+    d.delivered = []
+    rows.live.insert(id, move d)
+    single
+}
+
+priv fn drain_step(mut rows: Drains, mut book: core.turns.Book, id: u64, author: str) {
+    let .Some(d) = rows.live.lookup(id) else { return }
+    if d.step != 0 { core.turns.step_close(mut book, d.session, d.step) }
+    if !author.is_empty() { d.author = author.clone() }
+    d.step = core.turns.step_begin(mut book, d.session, d.author)
+    d.first = true
+    d.settled = false
+    rows.live.insert(id, move d)
+}
+
+priv fn drain_started(mut rows: Drains, mut book: core.turns.Book, id: u64, assistant: str) {
+    let .Some(d) = rows.live.lookup(id) else { return }
+    if d.step == 0 || !d.first { return }
+    core.turns.step_link(mut book, d.session, d.step, assistant)
+    d.first = false
+    rows.live.insert(id, move d)
+}
+
+// The runner allocates another message after compacting.
+priv fn drain_compacted(mut rows: Drains, id: u64) {
+    let .Some(d) = rows.live.lookup(id) else { return }
+    if d.step == 0 { return }
+    d.first = false
+    rows.live.insert(id, move d)
+}
+
+priv fn drain_settled(mut rows: Drains, id: u64) {
+    let .Some(d) = rows.live.lookup(id) else { return }
+    d.settled = true
+    rows.live.insert(id, move d)
+}

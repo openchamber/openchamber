@@ -1,0 +1,37 @@
+namespace ocproviderconfig
+
+test "saving an overlay re-enables only its provider or rejects both writes" {
+    let s = Snapshot {
+        id: "acme",
+        user: Layer { path: "user", doc: std.json.Value.parse(r#"{"disabled_providers":["acme","other"],"theme":"dark"}"#) ?? .Null },
+        overlay: Layer { path: "overlay", doc: std.json.Value.parse(r#"{"providers":{"acme":{"future":1}}}"#) ?? .Null },
+    }
+    let config = std.json.Value.parse(r#"{"name":"Acme","settings":{"baseURL":"https://example.invalid/v1"},"models":{"one":{"name":"One"}}}"#) ?? .Null
+    let plan = save(s, config, "user", true)
+    assert plan.status == 200
+    assert plan.changes.len() == 2
+    assert plan.changes[0].path == "overlay"
+    assert get(entry(plan.changes[0].doc, "acme"), "future").encode() == "1"
+    assert plan.changes[1].path == "user"
+    assert get(plan.changes[1].doc, "disabled_providers").encode() == r#"["other"]"#
+    assert text(plan.changes[1].doc, "theme") == "dark"
+    s.user.read_only = true
+    let rejected = save(s, config, "user", true)
+    assert rejected.status == 500
+    assert rejected.changes.is_empty()
+}
+
+test "removing a provider deduplicates paths and refuses partial changes" {
+    let layer = Layer { path: "user", doc: std.json.Value.parse(r#"{"provider":{"acme":{},"other":{}},"providers":{"acme":{}}}"#) ?? .Null }
+    let s = Snapshot { id: "acme", user: layer.clone(), overlay: layer.clone() }
+    let plan = remove(s, "all", true)
+    assert plan.changes.len() == 1
+    assert plan.changes[0].doc.encode() == r#"{"provider":{"other":{}}}"#
+    s.project = layer.clone()
+    s.project.path = "project"
+    s.project.read_only = true
+    assert removal_check(s).status == 409
+    let rejected = remove(s, "all", true)
+    assert rejected.status == 500
+    assert rejected.changes.is_empty()
+}

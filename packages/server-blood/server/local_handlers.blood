@@ -1,0 +1,246 @@
+namespace server
+
+priv fn local_handler(action: str) -> bool {
+    "session.list session.stop session.archive session.link session.unlink session.moveToWorktree work.name machines.list".split(" ").contains(action)
+}
+
+// Expose the report summary, never the wake journal, file locations or
+// the idle message used to decide whether the report is still current.
+priv fn agent_list_report(report:std.json.Value, watched:std.json.Value) -> std.json.Value {
+    let state = field_text(report,"state")
+    if !"done waiting needs-decision failed".split(" ").contains(state) ||
+        !queue_value(report,"summary").is_str() || queue_value(report,"at").as_u64().is_none() { return .Null }
+    let out = std.json.object()
+    for key in ["state","summary","at","waitingFor","minutes","question"] {
+        let value = queue_value(report,key)
+        if value.is_str() || value.is_number() { out.push(key,value) }
+    }
+    let items = queue_value(report,"waitingOn")
+    if items.is_array() {
+        let labels:Vec<std.json.Value> = []
+        for i in 0..items.len() {
+            let item = items.at(i) ?? return .Null
+            let id = field_text(item,"id")
+            let kind = field_text(item,"kind")
+            if id.is_empty() || kind.is_empty() { return .Null }
+            let label = link_prefix(std.text.join(std.text.split_whitespace(field_text(item,"label"))," "),120)
+            let suffix = if label.is_empty() { "" } else { " ($label)" }
+            let status = "running"
+            for j in 0..watched.len() {
+                let live = watched.at(j) ?? continue
+                if field_text(live,"id") == id && queue_flag(live,"ended") { status = "ended"; break }
+            }
+            labels.push(.Str("$kind $id$suffix: $status"))
+        }
+        out.push("waitingOn",queue_list(labels))
+    }
+    out.finish()
+}
+
+priv fn agent_page(input: ocsession.Input, snapshot: std.json.Value) -> ocdispatch.Reply {
+    let data = std.json.Value.parse(input.body) ?? return dispatch_failure(400,"Invalid filters")
+    let limit = (data.get("limit") ?? std.json.Value.from_u64(10)).as_u64() ?? 0
+    if limit == 0 || limit > 9007199254740991 { return dispatch_failure(400,"limit must be a positive integer") }
+    let scan = input.clone()
+    scan.body = lead_merge(data,squad_fields([("limit",std.json.Value.from_u64(limit+1))])).encode()
+    let step = ocsession.start(scan)
+    if step is .Done(reply) { return ocdispatch.Reply { status:reply.status,json:reply.body.clone() } }
+    let .Call { continuation,.. } = move step else { return dispatch_failure(500,"Invalid session operation") }
+    let .Done(reply) = ocsession.resume(continuation,ocsession.Reply { status:200,body:snapshot.encode() })
+        else { return dispatch_failure(500,"Invalid session operation") }
+    if reply.status != 200 { return ocdispatch.Reply { status:reply.status,json:reply.body.clone() } }
+    let doc = std.json.Value.parse(reply.body) ?? return dispatch_failure(502,"Invalid session list")
+    let rows = queue_value(doc,"sessions")
+    let page: Vec<std.json.Value> = []
+    let cursor = std.json.Value.Null
+    for i in 0..rows.len() {
+        if i == limit { cursor = queue_value(page[i-1],"id"); break }
+        page.push(rows.at(i) ?? return dispatch_failure(502,"Invalid session list"))
+    }
+    let out = squad_fields([("sessions",queue_list(page)),("cursor",cursor),("limit",std.json.Value.from_u64(limit)),
+        ("directory",queue_value(doc,"directory")),("archived",queue_value(doc,"archived"))])
+    ocdispatch.Reply { status:200,json:out.encode() }
+}
+
+priv fn agent_sessions(config: Access, call: occaller.Call, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    parent: str, settings: std.json.Value) -> ocdispatch.Reply
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let unavailable = dispatch_failure(503,"The session list could not be read")
+    let hidden = pages.with_mutex { mut p => p.buffers.hidden_ids() }
+    let after = field_text(call.input,"cursor").trim()
+    let reached = after.is_empty()
+    let project = field_text(call.input,"projectId").trim()
+    let folder = field_text(call.input,"directory").trim()
+    let everywhere = queue_flag(call.input,"allProjects") && folder.is_empty() && project.is_empty()
+    let roots = project_roots(config)
+    if !project.is_empty() {
+        for root in roots {
+            if ocknowledge.project_id(root) == project { folder = root.clone(); break }
+        }
+        if folder.is_empty() { return dispatch_failure(403,"Session unavailable.") }
+    }
+    if folder.is_empty() && !everywhere { folder = config.root.clone() }
+    let allowed: Set<str> = Set.new()
+    for root in roots {
+        if (everywhere || root == folder) && refusal(project_scoped(config,root),root,false).is_none() {
+            let _ = allowed.insert(root.clone())
+        }
+    }
+    if !everywhere && !allowed.contains(folder) { return dispatch_failure(403,"Session unavailable.") }
+    let rows: Vec<std.json.Value> = []
+    let leads = std.json.object()
+    let members = Set.new<str>()
+    let _ = session_inventory(config) { row =>
+        let id = field_text(row,"id")
+        let metadata = queue_value(row,"metadata")
+        let oc = queue_value(metadata,"openchamber")
+        let location = field_text(queue_value(row,"location"),"directory")
+        if !allowed.contains(location) || (row.get("directory") ?? .Str(location.clone())) != .Str(location.clone()) || hidden.contains(id) ||
+            (metadata.get("hidden") ?? .Bool(false)) != .Bool(false) || !queue_value(oc,"remoteOwner").is_null() ||
+            !queue_value(oc,"poolId").is_null() || !queue_value(oc,"poolFence").is_null() ||
+            !queue_value(oc,"reviewFlow").is_null() || !queue_value(oc,"movedTo").is_null() { return }
+        if !reached { reached = id == after; return }
+        if queue_value(queue_value(oc,"lead"),"at").as_f64().is_some() { leads.push(id.clone(),.Bool(true)) }
+        if queue_flag(call.input,"mine") && field_text(oc,"parentID") == call.session && queue_value(oc,"report").is_object() {
+            let _ = members.insert(id.clone())
+        }
+        rows.push(row.clone())
+    } ?? return unavailable
+    if !reached { return dispatch_failure(400,"The session cursor is no longer available. Start again without cursor.") }
+    let reports = std.json.object()
+    if members.len() != 0 {
+        let owner = work_owner(config) ?? return unavailable
+        let standing = owner.file.journal.standing(call.session,members)
+        release_results(move owner)
+        let waits = queue_value(standing ?? return unavailable,"waits")
+        let observed = Map.new<str,std.json.Value>()
+        for i in 0..waits.len() {
+            let wait = waits.at(i) ?? continue
+            let note = wait.get("waiting") ?? queue_value(wait,"episode")
+            observed.insert(field_text(wait,"sessionId"),queue_value(note,"on"))
+        }
+        for row in rows {
+            let id = field_text(row,"id")
+            if members.contains(id) {
+                reports.push(id.clone(),agent_list_report(queue_value(squad_link(row),"report"),observed.lookup(id) ?? .Null))
+            }
+        }
+    }
+    let snapshot = std.json.object()
+    snapshot.push("data",queue_list(rows))
+    snapshot.push("parentID",.Str(parent.clone()))
+    snapshot.push("leads",leads.finish())
+    snapshot.push("reports",reports.finish())
+    if queue_flag(call.input,"busy") || queue_flag(call.input,"mine") || queue_flag(call.input,"peers") || queue_flag(call.input,"withStatus") {
+        let bytes: u64 = 0
+        if dispatch_active(config) is .Some(active) {
+            if call_waiting(config,active,"",mut bytes) is .Some(waiting) {
+                snapshot.push("active",active)
+                snapshot.push("waiting",waiting)
+            }
+        }
+    }
+    if pages.with_mutex({ mut p => p.buffers.hidden_ids() != hidden }) || project_roots(config) != roots { return unavailable }
+    for root in allowed.items_view() { if refusal(project_scoped(config,root),root,false).is_some() { return unavailable } }
+    let chats = chats_root(config)
+    let work = ocsession.Work { enabled:queue_value(settings,"sessionWorkEnabled") != .Bool(false),
+        chat:folder == chats || folder.starts_with("$chats/"),pinned_in_work:queue_flag(settings,"sessionWorkIncludesPinned"),
+        done_hint:queue_value(settings,"sessionDoneHintEnabled") != .Bool(false) }
+    agent_page(ocsession.Input { op:.List,caller:call.session.clone(),directory:folder,
+        now:machine_time(),body:call.input.encode(),work },snapshot.finish())
+}
+
+priv fn local_handlers(config: Access, call: occaller.Call, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, session: DispatchSession, transfer:std.sync.Mutex<Option<AgentTransfer>>) -> occaller.Reply
+    needs { DispatchGate, ModelCollation, ocpairing.Native, IndexProcess, ocrepo.Native, FetchNative, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    let denied = dispatch_finish(call,dispatch_failure(403,"Session unavailable."))
+    let settings = duplex_settings(config) ?? return denied
+    if call.action == "machines.list" {
+        return dispatch_finish(call,machine_inventory(config,call.directory,pages))
+    }
+    for key in ["sessionId","projectId","directory"] {
+        if call.input.get_view(key) is .Some(value) && !value.is_str() { return denied }
+    }
+    let directory = field_text(call.input,"directory").trim()
+    let project = field_text(call.input,"projectId").trim()
+    if !directory.is_empty() && !project.is_empty() { return dispatch_finish(call,dispatch_failure(400,"Provide only one of projectId or directory")) }
+    if call.action == "session.list" { return dispatch_finish(call,agent_sessions(config,call,pages,session.parent,settings)) }
+    if (!directory.is_empty() && directory != config.root) || (!project.is_empty() && timer_project(config) != .Some(project.clone())) { return denied }
+    let own = call.action == "session.archive" || call.action == "session.stop"
+    let id = field_text(call.input,"sessionId").trim()
+    if id.is_empty() && own { return dispatch_finish(call,dispatch_failure(400,"sessionId is required")) }
+    if id.is_empty() { id = call.session.clone() }
+    if !work_id(id) || pages.with_mutex({ mut p => p.buffers.hidden_ids().contains(id) }) { return denied }
+    let destination = config.clone()
+    let target = if call.action == "session.stop" {
+        let doc = dispatch_get(config,"/api/session/$id") ?? return denied
+        let folder = field_text(queue_value(queue_value(doc,"data"),"location"),"directory")
+        destination = project_for_folder(config,folder)
+        if folder != destination.root { return denied }
+        dispatch_row(destination,id,doc) ?? return denied
+    } else { agent_action_session(config,call,id,transfer) ?? return denied }
+    if own && target.parent != call.session {
+        return dispatch_finish(call,dispatch_failure(403,"$id is not a session you created with ownWork"))
+    }
+    if id != call.session && !target.parent.is_empty() && target.parent != call.session { return denied }
+    let oc = squad_link(target.row)
+    for key in ["poolId","poolFence","roundId","movedTo","reviewFlow"] {
+        if !queue_value(oc,key).is_null() { return denied }
+    }
+    if !dispatch_allowed(config) { return denied }
+    if call.action == "session.stop" {
+        let failed = dispatch_finish(call,dispatch_failure(502,"Could not interrupt $id"))
+        if !dispatch_allowed(destination) || project_for_folder(config,destination.root).root != destination.root { return denied }
+        let reply = execute(destination,"/api/session/$id/interrupt",.Some("{}")) ?? return failed
+        if reply.status != 200 { return failed }
+        let doc = std.json.Value.parse_bytes(reply.body) ?? return failed
+        let stopped = queue_value(doc,"interrupted").as_bool() ?? return failed
+        queue.with_mutex { mut q => q.team_due = 0 }
+        return occaller.finish(call,.Success(squad_fields([("sessionId",.Str(id)),("stopped",.Bool(stopped))])))
+    }
+    if call.action == "work.name" {
+        let named = space_work_name(config,pages,field_text(queue_value(target.row,"location"),"directory"),field_text(call.input,"title"))
+        if named is .Some(result) {
+            return match result {
+                .Ok(value) => occaller.finish(call,.Success(value.clone())),
+                .Err(reason) => dispatch_finish(call,dispatch_failure(400,reason)),
+            }
+        }
+    }
+    if call.action == "work.name" || call.action == "session.moveToWorktree" {
+        let placement: std.json.Value = if call.action == "session.moveToWorktree" {
+            match move_folder_plan(config,call,id) {
+                .Ok(value) => value,
+                .Err(result) => return dispatch_finish(call,result),
+            }
+        } else { .Null }
+        let result = provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } { agent_tree(config,call,id,target,transfer,placement) }
+        if result.status == 200 && placement.is_object() {
+            let receipt = std.json.Value.parse(result.json) ?? return denied
+            let path = field_text(queue_value(receipt,"worktree"),"path")
+            let saved = queue.with_mutex { mut q => move_folder_commit(config,id,path,placement,mut q) }
+            agent_move_retire(transfer,id)
+            return occaller.finish(call,.Success(lead_merge(receipt,saved)))
+        }
+        if result.status == 200 && call.action == "session.moveToWorktree" { agent_move_retire(transfer,id) }
+        return dispatch_finish(call,result)
+    }
+    let scoped = config.clone()
+    scoped.session_work_root = config.automation_root.clone()
+    scoped.related_work = !target.parent.is_empty()
+    let now = machine_time()
+    let reply = if own {
+        work_apply(scoped,ocsession.Input { op:.OwnArchive,caller:call.session.clone(),id:id.clone(),directory:config.root.clone(),
+            body:call.input.encode(),now },call.input)
+    } else {
+        let add = call.action == "session.link"
+        let link = call.input.get("link") ?? call.input.clone()
+        let normalized = match control_link(link,add,now) {
+            .Ok(value) => value,
+            .Err(reason) => return dispatch_finish(call,dispatch_failure(400,reason)),
+        }
+        apply_session_meta(scoped,call,settings,if add { .Link } else { .Unlink },id,now,normalized)
+    }
+    if reply.status == 200 && own { queue.with_mutex { mut q => q.team_due = 0 } }
+    dispatch_finish(call,ocdispatch.Reply { status:reply.status,json:timer_body(reply).encode() })
+}

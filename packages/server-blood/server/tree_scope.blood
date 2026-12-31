@@ -1,0 +1,328 @@
+namespace server
+
+priv fn tree_route(id: u32) -> bool { id >= 270 && id <= 286 }
+
+priv fn tree_op(id: u32) -> octree.Operation {
+    match id {
+        270 => .Validate, 271 => .Preview, 272 => .Create, 273 => .Status, 274 => .Title,
+        275 => .Pin, 276 => .Trust, 277 => .Decide, 278 => .Submodules, 279 => .Snapshot,
+        280 => .Archive, 281 => .Archives, 282 => .Restore, 283 => .Drop, 284 => .Teardown,
+        285 => .Remove, _ => .Checked,
+    }
+}
+
+@derive(Eq)
+priv struct TreeScope {
+    origin: ocrepo.Checkout
+    query: ocrepo.Checkout
+    target: Option<ocrepo.Checkout> = .None
+    owner: str
+    root: str
+    journal: str
+    contents: str = ""
+    source_pin: ContributorPin = ContributorPin {}
+    target_pin: ContributorPin = ContributorPin {}
+    origin_pin: ContributorPin = ContributorPin {}
+}
+
+priv fn tree_marker(scope: TreeScope, path: str) -> str {
+    "${scope.journal}.${std.enc.hex_32(std.crypto.sha256(path))}.owner"
+}
+
+priv fn tree_registration(co: ocrepo.Checkout) -> Option<ocworktrees.Worktree> needs { std.sys.Env, std.sys.Fs } {
+    let rows = ocworktrees.registry(co.root) ?? return .None
+    for row in rows.rows {
+        if row.path == co.root && !row.prunable && row.admin == co.git_dir { return .Some(row.clone()) }
+    }
+    .None
+}
+
+priv fn tree_owned(scope: TreeScope, path: str) -> Option<ocrepo.Checkout>
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, std.sys.Env } {
+    if path == scope.origin.root { return .Some(scope.origin.clone()) }
+    if !path.starts_with("${scope.root}/") || (std.path.parent(path) ?? "") != scope.root || directory(path).is_empty() {
+        return .None
+    }
+    let .Some(co) = repo_bind(path) else { return .None }
+    if co.common_dir != scope.origin.common_dir || co.git_dir == co.common_dir || tree_registration(co).is_none() { return .None }
+    let stamp = refs_stamp(co)
+    if stamp.is_empty() || repo_text(tree_marker(scope, path)) != .Some("${scope.owner}:$stamp") { return .None }
+    .Some(co)
+}
+
+// Git's clean check ignores ignored paths. Capture all names and bytes
+// independently, rejecting nested repositories, links and special files.
+priv struct TreeScan {
+    rows: Vec<str> = []
+    remaining: u64 = 67108864
+}
+
+priv fn tree_scan(mut scan: TreeScan, root: str, prefix: str, depth: u64) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if depth > 64 { return false }
+    if depth > 0 && !repo_missing("$root/${prefix}HEAD") && !repo_missing("$root/${prefix}objects") &&
+        !repo_missing("$root/${prefix}refs") { return false }
+    let items = std.sys.Fs.list("$root/$prefix") ?? return false
+    let folds = std.os.target() is .Windows
+    for item in items {
+        if item.name == ".git" && depth == 0 { continue }
+        // NTFS opens these names in any case.
+        if folds && (item.name.eq_ignore_ascii_case(".git") || item.name.eq_ignore_ascii_case(".gitmodules")) { return false }
+        if item.name == ".git" || item.name == ".gitmodules" || scan.rows.len() >= 8192 { return false }
+        let name = "$prefix${item.name}"
+        let path = "$root/$name"
+        let st = std.os.lstat(path) ?? return false
+        if !ocdirlock.numbered(st) { return false }
+        let key = "${std.json.encode(name)}:${std.sys.stat_dev(st)}:${std.sys.stat_ino(st)}:${std.sys.stat_mode(st)}"
+        if std.sys.stat_meta(st).kind == .Dir {
+            scan.rows.push(key.clone())
+            if !tree_scan(mut scan, root, "$name/", depth + 1) { return false }
+        } else {
+            if std.sys.stat_meta(st).kind != .File || std.sys.stat_nlink(st) != 1 { return false }
+            let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, scan.remaining) ?? return false
+            scan.remaining -= bytes.len()
+            scan.rows.push("$key:${std.enc.hex_32(std.crypto.sha256(bytes))}")
+        }
+    }
+    true
+}
+
+priv fn tree_contents(co: ocrepo.Checkout) -> str needs { std.sys.Fs, std.os.Libc, std.sys.Env } {
+    let .Some(row) = tree_registration(co) else { return "" }
+    if row.locked || !repo_missing("${co.git_dir}/modules") { return "" }
+    let scan = TreeScan {}
+    if !tree_scan(mut scan, co.root, "", 0) { return "" }
+    scan.rows.sort()
+    "${row.head}:${row.branch}:${std.enc.hex_32(std.crypto.sha256(std.json.encode(scan.rows)))}"
+}
+
+priv fn tree_identity(config: Access, origin: ocrepo.Checkout) -> Option<TreeScope> needs { std.sys.Fs, std.os.Libc } {
+    let stamp = refs_stamp(origin)
+    if stamp.is_empty() || !valid_profile(config) { return .None }
+    let key = std.enc.hex_32(std.crypto.sha256(origin.common_dir))
+    let profile = config.profile
+    // The Docker proxy listens on a new ephemeral port after every restart.
+    let runtime = if config.managed { "managed" } else if config.external_core { "external" } else { "local:${config.upstream}" }
+    let owner = std.enc.hex_32(std.crypto.sha256("${profile.path}:${profile.dev}:${profile.inode}:$runtime:$stamp"))
+    let trees = ocdirlock.placed(profile.path, "worktrees") ?? return .None
+    .Some(TreeScope { origin: origin.clone(), query: origin.clone(), owner,
+        root: "$trees/$key", journal: "${profile.path}/worktrees-$key.json" })
+}
+
+priv fn tree_scope(config: Access, origin: ocrepo.Checkout, path: str, body: std.json.Value, id: u32) -> Option<TreeScope>
+    needs { FetchNative, std.sys.Fs, std.sys.Env, std.os.Libc, ocrepo.Native } {
+    let scope = tree_identity(config,origin)?
+    if !ocrepo.current(origin) { return .None }
+    let .Some(co) = tree_owned(scope, path) else { return .None }
+    scope.query = co.clone()
+    let index = contributor_read(config) ?? return .None
+    scope.origin_pin = contributor_pin(config,index,origin.common_dir,origin.git_dir) ?? return .None
+    scope.source_pin = contributor_pin(config,index,co.common_dir,co.git_dir) ?? return .None
+    if body.get_view("directory").is_some() {
+        let .Some(target) = tree_owned(scope, field_text(body, "directory")) else { return .None }
+        scope.target = .Some(target.clone())
+        scope.target_pin = contributor_pin(config,index,target.common_dir,target.git_dir) ?? return .None
+        if id == 280 || id == 285 || id == 286 {
+            if target == origin || target.git_dir == target.common_dir { return .None }
+            scope.contents = tree_contents(target)
+        }
+    }
+    if id == 282 {
+        if co == origin { return .None }
+        scope.contents = tree_contents(co)
+    }
+    .Some(scope)
+}
+
+priv fn tree_ready_for_release(scope: TreeScope, target: ocrepo.Checkout) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Env } {
+    let text = repo_text(scope.journal) ?? return false
+    let book = std.json.Value.parse(text) ?? return false
+    if !answer_unique(book) || field_text(book,"owner") != scope.owner ||
+        field_text(book,"common") != target.common_dir { return false }
+    let entries = book.get("entries") ?? return false
+    if !entries.is_array() { return false }
+    let row = tree_registration(target) ?? return false
+    let found = false
+    for i in 0..entries.len() {
+        let item = entries.at(i) ?? return false
+        if field_text(item,"path") != target.root { continue }
+        // The journal holds the commit the checkout started from. Later
+        // commits are fine: contents pin the live HEAD and branch.
+        let state = field_text(item,"status")
+        let interrupted = scope.target_pin.revision > 0 && field_text(item,"phase") == "directory-created" &&
+            (state == "pending" || state == "failed") && field_text(item,"head") == row.head &&
+            field_text(item,"admin").is_empty()
+        if found || (!interrupted && ((state != "ready" && state != "failed") ||
+            field_text(item,"admin") != target.git_dir)) { return false }
+        found = true
+    }
+    found && tree_move_settled(scope,target)
+}
+
+// An unfinished session move still needs the checkout it is heading for.
+priv fn tree_move_settled(scope: TreeScope, target: ocrepo.Checkout) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let path = "${scope.journal}.move"
+    if !repo_missing("$path.pending") { return false }
+    if repo_missing(path) { return true }
+    let move_row = std.json.Value.parse(repo_text(path) ?? return false) ?? return false
+    field_text(move_row,"phase") == "done" || field_text(move_row,"target") != target.root
+}
+
+// Never scope an inventory to the primary checkout. A linked checkout,
+// a child session or a pending move could otherwise disappear from it.
+priv fn tree_inventory(config: Access, path: str, deadline: u64, evict: bool = false) -> Option<std.json.Value>
+    needs { http.Client, std.sys.Clock } {
+    if std.sys.Clock.now() >= deadline { return .None }
+    let url = "http://127.0.0.1:${config.upstream}/api/$path"
+    let req = if evict { http.ClientRequest.delete(url) } else { http.ClientRequest.get(url) }
+    req = req.with_header("Authorization", config.upstream_auth) ?? return .None
+    req = req.with_header("accept","application/json") ?? return .None
+    let reply = opencode_execute(req.with_timeout(http.ClientTimeout { total_ms: 2500 }).with_max_response_bytes(4194304)) ?? return .None
+    if evict { return if reply.status == 204 { .Some(.Null) } else { .None } }
+    if reply.status != 200 { return .None }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .None
+    if !answer_unique(doc) || (!path.starts_with("session?") && !(doc.get("cursor") ?? .Null).is_null()) ||
+        (doc.get("partial") ?? .Bool(false)) != .Bool(false) ||
+        (doc.get("complete") ?? .Bool(true)) != .Bool(true) || doc.get_view("next").is_some() { return .None }
+    .Some(move doc)
+}
+
+// Sessions outlive their checkout, so a listed directory may be gone. Compare
+// its spelling as well as its canonical path. None means the path is unusable.
+priv fn tree_inside(root: str, path: str) -> Option<bool> needs { std.sys.Fs } {
+    if std.os.target() is .Windows { return tree_inside_drive(root, path) }
+    if !path.starts_with("/") || path.contains("\0") { return .None }
+    let plain = std.path.normalize(path)
+    let real = plain.clone()
+    // Resolve links in the part that still exists.
+    let end = plain.len()
+    while end > 0 {
+        if (try std.sys.Fs.resolve(plain[0..end].clone())) is .Ok(found) {
+            real = std.path.normalize("$found${plain[end..plain.len()]}")
+            break
+        }
+        end -= 1
+        while end > 0 && plain.byte(end) != 47 { end -= 1 }
+    }
+    .Some(plain == root || plain.starts_with("$root/") || real == root || real.starts_with("$root/"))
+}
+
+priv fn tree_session_inside(root: str, row: std.json.Value) -> Option<bool> needs { std.sys.Fs } {
+    let loc = field_text(row.get("location") ?? .Null,"directory")
+    if (row.get("directory") ?? .Str(loc.clone())) != .Str(loc.clone()) { return .None }
+    tree_inside(root,loc)
+}
+
+// Input waiting inside the checkout blocks its removal. Elsewhere only a
+// queued move into the checkout does. OpenCode returns the whole inbox. Refuse
+// a paged reply instead of trusting its first page.
+priv fn tree_inbox_clear(config: Access, root: str, id: str, inside: bool, deadline: u64) -> bool
+    needs { http.Client, std.sys.Clock, std.sys.Fs } {
+    let inbox = tree_inventory(config,"session/$id/inbox",deadline) ?? return false
+    let items = inbox.get("data") ?? return false
+    if !items.is_array() || !(inbox.get("cursor") ?? .Null).is_null() { return false }
+    if inside { return items.len() == 0 }
+    for i in 0..items.len() {
+        let item = items.at(i) ?? return false
+        if field_text(item,"type") != "move" { continue }
+        let payload = item.get("payload") ?? return false
+        let dest = field_text(payload.get("location") ?? .Null,"directory")
+        if tree_inside(root,dest) != .Some(false) { return false }
+    }
+    true
+}
+
+// Idle sessions keep their records when the checkout goes away, as on web.
+// A running session or waiting input in the checkout keeps the checkout. An
+// interrupted session is idle but keeps its queue, even across a restart. Read
+// the inbox of every session, wherever it is, to find moves into the checkout.
+priv fn tree_vacant(config: Access, root: str, deadline: u64) -> bool needs { http.Client, std.sys.Clock, std.sys.Fs } {
+    let live = tree_inventory(config,"session/active",deadline) ?? return false
+    let active = live.get("data") ?? return false
+    let running: Vec<str> = []
+    if active is .Object { keys, .. } {
+        for i in 0..keys.len() { running.push(keys.get(i).clone()) }
+    } else { return false }
+    // The session list may omit a running child, so ask for each one directly.
+    for id in running {
+        if !safe_id(id) || !id.starts_with("ses_") { return false }
+        let reply = tree_inventory(config,"session/$id",deadline) ?? return false
+        let row = reply.get("data") ?? return false
+        if field_text(row,"id") != id || tree_session_inside(root,row) != .Some(false) ||
+            !tree_inbox_clear(config,root,id,false,deadline) { return false }
+    }
+    let seen: Set<str> = Set.new()
+    for archived in ["false","true"] {
+        let base = "session?limit=500&archived=$archived"
+        let path = base.clone()
+        let done = for _ in 0..64 {
+            let page = tree_inventory(config,path,deadline) ?? return false
+            let rows = page.get("data") ?? return false
+            let cursor = page.get("cursor") ?? return false
+            let next = cursor.get("next") ?? return false
+            if !rows.is_array() || rows.len() > 500 { return false }
+            for i in 0..rows.len() {
+                let row = rows.at(i) ?? return false
+                let id = field_text(row,"id")
+                if !safe_id(id) || !id.starts_with("ses_") || !seen.insert(id.clone()) { return false }
+                let inside = tree_session_inside(root,row) ?? return false
+                if !tree_inbox_clear(config,root,id,inside,deadline) { return false }
+            }
+            if next.is_null() { break true }
+            let key = next.as_str() ?? return false
+            if key.is_empty() || key.len() > 4096 || rows.len() == 0 { return false }
+            path = "$base&cursor="
+            std.enc.push_percent(mut path,key,.Component)
+        } else { false }
+        if !done { return false }
+    }
+    true
+}
+
+priv fn tree_dispose(config: Access, root: str, deadline: u64) -> bool needs { http.Client, std.sys.Clock, std.sys.Fs } {
+    let rows = tree_inventory(config,"debug/location",deadline) ?? return false
+    if !rows.is_array() || rows.len() > 4096 { return false }
+    let paths: Vec<str> = [root.clone()]
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return false
+        let path = field_text(row,"directory")
+        let inside = tree_inside(root,path) ?? return false
+        if inside && !paths.contains(path) { paths.push(path.clone()) }
+    }
+    // Eviction ends the terminals of a location. Look for them everywhere
+    // before evicting anything.
+    for path in paths {
+        let query = "pty?location%5Bdirectory%5D="
+        std.enc.push_percent(mut query,path,.Component)
+        let reply = tree_inventory(config,query,deadline) ?? return false
+        let ptys = reply.get("data") ?? return false
+        if !ptys.is_array() { return false }
+        for i in 0..ptys.len() {
+            if field_text(ptys.at(i) ?? return false,"status") != "exited" { return false }
+        }
+    }
+    for path in paths {
+        let query = "debug/location?location%5Bdirectory%5D="
+        std.enc.push_percent(mut query,path,.Component)
+        if tree_inventory(config,query,deadline,true).is_none() { return false }
+    }
+    true
+}
+
+// Helpers of an evicted location need a moment to exit. Anything else that
+// still works in the checkout, such as a terminal or a background command,
+// keeps it.
+priv fn tree_idle(root: str, deadline: u64) -> bool needs { ocrepo.Native, std.sys.Clock } {
+    for _ in 0..40 {
+        if std.sys.Clock.now() >= deadline { return false }
+        if !ocrepo.occupied(root) { return true }
+        std.sys.Clock.sleep(std.time.Duration { ns: 50000000 })
+    }
+    false
+}
+
+// After the move nobody has a reason to stay. Only Windows also reports the
+// virus scanner or the indexer, which leave on their own.
+priv fn tree_left(root: str, deadline: u64) -> bool needs { ocrepo.Native, std.sys.Clock } {
+    if std.os.target() is .Windows { return tree_idle(root, deadline) }
+    !ocrepo.occupied(root)
+}

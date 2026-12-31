@@ -1,0 +1,429 @@
+namespace server
+
+priv fn push_subject() -> str needs { std.sys.Env } {
+    let subject = (std.sys.Env.var("OPENCHAMBER_VAPID_SUBJECT") ?? "").trim()
+    if !subject.is_empty() { return subject }
+    let origin = (std.sys.Env.var("OPENCHAMBER_PUBLIC_ORIGIN") ?? "").trim()
+    if origin.starts_with("https://") { return origin }
+    "mailto:openchamber@localhost"
+}
+
+priv fn push_route(id: u32) -> bool {
+    id >= 1540 && id <= 1549
+}
+
+priv fn push_enabled(config: Access) -> bool {
+    config.upstream != 0 && !config.token.is_empty() && !config.root.is_empty() && !config.profile.path.is_empty() &&
+        config.supervised.is_none() && config.satellite.is_empty() && config.move_session.is_empty()
+}
+
+priv fn push_owner(config: Access) -> str {
+    std.enc.hex_32(std.crypto.sha256("${config.root}\0${config.token}"))
+}
+
+priv fn push_device_identity(config: Access, id: str) -> str {
+    std.enc.hex_32(std.crypto.sha256("device\0${config.root}\0$id"))
+}
+
+priv fn push_session(config: Access, req: http.Request, port: u16) -> Option<(str,std.json.Value)>
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc, ocuisecret.Native, ocpairing.Native, occapabilities.Idna } {
+    let fields = request_headers(req) ?? return .None
+    if fields.get("cookie").is_none() {
+        if authorized(fields,config.token) { return .Some((push_owner(config),std.json.Value.Null)) }
+        let device = device_key(fields.get("authorization") ?? "",config,relayed(req,config))?
+        let proof = std.json.object()
+        proof.push("clientId",.Str(device.client_id.clone()))
+        proof.push("localOnly",.Bool(device.local_only))
+        return .Some((push_device_identity(config,device.client_id),proof.finish()))
+    }
+    // Plain HTTP on a LAN lacks Fetch Metadata. For session acknowledgements
+    // require the exact LAN Origin in its absence.
+    let acknowledgement = req.route_id == 1548 || req.route_id == 1549
+    let same_site = fields.get("sec-fetch-site") == .Some("same-origin") ||
+        (acknowledgement && fields.get("origin").is_some() && browser_site(fields))
+    if !config.web_session || !web_available(config) || fields.get("authorization").is_some() ||
+        fields.get_all("cookie").len() != 1 || !same_site { return .None }
+    let prefix = "oc_ui_session_${port}="
+    for raw in (fields.get("cookie") ?? "").split(";") {
+        let pair = raw.trim()
+        if !pair.starts_with(prefix) { continue }
+        let token = pair[prefix.len()..pair.len()].clone()
+        let session = ocuisecret.verifySession(config.profile.path,config.ui_password,token,machine_time()/1000) ?? return .None
+        let digest = std.enc.hex_32(std.crypto.sha256(token))
+        let proof = std.json.object()
+        proof.push("fingerprint",.Str(digest.clone()))
+        proof.push("generation",.Str(session.generation))
+        proof.push("exp",std.json.Value.from_u64(session.exp))
+        return .Some((std.enc.hex_32(std.crypto.sha256("web\0${config.root}\0$digest")),proof.finish()))
+    }
+    .None
+}
+
+priv fn push_authorized(config: Access, doc: std.json.Value, identity: str, now: u64, phone: bool) -> bool
+    needs { std.sys.Fs, std.os.Libc, ocuisecret.Native, ocpairing.Native, occapabilities.Idna, std.sys.Clock } {
+    if identity == push_owner(config) { return !phone }
+    let proof = push_get(push_get(doc,"grants"),identity)
+    let id = push_text(proof,"clientId")
+    if !id.is_empty() {
+        if identity != push_device_identity(config,id) { return false }
+        let store = device_store(config) ?? return false
+        return store.live(id,true) ?? false
+    }
+    if !config.web_session || !web_available(config) { return false }
+    let digest = push_text(proof,"fingerprint")
+    (push_get(proof,"exp").as_u64() ?? 0) > now/1000 &&
+        identity == std.enc.hex_32(std.crypto.sha256("web\0${config.root}\0$digest")) &&
+        ocuisecret.pushGrant(config.profile.path,config.ui_password,ocuisecret.PushGrant {
+            generation: push_text(proof,"generation"), fingerprint: digest.clone()
+        })
+}
+
+priv fn push_current(config: Access, doc: std.json.Value, now: u64, phone: bool) -> std.json.Value
+    needs { std.sys.Fs, std.os.Libc, ocuisecret.Native, ocpairing.Native, occapabilities.Idna, std.sys.Clock } {
+    push_current_guarded(doc,phone) { id,native => push_authorized(config,doc,id,now,native) }
+}
+
+priv fn push_current_guarded(doc: std.json.Value, phone: bool, current: (str,bool) -> bool) -> std.json.Value {
+    let records = push_get(doc,if phone { "tokensBySession" } else { "subscriptionsBySession" })
+    let active = std.json.object()
+    if records is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let identity = keys.get(i)
+            let rows = push_get(records,identity)
+            if !rows.is_array() || rows.len() == 0 || rows.len() > 10 { continue }
+            if !current(identity,phone) { continue }
+            active.push(identity,rows)
+        }
+    }
+    active.finish()
+}
+
+priv fn push_keys(config: Access, doc: std.json.Value) -> std.json.Value {
+    push_change(push_get(doc,"vapidKeys"),"subject",.Str(config.vapid_subject.clone()))
+}
+
+priv fn push_register(config: Access, dir: i32, route: u32, body: std.json.Value, identity: str,
+    proof: std.json.Value, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
+    needs { PushDisk, std.sys.Fs, std.os.Libc, ocuisecret.Native, ocpairing.Native, occapabilities.Idna, std.sys.Clock } {
+    let grants = push_change(.Null,identity,proof.clone())
+    let evidence = push_change(.Null,"grants",grants)
+    push_register_guarded(config,dir,route,body,identity,proof,queue,.None) { =>
+        (route != 1543 && route != 1544) || push_authorized(config,evidence,identity,machine_time(),true)
+    }
+}
+
+priv fn push_register_guarded(config: Access, dir: i32, route: u32, body: std.json.Value, identity: str,
+    proof: std.json.Value, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, machine: Option<str>,
+    current: () -> bool) -> http.Response needs { PushDisk, std.sys.Clock } {
+    let .Some(doc) = push_load(dir,true) else { return problem(503,"Push storage unavailable") }
+    if route == 1540 {
+        let reply = std.json.object()
+        reply.push("publicKey",push_get(push_get(doc,"vapidKeys"),"publicKey"))
+        return json(200,reply.finish().encode())
+    }
+    let phone = route == 1543 || route == 1544
+    let channel = if phone { "tokensBySession" } else { "subscriptionsBySession" }
+    let other = push_get(doc,if phone { "subscriptionsBySession" } else { "tokensBySession" })
+    let field = if phone { "deviceToken" } else { "endpoint" }
+    let id = push_text(body,if phone { "token" } else { "endpoint" }).trim()
+    let mode = if phone { relay_call(dir,"mode",.Null) } else { std.json.Value.Null }
+    let relay = phone && !push_yes(mode,"direct")
+    if phone && !relay { id = std.text.ascii_lower_str(id) }
+    if id.is_empty() || id.len() > 4096 { return problem(400,"Invalid body") }
+    let records = push_get(doc,channel)
+    let rows = push_get(records,identity)
+    if !rows.is_null() && !rows.is_array() { return problem(503,"Push storage unavailable") }
+    let next: Vec<std.json.Value> = []
+    let server = ""
+    let platform = if push_text(body,"platform") == "android" { "android" } else { "ios" }
+    if route == 1541 || route == 1543 {
+        let row = std.json.object()
+        row.push(field,.Str(id.clone()))
+        if phone {
+            let raw = push_get(body,"platform")
+            let env = push_get(body,"environment")
+            if (!raw.is_null() && raw != .Str("ios") && !(relay && raw == .Str("android"))) ||
+                (!env.is_null() && env != .Str("sandbox") && env != .Str("production")) {
+                return problem(400,"Invalid APNs device")
+            }
+            row.push("platform",.Str(platform.clone()))
+            row.push("environment",if env.is_null() { .Str("production") } else { env })
+            let key = push_get(body,"pushKey")
+            if !key.is_null() {
+                if push_text(body,"pushKey").is_empty() { return problem(400,"Invalid push key") }
+                row.push("pushKey",key)
+            }
+        } else {
+            let keys = push_get(body,"keys")
+            row.push("platform",.Str(push_text(body,"platform")))
+            row.push("auth",.Str(push_text(keys,"auth").trim()))
+            row.push("p256dh",.Str(push_text(keys,"p256dh").trim()))
+        }
+        if relay {
+            if !current() { return problem(403,"Access denied") }
+            if mode.is_null() { return problem(503,"Push service unavailable") }
+            let expected = push_change(.Null,"serverId",.Str((machine ?? "").clone()))
+            let op = if machine.is_some() || records.len() > 0 { "recover" } else { "bind" }
+            server = push_text(relay_call(dir,op,expected),"id")
+            if server.is_empty() || (machine.is_some() && machine != .Some(server.clone())) {
+                return problem(503,"Push service unavailable")
+            }
+            row.push("relayId",.Str(server.clone()))
+        }
+        let target = row.finish()
+        let input = std.json.object()
+        input.push("target",target)
+        input.push("phone",.Bool(phone))
+        input.push("relay",.Bool(relay))
+        if !phone { input.push("config",push_keys(config,doc)) }
+        let available = provide { std.mem.Arena } {
+            let raw = std.ffi.CStr.from_str(input.finish().encode()) ?? return problem(400,"Invalid body")
+            PushDisk.validate(raw)
+        }
+        if available < 0 { return problem(503,"Push service unavailable") }
+        if available != 1 { return problem(400,"Invalid subscription") }
+        next.push(target)
+    }
+    for i in 0..rows.len() {
+        let entry = rows.at(i) ?? continue
+        if route == 1544 && push_text(entry,field) == id { server = push_text(entry,"relayId") }
+        if push_text(entry,field) != id && next.len() < 10 { next.push(entry) }
+    }
+    let changed = push_change(records,identity,if next.is_empty() { .Null } else { queue_list(next) })
+    let forget = next.is_empty() && other.get_view(identity).is_none()
+    let grants = push_change(push_get(doc,"grants"),identity,if forget { .Null } else { proof.clone() })
+    let updated = push_change(doc,"grants",move grants)
+    let wanted = changed.len() > 0 || other.len() > 0
+    if !current() { return problem(403,"Access denied") }
+    if relay && route == 1543 && !relay_token(dir,server,id,platform,false,current) {
+        return problem(503,"Push service unavailable")
+    }
+    if !current() { return problem(403,"Access denied") }
+    let unregister = relay && route == 1544 && !server.is_empty() && !relay_holds(changed,id) &&
+        (machine.is_none() || machine == .Some(server.clone()))
+    if !push_put(dir,push_change(updated,channel,move changed)) {
+        // A failed directory sync can follow a successful rename. Only undo
+        // a new binding when the original snapshot is still authoritative.
+        if relay && route == 1543 && !relay_holds(records,id) && push_load(dir,false) == .Some(doc.clone()) {
+            let _ = relay_token(dir,server,id,platform,true,current)
+        }
+        return problem(503,"Push storage unavailable")
+    }
+    queue.with_mutex { mut q => q.push_wanted = wanted }
+    if unregister { let _ = relay_token(dir,server,id,platform,true,current) }
+    json(200,r#"{"ok":true}"#)
+}
+
+priv fn push_http(config: Access, req: http.Request, meta: http.RequestMeta,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { PushDisk, std.sys.Clock, std.sys.Fs, std.os.Libc, ocuisecret.Native, ocpairing.Native, occapabilities.Idna } {
+    if !push_enabled(config) || !call_live(pages,meta) || !valid_profile(config) { return problem(403,"Owner access required") }
+    // The worker is created before the listener binds an ephemeral port.
+    let port = pages.with_mutex { mut p => p.diagnostic_port }
+    let .Some((identity,proof)) = push_session(config,req,port) else { return problem(401,"Authentication required") }
+    let route = meta.route_id
+    let local_only = push_yes(proof,"localOnly")
+    // A standalone bearer has no remote-client localOnly authorization record.
+    if (route == 1543 || route == 1544) && proof.is_null() { return problem(403,"Web session required") }
+    if route == 1545 { return json(200,"{\"localOnly\":${local_only}}") }
+    if route == 1548 || route == 1549 {
+        let id = req.param(0) ?? ""
+        if !work_id(id) || req.query().len != 0 || !req.body_bytes().is_empty() { return problem(400,"Invalid session") }
+        if !queue.with_mutex({ mut q => push_clear_queue(mut q,id,route == 1548) }) { return problem(503,"Push queue unavailable") }
+        let reply = std.json.object()
+        reply.push("success",.Bool(true))
+        reply.push("sessionId",.Str(id.clone()))
+        reply.push(if route == 1548 { "viewed" } else { "messageSent" },.Bool(true))
+        return json(200,reply.finish().encode())
+    }
+    let body = if route == 1540 || route == 1547 { std.json.Value.Null } else {
+        std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400,"Invalid body")
+    }
+    if local_only && route == 1543 {
+        if push_text(body,"token").trim().is_empty() { return problem(400,"Invalid body") }
+        return json(200,r#"{"ok":true,"localOnly":true}"#)
+    }
+    if route == 1546 || route == 1547 {
+        let now = machine_time()
+        let visible = queue.with_mutex { mut q =>
+            if route == 1546 && push_yes(body,"visible") { q.push_badges.clear() }
+            push_visibility(mut q,now,body,route == 1546,identity)
+        }
+        if route == 1546 { return json(200,r#"{"ok":true}"#) }
+        return json(200,if visible { r#"{"ok":true,"visible":true}"# } else { r#"{"ok":true,"visible":false}"# })
+    }
+    let dir = push_lock(config)
+    if dir < 0 { return problem(503,"Push storage unavailable") }
+    defer PushDisk.unlock(dir)
+    if !call_live(pages,meta) { return problem(401,"Authentication required") }
+    push_register(config,dir,route,body,identity,proof,queue)
+}
+
+priv fn push_job(config: Access, job: PushJob, clients: std.json.Value, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+    needs { PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocuisecret.Native, ocpairing.Native } {
+    if job.kind == "read" || job.kind == "turn" {
+        let _ = push_clear(config,job,queue)
+        notice_after(config,job,queue)
+        return
+    }
+    if job.kind == "settled" || job.kind == "deleted" {
+        notice_after(config,job,queue)
+        return
+    }
+    if job.kind == "plugin" {
+        push_plugin(config,job,clients,queue)
+        return
+    }
+    let dir = push_lock(config)
+    if dir < 0 { return }
+    defer PushDisk.unlock(dir)
+    let .Some(doc) = push_load(dir,false) else { return }
+    push_deliver(config,dir,doc,job,.Null,clients,queue) { id,phone =>
+        push_authorized(config,doc,id,machine_time(),phone)
+    }
+}
+
+priv fn push_deliver(config: Access, dir: i32, doc: std.json.Value, job: PushJob, session: std.json.Value,
+    clients: std.json.Value, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, current: (str,bool) -> bool)
+    needs { PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    let claims = push_list(doc,"claims")
+    let claim = std.enc.hex_32(std.crypto.sha256("${config.root}\0${job.event}"))
+    if claims.contains(claim) { return }
+    let web = push_current_guarded(doc,false,current)
+    let phones = push_current_guarded(doc,true,current)
+    if web.len() == 0 && phones.len() == 0 { return }
+    let .Some(settings) = assist_settings(config) else { return }
+    if job.notice.is_none() && push_get(settings,if job.kind == "ready" { "notifyOnCompletion" } else { "notifyOnError" }) == .Bool(false) { return }
+    let .Some(env) = config.policy else { return }
+    claims.push(claim)
+    if claims.len() > 256 { claims = claims.slice(claims.len()-256,claims.len()) }
+    let reserved = push_change(doc,"claims",std.json.Value.parse(std.json.encode(claims)) ?? return)
+    let now = machine_time()
+    let ledger = push_ledger(doc) ?? return
+    ledger.last = std.num.max(now,ledger.last+1)
+    reserved = push_save_ledger(reserved,ledger) ?? return
+    if !push_put(dir,reserved) { return }
+    let tag = if job.kind == "share-answer" { "share-${job.session}" } else if job.kind.starts_with("goal_") { "goal-${job.session}" } else { "${job.kind}-${job.session}" }
+    let badge = queue.with_mutex { mut q =>
+        let skip = q.stopped
+        for later in q.push_jobs {
+            if later.session == job.session && (later.kind == "read" || later.kind == "turn") { skip = true }
+        }
+        if skip { 0 } else if q.push_badges.contains(tag) { q.push_badges.len() } else { q.push_badges.len()+1 }
+    }
+    if badge == 0 { return }
+    let owner = std.json.object()
+    owner.push("enterprise",.Bool(env.policy().enterpriseMode))
+    owner.push("currentClaim",.Bool(true))
+    owner.push("requireNoSse",.Bool(true))
+    owner.push("suppressMobilePushWhileDesktopActive",push_get(settings,"suppressMobilePushWhileDesktopActive"))
+    owner.push("clients",clients)
+    owner.push("now",std.json.Value.from_u64(now))
+    owner.push("deadlineAt",std.json.Value.from_u64(now+5000))
+    owner.push("subscriptionsBySession",web)
+    owner.push("tokensBySession",phones)
+    owner.push("vapidKeys",push_keys(config,doc))
+    // The managed feed knows only the title and brings no notice.
+    let notice = job.notice ?? PushNotice { title: push_title(job.kind), body: push_text(session,"title"),
+        session: job.session.clone(), url: "/?session=${job.session}", name: push_text(session,"title") }
+    let data = std.json.object()
+    data.push("url",.Str(notice.url.clone()))
+    data.push("type",.Str(job.kind.clone()))
+    // Direct APNs needs the same routing identity the phone saved at pairing.
+    // Relay delivery replaces it with the identity bound to that registration.
+    let server = config.server_id.trim()
+    if !server.is_empty() { data.push("serverId",.Str(server)) }
+    if !notice.session.is_empty() { data.push("sessionId",.Str(notice.session.clone())) }
+    if !notice.message.is_empty() { data.push("messageId",.Str(notice.message.clone())) }
+    data.push("sessionName",.Str(notice.name.clone()))
+    data.push("nid",.Str("${ledger.last}"))
+    let payload = std.json.object()
+    payload.push("title",.Str(notice.title.clone()))
+    payload.push("body",.Str(notice.body.clone()))
+    if !notice.phone.is_empty() { payload.push("phoneBody",.Str(notice.phone.clone())) }
+    payload.push("tag",.Str(tag.clone()))
+    payload.push("badge",std.json.Value.from_u64(badge))
+    payload.push("clear",std.json.Value.parse(std.json.encode(push_except(ledger.recent,tag))) ?? return)
+    payload.push("data",data.finish())
+    let batch = push_fanout_guarded(dir,owner.finish(),payload.finish(),current)
+    if batch.result.sent {
+        // The tag of a ready or error notice already names its session.
+        push_record(mut ledger,tag,batch.result.native_sent,if notice.cause.is_empty() && job.kind != "share-answer" { "" } else { notice.session },notice.cause)
+        reserved = push_save_ledger(reserved,ledger) ?? return
+        if batch.result.native_sent {
+            queue.with_mutex { mut q =>
+                if !q.push_badges.contains(tag) {
+                    if q.push_badges.len() >= 500 { q.push_badges = q.push_badges.slice(1,q.push_badges.len()) }
+                    q.push_badges.push(tag.clone())
+                }
+            }
+        }
+    }
+    if batch.result.dropped > 0 || batch.result.sent {
+        let updated = push_cleanup(reserved,web,phones,batch)
+        let wanted = push_wanted(updated)
+        if push_put(dir,updated) {
+            queue.with_mutex { mut q => q.push_wanted = wanted }
+        }
+    }
+}
+
+priv fn push_cleanup(doc: std.json.Value, web: std.json.Value, phones: std.json.Value, batch: PushBatch) -> std.json.Value {
+    let updated = push_merge(doc,web,batch.web,false)
+    push_merge(updated,phones,batch.phones,true)
+}
+
+priv fn push_merge(doc: std.json.Value, active: std.json.Value, kept: std.json.Value, phone: bool) -> std.json.Value {
+    let channel = if phone { "tokensBySession" } else { "subscriptionsBySession" }
+    let other = push_get(doc,if phone { "subscriptionsBySession" } else { "tokensBySession" })
+    let records = push_get(doc,channel)
+    let grants = push_get(doc,"grants")
+    if active is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let id = keys.get(i)
+            records = push_change(records,id,push_get(kept,id))
+            if kept.get_view(id).is_none() && other.get_view(id).is_none() {
+                grants = push_change(grants,id,.Null)
+            }
+        }
+    }
+    push_change(push_change(doc,channel,move records),"grants",move grants)
+}
+
+priv fn push_wanted(doc: std.json.Value) -> bool {
+    push_get(doc,"subscriptionsBySession").len() > 0 || push_get(doc,"tokensBySession").len() > 0
+}
+
+priv fn push_restore(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+    needs { PushDisk, std.sys.Fs, std.os.Libc } {
+    let dir = push_lock(config)
+    if dir < 0 { return }
+    defer PushDisk.unlock(dir)
+    let .Some(doc) = push_load(dir,false) else { return }
+    let wanted = push_wanted(doc)
+    queue.with_mutex { mut q => q.push_wanted = wanted }
+}
+
+priv fn push_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
+    needs { PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocuisecret.Native, ocpairing.Native, ocrepo.Native, std.tasks.Tasks } {
+    if !push_enabled(config) { return }
+    push_restore(config,queue)
+    scope {
+        // Its own task: a slow push service must not delay the open windows.
+        let notices = fork { notice_loop(config,queue,bells) }
+        while !queue.with_mutex({ mut q => q.stopped }) {
+            let next = queue.with_mutex { mut q =>
+                let first = q.push_jobs.get_cloned(0)
+                if first.is_some() { q.push_jobs = q.push_jobs.slice(1,q.push_jobs.len()) }
+                first
+            }
+            if next is .Some(job) {
+                let clients = queue.with_mutex { mut q => queue_list(q.push_clients) }
+                push_job(config,job,clients,queue)
+                continue
+            }
+            bells_rest(bells,.Push,queue.with_mutex({ mut q => q.push_jobs.is_empty() }),50000000)
+        }
+        std.tasks.Task.join_ok<()>(move notices)
+    }
+}

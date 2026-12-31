@@ -9,12 +9,11 @@ export interface ThemeContextValue {
   availableThemes: Theme[];
   customThemeIds: string[];
   setTheme: (themeId: string) => void;
+  customThemesConfirmed?: boolean;
   customThemesLoading: boolean;
   reloadCustomThemes: () => Promise<void>;
   importTheme: (source: ThemeDefinition | ThemePackageSource, options?: { activate?: boolean }) => Promise<Theme>;
   deleteImportedTheme: (themeId: string) => Promise<void>;
-  isSystemPreference: boolean;
-  setSystemPreference: (use: boolean) => void;
   themeMode: ThemeMode;
   setThemeMode: (mode: ThemeMode) => void;
   lightThemeId: string;

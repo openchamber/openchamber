@@ -1,0 +1,88 @@
+namespace server
+
+// PATCH /api/session/{id} reaches Core with a new title, or with the
+// permissions a taken-over subsession keeps. Core would accept any metadata,
+// archive state and permission list here.
+
+priv enum SessionEdit {
+    Title(str),
+    Permissions(std.json.Value),
+}
+
+priv fn session_edit(doc: std.json.Value) -> Option<SessionEdit> {
+    if !doc.is_object() || doc.len() != 1 { return .None }
+    if doc.get_view("title") is .Some(title) { return .Some(.Title((title.as_str()?).clone())) }
+    let rules = doc.get("permissions") ?? return .None
+    if !rules.is_array() { return .None }
+    .Some(.Permissions(rules))
+}
+
+priv fn operator_child(row: std.json.Value) -> bool {
+    let oc = (row.get("metadata") ?? .Null).get("openchamber") ?? .Null
+    field_text(oc,"kind") == "operator-child" &&
+        (!field_text(oc,"parentID").is_empty() || !field_text(oc.get("remoteOwner") ?? .Null,"sessionId").is_empty())
+}
+
+// Only the rules OpenChamber gave the subsession may go, and all of them. The
+// answer is built from Core's own list, so nothing else can be slipped in.
+priv fn released_permissions(row: std.json.Value, wanted: std.json.Value) -> Option<std.json.Value> {
+    if !operator_child(row) { return .None }
+    let kept = fork_rules(row.get("permissions") ?? .Null)?
+    if wanted.len() != kept.len() { return .None }
+    for i in 0..kept.len() {
+        let own = kept.at_view(i)?
+        let asked = wanted.at_view(i)?
+        if asked.len() != own.len() { return .None }
+        for key in ["action","resource","effect"] {
+            if field_text(asked,key) != field_text(own,key) { return .None }
+        }
+    }
+    .Some(move kept)
+}
+
+priv fn session_edit_body(edit: SessionEdit, row: std.json.Value) -> Option<str> {
+    let out = std.json.object()
+    match edit {
+        .Title(title) => out.push("title",.Str(title.clone())),
+        .Permissions(rules) => out.push("permissions",released_permissions(row,rules)?),
+    }
+    .Some(out.finish().encode())
+}
+
+// The metadata half of a takeover: every link to the lead goes at once and the
+// chat opens as the person's own work. Nothing else changes in this request.
+priv fn take_over_patch(oc: std.json.Value, row: std.json.Value) -> bool {
+    if !operator_child(row) { return false }
+    let current = (row.get("metadata") ?? .Null).get("openchamber") ?? .Null
+    let links: Vec<str> = ["kind","parentID","report","remoteOwner","authority"]
+    for key in links {
+        if current.get_view(key).is_some() && (oc.get(key) ?? .Bool(false)) != .Null { return false }
+    }
+    let .Object { keys, values } = oc else { return false }
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        if links.contains(key) {
+            if !values.get(i).is_null() { return false }
+        } else if key != "work" || !opened_work(values.get(i)) { return false }
+    }
+    true
+}
+
+priv fn opened_work(work: std.json.Value) -> bool {
+    if field_text(work,"state") != "open" || ((work.get("openedAt") ?? .Null).as_u64() ?? 0) == 0 { return false }
+    let .Object { keys, values } = work else { return false }
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        if key == "state" || key == "openedAt" { continue }
+        if key == "openedBy" && values.get(i) == .Str("user") { continue }
+        if !values.get(i).is_null() { return false }
+    }
+    true
+}
+
+// Pins, a finished mark, a goal and the metadata half of a takeover belong to
+// the person, at the browser or on a paired device, and to a paired computer.
+priv fn metadata_person(req: http.Request, config: Access) -> bool
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    browser_work(config) && !unread_patch(req) && (req.header("cookie").is_some() || device_request(req, config) || paired_session(req, config))
+}

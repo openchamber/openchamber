@@ -1,0 +1,2 @@
+core.assistPrompt core_assist_prompt call
+core.assistSystem core_assist_system call

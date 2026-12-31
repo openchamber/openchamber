@@ -1,0 +1,111 @@
+namespace ocsearch
+
+pub struct Store {
+    priv path: str
+    pub compaction_skipped: bool = false
+}
+
+pub fn Db.version(db: Db) -> str needs { Native } fails { Error } {
+    if db.scalar("SELECT count(*) FROM sqlite_master WHERE name='meta'")? == 0 { return "" }
+    let rows = db.query("SELECT value FROM meta WHERE key='schema'", [])?
+    defer rows.close()
+    if !rows.next()? { return "" }
+    rows.text(0)?
+}
+
+priv fn Db.schema(db: Db) needs { Native } fails { Error } {
+    db.exec("""
+        CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS sessions(
+            id TEXT PRIMARY KEY, directory TEXT NOT NULL, title TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL DEFAULT 0, revert_id TEXT,
+            user_cursor TEXT, assistant_cursor TEXT, user_anchor TEXT, assistant_anchor TEXT,
+            synced_updated_at INTEGER, archived_at INTEGER, lifecycle_known INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS messages(
+            seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, message_id TEXT NOT NULL,
+            session_id TEXT NOT NULL, role TEXT NOT NULL, created_at INTEGER NOT NULL, text TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS messages_by_session ON messages(session_id,created_at);
+        CREATE INDEX IF NOT EXISTS messages_by_created ON messages(created_at DESC,session_id DESC,id DESC);
+        CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+            text, content='messages', content_rowid='seq', tokenize='trigram'
+        );
+        CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
+            INSERT INTO messages_fts(rowid,text) VALUES(new.seq,new.text);
+        END;
+        CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
+            INSERT INTO messages_fts(messages_fts,rowid,text) VALUES('delete',old.seq,old.text);
+        END;
+        CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE OF text ON messages BEGIN
+            INSERT INTO messages_fts(messages_fts,rowid,text) VALUES('delete',old.seq,old.text);
+            INSERT INTO messages_fts(rowid,text) VALUES(new.seq,new.text);
+        END;
+        """)?
+}
+
+pub fn Store.open(data_dir: str) -> Store needs { Native } fails { Error } {
+    if !ocdirlock.accepted(data_dir) { fail .InvalidParameters }
+    let path = std.path.join(data_dir, "message-search.sqlite")
+    let db = connect(path, 1)?
+    defer db.close()
+    if db.scalar("PRAGMA page_count")? == 0 { db.exec("PRAGMA auto_vacuum=INCREMENTAL")? }
+    db.exec("PRAGMA journal_mode=WAL; BEGIN")?
+    let version = db.version()?
+    let legacy = version == "3" || version == "4"
+    if !legacy && version != "5" {
+        db.exec("""
+            DROP TRIGGER IF EXISTS messages_ai;
+            DROP TRIGGER IF EXISTS messages_ad;
+            DROP TRIGGER IF EXISTS messages_au;
+            DROP TABLE IF EXISTS messages_fts;
+            DROP TABLE IF EXISTS messages;
+            DROP TABLE IF EXISTS sessions;
+            DROP TABLE IF EXISTS meta;
+            """)?
+    }
+    if version == "3" {
+        if db.scalar("SELECT count(*) FROM pragma_table_info('sessions') WHERE name='archived_at'")? == 0 {
+            db.exec("ALTER TABLE sessions ADD COLUMN archived_at INTEGER")?
+        }
+        if db.scalar("SELECT count(*) FROM pragma_table_info('sessions') WHERE name='lifecycle_known'")? == 0 {
+            db.exec("ALTER TABLE sessions ADD COLUMN lifecycle_known INTEGER NOT NULL DEFAULT 0")?
+        }
+    }
+    let missing = db.scalar("SELECT count(*) FROM sqlite_master WHERE name='messages_fts'")? == 0
+    db.schema()?
+    if missing && db.scalar("SELECT EXISTS(SELECT 1 FROM messages)")? != 0 {
+        db.exec("INSERT INTO messages_fts(messages_fts) VALUES('rebuild')")?
+    }
+    let vacuum = false
+    if legacy {
+        vacuum = db.scalar("SELECT EXISTS(SELECT 1 FROM messages WHERE role='reasoning') OR EXISTS(SELECT 1 FROM meta WHERE key='reasoning' AND value='1')")? != 0 || db.scalar("PRAGMA freelist_count")? > 0
+        db.exec("DELETE FROM messages WHERE role='reasoning'; DELETE FROM meta WHERE key='reasoning'")?
+    }
+    if version != "5" { db.exec("INSERT OR REPLACE INTO meta VALUES('schema','5')")? }
+    db.exec("COMMIT")?
+    if vacuum {
+        // The committed index remains usable when compaction runs out of space.
+        db.exec("PRAGMA auto_vacuum=INCREMENTAL; VACUUM") catch {
+            Error.Database => { return Store { path, compaction_skipped: true } },
+            _ => { fail .Database },
+        }
+    }
+    Store { path }
+}
+
+pub fn Store.maintain(store: Store, reclaim: bool) needs { Native } fails { Error } {
+    let db = connect(store.path, 0)?
+    defer db.close()
+    if reclaim {
+        let pages = db.scalar("PRAGMA freelist_count")?
+        if pages >= 1024 {
+            if db.scalar("PRAGMA auto_vacuum")? == 2 {
+                db.exec("PRAGMA incremental_vacuum(8192)")?
+            } else if pages * 4 >= db.scalar("PRAGMA page_count")? {
+                db.exec("PRAGMA auto_vacuum=INCREMENTAL; VACUUM")?
+            }
+        }
+    }
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA optimize")?
+}

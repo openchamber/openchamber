@@ -1,0 +1,130 @@
+namespace ocproxy
+
+// A message carries its attachments inline. The web server streams it without
+// a limit of its own. This one holds it in memory, so it needs one.
+pub const PROMPT_BODY: u64 = 134217728
+
+pub fn writable(path: str) -> bool {
+    if path == "/api/session" { return true }
+    if !path.starts_with("/api/session/") { return false }
+    let segments = path.split("/")
+    segments.len() == 5 && identifier(segments[3], "ses_") &&
+        (segments[4] == "prompt" || segments[4] == "interrupt" || segments[4] == "model")
+}
+
+// Reject duplicate and escaped selector keys before forwarding SDK values.
+// Upstream validates the remaining SDK-specific nested types.
+priv fn fields(mut cursor: std.json.Cursor, allowed: Vec<str>) -> bool fails { std.json.Bad } {
+    let seen: Vec<str> = []
+    while cursor.next_field()? is .Some(field) {
+        let key = std.text.from_utf8_slice(field.key_raw) ?? ""
+        if !allowed.contains(key) || seen.contains(key) { return false }
+        seen.push(key)
+    }
+    cursor.at_end()
+}
+
+priv fn auto_model(model: std.json.Cursor) -> bool fails { std.json.Bad } {
+    model.str_or("providerID", "")? == "openchamber" &&
+        (model.str_or("id", "")? == "auto" || model.str_or("modelID", "")? == "auto")
+}
+
+pub fn auto_selection(body: str) -> bool {
+    let root = std.json.Cursor.new(body)
+    let model = root.field("model") catch { std.json.Bad { .. } => return false }
+    auto_model(model) ?? false
+}
+
+priv fn manual_model(model: std.json.Cursor) -> bool fails { std.json.Bad } {
+    let selectors = std.json.Cursor.new(model.raw()?)
+    fields(mut selectors, ["providerID", "id", "variant"])? &&
+        !model.field("providerID")?.as_str()?.trim().is_empty() &&
+        !model.field("id")?.as_str()?.trim().is_empty() && !auto_model(model)?
+}
+
+priv fn selection_ok(body: str) -> bool fails { std.json.Bad } {
+    let root = std.json.Cursor.new(body)
+    let members = root
+    fields(mut members, ["model"])? && manual_model(root.field("model")?)?
+}
+
+priv fn create_body(directory: str, body: str) -> Option<str> fails { std.json.Bad } {
+    let root = std.json.Cursor.new(body)
+    let members = root
+    if !fields(mut members, ["id", "title", "model", "agent", "metadata", "location", "parentID"])? { return .None }
+    if root.get_field("location")? is .Some(location) {
+        let selectors = std.json.Cursor.new(location.raw()?)
+        if !fields(mut selectors, ["directory"])? || ocdirlock.wire(location.field("directory")?.as_str()?) != directory { return .None }
+    }
+    // Auto belongs to OpenChamber. OpenCode accepts only a concrete model.
+    let result = "{"
+    let source = root
+    while source.next_field()? is .Some(field) {
+        let key = std.text.from_utf8_slice(field.key_raw) ?? ""
+        if key == "location" { continue }
+        if key == "model" {
+            if auto_model(field.value)? { continue }
+            if !manual_model(field.value)? { return .None }
+        }
+        let bytes = field.value.raw()?
+        let raw = std.text.from_utf8_slice(bytes) catch { std.Malformed { .. } => return .None }
+        result.push("\"$key\":$raw,")
+    }
+    result.push("\"location\":{\"directory\":${std.json.encode(directory)}}}")
+    .Some(result)
+}
+
+priv fn prompt_ok(body: str) -> bool fails { std.json.Bad } {
+    let root = std.json.Cursor.new(body)
+    let members = root
+    if !fields(mut members, ["id", "text", "files", "agents", "skills", "metadata", "delivery", "resume"])? {
+        return false
+    }
+    let _ = root.field("text")?.as_str()?
+    if root.opt_str("id")? is .Some(id) {
+        if !identifier(id, "msg_") { return false }
+    }
+    if root.get_field("files")? is .Some(files) {
+        let items = files
+        while items.next_elem()? is .Some(item) {
+            let file = item
+            if !fields(mut file, ["uri", "name"])? || !item.field("uri")?.as_str()?.starts_with("data:") { return false }
+        }
+    }
+    true
+}
+
+/// Send exactly once. Stable message IDs let OpenCode resolve uncertain delivery.
+pub fn post(port: u16, directory: str, move request: Read, body: str) -> Option<Plan> {
+    let Read { path, query, .. } = move request
+    if port == 0 || !ocdirlock.accepted(directory) || !writable(path) ||
+        body.len() > (if path.ends_with("/prompt") { PROMPT_BODY } else { 1048576 }) { return .None }
+    let url = "http://127.0.0.1:$port$path"
+    let payload = ""
+    if path.ends_with("/interrupt") {
+        if !body.is_empty() && body.trim() != "{}" { return .None }
+        payload = body.clone()
+        if !query.is_empty() {
+            if query != "resume=true" && query != "resume=false" { return .None }
+            url.push("?$query")
+        }
+    } else {
+        if !query.is_empty() { return .None }
+        if path == "/api/session" {
+            let .Some(data) = create_body(directory, body) ?? .None else { return .None }
+            payload = data
+        } else if path.ends_with("/model") {
+            if !(selection_ok(body) ?? false) { return .None }
+            payload = body.clone()
+        } else {
+            if !(prompt_ok(body) ?? false) { return .None }
+            payload = body.clone()
+        }
+    }
+    let headers: Vec<Header> = [
+        Header { name: "x-opencode-directory", value: encode_directory(directory, false) },
+        Header { name: "accept", value: "application/json" },
+        Header { name: "accept-encoding", value: "identity" },
+    ]
+    .Some(Plan { url, headers, stream: false, body: payload })
+}

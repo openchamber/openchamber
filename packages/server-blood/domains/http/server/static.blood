@@ -1,0 +1,1545 @@
+/// Safe static file serving, RFC 9110 conditional requests, and single byte ranges.
+///
+/// Covers [[Precondition]], [[ByteRange]], [[ByteRangeResult]], [[SymlinkPolicy]],
+/// [[FileOptions]], [[FileHead]], [[StaticReply]], [[format_date]], [[file_etag]],
+/// [[check_conditions]], [[parse_byte_range]], [[if_range_matches]], [[open_static_file]],
+/// [[StaticReply.close]], [[StaticReply.write_head]], [[StaticReply.into_response]], and
+/// [[serve_file]].
+///
+/// **Security precondition:** `root` must be a trusted directory tree whose directories cannot be
+/// concurrently swapped for symbolic links, junctions, or reparse points by untrusted writers
+/// while serving. This module uses only `std.sys.Fs` (zero `unsafe`, no `std.os.Libc`), which is
+/// path-based and does not yet expose handle-relative traversal (`open_at` with `O_NOFOLLOW` and
+/// `O_DIRECTORY`, or a Windows handle-relative equivalent). Neither [[SymlinkPolicy.Forbid]] nor
+/// [[SymlinkPolicy.WithinRoot]] can defeat concurrent untrusted replacement of an intermediate
+/// directory (or `root` / an ancestor): both `stat_os`/`resolve` and `open_os` resolve paths
+/// separately and can observe a file outside `root` if a directory changes between calls. Closing
+/// that intermediate-directory TOCTOU requires adding handle-relative traversal to `std.sys.Fs` in
+/// a follow-up.
+///
+/// Within a trusted directory tree:
+/// - [[SymlinkPolicy.Forbid]] checks `root` and every intermediate segment with `Fs.stat_os`
+///   (`lstat`), opens the leaf with `OpenHow.ReadNonBlockNoFollow`, checks `Fs.stat_fd` is
+///   `FileKind.File`, and verifies `Stat.file_id()` matches `stat_os` (when available; asymmetric
+///   presence is rejected, and both-absent is best-effort). This rejects static symlinks and
+///   trailing-symlink swaps.
+/// - [[SymlinkPolicy.WithinRoot]] canonicalizes `root` and the candidate with `Fs.resolve`, checks
+///   containment with `std.path.is_under_in` (plus Windows exact-casing or matching directory
+///   `file_id` against per-directory case-sensitive siblings), and then applies the same
+///   `ReadNonBlockNoFollow`, `FileKind.File`, and `Stat.file_id()` verification for static trees.
+namespace http
+
+/// Outcome of evaluating RFC 9110 §13.2.2 request preconditions.
+@derive(std.Eq, std.Show, Copy)
+pub enum Precondition {
+    Proceed,
+    NotModified,
+    PreconditionFailed,
+}
+
+/// Resolved half-open byte interval `[start, end)` within a file (`start < end <= size`).
+@derive(std.Eq, std.Show, Copy)
+pub struct ByteRange {
+    pub start: u64,
+    pub end: u64,
+}
+
+/// Length in bytes of `r` (`r.end - r.start`, or `0` if `r.end <= r.start`).
+@inline
+pub fn ByteRange.len(r: ByteRange) -> u64 {
+    if r.end > r.start { r.end - r.start } else { 0u64 }
+}
+
+/// Result of parsing a `Range` header field against a representation of `size` bytes.
+@derive(std.Eq, std.Show, Copy)
+pub enum ByteRangeResult {
+    None,
+    Satisfied(ByteRange),
+    Unsatisfiable,
+    Ignore,
+}
+
+/// How [[open_static_file]] and [[serve_file]] treat symbolic links inside a trusted `root` tree.
+///
+/// **Hard security precondition:** both variants require `root` to be a trusted directory tree
+/// whose directories cannot be concurrently swapped for symlinks, junctions, or reparse points by
+/// untrusted writers while serving. Because `std.sys.Fs` lacks handle-relative directory opens
+/// (`open_at` + `O_NOFOLLOW` / `O_DIRECTORY`), neither variant prevents an intermediate directory
+/// swap between `stat_os`/`resolve` and `open_os` from reaching a file outside `root`.
+@derive(std.Eq, std.Show, Copy)
+pub enum SymlinkPolicy {
+    /// Rejects symlinks at `root`, every intermediate segment (`stat_os`), and the leaf
+    /// (`OpenHow.ReadNonBlockNoFollow` plus `FileKind.File` and `Stat.file_id()` verification).
+    /// Blocks static symlinks and trailing-symlink swaps, but does not prevent concurrent
+    /// intermediate-directory replacement by untrusted writers.
+    Forbid,
+    /// Follows symlinks whose `Fs.resolve` target stays under the canonical `root`, then opens
+    /// the resolved path with `OpenHow.ReadNonBlockNoFollow` and checks `FileKind.File` and
+    /// `Stat.file_id()` parity. Intended for static trees; does not prevent concurrent
+    /// intermediate-directory replacement by untrusted writers.
+    WithinRoot,
+}
+
+/// Per-call options for [[open_static_file]] and [[serve_file]].
+///
+/// Callers must still uphold the trusted-root precondition documented on [[SymlinkPolicy]]:
+/// `symlinks` restricts static trees (and trailing-symlink swaps) and cannot defeat concurrent
+/// untrusted directory-to-symlink/junction/reparse-point swaps until `std.sys.Fs` adds
+/// handle-relative traversal (`open_at`).
+pub struct FileOptions {
+    /// Default filename served for directories (validated as a single path segment; on Windows,
+    /// colons, trailing `.` or space, and reserved DOS device names are also rejected).
+    pub index: Option<str> = .Some("index.html"),
+    pub cache_control: Option<str> = .None,
+    pub symlinks: SymlinkPolicy = .Forbid,
+    pub redirect_trailing_slash: bool = true,
+    /// Byte ceiling enforced by [[serve_file]] (and forwarded to [[StaticReply.into_response]]) on
+    /// both `GET` and `HEAD`; selections larger than this return `413 Content Too Large`.
+    pub max_buffered_bytes: u64 = 16_777_216u64,
+    pub nosniff: bool = true,
+    pub sniff_content_type: bool = true,
+}
+
+/// Validated metadata and framing for an opened static file (`200` or `206`).
+pub struct FileHead {
+    pub status: u16,
+    pub content_type: str,
+    pub etag: str,
+    pub last_modified: str,
+    pub total_len: u64,
+    pub range: Option<ByteRange>,
+    pub cache_control: Option<str>,
+    pub nosniff: bool,
+    pub is_head: bool,
+}
+
+/// Outcome of [[open_static_file]].
+///
+/// Structurally linear because `File` owns an open `std.os.Fd`; consume it with
+/// [[StaticReply.close]], [[StaticReply.into_response]], or by destructuring `File` and closing
+/// `file` via `std.sys.Fs`.
+pub enum StaticReply {
+    Reply(Response),
+    File { head: FileHead, file: std.os.Fd, offset: u64, len: u64 },
+}
+
+priv const STATIC_NS_PER_SEC: i64 = 1_000_000_000i64
+priv const STATIC_SNIFF_LEN: u64 = 512u64
+priv const STATIC_INIT_CAP: u64 = 65_536u64
+
+@derive(Copy)
+priv enum ParsedRangeNum {
+    Empty,
+    Value(u64),
+    Overflow,
+    Invalid,
+}
+
+@derive(Copy)
+priv struct EtagListState {
+    priv present: bool = false,
+    priv line_count: u64 = 0u64,
+    priv star_count: u64 = 0u64,
+    priv saw_tag: bool = false,
+    priv saw_invalid: bool = false,
+    priv matched: bool = false,
+}
+
+priv enum OpenOutcome {
+    Missing,
+    Redirect(str),
+    Opened { file: std.os.Fd, stat: std.sys.Stat, name: str },
+}
+
+priv enum MountPrefix {
+    None,
+    Valid(Vec<str>),
+    Invalid,
+}
+
+/// Formats `t` as a 29-byte RFC 9110 §5.6.7 IMF-fixdate string (for example
+/// `"Mon, 02 Nov 2026 23:15:04 GMT"`), reusing [[http.date_header]].
+pub fn format_date(t: std.time.Timestamp) -> str {
+    let line: [u8; 37] = http.date_header(t)
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(29u64)
+    out.push_bytes(line[6u64..35u64])
+    std.bytes.Bytes.into_str_lossy(move out)
+}
+
+/// Builds a weak RFC 9110 `ETag` (`W/"<len_hex>-<sec_hex>-<nsec_hex>"`) from file length and
+/// modification timestamp, omitting inode/device numbers. The tag is weak because `len` plus
+/// `mtime` is not a proven strong validator: an in-place same-size replacement within the same
+/// timestamp tick or coarser filesystem granularity can change bytes without changing metadata.
+/// `If-None-Match` (weak comparison) still yields `304 Not Modified`, while `If-Match` and
+/// `If-Range` (strong comparison, RFC 9110 §8.8.3.2, §13.1.1, §13.1.5) reject a weak `file_etag`
+/// (`If-Match` returns `412` unless `*`; `If-Range` falls back to a full `200 OK`). Uses floor
+/// division so pre-1970 negative timestamps format cleanly without unsigned wrap (prefixed with
+/// `-`). Callers needing strong `If-Match` or `If-Range` validation must supply a proven strong
+/// content-digest validator (such as SHA-256) directly to [[check_conditions]] or
+/// [[if_range_matches]].
+pub fn file_etag(len: u64, modified: std.time.Timestamp) -> str {
+    let sec: i64 = std.i64.div_floor(modified.ns, STATIC_NS_PER_SEC)
+    let nsec: u64 = std.i64.rem_floor(modified.ns, STATIC_NS_PER_SEC).to_u64()
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(34u64)
+    out.push_str("W/\"")
+    out.push_hex(len, 0u64, std.enc.Case.Lower)
+    out.push_byte('-')
+    if sec < 0i64 {
+        out.push_byte('-')
+        out.push_hex((0i64 - sec).to_u64(), 0u64, std.enc.Case.Lower)
+    } else {
+        out.push_hex(sec.to_u64(), 0u64, std.enc.Case.Lower)
+    }
+    out.push_byte('-')
+    out.push_hex(nsec, 0u64, std.enc.Case.Lower)
+    out.push_byte('"')
+    try {
+        std.bytes.Bytes.into_str(move out)?
+    } catch {
+        std.Malformed { .. } => "W/\"0-0-0\"",
+    }
+}
+
+@inline
+priv fn is_etagc(c: u8) -> bool {
+    c == 0x21u8 || (c >= 0x23u8 && c <= 0x7Eu8) || c >= 0x80u8
+}
+
+/// Parses one RFC 9110 §8.8.3 `entity-tag` starting at `pos` inside `b[..end]`.
+/// Returns `(weak, opaque_start, opaque_end, next_pos)`.
+priv fn parse_entity_tag(b: [u8], pos: u64, end: u64) -> Option<(bool, u64, u64, u64)> {
+    let i: u64 = pos
+    let weak: bool = false
+    if end - i >= 2u64 && b[i] == 'W' && b[i + 1u64] == '/' {
+        weak = true
+        i += 2u64
+    }
+    if i >= end || b[i] != '"' { return .None }
+    i += 1u64
+    let op_start: u64 = i
+    while i < end && b[i] != '"' {
+        if !is_etagc(b[i]) { return .None }
+        i += 1u64
+    }
+    if i >= end || b[i] != '"' { return .None }
+    .Some((weak, op_start, i, i + 1u64))
+}
+
+priv fn scan_etag_line(
+    b: [u8],
+    v0: u64,
+    v1: u64,
+    cur_bytes: [u8],
+    cur_parsed: Option<(bool, u64, u64)>,
+    strong: bool,
+    mut st: EtagListState,
+) {
+    st.present = true
+    st.line_count += 1u64
+    // RFC 9110 §5.6.1.2: empty list elements are ignored for tag matching while keeping `present`
+    // for precedence (and `line_count` prevents `*` + empty/comma-only lines from acting as `*`).
+    if v1 == v0 { return }
+    if v1 - v0 == 1u64 && b[v0] == '*' {
+        st.star_count += 1u64
+        return
+    }
+    let i: u64 = v0
+    while i < v1 {
+        while i < v1 && (http.is_ows(b[i]) || b[i] == ',') {
+            i += 1u64
+        }
+        if i >= v1 { break }
+        let .Some((w, os, oe, next)) = parse_entity_tag(b, i, v1) else {
+            st.saw_invalid = true
+            return
+        }
+        st.saw_tag = true
+        if cur_parsed is .Some((cw, cos, coe)) {
+            if (!strong || (!w && !cw)) && std.bytes.eq(b[os..oe], cur_bytes[cos..coe]) {
+                st.matched = true
+            }
+        }
+        i = next
+        while i < v1 && http.is_ows(b[i]) {
+            i += 1u64
+        }
+        if i < v1 {
+            if b[i] == ',' {
+                i += 1u64
+            } else {
+                st.saw_invalid = true
+                return
+            }
+        }
+    }
+}
+
+priv fn etag_list_matches(st: EtagListState) -> bool {
+    if st.saw_invalid { return false }
+    if st.star_count > 0u64 {
+        return st.star_count == 1u64 && st.line_count == 1u64 && !st.saw_tag
+    }
+    st.matched
+}
+
+priv fn parse_date_slice(rx: [u8], v0: u64, v1: u64) -> Option<std.time.Timestamp> {
+    let s: str = try {
+        http.text(rx, v0, v1)?
+    } catch {
+        std.Malformed { .. } => return .None,
+    }
+    http.parse_date(s)
+}
+
+/// Evaluates RFC 9110 §13.2.2 conditional request headers against an existing representation's
+/// `modified` timestamp and `etag` across all matching header lines in `req`.
+///
+/// Precedence:
+/// 1. `If-Match` (strong comparison) -> `PreconditionFailed` on mismatch; when present, suppresses
+///    `If-Unmodified-Since`.
+/// 2. `If-Unmodified-Since` (floor-second comparison via [[http.parse_date]]) -> `PreconditionFailed`
+///    when `modified` is strictly newer; malformed or duplicate values are ignored.
+/// 3. `If-None-Match` (weak comparison) -> `NotModified` for `GET`/`HEAD`, `PreconditionFailed`
+///    otherwise; when present, suppresses `If-Modified-Since`.
+/// 4. `If-Modified-Since` (`GET`/`HEAD` only, floor-second comparison) -> `NotModified` when
+///    `modified` is not strictly newer; malformed or duplicate values are ignored.
+pub fn check_conditions(
+    req: WireRequest,
+    rx: [u8],
+    modified: Option<std.time.Timestamp>,
+    etag: Option<str>,
+) -> Precondition {
+    let start: u64 = req.head.headers.off.to_u64()
+    let end: u64 = start + req.head.headers.len.to_u64()
+    if start >= end || end > rx.len() { return .Proceed }
+
+    let cur_str: str = match etag {
+        .Some(ref_s) => ref_s.clone(),
+        .None => "",
+    }
+    let cur_bytes: [u8] = cur_str
+    let cur_parsed: Option<(bool, u64, u64)> = if cur_bytes.len() > 0u64 {
+        match parse_entity_tag(cur_bytes, 0u64, cur_bytes.len()) {
+            .Some((w, os, oe, next)) if next == cur_bytes.len() => .Some((w, os, oe)),
+            _ => .None,
+        }
+    } else {
+        .None
+    }
+
+    let mask: u8 = req.head.header_mask
+    let check_inm: bool = (mask & http.HDR_IF_NONE_MATCH) != 0u8
+    let check_ims: bool = (mask & http.HDR_IF_MODIFIED_SINCE) != 0u8
+    let is_get_head: bool = req.head.method is .Get | .Head
+
+    let im = EtagListState {}
+    let inm = EtagListState {}
+    let ius_count: u64 = 0u64
+    let ius_v0: u64 = 0u64
+    let ius_v1: u64 = 0u64
+    let ims_count: u64 = 0u64
+    let ims_v0: u64 = 0u64
+    let ims_v1: u64 = 0u64
+
+    let at: u64 = start
+    while at < end {
+        let eol: u64 = http.line_end_of(rx, at, end)
+        if eol >= end || end - eol < 2u64 { break }
+        let colon: u64 = http.token_end(rx, at, eol)
+        if colon > at && colon < eol && rx[colon] == 58u8 {
+            let nlen: u64 = colon - at
+            let fch: u8 = rx[at] | 0x20u8
+            if fch == 'i' {
+                if nlen == 8u64 && std.bytes.eq_ignore_ascii_case(rx, at, colon, "if-match") {
+                    let v0: u64 = 0u64
+                    let v1: u64 = 0u64
+                    trim_ows(rx, colon + 1u64, eol, mut v0, mut v1)
+                    scan_etag_line(rx, v0, v1, cur_bytes, cur_parsed, true, mut im)
+                } else if nlen == 19u64 && std.bytes.eq_ignore_ascii_case(rx, at, colon, "if-unmodified-since") {
+                    if ius_count == 0u64 {
+                        trim_ows(rx, colon + 1u64, eol, mut ius_v0, mut ius_v1)
+                    }
+                    ius_count += 1u64
+                } else if check_inm && nlen == 13u64 && std.bytes.eq_ignore_ascii_case(rx, at, colon, "if-none-match") {
+                    let v0: u64 = 0u64
+                    let v1: u64 = 0u64
+                    trim_ows(rx, colon + 1u64, eol, mut v0, mut v1)
+                    scan_etag_line(rx, v0, v1, cur_bytes, cur_parsed, false, mut inm)
+                } else if check_ims && is_get_head && nlen == 17u64 && std.bytes.eq_ignore_ascii_case(rx, at, colon, "if-modified-since") {
+                    if ims_count == 0u64 {
+                        trim_ows(rx, colon + 1u64, eol, mut ims_v0, mut ims_v1)
+                    }
+                    ims_count += 1u64
+                }
+            }
+        }
+        at = eol + 2u64
+    }
+
+    if im.present {
+        if !etag_list_matches(im) { return .PreconditionFailed }
+    } else if ius_count == 1u64 {
+        if modified is .Some(mod_ts) {
+            if parse_date_slice(rx, ius_v0, ius_v1) is .Some(ius_ts) {
+                let mod_sec: i64 = std.i64.div_floor(mod_ts.ns, STATIC_NS_PER_SEC)
+                let ius_sec: i64 = std.i64.div_floor(ius_ts.ns, STATIC_NS_PER_SEC)
+                if mod_sec > ius_sec { return .PreconditionFailed }
+            }
+        }
+    }
+
+    if inm.present {
+        if etag_list_matches(inm) {
+            return if is_get_head { .NotModified } else { .PreconditionFailed }
+        }
+    } else if is_get_head && ims_count == 1u64 {
+        if modified is .Some(mod_ts) {
+            if parse_date_slice(rx, ims_v0, ims_v1) is .Some(ims_ts) {
+                let mod_sec: i64 = std.i64.div_floor(mod_ts.ns, STATIC_NS_PER_SEC)
+                let ims_sec: i64 = std.i64.div_floor(ims_ts.ns, STATIC_NS_PER_SEC)
+                if mod_sec <= ims_sec { return .NotModified }
+            }
+        }
+    }
+
+    .Proceed
+}
+
+priv fn parse_range_num(s: str) -> ParsedRangeNum {
+    let b: [u8] = s
+    let n: u64 = b.len()
+    if n == 0u64 { return .Empty }
+    for i in 0u64..n {
+        if b[i] < '0' || b[i] > '9' { return .Invalid }
+    }
+    try {
+        .Value(std.num.parse_u64(s)?)
+    } catch {
+        std.Overflow { .. } => .Overflow,
+        std.Malformed { .. } => .Invalid,
+    }
+}
+
+priv fn compare_decimal_digits(a: str, b: str) -> Ordering {
+    let ab: [u8] = a
+    let bb: [u8] = b
+    let ai: u64 = 0u64
+    while ai < ab.len() && ab[ai] == '0' { ai += 1u64 }
+    let bi: u64 = 0u64
+    while bi < bb.len() && bb[bi] == '0' { bi += 1u64 }
+    let alen: u64 = ab.len() - ai
+    let blen: u64 = bb.len() - bi
+    if alen < blen { return .Less }
+    if alen > blen { return .Greater }
+    std.bytes.cmp(ab[ai..ab.len()], bb[bi..bb.len()])
+}
+
+/// Parses a single RFC 9110 §14.1.2 `bytes=` range specifier against a resource of `size` bytes.
+///
+/// Never traps on overflow. Returns `.None` for an empty header, `.Ignore` for unknown units,
+/// malformed syntax, inverted bounds (`last < first`), or any comma-containing header (including
+/// multi-range headers and trailing commas; per RFC 9110 §14.2 ignoring `Range` yields `200 OK`),
+/// `.Unsatisfiable` for valid but out-of-bounds ranges (including `-0`, `first >= size`,
+/// overflowing `first`, and any valid range against `size == 0`), and `.Satisfied` with a
+/// half-open `[start, end)` interval otherwise (clamping `last >= size` to `size - 1`).
+pub fn parse_byte_range(header: str, size: u64) -> ByteRangeResult {
+    let hb: [u8] = header
+    let v0: u64 = 0u64
+    let v1: u64 = 0u64
+    trim_ows(hb, 0u64, hb.len(), mut v0, mut v1)
+    if v0 == v1 { return .None }
+    if v1 - v0 < 6u64 || !std.bytes.eq_ignore_ascii_case(hb, v0, v0 + 6u64, "bytes=") {
+        return .Ignore
+    }
+    let spec_start: u64 = v0 + 6u64
+    if spec_start >= v1 { return .Ignore }
+    if std.bytes.find_byte(hb, spec_start, v1, ',') < v1 {
+        return .Ignore
+    }
+    let dash: u64 = std.bytes.find_byte(hb, spec_start, v1, '-')
+    if dash >= v1 { return .Ignore }
+    let left: str = header[spec_start..dash]
+    let right: str = header[dash + 1u64..v1]
+    let lp: ParsedRangeNum = parse_range_num(left)
+    let rp: ParsedRangeNum = parse_range_num(right)
+
+    match lp {
+        .Invalid => .Ignore,
+        .Empty => match rp {
+            .Empty | .Invalid => .Ignore,
+            .Value(n) => {
+                if n == 0u64 || size == 0u64 {
+                    .Unsatisfiable
+                } else if n >= size {
+                    .Satisfied(ByteRange { start: 0u64, end: size })
+                } else {
+                    .Satisfied(ByteRange { start: size - n, end: size })
+                }
+            },
+            .Overflow => {
+                if size == 0u64 {
+                    .Unsatisfiable
+                } else {
+                    .Satisfied(ByteRange { start: 0u64, end: size })
+                }
+            },
+        },
+        .Overflow => match rp {
+            .Invalid => .Ignore,
+            .Empty => .Unsatisfiable,
+            .Value(_) => .Ignore,
+            .Overflow => match compare_decimal_digits(right, left) {
+                .Less => .Ignore,
+                .Equal | .Greater => .Unsatisfiable,
+            },
+        },
+        .Value(a) => match rp {
+            .Invalid => .Ignore,
+            .Empty => {
+                if a >= size {
+                    .Unsatisfiable
+                } else {
+                    .Satisfied(ByteRange { start: a, end: size })
+                }
+            },
+            .Overflow => {
+                if a >= size {
+                    .Unsatisfiable
+                } else {
+                    .Satisfied(ByteRange { start: a, end: size })
+                }
+            },
+            .Value(b) => {
+                if b < a {
+                    .Ignore
+                } else if a >= size {
+                    .Unsatisfiable
+                } else {
+                    let end: u64 = if b >= size - 1u64 { size } else { b + 1u64 }
+                    .Satisfied(ByteRange { start: a, end })
+                }
+            },
+        },
+    }
+}
+
+/// Evaluates an RFC 9110 §13.1.5 `If-Range` header against `etag` (ignoring `modified`).
+///
+/// Accepts only a strong `ETag` match where both `header` and `etag` are valid strong entity-tags
+/// (weak `W/` rejected on either side, no trailing bytes) with identical opaque-tag bytes.
+/// Because [[file_etag]] emits weak tags (`W/"..."`), [[open_static_file]] declines `If-Range` and
+/// serves a full `200 OK`; direct callers passing a proven strong entity-tag (such as a content
+/// digest) still match.
+///
+/// HTTP-date `If-Range` values always return `false`: under RFC 9110 §8.8.2.2 and §13.1.5, an
+/// origin server may only treat `Last-Modified` as a strong validator when it can guarantee the
+/// representation did not change more than once within the second covered by that timestamp (not
+/// merely by comparing `Last-Modified` against a later wall-clock `Date`, since a file fetched at
+/// `12:00:00.100` and replaced at `12:00:00.900` shares the same second even when resumed at
+/// `12:00:05`). Filesystem metadata alone cannot establish that guarantee.
+pub fn if_range_matches(header: str, modified: Option<std.time.Timestamp>, etag: Option<str>) -> bool {
+    let _ = modified
+    let hb: [u8] = header
+    let v0: u64 = 0u64
+    let v1: u64 = 0u64
+    trim_ows(hb, 0u64, hb.len(), mut v0, mut v1)
+    if v0 == v1 { return false }
+    let first: u8 = hb[v0]
+    if first == '"' || (v1 - v0 >= 2u64 && first == 'W' && hb[v0 + 1u64] == '/') {
+        let .Some((w, os, oe, next)) = parse_entity_tag(hb, v0, v1) else { return false }
+        if w || next != v1 { return false }
+        let .Some(cur) = etag else { return false }
+        let cb: [u8] = cur
+        let .Some((cw, cos, coe, cnext)) = parse_entity_tag(cb, 0u64, cb.len()) else { return false }
+        !cw && cnext == cb.len() && std.bytes.eq(hb[os..oe], cb[cos..coe])
+    } else {
+        false
+    }
+}
+
+/// Whether `b` names a reserved Windows DOS device (`CON`, `PRN`, `AUX`, `NUL`, `COM0`..`COM9`,
+/// `LPT0`..`LPT9`, ASCII case-insensitive), either bare or before the first `.` or space.
+priv fn is_win_reserved_device_name(b: [u8]) -> bool {
+    let n: u64 = b.len()
+    let stem_end: u64 = 0u64
+    while stem_end < n && b[stem_end] != '.' && b[stem_end] != ' ' {
+        stem_end += 1u64
+    }
+    if stem_end == 3u64 {
+        std.bytes.eq_ignore_ascii_case(b, 0u64, 3u64, "con")
+            || std.bytes.eq_ignore_ascii_case(b, 0u64, 3u64, "prn")
+            || std.bytes.eq_ignore_ascii_case(b, 0u64, 3u64, "aux")
+            || std.bytes.eq_ignore_ascii_case(b, 0u64, 3u64, "nul")
+    } else if stem_end == 4u64 {
+        let d: u8 = b[3u64]
+        d >= '0' && d <= '9'
+            && (std.bytes.eq_ignore_ascii_case(b, 0u64, 3u64, "com")
+                || std.bytes.eq_ignore_ascii_case(b, 0u64, 3u64, "lpt"))
+    } else {
+        false
+    }
+}
+
+/// Validates one decoded path component (or `FileOptions.index`) under `flavor`.
+/// On Windows, also rejects `:` (ADS), trailing `.` or space (stripped by non-verbatim Win32
+/// paths below the 248-unit threshold), and reserved DOS device names.
+priv fn valid_single_segment_in(name: str, check_drive: bool, flavor: std.path.PathFlavor) -> bool {
+    let b: [u8] = name
+    let n: u64 = b.len()
+    if n == 0u64 { return false }
+    if name == "." || name == ".." { return false }
+    for i in 0u64..n {
+        let c: u8 = b[i]
+        if c < 0x20u8 || c == 0x7Fu8 || c == '/' || c == '\\' {
+            return false
+        }
+    }
+    if std.path.has_win_prefix(name) { return false }
+    if check_drive && n >= 2u64 && b[1u64] == ':' { return false }
+    if flavor is .Windows {
+        if std.bytes.find_byte(b, 0u64, n, ':') < n {
+            return false
+        }
+        let last: u8 = b[n - 1u64]
+        if last == '.' || last == ' ' {
+            return false
+        }
+        if is_win_reserved_device_name(b) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn valid_single_segment(name: str, check_drive: bool) -> bool {
+    valid_single_segment_in(name, check_drive, std.path.host_flavor())
+}
+
+/// Parses `raw_path` into decoded segments for `flavor`, returning
+/// `(segs, had_trailing_slash, requires_dir)`. `requires_dir` is `true` when `raw_path` ends with
+/// `/` or a terminal `.` segment (e.g. `/file.txt/.` or `/file.txt/%2e`), rejecting regular
+/// files addressed as directories.
+priv fn parse_rel_segments_in(raw_path: str, flavor: std.path.PathFlavor) -> Option<(Vec<str>, bool, bool)> {
+    let rb: [u8] = raw_path
+    let n: u64 = rb.len()
+    for i in 0u64..n {
+        let c: u8 = rb[i]
+        if c < 0x20u8 || c == 0x7Fu8 || c == '\\' || c == '?' || c == '#' {
+            return .None
+        }
+    }
+    let had_trailing_slash: bool = n > 0u64 && rb[n - 1u64] == '/'
+    let ended_with_dot: bool = false
+    let segs: Vec<str> = []
+    let i: u64 = 0u64
+    while i < n {
+        let slash: u64 = std.bytes.find_byte(rb, i, n, '/')
+        if slash > i {
+            let raw_seg: str = raw_path[i..slash]
+            let decoded: str = ""
+            try {
+                std.url.decode_segment(raw_seg, mut decoded)?
+            } catch {
+                std.Malformed { .. } => return .None,
+            }
+            if decoded == "." {
+                ended_with_dot = true
+            } else if decoded.len() > 0u64 {
+                if !valid_single_segment_in(decoded, segs.is_empty(), flavor) {
+                    return .None
+                }
+                ended_with_dot = false
+                segs.push(move decoded)
+            }
+        }
+        i = if slash < n { slash + 1u64 } else { n }
+    }
+    .Some((move segs, had_trailing_slash, had_trailing_slash || ended_with_dot))
+}
+
+priv fn parse_rel_segments(raw_path: str) -> Option<(Vec<str>, bool, bool)> {
+    parse_rel_segments_in(raw_path, std.path.host_flavor())
+}
+
+/// Parses a URL mount prefix into decoded segments without filesystem drive-letter restrictions
+/// (so legitimate URL segments like `a:b` stay intact and get percent-encoded in `Location`).
+priv fn parse_url_prefix_segments(prefix: str) -> Option<Vec<str>> {
+    let rb: [u8] = prefix
+    let n: u64 = rb.len()
+    for i in 0u64..n {
+        let c: u8 = rb[i]
+        if c < 0x20u8 || c == 0x7Fu8 || c == '\\' || c == '?' || c == '#' {
+            return .None
+        }
+    }
+    let segs: Vec<str> = []
+    let i: u64 = 0u64
+    while i < n {
+        let slash: u64 = std.bytes.find_byte(rb, i, n, '/')
+        if slash > i {
+            let decoded: str = ""
+            try {
+                std.url.decode_segment(prefix[i..slash], mut decoded)?
+            } catch {
+                std.Malformed { .. } => return .None,
+            }
+            if decoded == ".." { return .None }
+            if decoded.len() > 0u64 && decoded != "." {
+                let db: [u8] = decoded
+                for j in 0u64..db.len() {
+                    let c: u8 = db[j]
+                    if c < 0x20u8 || c == 0x7Fu8 || c == '/' || c == '\\' {
+                        return .None
+                    }
+                }
+                segs.push(move decoded)
+            }
+        }
+        i = if slash < n { slash + 1u64 } else { n }
+    }
+    .Some(move segs)
+}
+
+priv fn extract_mount_prefix(req: Request, raw_path: str) -> MountPrefix {
+    let req_bytes: [u8] = req.path()
+    let rb: [u8] = raw_path
+    if rb.len() == 0u64 {
+        if req_bytes.len() == 0u64 || req_bytes[req_bytes.len() - 1u64] == '/' {
+            return .None
+        }
+        let full: str = try {
+            http.text(req_bytes, 0u64, req_bytes.len())?
+        } catch {
+            std.Malformed { .. } => return .Invalid,
+        }
+        return match parse_url_prefix_segments(full) {
+            .Some(psegs) => if psegs.is_empty() { .None } else { .Valid(move psegs) },
+            .None => .Invalid,
+        }
+    }
+    if req_bytes.len() <= rb.len() { return .None }
+    let split_at: u64 = req_bytes.len() - rb.len()
+    if !std.bytes.eq(req_bytes[split_at..req_bytes.len()], rb) { return .None }
+    if rb[0u64] != '/' && req_bytes[split_at - 1u64] != '/' { return .None }
+    let prefix: str = try {
+        http.text(req_bytes, 0u64, split_at)?
+    } catch {
+        std.Malformed { .. } => return .Invalid,
+    }
+    match parse_url_prefix_segments(prefix) {
+        .Some(psegs) => .Valid(move psegs),
+        .None => .Invalid,
+    }
+}
+
+priv fn redirect_outcome(mount_prefix: MountPrefix, segs: [str], query: [u8]) -> OpenOutcome {
+    let loc: str = "/"
+    match mount_prefix {
+        .Invalid => return .Missing,
+        .None => {},
+        .Valid(psegs) => {
+            for seg in psegs {
+                std.url.encode_component(mut loc, seg)
+                loc.push("/")
+            }
+        },
+    }
+    for seg in segs {
+        std.url.encode_component(mut loc, seg)
+        loc.push("/")
+    }
+    if query.len() > 0u64 && http.field_value_end(query, 0u64, query.len()) == query.len() {
+        let qstr: Option<str> = try {
+            .Some(http.text(query, 0u64, query.len())?)
+        } catch {
+            std.Malformed { .. } => .None,
+        }
+        if qstr is .Some(q) {
+            loc.push("?")
+            loc.push(q)
+        }
+    }
+    .Redirect(loc)
+}
+
+priv fn is_nonempty_header_value(v: str) -> bool {
+    let n: u64 = v.len()
+    if n == 0u64 || http.field_value_end(v, 0u64, n) != n { return false }
+    let vb: [u8] = v
+    let v0: u64 = 0u64
+    let v1: u64 = 0u64
+    trim_ows(vb, 0u64, n, mut v0, mut v1)
+    v0 < v1
+}
+
+priv fn clean_header_value(raw: Option<str>) -> Option<str> {
+    match raw {
+        .Some(v) => if is_nonempty_header_value(v) { .Some(v.clone()) } else { .None },
+        .None => .None,
+    }
+}
+
+priv fn clean_content_type(raw: str) -> str {
+    if is_nonempty_header_value(raw) { raw.clone() } else { "application/octet-stream" }
+}
+
+priv fn win_trimmed_prefix_len(b: [u8]) -> (bool, u64) {
+    let wp: std.path.WinPrefix = std.path.parse_win_prefix(b)
+    (std.path.win_kind_seps_literal(wp.kind), std.path.win_trim_end(b, wp))
+}
+
+priv fn trim_root_os_in(root: std.path.OsPath, flavor: std.path.PathFlavor) -> std.path.OsPath {
+    let b: [u8] = root.view_of()
+    let end: u64 = b.len()
+    let is_win: bool = flavor is .Windows
+    let wp: std.path.WinPrefix = std.path.parse_win_prefix(b)
+    let verbatim: bool = is_win && std.path.win_kind_seps_literal(wp.kind)
+    let floor: u64 = if is_win {
+        wp.root_end
+    } else if end >= 1u64 && b[0u64] == '/' {
+        1u64
+    } else {
+        0u64
+    }
+    while end > floor {
+        let last: u8 = b[end - 1u64]
+        let is_sep: bool = if is_win { last == '\\' || (!verbatim && last == '/') } else { last == '/' }
+        if is_sep {
+            end -= 1u64
+        } else if !verbatim && last == '.' && end >= 2u64 {
+            let prev: u8 = b[end - 2u64]
+            let prev_sep: bool = if is_win { prev == '\\' || (!verbatim && prev == '/') } else { prev == '/' }
+            if prev_sep {
+                end = if end - 2u64 < floor { floor } else { end - 2u64 }
+            } else {
+                break
+            }
+        } else {
+            break
+        }
+    }
+    if end == b.len() {
+        root.clone()
+    } else {
+        std.path.OsPath.from_bytes(b[0u64..end])
+    }
+}
+
+priv fn trim_root_os(root: std.path.OsPath) -> std.path.OsPath {
+    trim_root_os_in(root, std.path.host_flavor())
+}
+
+priv fn file_ids_compatible(a: std.sys.Stat, b: std.sys.Stat) -> bool {
+    match (a.file_id(), b.file_id()) {
+        (.Some(aid), .Some(bid)) => aid == bid,
+        (.None, .None) => true,
+        _ => false,
+    }
+}
+
+priv fn open_regular_verified(path: std.path.OsPath, pre_st: std.sys.Stat) -> Option<(std.os.Fd, std.sys.Stat)> needs { std.sys.Fs } {
+    if !(pre_st.kind is .File) { return .None }
+    let .Some((file, fd_st)) = open_regular_nofollow(path) else { return .None }
+    if !file_ids_compatible(pre_st, fd_st) {
+        std.sys.Fs.close_quiet(move file)
+        return .None
+    }
+    .Some((move file, fd_st))
+}
+
+priv fn open_forbid_file(path: std.path.OsPath) -> Option<(std.os.Fd, std.sys.Stat)> needs { std.sys.Fs } {
+    let st: std.sys.Stat = try {
+        std.sys.Fs.stat_os(path)?
+    } catch {
+        std.sys.IoError { .. } => return .None,
+    }
+    open_regular_verified(path, st)
+}
+
+priv fn open_regular_nofollow(path: std.path.OsPath) -> Option<(std.os.Fd, std.sys.Stat)> needs { std.sys.Fs } {
+    let fd: std.os.Fd = try {
+        std.sys.Fs.open_os(path, std.sys.OpenHow.ReadNonBlockNoFollow)?
+    } catch {
+        std.sys.IoError { .. } => return .None,
+    }
+    let st: std.sys.Stat = try {
+        std.sys.Fs.stat_fd(fd)?
+    } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Fs.close_quiet(move fd)
+            return .None
+        },
+    }
+    if !(st.kind is .File) {
+        std.sys.Fs.close_quiet(move fd)
+        return .None
+    }
+    .Some((move fd, st))
+}
+
+priv fn open_forbid(
+    root: std.path.OsPath,
+    mount_prefix: MountPrefix,
+    segs: [str],
+    query: [u8],
+    had_trailing_slash: bool,
+    requires_dir: bool,
+    index: Option<str>,
+    redirect_trailing_slash: bool,
+) -> OpenOutcome needs { std.sys.Fs } {
+    let root_clean: std.path.OsPath = trim_root_os(root)
+    let root_st: std.sys.Stat = try {
+        std.sys.Fs.stat_os(root_clean)?
+    } catch {
+        std.sys.IoError { .. } => return .Missing,
+    }
+    if !(root_st.kind is .Dir) { return .Missing }
+
+    if segs.len() == 0u64 {
+        let .Some(idx) = index else { return .Missing }
+        if !valid_single_segment(idx, true) { return .Missing }
+        let idx_path: std.path.OsPath = root_clean.join_str(idx)
+        let .Some((file, stat)) = open_forbid_file(idx_path) else { return .Missing }
+        if !had_trailing_slash && redirect_trailing_slash && !(mount_prefix is .None) {
+            std.sys.Fs.close_quiet(move file)
+            return redirect_outcome(mount_prefix, segs, query)
+        }
+        return .Opened { file, stat, name: idx.clone() }
+    }
+
+    let cur: std.path.OsPath = root_clean
+    let last_idx: u64 = segs.len() - 1u64
+    for i in 0u64..last_idx {
+        cur = cur.join_str(segs[i])
+        let st: std.sys.Stat = try {
+            std.sys.Fs.stat_os(cur)?
+        } catch {
+            std.sys.IoError { .. } => return .Missing,
+        }
+        if !(st.kind is .Dir) { return .Missing }
+    }
+
+    let leaf_name: str = segs[last_idx].clone()
+    let leaf_path: std.path.OsPath = cur.join_str(leaf_name)
+    let leaf_st: std.sys.Stat = try {
+        std.sys.Fs.stat_os(leaf_path)?
+    } catch {
+        std.sys.IoError { .. } => return .Missing,
+    }
+
+    match leaf_st.kind {
+        .Dir => {
+            let .Some(idx) = index else { return .Missing }
+            if !valid_single_segment(idx, true) { return .Missing }
+            let idx_path: std.path.OsPath = leaf_path.join_str(idx)
+            let .Some((file, stat)) = open_forbid_file(idx_path) else { return .Missing }
+            if !had_trailing_slash && redirect_trailing_slash {
+                std.sys.Fs.close_quiet(move file)
+                redirect_outcome(mount_prefix, segs, query)
+            } else {
+                .Opened { file, stat, name: idx.clone() }
+            }
+        },
+        .File => {
+            if requires_dir { return .Missing }
+            match open_regular_verified(leaf_path, leaf_st) {
+                .Some((file, stat)) => .Opened { file, stat, name: leaf_name },
+                .None => .Missing,
+            }
+        },
+        .Symlink | .Other => .Missing,
+    }
+}
+
+priv fn open_verified_resolved(resolved: str) -> Option<(std.os.Fd, std.sys.Stat)> needs { std.sys.Fs } {
+    open_forbid_file(std.path.OsPath.from_str(resolved))
+}
+
+/// On Windows, `is_under_in` folds ASCII case; verify that the matched root prefix is either
+/// byte-identical (up to separator flavor) or refers to the same directory `file_id` so
+/// per-directory case sensitivity cannot escape to a case-distinct sibling directory.
+priv fn win_prefix_matches_root(resolved: str, root_real: str, root_st: std.sys.Stat) -> bool needs { std.sys.Fs } {
+    let rb: [u8] = root_real
+    let (verbatim, rlen): (bool, u64) = win_trimmed_prefix_len(rb)
+    let pb: [u8] = resolved
+    if pb.len() < rlen { return false }
+    let exact: bool = for i in 0u64..rlen {
+        let a: u8 = if !verbatim && rb[i] == '/' { '\\' } else { rb[i] }
+        let b: u8 = if !verbatim && pb[i] == '/' { '\\' } else { pb[i] }
+        if a != b { break false }
+    } else {
+        true
+    }
+    if exact { return true }
+    let .Some(rid) = root_st.file_id() else { return false }
+    let pst: std.sys.Stat = try {
+        std.sys.Fs.stat_os(std.path.OsPath.from_bytes(pb[0u64..rlen]))?
+    } catch {
+        std.sys.IoError { .. } => return false,
+    }
+    match pst.file_id() {
+        .Some(pid) => (pst.kind is .Dir) && pid == rid,
+        .None => false,
+    }
+}
+
+priv fn is_strictly_under_root(
+    flavor: std.path.PathFlavor,
+    resolved: str,
+    root_real: str,
+    root_st: std.sys.Stat,
+) -> bool needs { std.sys.Fs } {
+    if !std.path.is_under_in(flavor, resolved, root_real) { return false }
+    if flavor is .Windows {
+        win_prefix_matches_root(resolved, root_real, root_st)
+    } else {
+        true
+    }
+}
+
+priv fn open_within_root(
+    root: std.path.OsPath,
+    mount_prefix: MountPrefix,
+    segs: [str],
+    query: [u8],
+    had_trailing_slash: bool,
+    requires_dir: bool,
+    index: Option<str>,
+    redirect_trailing_slash: bool,
+) -> OpenOutcome needs { std.sys.Fs } {
+    let root_str: str = try {
+        root.to_str()?
+    } catch {
+        std.Malformed { .. } => return .Missing,
+    }
+    let root_real: str = try {
+        std.sys.Fs.resolve(root_str)?
+    } catch {
+        std.sys.IoError { .. } => return .Missing,
+    }
+    let root_st: std.sys.Stat = try {
+        std.sys.Fs.stat_os(std.path.OsPath.from_str(root_real))?
+    } catch {
+        std.sys.IoError { .. } => return .Missing,
+    }
+    if !(root_st.kind is .Dir) { return .Missing }
+
+    let flavor: std.path.PathFlavor = std.path.host_flavor()
+    let target_dir: str = ""
+    let is_dir: bool = false
+
+    if segs.len() == 0u64 {
+        target_dir = root_real.clone()
+        is_dir = true
+    } else {
+        let cand: str = root_real.clone()
+        for seg in segs {
+            cand = std.path.join_in(flavor, cand, seg)
+        }
+        let resolved: str = try {
+            std.sys.Fs.resolve(cand)?
+        } catch {
+            std.sys.IoError { .. } => return .Missing,
+        }
+        let under: bool = is_strictly_under_root(flavor, resolved, root_real, root_st)
+        let is_same_root: bool = resolved == root_real
+        if !under && !is_same_root { return .Missing }
+        let st: std.sys.Stat = try {
+            std.sys.Fs.stat_os(std.path.OsPath.from_str(resolved))?
+        } catch {
+            std.sys.IoError { .. } => return .Missing,
+        }
+        match st.kind {
+            .Dir => {
+                target_dir = resolved
+                is_dir = true
+            },
+            .File => {
+                if !under || requires_dir { return .Missing }
+                let leaf_name: str = segs[segs.len() - 1u64].clone()
+                return match open_verified_resolved(resolved) {
+                    .Some((file, stat)) => .Opened { file, stat, name: leaf_name },
+                    .None => .Missing,
+                }
+            },
+            .Symlink | .Other => return .Missing,
+        }
+    }
+
+    if !is_dir { return .Missing }
+    let .Some(idx) = index else { return .Missing }
+    if !valid_single_segment(idx, true) { return .Missing }
+    let idx_cand: str = std.path.join_in(flavor, target_dir, idx)
+    let idx_real: str = try {
+        std.sys.Fs.resolve(idx_cand)?
+    } catch {
+        std.sys.IoError { .. } => return .Missing,
+    }
+    if !is_strictly_under_root(flavor, idx_real, root_real, root_st) { return .Missing }
+    let .Some((file, stat)) = open_verified_resolved(idx_real) else { return .Missing }
+    if !had_trailing_slash && redirect_trailing_slash && (segs.len() > 0u64 || !(mount_prefix is .None)) {
+        std.sys.Fs.close_quiet(move file)
+        redirect_outcome(mount_prefix, segs, query)
+    } else {
+        .Opened { file, stat, name: idx.clone() }
+    }
+}
+
+/// Finds the OWS-trimmed UTF-8 value of `name` (ASCII case-insensitive) and stores the total
+/// matching header-line count in `count`. Returns `.Some(v)` only when `count == 1` and the
+/// value is valid UTF-8.
+priv fn find_single_header(head: RequestHead, rx: [u8], name: str, mut count: u64) -> Option<str> {
+    count = 0u64
+    let start: u64 = head.headers.off.to_u64()
+    let end: u64 = start + head.headers.len.to_u64()
+    if start >= end || end > rx.len() { return .None }
+    let v0: u64 = 0u64
+    let v1: u64 = 0u64
+    let at: u64 = start
+    let want_len: u64 = name.len()
+    while at < end {
+        let eol: u64 = http.line_end_of(rx, at, end)
+        if eol >= end || end - eol < 2u64 { break }
+        let colon: u64 = http.token_end(rx, at, eol)
+        if colon > at && colon < eol && rx[colon] == 58u8 && colon - at == want_len
+            && std.bytes.eq_ignore_ascii_case(rx, at, colon, name) {
+            if count == 0u64 {
+                trim_ows(rx, colon + 1u64, eol, mut v0, mut v1)
+            }
+            count += 1u64
+        }
+        at = eol + 2u64
+    }
+    if count != 1u64 { return .None }
+    let s: str = try {
+        http.text(rx, v0, v1)?
+    } catch {
+        std.Malformed { .. } => return .None,
+    }
+    .Some(s)
+}
+
+/// Reads up to `STATIC_SNIFF_LEN + 1` (513) bytes so `std.mime.sniff` observes `len > 512` when
+/// a file extends past the 512-byte inspection window (preserving truncated-UTF-8 tolerance).
+/// Returns `.None` on I/O error, oversized read, or unexpected EOF (file shrank mid-request).
+priv fn read_sniff_prefix(file: std.os.Fd, total_len: u64) -> Option<std.bytes.Bytes> needs { std.sys.Fs } {
+    let cap: u64 = STATIC_SNIFF_LEN + 1u64
+    let want: u64 = if total_len < cap { total_len } else { cap }
+    let buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(want)
+    let got: u64 = 0u64
+    while got < want {
+        let n: u64 = try {
+            std.sys.Fs.read_at(file, got, want - got, mut buf)?
+        } catch {
+            std.sys.IoError { .. } => return .None,
+        }
+        if n == 0u64 || n > want - got { return .None }
+        got += n
+    }
+    .Some(move buf)
+}
+
+@inline
+priv fn has_utf16_bom(bytes: [u8]) -> bool {
+    bytes.len() >= 2u64
+        && ((bytes[0u64] == 0xFEu8 && bytes[1u64] == 0xFFu8)
+            || (bytes[0u64] == 0xFFu8 && bytes[1u64] == 0xFEu8))
+}
+
+priv fn with_utf8_charset(bare: str) -> str {
+    if bare.starts_with("text/") && !bare.contains(";") {
+        let out: str = std.text.with_capacity(bare.len() + 15u64)
+        out.push(bare)
+        out.push("; charset=utf-8")
+        out
+    } else {
+        bare
+    }
+}
+
+priv fn head_sized_copy(move res: Response) -> Response {
+    let Response { status, content_type, headers, body } = move res
+    let n: u64 = body.len()
+    let head_body: Body = if n > 0u64 { Body.SizedEmpty(n) } else { Body.Empty }
+    Response { status, content_type, headers, body: head_body }
+}
+
+priv fn plain_status_reply(status: u16, is_head: bool) -> Response {
+    let res: Response = Response.status(status)
+    if is_head { head_sized_copy(move res) } else { res }
+}
+
+/// Resolves and opens `raw_path` beneath `root` for `req`, returning either a ready-to-send
+/// control response (`304`, `308`, `404`, `405`, `412`, `416`, `500`) or `StaticReply.File`
+/// holding a verified regular-file descriptor and exact byte range metadata.
+///
+/// **Hard security precondition:** `root` must be a trusted directory tree whose directories
+/// cannot be concurrently swapped for symlinks, junctions, or reparse points by untrusted writers
+/// while serving (see [[SymlinkPolicy]]).
+///
+/// `raw_path` must be the raw, undecoded sub-path (matching `req.path()` / `req.param()`): each
+/// `/`-separated segment is percent-decoded once via `std.url.decode_segment` (on Windows, path
+/// segments and `options.index` also reject colons, trailing `.` or space, and reserved DOS
+/// device names). Directory listings
+/// are never generated. `ETag` values are produced by [[file_etag]] (weak `W/"..."`), so
+/// `If-None-Match` still yields `304`, `If-Match` matches only `*`, and `If-Range` (whether weak
+/// entity-tag, strong entity-tag, or HTTP-date, which cannot be proven strong under RFC 9110
+/// §8.8.2.2 from filesystem metadata alone) falls back to a full `200 OK`; plain `Range` without
+/// `If-Range` still yields `206 Partial Content` on `GET`
+/// (`Range` is ignored on `HEAD` per RFC 9110 §14.2). `Content-Type` is derived from the requested
+/// filename (or configured `index`), not a resolved symlink target (known `text/*` extensions
+/// append `; charset=utf-8` without reading the body for BOMs), falling back to `std.mime.sniff`
+/// (`scriptable: false`) on unknown extensions (omitting `; charset=utf-8` on sniffed UTF-16
+/// BOMs). `304 Not Modified` returns `Response.empty(304)` so `Content-Type` is omitted on the
+/// wire by [[write_response]] and `Exchange`. On `HEAD`, control replies with a representation
+/// (`308`, `404`, `412`, `416`, `500`) carry [[Body.SizedEmpty]] matching the equivalent `GET`
+/// `Content-Length` and `Content-Type` with zero buffered bytes, and must be serialized under
+/// `BodyMode.HeadOnly` (or `Exchange` `HEAD` handling). Does not require `std.sys.Clock`, so
+/// future filesystem modification times are not clamped to message origination time.
+pub fn open_static_file(
+    root: std.path.OsPath,
+    raw_path: str,
+    req: Request,
+    options: FileOptions = FileOptions {},
+) -> StaticReply needs { std.sys.Fs } {
+    let is_head: bool = match req.head.method {
+        .Get => false,
+        .Head => true,
+        _ => return .Reply(Response.wrong_method("GET, HEAD")),
+    }
+    if root.is_empty() || root.has_nul() {
+        return .Reply(plain_status_reply(404u16, is_head))
+    }
+    let .Some((segs, had_trailing_slash, requires_dir)) = parse_rel_segments(raw_path) else {
+        return .Reply(plain_status_reply(404u16, is_head))
+    }
+    let mount_prefix: MountPrefix = extract_mount_prefix(req, raw_path)
+    let query: [u8] = req.query()
+    let cache_control: Option<str> = clean_header_value(options.cache_control)
+
+    let outcome: OpenOutcome = match options.symlinks {
+        .Forbid => open_forbid(root, mount_prefix, segs.view_of(), query, had_trailing_slash, requires_dir, options.index, options.redirect_trailing_slash),
+        .WithinRoot => open_within_root(root, mount_prefix, segs.view_of(), query, had_trailing_slash, requires_dir, options.index, options.redirect_trailing_slash),
+    }
+
+    match move outcome {
+        .Missing => .Reply(plain_status_reply(404u16, is_head)),
+        .Redirect(loc) => .Reply(plain_status_reply(308u16, is_head).with_header("Location", loc)),
+        .Opened { file, stat, name } => {
+            open_static_finalize(
+                move file,
+                stat,
+                name,
+                req,
+                is_head,
+                move cache_control,
+                options.nosniff,
+                options.sniff_content_type,
+            )
+        },
+    }
+}
+
+priv fn open_static_finalize(
+    move file: std.os.Fd,
+    stat: std.sys.Stat,
+    name: str,
+    req: Request,
+    is_head: bool,
+    move cache_control: Option<str>,
+    nosniff: bool,
+    sniff_content_type: bool,
+) -> StaticReply needs { std.sys.Fs } {
+    let total_len: u64 = stat.len
+    let modified: std.time.Timestamp = stat.modified
+    let etag: str = file_etag(total_len, modified)
+    let last_modified: str = format_date(modified)
+    let rx: [u8] = req.rx.view_of()
+
+    match check_conditions(req.wire(), rx, .Some(modified), .Some(etag.clone())) {
+        .PreconditionFailed => {
+            std.sys.Fs.close_quiet(move file)
+            return .Reply(plain_status_reply(412u16, is_head))
+        },
+        .NotModified => {
+            std.sys.Fs.close_quiet(move file)
+            let res: Response = Response.empty(304u16)
+                .with_header("ETag", etag)
+                .with_header("Last-Modified", last_modified)
+            if cache_control is .Some(cc) {
+                res = res.with_header("Cache-Control", cc)
+            }
+            return .Reply(move res)
+        },
+        .Proceed => {},
+    }
+
+    let status: u16 = 200u16
+    let chosen_range: Option<ByteRange> = .None
+    let offset: u64 = 0u64
+    let len: u64 = total_len
+
+    // RFC 9110 §14.2 defines byte-range handling for GET only; ignore Range on HEAD.
+    if !is_head && (req.head.header_mask & http.HDR_RANGE) != 0u8 {
+        let range_count: u64 = 0u64
+        if find_single_header(req.head, rx, "range", mut range_count) is .Some(range_hdr) {
+            let apply_range: bool = if (req.head.header_mask & http.HDR_IF_RANGE) != 0u8 {
+                let ir_count: u64 = 0u64
+                match find_single_header(req.head, rx, "if-range", mut ir_count) {
+                    .Some(ir_hdr) => if_range_matches(ir_hdr, .Some(modified), .Some(etag.clone())),
+                    .None => ir_count == 0u64,
+                }
+            } else {
+                true
+            }
+            if apply_range {
+                match parse_byte_range(range_hdr, total_len) {
+                    .Satisfied(br) => {
+                        status = 206u16
+                        chosen_range = .Some(br)
+                        offset = br.start
+                        len = br.len()
+                    },
+                    .Unsatisfiable => {
+                        std.sys.Fs.close_quiet(move file)
+                        let cr: str = "bytes */${total_len}"
+                        return .Reply(plain_status_reply(416u16, is_head).with_header("Content-Range", cr))
+                    },
+                    .None | .Ignore => {},
+                }
+            }
+        }
+    }
+
+    let utf16_bom: bool = false
+    let bare_mime: str = match std.mime.from_path(name) {
+        .Some(m) => m,
+        .None => if sniff_content_type {
+            if total_len == 0u64 {
+                std.mime.sniff(b"")
+            } else {
+                match read_sniff_prefix(file, total_len) {
+                    .Some(prefix) => {
+                        let pv: [u8] = prefix.view_of()
+                        utf16_bom = has_utf16_bom(pv)
+                        std.mime.sniff(pv)
+                    },
+                    .None => {
+                        std.sys.Fs.close_quiet(move file)
+                        return .Reply(plain_status_reply(500u16, is_head))
+                    },
+                }
+            }
+        } else {
+            "application/octet-stream"
+        },
+    }
+    let content_type: str = if utf16_bom { bare_mime } else { with_utf8_charset(bare_mime) }
+
+    .File {
+        head: FileHead {
+            status,
+            content_type,
+            etag,
+            last_modified,
+            total_len,
+            range: chosen_range,
+            cache_control,
+            nosniff,
+            is_head,
+        },
+        file,
+        offset,
+        len,
+    }
+}
+
+/// Closes any open file descriptor held by `r`.
+pub fn StaticReply.close(move r: StaticReply) needs { std.sys.Fs } {
+    match move r {
+        .Reply(_) => {},
+        .File { file, .. } => std.sys.Fs.close_quiet(move file),
+    }
+}
+
+priv fn head_framing_valid(head: FileHead) -> bool {
+    if head.status == 200u16 {
+        head.range is .None
+    } else if head.status == 206u16 && !head.is_head {
+        match head.range {
+            .Some(r) => r.start < r.end && r.end <= head.total_len,
+            .None => false,
+        }
+    } else {
+        false
+    }
+}
+
+priv fn file_slice_matches_head(head: FileHead, offset: u64, len: u64) -> bool {
+    if head.status == 200u16 {
+        (head.range is .None) && offset == 0u64 && len == head.total_len
+    } else if head.status == 206u16 && !head.is_head {
+        match head.range {
+            .Some(r) => r.start < r.end && r.end <= head.total_len && offset == r.start && len == r.len(),
+            .None => false,
+        }
+    } else {
+        false
+    }
+}
+
+/// Writes the HTTP/1.1 status line, headers, exact `Content-Length`, and terminating blank line
+/// for `head` into `tx`, ready for `std.sys.Net.sendfile` or a `HEAD` reply.
+///
+/// Follows `pkg/http`'s appender convention (`mut tx` directly after `head`, matching
+/// `PreparedReply.write` and `ResponseWriter.*`). All header values and `date` are validated
+/// against CR/LF/control-byte injection; empty, OWS-only, or invalid `content_type` falls back
+/// to `application/octet-stream` and empty, OWS-only, or invalid `cache_control` is omitted.
+/// Emits `500 Internal Server Error` with `Content-Length: 0` if a
+/// caller-constructed `head` has an invalid `status`/`range` combination.
+pub fn StaticReply.write_head(head: FileHead, mut tx: std.bytes.Bytes, date: [u8], close: bool) {
+    if !head_framing_valid(head) {
+        let w: http.ResponseWriter = http.begin_response(mut tx, 500u16, date)
+        let _ = http.push_header(mut tx, w, "Content-Type", "text/plain; charset=utf-8")
+        if close {
+            let _ = http.push_header(mut tx, w, "Connection", "close")
+        }
+        let _ = http.push_header(mut tx, w, "Content-Length", "0")
+        http.finish_headers(mut tx, move w)
+        return
+    }
+    let partial: Option<ByteRange> = head.range
+    let status: u16 = head.status
+    let body_len: u64 = match partial {
+        .Some(r) => r.len(),
+        .None => head.total_len,
+    }
+    let w: http.ResponseWriter = http.begin_response(mut tx, status, date)
+    let ct: str = clean_content_type(head.content_type)
+    let _ = http.push_header(mut tx, w, "Content-Type", ct)
+    let _ = http.push_header(mut tx, w, "Accept-Ranges", "bytes")
+    if head.etag.len() > 0u64 {
+        let _ = http.push_header(mut tx, w, "ETag", head.etag)
+    }
+    if head.last_modified.len() > 0u64 {
+        let _ = http.push_header(mut tx, w, "Last-Modified", head.last_modified)
+    }
+    if partial is .Some(r) {
+        let cr: str = "bytes ${r.start}-${r.end - 1u64}/${head.total_len}"
+        let _ = http.push_header(mut tx, w, "Content-Range", cr)
+    }
+    if head.cache_control is .Some(cc) && is_nonempty_header_value(cc) {
+        let _ = http.push_header(mut tx, w, "Cache-Control", cc)
+    }
+    if head.nosniff {
+        let _ = http.push_header(mut tx, w, "X-Content-Type-Options", "nosniff")
+    }
+    if close {
+        let _ = http.push_header(mut tx, w, "Connection", "close")
+    }
+    let len_str: str = "${body_len}"
+    let _ = http.push_header(mut tx, w, "Content-Length", len_str)
+    http.finish_headers(mut tx, move w)
+}
+
+priv fn build_file_response(head: FileHead, move body: Body) -> Response {
+    let partial: Option<ByteRange> = head.range
+    let status: u16 = head.status
+    let ct: str = clean_content_type(head.content_type)
+    let res: Response = Response { status, content_type: ct, headers: "", body }
+        .with_header("Accept-Ranges", "bytes")
+    if head.etag.len() > 0u64 {
+        res = res.with_header("ETag", head.etag)
+    }
+    if head.last_modified.len() > 0u64 {
+        res = res.with_header("Last-Modified", head.last_modified)
+    }
+    if partial is .Some(r) {
+        let cr: str = "bytes ${r.start}-${r.end - 1u64}/${head.total_len}"
+        res = res.with_header("Content-Range", cr)
+    }
+    if head.cache_control is .Some(cc) && is_nonempty_header_value(cc) {
+        res = res.with_header("Cache-Control", cc)
+    }
+    if head.nosniff {
+        res = res.with_header("X-Content-Type-Options", "nosniff")
+    }
+    res
+}
+
+priv fn file_into_response(
+    head: FileHead,
+    move file: std.os.Fd,
+    offset: u64,
+    len: u64,
+    max_bytes: u64,
+) -> Response needs { std.sys.Fs } {
+    defer std.sys.Fs.close_quiet(move file)
+    if !file_slice_matches_head(head, offset, len) {
+        return plain_status_reply(500u16, head.is_head)
+    }
+    if len > max_bytes {
+        return plain_status_reply(413u16, head.is_head)
+    }
+    if offset > std.sys.MAX_FILE_LEN || len > std.sys.MAX_FILE_LEN - offset {
+        return plain_status_reply(500u16, head.is_head)
+    }
+    if len == 0u64 {
+        return build_file_response(head, Body.Empty)
+    }
+    if head.is_head {
+        return build_file_response(head, Body.SizedEmpty(len))
+    }
+    let init_cap: u64 = if len < STATIC_INIT_CAP { len } else { STATIC_INIT_CAP }
+    let buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(init_cap)
+    let got: u64 = 0u64
+    while got < len {
+        let want: u64 = len - got
+        let n: u64 = try {
+            std.sys.Fs.read_at(file, offset + got, want, mut buf)?
+        } catch {
+            std.sys.IoError { .. } => return Response.status(500u16),
+        }
+        if n == 0u64 || n > want {
+            return Response.status(500u16)
+        }
+        got += n
+    }
+    build_file_response(head, Body.Bytes(std.bytes.Bytes.into_vec(move buf)))
+}
+
+/// Consumes `r` (closing any open descriptor) and converts it into a buffered [[Response]].
+///
+/// For both `GET` and `HEAD`, returns `413 Content Too Large` when the selected byte count exceeds
+/// `max_bytes` (so `HEAD` matches `GET`'s status selection). For `GET`, returns `500 Internal
+/// Server Error` if the file shrinks mid-read or fails to read. For `HEAD`, skips reading file
+/// bytes and returns `Body.Empty` when `len == 0` or `Body.SizedEmpty(len)` when `len > 0` (and
+/// returns `Body.SizedEmpty` on `413`/`500` matching `GET`'s declared `Content-Length` and
+/// `Content-Type`), so [[write_response]] under `BodyMode.HeadOnly` and `Exchange` `HEAD`
+/// responses emit the exact `Content-Length` without reading or sending body bytes. Serializing a
+/// non-zero `Body.SizedEmpty` as a full body (`BodyMode.Full`) fails closed with `500 Internal
+/// Server Error` and `Content-Length: 0`. Callers that need zero-copy streaming or files larger
+/// than `max_bytes` should call [[open_static_file]] and [[StaticReply.write_head]] directly.
+pub fn StaticReply.into_response(move r: StaticReply, max_bytes: u64) -> Response needs { std.sys.Fs } {
+    match move r {
+        .Reply(res) => res,
+        .File { head, file, offset, len } => file_into_response(head, move file, offset, len, max_bytes),
+    }
+}
+
+/// Serves a static file beneath `root` for `req` into a buffered [[Response]], capped at
+/// `options.max_buffered_bytes` on both `GET` and `HEAD`.
+///
+/// **Hard security precondition:** `root` must be a trusted directory tree whose directories
+/// cannot be concurrently swapped for symlinks, junctions, or reparse points by untrusted writers
+/// while serving (see [[SymlinkPolicy]]).
+pub fn serve_file(
+    root: std.path.OsPath,
+    raw_path: str,
+    req: Request,
+    options: FileOptions = FileOptions {},
+) -> Response needs { std.sys.Fs } {
+    let max_bytes: u64 = options.max_buffered_bytes
+    let reply: StaticReply = open_static_file(root, raw_path, req, options)
+    StaticReply.into_response(move reply, max_bytes)
+}

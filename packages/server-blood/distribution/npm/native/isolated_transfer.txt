@@ -1,0 +1,10 @@
+isolated.transferPasses isolated_transfer_passes call
+isolated.gitIdentity isolated_git_identity call
+isolated.transferLimits isolated_transfer_limits call
+isolated.resultReport isolated_result_report call
+isolated.objectSizes isolated_object_sizes call
+isolated.changeSet isolated_change_set call
+isolated.comparedPaths isolated_compared_paths call
+isolated.shownPaths isolated_shown_paths call
+isolated.nameRefusal isolated_name_refusal call
+isolated.sideHeld isolated_side_held call

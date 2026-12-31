@@ -1,0 +1,119 @@
+namespace ocstatic
+
+pub enum Site { Dist(str), Missing, ApiOnly }
+
+pub struct Request {
+    pub path: str,
+    pub max_bytes: u64,
+    pub method: str = "GET",
+    pub accept_encoding: str = "",
+    pub desktop: bool = false,
+    pub event_stream: bool = false,
+    pub if_none_match: str = "",
+    pub if_modified_since: Option<i64> = .None,
+    pub no_cache: bool = false,
+}
+
+pub enum Decision { Serve(Response), Next, Manifest, ApiOnly, MissingDist, Redirect, Rejected }
+
+pub struct Response {
+    pub status: u16,
+    pub mime: str,
+    pub cache_control: str,
+    pub etag: str,
+    pub last_modified: Option<i64>,
+    pub vary_encoding: bool,
+    pub encoding: str,
+    pub length: u64,
+    pub body: Vec<u8>,
+}
+
+priv fn decode(raw: str) -> Option<str> {
+    let bytes = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < raw.len() {
+        let b = raw.byte(i)
+        i += 1
+        if b == '%' {
+            if raw.len() - i < 2 { return .None }
+            let .Some(hi) = std.enc.hex_nibble(raw.byte(i)) else { return .None }
+            let .Some(lo) = std.enc.hex_nibble(raw.byte(i + 1)) else { return .None }
+            b = hi * 16 + lo
+            i += 2
+        }
+        if b == 0 || b == '\\' || b == ':' { return .None }
+        bytes.push_byte(b)
+    }
+    let decoded = bytes.to_str() ?? return .None
+    let parts: Vec<str> = []
+    for part in decoded.split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part.starts_with(".") { return .None }
+        parts.push(part.clone())
+    }
+    let path = std.text.join(parts, "/")
+    if decoded.ends_with("/") && !path.is_empty() { path.push("/") }
+    .Some(path)
+}
+
+// The web route uses an unanchored, case-sensitive negative lookahead.
+// In particular, .json matches .js and .wasm is eligible for the SPA.
+priv fn fallback(raw: str) -> bool {
+    for token in [".js", ".css", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".woff", ".ttf", ".eot", ".map"] {
+        if raw.contains(token) { return false }
+    }
+    true
+}
+
+pub fn resolve(site: Site, request: Request) -> Decision needs { std.os.Libc } fails { ocfiles.Error } {
+    if request.method != "GET" && request.method != "HEAD" { return .Next }
+    let end = request.path.find("?") ?? request.path.len()
+    let raw = request.path[0..end]
+    if !raw.starts_with("/") { return .Rejected }
+    let .Some(path) = decode(raw) else { return .Rejected }
+    if path.starts_with("api") || path.starts_with("linear") { return .Next }
+    if site is .ApiOnly {
+        if path.starts_with("auth") || path.starts_with("health") || !fallback(raw) { return .Next }
+        return .ApiOnly
+    }
+    let .Dist(root) = site else {
+        if fallback(raw) { return .MissingDist }
+        return .Next
+    }
+    // Node's basename ignores a trailing separator in the root HTML handler.
+    if path.ends_with("/") {
+        let name = path[0..path.len() - 1]
+        if !name.contains("/") && lower(name).ends_with(".html") {
+            if optional_stat(root, name)? is .Some(meta) { return serve(root, name, meta, request)? }
+        }
+    }
+    if !path.is_empty() && !path.ends_with("/") {
+        let found = try ocfiles.stat(root, path)
+        match found {
+            .Ok(meta) => { return serve(root, path, meta, request)? },
+            .Err(.NotFile) => { return .Redirect },
+            .Err(error) => { if !missing(error) { fail error } },
+        }
+    }
+    // Express matches the dynamic route against the original pathname.
+    let route = lower(raw)
+    if route == "/manifest.webmanifest" || route == "/manifest.webmanifest/" { return .Manifest }
+    if !fallback(raw) { return .Next }
+    let .Some(index) = optional_stat(root, "index.html")? else { return .Next }
+    serve(root, "index.html", index, request)?
+}
+
+priv fn missing(error: ocfiles.Error) -> bool {
+    error is .Missing || error is .NotDirectory || error is .NameTooLong
+}
+
+priv fn optional_stat(root: str, path: str) -> Option<ocfiles.Metadata> needs { std.os.Libc } fails { ocfiles.Error } {
+    let found = try ocfiles.stat(root, path)
+    match found {
+        .Ok(meta) => .Some(meta),
+        .Err(error) => {
+            if missing(error) || error is .NotFile { return .None }
+            fail error
+        },
+    }
+}

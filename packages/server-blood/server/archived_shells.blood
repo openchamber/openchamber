@@ -1,0 +1,150 @@
+namespace server
+
+// Archiving a session also stops the background commands it and its
+// subsessions started, as archived-session-shells.ts does on web. The archive
+// request only leaves an order here, so a slow command cannot hold the answer.
+// One loop takes the orders in turn: a command that two of them name is
+// already off the running list when the second one reads it.
+priv struct ShellOrder {
+    id: str,
+    // The folder the request was allowed for. A replaced one ends the order.
+    pin: Profile,
+}
+
+priv struct ShellJob { id: str, session: str, command: str }
+
+priv const SHELL_LINEAGE_DEPTH: u64 = 8
+
+priv fn shell_order(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: Access, id: str) {
+    pages.with_mutex { mut p => p.shell_orders.push(ShellOrder { id: id.clone(), pin: config.session_work_root.clone() }) }
+}
+
+priv fn shell_allowed(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, order: ShellOrder) -> bool
+    needs { std.sys.Fs, std.os.Libc } {
+    !order.pin.path.is_empty() && fork_root(config.root) == order.pin && work_clean(config.profile.path) &&
+        !queue.with_mutex({ mut q => q.stopped })
+}
+
+// "" for a session without a parent. A workflow agent of a run has none here.
+priv fn shell_parent(session: std.json.Value) -> str {
+    let link = notice_link(session)
+    if push_text(link,"kind") == "workflow-agent" && push_text(link,"parentKind") == "run" { return "" }
+    notice_owner(session,true)
+}
+
+// None when a record on the way up cannot be read. Such a command keeps running.
+priv fn shell_descends(config: Access, session: str, ancestor: str, mut parents: Map<str, str>) -> Option<bool>
+    needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let current = session.clone()
+    for _ in 0..=SHELL_LINEAGE_DEPTH {
+        if current == ancestor { return .Some(true) }
+        if parents.lookup(current) is .Some(known) { current = known.clone() } else {
+            if !safe_id(current) { return .None }
+            let .Some(row) = queue_read(config,"/api/session/$current") else { return .None }
+            if push_text(row,"id") != current { return .None }
+            let parent = shell_parent(row)
+            parents.insert(current.clone(),parent.clone())
+            current = parent
+        }
+        if current.is_empty() { return .Some(false) }
+    }
+    if current == ancestor { .Some(true) } else { .None }
+}
+
+priv fn shell_owned(config: Access, ancestor: str) -> Option<Vec<ShellJob>>
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Stdio } {
+    let .Some(rows) = queue_read(config,"/api/experimental/job?status=running&kind=shell") else { return .None }
+    if !rows.is_array() { return .None }
+    let owned: Vec<ShellJob> = []
+    let parents: Map<str, str> = Map.new()
+    let owners: Map<str, bool> = Map.new()
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? continue
+        let job = ShellJob { id: push_text(row,"id"), session: push_text(row,"sessionID"), command: push_text(row,"command") }
+        if push_text(row,"kind") != "shell" || push_text(row,"status") != "running" || !safe_id(job.id) { continue }
+        if owners.lookup(job.session).is_none() {
+            let found = shell_descends(config,job.session,ancestor,mut parents)
+            if found.is_none() {
+                std.sys.Stdio.eprintln("Could not tell whether ${std.json.encode(job.session)} belongs to archived $ancestor; its commands keep running")
+            }
+            owners.insert(job.session.clone(),found ?? false)
+        }
+        if owners.lookup(job.session) == .Some(true) { owned.push(move job) }
+    }
+    .Some(owned)
+}
+
+priv fn shell_note(jobs: Vec<ShellJob>) -> str {
+    let names: Vec<str> = []
+    let ids: Vec<str> = []
+    for job in jobs {
+        names.push("`${job.command}` (shell ID: ${job.id})")
+        ids.push(job.id.clone())
+    }
+    let list = std.text.join(names,", ")
+    let one = jobs.len() == 1
+    let text = if one {
+        "The user archived this session or the session it works for, and that stopped the background command $list. Older servers may report cancellation or Shell.NotFoundError. The command did not fail on its own. Do not start it again because of that notice."
+    } else {
+        "The user archived this session or the session it works for, and that stopped these background commands: $list. Older servers may report cancellations or Shell.NotFoundError. The commands did not fail on their own. Do not start them again because of those notices."
+    }
+    let description = if one { "Background command stopped on archive" } else { "Background commands stopped on archive" }
+    "{\"text\":${std.json.encode(text)},\"description\":\"$description\",\"metadata\":{\"openchamberShellCancellation\":{\"shellIDs\":${std.json.encode(ids)}}},\"resume\":false}"
+}
+
+priv fn shell_done(reply: Option<http.ClientResponse>) -> bool {
+    let .Some(answer) = reply else { return false }
+    answer.status >= 200 && answer.status < 300
+}
+
+// The note goes first: OpenCode may tell the agent about the stop at once.
+// Without a stored note the commands of this session keep running.
+priv fn shell_stop(config: Access, session: str, jobs: Vec<ShellJob>) -> bool
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Stdio } {
+    let .Some(row) = queue_read(config,"/api/session/$session") else { return false }
+    if !shell_done(queue_fetch(config,"/api/session/$session/synthetic",.Some(shell_note(jobs)))) { return false }
+    // A command belongs to the folder of its session, which can be a worktree.
+    let place = config.clone()
+    let directory = push_text(push_get(row,"location"),"directory")
+    if !directory.is_empty() { place.root = directory }
+    for job in jobs {
+        if shell_done(queue_fetch(config,"/api/experimental/job/${job.id}/cancel?quiet=true",.Some("{}"))) { continue }
+        let removed: Option<http.ClientResponse> = if signed_request(place,"/api/shell/${job.id}",.None,true) is .Some(req) {
+            try http.Client.execute(req.with_max_response_bytes(1048576).with_timeout(http.ClientTimeout {
+                connect_ms: 15000, headers_ms: 15000, idle_ms: 15000, total_ms: 15000
+            }))
+        } else { .None }
+        if !shell_done(removed) { std.sys.Stdio.eprintln("Could not stop background command ${job.id} of $session") }
+    }
+    true
+}
+
+priv fn shell_run(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, order: ShellOrder)
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Stdio } {
+    if !shell_allowed(config,queue,order) { return }
+    let .Some(jobs) = shell_owned(config,order.id) else {
+        std.sys.Stdio.eprintln("Could not list the background commands of archived ${order.id}")
+        return
+    }
+    if jobs.is_empty() { return }
+    // Restored in the meantime. Its commands are wanted again.
+    let .Some(session) = queue_read(config,"/api/session/${order.id}") else { return }
+    if (push_get(push_get(session,"time"),"archived").as_f64() ?? 0.0) == 0.0 { return }
+    let owners: Vec<str> = []
+    for job in jobs { if !owners.contains(job.session) { owners.push(job.session.clone()) } }
+    for owner in owners {
+        if !shell_allowed(config,queue,order) { return }
+        let own: Vec<ShellJob> = []
+        for job in jobs { if job.session == owner { own.push(job.clone()) } }
+        if !shell_stop(config,owner,own) { std.sys.Stdio.eprintln("Could not stop the background commands of $owner") }
+    }
+}
+
+priv fn shell_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Stdio } {
+    while !queue.with_mutex({ mut q => q.stopped }) {
+        let orders = pages.with_mutex { mut p => std.mem.replace(mut p.shell_orders,[]) }
+        for order in orders { shell_run(config,queue,order) }
+        bells_rest(bells,.Shells,pages.with_mutex({ mut p => p.shell_orders.is_empty() }),100000000)
+    }
+}

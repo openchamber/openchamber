@@ -1,0 +1,326 @@
+namespace ocfiles
+
+pub const SAVE_LIMIT: u64 = 67108864
+
+pub enum SaveError {
+    // The name itself lies outside the root.
+    Outside,
+    // A link leads outside, or to a name that does not exist. On Windows also
+    // another spelling of a stored name.
+    Denied,
+    // The directory at the root's path is no longer the one that was pinned.
+    RootChanged,
+    Exists,
+    // A folder has the name. Holds its path with links resolved.
+    Folder(str),
+    Unencodable(str),
+    UnknownEncoding,
+    EncodingChanged,
+    File(Error),
+    System(std.os.Errno),
+}
+
+// Identity of an authorized root. A replacement at the same path is refused.
+@derive(std.Eq)
+pub struct Root {
+    pub path: str,
+    pub dev: u64,
+    pub inode: u64,
+}
+
+pub fn Root.pin(path: str) -> Option<Root> needs { std.os.Libc } {
+    let full = request(path, ".") ?? return .None
+    let dir = directory(full) ?? return .None
+    defer dir.close_quiet()
+    let st = dir.fstatat(".", 0) ?? return .None
+    // Without an ID a replaced folder could not be told apart.
+    if !ocdirlock.numbered(st) { return .None }
+    .Some(Root { path: full, dev: std.sys.stat_dev(st), inode: std.sys.stat_ino(st) })
+}
+
+pub fn Root.current(root: Root) -> bool needs { std.os.Libc } {
+    Root.pin(root.path) == .Some(root.clone())
+}
+
+// The checked descriptor is the only starting point for a mutation.
+priv fn rooted(root: Root) -> std.os.DirFd needs { std.os.Libc } fails { std.os.Errno, SaveError } {
+    let dir = directory(root.path)?
+    errdefer dir.close_quiet()
+    let st = dir.fstatat(".", 0)?
+    if std.sys.stat_dev(st) != root.dev || std.sys.stat_ino(st) != root.inode { fail SaveError.RootChanged }
+    dir
+}
+
+priv struct Place {
+    leaf: str,
+    path: str,
+    missing: Vec<str> = [],
+    info: Option<std.sys.CStat> = .None,
+}
+
+// Leaves `dir` at the deepest existing parent. Only names the caller asked for
+// can be missing. A name that comes from a link and does not exist is refused.
+priv fn settle(root: str, full: str, mut dir: std.os.DirFd, follow: bool) -> Place
+    needs { std.os.Libc } fails { std.os.Errno, SaveError }
+{
+    let pending: Vec<str> = []
+    let start = relative(root, full) catch { _ => fail SaveError.Outside }
+    prepend(mut pending, start)
+    let current = root.clone()
+    let hops: u64 = 0
+    let floor = std.u64.MAX
+    while !pending.is_empty() {
+        let name = pending.pop() ?? ""
+        let linked = pending.len() >= floor
+        if !linked { floor = std.u64.MAX }
+        if name.is_empty() || name == "." { continue }
+        if name == ".." {
+            if current == root { fail SaveError.Denied }
+            current = std.path.parent(current) ?? "/"
+            std.os.DirFd.close_quiet(std.mem.replace(mut dir, directory(current)?))
+            continue
+        }
+        let info = dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW) catch {
+            std.os.Errno { code } => {
+                if code != std.os.ENOENT { fail std.os.Errno { code } }
+                if linked { fail SaveError.Denied }
+                let missing: Vec<str> = [name]
+                while !pending.is_empty() { missing.push(pending.pop() ?? "") }
+                let path = std.path.join(current, std.text.join(missing, "/"))
+                for part in missing { if !storable(part) { fail SaveError.File(Error.InvalidPath) } }
+                confirmed(dir, current)?
+                let leaf = missing.pop() ?? ""
+                return Place { leaf, path, missing }
+            },
+        }
+        let kind = std.sys.stat_meta(info).kind
+        if kind is .Symlink {
+            if !follow && pending.is_empty() && !linked {
+                return Place { leaf: name, path: std.path.join(current, name), info: .Some(info) }
+            }
+            // As in `walk`: std cannot read a link through its parent handle there.
+            if std.os.target() is .Windows { fail SaveError.File(Error.LinkLoop) }
+            hops += 1
+            if hops > 40 { fail SaveError.File(Error.LinkLoop) }
+            let buf = std.bytes.Bytes.zeroed(4096)
+            let n = std.os.readlinkat(dir, name, mut buf.slice_mut(0, 4096))?
+            if n == 4096 { fail SaveError.File(Error.NameTooLong) }
+            let link = std.text.from_utf8_slice(buf.view_of()[0..n]) catch {
+                std.Malformed { .. } => { fail SaveError.File(Error.InvalidPath) },
+            }
+            if !linked { floor = pending.len() }
+            if link.starts_with("/") {
+                let inside = relative(root, link) catch { _ => fail SaveError.Denied }
+                prepend(mut pending, inside)
+                current = root.clone()
+                std.os.DirFd.close_quiet(std.mem.replace(mut dir, directory(root)?))
+            } else {
+                prepend(mut pending, link)
+            }
+            continue
+        }
+        if pending.is_empty() { return Place { leaf: name, path: std.path.join(current, name), info: .Some(info) } }
+        if !(kind is .Dir) { fail SaveError.File(Error.NotDirectory) }
+        current = std.path.join(current, name)
+        let child = ocdirlock.enter(dir, name)?
+        std.os.DirFd.close_quiet(std.mem.replace(mut dir, move child))
+    }
+    Place { leaf: ".", path: current, info: .Some(dir.fstatat(".", 0)?) }
+}
+
+// A folder another writer creates first is fine. A link in its place is not:
+// `enter` refuses it.
+priv fn supply(mut dir: std.os.DirFd, names: Vec<str>) needs { std.os.Libc } fails { std.os.Errno } {
+    for name in names {
+        dir.mkdir_at_bytes(std.bytes.of_str(name), 0o777) catch {
+            std.os.Errno { code } => { if code != std.os.EEXIST { fail std.os.Errno { code } } },
+        }
+        let child = ocdirlock.enter(dir, name)?
+        std.os.DirFd.close_quiet(std.mem.replace(mut dir, move child))
+    }
+}
+
+priv fn encode(text: str, encoding: str) -> Vec<u8> fails { SaveError } {
+    if encoding == "utf-8" { return std.bytes.of_str(text) }
+    if encoding != "windows-1252" { fail SaveError.UnknownEncoding }
+    let out: Vec<u8> = []
+    for c in text.chars() {
+        if c < 128 || (c >= 160 && c <= 255) {
+            out.push(c.to_u8())
+            continue
+        }
+        let byte: u64 = 0
+        for i in 0..32 { if C1[i] == c && c != 0 { byte = 128 + i } }
+        if byte == 0 { fail SaveError.Unencodable(std.text.from_scalar(c)) }
+        out.push(byte.to_u8())
+    }
+    out
+}
+
+priv fn ascii(bytes: [u8]) -> bool {
+    for b in bytes { if b >= 128 { return false } }
+    true
+}
+
+// None means the file already holds this text.
+priv fn revision(existing: [u8], content: str, expected: str) -> Option<Vec<u8>> fails { SaveError } {
+    let disk = decode(existing)
+    // A browser drops a leading byte order mark when it decodes a read.
+    let text = if disk.text.starts_with("\u{feff}") && !content.starts_with("\u{feff}") { "\u{feff}$content" }
+        else { content.clone() }
+    if disk.text == text { return .None }
+    let encoding = disk.encoding.clone()
+    if !expected.is_empty() && expected != encoding {
+        if !ascii(existing) { fail SaveError.EncodingChanged }
+        encoding = expected.clone()
+    }
+    .Some(encode(text, encoding)?)
+}
+
+priv fn contents(fd: std.os.Fd) -> Vec<u8> needs { std.os.Libc } fails { std.os.Errno, SaveError } {
+    let bytes: Vec<u8> = []
+    loop {
+        let step = std.num.min(SAVE_LIMIT - bytes.len(), 65535) + 1
+        if bytes.read_from_fd_upto(fd, step)? == 0 { break }
+        if bytes.len() > SAVE_LIMIT { fail SaveError.File(Error.TooLarge) }
+    }
+    bytes
+}
+
+priv fn store(mut fd: std.os.Fd, data: Vec<u8>) needs { std.os.Libc } fails { std.os.Errno } {
+    let at: u64 = 0
+    while at < data.len() {
+        let n = fd.pwrite_non_append(data.view_of()[at..data.len()], at)?
+        if n == 0 { fail std.os.Errno { code: std.os.EIO } }
+        at += n
+    }
+    std.os.ftruncate(mut fd, data.len())?
+}
+
+// Overwrite the file itself: a rename would drop its mode and hard links and
+// wake every watcher of the folder. Readers never see it empty.
+priv fn overwrite(dir: std.os.DirFd, spot: Place, content: str, expected: str)
+    needs { std.os.Libc } fails { std.os.Errno, SaveError }
+{
+    let leaf = spot.leaf.clone()
+    let kind = std.sys.stat_meta(dir.fstatat(leaf, std.os.AT_SYMLINK_NOFOLLOW)?).kind
+    if kind is .Symlink { fail SaveError.Denied }
+    if kind is .Dir { fail SaveError.Folder(spot.path.clone()) }
+    if !(kind is .File) { fail SaveError.File(Error.NotFile) }
+    let flags = std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_CLOEXEC
+    let refused: i32 = 0
+    let fd = dir.open_at_bytes(std.bytes.of_str(leaf), flags | std.os.O_RDWR, 0) catch {
+        std.os.Errno { code } => {
+            // An unchanged save of a read-only file still succeeds.
+            refused = code
+            dir.open_at_bytes(std.bytes.of_str(leaf), flags, 0) catch {
+                std.os.Errno { .. } => { fail std.os.Errno { code } },
+            }
+        },
+    }
+    defer std.os.close_quiet(move fd)
+    if !(std.sys.stat_meta(fd.fstat()?).kind is .File) { fail SaveError.File(Error.NotFile) }
+    if (std.os.target() is .Windows) && !ocdirlock.named(fd.borrow(), spot.path) { fail SaveError.Denied }
+    let .Some(data) = revision(contents(fd)?, content, expected)? else { return }
+    if refused != 0 { fail std.os.Errno { code: refused } }
+    store(mut fd, data)?
+}
+
+priv fn fresh(dir: std.os.DirFd, leaf: str) -> std.os.Fd needs { std.os.Libc } fails { std.os.Errno } {
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+    dir.open_at_bytes(std.bytes.of_str(leaf), flags, 0o666)?
+}
+
+priv fn write_at(root: Root, full: str, content: str, expected: str, existing_only: bool)
+    needs { std.os.Libc } fails { std.os.Errno, SaveError }
+{
+    let dir = rooted(root)?
+    defer std.os.DirFd.close_quiet(move dir)
+    let spot = settle(root.path, full, mut dir, true)?
+    if spot.info.is_some() {
+        overwrite(dir, spot, content, expected)?
+        return
+    }
+    if existing_only { fail SaveError.Denied }
+    let data = encode(content, if expected.is_empty() { "utf-8" } else { expected.clone() })?
+    supply(mut dir, spot.missing)?
+    let fd = fresh(dir, spot.leaf) catch {
+        std.os.Errno { code } => {
+            if code != std.os.EEXIST { fail std.os.Errno { code } }
+            overwrite(dir, spot, content, expected)?
+            return
+        },
+    }
+    defer std.os.close_quiet(move fd)
+    store(mut fd, data)?
+}
+
+priv fn create_at(root: Root, full: str) needs { std.os.Libc } fails { std.os.Errno, SaveError } {
+    let dir = rooted(root)?
+    defer std.os.DirFd.close_quiet(move dir)
+    let spot = settle(root.path, full, mut dir, false)?
+    if spot.info.is_some() { fail SaveError.Exists }
+    supply(mut dir, spot.missing)?
+    let fd = fresh(dir, spot.leaf) catch {
+        std.os.Errno { code } => {
+            if code == std.os.EEXIST { fail SaveError.Exists }
+            fail std.os.Errno { code }
+        },
+    }
+    std.os.close_quiet(move fd)
+}
+
+priv fn mkdir_at(root: Root, full: str) needs { std.os.Libc } fails { std.os.Errno, SaveError } {
+    let dir = rooted(root)?
+    defer std.os.DirFd.close_quiet(move dir)
+    let spot = settle(root.path, full, mut dir, false)?
+    if spot.info.is_none() {
+        spot.missing.push(spot.leaf.clone())
+        supply(mut dir, spot.missing)?
+        return
+    }
+    // Follow a link here only to see whether a folder already answers to the name.
+    if !(std.sys.stat_meta(dir.fstatat(spot.leaf, 0)?).kind is .Dir) { fail std.os.Errno { code: std.os.EEXIST } }
+    // The caller would list the name it asked for, and only the stored one is found.
+    if (std.os.target() is .Windows) && ocdirlock.windows_path(spot.path) != spot.path { fail SaveError.Exists }
+}
+
+priv fn system(code: i32) -> SaveError {
+    if code == std.os.EPERM || code == std.os.EACCES { return .File(.Permission) }
+    .System(std.os.Errno { code })
+}
+
+// Returns the requested name, which can differ from the resolved one.
+priv fn target(root: Root, path: str) -> str fails { SaveError } {
+    request(root.path, path) catch {
+        error => { fail (if error == Error.OutsideRoot { SaveError.Outside } else { SaveError.File(error) }) },
+    }
+}
+
+// `expected` is the encoding the client read the file in, or empty.
+pub fn write_text(root: Root, path: str, content: str, expected: str, existing_only: bool = false) -> str needs { std.os.Libc } fails { SaveError } {
+    let full = target(root, path)?
+    write_at(root, full, content, expected, existing_only) catch {
+        std.os.Errno { code } => { fail system(code) },
+        _ => ?,
+    }
+    full
+}
+
+pub fn create(root: Root, path: str) -> str needs { std.os.Libc } fails { SaveError } {
+    let full = target(root, path)?
+    create_at(root, full) catch {
+        std.os.Errno { code } => { fail system(code) },
+        _ => ?,
+    }
+    full
+}
+
+pub fn make_directory(root: Root, path: str) -> str needs { std.os.Libc } fails { SaveError } {
+    let full = target(root, path)?
+    mkdir_at(root, full) catch {
+        std.os.Errno { code } => { fail system(code) },
+        _ => ?,
+    }
+    full
+}

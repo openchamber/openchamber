@@ -1,0 +1,65 @@
+namespace server
+
+priv fn fw_pr_run(plan: ForgePlan, g: ScmGrant, project: std.json.Value, _current: std.json.Value,
+    outcome: ForgeOutcome, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut tx: ForgeTx) -> ScmReply
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let b = g.binding
+    let path = "/repos/${b.owner}/${b.repo}${plan.path}"
+    let unknown = scm_error(409,"SOURCE_CONTROL_MUTATION_OUTCOME_UNKNOWN")
+    let mismatch = scm_error(409,"SOURCE_CONTROL_MUTATION_TARGET_MISMATCH")
+    let data = std.json.Value.parse(plan.body) ?? return scm_error(400,"INVALID_SOURCE_CONTROL_MUTATION_CONTEXT")
+    let result = std.json.object()
+    if plan.route == 2537 {
+        let target = g.clone()
+        let source = ""
+        if data.get_view("owner").is_some() {
+            let id = gl_id(change_field(project,"parent"),"id")
+            if id == 0 || id == g.projectId { return mismatch }
+            let parent = fw_get(g,"/repositories/$id",dir,config,meta,pages) ?? return scm_error(502,"MALFORMED_PROVIDER_RESPONSE")
+            target = pr_create_target(g,data,parent,id) ?? return mismatch
+            path = "/repos/${target.binding.owner}/${target.binding.repo}/pulls"
+            source = b.owner.clone()
+        }
+        let payload = fw_pr_create_body(plan,data,source)
+        let parent: Option<ScmBinding> = if source.is_empty() { .None } else { .Some(target.binding.clone()) }
+        let raw = fw_send(.Post,path,payload,g,dir,config,meta,pages,mut tx,parent) ?? return fw_error(tx)
+        let created = fw_pr_created(plan,target,raw,g.projectId) ?? return unknown
+        return fw_done(target,created,outcome,result.finish())
+    }
+    if plan.route == 2540 {
+        let raw = fw_send(.Patch,path,plan.body,g,dir,config,meta,pages,mut tx) ?? return fw_error(tx)
+        let changed = plan.clone()
+        changed.base = field_text(data,"base")
+        if fw_target(changed,g,raw,"").is_none() { return unknown }
+        return fw_done(g,plan,outcome,result.finish())
+    }
+
+    // The title and update endpoints accept no SHA precondition. Re-read the
+    // head immediately before deciding whether a write is still appropriate.
+    let latest = fw_get(g,path,dir,config,meta,pages) ?? return scm_error(502,"MALFORMED_PROVIDER_RESPONSE")
+    let checked = fw_target(plan,g,latest,"") ?? return mismatch
+    if plan.route == 2541 {
+        if checked.sha != field_text(data,"expectedHeadSha") { return mismatch }
+        if fw_send(.Post,"$path/update?style=merge","",g,dir,config,meta,pages,mut tx).is_none() {
+            return fw_error(tx)
+        }
+        return fw_done(g,plan,outcome,result.finish())
+    }
+    if plan.route != 2538 && plan.route != 2539 { return scm_error(400,"INVALID_SOURCE_CONTROL_MUTATION_CONTEXT") }
+    if !outcome.sha.is_empty() && checked.sha != outcome.sha { return mismatch }
+    let draft = plan.route == 2539
+    let actual = fw_pr_draft(latest)
+    if actual != draft {
+        let title = field_text(latest,"title")
+        let next = if draft { fw_pr_draft_title(title) } else { fw_pr_ready_title(title) ?? title.clone() }
+        let edit = std.json.object()
+        edit.push("title",.Str(next))
+        let raw = fw_send(.Patch,path,std.json.encode(edit.finish()),g,dir,config,meta,pages,mut tx) ?? return fw_error(tx)
+        if fw_target(plan,g,raw,"").is_none() { return unknown }
+        actual = fw_pr_draft(raw)
+    }
+    if draft { result.push("draft",.Bool(actual)) }
+    else { result.push("ready",.Bool(!actual)) }
+    fw_done(g,plan,outcome,result.finish())
+}

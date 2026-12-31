@@ -1,0 +1,236 @@
+namespace server
+
+priv const BLAME_BYTES: u64 = 1000000
+priv const BLAME_LINES: u64 = 50000
+priv const BLAME_NS: u64 = 120000000000
+// IndexProcess drops a command once its answer passes this size.
+priv const BLAME_OUTPUT: u64 = 16777216
+
+priv struct BlameCommit {
+    hash: str,
+    author: str = "",
+    time: i64 = 0,
+    summary: str = "",
+}
+
+priv enum BlameRun {
+    Done { code: i32, out: std.bytes.Bytes, err: str },
+    TooLarge,
+    Stopped,
+}
+
+// Where each line starts and ends, without its \n or \r\n.
+priv fn blame_spans(bytes: [u8]) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let start: u64 = 0
+    for i in 0..bytes.len {
+        if bytes[i] != 10 { continue }
+        out.push((start, if i > start && bytes[i - 1] == 13 { i - 1 } else { i }))
+        start = i + 1
+    }
+    if start < bytes.len { out.push((start, bytes.len)) }
+    out
+}
+
+priv fn blame_digits(line: [u8], start: u64) -> u64 {
+    let i = start
+    while i < line.len && line[i] >= '0' && line[i] <= '9' { i += 1 }
+    i
+}
+
+// The commit name in front of "<name> <old line> <new line>", or "" for any other line.
+priv fn blame_header(line: [u8]) -> str {
+    let size: u64 = 0
+    while size < line.len && size <= 64 && ((line[size] >= '0' && line[size] <= '9') || (line[size] >= 'a' && line[size] <= 'f')) { size += 1 }
+    if (size != 40 && size != 64) || size >= line.len || line[size] != ' ' { return "" }
+    let old = blame_digits(line, size + 1)
+    if old == size + 1 || old >= line.len || line[old] != ' ' || blame_digits(line, old + 1) == old + 1 { return "" }
+    std.text.from_utf8_lossy(line[0..size])
+}
+
+priv fn blame_starts(line: [u8], prefix: str) -> bool {
+    if line.len < prefix.len() { return false }
+    for i in 0..prefix.len() { if line[i] != prefix.byte(i) { return false } }
+    true
+}
+
+priv fn blame_same(a: [u8], b: [u8]) -> bool {
+    if a.len != b.len { return false }
+    for i in 0..a.len { if a[i] != b[i] { return false } }
+    true
+}
+
+// The answer for the porcelain format. A line without a commit yet has -1. A
+// filter can change the lines Git reads, and then no number fits the file.
+priv fn blame_answer(out: [u8], file: [u8]) -> str {
+    let commits: Vec<BlameCommit> = []
+    let places: Map<str, u64> = Map.new()
+    let own = blame_spans(file)
+    let count: u64 = 0
+    let lines = ""
+    let current: Option<u64> = .None
+    for (start, end) in blame_spans(out) {
+        let line = out[start..end]
+        let hash = blame_header(line)
+        if !hash.is_empty() {
+            if hash.replace("0", "").is_empty() {
+                current = .None
+                continue
+            }
+            if places.lookup(hash) is .Some(at) {
+                current = .Some(at)
+                continue
+            }
+            current = .Some(commits.len())
+            places.insert(hash.clone(), commits.len())
+            commits.push(BlameCommit { hash })
+        } else if line.len > 0 && line[0] == 9 {
+            if count >= own.len() { return r#"{"kind":"converted"}"# }
+            let (from, to) = own[count]
+            if !blame_same(line[1..line.len], file[from..to]) { return r#"{"kind":"converted"}"# }
+            if count > 0 { lines.push(",") }
+            count += 1
+            if current is .Some(at) { lines.push("$at") } else { lines.push("-1") }
+        } else if current is .Some(at) {
+            if blame_starts(line, "author ") { commits[at].author = std.text.from_utf8_lossy(line[7..line.len]) }
+            else if blame_starts(line, "author-time ") {
+                commits[at].time = std.num.parse_i64(std.text.from_utf8_lossy(line[12..line.len])) ?? 0
+            }
+            else if blame_starts(line, "summary ") { commits[at].summary = std.text.from_utf8_lossy(line[8..line.len]) }
+        }
+    }
+    if count != own.len() { return r#"{"kind":"converted"}"# }
+    let body = "{\"kind\":\"blame\",\"commits\":["
+    for i in 0..commits.len() {
+        if i > 0 { body.push(",") }
+        let hash = std.json.encode(commits[i].hash)
+        let author = std.json.encode(commits[i].author)
+        let summary = std.json.encode(commits[i].summary)
+        body.push("{\"hash\":$hash,\"author\":$author,\"authorTime\":${commits[i].time},\"summary\":$summary}")
+    }
+    let text = std.json.encode(ocfiles.decode(file).text)
+    body.push("],\"lines\":[$lines],\"text\":$text}")
+    body
+}
+
+priv fn blame_stream(p: std.ffi.MutPtr<u8>, field: i32) -> std.bytes.Bytes needs { IndexProcess } {
+    let empty = std.bytes.Bytes.new()
+    let n = IndexProcess.read(p, field, mut empty.slice_mut(0, 0))
+    let bytes = std.bytes.Bytes.zeroed(n)
+    if n > 0 { let _ = IndexProcess.read(p, field, mut bytes.slice_mut(0, n)) }
+    bytes
+}
+
+priv fn blame_run(p: std.ffi.MutPtr<u8>, config: Access, args: Vec<str>, input: [u8], meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, deadline: u64) -> BlameRun
+    needs { IndexProcess, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let fields = std.bytes.Bytes.new()
+    // A read must not start the monitor a repository names in its settings.
+    for arg in ["-c", "core.fsmonitor=false"] {
+        fields.push_str(arg)
+        fields.push_byte(0)
+    }
+    for arg in args {
+        if arg.contains("\0") { return .Stopped }
+        fields.push_str(arg)
+        fields.push_byte(0)
+    }
+    let none = std.bytes.Bytes.new()
+    provide { std.mem.Arena } {
+        let root = std.ffi.CStr.from_str(config.root) ?? return .Stopped
+        if IndexProcess.start(p, root, fields, input, 0, none, 0, 0, environment_git(config, pages, config.root)) == 0 { return .Stopped }
+    }
+    let code = IndexProcess.step(p)
+    while code == -2 {
+        if !call_live(pages, meta) || std.sys.Clock.now() >= deadline { return .Stopped }
+        code = IndexProcess.step(p)
+    }
+    let out = blame_stream(p, 0)
+    if code < 0 { return if out.len() + 65536 > BLAME_OUTPUT { .TooLarge } else { .Stopped } }
+    .Done { code, out, err: std.text.from_utf8_lossy(blame_stream(p, 1)) }
+}
+
+// The real place of a file inside the project, as path/blame.ts resolves it: a
+// linked folder may lead elsewhere in the project, a linked file is not a file.
+priv fn blame_file(root: str, path: str) -> Option<(str, std.os.Fd)> needs { std.os.Libc } {
+    if path.contains("\0") { return .None }
+    let asked = ocdirlock.joined(root, path)
+    if !asked.starts_with("$root/") { return .None }
+    let parent = std.path.parent(asked) ?? return .None
+    let name = asked[parent.len() + 1..asked.len()].clone()
+    let real = "${ocfiles.canonical_directory(root, parent) ?? return .None}/$name"
+    if !real.starts_with("$root/") { return .None }
+    let fd = ocfiles.open_canonical(real) ?? return .None
+    .Some((real[root.len() + 1..real.len()].clone(), move fd))
+}
+
+priv fn blame_failed(err: str) -> http.Response {
+    let text = err.trim()
+    problem(500, if text.is_empty() { "Failed to read git blame" } else { text })
+}
+
+// GET /api/git/blame, as git/blame.ts. Git reads the bytes that were checked
+// here, so the answer always describes the text it carries.
+priv fn git_blame(req: http.Request, meta: http.RequestMeta, config: Access, home: str,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { IndexProcess, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let raw = std.text.from_utf8_slice(req.query()) ?? return problem(400, "Invalid query")
+    let pairs = request_query(raw) ?? return problem(400, "Invalid query")
+    if pairs.len() > 16 { return problem(400, "Invalid query") }
+    let root = config.root
+    let seen = false
+    for (name, value) in pairs {
+        if name != "directory" && name != "location[directory]" { continue }
+        if name == "directory" && value.is_empty() { continue }
+        if value != root || (name == "directory" && seen) { return problem(403, "Directory not authorized") }
+        if name == "directory" { seen = true }
+    }
+    let path = wire_path(git_range_text(pairs, "path"))
+    if !seen || path.is_empty() { return problem(400, "directory and path parameters are required") }
+    if directory(root).is_empty() { return problem(403, "Directory not authorized") }
+    let .Some((name, fd)) = blame_file(root, path) else { return problem(404, "File not found in repository") }
+    let read: Result<Vec<u8>, bool> = try {
+        .Ok(ocfiles.read_descriptor(fd, BLAME_BYTES)?)
+    } catch {
+        ocfiles.Error.TooLarge => .Err(true),
+        _ => .Err(false),
+    }
+    std.os.close_quiet(move fd)
+    let file: Vec<u8> = match move read {
+        .Ok(bytes) => bytes,
+        .Err(large) => return if large { json(200, r#"{"kind":"too-large"}"#) } else { problem(404, "File not found in repository") },
+    }
+    if blame_spans(file).len() > BLAME_LINES { return json(200, r#"{"kind":"too-large"}"#) }
+    let p = provide { std.mem.Arena } {
+        IndexProcess.new(std.ffi.CStr.from_str(home) ?? return blame_failed("")) ?? return blame_failed("")
+    }
+    let reply = blame_read(p, config, name, file, meta, pages)
+    if IndexProcess.free(p) == 0 { return problem(500, "Git cleanup failed") }
+    reply
+}
+
+priv fn blame_read(p: std.ffi.MutPtr<u8>, config: Access, name: str, file: Vec<u8>, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { IndexProcess, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let deadline = std.sys.Clock.now() + BLAME_NS
+    let .Done { code, out, err } = blame_run(p, config, ["ls-tree", "-z", "HEAD", "--", ":(literal)$name"], [], meta, pages, deadline)
+        else { return blame_failed("") }
+    if code != 0 {
+        // No commit yet is an answer. Anything else that failed is not.
+        let .Done { code: missing, err: reason, .. } = blame_run(p, config, ["rev-parse", "--verify", "--quiet", "HEAD"], [], meta, pages, deadline)
+            else { return blame_failed("") }
+        if missing == 1 && reason.trim().is_empty() { return json(200, r#"{"kind":"untracked"}"#) }
+        return blame_failed(err)
+    }
+    let committed = false
+    for record in std.text.from_utf8_lossy(out).split("\0") {
+        if record.starts_with("100") && record.ends_with("\t$name") { committed = true }
+    }
+    if !committed { return json(200, r#"{"kind":"untracked"}"#) }
+    match blame_run(p, config, ["blame", "--porcelain", "--no-textconv", "--contents", "-", "--", name.clone()], file, meta, pages, deadline) {
+        .TooLarge => json(200, r#"{"kind":"too-large"}"#),
+        .Stopped => blame_failed(""),
+        .Done { code: failed, out: lines, err: reason } =>
+            if failed != 0 { blame_failed(reason) } else { json(200, blame_answer(lines, file)) },
+    }
+}

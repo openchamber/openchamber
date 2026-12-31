@@ -1,0 +1,635 @@
+namespace ocschedule
+
+priv fn fixture() -> Project {
+    Project { owner: "owner", id: "p", directory: "/one", config: std.json.Value.parse("{}") ?? .Null }
+}
+
+priv fn caller() -> Scope {
+    Scope { owner: "owner", access: ocdispatch.Scope { caller: .Human, directory: "/one", project: "p", allowed: true, now: 1767225500000 } }
+}
+
+priv fn context() -> Context {
+    Context {
+        loops: [], targets: [Target { id: "ses_one", project: "p", directory: "/one", archived: false }],
+        directories: ["/one"], timezone: "UTC", fresh_id: "t", run_id: "run1",
+    }
+}
+
+priv fn create(mut p: Project, s: Scope, ctx: Context, recurring: bool = false) {
+    let kind = if recurring { r#""cron":"*/10 * * * *""# } else { r#""once":"2026-01-01","time":"00:00""# }
+    let input = std.json.Value.parse("{\"name\":\"digest\",\"targetSessionId\":\"ses_one\",$kind,\"prompt\":\"hello\"}") ?? .Null
+    assert(p.apply(s,ctx,"schedule.create","",input).reply.status == 200)
+}
+
+priv fn scheduled(recurring: bool = false) -> (Project,Scope,Context,Vec<Alarm>) {
+    let p = fixture()
+    let s = caller()
+    let ctx = context()
+    create(mut p,s,ctx,recurring)
+    let .Ok(alarms) = p.alarms(s,ctx,s.access.now) else { assert(false); return (p,s,ctx,[]) }
+    assert(alarms.len() == 1)
+    (p,s,ctx,alarms)
+}
+
+test "refresh while firing, claim, reload, target moved, cancel and stale acknowledgement" {
+    let (p,s,ctx,alarms) = scheduled()
+    let a = alarms[0].clone()
+    s.access.now = a.due + 500
+    ctx.armed = alarms
+    assert(p.apply(s,ctx,"list","",.Null).reply.status == 200)
+    assert(p.tick(s,ctx,a).effect is .Run { .. })
+    let claimed = p.config.encode()
+    p.config = std.json.Value.parse(claimed)?
+    assert(p.tick(s,ctx,a).reply.status == 409)
+    assert(p.apply(s,ctx,"run","t",.Null).reply.status == 409)
+    let receipt = ocdispatch.Reply { status: 200, json: r#"{"status":"queued","sessionId":"ses_one","directory":"/one"}"# }
+    assert(p.settle(s,a.key,"run1",.Some(a.due),receipt).events.len() == 1)
+    assert(p.settle(s,a.key,"run1",.Some(a.due),receipt).events.is_empty())
+    assert(p.before_send(s,ctx,a.key,"run1","ses_one","/one").status == 200)
+    assert(p.before_created_send(s,ctx,a.key,"run1","ses_one","/one").status == 409)
+    ctx.targets[0].directory = "/two"
+    ctx.directories.push("/two")
+    assert(p.before_send(s,ctx,a.key,"run1","ses_one","/one").status == 409)
+    ctx.targets[0].directory = "/one"
+    let off = std.json.Value.parse(r#"{"disabled":true}"#)?
+    assert(p.apply(s,ctx,"schedule.toggle","t",off).effect is .Cancel(_))
+    assert(p.before_send(s,ctx,a.key,"run1","ses_one","/one").status == 409)
+    assert(p.settle(s,a.key,"run1",.Some(a.due),receipt).events.is_empty())
+    assert(p.tick(s,ctx,a).reply.status == 409)
+}
+
+test "a saved one-shot is consumed on delivery, not queue admission" {
+    let (p,s,ctx,alarms) = scheduled()
+    let a = alarms[0]
+    s.access.now = a.due
+    assert(p.tick(s,ctx,a).effect is .Run { .. })
+    let receipt = ocdispatch.Reply { status: 200, json: r#"{"status":"queued","sessionId":"ses_one"}"# }
+    assert(p.settle(s,a.key,"run1",.Some(a.due),receipt).reply.status == 200)
+    assert(yes(tasks(p)[0],"enabled"))
+    receipt.json = r#"{"status":"sent","sessionId":"ses_one"}"#
+    assert(p.settle(s,a.key,"run1",.Some(a.due),receipt).reply.status == 200)
+    assert(!yes(tasks(p)[0],"enabled"))
+    assert(p.settle(s,a.key,"run1",.Some(a.due),receipt).events.is_empty())
+}
+
+test "a created session needs its own durable receipt and fresh authority" {
+    let p = fixture()
+    let s = caller()
+    let ctx = context()
+    let input = std.json.Value.parse(r#"{"name":"digest","once":"2026-01-01","time":"00:00","prompt":"hello","model":"synthetic/example"}"#)?
+    assert(p.apply(s,ctx,"schedule.create","",input).reply.status == 200)
+    let .Ok(alarms) = p.alarms(s,ctx,s.access.now) else { assert(false); return }
+    let a = alarms[0]
+    s.access.now = a.due
+    assert(p.tick(s,ctx,a).effect is .Run { .. })
+    let receipt = ocdispatch.Reply { status: 200, json: r#"{"status":"running","sessionId":"ses_new","directory":"/one"}"# }
+    let sent = ocdispatch.Reply { status: 200, json: r#"{"status":"sent","sessionId":"ses_new","directory":"/one"}"# }
+    ctx.targets.push(Target { id: "ses_new", project: "p", directory: "/one", archived: false })
+    assert(p.before_created_send(s,ctx,a.key,"run1","ses_new","/one").status == 409)
+    assert(p.settle(s,a.key,"run1",.Some(a.due),sent).reply.status == 409)
+    assert(p.settle(s,a.key,"stale",.Some(a.due),receipt).reply.status == 409)
+    assert(p.settle(s,a.key,"run1",.None,receipt).reply.status == 409)
+    let bad = receipt.clone()
+    bad.json = r#"{"status":"running","sessionId":" ses_new","directory":"/one"}"#
+    assert(p.settle(s,a.key,"run1",.Some(a.due),bad).reply.status == 502)
+    assert(p.settle(s,a.key,"run1",.Some(a.due),receipt).events.len() == 1)
+    let saved = p.config.encode()
+    p.config = std.json.Value.parse(saved)?
+    assert(p.before_created_send(s,ctx,a.key,"run1","ses_new","/one").status == 200)
+    assert(p.before_send(s,ctx,a.key,"run1","ses_new","/one").status == 409)
+    assert(p.before_created_send(s,ctx,a.key,"run1","ses_one","/one").status == 409)
+    assert(p.before_created_send(s,ctx,a.key,"stale","ses_new","/one").status == 409)
+    ctx.run_id = "stale"
+    assert(p.before_created_send(s,ctx,a.key,"run1","ses_new","/one").status == 409)
+    ctx.run_id = "run1"
+    s.access.allowed = false
+    assert(p.before_created_send(s,ctx,a.key,"run1","ses_new","/one").status == 403)
+    s.access.allowed = true
+    ctx.targets[1].archived = true
+    assert(p.before_created_send(s,ctx,a.key,"run1","ses_new","/one").status == 409)
+    ctx.targets[1].archived = false
+    ctx.targets[1].project = "other"
+    assert(p.before_created_send(s,ctx,a.key,"run1","ses_new","/one").status == 409)
+    ctx.targets[1].project = "p"
+    ctx.directories.push("/two")
+    ctx.targets[1].directory = "/two"
+    assert(p.before_created_send(s,ctx,a.key,"run1","ses_new","/two").status == 409)
+    ctx.targets[1].directory = "/one"
+    let list = tasks(p)
+    let state = get(list[0],"state")
+    put(mut state,"lastSessionId",.Str("ses_one"))
+    put(mut list[0],"state",state)
+    store(mut p,list)
+    assert(p.before_created_send(s,ctx,a.key,"run1","ses_one","/one").status == 409)
+    put(mut state,"lastSessionId",.Null)
+    put(mut list[0],"state",state)
+    store(mut p,list)
+    assert(p.settle(s,a.key,"run1",.Some(a.due),receipt).reply.status == 409)
+    p.config = std.json.Value.parse(saved)?
+    let update = std.json.Value.parse(r#"{"targetSessionId":"ses_new"}"#)?
+    assert(p.apply(s,ctx,"schedule.update","t",update).reply.status == 200)
+    assert(p.before_created_send(s,ctx,a.key,"run1","ses_new","/one").status == 409)
+    p.config = std.json.Value.parse(saved)?
+    assert(p.apply(s,ctx,"schedule.toggle","t",std.json.Value.parse(r#"{"disabled":true}"#)?).reply.status == 200)
+    assert(p.before_created_send(s,ctx,a.key,"run1","ses_new","/one").status == 409)
+    p.config = std.json.Value.parse(saved)?
+    assert(p.tick(s,ctx,a).reply.status == 409)
+    assert(p.apply(s,ctx,"run","t",.Null).reply.status == 409)
+    assert(p.settle(s,a.key,"run1",.Some(a.due),receipt).reply.status == 409)
+    let interrupted = ocdispatch.Reply { status: 503, json: r#"{"status":"failed","error":"Delivery interrupted"}"# }
+    assert(p.settle(s,a.key,"run1",.Some(a.due),interrupted).events.len() == 1)
+    assert(text(get(tasks(p)[0],"state"),"lastSessionId") == "ses_new")
+    assert(p.before_created_send(s,ctx,a.key,"run1","ses_new","/one").status == 409)
+    assert(p.settle(s,a.key,"run1",.Some(a.due),sent).reply.status == 409)
+}
+
+test "corrupt state and revoked authority never grant a run" {
+    let p = fixture()
+    let s = caller()
+    let ctx = context()
+    create(mut p,s,ctx)
+    let original = p.config.clone()
+    s.access.allowed = false
+    assert(p.apply(s,ctx,"run","t",.Null).reply.status == 403)
+    assert(p.config == original)
+    s.access.allowed = true
+    put(mut p.config,"scheduledTasks",.Str("broken"))
+    assert(p.apply(s,ctx,"list","",.Null).reply.status == 500)
+    assert(p.alarms(s,ctx,0).is_err())
+    let projects: Vec<Project> = [p]
+    assert(summary("owner",projects,true,0,0).json == r#"{"counts":{}}"#)
+}
+
+test "a refused one-shot retries after restart, survives rename and stops on pause" {
+    let (p,s,ctx,alarms) = scheduled()
+    let first = alarms[0]
+    s.access.now = first.due
+    ctx.targets[0].archived = true
+    let failed = p.tick(s,ctx,first)
+    assert(failed.reply.status == 409 && failed.events.len() == 2 && failed.effect is .None)
+    let pending = p.clone()
+    let bytes = p.config.encode()
+    p.config = std.json.Value.parse(bytes)?
+    s.access.now += 6000
+    let .Ok(retry) = p.alarms(s,ctx,s.access.now) else { assert(false); return }
+    assert(retry.len() == 1 && retry[0].wake == first.due+5000)
+    ctx.targets[0].archived = false
+    assert(p.tick(s,ctx,first).reply.status == 409)
+    assert(p.tick(s,ctx,retry[0]).effect is .Run { .. })
+    assert(p.tick(s,ctx,retry[0]).reply.status == 409)
+
+    p = pending
+    s.access.now = first.due
+    let state = get(tasks(p)[0],"state")
+    assert(text(state,"lastStatus") == "queued" && num(get(state,"sendRetry"),"attempts") == 1)
+    assert(p.apply(s,ctx,"schedule.update","t",std.json.Value.parse(r#"{"name":"renamed"}"#)?).reply.status == 200)
+    assert(num(get(get(tasks(p)[0],"state"),"sendRetry"),"attempts") == 1)
+    assert(p.apply(s,ctx,"schedule.toggle","t",std.json.Value.parse(r#"{"disabled":true}"#)?).reply.status == 200)
+    state = get(tasks(p)[0],"state")
+    assert(text(state,"lastStatus") == "cancelled" && get(state,"sendRetry").is_null() && get(state,"lastError").is_null())
+    let .Ok(none) = p.alarms(s,ctx,0) else { assert(false); return }
+    assert(none.is_empty())
+}
+
+test "a write beside a late timer keeps the occurrence it still owes" {
+    let p = fixture()
+    let s = caller()
+    let ctx = context()
+    let input = std.json.Value.parse(r#"{"name":"daily","targetSessionId":"ses_one","daily":"00:00","prompt":"hello"}"#)?
+    assert(p.apply(s,ctx,"schedule.create","",input).reply.status == 200)
+    let .Ok(alarms) = p.alarms(s,ctx,s.access.now) else { assert(false); return }
+    let a = alarms[0].clone()
+    s.access.now = a.due + 30000
+    let .Ok(armed) = p.alarms(s,ctx,0) else { assert(false); return }
+    ctx.armed = armed
+    ctx.fresh_id = "other"
+    put(mut input,"name",.Str("second"))
+    let late = p.clone()
+    assert(late.apply(s,ctx,"schedule.create","",input).reply.status == 200)
+    assert(num(get(tasks(late)[0],"state"),"nextRunAt") == a.due + 86400000)
+    ctx.owed = true
+    assert(p.apply(s,ctx,"schedule.create","",input).reply.status == 200)
+    assert(num(get(tasks(p)[0],"state"),"nextRunAt") == a.due)
+    assert(num(get(tasks(p)[1],"state"),"nextRunAt") == a.due + 86400000)
+    assert(p.apply(s,ctx,"schedule.update","t",std.json.Value.parse(r#"{"name":"renamed"}"#)?).reply.status == 200)
+    assert(p.tick(s,ctx,a).effect is .Run { .. })
+    // Once claimed, the same slot is never armed again by a later write.
+    assert(p.apply(s,ctx,"schedule.delete","other",.Null).reply.status == 200)
+    assert(num(get(tasks(p)[0],"state"),"nextRunAt") == a.due + 86400000)
+    assert(p.tick(s,ctx,a).reply.status == 409)
+}
+
+test "without an account device, a task of another device is listed, edited and taken over but never fires paused" {
+    let p = fixture()
+    let s = caller()
+    let ctx = context()
+    let input = std.json.Value.parse(r#"{"name":"daily","targetSessionId":"ses_one","daily":"00:00","prompt":"hello","disabled":true}"#)?
+    assert(p.apply(s,ctx,"schedule.create","",input).reply.status == 200)
+    let list = tasks(p)
+    put(mut list[0],"runsOn",.Str("dev_laptop"))
+    put(mut list[0],"syncEnabled",.Bool(true))
+    store(mut p,list)
+    let off = std.json.Value.parse(r#"{"disabled":true}"#)?
+    let on = std.json.Value.parse(r#"{"disabled":false}"#)?
+    // A host that knows its device keeps refusing the whole project.
+    assert(!p.supported(ctx))
+    assert(p.apply(s,ctx,"schedule.toggle","t",on).reply.status == 409)
+    ctx.signed_out = true
+    assert(p.supported(ctx))
+    let .Ok(none) = p.alarms(s,ctx,0) else { assert(false); return }
+    assert(none.is_empty())
+    assert(p.apply(s,ctx,"schedule.update","t",std.json.Value.parse(r#"{"name":"renamed"}"#)?).reply.status == 200)
+    assert(get(tasks(p)[0],"syncEnabled") == .Bool(true) && tasks(p)[0].get_view("takenOver").is_none())
+    assert(p.apply(s,ctx,"schedule.toggle","t",on).reply.status == 200)
+    assert(text(tasks(p)[0],"runsOn") == "dev_laptop" && yes(tasks(p)[0],"takenOver") && tasks(p)[0].get_view("syncEnabled").is_none())
+    let .Ok(armed) = p.alarms(s,ctx,0) else { assert(false); return }
+    assert(armed.len() == 1 && p.supported(ctx))
+    assert(p.apply(s,ctx,"schedule.toggle","t",off).reply.status == 200)
+    assert(get(tasks(p)[0],"syncEnabled") == .Bool(false))
+    let .Ok(silent) = p.alarms(s,ctx,0) else { assert(false); return }
+    assert(silent.is_empty())
+    assert(p.apply(s,ctx,"schedule.delete","t",.Null).reply.status == 200)
+}
+
+test "a run that waits in the queue is cancelled by a pause, a deletion or a new target, not by a rename" {
+    let (p,s,ctx,alarms) = scheduled()
+    let a = alarms[0].clone()
+    s.access.now = a.due
+    assert(p.tick(s,ctx,a).effect is .Run { .. })
+    let receipt = ocdispatch.Reply { status: 200, json: r#"{"status":"queued","sessionId":"ses_one"}"# }
+    assert(p.settle(s,a.key,"run1",.Some(a.due),receipt).reply.status == 200)
+    let queued = p.config.clone()
+    let renamed = p.apply(s,ctx,"schedule.update","t",std.json.Value.parse(r#"{"name":"renamed"}"#)?)
+    assert(renamed.reply.status == 200 && renamed.effect is .None && renamed.events.is_empty())
+    assert(text(get(tasks(p)[0],"state"),"lastStatus") == "queued")
+    assert(p.before_send(s,ctx,a.key,"run1","ses_one","/one").status == 200)
+    let off = p.apply(s,ctx,"schedule.toggle","t",std.json.Value.parse(r#"{"disabled":true}"#)?)
+    assert(off.effect is .Cancel(_) && off.events.len() == 1)
+    assert(text(get(tasks(p)[0],"state"),"lastStatus") == "cancelled" && !yes(tasks(p)[0],"enabled"))
+    assert(get(p.config,"nativeScheduleClaims").is_null() && p.supported(ctx))
+    // Its only occurrence is over, so a new target does not leave it armed.
+    p.config = queued.clone()
+    ctx.targets.push(Target { id: "ses_two", project: "p", directory: "/one", archived: false })
+    let moved = p.apply(s,ctx,"schedule.update","t",std.json.Value.parse(r#"{"targetSessionId":"ses_two"}"#)?)
+    assert(moved.reply.status == 200 && moved.effect is .Cancel(_))
+    assert(text(get(tasks(p)[0],"state"),"lastStatus") == "cancelled" && !yes(tasks(p)[0],"enabled"))
+    p.config = queued.clone()
+    let gone = p.apply(s,ctx,"delete","t",.Null)
+    assert(gone.effect is .Cancel(_) && gone.events.len() == 1 && tasks(p).is_empty())
+    assert(get(p.config,"nativeScheduleClaims").is_null())
+}
+
+test "a run that opens its own session outlives a rename, a pause, a new target and a deletion" {
+    let p = fixture()
+    let s = caller()
+    let ctx = context()
+    let input = std.json.Value.parse(r#"{"name":"digest","daily":"00:00","prompt":"hello","model":"synthetic/example"}"#)?
+    assert(p.apply(s,ctx,"schedule.create","",input).reply.status == 200)
+    let key = ocqueue.Task { project: "p", id: "t" }
+    let opened = ocdispatch.Reply { status: 200, json: r#"{"status":"running","sessionId":"ses_new","directory":"/one"}"# }
+    let sent = ocdispatch.Reply { status: 200, json: r#"{"status":"sent","sessionId":"ses_new","directory":"/one"}"# }
+    let failed = ocdispatch.Reply { status: 503, json: r#"{"status":"error","error":"No session"}"# }
+    ctx.targets.push(Target { id: "ses_new", project: "p", directory: "/one", archived: false })
+    assert(p.apply(s,ctx,"run","t",.Null).effect is .Run { .. })
+    p.keep_run("t")
+    let started = p.config.clone()
+    // The edit comes before or after the session is known.
+    for early in [true,false] {
+        for change in [r#"{"name":"renamed","prompt":"later"}"#,r#"{"disabled":true}"#,r#"{"targetSessionId":"ses_one"}"#,""] {
+            p.config = started.clone()
+            if !early { assert(p.settle(s,key,"run1",.None,opened).reply.status == 200) }
+            let step = if change.is_empty() { p.apply(s,ctx,"schedule.delete","t",.Null) }
+                else { p.apply(s,ctx,"schedule.update","t",std.json.Value.parse(change)?) }
+            assert(step.reply.status == 200 && step.events.is_empty() && p.supported(ctx))
+            // A second edit must not release the claim of the running prompt.
+            if !change.is_empty() {
+                assert(p.apply(s,ctx,"schedule.toggle","t",std.json.Value.parse(r#"{"disabled":true}"#)?).reply.status == 200)
+                assert(p.apply(s,ctx,"run","t",.Null).reply.status == 409)
+            }
+            if early { assert(p.settle(s,key,"run1",.None,opened).reply.status == 200) }
+            p.config = std.json.Value.parse(p.config.encode())?
+            assert(p.supported(ctx) && text(p.kept_run("t"),"name") == "digest")
+            assert(text(get(p.kept_run("t"),"execution"),"prompt") == "hello")
+            assert(p.before_created_send(s,ctx,key,"run1","ses_new","/one").status == 200)
+            assert(p.settle(s,key,"run1",.None,sent).events.len() == 1)
+            assert(get(p.config,"nativeScheduleClaims").is_null() && p.supported(ctx))
+            assert(p.settle(s,key,"run1",.None,sent).events.is_empty())
+            if change.is_empty() { assert(tasks(p).is_empty()) }
+            else {
+                assert(text(get(tasks(p)[0],"state"),"lastStatus") == "sent" && !yes(tasks(p)[0],"enabled"))
+                assert(text(get(tasks(p)[0],"state"),"lastSessionId") == "ses_new")
+            }
+        }
+    }
+    // A new task under the same ID is not touched by the old run.
+    p.config = started.clone()
+    assert(p.apply(s,ctx,"delete","t",.Null).reply.status == 200)
+    let again = std.json.Value.parse(r#"{"task":{"id":"t","name":"other","enabled":false,"schedule":{"kind":"daily","times":["00:00"]},"execution":{"prompt":"x","providerID":"synthetic","modelID":"example"}}}"#)?
+    assert(p.apply(s,ctx,"put","t",again).reply.status == 200 && p.supported(ctx))
+    let ended = p.settle(s,key,"run1",.None,failed)
+    assert(ended.reply.status == 503 && get(p.config,"nativeScheduleClaims").is_null())
+    assert(text(get(tasks(p)[0],"state"),"lastStatus") == "idle")
+    // Without a copy, the claim of a run with its own session needs its row.
+    p.config = started.clone()
+    let claims = get(p.config,"nativeScheduleClaims")
+    let claim = get(claims,"t")
+    put(mut claim,"taskV1",.Null)
+    put(mut claims,"t",claim)
+    put(mut p.config,"nativeScheduleClaims",claims)
+    assert(p.supported(ctx) && p.kept_run("t").is_null())
+    store(mut p,[])
+    assert(!p.supported(ctx))
+}
+
+test "a run for an existing session ends after somebody else deletes or moves its task" {
+    let p = fixture()
+    let s = caller()
+    let ctx = context()
+    let input = std.json.Value.parse(r#"{"name":"digest","daily":"00:00","prompt":"hello","model":"synthetic/example","targetSessionId":"ses_one"}"#)?
+    assert(p.apply(s,ctx,"schedule.create","",input).reply.status == 200)
+    let key = ocqueue.Task { project: "p", id: "t" }
+    assert(p.apply(s,ctx,"run","t",.Null).effect is .Run { .. })
+    let running = p.clone()
+    assert(p.settle(s,key,"run1",.None,ocdispatch.Reply { status: 200, json: r#"{"status":"queued","sessionId":"ses_one"}"# }).reply.status == 200)
+    let kept = p.clone()
+    assert(!p.lost_run("t"))
+    store(mut p,[])
+    assert(p.lost_run("t") && p.supported(ctx) && p.kept_run("t").is_null())
+    // Only a file that already lacks the row may keep the claim without it.
+    assert(!kept.storage_change(p,.None,ctx) && p.storage_change(p,.None,ctx))
+    assert(p.apply(s,ctx,"list","",.Null).reply.json == r#"{"tasks":[]}"#)
+    assert(p.apply(s,ctx,"run","t",.Null).reply.status == 404)
+    assert(p.before_send(s,ctx,key,"run1","ses_one","/one").status == 409)
+    let lost = p.config.clone()
+    let receipts = [
+        answer("sent"), answer("cancelled"),
+        ocdispatch.Reply { status: 503, json: r#"{"status":"error","sessionId":"ses_one","error":"Stopped"}"# },
+    ]
+    for receipt in receipts {
+        p.config = lost.clone()
+        assert(p.settle(s,key,"run2",.None,receipt).reply.status == 409)
+        assert(p.settle(s,key,"run1",.Some(5),receipt).reply.status == 409 && p.lost_run("t"))
+        let step = p.settle(s,key,"run1",.None,receipt)
+        assert(step.reply.status == receipt.status && step.events.len() == 1)
+        assert(get(p.config,"nativeScheduleClaims").is_null() && tasks(p).is_empty() && p.supported(ctx))
+        assert(p.settle(s,key,"run1",.None,receipt).reply.status == 404)
+    }
+    p.config = lost.clone()
+    for wrong in [r#"{"status":"queued","sessionId":"ses_one"}"#,r#"{"status":"running","sessionId":"ses_one"}"#,
+        r#"{"status":"sent","sessionId":"ses_two"}"#,r#"{"status":"sent"}"#] {
+        assert(p.settle(s,key,"run1",.None,ocdispatch.Reply { status: 200, json: wrong.clone() }).reply.status >= 400 && p.lost_run("t"))
+    }
+    // The task can also go before its run enters the queue.
+    p = running.clone()
+    store(mut p,[])
+    assert(p.lost_run("t") && p.supported(ctx))
+    // A damaged claim still closes the project.
+    for field in ["run","owner","root","directory"] {
+        p.config = lost.clone()
+        let claims = get(p.config,"nativeScheduleClaims")
+        let claim = get(claims,"t")
+        put(mut claim,field,.Str(""))
+        put(mut claims,"t",claim)
+        put(mut p.config,"nativeScheduleClaims",claims)
+        assert(!p.supported(ctx))
+    }
+
+    for before in [kept.clone(),running] {
+        for target in ["ses_two",""] {
+            let moved = before.clone()
+            let list = tasks(moved)
+            put(mut list[0],"targetSessionId",if target.is_empty() { .Null } else { .Str(target.clone()) })
+            put(mut list[0],"name",.Str("moved"))
+            store(mut moved,list)
+            assert(moved.lost_run("t") && moved.supported(ctx))
+            assert(!before.storage_change(moved,.None,ctx) && moved.storage_change(moved,.None,ctx))
+            assert(moved.apply(s,ctx,"list","",.Null).reply.status == 200)
+            assert(moved.apply(s,ctx,"run","t",.Null).reply.status == 409)
+            assert(moved.before_send(s,ctx,key,"run1","ses_one","/one").status == 409)
+            for receipt in receipts {
+                p = moved.clone()
+                assert(p.settle(s,key,"run2",.None,receipt).reply.status == 409 && p.lost_run("t"))
+                assert(p.settle(s,key,"run1",.None,receipt).reply.status == receipt.status)
+                let row = tasks(p)[0].clone()
+                let status = text(std.json.Value.parse(receipt.json)?,"status")
+                assert(text(get(row,"state"),"lastStatus") == status && text(get(row,"state"),"lastError").is_empty() == (status != "error"))
+                assert(text(row,"targetSessionId") == target && text(row,"name") == "moved" && yes(row,"enabled"))
+                assert(get(p.config,"nativeScheduleClaims").is_null() && p.supported(ctx))
+            }
+        }
+    }
+    // A newer run of the moved task keeps its own state.
+    p = kept
+    let list = tasks(p)
+    let state = get(list[0],"state")
+    put(mut state,"lastSessionId",.Str("ses_two"))
+    put(mut list[0],"state",state)
+    put(mut list[0],"targetSessionId",.Str("ses_two"))
+    store(mut p,list)
+    assert(p.settle(s,key,"run1",.None,receipts[0]).reply.status == 200)
+    assert(get(p.config,"nativeScheduleClaims").is_null() && get(tasks(p)[0],"state") == state)
+}
+
+test "a slot that comes due during an earlier run is skipped, a one-time slot is kept" {
+    for skipped in [true,false] {
+        let (p,s,ctx,alarms) = scheduled(skipped)
+        let due = alarms[0].due
+        assert(p.apply(s,ctx,"run","t",.Null).effect is .Run { .. })
+        let receipt = ocdispatch.Reply { status: 200, json: r#"{"status":"queued","sessionId":"ses_one","directory":"/one"}"# }
+        assert(p.settle(s,alarms[0].key,"run1",.None,receipt).reply.status == 200)
+        s.access.now = due - 1
+        assert(!p.skip_passed(s,ctx,"t"))
+        s.access.now = due
+        assert(p.skip_passed(s,ctx,"t") == skipped)
+        assert(!p.skip_passed(s,ctx,"t"))
+        // The earlier run keeps its right to be sent and to end.
+        assert(p.before_send(s,ctx,alarms[0].key,"run1","ses_one","/one").status == 200)
+        let sent = ocdispatch.Reply { status: 200, json: r#"{"status":"sent","sessionId":"ses_one","directory":"/one"}"# }
+        assert(p.settle(s,alarms[0].key,"run1",.None,sent).reply.status == 200)
+        let .Ok(left) = p.alarms(s,ctx,due - 1) else { assert(false); return }
+        assert(left.len() == 1 && left[0].due == (if skipped { due + 600000 } else { due }))
+        // Without a claim the timer owes the slot and nothing is skipped.
+        s.access.now = left[0].due
+        assert(!p.skip_passed(s,ctx,"t"))
+        assert(p.tick(s,ctx,left[0]).effect is .Run { .. })
+    }
+}
+
+priv fn queued_once(mut p: Project, s: Scope, ctx: Context) -> Alarm {
+    create(mut p,s,ctx)
+    let .Ok(alarms) = p.alarms(s,ctx,s.access.now) else { assert(false); return alarm_for(p,.Null) }
+    assert(p.apply(s,ctx,"run","t",.Null).effect is .Run { .. })
+    let receipt = ocdispatch.Reply { status: 200, json: r#"{"status":"queued","sessionId":"ses_one","directory":"/one"}"# }
+    assert(p.settle(s,alarms[0].key,"run1",.None,receipt).reply.status == 200)
+    alarms[0].clone()
+}
+
+priv fn answer(status: str) -> ocdispatch.Reply {
+    let code: u64 = if status == "failed" || status == "error" { 409 } else { 200 }
+    ocdispatch.Reply { status: code.to_u16(), json: "{\"status\":\"$status\",\"sessionId\":\"ses_one\",\"directory\":\"/one\"}" }
+}
+
+test "a one-time slot counts the message that already waits in the queue" {
+    let queued = fixture()
+    let s = caller()
+    let ctx = context()
+    let a = queued_once(mut queued,s,ctx)
+    s.access.now = a.due - 1
+    assert(!queued.hold_once(s,ctx,"t",1,true))
+    s.access.now = a.due
+    assert(queued.hold_once(s,ctx,"t",1,true))
+    assert(!queued.hold_once(s,ctx,"t",1,true))
+    queued.config = std.json.Value.parse(queued.config.encode())?
+    let state = get(tasks(queued)[0],"state")
+    assert(queued.supported(ctx) && num(state,"lastScheduledFor") == a.due && get(state,"nextRunAt").is_null() && get(state,"sendRetry").is_null())
+    assert(text(state,"lastStatus") == "queued" && yes(tasks(queued)[0],"enabled"))
+    assert(queued.before_send(s,ctx,a.key,"run1","ses_one","/one").status == 200)
+    for status in ["sent","failed","error","cancelled"] {
+        let p = queued.clone()
+        assert(p.settle(s,a.key,"run1",.None,answer(status)).events.len() == 1)
+        assert(!yes(tasks(p)[0],"enabled") && get(p.config,"nativeScheduleClaims").is_null())
+        let .Ok(none) = p.alarms(s,ctx,0) else { assert(false); return }
+        assert(none.is_empty())
+    }
+}
+
+test "a one-time slot behind an interrupted send survives a restart and runs once" {
+    let p = fixture()
+    let s = caller()
+    let ctx = context()
+    let a = queued_once(mut p,s,ctx)
+    s.access.now = a.due
+    // The server was down at that moment.
+    assert(!p.hold_once(s,ctx,"t",a.due,false))
+    assert(p.hold_once(s,ctx,"t",1,false))
+    assert(!p.hold_once(s,ctx,"t",1,false))
+    p.config = std.json.Value.parse(p.config.encode())?
+    assert(p.supported(ctx))
+    let boot = a.due + 100000
+    s.access.now = boot + 1
+    // Refreshing the schedule keeps it, and the earlier run does not use it up.
+    assert(p.apply(s,ctx,"list","",.Null).reply.status == 200)
+    assert(p.settle(s,a.key,"run1",.None,answer("sent")).reply.status == 200)
+    assert(yes(tasks(p)[0],"enabled"))
+    let .Ok(left) = p.alarms(s,ctx,boot) else { assert(false); return }
+    assert(left.len() == 1 && left[0].due == a.due && left[0].wake == a.due)
+    ctx.run_id = "run2"
+    assert(p.tick(s,ctx,left[0]).effect is .Run { due: .Some(_), .. })
+    assert(p.tick(s,ctx,left[0]).reply.status == 409)
+    assert(!p.hold_once(s,ctx,"t",1,true))
+    assert(p.settle(s,a.key,"run2",.Some(a.due),answer("queued")).reply.status == 200)
+    assert(p.settle(s,a.key,"run2",.Some(a.due),answer("sent")).reply.status == 200)
+    let .Ok(none) = p.alarms(s,ctx,boot) else { assert(false); return }
+    assert(none.is_empty() && !yes(tasks(p)[0],"enabled"))
+}
+
+test "a saved one-time slot counts a repeat that waits in the queue, and follows edits" {
+    let p = fixture()
+    let s = caller()
+    let ctx = context()
+    let a = queued_once(mut p,s,ctx)
+    s.access.now = a.due
+    assert(p.hold_once(s,ctx,"t",1,false))
+    assert(p.settle(s,a.key,"run1",.None,answer("error")).reply.status == 409)
+    ctx.run_id = "run2"
+    assert(p.apply(s,ctx,"run","t",.Null).effect is .Run { .. })
+    assert(p.settle(s,a.key,"run2",.None,answer("queued")).reply.status == 200)
+    let saved = p.config.clone()
+    // Another time drops the slot. The queued run goes on and stays valid.
+    let later = std.json.Value.parse(r#"{"once":"2026-01-02","time":"00:00"}"#)?
+    assert(p.apply(s,ctx,"schedule.update","t",later).reply.status == 200)
+    let state = get(tasks(p)[0],"state")
+    assert(p.supported(ctx) && text(state,"lastStatus") == "queued" && get(state,"sendRetry").is_null() && num(state,"nextRunAt") == a.due + 86400000)
+    assert(p.settle(s,a.key,"run2",.None,answer("sent")).reply.status == 200)
+    assert(yes(tasks(p)[0],"enabled"))
+    p.config = saved
+    assert(p.hold_once(s,ctx,"t",a.due + 1,true))
+    let counted = p.config.clone()
+    assert(p.apply(s,ctx,"schedule.update","t",later).reply.status == 200)
+    assert(p.settle(s,a.key,"run2",.None,answer("sent")).reply.status == 200)
+    assert(yes(tasks(p)[0],"enabled") && num(get(tasks(p)[0],"state"),"nextRunAt") == a.due + 86400000)
+    p.config = counted.clone()
+    ctx.targets.push(Target { id: "ses_two", project: "p", directory: "/one", archived: false })
+    let moved = p.apply(s,ctx,"schedule.update","t",std.json.Value.parse(r#"{"targetSessionId":"ses_two"}"#)?)
+    assert(moved.effect is .Cancel(_) && !yes(tasks(p)[0],"enabled") && p.supported(ctx))
+    p.config = counted
+    let off = p.apply(s,ctx,"schedule.toggle","t",std.json.Value.parse(r#"{"disabled":true}"#)?)
+    assert(off.effect is .Cancel(_) && !yes(tasks(p)[0],"enabled") && p.supported(ctx))
+    let .Ok(none) = p.alarms(s,ctx,0) else { assert(false); return }
+    assert(none.is_empty())
+}
+
+test "a one-time slot behind a run with its own session is saved, and ends with a pause, a new time or a new target" {
+    let p = fixture()
+    let s = caller()
+    let ctx = context()
+    let input = std.json.Value.parse(r#"{"name":"digest","once":"2026-01-01","time":"00:00","prompt":"hello","model":"synthetic/example"}"#)?
+    assert(p.apply(s,ctx,"schedule.create","",input).reply.status == 200)
+    let .Ok(alarms) = p.alarms(s,ctx,s.access.now) else { assert(false); return }
+    let a = alarms[0].clone()
+    assert(p.apply(s,ctx,"run","t",.Null).effect is .Run { .. })
+    p.keep_run("t")
+    s.access.now = a.due
+    assert(p.hold_once(s,ctx,"t",1,true))
+    assert(!p.hold_once(s,ctx,"t",1,true) && p.supported(ctx))
+    let saved = p.config.clone()
+    let running = ocdispatch.Reply { status: 200, json: r#"{"status":"running","sessionId":"ses_new","directory":"/one"}"# }
+    let sent = ocdispatch.Reply { status: 200, json: r#"{"status":"sent","sessionId":"ses_new","directory":"/one"}"# }
+    assert(p.settle(s,a.key,"run1",.None,running).reply.status == 200)
+    assert(p.settle(s,a.key,"run1",.None,sent).reply.status == 200)
+    let boot = a.due + 100000
+    s.access.now = boot + 1
+    let .Ok(left) = p.alarms(s,ctx,boot) else { assert(false); return }
+    assert(left.len() == 1 && yes(tasks(p)[0],"enabled"))
+    ctx.run_id = "run2"
+    assert(p.tick(s,ctx,left[0]).effect is .Run { due: .Some(_), .. })
+    for (edit,on) in [(r#"{"disabled":true}"#,false),(r#"{"targetSessionId":"ses_one"}"#,false),(r#"{"once":"2026-01-02","time":"00:00"}"#,true),(r#"{"name":"renamed"}"#,true)] {
+        p.config = saved.clone()
+        let op = if edit.contains("disabled") { "schedule.toggle" } else { "schedule.update" }
+        assert(p.apply(s,ctx,op,"t",std.json.Value.parse(edit)?).reply.status == 200)
+        let row = tasks(p)[0]
+        assert(p.supported(ctx) && yes(row,"enabled") == on && text(get(row,"state"),"lastStatus") == "running")
+        assert(get(get(row,"state"),"sendRetry").is_null() == !edit.contains("renamed"))
+        let .Ok(next) = p.alarms(s,ctx,boot) else { assert(false); return }
+        assert(next.len() == (if on { 1 } else { 0 }))
+    }
+}
+
+test "a signed-in host runs its own synced task, names it by account device and leaves other devices alone" {
+    let s = caller()
+    let ctx = context()
+    ctx.machine = "machine"
+    for (owner,own) in [("dev_here",true),("dev_other",false),("machine",false)] {
+        let p = fixture()
+        create(mut p,s,ctx)
+        let list = tasks(p)
+        put(mut list[0],"runsOn",.Str(owner.clone()))
+        put(mut list[0],"syncEnabled",.Bool(true))
+        store(mut p,list)
+        ctx.sync_device = ""
+        assert(!p.supported(ctx))
+        ctx.sync_device = "dev_here"
+        let here = s.clone()
+        here.device = "dev_here"
+        here.access.now = 1767225600000
+        assert(p.supported(ctx) == own)
+        let .Ok(alarms) = p.alarms(here,ctx,1767225500000) else { assert(false); return }
+        assert((alarms.len() == 1) == own)
+        if !own { continue }
+        ctx.armed = alarms.clone()
+        let step = p.tick(here,ctx,alarms[0])
+        let .Run { key,due,.. } = step.effect else { assert(false); return }
+        assert(p.supported(ctx))
+        for status in ["queued","sent"] {
+            let receipt = ocdispatch.Reply { status:200,json:"{\"status\":\"$status\",\"sessionId\":\"ses_one\"}" }
+            if status == "sent" { assert(p.before_send(here,ctx,key,"run1","ses_one","/one").status == 200) }
+            assert(p.settle(here,key,"run1",due,receipt).reply.status == 200 && p.supported(ctx))
+        }
+        // As on web, the used-up task stays with this device and goes off everywhere.
+        let row = tasks(p)[0]
+        assert(!yes(row,"enabled") && text(row,"runsOn") == "dev_here" && get(row,"syncEnabled") == .Bool(false))
+        assert(row.get_view("takenOver").is_none())
+        assert(p.tick(here,ctx,alarms[0]).reply.status == 409)
+        ctx.armed = []
+    }
+}

@@ -1,0 +1,288 @@
+namespace ocflow
+
+@derive(std.Json)
+priv struct AgentUsage {
+    cost: f64
+    input: u64
+    output: u64
+    reasoning: u64
+    cacheRead: u64
+    cacheWrite: u64
+}
+
+@derive(std.Json)
+priv struct Item {
+    call: str
+    label: str = ""
+    phase: str = ""
+    agent: str = ""
+    model: str = ""
+    fork: str = ""
+    claim: str = ""
+    ticket: Option<ocplacement.Ticket> = .None
+    key: str
+    prompt: str
+    job: str = ""
+    ask: bool
+    choices: Vec<str> = []
+    started: u64
+    ended: u64 = 0
+    session: str = ""
+    baseline: str = ""
+    state: str
+    value: str = ""
+    schema: str = ""
+    submitted: str = ""
+    usage: Option<AgentUsage> = .None
+    node: str = ""
+    nodeId: str = ""
+    directory: str = ""
+    retryAt: u64 = 0
+    error: str = ""
+}
+
+@derive(std.Json)
+priv struct Run {
+    format: str = "ocflow-2"
+    id: str
+    owner: str
+    directory: str
+    script: str
+    // Empty means absent. Every supplied value, including null, is JSON.
+    args: str = ""
+    name: str
+    description: str
+    phases: Vec<str>
+    saved: str
+    panel: bool
+    created: u64
+    state: str = "awaiting-approval"
+    attempt: u64 = 0
+    started: u64 = 0
+    ended: u64 = 0
+    count: u64 = 0
+    items: Vec<Item> = []
+    carried: Vec<Item> = []
+    phase: str = ""
+    steps: Vec<str> = []
+    logs: Vec<str> = []
+    cursors: Vec<Cursor> = []
+    snapshot: str = ""
+    advance_vm: bool = true
+    settling: str = ""
+    result: str = ""
+    message: str = ""
+    delivered: bool = false
+    reason: str = ""
+    plan: str = ""
+    released: Vec<str> = []
+    closed: bool = false
+    trigger: str = ""
+    delivery_id: str = ""
+    read_only: bool = false
+}
+
+@derive(std.Json)
+priv struct Cursor { call: str, index: u64 }
+
+priv fn nullable(value: str) -> str { if value == "" { "null" } else { quoted(value) } }
+
+priv fn finished(r: Run) -> bool {
+    r.state == "completed" || r.state == "stopped" || r.state == "failed" || r.state == "declined"
+}
+
+priv fn valid(id: str) -> bool {
+    id.starts_with("wf_") && id.len() >= 11 && token(id[3..id.len()],"id",40)
+}
+
+priv fn private_dir(root: str) -> Option<str> needs { std.sys.Fs } {
+    let path = std.path.join(root,"workflow-runs-native")
+    if !(std.sys.Fs.exists(path) ?? return .None) { std.sys.Fs.create_dir_mode(path,0o700) ?? return .None }
+    let info = std.sys.Fs.lstat(path) ?? return .None
+    if !(info.kind is .Dir) || !ocdirlock.private_at(path,info,0o777,0o700) { return .None }
+    .Some(move path)
+}
+
+priv fn load(dir: str, id: str) -> Option<Run> needs { std.sys.Fs } {
+    if !valid(id) { return .None }
+    let path = std.path.join(dir,"$id.json")
+    let info = std.sys.Fs.lstat(path) ?? return .None
+    if !(info.kind is .File) || !ocdirlock.private_at(path,info,0o777,0o600) { return .None }
+    let raw = std.sys.Fs.read_text(path) ?? return .None
+    decode_journal(raw,id)
+}
+
+priv fn decode_journal(raw: str, id: str) -> Option<Run> {
+    let r = std.json.decode<Run>(raw) ?? return .None
+    if r.id != id || r.format != "ocflow-2" || r.items.len() > 4096
+        || r.attempt == std.u64.MAX || r.count > AGENTS_PER_RUN || journal(r) != raw { return .None }
+    if r.owner == "" {
+        if r.trigger == "" || r.saved == "" || r.args == "" ||
+            r.message != "" || r.plan != "" || !r.panel { return .None }
+        let trigger = std.json.Value.parse(r.trigger) ?? return .None
+        let args = std.json.Value.parse(r.args) ?? return .None
+        if r.delivery_id == "" {
+            // Only a webhook can limit its agents. Finished schedule records
+            // from before runs could wait still carry the flag.
+            let kind = text(trigger,"kind")
+            if (r.read_only && (!finished(r) || !r.items.is_empty())) || (kind != "event" && kind != "cron") || !clock_record(r,trigger,args) { return .None }
+        } else if !delivery_state(r) || !trigger_matches(trigger,args,r.directory,r.saved,r.delivery_id) { return .None }
+    } else if r.read_only || r.trigger != "" || r.delivery_id != "" { return .None }
+    .Some(move r)
+}
+
+// Keep the canonical v2 representation of session runs. These are top-level
+// members only: script, arguments and snapshots are escaped JSON strings.
+priv fn journal(r: Run) -> str {
+    let raw = std.json.encode(r)
+    raw = raw.replace(r#","error":""}"#,"}")
+    raw = raw.replace(r#","node":"","nodeId":"","directory":"","retryAt":0}"#,"}")
+    // Older v2 items end at submitted. Keep their exact canonical bytes.
+    raw = raw.replace(r#","usage":null}"#,"}")
+    if r.owner != "" { raw = raw.replace(r#","trigger":"","delivery_id":"","read_only":false}"#,"}") }
+    if r.args == "" { raw = raw.replace(r#","args":"""#,"") }
+    move raw
+}
+
+priv fn write(path: str, raw: str) -> bool needs { std.sys.Fs } {
+    let tmp = "$path.tmp"
+    if std.sys.Fs.exists(tmp) ?? return false { std.sys.Fs.remove(tmp) ?? return false }
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(tmp),.CreateNew,0o600) ?? return false
+    let written = try std.sys.Fs.write_all(fd,std.bytes.of_str(raw))
+    let closed = try std.sys.Fs.close(move fd)
+    if written.is_err() || closed.is_err() { return false }
+    std.sys.Fs.rename(tmp,path) ?? return false
+    true
+}
+
+// The JSON embeds the exact VM image with the effects it depends on.
+// The separate web-compatible .state is never ahead of a committed decision
+// used for dispatch: restart uses only the atomic JSON.
+priv fn save(dir: str, r: Run, reply: Reply) -> Reply needs { std.sys.Fs } {
+    let path = std.path.join(dir,r.id)
+    let raw = journal(r)
+    if raw.len() > 16777216 { return error(500,"Could not save workflow run") }
+    if r.state == "waiting" && (r.snapshot == "" || !write("$path.state",r.snapshot)) {
+        return error(500,"Could not park workflow")
+    }
+    if !write("$path.json",raw) { return error(500,"Could not save workflow run") }
+    if r.state != "waiting" { std.sys.Fs.remove("$path.state") ?? () }
+    let out = reply.clone()
+    out.event = event(r)
+    move out
+}
+
+priv fn join(rows: Vec<str>) -> str { "[${std.text.join(rows,",")}]" }
+priv fn optional(key: str, raw: str) -> str {
+    if raw == "" { "" } else { ",\"$key\":$raw" }
+}
+
+priv fn preview(raw: str) -> str {
+    let value = std.json.Value.parse(raw) ?? return ""
+    let s = value.as_str() ?? (std.json.format_pretty(raw) ?? raw.clone())
+    if s.len() <= 400 { return quoted(s) }
+    quoted("${s[0..s.floor_char_boundary(400)]}…")
+}
+
+priv fn summary(r: Run) -> str { projection(r,false) }
+
+pub fn board_runs(root: str, directory: str, owner: str, item: str) -> Option<std.json.Value> needs { std.sys.Fs } {
+    let dir = private_dir(root)?
+    let records: Vec<str> = []
+    let entries = std.sys.Fs.list(dir) ?? return .None
+    for entry in entries {
+        if !entry.name.ends_with(".json") { continue }
+        let r = load(dir,entry.name[0..entry.name.len()-5])?
+        if r.directory != directory || r.owner != owner { continue }
+        let row = summary(r)
+        if item == r.id && r.result != "" { row = "${row[0..row.len()-1]},\"result\":${r.result}}" }
+        records.push(move row)
+    }
+    .Some(std.json.Value.parse(join(records)) ?? return .None)
+}
+
+priv fn projection(r: Run, full: bool) -> str {
+    let questions: Vec<str> = []
+    let agents: Vec<str> = []
+    for item in r.items {
+        let key = quoted(item.key)
+        if item.ask {
+            let choices = if item.choices.is_empty() { "null" } else { std.json.encode(item.choices) }
+            let answer = if item.value == "" { "" } else { ",\"answer\":${item.value},\"answeredAt\":${item.ended}" }
+            questions.push("{\"key\":$key,\"question\":${quoted(item.prompt)},\"choices\":$choices,\"phase\":${nullable(item.phase)},\"askedAt\":${item.started}$answer}")
+        } else {
+            let session = if item.session == "" { "" } else { ",\"sessionId\":${quoted(item.session)}" }
+            let end = if item.ended == 0 { "" } else { ",\"endedAt\":${item.ended}" }
+            let sample = if full {
+                let job = if item.job == "" { "" } else { optional("callName",quoted(item.job)) }
+                ",\"prompt\":${quoted(item.prompt)}$job${optional("schema",item.schema)}${optional("result",item.value)}"
+            } else if item.state == "completed" { optional("preview",preview(item.value)) } else { "" }
+            let model = if item.model == "" { "" } else { optional("model",quoted(item.model)) }
+            let usage = if item.usage is .Some(u) { optional("usage",std.json.encode(u)) } else { "" }
+            let node = if item.nodeId == "" { "" } else {
+                ",\"node\":{\"nodeId\":${quoted(item.nodeId)},\"name\":${quoted(item.node)},\"directory\":${quoted(item.directory)}}"
+            }
+            let reason = if item.error == "" { "" } else { optional("error",quoted(item.error)) }
+            agents.push("{\"key\":$key,\"label\":${quoted(item.label)},\"state\":${quoted(item.state)},\"phase\":${nullable(item.phase)},\"startedAt\":${item.started}$session$end$sample$model$usage$node$reason}")
+        }
+    }
+    let origin = if r.panel { ",\"origin\":\"panel\"${optional("trigger",r.trigger)}" } else { "" }
+    let saved = if r.saved == "" { "" } else { ",\"savedName\":${quoted(r.saved)}" }
+    let start = if r.attempt == 0 { "" } else { ",\"startedAt\":${r.started}" }
+    let end = if finished(r) { ",\"endedAt\":${r.ended}" } else { "" }
+    let sample = if full {
+        let inline = if r.saved == "" { ",\"inline\":true" } else { "" }
+        ",\"script\":${quoted(r.script)}${optional("args",r.args)},\"agentsStarted\":${r.count}$inline"
+    } else { optional("resultPreview",preview(r.result)) }
+    let steps: Vec<str> = []
+    for raw in r.steps {
+        if full { steps.push(raw.clone()); continue }
+        let step = std.json.Value.parse(raw) ?? .Null
+        let result = if step.get_view("result").is_some() { optional("preview",preview(field(step,"result").encode())) } else { "" }
+        steps.push("{\"key\":${field(step,"key").encode()},\"name\":${field(step,"name").encode()},\"phase\":${field(step,"phase").encode()},\"state\":${field(step,"state").encode()},\"startedAt\":${field(step,"startedAt").encode()},\"endedAt\":${field(step,"endedAt").encode()}$result}")
+    }
+    let logs = if full || r.logs.len() <= 20 { join(r.logs) } else { join(r.logs.slice(r.logs.len()-20,r.logs.len())) }
+    let reason = if r.reason == "" { "" } else { optional("error",quoted(r.reason)) }
+    "{\"id\":${quoted(r.id)},\"version\":2,\"parentSessionId\":${nullable(r.owner)},\"directory\":${quoted(r.directory)},\"name\":${quoted(r.name)},\"description\":${quoted(r.description)},\"state\":${quoted(r.state)},\"attempt\":${r.attempt},\"createdAt\":${r.created},\"currentPhase\":${nullable(r.phase)},\"phases\":${std.json.encode(r.phases)},\"agents\":${join(agents)},\"questions\":${join(questions)},\"steps\":${join(steps)},\"logs\":$logs$origin$saved$start$end$sample$reason}"
+}
+
+priv fn event(r: Run) -> str {
+    "{\"type\":\"openchamber:workflow-run\",\"properties\":{\"run\":${summary(r)}}}"
+}
+
+priv fn list(dir: str, s: Scope, v: std.json.Value) -> Reply needs { std.sys.Fs } {
+    let owner = if s.caller == "session" { s.session.clone() } else { text(v,"sessionId") }
+    let dirs: Vec<str> = [text(v,"directory")]
+    if field(v,"directory").is_array() { dirs = strings(field(v,"directory"),100,8192) ?? [] }
+    if owner == "" && (dirs.is_empty() || dirs.contains("")) { return error(400,"sessionId or directory is required") }
+    let entries = std.sys.Fs.list(dir) ?? return error(500,"Could not read workflow runs")
+    let rows: Vec<str> = []
+    let dates: Vec<u64> = []
+    let project_history = s.caller == "ui" && s.session == "" && owner == ""
+    for entry in entries {
+        if !entry.name.ends_with(".json") { continue }
+        let id = entry.name[0..entry.name.len()-5].clone()
+        let .Some(r) = load(dir,id) else { return error(500,"Could not read workflow runs") }
+        if owner != "" && owner != r.owner || owner == "" && !dirs.contains(r.directory) { continue }
+        let row = if s.caller == "session" {
+            "{\"runId\":${quoted(r.id)},\"name\":${quoted(r.name)},\"state\":${quoted(r.state)},\"createdAt\":${r.created}}"
+        } else { summary(r) }
+        let i = rows.len()
+        rows.push(move row)
+        dates.push(r.created)
+        while i > 0 && (if project_history { dates[i-1] > r.created } else { dates[i-1] < r.created }) {
+            let prev = rows[i-1].clone()
+            rows[i-1] = rows[i].clone()
+            rows[i] = move prev
+            dates[i] = dates[i-1]
+            dates[i-1] = r.created
+            i -= 1
+        }
+    }
+    let saved = if s.caller == "session" {
+        let doc = std.json.Value.parse(s.catalog) ?? return error(503,"Saved workflows unavailable")
+        if !doc.is_array() { return error(503,"Saved workflows unavailable") }
+        ",\"workflows\":${doc.encode()}"
+    } else { "" }
+    ok("{\"runs\":${join(rows)}$saved}")
+}

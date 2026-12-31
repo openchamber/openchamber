@@ -1,0 +1,109 @@
+namespace core
+
+pub fn mq_skill_names(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let names = Vec.new<u64>()
+    let seen = Set.new<str>()
+    for value in c.mq_rows(c.arg(0))? {
+        if core.napi.js_type(c.env, value)? is .Text {
+            let name = c.method(value, "trim", [])?
+            if c.lead_truth(name)? && seen.insert(c.text(name)?) { names.push(name) }
+        }
+    }
+    core.napi.js_list(c.env, names.view_of())?
+}
+
+pub fn mq_instructions(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = Vec.new<u64>()
+    for v in c.mq_rows(c.arg(0))? {
+        if !c.mq_record(v)? { continue }
+        let id = c.get(v, "id")?
+        if !(core.napi.js_type(c.env, id)? is .Text) { continue }
+        let names = Vec.new<u64>()
+        for name in c.mq_rows(c.get(v, "names")?)? {
+            if core.napi.js_type(c.env, name)? is .Text { names.push(name) }
+        }
+        if !names.is_empty() { rows.push(c.lead_dict(["id", "names"], [id, core.napi.js_list(c.env, names.view_of())?])?) }
+    }
+    core.napi.js_list(c.env, rows.view_of())?
+}
+
+pub fn mq_resolve_skills(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let known = Map.new<str, str>()
+    let ids = Set.new<str>()
+    for row in c.mq_rows(c.arg(1))? {
+        if !c.mq_record(row)? { continue }
+        let id = c.mq_field(row, "id")?
+        let _ = ids.insert(id.clone())
+        let name = c.get(row, "name")?
+        if core.napi.js_type(c.env, name)? is .Text && !known.contains(c.text(name)?) { known.insert(c.text(name)?, id) }
+    }
+    let seen = Set.new<str>()
+    let attached = Vec.new<u64>()
+    let unresolved = Vec.new<u64>()
+    for v in c.mq_rows(c.arg(0))? {
+        let name = c.text(v)?
+        let id = known.lookup(name) ?? if ids.contains(name) { name.clone() } else { "" }
+        if id.is_empty() { unresolved.push(v) }
+        else if seen.insert(id.clone()) { attached.push(c.lead_dict(["id", "name"], [c.string(id)?, v])?) }
+    }
+    c.lead_dict(["attached", "unresolved"], [core.napi.js_list(c.env, attached.view_of())?, core.napi.js_list(c.env, unresolved.view_of())?])?
+}
+
+pub fn mq_instruction_plan(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let names = c.arg(0)
+    let previous = c.mq_rows(c.arg(1))?
+    let covered = Set.new<str>()
+    let selected = Vec.new<u64>()
+    for row in previous {
+        let include = false
+        for name in c.mq_rows(c.get(row, "names")?)? {
+            let _ = covered.insert(c.text(name)?)
+            if c.lead_truth(c.method(names, "includes", [name])?)? { include = true }
+        }
+        if include { selected.push(row) }
+    }
+    let missing = Vec.new<u64>()
+    for v in c.mq_rows(names)? { if !covered.contains(c.text(v)?) { missing.push(v) } }
+    c.lead_dict(["selected", "missing"], [core.napi.js_list(c.env, selected.view_of())?, core.napi.js_list(c.env, missing.view_of())?])?
+}
+
+pub fn mq_instruction_text(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let names = Vec.new<str>()
+    for v in c.mq_rows(c.arg(0))? { names.push("$$${c.text(v)?}") }
+    let list = std.text.join(names, ", ")
+    c.string("The user explicitly mentioned these skills in their message: $list. Use the corresponding skill tool when it is relevant to accomplishing the user's request.")?
+}
+
+pub fn mq_missing_skill(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let e = c.arg(0)
+    c.boolean(c.mq_record(e)? && c.lead_same(c.get(e, "status")?, c.number(400.0)?)? && c.mq_text(c.get(e, "message")?)?.contains("Skill not found"))
+}
+
+pub fn mq_slash(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = c.text(c.arg(0))?
+    if !text.starts_with("/") { return c.null() }
+    let end = text.find(" ") ?? text.len()
+    if end <= 1 { return c.null() }
+    let args = if end == text.len() { "" } else { text[(end + 1)..text.len()].clone() }
+    c.lead_dict(["name", "arguments"], [c.string(text[1..end].clone())?, c.string(args)?])?
+}
+
+pub fn mq_match_command(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = c.arg(0)
+    let folded = c.method(name, "toLowerCase", [])?
+    let skill = c.lead_truth(c.arg(2))?
+    let result = c.arg(2)
+    let ambiguous = false
+    for row in c.mq_rows(c.arg(1))? {
+        if !c.mq_record(row)? { continue }
+        let candidate = c.get(row, "name")?
+        if !(core.napi.js_type(c.env, candidate)? is .Text) { continue }
+        if c.lead_same(name, candidate)? { return if skill { c.null() } else { name } }
+        if c.lead_same(c.method(candidate, "toLowerCase", [])?, folded)? {
+            if c.lead_truth(result)? && !c.lead_same(candidate, result)? { ambiguous = true }
+            result = candidate
+        }
+    }
+    if ambiguous || !c.lead_truth(result)? { return c.null() }
+    result
+}

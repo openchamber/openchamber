@@ -1,0 +1,119 @@
+namespace occompact
+
+priv fn mark_session(mut q: Quiet, id: str, times: Option<Times>) {
+    let .Some(read) = q.begin(id) else { assert(false); return }
+    assert(q.mark(move read, times, 100))
+}
+
+priv fn event(mut q: Quiet, id: str, kind: str) -> Admission {
+    let data = std.json.object()
+    data.push("sessionID", .Str(id.clone()))
+    let payload = std.json.object()
+    payload.push("type", .Str("session.$kind"))
+    payload.push("data", data.finish())
+    q.admit(payload.finish(), 200)
+}
+
+test "compact.start, active.pending, compact.failure and active.rollback" {
+    let q = Quiet.new()
+    let active = std.json.Value.parse(r#"{"data":{"ses_one":true,"other":{"step":4}},"cursor":7}"#)?
+    let expected = std.json.Value.parse(r#"{"data":{"other":{"step":4}},"cursor":7}"#)?
+    mark_session(mut q, "ses_one", .None)
+    q.close("ses_one", true, 200)
+    assert(q.filter_active(active, 100) == expected)
+    mark_session(mut q, "other", .None)
+    assert(q.filter_active(active, 101) == std.json.Value.parse(r#"{"data":{},"cursor":7}"#)?)
+    q.close("other", true, 409)
+    assert(q.filter_active(active, 102) == expected)
+    assert(q.filter_active(active.get("data") ?? .Null, 30100) == (expected.get("data") ?? .Null))
+    assert(q.filter_active(active, 30101) == active)
+    mark_session(mut q, "other", .None)
+    q.close("other", false, 200)
+    assert(!q.is_quiet("other", 101))
+}
+
+test "a live turn invalidates a delayed read even after finishing" {
+    let q = Quiet.new()
+    let .Some(read) = q.begin("a") else { assert(false); return }
+    mark_session(mut q, "b", .None)
+    assert(event(mut q, "a", "execution.started").forward)
+    assert(q.begin("a").is_none())
+    assert(event(mut q, "a", "execution.succeeded").forward)
+    assert(!q.mark(move read, .None, 201))
+    assert(!event(mut q, "b", "execution.started").forward)
+    q.close("b", false, 0)
+    assert(q.is_quiet("b", 50000))
+    assert(event(mut q, "b", "execution.failed").forward)
+    assert(!q.is_quiet("b", 50001))
+}
+
+test "unread and unavailable stay unread, settled failures release the queue" {
+    let q = Quiet.new()
+    mark_session(mut q, "a", .Some(Times { idle: .Some(9), viewed: .Some(8) }))
+    mark_session(mut q, "b", .None)
+    for id in ["a", "b"] {
+        assert(!event(mut q, id, "execution.started").forward)
+        assert(event(mut q, id, "compaction.failed").forward)
+        let result = event(mut q, id, "execution.failed")
+        let .Some(done) = result.settled else { assert(false); return }
+        assert(!result.forward && done.failed && done.id == id && done.view_idle.is_none())
+        assert(event(mut q, id, "execution.failed").forward)
+    }
+}
+
+test "a reconnect keeps confirmed turns and forgets pending requests" {
+    let q = Quiet.new()
+    mark_session(mut q, "a", .Some(Times { idle: .Some(300), since: .Some(300) }))
+    mark_session(mut q, "b", .Some(Times { idle: .Some(5), viewed: .Some(6) }))
+    mark_session(mut q, "c", .None)
+    for id in ["a", "b"] {
+        assert(!event(mut q, id, "execution.started").forward)
+        assert(event(mut q, id, "compaction.ended").forward)
+    }
+    q.reset()
+    assert(!q.is_quiet("c", 202) && q.begin("a").is_none())
+    let .Some(a) = event(mut q, "a", "execution.succeeded").settled else { assert(false); return }
+    assert(a.view_idle == .Some(301))
+    let payload = std.json.Value.parse(r#"{"type":"session.execution.succeeded","created":70,"data":{"sessionID":"b"}}"#)?
+    let .Some(b) = q.admit(payload, 210).settled else { assert(false); return }
+    assert(b.view_idle == .Some(70))
+}
+
+test "only ordinary work restores busy, retaining location before the original event" {
+    let q = Quiet.new()
+    let queued = std.json.Value.parse(r#"{"type":"session.inbox.enqueued","data":{"sessionID":"a","inboxID":"i","item":{"type":"compaction"}}}"#)?
+    let delivery = std.json.Value.parse(r#"{"type":"session.inbox.delivered","data":{"sessionID":"a","inboxID":"i"},"location":{"directory":"/r"}}"#)?
+    mark_session(mut q, "a", .None)
+    assert(q.admit(queued, 100).forward)
+    assert(!event(mut q, "a", "execution.started").forward)
+    assert(q.admit(delivery, 210).busy.is_none())
+    let ordinary = q.admit(delivery, 211)
+    let expected = std.json.Value.parse(r#"{"id":"oc-quiet-1","type":"session.status","data":{"sessionID":"a","status":{"type":"busy"}},"location":{"directory":"/r"}}"#)?
+    assert(ordinary.forward && ordinary.busy == .Some(expected))
+    assert(event(mut q, "a", "step.started").busy.is_none())
+    assert(q.begin("a").is_none())
+    assert(event(mut q, "a", "execution.succeeded").forward)
+    mark_session(mut q, "a", .None)
+    assert(!event(mut q, "a", "execution.started").forward)
+    assert(event(mut q, "a", "step.started").busy.is_some())
+}
+
+test "late work failure, deletion, missed terminals and stale reads" {
+    let q = Quiet.new()
+    mark_session(mut q, "a", .None)
+    assert(!event(mut q, "a", "execution.started").forward)
+    assert(event(mut q, "a", "compaction.ended").forward)
+    assert(event(mut q, "a", "execution.interrupted").forward)
+    mark_session(mut q, "a", .None)
+    assert(!event(mut q, "a", "execution.started").forward)
+    q.reset()
+    assert(event(mut q, "a", "execution.started").forward)
+    assert(event(mut q, "a", "deleted").forward)
+    let .Some(old) = q.begin("a") else { assert(false); return }
+    assert(event(mut q, "a", "deleted").forward)
+    let .Some(newer) = q.begin("a") else { assert(false); return }
+    assert(!q.mark(move old, .None, 300))
+    assert(q.mark(move newer, .None, 301))
+    assert(event(mut q, "a", "deleted").forward)
+    assert(!q.is_quiet("a", 302))
+}

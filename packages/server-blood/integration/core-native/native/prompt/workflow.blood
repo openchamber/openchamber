@@ -1,0 +1,98 @@
+namespace core.prompt
+
+priv fn property(row: std.json.Value, key: str) -> std.json.Value {
+    row.get(key) ?? .Null
+}
+
+priv fn word(row: std.json.Value, key: str) -> str {
+    property(row,key).as_str() ?? ""
+}
+
+priv fn workflow_request(launch: std.json.Value, request: std.json.Value) -> bool {
+    let body = property(request,"body")
+    let child = property(body,"child")
+    let root = word(launch,"root")
+    let id = word(body,"sessionID")
+    let link = property(property(child,"metadata"),"openchamber")
+    root != "" && word(request,"directory") == root && word(property(child,"location"),"directory") == root &&
+        word(request,"instance") == word(launch,"instance") && word(request,"generation") == word(launch,"generation") &&
+        id.starts_with("ses_") && word(child,"id") == id && property(child,"parentID").is_null() &&
+        word(link,"kind") == "workflow-agent" && word(link,"parentKind") == "run" && word(link,"parentID").starts_with("wf_")
+}
+
+priv fn matches_child(row: std.json.Value, child: std.json.Value, project: str) -> bool {
+    if project == "" || word(row,"projectID") != project || !property(row,"parentID").is_null() ||
+        !property(row,"revert").is_null() || !property(property(row,"time"),"archived").is_null() { return false }
+    for key in ["id","agent","metadata","permissions"] {
+        if property(row,key) != property(child,key) { return false }
+    }
+    let model = property(row,"model")
+    let wanted = property(child,"model")
+    let variant = word(model,"variant")
+    word(property(row,"location"),"directory") == word(property(child,"location"),"directory") &&
+        word(model,"providerID") == word(wanted,"providerID") && word(model,"id") == word(wanted,"id") &&
+        (variant == word(wanted,"variant") || (variant == "default" && word(wanted,"variant") == ""))
+}
+
+// Serial fd 8 reader. Creation is idempotent in Core; every observation
+// and enqueue re-reads the projected owner, including after a lost reply.
+priv fn workflow(env:u64, step:str, state:u64, value:u64) -> u64
+    needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let host = core.napi.js_get(env,state,"host")?
+    let sessions = core.napi.js_get(env,host,"sessions")?
+    let launch = core.napi.js_get(env,host,"launch")?
+    let request = core.napi.js_get(env,state,"request")?
+    let body = core.napi.js_get(env,request,"body")?
+    let id = core.napi.js_get(env,body,"sessionID")?
+    let child = core.napi.js_get(env,body,"child")?
+    let op = core.napi.js_str(env,core.napi.js_get(env,body,"op")?)?
+    match step {
+        "workflow.begin" => {
+            if !workflow_request(std.json.Value.parse(stringify(env,launch)?) ?? .Null,
+                std.json.Value.parse(stringify(env,request)?) ?? .Null) { return answered(env,host,"null")? }
+            let read = if op == "create" { core.napi.js_method(env,sessions,"create",[child])? }
+                else { core.napi.js_method(env,sessions,"get",[id])? }
+            then(env,host,read,"workflow.row",state)?
+        },
+        "workflow.row" => {
+            if !matches_child(std.json.Value.parse(stringify(env,value)?) ?? .Null,
+                std.json.Value.parse(stringify(env,child)?) ?? .Null,core.napi.js_str(env,core.napi.js_get(env,launch,"projectID")?)?) {
+                return answered(env,host,r#"{"status":"mismatch"}"#)?
+            }
+            let result = core.napi.js_object(env)?
+            core.napi.js_set(env,state,"result",result)?
+            core.napi.js_set(env,result,"row",value)?
+            if op == "owner" { return succeed(env,host,result)? }
+            then(env,host,core.napi.js_get(env,sessions,"active")?,"workflow.active",state)?
+        },
+        "workflow.active" => {
+            if core.napi.js_truthy(env,core.napi.js_method(env,value,"has",[id])?)? {
+                if op == "stop" {
+                    return then(env,host,core.napi.js_method(env,sessions,"interrupt",[id,parse(env,r#"{"resume":false}"#)?])?,"workflow.wait",state)?
+                }
+                return answered(env,host,"null")?
+            }
+            then(env,host,core.napi.js_method(env,sessions,"inbox",[id])?,"workflow.inbox",state)?
+        },
+        "workflow.inbox" => {
+            if stringify(env,value)? != "[]" { return answered(env,host,"null")? }
+            let query = parse(env,r#"{"order":"desc","limit":512}"#)?
+            core.napi.js_set(env,query,"sessionID",id)?
+            then(env,host,core.napi.js_method(env,sessions,"messages",[query])?,"workflow.history",state)?
+        },
+        "workflow.history" => {
+            let result = core.napi.js_get(env,state,"result")?
+            if op == "advance" && stringify(env,value)? == "[]" {
+                let prompt = core.napi.js_get(env,body,"prompt")?
+                core.napi.js_set(env,prompt,"sessionID",id)?
+                core.napi.js_set(env,prompt,"delivery",core.napi.js_text(env,"queue")?)?
+                return then(env,host,core.napi.js_method(env,sessions,"prompt",[prompt])?,"workflow.wait",state)?
+            }
+            core.napi.js_set(env,result,"records",value)?
+            if stringify(env,result)?.len() >= 65536 { return answered(env,host,r#"{"status":"oversize"}"#)? }
+            succeed(env,host,result)?
+        },
+        "workflow.wait" => answered(env,host,"null")?,
+        _ => unknown(env,step)?,
+    }
+}

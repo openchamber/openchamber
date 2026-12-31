@@ -1,0 +1,97 @@
+namespace core
+
+priv fn settle_background(c: Call, turns: [u64], job: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for turn in turns {
+        let activity = c.get(turn, "activity")?
+        for i in 0..activity_size(c, activity)? {
+            let entry = core.napi.js_at(c.env, activity, i.to_u32())?
+            if profile_same(c, entry, job, "jobID")? && core.napi.js_is(c.env, c.get(entry, "outcome")?, "started in background")? {
+                c.set(entry, "outcome", c.get(job, "outcome")?)?
+            }
+        }
+    }
+}
+
+priv fn assist_turn(c: Call, attached: [u64], message: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let user = delta_copy(c, message)?
+    for key in ["text", "authored"] {
+        let blocks = Vec.new<u64>()
+        for item in attached {
+            let value = c.get(item, key)?
+            if core.napi.js_truthy(c.env, value)? { blocks.push(value) }
+        }
+        let value = c.get(message, key)?
+        if core.napi.js_truthy(c.env, value)? { blocks.push(value) }
+        if blocks.is_empty() && key == "text" { blocks.push(c.string("[No text in user message]")?) }
+        c.set(user, key, c.method(core.napi.js_list(c.env, blocks)?, "join", [c.string("\n\n")?])?)?
+    }
+    let turn = c.object()?
+    c.set(turn, "user", user)?
+    c.set(turn, "assistant", c.null())?
+    c.set(turn, "complete", c.boolean(false))?
+    c.set(turn, "changedFiles", c.null())?
+    c.set(turn, "activity", core.napi.js_list(c.env, [])?)?
+    turn
+}
+
+priv fn assist_append(c: Call, turn: u64, message: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let files = c.get(message, "snapshotFiles")?
+    if !missing_value(c, files)? {
+        let changed = c.get(turn, "changedFiles")?
+        if missing_value(c, changed)? {
+            changed = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+            c.set(turn, "changedFiles", changed)?
+        }
+        for i in 0..activity_size(c, files)? {
+            let _ = c.method(changed, "add", [core.napi.js_at(c.env, files, i.to_u32())?])?
+        }
+    }
+    let activity = c.get(turn, "activity")?
+    let entries = c.get(message, "activity")?
+    for i in 0..activity_size(c, entries)? {
+        let _ = c.method(activity, "push", [core.napi.js_at(c.env, entries, i.to_u32())?])?
+    }
+    let text = core.napi.js_truthy(c.env, c.get(message, "text")?)?
+    if text { c.set(turn, "assistant", message)? }
+    c.set(turn, "complete", c.boolean(text && core.napi.js_is_true(c.env, c.get(message, "complete")?)?))?
+}
+
+// Undefined asks the adapter for an older page; null means there is no
+// completed response to summarize, even if an earlier turn did complete.
+pub fn core_assist_turns(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let more = core.napi.js_is_true(c.env, c.arg(1))?
+    let turns = Vec.new<u64>()
+    let attached = Vec.new<u64>()
+    let last = c.null()
+    let active = c.null()
+    for i in 0..activity_size(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        if core.napi.js_is_true(c.env, c.get(row, "transparent")?)? { continue }
+        last = row
+        let role = c.get(row, "role")?
+        if core.napi.js_is(c.env, role, "synthetic")? {
+            let job = c.get(row, "backgroundResult")?
+            if !missing_value(c, job)? { settle_background(c, turns, job)? }
+            else if core.napi.js_truthy(c.env, c.get(row, "text")?)? { attached.push(row) }
+            continue
+        }
+        if core.napi.js_is(c.env, role, "user")? {
+            active = assist_turn(c, attached, row)?
+            turns.push(active)
+        } else if !missing_value(c, active)? && core.napi.js_is(c.env, role, "assistant")? {
+            assist_append(c, active, row)?
+        }
+        attached = Vec.new<u64>()
+    }
+    if missing_value(c, last)? { return if more { c.undefined() } else { c.null() } }
+    if !core.napi.js_is_true(c.env, c.get(last, "complete")?)? || !core.napi.js_truthy(c.env, c.get(last, "text")?)? { return c.null() }
+    if more && turns.len() < 3 { return c.undefined() }
+    if missing_value(c, active)? || !core.napi.js_is_true(c.env, c.get(active, "complete")?)? { return c.null() }
+    if !profile_same(c, c.get(active, "assistant")?, last, "id")? { return c.null() }
+    let result = c.object()?
+    let kept = c.method(core.napi.js_list(c.env, turns)?, "slice", [c.number(-3.0)?])?
+    c.set(result, "turns", kept)?
+    c.set(result, "last", last)?
+    result
+}

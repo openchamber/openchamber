@@ -1,0 +1,46 @@
+namespace core
+
+priv fn tk_unlist(c: Call, book: u64, provider: u64, state: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(c.get(book, "states")?, "delete", [state])?
+    let latest = c.get(book, "latest")?
+    if tk_same(c, c.method(latest, "get", [provider])?, state)? { let _ = c.method(latest, "delete", [provider])? }
+}
+
+priv fn tk_cancel(c: Call, book: u64, provider: u64, attempt: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let attempts = c.get(book, "attempts")?
+    let latest = c.method(attempts, "get", [provider])?
+    if !c.ct(latest)? || !tk_same(c, c.get(latest, "attempt")?, attempt)? { return c.null() }
+    let _ = c.method(attempts, "delete", [provider])?
+    let state = c.method(c.get(book, "latest")?, "get", [provider])?
+    let pending = c.method(c.get(book, "states")?, "get", [state])?
+    if tk_same(c, c.copt(pending, "attempt")?, attempt)? { tk_unlist(c, book, provider, state)? }
+    c.get(latest, "connection")?
+}
+
+// A state is good once, for the provider that started it and until it expires.
+pub fn tk_sign_in(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let book = c.arg(0)
+    let action = c.text(c.arg(1))?
+    let provider = c.arg(2)
+    let states = c.get(book, "states")?
+    if action == "cancel" { return tk_cancel(c, book, provider, c.arg(3))? }
+    if action != "drop" {
+        let now = core.napi.js_f64(c.env, c.arg(4))?
+        for entry in c.citems(c.method(c.cg("Array")?, "from", [states])?)? {
+            let pending = core.napi.js_at(c.env, entry, 1)?
+            if core.napi.js_f64(c.env, c.get(pending, "expiresAt")?)? > now { continue }
+            tk_unlist(c, book, c.get(pending, "providerId")?, core.napi.js_at(c.env, entry, 0)?)?
+        }
+    }
+    if action == "take" {
+        if tk_word(c, c.arg(3))?.is_empty() { return c.null() }
+        let state = c.method(c.arg(3), "trim", [])?
+        let pending = c.method(states, "get", [state])?
+        if !c.ct(pending)? || !tk_same(c, c.get(pending, "providerId")?, provider)? { return c.null() }
+        tk_unlist(c, book, provider, state)?
+        return pending
+    }
+    let previous = c.method(c.get(book, "latest")?, "get", [provider])?
+    if c.ct(previous)? { tk_unlist(c, book, provider, previous)? }
+    c.null()
+}

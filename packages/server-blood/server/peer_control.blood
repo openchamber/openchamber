@@ -1,0 +1,129 @@
+namespace server
+
+// A paired computer uses the control route for these actions alone. Its other
+// agent actions arrive on /api/openchamber/node/agent-action.
+priv fn peer_control(action: str) -> bool { action == "session.create" || action == "models.search" }
+
+// A paired computer works only in the folders this machine confirmed.
+priv fn peer_scope(config: Access, call: occaller.Call) -> Result<Access,occaller.Failure>
+    needs { std.sys.Fs, std.os.Libc } {
+    let denied = occaller.Failure { status:403,message:"Directory not authorized" }
+    if !peer_control(call.action) { return .Err(occaller.Failure { status:403,message:"Owner access required" }) }
+    let folder = field_text(call.input,"directory").trim()
+    if !field_text(call.input,"projectId").trim().is_empty() || !call.directory.is_empty() { return .Err(denied) }
+    let scope = if folder.is_empty() { config.clone() } else { project_for_folder(config,folder) }
+    if (!folder.is_empty() && scope.root != folder) || refusal(scope,scope.root,false).is_some() { return .Err(denied) }
+    .Ok(scope)
+}
+
+// The pairing can be revoked, or its agents turned off, while a session is
+// being created. Ask again before every step that Core would keep.
+priv layer PeerGate(config: Access, authorization: str, relay: bool, client: str, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>): DispatchGate
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    fn current() -> bool {
+        if !call_live(pages,meta) { return false }
+        let peer = hub_bearer(authorization,config,relay) ?? return false
+        peer.client_id == client && peer.agents_known && !peer.agents_off
+    }
+}
+
+priv fn peer_label(config: Access, client: str) -> str
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    for row in store_for(config).clients() ?? [] {
+        if row.lookup("id") == .Some(.Str(client.clone())) { return ((row.lookup("label") ?? .Null).as_str() ?? "").trim() }
+    }
+    ""
+}
+
+// Keep the ownership fields out of the ordinary dispatch input. They come
+// from the pairing, and ocdispatch.plan refuses them from everyone else.
+priv fn peer_input(input: std.json.Value) -> std.json.Value { agent_without(input,"remoteOwner requireSlot") }
+
+priv fn peer_create_issue(input: std.json.Value) -> Option<occaller.Failure> {
+    for key in ["worktree","branch","startRef","existingBranch","pullRequest"] {
+        if !queue_value(input,key).is_null() {
+            return .Some(occaller.Failure { status:501,message:"This machine cannot create a worktree for a session started from another computer yet. Create the session without $key." })
+        }
+    }
+    if input.get_view("requireSlot") is .Some(slot) && !slot.is_bool() {
+        return .Some(occaller.Failure { status:400,message:"requireSlot must be a boolean" })
+    }
+    if field_text(input,"directory").trim().is_empty() { return .Some(occaller.Failure { status:400,message:"directory is required" }) }
+    for key in ["prompt","title","model","agent","variant"] {
+        let value = queue_value(input,key)
+        if !value.is_null() && !value.is_str() { return .Some(occaller.Failure { status:400,message:"$key must be text" }) }
+    }
+    .None
+}
+
+// OpenCode picks the agent and model that neither the request nor this
+// machine's settings name.
+priv fn peer_selection(config: Access, doc: std.json.Value, args: std.json.Value) -> Result<ControlSelection,u16>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let .Some(catalog) = selection_catalog(config) else { return .Err(503) }
+    session_options(config.root,doc,args,.Null,catalog.models,catalog.agents,true)
+}
+
+priv fn peer_prepare(config: Access, id: str, choice: ControlSelection, parent: str) -> bool
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    for (name,body) in [("model","{\"model\":${control_model(choice).encode()}}"),("agent","{\"agent\":${std.json.encode(choice.agent)}}")] {
+        if (if name == "model" { choice.model.is_empty() } else { choice.agent.is_empty() }) { continue }
+        if !dispatch_allowed(config) { return false }
+        let .Some(reply) = execute(config,"/api/session/$id/$name",.Some(body.clone())) else { return false }
+        if reply.status != 204 { return false }
+    }
+    let .Some(row) = dispatch_session(config,id) else { return false }
+    let .Some(active) = dispatch_active(config) else { return false }
+    let model = queue_value(row.row,"model")
+    !row.archived && row.parent == parent && active.get_view(id).is_none() && dispatch_allowed(config) &&
+        (choice.model.is_empty() || (field_text(model,"providerID") == choice.provider && field_text(model,"id") == choice.model)) &&
+        (choice.agent.is_empty() || field_text(row.row,"agent") == choice.agent)
+}
+
+// peer_scope proved the folder, so settings that do not list it are no reason
+// to refuse.
+priv fn peer_settings(doc: std.json.Value, root: str) -> std.json.Value {
+    let projects = queue_value(doc,"projects")
+    let rows: Vec<std.json.Value> = []
+    for i in 0..projects.len() {
+        let .Some(row) = projects.at_view(i) else { continue }
+        if field_text(row,"path") == root { return doc.clone() }
+        rows.push(row.to_owned())
+    }
+    rows.push(squad_fields([("path",.Str(root.clone()))]))
+    push_change(doc,"projects",queue_list(rows))
+}
+
+priv fn peer_create(req: http.Request, call: occaller.Call, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
+    needs { http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    if peer_create_issue(call.input) is .Some(reason) { return call_reply(occaller.finish(call,.Error(reason))) }
+    if !config.managed || config.supervised.is_some() || !config.satellite.is_empty() || !config.move_session.is_empty() || config.upstream == 0 {
+        return call_error(call,403,"This machine cannot start sessions for another computer")
+    }
+    let peer = hub(req,config) ?? return problem(401,"Unauthorized")
+    let remote = match remote_request(call.input,peer,peer_label(config,peer.client_id)) {
+        .Ok(value) => value.clone(),
+        .Err(reason) => return call_reply(occaller.finish(call,.Error(reason.clone()))),
+    }
+    let snapshot = reader.with { mut state => state.read(ocsettings.Options { home:config.profile.path.clone(),cwd:config.root.clone() }) }
+    if snapshot.settings == .Unavailable || snapshot.settings == .Invalid || snapshot.preferences == .Unavailable || snapshot.preferences == .Invalid {
+        return call_error(call,503,"Settings unavailable")
+    }
+    let doc = std.json.Value.parse(snapshot.json) ?? return call_error(call,503,"Settings unavailable")
+    let scoped = config.clone()
+    scoped.session_work_root = fork_root(config.root)
+    let local = call.clone()
+    local.input = peer_input(call.input)
+    let goal = ""
+    if queue_flag(call.input,"goal") { goal = (std.Uuid.v4() ?? return call_error(call,503,"Goal unavailable")).text() }
+    provide { PeerGate(config,req.header("authorization") ?? "",relayed(req,config),peer.client_id,meta,pages) } {
+        let reply = dispatch_local(scoped,local,false,peer_settings(doc,config.root),goal,false,remote)
+        if reply.status == 200 && queue_flag(call.input,"requireSlot") {
+            let id = field_text(std.json.Value.parse(reply.json) ?? .Null,"sessionId")
+            if safe_id(id) { workflow_load(pages,id,true) }
+        }
+        json(reply.status,reply.json.clone())
+    }
+}

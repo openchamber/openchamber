@@ -1,0 +1,75 @@
+namespace octrust
+
+priv fn within(root: str, file: str) -> bool {
+    !root.is_empty() && (root == "/" || file == root || file.starts_with(if root.ends_with("/") { root.clone() } else { "$root/" }))
+}
+
+priv fn primary_source(repo: Repository, directory: str, file: str) -> Option<str> {
+    if repo.root.is_empty() || within(repo.root, file) { return .None }
+    if parent(file) != repo.primary && !within(std.path.join(repo.primary, ".opencode"), file) { return .None }
+    let equivalent = absolute(repo.primary, relative(repo.root, directory))
+    .Some(relative(equivalent, file))
+}
+
+priv fn row(f: Finding, origin: str, legacy: bool) -> str {
+    let hash = if legacy && f.recorded.is_some() { f.recorded.clone() } else { f.hash.clone() }
+    array([quote(f.item.kind), origin.clone(), quote(f.item.name), quote(f.item.detail), std.json.encode(hash)])
+}
+
+priv struct Ranked {
+    pub key: str
+    pub text: str
+}
+
+priv enum Scope { Opening, Activation, Recorded, Server(str) }
+
+priv fn included(scope: Scope, f: Finding) -> bool {
+    if !f.disabled { return true }
+    match scope {
+        .Opening => false,
+        .Activation | .Recorded => true,
+        .Server(name) => f.item.name == name,
+    }
+}
+
+priv fn fingerprint(scan: Scan, location: ocprojects.Location, repo: Repository, scope: Scope) -> Option<str> needs { std.sys.Fs } fails { Invalid } {
+    let legacy = scope is .Recorded
+    let shared = scan.independent && !scan.alias && !repo.root.is_empty()
+    let own: Vec<str> = []
+    let directory = location.requested.clone()
+    for f in scan.findings {
+        if !included(scope, f) { continue }
+        if f.item.kind != "permission" && !(f.item.kind == "shell" && ocdirlock.rooted(f.item.detail)) { shared = false }
+        if !scan.alias && within(repo.root, absolute(directory, f.item.source)) {
+            own.push(row(f, quote(f.item.source), legacy))
+        }
+    }
+    let rows: Vec<str> = []
+    let servers: Vec<Ranked> = []
+    for f in scan.findings {
+        if !included(scope, f) { continue }
+        let file = absolute(directory, f.item.source)
+        let origin = quote(f.item.source)
+        if scan.alias {
+            origin = array([quote(file), quote(real(file)?)])
+        } else if !within(repo.root, file) {
+            if primary_source(repo, directory, file) is .Some(primary) {
+                if (f.item.kind != "plugin" || f.hash.is_some()) && own.contains(row(f, quote(primary), legacy)) { continue }
+                if shared { origin = quote(primary) }
+            } else if shared {
+                origin = array([quote(file), quote(real(file)?)])
+            }
+        }
+        let text = row(f, origin, legacy)
+        if !legacy && f.item.kind == "mcp" {
+            let key = array([quote(f.item.source), quote(f.item.name), std.json.encode(f.hash)])
+            servers.push(Ranked { key, text })
+        } else { rows.push(move text) }
+    }
+    servers.sort_by { a, b => if a.key < b.key { .Less } else if a.key > b.key { .Greater } else { .Equal } }
+    for s in move servers { rows.push(s.text) }
+    if rows.is_empty() { return .None }
+    let body = array(rows)
+    if scan.alias { return .Some(digest(array([quote(directory), quote(location.canonical), body.clone()]))) }
+    .Some(digest(body))
+}

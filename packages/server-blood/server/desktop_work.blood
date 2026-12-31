@@ -1,0 +1,254 @@
+namespace server
+
+// The event reactor owns the subscriptions and both independent Core reads.
+// Only completed snapshots can change the byte. A loss of the feed cancels both.
+priv struct DesktopWork {
+    work: ocdesk.Work = ocdesk.Work.new(),
+    clients: Map<u64,DesktopListener> = Map.new(),
+    reads: Vec<DesktopRead>,
+    dirty: bool = false,
+}
+
+priv struct DesktopListener {
+    bytes: Vec<u8>,
+    beat: u64,
+}
+
+priv struct DesktopRead {
+    core: http.ClientReactorCore,
+    handles: Vec<http.BodyHandle>,
+    ticket: u64,
+    jobs: bool,
+    path: str,
+    live: ocdesk.Live = ocdesk.Live {},
+    body: std.bytes.Bytes = std.bytes.Bytes.new(),
+    status: u16 = 0,
+    done: bool = false,
+}
+
+priv fn desktop_new() -> DesktopWork { DesktopWork { reads: Vec.new_linear<DesktopRead>() } }
+
+priv fn desktop_join(mut d: DesktopWork,id: u64,now: u64) -> http.Outcome {
+    let stream = ocdesk.Stream {}
+    let head = http.ResponseHead.new(200).with_content_type(stream.content_type) ?? return .Abort
+    head.headers.set("cache-control",stream.cache_control) ?? return .Abort
+    d.clients.insert(id,DesktopListener { bytes: [d.work.subscribe()], beat: now + stream.heartbeat_ms * 1000000 })
+    .Pull { head, flight: http.FlightId.new(id) }
+}
+
+priv fn desktop_pull(mut d: DesktopWork,id: u64,mut out: std.bytes.Bytes,now: u64) -> http.PullStep {
+    let .Some(client) = d.clients.remove(id) else { return .Abort }
+    if client.bytes.len() > 64 { d.clients.insert(id,move client); return .Abort }
+    out.push_bytes(client.bytes)
+    client.bytes.clear()
+    if now >= client.beat {
+        let stream = ocdesk.Stream {}
+        out.push_byte(stream.heartbeat)
+        client.beat = now + stream.heartbeat_ms * 1000000
+    }
+    d.clients.insert(id,move client)
+    if out.is_empty() { .Wait } else { .More }
+}
+
+priv fn desktop_send(mut d: DesktopWork,byte: Option<u8>) {
+    let .Some(value) = byte else { return }
+    let old = std.mem.replace(mut d.clients,Map.new())
+    old.for_each { id, listener =>
+        let next = listener.clone()
+        if next.bytes.len() <= 64 { next.bytes.push(value) }
+        d.clients.insert(id,move next)
+    }
+}
+
+priv fn desktop_close(move r: DesktopRead) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    r.handles.drain_with { move body => let _ = r.core.submit_close(move body,true,std.sys.Clock.now()) }
+    r.core.shutdown()
+}
+
+priv fn desktop_stop(move reads: Vec<DesktopRead>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    reads.drain_with { move r => desktop_close(move r) }
+}
+
+priv fn desktop_leave(mut d: DesktopWork,id: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    if d.clients.remove(id).is_some() { d.work.unsubscribe() }
+    if d.clients.is_empty() { desktop_stop(std.mem.replace(mut d.reads,Vec.new_linear<DesktopRead>())) }
+}
+
+priv fn desktop_connected(mut d: DesktopWork,online: bool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    desktop_stop(std.mem.replace(mut d.reads,Vec.new_linear<DesktopRead>()))
+    let byte = d.work.connection(if online { .Local } else { .Disconnected })
+    desktop_send(mut d,byte)
+}
+
+priv fn desktop_change(mut d: DesktopWork,kind: str) {
+    if d.clients.is_empty() { return }
+    if kind == "experimental.job.updated" { d.work.jobs_changed() }
+    if kind.starts_with("session.execution.") || kind == "session.status" || kind == "session.idle" ||
+        kind == "session.step.started" || kind == "session.retry.scheduled" ||
+        kind == "session.deleted" || kind.starts_with("permission.") || kind.starts_with("form.") ||
+        kind.starts_with("session.form.") || kind.starts_with("session.permission.") || kind.starts_with("question.") {
+        d.work.sessions_changed()
+        d.dirty = true
+    }
+}
+
+priv fn desktop_start(mut r: DesktopRead,config: Access,pages: std.sync.Shared<std.sync.Mutex<Pages>>,now: u64) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    if refusal(config,config.root,false).is_some() { return false }
+    let req = opencode_send(config,pages,signed_request(config,r.path,.None) ?? return false) ?? return false
+    let prep = r.core.config().prepare_request(req.with_timeout(http.ClientTimeout { total_ms: 10000 })
+        .with_max_response_bytes(16777216),.None,["127.0.0.1"]) ?? return false
+    let _ = r.core.submit_open(move prep,now)
+    true
+}
+
+priv fn desktop_read(mut r: DesktopRead,now: u64) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let _ = r.core.poll_once(.Some(0)) ?? return false
+    let batch = r.core.take_events()
+    let ok = true
+    batch.drain_with { move event =>
+        match move event {
+            .Opened { response, .. } => {
+                let (status,headers,body) = response.into_parts()
+                r.status = status
+                ok = ((status == 200 && (headers.get("content-type") ?? "").starts_with("application/json")) ||
+                    (r.jobs && status == 404)) && r.core.submit_read(body,65536,now).is_ok()
+                r.handles.push_linear(move body)
+            }
+            .ReadDone { chunk, .. } => {
+                if r.body.len() + chunk.data.len() > 16777216 { ok = false }
+                else {
+                    r.body.push_bytes(chunk.data)
+                    r.done = chunk.done
+                    if !r.done { for body in r.handles { ok = r.core.submit_read(body,65536,now).is_ok() } }
+                }
+            }
+            .Closed { .. } => (),
+            .OpenFailed { .. } | .ReadFailed { .. } => ok = false,
+        }
+    }
+    ok
+}
+
+priv fn desktop_jobs(rows: std.json.Value,now: u64,session_ids: bool = false) -> Option<Vec<str>> {
+    if !rows.is_array() { return .None }
+    let kinds: Vec<str> = []
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { return .None }
+        for key in ["id","kind","sessionID","status"] {
+            if !(row.get(key) ?? .Null).is_str() { return .None }
+        }
+        for key in ["title","command","childSessionID"] {
+            if row.get_view(key) is .Some(item) && !item.is_str() { return .None }
+        }
+        let started = ((row.get("time") ?? .Null).get("started") ?? .Null).as_u64() ?? return .None
+        let kind = field_text(row,"kind")
+        if field_text(row,"status") == "running" && (kind != "image" || started >= now || now - started <= 1860000) {
+            if session_ids {
+                let id = field_text(row,"sessionID")
+                if !safe_id(id) { return .None }
+                kinds.push(move id)
+            } else { kinds.push(move kind) }
+        }
+    }
+    .Some(move kinds)
+}
+
+priv fn desktop_sessions(mut r: DesktopRead,data: std.json.Value,pages: std.sync.Shared<std.sync.Mutex<Pages>>,now: u64) -> bool {
+    if r.path == "/api/session/active" {
+        let .Object { keys, .. } = data else { return false }
+        let ok = pages.with_mutex { mut p =>
+            let hidden = p.buffers.hidden_ids()
+            for i in 0..keys.len() {
+                let id = keys.get(i).clone()
+                if !safe_id(id) { return false }
+                let .Some(status) = data.get_view(id) else { return false }
+                if !status.is_object() { return false }
+                if !hidden.contains(id) && !p.quiet.is_quiet(id,now / 1000000) {
+                    r.live.turns.push(ocdesk.Turn { id, active: true, isolated: false, pending: false, deleted: false, workflow: false })
+                }
+            }
+            true
+        }
+        if !ok { return false }
+        r.path = if r.live.turns.is_empty() { "" } else { "/api/permission/request" }
+        return true
+    }
+    if !data.is_array() { return false }
+    let blocked: Set<str> = Set.new()
+    for i in 0..data.len() {
+        let .Some(row) = data.at_view(i) else { return false }
+        let id = field_text(row,"sessionID")
+        if !safe_id(id) { return false }
+        let _ = blocked.insert(move id)
+    }
+    for turn in mut r.live.turns { if blocked.contains(turn.id) { turn.pending = true } }
+    r.path = if r.path == "/api/permission/request" { "/api/form" } else { "" }
+    true
+}
+
+priv fn desktop_fail(mut d: DesktopWork,jobs: bool,ticket: u64,now: u64) {
+    let byte = if jobs { d.work.background(ticket,.None,now / 1000000) } else { d.work.snapshot(ticket,.None,now / 1000000) }
+    desktop_send(mut d,byte)
+}
+
+@derive(Copy)
+priv enum DesktopStep { More, Complete, Failed }
+
+priv fn desktop_advance(mut d: DesktopWork,mut r: DesktopRead,config: Access,pages: std.sync.Shared<std.sync.Mutex<Pages>>,now: u64) -> DesktopStep
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    if !desktop_read(mut r,now) { return .Failed }
+    if !r.done { return .More }
+    let parsed = std.json.Value.parse_bytes(r.body.view_of()) ?? std.json.Value.Null
+    if r.status == 404 && parsed.get_view("_tag").is_none() {
+        let byte = d.work.background(r.ticket,.Some([]),now / 1000000)
+        desktop_send(mut d,byte)
+        return .Complete
+    }
+    if r.status != 200 || (parsed.get("complete") ?? .Null) == .Bool(false) || (parsed.get("partial") ?? .Null) == .Bool(true) { return .Failed }
+    let data = parsed.get("data") ?? parsed.clone()
+    if r.jobs {
+        let byte = d.work.background(r.ticket,desktop_jobs(data,machine_time()),now / 1000000)
+        desktop_send(mut d,byte)
+        return .Complete
+    }
+    if !desktop_sessions(mut r,data,pages,now) { return .Failed }
+    if r.path.is_empty() {
+        let byte = d.work.snapshot(r.ticket,.Some(r.live.clone()),now / 1000000)
+        desktop_send(mut d,byte)
+        return .Complete
+    }
+    let handles = std.mem.replace(mut r.handles,Vec.new_linear<http.BodyHandle>())
+    handles.drain_with { move body => let _ = r.core.submit_close(move body,true,now) }
+    r.body.clear()
+    r.done = false
+    if desktop_start(mut r,config,pages,now) { .More } else { .Failed }
+}
+
+priv fn desktop_tick(mut d: DesktopWork,config: Access,pages: std.sync.Shared<std.sync.Mutex<Pages>>,now: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    if d.clients.is_empty() { return }
+    let old = std.mem.replace(mut d.reads,Vec.new_linear<DesktopRead>())
+    old.drain_with { move r =>
+        let step = if !r.jobs && d.dirty { DesktopStep.Complete } else { desktop_advance(mut d,mut r,config,pages,now) }
+        if step is .More { d.reads.push_linear(move r) }
+        else {
+            if step is .Failed { desktop_fail(mut d,r.jobs,r.ticket,now) }
+            desktop_close(move r)
+        }
+    }
+    d.dirty = false
+    while d.work.next(now / 1000000) is .Some(read) {
+        let ticket = match read { .Jobs(id) | .Pending(id) => id, .Remote => return }
+        let jobs = read is .Jobs(_)
+        let cfg = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
+        let core = http.ClientReactorCore.open(cfg) catch {
+            std.sys.IoError { .. } => { desktop_fail(mut d,jobs,ticket,now); continue }
+        }
+        let path = if jobs { "/api/experimental/job?status=running" } else { "/api/session/active" }
+        let r = DesktopRead { core, handles: Vec.new_linear<http.BodyHandle>(), ticket, jobs, path }
+        if desktop_start(mut r,config,pages,now) { d.reads.push_linear(move r) }
+        else { desktop_fail(mut d,jobs,ticket,now); desktop_close(move r) }
+    }
+}

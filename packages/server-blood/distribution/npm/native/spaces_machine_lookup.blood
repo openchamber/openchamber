@@ -1,0 +1,116 @@
+namespace core
+
+priv fn machine_clean(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let path = forge_replace(c, value, r"\\", "/", "g")?
+    if remote_test(c, path, r"^[a-z]:")? {
+        let letter = c.method(c.method(path, "slice", [c.number(0.0)?, c.number(1.0)?])?, "toUpperCase", [])?
+        path = c.method(letter, "concat", [c.method(path, "slice", [c.number(1.0)?])?])?
+    }
+    forge_replace(c, path, r"(.)/+$", r"$1")?
+}
+
+priv fn machine_inside(c: Call, target: u64, root: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_same(c.env, target, root)? || core.napi.js_is_true(c.env, c.method(target, "startsWith", [c.method(root, "concat", [c.string("/")?])?])?)?
+}
+
+pub fn machine_project_lookup(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let projects = c.arg(0)
+    let target = machine_clean(c, c.arg(1))?
+    let best = c.null()
+    let deepest = -1.0
+    for pass in 0..2 {
+        for i in 0..core.napi.js_len(c.env, projects)?.to_u64() {
+            let project = core.napi.js_at(c.env, projects, i.to_u32())?
+            let base = machine_clean(c, c.get(project, "directory")?)?
+            if pass == 0 {
+                let length = core.napi.js_f64(c.env, c.get(base, "length")?)?
+                if length >= deepest && machine_inside(c, target, base)? { deepest = length; best = project }
+                continue
+            }
+            let trees = c.get(project, "worktrees")?
+            for j in 0..core.napi.js_len(c.env, trees)?.to_u64() {
+                let tree = core.napi.js_at(c.env, trees, j.to_u32())?
+                let root = machine_clean(c, c.get(tree, "directory")?)?
+                if core.napi.js_same(c.env, root, base)? || !machine_inside(c, target, root)? { continue }
+                let length = core.napi.js_f64(c.env, c.get(root, "length")?)?
+                if length > deepest { deepest = length; best = project }
+                else if length == deepest && !core.napi.js_same(c.env, best, project)? { best = c.null() }
+            }
+        }
+        if deepest > 0.0 && core.napi.js_truthy(c.env, best)? { return best }
+        deepest = -1.0
+        best = c.null()
+    }
+    let leaf = forge_replace(c, forge_replace(c, target, r"/+$", "")?, r"^[\s\S]*/", "")?
+    let fallback = c.object()?
+    c.set(fallback, "name", if core.napi.js_truthy(c.env, leaf)? { leaf } else { target })?
+    fallback
+}
+
+pub fn machine_project_record(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let project = c.arg(0)
+    let path = c.get(project, "path")?
+    let base = forge_replace(c, path, r"\\", "/", "g")?
+    let record = c.object()?
+    c.set(record, "directory", base)?
+    for field in ["id", "icon", "color"] {
+        let value = c.get(project, field)?
+        if core.napi.js_truthy(c.env, value)? { c.set(record, if field == "id" { "projectId" } else { field }, value)? }
+    }
+    let label = c.get(project, "label")?
+    if !core.napi.js_truthy(c.env, label)? { label = forge_replace(c, forge_replace(c, base, r"/+$", "")?, r"^[\s\S]*/", "")? }
+    c.set(record, "name", if core.napi.js_truthy(c.env, label)? { label } else { path })?
+    c.set(record, "identity", c.arg(1))?
+    c.set(record, "identityUnread", c.arg(2))?
+    if core.napi.js_type(c.env, c.arg(3))? != .Undefined { c.set(record, "prefix", c.arg(3))? }
+    c.set(record, "defaultBranch", c.arg(4))?
+    let trees = c.arg(5)
+    let kept: Vec<u64> = []
+    if core.napi.js_type(c.env, trees)? == .Null { c.set(record, "worktreesUnread", c.boolean(true))? }
+    else {
+        for i in 0..core.napi.js_len(c.env, trees)?.to_u64() {
+            let tree = core.napi.js_at(c.env, trees, i.to_u32())?
+            let root = forge_replace(c, c.get(tree, "path")?, r"\\", "/", "g")?
+            if core.napi.js_same(c.env, root, base)? { continue }
+            let entry = c.object()?
+            c.set(entry, "directory", root)?
+            let branch = c.get(tree, "branch")?
+            c.set(entry, "branch", if core.napi.js_truthy(c.env, branch)? { branch } else { c.null() })?
+            let keys = store_keys(c, tree)?
+            for j in 0..core.napi.js_len(c.env, keys)?.to_u64() {
+                let key = c.text(core.napi.js_at(c.env, keys, j.to_u32())?)?
+                if key != "path" && key != "branch" { c.set(entry, key, c.get(tree, key)?)? }
+            }
+            kept.push(entry)
+        }
+    }
+    c.set(record, "worktrees", core.napi.js_list(c.env, kept)?)?
+    record
+}
+
+pub fn machine_wait_rows(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let index = c.arg(1)
+    let key = c.arg(2)
+    let session = c.arg(3)
+    let update = core.napi.js_type(c.env, session)? != .Undefined
+    if update {
+        if core.napi.js_type(c.env, c.method(index, "sessionDropCode", [key, session])?)? != .Null { return c.null() }
+        for i in 0..core.napi.js_len(c.env, rows)?.to_u64() {
+            if !core.napi.js_same(c.env, session, c.get(core.napi.js_at(c.env, rows, i.to_u32())?, "sessionID")?)? { return c.null() }
+        }
+    }
+    let kept: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, rows)?.to_u64() {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        let dir = c.get(row, "directory")?
+        let drop = c.method(index, "sessionDropCode", [key, c.get(row, "sessionID")?, dir])?
+        if core.napi.js_type(c.env, drop)? != .Null { continue }
+        if core.napi.js_type(c.env, dir)? != .Null {
+            c.set(row, "directory", c.call(c.arg(4), c.undefined(), [c.arg(5), dir])?)?
+        }
+        kept.push(row)
+    }
+    if update && kept.len() != core.napi.js_len(c.env, rows)?.to_u64() { return c.null() }
+    core.napi.js_list(c.env, kept)?
+}

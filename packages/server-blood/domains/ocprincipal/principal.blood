@@ -1,0 +1,200 @@
+namespace ocprincipal
+
+pub struct Live {
+    pub account: str,
+    pub epoch: u64,
+    pub expires_ms: u64,
+    pub head: str,
+    pub devices: Vec<str>,
+    pub instance: ocpolicy.Instance,
+}
+
+pub service Host {
+    fn current(account: str) -> Option<Live>;
+}
+
+pub service Policy {
+    fn allowed_kinds() -> Vec<str>;
+}
+
+pub shareable extern service Native {
+    fn init() -> i32 = "sodium_init"
+    fn hash(@ptr mut out: [u8], data: [u8]) -> i32 = "crypto_hash_sha256"
+    fn compare(@ptr a: [u8], b: [u8]) -> i32 = "sodium_memcmp"
+}
+
+priv struct Window {
+    id: str,
+    account: str,
+    device: str,
+    kind: str,
+    expires: Option<str>,
+    local_only: bool = false,
+}
+
+priv fn registry(profile: str) -> Option<str> needs { std.sys.Fs } {
+    if !ocdirlock.absolute(profile) { return .None }
+    let dir = std.sys.Fs.lstat(profile) ?? return .None
+    if !(dir.kind is .Dir) || !ocdirlock.private_at(profile, dir, 0o777, 0o700) { return .None }
+    let path = std.path.join(profile, "remote-clients.json")
+    let file = std.sys.Fs.lstat(path) ?? return .None
+    if !(file.kind is .File) || !ocdirlock.private_at(path, file, 0o077, 0) || file.len > 16777216 { return .None }
+    .Some(std.sys.Fs.read_text(path) ?? return .None)
+}
+
+priv fn text(row: Map<str, std.json.Value>, key: str) -> str {
+    (row.get(key) ?? .Null).as_str() ?? ""
+}
+
+priv fn fingerprint(bearer: str) -> Option<str> needs { Native } {
+    if !bearer.starts_with("oc_client_") || bearer.len() > 256 || Native.init() < 0 { return .None }
+    let bytes = std.bytes.Bytes.zeroed(32)
+    if Native.hash(mut bytes.slice_mut(0, 32), bearer) != 0 { return .None }
+    .Some(std.enc.hex_str(bytes.view_of()))
+}
+
+priv fn by_digest(raw: str, hash: str) -> Option<Window> needs { Native } {
+    let root: Map<str, std.json.Value> = std.json.decode(raw) ?? return .None
+    let entries = root.get("clients") ?? return .None
+    let rows: Vec<Map<str, std.json.Value>> = std.json.decode(std.json.encode(entries)) ?? return .None
+    let found: Option<Window> = .None
+    for row in rows {
+        let stored = text(row, "tokenHash")
+        if stored.len() != 64 || Native.compare(stored, hash) != 0 { continue }
+        // Only direct owner redemptions. Delegated credentials have a separate issuer chain.
+        if found.is_some() || !((row.get("issuedBy") ?? .Null) is .Null)
+            || text(row, "authMethod") != "account-grant" || !((row.get("revokedAt") ?? return .None) is .Null) { return .None }
+        let device = text(row, "proofDeviceId")
+        if device.trim().is_empty() || device.trim() != device || device != text(row, "accountDeviceId") { return .None }
+        let expiry = row.get("expiresAt") ?? return .None
+        let expires: Option<str> = .None
+        if !(expiry is .Null) { expires = .Some(expiry.as_str() ?? return .None) }
+        found = .Some(Window { id: text(row, "id"), account: text(row, "accountId"),
+            device, kind: text(row, "clientKind"), expires,
+            local_only: (row.get("localOnly") ?? .Bool(false)) != .Bool(false) })
+    }
+    let window = found?
+    if window.account.trim().is_empty() || window.account.trim() != window.account { return .None }
+    for row in rows {
+        if text(row, "accountId").trim() != window.account || text(row, "proofDeviceId").trim() != window.device { continue }
+        if (row.get("denyAccountAccess") ?? .Bool(false)) is .Bool(false) { continue }
+        if text(row, "denyAccountAccessScope") != "hub" { return .None }
+    }
+    .Some(move window)
+}
+
+priv fn valid(live: Live, window: Window, now: u64) -> bool {
+    if live.account != window.account || live.head.trim().is_empty() || live.head.contains("\0") || !live.devices.contains(window.device)
+        || now > live.expires_ms { return false }
+    if window.expires is .Some(stamp) {
+        let t = std.time.parse_rfc3339(stamp) ?? return false
+        if t.ns <= 0 || (t.ns / 1000000).to_u64() <= now { return false }
+    }
+    true
+}
+
+priv fn current(window: Window) -> Option<Live> needs { Host, Policy, std.sys.Clock } {
+    let live = Host.current(window.account)?
+    if !Policy.allowed_kinds().contains(window.kind) { return .None }
+    let now = std.sys.Clock.wall().ns
+    if now <= 0 || !valid(live, window, (now / 1000000).to_u64()) { return .None }
+    .Some(move live)
+}
+
+priv layer Verified(window: Window, live: Live): ocpolicy.Clients {
+    fn authenticated_id() -> Option<str> { .Some(window.id.clone()) }
+    fn instance() -> Option<ocpolicy.Instance> { .Some(live.instance.clone()) }
+    fn usable(id: str, account: str, device: str) -> bool {
+        id == window.id && account == window.account && device == window.device && live.devices.contains(device)
+    }
+}
+
+// Hold the supervisor writer lock across resolution and use. Re-resolve after yielding it.
+pub fn resolve(profile: str, bearer: str) -> Option<ocpolicy.Principal> needs { std.sys.Fs, std.sys.Clock, Native, Host, Policy } {
+    let raw = registry(profile)?
+    let window = by_digest(raw, fingerprint(bearer)?)?
+    let (principal,_) = checked(profile,raw,window)?
+    .Some(move principal)
+}
+
+priv fn checked(profile: str, raw: str, window: Window) -> Option<(ocpolicy.Principal,Live)>
+    needs { std.sys.Fs, std.sys.Clock, Host, Policy } {
+    let before = current(window)?
+    let result = provide { Verified(window, before) } { ocpolicy.principal(profile) }
+    let principal = result?
+    let after = current(window)?
+    if before.epoch != after.epoch || before.head != after.head
+        || before.instance.machine != after.instance.machine || before.instance.runtime != after.instance.runtime
+        || before.instance.space != after.instance.space || raw != registry(profile)? { return .None }
+    let now = std.sys.Clock.wall().ns
+    if now <= 0 || !valid(after, window, (now / 1000000).to_u64()) { return .None }
+    .Some((move principal,move after))
+}
+
+// Only an authenticated request can create this process-local handle. A
+// subscription can be rechecked, never exchanged for a principal.
+@derive(Eq)
+pub struct Subscription {
+    priv digest: str,
+    pub machine: str,
+    pub key: str,
+    pub local_only: bool,
+}
+
+pub fn subscribe(profile: str, bearer: str) -> Option<Subscription>
+    needs { std.sys.Fs, std.sys.Clock, Native, Host, Policy } {
+    subscription(profile,fingerprint(bearer)?)
+}
+
+priv fn subscription(profile: str, digest: str) -> Option<Subscription>
+    needs { std.sys.Fs, std.sys.Clock, Native, Host, Policy } {
+    let raw = registry(profile)?
+    let window = by_digest(raw,digest)?
+    let (_,live) = checked(profile,raw,window)?
+    if !live.instance.space.is_empty() { return .None }
+    let binding: Vec<str> = [digest.clone(),window.id,window.account,window.device,window.kind,
+        live.instance.machine.clone(),live.instance.runtime,"${live.epoch}",live.head]
+    let key = std.enc.hex_32(std.crypto.sha256(std.json.encode(binding)))
+    .Some(Subscription { digest: digest.clone(), key, machine: live.instance.machine, local_only: window.local_only })
+}
+
+pub fn subscribed(profile: str, grant: Subscription) -> bool
+    needs { std.sys.Fs, std.sys.Clock, Native, Host, Policy } {
+    !grant.local_only && subscription(profile,grant.digest) == .Some(grant.clone())
+}
+
+// A selector is not a principal or a subscription. Only the authenticated
+// registration can supply its digest. Resolve the entire policy again.
+pub struct Selector {
+    priv digest: str,
+    priv binding: str,
+    priv registry_hash: str,
+}
+
+pub fn selector(profile: str, grant: Subscription) -> Option<Selector>
+    needs { std.sys.Fs, std.sys.Clock, Native, Host, Policy } {
+    let raw = registry(profile)?
+    if !subscribed(profile,grant) || raw != registry(profile)? { return .None }
+    .Some(Selector { digest: grant.digest.clone(), binding: grant.key.clone(),
+        registry_hash: std.enc.hex_32(std.crypto.sha256(raw)) })
+}
+
+pub fn revalidate(profile: str, lookup: Selector) -> Option<Subscription>
+    needs { std.sys.Fs, std.sys.Clock, Native, Host, Policy } {
+    let raw = registry(profile)?
+    if std.enc.hex_32(std.crypto.sha256(raw)) != lookup.registry_hash { return .None }
+    let fresh = subscription(profile,lookup.digest)?
+    if fresh.local_only || fresh.key != lookup.binding || raw != registry(profile)? { return .None }
+    .Some(move fresh)
+}
+
+test "lease includes the last millisecond, client expiry excludes it" {
+    let live = Live { account: "account", epoch: 1, expires_ms: 1000, head: "h", devices: ["phone"],
+        instance: ocpolicy.Instance { machine: "host", runtime: "runtime", space: "" } }
+    let window = Window { id: "client", account: "account", device: "phone", kind: "mobile", expires: .None }
+    assert valid(live, window, 1000)
+    assert !valid(live, window, 1001)
+    window.expires = .Some("1970-01-01T00:00:01.000Z")
+    assert valid(live, window, 999)
+    assert !valid(live, window, 1000)
+}

@@ -1,0 +1,133 @@
+namespace server
+
+// A session that compacted keeps its question, but its idle time moves past the
+// sign. `serial` is set once the compacting turn ended and the sign is due.
+priv struct AssistRenewal {
+    priv id: str
+    priv serial: u64 = 0
+}
+
+priv fn assist_renewal(q: QueueOwner) -> Option<AssistRenewal> {
+    for i in 0..q.assist.compacted.len() {
+        if q.assist.compacted[i].serial != 0 { return .Some(q.assist.compacted[i].clone()) }
+    }
+    .None
+}
+
+priv fn assist_forget(mut q: QueueOwner, id: str) {
+    let kept: Vec<AssistRenewal> = []
+    for i in 0..q.assist.compacted.len() {
+        if q.assist.compacted[i].id != id { kept.push(q.assist.compacted[i].clone()) }
+    }
+    q.assist.compacted = move kept
+}
+
+priv fn assist_compacted(mut q: QueueOwner, id: str) {
+    assist_forget(mut q, id)
+    if q.assist.compacted.len() >= 500 {
+        let oldest = q.assist.compacted[0].id.clone()
+        assist_forget(mut q, oldest)
+    }
+    q.assist.compacted.push(AssistRenewal { id: id.clone() })
+}
+
+priv fn assist_settled(mut q: QueueOwner, id: str) {
+    for i in 0..q.assist.compacted.len() {
+        if q.assist.compacted[i].id == id && q.assist.compacted[i].serial == 0 {
+            q.assist.serial += 1
+            q.assist.compacted[i].serial = q.assist.serial
+        }
+    }
+}
+
+// The sign never causes a question of its own. The check asks it for the quick
+// replies, for the "waiting on you" notice, or for work that may look done.
+priv fn assist_waits(settings: std.json.Value, metadata: std.json.Value) -> bool {
+    let work = context_field(context_field(metadata, "openchamber"), "work")
+    assist_enabled(settings, "sessionSuggestionEnabled") || context_field(settings, "notifyOnWaitingOnYou") == .Bool(true) ||
+        (assist_hints(settings) && field_text(work, "state") == "open")
+}
+
+priv fn assist_hints(settings: std.json.Value) -> bool {
+    assist_enabled(settings, "sessionWorkEnabled") && assist_enabled(settings, "sessionDoneHintEnabled")
+}
+
+priv fn assist_wanted(settings: std.json.Value) -> bool {
+    assist_enabled(settings, "sessionRecapEnabled") || assist_enabled(settings, "sessionSuggestionEnabled") ||
+        context_field(settings, "notifyOnWaitingOnYou") == .Bool(true) || assist_hints(settings)
+}
+
+// Reads the session again for every try, so another writer's edit is kept.
+priv fn assist_change(config: Access, id: str, change: std.json.Value -> Option<std.json.Value>) -> bool
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    for _ in 0..3 {
+        let row = assist_session(config, id) ?? return false
+        let patch = change(context_field(row, "metadata")) ?? return false
+        let status = assist_write(config, id, patch.encode(), row)
+        if status != 409 { return status == 200 }
+    }
+    false
+}
+
+priv fn assist_keep_sign(config: Access, id: str, context: AssistContext, before: std.json.Value) -> bool
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    // The agent goes on by itself when its own work ends, so nobody waits yet.
+    if context.reply != context.last || notice_paused(config, id, context.asked) { return false }
+    assist_change(config, id) { metadata =>
+        ocsession.waiting_patch(metadata, before, context.reply, context.answered, machine_time())
+    }
+}
+
+// None means the history could not be read, so nothing is known.
+priv fn assist_newest(config: Access, id: str) -> Option<str>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let page = assist_page(config, id, "limit=20&order=desc")?
+    let rows = page.get_view("data")?
+    let kept: Vec<std.json.Value> = []
+    for i in 0..rows.len() {
+        let row = rows.at_view(i)?
+        if field_text(row, "type").ends_with("-switched") { continue }
+        if field_text(row, "type") == "compaction" {
+            // The idle record that closed the compaction's turn goes with it.
+            if !kept.is_empty() && field_text(kept[kept.len() - 1], "type") == "idle" { let _ = kept.pop() ?? .Null }
+            continue
+        }
+        kept.push(row.to_owned())
+    }
+    let content = std.json.object()
+    content.push("data", queue_list(kept))
+    .Some(assist_latest(content.finish()) ?? "")
+}
+
+priv fn assist_renew(config: Access, id: str)
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let row = assist_session(config, id) ?? return
+    let sign = ocsession.waiting_sign(context_field(row, "metadata")) ?? return
+    if assist_newest(config, id) != .Some(sign.message.clone()) { return }
+    let _ = assist_change(config, id) { metadata => ocsession.renew_patch(metadata, sign, machine_time()) }
+}
+
+// Taking back the question removes its sign. Taking back only the user's
+// answer opens the question again and keeps it.
+priv fn assist_reverted(config: Access, id: str)
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let row = assist_session(config, id) ?? return
+    let sign = ocsession.waiting_sign(context_field(row, "metadata")) ?? return
+    let newest = assist_newest(config, id) ?? return
+    if newest == sign.message { return }
+    let _ = assist_change(config, id) { metadata =>
+        let current = ocsession.waiting_sign(metadata) ?? return .None
+        if current.message != sign.message { return .None }
+        try std.json.Value.parse(r#"{"turnSigns":null}"#)
+    }
+}
+
+// A message sent while the renewal is under way answers the question.
+priv fn assist_answered(mut q: QueueOwner, id: str) {
+    for i in 0..q.assist.compacted.len() {
+        if q.assist.compacted[i].id == id && q.assist.compacted[i].serial != 0 {
+            assist_forget(mut q, id)
+            return
+        }
+    }
+}

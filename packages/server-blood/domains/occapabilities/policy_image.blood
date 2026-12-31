@@ -1,0 +1,137 @@
+namespace occapabilities
+
+@derive(Copy)
+priv enum Invalid { Shape }
+
+// What the machine has at one policy path.
+priv enum Found {
+    Absent,
+    Broken(str),
+    Text(str),
+}
+
+priv fn read_file(path: str) -> Found needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .Absent,
+        std.sys.IoError { kind: .NotDir, .. } => return .Absent,
+        std.sys.IoError { .. } => return .Broken("cannot read $path"),
+        std.Malformed { .. } => return .Broken("$path: not valid JSON"),
+    }
+    .Text(move raw)
+}
+
+// The places of packages/web/server/lib/enterprise-mode.ts: the fixed folder
+// first, then the machine's own ProgramData. The latter does not come from the
+// environment, so a user cannot hide the policy by changing it.
+priv fn windows_file() -> (str, Found) {
+    let machine = ocdirlock.program_data()
+    if machine.is_empty() { return ("ProgramData", .Broken("cannot find the ProgramData folder")) }
+    let folders: Vec<str> = ["C:/ProgramData"]
+    if std.text.ascii_lower_str(machine) != "c:/programdata" { folders.push(move machine) }
+    for folder in folders {
+        let file = "$folder/OpenChamber/policy.json"
+        let path = file.replace("/", "\\")
+        match ocdirlock.installed(file) {
+            .Absent => {},
+            .Refused => {
+                let message = "cannot use $path: it must be readable, and only Administrators and SYSTEM may own it or change it"
+                return (path, .Broken(move message))
+            },
+            .Text(raw) => return (path, .Text(raw.clone())),
+        }
+    }
+    ("", .Absent)
+}
+
+priv fn system_file() -> (str, Found) needs { std.sys.Fs } {
+    let path = match std.os.target() {
+        .Linux => "/etc/openchamber/policy.json",
+        .MacOs => "/Library/Application Support/OpenChamber/policy.json",
+        .Windows => return windows_file(),
+        _ => return ("", .Broken("unsupported policy platform")),
+    }
+    let found = read_file(path)
+    (path, move found)
+}
+
+priv fn account_policy_of(path: str, found: Found, env: PolicyEnv) -> AccountPolicy needs { Idna } {
+    let raw = match found {
+        .Absent => "{}",
+        .Broken(message) => return AccountPolicy { policy: closed(env, message) },
+        .Text(text) => text.clone(),
+    }
+    let s = if raw.starts_with("\u{feff}") { raw[3..raw.len()].clone() } else { raw.clone() }
+    let value = std.json.Value.parse(s) ?? return AccountPolicy { policy: closed(env, "$path: not valid JSON") }
+    let policy = resolve(value, env) ?? return AccountPolicy { policy: closed(env, "$path: invalid policy") }
+    // resolve has already validated both optional booleans.
+    let file = policy.source == .Some("policy-file")
+    let sync = (boolean(value, "accountSync") ?? .Some(false)) ?? (!file && (!env.enterprise || env.sync))
+    let secrets = (boolean(value, "accountSyncSecrets") ?? .Some(false)) ?? (!file && (!env.enterprise || env.secrets))
+    AccountPolicy { policy: move policy, accountSync: sync, accountSyncSecrets: secrets }
+}
+
+priv fn read_account_policy(path: str, env: PolicyEnv) -> AccountPolicy needs { std.sys.Fs, Idna } {
+    account_policy_of(path, read_file(path), env)
+}
+
+pub fn PolicyEnv.account_policy(env: PolicyEnv) -> AccountPolicy needs { std.sys.Fs, Idna } {
+    let (path, found) = system_file()
+    account_policy_of(path, found, env)
+}
+
+priv fn hides(found: Found, env: PolicyEnv) -> bool needs { Idna } {
+    let raw = match found {
+        .Absent => return false,
+        .Broken(_) => return true,
+        .Text(text) => text.clone(),
+    }
+    let start: u64 = if raw.starts_with("\u{feff}") { 3 } else { 0 }
+    let value = std.json.Value.parse(raw[start..raw.len()].clone()) ?? return true
+    if (try resolve(value, env)).is_err() { return true }
+    (boolean(value, "hideBuiltinSkillCatalogs") ?? .Some(true)) ?? false
+}
+
+priv fn catalogs_hidden(path: str, env: PolicyEnv) -> bool needs { std.sys.Fs, Idna } {
+    hides(read_file(path), env)
+}
+
+/// The public policy does not carry this flag. An unreadable policy hides them.
+pub fn PolicyEnv.hides_skill_catalogs(env: PolicyEnv) -> bool needs { std.sys.Fs, Idna } {
+    hides(system_file().1, env)
+}
+
+/// Workers without Env can use the booleans captured from the host at start.
+/// The administrator's file is always re-read at the point of use.
+pub fn PolicyEnv.policy(env: PolicyEnv) -> Policy needs { std.sys.Fs, Idna } {
+    env.account_policy().policy
+}
+
+priv fn classifier_policy_of(found: Found, env: PolicyEnv, local: ClassifierPin) -> ClassifierPolicy needs { Idna } {
+    // A broken file keeps the mode on and pins nothing.
+    let closed = ClassifierPolicy { enterprise: true }
+    let raw = match found {
+        .Absent => "{}",
+        .Broken(_) => return closed,
+        .Text(text) => text.clone(),
+    }
+    let s = if raw.starts_with("\u{feff}") { raw[3..raw.len()].clone() } else { raw.clone() }
+    let value = std.json.Value.parse(s) ?? return closed
+    let policy = resolve(value, env) ?? return closed
+    let result = ClassifierPolicy { enterprise: policy.enterpriseMode }
+    let file = value.get("jev") ?? .Null
+    let url = (optional(file, "url") ?? .None) ?? ""
+    if !url.is_empty() {
+        result.pin = .Some(ClassifierPin { url, model: (optional(file, "model") ?? .None) ?? "",
+            key: (optional(file, "apiKey") ?? .None) ?? "", format: (optional(file, "format") ?? .None) ?? "" })
+    } else if policy.source != .Some("policy-file") && !local.url.is_empty() { result.pin = .Some(local.clone()) }
+    result
+}
+
+priv fn classifier_policy(path: str, env: PolicyEnv, local: ClassifierPin) -> ClassifierPolicy needs { std.sys.Fs, Idna } {
+    classifier_policy_of(read_file(path), env, local)
+}
+
+/// Mode and pin from one read of the administrator's file.
+pub fn PolicyEnv.classifier(env: PolicyEnv, local: ClassifierPin) -> ClassifierPolicy needs { std.sys.Fs, Idna } {
+    classifier_policy_of(system_file().1, env, local)
+}

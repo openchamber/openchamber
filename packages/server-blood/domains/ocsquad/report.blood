@@ -1,0 +1,472 @@
+namespace ocsquad
+
+priv fn valid_lines(raw: std.json.Value, k: str, max: u64) -> bool {
+    if !has(raw,k) { return true }
+    let lines = std.json.decode<Vec<str>>(get(raw,k).encode()) ?? return false
+    if lines.len() > max { return false }
+    for line in lines { if !valid_text(line,8000) { return false } }
+    true
+}
+priv fn validate_report(t: std.json.Value, raw: std.json.Value) -> str {
+    let state = text(raw,"state")
+    let outcome = text(raw,"outcome")
+    let invalid = "Invalid squad report"
+    if !only(raw,"summary state outcome evidence knowledge tasks question target findings artifacts waitingFor waitingOn minutes waitOver result decisions requestedTask requestedTitle") ||
+        !valid_text(text(raw,"summary"),8000) || !valid_lines(raw,"evidence",32) || !valid_lines(raw,"knowledge",32) ||
+        !valid_lines(raw,"waitingOn",64) || !range(raw,"minutes",1,1440) ||
+        has(raw,"state") && !"progress waiting done failed needs-decision".split(" ").contains(state) ||
+        has(raw,"outcome") && !"pass fail partial blocked ready".split(" ").contains(outcome) ||
+        has(raw,"question") && !valid_text(text(raw,"question"),8000) || has(raw,"target") && !valid_key(text(raw,"target")) ||
+        has(raw,"waitOver") && get(raw,"waitOver").as_bool().is_none() || has(raw,"waitingFor") && !valid_text(text(raw,"waitingFor"),8000) ||
+        has(raw,"tasks") && !get(raw,"tasks").is_array() || has(raw,"findings") && (!get(raw,"findings").is_array() || get(raw,"findings").len() > 64) { return invalid }
+    if state == "progress" || state == "waiting" {
+        let fields = if state == "waiting" { "state summary evidence knowledge waitingFor waitingOn minutes waitOver" } else { "state summary evidence knowledge" }
+        if !only(raw,fields) { return invalid }
+        return ""
+    }
+    let seen: Vec<str> = []
+    for f in items(raw,"findings") {
+        if !only(f,"id title detail") || !valid_key(text(f,"id")) || seen.contains(text(f,"id")) ||
+            !valid_text(text(f,"title"),160) || !valid_text(text(f,"detail"),8000) { return invalid }
+        seen.push(text(f,"id"))
+    }
+    let planned = get(raw,"tasks").len() > 0 || get(raw,"decisions").len() > 0
+    if state == "failed" && (has(raw,"outcome") || has(raw,"findings") || has(raw,"question") || planned) { return invalid }
+    if has(t,"replyTo") && (planned || has(raw,"question") && has(raw,"target") && text(raw,"target") != "owner") {
+        return "A read-only reply cannot assign tasks or request another role. Ask the owner instead."
+    }
+    if state == "needs-decision" && !has(raw,"question") { return "Include the question for the owner" }
+    if has(raw,"question") || state == "failed" || outcome == "blocked" { return "" }
+    let more = num(t,"phaseIndex")+1 < get(t,"phases").len()
+    if outcome == "ready" && !more { return "This is the final phase. Report pass, fail or partial" }
+    if more && (outcome == "" || outcome == "pass") { return "Report ready when this phase is complete" }
+    let check = has(t,"verifies") || flag(t,"legacyVerify")
+    if (has(t,"verifies") || flag(t,"legacyVerify") && flag(get(t,"attempt"),"reportRequired")) && outcome == "" { return "Verification needs an explicit outcome" }
+    if check && outcome == "pass" && !seen.is_empty() { return "Report open verification findings as fail or partial" }
+    let proof = get(raw,"evidence").len() > 0 || get(raw,"artifacts").len() > 0
+    if !proof && !planned && seen.is_empty() && outcome != "fail" && outcome != "partial" { return "Provide evidence for completed work" }
+    if (check || flag(t,"requireAcceptance")) && outcome == "pass" && !proof { return "Verification needs evidence" }
+    ""
+}
+
+priv fn report(db: ocorchestrator.Db, s: Scope, mut p: std.json.Value, key: str, raw: std.json.Value) -> Response needs { ocorchestrator.Native, Files } fails { ocorchestrator.Error } {
+    if s.fence.is_none() || units(s.receipt) > 512 { return error(403,"Only the active worker may report for this attempt") }
+    let t = task(p,key)
+    let a = get(t,"attempt")
+    let body = raw.clone()
+    if has(raw,"requestedTask") || has(raw,"requestedTitle") { return bad("Use help to request another worker") }
+    let prefix = "[squad-help]"
+    let question = trimmed(text(body,"question"))
+    if question.starts_with(prefix) && !has(body,"help") {
+        let help = obj()
+        put(mut help,"task",question[prefix.len()..question.len()].clone())
+        put(mut help,"reason",text(body,"summary"))
+        body = omit(body,"question")
+        put(mut body,"help",help)
+    }
+    if has(body,"help") {
+        let help = get(body,"help")
+        if !only(help,"task title reason") || has(help,"title") && !valid_text(text(help,"title"),160) ||
+            !valid_text(text(help,"task"),3900) || !valid_text(text(help,"reason"),3900) ||
+            text(body,"state") != "needs-decision" || has(body,"question") || has(body,"target") || get(body,"tasks").len() > 0 || has(body,"outcome") {
+            return bad("Request help with state needs-decision, summary and help:{task,reason}. Only the owner can assign the helper.")
+        }
+        body = omit(body,"help")
+        put(mut body,"requestedTask",trimmed(text(help,"task")))
+        if has(help,"title") { put(mut body,"requestedTitle",trimmed(text(help,"title"))) }
+        put(mut body,"question","Help requested for attempt ${num(t,"attempts")}: ${trimmed(text(help,"task"))}\nWhy: ${trimmed(text(help,"reason"))}")
+        put(mut a,"requestedHelp",true)
+    }
+    let plan = p.clone()
+    let issue = check_plan(mut plan,s,t,body)
+    if issue != "" {
+        if has(p,"requests") && key == "coordinator" && (issue.starts_with("Answer the pending") ||
+            issue.starts_with("Send new tasks") || issue.ends_with("already ended") || issue.starts_with("Planned work has ended")) {
+            let r = current_request(p)
+            let rejected = num(r,"rejected")+1
+            put(mut r,"rejected",rejected)
+            save_request(mut p,r)
+            if rejected >= 3 {
+                let result = record_result(member_tasks(p))
+                put(mut result,"decision","Coordinator produced no result. Decide how to proceed.")
+                put(mut p,"result",result)
+                let fallback = json(r#"{"state":"needs-decision","summary":"Coordinator produced no result","knowledge":[],"tasks":[],"evidence":[]}"#)
+                put(mut fallback,"question",clip(result_lines(result),7800))
+                put(mut a,"report",fallback)
+                put(mut t,"attempt",a)
+                save_task(mut p,t)
+            }
+            let refused = bad(issue)
+            persist(db,mut p,mut refused)?
+            return refused
+        }
+        return bad(issue)
+    }
+    let team: Vec<std.json.Value> = []
+    if get(body,"knowledge").is_array() {
+        let local: Vec<std.json.Value> = []
+        if get(body,"knowledge").len() > 32 { return bad("Too many facts") }
+        for entry in items(body,"knowledge") {
+            if entry.is_str() { local.push(entry.clone()); continue }
+            if key != "coordinator" || !has(p,"requests") { return bad("Only the coordinator can publish team facts") }
+            if !only(entry,"team key text") || !flag(entry,"team") || !valid_key(text(entry,"key")) ||
+                !valid_text(text(entry,"text"),8000) { return bad("Invalid team fact") }
+            team.push(entry.clone())
+        }
+        put(mut body,"knowledge",local)
+    }
+    let reason = validate_report(t,body)
+    if reason != "" { return bad(reason) }
+    p = move plan
+    tidy(mut body,"summary question evidence knowledge waitingOn waitingFor")
+    if has(body,"findings") {
+        let list = items(body,"findings")
+        for f in mut list { tidy(mut f,"title detail") }
+        put(mut body,"findings",list)
+    }
+    for k in ["knowledge","tasks","evidence"] { if !has(body,k) { put(mut body,k,json("[]")) } }
+    let managed = has(p,"requests")
+    if managed && key == "coordinator" && text(body,"state") == "needs-decision" { reset_pass(mut p) }
+    if managed && key == "coordinator" && text(body,"state") == "done" {
+        let r = current_request(p)
+        put<u64>(mut r,"rejected",0)
+        save_request(mut p,r)
+    }
+    if get(body,"tasks").len() > 0 && (!managed || key == "coordinator") {
+        for spec in items(body,"tasks") {
+            if has(spec,"followUp") && stored(text(get(spec,"followUp"),"squadId")) != text(p,"poolId") {
+                return bad("Only the owner can link findings from another squad")
+            }
+        }
+        let probe = p.clone()
+        let message = enqueue(mut probe,body,s.now,false,key)
+        if message != "" { return bad(message) }
+        if managed {
+            p = move probe
+            ask_finished(mut p,s)
+        }
+    }
+    if s.receipt != "" { append(mut a,"reportIds",val(s.receipt)) }
+    let state = text(body,"state")
+    put(mut a,"progressAt",s.now)
+    a = omit(a,"waitUntil parked jobRunning stallAt")
+    if state == "waiting" {
+        let updates = items(a,"updates")
+        let old:Vec<str> = if updates.is_empty() { [] } else { strings(updates[updates.len()-1],"waitingOn") }
+        let next = strings(body,"waitingOn")
+        if !managed || key != "coordinator" {
+            let park = peer_wait(p,key,next)
+            if park {
+                for id in next {
+                    if !cyclic_wait(p,key,id) { continue }
+                    let peer = task(p,id)
+                    let title = if has(peer,"title") { text(peer,"title") } else { text(peer,"brief") }
+                    return bad("\"$title\" ($id) is itself waiting for your task, so neither of you would ever resume. Deliver what you can without it, or ask the coordinator with openchamber_report {state:\"needs-decision\",summary,question}.")
+                }
+            }
+            put(mut a,"parked",park)
+        }
+        let overlap = for id in next { if old.contains(id) { break true } } else { false }
+        if flag(body,"waitOver") || !old.is_empty() && !next.is_empty() && !overlap { a = omit(a,"waitSince lastOutputAt") }
+        if !has(a,"waitSince") { put(mut a,"waitSince",s.now) }
+    } else { a = omit(a,"waitSince lastOutputAt") }
+    if state == "waiting" || state == "progress" {
+        append(mut a,"updates",body)
+        if get(a,"updates").encode().len() > 262144 { return error(413,"Interim reports exceed 256 KiB for this attempt. Keep the final report separate.") }
+        publish(db,mut p,t,strings(body,"knowledge"))?
+    } else {
+        if has(raw,"artifacts") {
+            let saved = evidence(db,s,text(p,"poolId"),key,raw)?
+            if saved.status != 200 { return saved }
+            put(mut body,"artifacts",saved.body)
+        }
+        put(mut a,"report",body)
+        if managed && key != "coordinator" && !has(t,"replyTo") && state == "needs-decision" && has(body,"question") && !reserved_for_lead(p,t) {
+            put(mut t,"question",text(body,"question"))
+            put(mut t,"continueAfterQuestion",true)
+            put(mut p,"changedInstructions",true)
+        }
+    }
+    put(mut t,"attempt",a)
+    save_task(mut p,t)
+    if managed && parked(a) && !all_parked(p) { put(mut p,"changedInstructions",true) }
+    forget(mut p,key,false)
+    reconcile_manager(mut p,s)
+    let response = ok(json(r#"{"accepted":true}"#))
+    for entry in team { team_fact(db,p,text(entry,"key"),trimmed(text(entry,"text")),s.now)? }
+    persist(db,mut p,mut response)?
+    response
+}
+priv fn binding(t: std.json.Value, worker: str) -> str {
+    if worker != "" { return worker.clone() }
+    "@${text(t,"key")}"
+}
+priv fn attempt_spend(a: std.json.Value, total: std.json.Value) -> std.json.Value {
+    let base = get(a,"baseline")
+    if total.is_null() || has(a,"afterIdleId") && base.is_null() {
+        return json(r#"{"tokens":0,"cost":0,"missing":true}"#)
+    }
+    let tokens = num(total,"tokens")
+    let previous = num(base,"tokens")
+    let cost = (get(total,"cost").as_f64() ?? 0.0) - (get(base,"cost").as_f64() ?? 0.0)
+    let spent = obj()
+    put(mut spent,"tokens",if tokens < previous { 0 } else { tokens - previous })
+    put(mut spent,"cost",if cost < 0.0 { 0.0 } else { cost })
+    put(mut spent,"missing",tokens < previous || cost < 0.0)
+    spent
+}
+test "a continued squad session charges each task only for its turns" {
+    let p = obj()
+    let t = json(r#"{"key":"one","attempts":1}"#)
+    let a = json(r#"{"sessionId":"ses_one"}"#)
+    archive(mut p,mut t,a,10,"idle_1","",json(r#"{"tokens":40,"cost":1,"missing":false}"#))
+    put(mut a,"afterIdleId","idle_1")
+    let total = json(r#"{"tokens":50,"cost":1.5,"missing":false}"#)
+    assert(flag(attempt_spend(a,total),"missing"))
+    put(mut a,"baseline",get(items(p,"bindings")[0],"baseline"))
+    archive(mut p,mut t,a,20,"idle_2","",total)
+    let last = get(items(t,"history")[1],"spent")
+    assert(num(last,"tokens") == 10 && get(last,"cost").as_f64() == .Some(0.5))
+    assert(num(get(t,"spent"),"tokens") == 50 && !flag(get(t,"spent"),"missing"))
+}
+priv fn archive(mut p: std.json.Value, mut t: std.json.Value, a: std.json.Value, now: u64, idle: str, failure: str, total: std.json.Value = .Null) {
+    let model = text(get(a,"profile"),"model")
+    let row = pick(a,"worker sessionId report updates requestedHelp lastReply")
+    if has(a,"placed") {
+        put(mut row,"machine",text(get(a,"placed"),"name"))
+        put(mut row,"machineId",text(get(a,"placed"),"nodeId"))
+    }
+    put(mut row,"model",model)
+    put(mut row,"attempt",num(t,"attempts"))
+    put(mut row,"startedAt",num(a,"claimedAt"))
+    put(mut row,"finishedAt",now)
+    if has(t,"outcome") { put(mut row,"outcome",text(t,"outcome")) }
+    let phase = get(t,"phases").at(num(t,"phaseIndex")) ?? .Null
+    if has(phase,"name") { put(mut row,"phase",text(phase,"name")) }
+    let reason = if failure != "" { clip(failure,8000) } else if has(t,"reason") { text(t,"reason") } else { text(t,"answer") }
+    if reason != "" { put(mut row,"reason",reason) }
+    let session = text(a,"sessionId")
+    if session != "" {
+        let spent = attempt_spend(a,total)
+        put(mut row,"spent",spent)
+        let past = get(t,"spent")
+        let sum = obj()
+        put(mut sum,"tokens",num(past,"tokens") + num(spent,"tokens"))
+        put(mut sum,"cost",(get(past,"cost").as_f64() ?? 0.0) + (get(spent,"cost").as_f64() ?? 0.0))
+        put(mut sum,"missing",flag(spent,"missing") || flag(past,"missing") || past.is_null() && has(t,"sessionId"))
+        put(mut t,"spent",sum)
+        put(mut t,"sessionId",session)
+    }
+    if !has(t,"replyTo") {
+        let name = binding(t,text(a,"worker"))
+        let list: Vec<std.json.Value> = []
+        for r in items(p,"bindings") { if text(r,"name") != name { list.push(r.clone()) } }
+        if session != "" && idle != "" {
+            let entry = pick(get(a,"profile"),"model target")
+            if has(a,"placed") { put(mut entry,"placed",get(a,"placed")) }
+            put(mut entry,"name",name)
+            put(mut entry,"sessionId",session)
+            put(mut entry,"idleId",idle)
+            if !total.is_null() { put(mut entry,"baseline",total) }
+            list.push(move entry)
+        }
+        put(mut p,"bindings",list)
+    }
+    put(mut t,"machine",if has(a,"placed") { pick(get(a,"placed"),"nodeId name") } else { json("null") })
+    put(mut t,"model",model)
+    put(mut t,"finishedAt",now)
+    append(mut t,"history",row)
+    t = omit(t,"attempt")
+}
+
+priv fn helper(body: std.json.Value, question: str, nonce: str) -> std.json.Value {
+    let spec = obj()
+    put(mut spec,"key","help-$nonce")
+    put(mut spec,"brief",question)
+    put(mut spec,"role",text(body,"target"))
+    let tasks = obj()
+    append(mut tasks,"tasks",spec)
+    tasks
+}
+priv fn settle(db: ocorchestrator.Db, mut p: std.json.Value, mut t: std.json.Value, s: Scope, input: std.json.Value) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let key = text(t,"key")
+    let a = get(t,"attempt")
+    let body = get(a,"report")
+    let stopping = text(p,"state") == "stopping"
+    if !stopping && !body.is_null() && get(input,"leftRunning").len() > 0 {
+        put(mut body,"leftRunning",get(input,"leftRunning"))
+        put(mut a,"report",body)
+    }
+    let resolution = get(a,"resolution")
+    let decision = text(resolution,"decision")
+    // The attempt is over, so an undelivered notice about it is no longer true.
+    let _ = drop_stall(mut p,key)
+    if !stopping && (decision == "retry" || decision == "cancel") {
+        let reason = text(resolution,"reason")
+        t = omit(t,"outcome")
+        put(mut t,"accepted",false)
+        archive(mut p,mut t,a,s.now,text(input,"idleId"),"Stopped by the owner: $reason",get(input,"spend"))
+        put(mut t,"reason",reason)
+        record(mut t,s,text(p,"owner"),decision,reason)
+        if decision == "retry" {
+            requeue(mut t,s.now)
+            save_task(mut p,t)
+            return
+        }
+        put(mut t,"state","cancelled")
+        save_task(mut p,t)
+        readdress(mut p,t,s)
+        if has(t,"verifies") {
+            let author = task(p,text(t,"verifies"))
+            if text(author,"outcome") == "pass" { request(mut p,s,mut author,true) }
+        }
+        cancel_branch(mut p,s,key,reason)
+        return
+    }
+    // The owner chose the accepted report over however the worker ended.
+    let failure = if decision == "finish" { "" } else { text(input,"failure") }
+    if !stopping && body.is_null() && has(a,"providerStall") {
+        failure = stall_reason(get(a,"providerStall"))
+        if retry_provider(mut p,mut t,a,s.now,input,failure) { return }
+    }
+    t = omit(t,"providerRetry continuation")
+    if failure == "" && !stopping {
+        if body.is_null() && has(p,"requests") && key == "coordinator" {
+            let update = latest_entry(a,"updates")
+            if !update.is_null() { put(mut a,"report",update) }
+            let answer = trimmed(text(input,"answer"))
+            if answer != "" {
+                put(mut a,"lastReply",if units(answer) > 2000 { "${trimmed(clip(answer,1999))}…" } else { answer.clone() })
+            }
+            archive(mut p,mut t,a,s.now,text(input,"idleId"),"",get(input,"spend"))
+            put(mut t,"state","done")
+            save_task(mut p,t)
+            return
+        }
+        if body.is_null() && !flag(a,"reportRequired") {
+            let legacy = legacy_report(text(input,"answer"))
+            if !legacy.is_null() && validate_report(t,legacy) == "" {
+                body = legacy.clone()
+                put(mut a,"report",legacy)
+            }
+        }
+        if body.is_null() { failure = "The worker ended without submitting a final report. What should it retry?" }
+        else if "waiting progress".split(" ").contains(text(body,"state")) { failure = "The worker stopped before its final report." }
+        else if text(body,"state") == "failed" || text(body,"outcome") == "blocked" && !has(body,"question") { failure = text(body,"summary") }
+        else if has(body,"question") { failure = text(body,"question") }
+        else if key == "discovery" && text(t,"role") == "discover" && get(p,"tasks").len() == 1 && get(body,"tasks").len() == 0 {
+            failure = "Discovery returned no work. What should the squad investigate?"
+        }
+    }
+    // The Squad may have changed since the report was accepted. A plan that no
+    // longer fits becomes a question instead of an attempt that never ends.
+    if !body.is_null() && !stopping && (failure == "" || failure == text(body,"question")) {
+        let probe = p.clone()
+        // A planned task may follow a finding of this very report.
+        let ended = t.clone()
+        archive(mut probe,mut ended,a,s.now,"","")
+        save_task(mut probe,ended)
+        let issue = if !has(p,"requests") && get(body,"tasks").len() > 0 { enqueue(mut probe,body,s.now,false,key) } else { "" }
+        if issue == "" && failure != "" && has(body,"target") && text(body,"target") != "owner" {
+            issue = enqueue(mut probe,helper(body,failure,s.nonce),s.now,false,key)
+        }
+        if issue == "" { issue = link(db,mut probe)? }
+        if issue != "" { failure = issue }
+    }
+    t = omit(t,"outcome")
+    if failure == "" && !stopping { put(mut t,"outcome",if has(body,"outcome") { text(body,"outcome") } else { "pass" }) }
+    put(mut t,"accepted",false)
+    archive(mut p,mut t,a,s.now,text(input,"idleId"),failure,get(input,"spend"))
+    forget(mut p,key,false)
+    if stopping {
+        put(mut t,"state","cancelled")
+        save_task(mut p,t)
+        finish(mut p,s)
+        return
+    }
+    if !body.is_null() {
+        t = merge(omit(t,"summary evidence findings artifacts"),pick(body,"summary evidence findings artifacts"))
+        if failure == "" || failure == text(body,"question") {
+            if !has(p,"requests") && get(body,"tasks").len() > 0 {
+                if enqueue(mut p,body,s.now,false,key) != "" { fail .Invalid }
+                ask_finished(mut p,s)
+            }
+            save_task(mut p,t)
+            if link(db,mut p)? != "" { fail .Invalid }
+            publish(db,mut p,t,strings(body,"knowledge"))?
+        }
+    }
+    if failure != "" {
+        if flag(a,"questionAnswered") {
+            requeue(mut t,s.now)
+            save_task(mut p,t)
+            return
+        }
+        put(mut t,"state","blocked")
+        put(mut t,"question",clip(failure,8000))
+        if has(body,"question") && failure == text(body,"question") { put(mut t,"continueAfterQuestion",true) }
+        if flag(t,"continueAfterQuestion") && has(body,"target") && text(body,"target") != "owner" {
+            if enqueue(mut p,helper(body,failure,s.nonce),s.now,false,key) != "" { fail .Invalid }
+            ask_finished(mut p,s)
+            append(mut t,"dependsOn",val("help-${s.nonce}"))
+            requeue(mut t,s.now)
+            save_task(mut p,t)
+            return
+        }
+        // squad.answer refuses a plain answer to a help request.
+        let history = items(t,"history")
+        let help = flag(t,"continueAfterQuestion") && !history.is_empty() && flag(history[history.len()-1],"requestedHelp")
+        let advice = if help {
+            "Decide whether the extra work is justified within the agreed scope and models. Use squad.answer with squadId and squad:{key:\"$key\",attempt:${num(t,"attempts")},decision:\"approve\" or \"decline\",reason}. To assign it, include helper:{key,brief,role?,resources?,acceptance?} on approval with a new key. The worker resumes with its result. Otherwise include the result or next steps in reason."
+        } else { "Use squad.answer with squadId and squad:{key,answer}." }
+        if key == "coordinator" && has(p,"requests") {
+            p = omit(p,"peerQuestion")
+            put(mut p,"questionAttempt",num(t,"attempts"))
+            let id = shown(text(p,"poolId"))
+            note(mut p,s,key,"question","Squad $id: $failure\nReply with squad.answer {squadId:\"$id\",answer}.")
+        } else {
+            note(mut p,s,key,"question","Squad ${shown(text(p,"poolId"))}, task $key: $failure\n$advice")
+        }
+        save_task(mut p,t)
+        return
+    }
+    if text(t,"outcome") == "ready" {
+        let next = num(t,"phaseIndex")+1
+        put(mut t,"phaseIndex",next)
+        requeue(mut t,s.now)
+        save_task(mut p,t)
+        return
+    }
+    put(mut t,"state","done")
+    let verifier = verifier_of(p,key)
+    let pass = text(t,"outcome") == "pass"
+    let accepted = pass && !flag(t,"requireAcceptance") && verifier.is_null()
+    put(mut t,"accepted",accepted)
+    save_task(mut p,t)
+    let author = if has(t,"verifies") { task(p,text(t,"verifies")) } else { t.clone() }
+    if has(t,"verifies") && !has(author,"closed") {
+        let accept = accepted && !flag(author,"requireAcceptance")
+        put(mut author,"accepted",accept)
+        save_task(mut p,author)
+        if text(t,"outcome") == "fail" {
+            let findings = text(t,"summary")
+            for f in items(t,"findings") { findings.push("\n${text(f,"id")}: ${text(f,"title")}. ${text(f,"detail")}") }
+            if retry(mut p,t,trimmed(clip(findings,8000)),s.now,false) == "" { return }
+        }
+    }
+    let member = has(p,"requests") && key != "coordinator" && !has(t,"replyTo")
+    if member {
+        member_event(mut p)
+        if (!pass || get(t,"findings").len() > 0 || get(body,"tasks").len() > 0) && !reserved_for_lead(p,t) {
+            put(mut p,"changedInstructions",true)
+        } else { manager_progress(mut p) }
+    }
+    let required = has(t,"verifies") || member && reserved_for_lead(p,t)
+    for other in items(p,"tasks") { if dependencies(p,other).contains(key) && !met(p,other,key) { required = true } }
+    if !pass && required || pass && flag(t,"requireAcceptance") && verifier.is_null() {
+        request(mut p,s,mut t,pass)
+    }
+    if accepted && has(t,"verifies") && !has(author,"closed") && flag(author,"requireAcceptance") { request(mut p,s,mut author,true) }
+    readdress(mut p,t,s)
+    finish(mut p,s)
+}

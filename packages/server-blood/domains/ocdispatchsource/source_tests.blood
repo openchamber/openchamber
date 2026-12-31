@@ -1,0 +1,57 @@
+namespace ocdispatchsource
+
+priv fn registration() -> ocauthority.Scope {
+    ocauthority.Scope { owner: "owner", machine: "local", runtime: "runtime", project: "project",
+        directory: "/one", session: "ses_one", action: "render.page", model: "", device: "device", space: "" }
+}
+
+priv fn proposal(id: str) -> std.json.Value {
+    let raw = r#"{"pid":20,"generation":"g1","executionID":"exec_ID","id":"call_ID","messageID":"msg_ID","sessionID":"ses_one","tool":"openchamber_render","action":"render.page","machine":"local","directory":"/one","input":{"ui":"static","awaitAnswer":true}}"#
+    std.json.Value.parse(raw.replace("_ID","_$id")) ?? .Null
+}
+
+test "reset rejects replay and preserves monotonic revisions across identical session scopes" {
+    let state = State.new()
+    let target = registration()
+    assert(state.before(proposal("a"),target,"Accepted"))
+    assert(state.receiver(target,"call_a").is_none())
+    assert(state.reply("exec_a","ses_one","call_a",.Some(.Page),"Accepted"))
+    let .Some(first) = state.receiver(target,"call_a") else { assert(false); return }
+    state.reset()
+    assert(state.receiver(target,"call_a").is_none())
+    assert(!state.before(proposal("a"),target,"Accepted"))
+    assert(state.before(proposal("b"),target,"Accepted"))
+    let .Some(next) = state.current(target) else { assert(false); return }
+    assert(first.revision < next.revision)
+    state.terminal("exec_a","ses_one","call_a")
+    assert(state.current(target) == .Some(next.clone()))
+}
+
+test "ambiguous scope and mismatched Reply never select an answer receiver" {
+    let state = State.new()
+    let target = registration()
+    assert(state.before(proposal("a"),target,"Accepted"))
+    assert(state.before(proposal("b"),target,"Accepted"))
+    assert(state.current(target).is_none())
+    assert(!state.reply("exec_a","ses_one","call_b",.Some(.Page),"Accepted"))
+    assert(!state.reply("exec_b","ses_one","call_b",.Some(.Draw),"Accepted"))
+    assert(state.receiver(target,"call_a").is_none())
+    assert(state.receiver(target,"call_b").is_none())
+    assert(state.current(target).is_none())
+}
+
+test "agent reads refuse changed arguments, writes and stale dispatches" {
+    let target = registration()
+    target.action = "squad.knowledge"
+    let state = State.new()
+    let raw = r#"{"pid":20,"generation":"g1","executionID":"exec_a","id":"call_a","messageID":"msg_a","sessionID":"ses_one","tool":"openchamber","action":"squad.knowledge","machine":"local","directory":"/one","input":{"action":"squad.knowledge","squadId":"squad_a","squad":{"after":2}}}"#
+    let frame = std.json.Value.parse(raw) ?? .Null
+    assert(state.before(frame,target,"Accepted"))
+    assert(state.before(frame,target,"Accepted"))
+    assert(!state.before(std.json.Value.parse(raw.replace("squad_a","squad_b")) ?? .Null,target,"Accepted"))
+    assert(state.current(target).is_none())
+    assert(!state.before(frame,target,"Accepted"))
+    assert(!read_input("squad.knowledge",std.json.Value.parse(r#"{"action":"squad.knowledge","squadId":"x","squad":{"knowledge":["test"]}}"#) ?? .Null))
+    assert(!read_input("lead.decisions",std.json.Value.parse(r#"{"action":"lead.decisions","topic":"write"}"#) ?? .Null))
+    assert(!read_input("watch.list",std.json.Value.parse(r#"{"action":"watch.list","sessionId":"ses_other"}"#) ?? .Null))
+}

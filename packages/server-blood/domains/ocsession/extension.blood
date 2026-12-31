@@ -1,0 +1,81 @@
+namespace ocsession
+
+// The guest registry verifies grants and resolves frame scope before returning
+// the locked session and WHATWG-normalized addresses in stored entry order.
+priv fn extension_reply(move p: Pending, proof: std.json.Value) -> Step {
+    let extension = field(p.data, "extension")
+    let guest = text(extension, "id")
+    let storage = text(extension, "storageId")
+    let session = field(proof, "session")
+    let id = p.input.id.clone()
+    if guest == "" || storage == "" || field(proof, "storageId").as_str() != .Some(storage.clone()) ||
+        field(proof, "guestId").as_str() != .Some(guest.clone()) || field(session, "id").as_str() != .Some(id.clone()) {
+        return error(403, "Extension is unavailable.")
+    }
+    let dir = field(field(session, "location"), "directory").as_str() ?? ""
+    if dir == "" || (p.input.directory != "" && p.input.directory != dir) { return error(404, "Session is not in this project.") }
+    p.input.directory = dir.clone()
+    let metadata = field(session, "metadata")
+    if metadata.is_null() { metadata = std.json.object().finish() }
+    if !metadata.is_object() { return error(502, "Invalid session metadata") }
+    let items = field(field(metadata, "openchamber"), "linked_issues")
+    let addresses = field(proof, "addresses")
+    let url = text(proof, "address")
+    let count: u64 = if items.is_array() { items.len() } else { 0 }
+    if !addresses.is_array() || addresses.len() != count || url == "" { return error(502, "Invalid extension link addresses") }
+    let operation = text(p.data, "operation")
+    let link = operation == "link"
+    let entry = field(p.data, "entry")
+    let identifier = field(entry, "identifier").as_str() ?? ""
+    let provider = text(proof, "providerId")
+    if (!link && operation != "unlink") || (link && (identifier == "" || provider == "" || text(entry, "kind") != "guest")) {
+        return error(400, "Invalid extension link operation.")
+    }
+    let key = "guest:$provider:$identifier"
+    let legacy = "guest:$guest:$identifier"
+    let owner = std.json.object()
+    owner.push("sessionId", .Str(id.clone()))
+    owner.push("storageId", .Str(storage.clone()))
+    let fresh = replace(replace(entry, "id", .Str(key.clone())), "providerId", .Str(provider.clone()))
+    fresh = replace(fresh, "extensionLinkOwner", owner.finish())
+    let next: Vec<std.json.Value> = []
+    let matches: u64 = 0
+    let changed = false
+    let append_unowned = false
+    for i in 0..count {
+        let item = items.at(i) ?? .Null
+        let existing = field(item, "id").as_str() ?? ""
+        let stored = field(item, "id").is_str() && field(item, "url").is_str() && field(item, "kind").is_str() &&
+            (item.get_view("number").is_none() || field(item, "number").is_number())
+        let same_url = (addresses.at(i) ?? .Null).as_str() == .Some(url.clone())
+        let previous = field(item, "extensionLinkOwner")
+        let owned = field(item, "kind").as_str() == .Some("guest") && field(previous, "sessionId").as_str() == .Some(id.clone()) &&
+            field(previous, "storageId").as_str() == .Some(storage.clone())
+        if !stored || (!same_url && (!link || existing != key)) { next.push(item.clone()); continue }
+        if !link {
+            if owned { changed = true } else { next.push(item.clone()) }
+            continue
+        }
+        matches += 1
+        if owned && (existing == key || existing == legacy) {
+            if item.get_view("linkedAt") is .Some(at) && !at.is_null() { fresh = replace(fresh, "linkedAt", at) }
+            changed = !equal(item, fresh)
+            next.push(fresh.clone())
+        } else if existing == key && item.get_view("extensionLinkOwner").is_none() {
+            // An unowned link follows the manual remove-and-append rule.
+            append_unowned = true
+        } else { next.push(item.clone()) }
+    }
+    if !link && !changed { return error(404, "No link from this extension matches that URL.") }
+    if append_unowned && matches == 1 {
+        next.push(without_owner(fresh))
+        changed = std.json.encode(next) != items.encode()
+    }
+    if link && matches == 0 { next.push(move fresh); changed = true }
+    if matches > 1 || !changed { return done("{\"metadata\":${metadata.encode()}}") }
+    let patch = std.json.Value.parse("{\"openchamber\":{\"linked_issues\":${std.json.encode(next)}}}") ?? .Null
+    let merged = merge(metadata, patch)
+    let result = "{\"metadata\":${merged.encode()}}"
+    p.result = result.clone()
+    call(move p, .Update, result)
+}

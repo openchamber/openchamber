@@ -1,0 +1,3 @@
+core.agentPrepare core_agent_prepare call
+core.agentResult core_agent_result call
+core.agentEvent core_agent_event call

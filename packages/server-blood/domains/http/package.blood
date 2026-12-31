@@ -1,0 +1,15 @@
+/// Blood's cryptography and TLS are EARLY PRE-ALPHA and UNAUDITED. Do not use them in production.
+/// Their APIs will change. WebSocket handshakes use std.crypto even without TLS.
+///
+/// `http`: HTTP/1.1 and HTTP/2 clients and servers, HPACK, TLS 1.3 over `pkg/tls`,
+/// routing, forms, cookies, HTML and SSE.
+Package {
+    name: "http"
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    deps: [
+        Dep { name: "html", source: .Blood }
+        Dep { name: "schedule", source: .Blood, caps: [.Clock] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "tls.io", source: .Blood, caps: [.Fs, .Net] }
+    ]
+}

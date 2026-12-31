@@ -1,0 +1,8 @@
+Package {
+    name: "wfhost"
+    entry: "wfhost.main"
+    ffi: .Some { value: Ffi {
+        symbols: ["ocwf_*"]
+        common: Link { c_sources: ["transport.c"] }
+    } }
+}

@@ -1,0 +1,256 @@
+namespace ocextworkflow
+
+// These are host projections of the SDK-checked installation and declaration.
+@derive(std.Json)
+pub struct Param {
+    pub name: str
+    pub kind: str
+    pub required: bool
+}
+
+@derive(std.Json)
+pub struct Source {
+    pub installation: Installation
+    pub name: str
+    pub title: str
+    pub params: Vec<Param>
+    pub description: str = ""
+    pub extension: str = ""
+    pub interval: u64 = 30000
+    pub stop: bool = false
+    pub schema: std.json.Value = .Null
+}
+
+@derive(std.Json)
+priv struct Envelope {
+    version: u64
+    revision: u64
+    savedAt: u64 = 0
+    waits: Vec<Entry>
+}
+
+@derive(std.Json)
+priv struct Binding {
+    id: str
+    storage: str
+    body: str
+}
+
+// The v1 rows stay in Journal. Only the installation identity and committed
+// message bytes are missing there. Persist them in the very same checkpoint.
+@derive(std.Json)
+pub struct Receiver {
+    priv journal: str
+    priv owner: str
+    priv project: str
+    priv directory: str
+    priv revision: u64
+    priv bindings: Vec<Binding>
+}
+
+priv fn units(value: str) -> u64 {
+    let n: u64 = 0
+    for c in value.chars() { n += if c > 65535 { 2 } else { 1 } }
+    n
+}
+
+priv fn bounded(value: str, limit: u64) -> bool {
+    !value.trim().is_empty() && units(value) <= limit
+}
+
+priv fn arguments(args: std.json.Value, params: Vec<Param>) -> bool {
+    let .Object { keys, .. } = args else { return false }
+    if params.len() > 8 { return false }
+    let names: Set<str> = Set.new()
+    for p in params {
+        if !names.insert(p.name.clone()) { return false }
+        let .Some(v) = args.get_view(p.name) else {
+            if p.required { return false }
+            continue
+        }
+        match p.kind {
+            "string" => { if units(v.as_str() ?? return false) > 2000 { return false } },
+            "number" => { if v.as_f64().is_none() { return false } },
+            "boolean" => { if v.as_bool().is_none() { return false } },
+            _ => return false,
+        }
+    }
+    for i in 0..keys.len() { if !names.contains(keys[i]) { return false } }
+    true
+}
+
+priv fn installation(w: Entry, catalog: Vec<Source>) -> Option<str> {
+    let storage = ""
+    for source in catalog {
+        let g = source.installation
+        if g.id != w.guestId || source.name != w.r#type { continue }
+        if !storage.is_empty() || !provider(g) || !g.requested.contains("wake") || !g.requested.contains("service")
+            || g.storage.is_empty() || !g.waits.contains(source.name) || source.title != w.title
+            || !bounded(w.title,40) || !arguments(w.args,source.params) { return .None }
+        storage = g.storage.clone()
+    }
+    if storage.is_empty() { return .None }
+    .Some(move storage)
+}
+
+priv fn hydrate(j: ocwait.Journal, project: str, directory: str, revision: u64) -> Option<Store> {
+    let .Some(raw) = j.guest_waits() else {
+        return .Some(Store { project: project.clone(), revision, savedAt: 0, waits: [] })
+    }
+    let e = std.json.decode<Envelope>(raw) ?? return .None
+    if e.version != 1 || e.revision != revision || revision >= 9007199254740991 { return .None }
+    for w in mut e.waits {
+        if w.directory != .Some(directory.clone()) || !safe(w.sessionID) || !safe(w.guestId) || !safe(w.r#type)
+            || units(w.state.encode()) > 4096 { return .None }
+        if w.label is .Some(label) { if !bounded(label,80) { return .None } }
+        if w.wake.clone() is .Some(wake) {
+            if !bounded(wake.summary,2000) { return .None }
+            if wake.messageID is .Some(id) {
+                if !safe(id) || id.len() <= 4 { return .None }
+                let ready = wake.clone()
+                ready.body = payload(w,wake,id)
+                w.wake = .Some(move ready)
+            }
+        }
+    }
+    .Some(Store { project: project.clone(), revision, savedAt: e.savedAt, waits: e.waits.clone() })
+}
+
+priv fn envelope(store: Store) -> Option<str> {
+    if store.waits.is_empty() { return .Some("") }
+    let rows: Vec<str> = []
+    for w in store.waits {
+        let v = std.json.Value.parse(std.json.encode(w)) ?? return .None
+        let .Object { keys, .. } = v else { return .None }
+        let row = std.json.object()
+        for i in 0..keys.len() {
+            if keys[i] != "wake" { row.push(keys[i].clone(),v.get(keys[i]) ?? return .None) }
+        }
+        if w.wake is .Some(wake) {
+            let item = std.json.object()
+            item.push("outcome",.Str(wake.outcome.clone()))
+            item.push("summary",.Str(wake.summary.clone()))
+            item.push("messageID",if wake.messageID is .Some(m) { .Str(m.clone()) } else { .Null })
+            row.push("wake",item.finish())
+        } else { row.push("wake",.Null) }
+        rows.push(row.finish().encode())
+    }
+    .Some("{\"version\":1,\"revision\":${store.revision},\"savedAt\":${store.savedAt},\"waits\":[${std.text.join(rows,",")}]}")
+}
+
+priv fn body(w: Entry) -> str {
+    if w.wake is .Some(wake) { return wake.body.clone() }
+    ""
+}
+
+// Only the host can create a withdrawal notice. It contains neither
+// service state nor a provider-supplied result and survives uninstall.
+priv const WITHDRAWN: str = "the extension was paused or removed, or its approval to wake sessions was withdrawn"
+
+priv fn withdrawal(w: Entry, pin: Binding) -> bool {
+    let .Some(wake) = w.wake else { return false }
+    pin.storage == "withdrawn" && wake.outcome == "ended" && wake.summary == WITHDRAWN &&
+        w.label.is_none() && w.state.is_null()
+}
+
+pub fn receive(journal: ocwait.Journal, s: ocdispatch.Scope, catalog: Vec<Source>, sessions: Vec<str>) -> Option<Receiver> {
+    if !s.allowed || s.cancelled || s.caller != .Hub || s.session != "host" || s.owner.is_empty()
+        || s.directory.is_empty() || ocwait.Journal.decode(s.project,journal.encode()).is_none() { return .None }
+    let raw = journal.guest_waits() ?? r#"{"version":1,"revision":0,"savedAt":0,"waits":[]}"#
+    let e = std.json.decode<Envelope>(raw) ?? return .None
+    let store = hydrate(journal,s.project,s.directory,e.revision)?
+    let pins: Vec<Binding> = []
+    for b in journal.pending() {
+        if b.directory != s.directory || !sessions.contains(b.session) { return .None }
+    }
+    for w in store.waits {
+        if !sessions.contains(w.sessionID) { return .None }
+        pins.push(Binding { id: w.id.clone(), storage: installation(w,catalog)?, body: body(w) })
+    }
+    .Some(Receiver { journal: journal.encode(), owner: s.owner.clone(), project: s.project.clone(),
+        directory: s.directory.clone(), revision: e.revision, bindings: move pins })
+}
+
+priv fn restore(r: Receiver, s: ocdispatch.Scope) -> Option<Store> {
+    if !s.allowed || s.cancelled || s.owner != r.owner || s.directory != r.directory || s.project != r.project
+        || !safe(s.session) || s.session.len() < 4 || s.now > 9007199254740991 { return .None }
+    let j = ocwait.Journal.decode(r.project,r.journal)?
+    let store = hydrate(j,r.project,r.directory,r.revision)?
+    if store.waits.len() != r.bindings.len() { return .None }
+    for i in 0..store.waits.len() {
+        let w = store.waits[i].clone()
+        if r.bindings[i].id != w.id || r.bindings[i].storage.is_empty() { return .None }
+        if r.bindings[i].body != body(w) {
+            // Retry already-reserved messages byte for byte after an upgrade.
+            let .Some(wake) = w.wake.clone() else { return .None }
+            let .Some(id) = wake.messageID.clone() else { return .None }
+            if r.bindings[i].body != payload(w,wake,id,true) { return .None }
+            wake.body = r.bindings[i].body.clone()
+            store.waits[i].wake = .Some(move wake)
+        }
+    }
+    .Some(move store)
+}
+
+pub fn Receiver.step(r: Receiver, s: ocdispatch.Scope, req: Request, catalog: Vec<Source>, sessions: Vec<str>) -> Option<Receiver> {
+    let store = restore(r,s)?
+    if req.inside || req.revision != r.revision || r.revision >= 9007199254740990 { return .None }
+    let j = ocwait.Journal.decode(r.project,r.journal)?
+    if req.kind == "deleted" {
+        if s.caller != .Hub || s.session != "host" || !safe(req.id) || req.id.len() < 4 || sessions.contains(req.id) { return .None }
+        let deleted = s.clone()
+        deleted.session = req.id.clone()
+        let _ = j.deleted(deleted)
+        store.waits = store.waits.filter { w => w.sessionID != req.id }
+    } else {
+        if !sessions.contains(s.session) { return .None }
+        if req.kind == "stop" {
+            if s.caller != .Plugin { return .None }
+        } else {
+            if s.caller != .Hub || req.id.is_empty() { return .None }
+            if req.kind == "fired" {
+                if !bounded(req.summary,2000) { return .None }
+            } else if req.kind == "pending" || req.kind == "failed" {
+                if req.interval < 10000 || req.interval > 3600000 || units(req.state.encode()) > 4096 { return .None }
+                if req.label is .Some(label) { if !bounded(label,80) { return .None } }
+            } else if req.kind != "complete" && req.kind != "unreadable" && req.kind != "tick" && req.kind != "ack" { return .None }
+            for i in 0..store.waits.len() {
+                let w = store.waits[i].clone()
+                if w.id != req.id { continue }
+                if withdrawal(w,r.bindings[i]) {
+                    if req.kind != "tick" && req.kind != "ack" { return .None }
+                } else if installation(w,catalog)? != r.bindings[i].storage { return .None }
+            }
+        }
+        if change(mut store,s,req).status != 200 { return .None }
+    }
+    store.revision += 1
+    store.savedAt = s.now
+    let next = r.clone()
+    next.revision = store.revision
+    next.journal = j.with_guests(envelope(store)?)?.encode()
+    next.bindings = []
+    for w in store.waits {
+        for pin in r.bindings {
+            if pin.id == w.id { next.bindings.push(Binding { id: w.id.clone(), storage: pin.storage.clone(), body: body(w) }) }
+        }
+    }
+    let _ = restore(next,s)?
+    .Some(move next)
+}
+
+// Called only on the reread, committed checkpoint, under the writer lease.
+pub fn Receiver.post(r: Receiver, s: ocdispatch.Scope, id: str, catalog: Vec<Source>) -> Option<ocwait.Post> {
+    if s.caller != .Hub { return .None }
+    let store = restore(r,s)?
+    for i in 0..store.waits.len() {
+        let w = store.waits[i].clone()
+        if w.id != id || !owns(w,s) { continue }
+        if !withdrawal(w,r.bindings[i]) && installation(w,catalog)? != r.bindings[i].storage { return .None }
+        let .Some(wake) = w.wake else { return .None }
+        let .Some(message) = wake.messageID else { return .None }
+        return .Some(ocwait.Post { session: s.session.clone(), token: id.clone(), message: message.clone(),
+            json: r.bindings[i].body.clone() })
+    }
+    .None
+}

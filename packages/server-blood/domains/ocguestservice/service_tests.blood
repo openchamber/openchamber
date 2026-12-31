@@ -1,0 +1,82 @@
+namespace ocguestservice
+
+priv fn fixture() -> Installed {
+    let guest = ocguest.Guest {
+        id: "local", frame: false, bundled: false, git: false, requested: ["service"],
+        granted: ["service"], blocked: [], schemes: [],
+    }
+    Installed { guest, revision: 1, name: "Local", enabled: true, service: true, portable_allowed: true }
+}
+
+test "unload invalidates startup and old exits cannot kill a restart" {
+    let .Ok(p) = authorize(.Ui, .Transfer, "local", .Some(fixture())) else {
+        assert(false)
+        return
+    }
+    let r = Runtime.new("local", 1)
+    assert(r.begin(p, 0, true) is .Spawn(_))
+    assert(r.begin(p, 1, false) is .Join(_))
+    assert(r.failed(1, 2))
+    assert(r.begin(p, 5001, true) is .Refuse)
+    assert(r.begin(p, 5002, true) is .Spawn(_))
+    assert(!r.failed(1, 5003))
+    assert(r.ready(2))
+    assert(r.begin(p, 5004, false) is .Send(_))
+    assert(r.unload() == 2)
+    assert(!r.ready(2))
+    assert(r.begin(p, 5005, false) is .Refuse)
+}
+
+test "guest, caller and grant checks precede service startup" {
+    let g = fixture()
+    assert(authorize(.Callback, .Service, "local", .Some(g.clone())).is_err())
+    assert(authorize(.Ui, .Service, "other", .Some(g.clone())).is_err())
+    g.guest.granted = []
+    assert(authorize(.Ui, .Service, "local", .Some(g.clone())).is_err())
+    assert(authorize(.Ui, .Transfer, "local", .Some(g)).is_err())
+}
+
+test "a callback consumes only its own live target and state" {
+    let a = PendingAuth.new()
+    let t = Target { api: "local", authorize: "authorize", token: "token" }
+    let p = Permit { op: .Start, id: "one", revision: 1 }
+    assert(a.start(p, t, 0, "first", 1).is_some())
+    assert(a.start(p, t, 1, "second", 2).is_some())
+    p.op = .Callback
+    assert(a.consume(p, t, 2, "first") is .Refused)
+    p.id = "two"
+    assert(a.consume(p, t, 2, "second") is .Refused)
+    p.id = "one"
+    assert(a.consume(p, t, 2, "second") is .Use(_))
+    assert(a.consume(p, t, 3, "second") is .Refused)
+    p.op = .Start
+    assert(a.start(p, t, 4, "expired", 3).is_some())
+    p.op = .Callback
+    assert(a.consume(p, t, 600004, "expired") is .Destroy(_))
+    p.op = .Start
+    assert(a.start(p, t, 600005, "changed", 4).is_some())
+    t.token = "other"
+    p.op = .Callback
+    assert(a.consume(p, t, 600006, "changed") is .Destroy(_))
+}
+
+test "oversize and stale streams cannot return buffered data" {
+    let r = Runtime.new("local", 1)
+    let request = Input { body: std.json.decode<std.json.Value>(r#"{"method":"GET","path":"/"}"#) ?? .Null }
+    let .Ok(cmd) = plan(.Ui,.Service,"local",.Some(fixture()),request) else {
+        assert(false)
+        return
+    }
+    assert(r.begin(cmd.permit, 1, false) is .Spawn(_))
+    assert(r.ready(1))
+    let .Some(s) = r.open(cmd, 1) else {
+        assert(false)
+        return
+    }
+    let stale = s.clone()
+    assert(s.accept(r,8000000).is_none())
+    assert(s.accept(r,1).is_some())
+    assert(s.finish(r,200,[]).is_err())
+    assert(r.unload() == 1)
+    assert(stale.finish(r,200,[]).is_err())
+}

@@ -1,0 +1,138 @@
+namespace core
+
+priv fn direction_attach(c: Call, owner: u64, all: u64, children: u64, key: u64, entry: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.lead_has(all, key)? || c.lead_same(key, owner)? { return }
+    c.lead_put(all, key, entry)?
+    let _ = history_push(c, children, c.get(entry, "parent")?, key)?
+}
+
+priv fn direction_descendants(c: Call, children: u64, roots: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ids = lead_new(c, "Set")?
+    let queue = Vec.new<u64>()
+    for key in c.lead_iter(roots)? {
+        if !c.lead_has(ids, key)? { c.lead_add(ids, key)?; queue.push(key) }
+    }
+    let index: u64 = 0
+    while index < queue.len() {
+        let parent = queue[index]
+        index += 1
+        for key in folder_rows(c, c.lead_at(children, parent)?)? {
+            if !c.lead_has(ids, key)? { c.lead_add(ids, key)?; queue.push(key) }
+        }
+    }
+    ids
+}
+
+pub fn lead_direction_descend(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    direction_descendants(c, c.receiver(), c.arg(0))?
+}
+
+priv fn direction_workers() -> str {
+    "SELECT member,session AS sessionId,parent,machine,title,pool,settled,tokens,cost,born FROM lead_workers WHERE owner=?"
+}
+
+priv fn direction_inventory(c: Call, state: u64, owner: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.get(state, "api")?
+    let children = lead_new(c, "Map")?
+    let all = lead_new(c, "Map")?
+    let members = lead_new(c, "Map")?
+    let closed = lead_new(c, "Set")?
+    let problems = lead_new(c, "Map")?
+    let lead = c.undefined()
+    for entry in c.lead_iter(c.lead_invoke(state, "entries", [owner])?)? {
+        let id = c.get(entry, "id")?
+        let parent = c.get(entry, "parentID")?
+        if c.lead_same(id, owner)? { lead = entry }
+        let title = if c.lead_flag(entry, "title")? { c.get(entry, "title")? } else { c.null() }
+        if c.lead_same(parent, owner)? && c.lead_same(c.get(entry, "kind")?, c.get(api, "OPERATOR_CHILD_KIND")?)? && !c.lead_flag(entry, "archived")? { c.lead_put(members, id, title)? }
+        if !c.lead_truth(parent)? { continue }
+        let worker = c.lead_dict(["born", "idle", "sessionId", "title", "machine", "parent", "pool"], [c.get(entry, "created")?, c.get(entry, "idle")?, id, title, c.null(), parent, roster_nullable(c, entry, "poolId")?])?
+        for field in ["tokens", "cacheReadTokens", "cost", "model"] { c.set(worker, field, c.get(entry, field)?)? }
+        c.set(worker, "settled", c.boolean(c.lead_flag(entry, "archived")?))?
+        direction_attach(c, owner, all, children, id, worker)?
+    }
+    for row in folder_rows(c, c.lead_sql(chat_db(c, state)?, "all", direction_workers(), [owner])?)? {
+        let worker = c.method(c.get(api, "worker")?, "parse", [row])?
+        direction_attach(c, owner, all, children, c.get(worker, "member")?, worker)?
+    }
+    for entry in folder_rows(c, direction_links(c, state)?)? {
+        let parent = c.get(entry, "parentSessionId")?
+        let direct = c.lead_same(parent, owner)?
+        if !direct && !c.lead_has(all, parent)? { continue }
+        let key = roster_key(c, entry)?
+        if direct && input_has(c, entry, "deliveryProblemAt")? { c.lead_put(problems, key, c.get(entry, "deliveryProblemAt")?)? }
+        let previous = c.lead_at(all, key)?
+        let title = roster_nullable(c, entry, "title")?
+        if c.lead_flag(entry, "closedAt")? {
+            c.lead_add(closed, key)?
+            if c.lead_truth(previous)? { c.set(previous, "settled", c.boolean(true))? }
+        } else if direct { c.lead_put(members, key, title)? }
+        let worker = c.lead_dict(["sessionId", "parent", "pool", "title", "machine", "settled"], [c.get(entry, "sessionId")?, parent, c.null(), title, c.get(entry, "nodeId")?, c.boolean(!c.lead_same(c.get(entry, "closedAt")?, c.null())?)])?
+        direction_attach(c, owner, all, children, key, worker)?
+    }
+    let workers = lead_new(c, "Map")?
+    for key in c.lead_iter(direction_descendants(c, children, c.lead_at(children, owner)?)?)? {
+        let entry = c.lead_at(all, key)?
+        if c.lead_truth(entry)? { c.lead_put(workers, key, entry)? }
+    }
+    c.lead_dict(["workers", "members", "lead", "descend", "closedDelegations", "deliveryProblems"], [workers, members, lead, c.closure("lead.direction.descend", children)?, closed, problems])?
+}
+
+pub fn lead_direction_order(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let left = c.lead_same(c.get(c.arg(0), "closedAt")?, c.null())?
+    let right = c.lead_same(c.get(c.arg(1), "closedAt")?, c.null())?
+    if left != right { return c.number(if left { -1.0 } else { 1.0 })? }
+    c.number(c.lead_num(c.arg(1), "updatedAt")? - c.lead_num(c.arg(0), "updatedAt")?)?
+}
+
+pub fn lead_direction_position(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.number(core.napi.js_f64(c.env, c.lead_at(c.receiver(), c.arg(0))?)? - core.napi.js_f64(c.env, c.lead_at(c.receiver(), c.arg(1))?)?)?
+}
+
+priv fn direction_members(c: Call, map: u64, ids: u64, order: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let keys = Vec.new<u64>()
+    for id in folder_rows(c, ids)? { for key in folder_rows(c, c.lead_at(map, id)?)? { keys.push(key) } }
+    c.method(core.napi.js_list(c.env, keys)?, "sort", [order])?
+}
+
+priv fn direction_prepare(c: Call, state: u64, owner: u64, digest: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.get(state, "api")?
+    let journal = c.get(state, "journal")?
+    let inventory = direction_inventory(c, state, owner)?
+    let workers = c.get(inventory, "workers")?
+    let records = direction_records(c, state, owner, digest)?
+    let ordered = c.method(core.napi.js_list(c.env, c.lead_values(records)?)?, "sort", [c.closure("lead.direction.order", state)?])?
+    let data = draft_pick(c, inventory, ["workers", "lead", "closedDelegations"])?
+    c.set(data, "records", records)?
+    c.set(data, "ordered", ordered)?
+    c.set(data, "intervals", c.lead_invoke(api, "intervalIndex", [journal, owner])?)?
+    c.set(data, "history", c.lead_invoke(api, "assignmentHistory", [journal, owner, workers])?)?
+    for field in ["dependencies", "activityLinks", "promptLinks"] { c.set(data, field, c.lead_invoke(api, "directionDependencies", [])?)? }
+    for field in ["dirty", "changed", "remote", "reports", "superseded", "unknown", "untimed", "active"] { c.set(data, field, lead_new(c, "Set")?)? }
+    for field in ["membership", "offsets", "ticking", "prompts"] { c.set(data, field, lead_new(c, "Map")?)? }
+    c.set(data, "usageDirty", c.boolean(true))?
+    let positions = lead_new(c, "Map")?
+    let sessions = lead_new(c, "Map")?
+    let roots = lead_new(c, "Map")?
+    for key in team_keys(c, workers)? {
+        let entry = c.lead_at(workers, key)?
+        c.lead_put(positions, key, c.get(positions, "size")?)?
+        let _ = history_push(c, sessions, c.get(entry, "sessionId")?, key)?
+        if c.lead_flag(entry, "pool")? { let _ = history_push(c, roots, c.get(entry, "pool")?, key)? }
+    }
+    let order = c.closure("lead.direction.position", positions)?
+    for item in folder_rows(c, ordered)? {
+        let id = c.get(item, "id")?
+        let pools = c.lead_invoke(inventory, "descend", [direction_members(c, roots, c.get(item, "poolIds")?, order)?])?
+        let direct = direction_members(c, sessions, c.get(item, "sessionIds")?, order)?
+        let keys = core.napi.js_list(c.env, c.lead_iter(pools)?)?
+        let _ = c.method(c.get(data, "dependencies")?, "track", [id, c.method(keys, "concat", [direct])?])?
+        let _ = c.method(c.get(data, "promptLinks")?, "track", [id, c.get(item, "assignmentIds")?])?
+        for pool in draft_items(c, item, "poolIds")? { let _ = c.method(keys, "push", [c.string("pool:${c.text(pool)?}")?])? }
+        let _ = c.method(c.get(data, "activityLinks")?, "track", [id, keys])?
+        c.lead_put(c.get(data, "membership")?, id, c.lead_dict(["pools", "direct"], [pools, direct])?)?
+        let offsets = c.get(data, "offsets")?
+        c.lead_put(offsets, id, c.get(offsets, "size")?)?
+    }
+    data
+}

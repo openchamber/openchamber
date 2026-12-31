@@ -1,0 +1,4 @@
+account.shareRecipient account_share_recipient call
+account.shareStatus account_share_status call
+account.shareInfo account_share_info call
+account.shareAnswer account_share_answer call

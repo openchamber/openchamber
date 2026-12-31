@@ -1,0 +1,109 @@
+namespace core
+
+priv fn lead_digest(c: Call, frame: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = c.get(frame, "deps")?
+    let api = c.get(frame, "api")?
+    let id = c.get(frame, "id")?
+    let params = c.get(frame, "params")?
+    if !missing_value(c, c.get(c.get(frame, "input")?, "news")?)? {
+        c.set(frame, "note", c.string("News was ignored. Overview summarizes changes automatically. Send news to Chat with lead.publish.")?)?
+    }
+    for key in ["questions", "tracks", "suggestions"] {
+        if !missing_value(c, c.get(params, key)?)? {
+            return c.lead_await(frame, c.method(c.get(deps, "briefs")?, "read", [id])?, "lead.digestBrief", "")?
+        }
+    }
+    if input_has(c, frame, "note")? { return c.lead_dict(["sessionId", "note"], [id, c.get(frame, "note")?])? }
+    let open = c.lead_invoke(api, "openDigest", [c.get(frame, "lead")?])?
+    let digest = if c.lead_truth(open)? { c.lead_invoke(api, "digestForLead", [open])? } else { c.null() }
+    let result = c.lead_dict(["sessionId", "empty", "digest"], [id, c.boolean(!c.lead_truth(open)?), digest])?
+    let journal = c.get(deps, "journal")?
+    if !missing_value(c, journal)? {
+        let db = c.method(journal, "database", [])?
+        let reports = c.lead_sql(db, "all", r"SELECT id AS reportId,json_extract(body,'$.sessionId') AS sessionId,json_extract(body,'$.machineId') AS machineId,json_extract(body,'$.assignment.id') AS assignmentId,json_extract(body,'$.at') AS at FROM lead_facts WHERE owner=? AND json_extract(body,'$.source')='session' ORDER BY sequence DESC LIMIT 40", [id])?
+        if !missing_value(c, reports)? && activity_size(c, reports)? > 0 { c.set(result, "reports", reports)? }
+    }
+    result
+}
+
+pub fn lead_digest_brief(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    if missing_value(c, c.arg(0))? || !c.lead_truth(c.method(c.arg(0), "trim", [])?)? {
+        return lead_fail(c, frame, "This lead has no brief yet. Write the Markdown file at the path returned by lead.brief first, then send the digest again. Nothing was saved.", 409.0)?
+    }
+    let api = c.get(frame, "api")?
+    let previous = c.get(c.get(frame, "lead")?, "digest")?
+    let parsed = c.lead_invoke(api, "parseDigestInput", [c.get(frame, "params")?, event_field(c, previous, "tracks")?])?
+    if core_has(c, parsed, "error")? {
+        let message = c.text(c.get(parsed, "error")?)?
+        return lead_fail(c, frame, "$message. Nothing was saved.", 400.0)?
+    }
+    let changes = c.get(parsed, "changes")?
+    c.set(frame, "changes", changes)?
+    let directions = c.get(c.get(frame, "deps")?, "directions")?
+    if !missing_value(c, directions)? { let _ = c.method(directions, "validate", [c.get(frame, "id")?, previous, changes])? }
+    c.lead_await(frame, lead_update(c, frame, "lead.digestPatch")?, "lead.digestSaved", "")?
+}
+
+pub fn lead_digest_patch(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let api = c.get(frame, "api")?
+    let stored = c.lead_invoke(api, "readLead", [c.arg(0)])?
+    if !c.lead_truth(stored)? || !c.lead_same(c.get(stored, "at")?, c.get(c.get(frame, "lead")?, "at")?)? { return c.null() }
+    c.set(frame, "previous", c.get(stored, "digest")?)?
+    let at = c.lead_invoke(c.get(frame, "deps")?, "now", [])?
+    let applied = c.lead_invoke(api, "applyDigestChanges", [stored, c.get(frame, "changes")?, at])?
+    c.set(frame, "applied", applied)?
+    if core_has(c, applied, "error")? { return c.null() }
+    c.lead_invoke(api, "digestPatch", [applied])?
+}
+
+pub fn lead_digest_saved(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let deps = c.get(frame, "deps")?
+    let id = c.get(frame, "id")?
+    let applied = c.get(frame, "applied")?
+    if c.lead_truth(applied)? && core_has(c, applied, "error")? {
+        let error = c.text(c.get(applied, "error")?)?
+        return lead_fail(c, frame, "$error. Nothing was saved.", 409.0)?
+    }
+    if !c.lead_truth(c.get(c.arg(0), "changed")?)? || !c.lead_truth(applied)? { return lead_stale(c, frame)? }
+    let previous = c.get(frame, "previous")?
+    let changes = c.get(frame, "changes")?
+    let tracks = c.get(changes, "tracks")?
+    let digest = c.get(applied, "digest")?
+    let directions = c.get(deps, "directions")?
+    if !missing_value(c, directions)? { let _ = c.method(directions, "save", [id, previous, tracks, c.get(digest, "updatedAt")?])? }
+    if activity_size(c, tracks)? > 0 || activity_size(c, c.get(changes, "questions")?)? > 0 { lead_changed(c, deps, id)? }
+    let anchor = c.get(frame, "anchor")?
+    let known = Vec.new<str>()
+    if c.lead_truth(anchor)? {
+        for row in draft_items(c, previous, "questions")? { known.push(c.text(lead_key(c, row)?)?) }
+    }
+    let ids = Vec.new<u64>()
+    for row in draft_items(c, digest, "questions")? {
+        ids.push(c.get(row, "id")?)
+        if c.lead_truth(anchor)? {
+            let key = lead_key(c, row)?
+            if !known.contains(c.text(key)?) {
+                let card = c.lead_json(core.napi.js_list(c.env, [c.string("card")?, anchor, key])?)?
+                let _ = c.method(c.get(deps, "journal")?, "stagePublication", [id, card, c.get(c.get(frame, "lead")?, "at")?])?
+            }
+        }
+    }
+    let out = c.lead_dict(["sessionId", "saved", "questions"], [id, c.boolean(true), core.napi.js_list(c.env, ids)?])?
+    let notes = Vec.new<str>()
+    if input_has(c, frame, "note")? { notes.push(c.text(c.get(frame, "note")?)?) }
+    let removed = c.get(applied, "answeredRemoved")?
+    if activity_size(c, removed)? > 0 {
+        c.set(out, "answeredRemoved", removed)?
+        notes.push("The user answered the questions in answeredRemoved, so they left the queue; their answers reached you in a message.")
+    }
+    let dropped = c.get(applied, "droppedSuggestions")?
+    if activity_size(c, dropped)? > 0 {
+        c.set(out, "droppedFromSuggestions", dropped)?
+        notes.push("The user dismissed the suggestions in droppedFromSuggestions before, so they were left out. Do not offer them again.")
+    }
+    if !notes.is_empty() { c.set(out, "note", c.string(std.text.join(notes, " "))?)? }
+    out
+}

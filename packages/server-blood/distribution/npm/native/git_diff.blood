@@ -1,0 +1,76 @@
+namespace core
+
+pub fn git_hunk(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let action = c.arg(0)
+    let stage = core.napi.js_is(c.env, action, "stage")?
+    let unstage = core.napi.js_is(c.env, action, "unstage")?
+    if !stage && !unstage && !core.napi.js_is(c.env, action, "discard")? {
+        core.napi.js_raise(c.env, "Error", "Invalid hunk action")?
+    }
+    let patch = c.arg(1)
+    if !(core.napi.js_type(c.env, patch)? is .Text) || c.text(patch)?.trim().is_empty() {
+        core.napi.js_raise(c.env, "Error", "patch is required to apply a hunk")?
+    }
+    let re = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string(r"(?=^@@\s)")?, c.string("m")?])?
+    let at = core.napi.js_f64(c.env, c.method(patch, "search", [re])?)?
+    if at < 0.0 { core.napi.js_raise(c.env, "Error", "patch does not contain a hunk header")? }
+    if !git_present(c, c.arg(2))? {
+        let flags: Vec<u64> = []
+        if stage || unstage { flags.push(c.string("--cached")?) }
+        if !stage { flags.push(c.string("--reverse")?) }
+        return core.napi.js_list(c.env, flags)?
+    }
+    let pieces = c.method(c.arg(2), "split", [re])?
+    let header = core.napi.js_at(c.env, pieces, 0)?
+    for i in 1..core.napi.js_len(c.env, pieces)? {
+        let candidate = c.method(header, "concat", [core.napi.js_at(c.env, pieces, i)?])?
+        if core.napi.js_same(c.env, patch, candidate)? { return c.undefined() }
+    }
+    let before = c.method(patch, "slice", [c.number(0.0)?, c.number(at)?])?
+    let target = ""
+    for line in c.text(before)?.split("\n") {
+        if !git_test_string(c, c.string(line)?, r"^(?:---|\+\+\+)\s+.+")? { continue }
+        let value = c.call(c.arg(5), c.undefined(), [c.string(line)?])?
+        if !core.napi.js_truthy(c.env, value)? || core.napi.js_is(c.env, value, "/dev/null")? { continue }
+        let raw = c.text(value)?
+        target = if raw.starts_with("a/") || raw.starts_with("b/") { raw[2..raw.len()].clone() } else { raw.clone() }
+    }
+    if !target.is_empty() && target != c.text(c.arg(3))? && target != c.text(c.arg(4))? {
+        core.napi.js_raise(c.env, "Error", "patch target path does not match the requested file")?
+    }
+    core.napi.js_raise(c.env, "Error", "Hunk no longer applies — refresh and try again.")?
+    c.undefined()
+}
+
+pub fn git_submodule_state(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let head = ""
+    let index = ""
+    let conflict = false
+    let flags = "S..."
+    let found = false
+    for record in c.text(c.arg(0))?.split("\0") {
+        if !record.starts_with("1 ") && !record.starts_with("2 ") && !record.starts_with("u ") { continue }
+        let parts = record.split(" ")
+        conflict = parts[0] == "u"
+        found = true
+        if parts.len() > 2 { flags = parts[2].clone() }
+        if !conflict && parts.len() > 7 {
+            head = parts[6].clone()
+            index = parts[7].clone()
+        }
+        break
+    }
+    if !found || conflict {
+        if !git_present(c, c.arg(1))? { return c.null() }
+        head = c.text(c.arg(1))?
+        if !conflict { index = head.clone() }
+    }
+    let state = c.object()?
+    c.set(state, "headCommit", if head.replace("0", "").is_empty() { c.null() } else { c.string(head)? })?
+    c.set(state, "indexCommit", if index.replace("0", "").is_empty() { c.null() } else { c.string(index)? })?
+    c.set(state, "worktreeCommit", c.null())?
+    c.set(state, "hasTrackedChanges", c.boolean(git_test_string(c, c.string(flags)?, "^..M")?))?
+    c.set(state, "hasUntrackedFiles", c.boolean(git_test_string(c, c.string(flags)?, "^...U")?))?
+    c.set(state, "hasConflict", c.boolean(conflict))?
+    state
+}

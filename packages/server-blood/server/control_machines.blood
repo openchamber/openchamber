@@ -1,0 +1,104 @@
+namespace server
+
+priv fn machine_capability(id: str) -> bool {
+    if id.is_empty() || id.len() > 64 || id.byte(0) < 97 || id.byte(0) > 122 { return false }
+    let parts = id.split(".")
+    if parts.len() < 2 { return false }
+    for part in parts {
+        if part.is_empty() { return false }
+        for c in part.chars() {
+            if !(c >= 97 && c <= 122) && !(c >= 48 && c <= 57) && c != 45 { return false }
+        }
+    }
+    true
+}
+
+priv fn machine_report(last: std.json.Value) -> std.json.Value {
+    if field_text(last, "platform").is_empty() { return .Null }
+    let names = last.get("capabilities") ?? .Null
+    let safe: Vec<std.json.Value> = []
+    for i in 0..names.len() {
+        let .Some(name) = names.at_view(i) else { continue }
+        let id = name.as_str() ?? ""
+        if machine_capability(id) { safe.push(.Str(id.clone())) }
+        if safe.len() == 32 { break }
+    }
+    .List { items: safe.items }
+}
+
+priv fn cold_machines(nodes: std.json.Value, live: ocnodes.Live = ocnodes.Live { now_ms: 0 }, hub_id: str = "", origin: str = "") -> std.json.Value {
+    let rows: Vec<std.json.Value> = []
+    for i in 0..nodes.len() {
+        let .Some(node) = nodes.at_view(i) else { continue }
+        if (node.get("agents") ?? .Null) != .Bool(true) || (node.get("linked") ?? .Null) != .Bool(true) ||
+            field_text(node, "removal") == "pending" { continue }
+        let row = std.json.object()
+        for key in ["id", "name"] { row.push(key.clone(), node.get(key) ?? .Null) }
+        let reach = field_text(node, "reach")
+        row.push("reach", .Str(if reach == "checking" { "unreachable" } else { reach.clone() }))
+        row.push("route", node.get("route") ?? .Null)
+        let last = node.get("last") ?? .Null
+        let version = last.get("version") ?? .Null
+        let caps = machine_report(last)
+        let dirs: Vec<std.json.Value> = []
+        for seen in live.observations {
+            if seen.id != field_text(node,"id") || reach != "online" || !(seen.reach is .Online) { continue }
+            if seen.agents_off.contains(hub_id) {
+                row.push("refusesAgents",.Str("Its owner turned off agents from this computer, so nothing you send there is accepted"))
+            }
+            if !seen.version.is_empty() { version = .Str(seen.version.clone()) }
+            let report = squad_fields([("platform",.Str("live")),("capabilities",std.json.Value.parse(std.json.encode(seen.capabilities)) ?? .Null)])
+            caps = machine_report(report)
+            if !origin.is_empty() && seen.projects is .Some(folders) {
+                for folder in folders {
+                    if field_text(folder,"identity") == origin { dirs.push(folder.get("directory") ?? continue) }
+                }
+            }
+        }
+        row.push("version",version)
+        row.push("capabilities",caps)
+        row.push("hasProject", if origin.is_empty() { .Null } else { .Bool(!dirs.is_empty()) })
+        row.push("directories", .List { items: dirs.items })
+        rows.push(row.finish())
+    }
+    .List { items: rows.items }
+}
+
+priv fn machine_inventory(config: Access, context: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> ocdispatch.Reply
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let unavailable = dispatch_failure(503,"Machine configuration unavailable")
+    let store = node_store(config) ?? return unavailable
+    let snapshot = machine_book(config)
+    let live = if snapshot is .Some(book) { machine_cached(config,pages,book) } else { cold_nodes() }
+    let catalog = node_list(config,ocnodes.Request { store,caller:.Owner },live)
+    if catalog.status != 200 { return ocdispatch.Reply { status:catalog.status,json:catalog.body.clone() } }
+    let doc = std.json.Value.parse(catalog.body) ?? return unavailable
+    let nodes = doc.get("nodes") ?? return unavailable
+    if !nodes.is_array() { return unavailable }
+    let dirs: Vec<str> = []
+    let origin = ""
+    if context == config.root {
+        dirs.push(context.clone())
+        origin = pages.with_mutex { mut p => p.machine_live.origins.lookup(context) ?? "" }
+    }
+    if snapshot is .Some(book) && !machine_current(config,book) { return unavailable }
+    let computer = std.json.object()
+    computer.push("name", .Str(machine_info().name.clone()))
+    computer.push("version", .Str(config.version.clone()))
+    computer.push("reach", .Str("online"))
+    computer.push("directories",std.json.Value.parse(std.json.encode(dirs)) ?? return unavailable)
+    let result = std.json.object()
+    result.push("thisComputer", computer.finish())
+    result.push("machines", cold_machines(nodes,live,config.server_id,origin))
+    ocdispatch.Reply { status:200,json:result.finish().encode() }
+}
+
+priv fn control_machines(call: occaller.Call, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, _reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if refusal(config, config.root, false) is .Some(answer) { return answer }
+    let reply = machine_inventory(config,call.directory,pages)
+    if !call_live(pages,meta) { return problem(401,"Unauthorized") }
+    if reply.status != 200 { return json(reply.status,move reply.json) }
+    call_data(call,std.json.Value.parse(reply.json) ?? return call_error(call,503,"Machine configuration unavailable"))
+}

@@ -1,0 +1,100 @@
+namespace core
+
+priv fn md_status(c: Call, status: f64, text: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "status", c.number(status)?)?
+    c.set(out, "error", c.string(text)?)?
+    out
+}
+priv fn md_layer(c: Call, state: u64, file: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let layer = md_service(c, state, "readConfigLayer", [file])?
+    let error = c.get(layer, "error")?
+    if md_yes(c, error)? { core.napi.js_throw(c.env, error)? }
+    c.get(layer, "config")?
+}
+priv fn md_iter(c: Call, values: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    md_rows(c, c.method(md_global(c, "Array")?, "from", [values])?)?
+}
+pub fn md_remove(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.arg(1)
+    if md_yes(c, c.arg(2))? {
+        if !md_yes(c, md_api(c, "checkProviderRemoval", [id, c.arg(2)])?)? || !md_yes(c, md_apply(c, c.arg(3), [])?)? {
+            return md_status(c, 409.0, "No removable configuration in the selected checkout.")?
+        }
+        return c.null()
+    }
+    let store = md_api(c, "openCodeCredentials", [])?
+    if !md_yes(c, md_get(c, store, "remove")?)? { return md_status(c, 503.0, "The credential store is unavailable.")? }
+    let state = c.object()?
+    c.set(state, "services", c.arg(0))?
+    c.set(state, "id", id)?
+    c.set(state, "store", store)?
+    c.set(state, "remove", c.arg(3))?
+    c.set(state, "paths", c.arg(4))?
+    md_then(c, state, c.method(store, "list", [])?, "models.accounts")?
+}
+pub fn md_accounts(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let accounts = Vec.new<u64>()
+    for item in md_rows(c, c.arg(0))? {
+        if md_eq(c, c.get(item, "integrationID")?, c.get(state, "id")?)? { accounts.push(item) }
+    }
+    c.set(state, "accounts", core.napi.js_list(c.env, accounts)?)?
+    let paths = md_service(c, state, "getConfigSourcePaths", [c.null()])?
+    c.set(state, "global", core.napi.js_new(c.env, md_global(c, "Set")?, [paths])?)?
+    md_then(c, state, md_apply(c, c.get(state, "paths")?, [])?, "models.removePaths")?
+}
+pub fn md_remove_paths(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let id = c.get(state, "id")?
+    for file in md_iter(c, c.arg(0))? {
+        if !md_yes(c, file)? || md_yes(c, c.method(c.get(state, "global")?, "has", [file])?)? { continue }
+        let entry = md_provider_entry(c, state, md_layer(c, state, file)?, id)?
+        if md_yes(c, c.get(entry, "key")?)? { return md_status(c, 409.0, "Another checkout uses this provider ID. Its configuration and accounts were kept.")? }
+    }
+    if !md_yes(c, md_service(c, state, "checkProviderRemoval", [id, c.null()])?)? { return md_status(c, 409.0, "The provider configuration changed before removal.")? }
+    if md_policy(c, state)? { return md_status(c, 403.0, "Provider removal is restricted.")? }
+    let paths = md_service(c, state, "getConfigSourcePaths", [c.null()])?
+    let originals = Vec.new<u64>()
+    for file in md_iter(c, core.napi.js_new(c.env, md_global(c, "Set")?, [paths])?)? {
+        if !md_yes(c, file)? { continue }
+        let config = md_layer(c, state, file)?
+        for key in ["providers", "provider"] {
+            let entry = md_own(c, c.get(config, key)?, c.text(id)?)?
+            if !md_defined(c, entry)? { continue }
+            originals.push(core.napi.js_list(c.env, [file, c.string(key)?, entry])?)
+        }
+    }
+    if !md_yes(c, md_apply(c, c.get(state, "remove")?, [])?)? || md_yes(c, md_service(c, state, "checkProviderRemoval", [id, c.null()])?)? {
+        return md_status(c, 409.0, "The provider configuration was not fully removed. Its accounts were kept.")?
+    }
+    c.set(state, "originals", core.napi.js_list(c.env, originals)?)?
+    let promise = md_apply(c, c.closure("models.removeNext", state)?, [])?
+    c.method(promise, "catch", [c.closure("models.restore", state)?])?
+}
+pub fn md_remove_next(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let account = c.method(c.get(state, "accounts")?, "shift", [])?
+    if !md_yes(c, account)? { return c.null() }
+    if md_policy(c, state)? { core.napi.js_raise(c.env, "Error", "Provider removal is restricted.")? }
+    let promise = c.method(c.get(state, "store")?, "remove", [c.get(account, "id")?])?
+    md_then(c, state, promise, "models.removeNext")?
+}
+pub fn md_restore(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let id = c.get(state, "id")?
+    for original in md_rows(c, c.get(state, "originals")?)? {
+        let file = core.napi.js_at(c.env, original, 0)?
+        let key = c.text(core.napi.js_at(c.env, original, 1)?)?
+        let layer = md_service(c, state, "readConfigLayer", [file])?
+        let config = c.get(layer, "config")?
+        if md_yes(c, c.get(layer, "error")?)? || md_yes(c, c.get(md_provider_entry(c, state, config, id)?, "key")?)? { continue }
+        let group = c.get(config, key)?
+        if md_defined(c, group)? && !md_record(c, group)? { continue }
+        let next = md_copy(c, group)?
+        md_put(c, next, c.text(id)?, core.napi.js_at(c.env, original, 2)?)?
+        c.set(config, key, next)?
+        let _ = md_service(c, state, "writeConfig", [config, file])?
+    }
+    md_status(c, 409.0, "Account cleanup did not finish. Retry Remove to clear the remaining accounts.")?
+}

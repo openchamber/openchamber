@@ -1,0 +1,13 @@
+namespace server
+
+// No launcher can grant worktree creation in this image.
+priv fn session_tree_request(_input: std.json.Value) -> bool { false }
+priv fn session_tree_reserved(_owner: ResultOwner, _key: str) -> bool { false }
+priv fn session_tree_live(_config: Access, _meta: http.RequestMeta, _pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool { false }
+priv fn session_tree_add(_spec: SessionTree) -> Result<str,u16> { .Err(501) }
+priv fn session_tree_command(_spec: SessionTree, _cmd: octree.Command) -> Option<octree.Output> { .None }
+priv fn session_tree_create(_req: http.Request, _call: occaller.Call, _config: Access, _meta: http.RequestMeta,
+    _pages: std.sync.Shared<std.sync.Mutex<Pages>>, _doc: std.json.Value, mut _owner: SessionWorkOwner,
+    _home: str, _repo: std.sync.Mutex<RepoOwner>) -> http.Response {
+    problem(501,"Unsupported worktree option")
+}

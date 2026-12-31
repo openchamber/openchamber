@@ -1,0 +1,23 @@
+namespace ocpairing
+
+priv fn check_boundary() fails { Error } {
+    let row: Map<str, std.json.Value> = Map.new()
+    let at: i64 = 1712345678123
+    row.insert("clientKind", .Str("hub"))
+    row.insert("dedupeKey", .Str("hub:other-machine-id"))
+    row.insert("agentsOff", .Bool(true))
+    row.insert("tokenHash", .Str("fixture"))
+    row.insert("expiresAt", .Str(iso(at)))
+    let rows: Vec<Map<str, std.json.Value>> = [row]
+    assert(disabled_ids(rows, at - 1)?.len() == 1)
+    assert(disabled_ids(rows, at)?.is_empty())
+    assert(disabled_ids(rows, at + 1)?.is_empty())
+    rows[0].insert("expiresAt", .Str("bad"))
+    let invalid: Option<Vec<str>> = try disabled_ids(rows, at)
+    assert(invalid.is_none())
+}
+
+test "agents off excludes the exact expiry millisecond and fails on unknown time" {
+    let result: Option<()> = try check_boundary()
+    assert(result.is_some())
+}

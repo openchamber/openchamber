@@ -1,0 +1,10 @@
+namespace ocprojects
+
+priv fn absolute(path: str) -> bool {
+    if path == "/" { return true }
+    if !path.starts_with("/") || path.ends_with("/") || path.contains("\0") || path.contains("//") { return false }
+    for part in path.split("/") {
+        if part == "." || part == ".." { return false }
+    }
+    return true
+}

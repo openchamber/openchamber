@@ -1,0 +1,67 @@
+namespace server
+
+// A trailing "?" marks a voice that is not installed yet.
+priv fn picked(body: str, banks: Vec<SpeechBank>, language: str) -> str {
+    let input = std.json.Value.parse_bytes(std.bytes.of_str(body)) ?? return "bad"
+    let pick = speech_pick(input, banks, language)
+    "${pick.model} ${pick.speaker ?? -1}${if pick.installed { "" } else { "?" }}"
+}
+
+priv fn having(ids: Vec<str>) -> Vec<SpeechBank> {
+    let banks = speech_banks()
+    for bank in mut banks { bank.installed = ids.contains(bank.id) }
+    banks
+}
+
+test "an automatic voice follows the language and never settles for another one" {
+    let asked = r#"{"model":"kokoro-v1_0","speakerId":3}"#
+    let both = having([KOKORO, HOLOS])
+    for (language, wanted) in [("en", "kokoro-v1_0 3"), ("es", "kokoro-v1_0 28"), ("uk", "holos-uk-v1 0"), ("de", "supertonic-3 0?"), ("he", "kokoro-v1_0 3")] {
+        assert picked(asked, both, language) == wanted
+    }
+    assert picked(asked, having([KOKORO]), "uk") == "holos-uk-v1 0?"
+    assert picked(asked, having([HOLOS]), "en") == "kokoro-v1_0 3?"
+    assert picked(r#"{"model":"kokoro-v1_0","speakerId":21}"#, both, "en") == "kokoro-v1_0 21"
+    assert picked(r#"{"model":"kokoro-v1_0","speakerId":28}"#, both, "en") == "kokoro-v1_0 3"
+    assert picked(r#"{"model":"holos-uk-v1","speakerId":2}"#, both, "en") == "kokoro-v1_0 3"
+    assert picked(r#"{"model":"holos-uk-v1","speakerId":2}"#, both, "uk") == "holos-uk-v1 2"
+    let chosen = r#"{"model":"kokoro-v1_0","speakerId":3,"languageVoices":[{"language":"es","model":"kokoro-v1_0","speakerId":53},{"language":"en","model":"kokoro-v1_0","speakerId":28},{"language":"uk","model":"supertonic-3","speakerId":4}]}"#
+    assert picked(chosen, both, "es") == "kokoro-v1_0 53" && picked(chosen, both, "en") == "kokoro-v1_0 3"
+    // A chosen voice counts once installed. Kokoro counts at once and downloads.
+    assert picked(chosen, both, "uk") == "holos-uk-v1 0" && picked(chosen, having(["supertonic-3"]), "uk") == "supertonic-3 4"
+    assert picked(chosen, having([]), "es") == "kokoro-v1_0 53?"
+
+    // Qwen reads these too, but Supertonic comes first and is asked for.
+    assert picked(asked, having([KOKORO, "supertonic-3"]), "de") == "supertonic-3 0"
+    assert picked(asked, having([KOKORO, "qwen3-tts-0.6b"]), "de") == "supertonic-3 0?"
+    assert picked(r#"{"model":"supertonic-3"}"#, having([KOKORO, "qwen3-tts-0.6b"]), "en") == "supertonic-3 0?"
+    assert picked(r#"{"model":"qwen3-tts-0.6b","speakerId":4}"#, having([KOKORO, "qwen3-tts-0.6b"]), "en") == "qwen3-tts-0.6b 4"
+    assert picked(asked, having([KOKORO, "supertonic-3", HOLOS]), "uk") == "holos-uk-v1 0"
+
+    assert picked("{}", both, "") == "kokoro-v1_0 3" && picked(r#"{"model":"other"}"#, both, "") == "kokoro-v1_0 3"
+}
+
+priv fn said(reply: http.Response) -> str { match reply.body { .Text(text) => text.clone(), _ => "" } }
+
+test "speech without its voice starts the download only for Kokoro and Holos" {
+    provide { std.sys.Host } {
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let config = Access { port: 4321, token: "", root: "", upstream: 0 }
+        for id in [KOKORO, HOLOS, KOKORO] {
+            let reply = voice_missing(config, id, pages)
+            assert reply.status == 503 && said(reply) == r#"{"error":"TTS model is downloading","retryable":true,"reasonCode":"model_download_in_progress"}"#
+        }
+        for id in ["supertonic-3", "qwen3-tts-0.6b"] {
+            assert said(voice_missing(config, id, pages)).contains("models_missing")
+        }
+        assert pages.with_mutex({ mut p => p.voice_files.waiting.clone() }) == [KOKORO, HOLOS]
+
+        // One failure is told once, then the next request tries again.
+        pages.with_mutex { mut p => p.voice_files.jobs.insert(KOKORO.clone(), VoiceJob { error: "no route" }) }
+        assert said(voice_missing(config, KOKORO, pages)) == r#"{"error":"Failed to download TTS model: no route","retryable":true,"reasonCode":"model_download_failed"}"#
+        assert pages.with_mutex({ mut p => p.voice_files.waiting.len() }) == 2
+        assert said(voice_missing(config, KOKORO, pages)).contains("model_download_in_progress")
+        assert pages.with_mutex({ mut p => p.voice_files.waiting.len() }) == 3
+    }
+}

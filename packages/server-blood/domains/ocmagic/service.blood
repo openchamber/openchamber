@@ -1,0 +1,104 @@
+namespace ocmagic
+
+pub struct Selector {
+    pub project: str = "",
+    pub directory: str = "",
+    pub local: bool = false,
+}
+
+pub fn select_scope(pairs: Vec<(str,str)>, mutation: bool, body: std.json.Value) -> Result<Selector,str> {
+    if mutation && (body.get_view("scope").is_some() || body.get_view("projectId").is_some()) {
+        return .Err("scope and projectId belong in the query string")
+    }
+    let selected = Selector {}
+    let scope = ""
+    for key in ["projectId", "scope", "sessionDirectory"] {
+        let value = ""
+        for (name, raw) in pairs {
+            if name != key { continue }
+            if !value.is_empty() || trim(raw).is_empty() { return .Err("$key must be one non-empty value") }
+            value = trim(raw)
+        }
+        if key == "projectId" { selected.project = move value }
+        else if key == "scope" { scope = move value }
+        else { selected.directory = move value }
+    }
+    if !selected.directory.is_empty() {
+        if mutation || !selected.project.is_empty() || !scope.is_empty() { return .Err("sessionDirectory is a read of its own") }
+        if !ocdirlock.accepted(selected.directory) { return .Err("sessionDirectory must be an absolute path") }
+    }
+    if !mutation && !scope.is_empty() { return .Err("scope applies to changes only") }
+    if !scope.is_empty() && scope != "global" && scope != "project" {
+        return .Err("scope must be \"global\" or \"project\"")
+    }
+    if mutation && !selected.project.is_empty() && scope.is_empty() { return .Err("scope is required with projectId") }
+    if scope == "project" && selected.project.is_empty() { return .Err("projectId is required for the project scope") }
+    selected.local = scope == "project"
+    .Ok(move selected)
+}
+
+pub fn validation_error(id: Option<str>, text: Option<str>) -> str {
+    let .Some(key) = id else { return if text.is_some() { "Invalid prompt id" } else { "" } }
+    if !valid_id(key) { return "Invalid prompt id" }
+    if text is .Some(value) {
+        if key.ends_with(".visible") && trim(value).is_empty() { return "Visible prompt text cannot be empty" }
+        if too_long(value) { return "Prompt text is too long" }
+    }
+    ""
+}
+
+pub fn project_id_allowed(id: str) -> bool { valid_id(id, true) }
+
+pub struct Project { pub id: str = "", pub path: str = "" }
+
+priv fn holds(root: str, path: str) -> bool {
+    !root.is_empty() && (path == root || path.starts_with("$root/"))
+}
+
+priv fn deepest(projects: Vec<Project>, path: str) -> Project {
+    let best = Project {}
+    for item in projects {
+        if holds(item.path, path) && item.path.len() > best.path.len() {
+            best = Project { id: item.id.clone(), path: item.path.clone() }
+        }
+    }
+    best
+}
+
+// Paths are canonical and the checkout mapping comes from the trusted worktree registry.
+pub fn owner(projects: Vec<Project>, target: str, checkout: str, primary: str) -> Project {
+    let direct = deepest(projects, target)
+    if checkout == primary || !holds(checkout, target) || holds(checkout, direct.path) { return direct }
+    let relative = target[checkout.len()..target.len()]
+    let mapped = deepest(projects, "$primary$relative")
+    if mapped.id.is_empty() { return direct }
+    mapped
+}
+
+priv fn scope_view(state: Scope) -> std.json.Value {
+    let out = std.json.object()
+    if !state.reason.is_empty() {
+        out.push("status", .Str("invalid"))
+        out.push("reason", .Str(state.reason.clone()))
+    } else {
+        let missing = state.overrides.is_null()
+        out.push("status", .Str(if missing { "missing" } else { "ok" }))
+        out.push("overrides", if missing { std.json.object().finish() } else { state.overrides.clone() })
+    }
+    out.finish()
+}
+
+pub fn scoped(project: Project, global: Scope, local: Scope) -> str {
+    let descriptor = std.json.object()
+    descriptor.push("id", .Str(project.id.clone()))
+    descriptor.push("path", .Str(project.path.clone()))
+    descriptor.push("file", .Str(PROJECT_FILE.clone()))
+    let scopes = std.json.object()
+    scopes.push("global", scope_view(global))
+    scopes.push("project", scope_view(local))
+    let out = std.json.object()
+    out.push("version", std.json.Value.from_u64(1))
+    out.push("project", descriptor.finish())
+    out.push("scopes", scopes.finish())
+    std.json.encode(out.finish())
+}

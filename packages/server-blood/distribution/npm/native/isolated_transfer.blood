@@ -1,0 +1,388 @@
+namespace core
+
+priv const ISO_HOST_REFUSALS: [str; 12] = [
+    "invalid_space_id", "invalid_snapshot_mode", "git_version_unreadable", "git_too_old", "project_folder_missing",
+    "not_a_git_work_tree", "repository_has_no_commit", "repository_has_unmerged_changes", "space_ref_exists",
+    "invalid_branch_name", "project_folder_does_not_travel", "git_command_failed",
+]
+
+pub fn isolated_transfer_passes(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let code = iso_value(c, c.arg(1), "")?
+    if core.napi.js_is(c.env, c.arg(0), "snapshot")? {
+        for known in ISO_HOST_REFUSALS { if code == known { return c.boolean(true) } }
+        return c.boolean(false)
+    }
+    c.boolean(code == "code_transfer_failed" || code == "code_unfold_failed" || code == "space_path_in_use" || code == "git_command_failed")
+}
+
+// Only plain single-line values may reach the git configuration of another machine.
+pub fn isolated_git_identity(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let units: u64 = 0
+    for ch in c.text(c.arg(0))?.chars() {
+        if ch < 32 || ch == 127 { return c.string("")? }
+        units += if ch > 65535 { 2 } else { 1 }
+    }
+    if units == 0 || units > 256 { return c.string("")? }
+    c.arg(0)
+}
+
+pub fn isolated_transfer_limits(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let number = core.napi.js_global(c.env, "Number")?
+    for name in iso_strings(c, c.arg(1))? {
+        let value = c.get(c.arg(0), name)?
+        if !core.napi.js_truthy(c.env, c.method(number, "isSafeInteger", [value])?)? || core.napi.js_f64(c.env, value)? < 1.0 {
+            return isolated_error(c, c.arg(2), "invalid_limit", "$name is a whole number greater than zero")?
+        }
+    }
+    c.undefined()
+}
+
+priv fn iso_shown(c: Call, paths: Vec<str>) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let seen: Set<str> = Set.new()
+    let shown: Vec<str> = []
+    for path in paths {
+        if path.is_empty() || !seen.insert(path.clone()) || shown.len() >= 100 { continue }
+        let safe = ""
+        let from: u64 = 0
+        for i in 0..path.len() {
+            let b = path.byte(i)
+            if b >= 32 && b != 127 { continue }
+            safe.push(path[from..i])
+            safe.push("?")
+            from = i + 1
+        }
+        safe.push(path[from..path.len()])
+        shown.push(safe)
+    }
+    let result = c.object()?
+    c.set(result, "count", c.number(seen.len().to_f64())?)?
+    c.set(result, "paths", iso_argv(c, shown)?)?
+    result
+}
+
+pub fn isolated_shown_paths(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    iso_shown(c, iso_strings(c, c.arg(0))?)?
+}
+
+// The first line is the commit made inside. Unmerged index records follow, separated by NUL.
+pub fn isolated_result_report(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = iso_value(c, c.arg(0), "")?
+    let end = text.find("\n") catch { NotFound {} => text.len() }
+    let unmerged: Vec<str> = []
+    if end < text.len() {
+        let records = text[end + 1..text.len()].clone()
+        for entry in records.split("\0") {
+            let tab = entry.find("\t") catch { NotFound {} => entry.len() }
+            if tab < entry.len() { unmerged.push(entry[tab + 1..entry.len()].clone()) }
+        }
+    }
+    let result = c.object()?
+    c.set(result, "result", c.string(if end < text.len() { text[0..end].clone() } else { "" })?)?
+    c.set(result, "unmerged", iso_shown(c, unmerged)?)?
+    result
+}
+
+pub fn isolated_object_sizes(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let sizes = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    for row in c.text(c.arg(0))?.split("\n") {
+        if row.is_empty() { continue }
+        let cells = row.split(" ")
+        let id = cells.get_cloned(0) ?? ""
+        let kind = cells.get_cloned(1) ?? ""
+        let size = cells.get_cloned(2) ?? ""
+        let digits = !size.is_empty()
+        for i in 0..size.len() { if size.byte(i) < 48 || size.byte(i) > 57 { digits = false } }
+        if kind == "missing" || !digits {
+            let details = iso_pair(c, "cause", c.string("object_missing")?)?
+            let error = core.napi.js_new(c.env, c.arg(1), [c.string("code_out_failed")?,
+                c.string("An object of the result is missing from the quarantine: $id")?, details])?
+            core.napi.js_throw(c.env, error)?
+        }
+        let entry = c.object()?
+        c.set(entry, "type", c.string(kind)?)?
+        c.set(entry, "size", c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [c.string(size)?])?)?
+        let _ = c.method(sizes, "set", [c.string(id)?, entry])?
+    }
+    sizes
+}
+
+priv fn iso_too_many(c: Call, what: str, limit: f64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_throw(c.env, c.call(c.arg(2), c.undefined(), [c.string(what)?, c.number(limit)?])?)?
+}
+
+priv fn iso_zeros(id: str) -> bool {
+    for i in 0..id.len() { if id.byte(i) != 48 { return false } }
+    !id.is_empty()
+}
+
+// Bounds the folder walk before any host path is touched. A hostile tree may name
+// few files but make each one cross thousands of folders.
+pub fn isolated_change_set(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let fields = iso_strings(c, c.arg(0))?
+    let max_entries = iso_number(c, c.arg(1), "maxChangedEntries")?
+    let max_folders = iso_number(c, c.arg(1), "maxFolders")?
+    let max_steps = iso_number(c, c.arg(1), "maxFolderSteps")?
+    let touched: Vec<str> = []
+    let nested: Vec<str> = []
+    let paths: Vec<str> = []
+    let created: Vec<str> = []
+    let deleted: Vec<str> = []
+    let links: Vec<str> = []
+    let previous: Vec<str> = []
+    let changed: f64 = 0.0
+    let folders: f64 = 0.0
+    let steps: f64 = 0.0
+    let i: u64 = 0
+    while i + 1 < fields.len() {
+        let head = fields[i].clone()
+        let columns = head[1..head.len()].clone()
+        let meta = columns.split(" ")
+        let path = fields[i + 1].clone()
+        i += 2
+        let old_mode = meta.get_cloned(0) ?? ""
+        let new_mode = meta.get_cloned(1) ?? ""
+        let old_id = meta.get_cloned(2) ?? ""
+        let new_id = meta.get_cloned(3) ?? ""
+        let status = meta.get_cloned(4) ?? ""
+        changed += 1.0
+        if changed > max_entries { iso_too_many(c, "changes more than ${iso_value(c, c.number(max_entries)?, "")?} paths", max_entries)? }
+        let names = path.split("/")
+        let depth = names.len() - 1
+        let shared: u64 = 0
+        while shared < depth && shared < previous.len() && names[shared] == previous[shared] { shared += 1 }
+        folders += (depth - shared).to_f64()
+        steps += ((depth * (depth + 1) - shared * (shared + 1)) / 2 + depth).to_f64()
+        if folders > max_folders { iso_too_many(c, "changes files in more than ${iso_value(c, c.number(max_folders)?, "")?} folders", max_folders)? }
+        if steps > max_steps {
+            iso_too_many(c, "changes files so deep among so many folders that reaching them all takes more than ${iso_value(c, c.number(max_steps)?, "")?} steps from a folder into the next", max_steps)?
+        }
+        previous = names.slice(0, depth)
+        let gone = status == "D"
+        if status == "A" { created.push(path.clone()) }
+        if gone { deleted.push(path.clone()) }
+        if gone && old_mode == "120000" { links.push(path.clone()) }
+        if !gone && new_mode == "160000" { nested.push(path.clone()) }
+        if old_mode != "160000" && !iso_zeros(old_id) { touched.push(old_id) }
+        if !gone && new_mode != "160000" { touched.push(new_id) }
+        paths.push(path)
+    }
+    let result = c.object()?
+    c.set(result, "changedPaths", c.number(changed)?)?
+    c.set(result, "nestedRepositories", iso_shown(c, nested)?)?
+    c.set(result, "touched", iso_argv(c, touched)?)?
+    c.set(result, "paths", iso_argv(c, paths)?)?
+    c.set(result, "created", iso_argv(c, created)?)?
+    c.set(result, "deleted", iso_argv(c, deleted)?)?
+    c.set(result, "deletedLinks", iso_argv(c, links)?)?
+    result
+}
+
+priv fn iso_side(c: Call, mode: str, id: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let side = c.object()?
+    c.set(side, "mode", c.string(mode)?)?
+    c.set(side, "id", c.string(id)?)?
+    side
+}
+
+pub fn isolated_compared_paths(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let fields = iso_strings(c, c.arg(0))?
+    let filemode = core.napi.js_truthy(c.env, c.arg(1))?
+    let entries: Vec<u64> = []
+    let i: u64 = 0
+    while i + 1 < fields.len() {
+        let head = fields[i].clone()
+        let columns = head[1..head.len()].clone()
+        let meta = columns.split(" ")
+        let path = fields[i + 1].clone()
+        i += 2
+        let old_mode = meta.get_cloned(0) ?? ""
+        let new_mode = meta.get_cloned(1) ?? ""
+        let old_id = meta.get_cloned(2) ?? ""
+        let new_id = meta.get_cloned(3) ?? ""
+        if old_mode == "160000" || new_mode == "160000" { continue }
+        // Without file modes on disk, an executable-only change cannot be told apart from no change.
+        if !filemode && old_id == new_id && old_mode != "120000" && new_mode != "120000" { continue }
+        let entry = c.object()?
+        c.set(entry, "path", c.string(path)?)?
+        c.set(entry, "from", iso_side(c, old_mode, old_id)?)?
+        c.set(entry, "to", iso_side(c, new_mode, new_id)?)?
+        entries.push(entry)
+    }
+    core.napi.js_list(c.env, entries)?
+}
+
+priv fn iso_fits(c: Call, mode: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let reading = c.arg(0)
+    let kind = iso_text(c, reading, "kind")?
+    if mode == "000000" { return kind == "absent" }
+    if mode == "120000" { return kind == "link" || (kind == "file" && !iso_true(c, c.arg(2), "symlinks")?) }
+    kind == "file" && (!iso_true(c, c.arg(2), "filemode")? || iso_true(c, reading, "executable")? == (mode == "100755"))
+}
+
+// Answers 'raw' for identical bytes, 'clean' for identical content behind a filter.
+pub fn isolated_side_held(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mode = iso_text(c, c.arg(1), "mode")?
+    if !iso_fits(c, mode)? { return c.null() }
+    let id = c.get(c.arg(1), "id")?
+    if mode == "000000" || core.napi.js_same(c.env, iso_field(c, c.arg(0), "raw")?, id)? { return c.string("raw")? }
+    let regular = mode == "100644" || mode == "100755"
+    if regular && core.napi.js_same(c.env, iso_field(c, c.arg(0), "clean")?, id)? { return c.string("clean")? }
+    c.null()
+}
+
+priv fn iso_refused_name(c: Call, path: str, rule: str, other: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = iso_pair(c, "path", c.string(path)?)?
+    c.set(result, "rule", c.string(rule)?)?
+    c.set(result, "other", other)?
+    result
+}
+
+priv fn iso_windows_rule(c: Call, name: str, device: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if b > 0 && b < 32 || b == 60 || b == 62 || b == 58 || b == 34 || b == 47 || b == 92 || b == 124 || b == 63 || b == 42 {
+            return "reserved_character"
+        }
+    }
+    if core.napi.js_truthy(c.env, c.method(device, "test", [c.string(name)?])?)? { return "device_name" }
+    if name.ends_with(" ") || name.ends_with(".") { return "trailing_space_or_period" }
+    ""
+}
+
+priv fn iso_fold(c: Call, name: str, ignore: bool, precompose: bool) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !ignore && !precompose { return name.clone() }
+    let form = c.string("NFC")?
+    let value = c.method(c.string(name)?, "normalize", [form])?
+    if !ignore { return c.text(value)? }
+    for step in ["toLowerCase", "toUpperCase", "toLowerCase"] { value = c.method(value, step, [])? }
+    c.text(c.method(value, "normalize", [form])?)?
+}
+
+priv fn iso_flag(c: Call, obj: u64, key: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_truthy(c.env, c.get(obj, key)?)?
+}
+
+// Spellings of one folded folder entry form a chain in the order they were seen.
+priv struct IsoNames {
+    priv nodes: Map<str, u64>,
+    priv heads: Vec<u64>,
+    priv tails: Vec<u64>,
+    priv spellings: Map<str, u64>,
+    priv names: Vec<str>,
+    priv next: Vec<u64>,
+    priv present: Vec<bool>,
+    priv old: Vec<bool>,
+}
+
+priv const ISO_NONE: u64 = 18446744073709551615
+
+priv fn IsoNames.mark(mut t: IsoNames, node: u64, name: str, present: bool, old: bool) {
+    let key = "$node/$name"
+    let at = t.spellings.lookup(key) ?? ISO_NONE
+    if at == ISO_NONE {
+        at = t.names.len()
+        t.spellings.insert(key, at)
+        t.names.push(name.clone())
+        t.next.push(ISO_NONE)
+        t.present.push(false)
+        t.old.push(false)
+        let last = t.tails[node]
+        if last == ISO_NONE { t.heads[node] = at } else { t.next[last] = at }
+        t.tails[node] = at
+    }
+    if present { t.present[at] = true }
+    if old { t.old[at] = true }
+}
+
+pub fn isolated_name_refusal(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let created = iso_strings(c, c.arg(0))?
+    let options = c.arg(2)
+    let windows = core.napi.js_is(c.env, c.get(options, "platform")?, "win32")?
+    let top = iso_text(c, options, "top")?
+    let short = windows && !top.is_empty() && !iso_flag(c, options, "longPaths")?
+    let device = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?,
+        [c.string(r"^(?:con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[0-9¹²³]) *(?:[.:]|$)")?, c.string("i")?])?
+    for path in created {
+        let whole = if top.is_empty() { c.string(path)? } else { c.call(c.arg(3), c.undefined(), [c.string(top)?, c.string(path)?])? }
+        let too_long = c.text(whole)?.len() > 1023
+        if !too_long && short {
+            too_long = core.napi.js_f64(c.env, c.get(whole, "length")?)? > 259.0
+            let folders = path.split("/")
+            if !too_long && folders.len() > 1 {
+                let parent = std.text.join(folders.slice(0, folders.len() - 1), "/")
+                let folder = c.call(c.arg(3), c.undefined(), [c.string(top)?, c.string(parent)?])?
+                too_long = core.napi.js_f64(c.env, c.get(folder, "length")?)? > 247.0
+            }
+        }
+        if too_long { return iso_refused_name(c, path, "path_too_long", c.null())? }
+        for name in path.split("/") {
+            let rule = if name.len() > 255 { "name_too_long" } else if windows { iso_windows_rule(c, name, device)? } else { "" }
+            if !rule.is_empty() { return iso_refused_name(c, path, rule, c.null())? }
+        }
+    }
+    let ignore = iso_flag(c, options, "ignoreCase")?
+    let precompose = iso_flag(c, options, "precompose")?
+    if created.is_empty() || !ignore && !precompose { return c.null() }
+
+    let folded: Map<str, str> = Map.new()
+    let t = IsoNames {
+        nodes: Map.new(), heads: [ISO_NONE], tails: [ISO_NONE], spellings: Map.new(), names: [], next: [], present: [], old: [],
+    }
+    let own: Set<str> = Set.new()
+    for path in created {
+        let _ = own.insert(path.clone())
+        let node: u64 = 0
+        for name in path.split("/") {
+            if !folded.contains(name) { folded.insert(name.clone(), iso_fold(c, name, ignore, precompose)?) }
+            let key = "$node/${folded.lookup(name) ?? ""}"
+            let child = t.nodes.lookup(key) ?? t.heads.len()
+            if child == t.heads.len() {
+                t.nodes.insert(key, child)
+                t.heads.push(ISO_NONE)
+                t.tails.push(ISO_NONE)
+            }
+            node = child
+        }
+    }
+    let lists = [iso_strings(c, c.arg(1))?, created.clone(), iso_strings(c, c.get(options, "deleted")?)?]
+    for turn in 0..3 {
+        for path in lists[turn] {
+            let old = turn == 2 || turn == 0 && !own.contains(path)
+            let node: u64 = 0
+            for name in path.split("/") {
+                if !folded.contains(name) { folded.insert(name.clone(), iso_fold(c, name, ignore, precompose)?) }
+                let child = t.nodes.lookup("$node/${folded.lookup(name) ?? ""}") ?? ISO_NONE
+                if child == ISO_NONE { break }
+                t.mark(child, name, turn != 2, old)
+                node = child
+            }
+        }
+    }
+    for path in created {
+        let names = path.split("/")
+        let node: u64 = 0
+        for depth in 0..names.len() {
+            let name = names[depth].clone()
+            node = t.nodes.lookup("$node/${folded.lookup(name) ?? ""}") ?? 0
+            let mine = t.spellings.lookup("$node/$name") ?? ISO_NONE
+            if mine != ISO_NONE && t.old[mine] { continue }
+            let staying = ISO_NONE
+            let going = ISO_NONE
+            let at = t.heads[node]
+            while at != ISO_NONE {
+                if at != mine {
+                    if t.present[at] && staying == ISO_NONE { staying = at }
+                    if !t.present[at] && going == ISO_NONE { going = at }
+                }
+                at = t.next[at]
+            }
+            let other = if staying != ISO_NONE { staying } else { going }
+            if other == ISO_NONE { continue }
+            let clash = names.slice(0, depth)
+            clash.push(t.names[other].clone())
+            let rule = if staying != ISO_NONE { "differs_only_in_case" } else { "case_only_rename" }
+            return iso_refused_name(c, path, rule, c.string(std.text.join(clash, "/"))?)?
+        }
+    }
+    c.null()
+}

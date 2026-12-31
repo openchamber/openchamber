@@ -1,0 +1,215 @@
+namespace server
+
+// Keep raw endpoints and setup commands out of worktree responses and journals.
+priv struct ContributorIndex {
+    records: Map<str,std.json.Value> = Map.new()
+    marked: Map<str,str> = Map.new()
+}
+
+@derive(Eq)
+priv struct ContributorPin {
+    revision: u64 = 0
+    digest: str = ""
+}
+
+priv fn contributor_text(value: str, limit: u64) -> bool {
+    let units: u64 = 0
+    for c in value.chars() {
+        if c == 0 { return false }
+        units += if c > 65535 { 2 } else { 1 }
+        if units > limit { return false }
+    }
+    true
+}
+
+priv fn contributor_id(value: str) -> bool {
+    !value.is_empty() && value.trim() == value && !value.contains("\r") && !value.contains("\n") &&
+        contributor_text(value,512)
+}
+
+priv fn contributor_valid(fork: std.json.Value) -> bool {
+    if fork.len() != 14 || field_text(fork,"kind") != "contributor-fork" ||
+        !field_text(fork,"sourceRef").starts_with("refs/heads/") ||
+        ((fork.get("bindingRevision") ?? .Null).as_u64() ?? return false) > 9007199254740991 ||
+        !contributor_text((fork.get("setupCommand") ?? .Null).as_str() ?? return false,65536) { return false }
+    for name in ["remoteName","endpointFingerprint","sourceRef","sourceProjectId","targetProjectId",
+        "instance","accountId","primaryRemote","projectId"] {
+        if !contributor_id(field_text(fork,name)) { return false }
+    }
+    let id = field_text(fork,"provider")
+    if id.is_empty() || id.len() > 32 || id.byte(0) < 97 || id.byte(0) > 122 { return false }
+    for c in id.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') { return false }
+    }
+    let sha = field_text(fork,"sourceSha")
+    if sha.len() != 40 && sha.len() != 64 { return false }
+    for c in sha.chars() {
+        if !(c >= 'a' && c <= 'f' || c >= '0' && c <= '9') { return false }
+    }
+    true
+}
+
+priv fn contributor_index(doc: std.json.Value) -> Option<ContributorIndex> {
+    let index = ContributorIndex {}
+    if doc.is_null() { return .Some(index) }
+    let rows = doc.get("records") ?? return .None
+    if !rows.is_array() || rows.len() > 512 { return .None }
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return .None
+        let key = field_text(row,"worktreeId")
+        let dir = field_text(row,"gitDirectory")
+        if !contributor_id(key) || !contributor_id(field_text(row,"repositoryId")) ||
+            index.records.contains(key) || fetch_revision(row).is_none() ||
+            !(row.len() == 4 && row.get_view("gitDirectory").is_none() || row.len() == 5 && path_allowed(dir)) {
+            return .None
+        }
+        let fork = row.get("provenance") ?? return .None
+        if !fork.is_null() {
+            if !contributor_valid(fork) { return .None }
+            if !dir.is_empty() {
+                if index.marked.contains(dir) { return .None }
+                index.marked.insert(dir.clone(),key.clone())
+            }
+        }
+        index.records.insert(key.clone(),row.clone())
+    }
+    .Some(index)
+}
+
+priv fn contributor_read(config: Access) -> Option<ContributorIndex> needs { std.sys.Fs, std.os.Libc } {
+    if config.profile.path.is_empty() && !config.git_store { return .Some(ContributorIndex {}) }
+    if !valid_profile(config) { return .None }
+    let path = "${config.profile.path}/git-contributor-provenance.json"
+    let doc = fetch_store(path,1) ?? return .None
+    if !repo_missing("$path.lock") || !valid_profile(config) { return .None }
+    contributor_index(doc)
+}
+
+priv fn contributor_match(index: ContributorIndex, repository: str, admin: str, dev: u64, ino: u64)
+    -> Option<ContributorPin> {
+    let key = "worktree_${fetch_digest("$repository\0$admin\0$dev\0$ino")}"
+    if index.marked.lookup(admin) is .Some(expected) && expected != key { return .None }
+    let .Some(row) = index.records.get_view(key) else { return .Some(ContributorPin {}) }
+    let dir = field_text(row,"gitDirectory")
+    if field_text(row,"repositoryId") != repository || (!dir.is_empty() && dir != admin) { return .None }
+    let active = !(row.get("provenance") ?? return .None).is_null()
+    .Some(ContributorPin { revision: if active { fetch_revision(row) ?? return .None } else { 0 },
+        digest: fetch_digest(std.json.encode(row)) })
+}
+
+priv fn contributor_pin(config: Access, index: ContributorIndex, common: str, admin: str)
+    -> Option<ContributorPin> needs { FetchNative, std.sys.Fs, std.os.Libc } {
+    if index.records.is_empty() { return .Some(ContributorPin {}) }
+    if directory(admin).is_empty() || directory(common).is_empty() ||
+        (admin != common && (std.path.parent(admin) ?? "") != "$common/worktrees") { return .None }
+    let info = std.os.lstat(admin) ?? return .None
+    let repository = contributor_repository(common,config.profile.path) ?? return .None
+    contributor_match(index,repository,admin,std.sys.stat_dev(info),std.sys.stat_ino(info))
+}
+
+priv fn contributor_checkout(config: Access, co: ocrepo.Checkout) -> Option<ContributorPin>
+    needs { FetchNative, std.sys.Fs, std.os.Libc } {
+    contributor_pin(config,contributor_read(config) ?? return .None,co.common_dir,co.git_dir)
+}
+
+priv fn contributor_matches(config: Access, co: ocrepo.Checkout, pin: ContributorPin, fork: std.json.Value) -> bool
+    needs { std.sys.Fs, std.os.Libc, FetchNative } {
+    let index = contributor_read(config) ?? return false
+    let key = index.marked.lookup(co.git_dir) ?? return false
+    let row = index.records.get_view(key) ?? return false
+    contributor_pin(config,index,co.common_dir,co.git_dir) == .Some(pin.clone()) &&
+        pin.revision > 0 && (row.get("provenance") ?? return false) == fork
+}
+
+// Remove only the pinned record, after Git has removed the checkout and
+// admin directory. A stale record would otherwise block reuse of its name.
+priv fn contributor_forget(config: Access, co: ocrepo.Checkout, pin: ContributorPin) -> bool
+    needs { std.sys.Fs, std.os.Libc } {
+    if pin.revision == 0 { return true }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    let raw = result_raw(dir,FORK_STORE) ?? return false
+    let doc = std.json.Value.parse(raw) ?? return false
+    if !answer_unique(doc) || doc.len() != 2 || gl_id(doc,"version") != 1 || contributor_index(doc).is_none() { return false }
+    let rows = doc.get("records") ?? return false
+    let kept = std.buf.new<std.json.Value>()
+    let found = false
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return false
+        if field_text(row,"gitDirectory") == co.git_dir && fetch_digest(std.json.encode(row)) == pin.digest {
+            if found || fetch_revision(row) != .Some(pin.revision) { return false }
+            found = true
+        } else { kept.push(move row) }
+    }
+    let next = std.json.object()
+    next.push("version",std.json.Value.from_u64(1))
+    next.push("records",.List { items: kept })
+    found && repo_missing(co.root) && repo_missing(co.git_dir) &&
+        sa_commit(dir,config,FORK_STORE,raw,std.json.encode(next.finish()))
+}
+
+priv fn refs_provenance(config: Access, origin: ocrepo.Checkout, destination: Option<ocrepo.Checkout>)
+    -> Option<str> needs { FetchNative, std.sys.Fs, std.os.Libc } {
+    let index = contributor_read(config) ?? return .None
+    let source = contributor_pin(config,index,origin.common_dir,origin.git_dir) ?? return .None
+    let pin = ""
+    if !source.digest.is_empty() { pin.push(":source:${source.digest}") }
+    if destination is .Some(peer) {
+        let target = contributor_pin(config,index,origin.common_dir,peer.git_dir) ?? return .None
+        if !target.digest.is_empty() { pin.push(":destination:${target.digest}") }
+    }
+    .Some(pin)
+}
+
+priv fn contributor_listing(config: Access, move listing: ocworktrees.Listing)
+    -> Option<ocworktrees.Listing> needs { FetchNative, std.sys.Fs, std.os.Libc } {
+    let index = contributor_read(config) ?? return .None
+    if index.records.is_empty() || listing.rows.is_empty() { return .Some(move listing) }
+    let common = listing.rows[0].admin.clone()
+    if directory(common).is_empty() { return .None }
+    let repository = contributor_repository(common,config.profile.path) ?? return .None
+    let result = ocworktrees.Listing { rows: [] }
+    for row in listing.rows {
+        if directory(row.admin).is_empty() ||
+            (row.admin != common && (std.path.parent(row.admin) ?? "") != "$common/worktrees") { return .None }
+        let st = std.os.lstat(row.admin) ?? return .None
+        let pin = contributor_match(index,repository,row.admin,std.sys.stat_dev(st),std.sys.stat_ino(st)) ?? return .None
+        let item = row.clone()
+        if pin.revision > 0 { item.contributor_revision = .Some(pin.revision) }
+        result.rows.push(move item)
+    }
+    if contributor_repository(common,config.profile.path) != .Some(repository.clone()) { return .None }
+    .Some(result)
+}
+
+priv fn contributor_error() -> http.Response {
+    json(500,r#"{"error":"Failed to verify contributor worktree provenance","code":"UNKNOWN"}"#)
+}
+
+priv fn tree_pinned(scope: TreeScope, config: Access, co: ocrepo.Checkout) -> bool needs { FetchNative, std.sys.Fs, std.os.Libc } {
+    let index = contributor_read(config) ?? return false
+    let common = scope.origin.common_dir
+    if contributor_pin(config,index,common,scope.origin.git_dir) != .Some(scope.origin_pin.clone()) ||
+        contributor_pin(config,index,common,scope.query.git_dir) != .Some(scope.source_pin.clone()) { return false }
+    if scope.target is .Some(target) {
+        let removed = repo_missing(target.git_dir) && repo_missing(target.root) && repo_missing(tree_marker(scope,target.root))
+        if !removed && contributor_pin(config,index,common,target.git_dir) != .Some(scope.target_pin.clone()) { return false }
+    }
+    co == scope.origin || co == scope.query || (scope.target is .Some(t) && t.git_dir == co.git_dir) ||
+        contributor_pin(config,index,common,co.git_dir) == .Some(ContributorPin {})
+}
+
+// A checkout can be identified without a usable transport or a symbolic HEAD.
+// Only the fully pinned policy can supply managed destination candidates.
+priv fn contributor_context(config: Access, checkout: ocrepo.Checkout, profile: str)
+    -> Option<ocgitnet.Context> needs { std.sys.Fs, std.os.Libc, FetchNative } {
+    if !config.git_store || profile != config.profile.path || checkout.root != config.root { return .None }
+    let pin = contributor_checkout(config,checkout) ?? return .None
+    let context = ocgitnet.Context { checkout: checkout.clone(), directory: config.root.clone(), provenance: .Some(pin.revision) }
+    if fetch_policy(config,checkout,profile) is .Some(policy) {
+        if policy.contributor.provenance != context.provenance { return .None }
+        context.candidates = policy.contributor.candidates.clone()
+    } else if pin.revision == 0 { return .None }
+    if contributor_checkout(config,checkout) != .Some(pin.clone()) { return .None }
+    .Some(context)
+}

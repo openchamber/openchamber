@@ -1,0 +1,12 @@
+import type { JsonValue } from '../shared/json-values.js';
+import type { AgentOptions, Execution } from './contracts.js';
+import type { WorkflowAgentCall } from './sandbox.js';
+import type { WorkflowAgent, WorkflowRun } from './store.js';
+export declare const contentHash: (value: JsonValue) => string;
+export declare const agentCallKey: ({ prompt, options, occurrence }: WorkflowAgentCall, forkFromSessionId: string | null) => string;
+export declare const agentTurnRequestId: (run: WorkflowRun, record: WorkflowAgent, turn: number) => string;
+export declare const readAgentOptions: (raw: WorkflowAgentCall['options']) => AgentOptions;
+export declare const resolveForkSource: (named: Execution['named'], options: AgentOptions) => string | null;
+export declare const publishCallName: (named: Execution['named'], options: AgentOptions, record: WorkflowAgent) => void;
+export declare const seedCallNames: (named: Execution['named'], agents: readonly WorkflowAgent[]) => void;
+export declare const agentDirectory: (run: Pick<WorkflowRun, 'directory'>, record: Pick<WorkflowAgent, 'node'> | undefined) => string;

@@ -1,0 +1,3 @@
+spaces.expandHome guest_home_path call
+spaces.filePattern guest_path_pattern call
+spaces.validFile guest_file_valid call

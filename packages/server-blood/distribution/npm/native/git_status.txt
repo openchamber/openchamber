@@ -1,0 +1,4 @@
+git.porcelain git_porcelain call
+git.statusKey git_status_key call
+git.statusInvalidate git_status_invalidate call
+git.batchDirectories git_batch_directories call

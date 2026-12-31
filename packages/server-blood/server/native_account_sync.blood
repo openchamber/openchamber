@@ -1,0 +1,201 @@
+namespace server
+
+priv struct SyncIdentity {
+    priv profile: str,
+    priv account: str,
+    priv credential_account: str,
+    priv incarnation: str,
+    priv device: str,
+}
+
+priv fn sync_diff(shown: std.json.Value) -> std.json.Value needs { SyncIO } {
+    let data = std.json.encode(shown)
+    let cap: u64 = 8388608
+    let output = std.bytes.Bytes.zeroed(cap)
+    let size = SyncIO.diff(data,mut output.slice_mut(0,cap))
+    if size == 0 || size > cap { return .Null }
+    std.json.Value.parse_bytes(output.view_of()[0..size]) ?? .Null
+}
+
+priv fn sync_read(handle: u64, secrets: i32) -> Option<Vec<u8>> needs { SyncIO } {
+    let empty = std.bytes.Bytes.new()
+    let size = SyncIO.read(handle,secrets,mut empty.slice_mut(0,0))
+    if size == 0 || size > 67108864 { return .None }
+    let data = std.bytes.Bytes.zeroed(size)
+    if SyncIO.read(handle,secrets,mut data.slice_mut(0,size)) != size { return .None }
+    .Some(std.bytes.Bytes.into_vec(move data))
+}
+
+priv fn sync_view(doc: std.json.Value, profile_path: str, blocked: bool) -> Option<SyncView> {
+    let identity: Option<SyncIdentity> = .None
+    let board = std.json.Value.Null
+    let lease = doc.get_view("lease")?
+    if lease.get_view("active")?.as_bool()? {
+        let engine = doc.get_view("engine")?
+        if blocked || field_text(engine,"deviceId") != field_text(lease,"device") ||
+            field_text(engine,"incarnation") != field_text(lease,"incarnation") ||
+            field_text(doc,"account") != field_text(lease,"account") { return .None }
+        identity = .Some(SyncIdentity { profile: profile_path.clone(), account: field_text(lease,"account"),
+            credential_account: field_text(lease,"credential"), incarnation: field_text(lease,"incarnation"),
+            device: field_text(lease,"device") })
+        board = sync_board(doc)
+    }
+    .Some(SyncView { epoch: lease.get_view("epoch")?.as_u64()?, identity,
+        allowed: !blocked && lease.get_view("allowed")?.as_bool()?,
+        secrets: !blocked && lease.get_view("secrets")?.as_bool()?, kinds: doc.get("kinds") ?? return .None, board })
+}
+
+priv fn sync_shown(doc: std.json.Value, name: str, key: str) -> Option<SyncConflict> needs { SyncIO } {
+    let shown = sync_space(doc,"conflicts",name).get(key) ?? return .None
+    let token = field_text(shown,"token")
+    let local = shown.get("local") ?? return .None
+    let remote = shown.get("remote") ?? return .None
+    if token.is_empty() || field_text(sync_space(doc,"digests",name),key) != token ||
+        sync_fingerprint(remote) != sync_fingerprint(sync_get(sync_space(doc,"remote",name),key)) { return .None }
+    let diff = if name == "plans" { sync_diff(shown) } else { std.json.Value.Null }
+    .Some(SyncConflict { token, base: shown.get("base") ?? return .None, local, remote,
+        revision: field_text(diff,"revision"), chunks: try diff.get("chunks") })
+}
+
+priv fn sync_accept(mut doc: std.json.Value, name: str, key: str, token: str) {
+    let resolved = sync_set(sync_space(doc,"resolved",name),key,.Str(token.clone()))
+    let remaining = sync_set(sync_space(doc,"conflicts",name),key,.Null)
+    sync_put(mut doc,"resolved",name,move resolved)
+    sync_put(mut doc,"conflicts",name,move remaining)
+}
+
+priv fn sync_update(mut doc: std.json.Value, s: SyncView, edit: SyncEdit, now: u64) -> SyncResult needs { SyncIO } {
+    if edit is .Preferences(flags) { doc = sync_set(doc,"kinds",flags.clone()); return .Saved }
+    if edit is .Choose(choice) {
+        let engine = sync_choose(sync_get(doc,"engine"),s.board,choice,now) ?? return .Failed
+        doc = sync_set(doc,"engine",move engine)
+    }
+    if edit is .Confirm { name, token } { sync_put(mut doc,"confirmed",name,.Str(token.clone())) }
+    if edit is .Resolve { name, key, token } {
+        let shown = sync_shown(doc,name,key) ?? return .Gone
+        if token != shown.token { return .Gone }
+        sync_accept(mut doc,name,key,token)
+    }
+    if edit is .Plan { key, token, revision, text } {
+        let shown = sync_shown(doc,"plans",key) ?? return .Gone
+        if token != shown.token { return .Gone }
+        let plans = sync_space(doc,"local","plans")
+        let item = sync_get(plans,key)
+        if revision.is_empty() || revision != shown.revision || !item.is_object() ||
+            field_text(item,"body") != field_text(shown.local,"body") { return .Changed }
+        let updated = sync_set(item,"body",.Str(std.enc.base64_str(std.bytes.of_str(text),.Standard)))
+        sync_put(mut doc,"local","plans",sync_set(plans,key,move updated))
+        sync_accept(mut doc,"plans",key,token)
+    }
+    if edit is .Retire { name, retired } {
+        sync_retirement(mut doc,name,retired)
+        if !retired {
+            let next = sync_view(doc,"",false) ?? return .Failed
+            sync_one(mut doc,next,name,now)
+        }
+    }
+    if edit is .Round(requested) {
+        if !requested.is_empty() && !sync_has(s,requested) { return .Failed }
+        for name in sync_names() {
+            if sync_has(s,name) && (requested.is_empty() || requested == name) { sync_one(mut doc,s,name,now) }
+        }
+        return .Snapshot(sync_board(doc))
+    }
+    .Saved
+}
+
+// The lease lapsed and nothing has refused the account yet. That is not "off".
+priv fn sync_renewing(doc: std.json.Value) -> bool {
+    sync_space(doc,"lease","renewing").as_bool() == .Some(true)
+}
+
+// OpenCode reads the switches from a file made from the list. A round may have changed the list, or finished
+// a change an earlier one began.
+priv fn sync_switches(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let .Some(file) = agent_file("${config.profile.path}/$SWITCH_LIST") else { return true }
+    if file.raw.is_none() || ocplugins.stored(file.raw).is_none() { return true }
+    switch_refresh(config)
+}
+
+priv layer NativeSync(handle: u64, config: Access, doc: std.json.Value, blocked: bool, task_round: bool): AccountSyncHost
+    needs { SyncIO, std.os.Libc, std.sys.Fs, std.sys.Clock, occapabilities.Idna } {
+    fn observe() -> Option<SyncView> { sync_view(doc,config.profile.path,blocked) }
+    fn current(_viewed: SyncView) -> bool {
+        valid_profile(config) && native_account_blocked(config) == blocked && SyncIO.current(handle) == 1
+    }
+    fn missing(_viewed: SyncView) -> Option<std.json.Value> { try doc.get("logins") }
+    fn archive(_viewed: SyncView, secrets: bool) -> Option<SyncArchive> {
+        let bytes = sync_read(handle,if secrets { 1 } else { 0 })?
+        if bytes.len() <= 10 { return .None }
+        let date = std.text.from_utf8_slice(bytes.view_of()[0..10]) ?? return .None
+        .Some(SyncArchive { date, bytes: bytes.slice(10,bytes.len()) })
+    }
+    fn conflict(_viewed: SyncView, name: str, key: str) -> Option<SyncConflict> { sync_shown(doc,name,key) }
+    fn commit(viewed: SyncView, edit: SyncEdit) -> SyncResult {
+        if !knowledge_sync_allowed(config,doc) { return .Failed }
+        let next = doc.clone()
+        let result = sync_update(mut next,viewed,edit,(std.sys.Clock.wall().ns / 1000000).to_u64())
+        if result is .Changed || result is .Gone || result is .Failed { return result }
+        if !valid_profile(config) || native_account_blocked(config) != blocked || SyncIO.current(handle) != 1 { return .Failed }
+        if task_round {
+            let .Round(name) = edit else { return .Failed }
+            if name != "tasks" || SyncIO.tasks(handle,2,std.json.encode(next)) != 1 { return .Failed }
+            return result
+        }
+        let rc = SyncIO.save(handle,std.json.encode(next))
+        if rc == 2 && edit is .Plan { .. } { return .Changed }
+        if rc != 1 { return .Failed }
+        if edit is .Round(_) { if !sync_switches(config) { return .Failed } }
+        result
+    }
+}
+
+priv fn native_account_sync(req: http.Request, config: Access, mut event: str) -> http.Response
+    needs { SyncIO, std.os.Libc, std.sys.Fs, std.sys.Clock, occapabilities.Idna } {
+    if config.image.api.is_empty() && !config.image.dev_sync { return accounts_unavailable() }
+    if !valid_profile(config) { return problem(403,"Profile unavailable") }
+    let blocked = native_account_blocked(config)
+    let pin = config.profile
+    let operation = sync_operation(req)
+    let selection = "-"
+    // Other operations, including preference writes, also use "-".
+    if operation == 373 { selection = "-status" }
+    if operation == 370 { selection = "sign-ins" }
+    if operation == 372 || operation == 378 { selection = "plans" }
+    if operation == 371 {
+        for (field, value) in parameters(req) ?? [] {
+            if field == "namespace" && sync_names().contains(value) { selection = value.clone() }
+        }
+    }
+    if operation == 375 {
+        let body = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
+        selection = if sync_get(body,"includeSecrets").as_bool() == .Some(true) { "*secrets" } else { "*public" }
+    }
+    if operation == 377 || operation == 379 || operation == 380 {
+        selection = field_text(std.json.Value.parse_bytes(req.body_bytes()) ?? .Null,"namespace")
+        if !selection.is_empty() && !sync_names().contains(selection) { selection = "-" }
+        if operation == 380 { selection = "!$selection" }
+    }
+    let handle = SyncIO.begin(pin.path,pin.dev,pin.inode,if blocked { 1 } else { 0 },selection,config.root,knowledge_sync_pin(config))
+    if handle == 0 { return problem(503,"Account sync unavailable") }
+    defer { let _ = SyncIO.close(handle) }
+    if !sync_catalogs(config,handle) { return problem(503,"Account sync unavailable") }
+    let raw = sync_read(handle,-1) ?? return problem(503,"Account sync unavailable")
+    let doc = std.json.Value.parse_bytes(raw) ?? return problem(503,"Invalid sync state")
+    // Preferences belong to this device and need no lease.
+    if operation != 381 && sync_renewing(doc) { return problem(503,"Account sync unavailable") }
+    provide { NativeSync(handle,config,doc,blocked,false) } {
+        let response = account_sync(req,config.profile.path)
+        let id = sync_operation(req)
+        if response.status == 200 && (id == 377 || id == 380) && SyncIO.current(handle) == 1 {
+            if sync_read(handle,-1) is .Some(saved) {
+                if (try std.json.Value.parse_bytes(saved)) is .Ok(updated) {
+                    let board = std.json.encode(sync_board(updated))
+                    let line = "{\"type\":\"openchamber:account-sync-changed\",\"properties\":{\"status\":$board}}\n"
+                    if line.len() <= 2101248 { event = move line }
+                }
+            }
+        }
+        move response
+    }
+}

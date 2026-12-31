@@ -1,0 +1,348 @@
+namespace ocquota
+
+/// The moment of a read. `offset` is the host's distance from UTC in minutes,
+/// used for display text and for provider dates written without a zone.
+@derive(Copy)
+pub struct At {
+    pub ms: u64,
+    pub offset: i64 = 0,
+}
+
+/// One finished HTTP exchange. It never holds a key, a header or a URL.
+/// `Skipped` is an optional read the host did not make.
+pub enum Read {
+    Answer { status: u16, body: str },
+    Timeout,
+    Failed,
+    Skipped,
+}
+
+priv struct Window {
+    priv used: Option<f64> = .None,
+    priv seconds: Option<f64> = .None,
+    priv reset: Option<f64> = .None,
+    priv label: str = "",
+    priv value: std.json.Value = .Null,
+    priv spent: Option<f64> = .None,
+    priv credits: std.json.Value = .Null,
+    priv gift: std.json.Value = .Null,
+}
+
+priv struct Row {
+    priv key: str,
+    priv window: Window,
+}
+
+// How one provider words its HTTP failures.
+priv struct Speech {
+    priv refused: str = "",
+    priv forbidden: bool = true,
+    priv http: str = "API error: ",
+    priv garbage: str = "Invalid response from provider",
+}
+
+priv fn failed(message: str) -> Response { .Failed(message.clone()) }
+
+priv fn pick(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
+
+// A JSON number, or text that JavaScript's Number accepts. Blank text is zero.
+priv fn number(v: std.json.Value) -> Option<f64> {
+    let n: f64 = 0.0
+    if v is .Str(raw) {
+        let s = raw.trim()
+        if !s.is_empty() { n = std.num.parse_f64(s) ?? return .None }
+    } else { n = v.as_f64() ?? return .None }
+    if n.is_finite() { .Some(n) } else { .None }
+}
+
+// Blank text means the provider did not report the amount.
+priv fn amount(v: std.json.Value) -> Option<f64> {
+    if v.is_str() && (v.as_str() ?? "").trim().is_empty() { return .None }
+    number(v)
+}
+
+priv fn unsigned(v: std.json.Value) -> Option<f64> {
+    let n = amount(v) ?? return .None
+    if n >= 0.0 { .Some(n) } else { .None }
+}
+
+priv fn truthy(v: std.json.Value) -> bool {
+    if v.is_null() { return false }
+    if v.as_bool() is .Some(flag) { return flag }
+    if v.as_f64() is .Some(n) { return n != 0.0 }
+    if v.is_str() { return !(v.as_str() ?? "").is_empty() }
+    true
+}
+
+priv fn shown(v: std.json.Value) -> str {
+    if v.is_str() { return v.as_str() ?? "" }
+    if v.as_f64() is .Some(n) { return plain(n) }
+    v.encode()
+}
+
+priv fn clamped(n: f64) -> f64 {
+    if n < 0.0 { 0.0 } else if n > 100.0 { 100.0 } else { n }
+}
+
+priv fn share(used: f64, limit: f64) -> f64 { clamped(used / limit * 100.0) }
+
+priv fn floored(n: f64) -> f64 {
+    let whole = n.to_i64().to_f64()
+    if whole > n { whole - 1.0 } else { whole }
+}
+
+// Whole values print without a fraction, as in JavaScript.
+priv fn plain(n: f64) -> str {
+    if n > -9000000000000000.0 && n < 9000000000000000.0 {
+        let whole = n.to_i64()
+        if whole.to_f64() == n { return "${whole}" }
+    }
+    std.json.encode(n)
+}
+
+priv fn numeric(n: Option<f64>) -> std.json.Value {
+    let .Some(x) = n else { return .Null }
+    std.json.Value.parse(plain(x)) ?? .Null
+}
+
+// Matches toFixed for 0 to 3 places. Multiplying the whole value first would
+// turn 0.615 into an exact tie, so the low bits are scaled separately.
+priv fn decimals(n: f64, places: u64) -> str {
+    let size = if n < 0.0 { 0.0 - n } else { n }
+    if !(size < 9000000000000000.0) { return plain(n) }
+    let scale: i64 = match places {
+        0 => 1,
+        1 => 10,
+        2 => 100,
+        _ => 1000,
+    }
+    let whole = size.to_i64()
+    let part = size - whole.to_f64()
+    let high = (part * 67108864.0).to_i64().to_f64() / 67108864.0
+    let product = high * scale.to_f64()
+    let units = product.to_i64()
+    if (part - high) * scale.to_f64() >= 0.5 - (product - units.to_f64()) { units += 1 }
+    units += whole * scale
+    let sign = if n < 0.0 { "-" } else { "" }
+    if places == 0 { return "${sign}${units}" }
+    let tail = "${units % scale}"
+    while tail.len() < places { tail = "0${tail}" }
+    "${sign}${units / scale}.${tail}"
+}
+
+pub fn money(n: f64) -> str { decimals(n, 2) }
+
+priv fn grouped(n: i64) -> str {
+    let rest = n
+    let out = ""
+    while rest >= 1000 {
+        let tail = "${rest % 1000}"
+        while tail.len() < 3 { tail = "0${tail}" }
+        out = ",${tail}${out}"
+        rest /= 1000
+    }
+    "${rest}${out}"
+}
+
+// At most one decimal, with grouped thousands.
+priv fn credit_text(n: f64) -> str {
+    let tenths = floored(n * 10.0 + 0.5).to_i64()
+    let sign = if tenths < 0 { "-" } else { "" }
+    if tenths < 0 { tenths = 0 - tenths }
+    let whole = grouped(tenths / 10)
+    if tenths % 10 == 0 { "${sign}${whole}" } else { "${sign}${whole}.${tenths % 10}" }
+}
+
+// Coding plans shorten thousands: 950, 12k, 12.3k.
+priv fn short_credits(n: f64) -> str {
+    if n >= 1000.0 { return "${plain(floored(n / 100.0 + 0.5) / 10.0)}k" }
+    let s = decimals(n, 3)
+    while s.ends_with("0") { s = s[0..s.len() - 1].clone() }
+    if s.ends_with(".") { s = s[0..s.len() - 1].clone() }
+    s
+}
+
+// ISO dates only. A date alone is UTC, a time without a zone is the host's.
+priv fn iso(raw: str, offset: i64) -> Option<f64> {
+    let s = raw.trim()
+    for i in 0..s.len() {
+        if s.byte(i) > 126 { return .None }
+    }
+    let stamp = ""
+    let local = false
+    if s.len() == 4 { stamp = "${s}-01-01T00:00:00Z" }
+    else if s.len() == 7 { stamp = "${s}-01T00:00:00Z" }
+    else if s.len() == 10 { stamp = "${s}T00:00:00Z" }
+    else {
+        if s.len() < 16 { return .None }
+        let gap = s.byte(10)
+        if gap != 'T' && gap != 't' && gap != ' ' { return .None }
+        let rest = s[11..s.len()].clone()
+        let split = rest.len()
+        for i in 5..rest.len() {
+            let c = rest.byte(i)
+            if c == 'Z' || c == 'z' || c == '+' || c == '-' {
+                split = i
+                break
+            }
+        }
+        let clock = rest[0..split].trim()
+        let zone = rest[split..rest.len()].clone()
+        if clock.len() == 5 { clock.push(":00") }
+        local = zone.is_empty()
+        if local || zone == "z" { zone = "Z" }
+        if zone.len() == 5 { zone = "${zone[0..3]}:${zone[3..5]}" }
+        stamp = "${s[0..10]}T${clock}${zone}"
+    }
+    let t = std.time.parse_rfc3339(stamp) ?? return .None
+    let ms = t.ns / 1000000
+    if local { ms -= offset * 60000 }
+    .Some(ms.to_f64())
+}
+
+// Epoch seconds, epoch milliseconds or an ISO date, returned in milliseconds.
+priv fn epoch(v: std.json.Value, at: At) -> Option<f64> {
+    if v.as_str() is .Some(raw) {
+        // Cursor sends its billing dates as epoch milliseconds in a string.
+        if raw.len() != 13 { return iso(raw, at.offset) }
+        for i in 0..raw.len() {
+            if raw.byte(i) < '0' || raw.byte(i) > '9' { return iso(raw, at.offset) }
+        }
+        return number(v)
+    }
+    let n = v.as_f64() ?? return .None
+    if n == 0.0 || !n.is_finite() { return .None }
+    .Some(if n < 1000000000000.0 { n * 1000.0 } else { n })
+}
+
+priv fn two(n: i64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
+
+// "3:05 PM" today, "Thu, Jan 1, 3:05 PM" on any other day.
+priv fn reset_text(ms: f64, at: At) -> Option<str> {
+    if !(ms >= 0.0 && ms <= 8800000000000.0) { return .None }
+    let wall = ms.to_i64() + at.offset * 60000
+    let now = at.ms.to_i64() + at.offset * 60000
+    if wall < 0 || wall > 8800000000000 { return .None }
+    let hour = wall / 3600000 % 24
+    let half = if hour < 12 { "AM" } else { "PM" }
+    let face = if hour % 12 == 0 { 12 } else { hour % 12 }
+    let clock = "${face}:${two(wall / 60000 % 60)} ${half}"
+    let day = wall / 86400000
+    if now >= 0 && now / 86400000 == day { return .Some(clock) }
+    let date = std.time.format_rfc3339(std.time.Timestamp { ns: wall * 1000000 })
+    let month = std.num.parse_u64(date[5..7]) ?? return .None
+    let dom = std.num.parse_u64(date[8..10]) ?? return .None
+    if month < 1 || month > 12 { return .None }
+    let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    .Some("${days[((day + 4) % 7).to_u64()]}, ${months[month - 1]} ${dom}, ${clock}")
+}
+
+// Every reported window carries these seven fields. Unknown ones are null.
+priv fn window_json(w: Window, at: At) -> std.json.Value {
+    let out = std.json.object()
+    let left: Option<f64> = .None
+    if w.used is .Some(used) { left = .Some(if used > 100.0 { 0.0 } else { 100.0 - used }) }
+    let after: Option<f64> = .None
+    let when: std.json.Value = .Null
+    if w.reset is .Some(reset) {
+        let delta = floored((reset - at.ms.to_f64()) / 1000.0)
+        after = .Some(if delta < 0.0 { 0.0 } else { delta })
+        if reset_text(reset, at) is .Some(s) { when = .Str(s.clone()) }
+    }
+    out.push("usedPercent", numeric(w.used))
+    out.push("remainingPercent", numeric(left))
+    out.push("windowSeconds", numeric(w.seconds))
+    out.push("resetAfterSeconds", numeric(after))
+    out.push("resetAt", numeric(w.reset))
+    out.push("resetAtFormatted", when.clone())
+    out.push("resetAfterFormatted", when)
+    if !w.label.is_empty() { out.push("valueLabel", .Str(w.label.clone())) }
+    if !w.value.is_null() { out.push("value", w.value) }
+    if w.spent.is_some() { out.push("creditsUsed", numeric(w.spent)) }
+    if !w.credits.is_null() { out.push("credits", w.credits) }
+    if !w.gift.is_null() { out.push("giftReset", w.gift) }
+    out.finish()
+}
+
+// A repeated name replaces the earlier window and keeps its position.
+priv fn put_window(mut rows: Vec<Row>, key: str, move window: Window) {
+    let slot = rows.len()
+    for i in 0..rows.len() {
+        if rows[i].key == key { slot = i }
+    }
+    if slot < rows.len() { rows[slot].window = move window }
+    else { rows.push(Row { key: key.clone(), window: move window }) }
+}
+
+priv fn windows_json(rows: Vec<Row>, at: At) -> std.json.Value {
+    let out = std.json.object()
+    for row in rows { out.push(row.key, window_json(row.window, at)) }
+    out.finish()
+}
+
+priv fn sampled(rows: Vec<Row>, at: At, plan: str) -> Result<Sample, Response> {
+    .Ok(Sample { windows: windows_json(rows, at), plan: plan.clone() })
+}
+
+priv fn window_name(seconds: Option<f64>) -> str {
+    let n = seconds ?? 0.0
+    if n == 0.0 { return "tokens" }
+    if n > 0.0 && n < 9000000000000000.0 && floored(n) == n {
+        let whole = n.to_i64()
+        if whole % 86400 == 0 {
+            return if whole == 604800 { "weekly" } else { "${whole / 86400}d" }
+        }
+        if whole % 3600 == 0 { return "${whole / 3600}h" }
+    }
+    "${plain(n)}s"
+}
+
+priv fn spend(spent: Option<f64>, limit: Option<f64>) -> std.json.Value {
+    let out = std.json.object()
+    out.push("kind", .Str("spend"))
+    out.push("spent", numeric(spent))
+    out.push("limit", numeric(limit))
+    out.finish()
+}
+
+priv fn requests_window(count: f64) -> Window {
+    let out = std.json.object()
+    out.push("kind", .Str("requests"))
+    out.push("count", numeric(.Some(count)))
+    Window { value: out.finish() }
+}
+
+// The body of a successful exchange, or the public reason there is none.
+priv fn answered(read: Read, words: Speech) -> Result<str, Response> {
+    match read {
+        .Timeout => .Err(Response.Timeout),
+        .Failed | .Skipped => .Err(failed("Request failed")),
+        .Answer { status, body } => {
+            if !words.refused.is_empty() && (status == 401 || words.forbidden && status == 403) {
+                return .Err(failed(words.refused))
+            }
+            if status < 200 || status >= 300 { return .Err(failed("${words.http}${status}")) }
+            .Ok(body.clone())
+        },
+    }
+}
+
+priv fn opened(reads: Vec<Read>, i: u64, words: Speech) -> Result<std.json.Value, Response> {
+    let .Some(read) = reads.get_view(i) else { return .Err(failed("Request failed")) }
+    let body = answered(read, words)?
+    let doc = std.json.Value.parse(body) ?? return .Err(failed(words.garbage))
+    .Ok(doc)
+}
+
+// A secondary read adds detail. Its failure never hides the main usage.
+priv fn extra(reads: Vec<Read>, i: u64) -> std.json.Value {
+    opened(reads, i, Speech {}).ok() ?? .Null
+}
+
+priv fn status_of(reads: Vec<Read>, i: u64) -> u16 {
+    if reads.get_view(i) is .Some(read) {
+        if read is .Answer { status, .. } { return status }
+    }
+    0
+}

@@ -1,0 +1,135 @@
+namespace core
+
+priv fn goal_tokens(c: Call, row: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let tokens = event_field(c, row, "tokens")?
+    let total = 0.0
+    for key in ["input", "output"] { total += std.num.max(0.0, stream_number(c, event_field(c, tokens, key)?, 0.0)?) }
+    total + std.num.max(0.0, stream_number(c, event_field(c, event_field(c, tokens, "cache")?, "read")?, 0.0)?)
+}
+
+priv fn goal_completed(c: Call, row: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let time = event_field(c, row, "time")?
+    let end = event_field(c, time, "completed")?
+    if missing_value(c, end)? && core.napi.js_is(c.env, c.get(row, "type")?, "compaction")? { end = event_field(c, time, "created")? }
+    stream_number(c, c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [end])?, 0.0)?
+}
+
+priv fn goal_error_name(c: Call, item: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = event_field(c, item, "error")?
+    if !core_record(c, error)? { return "" }
+    let key = if core_has(c, error, "name")? { "name" } else { "type" }
+    c.text(c.method(goal_string(c, c.get(error, key)?)?, "trim", [])?)?
+}
+
+priv fn goal_truncated(c: Call, item: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    goal_error_name(c, item)? == "MessageOutputLengthError" ||
+        (!core.napi.js_truthy(c.env, event_field(c, item, "error")?)? && core.napi.js_is(c.env, event_field(c, item, "finish")?, "length")?)
+}
+
+priv fn goal_account(c: Call, rows: [u64], goal: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let baseline = delta_count(c, goal, "tokensBaseline")?
+    let committed = delta_count(c, goal, "tokensCommitted")?
+    let used = delta_count(c, goal, "tokensUsed")?
+    let cursor = c.text(c.get(goal, "lastAccountedMessageID")?)?
+    let created = delta_count(c, goal, "createdAt")?
+    if cursor.is_empty() && baseline == 0.0 {
+        for item in rows {
+            let end = goal_completed(c, item)?
+            if end > 0.0 && end <= created { baseline = std.num.max(baseline, goal_tokens(c, item)?) }
+        }
+    }
+    let snapshot = 0.0
+    let changed = false
+    for item in rows {
+        let id = c.text(c.get(item, "id")?)?
+        if id <= cursor || goal_completed(c, item)? <= 0.0 { continue }
+        cursor = id
+        changed = true
+        if core.napi.js_is(c.env, c.get(item, "type")?, "compaction")? {
+            committed = std.num.max(used, committed + std.num.max(0.0, snapshot - baseline))
+            baseline = 0.0
+            snapshot = 0.0
+        } else { snapshot = goal_tokens(c, item)? }
+    }
+    if changed { used = std.num.max(used, committed + std.num.max(0.0, snapshot - baseline)) }
+    let result = c.object()?
+    c.set(result, "tokensUsed", c.number(used)?)?
+    c.set(result, "tokensBaseline", c.number(baseline)?)?
+    c.set(result, "tokensCommitted", c.number(committed)?)?
+    c.set(result, "lastAccountedMessageID", c.string(cursor)?)?
+    result
+}
+
+priv fn goal_repeat(c: Call, rows: [u64], last: u64, created: f64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let at = stream_number(c, event_field(c, event_field(c, last, "time")?, "created")?, 0.0)?
+    if at <= 0.0 || goal_completed(c, last)? <= 0.0 || !goal_truncated(c, last)? { return false }
+    let previous = c.undefined()
+    let time = 0.0
+    for row in rows {
+        if core.napi.js_same(c.env, row, last)? || !core.napi.js_is(c.env, c.get(row, "type")?, "assistant")? || goal_completed(c, row)? <= 0.0 { continue }
+        let start = stream_number(c, event_field(c, event_field(c, row, "time")?, "created")?, 0.0)?
+        if start > 0.0 && start <= at && start >= time { previous = row; time = start }
+    }
+    !missing_value(c, previous)? && time > created && goal_truncated(c, previous)?
+}
+
+pub fn core_goal_history(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = c.arg(0)
+    let goal = c.arg(1)
+    let rows = Vec.new<u64>()
+    let out = c.object()?
+    let last = c.undefined()
+    let execution = c.undefined()
+    let role = ""
+    let start = stream_number(c, event_field(c, goal, "createdAt")?, 0.0)?
+    let length = activity_size(c, data)?
+    for i in 0..length {
+        let item = core.napi.js_at(c.env, data, (length - 1 - i).to_u32())?
+        let raw = event_field(c, item, "id")?
+        if missing_value(c, raw)? { continue }
+        let id = c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [raw])?
+        if !event_text(c, id)? { continue }
+        let kind = c.text(goal_string(c, c.get(item, "type")?)?)?
+        match kind {
+            "user" | "synthetic" => {
+                if kind == "user" { start = stream_number(c, event_field(c, c.get(item, "time")?, "created")?, start)? }
+            },
+            "compaction" | "assistant" => {
+                if kind == "compaction" && !core.napi.js_is(c.env, c.get(item, "status")?, "completed")? { continue }
+                last = delta_copy(c, item)?
+                c.set(last, "id", id)?
+                rows.push(last)
+                if kind == "assistant" { execution = last }
+            },
+            _ => continue,
+        }
+        role = kind
+        c.set(out, "tail", id)?
+    }
+    if missing_value(c, goal)? { return out }
+    let error = core.napi.js_truthy(c.env, event_field(c, last, "error")?)?
+    if role == "user" || role == "synthetic" || (!missing_value(c, last)? && goal_completed(c, last)? <= 0.0 && !error) {
+        c.set(out, "wait", c.string(if role == "synthetic" { "note" } else { "reply" })?)?
+        return out
+    }
+    if missing_value(c, last)? { return out }
+    let summary = role == "compaction"
+    let model = event_field(c, execution, "model")?
+    let info = draft_pick(c, index_default(c, execution, last)?, ["sessionID"])?
+    c.set(info, "providerID", event_field(c, model, "providerID")?)?
+    c.set(info, "modelID", event_field(c, model, "id")?)?
+    let parts = Vec.new<u64>()
+    for part in draft_items(c, last, "content")? {
+        if core.napi.js_is(c.env, event_field(c, part, "type")?, "text")? && core.napi.js_truthy(c.env, c.get(part, "text")?)? { parts.push(c.get(part, "text")?) }
+    }
+    c.set(out, "text", c.method(core.napi.js_list(c.env, parts)?, "join", [c.string("\n")?])?)?
+    c.set(out, "info", info)?
+    c.set(out, "round", c.number(start)?)?
+    c.set(out, "summary", c.boolean(summary))?
+    c.set(out, "error", c.boolean(error))?
+    c.set(out, "name", c.string(goal_error_name(c, last)?)?)?
+    c.set(out, "length", c.boolean(goal_truncated(c, last)?))?
+    c.set(out, "repeat", c.boolean(goal_repeat(c, rows, last, delta_count(c, goal, "createdAt")?)?))?
+    c.set(out, "counts", goal_account(c, rows, goal)?)?
+    out
+}

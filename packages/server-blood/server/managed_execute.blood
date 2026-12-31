@@ -1,0 +1,63 @@
+namespace server
+
+// Keep the first observation for the entire dispatch, including across yields.
+priv struct ManagedExecution {
+    frame: std.json.Value,
+    instance: str,
+    generation: str,
+    runtime: str,
+    message: str,
+    revision: u64,
+}
+
+priv fn managed_execute(config: Access, call: CoreCall, message: str) -> Option<ManagedExecution>
+    needs { CoreChannel, ochandoff.Channel, ocruntimebinding.Wire } {
+    if !issuer_bridge_bound(call) || !ochandoff.has_managed_host() || !ochandoff.has_binding() ||
+        !safe_id(message) || !message.starts_with("msg_") || !managed_input(call) {
+        return .None
+    }
+    let membership = ocruntimebinding.membership()?
+    let binding = ocruntimebinding.current()?
+    if membership.generation != call.generation || binding.generation != call.generation ||
+        !binding.space.is_empty() { return .None }
+    let frame = core_exchange("{\"kind\":\"Observe\",${call.binding}}")?
+    let revision = (frame.get("revision") ?? .Null).as_u64()?
+    if revision == 0 || !answer_unique(frame) || (frame.get("pid") ?? .Null).as_u64() != .Some(call.pid) ||
+        field_text(frame,"instance") != membership.instance || field_text(frame,"generation") != call.generation ||
+        field_text(frame,"machine") != binding.machine || field_text(frame,"runtime") != binding.runtime ||
+        field_text(frame,"executionID") != call.execution || field_text(frame,"sessionID") != call.session ||
+        field_text(frame,"id") != call.id || field_text(frame,"messageID") != message ||
+        field_text(frame,"directory") != config.root || field_text(frame,"tool") != managed_tool(call) ||
+        field_text(frame,"action") != call.action || (frame.get("input") ?? .Null) != call.input ||
+        frame.get_view("poolFence").is_some() || !issuer_bridge_bound(call) ||
+        ocruntimebinding.membership()? != membership || ocruntimebinding.current()? != binding { return .None }
+    .Some(ManagedExecution { frame, instance:membership.instance.clone(), generation:call.generation.clone(),
+        runtime:binding.runtime.clone(), message:message.clone(), revision })
+}
+
+priv fn managed_execute_current(config: Access, call: CoreCall, proof: ManagedExecution) -> bool
+    needs { CoreChannel, ochandoff.Channel, ocruntimebinding.Wire } {
+    let .Some(now) = managed_execute(config,call,proof.message) else { return false }
+    now.frame == proof.frame && now.instance == proof.instance && now.runtime == proof.runtime &&
+        now.generation == proof.generation && now.revision == proof.revision
+}
+
+// Use a fresh private Executions registry for this invocation. Neither
+// credential goes to the Core, the Account provider, or a public route.
+priv struct ManagedChild {
+    child: ocinvocation.Child,
+    token: str,
+    authorization: str,
+    proof: ManagedExecution,
+}
+
+priv fn managed_child(config: Access, call: CoreCall, frame: std.json.Value) -> Option<ManagedChild>
+    needs { CoreChannel, ochandoff.Channel, ocruntimebinding.Wire, std.sys.Random } {
+    if call.pid == 0 || call.pid > 4294967295 || !answer_unique(frame) { return .None }
+    let proof = managed_execute(config,call,field_text(frame,"messageID"))?
+    if proof.frame != frame || proof.frame.encode() != frame.encode() { return .None }
+    let token = std.enc.hex_str(std.sys.Random.bytes(32) ?? return .None)
+    if !managed_execute_current(config,call,proof) { return .None }
+    let child = ocinvocation.Child { pid:call.pid.to_u32(), generation:proof.revision, owner:field_text(frame,"machine") }
+    .Some(ManagedChild { child, token:token.clone(), authorization:"Bearer $token", proof })
+}

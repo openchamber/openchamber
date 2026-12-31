@@ -1,0 +1,242 @@
+namespace core
+
+priv fn mw_consent(c: Call, entry: u64, now: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.text(c.get(entry, "state")?)?
+    if state == "pending" && core.napi.js_f64(c.env, now)? >= spaces_num(c, entry, "expiresAt")? { return "expired" }
+    state
+}
+
+pub fn mw_consent_state(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.string(mw_consent(c, c.arg(0), c.arg(1))?)?
+}
+
+// The guard sees the address before routing, so it reads it the way Express would match it.
+pub fn mw_account_route(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = core.napi.js_at(c.env, c.method(c.arg(0), "split", [wf_pattern(c, "[?#]")?, c.number(1.0)?])?, 0)?
+    let path = c.method(mw_decoded(c, raw)? ?? raw, "replaceAll", [c.string("\\")?, c.string("/")?])?
+    path = mw_replace(c, mw_replace(c, path, r"/{2,}", "/")?, r"/+$", "")?
+    let text = c.text(c.method(path, "toLowerCase", [])?)?
+    c.boolean(text == "/api/openchamber-account" || text.starts_with("/api/openchamber-account/"))
+}
+
+priv fn mw_member(c: Call, set: u64, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.method(set, "has", [value])?)?
+}
+
+priv fn mw_machine_state(c: Call, machine: u64, node: u64, failure: u64, facts: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if event_text(c, node)? { return "connected" }
+    let server = c.get(machine, "serverId")?
+    if !event_text(c, server)? || !sr_on(c, machine, "instanceId")? { return "not-a-server" }
+    if mw_member(c, c.get(facts, "connecting")?, server)? { return "connecting" }
+    if mw_member(c, c.get(facts, "seen")?, server)? { return "removed" }
+    if !sr_on(c, facts, "ready")? { return "needs-keys" }
+    if core.napi.js_len(c.env, c.get(machine, "routes")?)? == 0 { return "no-route" }
+    if core_record(c, failure)? { return "failed" }
+    if !sr_on(c, machine, "online")? { return "offline" }
+    if sr_on(c, facts, "autoConnect")? { "connecting" } else { "not-connected" }
+}
+
+// Args: account machine, its node id or null, last failure or null, and what the hub knows.
+pub fn mw_machine_view(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let machine = c.arg(0)
+    let state = mw_machine_state(c, machine, c.arg(1), c.arg(2), c.arg(3))?
+    let out = c.object()?
+    c.set(out, "deviceId", c.get(machine, "id")?)?
+    for key in ["instanceId", "serverId", "name", "surface"] { c.set(out, key, c.get(machine, key)?)? }
+    c.set(out, "nodeId", c.arg(1))?
+    c.set(out, "state", c.string(state)?)?
+    c.set(out, "error", if state == "failed" { c.get(c.arg(2), "error")? } else { c.null() })?
+    out
+}
+
+// Args: account machine, saved node, last failure and what the hub knows. A person's own click skips the waits.
+pub fn mw_machine_connects(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let machine = c.arg(0)
+    let node = c.arg(1)
+    let facts = c.arg(3)
+    let server = c.get(machine, "serverId")?
+    let forced = core.napi.js_same(c.env, server, c.get(facts, "force")?)?
+    if !event_text(c, server)? || !sr_on(c, machine, "instanceId")? { return c.boolean(false) }
+    if core.napi.js_len(c.env, c.get(machine, "routes")?)? == 0 { return c.boolean(false) }
+    if mw_member(c, c.get(facts, "connecting")?, server)? { return c.boolean(false) }
+    if !forced && !sr_on(c, facts, "autoConnect")? { return c.boolean(false) }
+    if core_record(c, node)? {
+        if !mw_is(c, node, "source", "account")? { return c.boolean(false) }
+        let live = c.method(facts, "liveOf", [c.get(node, "id")?])?
+        if !mw_is(c, live, "reach", "refused")? { return c.boolean(false) }
+    } else if !forced && mw_member(c, c.get(facts, "seen")?, server)? { return c.boolean(false) }
+    if forced { return c.boolean(true) }
+    if !sr_on(c, machine, "online")? { return c.boolean(false) }
+    if !core_record(c, c.arg(2))? { return c.boolean(true) }
+    let waited = core.napi.js_f64(c.env, c.method(facts, "now", [])?)? - spaces_num(c, c.arg(2), "at")?
+    c.boolean(waited >= 600000.0)
+}
+
+priv fn mw_error_text(c: Call, fields: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in ["error", "message"] {
+        let value = event_field(c, fields, key)?
+        if delta_string(c, value)? { return ": ${c.text(value)?}" }
+    }
+    ""
+}
+
+// Args: method, path, status, error fields and whether an older version may lack this route.
+pub fn mw_provision_refusal(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let status = core.napi.js_f64(c.env, c.arg(2))?
+    if status >= 200.0 && status < 300.0 { return c.null() }
+    let code = sr_text(c, c.arg(3), "code")?
+    if status == 403.0 && code == "enterprise_mode" {
+        return mw_refuse(c, "enterprise_mode", "Enterprise mode turns accounts off on this machine.")?
+    }
+    if status == 404.0 && code == "not_launched" {
+        return mw_refuse(c, "accounts_unavailable", "This OpenChamber has no account service. Start it with OPENCHAMBER_ACCOUNT_API_URL set.")?
+    }
+    if status == 404.0 && core.napi.js_is_true(c.env, c.arg(4))? {
+        return mw_refuse(c, "needs_update", "OpenChamber on that computer is too old to ask for permission there. Update it and start again.")?
+    }
+    if status == 502.0 && code == "unreachable" {
+        return mw_refuse(c, "unreachable", "The account service could not be reached from this machine.")?
+    }
+    if status == 403.0 && code == "consent_required" {
+        return mw_refuse(c, "consent_required", "Nobody on that computer allowed setting it up with this account. Start again and choose Allow there.")?
+    }
+    let shown = c.text(c.method(c.arg(2), "toString", [])?)?
+    mw_refuse(c, "request_failed", "${c.text(c.arg(0))?} ${c.text(c.arg(1))?} answered $shown${mw_error_text(c, c.arg(3))?}")?
+}
+
+pub fn mw_consent_refusal(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if missing_value(c, c.arg(0))? {
+        return mw_refuse(c, "consent_required", "That computer no longer has this request. Start again and choose Allow there.")?
+    }
+    if core.napi.js_is(c.env, c.arg(0), "declined")? { return mw_refuse(c, "consent_declined", "The setup was declined on that computer.")? }
+    if core.napi.js_is(c.env, c.arg(0), "expired")? {
+        return mw_refuse(c, "consent_timeout", "Nobody answered on that computer within 10 minutes.")?
+    }
+    c.null()
+}
+
+// Args: account status and whether this run started the sign-in it shows.
+pub fn mw_signin_refusal(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !sr_on(c, c.arg(0), "available")? {
+        if mw_is(c, c.arg(0), "reason", "enterprise_mode")? {
+            return mw_refuse(c, "enterprise_mode", "Enterprise mode turns accounts off on this machine.")?
+        }
+        return mw_refuse(c, "accounts_unavailable", "This OpenChamber has no account service. Start it with OPENCHAMBER_ACCOUNT_API_URL set.")?
+    }
+    let flow = c.get(c.arg(0), "signIn")?
+    if !core.napi.js_is_true(c.env, c.arg(1))? || !core_record(c, flow)? { return c.null() }
+    match sr_text(c, flow, "state")? {
+        "waiting" => c.null(),
+        "denied" => mw_refuse(c, "sign_in_ended", "The sign-in was declined.")?,
+        "expired" => mw_refuse(c, "sign_in_ended", "The sign-in code expired before it was approved.")?,
+        _ => mw_refuse(c, "sign_in_ended", "The sign-in failed.")?,
+    }
+}
+
+priv fn mw_keys_broken(state: str) -> str {
+    match state {
+        "keys-unreadable" => "This machine cannot read its account keys. Sign out of the account here and run this again.",
+        "revoked" => "This machine was removed from the account. Sign out here and run this again.",
+        "fork-detected" => "The account storage history does not match what this machine saw. Sign out here and run this again.",
+        "incarnation-changed" => "The account storage was reset on the website. Join it again from the Account page.",
+        "unsupported-format" => "This OpenChamber is too old for the account storage. Update it and run this again.",
+        _ => "",
+    }
+}
+
+// Args: this account's key state or undefined, and whether this run asked to join. Returns a refusal or the next step.
+pub fn mw_keys_step(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = c.arg(0)
+    if !core_record(c, entry)? { return c.string("wait")? }
+    if !sr_on(c, entry, "syncs")? { return mw_refuse(c, "other_account_syncs", "Another account already syncs on this machine.")? }
+    let state = sr_text(c, entry, "keys")?
+    if state == "ready" { return c.string("ready")? }
+    let broken = mw_keys_broken(state)
+    if !broken.is_empty() { return mw_refuse(c, "keys_broken", broken)? }
+    if state == "needs-setup" { return c.string("setup")? }
+    if state == "needs-enrolment" {
+        if !core.napi.js_is_true(c.env, c.arg(1))? { return c.string("join")? }
+        let ended = sr_text(c, entry, "enrolmentEnded")?
+        if ended.is_empty() { return c.string("wait")? }
+        if ended == "denied" {
+            return mw_refuse(c, "enrolment_ended", "The request to join the account storage was declined on the other device. Start the setup again to try once more.")?
+        }
+        return mw_refuse(c, "enrolment_ended", "The request to join the account storage ended ($ended).")?
+    }
+    c.string(if state == "waiting-approval" && sr_on(c, entry, "enrolment")? { "approval" } else { "wait" })?
+}
+
+priv fn mw_sync_absent(state: str) -> bool {
+    state == "disabled" || state == "blocked-by-policy" || state == "retired" || state == "needs-update"
+}
+
+priv fn mw_sync_settled(state: str) -> bool {
+    state == "idle" || state == "conflict" || state == "needs-confirmation" || state == "error"
+}
+
+pub fn mw_sync_plan(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let namespaces = c.get(c.get(c.arg(0), "status")?, "namespaces")?
+    let kinds = c.get(c.arg(0), "kinds")?
+    let waiting = Vec.new<u64>()
+    let present = Vec.new<u64>()
+    let held: f64 = 0.0
+    let choose = false
+    let failure = c.null()
+    for key in folder_keys(c, namespaces)? {
+        let name = c.text(key)?
+        let enabled = event_field(c, event_field(c, kinds, name)?, "enabled")?
+        if !missing_value(c, enabled)? && !core.napi.js_truthy(c.env, enabled)? { continue }
+        let row = c.get(namespaces, name)?
+        let state = sr_text(c, row, "state")?
+        let never = missing_value(c, c.get(row, "lastSyncedAt")?)?
+        held = held + spaces_num(c, c.get(row, "deferred")?, "length")?
+        if state == "needs-choice" { choose = true }
+        if state == "error" && never && missing_value(c, failure)? {
+            failure = mw_refuse(c, "sync_failed", "Syncing $name failed${mw_error_text(c, c.get(row, "error")?)?}")?
+        }
+        if mw_sync_absent(state) { continue }
+        present.push(key)
+        if never || !mw_sync_settled(state) { waiting.push(key) }
+    }
+    let out = c.object()?
+    c.set(out, "choose", c.boolean(choose))?
+    c.set(out, "failure", failure)?
+    c.set(out, "waiting", core.napi.js_list(c.env, waiting)?)?
+    c.set(out, "kinds", core.napi.js_list(c.env, present)?)?
+    c.set(out, "held", c.number(held)?)?
+    out
+}
+
+// Folds one setup step into the job the window polls.
+pub fn mw_provision_progress(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let job = c.arg(0)
+    let progress = c.arg(1)
+    let step = c.text(c.get(progress, "step")?)?
+    if step == "consent" || step == "consented" { c.set(job, "awaitingConsent", c.boolean(step == "consent"))? }
+    if step == "sign-in" { c.set(job, "signIn", progress)? }
+    if step == "signed-in" {
+        let account = c.object()?
+        for key in ["accountId", "email"] { c.set(account, key, c.get(progress, key)?)? }
+        c.set(job, "signIn", c.null())?
+        c.set(job, "account", account)?
+    }
+    if step == "storage-not-set-up" { c.set(job, "storageNotSetUp", c.boolean(true))? }
+    if step == "enrolment" { c.set(job, "enrolment", progress)? }
+    if step == "keys-ready" {
+        c.set(job, "storageNotSetUp", c.boolean(false))?
+        c.set(job, "enrolment", c.null())?
+        c.set(job, "keysReady", c.boolean(true))?
+    }
+    if step == "syncing" { c.set(job, "syncing", c.get(progress, "waiting")?)? }
+    if step == "synced" {
+        let synced = c.object()?
+        c.set(synced, "kinds", c.get(c.get(progress, "kinds")?, "length")?)?
+        c.set(synced, "held", c.get(progress, "held")?)?
+        c.set(job, "syncing", c.null())?
+        c.set(job, "synced", synced)?
+    }
+    if step == "done" {
+        for key in ["logins", "syncOff"] { c.set(job, key, c.get(progress, key)?)? }
+    }
+    c.undefined()
+}

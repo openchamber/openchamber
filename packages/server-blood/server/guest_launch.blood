@@ -1,0 +1,303 @@
+namespace server
+
+priv fn ordinary_extensions(config: Access) -> bool needs { ImageData, std.sys.Fs } {
+    if !(std.os.target() is .Linux) || config.supervised.is_some() { return false }
+    let raw = image_data(0)
+    if !raw.is_empty() && (try std.json.decode<BuiltinImage>(raw)).is_err() { return false }
+    let exe = std.sys.Fs.resolve("/proc/self/exe") ?? return false
+    let path = "${std.path.parent(exe) ?? return false}/bun"
+    resolved_path(path) == path
+}
+
+// The profile owns what a person installs themselves. Only a release with a
+// reviewed catalogue, or a supervised one, ties extensions to its folder.
+priv fn ordinary_guests(a: Access) -> bool {
+    a.image.guests.is_empty() && a.image.adapter.is_empty() && a.supervised.is_none()
+}
+
+// Trust in a project's own configuration says nothing about extensions
+// installed for the whole profile.
+priv fn guest_folder(a: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+    ordinary_guests(a) || refusal(a,a.root,false).is_none()
+}
+
+// The release process pins a relocatable catalogue, not profile contents.
+// The package installer writes only paths relative to the image's sibling.
+priv fn guest_packages(config: Access) -> Option<Vec<LocalPin>> needs { std.sys.Fs } {
+    if config.image.guests.is_empty() { return .Some([]) }
+    let exe = std.sys.Fs.resolve("/proc/self/exe") ?? return .None
+    let parent = std.path.parent(exe) ?? return .None
+    let base = "$parent/guest-packages"
+    if base == config.root || base.starts_with("${config.root}/") || base.starts_with("${config.profile.path}/") ||
+        config.root.starts_with("$base/") || config.profile.path.starts_with("$base/") { return .None }
+    let raw = local_read("$base/catalog.json") ?? return .None
+    if local_hash(raw) != config.image.guests || !unique(raw) { return .None }
+    let pins = std.json.decode<Vec<LocalPin>>(raw) ?? return .None
+    let paths = Set.new<str>()
+    for pin in mut pins {
+        if !safe_id(pin.directory) || pin.directory.contains("/") || pin.directory.contains(".") ||
+            !paths.insert(pin.directory.clone()) { return .None }
+        pin.directory = "$base/${pin.directory}"
+        // Old sealed images still require the pinned file, but never execute it.
+        if !pin.launcher.is_empty() {
+            if pin.launcher != "launch.mjs" { return .None }
+            pin.launcher = "${pin.directory}/launch.mjs"
+        }
+        if pin.wake {
+            let doc = std.json.Value.parse(local_read("${pin.directory}/package.json")?) ?? return .None
+            let oc = doc.get("openchamber") ?? return .None
+            let contrib = oc.get("contributes") ?? return .None
+            pin.wait_specs = wait_declarations(contrib.get("waits") ?? return .None)?
+        }
+        if !local_check(pin) { return .None }
+    }
+    .Some(move pins)
+}
+
+// Keep the anti-rollback cursor outside the guest profile. Only the server
+// holding wait.lock can advance it. The prepared pair spans the two renames.
+@derive(std.Json)
+priv struct GuestCursor {
+    scope: str, current: str, pending: str = "",
+}
+
+// Only the cursor may retain the prior installer scope for rollback.
+// The on-disk catalog must always match config.image.guests.
+priv fn guest_scope(a: Access) -> str {
+    if ordinary_guests(a) {
+        let place: Vec<str> = ["profile",a.profile.path.clone()]
+        return local_hash(std.json.encode(place))
+    }
+    scope_for_image(a,if a.guest_adapter_scope { a.image.adapter } else { a.image.guests })
+}
+
+priv fn scope_for_image(a: Access, image: str) -> str {
+    let fields: Vec<str> = [image.clone(), a.profile.path.clone(), "${a.profile.dev}", "${a.profile.inode}",
+        a.writer_generation.clone(), a.root.clone(), "${a.guest_project.dev}", "${a.guest_project.inode}",
+        a.server_id.clone(), if a.managed { "managed" } else { "local" }]
+    local_hash(std.json.encode(fields))
+}
+
+priv fn guest_owner_current(a: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+    // Built-in extensions keep no consent, so there is no cursor to match.
+    if builtin_host(a) { return valid_profile(a) }
+    !a.guest_state.path.is_empty() && private_directory(a.guest_state.path) == a.guest_state &&
+        (ordinary_guests(a) || (!a.guest_project.path.is_empty() && fork_root(a.root) == a.guest_project)) && valid_profile(a)
+}
+
+priv fn guest_cursor(a: Access, state: std.os.DirFd) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let st = state.fstatat(".", std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
+    if !guest_owner_current(a) || std.sys.stat_dev(st) != a.guest_state.dev ||
+        std.sys.stat_ino(st) != a.guest_state.inode { return .None }
+    result_raw(state,"${local_hash(a.profile.path)}.json")
+}
+
+priv fn guest_advance(a: Access, state: std.os.DirFd, old: str, current: str, pending: str) -> bool
+    needs { std.sys.Fs, std.os.Libc } {
+    let next = std.json.encode(GuestCursor { scope: guest_scope(a), current: current.clone(), pending: pending.clone() })
+    guest_cursor(a,state) == .Some(old.clone()) &&
+        checkpoint(state,a,"${local_hash(a.profile.path)}.json",old,next) && guest_cursor(a,state) == .Some(next.clone())
+}
+
+priv fn guest_recover(a: Access, raw: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let state = std.os.DirFd.open_dir(a.guest_state.path) ?? return false
+    defer state.close_quiet()
+    let old = guest_cursor(a,state) ?? return false
+    if old.is_empty() { return raw.is_empty() }
+    let cursor = std.json.decode<GuestCursor>(old) ?? return false
+    let hash = local_hash(raw)
+    if std.json.encode(cursor) != old || cursor.scope != guest_scope(a) ||
+        (cursor.current != hash && cursor.pending != hash) { return false }
+    cursor.pending.is_empty() || guest_advance(a,state,old,hash,"")
+}
+
+priv fn guest_write(dir: std.os.DirFd, a: Access, raw: str, next: str) -> bool
+    needs { std.sys.Fs, std.os.Libc } {
+    let state = std.os.DirFd.open_dir(a.guest_state.path) ?? return false
+    defer state.close_quiet()
+    let old = guest_cursor(a,state) ?? return false
+    let hash = local_hash(raw)
+    let digest = local_hash(next)
+    if old.is_empty() {
+        if !raw.is_empty() { return false }
+    } else if old != std.json.encode(GuestCursor { scope: guest_scope(a), current: hash.clone() }) { return false }
+    if !guest_current(dir,a) || !guest_advance(a,state,old,hash,digest) { return false }
+    let intent = std.json.encode(GuestCursor { scope: guest_scope(a), current: hash.clone(), pending: digest.clone() })
+    guest_current(dir,a) && guest_cursor(a,state) == .Some(intent.clone()) && checkpoint(dir,a,COMBINED,raw,next) &&
+        guest_current(dir,a) && guest_advance(a,state,intent,digest,"")
+}
+
+// Open one profile's extensions from any folder and any way of launching.
+// Waits belong to the sessions of one folder: park the others until a launch
+// there. A checkpoint the cursor does not know, such as a restored backup,
+// keeps its packages and data but every approval has to be given again.
+priv fn guest_restore(mut c: LocalCatalog, a: Access, dir: std.os.DirFd, raw: str, lease: Lease) -> bool
+    needs { std.sys.Fs, std.os.Libc } {
+    let state = std.os.DirFd.open_dir(a.guest_state.path) ?? return false
+    defer state.close_quiet()
+    let observed = guest_cursor(a,state) ?? return false
+    let hash = local_hash(raw)
+    let cursor = std.json.decode<GuestCursor>(observed) ?? GuestCursor { scope: "", current: "" }
+    let known = cursor.current == hash || cursor.pending == hash
+    let file = std.json.decode<File>(raw) ?? return false
+    if file.version != 2 { return false }
+    c.seal = local_hash(file.registry)
+    if !local_decode(mut c,file.registry) { return false }
+    if !known {
+        for row in mut c.rows {
+            row.approved = false
+            row.wake_grant = ""
+        }
+        file.registry = local_store(c.rows)
+        c.seal = local_hash(file.registry)
+        c.closed = true
+    }
+    let scope = guest_hub(lease)
+    let current: Option<ocextworkflow.Receiver> = .None
+    let parked: Vec<ocextworkflow.Receiver> = []
+    let saved = file.parked.clone()
+    saved.push(file.receiver.clone())
+    for old in saved {
+        let r = old.adopt(scope.owner)
+        let place = guest_place(scope,r)
+        if !known {
+            for row in c.rows { r = r.fence(place,row.pin.id,true) ?? continue }
+        }
+        let rows = r.subscriptions(place) ?? continue
+        if place.directory == scope.directory { current = .Some(move r) }
+        else if !rows.is_empty() { parked.push(move r) }
+    }
+    file.receiver = if current is .Some(r) { r.clone() } else {
+        let empty = ocwait.from_web(scope.project,.None,.None) ?? return false
+        ocextworkflow.receive(empty,scope,[],[]) ?? return false
+    }
+    file.parked = move parked
+    file.generation = a.writer_generation.clone()
+    file.machine = lease.machine.clone()
+    file.runtime = lease.runtime.clone()
+    file.sources = a.guest_sources.clone()
+    let next = file_text(file)
+    let digest = local_hash(next)
+    let name = "${local_hash(a.profile.path)}.json"
+    // The cursor of an unknown checkpoint moves first. An interrupted repair
+    // then stays unknown and is repeated, never taken for approved.
+    let stable = std.json.encode(GuestCursor { scope: guest_scope(a), current: if known { hash.clone() } else { digest.clone() } })
+    if observed != stable && (!checkpoint(state,a,name,observed,stable) || guest_cursor(a,state) != .Some(stable.clone())) { return false }
+    if known { return next == raw || guest_write(dir,a,raw,next) }
+    guest_current(dir,a) && checkpoint(dir,a,COMBINED,raw,next)
+}
+
+priv fn guest_state(config: Access) -> Option<Profile> needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    let base = if config.durable.home.is_empty() { std.sys.Env.var("XDG_STATE_HOME") ?? (std.sys.Env.var("HOME") ?? return .None) }
+        else { config.durable.state.clone() }
+    if !config.durable.home.is_empty() && durable_walk(base, true).is_some() { return .None }
+    let path = "$base/.openchamber-guest-owner"
+    // The home folder is a normal place to launch from and contains the state.
+    if directory(base).is_empty() || (!ordinary_guests(config) && !separate(path,config.root)) ||
+        config.root == path || config.root.starts_with("$path/") || !separate(path,config.profile.path) { return .None }
+    let parent = std.os.DirFd.open_dir(base) ?? return .None
+    defer parent.close_quiet()
+    let st = parent.fstatat(".",std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
+    if std.os.current_euid() != .Some(std.sys.stat_uid(st)) || (std.sys.stat_mode(st) & 0o022) != 0 { return .None }
+    parent.mkdir_at_bytes(std.bytes.of_str(".openchamber-guest-owner"),0o700) catch {
+        std.os.Errno { code } => { if code != std.os.EEXIST { return .None } }
+    }
+    parent.sync() ?? return .None
+    let pin = private_directory(path)
+    if pin.path.is_empty() { return .None }
+    .Some(move pin)
+}
+
+priv fn guest_boot(mut config: Access, dir: std.os.DirFd) -> Option<LocalCatalog>
+    needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.os.Libc, occapabilities.Idna } {
+    if !guest_policy(config) { return .None }
+    config.socket_home = std.sys.Env.var("HOME") ?? ""
+    if config.managed && !config.options.global_dirs.is_empty() {
+        let location = config.options.global_dirs[0]
+        if location == "${config.profile.path}/opencode/config/opencode" || !config.durable.home.is_empty() {
+            config.plugin_config = "$location/opencode.json"
+        }
+    }
+    config.guest_project = fork_root(config.root)
+    config.guest_state = guest_state(config)?
+    let pins = guest_packages(config)?
+    let raw = result_raw(dir,COMBINED)?
+    if !config.image.adapter.is_empty() && !raw.is_empty() {
+        let state = std.os.DirFd.open_dir(config.guest_state.path) ?? return .None
+        defer state.close_quiet()
+        let cursor = std.json.decode<GuestCursor>(guest_cursor(config,state)?) ?? return .None
+        config.guest_adapter_scope = cursor.scope == scope_for_image(config,config.image.adapter)
+    }
+    let ordinary = ordinary_guests(config)
+    if !ordinary && !guest_recover(config,raw) { return .None }
+    let mode = if raw.is_empty() { "legacy" } else { "resume" }
+    // This adapter authorizes no session work. receive() refuses every
+    // imported pending wait without an authoritative membership.
+    let lease = Lease { owner: guest_scope(config), machine: local_hash(config.profile.path),
+        runtime: if config.managed { "managed" } else { "local" }, directory: config.root.clone(),
+        project: local_hash(config.root), sessions: [], allowed: true, cancelled: false, inside: false,
+        caller: "hub", session: "host", action: mode.clone() }
+    config.guest_lease = std.json.encode(lease)
+    config.guest_sources = inputs(dir,config)?
+    let catalog = LocalCatalog { access: config.clone(), profile: config.profile.path.clone(),
+        root: config.root.clone(), pins: move pins, seal: "", generation: "" }
+    if raw.is_empty() {
+        let legacy = result_raw(dir,"extensions.json")?
+        let staged: Vec<str> = []
+        let publishing = false
+        defer { if !publishing { for path in staged.clone() { package_drop(config.profile.path,path) } } }
+        if !legacy.is_empty() && config.image.guests.is_empty() {
+            if !web_import(mut catalog,legacy,mut staged) { return .None }
+        } else if !legacy.is_empty() {
+            if !unique(legacy) { return .None }
+            let obj = std.json.Value.parse(legacy) ?? return .None
+            let paths = obj.get("paths") ?? return .None
+            let ids = obj.get("storageIds") ?? return .None
+            let known = Set.new<str>()
+            let storage = Set.new<str>()
+            for path in (std.json.decode<Vec<str>>(paths.encode()) ?? return .None) {
+                let pin = local_pin(catalog,path)?
+                let uuid = field_text(ids,pin.id)
+                if uuid.len() != 36 || !safe_id(uuid) || !known.insert(pin.id.clone()) || !storage.insert(uuid.clone()) ||
+                    !local_absent("${config.profile.path}/guest-data/${pin.id}") ||
+                    !local_absent("${config.profile.path}/guest-storage/${pin.id}.json") { return .None }
+                catalog.rows.push(LocalGuest { pin, storage: uuid.clone(), enabled: false, pending: true })
+            }
+            if local_store(catalog.rows) != legacy {
+                if !web_path_installations(obj,catalog.rows) { return .None }
+                for row in mut catalog.rows {
+                    if !package_state(config,row.pin.id,false) ||
+                        !local_absent("${config.profile.path}/guest-storage/${row.pin.id}.json.pending") { return .None }
+                    row.pending = false
+                }
+            }
+        }
+        catalog.seal = local_hash(local_store(catalog.rows))
+        let file = import_combined(catalog,config,dir,mode,raw,lease)?
+        if !guest_policy(config) || !guest_current(dir,config) { return .None }
+        // Opening an unrelated project must not bind an unused profile to
+        // the first root. Commit an empty import only with its first edit.
+        if catalog.rows.is_empty() && (ordinary ||
+            (guest_web_waits(dir,config) == .Some("") && result_raw(dir,"pr-watch.json") == .Some(""))) {
+            catalog.initial = file_text(file)
+        } else {
+            // Built-in changes can edit the web store after migration.
+            // Check the import input only until the first checkpoint.
+            if result_raw(dir,"extensions.json") != .Some(legacy.clone()) { return .None }
+            publishing = true
+            if !guest_write(dir,config,raw,file_text(file)) { return .None }
+        }
+    } else if ordinary {
+        if !guest_restore(mut catalog,config,dir,raw,lease) { return .None }
+    } else {
+        let file = combined(raw,config,lease)?
+        catalog.seal = local_hash(file.registry)
+        if !local_decode(mut catalog,file.registry) || !guest_current(dir,config) ||
+            result_raw(dir,COMBINED) != .Some(raw.clone()) { return .None }
+    }
+    dir.mkdir_at_bytes(std.bytes.of_str("guest-data"),0o700) catch {
+        std.os.Errno { code } => { if code != std.os.EEXIST { return .None } }
+    }
+    if private_directory("${config.profile.path}/guest-data").path.is_empty() { return .None }
+    .Some(move catalog)
+}

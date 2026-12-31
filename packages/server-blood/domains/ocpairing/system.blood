@@ -1,0 +1,116 @@
+namespace ocpairing
+
+priv fn random(n: u64) -> Vec<u8> needs { Native } {
+    let b = std.bytes.Bytes.zeroed(n)
+    Native.random(mut b.slice_mut(0, n))
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn digest(text: str) -> str needs { Native } fails { Error } {
+    let b = std.bytes.Bytes.zeroed(32)
+    if Native.hash(mut b.slice_mut(0, 32), text) != 0 { fail .Io }
+    std.enc.hex_str(b.view_of())
+}
+
+priv fn matches(stored: str, hash: str) -> bool needs { Native } {
+    stored.len() == 64 && hash.len() == 64 && Native.compare(stored, hash) == 0
+}
+
+priv const LOCK: str = ".remote-clients.lock"
+
+// The profile directory and the lock over both stores.
+pub linear struct Stores {
+    dir: std.os.DirFd,
+    lock: std.os.Fd,
+}
+
+pub fn Stores.close_quiet(move held: Stores) needs { std.os.Libc } {
+    let Stores { dir, lock } = move held
+    ocdirlock.release(move lock)
+    dir.close_quiet()
+}
+
+priv fn opened(profile: str) -> std.os.DirFd needs { std.os.Libc, Native } fails { Error, std.os.Errno } {
+    if !ocdirlock.absolute(profile) { fail .Io }
+    let fd = std.os.open(profile, std.os.o_directory() | std.os.o_nofollow() | std.os.O_CLOEXEC, 0)?
+    errdefer std.os.close_quiet(move fd)
+    let st = fd.fstat()?
+    if !ocdirlock.owned(fd.borrow(), st, 0o022) { fail .Io }
+    std.os.DirFd.from_raw(std.os.into_raw(move fd))
+}
+
+priv fn locked(profile: str) -> Stores needs { std.os.Libc, Native } fails { Error, std.os.Errno } {
+    if Native.init() < 0 { fail .Io }
+    let dir = opened(profile)?
+    errdefer dir.close_quiet()
+    // The server checks keys on its event loop, and dispatch holds the lock of
+    // the profile itself while it waits for OpenCode. The file is never
+    // replaced or removed, so LOCK_EX on it covers both stores.
+    let flags = std.os.O_RDWR | std.os.O_CREAT | std.os.O_CLOEXEC | std.os.O_NONBLOCK | std.os.o_nofollow()
+    let lock = dir.open_at_bytes(std.bytes.of_str(LOCK), flags, 0o600)?
+    errdefer ocdirlock.release(move lock)
+    ocdirlock.turn(dir, LOCK, lock, true) ?? fail .Io
+    Stores { dir, lock }
+}
+
+priv const LIMIT: u64 = 16777216
+priv const PAIRS: str = "client-pairing-sessions.json"
+priv const CLIENTS: str = "remote-clients.json"
+
+priv fn load(held: Stores, name: str) -> Vec<Map<str, std.json.Value>> needs { std.os.Libc, Native } fails { Error, std.os.Errno } {
+    let flags = std.os.o_nofollow() | std.os.O_CLOEXEC | std.os.O_NONBLOCK
+    let fd = held.dir.open_at_bytes(std.bytes.of_str(name), flags, 0) catch {
+        std.os.Errno { code } => {
+            if code == std.os.ENOENT { return [] }
+            fail .Io
+        },
+    }
+    defer std.os.close_quiet(move fd)
+    let st = fd.fstat()?
+    let meta = std.sys.stat_meta(st)
+    if !ocdirlock.owned(fd.borrow(), st, 0o077) || meta.kind != .File || meta.len > LIMIT { fail .Io }
+    let b = std.bytes.Bytes.zeroed(meta.len)
+    let n: u64 = 0
+    while n < meta.len {
+        let chunk = fd.read(mut b.slice_mut(n, meta.len))?
+        if chunk == 0 { fail .Io }
+        n += chunk
+    }
+    let raw = b.to_str() catch { std.Malformed { .. } => fail .Corrupt }
+    let key = if name == PAIRS { "sessions" } else { "clients" }
+    let root: Map<str, std.json.Value> = std.json.decode(raw) catch { std.json.Bad { .. } => fail .Corrupt }
+    if (root.get("version") ?? .Null).as_u64() != .Some(1) { fail .Corrupt }
+    let entries = root.get(key) catch { NotFound { .. } => fail .Corrupt }
+    let rows: Vec<Map<str, std.json.Value>> = std.json.decode(std.json.encode(entries)) catch { std.json.Bad { .. } => fail .Corrupt }
+    let ids: Set<str> = Set.new()
+    for row in rows {
+        let id = text(row, "id")
+        if id.is_empty() || !ids.insert(id.clone()) { fail .Corrupt }
+    }
+    rows
+}
+
+priv fn save(held: Stores, name: str, rows: Vec<Map<str, std.json.Value>>) needs { std.os.Libc, Native } fails { Error, std.os.Errno } {
+    publish_rows(held.dir, name, rows)?
+}
+
+priv fn publish_rows(dir: std.os.DirFd, name: str, rows: Vec<Map<str, std.json.Value>>) needs { std.os.Libc, Native } fails { Error, std.os.Errno } {
+    let key = if name == PAIRS { "sessions" } else { "clients" }
+    let raw = "{\"version\":1,\"$key\":${std.json.encode(rows)}}"
+    if raw.len() > LIMIT { fail .Io }
+    let tmp = ".pairing-${std.enc.hex_str(random(12))}"
+    write_pairing_tmp(dir,tmp,raw)?
+    errdefer dir.unlink_at(tmp, 0) ?? ()
+    ocdirlock.rename_at(dir, tmp, dir, name)?
+    dir.sync() ?? fail .Io
+}
+
+priv fn write_pairing_tmp(dir:std.os.DirFd, tmp:str, raw:str)
+    needs { std.os.Libc } fails { Error, std.os.Errno } {
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC
+    let fd = dir.open_at_bytes(std.bytes.of_str(tmp), flags, 0o600)?
+    defer std.os.close_quiet(move fd)
+    errdefer dir.unlink_at(tmp, 0) ?? ()
+    std.os.write_all(fd, raw)?
+    std.os.sync(fd) ?? fail .Io
+}

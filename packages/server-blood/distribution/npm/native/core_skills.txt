@@ -1,0 +1,4 @@
+core.skillsWire core_skills_wire call
+core.skillsRemember core_skills_remember call
+core.skillsList core_skills_list call
+core.skillsCached core_skills_cached call

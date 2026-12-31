@@ -1,0 +1,84 @@
+namespace core
+
+pub fn account_permission_modes(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let modes = c.object()?
+    for i in 0..core.napi.js_len(c.env, rows)?.to_u64() {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        let id = c.get(row, "id")?
+        let mode = c.get(row, "permissionMode")?
+        if pair_empty(c, mode)? { mode = c.method(c.arg(1), "get", [id])? }
+        if core.napi.js_truthy(c.env, mode)? {
+            c.set(modes, c.text(id)?, c.call(c.arg(2), c.undefined(), [mode, c.arg(3)])?)?
+        }
+    }
+    modes
+}
+
+pub fn account_permission_snapshot(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    let sessions = c.object()?
+    let modes = c.arg(0)
+    let entries = c.method(core.napi.js_global(c.env, "Object")?, "entries", [modes])?
+    for i in 0..core.napi.js_len(c.env, entries)?.to_u64() {
+        let pair = core.napi.js_at(c.env, entries, i.to_u32())?
+        let enabled = !core.napi.js_is(c.env, core.napi.js_at(c.env, pair, 1)?, "ask")?
+        c.set(sessions, c.text(core.napi.js_at(c.env, pair, 0)?)?, c.boolean(enabled))?
+    }
+    c.set(result, "sessions", sessions)?
+    c.set(result, "modes", modes)?
+    if !account_missing(c, c.arg(1))? { c.set(result, "revision", c.arg(1))? }
+    result
+}
+
+pub fn account_permission_stored(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entries = c.arg(0)
+    let result = c.object()?
+    let modes = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    let rewrite = false
+    for i in 0..core.napi.js_len(c.env, entries)?.to_u64() {
+        let pair = core.napi.js_at(c.env, entries, i.to_u32())?
+        let raw = core.napi.js_at(c.env, pair, 1)?
+        if !(core.napi.js_type(c.env, raw)? is .Text) { rewrite = true }
+        let mode = c.call(c.arg(2), c.undefined(), [raw, c.arg(1)])?
+        if !pair_empty(c, mode)? { let _ = c.method(modes, "set", [core.napi.js_at(c.env, pair, 0)?, mode])? }
+    }
+    c.set(result, "modes", modes)?
+    c.set(result, "rewrite", c.boolean(rewrite))?
+    result
+}
+
+pub fn account_permission_patch(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let action = c.text(c.arg(0))?
+    let current = c.arg(1)
+    let mode = c.arg(2)
+    let same = core.napi.js_same(c.env, current, mode)?
+    let absent = pair_empty(c, current)?
+    if action == "set" && same { return c.null() }
+    if action == "inherit" && !absent { return c.null() }
+    let patch = c.object()?
+    if action == "drop" {
+        if absent || !same { return c.null() }
+        c.set(patch, "permissions", c.null())?
+    } else {
+        let permissions = c.object()?
+        c.set(permissions, "mode", if action == "move" && !absent { current } else { mode })?
+        c.set(patch, "permissions", permissions)?
+    }
+    patch
+}
+
+pub fn account_permission_observe(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = c.text(c.arg(0))?
+    let data = c.arg(1)
+    let id = c.get(data, "sessionID")?
+    if !core.napi.js_truthy(c.env, id)? { return c.null() }
+    if kind == "session.created" || kind == "session.forked" || kind == "session.metadata.updated" || kind == "session.deleted" { return id }
+    let permission = c.get(data, "id")?
+    if kind != "permission.asked" || !core.napi.js_truthy(c.env, permission)? { return c.null() }
+    let result = c.object()?
+    c.set(result, "permissionId", permission)?
+    c.set(result, "sessionId", id)?
+    c.set(result, "directory", if core.napi.js_is(c.env, c.arg(2), "global")? { c.null() } else { c.arg(2) })?
+    result
+}

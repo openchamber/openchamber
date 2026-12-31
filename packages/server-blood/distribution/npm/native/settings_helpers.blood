@@ -1,0 +1,122 @@
+namespace core
+
+pub fn settings_registry_keys(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let saved = settings_set(c)?
+    let secret: Vec<u64> = []
+    for key in c.cfg_keys(c.arg(0))? {
+        let field = settings_at(c, c.arg(0), key)?
+        if c.cflag(field, "secret")? { secret.push(key) }
+        if c.ct(c.get(field, "computed")?)? || c.ct(c.get(field, "local")?)? || c.cis(c.get(field, "owner")?, "desktop-shell")? { continue }
+        let _ = c.method(saved, "add", [key])?
+    }
+    c.co(["saved", "secret"], [saved, core.napi.js_list(c.env, secret)?])?
+}
+
+pub fn settings_helpers(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    let names = [
+        ("normalizePwaAppName", "settings.pwaName"), ("normalizePwaOrientation", "settings.pwaOrientation"),
+        ("normalizeMobileKeyboardMode", "settings.keyboardMode"), ("sanitizeSettingsUpdate", "settings.sanitize"),
+        ("mergePersistedSettings", "settings.merge"), ("formatSettingsResponse", "settings.response"),
+    ]
+    for (name, method) in names { c.set(out, name, c.closure(method, c.arg(0))?)? }
+    out
+}
+
+priv fn settings_name(c: Call, value: u64, fallback: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = settings_trim(c, value)?
+    if !c.ct(name)? { return fallback }
+    let words = c.method(name, "replace", [c.cre("\\s+", "g")?, c.string(" ")?])?
+    c.method(words, "slice", [c.number(0.0)?, c.number(64.0)?])?
+}
+
+priv fn settings_choice(c: Call, value: u64, choices: [str], fallback: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mode = settings_trim(c, value)?
+    if settings_one_of(c, mode, choices)? { mode } else { fallback }
+}
+
+priv fn settings_fallback(c: Call, value: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.cgiven(c.arg(1))? { c.arg(1) } else { c.string(value)? }
+}
+
+pub fn settings_pwa_name(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    settings_name(c, c.arg(0), settings_fallback(c, "")?)?
+}
+
+pub fn settings_pwa_orientation(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    settings_choice(c, c.arg(0), ["system", "portrait", "landscape"], settings_fallback(c, "system")?)?
+}
+
+pub fn settings_keyboard_mode(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    settings_choice(c, c.arg(0), ["native", "resize-content"], settings_fallback(c, "native")?)?
+}
+
+pub fn settings_sanitize(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    settings_clean(c, c.arg(0))?
+}
+
+pub fn settings_merge(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.receiver()
+    let current = c.arg(0)
+    let changes = c.arg(1)
+    let bookmarks = c.get(changes, "securityScopedBookmarks")?
+    if !core.napi.js_is_array(c.env, bookmarks)? { bookmarks = c.get(current, "securityScopedBookmarks")? }
+    let next = c.cfg_merge(c.ccopy(current)?, changes)?
+    c.set(next, "securityScopedBookmarks", settings_unique(c, c.citems(bookmarks)?)?)?
+    let _ = c.method(api, "removeMigratedAttachmentSettings", [next])?
+    let sections = c.get(changes, "sidebarSections")?
+    let stored = c.get(current, "sidebarSections")?
+    if core.napi.js_is_array(c.env, sections)? && core.napi.js_is_array(c.env, stored)? {
+        let known = c.method(api, "sanitizeSidebarSections", [stored])?
+        c.set(next, "sidebarSections", c.method(api, "keepOmittedBuiltinSections", [known, sections])?)?
+    }
+    let _ = c.method(api, "mergePersistedProjects", [current, next, changes, c.get(api, "sanitizeProjects")?, c.arg(2)])?
+    let _ = c.method(api, "keepOrderedSessionCostAmounts", [current, next])?
+    next
+}
+
+priv fn settings_or(c: Call, doc: u64, key: str, fallback: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.get(doc, key)?
+    if ctl_nil(c, value)? { fallback } else { value }
+}
+
+priv fn settings_desktop(c: Call, out: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let env = c.get(c.cg("process")?, "env")?
+    if !c.cis(c.get(env, "OPENCHAMBER_RUNTIME")?, "desktop")? { return }
+    c.set(out, "desktopLanAccessActive", c.boolean(c.cis(c.get(env, "OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE")?, "true")?))?
+    let reason = c.get(env, "OPENCHAMBER_DESKTOP_LAN_ACCESS_BLOCKED_REASON")?
+    let known = settings_one_of(c, reason, ["missing-password", "enterprise-mode"])?
+    c.set(out, "desktopLanAccessBlockedReason", if known { reason } else { c.null() })?
+}
+
+pub fn settings_response(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.receiver()
+    let doc = c.arg(0)
+    let clean = settings_clean(c, doc)?
+    for key in c.citems(c.get(api, "secret")?)? { c.cdelete(clean, c.text(key)?)? }
+    let bookmarks = c.method(api, "normalizeStringArray", [c.get(doc, "securityScopedBookmarks")?])?
+    let allowed = c.method(api, "withAgentPolicy", [clean])?
+    let out = c.ccopy(c.method(api, "withProjectMembership", [allowed, doc])?)?
+    for (flag, key) in [("hasManagedRemoteTunnelToken", "managedRemoteTunnelToken"), ("hasDesktopUiPassword", "desktopUiPassword")] {
+        c.set(out, flag, c.boolean(c.ct(settings_trim(c, c.get(doc, key)?)?)?))?
+    }
+    for key in ["agentMemoryFeatureAvailable", "agentWorkflowFeatureAvailable"] { c.set(out, key, c.boolean(true))? }
+    c.set(out, "overviewFeatureAvailable", c.method(api, "isOverviewFeatureAvailable", [])?)?
+    c.set(out, "routingFeatureAvailable", c.boolean(true))?
+    let name = settings_name(c, c.get(doc, "pwaAppName")?, c.string("")?)?
+    if c.ct(name)? { c.set(out, "pwaAppName", name)? }
+    c.set(out, "pwaOrientation", settings_choice(c, c.get(doc, "pwaOrientation")?, ["system", "portrait", "landscape"], c.string("system")?)?)?
+    c.set(out, "mobileKeyboardMode", settings_choice(c, c.get(doc, "mobileKeyboardMode")?, ["native", "resize-content"], c.string("native")?)?)?
+    c.set(out, "inputHistoryScope", settings_or(c, clean, "inputHistoryScope", c.get(api, "inputHistoryScope")?)?)?
+    c.set(out, "inputHistoryLimit", settings_or(c, clean, "inputHistoryLimit", c.get(api, "inputHistoryLimit")?)?)?
+    let searchable = !core.napi.js_same(c.env, c.get(clean, "messageSearchEnabled")?, c.boolean(false))?
+    c.set(out, "messageSearchEnabled", c.boolean(searchable))?
+    c.set(out, "suppressMobilePushWhileDesktopActive", settings_or(c, clean, "suppressMobilePushWhileDesktopActive", c.boolean(false))?)?
+    let _ = c.cfg_merge(out, c.method(api, "sessionWorkResponseFields", [clean])?)?
+    c.set(out, "securityScopedBookmarks", bookmarks)?
+    c.set(out, "pinnedDirectories", c.method(api, "normalizeStringArray", [c.get(doc, "pinnedDirectories")?])?)?
+    settings_desktop(c, out)?
+    c.set(out, "showReasoningTraces", settings_or(c, clean, "showReasoningTraces", c.boolean(false))?)?
+    c.set(out, "collapsibleThinkingBlocks", settings_or(c, clean, "collapsibleThinkingBlocks", c.boolean(true))?)?
+    out
+}

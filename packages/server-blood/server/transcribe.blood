@@ -1,0 +1,76 @@
+namespace server
+
+// The host supplies a trusted local model selection and a fresh generation.
+// Only the socket owner mutates this state. Workers receive owned segments.
+priv struct AsrSession {
+    model: str,
+    language: str,
+    generation: u64,
+    max_samples: u64,
+    next_seq: u64 = 0,
+    next_segment: u64 = 0,
+    pending: Option<u64> = .None,
+    pcm: Vec<u8> = [],
+    audible: bool = false,
+}
+
+priv struct AsrSegment {
+    generation: u64,
+    segment: u64,
+    pcm: Vec<u8>,
+}
+
+priv enum AsrCommit { Closed, Busy, Invalid, Silence, Decode(AsrSegment) }
+
+priv fn asr_open(model: str, language: str, rate: u64, channels: u64, generation: u64, max_samples: u64) -> Option<AsrSession> {
+    if rate != 16000 || channels != 1 || generation == 0 || max_samples == 0 ||
+        max_samples > 2147483647 || model.is_empty() || model.contains("\0") || language.contains("\0") {
+        return .None
+    }
+    .Some(AsrSession {
+        model: model.clone(), language: language.clone(), generation, max_samples,
+    })
+}
+
+// The host reorders and deduplicates before append. A refusal never advances ACK.
+priv fn asr_append(mut s: AsrSession, seq: u64, pcm: [u8]) -> bool {
+    if s.generation == 0 || seq != s.next_seq || seq > 2147483647 ||
+        pcm.len() == 0 || pcm.len() % 2 != 0 || pcm.len() > s.max_samples * 2 - s.pcm.len() {
+        return false
+    }
+    for byte in pcm {
+        if byte != 0 { s.audible = true }
+        s.pcm.push(byte)
+    }
+    s.next_seq += 1
+    true
+}
+
+// One outstanding decode per session. Busy retains the next buffer for retry.
+priv fn asr_commit(mut s: AsrSession, segment: u64) -> AsrCommit {
+    if s.generation == 0 { return .Closed }
+    if s.pending.is_some() { return .Busy }
+    if segment != s.next_segment || s.pcm.is_empty() { return .Invalid }
+    s.next_segment += 1
+    let pcm = std.mem.take(mut s.pcm)
+    if !s.audible { return .Silence }
+    s.audible = false
+    s.pending = .Some(segment)
+    .Decode(AsrSegment { generation: s.generation, segment, pcm: move pcm })
+}
+
+priv fn asr_complete(mut s: AsrSession, generation: u64, segment: u64) -> bool {
+    if generation == 0 || generation != s.generation { return false }
+    let .Some(expected) = s.pending else { return false }
+    if expected != segment { return false }
+    s.pending = .None
+    true
+}
+
+// Invalidate before signalling the worker. It owns any in-flight PCM until return.
+priv fn asr_cancel(mut s: AsrSession) {
+    s.generation = 0
+    s.pending = .None
+    s.pcm = []
+    s.audible = false
+}

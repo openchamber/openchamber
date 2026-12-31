@@ -1,0 +1,32 @@
+namespace oclead
+
+// Original SEND delivery, before WATCH batching. The host holds the verified
+// relationship through both writes and persists the SEND post before entry.
+pub fn report(db: ocorchestrator.Db, watch: ocorchestrator.Db, ctx: ocwatch.Context, post: ocdispatch.Post, wake: bool, io: Request -> Reply) -> ocwatch.Admission needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if ctx.lead != .Some(true) || ctx.owner != post.parent || ctx.owner == "" || post.child == "" || post.message == "" { fail .Cancelled }
+    let message = std.json.Value.parse(post.json) ?? fail .Invalid
+    let meta = field(message,"metadata")
+    if text(message,"id") != post.message || text(meta,"sessionID") != post.child || text(meta,"state") == "" || field(message,"text").as_str().is_none() { fail .Invalid }
+    let owner = get(io,"session",ctx.owner)
+    if owner.status != 200 || text(owner.body,"id") != ctx.owner || !marked(owner.body) { fail .Cancelled }
+    let record = std.json.object()
+    record.push("id",.Str(post.message.clone()))
+    record.push("sessionId",.Str(post.child.clone()))
+    record.push("at",number(ctx.now))
+    record.push("source",.Str("session"))
+    record.push("state",if text(meta,"status") == "" { field(meta,"state") } else { field(meta,"status") })
+    for key in ["title","assignment","wait"] { if has(meta,key) { record.push(key,field(meta,key)) } }
+    let origin = field(meta,"origin")
+    if has(origin,"id") { record.push("machineId",field(origin,"id")) }
+    if has(origin,"name") { record.push("machine",field(origin,"name")) }
+    let body = text(message,"text")
+    let end = "\n</openchamber-session>"
+    if body.starts_with("<openchamber-session ") && body.ends_with(end) {
+        let start = body.find(">\n") ?? fail .Invalid
+        if start + 2 <= body.len() - end.len() { body = body[start + 2..body.len() - end.len()].clone() }
+    }
+    record.push("text",.Str(body))
+    db.run("INSERT OR IGNORE INTO lead_facts(owner,id,body) VALUES(?,?,?)",[.Text(ctx.owner.clone()),.Text(post.message.clone()),.Text(record.finish().encode())])?
+    if db.scalar("SELECT changes()")? == 1 { event(io,ctx.owner,"overview") }
+    ocwatch.accept(watch,ctx,post,wake)?
+}

@@ -1,0 +1,18 @@
+namespace server
+
+test "a local page cannot withdraw a live link or erase an answer when dismissing expired recipients" {
+    let group = std.json.Value.parse(r#"{"expectAnswer":true,"expiresAt":100,"recipients":[{"recipientId":"a","status":"open","shareId":"share","url":"https://example.invalid","linkKey":"fragment"},{"recipientId":"b","status":"answered","answer":{"summary":"done"}},{"recipientId":"c","status":"expired"}]}"#)?
+    assert page_cancel(group,"a",false).is_err()
+    assert page_cancel(group,"a",true).is_err()
+    assert page_cancel(group,"b",false).is_err()
+    assert sent_view(group,"waiting",101).get("recipients")?.len() == 2
+    assert sent_view(group,"waiting",604800100).get("recipients")?.len() == 1
+    let .Ok(updated) = page_cancel(group,"c",true) else { assert false; return }
+    let waiting = sent_view(updated,"waiting",101).get("recipients")?
+    assert waiting.len() == 1 && field_text(waiting.at(0)?,"recipientId") == "a"
+    let sent = sent_view(updated,"sent",101).encode()
+    assert !sent.contains("fragment") && !sent.contains("done")
+    let details = sent_view(updated,"detail",101).get("recipients")?
+    assert field_text(details.at(1)?,"answerSummary") == "done"
+    assert field_text(details.at(0)?,"link") == "https://example.invalid#fragment"
+}

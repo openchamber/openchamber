@@ -1,0 +1,17 @@
+namespace server
+
+test "a live main process retains its parked questions" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-pause-owner")?
+        defer tmp.close_quiet()
+        let dir = std.os.DirFd.open_dir(tmp.path())?
+        defer dir.close_quiet()
+        let pid = std.sys.Process.pid()
+        assert !pause_unowned(dir,std.json.Value.parse("{\"ownerPid\":$pid}")?)
+        assert !pause_unowned(dir,std.json.Value.parse(r#"{"ownerPid":0}"#)?)
+        assert !pause_unowned(dir,std.json.Value.parse(r#"{"ownerStartedAt":"orphan"}"#)?)
+        if std.os.target() is .Linux {
+            assert pause_unowned(dir,std.json.Value.parse(r#"{"ownerPid":2147483647}"#)?)
+        }
+    }
+}

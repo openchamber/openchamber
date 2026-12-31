@@ -1,0 +1,36 @@
+namespace ocflow
+
+// The wait reservation is private. A replay uses the same journal path
+// even if the server stopped between committing the run and retiring the wait.
+pub fn event_id(directory: str, name: str, index: u64, reservation: str) -> str {
+    let digest = std.enc.hex_32(std.crypto.sha256("event\0$directory\0$name\0$index\0$reservation"))
+    "wf_${digest[0..32]}"
+}
+
+priv fn event_record(r: Run, trigger: std.json.Value, payload: std.json.Value) -> bool {
+    let index = field(trigger,"index").as_u64() ?? return false
+    r.name == r.saved && r.attempt == 1 && occurrence_state(r) &&
+        only(trigger,["kind","index","key"]) && index < 10 &&
+        text(trigger,"key") == hash("${r.directory}\0${r.saved}") &&
+        text(payload,"kind") == "event" && text(payload,"source") != "" &&
+        field(payload,"args").is_object() && text(payload,"description") != ""
+}
+
+priv fn event_access(r: Run, s: Scope, op: str) -> bool {
+    if !s.trusted || s.fresh != r.id || s.worker || s.lead ||
+        s.source != r.script || s.saved_name != r.saved || s.delivery_id != "" { return false }
+    if s.caller == "ui" { return op == "answer" || op == "detail" || op == "agent" || op == "stop" }
+    s.caller == "host" && s.enabled && s.policy &&
+        (op == "tick" || op == "reconnect" || op == "accepted" || op == "idle" || op == "rejected" || op == "retry" || op == "cancelled")
+}
+
+pub fn event_run(root: str, c: ClockRun, reservation: str, payload: std.json.Value, frame: Frame)
+    -> Reply needs { std.sys.Fs } {
+    let denied = error(403,"Invalid local workflow event")
+    if reservation == "" || text(payload,"kind") != "event" || text(payload,"source") == "" ||
+        text(payload,"source") != text(c.rule,"event") || text(payload,"outcome") == "ended" ||
+        !field(payload,"args").is_object() || field(payload,"args") != field(c.rule,"args") ||
+        text(payload,"description") == "" { return denied }
+    let id = event_id(c.directory,c.name,c.index,reservation)
+    local_occurrence(root,c,id,"event","{\"trigger\":${payload.encode()}}",frame)
+}

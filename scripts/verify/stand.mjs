@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from "node:child_process"
+import { randomBytes } from "node:crypto"
 import { copyFileSync, createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
@@ -7,6 +8,7 @@ import { isDeepStrictEqual } from "node:util"
 import { finished } from "node:stream/promises"
 
 import { reservePort, wait } from "../perf/cdp.mjs"
+import { useBlood } from "../workspace-runtime.mjs"
 import { DESIGN_PROJECT_FILES } from "../perf/fixture-conversations.mjs"
 import { writeFixtureCommands } from "../perf/shell-command.mjs"
 import { fixtureProviderConfig } from "../perf/fixture-provider.mjs"
@@ -16,8 +18,7 @@ import { bundledOpenCodeServerEnv, devOpenCodeEnv } from "../lib/bundled-opencod
 import { prioritizeWindowsProcess } from "./windows-priority.mjs"
 import { guardEnv, guardedCommand, openCodeArmed } from "./guard.mjs"
 import { fetchRipgrep, installRipgrep } from "./ripgrep.mjs"
-import { createStandProcesses, reapStaleStands } from "./processes.mjs"
-import { serviceLaunch, usesServerService } from "./service-stand.mjs"
+import { bloodStandParent, createStandProcesses, reapStaleStands } from "./processes.mjs"
 
 export const DEFAULT_MODEL = "perf/stream-20000cps"
 const PROJECT_LABEL = "relay-desk"
@@ -43,11 +44,20 @@ const BASE_ENV_KEYS = ["PATH", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "TE
 const baseEnv = () => Object.fromEntries(BASE_ENV_KEYS.filter((key) => process.env[key] !== undefined).map((key) => [key, process.env[key]]))
 
 const TOOLS_DIR = join(REPO_ROOT, "tmp/verify-tools")
+const bloodRoot = process.env.OPENCHAMBER_HMR_BLOOD || process.env.OPENCHAMBER_DESKTOP_BLOOD_ROOT
+export const blood = useBlood || Boolean(process.env.OPENCHAMBER_HMR_BLOOD)
 
 /** Downloads what a stand needs, while there is a network. */
 export const prepareStandTools = async () => {
+  if (blood) {
+    if (!bloodRoot || !["bin/openchamber-server", "libexec/opencode-server/serve.mjs", "dist/index.html"].every(file => existsSync(join(bloodRoot, file)))) {
+      throw new Error("Set OPENCHAMBER_HMR_BLOOD to a complete unpacked Blood package with UI and bundled OpenCode")
+    }
+    if (realpathSync(bloodRoot).startsWith("/tmp/")) throw new Error("Extract the Blood package under a private directory outside /tmp so the server can trust its UI")
+  } else {
+    devOpenCodeEnv(process.env, () => bundledOpenCodeServerEnv(REPO_ROOT))
+  }
   await fetchRipgrep(TOOLS_DIR)
-  devOpenCodeEnv(process.env, () => bundledOpenCodeServerEnv(REPO_ROOT))
 }
 
 const standEnv = (info) => {
@@ -64,7 +74,6 @@ const standEnv = (info) => {
     OPENCHAMBER_DATA_DIR: info.data,
     OPENCHAMBER_SKIP_ONBOARDING: process.env.OPENCHAMBER_SKIP_ONBOARDING ?? "1",
     OPENCODE_DISABLE_MODELS_FETCH: "1",
-    OPENCODE_CONFIG_CONTENT: JSON.stringify(opencodeConfig(info.fixturePort, info.deadPort)),
     ...guardEnv(info.guardLog),
   }
   if (process.platform === "win32") {
@@ -75,7 +84,10 @@ const standEnv = (info) => {
     env.TEMP = env.TMPDIR
   }
   // A CLI the caller names, else the pinned OpenCode of this checkout, the one the desktop app bundles.
-  Object.assign(env, devOpenCodeEnv(process.env, () => bundledOpenCodeServerEnv(REPO_ROOT)))
+  if (!info.bloodRoot) {
+    env.OPENCODE_CONFIG_CONTENT = JSON.stringify(opencodeConfig(info.fixturePort, info.deadPort))
+    Object.assign(env, devOpenCodeEnv(process.env, () => bundledOpenCodeServerEnv(REPO_ROOT)))
+  }
   return env
 }
 
@@ -87,13 +99,13 @@ export const parseStandSessions = (body) => {
   return listed.map((record) => ({ id: record.id, directory: record.location?.directory ?? record.directory }))
 }
 
-export const readStandSessions = async (apiUrl) => {
+export const readStandSessions = async (apiUrl, request = fetch) => {
   const sessions = []
   const seen = new Set()
   const signal = AbortSignal.timeout(120_000)
   let cursor
   while (true) {
-    const response = await fetch(`${apiUrl}/api/session?limit=1000${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, { signal })
+    const response = await request(`${apiUrl}/api/session?limit=1000${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, { signal })
     if (!response.ok) throw new Error(`Reading the stand's sessions answered ${response.status}; nothing was reset`)
     const body = await response.json()
     const page = parseStandSessions(body)
@@ -106,8 +118,12 @@ export const readStandSessions = async (apiUrl) => {
   }
 }
 
-const assertIsolated = async (apiUrl) => {
-  const response = await fetch(`${apiUrl}/api/session?directory=${encodeURIComponent(REPO_ROOT)}`).catch(() => null)
+const assertIsolated = async (apiUrl, request = fetch) => {
+  // Blood cannot open the real checkout from the fixture project. Check
+  // the entire fresh account before creating the first session.
+  const query = blood ? "" : `?directory=${encodeURIComponent(REPO_ROOT)}`
+  const response = await request(`${apiUrl}/api/session${query}`).catch(() => null)
+  if (blood && response && !response.ok && response.status < 500) throw new Error(`Stand session list answered ${response.status}`)
   const listed = response?.ok ? listedSessions(await response.json()) : null
   if (!Array.isArray(listed)) return false
   if (listed.length > 0) throw new Error(`The server on ${apiUrl} lists sessions of the real checkout, so it is not an isolated stand. Stopping.`)
@@ -163,13 +179,13 @@ const emptyOpenCodeFolder = (project) => {
  * the server, whose queue also holds a save the last page sent as it closed;
  * removing the file under it would let that save bring the drafts back.
  */
-export const deleteSavedDrafts = async (apiUrl) => {
-  const listed = await fetch(`${apiUrl}/api/session-drafts`)
+export const deleteSavedDrafts = async (apiUrl, request = fetch) => {
+  const listed = await request(`${apiUrl}/api/session-drafts`)
   if (!listed.ok) throw new Error(`Reading the stand's saved drafts answered ${listed.status}`)
   const { drafts } = await listed.json()
   if (!Array.isArray(drafts)) throw new Error("The stand's saved drafts are invalid")
   for (const draft of drafts) {
-    const response = await fetch(`${apiUrl}/api/session-drafts/${encodeURIComponent(draft.id)}`, { method: "DELETE" })
+    const response = await request(`${apiUrl}/api/session-drafts/${encodeURIComponent(draft.id)}`, { method: "DELETE" })
     if (!response.ok && response.status !== 404) throw new Error(`Deleting saved draft ${draft.id} answered ${response.status}`)
   }
 }
@@ -222,7 +238,7 @@ const writeProject = (project) => {
 }
 
 const writeSettings = (dataDir, home, project) => {
-  mkdirSync(dataDir, { recursive: true })
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 })
   const id = `path_${Buffer.from(project).toString("base64url")}`
   const at = Date.parse("2026-01-05T10:00:00Z")
   writeFileSync(join(dataDir, "settings.json"), JSON.stringify({
@@ -240,7 +256,9 @@ const writeSettings = (dataDir, home, project) => {
 // request. A scenario that changed a setting and failed before changing it
 // back must not hand it to the next one, so the reset drops the profile and
 // keeps the stand's own model.
-export const PROFILE_KEYS = Object.entries(JSON.parse(readFileSync(join(REPO_ROOT, "packages/web/server/lib/settings/settings-registry.json"), "utf8")).fields)
+// This snapshot is generated from the same UI registry in both checkouts.
+const registry = "packages/vscode/src/settings-registry.json"
+export const PROFILE_KEYS = Object.entries(JSON.parse(readFileSync(join(REPO_ROOT, registry), "utf8")).fields)
   .filter(([, field]) => field.scope === "profile")
   .map(([key]) => key)
 
@@ -287,11 +305,11 @@ const holdsReset = (dataDir, baseline) => {
 // folder watcher waits for two equal readings a second apart, then reconciles.
 // Saving the profile the drop wrote is the first save that goes through, so
 // the scenario's own settings steps and the page's saves land after it.
-const saveWhenTakenIn = async (apiUrl) => {
+const saveWhenTakenIn = async (apiUrl, request) => {
   const deadline = Date.now() + 15_000
   let status
   do {
-    status = await fetch(`${apiUrl}/api/config/settings`, {
+    status = await request(`${apiUrl}/api/config/settings`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ defaultModel: DEFAULT_MODEL }),
@@ -315,11 +333,11 @@ const readProfile = (dataDir) => {
 // page began can still land after it. The server queues saves, so the reset's
 // own save finishes after any save begun before it; the files are checked
 // after that save, and the drop repeats until they hold it.
-const resetProfile = async (dataDir, apiUrl, baselineFile) => {
+const resetProfile = async (dataDir, apiUrl, baselineFile, request) => {
   const baseline = JSON.parse(readFileSync(baselineFile, "utf8"))
   for (let attempt = 0; attempt < 6; attempt += 1) {
     if (!holdsReset(dataDir, baseline)) await dropProfile(dataDir, baseline)
-    await saveWhenTakenIn(apiUrl)
+    await saveWhenTakenIn(apiUrl, request)
     if (holdsReset(dataDir, baseline)) return
   }
   throw new Error(`The profile settings in ${dataDir} kept changing during the reset`)
@@ -375,8 +393,11 @@ const waitUntil = async (check, timeoutMs, what, child, logFile) => {
 }
 
 export const startStand = async ({ log, logsDir, onStop, vitePlugin, snapshot }) => {
+  const service = process.env.OPENCHAMBER_VERIFY_SERVICE === "1" ? await import("./service-stand.mjs") : null
   await reapStaleStands({ checkout: REPO_ROOT, log })
-  const root = realpathSync(mkdtempSync(join(process.platform === "darwin" ? "/private/tmp" : tmpdir(), "oc-verify-"))).replaceAll("\\", "/")
+  const parent = blood ? bloodStandParent : process.platform === "darwin" ? "/private/tmp" : tmpdir()
+  if (blood) mkdirSync(parent, { recursive: true, mode: 0o700 })
+  const root = realpathSync(mkdtempSync(join(parent, "oc-verify-"))).replaceAll("\\", "/")
   const dirs = {
     root,
     home: join(root, "home"),
@@ -386,6 +407,7 @@ export const startStand = async ({ log, logsDir, onStop, vitePlugin, snapshot })
   }
   let fixture = null
   let api = null
+  let connection = null
   let ui = null
   let logStream = null
   let stopped = false
@@ -395,6 +417,7 @@ export const startStand = async ({ log, logsDir, onStop, vitePlugin, snapshot })
     stopped = true
     stopping ??= (async () => {
       const errors = []
+      connection?.detach()
       await processes?.stop().catch((error) => errors.push(error))
       await fixture?.stop().catch((error) => errors.push(error))
       if (logStream) {
@@ -422,14 +445,36 @@ export const startStand = async ({ log, logsDir, onStop, vitePlugin, snapshot })
   const projectId = writeSettings(dirs.data, dirs.home, dirs.project)
 
   const [fixturePort, deadPort, apiPort] = [await reservePort(), await reservePort(), await reservePort()]
-  const apiUrl = `http://localhost:${apiPort}`
+  const apiUrl = `http://${blood ? "127.0.0.1" : "localhost"}:${apiPort}`
   const serverLog = join(dirs.logs, "dev.log")
   const info = {
     ...dirs, projectId, apiUrl, apiPort, fixturePort, deadPort, serverLog,
+    bloodRoot: blood ? realpathSync(bloodRoot) : undefined,
     guardLog: join(dirs.logs, "guard.log"),
     initialCommit: gitIn(dirs.project, ["rev-parse", "HEAD"]).trim(),
     initialBranch: "main",
     initialGitConfig: readFileSync(join(dirs.project, ".git/config"), "utf8"),
+  }
+  const token = blood && service ? `oc_client_desktop_${randomBytes(32).toString("base64url")}` : blood ? randomBytes(32).toString("hex") : null
+  const password = blood ? randomBytes(32).toString("hex") : null
+  let cookie
+  const login = async () => {
+    if (!blood) return
+    const response = await fetch(`${apiUrl}/auth/session`, {
+      method: "POST", headers: { origin: apiUrl, "sec-fetch-site": "same-origin", "content-type": "application/json" },
+      body: JSON.stringify({ password }), redirect: "error",
+    })
+    cookie = response.headers.getSetCookie().find(line => line.startsWith(`oc_ui_session_${apiPort}=`))?.split(";")[0]
+    if (!response.ok || !cookie) throw new Error(`Stand sign-in answered ${response.status}`)
+  }
+  const request = blood ? (url, options) => {
+    if (new URL(url).origin !== apiUrl) throw new Error("Expected the stand API")
+    return fetch(url, { ...options, redirect: "error", headers: { ...options?.headers, cookie, origin: apiUrl, "sec-fetch-site": "same-origin" } })
+  } : fetch
+  if (blood) {
+    const config = join(root, "xdg/opencode")
+    mkdirSync(config, { recursive: true })
+    writeFileSync(join(config, "opencode.json"), JSON.stringify(opencodeConfig(fixturePort, deadPort)))
   }
   await abortIfStopped()
   fixture = await startFixture({ port: fixturePort, logFile: join(dirs.logs, "fixture.log"), verifyControl: true, onSpawn: (child) => processes.track(child, { label: "fixture" }) })
@@ -438,65 +483,93 @@ export const startStand = async ({ log, logsDir, onStop, vitePlugin, snapshot })
   const bun = resolveBunExecutable()
   const launch = (args, cwd, extraEnv, executable = bun) => {
     const guarded = guardedCommand(executable, args)
-    const child = processes.launch(guarded.executable, guarded.args, { cwd, env: { ...standEnv(info), ...extraEnv }, label: args.includes("server/index.js") || args.includes("dev:server") || args.some((arg) => arg.endsWith("service.mjs")) ? "API" : "Vite" })
+    const child = processes.launch(guarded.executable, guarded.args, { cwd, env: { ...standEnv(info), ...extraEnv }, label: args.some((arg) => arg.endsWith("vite-stand.mjs")) ? "Vite" : "API" })
     child.stdout.pipe(logStream, { end: false })
     child.stderr.pipe(logStream, { end: false })
     return child
   }
   const webRoot = join(REPO_ROOT, "packages/web")
-  const launchApi = () => {
+  const launchApi = async () => {
     const env = { OPENCHAMBER_PORT: String(apiPort), OPENCHAMBER_RELAY_HOST: "off" }
-    if (usesServerService()) {
-      execFileSync(bun, [join(REPO_ROOT, "scripts/build-builtin-extensions.mjs")], { cwd: webRoot, env: standEnv(info), stdio: "ignore" })
-      const service = serviceLaunch({ info, baseEnv: standEnv(info) })
-      return launch(service.args, webRoot, { ...env, ...service.env }, service.executable)
+    if (service) {
+      if (!blood) execFileSync(bun, [join(REPO_ROOT, "scripts/build-builtin-extensions.mjs")], { cwd: webRoot, env: standEnv(info), stdio: "ignore" })
+      const command = service.serviceLaunch({ info, baseEnv: standEnv(info), password, bun })
+      const spawnService = () => launch(command.args, blood ? root : webRoot, { ...env, ...command.env }, command.executable)
+      if (!blood) return spawnService()
+      let child
+      connection = command.connect(() => {
+        if (child) throw new Error(`Electron service stopped before attach. See ${serverLog}`)
+        child = spawnService()
+        return child
+      })
+      const ready = await connection.connectOrStart({ bloodToken: token })
+      if (!child || ready.port !== apiPort) throw new Error("Unexpected Electron service on the stand")
+      return child
+    }
+    if (blood) {
+      return launch(["--port", String(apiPort)], root, {
+        ...env,
+        OPENCHAMBER_LOCAL_PERSISTENT: "1",
+        VERIFY_GUARD_LOG: info.guardLog,
+        OPENCHAMBER_LOCAL_DIRECTORY: info.project,
+        OPENCHAMBER_LOCAL_DIST: join(info.bloodRoot, "dist"),
+        OPENCHAMBER_LOCAL_TOKEN: token,
+        OPENCHAMBER_LOCAL_UI_PASSWORD: password,
+      }, join(info.bloodRoot, "bin/openchamber-server"))
     }
     if (process.platform !== "win32") return launch(["run", "dev:server"], webRoot, env)
     execFileSync(bun, [join(REPO_ROOT, "scripts/build-builtin-extensions.mjs")], { cwd: webRoot, env: standEnv(info), stdio: "ignore" })
     return launch(["server/index.js", "--port", String(apiPort)], webRoot, { ...env, OPENCHAMBER_ALLOW_DEV_ORIGINS: "1" })
   }
   const modelsListed = async () => {
-    const response = await fetch(`${apiUrl}/api/model?directory=${encodeURIComponent(dirs.project)}`).catch(() => null)
+    const response = await request(blood ? `${apiUrl}/api/model` : `${apiUrl}/api/model?directory=${encodeURIComponent(dirs.project)}`).catch(() => null)
+    if (blood && response && !response.ok && response.status < 500) throw new Error(`Stand model list answered ${response.status}`)
     if (!response?.ok) return false
     return JSON.stringify(await response.json()).includes("stream-20000cps")
   }
   const waitUntilGuarded = (since) => waitUntil(() => openCodeArmed(info.guardLog, since), 180_000, "OpenCode to load the network guard", api, serverLog)
   const launchedAt = Date.now()
-  api = launchApi()
+  api = await launchApi()
 
   {
     if (api.pid) prioritizeWindowsProcess(api.pid)
     log(`stand at ${root}: api ${apiPort}, fixture ${fixturePort}`)
     await waitUntil(() => portAnswers(`${apiUrl}/health`), 180_000, "the API", api, serverLog)
-    await waitUntil(() => assertIsolated(apiUrl), 120_000, "the session list", api, serverLog)
+    await login()
+    await waitUntil(() => assertIsolated(apiUrl, request), 120_000, "the session list", api, serverLog)
     await waitUntilGuarded(launchedAt)
     await abortIfStopped()
-    const preferredPort = await reservePort()
-    await abortIfStopped()
-    const uiReady = join(root, "vite-port")
-    const viteEnv = {
-      OPENCHAMBER_PORT: String(apiPort),
-      OPENCHAMBER_DISABLE_PWA_DEV: "1",
-      OPENCHAMBER_VITE_CACHE_DIR: join(root, "vite-cache"),
+    if (blood && !vitePlugin) {
+      Object.assign(info, { uiPort: apiPort, uiUrl: apiUrl })
+    } else {
+      const preferredPort = await reservePort()
+      await abortIfStopped()
+      const uiReady = join(root, "vite-port")
+      const viteEnv = {
+        OPENCHAMBER_PORT: String(apiPort),
+        OPENCHAMBER_DISABLE_PWA_DEV: "1",
+        OPENCHAMBER_VITE_CACHE_DIR: join(root, "vite-cache"),
+      }
+      if (blood) viteEnv.OPENCHAMBER_DEV_PROXY_ORIGINS = `http://localhost:${preferredPort}`
+      const viteArgs = [join(REPO_ROOT, "scripts/verify/vite-stand.mjs"), String(preferredPort), uiReady]
+      if (vitePlugin) viteArgs.push(vitePlugin)
+      if (process.platform === "darwin" && snapshot) {
+        const cold = restored?.copied === 0
+        viteArgs.unshift("--heap-growing-percent=20", ...(cold ? ["--max-semi-space-size=12", "--v8-pool-size=2"] : ["--max-semi-space-size=4"]))
+        if (cold) viteEnv.OPENCHAMBER_VERIFY_COLD_BABEL = "1"
+        viteEnv.GOMEMLIMIT = "768MiB"
+        viteEnv.GOMAXPROCS = "4"
+      }
+      ui = launch(viteArgs, join(REPO_ROOT, "packages/ui/browser"), viteEnv, process.execPath)
+      if (ui.pid) prioritizeWindowsProcess(ui.pid)
+      await waitUntil(() => existsSync(uiReady), 120_000, "Vite to bind its UI port", ui, serverLog)
+      const uiPort = Number(readFileSync(uiReady, "utf8"))
+      if (!Number.isInteger(uiPort) || uiPort < 1 || uiPort > 65535) throw new Error("Vite reported an invalid UI port")
+      const uiUrl = `http://localhost:${uiPort}`
+      Object.assign(info, { uiPort, uiUrl })
+      log(`stand UI at ${uiUrl} (Vite preferred ${preferredPort})`)
+      await waitUntil(() => portAnswers(`${uiUrl}/`), 120_000, "the UI", ui, serverLog)
     }
-    const viteArgs = [join(REPO_ROOT, "scripts/verify/vite-stand.mjs"), String(preferredPort), uiReady]
-    if (vitePlugin) viteArgs.push(vitePlugin)
-    if (process.platform === "darwin" && snapshot) {
-      const cold = restored?.copied === 0
-      viteArgs.unshift("--heap-growing-percent=20", ...(cold ? ["--max-semi-space-size=12", "--v8-pool-size=2"] : ["--max-semi-space-size=4"]))
-      if (cold) viteEnv.OPENCHAMBER_VERIFY_COLD_BABEL = "1"
-      viteEnv.GOMEMLIMIT = "768MiB"
-      viteEnv.GOMAXPROCS = "4"
-    }
-    ui = launch(viteArgs, webRoot, viteEnv, process.execPath)
-    if (ui.pid) prioritizeWindowsProcess(ui.pid)
-    await waitUntil(() => existsSync(uiReady), 120_000, "Vite to bind its UI port", ui, serverLog)
-    const uiPort = Number(readFileSync(uiReady, "utf8"))
-    if (!Number.isInteger(uiPort) || uiPort < 1 || uiPort > 65535) throw new Error("Vite reported an invalid UI port")
-    const uiUrl = `http://localhost:${uiPort}`
-    Object.assign(info, { uiPort, uiUrl })
-    log(`stand UI at ${uiUrl} (Vite preferred ${preferredPort})`)
-    await waitUntil(() => portAnswers(`${uiUrl}/`), 120_000, "the UI", ui, serverLog)
     await waitUntil(modelsListed, 120_000, "OpenCode to list the fixture models", api, serverLog)
     // A scenario can change a setting the server keeps (Don't ask again on a
     // move); the reset puts this copy back so the next one starts the same.
@@ -509,24 +582,30 @@ export const startStand = async ({ log, logsDir, onStop, vitePlugin, snapshot })
   let apiDown = false
   const stopApi = async () => {
     apiDown = true
+    connection?.detach()
     await processes.stopTree(api)
     await waitUntil(async () => !await portAnswers(`${apiUrl}/health`), 30_000, "the API to stop", null, serverLog)
   }
   const startApi = async () => {
     const restartedAt = Date.now()
-    api = launchApi()
+    api = await launchApi()
     if (api.pid) prioritizeWindowsProcess(api.pid)
     await waitUntil(() => portAnswers(`${apiUrl}/health`), 180_000, "the API", api, serverLog)
+    await login()
     await waitUntilGuarded(restartedAt)
     await waitUntil(modelsListed, 120_000, "OpenCode to list the fixture models", api, serverLog)
     apiDown = false
   }
-  const attached = attachStand(info)
+  const attached = attachStand(info, request, token)
+  const signIn = async (page) => {
+    const [name, value] = cookie.split("=")
+    await page.client.send("Network.setCookie", { name, value, url: info.uiUrl, httpOnly: true, sameSite: "Strict" })
+  }
   const reset = async () => {
     if (apiDown) await startApi()
     return attached.reset()
   }
-  return { ...attached, restored, reset, stop, stopApi, startApi, trackProcess: (child, profile) => processes.track(child, { label: "Chrome", group: false, profile }) }
+  return { ...attached, signIn: blood ? signIn : undefined, restored, reset, stop, stopApi, startApi, trackProcess: (child, profile) => processes.track(child, { label: "Chrome", group: false, profile }) }
   } catch (error) {
     await stop()
     throw error
@@ -541,15 +620,21 @@ export const attachKeptStand = async (info) => {
   return attachStand(info)
 }
 
-const attachStand = (info) => {
+const attachStand = (info, request = fetch, token) => {
   const env = standEnv(info)
+  if (token) env.OPENCHAMBER_LOCAL_TOKEN = token
+  const sessionCommand = (args) => {
+    const options = ["session", ...args, "--dir", info.project, "--port", String(info.apiPort), "--json"]
+    return info.bloodRoot ? guardedCommand(join(info.bloodRoot, "bin/openchamber"), options)
+      : guardedCommand(resolveBunExecutable(), [join(REPO_ROOT, "packages/web/bin/cli.js"), ...options])
+  }
   const insideStand = (directory) => {
     const path = String(directory).replaceAll("\\", "/")
     return path === info.root || path.startsWith(`${info.root}/`)
   }
   const cli = (args, timeoutMs = 120_000) => {
     try {
-      const guarded = guardedCommand(resolveBunExecutable(), [join(REPO_ROOT, "packages/web/bin/cli.js"), "session", ...args, "--dir", info.project, "--port", String(info.apiPort), "--json"])
+      const guarded = sessionCommand(args)
       return JSON.parse(execFileSync(guarded.executable, guarded.args, {
         encoding: "utf8",
         timeout: timeoutMs,
@@ -561,33 +646,42 @@ const attachStand = (info) => {
     }
   }
   const cliInBackground = (args) => {
-    const guarded = guardedCommand(resolveBunExecutable(), [join(REPO_ROOT, "packages/web/bin/cli.js"), "session", ...args, "--dir", info.project, "--port", String(info.apiPort), "--json"])
+    const guarded = sessionCommand(args)
     const child = spawn(guarded.executable, guarded.args, { env, stdio: "ignore" })
     const done = new Promise((resolveDone) => child.once("exit", resolveDone).once("error", resolveDone))
     return { done, stop: () => { if (child.exitCode === null) child.kill("SIGTERM") } }
   }
   // The raw global list includes archived and child sessions. Housekeeping
   // reads it directly: the CLI's 4 s control timeout is too short for a
-  // restarted server or a starved CI runner. Scenario actions still run
-  // through the CLI.
+  // restarted server or a starved CI runner.
   const reset = async () => {
-    const sessions = await readStandSessions(info.apiUrl)
+    const sessions = await readStandSessions(info.apiUrl, request)
     const foreign = sessions.filter((session) => !insideStand(session.directory))
     if (foreign.length) throw new Error(`The server on ${info.apiUrl} holds sessions outside ${info.root} (${foreign[0].directory}); it is not this stand, so nothing was deleted.`)
     for (const session of sessions) {
-      const response = await fetch(`${info.apiUrl}/api/session/${encodeURIComponent(session.id)}?directory=${encodeURIComponent(session.directory)}`, { method: "DELETE" })
+      if (info.bloodRoot) {
+        const post = (path, body) => request(`${info.apiUrl}/api/openchamber/sessions/${path}`, {
+          method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, directory: session.directory }),
+        })
+        const archived = await post("archive", { ids: [session.id], archivedAt: Date.now() })
+        if (!archived.ok) throw new Error(`Archiving session ${session.id} answered ${archived.status}`)
+        const removed = await post(`${encodeURIComponent(session.id)}/delete-if-archived`, { archivedBefore: Date.now() + 1 })
+        if (!removed.ok || !["deleted", "missing"].includes((await removed.json()).outcome)) throw new Error(`Removing session ${session.id} failed (${removed.status})`)
+        continue
+      }
+      const response = await request(`${info.apiUrl}/api/session/${encodeURIComponent(session.id)}?directory=${encodeURIComponent(session.directory)}`, { method: "DELETE" })
       if (!response.ok && response.status !== 404) throw new Error(`Deleting session ${session.id} answered ${response.status}`)
     }
     const failure = resetProject(info)
     // Sidebar folders, which the server keeps for every window. The Detailed
     // rows switch a scenario may leave on is a profile setting, dropped below.
     rmSync(join(info.data, "sessions-directories.json"), { force: true })
-    await deleteSavedDrafts(info.apiUrl)
+    await deleteSavedDrafts(info.apiUrl, request)
     // The settings the server keeps go back to the baseline copy, the profile
     // to the stand's model alone.
-    await resetProfile(info.data, info.apiUrl, join(info.root, SETTINGS_BASELINE, SETTINGS_FILE))
+    await resetProfile(info.data, info.apiUrl, join(info.root, SETTINGS_BASELINE, SETTINGS_FILE), request)
     return { failure }
   }
   const outsideControl = async () => { throw new Error("server.stop and server.start need a stand this run started; they do not work with --attach") }
-  return { ...info, cli, cliInBackground, reset, describe: () => info, stop: async () => undefined, stopApi: outsideControl, startApi: outsideControl }
+  return { ...info, request, cli, cliInBackground, reset, describe: () => info, stop: async () => undefined, stopApi: outsideControl, startApi: outsideControl }
 }

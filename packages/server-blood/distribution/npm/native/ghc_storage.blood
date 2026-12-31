@@ -1,0 +1,228 @@
+namespace core
+
+priv fn gc_valid(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let s = gc_text(c, value)?
+    !s.is_empty() && s == s.trim() && !s.contains("\n") && !s.contains("\r") && !s.contains("\0")
+}
+
+priv fn gc_invalid(c: Call) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let err = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string("GitHub auth storage is invalid")?])?
+    c.set(err, "code", c.string("INVALID_GITHUB_AUTH")?)?
+    c.set(err, "cause", c.undefined())?
+    core.napi.js_throw(c.env, err)?
+}
+
+priv fn gc_key_check(c: Call, obj: u64, allowed: [str]) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in gc_keys(c, obj)? {
+        let name = c.text(key)?
+        let found = false
+        for k in allowed { if name == k { found = true } }
+        if !found { gc_invalid(c)? }
+    }
+}
+
+priv fn gc_copy(c: Call, target: u64, source: u64, fields: [str]) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for field in fields { c.set(target, field, c.get(source, field)?)? }
+}
+
+priv fn gc_user(c: Call, raw: u64, strict: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gc_record(c, raw)? || !gc_num_test(c, c.get(raw, "id")?, "isInteger")? || !gc_valid(c, c.get(raw, "login")?)? { gc_invalid(c)? }
+    if strict { gc_key_check(c, raw, ["id", "login", "avatarUrl", "name", "email"])? }
+    let user = c.object()?
+    gc_copy(c, user, raw, ["id", "login"])?
+    for k in ["avatarUrl", "name", "email"] {
+        let field = c.get(raw, k)?
+        if gh_missing(c, field)? { continue }
+        if !(core.napi.js_type(c.env, field)? is .Text) { gc_invalid(c)? }
+        c.set(user, k, field)?
+    }
+    user
+}
+
+priv fn gc_flag(c: Call, obj: u64, name: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gc_truth(c, c.get(obj, name)?)?
+}
+
+priv fn gc_is(c: Call, obj: u64, name: str, expected: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is(c.env, c.get(obj, name)?, expected)?
+}
+
+priv fn gc_match(c: Call, obj: u64, key: str, v: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_same(c.env, c.get(obj, key)?, v)?
+}
+
+priv fn gc_reason(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gc_valid(c, value)? { return value }
+    c.string("unauthorized")?
+}
+
+priv fn gc_credential(c: Call, raw: u64, host: str, strict: bool, assigned: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gc_record(c, raw)? || !gc_valid(c, c.get(raw, "accessToken")?)? { gc_invalid(c)? }
+    let user = gc_user(c, c.get(raw, "user")?, strict)?
+    let provider = c.string("${host}#${gh_string(c, c.get(user, "id")?)?}")?
+    let id = if gh_missing(c, assigned)? { provider } else { assigned }
+    let revision = c.number(1.0)?
+    let reason = c.get(raw, "invalidReason")?
+    let created = c.get(raw, "createdAt")?
+    let date_ok = gc_num_test(c, created, "isFinite")? && core.napi.js_f64(c.env, created)? >= 0.0
+    let pat = gc_is(c, raw, "source", "pat")?
+    let invalid = gc_is(c, raw, "status", "invalid")?
+    let scope = c.get(raw, "scope")?
+    let kind = c.get(raw, "tokenType")?
+    if strict {
+        gc_key_check(c, raw, ["credentialId", "revision", "providerUserId", "accessToken", "scope", "tokenType", "createdAt", "user", "source", "status", "invalidReason"])?
+        id = c.get(raw, "credentialId")?
+        revision = c.get(raw, "revision")?
+        if !gc_valid(c, id)? || !gc_num_test(c, revision, "isInteger")? || core.napi.js_f64(c.env, revision)? < 1.0 || !gc_match(c, raw, "providerUserId", provider)? { gc_invalid(c)? }
+        if !date_ok || !gc_valid(c, kind)? || !(core.napi.js_type(c.env, scope)? is .Text) { gc_invalid(c)? }
+        if (!pat && !gc_is(c, raw, "source", "oauth")?) || (!invalid && !gc_is(c, raw, "status", "valid")?) { gc_invalid(c)? }
+        if !(core.napi.js_type(c.env, reason)? is .Undefined) && (!invalid || !gc_valid(c, reason)?) { gc_invalid(c)? }
+    }
+    let value = c.object()?
+    c.set(value, "credentialId", id)?
+    c.set(value, "revision", revision)?
+    c.set(value, "providerUserId", provider)?
+    c.set(value, "accessToken", c.get(raw, "accessToken")?)?
+    c.set(value, "scope", c.string(gc_text(c, scope)?)?)?
+    c.set(value, "tokenType", if gc_valid(c, kind)? { kind } else { c.string("bearer")? })?
+    c.set(value, "createdAt", if date_ok { created } else { c.number(0.0)? })?
+    c.set(value, "user", user)?
+    c.set(value, "source", c.string(if pat { "pat" } else { "oauth" })?)?
+    c.set(value, "status", c.string(if invalid { "invalid" } else { "valid" })?)?
+    if invalid && (!strict || gc_valid(c, reason)?) { c.set(value, "invalidReason", gc_reason(c, reason)?)? }
+    c.set(value, "accountId", id)?
+    c.set(value, "credentialRevision", revision)?
+    value
+}
+
+priv fn gc_blank(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let obj = c.object()?
+    c.set(obj, "activeCredentialId", c.null())?
+    c.set(obj, "credentials", core.napi.js_list(c.env, [])?)?
+    c.set(obj, "cliDisabled", c.boolean(false))?
+    c.set(obj, "cliActive", c.boolean(false))?
+    c.set(obj, "cliLogin", c.null())?
+    obj
+}
+
+priv fn gc_instance(c: Call, raw: u64, host: str, flat: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gc_record(c, raw)? { gc_invalid(c)? }
+    let active = c.get(raw, "activeCredentialId")?
+    let login = c.get(raw, "cliLogin")?
+    let list = c.get(raw, "credentials")?
+    if flat {
+        gc_key_check(c, raw, ["version", "activeCredentialId", "credentials", "cliDisabled", "cliActive", "cliLogin"])?
+        if !(core.napi.js_type(c.env, active)? is .Null) && !gc_valid(c, active)? { gc_invalid(c)? }
+        if !gh_missing(c, login)? && !gc_valid(c, login)? { gc_invalid(c)? }
+        if !core.napi.js_is_array(c.env, list)? { gc_invalid(c)? }
+    } else if !core.napi.js_is_array(c.env, list)? {
+        let msg = if gh_missing(c, list)? { "Cannot read properties of ${gh_string(c, list)?} (reading 'map')" } else { "rawInstance.credentials.map is not a function" }
+        core.napi.js_raise(c.env, "TypeError", msg)?
+    }
+    let result = gc_blank(c)?
+    let ids: Set<str> = Set.new()
+    let found = false
+    for item in gh_values(c, list)? {
+        let value = gc_credential(c, item, host, true, c.undefined())?
+        if !flat && !ids.insert(c.text(c.get(value, "credentialId")?)?) { gc_invalid(c)? }
+        if gc_match(c, value, "credentialId", active)? { found = true }
+        c.method(c.get(result, "credentials")?, "push", [value])?
+    }
+    if !flat {
+        if !(core.napi.js_type(c.env, active)? is .Null) && !found { gc_invalid(c)? }
+        gc_copy(c, result, raw, ["cliDisabled", "cliActive"])?
+    }
+    c.set(result, "activeCredentialId", active)?
+    if !gh_missing(c, login)? { c.set(result, "cliLogin", login)? }
+    result
+}
+
+priv fn gc_migrate(c: Call, raw: u64, instances: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows: Vec<u64> = if core.napi.js_is_array(c.env, raw)? { gh_values(c, raw)? } else { let single: Vec<u64> = [raw]; single }
+    if rows.is_empty() { return }
+    let selected: Map<str, u64> = Map.new()
+    let current: Set<str> = Set.new()
+    for row in rows {
+        let value = gc_credential(c, row, "github.com", false, c.undefined())?
+        let id = c.text(c.get(value, "credentialId")?)?
+        if core.napi.js_is_true(c.env, c.get(row, "current")?)? {
+            current.insert(id.clone())
+            ()
+        } else if selected.lookup(id) is .Some(previous) {
+            if current.contains(id) || core.napi.js_f64(c.env, c.get(previous, "createdAt")?)? > core.napi.js_f64(c.env, c.get(value, "createdAt")?)? { continue }
+        }
+        selected.insert(move id, value)
+    }
+    let instance = gc_blank(c)?
+    let priority: u64 = 0
+    for id in selected.keys_view() {
+        let value = selected.lookup(id) ?? c.undefined()
+        let rank: u64 = if current.contains(id) { 3 } else if gc_is(c, value, "status", "valid")? { 2 } else { 1 }
+        if rank > priority {
+            priority = rank
+            c.set(instance, "activeCredentialId", c.string(id)?)?
+        }
+        c.method(c.get(instance, "credentials")?, "push", [value])?
+    }
+    c.set(instances, "github.com", instance)?
+}
+
+priv fn gc_dict(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(core.napi.js_global(c.env, "Object")?, "create", [c.null()])?
+}
+
+pub fn ghc_parse(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.arg(0)
+    let instances = gc_dict(c)?
+    if core.napi.js_type(c.env, raw)? is .Undefined { return instances }
+    if !gc_record(c, raw)? || !core.napi.js_own(c.env, raw, "version")? {
+        gc_migrate(c, raw, instances)?
+        return instances
+    }
+    if gc_match(c, raw, "version", c.number(2.0)?)? {
+        c.set(instances, "github.com", gc_instance(c, raw, "github.com", true)?)?
+        return instances
+    }
+    let all = c.get(raw, "instances")?
+    gc_key_check(c, raw, ["version", "instances"])?
+    if !gc_match(c, raw, "version", c.number(3.0)?)? || !gc_record(c, all)? { gc_invalid(c)? }
+    for key in gc_keys(c, all)? {
+        let host = gc_norm(c, key)?
+        if !gc_valid(c, key)? || host != c.text(key)? { gc_invalid(c)? }
+        c.set(instances, host, gc_instance(c, c.get(all, host)?, host, false)?)?
+    }
+    instances
+}
+
+pub fn ghc_serialize(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    let all = gc_dict(c)?
+    let keys = gc_keys(c, c.arg(0))?
+    let flat = true
+    for key in keys {
+        let host = c.text(key)?
+        let source = c.get(c.arg(0), host)?
+        let instance = c.object()?
+        gc_copy(c, instance, source, ["activeCredentialId"])?
+        let list = core.napi.js_list(c.env, [])?
+        for row in gh_values(c, c.get(source, "credentials")?)? {
+            let item = c.object()?
+            gc_copy(c, item, row, ["credentialId", "revision", "providerUserId", "accessToken", "scope", "tokenType", "createdAt", "user", "source", "status"])?
+            if gc_is(c, row, "status", "invalid")? { gc_copy(c, item, row, ["invalidReason"])? }
+            c.method(list, "push", [item])?
+        }
+        c.set(instance, "credentials", list)?
+        gc_copy(c, instance, source, ["cliDisabled", "cliActive"])?
+        if gc_flag(c, source, "cliLogin")? { gc_copy(c, instance, source, ["cliLogin"])? }
+        if host != "github.com" || gc_flag(c, source, "cliDisabled")? || gc_flag(c, source, "cliActive")? || gc_flag(c, source, "cliLogin")? { flat = false }
+        c.set(all, host, instance)?
+    }
+    if flat {
+        c.set(result, "version", c.number(2.0)?)?
+        gc_copy(c, result, if keys.is_empty() { gc_blank(c)? } else { c.get(all, "github.com")? }, ["activeCredentialId", "credentials"])?
+    } else {
+        c.set(result, "version", c.number(3.0)?)?
+        c.set(result, "instances", all)?
+    }
+    result
+}

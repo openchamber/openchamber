@@ -1,0 +1,2 @@
+walkthrough.instruction walk_instruction call
+walkthrough.prompt walk_prompt call

@@ -1,0 +1,1072 @@
+namespace wfhost
+
+// Recover what a checkpoint of an older native VM did not keep: which lane of a
+// pipeline received each answer, and the rounds that the run has consumed.
+//
+// The journal has the ID, prompt hash and answer of every call, and the list of
+// released rounds. Run the program again from the top without an output
+// channel, one answer at a time. Every call must get its recorded ID and match
+// its recorded prompt. Accept only a walk that ends in exactly the saved state.
+// The rest of the run depends on nothing but that state, so two walks that both
+// reach it cannot differ later, even if equal prompts leave their order open.
+priv struct Trace {
+    id: str
+    // Every recorded call, ascending.
+    ids: Vec<u64>
+    // What each answered call asked, and its answer.
+    rows: Map<str,str>
+    values: Map<str,str>
+    open: Map<str,str>
+    rounds: std.json.Value
+    closed: bool
+    steps: Map<str,str>
+    saved: Continuation
+    plan: Plan
+    taken: Taken
+}
+
+// The notes of takeover(). Without them no newer VM met undefined or NaN in a
+// container, so the rules made no difference since then.
+priv struct Taken {
+    // The first call ID of the newer VM.
+    since: u64 = 18446744073709551615
+    // The older calls that were open then, which it answered.
+    open: Set<u64> = Set.new()
+    // The place of a call in its pipeline, as in lane_order().
+    places: Map<u64,u64> = Map.new()
+    // The batch that was open then, and the stage that each open lane had reached.
+    pc: u64 = 0
+    entered: u64 = 0
+    stages: Map<u64,u64> = Map.new()
+}
+
+// What the search can tell about the program without running it, by instruction.
+priv struct Plan {
+    // Its operation, or return if it ends the program.
+    ops: Vec<str>
+    // The variable that it sets, or an empty name.
+    binds: Vec<str>
+    // The variables that its operands read, or None if they read anything else.
+    reads: Vec<Option<Vec<str>>>
+    // Nothing after these instructions sets their variable again, so the saved
+    // state holds exactly what they stored.
+    finals: Set<u64>
+}
+
+priv struct Point {
+    state: Continuation
+    at: u64
+    // Digest of the state when its open calls were issued. It leaves out the
+    // notes that the saved state lacks, because same_state() ignores those.
+    // An answer to a waiting batch changes only the calls, so it stays valid.
+    mark: str
+    size: u64
+    // Prefer lanes whose result the saved binding still holds.
+    bound: bool = true
+    entered: bool = true
+}
+
+// A point to return to. Without keys it was not walked yet. Otherwise answer
+// each of these calls in turn, the last one first.
+priv struct Branch {
+    point: Point
+    keys: Vec<str> = []
+}
+
+priv struct Search {
+    // Bytes of all states in the open branches.
+    held: u64 = 0
+    // What each open call leads to once it is answered, by mark, lane, stage and
+    // ID. Another branch can give the same call another prompt.
+    outcomes: Map<str,Outcome> = Map.new()
+    goals: Map<str,Goal> = Map.new()
+    // Bytes in these two maps.
+    cached: u64 = 0
+    // Points already walked. Orders that differ only in such notes meet again.
+    seen: Set<str> = Set.new()
+    // The most calls and rounds that a walk has replayed.
+    reached: u64 = 0
+    // Returns to an open branch, the CPU time of finished retries, and when the
+    // current one began. A retry lasts from such a return until the walk gets
+    // further than any before it.
+    tries: u64 = 0
+    retried: i64 = 0
+    since: Option<i64> = .None
+    memo: Memo = Memo { on:true }
+}
+
+// Expressions that a search has already evaluated. Most orders differ only in
+// values that a costly expression never reads, so each of them would repeat it.
+priv struct Memo {
+    on: bool = false
+    former: bool = false
+    // Has a container got undefined, NaN or an infinity since follow_rules()?
+    met: bool = false
+    // The instruction that last ruled out an order.
+    ruled: Option<u64> = .None
+    // Notes of takeover() for the checkpoint of this slice.
+    taken: Map<str,u64> = Map.new()
+    // The same for the operand that is evaluated now.
+    now: bool = false
+    // By the first operand of an instruction and all locals that it can read.
+    values: Map<str,Kept> = Map.new()
+    // Names in the operands of the instruction, or None if it reads anything
+    // besides locals.
+    reads: Map<u64,Option<Vec<str>>> = Map.new()
+    // Digests of large locals. A copy shows whether the local still has it.
+    digests: Map<str,Known> = Map.new()
+    // Bytes in values and in digests.
+    held: u64 = 0
+    copied: u64 = 0
+}
+
+priv struct Kept {
+    value: str
+    // The copy budget before and after. A smaller budget could refuse a step
+    // on the way.
+    room: u64
+    cost: u64
+    // The value depends on the rules, so each of them has its own.
+    met: bool
+}
+
+priv struct Known {
+    value: str
+    digest: str
+}
+
+// False if the value depends on more than the locals named here.
+priv fn reads_of(node: std.json.Value, mut names: Vec<str>) -> bool {
+    if node is .List { items } {
+        for i in 0..items.len() { if !reads_of(items[i],mut names) { return false } }
+    }
+    if node is .Object { keys, values } {
+        let kind = text(node,"kind")
+        if kind == "dateNow" || kind == "dateIso" || kind == "writeTest" || text(node,"method") == "position" { return false }
+        let name = text(node,"name")
+        if name != "" && !names.contains(name) { names.push(move name) }
+        for i in 0..values.len() { if !reads_of(values[i],mut names) { return false } }
+    }
+    true
+}
+
+// The empty key means that this expression has to be evaluated.
+priv fn memo_key(mut memo: Memo, state: Continuation, args: std.json.Value) -> str {
+    if !memo.on || args.len() == 0 { return "" }
+    if !memo.reads.contains(state.pc) {
+        let names: Vec<str> = []
+        let first = args.at(0) ?? return ""
+        let pure = reads_of(first,mut names)
+        memo.reads.insert(state.pc,if pure { .Some(names.clone()) } else { .None })
+    }
+    let .Some(names) = memo.reads.get(state.pc) ?? return "" else { return "" }
+    let data = std.bytes.Bytes.new()
+    data.push_str("${state.pc}")
+    for name in names {
+        let .Some(value) = state.locals.lookup(name) else { continue }
+        if value.len() > RETRACE_MEMO/4 { return "" }
+        data.push_str(":${name.len()}:$name:${value.len()}:")
+        if value.len() < 1024 { data.push_str(value) } else { data.push_str(digest_of(mut memo,name,value)) }
+    }
+    std.enc.hex_32(std.crypto.sha256(data))
+}
+
+priv fn digest_of(mut memo: Memo, name: str, value: str) -> str {
+    if memo.digests.get_view(name) is .Some(known) { if known.value == value { return known.digest.clone() } }
+    let digest = std.enc.hex_32(std.crypto.sha256(value))
+    if memo.digests.remove(name) is .Some(old) { memo.copied -= old.value.len() }
+    if memo.copied+value.len() > RETRACE_MEMO/2 {
+        memo.digests = Map.new()
+        memo.copied = 0
+    }
+    memo.copied += value.len()
+    memo.digests.insert(name.clone(),Known { value:value.clone(), digest:digest.clone() })
+    move digest
+}
+
+priv fn met_special(mut memo: Memo) -> bool needs { Nesting } {
+    if Nesting.met() != 0 { memo.met = true; memo.now = true }
+    memo.met
+}
+
+priv fn recall(mut memo: Memo, plain: str, mut remaining: u64) -> Option<str> {
+    if plain == "" { return .None }
+    let note = if memo.values.contains(plain) { plain.clone() } else { "$plain:${memo.former}" }
+    let .Some(kept) = memo.values.get_view(note) else { return .None }
+    if remaining < kept.room { return .None }
+    remaining -= kept.cost
+    if kept.met { memo.met = true }
+    .Some(kept.value.clone())
+}
+
+priv fn keep(mut memo: Memo, plain: str, value: str, before: u64, after: u64, met: bool) {
+    if plain == "" || value.len() > RETRACE_MEMO/4 { return }
+    let note = if met { "$plain:${memo.former}" } else { plain.clone() }
+    if memo.values.remove(note) is .Some(old) { memo.held -= old.value.len()+256 }
+    if memo.held+value.len()+256 > RETRACE_MEMO {
+        memo.values = Map.new()
+        memo.held = 0
+    }
+    memo.held += value.len()+256
+    memo.values.insert(move note,Kept { value:value.clone(), room:before, cost:before-after, met })
+}
+
+// The next request of a lane, or its final slot. No VM continues after a refusal.
+priv struct Outcome {
+    request: str = ""
+    slot: str = ""
+    refused: bool = false
+}
+
+priv struct SentCall {
+    lane: u64
+    raw: str
+}
+
+priv fn sent_calls(state: Continuation) -> Vec<SentCall> fails { Failure } {
+    let record = std.json.Value.parse(state.pending) ?? fail .Channel
+    let rows = if has(record,"slots") { field(record,"slots") } else { record.clone() }
+    if !rows.is_array() { return [SentCall { lane:0, raw:state.pending.clone() }] }
+    let result: Vec<SentCall> = []
+    for i in 0..rows.len() {
+        let raw = text(rows.at(i) ?? fail .Channel,"request")
+        if raw != "" { result.push(SentCall { lane:i, raw:move raw }) }
+    }
+    move result
+}
+
+priv fn private_note(key: str) -> bool {
+    key == ":lanes" || key == ":hits" || key.starts_with(":lane:") || key.starts_with(":swap:") || key.starts_with(":job:")
+}
+
+priv fn same_values(items: Vec<str>, saved: Vec<str>) -> bool fails { Failure } {
+    if items.len() != saved.len() { return false }
+    for i in 0..items.len() {
+        // The older VM started a pipeline item at null for undefined and NaN.
+        if !same_saved(items[i],saved[i])? && (!special_value(items[i]) || saved[i] != "null") { return false }
+    }
+    true
+}
+
+priv fn same_slot(row: BatchSlot, saved: BatchSlot) -> bool fails { Failure } {
+    row.request == saved.request && row.failure == saved.failure && same_saved(row.result,saved.result)?
+}
+
+priv fn same_pending(pending: str, saved: str) -> bool fails { Failure } {
+    if pending == saved { return true }
+    let here = std.json.decode<Pipeline>(pending) ?? return false
+    let there = std.json.decode<Pipeline>(saved) ?? return false
+    if here.stages != there.stages || here.waiting != there.waiting || here.slots.len() != there.slots.len() ||
+        !same_values(here.original,there.original)? { return false }
+    for i in 0..here.slots.len() { if !same_slot(here.slots[i],there.slots[i])? { return false } }
+    true
+}
+
+// The saved state may already hold notes about rounds that a newer VM consumed.
+priv fn same_state(state: Continuation, saved: Continuation) -> bool fails { Failure } {
+    if state.pc != saved.pc || state.seq != saved.seq || state.cursor != saved.cursor ||
+        state.phase != saved.phase || !same_pending(state.pending,saved.pending)? { return false }
+    for key in saved.locals.keys_view() {
+        let .Some(value) = state.locals.lookup(key) else { return false }
+        if !same_saved(value,saved.locals.get(key) ?? fail .Channel)? { return false }
+    }
+    for key in state.locals.keys_view() { if !private_note(key) && !saved.locals.contains(key) { return false } }
+    for key in saved.counts.keys_view() { if state.counts.lookup(key) != saved.counts.lookup(key) { return false } }
+    for key in state.counts.keys_view() { if !private_note(key) && !saved.counts.contains(key) { return false } }
+    true
+}
+
+// The lane results that a walk through this batch has to produce, or an empty
+// list. exact means that the run is paused inside this very batch. None means
+// that the batch got other items than the saved one.
+priv struct Goal {
+    exact: bool = false
+    slots: Vec<str> = []
+}
+
+priv fn lane_goal(trace: Trace, state: Continuation, item: std.json.Value) -> Option<Goal> fails { Failure } {
+    let saved = trace.saved
+    let here = std.json.decode<Pipeline>(state.pending) ?? fail .Channel
+    let entered = state.counts.get(":instructions") ?? 0
+    if saved.pc == state.pc && (saved.counts.get(":instructions") ?? 0) == entered {
+        let there = std.json.decode<Pipeline>(saved.pending) ?? fail .Channel
+        if !same_values(here.original,there.original)? { return .None }
+        let goal = Goal { exact:true }
+        for slot in there.slots { goal.slots.push(std.json.encode(slot)) }
+        return .Some(move goal)
+    }
+    let bind = text(item,"bind")
+    if bind == "" { return .Some(Goal {}) }
+    let value = std.json.Value.parse(saved.locals.get(bind) ?? "") ?? std.json.Value.Null
+    if !value.is_array() || value.len() != here.slots.len() { return .Some(Goal {}) }
+    let goal = Goal {}
+    for i in 0..value.len() { goal.slots.push((value.at(i) ?? fail .Channel).encode()) }
+    .Some(move goal)
+}
+
+priv fn lane_fits(goal: Goal, raw: str, lane: u64) -> bool needs { Nesting } fails { Failure } {
+    if goal.slots.is_empty() { return true }
+    if raw == goal.slots[lane] { return true }
+    let slot = std.json.decode<BatchSlot>(raw) ?? fail .Channel
+    if goal.exact { return same_slot(slot,std.json.decode<BatchSlot>(goal.slots[lane]) ?? fail .Channel)? }
+    // The older VM joined null for NaN as well. A newer one may join this batch.
+    let saved = goal.slots[lane].clone()
+    same_saved(joined(slot),saved)? || special_value(slot.result) &&
+        (saved == "null" || element(std.json.Value.parse(saved) ?? fail .Channel) == slot.result)
+}
+
+// Does this journal call carry the same prompt?
+priv fn prompted(trace: Trace, call: str, data: std.json.Value) -> bool fails { Failure } {
+    if trace.open.get_view(call) is .Some(other) {
+        let row = std.json.Value.parse(other) ?? fail .Channel
+        return text(row,"op") == text(data,"op") && same_payload(field(row,"payload"),field(data,"payload"),false)
+    }
+    same_prompt(std.json.Value.parse(trace.rows.get(call) ?? fail .Channel) ?? fail .Channel,data)
+}
+
+// Advance past the calls that this slice issued. False if the journal recorded
+// something else.
+priv fn recorded(trace: Trace, mut state: Continuation, from: u64, mut at: u64) -> bool fails { Failure } {
+    let sent: Map<u64,str> = Map.new()
+    let ids: Vec<u64> = []
+    for call in sent_calls(state)? {
+        let row = std.json.Value.parse(call.raw) ?? fail .Channel
+        let n = call_index(text(row,"call"),trace.id)?
+        if n < from { continue }
+        ids.push(n)
+        sent.insert(n,call.raw.clone())
+    }
+    ids.sort()
+    for n in ids {
+        let raw = sent.get(n) ?? fail .Channel
+        let call = "${trace.id}:$n"
+        let data = std.json.Value.parse(raw) ?? fail .Channel
+        // The journal keeps no ID of a consumed round.
+        if text(data,"op") == "nextJob" && !trace.open.contains(call) { continue }
+        if at == trace.ids.len() || trace.ids[at] != n { return false }
+        if trace.open.get_view(call) is .Some(other) { if raw != other { return false } }
+        else if !same_call(std.json.Value.parse(trace.rows.get(call) ?? fail .Channel) ?? fail .Channel,data) { return false }
+        at += 1
+        state.counts.insert(":hits",0)
+    }
+    true
+}
+
+// Equal prompts can leave more orders than there is time to try. What a step
+// costs depends on the program and its data, so measure it. A program with
+// costly steps needs time for a single walk and a few retries, so only many
+// retries have a lower limit. searched() bounds the whole search.
+priv fn check_time(search: Search) needs { Engine } fails { Failure } {
+    if search.tries <= RETRACE_TRIES { return }
+    let retried = search.retried
+    if search.since is .Some(since) { retried += Engine.cpu_time()-since }
+    if retried > RETRACE_RETRY { fail drifted() }
+}
+
+// The journal keeps no ID of a round, but the cursor counts them.
+priv fn reach(mut search: Search, point: Point) needs { Engine } {
+    let place = point.at+point.state.cursor
+    if place <= search.reached { return }
+    search.reached = place
+    if search.since is .Some(since) { search.retried += Engine.cpu_time()-since }
+    search.since = .None
+}
+
+priv fn point_at(trace: Trace, state: Continuation, at: u64) -> Point fails { Failure } {
+    let data = std.bytes.Bytes.new()
+    data.push_str("${state.pc}:${state.cursor}:${state.phase}")
+    // The items are no local, and the rules can change them.
+    let batch = std.json.decode<Pipeline>(state.pending) ?? Pipeline { original:[], stages:[], slots:[], waiting:[] }
+    for raw in batch.original { data.push_str(":${raw.len()}:$raw") }
+    let size: u64 = 0
+    for key in state.locals.keys_view() {
+        let value = state.locals.get_view(key) ?? fail .Channel
+        size += key.len()+value.len()+64
+        if private_note(key) && !trace.saved.locals.contains(key) { continue }
+        data.push_str(":${key.len()}:$key:${value.len()}:")
+        data.push_str(value)
+    }
+    for key in state.counts.keys_view() {
+        size += key.len()+72
+        if !private_note(key) || key == ":hits" || trace.saved.counts.contains(key) { data.push_str(":${key.len()}:$key:${state.counts.get(key) ?? 0}") }
+    }
+    Point { state:state.clone(), at, mark:std.enc.hex_32(std.crypto.sha256(data)), size }
+}
+
+priv fn follow_rules(mut search: Search, former: bool) needs { Nesting } {
+    search.memo.former = former
+    search.memo.met = false
+    search.memo.now = false
+    let _ = Nesting.met()
+    Nesting.select(if former { 1 } else { 0 })
+}
+
+// Keep a point for later. Its states must fit into memory together.
+priv fn hold(mut stack: Vec<Branch>, move branch: Branch, mut search: Search) fails { Failure } {
+    search.held += branch.point.size+branch.point.state.pending.len()
+    if search.held > RETRACE_HELD { fail drifted() }
+    stack.push(move branch)
+}
+
+// Large answers can fill the caches. Start them again before that.
+priv fn remember(mut search: Search, size: u64) {
+    search.cached += size+256
+    if search.cached <= RETRACE_CACHE { return }
+    search.outcomes = Map.new()
+    search.goals = Map.new()
+    search.cached = size+256
+}
+
+// Answer one call while other lanes still wait. The batch cannot join, so
+// nothing after it runs and the slice needs no checkpoint. False leaves a
+// state that no recorded run can have.
+priv fn retrace_lane(item: std.json.Value, trace: Trace, mut state: Continuation, call: str, value: str,
+    mut search: Search) -> bool needs { Engine, Nesting, std.sys.Clock } fails { Failure } {
+    let changes: Vec<str> = []
+    let remaining: u64 = 33554432
+    let answers: Map<str,str> = Map.new()
+    answers.insert(call.clone(),value.clone())
+    check_time(search)?
+    let _ = pipeline_batch(mut state,item,trace.id,answers,mut changes,mut remaining) catch {
+        Failure.Channel => fail .Channel,
+        Failure.Reject(_) => return false,
+    }
+    state.pending != "" && changes.is_empty()
+}
+
+// The same for a batch reduced to this lane. A guard lane keeps it open. The
+// outcome depends on nothing but the lane, the locals and the rules, apart from
+// the occurrence and ID. The state is the same again afterwards. A copy per lane
+// would cost more than the answer.
+priv fn outcome(item: std.json.Value, trace: Trace, mut state: Continuation, batch: Pipeline, lane: u64, stage: u64,
+    request: str, value: str, mut search: Search) -> Outcome needs { Engine, Nesting, std.sys.Clock } fails { Failure } {
+    let guard = "{\"call\":\":guard\"}"
+    // A private name, because the lane's next call may get the ID of this one.
+    let op = field(std.json.Value.parse(request) ?? fail .Channel,"op").encode()
+    let asked = "{\"op\":$op,\"call\":\":probe\"}"
+    let small = Pipeline { original:[], stages:[], slots:[], waiting:[lane,batch.slots.len()] }
+    for i in 0..=batch.slots.len() {
+        small.original.push(if i == lane { batch.original[i].clone() } else { "" })
+        small.stages.push(if i == lane { stage } else { 0 })
+        small.slots.push(BatchSlot { request:if i == lane { asked.clone() } else if i == batch.slots.len() { guard.clone() } else { "" } })
+    }
+    let seq = state.seq
+    let names = state.locals.len()
+    let pending = std.mem.replace(mut state.pending,std.json.encode(small))
+    let counts = std.mem.replace(mut state.counts,Map.new())
+    let known = retrace_lane(item,trace,mut state,":probe",value,mut search)?
+    let after = std.mem.replace(mut state.pending,move pending)
+    state.counts = move counts
+    state.seq = seq
+    // A refused stage leaves its parameters behind.
+    while state.locals.len() > names {
+        let last = state.locals.keys_view()[state.locals.len()-1].clone()
+        let _ = state.locals.remove(last)
+    }
+    if !known { return Outcome { refused:true } }
+    let slot = (std.json.decode<Pipeline>(after) ?? fail .Channel).slots[lane].clone()
+    Outcome { request:slot.request.clone(), slot:std.json.encode(slot) }
+}
+
+// Can the rest of the run contain this outcome? A final slot has to fit the
+// goal, and the journal has to hold a request. Later points in the batch need
+// not look for the request again.
+priv fn possible(trace: Trace, point: Point, goal: Goal, lane: u64, after: Outcome, look: bool) -> bool
+    needs { Nesting } fails { Failure } {
+    if after.refused { return false }
+    if after.request == "" { return lane_fits(goal,after.slot,lane)? }
+    if !look { return true }
+    let data = std.json.Value.parse(after.request) ?? fail .Channel
+    for i in point.at..trace.ids.len() { if prompted(trace,"${trace.id}:${trace.ids[i]}",data)? { return true } }
+    false
+}
+
+priv fn plan_of(body: std.json.Value) -> Plan fails { Failure } {
+    let plan = Plan { ops:[], binds:[], reads:[], finals:Set.new() }
+    let last: Map<str,u64> = Map.new()
+    // Only this instruction jumps back.
+    let ends: Vec<u64> = []
+    for i in 0..body.len() { ends.push(0) }
+    for i in 0..body.len() {
+        let item = body.at(i) ?? fail .Channel
+        if text(item,"op") != "next" { continue }
+        for j in (field(item,"target").as_u64() ?? fail .Channel)..=i { ends[j] = 1 }
+    }
+    for i in 0..body.len() {
+        let item = body.at(i) ?? fail .Channel
+        let op = text(item,"op")
+        let names: Vec<str> = []
+        plan.reads.push(if reads_of(field(item,"args"),mut names) { .Some(move names) } else { .None })
+        plan.ops.push(if exits(item) { "return" } else { op.clone() })
+        plan.binds.push(if op == "try" { "" } else { text(item,"bind") })
+        // A handler sets its variable later than its place says. The other
+        // names here belong to values that an instruction changes or removes.
+        let place = if op == "try" { body.len() } else { i }
+        let rows: Vec<std.json.Value> = [item.clone()]
+        for name in ["args","source"] { rows.push(field(item,name)) }
+        while !rows.is_empty() {
+            let row = rows.pop() ?? break
+            for name in ["bind","name","param","original","index"] {
+                let set = text(row,name)
+                if set != "" && (last.get(set) ?? 0) <= place { last.insert(move set,place) }
+            }
+            let parts = field(row,"parts")
+            for j in 0..parts.len() { rows.push(parts.at(j) ?? fail .Channel) }
+            if row.is_array() && (op == "pipeline" || op == "parallel") { for j in 0..row.len() { rows.push(row.at(j) ?? fail .Channel) } }
+        }
+    }
+    for i in 0..body.len() {
+        let name = plan.binds[i].clone()
+        if name != "" && ends[i] == 0 && last.lookup(name) == .Some(i) { let _ = plan.finals.insert(i) }
+    }
+    move plan
+}
+
+// Can the recorded run have stored this value here? The saved state shows it for
+// a variable that nothing sets again. Later work can be costly, so ask at once.
+priv fn settled(trace: Trace, pc: u64, name: str, value: str) -> bool fails { Failure } {
+    if !trace.plan.finals.contains(pc) { return true }
+    let .Some(saved) = trace.saved.locals.get_view(name) else { return false }
+    same_saved(value,saved)?
+}
+
+// A look at the instructions after a pipeline, without running them all.
+priv struct Ahead {
+    // The first of them.
+    from: u64
+    // Answers of the calls passed so far, and the first of these calls.
+    answers: Map<u64,str> = Map.new()
+    parked: u64 = 0
+    // Bytes that one value may copy.
+    limit: u64
+    // Compare only here.
+    only: Option<u64> = .None
+    // Values found so far, or None if one cannot be told from here.
+    values: Map<u64,Option<str>> = Map.new()
+    // Was there anything to compare?
+    compared: bool = false
+}
+
+// The variables that an instruction reads, as it would find them.
+priv fn scope_ahead(trace: Trace, body: std.json.Value, state: Continuation, pc: u64, mut ahead: Ahead, mut memo: Memo) -> Option<Continuation>
+    needs { Nesting, std.sys.Clock } fails { Failure } {
+    let .Some(names) = trace.plan.reads[pc].clone() else { return .None }
+    let scope = Continuation { pc, seq:0, cursor:0, phase:state.phase.clone(), pending:"", locals:Map.new(), counts:Map.new() }
+    if state.counts.contains(":engine") { scope.counts.insert(":engine",1) }
+    for name in names {
+        let at = pc
+        while at > ahead.from && trace.plan.binds[at-1] != name { at -= 1 }
+        if at == ahead.from {
+            if state.locals.lookup(name) is .Some(value) { scope.locals.insert(name.clone(),move value) }
+            continue
+        }
+        let .Some(value) = value_ahead(trace,body,state,at-1,mut ahead,mut memo)? else { return .None }
+        scope.locals.insert(name.clone(),move value)
+    }
+    .Some(move scope)
+}
+
+// What this instruction stores. The search remembers the values, so running it
+// later costs nothing more.
+priv fn value_ahead(trace: Trace, body: std.json.Value, state: Continuation, pc: u64, mut ahead: Ahead, mut memo: Memo) -> Option<str>
+    needs { Nesting, std.sys.Clock } fails { Failure } {
+    if ahead.answers.lookup(pc) is .Some(answer) { return .Some(move answer) }
+    if ahead.values.lookup(pc) is .Some(known) { return move known }
+    ahead.values.insert(pc,.None)
+    if trace.plan.ops[pc] != "value" { return .None }
+    let .Some(scope) = scope_ahead(trace,body,state,pc,mut ahead,mut memo)? else { return .None }
+    let args = field(body.at(pc) ?? fail .Channel,"args")
+    if args.len() == 0 {
+        ahead.values.insert(pc,.Some(""))
+        return .Some("")
+    }
+    let _ = Nesting.met()
+    memo.met = false
+    memo.now = false
+    let room = ahead.limit
+    let left = room
+    let note = memo_key(mut memo,scope,args)
+    let known = recall(mut memo,note,mut left)
+    if known.is_none() {
+        known = .Some(eval_value(args.at(0) ?? fail .Channel,scope,mut left,true) catch {
+            Failure.Channel => fail .Channel,
+            Failure.Reject(_) => return .None,
+        })
+        let _ = met_special(mut memo)
+        if known is .Some(value) { keep(mut memo,note,value,room,left,memo.now) }
+    }
+    // The rules can change at any pause.
+    if memo.met && memo.former && ahead.parked != 0 && pc > ahead.parked { return .None }
+    ahead.values.insert(pc,known.clone())
+    move known
+}
+
+// Does this call ask what the journal says? Unknown counts as yes.
+priv fn asked_ahead(trace: Trace, body: std.json.Value, state: Continuation, pc: u64, call: str, phased: bool,
+    mut ahead: Ahead, mut memo: Memo) -> bool needs { Nesting, std.sys.Clock } fails { Failure } {
+    // The journal key has no phase, but an open call has.
+    if phased && trace.open.contains(call) { return true }
+    let .Some(scope) = scope_ahead(trace,body,state,pc,mut ahead,mut memo)? else { return true }
+    let item = body.at(pc) ?? fail .Channel
+    let op = text(item,"op")
+    let args = field(item,"args")
+    let _ = Nesting.met()
+    let left = ahead.limit
+    let data: Option<str> = try {
+        let first = if args.len() > 0 { expr(args.at(0) ?? fail .Channel,scope,mut left)? } else { "" }
+        let second = if args.len() > 1 { expr(args.at(1) ?? fail .Channel,scope,mut left)? } else { "" }
+        .Some(payload(mut scope,op,first,second)?)
+    } catch {
+        Failure.Channel => fail .Channel,
+        Failure.Reject(_) => .None,
+    }
+    if Nesting.met() != 0 && memo.former && ahead.parked != 0 && pc > ahead.parked { return true }
+    let .Some(sent) = data else { return true }
+    ahead.compared = true
+    prompted(trace,call,std.json.Value.parse("{\"op\":\"$op\",\"payload\":$sent}") ?? fail .Channel)?
+}
+
+// A pipeline has just ended. Compare what the program makes of its results with
+// the saved state and the next recorded calls, before any costly work in
+// between. A wrong order of lanes mostly ends here. False if the recorded run
+// cannot have come this way.
+priv fn foreseen(trace: Trace, body: std.json.Value, state: Continuation, mut memo: Memo) -> bool
+    needs { Nesting, std.sys.Clock } fails { Failure } {
+    if state.pc == 0 || trace.plan.binds[state.pc-1] == "" { return true }
+    // A handler could skip some of the instructions.
+    for i in 0..state.pc {
+        if trace.plan.ops[i] != "try" { continue }
+        let item = body.at(i) ?? fail .Channel
+        if (field(item,"target").as_u64() ?? 0) > state.pc || (field(item,"finally").as_u64() ?? 0) > state.pc { return true }
+    }
+    // The place that ruled out the last order often rules out this one too.
+    // Then try the cheap values, and the costly ones only if no other showed
+    // anything, because the walk evaluates them anyway.
+    let passes: Vec<Ahead> = []
+    if memo.ruled is .Some(pc) { if pc >= state.pc { passes.push(Ahead { from:state.pc, limit:FORESEE_THEN, only:.Some(pc) }) } }
+    for limit in [FORESEE_FIRST,FORESEE_THEN] { passes.push(Ahead { from:state.pc, limit }) }
+    let compared = false
+    for ahead in mut passes {
+        if compared { break }
+        if foresee(trace,body,state,mut ahead,mut memo)? is .Some(pc) {
+            memo.ruled = .Some(pc)
+            return false
+        }
+        compared = ahead.compared && ahead.only.is_none()
+    }
+    true
+}
+
+// The instruction that shows a difference, if any.
+priv fn foresee(trace: Trace, body: std.json.Value, state: Continuation, mut ahead: Ahead, mut memo: Memo) -> Option<u64>
+    needs { Nesting, std.sys.Clock } fails { Failure } {
+    // Variables that still depend on the order of lanes.
+    let open: Set<str> = Set.new()
+    open.insert(trace.plan.binds[ahead.from-1].clone())
+    let next: u64 = 0
+    while next < trace.ids.len() && trace.ids[next] < state.seq { next += 1 }
+    let phased = false
+    for pc in ahead.from..body.len() {
+        let op = trace.plan.ops[pc].clone()
+        let name = trace.plan.binds[pc].clone()
+        let depends = false
+        if trace.plan.reads[pc] is .Some(names) { for read in names { depends = depends || open.contains(read) } } else { depends = true }
+        let _ = open.remove(name)
+        let here = depends && (ahead.only ?? pc) == pc
+        if op == "value" {
+            if !depends || name == "" { continue }
+            if here && trace.plan.finals.contains(pc) {
+                if value_ahead(trace,body,state,pc,mut ahead,mut memo)? is .Some(value) {
+                    if !settled(trace,pc,name,value)? { return .Some(pc) }
+                    ahead.compared = true
+                    // All that follows from this alone is the same in every order left.
+                    if trace.saved.locals.lookup(name) == .Some(value) { continue }
+                }
+            }
+            open.insert(move name)
+        } else if op == "agent" || op == "ask" {
+            if next == trace.ids.len() { return .None }
+            let call = "${trace.id}:${trace.ids[next]}"
+            if here && !asked_ahead(trace,body,state,pc,call,phased,mut ahead,mut memo)? { return .Some(pc) }
+            let answer = trace.values.get(call) ?? return .None
+            ahead.answers.insert(pc,durable_result(op,answer)?)
+            if ahead.parked == 0 { ahead.parked = pc }
+            next += 1
+        } else if op == "phase" { phased = true }
+        else if op != "log" { return .None }
+        if ahead.only == .Some(pc) { return .None }
+    }
+    .None
+}
+
+priv fn retrace_slice(request: std.json.Value, native: std.json.Value, trace: Trace, state: Continuation,
+    answers: Map<str,str>, shift: u64, mut search: Search) -> Option<Continuation> needs { Engine, Nesting, std.sys.Clock } fails { Failure } {
+    check_time(search)?
+    let next = state.clone()
+    if shift > 0 { next.counts.insert(":shift",shift) }
+    let slice = native_walk(request,native,mut next,true,trace.steps,answers,.Some(trace),mut search.memo) catch {
+        Failure.Channel => fail .Channel,
+        Failure.Reject(_) => return .None,
+    }
+    if slice.engine || next.pending == "" || next.counts.contains(":shift") { return .None }
+    .Some(move next)
+}
+
+// Deliver some answers. A step of this run used two more IDs than a step taken
+// from the journal, and the next recorded ID shows how many there were. A round
+// has no recorded ID, so try each count its steps allow.
+priv fn deliver(request: std.json.Value, native: std.json.Value, trace: Trace, point: Point,
+    answers: Map<str,str>, mut search: Search) -> Vec<Point> needs { Engine, Nesting, std.sys.Clock } fails { Failure } {
+    let result: Vec<Point> = []
+    let from = point.state.seq
+    let .Some(plain) = retrace_slice(request,native,trace,point.state,answers,0,mut search)? else { return move result }
+    let first: u64 = 0
+    let round = false
+    for call in sent_calls(plain)? {
+        let row = std.json.Value.parse(call.raw) ?? fail .Channel
+        let n = call_index(text(row,"call"),trace.id)?
+        if n < from || first != 0 && first < n { continue }
+        first = n
+        round = text(row,"op") == "nextJob"
+    }
+    let hits = plain.counts.get(":hits") ?? 0
+    // The saved round is the only one with a known ID.
+    if round && !(plain.pc == trace.saved.pc && plain.cursor == trace.saved.cursor) {
+        let shift = hits
+        loop {
+            if retrace_slice(request,native,trace,point.state,answers,shift,mut search)? is .Some(next) {
+                next.counts.insert(":hits",0)
+                result.push(point_at(trace,next,point.at)?)
+            }
+            if shift == 0 { return move result }
+            shift -= 1
+        }
+    }
+    if first != 0 && point.at < trace.ids.len() && trace.ids[point.at] > first {
+        let missing = trace.ids[point.at]-first
+        if missing%2 != 0 || missing/2 > hits { return move result }
+        let .Some(moved) = retrace_slice(request,native,trace,point.state,answers,missing/2,mut search)? else { return move result }
+        plain = moved.clone()
+    }
+    let at = point.at
+    if recorded(trace,mut plain,from,mut at)? { result.push(point_at(trace,plain,at)?) }
+    move result
+}
+
+// What this lane does with an answer, remembered for the other orders.
+priv fn answered(item: std.json.Value, trace: Trace, mut point: Point, batch: Pipeline, lane: u64, stage: u64, request: str,
+    key: str, move note: str, mut search: Search) -> Outcome needs { Engine, Nesting, std.sys.Clock } fails { Failure } {
+    if search.outcomes.lookup(note) is .Some(known) { return move known }
+    follow_rules(mut search,older(trace,key)?)
+    let found = outcome(item,trace,mut point.state,batch,lane,stage,request,trace.values.get(key) ?? fail .Channel,mut search)?
+    remember(mut search,found.request.len()+found.slot.len())
+    search.outcomes.insert(move note,found.clone())
+    move found
+}
+
+// Which lane received the answer that caused the next recorded call? Lanes that
+// finish cause none, so their order is free. Returns the calls to answer.
+priv fn lane_choices(item: std.json.Value, trace: Trace, mut point: Point, goal: Goal, calls: Vec<SentCall>, ready: Map<str,str>,
+    mut search: Search) -> Vec<str> needs { Engine, Nesting, std.sys.Clock } fails { Failure } {
+    let batch = std.json.decode<Pipeline>(point.state.pending) ?? fail .Channel
+    let recorded_call = if point.at < trace.ids.len() { "${trace.id}:${trace.ids[point.at]}" } else { "" }
+    let result: Vec<str> = []
+    for sent in calls {
+        let lane = sent.lane
+        let key = text(std.json.Value.parse(sent.raw) ?? fail .Channel,"call")
+        if !ready.contains(key) { continue }
+        let note = "${point.mark}:$lane:${batch.stages[lane]}:$key"
+        let fresh = !search.outcomes.contains(note)
+        let after = answered(item,trace,mut point,batch,lane,batch.stages[lane],sent.raw,key,move note,mut search)?
+        follow_rules(mut search,older(trace,key)?)
+        if !possible(trace,point,goal,lane,after,fresh)? { return [] }
+        if after.request == "" { return [move key] }
+        let data = std.json.Value.parse(after.request) ?? fail .Channel
+        if recorded_call == "" || !prompted(trace,recorded_call,data)? { continue }
+        let stage = batch.stages[lane]
+        let stages = field(item,"args")
+        while text(stages.at(stage) ?? fail .Channel,"op") == "value" { stage += 1 }
+        if !placed(trace,point.state,recorded_call,stage,lane)? { continue }
+        // Look one answer ahead. It rejects most lanes with an equal prompt.
+        if trace.open.get_view(recorded_call) is .Some(other) {
+            if goal.exact {
+                let slot = std.json.decode<BatchSlot>(goal.slots[lane]) ?? fail .Channel
+                if slot.request != other { continue }
+            }
+        } else {
+            let ahead = "ahead:${point.mark}:$lane:$stage:$recorded_call"
+            let then = answered(item,trace,mut point,batch,lane,stage+1,after.request,recorded_call,move ahead,mut search)?
+            follow_rules(mut search,older(trace,recorded_call)?)
+            if then.refused || then.request == "" && !lane_fits(goal,then.slot,lane)? { continue }
+        }
+        result.push(move key)
+    }
+    move result
+}
+
+// Follow a point until it needs a choice, which joins the stack, or fails.
+priv fn walk(request: std.json.Value, native: std.json.Value, body: std.json.Value, trace: Trace, move point: Point,
+    mut stack: Vec<Branch>, mut search: Search) -> Option<Continuation> needs { Engine, Nesting, std.sys.Clock } fails { Failure } {
+    loop {
+        reach(mut search,point)
+        let place = "${point.mark}:${point.at}:${point.bound}:${point.state.seq}:${point.state.pending}"
+        if !search.seen.insert(std.enc.hex_32(std.crypto.sha256(place))) { return .None }
+        let calls = sent_calls(point.state)?
+        let ready: Map<str,str> = Map.new()
+        for sent in calls {
+            let row = std.json.Value.parse(sent.raw) ?? fail .Channel
+            let call = text(row,"call")
+            if trace.open.contains(call) { continue }
+            let value = ""
+            if text(row,"op") == "nextJob" {
+                let index = field(row,"payload").as_u64() ?? fail .Channel
+                if index < trace.rounds.len() { value = (trace.rounds.at(index) ?? fail .Channel).encode() }
+                else if trace.closed { value = "null" }
+                else { return .None }
+            } else { value = trace.values.get(call) ?? return .None }
+            ready.insert(move call,move value)
+        }
+        // The newer VM took over only after the older one had used these.
+        let first: Map<str,str> = Map.new()
+        for call in ready.keys_view() { if older(trace,call)? { first.insert(call.clone(),ready.get(call) ?? fail .Channel) } }
+        if !first.is_empty() { ready = move first }
+        if ready.is_empty() {
+            if point.at != trace.ids.len() || !same_state(point.state,trace.saved)? { return .None }
+            return .Some(move point.state)
+        }
+        let item = body.at(point.state.pc) ?? fail .Channel
+        if text(item,"op") == "pipeline" && calls.len() > 1 {
+            if !search.goals.contains(point.mark) {
+                let .Some(goal) = lane_goal(trace,point.state,item)? else { return .None }
+                let size: u64 = 0
+                for slot in goal.slots { size += slot.len() }
+                remember(mut search,size)
+                search.goals.insert(point.mark.clone(),move goal)
+            }
+            let goal = search.goals.get(point.mark) ?? fail .Channel
+            if point.entered && !goal.exact && !goal.slots.is_empty() {
+                // A later iteration can overwrite the binding. Then this batch
+                // had other results, so try it without the goal as well.
+                let other = Point { state:point.state.clone(), at:point.at,
+                    mark:point.mark.clone(), size:point.size, bound:false, entered:false }
+                hold(mut stack,Branch { point:move other },mut search)?
+            }
+            point.entered = false
+            if !goal.exact && !point.bound { goal.slots.clear() }
+            let choices = lane_choices(item,trace,mut point,goal,calls,ready,mut search)?
+            if choices.len() != 1 {
+                choices.reverse()
+                if !choices.is_empty() { hold(mut stack,Branch { point:move point, keys:move choices },mut search)? }
+                return .None
+            }
+            if !answer_lane(item,trace,mut point,choices[0],mut search)? { return .None }
+            continue
+        }
+        for call in ready.keys_view() { follow_rules(mut search,older(trace,call)?) }
+        let next = deliver(request,native,trace,point,ready,mut search)?
+        if next.is_empty() { return .None }
+        next.reverse()
+        point = next.pop() ?? fail .Channel
+        for other in move next { hold(mut stack,Branch { point:move other },mut search)? }
+    }
+}
+
+priv fn answer_lane(item: std.json.Value, trace: Trace, mut point: Point, key: str, mut search: Search) -> bool
+    needs { Engine, Nesting, std.sys.Clock } fails { Failure } {
+    follow_rules(mut search,older(trace,key)?)
+    let from = point.state.seq
+    // A round belongs to no lane, so the journal has every value.
+    let value = trace.values.get(key) ?? return false
+    retrace_lane(item,trace,mut point.state,key,value,mut search)? && recorded(trace,mut point.state,from,mut point.at)?
+}
+
+// Did the older VM use the answer to this call? It lost undefined and NaN inside
+// containers, so whatever the program derived from them has to come out the same way.
+priv fn older(trace: Trace, call: str) -> bool fails { Failure } {
+    let n = call_index(call,trace.id)?
+    n < trace.taken.since && !trace.taken.open.contains(n)
+}
+
+// Can this lane have sent the call at this stage?
+priv fn placed(trace: Trace, state: Continuation, call: str, stage: u64, lane: u64) -> bool fails { Failure } {
+    if trace.taken.places.lookup(call_index(call,trace.id)?) is .Some(place) { return place == stage*4096+lane }
+    if state.pc != trace.taken.pc || (state.counts.get(":instructions") ?? 0) != trace.taken.entered { return true }
+    // The older VM had this call answered before the lane sent its open one.
+    stage < (trace.taken.stages.lookup(lane) ?? return true)
+}
+
+// Only an older VM starts a run without notes, so it ran the first slice.
+priv fn retrace(request: std.json.Value, native: std.json.Value, trace: Trace, state: Continuation) -> Continuation
+    needs { Engine, Nesting, std.sys.Clock } fails { Failure } {
+    let search = Search {}
+    let start = Point { state:state.clone(), at:0, mark:"", size:0 }
+    follow_rules(mut search,true)
+    let body = field(native,"body")
+    let stack: Vec<Branch> = []
+    let first = deliver(request,native,trace,start,Map.new(),mut search)?
+    first.reverse()
+    for point in move first { hold(mut stack,Branch { point:move point },mut search)? }
+    loop {
+        search.tries += 1
+        if search.since is .None { search.since = .Some(Engine.cpu_time()) }
+        let top = stack.pop() ?? fail drifted()
+        search.held -= top.point.size+top.point.state.pending.len()
+        let key = top.keys.pop() ?? ""
+        let next = Point { state:top.point.state.clone(), at:top.point.at,
+            mark:top.point.mark.clone(), size:top.point.size, bound:top.point.bound, entered:top.point.entered }
+        if !top.keys.is_empty() { hold(mut stack,move top,mut search)? }
+        if key != "" {
+            let item = body.at(next.state.pc) ?? fail .Channel
+            if !answer_lane(item,trace,mut next,key,mut search)? { continue }
+        }
+        if walk(request,native,body,trace,move next,mut stack,mut search)? is .Some(found) { return found.clone() }
+    }
+}
+
+// Search in a branch, which can end in the middle of a step, however long it is.
+priv fn searched(request: std.json.Value, native: std.json.Value, trace: Trace, state: Continuation, wall: i64) -> Continuation
+    needs { Engine, Nesting, std.sys.Clock } fails { Failure } {
+    let size = Engine.branch(wall)
+    if size < 0 { fail drifted() }
+    if size == 0 {
+        let found = retrace(request,native,trace,state) catch { _ => { let _ = Engine.leave(""); fail drifted() } }
+        // Only the notes are new, and the state can be large.
+        let notes = Continuation { pc:0, seq:0, cursor:0, phase:"", pending:"", locals:Map.new(), counts:Map.new() }
+        for key in found.counts.keys_view() {
+            if key != ":hits" && private_note(key) { notes.counts.insert(key.clone(),found.counts.get(key) ?? fail .Channel) }
+        }
+        for key in found.locals.keys_view() {
+            if private_note(key) { notes.locals.insert(key.clone(),found.locals.get(key) ?? fail .Channel) }
+        }
+        size = Engine.leave(std.json.encode(notes))
+        if size <= 0 { fail drifted() }
+    }
+    let data = std.bytes.Bytes.zeroed(size.to_u64())
+    if Engine.result(mut data.slice_mut(0,size.to_u64())) != 0 { fail .Channel }
+    std.json.decode<Continuation>(data.to_str() ?? fail .Channel) ?? fail .Channel
+}
+
+// Does this checkpoint hold every note that a replay needs?
+priv fn has_notes(body: std.json.Value, state: Continuation) -> bool fails { Failure } {
+    let rounds: u64 = 0
+    for key in state.locals.keys_view() { if key.starts_with(":job:") { rounds += 1 } }
+    for sent in sent_calls(state)? { if text(std.json.Value.parse(sent.raw) ?? fail .Channel,"op") == "nextJob" { rounds += 1 } }
+    rounds == state.cursor && (!racing_calls(body) || state.counts.contains(":lanes"))
+}
+
+// An older VM started this run without notes, and this one now goes on with it.
+// ":taken" is the next call ID, ":taken-pc" and ":taken-in" tell the open batch,
+// and ":taken:ID" is an open call. With these, a later search knows which VM used
+// an answer and which lane got it. Otherwise it would have to try both for every
+// lane. native_walk() adds them only if the rules can matter.
+priv fn takeover(body: std.json.Value, state: Continuation, id: str) -> Map<str,u64> fails { Failure } {
+    let notes: Map<str,u64> = Map.new()
+    if state.counts.contains(":taken") || has_notes(body,state)? { return move notes }
+    notes.insert(":taken",state.seq)
+    notes.insert(":taken-pc",state.pc)
+    notes.insert(":taken-in",state.counts.get(":instructions") ?? 0)
+    note_open(body.at(state.pc) ?? fail .Channel,state,id,mut notes)?
+    move notes
+}
+
+// Each open call with its place in lane_order() plus 1, or 0 outside a racing pipeline.
+priv fn note_open(item: std.json.Value, state: Continuation, id: str, mut notes: Map<str,u64>) fails { Failure } {
+    let stages: Vec<u64> = []
+    if text(item,"op") == "pipeline" && several_calls(item) { stages = (std.json.decode<Pipeline>(state.pending) ?? fail .Channel).stages }
+    for sent in sent_calls(state)? {
+        let n = call_index(text(std.json.Value.parse(sent.raw) ?? fail .Channel,"call"),id)?
+        notes.insert(":taken:$n",if stages.is_empty() { 0 } else { (stages[sent.lane]-1)*4096+sent.lane+1 })
+    }
+}
+
+priv fn taken_notes(mut state: Continuation) -> Taken fails { Failure } {
+    let result = Taken {}
+    let .Some(since) = state.counts.remove(":taken") else { return move result }
+    result.since = since
+    result.pc = state.counts.remove(":taken-pc") ?? 0
+    result.entered = state.counts.remove(":taken-in") ?? 0
+    let counts: Map<str,u64> = Map.new()
+    for key in state.counts.keys_view() {
+        let value = state.counts.get(key) ?? fail .Channel
+        if !key.starts_with(":taken:") { counts.insert(key.clone(),value); continue }
+        let n = std.num.parse_u64(key[7..key.len()]) ?? fail drifted()
+        if n < since { let _ = result.open.insert(n) }
+        if value == 0 { continue }
+        result.places.insert(n,value-1)
+        if n < since { result.stages.insert((value-1)%4096,(value-1)/4096) }
+    }
+    state.counts = move counts
+    move result
+}
+
+// Add the missing notes to a checkpoint. Reject if the journal cannot prove them.
+priv fn complete_notes(request: std.json.Value, native: std.json.Value, saved: Continuation, wall: i64) -> Continuation needs { Engine, Nesting, std.sys.Clock } fails { Failure } {
+    let body = field(native,"body")
+    let id = text(request,"runId")
+    if has_notes(body,saved)? { return saved.clone() }
+    let trace = Trace { id:id.clone(), ids:[], rows:Map.new(), values:Map.new(), open:Map.new(), rounds:field(request,"released"),
+        closed:field(request,"closed") == std.json.Value.Bool(true), steps:lookup(field(request,"steps"),true), saved:saved.clone(),
+        plan:Plan { ops:[], binds:[], reads:[], finals:Set.new() }, taken:Taken {} }
+    // The walk does not write these notes, so leave them out of what it has to reach.
+    trace.taken = taken_notes(mut trace.saved)?
+    for sent in sent_calls(saved)? {
+        let row = std.json.Value.parse(sent.raw) ?? fail .Channel
+        let call = text(row,"call")
+        trace.ids.push(call_index(call,id)?)
+        trace.open.insert(move call,sent.raw.clone())
+    }
+    let answers = field(request,"answers")
+    for i in 0..answers.len() {
+        let row = answers.at(i) ?? fail .Channel
+        let call = text(row,"call")
+        if trace.open.contains(call) { continue }
+        if text(row,"key") == "" || !has(row,"value") || trace.rows.contains(call) { fail drifted() }
+        trace.ids.push(call_index(call,id)?)
+        trace.values.insert(call.clone(),field(row,"value").encode())
+        trace.rows.insert(move call,"{\"op\":${field(row,"op").encode()},\"key\":${field(row,"key").encode()},\"fork\":${field(row,"fork").encode()}}")
+    }
+    trace.ids.sort()
+    trace.plan = plan_of(body)?
+    let state = Continuation { pc:0, seq:0, cursor:0, phase:"null", pending:"", locals:Map.new(), counts:Map.new() }
+    state.locals.insert("args",js_data(field(request,"args"))?)
+    state.counts.insert(":hits",0)
+    if racing_calls(body) { state.counts.insert(":lanes",1) }
+    let result = saved.clone()
+    let found = searched(request,native,trace,state,wall)?
+    for key in found.counts.keys_view() { result.counts.insert(key.clone(),found.counts.get(key) ?? fail .Channel) }
+    for key in found.locals.keys_view() { result.locals.insert(key.clone(),found.locals.get(key) ?? fail .Channel) }
+    move result
+}
+
+// The search has a branch of its own, with 10 s of CPU like every process here.
+// If the program could still handle the failure itself, the search ends this
+// many microseconds after the start of the host.
+const RETRACE_WALL: i64 = 12500000
+
+// It then also leaves time to run the slice again. Not if that would leave less
+// than this for the search.
+const RETRACE_LEAST: i64 = 1000000
+
+// Only the slice has run so far, so a second run would take about spent again.
+// Nothing follows a failure the program can't handle. Its search may take all
+// the time of the branch around it.
+priv fn retrace_wall(spent: i64) -> i64 {
+    if RETRACE_WALL-2*spent >= RETRACE_LEAST { RETRACE_WALL-spent } else { RETRACE_WALL }
+}
+
+// CPU time that may go to retries once there were this many.
+const RETRACE_RETRY: i64 = 4000000
+const RETRACE_TRIES: u64 = 64
+
+// Bounds the states that wait for another try.
+const RETRACE_HELD: u64 = 134217728
+
+// Bounds what the search remembers about calls it has already tried.
+const RETRACE_CACHE: u64 = 33554432
+
+// Bounds the results in a memo. Its copies of locals take up to half as much more.
+const RETRACE_MEMO: u64 = 16777216
+
+// Bytes that one value may copy in a look ahead, on the first and second pass.
+const FORESEE_FIRST: u64 = 16384
+const FORESEE_THEN: u64 = 1048576

@@ -1,0 +1,52 @@
+namespace core
+
+pub fn spaces_activity(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let active = core.napi.js_f64(c.env, c.arg(0))?
+    let now = core.napi.js_f64(c.env, c.arg(1))?
+    let states = c.method(core.napi.js_global(c.env, "Object")?, "entries", [c.arg(3)])?
+    for i in 0..core.napi.js_len(c.env, states)?.to_u64() {
+        let pair = core.napi.js_at(c.env, states, i.to_u32())?
+        let state = core.napi.js_at(c.env, pair, 1)?
+        let status = c.get(state, "status")?
+        if core.napi.js_is(c.env, status, "busy")? || core.napi.js_is(c.env, status, "retry")? {
+            let pending = c.method(core.napi.js_global(c.env, "Reflect")?, "get", [c.arg(2), core.napi.js_at(c.env, pair, 0)?])?
+            let waiting = false
+            for kind in ["permissions", "forms", "pages"] {
+                let items = spaces_optional(c, pending, kind)?
+                if core.napi.js_truthy(c.env, items)? && spaces_num(c, items, "length")? > 0.0 { waiting = true }
+            }
+            if !waiting {
+                active = now
+                continue
+            }
+        }
+        let updated = c.get(state, "lastUpdateAt")?
+        if core.napi.js_type(c.env, updated)? == .Number {
+            let at = core.napi.js_f64(c.env, updated)?
+            if at > active { active = std.num.min(now, at) }
+        }
+    }
+    c.number(active)?
+}
+
+pub fn spaces_idle(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let current = core.napi.js_f64(c.env, c.arg(0))?
+    let active = core.napi.js_f64(c.env, c.arg(1))?
+    let hours = core.napi.js_f64(c.env, c.arg(2))?
+    c.boolean(current - active >= hours * 3600000.0)
+}
+
+pub fn spaces_session_request(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let method = c.text(c.arg(0))?
+    let path = c.text(c.arg(1))?
+    if method != "GET" || !(path == "/api/session" || path.starts_with("/api/session/")) {
+        core.napi.js_raise(c.env, "Error", "a space is asked only to read its sessions, not $method $path")?
+    }
+    let request = c.object()?
+    let headers = c.object()?
+    c.set(headers, "accept", c.string("application/json")?)?
+    c.set(request, "path", c.method(c.arg(1), "concat", [c.arg(2)])?)?
+    c.set(request, "headers", headers)?
+    c.set(request, "timeoutMs", c.arg(3))?
+    request
+}

@@ -1,0 +1,119 @@
+namespace core
+
+priv fn tunnel_now(c: Call) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_f64(c.env, c.method(core.napi.js_global(c.env, "Date")?, "now", [])?)?
+}
+
+pub fn account_tunnel_scope(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_truthy(c.env, c.arg(0))? && core.napi.js_same(c.env, c.arg(0), c.arg(1))? { return c.string("tunnel")? }
+    if core.napi.js_is_true(c.env, c.arg(2))? && !core.napi.js_is_true(c.env, c.arg(3))? && !core.napi.js_is_true(c.env, c.arg(4))? {
+        return c.string("local")?
+    }
+    c.string("unknown-public")?
+}
+
+priv fn tunnel_usable(c: Call, record: u64, now: f64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if pair_empty(c, record)? { return false }
+    if core.napi.js_truthy(c.env, c.get(record, "revokedAt")?)? || core.napi.js_truthy(c.env, c.get(record, "usedAt")?)? { return false }
+    let expires = c.get(record, "expiresAt")?
+    pair_empty(c, expires)? || core.napi.js_f64(c.env, expires)? > now
+}
+
+pub fn account_tunnel_usable(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(tunnel_usable(c, c.arg(0), tunnel_now(c)?)?)
+}
+
+priv fn tunnel_denial(c: Call, record: u64, now: f64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, c.arg(2))? || pair_empty(c, record)? { return "inactive" }
+    if !core.napi.js_truthy(c.env, c.arg(4))? { return "missing-token" }
+    if !tunnel_usable(c, record, now)? { return "expired" }
+    if !core.napi.js_same(c.env, c.get(record, "tunnelId")?, c.arg(2))? { return "tunnel-mismatch" }
+    let valid = c.call(c.arg(5), c.undefined(), [c.arg(4), c.get(record, "digest")?])?
+    if !core.napi.js_is_true(c.env, valid)? { return "invalid-token" }
+    let account = c.get(record, "account")?
+    if core.napi.js_truthy(c.env, account)? && !core.napi.js_truthy(c.env, c.call(c.arg(6), c.undefined(), [account])?)? { return "expired" }
+    ""
+}
+
+pub fn account_tunnel_exchange(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let attempts = c.arg(0)
+    let key = c.arg(1)
+    let row = c.method(attempts, "get", [key])?
+    let now = tunnel_now(c)?
+    let count: f64 = 0.0
+    if !pair_empty(c, row)? {
+        let until = transfer_number(c, row, "until")?
+        if until > now { return c.number(until - now)? }
+        if now - transfer_number(c, row, "at")? <= 300000.0 { count = transfer_number(c, row, "count")? }
+    }
+    let limit: f64 = if core.napi.js_is(c.env, key, "connect-rate-limit:no-ip")? { 5.0 } else { 20.0 }
+    let locked = count >= limit
+    let record = c.arg(3)
+    let reason = if locked { "rate-limited" } else { tunnel_denial(c, record, now)? }
+    if reason == "" {
+        c.set(record, "usedAt", c.number(tunnel_now(c)?)?)?
+        let _ = c.method(attempts, "delete", [key])?
+        return c.null()
+    }
+    let attempt = c.object()?
+    c.set(attempt, "count", c.number(count + 1.0)?)?
+    c.set(attempt, "at", c.number(now)?)?
+    c.set(attempt, "until", c.number(if locked { now + 600000.0 } else { 0.0 })?)?
+    let _ = c.method(attempts, "set", [key, attempt])?
+    if locked { return c.number(600000.0)? }
+    c.string(reason)?
+}
+
+priv fn tunnel_expired(c: Call, row: u64, now: f64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let expired = transfer_number(c, row, "expiresAt")? <= now
+    if expired && !core.napi.js_truthy(c.env, c.get(row, "expiredAt")?)? { c.set(row, "expiredAt", c.number(now)?)? }
+    expired
+}
+
+pub fn account_tunnel_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.arg(0)
+    if pair_empty(c, row)? || core.napi.js_truthy(c.env, c.get(row, "revokedAt")?)? ||
+        tunnel_expired(c, row, tunnel_now(c)?)? || !core.napi.js_same(c.env, c.get(row, "tunnelId")?, c.arg(1))? { return c.null() }
+    if core.napi.js_truthy(c.env, c.get(row, "isAuthorized")?)? && !core.napi.js_truthy(c.env, c.method(row, "isAuthorized", [])?)? { return c.null() }
+    c.set(row, "lastSeenAt", c.number(tunnel_now(c)?)?)?
+    row
+}
+
+pub fn account_tunnel_sessions(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let now = tunnel_now(c)?
+    let out = core.napi.js_list(c.env, [])?
+    for i in 0..core.napi.js_len(c.env, rows)?.to_u64() {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        let expired = tunnel_expired(c, row, now)?
+        let revoked = core.napi.js_truthy(c.env, c.get(row, "revokedAt")?)?
+        let active = !revoked && !expired && core.napi.js_same(c.env, c.get(row, "tunnelId")?, c.arg(1))?
+        let item = c.object()?
+        for key in ["sessionId", "tunnelId", "mode", "publicUrl", "createdAt", "lastSeenAt", "expiresAt", "revokedAt"] {
+            c.set(item, key, c.get(row, key)?)?
+        }
+        let reason = c.get(row, "revokedReason")?
+        if !revoked || !core.napi.js_truthy(c.env, reason)? {
+            reason = c.string(if revoked { "revoked" } else if expired { "expired" } else { "inactive" })?
+        }
+        c.set(item, "status", c.string(if active { "active" } else { "inactive" })?)?
+        c.set(item, "inactiveReason", if active { c.null() } else { reason })?
+        let _ = c.method(out, "push", [item])?
+    }
+    out
+}
+
+pub fn account_tunnel_revoke(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let now = c.number(tunnel_now(c)?)?
+    let count: f64 = 0.0
+    for i in 0..core.napi.js_len(c.env, rows)?.to_u64() {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        if core.napi.js_same(c.env, c.get(row, "tunnelId")?, c.arg(1))? && !core.napi.js_truthy(c.env, c.get(row, "revokedAt")?)? {
+            c.set(row, "revokedAt", now)?
+            c.set(row, "revokedReason", c.string("tunnel-revoked")?)?
+            count += 1.0
+        }
+    }
+    c.number(count)?
+}

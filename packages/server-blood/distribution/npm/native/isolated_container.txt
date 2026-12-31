@@ -1,0 +1,3 @@
+isolated.containerArgs isolated_container_args call
+isolated.memoryLimit isolated_memory_limit call
+isolated.inspect isolated_inspect call

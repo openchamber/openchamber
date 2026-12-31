@@ -1,0 +1,64 @@
+namespace ocdispatch
+
+test "a child result goes to its owner, never to the caller itself or to a second waiter" {
+    let s = Scope { caller: .Plugin, session: "parent", target: "child", owner: "parent",
+        directory: "/project", project: "project", allowed: true, now: 1 }
+    let send = std.json.Value.parse(r#"{"sessionId":"child","prompt":"work","returnResult":true}"#)?
+    let .Dispatch { parent, target, delivery, .. } = plan(s,"session.send",send) else { assert(false); return }
+    assert(parent == "parent" && target == "child" && delivery)
+    s.owner = "other"
+    assert(plan(s,"session.send",send) is .Denied(_))
+    s.owner = "parent"
+    s.session = "child"
+    assert(plan(s,"session.send",send) is .Denied(_))
+    s.session = "parent"
+    let both = std.json.Value.parse(r#"{"prompt":"work","ownWork":true,"wait":true,"returnResult":true}"#)?
+    assert(plan(s,"session.create",both) is .Denied(_))
+}
+
+test "a waiting report binds aliases once, refuses missing jobs and retains the original wait clock" {
+    let s = Scope { caller: .Plugin, session: "child", owner: "parent", directory: "/project",
+        project: "project", allowed: true, now: 9000,
+        running: std.json.Value.parse(r#"[{"kind":"shell","id":"job_1","alias":"one"},{"kind":"shell","id":"job_2"}]"#)?,
+        previous_report: std.json.Value.parse(r#"{"state":"waiting","episode":{"since":100,"first":1,"reports":2}}"#)? }
+    let wait = std.json.Value.parse(r#"{"state":"waiting","summary":"working","waitingFor":"build","minutes":5,"waitingOn":["one","job_1"]}"#)?
+    let .Report { patch, .. } = plan(s,"report.send",wait) else { assert(false); return }
+    let report = (std.json.Value.parse(patch)?.get("openchamber") ?? .Null).get("report") ?? .Null
+    let jobs = report.get("waitingOn") ?? .Null
+    assert(jobs.len() == 1 && text(jobs.at(0) ?? .Null,"id") == "job_1")
+    assert((report.get("episode") ?? .Null) == std.json.Value.parse(r#"{"since":100,"first":1,"reports":3}"#)?)
+    s.running = std.json.Value.parse(r#"[{"kind":"shell","id":"job_2"}]"#)?
+    assert(plan(s,"report.send",wait) is .Denied(_))
+}
+
+priv fn waiting_report(s: Scope, input: str) -> (std.json.Value, str) {
+    let request = std.json.Value.parse(input) ?? .Null
+    match plan(s,"report.send",request) {
+        .Report { patch, answer, .. } => {
+            let doc = std.json.Value.parse(patch) ?? .Null
+            ((doc.get("openchamber") ?? .Null).get("report") ?? .Null, answer.json.clone())
+        }
+        .Denied(reply) => (.Null, reply.json.clone()),
+        .Dispatch { .. } => (.Null, ""),
+    }
+}
+
+test "a wait needs no estimate or running work and unrelated work restarts its clock" {
+    let s = Scope { caller: .Plugin, session: "child", owner: "parent", directory: "/project",
+        project: "project", allowed: true, now: 9000, running: std.json.Value.parse("[]")?,
+        previous_report: std.json.Value.parse(r#"{"state":"waiting","minutes":5,"waitingOn":[{"kind":"shell","id":"sh_1","label":""}],"episode":{"since":100,"first":5,"reports":2}}"#)? }
+    let (quiet,note) = waiting_report(s,r#"{"state":"waiting","summary":"Working","waitingFor":"CI"}"#)
+    assert(quiet.get("minutes")? == .Null && quiet.get("waitingOn")? == std.json.Value.parse("[]")?)
+    assert(quiet.get("episode")? == std.json.Value.parse(r#"{"since":100,"first":5,"reports":3}"#)?)
+    assert(note.contains("No running work found. You will get one check-in if nothing wakes you."))
+    let (none,named) = waiting_report(s,r#"{"state":"waiting","summary":"Working","waitingFor":"CI","waitingOn":["sh_2"]}"#)
+    assert(none.is_null() && named.contains("waitingOn names what is not running now: sh_2. Nothing you started is running now"))
+    let (bare,refused) = waiting_report(s,r#"{"state":"waiting","summary":"Working"}"#)
+    assert(bare.is_null() && refused.contains("waiting needs waitingFor, what will wake this session. Fix it"))
+    s.running = std.json.Value.parse(r#"[{"kind":"shell","id":"sh_1","label":"old"},{"kind":"shell","id":"sh_2","label":"new","file":"/private/out","lastOutputAt":8000}]"#)?
+    let (fresh,_) = waiting_report(s,r#"{"state":"waiting","summary":"Working","waitingFor":"CI","waitingOn":["sh_2"]}"#)
+    assert(fresh.get("episode")? == std.json.Value.parse(r#"{"since":9000,"first":null,"reports":1}"#)?)
+    assert(fresh.get("waitingOn")? == std.json.Value.parse(r#"[{"kind":"shell","id":"sh_2","label":"new","file":"/private/out","lastOutputAt":8000}]"#)?)
+    let (same,_) = waiting_report(s,r#"{"state":"waiting","summary":"Working","waitingFor":"CI","minutes":9}"#)
+    assert(same.get("episode")? == std.json.Value.parse(r#"{"since":100,"first":5,"reports":3}"#)?)
+}

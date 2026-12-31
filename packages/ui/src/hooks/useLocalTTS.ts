@@ -26,7 +26,7 @@ export interface UseLocalTTSReturn {
     error: string | null;
     speak: (text: string, options?: LocalTTSSpeakOptions) => Promise<void>;
     stop: () => void;
-    unlockAudio: () => Promise<void>;
+    unlockAudio: () => void;
 }
 
 const MIN_CHUNK_CHARS = 60;
@@ -108,12 +108,11 @@ export function useLocalTTS(): UseLocalTTSReturn {
     const audioSourceRef = useRef<AudioBufferSourceNode | null>(null);
     const sessionRef = useRef<PlaybackSession | null>(null);
 
-    const unlockAudio = useCallback(async (): Promise<void> => {
+    const unlockAudio = useCallback(() => {
         try {
             const ctx = getAudioContext();
-            if (ctx.state === 'suspended') {
-                await ctx.resume();
-            }
+            if (ctx.state === 'running') return;
+            void ctx.resume().catch(() => {});
             const buffer = ctx.createBuffer(1, 1, 22050);
             const source = ctx.createBufferSource();
             source.buffer = buffer;

@@ -1,0 +1,22 @@
+namespace octerminal
+
+// The order of packages/web/server/lib/terminal/shells.ts.
+test "Windows without SHELL starts the same shell as the web server" {
+    let system = "C:\\Windows\\System32"
+    let env = std.sys.EnvMap.from([
+        ("SystemRoot", "C:\\Windows"), ("ComSpec", "$system\\cmd.exe"), ("PATH", "$system;C:\\Tools"),
+    ]) ?? std.sys.EnvMap.empty()
+    let state = provide { std.sys.Env.Fixed(move env) } { prepare("C:/work", true) }
+    let paths = attempts(state, state.shells, Options {}).map { a => a.path.clone() }
+    assert(paths == [
+        "$system\\cmd.exe", "$system\\WindowsPowerShell\\v1.0\\powershell.exe",
+        "$system\\pwsh.exe", "C:\\Tools\\pwsh.exe", "$system\\powershell.exe", "C:\\Tools\\powershell.exe", "C:\\Tools\\cmd.exe",
+    ])
+    // None of them has a login mode there, so a stored login preference changes nothing.
+    let login = attempts(state, state.shells, Options { login: true })
+    assert(login.len() == paths.len() && login[0].path == paths[0] && login[0].flag.is_none())
+    state.shells[1] = "C:\\Git\\bin\\bash.exe"
+    assert(attempts(state, state.shells, Options {})[0].family == "bash")
+    let State { terminals, .. } = state
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, ProcessTable } { terminals.drain_with { move t => terminate(move t) } }
+}

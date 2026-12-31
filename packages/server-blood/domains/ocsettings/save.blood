@@ -1,0 +1,588 @@
+namespace ocsettings
+
+priv const PREFS: str = "preferences.json"
+
+pub fn valid_proxy_update(update: std.json.Value) -> bool {
+    valid("outboundProxyUrl", field(update, "outboundProxyUrl"))
+}
+
+priv fn per_surface(key: str) -> bool {
+    match key {
+        "themeId" | "useSystemTheme" | "lightThemeId" | "darkThemeId" | "sidebarViewMode"
+        | "sidebarListSessionGrouping" | "sidebarGrouping" | "sidebarKeepWorkInPlace" | "sidebarKeepPinnedInPlace"
+        | "sidebarSplitByComputer" | "sidebarShowChatsSection" | "sidebarShowWorkSection" | "sidebarShowPinnedSection"
+        | "sidebarDetailedZoneRows" | "sidebarShowSubagentSessions" | "sidebarShowOtherMachines"
+        | "sidebarGroupWorktreeSessions" | "sidebarHiddenSections" | "stickyUserHeader" | "promptNavigatorEnabled"
+        | "chatWidth" | "wideChatLayoutEnabled" | "fontSize" | "chatFontSize" | "chatLineHeight" | "terminalFontSize"
+        | "editorFontSize" | "padding" | "cornerRadius" => true,
+        _ => false,
+    }
+}
+
+// Authority-bearing settings require their own owner and validation.
+// Keep instance and membership changes behind their own owners. A malformed
+// catalog must not turn a replacement into a partial list or deletion.
+pub fn local_update(update: std.json.Value, owned: bool, registered: str -> bool) -> bool {
+    if !owned && update.get_view("skillCatalogs").is_none() { return true }
+    for key in keys_of(update) {
+        if key == "skillCatalogs" {
+            let rows = field(update,key)
+            let .Some(clean) = records(key,rows) else { return false }
+            if clean.len() != rows.len() { return false }
+        } else if owned && (key == "projects" || key == "activeProjectId" || (CATALOG_WRITES && project_key(key))) {
+            continue
+        } else if !registered(key) { return false }
+    }
+    true
+}
+priv fn instance_option(key: str) -> bool {
+    match key {
+        "nodeIcon" => true,
+        "autoIncludesLocal" | "nodeProjectsRoot" => true,
+        "homeDirectory" | "lastDirectory" | "pwaAppName" | "pwaOrientation" | "serverUpdateChannel" | "desktopUpdateChannel"
+        | "messageSearchEnabled" | "openCodeUpdateToastDismissedVersion" | "suppressMobilePushWhileDesktopActive"
+        | "mobileKeyboardMode" | "inputBarOffset" | "terminalShell" | "terminalLoginShells" => true,
+        // Saved for the features that read them, some of them only in the interface or the desktop app.
+        "opencodeBinary" | "useGlobalOpenCodeService" | "securityScopedBookmarks" | "pinnedDirectories"
+        | "desktopKeepAwakeEnabled" | "desktopMinimizeToTrayEnabled" | "desktopMacMenuBarEnabled"
+        | "desktopLinuxNativeFrame" | "githubClientId" | "githubScopes" | "gitlabClientId" | "defaultGitIdentityId"
+        | "permissionDefaultMode" | "agentScheduleToolEnabled" | "agentWebToolEnabled" | "browserProvider"
+        | "agentNotifyToolEnabled" | "agentUsageToolEnabled" | "agentTerminalToolEnabled"
+        | "agentActionsToolEnabled" | "agentImageToolEnabled" | "agentSecretToolEnabled" | "agentMemoryToolEnabled"
+        | "agentMemoryDreamingEnabled" | "agentMemoryDreamingVariant" | "agentKnowledgeToolEnabled"
+        | "leadsAutoCompact" | "isolatedSpacesEnabled" | "isolatedSpacesSshHost" | "autoDeleteEnabled"
+        | "autoDeleteAfterDays" | "machinePreviewDomain" | "sessionRetentionOnlyArchived"
+        | "sessionRetentionIncludeInWork" | "sessionRetentionAction" | "mergedWorktreeCleanupEnabled"
+        | "worktreeArchiveOnDoneEnabled" | "openInAppId" | "sttProvider" | "sttOpencodeModel" | "sttServerUrl"
+        | "sttEndpointPath" | "sttKeyProvider" | "sttModel" | "sttLocalModel" | "tunnelProvider" | "tunnelMode"
+        | "tunnelHttpsPort" | "tunnelBootstrapTtlMs" | "tunnelSessionTtlMs" | "managedLocalTunnelConfigPath"
+        | "managedRemoteTunnelHostname" | "managedRemoteTunnelToken" | "managedRemoteTunnelSelectedPresetId"
+        | "agentImageModel" | "agentMemoryDreamingModel" | "isolatedSpacesIdleStop" => true,
+        "skillCatalogs" => CATALOG_WRITES,
+        _ => false,
+    }
+}
+
+// Keep opaque values verbatim, including large integer literals and escapes.
+priv fn members(raw: str) -> Map<str, str> fails { Refused } {
+    let result = Map.new<str, str>()
+    if raw.is_empty() { return result }
+    let start: u64 = if raw.starts_with("\u{feff}") { 3 } else { 0 }
+    let doc = std.json.Doc.parse_with(raw[start..raw.len()], std.json.ParseOptions { max_depth: 1024 }) ?? fail Refused {}
+    let value = doc.to_value()
+    if !unique_fields(value) { fail Refused {} }
+    let root = doc.root()
+    let it = root.fields()
+    for key in keys_of(value) {
+        let .Some(item) = it.next(root) else { fail Refused {} }
+        if !item.key_eq(key) { fail Refused {} }
+        result.insert(key.clone(), std.text.from_utf8_slice(item.value.raw_bytes()) ?? fail Refused {})
+    }
+    result
+}
+
+priv fn document(data: Map<str, str>) -> str {
+    let out = "{"
+    for key in data.keys_view() {
+        if out.len() > 1 { out.push(",") }
+        out.push(std.json.encode(key))
+        out.push(":")
+        out.push(data.get(key) ?? "null")
+    }
+    out.push("}")
+    out
+}
+
+priv fn stamped(previous: str, raw: str, now: u64) -> str fails { Refused } {
+    let row = members(previous)?
+    if row.lookup("value") == .Some(raw.clone()) { return previous.clone() }
+    row.insert("value", raw.clone())
+    row.insert("updatedAt", "$now")
+    document(row)
+}
+
+priv fn preference(previous: str, raw: str, surface: str, now: u64) -> str fails { Refused } {
+    if !surface_name(surface) { return stamped(previous, raw, now)? }
+    let row = members(previous)?
+    let surfaces = members(row.get("surfaces") ?? "")?
+    let own = stamped(surfaces.get(surface) ?? "", raw, now)?
+    surfaces.insert(surface.clone(), own)
+    if !row.contains("updatedAt") { row.insert("updatedAt", "0") }
+    row.insert("surfaces", document(surfaces))
+    document(row)
+}
+
+priv fn checked_document(raw: str, profile: bool) -> bool {
+    if raw.len() > SETTINGS_LIMIT { return false }
+    let start: u64 = if raw.starts_with("\u{feff}") { 3 } else { 0 }
+    let doc = std.json.Doc.parse_with(raw[start..raw.len()], std.json.ParseOptions { max_depth: 1024 }) ?? return false
+    valid_document(doc.to_value(), profile)
+}
+
+priv fn project_key(key: str) -> bool {
+    key == "projects" || key == "activeProjectId" || key == "projectAdditions" ||
+        key == "projectRemovals" || key == "removedProjectIds"
+}
+
+pub fn project_change(update: std.json.Value) -> bool {
+    for key in keys_of(update) { if project_key(key) { return true } }
+    false
+}
+
+// Exact membership is checked against the locked document, never a cached GET.
+priv fn project_shape(update: std.json.Value) -> bool {
+    if update.get_view("activeProjectId").is_some() && text(update, "activeProjectId").is_empty() { return false }
+    let seen = Set.new<str>()
+    if update.get_view("projects") is .Some(list) {
+        if !list.is_array() { return false }
+        for i in 0..list.len() {
+            let .Some(row) = list.at_view(i) else { return false }
+            let path = text(row, "path")
+            let id = text(row, "id")
+            if !unique_fields(row) || !ocdirlock.rooted(path) || path.contains("\u{0}") || path.contains("\\") ||
+                trim(path) != path || std.path.normalize(path) != path || id.len() > 4096 ||
+                project_id(path) != id || !seen.insert(id.clone()) { return false }
+        }
+    }
+    for key in ["projectRemovals", "projectAdditions"] {
+        if update.get_view(key) is .Some(map) {
+            if !unique_fields(map) { return false }
+            for id in keys_of(map) {
+                if id.is_empty() || id.len() > 4096 || (key == "projectAdditions" && !seen.contains(id)) ||
+                    !integer(field(map, id).as_f64() ?? -1.0, 0, 9007199254740991) { return false }
+            }
+        }
+    }
+    if update.get_view("removedProjectIds") is .Some(ids) {
+        if !ids.is_array() || ids.len() > 1000 { return false }
+        for i in 0..ids.len() {
+            let id = (ids.at(i) ?? .Null).as_str() ?? ""
+            if id.is_empty() || id.len() > 4096 { return false }
+        }
+    }
+    true
+}
+
+priv fn edit_project(raw: str, entry: std.json.Value, id: str, path: str, fresh: bool) -> str fails { Refused } {
+    let item = project_record(entry, id, path, [], 0)
+    if raw.is_empty() { return item.encode() }
+    let old = std.json.Value.parse(raw) ?? fail Refused {}
+    let result = members(raw)?
+    // Replace editable metadata, keeping unknown server fields byte-for-byte.
+    for key in ["label", "labelSource", "icon", "iconImage", "iconBackground", "color", "defaultAgent",
+        "defaultModel", "defaultVariant", "sidebarCollapsed", "addedAt", "lastOpenedAt", "membershipVersion"] {
+        if !fresh {
+            let prior = field(old, key)
+            let value = field(item, key)
+            if key == "addedAt" && (prior.as_f64() ?? -1.0) >= 0.0 { continue }
+            if key == "lastOpenedAt" && (prior.as_f64() ?? -1.0) > (value.as_f64() ?? -1.0) { continue }
+            if key == "iconImage" && prior.is_object() && (item.get_view(key).is_none() ||
+                (value.is_object() && version(prior, "updatedAt") > version(value, "updatedAt"))) { continue }
+        }
+        if item.get_view(key) is .Some(value) { result.insert(key.clone(), value.encode()) }
+        else { let _ = result.remove(key) }
+    }
+    document(result)
+}
+
+priv fn mark_removed(mut versions: Map<str, str>, mut revision: u64, id: str) fails { Refused } {
+    if revision >= 9007199254740991 { fail Refused {} }
+    revision += 1
+    versions.insert(id.clone(), "$revision")
+}
+
+priv fn merge_projects(mut instance: Map<str, str>, update: std.json.Value, options: Options) fails { Refused } {
+    let raw = instance.get("projects") ?? "[]"
+    let doc = std.json.Doc.parse(raw) ?? fail Refused {}
+    let array = doc.root()
+    if !array.is_array() { fail Refused {} }
+    let items = array.elems()
+    let stored = Map.new<str, str>()
+    let aliases = Map.new<str, str>()
+    let collapsed = Set.new<str>()
+    let legacy_flags = std.json.Value.parse(instance.get("collapsedProjects") ?? "[]") ?? fail Refused {}
+    if !legacy_flags.is_array() { fail Refused {} }
+    for i in 0..legacy_flags.len() {
+        let key = trim((legacy_flags.at(i) ?? .Null).as_str() ?? "")
+        if !key.is_empty() { let _ = collapsed.insert(key) }
+    }
+    if !collapsed.is_empty() { let _ = instance.remove("collapsedProjects") }
+    let previous = std.json.decode<str>(instance.get("activeProjectId") ?? "\"\"") ?? ""
+    let active = text(update, "activeProjectId")
+    while items.next(array) is .Some(item) {
+        let source = std.text.from_utf8_slice(item.raw_bytes()) ?? fail Refused {}
+        let row = std.json.Value.parse(source) ?? fail Refused {}
+        let old = text(row, "id")
+        let path = text(row, "path")
+        let id = project_id(path)
+        if !unique_fields(row) || old.is_empty() || path.is_empty() || stored.contains(id) ||
+            aliases.contains(old) || (old.starts_with("path_") && old != id) { fail Refused {} }
+        if old == previous && update.get_view("activeProjectId").is_none() { active = id.clone() }
+        if !collapsed.is_empty() {
+            let fields = members(source)?
+            fields.insert("sidebarCollapsed", std.json.encode(collapsed.contains(old)))
+            source = document(fields)
+        }
+        aliases.insert(old, id.clone())
+        stored.insert(id, source)
+    }
+    let history = instance.get("projectRemovalVersions") ?? "{}"
+    let versions = members(history)?
+    let original = std.json.Value.parse(history) ?? fail Refused {}
+    let revision: u64 = 0
+    for id in versions.keys_view() {
+        if !id.starts_with("path_") || id.len() <= 5 || id.len() > 4096 { continue }
+        let bytes = std.enc.base64_decode_vec(id[5..id.len()], .UrlNoPad) ?? []
+        if !bytes.is_empty() { revision = std.num.max(revision, version(original, id)) }
+    }
+    let observed = revision
+    let additions = field(update, "projectAdditions")
+    let removals = field(update, "projectRemovals")
+    let legacy = field(update, "removedProjectIds")
+    let removed = Set.new<str>()
+    for i in 0..legacy.len() {
+        let key = trim((legacy.at(i) ?? .Null).as_str() ?? "")
+        let _ = removed.insert(aliases.get(key) ?? key.clone())
+    }
+    let incoming = field(update, "projects")
+    let positions = Map.new<str, u64>()
+    let rows = Vec.new<str>()
+    let first = ""
+    for i in 0..incoming.len() {
+        let .Some(row) = incoming.at_view(i) else { fail Refused {} }
+        let id = text(row, "id")
+        let path = text(row, "path")
+        let prior = stored.get(id) ?? ""
+        let v = version(original, id)
+        let at = field(additions, id).as_f64() ?? -1.0
+        let add = at >= v.to_f64() && at <= observed.to_f64()
+        let replace = !prior.is_empty() && field(removals, id).as_f64() == .Some(v.to_f64())
+        if prior.is_empty() {
+            if !add && (v > 0 || at >= 0.0) { continue }
+            if (path != options.cwd && !options.opened.contains(path) && (!CATALOG_WRITES || !options.selection.contains(path))) || aliases.contains(id) { fail Refused {} }
+        } else {
+            let old = std.json.Value.parse(prior) ?? fail Refused {}
+            if text(old, "path") != path { fail Refused {} }
+            if replace {
+                if !add { continue }
+                mark_removed(mut versions, mut revision, id)?
+            }
+        }
+        if rows.is_empty() { first = id.clone() }
+        rows.push(edit_project(prior, row, id, path, replace)?)
+        positions.insert(id, rows.len())
+    }
+    // Omitted rows follow the rightmost preceding survivor in incoming order.
+    let output = Vec.new<str>()
+    let cursor: u64 = 0
+    for id in stored.keys_view() {
+        if positions.lookup(id) is .Some(index) {
+            while cursor < index {
+                output.push(rows[cursor].clone())
+                cursor += 1
+            }
+            continue
+        }
+        let v = version(original, id)
+        let expected = field(removals, id).as_f64()
+        if expected == .Some(v.to_f64()) || (expected.is_none() && v == 0 && removed.contains(id)) {
+            mark_removed(mut versions, mut revision, id)?
+            continue
+        }
+        if output.is_empty() { first = id.clone() }
+        output.push(stored.get(id) ?? fail Refused {})
+        positions.insert(id.clone(), 0)
+    }
+    while cursor < rows.len() {
+        output.push(rows[cursor].clone())
+        cursor += 1
+    }
+    // Like web, a replacement drops confirmed directories that no longer
+    // exist. Their removal revision stays unchanged.
+    if CATALOG_WRITES && update.get_view("projects").is_some() && !options.missing.is_empty() {
+        let kept = Vec.new<str>()
+        first = ""
+        for item in output {
+            let row = std.json.Value.parse(item) ?? fail Refused {}
+            let id = project_id(text(row,"path"))
+            if options.missing.contains(text(row,"path")) {
+                let _ = positions.remove(id)
+                continue
+            }
+            if kept.is_empty() { first = id }
+            kept.push(item.clone())
+        }
+        output = kept
+    }
+    if !positions.contains(active) { active = first }
+    if active.is_empty() { let _ = instance.remove("activeProjectId") }
+    else {
+        let selected = if stored.get_view(active) is .Some(source) {
+            text(std.json.Value.parse(source) ?? fail Refused {}, "id")
+        } else { active.clone() }
+        instance.insert("activeProjectId", std.json.encode(selected))
+    }
+    instance.insert("projects", "[${std.text.join(output, ",")}]")
+    if revision != observed { instance.insert("projectRemovalVersions", document(versions)) }
+}
+
+// The picker clears the old variant in the same request as the new model.
+// The read projection omits these empty strings, but a write must keep the reset.
+priv fn clears_selection(key: str, value: std.json.Value) -> bool {
+    match key {
+        "defaultModel" | "defaultVariant" | "defaultAgent" | "fallbackModel" | "fallbackVariant"
+        | "chatsDefaultModel" | "chatsDefaultVariant" | "chatsDefaultAgent" | "smallModelOverride"
+        | "walkthroughModelOverride" | "titleModelOverride" | "titleModelVariant" | "zenModel" =>
+            trim(value.as_str() ?? return false).is_empty(),
+        // Web clears these two for any other type as well.
+        "defaultGitIdentityId" | "managedRemoteTunnelSelectedPresetId" => trim(value.as_str() ?? return false).is_empty(),
+        "smallModelVariant" | "walkthroughModelVariant" => trim(value.as_str() ?? "").is_empty(),
+        _ => false,
+    }
+}
+
+priv fn normalized(update: std.json.Value, options: Options, registered: str -> bool) -> Map<str, std.json.Value> fails { Refused } {
+    if !unique_fields(update) { fail Refused {} }
+    let clean = Map.new<str, std.json.Value>()
+    if project_change(update) && !project_shape(update) { fail Refused {} }
+    for key in keys_of(update) {
+        if project_key(key) { continue }
+        // Instance only. Never project the password through project_scalar.
+        if options.desktop_network && key == "desktopUiPassword" {
+            let password = trim(field(update,key).as_str() ?? fail Refused {})
+            if password.contains("\0") { fail Refused {} }
+            clean.insert(key.clone(), .Str(password))
+            continue
+        }
+        if (options.desktop_network && key == "desktopLanAccessEnabled") ||
+            (options.local_control && key == "agentControlToolEnabled") ||
+            (options.local_render && key == "agentRenderToolEnabled") ||
+            (options.local_workflow && (key == "agentWorkflowToolEnabled" || key == "agentWorkflowAutoApprove" ||
+                key == "agentWorkflowAutoApproveLeads")) {
+            clean.insert(key.clone(), .Bool(field(update,key).as_bool() ?? fail Refused {}))
+            continue
+        }
+        if !registered(key) && !instance_option(key) { fail Refused {} }
+        let value = field(update, key)
+        if fractional_budget(key, value) { continue }
+        // Kept as it is. Responses only say whether there is one.
+        if key == "managedRemoteTunnelToken" {
+            clean.insert(key.clone(), if value.is_null() { .Null } else { .Str(trim(value.as_str() ?? fail Refused {})) })
+            continue
+        }
+        if !valid(key, value) { fail Refused {} }
+        if clears_selection(key, value) {
+            clean.insert(key.clone(), .Str(""))
+        } else if key == "managedRemoteTunnelHostname" {
+            clean.insert(key.clone(), .Str(hostname(value.as_str() ?? "")))
+        } else if key == "managedRemoteTunnelSelectedPresetId" {
+            clean.insert(key.clone(), .Str(trim(value.as_str() ?? "")))
+        } else if key == "queueModeEnabled" || key == "followUpBehavior" || key == "notificationTemplates" {
+            clean.insert(key.clone(), value)
+        } else {
+            project_scalar(mut clean, key, value, options)
+        }
+        if !clean.contains(key) { fail Refused {} }
+    }
+    clean
+}
+
+pub fn accepts_update(update: std.json.Value, options: Options, registered: str -> bool) -> bool {
+    (try normalized(update, options, registered)).is_ok()
+}
+
+priv fn merge_settings(old: str, prefs: str, update: std.json.Value, options: Options, now: u64, registered: str -> bool)
+    -> (str, str) fails { Refused } {
+    if (!old.is_empty() && !checked_document(old, false)) || (!prefs.is_empty() && !checked_document(prefs, true)) { fail Refused {} }
+    let instance = members(old)?
+    let profile = members(prefs)?
+    let fields = members(profile.get("fields") ?? "")?
+    if prefs.is_empty() {
+        profile.insert("version", "1")
+        for key in instance.keys_view() {
+            if registered(key) {
+                fields.insert(key.clone(), stamped("", instance.get(key) ?? "null", now)?)
+            }
+        }
+    }
+    let clean = normalized(update, options, registered)?
+    keep_ordered_costs(mut clean, fields)
+    if project_change(update) {
+        merge_projects(mut instance, update, options)?
+    }
+    let surface = trim(options.surface)
+    for key in clean.keys_view() {
+        let value = clean.get(key) ?? fail Refused {}
+        let raw = value.encode()
+        if !registered(key) {
+            if clears_selection(key, value) { let _ = instance.remove(key) }
+            else { instance.insert(key.clone(), raw) }
+            continue
+        }
+        let scoped = per_surface(key) && surface_name(surface)
+        let previous = fields.get(key) ?? ""
+        if clears_selection(key, value) {
+            let reset = members(previous)?
+            if reset.remove("value").is_some() || !reset.contains("updatedAt") {
+                reset.insert("updatedAt", "$now")
+            }
+            fields.insert(key.clone(), document(reset))
+            let _ = instance.remove(key)
+            continue
+        }
+        let row = if scoped { preference(previous, raw, surface, now)? } else { stamped(previous, raw, now)? }
+        fields.insert(key.clone(), row)
+        if key == "attachmentSaveMode" {
+            let legacy = std.json.encode(value != .Str("none"))
+            let mirror = stamped(fields.get("savePastedImagesAsFiles") ?? "", legacy, now)?
+            fields.insert("savePastedImagesAsFiles", mirror)
+            instance.insert("savePastedImagesAsFiles", legacy)
+            let _ = instance.remove(key)
+        } else if !scoped {
+            instance.insert(key.clone(), raw)
+        }
+    }
+    profile.insert("fields", document(fields))
+    let next = document(instance)
+    let payload = document(profile)
+    if !checked_document(next, false) || !checked_document(payload, true) { fail Refused {} }
+    (next, payload)
+}
+
+priv fn current_data(dir: std.os.DirFd, name: str) -> str needs { std.os.Libc } fails { Refused } {
+    let source = read_instance(dir, name) catch {
+        std.os.Errno { code } => {
+            if code == std.os.ENOENT { return "" }
+            fail Refused {}
+        },
+        Refused {} => fail Refused {},
+    }
+    if source.data.is_empty() { fail Refused {} }
+    source.data
+}
+
+priv fn prepare_file(dir: std.os.DirFd, temp: str, data: str) -> std.os.Fd needs { std.os.Libc } fails { std.os.Errno } {
+    let fd = exclusive(dir, temp)?
+    errdefer std.os.close_quiet(move fd)
+    errdefer unlink_owned(dir, temp, fd)
+    std.os.write_all(fd, data)?
+    std.os.sync(fd)?
+    move fd
+}
+
+// The supervised owner can attest one root. Require exactly that membership
+// in the locked file, even when the ordinary merge would accept a new cwd.
+priv fn existing_project(old: str, update: std.json.Value, root: str) -> bool {
+    let doc = std.json.Value.parse(old) ?? return false
+    let id = project_id(root)
+    let list = field(doc,"projects")
+    let .Some(prior) = list.at_view(0) else { return false }
+    if !unique_fields(doc) || !list.is_array() || list.len() != 1 || !unique_fields(prior) ||
+        text(prior,"id") != id || text(prior,"path") != root || !project_shape(update) { return false }
+    for key in keys_of(update) {
+        if project_key(key) && key != "projects" && key != "activeProjectId" { return false }
+    }
+    if update.get_view("activeProjectId").is_some() && text(update,"activeProjectId") != id { return false }
+    let history = field(doc,"projectRemovalVersions")
+    if doc.get_view("projectRemovalVersions").is_some() && !unique_fields(history) { return false }
+    let revision = version(history,id)
+    if history.get_view(id).is_some() && field(history,id).as_f64() != .Some(revision.to_f64()) { return false }
+    let .Some(incoming) = update.get_view("projects") else { return revision == 0 }
+    let .Some(row) = incoming.at_view(0) else { return false }
+    if incoming.len() != 1 || text(row,"id") != id || text(row,"path") != root { return false }
+    for key in keys_of(row) {
+        match key {
+            "id" | "path" | "label" | "labelSource" | "icon" | "iconImage" | "iconBackground" | "color"
+            | "defaultAgent" | "defaultModel" | "defaultVariant" | "sidebarCollapsed" | "addedAt"
+            | "lastOpenedAt" | "membershipVersion" => (),
+            _ => return false,
+        }
+    }
+    if row.get_view("membershipVersion").is_none() { return revision == 0 }
+    field(row,"membershipVersion").as_f64() == .Some(revision.to_f64())
+}
+
+priv fn publish_settings(reader: Reader, dev: u64, inode: u64, update: std.json.Value, options: Options, now: u64,
+    registered: str -> bool, project_edit: bool, project_live: () -> bool, seed_icon: bool = false)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { Refused, std.os.Errno } {
+    let dir = profile_dir(reader.directory, dev, inode)?
+    defer dir.close_quiet()
+    let guard = ocdirlock.lock_target(dir)?
+    defer ocdirlock.release(move guard)
+    // Switching chats saves the directory while result replay can hold
+    // the profile. Wait before reading either file or creating a write lock.
+    let until = std.sys.Clock.now() + 2000000000
+    loop {
+        std.os.flock(guard, .ExclusiveNonBlocking) catch {
+            std.os.Errno { code } => {
+                if code != std.os.EAGAIN || std.sys.Clock.now() >= until { fail std.os.Errno { code } }
+                std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+                continue
+            }
+        }
+        break
+    }
+    let lock = exclusive(dir, SETTINGS_LOCK)?
+    defer std.os.close_quiet(move lock)
+    defer unlink_owned(dir, SETTINGS_LOCK, lock)
+    let old = current_data(dir, SETTINGS)?
+    if seed_icon && !old.is_empty() {
+        let current = std.json.Value.parse(old) ?? fail Refused {}
+        if machine_icon(field(current,"nodeIcon")).is_some() { return }
+    }
+    let prefs = current_data(dir, PREFS)?
+    if (old.is_empty() && !reader.instance.is_null()) || (prefs.is_empty() && !reader.profile.is_null()) { fail Refused {} }
+    if project_edit {
+        let allowed = if !CATALOG_WRITES || options.selection.is_empty() { existing_project(old,update,options.cwd) }
+            else { approved_selection(old,update,options.selection) }
+        if !allowed || !project_live() { fail Refused {} }
+    }
+    let (next, payload) = merge_settings(old, prefs, update, options, now, registered)?
+    let (pid, nonce) = std.sys.Fs.temp_seed(SETTINGS)
+    let a = ".settings.$pid.$nonce.new"
+    let b = ".preferences.$pid.$nonce.new"
+    let backup = ".settings.$pid.$nonce.old"
+    let settings = prepare_file(dir, a, next)?
+    defer std.os.close_quiet(move settings)
+    defer unlink_owned(dir, a, settings)
+    let profile = prepare_file(dir, b, payload)?
+    defer std.os.close_quiet(move profile)
+    defer unlink_owned(dir, b, profile)
+    let undo = prepare_file(dir, backup, old)?
+    defer std.os.close_quiet(move undo)
+    defer unlink_owned(dir, backup, undo)
+    let check = profile_dir(reader.directory, dev, inode)?
+    defer check.close_quiet()
+    if !owned(dir, SETTINGS_LOCK, lock) || !owned(dir, a, settings) || !owned(dir, b, profile) ||
+        !owned(dir, backup, undo) || current_data(dir, SETTINGS)? != old || current_data(dir, PREFS)? != prefs { fail Refused {} }
+    if project_edit && !project_live() { fail Refused {} }
+    ocdirlock.rename_at(dir, a, dir, SETTINGS)?
+    let published = false
+    errdefer {
+        if !published && owned(dir, SETTINGS, settings) && owned(dir, backup, undo) {
+            if old.is_empty() { unlink_owned(dir, SETTINGS, settings) }
+            else { ocdirlock.rename_at(dir, backup, dir, SETTINGS) ?? () }
+            dir.sync() ?? ()
+        }
+    }
+    if !owned(dir, SETTINGS_LOCK, lock) || !owned(dir, b, profile) || current_data(dir, PREFS)? != prefs { fail Refused {} }
+    if project_edit && !project_live() { fail Refused {} }
+    ocdirlock.rename_at(dir, b, dir, PREFS)?
+    published = true
+    dir.sync()?
+    if !owned(dir, SETTINGS, settings) || !owned(dir, PREFS, profile) { fail Refused {} }
+}
+
+pub fn Reader.seed_icon(reader: Reader, dev: u64, inode: u64, icon: str, options: Options, now: u64,
+    registered: str -> bool) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let update = std.json.object()
+    update.push("nodeIcon",.Str(icon.clone()))
+    publish_settings(reader,dev,inode,update.finish(),options,now,registered,false,{ => false },true) ?? ()
+}
+
+pub fn Reader.save(reader: Reader, dev: u64, inode: u64, update: std.json.Value, options: Options, now: u64,
+    registered: str -> bool, project_edit: bool, project_live: () -> bool)
+    -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    publish_settings(reader, dev, inode, update, options, now, registered,project_edit,project_live) ?? return false
+    true
+}

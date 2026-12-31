@@ -1,0 +1,3 @@
+forges.auditKind fga_kind call
+forges.auditInput fga_input call
+forges.auditApply fga_apply call

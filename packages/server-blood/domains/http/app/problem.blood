@@ -1,0 +1,177 @@
+/// RFC 9457 Problem Details (`application/problem+json`) types, trait, and response helpers.
+///
+/// Mirrors `error_response.blood` so applications can emit machine-readable RFC 9457 responses
+/// alongside or instead of [[ErrorEnvelope]]. Extension members are modeled directly with a
+/// `@derive(std.Json)` struct carrying `@std.Json(flatten: true) problem: ProblemDetails` and
+/// sent through [[Response.problem_json]], keeping escaping and decode symmetry in `std.Json`.
+///
+/// Covers [[PROBLEM_MEDIA_TYPE]], [[PROBLEM_BLANK_TYPE]], [[ProblemDetails]], [[Problem]],
+/// [[ProblemPolicy]], [[problem]], [[Response.problem]], [[Response.problem_json]],
+/// [[Response.status_problem]], [[Response.status_problem_of]].
+namespace http
+
+/// Canonical media type for RFC 9457 Problem Details responses.
+pub const PROBLEM_MEDIA_TYPE: str = "application/problem+json"
+
+/// Default RFC 9457 §4.2.1 problem type URI when no specific `type` is provided.
+pub const PROBLEM_BLANK_TYPE: str = "about:blank"
+
+/// Standard members of an RFC 9457 Problem Details object.
+///
+/// Empty string fields and an absent `status` are omitted on encode and default back on decode,
+/// so `std.json.decode<http.ProblemDetails>` accepts partial objects per RFC 9457 §3.1.
+@derive(Eq, Show, std.Default, std.Json)
+pub struct ProblemDetails {
+    @std.Json(rename: "type", omit_empty: true) pub kind: str = "",
+    @std.Json(omit_empty: true) pub title: str = "",
+    @std.Json(omit_empty: true) pub status: Option<u16> = .None,
+    @std.Json(omit_empty: true) pub detail: str = "",
+    @std.Json(omit_empty: true) pub instance: str = "",
+}
+
+/// Builds an `about:blank`-semantics problem for `status` (clamped to `500` outside
+/// `100..=599` via [[valid_status]] so the JSON `status` member matches the wire HTTP status
+/// line per RFC 9457 §3.1.2), populating `title` from [[reason]] (falling back to `"HTTP error"`
+/// when a valid status code has no standard reason phrase).
+pub fn ProblemDetails.from_status(status: u16) -> ProblemDetails {
+    let clamped: u16 = valid_status(status)
+    ProblemDetails {
+        status: .Some(clamped),
+        title: status_title(clamped),
+    }
+}
+
+/// The effective RFC 9457 §4.2.1 problem type URI: `p.kind` when non-empty, else
+/// [[PROBLEM_BLANK_TYPE]].
+pub fn ProblemDetails.effective_type(p: ProblemDetails) -> str {
+    if p.kind.len() > 0 { p.kind.clone() } else { PROBLEM_BLANK_TYPE }
+}
+
+impl IntoResponse for ProblemDetails {
+    fn into_response(move value: Self) -> Response {
+        response_problem(move value)
+    }
+}
+
+/// Pure conversion from a domain error into RFC 9457 [[ProblemDetails]].
+///
+/// Traits and `impl`s stay strictly pure (`from {}`, no `needs`), matching [[IntoResponse]].
+pub trait Problem {
+    fn into_problem(move value: Self) -> ProblemDetails from {}
+}
+
+impl Problem for ProblemDetails {
+    fn into_problem(move value: Self) -> ProblemDetails { value }
+}
+
+/// `application/problem+json` response with `value` encoded by its `std.Json` impl.
+///
+/// Use this when including typed RFC 9457 extension members via `@std.Json(flatten: true)`.
+/// `status` is clamped to `500` outside `100..=599` via [[valid_status]] to match
+/// [[write_response]] and RFC 9457 §3.1.2.
+pub fn Response.problem_json<T: std.Json>(status: u16, value: T) -> Response {
+    Response { status: valid_status(status), content_type: PROBLEM_MEDIA_TYPE, headers: "", body: Body.Text(std.json.encode(value)) }
+}
+
+/// `application/problem+json` response for `p`, using `p.status` as the HTTP status (or `500`
+/// when absent). If `p.status` falls outside `100..=599`, both the HTTP status and the encoded
+/// JSON `status` member are clamped to `500` before serializing (RFC 9457 §3.1.2).
+priv fn response_problem(move p: ProblemDetails) -> Response {
+    match p.status {
+        .None => Response.problem_json(500, p),
+        .Some(st) => {
+            let clamped: u16 = valid_status(st)
+            if clamped != st {
+                p.status = .Some(clamped)
+            }
+            Response.problem_json(clamped, p)
+        },
+    }
+}
+
+/// `application/problem+json` counterpart of [[Response.status]] and [[Response.status_json]].
+pub fn Response.status_problem(status: u16) -> Response {
+    response_problem(ProblemDetails.from_status(status))
+}
+
+/// `application/problem+json` answer for any value implementing [[Problem]], using the returned
+/// [[ProblemDetails]] `status` as the HTTP status (or `500` when absent). If `status` falls
+/// outside `100..=599`, both the HTTP status and the encoded JSON `status` member are clamped to
+/// `500` before serializing (RFC 9457 §3.1.2). [[ProblemDetails]] itself implements [[Problem]].
+pub fn Response.problem<E: Problem>(move err: E) -> Response {
+    response_problem(Problem.into_problem(move err))
+}
+
+/// `application/problem+json` answer for any value whose type implements [[Status]]. Reads only
+/// the error's status via [[status_of]], so fields such as `std.sys.IoError` paths never leak.
+pub fn Response.status_problem_of<E: Status>(err: E) -> Response {
+    Response.status_problem(status_of(err))
+}
+
+/// `application/problem+json` response for `status` (clamped to `500` outside `100..=599`) with
+/// canonical reason title and `detail`. For untrusted internal errors, prefer [[ProblemPolicy]].
+pub fn problem(status: u16, detail: str) -> Response {
+    let clamped: u16 = valid_status(status)
+    response_problem(ProblemDetails {
+        status: .Some(clamped),
+        title: status_title(clamped),
+        detail: detail.clone(),
+    })
+}
+
+/// Controls whether diagnostic `detail` strings are exposed on `5xx` RFC 9457 Problem Details
+/// responses. Defaults to [[ProblemPolicy.Redact]] (fail-closed) so internal database errors,
+/// filesystem paths, or driver messages never leak in production unless a caller opts in.
+@derive(Copy, Eq, Show)
+pub enum ProblemPolicy {
+    /// Omits `detail` on `5xx` (and out-of-range clamped) responses.
+    Redact,
+    /// Preserves caller-supplied `detail` on `5xx` responses (for development and tests).
+    IncludeDetails,
+}
+
+impl std.Default for ProblemPolicy {
+    fn default() -> Self { ProblemPolicy.Redact }
+}
+
+/// Production policy: redacts `detail` on `5xx` responses.
+@inline
+pub fn ProblemPolicy.production() -> ProblemPolicy { ProblemPolicy.Redact }
+
+/// Development policy: includes `detail` on `5xx` responses.
+@inline
+pub fn ProblemPolicy.development() -> ProblemPolicy { ProblemPolicy.IncludeDetails }
+
+/// Whether `policy` exposes `detail` on `5xx` responses.
+@inline
+pub fn ProblemPolicy.exposes_details(policy: ProblemPolicy) -> bool {
+    policy is ProblemPolicy.IncludeDetails
+}
+
+/// `500 Internal Server Error` `application/problem+json` response, including `detail` only when
+/// `policy` is [[ProblemPolicy.IncludeDetails]].
+pub fn ProblemPolicy.internal(policy: ProblemPolicy, detail: str) -> Response {
+    policy.status(500, detail)
+}
+
+/// `application/problem+json` response for `status` (clamped to `500` outside `100..=599`),
+/// omitting `detail` whenever the clamped status is `>= 500` and `policy` is
+/// [[ProblemPolicy.Redact]].
+pub fn ProblemPolicy.status(policy: ProblemPolicy, status: u16, detail: str) -> Response {
+    let clamped: u16 = valid_status(status)
+    if clamped >= 500 && policy is ProblemPolicy.Redact {
+        Response.status_problem(clamped)
+    } else {
+        problem(clamped, detail)
+    }
+}
+
+/// Applies `policy` to `details`: when `policy` is [[ProblemPolicy.Redact]] and the effective
+/// clamped status (`details.status ?? 500`) is `>= 500`, clears `details.detail` before encoding.
+pub fn ProblemPolicy.apply(policy: ProblemPolicy, move details: ProblemDetails) -> Response {
+    let effective: u16 = valid_status(details.status ?? 500)
+    if effective >= 500 && policy is ProblemPolicy.Redact && details.detail.len() > 0 {
+        std.text.clear(mut details.detail)
+    }
+    response_problem(move details)
+}

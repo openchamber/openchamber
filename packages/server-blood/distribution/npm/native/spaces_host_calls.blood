@@ -1,0 +1,46 @@
+namespace core
+
+pub fn spaces_host_budget(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let key = c.arg(1)
+    let times = c.method(rows, "get", [key])?
+    let now = core.napi.js_f64(c.env, c.arg(2))?
+    let duration = core.napi.js_f64(c.env, c.arg(3))?
+    let limit = core.napi.js_f64(c.env, c.arg(4))?
+    let keep = core.napi.js_list(c.env, [])?
+    if core.napi.js_type(c.env, times)? != .Undefined {
+        for i in 0..core.napi.js_len(c.env, times)?.to_u64() {
+            let stamp = core.napi.js_at(c.env, times, i.to_u32())?
+            if now - core.napi.js_f64(c.env, stamp)? < duration {
+                let _ = c.method(keep, "push", [stamp])?
+            }
+        }
+    }
+    let accept = core.napi.js_len(c.env, keep)?.to_f64() < limit
+    if accept { let _ = c.method(keep, "push", [c.arg(2)])? }
+    let _ = c.method(rows, "set", [key, keep])?
+    c.boolean(accept)
+}
+
+pub fn spaces_host_grant(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let grants = c.get(c.arg(0), "capabilityGrants")?
+    let method = c.text(c.arg(1))?
+    let required = if method.starts_with("sessions.") { "sessionControl" }
+        else if method.starts_with("opencodePlugin.") { "opencodePlugin" }
+        else if method.starts_with("providerAccounts.") { "providerAccounts" }
+        else if method == "marks.set" { "marks" }
+        else if method == "instructions.set" { "instructions" }
+        else if method == "notifications.send" { "notify" }
+        else { "" }
+    if required.is_empty() { return c.null() }
+    if config_missing(c, grants)? || !core.napi.js_is_true(c.env, c.method(grants, "includes", [c.string(required)?])?)? {
+        return c.string(required)?
+    }
+    let extra = if method == "sessions.lastReply" { "transcript" }
+        else if method == "sessions.answerForm" || method == "sessions.answerPermission" { "sessionAnswers" }
+        else { "" }
+    if !extra.is_empty() && !core.napi.js_is_true(c.env, c.method(grants, "includes", [c.string(extra)?])?)? {
+        return c.string(extra)?
+    }
+    c.null()
+}

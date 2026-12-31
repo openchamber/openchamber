@@ -1,0 +1,4 @@
+core.connectHost core_connect_host call
+core.apiPrefix core_api_prefix call
+core.childExited core_child_exited call
+core.termination core_termination call

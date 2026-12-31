@@ -1,0 +1,45 @@
+namespace server
+
+priv fn forge_write_route(id: u32) -> bool { id >= 2530 && id <= 2555 }
+priv fn forge_route(id: u32) -> bool { (id >= 2500 && id <= 2509) || forge_write_route(id) }
+
+// scm_http holds the profile lock. Each handler checks its request against
+// the selected binding before using the grant.
+priv fn forge_execute(req: http.Request, provider: str, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> ScmReply
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client, ocgitlog.Native } {
+    let denied = scm_error(401,"SOURCE_CONTROL_ACCOUNT_UNAVAILABLE")
+    let mismatch = scm_error(409,"SOURCE_CONTROL_BINDING_CONTEXT_MISMATCH")
+    let selector = so_input(req,provider,config.root) ?? return scm_error(400,"INVALID_SOURCE_CONTROL_BINDING")
+    let g = so_grant(selector,dir,config) ?? return denied
+    let b = g.binding
+    if !g.ready || g.credentialRevision == 0 ||
+        g.credentialRevision > 9007199254740991 || b.accountId.is_empty() || b.accountId.len() > 256 ||
+        b.bindingRevision == 0 || b.bindingRevision >= 9007199254740991 ||
+        g.projectId > 9007199254740991 || !gr_project_valid(b) { return denied }
+    if b.provider != "gerrit" && (g.projectId == 0 || !scm_project_part(b.owner) ||
+        (b.provider != "gitea" && b.provider != "forgejo")) { return denied }
+    let actor = g.providerUserId.split("#")
+    if actor.len() != 2 || actor[0] != b.instance || gl_number(actor[1]).is_none() { return denied }
+    if b.provider != provider || !gl_current(g,dir,config,meta,pages) { return mismatch }
+    if b.provider == "gerrit" {
+        match req.route_id {
+            2503 | 2504 | 2506 | 2508 => return gr_read(req,g,dir,config,meta,pages),
+            2505 => return gr_status(req,g,dir,config,meta,pages),
+            2532 | 2533 | 2538 | 2539 | 2542 | 2543 | 2544 | 2545 | 2546 | 2549 | 2553 | 2555 => {},
+            _ => return scm_error(501,"SOURCE_CONTROL_CAPABILITY_UNSUPPORTED"),
+        }
+    } else if req.route_id == 2555 { return scm_error(501,"SOURCE_CONTROL_CAPABILITY_UNSUPPORTED") }
+    if forge_write_route(req.route_id) {
+        if !g.writable { return scm_error(403,"METHOD_NOT_ALLOWED") }
+        let invalid = scm_error(400,"INVALID_SOURCE_CONTROL_MUTATION_CONTEXT")
+        let pairs = parameters(req) ?? return invalid
+        if pairs.len() != 1 { return invalid }
+        for (key,value) in pairs {
+            if key != "instance" { return invalid }
+            if value != b.instance { return mismatch }
+        }
+        return forge_write(req,g,dir,config,meta,pages)
+    }
+    forge_read(req,g,dir,config,meta,pages)
+}

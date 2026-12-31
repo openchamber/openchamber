@@ -1,0 +1,50 @@
+namespace core
+
+pub fn account_active_client(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let client = c.arg(0)
+    if core.napi.js_truthy(c.env, c.get(client, "revokedAt")?)? { return c.boolean(false) }
+    let expiry = c.get(client, "expiresAt")?
+    if !core.napi.js_truthy(c.env, expiry)? { return c.boolean(true) }
+    let at = c.method(core.napi.js_global(c.env, "Date")?, "parse", [expiry])?
+    let valid = core.napi.js_truthy(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [at])?)?
+    c.boolean(!valid || core.napi.js_f64(c.env, at)? > core.napi.js_f64(c.env, c.arg(1))?)
+}
+
+pub fn account_machine_client(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let client = c.arg(0)
+    if !core.napi.js_is(c.env, c.get(client, "authMethod")?, "account-grant")? { return c.boolean(false) }
+    if core.napi.js_is(c.env, c.get(client, "clientKind")?, "hub")? { return c.boolean(true) }
+    let kind = sync_default(c, client, "accountDeviceKind", c.null())?
+    c.boolean(!core.napi.js_truthy(c.env, c.call(c.arg(1), c.undefined(), [kind])?)?)
+}
+
+pub fn account_revoke_ids(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = core.napi.js_list(c.env, [])?
+    let mode = c.text(c.arg(1))?
+    for i in 0..core.napi.js_len(c.env, c.arg(0))?.to_u64() {
+        let client = core.napi.js_at(c.env, c.arg(0), i.to_u32())?
+        if mode != "streams" && core.napi.js_truthy(c.env, c.get(client, "revokedAt")?)? { continue }
+        if mode == "machine" {
+            if !core.napi.js_truthy(c.env, c.call(c.arg(2), c.undefined(), [client])?)? { continue }
+        } else if mode == "unproven" {
+            if !core.napi.js_is(c.env, c.get(client, "authMethod")?, "account-grant")? ||
+                core.napi.js_truthy(c.env, c.get(client, "proofDeviceId")?)? { continue }
+        } else {
+            if !core.napi.js_same(c.env, c.get(client, "accountId")?, c.arg(3))? { continue }
+            if mode != "streams" {
+                let id = c.get(client, if mode == "members" { "proofDeviceId" } else { "accountDeviceId" })?
+                if core.napi.js_truthy(c.env, id)? && core.napi.js_truthy(c.env, c.method(c.arg(4), "has", [id])?)? { continue }
+            }
+        }
+        let _ = c.method(out, "push", [c.get(client, "id")?])?
+    }
+    out
+}
+
+pub fn account_lan_address(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.arg(0)
+    if !(core.napi.js_type(c.env, raw)? is .Text) { return c.null() }
+    let address = if c.text(raw)?.starts_with("::ffff:") { c.method(raw, "slice", [c.number(7.0)?])? } else { raw }
+    if c.text(address)?.starts_with("127.") || !core.napi.js_truthy(c.env, c.method(c.arg(1), "test", [address])?)? { return c.null() }
+    address
+}

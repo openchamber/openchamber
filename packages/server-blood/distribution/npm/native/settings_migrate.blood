@@ -1,0 +1,238 @@
+namespace core
+
+priv fn settings_has(c: Call, obj: u64, key: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_own(c.env, obj, key)?
+}
+
+priv fn settings_themes(c: Call, deps: u64, doc: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let light = c.ct(settings_trim(c, c.get(doc, "lightThemeId")?)?)?
+    let dark = c.ct(settings_trim(c, c.get(doc, "darkThemeId")?)?)?
+    if light && dark { return doc }
+    let theme = settings_trim(c, c.get(doc, "themeId")?)?
+    let variant = settings_trim(c, c.get(doc, "themeVariant")?)?
+    let next = c.ccopy(doc)?
+    for (key, kept, name) in [("lightThemeId", light, "light"), ("darkThemeId", dark, "dark")] {
+        if kept { continue }
+        let chosen = c.ct(theme)? && c.cis(variant, name)?
+        c.set(next, key, if chosen { theme } else { c.string("openchamber-$name")? })?
+    }
+    c.method(deps, "mergePersistedSettings", [doc, next])?
+}
+
+priv fn settings_collapsed(c: Call, deps: u64, doc: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.get(doc, "collapsedProjects")?
+    if !core.napi.js_is_array(c.env, input)? { return doc }
+    let ids = c.method(deps, "normalizeStringArray", [input])?
+    if c.clen(ids)? == 0 { return doc }
+    let next = c.ccopy(doc)?
+    c.cdelete(next, "collapsedProjects")?
+    if !core.napi.js_is_array(c.env, c.get(doc, "projects")?)? { return next }
+    let changed = false
+    let projects: Vec<u64> = []
+    for project in c.citems(c.method(deps, "sanitizeProjects", [c.get(doc, "projects")?])?)? {
+        let folded = c.method(ids, "includes", [c.get(project, "id")?])?
+        if core.napi.js_same(c.env, c.get(project, "sidebarCollapsed")?, folded)? {
+            projects.push(project)
+            continue
+        }
+        let copy = c.ccopy(project)?
+        c.set(copy, "sidebarCollapsed", folded)?
+        projects.push(copy)
+        changed = true
+    }
+    if changed { c.set(next, "projects", core.napi.js_list(c.env, projects)?)? }
+    next
+}
+
+// Older releases saved these sentences as if the person had written them.
+priv fn settings_seeded(c: Call, templates: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let done = "{model_name} completed the task"
+    for (event, title, message) in [("completion", "{agent_name} is ready", done.clone()), ("error", "Tool error", "{last_message}"),
+        ("question", "Input needed", "{last_message}"), ("subtask", "{agent_name} is ready", done)] {
+        let entry = c.get(templates, event)?
+        if !c.cis(c.copt(entry, "title")?, title)? || !c.cis(c.copt(entry, "message")?, message)? { return false }
+    }
+    true
+}
+
+priv fn settings_notifications(c: Call, deps: u64, doc: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let updates = c.object()?
+    let defaults = c.get(deps, "notificationSwitches")?
+    for key in c.cfg_keys(defaults)? {
+        if core.napi.js_type(c.env, settings_at(c, doc, key)?)? != .Bool { settings_put(c, updates, key, settings_at(c, defaults, key)?)? }
+    }
+    let input = c.get(doc, "notificationTemplates")?
+    if !settings_fields(c, input)? { input = c.object()? }
+    let blank = c.get(deps, "notificationTemplates")?
+    let templates = c.object()?
+    let changed = false
+    for event in c.cfg_keys(blank)? {
+        let base = settings_at(c, blank, event)?
+        let entry = settings_at(c, input, event)?
+        let kept = c.object()?
+        for key in ["title", "message"] {
+            let value = c.copt(entry, key)?
+            let valid = settings_text(c, value)?
+            changed = changed || !valid
+            c.set(kept, key, if valid { value } else { c.get(base, key)? })?
+        }
+        settings_put(c, templates, event, kept)?
+    }
+    if settings_seeded(c, templates)? {
+        changed = true
+        let fresh = c.object()?
+        for event in c.cfg_keys(blank)? { settings_put(c, fresh, event, c.ccopy(settings_at(c, blank, event)?)?)? }
+        for event in ["workDone", "waitingOnYou"] { c.set(fresh, event, c.get(templates, event)?)? }
+        templates = fresh
+    }
+    if changed { c.set(updates, "notificationTemplates", templates)? }
+    if c.cfg_keys(updates)?.len() == 0 { return doc }
+    c.cfg_merge(c.ccopy(doc)?, updates)?
+}
+
+priv fn settings_named_tunnel(c: Call, deps: u64, doc: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let next = doc
+    let names = [("namedTunnelHostname", "managedRemoteTunnelHostname"), ("namedTunnelToken", "managedRemoteTunnelToken"),
+        ("namedTunnelPresets", "managedRemoteTunnelPresets"), ("namedTunnelPresetTokens", "managedRemoteTunnelPresetTokens"),
+        ("namedTunnelSelectedPresetId", "managedRemoteTunnelSelectedPresetId")]
+    for (old, name) in names {
+        if !settings_has(c, doc, old)? { continue }
+        if core.napi.js_same(c.env, next, doc)? { next = c.ccopy(doc)? }
+        if settings_has(c, next, name)? { continue }
+        let value = c.get(doc, old)?
+        match old {
+            "namedTunnelToken" => {
+                if core.napi.js_type(c.env, value)? == .Null { c.set(next, name, value)? }
+                else if settings_text(c, value)? { c.set(next, name, settings_trim(c, value)?)? }
+            }
+            "namedTunnelSelectedPresetId" => {
+                let id = settings_trim(c, value)?
+                if c.ct(id)? { c.set(next, name, id)? }
+            }
+            _ => {
+                let suffix = name.replace("managedRemote", "normalizeManagedRemote")
+                c.set(next, name, c.method(deps, suffix, [value])?)?
+            }
+        }
+    }
+    if core.napi.js_same(c.env, next, doc)? { return doc }
+    for (old, _) in names { c.cdelete(next, old)? }
+    next
+}
+
+pub fn settings_upgrade(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = c.arg(0)
+    let doc = settings_named_tunnel(c, deps, settings_notifications(c, deps, settings_collapsed(c, deps, settings_themes(c, deps, c.arg(1))?)?)?)?
+    let result = c.method(deps, "normalizeSettingsPaths", [doc])?
+    let changed = !core.napi.js_same(c.env, doc, c.arg(1))? || c.ct(c.get(result, "changed")?)?
+    settings_change(c, c.get(result, "settings")?, changed)?
+}
+
+// The last directory becomes the first project of a profile that predates them.
+pub fn settings_legacy_project(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = c.arg(0)
+    let doc = c.arg(1)
+    let candidate = c.arg(2)
+    let projects = c.method(deps, "sanitizeProjects", [c.get(doc, "projects")?])?
+    if !c.ct(projects)? { projects = core.napi.js_list(c.env, [])? }
+    let stored = c.get(doc, "activeProjectId")?
+    let active = if settings_text(c, stored)? { stored } else { c.undefined() }
+    let changed = c.ct(candidate)?
+    if changed {
+        projects = core.napi.js_list(c.env, [candidate])?
+        active = c.get(candidate, "id")?
+    }
+    let rows = c.citems(projects)?
+    if rows.len() > 0 {
+        let known = false
+        for row in rows { known = known || core.napi.js_same(c.env, c.get(row, "id")?, active)? }
+        if !known {
+            active = c.get(rows[0], "id")?
+            changed = true
+        }
+    } else if c.ct(active)? {
+        active = c.undefined()
+        changed = true
+    }
+    if !changed { return settings_change(c, doc, false)? }
+    let next = c.ccopy(doc)?
+    c.set(next, "projects", projects)?
+    c.set(next, "activeProjectId", if c.ct(active)? { active } else { c.undefined() })?
+    settings_change(c, c.method(deps, "mergePersistedSettings", [doc, next])?, true)?
+}
+
+pub fn settings_refuse(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let refused: Vec<u64> = []
+    for key in c.cfg_keys(c.arg(0))? {
+        let device = c.ct(c.call(c.arg(1), c.undefined(), [key])?)?
+        let blocked = !device && c.ct(c.arg(3))? && c.ct(c.call(c.arg(2), c.undefined(), [key])?)?
+        if blocked { refused.push(key) }
+        if device || blocked { c.cdelete(c.arg(0), c.text(key)?)? }
+    }
+    core.napi.js_list(c.env, refused)?
+}
+
+priv fn settings_entry(c: Call, entry: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if ctl_nil(c, entry)? { core.napi.js_raise(c.env, "TypeError", "Cannot read properties of ${c.cs(entry)?} (reading 'id')")? }
+}
+
+pub fn settings_active(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let doc = c.arg(0)
+    let active = c.get(doc, "activeProjectId")?
+    let projects = c.citems(c.get(doc, "projects")?)?
+    let next = c.ccopy(doc)?
+    if projects.len() == 0 {
+        if !c.ct(active)? { return doc }
+        c.cfg_log("[persistSettings] No projects found, clearing activeProjectId ${c.cs(active)?}")?
+        c.set(next, "activeProjectId", c.undefined())?
+        return next
+    }
+    let wanted = if settings_text(c, active)? { active } else { c.string("")? }
+    for project in projects {
+        settings_entry(c, project)?
+        if core.napi.js_same(c.env, c.get(project, "id")?, wanted)? { return doc }
+    }
+    let first = c.get(projects[0], "id")?
+    c.cfg_log("[persistSettings] Active project ID ${c.text(wanted)?} not found, switching to ${c.cs(first)?}")?
+    c.set(next, "activeProjectId", first)?
+    next
+}
+
+pub fn settings_tunnel_tokens(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let tokens = c.arg(1)
+    let presets = c.get(c.arg(0), "managedRemoteTunnelPresets")?
+    if c.ct(presets)? && !core.napi.js_is_array(c.env, presets)? {
+        core.napi.js_raise(c.env, "TypeError", "(next.managedRemoteTunnelPresets || []).map is not a function")?
+    }
+    let known = core.napi.js_new(c.env, c.cg("Map")?, [])?
+    for preset in c.citems(presets)? {
+        settings_entry(c, preset)?
+        let _ = c.method(known, "set", [c.get(preset, "id")?, preset])?
+    }
+    let out: Vec<u64> = []
+    for id in c.cfg_keys(tokens)? {
+        let preset = c.method(known, "get", [id])?
+        let token = settings_trim(c, settings_at(c, tokens, id)?)?
+        if !c.ct(preset)? || !c.ct(token)? { continue }
+        out.push(c.co(["id", "name", "hostname", "token"], [c.get(preset, "id")?, c.get(preset, "name")?, c.get(preset, "hostname")?, token])?)
+    }
+    core.napi.js_list(c.env, out)?
+}
+
+pub fn settings_visible_models(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let refs = c.citems(c.arg(0))?
+    let provider = c.arg(1)
+    let action = c.text(c.arg(3))?
+    let chosen = settings_set(c)?
+    let out: Vec<u64> = []
+    for id in c.citems(c.arg(2))? {
+        if settings_seen(c, chosen, id)? || action == "show" { continue }
+        out.push(c.co(["providerID", "modelID"], [provider, id])?)
+    }
+    for entry in refs {
+        let same = core.napi.js_same(c.env, c.get(entry, "providerID")?, provider)?
+        let named = core.napi.js_is_true(c.env, c.method(chosen, "has", [c.get(entry, "modelID")?])?)?
+        if !same || action != "replace" && !named { out.push(entry) }
+    }
+    core.napi.js_list(c.env, out)?
+}

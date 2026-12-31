@@ -1,0 +1,226 @@
+namespace core.runtime
+
+// A private context key names the drain. Everything the drain runs inherits
+// it, and Core calls Bus listeners in the publisher's own fiber, so facts of
+// concurrent sessions never mix.
+priv fn step_state(env: u64, me: u64, book: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let own = core.napi.js_object(env)?
+    core.napi.js_set(env, own, "effect", core.napi.js_get(env, me, "effect")?)?
+    core.napi.js_set(env, own, "book", core.napi.js_bigint(env, book)?)?
+    core.napi.js_set(env, own, "drains", core.napi.js_bigint(env, std.hot.box_new(drains_new()))?)?
+    let context = module(env, "effect/dist/index.js", "Context")?
+    core.napi.js_set(env, own, "context", context)?
+    core.napi.js_set(env, own, "key",
+        core.napi.js_method(env, context, "Service", [core.napi.js_text(env, "openchamber/turns/Drain")?])?)?
+    core.napi.js_set(env, own, "table", opencode(env, "session/sql", "SessionMessageTable")?)?
+    core.napi.js_set(env, own, "eq", module(env, "drizzle-orm/index.js", "eq")?)?
+    core.napi.js_set(env, own, "database", core.napi.js_get(env, opencode(env, "database/database", "Database")?, "Service")?)?
+    core.napi.js_set(env, own, "bus", core.napi.js_get(env, opencode(env, "bus", "Bus")?, "Service")?)?
+    own
+}
+
+priv fn number(env: u64, me: u64, name: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_u64(env, core.napi.js_get(env, me, name)?)? ?? 0
+}
+
+priv fn word(env: u64, value: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(env, value)? != .Text { return "" }
+    core.napi.js_str(env, value)?
+}
+
+// { ...me, [name]: value } without touching the shared state.
+priv fn with(env: u64, me: u64, name: str, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    override(env, me, name, value)?
+}
+
+/// Runs `step` with the drain of the current fiber, or 0 outside of one.
+priv fn in_drain(env: u64, me: u64, step: str) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    fx(env, me, "contextWith", [later(env, with(env, me, "step", core.napi.js_text(env, step)?)?, "in-drain")?])?
+}
+
+priv fn drain_id(env: u64, me: u64, context: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let found = core.napi.js_method(env, core.napi.js_get(env, me, "context")?, "getOrUndefined",
+        [context, core.napi.js_get(env, me, "key")?])?
+    if core.napi.js_type(env, found)? != .BigInt { return 0 }
+    core.napi.js_u64(env, found)? ?? 0
+}
+
+// Both boxes are only open while pure code runs.
+priv fn note(env: u64, me: u64, id: u64, fact: str, text: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let (at, book_at) = (number(env, me, "drains")?, number(env, me, "book")?)
+    let rows = std.hot.box_take<Drains>(at)
+    let book = std.hot.box_take<core.turns.Book>(book_at)
+    match fact {
+        "close" => drain_close(mut rows, mut book, id),
+        "turn" => drain_turn(mut rows, mut book, id),
+        "promote" => drain_promote(mut rows, id),
+        "delivered" => drain_delivered(mut rows, id, text),
+        "step" => drain_step(mut rows, mut book, id, text),
+        "started" => drain_started(mut rows, mut book, id, text),
+        "compacted" => drain_compacted(mut rows, id),
+        _ => drain_settled(mut rows, id),
+    }
+    std.hot.box_put(book_at, move book)
+    std.hot.box_put(at, move rows)
+}
+
+// Runner: drain(input) runs under its own key and always closes its step.
+priv fn runner(env: u64, me: u64, service: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    override(env, service, "drain", later(env, with(env, me, "service", service)?, "drain")?)?
+}
+
+priv fn drain(env: u64, me: u64, input: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    fx(env, me, "suspend", [later(env, with(env, me, "input", input)?, "drain-run")?])?
+}
+
+priv fn drain_run(env: u64, me: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let input = core.napi.js_get(env, me, "input")?
+    let session = word(env, core.napi.js_get(env, input, "sessionID")?)?
+    let at = core.napi.js_get(env, input, "at")?
+    let continuing = core.napi.js_type(env, at)? == .Object && core.napi.js_is(env, core.napi.js_get(env, at, "_tag")?, "Continue")?
+    let work = core.napi.js_method(env, core.napi.js_get(env, me, "service")?, "drain", [input])?
+    let handle = number(env, me, "drains")?
+    let rows = std.hot.box_take<Drains>(handle)
+    let id = drain_open(mut rows, session, continuing)
+    std.hot.box_put(handle, move rows)
+    let token = core.napi.js_bigint(env, id)?
+    let keyed = fx(env, me, "provideService", [work, core.napi.js_get(env, me, "key")?, token])?
+    fx(env, me, "ensuring", [keyed, fx(env, me, "sync", [later(env, with(env, me, "id", token)?, "drained")?])?])?
+}
+
+priv fn drained(env: u64, me: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    note(env, me, number(env, me, "id")?, "close", "")?
+    0
+}
+
+// Inbox: listen to the Bus for as long as the inbox lives, then wrap it.
+priv fn inbox(env: u64, me: u64, service: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let own = with(env, me, "service", service)?
+    fx(env, me, "flatMap", [core.napi.js_get(env, me, "bus")?, later(env, own, "inbox-bus")?])?
+}
+
+priv fn inbox_bus(env: u64, me: u64, bus: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let subscribed = core.napi.js_method(env, bus, "listen", [later(env, me, "event")?])?
+    let kept = fx(env, me, "flatMap", [subscribed, later(env, me, "event-kept")?])?
+    let database = fx(env, me, "flatMap", [kept, later(env, with(env, me, "value", core.napi.js_get(env, me, "database")?)?, "value")?])?
+    fx(env, me, "map", [database, later(env, me, "inbox-ready")?])?
+}
+
+// unsubscribe => Effect.addFinalizer(() => unsubscribe)
+priv fn event_kept(env: u64, me: u64, unsubscribe: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    fx(env, me, "addFinalizer", [later(env, with(env, me, "value", unsubscribe)?, "value")?])?
+}
+
+priv fn held(env: u64, me: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_get(env, me, "value")?
+}
+
+priv fn inbox_ready(env: u64, me: u64, database: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let service = core.napi.js_get(env, me, "service")?
+    let own = with(env, me, "db", core.napi.js_get(env, database, "db")?)?
+    let copy = override(env, service, "serialized", later(env, own, "serialized")?)?
+    core.napi.js_set(env, copy, "promote", later(env, own, "promote")?)?
+    copy
+}
+
+// Only two of Core's events matter. Both name their session's own message.
+priv fn event(env: u64, me: u64, event_: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let (fact, field) = match word(env, core.napi.js_get(env, event_, "type")?)? {
+        "session.inbox.delivered" => ("delivered", "inboxID"),
+        "session.step.started" => ("started", "assistantMessageID"),
+        _ => return nothing(env, me)?,
+    }
+    let data = core.napi.js_get(env, event_, "data")?
+    let own = with(env, me, "text", core.napi.js_get(env, data, field)?)?
+    in_drain(env, own, fact)?
+}
+
+// The runner reads its inbox under the lock before every step.
+priv fn serialized(env: u64, me: u64, session: u64, work: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let inner = core.napi.js_method(env, core.napi.js_get(env, me, "service")?, "serialized", [session, work])?
+    in_drain(env, with(env, me, "inner", inner)?, "turn")?
+}
+
+priv fn promote(env: u64, me: u64, session: u64, scope_: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let inner = core.napi.js_method(env, core.napi.js_get(env, me, "service")?, "promote", [session, scope_])?
+    in_drain(env, with(env, me, "inner", inner)?, "promote")?
+}
+
+// Compaction: compact(input) and precompute(context, estimate).
+priv fn compaction(env: u64, me: u64, service: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let own = with(env, me, "service", service)?
+    let copy = override(env, service, "compact", later(env, own, "compact")?)?
+    core.napi.js_set(env, copy, "precompute", later(env, own, "precompute")?)?
+    copy
+}
+
+priv fn compact(env: u64, me: u64, input: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let inner = core.napi.js_method(env, core.napi.js_get(env, me, "service")?, "compact", [input])?
+    fx(env, me, "flatMap", [inner, later(env, me, "compacted")?])?
+}
+
+priv fn compacted(env: u64, me: u64, result: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let same = fx(env, me, "succeed", [result])?
+    if !core.napi.js_is(env, core.napi.js_get(env, result, "status")?, "completed")? { return same }
+    in_drain(env, with(env, me, "inner", same)?, "compacted")?
+}
+
+// The runner calls this twice: with an estimate before a request, and without
+// one after a step that ends its turn.
+priv fn precompute(env: u64, me: u64, context: u64, estimate: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let service = core.napi.js_get(env, me, "service")?
+    if core.napi.js_type(env, estimate)? != .Undefined {
+        return core.napi.js_method(env, service, "precompute", [context, estimate])?
+    }
+    let inner = core.napi.js_method(env, service, "precompute", [context])?
+    in_drain(env, with(env, me, "inner", inner)?, "settled")?
+}
+
+// context => note the fact, then run what Core asked for.
+priv fn attributed(env: u64, me: u64, context: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let step = word(env, core.napi.js_get(env, me, "step")?)?
+    let id = drain_id(env, me, context)?
+    if id != 0 { note(env, me, id, step, word(env, core.napi.js_get(env, me, "text")?)?)? }
+    let inner = core.napi.js_get(env, me, "inner")?
+    if core.napi.js_type(env, inner)? == .Undefined { return nothing(env, me)? }
+    if id == 0 || step != "promote" { return inner }
+    let own = with(env, me, "id", core.napi.js_bigint(env, id)?)?
+    fx(env, me, "flatMap", [inner, later(env, own, "promoted")?])?
+}
+
+// count => begin the step this promotion leads to. Undefined means that
+// control input came first and the runner will look again.
+priv fn promoted(env: u64, me: u64, count: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let known = core.napi.js_type(env, count)? == .Number
+    let n = if known { core.napi.js_f64(env, count)? } else { -1.0 }
+    let id = number(env, me, "id")?
+    let handle = number(env, me, "drains")?
+    let rows = std.hot.box_take<Drains>(handle)
+    let single = drain_promoted(mut rows, id, n)
+    std.hot.box_put(handle, move rows)
+    let own = with(env, me, "count", count)?
+    if !known { return fx(env, me, "succeed", [count])? }
+    if single.is_empty() { return stepped(env, own, "")? }
+    // Synthetic input has no author, and its event does not say so.
+    core.napi.js_set(env, own, "single", core.napi.js_text(env, single)?)?
+    let table = core.napi.js_get(env, me, "table")?
+    let fields = core.napi.js_object(env)?
+    core.napi.js_set(env, fields, "type", core.napi.js_get(env, table, "type")?)?
+    let query = core.napi.js_method(env, core.napi.js_get(env, me, "db")?, "select", [fields])?
+    let source = core.napi.js_method(env, query, "from", [table])?
+    let match_ = core.napi.js_method(env, me, "eq", [core.napi.js_get(env, table, "id")?, core.napi.js_get(env, own, "single")?])?
+    let row = core.napi.js_method(env, core.napi.js_method(env, source, "where", [match_])?, "get", [])?
+    let safe = fx(env, me, "catch", [row, later(env, me, "ignore")?])?
+    fx(env, me, "flatMap", [safe, later(env, own, "author")?])?
+}
+
+priv fn author(env: u64, me: u64, row: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let user = core.napi.js_type(env, row)? == .Object && core.napi.js_is(env, core.napi.js_get(env, row, "type")?, "user")?
+    let name = if user { word(env, core.napi.js_get(env, me, "single")?)? } else { "" }
+    stepped(env, me, name)?
+}
+
+priv fn stepped(env: u64, me: u64, name: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    note(env, me, number(env, me, "id")?, "step", name)?
+    fx(env, me, "succeed", [core.napi.js_get(env, me, "count")?])?
+}

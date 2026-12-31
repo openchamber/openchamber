@@ -1,0 +1,134 @@
+namespace server
+
+// An image, a frame or a socket cannot send a header, so the page signs its
+// address with a short key. Only its fingerprint stays here, never on disk.
+priv const URL_KEY: str = "oc_url_token"
+priv const URL_KEY_MS: u64 = 60000
+priv const URL_KEYS: u64 = 4096
+
+priv struct UrlKey {
+    grant: ocaccess.Grant,
+    browser: u64,
+}
+
+// The session behind an accepted key. The local owner has neither.
+@derive(Copy)
+priv struct UrlPass {
+    browser: u64 = 0,
+    until: u64 = 0,
+}
+
+priv fn url_print(key: str) -> str { std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(key).view_of())) }
+
+priv fn url_member(browser: u64) -> ocaccess.Account {
+    ocaccess.Account { id: "ui", epoch: 0, browser: "$browser" }
+}
+
+// The query without the key, under any spelling the parser accepts.
+priv fn url_rest(req: http.Request) -> str {
+    let raw = std.text.from_utf8_slice(req.query()) ?? return "%"
+    if !raw.contains(URL_KEY) && !raw.contains("%") { return raw }
+    let kept = raw.split("&").filter { part =>
+        let pairs = http.parse_query_pairs(part) ?? []
+        for (name, _) in pairs { if name == URL_KEY { return false } }
+        true
+    }
+    std.text.join(kept, "&")
+}
+
+// Runs before any handler, so none can log the key or pass it to OpenCode.
+priv fn url_strip(mut req: http.Request) {
+    let span = req.query_span()
+    let rest = url_rest(req)
+    let size = span.len.to_u64()
+    if rest.len() >= size { return }
+    let start = span.off.to_u64()
+    let room = req.rx.slice_mut(start, start + size)
+    for i in 0..size { room[i] = if i < rest.len() { rest.byte(i) } else { ' ' } }
+    req.head.target.len -= (size - rest.len()).to_u32()
+}
+
+priv fn url_issue(req: http.Request, config: Access, mut current: BrowserSession) -> http.Response
+    needs { std.sys.Clock, std.sys.Random } {
+    let fields = request_headers(req) ?? return problem(400, "Invalid headers")
+    let unknown = problem(400, "Unknown URL token scope")
+    let wanted = (std.json.Value.parse_bytes(req.body_bytes()) ?? .Null).get("scope") ?? .Null
+    if wanted == .Null {
+        let pairs = parameters(req) ?? return problem(400, "Invalid query")
+        for (name, value) in pairs {
+            if name == "scope" { wanted = .Str(value.clone()) }
+        }
+    }
+    let text = if wanted == .Null { "" } else { wanted.as_str() ?? return unknown }
+    let scope: ocaccess.Scope = .General
+    // Blanks are a scope nobody knows, not a missing one.
+    if !text.is_empty() {
+        let named = text.trim()
+        if !named.starts_with("guest:") { return unknown }
+        scope = .Guest(named[6..named.len()].clone())
+    }
+    let now = std.sys.Clock.now()
+    let pass = UrlPass { until: std.u64.MAX }
+    if !authorized(fields, config.token) {
+        let .Some(grant) = browser_grant(fields, current, false, now) else { return problem(401, "Authentication required") }
+        pass = UrlPass { browser: grant.id, until: grant.until }
+    }
+    let member = url_member(pass.browser)
+    let local = pass.browser == 0
+    let session = ocaccess.Session { principal: if local { .Local } else { .Browser(member.clone()) }, expires_ms: .Some(pass.until / 1000000) }
+    let context = ocaccess.Context { now_ms: now / 1000000, relay: false, live: if local { .Local } else { .Member(move member) } }
+    let .Some(grant) = ocaccess.issue(session, context, scope) else { return unknown }
+    let stale: Vec<str> = []
+    current.url_keys.for_each { print, key => if key.grant.expires_ms() <= now / 1000000 { stale.push(print.clone()) } }
+    for print in stale { let _ = current.url_keys.remove(print) }
+    if current.url_keys.len() >= URL_KEYS { return problem(503, "Too many URL tokens") }
+    let random = std.sys.Random.bytes(24) ?? return problem(503, "Token unavailable")
+    let key = "oc_url_${std.enc.base64_str(random, .UrlNoPad)}"
+    current.url_keys.insert(url_print(key), UrlKey { grant, browser: pass.browser })
+    json(200, "{\"token\":\"$key\",\"expiresAt\":${machine_time() + URL_KEY_MS},\"expiresIn\":$URL_KEY_MS}")
+}
+
+// A key opens what the session behind it may open now, on the listed paths.
+priv fn url_pass(req: http.Request, config: Access, mut current: BrowserSession) -> Option<UrlPass>
+    needs { AccountGate, occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Fs, std.os.Libc, ocuisecret.Native } {
+    if req.query().len == 0 || current.url_keys.len() == 0 { return .None }
+    let raw = std.text.from_utf8_slice(req.query()) ?? return .None
+    let secret = ""
+    let pairs = http.parse_query_pairs(raw) ?? return .None
+    for (name, value) in pairs {
+        if name != URL_KEY { continue }
+        if !secret.is_empty() { return .None }
+        secret = value.trim().clone()
+    }
+    if !secret.starts_with("oc_url_") { return .None }
+    let path = std.text.from_utf8_slice(req.path()) ?? return .None
+    // A dot segment could lead out of the folder the key was issued for.
+    for part in std.text.ascii_lower_str(path).replace("%2e", ".").split("/") {
+        if part == "." || part == ".." { return .None }
+    }
+    // A changed password ends the key at once, as it ends the cookie.
+    if config.web_session {
+        current.next_check = 0
+        check_generation(config, mut current)
+    }
+    let now = std.sys.Clock.now()
+    let .Some(key) = current.url_keys.get_view(url_print(secret)) else { return .None }
+    let pass = UrlPass { browser: key.browser }
+    let relay = relayed(req, config)
+    let live: ocaccess.Live = if key.browser == 0 { .Local } else { .Denied }
+    for grant in current.active {
+        if grant.id != key.browser || now >= grant.until { continue }
+        // The store is read each time, so a revoked device loses its keys at once.
+        if grant.client.is_empty() {
+            if current.blocked { continue }
+            if grant.claim is .Some(claim) && account_state(config, claim) != 1 { continue }
+        } else if !device_live(grant.client, config) || (relay && !relay_client(grant.client, config)) { continue }
+        else { relay = false }
+        pass.until = grant.until
+        live = .Member(url_member(grant.id))
+    }
+    let upgrade = (req.header("upgrade") ?? "").eq_ignore_ascii_case("websocket")
+    let action: ocaccess.Action = if req.method() != http.Method.Get { .Other } else if upgrade { .Upgrade } else { .Read }
+    let context = ocaccess.Context { now_ms: now / 1000000, relay, live }
+    if ocaccess.allows(key.grant, context, action, path) { .Some(pass) } else { .None }
+}

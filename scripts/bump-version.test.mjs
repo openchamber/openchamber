@@ -16,6 +16,8 @@ test('a release bump packs workspace dependencies at the new version after a fro
   roots.push(root);
   await fs.mkdir(path.join(root, 'scripts'));
   await fs.copyFile(new URL('./bump-version.mjs', import.meta.url), path.join(root, 'scripts/bump-version.mjs'));
+  const hasWeb = RELEASE_PACKAGE_FILES.includes('packages/web/package.json');
+  const dependencies = hasWeb ? [['web', 'sdk'], ['electron', 'web']] : [['electron', 'sdk']];
   for (const file of RELEASE_PACKAGE_FILES) {
     const directory = path.dirname(file);
     await fs.mkdir(path.join(root, directory), { recursive: true });
@@ -25,8 +27,9 @@ test('a release bump packs workspace dependencies at the new version after a fro
       manifest.private = true;
       manifest.workspaces = ['packages/*'];
     }
-    if (name === '@openchamber/web') manifest.dependencies = { '@openchamber/sdk': 'workspace:*' };
-    if (name === '@openchamber/electron') manifest.dependencies = { '@openchamber/web': 'workspace:*' };
+    for (const [workspace, dependency] of dependencies) {
+      if (name === `@openchamber/${workspace}`) manifest.dependencies = { [`@openchamber/${dependency}`]: 'workspace:*' };
+    }
     await fs.writeFile(path.join(root, file), JSON.stringify(manifest));
   }
   const bun = process.execPath;
@@ -37,7 +40,7 @@ test('a release bump packs workspace dependencies at the new version after a fro
   const lockBeforeInstall = await fs.readFile(path.join(root, 'bun.lock'), 'utf8');
   runBun(['install', '--frozen-lockfile', '--ignore-scripts']);
   expect(await fs.readFile(path.join(root, 'bun.lock'), 'utf8')).toBe(lockBeforeInstall);
-  for (const [workspace, dependency] of [['web', 'sdk'], ['electron', 'web']]) {
+  for (const [workspace, dependency] of dependencies) {
     const archive = path.join(root, `${workspace}.tgz`);
     runBun(['pm', 'pack', '--ignore-scripts', '--filename', archive], path.join(root, 'packages', workspace));
     // Address the archive relative to its directory: under Git Bash on Windows

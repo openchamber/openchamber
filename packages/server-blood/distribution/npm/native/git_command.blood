@@ -1,0 +1,46 @@
+namespace core
+
+pub fn git_overlay_allowed(name: str) -> str {
+    let key = std.text.ascii_lower_str(name)
+    if key.starts_with("git_config_key_") || key.starts_with("git_config_value_") { return "" }
+    match key {
+        "editor" | "git_askpass" | "git_config" | "git_config_count" | "git_config_global" |
+        "git_config_parameters" | "git_config_system" | "git_editor" | "git_exec_path" |
+        "git_external_diff" | "git_pager" | "git_proxy_command" | "git_sequence_editor" |
+        "git_ssh" | "git_ssh_command" | "git_template_dir" | "pager" | "prefix" |
+        "ssh_askpass" | "visual" | "git_dir" | "git_work_tree" | "git_index_file" |
+        "git_object_directory" | "git_alternate_object_directories" | "git_common_dir" |
+        "git_namespace" => "",
+        _ => name.clone(),
+    }
+}
+
+pub fn git_command_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    let code = c.arg(0)
+    let killed = core.napi.js_is_true(c.env, c.arg(1))?
+    let number = core.napi.js_global(c.env, "Number")?
+    let integer = core.napi.js_is_true(c.env, c.method(number, "isInteger", [code])?)?
+    c.set(out, "success", c.boolean(false))?
+    c.set(out, "exitCode", if integer && !killed { code } else { c.null() })?
+    c.set(out, "stdout", c.arg(2))?
+    c.set(out, "stderr", c.arg(3))?
+    let parts: Vec<str> = []
+    let order: Vec<u64> = [3, 2, 4]
+    for i in order {
+        let text = c.text(c.method(c.arg(i), "trim", [])?)?
+        if !text.is_empty() { parts.push(move text) }
+    }
+    let messages: Vec<str> = []
+    for part in parts {
+        let repeated = false
+        for other in parts {
+            if other.len() > part.len() && other.contains(part) { repeated = true }
+        }
+        if !repeated { messages.push(part.clone()) }
+    }
+    c.set(out, "message", c.string(std.text.join(messages, "\n"))?)?
+    c.set(out, "timedOut", c.boolean(killed))?
+    c.set(out, "spawnFailed", c.boolean(core.napi.js_is(c.env, code, "ENOENT")? || core.napi.js_is(c.env, code, "EACCES")?))?
+    out
+}

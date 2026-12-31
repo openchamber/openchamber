@@ -1,0 +1,13 @@
+jev.routing jev_routing call
+jev.permission jev_permission call
+jev.probe jev_probe call
+jev.gemini jev_gemini call
+jev.openai jev_openai call
+jev.decode jev_decode call
+jev.category jev_category call
+jev.verdict jev_verdict call
+jev.requestText jev_request_text call
+jev.selection jev_selection call
+jev.agent jev_agent call
+jev.remember jev_remember call
+jev.state jev_state call

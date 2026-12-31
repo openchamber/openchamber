@@ -1,0 +1,208 @@
+namespace ocgoals
+
+@derive(Eq)
+pub struct ReviewPair {
+    pub owner: str,
+    pub original: str,
+    pub reviewer: str,
+    pub directory: str,
+}
+
+@derive(std.Json)
+priv struct Templates {
+    reviewStart: str,
+    reviewRules: str,
+    feedbackToImplementer: str,
+    responseToReviewer: str,
+}
+
+@derive(std.Json)
+priv struct ReviewSend {
+    sessionID: str,
+    text: str,
+    context: Vec<str>,
+    messageID: Option<str> = .None,
+    contextIDs: Option<Vec<str>> = .None,
+    afterIdleID: Option<str> = .None,
+    settle: Option<str> = .None,
+}
+
+@derive(std.Json)
+priv struct Awaiting {
+    sessionID: str,
+    afterIdleID: Option<str>,
+    messageID: Option<str> = .None,
+}
+
+@derive(std.Json)
+priv struct ReviewRun {
+    originalSessionID: str,
+    reviewSessionID: str,
+    directory: str,
+    status: str,
+    step: str,
+    round: u64,
+    prompts: Templates,
+    send: Option<ReviewSend>,
+    awaiting: Option<Awaiting>,
+    error: Option<str> = .None,
+    dispute: Option<str> = .None,
+    startedAt: u64,
+    updatedAt: u64,
+}
+
+priv fn quoted(s: str) -> str { std.json.encode(s) }
+
+// The web schema distinguishes omitted keys from null for optional strings.
+priv fn run_json(run: ReviewRun, private_fields: bool, activated: bool = false) -> str {
+    let out = "{\"originalSessionID\":${quoted(run.originalSessionID)},\"reviewSessionID\":${quoted(run.reviewSessionID)},\"directory\":${quoted(run.directory)}"
+    out.push(",\"status\":${quoted(run.status)},\"step\":${quoted(run.step)},\"round\":${run.round},\"startedAt\":${run.startedAt},\"updatedAt\":${run.updatedAt}")
+    if run.error is .Some(reason) && reason != "" { out.push(",\"error\":${quoted(reason)}") }
+    if run.dispute is .Some(reason) && reason != "" { out.push(",\"dispute\":${quoted(reason)}") }
+    if private_fields {
+        if activated { out.push(",\"ownerActivated\":true") }
+        out.push(",\"prompts\":${std.json.encode(run.prompts)},\"awaiting\":${std.json.encode(run.awaiting)},\"send\":")
+        if run.send is .Some(send) {
+            out.push("{\"sessionID\":${quoted(send.sessionID)},\"text\":${quoted(send.text)},\"context\":${std.json.encode(send.context)}")
+            if send.messageID is .Some(id) {
+                out.push(",\"messageID\":${quoted(id)},\"contextIDs\":${std.json.encode(send.contextIDs)},\"afterIdleID\":${std.json.encode(send.afterIdleID)}")
+            }
+            if send.settle is .Some(status) { out.push(",\"settle\":${quoted(status)}") }
+            out.push("}")
+        } else { out.push("null") }
+    } else { out.push(",\"maxRounds\":5") }
+    out.push("}")
+    out
+}
+
+priv fn valid_message(id: str) -> bool {
+    if !id.starts_with("msg_") || id.len() < 12 || id.len() > 68 { return false }
+    for i in 4..id.len() {
+        let c = id.byte(i)
+        if (c < '0' || c > '9') && (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') { return false }
+    }
+    true
+}
+
+priv fn fits_prompt(value: str) -> bool {
+    if value.len() <= 100000 { return true }
+    let length: u64 = 0
+    for _ in value.chars() {
+        length += 1
+        if length > 100000 { return false }
+    }
+    true
+}
+
+priv fn valid_templates(p: Templates) -> bool {
+    fits_prompt(p.reviewStart) && fits_prompt(p.reviewRules) && fits_prompt(p.feedbackToImplementer) && fits_prompt(p.responseToReviewer)
+}
+
+priv fn watched(r: ReviewRun) -> str {
+    if r.step == "review" { r.reviewSessionID.clone() } else { r.originalSessionID.clone() }
+}
+
+priv fn valid_run(r: ReviewRun) -> bool {
+    let statuses: Vec<str> = ["running", "stopped", "failed", "clean", "disputed", "limit"]
+    if !statuses.contains(r.status) || !valid_templates(r.prompts) || r.originalSessionID == r.reviewSessionID { return false }
+    if r.step != "review" && r.step != "implement" && r.step != "handoff" { return false }
+    if r.status != "running" { return r.send.is_none() && r.awaiting.is_none() }
+    if r.send.is_some() == r.awaiting.is_some() { return false }
+    if r.awaiting is .Some(wait) {
+        if wait.messageID is .Some(id) && !valid_message(id) { return false }
+        return wait.sessionID == watched(r) && wait.afterIdleID != .Some("")
+    }
+    let .Some(send) = r.send else { return false }
+    if send.sessionID != watched(r) || send.afterIdleID == .Some("") { return false }
+    if send.settle.is_some() && (send.settle != .Some("clean") || r.step != "implement") { return false }
+    let .Some(id) = send.messageID else { return send.contextIDs.is_none() }
+    let .Some(context) = send.contextIDs else { return false }
+    if !valid_message(id) || context.len() != send.context.len() { return false }
+    let previous = ""
+    for key in context {
+        if !valid_message(key) || key <= previous || key >= id { return false }
+        previous = key.clone()
+    }
+    true
+}
+
+priv fn restore_run(value: std.json.Value, now: u64) -> Option<ReviewRun> {
+    let original = text(value, "originalSessionID")
+    let reviewer = text(value, "reviewSessionID")
+    let directory = text(value, "directory")
+    if !valid_id(original) || !valid_id(reviewer) || directory.is_empty() { return .None }
+    let decoded: Option<ReviewRun> = try std.json.decode<ReviewRun>(std.json.encode(value))
+    if decoded is .Some(r) && valid_run(r) { return .Some(r) }
+    .Some(ReviewRun {
+        originalSessionID: original, reviewSessionID: reviewer, directory,
+        status: "failed", step: "review", round: 0,
+        prompts: Templates { reviewStart: "", reviewRules: "", feedbackToImplementer: "", responseToReviewer: "" },
+        send: .None, awaiting: .None, error: .Some("The saved review could not be read after a restart."),
+        startedAt: now, updatedAt: now,
+    })
+}
+
+priv fn received(v: std.json.Value) -> str {
+    if v.is_null() { return "null" }
+    if v.is_array() { return "array" }
+    if v.is_object() { return "object" }
+    if v.as_bool().is_some() { return "boolean" }
+    if v.as_str().is_some() { return "string" }
+    "number"
+}
+
+priv fn type_error(expected: str, actual: str) -> Reply {
+    error(400, "invalid auto-review run: Invalid input: expected $expected, received $actual")
+}
+
+priv fn required(v: std.json.Value, key: str, kind: str) -> std.json.Value fails { Reply } {
+    if v.get_view(key).is_none() { fail type_error(kind, "undefined") }
+    let value = field(v, key)
+    if received(value) != kind { fail type_error(kind, received(value)) }
+    value
+}
+
+priv fn required_id(v: std.json.Value, key: str) -> str fails { Reply } {
+    let id = required(v, key, "string")?.as_str() ?? ""
+    if !valid_id(id) { fail error(400, r#"invalid auto-review run: Invalid string: must match pattern /^[A-Za-z0-9_-]{4,128}$/"#) }
+    id
+}
+
+priv fn required_prompt(v: std.json.Value, key: str) -> str fails { Reply } {
+    let value = required(v, key, "string")?.as_str() ?? ""
+    if !fits_prompt(value) { fail error(400, "invalid auto-review run: Too big: expected string to have <=100000 characters") }
+    value
+}
+
+priv fn new_run(pair: ReviewPair, body: std.json.Value, now: u64) -> ReviewRun fails { Reply } {
+    if !body.is_object() { fail type_error("object", received(body)) }
+    let original = required_id(body, "originalSessionID")?
+    let reviewer = required_id(body, "reviewSessionID")?
+    let directory = js_trim(required(body, "directory", "string")?.as_str() ?? "")
+    let empty = "invalid auto-review run: Too small: expected string to have >=1 characters"
+    if directory == "" { fail error(400, empty) }
+    let initial: Option<ReviewSend> = .None
+    if body.get_view("handoff").is_some() {
+        let handoff = required(body, "handoff", "object")?
+        let prompt = required_prompt(handoff, "text")?
+        if prompt == "" { fail error(400, empty) }
+        let instructions = required_prompt(handoff, "instructions")?
+        initial = .Some(ReviewSend { sessionID: original.clone(), text: prompt, context: [instructions] })
+    }
+    let fields = required(body, "prompts", "object")?
+    let prompts = Templates {
+        reviewStart: required_prompt(fields, "reviewStart")?,
+        reviewRules: required_prompt(fields, "reviewRules")?,
+        feedbackToImplementer: required_prompt(fields, "feedbackToImplementer")?,
+        responseToReviewer: required_prompt(fields, "responseToReviewer")?,
+    }
+    if original == reviewer { fail error(400, "a session cannot review itself") }
+    if pair.original != original || pair.reviewer != reviewer || pair.directory != directory { fail error(403, "Forbidden") }
+    let step = if initial.is_some() { "handoff" } else { "review" }
+    let send = initial ?? ReviewSend { sessionID: reviewer.clone(), text: prompts.reviewStart.clone(), context: [prompts.reviewRules.clone(), loop_rules()] }
+    ReviewRun {
+        originalSessionID: original, reviewSessionID: reviewer, directory,
+        status: "running", step, round: 0, prompts, send: .Some(send), awaiting: .None,
+        startedAt: now, updatedAt: now,
+    }
+}

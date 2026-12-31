@@ -1,0 +1,34 @@
+{
+  "name": "@openchamber/host-shared",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./lib/*.js": "./lib/*.ts"
+  },
+  "dependencies": {
+    "7zip-bin": "5.2.0",
+    "@opencode/client": "2.7.0",
+    "jsonc-parser": "3.3.1",
+    "piper-phonemize-node": "1.6.1",
+    "sherpa-onnx-node": "2.0.4",
+    "simple-git": "4.3.0",
+    "ws": "8.23.2",
+    "yaml": "2.9.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@gitbeaker/rest": "43.8.0",
+    "@huggingface/tokenizers": "0.2.0",
+    "@octokit/rest": "22.0.1",
+    "@simplewebauthn/server": "13.3.3",
+    "@types/express": "5.0.6",
+    "@types/node": "24.19.5",
+    "@types/ws": "8.18.2",
+    "jose": "6.3.1",
+    "luxon": "3.7.2",
+    "node-pty": "1.2.0-beta.19",
+    "openai": "7.74.1",
+    "psychoscript": "0.20.0",
+    "typescript": "7.1.2"
+  }
+}

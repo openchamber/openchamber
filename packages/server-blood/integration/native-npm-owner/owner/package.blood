@@ -1,0 +1,9 @@
+Package {
+    name: "npmowner"
+    entry: "npmowner.main"
+    ffi: Ffi {
+        symbols: ["npmio_*"]
+        common: Link { c_sources: ["linux.c"] },
+        linux: Link { libs: ["crypto"] }
+    }
+}

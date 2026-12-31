@@ -1,0 +1,221 @@
+namespace server
+
+priv const SATELLITE_CARRIED: str = "openchamber-carried-files.json"
+
+// A machine may start a session in a followed project, or in a folder inside
+// it. Nothing else opens here, see project_access.blood for other folders.
+priv fn satellite_admits(req: http.Request, config: Access) -> bool
+    needs { std.sys.Fs, std.os.Libc, occapabilities.Idna, ocpairing.Native, std.sys.Clock } {
+    if !node_create(req) || !satellite_on(config) || config.upstream == 0 || !session_project_json(req) { return false }
+    let folder = request_folder(req)
+    // The new location can also stand in the body, which a worker reads.
+    let known = false
+    for path in satellite_paths(config) { if folder.is_empty() || inside(folder, path) { known = true } }
+    let peer = hub(req, config) ?? return false
+    if !known || folder.is_empty() { return known }
+    peer.guard("/api/session", [folder.clone()]) ?? return false
+    true
+}
+
+priv layer SatelliteGate(meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>): DispatchGate needs { std.sys.Clock } {
+    fn current() -> bool { call_live(pages, meta) }
+}
+
+// None hands the request to the ordinary route.
+priv fn satellite_create(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<http.Outcome>
+    needs { occapabilities.Idna, ocpairing.Native, IndexProcess, FetchNative, ocrepo.Native, std.sys.Env, std.sys.Process, std.sys.Random,
+        std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    if !node_create(req) || !satellite_on(config) || config.upstream == 0 { return .None }
+    let foreign = satellite_admits(req, config) && !paired_here(req, project_access(req, config))
+    let refused: Option<http.Outcome> = if foreign { .Some(.Reply(problem(403, "Directory not authorized"))) } else { .None }
+    let raw = std.text.from_utf8_slice(req.body_bytes()) ?? return refused
+    let body = if raw.trim().is_empty() { std.json.object().finish() } else { std.json.Value.parse(raw) ?? return refused }
+    // OpenCode makes a child beside its parent, whatever folder is named.
+    if !body.is_object() || !answer_unique(body) || !(body.get("parentID") ?? .Null).is_null() { return refused }
+    let named = ocdirlock.wire(field_text(body.get("location") ?? .Null, "directory"))
+    if named.is_empty() { named = request_folder(req) }
+    if named.is_empty() || directory(named).is_empty() || satellite_blocked(config) { return refused }
+    let .Some(entry) = pages.with_mutex({ mut p => p.satellites.holding(named) }) else { return refused }
+    let top = satellite_top(named)
+    if top.is_empty() || top != satellite_top(entry.directory) || !satellite_paths_hold(config, top) { return refused }
+    if hub(req, config) is .Some(peer) {
+        peer.guard("/api/session", [named.clone()]) ?? return .Some(.Reply(transit()))
+    }
+    if !call_live(pages, meta) { return .Some(.Reply(problem(401, "Authentication required"))) }
+    let source = project_scoped(config, top)
+    if refusal(source, named, false) is .Some(answer) { return .Some(.Reply(answer)) }
+    let start = ocsatellite.local_start(top, entry.project.identity) { ask => satellite_run(ask.cwd, ask.args, satellite_env(config), 5000000000) { true } }
+    pages.with_mutex { mut p => p.satellites.started(entry.id, machine_time()) }
+    let target = named.clone()
+    if start is .Some(from) {
+        let failed: Option<http.Outcome> = .Some(.Reply(json(500, r#"{"error":"The new worktree could not be made","code":"satellite_worktree_failed"}"#)))
+        let tree = satellite_tree(source, meta, pages, from.commit) ?? return failed
+        target = "$tree${named[top.len()..named.len()]}"
+        // The default branch may not have this folder.
+        if directory(target).is_empty() { target = tree.clone() }
+    }
+    .Some(satellite_start(config, meta, pages, body, target))
+}
+
+priv fn satellite_paths_hold(config: Access, top: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    top == config.root || satellite_paths(config).contains(top) || project_paths(config).contains(top)
+}
+
+priv fn satellite_start(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, body: std.json.Value, target: str) -> http.Outcome
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let scoped = project_scoped(config, target)
+    if refusal(scoped, target, false) is .Some(answer) { return .Reply(answer) }
+    let location = push_change(body.get("location") ?? std.json.object().finish(), "directory", .Str(target.clone()))
+    let next = push_change(body, "location", location).encode()
+    let plan = ocproxy.post(config.upstream, target, ocproxy.Read { path: "/api/session" }, next) ?? return .Reply(problem(400, "Invalid project session"))
+    if !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }
+    let reply = execute(scoped, "/api/session", .Some(plan.body)) ?? return .Reply(problem(502, "Session creation failed"))
+    upstream_response(move reply)
+}
+
+// The same journal and marker as an ordinary worktree, so the rest of the
+// server recognizes the checkout.
+priv fn satellite_tree(source: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, commit: str) -> Option<str>
+    needs { IndexProcess, FetchNative, ocrepo.Native, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let origin = repo_bind(source.root)?
+    if origin.git_dir != origin.common_dir { return .None }
+    let deadline = std.sys.Clock.now() + 60000000000
+    let held = loop {
+        let taken: Option<ocdirlock.Held> = try ocdirlock.hold(ocdirlock.pin(origin.common_dir) ?? return .None, false)
+        if move taken is .Some(lock) { break lock }
+        if !call_live(pages, meta) || std.sys.Clock.now() >= deadline { return .None }
+        std.sys.Clock.sleep(NATIVE_WAIT)
+    }
+    defer held.close_quiet()
+    provide { SatelliteGate(meta, pages) } {
+        let tree = provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } { tree_scope(source, origin, source.root, .Null, 272)? }
+        if !refs_peer(source, origin) || !tree_config_safe(origin.common_dir, origin.git_dir) || !repo_missing("${tree.journal}.pending") { return .None }
+        let dir = agent_dir(tree.root) ?? return .None
+        dir.close_quiet()
+        let seed = std.enc.hex_str(std.sys.Random.bytes(6) ?? return .None)
+        let ctx = octree.Context { owner: tree.owner.clone(), live_owner: tree.owner.clone(), checkout: origin.clone(), directory: source.root.clone(),
+            worktree_root: tree.root.clone(), journal: tree.journal.clone(), contributor: false, now_ms: machine_time(), generated: ["work-$seed"] }
+        provide { std.mem.Arena } {
+            let home = std.ffi.CStr.from_str(source.profile.path) ?? return .None
+            let p = IndexProcess.new(home) ?? return .None
+            defer { let _ = IndexProcess.free(p) }
+            let run = TreeRun { p, scope: tree.clone(), deadline }
+            let input = squad_fields([("mode", .Str("new")), ("startRef", .Str(commit.clone()))])
+            let reply = provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } {
+                octree.apply(ctx, .Create, input) { cmd => satellite_tree_command(run, source, cmd) }
+            }
+            if reply.status != 200 { return .None }
+            let path = field_text(std.json.Value.parse(reply.body) ?? return .None, "path")
+            if tree_owned(tree, path).is_none() { return .None }
+            .Some(path)
+        }
+    }
+}
+
+priv fn satellite_tree_command(run: TreeRun, source: Access, cmd: octree.Command) -> Option<octree.Output>
+    needs { DispatchGate, IndexProcess, FetchNative, ocrepo.Native, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let tree = run.scope
+    let co = tree_owned(tree, cmd.root)?
+    if cmd.kind == "setup" {
+        satellite_carry(run, source, tree.origin, co)
+        let (remote, url) = checkout_source(tree.origin.root, cmd.args)
+        // Like web, a missing large file or submodule doesn't stop the session.
+        let _ = checkout_hydrate(source, co.root, remote, url)
+        return .Some(octree.Output { code: 0, out: "" })
+    }
+    if cmd.kind != "git" { return .None }
+    if cmd.args.get_cloned(0) != .Some("worktree") { return agent_git(run, source, cmd) }
+    if cmd.args.get_cloned(1) != .Some("add") || cmd.args.len() < 4 || co != tree.origin { return .None }
+    let path = cmd.args[cmd.args.len() - 2].clone()
+    let marker = tree_marker(tree, path)
+    if (std.path.parent(path) ?? "") != tree.root || !repo_missing(path) || !repo_missing(marker) { return .None }
+    let out = agent_git(run, source, cmd)?
+    if out.code != 0 { return .Some(out) }
+    let created = repo_bind(path)?
+    let stamp = refs_stamp(created)
+    if stamp.is_empty() || created.common_dir != co.common_dir || created.git_dir == co.common_dir { return .None }
+    std.sys.Fs.write_atomic(marker, "${tree.owner}:$stamp") ?? return .None
+    .Some(out)
+}
+
+// Files a hub sent are ignored by Git, so a new worktree would miss them.
+priv fn satellite_carried(git_dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("$git_dir/$SATELLITE_CARRIED", 1048576) ?? return []
+    let names: Vec<str> = std.json.decode(bytes.to_str() ?? return []) ?? return []
+    names.filter { name => !name.is_empty() && ocsatellite.prefix_ok(name) }
+}
+
+priv fn satellite_carry(run: TreeRun, source: Access, from: ocrepo.Checkout, to: ocrepo.Checkout)
+    needs { DispatchGate, IndexProcess, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    for name in satellite_carried(from.git_dir) {
+        let ask = octree.Command { root: to.root.clone(), args: ["check-ignore", "-q", "--", name.clone()] }
+        let ignored = agent_git(run, source, ask) ?? continue
+        if ignored.code == 0 { let _ = satellite_copy(from.root, to.root, name) }
+    }
+}
+
+// Open every folder on the way without following a link. Never replace a file.
+priv fn satellite_copy(from: str, to: str, name: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let source = std.os.DirFd.open_dir_nofollow(from) ?? return false
+    defer source.close_quiet()
+    let target = std.os.DirFd.open_dir_nofollow(to) ?? return false
+    defer target.close_quiet()
+    let parts = name.split("/")
+    for i in 0..parts.len() - 1 {
+        std.os.DirFd.close_quiet(std.mem.replace(mut source, source.open_dir_at_nofollow(parts[i]) ?? return false))
+        if (try target.fstatat(parts[i], std.os.AT_SYMLINK_NOFOLLOW)).is_err() {
+            target.mkdir_at_bytes(std.bytes.of_str(parts[i]), 0o700) ?? return false
+        }
+        std.os.DirFd.close_quiet(std.mem.replace(mut target, target.open_dir_at_nofollow(parts[i]) ?? return false))
+    }
+    let leaf = std.bytes.of_str(parts[parts.len() - 1])
+    let file = source.open_at_bytes(leaf, std.os.O_CLOEXEC | std.os.O_NONBLOCK | std.os.o_nofollow(), 0) ?? return false
+    defer std.os.close_quiet(move file)
+    let st = file.fstat() ?? return false
+    if std.sys.stat_meta(st).kind != .File || std.sys.stat_nlink(st) != 1 { return false }
+    let bytes = std.sys.Fs.read_regular_bounded_fd(file, 1048576) ?? return false
+    let mode: u32 = (std.sys.stat_mode(st) & 0o777).to_u32()
+    let made = target.open_at_bytes(leaf, std.os.O_CLOEXEC | std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.o_nofollow(), mode) ?? return false
+    let wrote = (try std.os.write_all(made, bytes.view_of())).is_ok()
+    std.os.close_quiet(move made)
+    if !wrote { let _ = try target.unlink_at_bytes(leaf, 0) }
+    wrote
+}
+
+// The envelope names its folder, and only the native reader can open it. Offer
+// each followed checkout in turn: a checkout that isn't named writes nothing.
+priv fn satellite_receive(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, sealed: str) -> Option<str>
+    needs { PushDisk, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock } {
+    let seen: Vec<str> = []
+    let open = satellite_paths(config)
+    for entry in pages.with_mutex({ mut p => p.satellites.rows() }) {
+        if entry.directory.is_empty() || !open.contains(entry.directory) { continue }
+        let top = satellite_top(entry.directory)
+        let co = repo_bind(top) ?? continue
+        if !open.contains(top) || co.git_dir != co.common_dir { continue }
+        let root = ocfiles.Root.pin(top) ?? continue
+        let place = ocfiles.Root.pin(entry.directory) ?? continue
+        if seen.contains(entry.directory) || refusal(project_scoped(config, top), top, false).is_some() { continue }
+        seen.push(entry.directory.clone())
+        let folders: Vec<ProjectSubfolder> = []
+        if top != entry.directory { folders.push(ProjectSubfolder { directory: entry.directory.clone(), dev: place.dev, inode: place.inode }) }
+        let fields = std.json.object()
+        fields.push("sealed", .Str(sealed.clone()))
+        fields.push("folders", std.json.Value.parse(std.json.encode(folders)) ?? continue)
+        let dir = push_profile_lock(config)
+        if dir < 0 { return .None }
+        let receipt = project_locked(dir, root, "project-copy", config.server_id, fields.finish())
+        PushDisk.unlock(dir)
+        let .Some(text) = receipt else { continue }
+        let done: ProjectReceipt = std.json.decode(text) ?? return .None
+        let prefix = if top == entry.directory { "" } else { "${entry.directory[top.len() + 1..entry.directory.len()]}/" }
+        let names = satellite_carried(co.git_dir)
+        for group in [done.written.clone(), done.kept.clone()] {
+            for name in group { if !names.contains("$prefix$name") { names.push("$prefix$name") } }
+        }
+        names.sort()
+        std.sys.Fs.write_atomic("${co.git_dir}/$SATELLITE_CARRIED", std.json.encode(names)) ?? return .None
+        return .Some(text)
+    }
+    .None
+}

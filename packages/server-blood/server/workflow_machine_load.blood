@@ -1,0 +1,26 @@
+namespace server
+
+// A start contributes to load only until Core reports it busy. A later idle
+// sample must not resurrect a reservation that has already been consumed.
+priv fn workflow_holds(mut holds:Vec<ocnodes.Hold>,sessions:Vec<ocnodes.Session>,now:u64,release:str) -> Vec<ocnodes.Hold> {
+    let active = Set.new<str>()
+    for session in sessions {
+        if !session.child && (session.state == "busy" || session.state == "retry") { let _ = active.insert(session.id.clone()) }
+    }
+    let next:Vec<ocnodes.Hold> = []
+    for hold in holds {
+        if now < hold.at_ms || now - hold.at_ms >= 60000 { continue }
+        if hold.session is .Some(id) && (id == release || active.contains(id)) { continue }
+        next.push(hold.clone())
+    }
+    holds = move next
+    holds.clone()
+}
+
+priv fn workflow_load(pages:std.sync.Shared<std.sync.Mutex<Pages>>,id:str,reserve:bool) needs { std.sys.Clock } {
+    let now = machine_time()
+    pages.with_mutex { mut p =>
+        let _ = workflow_holds(mut p.workflow_holds,[],now,id)
+        if reserve { p.workflow_holds.push(ocnodes.Hold { at_ms:now,session:.Some(id.clone()) }) }
+    }
+}

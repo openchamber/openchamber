@@ -1,0 +1,88 @@
+namespace server
+
+priv fn memory_route(id: u32) -> bool { id >= 196 && id <= 200 }
+
+// Keep the event keyed by the visible checkout even when the knowledge
+// registry assigns a portable storage identity to its memory.
+priv fn memory_key(config: Access, folder: str) -> str needs { std.sys.Fs } {
+    ocknowledge.environment_key(ocknowledge.Sources {
+        profile: config.profile.path.clone(), root: folder.clone(), now_ms: 0,
+    }) ?? ""
+}
+
+// Called under the profile settings lock. A previously valid snapshot
+// cannot authorize memory after the settings file disappears or breaks.
+priv fn memory_enabled(config: Access) -> Option<bool> needs { std.sys.Fs } {
+    let fresh = ocsettings.Reader.new(config.profile.path)
+    let snapshot = fresh.read(ocsettings.Options {})
+    if snapshot.settings == .Invalid || snapshot.settings == .Unavailable ||
+        snapshot.preferences == .Invalid || snapshot.preferences == .Unavailable { return .None }
+    let doc = std.json.Value.parse(snapshot.json) ?? return .None
+    .Some((doc.get("agentMemoryToolEnabled") ?? .Null) == .Bool(true))
+}
+
+priv fn memory_request(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !valid_profile(config) { return problem(503, "Private profile unavailable") }
+    let ctx = ocmemory.Context { profile: config.profile.path.clone(), enabled: memory_enabled(config), now_ms: machine_time() }
+    if ctx.enabled != .Some(true) {
+        let denied = ocmemory.apply(ctx, .Read)
+        return json(denied.status, move denied.body)
+    }
+    let .Some(params) = parameters(req) else { return problem(400, "Invalid query") }
+    for (key, value) in params {
+        if key == "scope" { ctx.scope = value.clone() }
+        else if key == "projectId" { ctx.project_id = ocknowledge.clean(value) }
+        else if key == "directory" {
+            if value != config.root { return problem(403, "Directory not authorized") }
+        } else { return problem(400, "Invalid query") }
+    }
+    let folder = config.root.clone()
+    if !ctx.project_id.is_empty() {
+        let .Some(target) = knowledge_folder(config, ctx.project_id) else {
+            // Validate syntax in the domain with no storage authority.
+            let invalid = ocmemory.apply(ctx, .All)
+            if invalid.status == 400 { return json(400, move invalid.body) }
+            return problem(403, "Project not authorized")
+        }
+        let named = request_folder(req)
+        if !named.is_empty() && named != target { return problem(403, "Project not authorized") }
+        folder = target
+    }
+    let scope = project_scoped(config, folder)
+    if refusal(scope, folder, false) is .Some(answer) { return answer }
+    if !ctx.project_id.is_empty() { ctx.storage_id = memory_key(config, folder) }
+    let id = ""
+    if req.route_id == 198 || req.route_id == 199 {
+        std.enc.push_percent_decode(mut id, req.param(0) ?? "") ?? return problem(400, "Invalid memory ID")
+    }
+    let op: ocmemory.Operation = match req.route_id {
+        196 => ocmemory.Operation.Read,
+        197 => .All,
+        198 => {
+            if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+                return problem(415, "Expected application/json")
+            }
+            let body = std.text.from_utf8_slice(req.body_bytes()) ?? return problem(400, "Invalid request body")
+            ocmemory.Operation.Edit(id, body.clone())
+        },
+        199 => .Delete(id),
+        _ => .Undo,
+    }
+    if !call_live(pages, meta) { return problem(401, "Unauthorized") }
+    let reply = ocmemory.apply(ctx, op)
+    if reply.changed {
+        pages.with_mutex { mut p =>
+            if ctx.scope == "global" { p.global_memory_changed = true }
+            else { project_memory_event(mut p,ctx.project_id) }
+        }
+    }
+    if !call_live(pages, meta) { return problem(401, "Unauthorized") }
+    json(reply.status, move reply.body)
+}
+
+priv fn project_memory_event(mut p: Pages, project: str) {
+    let id = std.json.encode(project)
+    let event = "{\"type\":\"openchamber:agent-memory-changed\",\"properties\":{\"scope\":\"project\",\"projectId\":$id}}"
+    if !p.routing_events.contains(event) { p.routing_events.push(event) }
+}

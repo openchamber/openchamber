@@ -1,0 +1,6 @@
+waits.scan waits_scan call
+waits.capacity waits_capacity call
+waits.expire waits_expire call
+waits.batch waits_batch call
+waits.remove waits_remove call
+waits.restore waits_restore call

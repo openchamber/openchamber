@@ -1,0 +1,80 @@
+namespace ocwait
+
+pub shareable service Automation {
+    fn create(s: ocdispatch.Scope, token: str, body: str) -> ocdispatch.Reply;
+    fn read(s: ocdispatch.Scope, token: str, id: str) -> ocdispatch.Reply;
+    fn remove(s: ocdispatch.Scope, token: str, id: str) -> ocdispatch.Reply;
+}
+
+pub shareable service TrackedItems {
+    fn lookup(s: ocdispatch.Scope, token: str, url: str) -> ocdispatch.Reply;
+}
+
+pub layer ClosedAutomation: Automation {
+    fn create(_s: ocdispatch.Scope, _token: str, _body: str) -> ocdispatch.Reply { error(503,"Automation unavailable") }
+    fn read(_s: ocdispatch.Scope, _token: str, _id: str) -> ocdispatch.Reply { error(503,"Automation unavailable") }
+    fn remove(_s: ocdispatch.Scope, _token: str, _id: str) -> ocdispatch.Reply { error(503,"Automation unavailable") }
+}
+
+pub layer ClosedTrackedItems: TrackedItems {
+    fn lookup(_s: ocdispatch.Scope, _token: str, _url: str) -> ocdispatch.Reply { error(503,"Pull request status is not available on this server yet") }
+}
+
+pub fn Journal.start(mut j: Journal, s: ocdispatch.Scope, input: std.json.Value, context: Context)
+    -> ocdispatch.Reply needs { Automation, TrackedItems } {
+    let c = Context { token: context.token.clone(), version: context.version.clone(), owner: context.owner.clone(),
+        pull_owner: context.pull_owner.clone(),
+        inside_space: context.inside_space, error: context.error.clone() }
+    let source = text(input,"source")
+    if source == "script" {
+        let plan = j.prepare_script(s,input,c)
+        if plan.status != 200 { return move plan }
+        let r = Automation.create(s,c.token,plan.json)
+        if r.status < 200 || r.status >= 300 { return move r }
+        let receipt = std.json.Value.parse(r.json) ?? return error(502,"Invalid automation receipt")
+        c.automation = text(receipt,"id")
+        if !valid_id(c.automation) || text(receipt,"sessionID") != s.session { return error(502,"Invalid automation receipt") }
+    } else if source == "pr" {
+        let candidate = j.clone()
+        c.provider = true
+        let preview = candidate.apply(s,.Start,input,c)
+        if preview.status != 200 { return move preview }
+        let url = candidate.entries[candidate.entries.len()-1].id.clone()
+        let r = TrackedItems.lookup(s,c.token,url)
+        if r.status != 200 { return move r }
+        c.baseline = std.json.Value.parse(r.json) ?? return error(502,"Invalid pull request receipt")
+        if !(c.baseline is .Null) && num(c.baseline,"number").is_none() { return error(502,"Missing pull request number") }
+    }
+    j.apply(s,.Start,input,c)
+}
+
+pub fn Journal.refresh(mut j: Journal, s: ocdispatch.Scope, token: str) -> bool needs { Automation, TrackedItems } {
+    if !owns(j,s) { return false }
+    for w in j.pending() {
+        if w.session != s.session || w.directory != s.directory || w.token != token || w.waking { continue }
+        let r = if w.source == "script" && s.now >= w.due {
+            Automation.read(s,token,w.automation)
+        } else if w.source == "pr" {
+            TrackedItems.lookup(s,token,w.id)
+        } else { return false }
+        // A missing grant or closed peer must not advance failure windows.
+        if r.status != 200 && r.status != 404 && r.status != 504 { return false }
+        let data: std.json.Value = if r.status == 200 { std.json.Value.parse(r.json) ?? return false } else { .Null }
+        if r.status == 200 {
+            if w.source == "script" && (text(data,"id") != w.automation || text(data,"sessionID") != s.session) { return false }
+            if w.source == "pr" && num(data,"number").is_none() { return false }
+        }
+        return j.observe(s,token,Observation { requested: s.now, status: r.status, data })
+    }
+    false
+}
+
+pub fn Journal.deleted(mut j: Journal, s: ocdispatch.Scope) -> bool {
+    if !owns(j,s) || s.caller != .Hub { return false }
+    for w in j.entries {
+        if w.session == s.session && w.directory != s.directory { return false }
+    }
+    let before = j.entries.len()
+    let _ = stop(mut j,s,.Stop,.Null)
+    before != j.entries.len()
+}

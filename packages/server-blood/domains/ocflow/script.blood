@@ -1,0 +1,102 @@
+namespace ocflow
+
+// Only the trusted host can complete an interpreter exchange. Both calls
+// rebuild the request after access checks and loading the current journal.
+@derive(std.Json)
+pub struct Frame {
+    pub request: str = ""
+    pub response: str = ""
+}
+
+priv fn exchange(request: str, frame: Frame) -> Result<std.json.Value,Reply> {
+    if frame.request == "" {
+        return .Err(Reply { status: 202, body: "{}", vm: request.clone() })
+    }
+    if frame.request != request { return .Err(error(409,"Workflow changed while interpreting the script")) }
+    if frame.response.len() > 33554432 { return .Err(error(503,"Interpreter output exceeded its limit")) }
+    let response = std.json.Value.parse(frame.response) ?? return .Err(error(503,"Invalid workflow interpreter response"))
+    if text(response,"kind") == "error" { return .Err(error(400,text(response,"error"))) }
+    .Ok(move response)
+}
+
+priv fn field(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
+priv fn text(v: std.json.Value, key: str) -> str { (field(v,key).as_str() ?? "").trim() }
+priv fn quoted(s: str) -> str { std.json.encode(s) }
+priv fn units(s: str) -> u64 {
+    let n: u64 = 0
+    for ch in s.chars() { n += if ch > 65535 { 2 } else { 1 } }
+    n
+}
+priv fn only(v: std.json.Value, allowed: Vec<str>) -> bool {
+    let .Object { keys, .. } = v else { return false }
+    let seen: Vec<str> = []
+    for i in 0..keys.len() {
+        let k = keys.get(i).clone()
+        if !allowed.contains(k) || seen.contains(k) { return false }
+        seen.push(move k)
+    }
+    true
+}
+priv fn token(s: str, mode: str, limit: u64) -> bool {
+    if s == "" || s.len() > limit { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 97 && b <= 122 || b >= 48 && b <= 57 { continue }
+        if mode != "name" && b >= 65 && b <= 90 { continue }
+        if mode == "name" && b == 45 && i > 0 { continue }
+        if mode == "key" && (b == 95 || b == 45 || b == 58 || b == 46) { continue }
+        return false
+    }
+    true
+}
+priv fn strings(v: std.json.Value, count: u64, limit: u64) -> Option<Vec<str>> {
+    if !v.is_array() || v.len() > count { return .None }
+    let list: Vec<str> = []
+    for i in 0..v.len() {
+        let item = (v.at(i) ?? .Null).as_str()?.trim()
+        if item == "" || units(item) > limit || list.contains(item) { return .None }
+        list.push(move item)
+    }
+    .Some(move list)
+}
+
+priv fn hash(raw: str) -> str {
+    let full = std.enc.hex_32(std.crypto.sha256(raw))
+    full[0..24].clone()
+}
+
+priv fn stored_args(meta: std.json.Value) -> str {
+    if meta.get_view("args").is_none() { "" } else { field(meta,"args").encode() }
+}
+
+priv fn compile(script: str, args: std.json.Value, checking: bool, frame: Frame, supplied: bool = true, trigger: str = "") -> Result<std.json.Value,Reply> {
+    if units(script) > 100000 { return .Err(error(400,"Workflow script exceeds 100000 characters")) }
+    let op = if checking { "check" } else if trigger != "" { "webhook" } else { "compile" }
+    let raw = if supplied { args.encode() } else { "" }
+    let request = "{\"op\":\"$op\",\"script\":${quoted(script)}${optional("args",raw)}${optional("trigger",trigger)}}"
+    let response = match exchange(request,frame) {
+        .Ok(value) => move value,
+        .Err(reply) => { return .Err(move reply) },
+    }
+    if text(response,"kind") != "compiled" || !token(text(response,"name"),"name",64)
+        || text(response,"description") == "" || !field(response,"phases").is_array() {
+        return .Err(error(503,"Invalid compiler response"))
+    }
+    .Ok(move response)
+}
+
+priv fn check_result(meta: std.json.Value, details: str) -> Reply {
+    let extra = if details == "" { "" } else { ",\"round\":${quoted(details)}" }
+    ok("{\"name\":${quoted(text(meta,"name"))},\"description\":${quoted(text(meta,"description"))},\"phases\":${field(meta,"phases").encode()},\"limits\":{\"concurrentAgents\":$CONCURRENT_AGENTS,\"agentsPerRun\":$AGENTS_PER_RUN}$extra}")
+}
+
+pub fn check(script: str) -> Reply {
+    checked(script,Frame {})
+}
+
+pub fn checked(script: str, frame: Frame) -> Reply {
+    match compile(script,.Null,true,frame) {
+        .Ok(meta) => check_result(meta,""),
+        .Err(reply) => move reply,
+    }
+}

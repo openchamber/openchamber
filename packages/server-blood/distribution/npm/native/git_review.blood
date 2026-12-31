@@ -1,0 +1,95 @@
+namespace core
+
+priv fn gr_fail(c: Call, msg: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.call(c.arg(1), c.undefined(), [c.string(msg)?])?
+}
+
+priv fn gr_integer(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isSafeInteger", [value])?)?
+}
+
+pub fn git_position(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let path = c.get(input, "path")?
+    if !(core.napi.js_type(c.env, path)? is .Text) || !core.napi.js_truthy(c.env, path)? ||
+        core.napi.js_f64(c.env, c.get(path, "length")?)? > 4096.0 { gr_fail(c, "path is invalid")? }
+    let line = c.get(input, "line")?
+    let start = c.get(input, "startLine")?
+    let side = c.get(input, "side")?
+    let out = c.object()?
+    c.set(out, "path", path)?
+    if core.napi.js_type(c.env, line)? is .Undefined {
+        if !(core.napi.js_type(c.env, start)? is .Undefined) || !(core.napi.js_type(c.env, side)? is .Undefined) {
+            gr_fail(c, "A comment on a whole file has no lines")?
+        }
+        return out
+    }
+    if !core.napi.js_is(c.env, side, "old")? && !core.napi.js_is(c.env, side, "new")? { gr_fail(c, "side is invalid")? }
+    if !gr_integer(c, line)? || core.napi.js_f64(c.env, line)? < 1.0 { gr_fail(c, "line is invalid")? }
+    c.set(out, "side", side)?
+    if !(core.napi.js_type(c.env, start)? is .Undefined) {
+        if !gr_integer(c, start)? || core.napi.js_f64(c.env, start)? < 1.0 ||
+            core.napi.js_f64(c.env, start)? >= core.napi.js_f64(c.env, line)? { gr_fail(c, "startLine is invalid")? }
+        c.set(out, "startLine", start)?
+    }
+    c.set(out, "line", line)?
+    out
+}
+
+pub fn git_comment_id(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.arg(0)
+    if (!(core.napi.js_type(c.env, value)? is .Text) && !gr_integer(c, value)?) ||
+        !git_test_string(c, value, r"^[\w:=-]{1,200}$")? { gr_fail(c, "commentId is invalid")? }
+    c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [value])?
+}
+
+pub fn git_diff_line(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let old = 0.0
+    let next = 0.0
+    let before = core.napi.js_is(c.env, c.arg(1), "old")?
+    let hunk = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?,
+        [c.string(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")?])?
+    let number = core.napi.js_global(c.env, "Number")?
+    for row in c.text(c.arg(0))?.split("\n") {
+        if row.starts_with("@@") {
+            let match_row = c.method(hunk, "exec", [c.string(row)?])?
+            if git_present(c, match_row)? {
+                old = core.napi.js_f64(c.env, c.call(number, c.undefined(), [core.napi.js_at(c.env, match_row, 1)?])?)?
+                next = core.napi.js_f64(c.env, c.call(number, c.undefined(), [core.napi.js_at(c.env, match_row, 2)?])?)?
+            }
+            continue
+        }
+        if old == 0.0 && next == 0.0 { continue }
+        let left = row.starts_with("-") || row.starts_with(" ")
+        let right = row.starts_with("+") || row.starts_with(" ")
+        if !left && !right { continue }
+        let a = if left { c.number(old)? } else { c.null() }
+        let b = if right { c.number(next)? } else { c.null() }
+        if core.napi.js_same(c.env, c.arg(2), if before { a } else { b })? {
+            let pair = c.object()?
+            c.set(pair, "oldLine", a)?
+            c.set(pair, "newLine", b)?
+            return pair
+        }
+        if left { old += 1.0 }
+        if right { next += 1.0 }
+    }
+    c.null()
+}
+
+pub fn git_alias_field(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mode = c.text(c.arg(0))?
+    let raw = c.arg(1)
+    if mode == "host" { return c.boolean(git_test_string(c, raw, r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$")?) }
+    if mode == "login" { return c.boolean(git_test_string(c, raw, r"^[A-Za-z0-9_.-]+$")?) }
+    let pattern = match mode {
+        "scp" => r"^(?:[^@\s]+@)?([^:/\s]+):(?!/)(.+)$",
+        "user" => r"^([^@/:\s]+)@",
+        _ => r"(?:^|\n)[^\S\n]*hostname[^\S\n]+(\S+)",
+    }
+    let regex = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string(pattern)?, c.string("i")?])?
+    let fields = c.method(regex, "exec", [raw])?
+    if !git_present(c, fields)? { return c.null() }
+    let value = core.napi.js_at(c.env, fields, 1)?
+    if mode == "user" { value } else { c.method(value, "toLowerCase", [])? }
+}

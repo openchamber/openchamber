@@ -6,7 +6,7 @@ A page an agent shares with other people (`openchamber_render` with `share`) lea
 
 ## Invariants
 
-- The document needs nothing from the network. The viewer runs it in a `sandbox="allow-scripts allow-forms"` srcdoc frame under a policy that allows inline scripts and styles, `data:`/`blob:` images and fonts, and no connections, form submissions or navigation. Everything the page draws, the app's stylesheet included, is inside the script.
+- The document needs nothing from the network. The viewer runs it in a `sandbox="allow-scripts allow-forms"` srcdoc frame under a policy that allows inline scripts and styles, `data:`/`blob:` images and fonts, and no connections, form submissions or navigation. Everything the page draws, the app's stylesheet included, is inside the script. The build keeps only the script, so a stylesheet a bundled component imports for itself has to be inlined in `entry.tsx` too (`control-states.css`).
 - The page answers only through the viewer: `{ source: "openchamber-share-document", type: "submit", data, summary }` to its parent, settled by `{ source: "openchamber-share-viewer", type: "submit-result", ok, error }`. One answer is on its way at a time and none after one went through. The recipient's app (`components/chat/sharePages/received/`) plays the viewer too, and shows a page again after its answer: its `init` carries that `answer`, the `ui` page freezes on it and neither kind takes another. The relay's viewer never sends it. An `html` page gets the same protocol from the string script in `components/chat/sharePages/shareDocument.ts`; change both with the viewer.
 - The page wears OpenChamber's default light and dark themes, picked by the reader's system, never the author's own theme.
 - Text comes in the reader's language: the browser's first, then the one the viewer's `init` names. The page carries only the strings its components name (`messages.generated.ts`); after changing strings the bundled components show, run `bun run --cwd packages/ui share-document:generate` (`messages.test.ts` fails while the copy is stale).
@@ -18,7 +18,7 @@ A page an agent shares with other people (`openchamber_render` with `share`) lea
 - Block Markdown goes through the chat's parser with the app-only features off: raw HTML stays text and links open nowhere because the page cannot navigate.
 - Shared blocks reuse the chat's GFM configuration for tildes so paths stay literal and `~~text~~` still strikes.
 - `shims/i18n.ts` exports every name the bundled components import from `@/lib/i18n`; a name missing there fails the bundle.
-- Every config that builds the app for web, desktop and mobile emits the script: the web build (`packages/web/vite-share-document.ts`), which the desktop app serves and the Capacitor app copies. The dev server builds it on the first request and after a source change.
+- Every config that builds the app for web, desktop and mobile emits the script: the web build (`packages/ui/browser/vite-share-document.ts`), which the desktop app serves and the Capacitor app copies. The dev server builds it on the first request and after a source change.
 
 ## Decisions
 

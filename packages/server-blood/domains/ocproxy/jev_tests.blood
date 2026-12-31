@@ -1,0 +1,16 @@
+namespace ocproxy
+
+test "Jev uses the adapter model and only the routing question" {
+    let q = r#"{"state":{"history":[],"request":"a\n\"😀"},"questions":{"category":{"type":"choice"}},"model":"other","token":"ignored"}"#
+    assert jev_body(q, "local") == .Some(r#"{"state":{"history":[],"request":"a\n\"😀"},"questions":{"category":{"type":"choice"}},"model":"local"}"#)
+    assert jev_body(q, "").is_none()
+    assert jev_body("{}", "local").is_none()
+}
+
+test "Jev accepts an answer record and leaves its interpretation to routing" {
+    let reply = r#"{"answers":{"category":{"choice":"unknown","confidence":0.1}}}"#
+    assert jev_reply(reply) == .Some(reply.clone())
+    for bad in ["null", "{}", "{", r#"{"answers":[]}"#, r#"{"answers":{}}x"#] {
+        assert jev_reply(bad).is_none()
+    }
+}

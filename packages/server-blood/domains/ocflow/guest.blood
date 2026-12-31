@@ -1,0 +1,84 @@
+namespace ocflow
+
+// Project directly from the typed journal. Never include log, source,
+// question, prompt or result fragments from the owner's summary.
+priv fn guest_clip(s: str, max: u64) -> str {
+    let units: u64 = 0
+    let end: u64 = 0
+    for c in s.chars() {
+        units += if c > 65535 { 2 } else { 1 }
+        if units > max { break }
+        end += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    s[0..end].clone()
+}
+
+priv fn guest_phase(title: str, mut complete: bool) -> str {
+    let value = guest_clip(title,120)
+    if value != title { complete = false }
+    move value
+}
+
+priv fn guest_time(value: u64) -> str { if value == 0 { "null" } else { "$value" } }
+
+priv fn guest_row(r: Run, mut complete: bool) -> str {
+    let phases: Vec<str> = []
+    for phase in r.phases {
+        if phases.len() == 100 { complete = false; break }
+        phases.push(guest_phase(phase,mut complete))
+    }
+    let current = nullable(guest_phase(r.phase,mut complete))
+    let agents: Vec<str> = []
+    let total: u64 = 0
+    for item in r.items {
+        if item.ask { continue }
+        let index = total
+        total += 1
+        if index >= 100 { complete = false; continue }
+        let phase = nullable(guest_phase(item.phase,mut complete))
+        agents.push("{\"index\":$index,\"phase\":$phase,\"state\":${quoted(item.state)},\"sessionId\":${nullable(item.session)},\"startedAt\":${item.started},\"endedAt\":${guest_time(item.ended)}}")
+    }
+    let start = if r.attempt == 0 { "null" } else { "${r.started}" }
+    let end = if finished(r) { "${r.ended}" } else { "null" }
+    "{\"id\":${quoted(r.id)},\"sessionId\":${quoted(r.owner)},\"state\":${quoted(r.state)},\"attempt\":${r.attempt},\"createdAt\":${r.created},\"name\":${quoted(guest_clip(r.name,64))},\"description\":${quoted(guest_clip(r.description,500))},\"startedAt\":$start,\"endedAt\":$end,\"currentPhase\":$current,\"phases\":${std.json.encode(phases)},\"agentsTotal\":$total,\"agents\":${join(agents)}}"
+}
+
+priv struct GuestIndex { id: str, created: u64, index: u64 }
+
+pub struct GuestQuery { pub directory: str, pub session: str, pub run: str = "", pub offset: u64 = 0 }
+
+// Caller holds the profile lock. A missing journal is an empty history.
+pub fn guest_history(root: str, query: GuestQuery) -> Option<str> needs { std.sys.Fs } {
+    let directory = query.directory
+    let session = query.session
+    let run = query.run
+    if directory.is_empty() || session.is_empty() { return .None }
+    let dir = std.path.join(root,"workflow-runs-native")
+    let rows: Vec<GuestIndex> = []
+    if (std.sys.Fs.exists(dir) ?? return .None) {
+        let info = std.sys.Fs.lstat(dir) ?? return .None
+        if !(info.kind is .Dir) || !ocdirlock.private_at(dir,info,0o7777,0o700) { return .None }
+        for entry in (std.sys.Fs.list(dir) ?? return .None) {
+            if !entry.name.ends_with(".json") { continue }
+            let id = entry.name[0..entry.name.len()-5].clone()
+            let r = load(dir,id)?
+            if r.owner != session || r.directory != directory { continue }
+            if run != "" && run == id { return .Some("{\"allowed\":true}") }
+            rows.push(GuestIndex { id, created: r.created, index: rows.len() })
+        }
+    }
+    if run != "" { return .Some("") }
+    // Same newest-first order and tie break as list(), paged from the end.
+    rows.sort_by { a,b => if a.created == b.created { a.index.cmp(b.index) } else { b.created.cmp(a.created) } }
+    let total = rows.len()
+    let end = total - std.num.min(query.offset,total)
+    let start = end - std.num.min(end,100)
+    let complete = end - start == total
+    let page: Vec<str> = []
+    for i in start..end {
+        let r = load(dir,rows[i].id)?
+        if r.owner != session || r.directory != directory || r.created != rows[i].created { return .None }
+        page.push(guest_row(r,mut complete))
+    }
+    .Some("{\"kind\":\"workflow-runs\",\"sessionId\":${quoted(session)},\"state\":\"ready\",\"runsTotal\":$total,\"complete\":$complete,\"runs\":${join(page)}}")
+}

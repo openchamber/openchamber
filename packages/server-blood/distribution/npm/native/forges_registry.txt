@@ -1,0 +1,6 @@
+forges.registerExtension fgr_register call
+forges.detachExtension fgr_detach call
+forges.providerServices fgr_services call
+forges.confirmedProviders fgr_confirmed call
+forges.readTransport fgr_transport call
+forges.loadProvider fgr_load call

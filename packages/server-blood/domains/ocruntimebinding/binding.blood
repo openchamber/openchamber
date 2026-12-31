@@ -1,0 +1,46 @@
+namespace ocruntimebinding
+
+pub shareable extern service Wire {
+    fn attach(fd: i32, generation: [u8]) -> i32 = "ocrb_attach"
+    fn read(mut out: [u8]) -> u64 = "ocrb_read"
+}
+
+@derive(Eq)
+pub struct Membership {
+    pub instance: str,
+    pub generation: str,
+    pub epoch: u64,
+}
+
+pub fn attach(fd: i32, generation: str) -> bool needs { Wire } {
+    Wire.attach(fd, std.bytes.of_str(generation)) == 1
+}
+
+priv fn record() -> Option<Vec<str>> needs { Wire } {
+    let buf = std.bytes.Bytes.zeroed(1024)
+    let n = Wire.read(mut buf.slice_mut(0, 1024))
+    if n == 0 || n >= 1024 { return .None }
+    let line = std.text.from_utf8_slice(buf.slice_mut(0, n)) ?? return .None
+    let row = line.split("\t")
+    if row.len() != 6 || row[1].is_empty() || row[2].is_empty() || row[3].is_empty() { return .None }
+    .Some(row)
+}
+
+pub fn current() -> Option<oclivemembers.Binding> needs { Wire } {
+    let row = record()?
+    .Some(oclivemembers.Binding {
+        generation: row[0].clone(), machine: row[2].clone(), runtime: row[3].clone(), space: row[4].clone(),
+    })
+}
+
+pub fn matches(instance: str, generation: str) -> bool needs { Wire } {
+    let .Some(row) = record() else { return false }
+    row[0] == generation && row[1] == instance
+}
+
+pub fn membership() -> Option<Membership> needs { Wire } {
+    let row = record()?
+    let epoch = std.num.parse_u64(row[5]) ?? return .None
+    if epoch == 0 { return .None }
+    .Some(Membership { instance: row[1].clone(), generation: row[0].clone(), epoch })
+}

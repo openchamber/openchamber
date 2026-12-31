@@ -1,0 +1,178 @@
+namespace core
+
+priv fn sr_address(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !delta_string(c, value)? { return c.null() }
+    let url = core.napi.js_global(c.env, "URL")?
+    if !core.napi.js_truthy(c.env, c.method(url, "canParse", [value])?)? { return c.null() }
+    let parsed = core.napi.js_new(c.env, url, [value])?
+    let protocol = sr_text(c, parsed, "protocol")?
+    if protocol == "http:" || protocol == "https:" { return parsed }
+    c.null()
+}
+
+priv fn sr_host(c: Call, url: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let host = sr_text(c, url, "hostname")?
+    if host.starts_with("www.") { return host[4..host.len()].clone() }
+    host
+}
+
+priv fn sr_comparable(c: Call, address: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !delta_string(c, address)? { return "" }
+    let url = sr_address(c, c.method(address, "trim", [])?)?
+    if missing_value(c, url)? { return "" }
+    c.set(url, "hash", c.string("")?)?
+    let text = c.text(c.method(c.method(url, "toString", [])?, "toLowerCase", [])?)?
+    let end = text.len()
+    while end > 0 && text.byte(end - 1) == 47 { end -= 1 }
+    text[0..end].clone()
+}
+
+pub fn sr_link(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = c.arg(0)
+    let result = c.object()?
+    let url = sr_address(c, c.get(data, "url")?)?
+    if missing_value(c, url)? {
+        c.set(result, "error", c.string("link.url must be an absolute http(s) URL")?)?
+        return result
+    }
+    let host = sr_host(c, url)?
+    let thread = c.call(c.arg(2), c.undefined(), [c.string(host)?, c.get(url, "pathname")?])?
+    let parts = event_field(c, thread, "match")?
+    let github = sr_text(c, thread, "provider")? == "github"
+    let kind = if github { c.text(core.napi.js_at(c.env, parts, 3)?)? } else { "" }
+    let number = if github { c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [core.napi.js_at(c.env, parts, 4)?])? } else { c.undefined() }
+    let entry = c.object()?
+    c.set(result, "entry", entry)?
+    if github && host == "github.com" && kind != "discussions" {
+        let owner = c.text(core.napi.js_at(c.env, parts, 1)?)?
+        let repo = c.text(core.napi.js_at(c.env, parts, 2)?)?
+        let n = c.text(c.method(number, "toString", [])?)?
+        c.set(entry, "id", c.string("$owner/$repo#$n")?)?
+        c.set(entry, "number", number)?
+        c.set(entry, "title", c.get(data, "title")?)?
+        c.set(entry, "url", c.method(url, "toString", [])?)?
+        c.set(entry, "kind", c.string(if kind == "pull" { "pull" } else { "issue" })?)?
+        c.set(entry, "linkedAt", c.arg(1))?
+        return result
+    }
+    let tracker = if missing_value(c, c.arg(3))? { c.null() } else { c.call(c.arg(3), c.undefined(), [c.method(url, "toString", [])?])? }
+    if !missing_value(c, tracker)? {
+        let provider = sr_text(c, tracker, "provider")?
+        let id = c.text(c.method(c.get(tracker, "identifier")?, "toUpperCase", [])?)?
+        let site = sr_text(c, tracker, "instance")?
+        let suffix = if site.is_empty() { "" } else { "@$site" }
+        c.set(entry, "id", c.string("$provider:$id$suffix")?)?
+        c.set(entry, "kind", c.string(if provider == "linear" { "linear" } else { "tracker" })?)?
+        c.set(entry, "provider", c.string(provider)?)?
+        c.set(entry, "identifier", c.string(id)?)?
+    } else {
+        c.set(url, "hash", c.string("")?)?
+        let canonical = c.text(c.method(url, "toString", [])?)?
+        if !missing_value(c, parts)? {
+            let path = c.text(core.napi.js_at(c.env, parts, 0)?)?
+            if path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+            let origin = sr_text(c, url, "origin")?
+            canonical = "$origin$path"
+        }
+        let discussion = kind == "discussions"
+        let label = sr_text(c, data, "identifier")?
+        if label.is_empty() { label = if discussion { "#${c.text(c.method(number, "toString", [])?)?}" } else { host } }
+        c.set(entry, "id", c.string("link:$canonical")?)?
+        c.set(entry, "kind", c.string("external")?)?
+        c.set(entry, "thread", if discussion { c.string("issue")? } else { c.get(data, "kind")? })?
+        c.set(entry, "identifier", c.string(label)?)?
+    }
+    c.set(entry, "title", c.get(data, "title")?)?
+    c.set(entry, "url", c.method(url, "toString", [])?)?
+    c.set(entry, "linkedAt", c.arg(1))?
+    if sr_on(c, tracker, "instance")? { c.set(entry, "instance", c.get(tracker, "instance")?)? }
+    result
+}
+
+priv fn sr_same_link(c: Call, row: u64, id: u64, address: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let key = event_field(c, row, "id")?
+    if !delta_string(c, key)? { return false }
+    core.napi.js_same(c.env, key, id)? || (!address.is_empty() && sr_comparable(c, c.get(row, "url")?)? == address)
+}
+
+pub fn sr_patch(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let existing = event_field(c, event_field(c, c.arg(0), "openchamber")?, "linked_issues")?
+    let entry = c.arg(1)
+    let address = sr_comparable(c, c.get(entry, "url")?)?
+    let rows = folder_rows(c, existing)?
+    let found = false
+    for i in 0..rows.len() {
+        let row = rows[i]
+        if !sr_same_link(c, row, c.get(entry, "id")?, address)? { continue }
+        let next = folder_object(c, "assign", [c.object()?, row, entry])?
+        let stamp = c.get(row, "linkedAt")?
+        if !missing_value(c, stamp)? { c.set(next, "linkedAt", stamp)? }
+        let changed = false
+        for key in ["number", "identifier", "instance", "title", "url", "kind", "thread"] {
+            if !core.napi.js_same(c.env, c.get(row, key)?, c.get(next, key)?)? { changed = true }
+        }
+        if !changed { return c.null() }
+        rows[i] = c.call(c.arg(2), c.undefined(), [next])?
+        found = true
+        break
+    }
+    if !found { rows.push(entry) }
+    let patch = c.object()?
+    let root = c.object()?
+    c.set(root, "linked_issues", core.napi.js_list(c.env, rows)?)?
+    c.set(patch, "openchamber", root)?
+    patch
+}
+
+pub fn sr_matches(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let matches = Vec.new<u64>()
+    let address = sr_comparable(c, c.arg(1))?
+    let wanted = if delta_string(c, c.arg(2))? { c.text(c.method(c.arg(2), "toUpperCase", [])?)? } else { "" }
+    for row in folder_rows(c, c.arg(0))? {
+        if event_text(c, c.arg(1))? {
+            if sr_same_link(c, row, c.arg(3), address)? { matches.push(row) }
+            continue
+        }
+        let hit = false
+        for key in ["id", "identifier"] {
+            let value = c.get(row, key)?
+            if delta_string(c, value)? && c.text(c.method(value, "toUpperCase", [])?)? == wanted { hit = true }
+        }
+        let kind = sr_text(c, row, "kind")?
+        let n = c.get(row, "number")?
+        if !hit && (kind == "issue" || kind == "pull") && !missing_value(c, n)? && sr_host(c, sr_address(c, c.get(row, "url")?)?)? == "github.com" {
+            let number = c.text(c.method(n, "toString", [])?)?
+            hit = wanted == "#$number"
+        }
+        if hit { matches.push(row) }
+    }
+    core.napi.js_list(c.env, matches)?
+}
+
+pub fn sr_guest(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let guest = c.arg(0)
+    if missing_value(c, guest)? || core.napi.js_same(c.env, c.get(guest, "enabled")?, c.boolean(false))? || !core.napi.js_same(c.env, c.get(guest, "storageId")?, c.arg(1))? { return c.boolean(false) }
+    if !core.napi.js_truthy(c.env, c.call(c.arg(2), c.undefined(), [guest])?)? { return c.boolean(false) }
+    for cap in folder_rows(c, c.call(c.arg(3), c.undefined(), [guest])?)? {
+        if !core.napi.js_truthy(c.env, c.method(c.get(guest, "capabilityGrants")?, "includes", [cap])?)? { return c.boolean(false) }
+    }
+    c.boolean(true)
+}
+
+pub fn sr_archived_project(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let target = c.call(c.arg(5), c.undefined(), [c.arg(1)])?
+    let result = c.undefined()
+    for row in folder_rows(c, c.arg(2))? {
+        if !core.napi.js_truthy(c.env, c.method(c.get(row, "sessionIds")?, "includes", [c.arg(0)])?)? { continue }
+        let checkout = c.call(c.arg(5), c.undefined(), [c.get(row, "path")?])?
+        if !core.napi.js_truthy(c.env, c.call(c.arg(6), c.undefined(), [checkout, target])?)? { continue }
+        let relative = c.method(target, "slice", [c.get(checkout, "length")?])?
+        while c.text(relative)?.starts_with("/") { relative = c.method(relative, "slice", [c.number(1.0)?])? }
+        let root = c.call(c.arg(5), c.undefined(), [c.arg(3)])?
+        let found = c.call(c.arg(7), c.undefined(), [root, relative, c.arg(4)])?
+        if core.napi.js_type(c.env, result)? != .Undefined && !core.napi.js_same(c.env, result, found)? { return c.null() }
+        result = found
+    }
+    if missing_value(c, result)? { return c.null() }
+    result
+}

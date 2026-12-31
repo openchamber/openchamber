@@ -1,0 +1,209 @@
+namespace core
+
+pub fn Call.cfg_one(c: Call, key: str, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, key, value)?
+    out
+}
+
+pub fn Call.cfg_reply(c: Call, status: u64, body: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let res = c.arg(3)
+    if status != 200 { res = c.method(res, "status", [c.number(status.to_f64())?])? }
+    let result = c.method(res, "json", [body])?
+    if c.cfg_has(c.get(c.arg(0), "entityRoute")?)? && (status == 200 || status == 500) { return c.undefined() }
+    result
+}
+
+pub fn Call.cfg_fail(c: Call, status: u64, message: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.cfg_reply(status, c.cfg_one("error", c.string(message)?)?)?
+}
+
+priv fn config_safe(c: Call, name: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = c.text(name)?
+    if text.contains("\\") || text.contains("\0") || c.cfg_has(c.cfg("isAbsolute", [name])?)? { return false }
+    for segment in text.split("/") { if segment == "" || segment == "." || segment == ".." { return false } }
+    !text.is_empty()
+}
+
+priv fn config_route_failure(c: Call, action: str, name: u64, error: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let diagnostic = match action {
+        "getAgentSources" => "Failed to get agent sources:",
+        "getCommandSources" => "Failed to get command sources:",
+        "getAgentConfig" => "Failed to get agent config:",
+        "getCommandConfig" => "Failed to get command config:",
+        "batch" => "Failed to get command configs:",
+        "listDisabledAgents" => "Failed to list disabled agents:",
+        "getAgentPermissions" => "Failed to get agent permissions:",
+        "createAgent" => "Failed to create agent:",
+        "createCommand" => "Failed to create command:",
+        "deleteAgent" => "Failed to delete agent:",
+        "deleteCommand" => "Failed to delete command:",
+        "updateAgent" => "[Server] Failed to update agent:",
+        "updateCommand" => "[Server] Failed to update command:",
+        _ => {
+            let method = if action.starts_with("create") || action == "expandSnippets" { "POST" } else if action.starts_with("update") { "PATCH" } else if action.starts_with("delete") { "DELETE" } else { "GET" }
+            let group = if action.contains("Mcp") { "mcp" } else { "snippets" }
+            let suffix = if action.starts_with("list") { "" } else if action == "expandSnippets" { "/expand" } else { "/:name" }
+            "[API:$method /api/config/$group$suffix] Failed:"
+        },
+    }
+    let _ = c.method(core.napi.js_global(c.env, "console")?, "error", [c.string(diagnostic)?])?
+    let message = c.cfg_opt(error, "message")?
+    let status: u64 = 500
+    let fallback = match action {
+        "listDisabledAgents" => return c.cfg_fail(500, "Failed to list disabled agents")?,
+        "getAgentSources" => return c.cfg_fail(500, "Failed to get agent configuration metadata")?,
+        "getCommandSources" => return c.cfg_fail(500, "Failed to get command configuration metadata")?,
+        "getAgentConfig" => return c.cfg_fail(500, "Failed to get agent configuration")?,
+        "getCommandConfig" => return c.cfg_fail(500, "Failed to get command configuration")?,
+        "getAgentPermissions" => return c.cfg_fail(500, "Failed to get agent permissions")?,
+        "batch" => return c.cfg_fail(500, "Failed to get command configurations")?,
+        "getMcpConfig" => "get MCP config",
+        "listMcpConfigs" => "list MCP configs",
+        "listSnippets" => "list snippets",
+        "expandSnippets" => "expand snippets",
+        _ => {
+            let verb = if action.starts_with("create") { "create" } else if action.starts_with("update") { "update" } else if action.starts_with("delete") { "delete" } else { "get" }
+            let kind = if action.ends_with("Agent") { "agent" } else if action.ends_with("Command") { "command" } else if action.ends_with("Snippet") { "snippet" } else { "MCP server" }
+            if kind == "snippet" {
+                if (verb == "update" || verb == "delete") && c.cfg_has(c.cfg("includes", [error, c.string("not found")?])?)? { status = 404 }
+                else if (verb == "create" || verb == "update") && c.cfg_has(c.cfg("includes", [error, c.string("already exists")?])?)? { status = 409 }
+                else if c.cfg_has(c.cfg("includes", [error, c.string("Snippet name")?])?)? || ((verb == "create" || verb == "update") && c.cfg_has(c.cfg("includes", [error, c.string("Project directory")?])?)?) { status = 400 }
+            }
+            if action == "updateMcpConfig" && c.cfg_eq(message, "MCP server \"${c.text(name)?}\" not found")? { status = 404 }
+            "$verb $kind"
+        },
+    }
+    if c.cfg_has(message)? { return c.cfg_reply(status, c.cfg_one("error", message)?)? }
+    c.cfg_fail(500, "Failed to $fallback")?
+}
+
+priv fn config_batch(c: Call, req: u64, dir: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let names = c.cfg_rows(c.cfg("names", [c.get(c.get(req, "query")?, "name")?])?)?
+    if names.len() > 500 { return c.cfg_fail(400, "Too many commands")? }
+    for name in names { if !config_safe(c, name)? { return c.cfg_fail(400, "Invalid name")? } }
+    let commands = Vec.new<u64>()
+    for name in names {
+        let entry = c.call(c.get(c.arg(4), "getCommandConfig")?, c.undefined(), [name, dir]) catch { core.napi.Thrown { .. } => {
+            let error = core.napi.js_catch(c.env)
+            let _ = c.method(core.napi.js_global(c.env, "console")?, "warn", [c.string("Failed to get command config:")?, name, error])?
+            continue
+        } }
+        let row = c.cfg_one("name", name)?
+        c.set(row, "entry", entry)?
+        commands.push(row)
+    }
+    c.cfg_reply(200, c.cfg_one("commands", core.napi.js_list(c.env, commands)?)?)?
+}
+
+pub fn config_route(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let action = c.text(c.arg(1))?
+    let req = c.arg(2)
+    let name = c.cfg_opt(c.get(req, "params")?, "name")?
+    if action == "validate" {
+        if !config_safe(c, name)? { return c.cfg_fail(400, "Invalid name")? }
+        return c.call(c.arg(4), c.undefined(), [])?
+    }
+    if action == "error" { return config_route_failure(c, c.text(c.arg(4))?, name, c.arg(5))? }
+    let error = c.get(c.arg(5), "error")?
+    if c.cfg_has(error)? { return c.cfg_reply(400, c.cfg_one("error", error)?)? }
+    let dir = c.get(c.arg(5), "directory")?
+    if action == "batch" { return config_batch(c, req, dir)? }
+    let body = c.arg(8)
+    let run = c.get(c.arg(4), action)?
+    let receiver = c.undefined()
+    let out = c.object()?
+    if action == "listDisabledAgents" { return c.cfg_reply(200, c.cfg_one("agents", c.call(run, receiver, [dir])?)?)? }
+    if action == "listSnippets" { return c.cfg_reply(200, c.call(run, receiver, [dir])?)? }
+    if action == "expandSnippets" {
+        let content = c.cfg_opt(body, "content")?
+        let text = c.cfg_opt(body, "text")?
+        if core.napi.js_type(c.env, content)? != .Undefined {
+            run = c.get(c.arg(4), "previewSnippet")?
+            text = c.cfg("String", [content])?
+        } else if core.napi.js_type(c.env, text)? == .Null || core.napi.js_type(c.env, text)? == .Undefined { text = c.string("")? }
+        return c.cfg_reply(200, c.cfg_one("text", c.call(run, receiver, [text, dir])?)?)?
+    }
+    if action == "listMcpConfigs" || action == "getMcpConfig" {
+        let list = action == "listMcpConfigs"
+        let data = if list { c.call(run, receiver, [dir])? } else { c.call(run, receiver, [name, dir])? }
+        if !list && !c.cfg_has(data)? { return c.cfg_fail(404, "MCP server \"${c.text(name)?}\" not found")? }
+        if c.cfg_has(c.cfg("isHubRequest", [req])?)? || c.text(c.get(req, "path")?)?.contains("/machine-mcp") {
+            data = if list { c.method(data, "map", [c.get(c.arg(0), "publicMachineMcp")?])? } else { c.cfg("publicMachineMcp", [data])? }
+        }
+        return c.cfg_reply(200, data)?
+    }
+    if action.starts_with("get") {
+        let info = c.call(run, receiver, [name, dir])?
+        if action == "getSnippet" && !c.cfg_has(info)? { return c.cfg_fail(404, "Snippet \"${c.text(name)?}\" not found")? }
+        if !action.ends_with("Sources") { return c.cfg_reply(200, info)? }
+        let md = c.get(info, "md")?
+        let json = c.get(info, "json")?
+        let primary = if c.cfg_has(c.get(md, "exists")?)? { md } else { json }
+        let builtin = !c.cfg_has(c.get(primary, "exists")?)?
+        c.set(out, "name", name)?
+        c.set(out, "sources", info)?
+        c.set(out, "scope", if builtin { c.null() } else { c.get(primary, "scope")? })?
+        c.set(out, "isBuiltIn", c.boolean(builtin))?
+        return c.cfg_reply(200, out)?
+    }
+    let create = action.starts_with("create")
+    let delete = action.starts_with("delete")
+    let scope = c.cfg_opt(if create && !action.ends_with("Snippet") { c.arg(7) } else { body }, "scope")?
+    if action.ends_with("Snippet") {
+        c.set(out, "success", c.boolean(true))?
+        if delete { let _ = c.call(run, receiver, [name, dir])? }
+        else {
+            if !c.cfg_has(body)? { body = c.object()? }
+            if !c.cfg_has(scope)? { scope = c.string("global")? }
+            c.set(out, "snippet", if create { c.call(run, receiver, [name, body, dir, scope])? } else { c.call(run, receiver, [name, body, dir])? })?
+        }
+        return c.cfg_reply(200, out)?
+    }
+    let agent = action.ends_with("Agent")
+    let mcp = action.ends_with("McpConfig")
+    let verb = if create { "create" } else if delete { "delete" } else { "update" }
+    if (create || (delete && !mcp)) && c.cfg_eq(scope, "project")? && !c.cfg_has(dir)? {
+        let kind = if agent { "agent" } else if mcp { "MCP server" } else { "command" }
+        return c.cfg_fail(400, "Select a checkout to $verb a project $kind.")?
+    }
+    if mcp {
+        let method = if create { "POST" } else if delete { "DELETE" } else { "PATCH" }
+        let operation = if create { "Creating" } else if delete { "Deleting" } else { "Updating" }
+        c.cfg_log("[API:$method /api/config/mcp] $operation MCP server: ${c.text(name)?}")?
+    } else if !delete {
+        let console = core.napi.js_global(c.env, "console")?
+        let kind = if agent { "agent" } else { "command" }
+        // Request bodies can contain prompts and private headers.
+        if create {
+            let _ = c.method(console, "log", [c.string("[Server] Creating $kind:")?, name])?
+            c.cfg_log("[Server] Config received: [redacted]")?
+            let _ = c.method(console, "log", [c.string("[Server] Scope:")?, scope, c.string("Working directory:")?, dir])?
+        } else {
+            c.cfg_log("[Server] Updating $kind: ${c.text(name)?}")?
+            c.cfg_log("[Server] Updates: [redacted]")?
+            let _ = c.method(console, "log", [c.string("[Server] Working directory:")?, dir])?
+        }
+    }
+    if !c.cfg_eq(scope, "project")? && !c.cfg_eq(scope, "user")? { scope = c.undefined() }
+    let details = if create { c.call(run, receiver, [name, c.get(c.arg(7), "config")?, dir, scope])? }
+    else if delete {
+        let result = if agent { c.call(run, receiver, [name, dir, scope])? } else { c.call(run, receiver, [name, dir])? }
+        if mcp { result } else { c.undefined() }
+    } else if agent {
+        if core.napi.js_type(c.env, body)? == .Undefined { body = c.null() }
+        let updated = c.call(run, receiver, [name, body, dir, c.arg(6)])?
+        if c.cfg_has(c.method(core.napi.js_global(c.env, "Reflect")?, "has", [updated, c.string("conflict")?])?)? { return c.cfg_reply(409, updated)? }
+        updated
+    } else {
+        if mcp && c.cfg_has(c.cfg("isHubRequest", [req])?)? {
+            let existing = c.call(c.get(c.arg(4), "getMcpConfig")?, receiver, [name, dir])?
+            if c.cfg_has(existing)? && c.cfg_has(body)? { body = c.cfg("machineMcpUpdate", [existing, body])? }
+        }
+        c.call(run, receiver, [name, body, dir])?
+    }
+    let label = if agent { "Agent" } else { "Command" }
+    if !mcp && !create && !delete { c.cfg_log("[Server] $label ${c.text(name)?} updated successfully")? }
+    let message = if mcp { "MCP server \"${c.text(name)?}\" ${verb}d." } else { "$label ${c.text(name)?} ${verb}d successfully." }
+    c.cfg_reply(200, c.cfg("buildAppliedResponse", [c.string(message)?, details])?)?
+}

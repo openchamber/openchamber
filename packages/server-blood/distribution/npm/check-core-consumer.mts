@@ -1,0 +1,23 @@
+import { createAgentToolRuntime, type AgentToolDependencies } from '@openchamber/web/server/lib/agent-tool/runtime.js';
+import { CONTROL_TOOL_DESCRIPTION } from '@openchamber/web/server/lib/agent-tool/action-schema.js';
+import { INTERIM_NOTE_ENTRY } from '@openchamber/web/server/lib/agent-tool/gated-tools.js';
+import { INTERIM_NOTE_HOOK } from '@openchamber/web/server/lib/agent-tool/interim-note.js';
+import { createSessionIndexRuntime } from '@openchamber/web/server/lib/session-index/runtime.js';
+import { readLead } from '@openchamber/web/server/lib/session-lead/metadata.js';
+import { isLeadSession, LEAD_POLICY_HOOK } from '@openchamber/web/server/lib/session-lead/lead-policy.js';
+import { createMemoryDreaming, dreamRequest } from '@openchamber/web/server/lib/agent-memory/dreaming.js';
+import { linkedWorktreeOf } from '@openchamber/web/server/lib/openchamber-sessions/work-naming.js';
+import { createStartDirectoryResolver } from '@openchamber/web/server/lib/openchamber-sessions/worktree-start-directory.js';
+import { createWorktreeBootstrapWaiter } from '@openchamber/web/server/lib/openchamber-sessions/worktree-bootstrap-wait.js';
+import { worktreeFields } from '@openchamber/web/server/lib/openchamber-sessions/worktree-input.js';
+import { canonicalizeCreateBodyDirectory } from '@openchamber/web/server/lib/opencode/directory-canonicalization.js';
+declare const dependencies: AgentToolDependencies;
+declare const runtime: ReturnType<typeof createSessionIndexRuntime>;
+const plugin: Promise<string> = createAgentToolRuntime(dependencies).materializePlugin({ includeControl: true });
+const scripts: string[] = [CONTROL_TOOL_DESCRIPTION, INTERIM_NOTE_ENTRY, INTERIM_NOTE_HOOK, LEAD_POLICY_HOOK];
+runtime.sessionHooks((id, at) => { if (at === null) runtime.noteArchiveChange(id); }).indexCreated({ id: 'one' });
+const child: boolean = isLeadSession({ parentID: 'parent' });
+const mark: ReturnType<typeof readLead> = readLead(null, 'parent');
+const linked: string | null = linkedWorktreeOf('/a', [{ path: '/a' }]);
+export { child, mark, linked, plugin, scripts, createMemoryDreaming, dreamRequest, createStartDirectoryResolver,
+  createWorktreeBootstrapWaiter, worktreeFields, canonicalizeCreateBodyDirectory };

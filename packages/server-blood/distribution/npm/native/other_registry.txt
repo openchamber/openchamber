@@ -1,0 +1,2 @@
+registry.payload registry_payload call
+registry.reuse registry_reuse call

@@ -1,0 +1,30 @@
+namespace server
+
+// Keep this independent of the writer: a session lookup can still be in
+// flight when the supervisor revokes the generation. The reactor rejects
+// fresh requests until the last admitted worker has returned.
+@derive(Copy)
+priv struct HostAdmission {
+    closed: bool = false,
+    active: u64 = 0,
+}
+
+priv fn host_enter(mut gate: HostAdmission) -> bool {
+    if gate.closed { return false }
+    gate.active += 1
+    true
+}
+
+priv fn host_leave(mut gate: HostAdmission) {
+    gate.active -= 1
+}
+
+priv fn host_stopping(gate: HostAdmission) -> Option<http.TickAction> {
+    if !gate.closed { return .None }
+    if gate.active == 0 { return .Some(.Stop) }
+    .Some(.Continue)
+}
+
+priv fn background_route(id: u32) -> bool {
+    (id >= 310 && id <= 313) || (id >= 405 && id <= 415)
+}

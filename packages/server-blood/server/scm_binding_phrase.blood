@@ -1,0 +1,48 @@
+namespace server
+
+// Keep the secret in the same inactive OpenCode integration as account sync.
+// The Git inventory only carries its opaque credential ID.
+priv fn sb_phrase_request(config: Access, suffix: str, body: Option<str>) -> Option<std.json.Value> needs { http.Client } {
+    if config.upstream == 0 || config.upstream_auth.is_empty() { return .None }
+    let request = signed_request(config,"/api/credential$suffix",body,!suffix.is_empty())?
+    let response = opencode_execute(request.with_max_response_bytes(16777216)) ?? return .None
+    if response.status < 200 || response.status >= 300 { return .None }
+    if !suffix.is_empty() { return .Some(.Null) }
+    let doc = std.json.Value.parse_bytes(response.body) ?? return .None
+    try doc.get("data")
+}
+
+priv fn sb_phrase_value(row: std.json.Value, id: str) -> Option<str> {
+    if field_text(row,"id") != id || field_text(row,"integrationID") != "openchamber-git-ssh" { return .None }
+    let value = row.get("value") ?? return .None
+    let phrase = field_text(value,"key")
+    if field_text(value,"type") != "key" || phrase.is_empty() || phrase.len() > 4096 ||
+        phrase.contains("\0") || phrase.contains("\r") || phrase.contains("\n") { return .None }
+    .Some(phrase)
+}
+
+priv fn sb_phrase_read(config: Access, id: str) -> Option<str> needs { http.Client } {
+    if !id.starts_with("cred_") || !safe_id(id) { return .None }
+    let rows = sb_phrase_request(config,"",.None)?
+    if !rows.is_array() { return .None }
+    let result: Option<str> = .None
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return .None
+        if field_text(row,"id") != id { continue }
+        if result.is_some() { return .None }
+        result = .Some(sb_phrase_value(row,id)?)
+    }
+    result
+}
+
+priv fn sb_phrase_save(config: Access, id: str, phrase: str) -> bool needs { http.Client } {
+    let body = "{\"id\":\"$id\",\"integrationID\":\"openchamber-git-ssh\",\"label\":\"Git SSH key\",\"value\":{\"type\":\"key\",\"key\":${std.json.encode(phrase)}},\"activate\":false}"
+    let row = sb_phrase_request(config,"",.Some(body)) ?? return false
+    sb_phrase_value(row,id) == .Some(phrase.clone()) && (row.get("active") ?? .Null) == .Bool(false)
+}
+
+priv fn sb_phrase_rollback(config: Access, id: str, phrase: str) needs { http.Client } {
+    if sb_phrase_read(config,id) == .Some(phrase.clone()) {
+        let _ = sb_phrase_request(config,"/$id",.None)
+    }
+}

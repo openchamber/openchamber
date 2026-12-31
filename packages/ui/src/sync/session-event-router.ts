@@ -19,7 +19,7 @@ import { noteLiveSessionCosts } from "./session-cost-alerts"
 import { readDirectorySession, withDirectorySessions } from "./session-cost-tree"
 import { getSyncSessionSlices } from "./sync-refs"
 import type { SessionTree } from "@/components/chat/work-status/subagentCost"
-import type { GlobalSessionStructure } from "@/stores/globalSessionStructure"
+import { viewedChildIdsOf, type GlobalSessionStructure } from "@/stores/globalSessionStructure"
 
 type DeferredGlobalSessionUpdate = {
   runtimeKey: string
@@ -56,7 +56,7 @@ export const readGlobalSessionTree = (
     const session = state.entityById.get(sessionId)
     return session && withDeferredGlobalUpdate(session, deferred.get(sessionId))
   },
-  childIdsOf: (sessionId) => state.structure.activeChildrenByParentId.get(sessionId),
+  childIdsOf: (sessionId) => viewedChildIdsOf(state, sessionId),
 })
 
 export const readSessionCostTree = (

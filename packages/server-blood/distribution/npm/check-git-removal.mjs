@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { lstat, mkdtemp, readFile, readlink, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+const home = await mkdtemp(join(tmpdir(), 'git-removal-'));
+try {
+  const cwd = join(home, 'repo');
+  const directory = join(home, 'topic');
+  Object.assign(process.env, { HOME: home, XDG_DATA_HOME: home, GIT_CONFIG_NOSYSTEM: '1', SSH_AUTH_SOCK: join(home, 'socket') });
+  const api = await import(pathToFileURL(resolve(process.argv[2], 'build/server/lib/git/index.js')));
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  execFileSync('git', ['init', '-q', '-b', 'main', cwd]);
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'one', '--allow-empty');
+  git('worktree', 'add', '-qb', 'topic', directory);
+  const command = { directory, teardownCommand: 'printf check > proof' };
+  await assert.rejects(api.teardownWorktree(cwd, { directory: cwd }), /primary workspace/);
+  await api.teardownWorktree(cwd, { ...command, isContributorCheckout: async () => true });
+  await assert.rejects(lstat(join(directory, 'proof')), { code: 'ENOENT' });
+  await assert.rejects(api.removeWorktree(cwd, { directory, teardownCommand: 'echo trouble >&2; exit 1' }),
+    { code: 'WORKTREE_TEARDOWN_FAILED', message: /trouble/ });
+  await api.teardownWorktree(cwd, command);
+  assert.equal(await readFile(join(directory, 'proof'), 'utf8'), 'check');
+  const marker = join(directory, '.git');
+  const metadata = git('-C', directory, 'rev-parse', '--absolute-git-dir');
+  await unlink(marker);
+  await symlink(metadata, marker, 'dir');
+  await assert.rejects(api.removeWorktree(cwd, { directory, keepUncommittedChanges: true }));
+  assert.equal(await readlink(marker), metadata);
+  const events = [];
+  const stop = api.subscribeWorktreeTopologyChanges(event => events.push(event.directories));
+  const entered = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  const removing = api.removeWorktree(cwd, { directory, deleteLocalBranch: true, disposeInstance: async () => {
+    entered.resolve();
+    await resume.promise;
+  } });
+  await Promise.race([entered.promise, removing]);
+  let done = false;
+  const waiting = api.waitForWorktreeRemoval(join(directory, 'missing')).then(() => { done = true; });
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(done, false);
+  resume.resolve();
+  assert.equal(await removing, true);
+  await waiting;
+  stop();
+  assert.deepEqual(events, [[cwd]]);
+  assert.equal(git('branch', '--list', 'topic'), '');
+  await assert.rejects(lstat(directory), { code: 'ENOENT' });
+  const external = join(home, 'external');
+  await writeFile(external, 'preserve');
+  await api.removeWorktree(cwd, { directory: external });
+  assert.equal(await readFile(external, 'utf8'), 'preserve');
+  console.log(JSON.stringify({ events: events.length, done }));
+} finally { await rm(home, { recursive: true, force: true }); }

@@ -1,0 +1,4 @@
+@opencode/pty-darwin-arm64 0.6.1 bin/opencode-pty QgkpZ6vWt7fEbcNKJggfwIuYUoyTFPUm++rRJFhkOTvY8FehGyP5SDRcCUmfjfmUaX8Ap1nSl/tLYyvi8F1vHA==
+@parcel/watcher-darwin-arm64 2.6.0 watcher.node Y3QV0gl7Q1zbfueunkWIERICbEojQFCgpyG7YqOGNFLsckXyI1xu9mAIUpKY9QBYzBtSkN8dBPwd3yiAO9ovMw==
+sherpa-onnx-darwin-arm64 2.0.4 libsherpa-onnx-c-api.dylib s4NckU2HXB+cdWVELMnSGcTEzPUXB4lHGipESIuCWnUdsLWE68YmGuxczykgaWqci5uHFp2Szd19YRcjsSAv4Q==
+sherpa-onnx-darwin-x64 2.0.4 libsherpa-onnx-c-api.dylib 5xy7EAeHETMxumpvH9XVNCu6ObK9SuSdqgYUoU73Ov3POAh7VM0axUGjPrfenRrdfkoomcs2jaTg48NvHama1Q==

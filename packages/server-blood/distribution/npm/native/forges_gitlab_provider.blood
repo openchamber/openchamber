@@ -1,0 +1,233 @@
+namespace core
+
+pub fn glp_routes(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let routes = c.object()?
+    for key in ["/pr/create", "/pr/update", "/pr/merge", "/pr/ready", "/pr/draft", "/pr/comment", "/pr/thread/start",
+        "/pr/thread/reply", "/pr/thread/resolve", "/issues/comment", "/issues/update", "/pr/comment/update",
+        "/pr/comment/delete", "/issues/comment/update", "/issues/comment/delete", "/pr/review"] {
+        fgs_route(c, routes, key)?
+    }
+    for key in fg_keys(c, c.arg(0))? { c.set(routes, key, c.get(c.get(c.arg(0), key)?, "kind")?)? }
+    for key in ["/pr/state", "/issues/state", "/pr/labels", "/issues/labels", "/pr/reviewers", "/issues/assignees"] {
+        fgs_route(c, routes, key)?
+    }
+    routes
+}
+
+priv fn glp_body(c: Call, value: u64, required: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !required && fgx_absent(c, value)? { return value }
+    let limit = c.get(c.get(c.arg(0), "limits")?, "commentMaxLength")?
+    if forge_text(c, value)?.trim().is_empty() || fgs_length(c, value)? > core.napi.js_f64(c.env, limit)? {
+        fgs_invalid(c, "body is required and must fit a GitLab note")?
+    }
+    value
+}
+
+pub fn glp_comment(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    glp_body(c, c.arg(1), core.napi.js_truthy(c.env, c.arg(2))?)?
+}
+
+pub fn glp_normalize(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let args = c.arg(1)
+    let route = forge_word(c, args, "route")?
+    if !core.napi.js_own(c.env, c.arg(2), route)? { fgs_invalid(c, "Source control mutation is unsupported")? }
+    let input = c.get(args, "input")?
+    let context = c.get(args, "context")?
+    if core.napi.js_own(c.env, c.arg(3), route)? { return c.method(c.get(c.arg(3), route)?, "normalize", [input, context])? }
+    let target = c.get(context, "target")?
+    let number = core.napi.js_truthy(c.env, c.get(target, "number")?)?
+    if route == "/pr/create" { return fgs_title(c, route, input, context, number)? }
+    if route.ends_with("/update") && !route.contains("/comment/") { return fgs_title(c, "/pr/update", input, context, number)? }
+    let out = c.object()?
+    if route == "/pr/review" {
+        let verdict = forge_word(c, input, "verdict")?
+        if !number || !core.napi.js_truthy(c.env, c.get(target, "headSha")?)? ||
+            (verdict != "comment" && verdict != "approve" && verdict != "request-changes") {
+            fgs_invalid(c, "target number, head SHA and review verdict are required")?
+        }
+        let body = glp_body(c, c.get(input, "body")?, false)?
+        c.set(out, "verdict", c.string(verdict)?)?
+        c.set(out, "body", body)?
+        let digest = fg_copy(c, out)?
+        if !git_present(c, body)? { c.set(digest, "body", c.null())? }
+        c.set(out, "digest", digest)?
+        return out
+    }
+    if route == "/pr/merge" || route.ends_with("/labels") || route.ends_with("/reviewers") { return fgs_prepare(c)? }
+    if route.ends_with("/state") {
+        let state = forge_word(c, input, "state")?
+        if !number || (state != "open" && state != "closed") { fgs_invalid(c, "target number and state are required")? }
+        c.set(out, "state", c.string(state)?)?
+    } else {
+        if route == "/pr/thread/resolve" && (!number || !(core.napi.js_type(c.env, c.get(input, "resolved")?)? is .Bool)) {
+            fgs_invalid(c, "target number and resolved are required")?
+        }
+        if !number { fgs_invalid(c, "target number is required")? }
+        if route == "/issues/assignees" {
+            let names = fgs_names(c, input, "assignees")?
+            let rule = c.get(c.get(c.arg(0), "limits")?, "reviewerId")?
+            for id in fg_items(c, c.get(names, "names")?)? {
+                if !core.napi.js_is_true(c.env, c.method(rule, "test", [id])?)? { fgs_invalid(c, "assignees are invalid")? }
+            }
+            return names
+        }
+        if route.contains("/comment/") {
+            let id = c.get(input, "commentId")?
+            if fgm_safe(c, id, 1.0)? { id = c.string(fg_string(c, id)?)? }
+            if !fgx_string(c, id)? || !git_present(c, forge_match(c, id, "^[1-9][0-9]{0,19}$")?)? { fgs_invalid(c, "commentId is invalid")? }
+            c.set(out, "commentId", id)?
+        }
+        if route == "/pr/thread/resolve" || route == "/pr/thread/reply" {
+            let id = c.get(input, "threadId")?
+            if !fgx_string(c, id)? || !git_present(c, forge_match(c, id, "^[A-Za-z0-9_-]{1,100}$")?)? { fgs_invalid(c, "threadId is invalid")? }
+            c.set(out, "threadId", id)?
+        }
+        if route == "/pr/thread/resolve" { c.set(out, "resolved", c.get(input, "resolved")?)? }
+        else if route != "/pr/draft" && route != "/pr/ready" && !route.ends_with("/delete") {
+            c.set(out, "body", glp_body(c, c.get(input, "body")?, true)?)?
+        }
+    }
+    c.set(out, "digest", fg_copy(c, out)?)?
+    out
+}
+
+priv fn glp_reconcile(c: Call, service: u64, route: str, kind: u64, resolved: u64, input: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let provider = c.get(resolved, "providerTarget")?
+    match route {
+        "/pr/create" => c.method(service, "reconcileCreateMutation", [provider, c.get(resolved, "target")?])?,
+        "/pr/draft" | "/pr/ready" | "/pr/merge" | "/pr/update" => c.method(service, "reconcileChangeRequestMutation", [provider, kind])?,
+        "/pr/thread/resolve" => c.method(service, "reconcileThreadResolve", [provider, c.get(input, "threadId")?, c.get(input, "resolved")?])?,
+        "/issues/update" => c.method(service, "reconcileIssueUpdate", [provider, input])?,
+        "/pr/state" | "/issues/state" => c.method(service, "reconcileStateMutation", [provider, kind, c.get(input, "state")?])?,
+        "/pr/labels" | "/issues/labels" | "/pr/reviewers" => c.method(service, "reconcileSetMutation", [provider, kind, c.get(input, "names")?])?,
+        "/issues/assignees" => c.method(service, "reconcileIssueAssignees", [provider, c.get(input, "names")?])?,
+        _ => {
+            if route.contains("/comment/") && !route.contains("/review/") {
+                let action = if route.starts_with("/pr/") { "reconcileChangeRequestComment" } else { "reconcileIssueComment" }
+                let op = if route.ends_with("/delete") { "delete" } else { "update" }
+                return c.method(service, action, [provider, c.string(op)?, input])?
+            }
+            let unknown = c.object()?
+            c.set(unknown, "state", c.string("outcome-unknown")?)?
+            unknown
+        },
+    }
+}
+
+pub fn glp_dispatch(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let step = c.arg(0)
+    let route = forge_word(c, step, "route")?
+    let mode = c.text(c.arg(1))?
+    if !core.napi.js_own(c.env, c.arg(2), route)? { fgs_invalid(c, "Source control mutation is unsupported")? }
+    let service = c.call(c.arg(4), c.undefined(), [c.get(step, "session")?])?
+    let kind = c.get(c.arg(2), route)?
+    let input = c.get(step, "input")?
+    let resolved = c.get(step, "resolved")?
+    if core.napi.js_own(c.env, c.arg(3), route)? && !route.starts_with("/pr/review/comment") {
+        let entry = c.get(c.arg(3), route)?
+        if mode == "perform" { return c.method(entry, mode, [service, input, resolved])? }
+        return c.method(entry, mode, [service, resolved, input])?
+    }
+    if mode == "reconcile" { return glp_reconcile(c, service, route, kind, resolved, input)? }
+    let target = c.get(resolved, "target")?
+    let args = fg_pick(c, resolved, ["providerTarget"])?
+    let action = match route {
+        "/pr/create" => "createChangeRequest", "/pr/update" => "updateChangeRequest", "/pr/merge" => "mergeChangeRequest",
+        "/pr/ready" => "readyChangeRequest", "/pr/draft" => "draftChangeRequest", "/pr/comment" => "commentChangeRequest",
+        "/pr/thread/start" => "startThread", "/pr/thread/reply" => "replyToThread", "/pr/thread/resolve" => "resolveThread",
+        "/issues/comment" => "commentIssue", "/issues/update" => "updateIssue", "/pr/comment/update" => "updateChangeRequestComment",
+        "/pr/comment/delete" => "deleteChangeRequestComment", "/issues/comment/update" => "updateIssueComment",
+        "/issues/comment/delete" => "deleteIssueComment", "/pr/review" => "reviewChangeRequest",
+        "/pr/review/comment" => "addReviewComment", "/pr/review/comment/update" => "updateReviewComment",
+        "/pr/review/comment/delete" => "deleteReviewComment", "/pr/state" => "setChangeRequestState",
+        "/issues/state" => "setIssueState", "/pr/reviewers" => "setReviewers", "/issues/assignees" => "setIssueAssignees",
+        _ => "setLabels",
+    }
+    if route.starts_with("/pr/review/comment") { let _ = c.method(core.napi.js_global(c.env, "Object")?, "assign", [args, input])? }
+    else if route.contains("/thread/") || route.contains("/comment") {
+        if route.contains("/comment/") { c.set(args, "commentId", c.get(input, "commentId")?)? }
+        if route.ends_with("/reply") || route.ends_with("/resolve") { c.set(args, "threadId", c.get(input, "threadId")?)? }
+        if !route.ends_with("/delete") {
+            let key = if route.ends_with("/resolve") { "resolved" } else { "body" }
+            c.set(args, key, c.get(input, key)?)?
+        }
+    } else {
+        args = c.object()?
+        if route == "/pr/create" || route == "/pr/update" {
+            args = fg_copy(c, input)?
+            if route == "/pr/create" {
+                for key in ["head", "base"] { c.set(args, key, c.get(target, key)?)? }
+            }
+        }
+        if route == "/issues/update" || route == "/pr/review" {
+            let key = if route == "/pr/review" { "verdict" } else { "title" }
+            c.set(args, key, c.get(input, key)?)?
+            c.set(args, "body", c.get(input, "body")?)?
+        }
+        if route == "/pr/merge" { c.set(args, "method", c.get(input, "method")?)? }
+        if route.ends_with("/state") { c.set(args, "state", c.get(input, "state")?)? }
+        for key in ["labels", "reviewers", "assignees"] {
+            if route.ends_with("/$key") {
+                if key != "assignees" { c.set(args, "kind", kind)? }
+                c.set(args, key, c.get(input, "names")?)?
+            }
+        }
+        c.set(args, "providerTarget", c.get(resolved, "providerTarget")?)?
+        c.set(args, "targetProject", c.get(target, "project")?)?
+        if route != "/issues/assignees" { c.set(args, "expectedTarget", target)? }
+    }
+    let value = c.method(service, action, [args])?
+    if route == "/pr/merge" || (route.contains("/comment") && !route.contains("/review/")) {
+        return c.call(c.arg(5), c.undefined(), [value, c.boolean(route == "/pr/merge")])?
+    }
+    value
+}
+
+pub fn glp_head(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let request = c.arg(0)
+    let args = c.arg(1)
+    let project = forge_field(c, request, "project")?
+    let source = forge_field(c, request, "headProject")?
+    if !git_present(c, source)? { source = project }
+    let sha = forge_word(c, request, "headSha")?.lower()
+    let head = forge_word(c, request, "head")?
+    let out = c.object()?
+    if !core.napi.js_is_true(c.env, c.arg(2))? {
+        if !git_present(c, project)? || head.is_empty() || !fg_sha(c, c.string(sha)?)? {
+            fgt_fail(c, "GitLab returned an invalid merge request head", 0.0, "MALFORMED_PROVIDER_RESPONSE")?
+        }
+        c.set(out, "project", fg_pick(c, project, ["id", "owner", "name"])?)?
+        c.set(out, "headSha", c.string(sha)?)?
+        c.set(out, "headBranch", c.string(head)?)?
+        c.set(out, "headOwner", c.get(source, "owner")?)?
+        return out
+    }
+    if !git_present(c, request)? || !core.napi.js_same(c.env, forge_field(c, project, "id")?, c.get(c.get(args, "project")?, "id")?)? ||
+        sha != forge_word(c, args, "expectedHeadSha")?.lower() {
+        fgt_fail(c, "Change request head changed", 409.0, "SOURCE_CONTROL_CHANGE_REQUEST_STALE")?
+    }
+    let context = c.get(args, "context")?
+    let endpoint = c.get(source, "cloneUrl")?
+    let url = core.napi.js_global(c.env, "URL")?
+    let base = core.napi.js_new(c.env, url, [c.get(context, "instance")?])?
+    let parsed = core.napi.js_new(c.env, url, [endpoint])?
+    let owner = forge_word(c, source, "owner")?
+    let name = forge_word(c, source, "name")?
+    if !core.napi.js_same(c.env, c.get(base, "origin")?, c.get(parsed, "origin")?)? {
+        fgt_fail(c, "GitLab returned an invalid head project endpoint", 0.0, "MALFORMED_PROVIDER_RESPONSE")?
+    }
+    let decoded = c.call(core.napi.js_global(c.env, "decodeURIComponent")?, c.undefined(), [c.get(parsed, "pathname")?])?
+    if c.text(git_replace(c, decoded, r"^/|\.git$", "g", c.string("")?)?)? != "$owner/$name" {
+        fgt_fail(c, "GitLab returned an invalid head project endpoint", 0.0, "MALFORMED_PROVIDER_RESPONSE")?
+    }
+    let same = core.napi.js_same(c.env, c.get(source, "id")?, c.get(project, "id")?)?
+    c.set(out, "context", context)?
+    c.set(out, "sourceProject", fg_pick(c, source, ["id", "owner", "name"])?)?
+    c.set(out, "targetProject", fg_pick(c, project, ["id", "owner", "name"])?)?
+    c.set(out, "classification", c.string(if same { "same-repository" } else { "contributor-fork" })?)?
+    c.set(out, "headSha", c.string(sha)?)?
+    c.set(out, "headRef", c.string("refs/heads/$head")?)?
+    c.set(out, "endpoint", endpoint)?
+    c.set(out, "requestedRemoteName", c.get(args, "requestedRemoteName")?)?
+    fg_freeze(c, out)?
+}

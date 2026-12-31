@@ -1,0 +1,110 @@
+namespace wfhost
+
+priv fn append_row(mut rows:Vec<str>,move row:str) -> str fails { Failure } {
+    let id = rows.len()
+    if id >= 8192 { fail incompatible() }
+    rows.push(move row)
+    "[\"r\",$id]"
+}
+priv fn graph_array(values:Vec<str>) -> str { "{\"t\":\"Array\",\"v\":${list(values)}}" }
+priv fn export_array(mut rows:Vec<str>,values:Vec<str>) -> str fails { Failure } {
+    let elements = append_row(mut rows,graph_array(values))?
+    let attrs = append_row(mut rows,r#"{"t":"Object","e":["writable",true,"enumerable",true,"configurable",true]}"#)?
+    append_row(mut rows,"{\"t\":\"Arr\",\"f\":[$elements,$attrs],\"p\":[\"i\",\"Array.prototype\"],\"x\":true,\"o\":[]}")?
+}
+priv fn guest_object(mut rows:Vec<str>,parts:Vec<str>) -> str fails { Failure } {
+    append_row(mut rows,"{\"t\":\"Obj\",\"f\":[],\"p\":[\"i\",\"Object.prototype\"],\"x\":true,\"o\":${list(parts)}}")?
+}
+priv fn graph_value(mut rows:Vec<str>,value:std.json.Value,depth:u64) -> str fails { Failure } {
+    if depth > 32 { fail incompatible() }
+    let parts:Vec<str> = []
+    if value.is_object() {
+        for name in js_order(keys(value)) {
+            let item = graph_value(mut rows,field(value,name),depth+1)?
+            parts.push("${q(name)},$item,7")
+        }
+        return guest_object(mut rows,parts)?
+    }
+    if value.is_array() {
+        for i in 0..value.len() { parts.push(graph_value(mut rows,slot(value,i)?,depth+1)?) }
+        return export_array(mut rows,parts)?
+    }
+    js_data(value)?
+}
+priv fn scheduler(promises:u64, next:u64) -> str {
+    "{\"t\":\"VmScheduler\",\"f\":[[\"i\",\"Promise.prototype.then\"],[\"r\",96],[\"r\",97],0,$promises,$next,[\"r\",98],[\"r\",99]]}"
+}
+priv fn host_row(data:str,seq:u64,call:str,resolve:str) -> str {
+    "{\"t\":\"HostCall\",\"f\":[\"started\",[\"r\",129],$seq,${q(call)},\"__wfAsk\",[\"r\",130],[\"u\"],\"durable\",$data,false,$resolve,[\"a\",\"main\",606],[\"u\"]]}"
+}
+priv fn host_payload(raw:str) -> str fails { Failure } {
+    let row = std.json.Value.parse(raw) ?? fail incompatible()
+    let p = field(row,"payload")
+    if text(row,"op") != "ask" || !field(p,"choices").is_null() || !field(p,"phase").is_null() { fail incompatible() }
+    let count = field(p,"occurrence").as_u64() ?? fail incompatible()
+    "{\"t\":\"Object\",\"e\":[\"question\",${q(text(p,"question"))},\"choices\",null,\"phase\",null,\"occurrence\",$count]}"
+}
+priv fn assemble(mut c:Layout,state:Continuation,id:str,args:std.json.Value) fails { Failure } {
+    let seq = state.seq
+    let globals = if c.iterator_stamp == "" { graph_value(mut c.rows,args,0)? } else { iterator_globals(mut c,args,state)? }
+    c.rows[80] = "{\"t\":\"Object\",\"e\":[0,$globals]}"
+    c.rows[107] = graph_array([])
+    // Capturing log or step adds one BOX instruction to the outer frame.
+    let wrapper_pc = 113+c.kind%2+c.kind/2
+    c.rows[112] = "{\"t\":\"Frame\",\"f\":[null,[\"x\",[\"code\",\"main\",0]],$wrapper_pc,25,[\"r\",123],[\"u\"],[\"u\"],5,[\"u\"],[\"u\"],[\"u\"],true]}"
+    if c.kind%2 == 0 { c.rows[149] = c.rows[171].clone(); c.rows[171] = graph_array([]) }
+    if c.kind < 2 { c.rows[147] = c.rows[169].clone(); c.rows[169] = graph_array([]) }
+    c.rows[9] = "{\"t\":\"HostCalls\",\"f\":[${q(id)},[\"r\",100],[\"r\",101],[\"r\",102],[\"r\",103],[\"r\",104],$seq,[\"u\"],[\"u\"]]}"
+    let captures:Vec<str> = []
+    for i in 0..c.captures.len()/2 {
+        let n = c.captures[i*2+1]
+        if n < 6 || n > 24 { fail incompatible() }
+        captures.push("[\"r\",${127+n}]")
+    }
+    c.rows[153] = graph_array(captures)
+    let slots = c.locals.clone()
+    for item in c.frozen { slots.push(item.clone()) }
+    c.rows[126] = graph_array(slots)
+    c.rows[114] = "{\"t\":\"Frame\",\"f\":[[\"r\",125],[\"x\",[\"code\",\"main\",30]],${c.pc},${slots.len()},[\"r\",126],[\"u\"],[\"u\"],1,[\"r\",127],[\"u\"],[\"u\"],true]}"
+    c.rows[115] = "{\"t\":\"Object\",\"e\":[3,[\"r\",128],4,[\"a\",\"main\",${c.site}],5,[\"r\",124]]}"
+    let names:Vec<str> = []
+    let counts:Vec<str> = []
+    for key in state.counts.keys_view() {
+        if key.starts_with(":") { continue }
+        names.push(q(key))
+        counts.push("${state.counts.get(key) ?? fail incompatible()}")
+    }
+    if names.len() > 8 { fail incompatible() }
+    c.rows[190] = graph_array(names)
+    c.rows[191] = graph_array(counts)
+    if !c.lanes.is_empty() { assemble_batch(mut c,state,id)?; return }
+    let n = seq-1
+    let turn = c.history.len()*2
+    c.rows[8] = scheduler(turn-1,turn+1)
+    c.rows[103] = "{\"t\":\"Map\",\"e\":[$n,[\"r\",116]]}"
+    c.rows[116] = host_row("[\"r\",131]",n,"$id:$n","[\"r\",132]")
+    c.rows[155] = host_payload(state.pending)?
+    c.rows[128] = promise_obj(turn-1,"[\"r\",154]","")
+    c.rows[156] = promise_obj(turn,"[\"r\",176]","")
+}
+priv fn offline_export(request: std.json.Value,native:std.json.Value,state:Continuation,answers:Map<str,str>,steps:Map<str,str>) -> str needs { Nesting, std.sys.Clock } fails { Failure } {
+    // Every wrapper slot, node offset and checksum seed belongs to this guest.
+    if std.enc.hex_32(std.crypto.sha256(guest())) != "d72628e30a190bb46149a1eade05d983e1705a85bd2d576fe13ac601a1137bd2" { fail incompatible() }
+    let script = text(request,"script")
+    let start = field(native,"start").as_u64() ?? fail incompatible()
+    let id = text(request,"runId")
+    let source = "${guest()} return await (async () => {\n${script[start..script.len()]}\n})();"
+    let base = std.json.Value.parse(export_base()) ?? fail incompatible()
+    let c = Layout { history:field(request,"history"),answers:answers.clone(),rows:columns(base)? }
+    layout_program(script,start,mut c,state)?
+    replay_export(request,field(native,"body"),state,answers,steps)?
+    let stamp = program_stamp(c)?
+    assemble(mut c,state,id,field(request,"args"))?
+    let code = "{\"id\":\"main\",\"code\":${q(source)},\"hash\":\"${fingerprint(source)}\",\"bytecode\":\"$stamp\"}"
+    let header = "{\"build\":\"067991b7e834f44a\",\"hosts\":\"bbc60824fac64879\",\"runId\":${q(id)},\"sources\":[$code],\"limits\":{\"timeoutMs\":null,\"maxOutputBytes\":null},\"budget\":{\"activeMs\":0},\"metadata\":null}"
+    let roots = r#"[["r",0],["r",1],["r",2],["r",3],["r",4],["r",5]]"#
+    let strings = r#"["value","length","name","promise","node","result","kind","frames"]"#
+    let result = "{\"format\":5,\"header\":$header,\"roots\":$roots,\"records\":${list(c.rows)},\"strings\":$strings}"
+    if result.len() > 16777216 { fail incompatible() }
+    "{\"kind\":\"projected\",\"snapshot\":${q(result)}}"
+}

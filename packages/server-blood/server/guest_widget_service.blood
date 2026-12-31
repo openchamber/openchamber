@@ -1,0 +1,76 @@
+namespace server
+
+priv fn widget_request_valid(body: std.json.Value, action: bool) -> bool {
+    let .Object { keys, .. } = body else { return false }
+    if !widget_name(field_text(body,"name")) { return false }
+    let .Some(args) = body.get_view("args") else { return false }
+    let .Object { values, .. } = args else { return false }
+    if values.len() > 4 { return false }
+    for i in 0..values.len() {
+        if action_units(values.get(i).as_str() ?? return false) > 512 { return false }
+    }
+    let .Some(installation) = body.get_view("installation") else { return false }
+    let .Object { keys: fields, .. } = installation else { return false }
+    for i in 0..fields.len() {
+        let key = fields.get(i)
+        let .Some(value) = installation.get_view(key) else { return false }
+        if key == "revision" {
+            if value.as_i64().is_none() { return false }
+        } else if key == "storageId" || key == "version" {
+            let .Some(text) = value.as_str() else { return false }
+            if key == "storageId" && action_units(text) > 128 { return false }
+        } else { return false }
+    }
+    if !action { return keys.len() == 3 }
+    widget_path(body) && keys.len() == (if body.get_view("body").is_some() { 5 } else { 4 })
+}
+
+// Only the installed manifest may choose the content endpoint. Service planning
+// still checks the full approval and the lease is tied to this catalog revision.
+priv fn widget_target(row: ServiceSnapshot, body: std.json.Value, action: bool) -> Option<std.json.Value> {
+    if !row.enabled || !row.service || !row.guest.granted.contains("inlineWidgets") ||
+        !row.guest.granted.contains("service") { return .None }
+    let installation = body.get_view("installation")?
+    for key in ["storageId","version"] {
+        if field_text(installation,key) != field_text(row.descriptor,key) { return .None }
+    }
+    if ((installation.get("revision") ?? .Null).as_i64() ?? 0) !=
+        ((row.descriptor.get("revision") ?? .Null).as_i64() ?? 0) { return .None }
+    let name = field_text(body,"name")
+    let args = body.get_view("args")?
+    let .Object { keys, .. } = args else { return .None }
+    let widgets = std.json.decode<Vec<std.json.Value>>(row.inline_widgets) ?? return .None
+    for widget in widgets {
+        if field_text(widget,"name") != name { continue }
+        let declared = std.json.decode<Vec<str>>(widget.get_view("args")?.encode()) ?? return .None
+        if declared.len() != keys.len() { return .None }
+        for arg in declared { if args.get_view(arg).is_none() { return .None } }
+        let target = std.json.object()
+        target.push("method",.Str("POST"))
+        if action {
+            target.push("path",.Str(field_text(body,"path")))
+            if body.get_view("body") is .Some(data) { target.push("body",.Str(data.encode())) }
+        } else {
+            target.push("path",.Str(field_text(widget.get_view("content")?,"path")))
+            target.push("body",.Str("{\"name\":${std.json.encode(name)},\"args\":${args.encode()}}"))
+        }
+        return .Some(target.finish())
+    }
+    .None
+}
+
+priv fn widget_response(reply: http.Response, action: bool) -> http.Response {
+    if action {
+        let failed = problem(502,"ACTION_FAILED")
+        if reply.status != 200 { return failed }
+        let .Bytes(bytes) = reply.body else { return failed }
+        let envelope = std.json.Value.parse_bytes(bytes) ?? return failed
+        let code = (envelope.get("status") ?? .Null).as_u64() ?? return failed
+        if code < 200 || code >= 300 { return failed }
+        return json(200,"{\"ok\":true}")
+    }
+    let failed = problem(502,"WIDGET_FAILED")
+    let data = action_answer(reply) ?? return failed
+    if !inline_widget_valid(data,false) { return failed }
+    json(200,"{\"widget\":${data.encode()}}")
+}

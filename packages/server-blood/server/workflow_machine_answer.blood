@@ -1,0 +1,65 @@
+namespace server
+
+priv fn machine_answer_bound(turn:MachineTurn,row:std.json.Value,directory:str,request:str) -> bool {
+    let link = squad_link(row)
+    if turn.owner == "" || !machine_turn_owned(row,turn.owner) ||
+        turn.request != request || turn.session != field_text(row,"id") || turn.directory != directory ||
+        field_text(queue_value(row,"location"),"directory") != directory || turn.agent != field_text(link,"agentKey") ||
+        turn.schema == "" || turn.cancelled || !turn.prompted || turn.run != field_text(link,"parentID") { return false }
+    let metadata = push_change(queue_value(row,"metadata"),"openchamber",push_change(link,"remoteOwner",.Null))
+    workflow_worker(push_change(row,"metadata",metadata),turn.run)
+}
+
+// Only the Core session executing the tool can select a paired answer slot.
+// The hub's run and request IDs never come from the tool arguments.
+priv fn machine_answer_turn(dir:std.os.DirFd,config:Access,row:std.json.Value) -> Option<MachineTurn>
+    needs { std.os.Libc } {
+    let owner = field_text(squad_link(row),"remoteOwner")
+    let id = field_text(row,"id")
+    if owner == "" || !safe_id(id) || !machine_turn_owned(row,owner) { return .None }
+    let raw = result_raw(dir,"workflow-current-${machine_turn_key(owner,id)}.json")?
+    let request = std.json.decode<str>(raw) ?? return .None
+    let saved = result_raw(dir,"workflow-turn-${machine_turn_key(owner,request)}.json")?
+    let turn = std.json.decode<MachineTurn>(saved) ?? return .None
+    if !machine_answer_bound(turn,row,config.root,request) { return .None }
+    .Some(turn)
+}
+
+priv fn machine_answer_allowed(config:Access,row:std.json.Value) -> bool needs { std.os.Libc,std.sys.Fs,occapabilities.Idna } {
+    if !valid_profile(config) || !automation_enabled(config) { return false }
+    let dir = ocdirlock.pin(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    machine_answer_turn(dir,config,row).is_some()
+}
+
+priv fn machine_answer_value(schema:std.json.Value,raw:std.json.Value) -> Option<str> {
+    if field_text(schema,"type") != "object" && raw.get_view("value") is .Some(value) && ocflow.matches_schema(schema,value) {
+        return .Some(value.encode())
+    }
+    if raw.as_str() is .Some(encoded) {
+        if (try std.json.Value.parse(encoded)) is .Ok(parsed) && ocflow.matches_schema(schema,parsed) { return .Some(parsed.encode()) }
+    }
+    if ocflow.matches_schema(schema,raw) { return .Some(raw.encode()) }
+    .None
+}
+
+priv fn machine_answer_submit(dir:std.os.DirFd,config:Access,row:std.json.Value,input:std.json.Value) -> ocdispatch.Reply
+    needs { std.os.Libc,std.sys.Fs,occapabilities.Idna } {
+    let denied = ocdispatch.Reply { status:403,json:r#"{"error":"Workflow answer unavailable"}"# }
+    let turn = machine_answer_turn(dir,config,row) ?? return denied
+    if !timer_permitted(config,row) { return denied }
+    let original = std.json.encode(turn)
+    let reply = machine_answer_accept(mut turn,input)
+    if reply.status != 200 { return reply }
+    let name = "workflow-turn-${machine_turn_key(turn.owner,turn.request)}.json"
+    if !checkpoint(dir,config,name,original,std.json.encode(turn)) { return denied }
+    reply
+}
+
+priv fn machine_answer_accept(mut turn:MachineTurn,input:std.json.Value) -> ocdispatch.Reply {
+    if turn.answer != "" { return ocdispatch.Reply { status:409,json:r#"{"error":"The workflow answer was already accepted"}"# } }
+    let schema = std.json.Value.parse(turn.schema) ?? return ocdispatch.Reply { status:403,json:r#"{"error":"Workflow answer unavailable"}"# }
+    let raw = input.get("answer") ?? return ocdispatch.Reply { status:400,json:r#"{"error":"answer is required: your answer as a JSON object"}"# }
+    turn.answer = machine_answer_value(schema,raw) ?? return ocdispatch.Reply { status:400,json:r#"{"error":"The answer does not match the schema"}"# }
+    ocdispatch.Reply { status:200,json:r#"{"accepted":true,"note":"Accepted as your answer. End your turn now; nothing else you write is read."}"# }
+}

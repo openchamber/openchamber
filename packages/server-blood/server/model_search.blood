@@ -1,0 +1,179 @@
+namespace server
+
+priv shareable extern service ModelCollation {
+    fn word(c: u32) -> i32 = "oc_model_word"
+    fn compare(a: [u8], b: [u8]) -> i32 = "oc_model_compare"
+    fn lower(text: [u8], mut out: [u8]) -> i32 = "oc_model_lower"
+}
+
+priv struct SearchHit {
+    index: u64
+    id: str
+    provider: str
+    rank: u64
+    released: u64
+    family: str
+}
+
+priv fn search_refs(doc: std.json.Value, key: str) -> Set<str> {
+    let refs = Set.new<str>()
+    let rows = doc.get(key) ?? .Null
+    for i in 0..rows.len() {
+        let row = rows.at_view(i) ?? continue
+        let provider = field_text(row,"providerID")
+        let id = field_text(row,"modelID")
+        if !provider.is_empty() && !id.is_empty() { refs.insert("$provider/$id") }
+    }
+    refs
+}
+
+priv fn search_lower(text: str) -> str needs { ModelCollation } {
+    if text.is_empty() { return "" }
+    let cap = text.len() * 4
+    let out = std.bytes.Bytes.zeroed(cap)
+    let size = ModelCollation.lower(text,mut out.slice_mut(0,cap))
+    if size < 0 { return std.text.lower(text) }
+    std.text.from_utf8_slice(out.view_of()[0..size.to_u64()]) ?? std.text.lower(text)
+}
+
+priv fn search_terms(query: str) -> Vec<str> needs { ModelCollation } {
+    let terms: Vec<str> = []
+    let word = ""
+    for c in search_lower(query).chars() {
+        if c == 65279 || (c != 133 && std.text.is_whitespace(c)) {
+            if !word.is_empty() { terms.push(std.mem.take(mut word)) }
+        } else { std.text.push_char(mut word,c) }
+    }
+    if !word.is_empty() { terms.push(move word) }
+    terms
+}
+
+priv fn catalog_number(input: std.json.Value, key: str, fallback: u64) -> u64 {
+    let n = (input.get(key) ?? .Null).as_f64() ?? return fallback
+    if n >= 1.0 && n <= 9007199254740991.0 && n.to_u64().to_f64() == n { return n.to_u64() }
+    fallback
+}
+
+priv fn search_projection(hit: SearchHit, row: std.json.Value, provider: str) -> std.json.Value {
+    let result = std.json.object()
+    result.push("id",.Str(hit.id.clone()))
+    result.push("provider",.Str(provider.clone()))
+    result.push("released",std.json.Value.from_u64(hit.released))
+    if hit.rank != 0 { result.push("preference",.Str(if hit.rank == 2 { "favorite" } else { "recent" })) }
+    for key in ["name","cost","status"] {
+        if row.get_view(key) is .Some(value) { result.push(key,value.to_owned()) }
+    }
+    let variants = row.get("variants") ?? .Null
+    let ids: Vec<std.json.Value> = []
+    for i in 0..variants.len() {
+        let variant = variants.at_view(i) ?? continue
+        ids.push(.Str(field_text(variant,"id")))
+    }
+    result.push("variants",.List { items: ids.items })
+    result.finish()
+}
+
+priv fn catalog_page(input: std.json.Value, doc: std.json.Value, models: std.json.Value, providers: std.json.Value) -> Option<std.json.Value>
+    needs { ModelCollation } {
+    if !models.is_array() || !providers.is_array() { return .None }
+    let names = Map.new<str,str>()
+    for i in 0..providers.len() {
+        let row = providers.at_view(i)?
+        let id = field_text(row,"id")
+        if id.is_empty() { return .None }
+        names.insert(id.clone(),(row.get("name") ?? .Null).as_str() ?? id.clone())
+    }
+    let hidden = search_refs(doc,"hiddenModels")
+    let favorite = search_refs(doc,"favoriteModels")
+    let recent = search_refs(doc,"recentModels")
+    let provider = search_lower(context_trim(field_text(input,"provider")))
+    let terms = search_terms(field_text(input,"query"))
+    let all = (input.get("all") ?? .Null) == .Bool(true)
+    let hits: Vec<SearchHit> = []
+    let latest = Map.new<str,u64>()
+    let order = Map.new<str,u64>()
+    for i in 0..models.len() {
+        let row = models.at_view(i)?
+        let pid = field_text(row,"providerID")
+        let mid = field_text(row,"id")
+        if pid.is_empty() || mid.is_empty() { return .None }
+        let id = "$pid/$mid"
+        if hidden.contains(id) { continue }
+        if !provider.is_empty() && search_lower(pid) != provider && search_lower(names.lookup(pid) ?? "") != provider { continue }
+        if !terms.is_empty() {
+            let name = field_text(row,"name")
+            let text = search_lower("$id $name")
+            let matches = for term in terms {
+                if !text.contains(term) { break false }
+            } else { true }
+            if !matches { continue }
+        }
+        let rank: u64 = if favorite.contains(id) { 2 } else if recent.contains(id) { 1 } else { 0 }
+        let released = ((row.get("time") ?? .Null).get("released") ?? .Null).as_u64()?
+        let family = field_text(row,"family")
+        let group = if all || family.is_empty() || rank != 0 { "" } else { "$pid/$family" }
+        if !group.is_empty() { latest.insert(group.clone(),std.num.max(latest.lookup(group) ?? 0,released)) }
+        order.insert(pid.clone(),0)
+        hits.push(SearchHit { index: i, id, provider: pid, rank, released, family: group })
+    }
+    let ids: Vec<str> = []
+    for key in order.keys_view() { ids.push(key.clone()) }
+    ids.sort_by { a,b =>
+        let cmp = ModelCollation.compare(a,b)
+        if cmp == 2 { a.cmp(b) } else { cmp.cmp(0) }
+    }
+    for i in 0..ids.len() { order.insert(ids[i].clone(),i) }
+    hits.sort_by { a,b =>
+        if a.rank != b.rank { b.rank.cmp(a.rank) }
+        else if a.provider != b.provider { (order.lookup(a.provider) ?? 0).cmp(order.lookup(b.provider) ?? 0) }
+        else if a.released != b.released { b.released.cmp(a.released) }
+        else { a.index.cmp(b.index) }
+    }
+    let offset = catalog_number(input,"offset",0)
+    let end = offset + std.num.min(catalog_number(input,"limit",10),100)
+    let page: Vec<std.json.Value> = []
+    let total: u64 = 0
+    for hit in hits {
+        if hit.released < (latest.lookup(hit.family) ?? 0) { continue }
+        if total >= offset && total < end {
+            page.push(search_projection(hit,models.at_view(hit.index)?,names.lookup(hit.provider) ?? hit.provider.clone()))
+        }
+        total += 1
+    }
+    let result = std.json.object()
+    result.push("models",.List { items: page.items })
+    result.push("total",std.json.Value.from_u64(total))
+    result.push("next",if end < total { std.json.Value.from_u64(end) } else { .Null })
+    .Some(result.finish())
+}
+
+priv fn local_catalog(config: Access, call: occaller.Call, doc: std.json.Value) -> occaller.Reply
+    needs { DispatchGate, http.Client, std.sys.Clock, std.sys.Fs, std.os.Libc, ModelCollation } {
+    if !dispatch_allowed(config) { return dispatch_finish(call,dispatch_failure(403,"Access denied")) }
+    let (status,models) = model_catalog(config,true,true)
+    if status == 403 { return dispatch_finish(call,dispatch_failure(403,field_text(models,"error"))) }
+    if status != 200 || !models.is_array() { return dispatch_finish(call,dispatch_failure(503,"Model catalog unavailable")) }
+    if !dispatch_allowed(config) { return dispatch_finish(call,dispatch_failure(403,"Access denied")) }
+    let (code,providers) = model_wire(config,"/api/provider",.None,10000)
+    if code == 403 { return dispatch_finish(call,dispatch_failure(403,field_text(providers,"error"))) }
+    if code != 200 { return dispatch_finish(call,dispatch_failure(503,"Provider catalog unavailable")) }
+    let page = catalog_page(call.input,doc,models,catalog_rows(providers,config.root) ?? .Null) ?? return dispatch_finish(call,dispatch_failure(502,"Invalid model catalog"))
+    occaller.finish(call,.Success(page))
+}
+
+priv fn search_catalog(call: occaller.Call, config: Access, doc: std.json.Value,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta) -> http.Response
+    needs { http.Client, std.sys.Clock, std.sys.Fs, std.os.Libc, ModelCollation } {
+    let (status,models) = model_catalog(config,true,true)
+    if status == 403 { return call_error(call,403,field_text(models,"error"),field_text(models,"code")) }
+    if status != 200 || !models.is_array() { return call_error(call,503,"Model catalog unavailable") }
+    if !call_live(pages,meta) { return problem(401,"Unauthorized") }
+    if refusal(config,config.root,false) is .Some(answer) { return answer }
+    let (code,providers) = model_wire(config,"/api/provider",.None,10000)
+    if code == 403 { return call_error(call,403,field_text(providers,"error"),field_text(providers,"code")) }
+    if code != 200 { return call_error(call,503,"Provider catalog unavailable") }
+    let page = catalog_page(call.input,doc,models,catalog_rows(providers,config.root) ?? .Null) ?? return call_error(call,502,"Invalid model catalog")
+    if !call_live(pages,meta) { return problem(401,"Unauthorized") }
+    if refusal(config,config.root,false) is .Some(answer) { return answer }
+    call_data(call,page)
+}

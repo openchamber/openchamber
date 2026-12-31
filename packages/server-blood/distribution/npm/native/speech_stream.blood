@@ -1,0 +1,142 @@
+namespace core
+
+priv fn Call.sp_n(c: Call, obj: u64, key: str) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_f64(c.env,c.get(obj,key)?)?
+}
+priv fn Call.sp_flag(c: Call, obj: u64, key: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.sp_yes(c.get(obj,key)?)?
+}
+priv fn speech_cut(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let frames = c.arg(1)
+    let bytes = c.sp_n(state,"bytesSinceCommit")?
+    let limit = c.sp_n(state,"segmentMaxBytes")?
+    let min = c.sp_n(state,"segmentMinBytes")?
+    let samples = c.sp_n(state,"pauseFrameSamples")?
+    let cap = limit > 0.0 && bytes + core.napi.js_f64(c.env,c.arg(2))? >= limit
+    let count = core.napi.js_len(c.env,frames)?
+    if count == 0 { return if cap { c.arg(2) } else { c.null() } }
+    let rms: Vec<f64> = []
+    let quietest: u64 = 0
+    let loudest = c.sp_n(state,"loudestRms")?
+    for i in 0..count {
+        let level = core.napi.js_f64(c.env,core.napi.js_at(c.env,frames,i)?)?
+        rms.push(level)
+        if level < rms[quietest] { quietest = i.to_u64() }
+        if level > loudest { loudest = level }
+    }
+    c.set(state,"loudestRms",c.number(loudest)?)?
+    let floors = c.get(state,"recentChunkFloors")?
+    let _ = c.method(floors,"push",[c.number(rms[quietest])?])?
+    if core.napi.js_len(c.env,floors)? > 10 { let _ = c.method(floors,"shift",[])? }
+    let floor = rms[quietest]
+    for i in 0..core.napi.js_len(c.env,floors)? { floor = std.num.min(floor,core.napi.js_f64(c.env,core.napi.js_at(c.env,floors,i)?)?) }
+    let threshold = std.num.min(std.num.max(floor * 3.0,200.0),loudest / 6.0)
+    let run = c.sp_n(state,"quietRunFrames")?
+    let trailing: f64 = 0.0
+    let cut = c.null()
+    for i in 0..=rms.len() {
+        if i < rms.len() && rms[i] <= threshold { trailing += 1.0; run += 1.0; continue }
+        if min > 0.0 && run >= 4.0 && c.sp_absent(cut)? {
+            let offset = std.num.max(0.0,(i.to_f64() - run/2.0).floor()) * samples * 2.0
+            if bytes + offset >= min { cut = c.number(offset)? }
+        }
+        run = 0.0
+        if i < rms.len() { trailing = 0.0 }
+    }
+    c.set(state,"quietRunFrames",c.number(trailing)?)?
+    if cap && c.sp_absent(cut)? { return c.number((quietest.to_f64()*samples + (samples/2.0).floor())*2.0)? }
+    cut
+}
+priv fn speech_segment(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let stt = c.get(state,"stt")?
+    let bytes = c.sp_n(state,"bytesSinceCommit")?
+    let peak = c.sp_n(state,"peakSinceCommit")?
+    if !c.sp_absent(c.arg(1))? {
+        let size = c.sp_n(c.arg(1),"length")?
+        if size == 0.0 { return c.undefined() }
+        let _ = c.method(stt,"appendPcm16",[c.arg(1)])?
+        c.set(state,"bytesSinceCommit",c.number(bytes+size)?)?
+        let level = c.call(c.arg(2),c.undefined(),[c.arg(1)])?
+        c.set(state,"peakSinceCommit",c.number(std.num.max(peak,core.napi.js_f64(c.env,level)?))?)?
+    } else {
+        c.set(state,"bytesSinceCommit",c.number(0.0)?)?
+        c.set(state,"peakSinceCommit",c.number(0.0)?)?
+        if peak < 300.0 { let _ = c.method(stt,"clear",[])? }
+        else { let _ = c.method(c.arg(2),"commitSegment",[state,c.number(bytes)?])? }
+    }
+    c.undefined()
+}
+priv fn speech_order(c: Call, state: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ids = c.get(state,"committedSegmentIds")?
+    let tx = c.get(state,"transcriptsBySegmentId")?
+    let known = core.napi.js_new(c.env,core.napi.js_global(c.env,"Set")?,[ids])?
+    let all = c.method(core.napi.js_global(c.env,"Array")?,"from",[c.method(tx,"keys",[])?])?
+    let out: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env,ids)? { out.push(core.napi.js_at(c.env,ids,i)?) }
+    for i in 0..core.napi.js_len(c.env,all)? {
+        let key = core.napi.js_at(c.env,all,i)?
+        if !c.sp_yes(c.method(known,"has",[key])?)? { out.push(key) }
+    }
+    out
+}
+priv fn speech_ready(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let last = c.get(state,"finalSeq")?
+    if !c.sp_flag(state,"finishRequested")? || c.sp_absent(last)? || c.sp_n(state,"ackSeq")? < core.napi.js_f64(c.env,last)? { return c.undefined() }
+    if c.sp_yes(c.arg(1))? { return c.boolean(!c.sp_flag(state,"finishSealed")?) }
+    if c.sp_flag(state,"correcting")? || c.sp_n(state,"pendingCommits")? > 0.0 { return c.undefined() }
+    let tx = c.get(state,"transcriptsBySegmentId")?
+    let done = c.get(state,"finalTranscriptSegmentIds")?
+    let parts: Vec<u64> = []
+    for id in speech_order(c,state)? {
+        if !c.sp_yes(c.method(done,"has",[id])?)? { return c.undefined() }
+        parts.push(c.method(tx,"get",[id])?)
+    }
+    c.method(c.method(core.napi.js_list(c.env,parts)?,"join",[c.string(" ")?])?,"trim",[])?
+}
+priv fn speech_timeout(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let base = core.napi.js_f64(c.env,c.arg(1))?
+    let startup = c.get(c.get(state,"stt")?,"startupTimeoutMs")?
+    let extra = if c.sp_absent(startup)? { 0.0 } else { core.napi.js_f64(c.env,startup)? }
+    let done = c.get(state,"finalTranscriptSegmentIds")?
+    let pending = c.sp_n(state,"pendingCommits")?
+    for id in speech_order(c,state)? { if !c.sp_yes(c.method(done,"has",[id])?)? { pending += 1.0 } }
+    let bytes = c.sp_n(state,"bytesSinceCommit")?
+    for key in ["pendingCommitBytes","pendingAudioBySegmentId"] {
+        let values = c.method(c.get(state,key)?,"values",[])?
+        let list = c.method(core.napi.js_global(c.env,"Array")?,"from",[values])?
+        for i in 0..core.napi.js_len(c.env,list)? { bytes += core.napi.js_f64(c.env,core.napi.js_at(c.env,list,i)?)? }
+    }
+    let seconds = (std.num.max(0.0,bytes) / std.num.max(1.0,c.sp_n(state,"outputRate")?*2.0)).ceil()
+    let missing = if c.sp_absent(c.get(state,"finalSeq")?)? { 0.0 } else { std.num.max(0.0,c.sp_n(state,"finalSeq")?-c.sp_n(state,"ackSeq")?) }
+    let ms = base + extra + pending * 15000.0 + seconds * 1500.0 + missing * 250.0
+    let correction = if c.sp_flag(state,"correction")? { 10000.0 } else { 0.0 }
+    c.number(std.num.max(base,std.num.min(300000.0,ms)) + correction)?
+}
+priv fn speech_stream_event(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let id = c.arg(1)
+    let committed = c.get(state,"committedSegmentIds")?
+    let done = c.get(state,"finalTranscriptSegmentIds")?
+    let pending = c.get(state,"pendingAudioBySegmentId")?
+    if c.sp_yes(c.arg(2))? {
+        let _ = c.method(committed,"push",[id])?
+        c.set(state,"pendingCommits",c.number(std.num.max(0.0,c.sp_n(state,"pendingCommits")?-1.0))?)?
+        let bytes = c.method(c.get(state,"pendingCommitBytes")?,"shift",[])?
+        if !c.sp_yes(c.method(done,"has",[id])?)? { let _ = c.method(pending,"set",[id,if c.sp_absent(bytes)? { c.number(0.0)? } else { bytes }])? }
+        return c.undefined()
+    }
+    let tx = c.get(state,"transcriptsBySegmentId")?
+    let _ = c.method(tx,"set",[id,c.arg(3)])?
+    if c.sp_yes(c.arg(4))? {
+        let _ = c.method(done,"add",[id])?
+        let _ = c.method(pending,"delete",[id])?
+    }
+    let parts: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env,committed)? { parts.push(c.method(tx,"get",[core.napi.js_at(c.env,committed,i)?])?) }
+    if !c.sp_yes(c.method(committed,"includes",[id])?)? { parts.push(c.arg(3)) }
+    c.method(c.method(core.napi.js_list(c.env,parts)?,"join",[c.string(" ")?])?,"trim",[])?
+}

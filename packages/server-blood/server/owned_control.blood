@@ -1,0 +1,96 @@
+namespace server
+
+priv fn read_allowed(config:Access) -> bool needs { DispatchGate, std.sys.Fs, std.os.Libc } {
+    if config.supervised.is_none() { return dispatch_allowed(config) }
+    valid_profile(config) && refusal(config,config.root,false).is_none() && DispatchGate.current()
+}
+
+priv fn lead_projection(session:str) -> Option<str> needs { ocsessionmembership.Wire } {
+    let buf = std.bytes.Bytes.zeroed(65536)
+    let n = ocsessionmembership.Wire.lead(session,mut buf.slice_mut(0,65536))
+    if n == 0 || n >= 65536 { return .None }
+    let raw = std.text.from_utf8_slice(buf.slice_mut(0,n)) ?? return .None
+    let doc = std.json.Value.parse(raw) ?? return .None
+    if !answer_unique(doc) || field_text(doc,"id") != session { return .None }
+    let metadata = doc.get("metadata") ?? return .None
+    let meta = metadata.get("openchamber") ?? return .None
+    if !control_root(meta) || (metadata.get("hidden") ?? .Bool(false)) != .Bool(false) ||
+        !(meta.get("kind") ?? .Null).is_null() || !(meta.get("remoteOwner") ?? .Null).is_null() { return .None }
+    .Some(move raw)
+}
+
+priv layer ReadSession(read:WindowRead, config:Access): LeadAux, DispatchGate
+    needs { LaunchImage, ocsessionmembership.Wire, ocruntimebinding.Wire, ochandoff.Channel, ocunlockedsource.Wire } {
+    fn current() -> bool {
+        store_pin(config) == .Some(read.store.clone()) && !std.tasks.scope_cancelled() && ochandoff.live() && ochandoff.generation() == read.generation &&
+            owned_unlocked_revision() == .Some(read.unlocked) && lead_projection(read.target.session) == .Some(read.raw.clone())
+    }
+    fn request(req:oclead.Request) -> oclead.Reply {
+        if req.op != "session" || req.session != read.target.session { return lead_error(403) }
+        let .Some(raw) = lead_projection(req.session) else { return lead_error(403) }
+        if raw != read.raw { return lead_error(403) }
+        lead_ok(std.json.Value.parse(raw) ?? .Null)
+    }
+}
+
+priv fn human_render(config:Access, read:WindowRead, req:http.Request) -> Option<http.Response>
+    needs { LaunchImage, ocorchestrator.Native, ocsquad.Files, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock,
+        ocsessionmembership.Wire, ocruntimebinding.Wire, ochandoff.Channel, ocunlockedsource.Wire } {
+    let body = std.text.from_utf8_slice(req.body_bytes()) ?? return .None
+    let settings = config.clone()
+    settings.watch_owner = read.target.session.clone()
+    settings.lead_private = true
+    settings.server_id = read.target.machine.clone()
+    settings.managed = true
+    let db = orchestrator(settings)
+    let timer = std.sync.Mutex.new(WatchTimer {})
+    defer {
+        orchestrator_stop(move db,timer)
+        let _ = timer.into_inner()
+    }
+    let host = SquadHost { owner: read.target.session.clone(), approved:[],pid:LaunchImage.pid(),config:settings }
+    let access = occaller.Access { authority:.Human(read.target.owner.clone()) }
+    provide { ReadSession(read,config) } {
+        let .Ok(reply) = control_human(host,db,access,body) else { return .None }
+        if reply.status != 200 {
+            let data = std.json.Value.parse(reply.body) ?? return .None
+            if data is .Str(message) { return .Some(problem(reply.status,message)) }
+        }
+        .Some(json(reply.status,reply.body.clone()))
+    }
+}
+
+priv fn human_rejection(config:Access,req:http.Request) -> Option<http.Response>
+    needs { ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ocruntimebinding.Wire, ochandoff.Channel, std.sys.Fs, std.sys.Clock } {
+    let fields = request_headers(req)?
+    if !window_candidate(req,fields) { return .None }
+    let parts = fields.get("authorization")?.split(" ")
+    if parts.len() != 2 || parts[1].len() > 256 || authorized(fields,config.token) { return .None }
+    let data = std.json.Value.parse_bytes(req.body_bytes()) ?? return .None
+    if !answer_unique(data) { return .None }
+    let action = field_text(data,"action")
+    provide { OwnedUnlocked, OwnedAccountSource(config.profile.path), OwnedAccountPolicy(config), oclivemembers.Adapter } {
+        let _ = ocprincipal.resolve(config.profile.path,parts[1])?
+    }
+    if action == "lead.poolDetails" {
+        let input = data.get("input") ?? .Null
+        if field_text(input,"sessionId").is_empty() || field_text(input,"poolId").is_empty() {
+            return .Some(problem(400,"Expected a lead and a squad"))
+        }
+        return .None
+    }
+    match action {
+        "watch.list" | "watch.read" => .Some(problem(400,"Use Watch from the session receiving the reports")),
+        "lead.team" | "lead.decisions" => .Some(problem(400,"Call this from the lead session itself")),
+        "squad.list" | "squad.status" | "squad.result" | "squad.knowledge" | "squad.messages" =>
+            .Some(problem(403,"A squad needs an enabled control tool and a calling session")),
+        _ => .None,
+    }
+}
+
+priv fn store_pin(config:Access) -> Option<str> needs { LaunchImage } {
+    let buf = std.bytes.Bytes.zeroed(512)
+    let n = LaunchImage.store(config.profile.path,mut buf.slice_mut(0,512))
+    if n == 0 || n >= 512 { return .None }
+    .Some(std.text.from_utf8_slice(buf.slice_mut(0,n)) ?? return .None)
+}

@@ -1,0 +1,28 @@
+namespace server
+
+priv shareable extern service LoginIO {
+    fn call(input: [u8], mut output: [u8]) -> u64 = "oc_login_io"
+    fn prepare(input: [u8]) -> () = "oc_login_prepare"
+    fn machines(input: [u8], mut output: [u8]) -> u64 = "oc_account_machines"
+}
+
+// Sign-in to this server with its owner's account. Neither call waits for a
+// renewal. `state` never uses the network.
+priv shareable extern service AccountGate {
+    fn state(account: [u8], browser: [u8], epoch: u64) -> i32 = "oc_login_browser_state"
+    fn call(input: [u8], mut output: [u8]) -> u64 = "oc_login_browser"
+    /// A browser device's own call to the account service.
+    fn step(input: [u8], mut output: [u8]) -> u64 = "oc_login_browser_step"
+}
+
+priv shareable extern service SyncIO {
+    fn catalog_current(handle: u64) -> i32 = "oc_sync_catalog_current"
+    fn catalog_finish(handle: u64, github: [u8], scm: [u8], linear: [u8]) -> i32 = "oc_sync_catalog_finish"
+    fn begin(path: [u8], dev: u64, inode: u64, blocked: i32, selection: [u8], root: [u8], knowledge: [u8]) -> u64 = "oc_sync_begin"
+    fn current(handle: u64) -> i32 = "oc_sync_current"
+    fn save(handle: u64, data: [u8]) -> i32 = "oc_sync_save"
+    fn tasks(handle: u64, step: i32, input: [u8]) -> i32 = "oc_sync_tasks"
+    fn read(handle: u64, secrets: i32, mut output: [u8]) -> u64 = "oc_sync_read"
+    fn diff(input: [u8], mut output: [u8]) -> u64 = "oc_sync_diff"
+    fn close(handle: u64) -> i32 = "oc_sync_close"
+}

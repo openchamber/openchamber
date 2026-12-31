@@ -1,0 +1,210 @@
+namespace core
+
+pub fn gh_patch_readers(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "readGitHubChangeRequestPatch", c.closure("github.readPatch", c.arg(0))?)?
+    c.set(out, "readGitHubChangeRequestFile", c.closure("github.readFile", c.arg(0))?)?
+    out
+}
+
+priv fn gh_patch_fn(c: Call, frame: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let override = gh_field(c, c.get(frame, "overrides")?, key)?
+    if !gh_missing(c, override)? { return override }
+    c.get(c.get(frame, "deps")?, key)?
+}
+
+pub fn gh_read_patch(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_patch_start(c, false)? }
+pub fn gh_read_file(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_patch_start(c, true)? }
+
+priv fn gh_patch_start(c: Call, file: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.object()?
+    c.set(frame, "deps", c.receiver())?
+    c.set(frame, "overrides", c.arg(1))?
+    c.set(frame, "file", c.boolean(file))?
+    c.set(frame, "input", c.arg(0))?
+    gh_copy(c, frame, c.arg(0), ["session", "directory", "remote", "number", "sourceRepo", "linked"])?
+    if file { gh_copy(c, frame, c.arg(0), ["path", "previousPath", "status", "binary"])? }
+    let resolve = gh_patch_fn(c, frame, "resolveGitHubRepoFromDirectory")?
+    let args = [c.get(frame, "directory")?, c.get(frame, "remote")?]
+    gh_await(c, try c.call(resolve, c.undefined(), args), frame, "github.patchRepo", "")?
+}
+
+priv fn gh_http_failure(c: Call, status: f64, code: str, message: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = gh_error(c, c.string(message)?, c.string(code)?, c.undefined())?
+    c.set(error, "statusCode", c.number(status)?)?
+    core.napi.js_throw(c.env, error)?
+}
+
+pub fn gh_patch_repo(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let repo = c.get(c.arg(0), "repo")?
+    if !gh_truth(c, gh_field(c, repo, "owner")?)? || !gh_truth(c, gh_field(c, repo, "repo")?)? { gh_http_failure(c, 400.0, "no-github-remote", "This directory has no GitHub remote")? }
+    c.set(frame, "repo", repo)?
+    let host = gh_normal_name(c, c.string(gh_name(c, c.get(repo, "host")?)?)?)?
+    let enterprise = !host.is_empty() && host != "github.com"
+    c.set(frame, "enterprise", c.boolean(enterprise))?
+    if enterprise {
+        let get = gh_patch_fn(c, frame, "getOctokitForHost")?
+        let args = [c.string(host)?]
+        return gh_await(c, try c.call(get, c.undefined(), args), frame, "github.patchAccount", "")?
+    }
+    let options = c.object()?
+    c.set(options, "onUnauthorized", c.closure("github.patchUnauthorized", frame)?)?
+    let get = gh_patch_fn(c, frame, "getOctokitForAccountId")?
+    let args = [gh_path(c, frame, ["session", "accountId"])?, options]
+    gh_await(c, try c.call(get, c.undefined(), args), frame, "github.patchAccount", "")?
+}
+
+pub fn gh_patch_unauthorized(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let overrides = c.get(c.receiver(), "overrides")?
+    let callback = gh_field(c, overrides, "onAccountUnavailable")?
+    let result = if gh_missing(c, callback)? { c.undefined() } else { c.call(callback, overrides, [c.arg(0)])? }
+    let frame = core.napi.js_list(c.env, [c.get(c.receiver(), "deps")?, c.arg(0), c.arg(1)])?
+    let promise = c.method(core.napi.js_global(c.env, "Promise")?, "resolve", [result])?
+    c.method(promise, "then", [c.closure("github.patchPersist", frame)?])?
+}
+
+pub fn gh_patch_persist(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_truth(c, gh_saved(c, 2)?)? { return c.undefined() }
+    let deps = gh_saved(c, 0)?
+    let args = [c.get(gh_saved(c, 1)?, "accountId")?, c.string("unauthorized")?]
+    gh_await(c, try c.method(deps, "markGitHubAuthAccountInvalid", args), deps, "github.fallback", "")?
+}
+
+pub fn gh_patch_account(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    if !gh_truth(c, c.arg(0))? { gh_http_failure(c, 401.0, "github-not-connected", "GitHub account is unavailable")? }
+    let client = if gh_truth(c, c.get(frame, "enterprise")?)? { c.arg(0) } else { c.get(c.arg(0), "octokit")? }
+    c.set(frame, "client", client)?
+    let source = c.get(frame, "sourceRepo")?
+    let repo = c.get(frame, "repo")?
+    if gh_truth(c, source)? {
+        if gh_truth(c, c.get(frame, "linked")?)? { return gh_pull_read(c, source)? }
+        if !gh_truth(c, c.method(c.get(frame, "deps")?, "sameRepositoryName", [source, repo])?)? {
+            let options = c.object()?
+            c.set(options, "strictErrors", c.boolean(true))?
+            let args = [client, c.get(frame, "directory")?, c.get(frame, "remote")?, options]
+            let resolve = gh_patch_fn(c, frame, "resolveRepoNetwork")?
+            return gh_await(c, try c.call(resolve, c.undefined(), args), frame, "github.patchNetwork", "")?
+        }
+    }
+    gh_pull_read(c, repo)?
+}
+
+pub fn gh_patch_network(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let source = c.get(frame, "sourceRepo")?
+    let deps = c.get(frame, "deps")?
+    let member = c.method(deps, "changeRequestNetworkTarget", [c.arg(0), source, c.get(deps, "sameRepositoryName")?])?
+    if gh_missing(c, member)? {
+        let number = gh_string(c, c.get(frame, "number")?)?
+        let pair = "${c.text(c.get(source, "owner")?)?}/${c.text(c.get(source, "repo")?)?}"
+        gh_http_failure(c, 409.0, "PULL_REQUEST_REPOSITORY_MISMATCH", "Pull request #$number belongs to $pair, which is outside this checkout's repository network")?
+    }
+    gh_pull_read(c, member)?
+}
+
+priv fn gh_accept(c: Call, query: u64, value: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let headers = c.object()?
+    c.set(headers, "accept", c.string(value)?)?
+    c.set(query, "headers", headers)?
+}
+
+priv fn gh_patch_request(c: Call, path: str, query: u64, next: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let args = [c.string("GET /repos/{owner}/{repo}/$path")?, query]
+    let client = c.get(c.receiver(), "client")?
+    gh_await(c, try c.method(client, "request", args), c.receiver(), next, "")?
+}
+
+priv fn gh_pull_read(c: Call, target: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let repo = c.object()?
+    gh_copy(c, repo, target, ["owner", "repo"])?
+    c.set(c.receiver(), "target", repo)?
+    let query = gh_identity(c, repo)?
+    c.set(query, "pull_number", gh_path(c, c.receiver(), ["input", "number"])?)?
+    if !gh_truth(c, c.get(c.receiver(), "file")?)? { gh_accept(c, query, "application/vnd.github.v3.diff")? }
+    gh_patch_request(c, "pulls/{pull_number}", query, "github.patchResponse")?
+}
+
+priv fn gh_hash_assert(c: Call, hash: u64, name: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = c.get(c.receiver(), "deps")?
+    let _ = c.method(c.get(deps, "assert")?, "match", [c.string(gh_string(c, hash)?)?, c.get(deps, "hash")?, c.string("GitHub returned an invalid $name")?])?
+}
+
+pub fn gh_patch_response(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let data = c.get(c.arg(0), "data")?
+    let query = gh_identity(c, c.get(frame, "target")?)?
+    if !gh_truth(c, c.get(frame, "file")?)? {
+        let deps = c.get(frame, "deps")?
+        let _ = c.method(c.get(deps, "assert")?, "match", [data, c.get(deps, "diff")?, c.string("GitHub returned an invalid pull request diff")?])?
+        c.set(query, "number", gh_path(c, frame, ["input", "number"])?)?
+        let out = c.object()?
+        c.set(out, "patch", data)?
+        c.set(out, "meta", query)?
+        return out
+    }
+    let head = gh_path(c, data, ["head", "sha"])?
+    let base = gh_path(c, data, ["base", "sha"])?
+    gh_hash_assert(c, head, "pull request head")?
+    gh_hash_assert(c, base, "pull request base")?
+    c.set(frame, "head", head)?
+    c.set(query, "basehead", c.string("${gh_string(c, base)?}...${gh_string(c, head)?}")?)?
+    gh_patch_request(c, "compare/{basehead}", query, "github.patchCompare")?
+}
+
+pub fn gh_patch_compare(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let base = gh_path(c, c.arg(0), ["data", "merge_base_commit", "sha"])?
+    gh_hash_assert(c, base, "merge base")?
+    let status = c.get(frame, "status")?
+    let files: Vec<u64> = []
+    for old in [true, false] {
+        if core.napi.js_is(c.env, status, if old { "A" } else { "D" })? { files.push(c.string("")?); continue }
+        let path = c.get(frame, "path")?
+        if old && gh_truth(c, c.get(frame, "previousPath")?)? { path = c.get(frame, "previousPath")? }
+        let read = c.closure("github.patchContent", frame)?
+        files.push(c.call(read, c.undefined(), [path, if old { base } else { c.get(frame, "head")? }])?)
+    }
+    let all = c.method(core.napi.js_global(c.env, "Promise")?, "all", [core.napi.js_list(c.env, files)?])?
+    c.method(all, "then", [c.closure("github.patchPair", frame)?])?
+}
+
+pub fn gh_patch_content(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let query = gh_identity(c, c.get(c.receiver(), "target")?)?
+    c.set(query, "path", c.arg(0))?
+    c.set(query, "ref", c.arg(1))?
+    let binary = gh_truth(c, c.get(c.receiver(), "binary")?)?
+    if !binary { gh_accept(c, query, "application/vnd.github.raw+json")? }
+    gh_patch_request(c, "contents/{path}", query, "github.patchEntry")?
+}
+
+pub fn gh_patch_entry(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = c.get(c.arg(0), "data")?
+    if gh_truth(c, c.get(c.receiver(), "binary")?)? {
+        let query = gh_identity(c, c.get(c.receiver(), "target")?)?
+        c.set(query, "file_sha", gh_field(c, data, "sha")?)?
+        return gh_patch_request(c, "git/blobs/{file_sha}", query, "github.patchBlob")?
+    }
+    let deps = c.get(c.receiver(), "deps")?
+    let _ = c.method(c.get(deps, "assert")?, "equal", [c.method(deps, "typeOf", [data])?, c.string("string")?, c.string("GitHub returned invalid file contents")?])?
+    let bytes = c.method(core.napi.js_global(c.env, "Buffer")?, "byteLength", [data])?
+    if core.napi.js_f64(c.env, bytes)? > 5242880.0 { gh_http_failure(c, 413.0, "file-too-large", "This file is too large to show in full")? }
+    data
+}
+
+pub fn gh_patch_blob(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = c.get(c.receiver(), "deps")?
+    let data = c.get(c.arg(0), "data")?
+    let valid = core.napi.js_is(c.env, gh_field(c, data, "encoding")?, "base64")?
+    let _ = c.method(c.get(deps, "assert")?, "ok", [c.boolean(valid), c.string("GitHub returned invalid file contents")?])?
+    let bytes = c.method(core.napi.js_global(c.env, "Buffer")?, "from", [c.get(data, "content")?, c.string("base64")?])?
+    c.method(deps, "documentDataUrl", [bytes])?
+}
+
+pub fn gh_patch_pair(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "original", c.get(c.arg(0), "0")?)?
+    c.set(out, "modified", c.get(c.arg(0), "1")?)?
+    out
+}

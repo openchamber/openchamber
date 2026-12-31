@@ -1,0 +1,210 @@
+namespace oclinear
+
+priv fn setting(s: State, key: str, suffix: str, default_value: str) -> str {
+    fallback(text(s.env,"OPENCHAMBER_LINEAR_$suffix"),fallback(text(s.settings,"linear$key"),default_value))
+}
+priv fn client(s: State) -> str { setting(s,"ClientId","CLIENT_ID","91bbe26a69a2c8568d3683f1e01e776c") }
+priv fn escape(value: str) -> str {
+    let hex = "0123456789ABCDEF"
+    let out = std.bytes.Bytes.new()
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if digit(b) || letter(b) || b == 42 || b == 45 || b == 46 || b == 95 { out.push_byte(b) }
+        else if b == 32 { out.push_byte(43) }
+        else {
+            out.push_byte(37)
+            out.push_byte(hex.byte(b.to_u64() / 16))
+            out.push_byte(hex.byte(b.to_u64() % 16))
+        }
+    }
+    out.to_str() ?? ""
+}
+priv fn form_request(path: str, body: str) -> Request {
+    Request { url: "https://api.linear.app/oauth/$path", body: body.clone(), content_type: "application/x-www-form-urlencoded" }
+}
+priv fn exchange(s: State, fields: str, refresh: bool, send: Request -> Response) -> std.json.Value fails { Failure } {
+    let body = "$fields&client_id=${escape(client(s))}"
+    let secret = setting(s,"ClientSecret","CLIENT_SECRET","")
+    if secret != "" { body.push("&client_secret=${escape(secret)}") }
+    let response = send(form_request("token",body))
+    let payload = parse(response.body)
+    let error = text(payload,"error")
+    if refresh && (response.status == 400 || response.status == 401 || std.text.ascii_lower_str(error) == "invalid_grant") {
+        fail .Offline
+    }
+    if response.status < 200 || response.status >= 300 || error != "" {
+        fail .Remote(fallback(text(payload,"error_description"),fallback(error,"Linear token request failed (${response.status})")))
+    }
+    if !payload.is_object() { fail .Remote("Linear token response was empty") }
+    let token = text(payload,"access_token")
+    if token == "" { fail .Remote("Linear token response was missing access_token") }
+    let seconds = field(payload,"expires_in").as_f64() ?? 0.0
+    let ttl: u64 = if seconds > 0.0 && seconds < 10000000000000.0 { seconds.to_u64() } else { 86400 }
+    let scope = text(payload,"scope")
+    if field(payload,"scope").is_array() {
+        let values: Vec<str> = []
+        for item in rows(field(payload,"scope")) {
+            let value = item.as_str() ?? ""
+            if value.trim() != "" { values.push(value) }
+        }
+        scope = std.text.join(values,",")
+    }
+    let out = std.json.object()
+    out.push("accessToken",.Str(token))
+    out.push("refreshToken",nullable(text(payload,"refresh_token")))
+    out.push("tokenType",.Str(fallback(text(payload,"token_type"),"bearer")))
+    out.push("scope",.Str(scope))
+    out.push("expiresAt",number(s.now_ms + ttl * 1000))
+    out.finish()
+}
+
+priv fn valid_token(mut s: State, id: str, send: Request -> Response) -> str fails { Failure } {
+    let row = account(s,id)
+    let access = text(row,"accessToken")
+    if access == "" { fail .Offline }
+    if (field(row,"expiresAt").as_u64() ?? 0) > s.now_ms + 120000 { return access }
+    let refresh = text(row,"refreshToken")
+    if refresh == "" { clear(mut s,id); fail .Offline }
+    let tokens = exchange(s,"grant_type=refresh_token&refresh_token=${escape(refresh)}",true,send) catch {
+        Failure.Offline => { clear(mut s,id); fail .Offline },
+        _ => ?,
+    }
+    let next = row.clone()
+    for k in keys_of(tokens) {
+        if (k == "refreshToken" || k == "scope") && text(tokens,k) == "" { continue }
+        next = put(next,k,field(tokens,k))
+    }
+    save(mut s,next)
+    text(tokens,"accessToken")
+}
+
+priv fn prune(mut s: State) {
+    let out = std.json.object()
+    for key in keys_of(s.pending) {
+        let pending = field(s.pending,key)
+        if (field(pending,"expiresAt").as_u64() ?? 0) > s.now_ms { out.push(key,pending) }
+    }
+    s.pending = out.finish()
+}
+
+priv fn broker_request(url: str, path: str, state: str, claim: str) -> Request {
+    let body = put(one("state",.Str(state.clone())),"claimSecret",.Str(claim.clone()))
+    Request { url: "$url/$path", body: body.encode() }
+}
+
+priv fn start(mut s: State, input: std.json.Value, generic: bool, send: Request -> Response) -> Reply fails { Failure } {
+    prune(mut s)
+    let broker = setting(s,"BrokerUrl","BROKER_URL","https://api.openchamber.dev/v1/oauth/linear")
+    while broker.ends_with("/") { broker = broker[0..broker.len()-1].clone() }
+    let redirect = setting(s,"RedirectUri","REDIRECT_URI","$broker/callback")
+    let scopes = setting(s,"Scopes","SCOPES","read,write,comments:create")
+    let bytes = std.mem.take(mut s.entropy)
+    if bytes.len() != 96 { fail .Remote("Linear OAuth randomness unavailable") }
+    let verifier = std.enc.base64_str(bytes.slice(0,32),.UrlNoPad)
+    let challenge = std.enc.base64_str(std.crypto.sha256(verifier),.UrlNoPad)
+    let state = std.enc.base64_str(bytes.slice(32,64),.UrlNoPad)
+    let pending = std.json.object()
+    if redirect == "$broker/callback" {
+        let claim = std.enc.base64_str(bytes.slice(64,96),.UrlNoPad)
+        let result = send(broker_request(broker,"start",state,claim))
+        let payload = parse(result.body)
+        if result.status < 200 || result.status >= 300 {
+            fail .Remote(fallback(text(payload,"error"),"Could not start Linear authorization broker (${result.status})"))
+        }
+        if !payload.is_object() { fail .Remote("Could not start Linear authorization broker: invalid response") }
+        if text(payload,"redirectUri") != redirect { fail .Remote("Linear authorization broker returned an unexpected callback URL") }
+        pending.push("broker",.Str(broker))
+        pending.push("claim",.Str(claim))
+    }
+    pending.push("desktop",.Bool((field(input,"origin").as_str() ?? "") == "desktop"))
+    pending.push("verifier",.Str(verifier))
+    pending.push("redirect",.Str(redirect.clone()))
+    pending.push("expiresAt",number(s.now_ms + 600000))
+    s.pending = put(s.pending,state,pending.finish())
+    let url = "https://linear.app/oauth/authorize?response_type=code&client_id=${escape(client(s))}&redirect_uri=${escape(redirect)}&scope=${escape(scopes)}&state=$state&code_challenge=$challenge&code_challenge_method=S256&actor=user&prompt=consent"
+    let out = std.json.object()
+    out.push("authorizationUrl",.Str(url))
+    out.push("expiresIn",number(600))
+    if !generic { out.push("scope",.Str(scopes)) }
+    Reply { body: out.finish().encode() }
+}
+
+priv fn authorize(mut s: State, state: str, code: str, send: Request -> Response) fails { Failure } {
+    let pending = field(s.pending,state)
+    if code == "" {
+        s.pending = change(s.pending,state,.Null,true)
+        fail .Invalid("Linear did not return an authorization code.")
+    }
+    let verifier = text(pending,"verifier")
+    if verifier == "" { fail .Invalid("This authorization session has expired or is unknown to the running app. Return to OpenChamber and click Connect again.") }
+    let redirect = escape(text(pending,"redirect"))
+    let fields = "grant_type=authorization_code&code=${escape(code)}&redirect_uri=$redirect&code_verifier=$verifier"
+    let tokens = exchange(s,fields,false,send)?
+    s.pending = change(s.pending,state,.Null,true)
+    let info = identity(text(tokens,"accessToken"),send) ?? .Null
+    let id = if info.is_null() { fallback(s.active,"legacy") } else { workspace_id(info) }
+    let old = account(s,id)
+    let entry = put(tokens,"workspaceId",.Str(id.clone()))
+    entry = put(entry,"user",field(info,"user"))
+    entry = put(entry,"organization",field(info,"organization"))
+    if text(tokens,"scope") == "" { entry = put(entry,"scope",.Str(text(old,"scope"))) }
+    entry = put(entry,"createdAt",number(field(old,"createdAt").as_u64() ?? s.now_ms))
+    entry = put(entry,"authorizedAt",number(s.now_ms))
+    save(mut s,entry)
+    s.active = id
+}
+
+priv fn poll(mut s: State, send: Request -> Response) {
+    prune(mut s)
+    for key in keys_of(s.pending) {
+        let pending = field(s.pending,key)
+        let url = text(pending,"broker")
+        if url == "" { continue }
+        let claim = text(pending,"claim")
+        let result = send(broker_request(url,"poll",key,claim))
+        if result.status == 202 { continue }
+        if result.status < 200 || result.status >= 300 { return }
+        let payload = parse(result.body)
+        if text(payload,"status") == "failed" { s.pending = change(s.pending,key,.Null,true); return }
+        if text(payload,"status") != "complete" { return }
+        authorize(mut s,key,text(payload,"code"),send) ?? return
+        s.receipts.push(broker_request(url,"complete",key,claim))
+        return
+    }
+}
+
+// Never acknowledge a broker result before the profile owner commits the token.
+priv fn auth_saved(mut s: State, send: Request -> Response) {
+    s.auth_changed = false
+    let receipts = std.mem.take(mut s.receipts)
+    for receipt in receipts { let _ = send(receipt) }
+}
+
+priv fn page(status: u64, message: str, desktop: bool) -> Reply {
+    let title = if status == 200 { "Authorization Complete" } else { "Authorization Failed" }
+    let safe = message.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;").replace("'","&#39;")
+    let html = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>$title — OpenChamber</title><style>:root{color-scheme:light dark}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:Canvas;color:CanvasText}main{max-width:34rem;padding:2.5rem 2rem;text-align:center}h1{font-size:1.25rem;margin:0 0 .75rem}p{margin:0;line-height:1.5;opacity:.85}a.return{display:inline-block;margin-top:1.5rem;padding:.5rem 1.25rem;border-radius:.5rem;border:1px solid color-mix(in srgb,CanvasText 25%,transparent);color:inherit;text-decoration:none}</style></head><body><main><h1>$title</h1><p>$safe</p>"
+    if desktop { html.push(r#"<a class="return" href="openchamber://focus/linear-auth">Return to OpenChamber</a><script>window.location.href = 'openchamber://focus/linear-auth';</script>"#) }
+    html.push("</main></body></html>")
+    Reply { status, body: html, html: true }
+}
+
+priv fn callback(mut s: State, input: std.json.Value, send: Request -> Response) -> Reply {
+    prune(mut s)
+    let state = text(input,"state")
+    let desktop = flag(field(s.pending,state),"desktop")
+    let error = text(input,"error")
+    if error != "" {
+        s.pending = change(s.pending,state,.Null,true)
+        let code = std.text.ascii_lower_str(error)
+        let bad = code == "access_denied" || code == "missing_code" || code == "unknown_state"
+        return page(if bad { 400 } else { 502 },fallback(text(input,"error_description"),error),desktop)
+    }
+    authorize(mut s,state,text(input,"code"),send) catch {
+        Failure.Invalid(msg) => return page(400,msg,desktop),
+        Failure.Remote(msg) => return page(502,msg,desktop),
+        Failure.User(msg) => return page(502,msg,desktop),
+        Failure.Offline => return page(502,"Linear authorization failed. Return to OpenChamber and click Connect again.",desktop),
+    }
+    page(200,"You can close this tab and return to OpenChamber.",desktop)
+}

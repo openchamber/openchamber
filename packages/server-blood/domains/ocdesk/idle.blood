@@ -1,0 +1,84 @@
+namespace ocdesk
+
+@derive(Copy)
+pub enum State { Idle, Busy, Unknown }
+
+pub fn State.name(state: State) -> str {
+    match state {
+        .Idle => "idle",
+        .Busy => "busy",
+        .Unknown => "unknown",
+    }
+}
+
+@derive(std.Json)
+pub struct Session {
+    pub id: str
+    pub status: Option<str> = .None
+    pub busy_phase: bool = false
+    pub permissions: bool = false
+    pub forms: bool = false
+    pub pages: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct Sessions {
+    pub readable: bool
+    pub rows: Vec<Session>
+}
+
+priv fn working(sessions: Sessions) -> Option<Set<str>> {
+    if !sessions.readable { return .None }
+    let active: Set<str> = Set.new()
+    for row in sessions.rows {
+        let busy = row.busy_phase || row.permissions || row.forms
+        for page in row.pages {
+            if !page.starts_with("workflow:") { busy = true }
+        }
+        if row.status is .Some(status) {
+            if status == "busy" || status == "retry" { busy = true }
+            if !busy && status != "idle" { return .None }
+        }
+        if busy { let _ = active.insert(row.id.clone()) }
+    }
+    .Some(move active)
+}
+
+pub fn count(before: Sessions, jobs: Option<Vec<str>>, after: Sessions) -> Option<u64> {
+    let .Some(ids) = working(before) else { return .None }
+    let .Some(running) = jobs else { return .None }
+    let .Some(current) = working(after) else { return .None }
+    for id in running { let _ = ids.insert(id.clone()) }
+    for id in current.items_view() { let _ = ids.insert(id.clone()) }
+    .Some(ids.len())
+}
+
+@derive(std.Json)
+pub struct Snapshot {
+    pub sessions: Sessions
+    pub catalogs_loaded: bool
+    pub assist: bool
+    pub running_terminal_modes: Option<Vec<str>>
+    pub scheduled: Option<bool>
+    pub workflow: bool
+    pub goal: bool
+    pub queue: bool
+    pub review: bool
+    pub jobs: Option<bool>
+}
+
+pub fn idle(input: Snapshot) -> State {
+    if !input.catalogs_loaded || !input.sessions.readable { return .Unknown }
+    if input.assist { return .Busy }
+    let .Some(modes) = input.running_terminal_modes else { return .Unknown }
+    let .Some(ids) = working(input.sessions) else { return .Unknown }
+    if ids.len() > 0 { return .Busy }
+    for mode in modes {
+        if mode != "" && mode != "command" && mode != "interactive" { return .Unknown }
+    }
+    if !modes.is_empty() { return .Busy }
+    let .Some(scheduled) = input.scheduled else { return .Unknown }
+    if scheduled || input.workflow || input.goal || input.queue || input.review { return .Busy }
+    let .Some(jobs) = input.jobs else { return .Unknown }
+    if jobs { .Busy } else { .Idle }
+}

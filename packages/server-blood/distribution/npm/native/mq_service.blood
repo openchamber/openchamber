@@ -1,0 +1,105 @@
+namespace core
+
+pub fn mq_detail_error(c: Call, ctor: u64, message: u64, code: u64, key: str, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let detail = c.lead_dict([key.clone()], [value])?
+    core.napi.js_throw(c.env, core.napi.js_new(c.env, ctor, [message, code, detail])?)?
+    c.undefined()
+}
+
+pub fn mq_project_of(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let found = c.null()
+    for id in c.mq_rows(c.arg(0))? {
+        if !c.lead_truth(id)? { continue }
+        if c.lead_truth(found)? { return c.mq_refuse(c.arg(2), "Several projects have this taskId. Choose projectId.", 409.0)? }
+        found = id
+    }
+    if c.lead_truth(found)? { return found }
+    let message = c.string("Scheduled task not found: ${c.text(c.arg(1))?}")?
+    mq_detail_error(c, c.arg(2), message, c.number(404.0)?, "code", c.string("task_not_found")?)?
+}
+
+pub fn mq_named_model(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let stored = c.arg(1)
+    let provider = c.mq_field(input, "providerID")?
+    let model = c.mq_field(input, "modelID")?
+    if provider.is_empty() || model.is_empty() || core.napi.js_is_true(c.env, c.mq_read(input, "useDefaults")?)? { return c.null() }
+    if c.mq_is(stored, "providerID", provider)? && c.mq_is(stored, "modelID", model)? && !core.napi.js_is_true(c.env, c.get(stored, "useDefaults")?)? { return c.null() }
+    c.lead_dict(["providerID", "modelID"], [c.string(provider)?, c.string(model)?])?
+}
+
+pub fn mq_known_model(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entries = c.mq_rows(c.arg(0))?
+    if entries.is_empty() { return c.undefined() }
+    let provider = c.text(c.get(c.arg(1), "providerID")?)?
+    let model = c.text(c.get(c.arg(1), "modelID")?)?
+    for entry in entries {
+        if c.mq_is(entry, "providerID", provider)? && (c.mq_is(entry, "id", model)? || c.mq_is(entry, "modelID", model)?) { return c.undefined() }
+    }
+    c.mq_refuse(c.arg(2), "unknown model: $provider/$model", 400.0)?
+}
+
+pub fn mq_save_guard(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let expected = c.arg(0)
+    let actual = c.arg(1)
+    if !c.lead_truth(expected)? { return c.undefined() }
+    if !c.lead_truth(actual)? { return c.mq_refuse(c.arg(3), "Scheduled task not found: ${c.text(c.get(expected, "id")?)?}", 404.0)? }
+    let rows = Vec.new<u64>()
+    for row in [actual, expected] {
+        let copy = c.mq_merge(c.object()?, row)?
+        c.set(copy, "state", c.undefined())?
+        c.set(copy, "loopApproval", c.undefined())?
+        rows.push(copy)
+    }
+    if !c.lead_truth(c.call(c.arg(2), c.undefined(), rows.view_of())?)? {
+        let name = c.text(c.get(expected, "name")?)?
+        return c.mq_refuse(c.arg(3), "\"$name\" changed while this save was checked. Read the task again and retry.", 409.0)?
+    }
+    c.undefined()
+}
+
+pub fn mq_task_change(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let old = c.arg(0)
+    let next = c.arg(1)
+    let validate = c.lead_truth(c.arg(2))?
+    if !c.mq_true(if validate { next } else { old }, "targetSessionId")? { return c.boolean(false) }
+    if !c.lead_same(c.mq_read(old, "targetSessionId")?, c.get(next, "targetSessionId")?)? { return c.boolean(true) }
+    let disabled = c.lead_same(c.get(next, "enabled")?, c.boolean(false))?
+    c.boolean(if validate { !disabled } else { disabled && c.mq_true(old, "enabled")? })
+}
+
+pub fn mq_run_response(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.arg(0)
+    let ctor = c.arg(1)
+    let reason = c.get(row, "error")?
+    if c.mq_true(row, "running")? || c.mq_true(row, "queued")? {
+        let message = if c.lead_truth(reason)? { reason } else { c.string("Task already running")? }
+        let busy = if c.mq_true(row, "queued")? { "queued" } else { "running" }
+        return mq_detail_error(c, ctor, message, c.number(409.0)?, "busy", c.string(busy)?)?
+    }
+    if c.mq_true(row, "skipped")? { return c.mq_refuse(ctor, "Task not found or disabled", 404.0)? }
+    let task = c.get(row, "task")?
+    if c.mq_is(row, "status", "skipped")? {
+        let why = if core.napi.js_type(c.env, reason)? is .Text { reason } else { c.string("The check found nothing to do")? }
+        return c.lead_dict(["task", "sessionId", "skipped"], [task, c.undefined(), why])?
+    }
+    if !c.mq_true(row, "ok")? {
+        let code = if c.mq_true(row, "statusCode")? { c.get(row, "statusCode")? } else { c.number(500.0)? }
+        let message = if c.lead_truth(reason)? { reason } else { c.string("Task run failed")? }
+        return mq_detail_error(c, ctor, message, code, "task", task)?
+    }
+    let out = c.lead_dict(["task", "sessionId"], [task, c.get(row, "sessionID")?])?
+    c.mq_optional(row, out, ["persistError"], [])?
+    mq_copy_truthy(c, out, row, ["directory"])?
+    out
+}
+
+pub fn mq_heartbeat(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.arg(0)
+    let number = core.napi.js_global(c.env, "Number")?
+    if !c.lead_same(value, c.null())? {
+        let n = c.call(number, c.undefined(), [value])?
+        if c.lead_truth(c.method(number, "isFinite", [n])?)? { return c.number(std.num.clamp(core.napi.js_f64(c.env, n)?, 15000.0, 30000.0))? }
+    }
+    c.number(25000.0)?
+}

@@ -101,6 +101,7 @@ function createDisclosure(blockId: string, truncateTitle: boolean) {
 
     let expanded = false;
     let text: string | undefined;
+    let video: Extract<SessionNoticeLine, { mode: 'folded' }>['video'];
     let summary = '';
     let context: NativeContext;
     let body: ReturnType<typeof buildBody> | undefined;
@@ -152,7 +153,7 @@ function createDisclosure(blockId: string, truncateTitle: boolean) {
             }).catch(() => undefined);
         }
 
-        const details = mountSessionNoticeDetails(host, context.islands, value, blockId, () => {
+        const details = mountSessionNoticeDetails(host, context.islands, value, blockId, video, context.directory, () => {
             mounted = true;
             if (expanded) move();
         });
@@ -220,12 +221,13 @@ function createDisclosure(blockId: string, truncateTitle: boolean) {
                 element.remove();
                 return;
             }
-            if (text !== line.text) {
+            if (text !== line.text || video?.path !== line.video?.path || video?.jobID !== line.video?.jobID) {
                 text = line.text;
+                video = line.video;
                 summary = getReasoningSummary(text);
                 syncText(excerpt, summary);
                 syncAttribute(excerpt, 'title', summary);
-                body?.update(text);
+                body?.update(text, video, context.directory);
                 if (expanded && !body) {
                     body = buildBody(text);
                     body.paint();

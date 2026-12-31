@@ -1,0 +1,79 @@
+namespace ocguestservice
+
+// Opaque references into the host's private vault. No bearer, verifier or
+// client secret is needed for deciding whether a handle can be released.
+@derive(std.Json)
+pub struct Target {
+    pub api: str,
+    pub authorize: str = "",
+    pub token: str = "",
+}
+
+priv fn same(a: Target, b: Target) -> bool {
+    !a.api.is_empty() && a.api == b.api && a.authorize == b.authorize && a.token == b.token
+}
+
+priv struct Pending {
+    priv id: str,
+    priv revision: u64,
+    priv state: str,
+    priv verifier: u64,
+    priv target: Target,
+    priv expires: u64,
+}
+
+pub struct PendingAuth { priv items: Vec<Pending> }
+
+pub fn PendingAuth.new() -> PendingAuth { PendingAuth { items: [] } }
+
+// Returned handles must be destroyed in the same critical section.
+pub fn PendingAuth.prune(mut a: PendingAuth, now: u64, revoke: str) -> Vec<u64> {
+    let retired: Vec<u64> = []
+    let keep: Vec<Pending> = []
+    for p in a.items {
+        if p.expires <= now || p.id == revoke { retired.push(p.verifier) }
+        else { keep.push(p.clone()) }
+    }
+    a.items = move keep
+    move retired
+}
+
+pub fn PendingAuth.start(mut a: PendingAuth, p: Permit, target: Target, now: u64, state: str, verifier: u64) -> Option<Vec<u64>> {
+    if !(p.op is .Start) || !identifier(p.id) || target.authorize.is_empty() || target.token.is_empty() ||
+        target.api.is_empty() || state.is_empty() || verifier == 0 || now > std.u64.MAX - 600000 { return .None }
+    for item in a.items {
+        if item.state == state || item.verifier == verifier { return .None }
+    }
+    let retired = a.prune(now, p.id)
+    a.items.push(Pending { id: p.id.clone(), revision: p.revision, target: target.clone(), state: state.clone(), verifier, expires: now + 600000 })
+    .Some(move retired)
+}
+
+@derive(Copy)
+pub enum Exchange { Refused, Destroy(u64), Use(u64) }
+
+pub fn PendingAuth.consume(mut a: PendingAuth, p: Permit, target: Target, now: u64, state: str) -> Exchange {
+    if !(p.op is .Callback) || state.is_empty() { return .Refused }
+    let answer: Exchange = .Refused
+    let keep: Vec<Pending> = []
+    for item in a.items {
+        if item.id != p.id || item.state != trim(state) { keep.push(item.clone()) }
+        else if item.expires <= now || p.revision != item.revision || !same(item.target, target) {
+            answer = .Destroy(item.verifier)
+        } else { answer = .Use(item.verifier) }
+    }
+    a.items = move keep
+    answer
+}
+
+pub struct Credential {
+    pub id: str,
+    pub target: Target,
+    pub handle: u64,
+}
+
+pub fn Credential.release(c: Credential, cmd: Command, current: Target) -> Option<u64> {
+    if !(cmd.permit.op is .Request) || cmd.proxy.is_none() || c.id != cmd.permit.id || c.handle == 0 ||
+        !same(c.target, current) { return .None }
+    .Some(c.handle)
+}

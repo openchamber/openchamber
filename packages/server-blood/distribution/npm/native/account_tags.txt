@@ -1,0 +1,7 @@
+account.tagTrim account_tag_trim call
+account.tagDelivery account_tag_delivery call
+account.tagClear account_tag_clear call
+account.tagRestore account_tag_restore call
+account.tagClaim account_tag_claim call
+account.parentEvent account_parent_event call
+account.parentCached account_parent_cached call

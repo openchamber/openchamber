@@ -1,0 +1,32 @@
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/audit.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <sched.h>
+#include <stddef.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+// Test-only, applied before the disposable runtime starts JS. Allow threads
+// but no descendant processes, command execution or re-execution of the CLI.
+#define EQ(n, yes, no) BPF_JUMP(BPF_JMP|BPF_JEQ|BPF_K, (n), (yes), (no))
+#define LOAD(field) BPF_STMT(BPF_LD|BPF_W|BPF_ABS, offsetof(struct seccomp_data, field))
+#define RESULT(value) BPF_STMT(BPF_RET|BPF_K, (value))
+__attribute__((constructor)) static void restrict_child(void) {
+    struct sock_filter rules[] = {
+        LOAD(arch), EQ(AUDIT_ARCH_X86_64, 1, 0), RESULT(SECCOMP_RET_KILL_PROCESS),
+        LOAD(nr),
+        BPF_JUMP(BPF_JMP|BPF_JGE|BPF_K, 0x40000000, 0, 1), RESULT(SECCOMP_RET_ERRNO|EPERM),
+        EQ(SYS_clone3, 0, 1), RESULT(SECCOMP_RET_ERRNO|ENOSYS),
+        EQ(SYS_execve, 7, 0), EQ(SYS_execveat, 6, 0), EQ(SYS_fork, 5, 0), EQ(SYS_vfork, 4, 0),
+        EQ(SYS_clone, 0, 2), LOAD(args[0]),
+        BPF_JUMP(BPF_JMP|BPF_JSET|BPF_K, CLONE_THREAD, 0, 1),
+        RESULT(SECCOMP_RET_ALLOW), RESULT(SECCOMP_RET_ERRNO|EPERM),
+    };
+    struct sock_fprog filter = { .len = sizeof rules / sizeof rules[0], .filter = rules };
+    if (fcntl(3, F_SETFD, FD_CLOEXEC) < 0 || prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) ||
+        syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, &filter)) _exit(78);
+}

@@ -10,7 +10,7 @@ import { githubLikeDescriptor } from '@/lib/source-control/providers/descriptor.
 import { useSourceControlProviderRegistry } from '@/lib/source-control/providers/registry';
 import { linearLikeTrackerDescriptor } from '@/lib/trackers/descriptor.fixture';
 import { useTrackerRegistry } from '@/lib/trackers/registry';
-import { createWebAPIs } from '../../../../web/src/api';
+import { createWebAPIs } from '../../../browser/src/api';
 import { ReferencePreview } from './ReferencePreview';
 import type { CachedValue } from './referenceCache';
 import type { ReferencePickerItem } from './referencePickerItems';

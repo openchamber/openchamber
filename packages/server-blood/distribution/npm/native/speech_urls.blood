@@ -1,0 +1,105 @@
+namespace core
+
+priv fn speech_url_result(c: Call, value: u64, message: str = "", code: str = "") -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    if message.is_empty() { c.set(out,"value",value)? } else { c.set(out,"error",c.string(message)?)? }
+    if !code.is_empty() { c.set(out,"code",c.string(code)?)? }
+    out
+}
+priv fn speech_base(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let url = c.arg(0)
+    let none = c.undefined()
+    if core.napi.js_type(c.env,url)? == .Undefined { return speech_url_result(c,none)? }
+    if c.sp_absent(url)? { return speech_url_result(c,none,"Custom server URL is invalid","invalid_base_url")? }
+    let protocol = c.text(c.get(url,"protocol")?)?
+    if protocol != "http:" && protocol != "https:" { return speech_url_result(c,none,"Custom server URL must use http or https","invalid_base_url")? }
+    if c.sp_yes(c.get(url,"username")?)? || c.sp_yes(c.get(url,"password")?)? { return speech_url_result(c,none,"Custom server URL must not include credentials","invalid_base_url")? }
+    let host = c.text(c.get(url,"hostname")?)?
+    if host != "localhost" && host != "127.0.0.1" && host != "[::1]" && host != "host.docker.internal" {
+        if c.sp_yes(c.call(c.arg(1), none, [])?)? { return speech_url_result(c,none,"In enterprise mode a custom speech server has to run on this machine.","enterprise_mode")? }
+        let flag = c.text(c.arg(2))?
+        if flag != "1" && flag != "true" && !(flag.is_empty() && c.text(c.arg(3))? == "desktop") {
+            return speech_url_result(c,none,"Remote custom server URLs are disabled. Set OPENCHAMBER_ALLOW_REMOTE_OPENAI_COMPAT_URLS=true to allow this host.","remote_disabled")?
+        }
+    }
+    let authority = c.text(c.get(url,"host")?)?
+    let path = c.text(c.get(url,"pathname")?)?
+    let end = path.len()
+    while end > 0 && path.byte(end-1) == 47 { end -= 1 }
+    speech_url_result(c,c.string("$protocol//$authority${path[0..end]}")?)?
+}
+priv fn speech_control_chars(text: str) -> bool {
+    for code in text.chars() { if code < 32 || code == 127 { return true } }
+    false
+}
+priv fn speech_endpoint(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let none = c.undefined()
+    let text = c.text(c.arg(0))?
+    if text.is_empty() { return speech_url_result(c,none)? }
+    let error = if core.napi.js_f64(c.env,c.arg(1))? > 1024.0 { "must be at most 1024 characters" }
+        else if speech_control_chars(text) { "must not contain control characters" }
+        else if c.sp_yes(c.method(c.arg(2),"test",[c.arg(0)])?)? { "must not contain spaces" }
+        else if text.contains("\\") { "must use forward slashes" }
+        else if text.contains("?") || text.contains("#") { "must not include a query or fragment" }
+        else if text.starts_with("//") || c.sp_yes(c.method(c.arg(3),"test",[c.arg(0)])?)? { "must be a path, not a URL" }
+        else { "" }
+    if !error.is_empty() { return speech_url_result(c, none, "Endpoint path $error")? }
+    let path = if text.starts_with("/") { text.clone() } else { "/$text" }
+    for part in path[1..path.len()].clone().split("/") {
+        let decoded = c.call(c.arg(4),none,[c.string(part)?])?
+        let s = c.text(decoded)?
+        if s.is_empty() || s == "." || s == ".." || s.contains("/") || s.contains("\\") || speech_control_chars(s) || c.sp_yes(c.method(c.arg(2),"test",[decoded])?)? {
+            return speech_url_result(c,none,"Endpoint path must be a plain resource path")?
+        }
+    }
+    speech_url_result(c,c.string(path)?)?
+}
+priv fn speech_status(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let status = core.napi.js_f64(c.env,c.arg(0))?.to_u64()
+    if status >= 200 && status < 300 { return c.undefined() }
+    let out = c.object()?
+    let code = match status {
+        401 | 403 => "rejected_key",
+        400 | 404 | 405 | 410 | 422 | 501 => "",
+        _ => if status >= 300 && status < 400 { if c.sp_yes(c.arg(1))? { "redirected" } else { "" } } else { "upstream_error" },
+    }
+    if code.is_empty() { c.set(out,"voices",core.napi.js_list(c.env,[])?)? } else { c.set(out,"code",c.string(code)?)? }
+    out
+}
+priv fn speech_ids(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = c.arg(0)
+    let groups = c.sp_field(data,"data")?
+    let direct = c.sp_field(data,"voices")?
+    let lists: Vec<u64> = []
+    if core.napi.js_is_array(c.env,direct)? { lists.push(direct) }
+    else if core.napi.js_is_array(c.env,groups)? {
+        for i in 0..core.napi.js_len(c.env,groups)? {
+            let list = c.sp_field(core.napi.js_at(c.env,groups,i)?,"voices")?
+            if core.napi.js_is_array(c.env,list)? { lists.push(list) }
+        }
+    }
+    let seen: Set<str> = Set.new()
+    let out: Vec<u64> = []
+    for list in lists {
+        for i in 0..core.napi.js_len(c.env,list)? {
+            let item = core.napi.js_at(c.env,list,i)?
+            let id = item
+            if core.napi.js_type(c.env,id)? != .Text { id = c.sp_field(item,"id")? }
+            if core.napi.js_type(c.env,id)? != .Text { id = c.sp_field(item,"name")? }
+            if core.napi.js_type(c.env,id)? != .Text { continue }
+            let name = c.method(id,"trim",[])?
+            if c.sp_yes(name)? && seen.insert(c.text(name)?) { out.push(name) }
+            if out.len() == 1000 { return core.napi.js_list(c.env,out)? }
+        }
+    }
+    core.napi.js_list(c.env,out)?
+}
+priv fn speech_echoes(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.sp_yes(c.arg(0))? {
+        for i in 0..core.napi.js_len(c.env,c.arg(1))? {
+            let answer = core.napi.js_at(c.env,c.arg(1),i)?
+            if c.sp_yes(c.method(answer,"includes",[c.arg(0)])?)? { return c.boolean(true) }
+        }
+    }
+    c.boolean(false)
+}

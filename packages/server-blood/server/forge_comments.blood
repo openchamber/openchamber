@@ -1,0 +1,155 @@
+namespace server
+
+// The common planner already checked the binding and the complete target.
+priv fn fw_comments_plan(route: u32, doc: std.json.Value, _binding: ScmBinding) -> Option<ForgePlan> {
+    let target = doc.get("target") ?? return .None
+    let number = gl_id(target,"number")
+    let sha = field_text(target,"headSha")
+    let path = "/pulls/$number/reviews"
+    let count: u64 = 9
+    let data = std.json.object()
+    if route == 2542 {
+        let file = field_text(doc,"path")
+        let side = field_text(doc,"side")
+        let line = gl_id(doc,"line")
+        if sha.is_empty() || file.is_empty() || gl_units(file) > 4096 || line == 0 ||
+            (side != "old" && side != "new") { return .None }
+        count += 4
+        if doc.get_view("startLine").is_some() {
+            let first = gl_id(doc,"startLine")
+            if first == 0 || first >= line { return .None }
+            // The range belongs to the replay digest. Gitea takes only the end line.
+            data.push("startLine",std.json.Value.from_u64(first))
+            count += 1
+        }
+        let comment = std.json.object()
+        comment.push("path",.Str(file))
+        comment.push("body",.Str(fw_text(doc,"body",true)?))
+        comment.push("new_position",std.json.Value.from_u64(if side == "new" { line } else { 0 }))
+        comment.push("old_position",std.json.Value.from_u64(if side == "old" { line } else { 0 }))
+        let items: buf<std.json.Value> = std.buf.new()
+        items.push(comment.finish())
+        data.push("comments",.List { items })
+    } else if route == 2546 {
+        path = "/issues/$number/comments"
+        data.push("body",.Str(fw_text(doc,"body",true)?))
+        count += 1
+    } else if route == 2543 || route == 2544 || route == 2547 || route == 2548 {
+        let id = field_text(doc,"commentId")
+        if route <= 2544 && id.is_empty() { id = "${gl_id(doc,"commentId")}" }
+        let note = gl_number(id)?
+        path = "/issues/comments/$note"
+        count += 1
+        if route == 2543 {
+            data.push("body",.Str(fw_text(doc,"body",true)?))
+            count += 1
+        }
+    } else if route != 2545 { return .None }
+    if doc.len() != count { return .None }
+    .Some(ForgePlan { route, number, pull: route != 2548, head: field_text(target,"head"),
+        base: field_text(target,"base"), sha, path, body: std.json.encode(data.finish()) })
+}
+
+priv fn fw_pending_id(g: ScmGrant, reviews: std.json.Value, viewer: std.json.Value) -> Option<u64> {
+    let login = field_text(viewer,"login")
+    let uid = gl_id(viewer,"id")
+    if !reviews.is_array() || login.is_empty() || uid == 0 ||
+        "${g.binding.instance}#$uid" != g.providerUserId { return .None }
+    let pending: u64 = 0
+    for i in 0..reviews.len() {
+        let review = reviews.at(i) ?? return .None
+        if field_text(review,"state") != "PENDING" { continue }
+        let user = review.get("user") ?? return .None
+        if field_text(user,"login") != login { continue }
+        if pending != 0 || (user.get_view("id").is_some() && gl_id(user,"id") != uid) { return .None }
+        pending = gl_id(review,"id")
+        if pending == 0 { return .None }
+    }
+    .Some(pending)
+}
+
+priv fn fw_in_draft(notes: std.json.Value, plan: ForgePlan) -> Option<bool> {
+    if !notes.is_array() { return .None }
+    for i in 0..notes.len() {
+        let id = gl_id(notes.at(i) ?? return .None,"id")
+        if id == 0 { return .None }
+        if plan.path == "/issues/comments/$id" { return .Some(true) }
+    }
+    .Some(false)
+}
+
+priv fn fw_note_gone(g: ScmGrant, path: str, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    if !gl_current(g,dir,config,meta,pages) { return false }
+    let req = http.ClientRequest.get("${g.binding.instance}/api/v1$path")
+    let reply = so_send(g,dir,config,req.with_max_response_bytes(1048576).with_timeout(http.ClientTimeout {
+        total_ms: 5000, connect_ms: 1000, headers_ms: 4000
+    })) ?? return false
+    reply.status == 404
+}
+
+priv fn fw_comments_run(plan: ForgePlan, g: ScmGrant, _project: std.json.Value, _current: std.json.Value,
+    outcome: ForgeOutcome, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut tx: ForgeTx) -> ScmReply
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let invalid = scm_error(409,"SOURCE_CONTROL_MUTATION_TARGET_INVALID")
+    let failed = scm_error(502,"MALFORMED_PROVIDER_RESPONSE")
+    let unknown = scm_error(409,"SOURCE_CONTROL_MUTATION_OUTCOME_UNKNOWN")
+    let b = g.binding
+    let root = "/repos/${b.owner}/${b.repo}"
+    let path = "$root${plan.path}"
+    let route = plan.route
+    let method = http.Method.Delete
+    let payload = ""
+    let reviews = "$root/pulls/${plan.number}/reviews"
+    let viewer = std.json.Value.Null
+    if route == 2542 {
+        let data = std.json.Value.parse(plan.body) ?? return invalid
+        let review = std.json.object()
+        review.push("event",.Str("PENDING"))
+        review.push("commit_id",.Str(outcome.sha.clone()))
+        review.push("body",.Str(""))
+        review.push("comments",data.get("comments") ?? return invalid)
+        payload = std.json.encode(review.finish())
+        method = http.Method.Post
+    } else if route == 2546 {
+        payload = plan.body.clone()
+        method = http.Method.Post
+    } else if route == 2547 || route == 2548 {
+        let note = fw_get(g,path,dir,config,meta,pages) ?? return failed
+        if !fw_note_matches(note,b,plan.number) { return invalid }
+    } else {
+        viewer = fw_get(g,"/user",dir,config,meta,pages) ?? return failed
+        let rows = fw_get(g,reviews,dir,config,meta,pages) ?? return failed
+        let pending = fw_pending_id(g,rows,viewer) ?? return invalid
+        if pending == 0 { return invalid }
+        if route == 2545 {
+            path = "$reviews/$pending"
+        } else {
+            let comments = "$reviews/$pending/comments"
+            let notes = fw_get(g,comments,dir,config,meta,pages) ?? return failed
+            if !(fw_in_draft(notes,plan) ?? return failed) { return invalid }
+            if route == 2543 {
+                method = http.Method.Patch
+                payload = plan.body.clone()
+            }
+        }
+    }
+    let reply = fw_send(method,path,payload,g,dir,config,meta,pages,mut tx) ?? return fw_error(tx)
+    if route == 2542 || route == 2546 {
+        if gl_id(reply,"id") == 0 { return unknown }
+    } else if route == 2543 {
+        if !reply.is_object() { return unknown }
+    } else if route == 2544 {
+        let rows = fw_get(g,reviews,dir,config,meta,pages) ?? return unknown
+        let pending = fw_pending_id(g,rows,viewer) ?? return unknown
+        if pending != 0 {
+            let left = fw_get(g,"$reviews/$pending/comments",dir,config,meta,pages) ?? return unknown
+            if fw_in_draft(left,plan) != .Some(false) { return unknown }
+        }
+    } else if route == 2547 || route == 2548 {
+        if !fw_note_gone(g,path,dir,config,meta,pages) { return unknown }
+    }
+    fw_done(g,plan,outcome,std.json.object().finish())
+}

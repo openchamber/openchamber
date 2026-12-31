@@ -203,10 +203,10 @@ export const WorkStatusPanel: React.FC<Props> = ({ sessionId, directory, visible
         <div className="flex flex-col items-center justify-center px-4 py-8 text-center">
           <span className="text-sm text-muted-foreground">{t('chat.workStatus.sections.allHidden')}</span>
           <Button
-            variant="link"
+            variant="ghost"
             size="xs"
             onClick={() => setSectionsDialogOpen(true)}
-            className="mt-2 normal-case text-muted-foreground hover:text-foreground"
+            className="mt-2"
           >
             {t('chat.workStatus.sections.open')}
           </Button>

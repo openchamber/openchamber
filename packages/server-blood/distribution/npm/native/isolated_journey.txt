@@ -1,0 +1,2 @@
+isolated.pendingSpace isolated_pending_space call
+isolated.listedSpace isolated_listed_space call

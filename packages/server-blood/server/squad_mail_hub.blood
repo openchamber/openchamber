@@ -1,0 +1,98 @@
+namespace server
+
+priv fn mail_address(ticket:std.json.Value,id:str) -> std.json.Value {
+    squad_fields([("runId",queue_value(ticket,"runId")),("agentKey",queue_value(ticket,"agentKey")),
+        ("sessionId",queue_value(ticket,"sessionId")),("fence",queue_value(ticket,"requestId")),("id",.Str(id.clone()))])
+}
+
+priv fn squad_remote_notice(host:SquadHost,ticket:std.json.Value,kind:str,note:std.json.Value) -> bool
+    needs { DispatchGate,LeadAux,std.sys.Fs,std.os.Libc } {
+    let address = mail_address(ticket,field_text(note,"id"))
+    let input = lead_merge(address,squad_fields([("kind",.Str(kind.clone())),("text",queue_value(note,"text"))]))
+    let reply = squad_remote_call(host,ticket,"workflow-agent.pool-notice",input)
+    reply.status == 200 && queue_flag(reply.body,"accepted")
+}
+
+priv fn mail_collect(host:SquadHost,ticket:std.json.Value,first:std.json.Value) -> Option<SquadMail>
+    needs { DispatchGate,LeadAux,std.sys.Fs,std.os.Libc } {
+    let chunk = first.clone()
+    let id = field_text(first,"id")
+    if !safe_id(id) || !id.starts_with("msg_") { return .None }
+    let raw = ""
+    for _ in 0..96 {
+        let text = field_text(chunk,"text")
+        if field_text(chunk,"id") != id || text.is_empty() || text.len() > 120000 { return .None }
+        raw.push(text)
+        if queue_flag(chunk,"last") {
+            let mail = std.json.decode<SquadMail>(raw) ?? return .None
+            if mail.id != id || !answer_unique(mail.input) { return .None }
+            return .Some(mail)
+        }
+        let more = lead_merge(mail_address(ticket,id),squad_fields([("offset",std.json.Value.from_u64(raw.len()))]))
+        let reply = squad_remote_call(host,ticket,"workflow-agent.pool-read",more)
+        if reply.status != 200 { return .None }
+        chunk = queue_value(reply.body,"mailbox")
+    }
+    .None
+}
+
+priv fn mail_apply(host:SquadHost,db:std.sync.Mutex<Vec<ocorchestrator.Host>>,ticket:std.json.Value,mail:SquadMail) -> ocsquad.Response
+    needs { DispatchGate,LeadAux,std.sys.Random,std.sys.Clock,ocorchestrator.Native,ocsquad.Files,std.sys.Fs,std.os.Libc } {
+    let denied = squad_error(403,"Squad access denied")
+    let scope = squad_scope(host,false) ?? return denied
+    let run = field_text(ticket,"runId")
+    let squad = field_text(mail.input,"squadId")
+    scope.node = field_text(queue_value(ticket,"placed"),"nodeId")
+    scope.agent_key = field_text(ticket,"agentKey")
+    scope.hub_owner = host.owner.clone()
+    scope.session = field_text(ticket,"sessionId")
+    scope.fence = .Some(field_text(ticket,"requestId"))
+    scope.receipt = if mail.receipt == "" { mail.id.clone() } else { mail.receipt.clone() }
+    if !mail_action(mail.action) || !run.starts_with("pool_") || squad != "squad_${run[5..run.len()]}" ||
+        scope.node == "" || scope.agent_key == "" || !squad_current(host) || duplex_settings(host.config).is_none() { return denied }
+    let report = queue_value(mail.input,"squad")
+    if mail.action == "report.send" && queue_value(report,"artifacts").len() > 0 {
+        let files = squad_ask(host,"mailFiles",host.owner,.Null)
+        if files.status != 200 || files.body != .Bool(true) {
+            return squad_error(400,"The administrator turned off sending files between machines")
+        }
+        scope.captured = mail.captured.clone()
+    }
+    if mail.action == "report.send" && field_text(report,"state") == "waiting" {
+        let member:Option<bool> = db.with { mut slots =>
+            if slots.is_empty() { return .None }
+            let found = slots[0].access(.Squad,.Existing) { conn => try ocsquad.member_wait(conn,scope,squad,report) } ?? return .None
+            found ?? .None
+        }
+        if member ?? return denied {
+            let reason = ocsquad.member_wait_error(mail.jobs,report)
+            if reason != "" { return squad_error(if mail.jobs.is_array() { 400 } else { 503 },reason) }
+        }
+    }
+    squad_peer_apply(host,db,scope,mail.action,mail.input)
+}
+
+priv fn squad_remote_mail(host:SquadHost,db:std.sync.Mutex<Vec<ocorchestrator.Host>>,ticket:std.json.Value,body:std.json.Value) -> bool
+    needs { DispatchGate,LeadAux,std.sys.Random,std.sys.Clock,ocorchestrator.Native,ocsquad.Files,std.sys.Fs,std.os.Libc } {
+    let mail = mail_collect(host,ticket,queue_value(body,"mailbox")) ?? return false
+    let reply = mail_apply(host,db,ticket,mail)
+    if !squad_changes(host,reply) { return false }
+    let response = squad_fields([("status",std.json.Value.from_u64(reply.status.to_u64())),
+        ("page",if reply.status == 403 { .Null } else { reply.body.clone() })]).encode()
+    if response.len() > 256*119997 {
+        response = r#"{"status":413,"page":"Squad response too large. Request fewer tasks."}"#
+    }
+    let offset:u64 = 0
+    let index:u64 = 0
+    while offset < response.len() {
+        let end = response.floor_char_boundary(std.num.min(offset+120000,response.len()))
+        let chunk = squad_fields([("index",std.json.Value.from_u64(index)),("last",.Bool(end == response.len())),
+            ("text",.Str(response[offset..end].clone()))])
+        let input = lead_merge(mail_address(ticket,mail.id),squad_fields([("chunk",chunk)]))
+        let sent = squad_remote_call(host,ticket,"workflow-agent.pool-reply",input)
+        if sent.status != 200 || !queue_flag(sent.body,"accepted") { return false }
+        index += 1
+        offset = end
+    }
+    true
+}

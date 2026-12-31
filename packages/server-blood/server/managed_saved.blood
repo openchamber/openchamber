@@ -1,0 +1,146 @@
+namespace server
+
+priv shareable service PairedFlowPermit {
+    fn current() -> bool;
+    fn interpret(request:str) -> Option<str>;
+}
+
+priv layer PairedFlowLease(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>, stopping:bool): PairedFlowPermit
+    needs { std.sys.Fs, std.os.Libc, occapabilities.Idna, ochandoff.Channel, ocruntimebinding.Wire, LaunchImage, AutomationVM } {
+    fn current() -> bool { managed_clock_current(config,gate,stopping) }
+    fn interpret(request:str) -> Option<str> {
+        if stopping || !managed_clock_current(config,gate,false) { return .None }
+        automation_vm(request)
+    }
+}
+
+// Only the paired owner can answer a question. The host scope below
+// authorizes the VM continuation for that exact run, never a session tool.
+priv layer PairedFlows(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,meta:http.RequestMeta): FlowHost
+    needs { PairedFlowPermit, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    fn resolve(action:str,run:str,session:str,name:str) -> Option<ocflow.Scope> {
+        if session != "" || name != "" || !PairedFlowPermit.current() ||
+            flow_guard(meta,config,pages).is_some() { return .None }
+        if action == "list" && run == "" {
+            return .Some(ocflow.Scope { caller:"ui",directory:config.root.clone(),session:"",allowed:true,
+                enabled:true,policy:true,auto:"never",worker:false,lead:false,now:0,fresh:"",message:"",
+                saved_name:"",source:"",catalog:"[]",approvals:[],machines:[] })
+        }
+        if action != "detail" && action != "agent" && action != "answer" && action != "stop" && action != "tick" { return .None }
+        let row = event_continuation(config,run,action == "detail" || action == "agent")?
+        let scope = paired_event_scope(config,row,run)
+        if action != "tick" { scope.caller = "ui" }
+        if action == "stop" { scope.enabled = false; scope.policy = false }
+        .Some(move scope)
+    }
+    fn interpret(request:str) -> Option<str> {
+        if !PairedFlowPermit.current() || flow_guard(meta,config,pages).is_some() { return .None }
+        PairedFlowPermit.interpret(request)
+    }
+    fn committed(_scope:ocflow.Scope,_action:str,_id:str,event:str) {
+        if event != "" { local_page_events(pages,[event.clone()]) }
+    }
+}
+
+priv fn paired_flow_request(req:http.Request,meta:http.RequestMeta,config:Access,
+    pages:std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { PairedFlowPermit, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let denied = problem(403,"Workflow access denied")
+    if !ACCOUNT_IMAGE || config.supervised.is_none() || config.server_id == "" ||
+        !PairedFlowPermit.current() || flow_guard(meta,config,pages).is_some() { return denied }
+    let failed = problem(503,"Workflow profile unavailable")
+    let pin = ocdirlock.pin(config.profile.path) ?? return failed
+    let held = ocdirlock.hold(move pin,true) ?? return failed
+    defer held.close_quiet()
+    if !writer_dir(config,held.dir) || !work_clean(config.profile.path) { return failed }
+    if !(std.sys.Fs.exists("${config.profile.path}/workflow-runs-native") ?? return failed) {
+        if meta.route_id == 321 && flow_input(req,"list",config.root) is .Ok(query) &&
+            field_text(query,"sessionId") == "" { return json(200,"{\"runs\":[]}") }
+        return problem(404,"No workflow run")
+    }
+    let owner = FlowOwner {}
+    provide { PairedFlows(config,pages,meta) } {
+        let reply = flow_request(req,meta,config,pages,mut owner)
+        if !PairedFlowPermit.current() || flow_guard(meta,config,pages).is_some() { return denied }
+        move reply
+    }
+}
+
+priv fn managed_saved(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, AutomationVM, ochandoff.Channel, ocruntimebinding.Wire, LaunchImage } {
+    let denied = problem(403,"Workflow access denied")
+    let input = hook_data(req) ?? return problem(400,"Invalid workflow request")
+    let directory = field_text(input,"directory").trim()
+    let name = field_text(input,"name").trim()
+    let enabled = input.get("enabled") ?? .Null
+    if meta.route_id == 332 {
+        if directory == "" || name == "" || !enabled.is_bool() ||
+            (input.get_view("fingerprint").is_some() && field_text(input,"fingerprint") == "") {
+            return problem(400,"directory, name and enabled are required")
+        }
+        if !automation_name(name) { return denied }
+    } else if directory == "" { return problem(400,"directory is required") }
+    if directory != config.root || owned_project(config).is_none() || !hook_live(config,pages,meta) { return denied }
+    let local = managed_clock_config(config) ?? return denied
+    let failure = problem(503,"Workflow profile unavailable")
+    let fd = std.os.open(config.profile.path,std.os.o_directory() | std.os.o_nofollow() | std.os.O_CLOEXEC,0) ?? return failure
+    defer std.os.close_quiet(move fd)
+    std.os.flock(fd,.ExclusiveNonBlocking) ?? return failure
+    let st = fd.fstat() ?? return failure
+    if std.sys.stat_dev(st) != config.profile.dev || std.sys.stat_ino(st) != config.profile.inode { return failure }
+    if meta.route_id == 330 {
+        if !automation_enabled(local) { return denied }
+        let body = automation_catalog(local,managed_clock_zone()) ?? return denied
+        if owned_project(config).is_none() || !automation_enabled(local) { return denied }
+        return json(200,move body)
+    }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return failure
+    defer dir.close_quiet()
+    if !valid_profile_dir(config,dir) { return failure }
+    let file = AutomationFile { directory: directory.clone(), name: name.clone(), fingerprint: "", catalog: .Null }
+    let triggers = "workflow-triggers.json"
+    let original = result_raw(dir,triggers) ?? return failure
+    let row = automation_row(original,"workflows",file) ?? return failure
+    let hooks = result_raw(dir,"workflow-webhooks.json") ?? return failure
+    let _ = automation_row(hooks,"hooks",file) ?? return failure
+    // A queued webhook needs its payload owner to release the data.
+    if row.len() != 0 && (row.get("queue") ?? return failure).len() != 0 { return denied }
+    let activation = field_text(row,"localClock")
+    if activation != "" {
+        file.fingerprint = field_text(row,"approved")
+        if clock_read_consent(local,dir,file,row).is_none() { return denied }
+    }
+    let on = enabled == .Bool(true)
+    let timers: Vec<AutomationTimer> = []
+    if on {
+        if !automation_enabled(local) || !work_clean(local.profile.path) { return denied }
+        let script = automation_file(local,name,true) ?? return denied
+        if field_text(input,"fingerprint") != script.fingerprint {
+            return problem(409,"$name changed since it was listed; look at it again before you turn it on")
+        }
+        let rules = script.catalog.get("triggers") ?? return denied
+        if rules.len() == 0 { return problem(400,"$name has no meta.triggers, so it has nothing to start it") }
+        timers = automation_arm(script,managed_clock_zone()) ?? return denied
+        // The paired supervisor has no direct endpoint. Arm its local
+        // schedules without granting access to the owner's hook secrets.
+        if timers.is_empty() { return denied }
+        file = move script
+    }
+    if on || row.len() != 0 {
+        let updated = if row.len() == 0 {
+            let key = std.enc.hex_32(std.crypto.sha256("$directory\0$name"))
+            std.json.Value.parse("{\"directory\":${std.json.encode(directory)},\"name\":${std.json.encode(name)},\"key\":\"${key[0..24]}\",\"queue\":[]}") ?? return failure
+        } else { row.clone() }
+        let approved: std.json.Value = if on { .Str(file.fingerprint.clone()) } else { .Null }
+        updated = service_replace(updated,"approved",.Some(move approved))
+        if owned_project(config).is_none() || !hook_live(config,pages,meta) ||
+            (managed_clock_config(config) ?? return denied).server_id != local.server_id ||
+            result_raw(dir,"workflow-webhooks.json") != .Some(hooks.clone()) { return denied }
+        if on && (!automation_enabled(local) ||
+            std.enc.hex_32(std.crypto.sha256(automation_script(local,name) ?? return denied)) != file.fingerprint) { return denied }
+        if !clock_commit(local,dir,pages,file,original,updated,timers,on) { return failure }
+    }
+    let state = if on { "on" } else { "off" }
+    json(200,"{\"name\":${std.json.encode(name)},\"approval\":\"$state\"}")
+}

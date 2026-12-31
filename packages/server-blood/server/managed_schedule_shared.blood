@@ -1,0 +1,220 @@
+namespace server
+
+priv enum ScheduleIntent {
+    List,
+    Edit { id: str, input: std.json.Value },
+    Manual { id: str },
+    Due { alarm: ocschedule.Alarm },
+    Queued { run: QueueRun, recover: bool },
+}
+
+priv struct ScheduleAdmission {
+    view: ScheduleView,
+    row: ocevidencesource.Record,
+    event: ocwindowissuer.Event,
+    witnesses: Vec<SessionWitness>,
+    generation: str,
+    revision: u64,
+    unlocked: u64,
+    dispatch: str,
+    here: bool,
+}
+
+priv fn schedule_evidence(config:Access, host:OwnedHost, intent:ScheduleIntent, base:ocprojectstore.Snapshot,
+    device:str, mut target:ocauthority.Scope, mut context:ocschedule.Context, scope:ocschedule.Scope,
+    mut witnesses:Vec<SessionWitness>, generation:str, mut here:bool) -> Option<ocissuer.Resource>
+    needs { std.sys.Fs, std.os.Libc, ocruntimebinding.Wire, ocsessionmembership.Wire } {
+    let rows = base.project.config.get("scheduledTasks") ?? (std.json.Value.parse("[]") ?? return .None)
+    if !rows.is_array() { return .None }
+    let key = match intent {
+        .List => "",
+        .Edit { id, input } => {
+            if base.shadowed || !host.queue.with_mutex({ mut q => queue_ready(q,config) }) { return .None }
+            let still = !host.reconcile_runs && host.creations.is_empty() && host.pending_receipts.is_empty() &&
+                host.alarms.is_empty() && base.project.config.get_view("nativeScheduleClaims").is_none() &&
+                host.queue.with_mutex({ mut q => queue_runs(q).is_empty() })
+            let paused: Option<PausedEdit> = if still { paused_edit(base.project,scope,context,id,input) } else { .None }
+            if paused.is_none() {
+                here = true
+                if here_session(input) is .Some(session) {
+                    target.session = session.clone()
+                    witnesses.push(session_witness(target,generation)?)
+                    context.targets.push(ocschedule.Target { id:session,project:target.project.clone(),
+                        directory:target.directory.clone(),archived:false })
+                }
+                let edit = here_edit(base.project,scope,context,id,input)?
+                target.action = edit.action.clone()
+                target.model = edit.model.clone()
+                let resource_id = if target.action == "schedule.create" { "" } else { id.clone() }
+                return .Some(.Task { id:resource_id,session:target.session.clone(),model:target.model.clone(),
+                    enabled:!target.session.is_empty(),managed:false,local:true })
+            }
+            let edit = paused?
+            target.action = edit.action.clone()
+            target.model = edit.model.clone()
+            let resource_id = if target.action == "schedule.create" { "" } else { id.clone() }
+            return .Some(.Task { id:resource_id,session:"",model:target.model.clone(),enabled:false,managed:false,local:true })
+        },
+        .Manual { id } => id.clone(),
+        .Due { alarm } => alarm.key.id.clone(),
+        .Queued { run,.. } => run.key.id.clone(),
+    }
+    if !(intent is .List) && !safe_id(key) { return .None }
+    let selected: Option<std.json.Value> = .None
+    for i in 0..rows.len() {
+        let task = rows.at_view(i)?
+        if intent is .List && paused_row(task,true) { continue }
+        if !(intent is .List) && field_text(task,"id") != key { continue }
+        let session = field_text(task,"targetSessionId")
+        let owner = field_text(task,"runsOn")
+        if !safe_id(session) || !session.starts_with("ses_") || session.len() <= 4 { return .None }
+        // A paused replica can retain a chat that no longer exists here.
+        if intent is .List && queue_value(task,"enabled") == .Bool(false) { continue }
+        if (!owner.is_empty() && owner != device) || witnesses.len() >= 32 { return .None }
+        let exact = target.clone()
+        exact.session = session.clone()
+        witnesses.push(session_witness(exact,generation)?)
+        if intent is .List { continue }
+        if selected.is_some() || task.get_view("loopFile").is_some() { return .None }
+        selected = .Some(task.to_owned())
+        target.session = session.clone()
+        target.model = schedule_model(queue_value(task,"execution"))?
+        context.targets.push(ocschedule.Target { id:session.clone(),project:target.project.clone(),
+            directory:target.directory.clone(),archived:false })
+    }
+    if intent is .List { return .Some(.Collection) }
+    let task = selected?
+    // `enabled` only says that a task is on. Its owner has to have turned it on
+    // here, and only a window of this device may start it by hand.
+    // A run in the queue was allowed at its time, so only its message counts.
+    if !consent_allows(consent_rows(config),config.root,target,device,task,intent is .Queued { .. }) ||
+        intent is .Manual { .. } && target.device != device { return .None }
+    let enabled = queue_value(task,"enabled").as_bool()?
+    if intent is .Due { alarm } {
+        let armed = false
+        for current in host.alarms { if current.matches(alarm) { armed = true } }
+        if !enabled || !armed || alarm.target != target.session ||
+            alarm.wake > scope.access.now || alarm.due == 0 { return .None }
+        let probe = base.project.clone()
+        schedule_follow(mut probe,scope,context,alarm)
+        let check = context.clone()
+        check.run_id = "schedule-due-check"
+        let step = probe.tick(scope,check,alarm)
+        if !(step.effect is .Run { .. }) { return .None }
+    }
+    if intent is .Queued { run,recover } {
+        let claim = queue_value(queue_value(base.project.config,"nativeScheduleClaims"),key)
+        // Another save interrupted the admission of this run. The same grant
+        // that a send needs lets the transition save "queued" first.
+        let admitted = base.project.clone()
+        let waiting = field_text(queue_value(task,"state"),"lastStatus") == "running"
+        if !schedule_claim_bound(target.project,task,claim,run) ||
+            waiting && schedule_settled(mut admitted,scope,run,"queued").status != 200 ||
+            admitted.before_send(scope,context,run.key,run.run_id,run.session,target.directory).status != 200 { return .None }
+        if !host.queue.with_mutex({ mut q =>
+            if !queue_ready(q,config) { return false }
+            if waiting { return !queue_doubted(q,run) && (queue_delivered(q,run) || queue_matches(q,run) || !q.runs.contains(run.item_id)) }
+            if queue_delivered(q,run) {
+                return recover && !queue_matches(q,run) && field_text(queue_value(task,"state"),"lastStatus") == "queued"
+            }
+            // An older project freed the queue from this run, then its claim came
+            // back. Only its exact message in the history ends it.
+            if queue_doubted(q,run) { return recover }
+            queue_matches(q,run) && queue_uncertain(q,run) == recover
+        }) { return .None }
+        return .Some(.Delivery { project:target.project.clone(),task:key.clone(),run:run.run_id.clone(),
+            session:target.session.clone(),model:target.model.clone(),receipt:run.item_id.clone(),
+            directory:target.directory.clone(),scheduled:run.due.is_some(),enabled })
+    }
+    .Some(.Task { id:key.clone(),session:target.session.clone(),model:target.model.clone(),enabled,managed:false,local:true })
+}
+
+// Called with the writer and the managed policy observation held. The caller
+// must retire the dispatch and release_policy even on cancellation. No bearer
+// is persisted or attached to a queue item.
+priv fn schedule_authorize(config:Access, mut host:OwnedHost, bearer:str, intent:ScheduleIntent) -> Option<ScheduleAdmission>
+    needs { CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
+        ocsessionmembership.Wire, ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    if !host.active_window.is_empty() || host.policy_cursor.retired || std.tasks.scope_cancelled() ||
+        !ochandoff.has_managed_host() || !ochandoff.has_binding() || !ochandoff.has_membership() || !ochandoff.has_unlock() { return .None }
+    let pins = config.supervised?
+    let generation = ochandoff.generation()
+    let unlocked = owned_unlocked_revision()?
+    let project = owned_project(config)?
+    provide { OwnedUnlocked, OwnedAccountSource(config.profile.path), OwnedAccountPolicy(config) } {
+        let principal = provide { oclivemembers.Adapter } { ocprincipal.resolve(config.profile.path,bearer) }?
+        let id = ocpolicy.identity(principal)?
+        if !id.space.is_empty() || generation.is_empty() { return .None }
+        let target = ocauthority.Scope { owner:id.owner.clone(),machine:id.machine.clone(),runtime:id.runtime.clone(),
+            device:id.device.clone(),space:"",project:project.clone(),directory:config.root.clone(),session:"",model:"",action:"schedule.list" }
+        let _ = policy_capture(config,mut host.policy_cursor,target,generation)?
+        if !policy_step(mut host.policy_cursor) { return .None }
+        let revision = host.policy_cursor.revision
+        // The window can be another device. runsOn names the one signed in here.
+        let device = oclivemembers.Source.lease()?.device.clone()
+        let source = ocprojectstore.Source { projects:"${pins.data.path}/projects",home:pins.home.path.clone(),
+            id:project.clone(),machine:target.machine.clone(),worktree:config.root.clone(),timezone:managed_clock_zone(),
+            sync_device:device.clone() }
+        let scope = ocschedule.Scope { owner:target.owner.clone(),device:device.clone(),access:ocdispatch.Scope { caller:.Human,
+            owner:target.owner.clone(),project:project.clone(),directory:config.root.clone(),allowed:true,now:machine_time() } }
+        let .Ok(base) = ocprojectstore.load(source,scope) else { return .None }
+        if !base.loops.is_empty() { return .None }
+        let context = ocschedule.Context { loops:base.loops.clone(),timezone:source.timezone.clone(),machine:target.machine.clone(),sync_device:source.sync_device.clone(),
+            targets:[],directories:[config.root.clone()],armed:host.alarms.clone(),
+            // A write recalculates every row. Keep the occurrences the timer still owes.
+            owed:true,waiting:schedule_waiting(host),known:host.schedule_known }
+        if intent is .Due { alarm } {
+            // Another program changed this task. Read the timers again, or the
+            // new time would never start. A missing file changes nothing.
+            if base.has_revision() {
+                if base.project.alarms_ahead(scope,context,host.boot) is .Ok(found) {
+                    let armed = false
+                    for a in found { if a.matches(alarm) { armed = true } }
+                    if !armed { host.schedule_ready = false; return .None }
+                }
+            }
+        }
+        let witnesses: Vec<SessionWitness> = []
+        let here = false
+        let resource = schedule_evidence(config,host,intent,base,device,mut target,mut context,scope,mut witnesses,generation,mut here)?
+        // Only the window of the device signed in here gives a task to this
+        // computer. That click is also the permission here_publish records.
+        if here && target.device != device { return .None }
+        let dispatch = std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)
+        let tasks = "/api/projects/:projectId/scheduled-tasks"
+        let (origin,method,route): (ocissuer.Origin,str,str) = match intent {
+            .List => (.Window,"GET",tasks.clone()),
+            .Edit { input,.. } => if input.is_null() { (.Window,"DELETE","$tasks/:taskId") }
+                else { (.Window,"PUT",tasks.clone()) },
+            .Manual { .. } => (.Window,"POST","$tasks/:taskId/run"),
+            .Due { .. } => (.Timer,"",""),
+            .Queued { .. } => (.Queue,"",""),
+        }
+        if origin is .Queue { target.action = "schedule.deliver" }
+        else if intent is .Due { .. } || intent is .Manual { .. } { target.action = "schedule.run" }
+        let row = window_record(target,dispatch,revision)
+        row.resource = std.enc.hex_32(std.crypto.sha256(std.json.encode(base.project.config)))
+        row.scheduled = intent is .Due { .. }
+        let event = ocwindowissuer.Event { policy:row.policy.clone(),dispatch:dispatch.clone(),origin,resource,method,route }
+        if policy_capture(config,mut host.policy_cursor,target,generation) != .Some(revision) ||
+            owned_unlocked_revision() != .Some(unlocked) || !ochandoff.live() { return .None }
+        for witness in witnesses { if !session_still_current(witness) { return .None } }
+        let registry = private_directory("${pins.base.path}/runtime")
+        if registry.path.is_empty() { return .None }
+        if host.window_issuer.is_empty() { host.window_issuer.push(ocissuer.open(registry.path)?) }
+        provide { ocevidencesource.Records([row.clone()]) } {
+            let bound = ocevidencesource.bind(row,event)?
+            provide { issuer_bridge_core(IssuerBridgeBatch { event:event.clone() }), ocevidencesource.Current(.Some([bound])),
+                ocwindowissuer.Account(config.profile.path,bearer) } {
+                if host.window_issuer[0].refresh(target) != .Allowed { return .None }
+                host.active_window = dispatch.clone()
+                let .Ok(lease) = ocauthority.admit_snapshot(target,host.window_issuer[0].lookup(target)) else {
+                    let _ = window_retire(mut host,target)
+                    return .None
+                }
+                let view = ScheduleView { permit:Permission { target:target.clone(),lease },source,scope,base,context }
+                return .Some(ScheduleAdmission { view,row,event,witnesses,generation,revision,unlocked,dispatch,here })
+            }
+        }
+    }
+}

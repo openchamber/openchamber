@@ -13,13 +13,23 @@ import { PullRequestWatchStrip } from '../PullRequestWatchStrip';
 import { QueuedMessagesStrip } from '../QueuedMessagesStrip';
 import { SessionGoalRow } from '../SessionGoalRow';
 import { SessionTrustPausedRow } from '../SessionTrustPausedRow';
+import { ShownSessionProvider } from './ShownSessionProvider';
+import { useShownSession } from './useShownSession';
+import { ReadOnlySessionMetaRow } from './ReadOnlySessionMetaRow';
+import { ActivityItem } from '../composer/ui/SessionActivity';
 
 export const ReadOnlySessionRows: React.FC<{
     sessionId: string | null;
     directory: string | undefined;
     folderInBanner: boolean;
-}> = ({ sessionId, directory: transcriptDirectory, folderInBanner }) => {
+    archivedSpace?: boolean;
+    hideReturnToParent?: boolean;
+}> = ({ sessionId: columnSessionId, directory: columnDirectory, folderInBanner: columnFolderInBanner, archivedSpace = false, hideReturnToParent = false }) => {
     const { t } = useI18n();
+    const { session, early } = useShownSession();
+    const sessionId = early ? session.sessionId : columnSessionId;
+    const transcriptDirectory = early ? session.directory ?? undefined : columnDirectory;
+    const folderInBanner = !early && columnFolderInBanner;
     const sessionDirectory = useSessionUIStore(
         React.useCallback((state) => (sessionId ? state.getDirectoryForSession(sessionId) : null), [sessionId]),
     );
@@ -32,10 +42,21 @@ export const ReadOnlySessionRows: React.FC<{
     );
     return (
         <>
-            {trustPaused && directory ? <SessionTrustPausedRow directory={directory} /> : null}
+            <ReadOnlySessionMetaRow
+                sessionId={sessionId}
+                directory={transcriptDirectory}
+                folderInBanner={folderInBanner}
+                archivedSpace={archivedSpace}
+                hideReturnToParent={hideReturnToParent}
+            />
+            {trustPaused && directory ? (
+                <ActivityItem kind="trust" icon="alert" label={t('chat.trustPaused.action')} color="var(--status-warning)" attention={directory}>
+                    <SessionTrustPausedRow directory={directory} />
+                </ActivityItem>
+            ) : null}
             {worktreeSetupPending ? <ComposerStatusStrip icon="loader-4" spin text={t('chat.worktreeSetup.running')} /> : null}
             <SessionGoalRow sessionId={sessionId} directory={directory} />
-            <AutoReviewStrip />
+            <ShownSessionProvider><AutoReviewStrip /></ShownSessionProvider>
             <PullRequestWatchStrip key={`pr-watch:${sessionId ?? ''}`} sessionId={sessionId} />
             <ExtensionWaitStrip sessionId={sessionId} />
             <BackgroundShellsStrip key={sessionId ?? ''} sessionId={sessionId} directory={directory} />

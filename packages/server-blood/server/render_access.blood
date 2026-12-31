@@ -1,0 +1,73 @@
+namespace server
+
+// As in Core's isActionDenied, a partial resource rule adds a possibility.
+// Only an all-resource rule can discard all previous possibilities.
+priv fn tool_reachable(agent:std.json.Value, session:std.json.Value, tool:str) -> Option<bool> {
+    let reachable = true
+    for rules in [agent.clone(),session.clone()] {
+        if !rules.is_array() { return .None }
+        for i in 0..rules.len() {
+            let rule = rules.at_view(i)?
+            let action = field_text(rule,"action")
+            let resource = field_text(rule,"resource")
+            let effect = field_text(rule,"effect")
+            if action.is_empty() || resource.is_empty() || (effect != "allow" && effect != "ask" && effect != "deny") { return .None }
+            if !ocplugins.matches(tool,action) { continue }
+            let all = resource.starts_with("*") && (resource.replace("*","").is_empty() ||
+                (resource.ends_with(" *") && resource[0..resource.len()-2].clone().replace("*","").is_empty()))
+            if all { reachable = false }
+            if effect != "deny" { reachable = true }
+        }
+    }
+    .Some(reachable)
+}
+
+priv fn render_rules(config:Access, row:std.json.Value, next:str) -> Option<std.json.Value>
+    needs { http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock } {
+    let agent = if !next.is_empty() { next.clone() } else { field_text(row,"agent") }
+    let found = if agent.is_empty() {
+        let list = queue_catalog(config,"agent")?
+        if !list.is_array() { return .None }
+        list.at(0) ?? return .None
+    } else {
+        if agent == "." || agent == ".." { return .None }
+        let encoded = ""
+        std.enc.push_percent(mut encoded,agent,.Component)
+        queue_catalog(config,"agent/$encoded")?
+    }
+    if !answer_unique(found) || field_text(found,"id").is_empty() ||
+        (!agent.is_empty() && field_text(found,"id") != agent) { return .None }
+    try found.get("permissions")
+}
+
+priv fn render_access(config:Access, row:std.json.Value, next:str) -> Option<bool>
+    needs { http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock } {
+    let link = squad_link(row)
+    if !config.managed || !managed_tool_host(config) || !config.queue_root.is_empty() ||
+        !queue_value(row,"parentID").is_null() || !queue_value(link,"remoteOwner").is_null() ||
+        !queue_value(link,"poolId").is_null() || !queue_value(link,"poolFence").is_null() ||
+        !queue_value(link,"roundId").is_null() || field_text(link,"kind") == "workflow-agent" ||
+        !queue_value(link,"reviewFlow").is_null() || !queue_value(link,"movedTo").is_null() ||
+        next == "openchamber-private-review" || (next.is_empty() && field_text(row,"agent") == "openchamber-private-review") ||
+        duplex_settings(config,true).is_none() { return .Some(false) }
+    let rules = render_rules(config,row,next)?
+    tool_reachable(rules,row.get("permissions") ?? queue_list([]),"openchamber_render")
+}
+
+// Unlike a page, a secret can be asked for by any session whose rules keep the tool.
+priv fn secret_access(config:Access, row:std.json.Value, next:str) -> bool
+    needs { http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock } {
+    config.managed && managed_tool_host(config) && secret_enabled(config) &&
+        tool_reachable(render_rules(config,row,next) ?? .Null,row.get("permissions") ?? queue_list([]),"openchamber_secret") == .Some(true)
+}
+
+priv fn render_guidance(config:Access, row:std.json.Value, next:str, pages:std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> Vec<ocknowledge.Entry> needs { http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock } {
+    let .Some(on) = render_access(config,row,next) else { return [] }
+    let ready = on && pages.with_mutex({ mut p => p.render_port == config.upstream && !p.admission.closed })
+    let lead = ready && queue_value(queue_value(squad_link(row),"lead"),"at").as_f64().is_some() &&
+        duplex_settings(config).is_some() && tool_reachable(render_rules(config,row,next) ?? .Null,
+            row.get("permissions") ?? queue_list([]),"openchamber") == .Some(true)
+    let secrets = pages.with_mutex({ mut p => p.secret_port == config.upstream && !p.admission.closed }) && secret_access(config,row,next)
+    ocknowledge.render_entries(ready,lead,secrets)
+}

@@ -1,0 +1,13 @@
+namespace server
+
+test "session permission overrides agent wildcard without losing resource exceptions" {
+    let tool = "openchamber_render"
+    let all = queue_list([squad_rule("openchamber_*","deny","** *")])
+    let none = queue_list([])
+    let exception = queue_list([squad_rule("openchamber_?ender","ask","one")])
+    assert(tool_reachable(all,none,tool) == .Some(false))
+    assert(tool_reachable(all,exception,tool) == .Some(true))
+    assert(tool_reachable(exception,all,tool) == .Some(false))
+    assert(tool_reachable(none,queue_list([squad_rule(tool,"deny","one")]),tool) == .Some(true))
+    assert(tool_reachable(none,.Null,tool).is_none())
+}

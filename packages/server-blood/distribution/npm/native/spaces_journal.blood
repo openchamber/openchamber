@@ -1,0 +1,43 @@
+namespace core
+
+priv fn workflow_step_key(c: Call, entry: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = c.text(c.get(entry, "name")?)?
+    let digest = std.enc.hex_32(std.crypto.sha256(name))
+    let occurrence = c.get(entry, "occurrence")?
+    c.method(c.string("step-${digest[0..24]}-")?, "concat", [occurrence])?
+}
+
+pub fn workflow_step_find(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let key = workflow_step_key(c, c.arg(1))?
+    let out = c.object()?
+    let hit = c.method(c.arg(0), "has", [key])?
+    c.set(out, "hit", hit)?
+    if core.napi.js_truthy(c.env, hit)? {
+        let _ = c.call(c.arg(2), c.undefined(), [key])?
+        c.set(out, "value", c.method(c.arg(0), "get", [key])?)?
+    }
+    out
+}
+
+pub fn workflow_step_record(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = c.arg(1)
+    let key = workflow_step_key(c, entry)?
+    let step = c.object()?
+    c.set(step, "key", key)?
+    c.set(step, "name", c.get(entry, "name")?)?
+    let phase = c.get(entry, "phase")?
+    c.set(step, "phase", if core.napi.js_type(c.env, phase)? == .Undefined { c.null() } else { phase })?
+    c.set(step, "startedAt", c.get(entry, "startedAt")?)?
+    c.set(step, "endedAt", c.method(core.napi.js_global(c.env, "Date")?, "now", [])?)?
+    let error = c.get(entry, "error")?
+    let result = c.null()
+    if core.napi.js_type(c.env, error)? != .Undefined {
+        c.set(step, "error", c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [error])?)?
+    } else {
+        result = c.call(c.arg(3), c.undefined(), [c.get(entry, "result")?])?
+        let _ = c.method(c.arg(0), "set", [key, result])?
+        c.set(step, "result", result)?
+    }
+    let _ = c.call(c.arg(2), c.undefined(), [step])?
+    result
+}

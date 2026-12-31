@@ -1,0 +1,137 @@
+namespace ocproxy
+
+test "hidden children merge with list IDs and filter only their own runtime" {
+    provide { std.sys.MemFs } {
+        let a = Buffers.new()
+        let b = Buffers.new()
+        assert a.begin(1, Projection { path: "/api/session", data_dir: "/root-a" })
+        assert a.feed(1, r#"{"data":[{"id":"known","metadata":{"hidden":true}}]}"#, true) == .Ready
+        a.cancel(1)
+        assert a.begin(2, Projection { path: "/api/session/active", data_dir: "/root-a" })
+        assert a.feed(2, r#"{"data":{"known":{},"#, false) == .More
+        for id in ["child", "child", "", "known", "second"] { a.hide(id) }
+        assert a.hidden_ids().len() == 3
+        assert a.feed(2, r#""child":{},"second":{},"visible":{}}}"#, true) == .Ready
+        let .Some(snapshot) = a.take(2) else { assert false; return }
+        assert std.text.from_utf8_slice(snapshot.bytes)? == r#"{"data":{"visible":{}}}"#
+        let list = r#"{"data":[{"id":"known"},{"id":"child"},{"id":"second"},{"id":"visible"}]}"#
+        assert a.begin(3, Projection { path: "/api/session", data_dir: "/root-a" })
+        assert a.feed(3, list, true) == .Ready
+        let .Some(filtered) = a.take(3) else { assert false; return }
+        assert std.text.from_utf8_slice(filtered.bytes)? == r#"{"data":[{"id":"visible"}]}"#
+        assert b.begin(3, Projection { path: "/api/session", data_dir: "/root-b" })
+        assert b.feed(3, list, true) == .Ready
+        let .Some(other) = b.take(3) else { assert false; return }
+        assert std.text.from_utf8_slice(other.bytes)? == list
+        assert b.hidden_ids().is_empty()
+    }
+}
+
+test "hidden IDs are an independent snapshot scoped to one upstream" {
+    provide { std.sys.MemFs } {
+        let b = Buffers.new()
+        assert b.begin(1, Projection { path: "/api/session" })
+        assert b.feed(1, r#"{"data":[{"id":"visible"},{"id":"hidden","metadata":{"hidden":true}}]}"#, true) == .Ready
+        let ids = b.hidden_ids()
+        assert ids.len() == 1 && ids[0] == "hidden"
+        ids.clear()
+        b.cancel(1)
+        assert b.hidden_ids().contains("hidden")
+        assert Buffers.new().hidden_ids().is_empty()
+    }
+}
+
+test "a transform sees the filtered active snapshot, reaccounts bytes and fails closed" {
+    provide { std.sys.MemFs } {
+        let b = Buffers.new()
+        assert b.begin(1, Projection { path: "/api/session" })
+        assert b.feed(1, r#"{"data":[{"id":"hidden","metadata":{"hidden":true}}]}"#, true) == .Ready
+        b.cancel(1)
+        for id in 2..4 {
+            assert b.begin(id, Projection { path: "/api/session/active" })
+            assert b.feed(id, r#"{"data":{"hidden":{},"busy":{}}}"#, true) == .Ready
+        }
+        let filtered = r#"{"data":{}}"#
+        let ok = b.transform(2) { raw =>
+            if raw != r#"{"data":{"busy":{}}}"# { return .None }
+            .Some(filtered.clone())
+        }
+        assert ok
+        assert !b.transform(3, { _ => .None })
+        assert b.take(3).is_none()
+        assert b.buffered == filtered.len()
+        let .Some(piece) = b.take(2) else { assert false; return }
+        assert piece.done && std.text.from_utf8_slice(piece.bytes)? == filtered
+        assert b.buffered == 0
+    }
+}
+
+test "cancel drops just its generation, including partially delivered output" {
+    provide { std.sys.MemFs } {
+        let b = Buffers.new()
+        let path = "/api/session/ses_1"
+        assert b.begin(1, Projection { path: path.clone() })
+        assert !b.begin(1, Projection { path: path.clone() })
+        assert b.feed(1, "{\"data\":", false) == .More
+        b.cancel(1)
+        assert !b.has(1)
+        assert b.begin(4294967297, Projection { path: path.clone() })
+        assert b.feed(1, "{}}", true) == .Abort
+        assert b.begin(2, Projection { path })
+        let data = "{\"data\":{\"id\":\"ses_1\",\"title\":\""
+        for _ in 0..8192 { data.push("😀") }
+        data.push("\"}}")
+        let wire = std.bytes.of_str(data)
+        assert b.feed(2, wire.view_of(), true) == .Ready
+        assert b.feed(4294967297, wire.view_of()[0..34], false) == .More
+        assert b.feed(4294967297, wire.view_of()[34..wire.len()], true) == .Ready
+        let .Some(first) = b.take(2) else { assert false; return }
+        assert !first.done
+        assert !b.transform(2, { raw => .Some(raw.clone()) })
+        b.cancel(2)
+        assert b.take(2).is_none()
+        let result = std.bytes.Bytes.new()
+        while b.take(4294967297) is .Some(piece) {
+            assert piece.bytes.len() <= 16384
+            result.push_bytes(piece.bytes)
+            assert piece.done == !b.ready(4294967297)
+        }
+        assert result.to_str()? == data
+        assert b.buffered == 0
+    }
+}
+
+test "failed or cancelled reads free admission and cannot publish partial JSON" {
+    provide { std.sys.MemFs } {
+        let b = Buffers.new()
+        for i in 0..64 { assert b.begin(i, Projection { path: "/api/session" }) }
+        assert !b.begin(64, Projection { path: "/api/session" })
+        b.cancel(9)
+        assert b.begin(64, Projection { path: "/api/session" })
+        assert b.feed(64, "{", false) == .More
+        assert b.feed(64, "", true) == .Abort
+        assert b.take(64).is_none()
+        assert b.begin(65, Projection { path: "/api/session" })
+        assert b.buffered == 0
+    }
+}
+
+test "a projected page exceeding its limit cannot consume the next read's allowance" {
+    provide { std.sys.MemFs } {
+        let b = Buffers.new()
+        assert b.begin(1, Projection { path: "/api/session" })
+        let block = std.bytes.Bytes.new()
+        block.resize(16384, 32)
+        for _ in 0..1024 {
+            assert b.feed(1, block.view_of(), false) == .More
+        }
+        assert b.feed(1, "x", false) == .Abort
+        assert b.buffered == 0
+        assert !b.has(1)
+        assert b.begin(2, Projection { path: "/api/session" })
+        assert b.feed(2, "[]", true) == .Ready
+        let .Some(piece) = b.take(2) else { assert false; return }
+        assert piece.done && std.text.from_utf8_slice(piece.bytes)? == "[]"
+        assert b.buffered == 0
+    }
+}

@@ -1,0 +1,90 @@
+namespace core
+
+priv fn review_excerpt(c: Call, text: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.lead_num(text, "length")? <= 750.0 { return text }
+    c.method(c.method(text, "slice", [c.number(0.0)?, c.number(749.0)?])?, "concat", [c.string("…")?])?
+}
+
+priv fn window_report(c: Call, api: u64, body: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.lead_decode(c.get(api, "evidenceSchema")?, body)?
+    let row = draft_pick(c, value, ["id", "source", "state", "at", "sessionId", "machineId", "text"])?
+    c.set(row, "id", c.lead_invoke(api, "shownEvidenceId", [c.get(value, "id")?])?)?
+    if lead_kind(c, value, "source", "pool")? { c.set(row, "source", c.string("squad")?)? }
+    c.set(row, "text", review_excerpt(c, c.get(value, "text")?)?)?
+    let pool = c.get(value, "poolId")?
+    c.set(row, "squadId", if c.lead_truth(pool)? { c.lead_invoke(api, "shownId", [pool])? } else { pool })?
+    row
+}
+
+priv fn window_interval() -> str {
+    r"owner=? AND sequence<=? AND json_extract(body,'$.at') BETWEEN ? AND ?"
+}
+
+pub fn lead_review_window(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.arg(0)
+    let db = c.method(c.arg(1), "database", [])?
+    let owner = c.arg(2)
+    let through = c.arg(3)
+    let end = c.arg(4)
+    let record = c.lead_sql(db, "get", "SELECT windowStart FROM lead_strategy WHERE owner=?", [owner])?
+    let start = c.method(c.get(api, "start")?, "parse", [event_field(c, record, "windowStart")?])?
+    let since = index_default(c, start, c.number(0.0)?)?
+    let bounds = [owner, through, since, end]
+    let counts = c.lead_sql(db, "all", r"SELECT REPLACE(json_extract(body,'$.source'),'pool','squad') AS source,json_extract(body,'$.state') AS state, COUNT(*) AS n FROM lead_facts WHERE owner=? AND sequence<=? AND json_extract(body,'$.at') BETWEEN ? AND ? GROUP BY source,state", bounds)?
+    let queue = c.lead_sql(db, "get", r"WITH changes AS (SELECT json_extract(body,'$.queue.done') AS done, json_extract(body,'$.queue.blocked') AS blocked,json_extract(body,'$.poolId') AS pool FROM lead_facts WHERE owner=? AND sequence<=? AND json_extract(body,'$.at') BETWEEN ? AND ? AND json_extract(body,'$.source')='pool') SELECT COUNT(*) AS squads,SUM(progress) AS observedCompletions,MAX(blocked) AS maxBlockedInOneSquad FROM (SELECT pool,MAX(done)-MIN(done) AS progress,MAX(blocked) AS blocked FROM changes GROUP BY pool)", bounds)?
+    let sessions = c.lead_sql(db, "get", r"SELECT COUNT(DISTINCT CASE WHEN member NOT LIKE 'job:%' AND member NOT LIKE 'pool:%' THEN member END) AS executingSessions, COUNT(DISTINCT CASE WHEN member LIKE 'job:%' THEN member END) AS backgroundOwners, SUM(CASE WHEN member LIKE 'job:%' THEN MIN(ended,?)-MAX(started,?) ELSE 0 END) AS backgroundJobMsSummed FROM lead_intervals WHERE owner=? AND started<? AND ended>?", [end, since, owner, end, since])?
+    let rows = c.lead_sql(db, "all", r"WITH reports AS ( SELECT body,json_extract(body,'$.at') AS at,json_extract(body,'$.state') AS state, COALESCE(json_extract(body,'$.machineId')||':','')||json_extract(body,'$.sessionId') AS member,sequence FROM lead_facts WHERE owner=? AND sequence<=? AND json_extract(body,'$.source')='session' AND json_extract(body,'$.at')<=? ), groups AS ( SELECT *, SUM(state!='waiting') OVER(PARTITION BY member ORDER BY at,sequence) AS episode, MIN(CASE WHEN state!='waiting' THEN at END) OVER(PARTITION BY member ORDER BY at,sequence ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) AS closed FROM reports ), spans AS ( SELECT member,episode,closed,MIN(at) AS first,MAX(at) AS last,MIN(sequence) AS firstSeq,COUNT(*) AS repeats FROM groups WHERE state='waiting' GROUP BY member,episode ), relevant AS MATERIALIZED ( SELECT * FROM spans WHERE closed IS NULL OR closed>=? ), totals AS (SELECT COUNT(*) AS episodes,MAX(repeats) AS maxReportsInOneEpisode, MAX(last-first) AS longestSpanBetweenWaitingReportsMs,MAX(closed-MAX(first,?)) AS longestClosedStatusMs, MAX(CASE WHEN closed IS NULL THEN ?-first END) AS oldestUnresolvedStatusAgeMs FROM relevant), longest AS (SELECT * FROM relevant ORDER BY COALESCE(closed,?)-first DESC LIMIT 6) SELECT totals.*,body,first,last,closed,repeats FROM totals LEFT JOIN longest ON true LEFT JOIN lead_facts ON sequence=firstSeq ORDER BY COALESCE(closed,?)-first DESC", [owner, through, end, since, since, end, end, end])?
+    let waits = draft_pick(c, core.napi.js_at(c.env, rows, 0)?, ["episodes", "maxReportsInOneEpisode", "longestSpanBetweenWaitingReportsMs", "longestClosedStatusMs", "oldestUnresolvedStatusAgeMs"])?
+    let starts = Vec.new<u64>()
+    for row in folder_rows(c, rows)? {
+        let body = c.get(row, "body")?
+        if missing_value(c, body)? { continue }
+        let item = window_report(c, api, body)?
+        c.set(item, "text", c.method(c.get(item, "text")?, "slice", [c.number(0.0)?, c.number(320.0)?])?)?
+        for key in ["first", "last", "closed", "repeats"] { c.set(item, key, c.get(row, key)?)? }
+        starts.push(item)
+    }
+    let interpretation = c.string("Wall timestamps are observations. Waiting status lasts until the next non-wait report; not proof of continuous inactivity. Unresolved age is not elapsed work. Missing history is unknown. Job milliseconds overlap. Queue progress is change between observed snapshots.")?
+    let snapshot = c.lead_dict(["since", "until", "counts", "sessions", "queue", "waits", "interpretation"], [index_default(c, start, c.null())?, end, counts, sessions, queue, waits, interpretation])?
+    let state = c.lead_dict(["api", "db", "owner", "through", "since", "end"], [api, db, owner, through, since, end])?
+    c.lead_dict(["snapshot", "read", "starts"], [snapshot, c.closure("lead.windowPage", state)?, core.napi.js_list(c.env, starts)?])?
+}
+
+pub fn lead_window_page(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let db = c.get(state, "db")?
+    let owner = c.get(state, "owner")?
+    let end = c.get(state, "end")?
+    let offset = c.get(c.arg(0), "offset")?
+    let kind = c.lead_str(c.arg(0), "read")?
+    let order = if lead_kind(c, c.arg(0), "order", "oldest")? { "ASC" } else { "DESC" }
+    let history = kind == "advice" || kind == "decisions"
+    let rows = if history {
+        let table = if kind == "advice" { "lead_reviews" } else { "lead_decisions" }
+        let at = if kind == "advice" { "at" } else { r"json_extract(body,'$.at')" }
+        let content = if kind == "advice" { "body" } else { r"json_remove(body,'$.directionId')" }
+        let query = "SELECT id,$at AS at,$content AS body FROM $table WHERE owner=? AND $at<=? ORDER BY $at $order,rowid $order LIMIT ? OFFSET ?"
+        c.lead_sql(db, "all", query, [owner, end, c.number(6.0)?, offset])?
+    } else {
+        let filter = if kind == "evidence" { "" } else { r"AND json_extract(body,'$.source')='session'" }
+        if kind == "waiting" { filter.push(r" AND json_extract(body,'$.state')='waiting'") }
+        let query = "SELECT body FROM lead_facts WHERE ${window_interval()} $filter ORDER BY "
+        query.push(r"json_extract(body,'$.at') ")
+        query.push("$order,sequence $order LIMIT ? OFFSET ?")
+        c.lead_sql(db, "all", query, [owner, c.get(state, "through")?, c.get(state, "since")?, end, c.number(6.0)?, offset])?
+    }
+    let items = Vec.new<u64>()
+    for row in folder_rows(c, rows)? {
+        if items.len() == 5 { break }
+        let body = c.get(row, "body")?
+        if history {
+            let item = draft_pick(c, row, ["id", "at"])?
+            c.set(item, "excerpt", review_excerpt(c, c.string(lead_string(c, body)?)?)?)?
+            items.push(item)
+        } else { items.push(window_report(c, c.get(state, "api")?, body)?) }
+    }
+    let next = if activity_size(c, rows)? > 5 { c.number(core.napi.js_f64(c.env, offset)? + 5.0)? } else { c.null() }
+    let results = core.napi.js_list(c.env, items)?
+    if history { return c.lead_dict(["rows", "next", "reports"], [results, next, core.napi.js_list(c.env, [])?])? }
+    c.lead_dict(["reports", "next"], [results, next])?
+}

@@ -48,18 +48,34 @@ permissions:
   contents: read
 
 jobs:
+  desktop-direct:
+    if: inputs.build_macos || (inputs.build_windows && !inputs.sign_windows)
+    uses: ./.github/workflows/build-desktop-direct.yml
+    with:
+      repository: ${{ inputs.repository || github.repository }}
+      ref: ${{ inputs.ref || github.ref }}
+      mac: ${{ inputs.build_macos }}
+      windows: ${{ inputs.build_windows && !inputs.sign_windows }}
+    secrets:
+      APPLE_CERTIFICATE: ${{ inputs.build_macos && secrets.APPLE_CERTIFICATE || '' }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ inputs.build_macos && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+      APPLE_TEAM_ID: ${{ inputs.build_macos && secrets.APPLE_TEAM_ID || '' }}
+
   build-macos-electron:
+    needs: desktop-direct
     if: ${{ inputs.build_macos }}
     name: Build macOS Electron (${{ matrix.arch }})
-    runs-on: blacksmith-6vcpu-macos-26
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - target: aarch64-apple-darwin
+            runner: blacksmith-6vcpu-macos-26
             arch: arm64
             platform: darwin-aarch64
           - target: x86_64-apple-darwin
+            runner: macos-15-intel
             arch: x64
             platform: darwin-x86_64
     steps:
@@ -94,6 +110,15 @@ jobs:
           restore-keys: |
             opencode-server-${{ runner.os }}-${{ matrix.arch }}-
 
+      - name: Restore native desktop distribution
+        if: vars.OPENCHAMBER_DESKTOP_RUNTIME == 'blood' || hashFiles('packages/web/package.json') == ''
+        uses: ./.github/actions/restore-desktop-direct
+        env:
+          OC_MAC_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        with:
+          arch: ${{ matrix.arch }}
+          receipt: ${{ needs.desktop-direct.outputs[format('darwin_{0}', matrix.arch)] }}
+
       - name: Install Apple Certificate
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -124,17 +149,21 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           ELECTRON_BUILDER_ARCH: ${{ matrix.arch }}
         run: |
-          bun run build:web-assets
-          bun run prepare:opencode-server
-          bun run verify:opencode-server
-          bun run prepare:ripgrep
-          bun run build:notifier
-          bun run bundle:main
-          # npmRebuild=false in package.json, so electron-builder won't
-          # recompile native deps on its own. Rebuild against the target
-          # Electron ABI before packaging, matching the release workflow.
-          bun run rebuild:native
-          bunx electron-builder --mac --${{ matrix.arch }} --publish=never
+          if [[ -n "${OPENCHAMBER_DESKTOP_BLOOD_ROOT:-}" ]]; then
+            bun run package:blood
+          else
+            bun run build:web-assets
+            bun run prepare:opencode-server
+            bun run verify:opencode-server
+            bun run prepare:ripgrep
+            bun run build:notifier
+            bun run bundle:main
+            # npmRebuild=false in package.json, so electron-builder won't
+            # recompile native deps on its own. Rebuild against the target
+            # Electron ABI before packaging, matching the release workflow.
+            bun run rebuild:native
+            bunx electron-builder --mac --${{ matrix.arch }} --publish=never
+          fi
           bun run verify:opencode-server:packaged
 
       - name: Verify signature + entitlements + notarization
@@ -191,6 +220,17 @@ jobs:
             fi
           done
 
+      - name: Test the packaged native terminal and local speech
+        if: env.OPENCHAMBER_DESKTOP_BLOOD_ROOT != ''
+        working-directory: packages/electron
+        env:
+          ELECTRON_RUN_AS_NODE: '1'
+        run: |
+          apps=(dist/mac*/*.app)
+          [[ ${#apps[@]} -eq 1 ]]
+          "${apps[0]}/Contents/MacOS/OpenChamber" scripts/smoke-packaged-blood.mjs \
+            "${apps[0]}/Contents/Resources" --download '${{ matrix.arch }}'
+
       - name: Upload macOS installable artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -203,7 +243,45 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ fromJSON(inputs.retention_days) }}
 
+  smoke-windows-direct:
+    needs: desktop-direct
+    if: inputs.build_windows && !inputs.sign_windows && (needs.desktop-direct.outputs.win32_x64 || needs.desktop-direct.outputs.win32_arm64)
+    name: Windows profile, managed Core and npm API (${{ matrix.runner }}, ${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2022
+          - arch: x64
+            runner: windows-2025
+          - arch: arm64
+            runner: windows-11-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.repository || github.repository }}
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+          architecture: ${{ matrix.arch }}
+      - uses: ./.github/actions/restore-desktop-direct
+        with:
+          arch: ${{ matrix.arch }}
+          receipt: ${{ needs.desktop-direct.outputs[format('win32_{0}', matrix.arch)] }}
+      - name: Check profile protection, restart and process cleanup
+        shell: pwsh
+        run: node packages/server-blood/distribution/windows/check-profile.mjs $env:OPENCHAMBER_DESKTOP_BLOOD_ROOT '${{ matrix.arch }}'
+      - name: Check the native CLI and embedded npm API
+        shell: pwsh
+        run: node packages/server-blood/distribution/windows/check-cli.mjs $env:OPENCHAMBER_DESKTOP_BLOOD_ROOT
+
   build-windows-electron:
+    needs: desktop-direct
     if: ${{ inputs.build_windows && !inputs.sign_windows }}
     name: Build Windows Electron (${{ matrix.arch }})
     # Match the production release workflow. windows-latest currently resolves
@@ -253,11 +331,20 @@ jobs:
           restore-keys: |
             opencode-server-${{ runner.os }}-${{ matrix.arch }}-
 
+      - name: Restore native desktop distribution
+        if: vars.OPENCHAMBER_DESKTOP_RUNTIME == 'blood' || hashFiles('packages/web/package.json') == ''
+        uses: ./.github/actions/restore-desktop-direct
+        with:
+          arch: ${{ matrix.arch }}
+          receipt: ${{ needs.desktop-direct.outputs[format('win32_{0}', matrix.arch)] }}
+
       - name: Build web assets
+        if: env.OPENCHAMBER_DESKTOP_BLOOD_ROOT == ''
         working-directory: packages/electron
         run: bun run build:web-assets
 
       - name: Prepare bundled OpenCode server
+        if: env.OPENCHAMBER_DESKTOP_BLOOD_ROOT == ''
         working-directory: packages/electron
         shell: bash
         env:
@@ -270,10 +357,12 @@ jobs:
           bun run build:notifier
 
       - name: Bundle main process
+        if: env.OPENCHAMBER_DESKTOP_BLOOD_ROOT == ''
         working-directory: packages/electron
         run: bun run bundle:main
 
       - name: Rebuild native modules
+        if: env.OPENCHAMBER_DESKTOP_BLOOD_ROOT == ''
         working-directory: packages/electron
         shell: bash
         env:
@@ -291,7 +380,13 @@ jobs:
           # verify:opencode-server:packaged checks the bundled server against the target arch.
           OPENCHAMBER_TARGET_ARCH: ${{ matrix.arch }}
         run: |
-          node ./scripts/package.mjs --win --${{ matrix.arch }} --publish=never
+          if [[ -n "${OPENCHAMBER_DESKTOP_BLOOD_ROOT:-}" ]]; then
+            bun run package:blood
+            # The installed-app runner has a sparse checkout and no node_modules.
+            bun build server-service/blood-check.mjs --target=node --outfile=dist/blood-check.mjs
+          else
+            node ./scripts/package.mjs --win --${{ matrix.arch }} --publish=never
+          fi
           test -f dist/win*-unpacked/resources/notifier/openchamber-notifier.exe
           bun run verify:opencode-server:packaged
 
@@ -303,6 +398,7 @@ jobs:
             packages/electron/dist/*.exe
             packages/electron/dist/*.blockmap
             packages/electron/dist/latest.yml
+            packages/electron/dist/blood-check.mjs
           if-no-files-found: error
           retention-days: ${{ fromJSON(inputs.retention_days) }}
 
@@ -326,7 +422,10 @@ jobs:
         with:
           repository: ${{ inputs.repository || github.repository }}
           ref: ${{ inputs.ref || github.ref }}
-          sparse-checkout: packages/electron/scripts
+          sparse-checkout: |
+            packages/electron/scripts
+            packages/electron/server-service
+            packages/server-blood/host
 
       - name: Download installer
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -351,6 +450,12 @@ jobs:
           $env:ELECTRON_RUN_AS_NODE = '1'
           # The app is a GUI executable: PowerShell waits for it and shows its
           # output only when the output is piped.
+          $resources = Join-Path $app.DirectoryName 'resources'
+          if (Test-Path (Join-Path $resources 'openchamber-native')) {
+            & $app.FullName packages/electron/scripts/smoke-packaged-blood.mjs $resources --download '${{ matrix.arch }}' installer/blood-check.mjs 2>&1 | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "Native smoke failed with exit code $LASTEXITCODE" }
+            exit 0
+          }
           & $app.FullName packages/electron/scripts/smoke-packaged-pty.mjs (Join-Path $app.DirectoryName 'resources') '${{ matrix.arch }}' 2>&1 | Out-Host
           if ($LASTEXITCODE -ne 0) { throw "Terminal smoke failed with exit code $LASTEXITCODE" }
           & $app.FullName packages/electron/scripts/smoke-packaged-speech.mjs (Join-Path $app.DirectoryName 'resources') "$env:RUNNER_TEMP\speech-models" '${{ matrix.arch }}' 2>&1 | Out-Host
@@ -508,20 +613,50 @@ jobs:
           bun run test:architecture
           bun run test:updater
 
+      - name: Prepare the Linux SDK
+        if: vars.OPENCHAMBER_DESKTOP_RUNTIME == 'blood' || hashFiles('packages/web/package.json') == ''
+        uses: ./.github/actions/setup-linux-blood
+        env:
+          OC_VOICE_ARM64_SHA256: ${{ vars.OPENCHAMBER_LINUX_ARM64_VOICE_SHA256 }}
+        with:
+          arch: ${{ matrix.arch }}
+          kit_url: ${{ vars[format('OPENCHAMBER_LINUX_{0}_KIT_URL', matrix.arch)] }}
+          kit_sha256: ${{ vars[format('OPENCHAMBER_LINUX_{0}_KIT_SHA256', matrix.arch)] }}
+
+      - name: Build native desktop distribution
+        if: vars.OPENCHAMBER_DESKTOP_RUNTIME == 'blood' || hashFiles('packages/web/package.json') == ''
+        env:
+          OPENCHAMBER_RUNTIME: blood
+          OC_VOICE_ARM64_SHA256: ${{ vars.OPENCHAMBER_LINUX_ARM64_VOICE_SHA256 }}
+        run: |
+          mkdir -p -m 700 /tmp/opencode
+          out=$(mktemp -d /tmp/opencode/linux.XXXXXXXX)
+          bun run --cwd packages/electron prepare:opencode-server
+          bun run build:blood:ui
+          bun run pack:blood "$out/direct.tar.gz"
+          mkdir "$out/root"
+          tar -xzf "$out/direct.tar.gz" --no-same-owner -C "$out/root"
+          echo "OPENCHAMBER_DESKTOP_BLOOD_ROOT=$out/root" >> "$GITHUB_ENV"
+          echo "OPENCHAMBER_RUNTIME=blood" >> "$GITHUB_ENV"
+
       - name: Build and package Linux AppImage, .deb and .rpm
         working-directory: packages/electron
         env:
           OPENCHAMBER_TARGET_ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          bun run build:web-assets
-          bun run prepare:opencode-server
-          bun run verify:opencode-server
-          bun run prepare:ripgrep
-          bun run build:notifier
-          bun run bundle:main
-          bun run rebuild:native
-          node ./scripts/package.mjs --linux --${{ matrix.arch }} --publish=never
+          if [[ -n "${OPENCHAMBER_DESKTOP_BLOOD_ROOT:-}" ]]; then
+            bun run package:blood
+          else
+            bun run build:web-assets
+            bun run prepare:opencode-server
+            bun run verify:opencode-server
+            bun run prepare:ripgrep
+            bun run build:notifier
+            bun run bundle:main
+            bun run rebuild:native
+            node ./scripts/package.mjs --linux --${{ matrix.arch }} --publish=never
+          fi
           test -x dist/linux*-unpacked/resources/notifier/openchamber-notifier
           bun run verify:opencode-server:packaged
           bun run verify:linux-appimage

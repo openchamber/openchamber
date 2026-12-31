@@ -1,0 +1,3 @@
+spaces.pluginEffective guest_plugin_effective call
+spaces.pluginValidate guest_plugin_validate call
+spaces.pluginChanges guest_plugin_changes call

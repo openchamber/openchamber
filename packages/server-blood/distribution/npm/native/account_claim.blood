@@ -1,0 +1,34 @@
+namespace core
+
+pub fn account_relay_claim(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let lock = c.arg(0)
+    let mode = c.text(c.arg(1))?
+    let passive = core.napi.js_is_true(c.env, c.arg(2))?
+    if mode == "watch" {
+        let state = c.arg(3)
+        if core.napi.js_is_true(c.env, c.get(state, "hosting")?)? {
+            if !core.napi.js_is_true(c.env, c.method(lock, "tryClaim", [])?)? { return c.string("release")? }
+            return c.null()
+        }
+        if !passive || !core.napi.js_is(c.env, c.get(state, "state")?, "standby")? { return c.null() }
+        if !pair_empty(c, c.method(lock, "otherLiveClaimant", [])?)? {
+            c.set(state, "free", c.null())?
+            return c.null()
+        }
+        let now = c.method(core.napi.js_global(c.env, "Date")?, "now", [])?
+        let free = c.get(state, "free")?
+        if pair_empty(c, free)? {
+            c.set(state, "free", now)?
+            return c.null()
+        }
+        if core.napi.js_f64(c.env, now)? - core.napi.js_f64(c.env, free)? < 120000.0 { return c.null() }
+        if !core.napi.js_is_true(c.env, c.method(lock, "tryClaim", [])?)? { return c.null() }
+        c.set(state, "free", c.null())?
+        return c.string("takeover")?
+    }
+    if mode != "force" && !passive { return c.string("passive")? }
+    if pair_empty(c, lock)? { return c.string("start")? }
+    let action = if mode == "force" { "forceClaim" } else { "tryClaim" }
+    if core.napi.js_is_true(c.env, c.method(lock, action, [])?)? { return c.string("start")? }
+    c.string("standby")?
+}

@@ -1,0 +1,63 @@
+namespace core
+
+pub fn core_broadcast(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let opts = c.arg(0)
+    let payload = c.arg(1)
+    let route = c.arg(2)
+    let clients = c.get(opts, "sseClients")?
+    let sockets = c.get(opts, "wsClients")?
+    let send_ws = delta_count(c, sockets, "size")? > 0.0
+    if delta_count(c, clients, "size")? > 0.0 {
+        let text = c.method(core.napi.js_global(c.env, "JSON")?, "stringify", [payload])?
+        let iterator = c.method(clients, "values", [])?
+        let write = c.get(opts, "writeSseEvent")?
+        loop {
+            let step = c.method(iterator, "next", [])?
+            if core.napi.js_is_true(c.env, c.get(step, "done")?)? { break }
+            let client = c.get(step, "value")?
+            if core.napi.js_truthy(c.env, c.get(route, "remote")?)? &&
+                core.napi.js_is_true(c.env, c.call(c.arg(3), c.undefined(), [client])?)? { continue }
+            let _ = c.call(write, c.undefined(), [client, payload, text]) catch {
+                core.napi.Thrown {} => core.napi.js_catch(c.env)
+            }
+        }
+    }
+    if send_ws {
+        let routing = c.object()?
+        let directory = c.get(route, "directory")?
+        c.set(routing, "directory", if event_text(c, directory)? { directory } else { c.string("global")? })?
+        wire_nonempty(c, routing, "eventId", c.get(route, "eventId")?)?
+        let frame = c.call(c.arg(4), c.undefined(), [payload, routing])?
+        let list = c.method(core.napi.js_global(c.env, "Array")?, "from", [sockets])?
+        for i in 0..activity_size(c, list)? {
+            let socket = core.napi.js_at(c.env, list, i.to_u32())?
+            if !core.napi.js_is_true(c.env, c.call(c.arg(5), c.undefined(), [socket, frame])?)? {
+                let _ = c.method(sockets, "delete", [socket])?
+            }
+        }
+    }
+    c.undefined()
+}
+
+priv fn stream_query(c: Call, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.arg(0), "get", [c.string(key)?])?
+}
+
+pub fn core_stream_options(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    for key in ["lastEventId", "directory"] {
+        let value = stream_query(c, key)?
+        let trimmed = if missing_value(c, value)? { c.string("")? } else { c.method(value, "trim", [])? }
+        c.set(result, if key == "lastEventId" { "requestedLastEventId" } else { "requestedDirectory" }, trimmed)?
+    }
+    for key in ["lines", "scopedGaps"] {
+        c.set(result, key, c.boolean(core.napi.js_is(c.env, stream_query(c, key)?, "1")?))?
+    }
+    if core.napi.js_is(c.env, stream_query(c, "deltas")?, "visible")? {
+        let hold = c.object()?
+        c.set(hold, "reasoningLive", c.boolean(!core.napi.js_is(c.env, stream_query(c, "reasoning")?, "held")?))?
+        c.set(result, "heldDeltas", hold)?
+    } else { c.set(result, "heldDeltas", c.null())? }
+    c.set(result, "heartbeat", c.call(c.arg(1), c.undefined(), [stream_query(c, "heartbeat")?, c.arg(2)])?)?
+    result
+}

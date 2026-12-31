@@ -1,0 +1,50 @@
+namespace core
+
+pub fn mq_compact(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let fields = c.object()?
+    if !core.napi.js_is(c.env, c.arg(0), "compact")? { return fields }
+    if c.lead_truth(c.arg(3))? { core.napi.js_raise(c.env, "TypeError", "compact action cannot carry message payload")? }
+    c.set(fields, "action", c.arg(0))?
+    if core.napi.js_is(c.env, c.arg(1), "captured")? {
+        if !c.lead_truth(c.arg(2))? { core.napi.js_raise(c.env, "TypeError", "compact action captured selection is missing")? }
+        c.set(fields, "actionSelection", c.arg(1))?
+    }
+    fields
+}
+
+pub fn mq_copy_truthy(c: Call, out: u64, source: u64, keys: [str]) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in keys {
+        let v = c.get(source, key)?
+        if c.lead_truth(v)? { c.set(out, key, v)? }
+    }
+}
+
+pub fn mq_public_compact(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    mq_copy_truthy(c, out, c.arg(0), ["action", "actionSelection"])?
+    out
+}
+
+pub fn mq_restored(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    if c.mq_match(c.arg(0), r"^msg_[A-Za-z0-9]{8,64}$")? { c.set(out, "actionId", c.arg(0))? }
+    out
+}
+
+pub fn mq_admitted(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for entry in c.mq_rows(c.arg(0))? {
+        if core.napi.js_is(c.env, c.get(entry, "type")?, "compaction")? && c.lead_same(c.arg(1), c.get(entry, "id")?)? { return c.boolean(true) }
+    }
+    c.boolean(false)
+}
+
+pub fn mq_compact_model(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_is(c.env, c.get(c.arg(0), "actionSelection")?, "captured")? { return c.null() }
+    let cfg = c.get(c.arg(0), "sendConfig")?
+    let provider = c.get(cfg, "providerID")?
+    let id = c.get(cfg, "modelID")?
+    if !c.lead_truth(provider)? || !c.lead_truth(id)? { core.napi.js_raise(c.env, "Error", "Queued compaction lost its captured model selection")? }
+    let model = c.lead_dict(["providerID", "id"], [provider, id])?
+    mq_copy_truthy(c, model, cfg, ["variant"])?
+    c.lead_dict(["model"], [model])?
+}

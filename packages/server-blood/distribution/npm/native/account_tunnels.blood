@@ -1,0 +1,138 @@
+namespace core
+
+pub fn account_tunnel_provider(raw: str) -> str {
+    match raw {
+        "tailscale" => "tailscale",
+        "ngrok" => "ngrok",
+        _ => "cloudflare",
+    }
+}
+
+pub fn account_tunnel_help(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let provider = account_tunnel_provider(c.text(c.arg(0))?)
+    let raw = c.text(c.arg(1))?
+    let platform = if raw == "win32" || raw == "darwin" { raw } else { "linux" }
+    let name = if provider == "cloudflare" { "cloudflared" } else { provider.clone() }
+    let url = match provider {
+        "ngrok" => "https://ngrok.com/download",
+        "tailscale" => "https://tailscale.com/download",
+        _ => "https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/",
+    }
+    let command = if provider == "tailscale" {
+        match platform {
+            "win32" => "Download Tailscale from $url/windows",
+            "darwin" => "Download Tailscale from $url/mac",
+            _ => "curl -fsSL https://tailscale.com/install.sh | sh",
+        }
+    } else if platform == "win32" {
+        if provider == "ngrok" { "winget install ngrok -s msstore" } else { "winget install --id Cloudflare.cloudflared" }
+    } else if platform == "darwin" { "brew install $name" } else { "Download $name from $url" }
+    let instruction = if command.starts_with("Download ") { command.clone() } else { "Install it with: $command" }
+    let out = c.object()?
+    c.set(out, "dependency", c.string(name)?)?
+    c.set(out, "installCommand", c.string(command)?)?
+    c.set(out, "installUrl", c.string(url)?)?
+    c.set(out, "platform", c.string(platform)?)?
+    c.set(out, "message", c.string("$name is not installed. $instruction")?)?
+    out
+}
+
+pub fn account_tunnel_restart(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let request = c.arg(0)
+    if !core.napi.js_same(c.env, c.get(request, "mode")?, c.arg(1))? { return c.boolean(true) }
+    if !core.napi.js_same(c.env, c.get(request, "provider")?, c.arg(2))? { return c.boolean(true) }
+    let port = c.get(request, "httpsPort")?
+    c.boolean(!account_missing(c, port)? && !core.napi.js_same(c.env, port, c.arg(3))?)
+}
+
+pub fn account_tunnel_mode(raw: str) -> str {
+    match raw {
+        "managed-remote" => "managed-remote",
+        "managed-local" => "managed-local",
+        "serve" => "serve",
+        "funnel" => "funnel",
+        _ => "quick",
+    }
+}
+
+pub fn account_tunnel_intent(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let intent = c.text(c.arg(0))?
+    if intent == "ephemeral-public" || intent == "persistent-public" || intent == "private-network" {
+        return c.arg(0)
+    }
+    let mode = c.text(c.arg(1))?
+    if mode == "quick" { return c.string("ephemeral-public")? }
+    if mode == "serve" { return c.string("private-network")? }
+    c.string("persistent-public")?
+}
+
+priv fn tunnel_refusal(c: Call, code: str, message: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = core.napi.js_new(c.env, c.arg(2), [c.string(code)?, c.string(message)?])?
+    core.napi.js_throw(c.env, error)?
+    c.undefined()
+}
+
+priv fn tunnel_field(c: Call, obj: u64, name: str) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.get(obj, name)?
+    c.text(c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [value])?)?
+}
+
+pub fn account_tunnel_validate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let request = c.arg(0)
+    let caps = c.arg(1)
+    let invalid = "validation_error"
+    if !core.napi.js_truthy(c.env, c.get(request, "provider")?)? {
+        return tunnel_refusal(c, invalid, "Tunnel provider is required")?
+    }
+    let mode = tunnel_field(c, request, "mode")?
+    if account_tunnel_mode(mode) != mode {
+        return tunnel_refusal(c, "mode_unsupported", "Unsupported tunnel mode: $mode")?
+    }
+    let provider = tunnel_field(c, request, "provider")?
+    if !core.napi.js_same(c.env, c.get(request, "provider")?, c.get(caps, "provider")?)? {
+        return tunnel_refusal(c, "provider_unsupported", "Unsupported tunnel provider: $provider")?
+    }
+    let modes = c.get(caps, "modes")?
+    let selected = c.undefined()
+    for i in 0..core.napi.js_len(c.env, modes)?.to_u64() {
+        let desc = core.napi.js_at(c.env, modes, i.to_u32())?
+        if core.napi.js_truthy(c.env, desc)? && core.napi.js_is(c.env, c.get(desc, "key")?, mode)? {
+            selected = desc
+            break
+        }
+    }
+    if account_missing(c, selected)? {
+        return tunnel_refusal(c, "mode_unsupported", "Provider '$provider' does not support mode '$mode'")?
+    }
+    let intent = c.get(request, "intent")?
+    if core.napi.js_truthy(c.env, intent)? && !core.napi.js_same(c.env, intent, c.get(selected, "intent")?)? {
+        let expected = tunnel_field(c, selected, "intent")?
+        let asked = tunnel_field(c, request, "intent")?
+        return tunnel_refusal(c, invalid, "Tunnel intent '$asked' does not match mode '$mode' (expected '$expected')")?
+    }
+    let port = c.get(request, "httpsPort")?
+    if !account_missing(c, port)? {
+        let ports = c.get(selected, "httpsPorts")?
+        if !core.napi.js_is_array(c.env, ports)? {
+            return tunnel_refusal(c, invalid, "Provider '$provider' does not take an HTTPS port")?
+        }
+        if !core.napi.js_truthy(c.env, c.method(ports, "includes", [port])?)? {
+            let allowed = c.text(c.method(ports, "join", [c.string(", ")?])?)?
+            return tunnel_refusal(c, invalid, "HTTPS port must be one of $allowed")?
+        }
+    }
+    let needed = c.get(selected, "requires")?
+    if !core.napi.js_is_array(c.env, needed)? { return c.undefined() }
+    for field in ["token", "hostname", "configPath"] {
+        if !core.napi.js_truthy(c.env, c.method(needed, "includes", [c.string(field)?])?)? { continue }
+        let value = c.get(request, field)?
+        if field == "configPath" {
+            if account_missing(c, value)? || core.napi.js_same(c.env, value, c.null())? || core.napi.js_is(c.env, value, "")? {
+                return tunnel_refusal(c, invalid, "Mode '$mode' requires a configPath")?
+            }
+        } else if !core.napi.js_truthy(c.env, value)? {
+            return tunnel_refusal(c, invalid, "Managed remote tunnel $field is required")?
+        }
+    }
+    c.undefined()
+}

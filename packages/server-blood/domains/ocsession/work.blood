@@ -1,0 +1,68 @@
+namespace ocsession
+
+priv fn parent(row: std.json.Value, oc: std.json.Value) -> str {
+    let physical = field(row, "parentID").as_str() ?? ""
+    if physical != "" { return physical }
+    let kind = field(oc, "kind").as_str() ?? ""
+    if kind == "operator-child" {
+        let owner = field(oc, "remoteOwner")
+        if text(owner, "hub") != "" && text(owner, "sessionId") != "" && field(owner, "hubLabel").is_str() { return "" }
+    } else if kind != "workflow-agent" { return "" }
+    field(oc, "parentID").as_str() ?? ""
+}
+
+priv fn state(oc: std.json.Value) -> str {
+    let work = field(oc, "work")
+    for key in ["openedAt", "doneAt", "suggestDoneAt"] {
+        if work.get_view(key) is .Some(value) && !value.is_number() { return "" }
+    }
+    let allowed: Vec<str> = ["auto", "jev", "user"]
+    if work.get_view("openedBy") is .Some(by) && !allowed.contains(by.as_str() ?? "") { return "" }
+    field(work, "state").as_str() ?? ""
+}
+
+pub fn in_work(row: std.json.Value, settings: Work) -> bool {
+    let oc = field(field(row, "metadata"), "openchamber")
+    settings.enabled && !settings.chat && parent(row, oc) == "" &&
+        (field(field(row, "time"), "archived").as_f64() ?? 0.0) == 0.0 &&
+        (settings.pinned_in_work || !field(field(oc, "pinned"), "at").is_number()) &&
+        state(oc) == "open"
+}
+
+priv fn work_change(move p: Pending, row: std.json.Value, metadata: std.json.Value, oc: std.json.Value) -> Step {
+    let open = p.input.op == .Track
+    let settings = p.input.work
+    let id = p.input.id.clone()
+    if open {
+        let excluded: Vec<str> = ["review", "btw", "scheduled"]
+        if settings.chat || parent(row, oc) != "" || excluded.contains(text(oc, "kind")) {
+            return error(400, "$id cannot be in work: subsessions, Chats, reviews, /btw questions and scheduled runs never are")
+        }
+        if (field(field(row, "time"), "archived").as_f64() ?? 0.0) != 0.0 {
+            return error(409, "$id is archived; In work shows no archived sessions")
+        }
+        if !settings.pinned_in_work && (settings.pinned_tree || field(field(oc, "pinned"), "at").is_number()) {
+            return error(409, "$id is pinned, or its worktree is; pinned sessions are kept out of In work by the user's sidebar setting")
+        }
+    }
+    let changed = state(oc) != (if open { "open" } else { "done" })
+    let result = std.json.object()
+    result.push("sessionId", .Str(id.clone()))
+    result.push("directory", .Str(p.input.directory.clone()))
+    let title = text(row, "title")
+    result.push("title", if title != "" { .Str(title.clone()) } else { .Null })
+    result.push("inWork", .Bool(open))
+    result.push("changed", .Bool(changed))
+    p.result = result.finish().encode()
+    if !changed { return done(p.result) }
+    let now = p.input.now
+    let work = if open {
+        "{\"state\":\"open\",\"openedAt\":$now,\"openedBy\":\"user\",\"doneAt\":null,\"suggestDoneAt\":null}"
+    } else {
+        "{\"state\":\"done\",\"doneAt\":$now,\"suggestDoneAt\":null}"
+    }
+    let signs = if open { "" } else { ",\"turnSigns\":null" }
+    let patch = std.json.Value.parse("{\"openchamber\":{\"work\":$work$signs}}") ?? .Null
+    let merged = merge(metadata, patch)
+    call(move p, .Update, "{\"metadata\":${merged.encode()}}")
+}

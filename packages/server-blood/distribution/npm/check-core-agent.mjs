@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+const load = name => import(pathToFileURL(resolve(process.argv[2], `build/server/lib/${name}.js`)));
+const { withAssignment } = await load('openchamber-control/assignment');
+const { createAgentToolGate } = await load('openchamber-control/agent-tool-gate');
+const { leadBriefEntry } = await load('session-lead/brief-entry');
+const data = [await load('agent-tool/actions-tool'), await load('agent-tool/schedule-parameters')];
+let settings = { agentScheduleToolEnabled: false };
+const gate = createAgentToolGate({ readSettingsFromDiskMigrated: async () => settings });
+await assert.rejects(gate.assertOn('schedule.run'), { statusCode: 403 });
+await gate.assertOn('session.send');
+assert.deepEqual(gate.hubSave('session.create', {}), {});
+let standing = 'agents_off';
+const hub = gate.hubSave('session.send', { hubCaller: {}, hubStanding: async () => standing });
+await assert.rejects(hub.recheck(), { statusCode: 403, code: 'refused_by_policy' });
+standing = 'revoked';
+await assert.rejects(hub.recheck(), /revoked/);
+settings = null;
+await assert.rejects(hub.recheck(), /turned off/);
+const assignment = { assignmentId: 'job', sessionId: 's', directory: '/nodes/aabbccddeeff/test' };
+const assigned = [];
+const lead = { eligible: id => id === 'owner', assign(...args) { assert.equal(this, lead); assigned.push(args); } };
+const options = { contextSessionId: ' owner ' };
+let now = 1;
+const run = async () => { now++; return assignment; };
+assert.equal(await withAssignment('session.create', options, lead, () => now, run), assignment);
+assert.deepEqual(assigned, [['owner', 'job', 'aabbccddeeff:s', null, 1]]);
+assert.equal(await withAssignment('session.send', { ...options, hubCaller: {} }, lead, assert.fail, run), assignment);
+assert.equal(await withAssignment('session.list', options, lead, assert.fail, run), assignment);
+assert.equal(assigned.length, 1);
+for (const file of [null, 'A brief', 'Main\n## Work status\n### task\nWork']) {
+  data.push(await leadBriefEntry({ readRaw: async () => file, pathOf: id => `/brief/${id}`, teamPathOf: id => `/team/${id}` }, 'lead'));
+}
+console.log(createHash('sha256').update(JSON.stringify(data)).digest('hex'));

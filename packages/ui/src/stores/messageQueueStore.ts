@@ -479,11 +479,27 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                         const isRuntime = captureRuntimeInstance();
                         const enqueueKey = queueRowKey(key, id);
                         try {
-                            const receipt = requestJson(serverEnqueueResponseSchema, `${sessionPath(target.sessionId)}/items`, toOwner(target, jsonInit('POST', {
+                            const request = toOwner(target, jsonInit('POST', {
                                 directory: target.directory,
                                 item: toServerItemInput(message, message.sendConfig),
                                 clientKey: id,
-                            }))).then((result) => {
+                            }));
+                            const enqueue = () => requestJson(serverEnqueueResponseSchema, `${sessionPath(target.sessionId)}/items`, request);
+                            const receipt = enqueue().catch((error: unknown) => {
+                                // The server may already have committed this key. Restoring the draft
+                                // immediately would let the next click create a second delivery.
+                                if (!isRuntime() || removedEnqueues.has(enqueueKey)) throw error;
+                                if (error instanceof Error && 'status' in error && typeof error.status === 'number'
+                                    && error.status < 500 && error.status !== 408) throw error;
+                                return enqueue().catch(async (retryError: unknown) => {
+                                    if (!isRuntime() || removedEnqueues.has(enqueueKey)) throw retryError;
+                                    const snapshot = await readOwnerSnapshot(queueOwnerOf(target.directory), AbortSignal.timeout(15_000));
+                                    const session = snapshot.sessions.find(row => row.sessionId === target.sessionId && row.directory === target.directory);
+                                    const accepted = session?.items.find(item => item.clientKey === id);
+                                    if (!isRuntime() || !session || !accepted) throw retryError;
+                                    return { session, revision: snapshot.revision, itemId: accepted.id };
+                                });
+                            }).then((result) => {
                                 set((state) => removeMessageLocally(state, key, id));
                                 const owner = queueOwnerOf(target.directory);
                                 if (isRuntime() && newestSessionRevision(target.runtimeKey, owner, target.sessionId) < result.revision) applyServerSession(result.session, result.revision, target.runtimeKey, owner);

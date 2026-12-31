@@ -1,0 +1,5 @@
+core.pluginValue core_plugin_value call
+core.pluginSync core_plugin_sync call
+core.pluginEntry core_plugin_entry call
+core.pluginFile core_plugin_file call
+core.pluginGlobal core_plugin_global call

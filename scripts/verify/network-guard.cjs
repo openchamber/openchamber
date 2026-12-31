@@ -5,7 +5,7 @@ const net = require("node:net")
 const http = require("node:http")
 const https = require("node:https")
 
-const LOG = process.env.OPENCHAMBER_VERIFY_GUARD_LOG
+const LOG = process.env.OPENCHAMBER_VERIFY_GUARD_LOG ?? process.env.VERIFY_GUARD_LOG
 const MODEL_PATH = /\/(chat\/completions|completions|messages|responses|converse(-stream)?|embeddings)\b|:(stream)?generateContent\b/i
 const MODEL_HOST = /(^|\.)(opencode\.ai|openai\.com|anthropic\.com|googleapis\.com|openrouter\.ai|x\.ai|z\.ai|deepseek\.com|mistral\.ai|groq\.com|amazonaws\.com)$/i
 

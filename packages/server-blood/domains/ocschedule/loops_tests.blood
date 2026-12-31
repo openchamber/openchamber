@@ -1,0 +1,22 @@
+namespace ocschedule
+
+test "a changed project loop loses its timer until the new contents are approved" {
+    let project = fixture()
+    let ctx = context()
+    let file = Loop { path:"daily.md", personal:false, fingerprint:"v1",
+        markdown:"---\r\nname: daily\r\ncron: 0 9 * * *\r\nmodel: demo/small\r\nenabled: true\r\n---\r\nRun\r\nreport" }
+    let now = caller().access.now
+    put(mut project.config,"loopApprovals",std.json.Value.parse(r#"{"daily.md":"v1"}"#) ?? .Null)
+    ctx.loops = [file.clone()]
+    assert reconcile(mut project,ctx,now)
+    let active = visible(project,ctx)
+    assert active.len() == 1 && yes(active[0],"enabled")
+    assert num(get(active[0],"state"),"nextRunAt") > now
+    file.markdown = file.markdown.replace("report","summary")
+    file.fingerprint = "v2"
+    ctx.loops = [file]
+    assert reconcile(mut project,ctx,now+1)
+    let held = visible(project,ctx)
+    assert held.len() == 1 && !yes(held[0],"enabled") && text(held[0],"loopApproval") == "outdated"
+    assert num(get(held[0],"state"),"nextRunAt") == 0
+}

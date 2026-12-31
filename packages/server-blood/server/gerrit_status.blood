@@ -1,0 +1,93 @@
+namespace server
+
+// Only the trailer block of the branch tip identifies a change. A mention
+// in the description or a SHA on another ref is not a review target.
+priv fn gr_change_id(message: str) -> str {
+    let lines = message.trim().lines()
+    let index = lines.len()
+    let id = ""
+    while index > 0 {
+        index -= 1
+        let line = lines[index]
+        if line.trim().is_empty() { break }
+        if line.starts_with(" ") || line.starts_with("\t") { continue }
+        let colon = line.find(":") ?? return ""
+        if std.text.ascii_lower_str(line[..colon].clone()) != "change-id" { continue }
+        let value = line[colon+1..].trim()
+        if id.is_empty() && value.len() == 41 && value.starts_with("I") && hub_sha(value[1..]) { id = value }
+    }
+    id
+}
+
+priv struct GrBranches { upstream: str, main: str }
+
+priv fn gr_select(rows: std.json.Value, project: str, id: str, branches: GrBranches) -> std.json.Value {
+    let best = std.json.Value.Null
+    let score: u64 = 0
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? continue
+        if field_text(row,"project") != project || field_text(row,"change_id") != id { continue }
+        let branch = field_text(row,"branch")
+        let rank: u64 = if field_text(row,"status") != "NEW" { 1 } else if branch == branches.upstream { 4 }
+            else if branch == branches.main { 3 } else { 2 }
+        if rank > score || (rank == score && rank <= 2 && field_text(row,"updated") > field_text(best,"updated")) {
+            best = row
+            score = rank
+        }
+    }
+    best
+}
+
+priv fn gr_status(req: http.Request, g: ScmGrant, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> ScmReply
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client, ocgitlog.Native } {
+    let invalid = scm_error(400,"INVALID_SOURCE_CONTROL_READ_CONTEXT")
+    let failed = scm_error(502,"SOURCE_CONTROL_READ_FAILED")
+    let q = fr_query(req,g.binding) ?? return invalid
+    let branch = q.lookup("branch") ?? return invalid
+    if branch.starts_with("-") || branch.contains("..") || branch.contains("@{") { return invalid }
+    for c in branch.chars() {
+        if c <= 32 || c == 127 || c == '~' || c == '^' || c == ':' || c == '?' || c == '*' || c == '[' || c == '\\' { return invalid }
+    }
+    let log = ocgitlog.log(config.root,ocgitlog.Options { maxCount: 1, to: "refs/heads/$branch" }) ?? return failed
+    let tip = log.latest ?? return failed
+    let id = gr_change_id(tip.body)
+    let project = gr_project(g.binding)
+    let head = gr_get(g,"/projects/${gr_encoded(project)}/HEAD",dir,config,meta,pages) ?? return failed
+    let reference = head.as_str() ?? ""
+    let main = if reference.starts_with("refs/heads/") { reference[11..].clone() } else { "" }
+    let obj = std.json.object()
+    obj.push("identity",fr_identity(g).finish())
+    obj.push("project",gr_repository(g,main))
+    obj.push("defaultBranch",if main.is_empty() { std.json.Value.Null } else { .Str(main.clone()) })
+    obj.push("branch",.Str(branch.clone()))
+    obj.push("resolvedRemoteName",.Str(g.binding.primaryRemote.clone()))
+    let local = std.json.object()
+    local.push("sha",.Str(tip.hash.clone()))
+    local.push("changeId",if id.is_empty() { std.json.Value.Null } else { .Str(id.clone()) })
+    let selected = std.json.Value.Null
+    if !id.is_empty() {
+        let query = gr_encoded("change:$id project:$project")
+        let path = "/changes/?q=$query&n=10&o=ALL_REVISIONS&o=LABELS&o=SUBMITTABLE&o=DETAILED_ACCOUNTS"
+        let rows = gr_get(g,path,dir,config,meta,pages) ?? return failed
+        if !rows.is_array() { return failed }
+        let upstream = hub_tracking(config.root,branch,g.binding.primaryRemote)
+        selected = gr_select(rows,project,id,GrBranches { upstream, main: main.clone() })
+    }
+    let revision = change_field(change_field(selected,"revisions"),tip.hash)
+    local.push("uploadedAs",change_field(revision,"_number"))
+    obj.push("localRevision",local.finish())
+    if selected.is_null() { obj.push("changeRequest",.Null) }
+    else {
+        let item = gr_change(g,selected) ?? return failed
+        if field_text(item,"state") == "open" {
+            let path = "/changes/${gr_encoded(project)}~${gl_id(item,"number")}/revisions/current/related"
+            let related = gr_get(g,path,dir,config,meta,pages) ?? return failed
+            if gr_stack(g,related,field_text(item,"base")) is .Some(value) { obj.push("stack",value) }
+        }
+        obj.push("ci",.Null)
+        obj.push("canMerge",.Bool(change_field(item,"mergeable") == .Bool(true)))
+        obj.push("changeRequest",item)
+    }
+    gl_ok(obj.finish())
+}

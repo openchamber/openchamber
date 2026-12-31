@@ -1,0 +1,8 @@
+core.gatewayFailure core_gateway_failure call
+core.gatewayTimeout core_gateway_timeout call
+core.gatewayClass core_gateway_class_of call
+core.gatewayTarget core_gateway_target call
+core.gatewayBody core_gateway_body call
+core.gatewayForm core_gateway_form call
+core.gatewayGate core_gateway_gate call
+core.gatewaySession core_gateway_session call

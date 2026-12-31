@@ -1,0 +1,5 @@
+core.externalSource core_external_source call
+core.externalFlags core_external_flags call
+core.externalSkill core_external_skill call
+core.externalRefusal core_external_refusal call
+core.externalOwner core_external_owner call

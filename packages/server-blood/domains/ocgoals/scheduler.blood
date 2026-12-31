@@ -1,0 +1,337 @@
+namespace ocgoals
+
+@derive(Copy)
+pub enum Event { Idle, Busy, Retry, Abort, Archive, Updated, Changed, Deleted }
+pub enum Observation {
+    Dormant, SessionUnknown, MetadataUnknown, ActivityUnknown, Working, Background, PendingReply, Note, Archived,
+    Evaluated(Report),
+}
+pub enum Action { None, Saved(Goal), Reserved(Goal), Failed }
+
+pub struct Ticket {
+    pub id: str,
+    pub directory: str,
+    priv serial: u64,
+}
+
+priv struct Slot {
+    priv directory: str = "",
+    priv due: Option<u64> = .None,
+    priv flight: u64 = 0,
+    priv invalid: bool = false,
+    priv reads: u64 = 0,
+    priv activity: u64 = 0,
+    priv replies: u64 = 0,
+    priv pause: str = "",
+    priv busy: bool = false,
+    priv stopping: bool = false,
+    priv superseded: bool = false,
+    priv auditing: bool = false,
+    priv reserved: bool = false,
+    priv goal_id: str = "",
+}
+
+pub struct Scheduler {
+    priv slots: Map<str, Slot>,
+    priv serial: u64 = 0,
+    priv recovery: Option<u64> = .None,
+    priv request: u64 = 0,
+    priv delay: u64 = 1000,
+}
+
+pub fn Scheduler.new() -> Scheduler {
+    Scheduler { slots: Map.new() }
+}
+
+priv fn keep(mut s: Scheduler, id: str, move slot: Slot) {
+    if slot.due.is_some() || slot.flight != 0 || slot.busy || slot.superseded {
+        s.slots.insert(id.clone(), move slot)
+    }
+}
+
+priv fn active(goal: Option<Goal>) -> bool {
+    let .Some(g) = goal else { return false }
+    g.status == "active"
+}
+
+priv fn schedule(mut slot: Slot, event: Event, goal: Option<Goal>, now: u64) {
+    let g = goal.clone() ?? Goal { id: "" }
+    let resume = active(goal) && g.reason == "resumed"
+    let fresh = active(goal) && (g.turns == 0 || resume)
+    let kickoff = now + (if resume { 250 } else { 3000 })
+    match event {
+        .Updated => {
+            if fresh && slot.flight == 0 && slot.due.is_none() { slot.due = .Some(kickoff) }
+            return
+        },
+        .Changed => {
+            if slot.busy && g.status == "paused" { slot.stopping = true }
+            if resume && slot.stopping {
+                slot.stopping = false
+                slot.superseded = true
+            }
+            if active(goal) && !fresh && !slot.auditing && (slot.goal_id.is_empty() || slot.goal_id == g.id) { return }
+            slot.pause = ""
+            slot.due = if active(goal) { .Some(kickoff) } else { .None }
+        },
+        .Abort | .Archive => {
+            if (event is .Abort) && slot.superseded {
+                slot.superseded = false
+                return
+            }
+            // A stopped read may never return. Retire its serial now so the
+            // metadata transaction can run independently of that callback.
+            slot.flight = 0
+            slot.auditing = false
+            slot.reserved = false
+            slot.pause = if event is .Abort { "paused after abort" } else { "paused after archive" }
+            slot.due = .Some(now)
+        },
+        .Idle => {
+            slot.busy = false
+            slot.stopping = false
+            if !slot.pause.is_empty() { return }
+            slot.due = .Some(now + 3000)
+        },
+        .Busy | .Retry => {
+            if event is .Busy {
+                slot.busy = true
+                slot.superseded = false
+            }
+            if !slot.pause.is_empty() { return }
+            slot.due = if active(goal) && g.streak > 0 { .Some(now + 15000) } else { .None }
+        },
+        .Deleted => return,
+    }
+    slot.goal_id = g.id.clone()
+    slot.invalid = true
+    slot.reads = 0
+    slot.activity = 0
+    slot.replies = 0
+}
+
+pub fn Scheduler.event(mut s: Scheduler, id: str, directory: str, event: Event, goal: Option<Goal>, now: u64) {
+    if !valid_id(id) { return }
+    let slot = s.slots.remove(id) ?? Slot {}
+    if event is .Deleted { return }
+    schedule(mut slot, event, goal, now)
+    if !directory.is_empty() { slot.directory = directory.clone() }
+    keep(mut s, id, move slot)
+}
+
+pub fn Scheduler.connect(mut s: Scheduler, now: u64) {
+    s.request = 0
+    s.recovery = .Some(now)
+    s.delay = 1000
+}
+
+pub fn Scheduler.disconnect(mut s: Scheduler) {
+    s.request = 0
+    s.recovery = .None
+}
+
+pub fn Scheduler.begin_recovery(mut s: Scheduler, now: u64) -> Option<u64> {
+    let .Some(at) = s.recovery else { return .None }
+    if at > now { return .None }
+    s.recovery = .None
+    s.serial += 1
+    s.request = s.serial
+    .Some(s.request)
+}
+
+pub fn Scheduler.recover(mut s: Scheduler, request: u64, page: std.json.Value, now: u64) {
+    if request == 0 || request != s.request { return }
+    s.request = 0
+    let rows = if page.is_array() { page.clone() } else { field(page, "data") }
+    if !rows.is_array() {
+        if s.delay <= 32000 {
+            s.recovery = .Some(now + s.delay)
+            s.delay *= 2
+        }
+        return
+    }
+    for i in 0..std.num.min(rows.len(), 50) {
+        let row = rows.at(i) ?? .Null
+        let id = text(row, "id")
+        if !valid_id(id) || !text(row, "parentID").is_empty() || number(field(row, "time"), "archived") > 0 { continue }
+        let goal = parse(field(row, "metadata"))
+        if !active(goal) { continue }
+        let slot = s.slots.remove(id) ?? Slot {}
+        if slot.flight == 0 && slot.due.is_none() {
+            slot.directory = text(field(row, "location"), "directory")
+            slot.due = .Some(now + 3000)
+        }
+        keep(mut s, id, move slot)
+    }
+}
+
+/// The earliest time anything is due. A session being checked is not counted.
+pub fn Scheduler.next(s: Scheduler) -> Option<u64> {
+    let at = s.recovery ?? std.u64.MAX
+    s.slots.for_each { _id, slot =>
+        if slot.flight == 0 && slot.due is .Some(due) { at = std.num.min(at,due) }
+    }
+    if at == std.u64.MAX { .None } else { .Some(at) }
+}
+
+pub fn Scheduler.working(s: Scheduler) -> bool {
+    let found = false
+    s.slots.for_each { _id, slot => if slot.flight != 0 || slot.due.is_some() { found = true } }
+    found
+}
+
+pub fn Scheduler.due(mut s: Scheduler, now: u64) -> Vec<Ticket> {
+    let ids: Vec<str> = []
+    s.slots.for_each { id, slot =>
+        if slot.flight == 0 && slot.due.is_some() && (slot.due ?? std.u64.MAX) <= now { ids.push(id.clone()) }
+    }
+    let tickets: Vec<Ticket> = []
+    for id in ids {
+        let slot = s.slots.remove(id) ?? continue
+        s.serial += 1
+        slot.flight = s.serial
+        slot.due = .None
+        slot.invalid = false
+        slot.auditing = false
+        slot.reserved = false
+        tickets.push(Ticket { id: id.clone(), directory: slot.directory.clone(), serial: slot.flight })
+        keep(mut s, id, move slot)
+    }
+    tickets
+}
+
+pub fn Scheduler.current(s: Scheduler, t: Ticket) -> bool {
+    let .Some(slot) = s.slots.get_view(t.id) else { return false }
+    slot.flight == t.serial && !slot.invalid
+}
+
+pub fn Scheduler.pausing(s: Scheduler, t: Ticket) -> bool {
+    let .Some(slot) = s.slots.get_view(t.id) else { return false }
+    s.current(t) && !slot.pause.is_empty()
+}
+
+pub fn Scheduler.begin_audit(mut s: Scheduler, t: Ticket, goal: Goal) -> bool {
+    if !s.current(t) || s.pausing(t) || goal.status != "active" { return false }
+    let slot = s.slots.remove(t.id) ?? return false
+    if slot.reserved {
+        keep(mut s, t.id, move slot)
+        return false
+    }
+    slot.auditing = true
+    slot.goal_id = goal.id.clone()
+    keep(mut s, t.id, move slot)
+    true
+}
+
+priv fn retry(mut count: u64, mut slot: Slot, now: u64) -> bool {
+    count += 1
+    if count > 3 { return false }
+    slot.due = .Some(now + (if count == 1 { 15000 } else if count == 2 { 30000 } else { 60000 }))
+    true
+}
+
+priv fn decide(mut slot: Slot, observation: Observation, goal: Goal, now: u64) -> Option<Goal> {
+    if !slot.pause.is_empty() { return .Some(settle(goal, "paused", slot.pause, now)) }
+    if !(observation is .SessionUnknown) { slot.reads = 0 }
+    let reason = match observation {
+        .Dormant | .MetadataUnknown => return .None,
+        .Working | .Background => {
+            slot.activity = 0
+            if observation is .Working { slot.replies = 0 }
+            if (observation is .Background) || goal.streak > 0 { slot.due = .Some(now + 15000) }
+            return .None
+        },
+        .Archived => {
+            if goal.reason == "resumed" { slot.due = .Some(now + 250); return .None }
+            slot.pause = "paused after archive"
+            return .Some(settle(goal, "paused", slot.pause, now))
+        },
+        .SessionUnknown => {
+            let count = slot.reads
+            let armed = retry(mut count, mut slot, now)
+            slot.reads = count
+            if armed { return .None }
+            "Session could not be read after repeated attempts. Resume to try again."
+        },
+        .ActivityUnknown => {
+            let count = slot.activity
+            let armed = retry(mut count, mut slot, now)
+            slot.activity = count
+            if armed { return .None }
+            "Session activity could not be read after repeated attempts. Resume to try again."
+        },
+        .PendingReply | .Note => {
+            if (observation is .Note) && goal.streak == 0 && goal.reason != "resumed" { return .None }
+            let count = slot.replies
+            let armed = retry(mut count, mut slot, now)
+            slot.replies = count
+            if armed { return .None }
+            "The last turn left no reply to check. Send a message, or Resume to check again."
+        },
+        .Evaluated(report) => {
+            slot.activity = 0
+            slot.replies = 0
+            return .Some(evaluate(goal, report, now))
+        },
+    }
+    .Some(settle(goal, "blocked", reason, now))
+}
+
+// Invoke inside the per-session write transaction. latest is the authoritative
+// re-read, snapshot the goal whose objective and messages were inspected.
+pub fn Scheduler.finish(mut s: Scheduler, t: Ticket, observation: Observation, snapshot: Option<Goal>, latest: Option<Goal>, now: u64, save: Goal -> bool) -> Action {
+    let .Some(slot) = s.slots.remove(t.id) else { return .None }
+    defer keep(mut s, t.id, move slot)
+    if slot.flight != t.serial || slot.reserved { return .None }
+    slot.flight = 0
+    slot.auditing = false
+    if slot.invalid { return .None }
+    // The failed session probe can precede any metadata read. On the final
+    // attempt the caller must supply metadata to persist a blocked state.
+    if (observation is .MetadataUnknown) || ((observation is .SessionUnknown) && latest.is_none()) {
+        if !slot.pause.is_empty() {
+            slot.due = .Some(now + 15000)
+        } else {
+            let count = slot.reads
+            let _ = retry(mut count, mut slot, now)
+            slot.reads = count
+        }
+        return .Failed
+    }
+    let .Some(goal) = latest else {
+        slot.pause = ""
+        return .None
+    }
+    if goal.status != "active" || (slot.goal_id != "" && slot.goal_id != goal.id) {
+        slot.pause = ""
+        return .None
+    }
+    slot.goal_id = goal.id.clone()
+    if slot.pause.is_empty() && snapshot != latest && !((observation is .SessionUnknown) && snapshot.is_none()) {
+        slot.due = .Some(now + 3000)
+        return .None
+    }
+    let next = decide(mut slot, observation, goal, now) ?? return .None
+    if !save(next) {
+        slot.due = .Some(now + 15000)
+        return .Failed
+    }
+    slot.pause = ""
+    if next.status != "active" { return .Saved(next) }
+    slot.flight = t.serial
+    slot.reserved = true
+    .Reserved(next)
+}
+
+// Keep the reservation in flight until the caller has checked the tail.
+// Consume the ticket even when the final read failed or an event cancelled it.
+pub fn Scheduler.confirm(mut s: Scheduler, t: Ticket, written: Goal, latest: Option<Goal>, same_tail: bool, now: u64) -> bool {
+    let .Some(slot) = s.slots.remove(t.id) else { return false }
+    defer keep(mut s, t.id, move slot)
+    if slot.flight != t.serial || !slot.reserved { return false }
+    slot.reserved = false
+    slot.flight = 0
+    if slot.invalid || slot.goal_id != written.id { return false }
+    if written.streak > 0 { slot.due = .Some(now + 15000) }
+    same_tail && written.status == "active" && latest == .Some(written.clone())
+}

@@ -1,0 +1,26 @@
+namespace server
+
+// "Let my other machines use this computer". The rule itself lives with the
+// client keys in ocpairing, which refuses an account machine while it is off.
+
+/// The answer to a connect grant of such a machine.
+priv fn machine_access_off() -> http.Response {
+    json(403, r#"{"error":"This computer does not let your other machines use it. A person there can turn it on in Settings › Machines.","code":"machine_access_off"}"#)
+}
+
+priv fn machine_access_request(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    writes: std.sync.Mutex<u64>, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
+    needs { PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !valid_profile(config) { return problem(503, "Private profile unavailable") }
+    let store = store_for(config)
+    if req.route_id == 2645 { return json(200, "{\"allowAccountHubs\":${store.allows_machines()}}") }
+    let choice: Option<bool> = if json_fields(req) is .Some(doc) { (doc.get("allowAccountHubs") ?? .Null).as_bool() } else { .None }
+    let .Some(allow) = choice else { return invalid_request("Say whether your other machines may use this computer") }
+    let ended = store.allow_machines(allow) ?? return problem(500, "Could not save the access of other machines")
+    if !ended.is_empty() {
+        for id in ended { tool_revoke(pages, id) }
+        pages.with_mutex { mut p => for id in ended { p.ended_clients.push(id.clone()) } }
+        relay_reconcile(config, config.port)
+    }
+    json(200, "{\"allowAccountHubs\":$allow}")
+}

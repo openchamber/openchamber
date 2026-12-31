@@ -1,0 +1,46 @@
+namespace server
+
+test "a pull tab cannot choose a different account, origin or project for its read" {
+    let b = ScmBinding { provider: "github", instance: "enterprise.test", accountId: "a", directory: "/project",
+        repositoryId: "id", primaryRemote: "origin", bindingRevision: 1, owner: "org", repo: "app" }
+    let account = r#"{"version":3,"providers":{"github":{"instances":{"enterprise.test":{"activeCredentialId":"a","cliActive":false,"cliDisabled":false,"credentials":[{"credentialId":"a","providerUserId":"enterprise.test#7","revision":2,"scope":"repo","user":{"id":7,"login":"alice"},"source":"pat","status":"valid","accessToken":"oc-test-fixture","tokenType":"bearer","createdAt":1}]}}}}}"#
+    let grant = card_credential(b,account) ?? fail std.NotFound {}
+    assert card_credential(b,account.replace("enterprise.test#7","github.com#7")).is_none()
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let batch = octracked.wait_batch("https://enterprise.test/org/app/pull/42/files?view=split#diff") ?? fail std.NotFound {}
+        batch.account = "other"
+        assert pull_result(grant,batch,1).is_none()
+        for path in ["github.com/org/app","enterprise.test/org/other","enterprise.test/other/app"] {
+            let other = octracked.wait_batch("https://$path/pull/42/checks") ?? fail std.NotFound {}
+            assert pull_result(grant,other,1).is_none()
+        }
+        assert http.ClientStubCtrl.requests().is_empty()
+        batch.account = "a"
+        http.ClientStubCtrl.on_post("/api/graphql",200,r#"{"data":{"viewer":{"databaseId":7},"repository":{"nameWithOwner":"org/app","p42":{"number":43}}}}"#)
+        assert pull_result(grant,batch,1).is_none()
+        let calls = http.ClientStubCtrl.requests()
+        assert calls.len() == 1 && calls[0].url == "https://enterprise.test/api/graphql"
+        assert calls[0].headers.get("Authorization") == .Some("Bearer oc-test-fixture")
+    }
+}
+
+test "a self-hosted GitLab tab binds its port and nested project before reading the MR" {
+    let b = ScmBinding { provider: "gitlab", instance: "https://lab.test:8443", accountId: "a", directory: "/project",
+        repositoryId: "id", primaryRemote: "origin", bindingRevision: 1, owner: "org/sub/team", repo: "app" }
+    let account = r#"{"version":2,"providers":{"gitlab":{"instances":{"https://lab.test:8443":{"activeCredentialId":"a","cliActive":false,"cliDisabled":false,"credentials":[{"credentialId":"a","providerUserId":"https://lab.test:8443#7","revision":2,"scope":"api","user":{"id":7,"login":"alice"},"source":"pat","status":"valid","token":"oc-test-fixture"}]}}}}}"#
+    let grant = card_credential(b,account) ?? fail std.NotFound {}
+    let path = "org/sub/team/app/-/merge_requests/12/diffs?view=parallel"
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let other = octracked.wait_batch("https://lab.test/$path") ?? fail std.NotFound {}
+        assert pull_result(grant,other,1).is_none()
+        assert http.ClientStubCtrl.requests().is_empty()
+        let batch = octracked.wait_batch("${b.instance}/$path") ?? fail std.NotFound {}
+        let api = "/api/v4/projects/org%2Fsub%2Fteam%2Fapp/merge_requests/12"
+        http.ClientStubCtrl.on_get("/api/v4/user",200,r#"{"id":7}"#)
+        http.ClientStubCtrl.on_get(api,200,r#"{"iid":12,"web_url":"https://lab.test/org/sub/team/app/-/merge_requests/12"}"#)
+        assert pull_result(grant,batch,1).is_none()
+        let calls = http.ClientStubCtrl.requests()
+        assert calls.len() == 2 && calls[0].url == "${b.instance}/api/v4/user"
+        assert calls[1].url == "${b.instance}$api"
+    }
+}

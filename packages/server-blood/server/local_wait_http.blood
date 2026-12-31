@@ -1,0 +1,140 @@
+namespace server
+
+// schedule.lock excludes other launchers. Within this process a stop must
+// not overtake the timer between its reservation and its synthetic post.
+priv fn local_wait_enter(pages:std.sync.Shared<std.sync.Mutex<Pages>>) -> bool {
+    pages.with_mutex { mut p =>
+        if p.local_wait_busy || p.admission.closed { return false }
+        p.local_wait_busy = true
+        true
+    }
+}
+
+priv fn local_wait_owner(config:Access,dir:std.os.DirFd) -> bool needs { std.os.Libc } {
+    schedule_core(config) && config.supervised.is_none() && config.writer_pin.path == "schedule.lock" &&
+        writer_current(config) && writer_dir(config,dir) && result_raw(dir,NATIVE_WAITS) == .Some("")
+}
+
+priv fn local_wait_sessions(config:Access,journal:ocwait.Journal,target:str,pull_target:bool = false) -> bool
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,ocrepo.Native } {
+    let seen:Map<str,str> = Map.new()
+    if !target.is_empty() && !pull_target { seen.insert(target.clone(),config.root.clone()) }
+    for row in journal.pending() {
+        if row.directory != config.root && row.source != "pr" { return false }
+        if seen.lookup(row.session) is .Some(path) && path != row.directory { return false }
+        seen.insert(row.session.clone(),row.directory.clone())
+        if seen.len() > 32 { return false }
+    }
+    if !target.is_empty() && !seen.contains(target) {
+        if seen.len() >= 32 { return false }
+        seen.insert(target.clone(),config.root.clone())
+    }
+    for id in seen.keys_view() {
+        let child = local_pull_access(config,seen.lookup(id) ?? return false) ?? return false
+        let (status,_) = timer_lookup(child,id,config.root,"wait.start")
+        if status != 200 { return false }
+    }
+    true
+}
+
+priv fn local_wait_http(req:http.Request,meta:http.RequestMeta,config:Access,
+    pages:std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { GuestWait,ocrepo.Native,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,http.Client } {
+    let denied = problem(403,"Local project access required")
+    let failed = problem(503,"Wait store unavailable")
+    let invalid = problem(400,"Invalid wait query")
+    let op:ocwait.Op = match req.route_id {
+        310 => .GetWaits, 311 => .DeleteWaits,
+        _ => return problem(404,"Not found"),
+    }
+    let deleting = op == .DeleteWaits
+    let target = if deleting { req.param(0) ?? return invalid } else { "" }
+    if deleting && !work_id(target) { return denied }
+    let input = std.json.object()
+    let params = parameters(req) ?? return invalid
+    for (name,value) in params {
+        if !deleting || name != "waitId" || value.trim().is_empty() { return invalid }
+        input.push(name,.Str(value.clone()))
+    }
+    let project = timer_project(config) ?? return denied
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return failed
+    defer dir.close_quiet()
+    if !local_wait_owner(config,dir) { return denied }
+    let original = result_raw(dir,LOCAL_WAIT_JOURNAL) ?? return failed
+    let journal = local_wait_journal(dir,project) ?? return failed
+    let before = journal.encode()
+    let pinned = config.clone()
+    pinned.session_work_root = config.automation_root.clone()
+    provide { SessionWorkGate(pinned,meta,pages) } {
+        if !local_wait_sessions(pinned,journal,target) { return denied }
+    }
+    let scope = ocdispatch.Scope { caller:.Human,allowed:true,owner:config.profile.path.clone(),
+        project:project.clone(),session:target.clone(),directory:config.root.clone(),now:machine_time() }
+    let candidate = journal.clone()
+    let args = input.finish()
+    let reply = candidate.apply(scope,op,args,ocwait.Context {})
+    if deleting && !local_wait_enter(pages) { return problem(409,"Wait store busy") }
+    defer { if deleting { pages.with_mutex { mut p => p.local_wait_busy = false } } }
+    if !local_wait_owner(config,dir) || timer_project(config) != .Some(project.clone()) ||
+        result_raw(dir,LOCAL_WAIT_JOURNAL) != .Some(original.clone()) ||
+        (local_wait_journal(dir,project) ?? return failed).encode() != before || !call_live(pages,meta) { return denied }
+    let extension: Option<GuestWaitView> = GuestWait.read()
+    if extension is .Some(view) {
+        if view.scope.directory != config.root { return denied }
+        if op == .GetWaits && reply.status == 200 {
+            let result = std.json.Value.parse(reply.json) ?? return failed
+            let .List(rows) = result.get("waits") ?? .Null else { return failed }
+            let revision = (result.get("revision") ?? .Null).as_u64() ?? return failed
+            let out = std.json.object()
+            let seen: Set<str> = Set.new()
+            provide { SessionWorkGate(pinned,meta,pages) } {
+                for row in view.rows {
+                    if seen.insert(row.session.clone()) && timer_session(pinned,row.session,"wait.start").is_none() { return denied }
+                    rows.push(guest_wait_public(row,config.root))
+                }
+            }
+            out.push("revision",std.json.Value.from_u64(revision + view.receiver.sequence()))
+            out.push("waits",.List(move rows))
+            return json(200,out.finish().encode())
+        }
+        if op == .DeleteWaits && (reply.status == 200 || reply.status == 404) {
+            let id = field_text(args,"waitId")
+            let stopped: u64 = 0
+            for row in view.rows {
+                if row.session == target && (id.is_empty() || row.id == id) { stopped += 1 }
+            }
+            if stopped > 0 {
+                if !script_can_retire(dir,journal,candidate) { return problem(503,"Script cleanup unavailable") }
+                let owner = view.scope.clone()
+                owner.caller = .Plugin
+                owner.session = target.clone()
+                owner.now = scope.now
+                let next = view.receiver.step(owner,view.receiver.request("stop",id),view.sources,[target.clone()]) ?? return failed
+                if !call_live(pages,meta) || !GuestWait.save(view.raw,next) { return failed }
+                guest_stop_notices(view,next,target,id)
+                view.rows = next.subscriptions(owner) ?? return failed
+                if reply.status == 404 {
+                    let plugin = scope.clone()
+                    plugin.caller = .Plugin
+                    reply = candidate.apply(plugin,.List,std.json.object().finish(),ocwait.Context {})
+                    let doc = std.json.Value.parse(reply.json) ?? return failed
+                    reply.json = service_replace(doc,"sources",.None).encode()
+                }
+            }
+            if reply.status == 200 { reply = guest_wait_list(view,target,reply,stopped) }
+        }
+    }
+    if deleting && reply.status == 200 {
+        let next = candidate.encode()
+        if next == before { return json(reply.status,reply.json.clone()) }
+        // A stored automation ID is not a cleanup receipt. Never partially
+        // stop a session that also needs an authorized script retirement.
+        if !script_can_retire(dir,journal,candidate) { return problem(503,"Script cleanup unavailable") }
+        if ocwait.Journal.decode(project,next).is_none() || !call_live(pages,meta) ||
+            !checkpoint(dir,config,LOCAL_WAIT_JOURNAL,original,next) { return failed }
+        provide { SessionWorkGate(pinned,meta,pages) } {
+            script_collect(pinned,dir,candidate,.Some(journal.clone()))
+        }
+    }
+    json(reply.status,reply.json.clone())
+}

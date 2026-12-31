@@ -1,0 +1,628 @@
+namespace server
+
+// `uuid` is set while GitHub still works on a merge. The host asks again.
+priv struct HubDone {
+    priv result: std.json.Value
+    priv uuid: str = ""
+    // A request about the stack got no answer, so nobody knows if it exists.
+    priv loose: bool = false
+}
+
+priv fn hub_empty() -> HubDone { HubDone { result: std.json.object().finish() } }
+
+priv fn hub_result(name: str, value: std.json.Value) -> HubDone {
+    let result = std.json.object()
+    result.push(name,value)
+    HubDone { result: result.finish() }
+}
+
+priv fn hub_waiting(outcome: str) -> HubDone {
+    let result = std.json.object()
+    result.push("merged",.Bool(false))
+    result.push("outcome",.Str(outcome.clone()))
+    HubDone { result: result.finish() }
+}
+
+priv fn hub_part(source: std.json.Value, names: Vec<str>) -> std.json.ObjectBuilder {
+    let body = std.json.object()
+    for name in names { if hub_given(source,name) { body.push(name,change_field(source,name)) } }
+    body
+}
+
+priv fn hub_put(mut body: std.json.ObjectBuilder, name: str, text: str) { body.push(name,.Str(text.clone())) }
+
+priv fn hub_list(value: std.json.Value) -> Vec<str> {
+    let names: Vec<str> = []
+    for i in 0..value.len() { names.push((value.at(i) ?? .Null).as_str() ?? "") }
+    names
+}
+
+priv fn hub_logins(rows: std.json.Value) -> Vec<str> fails { HubFail } {
+    if !rows.is_array() { fail hub_malformed() }
+    let names: Vec<str> = []
+    for i in 0..rows.len() {
+        let .Some(login) = change_field(rows.at(i) ?? .Null,"login").as_str() else { fail hub_malformed() }
+        names.push(login.clone())
+    }
+    names.sort()
+    names
+}
+
+priv fn hub_query(name: str, value: str) -> str {
+    let text = "$name="
+    std.enc.push_percent(mut text,value,.Component)
+    text
+}
+
+@derive(Copy)
+priv struct HubStack {
+    priv joined: Option<bool> = .None
+    priv loose: bool = false
+}
+
+// A pull request based on another open one joins its stack. The pull request
+// exists by now, so a failure here is only reported in the result.
+priv fn hub_stack_on(aim: HubAim, number: u64, main: str) -> HubStack needs { HubWire } {
+    if main.is_empty() || main == aim.base { return HubStack {} }
+    let repo = hub_repo(aim)
+    let listed = HubWire.send("GET","$repo/pulls?state=open&${hub_query("head","${aim.owner}:${aim.base}")}&per_page=5",.Null)
+    if listed.status != 200 { return HubStack { loose: listed.status == 0 } }
+    let parent: u64 = 0
+    for i in 0..listed.doc.len() {
+        let row = listed.doc.at(i) ?? .Null
+        let head = change_field(row,"head")
+        if parent == 0 && gl_id(row,"number") != number && field_text(head,"ref") == aim.base &&
+            hub_named(change_field(head,"repo"),aim.owner,aim.name) { parent = gl_id(row,"number") }
+    }
+    if parent == 0 { return HubStack {} }
+    let stacks = HubWire.send("GET","$repo/stacks?pull_request=$parent",.Null)
+    if stacks.status != 200 { return HubStack { joined: .Some(false), loose: stacks.status == 0 } }
+    let stack = gl_id(stacks.doc.at(0) ?? .Null,"number")
+    let numbers: buf<std.json.Value> = std.buf.new()
+    if stack == 0 { numbers.push(std.json.Value.from_u64(parent)) }
+    numbers.push(std.json.Value.from_u64(number))
+    let body = std.json.object()
+    body.push("pull_requests",.List { items: numbers })
+    let answer = HubWire.send("POST",if stack == 0 { "$repo/stacks" } else { "$repo/stacks/$stack/add" },body.finish())
+    HubStack { joined: .Some(answer.status >= 200 && answer.status < 300), loose: answer.status == 0 }
+}
+
+priv fn hub_created(aim: HubAim, pull: std.json.Value, stack: HubStack) -> HubDone {
+    let result = std.json.object()
+    result.push("number",change_field(pull,"number"))
+    if stack.joined is .Some(value) { result.push("stacked",.Bool(value)) }
+    HubDone { result: result.finish(), loose: stack.loose }
+}
+
+priv fn hub_main_branch(pull: std.json.Value) -> str {
+    field_text(change_field(change_field(pull,"base"),"repo"),"default_branch")
+}
+
+priv fn hub_inside(aim: HubAim) -> bool { aim.from_owner == aim.owner && aim.from_name == aim.name }
+
+priv fn hub_create(b: ScmBinding, aim: HubAim, input: std.json.Value) -> HubDone needs { HubWire } fails { HubFail } {
+    let body = hub_part(input,["title","body","draft"])
+    hub_put(mut body,"head",if hub_inside(aim) { aim.head.clone() } else { "${aim.from_owner}:${aim.head}" })
+    hub_put(mut body,"base",aim.base)
+    let pull = hub_pull(hub_send("POST","${hub_repo(aim)}/pulls",body.finish(),true)?,b.instance)?
+    let head = change_field(pull,"head")
+    let base = change_field(pull,"base")
+    if field_text(head,"ref") != aim.head || field_text(base,"ref") != aim.base ||
+        !hub_named(change_field(base,"repo"),aim.owner,aim.name) ||
+        !hub_named(change_field(head,"repo"),aim.from_owner,aim.from_name) { fail hub_malformed() }
+    hub_created(aim,pull,if hub_inside(aim) { hub_stack_on(aim,gl_id(pull,"number"),hub_main_branch(pull)) } else { HubStack {} })
+}
+
+priv fn hub_merge_state(aim: HubAim) -> (std.json.Value,bool) needs { HubWire } fails { HubFail } {
+    let vars = hub_vars(aim,"repo")
+    hub_put(mut vars,"base",aim.base)
+    let data = hub_graphql(r"query($owner: String!, $repo: String!, $number: Int!, $base: String!) { repository(owner: $owner, name: $repo) { mergeQueue(branch: $base) { id } pullRequest(number: $number) { id state headRefOid mergeable mergeStateStatus isInMergeQueue autoMergeRequest { enabledAt mergeMethod } } } }",vars,.Write)?
+    let repo = change_field(data,"repository")
+    let queue = change_field(repo,"mergeQueue")
+    let pull = change_field(repo,"pullRequest")
+    let auto = change_field(pull,"autoMergeRequest")
+    let state = field_text(pull,"state")
+    if !hub_given(repo,"mergeQueue") || (!queue.is_null() && !change_field(queue,"id").is_str()) ||
+        field_text(pull,"id").is_empty() || (state != "OPEN" && state != "CLOSED" && state != "MERGED") ||
+        !change_field(pull,"headRefOid").is_str() || !change_field(pull,"mergeable").is_str() ||
+        !change_field(pull,"mergeStateStatus").is_str() || change_field(pull,"isInMergeQueue").as_bool().is_none() ||
+        !hub_given(pull,"autoMergeRequest") || (!auto.is_null() && (!change_field(auto,"enabledAt").is_str() ||
+        !change_field(auto,"mergeMethod").is_str())) { fail hub_malformed() }
+    (pull,!queue.is_null())
+}
+
+// GitHub refused to merge now. It can still merge once the checks pass. A merge
+// past the rules never turns into one that waits for them.
+priv fn hub_merge_later(aim: HubAim, method: str, bypass: bool) -> Option<HubDone> needs { HubWire } fails { HubFail } {
+    if bypass { return .None }
+    let found = try hub_merge_state(aim)
+    let .Ok((pull,queued)) = found else { return .None }
+    let status = field_text(pull,"mergeStateStatus")
+    // A queue refuses a pull request whose checks still run, but takes it later.
+    let later = status == "BLOCKED" || status == "UNSTABLE" ||
+        queued && (status == "BEHIND" || status == "CLEAN" || status == "HAS_HOOKS")
+    if field_text(pull,"state") != "OPEN" || field_text(pull,"headRefOid") != aim.sha ||
+        field_text(pull,"mergeable") == "CONFLICTING" || !later { return .None }
+    if change_field(pull,"isInMergeQueue") == .Bool(true) { return .Some(hub_waiting("queued")) }
+    if change_field(pull,"autoMergeRequest").is_null() {
+        let vars = std.json.object()
+        vars.push("id",change_field(pull,"id"))
+        vars.push("mergeMethod",.Str(match method { "merge" => "MERGE", "squash" => "SQUASH", _ => "REBASE" }))
+        hub_put(mut vars,"sha",aim.sha)
+        let data = hub_graphql(r"mutation($id: ID!, $mergeMethod: PullRequestMergeMethod!, $sha: GitObjectID!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: $mergeMethod, expectedHeadOid: $sha }) { pullRequest { isInMergeQueue autoMergeRequest { enabledAt } } } }",vars,.Write)?
+        let saved = change_field(change_field(data,"enablePullRequestAutoMerge"),"pullRequest")
+        let auto = change_field(saved,"autoMergeRequest")
+        let entered = change_field(saved,"isInMergeQueue")
+        if !hub_given(saved,"autoMergeRequest") || (!auto.is_null() && field_text(auto,"enabledAt").is_empty()) ||
+            (hub_given(saved,"isInMergeQueue") && entered.as_bool().is_none()) { fail hub_malformed() }
+        if entered == .Bool(true) { return .Some(hub_waiting("queued")) }
+        if auto.is_null() { fail hub_malformed() }
+    }
+    .Some(hub_waiting("auto-merge"))
+}
+
+priv fn hub_merge_answer(aim: HubAim, method: str, bypass: bool, doc: std.json.Value) -> HubDone needs { HubWire } fails { HubFail } {
+    let details = change_field(doc,"details")
+    match field_text(doc,"status") {
+        "merged" => return hub_result("merged",.Bool(true)),
+        "enqueued" => {
+            if bypass { fail hub_bad("The pull request is in the merge queue. Take it out of the queue first, then merge past the rules.",HUB_REJECTED,409) }
+            return hub_waiting("queued")
+        },
+        "pending" => {
+            let done = hub_waiting("merging")
+            done.uuid = field_text(details,"uuid")
+            return done
+        },
+        "failed" => {},
+        _ => fail hub_malformed(),
+    }
+    if hub_merge_later(aim,method,bypass)? is .Some(done) { return done }
+    let reason = field_text(details,"message")
+    fail hub_bad(if reason.is_empty() { "GitHub could not merge the pull request" } else { reason },HUB_REJECTED,422)
+}
+
+// The classic endpoint lets whoever may bypass the rules past them unasked, so
+// a normal merge looks first. `.None` means that the rules could not be read.
+priv fn hub_merge_held(aim: HubAim) -> Option<bool> needs { HubWire } {
+    let newer: Vec<str> = ["viewerCanMergeAsAdmin","mergeQueue"]
+    let doc = hub_merge_rules(aim,newer)?
+    let errors = change_field(doc,"errors")
+    if !errors.is_null() {
+        // An older host names the fields it does not know. Ask again without them.
+        if errors.len() == 0 { return .None }
+        let left = newer.clone()
+        for i in 0..errors.len() {
+            let message = field_text(errors.at(i) ?? .Null,"message")
+            let known = newer.filter { name => message.starts_with("Field '$name' doesn't exist on type 'PullRequest'") }
+            if known.is_empty() { return .None }
+            left = left.filter { name => !known.contains(name) }
+        }
+        doc = hub_merge_rules(aim,left)?
+        if !change_field(doc,"errors").is_null() { return .None }
+    }
+    let pull = change_field(change_field(change_field(doc,"data"),"repository"),"pullRequest")
+    let state = change_field(pull,"mergeStateStatus").as_str() ?? return .None
+    let admin = change_field(pull,"viewerCanMergeAsAdmin")
+    let queue = change_field(pull,"mergeQueue")
+    if (hub_given(pull,"viewerCanMergeAsAdmin") && admin.as_bool().is_none()) ||
+        (!queue.is_null() && !change_field(queue,"id").is_str()) { return .None }
+    if admin == .Bool(false) { return .Some(false) }
+    if state == "UNKNOWN" { return .None }
+    .Some(state == "BLOCKED" || state == "BEHIND" || !queue.is_null())
+}
+
+priv fn hub_merge_rules(aim: HubAim, newer: Vec<str>) -> Option<std.json.Value> needs { HubWire } {
+    let fields = "mergeStateStatus"
+    for name in newer { fields.push(if name == "mergeQueue" { " mergeQueue { id }" } else { " $name" }) }
+    let packet = std.json.object()
+    hub_put(mut packet,"query",r"query ClassicMergeRules($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) { FIELDS } } }".replace("FIELDS",fields))
+    packet.push("variables",hub_vars(aim,"repo").finish())
+    let answer = HubWire.send("POST","/api/graphql",packet.finish())
+    if answer.status < 200 || answer.status >= 300 { return .None }
+    .Some(answer.doc.clone())
+}
+
+priv fn hub_merge_classic(aim: HubAim, method: str, bypass: bool) -> HubDone needs { HubWire } fails { HubFail } {
+    if !bypass {
+        let .Some(held) = hub_merge_held(aim) else {
+            fail hub_bad("The branch rules could not be checked, so nothing was merged. Try again.",HUB_REJECTED,409)
+        }
+        if held {
+            if hub_merge_later(aim,method,false)? is .Some(done) { return done }
+            fail hub_bad("Branch rules block this merge",HUB_REJECTED,405)
+        }
+    }
+    let body = std.json.object()
+    hub_put(mut body,"merge_method",method)
+    hub_put(mut body,"sha",aim.sha)
+    let answer = HubWire.send("PUT","${hub_repo(aim)}/pulls/${aim.number}/merge",body.finish())
+    if answer.status < 200 || answer.status >= 300 {
+        if answer.status == 403 || answer.status == 405 || answer.status == 422 {
+            if hub_merge_later(aim,method,bypass)? is .Some(done) { return done }
+        }
+        fail hub_refused(answer)
+    }
+    let merged = change_field(answer.doc,"merged")
+    if merged.as_bool().is_none() || (hub_given(answer.doc,"message") && !change_field(answer.doc,"message").is_str()) { fail hub_malformed() }
+    hub_result("merged",merged)
+}
+
+priv fn hub_merge(aim: HubAim, input: std.json.Value) -> HubDone needs { HubWire } fails { HubFail } {
+    let method = field_text(input,"method")
+    let bypass = hub_given(input,"bypassRules")
+    let body = std.json.object()
+    hub_put(mut body,"merge_method",method)
+    hub_put(mut body,"sha",aim.sha)
+    if bypass {
+        // The default action would enter a merge queue instead of skipping it.
+        hub_put(mut body,"merge_action","direct_merge")
+        body.push("bypass_rules",.Bool(true))
+    }
+    let answer = HubWire.send("PUT","${hub_repo(aim)}/pulls/${aim.number}/merge-async",body.finish())
+    if answer.status >= 200 && answer.status < 300 { return hub_merge_answer(aim,method,bypass,answer.doc)? }
+    if answer.status == 404 { return hub_merge_classic(aim,method,bypass)? }
+    if answer.status == 400 || answer.status == 409 {
+        match field_text(answer.doc,"status") {
+            "pending" | "merged" | "enqueued" | "failed" => return hub_merge_answer(aim,method,bypass,answer.doc)?,
+            _ => {},
+        }
+    }
+    if answer.status == 400 || answer.status == 403 || answer.status == 405 || answer.status == 422 {
+        if hub_merge_later(aim,method,bypass)? is .Some(done) { return done }
+    }
+    fail hub_refused(answer)
+}
+
+// One more look at a merge that GitHub had not finished.
+priv fn hub_merge_again(aim: HubAim, input: std.json.Value, uuid: str) -> HubDone needs { HubWire } fails { HubFail } {
+    let id = ""
+    std.enc.push_percent(mut id,uuid,.Component)
+    let answer = HubWire.send("GET","${hub_repo(aim)}/pulls/${aim.number}/merge-async/$id",.Null)
+    let status = field_text(answer.doc,"status")
+    if answer.status < 200 || answer.status >= 300 || (status != "pending" && status != "merged" && status != "enqueued" && status != "failed") { return hub_waiting("merging") }
+    hub_merge_answer(aim,field_text(input,"method"),hub_given(input,"bypassRules"),answer.doc)?
+}
+
+priv fn hub_merge_cancel(aim: HubAim) -> HubDone needs { HubWire } fails { HubFail } {
+    let (pull,_) = hub_merge_state(aim)?
+    if field_text(pull,"state") == "MERGED" { return hub_result("merged",.Bool(true)) }
+    let vars = std.json.object()
+    vars.push("id",change_field(pull,"id"))
+    if change_field(pull,"isInMergeQueue") == .Bool(true) {
+        let data = hub_graphql(r"mutation($id: ID!) { dequeuePullRequest(input: { id: $id }) { mergeQueueEntry { id } } }",vars,.Write)?
+        if !hub_given(data,"dequeuePullRequest") { fail hub_malformed() }
+        let (left,_) = hub_merge_state(aim)?
+        if field_text(left,"state") == "MERGED" { return hub_result("merged",.Bool(true)) }
+        if change_field(left,"isInMergeQueue") == .Bool(true) { fail hub_malformed() }
+        pull = left
+    }
+    if !change_field(pull,"autoMergeRequest").is_null() {
+        let data = hub_graphql(r"mutation($id: ID!) { disablePullRequestAutoMerge(input: { pullRequestId: $id }) { pullRequest { autoMergeRequest { enabledAt } } } }",vars,.Write)?
+        let saved = change_field(change_field(data,"disablePullRequestAutoMerge"),"pullRequest")
+        if !hub_given(saved,"autoMergeRequest") || !change_field(saved,"autoMergeRequest").is_null() { fail hub_malformed() }
+    }
+    hub_waiting("cancelled")
+}
+
+priv fn hub_labels(aim: HubAim, input: std.json.Value) -> HubDone needs { HubWire } fails { HubFail } {
+    let path = "${hub_repo(aim)}/issues/${aim.number}/labels"
+    if hub_given(input,"labels") {
+        if !hub_send("PUT",path,hub_part(input,["labels"]).finish())?.is_array() { fail hub_malformed() }
+        return hub_empty()
+    }
+    let changed = change_field(input,"add").len() > 0
+    if changed {
+        let body = std.json.object()
+        body.push("labels",change_field(input,"add"))
+        if !hub_send("POST",path,body.finish())?.is_array() { fail hub_malformed() }
+    }
+    for name in hub_list(change_field(input,"remove")) {
+        let label = "$path/"
+        std.enc.push_percent(mut label,name,.Component)
+        let answer = HubWire.send("DELETE",label,.Null)
+        if answer.status >= 200 && answer.status < 300 { changed = true }
+        // GitHub answers 404 for a label the item does not have.
+        else if answer.status != 404 { fail if changed { hub_broken() } else { hub_refused(answer) } }
+    }
+    hub_empty()
+}
+
+priv fn hub_reviewers(aim: HubAim, input: std.json.Value) -> HubDone needs { HubWire } fails { HubFail } {
+    let path = "${hub_repo(aim)}/pulls/${aim.number}/requested_reviewers"
+    let current = hub_logins(change_field(hub_send("GET",path,.Null,true)?,"users"))?
+    let wanted = hub_list(change_field(input,"reviewers"))
+    let add = wanted.filter { name => !current.contains(name) }
+    let remove = current.filter { name => !wanted.contains(name) }
+    for (method,names) in [("POST",add),("DELETE",remove)] {
+        if names.is_empty() { continue }
+        let body = std.json.object()
+        body.push("reviewers",hub_strings(names))
+        let _ = hub_send(method,path,body.finish())?
+    }
+    hub_empty()
+}
+
+priv fn hub_review_state_of(verdict: str) -> (str,str) {
+    match verdict {
+        "approve" => ("APPROVE","APPROVED"),
+        "request-changes" => ("REQUEST_CHANGES","CHANGES_REQUESTED"),
+        _ => ("COMMENT","COMMENTED"),
+    }
+}
+
+priv fn hub_review(aim: HubAim, input: std.json.Value) -> HubDone needs { HubWire } fails { HubFail } {
+    let (event,state) = hub_review_state_of(field_text(input,"verdict"))
+    let texted = hub_given(input,"body")
+    let saved = ""
+    if !aim.review.is_empty() {
+        let vars = std.json.object()
+        hub_put(mut vars,"id",aim.review)
+        hub_put(mut vars,"event",event)
+        vars.push("body",change_field(input,"body"))
+        let data = hub_graphql(r"mutation($id: ID!, $event: PullRequestReviewEvent!, $body: String) { submitPullRequestReview(input: { pullRequestReviewId: $id, event: $event, body: $body }) { pullRequestReview { state } } }",vars,.Write)?
+        saved = field_text(change_field(change_field(data,"submitPullRequestReview"),"pullRequestReview"),"state")
+    } else {
+        if event == "COMMENT" && !texted { fail hub_bad("A review with no comments needs text",HUB_REJECTED,422) }
+        let body = hub_part(input,["body"])
+        hub_put(mut body,"commit_id",aim.sha)
+        hub_put(mut body,"event",event)
+        saved = field_text(hub_send("POST","${hub_repo(aim)}/pulls/${aim.number}/reviews",body.finish())?,"state")
+    }
+    if saved != state { fail hub_malformed() }
+    hub_result("commented",.Bool(texted))
+}
+
+priv fn hub_draft_comment(aim: HubAim, input: std.json.Value) -> HubDone needs { HubWire } fails { HubFail } {
+    let review = aim.review.clone()
+    if review.is_empty() {
+        let vars = std.json.object()
+        hub_put(mut vars,"pullRequestId",aim.node)
+        hub_put(mut vars,"commitOID",aim.sha)
+        let data = hub_graphql(r"mutation($pullRequestId: ID!, $commitOID: GitObjectID!) { addPullRequestReview(input: { pullRequestId: $pullRequestId, commitOID: $commitOID }) { pullRequestReview { id } } }",vars,.Write)?
+        review = field_text(change_field(change_field(data,"addPullRequestReview"),"pullRequestReview"),"id")
+        if review.is_empty() { fail hub_malformed() }
+    }
+    let note = hub_part(input,["path","body","line","startLine"])
+    hub_put(mut note,"pullRequestReviewId",review)
+    if hub_given(input,"line") {
+        let side = if field_text(input,"side") == "old" { "LEFT" } else { "RIGHT" }
+        hub_put(mut note,"subjectType","LINE")
+        hub_put(mut note,"side",side)
+        if hub_given(input,"startLine") { hub_put(mut note,"startSide",side) }
+    } else { hub_put(mut note,"subjectType","FILE") }
+    let vars = std.json.object()
+    vars.push("input",note.finish())
+    let data = hub_graphql(r"mutation($input: AddPullRequestReviewThreadInput!) { addPullRequestReviewThread(input: $input) { thread { id } } }",vars,.Write)?
+    if !change_field(change_field(change_field(data,"addPullRequestReviewThread"),"thread"),"id").is_str() { fail hub_malformed() }
+    hub_empty()
+}
+
+priv fn hub_draft_flag(aim: HubAim, draft: bool) -> HubDone needs { HubWire } fails { HubFail } {
+    if !aim.already {
+        let field = if draft { "convertPullRequestToDraft" } else { "markPullRequestReadyForReview" }
+        let vars = std.json.object()
+        hub_put(mut vars,"pullRequestId",aim.node)
+        let text = r"mutation($pullRequestId: ID!) { ACTION(input: { pullRequestId: $pullRequestId }) { pullRequest { id isDraft } } }".replace("ACTION",field)
+        let pull = change_field(change_field(hub_graphql(text,vars,.Plain)?,field),"pullRequest")
+        if field_text(pull,"id") != aim.node || change_field(pull,"isDraft") != .Bool(draft) { fail hub_malformed() }
+    }
+    hub_result(if draft { "draft" } else { "ready" },.Bool(true))
+}
+
+priv fn hub_thread_write(input: std.json.Value) -> HubDone needs { HubWire } fails { HubFail } {
+    let vars = hub_part(input,["threadId","body"])
+    if hub_given(input,"body") {
+        let data = hub_graphql(r"mutation($threadId: ID!, $body: String!) { addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $threadId, body: $body }) { comment { id } } }",vars,.Write)?
+        if !change_field(change_field(change_field(data,"addPullRequestReviewThreadReply"),"comment"),"id").is_str() { fail hub_malformed() }
+        return hub_empty()
+    }
+    let field = if change_field(input,"resolved") == .Bool(true) { "resolveReviewThread" } else { "unresolveReviewThread" }
+    let data = hub_graphql(r"mutation($threadId: ID!) { ACTION(input: { threadId: $threadId }) { thread { isResolved } } }".replace("ACTION",field),vars,.Write)?
+    if change_field(change_field(change_field(data,field),"thread"),"isResolved") != change_field(input,"resolved") { fail hub_malformed() }
+    hub_empty()
+}
+
+priv fn hub_edit_pull(b: ScmBinding, aim: HubAim, input: std.json.Value) -> HubDone needs { HubWire } fails { HubFail } {
+    let body = hub_part(input,["title","body","base"])
+    let pull = hub_pull(hub_send("PATCH","${hub_repo(aim)}/pulls/${aim.number}",body.finish(),true)?,b.instance)?
+    let expected = std.json.object()
+    hub_put(mut expected,"head",aim.head)
+    hub_put(mut expected,"base",if hub_given(input,"base") { field_text(input,"base") } else { aim.base.clone() })
+    hub_put(mut expected,"headSha",aim.sha)
+    if !hub_same_pull(pull,expected.finish(),aim) { fail hub_malformed() }
+    hub_empty()
+}
+
+priv fn hub_set_state(aim: HubAim, input: std.json.Value, kind: str) -> HubDone needs { HubWire } fails { HubFail } {
+    let body = hub_part(input,["state"])
+    if hub_given(input,"reason") { body.push("state_reason",change_field(input,"reason")) }
+    let saved = hub_send("PATCH","${hub_repo(aim)}/$kind/${aim.number}",body.finish())?
+    if field_text(saved,"state") != field_text(input,"state") ||
+        (hub_given(input,"reason") && field_text(saved,"state_reason") != field_text(input,"reason")) { fail hub_malformed() }
+    hub_result("state",change_field(input,"state"))
+}
+
+priv fn hub_perform(b: ScmBinding, route: str, aim: HubAim, input: std.json.Value) -> HubDone needs { HubWire } fails { HubFail } {
+    let repo = hub_repo(aim)
+    match route {
+        "pr/create" => hub_create(b,aim,input)?,
+        "pr/update" | "pr/base" => hub_edit_pull(b,aim,input)?,
+        "pr/merge" => if hub_given(input,"cancel") { hub_merge_cancel(aim)? } else { hub_merge(aim,input)? },
+        "pr/ready" => hub_draft_flag(aim,false)?,
+        "pr/draft" => hub_draft_flag(aim,true)?,
+        "pr/rebase" => {
+            let note = std.json.object()
+            hub_put(mut note,"pullRequestId",aim.node)
+            note.push("expectedHeadOid",change_field(input,"expectedHeadSha"))
+            hub_put(mut note,"updateMethod","REBASE")
+            let vars = std.json.object()
+            vars.push("input",note.finish())
+            let _ = hub_graphql(r"mutation($input: UpdatePullRequestBranchInput!) { updatePullRequestBranch(input: $input) { clientMutationId } }",vars,.Write)?
+            hub_empty()
+        },
+        "pr/labels" | "issues/labels" => hub_labels(aim,input)?,
+        "pr/reviewers" => hub_reviewers(aim,input)?,
+        "pr/state" => hub_set_state(aim,input,"pulls")?,
+        "issues/state" => hub_set_state(aim,input,"issues")?,
+        "issues/assignees" => {
+            let saved = hub_send("PATCH","$repo/issues/${aim.number}",hub_part(input,["assignees"]).finish())?
+            if hub_logins(change_field(saved,"assignees"))? != hub_list(change_field(input,"assignees")) { fail hub_malformed() }
+            hub_empty()
+        },
+        "pr/comment" => {
+            let saved = hub_send("POST","$repo/issues/${aim.number}/comments",hub_part(input,["body"]).finish())?
+            if gl_id(saved,"id") == 0 { fail hub_malformed() }
+            hub_empty()
+        },
+        "pr/comment/update" | "issues/comment/update" => {
+            let saved = hub_send("PATCH",hub_comment_path(aim,input),hub_part(input,["body"]).finish())?
+            if change_field(saved,"body") != change_field(input,"body") { fail hub_malformed() }
+            hub_empty()
+        },
+        "pr/comment/delete" | "issues/comment/delete" => {
+            let _ = hub_send("DELETE",hub_comment_path(aim,input))?
+            hub_empty()
+        },
+        "pr/thread/reply" | "pr/thread/resolve" => hub_thread_write(input)?,
+        "pr/review" => hub_review(aim,input)?,
+        "pr/review/comment" => hub_draft_comment(aim,input)?,
+        "pr/review/comment/update" => {
+            let data = hub_graphql(r"mutation($commentId: ID!, $body: String!) { updatePullRequestReviewComment(input: { pullRequestReviewCommentId: $commentId, body: $body }) { pullRequestReviewComment { id } } }",hub_part(input,["commentId","body"]),.Write)?
+            let saved = change_field(change_field(data,"updatePullRequestReviewComment"),"pullRequestReviewComment")
+            if field_text(saved,"id") != field_text(input,"commentId") { fail hub_malformed() }
+            hub_empty()
+        },
+        "pr/review/comment/delete" => {
+            let _ = hub_graphql(r"mutation($commentId: ID!) { deletePullRequestReviewComment(input: { id: $commentId }) { clientMutationId } }",hub_part(input,["commentId"]),.Write)?
+            hub_empty()
+        },
+        "pr/review/discard" => {
+            let vars = std.json.object()
+            hub_put(mut vars,"id",aim.review)
+            let _ = hub_graphql(r"mutation($id: ID!) { deletePullRequestReview(input: { pullRequestReviewId: $id }) { clientMutationId } }",vars,.Write)?
+            hub_empty()
+        },
+        "pr/review/dismiss" => {
+            let _ = hub_send("PUT","${hub_review_path(aim,input)}/dismissals",hub_part(input,["message"]).finish(),true)?
+            hub_empty()
+        },
+        _ => fail hub_bad("Mutation kind is invalid"),
+    }
+}
+
+// The server stopped in the middle of a write. These reads look for its effect
+// and never send it again. `.None` leaves the outcome unknown, as does a failure.
+priv fn hub_recover(b: ScmBinding, route: str, aim: HubAim, input: std.json.Value) -> Option<HubDone>
+    needs { HubWire } fails { HubFail } {
+    let repo = hub_repo(aim)
+    let not_applied = hub_bad("Source control mutation previously failed","SOURCE_CONTROL_MUTATION_NOT_APPLIED",409)
+    match route {
+        "pr/comment" | "pr/review" | "pr/thread/reply" | "pr/update" | "pr/rebase" | "pr/review/comment" |
+        "pr/review/comment/update" | "pr/review/comment/delete" | "pr/review/discard" => return .None,
+        "pr/create" => return hub_recover_create(b,aim)?,
+        "pr/comment/update" | "issues/comment/update" => {
+            let saved = hub_send("GET",hub_comment_path(aim,input))?
+            return if change_field(saved,"body") == change_field(input,"body") { .Some(hub_empty()) } else { .None }
+        },
+        "pr/comment/delete" | "issues/comment/delete" => {
+            let gone = HubWire.send("GET",hub_comment_path(aim,input),.Null).status == 404
+            return if gone { .Some(hub_empty()) } else { .None }
+        },
+        "pr/thread/resolve" => {
+            let node = hub_thread_node(aim,input)?
+            return if change_field(node,"isResolved") == change_field(input,"resolved") { .Some(hub_empty()) } else { .None }
+        },
+        "pr/review/dismiss" => {
+            let review = hub_send("GET",hub_review_path(aim,input))?
+            return if gl_id(review,"id") == gl_id(input,"reviewId") && field_text(review,"state") == "DISMISSED" { .Some(hub_empty()) } else { .None }
+        },
+        "pr/labels" | "issues/labels" => {
+            let rows = hub_send("GET","$repo/issues/${aim.number}/labels?per_page=100")?
+            return if hub_labelled(rows,input)? { .Some(hub_empty()) } else { .None }
+        },
+        "pr/reviewers" => {
+            let rows = hub_send("GET","$repo/pulls/${aim.number}/requested_reviewers")?
+            return if hub_logins(change_field(rows,"users"))? == hub_list(change_field(input,"reviewers")) { .Some(hub_empty()) } else { .None }
+        },
+        "issues/assignees" => {
+            let issue = hub_send("GET","$repo/issues/${aim.number}")?
+            return if hub_logins(change_field(issue,"assignees"))? == hub_list(change_field(input,"assignees")) { .Some(hub_empty()) } else { .None }
+        },
+        "issues/state" => {
+            let issue = hub_send("GET","$repo/issues/${aim.number}")?
+            let state = field_text(issue,"state")
+            if state != "open" && state != "closed" { return .None }
+            if state != field_text(input,"state") { fail not_applied }
+            if hub_given(input,"reason") && field_text(issue,"state_reason") != field_text(input,"reason") { return .None }
+            return .Some(hub_result("state",.Str(state)))
+        },
+        _ => {},
+    }
+    let pull = hub_pull(hub_send("GET","$repo/pulls/${aim.number}")?,b.instance)?
+    let draft = change_field(pull,"draft") == .Bool(true)
+    let open = field_text(pull,"state") == "open"
+    match route {
+        "pr/state" => {
+            if field_text(pull,"state") != field_text(input,"state") { fail not_applied }
+            .Some(hub_result("state",change_field(input,"state")))
+        },
+        "pr/ready" | "pr/draft" => {
+            if draft == (route == "pr/draft") { return .Some(hub_result(if draft { "draft" } else { "ready" },.Bool(true))) }
+            if open { fail not_applied }
+            .None
+        },
+        "pr/base" => if field_text(change_field(pull,"base"),"ref") == field_text(input,"base") { .Some(hub_empty()) } else { .None },
+        "pr/merge" => {
+            if change_field(pull,"merged") == .Bool(true) || change_field(pull,"merged_at").is_str() { return .Some(hub_result("merged",.Bool(true))) }
+            // Waiting in a queue is not what a merge past the rules asked for.
+            if hub_given(input,"bypassRules") { return .None }
+            let (waiting,_) = hub_merge_state(aim)?
+            let queued = change_field(waiting,"isInMergeQueue") == .Bool(true)
+            let auto = !change_field(waiting,"autoMergeRequest").is_null()
+            if hub_given(input,"cancel") { return if queued || auto { .None } else { .Some(hub_waiting("cancelled")) } }
+            if queued { return .Some(hub_waiting("queued")) }
+            if auto { .Some(hub_waiting("auto-merge")) } else { .None }
+        },
+        _ => .None,
+    }
+}
+
+priv fn hub_labelled(rows: std.json.Value, input: std.json.Value) -> bool fails { HubFail } {
+    if !rows.is_array() { fail hub_malformed() }
+    let names: Vec<str> = []
+    for i in 0..rows.len() { names.push(change_field(rows.at(i) ?? .Null,"name").as_str() ?? return false) }
+    names.sort()
+    if hub_given(input,"labels") { return names == hub_list(change_field(input,"labels")) }
+    for name in hub_list(change_field(input,"add")) { if !names.contains(name) { return false } }
+    for name in hub_list(change_field(input,"remove")) { if names.contains(name) { return false } }
+    true
+}
+
+// One pull request of this branch means that the lost request had created it.
+priv fn hub_recover_create(b: ScmBinding, aim: HubAim) -> Option<HubDone> needs { HubWire } fails { HubFail } {
+    let head = hub_query("head","${aim.from_owner}:${aim.head}")
+    let rows = hub_send("GET","${hub_repo(aim)}/pulls?state=all&$head&${hub_query("base",aim.base)}&per_page=100")?
+    if !rows.is_array() { fail hub_malformed() }
+    let found: Vec<std.json.Value> = []
+    for i in 0..rows.len() {
+        let pull = hub_pull(rows.at(i) ?? .Null,b.instance)?
+        let source = change_field(pull,"head")
+        let base = change_field(pull,"base")
+        if field_text(source,"ref") == aim.head && field_text(base,"ref") == aim.base &&
+            hub_named(change_field(base,"repo"),aim.owner,aim.name) &&
+            hub_named(change_field(source,"repo"),aim.from_owner,aim.from_name) { found.push(pull) }
+    }
+    if found.len() != 1 { return .None }
+    let number = gl_id(found[0],"number")
+    let stack = HubStack {}
+    if hub_inside(aim) {
+        let stacks = HubWire.send("GET","${hub_repo(aim)}/stacks?pull_request=$number",.Null)
+        stack.loose = stacks.status == 0
+        if stacks.status == 200 && stacks.doc.is_array() {
+            for i in 0..stacks.doc.len() { if gl_id(stacks.doc.at(i) ?? .Null,"number") > 0 { stack.joined = .Some(true) } }
+            if stack.joined.is_none() { stack = hub_stack_on(aim,number,hub_main_branch(found[0])) }
+        }
+    }
+    .Some(hub_created(aim,found[0],stack))
+}

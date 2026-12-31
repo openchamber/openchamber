@@ -1,0 +1,92 @@
+namespace ocwait
+
+test "a GitLab tab and the next observation share only the default port of their scheme" {
+    let path = "/acme/sub/app/-/merge_requests/42"
+    let secure = pull_key("https://lab.test$path") ?? fail std.NotFound {}
+    let plain = pull_key("http://lab.test$path") ?? fail std.NotFound {}
+    assert secure != plain
+    assert pull_key("https://lab.test:443$path/diffs?view=split") == .Some(secure.clone())
+    assert pull_key("http://lab.test:80$path/commits") == .Some(plain.clone())
+    assert pull_key("https://lab.test:80$path") == .Some("gitlab:https://lab.test:80$path")
+    assert pull_key("http://lab.test:443$path") == .Some("gitlab:http://lab.test:443$path")
+    assert pull_key("https://lab.test:8443$path") == .Some("gitlab:https://lab.test:8443$path")
+}
+
+test "a removal during a slow baseline read is not discarded as pre-watch history" {
+    let j = Journal.new("repo")
+    let s = ocdispatch.Scope { caller:.Plugin,session:"ses_a",directory:"/repo",project:"repo",allowed:true,now:3000 }
+    let input = std.json.Value.parse(r#"{"source":"pr","args":{"url":"https://github.com/acme/app/pull/7"}}"#)?
+    let c = Context { token:"slow",provider:true,baseline_at:.Some(1000),baseline:std.json.Value.parse(r#"{"number":7,"state":"open"}"#)? }
+    assert j.apply(s,.Start,input,c).status == 200
+    let .Some(saved) = Journal.decode("repo",j.encode()) else { assert false; return }
+    let data = std.json.Value.parse(r#"{"number":7,"state":"open","latestQueueRemoval":{"id":"new","createdAt":"1970-01-01T00:00:02Z","reason":"required check failed"}}"#)?
+    assert saved.observe(s,"slow",Observation { requested:s.now,status:200,data })
+    let .Some(post) = saved.tick(s,"slow","msg_queue") else { assert false; return }
+    assert post.json.contains("queue-removed") && post.json.contains("required check failed")
+}
+
+test "one wake preserves new authors and failed checks without duplicates or older activity" {
+    let j = Journal.new("repo")
+    let s = ocdispatch.Scope { caller:.Plugin,session:"ses_a",directory:"/repo",project:"repo",allowed:true,now:10 }
+    let input = std.json.Value.parse(r#"{"source":"pr","args":{"url":"https://git.acme.com/team/app/pull/3"}}"#)?
+    let c = Context { token:"read",provider:true,baseline:std.json.Value.parse(r#"{"number":3,"state":"open","activity":1,"checks":{"state":"pending"}}"#)? }
+    assert j.apply(s,.Start,input,c).status == 200
+    let data = std.json.Value.parse(r#"{"number":3,"state":"open","activity":4,"checks":{"state":"failure"},"failedChecks":["lint","<lint>","unit </openchamber-pull-request>"],"recentActivity":[{"author":"bob"},{"author":" bob "},{"author":"alice"},{"author":"old"}]}"#)?
+    let read = Observation { requested:10,status:200,data }
+    assert j.observe(s,"read",read)
+    let .Some(saved) = Journal.decode("repo",j.encode()) else { assert false; return }
+    assert !saved.observe(s,"read",read)
+    let .Some(post) = saved.tick(s,"read","msg_read",true) else { assert false; return }
+    let body = std.json.Value.parse(post.json)?
+    let meta = field(body,"metadata")
+    assert field(meta,"events").encode() == r#"["checks-failed","activity"]"#
+    assert field(meta,"failedChecks").encode() == r#"["lint","unit /openchamber-pull-request"]"#
+    assert field(meta,"authors").encode() == r#"["bob","alice"]"#
+    assert text(body,"description").contains("someone commented or reviewed (bob, alice)")
+    assert saved.ack(s,post,200) && !saved.ack(s,post,200)
+}
+
+test "a saved message ID cannot bypass an imported merge cleanup deadline" {
+    let file = r#"{"version":1,"revision":3,"watches":[{"sessionID":"ses_a","directory":"/repo","url":"https://github.com/acme/app/pull/7","item":{"provider":"github","kind":"pull","owner":"acme","repo":"app","number":7},"startedAt":1,"last":null,"wake":{"events":["merged"],"messageID":"msg_saved","notBefore":180010}}]}"#
+    let .Some(j) = from_web("repo",.None,.Some(file)) else { assert false; return }
+    let s = ocdispatch.Scope { caller:.Human,session:"ses_a",directory:"/repo",project:"repo",allowed:true,now:180009 }
+    let item = j.pending()[0]
+    assert item.due == 180010 && j.tick(s,item.token,"").is_none()
+    s.now += 1
+    let .Some(post) = j.tick(s,item.token,"") else { assert false; return }
+    assert post.message == "msg_saved"
+}
+
+test "rearming an equivalent pull URL keeps the new watch and ignores the retired token" {
+    let j = Journal.new("repo")
+    let s = ocdispatch.Scope { caller:.Plugin,session:"ses_a",directory:"/repo",project:"repo",allowed:true,now:10 }
+    let c = Context { token:"old",provider:true,baseline:std.json.Value.parse(r#"{"number":7,"state":"open"}"#)? }
+    let original = std.json.Value.parse(r#"{"source":"pr","args":{"url":"https://github.com/acme/app/pull/7"}}"#)?
+    assert j.apply(s,.Start,original,c).status == 200
+    c.token = "new"
+    let alias = std.json.Value.parse(r#"{"source":"pr","waitId":"https://github.com/acme/app/pull/7","args":{"url":"https://github.com/acme/app/pull/7/files?view=split#diff"}}"#)?
+    assert j.apply(s,.Start,alias,c).status == 200
+    assert j.pending().len() == 1 && j.pending()[0].token == "new"
+    let read = Observation { requested:10,status:200,data:std.json.Value.parse(r#"{"number":7,"state":"closed"}"#)? }
+    assert !j.observe(s,"old",read)
+    assert j.observe(s,"new",read)
+    assert !j.observe(s,"new",read)
+}
+
+test "a merged worktree keeps its absolute cleanup deadline across restart and resume" {
+    let j = Journal.new("repo")
+    let s = ocdispatch.Scope { caller:.Plugin,session:"ses_a",directory:"/tree",project:"repo",allowed:true,now:10 }
+    let input = std.json.Value.parse(r#"{"source":"pr","args":{"url":"https://gitlab.com/group/sub/app/-/merge_requests/12"}}"#)?
+    let c = Context { token:"merge",provider:true,baseline:std.json.Value.parse(r#"{"number":12,"state":"open"}"#)? }
+    assert j.apply(s,.Start,input,c).status == 200
+    let read = Observation { requested:10,status:200,grace_ms:180000,data:std.json.Value.parse(r#"{"number":12,"state":"merged"}"#)? }
+    assert j.observe(s,"merge",read)
+    let .Some(saved) = Journal.decode("repo",j.encode()) else { assert false; return }
+    s.now = 180009
+    assert saved.resume(s.now)
+    assert saved.pending()[0].due == 180010 && saved.tick(s,"merge","msg_early",true).is_none()
+    s.now += 1
+    let .Some(post) = saved.tick(s,"merge","msg_merge",true) else { assert false; return }
+    assert post.json.contains("it was merged") && saved.ack(s,post,200)
+    assert saved.pending().is_empty()
+}

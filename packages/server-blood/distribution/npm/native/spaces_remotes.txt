@@ -1,0 +1,3 @@
+spaces.remoteFirst remote_first call
+spaces.remoteIdentity remote_identity call
+spaces.remoteSatellite remote_satellite call

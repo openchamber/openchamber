@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { mkdirSync, realpathSync, statfsSync, statSync, writeFileSync } from "node:fs"
-import { homedir, tmpdir } from "node:os"
+import { homedir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { history } from "./history.mjs"
@@ -152,13 +152,13 @@ function catalog(db, cutoffMs, mapPath) {
   }
 }
 
-export function openDataset({ cutoffMs, root = "/nsh-replay" }) {
+export function openDataset({ cutoffMs, root = "/nsh-replay", profile = join(root, "data") }) {
   if (!Number.isSafeInteger(cutoffMs)) throw new Error("Missing NSH replay boundary")
   const directory = join(root, "home", "projects")
   const chats = join(homedir(), ".config/openchamber/chats")
   const mapPath = original => {
-    if (original === chats) return join(root, "data/chats")
-    if (original.startsWith(`${chats}/`)) return join(root, "data/chats", digest(original).slice(0, 24))
+    if (original === chats) return join(profile, "chats")
+    if (original.startsWith(`${chats}/`)) return join(profile, "chats", digest(original).slice(0, 24))
     // Retain ancestry for directory grouping without reproducing local names.
     const segments = original.split("/").filter(Boolean).map(segment => digest(segment).slice(0, 12))
     return join(directory, ...segments)
@@ -180,20 +180,20 @@ export function openDataset({ cutoffMs, root = "/nsh-replay" }) {
   }
 }
 
-export async function prepareData({ root, cutoffMs }) {
-  const canonical = realpathSync(root)
-  const stat = statSync(canonical)
-  if (!canonical.startsWith(`${realpathSync(tmpdir())}/`) || (stat.mode & 0o077) || stat.uid !== process.getuid()) {
-    throw new Error("NSH requires a private temporary root")
+export async function prepareData({ root, profile, cutoffMs }) {
+  for (const path of [root, profile]) {
+    const stat = statSync(path)
+    if (realpathSync(path) !== path || !path.startsWith(`${realpathSync("/tmp/opencode")}/`) || (stat.mode & 0o077) || stat.uid !== process.getuid()) {
+      throw new Error("NSH requires a private temporary root")
+    }
   }
   const { bavail, bsize } = statfsSync(root)
   if (bavail * bsize < 2 ** 30) throw new Error("Insufficient free space for the isolated profile")
-  const env = { HOME: join(root, "home"), OPENCHAMBER_DATA_DIR: join(root, "data") }
+  const env = { HOME: join(root, "home"), OPENCHAMBER_DATA_DIR: profile }
   mkdirSync(env.HOME, { mode: 0o700 })
-  mkdirSync(env.OPENCHAMBER_DATA_DIR, { mode: 0o700 })
-  const dataset = openDataset({ cutoffMs, root })
+  const dataset = openDataset({ cutoffMs, root, profile })
   try {
-    const { preferences } = await import("./preferences.mjs")
+    const { preferences, seedSettings } = await import("./preferences.mjs")
     const { settings, storage, machines, counts, folders } = preferences(dataset)
     Object.assign(dataset, { settings, storage, machines })
     Object.assign(dataset.expected, counts)
@@ -201,7 +201,9 @@ export async function prepareData({ root, cutoffMs }) {
     for (const dir of new Set([...settings.projects.map(p => p.path), ...dataset.sessions.map(s => s.location.directory)])) {
       mkdirSync(dir, { mode: 0o700, recursive: true })
     }
-    writeFileSync(join(env.OPENCHAMBER_DATA_DIR, "settings.json"), JSON.stringify(settings), { mode: 0o600, flag: "wx" })
+    for (const [name, document] of Object.entries(seedSettings(settings))) {
+      writeFileSync(join(profile, name), JSON.stringify(document), { mode: 0o600, flag: "wx" })
+    }
     writeFileSync(join(env.OPENCHAMBER_DATA_DIR, "sessions-directories.json"), JSON.stringify(folders), { mode: 0o600, flag: "wx" })
     return { env, expected: dataset.expected, targets: dataset.targets, dataset, storage }
   } catch (error) {

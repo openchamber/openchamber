@@ -1,0 +1,278 @@
+namespace ocskills
+
+// Keep in step with web curated-sources.ts. skill-catalog/check.sh compares them.
+priv const CURATED: str = r#"[
+{"id":"anthropic","label":"Anthropic","description":"Anthropic's public skills repository","source":"anthropics/skills","defaultSubpath":"skills","sourceType":"github"},
+{"id":"openai","label":"OpenAI","description":"OpenAI's curated skills","source":"openai/skills","defaultSubpath":"skills/.curated","sourceType":"github"},
+{"id":"cursor","label":"Cursor","description":"Cursor's plugin skills","source":"cursor/plugins","defaultSubpath":"pstack/skills","sourceType":"github"},
+{"id":"mattpocock","label":"Matt Pocock","description":"Matt Pocock skills collection","source":"mattpocock/skills","sourceType":"github"}
+]"#
+
+pub struct Repository {
+    pub github: bool
+    pub name: str
+    pub host: str = "github.com"
+    /// The branch or tag after "#", or empty.
+    pub branch: str = ""
+    /// Only the short form owner/name/folder carries one.
+    pub subpath: str = ""
+}
+
+/// The HTTPS address web clones.
+pub fn Repository.address(r: Repository) -> str { "https://${r.host}/${r.name}.git" }
+
+@derive(Copy)
+pub enum SourceError { Missing, Https, Ssh, Shorthand, Format, Ref }
+
+pub fn SourceError.message(reason: SourceError, source: str) -> str {
+    match reason {
+        .Missing => "Repository source is required",
+        .Https => "Invalid https repository URL",
+        .Ssh => "Invalid ssh repository URL",
+        .Shorthand => "Invalid repository source",
+        .Format => "Unsupported repository source format",
+        .Ref => "Invalid branch or tag \"${split_ref(js_trim(source)).1}\"",
+    }
+}
+
+// ECMAScript whitespace includes BOM and excludes NEXT LINE.
+priv fn js_space(c: std.text.Char) -> bool { c == 65279 || (c != 133 && std.text.is_whitespace(c)) }
+
+priv fn js_trim(s: str) -> str {
+    let start = s.len()
+    let end: u64 = 0
+    let pos: u64 = 0
+    for c in s.chars() {
+        let next = pos + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if !js_space(c) {
+            if start == s.len() { start = pos }
+            end = next
+        }
+        pos = next
+    }
+    if start >= end { return "" }
+    s[start..end].clone()
+}
+
+priv fn split_ref(s: str) -> (str, str) {
+    let parts = s.split("#")
+    if parts.len() < 2 { return (s.clone(), "") }
+    let last = parts.pop() ?? ""
+    (js_trim(std.text.join(parts, "#")), js_trim(last))
+}
+
+priv fn without_git(s: str) -> str {
+    let name = js_trim(s)
+    if std.text.ascii_lower_str(name).ends_with(".git") { return name[0..name.len() - 4].clone() }
+    name
+}
+
+priv fn repository_name(owner: str, repo: str) -> Option<str> {
+    let left = js_trim(owner)
+    let right = without_git(repo)
+    if left.is_empty() || right.is_empty() { return .None }
+    .Some("$left/$right")
+}
+
+priv fn valid_ref(s: str) -> bool {
+    if s.starts_with("-") || s.contains("..") { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') ||
+            b == '.' || b == '_' || b == '/' || b == '-') { return false }
+    }
+    true
+}
+
+/// Match parseSkillRepoSource. This only reads the text and never contacts a host.
+pub fn repository(source: str) -> Repository fails { SourceError } {
+    let (raw, branch) = split_ref(js_trim(source))
+    if raw.is_empty() { fail .Missing }
+    let https = raw.starts_with("https://")
+    let ssh = raw.starts_with("git@")
+    let result = Repository { github: true, name: "" }
+    if https || ssh {
+        let host = ""
+        let path = ""
+        if https {
+            let parts = raw.split("/")
+            host = parts.get_cloned(2) ?? ""
+            path = std.text.join(parts.slice(std.num.min(3, parts.len()), parts.len()), "/")
+        } else {
+            let address = raw.split("@")[1].split(":")
+            host = address[0].clone()
+            path = address.get_cloned(1) ?? ""
+        }
+        let names: Vec<str> = []
+        for part in path.split("/") { if !part.is_empty() { names.push(part.clone()) } }
+        let repo = names.pop() ?? ""
+        if std.text.ascii_lower_str(repo).ends_with(".git") { repo = repo[0..repo.len() - 4].clone() }
+        let .Some(name) = repository_name(std.text.join(names, "/"), repo) else {
+            if https { fail .Https }
+            fail .Ssh
+        }
+        result = Repository { github: host == "github.com", name, host }
+    } else {
+        let parts = raw.split("/")
+        if parts.len() < 2 || parts[0].is_empty() || parts[1].is_empty() || (parts.len() == 3 && parts[2].is_empty()) { fail .Format }
+        for part in [parts[0].clone(), parts[1].clone()] {
+            for c in part.chars() { if js_space(c) { fail .Format } }
+        }
+        for c in raw.chars() { if c == 10 || c == 13 || c == 0x2028 || c == 0x2029 { fail .Format } }
+        let .Some(name) = repository_name(parts[0], parts[1]) else { fail .Shorthand }
+        result.name = move name
+        if parts.len() > 2 { result.subpath = js_trim(std.text.join(parts.slice(2, parts.len()), "/")) }
+    }
+    if !branch.is_empty() && !valid_ref(branch) { fail .Ref }
+    result.branch = move branch
+    result
+}
+
+/// Remove URL credentials. An address that cannot be read safely becomes empty.
+pub fn public_source(source: str) -> str {
+    let s = js_trim(source)
+    let unknown = if source.contains("://") { "" } else { source.clone() }
+    let colon = s.find(":") ?? return unknown
+    let scheme = std.text.ascii_lower_str(s[0..colon].clone())
+    if scheme.is_empty() || !(scheme.byte(0) >= 'a' && scheme.byte(0) <= 'z') { return unknown }
+    for i in 0..scheme.len() {
+        let b = scheme.byte(i)
+        if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '+' || b == '-' || b == '.') { return unknown }
+    }
+    if scheme == "file" { return source.clone() }
+    let web: Vec<str> = ["http", "https", "ws", "wss", "ftp"]
+    let special = web.contains(scheme)
+    let rest = s[colon + 1..s.len()].clone()
+    if rest.contains("@") {
+        for c in rest.chars() { if c < 32 || c == 127 || (special && c == '\\') { return "" } }
+    }
+    if special {
+        while rest.starts_with("/") { rest = rest[1..rest.len()].clone() }
+    } else {
+        if !rest.starts_with("//") { return source.clone() }
+        rest = rest[2..rest.len()].clone()
+    }
+    let end = rest.len()
+    for mark in ["/", "?", "#"] {
+        if (try rest.find(mark)) is .Ok(at) { end = std.num.min(end, at) }
+    }
+    let address = rest[0..end].clone().split("@")
+    let host = address.pop() ?? ""
+    let user = std.text.join(address, "@")
+    if host.is_empty() { return if special || !user.is_empty() { "" } else { source.clone() } }
+    if user.is_empty() || user == ":" { return source.clone() }
+    for i in 0..host.len() {
+        let b = host.byte(i)
+        if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '.' || b == '-' || b == '_' || b == ':') { return "" }
+    }
+    let tail = rest[end..rest.len()].clone()
+    if special {
+        host = std.text.ascii_lower_str(host)
+        let port = match scheme { "http" | "ws" => ":80", "ftp" => ":21", _ => ":443" }
+        if host.ends_with(port) { host = host[0..host.len() - port.len()].clone() }
+        if !tail.starts_with("/") { tail = "/$tail" }
+    }
+    "$scheme://$host$tail"
+}
+
+priv fn catalog_rows(custom: std.json.Value, curated: bool) -> Vec<std.json.Value> {
+    let rows: Vec<std.json.Value> = []
+    if curated {
+        let fixed = std.json.Value.parse(CURATED) ?? .Null
+        for i in 0..fixed.len() { if fixed.at_view(i) is .Some(entry) { rows.push(entry.to_owned()) } }
+    }
+    for i in 0..custom.len() {
+        let .Some(entry) = custom.at_view(i) else { continue }
+        let row = std.json.object()
+        row.push("id", .Str(text(entry, "id")))
+        row.push("label", .Str(text(entry, "label")))
+        row.push("description", .Str(text(entry, "source")))
+        row.push("source", .Str(text(entry, "source")))
+        if entry.get_view("subpath").is_some() { row.push("defaultSubpath", .Str(text(entry, "subpath"))) }
+        rows.push(row.finish())
+    }
+    rows
+}
+
+/// custom is the normalized skillCatalogs setting. metadata is the web server's
+/// saved GitHub cache. Only unexpired entries count; a miss has unknown stars.
+pub fn catalog(custom: std.json.Value, curated: bool, metadata: Option<str>, now_ms: u64) -> Reply {
+    let cached = std.json.Value.parse(metadata ?? "") ?? .Null
+    let rows: Vec<str> = []
+    for entry in catalog_rows(custom, curated) {
+        let stars: std.json.Value = .Null
+        let updated: std.json.Value = .Null
+        if (try repository(text(entry, "source"))) is .Ok(repo) {
+            let saved = if repo.github { cached.get(repo.name) ?? std.json.Value.Null } else { std.json.Value.Null }
+            if ((saved.get("expiresAt") ?? .Null).as_f64() ?? 0.0) > now_ms.to_f64() {
+                let meta = saved.get("value") ?? .Null
+                if (meta.get("stars") ?? .Null).is_number() { stars = meta.get("stars") ?? .Null }
+                if (meta.get("repoUpdatedAt") ?? .Null).is_str() { updated = meta.get("repoUpdatedAt") ?? .Null }
+            }
+        }
+        let row = std.json.object()
+        if entry is .Object { keys, .. } {
+            for i in 0..keys.len() { row.push(keys.get(i).clone(), entry.get(keys.get(i)) ?? .Null) }
+        }
+        row.push("stars", stars)
+        row.push("repoUpdatedAt", updated)
+        rows.push(row.finish().encode())
+    }
+    Reply { json: "{\"ok\":true,\"sources\":[${std.text.join(rows, ",")}],\"itemsBySource\":{}}" }
+}
+
+pub struct CatalogSource {
+    pub source: str
+    pub subpath: str
+    pub identity: str
+}
+
+pub fn catalog_source(custom: std.json.Value, curated: bool, id: str) -> Option<CatalogSource> {
+    for row in catalog_rows(custom, curated) {
+        if text(row, "id") != id { continue }
+        let found = CatalogSource { source: text(row, "source"), subpath: text(row, "defaultSubpath"), identity: "" }
+        if (row.get("sourceType") ?? .Null).is_str() { return .Some(found) }
+        for i in 0..custom.len() {
+            let entry = custom.at(i) ?? .Null
+            if text(entry, "id") == id { found.identity = text(entry, "gitIdentityId"); return .Some(found) }
+        }
+        return .Some(found)
+    }
+    .None
+}
+
+/// Skills of a built-in catalog that OpenChamber already ships.
+pub fn excluded_skill(id: str, name: str) -> bool {
+    id == "anthropic" && (name == "docx" || name == "pdf" || name == "pptx" || name == "xlsx")
+}
+
+pub fn catalog_error(status: u64, kind: str, message: str) -> Reply {
+    Reply { status, json: "{\"ok\":false,\"error\":{\"kind\":${quote(kind)},\"message\":${quote(message)}}}" }
+}
+
+priv fn truthy(v: std.json.Value) -> bool {
+    if v.is_null() || v.as_bool() == .Some(false) || v.as_f64() == .Some(0.0) { return false }
+    v.as_str() != .Some("")
+}
+
+/// Expose only the ID, name and transport from git-identities.json.
+pub fn identities(raw: Option<str>) -> Option<Reply> {
+    let .Some(source) = raw else { return .Some(Reply { json: "[]" }) }
+    let doc = std.json.Value.parse(source) ?? return .None
+    let profiles = doc.get("profiles") ?? return .None
+    if doc.len() != 1 || !profiles.is_array() || profiles.len() > 256 { return .None }
+    let seen: Set<str> = Set.new()
+    let rows: Vec<str> = []
+    for i in 0..profiles.len() {
+        let .Some(item) = profiles.at_view(i) else { return .None }
+        let id = text(item, "id")
+        if id.is_empty() || text(item, "userName").is_empty() || text(item, "userEmail").is_empty() || !seen.insert(id.clone()) { return .None }
+        let transport = text(item, "transport")
+        let usable = (transport == "account" && truthy(item.get("account") ?? .Null)) ||
+            (transport == "ssh" && truthy(item.get("sshCredentialId") ?? .Null))
+        if !usable { continue }
+        let name = (item.get("name") ?? .Null).as_str() ?? id.clone()
+        rows.push("{\"id\":${quote(id)},\"name\":${quote(name)},\"transport\":${quote(transport)}}")
+    }
+    .Some(Reply { json: "[${std.text.join(rows, ",")}]" })
+}

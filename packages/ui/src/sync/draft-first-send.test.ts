@@ -615,4 +615,30 @@ describe("the first message of a draft", () => {
       useSessionUIStore.getState().restoreForRuntimeSwitch(originalRuntimeKey, "runtime-switched-2")
     }
   })
+
+  test("a first prompt that fails after a runtime switch leaves the next runtime's session status alone", async () => {
+    const originalRuntimeKey = getRuntimeKey()
+    const originalApiBaseUrl = getRuntimeApiBaseUrl()
+    const answer = deferred<string>()
+    opencodeClient.sendMessage = async (params) => {
+      params.beforeSend?.()
+      return answer.promise
+    }
+    try {
+      const { sending, sessionId } = await startDraftSend(15)
+      creation.resolve()
+      await flush()
+      const store = childStores.getChild(DIRECTORY)!
+      expect(store.getState().session_status[sessionId]).toEqual({ type: "busy" })
+
+      switchRuntimeEndpoint({ apiBaseUrl: "https://runtime-switched.test", runtimeKey: "runtime-switched-3" })
+      answer.reject(Object.assign(new Error("rejected"), { status: 400 }))
+      const error = await sending.then(() => null, (reason: DraftSendError) => reason)
+
+      expect(error).toMatchObject({ sessionId, sessionCreated: true })
+      expect(store.getState().session_status[sessionId]).toEqual({ type: "busy" })
+    } finally {
+      switchRuntimeEndpoint({ apiBaseUrl: originalApiBaseUrl, runtimeKey: originalRuntimeKey })
+    }
+  })
 })

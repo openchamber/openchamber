@@ -1,0 +1,96 @@
+namespace ocbrowser
+
+pub service Files {
+    fn temp_root() -> str;
+    fn realpath(path: str) -> Option<str>;
+    fn read_regular(real: str, remaining: u64) -> Result<Vec<u8>, str>;
+    fn token() -> str;
+    fn save(directory: str, machine_root: Option<str>, label: str, base64: str, mime: str) -> Result<str, str>;
+}
+
+priv struct Upload {
+    priv files: Vec<Vec<u8>>
+    priv expires: u64
+}
+
+priv fn prune(mut b: Broker, now: u64) {
+    let expired: Vec<str> = []
+    for token in b.uploads.keys_view() {
+        if b.uploads.get_view(token) is .Some(entry) {
+            if entry.expires <= now { expired.push(token.clone()) }
+        }
+    }
+    for token in expired { let _ = b.uploads.remove(token) }
+}
+
+priv fn inside(root: str, real: str) -> bool {
+    if !ocdirlock.rooted(root) || !ocdirlock.rooted(real) { return false }
+    let prefix = if root == ocdirlock.top(root) { root.clone() } else { "$root/" }
+    real == root || (real.starts_with(prefix) && !real.starts_with("${prefix}.."))
+}
+
+priv fn upload(mut b: Broker, c: Command, now: u64) -> Result<std.json.Value, Outcome> needs { Files } {
+    let invalid = "paths is required: the files to upload, each a non-empty string"
+    let .List(paths) = field(c.input,"paths") else { return .Err(bad(invalid)) }
+    if paths.len() == 0 { return .Err(bad(invalid)) }
+    for i in 0..paths.len() {
+        if (paths[i].as_str() ?? "").trim().is_empty() { return .Err(bad(invalid)) }
+    }
+    if paths.len() > 10 { return .Err(bad("At most 10 files go in one upload")) }
+    let directory = c.directory.trim()
+    if directory.is_empty() { return .Err(bad("An upload needs the session folder to read files from")) }
+    let temp = Files.temp_root()
+    let root = Files.realpath(directory) ?? ""
+    let scratch = Files.realpath(temp) ?? ""
+    let remaining: u64 = 25 * 1024 * 1024
+    let files: Vec<Vec<u8>> = []
+    let metadata: Vec<std.json.Value> = []
+    for i in 0..paths.len() {
+        let name = (paths[i].as_str() ?? "").trim()
+        let .Some(real) = Files.realpath(ocdirlock.joined(directory,name)) else { return .Err(bad("$name does not exist")) }
+        if !inside(root,real) && !inside(scratch,real) {
+            return .Err(bad("$name is outside this session's folder and $temp; only files there can be uploaded"))
+        }
+        match Files.read_regular(real,remaining) {
+            .Err(reason) => { return .Err(bad(reason)) },
+            .Ok(bytes) => {
+                if bytes.len() > remaining { return .Err(bad("The files are larger than an upload may be (25 MB together)")) }
+                remaining -= bytes.len()
+                let parts = real.split("/")
+                let data = std.json.object()
+                data.push("name",.Str(parts[parts.len()-1].clone()))
+                data.push("size",number(bytes.len()))
+                metadata.push(data.finish())
+                files.push(move bytes)
+            },
+        }
+    }
+    prune(mut b,now)
+    let token = Files.token()
+    if token.is_empty() || b.uploads.contains(token) { return .Err(failure(503,"Uploads are not available on this server")) }
+    b.uploads.insert(token.clone(),Upload { files, expires: now + 120000 })
+    let ticket = std.json.object()
+    ticket.push("token",.Str(token))
+    ticket.push("files",.List(metadata.items))
+    .Ok(ticket.finish())
+}
+
+priv fn capture(p: Pending, data: std.json.Value, remote: bool) -> Outcome needs { Files } {
+    let directory = if p.target.is_empty() { p.directory.clone() } else { p.target.clone() }
+    if directory.is_empty() { return bad("directory is required to save a screenshot") }
+    let machine = remote || field(data,"machineCapture").as_bool() == .Some(true)
+    if machine && p.directory.is_empty() { return bad("A capture needs the session folder") }
+    let root: Option<str> = if machine { .Some(p.directory.clone()) } else { .None }
+    let image = raw(data,"base64")
+    if image.is_empty() { return bad("The browser returned no image") }
+    match Files.save(directory,root,p.label,image,raw(data,"mime")) {
+        .Err(reason) => bad(reason),
+        .Ok(path) => {
+            let result = std.json.object()
+            result.push("hint",.Str("Write ![]($path) in your reply to show this image to the user; it is rendered under your message."))
+            result.push("path",.Str(path))
+            for key in ["url","title","viewport","width","height"] { result.push(key,field(data,key)) }
+            Outcome { status: 200, data: result.finish() }
+        },
+    }
+}

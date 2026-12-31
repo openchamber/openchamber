@@ -1,0 +1,16 @@
+namespace server
+
+priv fn local_page_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
+    let write = http.BodyPlan.Worker { max_bytes: .Some(32768) }
+    b.add_with_plan(http.Method.Get, "/api/openchamber/received-pages", 601, read)?
+    b.add_with_plan(http.Method.Post, "/api/openchamber/received-pages", 602, write)?
+    b.add_with_plan(http.Method.Get, "/api/openchamber/received-pages/*path", 603, read)?
+    b.add_with_plan(http.Method.Post, "/api/openchamber/received-pages/*path", 604, write)?
+    b.add_with_plan(http.Method.Get, "/api/openchamber/share-pages/*path", 605, read)?
+    b.add(http.Method.Post, "/api/openchamber/share-pages/walkthrough", 608,
+        http.RoutePolicy { max_body: .Some(41943040), body_plan: .Worker { max_bytes: .Some(41943040) } })?
+    b.add_with_plan(http.Method.Get, "/api/openchamber/sessions/{id}/share-pages/*path", 606, read)?
+    b.add(http.Method.Post, "/api/openchamber/sessions/{id}/share-pages/*path", 607,
+        http.RoutePolicy { max_body: .Some(41943040), body_plan: .Worker { max_bytes: .Some(41943040) } })?
+}

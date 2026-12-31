@@ -1,0 +1,115 @@
+namespace ocinvocation
+
+/// Bound to the private transport at spawn. Never decoded from a request.
+pub struct Child {
+    pub generation: u64
+    pub pid: u32
+    pub owner: str
+}
+
+/// Resolved independently by the host for the executing session.
+pub struct Scope {
+    pub owner: str
+    pub session: str
+    pub directory: str
+    pub worker: bool = false
+    pub squad: str = ""
+    pub fence: str = ""
+    pub subagent: bool = false
+    pub denied: bool = false
+}
+
+/// Only the trusted execute wrapper may submit this frame.
+pub struct Execution {
+    pub session: str
+    pub message: str
+    pub call_id: str
+    pub tool: str
+    pub input: std.json.Value
+    pub pool_fence: str = ""
+}
+
+pub struct Ticket {
+    priv generation: u64
+    priv key: str
+}
+
+pub struct Registry {
+    priv child: Child
+    priv seen: Set<str>
+    priv active: Map<str, Scope>
+}
+
+pub fn Registry.new() -> Registry {
+    Registry { child: Child { generation: 0, pid: 0, owner: "" }, seen: Set.new(), active: Map.new() }
+}
+
+pub fn Registry.attach(mut r: Registry, child: Child) -> bool {
+    if child.generation <= r.child.generation || child.pid == 0 || child.owner.trim().is_empty() { return false }
+    r.child = child.clone()
+    r.active = Map.new()
+    r.seen = Set.new()
+    true
+}
+
+priv fn bound(r: Registry, child: Child) -> bool {
+    child.pid != 0 && child.pid == r.child.pid && child.generation == r.child.generation && child.owner == r.child.owner
+}
+
+pub fn Registry.retire(mut r: Registry, child: Child) {
+    if bound(r, child) {
+        r.child.pid = 0
+        r.active = Map.new()
+        r.seen = Set.new()
+    }
+}
+
+pub struct Accepted {
+    pub ticket: Ticket
+    pub call: occaller.Call
+}
+
+pub enum Failure { Denied, Refused(occaller.Reply) }
+
+/// Consume the private frame once, including on an unsuccessful authorization.
+pub fn Registry.begin(mut r: Registry, child: Child, scope: Scope, execution: Execution, access: occaller.Access) -> Result<Accepted, Failure> {
+    if !bound(r, child) || r.seen.len() >= 65536 { return .Err(.Denied) }
+    let identity: Vec<str> = [execution.session.clone(), execution.message.clone(), execution.call_id.clone()]
+    for id in identity {
+        if id.is_empty() || id.len() > 512 || id != id.trim() { return .Err(.Denied) }
+    }
+    let key = std.json.encode(identity)
+    if !r.seen.insert(key.clone()) || scope.denied || scope.owner != child.owner || scope.session != execution.session
+        || scope.directory.trim().is_empty() || execution.tool.trim() != execution.tool || execution.tool.is_empty()
+        || (scope.worker && (scope.fence.is_empty() || scope.squad.is_empty())) { return .Err(.Denied) }
+    let auth = access.clone()
+    auth.authority = .Plugin(occaller.Invocation {
+        session: scope.session.clone(), directory: scope.directory.clone(), message: execution.message.clone(),
+        call_id: execution.call_id.clone(), tool: execution.tool.clone(), worker: scope.worker,
+        squad: scope.squad.clone(), fence: scope.fence.clone(), subagent: scope.subagent, denied: scope.denied,
+    })
+    let body = std.json.object()
+    body.push("sessionID", .Str(execution.session.clone()))
+    body.push("messageID", .Str(execution.message.clone()))
+    body.push("callID", .Str(execution.call_id.clone()))
+    body.push("tool", .Str(execution.tool.clone()))
+    body.push("poolFence", .Str(execution.pool_fence.clone()))
+    body.push("input", execution.input)
+    let call = match occaller.admit(.Agent, auth, std.json.encode(body.finish())) {
+        .Ok(value) => value,
+        .Err(reply) => return .Err(.Refused(reply)),
+    }
+    r.active.insert(key.clone(), scope.clone())
+    .Ok(Accepted { ticket: Ticket { generation: child.generation, key }, call })
+}
+
+pub fn Registry.current(r: Registry, child: Child, ticket: Ticket, scope: Scope) -> bool {
+    if !bound(r, child) || ticket.generation != child.generation { return false }
+    let .Some(s) = r.active.get_view(ticket.key) else { return false }
+    !scope.denied && s.owner == scope.owner && s.session == scope.session && s.directory == scope.directory
+        && s.worker == scope.worker && s.squad == scope.squad && s.fence == scope.fence && s.subagent == scope.subagent
+}
+
+pub fn Registry.end(mut r: Registry, ticket: Ticket) {
+    if r.child.generation == ticket.generation { let _ = r.active.remove(ticket.key) }
+}

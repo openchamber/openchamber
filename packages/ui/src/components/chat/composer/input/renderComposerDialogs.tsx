@@ -37,7 +37,7 @@ type Dependencies = {
     referenceDrafts: Pick<ReturnType<typeof useComposerReferenceDrafts>, 'attachDialogGuestId' | 'attachDialogItem' | 'setAttachDialogGuestId' | 'setAttachDialogItem' | 'updateLinkedReferences'>;
     sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'reviewDialogMounted' | 'reviewDialogOpen' | 'setReviewDialogOpen' | 'currentSessionDirectoryForSync' | 'currentDirectory'>;
     reviewFlow: Pick<ReturnType<typeof useComposerReviewFlow>, 'reviewFlowSubmitting' | 'handleStartReviewFlow'>;
-    attachmentPreview: Pick<ReturnType<typeof useComposerAttachmentPreview>, 'attachmentPreviewMounted' | 'attachmentPreview' | 'handleAttachmentPreviewOpenChange'>;
+    attachmentPreview: Pick<ReturnType<typeof useComposerAttachmentPreview>, 'attachmentPreviewMounted' | 'attachmentPreview' | 'handleAttachmentPreviewOpenChange' | 'handleAttachmentPreviewComplete'>;
     preferences: Pick<ReturnType<typeof useComposerPreferences>, 'isMobile' | 'currentTheme'>;
     referenceActions: Pick<ReturnType<typeof useComposerReferenceActions>, 'openSharedPage' | 'trackerPickers' | 'guestAttachItems' | 'openGuestAttach'>;
     filePicker: ReturnType<typeof useComposerFilePicker>;
@@ -143,6 +143,7 @@ export function renderComposerDialogs({
                 <ToolOutputDialog
                     popup={attachmentPreview}
                     onOpenChange={handleAttachmentPreviewOpenChange}
+                    onOpenChangeComplete={preview.handleAttachmentPreviewComplete}
                     isMobile={isMobile}
                 />
             </React.Suspense>
@@ -245,7 +246,7 @@ export function renderComposerDialogs({
             />
         ) : null}
         {newSpaceProject ? (
-            <NewSpaceDialog open onOpenChange={(open) => { if (!open) setNewSpaceProject(null); }} project={newSpaceProject} />
+            <NewSpaceDialog onOpenChange={(open) => { if (!open) setNewSpaceProject(null); }} project={newSpaceProject} />
         ) : null}
         {newWorktreeProject ? (
             <NewWorktreeDialog

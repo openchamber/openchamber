@@ -1,0 +1,300 @@
+namespace server
+
+// One Python process per voice, kept between requests as upstream keeps it:
+// loading a model takes longer than speaking a sentence.
+@derive(Copy)
+priv struct VoiceEngine {
+    busy: bool = false,
+    closed: bool = false,
+    waiting: u64 = 0,
+    idle: u64 = 0,
+}
+
+priv linear struct VoiceChild { id: str, child: std.sys.IoChild }
+
+// Resting processes. The scope that provides this ends whatever is left.
+priv shareable service VoiceProcs {
+    fn take(id: str) -> Option<VoiceChild>;
+    fn keep(move owned: VoiceChild);
+}
+
+priv layer VoiceProcesses: VoiceProcs needs { std.sys.Process } {
+    let list: std.sync.Mutex<Vec<VoiceChild>> = std.sync.Mutex.new(Vec.new_linear<VoiceChild>())
+    defer voice_shutdown(move list)
+
+    fn take(id: str) -> Option<VoiceChild> {
+        let found = Vec.new_linear<VoiceChild>()
+        list.with { mut all =>
+            let old = std.mem.replace(mut all, Vec.new_linear<VoiceChild>())
+            old.drain_with { move owned => if owned.id == id { found.push_linear(move owned) } else { all.push_linear(move owned) } }
+        }
+        let next: Option<VoiceChild> = try found.pop_linear()
+        found.drain_with { move owned => voice_kill(move owned) }
+        move next
+    }
+    fn keep(move owned: VoiceChild) { list.with { mut all => all.push_linear(move owned) } }
+}
+
+priv fn voice_shutdown(move list: std.sync.Mutex<Vec<VoiceChild>>) needs { std.sys.Process } {
+    list.into_inner().drain_with { move owned => voice_kill(move owned) }
+}
+
+priv fn voice_kill(move owned: VoiceChild) needs { std.sys.Process } {
+    let VoiceChild { id: _, child } = move owned
+    std.sys.IoChild.abort(move child)
+}
+
+priv struct VoiceLaunch {
+    id: str,
+    dir: str,
+    python: str,
+    backend: str,
+    rate: u64 = 24000,
+    tree: Option<SpeechTree> = .None,
+}
+
+priv enum VoiceReply { Pcm(Vec<u8>), Gone, Failed(str), Changed(str) }
+
+// A Holos beside the server belongs to its installation and has no digest here.
+priv fn voice_launch(config: Access, id: str) -> Option<VoiceLaunch> needs { std.sys.Fs } {
+    if id == HOLOS {
+        let bundle = holos_bundle(config)
+        if !bundle.is_empty() {
+            return .Some(VoiceLaunch { id: id.clone(), dir: bundle, python: "python/bin/python3.11", backend: "onnx" })
+        }
+    }
+    let tree = voice_tree(id)?
+    if !voice_complete_tree(voice_root(config), tree) { return .None }
+    let kind = voice_backend(voice_platform())
+    let backend = if id == SUPERTONIC { "supertonic" } else if id == HOLOS { kind.clone() } else if kind == "mlx" { "qwenMlx" } else { "qwenOnnx" }
+    .Some(VoiceLaunch { id: id.clone(), dir: "${voice_root(config)}/${tree.dir}", python: tree.python.clone(), backend,
+        rate: if id == SUPERTONIC { 44100 } else { 24000 }, tree: .Some(tree) })
+}
+
+// The engine and its weights are compared with the digest built into the
+// server before every start. An engine changed earlier never runs. Neither the
+// project, PATH nor the request chooses the interpreter or its environment.
+priv fn voice_start(launch: VoiceLaunch) -> Result<VoiceChild, VoiceReply> needs { std.sys.Fs, std.sys.Process } {
+    if launch.tree is .Some(tree) {
+        try { speech_tree_verify(tree, launch.dir)? } catch { e => return .Err(.Changed(speech_tree_message(e))) }
+    }
+    let cmd = std.sys.command("${launch.dir}/${launch.python}")
+    let program = if launch.id == HOLOS { holos_program() } else { multilingual_program() }
+    cmd.args = ["-I", "-S", "-B", "-c", program, launch.backend.clone(), "${voice_threads()}"]
+    cmd.env = .Some(["LC_ALL=C.UTF-8"])
+    cmd.cwd = launch.dir.clone()
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .Null
+    options.own_group = true
+    let child = std.sys.spawn_io(cmd, options) catch { std.sys.IoError { .. } => return .Err(.Failed("Speech engine is unavailable or busy")) }
+    .Ok(VoiceChild { id: launch.id.clone(), child })
+}
+
+// Waits for its turn, then speaks. A closed request ends the process, because
+// the engine cannot abandon a sentence it has started.
+priv fn voice_speak(launch: VoiceLaunch, line: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, live: () -> bool) -> VoiceReply
+    needs { VoiceProcs, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let id = launch.id.clone()
+    let queued = pages.with_mutex { mut p =>
+        let slot = p.voice_files.engines.remove(id) ?? VoiceEngine {}
+        let room = slot.waiting < 8
+        if room { slot.waiting += 1 }
+        p.voice_files.engines.insert(id.clone(), slot)
+        room
+    }
+    if !queued { return .Failed("Speech engine is unavailable or busy") }
+    loop {
+        let on = live()
+        let turn = pages.with_mutex { mut p =>
+            let slot = p.voice_files.engines.remove(id) ?? VoiceEngine {}
+            let mine = on && !slot.busy
+            if mine { slot.busy = true; slot.closed = false }
+            if mine || !on { slot.waiting -= 1 }
+            p.voice_files.engines.insert(id.clone(), slot)
+            mine
+        }
+        if turn { break }
+        if !on { return .Gone }
+        std.sys.Clock.sleep(std.time.Duration { ns: 50000000 })
+    }
+    let (reply, kept) = match voice_child(launch, VoiceProcs.take(id)) {
+        .Err(refused) => (move refused, false),
+        .Ok(owned) => {
+            let answer = voice_answer(mut owned.child, line, live)
+            // The process stays only after a whole answer, or a refusal it sent itself.
+            let whole = match answer { .Pcm(_) => true, .Failed(text) => text == VOICE_REFUSED, _ => false }
+            let stay = whole && pages.with_mutex { mut p => !(p.voice_files.engines.lookup(id) ?? VoiceEngine {}).closed }
+            if stay { VoiceProcs.keep(move owned) } else { voice_kill(move owned) }
+            (move answer, stay)
+        }
+    }
+    pages.with_mutex { mut p =>
+        let slot = p.voice_files.engines.remove(id) ?? VoiceEngine {}
+        slot.busy = false
+        slot.idle = if kept { std.sys.Clock.now() + 300000000000 } else { 0 }
+        p.voice_files.engines.insert(id.clone(), slot)
+    }
+    move reply
+}
+
+// A resting process may have died since the last sentence.
+priv fn voice_child(launch: VoiceLaunch, move kept: Option<VoiceChild>) -> Result<VoiceChild, VoiceReply> needs { std.sys.Fs, std.sys.Process } {
+    if move kept is .Some(old) {
+        if (try old.child.try_wait()) is .Ok(.None) { return .Ok(move old) }
+        voice_kill(move old)
+    }
+    voice_start(launch)
+}
+
+priv const VOICE_REFUSED: str = "Speech engine could not synthesize this text"
+priv const VOICE_STOPPED: str = "Speech engine stopped before returning audio"
+
+priv fn voice_answer(mut child: std.sys.IoChild, line: str, live: () -> bool) -> VoiceReply needs { std.sys.Clock } {
+    if (try child.write_all("$line\n")).is_err() { return .Failed(VOICE_STOPPED) }
+    let start = std.sys.Clock.now()
+    let out = std.bytes.Bytes.new()
+    while std.sys.Clock.now() - start < 120000000000 && out.len() <= 40000000 {
+        if !live() { return .Gone }
+        let count = child.read_stdout_within(mut out, 100000000) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => continue,
+            std.sys.IoError { .. } => return .Failed(VOICE_STOPPED),
+        }
+        if count == 0 { return .Failed(VOICE_STOPPED) }
+        if out.view_of()[out.len() - 1] != 10 { continue }
+        let text = out.view_of()[0..out.len() - 1]
+        let pcm = std.enc.base64_decode_vec(text, .Standard) ?? return .Failed(VOICE_STOPPED)
+        if pcm.is_empty() || pcm.len() % 2 != 0 { return .Failed(VOICE_REFUSED) }
+        return .Pcm(move pcm)
+    }
+    .Failed(VOICE_STOPPED)
+}
+
+priv fn voice_engine_close(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) needs { VoiceProcs, std.sys.Process } {
+    pages.with_mutex { mut p =>
+        let slot = p.voice_files.engines.remove(id) ?? VoiceEngine {}
+        slot.closed = true
+        slot.idle = 0
+        p.voice_files.engines.insert(id.clone(), slot)
+    }
+    if VoiceProcs.take(id) is .Some(old) { voice_kill(move old) }
+}
+
+priv fn voice_engines_rest(pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u64) needs { VoiceProcs, std.sys.Process } {
+    for id in voice_engines() {
+        let late = pages.with_mutex { mut p =>
+            let slot = p.voice_files.engines.lookup(id) ?? VoiceEngine {}
+            slot.idle != 0 && !slot.busy && slot.idle <= now
+        }
+        if late { voice_engine_close(pages, id) }
+    }
+}
+
+// engine-threads.ts: at most eight, fewer inside a container with a CPU quota,
+// and two when the quota cannot be read.
+priv fn voice_threads() -> u64 needs { std.sys.Fs } {
+    if !(std.os.target() is .Linux) { return 8 }
+    std.num.min(voice_cpus(std.sys.Fs.read_text("/proc/self/status") ?? ""), voice_quota({ path => std.sys.Fs.read_text(path) ?? "" }))
+}
+
+// Cpus_allowed_list holds ranges such as "0-3,8".
+priv fn voice_cpus(status: str) -> u64 {
+    let count: u64 = 0
+    for row in status.lines() {
+        if !row.starts_with("Cpus_allowed_list:") { continue }
+        for part in row[18..].trim().split(",") {
+            let ends = part.split("-")
+            let low = std.num.parse_u64(ends[0]) ?? continue
+            let high = std.num.parse_u64(ends[ends.len() - 1]) ?? continue
+            if high >= low { count += high - low + 1 }
+        }
+    }
+    if count == 0 { 8 } else { count }
+}
+
+priv fn voice_quota(read: (str) -> str) -> u64 {
+    let unified = ""
+    for row in read("/proc/self/cgroup").lines() {
+        let parts = row.split(":")
+        if parts.len() < 3 { continue }
+        let path = std.text.join(parts.slice(2, parts.len()), ":")
+        if parts[1].split(",").contains("cpu") {
+            for mount in ["cpu", "cpu,cpuacct", "cpuacct,cpu"] {
+                if voice_limit("/sys/fs/cgroup/$mount", path, false, read) is .Some(n) { return n }
+            }
+            return 2
+        }
+        if parts[1].is_empty() && unified.is_empty() { unified = path }
+    }
+    if unified.is_empty() || read("/sys/fs/cgroup/cgroup.controllers").is_empty() { return 2 }
+    voice_limit("/sys/fs/cgroup", unified, true, read) ?? 8
+}
+
+priv fn voice_limit(root: str, path: str, unified: bool, read: (str) -> str) -> Option<u64> {
+    let dir = std.path.normalize("$root/.$path")
+    let limit: u64 = 8
+    let seen = false
+    loop {
+        let pair: Vec<str> = if unified { read("$dir/cpu.max").trim().split(" ") }
+            else { [read("$dir/cpu.cfs_quota_us").trim(), read("$dir/cpu.cfs_period_us").trim()] }
+        if pair.len() == 2 && !pair[0].is_empty() {
+            seen = true
+            let quota = std.num.parse_u64(pair[0]) ?? 0
+            let period = std.num.parse_u64(pair[1]) ?? 0
+            if quota > 0 && period > 0 { limit = std.num.min(limit, (quota + period - 1) / period) }
+        }
+        if dir == root || !dir.starts_with("$root/") { break }
+        dir = std.path.parent(dir) ?? break
+    }
+    if seen { .Some(limit) } else { .None }
+}
+
+// An engine voice answers here. `language` is the language found in the text.
+priv fn voice_speak_http(launch: VoiceLaunch, text: str, speaker: i64, language: str, header: str,
+    speed: f64, pitch: f64, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta) -> http.Response
+    needs { VoiceProcs, std.sys.Fs, std.sys.Process, std.sys.Clock, Sherpa, KokoroPcm } {
+    let units: u64 = 0
+    for c in text.chars() { units += if c > 65535 { 2 } else { 1 } }
+    if units > 4000 { return problem(500, "Speech engine accepts up to 4000 characters per request") }
+    let names = voice_speakers(launch.id)
+    let index = if speaker >= 0 && speaker.to_u64() < names.len() { speaker.to_u64() } else { 0 }
+    let line = if launch.id == HOLOS { "[${std.json.encode(holos_english(text))},$index]" } else {
+        let known = voice_languages(launch.id).contains(language)
+        let target = if launch.id == QWEN { if known { qwen_language(language) } else { "auto" } } else if known { language.clone() } else { "na" }
+        "[${std.json.encode(text)},${std.json.encode(names[index])},${std.json.encode(target)}]"
+    }
+    let pcm = match voice_speak(launch, line, pages, || call_live(pages, meta)) {
+        .Pcm(bytes) => bytes,
+        .Gone => return problem(401, "Authentication required"),
+        .Failed(message) => return problem(500, message),
+        .Changed(message) => return json(503, "{\"error\":${std.json.encode(message)},\"retryable\":false,\"reasonCode\":\"model_corrupt\"}"),
+    }
+    let wav = voice_wav(pcm.view_of(), launch.rate, speed, pitch)
+    if wav.is_empty() { return problem(500, "Failed to synthesize speech") }
+    if wav.len() > 31 * 1048576 { return problem(500, "Speech response too large") }
+    let found = if header.is_empty() { "" } else { "X-Speech-Language: $header\r\n" }
+    http.Response { status: 200, content_type: "audio/wav",
+        headers: "Cache-Control: no-store\r\nX-Speech-Model: ${launch.id}\r\n$found", body: .Bytes(move wav) }
+}
+
+priv fn qwen_language(code: str) -> str {
+    match code {
+        "en" => "english", "de" => "german", "fr" => "french", "es" => "spanish", "it" => "italian",
+        "pt" => "portuguese", "ru" => "russian", "ja" => "japanese", "ko" => "korean", "zh" => "chinese",
+        _ => "auto",
+    }
+}
+
+priv fn voice_wav(pcm: [u8], rate: u64, speed: f64, pitch: f64) -> Vec<u8> needs { KokoroPcm } {
+    let samples: Vec<f32> = Vec.with_capacity(pcm.len() / 2)
+    for i in 0..(pcm.len() / 2) {
+        let raw = pcm[2*i].to_i64() + pcm[2*i+1].to_i64() * 256
+        samples.push((if raw >= 32768 { raw - 65536 } else { raw }).to_f32() / 32767.0)
+    }
+    // Half speed doubles the length.
+    let cap = 48 + 2 * pcm.len()
+    let wav = std.bytes.Bytes.zeroed(cap)
+    let size = KokoroPcm.render(samples.view_of(), rate, speed, pitch, mut wav.slice_mut(0, cap))
+    if size < 46 || size > cap { return [] }
+    let bytes = std.bytes.Bytes.into_vec(move wav)
+    bytes.slice(0, size)
+}

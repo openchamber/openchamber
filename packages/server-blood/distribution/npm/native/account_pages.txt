@@ -1,0 +1,2 @@
+account.prunePages account_prune_pages call
+account.pageRecipient account_page_recipient call

@@ -1,0 +1,97 @@
+namespace server
+
+priv fn wait_fields(value: std.json.Value, allowed: Vec<str>) -> bool {
+    let .Object { keys, .. } = value else { return false }
+    for i in 0..keys.len() {
+        if !allowed.contains(keys[i]) { return false }
+    }
+    true
+}
+
+priv fn wait_name(name: str, param: bool) -> bool {
+    if name.is_empty() || name.len() > 32 { return false }
+    let first = true
+    for c in name.chars() {
+        let letter = c >= 'a' && c <= 'z' || param && c >= 'A' && c <= 'Z'
+        if !letter && (first || !(c >= '0' && c <= '9' || param && c == '_' || !param && c == '-')) { return false }
+        first = false
+    }
+    true
+}
+
+priv fn wait_description(value: std.json.Value) -> Option<str> {
+    let text = field_text(value,"description").trim()
+    if text.is_empty() || action_units(text) > 200 { return .None }
+    .Some(move text)
+}
+
+// Keep the checked SDK projection with the manifest pin. Only the service
+// needs the private stop flag. Public discovery includes resolved defaults.
+priv fn wait_declarations(value: std.json.Value) -> Option<Vec<LocalWaitType>> {
+    let .List(items) = value else { return .None }
+    if items.len() == 0 || items.len() > 8 { return .None }
+    let seen = Set.new<str>()
+    let types: Vec<LocalWaitType> = []
+    for i in 0..items.len() {
+        let v = items[i]
+        if !wait_fields(v,["id","title","description","params","interval","stop"]) { return .None }
+        let id = field_text(v,"id")
+        let title = field_text(v,"title").trim()
+        if !wait_name(id,false) || !seen.insert(id.clone()) || title.is_empty() || action_units(title) > 40 { return .None }
+        let interval = if v.get_view("interval") is .Some(n) { n.as_u64() ?? return .None } else { 30000 }
+        if interval < 10000 || interval > 3600000 || (v.get("stop") ?? .Bool(true)) != .Bool(true) { return .None }
+        let params = v.get("params") ?? std.json.object().finish()
+        let .Object { keys, values } = params else { return .None }
+        if keys.len() > 8 { return .None }
+        let schema = std.json.object()
+        let args: Vec<ocextworkflow.Param> = []
+        for k in 0..keys.len() {
+            let p = values[k]
+            let kind = field_text(p,"type")
+            if !wait_name(keys[k],true) || !wait_fields(p,["type","description","required"]) ||
+                (kind != "number" && kind != "boolean" && kind != "string") ||
+                (p.get("required") ?? .Bool(true)) != .Bool(true) { return .None }
+            let required = p.get_view("required").is_some()
+            let field = std.json.object()
+            field.push("type",.Str(kind.clone()))
+            if p.get_view("description").is_some() { field.push("description",.Str(wait_description(p)?)) }
+            if required { field.push("required",.Bool(true)) }
+            schema.push(keys[k],field.finish())
+            args.push(ocextworkflow.Param { name:keys[k].clone(),kind,required })
+        }
+        types.push(LocalWaitType { id,title,description:wait_description(v)?,interval,
+            stop:v.get_view("stop").is_some(),params:schema.finish(),args })
+    }
+    .Some(move types)
+}
+
+@derive(std.Json)
+priv struct LocalWaitType {
+    id:str, title:str, description:str, interval:u64, stop:bool,
+    params:std.json.Value, args:Vec<ocextworkflow.Param>,
+}
+
+priv fn wait_public_types(types: Vec<LocalWaitType>) -> std.json.Value {
+    let items: buf<std.json.Value> = std.buf.new()
+    for item in types {
+        let out = std.json.object()
+        out.push("id",.Str(item.id.clone()))
+        out.push("title",.Str(item.title.clone()))
+        out.push("description",.Str(item.description.clone()))
+        out.push("params",item.params)
+        out.push("interval",std.json.Value.from_u64(item.interval))
+        items.push(out.finish())
+    }
+    .List(move items)
+}
+
+// The manifest hash already covers declarations. Preserve the digest of
+// existing releases when adding this derived cache to LocalPin.
+priv fn local_pin_digest(pin: LocalPin) -> str {
+    let value = std.json.Value.parse(std.json.encode(pin)) ?? return ""
+    // The pinned manifest already covers these derived fields. Keep the
+    // digest stable for installations approved before presentation support.
+    value = service_replace(value,"inline_widgets",.None)
+    value = service_replace(value,"tool_accents",.None)
+    local_hash(service_replace(value,"wait_specs",.None).encode())
+}

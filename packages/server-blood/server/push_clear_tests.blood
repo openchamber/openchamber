@@ -1,0 +1,52 @@
+namespace server
+
+@derive(std.Json)
+priv struct OldPushLedger { priv last: u64 = 0, priv open: Vec<PushTag> = [], priv recent: Vec<str> = [] }
+
+priv fn cleared_again(ledger: PushLedger) -> PushLedger {
+    let doc = push_save_ledger(std.json.object().finish(),ledger) ?? .Null
+    push_ledger(std.json.Value.parse(doc.encode()) ?? .Null) ?? PushLedger {}
+}
+
+test "25 cleared plugin tags leave ready and error tags in place" {
+    let ledger = PushLedger {}
+    push_cleared(mut ledger,"ready-ses_a",1)
+    push_cleared(mut ledger,"error-ses_a",2)
+    // Saved after each one, as separate views would.
+    for i in 0..25 {
+        push_cleared(mut ledger,"plugin-$i",10+i)
+        ledger = cleared_again(ledger)
+    }
+    assert ledger.recent.len() == 12
+    assert ledger.recent[0] == "ready-ses_a@1" && ledger.recent[1] == "error-ses_a@2"
+    assert ledger.recent[2] == "plugin-15@25" && ledger.recent[11] == "plugin-24@34"
+}
+
+test "25 cleared session tags keep the newest 20 and every plugin tag" {
+    let ledger = PushLedger {}
+    for i in 0..10 { push_cleared(mut ledger,"plugin-$i",1+i) }
+    for i in 0..25 { push_cleared(mut ledger,"ready-ses_$i",20+i) }
+    push_cleared(mut ledger,"ready-ses_5",90)
+    ledger = cleared_again(ledger)
+    assert ledger.recent.len() == 30
+    assert ledger.recent[0] == "ready-ses_6@26" && ledger.recent[19] == "ready-ses_5@90"
+    assert ledger.recent[20] == "plugin-0@1" && ledger.recent[29] == "plugin-9@10"
+}
+
+test "full cleared lists stay readable for an older server, and its rows load" {
+    let ledger = PushLedger {}
+    for i in 0..25 {
+        push_cleared(mut ledger,"plugin-$i",1+i)
+        push_cleared(mut ledger,"error-ses_$i",50+i)
+    }
+    let doc = push_save_ledger(std.json.object().finish(),ledger) ?? .Null
+    let old = std.json.decode<OldPushLedger>(push_get(doc,"ledger").encode()) ?? OldPushLedger {}
+    assert old.recent.len() == 20 && old.recent[19] == "error-ses_24@74"
+    let before = std.json.Value.parse(r#"{"ledger":{"last":5,"open":[],"recent":["plugin-x@3","ready-ses_a@4"]}}"#) ?? .Null
+    let .Some(loaded) = push_ledger(before) else {
+        assert false
+        return
+    }
+    let next = cleared_again(loaded)
+    assert next.recent.len() == 2 && next.recent.contains("plugin-x@3") && next.recent.contains("ready-ses_a@4")
+}

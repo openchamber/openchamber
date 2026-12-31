@@ -1,0 +1,108 @@
+namespace server
+
+// A child launched by Blood gets its port only after the external-peer
+// grants have been checked. Keep the two opt-ins local to CLI control.
+priv fn managed_fork_launch(mut config: Access) needs { std.sys.Env } {
+    config.managed_fork = config.managed && config.supervised.is_none() &&
+        !config.password_configured && config.dist.is_empty() && !config.git_writes &&
+        config.satellite.is_empty() && config.move_session.is_empty() &&
+        !config.token.is_empty() && !config.automation_root.path.is_empty() &&
+        std.sys.Env.var("OPENCHAMBER_LOCAL_OWNER_FORK") == .Some("1") &&
+        std.sys.Env.var("OPENCHAMBER_LOCAL_SESSION_WORK") == .Some("1")
+}
+
+priv fn control_fork_access(launch: Access, call: occaller.Call, meta: http.RequestMeta) -> Access {
+    let config = launch.clone()
+    if config.managed_fork && config.managed && config.supervised.is_none() && config.upstream != 0 &&
+        !config.upstream_auth.is_empty() && config.root == config.automation_root.path &&
+        meta.route_id == 182 && call.caller is .Cli(_) && call.session.is_empty() &&
+        (call.action == "session.fork" || call.action == "session.send") {
+        config.session_work_root = config.automation_root.clone()
+        if call.action == "session.fork" { config.fork_root = config.automation_root.clone() }
+    }
+    move config
+}
+
+// Core can advance updated while copying the history after it creates the
+// fork. Only accept that change for the same source and otherwise exact row.
+priv fn control_fork_copied(receipt: std.json.Value, row: std.json.Value, source: str) -> bool {
+    let fork = receipt.get("fork") ?? return false
+    if field_text(fork, "sessionID") != source { return false }
+    let original = receipt.get("time") ?? return false
+    let current = row.get("time") ?? return false
+    let before = (original.get("updated") ?? .Null).as_u64() ?? return false
+    let after = (current.get("updated") ?? .Null).as_u64() ?? return false
+    if after <= before { return false }
+    let expected = fork_replace(original, "updated", std.json.Value.from_u64(after))
+    fork_replace(receipt, "time", expected) == row
+}
+
+@derive(Eq)
+priv struct ControlSelection {
+    priv provider: str,
+    priv model: str,
+    priv agent: str,
+    priv variant: str = "",
+}
+
+priv fn control_inherited(row: std.json.Value) -> Option<ControlSelection> {
+    let ref = row.get("model") ?? .Null
+    let provider = field_text(ref, "providerID")
+    let model = field_text(ref, "id")
+    let agent = field_text(row, "agent")
+    let raw = ref.get("variant") ?? .Null
+    let variant = raw.as_str() ?? ""
+    if !safe_id(agent) || !safe_id(provider) || model.is_empty() || model.len() > 256 ||
+        (provider == "openchamber" && model == "auto") || (!variant.is_empty() && !safe_id(variant)) ||
+        (!raw.is_null() && !raw.is_str()) { return .None }
+    for part in model.split(".") {
+        if !safe_id(part) { return .None }
+    }
+    .Some(ControlSelection { provider, model, agent, variant })
+}
+
+priv fn control_fork_partial(call: occaller.Call, config: Access, id: str, message: str) -> http.Response {
+    call_reply(occaller.finish(call, .Error(occaller.Failure { status: 503, message: message.clone(),
+        partial_action: "fork-created", session: id.clone(), directory: config.root.clone() })))
+}
+
+priv fn control_fork_ready(config: Access, source: str, copy: str, inherited: ControlSelection, choice: ControlSelection,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<DispatchSession>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let .Some(active) = dispatch_active(config) else { return .None }
+    if active.get_view(copy).is_some() { return .None }
+    let .Some(original) = dispatch_session(config, source) else { return .None }
+    let .Some(child) = dispatch_session(config, copy) else { return .None }
+    if original.archived || !original.parent.is_empty() || child.archived || !child.parent.is_empty() ||
+        control_inherited(original.row) != .Some(inherited.clone()) || control_inherited(child.row) != .Some(choice.clone()) {
+        return .None
+    }
+    let oc = (child.row.get("metadata") ?? .Null).get("openchamber") ?? .Null
+    let rules = child.row.get("permissions") ?? .Null
+    let .Some(kept) = fork_rules(rules) else { return .None }
+    if kept.len() != rules.len() || !fork_detached(oc, ["btwSessionID", "reviewSessionID", "lead", "report",
+        "movedTo", "chosenByAuto", "turnSigns", "kind", "parentID"]) ||
+        field_text(oc.get("goal") ?? .Null, "status") == "active" { return .None }
+    let hidden = pages.with_mutex { mut p => p.buffers.hidden_ids() }
+    if hidden.contains(source) || hidden.contains(copy) || !dispatch_allowed(config) { return .None }
+    .Some(child)
+}
+
+priv fn control_fork_request(req: http.Request, call: occaller.Call, launch: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, doc: std.json.Value, metadata: std.sync.Mutex<u64>,
+    session_work: std.sync.Mutex<SessionWorkOwner>) -> http.Response
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let config = control_fork_access(launch,call,meta)
+    let receipt = std.json.Value.Null
+    let timeout: u64 = 600
+    let response = metadata.with { mut _guard =>
+        session_work.with { mut owner =>
+            control_session_fork(req, call, config, meta, pages, doc, mut owner, mut receipt, mut timeout)
+        }
+    }
+    if receipt.is_null() { return response }
+    // Waiting must leave the session and metadata writers free to answer a form or stop the turn.
+    provide { SessionWorkGate(config, meta, pages) } {
+        control_fork_wait(config, call, pages, receipt, timeout)
+    }
+}

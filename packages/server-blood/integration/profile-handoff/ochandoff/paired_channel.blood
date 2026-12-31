@@ -1,0 +1,10 @@
+namespace ochandoff
+
+pub fn may_unlock() -> bool needs { Channel } { has_unlock() || Channel.has(256) == 1 }
+
+pub fn projects() -> str needs { Channel } {
+    let buf = std.bytes.Bytes.zeroed(12288)
+    let n = Channel.projects(mut buf.slice_mut(0, 12288))
+    if n == 0 || n >= 12288 { return "" }
+    std.text.from_utf8_slice(buf.view_of()[0..n]) ?? ""
+}

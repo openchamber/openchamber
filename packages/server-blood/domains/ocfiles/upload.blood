@@ -1,0 +1,177 @@
+namespace ocfiles
+
+@derive(Copy)
+pub enum UploadError {
+    // The name itself lies outside the root.
+    Outside,
+    // A link leads outside the root.
+    Denied,
+    RootChanged,
+    // The destination folder does not exist, or was moved during the upload.
+    Missing,
+    Exists,
+    Folder,
+    Permission,
+    File(Error),
+    System(std.os.Errno),
+}
+
+// Bytes land in a new file beside the destination. The destination itself is
+// touched once, by `finish`. Every Upload ends in `finish` or `discard`.
+pub linear struct Upload {
+    priv root: Root,
+    priv path: str,
+    priv dir: std.os.DirFd,
+    priv leaf: str,
+    priv temp: str,
+    priv file: std.os.Fd,
+    priv size: u64,
+    priv replace: bool,
+}
+
+priv struct Drop {
+    leaf: str,
+    taken: bool,
+    folder: bool,
+    // The entry has another stored name. Only Windows finds one that way.
+    alias: bool = false,
+}
+
+priv fn upload_os(code: i32) -> UploadError {
+    if code == std.os.ENOENT { return .Missing }
+    if code == std.os.EEXIST { return .Exists }
+    if code == std.os.EISDIR || code == std.os.ENOTDIR { return .Folder }
+    if code == std.os.EPERM || code == std.os.EACCES { return .Permission }
+    .System(std.os.Errno { code })
+}
+
+// Leaves `dir` at the folder that will hold the file. An upload to a link
+// replaces the file the link names, so the link is resolved first. A link that
+// names nothing counts as the taken name itself.
+priv fn drop_at(root: Root, full: str, mut dir: std.os.DirFd) -> Drop needs { std.os.Libc } fails { std.os.Errno, Error, SaveError } {
+    let found: Option<Target> = try { .Some(walk(root.path, full, mut dir)?) } catch {
+        std.os.Errno { code } => { if code != std.os.ENOENT { fail std.os.Errno { code } }; .None },
+        Error.Missing => .None,
+        _ => ?,
+    }
+    if found is .Some(target) {
+        return Drop { leaf: target.leaf.clone(), taken: true, folder: std.sys.stat_meta(target.info).kind is .Dir }
+    }
+    let parent = std.path.parent(full) ?? fail Error.OutsideRoot
+    let top = ocdirlock.top(full)
+    // std gives "C:" for a file directly below C:/.
+    if parent.len() < top.len() { parent = top.clone() }
+    let start = if parent == top { top.len() } else { parent.len() + 1 }
+    let leaf = full[start..full.len()].clone()
+    std.os.DirFd.close_quiet(std.mem.replace(mut dir, rooted(root)?))
+    let folder = walk(root.path, parent, mut dir)?
+    std.os.DirFd.close_quiet(std.mem.replace(mut dir, ocdirlock.enter(dir, folder.leaf)?))
+    let taken = occupant(dir, leaf)?.is_some()
+    // `walk` accepts only the stored name there, so this is another case or an 8.3 alias.
+    Drop { leaf: leaf.clone(), taken, folder: false, alias: taken && (std.os.target() is .Windows) }
+}
+
+priv fn begin_at(root: Root, full: str, replace: bool, temp: str) -> Upload
+    needs { std.os.Libc } fails { std.os.Errno, Error, SaveError, UploadError }
+{
+    if !storable(std.path.file_name(full) ?? "") { fail Error.InvalidPath }
+    let dir = rooted(root)?
+    errdefer std.os.DirFd.close_quiet(move dir)
+    let spot = drop_at(root, full, mut dir)?
+    if spot.folder { fail UploadError.Folder }
+    if spot.taken && !replace { fail UploadError.Exists }
+    if spot.alias { fail UploadError.Denied }
+    let file = fresh(dir, temp)?
+    Upload { root: root.clone(), path: full.clone(), dir, leaf: spot.leaf.clone(), temp: temp.clone(), file, size: 0, replace }
+}
+
+/// Opens an upload to the absolute `path`. `nonce` makes the temporary name unique.
+pub fn Upload.begin(root: Root, path: str, replace: bool, nonce: str) -> Upload needs { std.os.Libc } fails { UploadError } {
+    if !ocdirlock.rooted(path) { fail .Outside }
+    let full = request(root.path, path) catch {
+        error => { fail (if error == Error.OutsideRoot { UploadError.Outside } else { UploadError.File(error) }) },
+    }
+    // The root's own parent lies outside the grant.
+    if full == root.path { fail .Denied }
+    try { begin_at(root, full, replace, ".upload-$nonce")? } catch {
+        std.os.Errno { code } => { fail upload_os(code) },
+        UploadError.Folder => { fail .Folder },
+        UploadError.Exists => { fail .Exists },
+        UploadError.Denied => { fail .Denied },
+        SaveError.RootChanged => { fail .RootChanged },
+        Error.OutsideRoot | Error.LinkLoop => { fail .Denied },
+        Error.Missing => { fail .Missing },
+        Error.NotDirectory => { fail .Folder },
+        Error.Permission => { fail .Permission },
+        Error.InvalidPath => { fail .File(.InvalidPath) },
+        Error.NameTooLong => { fail .File(.NameTooLong) },
+        _ => { fail .Denied },
+    }
+}
+
+pub fn Upload.size(u: Upload) -> u64 { u.size }
+
+pub fn Upload.write(mut u: Upload, data: [u8]) needs { std.os.Libc } fails { UploadError } {
+    let at: u64 = 0
+    while at < data.len() {
+        let n = u.file.pwrite_non_append(data[at..data.len()], u.size) catch { std.os.Errno { code } => { fail upload_os(code) } }
+        if n == 0 { fail .System(std.os.Errno { code: std.os.EIO }) }
+        at += n
+        u.size += n
+    }
+}
+
+pub fn Upload.discard(move u: Upload) needs { std.os.Libc } {
+    let Upload { root: _, path: _, dir, leaf: _, temp, file, size: _, replace: _ } = move u
+    std.os.close_quiet(move file)
+    dir.unlink_at(temp, 0) ?? ()
+    dir.close_quiet()
+}
+
+// An upload can take minutes. The name must still lead to the folder that
+// was authorized at the start.
+priv fn settled(u: Upload) needs { std.os.Libc } fails { std.os.Errno, Error, SaveError, UploadError } {
+    let dir = rooted(u.root)?
+    defer std.os.DirFd.close_quiet(move dir)
+    let spot = drop_at(u.root, u.path, mut dir)?
+    if spot.folder { fail UploadError.Folder }
+    if spot.alias && u.replace { fail UploadError.Denied }
+    let then = u.dir.fstatat(".", 0)?
+    let now = dir.fstatat(".", 0)?
+    if spot.leaf != u.leaf || !ocdirlock.same(then, now) {
+        fail UploadError.Missing
+    }
+}
+
+priv fn place(u: Upload) needs { std.os.Libc } fails { std.os.Errno, Error, SaveError, UploadError } {
+    settled(u)?
+    if u.replace {
+        ocdirlock.rename_at(u.dir, u.temp, u.dir, u.leaf)?
+        return
+    }
+    // Neither call replaces a name that appeared during the upload. Windows has
+    // no hard links on exFAT and on many ReFS volumes, such as a Dev Drive.
+    if std.os.target() is .Windows {
+        ocdirlock.rename_new_at(u.dir, u.temp, u.dir, u.leaf)?
+        return
+    }
+    u.dir.link_at_bytes(std.bytes.of_str(u.temp), u.dir, std.bytes.of_str(u.leaf), 0)?
+}
+
+/// Gives the uploaded file its name and returns the requested path.
+pub fn Upload.finish(move u: Upload) -> str needs { std.os.Libc } fails { UploadError } {
+    let path = u.path.clone()
+    // After a rename the temporary name is already gone.
+    defer Upload.discard(move u)
+    try { place(u)? } catch {
+        std.os.Errno { code } => { fail upload_os(code) },
+        UploadError.Folder => { fail .Folder },
+        UploadError.Missing => { fail .Missing },
+        SaveError.RootChanged => { fail .RootChanged },
+        Error.Missing => { fail .Missing },
+        Error.NotDirectory => { fail .Folder },
+        Error.Permission => { fail .Permission },
+        _ => { fail .Denied },
+    }
+    path
+}

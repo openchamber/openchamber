@@ -1,0 +1,538 @@
+/// Low-level HTTP v2 application spine: owned, buffer-reusing [[Request]], typed mount cursor
+/// [[At]], linear lazy body reader [[BodyReader]] and [[BodyIO]], composable [[App]] service,
+/// and zero-socket in-memory routing/dispatch ([[compile_app]], [[dispatch]], [[call]],
+/// [[unmatched_response]]).
+namespace http
+
+priv const EMPTY_APP_SPAN: std.bytes.Span = std.bytes.Span { off: 0u32, len: 0u32 }
+priv const MAX_APP_PARAMS: u64 = 16u64
+
+/// An owned, routed HTTP request carrying its parsed head, framing spans, captured route
+/// parameters (byte spans into `rx`), matched `route_id` (`http.NO_ROUTE` when unmatched),
+/// match status (`200`, `404`, or `405`, or `0` before dispatch), canonical `Allow` header value
+/// on `405` (empty otherwise), and reusable receive buffer `rx`.
+///
+/// Passing `mut req` through [[App.handle]] lets callers and servers retain and reuse `req.rx`'s
+/// backing buffer across requests with zero heap allocations.
+pub struct Request {
+    pub rejected_blank_tail: u32 = NO_ROUTE,
+    pub head: RequestHead,
+    pub body_span: std.bytes.Span,
+    pub trailers: std.bytes.Span = EMPTY_APP_SPAN,
+    pub params: [std.bytes.Span; 16] = [EMPTY_APP_SPAN; 16],
+    pub param_count: u8 = 0u8,
+    pub route_id: u32 = NO_ROUTE,
+    pub match_status: u16 = 0u16,
+    pub allow: str = "",
+    pub pattern: str = "",
+    pub rx: std.bytes.Bytes,
+}
+
+/// Wraps a parsed [[WireRequest]] and its owning receive buffer `rx` into an undispatched
+/// [[Request]] (`route_id == http.NO_ROUTE`).
+pub fn Request.from_wire(wire: WireRequest, move rx: std.bytes.Bytes) -> Request {
+    Request {
+        head: wire.head,
+        body_span: wire.body,
+        trailers: wire.trailers,
+        rx,
+    }
+}
+
+/// Returns the `Copy` [[RequestHead]] of `req`.
+@inline
+pub fn Request.head(req: Request) -> RequestHead {
+    req.head
+}
+
+/// Returns the `Copy` [[WireRequest]] header/framing projection of `req` for helpers that
+/// borrow `(WireRequest, [u8])` (such as [[cors_preflight]], [[apply_cors]], and [[body_value]]).
+@inline
+pub fn Request.wire(req: Request) -> WireRequest {
+    WireRequest {
+        head: req.head,
+        body: req.body_span,
+        trailers: req.trailers,
+    }
+}
+
+/// Consumes `req` and returns its underlying receive buffer `rx` for reuse.
+pub fn Request.into_rx(move req: Request) -> std.bytes.Bytes {
+    let Request { rx, .. } = move req
+    rx
+}
+
+/// Request HTTP method.
+@inline
+pub fn Request.method(req: Request) -> Method {
+    req.head.method
+}
+
+/// Request target without its `?query`, borrowed from `req.rx` with zero allocation.
+@inline
+pub fn Request.path(req: Request) -> [u8] from { req } {
+    http.path_bytes(req.rx.view_of(), req.head)
+}
+
+/// Byte span of the raw `?query` (excluding the leading `?`) inside `req.rx`, or an empty span
+/// when the target has no query or its offset exceeds `req.rx` / `u32.MAX`.
+@inline
+pub fn Request.query_span(req: Request) -> std.bytes.Span {
+    let off: u64 = req.head.target.off.to_u64()
+    let qoff: u64 = off + req.head.path_len.to_u64() + 1u64
+    let end: u64 = off + req.head.target.len.to_u64()
+    if qoff < end && end <= req.rx.len() && qoff <= std.u32.MAX.to_u64() {
+        std.bytes.Span { off: qoff.to_u32(), len: (end - qoff).to_u32() }
+    } else {
+        EMPTY_APP_SPAN
+    }
+}
+
+/// Raw `?query` bytes (excluding the leading `?`), borrowed from `req.rx` with zero allocation,
+/// or empty when the target carries no query.
+@inline
+pub fn Request.query(req: Request) -> [u8] from { req } {
+    let sp: std.bytes.Span = req.query_span()
+    if sp.len == 0u32 {
+        b""
+    } else {
+        let off: u64 = sp.off.to_u64()
+        req.rx.view_range(off, off + sp.len.to_u64())
+    }
+}
+
+/// OWS-trimmed UTF-8 value of the first header named `name` (ASCII case-insensitive), or `None`
+/// when absent, invalidly named, or non-UTF-8. Delegates to [[request_header]].
+pub fn Request.header(req: Request, name: str) -> Option<str> {
+    request_header(req.wire(), req.rx.view_of(), name)
+}
+
+/// Extracts the token from an `Authorization: Bearer <token>` header, or `None` when absent or
+/// malformed. Delegates to [[bearer_token]].
+pub fn Request.bearer(req: Request) -> Option<str> {
+    bearer_token(req.wire(), req.rx.view_of())
+}
+
+/// Captured route parameter at positional slot `idx` (`0..req.param_count`), or `None` when out
+/// of range, out of bounds, or not valid UTF-8.
+pub fn Request.param(req: Request, idx: u64) -> Option<str> {
+    if idx >= req.param_count.to_u64() || idx >= MAX_APP_PARAMS {
+        return .None
+    }
+    let sp: std.bytes.Span = req.params[idx]
+    let off: u64 = sp.off.to_u64()
+    let end: u64 = off + sp.len.to_u64()
+    let raw: [u8] = req.rx.view_of()
+    if end > raw.len() {
+        return .None
+    }
+    let value: str = try {
+        http.text(raw, off, end)?
+    } catch {
+        std.Malformed { .. } => return .None,
+    }
+    .Some(value)
+}
+
+/// Matched route identifier, or `http.NO_ROUTE` when no route matched.
+@inline
+pub fn Request.route_id(req: Request) -> u32 {
+    req.route_id
+}
+
+/// Canonical registered route template for the matched route (for example `"/todos/{id}"`), or
+/// `None` before dispatch or on unmatched (`404`/`405`) requests.
+@inline
+pub fn Request.route_pattern(req: Request) -> Option<view str> from { req } {
+    if req.route_id != NO_ROUTE && req.pattern.len() > 0u64 {
+        Option<view str>.Some(req.pattern[..])
+    } else {
+        Option<view str>.None
+    }
+}
+
+/// Raw request body bytes referenced by `req.body_span`, borrowed from `req.rx` with zero
+/// allocation, or empty if the span ends past `req.rx.len()`.
+@inline
+pub fn Request.body_bytes(req: Request) -> [u8] from { req } {
+    let raw: [u8] = req.rx.view_of()
+    let off: u64 = req.body_span.off.to_u64()
+    let end: u64 = off + req.body_span.len.to_u64()
+    if end <= raw.len() {
+        raw[off..end]
+    } else {
+        b""
+    }
+}
+
+/// Decodes `req`'s body bytes as JSON `T` via [[body_value]], failing with `Answered` (`400` on
+/// an out-of-bounds span or `422` `application/problem+json` on invalid JSON).
+pub fn Request.json<T: std.Json>(req: Request) -> T fails { Answered } {
+    body_value<T>(req.wire(), req.rx.view_of())?
+}
+
+/// Typed mount cursor pairing a routed [[Request]] with a route-table marker `R` (for example a
+/// zero-sized `TodosRoutes {}` marker).
+pub struct At<R> {
+    pub req: Request,
+    pub table: R,
+}
+
+/// Pairs `req` with route-table marker `table`.
+pub fn At.new<R>(move req: Request, move table: R) -> At<R> {
+    At { req, table }
+}
+
+/// Unwraps `r`, discarding its route-table marker and returning the owned [[Request]].
+pub fn At.into_request<R>(move r: At<R>) -> Request {
+    let At { req, .. } = move r
+    req
+}
+
+/// Returns the `Copy` [[RequestHead]] of `r`'s underlying request.
+@inline
+pub fn At.head<R>(r: At<R>) -> RequestHead {
+    r.req.head
+}
+
+/// Returns the `Copy` [[WireRequest]] header/framing projection of `r`'s underlying request.
+@inline
+pub fn At.wire<R>(r: At<R>) -> WireRequest {
+    r.req.wire()
+}
+
+/// Request HTTP method.
+@inline
+pub fn At.method<R>(r: At<R>) -> Method {
+    r.req.method()
+}
+
+/// Request path bytes, borrowed from `r.req.rx` with zero allocation.
+@inline
+pub fn At.path<R>(r: At<R>) -> [u8] from { r } {
+    r.req.path()
+}
+
+/// OWS-trimmed UTF-8 value of the first header named `name` (ASCII case-insensitive).
+pub fn At.header<R>(r: At<R>, name: str) -> Option<str> {
+    r.req.header(name)
+}
+
+/// `Authorization: Bearer <token>` value, or `None` when absent or malformed.
+pub fn At.bearer<R>(r: At<R>) -> Option<str> {
+    r.req.bearer()
+}
+
+/// Captured route parameter at slot `idx`, or `None` when absent or invalid UTF-8.
+pub fn At.param<R>(r: At<R>, idx: u64) -> Option<str> {
+    r.req.param(idx)
+}
+
+/// Raw `?query` bytes (excluding the leading `?`), borrowed from `r.req.rx`.
+@inline
+pub fn At.query<R>(r: At<R>) -> [u8] from { r } {
+    r.req.query()
+}
+
+/// Byte span of the raw `?query` (excluding the leading `?`) inside `r.req.rx`.
+@inline
+pub fn At.query_span<R>(r: At<R>) -> std.bytes.Span {
+    r.req.query_span()
+}
+
+/// Matched route identifier, or `http.NO_ROUTE` when unmatched.
+@inline
+pub fn At.route_id<R>(r: At<R>) -> u32 {
+    r.req.route_id()
+}
+
+/// Canonical registered route template for the matched route, or `None` when unmatched.
+@inline
+pub fn At.route_pattern<R>(r: At<R>) -> Option<view str> from { r } {
+    r.req.route_pattern()
+}
+
+/// Must-consume handle for lazy, head-first request body reads via [[BodyIO]].
+///
+/// Every live `BodyReader` must be consumed by [[BodyIO.finish]] or [[BodyIO.abort]] (for
+/// example with `errdefer http.BodyIO.abort(move r)` on early-exit paths).
+pub linear struct BodyReader {
+    priv token: u64,
+}
+
+/// Creates a [[BodyReader]] starting at token `0`.
+pub fn BodyReader.new() -> BodyReader {
+    BodyReader { token: 0u64 }
+}
+
+/// Creates a [[BodyReader]] carrying a provider-defined token (for [[BodyIO]] implementations).
+pub fn BodyReader.from_token(token: u64) -> BodyReader {
+    BodyReader { token }
+}
+
+/// Returns the provider-defined token carried by `r` without consuming it.
+pub fn BodyReader.token(r: BodyReader) -> u64 {
+    r.token
+}
+
+/// Updates the provider-defined token carried by `r` (for [[BodyIO]] implementations).
+pub fn BodyReader.set_token(mut r: BodyReader, token: u64) {
+    r.token = token
+}
+
+/// Consumes `r` and returns its provider-defined token (for [[BodyIO]] implementations).
+pub fn BodyReader.into_token(move r: BodyReader) -> u64 {
+    let BodyReader { token } = move r
+    token
+}
+
+/// Minimal contract for lazy, head-first request body reading.
+pub service BodyIO {
+    /// Appends up to `max_bytes` body bytes into `dst`, returning the number of bytes appended
+    /// (`0` indicates EOF).
+    fn read(mut r: BodyReader, mut dst: std.bytes.Bytes, max_bytes: u64) -> u64 fails { std.sys.IoError }
+    /// Finishes reading `r` cleanly and releases its underlying transport slot.
+    fn finish(move r: BodyReader)
+    /// Aborts `r` before completion (for example resetting or closing the underlying stream).
+    fn abort(move r: BodyReader)
+}
+
+/// [[BodyIO]] layer representing an empty request body (every `read` returns `0`).
+pub layer http.BodyIO.Empty: BodyIO {
+    fn read(mut _r: BodyReader, mut _dst: std.bytes.Bytes, _max_bytes: u64) -> u64 fails { std.sys.IoError } {
+        0u64
+    }
+
+    fn finish(move r: BodyReader) {
+        let _ = r.into_token()
+    }
+
+    fn abort(move r: BodyReader) {
+        let _ = r.into_token()
+    }
+}
+
+/// [[BodyIO]] layer serving slices from an in-memory `data` buffer. Tracks each reader's cursor
+/// inside its [[BodyReader]] token (starting from `0` for [[BodyReader.new]]).
+pub layer http.BodyIO.Buffered(move data: std.bytes.Bytes): BodyIO {
+    fn read(mut r: BodyReader, mut dst: std.bytes.Bytes, max_bytes: u64) -> u64 fails { std.sys.IoError } {
+        let pos: u64 = r.token()
+        let total: u64 = data.len()
+        if pos >= total || max_bytes == 0u64 {
+            return 0u64
+        }
+        let rem: u64 = total - pos
+        let take: u64 = if max_bytes < rem { max_bytes } else { rem }
+        dst.push_bytes(data.view_range(pos, pos + take))
+        r.set_token(pos + take)
+        take
+    }
+
+    fn finish(move r: BodyReader) {
+        let _ = r.into_token()
+    }
+
+    fn abort(move r: BodyReader) {
+        let _ = r.into_token()
+    }
+}
+
+/// Composable low-level HTTP application service.
+///
+/// Wrapping middleware layers implement `layer Wrap: http.App needs { http.App }` and forward
+/// `routes` to the inner `App`. [[dispatch]] always invokes `App.handle` after matching the
+/// request head so outer wrappers observe `OPTIONS` preflight, `404`, and `405` outcomes without
+/// running the router twice.
+pub service App {
+    /// Registers this application's routes into `b`.
+    fn routes(mut b: RouterBuilder) fails { RouteConflict }
+    /// Handles one dispatched request, borrowing `req` mutably so the caller retains and reuses
+    /// `req.rx` across requests.
+    fn handle(mut req: Request) -> Response
+}
+
+/// Collects routes from the provided [[App]] and compiles them into an immutable [[Router]].
+pub fn compile_app() -> Router needs { App } fails { RouteConflict } {
+    let b: RouterBuilder = RouterBuilder.new()
+    App.routes(mut b)?
+    b.compile()?
+}
+
+/// Returns the canonical `404` or `405` (with `Allow`) [[Response]] when `req` did not match a
+/// route during [[dispatch]], or `None` when `req` matched a route.
+pub fn unmatched_response(req: Request) -> Option<Response> {
+    if req.match_status == 405u16 {
+        .Some(Response.wrong_method(req.allow))
+    } else if req.match_status == 404u16 || req.route_id == NO_ROUTE {
+        .Some(Response.status(404u16))
+    } else {
+        .None
+    }
+}
+
+@inline
+priv fn request_path_offset(head: RequestHead) -> u64 {
+    if head.authority.len == 0u32 {
+        head.target.off.to_u64()
+    } else {
+        head.authority.off.to_u64() + head.authority.len.to_u64()
+    }
+}
+
+/// Matches `req`'s head against `router` and updates `route_id`, `match_status`, `param_count`,
+/// `params`, `allow`, and `pattern` (clearing any stale fields from a prior request).
+priv fn populate_request_match(router: Router, mut req: Request) {
+    let spans: [ParamSpan; 16] = [ParamSpan { off: 0u32, len: 0u32 }; 16]
+    let path_off: u64 = request_path_offset(req.head)
+    let matched_status: u16 = 404u16
+    let matched_id: u32 = NO_ROUTE
+    let matched_count: u8 = 0u8
+    let matched_allow: str = ""
+    {
+        let path: [u8] = http.path_bytes(req.rx.view_of(), req.head)
+        match router.match_bytes(req.head.method, path, mut spans) {
+            MatchResult.Found { index, param_count } => {
+                matched_status = 200u16
+                matched_id = index.to_u32()
+                matched_count = param_count
+            },
+            MatchResult.WrongMethod { allow } => {
+                matched_status = 405u16
+                matched_allow = allow.to_owned()
+            },
+            MatchResult.NotFound => {
+                matched_status = 404u16
+            },
+        }
+    }
+    req.route_id = matched_id
+    req.match_status = matched_status
+    req.param_count = matched_count
+    if matched_status == 405u16 {
+        req.allow = move matched_allow
+    } else if req.allow.len() > 0u64 {
+        req.allow = ""
+    }
+    if matched_status == 200u16 {
+        match router.route_pattern(matched_id) {
+            .Some(pat) => {
+                if req.pattern.len() > 0u64 { std.text.clear(mut req.pattern) }
+                req.pattern.push(pat)
+            },
+            .None => {
+                if req.pattern.len() > 0u64 { std.text.clear(mut req.pattern) }
+            },
+        }
+    } else if req.pattern.len() > 0u64 {
+        std.text.clear(mut req.pattern)
+    }
+    let n: u64 = matched_count.to_u64()
+    for i in 0..MAX_APP_PARAMS {
+        if i < n {
+            let sp: ParamSpan = spans[i]
+            let off: u64 = if sp.len == 0u32 { path_off } else { path_off + sp.off.to_u64() }
+            req.params[i] = std.bytes.Span { off: off.to_u32(), len: sp.len }
+        } else {
+            req.params[i] = EMPTY_APP_SPAN
+        }
+    }
+}
+
+/// Matches `req`'s head against `router` (head-first), writes `req.route_id`, `req.pattern`,
+/// `req.params[0..req.param_count]`, `req.match_status` (`200`, `404`, or `405`), and
+/// `req.allow` (empty unless `405`), and invokes [[App.handle]].
+///
+/// Performs zero heap allocations on `404` and on matched routes whose pattern fits inline (or
+/// fits the reused `req.pattern` capacity), and on `405` whenever `Allow` fits inline.
+/// Authority-form `CONNECT host:port` requests route as path `/` with the tunnel target stored
+/// in `req.head.authority`. Unused `req.params` slots are cleared on every call. Note that on
+/// `HEAD` requests the returned [[Response]] keeps its body intact so callers serializing with
+/// [[write_response]] under `BodyMode.HeadOnly` emit the accurate `Content-Length` without
+/// sending body bytes.
+pub fn dispatch(router: Router, mut req: Request) -> Response needs { App } {
+    populate_request_match(router, mut req)
+    App.handle(mut req)
+}
+
+/// Dispatches a synthetic in-memory HTTP/1.1 request against the provided [[App]] with no socket
+/// I/O, compiling its routes once per call. Use [[compile_app]] + [[dispatch]] to reuse one
+/// compiled [[Router]] and receive buffer across calls. `headers` and `body` default to empty;
+/// non-empty `headers` lines are attached (appending a trailing `\r\n` when missing one),
+/// `Host: localhost` is added whenever absent, and `body` bytes are attached (adding
+/// `Content-Length` when `body` is non-empty and no framing header is already set). Returns
+/// `500` carrying the formatted [[RouteConflict]] if route compilation fails, or the parser's
+/// refusal status (`400`/`414`/`431`/`501`) if `target` or `headers` are malformed.
+pub fn call(method: Method, target: str, headers: str = "", body: str = "") -> Response needs { App } {
+    let router: Router = try {
+        compile_app()?
+    } catch {
+        err => {
+            let msg: str = std.text.show(err)
+            return Response.text(500u16, move msg)
+        },
+    }
+    let tlen: u64 = target.len()
+    if tlen == 0u64 {
+        return Response.status(400u16)
+    }
+    for i in 0..tlen {
+        let b: u8 = target.byte(i)
+        if b == ' ' || b == '\r' || b == '\n' {
+            return Response.status(400u16)
+        }
+    }
+    let hlen: u64 = headers.len()
+    if (hlen >= 2u64 && headers.byte(0u64) == '\r' && headers.byte(1u64) == '\n')
+        || headers.contains("\r\n\r\n")
+    {
+        return Response.status(400u16)
+    }
+    let needs_crlf: bool = hlen > 0u64
+        && !(hlen >= 2u64 && headers.byte(hlen - 2u64) == '\r' && headers.byte(hlen - 1u64) == '\n')
+    let norm_headers: str = if needs_crlf {
+        let tmp: str = std.text.with_capacity(hlen + 2u64)
+        tmp.push(headers)
+        tmp.push("\r\n")
+        tmp
+    } else {
+        ""
+    }
+    let has_host: bool = if needs_crlf { headers_has(norm_headers, "host") } else { headers_has(headers, "host") }
+    let has_cl: bool = if needs_crlf { headers_has(norm_headers, "content-length") } else { headers_has(headers, "content-length") }
+    let has_te: bool = if needs_crlf { headers_has(norm_headers, "transfer-encoding") } else { headers_has(headers, "transfer-encoding") }
+    let mname: str = method_name(method)
+    let rx: std.bytes.Bytes = std.bytes.Bytes.with_capacity(
+        mname.len() + tlen + hlen + body.len() + 66u64
+    )
+    rx.push_str(mname)
+    rx.push_byte(' ')
+    rx.push_str(target)
+    rx.push_str(" HTTP/1.1\r\n")
+    if !has_host {
+        rx.push_str("Host: localhost\r\n")
+    }
+    if needs_crlf {
+        rx.push_str(norm_headers)
+    } else if hlen > 0u64 {
+        rx.push_str(headers)
+    }
+    if body.len() > 0u64 && !has_cl && !has_te {
+        rx.push_str("Content-Length: ")
+        rx.push_u64(body.len())
+        rx.push_str("\r\n")
+    }
+    rx.push_str("\r\n")
+    if body.len() > 0u64 {
+        rx.push_str(body)
+    }
+    let scan: u64 = 0u64
+    let parsed: Parsed = next_request(rx.view_of(), mut scan, rx.len())
+    match parsed {
+        Parsed.Whole { req: wire } => {
+            let req: Request = Request.from_wire(wire, move rx)
+            dispatch(router, mut req)
+        },
+        Parsed.Refused { status, .. } => Response.status(status),
+        Parsed.More => Response.status(400u16),
+    }
+}

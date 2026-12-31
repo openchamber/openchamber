@@ -1,0 +1,37 @@
+namespace core
+
+pub fn Call.review_cut(c: Call, text: u64, limit: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.lead_num(text, "length")? <= limit { return text }
+    let head = c.method(text, "slice", [c.number(0.0)?, c.number(limit - 1.0)?])?
+    c.method(head, "concat", [c.string("…")?])?
+}
+
+pub fn auto_review_verdict(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = c.method(c.arg(0), "trimEnd", [])?
+    let line = core.napi.js_f64(c.env, c.method(text, "lastIndexOf", [c.string("\n")?])?)?
+    let last = c.method(c.method(c.method(text, "slice", [c.number(line + 1.0)?])?, "trim", [])?, "toLowerCase", [])?
+    let kind = if c.lead_same(last, c.method(c.arg(1), "toLowerCase", [])?)? { "clean" }
+        else if c.lead_same(last, c.method(c.arg(2), "toLowerCase", [])?)? { "disputed" }
+        else { "open" }
+    let body = if kind == "open" { text } else { c.method(text, "slice", [c.number(0.0)?, c.number(std.num.max(line, 0.0))?])? }
+    c.lead_dict(["kind", "feedback"], [c.string(kind)?, c.method(body, "trim", [])?])?
+}
+
+// Reviewers format the heading freely, so markdown marks around it do not count.
+pub fn auto_review_dispute(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let heading = c.method(c.arg(1), "toLowerCase", [])?
+    let marks = c.cre(r"[#*_`>]", "g")?
+    let lines = c.method(c.arg(0), "split", [c.string("\n")?])?
+    let i = core.napi.js_len(c.env, lines)?.to_u64()
+    while i > 0 {
+        i -= 1
+        let line = c.method(core.napi.js_at(c.env, lines, i.to_u32())?, "replace", [marks, c.string("")?])?
+        let bare = c.method(line, "trim", [])?
+        if !c.lead_truth(c.method(c.method(bare, "toLowerCase", [])?, "startsWith", [heading])?)? { continue }
+        let first = core.napi.js_list(c.env, [c.method(bare, "slice", [c.get(heading, "length")?])?])?
+        let rest = c.method(first, "concat", [c.method(lines, "slice", [c.number((i + 1).to_f64())?])?])?
+        let summary = c.method(c.method(rest, "join", [c.string("\n")?])?, "trim", [])?
+        if c.lead_truth(summary)? { return c.review_cut(summary, 2000.0)? }
+    }
+    c.review_cut(c.arg(0), 2000.0)?
+}

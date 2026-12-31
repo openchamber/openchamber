@@ -1,0 +1,139 @@
+namespace ocsquad
+
+test "a peer cannot create a cycle through another wait and an unmet dependency" {
+    let p = json(r#"{"tasks":[{"key":"a","state":"running"},{"key":"b","state":"running","attempt":{"parked":true,"updates":[{"waitingOn":["c"]}]}},{"key":"c","state":"queued","dependsOn":["a"]}]}"#)
+    assert(cyclic_wait(p,"a","b"))
+    assert(!cyclic_wait(p,"a","free"))
+    assert(!peer_wait(p,"a",["a"]) && !peer_wait(p,"a",["b","job_other"]))
+    assert(peer_wait(p,"a",[" b ","c"]))
+}
+
+test "a legacy job wait retains its slot, a parked worker keeps its binding and reservations" {
+    let p = json(r#"{"poolId":"pool_wait","state":"running","limit":1,"roles":[{"name":"execute","limit":1}],"tasks":[{"key":"a","role":"execute","state":"running","resources":["editor"],"attempt":{"worker":"same","admitted":true,"waitSince":1,"updates":[{"state":"waiting"}]}}]}"#)
+    let t = json(r#"{"key":"b","role":"execute","state":"queued","worker":"same","resources":["editor"]}"#)
+    assert(blockers(p,t,[p.clone()],true).len() == 4)
+    let first = task(p,"a")
+    let a = get(first,"attempt")
+    put(mut a,"parked",true)
+    put(mut first,"attempt",a)
+    save_task(mut p,first)
+    let reasons = blockers(p,t,[p.clone()],true)
+    assert(reasons.len() == 2 && text(reasons[0],"reason") == "worker" && text(reasons[1],"reason") == "resource")
+}
+
+test "a member idle without a job is not working, and a wake restores activity" {
+    let claim = json(r#"{"jobWait":["ses_child"]}"#)
+    assert(job_running(claim,json(r#"[{"id":"job_a","childSessionID":"ses_child"}]"#)))
+    assert(!job_running(claim,json(r#"[{"id":"other"}]"#)))
+    let a = json(r#"{"admitted":true}"#)
+    assert(member_working(a))
+    assert(observe_member(mut a,"idle",10) && !member_working(a))
+    assert(!observe_member(mut a,"idle",20) && num(a,"idleSince") == 10)
+    assert(observe_member(mut a,"job",30) && member_working(a))
+    assert(observe_member(mut a,"active",40) && !has(a,"idleSince") && member_working(a))
+}
+
+test "a pre-parking implicit job wait wakes after its jobs disappear and survives reconnect" {
+    let t = json(r#"{"key":"a","attempt":{"sessionId":"ses_old","admitted":true,"fence":"old","waitSince":1,"updates":[{"state":"waiting","summary":"Building"}]}}"#)
+    let claim = ticket(obj(),t)
+    let turn = json(r#"{"working":false,"jobs":[{"id":"job_a"}],"records":[{"type":"idle","id":"idle_a","outcome":"succeeded"},{"type":"user","id":"msg_old"}]}"#)
+    let seen = Watched { fence:"old" }
+    assert(watch(claim,turn,false,mut seen,1) is .Wait)
+    put(mut turn,"jobs",json("[]"))
+    let .Wake(message) = watch(claim,turn,false,mut seen,2) else { assert(false); return }
+    assert(message.text.contains("Nothing you started"))
+    let fresh = Watched { fence:"old" }
+    let .Wake(retry) = watch(claim,turn,false,mut fresh,3) else { assert(false); return }
+    assert(retry.id == message.id)
+    append(mut turn,"records",merge(json(r#"{"type":"synthetic"}"#),json("{\"id\":\"${message.id}\"}")))
+    assert(watch(claim,turn,false,mut fresh,4) is .Wait)
+}
+
+priv fn member_restart() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native, Files } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("member-park")?
+    defer temp.close_quiet()
+    let dir = temp.join("private")?
+    let db = ocorchestrator.open(dir)?
+    defer db.close()
+    let owner = Scope { enabled:true, session:"owner", scheduler:false, directory:dir.clone(), pid:1, now:10,
+        nonce:"park", receipt:"", fence:.None, machine:.None, temp:dir.clone() }
+    let create = json(r#"{"squad":{"goal":"Review","limit":1,"approvedModels":["fixture/local"],"tasks":[{"key":"a","brief":"Read"},{"key":"b","brief":"Check"}]}}"#)
+    assert(apply(db,owner,"squad.create",create)?.status == 200)
+    let s = owner.clone()
+    s.scheduler = true
+    s.nonce = "first"
+    s.machine = .Some(ocplacement.Machine { id:"local", route:"local", identity:"", folders:[],
+        models:["fixture/local"], free:1, online:true, allowed:true, included:true, ready:true, squad:true })
+    let ticket = apply(db,s,"next",obj())?.body
+    assert(text(ticket,"agentKey") == "a")
+    put(mut ticket,"session",text(ticket,"createId"))
+    assert(apply(db,s,"admitted",ticket)?.body == .Bool(true))
+    assert(apply(db,s,"next",obj())?.body.is_null())
+    let worker = owner.clone()
+    worker.session = text(ticket,"session")
+    worker.fence = .Some("first")
+    worker.receipt = "call_wait"
+    let wait = json(r#"{"squadId":"squad_park","squad":{"state":"waiting","summary":"Need an answer"}}"#)
+    assert(member_wait(db,worker,"squad_park",get(wait,"squad"))? == .Some(false))
+    assert(apply(db,worker,"report.send",wait)?.status == 200)
+    let status = apply(db,owner,"squad.status",json(r#"{"squadId":"squad_park"}"#))?.body
+    assert(num(status,"running") == 0 && num(status,"queued") == 2 && num(status,"claimable") == 1)
+    let parked_ticket = latest_entry(apply(db,s,"reconnect",obj())?.body,"tickets")
+    assert(flag(parked_ticket,"parked"))
+    let seen = Watched { fence:"first", sent:true }
+    let turn = json(r#"{"working":false,"jobs":[],"records":[{"type":"idle","id":"idle_a","outcome":"succeeded"}]}"#)
+    assert(watch(parked_ticket,turn,false,mut seen,100) is .Wait)
+    assert(watch(parked_ticket,turn,false,mut seen,100000) is .Wait)
+    s.nonce = "second"
+    let second = apply(db,s,"next",obj())?.body
+    assert(text(second,"agentKey") == "b")
+    put(mut second,"session",text(second,"createId"))
+    assert(apply(db,s,"admitted",second)?.body == .Bool(true))
+    let message = json(r#"{"squadId":"squad_park","squad":{"to":{"task":"a"},"text":"Read the check"}} "#)
+    assert(apply(db,owner,"squad.message",message)?.status == 200)
+    let notice = merge(parked_ticket,json(r#"{"kind":"message"}"#))
+    let sent = apply(db,s,"notice",notice)?.body
+    assert(text(sent,"text").contains("Read the check"))
+    worker.receipt = "call_peer"
+    let peer = json(r#"{"squadId":"squad_park","squad":{"state":"waiting","summary":"Need B","waitingOn":["b"]}}"#)
+    assert(member_wait(db,worker,"squad_park",get(peer,"squad"))? == .Some(false))
+    assert(apply(db,worker,"report.send",peer)?.status == 200)
+    assert(apply(db,s,"delivered",sent)?.body == .Bool(true))
+    assert(apply(db,s,"notice",notice)?.body.is_null())
+    assert(parked(get(task(load(db,"pool_park")?,"a"),"attempt")))
+    let check = owner.clone()
+    check.session = text(second,"session")
+    check.fence = .Some("second")
+    check.receipt = "call_done"
+    let done = json(r#"{"squadId":"squad_park","squad":{"state":"done","outcome":"pass","summary":"Checked","evidence":["Proof"]}}"#)
+    assert(apply(db,check,"report.send",done)?.status == 200)
+    let end = merge(second,json(r#"{"idleId":"idle_b","leftRunning":["Left running: watcher (job_1)"],"boundary":{"fence":"second","idle":true,"jobs_clear":false,"grace_elapsed":false}}"#))
+    let boundary = get(end,"boundary")
+    put(mut boundary,"session",check.session)
+    put(mut end,"boundary",boundary)
+    assert(apply(db,s,"end",end)?.body == .Bool(true))
+    let history = latest_entry(task(load(db,"pool_park")?,"b"),"history")
+    assert(strings(get(history,"report"),"leftRunning") == ["Left running: watcher (job_1)"])
+    let result = apply(db,s,"notice",notice)?.body
+    assert(text(result,"text").contains("Checked") && text(result,"text").contains("Proof"))
+    assert(apply(db,s,"shutdown",obj())?.status == 200)
+    let reopened = ocorchestrator.open(dir)?
+    defer reopened.close()
+    s.pid = 2
+    assert(get(apply(reopened,s,"reconnect",obj())?.body,"tickets").len() == 1)
+    assert(apply(reopened,s,"notice",notice)?.body == result)
+    assert(apply(reopened,s,"delivered",result)?.body == .Bool(true))
+    assert(apply(reopened,s,"delivered",result)?.body == .Bool(false))
+    assert(apply(reopened,s,"notice",notice)?.body.is_null())
+    let restored = get(task(load(reopened,"pool_park")?,"a"),"attempt")
+    assert(!parked(restored) && !has(restored,"waitSince") && text(restored,"sessionId") == worker.session)
+    worker.receipt = "call_finish"
+    assert(apply(reopened,worker,"report.send",done)?.status == 200)
+}
+
+test "a parked session lends its only slot and gets the same peer result across restart exactly once" {
+    provide { std.sys.Host, ocorchestrator.Native, Files } {
+        let result: Option<()> = try member_restart()
+        assert(result.is_some())
+    }
+}

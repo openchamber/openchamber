@@ -1,0 +1,94 @@
+namespace server
+
+@derive(Copy)
+priv struct NoticeWindow {
+    until: u64 = 0,
+    count: u64 = 0,
+}
+
+priv fn notice_type(v: std.json.Value) -> str {
+    if v.is_null() { return "null" }
+    if v.is_array() { return "array" }
+    if v.is_bool() { return "boolean" }
+    if v.is_str() { return "string" }
+    if v.is_number() { return "number" }
+    "object"
+}
+
+// JS trim excludes NEL and includes BOM. Zod counts Unicode code points.
+priv fn notice_text(s: str) -> (str,u64) {
+    let start = s.len()
+    let end: u64 = 0
+    let pos: u64 = 0
+    let length: u64 = 0
+    let count: u64 = 0
+    for c in s.chars() {
+        let next = pos + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if c != 65279 && (c == 133 || !std.text.is_whitespace(c)) {
+            if start == s.len() { start = pos }
+            end = next
+            length = count + 1
+        }
+        if start != s.len() { count += 1 }
+        pos = next
+    }
+    if start >= end { return ("",0) }
+    (s[start..end].clone(),length)
+}
+
+priv fn control_notify(call: occaller.Call, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.SseHub } {
+    if !valid_profile(config) { return call_error(call,503,"Private profile unavailable") }
+    if refusal(config,config.root,false) is .Some(answer) { return answer }
+    let denied = call_error(call,403,"The notify tool is turned off in OpenChamber settings")
+    let fresh = ocsettings.Reader.new(config.profile.path)
+    let snapshot = fresh.read(ocsettings.Options {})
+    if snapshot.settings != .Valid || (snapshot.preferences != .Valid && snapshot.preferences != .Missing) { return denied }
+    let doc = std.json.Value.parse(snapshot.json) ?? return denied
+    if (doc.get("agentNotifyToolEnabled") ?? .Null) != .Bool(true) { return denied }
+    let payload = std.json.object()
+    let present = false
+    for key in ["title","body"] {
+        let .Some(value) = call.input.get_view(key) else {
+            if key == "title" { payload.push("title",.Str("OpenChamber")) }
+            continue
+        }
+        if !value.is_str() { return call_error(call,400,"Invalid input: expected string, received ${notice_type(value)}") }
+        let (text,length) = notice_text(value.as_str() ?? "")
+        let limit: u64 = if key == "title" { 120 } else { 500 }
+        if length == 0 { return call_error(call,400,"Too small: expected string to have >=1 characters") }
+        if length > limit { return call_error(call,400,"Too big: expected string to have <=$limit characters") }
+        payload.push(key,.Str(text))
+        present = true
+    }
+    let focus = call.input.get("showWhenFocused") ?? .Bool(false)
+    if !focus.is_bool() { return call_error(call,400,"Invalid input: expected boolean, received ${notice_type(focus)}") }
+    if !present { return call_error(call,400,"title or body required") }
+    if !call.directory.is_empty() { payload.push("directory",.Str(config.root.clone())) }
+    payload.push("kind",.Str("plugin"))
+    payload.push("requireHidden",.Bool(true))
+    payload.push("showWhenFocused",.Bool(focus == .Bool(true) || field_text(doc,"notificationMode") == "always"))
+    payload.push("desktopNotificationDelivered",.Bool(false))
+    payload.push("desktopStdoutActive",.Bool(false))
+    let notice = payload.finish()
+    let frame = "{\"type\":\"openchamber:notification\",\"properties\":${notice.encode()}}"
+    let enabled = (doc.get("nativeNotificationsEnabled") ?? .Null) != .Bool(false)
+    // Admission, rate accounting and dispatch to open windows share one lock.
+    // Push has its own worker.
+    let push = false
+    let answer = pages.with_mutex { mut p =>
+        let now = std.sys.Clock.now()
+        let .Some(active) = p.calls.lookup(meta.conn_id.slot) else { return problem(401,"Unauthorized") }
+        if p.admission.closed || active.id != meta.request_id || (active.until != 0 && active.until <= now) {
+            return problem(401,"Unauthorized")
+        }
+        if notice_slot(mut p,now) > 0 { return call_error(call,429,"too many notifications") }
+        push = true
+        if !enabled { return json(200,r#"{"delivered":false,"reason":"notifications-disabled"}"#) }
+        notice_broadcast(mut p,frame,now)
+        json(200,r#"{"delivered":true}"#)
+    }
+    if push { push_notice(queue,PushNotice { title: field_text(notice,"title"), body: field_text(notice,"body") }) }
+    move answer
+}

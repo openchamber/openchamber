@@ -1,0 +1,50 @@
+namespace ocreplay
+
+pub struct Frame {
+    pub event_id: str,
+    pub serialized_frame: str,
+    pub sequence: u64,
+    pub owner: Option<str> = .None,
+    pub directory: str = "",
+}
+
+pub struct Ring {
+    priv frames: std.VecDeque<Frame>,
+    priv limit: u64,
+    priv byte_limit: u64,
+    priv bytes: u64,
+}
+
+pub fn Ring.new(limit: u64, byte_limit: u64) -> Ring {
+    Ring { frames: std.VecDeque.new<Frame>(), limit, byte_limit, bytes: 0 }
+}
+
+pub fn Ring.len(r: Ring) -> u64 { r.frames.len() }
+
+pub fn Ring.bytes(r: Ring) -> u64 { r.bytes }
+
+/// Borrow by FIFO position. Position zero is the oldest retained frame.
+pub fn Ring.get(r: Ring, index: u64) -> Option<view Frame> {
+    r.frames.get(index)
+}
+
+/// Notify in FIFO order, including the incoming frame if it cannot fit alone.
+pub fn Ring.push(mut r: Ring, move frame: Frame, evicted: Frame -> ()) {
+    let size = frame.serialized_frame.len()
+    while r.frames.len() >= r.limit || size > r.byte_limit - r.bytes {
+        let .Some(old) = r.frames.pop_front() else {
+            evicted(frame)
+            return
+        }
+        r.bytes -= old.serialized_frame.len()
+        evicted(old)
+    }
+    r.frames.push_back(move frame)
+    r.bytes += size
+}
+
+/// Epoch reset: discarded frames do not signal replay gaps.
+pub fn Ring.clear(mut r: Ring) {
+    r.frames.clear()
+    r.bytes = 0
+}

@@ -1,0 +1,208 @@
+namespace core.dispatch
+
+// The supervisor's stream on fd 7. One request is outstanding at a time.
+priv struct Stream {
+    fd: i32
+    cursor: u32
+    input: Vec<u8>
+    reply: Vec<u8>
+    writing: bool
+    open: bool
+}
+
+@derive(Copy)
+pub struct Sink {
+    // Resolves on a clean end and rejects on any failure.
+    done: u64
+    // For sink_abort. Valid for the life of the process.
+    handle: u64
+}
+
+priv enum Step { Wait(i32), Frame(str), Sent, End, Broken }
+
+priv fn read_step(mut s: Stream) -> Step needs { core.wire.Stream } {
+    let cursor: Vec<u32> = [s.cursor]
+    let wait = core.wire.answer_read(s.fd, mut cursor.items.slice_mut(0, 1), mut s.input.items.slice_mut(0, FRAME_BYTES))
+    s.cursor = cursor[0]
+    if wait > 0 { return .Wait(wait) }
+    if wait == -2 { return .End }
+    let used = s.cursor.to_u64()
+    let text: Option<str> = if wait == 0 { frame(s.input.view_of()[0..used]) } else { .None }
+    // Requests can carry secrets. Clear them whether or not they parse.
+    wipe(mut s.input.items.slice_mut(0, used))
+    s.cursor = 0
+    let .Some(line) = text else { return .Broken }
+    .Frame(line)
+}
+
+priv fn wipe(mut bytes: [u8]) { std.mem.volatile_zero(mut bytes) }
+
+priv fn frame(bytes: [u8]) -> Option<str> {
+    let from = scan_frame(bytes, 0)
+    if from <= 0 { return .None }
+    let text = std.text.from_utf8_slice(bytes[from.to_u64() - 1..bytes.len() - 1]) ?? return .None
+    .Some(text)
+}
+
+priv fn write_step(mut s: Stream) -> Step needs { core.wire.Stream } {
+    let cursor: Vec<u32> = [s.cursor]
+    let wait = core.wire.answer_write(s.fd, mut cursor.items.slice_mut(0, 1), s.reply)
+    s.cursor = cursor[0]
+    if wait > 0 { return .Wait(wait) }
+    if wait < 0 { return .Broken }
+    s.cursor = 0
+    s.writing = false
+    .Sent
+}
+
+// The box is never empty while JS can run.
+priv fn advance(handle: u64) -> Step needs { core.wire.Stream } {
+    let s = std.hot.box_take<Stream>(handle)
+    let step = if s.writing { write_step(mut s) } else { read_step(mut s) }
+    std.hot.box_put(handle, move s)
+    step
+}
+
+/// False when the reply cannot be framed.
+priv fn queue(handle: u64, reply: str) -> bool {
+    if reply.is_empty() || reply.len() + 1 > FRAME_BYTES { return false }
+    let s = std.hot.box_take<Stream>(handle)
+    s.reply = std.bytes.of_str(reply)
+    s.reply.push(10)
+    s.writing = true
+    std.hot.box_put(handle, move s)
+    true
+}
+
+/// Unblocks the stream so it ends on its next turn. Harmless after it closed.
+pub fn sink_abort(handle: u64) needs { core.wire.Stream } {
+    let s = std.hot.box_take<Stream>(handle)
+    if s.open { core.wire.answer_abort(s.fd) }
+    std.hot.box_put(handle, move s)
+}
+
+priv fn shut(handle: u64) needs { core.wire.Stream } {
+    let s = std.hot.box_take<Stream>(handle)
+    if s.open { core.wire.answer_close(s.fd) }
+    s.open = false
+    s.input = []
+    s.reply = []
+    std.hot.box_put(handle, move s)
+}
+
+priv fn json(env: u64, method: str, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_method(env, core.napi.js_global(env, "JSON")?, method, [value])?
+}
+
+/// JSON.stringify(event.result), the tool text of an answered call.
+pub fn result_text(env: u64, event: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_str(env, json(env, "stringify", core.napi.js_get(env, event, "result")?)?)?
+}
+
+// JSON.parse decides duplicate keys and own properties. Only strings pass as
+// text. A string that is not Unicode breaks the stream instead of matching.
+priv fn read_event(env: u64, event: u64) -> Event needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let fields = core.napi.js_list(env, [
+        core.napi.js_get(env, event, "kind")?, core.napi.js_get(env, event, "instance")?,
+        core.napi.js_get(env, event, "generation")?, core.napi.js_get(env, event, "executionID")?,
+        core.napi.js_get(env, event, "session")?, core.napi.js_get(env, event, "call")?])?
+    let row = std.json.Value.parse(core.napi.js_str(env, json(env, "stringify", fields)?)?) ?? .Null
+    let .List(items) = row else {
+        core.napi.js_raise(env, "Error", "Invalid managed transition")?
+        fail core.napi.Thrown {}
+    }
+    let object = core.napi.js_global(env, "Object")?
+    let keys = core.napi.js_method(env, object, "keys", [event])?
+    let own = core.napi.js_method(env, object, "hasOwn", [event, core.napi.js_text(env, "result")?])?
+    Event {
+        kind: items[0].as_str() ?? "", instance: items[1].as_str() ?? "", generation: items[2].as_str() ?? "",
+        execution: items[3].as_str() ?? "", session: items[4].as_str() ?? "", call: items[5].as_str() ?? "",
+        count: core.napi.js_len(env, keys)?.to_u64(), result: core.napi.js_is_true(env, own)?,
+    }
+}
+
+priv fn later(env: u64, hold: u64, timer: str, wait: i32) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = core.napi.js_call(env, core.napi.js_undefined(env), core.napi.js_global(env, timer)?,
+        [core.napi.js_get(env, hold, "again")?, core.napi.js_number(env, wait.to_f64())?])?
+}
+
+priv fn number(env: u64, hold: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_u64(env, core.napi.js_get(env, hold, key)?)? ?? 0
+}
+
+// Close the descriptor before the owner, so its abort cannot reach a reused one.
+priv fn finish(env: u64, hold: u64, clean: bool) needs { core.napi.Napi, core.wire.Stream } fails { core.napi.Thrown } {
+    let handle = number(env, hold, "handle")?
+    shut(handle)
+    core.execute.sink_close(env, number(env, hold, "owner")?)?
+    let nothing = core.napi.js_undefined(env)
+    if clean {
+        let _ = core.napi.js_call(env, nothing, core.napi.js_get(env, hold, "resolve")?, [nothing])?
+        return
+    }
+    let error = core.execute.tool_error(env, "Execution unavailable")?
+    let _ = core.napi.js_call(env, nothing, core.napi.js_get(env, hold, "reject")?, [error])?
+}
+
+pub fn respond_text(env: u64, owner: u64, text: str) -> str needs { core.napi.Napi, core.wire.Channel } fails { core.napi.Thrown } {
+    let event = json(env, "parse", core.napi.js_text(env, text)?)?
+    let fields = read_event(env, event)?
+    core.execute.sink_accept(env, owner, fields, event)?
+}
+
+priv fn drive(env: u64, hold: u64) needs { core.napi.Napi, core.wire.Channel, core.wire.Stream } fails { core.napi.Thrown } {
+    let handle = number(env, hold, "handle")?
+    loop {
+        match advance(handle) {
+            .Wait(ms) => return later(env, hold, "setTimeout", ms)?,
+            // Let the answered tool settle first, so its End is queued before
+            // the next request is read.
+            .Sent => return later(env, hold, "setImmediate", 0)?,
+            .End => return finish(env, hold, true)?,
+            .Broken => return finish(env, hold, false)?,
+            .Frame(text) => {
+                let answered = try { queue(handle, respond_text(env, number(env, hold, "owner")?, text)?) } catch {
+                    core.napi.Thrown {} => {
+                        let _ = core.napi.js_catch(env)
+                        false
+                    }
+                }
+                if !answered { return finish(env, hold, false)? }
+            },
+        }
+    }
+}
+
+pub extern service Callbacks {
+    @c_symbol("oc_cb_sink_turn")
+    fn turn() -> std.ffi.CFn<fn(u64, u64) -> u64>
+}
+
+@c_fn("oc_cb_sink_turn")
+pub fn sink_turn(env: u64, info: u64) -> u64 {
+    provide { core.napi.Napi, core.wire.Channel, core.wire.Stream } {
+        try {
+            let none: [u64; 1] = [0]
+            drive(env, core.napi.js_enter(env, info, mut none)?)?
+            core.napi.js_undefined(env)
+        } catch { core.napi.Thrown {} => 0 }
+    }
+}
+
+/// Serves the inherited stream until it ends. `owner` comes back in
+/// core.execute.sink_accept and sink_close. Throws when fd is not that stream.
+pub fn answer_sink(env: u64, fd: i32, owner: u64) -> Sink
+    needs { core.napi.Napi, core.wire.Channel, core.wire.Stream, Callbacks } fails { core.napi.Thrown } {
+    if core.wire.answer_open(fd) != 1 {
+        core.napi.js_throw(env, core.execute.tool_error(env, "Execution unavailable")?)?
+    }
+    let input = Vec.with_capacity<u8>(FRAME_BYTES)
+    for _ in 0..FRAME_BYTES { input.push(0) }
+    let handle = std.hot.box_new(Stream { fd, cursor: 0, input, reply: [], writing: false, open: true })
+    let hold = core.napi.js_method(env, core.napi.js_global(env, "Promise")?, "withResolvers", [])?
+    core.napi.js_set(env, hold, "handle", core.napi.js_bigint(env, handle)?)?
+    core.napi.js_set(env, hold, "owner", core.napi.js_bigint(env, owner)?)?
+    core.napi.js_set(env, hold, "again", core.napi.js_closure(env, Callbacks.turn(), hold, 0)?)?
+    drive(env, hold)?
+    Sink { done: core.napi.js_get(env, hold, "promise")?, handle }
+}

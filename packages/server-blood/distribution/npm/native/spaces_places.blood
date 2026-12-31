@@ -1,0 +1,86 @@
+namespace core
+
+priv fn place_id(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = core.napi.js_type(c.env, value)?
+    if kind == .Null || kind == .Undefined { return c.string("")? }
+    let id = c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [value])?
+    c.method(c.method(id, "trim", [])?, "toLowerCase", [])?
+}
+
+pub fn place_register(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    if core.napi.js_is_true(c.env, c.get(state, "sealed")?)? {
+        core.napi.js_raise(c.env, "Error", "Place registry is sealed; no further registrations allowed")?
+    }
+    let place = c.arg(0)
+    let key = place_id(c, spaces_optional(c, place, "id")?)?
+    let id = c.text(key)?
+    if id.is_empty() { core.napi.js_raise(c.env, "Error", "Place must define a non-empty id")? }
+    let methods = c.get(state, "methods")?
+    let proto = c.get(core.napi.js_global(c.env, "Function")?, "prototype")?
+    for i in 0..core.napi.js_len(c.env, methods)?.to_u64() {
+        let name = c.text(core.napi.js_at(c.env, methods, i.to_u32())?)?
+        if !core.napi.js_is_true(c.env, c.method(proto, "isPrototypeOf", [c.get(place, name)?])?)? {
+            core.napi.js_raise(c.env, "Error", "Place '$id' must implement $name()")?
+        }
+    }
+    let places = c.get(state, "places")?
+    if core.napi.js_is_true(c.env, c.method(places, "has", [key])?)? {
+        core.napi.js_raise(c.env, "Error", "Place '$id' is already registered")?
+    }
+    let _ = c.method(places, "set", [key, place])?
+    place
+}
+
+pub fn place_lookup(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let item = c.method(c.get(c.receiver(), "places")?, "get", [place_id(c, c.arg(0))?])?
+    if core.napi.js_type(c.env, item)? == .Undefined { c.null() } else { item }
+}
+
+pub fn place_list(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let values = c.method(c.get(c.receiver(), "places")?, "values", [])?
+    c.method(core.napi.js_global(c.env, "Array")?, "from", [values])?
+}
+
+pub fn place_seal(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.set(c.receiver(), "sealed", c.boolean(true))?
+    c.undefined()
+}
+
+pub fn place_registry(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.object()?
+    c.set(state, "methods", c.arg(0))?
+    c.set(state, "sealed", c.boolean(false))?
+    c.set(state, "places", core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?)?
+    let registry = c.object()?
+    let add = c.closure("spaces.placeRegister", state)?
+    c.set(registry, "register", add)?
+    c.set(registry, "get", c.closure("spaces.placeGet", state)?)?
+    c.set(registry, "list", c.closure("spaces.placeList", state)?)?
+    c.set(registry, "seal", c.closure("spaces.placeSeal", state)?)?
+    let initial = c.arg(1)
+    for i in 0..core.napi.js_len(c.env, initial)?.to_u64() {
+        let _ = c.call(add, c.undefined(), [core.napi.js_at(c.env, initial, i.to_u32())?])?
+    }
+    registry
+}
+
+pub fn place_title(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, c.arg(0))? != .Text { return c.string("")? }
+    let parts = c.method(c.arg(0), "split", [wf_pattern(c, r"[\r\n\u2028\u2029]")?, c.number(1.0)?])?
+    let controls = wf_pattern(c, r"[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]", "gu")?
+    let clean = c.method(core.napi.js_at(c.env, parts, 0)?, "replace", [controls, c.string("")?])?
+    wf_slice(c, c.method(clean, "trim", [])?, 0.0, 120.0)?
+}
+
+pub fn place_name_task(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let user = core.napi.js_truthy(c.env, c.arg(0))?
+    let result = c.object()?
+    let title = if user { c.arg(0) } else { c.arg(1) }
+    if !core.napi.js_truthy(c.env, title)? { core.napi.js_raise(c.env, "Error", "title is required")? }
+    c.set(result, "task", c.string("space")?)?
+    c.set(result, "title", title)?
+    c.set(result, "named", c.boolean(!user))?
+    if user { c.set(result, "reason", c.string("The user named this task; keep their name.")?)? }
+    result
+}

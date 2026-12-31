@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import * as vscode from 'vscode';
-import { readEnterprisePolicy } from '../../web/server/lib/enterprise-mode.js';
+import { readEnterprisePolicy } from '../../host-shared/lib/enterprise-mode.js';
 import { readMachineSetting } from './machine-settings';
 import { createOpenCodeManager } from './opencode';
 

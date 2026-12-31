@@ -1,0 +1,111 @@
+namespace core
+
+priv fn downstream_length(c: Call, value: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_f64(c.env, c.get(value, "length")?)?
+}
+
+priv fn downstream_num(c: Call, key: str) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_f64(c.env, c.get(c.arg(0), key)?)?
+}
+
+priv fn downstream_add(c: Call, size: f64, count: f64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.set(c.arg(0), "bytes", c.number(downstream_num(c, "bytes")? + size)?)?
+    c.set(c.arg(0), "count", c.number(downstream_num(c, "count")? + count)?)?
+}
+
+pub fn account_downstream_queue(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let queues = c.get(c.arg(0), "queues")?
+    let id = c.arg(1)
+    let queue = c.method(queues, "get", [id])?
+    if account_missing(c, c.arg(2))? {
+        if account_missing(c, queue)? { return c.undefined() }
+        let _ = c.method(queues, "delete", [id])?
+        for i in 0..core.napi.js_len(c.env, queue)?.to_u64() {
+            let entry = core.napi.js_at(c.env, queue, i.to_u32())?
+            downstream_add(c, -downstream_length(c, c.get(entry, "frame")?)?, -1.0)?
+        }
+        return queue
+    }
+    let size = downstream_length(c, c.get(c.arg(2), "frame")?)?
+    if downstream_num(c, "bytes")? + size > 4194304.0 || downstream_num(c, "count")? >= 4096.0 { return c.string("overflow")? }
+    if account_missing(c, queue)? {
+        queue = core.napi.js_list(c.env, [])?
+        let _ = c.method(queues, "set", [id, queue])?
+    }
+    let _ = c.method(queue, "push", [c.arg(2)])?
+    downstream_add(c, size, 1.0)?
+    c.string(if downstream_num(c, "bytes")? <= 65536.0 { "ahead" } else { "wait" })?
+}
+
+pub fn account_downstream_select(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let queues = c.get(state, "queues")?
+    let pending = c.get(state, "pending")?
+    let batch = core.napi.js_list(c.env, [])?
+    let total = 1.0
+    while downstream_length(c, batch)? < downstream_num(c, "batch")? {
+        let id = c.number(0.0)?
+        let queue = c.method(queues, "get", [id])?
+        let priority = !account_missing(c, queue)?
+        if !priority {
+            let iter = c.method(queues, "keys", [])?
+            id = c.get(c.method(iter, "next", [])?, "value")?
+            if account_missing(c, id)? { break }
+            queue = c.method(queues, "get", [id])?
+        }
+        let entry = core.napi.js_at(c.env, queue, 0)?
+        let size = downstream_length(c, c.get(entry, "frame")?)?
+        let end = downstream_num(c, "sent")? + size
+        if !priority && end - downstream_num(c, "ack")? > downstream_num(c, "window")? {
+            c.set(state, "limited", c.boolean(true))?
+            break
+        }
+        if !priority && core.napi.js_len(c.env, pending)? >= 4096 { break }
+        total = total + size + 4.0
+        if total > downstream_num(c, "max")? { break }
+        let _ = c.method(queue, "shift", [])?
+        let _ = c.method(queues, "delete", [id])?
+        if core.napi.js_len(c.env, queue)? > 0 { let _ = c.method(queues, "set", [id, queue])? }
+        downstream_add(c, -size, -1.0)?
+        if !priority {
+            c.set(state, "sent", c.number(end)?)?
+            let marker = c.object()?
+            c.set(marker, "end", c.number(end)?)?
+            c.set(marker, "at", c.number(scheduler_now(c)?)?)?
+            let _ = c.method(pending, "push", [marker])?
+        }
+        let _ = c.method(batch, "push", [entry])?
+    }
+    batch
+}
+
+pub fn account_downstream_ack(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let valid = c.method(core.napi.js_global(c.env, "Number")?, "isSafeInteger", [c.arg(1)])?
+    if !core.napi.js_truthy(c.env, valid)? { core.napi.js_raise(c.env, "Error", "invalid relay delivery acknowledgement")? }
+    let end = core.napi.js_f64(c.env, c.arg(1))?
+    if end <= downstream_num(c, "ack")? || end > downstream_num(c, "sent")? {
+        core.napi.js_raise(c.env, "Error", "invalid relay delivery acknowledgement")?
+    }
+    let pending = c.get(state, "pending")?
+    for i in 0..core.napi.js_len(c.env, pending)?.to_u64() {
+        let marker = core.napi.js_at(c.env, pending, i.to_u32())?
+        if !core.napi.js_same(c.env, c.get(marker, "end")?, c.arg(1))? { continue }
+        let rtt = std.num.max(1.0, scheduler_now(c)? - core.napi.js_f64(c.env, c.get(marker, "at")?)?)
+        let _ = c.method(pending, "splice", [c.number(0.0)?, c.number(i.to_f64() + 1.0)?])?
+        let best = std.num.min(downstream_num(c, "best")?, rtt)
+        c.set(state, "best", c.number(best)?)?
+        c.set(state, "ack", c.arg(1))?
+        if end >= downstream_num(c, "boundary")? {
+            let window = downstream_num(c, "window")?
+            if rtt > best + 100.0 { window = std.num.max(65536.0, window / 2.0) }
+            else if core.napi.js_truthy(c.env, c.get(state, "limited")?)? { window = std.num.min(1048576.0, window * 2.0) }
+            c.set(state, "window", c.number(window)?)?
+            c.set(state, "boundary", c.number(end + window)?)?
+            c.set(state, "limited", c.boolean(false))?
+        }
+        return c.undefined()
+    }
+    core.napi.js_raise(c.env, "Error", "relay acknowledgement is not a frame boundary")?
+    c.undefined()
+}

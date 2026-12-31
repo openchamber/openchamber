@@ -1,0 +1,105 @@
+namespace ocsearch
+
+@derive(Copy)
+pub enum Error { Open, Database, InvalidRow, InvalidCursor, InvalidParameters, TooManyExcluded, Conflict }
+
+pub shareable extern service Native {
+    fn valid(ptr: std.ffi.MutPtr<u8>) -> i32 = "ocsearch_valid"
+    fn open(path: std.ffi.CStr, create: i32) -> std.ffi.MutPtr<u8> = "ocsearch_open"
+    fn close(db: std.ffi.MutPtr<u8>) -> i32 = "sqlite3_close_v2"
+    fn changes(db: std.ffi.MutPtr<u8>) -> i32 = "sqlite3_changes"
+    fn exec(db: std.ffi.MutPtr<u8>, sql: std.ffi.CStr) -> i32 = "ocsearch_exec"
+    fn prepare(db: std.ffi.MutPtr<u8>, sql: std.ffi.CStr) -> std.ffi.MutPtr<u8> = "ocsearch_prepare"
+    fn finish(stmt: std.ffi.MutPtr<u8>) -> i32 = "sqlite3_finalize"
+    fn bind(stmt: std.ffi.MutPtr<u8>, index: i32, text: [u8]) -> i32 = "ocsearch_bind"
+    fn step(stmt: std.ffi.MutPtr<u8>) -> i32 = "sqlite3_step"
+    fn kind(stmt: std.ffi.MutPtr<u8>, col: i32) -> i32 = "sqlite3_column_type"
+    fn integer(stmt: std.ffi.MutPtr<u8>, col: i32) -> i64 = "sqlite3_column_int64"
+    fn size(stmt: std.ffi.MutPtr<u8>, col: i32) -> i32 = "sqlite3_column_bytes"
+    fn copy_text(stmt: std.ffi.MutPtr<u8>, col: i32, mut out: [u8]) -> i32 = "ocsearch_copy"
+}
+
+@derive(Copy)
+pub struct Db { priv handle: std.ffi.MutPtr<u8> }
+@derive(Copy)
+pub struct Rows { priv handle: std.ffi.MutPtr<u8> }
+
+priv fn cstr(text: str) -> std.ffi.CStr needs { std.mem.Arena } fails { Error } {
+    std.ffi.CStr.from_str(text) catch { std.Malformed { .. } => { fail .InvalidParameters } }
+}
+
+priv fn connect(path: str, create: i32) -> Db needs { Native } fails { Error } {
+    provide { std.mem.Arena } {
+        let handle = Native.open(cstr(path)?, create)
+        if Native.valid(handle) == 0 { fail .Open }
+        Db { handle }
+    }
+}
+
+pub fn Db.close(db: Db) needs { Native } {
+    let _ = Native.close(db.handle)
+}
+
+pub fn Db.exec(db: Db, sql: str) needs { Native } fails { Error } {
+    provide { std.mem.Arena } {
+        if Native.exec(db.handle, cstr(sql)?) != 0 { fail .Database }
+    }
+}
+
+pub fn Rows.close(rows: Rows) needs { Native } {
+    let _ = Native.finish(rows.handle)
+}
+
+pub fn Db.query(db: Db, sql: str, params: Vec<str>) -> Rows needs { Native } fails { Error } {
+    provide { std.mem.Arena } {
+        let handle = Native.prepare(db.handle, cstr(sql)?)
+        if Native.valid(handle) == 0 { fail .Database }
+        let rows = Rows { handle }
+        errdefer rows.close()
+        for i in 0..params.len() {
+            if Native.bind(handle, (i + 1).to_i32(), params[i]) != 0 { fail .Database }
+        }
+        rows
+    }
+}
+
+pub fn Rows.next(rows: Rows) -> bool needs { Native } fails { Error } {
+    match Native.step(rows.handle) {
+        100 => true,
+        101 => false,
+        _ => { fail .Database },
+    }
+}
+
+pub fn Rows.optional(rows: Rows, col: i32) -> Option<str> needs { Native } fails { Error } {
+    let kind = Native.kind(rows.handle, col)
+    if kind == 5 { return .None }
+    if kind != 3 { fail .InvalidRow }
+    let size = Native.size(rows.handle, col).to_u64()
+    let bytes = std.bytes.Bytes.zeroed(size)
+    if Native.copy_text(rows.handle, col, mut bytes.slice_mut(0, size)) != 1 { fail .InvalidRow }
+    .Some(bytes.to_str() catch { std.Malformed { .. } => { fail .InvalidRow } })
+}
+
+pub fn Rows.text(rows: Rows, col: i32) -> str needs { Native } fails { Error } {
+    let .Some(value) = rows.optional(col)? else { fail .InvalidRow }
+    value
+}
+
+pub fn Rows.number(rows: Rows, col: i32) -> i64 needs { Native } fails { Error } {
+    if Native.kind(rows.handle, col) != 1 { fail .InvalidRow }
+    Native.integer(rows.handle, col)
+}
+
+pub fn Db.scalar(db: Db, sql: str) -> i64 needs { Native } fails { Error } {
+    let rows = db.query(sql, [])?
+    defer rows.close()
+    if !rows.next()? { fail .Database }
+    rows.number(0)?
+}
+
+pub fn Db.run(db: Db, sql: str, params: Vec<str>) needs { Native } fails { Error } {
+    let rows = db.query(sql, params)?
+    defer rows.close()
+    if rows.next()? { fail .Database }
+}

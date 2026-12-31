@@ -1,0 +1,172 @@
+namespace server
+
+// After a round, installs the skill commits it had to leave deferred. The round and the swap hold the
+// writer, the download does not. Nothing here answers a request or takes an address from one: the source and
+// the commit come only from the verified account data, and no saved Git account is ever used.
+
+// The reason sync_config_installed.go gives for a commit that is only missing here.
+priv const SKILL_DEFERRED: str = "Could not install the synced skill commit"
+priv const SKILL_SECONDS: u64 = 90
+
+// state is the local item and the account revision the round saw, as it saved them.
+@derive(Eq)
+priv struct SkillWant { key: str, repo: str, source: str, dir: str, commit: str, replaces: bool, state: str }
+
+// What the account asks for now, under the live lease, the policy and the switch of the space. Local edits,
+// a name in use and an unreadable record have other reasons and never appear here.
+priv fn sync_skill_wants(config: Access) -> Vec<SkillWant> needs { SyncIO, std.os.Libc, std.sys.Fs, occapabilities.Idna } {
+    let wants: Vec<SkillWant> = []
+    if !valid_profile(config) || native_account_blocked(config) { return wants }
+    let pin = config.profile
+    let handle = SyncIO.begin(pin.path,pin.dev,pin.inode,0,"skills",config.root,knowledge_sync_pin(config))
+    if handle == 0 { return wants }
+    defer { let _ = SyncIO.close(handle) }
+    if !sync_catalogs(config,handle) { return wants }
+    let doc = std.json.Value.parse_bytes(sync_read(handle,-1) ?? return wants) ?? return wants
+    let view = sync_view(doc,pin.path,false) ?? return wants
+    if view.identity.is_none() || !view.allowed || !sync_enabled(view,"skills") ||
+        sync_space(doc,"retired","skills").as_bool() == .Some(true) { return wants }
+    let held = sync_space(doc,"held","skills")
+    for key in sync_keys(held) {
+        if field_text(held,key) != SKILL_DEFERRED { continue }
+        let local = sync_get(sync_space(doc,"local","skills"),key)
+        let token = field_text(sync_space(doc,"digests","skills"),key)
+        let state = "${sync_fingerprint(local)} $token"
+        // The round decided for the account at exactly this state. Otherwise the next one decides again.
+        if token.is_empty() || field_text(sync_space(doc,"waiting","skills"),key) != state { continue }
+        let body = std.enc.base64_decode_vec(field_text(sync_get(sync_space(doc,"remote","skills"),key),"body"),.Standard) ?? continue
+        let item = std.json.Value.parse_bytes(body) ?? continue
+        let repo = field_text(item,"ref")
+        let branch = field_text(item,"sourceRef")
+        wants.push(SkillWant { key: key.clone(), repo: repo.clone(), source: if branch.is_empty() { repo.clone() } else { "$repo#$branch" },
+            dir: field_text(item,"skillDir"), commit: field_text(item,"commit"), replaces: !local.is_null(), state })
+    }
+    if SyncIO.current(handle) != 1 { return [] }
+    wants
+}
+
+// Only a public address. The reader accepts loopback with a port for its own checks, and the account must not reach it.
+priv fn sync_skill_repository(source: str) -> Option<ocskills.Repository> {
+    let parsed: Option<ocskills.Repository> = try ocskills.repository(source)
+    let repo = parsed?
+    let host = std.text.ascii_lower_str(repo.host)
+    if host.contains("@") || host == "127.0.0.1" || host.starts_with("127.0.0.1:") { return .None }
+    .Some(repo.clone())
+}
+
+priv fn sync_skill_plans(group: Vec<SkillWant>) -> Vec<ocskills.Plan> {
+    let rows: buf<std.json.Value> = std.buf.new()
+    for want in group {
+        let row = std.json.object()
+        row.push("skillDir",.Str(want.dir.clone()))
+        rows.push(row.finish())
+    }
+    ocskills.plans(.List { items: rows }) ?? []
+}
+
+priv fn sync_skill_refusals(d: SkillDownload, plans: Vec<ocskills.Plan>) -> ocskills.Refusals {
+    let dirs: Vec<str> = []
+    for plan in plans { dirs.push(plan.dir.clone()) }
+    ocskills.Refusals.new(d.entries,dirs)
+}
+
+// One repository at one commit, with the files of these skills. Always call skill_close on it.
+priv fn sync_skill_fetch(config: Access, group: Vec<SkillWant>, proxy: str, seconds: u64) -> Option<SkillDownload>
+    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let repo = sync_skill_repository(group[0].repo)?
+    let commit = group[0].commit.clone()
+    // This reader knows SHA-1 repositories only.
+    if commit.len() != 40 { return .None }
+    // The refusal is for a person who chose an address. Here the row stays deferred with its own reason.
+    let got: Option<SkillDownload> = try skill_download(config,repo,SkillAccount { proxy: proxy.clone() },"sync",seconds,INSTALL_FILES,commit)
+    let d = got?
+    let bytes = std.bytes.Bytes.zeroed(40)
+    let plans = sync_skill_plans(group)
+    if d.handle == 0 || FetchNative.skill_commit(d.handle,mut bytes.slice_mut(0,40)) != 0 || (bytes.to_str() ?? "") != commit ||
+        (try skill_need(config,d,skill_files(d,plans,sync_skill_refusals(d,plans)))).is_err() {
+        skill_close(d)
+        return .None
+    }
+    .Some(d)
+}
+
+priv fn sync_skill_place(config: Access, d: SkillDownload, want: SkillWant) -> bool
+    needs { SyncIO, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    let root = config.options.global_dirs[0]
+    let rows = ocskills.installed_sources(skill_stored(config,"skills-installed-sources.json")) ?? return false
+    // A replacement stays in its folder, which can be the older "skill", and keeps its catalog.
+    let leaf = "skills"
+    let catalog = "direct"
+    let exists = false
+    for row in rows {
+        let id = field_text(row,"installationId")
+        if id.is_empty() || field_text(row,"skillName").trim() != want.key || field_text(row,"scope") == "project" { continue }
+        for name in ["skills", "skill"] {
+            if skill_marker("$root/$name/${want.key}") == .Some(id.clone()) {
+                leaf = name.clone()
+                catalog = field_text(row,"sourceId").trim()
+                exists = true
+            }
+        }
+    }
+    if exists != want.replaces { return false }
+    let plans = sync_skill_plans([want.clone()])
+    if plans.len() != 1 || plans[0].name != want.key || plans[0].skipped(sync_skill_refusals(d,plans)).is_some() { return false }
+    let folder = skill_parent(config,root,leaf,false,true) ?? return false
+    let parent = std.os.DirFd.open_dir_nofollow(folder) ?? return false
+    defer parent.close_quiet()
+    let choice = SkillChoice { scope: "user", target: "opencode", dir: "", source: .Str(want.source.clone()), source_id: catalog,
+        policy: if exists { "overwriteAll" } else { "skipAll" }, decisions: .Null }
+    // Reads the account and the installed folder again, with its marker and digest.
+    let placed = skill_put(d,plans[0],choice,want.commit,parent,folder,exists,config) { => sync_skill_wants(config).contains(want) }
+    placed is .Ok(_)
+}
+
+// Whether anything was installed, so that another round has something to confirm.
+priv fn managed_skill_installs(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
+    writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>) -> bool
+    needs { SyncIO, FetchNative, LaunchImage, ochandoff.Channel, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let wants = writer.with_mutex { mut host =>
+        let none: Vec<SkillWant> = []
+        // One at a time, so that slow hosts never take more than one worker from the clients.
+        if host.installing || !owned_live(gate) || LaunchImage.check(0) != 1 { return none }
+        let found = sync_skill_wants(config)
+        host.installing = !found.is_empty()
+        found
+    }
+    if wants.is_empty() { return false }
+    defer writer.with_mutex { mut host => host.installing = false }
+    let env = config.policy ?? return false
+    let reader = ocsettings.Reader.new(config.profile.path)
+    let proxy = skill_proxy(config,env,mut reader)
+    let until = std.sys.Clock.now() + SKILL_SECONDS * 1000000000
+    let seen: Vec<str> = []
+    let placed = false
+    for first in wants {
+        let place = "${first.repo} ${first.commit}"
+        if seen.contains(place) { continue }
+        seen.push(place.clone())
+        let group: Vec<SkillWant> = []
+        for want in wants { if "${want.repo} ${want.commit}" == place { group.push(want.clone()) } }
+        let now = std.sys.Clock.now()
+        if now + 1000000000 > until || !owned_live(gate) || native_account_blocked(config) { break }
+        let .Some(download) = sync_skill_fetch(config,group,proxy,(until - now) / 1000000000) else { continue }
+        defer skill_close(download)
+        let some = writer.with_mutex { mut _host =>
+            let any = false
+            for want in group {
+                if owned_live(gate) && LaunchImage.check(0) == 1 && sync_skill_place(config,download,want) { any = true }
+            }
+            any
+        }
+        placed = placed || some
+    }
+    placed
+}
+
+// The reply of a round, or of the one after the installs.
+priv fn sync_skill_round(req: http.Request, reply: http.Response) -> bool {
+    if reply.status != 200 || sync_operation(req) != 377 { return false }
+    let name = field_text(std.json.Value.parse_bytes(req.body_bytes()) ?? .Null,"namespace")
+    name.is_empty() || name == "skills"
+}

@@ -1,0 +1,71 @@
+namespace server
+
+// Switches of the OpenCode this server starts: the list, a copy of its last whole read, and the configuration OpenCode watches.
+priv const SWITCH_LIST: str = "plugin-switches.json"
+priv const SWITCH_SAVED: str = "plugin-switches.json.last-good"
+priv const SWITCH_CONFIG: str = "opencode.managed.json"
+
+priv fn switch_list(config: Access, name: str = SWITCH_LIST) -> Option<ocplugins.Stored> needs { std.sys.Fs, std.os.Libc } {
+    let .Some(file) = agent_file("${config.profile.path}/$name") else { return .None }
+    ocplugins.stored(file.raw)
+}
+
+// The two files the server derives from the list. One that cannot be read as private is replaced.
+priv fn switch_save(config: Access, name: str, text: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    if !valid_profile(config) || !writer_dir(config, dir) { return false }
+    if result_raw(dir, name).is_none() { dir.unlink_at(name, 0) ?? return false }
+    let previous = result_raw(dir, name) ?? return false
+    checkpoint(dir, config, name, previous, text)
+}
+
+// A damaged list keeps what the last whole read said. Without that copy nothing is off, and OpenCode still starts.
+priv fn switch_denials(config: Access) -> (Vec<str>, str) needs { std.sys.Fs, std.os.Libc } {
+    let path = "${config.profile.path}/$SWITCH_LIST"
+    if switch_list(config) is .Some(list) {
+        let copy = ocplugins.stored_text(ocplugins.Stored { disabled: list.disabled.clone() }) ?? ""
+        if copy.is_empty() || !switch_save(config, SWITCH_SAVED, copy) { return (list.disabled.clone(), "Plugin switches have no spare copy: $path.last-good") }
+        return (list.disabled.clone(), "")
+    }
+    if !(std.sys.Fs.exists("$path.last-good") ?? false) { return ([], "Plugin switches unreadable, nothing earlier to keep: $path") }
+    let .Some(list) = switch_list(config, SWITCH_SAVED) else { return ([], "Plugin switches unreadable, nothing earlier to keep: $path") }
+    (list.disabled.clone(), "Plugin switches unreadable, keeping the last ${list.disabled.len()} switched off: $path")
+}
+
+// Before OpenCode starts. Returns the file it is told to read.
+priv fn switch_install(config: Access) -> Option<str> needs { std.sys.Fs, std.os.Libc, std.sys.Stdio } {
+    let (disabled, warning) = switch_denials(config)
+    if !warning.is_empty() { std.sys.Stdio.eprintln(warning) }
+    let text = ocplugins.denial_config(disabled, "${config.profile.path}/speech-models") ?? return .None
+    if !switch_save(config, SWITCH_CONFIG, text) { return .None }
+    .Some("${config.profile.path}/$SWITCH_CONFIG")
+}
+
+// After a change. Two requests may write at once, so the file must match the list as it is afterwards.
+priv fn switch_refresh(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let path = "${config.profile.path}/$SWITCH_LIST"
+    for _ in 0..8 {
+        let before = agent_file(path)
+        let (disabled, _) = switch_denials(config)
+        let text = ocplugins.denial_config(disabled, "${config.profile.path}/speech-models") ?? return false
+        if switch_save(config, SWITCH_CONFIG, text) && agent_file(path) == before { return true }
+    }
+    false
+}
+
+// Whether the list changed. None when it is damaged, read-only or cannot be written.
+priv fn switch_set(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, resource: str, enabled: bool)
+    -> Option<bool> needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    for _ in 0..8 {
+        let before = agent_file("${config.profile.path}/$SWITCH_LIST") ?? return .None
+        let list = ocplugins.stored(before.raw) ?? return .None
+        let .Some(next) = ocplugins.stored_switched(list, resource, enabled) else { return .Some(false) }
+        if before.raw.is_some() && (before.mode & 0o200) == 0 { return .None }
+        let text = ocplugins.stored_text(next) ?? return .None
+        if agent_publish(config, meta, pages, AgentEdit { before: before.clone(), after: .Some(text) }, .None) { return .Some(true) }
+        // Another request won. Anything else is a real failure.
+        if agent_file(before.path) == .Some(before.clone()) { return .None }
+    }
+    .None
+}

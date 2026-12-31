@@ -1,0 +1,151 @@
+namespace ocdrafts
+
+priv fn exercise(dir: str) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let a = Store.new(dir, .Project { directory: "/one", project_id: .Some("p") })
+    let b = Store.new(dir, .Project { directory: "/one", project_id: .Some("q") })
+    let input = r#"{"directory":"/one","projectId":"p","text":"first","attachments":[{"id":"f","mimeType":"","filename":"x","size":99,"dataUrl":"data:;base64,YWJj"}]}"#
+    assert(a.list()?.is_empty())
+    let saved = a.save("d", input, 10)?
+    assert(saved.id == "d")
+    let blob = a.attachment("d", "f")?
+    assert(blob.bytes == std.bytes.of_str("abc") && blob.mime == "application/octet-stream")
+    assert(b.list()?.is_empty())
+    assert((try b.attachment("d", "f")) is .Err(.OutsideScope))
+    assert((try b.discard("d")) is .Err(.OutsideScope))
+    let other = r#"{"directory":"/one","projectId":"q","text":"other"}"#
+    assert((try b.save("d", other, 11)) is .Err(.OutsideScope))
+    let _ = b.save("other", other, 11)?
+    let _ = a.save("second", input.replace("YWJj", "eA=="), 12)?
+    assert(a.attachment("second", "f")?.bytes == std.bytes.of_str("x"))
+    assert(a.attachment("d", "f")?.bytes == std.bytes.of_str("abc"))
+    let edit = r#"{"directory":"/one","projectId":"p","text":"next","attachments":[{"id":"f","mimeType":"fake","filename":"","size":0}]}"#
+    let reopened = Store.new(dir, .Profile)
+    let updated = reopened.save("d", edit, 20)?
+    assert(field(updated.public_value(.None), "createdAt").as_f64() == .Some(10.0))
+    assert(reopened.list()?.len() == 3)
+    assert(a.discard("d")? && !a.discard("d")?)
+    assert(!std.sys.Fs.exists("$dir/session-drafts/d/f")?)
+    assert((try reopened.attachment("d", "f")) is .Err(.Missing))
+    assert(a.list()?.len() == 1 && b.list()?.len() == 1)
+}
+
+priv fn invalid(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let s = Store.new(dir, .Profile)
+    let input = r#"{"directory":"d","text":"ok","attachments":[{"id":"ok","mimeType":"","filename":"","size":0,"dataUrl":"data:;base64,YQ=="},{"id":"bad","mimeType":"","filename":"bad","size":0,"dataUrl":"data:,no"}]}"#
+    for id in ["", ".", "..", ".x", "a/b", "a\\b", "_a", "-a"] {
+        assert((try s.save(id, input, 0)) is .Err(.Invalid))
+    }
+    assert((try s.save("d", input, 0)) is .Err(.InvalidData("bad")))
+    assert(!std.sys.Fs.exists("$dir/session-drafts/d/ok")?)
+    assert((try parse(r#"{"text":"\ud800"}"#)).is_err())
+    assert((try parse(r#"{"text":"\udfff"}"#)).is_err())
+    assert((try parse(r#"{"text":"\\ud800\ud83d\ude00"}"#)).is_ok())
+    let file = "$dir/session-drafts.json"
+    for bad in ["{", "null", r#"{"version":1,"drafts":[{}]}"#, r#"{"version":2,"drafts":[]}"#] {
+        std.sys.write_text(file, bad)?
+        assert((try s.list()) is .Err(.Corrupt))
+        assert((try s.discard("d")) is .Err(.Corrupt))
+        assert((try s.save("d", input, 0)) is .Err(.Corrupt))
+        assert(std.sys.Fs.read(file)? == std.bytes.of_str(bad))
+    }
+}
+
+priv fn imported(dir: str) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let s = Store.new(dir, .Profile)
+    let raw = r#"{"version":1,"drafts":[{"id":"d","directory":"d","projectId":null,"targetFolderId":"old","text":"ok","mentions":[],"createdAt":0,"updatedAt":1,"attachments":[{"kind":"data","pending":true,"id":"x","filename":"","mimeType":"","size":26214401,"stamp":"private"}],"detachedAttachments":[{"kind":"data","id":"y","filename":"","mimeType":"","size":10}],"attachmentNotes":[{"id":"z","reason":"machine-bound","size":1}]}]}"#
+    std.sys.write_text("$dir/session-drafts.json", raw)?
+    let drafts = s.list()?
+    let view = drafts[0].public_value(.Some("new"))
+    assert(text(view, "targetFolderId") == "new")
+    assert(!std.json.encode(view).contains("private") && view.get_view("detachedAttachments").is_none())
+    assert((try s.attachment("d", "x")) is .Err(.Pending))
+    assert((try s.attachment("d", "y")) is .Err(.Missing))
+    let body = r#"{"directory":"d","text":"edit","attachments":[{"id":"x","filename":"","mimeType":"","size":0}]}"#
+    let changed = s.save("d", body, 10)?
+    assert(field(changed.public_value(.None), "attachmentNotes").len() == 1)
+    let large = body.replace("[", r#"[{"id":"n","filename":"","mimeType":"","size":0,"dataUrl":"data:;base64,YQ=="},"#)
+    assert((try s.save("d", large, 11)) is .Err(.TooLarge))
+    assert(!std.sys.Fs.exists("$dir/session-drafts/d/n")?)
+}
+
+priv fn limits(dir: str) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let s = Store.new(dir, .Profile)
+    let rows: Vec<str> = []
+    for i in 0..200 {
+        rows.push(r#"{"id":"ID","directory":"d","projectId":null,"text":"","mentions":[],"attachments":[],"createdAt":1,"updatedAt":2}"#.replace("ID", "$i"))
+    }
+    let file = r#"{"version":1,"drafts":[ROWS]}"#.replace("ROWS", std.text.join(rows, ","))
+    std.sys.write_text("$dir/session-drafts.json", file)?
+    let input = r#"{"directory":"d","text":"ok"}"#
+    assert((try s.save("new", input, 10)) is .Err(.Limit))
+    let _ = s.save("199", input, 11)?
+    assert(s.list()?.len() == 200)
+    // Lengths count UTF-16 units: two for an emoji, one for a two-byte letter.
+    let widths: Vec<(str, u64)> = [("a", 1024), ("é", 1024), ("😀", 512)]
+    for (unit, most) in widths {
+        let name = unit.repeat(most)
+        assert(bounded(.Str(name.clone()), 1024) && !bounded(.Str("${name}a"), 1024))
+    }
+}
+
+// Each save and read opens the store again, as a restarted server does.
+priv fn note_save(dir: str, extra: str) -> str needs { std.sys.Fs } fails { Error } {
+    let _ = Store.new(dir, .Profile).save("d", "{\"directory\":\"d\",\"text\":\"Watch [clip.mp4]\"$extra}", 1)?
+    let kept = field(Store.new(dir, .Profile).list()?[0].public_value(.None), "attachmentNotes")
+    let names: Vec<str> = []
+    for i in 0..kept.len() {
+        let note = kept.at(i) ?? .Null
+        names.push("${text(note, "id")}=${text(note, "filename")}")
+    }
+    std.text.join(names, " ")
+}
+
+priv fn notes(dir: str) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let clip = r#"{"id":"aclip","reason":"too-large","filename":"clip.mp4","size":15000000}"#
+    let map = clip.replace("aclip", "amap").replace("clip.mp4", "map.bin")
+    assert(note_save(dir, ",\"attachmentNotes\":[$clip]")? == "aclip=clip.mp4")
+    // An older client sends neither field. Another window adds its own file.
+    assert(note_save(dir, "")? == "aclip=clip.mp4")
+    assert(note_save(dir, ",\"attachmentNotes\":[$map]")? == "aclip=clip.mp4 amap=map.bin")
+    // A compressed file comes back under its new name, not twice.
+    let smaller = clip.replace("clip.mp4", "clip-2.mp4")
+    assert(note_save(dir, ",\"attachmentNotes\":[$smaller]")? == "amap=map.bin aclip=clip-2.mp4")
+    assert(note_save(dir, r#","removedAttachmentNotes":["amap"]"#)? == "aclip=clip-2.mp4")
+    // The removed note stays away after later saves and a restart.
+    assert(note_save(dir, "")? == "aclip=clip-2.mp4")
+    for bad in [",\"attachmentNotes\":[${clip.replace("too-large", "machine-bound")}]", r#","attachmentNotes":null"#,
+        r#","removedAttachmentNotes":["../x"]"#, r#","removedAttachmentNotes":"amap""#] {
+        assert((try note_save(dir, bad)) is .Err(.Invalid))
+    }
+    let many: Vec<str> = []
+    for i in 0..20 { many.push(clip.replace("aclip", "n$i")) }
+    assert(note_save(dir, ",\"attachmentNotes\":[${std.text.join(many, ",")}]")?.starts_with("n0=clip.mp4 n1="))
+    many.push(clip.clone())
+    assert((try note_save(dir, ",\"attachmentNotes\":[${std.text.join(many, ",")}]")) is .Err(.Invalid))
+    let ids: Vec<str> = []
+    for i in 0..20 { ids.push("\"n$i\"") }
+    assert(note_save(dir, ",\"removedAttachmentNotes\":[\"aclip\",${std.text.join(ids, ",")}]")?.is_empty())
+    let left = std.sys.Fs.read("$dir/session-drafts.json")?
+    assert(!std.text.from_utf8_lossy(left.view_of()).contains("attachmentNotes"))
+}
+
+priv fn suite() needs { std.sys.Fs, std.sys.Env } fails { Error, std.sys.IoError } {
+    let temp = std.r#test.TempDir.with_prefix("ocdrafts")?
+    defer temp.close_quiet()
+    let dir = temp.join("data")?
+    std.sys.Fs.create_dir_mode(dir, 0o700)?
+    exercise(dir)?
+    invalid(dir)?
+    imported(dir)?
+    limits(dir)?
+    let fresh = temp.join("notes")?
+    std.sys.Fs.create_dir_mode(fresh, 0o700)?
+    notes(fresh)?
+}
+
+test "draft ownership, replacement, recovery, pending bytes and capacity" {
+    provide { std.sys.Host } {
+        let result: Option<()> = try suite()
+        assert(result.is_some())
+    }
+}

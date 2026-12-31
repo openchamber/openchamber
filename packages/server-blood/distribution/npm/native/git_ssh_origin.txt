@@ -1,0 +1,1 @@
+git.sshOrigin git_ssh_origin call

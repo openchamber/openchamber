@@ -1,0 +1,48 @@
+namespace ocschedule
+
+test "project identity is independent of task input and caller kind" {
+    let p = Project { owner: "a", id: "p", directory: "/one", config: .Null }
+    let s = Scope { owner: "a", access: ocdispatch.Scope { caller: .Human, directory: "/one", project: "p", allowed: true, now: 1 } }
+    assert(p.authorized(s))
+    s.owner = "b"
+    assert(!p.authorized(s))
+    s.owner = "a"
+    s.access.caller = .Hub
+    assert(!p.authorized(s))
+    s.hub = "hub"
+    assert(p.authorized(s))
+    s.access.cancelled = true
+    assert(!p.authorized(s))
+}
+
+test "cold start drops missed slots, explicit waits survive and stale timers cannot cross projects" {
+    let a = Alarm { key: ocqueue.Task { project: "p", id: "t" }, owner: "a", directory: "/one", schedule: "once", target: "ses_a", due: 90000, wake: 90000 }
+    assert(a.delay(0) == 60000 && a.delay(91000) == 0)
+    assert(a.resume(89999, true, .None))
+    assert(!a.resume(90000, true, .None))
+    assert(!a.resume(89000, true, .Some(90000)))
+    let b = a.clone()
+    b.key.project = "q"
+    assert(!a.matches(b))
+    a.waiting_folder = true
+    assert(a.resume(91000, true, .None))
+    assert(!a.resume(91000, false, .None))
+    a.waiting_folder = false
+    a.attempt = 2
+    assert(a.resume(91000, true, .Some(90000)))
+    assert(!a.resume(91000, false, .None))
+}
+
+test "tool views require a paired hub, general events never include waiting pages" {
+    let s = Scope { owner: "a", access: ocdispatch.Scope { caller: .Human, directory: "", project: "", allowed: true, now: 1 } }
+    let pages = std.json.Value.parse(r#"[{"id":"page","title":"waiting"}]"#)?
+    assert(!ready(s, .None, "cid", .Some(pages.clone())).json.contains("waiting"))
+    assert(ready(s, .Some("ses_12345678"), "cid", .None).status == 403)
+    s.access.caller = .Hub
+    s.hub = "hub"
+    assert(ready(s, .Some("ses_1234567!"), "cid", .None).status == 403)
+    let frame = std.json.Value.parse(ready(s, .Some("ses_12345678"), "cid", .Some(pages.clone())).json)?
+    assert(((frame.get("properties") ?? .Null).get("pages") ?? .Null) == pages)
+    assert(heartbeat_ms("") == 25000 && heartbeat_ms("1") == 15000 && heartbeat_ms("45000") == 30000)
+    assert(((std.json.Value.parse(heartbeat(2))?.get("type") ?? .Null).as_str() ?? "") == "openchamber:heartbeat")
+}

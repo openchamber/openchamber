@@ -1,0 +1,116 @@
+namespace server
+
+@derive(std.Json)
+priv struct LocalActions {
+    workflows: bool = false,
+    files: bool = false, model: bool = false, marks: bool = false,
+    mentions: str = "", sockets: Vec<str> = [], plugin: str = "",
+}
+
+priv fn action_caps(pin: LocalPin) -> Vec<str> {
+    let caps: Vec<str> = []
+    if pin.actions.files { caps.push("files") }
+    if pin.actions.model { caps.push("model") }
+    if pin.actions.workflows { caps.push("workflows") }
+    if pin.notify { caps.push("notify") }
+    move caps
+}
+
+priv fn action_units(text: str) -> u64 {
+    let size: u64 = 0
+    for c in text.chars() { size += if c > 65535 { 2 } else { 1 } }
+    size
+}
+
+priv fn action_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 64 || name.byte(0) < 'a' || name.byte(0) > 'z' { return false }
+    for c in name.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') { return false }
+    }
+    true
+}
+
+priv fn action_plugin_spec() -> str {
+    r#"{"entry":"plugin","options":[{"id":"enabled","label":"Enabled","type":"boolean"}]}"#
+}
+
+priv fn action_manifest(pin: LocalPin, contrib: std.json.Value, service: std.json.Value) -> Option<u64> needs { std.sys.Fs } {
+    let a = pin.actions
+    let n: u64 = 0
+    let caps = action_caps(pin)
+    if !caps.is_empty() {
+        if (contrib.get("capabilities") ?? .Null).encode() != std.json.encode(caps) { return .None }
+        n += 1
+    }
+    if a.marks {
+        if (contrib.get("marks") ?? .Null).as_bool() != .Some(true) { return .None }
+        n += 1
+    }
+    if !a.mentions.is_empty() {
+        let label = contrib.get("mentions") ?? return .None
+        if label.len() != 1 || field_text(label,"label") != a.mentions || a.mentions.trim().is_empty() ||
+            action_units(a.mentions) > 40 { return .None }
+        n += 1
+    }
+    if !a.plugin.is_empty() {
+        if (contrib.get("opencodePlugin") ?? .Null).encode() != action_plugin_spec() ||
+            !action_plugin_valid(pin.directory,a.plugin) { return .None }
+        n += 1
+    }
+    if !a.sockets.is_empty() {
+        if a.sockets.len() > 32 { return .None }
+        let seen = Set.new<str>()
+        let names: Vec<str> = []
+        for id in a.sockets {
+            if !action_name(id) || !seen.insert(id.clone()) { return .None }
+            names.push("{\"id\":${std.json.encode(id)},\"candidates\":{}}")
+        }
+        if (service.get("permissions") ?? .Null).encode() != "{\"sockets\":[${std.text.join(names,",")}]}" { return .None }
+    }
+    .Some(n)
+}
+
+priv fn action_plugin_valid(directory: str, digest: str) -> bool needs { std.sys.Fs } {
+    let dir = "$directory/plugin"
+    let files = std.sys.Fs.list(dir) ?? return false
+    files.len() == 1 && files[0].name == "index.mjs" && local_hash(local_read("$dir/index.mjs") ?? return false) == digest
+}
+
+priv fn action_socket_path(raw: str, home: str) -> str {
+    let path = raw.trim()
+    if !home.starts_with("/") { return path }
+    if path == "~" { return home.clone() }
+    if !path.starts_with("~/") && !path.starts_with("~\\") { return path }
+    std.path.normalize("$home/${path[2..path.len()]}")
+}
+
+priv fn action_descriptor(doc: std.json.Value, item: LocalGuest) -> std.json.Value {
+    let a = item.pin.actions
+    let value = doc.clone()
+    if a.marks { value = service_replace(value,"marks",.Some(.Bool(true))) }
+    if item.pin.notify { value = service_replace(value,"notifyEnabled",.Some(.Bool(item.notify_enabled))) }
+    if !a.mentions.is_empty() {
+        let label = std.json.object()
+        label.push("label",.Str(a.mentions.clone()))
+        value = service_replace(value,"mentions",.Some(label.finish()))
+    }
+    if !a.plugin.is_empty() { value = service_replace(value,"opencodePlugin",try std.json.Value.parse(action_plugin_spec())) }
+    if !a.sockets.is_empty() {
+        let bindings: Vec<std.json.Value> = []
+        for id in a.sockets {
+            let binding = std.json.object()
+            let path: std.json.Value = if item.socket_overrides.lookup(id) is .Some(p) { .Str(action_socket_path(p,item.socket_home)) } else { .Null }
+            binding.push("id",.Str(id.clone()))
+            binding.push("candidates",std.json.Value.parse("[]") ?? .Null)
+            binding.push("resolved",path)
+            binding.push("override",path)
+            bindings.push(binding.finish())
+        }
+        let permissions = std.json.object()
+        permissions.push("sockets",std.json.Value.parse(std.json.encode(a.sockets)) ?? .Null)
+        let service = service_replace(value.get("service") ?? .Null,"permissions",.Some(permissions.finish()))
+        service = service_replace(service,"socketBindings",try std.json.Value.parse(std.json.encode(bindings)))
+        value = service_replace(value,"service",.Some(move service))
+    }
+    move value
+}

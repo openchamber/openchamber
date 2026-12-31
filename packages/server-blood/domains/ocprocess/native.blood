@@ -1,0 +1,6 @@
+namespace ocprocess
+
+pub shareable extern service Native {
+    @target(os = "linux")
+    fn syscall(number: i64, a: i64, b: i64, c: i64) -> i64 = "syscall"
+}

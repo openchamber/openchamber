@@ -1,0 +1,3 @@
+spaces.acceptSetting guest_accept_setting call
+spaces.guestSettings guest_settings call
+spaces.guestIntegrations guest_integrations call

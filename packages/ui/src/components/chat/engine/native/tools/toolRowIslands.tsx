@@ -4,6 +4,7 @@ import { guestToolHeaderReadsOutput, type GuestToolRule } from '@/lib/guests/too
 import { useChatTranscriptDirectory } from '../../../chatColumnSession';
 import { useToolContentCompletion } from '@/hooks/useToolContentCompletion';
 import { ToolRowBody } from '../../../message/parts/toolRow/ToolRowBody';
+import { hasNavigationError } from '../../../message/parts/toolRenderUtils';
 import { ToolPartErrorBoundary } from '../../../message/parts/toolRow/ToolPartErrorBoundary';
 import type { ToolRowContentProps } from '../../../message/parts/toolRow/types';
 import { toolDisplayName } from '../../../message/parts/toolRow/toolDescriptions';
@@ -46,18 +47,18 @@ export function ToolControllerIsland({ controller, Content, ...props }: ToolRowC
     }
 }
 
-export function ExpandedToolIsland({ part, scriptSource, directory, onToggle, onInspect, onShowPopup, presentation, headerActionsSlot }: {
+export function ExpandedToolIsland({ part, scriptSource, directory, onToggle, onShowPopup, presentation, headerActionsSlot }: {
     scriptSource?: ToolRowContentProps['part'];
     part: ToolRowContentProps['part'];
     directory: string;
     onToggle: () => void;
-    onInspect: () => void;
     onShowPopup?: ToolRowContentProps['onShowPopup'];
     presentation: GuestToolRule | null;
     headerActionsSlot: HTMLElement | null;
 }) {
     const storeDirectory = useChatTranscriptDirectory();
-    const completion = useToolContentCompletion(part, true, storeDirectory ?? undefined);
+    const needsOutput = !hasNavigationError(part.tool, part.state.status) || (presentation !== null && guestToolHeaderReadsOutput(presentation));
+    const completion = useToolContentCompletion(part, needsOutput, storeDirectory ?? undefined);
     return <ToolRowBody
         scriptSource={scriptSource}
         part={part}
@@ -69,7 +70,6 @@ export function ExpandedToolIsland({ part, scriptSource, directory, onToggle, on
         headerActionsSlot={headerActionsSlot}
         delegateHeaderTooltips
         onToggle={onToggle}
-        onInspect={onInspect}
         completion={completion}
     />;
 }

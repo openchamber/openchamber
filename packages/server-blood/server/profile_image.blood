@@ -1,0 +1,126 @@
+namespace server
+
+priv fn settings(req: http.Request, config: Access, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    checked_settings(req,config,reader,false,Selection {},false) { => false }
+}
+
+priv fn checked_settings(req: http.Request, config: Access, reader: std.sync.Mutex<ocsettings.Reader>,
+    owned: bool, choice: Selection, tool_owner:bool, project_live: () -> bool) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    if !valid_profile(config) { return problem(503, "Temporary profile unavailable") }
+    let .Some(pairs) = parameters(req) else { return problem(400, "Invalid query") }
+    let surface = ""
+    for (name, value) in pairs {
+        if name == "surface" { surface = value.clone() }
+        else if name != "client" { return problem(400, "Invalid query") }
+    }
+    let options = ocsettings.Options { surface, overview: config.overview, home: config.profile.path.clone(), cwd: config.root.clone() }
+    if ACCOUNT_IMAGE && owned {
+        options.selection = choice.paths.clone()
+        options.missing = choice.missing.clone()
+    } else if ACCOUNT_IMAGE { options.selection = project_paths(config) }
+    let .Some(env) = config.policy else { return problem(503, "Policy unavailable") }
+    let update: std.json.Value = .Null
+    let opened: Vec<str> = []
+    if SETTINGS_SAVE && req.method() == http.Method.Put {
+        update = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+        if !update.is_object() { return problem(400, "Expected a settings object") }
+        update = ocsettings.usable_update(update, occomposer.profile_key)
+        if !owned && ocsettings.project_change(update) && project_confirms(config) {
+            update = project_resolved(update)
+            let stored = reader.with { mut state => state.read(options).json.clone() }
+            opened = project_opened(config, std.json.Value.parse(stored) ?? .Null, update)
+            options.opened = project_paths(config)
+            for path in opened {
+                if !separate(path, config.profile.path) { return project_unopened(.Private) ?? problem(403, "Directory not authorized") }
+                if directory(path).is_empty() { return problem(400, "Directory not found") }
+                if !options.opened.contains(path) { options.opened.push(path.clone()) }
+            }
+        }
+        options.local_control = tool_owner && !owned && managed_tool_host(config)
+        if update.get_view("agentRenderToolEnabled").is_some() && tool_owner && !owned &&
+            managed_tool_host(config) && local_answer_listener(config) { options.local_render = true }
+        if tool_owner && !owned && managed_tool_host(config) && env.policy().workflows.enabled &&
+            env.policy().policyError.is_none() && automation_owner(config) { options.local_workflow = true }
+        if update.get_view("desktopUiPassword").is_some() || update.get_view("desktopLanAccessEnabled").is_some() {
+            let fields = request_headers(req) ?? return problem(400,"Invalid headers")
+            if !config.desktop_embedded || !authorized(fields,config.token) { return problem(403,"Desktop window required") }
+            options.desktop_network = true
+        }
+        let catalog = update.get_view("skillCatalogs").is_some()
+        if ACCOUNT_IMAGE && catalog && !owned {
+            let fields = request_headers(req) ?? return problem(400,"Invalid headers")
+            if !authorized(fields,config.token) { return problem(401,"Authentication required") }
+        }
+        if ACCOUNT_IMAGE && !ocsettings.local_update(update,owned,occomposer.profile_key) {
+            return problem(400, "Invalid or unsupported setting")
+        }
+        if update.get_view("outboundProxyUrl").is_some() {
+            if env.policy().enterpriseMode { return json(403, r#"{"error":"Not available in enterprise mode: this server keeps conversations with the model providers configured in OpenCode.","code":"enterprise_mode"}"#) }
+            if !ocsettings.valid_proxy_update(update) { return problem(400, "Enter an HTTP or HTTPS proxy URL without credentials or a path.") }
+            if options.surface.trim() == "mobile" || options.surface.trim() == "vscode" { return problem(403, "The outbound proxy cannot be changed from this client.") }
+            return problem(501, "This server runtime cannot apply a saved outbound proxy. Configure the launch environment instead.")
+        }
+        if !ocsettings.accepts_update(update, options, occomposer.profile_key) { return problem(400, "Invalid or unsupported setting") }
+        if ACCOUNT_IMAGE && !owned && ocsettings.project_change(update) {
+            let stored = reader.with { mut state => state.read(options).json.clone() }
+            if project_unconfirmed(config, stored, update, opened) is .Some(path) { return project_confirmation(path) }
+        }
+    }
+    let project_edit = owned && ocsettings.project_change(update)
+    if project_edit && !project_live() { return problem(403,"Project permission required") }
+    let result: Option<ocsettings.Snapshot> = reader.with { mut state =>
+        // The CLI holds the profile lock until the listening line. Register
+        // its launch folder on first use, leaving existing empty lists alone.
+        if config.cli_ui && config.managed && !owned && !update.is_object() {
+            let first = state.read(options)
+            if first.settings != .Missing || first.preferences != .Missing { return Option.Some(move first) }
+            if session_project(config, mut state, config.root, true).is_err() { return Option.None }
+        }
+        if update.is_object() {
+            let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
+            if !valid_profile(config) || !state.save(config.profile.dev, config.profile.inode, update, options, now,
+                occomposer.profile_key,project_edit,project_live) {
+                return Option.None
+            }
+        }
+        Option.Some(state.read(options))
+    }
+    let .Some(snapshot) = result else {
+        if project_edit { return problem(409,"Project settings unavailable or changed") }
+        if !ACCOUNT_IMAGE && update.get_view("projects").is_some() && valid_profile(config) {
+            let stored = reader.with { mut state => state.read(options) }
+            if stored.settings != ocsettings.Status.Unavailable && stored.preferences != ocsettings.Status.Unavailable {
+                if project_unconfirmed(config, stored.json, update, opened) is .Some(path) { return project_confirmation(path) }
+            }
+        }
+        return problem(500, "Failed to save settings")
+    }
+    if snapshot.settings == ocsettings.Status.Unavailable || snapshot.preferences == ocsettings.Status.Unavailable {
+        return problem(500, "Failed to read settings")
+    }
+    if !owned && ocsettings.project_change(update) {
+        if project_settled(config, opened, std.json.Value.parse(snapshot.json) ?? .Null, update) is .Some(answer) { return answer }
+    }
+    let workflows = env.policy().workflows.enabled
+    if !workflows || config.desktop_embedded {
+        let fields: Map<str, std.json.Value> = std.json.decode(snapshot.json) ?? return problem(500, "Invalid settings")
+        if !workflows { fields.insert("agentWorkflowToolEnabled", .Bool(false)) }
+        if config.desktop_embedded {
+            fields.insert("desktopLanAccessActive", .Bool(config.desktop_lan))
+            fields.insert("desktopLanAccessBlockedReason", match config.desktop_lan_blocked {
+                "enterprise-mode" | "missing-password" => .Str(config.desktop_lan_blocked.clone()),
+                _ => .Null,
+            })
+        }
+        return json(200, std.json.encode(fields))
+    }
+    json(200, snapshot.json)
+}
+
+// Directories confirmed by the local owner. The root always comes first.
+priv struct Selection {
+    paths: Vec<str> = [],
+    missing: Vec<str> = [],
+}

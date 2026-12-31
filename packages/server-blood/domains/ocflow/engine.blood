@@ -1,0 +1,335 @@
+namespace ocflow
+
+priv const CONCURRENT_AGENTS: u64 = 8
+priv const AGENTS_PER_RUN: u64 = 200
+
+// Each run owns its permits. Busy sessions on the same host belong to
+// other runs or interactive work and cannot consume this run's budget.
+pub fn local_machine(move models: Vec<str>) -> ocplacement.Machine {
+    ocplacement.Machine { id:"local",route:"local",identity:"",folders:[],models,
+        free:CONCURRENT_AGENTS,allowed:true,online:true,included:true,ready:true,squad:false }
+}
+
+priv fn active(r: Run) -> u64 {
+    let n: u64 = 0
+    for item in r.items { if item.ticket.is_some() { n += 1 } }
+    n
+}
+
+priv fn finish(dir: str, mut r: Run, s: Scope, state: str, reason: str) -> Reply needs { std.sys.Fs } {
+    if r.owner != "" && (!s.message.starts_with("msg_") || s.message.len() <= 4) { return error(503,"Missing report identity") }
+    r.reason = reason.clone()
+    for i in 0..r.items.len() {
+        if r.items[i].state == "queued" {
+            r.items[i].state = "stopped"
+            r.items[i].ended = s.now
+        }
+    }
+    r.snapshot = ""
+    if active(r) != 0 {
+        r.state = "stopping"
+        r.settling = state.clone()
+    } else {
+        r.state = state.clone()
+        r.settling = ""
+        if r.owner != "" { r.message = s.message.clone() }
+        r.delivered = false
+        r.ended = s.now
+    }
+    save(dir,r,status(r))
+}
+
+priv fn report(r: Run) -> Option<ocdispatch.Post> {
+    if !finished(r) || r.delivered || r.message == "" { return .None }
+    let counts: Vec<str> = []
+    let seen: Vec<str> = []
+    for item in r.items {
+        if item.ask || seen.contains(item.state) { continue }
+        seen.push(item.state.clone())
+        let n: u64 = 0
+        for other in r.items { if !other.ask && other.state == item.state { n += 1 } }
+        counts.push("$n ${item.state}")
+    }
+    let tally = if counts.is_empty() { "no agents" } else { std.text.join(counts,", ") }
+    let body = if r.state == "completed" {
+        let value = std.json.Value.parse(r.result) ?? return .None
+        let result = value.as_str() ?? (std.json.format_pretty(r.result) ?? r.result.clone())
+        if result.len() > 50000 {
+            "${result[0..result.floor_char_boundary(50000)]}\n\n[Cut at 50000 characters; read the rest with workflow.result for ${r.id}.]"
+        } else { result.clone() }
+    } else if r.state == "declined" {
+        "The user declined to run this workflow. Continue from what they say next."
+    } else if r.state == "failed" {
+        "The workflow failed: ${r.reason}\n\nworkflow.resume runs the same script and reuses completed agents and steps. If the script needs a fix, check the corrected script with workflow.check before proposing a new run."
+    } else { "${r.reason} workflow.resume continues it and reuses completed agents and steps." }
+    let content = "<openchamber-workflow runId=\"${r.id}\" name=\"${r.name}\" state=\"${r.state}\">\nAgents: $tally.\n\n$body\n\nEach agent's full answer: workflow.result with runId ${r.id} and agent set to its key or session id.\n</openchamber-workflow>"
+    let resume = r.state == "completed" || r.state == "failed"
+    let json = "{\"id\":${quoted(r.message)},\"text\":${quoted(content)},\"description\":${quoted(r.name)},\"metadata\":{\"source\":\"openchamber-workflow\",\"runId\":${quoted(r.id)},\"name\":${quoted(r.name)},\"state\":${quoted(r.state)}},\"delivery\":\"steer\",\"resume\":$resume}"
+    .Some(ocdispatch.Post { parent: r.owner.clone(), child: r.id.clone(), turn: "${r.attempt}", message: r.message.clone(), json: move json })
+}
+
+priv fn open_page(r: Run) -> Reply {
+    for item in r.items {
+        if !item.ask || item.value != "" { continue }
+        let prefix = if r.panel { "workflow:panel:" } else { "workflow:" }
+        let p = ocanswers.Page { key: ocanswers.Key { session: r.owner.clone(), call: "$prefix${r.id}:${item.key}" },
+            title: item.prompt.clone(), directory: r.directory.clone() }
+        return ok("{\"type\":\"waiting\",\"sessionId\":${quoted(p.key.session)},\"callId\":${quoted(p.key.call)},\"title\":${quoted(p.title)},\"directory\":${quoted(p.directory)}}")
+    }
+    error(500,"No open workflow question")
+}
+
+priv fn answer(dir: str, mut r: Run, s: Scope, v: std.json.Value, frame: Frame, answer_tick: bool) -> Reply needs { std.sys.Fs } {
+    let key = text(v,"key")
+    let choice = text(v,"choice")
+    let note = text(v,"note")
+    if key == "" || units(key) > 200 || (!field(v,"choice").is_null() && !field(v,"choice").is_str())
+        || (v.get_view("note").is_some() && !field(v,"note").is_str()) {
+        return error(400,"key is required, with a choice or a note")
+    }
+    if r.state != "waiting" && r.state != "running" { return error(409,"The run is ${r.state}; its questions are closed") }
+    let i: u64 = 0
+    while i < r.items.len() && (!r.items[i].ask || r.items[i].key != key) { i += 1 }
+    if i == r.items.len() { return error(404,"No question $key in run ${r.id}") }
+    let item = r.items[i].clone()
+    if item.value != "" { return error(409,"The question is already answered") }
+    if units(note) > 5000 { return error(400,"The note is ${units(note)} characters; the limit is 5000") }
+    if choice != "" && item.choices.is_empty() { return error(400,"This question has no choices; answer it with a note") }
+    if choice != "" && !item.choices.contains(choice) { return error(400,"choice must be one of the question's choices") }
+    if choice == "" && note == "" { return error(400,if item.choices.is_empty() { "Write an answer" } else { "Pick a choice or write a note" }) }
+    r.items[i].value = "{\"choice\":${nullable(choice)},\"note\":${quoted(note)}}"
+    // Fence the proposed value against the loaded journal. The completion
+    // clock changes between calls, so stamp it only after the exchange.
+    let output: Option<std.json.Value> = if answer_tick {
+        match exchange(program(r),frame) {
+            .Ok(value) => .Some(move value),
+            .Err(reply) => { return move reply },
+        }
+    } else { .None }
+    r.items[i].ended = s.now
+    r.items[i].state = "completed"
+    r.state = "running"
+    r.advance_vm = true
+    if output is .Some(value) {
+        let accepted = status(r)
+        let reply = commit_output(dir,mut r,s,value)
+        if reply.status == 200 { reply.body = accepted.body.clone() }
+        return move reply
+    }
+    save(dir,r,status(r))
+}
+
+priv fn placement(r: Run, s: Scope, item: Item, identity: str) -> ocplacement.Scope {
+    ocplacement.Scope { owner: if r.owner == "" { r.id.clone() } else { r.owner.clone() }, run: r.id.clone(), key: item.key.clone(),
+        request_id: "${r.id}:${r.attempt}:${item.key}", directory: r.directory.clone(), identity: identity.clone(),
+        allowed: s.allowed && s.enabled && s.policy, remote: item.node != "", approvals: s.approvals.clone() }
+}
+
+// Retrying cannot change these answers. An empty reason keeps the call queued
+// for a machine that is only unreachable.
+priv fn refusal(e: ocplacement.Refusal, node: str, m: ocplacement.Machine) -> str {
+    match e.code {
+        "agents_off" => "Agents are turned off for $node. The person can turn them on in Settings > Machines.",
+        "enterprise_mode" => "The administrator turned off other machines",
+        "claim_conflict" => "The project changed after the workflow chose $node",
+        "invalid_directory" => if m.identity == "" {
+            "This project has no git origin, so no machine can be matched to it"
+        } else if m.folders.is_empty() { "$node does not have this project" }
+        else if m.folders.len() > 1 { "$node has this project in several folders, so an agent cannot pick one" }
+        else { "$node answered with a folder that cannot be used" },
+        _ => "",
+    }
+}
+
+// One failed agent answers null and the script decides what comes next.
+priv fn refuse(dir: str, mut r: Run, s: Scope, i: u64, reason: str, log: str = "") -> Reply needs { std.sys.Fs } {
+    let why = if reason == "" { "The agent failed" } else { reason.clone() }
+    r.items[i].state = "failed"
+    r.items[i].ended = s.now
+    r.items[i].value = "null"
+    r.items[i].error = why.clone()
+    r.items[i].ticket = .None
+    r.items[i].claim = ""
+    r.items[i].submitted = ""
+    r.items[i].retryAt = 0
+    let line = if log == "" { "${r.items[i].label} failed: $why" } else { log.clone() }
+    r.logs.push("{\"at\":${s.now},\"message\":${quoted(line)}}")
+    if r.logs.len() > 200 { r.logs = r.logs.slice(r.logs.len()-200,r.logs.len()) }
+    r.advance_vm = true
+    save(dir,r,ok("{\"type\":\"continue\"}"))
+}
+
+priv fn launch(dir: str, mut r: Run, s: Scope, i: u64, target: str) -> Reply needs { std.sys.Fs } {
+    let item = r.items[i].clone()
+    if r.count >= AGENTS_PER_RUN {
+        let limit = "a run starts at most $AGENTS_PER_RUN agents across its attempts"
+        return refuse(dir,mut r,s,i,"A${limit[1..limit.len()]}","agent() refused: $limit. Split the work into several runs.")
+    }
+    let selected: Option<ocplacement.Machine> = .None
+    for m in s.machines {
+        if m.id != target { continue }
+        selected = .Some(m.clone())
+        if item.model == "" || m.models.contains(item.model) { break }
+    }
+    let .Some(machine) = selected else { return error(503,"Placement unavailable") }
+    let scope = placement(r,s,item,machine.identity)
+    let request = ocplacement.Request { run: r.id.clone(), key: item.key.clone(), request_id: scope.request_id.clone(),
+        model: item.model.clone(), target: target.clone() }
+    let prior: Option<str> = if item.claim == "" { .None } else { .Some(item.claim.clone()) }
+    let decision = match ocplacement.begin(prior,scope,request,[machine.clone()]) {
+        .Ok(d) => move d,
+        .Err(e) if e.code == "invalid_workflow_model" && machine.online &&
+            machine.ready && !machine.models.is_empty() => {
+            return refuse(dir,mut r,s,i,"The selected workflow model is unavailable")
+        },
+        .Err(e) => {
+            let reason = refusal(e,item.node,machine)
+            if item.node != "" && reason != "" { return refuse(dir,mut r,s,i,reason) }
+            return error(e.status,e.code)
+        },
+    }
+    let .Start(t) = decision.step else { return error(503,"Placement unavailable") }
+    if !ocplacement.permits(decision.checkpoint,scope,t,machine) { return error(403,"Placement refused") }
+    if item.directory != "" && item.directory != t.directory {
+        return refuse(dir,mut r,s,i,"The project folder on ${item.node} changed after the workflow chose it")
+    }
+    r.items[i].ticket = .Some(t.clone())
+    r.items[i].claim = decision.checkpoint.clone()
+    r.items[i].retryAt = 0
+    if item.node == "" {
+        r.items[i].state = "running"
+        r.items[i].started = s.now
+        r.count += 1
+    } else {
+        r.items[i].nodeId = t.machine.clone()
+        r.items[i].directory = t.directory.clone()
+    }
+    save(dir,r,ok("{\"type\":\"start\",\"ticket\":${std.json.encode(t)},\"prompt\":${quoted(item.prompt)},\"agent\":${quoted(item.agent)},\"forkFromSessionId\":${nullable(item.fork)}${optional("schema",item.schema)}}"))
+}
+
+priv fn tick(dir: str, mut r: Run, s: Scope, frame: Frame, requested: str) -> Reply needs { std.sys.Fs } {
+    if frame.request != "" && (r.state != "running" || frame.request != program(r)) {
+        return error(409,"Workflow changed while interpreting the script")
+    }
+    if r.state == "waiting" { return open_page(r) }
+    if r.state != "running" && r.state != "stopping" { return error(409,"The run is ${r.state}, not running") }
+    if r.state == "running" && requested == "" {
+        let held = Map.new<str,u64>()
+        let pending: u64 = 0
+        for item in r.items {
+            if item.ticket is .Some(t) {
+                let count = held.get(t.machine) ?? 0
+                held.insert(t.machine.clone(),count+1)
+                if item.node != "" && item.session == "" { pending += 1 }
+            }
+        }
+        let queued = false
+        for i in 0..r.items.len() {
+            let item = r.items[i].clone()
+            if item.state != "queued" || item.ticket.is_some() { continue }
+            queued = true
+            if item.retryAt > s.now || pending > 0 && r.count + pending >= AGENTS_PER_RUN { continue }
+            if s.refused.lookup(item.key) is .Some(reason) { return refuse(dir,mut r,s,i,reason) }
+            let target = if item.node == "" { "local" } else if item.nodeId != "" { item.nodeId.clone() }
+                else { s.destinations.get(item.key) ?? "" }
+            if target == "auto" {
+                return refuse(dir,mut r,s,i,"${occaller.AUTO_ERROR} Change target in the workflow agent() call.")
+            }
+            if item.node != "" && (target == "" || target == "local") {
+                return refuse(dir,mut r,s,i,"The machine cannot be reached right now")
+            }
+            if (held.get(target) ?? 0) < CONCURRENT_AGENTS { return launch(dir,mut r,s,i,target) }
+        }
+        if r.advance_vm || ready_cursor(r) {
+            return interpret(dir,mut r,s,frame)
+        }
+        if queued && active(r) == 0 { return ok("{\"type\":\"await-retry\"}") }
+    }
+    for item in r.items {
+        if item.ticket is .Some(t) {
+            if requested != "" && t.request.request_id != requested { continue }
+            let action = if r.state == "stopping" { "cancel" } else if item.session == "" { "reconcile" } else { "attach" }
+            return ok("{\"type\":\"$action\",\"ticket\":${std.json.encode(t)},\"sessionId\":${quoted(item.session)},\"afterIdleId\":${quoted(item.baseline)}}")
+        }
+    }
+    if requested != "" { return error(409,"Stale worker receipt") }
+    if !r.cursors.is_empty() { return ok("{\"type\":\"await-release\"}") }
+    error(500,"Invalid checkpoint")
+}
+
+priv fn receipt(dir: str, mut r: Run, s: Scope, action: str, v: std.json.Value) -> Reply needs { std.sys.Fs } {
+    let i: u64 = 0
+    while i < r.items.len() {
+        if r.items[i].ticket is .Some(ticket) {
+            if text(v,"requestId") == ticket.request.request_id { break }
+        }
+        i += 1
+    }
+    if i == r.items.len() { return error(409,"Stale worker receipt") }
+    let item = r.items[i].clone()
+    let .Some(t) = item.ticket else { return error(409,"No active worker") }
+    if action == "cancelled" && r.state == "stopping" {
+        r.items[i].usage = try std.json.decode<AgentUsage>(field(v,"usage").encode())
+        r.items[i].state = "stopped"
+        r.items[i].ended = s.now
+        r.items[i].ticket = .None
+        r.items[i].claim = ""
+        r.items[i].submitted = ""
+        if active(r) > 0 { return save(dir,r,status(r)) }
+        let reason = r.reason.clone()
+        let state = if r.settling == "" { "stopped" } else { r.settling.clone() }
+        return finish(dir,mut r,s,state,reason)
+    }
+    if r.state != "running" { return error(409,"Worker stopping") }
+    let session = text(v,"sessionId")
+    if action == "retry" {
+        if item.node == "" || item.session != "" || session != "" { return error(409,"Stale machine refusal") }
+        let .Ok(d) = ocplacement.settle(item.claim,placement(r,s,item,t.identity),t,.NoSlot) else { return error(409,"Invalid refusal") }
+        r.items[i].claim = d.checkpoint.clone()
+        r.items[i].ticket = .None
+        r.items[i].retryAt = s.now + 10000
+        return save(dir,r,status(r))
+    }
+    if action == "rejected" && item.session == session {
+        // A local start is counted before Core admits it.
+        if item.node == "" && session == "" && r.count > 0 { r.count -= 1 }
+        return refuse(dir,mut r,s,i,text(v,"error"))
+    }
+    if session == "" || session == r.owner { return error(400,"Invalid worker session") }
+    if action == "accepted" && item.session == "" {
+        for existing in r.items {
+            if existing.session == session { return error(409,"Worker session already bound") }
+        }
+        let .Some(baseline) = field(v,"baseline").as_str() else { return error(400,"Missing idle cursor") }
+        let .Ok(d) = ocplacement.settle(item.claim,placement(r,s,item,t.identity),t,.Accepted(session.clone())) else { return error(409,"Invalid admission") }
+        if item.node != "" {
+            if r.count >= AGENTS_PER_RUN { return error(409,"Workflow start budget exhausted") }
+            r.count += 1
+            r.items[i].state = "running"
+            r.items[i].started = s.now
+        }
+        r.items[i].claim = d.checkpoint.clone()
+        r.items[i].session = move session
+        r.items[i].baseline = move baseline
+    } else if action == "idle" && item.session == session {
+        let live = ocdispatch.Live { child: session.clone(), owner: r.owner.clone(), parent: r.owner.clone(),
+            allowed: s.allowed, previous: item.baseline.clone(), idle: field(v,"idle").as_bool() ?? false,
+            turn: "", outcome: "", answer: "", message: "" }
+        if !live.read(field(v,"records"),field(v,"complete").as_bool() ?? false) { return error(409,"No confirmed turn") }
+        r.items[i].usage = try std.json.decode<AgentUsage>(field(v,"usage").encode())
+        let value = item.submitted.clone()
+        if value == "" && live.outcome == "succeeded" {
+            if item.schema == "" { value = quoted(live.answer) }
+            else if (try std.json.Value.parse(live.answer)) is .Ok(parsed) {
+                if matches_schema(std.json.Value.parse(item.schema) ?? .Null,parsed) { value = parsed.encode() }
+            }
+        }
+        r.items[i].state = if value != "" { "completed" } else { "failed" }
+        r.items[i].value = if value != "" { value.clone() } else { "null" }
+        r.items[i].ended = s.now
+        r.items[i].ticket = .None
+        r.items[i].claim = ""
+        r.advance_vm = true
+    } else { return error(409,"Stale worker receipt") }
+    save(dir,r,status(r))
+}

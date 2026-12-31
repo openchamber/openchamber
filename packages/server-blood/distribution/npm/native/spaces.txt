@@ -1,0 +1,5 @@
+spaces.eventRate spaces_event_rate call
+spaces.acceptEvent spaces_accept_event call
+spaces.taskLimits spaces_task_limits call
+spaces.terminalText terminal_text call
+spaces.worktreeSetup spaces_worktree_setup call

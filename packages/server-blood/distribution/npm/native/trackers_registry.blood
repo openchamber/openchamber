@@ -1,0 +1,128 @@
+namespace core
+
+priv fn tk_freeze(c: Call, value: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !(core.napi.js_type(c.env, value)? is .Object) { return }
+    for child in c.citems(c.method(c.cg("Object")?, "values", [value])?)? { tk_freeze(c, child)? }
+    let _ = core.napi.js_freeze(c.env, value)?
+}
+
+pub fn tk_register(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = c.arg(0)
+    let known = c.arg(1)
+    let foreign = c.arg(2)
+    let ids = c.arg(3)
+    let descriptor = c.copt(entry, "descriptor")?
+    let id = c.copt(descriptor, "id")?
+    let load = c.copt(entry, "load")?
+    let reason = ""
+    if ctl_nil(c, known)? {
+        if !c.ct(c.method(ids, "isExtensionProviderId", [id])?)? { reason = "an extension tracker is named ext-<guestId>" }
+        else if c.ct(c.method(foreign, "includes", [id])?)? { reason = "id belongs to a source-control provider" }
+    } else if !c.ct(c.method(ids, "isProviderId", [id])?)? { reason = "malformed id" }
+    else if c.ct(c.method(ids, "isReservedProviderId", [id])?)? { reason = "reserved id" }
+    else if c.ct(c.method(foreign, "includes", [id])?)? || c.text(id)?.starts_with(c.text(c.get(ids, "EXTENSION_PROVIDER_PREFIX")?)?) {
+        reason = "id belongs to a source-control provider"
+    } else if c.ct(c.method(known, "has", [id])?)? { reason = "duplicate id" }
+    if reason.is_empty() && !(core.napi.js_type(c.env, load)? is .Function) { reason = "missing loader" }
+    if !reason.is_empty() { core.napi.js_raise(c.env, "Error", "Tracker registration is invalid (${c.cs(id)?}): $reason")? }
+    let own = c.call(c.cg("structuredClone")?, c.undefined(), [descriptor])?
+    tk_freeze(c, own)?
+    c.co(["descriptor", "load", "loading", "uncached"], [own, load, c.null(), c.boolean(c.cflag(entry, "uncached")?)])?
+}
+
+pub fn tk_dispatch(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let states = c.arg(0)
+    let current = c.arg(1)
+    let payload = c.arg(2)
+    let hooks = c.arg(3)
+    for id in c.citems(c.method(c.cg("Array")?, "from", [c.method(states, "keys", [])?])?)? {
+        if !c.ct(c.method(current, "includes", [id])?)? { let _ = c.method(hooks, "forget", [id])? }
+    }
+    for id in c.citems(current)? {
+        let state = c.method(states, "get", [id])?
+        let runtime = c.copt(state, "runtime")?
+        if c.ct(runtime)? {
+            let _ = c.method(runtime, "processPayload", [payload])?
+            continue
+        }
+        if c.ct(c.copt(state, "none")?)? { continue }
+        let pending = c.copt(state, "pending")?
+        if !c.ct(pending)? {
+            let failed = c.copt(state, "failedAt")?
+            if c.cgiven(failed)? {
+                let waited = core.napi.js_f64(c.env, c.method(hooks, "now", [])?)? - core.napi.js_f64(c.env, failed)?
+                if waited < core.napi.js_f64(c.env, c.get(hooks, "retryAfterMs")?)? { continue }
+            }
+            // The event that starts the load is kept whatever the queue limit is.
+            let _ = c.method(c.method(hooks, "load", [id])?, "push", [payload])?
+        } else if core.napi.js_f64(c.env, c.get(pending, "length")?)? < core.napi.js_f64(c.env, c.get(hooks, "maxPending")?)? {
+            let _ = c.method(pending, "push", [payload])?
+        }
+    }
+    c.undefined()
+}
+
+priv fn tk_plain(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !(core.napi.js_type(c.env, value)? is .Object) { return c.undefined() }
+    let object = c.cg("Object")?
+    if !tk_same(c, c.method(object, "getPrototypeOf", [value])?, c.get(object, "prototype")?)? { return c.undefined() }
+    value
+}
+
+priv fn tk_pick(c: Call, sources: [u64], fields: [str]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for source in sources {
+        for field in fields {
+            let value = c.copt(source, field)?
+            if !tk_word(c, value)?.is_empty() { return c.method(value, "trim", [])? }
+        }
+    }
+    c.null()
+}
+
+// An idle session finished its turn. Stopping it by hand is not a failure.
+pub fn tk_session_event(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let payload = tk_plain(c, c.arg(0))?
+    let kind = c.copt(payload, "type")?
+    let props = tk_plain(c, c.copt(payload, "properties")?)?
+    let info = tk_plain(c, c.copt(props, "info")?)?
+    let session = tk_pick(c, [info, props], ["sessionID", "sessionId"])?
+    if !c.ct(session)? { session = tk_pick(c, [props], ["session"])? }
+    if !c.ct(session)? { return c.null() }
+    if c.cis(kind, "session.error")? {
+        if tk_word(c, c.copt(tk_plain(c, c.copt(props, "error")?)?, "name")?)? == "MessageAbortedError" { return c.null() }
+        return c.co(["kind", "sessionId"], [c.string("failure")?, session])?
+    }
+    if !c.cis(kind, "session.status")? { return c.null() }
+    let status = tk_pick(c, [tk_plain(c, c.copt(props, "status")?)?, info], ["type"])?
+    if !c.cis(status, "idle")? { return c.null() }
+    c.co(["kind", "sessionId"], [c.string("completed")?, session])?
+}
+
+pub fn tk_eligible(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let found = core.napi.js_new(c.env, c.cg("Map")?, [])?
+    for guest in c.citems(c.arg(0))? {
+        if !c.ct(c.call(c.arg(1), c.undefined(), [guest])?)? { continue }
+        let id = c.call(c.arg(2), c.undefined(), [c.get(guest, "id")?])?
+        if !ctl_nil(c, id)? { let _ = c.method(found, "set", [id, guest])? }
+    }
+    found
+}
+
+pub fn tk_known_sites(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let stored = c.arg(0)
+    let sites = tk_sites(c, stored)?
+    for extra in [c.copt(c.copt(stored, "client")?, "instance")?, c.copt(stored, "pinnedInstance")?] {
+        if c.ct(extra)? && !tk_among(c, sites, extra)? { sites.push(extra) }
+    }
+    c.method(core.napi.js_list(c.env, sites)?, "sort", [])?
+}
+
+// The first key covers what the descriptor shows, the second also what the running adapter holds.
+pub fn tk_guest_keys(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let guest = c.arg(0)
+    let json = c.cg("JSON")?
+    let shown = core.napi.js_list(c.env, [c.get(guest, "name")?, tk_or(c, c.get(guest, "version")?, c.string("")?)?, c.get(guest, "tracker")?, c.arg(1)])?
+    let descriptor = c.method(json, "stringify", [shown])?
+    let held = core.napi.js_list(c.env, [descriptor, c.get(guest, "packageRoot")?, c.get(guest, "service")?, c.get(guest, "capabilityGrants")?])?
+    c.co(["descriptorKey", "key"], [descriptor, c.method(json, "stringify", [held])?])?
+}

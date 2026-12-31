@@ -1,0 +1,138 @@
+namespace core
+
+priv fn skills_builtin(c: Call, path: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is(c.env, path, "<built-in>")?
+}
+
+pub fn core_skills_wire(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = Vec.new<u64>()
+    let machine = core.napi.js_is(c.env, c.arg(1), "1")?
+    let servers = c.undefined()
+    for item in folder_rows(c, c.arg(0))? {
+        let name = server_text(c, event_field(c, item, "name")?)?
+        if !event_text(c, name)? { continue }
+        let path = c.get(item, "path")?
+        if core.napi.js_type(c.env, path)? != .Text { path = c.get(item, "location")? }
+        if !event_text(c, path)? { continue }
+        let raw = c.text(path)?
+        if raw.starts_with("/builtin/") || raw.starts_with("skill://") { path = c.string("<built-in>")? }
+        let builtin = skills_builtin(c, path)?
+        let id = server_or(c, server_text(c, c.get(item, "id")?)?, name)?
+        let row = c.object()?
+        let source = "opencode"
+        let scope = "user"
+        if builtin {
+            if machine && c.text(name)?.contains(":") && !c.text(name)?.starts_with(":") {
+                if missing_value(c, servers)? { servers = c.call(c.arg(2), c.undefined(), [])? }
+                let prefix = c.method(name, "split", [c.string(":")?])?
+                if !folder_has(c, servers, core.napi.js_at(c.env, prefix, 0)?)? { continue }
+            }
+            c.set(row, "id", id)?
+        } else {
+            if machine && !core.napi.js_truthy(c.env, c.call(c.arg(3), c.undefined(), [path, c.null()])?)? { continue }
+            let resolved = c.call(c.arg(4), c.undefined(), [path])?
+            let sep = c.text(c.arg(5))?
+            let file = c.text(resolved)?
+            if file.contains("${sep}.agents${sep}skills${sep}") { source = "agents" }
+            else if file.contains("${sep}.claude${sep}skills${sep}") { source = "claude" }
+            for root in folder_rows(c, c.arg(6))? {
+                let parent = c.text(root)?
+                if file == parent || file.starts_with("$parent$sep") { scope = "project"; break }
+            }
+        }
+        c.set(row, "name", name)?
+        c.set(row, "path", path)?
+        c.set(row, "scope", c.string(scope)?)?
+        c.set(row, "source", c.string(source)?)?
+        let description = c.get(item, "description")?
+        c.set(row, "description", goal_string(c, description)?)?
+        let content = goal_string(c, c.get(item, "content")?)?
+        if builtin { c.set(row, "content", content)? }
+        if core.napi.js_type(c.env, description)? == .Text && !core.napi.js_same(c.env, c.get(item, "autoinvoke")?, c.boolean(false))? { c.set(row, "modelSkillId", id)? }
+        if !builtin && event_text(c, content)? { c.set(row, "content", content)? }
+        rows.push(row)
+    }
+    core.napi.js_list(c.env, rows)?
+}
+
+priv fn skills_ids(c: Call, skills: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ids = Vec.new<u64>()
+    for row in folder_rows(c, skills)? {
+        let id = c.get(row, "modelSkillId")?
+        if core.napi.js_truthy(c.env, id)? { ids.push(id) }
+    }
+    core.napi.js_list(c.env, ids)?
+}
+
+pub fn core_skills_remember(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let cache = c.arg(0)
+    let scope = c.arg(1)
+    let known = c.get(cache, "known")?
+    let extra = Vec.new<u64>()
+    let shared = Vec.new<u64>()
+    for row in folder_rows(c, c.arg(2))? {
+        let name = c.get(row, "name")?
+        if folder_has(c, c.arg(3), name)? { continue }
+        let copy = delta_copy(c, row)?
+        c.set(copy, "content", c.string("")?)?
+        extra.push(copy)
+        if core.napi.js_is(c.env, c.get(row, "scope")?, "user")? && !(skills_builtin(c, c.get(row, "path")?)? && c.text(name)?.contains(":")) { shared.push(copy) }
+    }
+    c.set(cache, "shared", core.napi.js_list(c.env, shared)?)?
+    let entry = c.object()?
+    c.set(entry, "skills", core.napi.js_list(c.env, extra)?)?
+    c.set(entry, "modelSkillIds", skills_ids(c, c.arg(2))?)?
+    c.set(entry, "answeredAt", c.arg(4))?
+    let _ = c.method(known, "delete", [scope])?
+    let _ = c.method(known, "set", [scope, entry])?
+    if delta_count(c, known, "size")? > 256.0 {
+        let oldest = c.method(c.method(known, "keys", [])?, "next", [])?
+        let _ = c.method(known, "delete", [c.get(oldest, "value")?])?
+    }
+    c.undefined()
+}
+
+pub fn core_skills_cached(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let own = c.arg(0)
+    let rows = Vec.new<u64>()
+    let present = folder_rows(c, c.arg(2))?
+    let index: u64 = 0
+    for skill in folder_rows(c, c.arg(1))? {
+        if core.napi.js_truthy(c.env, present[index])? { rows.push(skill) }
+        index = index + 1
+    }
+    let current = core.napi.js_is_true(c.env, c.arg(3))? && !missing_value(c, own)? && core.napi.js_f64(c.env, c.arg(4))? - delta_count(c, own, "answeredAt")? < 60000.0
+    let out = c.object()?
+    c.set(out, "skills", core.napi.js_list(c.env, rows)?)?
+    c.set(out, "modelSkillIds", event_field(c, own, "modelSkillIds")?)?
+    c.set(out, "current", c.boolean(current))?
+    c.set(out, "answered", c.boolean(false))?
+    out
+}
+
+pub fn core_skills_list(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.arg(0)
+    let disk = c.arg(1)
+    let response = c.arg(2)
+    let wire = c.get(response, "skills")?
+    let answered = work_on(c, response, "answered")?
+    let args = if answered { [wire, disk] } else { [disk, wire] }
+    let listed = c.call(c.get(api, "mergeDiscoveredSkills")?, c.undefined(), args)?
+    let rows = Vec.new<u64>()
+    for skill in folder_rows(c, listed)? {
+        let row = c.object()?
+        let id = c.get(skill, "id")?
+        if core.napi.js_truthy(c.env, id)? { c.set(row, "id", id)? }
+        for key in ["name", "path", "scope", "source", "description"] { c.set(row, key, c.get(skill, key)?)? }
+        let sources = c.object()?
+        c.set(sources, "md", draft_pick(c, skill, ["description"])?)?
+        c.set(row, "sources", sources)?
+        c.set(row, "renamable", c.call(c.get(api, "isManagedSkillPath")?, c.undefined(), [c.get(skill, "path")?, c.arg(3)])?)?
+        rows.push(row)
+    }
+    let out = c.object()?
+    c.set(out, "skills", core.napi.js_list(c.env, rows)?)?
+    c.set(out, "modelSkillIds", if answered { skills_ids(c, wire)? } else { c.get(response, "modelSkillIds")? })?
+    c.set(out, "complete", c.get(response, "current")?)?
+    out
+}

@@ -2,7 +2,7 @@
 
 ## Ownership
 
-This package owns the browser build, Vite plugins, development launchers and web test configuration. Browser bootstrap belongs to `src/DOCUMENTATION.md`, server contracts to `server/DOCUMENTATION.md`, and CLI contracts to `bin/lib/DOCUMENTATION.md`.
+This package owns development launchers and web test configuration. Web and Blood both build `../ui/browser` with its Vite plugins. Web emits `dist` here and Blood emits `dist` at the export root. Browser bootstrap belongs to `../ui/browser/src/DOCUMENTATION.md`, server contracts to `server/DOCUMENTATION.md`, and CLI contracts to `bin/lib/DOCUMENTATION.md`.
 
 ## Invariants
 

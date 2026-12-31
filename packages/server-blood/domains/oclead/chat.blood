@@ -1,0 +1,204 @@
+namespace oclead
+
+priv fn chat_schema(db: ocorchestrator.Db) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    db.run("CREATE TABLE IF NOT EXISTS lead_chat_replies(owner TEXT NOT NULL,anchor TEXT NOT NULL,id TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(owner,id))",[])?
+    db.run("CREATE INDEX IF NOT EXISTS lead_chat_anchor ON lead_chat_replies(owner,anchor)",[])?
+    db.run("CREATE TABLE IF NOT EXISTS lead_seen_input(owner TEXT PRIMARY KEY,turn TEXT NOT NULL,ids TEXT NOT NULL)",[])?
+}
+
+priv fn direct_input(kind: str, meta: std.json.Value) -> bool {
+    if kind == "user" {
+        return !field(field(meta,"schedule"),"id").is_str() &&
+            !field(field(field(meta,"openchamber"),"promptedBy"),"sessionID").is_str()
+    }
+    kind == "synthetic" && (field(meta,"openchamberLeadAnswer").is_object() ||
+        field(meta,"openchamberUiBlockAnswer").is_object() ||
+        (text(meta,"source") == "openchamber-page-answer" && "answered declined".split(" ").contains(text(meta,"outcome"))))
+}
+
+priv struct Turn {
+    agent: str = ""
+    model: std.json.Value = .Null
+    id: str = ""
+    started: u64 = 0
+    direct: bool = false
+    arrived: Map<str,str> = Map.new()
+}
+
+priv fn calling_turn(s: Scope, mut turn: Turn, io: Request -> Reply) -> Reply {
+    let cursor = ""
+    let visited: Set<str> = Set.new()
+    let delivered: Vec<std.json.Value> = []
+    let finished = false
+    let invalid = error(503,"Could not identify the calling turn. Retry lead.publish.")
+    while !finished {
+        let query = parsed("{\"sessionID\":${quoted(s.session)},\"limit\":50}")
+        if cursor == "" { query = put(query,"order",.Str("desc")) }
+        else { query = put(query,"cursor",.Str(cursor.clone())) }
+        let page = send(io,"messages",s.session,query)
+        if page.status != 200 { return page }
+        if !field(page.body,"data").is_array() { return invalid }
+        for item in rows(field(page.body,"data")) {
+            let kind = text(item,"type")
+            let id = text(item,"id")
+            if kind == "" || id == "" { return invalid }
+            if kind == "idle" { finished = true; break }
+            if kind == "assistant" {
+                if id == s.anchor {
+                    turn.agent = field(item,"agent").as_str() ?? return invalid
+                    let model = field(item,"model")
+                    if !field(model,"id").is_str() || !field(model,"providerID").is_str() { return invalid }
+                    let clean = std.json.object()
+                    for key in ["id","providerID","variant"] {
+                        if has(model,key) { clean.push(key,.Str(field(model,key).as_str() ?? return invalid)) }
+                    }
+                    turn.model = clean.finish()
+                } else if turn.id != "" && (text(item,"finish") == "stop" || !field(item,"error").is_null()) {
+                    finished = true
+                    break
+                }
+            }
+            if kind != "user" && kind != "synthetic" { continue }
+            let direct = direct_input(kind,field(item,"metadata"))
+            if turn.model.is_object() {
+                turn.id = id.clone()
+                turn.started = field(field(item,"time"),"created").as_u64() ?? 0
+                if direct { turn.direct = true }
+            } else if direct { delivered.push(item.clone()) }
+        }
+        let next = field(field(page.body,"cursor"),"next")
+        if !next.is_null() && !next.is_str() { return invalid }
+        cursor = next.as_str() ?? ""
+        if cursor == "" { break }
+        if !visited.insert(cursor.clone()) { return invalid }
+    }
+    if turn.id == "" { return invalid }
+    if turn.direct { return ok(.Null) }
+    while !delivered.is_empty() {
+        let item = delivered.pop() ?? return invalid
+        turn.arrived.insert(text(item,"id"),text(item,"text"))
+    }
+    let inbox = get(io,"inbox",s.session)
+    if inbox.status != 200 { return inbox }
+    if !inbox.body.is_array() { return invalid }
+    for item in rows(inbox.body) {
+        let payload = field(item,"payload")
+        if (field(field(item,"time"),"created").as_u64() ?? turn.started) >= turn.started &&
+            direct_input(text(item,"type"),field(payload,"metadata")) {
+            turn.arrived.insert(text(item,"id"),text(payload,"text"))
+        }
+    }
+    ok(.Null)
+}
+
+priv fn check_arrivals(db: ocorchestrator.Db, owner: str, mut turn: Turn, io: Request -> Reply) -> Reply
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let queue = get(io,"queued",owner)
+    if queue.status != 200 { return queue }
+    if !queue.body.is_array() { fail .Invalid }
+    for item in rows(queue.body) {
+        if field(item,"scheduledTask").is_null() && field(item,"action").is_null() &&
+            (field(item,"createdAt").as_u64() ?? 0) >= turn.started {
+            turn.arrived.insert(text(item,"id"),text(item,"text"))
+        }
+    }
+    let seen: Vec<str> = []
+    for row in db.all("SELECT ids FROM lead_seen_input WHERE owner=? AND turn=?",[.Text(owner.clone()),.Text(turn.id.clone())])? {
+        seen = std.json.decode<Vec<str>>(string_cell(row,0)?) ?? fail .Invalid
+    }
+    let messages: Vec<std.json.Value> = []
+    for id in turn.arrived.keys_view() {
+        if seen.contains(id) { continue }
+        seen.push(id.clone())
+        let item = std.json.object()
+        item.push("id",.Str(id.clone()))
+        item.push("text",.Str(turn.arrived.get(id) ?? fail .Invalid))
+        messages.push(item.finish())
+    }
+    if messages.is_empty() { return ok(.Null) }
+    db.run("INSERT OR REPLACE INTO lead_seen_input VALUES(?,?,?)",[.Text(owner.clone()),.Text(turn.id.clone()),.Text(std.json.encode(seen))])?
+    ok(parsed("{\"published\":false,\"messages\":${std.json.encode(messages)},\"instruction\":\"The user wrote while you were working. Account for these messages and call lead.publish with the updated text.\"}"))
+}
+
+priv fn save_reply(db: ocorchestrator.Db, s: Scope, turn: Turn, mark: f64, markdown: str) -> str
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let count = db.all("SELECT count(*) FROM lead_chat_replies WHERE owner=? AND anchor=?",[.Text(s.session.clone()),.Text(s.anchor.clone())])?
+    let .Integer(n) = count[0][0] else { fail .Invalid }
+    let suffix = "$n"
+    while suffix.len() < 8 { suffix = "0$suffix" }
+    let id = "${s.anchor}_published_$suffix"
+    let body = "{\"id\":${quoted(id)},\"type\":\"assistant\",\"agent\":${quoted(turn.agent)},\"model\":${turn.model.encode()},\"finish\":\"stop\",\"time\":{\"created\":${s.now},\"completed\":${s.now}},\"content\":[{\"type\":\"text\",\"text\":${quoted(markdown)}}]}"
+    db.run("INSERT INTO lead_chat_replies(owner,anchor,id,body) VALUES(?,?,?,?)",
+        [.Text(s.session.clone()),.Text(s.anchor.clone()),.Text(id.clone()),.Text(body)])?
+    stage(db,Ticket { owner: s.session.clone(),anchor: "reply:$id",mark })?
+    id
+}
+
+priv fn publish(db: ocorchestrator.Db, s: Scope, input: std.json.Value, mark: f64, io: Request -> Reply) -> Reply
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let markdown = text(input,"text")
+    if has(input,"text") {
+        if !field(input,"text").is_str() { return error(400,"Pass the Markdown answer as a string in text.") }
+        let length: u64 = 0
+        for _ in markdown.chars() { length += 1 }
+        if !nonblank(markdown) || length > 32000 { return error(400,"Pass 1 to 32,000 characters of Markdown in text.") }
+    }
+    let turn = Turn {}
+    let read = calling_turn(s,mut turn,io)
+    if read.status != 200 { return read }
+    if turn.direct { return ok(parsed(r#"{"published":false,"instruction":"Your reply already appears in Chat. Answer the user normally."}"#)) }
+    if !has(input,"text") {
+        stage(db,Ticket { owner: s.session.clone(), anchor: s.anchor.clone(), mark })?
+        return ok(parsed(r#"{"pending":true,"instruction":"Write the final answer now, without further tools."}"#))
+    }
+    chat_schema(db)?
+    let arrivals = check_arrivals(db,s.session,mut turn,io)?
+    if arrivals.status != 200 || !arrivals.body.is_null() { return arrivals }
+    let current = get(io,"session",s.session)
+    if current.status != 200 { return current }
+    if text(current.body,"id") != s.session || field(lead_of(current.body),"at").as_f64() != .Some(mark) {
+        return error(409,"This session stopped being that lead. Nothing was published.")
+    }
+    let id = db.transaction { tx => try save_reply(tx,s,turn,mark,markdown) }?
+    let result = deliver(db,s.session,current.body,io) ?? error(503,"Delivery pending")
+    if result.status != 200 {
+        return ok(parsed("{\"pending\":true,\"messageId\":${quoted(id)},\"instruction\":\"The reply is saved. OpenChamber will retry delivery. Do not send it again.\"}"))
+    }
+    ok(parsed("{\"published\":true,\"messageId\":${quoted(id)}}"))
+}
+
+priv fn deliver(db: ocorchestrator.Db, owner: str, record: std.json.Value, io: Request -> Reply) -> Reply
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if text(record,"id") != owner { fail .Invalid }
+    let published = std.json.object()
+    let replies = std.json.object()
+    let sent: Vec<std.json.Value> = []
+    let batch: Vec<Ticket> = []
+    for ticket in pending(db,owner)? {
+        if !ticket.anchor.starts_with("reply:") { continue }
+        if field(lead_of(record),"at").as_f64() == .Some(ticket.mark) {
+            let id = ticket.anchor[6..ticket.anchor.len()].clone()
+            let message = chat_message(db,owner,id)?
+            let content = field(message,"content").at(0) ?? fail .Invalid
+            let reply = std.json.object()
+            reply.push("text",field(content,"text"))
+            reply.push("at",field(field(message,"time"),"created"))
+            published.push(id.clone(),.Bool(true))
+            replies.push(id.clone(),reply.finish())
+            sent.push(message)
+        }
+        batch.push(ticket.clone())
+    }
+    if !sent.is_empty() {
+        let meta = put(put(.Null,"leadPublished",published.finish()),"leadReplies",replies.finish())
+        let written = send(io,"metadata",owner,put(.Null,"openchamber",meta))
+        if written.status != 200 { return written }
+    }
+    db.transaction { tx => try clear_replies(tx,batch) }?
+    for message in sent { let _ = send(io,"published",owner,message) }
+    ok(.Null)
+}
+
+priv fn clear_replies(db: ocorchestrator.Db, batch: Vec<Ticket>) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    for ticket in batch { ack(db,ticket)? }
+}

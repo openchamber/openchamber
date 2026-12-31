@@ -9,7 +9,6 @@ import {
   advanceTerminalSelectionClickSequence,
   isTerminalCopyShortcut,
   isTerminalLinkPointerGesture,
-  isTerminalPasteShortcut,
   isTerminalMacAppShortcut,
   isTerminalZoomShortcut,
   encodeMacLineShortcut,
@@ -26,6 +25,7 @@ import {
   terminalWheelDeltaRows,
   loadTerminalFontFamily,
 } from './surface';
+import { isTerminalPasteShortcut } from '../terminalInput';
 
 const cell = (text: string): GhosttyCell => ({
   text,

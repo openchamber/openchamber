@@ -1,0 +1,60 @@
+namespace core
+
+priv fn lead_hash(c: Call, text: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let hash: u64 = 0x811c9dc5
+    for i in 0..summary_length(c.text(text)?).to_u64() {
+        let unit = core.napi.js_f64(c.env, c.method(text, "charCodeAt", [c.number(i.to_f64())?])?)?.to_u64()
+        hash = ((hash ^ unit) * 0x01000193) & 0xffffffff
+    }
+    let code = c.text(c.method(c.number(hash.to_f64())?, "toString", [c.number(36.0)?])?)?
+    c.string("q-$code")?
+}
+
+priv fn lead_card(c: Call, item: u64, at: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let card = c.object()?
+    let title = c.get(item, "question")?
+    c.set(card, "id", lead_hash(c, title)?)?
+    c.set(card, "title", title)?
+    c.set(card, "about", c.string("")?)?
+    c.set(card, "question", c.string("")?)?
+    let options = Vec.new<u64>()
+    for label in draft_items(c, item, "options")? {
+        let option = c.object()?
+        c.set(option, "label", label)?
+        options.push(option)
+    }
+    c.set(card, "options", core.napi.js_list(c.env, options)?)?
+    c.set(card, "at", at)?
+    let recommended = c.get(item, "recommended")?
+    if event_text(c, recommended)? { c.set(card, "recommended", recommended)? }
+    card
+}
+
+pub fn lead_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let source = c.arg(0)
+    let at = c.get(source, "updatedAt")?
+    let out = draft_pick(c, source, ["questions", "tracks", "suggestions", "updatedAt"])?
+    if missing_value(c, c.get(source, "questions")?)? {
+        let cards = Vec.new<u64>()
+        for item in draft_items(c, source, "needsYou")? { cards.push(lead_card(c, item, at)?) }
+        c.set(out, "questions", core.napi.js_list(c.env, cards)?)?
+    }
+    if missing_value(c, c.get(source, "tracks")?)? {
+        let tracks = Vec.new<u64>()
+        for line in draft_items(c, source, "now")? {
+            let track = c.object()?
+            c.set(track, "id", c.string("s-${tracks.len() + 1}")?)?
+            c.set(track, "title", c.string("")?)?
+            c.set(track, "line", line)?
+            tracks.push(track)
+        }
+        c.set(out, "tracks", core.napi.js_list(c.env, tracks)?)?
+    }
+    let news = Vec.new<u64>()
+    for item in draft_items(c, source, "news")? {
+        c.set(item, "at", index_default(c, c.get(item, "at")?, at)?)?
+        news.push(item)
+    }
+    if !news.is_empty() { c.set(out, "news", core.napi.js_list(c.env, news)?)? }
+    out
+}

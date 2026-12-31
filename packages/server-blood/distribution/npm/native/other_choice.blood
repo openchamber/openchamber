@@ -1,0 +1,159 @@
+namespace core
+
+pub fn small_reference(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, c.arg(0))? != .Text { return c.null() }
+    let ref = c.method(c.arg(0), "trim", [])?
+    let slash = c.method(ref, "indexOf", [c.string("/")?])?
+    let split = core.napi.js_f64(c.env, slash)?
+    if split <= 0.0 || split + 1.0 >= other_length(c, ref)?.to_f64() { return c.null() }
+    let result = c.object()?
+    c.set(result, "providerID", c.method(ref, "slice", [c.number(0.0)?, slash])?)?
+    c.set(result, "modelID", c.method(ref, "slice", [c.number(split + 1.0)?])?)?
+    result
+}
+
+pub fn small_time(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let math = core.napi.js_global(c.env, "Math")?
+    let count = c.method(math, "ceil", [c.number(small_number(c, c.arg(0))? / 4.0)?])?
+    let tokens = core.napi.js_f64(c.env, c.method(math, "max", [count, c.number(0.0)?])?)?
+    c.method(math, "min", [c.number(900000.0)?, c.number(60000.0 + tokens * 40.0)?])?
+}
+
+priv fn small_public(c: Call, model: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, model)? || !core.napi.js_is(c.env, c.get(model, "providerID")?, "opencode")? { return false }
+    let settings = c.get(model, "settings")?
+    core.napi.js_truthy(c.env, settings)? && core.napi.js_is(c.env, c.get(settings, "apiKey")?, "public")?
+}
+
+pub fn small_anonymous(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(small_public(c, c.arg(0))?)
+}
+
+priv fn small_enabled(c: Call, model: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_truthy(c.env, model)? && !core.napi.js_same(c.env, c.get(model, "enabled")?, c.boolean(false))?
+        && !small_public(c, model)?
+}
+
+priv fn small_text(c: Call, model: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !small_enabled(c, model)? { return false }
+    let status = c.get(model, "status")?
+    if core.napi.js_type(c.env, status)? != .Undefined && !core.napi.js_is(c.env, status, "active")? { return false }
+    let caps = c.get(model, "capabilities")?
+    if !core.napi.js_truthy(c.env, caps)? { return true }
+    for kind in ["input", "output"] {
+        let list = c.get(caps, kind)?
+        if !core.napi.js_truthy(c.env, list)? { continue }
+        let supported = for i in 0..other_length(c, list)? {
+            let entry = core.napi.js_at(c.env, list, i.to_u32())?
+            let text = c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [entry])?
+            if c.text(text)?.starts_with("text") { break true }
+        } else { false }
+        if !supported { return false }
+    }
+    true
+}
+
+pub fn small_usable(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(small_text(c, c.arg(0))?)
+}
+
+priv fn small_rank(c: Call, model: u64, tiers: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let size = other_length(c, tiers)?
+    if !core.napi.js_truthy(c.env, model)? { return size }
+    let fields = core.napi.js_list(c.env, [c.get(model, "family")?, c.get(model, "id")?])?
+    let name = c.method(fields, "join", [c.string(" ")?])?
+    let normalized = c.text(c.method(name, "toLowerCase", [])?)?.replace("_", "-")
+    for i in 0..size {
+        if normalized.contains(c.text(core.napi.js_at(c.env, tiers, i.to_u32())?)?) { return i }
+    }
+    size
+}
+
+pub fn small_tier(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let n = small_rank(c, c.arg(0), c.arg(1))?
+    if n == other_length(c, c.arg(1))? { return c.null() }
+    core.napi.js_at(c.env, c.arg(1), n.to_u32())?
+}
+
+pub fn small_pick(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let best = c.null()
+    let rank = other_length(c, c.arg(2))?
+    let date: f64 = 0.0
+    for i in 0..other_length(c, c.arg(0))? {
+        let candidate = core.napi.js_at(c.env, c.arg(0), i.to_u32())?
+        if !core.napi.js_truthy(c.env, candidate)? || !core.napi.js_same(c.env, c.get(candidate, "providerID")?, c.arg(1))? { continue }
+        if !small_text(c, candidate)? { continue }
+        let n = small_rank(c, candidate, c.arg(2))?
+        if n > rank || n == other_length(c, c.arg(2))? { continue }
+        let time = c.get(candidate, "time")?
+        let released = if core.napi.js_truthy(c.env, time)? { small_number(c, c.get(time, "released")?)? } else { 0.0 }
+        let at = if released > 0.0 || released < 0.0 { released } else { 0.0 }
+        if n == rank && at <= date { continue }
+        best = candidate
+        rank = n
+        date = at
+    }
+    if !core.napi.js_truthy(c.env, best)? { return c.null() }
+    let result = c.object()?
+    c.set(result, "providerID", c.get(best, "providerID")?)?
+    c.set(result, "modelID", c.get(best, "id")?)?
+    result
+}
+
+pub fn small_variant(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let variant = c.arg(1)
+    if !core.napi.js_truthy(c.env, variant)? { return c.undefined() }
+    if !core.napi.js_truthy(c.env, c.arg(0))? { return variant }
+    let choices = c.get(c.arg(0), "variants")?
+    if !core.napi.js_is_array(c.env, choices)? { return c.undefined() }
+    for i in 0..other_length(c, choices)? {
+        let choice = core.napi.js_at(c.env, choices, i.to_u32())?
+        if core.napi.js_truthy(c.env, choice)? && core.napi.js_same(c.env, c.get(choice, "id")?, variant)? { return variant }
+    }
+    c.undefined()
+}
+
+pub fn small_retry(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = c.arg(0)
+    if !core.napi.js_truthy(c.env, error)? { return c.boolean(false) }
+    let tag = c.get(error, "_tag")?
+    if core.napi.js_is(c.env, tag, "ServiceUnavailableError")? {
+        return c.boolean(core.napi.js_is(c.env, c.get(error, "service")?, "plugin")?)
+    }
+    if !core.napi.js_is(c.env, tag, "ModelNotFoundError")? { return c.boolean(false) }
+    for key in ["providerID", "modelID"] {
+        if !core.napi.js_same(c.env, c.get(error, key)?, c.get(c.arg(1), key)?)? { return c.boolean(false) }
+    }
+    c.boolean(true)
+}
+
+pub fn small_clip(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let length = other_length(c, c.arg(0))?
+    if length < 200 || core.napi.js_f64(c.env, c.arg(1))? >= 3.0 { return c.null() }
+    let part = c.method(c.arg(0), "slice", [c.number(0.0)?, c.number(length.to_f64() * 0.75)?])?
+    c.method(part, "concat", [c.string("…")?])?
+}
+
+pub fn small_authenticated(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let set = core.napi.js_global(c.env, "Set")?
+    let enabled = core.napi.js_new(c.env, set, [])?
+    let result = core.napi.js_new(c.env, set, [])?
+    for i in 0..other_length(c, c.arg(1))? {
+        let model = core.napi.js_at(c.env, c.arg(1), i.to_u32())?
+        if !small_enabled(c, model)? { continue }
+        let id = c.get(model, "providerID")?
+        if core.napi.js_type(c.env, id)? == .Text && core.napi.js_truthy(c.env, id)? { let _ = c.method(enabled, "add", [id])? }
+    }
+    for i in 0..other_length(c, c.arg(0))? {
+        let provider = core.napi.js_at(c.env, c.arg(0), i.to_u32())?
+        if !core.napi.js_truthy(c.env, provider)? { continue }
+        let id = c.get(provider, "id")?
+        if core.napi.js_is_true(c.env, c.method(enabled, "has", [id])?)? { let _ = c.method(result, "add", [id])? }
+    }
+    let array = core.napi.js_global(c.env, "Array")?
+    let ids = c.method(array, "from", [enabled])?
+    for i in 0..other_length(c, ids)? {
+        let _ = c.method(result, "add", [core.napi.js_at(c.env, ids, i.to_u32())?])?
+    }
+    c.method(array, "from", [result])?
+}

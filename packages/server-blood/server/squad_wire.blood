@@ -1,0 +1,15 @@
+namespace server
+
+// The envelope negotiates compatibility. Only the inner request carries
+// authority and must still pass the machine agent's normal input checks.
+priv fn squad_unwrap(raw:std.json.Value) -> std.json.Value {
+    let verb = field_text(raw,"action")
+    if verb.starts_with("workflow-agent.") { return raw.clone() }
+    let versions:Vec<str> = ["node.squad.v1","node.squad.coordinator.v1","node.squad.coordinator.v2","node.squad.coordinator.v3"]
+    if !versions.contains(verb) { return .Null }
+    let request = queue_value(raw,"input")
+    let action = field_text(request,"action")
+    if action != "workflow-agent.start" && action != "workflow-agent.follow-up" { return .Null }
+    if !field_text(queue_value(request,"input"),"runId").starts_with("pool_") { return .Null }
+    request
+}

@@ -1,0 +1,234 @@
+namespace wfhost
+
+priv fn resume_frame(script: str, answers: str, saved: std.json.Value) -> std.json.Value
+    needs { Nesting, std.sys.Clock } fails { Failure } {
+    let request = std.json.Value.parse("{\"runId\":\"run\",\"script\":${q(script)},\"args\":{},\"steps\":[],\"answers\":$answers}") ?? fail .Channel
+    let slice = native_run(request,native_parse(script)?,saved,false)?
+    std.json.Value.parse(slice.frame) ?? fail .Channel
+}
+
+test "a format 5 pause resumes the second identical question without repeating either log" {
+    provide { std.sys.Host, Nesting } {
+        // Psychoscript 0.20.0 suspended directly with the workflow-independent guest
+        // from e1d48ba711 and answer A for run:2. Keep this independent of offline_export.
+        let graph = std.json.Value.parse(std.sys.Fs.read_text("psychoscript-v5.json")?)?
+        let script = r#"export const meta={name:"probe",description:"Resume"};log("before");const a=await ask("Keep?");log(a.note);const b=await ask("Keep?");return [a.note,b.note];"#
+        let history = r#"[{"call":"run:2","value":{"choice":null,"note":"A"}}]"#
+        let req = std.json.Value.parse("{\"runId\":\"run\",\"script\":${q(script)},\"args\":{},\"steps\":[],\"answers\":$history}")?
+        let saved = import_pause(req,native_parse(script) ?? .Null,graph) ?? .Null
+        assert !saved.is_null()
+        let retry = resume_frame(script,"[]",saved) ?? .Null
+        assert text(retry,"kind") == "park" && field(retry,"changes").encode() == "[]"
+        let calls = field(retry,"calls")
+        let call = calls.at(0) ?? .Null
+        assert calls.len() == 1 && text(call,"call") == "run:5" && text(call,"op") == "ask"
+        assert text(field(call,"payload"),"question") == "Keep?"
+        assert field(field(call,"payload"),"occurrence").as_u64() == .Some(2)
+        let done = resume_frame(script,r#"[{"call":"run:5","value":{"choice":null,"note":"B"}}]"#,saved) ?? .Null
+        assert text(done,"kind") == "done" && field(done,"changes").encode() == "[]"
+        assert field(done,"value").encode() == r#"["A","B"]"#
+    }
+}
+
+test "a partial parallel answer survives a restart and does not repeat the settled call" {
+    provide { std.sys.Host, Nesting } {
+        let script = "export const meta={name:'pair',description:'Pair'};return await parallel([()=>ask('one'),()=>ask('two')]);"
+        let first = resume_frame(script,"[]",.Null) ?? .Null
+        let calls = field(first,"calls")
+        assert text(first,"kind") == "park" && calls.len() == 2
+        let left = calls.at(0) ?? .Null
+        let right = calls.at(1) ?? .Null
+        let checkpoint = std.json.Value.parse(text(first,"snapshot")) ?? .Null
+        assert (try resume_frame(script.replace("two","changed"),"[]",checkpoint)).is_err()
+        let native = native_parse(script) ?? .Null
+        let state = std.json.decode<Continuation>(field(checkpoint,"state").encode())?
+        let one = "{\"op\":\"ask\",\"key\":\"ask-${hash(r#"["one",null]"#)}-1\",\"call\":${q(text(left,"call"))},\"fork\":null}"
+        let two = "{\"op\":\"ask\",\"key\":\"ask-${hash(r#"["two",null]"#)}-1\",\"call\":${q(text(right,"call"))},\"fork\":null}"
+        let req = "{\"runId\":\"run\",\"args\":{},\"steps\":[],\"answers\":[],\"script\":${q(script)},\"history\":"
+        let swapped = std.json.Value.parse("$req[$two,$one]}")?
+        assert (try offline_export(swapped,native,state,Map.new(),Map.new())).is_err()
+        let ordered = std.json.Value.parse("$req[$one,$two]}")?
+        let exported = offline_export(ordered,native,state,Map.new(),Map.new()) ?? ""
+        assert exported != ""
+        let graph = std.json.Value.parse(text(std.json.Value.parse(exported)?,"snapshot"))?
+        let restored_pair = import_pause(ordered,native,graph) ?? .Null
+        assert !restored_pair.is_null()
+        assert field(resume_frame(script,"[]",restored_pair) ?? .Null,"calls") == calls
+        let answered = "[{\"call\":${q(text(right,"call"))},\"value\":\"B\"}]"
+        let second = resume_frame(script,answered,restored_pair) ?? .Null
+        let remaining = field(second,"calls")
+        assert remaining.len() == 1 && (remaining.at(0) ?? .Null) == left
+        let restored = std.json.Value.parse(text(second,"snapshot")) ?? .Null
+        let last = "[{\"call\":${q(text(left,"call"))},\"value\":\"A\"}]"
+        let done = resume_frame(script,last,restored) ?? .Null
+        assert text(done,"kind") == "done" && field(done,"value").encode() == r#"["A","B"]"#
+    }
+}
+
+test "a suspended loop keeps lexical state and special values without replaying the prefix" {
+    provide { std.sys.Host, Nesting } {
+        let script = r#"export const meta={name:"scope",description:"Scope"};
+            const box={missing:undefined,limit:Infinity};
+            let total=0;
+            for(let i=0;i<4;i++){
+                if(i===1)continue;
+                if(i===3)break;
+                total+=i;
+            }
+            if(total===2){let total=7;log(total)}
+            phase("Review");
+            const answer=await ask("Continue?",{choices:["Yes","No"]});
+            return [box.missing===undefined,box.limit===Infinity,total,answer];"#
+        let first = resume_frame(script,"[]",.Null) ?? .Null
+        let pending = field(first,"calls").at(0) ?? .Null
+        assert text(first,"kind") == "park"
+        assert text(field(first,"changes").at(0) ?? .Null,"message") == "7"
+        assert text(field(pending,"payload"),"phase") == "Review"
+        assert field(field(pending,"payload"),"choices").encode() == r#"["Yes","No"]"#
+        let saved = std.json.Value.parse(text(first,"snapshot"))?
+        assert field(saved,"nativeWorkflow").encode() == "2"
+        let answers = "[{\"call\":${q(text(pending,"call"))},\"value\":\"ok\"}]"
+        let done = resume_frame(script,answers,saved) ?? .Null
+        assert field(done,"changes").encode() == "[]"
+        assert field(done,"value").encode() == r#"[true,true,2,"ok"]"#
+    }
+}
+
+test "pipeline resumes the right lane and does not repeat an earlier effect" {
+    provide { std.sys.Host, Nesting } {
+        let script = r#"export const meta={name:"batch",description:"Batch"};
+            log("start");
+            const rows=await pipeline([1,2],x=>ask("row "+x),y=>y+"!");
+            return rows;"#
+        let frame = resume_frame(script,"[]",.Null) ?? .Null
+        assert field(frame,"changes").len() == 1
+        let calls = field(frame,"calls")
+        assert calls.len() == 2
+        let a = text(calls.at(0) ?? .Null,"call")
+        let b = text(calls.at(1) ?? .Null,"call")
+        assert a != b
+        let saved = std.json.Value.parse(text(frame,"snapshot"))?
+        let answers = "[{\"call\":${q(b)},\"value\":\"B\"},{\"call\":${q(a)},\"value\":\"A\"}]"
+        let done = resume_frame(script,answers,saved) ?? .Null
+        assert field(done,"changes").encode() == "[]" && field(done,"value").encode() == r#"["A!","B!"]"#
+    }
+}
+
+test "round jobs preserve the call and finish when the queue closes" {
+    provide { std.sys.Host, Nesting } {
+        let script = r#"export const meta={name:"round",description:"Round"};
+            let n=0;
+            while(true){
+                const job=await nextJob();
+                if(!job)break;
+                await agent(job.id,{id:job.id,schema:job.schema});
+                n++;
+            }
+            return n;"#
+        let frame = resume_frame(script,"[]",.Null) ?? .Null
+        let ops: Vec<str> = ["nextJob","agent","nextJob"]
+        let values: Vec<str> = [r#"{"id":"job","schema":{"z":0,"4":true,"2":false}}"#,r#"{"z":1}"#,"null"]
+        for i in 0..ops.len() {
+            let calls = field(frame,"calls")
+            let call = calls.at(0) ?? .Null
+            assert calls.len() == 1 && text(call,"op") == ops[i]
+            let saved = std.json.Value.parse(text(frame,"snapshot"))?
+            let retry = resume_frame(script,"[]",saved) ?? .Null
+            assert field(retry,"calls") == calls && field(retry,"changes").len() == 0
+            let answer = "[{\"call\":${q(text(call,"call"))},\"value\":${values[i]}}]"
+            frame = resume_frame(script,answer,saved) ?? .Null
+        }
+        assert text(frame,"kind") == "done" && field(frame,"value").encode() == "1"
+    }
+}
+
+test "caught failures, map callbacks and short circuits respect effect order" {
+    provide { std.sys.Host, Nesting } {
+        let script = r#"export const meta={name:"calc",description:"Calc"};
+            const rows=[1,2,3].filter(x=>x>1).map(x=>x*2);
+            try {throw new Error("stop")} catch(e){log(e.message)}
+            const [a,b]=rows;
+            return [false && await ask("never"),`sum=${a+b}`,1/0,0/0];"#
+        let frame = resume_frame(script,"[]",.Null) ?? .Null
+        assert text(frame,"kind") == "done"
+        assert text(field(frame,"changes").at(0) ?? .Null,"message") == "stop"
+        assert field(frame,"value").encode() == r#"[false,"sum=10",null,null]"#
+    }
+}
+
+test "native admission checks the approved webhook and schedule" {
+    provide { std.sys.Host, Engine } {
+        let scratch = std.bytes.Bytes.new()
+        assert (zone_known("America/New_York",mut scratch) ?? false)
+        assert !(zone_known("Invalid/City",mut scratch) ?? true)
+        assert calendar(cron_fields("0 1 29 FEB *")) && !calendar(cron_fields("0 1 30 FEB *"))
+        let meta = std.json.Value.parse(r#"{"triggers":[{"webhook":"github","events":["issue.opened"],"readOnly":true}]}"#)?
+        let raw = r#"{"op":"webhook","trigger":{"index":0},"args":{"trigger":{"provider":"github","event":"issue","action":"opened"}}}"#
+        let request = std.json.Value.parse(raw)?
+        assert (triggers(request,meta,mut scratch) ?? "").contains("\"readOnly\":true")
+        for mismatch in [raw.replace("github","gitlab"),raw.replace("opened","closed")] {
+            let changed = std.json.Value.parse(mismatch)?
+            assert (try triggers(changed,meta,mut scratch)).is_err()
+        }
+    }
+}
+
+test "a runaway loop stops at the iteration budget" {
+    provide { std.sys.Host, Nesting } {
+        let script = "export const meta={name:'cap',description:'Cap'};while(true){log('loop')}"
+        let frame = resume_frame(script,"[]",.Null) ?? .Null
+        assert text(frame,"kind") == "failed" && text(frame,"error") == "Workflow iteration budget exceeded"
+        assert field(frame,"changes").len() == 4096
+    }
+}
+
+test "a replay uses the recorded step clock and refuses an unjournaled clock" {
+    provide { std.sys.Host, Nesting } {
+        let prefix = "export const meta={name:'clock',description:'Clock'};"
+        let unsafe = resume_frame("${prefix}return Date.now()","[]",.Null) ?? .Null
+        assert text(unsafe,"kind") == "failed" && text(unsafe,"error").contains("only available inside step")
+        let script = "${prefix}return step('read',()=>Date.now())"
+        let native = native_parse(script) ?? .Null
+        let req = std.json.Value.parse("{\"runId\":\"run\",\"script\":${q(script)},\"steps\":[{\"key\":\"step-${hash("read")}-1\",\"state\":\"completed\",\"result\":17}]}")?
+        let .Ok(slice) = try native_run(req,native,.Null,false) else { assert false; return }
+        let result = std.json.Value.parse(slice.frame)?
+        assert field(result,"changes").encode() == "[]" && field(result,"value").encode() == "17"
+    }
+}
+
+test "an unsupported calculation after a pause asks for fallback without repeating earlier effects" {
+    provide { std.sys.Host, Nesting } {
+        let script = "export const meta={name:'late',description:'Late'};log('once');const a=await ask('Q');return a**0.5;"
+        let first = resume_frame(script,"[]",.Null) ?? .Null
+        let saved = std.json.Value.parse(text(first,"snapshot"))?
+        let call = text(field(first,"calls").at(0) ?? .Null,"call")
+        let req = std.json.Value.parse("{\"runId\":\"run\",\"script\":${q(script)},\"answers\":[{\"call\":${q(call)},\"value\":2}]}")?
+        let .Ok(slice) = try native_run(req,native_parse(script) ?? .Null,saved,true) else { assert false; return }
+        let result = std.json.Value.parse(slice.frame)?
+        assert slice.engine && field(result,"changes").encode() == "[]"
+    }
+}
+
+test "declared arguments preserve input order, apply defaults and reject unsafe integers" {
+    let meta = std.json.Value.parse(r#"{"args":{"a":{"type":"integer","default":4},"b":{"type":"integer","required":true}}}"#)?
+    let request = std.json.Value.parse(r#"{"op":"compile","args":{"b":2}}"#)?
+    assert (arguments(request,meta) ?? "") == r#","args":{"b":2,"a":4}"#
+    let invalid = std.json.Value.parse(r#"{"op":"compile","args":{"b":9007199254740992}}"#)?
+    assert (try arguments(invalid,meta)).is_err()
+    for raw in [r#"{"op":"compile","args":{}}"#,r#"{"op":"compile","args":{"b":2,"extra":1}}"#] {
+        assert (try arguments(std.json.Value.parse(raw) ?? .Null,meta)).is_err()
+    }
+}
+
+test "compiled metadata carries concurrency for the scheduler and defaults to one" {
+    provide { std.sys.Host, Engine } {
+        let request = std.json.Value.parse(r#"{"op":"check"}"#)?
+        let buffer = std.bytes.Bytes.zeroed(4096)
+        let cases: Vec<(str,u64)> = [("",1),(",\"concurrency\":3",3)]
+        for (extra,limit) in cases {
+            let parsed = std.json.Value.parse("{\"meta\":{\"name\":\"daily\",\"description\":\"Daily\"$extra},\"phases\":[]}")?
+            let result = std.json.Value.parse(compile(request,parsed,mut buffer) ?? "null")?
+            assert field(result,"concurrency").as_u64() == .Some(limit)
+        }
+    }
+}

@@ -1,0 +1,185 @@
+namespace core
+
+pub fn gh_mut_graph_write(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_await(c, try c.method(c.arg(0), "graphql", [c.arg(1), c.arg(2)]), c.receiver(), "github.fallback", "github.gqlReject")? }
+priv fn gh_mut_send(c: Call, key: str, query: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_mut_graph(c, key, query, "mutGraphResult", "github.gqlReject")? }
+priv fn gh_mut_reject422(c: Call, message: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_throw(c.env, gh_dep(c, "mutationError", [c.string(message)?, c.string("SOURCE_CONTROL_MUTATION_REJECTED")?, c.number(422.0)?])?)?
+}
+priv fn gh_review_write(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let op = gh_op(c)?
+    let provider = gh_req(c, "providerTarget")?
+    let pending = c.get(provider, "pendingReviewId")?
+    let body = gh_input(c, "body")?
+    if op == "ready" || op == "draft" {
+        if gh_truth(c, c.get(provider, "already")?)? { return gh_obj(c, op, c.boolean(true))? }
+        return gh_mut_graph(c, op, gh_obj(c, "pullRequestId", c.get(provider, "nodeId")?)?, "mutGraphResult", "")?
+    }
+    if op == "review-discard" { return gh_mut_send(c, "discard", gh_obj(c, "id", pending)?)? }
+    if op == "review-comment-delete" || op == "review-comment-update" {
+        let query = gh_obj(c, "commentId", gh_comment_id(c, false)?)?
+        if op.ends_with("-delete") { return gh_mut_send(c, "deleteReview", query)? }
+        c.set(query, "body", body)?
+        return gh_mut_send(c, "editReview", query)?
+    }
+    let sha = gh_nested(c, "target", "headSha")?
+    if op == "review-comment" {
+        if gh_truth(c, pending)? { return gh_add_thread(c, pending)? }
+        let query = gh_obj(c, "pullRequestId", c.get(provider, "pullRequestId")?)?
+        c.set(query, "commitOID", sha)?
+        return gh_mut_graph(c, "startReview", query, "mutReviewStarted", "github.gqlReject")?
+    }
+    if op != "review" { gh_mut_invalid(c, "Mutation kind is invalid")? }
+    let verdict = gh_string(c, gh_input(c, "verdict")?)?
+    if verdict != "approve" && verdict != "request-changes" && verdict != "comment" { core.napi.js_raise(c.env, "TypeError", "GitHub review event is unavailable")? }
+    let entry = c.get(gh_wire(c, "REVIEW_EVENTS")?, verdict)?
+    let event = c.get(entry, "event")?
+    gh_put(c, "expectedState", c.get(entry, "state")?)?
+    if gh_truth(c, pending)? {
+        let query = gh_obj(c, "id", pending)?
+        c.set(query, "event", event)?
+        c.set(query, "body", gh_or_null(c, body)?)?
+        return gh_mut_send(c, "submit", query)?
+    }
+    if verdict == "comment" && !gh_defined(c, body)? { gh_mut_reject422(c, "A review with no comments needs text")? }
+    let query = gh_mut_query(c, false)?
+    c.set(query, "commit_id", gh_needed(c, sha, "headSha")?)?
+    c.set(query, "event", event)?
+    gh_write_optional(c, query, "body")?
+    gh_reject_rest(c, "pulls", "createReview", query, "mutGraphResult")?
+}
+pub fn gh_mut_review_started(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = gh_path(c, c.arg(0), ["addPullRequestReview", "pullRequestReview", "id"])?
+    if !gh_str(c, id)? || !gh_truth(c, id)? { gh_invalid(c, "GitHub returned an invalid review")? }
+    gh_add_thread(c, id)?
+}
+priv fn gh_add_thread(c: Call, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let query = gh_obj(c, "pullRequestReviewId", id)?
+    gh_copy(c, query, gh_req(c, "input")?, ["path", "body"])?
+    if !gh_defined(c, gh_input(c, "line")?)? { c.set(query, "subjectType", c.string("FILE")?)? }
+    else {
+        let side = c.string(if gh_is(c, gh_input(c, "side")?, "old")? { "LEFT" } else { "RIGHT" })?
+        c.set(query, "subjectType", c.string("LINE")?)?
+        c.set(query, "line", gh_input(c, "line")?)?
+        c.set(query, "side", side)?
+        let start = gh_input(c, "startLine")?
+        c.set(query, "startLine", start)?
+        c.set(query, "startSide", if gh_defined(c, start)? { side } else { c.undefined() })?
+    }
+    gh_mut_send(c, "addThread", gh_obj(c, "input", query)?)?
+}
+priv fn gh_disc_write(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let op = gh_op(c)?
+    let input = gh_req(c, "input")?
+    if op == "discussion-comment-update" { return gh_mut_send(c, "editComment", gh_from(c, input, ["commentId", "body"])?)? }
+    if op == "discussion-comment-delete" { return gh_mut_send(c, "deleteComment", gh_obj(c, "id", gh_input(c, "commentId")?)?)? }
+    if op == "discussion-answer" {
+        let query = gh_obj(c, "id", gh_comment_id(c, false)?)?
+        return gh_mut_send(c, if gh_truth(c, gh_need(c, "answer")?)? { "mark" } else { "unmark" }, query)?
+    }
+    let discussion = gh_needed(c, gh_nested(c, "providerTarget", "discussion")?, "discussion")?
+    let id = c.get(discussion, "id")?
+    gh_put(c, "discussionId", id)?
+    let query = gh_obj(c, "discussionId", id)?
+    if op == "discussion-comment" {
+        c.set(query, "body", gh_input(c, "body")?)?
+        c.set(query, "replyToId", gh_or_null(c, gh_input(c, "replyTo")?)?)?
+        return gh_mut_send(c, "addComment", query)?
+    }
+    if op == "discussion-state" {
+        if !gh_is(c, gh_need(c, "state")?, "closed")? { return gh_mut_send(c, "reopen", query)? }
+        c.set(query, "reason", c.get(gh_wire(c, "DISCUSSION_CLOSE_REASONS")?, gh_string(c, gh_input(c, "reason")?)?)?)?
+        return gh_mut_send(c, "close", query)?
+    }
+    if op == "discussion-update" {
+        c.set(query, "title", gh_need(c, "title")?)?
+        gh_write_optional(c, query, "body")?
+        return gh_mut_send(c, if gh_defined(c, gh_input(c, "body")?)? { "update" } else { "title" }, query)?
+    }
+    let labels = c.get(discussion, "labels")?
+    let current = gh_mut_label_names(c, labels)?
+    let desired = gh_input(c, "labels")?
+    let change = if gh_defined(c, desired)? { gh_dep(c, "changeFromSet", [current, desired])? } else { gh_dep(c, "labelChangeOf", [input])? }
+    let adding = gh_diff_names(c, c.get(change, "add")?, current)?
+    let remove = gh_array_empty(c)?
+    for label in gh_values(c, labels)? {
+        if gh_truth(c, c.method(c.get(change, "remove")?, "includes", [c.get(label, "name")?])?)? { gh_push(c, remove, c.get(label, "id")?)? }
+    }
+    gh_put(c, "remove", remove)?
+    gh_put(c, "adding", adding)?
+    let names = gh_values(c, adding)?
+    if names.is_empty() { return gh_disc_remove(c)? }
+    let vars = gh_from(c, gh_req(c, "project")?, ["owner", "name"])?
+    let declarations: Vec<str> = []
+    let selections: Vec<str> = []
+    let dollar = r"$"
+    for i in 0..names.len() {
+        c.set(vars, "l$i", names[i])?
+        declarations.push("${dollar}l$i: String!")
+        selections.push("l$i: label(name: ${dollar}l$i) { id name }")
+    }
+    let doc = "query(${dollar}owner: String!, ${dollar}name: String!, ${std.text.join(declarations, ", ")}) { repository(owner: ${dollar}owner, name: ${dollar}name) { ${std.text.join(selections, " ")} } }"
+    gh_await(c, try c.method(gh_req(c, "octokit")?, "graphql", [c.string(doc)?, vars]), c.receiver(), "github.discLabels", "github.gqlReject")?
+}
+pub fn gh_disc_labels(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let names = gh_values(c, gh_req(c, "adding")?)?
+    let add = gh_array_empty(c)?
+    for i in 0..names.len() {
+        let id = gh_path(c, c.arg(0), ["repository", "l$i", "id"])?
+        if !gh_str(c, id)? { gh_mut_reject422(c, "Label ${c.text(names[i])?} does not exist in this repository")? }
+        gh_push(c, add, id)?
+    }
+    let args = gh_obj(c, "id", gh_req(c, "discussionId")?)?
+    c.set(args, "labelIds", add)?
+    gh_mut_graph(c, "addLabels", args, "discRemove", "github.gqlReject")?
+}
+pub fn gh_disc_remove(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let remove = gh_req(c, "remove")?
+    if core.napi.js_len(c.env, remove)? == 0 { return c.object()? }
+    let args = gh_obj(c, "id", gh_req(c, "discussionId")?)?
+    c.set(args, "labelIds", remove)?
+    gh_mut_graph(c, "removeLabels", args, "mutationEmpty", if core.napi.js_len(c.env, gh_req(c, "adding")?)? > 0 { "github.discPartial" } else { "github.gqlReject" })?
+}
+pub fn gh_disc_partial(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let options = gh_obj(c, "cause", gh_dep(c, "graphqlRejection", [c.arg(0)])?)?
+    core.napi.js_throw(c.env, core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string("GitHub changed only part of the labels")?, options])?)?
+    c.undefined()
+}
+pub fn gh_mut_graph_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let op = gh_op(c)?
+    let data = c.arg(0)
+    if op == "review" {
+        let state = if gh_truth(c, gh_nested(c, "providerTarget", "pendingReviewId")?)? { gh_path(c, data, ["submitPullRequestReview", "pullRequestReview", "state"])? } else { gh_path(c, data, ["data", "state"])? }
+        if !gh_eq(c, state, gh_req(c, "expectedState")?)? { gh_invalid(c, "GitHub returned an invalid review")? }
+        return gh_obj(c, "commented", c.boolean(gh_defined(c, gh_input(c, "body")?)?))?
+    }
+    if op == "ready" || op == "draft" {
+        let draft = op == "draft"
+        let result = gh_path(c, data, [if draft { "convertPullRequestToDraft" } else { "markPullRequestReadyForReview" }, "pullRequest"])?
+        if !gh_plain(c, result)? || !gh_eq(c, c.get(result, "id")?, gh_nested(c, "providerTarget", "nodeId")?)? || !gh_eq(c, c.get(result, "isDraft")?, c.boolean(draft))? { gh_invalid(c, if draft { "GitHub returned an invalid convert-to-draft result" } else { "GitHub returned an invalid ready-for-review result" })? }
+        return gh_obj(c, op, c.boolean(true))?
+    }
+    if op == "review-comment" && !gh_str(c, gh_path(c, data, ["addPullRequestReviewThread", "thread", "id"])?)? { gh_invalid(c, "GitHub returned an invalid review comment")? }
+    if op == "review-comment-update" && !gh_eq(c, gh_path(c, data, ["updatePullRequestReviewComment", "pullRequestReviewComment", "id"])?, gh_input(c, "commentId")?)? { gh_invalid(c, "GitHub returned an invalid review comment")? }
+    if op == "discussion-state" {
+        let state = gh_input(c, "state")?
+        let closed = gh_is(c, state, "closed")?
+        let actual = gh_path(c, data, [if closed { "closeDiscussion" } else { "reopenDiscussion" }, "discussion", "closed"])?
+        if !gh_eq(c, actual, c.boolean(closed))? { gh_invalid(c, "GitHub returned an unexpected state")? }
+        return gh_obj(c, "state", state)?
+    }
+    if op == "discussion-update" {
+        let row = gh_path(c, data, ["updateDiscussion", "discussion"])?
+        let id = gh_field(c, row, "id")?
+        if !gh_str(c, id)? || !gh_eq(c, id, gh_req(c, "discussionId")?)? || !gh_text_match(c, row)? { gh_invalid(c, "GitHub returned an invalid discussion update")? }
+    }
+    if op == "discussion-comment" && !gh_str(c, gh_path(c, data, ["addDiscussionComment", "comment", "id"])?)? { gh_invalid(c, "GitHub returned an invalid comment")? }
+    if op == "discussion-comment-update" {
+        let row = gh_path(c, data, ["updateDiscussionComment", "comment"])?
+        if !gh_plain(c, row)? || !gh_eq(c, c.get(row, "id")?, gh_input(c, "commentId")?)? || !gh_eq(c, c.get(row, "body")?, gh_input(c, "body")?)? { gh_invalid(c, "GitHub returned an invalid comment")? }
+    }
+    if op == "discussion-answer" {
+        let field = if gh_truth(c, gh_input(c, "answer")?)? { "markDiscussionCommentAsAnswer" } else { "unmarkDiscussionCommentAsAnswer" }
+        if !gh_str(c, gh_path(c, data, [field, "discussion", "id"])?)? { gh_invalid(c, "GitHub returned an invalid answer")? }
+    }
+    c.object()?
+}

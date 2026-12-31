@@ -1,0 +1,7 @@
+core.indexTokens core_index_tokens call
+core.indexActivity core_index_activity call
+core.indexArchive core_index_archive call
+core.indexSession core_index_session call
+core.indexList core_index_list call
+core.indexEvent core_index_event call
+core.indexPut core_index_put call

@@ -1,0 +1,232 @@
+namespace core
+
+pub fn grs_select(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let best = c.null()
+    let score: u64 = 0
+    let upstream = c.get(c.arg(1), "upstreamBranch")?
+    let default_branch = c.get(c.arg(1), "defaultBranch")?
+    for row in fg_items(c, c.arg(0))? {
+        let rank: u64 = 1
+        if forge_word(c, row, "status")? == "NEW" {
+            let branch = c.get(row, "branch")?
+            if core.napi.js_truthy(c.env, upstream)? && core.napi.js_same(c.env, upstream, branch)? { return row }
+            rank = if core.napi.js_truthy(c.env, default_branch)? && core.napi.js_same(c.env, default_branch, branch)? { 3 } else { 2 }
+        }
+        if rank > score || (rank == score && rank != 3 && fg_string(c, c.get(row, "updated")?)? > fg_string(c, c.get(best, "updated")?)?) {
+            score = rank
+            best = row
+        }
+    }
+    best
+}
+
+pub fn grs_query(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let project = c.text(c.arg(0))?
+    let options = c.arg(1)
+    let q = "project:$project"
+    q.push(match forge_word(c, options, "state")? {
+        "all" => "", "merged" => " status:merged", "closed" => " status:closed", _ => " status:open",
+    })
+    q.push(match forge_word(c, options, "people")? {
+        "created" => " owner:self", "assigned" => " attention:self", "reviewRequested" => " reviewer:self -owner:self", _ => "",
+    })
+    for label in fg_items(c, c.get(options, "labels")?)? {
+        let text = c.text(git_replace(c, label, "[\"\\\\]", "g", c.string("\\$&")?)?)?
+        q.push(" hashtag:\"$text\"")
+    }
+    let query = forge_word(c, options, "query")?.trim()
+    if git_present(c, forge_match(c, c.string(query)?, "^[0-9]+$")?)? { q.push(" change:$query") }
+    else {
+        let words = git_replace(c, c.string(query)?, "[\"\\\\]", "g", c.string(" ")?)?
+        let message = c.text(git_replace(c, words, r"\s+", "g", c.string(" ")?)?)?.trim()
+        if !message.is_empty() { q.push(" message:\"$message\"") }
+    }
+    c.string(q)?
+}
+
+pub fn grs_revision(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.arg(0)
+    let value = c.arg(1)
+    if !git_present(c, value)? || core.napi.js_is(c.env, value, "")? {
+        let current = c.get(raw, "current_revision")?
+        if !fg_sha(c, current)? { fgt_fail(c, "Gerrit returned a change without a current patchset", 0.0, "")? }
+        return current
+    }
+    let revisions = c.get(raw, "revisions")?
+    let sha = fg_string(c, value)?
+    if !fg_plain(c, revisions)? || !core.napi.js_own(c.env, revisions, sha)? {
+        let number = fg_string(c, c.get(raw, "_number")?)?
+        fgt_fail(c, "Gerrit change $number has no patchset $sha", 404.0, "")?
+    }
+    value
+}
+
+priv fn grs_mismatch(c: Call, key: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    fgt_fail(c, "Gerrit change $key changed", 409.0, "SOURCE_CONTROL_MUTATION_TARGET_MISMATCH")?
+}
+
+pub fn grs_resolve(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let found = c.arg(2)
+    let request = c.get(found, "request")?
+    let project = c.get(found, "project")?
+    let target = fg_pick(c, c.arg(0), ["repositoryId", "bindingRevision", "primaryRemote"])?
+    c.set(target, "project", fg_pick(c, project, ["id", "owner", "name"])?)?
+    for key in ["number", "head", "base", "headSha"] {
+        let actual = c.get(request, key)?
+        let expected = c.get(c.arg(1), key)?
+        if !fgx_absent(c, expected)? && !core.napi.js_same(c.env, expected, actual)? { grs_mismatch(c, key)? }
+        if !fgx_absent(c, actual)? { c.set(target, key, actual)? }
+    }
+    let provider = fg_pick(c, c.get(found, "primary")?, ["project"])?
+    c.set(provider, "number", c.get(request, "number")?)?
+    let out = c.object()?
+    c.set(out, "providerTarget", provider)?
+    c.set(out, "target", target)?
+    out
+}
+
+pub fn grs_head(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let project = c.get(c.arg(0), "project")?
+    let request = c.get(c.arg(0), "request")?
+    let compact = fg_pick(c, project, ["id", "owner", "name"])?
+    let args = c.arg(1)
+    if core.napi.js_is_true(c.env, c.arg(2))? {
+        let sha = c.method(c.get(args, "expectedHeadSha")?, "toLowerCase", [])?
+        if !core.napi.js_same(c.env, c.get(project, "id")?, c.get(c.get(args, "project")?, "id")?)? ||
+            forge_word(c, request, "headSha")?.lower() != c.text(sha)? {
+            fgt_fail(c, "Change request head changed", 409.0, "SOURCE_CONTROL_CHANGE_REQUEST_STALE")?
+        }
+        let out = fg_pick(c, args, ["context"])?
+        c.set(out, "sourceProject", compact)?
+        c.set(out, "targetProject", compact)?
+        c.set(out, "classification", c.string("same-repository")?)?
+        c.set(out, "headSha", sha)?
+        c.set(out, "headRef", c.get(request, "head")?)?
+        c.set(out, "endpoint", c.get(project, "cloneUrl")?)?
+        c.set(out, "requestedRemoteName", c.get(args, "requestedRemoteName")?)?
+        return fg_freeze(c, out)?
+    }
+    let sha = c.string(forge_word(c, c.get(c.arg(0), "raw")?, "current_revision")?.lower())?
+    if !fg_sha(c, sha)? { fgt_fail(c, "Gerrit returned an invalid current patchset", 0.0, "MALFORMED_PROVIDER_RESPONSE")? }
+    let number = fg_string(c, c.get(args, "number")?)?
+    let out = c.object()?
+    c.set(out, "project", compact)?
+    c.set(out, "headSha", sha)?
+    c.set(out, "headBranch", c.string("change-$number")?)?
+    c.set(out, "headOwner", c.get(project, "owner")?)?
+    out
+}
+
+priv fn grs_action(route: str) -> str {
+    match route {
+        "/pr/merge" => "submit", "/pr/ready" => "ready", "/pr/draft" => "draft", "/pr/review" => "vote",
+        "/pr/review/comment" => "addReviewComment", "/pr/review/comment/update" => "updateReviewComment",
+        "/pr/review/comment/delete" => "deleteReviewComment", "/pr/review/discard" => "discardReview",
+        "/pr/comment" => "comment", "/pr/thread/reply" => "replyToThread", "/pr/state" => "setState",
+        "/pr/reviewers" => "setReviewers", _ => "",
+    }
+}
+
+pub fn grs_mutation(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let service = c.arg(0)
+    if core.napi.js_is_array(c.env, service)? {
+        let routes: Vec<u64> = []
+        for route in fg_items(c, service)? { if !grs_action(c.text(route)?).is_empty() { routes.push(route) } }
+        return fg_freeze(c, core.napi.js_list(c.env, routes)?)?
+    }
+    let step = c.arg(1)
+    let route = forge_word(c, step, "route")?
+    let mode = c.text(c.arg(2))?
+    if mode == "prepare" {
+        if !core.napi.js_is_true(c.env, c.method(c.arg(3), "includes", [c.get(step, "route")?])?)? {
+            fgt_fail(c, "Source control mutation is unsupported", 400.0, "INVALID_SOURCE_CONTROL_MUTATION_CONTEXT")?
+        }
+        return c.method(service, "prepare", [step])?
+    }
+    let action = grs_action(route)
+    if action.is_empty() { core.napi.js_raise(c.env, "TypeError", "Cannot read properties of undefined (reading '$mode')")? }
+    let input = c.get(step, "input")?
+    let resolved = c.get(step, "resolved")?
+    let provider = c.get(resolved, "providerTarget")?
+    if mode == "reconcile" {
+        match action {
+            "submit" | "ready" | "draft" => {
+                let kind = if action == "submit" { "merge" } else { action }
+                return c.method(service, "reconcileChangeRequestMutation", [provider, c.string("change-request-$kind")?])?
+            },
+            "setState" => { return c.method(service, "reconcileStateMutation", [provider, c.get(input, "state")?])? },
+            "setReviewers" => { return c.method(service, "reconcileReviewers", [provider, c.get(input, "names")?])? },
+            _ => {
+                let unknown = c.object()?
+                c.set(unknown, "state", c.string("outcome-unknown")?)?
+                return unknown
+            },
+        }
+    }
+    let args = fg_pick(c, resolved, ["providerTarget"])?
+    c.set(args, "expectedTarget", c.get(resolved, "target")?)?
+    let fields: Vec<str> = match action {
+        "vote" => ["votes", "body"], "addReviewComment" => ["position", "body"], "updateReviewComment" => ["commentId", "body"],
+        "deleteReviewComment" => ["commentId"], "comment" => ["body"], "replyToThread" => ["threadId", "body"],
+        "setState" => ["state"], _ => [],
+    }
+    for key in fields { c.set(args, key, c.get(input, key)?)? }
+    if action == "setReviewers" { c.set(args, "reviewers", c.get(input, "names")?)? }
+    c.method(service, action, [args])?
+}
+
+pub fn grs_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.arg(0)
+    let kind = c.text(c.arg(1))?
+    let expected = c.arg(2)
+    let key = ""
+    let ok = false
+    let known = true
+    let result = c.object()?
+    match kind {
+        "change-request-merge" => {
+            key = "merged"
+            ok = forge_word(c, raw, "status")? == "MERGED"
+        },
+        "change-request-ready" | "change-request-draft" => {
+            key = if kind == "change-request-ready" { "ready" } else { "draft" }
+            ok = fg_yes(c, raw, "work_in_progress")? == (key == "draft")
+        },
+        "state" => {
+            let state = c.call(c.arg(3), c.undefined(), [c.get(raw, "status")?])?
+            ok = core.napi.js_same(c.env, state, expected)?
+            known = core.napi.js_truthy(c.env, state)?
+            c.set(result, "state", expected)?
+        },
+        "reviewers" | "diff" => {
+            let ids: Vec<u64> = []
+            let add: Vec<u64> = []
+            let remove: Vec<u64> = []
+            for account in fg_items(c, forge_field(c, c.get(raw, "reviewers")?, "REVIEWER")?)? {
+                let id = forge_field(c, account, "_account_id")?
+                if forge_integer(c, id)? { ids.push(c.string(fg_string(c, id)?)?) }
+            }
+            let list = core.napi.js_list(c.env, ids)?
+            for id in fg_items(c, expected)? { if !core.napi.js_is_true(c.env, c.method(list, "includes", [id])?)? { add.push(id) } }
+            for id in ids { if !core.napi.js_is_true(c.env, c.method(expected, "includes", [id])?)? { remove.push(id) } }
+            if kind == "diff" {
+                c.set(result, "add", core.napi.js_list(c.env, add)?)?
+                c.set(result, "remove", core.napi.js_list(c.env, remove)?)?
+                return result
+            }
+            ok = remove.len() == 0 && core.napi.js_len(c.env, list)? == core.napi.js_len(c.env, expected)?
+            known = false
+        },
+        _ => { known = false },
+    }
+    let out = c.object()?
+    if !key.is_empty() { c.set(result, key, c.boolean(true))? }
+    if !ok && known {
+        result = c.object()?
+        c.set(result, "failureStatus", c.number(409.0)?)?
+        c.set(result, "failureCode", c.string("SOURCE_CONTROL_MUTATION_NOT_APPLIED")?)?
+    }
+    c.set(out, "state", c.string(if ok { "succeeded" } else if known { "failed" } else { "outcome-unknown" })?)?
+    if ok || known { c.set(out, "result", result)? }
+    out
+}

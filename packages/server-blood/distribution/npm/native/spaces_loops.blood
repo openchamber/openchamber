@@ -1,0 +1,82 @@
+namespace core
+
+priv fn loop_running(c: Call, task: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let status = c.get(c.get(task, "state")?, "lastStatus")?
+    core.napi.js_is(c.env, status, "running")? || core.napi.js_is(c.env, status, "queued")?
+}
+
+pub fn loop_active(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(loop_running(c, c.arg(0))?)
+}
+
+pub fn loop_adopt(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let task = c.arg(0)
+    let definition = c.get(c.arg(1), "definition")?
+    let path = c.get(c.arg(1), "filePath")?
+    let adopted = c.call(c.arg(3), c.undefined(), [task, definition])?
+    let execution = c.get(definition, "execution")?
+    let merged = c.call(c.arg(3), c.undefined(), [c.get(task, "execution")?, execution])?
+    c.set(merged, "check", c.get(execution, "check")?)?
+    c.set(adopted, "execution", merged)?
+    c.set(adopted, "loopFile", path)?
+    if core.napi.js_truthy(c.env, c.arg(2))? {
+        let reflect = core.napi.js_global(c.env, "Reflect")?
+        for field in ["runsOn", "syncEnabled"] {
+            let _ = c.method(reflect, "deleteProperty", [adopted, c.string(field)?])?
+        }
+    }
+    adopted
+}
+
+pub fn loop_guard(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.object()?
+    let paths = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    for i in 0..core.napi.js_len(c.env, c.arg(0))?.to_u64() {
+        let task = core.napi.js_at(c.env, c.arg(0), i.to_u32())?
+        let path = c.get(task, "loopFile")?
+        if core.napi.js_truthy(c.env, path)? && loop_running(c, task)? {
+            let _ = c.method(paths, "add", [path])?
+        }
+    }
+    c.set(state, "paths", paths)?
+    c.set(state, "owns", c.arg(1))?
+    c.closure("spaces.loopAllowed", state)?
+}
+
+pub fn loop_allowed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_truthy(c.env, c.get(c.arg(0), "loopFile")?)? { return c.boolean(true) }
+    let owned = c.call(c.get(c.receiver(), "owns")?, c.undefined(), [c.arg(0)])?
+    if !core.napi.js_truthy(c.env, owned)? { return owned }
+    let paths = c.get(c.receiver(), "paths")?
+    c.boolean(!core.napi.js_is_true(c.env, c.method(paths, "has", [c.get(c.arg(1), "filePath")?])?)?)
+}
+
+pub fn loop_hold(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, c.arg(0))?.to_u64() {
+        let item = core.napi.js_at(c.env, c.arg(0), i.to_u32())?
+        if !core.napi.js_is(c.env, spaces_optional(c, item, "scope")?, "project")? {
+            out.push(item)
+            continue
+        }
+        let definition = c.get(item, "definition")?
+        if !core.napi.js_is_true(c.env, spaces_optional(c, definition, "enabled")?)? {
+            out.push(item)
+            continue
+        }
+        let path = c.get(item, "filePath")?
+        let approved = c.method(core.napi.js_global(c.env, "Reflect")?, "get", [c.arg(1), path])?
+        if core.napi.js_same(c.env, approved, c.get(item, "fingerprint")?)? {
+            out.push(item)
+            continue
+        }
+        let reason = if core.napi.js_truthy(c.env, approved)? { "outdated" } else { "required" }
+        let _ = c.method(c.arg(2), "set", [path, c.string(reason)?])?
+        let copy = c.call(c.arg(3), c.undefined(), [item])?
+        let disabled = c.call(c.arg(3), c.undefined(), [definition])?
+        c.set(disabled, "enabled", c.boolean(false))?
+        c.set(copy, "definition", disabled)?
+        out.push(copy)
+    }
+    core.napi.js_list(c.env, out)?
+}

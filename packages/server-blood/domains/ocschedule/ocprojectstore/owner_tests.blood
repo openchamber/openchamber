@@ -1,0 +1,53 @@
+namespace ocprojectstore
+
+test "toggle persists, stale and revoked writers lose, a restored alarm claims once" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("schedule-owner")?
+        defer temp.close_quiet()
+        let dir = std.os.DirFd.open_dir(temp.path())?
+        defer dir.close_quiet()
+        for name in ["projects", "home", "root"] { dir.mkdir_at_bytes(std.bytes.of_str(name),0o700)? }
+        let src = Source { projects:"${temp.path()}/projects",home:"${temp.path()}/home",worktree:"${temp.path()}/root",
+            id:"p",machine:"fixture",timezone:"UTC" }
+        let s = ocschedule.Scope { owner:"fixture",access:ocdispatch.Scope { caller:.Human,allowed:true,
+            project:"p",directory:src.worktree.clone(),now:1767225500000 } }
+        let ctx = ocschedule.Context { loops:[],timezone:"UTC",machine:"fixture",directories:[src.worktree.clone()],
+            targets:[ocschedule.Target { id:"ses_one",project:"p",directory:src.worktree.clone(),archived:false }],
+            fresh_id:"t",run_id:"run_one" }
+        let .Ok(empty) = load(src,s) else { assert(false); return }
+        let p = empty.project.clone()
+        let input = std.json.Value.parse(r#"{"name":"fixture","disabled":true,"targetSessionId":"ses_one","once":"2026-01-01","time":"00:00","prompt":"test","model":"fixture/local"}"#)?
+        let create = p.apply(s,ctx,"schedule.create","",input)
+        assert(create.reply.status == 200 && commit(src,s,empty,p,create.effect).status == 200)
+        let .Ok(off) = load(src,s) else { assert(false); return }
+        let on = std.json.Value.parse(r#"{"disabled":false}"#)?
+        let enable = p.apply(s,ctx,"schedule.toggle","t",on)
+        assert(enable.reply.status == 200)
+        s.access.allowed = false
+        assert(commit(src,s,off,p,enable.effect).status == 403)
+        s.access.allowed = true
+        assert(commit(src,s,off,p,enable.effect).status == 200)
+        assert(commit(src,s,off,p,enable.effect).status == 409)
+        let .Ok(armed) = load(src,s) else { assert(false); return }
+        let .Ok(alarms) = armed.project.alarms(s,ctx,s.access.now) else { assert(false); return }
+        assert(alarms.len() == 1 && alarms[0].due == 1767225600000)
+        let disable = p.apply(s,ctx,"schedule.toggle","t",std.json.Value.parse(r#"{"disabled":true}"#)?)
+        assert(disable.reply.status == 200 && commit(src,s,armed,p,disable.effect).status == 200)
+        let .Ok(paused) = load(src,s) else { assert(false); return }
+        let .Ok(none) = paused.project.alarms(s,ctx,s.access.now) else { assert(false); return }
+        assert(none.is_empty())
+        let again = p.apply(s,ctx,"schedule.toggle","t",on)
+        assert(again.reply.status == 200 && commit(src,s,paused,p,again.effect).status == 200)
+        let .Ok(base) = load(src,s) else { assert(false); return }
+        let due = base.project.clone()
+        s.access.now = alarms[0].due
+        let start = due.tick(s,ctx,alarms[0])
+        assert(start.reply.status == 202 && commit(src,s,base,due,start.effect).status == 200)
+        let .Ok(claimed) = load(src,s) else { assert(false); return }
+        let copy = claimed.project.clone()
+        ctx.run_id = "run_two"
+        assert(copy.tick(s,ctx,alarms[0]).reply.status == 409)
+        assert(copy.apply(s,ctx,"run","t",.Null).reply.status == 409)
+        assert(copy.config == claimed.project.config)
+    }
+}

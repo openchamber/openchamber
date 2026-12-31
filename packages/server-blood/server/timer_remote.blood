@@ -1,0 +1,73 @@
+namespace server
+
+priv fn timer_failure(reason:occaller.Failure) -> ocdispatch.Reply {
+    ocdispatch.Reply { status:reason.status,
+        json:squad_fields([("error",.Str(reason.message.clone())),("code",.Str(reason.code.clone()))]).encode() }
+}
+
+priv fn timer_probe_result(reply:ocdispatch.Reply,id:str,name:str) -> Result<str,ocdispatch.Reply> {
+    let data = std.json.Value.parse(reply.json) ?? .Null
+    if reply.status != 200 {
+        if field_text(data,"code") == "task_not_found" { return .Ok("") }
+        return .Err(reply.clone())
+    }
+    let project = field_text(data,"projectId").trim()
+    if field_text(data,"taskId").trim() != id || project.is_empty() {
+        return .Err(dispatch_failure(409,"Cannot locate tasks on $name"))
+    }
+    .Ok(project)
+}
+
+priv fn timer_forward(config:Access,book:MachineBook,node:str,action:str,input:std.json.Value) -> ocdispatch.Reply
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,DesktopChannel,PushDisk,std.sys.Clock,ocsatellite.Native } {
+    let unavailable = dispatch_failure(503,"The machine did not answer")
+    let row = machine_named(book.rows,node) ?? return unavailable
+    let name = field_text(row,"name")
+    if !agent_enabled(row) { return timer_failure(agent_issue(403,"Agents are turned off for $name. The person can turn them on in Settings > Machines.","agents_off")) }
+    let peer = workflow_peer(config,book,node) ?? return unavailable
+    let caps = std.json.decode<Vec<str>>(queue_value(peer.status,"capabilities").encode()) ?? []
+    if !caps.contains("node.agent-tools.v1") {
+        return timer_failure(occaller.Failure { status:409,code:"needs_update",message:"Update OpenChamber on $name to use $action there" })
+    }
+    if (action == "schedule.toggle" || action == "schedule.update") && queue_value(input,"disabled") == .Bool(false) &&
+        !caps.contains("node.schedule-approval.v1") {
+        return timer_failure(occaller.Failure { status:409,code:"needs_update",
+            message:"Update OpenChamber on $name to turn its scheduled tasks on from here, or turn this task on in Scheduled tasks on $name" })
+    }
+    let payload = std.json.object()
+    if input is .Object { keys,values } {
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            if key != "target" && key != "action" { payload.push(key,values.get(i)) }
+        }
+    }
+    let body = squad_fields([("action",.Str(action.clone())),("input",payload.finish())])
+    let answer = workflow_send(config,book,peer,"/api/openchamber/node/agent-action",.Some(body.encode())) ?? return unavailable
+    if answer.status < 200 || answer.status > 599 || !answer.data.is_object() { return unavailable }
+    ocdispatch.Reply { status:answer.status.to_u16(),json:answer.data.encode() }
+}
+
+// Probe only after a definitive local miss. Never mutate until all eligible
+// machines have answered, and pin the write to the project from the probe.
+priv fn timer_remote(config:Access,call:occaller.Call,missing:ocdispatch.Reply) -> ocdispatch.Reply
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,DesktopChannel,PushDisk,std.sys.Clock,ocsatellite.Native } {
+    let book = machine_book(config) ?? return missing.clone()
+    let task = field_text(call.input,"taskId").trim()
+    let probe = squad_fields([("taskId",.Str(task.clone()))])
+    let found = ""
+    let project = ""
+    for row in book.rows {
+        if !agent_enabled(row) || !queue_value(row,"removal").is_null() { continue }
+        let key = field_text(row,"id")
+        let reply = timer_forward(config,book,key,"schedule.list",probe)
+        let id = match timer_probe_result(reply,task,field_text(row,"name")) {
+            .Ok(value) => value, .Err(error) => return error,
+        }
+        if id.is_empty() { continue }
+        if !found.is_empty() { return dispatch_failure(409,"Several machines have this taskId. Choose target.") }
+        found = key.clone()
+        project = id.clone()
+    }
+    if found.is_empty() { return missing.clone() }
+    timer_forward(config,book,found,call.action,lead_merge(call.input,squad_fields([("projectId",.Str(project))])))
+}

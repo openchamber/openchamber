@@ -1,0 +1,80 @@
+namespace oclinear
+
+priv fn normalize_mapping(input: std.json.Value, generic: bool) -> std.json.Value {
+    let paths = field(input,if generic { "containerProjectPaths" } else { "teamProjectPaths" })
+    let clean = parse("{}")
+    for k in keys_of(paths) {
+        let value = text(paths,k)
+        if k.trim() != "" && value != "" { clean = put(clean,k.trim(),.Str(value)) }
+    }
+    put(one("defaultProjectPath",nullable(text(input,"defaultProjectPath"))),"teamProjectPaths",clean)
+}
+
+priv fn mapping(mut s: State, input: std.json.Value, write: bool, generic: bool, send: Request -> Response) -> Reply fails { Failure } {
+    let workspace = s.active.clone()
+    let _ = valid_token(mut s,workspace,send)?
+    let slices = field(s.mapping,"workspaces")
+    let stored = if slices.is_object() { normalize_mapping(field(slices,workspace),false) } else { normalize_mapping(s.mapping,false) }
+    if write {
+        if !input.is_object() { fail .Invalid("Mapping body must be an object") }
+        if s.malformed_mapping { fail .Remote("Linear mapping file is malformed") }
+        stored = normalize_mapping(input,generic)
+        s.mapping = one("workspaces",put(slices,workspace,stored))
+        s.mapping_changed = true
+    }
+    let teams: Vec<std.json.Value> = []
+    let query = r"query ListLinearTeams($first: Int!, $after: String) { teams(first: $first, after: $after) { nodes { id key name } pageInfo { hasNextPage endCursor } } }"
+    let cursor = ""
+    let paths = field(stored,"teamProjectPaths")
+    for _ in 0..20 {
+        let variables = one("first",number(50))
+        if cursor != "" { variables = put(variables,"after",.Str(cursor.clone())) }
+        let data = request(mut s,workspace,query,variables,send) catch {
+            Failure.Offline => {
+                if !write { fail .Offline }
+                teams.clear()
+                break
+            },
+            _ => ?,
+        }
+        let connection = field(data,"teams")
+        for node in nodes(connection) {
+            let row = team(node)
+            if !row.is_null() { teams.push(put(row,"projectPath",field(paths,text(row,"id")))) }
+        }
+        cursor = text(field(connection,"pageInfo"),"endCursor")
+        if !more(connection) || cursor == "" { break }
+    }
+    if s.malformed_mapping { fail .Remote("Linear mapping file is malformed") }
+    let out = std.json.object()
+    out.push("connected",.Bool(true))
+    out.push("defaultProjectPath",field(stored,"defaultProjectPath"))
+    out.push(if generic { "containers" } else { "teams" },list(teams))
+    Reply { body: out.finish().encode() }
+}
+
+pub fn project_path(view: std.json.Value, id: str, key: str) -> str {
+    let teams = if field(view,"teams").is_array() { field(view,"teams") } else { field(view,"containers") }
+    for prop in ["id","key"] {
+        let wanted = if prop == "id" { id.trim() } else { key.trim() }
+        if wanted == "" { continue }
+        for row in rows(teams) {
+            if text(row,prop) == wanted {
+                let path = text(row,"projectPath")
+                if path != "" { return path }
+                break
+            }
+        }
+    }
+    text(view,"defaultProjectPath")
+}
+
+priv fn preferences(mut s: State, input: std.json.Value, write: bool) -> Reply fails { Failure } {
+    if write {
+        let value = field(input,"sessionComments")
+        if !value.is_bool() { fail .Invalid("sessionComments must be a boolean") }
+        s.settings = put(s.settings,"linearSessionComments",value)
+        s.preferences_changed = true
+    }
+    Reply { body: one("sessionComments",.Bool(flag(s.settings,"linearSessionComments"))).encode() }
+}

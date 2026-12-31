@@ -186,7 +186,7 @@ describe('mobile HTTP headers', () => {
       const session = requests.find((request) => request.url === `${url}/auth/session`);
       expect(session?.headers.get('Authorization')).toBe('Bearer client-token');
       expect(requests.filter((request) => request.url.endsWith('/health')).every(({ headers }) => !headers.has('Authorization'))).toBe(true);
-      expect(requests.filter((request) => requestOrigin(request.url) === url).every((request) => request.headers.get('CF-Access-Client-Id') === 'client-id')).toBe(true);
+      expect(requests.filter((request) => requestOrigin(request.url) === url && !request.headers.has('CF-Access-Client-Id')).every((request) => request.url === `${url}/health`)).toBe(true);
 
       await upsertMobileConnection({ label: 'Other', candidates: [{ kind: 'direct', url: 'https://other.example' }] });
       expect(await autoConnectLastInstance({ fast: false })).toEqual({ status: 'connected' });
@@ -761,7 +761,7 @@ for (const identity of [{ serverId: 'saved' }, { pushServerId: 'saved' }]) {
       expect(requests.splice(0)).toEqual([['/health', null], ['/auth/session', 'Bearer fixture']]);
       serverId = undefined;
       expect(await resumeMobileConnection(true, () => true)).toBe('identity-mismatch');
-      expect(requests).toEqual([['/health', null]]);
+      expect(new Set(requests.map(String))).toEqual(new Set(['/health,']));
     } finally {
       switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
       fetchSpy.mockRestore();

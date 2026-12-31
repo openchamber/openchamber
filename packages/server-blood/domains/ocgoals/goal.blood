@@ -1,0 +1,107 @@
+namespace ocgoals
+
+@derive(Eq)
+pub struct Goal {
+    pub id: str,
+    pub objective: str = "",
+    pub objective_file: bool = false,
+    pub status: str = "active",
+    pub budget: Option<u64> = .None,
+    pub used: u64 = 0,
+    pub baseline: u64 = 0,
+    pub committed: u64 = 0,
+    pub turns: u64 = 0,
+    pub streak: u64 = 0,
+    pub reason: str = "",
+    pub provider: str = "",
+    pub model: str = "",
+    pub cursor: str = "",
+    pub created: u64 = 0,
+    pub updated: u64 = 0,
+}
+
+priv fn field(v: std.json.Value, key: str) -> std.json.Value {
+    if v.get_view(key) is .Some(x) { return x.to_owned() }
+    .Null
+}
+
+priv fn text(v: std.json.Value, key: str) -> str {
+    field(v, key).as_str() ?? ""
+}
+
+priv fn number(v: std.json.Value, key: str) -> u64 {
+    let n = field(v, key).as_f64() ?? 0.0
+    std.num.clamp(n, 0.0, 9007199254740991.0).to_u64()
+}
+
+pub fn parse(metadata: std.json.Value) -> Option<Goal> {
+    let g = field(field(metadata, "openchamber"), "goal")
+    let id = text(g, "id")
+    let status = text(g, "status")
+    let objective = clip(js_trim(text(g, "objective")), 5000)
+    let objective_file = field(g, "objectiveFile").as_bool() ?? false
+    if id.is_empty() || (objective.is_empty() && !objective_file) { return .None }
+    let statuses: Vec<str> = ["active", "paused", "blocked", "budgetLimited", "complete"]
+    if !statuses.contains(status) { return .None }
+    let budget = number(g, "tokenBudget")
+    .Some(Goal {
+        id, status, objective, objective_file,
+        budget: if budget > 0 { .Some(budget) } else { .None },
+        used: number(g, "tokensUsed"), baseline: number(g, "tokensBaseline"),
+        committed: number(g, "tokensCommitted"), turns: number(g, "turnsUsed"),
+        streak: number(g, "auditFailStreak"), reason: clip(text(g, "statusReason"), 200),
+        provider: text(g, "evaluationProviderID"), model: text(g, "evaluationModelID"),
+        cursor: text(g, "lastAccountedMessageID"), created: number(g, "createdAt"), updated: number(g, "updatedAt"),
+    })
+}
+
+// Merge only this patch using the host's session metadata transaction.
+pub fn Goal.patch(g: Goal) -> std.json.Value {
+    let goal = std.json.object()
+    goal.push("id", .Str(g.id.clone()))
+    goal.push("status", .Str(g.status.clone()))
+    goal.push("objective", .Str(g.objective.clone()))
+    goal.push("objectiveFile", .Bool(g.objective_file))
+    if g.budget is .Some(b) { goal.push("tokenBudget", std.json.Value.from_u64(b)) }
+    else { goal.push("tokenBudget", .Null) }
+    goal.push("tokensUsed", std.json.Value.from_u64(g.used))
+    goal.push("tokensBaseline", std.json.Value.from_u64(g.baseline))
+    goal.push("tokensCommitted", std.json.Value.from_u64(g.committed))
+    goal.push("turnsUsed", std.json.Value.from_u64(g.turns))
+    goal.push("auditFailStreak", std.json.Value.from_u64(g.streak))
+    goal.push("statusReason", .Str(g.reason.clone()))
+    goal.push("evaluationProviderID", .Str(g.provider.clone()))
+    goal.push("evaluationModelID", .Str(g.model.clone()))
+    goal.push("lastAccountedMessageID", .Str(g.cursor.clone()))
+    goal.push("createdAt", std.json.Value.from_u64(g.created))
+    goal.push("updatedAt", std.json.Value.from_u64(g.updated))
+    let ns = std.json.object()
+    ns.push("goal", goal.finish())
+    let patch = std.json.object()
+    patch.push("openchamber", ns.finish())
+    patch.finish()
+}
+
+pub fn Store.create(s: Store, id: str, goal_id: str, objective: str, budget: Option<u64>, now: u64) -> Option<Goal> needs { std.sys.Fs } {
+    let fitted = js_trim(objective)
+    if fitted.is_empty() || goal_id.is_empty() || !valid_id(id) { return .None }
+    let marker = "\n\n[… objective trimmed for the auditor — the full prompt was delivered in the chat message …]\n\n"
+    if clip(fitted, 5000) != fitted {
+        let length: u64 = 0
+        for c in marker.chars() { length += if c > 65535 { 2 } else { 1 } }
+        let half = (5000 - length) / 2
+        let end = fitted.len()
+        let units: u64 = 0
+        while end > 0 && units < half {
+            let prev = fitted.floor_char_boundary(end - 1)
+            units += if end - prev == 4 { 2 } else { 1 }
+            if units <= half { end = prev }
+        }
+        fitted = "${clip(fitted, half)}$marker${fitted[end..fitted.len()]}"
+    }
+    let saved = write(s, id, fitted)
+    .Some(Goal {
+        id: goal_id.clone(), objective_file: saved, objective: if saved { "" } else { fitted },
+        budget, created: now, updated: now,
+    })
+}

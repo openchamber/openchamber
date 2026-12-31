@@ -1,0 +1,78 @@
+namespace server
+
+priv fn update_digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for b in s.chars() { if b < 48 || b > 57 { return false } }
+    true
+}
+
+priv fn update_plain(s: str) -> bool {
+    let parts = s.split(".")
+    parts.len() == 3 && update_digits(parts[0]) && update_digits(parts[1]) && update_digits(parts[2])
+}
+
+priv fn update_canary(s: str) -> bool {
+    let halves = s.split("-canary.")
+    if halves.len() != 2 || !update_plain(halves[0]) { return false }
+    let parts = halves[1].split(".")
+    parts.len() == 2 && update_digits(parts[0]) && update_digits(parts[1])
+}
+
+priv fn update_unprefix(s: str) -> str {
+    if s.starts_with("v") { s[1..s.len()].clone() } else { s.clone() }
+}
+
+priv fn update_target(raw: str) -> str {
+    let s = update_unprefix(raw.trim())
+    let base = s.split("+")[0].split("-")[0].clone()
+    if !update_plain(base) || s.len() == base.len()+1 { return "" }
+    if s.len() > base.len() {
+        for b in s[base.len()+1..s.len()].chars() {
+            if !(b == 45 || b == 46 || (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)) { return "" }
+        }
+    }
+    s
+}
+
+priv fn update_number(s: str) -> u64 {
+    let end: u64 = 0
+    while end < s.len() && s.byte(end) >= 48 && s.byte(end) <= 57 { end += 1 }
+    std.num.parse_u64(s[0..end]) ?? 0
+}
+
+// Compatibility compares only release numbers. Upgrade status treats all
+// prereleases of the same version as equal. Changelog ranges order each part.
+priv fn update_order(left: str, right: str, mode: str = "notes") -> std.Ordering {
+    let a = update_unprefix(left).split("+")[0].clone()
+    let b = update_unprefix(right).split("+")[0].clone()
+    let x = a.split("-")[0].split(".")
+    let y = b.split("-")[0].split(".")
+    for i in 0..std.num.max(x.len(), y.len()) {
+        let l = if i < x.len() { update_number(x[i]) } else { 0 }
+        let r = if i < y.len() { update_number(y[i]) } else { 0 }
+        if l < r { return .Less }
+        if l > r { return .Greater }
+    }
+    if mode == "release" { return .Equal }
+    if !a.contains("-") { return if b.contains("-") { .Greater } else { .Equal } }
+    if !b.contains("-") { return .Less }
+    if mode == "status" { return .Equal }
+    let ai = a.find("-") ?? 0
+    let bi = b.find("-") ?? 0
+    let ax = a[ai+1..a.len()].clone().split(".")
+    let bx = b[bi+1..b.len()].clone().split(".")
+    for i in 0..std.num.max(ax.len(), bx.len()) {
+        if i >= ax.len() { return .Less }
+        if i >= bx.len() { return .Greater }
+        if ax[i] == bx[i] { continue }
+        if update_digits(ax[i]) {
+            if !update_digits(bx[i]) { return .Less }
+            if update_number(ax[i]) < update_number(bx[i]) { return .Less }
+            if update_number(ax[i]) > update_number(bx[i]) { return .Greater }
+        } else {
+            if update_digits(bx[i]) { return .Greater }
+            return if ax[i] < bx[i] { .Less } else { .Greater }
+        }
+    }
+    .Equal
+}

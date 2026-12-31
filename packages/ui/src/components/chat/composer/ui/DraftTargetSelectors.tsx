@@ -1,6 +1,7 @@
 
 import React from 'react';
 import { useWidthMorph } from '@/lib/motion/useSizeMorph';
+import { useDraftTitle } from '../input/ComposerDraftTitle';
 
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
@@ -19,7 +20,7 @@ import {
     CommandItem,
     CommandList,
 } from '@/components/ui/command';
-import { handleDropdownNavigationKey, shouldDismissDropdown } from '@/components/ui/dropdown-navigation';
+import { redispatchDropdownNavigationKey, shouldDismissDropdown } from '@/components/ui/dropdown-navigation';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { useI18n } from '@/lib/i18n';
 import { matchesRankQuery, rankByQuery } from '@/lib/search/fuzzySearch';
@@ -63,6 +64,8 @@ interface BranchOption {
 }
 
 export interface DraftTargetProps {
+    heading?: string;
+    desktopTitle?: boolean;
     projects: readonly DraftTargetProject[];
     selectedMachineId?: string | null;
     machineOptions?: readonly DraftMachineOption[];
@@ -145,7 +148,7 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
     useWidthMorph(projectTriggerRef);
     useWidthMorph(worktreeTriggerRef);
     const keyboardCloseRef = React.useRef(false);
-    const getComposerInput = () => projectTriggerRef.current?.closest('form')?.querySelector<HTMLElement>('[data-chat-input="true"] .cm-content');
+    const getComposerInput = () => rowRef.current?.closest('form')?.querySelector<HTMLElement>('[data-chat-input="true"] .cm-content');
     const getFinalFocus = () => keyboardCloseRef.current ? getComposerInput() : true;
     const projectSearchRef = React.useRef<HTMLInputElement>(null);
     const projectPopup = usePopupContainers();
@@ -221,16 +224,16 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
         handleProjectChange(projectId);
     };
 
-    const pickAuto = useAutoMachineTarget(normalizePath(selectedProject.path), onDirectoryChange);
+    const machineState = useAutoMachineTarget(Boolean(onMachineChange && machineOptions.some(option => !option.isLocal && !option.unavailable)), selectedProject.kind === 'chat' ? null : normalizePath(selectedProject.path), onDirectoryChange);
 
     const handleMachineChange = (machineId: string) => {
         onMachineChange?.(machineId);
         setOpenPicker(null);
     };
 
-    return (
-        <div ref={rowRef} className="mb-1.5 flex min-w-0 items-center gap-1.5 overflow-hidden px-0.5">
-            {onMachineChange ? (
+    const { inline, noProject, projectClass, projectName, renderTitle } = useDraftTitle(props);
+    const titleLabel = noProject ? t('chat.chatInput.noProject') : getProjectDisplayLabel(selectedProject);
+    const machine = onMachineChange ? (
                 <DraftMachinePicker
                     options={machineOptions}
                     selectedValue={selectedMachineValue}
@@ -243,11 +246,13 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                         setOpenPicker(open ? 'machine' : null);
                     }}
                     onSelect={handleMachineChange}
-                    onAuto={selectedProject.kind === 'chat' ? undefined : pickAuto}
+                    state={machineState}
+                    onAuto={selectedProject.kind === 'chat' ? undefined : machineState.pick}
                     onKeyDown={handlePickerKeyDown}
                     finalFocus={getFinalFocus}
                 />
-            ) : null}
+            ) : null;
+    const project = (
             <Popover.Root
                 open={openPicker === 'project'}
                 onOpenChange={(open, eventDetails) => {
@@ -280,19 +285,26 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                 <TooltipTrigger asChild>
                 <Popover.Trigger
                     render={
-                        <Button
+                        projectClass ? <button
+                            type="button"
+                            aria-label={titleLabel}
+                            ref={projectTriggerRef}
+                            className={projectClass}
+                            onPointerDownCapture={(event) => projectPopup.sync(event.currentTarget)}
+                            onFocusCapture={(event) => projectPopup.sync(event.currentTarget)}
+                        /> : <Button
                             ref={projectTriggerRef}
                             variant="ghost"
                             size="sm"
                             aria-haspopup="dialog"
                             aria-label={selectedProject.kind === 'chat' ? t('chat.chatInput.chooseProject') : getProjectDisplayLabel(selectedProject)}
-                            className="h-7 w-fit shrink-0 justify-start gap-1 overflow-hidden px-1.5 normal-case hover:bg-transparent data-[popup-open]:bg-transparent"
+                            className="h-7 w-fit shrink-0 justify-start gap-1 overflow-hidden px-1.5 normal-case text-[var(--oc-text-intermediate)]"
                             onPointerDownCapture={(event) => projectPopup.sync(event.currentTarget)}
                             onFocusCapture={(event) => projectPopup.sync(event.currentTarget)}
                         />
                     }
                 >
-                    <span className="flex min-w-0 items-center gap-1.5">
+                    {noProject ? titleLabel : inline ? projectName(titleLabel) : <span className="flex min-w-0 items-center gap-1.5">
                         {selectedProject.kind === 'chat' ? (
                             <span className="inline-flex min-w-0 items-center gap-1.5">
                                 <Icon name="chat-4" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -301,8 +313,8 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                         ) : (
                             <ProjectLabel project={selectedProject} theme={theme} labelClassName={labelClass('project')} fitLabel="project" />
                         )}
-                        <Icon name="arrow-down-s" className="size-4 shrink-0 opacity-50" />
-                    </span>
+                        <Icon name="arrow-down-s" className="size-4 shrink-0 text-muted-foreground" />
+                    </span>}
                 </Popover.Trigger>
                 </TooltipTrigger>
                 <TooltipContent side="top" sideOffset={8}>
@@ -315,7 +327,7 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                 <Popover.Portal container={projectPopup.container ?? undefined}>
                     <Popover.Positioner
                         side={projectPopupSide}
-                        align="start"
+                        align={projectClass ? 'center' : 'start'}
                         sideOffset={4}
                         collisionAvoidance={{ side: 'none' }}
                         collisionBoundary={projectPopup.collisionBoundary ?? undefined}
@@ -348,13 +360,7 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                                             event.stopPropagation();
                                             return;
                                         }
-                                        handleDropdownNavigationKey(event, (navigationKey) => {
-                                            event.currentTarget.dispatchEvent(new KeyboardEvent('keydown', {
-                                                key: navigationKey,
-                                                bubbles: true,
-                                                cancelable: true,
-                                            }));
-                                        });
+                                        redispatchDropdownNavigationKey(event);
                                     }}
                                 />
                                 <CommandList label={t('chat.chatInput.draftPicker.projectTitle')}>
@@ -401,8 +407,8 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                     </Popover.Positioner>
                 </Popover.Portal>
             </Popover.Root>
-
-            {showBranchSelector ? (
+    );
+    const branch = showBranchSelector ? (
                 <DraftBranchPicker
                     open={openPicker === 'worktree'}
                     onOpenChange={(open) => setOpenPicker(open ? 'worktree' : null)}
@@ -415,8 +421,9 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                     selectedIsSpace={selectedIsSpace}
                     selectedIsWorktree={selectedIsWorktree}
                     hasUncommittedChanges={hasUncommittedChanges}
-                    labelFolded={folded.has('branch')}
-                    labelClassName={labelClass('branch')}
+                    centered={inline}
+                    labelFolded={!inline && folded.has('branch')}
+                    labelClassName={inline ? 'typography-meta' : labelClass('branch')}
                     shortcut={formatShortcutForDisplay(getEffectiveShortcutCombo('open_draft_worktree_picker', shortcutOverrides), '')}
                     projectRootBranchOption={projectRootBranchOption}
                     worktreeBranchOptions={worktreeBranchOptions}
@@ -435,13 +442,21 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                     onCreateCustomWorktree={onCreateCustomWorktree}
                     onCreateSpace={onCreateSpace}
                 />
-            ) : null}
+            ) : null;
+    return (
+        <>
+        {renderTitle(project, branch)}
+        <div ref={rowRef} className="mb-1.5 flex min-w-0 items-center gap-1.5 overflow-hidden px-0.5">
+            {machine}
+            {!projectClass && project}
+            {!inline && branch}
             <DraftFolderTarget />
             <div className="ms-auto flex shrink-0 items-center gap-2">
                 <DraftsHerePicker />
                 <DraftKindToggle />
             </div>
         </div>
+        </>
     );
 }
 
@@ -543,7 +558,7 @@ export function MobileDraftTargetSheets(
 
     const [branchQuery, setBranchQuery] = React.useState('');
     const orderedProjects = useProjectsInSidebarOrder(projects, openPicker === 'project');
-    const pickAuto = useAutoMachineTarget(normalizePath(selectedProject.path), onDirectoryChange);
+    const machineState = useAutoMachineTarget(Boolean(onMachineChange && machineOptions.some(option => !option.isLocal && !option.unavailable)), selectedProject.kind === 'chat' ? null : normalizePath(selectedProject.path), onDirectoryChange);
     const {
         selectedMachineValue,
         selectedMachineOption,
@@ -573,7 +588,8 @@ export function MobileDraftTargetSheets(
                     options={machineOptions}
                     selectedValue={selectedMachineValue}
                     onSelect={onMachineChange}
-                    onAuto={selectedProject.kind === 'chat' ? undefined : pickAuto}
+                    state={machineState}
+                    onAuto={selectedProject.kind === 'chat' ? undefined : machineState.pick}
                 />
             ) : null}
             <ProjectPickerSheet

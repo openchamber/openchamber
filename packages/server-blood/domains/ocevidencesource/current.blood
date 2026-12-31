@@ -1,0 +1,84 @@
+namespace ocevidencesource
+
+// The writer owns dispatch lifetime. Revision changes even when a value
+// changes back, including cancellation and re-registration of the same call.
+pub struct Record {
+    pub policy: ocpolicy.Evidence,
+    pub dispatch: str,
+    pub revision: u64,
+    pub resource: str = "",
+    pub scheduled: bool = false,
+}
+
+pub service Writer {
+    fn current(target: ocauthority.Scope) -> Option<Record>;
+}
+
+pub layer Offline: Writer {
+    fn current(target: ocauthority.Scope) -> Option<Record> { .None }
+}
+
+// Lexical lifetime: one critical section. An import can span 32 scopes.
+pub layer Records(rows: Vec<Record>): Writer {
+    fn current(target: ocauthority.Scope) -> Option<Record> {
+        if rows.len() > 32 { return .None }
+        let found: Option<Record> = .None
+        for row in rows {
+            if row.policy.scope != target { continue }
+            if found.is_some() { return .None }
+            found = .Some(row.clone())
+        }
+        move found
+    }
+}
+
+priv fn allowed(p: ocpolicy.Evidence) -> bool {
+    p.settings == .Allowed && p.membership == .Allowed && p.trust == .Allowed && p.isolation == .Allowed
+}
+
+pub fn read(target: ocauthority.Scope) -> Option<Record> needs { Writer } {
+    let r = Writer.current(target)?
+    if !ocauthority.complete(target) || r.revision == 0 || r.dispatch.trim().is_empty() || r.dispatch.contains("\0") ||
+        r.policy.scope != target || !allowed(r.policy) { return .None }
+    .Some(move r)
+}
+
+priv fn stamp(r: Record) -> str {
+    "${r.revision}:${r.dispatch.len()}:${r.dispatch}:${r.scheduled}:${r.resource}"
+}
+
+// Called only on a fresh projection from a host adapter under the writer.
+pub fn bind(r: Record, event: ocwindowissuer.Event) -> Option<ocwindowissuer.Event> needs { Writer } {
+    let live = read(event.policy.scope)?
+    if !allowed(event.policy) || r.policy.scope != live.policy.scope || !allowed(r.policy) ||
+        stamp(live) != stamp(r) || event.dispatch != r.dispatch { return .None }
+    let bound = event.clone()
+    bound.dispatch = stamp(live)
+    .Some(move bound)
+}
+
+pub layer Current(batch: Option<Vec<ocwindowissuer.Event>>): ocwindowissuer.Events needs { Writer } {
+    fn current() -> Option<Vec<ocwindowissuer.Event>> {
+        let rows = batch?
+        if rows.is_empty() || rows.len() > 32 { return .None }
+        let root = rows[0].policy.scope.clone()
+        let sessions: Vec<str> = []
+        let checkpoint = ""
+        for i in 0..rows.len() {
+            let event = rows[i].clone()
+            let t = event.policy.scope.clone()
+            let r = read(t)?
+            if !allowed(event.policy) || event.dispatch != stamp(r) || event.dispatch != rows[0].dispatch { return .None }
+            if t.action == "wait.import" {
+                let .Import { checkpoint: pin, session, count } = event.resource else { return .None }
+                let exact = root.clone()
+                exact.session = session.clone()
+                if !(event.origin is .Recovery) || root.session != "" || exact != t || count != rows.len() ||
+                    sessions.contains(session) || pin.is_empty() || (!sessions.is_empty() && pin != checkpoint) { return .None }
+                checkpoint = pin.clone()
+                sessions.push(session.clone())
+            } else if rows.len() != 1 || event.resource is .Import { .. } { return .None }
+        }
+        .Some(rows.clone())
+    }
+}

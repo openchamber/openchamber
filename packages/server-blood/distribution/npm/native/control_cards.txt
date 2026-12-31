@@ -1,0 +1,8 @@
+control.pageAnswer ctl_page_answer call
+control.cardIds ctl_card_ids call
+control.agentPrompt ctl_agent_prompt call
+control.carries ctl_carries call
+control.secretLabel ctl_secret_label call
+control.secretValue ctl_secret_value call
+control.secretResult ctl_secret_result call
+control.secretList ctl_secret_list call

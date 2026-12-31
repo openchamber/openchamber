@@ -1,0 +1,190 @@
+namespace core
+
+pub fn lead_roster(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.lead_dict(["db", "changed", "invalidate", "active", "observed", "parents", "snapshots", "connected"], [c.get(c.arg(0), "database")?, c.arg(1), c.arg(2), lead_new(c, "Map")?, lead_new(c, "Set")?, lead_new(c, "Map")?, lead_new(c, "WeakMap")?, c.boolean(false)])?
+    let out = c.object()?
+    for key in ["record", "workflow", "transition", "flush", "pause", "disconnect", "restore", "finish", "live", "ready", "hasSnapshot", "observe", "known", "parent", "ancestor", "drop"] {
+        let method = c.lead_dict(["state", "name"], [state, c.string(key)?])?
+        c.set(out, key, c.closure("lead.rosterMethod", method)?)?
+    }
+    out
+}
+
+priv fn roster_invalidate(c: Call, state: u64, name: str, args: [u64]) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.get(state, "invalidate")?
+    if !missing_value(c, api)? { let _ = c.method(api, name, args)? }
+}
+
+priv fn roster_key(c: Call, entry: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.string("${lead_string(c, c.get(entry, "nodeId")?)?}:${c.lead_str(entry, "sessionId")?}")?
+}
+
+priv fn roster_nullable(c: Call, row: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    index_default(c, c.get(row, key)?, c.null())?
+}
+
+priv fn roster_write(c: Call, state: u64, owner: u64, row: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let sql = r"INSERT INTO lead_workers(owner,member,parent,session,machine,title,pool,settled,tokens,cost,born) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(owner,member) DO UPDATE SET born=COALESCE(lead_workers.born,excluded.born), parent=excluded.parent, machine=COALESCE(?,lead_workers.machine),title=COALESCE(excluded.title,lead_workers.title), pool=COALESCE(excluded.pool,lead_workers.pool), settled=excluded.settled, tokens=COALESCE(excluded.tokens,lead_workers.tokens),cost=COALESCE(excluded.cost,lead_workers.cost) WHERE parent IS NOT excluded.parent OR settled IS NOT excluded.settled OR machine IS NOT COALESCE(?,machine) OR title IS NOT COALESCE(excluded.title,title) OR pool IS NOT COALESCE(excluded.pool,pool) OR tokens IS NOT COALESCE(excluded.tokens,tokens) OR cost IS NOT COALESCE(excluded.cost,cost) OR born IS NOT COALESCE(born,excluded.born) RETURNING member"
+    let name = roster_nullable(c, row, "name")?
+    let settled = c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [c.get(row, "settled")?])?
+    let result = c.lead_sql(c.lead_invoke(state, "db", [])?, "get", sql, [owner, roster_key(c, row)?, c.get(row, "parentSessionId")?, c.get(row, "sessionId")?, index_default(c, name, c.get(row, "nodeId")?)?, roster_nullable(c, row, "title")?, roster_nullable(c, row, "pool")?, settled, roster_nullable(c, row, "tokens")?, roster_nullable(c, row, "cost")?, roster_nullable(c, row, "born")?, name, name])?
+    c.lead_truth(result)?
+}
+
+priv fn roster_release(c: Call, state: u64, key: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_delete(c.get(state, "parents")?, key)?
+    if c.lead_truth(c.method(c.get(state, "observed")?, "delete", [key])?)? { roster_invalidate(c, state, "activity", [c.string("")?, key])? }
+}
+
+priv fn roster_applied(c: Call, state: u64, owner: u64, row: u64, updated: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let key = roster_key(c, row)?
+    if c.lead_flag(row, "settled")? { roster_release(c, state, key)? }
+    else { c.lead_put(c.get(state, "parents")?, key, c.get(row, "parentSessionId")?)? }
+    if updated { roster_invalidate(c, state, "member", [owner, key])? }
+}
+
+pub fn lead_roster_batch(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let state = c.get(frame, "state")?
+    let owner = c.get(frame, "owner")?
+    let updates = Vec.new<u64>()
+    for row in draft_items(c, frame, "changes")? { updates.push(c.boolean(roster_write(c, state, owner, row)?)) }
+    core.napi.js_list(c.env, updates)?
+}
+
+priv fn roster_workflow(c: Call, state: u64, owner: u64, run: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parent = c.get(run, "parentSessionId")?
+    if !c.lead_truth(parent)? { return }
+    let identity = if core.napi.js_type(c.env, c.arg(2))? == .Undefined { run } else { c.arg(2) }
+    let snapshots = c.get(state, "snapshots")?
+    let previous = c.lead_at(snapshots, identity)?
+    let next = lead_new(c, "Map")?
+    let changes = Vec.new<u64>()
+    for agent in draft_items(c, run, "agents")? {
+        let machine = c.get(agent, "machine")?
+        if !c.lead_truth(machine)? || !c.lead_flag(agent, "sessionId")? { continue }
+        let usage = c.get(agent, "usage")?
+        let tokens = c.undefined()
+        if c.lead_truth(usage)? {
+            let sum: f64 = 0.0
+            for key in ["input", "output", "reasoning", "cacheRead", "cacheWrite"] { sum += c.lead_num(usage, key)? }
+            tokens = c.number(sum)?
+        }
+        let born = index_default(c, c.get(agent, "startedAt")?, c.undefined())?
+        let entry = c.lead_dict(["sessionId", "nodeId", "name", "parentSessionId", "title", "settled", "born", "tokens", "cost"], [c.get(agent, "sessionId")?, c.get(machine, "id")?, c.get(machine, "name")?, parent, c.get(agent, "label")?, c.boolean(c.lead_flag(agent, "endedAt")?), born, tokens, event_field(c, usage, "cost")?])?
+        let key = c.string("${c.text(owner)?}:${c.text(roster_key(c, entry)?)?}")?
+        c.lead_put(next, key, entry)?
+        let old = if c.lead_truth(previous)? { c.lead_at(previous, key)? } else { c.undefined() }
+        if !c.lead_truth(old)? || index_diff(c, old, entry, ["name", "title", "parentSessionId", "settled", "born", "tokens", "cost"])? { changes.push(entry) }
+    }
+    if !changes.is_empty() {
+        let frame = c.lead_dict(["state", "owner", "changes"], [state, owner, core.napi.js_list(c.env, changes)?])?
+        let updates = c.method(c.lead_invoke(state, "db", [])?, "transaction", [c.closure("lead.rosterBatch", frame)?])?
+        let changed = false
+        for i in 0..changes.len() {
+            let updated = c.lead_truth(core.napi.js_at(c.env, updates, i.to_u32())?)?
+            roster_applied(c, state, owner, changes[i], updated)?
+            if updated { changed = true }
+        }
+        if changed { let _ = c.lead_invoke(state, "changed", [owner])? }
+    }
+    c.lead_put(snapshots, identity, next)?
+}
+
+priv fn roster_checkpoint(c: Call, state: u64, owner: u64, key: u64, start: u64, end: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_f64(c.env, end)? > core.napi.js_f64(c.env, start)? {
+        let _ = c.lead_sql(c.lead_invoke(state, "db", [])?, "run", "INSERT INTO lead_intervals VALUES(?,?,?,?) ON CONFLICT(owner,member,started) DO UPDATE SET ended=MAX(ended,excluded.ended)", [owner, key, start, end])?
+    }
+}
+
+priv fn roster_flush(c: Call, state: u64, owner: u64, pause: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let now = lead_now(c)?
+    let active = c.get(state, "active")?
+    let group = c.lead_at(active, owner)?
+    if !c.lead_truth(group)? { return }
+    let keys = c.lead_iter(c.method(group, "keys", [])?)?
+    for key in keys { roster_checkpoint(c, state, owner, key, c.lead_at(group, key)?, now)? }
+    if pause {
+        for key in keys { roster_invalidate(c, state, "activity", [owner, key])? }
+        if c.lead_truth(c.method(active, "delete", [owner])?)? { let _ = c.lead_invoke(state, "changed", [owner])? }
+    }
+}
+
+pub fn lead_roster_method(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.get(c.receiver(), "state")?
+    let method = c.lead_str(c.receiver(), "name")?
+    let active = c.get(state, "active")?
+    let observed = c.get(state, "observed")?
+    let parents = c.get(state, "parents")?
+    let first = c.arg(0)
+    let second = c.arg(1)
+    match method {
+        "record" => roster_applied(c, state, first, second, roster_write(c, state, first, second)?)?,
+        "workflow" => roster_workflow(c, state, first, second)?,
+        "restore" => {
+            let rows = c.method(c.lead_invoke(state, "db", [])?, "all", [c.string("SELECT member,parent FROM lead_workers WHERE settled=0")?])?
+            for row in folder_rows(c, rows)? { c.lead_put(parents, c.string(lead_string(c, c.get(row, "member")?)?)?, c.string(lead_string(c, c.get(row, "parent")?)?)?)? }
+        },
+        "finish" => {
+            let updated = c.lead_sql(c.lead_invoke(state, "db", [])?, "get", "UPDATE lead_workers SET settled=1 WHERE owner=? AND member=? AND settled=0 RETURNING member", [first, second])?
+            roster_release(c, state, second)?
+            if c.lead_truth(updated)? { roster_invalidate(c, state, "member", [first, second])? }
+        },
+        "live" => return index_default(c, c.lead_at(active, first)?, lead_new(c, "Map")?)?,
+        "ready" => {
+            c.set(state, "connected", c.boolean(true))?
+            roster_invalidate(c, state, "reset", [])?
+        },
+        "hasSnapshot" => return c.get(state, "connected")?,
+        "observe" => {
+            if c.text(first)?.contains(":") && !c.lead_has(observed, first)? {
+                c.lead_add(observed, first)?
+                roster_invalidate(c, state, "activity", [c.string("")?, first])?
+            }
+        },
+        "known" => return c.boolean(c.lead_has(observed, first)? || (c.lead_flag(state, "connected")? && !c.text(first)?.contains(":"))),
+        "parent" => return c.lead_at(parents, first)?,
+        "ancestor" => {
+            let parent = c.lead_at(parents, first)?
+            if c.lead_truth(parent)? || !c.text(first)?.contains(":") { return parent }
+            let row = c.lead_sql(c.lead_invoke(state, "db", [])?, "get", "SELECT parent FROM lead_workers WHERE member=? ORDER BY rowid DESC LIMIT 1", [first])?
+            let stored = event_field(c, row, "parent")?
+            if core.napi.js_type(c.env, stored)? == .Text { return stored }
+        },
+        "drop" => {
+            let prefix = "${c.text(first)?}:"
+            for key in c.lead_iter(observed)? {
+                if c.text(key)?.starts_with(prefix) {
+                    c.lead_delete(observed, key)?
+                    roster_invalidate(c, state, "activity", [c.string("")?, key])?
+                }
+            }
+        },
+        "transition" => {
+            let group = index_default(c, c.lead_at(active, first)?, lead_new(c, "Map")?)?
+            let since = c.lead_at(group, second)?
+            if c.lead_same(c.arg(2), c.boolean(core.napi.js_type(c.env, since)? != .Undefined))? { return c.undefined() }
+            if core.napi.js_type(c.env, since)? == .Undefined {
+                c.lead_put(group, second, lead_now(c)?)?
+                c.lead_put(active, first, group)?
+            } else {
+                c.lead_delete(group, second)?
+                if !c.lead_flag(group, "size")? { c.lead_delete(active, first)? }
+                roster_checkpoint(c, state, first, second, since, lead_now(c)?)?
+            }
+            roster_invalidate(c, state, "activity", [first, second])?
+            if !c.text(second)?.starts_with("pool:") { let _ = c.lead_invoke(state, "changed", [first])? }
+        },
+        "flush" => roster_flush(c, state, first, false)?,
+        "pause" => roster_flush(c, state, first, true)?,
+        _ => {
+            c.set(state, "connected", c.boolean(false))?
+            let _ = c.method(observed, "clear", [])?
+            let _ = c.method(parents, "clear", [])?
+            c.set(state, "snapshots", lead_new(c, "WeakMap")?)?
+            for owner in c.lead_iter(c.method(active, "keys", [])?)? { roster_flush(c, state, owner, true)? }
+            roster_invalidate(c, state, "reset", [])?
+        },
+    }
+    c.undefined()
+}

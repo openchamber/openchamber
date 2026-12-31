@@ -1,0 +1,17 @@
+namespace server
+
+test "agent plan retains both extension levels but removes an explicitly cleared description before JSONC editing" {
+    let original = std.json.Value.parse(r#"{"agents":{"stored":{"description":"before","future":42,"request":{"future":{"keep":true}}}}}"#)?
+    let snapshot = ocagentconfig.Snapshot { name: "stored", trusted: true, user_md: ocagentconfig.Markdown {},
+        user: ocagentconfig.Layer { path: "/user/opencode.jsonc", doc: original } }
+    let patch = std.json.Value.parse(r#"{"description":null,"prompt":"updated"}"#)?
+    let plan = ocagentconfig.plan(snapshot, .Update(patch))
+    assert plan.status == 200
+    if plan.change is .WriteJson { doc, .. } {
+        let desired = doc.get("agents")?.get("stored")?
+        assert desired.get("future")?.as_u64() == .Some(42)
+        assert desired.get("request")?.get("future")?.get("keep")? == .Bool(true)
+        assert desired.get_view("description").is_none()
+        assert desired.get("system")? == .Str("updated")
+    } else { assert false }
+}

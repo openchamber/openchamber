@@ -1,0 +1,154 @@
+namespace ocevents
+
+// Only adjacent fragments can share a cursor. Merging B and D across C
+// would let a reader resume after C without ever receiving B.
+priv struct Pending {
+    key: str,
+    wire: str,
+    delta: str,
+    merged: bool,
+}
+
+pub struct Hold {
+    pub enabled: bool = false,
+    pub live: bool = true,
+    priv pending: Vec<Pending> = [],
+    priv chars: u64 = 0,
+    priv bytes: u64 = 0,
+    priv next: u64 = 0,
+    priv reason: u64 = 0,
+    priv timer: u64 = 0,
+}
+
+pub fn Hold.new() -> Hold { Hold {} }
+
+priv fn delta_key(payload: std.json.Value, directory: str) -> Option<str> {
+    let name = text(payload, "type")
+    if name != "session.text.delta" && name != "session.reasoning.delta" && name != "session.tool.input.delta" { return .None }
+    let .Some(data) = payload.get_view("data") else { return .None }
+    let message = field(data, "assistantMessageID").as_str()?
+    if field(data, "delta").as_str().is_none() { return .None }
+    if data.get_view("sessionID") is .Some(session) && session.as_str().is_none() { return .None }
+    let id = field(data, "id")
+    if !id.is_null() && id.as_str().is_none() { return .None }
+    let number = field(data, "ordinal")
+    let ordinal = ""
+    if !number.is_null() {
+        let n = number.as_i64()?
+        if n < -9007199254740991 || n > 9007199254740991 { return .None }
+        ordinal = "$n"
+    }
+    let fields: Vec<str> = [directory.clone(), name, text(data, "sessionID"), message, ordinal, id.as_str() ?? ""]
+    .Some(std.json.encode(fields))
+}
+
+priv fn replace_field(obj: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    if obj is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys.get(i) == key { out.push(key, value) }
+            else { out.push(keys.get(i), values.get(i)) }
+        }
+    }
+    out.finish()
+}
+
+priv fn rendered(entry: Pending) -> str {
+    if !entry.merged { return entry.wire.clone() }
+    let ws = entry.wire.starts_with("{")
+    let doc = if ws { std.json.Value.parse(entry.wire) ?? .Null } else { parse(entry.wire) ?? .Null }
+    let payload = doc.get("payload") ?? doc.clone()
+    let data = replace_field(field(payload, "data"), "delta", .Str(entry.delta.clone()))
+    let merged = replace_field(payload, "data", data)
+    if ws { std.json.encode(replace_field(doc, "payload", merged)) }
+    else { "data: ${std.json.encode(merged)}\n\n" }
+}
+
+pub fn Hold.deadline(h: Hold) -> u64 {
+    if h.pending.is_empty() { return 0 }
+    if h.timer == 0 { h.next } else { std.num.min(h.next, h.timer) }
+}
+
+priv fn drain(mut h: Hold, now: u64, mut out: Vec<str>) {
+    if h.pending.is_empty() { return }
+    for entry in h.pending { out.push(rendered(entry)) }
+    h.pending.clear()
+    h.next = now + 1000000000
+    h.chars = 0
+    h.bytes = 0
+}
+
+pub fn Hold.flush(mut h: Hold, now: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    h.timer = 0
+    drain(mut h, now, mut out)
+    out
+}
+
+pub fn Hold.due(mut h: Hold, now: u64) -> Vec<str> {
+    if h.timer != 0 && now >= h.timer {
+        h.reason = now + 40000000
+        h.timer = 0
+    } else if now < h.next { return [] }
+    let out: Vec<str> = []
+    drain(mut h, now, mut out)
+    out
+}
+
+pub fn Hold.control(mut h: Hold, body: str, now: u64) -> Vec<str> {
+    if !h.enabled { return [] }
+    let doc = std.json.Value.parse(body) ?? return []
+    if text(doc, "type") != "reasoning" { return [] }
+    let .Some(live) = field(doc, "live").as_bool() else { return [] }
+    if live == h.live { return [] }
+    h.live = live
+    if !live { return [] }
+    h.reason = now + 40000000
+    h.flush(now)
+}
+
+pub fn Hold.push(mut h: Hold, wire: str, payload: std.json.Value, directory: str, show: Visibility, now: u64) -> Vec<str> {
+    let out = h.due(now)
+    let .Some(key) = delta_key(payload, directory) else {
+        h.timer = 0
+        drain(mut h, now, mut out)
+        out.push(wire.clone())
+        return out
+    }
+    if h.pending.is_empty() && now >= h.next {
+        h.next = now + 1000000000
+        out.push(wire.clone())
+    } else {
+        let fragment = text(field(payload, "data"), "delta")
+        let entry = Pending { key: move key, wire: wire.clone(), delta: "", merged: false }
+        if !h.pending.is_empty() && h.pending[h.pending.len() - 1].key == entry.key {
+            let old = h.pending.pop() ?? return out
+            h.bytes -= old.wire.len()
+            entry.delta = move old.delta
+            entry.merged = true
+        }
+        entry.delta.push(fragment)
+        h.bytes += wire.len() + fragment.len()
+        h.chars += units(fragment)
+        h.pending.push(move entry)
+        if h.pending.len() >= 64 || h.chars >= 65536 || h.bytes >= 8388608 { drain(mut h, now, mut out) }
+    }
+    if show == .Now {
+        h.timer = 0
+        drain(mut h, now, mut out)
+    } else if show == .Reasoning && h.live {
+        if now >= h.reason {
+            h.reason = now + 40000000
+            h.timer = 0
+            drain(mut h, now, mut out)
+        } else { h.timer = h.reason }
+    }
+    out
+}
+
+pub fn Hold.sse(mut h: Hold, mut tracker: Tracker, block: str, now: u64) -> Vec<str> {
+    let doc = parse(block) ?? .Null
+    let payload = doc.get("payload") ?? doc.clone()
+    let show = tracker.observe(payload)
+    h.push(block, payload, "", show, now)
+}

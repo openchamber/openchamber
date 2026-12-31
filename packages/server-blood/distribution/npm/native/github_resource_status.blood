@@ -1,0 +1,163 @@
+namespace core
+
+priv fn gh_status_throw(c: Call, message: u64, status: f64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [message])?
+    c.set(error, "status", c.number(status)?)?
+    core.napi.js_throw(c.env, error)?
+}
+priv fn gh_resource_status(c: Call, host: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let actual = if gh_missing(c, host)? { c.get(gh_req(c, "identity")?, "instance")? } else { host }
+    if gh_picker_limited(c, actual)? { gh_status_throw(c, c.string("GitHub rate limited")?, 503.0)? }
+    gh_put(c, "host", actual)?
+    gh_put(c, "requestHost", host)?
+    let empty = c.object()?
+    c.set(empty, "identity", gh_req(c, "identity")?)?
+    c.set(empty, "project", c.null())?
+    c.set(empty, "branch", gh_input(c, "branch")?)?
+    c.set(empty, "changeRequest", c.null())?
+    c.set(empty, "ci", c.null())?
+    c.set(empty, "canMerge", c.boolean(false))?
+    c.set(empty, "defaultBranch", c.null())?
+    c.set(empty, "resolvedRemoteName", c.null())?
+    gh_put(c, "noProject", empty)?
+    let read = c.get(gh_req(c, "options")?, "readContributorProvenance")?
+    let source = gh_resolved(c, c.null())?
+    if core.napi.js_type(c.env, read)? is .Function {
+        let fetch = c.closure("github.provenance", c.receiver())?
+        source = gh_catch(c, c.call(fetch, c.undefined(), [])?, "emptyRemote")?
+    }
+    gh_catch(c, gh_next(c, source, "resourceProvenance")?, "resourceFailure")?
+}
+pub fn gh_provenance(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_invoke(c, "readContributorProvenance", [gh_req(c, "directory")?])? }
+pub fn gh_resource_provenance(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let info = gh_field(c, c.arg(0), "provenance")?
+    let branch = gh_input(c, "branch")?
+    let source = c.null()
+    if core.napi.js_is(c.env, gh_field(c, info, "kind")?, "contributor-fork")? && core.napi.js_is(c.env, c.get(info, "provider")?, "github")? && core.napi.js_is(c.env, c.get(info, "sourceRef")?, "refs/heads/${gh_string(c, branch)?}")? { source = c.get(info, "remoteName")? }
+    let query = c.object()?
+    gh_copy(c, query, c.receiver(), ["octokit", "directory"])?
+    c.set(query, "branch", branch)?
+    c.set(query, "remoteName", gh_req(c, "remote")?)?
+    c.set(query, "sourceRemoteName", source)?
+    let force = gh_input(c, "force")?
+    c.set(query, "force", if gh_defined(c, force)? { force } else { c.boolean(false) })?
+    c.set(query, "requestHost", gh_req(c, "requestHost")?)?
+    gh_next(c, gh_invoke(c, "resolvePrStatus", [query])?, "resourceResolved")?
+}
+pub fn gh_resource_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gh_status_is(c, c.arg(0), 404.0)? { return gh_req(c, "noProject")? }
+    gh_put(c, "error", c.arg(0))?
+    gh_next(c, gh_invoke(c, "load", [])?, "resourceError")?
+}
+pub fn gh_resource_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = gh_req(c, "error")?
+    if gh_truth(c, c.method(c.get(c.arg(0), "rateLimit")?, "noteIfGitHubRateLimit", [error, gh_req(c, "host")?])?)? { gh_status_throw(c, c.string("GitHub rate limited")?, 503.0)? }
+    if gh_status_is(c, error, 403.0)? {
+        let message = c.call(c.closure("github.refusalMessage", c.receiver())?, c.undefined(), [error])?
+        gh_status_throw(c, message, 403.0)?
+    }
+    core.napi.js_throw(c.env, error)?
+    c.undefined()
+}
+pub fn gh_resource_resolved(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let repo = c.get(c.arg(0), "repo")?
+    if !gh_truth(c, repo)? { return gh_req(c, "noProject")? }
+    gh_put(c, "repo", repo)?
+    let found = gh_identity(c, gh_req(c, "noProject")?)?
+    c.set(found, "project", gh_dep(c, "mapProject", [repo, gh_req(c, "identity")?])?)?
+    for key in ["defaultBranch", "resolvedRemoteName"] { c.set(found, key, gh_or_null(c, c.get(c.arg(0), key)?)?)? }
+    let pr = c.get(c.arg(0), "pr")?
+    if !gh_truth(c, pr)? { return found }
+    gh_put(c, "found", found)?
+    let query = gh_route(c, repo)?
+    c.set(query, "pull_number", c.get(pr, "number")?)?
+    gh_next(c, gh_rest(c, "pulls", "get", query)?, "resourcePull")?
+}
+pub fn gh_resource_pull(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = gh_field(c, c.arg(0), "data")?
+    let out = gh_req(c, "found")?
+    if !gh_truth(c, data)? { return out }
+    let change = gh_dep(c, "mapChangeRequest", [data, c.get(out, "project")?, gh_req(c, "identity")?])?
+    c.set(out, "changeRequest", change)?
+    if !core.napi.js_is(c.env, c.get(change, "state")?, "open")? { return out }
+    gh_put(c, "sha", c.get(change, "headSha")?)?
+    gh_next(c, gh_check_read(c)?, "resourceChecks")?
+}
+pub fn gh_resource_checks(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let summary = gh_field(c, c.arg(0), "summary")?
+    c.set(gh_req(c, "found")?, "ci", gh_dep(c, "mapCI", [gh_or_null(c, summary)?])?)?
+    let read = c.closure("github.canMerge", c.receiver())?
+    gh_await(c, try c.call(read, c.undefined(), []), c.receiver(), "github.canMergeResult", "github.cannotMerge")?
+}
+pub fn gh_cannot_merge(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_req(c, "found")? }
+pub fn gh_can_merge_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let found = gh_req(c, "found")?
+    c.set(found, "canMerge", c.arg(0))?
+    found
+}
+pub fn gh_can_merge(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let host = gh_normal_name(c, gh_req(c, "requestHost")?)?
+    if host.is_empty() { host = "github.com" }
+    let session = gh_input(c, "session")?
+    let scope = core.napi.js_list(c.env, [c.string(host)?, c.get(session, "accountId")?, c.get(session, "credentialRevision")?])?
+    gh_put(c, "loginScope", scope)?
+    let login = if host == "github.com" { gh_field(c, gh_req(c, "user")?, "login")? } else { c.null() }
+    if gh_truth(c, login)? { return gh_permission(c, login)? }
+    let key = gh_json(c, scope)?
+    gh_put(c, "loginKey", key)?
+    let logins = gh_req(c, "logins")?
+    let promise = c.method(logins, "get", [key])?
+    if gh_missing(c, promise)? {
+        let users = gh_path(c, gh_req(c, "octokit")?, ["rest", "users"])?
+        let response = c.method(users, "getAuthenticated", [])?
+        promise = gh_catch(c, c.method(response, "then", [c.closure("github.authLogin", c.receiver())?])?, "authFailed")?
+        let _ = c.method(logins, "set", [key, promise])?
+    }
+    gh_next(c, promise, "permission")?
+}
+pub fn gh_auth_login(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_path(c, c.arg(0), ["data", "login"])? }
+pub fn gh_auth_failed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(gh_req(c, "logins")?, "delete", [gh_req(c, "loginKey")?])?
+    c.null()
+}
+pub fn gh_permission_login(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_permission(c, c.arg(0))? }
+priv fn gh_permission(c: Call, username: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_truth(c, username)? { return c.boolean(false) }
+    let scope = gh_req(c, "loginScope")?
+    let query = gh_route(c, gh_req(c, "repo")?)?
+    gh_push(c, scope, c.get(query, "owner")?)?
+    gh_push(c, scope, c.get(query, "repo")?)?
+    let key = gh_json(c, scope)?
+    gh_put(c, "refusalKey", key)?
+    let map = gh_req(c, "refusals")?
+    let until = c.method(map, "get", [key])?
+    if gh_defined(c, until)? && gh_now(c)? < core.napi.js_f64(c.env, until)? { return c.boolean(false) }
+    let _ = c.method(map, "delete", [key])?
+    c.set(query, "username", username)?
+    gh_await(c, try gh_rest(c, "repos", "getCollaboratorPermissionLevel", query), c.receiver(), "github.permissionResult", "github.permissionError")?
+}
+pub fn gh_permission_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(gh_req(c, "refusals")?, "delete", [gh_req(c, "refusalKey")?])?
+    let permission = gh_name(c, gh_path(c, c.arg(0), ["data", "permission"])?)?
+    c.boolean(permission == "admin" || permission == "maintain" || permission == "write")
+}
+pub fn gh_permission_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_put(c, "refusal", c.arg(0))?
+    gh_next(c, gh_invoke(c, "load", [])?, "permissionRefused")?
+}
+pub fn gh_permission_refused(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = gh_req(c, "refusal")?
+    if gh_status_is(c, error, 403.0)? && !gh_truth(c, c.method(c.get(c.arg(0), "rateLimit")?, "isGitHubRateLimitError", [error])?)? {
+        let map = gh_req(c, "refusals")?
+        let now = gh_now(c)?
+        for pair in gh_values(c, gh_array_from(c, map)?)? {
+            if core.napi.js_f64(c.env, c.get(pair, "1")?)? <= now { let _ = c.method(map, "delete", [c.get(pair, "0")?])? }
+        }
+        let _ = c.method(map, "set", [gh_req(c, "refusalKey")?, c.number(now + 300000.0)?])?
+        if core.napi.js_f64(c.env, c.get(map, "size")?)? > 1000.0 {
+            let oldest = c.method(c.method(map, "keys", [])?, "next", [])?
+            let _ = c.method(map, "delete", [c.get(oldest, "value")?])?
+        }
+    }
+    c.boolean(false)
+}

@@ -1,0 +1,255 @@
+namespace wfhost
+
+// Node numbers follow Acorn pre-order. The compiler records a source site
+// on each new node and captures guest bindings in order of first use.
+priv struct Layout {
+    node:u64 = 1160
+    code:Vec<u64> = []
+    sites:Vec<u64> = []
+    pool:Vec<str> = []
+    captures:Vec<u64> = []
+    names:Vec<str> = []
+    locals:Vec<str> = []
+    stack:Vec<str> = []
+    peak:u64 = 0
+    pc:u64 = 0
+    site:u64 = 0
+    frozen:Vec<str> = []
+    active:bool = true
+    history:std.json.Value
+    answers:Map<str,str>
+    at:u64 = 0
+    kind:u64 = 0
+    step_node:u64 = 0
+    property:str = ""
+    iterator_stamp:str = ""
+    lanes:Vec<str> = []
+    callbacks:Vec<u64> = []
+    rows:Vec<str>
+}
+priv fn emit(mut c:Layout, word:u64, node:u64) {
+    c.sites.push(c.code.len())
+    c.sites.push(node)
+    c.code.push(word)
+}
+priv fn constant(mut c:Layout, value:str) -> u64 {
+    for i in 0..c.pool.len() { if c.pool[i] == value { return i*65536 } }
+    c.pool.push(value.clone())
+    (c.pool.len()-1)*65536
+}
+priv fn capture_slot(mut c:Layout, index:u64) -> u64 {
+    for i in 0..c.captures.len()/2 { if c.captures[i*2+1] == index { return i } }
+    c.captures.push(0)
+    c.captures.push(index)
+    c.captures.len()/2-1
+}
+priv fn callee(mut c:Layout, index:u64, node:u64) {
+    let up = capture_slot(mut c,index)
+    emit(mut c,0,node)
+    emit(mut c,17+65536*up,node+1)
+}
+priv fn literal_at(s:str,mut p:Syntax) -> str fails { Failure } {
+    if !quoted(s,p.at) || s.byte(p.at) == 96 { fail incompatible() }
+    syntax_string(s,mut p)?
+}
+priv fn literal_arg(s:str,mut p:Syntax,mut c:Layout,node:u64) fails { Failure } {
+    let label = literal_at(s,mut p)?
+    let offset = constant(mut c,label)
+    emit(mut c,4+offset,node)
+}
+priv fn freeze_frame(mut c:Layout,node:u64) {
+    c.pc = c.code.len()
+    c.site = node
+    c.frozen = c.stack.clone()
+    c.active = false
+}
+priv fn await_value(s:str,mut p:Syntax,mut c:Layout,node:u64) -> str fails { Failure } {
+    let batch = eat(s,mut p,"parallel")?
+    if !batch { expect_token(s,mut p,"ask")? }
+    expect_token(s,mut p,"(")?
+    callee(mut c,if batch { 23 } else { 17 },node+1)
+    c.node += 3
+    if batch {
+        if !c.lanes.is_empty() || c.at != 0 || !c.active || !c.stack.is_empty() { fail incompatible() }
+        expect_token(s,mut p,"[")?
+        let array = node+3
+        loop {
+            for token in ["(",")","=>","ask","("] { expect_token(s,mut p,token)? }
+            c.lanes.push(literal_at(s,mut p)?)
+            expect_token(s,mut p,")")?
+            let index = 30+c.lanes.len()+c.kind/2
+            emit(mut c,22+65536*index,c.node)
+            c.callbacks.push(c.node+1)
+            c.node += 4
+            if !eat(s,mut p,",")? { break }
+        }
+        expect_token(s,mut p,"]")?
+        let _ = capture_slot(mut c,17)
+        c.peak = std.num.max(c.peak,2+c.lanes.len())
+        emit(mut c,36+65536*c.lanes.len(),array)
+    } else {
+        literal_arg(s,mut p,mut c,node+3)?
+        c.peak = std.num.max(c.peak,c.stack.len()+3)
+    }
+    expect_token(s,mut p,")")?
+    emit(mut c,326,node+1)
+    emit(mut c,84,node)
+    if !c.active { return "null" }
+    if !batch {
+        let call = text(slot(c.history,c.at)?,"call")
+        c.at += 1
+        if c.answers.get_view(call) is .Some(raw) {
+            return graph_value(mut c.rows,std.json.Value.parse(raw) ?? fail incompatible(),0)?
+        }
+    }
+    freeze_frame(mut c,node)
+    "[\"x\",\"hole\"]"
+}
+priv fn layout_expr(s:str,mut p:Syntax,mut c:Layout,depth:u64) -> str fails { Failure } {
+    if depth > 24 { fail incompatible() }
+    let node = c.node
+    c.node += 1
+    if eat(s,mut p,"await")? { return await_value(s,mut p,mut c,node)? }
+    let obj = eat(s,mut p,"{")?
+    if obj || eat(s,mut p,"[")? {
+        let base = c.stack.len()
+        let parts:Vec<str> = []
+        let names:Set<str> = Set.new()
+        if obj { emit(mut c,35,node) }
+        loop {
+            let prop = c.node
+            let name = ""
+            if obj {
+                name = identifier(s,mut p)?
+                if !safe_key(name) || !names.insert(name.clone()) { fail incompatible() }
+                expect_token(s,mut p,":")?
+                c.node += 2
+                c.stack.push(guest_object(mut c.rows,parts)?)
+            }
+            let value = layout_expr(s,mut p,mut c,depth+1)?
+            if obj {
+                let _ = c.stack.pop() ?? fail incompatible()
+                parts.push("${q(name)},$value,7")
+                let offset = constant(mut c,name)
+                emit(mut c,38+offset,prop)
+            } else { c.stack.push(move value) }
+            if !eat(s,mut p,",")? { break }
+        }
+        if obj {
+            expect_token(s,mut p,"}")?
+            return guest_object(mut c.rows,parts)?
+        }
+        expect_token(s,mut p,"]")?
+        let values = c.stack.slice(base,c.stack.len())
+        emit(mut c,36+65536*values.len(),node)
+        while c.stack.len() > base { let _ = c.stack.pop() ?? fail incompatible() }
+        return export_array(mut c.rows,values)?
+    }
+    let name = identifier(s,mut p)?
+    for i in 0..c.names.len() {
+        if c.names[i] != name { continue }
+        emit(mut c,10+65536*i,node)
+        c.peak = std.num.max(c.peak,c.stack.len()+1)
+        return c.locals[i].clone()
+    }
+    fail incompatible()
+}
+priv fn layout_return(s:str,mut p:Syntax,mut c:Layout) fails { Failure } {
+    expect_token(s,mut p,"return")?
+    let node = c.node
+    c.node += 1
+    let _ = layout_expr(s,mut p,mut c,0)?
+    emit(mut c,67,node)
+    let _ = eat(s,mut p,";")?
+}
+priv fn layout_program(s:str,start:u64,mut c:Layout,state:Continuation) fails { Failure } {
+    let p = Syntax { at:trivia(s,start)?, newline:false, names:Set.new(), declared:Set.new(), writable:Set.new(),
+        aliases:Map.new(), last_use:Map.new(), can_break:false, breaks:[], continues:[], nodes:0, effects:0 }
+    if eat(s,mut p,"for")? { iterator_layout(s,mut p,mut c,state)?; return }
+    if eat(s,mut p,"log")? {
+        expect_token(s,mut p,"(")?
+        callee(mut c,22,c.node+1)
+        literal_arg(s,mut p,mut c,c.node+3)?
+        emit(mut c,326,c.node+1)
+        c.code.push(5)
+        c.node += 4
+        c.kind = 1
+        expect_token(s,mut p,")")?
+        expect_token(s,mut p,";")?
+    }
+    let reserved:Vec<str> = ["args","step","log","ask","parallel"]
+    while eat(s,mut p,"const")? {
+        let name = identifier(s,mut p)?
+        if c.names.contains(name) || c.names.len() >= 128 || reserved.contains(name) { fail incompatible() }
+        expect_token(s,mut p,"=")?
+        let decl = c.node+1
+        c.node += 3
+        let value = "[\"x\",\"hole\"]"
+        if eat(s,mut p,"step")? {
+            if !c.names.is_empty() { fail incompatible() }
+            c.kind += 2
+            expect_token(s,mut p,"(")?
+            callee(mut c,20,c.node)
+            literal_arg(s,mut p,mut c,c.node+2)?
+            for token in [",","(",")","=>","args","."] { expect_token(s,mut p,token)? }
+            c.property = identifier(s,mut p)?
+            if c.property == "args" { fail incompatible() }
+            expect_token(s,mut p,")")?
+            emit(mut c,2031638,c.node+3)
+            emit(mut c,582,c.node)
+            c.step_node = c.node+4
+            c.node += 7
+            c.peak = 4
+            value = graph_value(mut c.rows,std.json.Value.parse(state.locals.get(name) ?? fail incompatible()) ?? fail incompatible(),0)?
+        } else {
+            expect_token(s,mut p,"await")?
+            let node = c.node
+            c.node += 1
+            value = await_value(s,mut p,mut c,node)?
+        }
+        emit(mut c,267+65536*c.names.len(),decl)
+        c.names.push(move name)
+        c.locals.push(move value)
+        expect_token(s,mut p,";")?
+    }
+    if eat(s,mut p,"if")? {
+        if !c.active { fail incompatible() }
+        expect_token(s,mut p,"(")?
+        expect_token(s,mut p,"await")?
+        let branch = c.node
+        c.node += 2
+        let answer = await_value(s,mut p,mut c,branch+1)?
+        if !c.lanes.is_empty() { fail incompatible() }
+        // A pending condition freezes the frame before the jump. Compile both
+        // arms for the bytecode stamp without consuming any further answers.
+        let decided = c.active
+        let taken = decided && truthy(answer)?
+        let jump = c.code.len()
+        emit(mut c,61,branch)
+        c.node += 1
+        expect_token(s,mut p,")")?
+        expect_token(s,mut p,"{")?
+        c.active = taken
+        layout_return(s,mut p,mut c)?
+        expect_token(s,mut p,"}")?
+        c.code[jump] = 61+65536*c.code.len()
+        c.active = decided && !taken
+    }
+    layout_return(s,mut p,mut c)?
+    if p.at != s.len() || c.pc == 0 { fail incompatible() }
+}
+priv fn program_stamp(c:Layout) -> str fails { Failure } {
+    if c.iterator_stamp != "" { return c.iterator_stamp.clone() }
+    let h = wrapper_stamp(c.kind,c.lanes.len())?
+    stamp_function(mut h,30,c.locals.len(),c.peak,c.code,c.captures,[],c.sites,c.pool)
+    if c.kind >= 2 {
+        let n = c.step_node
+        stamp_function(mut h,31,0,1,[19,65561,67],[],[],[0,n+1,1,n],["args",c.property.clone()])
+    }
+    for i in 0..c.lanes.len() {
+        let n = c.callbacks[i]
+        stamp_function(mut h,31+c.kind/2+i,0,3,[0,17,4,326,67],[1,c.captures.len()/2-1],[],
+            [0,n,1,n+1,2,n+2,3,n],[c.lanes[i].clone()])
+    }
+    stamp_hex(h)
+}

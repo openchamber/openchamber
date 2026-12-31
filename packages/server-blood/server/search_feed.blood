@@ -1,0 +1,273 @@
+namespace server
+
+// Only compact, root-authorized notifications cross from the SSE reactor
+// to the index worker. A gap requires another complete walk.
+priv struct SearchInbox {
+    priv generation: u64 = 0,
+    priv stream: u64 = 0,
+    priv events: Vec<std.json.Value> = [],
+}
+
+priv fn search_gap(mut inbox: SearchInbox) {
+    inbox.stream += 1
+    inbox.events.clear()
+}
+
+priv fn search_event(mut inbox: SearchInbox, payload: std.json.Value) {
+    if inbox.generation == 0 { return }
+    let kind = field_text(payload, "type")
+    if !kind.starts_with("session.") && !kind.starts_with("message.") { return }
+    let fields = payload.get_view("properties") ?? payload.get_view("data") ?? return
+    let id = field_text(fields, "sessionID")
+    if !safe_id(id) { return }
+    let name = match kind {
+        "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" |
+        "session.revert.staged" | "session.revert.committed" | "session.revert.cleared" => "session.idle",
+        "session.renamed" => "session.updated",
+        "session.moved" | "session.metadata.updated" => "session.created",
+        "session.created" | "session.deleted" | "session.idle" | "session.updated" | "session.archived" |
+        "session.unarchived" | "message.updated" | "message.removed" | "message.deleted" => kind.clone(),
+        _ => return,
+    }
+    if inbox.events.len() >= 1024 { search_gap(mut inbox) }
+    let props = std.json.object()
+    props.push("sessionID", .Str(id.clone()))
+    if name == "session.updated" || name == "message.updated" {
+        let info = fields.get_view("info") ?? fields
+        let summary = std.json.object()
+        if name == "session.updated" {
+            let title = field_text(info, "title")
+            if title.len() > 4096 { search_gap(mut inbox); return }
+            if info.get_view("title").is_some() { summary.push("title", .Str(title)) }
+            let directory = field_text(info, "directory")
+            if !directory.is_empty() { summary.push("directory", .Str(directory)) }
+        } else {
+            let .Some(time) = info.get_view("time") else { return }
+            let .Some(completed) = time.get_view("completed") else { return }
+            if completed.as_i64().is_none() { return }
+            let stamp = std.json.object()
+            stamp.push("completed", completed)
+            summary.push("time", stamp.finish())
+        }
+        props.push("info", summary.finish())
+    }
+    if name.starts_with("message.") { props.push("messageID", .Str(field_text(fields, "messageID"))) }
+    let event = std.json.object()
+    if name == "session.archived" {
+        event.push("created", payload.get("created") ?? .Null)
+        event.push("data", props.finish())
+    } else { event.push("properties", props.finish()) }
+    event.push("type", .Str(name))
+    inbox.events.push(event.finish())
+}
+
+// The hub suppresses moves outside the project and newly hidden sessions.
+// Such a frame can remove visibility but can never add a record.
+priv fn search_conceal(root: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>, block: str) {
+    if !block.contains("session.") { return }
+    let data = ""
+    for line in block.lines() {
+        if line.starts_with("data:") { data.push(line[5..line.len()]); data.push("\n") }
+    }
+    let raw = std.json.Value.parse(data.trim()) ?? return
+    let payload = raw.get("payload") ?? raw.clone()
+    let labeled = false
+    for source in [field_text(raw, "directory"), field_text(payload, "directory"),
+        field_text(payload.get("location") ?? .Null, "directory"), field_text(raw.get("location") ?? .Null, "directory")] {
+        if !source.is_empty() && source != root { return }
+        if source == root { labeled = true }
+    }
+    if !labeled || !field_text(payload, "type").starts_with("session.") { return }
+    let fields = payload.get("data") ?? payload.get("properties") ?? .Null
+    let info = fields.get("info") ?? .Null
+    let target = field_text(fields.get("location") ?? .Null, "directory")
+    if target.is_empty() { target = field_text(info, "directory") }
+    let hidden = ((fields.get("metadata") ?? .Null).get("hidden") ?? .Null) == .Bool(true) ||
+        ((info.get("metadata") ?? .Null).get("hidden") ?? .Null) == .Bool(true)
+    if !hidden && (target.is_empty() || target == root) { return }
+    let id = field_text(fields, "sessionID")
+    if id.is_empty() { id = field_text(info, "id") }
+    if id.is_empty() { id = field_text(fields, "id") }
+    if !safe_id(id) { return }
+    let event = std.json.Value.parse("{\"type\":\"session.deleted\",\"properties\":{\"sessionID\":${std.json.encode(id)}}}") ?? return
+    pages.with_mutex { mut p => search_event(mut p.indexing, event) }
+}
+
+priv struct SearchRun {
+    priv generation: u64 = 0,
+    priv stream: u64 = 0,
+    priv terminal: bool = false,
+    priv feed: ocsearch.Feed,
+}
+
+priv fn search_live(run: SearchRun, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool {
+    pages.with_mutex { mut p =>
+        p.connected && p.indexing.generation == run.generation && p.indexing.stream == run.stream
+    }
+}
+
+priv fn search_change(move update: ocsearch.Update) -> SearchUpdate {
+    match move update {
+        .Sync(session, batch) => .Sync(move session, move batch),
+        .Delete(id) => .Delete(move id),
+        .Remove(id, key) => .Remove(move id, move key),
+        .Snapshot(rows) => .Snapshot(move rows),
+        .Progress(value) => .Progress(SearchBackfill {
+            state: value.state.clone(), total: value.total, done: value.done, queued: value.queued,
+        }),
+    }
+}
+
+priv fn search_allowed(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if !index_scope(config) || children_guard(config).is_some() { return false }
+    let reader = ocsettings.Reader.new(config.profile.path)
+    let snapshot = reader.read(ocsettings.Options {})
+    if snapshot.settings == .Invalid || snapshot.settings == .Unavailable { return false }
+    let doc = std.json.Value.parse(snapshot.json) ?? return false
+    (doc.get("messageSearchEnabled") ?? .Bool(true)) == .Bool(true)
+}
+
+priv fn search_step(mut run: SearchRun, config: Access, mut owner: SearchOwner,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> ocsearch.Step
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc, ocsearch.Native } {
+    let .Some(store) = owner.store else { return .Idle }
+    let now = std.sys.Clock.now() / 1000000
+    let live = pages.with_mutex { mut p =>
+        if !p.connected || p.indexing.generation != owner.generation { return false }
+        if run.generation != owner.generation {
+            run.feed.stop()
+            run.feed = ocsearch.Feed.new(config.root, owner.generation)
+            run.generation = owner.generation
+            run.stream = p.indexing.stream
+            run.terminal = false
+        } else if run.stream != p.indexing.stream {
+            run.feed.stop()
+            run.feed.reconnect()
+            run.stream = p.indexing.stream
+            run.terminal = false
+        }
+        for event in p.indexing.events { run.feed.event(config.root, event, now) }
+        p.indexing.events.clear()
+        true
+    }
+    if !live { return .Idle }
+    let step = run.feed.next(store, now)
+    match move step {
+        .Idle => .Idle,
+        .Fetch(req) => .Fetch(move req),
+        .Apply(update) => {
+            let safe = !(update is .Snapshot(_)) || run.terminal
+            let ok = safe && search_live(run, pages) && search_allowed(config) &&
+                search_apply(mut owner, config, run.generation, search_change(move update))
+            run.feed.applied(ok, now)
+            .Idle
+        },
+    }
+}
+
+// Keep cancellation independent of the two HTTP request workers. DELETE,
+// disconnect and shutdown invalidate an outstanding read even before headers.
+priv fn search_fetch(config: Access, req: ocsearch.Request, run: SearchRun,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, search: std.sync.Shared<std.sync.Mutex<SearchOwner>>)
+    -> Option<(u16, str)> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let get = http.ClientRequest.get("http://127.0.0.1:${config.upstream}${req.path}")
+    get = get.with_header("Authorization", config.upstream_auth) ?? return .None
+    get = get.with_header("accept", "application/json") ?? return .None
+    get = get.with_header("accept-encoding", "identity") ?? return .None
+    if !req.directory_header.is_empty() {
+        get = get.with_header("x-opencode-directory", req.directory_header) ?? return .None
+    }
+    get = opencode_send(config, pages, move get) ?? return .None
+    let cfg = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
+    let prep = cfg.prepare_request(get.with_timeout(page_timeout()).with_max_response_bytes(16777216), .None, ["127.0.0.1"]) ?? return .None
+    let core = http.ClientReactorCore.open(cfg) ?? { prep.zeroize(); return .None }
+    let handles = Vec.new_linear<http.BodyHandle>()
+    defer {
+        handles.drain_with { move body => let _ = core.submit_close(move body, true, std.sys.Clock.now()) }
+        core.shutdown()
+    }
+    let status: u16 = 0
+    let bytes = std.bytes.Bytes.new()
+    let _ = core.submit_open(move prep, std.sys.Clock.now())
+    let ok = true
+    let done = false
+    while ok && !done {
+        if !search_live(run, pages) || search.with_mutex({ mut owner => owner.stopped || owner.generation != req.generation }) {
+            return .None
+        }
+        let _ = core.poll_once(.Some(20000000)) ?? return .None
+        let events = core.take_events()
+        events.drain_with { move event =>
+            match move event {
+                .Opened { response, .. } => {
+                    let (code, _, body) = response.into_parts()
+                    status = code
+                    ok = core.submit_read(body, 65536, std.sys.Clock.now()).is_ok()
+                    handles.push_linear(move body)
+                }
+                .ReadDone { chunk, .. } => {
+                    if bytes.len() + chunk.data.len() > 16777216 { ok = false }
+                    else { bytes.push_bytes(chunk.data) }
+                    done = chunk.done
+                    if ok && !done {
+                        for body in handles { ok = core.submit_read(body, 65536, std.sys.Clock.now()).is_ok() }
+                    }
+                }
+                .Closed { .. } | .OpenFailed { .. } | .ReadFailed { .. } => ok = false,
+            }
+        }
+    }
+    if !ok { return .None }
+    .Some((status, opencode_text(bytes.to_str() ?? return .None)))
+}
+
+priv fn search_body(mut run: SearchRun, config: Access, req: ocsearch.Request, body: str) -> Option<str>
+    needs { std.sys.Fs } {
+    let doc = std.json.Value.parse(body) ?? return .None
+    if (doc.get("partial") ?? .Bool(false)) != .Bool(false) ||
+        (doc.get("complete") ?? .Bool(true)) != .Bool(true) { return .None }
+    let list = req.path.starts_with("/api/session?")
+    if list || req.path.contains("/message?") {
+        let cursor = doc.get("cursor") ?? .Null
+        if !cursor.is_null() && !cursor.is_object() { return .None }
+        let next = cursor.get("next") ?? .Null
+        if doc.get_view("next") is .Some(other) && other != next { return .None }
+        if !next.is_null() {
+            let token = next.as_str() ?? return .None
+            if token.trim().is_empty() || token.len() > 4096 || token.contains("\0") { return .None }
+        }
+        if list { run.terminal = next.is_null() }
+    }
+    if req.path.contains("/message/") || req.path.contains("/message?") { return .Some(body.clone()) }
+    let state = ocproxy.State.new()
+    ocproxy.project(mut state, ocproxy.Projection {
+        path: if list { "/api/session" } else { req.path.clone() }, data_dir: config.profile.path.clone(),
+    }, body)
+}
+
+priv fn search_loop(config: Access, search: std.sync.Shared<std.sync.Mutex<SearchOwner>>,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>)
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc, ocsearch.Native, std.sys.Net, std.sys.Poll, std.sys.Random } {
+    let run = SearchRun { feed: ocsearch.Feed.new(config.root, 0) }
+    while !search.with_mutex({ mut owner => owner.stopped }) {
+        let step = search.with_mutex { mut owner => search_step(mut run, config, mut owner, pages) }
+        if step is .Fetch(req) {
+            let status: u16 = 0
+            let body = ""
+            if req.directory_header.is_empty() { run.terminal = false }
+            if run.feed.current(req) && search_live(run, pages) && search_allowed(config) {
+                if search_fetch(config, req, run, pages, search) is .Some((code, raw)) {
+                    status = code
+                    if code == 200 {
+                        if search_body(mut run, config, req, raw) is .Some(value) { body = value.clone() }
+                        else { status = 0 }
+                    } else { body = raw.clone() }
+                }
+            }
+            if search_live(run, pages) && search_allowed(config) {
+                run.feed.reply(req, status, body, std.sys.Clock.now() / 1000000)
+            } else { run.feed.reply(req, 0, "", std.sys.Clock.now() / 1000000) }
+        } else { bells_rest(bells,.Search,!pages.with_mutex({ mut p => search_calls(p) }),25000000) }
+    }
+    run.feed.stop()
+}

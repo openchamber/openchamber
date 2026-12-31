@@ -1,0 +1,226 @@
+namespace server
+
+priv fn machine_read(id: u32) -> bool { id >= 191 && id <= 193 || id >= 1294 && id <= 1297 || quota_slow(id) }
+
+priv fn machine_time() -> u64 needs { std.sys.Clock } {
+    (std.sys.Clock.wall().ns / 1000000).to_u64()
+}
+
+priv fn node_store(config: Access) -> Option<ocpairing.Store> needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) { return .None }
+    let .Some(env) = config.policy else { return .None }
+    let policy = env.policy()
+    if policy.policyError.is_some() { return .None }
+    let store = store_for(config)
+    store.hubs_allowed = policy.remoteMachines && !policy.devicesBlocked
+    .Some(move store)
+}
+
+// Machines an account added stay on disk, but nothing lists, asks or uses them
+// while this server has no accounts.
+priv fn hidden_sources(config: Access) -> Vec<str> { if config.image.api.is_empty() { ["account"] } else { [] } }
+
+// Without a host nothing is known to be online. `node_list` decides what shows.
+priv fn cold_nodes() -> ocnodes.Live needs { std.sys.Clock } {
+    ocnodes.Live { now_ms: machine_time(), hidden_sources: ["account"] }
+}
+
+priv fn node_list(config: Access, request: ocnodes.Request, live: ocnodes.Live) -> ocnodes.Reply
+    needs { std.os.Libc, ocpairing.Native, std.sys.Clock } {
+    ocnodes.list(request, ocnodes.Live { hidden_sources: hidden_sources(config), ..live.clone() })
+}
+
+// No relay host is installed on the loopback launcher. Keep only the most
+// recent eligible IDs, never a route or credential from the registry.
+priv struct Demand {
+    pending: Vec<str> = []
+}
+
+priv fn schedule_nodes(mut scheduler: Demand, config: Access, ids: Vec<str>)
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    scheduler.pending.clear()
+    if ids.is_empty() { return }
+    let .Some(store) = node_store(config) else { return }
+    if !store.hubs_allowed || store.server_id.is_empty() { return }
+    let fresh = node_list(config, ocnodes.Request { store, caller: .Owner }, cold_nodes())
+    if fresh.status != 200 { return }
+    for id in fresh.demand {
+        if ids.contains(id) && !scheduler.pending.contains(id) { scheduler.pending.push(id.clone()) }
+        if scheduler.pending.len() >= 128 { break }
+    }
+}
+
+priv fn machine_models(rows: std.json.Value, key: str) -> Vec<str> {
+    let models: Vec<str> = []
+    if !rows.is_array() { return models }
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { continue }
+        let provider = field_text(row, "providerID")
+        let id = field_text(row, key)
+        if !provider.is_empty() && !id.is_empty() { models.push("$provider/$id") }
+    }
+    models
+}
+
+priv fn node_sessions(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta)
+    -> Option<Vec<ocnodes.Session>> needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    machine_sessions(config,pages,.Some(meta))
+}
+
+priv fn machine_sessions(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, request: Option<http.RequestMeta>)
+    -> Option<Vec<ocnodes.Session>> needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let parents = Map.new<str, bool>()
+    let bytes: u64 = 0
+    let start = std.sys.Clock.now()
+    loop {
+        if request is .Some(meta) && !call_live(pages,meta) { return .None }
+        if std.sys.Clock.now() - start > 3000000000 { return .None }
+        let state = pages.with_mutex { mut p => p.activity.sessions_json(machine_time(), ocsync.Query { own:true }) }
+        let sessions = (std.json.Value.parse(state) ?? .Null).get("sessions") ?? .Null
+        let result: Vec<ocnodes.Session> = []
+        let .Object { keys, values } = sessions else { return .None }
+        let sampled = true
+        for i in 0..keys.len() {
+            let id = keys.get(i)
+            let status = field_text(values.get(i), "status")
+            if status != "busy" && status != "retry" { continue }
+            if !parents.contains(id) {
+                if request is .Some(meta) && !call_live(pages,meta) { return .None }
+                if parents.len() >= 128 || std.sys.Clock.now() - start > 3000000000 { return .None }
+                let child = false
+                if safe_id(id) {
+                    if call_page(config, "/api/session/$id", mut bytes) is .Some(doc) {
+                        let row = doc.get("data") ?? .Null
+                        if field_text(row, "id") == id {
+                            child = !field_text(row, "parentID").is_empty()
+                        }
+                    }
+                }
+                parents.insert(id.clone(), child)
+                sampled = false
+            }
+            result.push(ocnodes.Session { id: id.clone(), state: status, child: parents.lookup(id) ?? false })
+        }
+        if sampled { return .Some(move result) }
+    }
+}
+
+priv fn machine_satellites(pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Vec<ocnodes.Satellite> {
+    let out: Vec<ocnodes.Satellite> = []
+    for entry in pages.with_mutex({ mut p => p.satellites.rows() }) {
+        out.push(ocnodes.Satellite { row: entry.status(), fetched_at: entry.fetched_at(),
+            error: if entry.error.is_empty() { .None } else { .Some(entry.error.clone()) } })
+    }
+    out
+}
+
+priv fn proc_facts() -> (str, u64, u64) needs { std.sys.Fs } {
+    let name = (std.sys.Fs.read_text("/proc/sys/kernel/hostname") ?? "").trim()
+    let cores: u64 = 0
+    for line in (std.sys.Fs.read_text("/proc/self/status") ?? "").lines() {
+        if !line.starts_with("Cpus_allowed_list:") { continue }
+        for range in line.split(":")[1].trim().split(",") {
+            let parts = range.split("-")
+            let first = std.num.parse_u64(parts[0]) ?? continue
+            let last = std.num.parse_u64(parts[parts.len() - 1]) ?? continue
+            if last >= first && last < 1048576 { cores += last - first + 1 }
+        }
+    }
+    let memory: u64 = 0
+    for line in (std.sys.Fs.read_text("/proc/meminfo") ?? "").lines() {
+        if line.starts_with("MemTotal:") {
+            memory = (std.num.parse_u64(line.split(":")[1].trim().split(" ")[0]) ?? 0) * 1024
+        }
+    }
+    (name, cores, memory)
+}
+
+priv fn local_machine(name: str, cores: u64, memory: u64, platform: str) -> ocnodes.Local needs { std.sys.Clock } {
+    ocnodes.Local { name: if name.is_empty() { "OpenChamber" } else { name.clone() }, platform: platform.clone(), version: "",
+        cores, memory_bytes: memory, now_ms: machine_time(), capabilities: installed() }
+}
+
+priv fn node_read(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    reader: std.sync.Mutex<ocsettings.Reader>, rate: std.sync.Mutex<Rate>,
+    refreshes: std.sync.Channel<u8>)
+    -> http.Response needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let .Some(store) = node_store(config) else { return problem(503, "Machine configuration unavailable") }
+    let access = call_access(req, config)
+    if access.authority is .Denied || !call_live(pages, meta) { return problem(401, "Unauthorized") }
+    let caller = ocnodes.Caller.Owner
+    if access.authority is .Hub(_) {
+        let auth = req.header("authorization") ?? ""
+        caller = .Paired(auth[7..auth.len()].clone(), relayed(req,config))
+    }
+    let request = ocnodes.Request { store, caller }
+    let query = std.text.from_utf8_slice(req.query()) ?? return problem(400, "Invalid query")
+    let pairs = request_query(query) ?? return problem(400, "Invalid query")
+    for (key, value) in pairs {
+        if key == "directory" || key == "location[directory]" { request.directories.push(value.clone()) }
+    }
+    if directory_present(req) { request.directories.push(config.root.clone()) }
+    if req.route_id == 192 {
+        let live = cold_nodes()
+        let reported = pairs.contains(("reported","1"))
+        if request.caller is .Owner && !device_request(req, config) {
+            if machine_book(config) is .Some(book) {
+                let views = machine_views(config, live) ?? return problem(500, "Machine registry unavailable")
+                live = if reported { machine_cached(config,pages,book) } else { machine_observations(config, meta, pages, book, views, "") }
+                if !machine_current(config, book) { return problem(409, "Machine registry changed") }
+                if reported && !views.is_empty() { let _ = refreshes.try_send(1) }
+            }
+        }
+        live.reported = reported
+        let activity = ocnodes.activity(ocnodes.Resources {},.None)
+        if request.caller is .Owner {
+            let local = machine_info()
+            let settings = machine_settings(config,reader) ?? return problem(503,"Settings unavailable")
+            local.resources = machine_metrics(config,pages,settings,local.cores,false)
+            let sessions = node_sessions(config,pages,meta)
+            let count: Option<u64> = .None
+            if sessions is .Some(rows) { local.sessions = move rows; count = .Some(ocnodes.running(local)) }
+            activity = ocnodes.activity(local.resources,count)
+        }
+        return rate.with { mut limit =>
+            let result = node_list(config, request, live)
+            if !valid_profile(config) || !call_live(pages, meta) { return problem(401, "Unauthorized") }
+            if request.caller is .Owner { schedule_nodes(mut limit.demand, config, result.demand) }
+            if result.status == 200 {
+                let doc = std.json.Value.parse(result.body) ?? return problem(503,"Machine list unavailable")
+                return json(200,push_change(doc,"localActivity",activity.clone()).encode())
+            }
+            json(result.status, move result.body)
+        }
+    }
+    if request.caller is .Paired(_, _) {
+        let .Some(peer) = hub(req, config) else { return problem(401, "Unauthorized") }
+        peer.guard("/api/openchamber/node/status", request.directories) ?? return transit()
+    }
+    if refusal(config, config.root, false) is .Some(answer) { return answer }
+    let local = machine_info()
+    local.version = config.version.clone()
+    local.models = machine_catalog_models(config,pages,pairs.contains(("confirm","1"))) ?? []
+    local.sessions = node_sessions(config, pages, meta) ?? return problem(503, "Session state unavailable")
+    local.holds = pages.with_mutex { mut p => workflow_holds(mut p.workflow_holds,local.sessions,machine_time(),"") }
+    let settings = machine_settings(config,reader) ?? return problem(503,"Settings unavailable")
+    local.icon = ocsettings.machine_icon(settings.get("nodeIcon") ?? .Null)
+    local.hidden = machine_models(settings.get("hiddenModels") ?? .Null, "modelID")
+    local.resources = machine_metrics(config,pages,settings,local.cores,pairs.contains(("confirm","1")))
+    local.satellites = machine_satellites(pages)
+    if refusal(config, config.root, false) is .Some(answer) { return answer }
+    rate.with { mut _limit =>
+        if !call_live(pages, meta) { return problem(401, "Unauthorized") }
+        request.store = node_store(config) ?? return problem(503, "Machine configuration unavailable")
+        if request.store.hubs_allowed && !request.store.server_id.is_empty() {
+            local.agents_off = request.store.agents_off() ?? return problem(503, "Hub permissions unavailable")
+        }
+        machine_capabilities(mut local)
+        let reply = ocnodes.status(request, local)
+        if reply.status == 200 {
+            let doc = std.json.Value.parse(reply.body) ?? return problem(503, "Machine status unavailable")
+            let _ = machine_notice(pages,doc)
+            if request.caller is .Paired(_, _) { return json(200, push_change(doc, "projectRoot", .Str(config.root.clone())).encode()) }
+        }
+        json(reply.status, move reply.body)
+    }
+}

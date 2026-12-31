@@ -1,0 +1,185 @@
+namespace core
+
+pub fn Call.cfg(c: Call, key: str, args: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.arg(0), key, args)?
+}
+pub fn Call.cfg_rows(c: Call, list: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = Vec.new<u64>()
+    for i in 0..core.napi.js_len(c.env, list)? { rows.push(core.napi.js_at(c.env, list, i)?) }
+    rows
+}
+pub fn Call.cfg_has(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } { core.napi.js_truthy(c.env, value)? }
+pub fn Call.cfg_eq(c: Call, value: u64, text: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } { core.napi.js_is(c.env, value, text)? }
+pub fn Call.cfg_opt(c: Call, obj: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, obj)? == .Null || core.napi.js_type(c.env, obj)? == .Undefined { return c.undefined() }
+    c.get(obj, key)?
+}
+pub fn Call.cfg_error(c: Call, message: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_raise(c.env, "Error", message)?
+    c.undefined()
+}
+pub fn Call.cfg_keys(c: Call, obj: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.cfg_rows(c.method(core.napi.js_global(c.env, "Object")?, "keys", [obj])?)?
+}
+pub fn Call.cfg_merge(c: Call, a: u64, b: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(core.napi.js_global(c.env, "Object")?, "assign", [a, b])?
+}
+pub fn Call.cfg_delete(c: Call, obj: u64, key: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "deleteProperty", [obj, c.string(key)?])?
+}
+
+pub fn config_patch(c: Call, agent: bool, entity: u64, patch: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let next = c.cfg_merge(c.object()?, entity)?
+    let request = c.get(next, "request")?
+    if agent && c.cfg_has(c.cfg("isRecord", [request])?)? {
+        request = c.cfg_merge(c.object()?, request)?
+        c.set(next, "request", request)?
+        for k in ["headers", "body"] {
+            let item = c.get(request, k)?
+            if c.cfg_has(c.cfg("isRecord", [item])?)? { c.set(request, k, c.cfg_merge(c.object()?, item)?)? }
+        }
+    }
+    if c.cfg_has(c.cfg("isRecord", [patch])?)? {
+        for key in c.cfg_keys(patch)? {
+            let raw = c.text(key)?
+            let value = c.get(patch, raw)?
+            if raw == "scope" || core.napi.js_type(c.env, value)? == .Undefined { continue }
+            let field = if agent && raw == "prompt" { "system" } else if !agent && raw == "subtask" { "subagent" } else { raw.clone() }
+            let remove = core.napi.js_type(c.env, value)? == .Null
+            if agent && (field == "permission" || field == "permissions") {
+                let rules = if remove { c.undefined() } else { c.cfg("normalizePermissionRules", [value])? }
+                if remove || core.napi.js_len(c.env, rules)? == 0 { c.cfg_delete(next, "permissions")? }
+                else { c.set(next, "permissions", rules)? }
+            } else if !remove { c.set(next, field, value)? }
+            else if field == "variant" {
+                let model = c.cfg("parseModelSelection", [c.get(next, "model")?])?
+                if c.cfg_has(model)? {
+                    let selection = c.object()?
+                    for k in ["providerID", "modelID"] { c.set(selection, k, c.get(model, k)?)? }
+                    let stripped = c.cfg("formatModelSelection", [selection])?
+                    if c.cfg_has(stripped)? { c.set(next, "model", stripped)? }
+                }
+            } else if agent && (field == "temperature" || field == "top_p") {
+                let req = c.get(next, "request")?
+                let body = c.cfg_opt(req, "body")?
+                if c.cfg_has(c.cfg("isRecord", [body])?)? {
+                    c.cfg_delete(body, field)?
+                    if c.cfg_keys(body)?.is_empty() { c.cfg_delete(req, "body")? }
+                    if c.cfg_keys(req)?.is_empty() { c.cfg_delete(next, "request")? }
+                }
+            } else { c.cfg_delete(next, field)? }
+        }
+    }
+    c.cfg("decode", [next])?
+}
+
+pub fn config_source(c: Call, path: u64, scope: u64, exists: bool, legacy: bool, entity: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "path", path)?
+    c.set(out, "scope", scope)?
+    c.set(out, "exists", c.boolean(exists))?
+    c.set(out, "legacy", c.boolean(legacy))?
+    c.set(out, "fields", c.method(core.napi.js_global(c.env, "Object")?, "keys", [entity])?)?
+    out
+}
+
+pub fn config_read(c: Call, name: u64, dir: u64, cache: u64, sources: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let agent = c.cfg_eq(c.arg(1), "agents")?
+    let project = c.cfg("locate", [name, dir, cache, c.boolean(true)])?
+    let first = c.cfg_has(c.get(project, "exists")?)?
+    let user = if !agent && first && !sources { project } else { c.cfg("locate", [name, c.null(), cache])? }
+    let md = first || c.cfg_has(c.get(user, "exists")?)?
+    let path = if md { c.get(if first { project } else { user }, "path")? } else { c.null() }
+    let scope = if md { c.string(if first { "project" } else { "user" })? } else { c.null() }
+    let out = c.object()?
+    if agent && !sources { c.set(out, "builtInMode", c.cfg("mode", [name, dir])?)? }
+    let legacy = false
+    let entity = c.object()?
+    if md {
+        let parsed = c.cfg("parseMdFile", [path])?
+        let fields = c.get(parsed, "frontmatter")?
+        legacy = c.cfg_has(c.cfg("legacy", [fields])?)?
+        entity = c.cfg("decode", [fields, c.get(parsed, "body")?])?
+    }
+    if sources {
+        c.set(out, "md", config_source(c, path, scope, md, legacy, entity)?)?
+        c.set(out, "projectMd", project)?
+        c.set(out, "userMd", user)?
+    }
+    let source = if md { "md" } else { "none" }
+    if !md || sources {
+        let layers = c.cfg("readConfigLayers", [dir])?
+        let paths = c.get(layers, "paths")?
+        let json = c.cfg("getJsonEntrySource", [layers, c.arg(1), name])?
+        let exists = c.cfg_has(c.get(json, "exists")?)?
+        if exists {
+            path = c.get(json, "path")?
+            scope = c.string(if core.napi.js_same(c.env, path, c.get(paths, "projectPath")?)? { "project" } else { "user" })?
+            source = "json"
+            entity = c.cfg("decode", [c.get(json, "section")?])?
+            legacy = c.cfg_has(c.get(json, "legacy")?)?
+        }
+        if sources {
+            path = c.get(json, "path")?
+            for k in ["customPath", "projectPath", "userPath"] { if !c.cfg_has(path)? { path = c.get(paths, k)? } }
+            let info = config_source(c, path, if exists { scope } else { c.null() }, exists, c.cfg_has(c.get(json, "legacy")?)?, if exists { entity } else { c.object()? })?
+            c.set(info, "sectionKey", c.get(json, "sectionKey")?)?
+            c.set(out, "json", info)?
+            return out
+        }
+        if agent { c.set(out, "revision", if exists { c.cfg("jsonRevision", [path, c.get(json, "section")?])? } else { c.get(c.arg(0), "NO_OVERRIDE_REVISION")? })? }
+    } else if agent { c.set(out, "revision", c.cfg("markdownRevision", [path])?)? }
+    c.set(out, "source", c.string(source)?)?
+    c.set(out, "scope", scope)?
+    c.set(out, "path", path)?
+    c.set(out, "legacy", c.boolean(legacy))?
+    c.set(out, "config", entity)?
+    out
+}
+
+pub fn config_permissions(c: Call, name: u64, dir: u64, cache: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let layers = c.cfg("readConfigLayers", [dir])?
+    let rules = Vec.new<u64>()
+    for k in ["userConfig", "userOverrideConfig", "projectConfig", "customConfig"] {
+        for rule in c.cfg_rows(c.cfg("readGlobalPermissionRules", [c.get(layers, k)?])?)? { rules.push(rule) }
+    }
+    let global = core.napi.js_list(c.env, rules)?
+    let current = config_read(c, name, dir, cache, false)?
+    let agent = c.get(c.get(current, "config")?, "permissions")?
+    if !c.cfg_has(agent)? { agent = core.napi.js_list(c.env, [])? }
+    let out = c.object()?
+    c.set(out, "global", global)?
+    c.set(out, "agent", agent)?
+    c.set(out, "effective", c.cfg("effectiveAgentRules", [global, agent])?)?
+    for key in ["source", "path", "revision"] { c.set(out, key, c.get(current, key)?)? }
+    out
+}
+
+pub fn config_disabled(c: Call, dir: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let cache = c.cfg("cache", [])?
+    let names = core.napi.js_list(c.env, [])?
+    for file in c.cfg_rows(c.cfg("files", [dir])?)? {
+        let parsed = c.cfg("parseMdFile", [c.get(file, "path")?])?
+        let entity = c.cfg("decode", [c.get(parsed, "frontmatter")?, c.get(parsed, "body")?])?
+        if core.napi.js_is_true(c.env, c.get(entity, "disabled")?)? { let _ = c.method(names, "push", [c.get(file, "id")?])? }
+    }
+    let merged = c.get(c.cfg("readConfigLayers", [dir])?, "mergedConfig")?
+    for key in ["agents", "agent", "mode"] {
+        let section = c.cfg_opt(merged, key)?
+        if !c.cfg_has(c.cfg("isRecord", [section])?)? { continue }
+        for name in c.cfg_keys(section)? { let _ = c.method(names, "push", [name])? }
+    }
+    let items = Vec.new<u64>()
+    for name in c.cfg_rows(c.cfg("sortedNames", [names])?)? {
+        let entry = config_read(c, name, dir, cache, false)?
+        let entity = c.get(entry, "config")?
+        if !core.napi.js_is_true(c.env, c.get(entity, "disabled")?)? { continue }
+        let item = c.object()?
+        c.set(item, "name", name)?
+        for k in ["scope", "path"] { c.set(item, k, c.get(entry, k)?)? }
+        let desc = c.get(entity, "description")?
+        if core.napi.js_type(c.env, desc)? != .Undefined { c.set(item, "description", desc)? }
+        items.push(item)
+    }
+    core.napi.js_list(c.env, items)?
+}

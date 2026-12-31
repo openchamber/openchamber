@@ -1,0 +1,185 @@
+namespace server
+
+// The profile lock and QueueOwner mutex serialize the two files. Publish
+// the shared file last, after staging the private state. A restart can tell
+// which side of that atomic replacement it observed.
+priv fn shared_queue(profile: str) -> Option<std.json.Value> needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$profile/message-queue.json", 536870912) catch {
+        std.sys.IoError { kind, .. } => {
+            if !(kind is .NotFound) { return .None }
+            return try std.json.Value.parse(r#"{"version":1,"revision":0,"sessions":{}}"#)
+        }
+    }
+    let doc = std.json.Value.parse_bytes(raw.view_of()) ?? return .None
+    if durable_receipts(doc).is_none() { return .None }
+    .Some(move doc)
+}
+
+priv fn queue_digest(doc: std.json.Value) -> str {
+    std.enc.hex_32(std.crypto.sha256(std.json.encode(doc)))
+}
+
+priv fn queue_recover(path: str, doc: std.json.Value) -> bool needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$path.pending", 536870912) catch {
+        std.sys.IoError { kind, .. } => return kind is .NotFound
+    }
+    let staged: QueueFile = std.json.decode(raw.to_str() ?? return false) ?? return false
+    let observed = queue_digest(doc)
+    if staged.after == observed { return (try std.sys.Fs.rename("$path.pending", path)).is_ok() }
+    staged.before == observed && (try std.sys.Fs.remove("$path.pending")).is_ok()
+}
+
+priv fn merge_shared_queue(doc: std.json.Value, root: str, portable: std.json.Value) -> Option<std.json.Value> {
+    let sessions = std.json.object()
+    let .Object { keys, values } = queue_value(doc, "sessions") else { return .None }
+    for i in 0..keys.len() {
+        if field_text(values[i], "directory") == root { continue }
+        if portable.get_view(keys[i]).is_some() { return .None }
+        sessions.push(keys[i], values[i].clone())
+    }
+    let .Object { keys: ids, values: entries } = portable else { return .None }
+    for i in 0..ids.len() { sessions.push(ids[i], entries[i].clone()) }
+    let revision = durable_number(doc, "revision")
+    if revision >= 9007199254740991 { return .None }
+    let out = std.json.object()
+    out.push("version", std.json.Value.from_u64(1))
+    out.push("revision", std.json.Value.from_u64(revision + 1))
+    out.push("sessions", sessions.finish())
+    if doc.get_view("receipts").is_some() { out.push("receipts", queue_value(doc, "receipts")) }
+    let next = out.finish()
+    if durable_receipts(next).is_none() { return .None }
+    .Some(move next)
+}
+
+// A launcher may have a permissive umask. The checkpoint contains file
+// bytes and message text, so create the temporary inode with mode 0600.
+priv fn queue_write(config: Access, path: str, data: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    if !writer_dir(config, dir) || !valid_profile(config) { return false }
+    let name = path[config.profile.path.len() + 1..path.len()].clone()
+    let (pid, nonce) = std.sys.Fs.temp_seed(name)
+    let temp = ".$name.$pid.$nonce.tmp"
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let fd = dir.open_at_bytes(std.bytes.of_str(temp), flags, 0o600) ?? return false
+    defer std.os.close_quiet(move fd)
+    let committed = false
+    defer { if !committed { dir.unlink_at(temp, 0) ?? () } }
+    std.os.write_all(fd, data) ?? return false
+    std.os.sync(fd) ?? return false
+    if !valid_profile(config) { return false }
+    ocdirlock.rename_at(dir, temp, dir, name) ?? return false
+    committed = true
+    (try dir.sync()).is_ok()
+}
+
+// Main must persist actionId before the first compact can reach Core.
+// Only an unchanged session behind that barrier is proof of an unsent
+// tail. An ordinary head alone can be accepted without any disk change.
+priv fn queue_guard(session: str, entry: std.json.Value) -> str {
+    let rows = queue_value(entry, "items")
+    let .Some(head) = rows.at_view(0) else { return "" }
+    if field_text(head, "action") != "compact" || head.get_view("actionId").is_some() { return "" }
+    std.enc.hex_32(std.crypto.sha256("$session:${std.json.encode(entry)}"))
+}
+
+priv fn queue_guards(portable: std.json.Value) -> Vec<str> {
+    let guarded: Vec<str> = []
+    if portable is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let digest = queue_guard(keys[i], values[i])
+            if !digest.is_empty() { guarded.push(move digest) }
+        }
+    }
+    guarded
+}
+
+priv fn queue_publish(config: Access, queue: ocqueue.Queue) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let path = queue_path(config)
+    let profile = config.profile.path
+    let doc = shared_queue(profile) ?? return false
+    if !queue_recover(path, doc) { return false }
+    let root = queue_home(config)
+    // Managed chats live inside the private profile. Their rows need the
+    // original Core IDs after restart, including a not-yet-reserved head.
+    let (snapshot, portable) = if managed_chat_name(config, root) {
+        (queue.checkpoint(), std.json.object().finish())
+    } else { queue.portable() }
+    let guarded = queue_guards(portable)
+    let next = merge_shared_queue(doc, root, portable) ?? return false
+    if queue_value(doc, "sessions") == queue_value(next, "sessions") {
+        let raw = std.json.encode(QueueFile { root, snapshot, guarded })
+        return raw.len() <= 536870912 && queue_write(config, path, raw)
+    }
+    let file = QueueFile { root, snapshot, guarded, before: queue_digest(doc), after: queue_digest(next) }
+    let raw = std.json.encode(file)
+    let shared = std.json.encode(next)
+    if raw.len() > 536870912 || shared.len() > 536870912 { return false }
+    if !queue_write(config, "$path.pending", raw) || !queue_write(config, "$profile/message-queue.json", shared) { return false }
+    // The staged file is already authoritative if this rename is interrupted.
+    if !(try std.sys.Fs.rename("$path.pending", path)).is_ok() {
+        let staged = std.sys.Fs.read_regular_bounded_nofollow("$path.pending", 536870912) ?? return false
+        return (staged.to_str() ?? "") == raw
+    }
+    true
+}
+
+priv fn queue_recover_imports(mut queue: ocqueue.Queue) -> bool {
+    queue.recover_imports { session, item =>
+        let .Some(key) = item.task else { return "" }
+        std.json.encode(QueueRun {
+            key: key.clone(), session: session.clone(), item_id: item.id.clone(), message_id: item.message_id.clone(),
+            run_id: "web_${item.message_id}", due: .None, payload: item.payload.clone()
+        })
+    }
+}
+
+// Main enqueues before committing lastScheduledFor. Its timer can claim an
+// occurrence up to five seconds early. A stale project or sendRetry from that
+// window must not silently repeat a run that now requires confirmation.
+priv fn queue_imported_slot(run: QueueRun, due: u64, now: u64) -> bool {
+    if !run.run_id.starts_with("web_") || due == 0 { return false }
+    let row = std.json.Value.parse(run.payload) ?? return false
+    let at = durable_number(row, "createdAt")
+    at != 0 && at <= now + 60000 && due <= at + 5000 && queue_flag(queue_value(row, "scheduledTask"), "scheduled")
+}
+
+priv fn queue_import(mut queue: ocqueue.Queue, root: str, doc: std.json.Value, guarded: Vec<str> = [], after: str = "") -> Option<bool> {
+    let .Object { keys, values } = queue_value(doc, "sessions") else { return .None }
+    // Older checkpoints have only the whole-file digest, including revision.
+    let unchanged = guarded.is_empty() && !after.is_empty() && after == queue_digest(doc)
+    let changed = false
+    for i in 0..keys.len() {
+        if field_text(values[i], "directory") != root { continue }
+        let rows = queue_value(values[i], "items")
+        let barrier = queue_guard(keys[i], values[i])
+        let unsent = !barrier.is_empty() && (unchanged || queue_flag(values[i], "compactBarrier") && guarded.contains(barrier))
+        for j in 0..rows.len() {
+            let .Some(row) = rows.at_view(j) else { return .None }
+            let id = field_text(row, "id")
+            let created = durable_number(row, "createdAt")
+            let key = queue_value(row, "clientKey").as_str()
+            let compact = field_text(row, "action") == "compact"
+            if id.is_empty() || (!compact && row.get_view("action").is_some()) || row.get_view("promptId").is_some() { return .None }
+            let task: Option<ocqueue.Task> = .None
+            if row.get_view("scheduledTask") is .Some(origin) {
+                task = .Some(ocqueue.Task { project: field_text(origin, "projectId"), id: field_text(origin, "taskId") })
+            }
+            let payload = queue_item(row, id, created, key, false, task) ?? return .None
+            // Only compact persists a Core ID before posting. Never use a
+            // newly assigned identity as evidence about a web send.
+            let action = field_text(row, "actionId")
+            let reserved = compact && queue_message(action)
+            if row.get_view("actionId").is_some() && !reserved { return .None }
+            let digest = std.enc.hex_32(std.crypto.sha256("${keys[i]}:$id"))
+            queue.import_shared(keys[i], root, ocqueue.Item {
+                id, created_ms: created, client_key: key, manual: !compact && (!unsent || task.is_some()), compact, task,
+                command: !compact && field_text(payload, "text").starts_with("/"),
+                message_id: if reserved { action } else { "msg_$digest" },
+                payload: if task.is_some() || compact { std.json.encode(row) } else { std.json.encode(payload) }
+            }, reserved) ?? return .None
+            changed = true
+        }
+    }
+    .Some(changed)
+}

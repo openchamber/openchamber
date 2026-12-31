@@ -1,0 +1,88 @@
+namespace ocsquad
+
+// A response or a new attempt may invalidate a note between reconnect and
+// delivery. Read the outbox and the task in the transaction that admits it.
+priv fn collect_note(db: ocorchestrator.Db, owner: str, pool: str, id: str, now: u64) -> bool
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let p = load(db,pool)?
+    if text(p,"owner") != owner { fail .Invalid }
+    let note = find(items(p,"outbox"),"id",id)
+    if note.is_null() { return false }
+    let squad = shown(pool)
+    let kind = text(note,"kind")
+    let key = text(note,"key")
+    let t = if kind == "question" { task(p,key) } else { std.json.Value.Null }
+    let coordinated = has(p,"requests")
+    if !coordinated && text(t,"state") == "blocked" {
+        let history = items(t,"history")
+        let report = if history.is_empty() { std.json.Value.Null } else { get(history[history.len()-1],"report") }
+        if report.is_null() { kind = "missing" }
+        else if text(report,"state") == "failed" && text(report,"question") == "" { kind = "failed" }
+    }
+    let item = if coordinated || key == "" { squad.clone() } else { "$squad/$key" }
+    let summary = text(note,"text")
+    if summary.starts_with("Pool pool_") {
+        summary = "Squad squad_${summary[10..summary.len()]}"
+        summary = summary.replace(". Read pool.result",". Read squad.result")
+            .replace("\nUse pool.answer with poolId and pool:{key,answer}.","\nUse squad.answer with squadId and squad:{key,answer}.")
+    }
+    let result = ocwatch.Completion { item,summary,question:kind == "question",missing:kind == "missing" }
+    if kind == "question" { result.urgent = "Squad needs a decision." }
+    if kind == "missing" { result.urgent = "Worker stopped without a result." }
+    if text(t,"question") != "" {
+        let pending = pick(t,"key question")
+        put(mut pending,"poolId",pool)
+        let attempt = if coordinated && key == "coordinator" { get(p,"questionAttempt").as_u64() ?? num(t,"attempts") } else { num(t,"attempts") }
+        put(mut pending,"attempt",attempt)
+        result.pending = move pending
+    }
+    if kind == "stall" && coordinated {
+        let attempt = get(task(p,"coordinator"),"attempt")
+        if has(attempt,"stallAt") {
+            let silence = pick(p,"poolId")
+            put(mut silence,"at",num(attempt,"stallAt"))
+            result.silence = move silence
+            result.question = true
+            result.urgent = "Squad coordinator silent."
+        }
+    }
+    ocwatch.accept_note(db,owner,now,id,squad,kind,result)?
+    true
+}
+
+pub fn lead_note(db: ocorchestrator.Db, owner: str, pool: str, id: str, now: u64) -> bool
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    db.transaction { tx => try collect_note(tx,owner,pool,id,now) }?
+}
+
+priv fn reconcile_wakes(db: ocorchestrator.Db, ctx: ocwatch.Context) -> bool
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let busy = false
+    let independent = false
+    let wanted = ocwatch.enabled_wakes(db,ctx.owner)?
+    for row in db.all("SELECT id,body,active FROM pools WHERE owner=?",[.Text(ctx.owner.clone())])? {
+        let .Text(id) = row[0] else { fail .Invalid }
+        let squad = shown(id)
+        let requested = for item in wanted.items_view() {
+            if item.starts_with("$squad#") || item.starts_with("$squad/") { break true }
+        } else { false }
+        if !requested && row[2] is .Integer(0) { continue }
+        let .Text(raw) = row[1] else { fail .Invalid }
+        let p = decode_pool(id,ctx.owner,raw) ?? continue
+        if requested { finish_wakes(db,mut p,num(p,"revision"))? }
+        if text(p,"state") != "stopped" && !current_request(p).is_null() { busy = true }
+        for note in items(p,"outbox") { if text(note,"kind") == "question" { busy = true } }
+        for t in items(p,"tasks") {
+            if has(t,"attempt") || text(t,"state") == "queued" && blockers(p,t,[],true).is_empty() {
+                independent = true
+                break
+            }
+        }
+    }
+    ocwatch.last_stop(db,ctx,if independent { .Independent } else if busy { .Busy } else { .Idle })?
+}
+
+pub fn settle_wakes(db: ocorchestrator.Db, ctx: ocwatch.Context)
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let _ = db.transaction { tx => try reconcile_wakes(tx,ctx) }?
+}

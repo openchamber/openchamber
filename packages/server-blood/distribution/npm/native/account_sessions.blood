@@ -1,0 +1,24 @@
+namespace core
+
+pub fn account_session_keys(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.method(core.napi.js_global(c.env, "Object")?, "entries", [c.arg(0)])?
+    let arrays = core.napi.js_global(c.env, "Array")?
+    let index = c.object()?
+    let changed = false
+    for i in 0..core.napi.js_len(c.env, rows)?.to_u64() {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        let key = core.napi.js_at(c.env, row, 0)?
+        let entries = core.napi.js_at(c.env, row, 1)?
+        let tag = c.text(c.call(c.arg(1), c.undefined(), [key])?)?
+        if tag != c.text(key)? { changed = true }
+        let prev = c.get(index, tag)?
+        if core.napi.js_truthy(c.env, c.method(arrays, "isArray", [prev])?)? && core.napi.js_truthy(c.env, c.method(arrays, "isArray", [entries])?)? {
+            entries = c.method(prev, "concat", [entries])?
+        }
+        c.set(index, tag, entries)?
+    }
+    let out = c.object()?
+    c.set(out, "bySession", index)?
+    c.set(out, "changed", c.boolean(changed))?
+    out
+}

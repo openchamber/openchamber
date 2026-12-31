@@ -1,0 +1,19 @@
+namespace ocextworkflow
+
+test "a workflow grant does not authorize another installation or a partial upgrade" {
+    let guest = Installation {
+        id: "kit", storage: "one", enabled: true, requested: ["workflows"], granted: ["workflows"],
+        blocked: [], waits: [],
+    }
+    assert(authorize(true,"kit","one",.Some(guest.clone())).status == 200)
+    assert(authorize(false,"kit","one",.Some(guest.clone())).status == 403)
+    assert(authorize(true,"kit","two",.Some(guest.clone())).status == 404)
+    guest.requested.push("files")
+    assert(authorize(true,"kit","one",.Some(guest.clone())).status == 403)
+    guest.requested = ["service","wake"]
+    guest.granted = ["service","wake"]
+    guest.waits = ["timer"]
+    assert(provider(guest))
+    guest.blocked.push("wake")
+    assert(!provider(guest))
+}

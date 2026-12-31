@@ -1,0 +1,253 @@
+namespace ocschedule
+
+// Only accept scalar forms whose meaning is identical in YAML and the
+// scheduler parser. A guessed definition must never become an approval.
+priv fn portable_header(markdown: str) -> bool {
+    let lines = markdown.split("\n")
+    for i in 1..lines.len() {
+        let line = lines[i]
+        if delimiter(line) { return true }
+        if line.trim().is_empty() || line.starts_with("#") { continue }
+        let colon = line.find(": ") ?? return false
+        let key = line[0..colon].clone()
+        if key != key.trim() || key == "cron" { return false }
+        let value = line[colon+2..line.len()].trim()
+        if key == "enabled" || value.starts_with("\"") { continue }
+        if value.starts_with("'") {
+            if value.len() < 2 || !value.ends_with("'") || value[1..value.len()-1].clone().replace("''","").contains("'") { return false }
+            continue
+        }
+        if value.is_empty() || value.contains(": ") || value.contains("#") || value.contains("\t") { return false }
+        let first = value.byte(0)
+        if !(first >= 65 && first <= 90 || first >= 97 && first <= 122 || first >= 48 && first <= 57) { return false }
+        let lower = std.text.ascii_lower_str(value)
+        if lower == "true" || lower == "false" || lower == "null" || (try std.num.parse_f64(value)).is_ok() { return false }
+        if first >= 48 && first <= 57 && key != "schedule" { return false }
+    }
+    false
+}
+
+/// Web hashes this ordered projection, excluding the enabled flag.
+pub fn loop_identity(f: Loop, zone: str) -> Option<(str,str)> {
+    if !portable_header(f.markdown) { return .None }
+    let draft = parse_loop(f)?
+    let .Ok(row) = definition(.Null,"loop",draft,true,zone,0) else { return .None }
+    let exec = get(row,"execution")
+    let provider = text(exec,"providerID")
+    let model = text(exec,"modelID")
+    if provider.is_empty() || model.is_empty() || "$provider/$model" != text(draft,"model") { return .None }
+    let schedule: std.json.Value = .Null
+    put(mut schedule,"kind",.Str("cron"))
+    put(mut schedule,"cron",get(draft,"cron"))
+    if !text(draft,"timezone").is_empty() { put(mut schedule,"timezone",get(draft,"timezone")) }
+    let execution: std.json.Value = .Null
+    for k in ["prompt","providerID","modelID","agent","check"] { put(mut execution,k,get(exec,k)) }
+    let projection: std.json.Value = .Null
+    put(mut projection,"name",get(row,"name"))
+    put(mut projection,"schedule",schedule)
+    put(mut projection,"execution",execution)
+    .Some((text(row,"name"),std.enc.hex_32(std.crypto.sha256(projection.encode()))))
+}
+
+/// Unsupported or foreign rows exclude the entire project from native writes.
+pub fn Project.supported(p: Project, ctx: Context) -> bool {
+    if !readable(p) || (p.config.get_view("version").is_some() && num(p.config,"version") != 1) { return false }
+    if p.config.get_view("loopApprovals").is_some() && !get(p.config,"loopApprovals").is_object() { return false }
+    if get(p.config,"loopApprovals") is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let value = values.get(i).as_str() ?? return false
+            if value.len() != 64 { return false }
+            for c in value.chars() { if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { return false } }
+        }
+    }
+    let paths: Vec<str> = []
+    let names: Vec<str> = []
+    let statuses: Vec<str> = ["running","success","error","idle","queued","sent","skipped","failed","cancelled"]
+    let claims = get(p.config,"nativeScheduleClaims")
+    let list = tasks(p)
+    if claims is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let claim = values.get(i)
+            if p.lost_run(keys.get(i)) {
+                if !lost_claim(p,claim,text(claim,"run")) { return false }
+                continue
+            }
+            let saved = own_task(claim)
+            let row = list.get(find(list,keys.get(i))) ?? .Null
+            let task = if saved.is_null() { row.clone() } else { saved.clone() }
+            if text(task,"id") != keys.get(i) || (!saved.is_null() && !text(saved,"loopFile").is_empty()) ||
+                (!saved.is_null() && text(get(row,"state"),"lastStatus") == "running" && !own_row(row,saved)) { return false }
+            if !matches_claim(p,task,claim,text(claim,"run")) || text(claim,"directory").is_empty() { return false }
+            let state = get(task,"state")
+            let status = text(state,"lastStatus")
+            if status != "running" && status != "queued" { return false }
+            if claim.get_view("due").is_some() && (num(claim,"due") == 0 || num(claim,"due") != num(state,"lastScheduledFor")) { return false }
+            if text(claim,"target").is_empty() {
+                if status != "running" || !created_claim(p,claim) || get(claim,"created") != .Str(text(state,"lastSessionId")) { return false }
+            } else if status == "queued" && get(claim,"target") != get(state,"lastSessionId") { return false }
+        }
+    }
+    for f in ctx.loops {
+        let .Some(draft) = parse_loop(f) else { return false }
+        names.push(text(draft,"name"))
+    }
+    for t in list {
+        let exec = get(t,"execution")
+        let state = get(t,"state")
+        let file = text(t,"loopFile")
+        if !get(state,"runningOwner").is_null() || !statuses.contains(text(state,"lastStatus")) ||
+            text(state,"lastStatus") == "running" && claims.get_view(text(t,"id")).is_none() { return false }
+        for key in ["createdAt","updatedAt","nextRunAt","lastScheduledFor","lastRunAt","lastDurationMs"] {
+            if state.get_view(key).is_some() && get(state,key).as_u64().is_none() { return false }
+        }
+        let replica = !ctx.sync_device.is_empty() && ctx.loops.is_empty() && file.is_empty() &&
+            !text(t,"runsOn").is_empty() && text(state,"lastStatus") != "running" && text(state,"lastStatus") != "queued" &&
+            (!yes(t,"enabled") || text(t,"runsOn") == ctx.sync_device)
+        let shared = ctx.signed_out && file.is_empty()
+        let own = !ctx.sync_device.is_empty() && file.is_empty() && text(t,"runsOn") == ctx.sync_device
+        if (!replica && !shared && !own && (!belongs(t,ctx) || yes(t,"syncEnabled"))) || !get(t,"enabled").is_bool() || (yes(t,"takenOver") && !shared) ||
+            (!get(exec,"check").is_null() && !get(exec,"check").is_str()) ||
+            (!get(state,"waitingForFolder").is_null() && num(state,"waitingForFolder") == 0) ||
+            text(t,"id") != (get(t,"id").as_str() ?? "") || next(get(t,"schedule"),0).is_none() ||
+            definition(t,text(t,"id"),t,false,ctx.timezone,0).is_err() { return false }
+        for key in ["targetSessionId","loopFile","runsOn"] {
+            if t.get_view(key).is_some() && get(t,key) != .Str(text(t,key)) { return false }
+        }
+        for key in ["syncEnabled","takenOver","runInWorktree"] {
+            if t.get_view(key).is_some() && !get(t,key).is_bool() { return false }
+        }
+        if !file.is_empty() {
+            if paths.contains(file) || !text(t,"targetSessionId").is_empty() { return false }
+            paths.push(file)
+        } else if names.contains(text(t,"name")) && (!shared || belongs(t,ctx) && !yes(t,"takenOver")) { return false }
+    }
+    let copy = p.clone()
+    reconcile(mut copy,ctx,0)
+}
+
+// Only the Sync writer edits replicas. Keep machine ownership rules on
+// ordinary Schedule edits, and never turn a paused replica on by import.
+pub fn Project.import_definition(mut p: Project, s: Scope, ctx: Context, id: str, task: std.json.Value) -> Step {
+    if ctx.sync_device.is_empty() || !p.authorized(s) || !ctx.loops.is_empty() || !p.supported(ctx) {
+        return error(403,"Task import unavailable")
+    }
+    let draft = p.clone()
+    let list = tasks(p)
+    let i = find(list,id)
+    let active = i < list.len() && yes(list[i],"enabled")
+    if i < list.len() {
+        let row = list[i].clone()
+        put(mut row,"runsOn",.Null)
+        put(mut row,"syncEnabled",.Null)
+        list[i] = row
+        store(mut draft,list)
+    }
+    let input: std.json.Value = .Null
+    let owner = text(task,"runsOn")
+    let shared = yes(task,"enabled")
+    if !task.is_null() {
+        if task.get_view("targetSessionId").is_some() || text(task,"id") != id || !get(task,"enabled").is_bool() ||
+            (shared && owner.is_empty()) || (!owner.is_empty() && get(task,"runsOn") != .Str(owner.clone())) {
+            return error(400,"Invalid task definition")
+        }
+        let data = task.clone()
+        if i < list.len() { put(mut data,"targetSessionId",get(list[i],"targetSessionId")) }
+        put(mut data,"enabled",.Bool(active && shared && owner == ctx.sync_device))
+        put(mut input,"task",data)
+    }
+    let step = draft.apply(s,ctx,if task.is_null() { "delete" } else { "put" },id,input)
+    if step.reply.status != 200 { return step }
+    if !owner.is_empty() {
+        let saved = tasks(draft)
+        let index = find(saved,id)
+        let row = saved.get(index) ?? return error(409,"Task unavailable")
+        put(mut row,"runsOn",.Str(owner))
+        put(mut row,"syncEnabled",.Bool(shared))
+        saved[index] = row
+        store(mut draft,saved)
+    }
+    // Reconciliation stamps every enabled row. As on web, an import writes
+    // only its own task. The next list or timer refresh handles the others.
+    let before = tasks(p)
+    let after = tasks(draft)
+    for row in mut after {
+        let old = before.get(find(before,text(row,"id"))) ?? continue
+        if text(row,"id") != id { row = old.clone() }
+    }
+    store(mut draft,after)
+    p = draft
+    step
+}
+
+/// An edit the owner makes on this computer, with web's assignOwnership rules
+/// for a signed-in host. Turning a task on, also one of another device, gives it
+/// to this device. Only an authenticated person can call this. Import and
+/// timers never do.
+pub fn Project.edit_here(mut p: Project, s: Scope, ctx: Context, id: str, input: std.json.Value) -> Step {
+    if ctx.sync_device.is_empty() || s.access.caller != .Human || !p.authorized(s) || !ctx.loops.is_empty() ||
+        !p.supported(ctx) { return error(403,"Task edit unavailable") }
+    let draft = p.clone()
+    let list = tasks(p)
+    let i = find(list,id)
+    let old = list.get(i) ?? .Null
+    let device = text(old,"runsOn")
+    let on = !input.is_null() && yes(get(input,"task"),"enabled")
+    let here = yes(old,"enabled") || (if device.is_empty() { get(old,"syncEnabled") != .Bool(false) } else { device == ctx.sync_device })
+    if !old.is_null() && !on && !here { return error(409,"This task belongs to another machine") }
+    if i < list.len() {
+        let row = old.clone()
+        put(mut row,"runsOn",.Null)
+        put(mut row,"syncEnabled",.Null)
+        list[i] = row
+        store(mut draft,list)
+    }
+    let step = draft.apply(s,ctx,if input.is_null() { "delete" } else { "put" },id,input)
+    if step.reply.status != 200 { return step }
+    if !input.is_null() {
+        let saved = tasks(draft)
+        let index = find(saved,id)
+        let row = saved.get(index) ?? return error(409,"Task unavailable")
+        put(mut row,"runsOn",.Str(ctx.sync_device.clone()))
+        put(mut row,"syncEnabled",get(row,"enabled"))
+        saved[index] = row.clone()
+        store(mut draft,saved)
+        step.reply.json = "{\"task\":${row.encode()},\"tasks\":${std.json.encode(saved)},\"created\":${old.is_null()}}"
+    }
+    p = draft
+    step
+}
+
+/// Verify that the proposed approval belongs to this exact markdown change.
+pub fn Project.storage_change(p: Project, candidate: Project, effect: Effect, ctx: Context) -> bool {
+    let expected = p.config.clone()
+    for k in ["version","scheduledTasks","nativeScheduleClaims","nativeScheduleTrees"] { put(mut expected,k,get(candidate.config,k)) }
+    if effect is .Write { file, replacement } {
+        let matched = false
+        for f in ctx.loops {
+            if f.path != file.path { continue }
+            if f.markdown != file.markdown || f.fingerprint != file.fingerprint || f.personal != file.personal { return false }
+            matched = true
+        }
+        if !matched { return false }
+        if replacement is .Some(body) {
+            let enabled = body == rewrite(file,true)
+            if !enabled && body != rewrite(file,false) { return false }
+            let approvals = get(expected,"loopApprovals")
+            put(mut approvals,file.path,if enabled { .Str(file.fingerprint.clone()) } else { .Null })
+            put(mut expected,"loopApprovals",approvals)
+        }
+    }
+    if expected.len() != candidate.config.len() { return false }
+    // Only somebody else can delete or move the task and leave its run behind.
+    if get(candidate.config,"nativeScheduleClaims") is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            if candidate.lost_run(keys.get(i)) && !p.lost_run(keys.get(i)) { return false }
+        }
+    }
+    if expected is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if (candidate.config.get(keys.get(i)) ?? return false) != values.get(i) { return false }
+        }
+    }
+    true
+}

@@ -1,0 +1,183 @@
+namespace core
+
+pub fn md_paths(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let dirs = Vec.new<u64>()
+    dirs.push(c.arg(2))
+    for path in md_rows(c, c.arg(1))? { dirs.push(path) }
+    for project in md_rows(c, c.arg(0))? {
+        dirs.push(c.get(project, "canonical")?)
+        for path in md_rows(c, c.get(project, "sandboxes")?)? { dirs.push(path) }
+    }
+    let paths = core.napi.js_new(c.env, md_global(c, "Set")?, [])?
+    for dir in dirs {
+        for file in md_rows(c, md_apply(c, c.arg(3), [dir])?)? { let _ = c.method(paths, "add", [file])? }
+    }
+    paths
+}
+priv fn md_same_version(c: Call, state: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let view = md_service(c, state, "machineProviderLabels", [c.get(state, "id")?, c.get(state, "checkout")?])?
+    md_eq(c, md_get(c, view, "version")?, c.get(c.get(state, "body")?, "version")?)?
+}
+priv fn md_conflicts(c: Call, entry: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if md_yes(c, md_url(c, entry)?)? { return true }
+    for key in ["discovery", "headers", "env", "body", "canonical"] { if md_yes(c, c.get(entry, key)?)? { return true } }
+    for key in md_keys(c, c.get(entry, "settings")?)? { if key != "baseURL" { return true } }
+    let models = c.get(entry, "models")?
+    for id in md_keys(c, models)? {
+        let model = c.get(models, id)?
+        for field in ["settings", "headers", "body", "variants"] { if md_yes(c, c.get(model, field)?)? { return true } }
+    }
+    false
+}
+pub fn md_endpoint(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.get(c.arg(1), "providerID")?
+    let view = md_api(c, "machineProviderLabels", [id, c.arg(2)])?
+    if !md_yes(c, md_get(c, view, "writable")?)? || !md_eq(c, c.get(view, "version")?, c.get(c.arg(1), "version")?)? { return c.string("changed")? }
+    let state = c.object()?
+    c.set(state, "services", c.arg(0))?
+    c.set(state, "body", c.arg(1))?
+    c.set(state, "id", id)?
+    c.set(state, "checkout", c.arg(2))?
+    c.set(state, "client", c.arg(3))?
+    c.set(state, "view", view)?
+    c.set(state, "file", c.get(view, "path")?)?
+    let paths = md_api(c, "machineProviderConfigPaths", [c.arg(3), c.arg(4), c.arg(2)])?
+    md_then(c, state, paths, "models.sources")?
+}
+pub fn md_endpoint_sources(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let body = c.get(state, "body")?
+    let id = c.get(state, "id")?
+    let copy = c.get(body, "copyID")?
+    let path = c.get(state, "file")?
+    let conflict = false
+    for file in md_iter(c, c.arg(0))? {
+        if !md_yes(c, file)? { continue }
+        let layer = md_layer(c, state, file)?
+        if md_yes(c, copy)? && md_yes(c, c.get(md_provider_entry(c, state, layer, copy)?, "key")?)? { return c.string("changed")? }
+        if md_eq(c, file, path)? { continue }
+        let raw = c.get(md_provider_entry(c, state, layer, id)?, "value")?
+        if md_conflicts(c, md_service(c, state, "toProviderEntity", [raw])?)? { conflict = true }
+    }
+    let source = md_provider_entry(c, state, md_layer(c, state, path)?, id)?
+    let original = md_service(c, state, "toProviderEntity", [c.get(source, "value")?])?
+    if !md_yes(c, md_url(c, original)?)? || !md_yes(c, c.get(source, "key")?)? { return c.string("changed")? }
+    let services = c.get(state, "services")?
+    let raw = if md_yes(c, c.get(source, "legacy")?)? { original } else { c.get(source, "value")? }
+    let details = c.method(c.get(services, "details")?, "parse", [raw])?
+    let view = c.get(state, "view")?
+    let models = c.object()?
+    for row in md_rows(c, c.get(view, "models")?)? {
+        let key = c.text(c.get(row, "id")?)?
+        let model = md_copy(c, md_own(c, c.get(details, "models")?, key)?)?
+        c.set(model, "name", c.get(row, "name")?)?
+        md_put(c, models, key, model)?
+    }
+    let candidate = c.object()?
+    let settings = c.object()?
+    c.set(settings, "baseURL", c.get(body, "baseURL")?)?
+    c.set(candidate, "name", c.get(view, "name")?)?
+    let pkg = c.get(original, "package")?
+    c.set(candidate, "package", if !md_defined(c, pkg)? || md_eq(c, pkg, c.null())? { c.string("aisdk:@ai-sdk/openai-compatible")? } else { pkg })?
+    c.set(candidate, "settings", settings)?
+    c.set(candidate, "models", models)?
+    c.set(candidate, "discovery", c.get(original, "discovery")?)?
+    c.set(state, "config", c.method(c.get(services, "machineConnectionConfig")?, "parse", [candidate])?)?
+    c.set(state, "compatibility", c.get(details, "compatibility")?)?
+    if conflict && !md_yes(c, copy)? { return c.string("conflict")? }
+    let active = c.method(c.get(c.get(state, "client")?, "config")?, "get", [])?
+    md_then(c, state, active, "models.active")?
+}
+priv fn md_provider_get(c: Call, state: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let request = c.object()?
+    c.set(request, "providerID", c.get(state, "id")?)?
+    c.method(c.get(c.get(state, "client")?, "provider")?, "get", [request])?
+}
+pub fn md_active(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let body = c.get(state, "body")?
+    let copy = c.get(body, "copyID")?
+    let key = if md_yes(c, copy)? { copy } else { c.get(state, "id")? }
+    if md_policy(c, state)? { return c.string("forbidden")? }
+    let found = false
+    for layer in md_rows(c, c.arg(0))? {
+        if !core.napi.js_is(c.env, c.get(layer, "type")?, "document")? { continue }
+        let providers = c.get(c.get(layer, "info")?, "providers")?
+        if !md_record(c, providers)? || !core.napi.js_own(c.env, providers, c.text(key)?)? { continue }
+        if !md_eq(c, c.get(layer, "path")?, c.get(state, "file")?)? { return c.string(if md_yes(c, copy)? { "changed" } else { "conflict" })? }
+        found = true
+    }
+    if md_yes(c, copy)? {
+        let input = c.object()?
+        c.set(input, "config", c.get(state, "config")?)?
+        c.set(input, "providerID", copy)?
+        c.set(input, "key", c.get(body, "key")?)?
+        c.set(input, "scope", c.string("user")?)?
+        c.set(input, "hasCredential", c.boolean(true))?
+        c.set(input, "attempt", c.get(body, "attempt")?)?
+        let result = md_service(c, state, "createMachineProvider", [input, c.get(state, "client")?, c.get(state, "checkout")?])?
+        return md_then(c, state, result, "models.copied")?
+    }
+    if !found { return c.string("conflict")? }
+    md_then(c, state, md_provider_get(c, state)?, "models.current")?
+}
+pub fn md_copied(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.string(if md_yes(c, c.arg(0))? { "saved" } else { "changed" })? }
+pub fn md_current(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let current = c.get(c.get(c.arg(0), "data")?, "integrationID")?
+    if md_yes(c, current)? && !md_eq(c, current, c.get(state, "id")?)? { return c.string("conflict")? }
+    md_then(c, state, c.method(c.get(c.get(state, "client")?, "integration")?, "list", [])?, "models.integration")?
+}
+pub fn md_integration(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    for item in md_rows(c, c.get(c.arg(0), "data")?)? {
+        if !md_eq(c, c.get(item, "id")?, c.get(state, "id")?)? { continue }
+        for method in md_rows(c, c.get(item, "methods")?)? { if !core.napi.js_is(c.env, c.get(method, "type")?, "key")? { return c.string("conflict")? } }
+        let credentials = md_rows(c, c.get(item, "connections")?)?
+        for account in credentials { if !core.napi.js_is(c.env, c.get(account, "type")?, "credential")? { return c.string("conflict")? } }
+        let _ = md_service(c, state, "refuseReadOnlyConfig", [c.get(state, "file")?])?
+        if !md_same_version(c, state)? { return c.string("changed")? }
+        c.set(state, "removed", c.boolean(!credentials.is_empty()))?
+        c.set(state, "credentials", core.napi.js_list(c.env, credentials)?)?
+        let result = md_apply(c, c.closure("models.disconnect", state)?, [])?
+        return c.method(result, "catch", [c.closure("models.interrupt", state)?])?
+    }
+    c.string("conflict")?
+}
+pub fn md_interrupt(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.string(if md_yes(c, c.get(c.receiver(), "removed")?)? { "interrupted" } else { "changed" })? }
+pub fn md_disconnect(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    if md_policy(c, state)? { return c.string("forbidden")? }
+    let credential = c.method(c.get(state, "credentials")?, "shift", [])?
+    if md_yes(c, credential)? {
+        let args = c.object()?
+        c.set(args, "credentialID", c.get(credential, "id")?)?
+        let result = c.method(c.get(c.get(state, "client")?, "credential")?, "remove", [args])?
+        return md_then(c, state, result, "models.disconnect")?
+    }
+    let file = c.get(state, "file")?
+    let latest = md_layer(c, state, file)?
+    if !md_same_version(c, state)? { return md_interrupt(c)? }
+    let config = c.get(state, "config")?
+    c.set(config, "compatibility", c.get(state, "compatibility")?)?
+    let _ = md_service(c, state, "writeSectionEntry", [latest, c.string("providers")?, c.get(state, "id")?, config])?
+    let _ = md_service(c, state, "writeConfig", [latest, file])?
+    c.set(state, "deadline", c.number(md_now(c)? + 15000.0)?)?
+    let refresh = md_apply(c, c.closure("models.refresh", state)?, [])?
+    c.method(refresh, "catch", [c.closure("models.disconnected", state)?])?
+}
+pub fn md_refresh(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    if md_now(c)? >= core.napi.js_f64(c.env, c.get(state, "deadline")?)? { return c.string("disconnected")? }
+    md_then(c, state, md_provider_get(c, state)?, "models.reconnect")?
+}
+pub fn md_reconnect(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    if md_eq(c, md_url(c, c.get(c.arg(0), "data")?)?, c.get(c.get(state, "body")?, "baseURL")?)? {
+        if md_policy(c, state)? { return c.string("forbidden")? }
+        return md_then(c, state, md_key_connect(c, state)?, "models.saved")?
+    }
+    md_then(c, state, md_service(c, state, "delay", [c.number(200.0)?])?, "models.refresh")?
+}
+pub fn md_saved(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.string("saved")? }
+pub fn md_disconnected(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.string("disconnected")? }

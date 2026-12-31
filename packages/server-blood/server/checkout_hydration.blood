@@ -1,0 +1,162 @@
+namespace server
+
+priv fn checkout_fork(cmd: octree.Command, request: ForkRequest) -> octree.Command {
+    let setup = cmd.clone()
+    setup.args = [cmd.args[0].clone(),cmd.args[1].clone(),field_text(request.fork,"remoteName"),request.endpoint.clone()]
+    setup
+}
+
+// A new worktree inherits the source of the start branch, not the first
+// configured remote. A detached commit has no implicit download authority.
+priv fn checkout_source(root: str, args: Vec<str>) -> (str,str)
+    needs { std.sys.Process, std.sys.Clock, std.os.Libc } {
+    if args.len() == 4 { return (args[2].clone(),args[3].clone()) }
+    let git = "/usr/bin/git"
+    let start = args.get_cloned(2) ?? "HEAD"
+    let ref = (sb_command(root,git,["rev-parse","--symbolic-full-name","--verify","--end-of-options",start]) ?? "").trim()
+    let name = ""
+    if ref.starts_with("refs/remotes/") {
+        name = ref.split("/").get_cloned(2) ?? ""
+    } else if ref.starts_with("refs/heads/") {
+        name = (sb_command(root,git,["config","--local","--no-includes","--get-all","branch.${ref[11..]}.remote"]) ?? "").trim()
+    }
+    if !ocgitnet.valid_id(name.replace(".","_")) || name == "." { return ("","") }
+    let url = (sb_command(root,git,["config","--local","--no-includes","--get-all","remote.$name.url"]) ?? "").trim()
+    if sb_point(url).is_none() { return ("","") }
+    (name,url)
+}
+
+priv struct CheckoutVisit {
+    path: str
+    head: str
+    remote: str
+    url: str
+    depth: u64 = 0
+}
+
+priv struct CheckoutScan {
+    visits: Vec<CheckoutVisit> = []
+    missing: Vec<ModuleDownload> = []
+    requirements: Vec<ocgitnet.Requirement> = []
+    results: Vec<ocgitnet.Hydrated> = []
+}
+
+priv fn checkout_head(root: str) -> Option<str> needs { std.sys.Process, std.sys.Clock, std.os.Libc } {
+    let head = sb_command(root,"/usr/bin/git",["rev-parse","--verify","HEAD^{commit}"])?.trim()
+    if !ph_hex(head,40) && !ph_hex(head,64) { return .None }
+    .Some(head)
+}
+
+priv fn checkout_requirement(kind: str, path: str, point: std.json.Value) -> ocgitnet.Requirement {
+    ocgitnet.Requirement { kind: kind.clone(), path: path.clone(),
+        endpoint: ocgitnet.CheckoutEndpoint { displayUrl: field_text(point,"displayUrl"), fingerprint: field_text(point,"fingerprint") } }
+}
+
+// Inspect the committed tree before starting any transfers. In particular,
+// never treat an existing directory as a fresh clone target.
+priv fn checkout_scan(root: str, remote: str, parent_url: str, head: str) -> Option<CheckoutScan>
+    needs { std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs } {
+    if (std.sys.Fs.resolve(root) ?? return .None) != root || (std.sys.Fs.resolve("$root/.git") ?? "") != "$root/.git" ||
+        sb_command(root,"/usr/bin/git",["rev-parse","--show-toplevel"])?.trim() != root { return .None }
+    let scan = CheckoutScan {}
+    scan.visits.push(CheckoutVisit { path: ".", head: head.clone(), remote: remote.clone(), url: parent_url.clone() })
+    let index: u64 = 0
+    let dir = root.clone()
+    while index < scan.visits.len() {
+        let visit = scan.visits[index].clone()
+        index += 1
+        if visit.path != "." { dir = "$root/${visit.path}" }
+        if checkout_head(dir) != .Some(visit.head.clone()) { return .None }
+        if checkout_lfs_endpoint(root,visit.path,visit.remote,visit.url) is .Some(point) {
+            scan.requirements.push(checkout_requirement("lfs",visit.path,point))
+        }
+        for link in checkout_modules(dir,visit.head)? {
+            if visit.depth >= 8 || scan.results.len() >= 256 { return .None }
+            let path = if visit.path == "." { link.path.clone() } else { "${visit.path}/${link.path}" }
+            if path.len() > 4096 { return .None }
+            let child = "$root/$path"
+            let code = ""
+            let url = module_endpoint(visit.url,link.url)
+            let point = sb_point(url)
+            if visit.url.is_empty() && (link.url.starts_with("../") || link.url.starts_with("./")) {
+                code = "AUTHENTICATION_REQUIRED"
+            } else if point.is_none() {
+                code = "INVALID_REQUEST"
+            } else if repo_missing("$child/.git") {
+                if point is .Some(endpoint) { scan.requirements.push(checkout_requirement("submodule",path,endpoint)) }
+                if !visit.url.is_empty() {
+                    scan.missing.push(ModuleDownload { parent: dir.clone(), revision: visit.head.clone(), path: path.clone(),
+                        link: CheckoutModule { path: link.path.clone(), oid: link.oid.clone(), url: url.clone() } })
+                }
+                code = "AUTHENTICATION_REQUIRED"
+            } else if (std.sys.Fs.resolve(child) ?? "") != child || (std.sys.Fs.resolve("$child/.git") ?? "") != "$child/.git" ||
+                (sb_command(child,"/usr/bin/git",["rev-parse","--show-toplevel"]) ?? "").trim() != child ||
+                checkout_head(child) != .Some(link.oid.clone()) ||
+                (sb_command(child,"/usr/bin/git",["config","--local","--no-includes","--get-all","remote.origin.url"]) ?? "").trim() != url {
+                code = "INVALID_REQUEST"
+            } else {
+                scan.visits.push(CheckoutVisit { path: path.clone(), head: link.oid.clone(), remote: "origin",
+                    url: url.clone(), depth: visit.depth+1 })
+            }
+            scan.results.push(ocgitnet.Hydrated { kind: "submodule", path, code })
+        }
+        if scan.requirements.len() > 256 || scan.visits.len() > 256 { return .None }
+    }
+    .Some(scan)
+}
+
+priv fn checkout_project(base: GitNetBinding) -> Option<GitNetBinding>
+    needs { std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs } {
+    let b = base.clone()
+    let a = base.authority
+    let head = checkout_head(a.checkout.root)?
+    let scan = checkout_scan(a.checkout.root,a.target.remote,a.endpoint,head)?
+    b.authority.expected_oid = head
+    b.authority.target.operation = "checkout-hydration"
+    b.authority.target.source = ""
+    b.authority.target.destination = ""
+    b.authority.target.scope = ""
+    b.authority.target.requirements = scan.requirements
+    .Some(b)
+}
+
+priv fn checkout_hydrate(config: Access, root: str, remote: str, url: str, pinned: str = "",
+    expected: Vec<ocgitnet.Requirement> = [], operation_id: str = "") -> Vec<ocgitnet.Hydrated>
+    needs { FetchNative, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Env, http.Client, std.sys.Random } {
+    let invalid: Vec<ocgitnet.Hydrated> = [ocgitnet.Hydrated { kind: "lfs", path: ".", code: "INVALID_REQUEST" }]
+    let lease = checkout_lease(config.profile.path,operation_id) ?? return invalid
+    defer checkout_interrupt(config.profile.path,operation_id)
+    let .Some(head) = checkout_head(root) else { return invalid }
+    if !pinned.is_empty() && pinned != head { return invalid }
+    let .Some(scan) = checkout_scan(root,remote,url,head) else { return invalid }
+    if !pinned.is_empty() && scan.requirements != expected { return invalid }
+    let attempts = Map.new<str,str>()
+    while !scan.missing.is_empty() {
+        let changed = false
+        for job in scan.missing {
+            if attempts.contains(job.path) { continue }
+            if checkout_head(root) != .Some(head.clone()) || attempts.len() >= 256 { return invalid }
+            let code = checkout_module_install(config,root,job,lease,operation_id)
+            if code == "CANCELLED" || code == "TIMEOUT" {
+                return [ocgitnet.Hydrated { kind: "submodule", path: job.path.clone(), code }]
+            }
+            if code.is_empty() { changed = true }
+            attempts.insert(job.path.clone(),code)
+        }
+        if !changed { break }
+        scan = checkout_scan(root,remote,url,head) ?? return invalid
+    }
+    let results = scan.results.clone()
+    for item in mut results {
+        if !item.code.is_empty() && attempts.lookup(item.path) is .Some(code) && !code.is_empty() { item.code = code.clone() }
+    }
+    for visit in scan.visits {
+        if checkout_head(root) != .Some(head.clone()) { return invalid }
+        let result = checkout_lfs(config,root,visit.path,visit.remote,visit.url,visit.head,lease,operation_id)
+        if result.is_empty() { continue }
+        let code = if result == "succeeded" { "" } else if ocgitnet.hydration_code(result) { result.clone() } else { "TRANSPORT_FAILED" }
+        results.push(ocgitnet.Hydrated { kind: "lfs", path: visit.path.clone(), code })
+        if result == "CANCELLED" || result == "TIMEOUT" { break }
+    }
+    results
+}

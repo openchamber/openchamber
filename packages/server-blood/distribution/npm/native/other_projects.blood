@@ -1,0 +1,153 @@
+namespace core
+
+pub fn settings_removed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result: Vec<u64> = []
+    let input = c.arg(0)
+    if core.napi.js_is_array(c.env, input)? {
+        let seen = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+        for i in 0..other_length(c, input)? {
+            let id = core.napi.js_at(c.env, input, i.to_u32())?
+            if core.napi.js_type(c.env, id)? != .Text { continue }
+            let key = c.method(id, "trim", [])?
+            if !core.napi.js_truthy(c.env, key)? || other_length(c, key)? > 4096 || core.napi.js_is_true(c.env, c.method(seen, "has", [key])?)? { continue }
+            let _ = c.method(seen, "add", [key])?
+            result.push(key)
+            if result.len() >= 1000 { break }
+        }
+    }
+    core.napi.js_list(c.env, result)?
+}
+
+pub fn settings_versions(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let output = c.object()?
+    if !pref_record(c, input)? { return output }
+    let number = core.napi.js_global(c.env, "Number")?
+    let minimum = if core.napi.js_is_true(c.env, c.arg(2))? { 1.0 } else { 0.0 }
+    for key in pref_keys(c, input)? {
+        let id = c.string(key)?
+        if other_length(c, id)? > 4096 || !core.napi.js_truthy(c.env, c.call(c.arg(1), c.undefined(), [id])?)? { continue }
+        let value = c.get(input, key)?
+        if core.napi.js_is_true(c.env, c.method(number, "isSafeInteger", [value])?)? && core.napi.js_f64(c.env, value)? >= minimum {
+            c.set(output, key, value)?
+        }
+    }
+    output
+}
+
+priv fn settings_project_rows(c: Call, rows: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result: Vec<u64> = []
+    if !core.napi.js_is_array(c.env, rows)? { return result }
+    for i in 0..other_length(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        if !pref_record(c, row)? { continue }
+        let id = c.get(row, "id")?
+        let path = c.get(row, "path")?
+        if core.napi.js_type(c.env, id)? == .Text && core.napi.js_truthy(c.env, id)? &&
+            core.napi.js_type(c.env, path)? == .Text && core.napi.js_truthy(c.env, path)? { result.push(row) }
+    }
+    result
+}
+
+priv fn settings_timestamp(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let number = core.napi.js_global(c.env, "Number")?
+    core.napi.js_is_true(c.env, c.method(number, "isFinite", [value])?)? && core.napi.js_f64(c.env, value)? >= 0.0
+}
+
+priv fn settings_project_entry(c: Call, old: u64, row: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, old)? { return row }
+    let result = pref_copy(c, row)?
+    let added = c.get(old, "addedAt")?
+    if settings_timestamp(c, added)? { c.set(result, "addedAt", added)? }
+    let last = c.get(old, "lastOpenedAt")?
+    let next = c.get(result, "lastOpenedAt")?
+    if settings_timestamp(c, last)? && (!settings_timestamp(c, next)? || core.napi.js_f64(c.env, last)? > core.napi.js_f64(c.env, next)?) {
+        c.set(result, "lastOpenedAt", last)?
+    }
+    let icon = c.get(old, "iconImage")?
+    let replacement = c.get(result, "iconImage")?
+    if core.napi.js_truthy(c.env, icon)? && (core.napi.js_type(c.env, replacement)? == .Undefined ||
+        (core.napi.js_truthy(c.env, replacement)? && small_number(c, c.get(icon, "updatedAt")?)? > small_number(c, c.get(replacement, "updatedAt")?)?)) {
+        c.set(result, "iconImage", icon)?
+    }
+    result
+}
+
+priv fn settings_project_position(c: Call, rows: u64, project: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for i in 0..other_length(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        for field in ["id", "path"] {
+            if core.napi.js_same(c.env, c.get(project, field)?, c.get(row, field)?)? { return i + 1 }
+        }
+    }
+    0
+}
+
+pub fn settings_merge_projects(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let stored = settings_project_rows(c, c.arg(0))?
+    let incoming = settings_project_rows(c, c.arg(1))?
+    let versions = c.arg(2)
+    let observed = core.napi.js_f64(c.env, c.arg(3))?
+    let revision = observed
+    let id_of = c.arg(4)
+    let edits = c.arg(5)
+    let additions = c.get(edits, "additions")?
+    let removals = c.get(edits, "removals")?
+    let ids = c.get(edits, "ids")?
+    let paths = c.get(edits, "paths")?
+    let map = core.napi.js_global(c.env, "Map")?
+    let by_path = core.napi.js_new(c.env, map, [])?
+    let by_id = core.napi.js_new(c.env, map, [])?
+    for row in stored {
+        let _ = c.method(by_path, "set", [c.get(row, "path")?, row])?
+        let _ = c.method(by_id, "set", [c.get(row, "id")?, row])?
+    }
+    let result = core.napi.js_list(c.env, [])?
+    for row in incoming {
+        let path = c.get(row, "path")?
+        let id = c.call(id_of, c.undefined(), [path])?
+        let key = c.text(id)?
+        let version = pref_positive(c, c.get(versions, key)?, 0.0)?
+        let old = c.method(by_path, "get", [path])?
+        let present = core.napi.js_truthy(c.env, old)?
+        let added = c.method(additions, "get", [id])?
+        let requested = core.napi.js_type(c.env, added)? != .Undefined
+        let add = requested && small_number(c, added)? >= version && small_number(c, added)? <= observed
+        if !present && !add && (version != 0.0 || requested) { continue }
+        if present && core.napi.js_same(c.env, c.method(removals, "get", [id])?, c.number(version)?)? {
+            if !add { continue }
+            revision += 1.0
+            c.set(versions, key, c.number(revision)?)?
+            let _ = c.method(result, "push", [row])?
+            continue
+        }
+        if !present { old = c.method(by_id, "get", [c.get(row, "id")?])? }
+        let _ = c.method(result, "push", [settings_project_entry(c, old, row)?])?
+    }
+    for i in 0..stored.len() {
+        let row = stored[i]
+        if settings_project_position(c, result, row)? != 0 { continue }
+        let path = c.get(row, "path")?
+        let id = c.call(id_of, c.undefined(), [path])?
+        let key = c.text(id)?
+        let expected = c.method(removals, "get", [id])?
+        let version = pref_positive(c, c.get(versions, key)?, 0.0)?
+        let remove = core.napi.js_same(c.env, expected, c.number(version)?)?
+        if version == 0.0 && core.napi.js_type(c.env, expected)? == .Undefined {
+            remove = core.napi.js_is_true(c.env, c.method(ids, "has", [c.get(row, "id")?])?)? ||
+                core.napi.js_is_true(c.env, c.method(paths, "has", [path])?)? || core.napi.js_is_true(c.env, c.method(ids, "has", [id])?)?
+        }
+        if remove {
+            revision += 1.0
+            c.set(versions, key, c.number(revision)?)?
+            continue
+        }
+        let after: u64 = 0
+        for j in 0..i {
+            let pos = settings_project_position(c, result, stored[j])?
+            if pos > after { after = pos }
+        }
+        let _ = c.method(result, "splice", [c.number(after.to_f64())?, c.number(0.0)?, row])?
+    }
+    result
+}

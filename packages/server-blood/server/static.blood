@@ -1,0 +1,91 @@
+namespace server
+
+priv fn separate(a: str, b: str) -> bool {
+    !a.is_empty() && !b.is_empty() && a != b && !a.starts_with("$b/") && !b.starts_with("$a/")
+}
+
+priv fn static_route(id: u32) -> bool { id == 36 || id == 37 }
+
+priv fn manifest_option(pairs: Vec<(str,str)>, keys: Vec<str>, fallback: str) -> str {
+    for key in keys {
+        let matches: Vec<str> = []
+        for (k,v) in pairs {
+            if k == key { matches.push(v.clone()) }
+        }
+        if matches.len() == 1 { return matches[0].clone() }
+    }
+    fallback.clone()
+}
+
+// Static requests are public even when a cookie is present. Only project
+// the two public preferences here; the UI adds its own session shortcuts.
+priv fn manifest_response(query: str, settings: std.json.Value) -> http.Response {
+    let pairs = http.parse_query_pairs(query) ?? []
+    let raw = manifest_option(pairs, ["pwa_name","app_name","appName"], field_text(settings,"pwaAppName"))
+    let name = ""
+    let space = false
+    for c in raw.chars() {
+        if plain_space(c) { space = !name.is_empty(); continue }
+        if space { name.push(" "); space = false }
+        std.text.push_char(mut name,c)
+    }
+    if name.is_empty() { name = "OpenChamber" }
+    let mode = plain_trim(manifest_option(pairs, ["orientation"], field_text(settings,"pwaOrientation")))
+    let body = "{\"name\":${std.json.encode(link_prefix(name,64))},\"short_name\":${std.json.encode(link_prefix(name,30))},"
+    if mode == "portrait" || mode == "landscape" { body.push("\"orientation\":\"$mode-primary\",") }
+    body.push(r##" "description":"Work with one coding agent or coordinate dozens. Continue the same session from your browser or phone.",
+        "id":"/","start_url":"/","scope":"/","display":"standalone","display_override":["window-controls-overlay"],
+        "background_color":"#151313","theme_color":"#edb449",
+        "icons":[
+            {"src":"/pwa-192.png","sizes":"192x192","type":"image/png","purpose":"any"},
+            {"src":"/pwa-512.png","sizes":"512x512","type":"image/png","purpose":"any"},
+            {"src":"/pwa-maskable-192.png","sizes":"192x192","type":"image/png","purpose":"any maskable"},
+            {"src":"/pwa-maskable-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"},
+            {"src":"/apple-touch-icon-180x180.png","sizes":"180x180","type":"image/png","purpose":"any"},
+            {"src":"/apple-touch-icon-152x152.png","sizes":"152x152","type":"image/png","purpose":"any"},
+            {"src":"/favicon-32.png","sizes":"32x32","type":"image/png"},
+            {"src":"/favicon-16.png","sizes":"16x16","type":"image/png"}],
+        "shortcuts":[{"name":"Appearance Settings","short_name":"Settings","description":"Open appearance settings",
+            "url":"/?settings=appearance","icons":[{"src":"/pwa-192.png","sizes":"192x192","type":"image/png"}]}],
+        "categories":["developer","tools","productivity"],"lang":"en"}"##)
+    http.Response { status: 200, content_type: "application/manifest+json; charset=utf-8",
+        headers: "Cache-Control: no-store, must-revalidate\r\nX-Content-Type-Options: nosniff\r\n", body: .Text(move body) }
+}
+
+priv fn static_response(req: http.Request, config: Access) -> http.Response needs { std.sys.Fs, std.os.Libc } {
+    if directory(config.dist).is_empty() || !valid_profile(config) { return problem(404, "Not found") }
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    if path.is_empty() || path.starts_with("//") || path.starts_with("/auth/") { return problem(404, "Not found") }
+    if config.api_only { return headless_response(path, req.header("accept") ?? "") }
+    let since: Option<i64> = .None
+    if http.parse_date(req.header("if-modified-since") ?? "") is .Some(stamp) { since = .Some(stamp.ns / 1000000000) }
+    // The HTTP writer suppresses HEAD bodies after computing their wire length.
+    let input = ocstatic.Request {
+        path: path.clone(), max_bytes: 25165824,
+        accept_encoding: req.header("accept-encoding") ?? "",
+        if_none_match: req.header("if-none-match") ?? "",
+        if_modified_since: since,
+        no_cache: (req.header("cache-control") ?? "").contains("no-cache"),
+        event_stream: (req.header("accept") ?? "").contains("text/event-stream"),
+    }
+    let decision = ocstatic.resolve(.Dist(config.dist.clone()), input) catch {
+        error => return file_error(error, 18, path, false)
+    }
+    if decision is .Manifest {
+        return manifest_response(std.text.from_utf8_slice(req.query()) ?? "", limit_settings(config))
+    }
+    if decision is .Redirect { return http.Response.empty(301).with_header("Location", "$path/") }
+    if decision is .Rejected { return problem(400, "Invalid asset path") }
+    let .Serve(asset) = move decision else { return problem(404, "Not found") }
+    let response = http.Response { status: asset.status, content_type: asset.mime,
+        headers: "X-Content-Type-Options: nosniff\r\n", body: .Bytes(move asset.body) }
+    response = response.with_header("ETag", asset.etag).with_header("Cache-Control", asset.cache_control)
+    if asset.vary_encoding { response = response.with_header("Vary", "Accept-Encoding") }
+    if !asset.encoding.is_empty() { response = response.with_header("Content-Encoding", asset.encoding) }
+    if asset.last_modified is .Some(seconds) {
+        let line = http.date_header(std.time.Timestamp { ns: seconds * 1000000000 })
+        let value = std.text.from_utf8_slice(line[6..35]) ?? ""
+        response = response.with_header("Last-Modified", value)
+    }
+    response
+}

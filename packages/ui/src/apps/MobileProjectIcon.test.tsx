@@ -9,7 +9,7 @@ const theme = getDefaultTheme(true);
 const themeContext: ThemeContextValue = {
   currentTheme: theme, availableThemes: [theme], customThemeIds: [], setTheme: () => {}, customThemesLoading: false,
   reloadCustomThemes: async () => {}, importTheme: async () => theme, deleteImportedTheme: async () => {},
-  isSystemPreference: false, setSystemPreference: () => {}, themeMode: 'dark', setThemeMode: () => {},
+  themeMode: 'dark', setThemeMode: () => {},
   lightThemeId: theme.metadata.id, darkThemeId: theme.metadata.id, setLightThemePreference: () => {}, setDarkThemePreference: () => {},
 };
 

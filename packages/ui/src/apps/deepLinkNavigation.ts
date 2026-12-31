@@ -57,7 +57,7 @@ type SharedFilesIntent = {
   accept?: () => void;
 };
 
-type NavigationIntent = DeepLinkIntent | ShortcutNewSessionIntent;
+type NavigationIntent = (DeepLinkIntent & { onArrive?: () => void }) | ShortcutNewSessionIntent;
 
 export type InstanceTarget = { serverId?: string; instanceId?: string };
 
@@ -119,7 +119,11 @@ const execute = (intent: NavigationIntent): boolean => {
       const { sessionId, workflowRunId } = intent;
       if (!workflowRunId) {
         guardGuestPageLeave(() => {
-          void openSessionForNotice(sessionId, { directory: intent.directory ?? null, messageId: intent.messageId ?? null });
+          void openSessionForNotice(sessionId, {
+            directory: intent.directory ?? null,
+            messageId: intent.messageId ?? null,
+            onArrive: intent.onArrive,
+          });
         });
         return true;
       }
@@ -479,7 +483,11 @@ export const useDeepLinkSource = (readiness: LinkReadiness): void => {
         if (disposed) return;
         const handle = await PushNotifications.addListener('pushNotificationActionPerformed', (action) => {
           const intent = notificationTapIntent(action?.notification?.data);
-          if (intent) applyDeepLinkIntent(intent);
+          if (intent?.type === 'session') {
+            applyDeepLinkIntent({ ...intent, onArrive: () => handlers.showChat?.() });
+          } else if (intent) {
+            applyDeepLinkIntent(intent);
+          }
         });
         if (disposed) {
           void handle.remove();

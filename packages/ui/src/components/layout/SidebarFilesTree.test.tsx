@@ -34,7 +34,7 @@ test('a draft waiting for a new space lists nothing of this computer\'s while th
   const { createRoot } = await import('react-dom/client');
   const { I18nProvider } = await import('@/lib/i18n');
   const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
-  const { createWebAPIs } = await import('../../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../../browser/src/api/index');
   const { useSessionUIStore } = await import('@/sync/session-ui-store');
   const { useSpacesStore } = await import('@/lib/spaces/spaces-store');
   const { useUIStore } = await import('@/stores/useUIStore');

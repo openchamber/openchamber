@@ -1,0 +1,3 @@
+spaces.hostAllowed guest_host_allowed call
+spaces.gitSource guest_git_source call
+spaces.gitRef guest_ref call

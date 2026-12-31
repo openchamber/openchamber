@@ -1,22 +1,12 @@
 import { areRemoteMachineFilesBlocked, REMOTE_MACHINE_FILES_BLOCKED_ERROR } from '../enterprise-mode.js';
 import { createMachineFileSeal, MACHINE_FILE_KEY_ROUTE, verifyMachineFileKey } from '../node-self/file-seal.js';
-import { failureCode, NodeError } from './errors.js';
+import { failureCode } from './errors.js';
+import { MachineFileSealError, machineKeyChanged, sameMachineFileKey } from './machine-file-key.js';
 import type { NodesHost } from './host.js';
 import type { NodeRecord, NodeRegistry } from './registry.js';
 import { readAnswerText } from './transport.js';
 
-export class MachineFileSealError extends NodeError {
-  readonly status: number;
-
-  constructor(code: string, message: string, status = 409) {
-    super(code, message);
-    this.status = status;
-  }
-}
-
-export const machineKeyChanged = (machine: string) => new MachineFileSealError(
-  'machine_key_changed', `${machine} presents a different key than when it was added. Add it again if it was reinstalled.`,
-);
+export { MachineFileSealError, machineKeyChanged, sameMachineFileKey };
 
 export const machineFilesNeedUpdate = (machine: string) => new MachineFileSealError(
   'insecure_route', `Update OpenChamber on ${machine} to send files to it over this connection`,
@@ -27,9 +17,6 @@ export const verifyFileKeyAnswer = async (text: string, node: Pick<NodeRecord, '
   if (!key) throw machineKeyChanged(node.name);
   return key;
 };
-
-export const sameMachineFileKey = (a: NonNullable<NodeRecord['fileKey']>, b: NonNullable<NodeRecord['fileKey']>) =>
-  a.x === b.x && a.y === b.y;
 
 const requireFilesAllowed = () => {
   if (areRemoteMachineFilesBlocked()) throw new MachineFileSealError('enterprise_mode', REMOTE_MACHINE_FILES_BLOCKED_ERROR, 403);

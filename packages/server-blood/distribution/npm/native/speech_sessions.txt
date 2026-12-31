@@ -1,0 +1,6 @@
+speech.resume speech_resume call
+speech.sameResume speech_same_resume call
+speech.pending speech_pending call
+speech.drain speech_drain call
+speech.close speech_close call
+speech.plausible speech_plausible call

@@ -1,0 +1,83 @@
+namespace core
+
+priv fn transfer_number(c: Call, value: u64, key: str) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_f64(c.env, c.get(value, key)?)?
+}
+
+pub fn account_highest_seen(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pending = c.get(c.arg(0), "pendingRemote")?
+    let remote = c.get(c.arg(0), "remote")?
+    if !core.napi.js_truthy(c.env, pending)? { return remote }
+    if !core.napi.js_truthy(c.env, remote)? || transfer_number(c, pending, "q")? > transfer_number(c, remote, "q")? { return pending }
+    remote
+}
+
+pub fn account_latest_rows(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let selected = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    for i in 0..core.napi.js_len(c.env, rows)?.to_u64() {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        let id = c.get(row, "oid")?
+        let previous = c.method(selected, "get", [id])?
+        if account_missing(c, previous)? || transfer_number(c, previous, "version")? < transfer_number(c, row, "version")? {
+            let _ = c.method(selected, "set", [id, row])?
+        }
+    }
+    selected
+}
+
+pub fn account_batch_commits(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let batches = core.napi.js_list(c.env, [])?
+    let current = c.undefined()
+    let total = 0.0
+    for i in 0..core.napi.js_len(c.env, c.arg(0))?.to_u64() {
+        let item = core.napi.js_at(c.env, c.arg(0), i.to_u32())?
+        let body = c.get(c.get(item, "commit")?, "body")?
+        let size = if core.napi.js_truthy(c.env, body)? { transfer_number(c, body, "length")? } else { 0.0 }
+        if account_missing(c, current)? || transfer_number(c, current, "length")? >= transfer_number(c, c.arg(1), "itemsPerCommit")? ||
+            total + size > transfer_number(c, c.arg(1), "inlineBytesPerCommit")? {
+            current = core.napi.js_list(c.env, [])?
+            let _ = c.method(batches, "push", [current])?
+            total = 0.0
+        }
+        let _ = c.method(current, "push", [item])?
+        total = total + size
+    }
+    batches
+}
+
+pub fn account_delete_guard(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let count = core.napi.js_f64(c.env, c.arg(0))?
+    c.boolean(count > 100.0 || (count > 10.0 && count > core.napi.js_f64(c.env, c.arg(1))? * 0.3))
+}
+
+pub fn account_retirement(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let header = c.arg(0)
+    c.boolean(core.napi.js_truthy(c.env, c.get(header, "del")?)? &&
+        core.napi.js_same(c.env, c.get(c.get(header, "m")?, "retired")?, c.boolean(true))?)
+}
+
+pub fn account_retire_candidate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let header = c.arg(0)
+    let key = c.get(header, "k")?
+    if core.napi.js_same(c.env, key, c.arg(1))? { return c.string("state")? }
+    if core.napi.js_truthy(c.env, c.call(c.arg(2), c.undefined(), [key])?)? { return c.undefined() }
+    let replicas = c.get(c.arg(3), "replicas")?
+    if core.napi.js_truthy(c.env, replicas)? && core.napi.js_truthy(c.env, c.method(replicas, "matches", [key])?)? { return c.undefined() }
+    if !core.napi.js_truthy(c.env, c.arg(4))? || core.napi.js_truthy(c.env, c.get(header, "del")?)? { return c.undefined() }
+    c.string("live")?
+}
+
+pub fn account_remote_record(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    let result = c.arg(1)
+    let header = c.get(result, "header")?
+    c.set(out, "version", c.get(c.arg(0), "version")?)?
+    c.set(out, "q", c.get(header, "q")?)?
+    c.set(out, "digest", c.get(result, "digest")?)?
+    c.set(out, "deleted", c.get(header, "del")?)?
+    c.set(out, "t", c.get(header, "t")?)?
+    c.set(out, "device", c.get(header, "d")?)?
+    c.set(out, "generation", c.get(result, "generation")?)?
+    out
+}

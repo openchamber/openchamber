@@ -1,0 +1,98 @@
+namespace ocdirlock
+
+// OpenCode on Windows answers with C:\dir\name: its database column
+// (core/src/database/path.ts, directoryColumn) turns the slashes around on every
+// read. Events repeat the folder as the caller sent it. Both get the spelling of
+// wire() here, before anything compares them with an admitted folder.
+
+// Only these members lead to a folder OpenCode names. A tool input, message
+// content or metadata can hold a "directory" of its own, which stays as written.
+priv fn reply_member(name: str) -> bool {
+    name is "data" | "location" | "info" | "session" | "project" | "payload" | "properties" | "frame"
+}
+
+@derive(Copy)
+priv struct ReplyLevel {
+    object: bool,
+    known: bool,
+}
+
+// The end of the string that opens at `at`, just after its closing quote.
+priv fn reply_string(raw: [u8], at: u64) -> u64 {
+    let i = at + 1
+    while i < raw.len {
+        if raw[i] == '\\' { i += 2; continue }
+        if raw[i] == '"' { return i + 1 }
+        i += 1
+    }
+    0
+}
+
+priv fn reply_folder(raw: [u8]) -> Option<str> {
+    let value = std.json.Value.parse_bytes(raw) ?? return .None
+    let path = value.as_str()?
+    let text = windows_wire(path)
+    if text == path { return .None }
+    .Some(std.json.encode(text))
+}
+
+// Copies the JSON text and replaces only those strings, so numbers, key order and
+// repeated keys stay for the later checks. Text around the document, such as the
+// field names of an event block, passes through. .None means nothing to change.
+priv fn windows_reply(raw: [u8]) -> Option<std.bytes.Bytes> {
+    let out = std.bytes.Bytes.new()
+    let kept: u64 = 0
+    let levels: Vec<ReplyLevel> = []
+    let known = true
+    let folder = false
+    let key = false
+    let i: u64 = 0
+    while i < raw.len {
+        let c = raw[i]
+        if c == '"' {
+            let end = reply_string(raw, i)
+            if end == 0 { return .None }
+            let inside = if levels.is_empty() { ReplyLevel { object: false, known: false } } else { levels[levels.len() - 1] }
+            if key {
+                let name = std.text.from_utf8_slice(raw[i + 1..end - 1]) ?? ""
+                known = inside.known && reply_member(name)
+                folder = inside.known && name == "directory"
+                key = false
+            } else if folder {
+                if reply_folder(raw[i..end]) is .Some(text) {
+                    out.push_bytes(raw[kept..i])
+                    out.push_str(text)
+                    kept = end
+                }
+                folder = false
+            }
+            i = end
+            continue
+        }
+        if c == '{' || c == '[' {
+            levels.push(ReplyLevel { object: c == '{', known })
+            key = c == '{'
+            folder = false
+        } else if c == '}' || c == ']' {
+            let _ = levels.pop() ?? return .None
+            key = false
+            folder = false
+        } else if c == ',' && !levels.is_empty() {
+            let level = levels[levels.len() - 1]
+            key = level.object
+            known = level.known
+            folder = false
+        }
+        i += 1
+    }
+    if kept == 0 { return .None }
+    out.push_bytes(raw[kept..raw.len])
+    .Some(move out)
+}
+
+// The body of an OpenCode answer or one of its events. .None means it stays as
+// received, which is always the case outside Windows.
+pub fn reply(raw: [u8]) -> Option<std.bytes.Bytes> {
+    if std.os.target() is .Windows { return windows_reply(raw) }
+    .None
+}

@@ -1,0 +1,242 @@
+namespace occatalog
+
+/// The catalog read a machine answers for its settings screens.
+@derive(Eq, Copy)
+pub enum View { Provider, Providers, Models, Default }
+
+// Everything below copies validated tokens, so numbers and unpaired UTF-16
+// escapes reach the browser as OpenCode wrote them. A false result means
+// OpenCode sent another shape and the whole answer is refused.
+priv fn begin(mut out: std.bytes.Bytes, name: str) {
+    let last = out.view_of()[out.len() - 1]
+    if last != '{' && last != '[' { out.push_str(",") }
+    if !name.is_empty() { out.push_str("\"$name\":") }
+}
+
+priv fn copy(mut out: std.bytes.Bytes, name: str, node: std.json.DocNode) -> bool {
+    begin(mut out, name)
+    out.push_bytes(node.raw_bytes())
+    true
+}
+
+priv fn text(mut out: std.bytes.Bytes, node: std.json.DocNode, name: str, optional: bool = false) -> bool {
+    let .Some(value) = node.get(name) else { return optional }
+    value.is_str() && copy(mut out, name, value)
+}
+
+priv fn number(mut out: std.bytes.Bytes, node: std.json.DocNode, name: str, optional: bool = false) -> bool {
+    let .Some(value) = node.get(name) else { return optional }
+    if !value.is_number() { return false }
+    // 1e999 is Infinity in JavaScript, which web refuses.
+    let .Some(amount) = value.as_f64() else { return false }
+    amount - amount == 0.0 && copy(mut out, name, value)
+}
+
+priv fn flag(mut out: std.bytes.Bytes, node: std.json.DocNode, name: str, optional: bool = false) -> bool {
+    let .Some(value) = node.get(name) else { return optional }
+    value.is_bool() && copy(mut out, name, value)
+}
+
+priv fn texts(mut out: std.bytes.Bytes, node: std.json.DocNode, name: str, optional: bool = false) -> bool {
+    let .Some(list) = node.get(name) else { return optional }
+    if !list.is_array() { return false }
+    let rows = list.elems()
+    while rows.next(list) is .Some(row) { if !row.is_str() { return false } }
+    copy(mut out, name, list)
+}
+
+priv fn word(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-'
+}
+
+// A package can name a local path or an address with a key. Only a plain
+// package name leaves, anything else becomes empty.
+priv fn plain_package(name: str) -> bool {
+    let i: u64 = if name.starts_with("aisdk:") { 6 } else { 0 }
+    if i < name.len() && name.byte(i) == '@' { i += 1 }
+    let part: u64 = 0
+    while i < name.len() {
+        let c = name.byte(i)
+        if c == '/' {
+            if part == 0 { return false }
+            part = 0
+        } else if word(c) { part += 1 } else { return false }
+        i += 1
+    }
+    part > 0
+}
+
+priv fn package(mut out: std.bytes.Bytes, node: std.json.DocNode) -> bool {
+    if node.get("package") is .Some(value) {
+        if plain_package(value.as_str() ?? "") { return copy(mut out, "package", value) }
+    }
+    begin(mut out, "package")
+    out.push_str("\"\"")
+    true
+}
+
+priv fn provider(mut out: std.bytes.Bytes, node: std.json.DocNode) -> bool {
+    begin(mut out, "")
+    out.push_str("{")
+    let ok = text(mut out, node, "id") && text(mut out, node, "name") && text(mut out, node, "canonical", true) &&
+        text(mut out, node, "integrationID", true) && text(mut out, node, "activation") && package(mut out, node)
+    out.push_str("}")
+    ok
+}
+
+priv fn cost(mut out: std.bytes.Bytes, node: std.json.DocNode) -> bool {
+    begin(mut out, "")
+    out.push_str("{")
+    if node.get("tier") is .Some(tier) {
+        begin(mut out, "tier")
+        out.push_str("{")
+        if !text(mut out, tier, "type") || !number(mut out, tier, "size") { return false }
+        out.push_str("}")
+    }
+    if !number(mut out, node, "input") || !number(mut out, node, "output") { return false }
+    let .Some(cache) = node.get("cache") else { return false }
+    begin(mut out, "cache")
+    out.push_str("{")
+    if !number(mut out, cache, "read") || !number(mut out, cache, "write") { return false }
+    out.push_str("}}")
+    true
+}
+
+priv fn experimental(mut out: std.bytes.Bytes, node: std.json.DocNode) -> bool {
+    let .Some(section) = node.get("experimental") else { return true }
+    if !section.is_object() { return false }
+    begin(mut out, "experimental")
+    out.push_str("{")
+    if section.get("speed") is .Some(speed) {
+        begin(mut out, "speed")
+        out.push_str("{")
+        if !text(mut out, speed, "base") || !text(mut out, speed, "id") || !flag(mut out, speed, "faster") { return false }
+        out.push_str("}")
+    }
+    out.push_str("}")
+    true
+}
+
+priv fn model(mut out: std.bytes.Bytes, node: std.json.DocNode) -> bool {
+    begin(mut out, "")
+    out.push_str("{")
+    for name in ["id", "modelID", "providerID", "name"] { if !text(mut out, node, name) { return false } }
+    for name in ["canonical", "family", "type"] { if !text(mut out, node, name, true) { return false } }
+    if node.get("package").is_some() { let _ = package(mut out, node) }
+    if !text(mut out, node, "status") || !flag(mut out, node, "enabled") { return false }
+
+    let .Some(time) = node.get("time") else { return false }
+    begin(mut out, "time")
+    out.push_str("{")
+    if !number(mut out, time, "released") { return false }
+    out.push_str("}")
+
+    let .Some(limit) = node.get("limit") else { return false }
+    begin(mut out, "limit")
+    out.push_str("{")
+    if !number(mut out, limit, "context") || !number(mut out, limit, "input", true) || !number(mut out, limit, "output") { return false }
+    out.push_str("}")
+
+    let .Some(able) = node.get("capabilities") else { return false }
+    begin(mut out, "capabilities")
+    out.push_str("{")
+    if !flag(mut out, able, "tools") || !texts(mut out, able, "input") || !texts(mut out, able, "output") ||
+        !texts(mut out, able, "freeform", true) || !flag(mut out, able, "temperature", true) { return false }
+    out.push_str("}")
+
+    let .Some(variants) = node.get("variants") else { return false }
+    if !variants.is_array() { return false }
+    begin(mut out, "variants")
+    out.push_str("[")
+    let rows = variants.elems()
+    while rows.next(variants) is .Some(row) {
+        begin(mut out, "")
+        out.push_str("{")
+        if !text(mut out, row, "id") { return false }
+        out.push_str("}")
+    }
+    out.push_str("]")
+
+    let .Some(prices) = node.get("cost") else { return false }
+    if !prices.is_array() { return false }
+    begin(mut out, "cost")
+    out.push_str("[")
+    let tiers = prices.elems()
+    while tiers.next(prices) is .Some(row) { if !cost(mut out, row) { return false } }
+    out.push_str("]")
+    if !experimental(mut out, node) { return false }
+    out.push_str("}")
+    true
+}
+
+/// OpenCode's catalog answer reduced to the fields settings screens show. It
+/// also carries keys, headers and addresses, so nothing outside those fields
+/// is copied. None when the answer has another shape.
+pub fn project(view: View, bytes: [u8]) -> Option<std.bytes.Bytes> {
+    let doc = std.json.Doc.parse_bytes(bytes) ?? return .None
+    let root = doc.root()
+    let .Some(location) = root.get("location") else { return .None }
+    let .Some(data) = root.get("data") else { return .None }
+    let out = std.bytes.Bytes.with_capacity(bytes.len())
+    out.push_str("{\"location\":{")
+    if !text(mut out, location, "directory") { return .None }
+    out.push_str("},\"data\":")
+    if view == .Provider || view == .Default {
+        let one = std.bytes.Bytes.new()
+        one.push_str("[")
+        if view == .Default && data.is_null() { one.push_str("null") }
+        else if !(if view == .Default { model(mut one, data) } else { provider(mut one, data) }) { return .None }
+        out.push_bytes(one.view_of()[1..one.len()])
+    } else {
+        if !data.is_array() { return .None }
+        out.push_str("[")
+        let rows = data.elems()
+        while rows.next(data) is .Some(row) {
+            if !(if view == .Models { model(mut out, row) } else { provider(mut out, row) }) { return .None }
+        }
+        out.push_str("]")
+    }
+    out.push_str("}")
+    .Some(out)
+}
+
+/// models.dev reduced to the fields the browser reads. A provider or model of
+/// another shape is left out. None when the whole answer is not a catalog.
+pub fn metadata(bytes: [u8]) -> Option<std.bytes.Bytes> {
+    let doc = std.json.Doc.parse_bytes(bytes) ?? return .None
+    let root = doc.root()
+    let out = std.bytes.Bytes.with_capacity(bytes.len())
+    out.push_str("{")
+    if !root.is_object() {
+        if !root.is_array() { return .None }
+        out.push_str("}")
+        return .Some(out)
+    }
+    let providers = root.fields()
+    while providers.next(root) is .Some(entry) {
+        let provider = entry.value
+        let .Some(models) = provider.get("models") else { continue }
+        if !models.is_object() { continue }
+        begin(mut out, "")
+        out.push_str(std.json.encode(entry.key_str()))
+        out.push_str(":{")
+        let _ = text(mut out, provider, "id", true)
+        begin(mut out, "models")
+        out.push_str("{")
+        let rows = models.fields()
+        while rows.next(models) is .Some(row) {
+            if !row.value.is_object() { continue }
+            begin(mut out, "")
+            out.push_str(std.json.encode(row.key_str()))
+            out.push_str(":{")
+            for name in ["id", "name", "tool_call", "reasoning", "temperature", "attachment", "structured_output",
+                "modalities", "cost", "limit", "knowledge", "release_date", "last_updated"] {
+                if row.value.get(name) is .Some(value) { let _ = copy(mut out, name, value) }
+            }
+            out.push_str("}")
+        }
+        out.push_str("}}")
+    }
+    out.push_str("}")
+    .Some(out)
+}

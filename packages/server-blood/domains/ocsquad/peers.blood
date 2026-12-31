@@ -1,0 +1,264 @@
+namespace ocsquad
+
+priv fn squad_title(p: std.json.Value) -> str {
+    get(p,"title").as_str() ?? text(p,"goal")
+}
+
+priv fn public_message(m: std.json.Value) -> std.json.Value {
+    let out = pick(m,"id at from to text recipients")
+    if has(m,"peer") { put(mut out,"peer",pick(get(m,"peer"),"squadId title incoming")) }
+    out
+}
+
+priv fn peer_prompt(m: std.json.Value) -> str {
+    let peer = get(m,"peer")
+    let id = text(peer,"squadId")
+    "From the coordinator of \"${text(peer,"title")}\" ($id), a peer squad of your team:\n${text(m,"text")}\nReply with squad.message {squadId:\"$id\", text}."
+}
+
+// Acknowledgement only confirms transport. Keep the question on the
+// board until the coordinator finishes the pass that received it.
+priv fn finish_peer_mail(mut p: std.json.Value, success: bool) {
+    let messages = items(p,"messages")
+    let changed = false
+    for m in mut messages {
+        let peer = get(m,"peer")
+        if !flag(peer,"incoming") || has(peer,"leadReceipt") || flag(peer,"seen") || get(m,"pending").len() != 0 { continue }
+        if success {
+            put(mut peer,"seen",true)
+            put(mut m,"peer",peer)
+        } else if !flag(peer,"answered") {
+            let pending: Vec<str> = ["coordinator"]
+            put(mut m,"pending",pending)
+        } else { continue }
+        changed = true
+    }
+    if changed { put(mut p,"messages",messages) }
+}
+
+priv fn mark_answers(mut p: std.json.Value, id: str, incoming: bool) -> bool {
+    let rows = items(p,"messages")
+    let answer = false
+    for m in mut rows {
+        let peer = get(m,"peer")
+        if text(peer,"squadId") != id || flag(peer,"incoming") != incoming || has(peer,"leadReceipt") || flag(peer,"answered") { continue }
+        answer = true
+        put(mut peer,"answered",true)
+        put(mut m,"peer",peer)
+    }
+    if answer { put(mut p,"messages",rows) }
+    answer
+}
+
+priv fn peer_row(p: std.json.Value, other: std.json.Value, body: str, now: u64, incoming: bool) -> std.json.Value {
+    let id = shown(text(other,"poolId"))
+    let m = obj()
+    let peer = obj()
+    put(mut peer,"squadId",id)
+    put(mut peer,"title",squad_title(other))
+    put(mut peer,"incoming",incoming)
+    put(mut m,"peer",peer)
+    put(mut m,"id",get(p,"messages").len()+1)
+    put(mut m,"at",now)
+    put(mut m,"text",body)
+    put(mut m,"from",if incoming { id.clone() } else { "coordinator" })
+    let to = obj()
+    if incoming {
+        put(mut to,"task","coordinator")
+        put<Vec<str>>(mut m,"recipients",["coordinator"])
+        put<Vec<str>>(mut m,"pending",["coordinator"])
+    } else {
+        put(mut to,"agent",id)
+        put<Vec<str>>(mut m,"recipients",[id.clone()])
+        put(mut m,"pending",json("[]"))
+        put(mut m,"senderTask","coordinator")
+        put(mut m,"senderAttempt",num(task(p,"coordinator"),"attempts"))
+    }
+    put(mut m,"to",to)
+    m
+}
+
+priv fn redirect_peer(mut p: std.json.Value, target: std.json.Value, mut m: std.json.Value, s: Scope) -> Response {
+    let name = squad_title(p)
+    let title = squad_title(target)
+    let id = shown(text(target,"poolId"))
+    let closed = has(target,"closedAt")
+    let done = text(target,"state") == "done"
+    let reason = if closed { "is permanently closed" } else if done { "has finished" } else { "is stopped" }
+    let advice = if closed { "Answer" } else if done { "Reopen it with squad.enqueue {squadId:\"$id\", outcome}, or answer" }
+        else { "Resume it with squad.resume {squadId:\"$id\"} and pass this on, or answer" }
+    let question = "Squad \"$name\" needs something from \"$title\", which $reason: ${text(m,"text")}. $advice \"$name\" with squad.answer."
+    let receipt = "\"$title\" ${if closed { "is closed for good" } else { reason.clone() }}, so your request went to the lead, who will ${if closed { "" } else { "reopen it or " }}answer you. Go on with what does not depend on it."
+    mark_routed(mut m,receipt)
+    append(mut p,"messages",m)
+    route_lead(mut p,question,s,if text(target,"state") == "stopping" { text(target,"poolId") } else { "" })
+    ok(val(receipt))
+}
+
+priv fn mark_routed(mut m: std.json.Value, receipt: str) {
+    let peer = omit(get(m,"peer"),"answered")
+    put(mut peer,"leadReceipt",receipt)
+    put(mut m,"peer",peer)
+    put(mut m,"to",json(r#"{"agent":"lead"}"#))
+    put<Vec<str>>(mut m,"recipients",["lead"])
+    put(mut m,"pending",json("[]"))
+}
+
+priv fn route_lead(mut p: std.json.Value, question: str, s: Scope, stopping: str) {
+    let t = task(p,"coordinator")
+    let report = get(get(t,"attempt"),"report")
+    if !t.is_null() && !has(t,"question") && !has(report,"result") && !has(report,"question") &&
+        !current_request(p).is_null() && "running paused".split(" ").contains(text(p,"state")) {
+        put(mut t,"question",question)
+        put(mut p,"questionAttempt",num(t,"attempts"))
+        put(mut p,"peerQuestion",true)
+        save_task(mut p,t)
+    }
+    // Keyless notes survive a later report or question on the sending claim.
+    note(mut p,s,"","question",question)
+    if stopping != "" {
+        let notes = items(p,"outbox")
+        let last = notes.len()-1
+        put(mut notes[last],"stoppingSquad",stopping)
+        put(mut p,"outbox",notes)
+    }
+}
+
+priv fn peer_node(p: std.json.Value) -> std.json.Value {
+    let t = task(p,"coordinator")
+    let a = get(t,"attempt")
+    let profile = if has(a,"profile") { get(a,"profile") } else { find(items(p,"roles"),"name",text(t,"role")) }
+    let prior = find(items(p,"bindings"),"name",binding(t,named(t,profile)))
+    if has(a,"placed") { return get(a,"placed") }
+    if a.is_null() && has(prior,"placed") && get(prior,"target") == get(profile,"target") &&
+        text(prior,"model") == text(profile,"model") { return get(prior,"placed") }
+    let target = get(profile,"target")
+    if text(target,"kind") != "node" { return .Null }
+    let node = obj()
+    put(mut node,"nodeId",text(target,"node"))
+    put(mut node,"name",text(target,"node"))
+    node
+}
+
+priv fn update_receipt(subject: std.json.Value, name: str) -> str {
+    "The coordinator of \"${squad_title(subject)}\" runs on $name, which needs an OpenChamber update; your request went to the lead."
+}
+
+priv fn update_question(source: std.json.Value, target: std.json.Value, body: str, machine: str, sending: bool) -> str {
+    let name = squad_title(source)
+    let title = squad_title(target)
+    let reason = if sending {
+        "The coordinator of \"$name\" runs on $machine, which needs an OpenChamber update before it can message other squads. Squad \"$name\" needs something from \"$title\""
+    } else {
+        "Squad \"$name\" needs something from \"$title\", whose coordinator runs on $machine, which needs an OpenChamber update before squads can message it"
+    }
+    "$reason: $body. Pass it on with squad.message {squadId:\"${shown(text(target,"poolId"))}\", text}, or answer \"$name\" with squad.answer."
+}
+
+// Repeat the lookup after the host probe. A newer claim may have consumed
+// the message or changed machines while the database was unlocked.
+priv fn peer_notice(db: ocorchestrator.Db, mut target: std.json.Value, delivery: std.json.Value, s: Scope) -> Response
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if text(delivery,"kind") != "message" || text(delivery,"agentKey") != "coordinator" { return ok(delivery) }
+    let node = get(delivery,"placed")
+    let id = text(node,"nodeId")
+    if id == "" { return ok(delivery) }
+    let messages = items(target,"messages")
+    for i in 0..messages.len() {
+        let m = messages[i]
+        if num(m,"id") != num(delivery,"cursor") || !strings(m,"pending").contains("coordinator") { continue }
+        let peer = get(m,"peer")
+        if !flag(peer,"incoming") { return ok(delivery) }
+        if s.peer_nodes.contains(id) { return ok(delivery) }
+        if !s.outdated_nodes.contains(id) { return error(428,id) }
+        let source = load(db,stored(text(peer,"squadId")))?
+        if source.is_null() || text(source,"owner") != text(target,"owner") || text(source,"poolId") == text(target,"poolId") { return ok(.Null) }
+        let machine = get(node,"name").as_str() ?? id
+        let receipt = update_receipt(target,machine)
+        let outgoing = items(source,"messages")
+        for row in mut outgoing {
+            let address = get(row,"peer")
+            if flag(address,"incoming") || text(address,"squadId") != shown(text(target,"poolId")) { continue }
+            if has(peer,"sourceId") {
+                if num(row,"id") != num(peer,"sourceId") { continue }
+            } else if num(row,"at") != num(m,"at") || text(row,"text") != text(m,"text") { continue }
+            mark_routed(mut row,receipt)
+            let revision = num(source,"revision")+1
+            put(mut source,"messageRevision",revision)
+            break
+        }
+        put(mut source,"messages",outgoing)
+        let question = update_question(source,target,text(m,"text"),machine,false)
+        route_lead(mut source,question,s,"")
+        mark_routed(mut messages[i],receipt)
+        put(mut target,"messages",messages)
+        let revision = num(target,"revision")+1
+        put(mut target,"messageRevision",revision)
+        let response = ok(.Null)
+        persist(db,mut target,mut response)?
+        persist(db,mut source,mut response)?
+        return response
+    }
+    ok(delivery)
+}
+
+priv fn send_peer(db: ocorchestrator.Db, mut p: std.json.Value, key: str, raw: std.json.Value, s: Scope) -> Response
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if key != "coordinator" || !has(p,"requests") { return bad("Only the coordinator can message another squad") }
+    let ref = text(raw,"peer")
+    let body = trimmed(text(raw,"text"))
+    if !only(raw,"peer text") || ref == "" || !valid_text(body,4000) { return bad("Invalid message") }
+    let rows = peer_matches(db,text(p,"owner"),ref)?
+    if rows.is_empty() { return bad("No other squad of your team is \"$ref\"") }
+    if rows.len() > 1 { return bad("${rows.len()} squads of your team are titled \"$ref\". Use the ID from \"Other squads of this team\" in your instructions.") }
+    let target = rows[0]
+    let id = text(target,"poolId")
+    if id == text(p,"poolId") { return bad("No other squad of your team is \"$ref\"") }
+    if !has(target,"requests") || task(target,"coordinator").is_null() { return bad("This squad has no coordinator to message") }
+    let attempt = num(task(p,key),"attempts")
+    for m in items(p,"messages") {
+        let peer = get(m,"peer")
+        if text(peer,"squadId") == shown(id) && !flag(peer,"incoming") && num(m,"senderAttempt") == attempt && text(m,"text") == body {
+            return ok(if has(peer,"leadReceipt") { get(peer,"leadReceipt") } else { public_message(m) })
+        }
+    }
+    if get(p,"messages").len() >= 1000 { return bad("This squad has reached its message limit") }
+    let outgoing = peer_row(p,target,body,s.now,false)
+    if "done stopping stopped".split(" ").contains(text(target,"state")) {
+        let response = redirect_peer(mut p,target,mut outgoing,s)
+        persist(db,mut p,mut response)?
+        return response
+    }
+    for sending in [false,true] {
+        let node = if sending { peer_node(p) } else { peer_node(target) }
+        let machine = text(node,"nodeId")
+        if machine == "" || s.peer_nodes.contains(machine) { continue }
+        if !s.outdated_nodes.contains(machine) { return error(428,machine) }
+        let name = get(node,"name").as_str() ?? machine
+        let receipt = if sending { update_receipt(p,name) } else { update_receipt(target,name) }
+        mark_routed(mut outgoing,receipt)
+        append(mut p,"messages",outgoing)
+        let question = update_question(p,target,body,name,sending)
+        route_lead(mut p,question,s,"")
+        let response = ok(val(receipt))
+        persist(db,mut p,mut response)?
+        return response
+    }
+    if get(target,"messages").len() >= 1000 { return bad("This squad has reached its message limit") }
+    let incoming = peer_row(target,p,body,s.now,true)
+    let answer = mark_answers(mut p,shown(id),true)
+    let _ = mark_answers(mut target,shown(text(p,"poolId")),false)
+    let peer = get(outgoing,"peer")
+    put(mut peer,"answered",answer)
+    put(mut outgoing,"peer",peer)
+    peer = get(incoming,"peer")
+    put(mut peer,"answered",answer)
+    put(mut peer,"sourceId",num(outgoing,"id"))
+    put(mut incoming,"peer",peer)
+    append(mut p,"messages",outgoing)
+    append(mut target,"messages",incoming)
+    let response = ok(public_message(outgoing))
+    persist(db,mut p,mut response)?
+    persist(db,mut target,mut response)?
+    response
+}

@@ -4,6 +4,8 @@ import { useI18n } from '@/lib/i18n';
 import { isAutoModel } from '@/lib/routing/autoModel';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useInputStore } from '@/sync/input-store';
+import { saveAttachmentsHeldForSend } from '../input/saveAttachmentsHeldForSend';
+import { directAttachmentInputs } from '@/sync/model-attachment-paths';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { attachmentWireName, attachmentsCitedIn } from '@/lib/attachmentIdentity';
 import { useMultiRunStore } from '@/stores/useMultiRunStore';
@@ -211,9 +213,11 @@ export function useParallelComposer(input: {
     setIsLaunching(true);
     const draftKey = useInputStore.getState().attachmentDraftKey;
     const isLaunchRuntime = captureRuntimeInstance();
-    const unsaved = await useInputStore.getState().saveAttachmentsHeldForSend(null, projectPath, new Set(cited.map((file) => file.id)));
-    if (unsaved.length > 0 || !isLaunchRuntime() || useInputStore.getState().attachmentDraftKey !== draftKey) {
-      if (unsaved.length > 0) toast.error(t('chat.chatInput.toast.imageCopySaveFailed', { files: unsaved.join(', ') }));
+    const { getModelMetadata } = useConfigStore.getState();
+    const inputs = variants.flatMap(({ models }) => models.flatMap(({ providerID, modelID }) =>
+      directAttachmentInputs(getModelMetadata(providerID, modelID))));
+    const held = await saveAttachmentsHeldForSend(null, projectPath, cited, t, inputs);
+    if (held === 'stopped' || !isLaunchRuntime() || useInputStore.getState().attachmentDraftKey !== draftKey) {
       setIsLaunching(false);
       return;
     }
@@ -237,7 +241,7 @@ export function useParallelComposer(input: {
       isolateRuns: current.isolate && !spaceDirectory,
       worktreeBaseBranch: current.isolate && !spaceDirectory ? current.baseBranch || undefined : undefined,
       files: attachments.length > 0
-        ? attachments.map((file) => ({ mime: file.mimeType, filename: attachmentWireName(file), url: file.dataUrl }))
+        ? attachments.map((file) => ({ mime: file.mimeType, filename: attachmentWireName(file), url: file.dataUrl, size: file.size }))
         : undefined,
       setupCommands: current.isolate && !spaceDirectory ? current.setupCommands?.filter((command) => command.trim()) : undefined,
       autoFusion: current.fuse

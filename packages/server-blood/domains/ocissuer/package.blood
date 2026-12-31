@@ -1,0 +1,7 @@
+Package {
+    name: "ocissuer"
+    deps: [Dep { name: "ocdirlock", allow_ffi: true },
+        Dep { name: "ocauthority" }
+        Dep { name: "ocpolicy", caps: [.Fs,.Random] }
+    ]
+}

@@ -1,0 +1,43 @@
+namespace server
+
+// The membership observer is the only consumer of the durable Core stream.
+// The tool dispatch channel and the initial SQLite snapshot have no turns.
+priv fn owned_push_feed(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>, host: OwnedHost)
+    needs { PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, ocprincipal.Native, occapabilities.Idna,
+        ocruntimebinding.Wire, ocunlockedsource.Wire, ochandoff.Channel, ocsessionmembership.Wire } {
+    if host.pushes.is_empty() || !ochandoff.has_membership() || !ochandoff.has_managed_host() { return }
+    let .Some(m) = ocruntimebinding.membership() else { return }
+    let project = ocknowledge.project_id(config.root)
+    let pid = ochandoff.core_pid()
+    if !ochandoff.core_current(pid,m.generation) { return }
+    let .Some(event) = ocsessionmembership.completion(m,project,config.root) else { return }
+    if !work_id(event.session) || (event.kind != "ready" && event.kind != "error") ||
+        owned_project(config) != .Some(project.clone()) { return }
+    let dir = push_profile_lock(config)
+    if dir < 0 { return }
+    defer PushDisk.unlock(dir)
+    let .Some(doc) = push_load(dir,false) else { return }
+    let clients = host.queue.with_mutex { mut q => queue_list(q.push_clients) }
+    owned_push_dispatch(config,dir,doc,event,m,host.pushes,clients,host.queue) { row =>
+        owned_live(gate) && owned_push_live(config,row) && ochandoff.core_current(pid,m.generation) &&
+            ocruntimebinding.membership() == .Some(m.clone()) && owned_project(config) == .Some(project.clone()) &&
+            ocsessionmembership.active(m,project,config.root,event.session) && owned_live(gate)
+    }
+}
+
+priv fn owned_push_dispatch(config: Access, dir: i32, doc: std.json.Value, event: ocsessionmembership.Completion,
+    m: ocruntimebinding.Membership, rows: Vec<OwnedPush>, clients: std.json.Value,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, live: OwnedPush -> bool)
+    needs { PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    let key: Vec<str> = [m.instance.clone(),m.generation.clone(),"${m.epoch}",event.session.clone(),"${event.seq}"]
+    let job = PushJob { kind: event.kind.clone(), session: event.session.clone(), event: "owned:${std.json.encode(key)}" }
+    let session = push_change(.Null,"title",.Str(event.title.clone()))
+    push_deliver(config,dir,doc,job,session,clients,queue) { id,_phone =>
+        for row in rows {
+            if row.identity == id && row.generation == m.generation && row.after > 0 && row.after < event.cursor {
+                return live(row)
+            }
+        }
+        false
+    }
+}

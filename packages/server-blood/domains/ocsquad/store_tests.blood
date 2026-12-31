@@ -1,0 +1,165 @@
+namespace ocsquad
+
+priv fn edit_queue() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native, Files } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("squad")?
+    defer temp.close_quiet()
+    let dir = temp.join("private")?
+    let db = ocorchestrator.open(dir)?
+    defer db.close()
+    let s = Scope { enabled: true, session: "owner", fence: .None, receipt: "", scheduler: false,
+        directory: dir.clone(), pid: 1, now: 1, nonce: "example", machine: .None, temp: dir.clone() }
+    let create = json(r#"{"squad":{"goal":"Review","approvedModels":["fixture/local"],"tasks":[{"key":"read","brief":"Read"}]}}"#)
+    let result = apply(db,s,"squad.create",create)?
+    assert(result.status == 200 && text(result.body,"squadId") == "squad_example")
+    let enqueue = json(r#"{"squadId":"squad_example","squad":{"tasks":[{"key":"verify","brief":"Check","dependsOn":["read"]}]}}"#)
+    s.session = "other"
+    assert(apply(db,s,"squad.enqueue",enqueue)?.status == 404)
+    s.session = "owner"
+    let added = apply(db,s,"squad.enqueue",enqueue)?
+    assert(added.status == 200 && num(added.body,"total") == 2)
+    let stale = json(r#"{"squadId":"squad_example","squad":{"expectedRevision":1,"title":"stale"}}"#)
+    assert(apply(db,s,"squad.configure",stale)?.status == 400)
+    let rows = apply(db,s,"squad.list",.Null)?.body
+    assert(rows.len() == 1 && (rows.at(0) ?? .Null) == added.body)
+    let patch = json(r#"{"squadId":"squad_example","squad":{"tasks":[{"key":"verify","resources":["editor"]}]}}"#)
+    assert(apply(db,s,"squad.configure",patch)?.status == 200)
+    let updated = task(load(db,"pool_example")?,"verify")
+    assert(text(updated,"brief") == "Check" && strings(updated,"dependsOn") == ["read"] && strings(updated,"resources") == ["editor"])
+    s.session = "other"
+    s.nonce = "second"
+    assert(apply(db,s,"squad.create",create)?.status == 200)
+    s.scheduler = true
+    s.machine = .Some(ocplacement.Machine { id:"local", route:"local", identity:"", folders:[],
+        models:["fixture/local"], free:1, online:true, allowed:true, included:true, ready:true, squad:true })
+    s.nonce = "claim"
+    let ticket = apply(db,s,"next",obj())?.body
+    assert(text(ticket,"runId") == "pool_second")
+    let chat = ticket.clone()
+    put(mut chat,"session",text(ticket,"createId"))
+    s.session = "owner"
+    assert(apply(db,s,"session",chat)?.body == .Bool(false))
+    assert(get(apply(db,s,"reconnect",obj())?.body,"tickets").len() == 0)
+    s.session = "other"
+    assert(get(apply(db,s,"reconnect",obj())?.body,"tickets").len() == 1)
+    assert(apply(db,s,"session",chat)?.body == .Bool(true))
+    assert(apply(db,s,"admitted",chat)?.body == .Bool(true))
+    let worker = s.clone()
+    worker.scheduler = false
+    worker.session = text(chat,"session")
+    worker.fence = .Some("claim")
+    worker.receipt = "call_wait"
+    let waiting = json(r#"{"squadId":"squad_second","squad":{"state":"waiting","summary":"Building","waitingOn":[" job_a "],"waitingFor":" Build output ","minutes":1}}"#)
+    assert(apply(db,worker,"report.send",waiting)?.status == 200)
+    let observed = ticket.clone()
+    put(mut observed,"sessionId",worker.session)
+    put(mut observed,"jobId","job_a")
+    put<u64>(mut observed,"at",2)
+    s.now = 2
+    assert(apply(db,s,"observe",observed)?.body == .Bool(true))
+    let first = get(task(load(db,"pool_second")?,"read"),"attempt")
+    assert(text(latest_entry(first,"updates"),"waitingFor") == "Build output")
+    worker.receipt = "call_same"
+    worker.now = 3
+    let same = json(r#"{"squadId":"squad_second","squad":{"state":"waiting","summary":"Still building","waitingOn":["job_a"]}}"#)
+    assert(apply(db,worker,"report.send",same)?.status == 200)
+    let continued = get(task(load(db,"pool_second")?,"read"),"attempt")
+    assert(num(continued,"waitSince") == 1 && num(continued,"lastOutputAt") == 2)
+    s.now = 3600001
+    let probe = json(r#"{"seen":[{"fence":"claim","at":1}]}"#)
+    assert(get(apply(db,s,"reconnect",probe)?.body,"notes").len() == 0)
+    worker.receipt = "call_next"
+    worker.now = s.now
+    let next = json(r#"{"squadId":"squad_second","squad":{"state":"waiting","summary":"Testing","waitingOn":["job_b"]}}"#)
+    assert(apply(db,worker,"report.send",next)?.status == 200)
+    let live = apply(db,worker,"squad.status",json(r#"{"squadId":"squad_second"}"#))?.body
+    let task = get(live,"tasks").at(0) ?? .Null
+    assert(num(task,"waitSince") == s.now && strings(task,"waitingOn") == ["job_b"])
+}
+
+priv fn batch_registration() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native, Files } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("assignment")?
+    defer temp.close_quiet()
+    let dir = temp.join("private")?
+    let db = ocorchestrator.open(dir)?
+    defer db.close()
+    let s = Scope { enabled:true, session:"owner", scheduler:false, directory:dir.clone(), pid:1, now:10,
+        nonce:"case", receipt:"", fence:.None, machine:.None, temp:dir.clone() }
+    let create = json(r#"{"squad":{"goal":"Review","approvedModels":["fixture/local"],"tasks":[{"key":"read","brief":"Read","wakeOnDone":{"group":"pair","total":2}}]}}"#)
+    let grouped = json(create.encode().replace("\"squad\":",r#""wakeOnDone":{"group":"pair","total":2},"squad":"#))
+    assert(apply(db,s,"squad.create",grouped)?.status == 400)
+    s.lead = true
+    assert(apply(db,s,"squad.create",grouped)?.status == 400)
+    assert(apply(db,s,"squad.create",create)?.status == 200)
+    let enqueue = json(r#"{"squadId":"squad_case","squad":{"tasks":[{"key":"check","brief":"Check","wakeOnDone":{"group":"pair","total":3}}]}}"#)
+    assert(apply(db,s,"squad.enqueue",enqueue)?.status == 200)
+    assert(!load(db,"pool_case")?.encode().contains("wakeOnDone"))
+    assert(db.scalar("SELECT json_array_length(body,'$.requests') FROM watch_attention")? == 2)
+    let cancel = json(r#"{"squadId":"squad_case","squad":{"key":"read","decision":"cancel","reason":"Not needed"}}"#)
+    assert(apply(db,s,"squad.resolve",cancel)?.status == 200)
+    let ctx = ocwatch.Context { owner:"owner",state:.Active,lead:.Some(true),now:11 }
+    let first = ocwatch.deliveries(db,ctx,"")?
+    assert(first.len() == 1 && text(first[0],"text").contains("Squad squad_case#1:"))
+    assert(ocwatch.ack(db,"owner",text(first[0],"id"),204)?)
+    let second = json(cancel.encode().replace("\"read\"","\"check\""))
+    assert(apply(db,s,"squad.resolve",second)?.status == 200)
+    let alerts = ocwatch.deliveries(db,ctx,"")?
+    assert(alerts.len() == 1 && text(alerts[0],"text").contains("Squad squad_case#2:"))
+    let id = text(alerts[0],"id")
+    assert(!ocwatch.ack(db,"owner",id,503)?)
+    let reopened = ocorchestrator.open(dir)?
+    defer reopened.close()
+    assert(ocwatch.deliveries(reopened,ctx,"")? == alerts)
+    assert(ocwatch.ack(reopened,"owner",id,409)?)
+    assert(apply(reopened,s,"squad.enqueue",enqueue)?.status == 200)
+    let renamed = json(enqueue.encode().replace("\"brief\":\"Check\"","\"brief\":\"Check\",\"title\":\"Different review\""))
+    assert(apply(reopened,s,"squad.enqueue",renamed)?.status == 400)
+    assert(ocwatch.deliveries(reopened,ctx,"")?.is_empty())
+    assert(ocwatch.enabled_wakes(reopened,"owner")?.is_empty())
+}
+
+test "each enqueue wakes once and ignores obsolete task choices even across retries" {
+    provide { std.sys.Host, ocorchestrator.Native, Files } {
+        let result: Option<()> = try batch_registration()
+        assert(result.is_some())
+    }
+}
+
+test "lead assignments carry separate authority and reject a brief without it" {
+    let input = json(r#"{"squad":{"tasks":[{"key":"read","outcome":"Read","authority":"Choose a source"}]}}"#)
+    let prepared = handoff(input,true,false) ?? .Null
+    let task = get(get(prepared,"squad"),"tasks").at(0) ?? .Null
+    assert(text(task,"brief") == "Read" && text(task,"authority") == "Choose a source" && !has(task,"outcome"))
+    let legacy = json(r#"{"squad":{"tasks":[{"key":"read","brief":"Read"}]}}"#)
+    assert(handoff(legacy,true,false).is_none())
+    assert(handoff(legacy,false,false).is_some())
+}
+
+test "closing a partial result needs a decision and cancels only waiting work" {
+    let s = Scope { enabled:true, session:"owner", scheduler:false, directory:"/work", pid:1, now:10,
+        nonce:"case", receipt:"", fence:.None, machine:.None, temp:"/tmp" }
+    let p = json(r#"{"poolId":"pool_case","owner":"owner","state":"running","tasks":[
+      {"key":"audit","state":"done","outcome":"partial","accepted":false,"attempts":2,"question":"Choose"},
+      {"key":"read","state":"queued","dependsOn":["audit"],"dependencyConditions":{"audit":"pass"}},
+      {"key":"later","state":"queued","dependsOn":["read"]},
+      {"key":"independent","state":"queued"}],"outbox":[]}"#)
+    let decision = json(r#"{"key":"audit","decision":"close","reason":"Enough context"}"#)
+    assert(decide(mut p,s,"squad.resolve",decision).contains("dependents"))
+    let start = merge(decision,json(r#"{"dependents":"start"}"#))
+    let stale = merge(start,json(r#"{"attempt":1}"#))
+    assert(!decide(mut p,s,"squad.resolve",stale).is_empty())
+    let cancelled = p.clone()
+    assert(decide(mut p,s,"squad.resolve",start).is_empty())
+    assert(met(p,task(p,"read"),"audit") && text(task(p,"audit"),"outcome") == "partial")
+    assert(text(task(p,"audit"),"closed") == "Enough context" && !has(task(p,"audit"),"question"))
+    let stop = merge(decision,json(r#"{"dependents":"cancel"}"#))
+    assert(decide(mut cancelled,s,"squad.resolve",stop).is_empty())
+    assert(text(task(cancelled,"read"),"state") == "cancelled" && text(task(cancelled,"later"),"state") == "cancelled")
+    assert(text(task(cancelled,"independent"),"state") == "queued")
+}
+
+test "a scheduler edits and recovers only its owner's tasks and honors the active job wait" {
+    provide { std.sys.Host, ocorchestrator.Native, Files } {
+        let result: Option<()> = try edit_queue()
+        assert(result.is_some())
+    }
+}

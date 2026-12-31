@@ -1,0 +1,145 @@
+namespace core
+
+priv fn gh_valid_state(c: Call, state: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is(c.env, state, "open")? || core.napi.js_is(c.env, state, "closed")?
+}
+
+priv fn gh_close_reason(c: Call, reason: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is(c.env, reason, "completed")? || core.napi.js_is(c.env, reason, "not_planned")? || core.napi.js_is(c.env, reason, "duplicate")?
+}
+
+pub fn gh_normalize_state_operation(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.get(c.arg(1), "state")?
+    if !gh_valid_state(c, state)? { gh_bad_input(c, c.arg(3), "state is invalid")? }
+    let input = c.object()?
+    c.set(input, "state", state)?
+    let reason = c.get(c.arg(1), "reason")?
+    if !(core.napi.js_type(c.env, reason)? is .Undefined) {
+        if core.napi.js_is(c.env, state, "open")? || !core.napi.js_is(c.env, c.arg(0), "issue-state")? || !gh_close_reason(c, reason)? {
+            gh_bad_input(c, c.arg(3), "reason is invalid")?
+        }
+        c.set(input, "reason", reason)?
+    }
+    gh_normalized(c, input, input, c.arg(2))?
+}
+
+pub fn gh_normalize_assignees(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let list = c.call(c.arg(3), c.undefined(), [c.get(c.arg(0), "assignees")?, c.string("assignees")?, c.get(c.arg(1), "reviewersMax")?])?
+    let input = c.object()?
+    c.set(input, "assignees", list)?
+    gh_normalized(c, input, input, c.arg(2))?
+}
+
+priv fn gh_issue_query(c: Call, project: u64, target: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let number = c.get(target, "number")?
+    if core.napi.js_type(c.env, number)? is .Undefined { core.napi.js_raise(c.env, "TypeError", "GitHub mutation target number is missing")? }
+    gh_project(c, project, "issue_number", number)?
+}
+
+priv fn gh_assignees(c: Call, input: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let names = c.get(input, "assignees")?
+    if !core.napi.js_truthy(c.env, names)? { core.napi.js_raise(c.env, "TypeError", "GitHub assignees are missing")? }
+    names
+}
+
+priv fn gh_issue_state(c: Call, input: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.get(input, "state")?
+    if !gh_valid_state(c, state)? { core.napi.js_raise(c.env, "TypeError", "GitHub issue state is missing")? }
+    state
+}
+
+priv fn gh_unexpected(c: Call, deps: u64, message: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_throw(c.env, c.method(deps, "invalidProviderPayload", [c.string(message)?])?)?
+}
+
+pub fn gh_perform_assignees(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = core.napi.js_list(c.env, c.args)?
+    let op = c.closure("github.assign", frame)?
+    gh_await(c, try c.method(c.arg(4), "rejected", [op]), frame, "github.assigned", "")?
+}
+
+pub fn gh_assign(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let issues = gh_path(c, gh_saved(c, 0)?, ["rest", "issues"])?
+    let query = gh_issue_query(c, gh_saved(c, 1)?, gh_saved(c, 2)?)?
+    c.set(query, "assignees", gh_assignees(c, gh_saved(c, 3)?)?)?
+    c.method(issues, "update", [query])?
+}
+
+priv fn gh_same_assignees(c: Call, input: u64, deps: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let people = gh_path(c, c.arg(0), ["data", "assignees"])?
+    if !core.napi.js_is_array(c.env, people)? { gh_unexpected(c, deps, "GitHub returned invalid assignees")? }
+    let logins: Vec<u64> = []
+    for person in gh_values(c, people)? { logins.push(c.get(person, "login")?) }
+    let same = c.method(deps, "sameNames", [core.napi.js_list(c.env, logins)?, gh_assignees(c, input)?])?
+    core.napi.js_truthy(c.env, same)?
+}
+
+pub fn gh_assigned(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = gh_saved(c, 4)?
+    if !gh_same_assignees(c, gh_saved(c, 3)?, deps)? { gh_unexpected(c, deps, "GitHub returned unexpected assignees")? }
+    c.object()?
+}
+
+priv fn gh_read_issue(c: Call, ok: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let issues = gh_path(c, c.arg(0), ["rest", "issues"])?
+    let query = gh_issue_query(c, c.get(c.arg(1), "project")?, c.arg(1))?
+    let frame = core.napi.js_list(c.env, c.args)?
+    gh_await(c, try c.method(issues, "get", [query]), frame, ok, "")?
+}
+
+pub fn gh_reconcile_assignees(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_read_issue(c, "github.assignmentRead")? }
+
+pub fn gh_assignment_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = gh_saved(c, 3)?
+    if !gh_same_assignees(c, gh_saved(c, 2)?, deps)? { return c.method(deps, "unknownOutcome", [])? }
+    gh_completion(c, true)?
+}
+
+pub fn gh_perform_issue_state(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let query = gh_issue_query(c, c.arg(1), c.arg(2))?
+    c.set(query, "state", gh_issue_state(c, c.arg(3))?)?
+    let reason = c.get(c.arg(3), "reason")?
+    if gh_close_reason(c, reason)? { c.set(query, "state_reason", reason)? }
+    let frame = core.napi.js_list(c.env, [c.arg(0), query, reason, c.arg(4)])?
+    let args = [c.closure("github.updateState", frame)?, gh_issue_state(c, c.arg(3))?]
+    gh_await(c, try c.method(c.arg(4), "setState", args), frame, "github.stateUpdated", "")?
+}
+
+pub fn gh_update_state(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let issues = gh_path(c, gh_saved(c, 0)?, ["rest", "issues"])?
+    let query = gh_saved(c, 1)?
+    gh_await(c, try c.method(issues, "update", [query]), c.receiver(), "github.storeReason", "")?
+}
+
+pub fn gh_store_reason(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.set(c.receiver(), "storedReason", gh_path(c, c.arg(0), ["data", "state_reason"])?)?
+    c.arg(0)
+}
+
+pub fn gh_state_updated(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let reason = gh_saved(c, 2)?
+    if gh_close_reason(c, reason)? && !core.napi.js_is(c.env, reason, gh_string(c, c.get(c.receiver(), "storedReason")?)?)? {
+        gh_unexpected(c, gh_saved(c, 3)?, "GitHub returned an unexpected close reason")?
+    }
+    c.arg(0)
+}
+
+pub fn gh_reconcile_issue_state(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_read_issue(c, "github.stateRead")? }
+
+pub fn gh_state_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = gh_field(c, c.arg(0), "data")?
+    let state = gh_field(c, data, "state")?
+    let deps = gh_saved(c, 3)?
+    let input = gh_saved(c, 2)?
+    if !gh_valid_state(c, state)? { return c.method(deps, "unknownOutcome", [])? }
+    if !core.napi.js_same(c.env, state, gh_issue_state(c, input)?)? {
+        return c.method(deps, "definiteFailure", [c.string("SOURCE_CONTROL_MUTATION_NOT_APPLIED")?])?
+    }
+    let reason = c.get(input, "reason")?
+    if gh_close_reason(c, reason)? && !core.napi.js_is(c.env, reason, gh_string(c, c.get(data, "state_reason")?)?)? {
+        return c.method(deps, "unknownOutcome", [])?
+    }
+    let result = gh_completion(c, true)?
+    c.set(c.get(result, "result")?, "state", state)?
+    result
+}

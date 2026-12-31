@@ -1,0 +1,62 @@
+namespace server
+
+test "a supervised workflow restores only its own approved wake provider and loses it on revoke" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let tmp = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("paired-wait")? }
+        defer tmp.close_quiet()
+        let base = "${temporary_prefix()}oc-test-${std.enc.hex_str(std.sys.Random.bytes(4)?)}"
+        std.sys.Fs.rename(tmp.path(),base)?
+        defer { let _ = try std.sys.Fs.rename(base,tmp.path()) }
+        for path in ["$base/root","$base/home","$base/profile",base.clone()] {
+            std.sys.Fs.make_dir_all(path)?
+            let dir = std.os.DirFd.open_dir(path)?
+            defer dir.close_quiet()
+            std.os.fchmod(dir.raw_fd(),0o700)?
+        }
+        let paths = supervised_paths("$base/profile","$base/root") ?? fail std.NotFound {}
+        let config = Access { root:"$base/root",port:4321,token:"fixture",upstream:0,
+            profile:paths.data.clone(),supervised:.Some(paths),policy:.Some(occapabilities.PolicyEnv.capture()),
+            options:octrust.Options { home:"$base/home",global_dirs:[] } }
+        let source = "$base/source"
+        std.sys.Fs.make_dir_all(source)?
+        std.sys.write_text("$source/package.json",r#"{"version":"1.0.0","openchamber":{"apiVersion":1,"contributes":{"panel":{"id":"ci","name":"CI","icon":"puzzle","entry":"index.html"},"service":{"runtime":"host","entry":"service.mjs"},"waits":[{"id":"build","title":"Build","description":"Watch build"}]}}}"#)?
+        std.sys.write_text("$source/index.html","CI")?
+        std.sys.write_text("$source/service.mjs","export default {}")?
+        let data = directory_package(source) ?? fail std.NotFound {}
+        let pin = stage_package(config.profile.path,data,"") ?? fail std.NotFound {}
+        assert !portable_supported(pin)
+        let env = std.sys.EnvMap.empty().set("HOME","$base/home")?
+        provide { std.sys.Env.Fixed(move env) } {
+            let saved = {
+                let first = config.clone()
+                let lock = writer_open(mut first,"wait.lock")?
+                defer writer_close(move lock)
+                let c = guest_boot(mut first,lock.dir) ?? fail std.NotFound {}
+                let host = ocservicehost.Host.new(c.profile,c.root)
+                defer host.shutdown()
+                assert local_publish(mut c,mut host)
+                let row = LocalGuest { pin, original:source, storage:"00000000-0000-4000-8000-000000000001", approved:true }
+                assert local_commit(mut c,mut host,[row],"ci")
+                assert installed_wait_view(c,false).is_none()
+                let view = installed_wait_view(c,true) ?? fail std.NotFound {}
+                assert view.sources.len() == 1 && ocextworkflow.provider(view.sources[0].installation)
+                view.raw.clone()
+            }
+            let lock = writer_open(mut config,"wait.lock")?
+            defer writer_close(move lock)
+            let c = guest_boot(mut config,lock.dir) ?? fail std.NotFound {}
+            let host = ocservicehost.Host.new(c.profile,c.root)
+            defer host.shutdown()
+            assert local_publish(mut c,mut host)
+            let view = installed_wait_view(c,true) ?? fail std.NotFound {}
+            assert view.raw == saved && view.sources.len() == 1 && ocextworkflow.provider(view.sources[0].installation)
+            let rows = c.rows.clone()
+            rows[0].approved = false
+            assert local_commit(mut c,mut host,move rows,"ci")
+            let revoked = installed_wait_view(c,true) ?? fail std.NotFound {}
+            assert revoked.raw != saved && !ocextworkflow.provider(revoked.sources[0].installation)
+        }
+    }
+}

@@ -1,0 +1,164 @@
+namespace ocstatic
+
+priv fn get(path: str) -> Request {
+    Request { path: path.clone(), max_bytes: 4096 }
+}
+
+priv fn response(site: Site, request: Request) -> Response needs { std.os.Libc } fails { ocfiles.Error } {
+    let .Serve(reply) = resolve(site, request)? else { fail .Missing }
+    reply
+}
+
+priv fn documents(root: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, ocfiles.Error } {
+    let site = Site.Dist(root.clone())
+    assert(resolve(site, get("/"))? is .Next)
+    std.sys.write_text("$root/index.html", "<!doctype html>")?
+    std.sys.write_text("$root/mobile.html", "mobile-a")?
+    for path in ["/", "/sessions/abc?name=a.js", "/inde%78.html", "/missing.wasm"] {
+        let reply = response(site, get(path))?
+        assert(reply.status == 200 && reply.body == std.bytes.of_str("<!doctype html>"))
+        assert(reply.cache_control == "no-cache" && reply.last_modified.is_none())
+        assert(reply.etag == "W/\"f-At8dQ+pLpZpNTDLoNiolPhJcx0I\"")
+    }
+    let original = response(site, get("/mobile.html"))?
+    for path in ["/mobile%2Ehtml", "/%2Fmobile.html", "//mobile.html", "/.%2Fmobile.html", "/mobile.html/"] {
+        let req = get(path)
+        req.if_none_match = original.etag.clone()
+        let cached = response(site, req)?
+        assert(cached.status == 304 && cached.body.is_empty() && cached.mime.is_empty())
+        req.no_cache = true
+        assert(response(site, req)?.status == 200)
+    }
+    std.sys.write_text("$root/mobile.html", "mobile-b")?
+    let req = get("/mobile.html")
+    req.if_modified_since = .Some(4102444800)
+    assert(response(site, req)?.status == 200)
+    req.if_none_match = original.etag.clone()
+    let updated = response(site, req)?
+    assert(updated.status == 200 && updated.body == std.bytes.of_str("mobile-b"))
+    assert(updated.etag != original.etag)
+}
+
+priv fn files(root: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, ocfiles.Error } {
+    let site = Site.Dist(root.clone())
+    std.sys.Fs.make_dir_all("$root/assets")?
+    std.sys.write_text("$root/assets/SettingsView-DkrERrCE.js", "export {}")?
+    std.sys.write_text("$root/sw.js", "")?
+    std.sys.write_text("$root/assets/sw.js", "")?
+    std.sys.write_text("$root/favicon.png", "png")?
+    let file = get("/assets/SettingsView-DkrERrCE.js")
+    let reply = response(site, file)?
+    assert(reply.cache_control == "public, max-age=31536000, immutable")
+    assert(reply.mime == "text/javascript; charset=utf-8" && reply.length == 9)
+    file.method = "HEAD"
+    let head = response(site, file)?
+    assert(head.body.is_empty() && head.length == 9 && head.etag == reply.etag)
+    file.if_modified_since = reply.last_modified
+    assert(response(site, file)?.status == 304)
+    file.if_none_match = "\"another\""
+    assert(response(site, file)?.status == 200)
+    file.if_none_match = "\"another\", ${reply.etag[2..reply.etag.len()]}"
+    assert(response(site, file)?.status == 304)
+    for path in ["/sw.js", "/assets/sw.js"] {
+        assert(response(site, get(path))?.cache_control == "no-store")
+    }
+    let icon = response(site, get("/favicon.png"))?
+    assert(icon.cache_control == "public, max-age=0" && icon.mime == "image/png")
+    assert(resolve(site, get("/assets"))? is .Redirect)
+    assert(resolve(site, get("/manifest.webmanifest"))? is .Manifest)
+    assert(resolve(site, get("/MANIFEST.WEBMANIFEST"))? is .Manifest)
+    assert(resolve(site, get("/Manifest.webmanifest/?v=2"))? is .Manifest)
+    assert(response(site, get("/manifest%2Ewebmanifest"))?.mime == "text/html; charset=utf-8")
+    std.sys.write_text("$root/manifest.webmanifest", "{}")?
+    assert(response(site, get("/manifest.webmanifest"))?.mime == "application/manifest+json; charset=utf-8")
+}
+
+priv fn boundaries(root: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno, ocfiles.Error } {
+    let site = Site.Dist(root.clone())
+    std.sys.write_text("$root/../private", "outside")?
+    std.os.symlink("../private", "$root/link")?
+    let outside = try resolve(site, get("/link"))
+    assert(outside is .Err(.OutsideRoot))
+    for path in ["/..%2Fprivate", "/..%5Cprivate", "/x/%2e%2e/private", "/%E0%A4%A.html", "/a%00", "/.env", "relative"] {
+        assert(resolve(site, get(path))? is .Rejected)
+    }
+    for path in ["/api", "/api/info", "/%61pi/test", "//api/foo", "/linear", "/missing.css", "/a.js.map", "/x.json", "/icon.woff2"] {
+        assert(resolve(site, get(path))? is .Next)
+        assert(resolve(.Missing, get(path))? is .Next)
+    }
+    assert(resolve(.Missing, get("/sessions"))? is .MissingDist)
+    assert(resolve(.ApiOnly, get("/sessions"))? is .ApiOnly)
+    assert(resolve(.ApiOnly, get("/health"))? is .Next)
+    assert(resolve(.ApiOnly, get("/auth/session"))? is .Next)
+    let req = get("/")
+    req.method = "POST"
+    assert(resolve(site, req)? is .Next)
+    req.method = "GET"
+    req.max_bytes = 1
+    let too_large = try resolve(site, req)
+    assert(too_large is .Err(.TooLarge))
+}
+
+priv fn compressed(root: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, ocfiles.Error } {
+    let site = Site.Dist(root.clone())
+    let text = ""
+    for _ in 0..1024 { text.push("a") }
+    let br: Vec<u8> = [27, 255, 3, 248, 37, 194, 162, 177, 64, 32, 55]
+    let gzip: Vec<u8> = [31, 139, 8, 0, 0, 0, 0, 0, 0, 3, 75, 76, 28, 5, 163, 96, 20, 36, 142, 80, 0, 0, 185, 151, 85, 124, 0, 4, 0, 0]
+    let req = get("/bundle.css")
+    req.accept_encoding = "gzip, br"
+    std.sys.Fs.write("$root/bundle.css.gz", gzip)?
+    assert(resolve(site, req)? is .Next)
+    std.sys.write_text("$root/bundle.css", text)?
+    std.sys.Fs.write("$root/bundle.css.gz", gzip)?
+    assert(response(site, req)?.encoding == "gzip")
+    req.accept_encoding = "gzip;q=0.3, identity;q=1"
+    let identity = response(site, req)?
+    assert(identity.encoding.is_empty() && identity.body == std.bytes.of_str(text))
+    req.accept_encoding = "identity;q=0.3, gzip;q=0.3"
+    assert(response(site, req)?.encoding == "gzip")
+    req.accept_encoding = "gzip"
+    req.method = "HEAD"
+    let head = response(site, req)?
+    assert(head.encoding.is_empty() && head.vary_encoding && head.length == 1024 && head.body.is_empty())
+    req.method = "GET"
+    req.accept_encoding = "gzip, br"
+    std.sys.Fs.write("$root/bundle.css.br", br)?
+    let reply = response(site, req)?
+    assert(reply.encoding == "br" && reply.body == br && reply.vary_encoding)
+    assert(reply.mime == "text/css; charset=utf-8" && reply.length == br.len())
+    for header in ["br;q=0, *;q=1", "gzip;q=1, BR;q=0.1"] {
+        req.accept_encoding = header.clone()
+        assert(response(site, req)?.body == gzip)
+    }
+    req.accept_encoding = "gzip;q=0, br;q=0"
+    assert(response(site, req)?.body == std.bytes.of_str(text))
+    req.accept_encoding = "br"
+    req.desktop = true
+    assert(response(site, req)?.encoding.is_empty())
+    req.desktop = false
+    req.event_stream = true
+    assert(response(site, req)?.encoding.is_empty())
+    req.event_stream = false
+    std.sys.write_text("$root/bundle.css", text[0..1023])?
+    std.sys.Fs.write("$root/bundle.css.br", br)?
+    assert(response(site, req)?.encoding.is_empty())
+}
+
+priv fn exercise() needs { std.sys.Env, std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno, ocfiles.Error } {
+    let temp = std.r#test.TempDir.with_prefix("ocstatic")?
+    defer temp.close_quiet()
+    let root = temp.join("dist")?
+    std.sys.Fs.make_dir_all(root)?
+    documents(root)?
+    files(root)?
+    boundaries(root)?
+    compressed(root)?
+}
+
+test "dist routes revalidate documents, negotiate assets and confine paths" {
+    provide { std.sys.Host, std.os.Libc } {
+        let result: Option<()> = try exercise()
+        assert(result.is_some())
+    }
+}

@@ -1,0 +1,245 @@
+namespace ocwarming
+
+priv fn json(raw: str) -> std.json.Value {
+    std.json.Value.parse(raw) ?? .Null
+}
+
+priv fn put(mut r: Runtime, route: Route, raw: str, now: u64) -> Response {
+    r.put(route, json(raw), now) { _ => .None }
+}
+
+priv fn enable(mut r: Runtime) {
+    assert(put(mut r, .Mode, r#"{"mode":"session"}"#, 0).status == 200)
+}
+
+priv fn choose(mut r: Runtime, now: u64) {
+    assert(put(mut r, .Session("ses_1"), r#"{"directory":" /a b#ы ","warm":true}"#, now).status == 200)
+}
+
+priv fn status(mut r: Runtime, kind: str, now: u64) {
+    r.event(json("{\"type\":\"session.status\",\"properties\":{\"sessionID\":\"ses_1\",\"status\":{\"type\":\"$kind\"}}}"), now)
+}
+
+priv fn take(mut r: Runtime, now: u64, path: str) -> Request fails { NotFound } {
+    let .Some(req) = r.next(now) else { fail NotFound {} }
+    assert(req.path == path)
+    assert(r.current(req))
+    assert(r.dispatch(req, now))
+    assert(r.next(now).is_none())
+    req
+}
+
+priv fn run(dir: str) needs { std.sys.Fs } fails { NotFound, std.sys.IoError } {
+    let r = Runtime.start(dir, 10)
+    enable(mut r)
+    choose(mut r, 20)
+    let probe = take(mut r, 20, "/api/session/active")?
+    assert(r.reply(probe, 503, "{}", .Null, 20))
+    assert(r.next(30019).is_none())
+    let retry = take(mut r, 30020, "/api/session/active")?
+    assert(r.reply(retry, 200, r#"{"data":{}}"#, .Null, 30020))
+    let session = take(mut r, 30020, "/api/session/ses_1")?
+    assert(session.directory_header == "%2Fa%20b%23%D1%8B")
+    assert(r.reply(session, 500, "", .Null, 30020))
+    let path = "/api/session/ses_1/generate?directory=%2Fa+b%23%D1%8B"
+    let ping = take(mut r, 30020, path)?
+    assert(ping.method == "POST" && ping.timeout_ms == 120000 && ping.directory_header == "")
+    assert(r.reply(ping, 500, "", .Null, 30020))
+    assert(r.next(270019).is_none())
+    let second = take(mut r, 270020, path)?
+    status(mut r, "retry", 270021)
+    assert(!r.reply(second, 404, "", .Null, 270022))
+    assert(r.snapshot().sessions.len() == 1)
+    assert(r.next(900000).is_none())
+    r.stop()?
+}
+
+priv fn fixture() needs { std.sys.Fs, std.sys.Env } fails { NotFound, std.sys.IoError } {
+    let tmp = std.r#test.TempDir.with_prefix("ocwarming")?
+    defer tmp.close_quiet()
+    let dir = tmp.join("profile")?
+    run(dir)?
+    restart(dir)?
+}
+
+priv fn restart(dir: str) needs { std.sys.Fs } fails { NotFound, std.sys.IoError } {
+    let r = Runtime.start(dir, 1000000)
+    assert(r.loaded == .Present)
+    assert(r.snapshot().sessions.len() == 1)
+    assert(r.next(1029999).is_none())
+    let probe = take(mut r, 1030000, "/api/session/active")?
+    assert(r.reply(probe, 200, r#"{"ses_1":{}}"#, .Null, 1030000))
+    assert(r.next(2000000).is_none())
+    status(mut r, "idle", 2000000)
+    let look = take(mut r, 2000000, "/api/session/ses_1")?
+    assert(r.reply(look, 200, r#"{"model":{"id":"m","providerID":"claude-agent"}}"#, .Null, 2000000))
+    let plugins = take(mut r, 2000000, "/api/plugin")?
+    assert(r.reply(plugins, 200, "[]", .Null, 2000000))
+    assert(r.next(2000024).is_none())
+    let ready = take(mut r, 2000025, "/api/plugin")?
+    assert(r.reply(ready, 200, "[{}]", .Null, 2000025))
+    let models = take(mut r, 2000025, "/api/model")?
+    r.event(json(r#"{"type":"server.connected"}"#), 2000025)
+    let reconnect = take(mut r, 2000025, "/api/session/active")?
+    assert(r.reply(reconnect, 200, "{}", .Null, 2000025))
+    assert(r.reply(models, 200, r#"[{"id":"m","providerID":"claude-agent"}]"#, .Null, 2000025))
+    assert(r.next(5239999).is_none())
+    let ping = take(mut r, 5240000, "/api/session/ses_1/generate?directory=%2Fa+b%23%D1%8B")?
+    assert(put(mut r, .Duration, r#"{"scope":"session","minutes":120}"#, 5240000).status == 200)
+    assert(r.next(5240000).is_none())
+    assert(r.is_warm("ses_1", 100, 9200099))
+    assert(!r.is_warm("ses_1", 100, 9200100))
+    assert(r.reply(ping, 404, "", .Null, 5240001))
+    assert(r.snapshot().sessions.is_empty())
+    r.stop()?
+    let path = "$dir/session-warming.json"
+    std.sys.write_text(path, "{")?
+    let fresh = Runtime.start(dir, 6000000)
+    assert(fresh.loaded == .Corrupt && !fresh.snapshot().enabled)
+    assert(std.sys.Fs.read("$path.corrupt-6000000")? == std.bytes.of_str("{"))
+}
+
+test "restart, retries, reconnect during model lookup, stale replies, deletion and recovery" {
+    provide { std.sys.Host } {
+        let result: Option<()> = try fixture()
+        assert(result.is_some())
+    }
+}
+
+test "configured TTL wins, pricing distinguishes Claude subscription and key" {
+    let priced_model = json(r#"[{"providerID":"claude-agent","id":"m","cost":[{}]}]"#)
+    assert(interval_ms("claude-agent", "m", priced_model, .Null) == 240000.0)
+    let layers = json(r#"[{"provider":{"claude-agent":{"models":{"m":{"cost":{}}}}}}]"#)
+    assert(interval_ms("claude-agent", "m", priced_model, layers) == 3240000.0)
+    let configured = json(r#"[{"providerID":"claude-agent","id":"m","settings":{"cache":{"ttl":" 1.5m "}}}]"#)
+    assert(interval_ms("claude-agent", "m", configured, layers) == 81000.0)
+    assert(interval_ms("other", "m", configured, layers) == 240000.0)
+}
+
+test "global config preserves unrelated settings and collapses the default duration" {
+    let start = json(r#"{"other":true,"warming":{"interval":"auto","duration":"90 minutes"}}"#)
+    let reset: Global = .Minutes(30)
+    assert(reset.apply(start) == json(r#"{"other":true,"warming":{"interval":"auto"}}"#))
+    assert(reset.apply(json(r#"{"warming":{"duration":"60 minutes"}}"#)) == json(r#"{"warming":true}"#))
+    let off: Global = .Enabled(false)
+    assert(off.apply(start) == json(r#"{"other":true}"#))
+}
+
+priv fn cancel(dir: str) needs { std.sys.Fs } fails { NotFound, std.sys.IoError } {
+    let r = Runtime.start(dir, 10)
+    enable(mut r)
+    choose(mut r, 100)
+    let old = take(mut r, 100, "/api/session/active")?
+    let off = r#"{"directory":"/a","warm":false}"#
+    assert(put(mut r, .Session("ses_1"), off, 101).status == 200)
+    choose(mut r, 102)
+    assert(!r.reply(old, 200, "{}", .Null, 103))
+    let check = take(mut r, 103, "/api/session/active")?
+    assert(r.reply(check, 200, "[]", .Null, 104))
+    assert(r.next(30103).is_none())
+    let pending = take(mut r, 30104, "/api/session/active")?
+    assert(put(mut r, .Mode, r#"{"mode":"all"}"#, 30105).status == 200)
+    assert(!r.current(pending) && r.next(100000).is_none())
+    status(mut r, "idle", 100000)
+    enable(mut r)
+    choose(mut r, 100000)
+    let end = take(mut r, 100000, "/api/session/active")?
+    r.flush()?
+    std.sys.Fs.rename(dir, "$dir.saved")?
+    std.sys.write_text(dir, "blocked")?
+    assert(r.reply(end, 200, "{}", .Null, 100001))
+    let model = take(mut r, 100001, "/api/session/ses_1")?
+    assert((try r.stop()).is_err())
+    assert(!r.current(model) && r.next(100001).is_none())
+    std.sys.Fs.rename(dir, "$dir.obstacle")?
+    std.sys.Fs.rename("$dir.saved", dir)?
+    let prior = Runtime.start(dir, 100002)
+    assert(prior.snapshot().sessions[0].warmUntil.is_none())
+    r.stop()?
+    let updated = Runtime.start(dir, 100003)
+    assert(updated.snapshot().sessions[0].warmUntil == .Some(3700001.0))
+}
+
+priv fn cancellation() needs { std.sys.Fs, std.sys.Env } fails { NotFound, std.sys.IoError } {
+    let tmp = std.r#test.TempDir.with_prefix("ocwarming-cancel")?
+    defer tmp.close_quiet()
+    cancel(tmp.join("profile")?)?
+}
+
+test "cancel and reselect, mode switch and stop invalidate requests; a failed write can be retried" {
+    provide { std.sys.Host } {
+        let result: Option<()> = try cancellation()
+        assert(result.is_some())
+    }
+}
+
+priv fn reconnect_ping(dir: str, scenario: str) needs { std.sys.Fs } fails { NotFound, std.sys.IoError } {
+    std.sys.write_text("$dir/session-warming.json", r#"{"enabled":true,"minutes":60,"sessions":{"ses_x":{"directory":"/a","warmUntil":null}}}"#)?
+    let r = Runtime.start(dir, 1000)
+    let active = "/api/session/active"
+    let initial = take(mut r, 31000, active)?
+    assert(r.reply(initial, 200, "{}", .Null, 31000))
+    let session = take(mut r, 31000, "/api/session/ses_x")?
+    assert(r.reply(session, 503, "", .Null, 31000))
+    let .Some(queued) = r.next(31000) else { fail NotFound {} }
+    assert(queued.method == "POST")
+    let connected = json(r#"{"type":"server.connected"}"#)
+    r.event(connected, 31001)
+    assert(!r.current(queued))
+    let failed = take(mut r, 31001, active)?
+    assert(r.reply(failed, 503, "", .Null, 31001))
+    assert(!r.current(queued))
+    assert(r.next(61000).is_none())
+    assert(!r.dispatch(queued, 61000))
+    let retry = take(mut r, 61001, active)?
+    assert(r.reply(retry, 200, "{}", .Null, 61001))
+    assert(!r.dispatch(queued, 61001))
+    let path = "/api/session/ses_x/generate?directory=%2Fa"
+    let sent = take(mut r, 61001, path)?
+    assert(!r.dispatch(sent, 61001))
+    r.event(connected, 61002)
+    let checking = take(mut r, 61002, active)?
+    assert(r.reply(sent, 200, "", .Null, 61003))
+    assert(!r.reply(sent, 404, "", .Null, 61003))
+    assert(r.reply(checking, 200, "{}", .Null, 61004))
+    assert(r.next(301002).is_none())
+    let .Some(reserved) = r.next(301003) else { fail NotFound {} }
+    if scenario == "tail" {
+        assert(r.dispatch(reserved, 3600000))
+        r.event(connected, 3600001)
+        let late = take(mut r, 3600001, active)?
+        assert(r.reply(reserved, 200, "", .Null, 3600002))
+        assert(r.reply(late, 200, "{}", .Null, 3600003))
+        assert(r.next(3600003).is_none())
+        r.stop()?
+        return
+    }
+    if scenario == "expired" {
+        assert(!r.dispatch(reserved, 3631000))
+        assert(r.next(3631000).is_none())
+        r.stop()?
+        return
+    }
+    r.event(connected, 301004)
+    let busy = take(mut r, 301004, active)?
+    assert(r.reply(busy, 200, r#"{"ses_x":{}}"#, .Null, 301005))
+    assert(!r.dispatch(reserved, 301005))
+    assert(r.next(800000).is_none())
+    assert(r.snapshot().sessions[0].warmUntil.is_none())
+    r.stop()?
+}
+
+priv fn reconnect_fixture() needs { std.sys.Fs, std.sys.Env } fails { NotFound, std.sys.IoError } {
+    let tmp = std.r#test.TempDir.with_prefix("ocwarming-reconnect")?
+    defer tmp.close_quiet()
+    let dir = tmp.join("profile")?
+    std.sys.Fs.make_dir_all(dir)?
+    for scenario in ["busy", "expired", "tail"] { reconnect_ping(dir, scenario)? }
+}
+
+test "reconnect blocks queued generate until idle without replaying a sent ping" {
+    provide { std.sys.Host } {
+        let result: Option<()> = try reconnect_fixture()
+        assert(result.is_some())
+    }
+}

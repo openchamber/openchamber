@@ -1,0 +1,126 @@
+namespace core
+
+priv fn task_last_lines(c: Call, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = c.get(c.arg(0), key)?
+    if !core.napi.js_truthy(c.env, text)? { return c.string("")? }
+    let newline = c.string("\n")?
+    let lines = c.method(c.method(text, "trim", [])?, "split", [newline])?
+    let last = c.method(c.method(lines, "slice", [c.number(-5.0)?])?, "join", [newline])?
+    if other_length(c, last)? <= 500 { return last }
+    c.method(c.method(last, "slice", [c.number(0.0)?, c.number(499.0)?])?, "concat", [c.string("…")?])?
+}
+
+pub fn task_classify(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let code = c.get(input, "exitCode")?
+    let result = c.object()?
+    let reason = c.string("The check found nothing to do")?
+    let detail = c.string("")?
+    let kind = "skip"
+    if core.napi.js_same(c.env, code, c.number(0.0)?)? {
+        let output = c.get(input, "stdout")?
+        if core.napi.js_truthy(c.env, output)? { output = c.method(output, "trim", [])? }
+        if core.napi.js_truthy(c.env, output)? {
+            let context = output
+            if core.napi.js_is_true(c.env, c.get(input, "outputTruncated")?)? || other_length(c, output)? > 8000 {
+                let part = c.method(output, "slice", [c.number(0.0)?, c.number(8000.0)?])?
+                context = c.method(part, "concat", [c.string("\n[output cut off]")?])?
+            }
+            c.set(result, "kind", c.string("run")?)?
+            c.set(result, "context", context)?
+            c.set(result, "output", output)?
+            return result
+        }
+    } else {
+        detail = task_last_lines(c, "stderr")?
+        if !core.napi.js_same(c.env, code, c.number(1.0)?)? {
+            kind = "error"
+            if !core.napi.js_truthy(c.env, detail)? {
+                let error = c.get(input, "error")?
+                if core.napi.js_type(c.env, error)? == .Text { detail = c.method(error, "trim", [])? }
+            }
+            reason = if core.napi.js_type(c.env, code)? == .Undefined { c.string("The check did not finish")? }
+                else { c.method(c.string("The check failed with exit code ")?, "concat", [code])? }
+        }
+        if !core.napi.js_truthy(c.env, detail)? { detail = task_last_lines(c, "stdout")? }
+    }
+    if core.napi.js_truthy(c.env, detail)? { reason = c.method(reason, "concat", [c.string(": ")?, detail])? }
+    c.set(result, "kind", c.string(kind)?)?
+    c.set(result, "reason", reason)?
+    result
+}
+
+pub fn task_prompt(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.method(c.arg(0), "trim", [])?, "startsWith", [c.string("/")?])?
+}
+
+pub fn task_check_context(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = c.arg(0)
+    let context = c.arg(1)
+    if !core.napi.js_truthy(c.env, context)? { return text }
+    let pattern = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string("`+")?, c.string("g")?])?
+    let runs = c.method(context, "match", [pattern])?
+    let size: u64 = 3
+    if core.napi.js_truthy(c.env, runs)? {
+        for i in 0..other_length(c, runs)? {
+            let length = other_length(c, core.napi.js_at(c.env, runs, i.to_u32())?)?
+            if length >= size { size = length + 1 }
+        }
+    }
+    let fence = c.method(c.string("`")?, "repeat", [c.number(size.to_f64())?])?
+    let lines = c.string("\n")?
+    let intro = c.string("Output of this task's check command:\n\n")?
+    let block = c.method(intro, "concat", [fence, lines, context, lines, fence])?
+    if !core.napi.js_truthy(c.env, c.method(text, "trim", [])?)? { return block }
+    c.method(text, "concat", [lines, lines, block])?
+}
+
+priv fn task_note(c: Call, reason: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = if core.napi.js_truthy(c.env, reason)? { reason } else { c.string("The prompt was not sent")? }
+    let pattern = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string("[.\\s]+$")?])?
+    c.method(text, "replace", [pattern, c.string("")?])?
+}
+
+pub fn task_retry_note(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(task_note(c, c.arg(0))?, "concat", [c.string(". Trying again.")?])?
+}
+
+pub fn task_waits(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let task = c.arg(0)
+    c.boolean(core.napi.js_truthy(c.env, c.get(task, "enabled")?)? &&
+        core.napi.js_is(c.env, c.get(c.get(task, "schedule")?, "kind")?, "once")? &&
+        core.napi.js_same(c.env, c.call(c.arg(2), c.undefined(), [task])?, c.arg(1))?)
+}
+
+pub fn task_retry_eligible(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_is_true(c.env, task_waits(c)?)? { return c.boolean(false) }
+    if !core.napi.js_truthy(c.env, c.arg(3))? { return c.boolean(true) }
+    let state = c.get(c.arg(0), "state")?
+    let retry = c.get(state, "sendRetry")?
+    let next = c.get(state, "nextRunAt")?
+    c.boolean(core.napi.js_same(c.env, pref_get(c, retry, "due")?, c.arg(1))? &&
+        core.napi.js_same(c.env, c.get(retry, "attempts")?, c.arg(4))? &&
+        core.napi.js_same(c.env, c.get(state, "lastScheduledFor")?, c.arg(1))? &&
+        (!core.napi.js_truthy(c.env, next)? || small_number(c, next)? <= small_number(c, c.method(core.napi.js_global(c.env, "Date")?, "now", [])?)?))
+}
+
+pub fn task_retry_patch(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let patch = c.object()?
+    let reason = c.arg(0)
+    if core.napi.js_is_true(c.env, c.arg(1))? {
+        c.set(patch, "sendRetry", c.undefined())?
+        c.set(patch, "nextRunAt", c.undefined())?
+        c.set(patch, "lastStatus", c.string("failed")?)?
+        c.set(patch, "lastError", if core.napi.js_truthy(c.env, reason)? { reason } else { c.undefined() })?
+    } else {
+        let retry = c.object()?
+        c.set(retry, "due", c.arg(2))?
+        c.set(retry, "attempts", c.arg(3))?
+        c.set(patch, "sendRetry", retry)?
+        c.set(patch, "nextRunAt", c.arg(4))?
+        c.set(patch, "lastStatus", c.string("queued")?)?
+        c.set(patch, "lastError", task_retry_note(c)?)?
+        c.set(patch, "lastScheduledFor", c.undefined())?
+    }
+    patch
+}

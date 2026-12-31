@@ -1,0 +1,3 @@
+account.contactPin account_contact_pin call
+account.contactAction account_contact_action call
+account.pageRefusal account_page_refusal call

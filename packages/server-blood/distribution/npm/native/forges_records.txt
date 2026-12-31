@@ -1,0 +1,2 @@
+forges.bindingUpdate fg_binding_update call
+forges.bindingSwap fg_binding_swap call

@@ -1,0 +1,100 @@
+namespace octracked
+
+priv layer Fixture(expected: u64, status: str, queue: bool): Reader {
+    fn read(b: Batch) -> Response {
+        assert b.pulls.len() == expected
+        assert b.pulls[0].queue_removal == queue
+        if status == "failure" { return .Unavailable(.None) }
+        if status == "missing" { return .Ok(Summaries {}) }
+        let rows = Summaries {}
+        for ref in b.pulls {
+            let raw = "{\"owner\":\"acme\",\"repo\":\"A\",\"number\":${ref.number},\"state\":\"$status\",\"title\":\"Local\"}"
+            rows.pulls.push(std.json.Value.parse(raw) ?? .Null)
+        }
+        .Ok(move rows)
+    }
+}
+
+priv const INTEREST: str = "/api/tracked-items/interest"
+priv const REFRESH: str = "/api/tracked-items/refresh"
+priv const PRESENCE: str = "/api/tracked-items/presence"
+
+test "interest deduplicates visible clients and hidden clients receive only changes" {
+    let s = Service {}
+    let raw = r#"{"connectionId":"first","items":[{"kind":"pull","provider":"github","owner":"ACME","repo":"a","number":42},{"kind":"pull","provider":"github","instance":"GITHUB.com","owner":"Acme","repo":"a","number":42}]}"#
+    let a = std.json.Value.parse(raw)?
+    let b = std.json.Value.parse(raw.replace("first","second"))?
+    assert s.post(INTEREST,a,false,1).status == 409
+    assert s.post(INTEREST,a,true,1).json == r#"{"states":[]}"#
+    assert s.post(INTEREST,b,true,1).status == 200
+    assert s.entries.len() == 1
+    let hide = std.json.Value.parse(r#"{"connectionId":"second","visible":false}"#)?
+    assert s.post(PRESENCE,hide,true,1).status == 200
+    provide { Fixture(1,"open",false) } {
+        assert s.tick(2).len() == 2
+        assert s.post(REFRESH,b,true,3).status == 200
+        assert s.tick(3).is_empty()
+    }
+    let saved = s.snapshot(2002) ?? ""
+    let restored = Service {}
+    restored.restore(saved,2003)
+    assert restored.post(INTEREST,b,true,2003).json.contains("github|github.com|pull|acme/a#42")
+    let expired = Service {}
+    expired.restore(saved,43200003)
+    assert expired.entries.is_empty()
+    s.disconnect("first")
+    provide { Fixture(0,"failure",false) } { assert s.tick(70000).is_empty() }
+    let show = std.json.Value.parse(r#"{"connectionId":"second","visible":true}"#)?
+    assert s.post(PRESENCE,show,true,70001).status == 200
+    provide { Fixture(1,"failure",false) } { assert s.tick(70001).is_empty() }
+    assert s.post(INTEREST,b,true,70002).json.contains("open")
+    provide { Fixture(1,"missing",false) } {
+        assert s.tick(100000).is_empty()
+        let changes = s.tick(100001)
+        assert changes.len() == 1 && changes[0].data.contains("\"state\":null")
+    }
+}
+
+test "a PR receipt keeps its account through restart, merge and delivery retry" {
+    let journal = ocwait.Journal.new("repo")
+    let scope = ocdispatch.Scope { caller: .Plugin, session: "ses_a", directory: "/repo", project: "repo", allowed: true, now: 10 }
+    let input = std.json.Value.parse(r#"{"source":"pr","args":{"url":"https://github.com/acme/a/pull/42"}}"#)?
+    let ctx = ocwait.Context { token: "watch", pull_owner: "account_a" }
+    let reply = ocdispatch.Reply { status: 200, json: r#"{"number":42,"state":"open"}"# }
+    provide { ocwait.ClosedAutomation, Receipt(scope.session,ctx.token,"https://github.com/acme/a/pull/42",reply) } {
+        assert journal.start(scope,input,ctx).status == 200
+    }
+    let .Some(restored) = ocwait.Journal.decode("repo",journal.encode()) else { assert false; return }
+    assert restored.pending()[0].pull_owner == "account_a"
+    scope.now = 20
+    let merged = std.json.Value.parse(r#"{"number":42,"state":"merged"}"#)?
+    assert restored.observe(scope,"watch",ocwait.Observation { requested: 20, status: 200, data: merged })
+    let .Some(post) = restored.tick(scope,"watch","msg_merge") else { assert false; return }
+    let .Some(retry) = ocwait.Journal.decode("repo",restored.encode()) else { assert false; return }
+    assert retry.pending()[0].pull_owner == "account_a"
+    let .Some(again) = retry.tick(scope,"watch","") else { assert false; return }
+    assert again.message == post.message && again.json == post.json && again.json.contains("it was merged")
+    assert retry.ack(scope,again,200) && retry.pending().is_empty()
+    assert !retry.ack(scope,again,200)
+}
+
+test "WAIT shares a card read, requests queue removals, and wakes after the UI leaves" {
+    let s = Service {}
+    let journal = ocwait.Journal.new("repo")
+    let scope = ocdispatch.Scope { caller: .Plugin, session: "ses_a", directory: "/repo", project: "repo", allowed: true, now: 10 }
+    let input = std.json.Value.parse(r#"{"source":"pr","args":{"url":"https://github.com/acme/a/pull/42"}}"#)?
+    let a = std.json.Value.parse(r#"{"connectionId":"a","items":[{"kind":"pull","provider":"github","owner":"ACME","repo":"a","number":42}]}"#)?
+    assert s.post(INTEREST,a,true,9).status == 200
+    let events: Vec<Event> = []
+    provide { Fixture(1,"open",true) } {
+        assert s.start(mut journal,scope,input,ocwait.Context { token: "first" },mut events).status == 200
+    }
+    assert events.len() == 1 && s.entries.len() == 1
+    s.disconnect("a")
+    scope.now = 60011
+    provide { Fixture(1,"closed",true) } { assert s.tick(scope.now).is_empty() }
+    assert !s.observe(mut journal,scope,"other",scope.now)
+    assert !s.observe(mut journal,scope,"first",scope.now + 1)
+    assert s.observe(mut journal,scope,"first",scope.now)
+    assert journal.tick(scope,"first","msg_wake").is_some()
+}

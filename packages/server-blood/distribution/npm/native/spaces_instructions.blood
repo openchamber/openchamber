@@ -1,0 +1,35 @@
+namespace core
+
+pub fn guest_instruction_update(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let store = c.arg(0)
+    let id = c.text(c.arg(1))?
+    let current = c.get(store, id)?
+    if core.napi.js_type(c.env, c.arg(2))? == .Null {
+        if !core.napi.js_truthy(c.env, current)? { return c.boolean(false) }
+        service_remove(c, store, c.arg(1))?
+        return c.boolean(true)
+    }
+    let entries = c.call(c.arg(4), c.undefined(), [current])?
+    let key = c.text(c.arg(2))?
+    let text = c.method(c.arg(3), "trim", [])?
+    let old = c.get(entries, key)?
+    let kind = core.napi.js_type(c.env, old)?
+    if kind == .Undefined || kind == .Null { old = c.string("")? }
+    if core.napi.js_same(c.env, old, text)? { return c.boolean(false) }
+    if core.napi.js_truthy(c.env, text)? { c.set(entries, key, text)? }
+    else { service_remove(c, entries, c.arg(2))? }
+    if core.napi.js_len(c.env, store_keys(c, entries)?)? == 0 { service_remove(c, store, c.arg(1))? }
+    else { c.set(store, id, entries)? }
+    c.boolean(true)
+}
+
+pub fn guest_instruction_lines(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let lines: Vec<u64> = []
+    let ordered = c.arg(1)
+    for i in 0..core.napi.js_len(c.env, ordered)?.to_u64() {
+        let key = core.napi.js_at(c.env, ordered, i.to_u32())?
+        let value = c.get(c.arg(0), c.text(key)?)?
+        if core.napi.js_type(c.env, value)? == .Text && core.napi.js_truthy(c.env, value)? { lines.push(value) }
+    }
+    c.method(core.napi.js_list(c.env, lines)?, "join", [c.string("\n\n")?])?
+}

@@ -1,0 +1,252 @@
+namespace core
+
+// The same test z.record applies, so class instances are not taken for input fields.
+priv fn ctl_plain(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !ctl_record(c, value)? { return false }
+    let maker = c.get(value, "constructor")?
+    if !(core.napi.js_type(c.env, maker)? is .Function) { return true }
+    let proto = c.get(maker, "prototype")?
+    core.napi.js_type(c.env, proto)? is .Object && core.napi.js_own(c.env, proto, "isPrototypeOf")?
+}
+
+priv fn ctl_assigned(c: Call, spec: u64, place: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let outcome = c.cfield(spec, "outcome")?
+    let authority = c.cfield(spec, "authority")?
+    if !c.ct(outcome)? || !c.ct(authority)? || c.cgiven(c.get(spec, "prompt")?)? || c.cgiven(c.get(spec, "brief")?)? {
+        return c.cerr(c.arg(0), 400.0, "$place: give outcome (what must be true and why) and authority (what the worker decides independently) in place of brief.")?
+    }
+    c.cdelete(spec, "outcome")?
+    c.set(spec, "brief", outcome)?
+    c.set(spec, "authority", authority)?
+    spec
+}
+
+priv fn ctl_squad_task(c: Call, value: u64, place: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let spec = c.ccopy(value)?
+    let outcome = c.get(spec, "outcome")?
+    if c.cis(c.arg(1), "squad.configure")? && !c.cgiven(c.get(spec, "brief")?)? {
+        if c.cgiven(outcome)? {
+            c.set(spec, "brief", outcome)?
+            c.cdelete(spec, "outcome")?
+        }
+        return spec
+    }
+    if !c.ct(c.arg(3))? && !c.cgiven(outcome)? && !c.cgiven(c.get(spec, "authority")?)? { return spec }
+    ctl_assigned(c, spec, place)?
+}
+
+priv fn ctl_session_handoff(c: Call, input: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let given = c.cgiven(c.get(input, "outcome")?)? || c.cgiven(c.get(input, "authority")?)?
+    let own = c.get(input, "ownWork")?
+    if given && core.napi.js_same(c.env, own, c.boolean(false))? {
+        return c.cerr(c.arg(0), 400.0, "outcome and authority conflict with ownWork:false")?
+    }
+    if !given && (!c.ct(c.arg(3))? || !core.napi.js_is_true(c.env, own)?) { return input }
+    let outcome = c.cfield(input, "outcome")?
+    let authority = c.cfield(input, "authority")?
+    let context = c.get(input, "prompt")?
+    if !c.ct(outcome)? || !c.ct(authority)? || c.cgiven(c.get(input, "brief")?)? || (c.cgiven(context)? && !ctl_is_text(c, context)?) {
+        return c.cerr(c.arg(0), 400.0, "session.create: give outcome and authority. An optional prompt adds context.")?
+    }
+    let prompt = "Outcome: ${c.text(outcome)?}\n\nYou decide: ${c.text(authority)?}"
+    let extra = ctl_trim(c, context)?
+    if c.ct(extra)? { prompt = "$prompt\n\nContext: ${c.text(extra)?}" }
+    let out = c.ccopy(input)?
+    if ctl_nil(c, own)? { c.set(out, "ownWork", c.boolean(true))? }
+    c.set(out, "authority", authority)?
+    c.set(out, "prompt", c.string(prompt)?)?
+    out
+}
+
+pub fn ctl_handoff(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let action = c.arg(1)
+    let input = c.arg(2)
+    if c.cis(action, "session.create")? { return ctl_session_handoff(c, input)? }
+    let takes = false
+    for name in ["squad.create", "squad.enqueue", "squad.configure", "squad.answer"] {
+        if c.cis(action, name)? { takes = true }
+    }
+    if !takes || !ctl_plain(c, c.get(input, "squad")?)? { return input }
+    let squad = c.ccopy(c.get(input, "squad")?)?
+    let tasks = c.get(squad, "tasks")?
+    if core.napi.js_is_array(c.env, tasks)? {
+        let mapped: Vec<u64> = []
+        let index: u64 = 0
+        for value in c.citems(tasks)? {
+            mapped.push(if ctl_plain(c, value)? { ctl_squad_task(c, value, "squad.tasks[$index]")? } else { value })
+            index += 1
+        }
+        c.set(squad, "tasks", core.napi.js_list(c.env, mapped)?)?
+    }
+    let helper = c.get(squad, "helper")?
+    if ctl_plain(c, helper)? { c.set(squad, "helper", ctl_squad_task(c, helper, "squad.helper")?)? }
+    let out = c.ccopy(input)?
+    c.set(out, "squad", squad)?
+    out
+}
+
+pub fn ctl_squad_gate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let action = c.arg(1)
+    let session = c.arg(2)
+    if !c.ct(c.arg(3))? { return session }
+    for name in ["openchamber_web", "openchamber_memory", "openchamber_knowledge", "openchamber_image", "openchamber_usage", "openchamber_terminal", "openchamber_actions"] {
+        let actions = c.get(c.arg(4), name)?
+        if ctl_nil(c, actions)? || !c.ct(c.method(actions, "includes", [action])?)? { continue }
+        let rules = c.get(session, "permissions")?
+        if ctl_nil(c, rules)? { rules = core.napi.js_list(c.env, [])? }
+        if !c.cis(action, "knowledge.show")? && !c.ct(c.call(c.arg(5), c.undefined(), [rules, c.string(name)?])?)? { return c.undefined() }
+        break
+    }
+    c.cerr(c.arg(0), 403.0, "Squad workers cannot use this action. Send questions to the owner with openchamber_report.")?
+}
+
+pub fn ctl_squad_report(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let options = c.arg(2)
+    let link = c.arg(4)
+    let fence = c.get(options, "contextPoolFence")?
+    if c.ct(c.get(c.arg(3), "parentID")?)? || !c.ct(link)? || !c.ct(fence)? || !core.napi.js_same(c.env, c.get(link, "poolFence")?, fence)? {
+        return c.cerr(c.arg(0), 403.0, "This squad claim is no longer current")?
+    }
+    let squad = c.ccopy(c.arg(1))?
+    c.cdelete(squad, "action")?
+    let message = c.get(options, "contextMessageId")?
+    let call = c.get(options, "contextCallId")?
+    let id = if c.ct(message)? && c.ct(call)? {
+        c.method(c.cg("JSON")?, "stringify", [core.napi.js_list(c.env, [message, call])?])?
+    } else { c.undefined() }
+    c.co(["squadId", "poolFence", "poolReportId", "squad"], [c.get(link, "poolId")?, fence, id, squad])?
+}
+
+pub fn ctl_return_check(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = c.arg(0)
+    let input = c.arg(2)
+    let parent = c.arg(4)
+    if c.cflag(input, "wait")? { return c.cerr(error, 400.0, "returnResult cannot be combined with wait")? }
+    if !c.ct(c.arg(3))? { return c.cerr(error, 503.0, "Returning a session result is not available on this server")? }
+    if !c.ct(parent)? { return c.cerr(error, 400.0, "returnResult needs a calling session to deliver the result to")? }
+    if !c.ct(c.cfield(input, "prompt")?)? { return c.cerr(error, 400.0, "returnResult requires prompt")? }
+    if c.cis(c.arg(1), "session.send")? && core.napi.js_same(c.env, c.cfield(input, "sessionId")?, parent)? {
+        return c.cerr(error, 400.0, "returnResult cannot deliver a session's result to itself")?
+    }
+    c.co(["dispatchResults", "parentSessionID"], [c.arg(3), parent])?
+}
+
+pub fn ctl_return_handoff(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let placement = c.arg(0)
+    let handoff = c.arg(2)
+    if !c.ct(handoff)? || !ctl_record(c, placement)? { return c.undefined() }
+    if !c.cis(c.get(placement, "kind")?, "operator-child")? || !core.napi.js_same(c.env, c.get(placement, "parentID")?, c.arg(1))? { return c.undefined() }
+    let out = c.ccopy(handoff)?
+    if ctl_nil(c, c.get(out, "authority")?)? { c.set(out, "authority", c.cfield(placement, "authority")?)? }
+    out
+}
+
+pub fn ctl_return_entry(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.arg(0)
+    let placement = c.arg(3)
+    let out = c.co(["parentSessionId", "sessionId", "dispatchedAt"], [c.arg(1), c.get(result, "sessionId")?, c.arg(2)])?
+    ctl_put(c, out, "afterIdleId", c.get(result, "baselineIdleRecordId")?)?
+    ctl_truth(c, out, "handoff", c.arg(5))?
+    ctl_truth(c, out, "prompt", c.arg(6))?
+    if c.ct(c.arg(4))? || (ctl_record(c, placement)? && c.cflag(placement, "chosenByAuto")?) { c.set(out, "chosenByAuto", c.boolean(true))? }
+    out
+}
+
+pub fn ctl_return_status(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let step = c.text(c.arg(0))?
+    if step == "pending" {
+        let note = "The session runs in the background. Its answer will be delivered to you automatically as a message when its turn ends, and you will continue from there; a session you run with ownWork keeps sending each later answer the same way until it is archived, or until it sits idle after answering while 200 sessions report back and gives its place to a newer one; then read its later answers with session.messages. Do not poll, sleep, or call session.messages to wait for it; carry on with other work or end your turn."
+        return c.co(["status", "note"], [c.arg(0), c.string(note)?])?
+    }
+    let reason = if step == "unsent" { "The prompt was not dispatched, so there is no result to return." }
+        else { "The prompt was dispatched. Result delivery could not be registered: ${c.text(c.arg(1))?}. Do not resend the prompt." }
+    c.co(["status", "reason"], [c.string("not-scheduled")?, c.string(reason)?])?
+}
+
+pub fn ctl_remote_step(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let action = c.text(c.arg(1))?
+    let input = c.arg(2)
+    let owner = c.cgiven(c.get(input, "remoteOwner")?)?
+    let slot = c.cgiven(c.get(input, "requireSlot")?)?
+    if !c.ct(c.arg(3))? {
+        if owner || slot { return c.cerr(c.arg(0), 403.0, "remoteOwner and requireSlot come only from another OpenChamber that added this one as a machine")? }
+        return c.string("local")?
+    }
+    if action == "session.stop" || (action == "session.status" && owner) { return c.string("manage")? }
+    if action == "session.create" { return c.string("create")? }
+    if owner || slot {
+        if action == "session.send" && owner && !slot { return c.string("send")? }
+        return c.cerr(c.arg(0), 400.0, "requireSlot applies to session.create; remoteOwner applies to session.create and session.send")?
+    }
+    c.string(if action == "session.archive" { "archive" } else { "local" })?
+}
+
+pub fn ctl_remote_owns(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let owner = c.arg(0)
+    if !c.cis(c.copt(owner, "kind")?, "remote")? || !core.napi.js_same(c.env, c.get(owner, "hub")?, c.get(c.arg(1), "hub")?)? { return c.boolean(false) }
+    c.boolean(c.args.len() < 3 || core.napi.js_same(c.env, c.get(owner, "sessionId")?, c.copt(c.arg(2), "sessionId")?)?)
+}
+
+pub fn ctl_remote_placement(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let request = c.arg(0)
+    if !c.ct(request)? || core.napi.js_same(c.env, c.get(request, "ownWork")?, c.boolean(false))? { return c.undefined() }
+    let out = c.ccopy(c.arg(1))?
+    c.set(out, "sessionId", c.get(request, "sessionId")?)?
+    ctl_truth(c, out, "chosenByAuto", c.get(request, "chosenByAuto")?)?
+    out
+}
+
+pub fn ctl_remote_entry(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let owner = c.arg(0)
+    let out = c.co(["parentSessionId", "sessionId", "dispatchedAt", "remoteOwner", "follow"], [
+        c.get(owner, "sessionId")?, c.arg(1), c.arg(2), c.arg(3), c.arg(4),
+    ])?
+    ctl_truth(c, out, "chosenByAuto", c.get(owner, "chosenByAuto")?)?
+    ctl_put(c, out, "afterIdleId", c.arg(5))?
+    ctl_truth(c, out, "prompt", c.arg(6))?
+    out
+}
+
+pub fn ctl_route_schedule(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(1)
+    let options = c.arg(2)
+    let target = c.get(input, "target")?
+    let here = !c.ct(target)? || (ctl_record(c, target)? && c.cis(c.get(target, "kind")?, "local")?)
+    c.boolean(c.cis(c.arg(0), "schedule.create")? && here
+        && c.ct(c.get(options, "contextSessionId")?)? && !c.ct(c.get(options, "hubCaller")?)?
+        && c.ct(c.cfield(input, "check")?)? && !c.cgiven(c.get(input, "targetSessionId")?)?
+        && !c.ct(c.get(input, "runInWorktree")?)? && !c.ct(c.get(input, "permissionAutoAccept")?)?)
+}
+
+pub fn ctl_route_prompt(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let options = c.arg(1)
+    let wanted = c.get(input, "returnResult")?
+    c.boolean(!c.ct(c.get(options, "hubCaller")?)? && c.ct(c.get(options, "contextSessionId")?)? && !c.cflag(input, "wait")?
+        && c.ct(c.cfield(input, "prompt")?)? && (!c.cgiven(wanted)? || core.napi.js_same(c.env, wanted, c.boolean(false))?))
+}
+
+// Owned work always reports back. A lead that asked for silence keeps the report and loses only the wake.
+pub fn ctl_route_return(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let lead = c.ct(c.arg(2))?
+    let quiet = !c.cgiven(c.get(input, "wakeOnDone")?)?
+    let owned = c.ct(c.arg(1))?
+    if !owned && (!lead || !quiet || c.cflag(input, "answerNow")? || !c.ct(c.arg(4))?) { return input }
+    let out = c.ccopy(input)?
+    c.set(out, "returnResult", c.boolean(owned))?
+    if owned && lead && quiet && c.ct(c.arg(3))? && core.napi.js_same(c.env, c.get(input, "returnResult")?, c.boolean(false))? {
+        c.set(out, "wakeOnDone", c.boolean(false))?
+    }
+    out
+}
+
+pub fn ctl_route_rules(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(1)
+    c.boolean(c.cis(c.arg(0), "session.send")?
+        || (c.cis(c.arg(0), "session.create")? && c.cflag(input, "ownWork")? && c.ct(c.get(input, "target")?)?))
+}
+
+pub fn ctl_not_remote(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.call(c.cg("Symbol")?, c.undefined(), [c.string("not-remote")?])?
+}

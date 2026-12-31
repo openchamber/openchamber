@@ -1,0 +1,117 @@
+namespace core
+
+priv fn browser_entries(c: Call, map: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(core.napi.js_global(c.env, "Array")?, "from", [map])?
+}
+
+pub fn account_browser_update(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let token = c.arg(1)
+    if !core.napi.js_truthy(c.env, token)? { return c.undefined() }
+    let clients = c.method(c.arg(0), "get", [token])?
+    if pair_empty(c, clients)? {
+        clients = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+        let _ = c.method(c.arg(0), "set", [token, clients])?
+    }
+    let key = if pair_empty(c, c.arg(4))? { c.string("")? } else { c.arg(4) }
+    let platform = c.arg(3)
+    if !core.napi.js_truthy(c.env, platform)? { platform = sync_default(c, c.method(clients, "get", [key])?, "platform", c.undefined())? }
+    let row = c.object()?
+    c.set(row, "platform", platform)?
+    c.set(row, "visible", c.boolean(core.napi.js_truthy(c.env, c.arg(2))?))?
+    c.set(row, "desktopActive", c.boolean(core.napi.js_is_true(c.env, c.arg(5))?))?
+    c.set(row, "updatedAt", c.number(tunnel_now(c)?)?)?
+    let _ = c.method(clients, "delete", [key])?
+    let _ = c.method(clients, "set", [key, row])?
+    if transfer_number(c, clients, "size")? > 32.0 {
+        let first = c.method(c.method(clients, "keys", [])?, "next", [])?
+        let _ = c.method(clients, "delete", [c.get(first, "value")?])?
+    }
+    c.undefined()
+}
+
+pub fn account_browser_visible(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let now = tunnel_now(c)?
+    let entries = browser_entries(c, c.arg(0))?
+    let interactive = core.napi.js_is_true(c.env, c.arg(2))?
+    let found = false
+    for i in 0..core.napi.js_len(c.env, entries)?.to_u64() {
+        let pair = core.napi.js_at(c.env, entries, i.to_u32())?
+        let token = core.napi.js_at(c.env, pair, 0)?
+        let clients = core.napi.js_at(c.env, pair, 1)?
+        let rows = browser_entries(c, clients)?
+        for j in 0..core.napi.js_len(c.env, rows)?.to_u64() {
+            let entry = core.napi.js_at(c.env, rows, j.to_u32())?
+            let row = core.napi.js_at(c.env, entry, 1)?
+            if now - transfer_number(c, row, "updatedAt")? > 30000.0 {
+                let _ = c.method(clients, "delete", [core.napi.js_at(c.env, entry, 0)?])?
+                continue
+            }
+            if !pair_empty(c, c.arg(1))? && !core.napi.js_same(c.env, token, c.arg(1))? { continue }
+            let platform = c.get(row, "platform")?
+            let mobile = core.napi.js_is(c.env, platform, "ios")? || core.napi.js_is(c.env, platform, "android")?
+            if (!interactive || !mobile) && core.napi.js_is_true(c.env, c.get(row, "visible")?)? { found = true }
+            if interactive && core.napi.js_truthy(c.env, c.arg(3))? && core.napi.js_is(c.env, platform, "desktop")? &&
+                core.napi.js_is_true(c.env, c.get(row, "desktopActive")?)? { found = true }
+        }
+        if transfer_number(c, clients, "size")? == 0.0 { let _ = c.method(c.arg(0), "delete", [token])? }
+    }
+    c.boolean(found)
+}
+
+pub fn account_device_filter(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let field = c.text(c.arg(1))?
+    let remove = c.arg(2)
+    let next = c.arg(3)
+    let result = core.napi.js_list(c.env, [])?
+    let previous = c.undefined()
+    for i in 0..core.napi.js_len(c.env, rows)?.to_u64() {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        let key = sync_default(c, row, field, c.undefined())?
+        if !core.napi.js_is_true(c.env, c.arg(4))? && !(core.napi.js_type(c.env, key)? is .Text) { continue }
+        if core.napi.js_is_true(c.env, c.method(remove, "has", [key])?)? {
+            if pair_empty(c, previous)? { previous = row }
+            continue
+        }
+        let _ = c.method(result, "push", [row])?
+    }
+    if pair_empty(c, next)? { return result }
+    if field == "endpoint" && !core.napi.js_truthy(c.env, c.get(next, "platform")?)? {
+        let old = sync_default(c, previous, "platform", c.undefined())?
+        if core.napi.js_type(c.env, old)? is .Text { c.set(next, "platform", old)? }
+    }
+    let _ = c.method(result, "unshift", [next])?
+    c.method(result, "slice", [c.number(0.0)?, c.number(10.0)?])?
+}
+
+pub fn account_device_select(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let sessions = c.arg(0)
+    let field = c.text(c.arg(1))?
+    let seen = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    let result = core.napi.js_list(c.env, [])?
+    for pass in 0..2 {
+        if pass == 0 && pair_empty(c, c.arg(3))? { continue }
+        for i in 0..core.napi.js_len(c.env, sessions)?.to_u64() {
+            let entry = core.napi.js_at(c.env, sessions, i.to_u32())?
+            let key = core.napi.js_at(c.env, entry, 0)?
+            let devices = core.napi.js_at(c.env, entry, 1)?
+            if pass == 1 && core.napi.js_is_true(c.env, c.method(c.arg(2), "has", [key])?)? { continue }
+            for j in 0..core.napi.js_len(c.env, devices)?.to_u64() {
+                let device = core.napi.js_at(c.env, devices, j.to_u32())?
+                let id = c.get(device, field)?
+                if core.napi.js_is_true(c.env, c.method(seen, "has", [id])?)? { continue }
+                if pass == 0 {
+                    let account = c.method(c.arg(4), "get", [key])?
+                    let delivered = core.napi.js_truthy(c.env, account)? && core.napi.js_is_true(c.env, c.method(c.arg(3), "has", [account])?)?
+                    let ids = c.get(device, "accountDeviceIds")?
+                    for k in 0..core.napi.js_len(c.env, ids)?.to_u64() {
+                        if core.napi.js_is_true(c.env, c.method(c.arg(3), "has", [core.napi.js_at(c.env, ids, k.to_u32())?])?)? { delivered = true }
+                    }
+                    if !delivered { continue }
+                } else { let _ = c.method(result, "push", [device])? }
+                let _ = c.method(seen, "add", [id])?
+            }
+        }
+    }
+    result
+}

@@ -1,0 +1,6 @@
+namespace ocgitlog
+
+test "NTFS spellings of the Git directory are recognized" {
+    for path in [".git", ".GIT/config", "sub/.Git/x", "GIT~1/config"] { assert windows_git_dir(path) }
+    for path in ["git", ".gitignore", "a/.github/x", "git~10"] { assert !windows_git_dir(path) }
+}

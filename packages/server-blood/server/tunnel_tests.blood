@@ -1,0 +1,38 @@
+namespace server
+
+priv fn exchange_fixture(mut owner: TunnelOwner, token: str, now: u64) -> http.Response {
+    remote_redeem(mut owner,token,now,300000,std.bytes.of_str("01234567890123456789012345678901"))
+}
+
+test "remote link exchange is single use and restores only its own live cookie" {
+        let token = "1234567890123456789012345678901234567890123"
+        let owner = TunnelOwner { bootstrap: remote_digest(token), deadline: .Some(800) }
+        assert(exchange_fixture(mut owner,"",100).status == 401)
+        let first = exchange_fixture(mut owner,token,101)
+        assert(first.status == 302)
+        assert(first.headers.contains("Location: /\r\n"))
+        assert(first.headers.contains("Path=/; HttpOnly; SameSite=Lax; Max-Age=300; Secure"))
+        let cookie = first.headers.split("Set-Cookie: ")[1].split(";")[0].clone()
+        assert(!remote_summary(owner).contains(cookie.split("=")[1]))
+        assert(exchange_fixture(mut owner,token,102).status == 401)
+        assert(remote_probe(mut owner,"",103).status == 401)
+        assert(remote_probe(mut owner,"$cookie; $cookie",104).status == 401)
+        assert(remote_probe(mut owner,cookie,105).status == 200)
+        let replaced = TunnelOwner {}
+        assert(remote_probe(mut replaced,cookie,106).status == 401)
+        assert(remote_probe(mut owner,cookie,300101).status == 401)
+        remote_prune(mut owner.links,300101)
+        assert(remote_summary(owner) == "[]")
+}
+
+test "remote link expiration and throttling also apply to a correct token" {
+        let token = "1234567890123456789012345678901234567890123"
+        let owner = TunnelOwner { bootstrap: remote_digest(token), deadline: .Some(800) }
+        assert(exchange_fixture(mut owner,token,800).status == 401)
+        owner.deadline = .None
+        for i in 1..20 { assert(exchange_fixture(mut owner,"bad",800+i).status == 401) }
+        let locked = exchange_fixture(mut owner,token,820)
+        assert(locked.status == 429 && locked.headers.contains("Retry-After: 600"))
+        assert(exchange_fixture(mut owner,token,600819).status == 429)
+        assert(exchange_fixture(mut owner,token,600820).status == 302)
+}

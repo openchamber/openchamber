@@ -1,0 +1,160 @@
+namespace core
+
+priv fn plugin_error(c: Call, code: str, message: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string(message)?])?
+    if code != "" { c.set(error, "code", c.string(code)?)? }
+    core.napi.js_throw(c.env, error)?
+    c.undefined()
+}
+
+priv fn plugin_spec(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !delta_string(c, value)? || !event_text(c, c.method(value, "trim", [])?)? {
+        return plugin_error(c, "INVALID_SPEC", "Plugin spec must be a non-empty string")?
+    }
+    if core.napi.js_is_true(c.env, c.method(value, "includes", [c.get(c.arg(0), "nul")?])?)? {
+        return plugin_error(c, "INVALID_SPEC", "Plugin spec cannot contain null bytes")?
+    }
+    c.method(value, "trim", [])?
+}
+
+priv fn plugin_load(c: Call, spec: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.method(c.arg(0), "toLoadablePluginSpec", [spec])?
+    if missing_value(c, result)? {
+        let name = c.text(spec)?
+        return plugin_error(c, "UNLOADABLE_SPEC", "OpenCode cannot load plugin \"${name}\"")?
+    }
+    result
+}
+
+priv fn plugin_scope(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_is(c.env, value, "user")? || core.napi.js_is(c.env, value, "project")? { return value }
+    plugin_error(c, "INVALID_SCOPE", "Plugin scope must be user or project")?
+}
+
+priv fn plugin_options(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core_record(c, value)? && !folder_keys(c, value)?.is_empty()
+}
+
+priv fn plugin_parse(c: Call, raw: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entity = c.method(c.arg(0), "toPluginEntity", [raw])?
+    if missing_value(c, entity)? { return plugin_error(c, "INVALID_SPEC", "Plugin spec must be a string, [string, object], or {package, options}")? }
+    let out = c.object()?
+    c.set(out, "spec", plugin_spec(c, c.get(entity, "package")?)?)?
+    let options = c.get(entity, "options")?
+    if plugin_options(c, options)? { c.set(out, "options", c.method(c.arg(0), "clone", [options])?)? }
+    out
+}
+
+priv fn plugin_serialize(c: Call, spec: u64, options: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = plugin_spec(c, spec)?
+    let entity = c.object()?
+    c.set(entity, "package", name)?
+    if plugin_options(c, options)? {
+        if core.napi.js_is_true(c.env, c.method(c.arg(0), "isPluginControlSpec", [name])?)? {
+            let text = c.text(name)?
+            return plugin_error(c, "INVALID_SPEC", "Plugin control entry \"${text}\" takes no options")?
+        }
+        c.set(entity, "options", options)?
+    }
+    let result = c.method(c.arg(0), "fromPluginEntity", [entity])?
+    if missing_value(c, result)? { return plugin_error(c, "INVALID_SPEC", "Plugin spec must be a non-empty string")? }
+    result
+}
+
+priv fn plugin_split(c: Call, value: u64, scoped: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let i = c.method(value, "indexOf", [c.string(":")?])?
+    let offset = core.napi.js_f64(c.env, i)?
+    if offset < 0.0 {
+        let reason = if scoped { "Plugin id value must include scope" } else { "Invalid plugin id" }
+        return plugin_error(c, "INVALID_SPEC", reason)?
+    }
+    let out = c.object()?
+    let head = c.method(value, "slice", [c.number(0.0)?, i])?
+    if scoped { c.set(out, "scope", plugin_scope(c, head)?)? }
+    else { c.set(out, "prefix", head)? }
+    c.set(out, "value", c.method(value, "slice", [c.number(offset + 1.0)?])?)?
+    out
+}
+
+pub fn core_plugin_value(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.arg(2)
+    match c.text(c.arg(1))? {
+        "parse" => plugin_parse(c, value)?,
+        "decode" => plugin_split(c, value, false)?,
+        _ => plugin_serialize(c, event_field(c, value, "spec")?, event_field(c, value, "options")?)?,
+    }
+}
+
+priv fn plugin_array(c: Call, config: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let legacy = c.get(config, "plugin")?
+    let current = c.get(config, "plugins")?
+    if !core.napi.js_is_array(c.env, current)? { current = core.napi.js_list(c.env, [])? }
+    if core.napi.js_is_array(c.env, legacy)? {
+        let mapped = c.method(legacy, "map", [c.get(c.arg(0), "migrate")?])?
+        current = c.method(mapped, "concat", [current])?
+        let _ = c.method(c.arg(0), "clearLegacy", [config])?
+    }
+    c.set(config, "plugins", current)?
+    current
+}
+
+priv fn plugin_remove(c: Call, source: u64, spec: u64, local: bool) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let config = c.get(source, "config")?
+    let path = c.get(source, "filePath")?
+    let rows = plugin_array(c, config)?
+    let kept = Vec.new<u64>()
+    for raw in folder_rows(c, rows)? {
+        let entry = c.method(c.arg(0), "toPluginEntity", [raw])?
+        let name = event_field(c, entry, "package")?
+        if local && !missing_value(c, entry)? { name = c.method(c.arg(0), "resolveLocalPluginPath", [name, path])? }
+        if !core.napi.js_same(c.env, name, spec)? { kept.push(raw) }
+    }
+    if local && kept.len() == activity_size(c, rows)? { return false }
+    if local && kept.is_empty() { let _ = c.method(c.arg(0), "clear", [config])? }
+    else { c.set(config, "plugins", core.napi.js_list(c.env, kept)?)? }
+    let _ = c.method(c.arg(0), "writeConfig", [config, path])?
+    true
+}
+
+pub fn core_plugin_sync(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entries = Vec.new<u64>()
+    let targets = Vec.new<u64>()
+    let current = c.undefined()
+    let selected = c.undefined()
+    let populated = false
+    for source in folder_rows(c, c.arg(1))? {
+        let config = c.get(source, "config")?
+        let rows = c.method(c.arg(0), "readPluginList", [config])?
+        let count = 0
+        for key in ["plugin", "plugins"] {
+            let list = c.get(config, key)?
+            if core.napi.js_type(c.env, list)? is .Undefined { continue }
+            if !core.napi.js_is_array(c.env, list)? { return plugin_error(c, "", "Invalid global plugin list")? }
+            count += activity_size(c, list)?
+        }
+        if count != activity_size(c, rows)? { return plugin_error(c, "", "Invalid global plugin entry")? }
+        if missing_value(c, selected)? || (!populated && count > 0) { selected = source; populated = count > 0 }
+        let matched = false
+        for row in folder_rows(c, rows)? {
+            let entry = c.get(row, "entry")?
+            entries.push(entry)
+            if !core.napi.js_same(c.env, c.get(entry, "package")?, c.arg(2))? { continue }
+            matched = true
+            if missing_value(c, current)? || (!core.napi.js_truthy(c.env, c.get(current, "options")?)? &&
+                core.napi.js_truthy(c.env, c.get(entry, "options")?)?) { current = entry }
+        }
+        if matched { targets.push(source) }
+    }
+    if missing_value(c, c.arg(3))? { return core.napi.js_list(c.env, entries)? }
+    let op = c.call(c.arg(3), c.undefined(), [current])?
+    if core.napi.js_is(c.env, op, "delete")? {
+        for target in targets { let _ = plugin_remove(c, target, c.arg(2), false)? }
+    } else if core.napi.js_is(c.env, op, "put")? && missing_value(c, current)? {
+        if missing_value(c, selected)? { selected = c.arg(4) }
+        let config = c.get(selected, "config")?
+        let list = plugin_array(c, config)?
+        let _ = c.method(list, "push", [plugin_serialize(c, plugin_load(c, c.arg(2))?, c.undefined())?])?
+        let _ = c.method(c.arg(0), "writeConfig", [config, c.get(selected, "filePath")?])?
+    }
+    c.undefined()
+}

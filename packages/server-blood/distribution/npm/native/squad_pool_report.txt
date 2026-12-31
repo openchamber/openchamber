@@ -1,0 +1,5 @@
+squadPool.receive squad_receive call
+squadPool.rejected squad_rejected call
+squadPool.acceptTurn squad_accept_turn call
+squadPool.output squad_output call
+squadPool.observeRemote squad_observe_remote call

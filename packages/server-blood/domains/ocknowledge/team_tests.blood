@@ -1,0 +1,40 @@
+namespace ocknowledge
+
+priv fn standing(link: str) -> Team fails { std.json.Bad } { team(std.json.Value.parse("{\"metadata\":{\"openchamber\":$link}}")?) }
+
+priv fn shown(entries: Vec<Entry>) -> str {
+    let out: Vec<str> = []
+    for entry in entries { out.push("${entry.key[12..entry.key.len()]}=${entry.value}") }
+    std.text.join(out, "|")
+}
+
+test "a child gets its authority and its owner's rules, and both go once the user takes it over" {
+    let child = standing(r#"{"kind":"operator-child","parentID":"ses_lead","authority":"Choose the fixtures"}"#)?
+    assert child.owner == "ses_lead" && child.hub == ""
+    assert shown(child.entries(.Some("\n Use a scratch folder. \n"))) == "authority=You decide: Choose the fixtures|team-rules=Use a scratch folder."
+    // A deleted file clears the entry. An unreadable one keeps the last value.
+    assert shown(child.entries(.Some(""))) == "authority=You decide: Choose the fixtures|team-rules="
+    assert shown(child.entries(.None)) == "authority=You decide: Choose the fixtures"
+    for link in ["{}", "null", r#"{"kind":null,"parentID":null,"authority":"Choose"}"#, r#"{"kind":"operator-child","authority":"Choose"}"#, r#"{"kind":"workflow-agent","parentID":"ses_lead"}"#] {
+        assert shown(standing(link)?.entries(.Some("Private rules"))) == "authority=|team-rules="
+    }
+    let held: Vec<Entry> = [Entry { key: "openchamber.authority", value: "You decide: x" }, Entry { key: "openchamber.team-rules", value: "Old" }, Entry { key: "other.rules", value: "keep" }]
+    let writes = team_writes(standing("{}")?.entries(.None), held)
+    assert writes.len() == 2 && writes[0] is .Remove(first) && first == "openchamber.authority"
+    assert writes[1] is .Remove(second) && second == "openchamber.team-rules"
+    assert team_writes(standing("{}")?.entries(.None), []).is_empty()
+}
+
+test "a sync here leaves the rules another computer sent, and a task sets a worker's authority" {
+    let away = standing(r#"{"kind":"operator-child","parentID":"ses_forged","authority":"Pick","remoteOwner":{"hub":"home","hubLabel":"","sessionId":"ses_lead"}}"#)?
+    assert away.owner == "ses_lead" && away.hub == "home"
+    assert shown(away.entries(.Some("Wrong machine"))) == "authority=You decide: Pick"
+    assert shown(away.update(.Some("First rule"), .Some("ignored"))) == "team-rules=First rule"
+    let worker = standing(r#"{"kind":"workflow-agent","parentID":"ses_lead","poolId":"pool_a"}"#)?
+    assert worker.owner == "ses_lead" && worker.worker
+    assert shown(worker.entries(.Some("Rule"))) == "team-rules=Rule"
+    assert shown(worker.update(.None, .Some("Choose a fix"))) == "authority=You decide: Choose a fix"
+    assert shown(worker.update(.Some(""), .Some(""))) == "team-rules=|authority="
+    let placed = standing(r#"{"kind":"workflow-agent","parentKind":"run","parentID":"pool_a","poolId":"pool_a","remoteOwner":"client"}"#)?
+    assert placed.owner == "pool_a" && placed.hub == "client" && placed.entries(.Some("Wrong machine")).is_empty()
+}

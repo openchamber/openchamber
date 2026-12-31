@@ -1,0 +1,118 @@
+namespace core
+
+priv fn gh_repo_address(c: Call, repo: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let host = c.get(repo, "host")?
+    let domain = if gh_truth(c, host)? { c.text(host)? } else { "github.com" }
+    c.string("https://$domain/${c.text(c.get(repo, "owner")?)?}/${c.text(c.get(repo, "repo")?)?}")?
+}
+
+priv fn gh_parse_remote(c: Call, raw: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.method(c.string(gh_name(c, raw)?)?, "trim", [])?
+    let scp = if c.text(value)?.contains("://") { c.null() } else { gh_match(c, value, r"^(?:([^@:/\s]+)@)?([^@:/\s]+):(.+)$")? }
+    let host = c.null()
+    let user = c.null()
+    let rest = ""
+    if !gh_missing(c, scp)? {
+        user = gh_or_null(c, c.get(scp, "1")?)?
+        host = c.get(scp, "2")?
+        rest = c.text(c.get(scp, "3")?)?
+        if rest.contains(":") { return c.null() }
+    } else {
+        let url = gh_url(c, value)?
+        if gh_missing(c, url)? { return c.null() }
+        let protocol = c.text(c.get(url, "protocol")?)?
+        if protocol == "ssh:" { user = c.get(url, "username")? }
+        else if protocol != "http:" && protocol != "https:" { return c.null() }
+        host = c.get(url, "hostname")?
+        let path = gh_match(c, c.get(url, "pathname")?, "^/*(.*?)/*$")?
+        rest = c.text(c.get(path, "1")?)?
+    }
+    if !gh_truth(c, host)? || rest.is_empty() { return c.null() }
+    if rest.ends_with(".git") { rest = rest[0..rest.len() - 4].clone() }
+    let parts = rest.split("/")
+    if parts.len() < 2 || parts[0].is_empty() || parts[1].is_empty() { return c.null() }
+    let repo = c.object()?
+    c.set(repo, "owner", c.string(parts[0])?)?
+    c.set(repo, "repo", c.string(parts[1])?)?
+    c.set(repo, "host", host)?
+    c.set(repo, "url", gh_repo_address(c, repo)?)?
+    core.napi.js_list(c.env, [repo, user, value])?
+}
+
+priv fn gh_fit_remote(c: Call, deps: u64, parsed: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gh_missing(c, parsed)? { return c.null() }
+    let repo = c.get(parsed, "0")?
+    let user = c.get(parsed, "1")?
+    if !gh_missing(c, user)? && !gh_truth(c, c.method(deps, "isGitHubSshUser", [user, c.get(repo, "host")?])?)? { return c.null() }
+    repo
+}
+
+pub fn gh_remote_parser(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.closure("github.remote", c.arg(0))? }
+pub fn gh_remote(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_fit_remote(c, c.receiver(), gh_parse_remote(c, c.arg(0))?)? }
+pub fn gh_remote_resolver(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.closure("github.resolveRemote", c.arg(0))? }
+
+pub fn gh_resolve_remote(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = c.receiver()
+    let name = if gh_defined(c, c.arg(1))? { c.arg(1) } else { c.string("origin")? }
+    let resolver = if gh_defined(c, c.arg(2))? { c.arg(2) } else { c.get(deps, "sshHostNameOf")? }
+    let out = c.object()?
+    c.set(out, "repo", c.null())?
+    c.set(out, "remoteUrl", c.null())?
+    let frame = core.napi.js_list(c.env, [deps, resolver, out])?
+    c.set(frame, "fallback", out)?
+    gh_await(c, try c.method(deps, "getRemoteUrl", [c.arg(0), name]), frame, "github.remoteUrl", "github.fallback")?
+}
+
+pub fn gh_remote_url(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = gh_saved(c, 2)?
+    if !gh_truth(c, c.arg(0))? { return out }
+    c.set(out, "remoteUrl", c.arg(0))?
+    let parsed = gh_parse_remote(c, c.arg(0))?
+    if gh_missing(c, parsed)? { return out }
+    c.set(c.receiver(), "parsed", parsed)?
+    let host = gh_path(c, parsed, ["0", "host"])?
+    let deps = gh_saved(c, 0)?
+    gh_await(c, try c.method(deps, "isTrustedGitHubHostOrStored", [host]), c.receiver(), "github.hostChecked", "")?
+}
+
+pub fn gh_host_checked(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = gh_saved(c, 0)?
+    let out = gh_saved(c, 2)?
+    let parsed = c.get(c.receiver(), "parsed")?
+    if gh_truth(c, c.arg(0))? {
+        c.set(out, "repo", gh_fit_remote(c, deps, parsed)?)?
+        return out
+    }
+    let remote = c.get(parsed, "2")?
+    if c.text(remote)?.contains("://") || gh_truth(c, c.get(c.receiver(), "alias")?)? { return out }
+    let args = [gh_path(c, parsed, ["0", "host"])?, c.method(deps, "sshUserOf", [remote])?]
+    let resolver = gh_saved(c, 1)?
+    gh_await(c, try c.call(resolver, c.undefined(), args), c.receiver(), "github.aliasHost", "")?
+}
+
+pub fn gh_alias_host(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let repo = gh_path(c, c.receiver(), ["parsed", "0"])?
+    let host = c.arg(0)
+    if !gh_truth(c, host)? || core.napi.js_is(c.env, host, gh_lower(c, c.get(repo, "host")?)?)? { return gh_saved(c, 2)? }
+    c.set(c.receiver(), "alias", host)?
+    c.set(repo, "host", host)?
+    c.set(repo, "url", gh_repo_address(c, repo)?)?
+    let deps = gh_saved(c, 0)?
+    gh_await(c, try c.method(deps, "isTrustedGitHubHostOrStored", [host]), c.receiver(), "github.hostChecked", "")?
+}
+
+pub fn gh_canonical_reader(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.closure("github.canonical", c.arg(0))? }
+
+pub fn gh_canonical(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let owner = gh_path(c, c.arg(1), ["owner", "login"])?
+    let name = gh_field(c, c.arg(1), "name")?
+    if !gh_truth(c, owner)? || !gh_truth(c, name)? { return c.arg(0) }
+    let pair = c.object()?
+    c.set(pair, "owner", owner)?
+    c.set(pair, "repo", name)?
+    if gh_truth(c, c.method(c.receiver(), "sameRepositoryName", [c.arg(0), pair])?)? { return c.arg(0) }
+    let out = gh_merge_into(c, gh_identity(c, c.arg(0))?, pair)?
+    let url = c.get(c.arg(1), "html_url")?
+    c.set(out, "url", if gh_truth(c, url)? { url } else { gh_repo_address(c, out)? })?
+    out
+}

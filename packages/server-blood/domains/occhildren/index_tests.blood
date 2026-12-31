@@ -1,0 +1,233 @@
+namespace occhildren
+
+priv fn next_get(mut x: Index, path: str) -> u64 {
+    let .Get { token, path: actual } = x.poll(0) else { assert(false); return 0 }
+    assert(actual == path)
+    token
+}
+
+priv fn overlay_empty(mut x: Index, now: u64) {
+    let .Overlay(token) = x.poll(now) else { assert(false); return }
+    x.overlay(token, .Some(Map.new()), now)
+}
+
+priv fn first(mut x: Index) -> u64 {
+    overlay_empty(mut x, 0)
+    next_get(mut x, "/api/session?limit=500")
+}
+
+priv fn send(mut x: Index, stream: u64, name: str, id: str) {
+    let wire = "{\"type\":\"session.$name\",\"data\":{\"sessionID\":\"$id\"}}"
+    x.event(stream, std.json.Value.parse(wire) ?? .Null, 0)
+}
+
+test "permission entries wait for all pages and the newest concurrent mark" {
+    let x = Index.new()
+    let stream = x.connect()
+    let page = first(mut x)
+    x.reply(page, 200, r#"{"data":[{"id":"p","directory":"/one","metadata":{"permissions":{"mode":"ask"}}}],"next":"2"}"#, 0)
+    assert(x.entries(0, 0) is .Wait)
+    let second = next_get(mut x, "/api/session?limit=500&cursor=2")
+    x.reply(second, 200, r#"{"data":[{"id":"a","parentID":"p","time":{"archived":1},"location":{"directory":"/two"},"metadata":{"permissions":{"mode":"auto"}}},{"id":"h","directory":"/one","metadata":{"hidden":true}}]}"#, 0)
+    let .Ready(rows) = x.entries(0, 0) else { assert(false); return }
+    assert(rows.len() == 3 && rows[0].id == "p" && rows[0].permission_mode == .Some("ask"))
+    assert(rows[1].directory == "/two" && rows[1].permission_mode == .Some("auto") && rows[2].hidden)
+    x.touch("p", 0)
+    assert(x.entries(0, 0) is .Wait)
+    overlay_empty(mut x, 0)
+    let older = next_get(mut x, "/api/session/p")
+    send(mut x, stream, "metadata.updated", "p")
+    x.reply(older, 200, r#"{"id":"p","directory":"/one","metadata":{"permissions":{"mode":"auto"}}}"#, 0)
+    assert(x.entries(0, 0) is .Wait)
+    overlay_empty(mut x, 0)
+    let latest = next_get(mut x, "/api/session/p")
+    assert(x.entries(0, 10000) is .Unavailable)
+    x.reply(latest, 200, r#"{"data":{"id":"p","directory":"/one","metadata":{"permissions":{"mode":"safety"}}}}"#, 10001)
+    let .Ready(fresh) = x.entries(10001, 10001) else { assert(false); return }
+    assert(fresh[0].permission_mode == .Some("safety"))
+    x.disconnect(stream)
+    assert(x.entries(10001, 10001) is .Unavailable)
+    let live = x.connect()
+    let reload = first(mut x)
+    x.reply(reload, 200, r#"{"data":[{"id":"p","directory":"/one"}]}"#, 0)
+    send(mut x, stream, "deleted", "p")
+    let .Ready(kept) = x.entries(0, 0) else { assert(false); return }
+    assert(kept.len() == 1 && kept[0].permission_mode.is_none())
+    send(mut x, live, "deleted", "p")
+    let .Ready(empty) = x.entries(0, 0) else { assert(false); return }
+    assert(empty.is_empty())
+}
+
+test "incomplete walks cannot be used to grant permissions" {
+    let bad: Vec<str> = [
+        r#"{"data":[],"partial":true}"#, r#"{"data":[],"complete":false}"#,
+        r#"{"data":[],"complete":"true"}"#, r#"{"data":[{"id":"a"},{"id":"a"}]}"#,
+        r#"{"data":[{"id":"a"}],"next":"more","cursor":{}}"#,
+    ]
+    for body in bad {
+        let x = Index.new()
+        let _ = x.connect()
+        let page = first(mut x)
+        x.reply(page, 200, body, 0)
+        assert(x.entries(0, 0) is .Unavailable)
+    }
+    let x = Index.new()
+    let _ = x.connect()
+    let page = first(mut x)
+    x.reply(page, 206, r#"{"data":[]}"#, 0)
+    assert(x.entries(0, 0) is .Unavailable)
+}
+
+test "cold discovery waits for the terminal page but not past a gap or deadline" {
+    let x = Index.new()
+    assert(x.discovering(20, 20))
+    assert(!x.discovering(20, 10020))
+    let stream = x.connect()
+    let page = first(mut x)
+    x.reply(page, 200, r#"{"data":[{"id":"a"}],"cursor":{"next":"last"}}"#, 30)
+    assert(x.discovering(20, 10019))
+    assert(!x.discovering(20, 10020))
+    let last = next_get(mut x, "/api/session?limit=500&cursor=last")
+    x.reply(last, 200, r#"{"data":[]}"#, 10021)
+    assert(!x.discovering(10021, 10021))
+    x.disconnect(stream)
+    assert(!x.discovering(10021, 10022))
+}
+
+test "page race, event filtering, delete during read and same-id recreation" {
+    let x = Index.new()
+    let stream = x.connect()
+    let page = first(mut x)
+    send(mut x, stream, "deleted", "a")
+    send(mut x, stream, "text.delta", "ignore")
+    send(mut x, stream, "step.started", "b")
+    x.reply(page, 200, r#"{"data":[{"id":"a","parentID":"p"}],"cursor":{"next":"+/="}}"#, 0)
+    let more = next_get(mut x, "/api/session?limit=500&cursor=%2B%2F%3D")
+    x.reply(more, 200, r#"{"data":[]}"#, 0)
+    assert(x.children(Set.new(), 0, 0) == .Unavailable(r#"{"state":"building"}"#))
+    overlay_empty(mut x, 0)
+    let b = next_get(mut x, "/api/session/b")
+    send(mut x, stream, "deleted", "b")
+    send(mut x, stream, "created", "b")
+    x.reply(b, 200, r#"{"id":"b","metadata":{"hidden":true}}"#, 0)
+    overlay_empty(mut x, 0)
+    let newer = next_get(mut x, "/api/session/b")
+    x.reply(newer, 200, r#"{"data":{"id":"b","parentID":"p","location":{"directory":"/b"}}}"#, 0)
+    send(mut x, stream, "step.started", "ignore")
+    send(mut x, stream, "renamed", "a")
+    assert(x.poll(300) is .Idle)
+    assert(x.children(Set.new(), 0, 0) == .Ready(r#"{"children":{"b":{"parentID":"p","directory":"/b","kind":null,"archived":false}}}"#))
+}
+
+test "archive override, route drains debounce, in-flight move and 404" {
+    let x = Index.new()
+    let stream = x.connect()
+    let page = first(mut x)
+    x.reply(page, 200, r#"{"data":[{"id":"a","parentID":"p","directory":"/a"}]}"#, 0)
+    x.touch("a", 0)
+    let .Wake(at) = x.poll(249) else { assert(false); return }
+    assert(at == 250)
+    assert(x.children(Set.new(), 0, 0) == .Wait)
+    overlay_empty(mut x, 0)
+    let before = next_get(mut x, "/api/session/a")
+    assert(x.children(Set.new(), 0, 10000) == .Unavailable(r#"{"state":"ready"}"#))
+    x.event(stream, std.json.Value.parse(r#"{"type":"session.moved","data":{"info":{"id":"a"}}}"#)?, 10001)
+    x.reply(before, 200, r#"{"id":"a","parentID":"p","directory":"/a"}"#, 10002)
+    let .Overlay(token) = x.poll(10002) else { assert(false); return }
+    let archive: Map<str, bool> = Map.new()
+    archive.insert("a", true)
+    x.overlay(token, .Some(archive), 10002)
+    let moved = next_get(mut x, "/api/session/a")
+    x.reply(moved, 200, r#"{"id":"a","parentID":"p","location":{"directory":"/b"}}"#, 10003)
+    assert(x.children(Set.new(), 0, 10003) == .Ready(r#"{"children":{"a":{"parentID":"p","directory":"/b","kind":null,"archived":true}}}"#))
+    send(mut x, stream, "unarchived", "a")
+    overlay_empty(mut x, 250)
+    let gone = next_get(mut x, "/api/session/a")
+    x.reply(gone, 404, "", 300)
+    assert(x.children(Set.new(), 0, 300) == .Ready(r#"{"children":{}}"#))
+}
+
+test "obsolete owners, cursor loops, retry and failed refresh never expose a partial walk" {
+    let x = Index.new()
+    let old = x.connect()
+    let page = first(mut x)
+    let stream = x.connect()
+    let current = first(mut x)
+    x.disconnect(old)
+    send(mut x, old, "deleted", "a")
+    x.reply(page, 200, r#"{"data":[{"id":"a","metadata":{"hidden":true}}]}"#, 0)
+    assert(x.drain_hidden().is_empty())
+    let repeat = r#"{"data":[{"id":"a","parentID":"p"}],"next":"x"}"#
+    x.reply(current, 200, repeat, 0)
+    let second = next_get(mut x, "/api/session?limit=500&cursor=x")
+    x.reply(second, 200, repeat, 0)
+    assert(x.children(Set.new(), 0, 0) == .Unavailable(r#"{"state":"stale"}"#))
+    let .Wake(at) = x.poll(999) else { assert(false); return }
+    assert(at == 1000)
+    overlay_empty(mut x, 1000)
+    let retry = next_get(mut x, "/api/session?limit=500")
+    x.reply(retry, 200, r#"{"data":[]}"#, 1000)
+    send(mut x, stream, "created", "a")
+    overlay_empty(mut x, 1250)
+    let update = next_get(mut x, "/api/session/a")
+    x.reply(update, 200, r#"{"id":"unexpected"}"#, 1250)
+    assert(x.children(Set.new(), 0, 1250) == .Unavailable(r#"{"state":"stale"}"#))
+    x.disconnect(stream)
+    assert(x.poll(50000) is .Idle)
+}
+
+test "hidden registry learns roots and live changes, archived children stay visible" {
+    let x = Index.new()
+    let stream = x.connect()
+    let page = first(mut x)
+    x.reply(page, 200, r#"{"data":[{"id":"h","metadata":{"hidden":true}},{"id":"a","parentID":"p","time":{"archived":1}},{"id":"b","parentID":"p"}]}"#, 0)
+    assert(x.drain_hidden() == ["h"])
+    let external: Set<str> = Set.new()
+    let _ = external.insert("b")
+    assert(x.children(external, 0, 0) == .Ready(r#"{"children":{"a":{"parentID":"p","directory":"","kind":null,"archived":true}}}"#))
+    x.event(stream, std.json.Value.parse(r#"{"type":"session.metadata.updated","data":{"sessionID":"a","metadata":{"hidden":true}}}"#)?, 0)
+    assert(x.drain_hidden() == ["a"])
+    assert(x.children(external, 0, 0) == .Ready(r#"{"children":{}}"#))
+}
+
+test "failed overlay, malformed pages and missing list are unavailable" {
+    let x = Index.new()
+    let _ = x.connect()
+    let .Overlay(token) = x.poll(0) else { assert(false); return }
+    x.overlay(token, .None, 0)
+    assert(x.children(Set.new(), 0, 0) == .Unavailable(r#"{"state":"stale"}"#))
+    let bad: Vec<str> = ["", "null", r#"{"data":[{}]}"#, r#"{"data":[],"next":"again"}"#]
+    for body in bad {
+        let _ = x.connect()
+        let page = first(mut x)
+        x.reply(page, 200, body, 0)
+        assert(x.children(Set.new(), 0, 0) == .Unavailable(r#"{"state":"stale"}"#))
+    }
+    let _ = x.connect()
+    let missing = first(mut x)
+    x.reply(missing, 404, "", 0)
+    assert(x.children(Set.new(), 0, 0) == .Unavailable(r#"{"state":"stale"}"#))
+}
+
+test "fifth reconciliation round and six concurrent reads are hard limits" {
+    let x = Index.new()
+    let stream = x.connect()
+    let page = first(mut x)
+    for i in 0..7 { send(mut x, stream, "created", "a$i") }
+    x.reply(page, 200, r#"{"data":[]}"#, 0)
+    overlay_empty(mut x, 0)
+    let ids: Vec<u64> = []
+    for i in 0..6 { ids.push(next_get(mut x, "/api/session/a$i")) }
+    assert(x.poll(0) is .Idle)
+    send(mut x, stream, "archived", "a0")
+    for id in ids { x.reply(id, 404, "", 0) }
+    let last = next_get(mut x, "/api/session/a6")
+    x.reply(last, 404, "", 0)
+    for _ in 0..4 {
+        overlay_empty(mut x, 0)
+        let token = next_get(mut x, "/api/session/a0")
+        send(mut x, stream, "moved", "a0")
+        x.reply(token, 404, "", 0)
+    }
+    assert(x.children(Set.new(), 0, 0) == .Unavailable(r#"{"state":"stale"}"#))
+}

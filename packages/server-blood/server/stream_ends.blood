@@ -1,0 +1,290 @@
+namespace server
+
+// Event streams have no end of their own, so with one open window every stop
+// used to last until the drain deadline. Here they end as soon as nothing else
+// is being answered. OpenCode announces a write up to 300 ms after it has
+// answered it, so after a write the streams stay for a while longer.
+priv const STREAM_LAST_NS: u64 = 500000000
+priv const STREAM_CHECK_NS: u64 = 10000000
+// On a busy processor it can take over a second, and each stream gets it on its own. So a stream stays until
+// it has shown every message confirmed since it opened. This long after the stop, or after the answer, it no
+// longer waits. The server cuts what is still open 2 s after the stop, and a stream should end on its own.
+priv const STREAM_OWED_NS: u64 = 1900000000
+priv const STREAM_TOLD: u64 = 256
+// A slow reader leaves events waiting in OpenCode. They are all out once the
+// next read has brought nothing for this long.
+priv const STREAM_QUIET_NS: u64 = 100000000
+// OpenCode itself pauses for about 300 ms in the middle of a long queue, after some 18 MB.
+priv const STREAM_RUSH_NS: u64 = 500000000
+// A stream may never be quiet, in the middle of an answer for example. It is
+// steady after this long with room for the next read and only a little to read.
+// Waiting events come much faster, also when the reader has room for them all.
+priv const STREAM_STEADY_NS: u64 = 1000000000
+priv const STREAM_STEADY_BYTES: u64 = 262144
+
+priv struct LiveStream {
+    conn: http.ConnId,
+    meta: http.RequestMeta,
+    flight: http.FlightId,
+    minor: u8,
+    // Line ends in a row at the end of what went out. Two end an event.
+    breaks: u8 = 2,
+    // Since when the next piece is being read. 0 when it is not.
+    asked: u64 = 0,
+    // The current stretch with room for reading: its start, or 0, and its bytes.
+    room: u64 = 0,
+    got: u64 = 0,
+    steady: bool = false,
+    // What the filter in front of this stream says, see streams_heard. It reads more than goes out.
+    filtered: bool = false,
+    taken: u64 = 0,
+    heard: u64 = 0,
+    // It holds an event, or a part of one, that is not out yet.
+    behind: bool = false,
+    // Much came lately, and no steady stretch since.
+    rush: bool = false,
+    // A confirmed message is not announced here yet.
+    owed: bool = false,
+}
+
+priv fn stream_unsteady(mut stream: LiveStream) {
+    stream.room = 0
+    stream.got = 0
+    stream.steady = false
+}
+
+priv fn stream_got(mut stream: LiveStream, size: u64) {
+    stream.got += size
+    if stream.got > STREAM_STEADY_BYTES {
+        stream_unsteady(mut stream)
+        stream.rush = true
+    }
+}
+
+// By connection: the proxied event streams whose head is out.
+priv struct LiveStreams {
+    open: Map<u64, LiveStream> = Map.new(),
+    // When nothing else was left to answer.
+    over: u64 = 0,
+    // When the server began to stop.
+    stop: u64 = 0,
+}
+
+// A message whose sender was told that it is accepted.
+priv struct Confirmed { id: str, at: u64 }
+
+// The message that this prompt has added. One sent again with the same ID is answered as it is, with its old
+// time, and OpenCode does not announce it a second time. `asked` is the wall clock before the prompt, in ms.
+priv fn message_admitted(data: std.json.Value, asked: i64) -> str {
+    let created = ((data.get("time") ?? .Null).get("created") ?? .Null).as_i64() ?? 0
+    if created < asked { "" } else { field_text(data, "id") }
+}
+
+priv fn message_confirmed(mut places: ChatPlaces, id: str, now: u64) {
+    let kept: Vec<Confirmed> = []
+    let before = std.mem.replace(mut places.confirmed, [])
+    for one in move before { if now < one.at + STREAM_OWED_NS { kept.push(move one) } }
+    kept.push(Confirmed { id: id.clone(), at: now })
+    places.confirmed = move kept
+}
+
+// The announcement can come before the answer, so every one is remembered for a while.
+priv fn stream_told(mut filter: ChatStreamFilter, block: str) {
+    if !block.contains("session.inbox.enqueued") { return }
+    let payload = event_payload(block)
+    if field_text(payload, "type") != "session.inbox.enqueued" { return }
+    let id = field_text(payload.get("data") ?? .Null, "inboxID")
+    if id.is_empty() { return }
+    if filter.told.len() >= STREAM_TOLD { filter.told = filter.told.slice(STREAM_TOLD / 2, filter.told.len()) }
+    filter.told.push(id)
+}
+
+priv fn stream_owes(filter: ChatStreamFilter, confirmed: Vec<Confirmed>, now: u64) -> bool {
+    if filter.opened == 0 { return false }
+    for one in confirmed {
+        if one.at >= filter.opened && now < one.at + STREAM_OWED_NS && !filter.told.contains(one.id) { return true }
+    }
+    false
+}
+
+priv fn stream_breaks(before: u8, chunk: [u8]) -> u8 {
+    let found: u8 = 0
+    let at = chunk.len()
+    while at > 0 {
+        at -= 1
+        if chunk[at] == '\r' { continue }
+        if chunk[at] != '\n' { return found }
+        found += 1
+        if found == 2 { return 2 }
+    }
+    std.num.min(before + found, 2)
+}
+
+// Requests that stay open on their own: sockets given away and event streams.
+priv fn endless_route(id: u32) -> bool {
+    id == 9 || event_socket(id) || id == 442 || id == 832 || id == 407 || id == 410 || id == 1597 || id == 1760
+}
+
+priv fn stream_follow(mut s: LiveStreams, action: http.PipeAction) {
+    match action {
+        .OpenedHead { conn, meta, headers, head_only, minor, has_body, .. } => {
+            if has_body && !head_only && (headers.get("content-type") ?? "").starts_with("text/event-stream") {
+                s.open.insert(conn.raw(), LiveStream { conn, meta, flight: http.FlightId.new(1), minor })
+            }
+        },
+        .Chunk { conn, flight, chunk, done, .. } => {
+            let .Some(stream) = s.open.remove(conn.raw()) else { return }
+            stream.flight = flight
+            stream.breaks = stream_breaks(stream.breaks, chunk.view_of())
+            stream.asked = 0
+            if !stream.filtered { stream_got(mut stream, chunk.len()) }
+            if !done { s.open.insert(conn.raw(), move stream) }
+        },
+        .Abort { conn } => { let _ = s.open.remove(conn.raw()) },
+        .OpenFailed { conn, .. } => { let _ = s.open.remove(conn.raw()) },
+    }
+}
+
+// Events that the reader does not get, of a folder that is not open for example, are read from OpenCode
+// all the same, and others can follow them.
+priv fn streams_heard(mut s: LiveStreams, places: ChatPlaces, now: u64) {
+    if s.open.is_empty() { return }
+    s.open.for_each_mut { id, mut stream =>
+        if places.streams.get_view(id) is .Some(filter) {
+            stream.filtered = true
+            stream.heard = filter.heard
+            stream_got(mut stream, filter.taken - std.num.min(filter.taken, stream.taken))
+            stream.taken = filter.taken
+            stream.behind = filter.input.len() > 0 || !filter.held.is_empty() || !filter.out.is_empty()
+            stream.owed = stream_owes(filter, places.confirmed, now)
+            // OpenCode is asked for more once these are out.
+            if stream.behind { stream.asked = 0 }
+        }
+    }
+}
+
+// `ready` are the connections that have room for the next piece.
+priv fn streams_read(mut s: LiveStreams, ready: [http.ConnId], now: u64) {
+    if s.open.is_empty() { return }
+    let room: Set<u64> = Set.new()
+    for conn in ready { let _ = room.insert(conn.raw()) }
+    s.open.for_each_mut { id, mut stream =>
+        if room.contains(id) {
+            if stream.asked == 0 && !stream.behind { stream.asked = now }
+            if stream.room == 0 { stream.room = now }
+            if now >= stream.room + STREAM_STEADY_NS {
+                stream.steady = true
+                stream.rush = false
+                stream.room = now
+                stream.got = 0
+            }
+        } else {
+            stream.asked = 0
+            stream_unsteady(mut stream)
+        }
+    }
+}
+
+// Takes out the streams that can end now: after a whole event, with nothing
+// left behind. The others go on until the drain deadline.
+priv fn streams_ending(mut s: LiveStreams, now: u64) -> Vec<LiveStream> {
+    if s.over == 0 { s.over = now }
+    if s.stop == 0 { s.stop = now }
+    let over = s.over
+    let waiting = now < s.stop + STREAM_OWED_NS
+    let ids: Vec<u64> = []
+    s.open.for_each { id, stream =>
+        let quiet = stream.asked != 0 && now >= std.num.max(stream.asked, stream.heard) + (if stream.rush { STREAM_RUSH_NS } else { STREAM_QUIET_NS })
+        let steady = stream.steady && now >= over + STREAM_QUIET_NS
+        if stream.breaks == 2 && !stream.behind && !(stream.owed && waiting) && (quiet || steady) { ids.push(id) }
+    }
+    let ending: Vec<LiveStream> = []
+    for id in ids { if s.open.remove(id) is .Some(stream) { ending.push(move stream) } }
+    ending
+}
+
+// An upload lane answers on its own socket and does not wake the reactor.
+priv fn upload_answering(calls: Map<u32, CallTicket>) -> bool {
+    let found = false
+    calls.for_each { slot, _ => if (slot & UPLOAD_SLOT) != 0 { found = true } }
+    found
+}
+
+// When the streams of a stopping server are over. None while an answer is due.
+priv fn streams_over(s: LiveStreams, calls: Map<u32, CallTicket>, written: u64) -> Option<u64> {
+    let own: Set<u64> = Set.new()
+    for stream in s.open.values_view() { let _ = own.insert(stream.meta.request_id) }
+    let waiting = s.open.len() != 0
+    let answering = false
+    calls.for_each { _, call =>
+        if call.endless { waiting = true }
+        else if !own.contains(call.id) { answering = true }
+    }
+    if answering || !waiting { return .None }
+    .Some(if written == 0 { 0 } else { written + STREAM_LAST_NS })
+}
+
+// Outside Projected, so that it sees exactly what the client gets. What Projected reads for it is in `places`.
+priv layer StreamEnds(pages: std.sync.Shared<std.sync.Mutex<Pages>>, line: std.sync.Shared<std.sync.Mutex<WaitLine>>,
+    server: http.ServerHandle, bells: std.sync.Shared<Bells>): http.PipeLane needs { http.PipeLane, std.sys.Clock } {
+    let live: std.sync.Mutex<LiveStreams> = std.sync.Mutex.new(LiveStreams {})
+    fn is_active() -> bool { http.PipeLane.is_active() }
+    fn claim_reactor(r: u64) -> bool { http.PipeLane.claim_reactor(r) }
+    fn release_reactor(r: u64, mut poll: std.sys.Poller) { http.PipeLane.release_reactor(r, mut poll) }
+    // A draining server has no ticks and otherwise sleeps until its deadline.
+    fn next_deadline_ns(r: u64) -> Option<u64> {
+        let next = http.PipeLane.next_deadline_ns(r)
+        if server.is_ready() { return next }
+        // The reactor asks before sleeping even when no stream is open.
+        bells_ring(bells,.Drain)
+        let now = std.sys.Clock.now()
+        let over: Option<u64> = live.with { mut s => pages.with_mutex { mut p =>
+            let at = streams_over(s, p.calls, p.written_at)
+            if at.is_none() && upload_answering(p.calls) { .Some(0) } else { at }
+        } }
+        let .Some(at) = over else { return next }
+        let mine = std.num.max(at, now + STREAM_CHECK_NS)
+        if next is .Some(own) { .Some(std.num.min(own, mine)) } else { .Some(mine) }
+    }
+    fn enqueue(r: u64, conn: http.ConnId, meta: http.RequestMeta, move upstream: http.ClientRequest,
+        flight: http.FlightId, head_only: bool, minor: u8) -> bool {
+        http.PipeLane.enqueue(r, conn, meta, move upstream, flight, head_only, minor)
+    }
+    fn cancel(r: u64, conn: http.ConnId) {
+        live.with { mut s => let _ = s.open.remove(conn.raw()) }
+        http.PipeLane.cancel(r, conn)
+    }
+    fn step(r: u64, mut poll: std.sys.Poller, ready: [std.sys.PollEvent], now: u64, mut out: Vec<http.PipeAction>) -> bool {
+        let before = out.len()
+        let more = http.PipeLane.step(r, mut poll, ready, now, mut out)
+        live.with { mut s =>
+            for i in before..out.len() { stream_follow(mut s, out[i]) }
+            if !s.open.is_empty() { pages.with_mutex { mut p => streams_heard(mut s, p.places, now) } }
+        }
+        if server.is_ready() { return more }
+        live.with { mut s => if s.stop == 0 { s.stop = now } }
+        let over = live.with { mut s => pages.with_mutex { mut p => streams_over(s, p.calls, p.written_at) } }
+        if !(over is .Some(at) && now >= at) { return more }
+        // Bodies that the routes write themselves end with their next pull.
+        line.with_mutex { mut l => l.streams_over = true }
+        let ending = live.with { mut s => streams_ending(mut s, now) }
+        for stream in ending {
+            out.push(.Chunk { conn: stream.conn, meta: stream.meta, flight: stream.flight, chunk: [], done: true, minor: stream.minor })
+            http.PipeLane.finish_conn(r, mut poll, stream.conn, true, now)
+        }
+        more
+    }
+    fn refill(r: u64, mut poll: std.sys.Poller, ready: [http.ConnId], now: u64, mut aborts: Vec<http.ConnId>) -> bool {
+        let from = aborts.len()
+        let more = http.PipeLane.refill(r, mut poll, ready, now, mut aborts)
+        live.with { mut s =>
+            for i in from..aborts.len() { let _ = s.open.remove(aborts[i].raw()) }
+            streams_read(mut s, ready, now)
+        }
+        more
+    }
+    fn finish_conn(r: u64, mut poll: std.sys.Poller, conn: http.ConnId, abort: bool, now: u64) {
+        live.with { mut s => let _ = s.open.remove(conn.raw()) }
+        http.PipeLane.finish_conn(r, mut poll, conn, abort, now)
+    }
+}

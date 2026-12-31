@@ -1,0 +1,51 @@
+namespace core
+
+// WHATWG URL has already canonicalized IPv4 and IPv6 spellings.
+priv fn tracker_public_host(hostname: str) -> bool {
+    let host = if hostname.ends_with(".") { hostname[0..hostname.len() - 1].clone() } else { hostname }
+    if host.starts_with("[") {
+        for prefix in ["[::1]", "[::]", "[::ffff:", "[fc", "[fd", "[fe8", "[fe9", "[fea", "[feb"] {
+            if host.starts_with(prefix) { return false }
+        }
+        return true
+    }
+    for suffix in [".local", ".localhost", ".internal", ".lan", ".home.arpa"] {
+        if host.ends_with(suffix) { return false }
+    }
+    let parts = host.split(".")
+    if parts.len() != 4 { return parts.len() > 1 }
+    for part in parts {
+        if (std.num.parse_u64(part) ?? 256) > 255 { return true }
+    }
+    let a = std.num.parse_u64(parts[0]) ?? 256
+    let b = std.num.parse_u64(parts[1]) ?? 256
+    !(a == 0 || a == 10 || a == 127 || (a == 169 && b == 254) || (a == 192 && b == 168) ||
+        (a == 172 && b >= 16 && b <= 31) || (a == 100 && b >= 64 && b <= 127))
+}
+
+pub fn tracker_origin(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let url = c.arg(0)
+    let protocol = c.text(c.get(url, "protocol")?)?
+    if protocol != "http:" && protocol != "https:" { return c.string("")? }
+    for key in ["username", "password", "search", "hash"] {
+        if core.napi.js_truthy(c.env, c.get(url, key)?)? { return c.string("")? }
+    }
+    let path = c.text(c.get(url, "pathname")?)?
+    if !path.is_empty() && path != "/" { return c.string("")? }
+    let origin = c.get(url, "origin")?
+    if core.napi.js_same(c.env, origin, c.arg(2))? { return c.string("")? }
+    if core.napi.js_is_true(c.env, c.arg(1))? && !tracker_public_host(c.text(c.get(url, "hostname")?)?) { return c.string("")? }
+    origin
+}
+
+pub fn tracker_comment(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = c.get(c.arg(0), "kind")?
+    let url = c.get(c.arg(0), "sessionUrl")?
+    let word = if core.napi.js_is(c.env, kind, "started")? { "started" } else if core.napi.js_is(c.env, kind, "completed")? { "completed" } else { "failed" }
+    let label = "OpenChamber session $word"
+    if core.napi.js_type(c.env, url)? == .Text {
+        let trimmed = c.method(url, "trim", [])?
+        if core.napi.js_truthy(c.env, trimmed)? { return c.method(c.string("[$label](")?, "concat", [trimmed, c.string(")")?])? }
+    }
+    c.string(label)?
+}

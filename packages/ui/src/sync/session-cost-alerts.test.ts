@@ -87,6 +87,21 @@ describe('session cost alerts', () => {
     ]);
   });
 
+  test('counts an archived subagent only in an archived parent', () => {
+    const store = useGlobalSessionsStore.getState();
+    const root = session('root-archive', 1);
+    const child = session('child-archive', 4.5, root.id);
+    store.upsertSession(root);
+    store.upsertSession({ ...child, time: { ...child.time, archived: 2 } });
+
+    applySessionEventsToGlobalSessions([spend(root.id, 2)]);
+    expect(shown).toEqual([]);
+    expect(cardTotal(root.id)).toBe(2);
+
+    store.upsertSession({ ...root, cost: 2, time: { ...root.time, archived: 3 } });
+    expect(cardTotal(root.id)).toBe(6.5);
+  });
+
   test('stays quiet for a session that was already over the amount before the live spend', () => {
     useGlobalSessionsStore.getState().upsertSession(session('root-b', 30));
     applySessionEventsToGlobalSessions([spend('root-b', 31)]);

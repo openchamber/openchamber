@@ -1,0 +1,134 @@
+namespace core
+
+priv fn dispatch_add(c: Call, total: f64, tokens: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = total
+    for field in ["input", "output", "reasoning"] { result += core.napi.js_f64(c.env, c.get(tokens, field)?)? }
+    let cache = c.get(tokens, "cache")?
+    result + core.napi.js_f64(c.env, c.get(cache, "read")?)? + core.napi.js_f64(c.env, c.get(cache, "write")?)?
+}
+
+pub fn dispatch_measure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let target = c.arg(1)
+    let start = c.undefined()
+    let end = c.undefined()
+    let id = c.undefined()
+    let complete = true
+    let priced = true
+    let seen = false
+    let tokens = 0.0
+    let reads = 0.0
+    let cost = 0.0
+    for i in 0..other_length(c, rows)? {
+        let raw = core.napi.js_at(c.env, rows, i.to_u32())?
+        let row = c.get(c.method(c.arg(2), "safeParse", [raw])?, "data")?
+        if !core.napi.js_truthy(c.env, row)? { return c.undefined() }
+        let kind = c.text(c.get(row, "type")?)?
+        let time = c.get(c.get(row, "time")?, "created")?
+        if core.napi.js_type(c.env, end)? == .Undefined {
+            if kind == "idle" && (!core.napi.js_truthy(c.env, target)? || core.napi.js_same(c.env, target, c.get(row, "id")?)?) { end = time }
+            continue
+        }
+        if core.napi.js_truthy(c.env, id)? {
+            if kind == "idle" { break }
+            if kind == "user" || kind == "assistant" { return c.undefined() }
+        }
+        if kind == "user" { id = c.get(row, "id")?; start = time }
+        if kind != "assistant" { continue }
+        seen = true
+        let amount = c.get(row, "tokens")?
+        if core.napi.js_truthy(c.env, amount)? {
+            tokens = dispatch_add(c, tokens, amount)?
+            reads += core.napi.js_f64(c.env, c.get(c.get(amount, "cache")?, "read")?)?
+        } else { complete = false }
+        let price = c.get(row, "cost")?
+        if core.napi.js_type(c.env, price)? == .Number { cost += core.napi.js_f64(c.env, price)? }
+        else { priced = false }
+    }
+    if !core.napi.js_truthy(c.env, id)? || core.napi.js_f64(c.env, start)? > core.napi.js_f64(c.env, end)? { return c.undefined() }
+    let result = c.object()?
+    c.set(result, "id", id)?
+    c.set(result, "started", start)?
+    c.set(result, "ended", end)?
+    if seen && complete {
+        c.set(result, "tokens", c.number(tokens)?)?
+        c.set(result, "cacheReadTokens", c.number(reads)?)?
+    }
+    if seen && priced { c.set(result, "cost", c.number(cost)?)? }
+    result
+}
+
+priv fn dispatch_done(c: Call, row: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is(c.env, c.get(row, "type")?, "compaction")? && core.napi.js_is(c.env, c.get(row, "status")?, "completed")? &&
+        !core.napi.js_truthy(c.env, c.get(row, "error")?)?
+}
+
+pub fn dispatch_compacted(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(dispatch_done(c, c.arg(0))?)
+}
+
+pub fn dispatch_reading(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    for i in 0..other_length(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        if dispatch_done(c, row)? { return c.undefined() }
+        if !core.napi.js_is(c.env, c.get(row, "type")?, "assistant")? { continue }
+        let tokens = c.get(row, "tokens")?
+        if !pref_record(c, tokens)? { continue }
+        let used = c.get(c.method(c.arg(1), "safeParse", [c.get(tokens, "total")?])?, "data")?
+        if !core.napi.js_truthy(c.env, used)? {
+            let parsed = c.get(c.method(c.arg(2), "safeParse", [tokens])?, "data")?
+            if !core.napi.js_truthy(c.env, parsed)? { continue }
+            used = c.number(dispatch_add(c, 0.0, parsed)?)?
+        }
+        if !core.napi.js_truthy(c.env, used)? { continue }
+        let result = c.object()?
+        c.set(result, "used", used)?
+        c.set(result, "model", c.get(c.method(c.arg(3), "safeParse", [c.get(row, "model")?])?, "data")?)?
+        return result
+    }
+    c.undefined()
+}
+
+priv fn dispatch_short(c: Call, value: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if value < 1000.0 { return c.method(c.number(value)?, "toString", [])? }
+    let tenths = c.method(core.napi.js_global(c.env, "Math")?, "round", [c.number(value / 100.0)?])?
+    let amount = c.number(core.napi.js_f64(c.env, tenths)? / 10.0)?
+    c.method(c.string("")?, "concat", [amount, c.string("k")?])?
+}
+
+pub fn dispatch_format(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let used = small_number(c, c.arg(0))?
+    let text = c.method(c.string("Context: ")?, "concat", [dispatch_short(c, used)?])?
+    if core.napi.js_truthy(c.env, c.arg(1))? {
+        let limit = small_number(c, c.arg(1))?
+        let percent = c.method(core.napi.js_global(c.env, "Math")?, "round", [c.number(used / limit * 100.0)?])?
+        text = c.method(text, "concat", [c.string("/")?, dispatch_short(c, limit)?, c.string(" (")?, percent, c.string("%)")?])?
+    }
+    let n = c.arg(2)
+    if core.napi.js_type(c.env, n)? == .Undefined { return text }
+    let suffix = if core.napi.js_same(c.env, n, c.number(1.0)?)? { " compaction" } else { " compactions" }
+    c.method(text, "concat", [c.string(" · ")?, n, c.string(suffix)?])?
+}
+
+priv fn pools_replace(c: Call, text: u64, pattern: str, replacement: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rx = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string(pattern)?])?
+    c.method(text, "replace", [rx, c.string(replacement)?])?
+}
+
+pub fn pools_label(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = c.arg(0)
+    match c.text(c.arg(1))? {
+        "shown" => pools_replace(c, text, "^pool_", "squad_")?,
+        "stored" => pools_replace(c, text, "^squad_", "pool_")?,
+        "evidence" => {
+            let label = pools_replace(c, text, "^pool:pool_", "squad:squad_")?
+            pools_replace(c, label, "^pool:", "squad:")?
+        }
+        _ => {
+            let label = pools_replace(c, text, "^Pool pool_", "Squad squad_")?
+            let line = pools_replace(c, label, "^(Squad squad_\\S+ \\w+\\. Read )pool\\.result", "$1squad.result")?
+            pools_replace(c, line, "\\nUse pool\\.answer with poolId and pool:\\{key,answer\\}\\.$", "\nUse squad.answer with squadId and squad:{key,answer}.")?
+        }
+    }
+}

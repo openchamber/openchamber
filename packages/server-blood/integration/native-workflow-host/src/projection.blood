@@ -1,0 +1,308 @@
+namespace wfhost
+
+// The offline owner can export quiescent questions. Projection has no
+// delivery channel, no changes vector and no fall-through to run().
+priv fn incompatible() -> Failure {
+    .Reject("Workflow state cannot be projected to this interpreter")
+}
+
+priv fn slot(value: std.json.Value, index: u64) -> std.json.Value fails { Failure } {
+    value.at(index) ?? fail incompatible()
+}
+
+priv fn graph_ref(value: std.json.Value) -> u64 fails { Failure } {
+    if value.len() != 2 || slot(value,0)? != std.json.Value.Str("r") { fail incompatible() }
+    slot(value,1)?.as_u64() ?? fail incompatible()
+}
+
+priv fn columns(row: std.json.Value) -> Vec<str> fails { Failure } {
+    if !row.is_array() { fail incompatible() }
+    let result: Vec<str> = []
+    for i in 0..row.len() { result.push(slot(row,i)?.encode()) }
+    move result
+}
+
+priv fn durable_host(name: str) -> bool {
+    name == "__wfAsk" || name == "__wfAgent" || name == "__wfReply" || name == "__wfNextJob"
+}
+
+// before is the ID in the engine's own snapshot, after the recorded one.
+@derive(Copy)
+priv struct OpenCall {
+    before: u64
+    after: u64
+    occurrence: u64
+}
+
+// A cached step omits the clock and completion host calls. During projection
+// every step must be a cache hit, even one first evaluated by Blood. Restore
+// the original sequence at every pending call, its map key and the cursor.
+// The graph comes from the sealed serializer, never from the input snapshot.
+priv fn restore_cursor(serialized: str, id: str, source: str, old: u64, seq: u64, open: Vec<OpenCall>) -> str fails { Failure } {
+    let graph = std.json.Value.parse(serialized) ?? fail incompatible()
+    let header = field(graph,"header")
+    let records = field(graph,"records")
+    let roots = field(graph,"roots")
+    if field(graph,"format").as_u64() != .Some(5) || text(header,"build") != "067991b7e834f44a" ||
+        text(header,"hosts") != "bbc60824fac64879" || text(header,"runId") != id ||
+        text(slot(field(header,"sources"),0)?,"code") != source || seq == 0 { fail incompatible() }
+    let vm = slot(records,graph_ref(slot(roots,0)?)?)?
+    let hosts = graph_ref(slot(field(vm,"f"),3)?)?
+    let table = slot(records,hosts)?
+    let fields = field(table,"f")
+    if text(vm,"t") != "Vm" || text(table,"t") != "HostCalls" || fields.len() != 9 ||
+        slot(fields,0)?.encode() != q(id) || slot(fields,6)?.as_u64() != .Some(old+1) { fail incompatible() }
+    let running = graph_ref(slot(fields,4)?)?
+    let registry = slot(records,running)?
+    let entries = field(registry,"e")
+    if text(registry,"t") != "Map" || entries.len() != open.len()*2 || old >= seq {
+        fail incompatible()
+    }
+    let changed = seq != old+1
+    for call in open { if call.before != call.after { changed = true } }
+    let host_fields = columns(fields)?
+    let rows: Vec<str> = if changed { columns(records)? } else { [] }
+    let links: Map<u64,u64> = Map.new()
+    let order: Vec<u64> = []
+    for i in 0..open.len() {
+        let before = open[i].before
+        if slot(entries,i*2)?.as_u64() != .Some(before) { fail incompatible() }
+        let pending = graph_ref(slot(entries,i*2+1)?)?
+        let call = slot(records,pending)?
+        let args = field(call,"f")
+        if text(call,"t") != "HostCall" || args.len() != 13 || slot(args,2)?.as_u64() != .Some(before) ||
+            slot(args,3)?.encode() != q("$id:$before") || !durable_host(slot(args,4)?.as_str() ?? "") ||
+            slot(args,7)?.encode() != q("durable") { fail incompatible() }
+        if !changed { continue }
+        let after = open[i].after
+        if after >= seq || links.contains(after) { fail incompatible() }
+        let call_fields = columns(args)?
+        call_fields[2] = "$after"
+        call_fields[3] = q("$id:$after")
+        links.insert(after,pending)
+        order.push(after)
+        rows[pending] = "{\"t\":\"HostCall\",\"f\":${list(call_fields)}}"
+        // Equal prompts of racing lanes also carry each other's occurrence.
+        let input = graph_ref(slot(array_at(records,slot(args,8)?)?,0)?) ?? continue
+        let entries = columns(field(linked(records,slot(array_at(records,slot(args,8)?)?,0)?,"Object")?,"e"))?
+        for j in 0..entries.len()/2 {
+            let name = std.json.Value.parse(entries[j*2]) ?? fail incompatible()
+            if member_name(field(graph,"strings"),name)? == "occurrence" { entries[j*2+1] = "${open[i].occurrence}" }
+        }
+        rows[input] = "{\"t\":\"Object\",\"e\":${list(entries)}}"
+    }
+    if !changed { return serialized.clone() }
+    // The engine settles open calls in the order it issued them.
+    order.sort()
+    let keys: Vec<str> = []
+    for after in order { keys.push("$after,[\"r\",${links.get(after) ?? fail incompatible()}]") }
+    host_fields[6] = "$seq"
+    rows[hosts] = "{\"t\":\"HostCalls\",\"f\":${list(host_fields)}}"
+    rows[running] = "{\"t\":\"Map\",\"e\":${list(keys)}}"
+    let result = "{\"format\":5,\"header\":${header.encode()},\"roots\":${roots.encode()},\"records\":${list(rows)},\"strings\":${field(graph,"strings").encode()}}"
+    if result.len() > 16777216 { fail incompatible() }
+    move result
+}
+
+// The journal key without its occurrence, or an empty string.
+priv fn prompt_key(item: std.json.Value, data: std.json.Value) -> str {
+    let op = text(data,"op")
+    if op != text(item,"op") { return "" }
+    let payload = field(data,"payload")
+    if op == "ask" {
+        return "ask-${hash("[${field(payload,"question").encode()},${field(payload,"choices").encode()}]")}-"
+    }
+    if op != "agent" { return "" }
+    "${hash("[${field(payload,"prompt").encode()},${field(payload,"options").encode()},${field(item,"fork").encode()}]")}-"
+}
+
+priv fn same_prompt(item: std.json.Value, data: std.json.Value) -> bool {
+    let key = prompt_key(item,data)
+    key != "" && text(item,"key").starts_with(key)
+}
+
+priv fn same_call(item: std.json.Value, data: std.json.Value) -> bool {
+    let occurrence = field(field(data,"payload"),"occurrence").as_u64() ?? return false
+    let key = prompt_key(item,data)
+    key != "" && text(item,"key") == "$key$occurrence"
+}
+
+// Rebuild just the pending batch against journal answers. The batch grammar
+// has no step callbacks. No request or change escapes this check. Comparing
+// each lane's call ID also detects races between identical prompts.
+priv fn questions(body: std.json.Value, state: Continuation, id: str, answers: Map<str,str>) -> Vec<str> needs { Nesting, std.sys.Clock } fails { Failure } {
+    let item = slot(body,state.pc)?
+    let op = text(item,"op")
+    if op == "ask" { return [state.pending.clone()] }
+    if op != "parallel" && op != "pipeline" { fail incompatible() }
+    let result: Vec<str> = []
+    let pipe = Pipeline { original:[], stages:[], slots:[], waiting:[] }
+    let count: u64 = 0
+    if op == "pipeline" {
+        pipe = std.json.decode<Pipeline>(state.pending) ?? fail incompatible()
+        let stages = field(item,"args")
+        let depths: Vec<u64> = [0]
+        for i in 0..stages.len() {
+            let depth = depths[i]
+            if text(slot(stages,i)?,"op") != "value" { depth += 1 }
+            depths.push(depth)
+        }
+        if pipe.slots.len() != pipe.stages.len() || pipe.slots.len() > 1024 { fail incompatible() }
+        for i in 0..pipe.stages.len() {
+            if pipe.stages[i] >= depths.len() { fail incompatible() }
+            let depth = depths[pipe.stages[i]]
+            // A completed second call loses its lane ID. We cannot prove
+            // which lane received its answer after a race.
+            if pipe.slots.len() > 1 && (depth > 2 || depth == 2 && pipe.slots[i].request == "") {
+                fail incompatible()
+            }
+            count += depth
+        }
+        for i in pipe.waiting {
+            if i >= pipe.slots.len() { fail incompatible() }
+            result.push(pipe.slots[i].request.clone())
+        }
+    } else {
+        pipe.slots = std.json.decode<Vec<BatchSlot>>(state.pending) ?? fail incompatible()
+        count = pipe.slots.len()
+        for row in pipe.slots {
+            if row.request != "" { result.push(row.request.clone()) }
+        }
+    }
+    if result.is_empty() || result.len() > 1024 || count > state.seq/2 { fail incompatible() }
+    // A previous join has no per-lane IDs left to compare. Loops can
+    // return to this instruction after a join later in the same body.
+    if answers.len()+result.len() > count {
+        let end = if has_loop(body)? { body.len() } else { state.pc }
+        for i in 0..end {
+            let prior = slot(body,i)?
+            if text(prior,"op") != "pipeline" { continue }
+            let stages = field(prior,"args")
+            let calls: u64 = 0
+            for j in 0..stages.len() {
+                if text(slot(stages,j)?,"op") != "value" { calls += 1 }
+            }
+            if calls > 1 { fail incompatible() }
+        }
+    }
+    let replay = state.clone()
+    replay.seq -= count*2
+    replay.pending = ""
+    let remaining: u64 = 33554432
+    let changes: Vec<str> = []
+    let rows: Vec<BatchSlot> = []
+    if op == "pipeline" {
+        let _ = pipeline_batch(mut replay,item,id,answers,mut changes,mut remaining)?
+        let other = std.json.decode<Pipeline>(replay.pending) ?? fail incompatible()
+        if other.stages != pipe.stages || other.waiting != pipe.waiting || !same_values(other.original,pipe.original)? {
+            fail incompatible()
+        }
+        rows = other.slots.clone()
+    } else {
+        let _ = parallel_batch(mut replay,item,id,answers,mut changes,mut remaining)?
+        rows = std.json.decode<Vec<BatchSlot>>(replay.pending) ?? fail incompatible()
+    }
+    if rows.len() != pipe.slots.len() || replay.seq != state.seq || !changes.is_empty() { fail incompatible() }
+    for i in 0..rows.len() {
+        let row = rows[i]
+        let saved = pipe.slots[i]
+        if row.failure != "" || !same_saved(row.result,saved.result)? || saved.failure != "" { fail incompatible() }
+        if row.request == "" && saved.request == "" { continue }
+        let a = std.json.Value.parse(row.request) ?? fail incompatible()
+        let b = std.json.Value.parse(saved.request) ?? fail incompatible()
+        if text(a,"call") != text(b,"call") { fail incompatible() }
+    }
+    move result
+}
+
+priv fn project(request: std.json.Value, script: str) -> str needs { Engine, Nesting, std.sys.Clock } fails { Failure } {
+    let snapshot = text(request,"snapshot")
+    if snapshot == "" || snapshot.len() > 16777216 { fail incompatible() }
+    let saved = std.json.Value.parse(snapshot) ?? fail incompatible()
+    let id = text(request,"runId")
+    let state = std.json.decode<Continuation>(field(saved,"state").encode()) ?? fail incompatible()
+    if id == "" || state.seq == 0 || state.seq > 65536 || checkpoint(id,script,state)? != saved.encode() {
+        fail .Reject("Snapshot belongs to another program")
+    }
+    let native = native_parse(script) ?? fail incompatible()
+    let history = field(request,"history")
+    let answers = lookup(field(request,"answers"),false)
+    let pending = questions(field(native,"body"),state,id,answers)?
+    let completed = field(request,"steps")
+    let steps = lookup(completed,true)
+    let args = state.locals.get("args") ?? fail incompatible()
+    let supplied = field(request,"answers")
+    if !history.is_array() || history.len() != answers.len()+pending.len() || history.len() > 4096 ||
+        supplied.len() != answers.len() ||
+        js_data(field(request,"args"))? != args { fail incompatible() }
+    for i in 0..supplied.len() {
+        if !has(slot(supplied,i)?,"value") { fail incompatible() }
+    }
+    for i in 0..completed.len() {
+        let step = slot(completed,i)?
+        if text(step,"state") == "completed" && !has(step,"result") { fail incompatible() }
+    }
+    if Engine.available() == 0 {
+        if Engine.limit() != 0 { fail incompatible() }
+        return offline_export(request,native,state,answers,steps)?
+    }
+    let open: Vec<OpenCall> = []
+    let buffer = std.bytes.Bytes.zeroed(33554432)
+    let parsed = prepare(script,mut buffer)?
+    let reply = "{\"op\":\"run\",\"snapshotLimit\":16777216,\"runId\":${q(id)},\"args\":$args}"
+    let at: u64 = 0
+    let skip: u64 = 0
+    let found: u64 = 0
+    let previous: u64 = 0
+    let phase = "null"
+    for _ in 0..16384 {
+        let message = exchange(mut buffer,reply)?
+        let op = text(message,"op")
+        let data = field(message,"data")
+        if op == "park" {
+            if at != history.len() || phase != state.phase || open.len() != pending.len() ||
+                previous+skip+1 != state.seq { fail incompatible() }
+            let projected = restore_cursor(data.as_str() ?? fail incompatible(),id,text(parsed,"source"),previous,state.seq,open)?
+            return "{\"kind\":\"projected\",\"snapshot\":${q(projected)}}"
+        }
+        if at == history.len() { fail incompatible() }
+        if op == "phase" { phase = data.encode(); reply = "null"; continue }
+        if op == "log" { reply = "null"; continue }
+        if op == "clock" { reply = "0"; continue }
+        if op == "hash" { reply = q(hash(data.as_str() ?? fail incompatible())); continue }
+        if op == "find" {
+            let n = field(data,"occurrence").as_u64() ?? fail incompatible()
+            let key = "step-${hash(text(data,"name"))}-$n"
+            if !steps.contains(key) { fail incompatible() }
+            reply = hit(steps,key)
+            found += 1
+            continue
+        }
+        if op != "call" { fail incompatible() }
+        let item = slot(history,at)?
+        if !same_call(item,data) { fail incompatible() }
+        let key = text(item,"call")
+        let sent = text(data,"call")
+        let prefix = "$id:"
+        if !sent.starts_with(prefix) || !key.starts_with(prefix) { fail incompatible() }
+        let current = std.num.parse_u64(sent[prefix.len()..sent.len()]) ?? fail incompatible()
+        let actual = std.num.parse_u64(key[prefix.len()..key.len()]) ?? fail incompatible()
+        if key != "$id:$actual" || current >= state.seq || actual >= state.seq || actual < current+skip ||
+            at > 0 && current <= previous || !open.is_empty() && actual != current+skip ||
+            actual-current-skip > found*2 || (actual-current-skip)%2 != 0 { fail incompatible() }
+        skip = actual-current
+        found = 0
+        previous = current
+        at += 1
+        if !answers.contains(key) {
+            if open.len() >= pending.len() || text(data,"op") != "ask" { fail incompatible() }
+            let row = std.json.Value.parse(pending[open.len()]) ?? fail incompatible()
+            if text(row,"op") != "ask" || key != text(row,"call") ||
+                field(data,"payload").encode() != field(row,"payload").encode() { fail incompatible() }
+            let count = field(field(data,"payload"),"occurrence").as_u64() ?? fail incompatible()
+            open.push(OpenCall { before:current, after:actual, occurrence:count })
+        }
+        reply = hit(answers,key)
+    }
+    fail incompatible()
+}

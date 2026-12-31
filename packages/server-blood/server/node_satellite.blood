@@ -1,0 +1,570 @@
+namespace server
+
+// This computer's side of keeping a project ready on another machine. The
+// choice lives in the machine's registry record. What the machine said and
+// which files it confirmed live here and start again after a restart.
+priv const NODE_SATELLITE_LIST: str = "/api/openchamber/node/satellite/projects"
+priv const NODE_SATELLITE_KEY: str = "/api/openchamber/node/projects/files/key"
+priv const NODE_SATELLITE_FILES: str = "/api/openchamber/node/projects/files/sealed-copy"
+priv const NODE_SATELLITE_NO_FILES: str = "The administrator turned off sending project files to other machines: files that git ignores stay on the computer they are on."
+priv const NODE_SATELLITE_NO_MACHINES: str = "The administrator turned off other machines for this computer: it does not connect to other OpenChamber servers and they do not connect to it as a hub."
+
+priv struct NodeSatelliteSent {
+    key: str,
+    directory: str,
+    digest: str = "",
+    state: ocsatellite.Sent = .Pending,
+}
+
+priv struct NodeSatelliteLive {
+    online: bool = false,
+    due: u64 = 0,
+    reported: Option<Vec<ocsatellite.Kept>> = .None,
+    sent: Map<str,NodeSatelliteSent> = Map.new(),
+}
+
+priv struct NodeSatellites {
+    // One conversation with a machine at a time.
+    busy: Set<str> = Set.new(),
+    machines: Map<str,NodeSatelliteLive> = Map.new(),
+}
+
+priv struct NodeSatelliteFailure { code: str, message: str, status: u16 = 409 }
+
+priv fn node_satellite_route(id: u32) -> bool { id == 2140 || id == 2141 }
+
+priv fn node_satellite_error(failure: NodeSatelliteFailure) -> http.Response {
+    json(failure.status, "{\"error\":${std.json.encode(failure.message)},\"code\":${std.json.encode(failure.code)}}")
+}
+
+priv fn node_satellite_failure(code: str, message: str, status: u16) -> NodeSatelliteFailure {
+    NodeSatelliteFailure { code: code.clone(), message: message.clone(), status }
+}
+
+priv fn node_satellite_missing() -> NodeSatelliteFailure {
+    node_satellite_failure("node_not_found", "There is no such machine", 404)
+}
+
+priv fn node_satellite_blocked(config: Access) -> bool needs { std.sys.Fs, occapabilities.Idna } {
+    let env = config.policy ?? return true
+    let policy = env.policy()
+    policy.policyError.is_some() || !policy.remoteMachines || policy.devicesBlocked
+}
+
+priv fn node_satellite_files_blocked(config: Access) -> bool needs { std.sys.Fs, occapabilities.Idna } {
+    if node_satellite_blocked(config) { return true }
+    let env = config.policy ?? return true
+    !env.policy().remoteMachineFiles
+}
+
+// Only the person at this computer changes what other machines keep. A hub
+// never reaches a second machine through this one.
+priv fn node_satellite_admit(req: http.Request, config: Access, fields: http.ClientHeaders, valid: bool, restricted: bool)
+    -> http.ExchangeHeadVerdict needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
+        return .Reply(problem(404, "Not found"))
+    }
+    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+        return .Reply(problem(400, "Ambiguous credentials"))
+    }
+    if restricted { return .Reply(problem(403, "Owner access required")) }
+    if !valid {
+        if hub(req, config).is_some() { return .Reply(json(403, r#"{"code":"no_transit","error":"Owner access required"}"#)) }
+        return .Reply(problem(401, "Authentication required"))
+    }
+    if !valid_profile(config) { return .Reply(problem(503, "Profile unavailable")) }
+    if node_satellite_blocked(config) { return .Reply(node_satellite_error(node_satellite_failure("enterprise_mode", NODE_SATELLITE_NO_MACHINES, 403))) }
+    .Proceed
+}
+
+priv fn node_satellite_rows(book: MachineBook, id: str) -> Option<Vec<ocsatellite.Binding>> {
+    let row = machine_named(book.rows, id)?
+    .Some(ocsatellite.bindings(row.get("satellite") ?? .Null))
+}
+
+priv enum NodeSatelliteEdit { Bind(ocsatellite.Binding), Leave(str), Confirm(Vec<str>) }
+
+// Replaces only this machine's list and only over the registry just read, so a
+// lost race or a failed write leaves every other field as it was.
+priv fn node_satellite_save(config: Access, id: str, edit: NodeSatelliteEdit) -> Result<Vec<ocsatellite.Binding>,NodeSatelliteFailure>
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    for _ in 0..20 {
+        let book = machine_book(config) ?? return .Err(node_satellite_missing())
+        let before = node_satellite_rows(book, id) ?? return .Err(node_satellite_missing())
+        let next: Vec<ocsatellite.Binding> = match edit {
+            .Bind(binding) => ocsatellite.bound(before, binding) ?? return .Err(node_satellite_failure("too_many_satellites", "This machine already keeps 50 projects ready", 400)),
+            .Leave(identity) => ocsatellite.leaving(before, identity),
+            .Confirm(removed) => ocsatellite.confirmed(before, removed),
+        }
+        let rows: Vec<std.json.Value> = []
+        for row in book.rows {
+            if field_text(row, "id") == id { rows.push(push_change(row, "satellite", ocsatellite.rows_of(next))) }
+            else { rows.push(row.clone()) }
+        }
+        if machine_save(config, book, move rows) { return .Ok(move next) }
+        std.sys.Clock.sleep(std.time.Duration { ns: 50000000 })
+    }
+    .Err(node_satellite_failure("nodes_failed", "The machines registry could not be saved", 500))
+}
+
+priv struct NodeSatelliteFolder {
+    scope: Access,
+    root: ocfiles.Root,
+    url: str,
+    prefix: str,
+    source: ocsatellite.Source,
+}
+
+// The selected checkout as it is now. Another checkout never stands in for it.
+priv fn node_satellite_folder(config: Access, directory: str) -> Result<NodeSatelliteFolder,NodeSatelliteFailure>
+    needs { PushDisk, ocsatellite.Native, std.sys.Fs, std.os.Libc } {
+    let gone = node_satellite_failure("invalid_path", "The source project folder is unavailable", 400)
+    let scope = project_for_folder(config, directory)
+    if directory.is_empty() || scope.root != directory { return .Err(gone) }
+    let root = ocfiles.Root.pin(directory) ?? return .Err(gone)
+    if !project_source_current(scope, root) || refusal(scope, directory, false).is_some() { return .Err(gone) }
+    let none = node_satellite_failure("no_origin", "This project has no supported, credential-free git origin a machine could clone", 400)
+    let fields = squad_fields([("nested", .Bool(true))])
+    let raw = project_native(scope, root, "project-origin", "", fields) ?? return .Err(none)
+    let doc = std.json.Value.parse(raw) ?? return .Err(none)
+    let url = field_text(doc, "url")
+    let source = ocsatellite.source_of(url, field_text(doc, "remote")) ?? return .Err(none)
+    .Ok(NodeSatelliteFolder { scope, root, url, prefix: field_text(doc, "prefix"), source })
+}
+
+priv fn node_satellite_names(paths: Vec<str>) -> std.json.Value {
+    std.json.Value.parse(std.json.encode(paths)) ?? .Null
+}
+
+// Reads the files in place. Neither their content nor a hash of one file is returned.
+priv fn node_satellite_check(folder: NodeSatelliteFolder, directory: str, files: Vec<str>, places: Vec<str>) -> Option<std.json.Value>
+    needs { PushDisk, std.sys.Fs, std.os.Libc } {
+    let fields = squad_fields([("nested", .Bool(true)), ("origin", .Str(folder.url.clone())), ("directory", .Str(directory.clone())),
+        ("files", node_satellite_names(files)), ("to", node_satellite_names(places))])
+    try std.json.Value.parse(project_native(folder.scope, folder.root, "project-check", "", fields)?)
+}
+
+priv fn node_satellite_old(name: str) -> NodeSatelliteFailure {
+    node_satellite_failure("insecure_route", "Update OpenChamber on $name to send files to it over this connection", 409)
+}
+
+priv fn node_satellite_name(config: Access, id: str) -> str needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    let book = machine_book(config) ?? return id.clone()
+    let row = machine_named(book.rows, id) ?? return id.clone()
+    let name = field_text(row, "name")
+    if name.is_empty() { id.clone() } else { name }
+}
+
+// The machine signs its file key with the identity it was paired under.
+priv fn node_satellite_proof(config: Access, peer: MachinePeer, folder: NodeSatelliteFolder) -> Result<std.json.Value,NodeSatelliteFailure>
+    needs { PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    if node_satellite_files_blocked(config) { return .Err(node_satellite_failure("enterprise_mode", NODE_SATELLITE_NO_FILES, 403)) }
+    let name = node_satellite_name(config, peer.id)
+    let reply = node_satellite_call(config, peer, NODE_SATELLITE_KEY, "", "GET", 15000) ?? return .Err(node_satellite_failure("node_unreachable", "The machine cannot be reached right now", 503))
+    if reply.status == 404 || reply.status == 405 { return .Err(node_satellite_old(name)) }
+    if reply.status != 200 {
+        return .Err(node_satellite_failure("file_key_unavailable", "Could not verify the file encryption key on $name", if reply.status >= 500 { 503 } else { 409 }))
+    }
+    let changed = node_satellite_failure("machine_key_changed", "$name presents a different key than when it was added. Add it again if it was reinstalled.", 409)
+    let fields = squad_fields([("proof", reply.data.clone())])
+    if !answer_unique(reply.data) || project_native(folder.scope, folder.root, "project-verify", peer.server_id, fields).is_none() { return .Err(changed) }
+    for _ in 0..5 {
+        if project_pin_key(config, peer, reply.data) { return .Ok(reply.data) }
+        std.sys.Clock.sleep(std.time.Duration { ns: 50000000 })
+    }
+    .Err(changed)
+}
+
+// The peer was verified for this conversation. Ask who answers once more, since
+// a forwarded port can change hands between two slow calls.
+priv fn node_satellite_call(config: Access, peer: MachinePeer, path: str, body: str, method: str, wait: u64) -> Option<MachineAnswer>
+    needs { PushDisk, occapabilities.Idna, std.sys.Fs, http.Client } {
+    let data: Option<str> = if body.is_empty() { .None } else { .Some(body.clone()) }
+    if peer.port == 0 {
+        return machine_deliver(config, 0, peer.relay, peer.server_id, peer.token, path, data, false, false, "", wait, if method == "PUT" { "PUT" } else { "" })
+    }
+    if !machine_answers(peer.port, peer.server_id) { return .None }
+    let url = "http://127.0.0.1:${peer.port}$path"
+    let call = if method == "PUT" { http.ClientRequest.put(url) } else if method == "POST" { http.ClientRequest.post(url) } else { http.ClientRequest.get(url) }
+    if data is .Some(text) { call = call.with_json_body(text) }
+    call = call.with_header("Authorization", "Bearer ${peer.token}") ?? return .None
+    let reply = http.Client.execute(call.with_max_response_bytes(1048576).with_timeout(http.ClientTimeout { total_ms: wait })) ?? return .None
+    .Some(MachineAnswer { status: reply.status.to_u64(), data: std.json.Value.parse_bytes(reply.body) ?? .Null })
+}
+
+priv fn node_satellite_remember(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, identity: str, sent: NodeSatelliteSent) {
+    pages.with_mutex { mut p =>
+        let live = p.node_satellites.machines.remove(id) ?? NodeSatelliteLive {}
+        live.sent.insert(identity.clone(), sent.clone())
+        p.node_satellites.machines.insert(id.clone(), move live)
+    }
+}
+
+priv fn node_satellite_forget(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, identity: str) {
+    pages.with_mutex { mut p =>
+        let live = p.node_satellites.machines.remove(id) ?? NodeSatelliteLive {}
+        let _ = live.sent.remove(identity)
+        live.due = 0
+        p.node_satellites.machines.insert(id.clone(), move live)
+    }
+}
+
+priv fn node_satellite_all(binding: ocsatellite.Binding, reason: str, code: str = "") -> ocsatellite.Sent {
+    let rows: Vec<ocsatellite.Withheld> = []
+    for path in binding.files { rows.push(ocsatellite.Withheld { path: path.clone(), reason: reason.clone(), code: code.clone() }) }
+    .Refused(move rows)
+}
+
+// Returns None when the machine did not answer: the files stay pending.
+priv fn node_satellite_deliver(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, peer: MachinePeer,
+    binding: ocsatellite.Binding, item: ocsatellite.Kept, directory: str) -> Option<NodeSatelliteSent>
+    needs { PushDisk, ocsatellite.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let key = ocsatellite.binding_key(binding)
+    let result = NodeSatelliteSent { key: key.clone(), directory: directory.clone() }
+    if node_satellite_files_blocked(config) {
+        result.state = node_satellite_all(binding, NODE_SATELLITE_NO_FILES)
+        return .Some(move result)
+    }
+    let gone = node_satellite_all(binding, "The selected checkout no longer has this repository")
+    let folder = match node_satellite_folder(config, binding.sourceDirectory) {
+        .Ok(found) => found,
+        .Err(_) => { result.state = gone; return .Some(move result) }
+    }
+    if folder.source.identity != binding.identity { result.state = gone; return .Some(move result) }
+    if folder.prefix != binding.sourcePrefix {
+        result.state = node_satellite_all(binding, "The selected folder moved inside its repository. Bind the project again")
+        return .Some(move result)
+    }
+    let .Some(prefix) = item.prefix else {
+        result.state = node_satellite_all(binding, "The machine did not report where its project folder is inside the repository")
+        return .Some(move result)
+    }
+    if !project_destination(directory) {
+        result.state = node_satellite_all(binding, "The machine did not report a project folder of its own")
+        return .Some(move result)
+    }
+    let refused: Vec<ocsatellite.Withheld> = []
+    let files: Vec<str> = []
+    let places: Vec<str> = []
+    for path in binding.files {
+        let .Some(place) = ocsatellite.place_of(path, folder.prefix, prefix) else {
+            refused.push(ocsatellite.Withheld { path: path.clone(), reason: "The file does not fit inside the project folder registered on the machine" })
+            continue
+        }
+        files.push(path.clone())
+        places.push(place)
+    }
+    let digest = ""
+    if !files.is_empty() {
+        let .Some(checked) = node_satellite_check(folder, directory, files, places) else { result.state = gone; return .Some(move result) }
+        digest = field_text(checked, "digest")
+        let rows = checked.get("refused") ?? .Null
+        for i in 0..rows.len() {
+            let .Some(row) = rows.at_view(i) else { continue }
+            let reason = if field_text(row, "reason") == "tracked" { "Git no longer ignores this file in the selected checkout" }
+                else { "The file is missing, unsafe to read, or above the size limit" }
+            refused.push(ocsatellite.Withheld { path: field_text(row, "path"), reason })
+        }
+    }
+    if !refused.is_empty() || digest.is_empty() { result.state = .Refused(move refused); return .Some(move result) }
+    let previous: Option<NodeSatelliteSent> = pages.with_mutex { mut p =>
+        let .Some(live) = p.node_satellites.machines.get_view(peer.id) else { return .None }
+        live.sent.lookup(binding.identity)
+    }
+    if previous is .Some(done) {
+        if done.key == key && done.directory == directory && done.digest == digest { return .Some(done.clone()) }
+    }
+    node_satellite_remember(pages, peer.id, binding.identity, result)
+    let proof = match node_satellite_proof(config, peer, folder) {
+        .Ok(value) => value,
+        .Err(failure) => {
+            if failure.status >= 500 { return .None }
+            result.state = node_satellite_all(binding, failure.message, if failure.code == "insecure_route" { failure.code } else { "" })
+            return .Some(move result)
+        }
+    }
+    let fields = squad_fields([("nested", .Bool(true)), ("proof", proof), ("origin", .Str(folder.url.clone())), ("directory", .Str(directory.clone())),
+        ("files", node_satellite_names(files)), ("to", node_satellite_names(places))])
+    let .Some(wire) = project_native(folder.scope, folder.root, "project-seal", peer.server_id, fields) else {
+        result.state = gone
+        return .Some(move result)
+    }
+    if node_satellite_files_blocked(config) {
+        result.state = node_satellite_all(binding, NODE_SATELLITE_NO_FILES)
+        return .Some(move result)
+    }
+    // A removal or a new choice made meanwhile wins over this delivery.
+    let now = node_satellite_rows(machine_book(config)?, peer.id)?
+    let wanted = false
+    for row in now { if ocsatellite.binding_key(row) == key { wanted = true } }
+    if !wanted { return .None }
+    let reply = node_satellite_call(config, peer, NODE_SATELLITE_FILES, wire, "POST", 60000)?
+    if reply.status >= 500 { return .None }
+    if reply.status < 200 || reply.status >= 300 {
+        let code = field_text(reply.data, "code")
+        if (reply.status == 404 && code != "project_not_found") || reply.status == 405 {
+            result.state = node_satellite_all(binding, node_satellite_old(node_satellite_name(config, peer.id)).message, "insecure_route")
+        } else {
+            let message = field_text(reply.data, "error")
+            result.state = node_satellite_all(binding, if message.is_empty() { "The machine answered with ${reply.status}" } else { message })
+        }
+        return .Some(move result)
+    }
+    let receipt = std.json.decode<ProjectReceipt>(reply.data.encode()) ?? ProjectReceipt { written: [], kept: [] }
+    let kept: Vec<str> = []
+    for i in 0..files.len() {
+        if receipt.kept.contains(places[i]) { kept.push(files[i].clone()) }
+        else if !receipt.written.contains(places[i]) {
+            refused.push(ocsatellite.Withheld { path: files[i].clone(), reason: "The machine did not confirm writing this file" })
+        }
+    }
+    if refused.is_empty() {
+        result.digest = digest
+        result.state = .Delivered(move kept)
+    } else { result.state = .Refused(move refused) }
+    .Some(move result)
+}
+
+// `force` sends the list even when the machine already names every project:
+// after a change here and after the machine came back. The caller holds the turn.
+priv fn node_satellite_pass(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, force: bool)
+    needs { DesktopChannel, PushDisk, ocsatellite.Native, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let found = verified_machine(config, id)
+    let reported: Option<Vec<ocsatellite.Kept>> = .None
+    let again = pages.with_mutex { mut p =>
+        let live = p.node_satellites.machines.remove(id) ?? NodeSatelliteLive {}
+        let back = !live.online
+        live.online = found.is_some()
+        if found.is_none() { live.reported = .None; live.sent = Map.new() }
+        p.node_satellites.machines.insert(id.clone(), move live)
+        back
+    }
+    let .Some(peer) = found else { return }
+    let rows = node_satellite_rows(machine_book(config) ?? return, id) ?? return
+    reported = ocsatellite.kept_of(peer.status.get("satellite") ?? .Null)
+    let send = (force || again) && !rows.is_empty()
+    let removed: Vec<str> = []
+    for row in rows {
+        if row.removing { removed.push(ocsatellite.binding_key(row)); send = true; continue }
+        if reported is .Some(list) && ocsatellite.kept_row(list, row.identity).is_none() { send = true }
+    }
+    if send {
+        let reply = node_satellite_call(config, peer, NODE_SATELLITE_LIST, ocsatellite.wanted_list(rows), "PUT", 30000)
+        if reply is .Some(answer) && answer.status >= 200 && answer.status < 300 {
+            if ocsatellite.kept_of(answer.data.get("satellite") ?? .Null) is .Some(list) {
+                reported = .Some(list.clone())
+                if !removed.is_empty() { let _ = node_satellite_save(config, id, .Confirm(removed)) }
+            }
+        }
+    }
+    pages.with_mutex { mut p =>
+        let live = p.node_satellites.machines.remove(id) ?? NodeSatelliteLive {}
+        live.reported = reported.clone()
+        p.node_satellites.machines.insert(id.clone(), move live)
+    }
+    let .Some(list) = reported else { return }
+    for row in rows {
+        let item = ocsatellite.kept_row(list, row.identity)
+        let cloning = if item is .Some(found) { found.state == "cloning" } else { true }
+        if cloning || row.removing || row.files.is_empty() {
+            pages.with_mutex { mut p =>
+                let live = p.node_satellites.machines.remove(id) ?? NodeSatelliteLive {}
+                let _ = live.sent.remove(row.identity)
+                p.node_satellites.machines.insert(id.clone(), move live)
+            }
+            continue
+        }
+        let .Some(ready) = item else { continue }
+        let .Some(directory) = ready.directory else { continue }
+        if ready.state != "ready" { continue }
+        if node_satellite_deliver(config, pages, peer, row, ready, directory) is .Some(sent) {
+            node_satellite_remember(pages, id, row.identity, sent)
+        }
+    }
+}
+
+priv fn node_satellite_claim(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> bool {
+    pages.with_mutex { mut p => p.node_satellites.busy.insert(id.clone()) }
+}
+
+priv fn node_satellite_release(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, wait: u64) needs { std.sys.Clock } {
+    let due = std.sys.Clock.now() + wait
+    pages.with_mutex { mut p =>
+        let _ = p.node_satellites.busy.remove(id)
+        let live = p.node_satellites.machines.remove(id) ?? NodeSatelliteLive {}
+        live.due = due
+        p.node_satellites.machines.insert(id.clone(), move live)
+    }
+}
+
+priv fn node_satellite_live(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> NodeSatelliteLive {
+    pages.with_mutex { mut p =>
+        let .Some(live) = p.node_satellites.machines.get_view(id) else { return NodeSatelliteLive {} }
+        live.to_owned()
+    }
+}
+
+priv fn node_satellite_sent(live: NodeSatelliteLive, row: ocsatellite.Binding, item: Option<ocsatellite.Kept>, blocked: bool) -> ocsatellite.Sent {
+    if blocked { return node_satellite_all(row, NODE_SATELLITE_NO_FILES) }
+    let .Some(report) = item else { return .Pending }
+    let .Some(sent) = live.sent.get_view(row.identity) else { return .Pending }
+    if sent.key != ocsatellite.binding_key(row) || report.directory != Option.Some(sent.directory.clone()) { return .Pending }
+    sent.state.clone()
+}
+
+priv fn node_satellite_views(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, rows: Vec<ocsatellite.Binding>, online: bool = true) -> std.json.Value
+    needs { occapabilities.Idna, std.sys.Fs } {
+    let live = node_satellite_live(pages, id)
+    let blocked = node_satellite_files_blocked(config)
+    let items: Vec<std.json.Value> = []
+    for row in rows {
+        let item: Option<ocsatellite.Kept> = if online && live.reported is .Some(list) { ocsatellite.kept_row(list, row.identity) } else { .None }
+        let sent = node_satellite_sent(live, row, item, blocked)
+        items.push(ocsatellite.view(row, item, sent))
+    }
+    .List { items: items.items }
+}
+
+// A clone finishes at any moment. Refusals and lost answers wait their full turn.
+priv fn node_satellite_cloning(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> bool {
+    let live = node_satellite_live(pages, id)
+    if !live.online { return false }
+    for item in live.reported ?? [] { if item.state == "cloning" { return true } }
+    false
+}
+
+priv fn node_satellite_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, stop: std.sync.Channel<u8>)
+    needs { DesktopChannel, PushDisk, ocsatellite.Native, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    loop {
+        match move stop.recv_timeout(1000000000) {
+            .Err(.Timeout) => (),
+            _ => return,
+        }
+        let known = Set.new<str>()
+        if machine_book(config) is .Some(book) {
+            for row in book.rows {
+                let id = field_text(row, "id")
+                let rows = node_satellite_rows(book, id) ?? continue
+                if rows.is_empty() || field_text(row, "clientId").is_empty() { continue }
+                let _ = known.insert(id.clone())
+                if pages.with_mutex({ mut p => p.admission.closed }) { return }
+                if std.sys.Clock.now() < node_satellite_live(pages, id).due || !node_satellite_claim(pages, id) { continue }
+                node_satellite_pass(config, pages, id, false)
+                node_satellite_release(pages, id, if node_satellite_cloning(pages, id) { 2000000000 } else { 10000000000 })
+            }
+        }
+        pages.with_mutex { mut p =>
+            let stale: Vec<str> = []
+            for id in p.node_satellites.machines.keys_view() {
+                if !known.contains(id) && !p.node_satellites.busy.contains(id) { stale.push(id.clone()) }
+            }
+            for id in stale { let _ = p.node_satellites.machines.remove(id) }
+        }
+    }
+}
+
+// Waits for a conversation already under way, then has its own with the new
+// list. Without a turn in time the choice is saved and the loop sends it.
+priv fn node_satellite_push(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta, id: str) -> http.Response
+    needs { DesktopChannel, PushDisk, ocsatellite.Native, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let until = std.sys.Clock.now() + 60000000000
+    let turn = node_satellite_claim(pages, id)
+    while !turn && std.sys.Clock.now() < until && call_live(pages, meta) {
+        std.sys.Clock.sleep(NATIVE_WAIT)
+        turn = node_satellite_claim(pages, id)
+    }
+    if turn {
+        node_satellite_pass(config, pages, id, true)
+        node_satellite_release(pages, id, 0)
+    }
+    let book = machine_book(config) ?? return node_satellite_error(node_satellite_missing())
+    let rows = node_satellite_rows(book, id) ?? return node_satellite_error(node_satellite_missing())
+    json(200, "{\"satellite\":${node_satellite_views(config, pages, id, rows).encode()}}")
+}
+
+priv fn node_satellite_id(req: http.Request) -> Option<str> {
+    let id = req.param(0)?
+    if !ph_hex(id, 12) { return .None }
+    .Some(id)
+}
+
+priv fn node_satellite_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { DesktopChannel, PushDisk, ocsatellite.Native, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    if !call_live(pages, meta) { return problem(401, "Authentication required") }
+    if node_satellite_blocked(config) { return node_satellite_error(node_satellite_failure("enterprise_mode", NODE_SATELLITE_NO_MACHINES, 403)) }
+    if req.route_id == 2141 {
+        let bad = node_satellite_error(node_satellite_failure("invalid_request", "Name a machine and the project to stop keeping there", 400))
+        let id = node_satellite_id(req) ?? return bad
+        let identity = ""
+        for (name, value) in parameters(req) ?? return bad { if name == "identity" { identity = value.clone() } }
+        if identity.is_empty() || identity.len() > 4096 { return bad }
+        if node_satellite_save(config, id, .Leave(identity.clone())) is .Err(failure) { return node_satellite_error(failure) }
+        node_satellite_forget(pages, id, identity)
+        return node_satellite_push(config, pages, meta, id)
+    }
+    let bad = node_satellite_error(node_satellite_failure("invalid_request", "Name a machine, a project folder of this computer and the files to send", 400))
+    let id = node_satellite_id(req) ?? return bad
+    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return bad
+    let directory = field_text(body, "directory").trim()
+    let picked = std.json.decode<Vec<str>>((body.get("files") ?? .Null).encode()) ?? return bad
+    if !body.is_object() || !answer_unique(body) || directory.is_empty() || directory.len() > 4096 || picked.len() > 100 ||
+        project_for_folder(config, directory).root != directory { return bad }
+    let folder = match node_satellite_folder(config, directory) {
+        .Ok(found) => found,
+        .Err(failure) => return node_satellite_error(failure),
+    }
+    let files: Vec<str> = []
+    for name in picked {
+        if name.is_empty() || name.len() > 1000 { return bad }
+        let path = ocsatellite.relative_path(name) ?? return node_satellite_error(node_satellite_failure("invalid_path", "$name is not a path inside the project", 400))
+        if !files.contains(path) { files.push(path) }
+    }
+    files.sort()
+    let known = node_satellite_rows(machine_book(config) ?? return node_satellite_error(node_satellite_missing()), id)
+    if !files.is_empty() {
+        if node_satellite_files_blocked(config) { return node_satellite_error(node_satellite_failure("enterprise_mode", NODE_SATELLITE_NO_FILES, 403)) }
+        let checked = node_satellite_check(folder, directory, files, files) ?? return node_satellite_error(node_satellite_failure("invalid_path", "The source project folder is unavailable", 400))
+        let refused = checked.get("refused") ?? .Null
+        for i in 0..refused.len() {
+            let row = refused.at_view(i) ?? continue
+            if field_text(row, "reason") != "tracked" { continue }
+            return node_satellite_error(node_satellite_failure("path_not_ignored", "${field_text(row, "path")} is tracked by git, so the machine gets it from the repository", 400))
+        }
+        if known.is_none() { return node_satellite_error(node_satellite_missing()) }
+        let peer = verified_machine(config, id) ?? return node_satellite_error(node_satellite_failure("node_unreachable", "The machine cannot be reached right now", 503))
+        if node_satellite_proof(config, peer, folder) is .Err(failure) { return node_satellite_error(failure) }
+    }
+    if known.is_none() { return node_satellite_error(node_satellite_missing()) }
+    if !call_live(pages, meta) { return problem(401, "Authentication required") }
+    let binding = ocsatellite.Binding { identity: folder.source.identity.clone(), cloneUrl: folder.source.clone_url.clone(), files,
+        sourceDirectory: directory, sourcePrefix: folder.prefix.clone() }
+    if node_satellite_save(config, id, .Bind(binding.clone())) is .Err(failure) { return node_satellite_error(failure) }
+    node_satellite_forget(pages, id, binding.identity)
+    node_satellite_push(config, pages, meta, id)
+}
+
+priv fn node_satellite_shown(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, book: MachineBook, node: std.json.Value) -> std.json.Value
+    needs { occapabilities.Idna, std.sys.Fs } {
+    let id = field_text(node, "id")
+    let rows = node_satellite_rows(book, id) ?? return node.clone()
+    if rows.is_empty() { return node.clone() }
+    fork_replace(node, "satellite", node_satellite_views(config, pages, id, rows, field_text(node, "reach") == "online"))
+}
+
+// The registry view cannot know what happened to the files. Fill that in where
+// machines are listed or one is returned.
+priv fn node_satellite_reply(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, move reply: http.Response) -> http.Response
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    if reply.status != 200 { return reply }
+    let book = machine_book(config) ?? return reply
+    let doc = std.json.Value.parse_bytes(reply.body.as_bytes()) ?? return reply
+    let nodes = doc.get("nodes") ?? .Null
+    if nodes.is_array() {
+        let items: Vec<std.json.Value> = []
+        for i in 0..nodes.len() { items.push(node_satellite_shown(config, pages, book, nodes.at(i) ?? .Null)) }
+        return json(200, fork_replace(doc, "nodes", .List { items: items.items }).encode())
+    }
+    let node = doc.get("node") ?? .Null
+    if !node.is_object() { return reply }
+    json(200, fork_replace(doc, "node", node_satellite_shown(config, pages, book, node)).encode())
+}

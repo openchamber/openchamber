@@ -1,0 +1,153 @@
+namespace core
+
+priv fn fgw_hostname(c: Call, text: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if text.is_empty() { return c.null() }
+    let url = core.napi.js_global(c.env, "URL")?
+    let address = c.string(if text.contains("://") { text.clone() } else { "https://$text" })?
+    let name = c.null()
+    if core.napi.js_is_true(c.env, c.method(url, "canParse", [address])?)? {
+        name = c.get(core.napi.js_new(c.env, url, [address])?, "hostname")?
+    } else {
+        let parts = forge_match(c, c.string(text)?, r"^(?:[^@/:\s]+@)?([^/:\s]+):")?
+        if git_present(c, parts)? { name = core.napi.js_at(c.env, parts, 1)? }
+    }
+    if !core.napi.js_truthy(c.env, name)? { return c.null() }
+    c.method(name, "toLowerCase", [])?
+}
+
+pub fn fgw_host(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !git_present(c, c.arg(0))? { return c.null() }
+    fgw_hostname(c, fg_string(c, c.arg(0))?.trim())?
+}
+
+priv fn fgw_endpoint(c: Call, remote: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = forge_word(c, remote, "displayUrl")?.trim()
+    let host = fgw_hostname(c, text)?
+    if !git_present(c, host)? { return c.null() }
+    let endpoint = c.object()?
+    c.set(endpoint, "host", host)?
+    let url = core.napi.js_global(c.env, "URL")?
+    let raw = c.string(text)?
+    let lower = c.text(c.method(raw, "toLowerCase", [])?)?
+    let ssh = lower.starts_with("ssh://")
+    if (ssh || lower.starts_with("http://") || lower.starts_with("https://")) &&
+        core.napi.js_is_true(c.env, c.method(url, "canParse", [raw])?)? {
+        let parsed = core.napi.js_new(c.env, url, [raw])?
+        let port = c.get(parsed, "port")?
+        let fallback: f64 = if ssh { 22.0 } else if lower.starts_with("http://") { 80.0 } else { 443.0 }
+        let number = if core.napi.js_truthy(c.env, port)? {
+            c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [port])?
+        } else { c.number(fallback)? }
+        c.set(endpoint, if ssh { "sshPort" } else { "port" }, number)?
+    } else if !text.contains("://") && git_present(c, forge_match(c, raw, r"^(?:[^@/:\s]+@)?[^/:\s]+:[^\s]+$")?)? {
+        c.set(endpoint, "sshPort", c.number(22.0)?)?
+    }
+    endpoint
+}
+
+priv fn fgw_key(c: Call, identity: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let provider = forge_word(c, identity, "provider")?
+    let instance = forge_word(c, identity, "instance")?
+    c.string("$provider:$instance")?
+}
+
+priv fn fgw_add(c: Call, frame: u64, identity: u64, account: u64, name: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let context = fg_pick(c, frame, ["directory", "repositoryId"])?
+    for key in ["provider", "instance"] { c.set(context, key, c.get(identity, key)?)? }
+    c.set(context, "accountId", account)?
+    c.set(context, "bindingRevision", c.get(frame, "revision")?)?
+    c.set(context, "primaryRemote", name)?
+    let _ = c.method(c.get(frame, "contexts")?, "push", [context])?
+}
+
+pub fn fgw_begin(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let read = c.arg(1)
+    let repo = c.get(read, "repository")?
+    let frame = c.object()?
+    let covered = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    c.set(frame, "directory", c.arg(0))?
+    c.set(frame, "repositoryId", c.get(repo, "repositoryId")?)?
+    c.set(frame, "revision", c.get(read, "revision")?)?
+    c.set(frame, "covered", covered)?
+    c.set(frame, "contexts", core.napi.js_list(c.env, [])?)?
+    let remotes = c.get(repo, "remotes")?
+    for entry in fg_items(c, forge_field(c, c.get(read, "binding")?, "providers")?)? {
+        let state = forge_word(c, entry, "readiness")?
+        if state != "account-unavailable" { let _ = c.method(covered, "add", [fgw_key(c, entry)?])? }
+        if state != "ready" { continue }
+        let name = c.get(entry, "primaryRemote")?
+        let fingerprint = c.undefined()
+        for remote in fg_items(c, remotes)? {
+            if core.napi.js_same(c.env, name, c.get(remote, "name")?)? {
+                fingerprint = c.get(c.get(remote, "fetch")?, "fingerprint")?
+                break
+            }
+        }
+        if core.napi.js_same(c.env, fingerprint, forge_field(c, c.get(entry, "endpoint")?, "fingerprint")?)? {
+            fgw_add(c, frame, entry, c.get(entry, "accountId")?, name)?
+        }
+    }
+    let ordered = c.method(remotes, "slice", [])?
+    let _ = c.method(ordered, "sort", [c.arg(2)])?
+    c.set(frame, "remotes", ordered)?
+    frame
+}
+
+pub fn fgw_identify(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let endpoint = fgw_endpoint(c, c.get(c.arg(1), "push")?)?
+    if !git_present(c, endpoint)? { endpoint = fgw_endpoint(c, c.get(c.arg(1), "fetch")?)? }
+    if !git_present(c, endpoint)? { return c.null() }
+    for owner in fg_items(c, c.arg(2))? {
+        let args = fg_copy(c, endpoint)?
+        for key in ["knownInstances", "knownSshHosts"] { c.set(args, key, c.get(owner, key)?)? }
+        let instance = c.method(c.get(owner, "auth")?, "ownsHost", [args])?
+        if !core.napi.js_truthy(c.env, instance)? { continue }
+        let identity = fg_pick(c, owner, ["provider"])?
+        c.set(identity, "instance", instance)?
+        if core.napi.js_is_true(c.env, c.method(c.get(c.arg(0), "covered")?, "has", [fgw_key(c, identity)?])?)? { return c.null() }
+        return identity
+    }
+    c.null()
+}
+
+pub fn fgw_context(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_truthy(c.env, c.arg(2))? {
+        let _ = c.method(c.get(c.arg(0), "covered")?, "add", [fgw_key(c, c.arg(1))?])?
+        fgw_add(c, c.arg(0), c.arg(1), c.arg(2), c.arg(3))?
+    }
+    c.undefined()
+}
+
+pub fn fgw_select(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let labels: Vec<str> = []
+    let order = fg_items(c, c.arg(1))?
+    for descriptor in order {
+        for context in fg_items(c, c.arg(0))? {
+            if core.napi.js_same(c.env, c.get(context, "provider")?, c.get(descriptor, "id")?)? { return context }
+        }
+        labels.push(forge_word(c, descriptor, "label")?)
+    }
+    let named = std.text.join(labels, ", ")
+    if labels.len() > 1 {
+        let last = labels.pop() ?? ""
+        let others = std.text.join(labels, ", ")
+        named = "$others or $last"
+    }
+    let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string("No connected $named account can read this project")?])?
+    c.set(error, "status", c.number(409.0)?)?
+    c.set(error, "code", c.string("AUTHENTICATION_REQUIRED")?)?
+    core.napi.js_throw(c.env, error)?
+    c.undefined()
+}
+
+pub fn fgw_head(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let head = c.arg(1)
+    let out = fg_pick(c, head, ["headBranch"])?
+    let source = fg_pick(c, c.arg(0), ["context"])?
+    c.set(source, "project", c.get(head, "project")?)?
+    c.set(source, "number", c.get(c.arg(0), "number")?)?
+    c.set(source, "expectedHeadSha", c.get(head, "headSha")?)?
+    c.set(source, "requestedRemoteName", c.call(c.arg(2), c.undefined(), [c.get(head, "headOwner")?])?)?
+    c.set(out, "sourceRequest", source)?
+    out
+}

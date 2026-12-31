@@ -1,0 +1,180 @@
+namespace server
+
+priv struct TreeRun {
+    creation: Option<SessionTree> = .None
+    session_hold: bool = false
+    p: std.ffi.MutPtr<u8>
+    scope: TreeScope
+    deadline: u64
+}
+
+priv fn tree_git(run: TreeRun, co: ocrepo.Checkout, command: octree.Command, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<octree.Output>
+    needs { FetchNative, IndexProcess, std.sys.Fs, std.os.Libc, ocrepo.Native, std.sys.Clock } {
+    if !ocrepo.current(run.scope.origin) || !refs_peer(config, co) || !tree_pinned(run.scope,config,co) { return .None }
+    if run.creation is .Some(spec) {
+        if !session_tree_live(config,meta,pages) || !tree_config_safe(co.common_dir,co.git_dir) ||
+            std.sys.Clock.now() >= run.deadline { return .None }
+        return session_tree_command(spec,command)
+    }
+    let request = ocgitindex.Command { root: co.root.clone(), args: command.args.clone(),
+        input: command.input.clone(), temporary: command.temporary }
+    let .Some(out) = git_command(run.p, request, co, config, meta, pages, run.deadline, [], command.identity) else { return .None }
+    .Some(octree.Output { code: out.code, out: out.out.clone() })
+}
+
+// Put a parked checkout back under its public name without Git, so an ended
+// request or a passed deadline cannot strand it. Never replace files that
+// appeared there meanwhile.
+priv fn tree_unpark(co: ocrepo.Checkout, parked: str, pointer: str, back: str) -> bool
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, std.sys.Clock } {
+    if !repo_missing(co.root) || repo_missing(parked) || repo_missing("${co.git_dir}/HEAD") { return false }
+    if !tree_return(parked, co.root) { return false }
+    for (path, text) in [("${co.root}/.git", pointer.clone()), ("${co.git_dir}/gitdir", back.clone())] {
+        if repo_text(path) != .Some(text.clone()) { std.sys.Fs.write_atomic(path, text) ?? return false }
+    }
+    repo_bind(co.root) == .Some(co.clone())
+}
+
+// Nothing can enter the checkout by its public name now. Look for remaining
+// users before the last comparison, so it sees everything they wrote.
+priv fn tree_remove_parked(run: TreeRun, co: ocrepo.Checkout, parked: str, cmd: octree.Command, force: bool, discard: bool,
+    config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<octree.Output>
+    needs { FetchNative, IndexProcess, std.sys.Fs, std.os.Libc, ocrepo.Native, std.sys.Clock, std.sys.Env, http.Client } {
+    let .Some(tmp) = repo_bind(parked) else { return .None }
+    if tmp.git_dir != co.git_dir || tmp.common_dir != co.common_dir ||
+        (run.session_hold && !tree_vacant(config, co.root, run.deadline)) || !tree_left(parked, run.deadline) ||
+        !repo_missing("${co.git_dir}/index.lock") || !tree_clean(run, tmp, config, meta, pages, force, discard) ||
+        !repo_missing(co.root) { return .None }
+    let removal = cmd.clone()
+    let _ = removal.args.pop() ?? return .None
+    removal.args.push(parked.clone())
+    let .Some(done) = tree_git(run, run.scope.query, removal, config, meta, pages) else { return .None }
+    if done.code != 0 || !repo_missing(parked) || !repo_missing(co.git_dir) || !repo_missing(co.root) { return .None }
+    std.sys.Fs.remove(tree_marker(run.scope, co.root)) ?? return .None
+    if !contributor_forget(config,co,run.scope.target_pin) { return .None }
+    .Some(done)
+}
+
+priv fn tree_apply(scope: TreeScope, body: std.json.Value, config: Access, home: str, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, deadline: u64, mut pin: str, naming: bool = false, creating: bool = false) -> http.Response
+    needs { FetchNative, IndexProcess, ocrepo.Native, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    let changed = problem(409, "Worktree changed")
+    if tree_scope(config, scope.origin, scope.query.root, body, meta.route_id) != .Some(scope.clone()) { return changed }
+    if !repo_missing("${scope.journal}.pending") || (!repo_missing(scope.journal) && repo_text(scope.journal).is_none()) {
+        return problem(500, "Worktree journal unavailable")
+    }
+    let op = if creating { octree.Operation.Create } else if naming { octree.Operation.Name } else { tree_op(meta.route_id) }
+    // Reject client-supplied contributor authority before preparing the checkout directory.
+    if op is .Create || op is .Validate {
+        let pull = !(body.get("changeRequestSource") ?? .Null).is_null()
+        if body.get_view("contributorFork").is_some() || body.get_view("changeRequestTransfer").is_some() ||
+            body.get_view("contributorTransferComplete").is_some() || (pull && body.get_view("ensureRemoteUrl").is_some()) ||
+            (pull && config.git_store && body.get_view("directory").is_some()) {
+            return json(400,r#"{"code":"INVALID_CONTRIBUTOR_WORKTREE","error":"Invalid contributor worktree request"}"#)
+        }
+    }
+    let creation: Option<SessionTree> = .None
+    if creating {
+        if scope.query != scope.origin || scope.source_pin.revision != 0 || !session_tree_live(config,meta,pages) ||
+            !tree_config_safe(scope.origin.common_dir,scope.origin.git_dir) { return problem(403,"Worktree not authorized") }
+        let spec = SessionTree { root: scope.origin.root.clone(), path: "${scope.root}/${field_text(body,"name")}",
+            branch: field_text(body,"branchName") }
+        if !repo_missing(spec.path) || !repo_missing(tree_marker(scope,spec.path)) { return changed }
+        match session_tree_add(spec) {
+            .Err(status) => return problem(status,"Worktree unavailable"),
+            .Ok(head) => spec.head = head.clone(),
+        }
+        creation = .Some(spec)
+    }
+    if op is .Create {
+        let dir = agent_dir(scope.root) ?? return changed
+        dir.close_quiet()
+    }
+    let release = config.git_empty && !config.managed && config.upstream == 0 && config.upstream_auth.is_empty()
+    let held = false
+    defer { if held { pages.with_mutex { mut p => p.tree_releasing = false } } }
+    // Both owned and external Core must supply the complete inventory.
+    // A configured upstream never inherits the offline empty-session grant.
+    if (op is .Remove || op is .Checked || op is .Archive) && scope.target is .Some(target) &&
+        scope.query == scope.origin && config.supervised.is_none() && config.satellite.is_empty() &&
+        (config.external_core || (!config.password_configured && config.dist.is_empty())) && config.move_session.is_empty() &&
+        config.upstream != 0 && !config.upstream_auth.is_empty() && !scope.contents.is_empty() && answer_unique(body) {
+        held = pages.with_mutex { mut p =>
+            let .Some(ticket) = p.calls.lookup(meta.conn_id.slot) else { return false }
+            if ticket.id != meta.request_id || (ticket.browser != 0 && !config.external_core) || p.admission.closed ||
+                p.tree_releasing { return false }
+            // Other readers and event streams may stay. A second writer may not.
+            let writers: u64 = 0
+            p.calls.for_each { _, call => if call.writing { writers += 1 } }
+            if !ticket.writing || writers != 1 { return false }
+            p.tree_releasing = true
+            true
+        }
+        if held && repo_live(config,meta,pages) && tree_ready_for_release(scope,target) {
+            // tree_remove repeats the session checks once the public name is gone.
+            release = tree_vacant(config,target.root,deadline) && tree_dispose(config,target.root,deadline) &&
+                tree_idle(target.root,deadline) && repo_live(config,meta,pages) &&
+                tree_scope(config,scope.origin,scope.query.root,body,meta.route_id) == .Some(scope.clone())
+        }
+    }
+    let (pid, nonce) = std.sys.Fs.temp_seed(scope.root)
+    let ctx = octree.Context { owner: scope.owner.clone(), live_owner: scope.owner.clone(),
+        checkout: scope.query.clone(), directory: scope.query.root.clone(), target: scope.target.clone(),
+        worktree_root: scope.root.clone(), journal: scope.journal.clone(), generated: ["tree-$pid-$nonce"],
+        external_core: !config.managed && config.upstream != 0,
+        release_allowed: release, contributor: if op is .Remove || op is .Checked || op is .Archive || op is .Teardown {
+            scope.target_pin.revision > 0
+        } else { scope.source_pin.revision > 0 },
+        now_ms: (std.sys.Clock.wall().ns / 1000000).to_u64() }
+    if ctx.contributor && (op is .Trust || op is .Decide) {
+        let .Some((inspection,_)) = contributor_inspection(scope,config) else {
+            return json(409,r#"{"code":"STALE_CONFIG","error":"Contributor worktree changed"}"#)
+        }
+        ctx.inspection = .Some(inspection)
+    }
+    let extra = std.sync.Mutex.new(Vec.new<RefTicket>())
+    if creating { ctx.generated = [] }
+    defer { let _ = extra.into_inner() }
+    if naming {
+        if ctx.checkout != scope.origin && !extra.with({ mut items => refs_begin(mut items,ctx.checkout) }) { return changed }
+        if !naming_allowed(scope,body,config,meta,pages,deadline) { return changed }
+        let reply = octree.apply(ctx,.Name,body) { cmd =>
+            if cmd.kind != "name-owner" || cmd.root != scope.query.root ||
+                !name_current(config,pages,field_text(body,"sessionId"),cmd.root) ||
+                !naming_allowed(scope,body,config,meta,pages,deadline) { return .None }
+            .Some(octree.Output { code: 0, out: "" })
+        }
+        if !extra.with({ mut items => tree_finish(mut items) }) { return changed }
+        return repo_result(move reply)
+    }
+    provide { std.mem.Arena } {
+        let value = std.ffi.CStr.from_str(home) ?? return changed
+        let p = IndexProcess.new(value) ?? return problem(503, "Git process unavailable")
+        let run = TreeRun { p, scope: scope.clone(), deadline, session_hold: held && release, creation }
+        let response = if git_move_route(meta.route_id) && !creating { move_execute(run, ctx, body, config, meta, pages, extra) }
+            else { tree_execute(run, ctx, op, body, config, meta, pages, extra, mut pin) }
+        if IndexProcess.free(p) == 0 { return problem(500, "Git cleanup failed") }
+        if !extra.with({ mut items => tree_finish(mut items) }) { return changed }
+        move response
+    }
+}
+// Windows renames no folder that someone holds, and a virus scanner may hold a
+// moved one for a moment.
+priv fn tree_return(parked: str, root: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let tries: u64 = if std.os.target() is .Windows { 40 } else { 1 }
+    for i in 0..tries {
+        if (try std.sys.Fs.rename(parked, root)) is .Ok(_) { return true }
+        if i + 1 < tries { std.sys.Clock.sleep(std.time.Duration { ns: 50000000 }) }
+    }
+    false
+}
+
+priv struct SessionTree {
+    root: str
+    path: str
+    branch: str
+    head: str = ""
+}
+

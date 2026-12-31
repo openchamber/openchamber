@@ -1,0 +1,64 @@
+namespace core
+
+pub fn git_staged_sides(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let order: Vec<str> = []
+    let sides: Map<str, str> = Map.new()
+    for row in c.text(c.arg(0))?.split("\0") {
+        let tab = row.find("\t") ?? row.len()
+        if tab == row.len() { continue }
+        let fields = row[0..tab].clone().split(" ")
+        if fields.len() < 3 { continue }
+        let path = row[tab + 1..row.len()].clone()
+        let new_path = sides.lookup(path) is .None
+        if new_path { order.push(path.clone()) }
+        if fields[2] == "3" {
+            let mode = fields[0]
+            let oid = fields[1]
+            sides.insert(move path, "$mode $oid")
+        } else if new_path {
+            let zeros = c.text(c.method(c.string("0")?, "repeat", [c.number(fields[1].len().to_f64())?])?)?
+            sides.insert(move path, "0 $zeros")
+        }
+    }
+    let result: Vec<str> = []
+    for path in order {
+        let side = sides.lookup(path) ?? ""
+        result.push("$side\t$path\0")
+    }
+    c.string(std.text.join(result, ""))?
+}
+
+pub fn git_tree_delta(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let map = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    let fields = c.text(c.arg(0))?.split("\0")
+    let i: u64 = 0
+    while i + 1 < fields.len() {
+        let meta = fields[i].split(" ")
+        if meta.len() >= 5 {
+            let row = c.object()?
+            c.set(row, "mode", c.string(meta[1])?)?
+            c.set(row, "oid", c.string(meta[3])?)?
+            c.set(row, "deleted", c.boolean(meta[4] == "D"))?
+            c.method(map, "set", [c.string(fields[i + 1])?, row])?
+        }
+        i += 2
+    }
+    map
+}
+
+pub fn git_submodule_paths(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let paths: Vec<u64> = []
+    for record in c.text(c.arg(0))?.split("\0") {
+        let pos = record.find("\n") ?? record.len()
+        if pos < record.len() { paths.push(c.string(record[pos + 1..record.len()].clone())?) }
+    }
+    core.napi.js_list(c.env, paths)?
+}
+
+pub fn git_shallow_input(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input: Vec<str> = []
+    for line in c.text(c.arg(0))?.split("\n") {
+        if git_test_string(c, c.string(line)?, "^[0-9a-f]{40,64}$")? { input.push("^$line\n") }
+    }
+    c.string(std.text.join(input, ""))?
+}

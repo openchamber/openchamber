@@ -1,0 +1,229 @@
+namespace octerminal
+
+priv fn send(reg: Registry, client: u64, json: str) needs { std.sys.Clock } {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(1)
+    b.push_str(json)
+    receive(reg, client, b.view_of())
+}
+
+priv fn read_frame(reg: Registry, client: u64) -> str needs { pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Process, ProcessTable } {
+    for _ in 0..500 {
+        if poll(reg, client) is .Some(bytes) {
+            assert(bytes.len() > 1 && bytes[0] == 1)
+            return std.text.from_utf8_slice(bytes[1..bytes.len()]) ?? ""
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 5000000 })
+    }
+    ""
+}
+
+// Only the stubborn job holds the writing end of this pipe, so the pipe ends
+// when the job dies.
+priv fn job_ended(move pipe: std.os.Fd) -> bool needs { std.os.Libc, std.sys.Fs } {
+    let data = std.bytes.Bytes.new()
+    let ended = try { std.sys.read_fd_within(pipe.borrow().raw_fd(), "job", mut data, 2000000000, false)? == 0 } catch { std.sys.IoError { .. } => false }
+    std.sys.Fs.close(move pipe) catch { std.sys.IoError { .. } => return false }
+    ended
+}
+
+priv fn test_registry() -> Registry {
+    let env = std.sys.EnvMap.from([
+        ("SHELL", "/bin/sh"), ("PATH", "/usr/bin:/bin"), ("HOME", "/tmp"),
+        ("OPENCHAMBER_LOCAL_TOKEN", "OC_CANARY"), ("OTHER_KEY", "OTHER_CANARY"),
+        ("NODE_CHANNEL_FD", "IPC_CANARY"), ("ENV", "STARTUP_CANARY"),
+    ]) ?? std.sys.EnvMap.empty()
+    provide { std.sys.Env.Fixed(move env) } { init("/tmp") }
+}
+
+test "v3 streams a real tty, isolates clients and replays the final output" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, ProcessTable } {
+        let reg = test_registry()
+        defer { release(move reg) }
+        let peer = share(reg)
+        defer { release(move peer) }
+        let client = connect(reg)
+        let other = connect(peer)
+        assert(read_frame(reg, client).contains("hello"))
+        assert(read_frame(peer, other).contains("hello"))
+        assert(create(reg, "a", 0, 24).status == 400)
+        assert(create(reg, "a", 80, 24).status == 200)
+        assert(create(reg, "b", 80, 24).status == 200)
+        assert(create(reg, "a", 40, 10).body.contains("\"cols\":80"))
+        assert(resize(reg, "a", 123, 501).status == 400)
+        assert(resize(reg, "a", 123, 45).status == 200)
+        receive(reg, client, [])
+        assert(read_frame(reg, client).contains("BAD_FRAME"))
+        send(reg, client, "{\"v\":3,\"t\":\"attach\",\"s\":\"a\"}")
+        send(peer, other, "{\"v\":3,\"t\":\"attach\",\"s\":\"b\"}")
+        assert(read_frame(reg, client).contains("\"cols\":123"))
+        assert(read_frame(peer, other).contains("\"cols\":80"))
+        let command = "test -t 0 && test -t 1 && printf 'REAL%s\\n' TTY; pwd; stty size; env; printf 'last%s\\n' 行; exit 7\r"
+        send(reg, client, "{\"v\":3,\"t\":\"write\",\"s\":\"a\",\"d\":${std.json.encode(command)}}")
+        let text = ""
+        let seq: u64 = 0
+        let done = false
+        for _ in 0..100 {
+            let frame = read_frame(peer, client)
+            let msg = std.json.Cursor.new(frame)
+            assert((msg.str_or("s", "") ?? "") == "a")
+            assert((msg.u64_or("q", 0) ?? 0) == seq + 1)
+            seq += 1
+            if (msg.str_or("t", "") ?? "") == "exit" {
+                assert((msg.u64_or("exitCode", 0) ?? 0) == 7)
+                done = true
+                break
+            }
+            text.push(msg.str_or("d", "") ?? "")
+        }
+        assert(done && text.contains("REALTTY") && text.contains("last行"))
+        assert(text.contains("45 123") && text.contains("/tmp\r\n"))
+        assert(text.contains("TERM=xterm-256color") && !text.contains("CANARY"))
+        send(peer, other, "{\"v\":3,\"t\":\"ping\"}")
+        loop {
+            let frame = read_frame(peer, other)
+            if frame.contains("pong") { break }
+            assert(frame.contains("\"s\":\"b\"") && !frame.contains("REALTTY"))
+        }
+        send(peer, other, "{\"v\":3,\"t\":\"attach\",\"s\":\"a\"}")
+        let snapshot = read_frame(peer, other)
+        assert(snapshot.contains("last行") && snapshot.contains("\"status\":\"exited\""))
+        assert(close(reg, "a").status == 200)
+        assert(read_frame(reg, client).contains("CLOSED"))
+        assert(close(reg, "a").status == 404)
+        disconnect(reg, client)
+        tick(reg)
+        assert(sessions(reg).body.contains("\"b\""))
+        shutdown(reg)
+        assert(create(peer, "c", 80, 24).status == 503)
+    }
+}
+
+test "Linux close and shutdown reap the shell and a separate stubborn job" {
+    if !std.os.linux() { return }
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, ProcessTable } {
+        for action in ["close", "shutdown", "exit"] {
+            let tmp = std.r#test.TempDir.with_prefix("octerminal") catch { std.sys.IoError { .. } => { assert(false); return } }
+            defer tmp.close_quiet()
+            let held = "${tmp.path()}/held"
+            let reg = test_registry()
+            defer { release(move reg) }
+            let c = connect(reg)
+            assert(create(reg, "x", 80, 24).status == 200)
+            send(reg, c, "{\"v\":3,\"t\":\"attach\",\"s\":\"x\"}")
+            let cmd = "mkfifo $held; (trap '' HUP TERM; exec sleep 15 >$held) & sleep 0.05; printf '\\npid%s %s\\n' \"$$$$\" \"$!\"\r"
+            send(reg, c, "{\"v\":3,\"t\":\"write\",\"s\":\"x\",\"d\":${std.json.encode(cmd)}}")
+            let text = ""
+            let shell: u64 = 0
+            let job: u64 = 0
+            for _ in 0..50 {
+                let raw = read_frame(reg, c)
+                assert(!raw.is_empty())
+                text.push(std.json.Cursor.new(raw).str_or("d", "") ?? "")
+                for line in text.lines() {
+                    if !line.starts_with("pid") || line.len() < 5 { continue }
+                    let parts = line.trim().split(" ")
+                    if parts.len() != 2 { continue }
+                    shell = std.num.parse_u64(parts[0][3..parts[0].len()]) ?? 0
+                    job = std.num.parse_u64(parts[1]) ?? 0
+                }
+                if job != 0 && text.ends_with("\n") { break }
+                if shell != 0 && job != 0 && text.contains("pid$shell $job\r\n") { break }
+            }
+            assert(shell > 1 && job > 1)
+            assert(job_start(job, shell.to_u32()).is_some())
+            let pipe = std.sys.Fs.open(held, .Read) catch { std.sys.IoError { .. } => { assert(false); return } }
+            if action == "close" {
+                assert(close(reg, "x").status == 200)
+            } else if action == "shutdown" {
+                provide { std.sys.Clock.Test } { shutdown(reg) }
+            } else {
+                send(reg, c, "{\"v\":3,\"t\":\"write\",\"s\":\"x\",\"d\":\"exit 7\\r\"}")
+                for _ in 0..20 {
+                    let frame = read_frame(reg, c)
+                    assert(!frame.is_empty())
+                    if frame.contains("\"t\":\"exit\"") { break }
+                }
+            }
+            assert(job_ended(move pipe))
+            assert(!(std.sys.Fs.exists("/proc/$shell") ?? true))
+        }
+    }
+}
+
+test "replay handles split device queries without losing colours or text" {
+    let state = Replay { pending: std.bytes.Bytes.new() }
+    let input = std.bytes.Bytes.new()
+    assert(replay(mut state, mut input, "yes\x1b") == "yes")
+    assert(replay(mut state, mut input, "[0c\x1b[31mred\x1b]11;?\x1b") == "\x1b[31mred")
+    assert(replay(mut state, mut input, "\\\u{9b}6n行") == "行")
+    assert((input.to_str() ?? "") == "\x1b[?1;2c")
+}
+
+test "idle cleanup preserves attached terminals and retires detached sessions" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, ProcessTable } {
+        provide { std.sys.Clock.Test } {
+            let reg = test_registry()
+            defer { release(move reg) }
+            let client = connect(reg)
+            assert(create(reg, "idle", 80, 24).status == 200)
+            send(reg, client, "{\"v\":3,\"t\":\"attach\",\"s\":\"idle\"}")
+            send(reg, client, "{\"v\":3,\"t\":\"write\",\"s\":\"idle\",\"d\":\"exit 7\\r\"}")
+            for _ in 0..10000 {
+                tick(reg)
+                if sessions(reg).body.contains("\"exited\"") { break }
+            }
+            assert(sessions(reg).body.contains("\"exited\""))
+            std.sys.Clock.Test.advance(std.time.Duration { ns: 1800000000001 })
+            tick(reg)
+            assert(sessions(reg).body.contains("\"idle\""))
+            send(reg, client, "{\"v\":3,\"t\":\"detach\",\"s\":\"idle\"}")
+            tick(reg)
+            assert(!sessions(reg).body.contains("\"idle\""))
+        }
+    }
+}
+
+test "the list counts one change per create, restart, exit and removal, and none for the rest" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, ProcessTable } {
+        provide { std.sys.Clock.Test } {
+            let reg = test_registry()
+            defer { release(move reg) }
+            assert(create(reg, "a", 0, 24).status == 400 && close(reg, "a").status == 404)
+            assert(force_kill(reg, "{}").status == 200)
+            assert(take_changes(reg) == 0)
+            assert(create(reg, "a", 80, 24).status == 200)
+            assert(take_changes(reg) == 1 && take_changes(reg) == 0)
+            // Joining a running terminal and changing its look leave the list as it was.
+            assert(create(reg, "a", 80, 24).status == 200 && resize(reg, "a", 90, 30).status == 200)
+            assert(appearance(reg, "a", r#"{"themeMode":"light"}"#).status == 200)
+            assert(touch(reg, r#"{"sessionIds":["a"]}"#).status == 200)
+            assert(restart(reg, "a", r#"{"cols":0}"#).status == 400)
+            assert(take_changes(reg) == 0)
+            assert(restart(reg, "a", "{}").status == 200)
+            assert(take_changes(reg) == 1)
+            let done = r#"{"cwd":"/tmp","sessionId":"b","mode":"command","command":"exit 3","purpose":{"type":"project-action","actionId":"build","executionId":"one"}}"#
+            assert(create_request(reg, done).status == 200)
+            for _ in 0..1000000 {
+                tick(reg)
+                if sessions(reg).body.contains("\"exited\"") { break }
+            }
+            assert(take_changes(reg) == 2)
+            // The new run replaces the finished one in a single change.
+            assert(create_request(reg, done.replace("\"b\"", "\"c\"").replace("exit 3", "sleep 15")).status == 200)
+            assert(!sessions(reg).body.contains("\"b\"") && take_changes(reg) == 1)
+            assert(close(reg, "a").status == 200)
+            assert(take_changes(reg) == 1)
+            assert(create(reg, "d", 80, 24).status == 200 && take_changes(reg) == 1)
+            assert(force_kill(reg, "{}").body.contains("\"killedCount\":2"))
+            assert(take_changes(reg) == 1)
+            assert(create(reg, "idle", 80, 24).status == 200 && take_changes(reg) == 1)
+            // The first pass can still read the shell's prompt, which counts as use.
+            for _ in 0..3 {
+                std.sys.Clock.Test.advance(std.time.Duration { ns: 1800000000001 })
+                tick(reg)
+            }
+            assert(!sessions(reg).body.contains("\"idle\"") && take_changes(reg) == 1)
+        }
+    }
+}

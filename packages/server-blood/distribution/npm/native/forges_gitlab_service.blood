@@ -1,0 +1,198 @@
+namespace core
+
+priv fn gls_invalid(c: Call, what: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    fgt_fail(c, "GitLab returned an invalid $what", 0.0, "")?
+}
+
+priv fn gls_user(c: Call, user: u64, positive: bool) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = forge_field(c, user, "id")?
+    fg_plain(c, user)? && forge_integer(c, id)? && (!positive || core.napi.js_f64(c.env, id)? >= 0.0) &&
+        !forge_word(c, user, "username")?.trim().is_empty()
+}
+
+pub fn gls_validate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mode = c.text(c.arg(0))?
+    let value = c.arg(1)
+    if mode == "project" {
+        let parent = forge_field(c, value, "forked_from_project")?
+        if core.napi.js_is_true(c.env, c.arg(2))? && git_present(c, parent)? && (!fg_plain(c, parent)? || !forge_integer(c, c.get(parent, "id")?)?) {
+            fgt_fail(c, "GitLab returned invalid fork metadata", 0.0, "")?
+        }
+        if !fg_plain(c, value)? || !forge_integer(c, c.get(value, "id")?)? { gls_invalid(c, mode)? }
+        return value
+    }
+    if mode == "drafts" {
+        let valid = core.napi.js_is_array(c.env, value)?
+        for note in fg_items(c, value)? {
+            if !fg_plain(c, note)? || !forge_integer(c, c.get(note, "id")?)? || !fgx_string(c, c.get(note, "note")?)? { valid = false }
+        }
+        if !valid { fgt_fail(c, "GitLab returned invalid draft notes", 0.0, "")? }
+        return value
+    }
+    if mode == "note" || mode == "draft note" {
+        if !fg_plain(c, value)? || !forge_integer(c, c.get(value, "id")?)? { gls_invalid(c, mode)? }
+        if git_present(c, c.arg(2))? {
+            let iid = c.get(value, "noteable_iid")?
+            let kind = c.get(value, "noteable_type")?
+            if (!fgx_absent(c, iid)? && fg_string(c, iid)? != fg_string(c, c.arg(2))?) ||
+                (!fgx_absent(c, kind)? && !core.napi.js_same(c.env, kind, c.arg(3))?) {
+                fgt_fail(c, "GitLab note is outside the resolved mutation target", 409.0, "SOURCE_CONTROL_MUTATION_TARGET_INVALID")?
+            }
+        }
+        return value
+    }
+    if mode == "jobs" {
+        if !core.napi.js_is_array(c.env, value)? { return c.null() }
+        for job in fg_items(c, value)? {
+            if !fg_plain(c, job)? || !forge_integer(c, c.get(job, "id")?)? ||
+                forge_word(c, job, "name")?.trim().is_empty() || forge_word(c, job, "status")?.trim().is_empty() { return c.null() }
+        }
+        return value
+    }
+    let author = forge_field(c, value, "author")?
+    if git_present(c, author)? && !gls_user(c, author, mode.starts_with("issue"))? { gls_invalid(c, mode)? }
+    if mode == "merge request" {
+        if core.napi.js_truthy(c.env, c.arg(2))? && (!forge_integer(c, c.get(value, "source_project_id")?)? ||
+            !forge_integer(c, c.get(value, "target_project_id")?)?) { gls_invalid(c, mode)? }
+        if core.napi.js_truthy(c.env, c.arg(3))? {
+            let valid = false
+            for key in ["draft", "work_in_progress"] {
+                let v = c.get(value, key)?
+                if core.napi.js_is_true(c.env, v)? || core.napi.js_same(c.env, v, c.boolean(false))? { valid = true }
+            }
+            if !valid { gls_invalid(c, "merge request draft state")? }
+        }
+    } else if mode == "merge request note" {
+        let position = c.get(value, "position")?
+        if git_present(c, position)? && (!fg_plain(c, position)? ||
+            (!fgx_string(c, c.get(position, "new_path")?)? && !fgx_string(c, c.get(position, "old_path")?)?)) { gls_invalid(c, mode)? }
+    } else if mode == "issue" {
+        for key in ["assignees", "labels"] {
+            let entries = c.get(value, key)?
+            if !git_present(c, entries)? { continue }
+            if !core.napi.js_is_array(c.env, entries)? { gls_invalid(c, mode)? }
+            for entry in fg_items(c, entries)? {
+                if key == "assignees" {
+                    if !gls_user(c, entry, true)? { gls_invalid(c, mode)? }
+                } else if forge_text(c, entry)?.trim().is_empty() {
+                    if !fg_plain(c, entry)? || forge_word(c, entry, "name")?.trim().is_empty() ||
+                        (git_present(c, c.get(entry, "color")?)? && forge_word(c, entry, "color")?.trim().is_empty()) { gls_invalid(c, mode)? }
+                }
+            }
+        }
+    }
+    value
+}
+
+pub fn gls_filter(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let options = c.arg(0)
+    let labels = c.get(options, "labels")?
+    let people = forge_word(c, options, "people")?
+    let state = match forge_word(c, options, "state")? {
+        "merged" => if people != "reviewRequested" && core.napi.js_is_true(c.env, c.arg(1))? { "closed" } else { "merged" },
+        "closed" => "closed", "all" => "all", _ => "opened",
+    }
+    let query = c.object()?
+    c.set(query, "state", c.string(state)?)?
+    c.set(query, "scope", c.string(match people { "assigned" => "assigned_to_me", "created" => "created_by_me", _ => "all" })?)?
+    if people == "reviewRequested" && !core.napi.js_is_true(c.env, c.arg(1))? { c.set(query, "reviewerUsername", c.undefined())? }
+    if core.napi.js_is_array(c.env, labels)? && core.napi.js_len(c.env, labels)? > 0 {
+        for label in fg_items(c, labels)? {
+            if !fgx_string(c, label)? || c.text(label)?.contains(",") {
+                fgt_fail(c, "A GitLab label name cannot contain a comma", 400.0, "INVALID_SOURCE_CONTROL_READ_CONTEXT")?
+            }
+        }
+        c.set(query, "labels", c.method(labels, "join", [c.string(",")?])?)?
+    }
+    query
+}
+
+pub fn gls_response(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.arg(0)
+    let request = c.arg(1)
+    let target = c.arg(2)
+    if git_present(c, target)? {
+        let id = c.get(target, "targetProjectId")?
+        if !git_present(c, id)? { id = c.get(target, "projectId")? }
+        let source = c.get(target, "sourceProjectId")?
+        let number = core.napi.js_global(c.env, "Number")?
+        if !core.napi.js_same(c.env, c.get(raw, "target_project_id")?, c.call(number, c.undefined(), [id])?)? ||
+            (!fgx_absent(c, source)? && !core.napi.js_same(c.env, c.get(raw, "source_project_id")?, c.call(number, c.undefined(), [source])?)?) {
+            fgt_fail(c, "GitLab returned a merge request outside the resolved mutation target", 0.0, "")?
+        }
+    }
+    let expected = c.arg(3)
+    for key in ["number", "head", "base", "headSha"] {
+        let value = forge_field(c, expected, key)?
+        if !fgx_absent(c, value)? && !core.napi.js_same(c.env, value, c.get(request, key)?)? {
+            fgt_fail(c, "GitLab merge request $key changed", 409.0, "SOURCE_CONTROL_MUTATION_TARGET_MISMATCH")?
+        }
+    }
+    if !git_present(c, c.arg(4))? { return request }
+    let out = fg_pick(c, c.arg(4), ["repositoryId", "bindingRevision", "primaryRemote"])?
+    c.set(out, "project", fg_pick(c, c.arg(5), ["id", "owner", "name"])?)?
+    for key in ["number", "head", "base", "headSha"] {
+        let value = c.get(request, key)?
+        if !fgx_absent(c, value)? { c.set(out, key, value)? }
+    }
+    out
+}
+
+pub fn gls_chain(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.arg(0)
+    let id = c.arg(1)
+    if !fg_plain(c, raw)? || !forge_integer(c, c.get(raw, "iid")?)? ||
+        !fgx_string(c, c.get(raw, "source_branch")?)? || !fgx_string(c, c.get(raw, "target_branch")?)? ||
+        !fgx_string(c, c.get(raw, "web_url")?)? || core.napi.js_same(c.env, c.get(raw, "source_branch")?, c.get(raw, "target_branch")?)? ||
+        fg_string(c, c.get(raw, "source_project_id")?)? != fg_string(c, id)? || fg_string(c, c.get(raw, "target_project_id")?)? != fg_string(c, id)? {
+        return c.null()
+    }
+    let out = c.object()?
+    c.set(out, "number", c.get(raw, "iid")?)?
+    c.set(out, "title", c.string(forge_word(c, raw, "title")?)?)?
+    c.set(out, "url", c.get(raw, "web_url")?)?
+    c.set(out, "state", c.string(match forge_word(c, raw, "state")? { "opened" => "open", "merged" => "merged", _ => "closed" })?)?
+    c.set(out, "draft", c.boolean(fg_yes(c, raw, "draft")? || fg_yes(c, raw, "work_in_progress")?))?
+    c.set(out, "head", c.get(raw, "source_branch")?)?
+    out
+}
+
+pub fn gls_details(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let failed: Vec<u64> = []
+    let recent: Vec<u64> = []
+    for job in fg_items(c, c.arg(0))? {
+        let name = forge_word(c, job, "name")?
+        if !name.is_empty() { failed.push(c.string(name)?) }
+    }
+    for note in fg_items(c, c.arg(1))? {
+        if fg_yes(c, note, "system")? { continue }
+        let author = forge_word(c, forge_field(c, note, "author")?, "username")?
+        let at = forge_word(c, note, "created_at")?
+        if author.is_empty() || at.is_empty() { continue }
+        let item = c.object()?
+        c.set(item, "author", c.string(author)?)?
+        c.set(item, "at", c.string(at)?)?
+        recent.push(item)
+        if recent.len() >= 10 { break }
+    }
+    let out = c.object()?
+    c.set(out, "failedChecks", core.napi.js_list(c.env, failed)?)?
+    c.set(out, "recentActivity", core.napi.js_list(c.env, recent)?)?
+    out
+}
+
+pub fn gls_title(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.arg(0)
+    let prefix = r"^\s*(?:\[draft\]|\(draft\)|draft:)\s*"
+    if !core.napi.js_is_true(c.env, c.arg(1))? { return git_replace(c, value, prefix, "i", c.string("")?)? }
+    let title = c.text(value)?
+    if git_present(c, forge_match(c, c.string(title.lower())?, prefix)?)? { value } else { c.string("Draft: $title")? }
+}
+
+pub fn gls_read_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for item in [forge_field(c, c.arg(0), "cause")?, c.arg(0)] {
+        let status = forge_field(c, forge_field(c, item, "response")?, "status")?
+        if core.napi.js_same(c.env, status, c.number(404.0)?)? { return c.boolean(true) }
+    }
+    c.boolean(false)
+}

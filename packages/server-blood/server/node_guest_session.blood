@@ -1,0 +1,300 @@
+namespace server
+
+// An extension of a paired machine starts a chat there. The machine owns the
+// project, the chat and the grants. The hub repeats the person's own decision
+// before each step, because it can change while the machine is working.
+
+priv struct GuestStart {
+    priv directory: str,
+    priv payload: std.json.Value,
+}
+
+priv fn node_guest_tree(value: std.json.Value) -> Option<std.json.Value> {
+    if value.is_bool() { return .Some(value.clone()) }
+    let out = std.json.object()
+    match field_text(value, "kind") {
+        "existing" => {
+            let path = queue_value(value, "directory").as_str()?.trim()
+            if !wait_fields(value, ["kind", "directory"]) || !node_guest_text(path, 4096) { return .None }
+            out.push("kind", .Str("existing"))
+            out.push("directory", .Str(path))
+        },
+        "new" => {
+            if !wait_fields(value, ["kind", "name", "baseBranch"]) { return .None }
+            out.push("kind", .Str("new"))
+            if !node_guest_words(mut out, value, "name", 200) || !node_guest_words(mut out, value, "baseBranch", 200) { return .None }
+        },
+        _ => return .None,
+    }
+    .Some(out.finish())
+}
+
+priv fn node_guest_message(body: std.json.Value) -> Option<GuestStart> {
+    let directory = queue_value(body, "directory").as_str()?
+    let message = queue_value(body, "message")
+    if !node_guest_text(directory, 4096) || field_text(message, "channel") != "openchamber.sdk" ||
+        queue_value(message, "v").as_u64() != .Some(1) || field_text(message, "type") != "start-session" ||
+        field_text(message, "id").is_empty() { return .None }
+    let raw = queue_value(message, "payload")
+    let out = std.json.object()
+    let provider = queue_value(raw, "providerId").as_str()?.trim()
+    if !node_guest_icon(provider) || provider.contains(".") || provider.contains("/") { return .None }
+    for (key, limit, required) in [("id", 128u64, true), ("title", 200, true), ("url", 2000, true), ("text", 16000, false),
+        ("author", 80, false), ("projectId", 1024, false)] {
+        if !node_guest_words(mut out, raw, key, limit, required) { return .None }
+    }
+    if !node_guest_choice(mut out, raw, "kind", ["issue", "pull"]) { return .None }
+    let ignored = std.json.object()
+    if !node_guest_choice(mut ignored, raw, "navigation", ["preserve", "open"]) { return .None }
+    if raw.get_view("branches") is .Some(branches) {
+        let item = std.json.object()
+        if !node_guest_words(mut item, branches, "head", 200, true) || !node_guest_words(mut item, branches, "base", 200, true) { return .None }
+        out.push("branches", item.finish())
+    }
+    if raw.get_view("data") is .Some(data) {
+        if action_units(data.encode()) > 16000 { return .None }
+        out.push("data", data.to_owned())
+    }
+    if raw.get_view("worktree") is .Some(tree) { out.push("worktree", node_guest_tree(tree.to_owned())?) }
+    .Some(GuestStart { directory, payload: out.finish() })
+}
+
+// http, https, or the scheme of an app the person installed. The rest can open
+// a file or run something in the window.
+priv fn node_guest_address(url: str) -> bool {
+    let end = url.find(":") ?? return false
+    let scheme = std.text.ascii_lower_str(url[0..end].clone())
+    if scheme == "https" || scheme == "http" {
+        let parsed = http.parse_url(url) ?? return false
+        return !parsed.host.is_empty()
+    }
+    if scheme.len() < 2 || scheme.len() > 32 || scheme.byte(0) < 'a' || scheme.byte(0) > 'z' || !release_word(scheme, "+.-") { return false }
+    let reserved: Vec<str> = ["mailto", "tel", "sms", "callto", "cid", "xmpp", "irc", "news", "nntp", "feed", "webcal",
+        "javascript", "data", "vbscript", "blob", "filesystem", "about", "chrome", "chrome-extension", "devtools", "moz-extension",
+        "ms-browser-extension", "file", "ws", "wss", "ftp", "ftps", "smb", "cifs", "intent", "ms-msdt", "ms-officecmd", "search-ms",
+        "search", "shell", "openchamber", "openchamber-ui", "capacitor"]
+    !reserved.contains(scheme)
+}
+
+priv fn node_guest_slug(id: str) -> str {
+    let out = ""
+    for c in id.chars() {
+        let plain = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+        if out.len() >= 80 { break }
+        if plain { std.text.push_char(mut out, c) } else if !out.ends_with("-") { out.push("-") }
+    }
+    let start: u64 = if out.starts_with("-") { 1 } else { 0 }
+    let end = if out.len() > start && out.ends_with("-") { out.len() - 1 } else { out.len() }
+    std.text.ascii_lower_str(out[start..end].clone())
+}
+
+priv fn node_guest_place(projects: std.json.Value, directory: str) -> Option<std.json.Value> {
+    for i in 0..projects.len() {
+        let project = projects.at(i) ?? continue
+        if field_text(project, "directory") == directory { return .Some(project) }
+        let trees = queue_value(project, "worktrees")
+        for n in 0..trees.len() { if field_text(trees.at(n) ?? .Null, "directory") == directory { return .Some(project) } }
+    }
+    .None
+}
+
+priv struct GuestTarget {
+    priv directory: str,
+    priv storage: str,
+    // Set when the chat gets a worktree of its own.
+    priv name: str = "",
+    priv base: str = "",
+    // Set when the person chose one the project already has.
+    priv existing: std.json.Value = .Null,
+}
+
+priv fn node_guest_refuse(code: str, message: str) -> Result<GuestTarget, NodeGuestError> {
+    .Err(NodeGuestError { status: 400, code: code.clone(), message: message.clone() })
+}
+
+// The machine's own list decides which folders exist and what it granted.
+priv fn node_guest_target(guest: str, granted: str, start: GuestStart, guests: std.json.Value, projects: std.json.Value, unique: str)
+    -> Result<GuestTarget, NodeGuestError> {
+    let row: std.json.Value = .Null
+    for i in 0..guests.len() {
+        let item = guests.at(i) ?? continue
+        if row.is_null() && field_text(item, "id") == guest && !field_text(item, "storageId").is_empty() { row = item }
+    }
+    let unmet = node_guest_refuse("NOT_GRANTED", "The machine has not allowed this extension to start the requested chat.")
+    if row.is_null() { return unmet }
+    if field_text(row, "storageId") != granted { return node_guest_refuse("UNSUPPORTED", "Chat access has not been allowed.") }
+    let caps = queue_value(row, "capabilities")
+    let has = std.json.decode<Vec<str>>(queue_value(caps, "granted").encode()) ?? return unmet
+    let wants = std.json.decode<Vec<str>>(queue_value(caps, "requested").encode()) ?? return unmet
+    for name in wants { if !has.contains(name) { return unmet } }
+    let ask = start.payload
+    if queue_value(row, "enabled") == .Bool(false) || !has.contains("sessions") ||
+        (ask.get_view("text").is_some() && !has.contains("prompt")) { return unmet }
+    let nowhere = node_guest_refuse("NO_DIRECTORY", "Choose a project on this machine.")
+    let .Some(current) = node_guest_place(projects, start.directory) else { return nowhere }
+    let project = current
+    let wanted = field_text(ask, "projectId")
+    if !wanted.is_empty() {
+        project = .Null
+        for i in 0..projects.len() {
+            let item = projects.at(i) ?? continue
+            let key = field_text(item, "projectId")
+            if project.is_null() && (if key.is_empty() { field_text(item, "directory") } else { key }) == wanted { project = item }
+        }
+        if project.is_null() { return nowhere }
+    }
+    let tree = queue_value(ask, "worktree")
+    let target = GuestTarget { directory: start.directory.clone(), storage: granted.clone() }
+    let kind = field_text(tree, "kind")
+    if kind == "existing" {
+        let trees = queue_value(project, "worktrees")
+        for i in 0..trees.len() {
+            let item = trees.at(i) ?? continue
+            if field_text(item, "directory") == field_text(tree, "directory") { target.existing = item }
+        }
+        if target.existing.is_null() { return node_guest_refuse("NOT_FOUND", "The worktree does not belong to the selected project.") }
+        target.directory = field_text(target.existing, "directory")
+        return .Ok(target)
+    }
+    if !wanted.is_empty() || kind == "new" || tree == .Bool(true) { target.directory = field_text(project, "directory") }
+    if kind == "new" || tree == .Bool(true) {
+        target.base = field_text(tree, "baseBranch")
+        target.name = field_text(tree, "name")
+        if target.name.is_empty() {
+            let slug = node_guest_slug(field_text(ask, "id"))
+            let word = if field_text(ask, "kind") == "pull" { "pr" } else { "issue" }
+            target.name = "$word-${if slug.is_empty() { "guest" } else { slug }}-$unique"
+        }
+    }
+    .Ok(target)
+}
+
+// The link carries the machine's name, so this window reopens the item in that
+// machine's extension and not in one of the same name installed here.
+priv fn node_guest_entry(id: str, guest: str, storage: str, ask: std.json.Value, title: str, now: u64) -> std.json.Value {
+    let provider = "node:$id:$guest"
+    let item = field_text(ask, "id")
+    let entry = std.json.object()
+    entry.push("id", .Str("guest:$provider:$item"))
+    entry.push("identifier", .Str(item))
+    entry.push("providerId", .Str(provider))
+    entry.push("title", .Str(title.clone()))
+    entry.push("url", .Str(field_text(ask, "url")))
+    entry.push("kind", .Str("guest"))
+    let kind = field_text(ask, "kind")
+    entry.push("thread", .Str(if kind.is_empty() { "issue" } else { kind.clone() }))
+    if ask.get_view("author") is .Some(author) { entry.push("author", author.to_owned()) }
+    if ask.get_view("data") is .Some(data) { entry.push("data", data.to_owned()) }
+    entry.push("linkedAt", std.json.Value.from_u64(now))
+    if kind == "pull" && ask.get_view("branches") is .Some(branches) {
+        entry.push("head", queue_value(branches, "head"))
+        entry.push("base", queue_value(branches, "base"))
+    }
+    squad_fields([("operation", .Str("link")), ("extension", squad_fields([("id", .Str(guest.clone())), ("storageId", .Str(storage.clone()))])),
+        ("entry", entry.finish())])
+}
+
+priv fn node_guest_read(config: Access, link: NodeGuestLink, path: str) -> Result<std.json.Value, NodeGuestError>
+    needs { PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, http.Client } {
+    match node_guest_ask(config, link, path, .None, 2097152) {
+        .Ok(reply) => {
+            if reply.status != 200 { return .Err(node_guest_error("node_unreachable", "The machine did not return its extensions and projects.")) }
+            node_guest_json(reply)
+        },
+        .Err(reason) => .Err(reason),
+    }
+}
+
+priv fn node_guest_start(config: Access, id: str, guest: str, body: std.json.Value) -> http.Response
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    let start = node_guest_message(body) ?? return problem(400, "HOST_REJECTED")
+    let granted = node_guest_allowed(config, id, guest) ?? return problem(403, "UNSUPPORTED")
+    match node_guest_begin(config, id, guest, granted, start) {
+        .Ok(result) => json(200, result.encode()),
+        // The extension reads the code, the person reads the message.
+        .Err(reason) => json(400, squad_fields([("error", .Str(reason.code.clone())), ("message", .Str(reason.message.clone()))]).encode()),
+    }
+}
+
+priv fn node_guest_begin(config: Access, id: str, guest: str, granted: str, start: GuestStart) -> Result<std.json.Value, NodeGuestError>
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    let rejected = NodeGuestError { status: 400, code: "HOST_REJECTED", message: "The machine could not start the chat." }
+    let link = match node_guest_link(config, id) { .Ok(value) => value, .Err(reason) => return .Err(reason) }
+    let guests = match node_guest_read(config, link, "/api/guests") { .Ok(value) => value, .Err(reason) => return .Err(reason) }
+    let folders = match node_guest_read(config, link, "/api/openchamber/node/projects") { .Ok(value) => value, .Err(reason) => return .Err(reason) }
+    let unique = std.enc.hex_str(std.sys.Random.bytes(4) ?? return .Err(rejected))
+    let target = match node_guest_target(guest, granted, start, queue_value(guests, "guests"), queue_value(folders, "projects"), unique) {
+        .Ok(value) => value, .Err(reason) => return .Err(reason),
+    }
+    let ask = start.payload
+    let item = field_text(ask, "id")
+    let title = field_text(ask, "title")
+    if !node_guest_address(field_text(ask, "url")) {
+        return .Err(NodeGuestError { status: 400, code: "HOST_REJECTED", message: "The extension item cannot be linked." })
+    }
+    if node_guest_allowed(config, id, guest) != .Some(granted.clone()) {
+        return .Err(NodeGuestError { status: 400, code: "UNSUPPORTED", message: "Chat access has not been allowed." })
+    }
+    let create = std.json.object()
+    create.push("directory", .Str(target.directory.clone()))
+    create.push("title", .Str("$item $title"))
+    if !target.name.is_empty() {
+        let tree = std.json.object()
+        tree.push("name", .Str(target.name.clone()))
+        tree.push("branchName", .Str(target.name.clone()))
+        if !target.base.is_empty() { tree.push("startRef", .Str(target.base.clone())) }
+        create.push("worktree", tree.finish())
+    }
+    // Making a worktree also runs the project's setup.
+    let reply = match node_guest_ask(config, link, "/api/openchamber/sessions", .Some(create.finish().encode()), 2097152, 250000) {
+        .Ok(value) => value, .Err(reason) => return .Err(reason),
+    }
+    let made = match node_guest_json(reply) { .Ok(value) => value, .Err(reason) => return .Err(reason) }
+    let folder = field_text(made, "directory")
+    if field_text(made, "partialAction") == "worktree-created" && !folder.is_empty() {
+        let tree = squad_fields([("directory", .Str(folder.clone())), ("name", .Str(target.name.clone())),
+            ("branch", .Str(target.name.clone())), ("status", .Str("invalid"))])
+        return .Ok(squad_fields([("sessionId", .Null), ("sent", .Str("skipped")), ("directory", .Str(folder)), ("worktree", tree),
+            ("failure", .Str("bootstrap-failed"))]))
+    }
+    let session = field_text(made, "sessionId")
+    if reply.status != 200 || session.is_empty() || !release_word(session, "_-") || folder.is_empty() { return .Err(rejected) }
+    // From here on the chat exists. A later failure is part of the answer and
+    // never an error, or the person would start a second one.
+    let path = "/api/openchamber/sessions/$session"
+    let entry = node_guest_entry(id, guest, target.storage, ask, title, machine_time())
+    let linked = node_guest_allowed(config, id, guest) == .Some(granted.clone()) &&
+        node_guest_done(config, link, "$path/links", fork_replace(entry, "directory", .Str(folder.clone())))
+    let sent = "skipped"
+    if ask.get_view("text") is .Some(text) && linked && node_guest_allowed(config, id, guest) == .Some(granted.clone()) {
+        let prompt = squad_fields([("directory", .Str(folder.clone())), ("prompt", text.to_owned())])
+        sent = if node_guest_done(config, link, "$path/send", prompt) { "sent" } else { "failed" }
+    }
+    let result = std.json.object()
+    result.push("sessionId", .Str(session))
+    result.push("directory", .Str(folder))
+    result.push("sent", .Str(sent))
+    result.push("linked", .Bool(linked))
+    let tree = std.json.object()
+    let shown = true
+    if made.get_view("worktree") is .Some(row) {
+        tree.push("directory", .Str(field_text(row, "path")))
+        tree.push("name", .Str(field_text(row, "name")))
+        tree.push("branch", .Str(field_text(row, "branch")))
+    } else if !target.existing.is_null() {
+        let at = field_text(target.existing, "directory")
+        tree.push("directory", .Str(at.clone()))
+        tree.push("name", .Str(std.path.file_name(at) ?? at.clone()))
+        tree.push("branch", .Str(field_text(target.existing, "branch")))
+    } else { shown = false }
+    if shown {
+        tree.push("status", .Str("ready"))
+        result.push("worktree", tree.finish())
+    }
+    .Ok(result.finish())
+}
+
+priv fn node_guest_done(config: Access, link: NodeGuestLink, path: str, body: std.json.Value) -> bool
+    needs { PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, http.Client } {
+    match node_guest_ask(config, link, path, .Some(body.encode()), 2097152) { .Ok(reply) => reply.status == 200, .Err(_) => false }
+}

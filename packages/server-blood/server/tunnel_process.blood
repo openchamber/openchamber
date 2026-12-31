@@ -1,0 +1,172 @@
+namespace server
+
+// The token arrives on descriptor 3 and never touches a file or argument.
+priv fn tunnel_secret() -> str { if std.os.target() is .MacOs { "/dev/fd/3" } else { "/proc/self/fd/3" } }
+
+priv fn tunnel_shutdown() needs { TunnelIO } {
+    TunnelIO.stop(0)
+    TunnelIO.stop(1)
+}
+
+priv struct TunnelOwner {
+    provider: str = ""
+    mode: str = ""
+    https: u64 = 0
+    url: str = ""
+    metadata: str = "null"
+    links: RemoteLinks = RemoteLinks {}
+    bootstrap: str = ""
+    deadline: Option<u64> = .None
+    // The account session that made the connect link. Its visit ends with it.
+    claim: Option<ocuisecret.Claim> = .None
+}
+
+priv fn tunnel_close(mut owner: TunnelOwner) needs { TunnelIO } {
+    TunnelIO.stop(1)
+    owner = TunnelOwner {}
+}
+
+priv fn tunnel_error(status: u16, code: str, reason: str) -> http.Response {
+    json(status,"{\"ok\":false,\"code\":\"$code\",\"error\":${std.json.encode(reason)}}")
+}
+
+priv fn tunnel_blocked() -> http.Response {
+    tunnel_error(403,"enterprise_mode","External tunnels are not available in enterprise mode. Pair devices on your network or through your own relay instead.")
+}
+
+priv fn tunnel_enterprise(config: Access) -> bool needs { occapabilities.Idna, std.sys.Fs } {
+    let .Some(env) = config.policy else { return true }
+    env.policy().enterpriseMode
+}
+
+priv fn tunnel_command(input: TunnelInput, port: u16) -> bool needs { TunnelIO } {
+    let origin = "http://127.0.0.1:$port"
+    if input.provider == "tailscale" {
+        return tunnel_spawn(1,["tailscale",input.mode.clone(),"--https=${input.https}",origin],"",0)
+    }
+    if input.provider == "ngrok" {
+        return tunnel_spawn(1,["ngrok","http","--log=stdout","--log-format=json","127.0.0.1:$port"],"",0)
+    }
+    if input.mode == "managed-remote" {
+        return tunnel_spawn(1,["cloudflared","tunnel","run","--token-file",tunnel_secret()],input.token,0)
+    }
+    if input.mode == "managed-local" {
+        return tunnel_spawn(1,["cloudflared","tunnel","--config",input.path.clone(),"run"],"",0)
+    }
+    tunnel_spawn(1,["cloudflared","tunnel","--url",origin],"",1)
+}
+
+priv fn tunnel_url(line: str, input: TunnelInput) -> str {
+    let lower = std.text.ascii_lower_str(line)
+    if input.mode == "managed-remote" || input.mode == "managed-local" {
+        if lower.contains("registered tunnel connection") || (lower.contains("connection") && lower.contains("registered")) ||
+            lower.contains("starting metrics server") || lower.contains("connected to edge") {
+            return if input.mode == "managed-remote" { "https://${input.host}" } else { "https://${input.local_host}" }
+        }
+        return ""
+    }
+    let parts = line.split("https://")
+    for i in 1..parts.len() {
+        let candidate = parts[i].split(" ")[0].split("\t")[0].split("\"")[0].split("'")[0].split("<")[0].split(">")[0].trim()
+        if candidate.contains("@") || candidate.contains("\\") || candidate.contains("\0") { continue }
+        let authority = candidate.split("/")[0].clone()
+        let hostname = ocsettings.hostname(authority)
+        if hostname.is_empty() { continue }
+        if input.provider == "tailscale" {
+            if candidate.starts_with("login.tailscale.com/f/") { return "https://$candidate" }
+            if hostname.ends_with(".ts.net") && (authority == hostname || authority == "$hostname:${input.https}") {
+                return if input.https == 443 { "https://$hostname" } else { "https://$hostname:${input.https}" }
+            }
+        } else if input.provider == "ngrok" && hostname.contains("ngrok") { return "https://$hostname" }
+        else if input.provider == "cloudflare" && hostname.ends_with(".trycloudflare.com") { return "https://$hostname" }
+    }
+    ""
+}
+
+priv fn tunnel_ready(input: TunnelInput) -> str needs { TunnelIO, std.sys.Clock } {
+    let raw = std.bytes.Bytes.zeroed(262144)
+    let n: u64 = 0
+    let from: u64 = 0
+    let managed = input.mode == "managed-remote" || input.mode == "managed-local"
+    let started = std.sys.Clock.now()
+    let until = started + (if managed { 20000000000 } else { 30000000000 })
+    while std.sys.Clock.now() < until && n < 262144 {
+        let count = TunnelIO.read(1,mut raw.slice_mut(n,262144))
+        if TunnelIO.state(1) != 1 { return "" }
+        n += count
+        let end = n
+        while end > from && raw.view_of()[end-1] != '\n' { end -= 1 }
+        if count == 0 { end = n }
+        if managed && n > 0 && std.sys.Clock.now() >= started + 6000000000 && end == from {
+            return if input.mode == "managed-remote" { "https://${input.host}" } else { "https://${input.local_host}" }
+        }
+        if end == from { continue }
+        let text = std.text.from_utf8_slice(raw.slice_mut(from,end)) ?? return ""
+        for line in text.lines() {
+            let lower = std.text.ascii_lower_str(line)
+            if lower.contains("invalid token") || lower.contains("unauthorized") || lower.contains("serve config denied") ||
+                lower.contains("provided tunnel credentials are invalid") ||
+                ((lower.contains("error parsing") || lower.contains("failed to")) && lower.contains("config")) ||
+                (lower.contains("credentials file") && lower.contains("not found")) { return "" }
+            let url = tunnel_url(line,input)
+            if !url.is_empty() { return url }
+        }
+        if count > 0 { from = end }
+    }
+    ""
+}
+
+// Only startup, before accepting requests, has no browser ticket.
+priv fn tunnel_live(pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: Option<http.RequestMeta>) -> bool needs { std.sys.Clock } {
+    if meta is .Some(request) { return call_live(pages,request) }
+    true
+}
+
+priv fn tunnel_start(mut owner: TunnelOwner, input: TunnelInput, port: u16, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: Option<http.RequestMeta>) -> Option<http.Response>
+    needs { TunnelIO, std.sys.Clock, std.sys.Fs, occapabilities.Idna } {
+    if tunnel_enterprise(config) { return .Some(tunnel_blocked()) }
+    if config.ui_password.is_empty() || !tunnel_live(pages,meta) { return .Some(problem(403,"Authentication required")) }
+    if !owner.url.is_empty() && owner.provider == input.provider && owner.mode == input.mode &&
+        (input.https == 0 || input.https == owner.https) { return .None }
+    tunnel_close(mut owner)
+    let dep = tunnel_dependency(input.provider)
+    if !dep.available { return .Some(tunnel_error(400,"missing_dependency",dep.message)) }
+    if input.provider != "cloudflare" {
+        let login = tunnel_login(dep)
+        if login.status != "pass" {
+            let reason = if input.provider == "ngrok" { "ngrok authtoken is not configured. ${login.detail}" } else { login.detail.clone() }
+            return .Some(tunnel_error(500,"startup_failed",reason))
+        }
+    }
+    if input.mode == "managed-local" && !input.issue.is_empty() { return .Some(tunnel_error(500,"startup_failed",input.issue)) }
+    if tunnel_enterprise(config) { return .Some(tunnel_blocked()) }
+    if !tunnel_live(pages,meta) { return .Some(problem(401,"Authentication required")) }
+    let request = input.clone()
+    if request.provider == "tailscale" && request.https == 0 { request.https = 443 }
+    let failed = tunnel_error(500,"startup_failed","Failed to start tunnel")
+    if port == 0 || !tunnel_command(request,port) { return .Some(failed) }
+    let url = tunnel_ready(request)
+    if url.starts_with("https://login.tailscale.com/f/") {
+        TunnelIO.stop(1)
+        let feature = if request.mode == "serve" { "HTTPS" } else { "Funnel" }
+        let reason = "Turn on $feature for your tailnet at $url, then start the tunnel again."
+        return .Some(json(500,"{\"ok\":false,\"code\":\"approval_required\",\"error\":${std.json.encode(reason)},\"approvalUrl\":${std.json.encode(url)}}"))
+    }
+    if url.is_empty() || TunnelIO.state(1) != 1 || TunnelIO.drain() != 1 || !tunnel_live(pages,meta) {
+        TunnelIO.stop(1)
+        return .Some(failed)
+    }
+    if tunnel_enterprise(config) { TunnelIO.stop(1); return .Some(tunnel_blocked()) }
+    owner.url = url
+    owner.provider = request.provider.clone()
+    owner.mode = request.mode.clone()
+    owner.https = request.https
+    if request.provider == "cloudflare" {
+        let local = request.mode == "managed-local"
+        let path: Option<str> = if local { tunnel_optional(request.path) } else { .None }
+        let host: Option<str> = if local { tunnel_optional(request.local_host) } else { .None }
+        owner.metadata = "{\"configPath\":${std.json.encode(path)},\"resolvedHostname\":${std.json.encode(host)}}"
+    }
+    .None
+}

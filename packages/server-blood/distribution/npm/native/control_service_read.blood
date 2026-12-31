@@ -1,0 +1,170 @@
+namespace core
+
+pub fn cs_session_read(c: Call, d: u64, f: u64, action: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.get(f, "input")?
+    let id = c.cs_string(c.cs_read(input, "sessionId")?)?
+    let owner = c.cs_or(id, c.get(f, "sessionId")?)?
+    let dir = c.cs_string(c.cs_read(input, "directory")?)?
+    if action == "session.markDone" || action == "session.track" {
+        if c.cs_nil(c.get(d, "updateSessionMetadata")?)? { return c.cs_error(d, "Changing In work is not available on this server", 503.0)? }
+        c.set(f, "id", owner)?
+        c.set(f, "open", c.boolean(action == "session.track"))?
+        return c.cs_then(f, c.lead_invoke(d, "readSessionWorkSettings", [])?, "work")?
+    }
+    if action == "session.link" || action == "session.unlink" {
+        if c.cs_nil(c.get(d, "sessionLinks")?)? { return c.cs_error(d, "Linking is not available on this server", 503.0)? }
+        cs_check_scope(c, d, input)?
+        c.set(f, "id", owner)?
+        if c.cs_nil(dir)? && !c.cs_nil(id)? { return c.cs_then(f, c.lead_invoke(d, "resolveSessionDirectory", [id])?, "link")? }
+        return cs_link(c, d, f, dir)?
+    }
+    if action == "session.moveToWorktree" {
+        cs_check_scope(c, d, input)?
+        if c.cs_nil(owner)? { return c.cs_error(d, "sessionId is required", 400.0)? }
+        if c.cs_has(input, "folder")? && c.cs_nil(c.get(d, "sessionFolderActions")?)? { return c.cs_error(d, "Sidebar folders are not available on this server", 503.0)? }
+        c.set(f, "id", owner)?
+        return c.cs_then(f, c.lead_invoke(d, "resolveSessionDirectory", [owner])?, "move")?
+    }
+    if c.cs_nil(id)? { return c.cs_error(d, "sessionId is required", 400.0)? }
+    c.set(f, "id", id)?
+    if c.cs_nil(dir)? && c.cs_read(input, "projectId")?.is_empty() { return c.cs_then(f, c.lead_invoke(d, "resolveSessionDirectory", [id])?, "resolved")? }
+    c.cs_then(f, c.lead_invoke(d, "resolveReadDirectory", [input, c.get(f, "context")?])?, "directory")?
+}
+
+priv fn cs_link(c: Call, d: u64, f: u64, dir: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.get(d, "sessionLinks")?
+    let input = c.get(f, "input")?
+    let link = c.get(input, "link")?
+    if c.cs_nil(link)? { link = c.cs_copy(input, ["url", "title", "kind", "identifier"])? }
+    let request = c.lead_dict(["sessionId", "directory"], [c.get(f, "id")?, c.cs_or(dir, c.get(f, "directory")?)?])?
+    if c.cs_read(f, "action")? == "session.unlink" {
+        c.set(request, "target", c.call(core.napi.js_global(c.env, "Object")?, c.undefined(), [link])?)?
+        return c.method(api, "unlink", [request])?
+    }
+    c.set(request, "link", link)?
+    c.method(api, "link", [request])?
+}
+
+pub fn cs_move_session(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let f = c.receiver()
+    let d = c.get(f, "deps")?
+    c.cs_then(f, c.method(c.get(d, "sessionService")?, "moveToWorktree", [c.get(f, "id")?, c.get(f, "payload")?])?, "moved")?
+}
+
+priv fn cs_move(c: Call, d: u64, f: u64, dir: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.get(f, "input")?
+    let tree = c.lead_dict(["name"], [c.cs_or(c.cs_string(c.cs_read(input, "worktree")?)?, c.undefined())?])?
+    c.cs_put_text(tree, "branchName", c.cs_read(input, "branch")?)?
+    for key in ["startRef", "existingBranch"] { c.cs_put_text(tree, key, c.cs_read(input, key)?)? }
+    let payload = c.lead_dict(["worktree"], [tree])?
+    if c.lead_truth(dir)? { c.set(payload, "directory", dir)? }
+    if c.cs_has(input, "carry")? { c.set(payload, "carry", c.get(input, "carry")?)? }
+    c.set(f, "payload", payload)?
+    let run = c.closure("controlService.moveSession", f)?
+    let folders = c.get(d, "sessionFolderActions")?
+    if c.cs_nil(folders)? { return c.call(run, c.undefined(), [])? }
+    let request = c.lead_dict(["input", "sessionId", "callerSessionId", "directory", "contextDirectory", "move"], [input, c.get(f, "id")?, c.cs_or(c.get(f, "sessionId")?, c.undefined())?, dir, c.get(f, "context")?, run])?
+    c.method(folders, "moveWithFolder", [request])?
+}
+
+pub fn cs_patch_state(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let f = c.receiver()
+    let d = c.get(f, "deps")?
+    let state = if c.cs_true(f, "open")? { "open" } else { "done" }
+    let opts = c.lead_dict(["state", "now", "pinnedInWork"], [c.string(state)?, c.lead_invoke(d, "now", [])?, c.get(f, "pinnedInWork")?])?
+    c.lead_invoke(d, "userStatePatch", [c.arg(0), opts])?
+}
+
+priv fn cs_update(c: Call, d: u64, f: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.cs_then(f, c.lead_invoke(d, "updateSessionMetadata", [c.get(f, "id")?, c.closure("controlService.patchState", f)?, c.cs_copy(f, ["directory"])?])?, "updated")?
+}
+
+priv fn cs_work(c: Call, d: u64, f: u64, step: str, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.get(f, "id")?
+    let open = c.cs_true(f, "open")?
+    if step == "work" {
+        if !c.cs_true(value, "enabled")? { return c.cs_error(d, "In work is turned off in Settings", 409.0)? }
+        if c.cs_nil(id)? { return c.cs_error(d, "sessionId is required", 400.0)? }
+        c.set(f, "pinnedInWork", c.get(value, "pinnedInWork")?)?
+        return c.cs_then(f, c.lead_invoke(d, "archivedSession", [id])?, "entry")?
+    }
+    let name = c.text(id)?
+    if step == "entry" {
+        if open && !c.lead_truth(c.method(c.get(d, "workMembership")?, "canBeInWork", [value])?)? { return c.cs_error(d, "$name cannot be in work: subsessions, Chats, reviews, /btw questions and scheduled runs never are", 400.0)? }
+        if open && c.lead_truth(c.cs_optional(c.get(value, "time")?, "archived")?)? { return c.cs_error(d, "$name is archived; In work shows no archived sessions", 409.0)? }
+        let dir = c.cs_read(c.get(value, "location")?, "directory")?
+        c.set(f, "directory", c.string(dir)?)?
+        c.set(f, "entry", value)?
+        if open && !c.cs_true(f, "pinnedInWork")? {
+            let pinned = c.lead_invoke(d, "isPinnedMetadata", [c.get(value, "metadata")?])?
+            if !c.lead_truth(pinned)? && !dir.is_empty() { pinned = c.lead_invoke(d, "isWorktreePinned", [c.string(dir)?])? }
+            return c.cs_then(f, pinned, "pinned")?
+        }
+        return cs_update(c, d, f)?
+    }
+    if step == "pinned" {
+        if c.lead_truth(value)? { return c.cs_error(d, "$name is pinned, or its worktree is; pinned sessions are kept out of In work by the user's sidebar setting", 409.0)? }
+        return cs_update(c, d, f)?
+    }
+    c.lead_dict(["sessionId", "directory", "title", "inWork", "changed"], [id, c.get(f, "directory")?, c.cs_string(c.cs_read(c.get(f, "entry")?, "title")?)?, c.boolean(open), c.get(value, "changed")?])?
+}
+
+pub fn cs_read_next(c: Call, d: u64, f: u64, step: str, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.get(f, "input")?
+    let dir = c.get(f, "directory")?
+    let id = c.get(f, "id")?
+    let action = c.cs_read(f, "action")?
+    if step == "link" { return cs_link(c, d, f, value)? }
+    if step == "move" { return cs_move(c, d, f, c.cs_or(value, dir)?)? }
+    if step == "moved" {
+        let namer = c.get(d, "workNamer")?
+        let path = c.cs_optional(c.cs_optional(value, "worktree")?, "path")?
+        if !c.cs_nil(namer)? && c.cs_read(input, "existingBranch")?.is_empty() && c.lead_truth(path)? {
+            return c.lead_invoke(d, "carry", [namer, c.lead_dict(["sessionId", "worktree"], [id, path])?, value])?
+        }
+        return value
+    }
+    if action == "session.markDone" || action == "session.track" { return cs_work(c, d, f, step, value)? }
+    if step == "resolved" && !c.lead_truth(value)? { return c.cs_then(f, c.lead_invoke(d, "resolveReadDirectory", [input, c.get(f, "context")?])?, "directory")? }
+    if step == "resolved" || step == "directory" {
+        c.set(f, "directory", value)?
+        return c.cs_then(f, c.lead_invoke(d, "getClient", [value])?, "client")?
+    }
+    if step == "client" {
+        c.set(f, "client", value)?
+        if action == "session.status" { return c.cs_then(f, c.lead_invoke(d, "assertSessionExists", [value, id])?, "status")? }
+        if !c.lead_truth(dir)? { return c.cs_error(d, "directory is required", 400.0)? }
+        if action != "session.messages" { return c.cs_error(d, "Unsupported OpenChamber action: $action", 400.0)? }
+        if c.cs_has(input, "timeout")? && !c.cs_true(input, "wait")? { return c.cs_error(d, "timeout requires wait", 400.0)? }
+        let assistant = c.cs_true(input, "lastAssistant")?
+        let role = if assistant { c.string("assistant")? } else { c.cs_or(c.cs_string(c.cs_read(input, "role")?)?, c.string("all")?)? }
+        if !cs_one(["all", "user", "assistant"], c.text(role)?) { return c.cs_error(d, "role must be all, user, or assistant", 400.0)? }
+        let last = assistant || c.cs_true(input, "last")?
+        if c.cs_true(input, "all")? && (last || c.cs_has(input, "limit")?) { return c.cs_error(d, "all cannot be combined with last or limit", 400.0)? }
+        if last && !assistant && c.cs_has(input, "limit")? { return c.cs_error(d, "last cannot be combined with limit", 400.0)? }
+        c.set(f, "role", role)?
+        c.set(f, "last", c.boolean(last))?
+        return c.cs_then(f, c.lead_invoke(d, "assertSessionExists", [value, id])?, "messages")?
+    }
+    let client = c.get(f, "client")?
+    if step == "status" {
+        let directory = c.cs_or(dir, c.cs_string(c.cs_read(c.get(value, "location")?, "directory")?)?)?
+        if !c.lead_truth(directory)? { return c.cs_error(d, "directory is required", 400.0)? }
+        c.set(f, "directory", directory)?
+        if c.lead_truth(c.get(c.get(f, "options")?, "hubCaller")?)? { return c.lead_invoke(d, "hubStatus", [client, id, directory, value])? }
+        return c.cs_then(f, c.lead_invoke(d, "sessionStatus", [client, id])?, "done")?
+    }
+    if step == "messages" {
+        let status = if c.cs_true(input, "wait")? { c.lead_invoke(d, "waitForIdle", [client, id, c.get(input, "timeout")?, c.get(f, "signal")?])? } else { c.lead_invoke(d, "sessionStatus", [client, id])? }
+        return c.cs_then(f, status, "messagesStatus")?
+    }
+    if step == "messagesStatus" {
+        c.set(f, "sessionStatus", value)?
+        let limit = if c.cs_true(input, "all")? { c.undefined() } else if c.cs_true(f, "last")? { c.number(1.0)? } else { c.lead_invoke(d, "positiveInteger", [c.get(input, "limit")?, c.number(10.0)?, c.string("limit")?])? }
+        let offset = c.get(input, "offset")?
+        let skip = if c.lead_truth(offset)? { c.lead_invoke(d, "positiveInteger", [offset, c.number(0.0)?, c.string("offset")?])? } else { c.number(0.0)? }
+        return c.cs_then(f, c.lead_invoke(d, "sessionMessages", [client, id, c.get(f, "role")?, limit, skip])?, "page")?
+    }
+    if step == "page" { return c.lead_dict(["sessionId", "directory", "role", "sessionStatus", "messages"], [id, dir, c.get(f, "role")?, c.get(f, "sessionStatus")?, value])? }
+    c.lead_dict(["sessionId", "directory", "sessionStatus"], [id, dir, value])?
+}

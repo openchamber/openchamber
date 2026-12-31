@@ -1,0 +1,929 @@
+namespace wfhost
+
+// Raw values follow values.blood.in: JSON text, or "" for undefined, NaN,
+// Infinity, -Infinity and the :array: form of a local array.
+
+priv fn js_space(c: u32) -> bool {
+    c >= 9 && c <= 13 || c == 32 || c == 160 || c == 5760 || c >= 8192 && c <= 8202 ||
+        c == 8232 || c == 8233 || c == 8239 || c == 8287 || c == 12288 || c == 65279
+}
+
+priv fn js_trim(s: str, head: bool, tail: bool) -> str {
+    let start: u64 = 0
+    let end: u64 = 0
+    let i: u64 = 0
+    let seen = false
+    for c in s.chars() {
+        let next = i+width(s.byte(i))
+        if !js_space(c) {
+            if !seen { start = i }
+            seen = true
+            end = next
+        }
+        i = next
+    }
+    if !seen { return "" }
+    let from = if head { start } else { 0 }
+    let to = if tail { end } else { s.len() }
+    s[from..to].clone()
+}
+
+priv fn js_text(raw: str) -> str fails { Failure } {
+    if !raw.starts_with(":array:") { return as_js(raw)? }
+    let items = local_items(raw)?
+    let result = ""
+    for i in 0..items.len() { join_part(mut result,i,items[i],",",33554432)? }
+    move result
+}
+
+// The longest StrDecimalLiteral prefix. Zero means that none starts here.
+priv fn decimal_prefix(s: str) -> u64 {
+    let i: u64 = 0
+    if s.len() > 0 && (s.byte(0) == 43 || s.byte(0) == 45) { i = 1 }
+    if s[i..s.len()].starts_with("Infinity") { return i+8 }
+    let whole = i
+    while i < s.len() && syntax_digit(s.byte(i)) { i += 1 }
+    let digits = i-whole
+    if i < s.len() && s.byte(i) == 46 {
+        let dot = i
+        i += 1
+        while i < s.len() && syntax_digit(s.byte(i)) { i += 1 }
+        digits += i-dot-1
+    }
+    if digits == 0 { return 0 }
+    if i < s.len() && (s.byte(i) == 69 || s.byte(i) == 101) {
+        let end = i+1
+        if end < s.len() && (s.byte(end) == 43 || s.byte(end) == 45) { end += 1 }
+        let exponent = end
+        while end < s.len() && syntax_digit(s.byte(end)) { end += 1 }
+        if end > exponent { i = end }
+    }
+    i
+}
+
+// The caller has already checked the grammar with decimal_prefix.
+priv fn decimal_value(s: str) -> f64 {
+    let negative = s.starts_with("-")
+    let body = if negative || s.starts_with("+") { s[1..s.len()].clone() } else { s.clone() }
+    if body == "Infinity" { return if negative { std.f64.NEG_INFINITY } else { std.f64.INFINITY } }
+    if body.starts_with(".") { body = "0$body" }
+    // The host parser follows JSON, where a point needs a digit after it.
+    let dot = body.find(".") ?? body.len()
+    if dot < body.len() && (dot+1 == body.len() || !syntax_digit(body.byte(dot+1))) {
+        body = "${body[0..dot]}${body[dot+1..body.len()]}"
+    }
+    let fallback = if body.contains("e-") || body.contains("E-") { 0.0 } else { std.f64.INFINITY }
+    let n = std.num.parse_f64(body) ?? fallback
+    if negative { -n } else { n }
+}
+
+priv fn string_number(source: str) -> f64 {
+    let s = js_trim(source,true,true)
+    if s == "" { return 0.0 }
+    if s.len() > 2 && s.byte(0) == 48 {
+        let radix: u64 = match s.byte(1) {
+            88 | 120 => 16,
+            66 | 98 => 2,
+            79 | 111 => 8,
+            _ => 0,
+        }
+        if radix != 0 {
+            let result = 0.0
+            for i in 2..s.len() {
+                let digit = digit_value(s.byte(i))
+                if digit >= radix { return std.f64.NAN }
+                result = result*radix.to_f64()+digit.to_f64()
+            }
+            return result
+        }
+    }
+    if decimal_prefix(s) != s.len() { return std.f64.NAN }
+    decimal_value(s)
+}
+
+priv fn digit_value(b: u8) -> u64 {
+    if syntax_digit(b) { return b.to_u64()-48 }
+    if b >= 65 && b <= 90 { return b.to_u64()-55 }
+    if b >= 97 && b <= 122 { return b.to_u64()-87 }
+    99
+}
+
+priv fn to_number(raw: str) -> f64 fails { Failure } {
+    if raw == "" || raw == "NaN" { return std.f64.NAN }
+    if raw == "Infinity" { return std.f64.INFINITY }
+    if raw == "-Infinity" { return std.f64.NEG_INFINITY }
+    if raw == "true" { return 1.0 }
+    if raw == "false" || raw == "null" { return 0.0 }
+    if raw.starts_with(":array:") || plus_text(raw) { return string_number(js_text(raw)?) }
+    std.num.parse_f64(raw) ?? fail .Channel
+}
+
+priv fn to_integer(raw: str) -> f64 fails { Failure } {
+    let n = to_number(raw)?
+    if n.is_nan() { 0.0 } else { n.trunc() }
+}
+
+// Exact for every finite pair. Each subtraction removes the largest power of
+// two multiple of the divisor, so no step rounds.
+priv fn js_remainder(x: f64, y: f64) -> f64 {
+    if x.is_nan() || y.is_nan() || !x.is_finite() || y == 0.0 { return std.f64.NAN }
+    if !y.is_finite() { return x }
+    let rest = x.abs()
+    let unit = y.abs()
+    while rest >= unit {
+        let part = unit
+        while part <= rest/2.0 { part = part*2.0 }
+        rest -= part
+    }
+    if x < 0.0 { -rest } else { rest }
+}
+
+// Engines square repeatedly for exponents up to 1000 and round every product.
+// Other powers come from their math library, whose last bit can differ. Accept
+// only the reciprocal of an exact power there.
+priv fn js_power(x: f64, y: f64) -> f64 fails { Failure } {
+    if y.is_nan() { return std.f64.NAN }
+    if y == 0.0 { return 1.0 }
+    if (x == 1.0 || x == -1.0) && !y.is_finite() { return std.f64.NAN }
+    if !x.is_finite() || !y.is_finite() || x == 0.0 { return std.f64.pow(x,y) }
+    if y != y.trunc() || y.abs() > 1000.0 { fail .Reject("Workflow power requires the isolated JavaScript engine") }
+    let n = y.abs().to_u64()
+    let base = x
+    let result = 1.0
+    while n > 0 {
+        if n%2 == 1 { result = result*base }
+        base = base*base
+        n = n/2
+    }
+    if y > 0.0 { return result }
+    if x != x.trunc() || result.abs() > 9007199254740991.0 {
+        fail .Reject("Workflow power requires the isolated JavaScript engine")
+    }
+    1.0/result
+}
+
+priv fn to_uint32(raw: str) -> u64 fails { Failure } {
+    let n = to_integer(raw)?
+    if !n.is_finite() { return 0 }
+    let part = js_remainder(n,4294967296.0)
+    if part < 0.0 { part += 4294967296.0 }
+    part.to_u64() % 4294967296
+}
+
+priv fn signed32(n: u64) -> f64 {
+    if n >= 2147483648 { n.to_f64()-4294967296.0 } else { n.to_f64() }
+}
+
+priv fn bitwise(op: str, a: str, b: str) -> str fails { Failure } {
+    let x = to_uint32(a)?
+    let y = to_uint32(b)?
+    let shift = y % 32
+    let one: u64 = 1
+    if op == ">>>" { return js_number((x >> shift).to_f64())? }
+    let n = match op {
+        "&" => signed32(x & y),
+        "|" => signed32(x | y),
+        "^" => signed32(x ^ y),
+        "<<" => signed32((x << shift) % 4294967296),
+        ">>" => (signed32(x)/(one << shift).to_f64()).floor(),
+        _ => fail .Channel,
+    }
+    js_number(n)?
+}
+
+priv fn number_operator(op: str) -> bool {
+    match op {
+        "+" | "-" | "*" | "/" | "%" | "**" | "&" | "|" | "^" | "<<" | ">>" | ">>>" => true,
+        _ => false,
+    }
+}
+
+priv fn number_result(op: str, a: str, b: str) -> str fails { Failure } {
+    match op {
+        "&" | "|" | "^" | "<<" | ">>" | ">>>" => return bitwise(op,a,b)?,
+        _ => {},
+    }
+    let x = to_number(a)?
+    let y = to_number(b)?
+    let n = match op {
+        "+" => x+y,
+        "-" => x-y,
+        "*" => x*y,
+        "/" => if y == 0.0 {
+            if x.is_nan() || x == 0.0 { std.f64.NAN } else if x > 0.0 { std.f64.INFINITY } else { std.f64.NEG_INFINITY }
+        } else { x/y },
+        "%" => js_remainder(x,y),
+        "**" => js_power(x,y)?,
+        _ => fail .Channel,
+    }
+    js_number(n)?
+}
+
+priv fn unary_value(kind: str, raw: str) -> str fails { Failure } {
+    if kind == "~" { return js_number(signed32(4294967295-to_uint32(raw)?))? }
+    let n = to_number(raw)?
+    js_number(if kind == "negate" { -n } else { n })?
+}
+
+// The parser cannot prove these operands are different objects. Different
+// JSON means different objects. Equal JSON leaves the answer unknown.
+priv fn known_identity(a: str, b: str) fails { Failure } {
+    if (a.starts_with("{") || a.starts_with("[")) && js_same_data(a,b)? {
+        fail .Reject("Workflow comparison requires object identity")
+    }
+}
+
+priv fn js_same_data(a: str, b: str) -> bool fails { Failure } {
+    if a == b { return true }
+    if !b.starts_with("{") && !b.starts_with("[") { return false }
+    let x = std.json.Value.parse(a) ?? fail .Channel
+    let y = std.json.Value.parse(b) ?? fail .Channel
+    js_inner(x)? == js_inner(y)?
+}
+
+priv fn arg(args: Vec<str>, i: u64) -> str { args.get(i) ?? "" }
+
+priv fn budget(size: u64, limit: u64) fails { Failure } {
+    if size > limit { fail .Reject("Workflow value budget exceeded") }
+}
+
+// Negative positions count from the end.
+priv fn relative(raw: str, len: u64, fallback: u64) -> u64 fails { Failure } {
+    if raw == "" { return fallback }
+    let n = to_integer(raw)?
+    if n < 0.0 { n += len.to_f64() }
+    if n <= 0.0 { return 0 }
+    if n >= len.to_f64() { len } else { n.to_u64() }
+}
+
+// Negative positions mean the start.
+priv fn position(raw: str, len: u64, fallback: u64) -> u64 fails { Failure } {
+    if raw == "" { return fallback }
+    let n = to_integer(raw)?
+    if n <= 0.0 { return 0 }
+    if n >= len.to_f64() { len } else { n.to_u64() }
+}
+
+// The first character boundary at or after a UTF-16 position.
+priv fn unit_byte(s: str, at: u64) -> u64 {
+    let i: u64 = 0
+    let pos: u64 = 0
+    while i < s.len() && pos < at {
+        let n = width(s.byte(i))
+        pos += if n == 4 { 2 } else { 1 }
+        i += n
+    }
+    i
+}
+
+// A cut through a surrogate pair leaves a half that has no UTF-8 form. As the
+// final result it encodes to U+FFFD, like in the guest. Anywhere else it could
+// still join its other half, so refuse it.
+priv fn unit_slice(s: str, from: u64, to: u64, final: bool) -> str fails { Failure } {
+    if from >= to { return "" }
+    let i: u64 = 0
+    let pos: u64 = 0
+    let first = s.len()
+    let last: u64 = 0
+    let head = false
+    let tail = false
+    while i < s.len() && pos < to {
+        let n = width(s.byte(i))
+        let size: u64 = if n == 4 { 2 } else { 1 }
+        if pos >= from && pos+size <= to {
+            if first > i { first = i }
+            last = i+n
+        } else if size == 2 && pos+1 == from { head = true }
+        else if size == 2 && pos >= from { tail = true }
+        pos += size
+        i += n
+    }
+    if !final && (head || tail) { fail .Reject("A native workflow cannot split a surrogate pair") }
+    let result = if head { std.text.from_scalar(65533) } else { "" }
+    if last > first { result.push(s[first..last]) }
+    if tail { result.push(std.text.from_scalar(65533)) }
+    move result
+}
+
+priv fn unit_code(s: str, at: u64, whole: bool) -> str {
+    let pos: u64 = 0
+    for c in s.chars() {
+        let size: u64 = if c > 65535 { 2 } else { 1 }
+        if at < pos+size {
+            if size == 1 || whole && at == pos { return "${c.to_u64()}" }
+            let rest = c.to_u64()-65536
+            return if at == pos { "${55296+rest/1024}" } else { "${56320+rest%1024}" }
+        }
+        pos += size
+    }
+    if whole { "" } else { "NaN" }
+}
+
+// Greek sigma has a separate form at the end of a word.
+priv fn js_lower(s: str) -> str {
+    let result = ""
+    let i: u64 = 0
+    for c in s.chars() {
+        let end = i+width(s.byte(i))
+        if c == 304 {
+            result.push("i")
+            result.push(std.text.from_scalar(775))
+        } else if c == 931 && cased_before(s[0..i]) && !cased_after(s[end..s.len()]) {
+            result.push(std.text.from_scalar(962))
+        } else { result.push(std.text.lower(s[i..end])) }
+        i = end
+    }
+    move result
+}
+
+priv fn case_ignorable(c: u32) -> bool {
+    c == 39 || c == 46 || c == 58 || c == 94 || c == 96 || c == 168 || c == 173 || c == 175 || c == 180 ||
+        c == 183 || c == 184 || c >= 688 && c <= 879 || c >= 1155 && c <= 1161 || c == 8203 || c == 8204 ||
+        c == 8205 || c == 8216 || c == 8217 || c == 8228 || c == 8231 || c >= 65024 && c <= 65039
+}
+
+priv fn is_cased(c: u32) -> bool {
+    let s = std.text.from_scalar(c)
+    std.text.lower(s) != s || std.text.upper(s) != s
+}
+
+priv fn cased_before(s: str) -> bool {
+    let result = false
+    for c in s.chars() {
+        if !case_ignorable(c) { result = is_cased(c) }
+    }
+    result
+}
+
+priv fn cased_after(s: str) -> bool {
+    for c in s.chars() {
+        if !case_ignorable(c) { return is_cased(c) }
+    }
+    false
+}
+
+priv fn js_upper(s: str) -> str fails { Failure } {
+    let result = ""
+    let i: u64 = 0
+    for c in s.chars() {
+        let end = i+width(s.byte(i))
+        // Polytonic Greek and a few combined letters expand to sequences the
+        // library does not have.
+        if c >= 8064 && c <= 8188 || c >= 8016 && c <= 8022 && c%2 == 0 || c == 912 || c == 944 ||
+            c >= 7830 && c <= 7834 || c == 1415 || c == 329 || c == 496 || c >= 64275 && c <= 64279 {
+            fail .Reject("Workflow text requires a full Unicode case mapping")
+        }
+        match c {
+            223 => result.push("SS"),
+            64256 => result.push("FF"),
+            64257 => result.push("FI"),
+            64258 => result.push("FL"),
+            64259 => result.push("FFI"),
+            64260 => result.push("FFL"),
+            64261 | 64262 => result.push("ST"),
+            _ => result.push(std.text.upper(s[i..end])),
+        }
+        i = end
+    }
+    move result
+}
+
+// A string pattern has no captures, so $1 and $<name> stay literal.
+priv fn push_replacement(mut result: str, template: str, s: str, at: u64, len: u64, limit: u64) fails { Failure } {
+    let i: u64 = 0
+    let chunk: u64 = 0
+    while i+1 < template.len() {
+        if template.byte(i) != 36 {
+            i += 1
+            continue
+        }
+        let next = template.byte(i+1)
+        if next != 36 && next != 38 && next != 96 && next != 39 {
+            i += 1
+            continue
+        }
+        result.push(template[chunk..i])
+        if next == 36 { result.push("$") }
+        else if next == 38 { result.push(s[at..at+len]) }
+        else if next == 96 { result.push(s[0..at]) }
+        else { result.push(s[at+len..s.len()]) }
+        budget(result.len(),limit)?
+        i += 2
+        chunk = i
+    }
+    result.push(template[chunk..template.len()])
+    budget(result.len(),limit)?
+}
+
+priv fn replace_text(s: str, pattern: str, template: str, all: bool, limit: u64) -> str fails { Failure } {
+    let result = ""
+    if pattern == "" {
+        push_replacement(mut result,template,s,0,0,limit)?
+        if !all { return "$result$s" }
+        let i: u64 = 0
+        while i < s.len() {
+            let end = i+width(s.byte(i))
+            if end-i == 4 { fail .Reject("A native workflow cannot split a surrogate pair") }
+            result.push(s[i..end])
+            push_replacement(mut result,template,s,end,0,limit)?
+            i = end
+        }
+        return move result
+    }
+    let from: u64 = 0
+    loop {
+        let at = s.find_from(pattern,from) ?? break
+        result.push(s[from..at])
+        push_replacement(mut result,template,s,at,pattern.len(),limit)?
+        from = at+pattern.len()
+        if !all { break }
+    }
+    result.push(s[from..s.len()])
+    move result
+}
+
+priv fn split_text(s: str, args: Vec<str>) -> Vec<str> fails { Failure } {
+    let count = if arg(args,1) == "" { 4294967295 } else { to_uint32(arg(args,1))? }
+    let parts: Vec<str> = []
+    if count == 0 { return move parts }
+    if arg(args,0) == "" {
+        parts.push(q(s))
+        return move parts
+    }
+    let separator = js_text(arg(args,0))?
+    if separator == "" {
+        let i: u64 = 0
+        while i < s.len() && parts.len() < count {
+            let end = i+width(s.byte(i))
+            if end-i == 4 { fail .Reject("A native workflow cannot split a surrogate pair") }
+            budget(parts.len(),1048576)?
+            parts.push(q(s[i..end]))
+            i = end
+        }
+        return move parts
+    }
+    let from: u64 = 0
+    loop {
+        let at = s.find_from(separator,from) ?? break
+        budget(parts.len(),1048576)?
+        parts.push(q(s[from..at]))
+        if parts.len() >= count { return move parts }
+        from = at+separator.len()
+    }
+    parts.push(q(s[from..s.len()]))
+    move parts
+}
+
+priv fn pad_text(s: str, args: Vec<str>, start: bool, limit: u64) -> str fails { Failure } {
+    let wanted = to_integer(arg(args,0))?
+    let size = units(s)
+    if wanted > 16777216.0 { fail .Reject("RangeError: Invalid string length") }
+    let fill = if arg(args,1) == "" { " " } else { js_text(arg(args,1))? }
+    if wanted <= size.to_f64() || fill == "" { return s.clone() }
+    let need = wanted.to_u64()-size
+    let copies = need/units(fill)+1
+    budget(copies,limit/fill.len()+1)?
+    let padding = unit_slice(fill.repeat(copies),0,need,false)?
+    if start { "$padding$s" } else { "$s$padding" }
+}
+
+priv fn string_method(raw: str, name: str, args: Vec<str>, limit: u64, final: bool) -> str needs { Nesting } fails { Failure } {
+    let s = as_js(raw)?
+    let len = units(s)
+    let first = arg(args,0)
+    let second = arg(args,1)
+    match name {
+        "toString" => return raw.clone(),
+        "trim" => return q(js_trim(s,true,true)),
+        "trimStart" => return q(js_trim(s,true,false)),
+        "trimEnd" => return q(js_trim(s,false,true)),
+        "toLowerCase" => return q(js_lower(s)),
+        "toUpperCase" => return q(js_upper(s)?),
+        "split" => return array_value(split_text(s,args)?,true),
+        "slice" => return q(unit_slice(s,relative(first,len,0)?,relative(second,len,len)?,final)?),
+        "padStart" => return q(pad_text(s,args,true,limit)?),
+        "padEnd" => return q(pad_text(s,args,false,limit)?),
+        _ => {},
+    }
+    if name == "substring" {
+        let a = position(first,len,0)?
+        let b = position(second,len,len)?
+        return q(unit_slice(s,if a < b { a } else { b },if a < b { b } else { a },final)?)
+    }
+    if name == "substr" {
+        let from = relative(first,len,0)?
+        return q(unit_slice(s,from,from+position(second,len-from,len-from)?,final)?)
+    }
+    if name == "at" || name == "charAt" {
+        let n = to_integer(first)?
+        if name == "at" && n < 0.0 { n += len.to_f64() }
+        let part = if n < 0.0 || n >= len.to_f64() { "" } else { property(raw,"${n.to_u64()}")? }
+        return if part == "" && name == "charAt" { q("") } else { move part }
+    }
+    if name == "charCodeAt" || name == "codePointAt" {
+        let n = to_integer(first)?
+        let whole = name == "codePointAt"
+        if n < 0.0 || n >= len.to_f64() { return if whole { "" } else { "NaN" } }
+        return unit_code(s,n.to_u64(),whole)
+    }
+    if name == "repeat" {
+        let count = to_number(first)?
+        if !count.is_finite() || count < 0.0 {
+            fail .Reject("RangeError: String.repeat expects a finite non-negative count.")
+        }
+        if s == "" { return q("") }
+        if len.to_f64()*count > 16777216.0 { fail .Reject("RangeError: Invalid string length") }
+        let copies = count.to_u64()
+        budget(copies,limit/s.len())?
+        return q(s.repeat(copies))
+    }
+    if name == "concat" {
+        let result = s.clone()
+        for item in args {
+            result.push(js_text(item)?)
+            budget(result.len(),limit)?
+        }
+        return q(result)
+    }
+    let search = js_text(first)?
+    if name == "replace" || name == "replaceAll" {
+        return q(replace_text(s,search,js_text(second)?,name == "replaceAll",limit)?)
+    }
+    if name == "startsWith" {
+        let at = position(second,len,0)?
+        let from = unit_byte(s,at)
+        return std.json.encode(search == "" || units(s[0..from]) == at && s[from..s.len()].starts_with(search))
+    }
+    if name == "endsWith" {
+        let at = position(second,len,len)?
+        let end = unit_byte(s,at)
+        return std.json.encode(search == "" || units(s[0..end]) == at && s[0..end].ends_with(search))
+    }
+    if name == "includes" || name == "indexOf" {
+        let at = position(second,len,0)?
+        let hit = if search == "" { true } else { s[unit_byte(s,at)..s.len()].contains(search) }
+        if name == "includes" { return std.json.encode(hit) }
+        if !hit { return "-1" }
+        if search == "" { return "$at" }
+        let found = s.find_from(search,unit_byte(s,at)) ?? fail .Channel
+        return "${units(s[0..found])}"
+    }
+    if name == "lastIndexOf" {
+        let bound = to_number(second)?
+        let at = if bound.is_nan() { len } else { position(second,len,len)? }
+        if search == "" { return "$at" }
+        let found = "-1"
+        let from: u64 = 0
+        let index: u64 = 0
+        loop {
+            let next = s.find_from(search,from) ?? break
+            index += units(s[from..next])
+            if index > at { break }
+            found = "$index"
+            from = next+width(s.byte(next))
+            index += units(s[next..from])
+        }
+        return move found
+    }
+    fail .Channel
+}
+
+priv fn array_items(raw: str) -> Vec<str> fails { Failure } {
+    if raw.starts_with(":array:") { return local_items(raw)? }
+    let source = std.json.Value.parse(raw) ?? fail .Channel
+    if !source.is_array() { fail .Channel }
+    let items: Vec<str> = []
+    for i in 0..source.len() { items.push(element(source.at(i) ?? fail .Channel)) }
+    move items
+}
+
+priv fn is_list(raw: str) -> bool { raw.starts_with("[") || raw.starts_with(":array:") }
+
+priv fn same_item(item: str, wanted: str) -> bool fails { Failure } {
+    known_identity(item,wanted)?
+    if item.starts_with("{") || item.starts_with("[") { return false }
+    if item == "" || wanted == "" { return item == wanted }
+    same_primitive(item,wanted)
+}
+
+priv fn flatten(items: Vec<str>, depth: f64, mut out: Vec<str>) fails { Failure } {
+    for item in items {
+        if is_list(item) && depth > 0.0 { flatten(array_items(item)?,depth-1.0,mut out)? }
+        else {
+            budget(out.len(),1048576)?
+            out.push(item.clone())
+        }
+    }
+}
+
+priv fn array_method(raw: str, name: str, args: Vec<str>, limit: u64) -> str needs { Nesting } fails { Failure } {
+    let items = array_items(raw)?
+    let len = items.len()
+    let first = arg(args,0)
+    let second = arg(args,1)
+    if name == "join" || name == "toString" {
+        let separator = if first == "" { "," } else { js_text(first)? }
+        let result = ""
+        for i in 0..len { join_part(mut result,i,items[i],separator,limit)? }
+        return q(result)
+    }
+    if name == "includes" || name == "indexOf" {
+        let i = relative(second,len,0)?
+        while i < len {
+            if name == "includes" && first == "NaN" && items[i] == "NaN" || same_item(items[i],first)? {
+                return if name == "includes" { "true" } else { "$i" }
+            }
+            i += 1
+        }
+        return if name == "includes" { "false" } else { "-1" }
+    }
+    if name == "lastIndexOf" {
+        // An explicit undefined is position 0, unlike an omitted argument.
+        let n = if args.len() < 2 { len.to_f64() } else { to_integer(second)? }
+        if n < 0.0 { n += len.to_f64() }
+        if n < 0.0 { return "-1" }
+        let i = if n >= len.to_f64() { len } else { n.to_u64()+1 }
+        while i > 0 {
+            i -= 1
+            if same_item(items[i],first)? { return "$i" }
+        }
+        return "-1"
+    }
+    if name == "at" || name == "with" {
+        let n = to_integer(first)?
+        if n < 0.0 { n += len.to_f64() }
+        let inside = n >= 0.0 && n < len.to_f64()
+        if name == "at" { return if inside { items[n.to_u64()].clone() } else { "" } }
+        if !inside { fail .Reject("RangeError: Array.with index is out of range.") }
+        items[n.to_u64()] = settle(second)?
+        return array_value(items,true)
+    }
+    let result: Vec<str> = []
+    match name {
+        "slice" => {
+            let i = relative(first,len,0)?
+            let end = relative(second,len,len)?
+            while i < end {
+                result.push(items[i].clone())
+                i += 1
+            }
+        },
+        "concat" => {
+            for item in items { result.push(item.clone()) }
+            for extra in args {
+                if is_list(extra) {
+                    let more = array_items(extra)?
+                    for item in more { result.push(item.clone()) }
+                } else { result.push(extra.clone()) }
+            }
+        },
+        "flat" => {
+            let depth = if first == "" { 1.0 } else { to_integer(first)? }
+            flatten(items,depth,mut result)?
+        },
+        "toSpliced" => {
+            let start = relative(first,len,0)?
+            // Only a single argument removes the entire suffix. An explicit
+            // undefined delete count converts to zero.
+            let skip = if args.len() == 1 { len-start } else { position(second,len-start,0)? }
+            for i in 0..start { result.push(items[i].clone()) }
+            for i in 2..args.len() { result.push(settle(args[i])?) }
+            for i in start+skip..len { result.push(items[i].clone()) }
+        },
+        "reverse" | "toReversed" => {
+            let i = len
+            while i > 0 {
+                i -= 1
+                result.push(items[i].clone())
+            }
+        },
+        _ => fail .Channel,
+    }
+    array_value(result,true)
+}
+
+// A nested local array becomes container text, as it does in an array literal.
+priv fn settle(raw: str) -> str needs { Nesting } fails { Failure } {
+    if raw.starts_with(":array:") { return array_value(local_items(raw)?,false) }
+    raw.clone()
+}
+
+// Decimal digits of a finite magnitude below 1e21, without rounding. Returns
+// the digits as text, with `places` of them after the point.
+priv fn exact_digits(source: f64, mut places: u64) -> str {
+    let n = source
+    let factor: u64 = 5
+    let steps: u64 = 0
+    while n != n.trunc() {
+        n = n*2.0
+        steps += 1
+    }
+    places = steps
+    if steps == 0 {
+        factor = 2
+        while n > 9007199254740991.0 {
+            n = n/2.0
+            steps += 1
+        }
+    }
+    let limbs: Vec<u64> = []
+    let rest = n.to_u64()
+    while rest > 0 {
+        limbs.push(rest % 1000000000)
+        rest = rest/1000000000
+    }
+    for _ in 0..steps {
+        let carry: u64 = 0
+        for i in 0..limbs.len() {
+            let next = limbs[i]*factor+carry
+            limbs[i] = next % 1000000000
+            carry = next/1000000000
+        }
+        if carry > 0 { limbs.push(carry) }
+    }
+    let result = ""
+    let i = limbs.len()
+    while i > 0 {
+        i -= 1
+        let part = "${1000000000+limbs[i]}"
+        result.push(part[1..10])
+    }
+    let skip: u64 = 0
+    while skip < result.len() && result.byte(skip) == 48 { skip += 1 }
+    result = result[skip..result.len()].clone()
+    let missing = if result.len() <= places { places+1-result.len() } else { 0 }
+    "${"0".repeat(missing)}$result"
+}
+
+priv fn to_fixed(raw: str, digits: str) -> str fails { Failure } {
+    let count = to_integer(digits)?
+    if count < 0.0 || count > 100.0 { fail .Reject("RangeError: toFixed() argument must be between 0 and 100") }
+    let n = to_number(raw)?
+    if !n.is_finite() || n.abs() >= 1000000000000000000000.0 { return js_number(n)? }
+    let wanted = count.to_u64()
+    let places: u64 = 0
+    let text = exact_digits(n.abs(),mut places)
+    let whole = text.len()-places
+    let kept = text[0..whole+std.num.min(places,wanted)].clone()
+    if places < wanted { kept.push("0".repeat(wanted-places)) }
+    if places > wanted && text.byte(whole+wanted) >= 53 {
+        // Round the magnitude up, carrying through trailing nines.
+        let i = kept.len()
+        while i > 0 && kept.byte(i-1) == 57 { i -= 1 }
+        let zeros = "0".repeat(kept.len()-i)
+        if i == 0 {
+            kept = "1$zeros"
+            whole += 1
+        } else {
+            let digit = kept.byte(i-1).to_u64()-47
+            kept = "${kept[0..i-1]}$digit$zeros"
+        }
+    }
+    let sign = if n < 0.0 { "-" } else { "" }
+    if wanted == 0 { return "$sign$kept" }
+    "$sign${kept[0..whole]}.${kept[whole..kept.len()]}"
+}
+
+priv fn own_property(raw: str, key: str) -> bool fails { Failure } {
+    if raw.starts_with("{") { return has(std.json.Value.parse(raw) ?? fail .Channel,key) }
+    let len: u64 = 0
+    if is_list(raw) { len = array_items(raw)?.len() }
+    else if raw.starts_with("\"") { len = units(as_js(raw)?) }
+    else { return false }
+    if key == "length" { return true }
+    let index = std.num.parse_u64(key) ?? return false
+    "$index" == key && index < len
+}
+
+priv fn call_method(raw: str, name: str, args: Vec<str>, label: str, limit: u64, final: bool) -> str needs { Nesting } fails { Failure } {
+    let kind = if is_list(raw) { "array" } else { js_type(raw) }
+    let shared = " toString at concat includes indexOf lastIndexOf slice "
+    let texts = " trim trimStart trimEnd toLowerCase toUpperCase split padStart padEnd substring substr charAt charCodeAt codePointAt repeat replace replaceAll startsWith endsWith "
+    let lists = " join with flat reverse toReversed toSpliced "
+    // A data field with this name hides the method and cannot be called.
+    let hidden = raw.starts_with("{") && own_property(raw,name)?
+    if !hidden {
+        if name == "hasOwnProperty" { return std.json.encode(own_property(raw,js_text(arg(args,0))?)?) }
+        let common = shared.contains(" $name ")
+        if kind == "string" && (common || texts.contains(" $name ")) { return string_method(raw,name,args,limit,final)? }
+        if kind == "array" && (common || lists.contains(" $name ")) { return array_method(raw,name,args,limit)? }
+        if name == "toString" && kind != "string" && kind != "array" { return q(js_text(raw)?) }
+        if kind == "number" && name == "toFixed" { return q(to_fixed(raw,arg(args,0))?) }
+    }
+    let callee = if label == "" { "The called value" } else { label.clone() }
+    fail .Reject("TypeError: $callee is not a function.")
+}
+
+// A prototype has a function under this name. Values here cannot hold one, and
+// reporting undefined would change typeof and conditions.
+priv fn inherited_name(raw: str, key: str) -> bool {
+    if key.contains(" ") { return false }
+    let find = " $key "
+    let all = " __proto__ constructor hasOwnProperty isPrototypeOf propertyIsEnumerable toLocaleString toString valueOf "
+    if all.contains(find) { return true }
+    if is_list(raw) {
+        return " at concat copyWithin entries every fill filter find findIndex findLast findLastIndex flat flatMap forEach includes indexOf join keys lastIndexOf map pop push reduce reduceRight reverse shift slice some sort splice toReversed toSorted toSpliced unshift values with ".contains(find)
+    }
+    if raw.starts_with("\"") {
+        return " at charAt charCodeAt codePointAt concat endsWith includes indexOf isWellFormed lastIndexOf localeCompare match matchAll normalize padEnd padStart repeat replace replaceAll search slice split startsWith substr substring toLocaleLowerCase toLocaleUpperCase toLowerCase toUpperCase toWellFormed trim trimEnd trimLeft trimRight trimStart ".contains(find)
+    }
+    js_type(raw) == "number" && " toExponential toFixed toPrecision ".contains(find)
+}
+
+priv fn property(raw: str, key: str) -> str fails { Failure } {
+    let value = own_value(raw,key)?
+    if value == "" && inherited_name(raw,key) && !own_property(raw,key)? {
+        fail .Reject("Workflow property requires the isolated JavaScript engine")
+    }
+    move value
+}
+
+priv fn index_value(raw: str, index: str) -> str fails { Failure } { property(raw,js_text(index)?)? }
+
+// A direct read of an argument shows this before the first effect.
+priv fn inherited_argument(node: std.json.Value, args: std.json.Value) -> bool fails { Failure } {
+    if node.is_array() {
+        for i in 0..node.len() { if inherited_argument(node.at(i) ?? fail .Channel,args)? { return true } }
+        return false
+    }
+    if !node.is_object() { return false }
+    if text(node,"kind") == "ref" && text(node,"name") == "args" {
+        let path = field(node,"path")
+        let candidate = false
+        for i in 0..path.len() {
+            let key = (path.at(i) ?? fail .Channel).as_str() ?? fail .Channel
+            for sample in ["[]","\"\"","0"] { if inherited_name(sample,key) { candidate = true } }
+        }
+        if !candidate { return false }
+        let raw = args.encode()
+        for i in 0..path.len() {
+            if raw == "" || raw == "null" { return false }
+            let key = (path.at(i) ?? fail .Channel).as_str() ?? fail .Channel
+            let next = own_value(raw,key) ?? return false
+            if next == "" { return inherited_name(raw,key) }
+            raw = move next
+        }
+        return false
+    }
+    for name in ["items","args","parts","node","source","array"] {
+        if inherited_argument(field(node,name),args)? { return true }
+    }
+    false
+}
+
+// An optional link skips the rest of the chain. Keep that state here, because
+// a missing property and a skipped chain both read as undefined.
+priv fn chain_value(node: std.json.Value, state: Continuation, mut remaining: u64, local: bool, final: bool) -> str needs { Nesting, std.sys.Clock } fails { Failure } {
+    let items = field(node,"items")
+    let links = field(node,"links")
+    let raw = eval_value(items.at(0) ?? fail .Channel,state,mut remaining,true)?
+    let next: u64 = 1
+    for i in 0..links.len() {
+        let link = links.at(i) ?? fail .Channel
+        if has(link,"optional") && (raw == "" || raw == "null") { return "" }
+        let op = text(link,"op")
+        let key = text(link,"key")
+        if op == "get" { raw = property(raw,key)? }
+        else if op == "at" {
+            let index = expr(items.at(next) ?? fail .Channel,state,mut remaining)?
+            next += 1
+            raw = index_value(raw,index)?
+        } else {
+            // Reading the method throws before its arguments are evaluated.
+            if raw == "" || raw == "null" { let _ = property(raw,key)? }
+            let args: Vec<str> = []
+            let count = field(link,"count").as_u64() ?? fail .Channel
+            for _ in 0..count {
+                args.push(eval_value(items.at(next) ?? fail .Channel,state,mut remaining,true)?)
+                next += 1
+            }
+            raw = call_method(raw,key,args,text(link,"label"),remaining,final && i+1 == links.len())?
+        }
+        // eval_value charges the final value. Bound the intermediate ones.
+        if i+1 < links.len() {
+            budget(raw.len(),remaining)?
+            remaining -= raw.len()
+        }
+    }
+    if local { move raw } else { settle(raw)? }
+}
+
+// How the guest names a receiver in "is not a function". An unnamed link
+// makes the whole chain unnamed.
+priv fn callee_name(node: std.json.Value, method: str) -> str fails { Failure } {
+    let name = node_name(node)?
+    if name == "" { "The called value" } else { "$name.$method" }
+}
+
+priv fn node_name(node: std.json.Value) -> str fails { Failure } {
+    let kind = text(node,"kind")
+    if kind == "chain" { return text(node,"label") }
+    if kind == "builtin" { return "${text(node,"name")}(...)" }
+    if kind != "ref" { return "" }
+    let name = text(node,"name")
+    // An operand slot or a renamed local has no source name here.
+    if name.starts_with(":") { return "" }
+    let path = field(node,"path")
+    for i in 0..path.len() { name.push(".${(path.at(i) ?? fail .Channel).as_str() ?? fail .Channel}") }
+    move name
+}

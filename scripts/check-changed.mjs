@@ -24,7 +24,7 @@
 // TypeScript lint and declaration pairs still fail outright in that mode.
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { constants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { constants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,7 +41,7 @@ const SIZE_EXEMPT = /(\.(test|spec|vitest|fixture|test-support|bench)\.|\/(__tes
 // Checked-in SDK example bundles are build output of the `.ts` beside them; `scripts/examples.test.ts` keeps them in step.
 const SIZE_EXEMPT_BUILT = /^packages\/sdk\/examples\/.*\.js$/;
 
-const git = (args) => execFileSync('git', args, {
+const git = (args) => execFileSync('git', ['-c', 'core.quotePath=false', ...args], {
   cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
 });
 
@@ -74,9 +74,17 @@ export const parseRenames = (nameStatus) => {
   return renames;
 };
 
-const listRenames = (base) => parseRenames(git(['diff', '--break-rewrites', '--find-copies', '--name-status', base]));
+const listRenames = (base) => {
+  const moves = parseRenames(git(['diff', '--find-renames', '-l0', '--name-status', base]));
+  const sources = new Set(moves.values());
+  const rewrites = parseRenames(git(['diff', '--break-rewrites', '--find-copies', '--name-status', base]));
+  for (const [file, source] of rewrites) {
+    if (!moves.has(file) && !sources.has(source)) moves.set(file, source);
+  }
+  return moves;
+};
 
-const listDeletedFiles = (base) => git(['diff', '--name-only', '--diff-filter=D', base])
+const listDeletedFiles = (base) => git(['diff', '--no-renames', '--name-only', '--diff-filter=D', base])
   .split('\n').filter((file) => LINTABLE_FILE.test(file));
 
 function* baseSources(base, files) {
@@ -170,7 +178,7 @@ const totalsByRule = (counts) => {
  * Every rule that reports more findings across the change than at the base,
  * with the files where it grew to show where to look.
  */
-export const findRatchetViolations = (baseCounts, currentCounts) => {
+export const findRatchetViolations = (baseCounts, currentCounts, renames = new Map()) => {
   const baseTotals = totalsByRule(baseCounts);
   const violations = [];
   for (const [rule, current] of totalsByRule(currentCounts)) {
@@ -179,7 +187,8 @@ export const findRatchetViolations = (baseCounts, currentCounts) => {
     const files = [];
     for (const [key, count] of currentCounts) {
       const [file, keyRule] = key.split('\0');
-      if (keyRule === rule && count > (baseCounts.get(key) ?? 0)) files.push(file);
+      const baseKey = `${renames.get(file) ?? file}\0${keyRule}`;
+      if (keyRule === rule && count > (baseCounts.get(baseKey) ?? 0)) files.push(file);
     }
     violations.push({ rule, base, current, files: files.sort() });
   }
@@ -203,8 +212,9 @@ export const parseOxlintReport = (stdout) => {
 
 const runOxlint = (bun, files, cwd) => {
   if (files.length === 0) return [];
-  const result = spawnSync(bun, ['x', 'oxlint', '-c', OXLINT_CONFIG, '-f', 'json', ...files], {
+  const result = spawnSync(bun, ['x', '--no-install', 'oxlint', '-c', OXLINT_CONFIG, '-f', 'json', ...files], {
     cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true,
+    env: { ...process.env, PATH: [path.join(REPO_ROOT, 'node_modules/.bin'), process.env.PATH].join(path.delimiter) },
   });
   if (result.error) throw result.error;
   if (!result.stdout) throw new Error(`oxlint produced no report: ${result.stderr?.trim() || result.signal || `exit code ${result.status}`}`);
@@ -227,7 +237,7 @@ const checkRatchet = (bun, base, files, renames, deleted) => {
       baseFiles.push(target);
     }
     const baseCounts = countFindings(runOxlint(bun, baseFiles, baseDir), (file) => path.relative(baseDir, path.resolve(baseDir, file)));
-    return { violations: findRatchetViolations(baseCounts, current), baseSizes };
+    return { violations: findRatchetViolations(baseCounts, current, renames), baseSizes };
   } finally {
     rmSync(baseDir, { recursive: true, force: true });
   }
@@ -387,6 +397,23 @@ async function lint(bun, env) {
   return await finished && passed;
 }
 
+function lintServer(bun) {
+  const label = 'server TypeScript lint and declaration pairs';
+  if (existsSync(path.join(REPO_ROOT, 'packages/web/package.json'))) {
+    return runStep(label, bun, ['run', '--cwd', 'packages/web', 'lint:server']);
+  }
+  const root = path.join(REPO_ROOT, 'packages/host-shared/lib');
+  const files = readdirSync(root, { recursive: true }).map((file) => file.replaceAll('\\', '/'));
+  const sources = files.filter((file) => file.endsWith('.ts') && !file.endsWith('.d.ts'));
+  const paired = sources.filter((file) => files.includes(file.replace(/\.ts$/, '.d.ts')));
+  const javascript = files.filter((file) => file.endsWith('.js') && !/(?:\.(?:test|spec|fixture|test-support|bench)\.|(?:^|\/)(?:tests?|__tests__|test-support)(?:\/|$)|-live-support\.)/.test(file));
+  for (const file of paired) console.error(`${file}: delete the paired .d.ts when converting its implementation`);
+  for (const file of javascript) console.error(`${file}: write server modules in TypeScript`);
+  if (paired.length || javascript.length || !sources.length) return false;
+  return ['oxlint.config.ts', 'oxlint.anti-slop.config.ts'].every((config) =>
+    runStep(`${label} (${config})`, bun, ['x', '--no-install', 'oxlint', '-c', config, '--report-unused-disable-directives', 'packages/host-shared/lib']));
+}
+
 export const runChangedChecks = async ({ queued = false } = {}) => {
   const argv = process.argv.slice(2);
   const base = readBase(argv);
@@ -405,7 +432,7 @@ export const runChangedChecks = async ({ queued = false } = {}) => {
     if (!await lint(bun, typeEnv)) failed.push('lint');
     if (!fast && !withKnipSnapshot(REPO_ROOT, (cwd) => runStep('dead code', bun, ['run', 'dead-code'], cwd))) failed.push('dead code');
   }
-  if (ratchetOnly && !runStep('server TypeScript lint and declaration pairs', bun, ['run', '--cwd', 'packages/web', 'lint:server'])) {
+  if (ratchetOnly && !lintServer(bun)) {
     failed.push('server TypeScript lint and declaration pairs');
   }
 

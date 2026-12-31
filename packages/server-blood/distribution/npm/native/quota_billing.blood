@@ -1,0 +1,96 @@
+namespace core
+
+pub fn quota_xai(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let status = core.napi.js_f64(c.env, c.arg(0))?.to_u64()
+    let header: Option<str> = if q_present(c, c.arg(1))? { .Some(c.text(c.arg(1))?) } else { .None }
+    let bytes: Vec<u8> = []
+    let size = core.napi.js_f64(c.env, c.get(c.arg(2), "length")?)?.to_u64()
+    for i in 0..size {
+        let value = core.napi.js_at(c.env, c.arg(2), i.to_u32())?
+        bytes.push(core.napi.js_f64(c.env, value)?.to_u64().to_u8())
+    }
+    let now = core.napi.js_f64(c.env, c.arg(3))?.to_u64()
+    let a = ocquota.Adapter { id: "xai", name: "xAI", aliases: [] }
+    let result = ocquota.xai_usage(status.to_u16(), header, bytes.view_of(), ocquota.At { ms: now, offset: 0 })
+    let reply = ocquota.local_sample(a, now, result)
+    c.method(core.napi.js_global(c.env, "JSON")?, "parse", [c.string(reply.body)?])?
+}
+
+pub fn quota_oauth(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = q_get(c, c.arg(0), "xai")?
+    let access = q_first(c, entry, ["access"])?
+    if !core.napi.js_is(c.env, q_get(c, entry, "type")?, "oauth")? ||
+        (!q_present(c, access)? && !q_present(c, q_first(c, entry, ["refresh"])?)?) { return c.null() }
+    if !q_present(c, c.arg(1))? { return entry }
+    if !q_present(c, access)? { return c.null() }
+    let deadline = core.napi.js_f64(c.env, c.arg(1))? + 120000.0
+    let number = core.napi.js_global(c.env, "Number")?
+    let stored = c.call(number, c.undefined(), [c.get(entry, "expires")?])?
+    if core.napi.js_is_true(c.env, c.method(number, "isFinite", [stored])?)? &&
+        core.napi.js_f64(c.env, stored)? <= deadline { return c.null() }
+    let expiry = c.call(c.arg(2), c.undefined(), [access])?
+    if q_present(c, expiry)? && core.napi.js_f64(c.env, expiry)? * 1000.0 <= deadline { return c.null() }
+    access
+}
+
+pub fn quota_copilot(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = c.arg(0)
+    let access = q_get(c, entry, "access")?
+    let token = q_get(c, entry, "token")?
+    if !q_present(c, c.arg(1))? { return c.boolean(core.napi.js_truthy(c.env, access)? || core.napi.js_truthy(c.env, token)?) }
+    let key = if q_present(c, access)? { access } else { token }
+    if !core.napi.js_truthy(c.env, key)? { return c.null() }
+    let host = c.get(entry, "enterpriseUrl")?
+    let text = if q_present(c, host)? { q_string(c, host)?.trim() } else { "" }
+    let domain = "github.com"
+    if !text.is_empty() {
+        let address = if text.contains("://") { text.clone() } else { "https://$text" }
+        let url = core.napi.js_new(c.env, c.arg(1), [c.string(address)?])?
+        let scheme = c.text(c.get(url, "protocol")?)?
+        let valid = (scheme == "http:" || scheme == "https:") && core.napi.js_is(c.env, c.get(url, "pathname")?, "/")?
+        for field in ["username", "password", "port", "search", "hash"] {
+            if core.napi.js_truthy(c.env, c.get(url, field)?)? { valid = false }
+        }
+        let name = c.get(url, "hostname")?
+        if !valid || !core.napi.js_is_true(c.env, c.method(c.arg(2), "test", [name])?)? {
+            let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string("Invalid GitHub Copilot Enterprise URL")?])?
+            core.napi.js_throw(c.env, error)?
+        }
+        domain = c.text(name)?
+    }
+    let result = c.object()?
+    c.set(result, "url", c.string("https://api.$domain/copilot_internal/user")?)?
+    c.set(result, "authorization", c.string("token ${q_string(c, key)?}")?)?
+    result
+}
+
+pub fn quota_cursor(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mode = c.text(c.arg(0))?
+    let input = c.arg(1)
+    if mode == "summary" {
+        let read: ocquota.Read = .Answer { status: 200, body: c.text(input)? }
+        return c.boolean(ocquota.cursor_needs_summary(read))
+    }
+    if mode == "team" {
+        let enabled = q_get(c, input, "enabled")?
+        return c.boolean(!core.napi.js_same(c.env, enabled, c.boolean(false))? &&
+            !core.napi.js_truthy(c.env, q_get(c, input, "planUsage")?)?)
+    }
+    if mode == "refresh" {
+        let exp = c.arg(2)
+        if !core.napi.js_truthy(c.env, c.get(input, "refreshToken")?)? { return c.boolean(false) }
+        return c.boolean(!q_present(c, exp)? || core.napi.js_f64(c.env, exp)? * 1000.0 <= core.napi.js_f64(c.env, c.arg(3))? + 300000.0)
+    }
+    let access = c.get(input, "CURSOR_TOKEN")?
+    if !core.napi.js_truthy(c.env, access)? { access = c.get(input, "CURSOR_ACCESS_TOKEN")? }
+    let refresh = c.get(input, "CURSOR_REFRESH_TOKEN")?
+    if !core.napi.js_truthy(c.env, access)? && !core.napi.js_truthy(c.env, refresh)? {
+        access = c.call(c.arg(2), c.undefined(), [c.get(input, "CURSOR_TOKEN_FILE")?])?
+        refresh = c.call(c.arg(2), c.undefined(), [c.get(input, "CURSOR_REFRESH_TOKEN_FILE")?])?
+    }
+    if !core.napi.js_truthy(c.env, access)? && !core.napi.js_truthy(c.env, refresh)? { return c.null() }
+    let result = c.object()?
+    c.set(result, "accessToken", access)?
+    c.set(result, "refreshToken", refresh)?
+    result
+}

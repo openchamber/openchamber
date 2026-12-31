@@ -1,0 +1,291 @@
+namespace server
+
+priv struct Member { name: str, data: str, kind: str = "0", mode: str = "0000644", target: str = "" }
+
+priv fn put(mut b: std.bytes.Bytes, at: u64, text: str) {
+    let field = b.slice_mut(at, at + text.len())
+    for i in 0..text.len() { field[i] = text.byte(i) }
+}
+
+priv fn python_archive(members: Vec<Member>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for m in members {
+        let head = std.bytes.Bytes.zeroed(512)
+        put(mut head, 0, m.name)
+        put(mut head, 100, m.mode)
+        let size = m.data.len()
+        for i in 0..11 {
+            put(mut head, 134 - i, "${size % 8}")
+            size /= 8
+        }
+        put(mut head, 156, m.kind)
+        put(mut head, 157, m.target)
+        put(mut head, 257, "ustar")
+        for x in head.view_of() { out.push(x) }
+        for i in 0..m.data.len() { out.push(m.data.byte(i)) }
+        while out.len() % 512 != 0 { out.push(0) }
+    }
+    for _ in 0..1024 { out.push(0) }
+    std.compress.gzip.compress(out.view_of())
+}
+
+priv fn wheel(name: str, data: str) -> Vec<u8> {
+    let plain = std.bytes.of_str(data)
+    let packed = std.compress.deflate.deflate(plain.view_of())
+    let crc = std.hash.crc32(plain.view_of())
+    let b = std.bytes.Bytes.new()
+    for local in [true, false] {
+        let start = b.len()
+        b.push_u32_le(if local { 0x04034b50 } else { 0x02014b50 })
+        if !local { b.push_u16_le(20) }
+        b.push_u16_le(20); b.push_u16_le(0); b.push_u16_le(8); b.push_u32_le(0)
+        b.push_u32_le(crc); b.push_u32_le(packed.len().to_u32()); b.push_u32_le(plain.len().to_u32())
+        b.push_u16_le(name.len().to_u16()); b.push_u16_le(0)
+        if !local { for _ in 0..14 { b.push_byte(0) } }
+        b.push_str(name)
+        if local { b.push_bytes(packed.view_of()); continue }
+        let size = b.len() - start
+        b.push_u32_le(0x06054b50); b.push_u32_le(0); b.push_u16_le(1); b.push_u16_le(1)
+        b.push_u32_le(size.to_u32()); b.push_u32_le(start.to_u32()); b.push_u16_le(0)
+    }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn python_members() -> Vec<Member> {
+    [Member { name: "python/bin/python3.11", data: "interpreter", mode: "0000755" },
+        Member { name: "python/lib/json.py", data: "stdlib" },
+        Member { name: "python/bin/python3", data: "", kind: "2", target: "python3.11" },
+        Member { name: "python/share/1", data: "", kind: "2", target: "../lib/json.py" }]
+}
+
+/// Writes the archives of a tiny engine to `$base/dl` and returns its pins.
+priv fn engine(base: str, move python: Vec<u8>, move module: Vec<u8>) -> SpeechTree needs { std.sys.Fs } fails { std.sys.IoError } {
+    let tree = SpeechTree { model: "test", dir: "test-linux", python: "python/bin/python3.11", digest: "", assets: [] }
+    std.sys.Fs.make_dir_all("$base/dl/onnx")?
+    let files: Vec<(str, Vec<u8>)> = [("python.tar.gz", python), ("numpy.whl", module), ("inference.py", std.bytes.of_str("code")),
+        ("onnx/model.onnx", std.bytes.of_str("weights")), ("config.json", std.bytes.of_str("{\"a\":1}"))]
+    for (name, data) in files {
+        tree.assets.push(SpeechAsset { name: name.clone(), url: "https://example.test/$name", bytes: data.len(), sha256: std.enc.hex_32(std.crypto.sha256(data.view_of())) })
+        std.sys.Fs.write("$base/dl/$name", data)?
+    }
+    tree
+}
+
+priv fn good_engine(base: str) -> SpeechTree needs { std.sys.Fs } fails { std.sys.IoError, SpeechTreeError } {
+    let tree = engine(base, python_archive(python_members()), wheel("numpy/__init__.py", "numpy numpy numpy"))?
+    std.sys.Fs.make_dir_all("$base/probe")?
+    speech_unpack(tree, "$base/dl", "$base/probe")?
+    tree.digest = speech_code_digest("$base/probe", speech_entries("$base/probe", false)?)?
+    std.sys.Fs.remove_tree("$base/probe")?
+    tree
+}
+
+priv fn outcome(result: Result<(), SpeechTreeError>) -> str {
+    match result {
+        .Ok(_) => "ok",
+        .Err(.Asset(name)) => "asset $name",
+        .Err(.Changed(path)) => "changed $path",
+        .Err(.Io) => "io",
+    }
+}
+
+priv fn sh(script: str, dir: str) needs { std.sys.Process, std.test.Asserts } {
+    let cmd = std.sys.command("/bin/sh")
+    // A group-writable file is refused on its own, which would hide the case.
+    cmd.args = ["-ec", "umask 022; $script"]
+    cmd.cwd = dir.clone()
+    let ran: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    if ran.is_none() { std.test.fail_msg("could not run: $script") }
+}
+
+test "a verified engine installs, replaces the old one and leaves nothing behind" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("speech-tree")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = temp.path().clone()
+        let tree = good_engine(base)?
+        std.sys.Fs.make_dir_all("$base/models/engine")?
+        std.sys.Fs.write("$base/models/engine/old", [])?
+        assert outcome(try speech_tree_install(tree, "$base/dl", "$base/models/engine")) == "ok"
+        assert outcome(try speech_tree_verify(tree, "$base/models/engine")) == "ok"
+        assert std.sys.Fs.list("$base/models")?.len() == 1
+        assert !std.sys.Fs.exists("$base/models/engine/old")?
+        assert std.sys.Fs.read_text("$base/models/engine/runtime/numpy/__init__.py")? == "numpy numpy numpy"
+        assert std.sys.Fs.read_link("$base/models/engine/python/bin/python3")? == "python3.11"
+    }
+}
+
+test "every change to an installed engine is refused" {
+    // A script run inside the engine folder, then the path the refusal names.
+    let cases: Vec<(str, str)> = [
+        ("printf Interpreter > python/bin/python3.11", "runtime"),
+        ("chmod -x python/bin/python3.11", "runtime"),
+        ("chmod +x python/lib/json.py", "runtime"),
+        ("printf 'numpy numpy NUMPY' > runtime/numpy/__init__.py", "runtime"),
+        ("printf x >> runtime/numpy/__init__.py", "runtime"),
+        ("printf Code > inference.py", "runtime"),
+        ("rm inference.py", "runtime"),
+        ("rm runtime/numpy/__init__.py", "runtime"),
+        ("touch runtime/json.py", "runtime"),
+        ("mkdir runtime/empty", "runtime"),
+        ("mkdir python/lib/__pycache__; touch python/lib/__pycache__/json.cpython-311.pyc", "runtime"),
+        ("touch python/pyvenv.cfg", "runtime"),
+        ("ln -sfn ../lib/json.py python/bin/python3", "runtime"),
+        ("rm python/bin/python3; cp python/bin/python3.11 python/bin/python3", "runtime"),
+        ("ln -sfn /bin/sh python/bin/python3", "python/bin/python3"),
+        ("ln -sfn ../../../out python/bin/python3", "python/bin/python3"),
+        ("mv python/bin/python3.11 ../moved; ln -s ../../../moved python/bin/python3.11", "python/bin/python3.11"),
+        ("mv runtime ../moved; ln -s ../moved runtime", "runtime"),
+        ("mv python ../moved; ln -s ../moved python", "python"),
+        ("mv inference.py ../moved; ln -s ../moved inference.py", "inference.py"),
+        ("chmod g+w inference.py", "inference.py"),
+        ("chmod o+w runtime/numpy", "runtime/numpy"),
+        ("chmod u+s python/bin/python3.11", "python/bin/python3.11"),
+        ("mkfifo runtime/pipe", "runtime/pipe"),
+        ("touch json.py", "json.py"),
+        ("mkdir numpy", "numpy"),
+        ("touch onnx/extra.onnx", "onnx/extra.onnx"),
+        ("touch SHA256SUMS", "SHA256SUMS"),
+        ("printf '{\"a\":2}' > config.json", "config.json"),
+        ("rm config.json", "config.json"),
+        ("rm onnx/model.onnx", "onnx/model.onnx"),
+        ("printf more >> onnx/model.onnx", "onnx/model.onnx"),
+        ("mv onnx/model.onnx ../moved; ln -s ../../moved onnx/model.onnx", "onnx/model.onnx"),
+        ("mv onnx/model.onnx ../moved; mkdir onnx/model.onnx", "onnx/model.onnx"),
+        ("mv onnx ../moved; ln -s ../moved onnx", "onnx"),
+        ("cd ..; mv engine moved; ln -s moved engine", "."),
+        ("cd ..; mv engine moved; touch engine", "."),
+    ]
+    provide { std.sys.Host } {
+        for (script, path) in cases {
+            let temp = std.r#test.TempDir.with_prefix("speech-tree")?
+            defer std.r#test.TempDir.close_quiet(move temp)
+            let base = temp.path().clone()
+            let tree = good_engine(base)?
+            speech_tree_install(tree, "$base/dl", "$base/engine")?
+            sh(script, "$base/engine")
+            for dir in ["$base/engine", "$base/engine/"] {
+                let got = outcome(try speech_tree_verify(tree, dir))
+                if got != "changed $path" { std.test.fail_msg("$script: $got") }
+            }
+        }
+        let gone = std.r#test.TempDir.with_prefix("speech-tree")?
+        defer std.r#test.TempDir.close_quiet(move gone)
+        let tree = good_engine(gone.path())?
+        assert outcome(try speech_tree_verify(tree, "${gone.path()}/engine")) == "io"
+    }
+}
+
+test "a bad download keeps the installed engine and leaves no staging folder" {
+    let cases: Vec<(str, str)> = [
+        ("printf x >> python.tar.gz", "asset python.tar.gz"),
+        ("printf x | dd of=numpy.whl bs=1 seek=40 conv=notrunc 2>/dev/null", "asset numpy.whl"),
+        ("printf Code > inference.py", "asset inference.py"),
+        ("printf Weights > onnx/model.onnx", "asset onnx/model.onnx"),
+        ("mv onnx/model.onnx kept; ln -s ../kept onnx/model.onnx", "asset onnx/model.onnx"),
+        ("rm config.json", "asset config.json"),
+    ]
+    provide { std.sys.Host } {
+        for (script, want) in cases {
+            let temp = std.r#test.TempDir.with_prefix("speech-tree")?
+            defer std.r#test.TempDir.close_quiet(move temp)
+            let base = temp.path().clone()
+            let tree = good_engine(base)?
+            std.sys.Fs.make_dir_all("$base/models/engine/previous")?
+            sh(script, "$base/dl")
+            let got = outcome(try speech_tree_install(tree, "$base/dl", "$base/models/engine"))
+            if got != want { std.test.fail_msg("$script: $got") }
+            assert std.sys.Fs.list("$base/models")?.len() == 1
+            assert std.sys.Fs.exists("$base/models/engine/previous")?
+        }
+        // The pins hold but the unpacked tree is not the one this server knows.
+        let temp = std.r#test.TempDir.with_prefix("speech-tree")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = temp.path().clone()
+        let tree = good_engine(base)?
+        tree.digest = "0"
+        assert outcome(try speech_tree_install(tree, "$base/dl", "$base/engine")) == "changed runtime"
+        assert !std.sys.Fs.exists("$base/engine")?
+        assert std.sys.Fs.exists("$base/dl/onnx/model.onnx")?
+    }
+}
+
+test "archive members cannot leave the engine folder" {
+    let plain = wheel("numpy/__init__.py", "numpy")
+    let cases: Vec<(Member, Vec<u8>, str)> = [
+        (Member { name: "python/../../escaped", data: "x" }, plain.clone(), "changed python"),
+        (Member { name: "/escaped", data: "x" }, plain.clone(), "changed python"),
+        (Member { name: "escaped", data: "x" }, plain.clone(), "changed python"),
+        (Member { name: "python/out", data: "", kind: "2", target: "../.." }, plain.clone(), "changed python"),
+        (Member { name: "python/out", data: "", kind: "2", target: "/tmp" }, plain.clone(), "changed python"),
+        (Member { name: "python/out", data: "", kind: "1", target: "python/lib/json.py" }, plain.clone(), "changed python"),
+        (Member { name: "python/ok", data: "x" }, wheel("../../escaped", "x"), "asset numpy.whl"),
+        (Member { name: "python/ok", data: "x" }, wheel("/escaped", "x"), "asset numpy.whl"),
+    ]
+    provide { std.sys.Host } {
+        for (member, module, want) in cases {
+            let temp = std.r#test.TempDir.with_prefix("speech-tree")?
+            defer std.r#test.TempDir.close_quiet(move temp)
+            let base = temp.path().clone()
+            let tree = engine(base, python_archive([member.clone()]), module.clone())?
+            std.sys.Fs.make_dir_all("$base/a/b")?
+            let got = outcome(try speech_unpack(tree, "$base/dl", "$base/a/b"))
+            if got != want { std.test.fail_msg("${member.name}: $got") }
+            assert std.sys.Fs.list(base)?.len() == 2
+            assert std.sys.Fs.list("$base/a")?.len() == 1
+        }
+    }
+}
+
+priv fn speech_hosts() -> Vec<(str, str, str)> {
+    let out: Vec<(str, str, str)> = []
+    for platform in ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64", "win32-arm64"] {
+        for model in ["supertonic-3", "qwen3-tts-0.6b", "holos-uk-v1"] { out.push((model.clone(), platform.clone(), "onnx")) }
+    }
+    out.push(("qwen3-tts-0.6b", "darwin-arm64", "mlx"))
+    out.push(("holos-uk-v1", "darwin-arm64", "mlx"))
+    out
+}
+
+test "only an engine with a known digest is offered" {
+    for (model, platform, backend) in speech_hosts() {
+        let .Some(tree) = speech_tree(model, platform, backend) else { std.test.fail_msg("$model $platform $backend"); continue }
+        assert tree.digest.len() == 64
+        for asset in tree.assets { assert asset.url.starts_with("https://") && asset.bytes > 0 && asset.sha256.len() == 64 }
+    }
+    for (model, platform, backend) in [("holos-uk-v1", "linux-x64", "mlx"), ("supertonic-3", "darwin-arm64", "mlx"),
+        ("qwen3-tts-0.6b", "linux-riscv64", "onnx"), ("holos-uk-v1", "", ""), ("kokoro-v1_0", "linux-x64", "onnx")] {
+        assert speech_tree(model, platform, backend).is_none()
+    }
+    // The folder names an existing profile already uses.
+    assert speech_tree("supertonic-3", "linux-x64", "onnx") is .Some(tree) && tree.dir == "supertonic-3-linux-x64"
+    assert speech_tree("holos-uk-v1", "darwin-arm64", "mlx") is .Some(tree) && tree.dir == "holos-uk-v1-darwin-arm64-mlx"
+    let voices = std.enc.base64_decode_vec(std.bytes.of_str(SPEECH_VOICES).view_of(), .Standard)?
+    assert voices.len() == 3664 && std.enc.hex_32(std.crypto.sha256(voices.view_of())) == SPEECH_VOICES_SHA256
+}
+
+// OC_SPEECH_ARCHIVES is a folder of the pinned code archives, each named by
+// its SHA-256, on the same filesystem as TMPDIR. About 500 MB for all engines.
+@timeout(ms: 600000)
+test "the pinned archives unpack to the known digests" {
+    assert SPEECH_TREE_DIGESTS.lines().len() == speech_hosts().len()
+    provide { std.sys.Host } {
+        let .Some(store) = std.sys.Env.var("OC_SPEECH_ARCHIVES") else { std.test.skip("OC_SPEECH_ARCHIVES is not set"); return }
+        for (model, platform, backend) in speech_hosts() {
+            let temp = std.r#test.TempDir.new_in(store, "speech-tree")?
+            defer std.r#test.TempDir.close_quiet(move temp)
+            let base = temp.path().clone()
+            let tree = SpeechTree { model: model.clone(), dir: "x", digest: "", assets: speech_tree_assets(model, platform, backend),
+                python: if platform.starts_with("win32-") { "python/python.exe" } else { "python/bin/python3.11" } }
+            std.sys.Fs.make_dir_all("$base/tree")?
+            std.sys.Fs.make_dir_all("$base/dl")?
+            for asset in tree.assets {
+                if !speech_archive(asset.name) && !speech_code(asset.name) { continue }
+                std.sys.Fs.link_os(std.path.OsPath.from_str("$store/${asset.sha256}"), std.path.OsPath.from_str("$base/dl/${asset.name}"))?
+            }
+            speech_unpack(tree, "$base/dl", "$base/tree")?
+            let digest = speech_code_digest("$base/tree", speech_entries("$base/tree", platform.starts_with("win32-"))?)?
+            std.test.assert_eq_str("$model $platform $backend", digest, speech_tree_digest(model, platform, backend))
+        }
+    }
+}

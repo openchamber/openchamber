@@ -1,0 +1,52 @@
+namespace core
+
+pub fn replies_posted(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let posted = c.get(c.receiver(), "posted")?
+    let now = guest_now(c)?
+    let entries = c.method(posted, "entries", [])?
+    loop {
+        let next = c.method(entries, "next", [])?
+        if core.napi.js_is_true(c.env, c.get(next, "done")?)? { break }
+        let pair = c.get(next, "value")?
+        let time = core.napi.js_f64(c.env, core.napi.js_at(c.env, pair, 1)?)?
+        if now - time > 3600000.0 {
+            let _ = c.method(posted, "delete", [core.napi.js_at(c.env, pair, 0)?])?
+        }
+    }
+    let _ = c.method(posted, "set", [c.arg(0), c.number(now)?])?
+    c.undefined()
+}
+
+priv fn replies_recent(c: Call, url: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, url)? { return false }
+    let at = c.method(c.get(c.receiver(), "posted")?, "get", [url])?
+    if core.napi.js_type(c.env, at)? == .Undefined { return false }
+    guest_now(c)? - core.napi.js_f64(c.env, at)? <= 3600000.0
+}
+
+pub fn replies_own(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let github = core.napi.js_is(c.env, c.arg(0), "github")?
+    if !github && !core.napi.js_is(c.env, c.arg(0), "linear")? { return c.boolean(false) }
+    let schema = c.get(state, if github { "github" } else { "linear" })?
+    let event = c.get(c.method(schema, "safeParse", [c.arg(1)])?, "data")?
+    if !core.napi.js_truthy(c.env, event)? { return c.boolean(false) }
+    if github {
+        let comment = c.get(event, "comment")?
+        let body = c.get(comment, "body")?
+        if core.napi.js_truthy(c.env, body)? && core.napi.js_is_true(c.env, c.method(body, "includes", [c.get(state, "marker")?])?)? {
+            return c.boolean(true)
+        }
+        return c.boolean(replies_recent(c, c.get(comment, "html_url")?)?)
+    }
+    c.boolean(replies_recent(c, c.get(event, "url")?)? || replies_recent(c, spaces_optional(c, c.get(event, "data")?, "url")?)?)
+}
+
+pub fn replies_create(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    c.set(state, "posted", core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?)?
+    let api = c.object()?
+    c.set(api, "remember", c.closure("spaces.replyPosted", state)?)?
+    c.set(api, "isOwnReply", c.closure("spaces.replyOwn", state)?)?
+    api
+}

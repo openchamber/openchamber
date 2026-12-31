@@ -1,0 +1,21 @@
+namespace ocfiles
+
+// The names Win32 cannot open again. The kernel call below would still create
+// some of them, and Explorer and Node could not remove the result.
+priv fn windows_storable(name: str) -> bool {
+    for c in name.chars() { if c < 32 || "<>\"|?*\\:".contains(std.text.from_scalar(c)) { return false } }
+    if name.ends_with(".") || name.ends_with(" ") { return false }
+    let stem = std.text.ascii_upper_str(name.split(".")[0].trim())
+    if stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" || stem == "CONIN$" || stem == "CONOUT$" { return false }
+    if !(stem.starts_with("COM") || stem.starts_with("LPT")) { return true }
+    let port = stem[3..stem.len()].clone()
+    !(port.len() == 1 && port.byte(0) >= '1' && port.byte(0) <= '9') && port != "¹" && port != "²" && port != "³"
+}
+
+priv fn storable(name: str) -> bool { !(std.os.target() is .Windows) || windows_storable(name) }
+
+// Windows opens a folder by another case or an 8.3 alias too. Nothing may be
+// created below such a name: the readers would not find it there.
+priv fn confirmed(dir: std.os.DirFd, path: str) needs { std.os.Libc } fails { SaveError } {
+    ocdirlock.exact(dir, path) catch { std.os.Errno { .. } => { fail SaveError.Denied } }
+}

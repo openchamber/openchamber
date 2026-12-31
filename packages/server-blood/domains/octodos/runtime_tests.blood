@@ -1,0 +1,153 @@
+namespace octodos
+
+priv fn request(step: Step) -> Request fails { Error } {
+    let .Get(req) = step else { fail .Unavailable }
+    req.clone()
+}
+
+priv fn send(mut r: Runtime, raw: str, now: u64) fails { Error } {
+    r.event(std.json.Value.parse(raw) ?? fail .Invalid, now)?
+}
+
+priv fn live(mut r: Runtime) fails { Error } {
+    send(mut r, r#"{"type":"session.tool.input.started","location":{"directory":" /a "},"data":{"sessionID":"ses_a","name":"todowrite","id":"call"}}"#, 10)?
+    send(mut r, r#"{"type":"session.tool.called","data":{"id":"call","input":{"todos":[{"content":"fallback"}]}}}"#, 11)?
+    send(mut r, r#"{"type":"session.tool.success","data":{"id":"call","sessionID":"ses_b","metadata":{"todos":[]}}}"#, 12)?
+    let success = r#"{"type":"session.tool.success","created":18,"data":{"id":"call","metadata":{"todos":[null,{"content":""},{"content":"first","status":"unknown"},{"content":"last","status":"completed"}]}}}"#
+    send(mut r, success, 20)?
+    send(mut r, success, 21)?
+}
+
+priv fn races(dir: str) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let r = Runtime.start(dir, 100)
+    assert(r.loaded == .Missing)
+    assert((try r.begin("bad", "/a", false, "")) is .Err(.Invalid))
+    assert((try r.begin("ses_a", " ", false, "")) is .Err(.Invalid))
+    assert(r.begin("ses_a", "/space", true, "todo")?.json()? == r#"{"revision":100,"state":"off"}"#)
+    let session = request(r.begin("ses_a", "/a", false, "todo")?)?
+    assert(session.path == "/api/session/ses_a")
+    assert((try r.begin("ses_b", "/b", false, "todo")) is .Err(.Busy))
+    let page = request(r.reply(session.token, .Some(r#"{"data":{}}"#), 2)?)?
+    assert(page.path == "/api/session/ses_a/message?limit=50&order=desc&type=assistant")
+    assert((try r.reply(session.token, .None, 3)) is .Err(.Stale))
+    live(mut r)?
+    let result = r.reply(page.token, .Some(r#"{"data":[],"cursor":null}"#), 23)?
+    assert(result.json()? == r#"{"revision":101,"state":"ready","todos":[{"content":"first","status":"pending"},{"content":"last","status":"completed"}]}"#)
+    let events = r.drain()
+    assert(events.len() == 1)
+    assert(std.json.encode(events[0]) == r#"{"type":"openchamber:session-todos","properties":{"revision":101,"sessionId":"ses_a","directory":"/a","todos":[{"content":"first","status":"pending"},{"content":"last","status":"completed"}]}}"#)
+    assert((try r.begin("ses_a", "/b", false, "todo")) is .Err(.Unavailable))
+    assert(r.begin("ses_b", "/b", false, "all,-todo")? is .Off(101))
+    r.flush(1019)?
+    assert(!std.sys.Fs.exists("$dir/session-todos.json")?)
+    r.flush(1020)?
+    assert(std.sys.Fs.exists("$dir/session-todos.json")?)
+    r.stop()?
+    assert((try r.begin("ses_a", "/a", false, "todo")) is .Err(.Stopped))
+}
+
+priv fn restart(dir: str) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let r = Runtime.start(dir, 2000)
+    assert(r.loaded == .Present)
+    let session = request(r.begin("ses_a", "/a", false, "todo")?)?
+    let page = request(r.reply(session.token, .Some("{}"), 2001)?)?
+    let kept = r.reply(page.token, .Some(r#"{"data":[{"time":{"created":10,"completed":18}}],"cursor":{}}"#), 2002)?
+    assert(kept.json()?.contains("first") && r.drain().is_empty())
+    r.connected()
+    let events = r.drain()
+    assert(std.json.encode(events[0]) == r#"{"type":"openchamber:session-todos","properties":{"revision":2001,"sessionId":null,"directory":null,"todos":null}}"#)
+    let again = request(r.begin("ses_a", "/a", false, "todo")?)?
+    let bound = request(r.reply(again.token, .Some(r#"{"revert":{"messageID":"m/x"}}"#), 2010)?)?
+    assert(bound.path == "/api/session/ses_a/message/m%2Fx")
+    let first = request(r.reply(bound.token, .Some(r#"{"time":{"created":15}}"#), 2011)?)?
+    let next = request(r.reply(first.token, .Some(r#"{"data":[{"time":{"created":15},"content":[{"type":"tool","name":"todowrite","state":{"status":"completed","input":{"todos":[]}}}]}],"cursor":{"next":"a b+"}}"#), 2012)?)?
+    assert(next.path == "/api/session/ses_a/message?limit=50&cursor=a+b%2B&type=assistant")
+    let older = r#"{"data":[{"time":{"created":1,"completed":8},"content":[{"type":"tool","name":"todowrite","state":{"status":"completed","input":{"todos":[]}}},{"type":"tool","name":"todowrite","state":{"status":"completed","input":{"todos":[{"content":"before"}]}}}]}],"cursor":{}}"#
+    assert(r.reply(next.token, .Some(older), 2013)?.json()?.contains("before"))
+    send(mut r, r#"{"type":"session.revert.cleared","data":{"sessionID":"ses_a"}}"#, 2014)?
+    let changes = r.drain()
+    assert(changes.len() == 2 && changes[1].properties.todos.is_none())
+    let read = request(r.begin("ses_a", "/a", false, "todo")?)?
+    send(mut r, r#"{"type":"session.deleted","data":{"sessionID":"ses_a"}}"#, 2015)?
+    assert((try r.reply(read.token, .Some("{}"), 2016)) is .Err(.Stale))
+    assert(r.drain().is_empty())
+    r.stop()?
+    assert(std.sys.Fs.read("$dir/session-todos.json")? == std.bytes.of_str(r#"{"version":1,"sessions":{}}"#))
+}
+
+priv fn flags(dir: str) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    std.sys.write_text("$dir/session-todos.json", "{")?
+    let r = Runtime.start(dir, 1)
+    assert(r.loaded == .Corrupt)
+    let cfg = request(r.begin("ses_a", " /я ", false, "-all")?)?
+    assert(cfg.directory_header == "%2F%D1%8F")
+    assert((try r.reply(cfg.token, .None, 2)) is .Err(.Unavailable))
+    let retry = request(r.begin("ses_a", "/я", false, "")?)?
+    let docs = r#"[{"type":"document","info":{"experimental":{"todo":true}}},{"type":"document","info":{"experimental":{}}}]"#
+    let info = request(r.reply(retry.token, .Some(docs), 3)?)?
+    assert(info.path == "/api/info" && info.directory_header.is_empty())
+    assert(r.reply(info.token, .Some(r#"{"version":"2.2.7"}"#), 4)? is .Off(1))
+    send(mut r, r#"{"type":"config.updated","location":{"directory":"/я"}}"#, 5)?
+    let session = request(r.begin("ses_a", "/я", false, "all")?)?
+    let page = request(r.reply(session.token, .Some("{}"), 6)?)?
+    assert((try r.reply(page.token, .Some(r#"{"data":[]}"#), 7)) is .Err(.Unavailable))
+    let read = request(r.begin("ses_a", "/я", false, "")?)?
+    let last = request(r.reply(read.token, .Some("{}"), 8)?)?
+    assert(r.reply(last.token, .Some(r#"{"data":[],"cursor":{}}"#), 9)?.json()? == r#"{"revision":3,"state":"ready","todos":[]}"#)
+    r.stop()?
+}
+
+priv fn suite() needs { std.sys.Env, std.sys.Fs } fails { Error, std.sys.IoError } {
+    let tmp = std.r#test.TempDir.with_prefix("octodos")?
+    defer tmp.close_quiet()
+    let dir = tmp.join("profile")?
+    races(dir)?
+    restart(dir)?
+    flags(dir)?
+}
+
+test "session todos survive restart, reject stale writes and retry failed reads" {
+    provide { std.sys.Host } {
+        let result: Option<()> = try suite()
+        assert(result.is_some())
+    }
+}
+
+priv fn blocked(path: str) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    std.sys.write_text(path, "existing")?
+    let r = Runtime.start(path, 100)
+    assert(r.loaded == .Unavailable)
+    live(mut r)?
+    assert((try r.flush(1020)).is_err())
+    assert(std.sys.Fs.read(path)? == std.bytes.of_str("existing"))
+    std.sys.Fs.rename(path, "$path.saved")?
+    r.flush(1021)?
+    let other = request(r.begin("ses_b", "/b", false, "todo")?)?
+    assert((try r.reply(other.token, .Some(r#"{"id":"ses_a"}"#), 1030)) is .Err(.Unavailable))
+    let retry = request(r.begin("ses_b", "/b", false, "")?)?
+    assert((try r.reply(retry.token, .Some(r#"{"location":{"directory":"/a"}}"#), 1031)) is .Err(.Unavailable))
+    send(mut r, r#"{"type":"session.tool.input.started","location":{"directory":"/b"},"data":{"sessionID":"ses_b","name":"todowrite","id":"other"}}"#, 2000)?
+    send(mut r, r#"{"type":"session.tool.failed","data":{"id":"other"}}"#, 2001)?
+    send(mut r, r#"{"type":"session.tool.success","data":{"id":"other","metadata":{"todos":[]}}}"#, 2002)?
+    assert(r.drain().len() == 1)
+    r.stop()?
+    let reopened = Runtime.start(path, 3000)
+    assert(reopened.loaded == .Present)
+    let session = request(reopened.begin("ses_a", "/a", false, "todo")?)?
+    let page = request(reopened.reply(session.token, .Some("{}"), 3001)?)?
+    assert(reopened.reply(page.token, .Some(r#"{"data":[{"time":{"created":10,"completed":18}}],"cursor":{}}"#), 3002)?.json()?.contains("first"))
+    reopened.stop()?
+}
+
+priv fn isolation() needs { std.sys.Env, std.sys.Fs } fails { Error, std.sys.IoError } {
+    let tmp = std.r#test.TempDir.with_prefix("octodos-scope")?
+    defer tmp.close_quiet()
+    blocked(tmp.join("blocked")?)?
+}
+
+test "failed writes retry the pending snapshot and unrelated sessions cannot replace it" {
+    provide { std.sys.Host } {
+        let result: Option<()> = try isolation()
+        assert(result.is_some())
+    }
+}

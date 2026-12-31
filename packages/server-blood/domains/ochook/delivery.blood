@@ -1,0 +1,50 @@
+namespace ochook
+
+priv fn outcome(status: u16, kind: str, reason: str) -> Reply {
+    let extra = if reason != "" { ",\"reason\":${q(reason)}" }
+        else if kind == "duplicate" { ",\"duplicate\":true" } else { "" }
+    Reply { status: status, body: "{\"ok\":${status < 300},\"outcome\":${q(kind)}$extra}" }
+}
+
+// A direct request supplies only raw bytes and headers to the host. This
+// state machine consumes the host's private evidence, never that JSON body.
+priv fn direct(s: Scope, v: std.json.Value) -> Reply {
+    if s.caller != "direct" { return error(403,"Expected a webhook delivery") }
+    let length = field(v,"length").as_u64() ?? return outcome(500,"failed","")
+    if length > 1048576 { return Reply { status: 413, body: r#"{"ok":false,"outcome":"too-large","limit":1048576}"# } }
+    if s.blocked { return Reply { status: 403, body: r#"{"ok":false,"code":"enterprise_mode","reason":"Enterprise mode does not allow webhooks on this machine"}"# } }
+    if !s.ready { return outcome(503,"starting","OpenChamber is starting; deliver again in a moment") }
+    if !(field(v,"known").as_bool() ?? false) { return outcome(404,"unknown","") }
+    let count = field(v,"count").as_u64() ?? return outcome(500,"failed","")
+    if count > 60 { return outcome(429,"rate-limited","More than 60 deliveries in a minute") }
+    let approved = field(v,"approved").as_str() ?? ""
+    if approved == "" { return outcome(503,"off","The workflow is turned off in the Workflows panel") }
+    let script = field(v,"script").as_str() ?? return outcome(503,"outdated","The workflow file changed after it was turned on")
+    if approved != std.enc.hex_32(std.crypto.sha256(script)) {
+        return outcome(503,"outdated","The workflow file changed after it was turned on")
+    }
+    if !s.enabled { return outcome(503,"off","Workflows are turned off in OpenChamber settings") }
+    if v.get_view("verified").is_none() { return Reply { effect: "verify" } }
+    if !(field(v,"provider").as_bool() ?? false) { return outcome(503,"outdated","The workflow file no longer has a webhook trigger") }
+    if !(field(v,"verified").as_bool() ?? false) { return outcome(401,"refused",text(v,"refusal")) }
+    if field(v,"ping").as_bool() ?? false { return outcome(200,"ping","") }
+    let seen = field(v,"seen").as_bool() ?? return outcome(500,"failed","")
+    if seen { return outcome(200,"duplicate","") }
+    if !(field(v,"matches").as_bool() ?? false) { return outcome(202,"filtered","Not one of the events meta.triggers lists") }
+    if field(v,"own").as_bool() ?? true { return outcome(202,"filtered","A comment a workflow reply on this machine posted") }
+    if v.get_view("fired").is_none() { return Reply { effect: "fire" } }
+    let fired = field(v,"fired")
+    let kind = text(fired,"outcome")
+    let reason = text(fired,"reason")
+    if kind == "started" && text(fired,"runId") != "" {
+        return Reply { status: 202, body: "{\"ok\":true,\"outcome\":\"started\",\"runId\":${q(text(fired,"runId"))}}" }
+    }
+    if kind == "queued" {
+        let waiting = field(fired,"waiting").as_u64() ?? return outcome(500,"failed","")
+        return outcome(202,"queued","Waits for a free slot ($waiting waiting)")
+    }
+    if kind == "full" { return outcome(429,"full",reason) }
+    if kind == "off" || kind == "disabled" { return outcome(503,"off",reason) }
+    if kind == "outdated" { return outcome(503,"outdated",reason) }
+    outcome(500,"failed",reason)
+}

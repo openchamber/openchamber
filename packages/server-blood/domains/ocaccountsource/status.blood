@@ -1,0 +1,62 @@
+namespace ocaccountsource
+
+// A public view is never proof of a lease, membership or unlocked keys.
+@derive(std.Json)
+priv struct PublicAccount {
+    id: str,
+    email: str,
+    firstName: Option<str>,
+    lastName: Option<str>,
+    hasAvatar: bool,
+    managedBy: Option<str>,
+    siteUrl: str,
+    signedInAt: u64,
+    checkedAt: u64,
+    owner: bool,
+}
+
+@derive(std.Json)
+priv struct PublicMachine {
+    instanceId: Option<str>,
+    relay: str,
+}
+
+@derive(std.Json)
+priv struct PublicStatus {
+    available: bool,
+    apiHost: str,
+    production: bool,
+    accounts: Vec<PublicAccount>,
+    signIn: Option<str>,
+    reachable: bool,
+    machine: Option<PublicMachine>,
+}
+
+// Only consume bytes read through the server's pinned profile descriptor.
+pub fn public_status(raw: str, api: str, refresh: bool) -> Option<str> {
+    let parts = api.split("://")
+    if parts.len() != 2 || parts[1].is_empty() { return .None }
+    let store: Store = std.json.decode(if raw.is_empty() {
+        r#"{"version":1,"accounts":[],"pendingRevocations":[]}"#
+    } else { raw.clone() }) ?? return .None
+    let owner = owner_index(store,api)?
+    // A disconnected process cannot confirm credentials or retry revocations.
+    if refresh && (owner.is_some() || !store.pendingRevocations.is_empty()) { return .None }
+    let accounts: Vec<PublicAccount> = []
+    let machine: Option<PublicMachine> = .None
+    for i in 0..store.accounts.len() {
+        let row = store.accounts[i]
+        if row.apiUrl != api { continue }
+        let primary = owner == .Some(i)
+        if primary {
+            machine = .Some(PublicMachine { instanceId:row.machine.instanceId.clone(), relay:row.machine.relayClaim.clone() })
+        }
+        let org: Option<str> = .None
+        if row.profile.managed is .Some(managed) && !managed.orgName.is_empty() { org = .Some(managed.orgName.clone()) }
+        accounts.push(PublicAccount { id:row.accountId.clone(), email:row.profile.email.clone(),
+            firstName:row.profile.firstName.clone(), lastName:row.profile.lastName.clone(), hasAvatar:row.avatar.is_some(),
+            managedBy:org, siteUrl:row.siteUrl.clone(), signedInAt:row.signedInAt, checkedAt:row.checkedAt, owner:primary })
+    }
+    .Some(std.json.encode(PublicStatus { available:true, apiHost:parts[1].clone(), production:api == "https://api.openchamber.dev",
+        accounts, signIn:.None, reachable:true, machine }))
+}

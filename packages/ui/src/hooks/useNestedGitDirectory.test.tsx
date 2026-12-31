@@ -37,7 +37,7 @@ test('a root repository offers its nested repositories and keeps its selection (
 
   const { createRoot } = await import('react-dom/client');
   const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
-  const { createWebAPIs } = await import('../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../browser/src/api/index');
   const { useGitStore } = await import('@/stores/useGitStore');
   const { getRuntimeKey } = await import('@/lib/runtime-switch');
   const { useNestedGitDirectory } = await import('./useNestedGitDirectory');
@@ -194,6 +194,23 @@ test('a root repository offers its nested repositories and keeps its selection (
       useGitStore.setState({ directories });
     });
     expect(current().unreadable).toEqual({ directory: root, message: 'fatal: detected dubious ownership' });
+
+    // A repository the user picked under that root shows its own content once
+    // it reads as one; until then, and back at the root, the root's error stays.
+    await update(() => useGitStore.getState().selectNestedRepo(root, lib));
+    expect(current().gitDirectory).toBe(lib);
+    expect(current().unreadable).toEqual({ directory: root, message: 'fatal: detected dubious ownership' });
+    expect(current().repositoriesKnown).toBe(false);
+    await update(() => seedDirectory(lib, false));
+    expect(current().gitDirectory).toBe(lib);
+    expect(current().unreadable).toBeNull();
+    // Surfaces wait for this answer to open a file, and the root gives none.
+    expect(current().repositoriesKnown).toBe(true);
+    expect(current().repositoryOptions).not.toContain(root);
+    await update(() => useGitStore.getState().selectNestedRepo(root, root));
+    expect(current().repositoriesKnown).toBe(false);
+    expect(current().gitDirectory).toBe(root);
+    expect(current().unreadable).toEqual({ directory: root, message: 'fatal: detected dubious ownership' });
   } finally {
     await act(async () => { reactRoot.unmount(); });
     globalThis.fetch = originalFetch;
@@ -233,7 +250,7 @@ test('opening a surface rescans the repositories under an established root', asy
 
   const { createRoot } = await import('react-dom/client');
   const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
-  const { createWebAPIs } = await import('../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../browser/src/api/index');
   const { useGitStore } = await import('@/stores/useGitStore');
   const { getRuntimeKey } = await import('@/lib/runtime-switch');
   const { useNestedGitDirectory } = await import('./useNestedGitDirectory');

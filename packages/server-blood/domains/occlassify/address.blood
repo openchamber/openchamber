@@ -1,0 +1,292 @@
+namespace occlassify
+
+@derive(Copy, Eq)
+pub enum AddressError { Invalid, Scheme, Userinfo }
+
+pub fn AddressError.message(e: AddressError) -> str {
+    match e {
+        .Invalid => "Enter a full http:// or https:// URL",
+        .Scheme => "Only http:// and https:// URLs are supported",
+        .Userinfo => "Put the key in the API key field, not in the URL",
+    }
+}
+
+/// JavaScript trim: Unicode whitespace plus BOM, without NEL.
+pub fn trim(s: str) -> str {
+    let start = s.len()
+    let end: u64 = 0
+    let at: u64 = 0
+    for c in s.chars() {
+        let next = at + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if c == 0x85 || (c != 0xfeff && !std.text.is_whitespace(c)) {
+            if start == s.len() { start = at }
+            end = next
+        }
+        at = next
+    }
+    if start >= end { return "" }
+    s[start..end].clone()
+}
+
+// Limits count code points, as the web schema does.
+priv fn units(s: str) -> u64 {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    n
+}
+
+// Compares bytes. Slicing one byte out of a longer character would trap.
+priv fn among(set: str, c: u8) -> bool {
+    for i in 0..set.len() { if set.byte(i) == c { return true } }
+    false
+}
+
+priv fn digit(c: u8, base: u64) -> Option<u64> {
+    let n: u64 = if c >= '0' && c <= '9' { c.to_u64() - 48 }
+        else if c >= 'a' && c <= 'f' { c.to_u64() - 87 }
+        else if c >= 'A' && c <= 'F' { c.to_u64() - 55 }
+        else { return .None }
+    if n >= base { return .None }
+    .Some(n)
+}
+
+priv fn ipv4_number(part: str) -> Option<u64> {
+    if part.is_empty() { return .None }
+    let base: u64 = 10
+    let start: u64 = 0
+    if part.len() >= 2 && (part.starts_with("0x") || part.starts_with("0X")) { base = 16; start = 2 }
+    else if part.len() >= 2 && part.byte(0) == '0' { base = 8; start = 1 }
+    let n: u64 = 0
+    for i in start..part.len() {
+        n = n * base + digit(part.byte(i), base)?
+        if n > 4294967295 { return .None }
+    }
+    .Some(n)
+}
+
+priv fn all_digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() { if s.byte(i) < '0' || s.byte(i) > '9' { return false } }
+    true
+}
+
+// A number of any size counts: one that does not fit makes the address invalid.
+priv fn hex_digits(s: str) -> bool {
+    if !s.starts_with("0x") { return false }
+    for i in 2..s.len() { if digit(s.byte(i), 16).is_none() { return false } }
+    true
+}
+
+// A host whose last label is a number is an IPv4 address or invalid.
+priv fn ipv4(host: str) -> str fails { AddressError } {
+    let name = if host.ends_with(".") { host[0..host.len() - 1].clone() } else { host.clone() }
+    let parts = name.split(".")
+    let last = parts[parts.len() - 1].clone()
+    if !all_digits(last) && !hex_digits(last) { return host.clone() }
+    if parts.len() > 4 { fail .Invalid }
+    let value: u64 = 0
+    for i in 0..parts.len() {
+        let n = ipv4_number(parts[i]) ?? fail .Invalid
+        if i + 1 < parts.len() {
+            if n > 255 { fail .Invalid }
+            value = value * 256 + n
+        } else {
+            let room: u64 = 1
+            for _ in i..4 { room *= 256 }
+            if n >= room { fail .Invalid }
+            value = value * room + n
+        }
+    }
+    "${value / 16777216}.${(value / 65536) % 256}.${(value / 256) % 256}.${value % 256}"
+}
+
+priv fn hex_pair(s: str, at: u64) -> bool {
+    at + 2 < s.len() && digit(s.byte(at + 1), 16).is_some() && digit(s.byte(at + 2), 16).is_some()
+}
+
+priv fn hostname(raw: str, to_ascii: str -> str) -> str fails { AddressError } {
+    if raw.is_empty() { fail .Invalid }
+    if raw.starts_with("[") {
+        if !raw.ends_with("]") || raw.contains("%") { fail .Invalid }
+        let ip = std.sys.Ipv6Addr.parse(raw[1..raw.len() - 1]) catch { std.Malformed { .. } => fail .Invalid }
+        // Always hexadecimal groups, as a URL serializes them.
+        return "[${ipv6(std.sys.Ipv6Addr.octets(ip))}]"
+    }
+    let decoded = ""
+    if raw.contains("%") {
+        for i in 0..raw.len() { if raw.byte(i) == '%' && !hex_pair(raw, i) { fail .Invalid } }
+        std.enc.push_percent_decode(mut decoded, raw) catch { std.Malformed { .. } => fail .Invalid }
+    } else { decoded = raw.clone() }
+    let plain = true
+    for i in 0..decoded.len() { if decoded.byte(i) >= 128 { plain = false } }
+    let host = std.text.ascii_lower_str(decoded)
+    if !plain || host.starts_with("xn--") || host.contains(".xn--") {
+        host = to_ascii(decoded)
+    }
+    if host.is_empty() { fail .Invalid }
+    for i in 0..host.len() {
+        let c = host.byte(i)
+        if c <= 32 || c >= 127 || among(" #/:<>?@[\\]^|%", c) { fail .Invalid }
+    }
+    ipv4(host)?
+}
+
+priv fn ipv6(bytes: [u8; 16]) -> str {
+    let groups: Vec<u64> = []
+    for i in 0..8 { groups.push(bytes[i * 2].to_u64() * 256 + bytes[i * 2 + 1].to_u64()) }
+    let best: u64 = 8
+    let size: u64 = 1
+    let at: u64 = 0
+    while at < 8 {
+        let n: u64 = 0
+        while at + n < 8 && groups[at + n] == 0 { n += 1 }
+        if n > size { best = at; size = n }
+        at += n + 1
+    }
+    let out = ""
+    let i: u64 = 0
+    while i < 8 {
+        if i == best {
+            out.push(if i == 0 { "::" } else { ":" })
+            i += size
+            continue
+        }
+        let started = false
+        for shift in [4096u64, 256, 16, 1] {
+            let d = (groups[i] / shift) % 16
+            if d == 0 && !started && shift != 1 { continue }
+            started = true
+            out.push("0123456789abcdef"[d..d + 1])
+        }
+        if i < 7 { out.push(":") }
+        i += 1
+    }
+    out
+}
+
+priv fn escaped(s: str, unsafe_set: str) -> str {
+    let hex = "0123456789ABCDEF"
+    let out = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c > 32 && c < 127 && !among(unsafe_set, c) { out.push_byte(c); continue }
+        out.push_byte('%')
+        out.push_byte(hex.byte((c / 16).to_u64()))
+        out.push_byte(hex.byte((c % 16).to_u64()))
+    }
+    out.to_str() ?? ""
+}
+
+priv fn dots(part: str) -> u64 {
+    let plain = std.text.ascii_lower_str(part).replace("%2e", ".")
+    if plain == "." { 1 } else if plain == ".." { 2 } else { 0 }
+}
+
+priv fn path(raw: str) -> str {
+    let result: Vec<str> = []
+    let parts = raw.split("/")
+    for i in 1..parts.len() {
+        let last = i + 1 == parts.len()
+        let kind = dots(parts[i])
+        if kind == 2 { let _ = result.pop() ?? "" }
+        if kind != 0 {
+            if last { result.push("") }
+            continue
+        }
+        result.push(escaped(parts[i], "\"<>`{}^"))
+    }
+    "/${std.text.join(result, "/")}"
+}
+
+priv struct Parts {
+    origin: str,
+    // Path and query as written.
+    rest: str,
+    user: bool,
+}
+
+/// `new URL(input).origin` for an http(s) address, or none. `to_ascii` converts an
+/// international name and answers "" when it is not one.
+pub fn origin(input: str, to_ascii: str -> str) -> Option<str> {
+    let found = parts(input, to_ascii) catch { AddressError.Invalid | AddressError.Scheme | AddressError.Userinfo => return .None }
+    .Some(found.origin)
+}
+
+/// The URL an http(s) address serializes to, without its fragment. It matches
+/// `new URL(input)` on the web server, so both read each other's file.
+pub fn address(input: str) -> str fails { AddressError } {
+    let found = parts(trim(input)) { name =>
+        // A URL checks neither hyphens nor DNS lengths.
+        let options = std.url.IdnaOptions { verify_dns_length: false, check_hyphens: false }
+        std.url.domain_to_ascii_with(std.text.lower(name), options) ?? ""
+    }?
+    if found.user { fail .Userinfo }
+    let rest = found.rest
+    let query = ""
+    if rest.contains("?") {
+        let mark = rest.find("?") ?? 0
+        query = "?${escaped(rest[mark + 1..rest.len()], "\"<>'")}"
+        rest = rest[0..mark].clone()
+    }
+    if rest.is_empty() { rest = "/" }
+    "${found.origin}${path(rest.replace("\\", "/"))}$query"
+}
+
+priv fn parts(input: str, to_ascii: str -> str) -> Parts fails { AddressError } {
+    let source = ""
+    for c in input.chars() {
+        if c == 9 || c == 10 || c == 13 { continue }
+        std.text.push_char(mut source, std.text.Char(c))
+    }
+    // The URL parser also drops C0 controls around the address.
+    let first: u64 = 0
+    let last = source.len()
+    while first < last && source.byte(first) <= 32 { first += 1 }
+    while last > first && source.byte(last - 1) <= 32 { last -= 1 }
+    let s = source[first..last].clone()
+    let colon = s.find(":") ?? fail .Invalid
+    if colon == 0 { fail .Invalid }
+    for i in 0..colon {
+        let c = s.byte(i)
+        let letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        if !letter && (i == 0 || !((c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.')) { fail .Invalid }
+    }
+    let prefix = s[0..colon].clone()
+    let scheme = std.text.ascii_lower_str(prefix)
+    if scheme != "http" && scheme != "https" { fail .Scheme }
+    let at = colon + 1
+    while at < s.len() && (s.byte(at) == '/' || s.byte(at) == '\\') { at += 1 }
+    let end = at
+    while end < s.len() && !among("/\\?#", s.byte(end)) { end += 1 }
+    let authority = s[at..end].clone()
+    let user = false
+    let from: u64 = 0
+    for i in 0..authority.len() { if authority.byte(i) == '@' { from = i + 1 } }
+    if from > 0 { user = authority[0..from - 1] != "" && authority[0..from - 1] != ":" }
+    let host = authority[from..authority.len()].clone()
+    let port = ""
+    let inside = false
+    for i in 0..host.len() {
+        let c = host.byte(i)
+        if c == '[' { inside = true }
+        if c == ']' { inside = false }
+        if c == ':' && !inside {
+            port = host[i + 1..host.len()].clone()
+            host = host[0..i].clone()
+            break
+        }
+    }
+    let name = hostname(host, to_ascii)?
+    let number: u64 = 0
+    if !port.is_empty() {
+        for i in 0..port.len() {
+            number = number * 10 + (digit(port.byte(i), 10) ?? fail .Invalid)
+            if number > 65535 { fail .Invalid }
+        }
+    }
+    let standard: u64 = if scheme == "http" { 80 } else { 443 }
+    let shown = if port.is_empty() || number == standard { "" } else { ":$number" }
+    let rest = s[end..s.len()].clone()
+    if rest.contains("#") { rest = rest[0..rest.find("#") ?? 0].clone() }
+    Parts { origin: "$scheme://$name$shown", rest, user }
+}

@@ -36,6 +36,8 @@ export function createDevServerWatchCommand(options = {}) {
           'nodemon',
           '--watch',
           'server',
+          '--watch',
+          '../host-shared/lib',
           '--ext',
           'js,ts',
           '--exec',

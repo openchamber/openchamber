@@ -1,0 +1,7 @@
+walkthrough.outputTokens walk_output_tokens call
+walkthrough.readiness walk_readiness call
+walkthrough.refusesSchema walk_refuses_schema call
+walkthrough.requestFailure walk_request_failure call
+walkthrough.resolve walk_resolve call
+walkthrough.timeout walk_timeout call
+walkthrough.trusted walk_trusted call

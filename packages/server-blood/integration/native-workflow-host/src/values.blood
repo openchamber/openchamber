@@ -1,0 +1,641 @@
+namespace wfhost
+
+// A container is JSON text. These numbers lie beyond the double range, and
+// js_data() refuses such numbers from outside, so no data can contain them.
+const IN_UNDEFINED: str = "3e999"
+const IN_NAN: str = "2e999"
+const IN_INFINITY: str = "1e999"
+const IN_NEGATIVE: str = "-1e999"
+
+// The text of a value inside a container. element() reads it back.
+priv fn nested(raw: str) -> str needs { Nesting } {
+    // The guest stringifies an error as its name and message.
+    if raw.starts_with(":error:") { return raw[7..raw.len()].clone() }
+    if special_value(raw) && Nesting.former() != 0 { return "null" }
+    match raw {
+        "" => IN_UNDEFINED.clone(),
+        "NaN" => IN_NAN.clone(),
+        "Infinity" => IN_INFINITY.clone(),
+        "-Infinity" => IN_NEGATIVE.clone(),
+        _ => raw.clone(),
+    }
+}
+
+// An older native VM left an undefined field out.
+priv fn put_field(mut parts: Vec<str>, label: str, raw: str) needs { Nesting } {
+    if raw == "" && Nesting.former() != 0 { return }
+    parts.push("$label:${nested(raw)}")
+}
+
+priv fn element(value: std.json.Value) -> str {
+    let raw = value.encode()
+    match raw {
+        "3e999" => "",
+        "2e999" => "NaN",
+        "1e999" => "Infinity",
+        "-1e999" => "-Infinity",
+        _ => move raw,
+    }
+}
+
+// Only a real one counts, not the same characters in a string.
+priv fn holds_special(value: std.json.Value) -> bool {
+    if value is .Object { values, .. } {
+        for i in 0..values.len() { if holds_special(values[i]) { return true } }
+    }
+    if value is .List { items } {
+        for i in 0..items.len() { if holds_special(items[i]) { return true } }
+    }
+    value.is_number() && special_value(element(value))
+}
+
+// Special values take their JSON form, or their names for an error message.
+priv fn container_text(value: std.json.Value, named: bool) -> str {
+    let parts: Vec<str> = []
+    if value.is_object() {
+        for key in keys(value) {
+            let item = field(value,key)
+            if named || !item.is_number() || element(item) != "" { parts.push("${q(key)}:${container_text(item,named)}") }
+        }
+        return "{${std.text.join(parts,",")}}"
+    }
+    if value.is_array() {
+        for i in 0..value.len() { parts.push(container_text(value.at(i) ?? .Null,named)) }
+        return list(parts)
+    }
+    if !value.is_number() { return value.encode() }
+    let raw = element(value)
+    if !special_value(raw) { return move raw }
+    if !named { "null" } else if raw == "" { "undefined" } else { move raw }
+}
+
+// Keep undefined distinct until a JSON boundary: object fields disappear,
+// array elements and the top-level result become null.
+priv fn external(raw: str) -> str fails { Failure } {
+    if raw.starts_with(":array:") {
+        let items: Vec<str> = []
+        for item in local_items(raw)? { items.push(external(item)?) }
+        return list(items)
+    }
+    if raw.starts_with(":error:") { return raw[7..raw.len()].clone() }
+    if raw == "" || raw == "NaN" || raw.ends_with("Infinity") { return "null" }
+    if !raw.contains("e999") || !raw.starts_with("{") && !raw.starts_with("[") { return raw.clone() }
+    container_text(std.json.Value.parse(raw) ?? fail .Channel,false)
+}
+
+// A run can continue in a newer VM, so one saved value can hold both forms.
+priv fn same_inner(value: std.json.Value, saved: std.json.Value) -> bool {
+    if value.is_number() && special_value(element(value)) { return saved.is_null() || saved.encode() == value.encode() }
+    if value.is_object() && saved.is_object() {
+        let left: Vec<str> = []
+        for key in keys(value) {
+            let item = field(value,key)
+            if has(saved,key) {
+                if !same_inner(item,field(saved,key)) { return false }
+                left.push(key.clone())
+            } else if !item.is_number() || element(item) != "" { return false }
+        }
+        return left == keys(saved)
+    }
+    if value.is_array() && saved.is_array() {
+        if value.len() != saved.len() { return false }
+        for i in 0..value.len() { if !same_inner(value.at(i) ?? .Null,saved.at(i) ?? .Null) { return false } }
+        return true
+    }
+    value.encode() == saved.encode()
+}
+
+// Is this what an older native VM saved for the same value? Its containers
+// held null, or no field, where the program had put undefined, NaN or an
+// infinity.
+priv fn same_saved(raw: str, saved: str) -> bool fails { Failure } {
+    if raw == saved { return true }
+    if raw.starts_with(":array:") && saved.starts_with(":array:") {
+        let items = local_items(raw)?
+        let others = local_items(saved)?
+        if items.len() != others.len() { return false }
+        for i in 0..items.len() { if !same_saved(items[i],others[i])? { return false } }
+        return true
+    }
+    if !raw.contains("e999") || !raw.starts_with("{") && !raw.starts_with("[") { return false }
+    same_inner(std.json.Value.parse(raw) ?? fail .Channel,std.json.Value.parse(saved) ?? return false)
+}
+
+// JSON.stringify uses fixed notation for exponents from -6 through 20.
+priv fn js_number(n: f64) -> str fails { Failure } {
+    if n.is_nan() { return "NaN" }
+    if !n.is_finite() { return if n < 0.0 { "-Infinity" } else { "Infinity" } }
+    if n == 0.0 { return "0" }
+    if n < 0.0 { return "-${js_number(-n)?}" }
+    if n <= 9007199254740991.0 && n == n.to_i64().to_f64() { return "${n.to_i64()}" }
+    let raw = std.json.encode(n)
+    let at = raw.find("e") ?? return move raw
+    let exp = raw[at+1..raw.len()].clone().replace("+","")
+    let power = std.num.parse_i64(exp) ?? fail .Channel
+    let mantissa = raw[0..at].clone()
+    if power < -6 { return "${mantissa}e$power" }
+    if power >= 21 { return "${mantissa}e+$power" }
+    let digits = mantissa.replace(".","")
+    let zero = "000000000000000000000"
+    if power < 0 { return "0.${zero[0..(-power-1).to_u64()]}$digits" }
+    let places = power.to_u64()+1
+    if places >= digits.len() { return "$digits${zero[0..places-digits.len()]}" }
+    "${digits[0..places]}.${digits[places..digits.len()]}"
+}
+
+priv fn js_order(names: Vec<str>) -> Vec<str> {
+    let indices: Vec<u64> = []
+    let other: Vec<str> = []
+    for name in names {
+        let index = std.num.parse_u64(name) ?? 4294967295
+        if index < 4294967295 && "$index" == name { indices.push(index) }
+        else { other.push(name.clone()) }
+    }
+    if indices.is_empty() { return move other }
+    indices.sort()
+    let ordered: Vec<str> = []
+    for index in indices { ordered.push("$index") }
+    for name in other { ordered.push(name.clone()) }
+    move ordered
+}
+
+priv fn js_data(value: std.json.Value) -> str fails { Failure } {
+    js_encode(value,0,false)?
+}
+
+// The same for a container that the program built.
+priv fn js_inner(value: std.json.Value) -> str fails { Failure } {
+    js_encode(value,0,true)?
+}
+
+// JS reads a number beyond the double range as Infinity, which JSON cannot hold.
+priv fn json_number(value: std.json.Value) -> f64 fails { Failure } {
+    value.as_f64() ?? fail .Reject("Workflow number requires the isolated JavaScript engine")
+}
+
+priv fn js_encode(value: std.json.Value, depth: u64, inner: bool) -> str fails { Failure } {
+    if depth > 64 { fail .Reject("Workflow value nesting limit exceeded") }
+    if value.is_number() {
+        if inner && special_value(element(value)) { return value.encode() }
+        return js_number(json_number(value)?)?
+    }
+    let parts: Vec<str> = []
+    if value.is_object() {
+        for key in js_order(keys(value)) {
+            parts.push("${q(key)}:${js_encode(field(value,key),depth+1,inner)?}")
+        }
+        return "{${std.text.join(parts,",")}}"
+    }
+    if value.is_array() {
+        for i in 0..value.len() { parts.push(js_encode(value.at(i) ?? fail .Channel,depth+1,inner)?) }
+        return list(parts)
+    }
+    value.encode()
+}
+
+priv fn as_js(raw: str) -> str fails { Failure } {
+    if raw == "" { return "undefined" }
+    if raw == "NaN" || raw == "Infinity" || raw == "-Infinity" { return raw.clone() }
+    if raw.starts_with(":error:") { return error_text(raw) }
+    let value = std.json.Value.parse(raw) ?? fail .Channel
+    if value is .Str(s) { return s.clone() }
+    if value.is_object() {
+        if has(value,"toString") { fail .Reject("TypeError: Cannot convert object to primitive value.") }
+        return "[object Object]"
+    }
+    if value.is_array() { return join_array(value,",",33554432)? }
+    if value.is_number() { return js_number(json_number(value)?)? }
+    raw.clone()
+}
+
+priv fn join_part(mut result: str, index: u64, item: str, separator: str, limit: u64) fails { Failure } {
+    if index > 0 {
+        if separator.len() > limit-result.len() { fail .Reject("Workflow value budget exceeded") }
+        result.push(separator)
+    }
+    if item == "" || item == "null" { return }
+    let part = as_js(item)?
+    if part.len() > limit-result.len() { fail .Reject("Workflow value budget exceeded") }
+    result.push(part)
+}
+
+priv fn join_array(value: std.json.Value, separator: str, limit: u64) -> str fails { Failure } {
+    let result = ""
+    for i in 0..value.len() {
+        join_part(mut result,i,element(value.at(i) ?? fail .Channel),separator,limit)?
+    }
+    move result
+}
+
+priv fn join_expr(items: std.json.Value, state: Continuation, mut remaining: u64) -> str needs { Nesting, std.sys.Clock } fails { Failure } {
+    let node = items.at(0) ?? fail .Channel
+    let raw = eval_value(node,state,mut remaining,true)?
+    if raw == "" || raw == "null" {
+        fail .Reject("TypeError: Cannot read properties of ${as_js(raw)?} (reading 'join').")
+    }
+    if raw == "NaN" || raw.ends_with("Infinity") { fail .Reject("TypeError: ${callee_name(node,"join")?} is not a function.") }
+    let arg = if items.len() == 2 { expr(items.at(1) ?? fail .Channel,state,mut remaining)? } else { "" }
+    if raw.starts_with(":array:") {
+        let separator = if arg == "" { "," } else { as_js(arg)? }
+        let values = local_items(raw)?
+        let result = ""
+        for i in 0..values.len() { join_part(mut result,i,values[i],separator,remaining)? }
+        return q(result)
+    }
+    let value = std.json.Value.parse(raw) ?? std.json.Value.Null
+    if !value.is_array() {
+        fail .Reject("TypeError: ${callee_name(node,"join")?} is not a function.")
+    }
+    let separator = if arg == "" { "," } else { as_js(arg)? }
+    q(join_array(value,separator,remaining)?)
+}
+
+priv fn numeric(raw: str) -> f64 fails { Failure } {
+    if raw == "true" { return 1.0 }
+    if raw == "false" || raw == "null" { return 0.0 }
+    let n = to_number(raw)?
+    if n.is_nan() { fail .Reject("NaN") }
+    n
+}
+
+priv fn plus_text(raw: str) -> bool {
+    raw.starts_with("\"") || raw.starts_with("{") || raw.starts_with("[") || raw.starts_with(":error:")
+}
+
+priv fn arithmetic(op: str, a: str, b: str) -> str fails { Failure } {
+    if op == "+" && (plus_text(a) || plus_text(b)) {
+        return q("${as_js(a)?}${as_js(b)?}")
+    }
+    number_result(op,a,b)?
+}
+
+// One field or element, decoded alone. A callback can read a large value once
+// per item, and decoding all of it each time would dominate the run.
+priv fn inner_value(raw: str, key: str) -> str fails { std.json.Bad } {
+    let cursor = std.json.Cursor.new(raw)
+    if raw.starts_with("{") {
+        let found = ""
+        // The last of several equal keys wins.
+        while cursor.next_field()? is .Some(item) {
+            if item.key_eq(key) { found = element(std.json.Value.parse_bytes(item.value.raw()?)?) }
+        }
+        return move found
+    }
+    let index = std.num.parse_u64(key) ?? std.u64.MAX
+    if key != "length" && "$index" != key { return "" }
+    let n: u64 = 0
+    while cursor.next_elem()? is .Some(item) {
+        if key != "length" && n == index { return element(std.json.Value.parse_bytes(item.raw()?)?) }
+        n += 1
+    }
+    if key == "length" { "$n" } else { "" }
+}
+
+priv fn own_value(raw: str, key: str) -> str fails { Failure } {
+    if raw.starts_with(":array:") {
+        let items = local_items(raw)?
+        if key == "length" { return "${items.len()}" }
+        let index = std.num.parse_u64(key) ?? return ""
+        if "$index" != key { return "" }
+        return items.get(index) ?? ""
+    }
+    if raw == "" || raw == "null" {
+        fail .Reject("TypeError: Cannot read properties of ${as_js(raw)?} (reading '$key').")
+    }
+    if raw == "NaN" || raw == "Infinity" || raw == "-Infinity" { return "" }
+    if raw.starts_with(":error:") { return own_value(raw[7..raw.len()].clone(),key)? }
+    if raw.starts_with("{") || raw.starts_with("[") { return inner_value(raw,key) ?? fail .Channel }
+    let value = std.json.Value.parse(raw) ?? fail .Channel
+    if key == "length" {
+        if value is .Str(s) { return "${units(s)}" }
+    }
+    let index = std.num.parse_u64(key) ?? return ""
+    if "$index" != key { return "" }
+    if value is .Str(s) {
+        let i: u64 = 0
+        let pos: u64 = 0
+        while i < s.len() {
+            let n = width(s.byte(i))
+            if n == 4 && (index == pos || index == pos+1) {
+                fail .Reject("A native workflow cannot split a surrogate pair")
+            }
+            if pos == index { return q(s[i..i+n]) }
+            pos += if n == 4 { 2 } else { 1 }
+            i += n
+        }
+    }
+    ""
+}
+
+priv fn truthy(raw: str) -> bool fails { Failure } {
+    if raw == "" || raw == "NaN" || raw == "null" || raw == "false" || raw == "\"\"" { return false }
+    if raw == "true" || plus_text(raw) || raw.ends_with("Infinity") { return true }
+    (std.num.parse_f64(raw) ?? fail .Channel) != 0.0
+}
+
+// UTF-8 preserves scalar order. JS puts supplementary characters between
+// U+D7FF and U+E000 because it compares UTF-16 code units.
+priv fn js_less(a: str, b: str) -> bool {
+    let i: u64 = 0
+    while i < a.len() && i < b.len() {
+        let x = a.byte(i)
+        let y = b.byte(i)
+        if x != y {
+            if x >= 240 && (y == 238 || y == 239) { return true }
+            if y >= 240 && (x == 238 || x == 239) { return false }
+            return x < y
+        }
+        i += 1
+    }
+    a.len() < b.len()
+}
+
+priv fn same_primitive(a: str, b: str) -> bool {
+    if a == "NaN" || b == "NaN" { return false }
+    if a == b { return true }
+    if plus_text(a) || plus_text(b) { return false }
+    let x = std.num.parse_f64(a) ?? return false
+    let y = std.num.parse_f64(b) ?? return false
+    x == y
+}
+
+priv fn js_type(raw: str) -> str {
+    if raw == "" { return "undefined" }
+    if raw == "true" || raw == "false" { return "boolean" }
+    if raw.starts_with("\"") { return "string" }
+    if raw == "null" || plus_text(raw) { return "object" }
+    "number"
+}
+
+priv fn loose_equal(a: str, b: str) -> bool fails { Failure } {
+    if a == "" || a == "null" { return b == "" || b == "null" }
+    if b == "" || b == "null" { return false }
+    let x = js_type(a)
+    let y = js_type(b)
+    if x == y { return x != "object" && same_primitive(a,b) }
+    if x == "object" { return loose_equal(q(as_js(a)?),b)? }
+    if y == "object" { return loose_equal(a,q(as_js(b)?))? }
+    // NaN is unequal to every number.
+    to_number(a)? == to_number(b)?
+}
+
+priv fn comparison(op: str, a: str, b: str) -> bool fails { Failure } {
+    if op == "==" || op == "!=" { return loose_equal(a,b)? == (op == "==") }
+    if op == "===" || op == "!==" {
+        // The parser excludes potential aliases. Equal JSON is not identity.
+        let same = !a.starts_with("{") && !a.starts_with("[") && same_primitive(a,b)
+        return same == (op == "===")
+    }
+    if plus_text(a) && plus_text(b) {
+        let x = as_js(a)?
+        let y = as_js(b)?
+        if op == "<" { return js_less(x,y) }
+        if op == ">" { return js_less(y,x) }
+        if op == "<=" { return !js_less(y,x) }
+        if op == ">=" { return !js_less(x,y) }
+        fail .Channel
+    }
+    let x = to_number(a)?
+    let y = to_number(b)?
+    if op == "<" { return x < y }
+    if op == ">" { return x > y }
+    if op == "<=" { return x <= y }
+    if op == ">=" { return x >= y }
+    fail .Channel
+}
+
+priv fn step_iso() -> str needs { std.sys.Clock } {
+    let instant = std.sys.Clock.wall()
+    let stamp = std.time.format_rfc3339(instant)
+    let ms = "${1000 + (instant.ns / 1000000).to_u64() % 1000}"
+    q("${stamp[0..19]}.${ms[1..4]}Z")
+}
+
+// Capture only names used by this callback. Loop state may hold large
+// iterators and journals unrelated to the mapped expression.
+priv fn map_captures(node: std.json.Value, state: Continuation, mut locals: Map<str,str>, params: Vec<str>) fails { Failure } {
+    if text(node,"kind") == "each" || text(node,"kind") == "map" { return each_captures(node,state,mut locals,params)? }
+    if text(node,"kind") == "ref" {
+        let name = text(node,"name")
+        // Evaluation raises the ReferenceError. There is nothing to capture.
+        if name.starts_with(":tdz:") { return }
+        if !params.contains(name) && !locals.contains(name) {
+            let value = state.locals.get(name) ?? fail .Channel
+            locals.insert(move name,move value)
+        }
+    }
+    let items = field(node,"items")
+    for i in 0..items.len() { map_captures(items.at(i) ?? fail .Channel,state,mut locals,params)? }
+}
+
+// A local array can outlive a pause before it crosses a JSON boundary.
+// The prefix cannot collide with JSON strings, which start with a quote.
+priv fn local_items(raw: str) -> Vec<str> fails { Failure } {
+    std.json.decode<Vec<str>>(raw[7..raw.len()].clone()) ?? fail .Channel
+}
+
+priv fn array_value(items: Vec<str>, local: bool) -> str needs { Nesting } {
+    let plain = true
+    for item in items {
+        if special_value(item) { plain = false }
+    }
+    if plain { return list(items) }
+    if local { return ":array:${std.json.encode(items)}" }
+    let values: Vec<str> = []
+    for item in items { values.push(nested(item)) }
+    list(values)
+}
+
+priv fn path_value(node: std.json.Value, base: str) -> str fails { Failure } {
+    let raw = ""
+    let path = field(node,"path")
+    let optional = field(node,"optional")
+    let next: u64 = 0
+    for i in 0..path.len() {
+        if next < optional.len() && (optional.at(next) ?? fail .Channel).as_u64() == .Some(i) {
+            let missing = if i == 0 { base == "" || base == "null" } else { raw == "" || raw == "null" }
+            if missing { return "" }
+            next += 1
+        }
+        let key = (path.at(i) ?? fail .Channel).as_str() ?? fail .Channel
+        raw = if i == 0 { property(base,key)? } else { property(raw,key)? }
+    }
+    move raw
+}
+
+// A callback reads the same field of an outer value for every item. Its scope
+// can keep these fields under ":path:" and the node. The scope never enters a
+// checkpoint, and a nested callback copies plain names only.
+priv fn fixed_path(node: std.json.Value, state: Continuation) -> Option<str> {
+    if !state.counts.contains(":paths") || field(node,"path").len() == 0 { return .None }
+    state.locals.lookup(":path:${node.encode()}")
+}
+
+// bound holds the names that change from item to item. A read that fails stays
+// out, so it fails only if the callback gets there.
+priv fn fix_paths(node: std.json.Value, mut scope: Continuation, bound: Vec<str>, mut room: u64) {
+    let kind = text(node,"kind")
+    if kind == "ref" {
+        let name = text(node,"name")
+        if field(node,"path").len() == 0 || bound.contains(name) { return }
+        let .Some(base) = scope.locals.lookup(name) else { return }
+        let value = path_value(node,base) ?? return
+        if value.len() > room { return }
+        room -= value.len()
+        scope.counts.insert(":paths",1)
+        scope.locals.insert(":path:${node.encode()}",move value)
+        return
+    }
+    let items = field(node,"items")
+    // The rest of these runs in a scope of its own.
+    let method = text(node,"method")
+    let inner = kind == "map" || kind == "let" || kind == "attempt" || kind == "each" && method != "array" && method != "object"
+    for i in 0..items.len() {
+        if inner && i > 0 { return }
+        fix_paths(items.at(i) ?? return,mut scope,bound,mut room)
+    }
+}
+
+const PATH_ROOM: u64 = 4194304
+
+priv fn map_values(node: std.json.Value, state: Continuation, mut remaining: u64, local: bool) -> str needs { Nesting, std.sys.Clock } fails { Failure } {
+    let items = field(node,"items")
+    let receiver = items.at(0) ?? fail .Channel
+    let body = items.at(1) ?? fail .Channel
+    let params = std.json.decode<Vec<str>>(field(node,"params").encode()) ?? fail .Channel
+    // Evaluate the entire receiver before the first callback. Preserve
+    // undefined and NaN until the mapped array crosses the JSON boundary.
+    let input: Vec<str> = []
+    if text(receiver,"kind") != "array" {
+        let raw = eval_value(receiver,state,mut remaining,true)?
+        if raw.starts_with(":array:") { input = local_items(raw)? }
+        else {
+            let rows = array_receiver(receiver,raw)?
+            if rows.len() > 1024 { fail .Reject("Workflow map item budget exceeded") }
+            for i in 0..rows.len() { input.push(element(rows.at(i) ?? fail .Channel)) }
+        }
+    } else {
+        let source = field(receiver,"items")
+        for i in 0..source.len() { input.push(expr(source.at(i) ?? fail .Channel,state,mut remaining)?) }
+    }
+    if input.is_empty() { return "[]" }
+    let scope = Continuation { pc:0, seq:0, cursor:0, phase:"null", pending:"", locals:Map.new(), counts:Map.new() }
+    map_captures(body,state,mut scope.locals,params)?
+    if params.len() == 3 { scope.locals.insert(params[2].clone(),array_value(input,true)) }
+    let room = PATH_ROOM
+    if input.len() > 1 { fix_paths(body,mut scope,params,mut room) }
+    let output: Vec<str> = []
+    for i in 0..input.len() {
+        if params.len() > 0 { scope.locals.insert(params[0].clone(),input[i].clone()) }
+        if params.len() > 1 { scope.locals.insert(params[1].clone(),"$i") }
+        output.push(expr(body,scope,mut remaining)?)
+    }
+    array_value(output,local)
+}
+
+priv fn expr(node: std.json.Value, state: Continuation, mut remaining: u64) -> str needs { Nesting, std.sys.Clock } fails { Failure } {
+    eval_value(node,state,mut remaining,false)?
+}
+
+priv fn eval_value(node: std.json.Value, state: Continuation, mut remaining: u64, local: bool) -> str needs { Nesting, std.sys.Clock } fails { Failure } {
+    let kind = text(node,"kind")
+    let raw = ""
+    if kind == "literal" { raw = js_data(field(node,"value"))? }
+    else if kind == "constant" { raw = text(node,"value") }
+    else if kind == "chain" { raw = chain_value(node,state,mut remaining,local,false)? }
+    else if kind == "builtin" { raw = builtin_value(node,state,mut remaining,local)? }
+    else if kind == "negate" || kind == "positive" || kind == "~" {
+        raw = unary_value(kind,expr(field(node,"items").at(0) ?? fail .Channel,state,mut remaining)?)?
+    }
+    else if kind == "dateNow" { raw = "${now()}" }
+    else if kind == "dateIso" { raw = step_iso() }
+    else if kind == "join" { raw = join_expr(field(node,"items"),state,mut remaining)? }
+    else if kind == "map" { raw = map_values(node,state,mut remaining,local)? }
+    else if kind == "each" { raw = each_value(node,state,mut remaining,local)? }
+    else if guarded_kind(kind) { raw = guarded_value(node,state,mut remaining,local)? }
+    else if kind == "typeof" || kind == "repeat" || kind == "writeTest" {
+        let value = expr(field(node,"items").at(0) ?? fail .Channel,state,mut remaining)?
+        if kind == "typeof" { raw = q(js_type(value)) }
+        else if kind == "writeTest" {
+            let base = state.locals.get("args") ?? fail .Channel
+            let key = text(node,"name")
+            if base == "null" || base == "" { let _ = property(base,key)? }
+            if js_type(base) != "object" {
+                fail .Reject("TypeError: Cannot create property '$key' on ${js_type(base)} '${as_js(base)?}'.")
+            }
+            raw = move value
+        } else {
+            let count = field(node,"count").as_u64() ?? fail .Channel
+            let part = as_js(value)?
+            let result = ""
+            if !part.is_empty() {
+                if count > remaining / (value.len()-2) { fail .Reject("Workflow value budget exceeded") }
+                for i in 0..count { result.push(part) }
+            }
+            raw = q(result)
+        }
+    }
+    else if kind == "template" {
+        let items = field(node,"items")
+        let result = ""
+        for i in 0..items.len() {
+            let part = as_js(expr(items.at(i) ?? fail .Channel,state,mut remaining)?)?
+            if result.len()+part.len() > remaining { fail .Reject("Workflow value budget exceeded") }
+            result.push(part)
+        }
+        raw = q(result)
+    }
+    else if kind == "ref" {
+        let name = text(node,"name")
+        if name.starts_with(":tdz:") {
+            fail .Reject("ReferenceError: Cannot access '${name[5..name.len()]}' before initialization.")
+        }
+        if fixed_path(node,state) is .Some(value) { raw = value.clone() }
+        else {
+            raw = state.locals.get(name) ?? fail .Channel
+            if field(node,"path").len() > 0 { raw = path_value(node,raw)? }
+        }
+        if !local && raw.starts_with(":array:") { raw = array_value(local_items(raw)?,false) }
+    } else if kind == "nullish" {
+        let first = expr(field(node,"items").at(0) ?? fail .Channel,state,mut remaining)?
+        raw = std.json.encode(first == "" || first == "null")
+    } else if kind == "includesNull" {
+        let first = expr(field(node,"items").at(0) ?? fail .Channel,state,mut remaining)?
+        raw = std.json.encode(includes_null(first)?)
+    } else if kind == "!" || kind == "?:" || kind == "&&" || kind == "||" || kind == "??" {
+        let items = field(node,"items")
+        let first = expr(items.at(0) ?? fail .Channel,state,mut remaining)?
+        let yes = truthy(first)?
+        if kind == "!" { raw = std.json.encode(!yes) }
+        else if (kind == "&&" && !yes) || (kind == "||" && yes) ||
+            (kind == "??" && first != "" && first != "null") { raw = move first }
+        else {
+            let index: u64 = if kind == "?:" && !yes { 2 } else { 1 }
+            raw = expr(items.at(index) ?? fail .Channel,state,mut remaining)?
+        }
+    } else {
+        let items = field(node,"items")
+        let names = field(node,"keys")
+        let parts: Vec<str> = []
+        for i in 0..items.len() {
+            let item = expr(items.at(i) ?? fail .Channel,state,mut remaining)?
+            if kind == "object" {
+                put_field(mut parts,(names.at(i) ?? fail .Channel).encode(),item)
+            } else { parts.push(move item) }
+        }
+        if kind == "array" { raw = array_value(parts,local) }
+        else if kind == "object" {
+            raw = js_inner(std.json.Value.parse("{${std.text.join(parts,",")}}") ?? fail .Channel)?
+        }
+        else if parts.len() == 2 {
+            if has(node,"identity") { known_identity(parts[0],parts[1])? }
+            if number_operator(kind) { raw = arithmetic(kind,parts[0],parts[1])? }
+            else { raw = std.json.encode(comparison(kind,parts[0],parts[1])?) }
+        }
+        else { fail .Channel }
+    }
+    // Bound repeated references and nested copies, including x = [prev,prev].
+    if raw.len() > remaining { fail .Reject("Workflow value budget exceeded") }
+    remaining -= raw.len()
+    move raw
+}

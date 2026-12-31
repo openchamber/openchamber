@@ -1,19 +1,19 @@
-import { OPENCODE_CONFIG_DIR } from './opencodeConfigPaths';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { BUILT_IN_SKILL_LOCATION, type DiscoveredSkill, type SkillScope, type SkillSource } from './opencodeConfig';
+import { BUILT_IN_SKILL_LOCATION, type DiscoveredSkill } from './discovered-skills';
+import type { SkillScope, SkillSource } from './opencodeConfig';
 import { checkOpenCodeDirectoryTrust, openCodeTrust, type OpenCodeTrustGuard } from './opencodeTrust';
 import type { BridgeContext } from './bridge';
 import { filterPersistableSettingsChanges, withoutSecretSettings } from './settings-registry-gate';
 import { createProjectSetupStore } from './bridge-project-setup-runtime';
 import { execGit } from './bridge-git-process-runtime';
 import { createMagicPromptService, repositoryOfGitResult, workspaceProjectsOf } from './magic-prompts';
-import { createWorktreeRegistry } from '../../web/server/lib/git/worktree-registry.js';
-import { withSettingsFileLock } from '../../web/server/lib/settings/settings-lock.js';
-import { resetUnmarkedChangesView } from '../../web/server/lib/settings/settings-changes-view.js';
-import { publishSettingsFile } from '../../web/server/lib/settings/settings-publication.js';
+import { createWorktreeRegistry } from '../../host-shared/lib/git/worktree-registry.js';
+import { withSettingsFileLock } from '../../host-shared/lib/settings/settings-lock.js';
+import { resetUnmarkedChangesView } from '../../host-shared/lib/settings/settings-changes-view.js';
+import { publishSettingsFile } from '../../host-shared/lib/settings/settings-publication.js';
 import { resolveWorkspaceFolders } from './workspaceResolver';
 import { dropUnorderedSessionCostChanges } from './settings-session-cost';
 import {
@@ -31,7 +31,7 @@ import {
   type PreferenceFields,
   VSCODE_SETTINGS_SURFACE,
 } from './settings-files';
-import { parseJsonFileText } from '../../web/server/lib/shared/json-values.js';
+import { parseJsonFileText } from '../../host-shared/lib/shared/json-values.js';
 
 const SETTINGS_KEY = 'openchamber.settings';
 const OPENCHAMBER_SHARED_SETTINGS_PATH = path.join(os.homedir(), '.config', 'openchamber', 'settings.json');
@@ -120,19 +120,6 @@ const inferSkillScopeAndSourceFromLocation = (location: string, workingDirectory
     return { scope: 'project', source };
   }
 
-  const home = os.homedir();
-  const userRoots = [
-    OPENCODE_CONFIG_DIR,
-    path.join(home, '.opencode'),
-    path.join(home, '.claude', 'skills'),
-    path.join(home, '.agents', 'skills'),
-    process.env.OPENCODE_CONFIG_DIR ? path.resolve(process.env.OPENCODE_CONFIG_DIR) : null,
-  ].filter((value): value is string => Boolean(value));
-
-  if (userRoots.some((root) => isPathInside(resolvedPath, root))) {
-    return { scope: 'user', source };
-  }
-
   return { scope: 'user', source };
 };
 
@@ -204,8 +191,11 @@ export const fetchOpenCodeSkillsFromApi = async (
         if (!name || !location) {
           return null;
         }
+        const guidance = typeof item.description === 'string' && item.autoinvoke !== false
+          ? { modelSkillId: String(item.id || name) } : {};
         if (location === BUILT_IN_SKILL_LOCATION) {
           return {
+            ...guidance,
             id: String(item?.id || name),
             name,
             path: location,
@@ -217,6 +207,7 @@ export const fetchOpenCodeSkillsFromApi = async (
         }
         const inferred = inferSkillScopeAndSourceFromLocation(location, workingDirectory);
         return {
+          ...guidance,
           name,
           path: location,
           scope: inferred.scope,
@@ -483,7 +474,7 @@ export const persistSettings = async (changes: Record<string, unknown>, ctx?: Br
 
   if ('sessionGoalDefaultBudget' in restChanges) {
     const budget = restChanges.sessionGoalDefaultBudget;
-    if (typeof budget !== 'number' || !Number.isFinite(budget) || budget <= 0) {
+    if (typeof budget !== 'number' || !Number.isFinite(budget) || budget < 1) {
       delete restChanges.sessionGoalDefaultBudget;
     }
   }

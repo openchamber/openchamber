@@ -1,0 +1,41 @@
+namespace ocmemory
+
+priv layer FixtureWords: Words {
+    fn lower(value: str) -> str { std.text.lower(value) }
+    fn letter_or_number(c: u32) -> bool { std.text.is_alphanumeric(std.text.Char(c)) }
+}
+
+test "control distinguishes related entries from replacement by incoming overlap" {
+    provide { FixtureWords } {
+        let rows: Vec<Entry> = [Entry { id: "one",title: "Київ",body: "blue black green white",kind: "fact",created: 1.0,updated: 1.0,session: "" }]
+        let (id,links) = related(rows,"Sky","blue black yellow")
+        assert(id.is_empty() && links.len() == 1)
+        let (replacement,_) = related(rows,"New","blue black green")
+        assert(replacement == "one")
+        let (exact,_) = related(rows,"КИЇВ","")
+        assert(exact == "one")
+    }
+}
+
+test "control separates project writes, replaces by overlap, keeps the healthy scope" {
+    provide { std.sys.MemFs, FixtureWords } {
+        let ctx = Context { profile: "/private",enabled: .Some(true),now_ms: 10,project_id: "one",storage_id: "one" }
+        let create = std.json.Value.parse(r#"{"scope":"project","title":"Coffee","body":"blue black white green"}"#) ?? return assert(false)
+        assert(control(ctx,"memory.save",create,"one").changed)
+        let rewrite = std.json.Value.parse(r#"{"scope":"project","title":"New","body":"blue black white"}"#) ?? return assert(false)
+        let saved = control(ctx,"memory.save",rewrite,"two")
+        assert(saved.body.contains(r#""replaced":true"#))
+        let partial = std.json.Value.parse(r#"{"scope":"project","title":"Second","body":"blue black yellow"}"#) ?? return assert(false)
+        assert(control(ctx,"memory.save",partial,"three").body.contains("relatedNote"))
+        std.sys.write_text("/private/memory.json","{}") ?? return assert(false)
+        assert(control(ctx,"memory.list",.Null,"").body.contains("globalUnavailable"))
+        let query = std.json.Value.parse(r#"{"title":"NEW"}"#) ?? return assert(false)
+        assert(control(ctx,"memory.read",query,"").body.contains("blue black white"))
+        let remove = std.json.Value.parse(r#"{"scope":"project","memoryId":"one"}"#) ?? return assert(false)
+        assert(control(ctx,"memory.delete",remove,"").changed)
+        assert(control(ctx,"memory.read",query,"").status == 503)
+        assert(control(ctx,"memory.delete",remove,"").status == 404)
+        ctx.enabled = .None
+        assert(control(ctx,"memory.save",create,"other").status == 403)
+    }
+}

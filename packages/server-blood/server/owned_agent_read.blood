@@ -1,0 +1,79 @@
+namespace server
+
+// A native-only binding to the initiator of this message. No implementation
+// can be selected by an HTTP client or by the tool input.
+priv service AgentInitiator {
+    fn current(instance:str, generation:str, session:str, message:str, execution:str) -> Option<AgentIdentity>;
+    fn roster(instance:str, generation:str, session:str) -> Option<str>;
+}
+priv struct AgentIdentity {
+    bearer:str,
+    revision:u64,
+}
+priv struct AgentRead {
+    read:WindowRead,
+    instance:str,
+    principal_revision:u64,
+    roster:str,
+    event:ocdispatchsource.Event,
+}
+
+priv fn agent_roster(instance:str, call:CoreCall) -> Option<str> needs { AgentInitiator } {
+    if call.action != "lead.team" { return .Some("") }
+    let raw = AgentInitiator.roster(instance,call.generation,call.session)?
+    let doc = std.json.Value.parse(raw) ?? return .None
+    if !answer_unique(doc) || field_text(doc,"owner") != call.session ||
+        (doc.get("complete") ?? .Null) != .Bool(true) || (doc.get("snapshot") ?? .Null) != .Bool(true) { return .None }
+    .Some(move raw)
+}
+
+// Called only under the writer. A second observation must validate the
+// original lease. A failed resume cannot be used to mint another lease.
+priv fn agent_pins(config:Access, pending:AgentRead, call:CoreCall) -> bool
+    needs { AgentInitiator, LaunchImage, ocsessionmembership.Wire, ocruntimebinding.Wire, ochandoff.Channel, ocunlockedsource.Wire } {
+    let read = pending.read
+    if !issuer_bridge_bound(call) || !ocruntimebinding.matches(pending.instance,call.generation) ||
+        owned_unlocked_revision() != .Some(read.unlocked) || store_pin(config) != .Some(read.store.clone()) ||
+        agent_projection(config,call) != .Some(read.raw.clone()) || agent_roster(pending.instance,call) != .Some(pending.roster.clone()) ||
+        std.tasks.scope_cancelled() { return false }
+    let .Some(live) = AgentInitiator.current(pending.instance,call.generation,call.session,pending.event.message,call.execution) else { return false }
+    live.revision == pending.principal_revision && ochandoff.live()
+}
+
+priv layer AgentSession(config:Access, pending:AgentRead, call:CoreCall): LeadAux
+    needs { AgentInitiator, LaunchImage, ocsessionmembership.Wire, ocruntimebinding.Wire, ochandoff.Channel, ocunlockedsource.Wire } {
+    fn request(req:oclead.Request) -> oclead.Reply {
+        if req.session != call.session || !agent_pins(config,pending,call) { return lead_error(403) }
+        if req.op == "session" { return lead_ok(std.json.Value.parse(pending.read.raw) ?? .Null) }
+        if req.op == "roster" && call.action == "lead.team" { return lead_ok(std.json.Value.parse(pending.roster) ?? .Null) }
+        lead_error(403)
+    }
+}
+
+priv fn agent_result(config:Access, pending:AgentRead, call:CoreCall, registry:std.sync.Shared<std.sync.Mutex<Executions>>,
+    child:ocinvocation.Child, authorization:str) -> Option<str> needs { ExecuteSource, AgentInitiator, LaunchImage,
+        ocsessionmembership.Wire, ocruntimebinding.Wire, ochandoff.Channel, ocunlockedsource.Wire, ocorchestrator.Native,
+        ocsquad.Files, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock } {
+    if child.pid.to_u64() != call.pid || child.owner != pending.read.target.machine || !agent_pins(config,pending,call) { return .None }
+    let settings = config.clone()
+    settings.watch_owner = call.session.clone()
+    settings.lead_private = true
+    settings.server_id = child.owner.clone()
+    settings.managed = true
+    let db = orchestrator(settings)
+    let timer = std.sync.Mutex.new(WatchTimer {})
+    defer {
+        orchestrator_stop(move db,timer)
+        let _ = timer.into_inner()
+    }
+    let host = SquadHost { owner:call.session.clone(),approved:[],pid:LaunchImage.pid(),config:settings }
+    let execution = ocinvocation.Execution { session:call.session.clone(),message:pending.event.message.clone(),
+        call_id:call.id.clone(),tool:"openchamber",input:call.input.clone() }
+    provide { AgentSession(config,pending,call) } {
+        let .Ok(reply) = control_agent(host,db,registry,child,execution,authorization) else { return .None }
+        if reply.status != 200 || reply.body.len() > 1040000 || !agent_pins(config,pending,call) { return .None }
+        let body = std.json.Value.parse(reply.body) ?? return .None
+        if !answer_unique(body) || field_text(body,"action") != call.action { return .None }
+        .Some(reply.body.clone())
+    }
+}

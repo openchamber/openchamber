@@ -1,0 +1,99 @@
+namespace core
+
+priv fn tool_catalog() -> str {
+    r#"[
+  {
+    "name": "openchamber_render",
+    "description": "Show an HTML page or ask the user on an interactive card in chat"
+  },
+  {
+    "name": "openchamber_secret",
+    "description": "Ask privately for secrets or run a command with them. Never ask in chat text. Call secret.list before asking for a new one"
+  },
+  {
+    "name": "openchamber_image",
+    "description": "Generate or edit images when the user asks"
+  },
+  {
+    "name": "openchamber_workflow",
+    "description": "Check, run and manage multi-agent workflows"
+  },
+  {
+    "name": "openchamber",
+    "description": "OpenChamber projects, sessions, worktrees and sidebar folders: dispatch a session, link a PR, list models, file in folders, move this session into a worktree (it can help when the checkout looks busy; ask unless the request already calls for separate work)"
+  },
+  {
+    "name": "openchamber_schedule",
+    "description": "Scheduled tasks: prompts OpenChamber runs on a schedule"
+  },
+  {
+    "name": "openchamber_web",
+    "description": "OpenChamber's browser panel, to check your work by looking at it: open a page, read it, click and type"
+  },
+  {
+    "name": "openchamber_memory",
+    "description": "Memory that persists across sessions"
+  },
+  {
+    "name": "openchamber_knowledge",
+    "description": "The project's notes, todos and plans. Add a todo when asked or when you stop with work left. Asked to save a plan, use knowledge.save with kind plan, in Plan mode too: Plan mode's ~/.opencode/plan is for when the user asks for a file, and Project knowledge does not show it"
+  },
+  {
+    "name": "openchamber_notify",
+    "description": "Notify the user outside the chat: when long work finishes and they have likely stepped away, when you are blocked on them, or when they asked to be told"
+  },
+  {
+    "name": "openchamber_usage",
+    "description": "Provider usage limits and reset times. Read it when the user asks about limits or usage, or when picking a model for work depends on them; never poll"
+  },
+  {
+    "name": "openchamber_terminal",
+    "description": "OpenChamber's terminal panel, read-only: list a folder's terminals and read what one printed. Read it when the answer is in a terminal the user is looking at"
+  },
+  {
+    "name": "openchamber_actions",
+    "description": "The project's actions, the commands the user saved to run the app: list them, run one, read its output, stop your own run"
+  }
+]"#
+}
+
+priv fn tool_call_names() -> str {
+    r#"const withSquadNames = function withSquadNames(call, guards) {
+    const action = guards.isString(call.action) ? call.action.trim() : '';
+    const renameLinks = (json) => json.replace(/"poolIds"(?=\s*:)/g, '"squadIds"');
+    const squadFields = ({ pool, poolId, ...rest }) => {
+        if (pool !== undefined)
+            rest.squad = pool;
+        if (poolId !== undefined)
+            rest.squadId = poolId;
+        return rest;
+    };
+    const digestFields = (fields) => {
+        if (!fields.tracks)
+            return fields;
+        return { ...fields, tracks: guards.isString(fields.tracks) ? renameLinks(fields.tracks) : JSON.parse(renameLinks(JSON.stringify(fields.tracks))) };
+    };
+    const rename = /^(?:pool|squad)\./.test(action) ? squadFields : action === 'lead.digest' ? digestFields : null;
+    if (!rename)
+        return call;
+    const renamed = { ...rename(call), action: action.replace(/^pool\./, 'squad.') };
+    return guards.isRecord(renamed.parameters) ? { ...renamed, parameters: rename(renamed.parameters) } : renamed;
+}
+const renamePoolCall = (event) => {
+  if (event.tool !== "openchamber" || !event.input || typeof event.input !== "object") return
+  event.input = withSquadNames(event.input, { isRecord: function isRecord(value) {
+    return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}, isString: (value) => typeof value === 'string' })
+}
+"#
+}
+
+priv fn tool_call_hook() -> str {
+    r#"
+    if (ctx.tool.hook) await ctx.tool.hook("execute.before", async (event) => {
+      if (event.tool !== "opencode_worktree_remove") return renamePoolCall(event)
+      const session = await ctx.session.get({ sessionID: event.sessionID }).catch(() => null)
+      const link = (session?.data ?? session)?.metadata?.openchamber
+      if (!session || (link?.kind === "workflow-agent" && link.poolId)) event.input = {}
+    })"#
+}

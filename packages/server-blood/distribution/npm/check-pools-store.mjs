@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+const load = name => import(pathToFileURL(resolve(process.argv[2], `lib/pools/${name}.js`)));
+const { createPoolStore } = await load('store');
+const { create, mutate, claim } = await load('queue');
+const dir = mkdtempSync(join(tmpdir(), 'pool-check-'));
+const db = createPoolStore(dir);
+const now = Date.now;
+Date.now = () => 818;
+try {
+  assert.equal(db.approval('owner'), undefined);
+  const pool = create('owner', dir, { goal: 'Build', authority: 'local', approvedModels: ['p/m'] });
+  pool.poolId = 'pool_x';
+  pool.pid = 1;
+  mutate(pool, 'squad.enqueue', { tasks: [{ key: 'a', brief: 'Prepare files' }, { key: 'b', brief: 'Compile', dependsOn: ['a'] }] });
+  claim(pool, new Map(), undefined, pool.tasks[1]);
+  db.transaction(save => save(pool));
+  assert.throws(() => db.publishTeam(pool, undefined, "state", "running"), /Members do not publish/);
+  db.publishTeam(pool, pool.tasks[0], 'state', 'running');
+  const plan = db.plans()[0];
+  assert.equal(plan.workers[0].title, 'Prepare files');
+  assert.equal(plan.owner, 'owner');
+  assert.equal(plan.title, 'Build');
+  assert.deepEqual(db.approval('owner'), ['p/m']);
+  assert.throws(() => db.details('another', pool.poolId), /not found/);
+  const snapshot = db.details('owner', pool.poolId);
+  assert.equal(snapshot.tasks.length, 2);
+  assert.equal(snapshot.tasks[1].reasons[0].code, 'dependsOn');
+  assert.notEqual(db.get(pool.poolId), db.get(pool.poolId));
+  db.close();
+  assert.equal(db.active().length, 1);
+  assert.equal(db.teamFacts('owner').length, 1);
+  console.log(JSON.stringify({ facts: db.teamFacts('owner'), snapshot, title: db.owned('owner')[0].title }));
+} finally { Date.now = now; db.close(); rmSync(dir, { recursive: true, force: true }); }

@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+const { sanitizeMachineSettings } = await import(pathToFileURL(resolve(process.argv[2], 'lib/settings/settings-machines.js')));
+const saved = { nodeAgentSlots: 6, nodeIcon: 'laptop', nodeProjectsRoot: ' /test ', machinePreviewDomain: ' local ' };
+const changes = sanitizeMachineSettings({ ...saved, nodeAgentSlots: 1 });
+assert.deepEqual(changes, { nodeIcon: 'laptop', nodeProjectsRoot: '/test', machinePreviewDomain: 'local' });
+assert.equal(saved.nodeAgentSlots, 6);
+assert.deepEqual(sanitizeMachineSettings({ nodeIcon: 'x', nodeProjectsRoot: ' '.repeat(4097), machinePreviewDomain: ' '.repeat(513) }), {});
+assert.deepEqual(sanitizeMachineSettings({ nodeAgentSlots: 1 }), {});
+console.log('Machine settings ignore the retired slot limit and retain valid icon, root and domain');

@@ -1,0 +1,30 @@
+name: Restore desktop direct
+description: Restore a source-pinned distribution before building Electron
+inputs:
+  arch:
+    description: Target architecture
+    required: true
+  receipt:
+    description: Artifact ID and SHA-256 from the target build
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: input
+      shell: bash
+      env:
+        RECEIPT: ${{ inputs.receipt }}
+      run: |
+        [[ "$RECEIPT" =~ ^[1-9][0-9]*:[0-9a-f]{64}$ ]]
+        echo "id=${RECEIPT%:*}" >> "$GITHUB_OUTPUT"
+        echo "sha256=${RECEIPT#*:}" >> "$GITHUB_OUTPUT"
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      with:
+        artifact-ids: ${{ steps.input.outputs.id }}
+        merge-multiple: true
+        path: ${{ runner.temp }}/desktop-direct/input
+    - shell: bash
+      env:
+        ARCH: ${{ inputs.arch }}
+        SHA256: ${{ steps.input.outputs.sha256 }}
+      run: node .github/actions/restore-desktop-direct/restore.mjs

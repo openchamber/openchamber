@@ -1,0 +1,216 @@
+namespace ocusage
+
+priv fn fixture(n: u64) -> Response {
+    let tokens = "{\"input\":$n,\"output\":-5,\"reasoning\":0,\"cache\":{\"read\":1,\"write\":2}}"
+    .Json("{\"sessions\":1,\"subagents\":0,\"prompts\":$n,\"steps\":$n,\"tokens\":$tokens,\"cost\":1.25,\"models\":[{\"model\":{\"providerID\":\"p\",\"id\":\"m\"},\"steps\":$n,\"tokens\":$tokens,\"cost\":1}],\"activity\":[]}")
+}
+
+priv fn request(step: Step) -> Request fails { Failure } {
+    let .Fetch(req) = step else { fail .Invalid }
+    req.clone()
+}
+
+priv fn sync(mut r: Runtime, n: u64, first: bool) needs { std.sys.Fs, Native } fails { Failure } {
+    let now: i64 = 1793707200000
+    let list = request(r.begin(now, false))?
+    assert(list.source is .Projects && list.timeout_ms == 30000)
+    assert(r.begin(now, true) is .Join)
+    let projects = r#"[{"id":"a","canonical":"/repo","name":" App "}]"#
+    let req = request(r.advance(list.ticket, .Json(projects), now))?
+    assert(r.advance(list.ticket, .Error("late"), now) is .Idle)
+    assert(req.source is .Sessions(id) && id == "a")
+    req = request(r.advance(req.ticket, .Json(r#"{"data":[{"id":"s","time":{"created":1793707199000}}],"cursor":{}}"#), now))?
+    if first {
+        assert(req.source is .Stats(q) && q.from.is_none() && q.to == 1793664000000)
+        req = request(r.advance(req.ticket, fixture(0), now))?
+    }
+    assert(req.source is .Stats(q) && q.from == .Some(1793664000000) && q.timezone == "UTC" && q.to == now && q.tools == "none")
+    let .Done(reply) = r.advance(req.ticket, fixture(n), now) else { fail .Invalid }
+    assert(reply.status == 200 && reply.body.contains("\"error\":null"))
+    assert(r.begin(now + 59999, true) is .Done(_))
+}
+
+priv fn repeats() needs { std.sys.Env, std.sys.Fs, Native } fails { Failure, std.sys.IoError } {
+    let tmp = std.r#test.TempDir.with_prefix("ocusage")?
+    defer tmp.close_quiet()
+    repeat_case(tmp.join("profile")?)?
+}
+
+priv fn repeat_case(dir: str) needs { std.sys.Fs, Native } fails { Failure, std.sys.IoError } {
+    let now: i64 = 1793707200000
+    let r = Runtime.new(dir, "UTC", now)
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.write_text("$dir/usage-history.json", r#"{"version":1,"timeZone":"UTC","projects":{},"days":{},"baselines":{},"sessionProjects":{"s":"a"},"sessionBounds":{"s":{"from":123}}}"#)?
+    sync(mut r, 4, true)?
+    let original = std.sys.Fs.stat("$dir/usage-history.json")?
+    sync(mut r, 4, false)?
+    assert(std.sys.Fs.stat("$dir/usage-history.json")?.inode == original.inode)
+    sync(mut r, 1, false)?
+    let next = Runtime.new(dir, "Asia/Tokyo", now)
+    sync(mut next, 3, false)?
+    let h = load(dir, "UTC", .None)?.history
+    assert(h.sessionProjects.lookup("s") == .Some("a"))
+    assert(h.sessionBounds.lookup("s") is .Some(b) && b.through.is_none() && b.from == .Some(123))
+    let .Some(state) = h.projects.get_view("a") else { fail .Invalid }
+    assert(state.read is .Some(read) && read.answeredAt.lookup("2026-11-03") == .Some(now))
+    let .Some(rows) = h.days.get_view("2026-11-03") else { fail .Invalid }
+    let .Some(day) = rows.get_view("a") else { fail .Invalid }
+    assert(day.steps == 6.0 && day.models[0].tokens.input == 6.0 && day.models[0].tokens.output == 0.0)
+    assert(day.unattributed.cost == 0.25 && day.models[0].tokens.cacheWrite == 2.0)
+    assert(next.read(Range { from: .Some("2026-11-3") }, [], Map.new()).status == 400)
+    assert(next.read(Range { to: .Some("2026-11-02") }, [], Map.new()).body.contains("\"projects\":[]"))
+    assert(next.read(Range { from: .Some("2026-11-03"), to: .Some("2026-11-03") }, [], Map.new()).body.contains("path_L3JlcG8"))
+    assert(next.read(Range {}, ["/repo"], Map.new()).body.contains("\"project\":\"chats\""))
+}
+
+test "repeated sync, deletion, restart, grouping and inclusive dates" {
+    provide { std.sys.Host, Native } {
+        let result: Option<()> = try repeats()
+        assert(result.is_some())
+    }
+}
+
+priv fn failures() needs { std.sys.Env, std.sys.Fs, Native } fails { Failure, std.sys.IoError } {
+    let tmp = std.r#test.TempDir.with_prefix("ocusage")?
+    defer tmp.close_quiet()
+    failure_case(tmp.join("profile")?)?
+}
+
+priv fn failure_case(dir: str) needs { std.sys.Fs, Native } fails { Failure, std.sys.IoError } {
+    let now: i64 = 1793707200000
+    let r = Runtime.new(dir, "UTC", now)
+    sync(mut r, 2, true)?
+    let projects = r#"[{"id":"b","canonical":"/slow"},{"id":"a","canonical":"/repo"}]"#
+    let first = request(r.begin(now, false))?
+    let bad = request(r.advance(first.ticket, .Json(projects.clone()), now))?
+    let active = r#"{"data":[{"id":"s","time":{"created":1793707199000}}],"cursor":{}}"#
+    let good = request(r.advance(bad.ticket, .Error("not available"), now))?
+    good = request(r.advance(good.ticket, .Json(active.clone()), now))?
+    assert(good.source is .Stats(query) && query.project == "a")
+    let .Done(partial) = r.advance(good.ticket, fixture(3), now) else { fail .Invalid }
+    assert(partial.status == 200 && partial.body.contains("/slow: not available"))
+    let saved = load(dir, "UTC", .None)?.history
+    assert(saved.projects.get_view("b") is .Some(state) && state.cursor.value.is_none())
+    let .Some(rows) = saved.days.get_view("2026-11-03") else { fail .Invalid }
+    assert(rows.get_view("a") is .Some(day) && day.steps == 3.0)
+    let list = request(r.begin(now, false))?
+    let slow = request(r.advance(list.ticket, .Json(projects.clone()), now))?
+    let healthy = request(r.advance(slow.ticket, .Timeout("busy"), now))?
+    healthy = request(r.advance(healthy.ticket, .Json(active.clone()), now))?
+    assert(healthy.source is .Stats(q) && q.project == "a")
+    let .Done(reply) = r.advance(healthy.ticket, fixture(3), now) else { fail .Invalid }
+    assert(reply.status == 200 && reply.body.contains("/slow: busy"))
+    let retry = request(r.begin(now, true))?
+    let other = request(r.advance(retry.ticket, .Json(projects), now))?
+    other = request(r.advance(other.ticket, .Json(active.clone()), now))?
+    assert(other.source is .Stats(q) && q.project == "a")
+    assert(r.advance(other.ticket, fixture(4), now) is .Done(reply2) && reply2.body.contains("/slow: busy"))
+    let list2 = request(r.begin(now, true))?
+    assert(r.advance(list2.ticket, .Error("offline"), now) is .Done(err) && err.status == 502)
+    let interrupted = request(r.begin(now, true))?
+    assert(r.cancel(list2.ticket) is .Idle)
+    assert(r.cancel(interrupted.ticket) is .Done(cancelled) && cancelled.status == 502)
+    assert(!std.sys.Fs.exists("$dir/usage-history.lock")?)
+    assert(r.advance(interrupted.ticket, .Json("[]"), now) is .Idle)
+    assert(r.read(Range {}, [], Map.new()).body.contains("2026-11-03"))
+    r.event("session.deleted", now)
+    assert(r.tick(now + 2999) is .Idle)
+    let due = request(r.tick(now + 3000))?
+    r.event("session.execution.failed", now + 3000)
+    assert(r.tick(now + 6000) is .Idle)
+    let missing = request(r.advance(due.ticket, .Json("[]"), now + 6000))?
+    assert(missing.source is .Owner(id) && id == "s")
+    assert(r.advance(missing.ticket, .Missing, now + 6000) is .Done(_))
+    let saved = load(dir,"UTC",.None)?.history
+    assert(!saved.sessionProjects.contains("s") && saved.days.contains("2026-11-03"))
+    let pending = request(r.tick(now + 6001))?
+    r.stop()
+    assert(r.advance(pending.ticket, .Json("[]"), now + 6002) is .Idle)
+    assert(!std.sys.Fs.exists("$dir/usage-history.lock")?)
+    std.sys.write_text("$dir/usage-history.json", "{\"version\":99}")?
+    let fresh = Runtime.new(dir, "UTC", now)
+    assert(fresh.read(Range {}, [], Map.new()).body.contains("\"days\":[]"))
+    assert(std.sys.Fs.exists("$dir/usage-history.json")?)
+    let reset = request(fresh.begin(now, true))?
+    assert(std.sys.Fs.exists("$dir/usage-history.json.unreadable-$now")?)
+    assert(fresh.advance(reset.ticket, .Json("[]"), now) is .Done(_))
+}
+
+test "project timeout, retry, list failure, event coalescing, stop and quarantine" {
+    provide { std.sys.Host, Native } {
+        let result: Option<()> = try failures()
+        assert(result.is_some())
+    }
+}
+
+test "calendar uses each date's own midnight" {
+    provide { Native } {
+        assert((start("America/New_York", "2026-11-01", 0) ?? 0) == 1793505600000)
+        assert((start("America/New_York", "2026-11-01", 1) ?? 0) == 1793595600000)
+        assert((start("America/Sao_Paulo", "2018-11-04", 0) ?? 0) == 1541300400000)
+        assert((start("America/Sao_Paulo", "2018-11-04", 1) ?? 0) == 1541383200000)
+        assert((midnight("UTC", 1793752200000 - 3600000) ?? 0) == 1793664000000)
+        assert((midnight("UTC", 1793757600000 - 3600000) ?? 0) == 1793750400000)
+    }
+}
+
+priv fn recovery_case(dir: str) needs { std.sys.Fs, Native } fails { Failure, std.sys.IoError } {
+    let now: i64 = 1793707200000
+    let r = Runtime.new(dir, "UTC", now)
+    let list = request(r.begin(now, true))?
+    let projects = r#"[{"id":"a","canonical":"/repo"}]"#
+    let sessions = request(r.advance(list.ticket, .Json(projects.clone()), now))?
+    let records: Vec<str> = []
+    for i in 0..1000 { records.push("{\"id\":\"s$i\",\"time\":{\"created\":${now - i.to_i64()}}}") }
+    let rows = std.text.join(records, ",")
+    let page = "{\"data\":[$rows],\"cursor\":{\"next\":\"page2\"}}"
+    assert(sessions.timeout_ms == 30000)
+    let more = request(r.advance(sessions.ticket, .Json(page.clone()), now + 2500))?
+    assert(more.source is .Cursor(cursor) && cursor == "page2" && more.timeout_ms == 27500)
+    let oldest = r#"{"data":[{"id":"oldest","time":{"created":1792454400000}}],"cursor":{}}"#
+    let initial = request(r.advance(more.ticket, .Json(oldest.clone()), now + 2500))?
+    assert(initial.timeout_ms == 240000)
+    assert(initial.source is .Stats(a) && a.to == 1792454400000 && a.from.is_none())
+    let week = request(r.advance(initial.ticket, fixture(0), now))?
+    assert(week.source is .Stats(b) && b.from == .Some(1792454400000) && b.to == 1793059200000)
+    let later = request(r.advance(week.ticket, fixture(0), now + 10001))?
+    assert(later.source is .Stats(c) && c.from == .Some(1793059200000))
+    r.stop()
+    let reopened = Runtime.new(dir, "UTC", now)
+    let again = request(reopened.begin(now, true))?
+    let resume = request(reopened.advance(again.ticket, .Json(projects.clone()), now))?
+    resume = request(reopened.advance(resume.ticket, .Json(page.clone()), now))?
+    resume = request(reopened.advance(resume.ticket, .Json(oldest.clone()), now))?
+    assert(resume.source is .Stats(d) && d.from == .Some(1793059200000))
+    let open = request(reopened.advance(resume.ticket, fixture(0), now))?
+    let original = std.sys.Fs.read("$dir/usage-history.json")?
+    std.sys.Fs.create_dir_mode("$dir/.usage-history.json.tmp", 0o700)?
+    assert(reopened.advance(open.ticket, fixture(8), now) is .Done(failure) && failure.status == 502)
+    assert(std.sys.Fs.read("$dir/usage-history.json")? == original)
+    assert(!std.sys.Fs.exists("$dir/usage-history.lock")?)
+    assert(reopened.read(Range {}, [], Map.new()).body.contains("\"days\":[]"))
+    let retry = request(reopened.begin(now, true))?
+    let same = request(reopened.advance(retry.ticket, .Json(projects), now))?
+    same = request(reopened.advance(same.ticket, .Json(page), now))?
+    same = request(reopened.advance(same.ticket, .Json(oldest), now))?
+    assert(same.source is .Stats(e) && e.from == .Some(1793059200000))
+    reopened.stop()
+}
+
+priv fn recovery() needs { std.sys.Env, std.sys.Fs, Native } fails { Failure, std.sys.IoError } {
+    let tmp = std.r#test.TempDir.with_prefix("ocusage")?
+    defer tmp.close_quiet()
+    recovery_case(tmp.join("profile")?)?
+}
+
+test "session pagination, weekly checkpoints, interrupted sync and failed atomic replacement" {
+    provide { std.sys.Host, Native } {
+        let result: Option<()> = try recovery()
+        assert(result.is_some())
+    }
+}
+
+test "on disk nullable fields must be present" {
+    assert((try std.json.decode<State>(r#"{"canonical":"/repo","name":null}"#)).is_err())
+    assert((try std.json.decode<State>(r#"{"canonical":"/repo","cursor":null}"#)).is_err())
+}

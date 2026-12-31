@@ -1,0 +1,92 @@
+namespace ocprojectstore
+
+priv fn landed(dir: std.os.DirFd, folder: str, saved: str) -> bool needs { std.os.Libc } fails { std.os.Errno } {
+    let live = exclusive(dir,"p.json")?
+    defer std.os.close_quiet(move live)
+    std.os.write_all(live,saved)?
+    let fd = exclusive(dir,"draft")?
+    defer release(dir,"draft",move fd)
+    std.os.write_all(fd,"next")?
+    swap_in(dir,folder,"p.json","draft","base")
+}
+
+test "a save that lands after the last read survives" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("swap")?
+        defer temp.close_quiet()
+        let path = std.sys.Fs.resolve(temp.path())?
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        for (saved,kept,ok) in [("base","next",true),("other","other",false)] {
+            assert(landed(dir,path,saved)? == ok)
+            assert(read(dir,"p.json",MAX_CONFIG) == .Some(kept.clone()))
+            assert(std.sys.Fs.list(path)?.len() == 1)
+            dir.unlink_at("p.json",0)?
+        }
+        // An editor that has just emptied the file has not written it yet.
+        assert(!landed(dir,path,"")?)
+        assert(std.sys.Fs.read_text("$path/p.json")?.is_empty())
+        assert(std.sys.Fs.list(path)?.len() == 1)
+    }
+}
+
+priv fn put(dir: std.os.DirFd, name: str, text: str) needs { std.os.Libc } fails { std.os.Errno } {
+    let fd = exclusive(dir,name)?
+    defer std.os.close_quiet(move fd)
+    std.os.write_all(fd,text)?
+}
+
+test "a save that lost to a newer one never returns" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("lost")?
+        defer temp.close_quiet()
+        let path = std.sys.Fs.resolve(temp.path())?
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        // Removing the file is a newer change too.
+        for removed in [false,true] {
+            put(dir,"p.json","newer")?
+            put(dir,".schedule-1-2-${tag("p.json")}-${tag("base")}-${tag("next")}.tmp","other")?
+            if removed { dir.unlink_at("p.json",0)? }
+            return_saves(dir,path,"p.json")
+            if !removed { dir.unlink_at("p.json",0)? }
+            put(dir,"p.json","next")?
+            return_saves(dir,path,"p.json")
+            assert(read(dir,"p.json",MAX_CONFIG) == .Some("next"))
+            assert(read(dir,".schedule-1-2.tmp",MAX_CONFIG) == .Some("other"))
+            dir.unlink_at("p.json",0)?
+            dir.unlink_at(".schedule-1-2.tmp",0)?
+        }
+    }
+}
+
+test "a save left behind by a killed writer returns unless a newer one is public" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("left")?
+        defer temp.close_quiet()
+        let path = std.sys.Fs.resolve(temp.path())?
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        let draft = ".schedule-1-2-${tag("p.json")}-${tag("base")}-${tag("next")}.tmp"
+        for (shown,left,public,rest) in [("next","other","other",""),("next","base","next",""),("base","next","base",""),
+            ("newer","other","newer","other"),("base","nex","base","nex")] {
+            put(dir,"p.json",shown)?
+            put(dir,draft,left)?
+            return_saves(dir,path,"p.json")
+            assert(read(dir,"p.json",MAX_CONFIG) == .Some(public.clone()))
+            let kept = if read(dir,draft,MAX_CONFIG) == .Some("") { ".schedule-1-2.tmp" } else { "$draft" }
+            assert(read(dir,kept,MAX_CONFIG) == .Some(rest.clone()))
+            dir.unlink_at("p.json",0)?
+            dir.unlink_at(kept,0) ?? ()
+        }
+        // Files of other projects and of older versions are not ours to judge.
+        for name in [".schedule-1-2.tmp",".schedule-1-2-${tag("q.json")}-${tag("base")}-${tag("next")}.tmp"] {
+            put(dir,"p.json","next")?
+            put(dir,name,"other")?
+            return_saves(dir,path,"p.json")
+            assert(read(dir,"p.json",MAX_CONFIG) == .Some("next") && read(dir,name,MAX_CONFIG) == .Some("other"))
+            dir.unlink_at("p.json",0)?
+            dir.unlink_at(name,0)?
+        }
+    }
+}

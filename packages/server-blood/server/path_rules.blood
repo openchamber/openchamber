@@ -1,0 +1,23 @@
+namespace server
+
+// POSIX keeps the caller's spelling. Only operations that asked for a
+// normalized path collapse dot segments.
+priv fn wire_path(path: str) -> str { path.clone() }
+priv fn path_top(_path: str) -> str { "/" }
+priv fn path_rooted(path: str) -> bool { path.starts_with("/") }
+priv fn path_allowed(path: str) -> bool { path_rooted(path) }
+priv fn normalized_path(path: str) -> str { std.path.normalize(path) }
+
+priv fn private_store(_path: str, info: std.sys.Stat, mask: u16, want: u16) -> bool {
+    (info.mode & mask) == want
+}
+
+priv fn private_mode(_path: str, info: std.sys.CStat, refused: u16) -> bool {
+    (std.sys.stat_mode(info) & refused) == 0
+}
+
+priv fn child_spelling(_dir: std.os.DirFd, _path: str, name: str) -> str needs { std.os.Libc } fails { std.os.Errno } {
+    name.clone()
+}
+
+priv fn file_numbered(_st: std.sys.CStat) -> bool { true }

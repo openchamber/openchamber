@@ -1,0 +1,180 @@
+namespace ocgit
+
+pub struct Response {
+    pub code: u64
+    pub body: str
+}
+
+priv enum Read {
+    Check
+    Top(str)
+    Branches(Option<Map<str, Option<Vec<str>>>>)
+    Status(bool)
+    Batch(bool)
+}
+
+priv fn non_repository(op: Read) -> Response {
+    let empty = r#"{"current":"","tracking":null,"ahead":0,"behind":0,"files":[],"isClean":true}"#
+    let body = match op {
+        .Check => r#"{"isGitRepository":false}"#,
+        .Top(directory) => "{\"root\":${std.json.encode(directory)}}",
+        .Branches(_) => return Response { code: 500, body: r#"{"error":"fatal: not a git repository (or any of the parent directories): .git\n"}"# },
+        .Batch(_) => "{\"isGitRepository\":false,\"status\":$empty}",
+        .Status(_) => "{\"isGitRepository\":false,${empty[1..empty.len()]}",
+    }
+    Response { code: 200, body }
+}
+
+pub fn non_repository_status() -> Response {
+    non_repository(.Status(false))
+}
+
+/// The caller authorizes the canonical working tree root before invoking this read.
+pub fn status(directory: str, light: bool) -> Response needs { std.sys.Fs, std.sys.Env } {
+    read_root(directory, .Status(light))
+}
+
+pub fn check(root: str) -> Response needs { std.sys.Fs, std.sys.Env } {
+    read_root(root, .Check)
+}
+
+pub fn toplevel(root: str, directory: str) -> Response needs { std.sys.Fs, std.sys.Env } {
+    if std.path.normalize(directory) != directory || (directory != root && !directory.starts_with("$root/")) {
+        return Response { code: 403, body: r#"{"error":"Directory outside authorized root"}"# }
+    }
+    read_root(root, .Top(directory.clone()))
+}
+
+priv fn home() -> str needs { std.sys.Env } {
+    if std.os.target() is .Windows { return ocdirlock.wire(std.sys.Env.var("USERPROFILE") ?? "") }
+    std.sys.Env.var("HOME") ?? ""
+}
+
+priv const NO_WORKTREE: str = "This folder is a bare repository or a .git folder, so it has no working tree and no changes to show. Open one of its worktrees, or the folder that contains the repository."
+
+// Linked worktrees share the configuration of a bare repository and still have
+// files of their own.
+priv fn without_files(repo: git.Repo) -> bool needs { std.sys.Fs } {
+    if repo.bare { return true }
+    if repo.git_dir != repo.common_dir { return false }
+    match core_setting(metadata(repo.common_dir, "config").lines(), "bare") {
+        "true" | "yes" | "on" | "1" => true,
+        _ => false,
+    }
+}
+
+priv fn read_root(directory: str, op: Read) -> Response needs { std.sys.Fs, std.sys.Env } {
+    if !ocdirlock.absolute(directory) {
+        return Response { code: 400, body: r#"{"error":"Invalid repository root"}"# }
+    }
+    let result: Result<str, str> = try {
+        if directory.ends_with("/") || directory == home() { return non_repository(op) }
+        let nested = std.sys.Fs.exists(std.path.join(directory, ".git"))?
+        // A bare clone and a .git folder are repositories themselves.
+        let repo = if nested { git.discover(directory)? } else { git.open_bare(directory)? }
+        if (nested && ocdirlock.wire(repo.root) != directory) || !std.sys.Fs.exists(std.path.join(repo.common_dir, "objects"))? ||
+            !std.sys.Fs.exists(std.path.join(repo.common_dir, "refs"))? {
+            return non_repository(op)
+        }
+        // An unborn branch has a valid symbolic HEAD without a target yet.
+        let head = git.refs.read_head(repo) catch {
+            git.Error.BadRef => return non_repository(op),
+            git.Error.RefNotFound => return non_repository(op),
+            _ => ?,
+        }
+        if head.target is .Symbolic { target } {
+            if !target.starts_with("refs/") { return non_repository(op) }
+        }
+        let readable = !(op is .Status(_) || op is .Batch(_) || op is .Top(_))
+        if !readable && without_files(repo) { return refused(op, NO_WORKTREE) }
+        let body = match op {
+            .Check => r#"{"isGitRepository":true}"#,
+            .Top(path) => {
+                let prefix = if path == directory { "" } else { path[directory.len() + 1..path.len()].clone() }
+                "{\"root\":${std.json.encode(directory)},\"prefix\":${std.json.encode(prefix)}}"
+            },
+            .Branches(heads) => branch_list(repo, heads)?,
+            .Status(light) => snapshot(repo, light)?,
+            .Batch(light) => {
+                let data = snapshot(repo, light)?
+                "{\"isGitRepository\":true,\"status\":$data}"
+            },
+        }
+        .Ok(body)
+    } catch {
+        git.Error.NotARepo => return non_repository(op),
+        git.Error.BadGitFile => .Err("Invalid Git directory pointer"),
+        git.Error.Index { error } => .Err("Cannot read Git index: ${std.text.show(error)}"),
+        git.Error.UnsupportedFormat => .Err("Unsupported Git repository format"),
+        std.sys.IoError { kind, .. } => .Err("Cannot read Git repository: ${std.text.show(kind)}"),
+        _ => .Err("Failed to read Git repository"),
+    }
+    match result {
+        .Ok(body) => Response { code: 200, body },
+        .Err(reason) => refused(op, reason),
+    }
+}
+
+priv fn refused(op: Read, reason: str) -> Response {
+    if op is .Top(_) { return non_repository(op) }
+    Response { code: 500, body: std.json.encode(Failure { error: reason.clone() }) }
+}
+
+@derive(std.Json)
+priv struct Failure {
+    pub code: str = "GIT_REPOSITORY_UNREADABLE"
+    pub error: str
+}
+
+priv fn metadata(dir: str, name: str) -> str needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read_regular_bounded(std.path.join(dir, name), 1048576) ?? std.bytes.Bytes.new()
+    raw.to_str() ?? ""
+}
+
+priv fn abbreviated(s: str) -> str {
+    s[0..s.floor_char_boundary(std.num.min(s.len(), 7))].clone()
+}
+
+priv fn operations(repo: git.Repo, mut w: std.json.Writer) needs { std.sys.Fs } {
+    let head = metadata(repo.git_dir, "MERGE_HEAD").trim()
+    if head.is_empty() {
+        w.field_null("mergeInProgress")
+    } else {
+        w.key("mergeInProgress")
+        w.begin_object()
+        w.field_str("head", abbreviated(head))
+        w.field_str("message", metadata(repo.git_dir, "MERGE_MSG").split("\n").get_cloned(0) ?? "")
+        w.end_object()
+    }
+    for name in ["rebase-merge", "rebase-apply"] {
+        let dir = std.path.join(repo.git_dir, name)
+        let branch = metadata(dir, "head-name").trim().replace("refs/heads/", "")
+        let onto = metadata(dir, "onto").trim()
+        if !branch.is_empty() || !onto.is_empty() {
+            w.key("rebaseInProgress")
+            w.begin_object()
+            w.field_str("headName", branch)
+            w.field_str("onto", abbreviated(onto))
+            w.end_object()
+            return
+        }
+    }
+    w.field_null("rebaseInProgress")
+}
+
+priv fn snapshot(repo: git.Repo, light: bool) -> str needs { std.sys.Fs } fails { git.Error, std.sys.IoError, git.index.Error } {
+    let entries = git.status.status(repo, git.status.Options.default())?
+    let head = git.refs.resolve_head(repo)?
+    let current = git.refs.head_branch(repo)? ?? "HEAD"
+    let store = git.object.Store.open(repo)?
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("current", current)
+    w.field_bool("unborn", head.is_none())
+    w.field_bool("isClean", entries.is_empty())
+    operations(repo, mut w)
+    tracking_status(repo, current, head, light, mut store, mut w)?
+    changes(repo, entries, head, light, mut store, mut w)?
+    w.end_object()
+    std.json.Writer.finish(move w)
+}

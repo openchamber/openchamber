@@ -1,0 +1,126 @@
+namespace core
+
+priv fn squad_clear(c: Call, row: u64, fields: [str]) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in fields { squad_remove(c, row, key)? }
+}
+
+priv fn squad_queue_item(c: Call, task: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_set_text(c, task, "state", "queued")?
+    c.set(task, "queuedAt", squad_now(c)?)?
+    squad_remove(c, task, "finishedAt")?
+}
+
+priv fn squad_start(c: Call, pool: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let task = squad_manager(c, pool)?
+    let request = squad_pending_request(c, pool)?
+    if !squad_truth(c, task)? || !squad_truth(c, request)? { return }
+    let goal = c.get(request, "outcome")?
+    c.set(task, "brief", goal)?
+    c.set(pool, "goal", goal)?
+    c.set(pool, "authority", c.get(request, "authority")?)?
+    squad_set_text(c, pool, "state", "running")?
+    squad_queue_item(c, task)?
+    squad_clear(c, task, ["answer", "summary", "outcome", "question", "accepted"])?
+    squad_clear(c, pool, ["peerQuestion", "result"])?
+}
+
+pub fn squad_start_request(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_start(c, c.arg(0))?
+    c.undefined()
+}
+
+priv fn squad_keep_questions(c: Call, pool: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kept: Vec<u64> = []
+    for note in squad_rows(c, c.get(pool, "outbox")?)? {
+        if pool_is(c, note, "kind", "question")? && !dispatch_flag(c, note, "key")? { kept.push(note) }
+    }
+    c.set(pool, "outbox", core.napi.js_list(c.env, kept)?)?
+}
+
+pub fn squad_stop(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.arg(0)
+    let tasks = squad_rows(c, c.get(pool, "tasks")?)?
+    if dispatch_flag(c, pool, "requests")? {
+        let saved: Vec<u64> = []
+        for task in tasks {
+            let attempt = c.get(task, "attempt")?
+            if pool_is(c, task, "state", "cancelled")? || pool_is(c, pref_get(c, attempt, "resolution")?, "decision", "cancel")? { continue }
+            let report = pref_get(c, attempt, "report")?
+            let question = c.get(task, "question")?
+            if !squad_has(c, task, "question")? && !dispatch_flag(c, attempt, "questionAnswered")? && pool_is(c, report, "state", "needs-decision")? { question = c.get(report, "question")? }
+            saved.push(squad_obj(c, ["key", "question"], [c.get(task, "key")?, question])?)
+        }
+        c.set(pool, "stoppedTasks", core.napi.js_list(c.env, saved)?)?
+    }
+    squad_set_text(c, pool, "state", "stopping")?
+    squad_keep_questions(c, pool)?
+    squad_remove(c, pool, "peerQuestion")?
+    for task in tasks {
+        if !dispatch_flag(c, task, "attempt")? && !pool_is(c, task, "state", "done")? {
+            squad_set_text(c, task, "state", "cancelled")?
+            if !squad_has(c, task, "finishedAt")? { c.set(task, "finishedAt", squad_now(c)?)? }
+        }
+        squad_remove(c, task, "question")?
+    }
+    c.undefined()
+}
+
+pub fn squad_park_manager(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.arg(1)
+    let task = c.arg(2)
+    if squad_truth(c, c.arg(3))? || squad_truth(c, c.arg(4))? || pool_is(c, pool, "state", "stopping")? || !squad_same(c, task, squad_manager(c, pool)?)? { return c.boolean(false) }
+    let update = squad_update(c, c.get(task, "attempt")?)?
+    let _ = c.call(c.arg(0), c.undefined(), [pool, task, update, c.undefined(), c.arg(5), c.arg(6), c.arg(7)])?
+    squad_set_text(c, task, "state", "done")?
+    c.boolean(true)
+}
+
+pub fn squad_resume_stopped(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.arg(0)
+    let manager = squad_manager(c, pool)?
+    let request = squad_pending_request(c, pool)?
+    let tasks = squad_rows(c, c.get(pool, "tasks")?)?
+    let active = false
+    for task in tasks { if dispatch_flag(c, task, "attempt")? { active = true } }
+    if !squad_truth(c, manager)? || !squad_truth(c, request)? || active { return squad_error(c, "Only a fully stopped coordinated squad with unfinished work can resume.")? }
+    let records = c.get(pool, "stoppedTasks")?
+    for task in tasks {
+        if squad_same(c, task, manager)? || dispatch_flag(c, task, "replyTo")? { continue }
+        let saved = pool_find(c, records, "key", c.get(task, "key")?)?
+        let question = pref_get(c, saved, "question")?
+        if pool_is(c, task, "state", "done")? {
+            if squad_truth(c, question)? { c.set(task, "question", question)? }
+            continue
+        }
+        if !pool_is(c, task, "state", "cancelled")? { continue }
+        let last = squad_history(c, task)?
+        let decision = pool_last(c, c.get(task, "decisions")?)?
+        if squad_truth(c, records)? {
+            if !squad_truth(c, saved)? { continue }
+        } else {
+            if pool_is(c, decision, "action", "cancel")? || (dispatch_flag(c, task, "reason")? && !squad_truth(c, last)?) { continue }
+            let report = pref_get(c, last, "report")?
+            if !dispatch_flag(c, task, "answer")? && pool_is(c, report, "state", "needs-decision")? && pool_number(c, decision, "at")? < pool_number(c, last, "finishedAt")? { question = c.get(report, "question")? }
+        }
+        if pool_is(c, c.get(task, "firstEnding")?, "state", "stopped")? { squad_remove(c, task, "firstEnding")? }
+        c.set(task, "accepted", c.boolean(false))?
+        if squad_truth(c, question)? {
+            squad_set_text(c, task, "state", "blocked")?
+            c.set(task, "question", question)?
+            c.set(task, "continueAfterQuestion", c.boolean(true))?
+        } else {
+            squad_queue_item(c, task)?
+            let profile = pool_find(c, c.get(pool, "roles")?, "name", c.get(task, "role")?)?
+            let worker = squad_with(c, task, "worker", pref_get(c, profile, "worker")?)?
+            if squad_truth(c, last)? && !dispatch_flag(c, last, "report")? && !dispatch_flag(c, task, "verifies")? && !dispatch_flag(c, task, "legacyVerify")? && !core.napi.js_is(c.env, worker, "fresh")? {
+                c.set(task, "continueAfterQuestion", c.boolean(true))?
+                squad_set_text(c, task, "continuation", "The squad was stopped. Inspect your existing changes and continue unfinished work without repeating completed steps.")?
+            }
+        }
+    }
+    squad_remove(c, pool, "stoppedTasks")?
+    squad_keep_questions(c, pool)?
+    c.set(request, "rejected", c.number(0.0)?)?
+    squad_start(c, pool)?
+    c.undefined()
+}

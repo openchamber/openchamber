@@ -1,0 +1,231 @@
+namespace server
+
+priv struct SquadHost {
+    lead: bool = false,
+    owner: str,
+    approved: Vec<str>,
+    pid: u64,
+    config: Access,
+    heard: Map<str,u64> = Map.new(),
+}
+
+priv fn squad_error(status: u16, text: str) -> ocsquad.Response {
+    ocsquad.Response { status, body: .Str(text.clone()), changes: [] }
+}
+
+priv fn squad_scope(host: SquadHost, scheduler: bool) -> Option<ocsquad.Scope>
+    needs { std.sys.Random, std.sys.Clock } {
+    let bytes = std.sys.Random.bytes(16) ?? return .None
+    let seed = std.enc.hex_str(bytes)
+    let nonce = "${seed[0..8]}-${seed[8..12]}-4${seed[13..16]}-8${seed[17..20]}-${seed[20..32]}"
+    .Some(ocsquad.Scope { enabled: true, scheduler, session: if scheduler { host.owner.clone() } else { "" }, directory: host.config.root.clone(), fence: .None,
+        receipt: "", pid: host.pid, now: machine_time(), nonce, temp: host.config.profile.path.clone(), machine: .None })
+}
+
+priv fn squad_inventory(host: SquadHost) -> Option<ocplacement.Machine> needs { LeadAux } {
+    let reply = LeadAux.request(oclead.Request { op: "inventory", session: host.owner.clone() })
+    if reply.status != 200 { return .None }
+    let raw = reply.body.clone()
+    for key in ["online", "allowed", "ready", "squad"] {
+        if (raw.get(key) ?? .Null) != .Bool(true) { return .None }
+    }
+    let free = (raw.get("free") ?? .Null).as_u64() ?? return .None
+    if free == 0 || free > 64 { return .None }
+    let offered = std.json.decode<Vec<str>>((raw.get("models") ?? .Null).encode()) ?? return .None
+    let models = offered.filter { model => host.approved.contains(model) }
+    if models.is_empty() { return .None }
+    .Some(ocplacement.Machine { id: "local", route: "local", identity: "", folders: [], models, free,
+        online: true, allowed: true, included: true, ready: true, squad: true })
+}
+
+// The private scheduler is the sole writer under the profile lock. Check the
+// stored role and attempt again against a new inventory before admission.
+priv fn squad_permits(db: ocorchestrator.Db, host: SquadHost, scope: ocsquad.Scope, input: std.json.Value)
+    -> bool needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let session = field_text(input, "session")
+    let .Some(machine) = scope.machine else { return false }
+    if !lead_id(session) || session == host.owner { return false }
+    let run = field_text(input, "runId")
+    let key = field_text(input, "agentKey")
+    let fence = field_text(input, "requestId")
+    let found = db.all("""
+        SELECT t.value->>'attempt' FROM pools p, json_each(CASE WHEN json_valid(p.body) THEN p.body END,'$.tasks') t
+        WHERE p.id=? AND p.owner=? AND t.type='object' AND t.value->>'key'=? AND t.value->'attempt'->>'fence'=?
+        AND json_extract(t.value,'$.attempt.profile.model') IN (SELECT value FROM json_each(p.body,'$.approvedModels'))
+        AND NOT EXISTS (SELECT 1 FROM pools other, json_each(CASE WHEN json_valid(other.body) THEN other.body END,'$.tasks') task
+            WHERE task.type='object' AND json_extract(task.value,'$.attempt.sessionId')=? AND json_extract(task.value,'$.attempt.fence')<>?)
+        """, [.Text(run.clone()), .Text(host.owner.clone()), .Text(key.clone()), .Text(fence.clone()),
+            .Text(session.clone()), .Text(fence.clone())])?
+    if found.len() != 1 { return false }
+    let .Text(raw) = found[0][0] else { fail .Invalid }
+    let attempt = std.json.Value.parse(raw) ?? fail .Invalid
+    if (attempt.get("admitted") ?? .Null) != .Bool(false) ||
+        (attempt.get("afterIdleId") ?? .Null) != (input.get("afterIdleId") ?? .Null) { return false }
+    let role = attempt.get("profile") ?? .Null
+    if role.get_view("target").is_some() && field_text(queue_value(role,"target"),"kind") != "local" { return false }
+    let model = field_text(role, "model")
+    if !host.approved.contains(model) { return false }
+    let plan = ocplacement.Scope { owner: host.owner.clone(), run: run.clone(), key: key.clone(), request_id: fence.clone(),
+        directory: scope.directory.clone(), identity: "", allowed: scope.enabled, remote: false,
+        approvals: [ocplacement.Approval { model: model.clone(), target: "local" }] }
+    ocsquad.local(plan, ocplacement.Request { run, key, request_id: fence, model, target: "local" }, machine)
+}
+
+priv fn squad_apply(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host>>, scope: ocsquad.Scope,
+    action: str, input: std.json.Value) -> ocsquad.Response
+    needs { ocorchestrator.Native, ocsquad.Files, std.sys.Fs, std.os.Libc } {
+    let failed = squad_error(503, "Squad unavailable")
+    let denied = squad_error(403, "Squad access denied")
+    if !valid_profile(host.config) || (!scope.scheduler && (scope.session != host.owner && scope.fence.is_none())) { return denied }
+    let create = action == "squad.create" && !scope.scheduler && scope.session == host.owner && scope.fence.is_none()
+    let asked = input.clone()
+    if create || action == "squad.configure" {
+        let squad = asked.get("squad") ?? .Null
+        if create && queue_value(squad,"approvedModels").is_null() {
+            let saved: Option<std.json.Value> = db.with { mut slots =>
+                if slots.is_empty() { return .None }
+                let found = slots[0].access(.Squad,.Existing) { conn => try squad_approval(conn,host.owner) } ?? return .None
+                .Some(found ?? .Null)
+            }
+            let models = saved ?? return failed
+            if models.is_null() { return squad_error(400,"Include approvedModels: no single approved set is recorded for this lead.") }
+            squad = lead_merge(squad,squad_fields([("approvedModels",models)]))
+            asked = lead_merge(asked,squad_fields([("squad",squad.clone())]))
+        }
+        if create || squad.get_view("approvedModels").is_some() {
+            let models = std.json.decode<Vec<str>>((squad.get("approvedModels") ?? .Null).encode()) ?? return squad_error(400,"approvedModels is a list of provider/model names")
+            if models.is_empty() { return squad_error(400,"Approve a model before starting a squad") }
+            for model in models { if !host.approved.contains(model) { return squad_error(403,"Model is not available on this computer: $model") } }
+        }
+    }
+    db.with { mut slots =>
+        if slots.is_empty() { return failed }
+        let mode: ocorchestrator.Access = if create { .Create } else { .Existing }
+        let result = slots[0].access(.Squad, mode) { conn =>
+            try squad_checked(conn, host, scope, action, asked)
+        } ?? return failed
+        result ?? ocsquad.absent(scope, action)
+    }
+}
+
+// A lead that already approved one set of models need not repeat it. Two
+// different sets leave the choice to the caller.
+priv fn squad_approval(conn: ocorchestrator.Db, owner: str) -> std.json.Value
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let rows = conn.all("SELECT DISTINCT json_extract(body,'$.approvedModels') FROM pools WHERE owner=? AND json_valid(body) LIMIT 2",[.Text(owner.clone())])?
+    if rows.len() != 1 { return .Null }
+    let .Text(raw) = rows[0][0] else { return .Null }
+    std.json.Value.parse(raw) ?? .Null
+}
+
+priv fn squad_checked(conn: ocorchestrator.Db, host: SquadHost, scope: ocsquad.Scope, action: str, input: std.json.Value)
+    -> ocsquad.Response needs { ocorchestrator.Native, ocsquad.Files } fails { ocorchestrator.Error } {
+    let scoped = host.config.managed && host.config.supervised.is_none() && host.config.lead_private &&
+        (scope.session == host.owner || scope.fence.is_some()) && host.config.watch_owner == host.owner
+    let predicate = if scoped { "owner IS ? AND" } else { "owner IS NOT ? OR" }
+    let foreign = conn.all("SELECT 1 FROM pools WHERE CASE WHEN json_valid(body) THEN json_type(body,'$.directory')='text' AND ($predicate json_extract(body,'$.directory') IS NOT ?) END LIMIT 1",
+        [.Text(host.owner.clone()), .Text(scope.directory.clone())])?
+    if !foreign.is_empty() { return squad_error(403, "Squad profile mismatch") }
+    if scope.scheduler && (action == "session" || action == "admitted") && !squad_permits(conn, host, scope, input)? {
+        return ocsquad.Response { status: 200, body: .Bool(false), changes: [] }
+    }
+    ocsquad.apply(conn, scope, action, input)?
+}
+
+priv fn squad_changes(host: SquadHost, result: ocsquad.Response) -> bool needs { LeadAux } {
+    for change in result.changes {
+        if field_text(change, "owner") != host.owner { return false }
+        let reply = LeadAux.request(oclead.Request { op: "changed", session: host.owner.clone(), data: change.get("summary") ?? .Null })
+        if reply.status != 200 { return false }
+    }
+    true
+}
+
+priv fn squad_current(host: SquadHost) -> bool needs { DispatchGate, std.sys.Fs, std.os.Libc } {
+    valid_profile(host.config) && refusal(host.config, host.config.root, false).is_none() && DispatchGate.current()
+}
+
+priv fn squad_schedule(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host>>, action: str, input: std.json.Value)
+    -> ocsquad.Response needs { DispatchGate, LeadAux, std.sys.Random, std.sys.Clock, ocorchestrator.Native, ocsquad.Files, std.sys.Fs, std.os.Libc } {
+    let denied = squad_error(403, "Scheduler not authorized")
+    let failed = squad_error(503, "Squad unavailable")
+    let .Some(scope) = squad_scope(host, true) else { return failed }
+    if !squad_current(host) { return denied }
+    if action == "next" || action == "session" || action == "admitted" {
+        scope.machine = squad_inventory(host)
+        // Without a machine `next` still tells an empty queue from a refused task.
+        if scope.machine.is_none() && action != "next" { return squad_error(403, "Squad placement refused") }
+    }
+    if action == "end" && !safe_id(field_text(input, "idleId")) && (input.get("cut") ?? .Null) != .Bool(true) { return denied }
+    if !squad_current(host) { return denied }
+    let result = squad_apply(host, db, scope, action, input)
+    if !squad_changes(host, result) { return failed }
+    if action != "reconnect" || result.status != 200 { return result }
+    let tickets = result.body.get("tickets") ?? return failed
+    let notes = result.body.get("notes") ?? return failed
+    if !tickets.is_array() || !notes.is_array() { return failed }
+    // One chat that refuses a message must not hold up the others.
+    let missed = false
+    for i in 0..tickets.len() {
+        let ticket = tickets.at(i) ?? return failed
+        if (ticket.get("admitted") ?? .Null) != .Bool(true) || (ticket.get("stopping") ?? .Null) == .Bool(true) { continue }
+        for kind in ["message", "knowledge"] {
+            if !squad_current(host) { return denied }
+            let patch = std.json.object()
+            patch.push("kind", .Str(kind.clone()))
+            let notice = squad_peer_apply(host, db, scope, "notice", lead_merge(ticket, patch.finish()))
+            if notice.status != 200 { missed = true; break }
+            if !squad_changes(host,notice) { return failed }
+            if notice.body.is_null() { continue }
+            if !field_text(notice.body, "text").is_empty() {
+                let accepted = if queue_value(ticket,"placed").is_object() { squad_remote_notice(host,ticket,kind,notice.body) }
+                    else { squad_post(host, field_text(ticket, "sessionId"), field_text(ticket, "runId"), kind, notice.body, false, field_text(ticket,"requestId")) }
+                if !accepted { missed = true; break }
+            }
+            if !squad_current(host) { return denied }
+            let sent = squad_apply(host, db, scope, "delivered", notice.body)
+            if sent.body != .Bool(true) || !squad_changes(host, sent) { return failed }
+        }
+    }
+    for i in 0..notes.len() {
+        let note = notes.at(i) ?? return failed
+        let run = field_text(note, "poolId")
+        if field_text(note, "owner") != host.owner { return failed }
+        if !squad_current(host) { return denied }
+        if host.lead {
+            let admitted = db.with { mut slots =>
+                if slots.is_empty() { return false }
+                let accepted = slots[0].access(.Watch,.Existing) { conn =>
+                    try ocsquad.lead_note(conn,host.owner,run,field_text(note,"id"),scope.now)
+                } ?? return false
+                accepted ?? false
+            }
+            if !admitted { missed = true; continue }
+        } else if !squad_post(host, host.owner, run, field_text(note, "kind"), note, true) { missed = true; continue }
+        let ack = std.json.object()
+        ack.push("runId", .Str(run.clone()))
+        ack.push("id", note.get("id") ?? .Null)
+        if !squad_current(host) { return denied }
+        let sent = squad_apply(host, db, scope, "ack", ack.finish())
+        if sent.body != .Bool(true) || !squad_changes(host, sent) { return failed }
+    }
+    if missed { return failed }
+    ocsquad.Response { status: 200, body: tickets, changes: [] }
+}
+
+priv fn squad_post(host: SquadHost, session: str, run: str, kind: str, note: std.json.Value, owner: bool, fence:str = "") -> bool
+    needs { DispatchGate, LeadAux, std.sys.Fs, std.os.Libc } {
+    if !lead_id(session) || !squad_current(host) { return false }
+    let metadata = std.json.object()
+    metadata.push("source", .Str("openchamber-pool"))
+    metadata.push("poolId", .Str(run.clone()))
+    metadata.push("kind", .Str(kind.clone()))
+    let body = std.json.object()
+    body.push("metadata", metadata.finish())
+    body.push("delivery", .Str("steer"))
+    body.push("description", .Str("Squad"))
+    body.push("resume", .Bool(owner || kind == "message"))
+    for key in ["id", "text"] { body.push(key, note.get(key) ?? return false) }
+    let reply = LeadAux.request(oclead.Request { op: "synthetic", session: session.clone(), data: body.finish(), fence:fence.clone() })
+    reply.status == 409 || (reply.status >= 200 && reply.status < 300) || (owner && reply.status == 404)
+}

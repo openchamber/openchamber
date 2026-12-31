@@ -1,0 +1,224 @@
+namespace server
+
+// Neither a pending create nor a pending prompt is permission to POST.
+// Only the stack frame that durably changed the phase may attempt it.
+@derive(std.Json)
+priv struct Creation {
+    run: str,
+    model: str,
+    task: str,
+    due: Option<u64>,
+    definition: str,
+    phase: str,
+    session: str = "",
+}
+
+priv fn creation_digest(task: std.json.Value) -> str {
+    let data = std.json.object()
+    if task is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys.get(i) != "state" { data.push(keys.get(i),values.get(i)) }
+        }
+    }
+    std.enc.hex_32(std.crypto.sha256(data.finish().encode()))
+}
+
+priv fn creation_record(mut p: ocschedule.Project, entry: Creation) {
+    let record = std.json.object()
+    record.push("creationV1",.Str(std.json.encode(entry)))
+    let tasks = std.json.object()
+    tasks.push(entry.task,record.finish())
+    let patch = std.json.object()
+    patch.push("nativeScheduleClaims",tasks.finish())
+    p.config = lead_merge(p.config,patch.finish())
+}
+
+priv fn creation_read(view: ScheduleView, id: str) -> Option<Creation> {
+    let claims = queue_value(view.base.project.config,"nativeScheduleClaims")
+    let claim = queue_value(claims,id)
+    let raw = field_text(claim,"creationV1")
+    let entry = std.json.decode<Creation>(raw) ?? return .None
+    let task = schedule_task(view,id)?
+    if entry.task != id || std.json.encode(entry) != raw || entry.run != field_text(claim,"run") ||
+        entry.run.len() != 32 || !safe_id(entry.run) || entry.session != field_text(claim,"created") ||
+        entry.definition != creation_digest(task) || !field_text(task,"targetSessionId").is_empty() ||
+        schedule_model(queue_value(task,"execution")) != .Some(entry.model.clone()) ||
+        queue_value(claim,"due").as_u64() != entry.due { return .None }
+    .Some(move entry)
+}
+
+priv fn created_row(config: Access, doc: std.json.Value, exec: std.json.Value) -> Option<str> {
+    if !answer_unique(doc) { return .None }
+    let row = doc.get("data") ?? return .None
+    let id = field_text(row,"id")
+    let model = queue_value(row,"model")
+    let meta = queue_value(row,"metadata")
+    let oc = queue_value(meta,"openchamber")
+    let time = queue_value(row,"time")
+    if !id.starts_with("ses_") || id.len() <= 4 || !safe_id(id) ||
+        field_text(queue_value(row,"location"),"directory") != config.root ||
+        (row.get("directory") ?? .Str(config.root.clone())) != .Str(config.root.clone()) ||
+        field_text(model,"providerID") != field_text(exec,"providerID") ||
+        field_text(model,"id") != field_text(exec,"modelID") ||
+        session_variant(model) != session_variant(exec) ||
+        queue_value(row,"agent") != queue_value(exec,"agent") ||
+        !time.is_object() || !queue_value(time,"archived").is_null() ||
+        field_text(oc,"kind") != "scheduled" || !queue_value(oc,"remoteOwner").is_null() ||
+        !queue_value(oc,"parentID").is_null() || !queue_value(row,"parentID").is_null() ||
+        (meta.get("hidden") ?? .Bool(false)) != .Bool(false) { return .None }
+    for v in [doc.clone(),row.clone()] {
+        if (v.get("sessionID") ?? .Str(id.clone())) != .Str(id.clone()) ||
+            (v.get("partial") ?? .Bool(false)) != .Bool(false) || (v.get("complete") ?? .Bool(true)) != .Bool(true) { return .None }
+    }
+    .Some(id)
+}
+
+priv fn schedule_create(config: Access, mut host: OwnedHost, permit: Permission, id: str, alarm: Option<ocschedule.Alarm>)
+    -> http.Response needs { ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    let failed = problem(503,"Session creation unavailable")
+    let view = schedule_view(config,permit,.Human,host.alarms) ?? return failed
+    let task = schedule_task(view,id) ?? return failed
+    let exec = queue_value(task,"execution")
+    if !field_text(task,"targetSessionId").is_empty() || schedule_model(exec) != .Some(permit.target.model.clone()) {
+        return problem(409,"Task changed")
+    }
+    view.context.run_id = std.enc.hex_str(std.sys.Random.bytes(16) ?? return failed)
+    let candidate = view.base.project.clone()
+    if alarm is .Some(a) { schedule_older(host,mut candidate,view.scope,view.context,a) }
+    let step = if alarm is .Some(a) { candidate.tick(view.scope,view.context,a) }
+        else { candidate.apply(view.scope,view.context,"run",id,.Null) }
+    let .Run { definition, due, payload, run_id, .. } = step.effect else { return json(step.reply.status,step.reply.json.clone()) }
+    let entry = Creation { run: run_id.clone(), task: id.clone(), model: permit.target.model.clone(),
+        due, definition: creation_digest(definition), phase: "creating" }
+    creation_record(mut candidate,entry)
+    let reported = ""
+    {
+        defer ochandoff.finish()
+        if !owned_current(config,permit) { return problem(403,"Access denied") }
+        if alarm is .Some(a) { if schedule_over(config,mut host,view,a) is .Some(reply) { return reply } }
+        let saved = schedule_commit(config,view,view.base,candidate,step.effect)
+        if !schedule_saved(view.source,view.scope,saved.status,id,run_id) { return json(saved.status,saved.json.clone()) }
+        if !host.creations.contains(id) { host.creations.push(id.clone()) }
+        if candidate.alarms(view.scope,view.context,host.boot) is .Ok(next) { host.alarms = move next }
+        if !ochandoff.live() || !ochandoff.bind_create(permit.target,run_id) || !ochandoff.live() { return failed }
+        let auth = ochandoff.create_authorization(permit.target,run_id) ?? return failed
+        let peer = (permit.peer ?? return failed).clone()
+        if !auth.starts_with("Bearer ") || auth.len() < 23 || auth == peer.authorization || !ochandoff.live() { return failed }
+        for c in auth.chars() { if c < 32 || c > 126 { return failed } }
+        let once = permit.clone()
+        peer.authorization = move auth
+        once.peer = .Some(move peer)
+        let req = owned_request(config,once,"/api/session",.Some(payload.clone())) ?? return failed
+        if (try opencode_execute(req)) is .Ok(reply) && reply.status == 200 {
+            let doc = std.json.Value.parse_bytes(reply.body) ?? .Null
+            reported = created_row(config,doc,exec) ?? "invalid"
+        }
+    }
+    if !ochandoff.live() { return failed }
+    let fresh = owned_admit(config,"schedule.run","",entry.model) ?? return failed
+    let current = schedule_view(config,fresh,.Human,[]) ?? return failed
+    let stored = creation_read(current,id) ?? return failed
+    if stored.run != entry.run || !creation_resolve(config,current,stored,reported) { return failed }
+    json(202,"{\"status\":\"running\"}")
+}
+
+priv fn creation_resolve(config: Access, view: ScheduleView, saved: Creation, reported: str) -> bool
+    needs { ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    let entry = saved.clone()
+    defer ochandoff.finish()
+    if !owned_current(config,view.permit) { return false }
+    let session = ochandoff.resolve_create(view.permit.target,entry.run) ?? return false
+    let next = view.base.project.clone()
+    if !reported.is_empty() && session != reported {
+        entry.phase = "conflict"
+        creation_record(mut next,entry)
+        let _ = schedule_commit(config,view,view.base,next,.None)
+        return false
+    }
+    if !session.starts_with("ses_") || session.len() <= 4 || !safe_id(session) { return false }
+    if !entry.session.is_empty() { return entry.session == session }
+    if entry.phase != "creating" { return false }
+    let key = ocqueue.Task { project: view.source.id.clone(), id: entry.task.clone() }
+    let body = "{\"status\":\"running\",\"sessionId\":${std.json.encode(session)},\"directory\":${std.json.encode(config.root)}}"
+    let receipt = next.settle(view.scope,key,entry.run,entry.due,ocdispatch.Reply { status: 200,json: body })
+    if receipt.reply.status != 200 { return false }
+    entry.session = session.clone()
+    entry.phase = "created"
+    creation_record(mut next,entry)
+    schedule_commit(config,view,view.base,next,.None).status == 200
+}
+
+priv fn schedule_created_pass(config: Access, writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, id: str)
+    needs { ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    let admission: Option<(Creation,Permission,std.json.Value)> = writer.with_mutex { mut host =>
+        if !host.schedule_ready { return .None }
+        let read = owned_admit(config,"schedule.list") ?? return .None
+        let snapshot = schedule_view(config,read,.Human,[]) ?? return .None
+        let entry = creation_read(snapshot,id) ?? return .None
+        if entry.phase == "conflict" { return .None }
+        let fresh = owned_admit(config,"schedule.run","",entry.model) ?? return .None
+        let view = schedule_view(config,fresh,.Human,[]) ?? return .None
+        let current = creation_read(view,id) ?? return .None
+        if std.json.encode(current) != std.json.encode(entry) || !creation_resolve(config,view,entry,"") ||
+            (entry.phase != "created" && entry.phase != "posting") { return .None }
+        let task = schedule_task(view,id) ?? return .None
+        let permit = owned_admit(config,"schedule.deliver",entry.session,entry.model) ?? return .None
+        .Some((entry,permit,queue_value(task,"execution")))
+    }
+    let .Some((entry,permit,exec)) = admission else { return }
+    let path = "/api/session/${entry.session}"
+    let data = schedule_read(config,writer,permit,path) ?? return
+    let doc = std.json.object()
+    doc.push("data",data)
+    if created_row(config,doc.finish(),exec) != .Some(entry.session.clone()) { return }
+    let message = "msg_${entry.run}z"
+    if entry.phase == "posting" {
+        let found = schedule_read(config,writer,permit,"$path/message/$message") ?? return
+        if field_text(found,"type") != "user" || field_text(found,"id") != message { return }
+    } else {
+        let active = schedule_read(config,writer,permit,"/api/session/active") ?? return
+        if !active.is_object() || active.get_view(entry.session).is_some() { return }
+        let rows = schedule_read(config,writer,permit,"$path/message?limit=2") ?? return
+        if !rows.is_array() || rows.len() != 0 { return }
+    }
+    writer.with_mutex { mut host =>
+        let view = schedule_view(config,permit,.Human,[]) ?? return
+        let current = creation_read(view,id) ?? return
+        if std.json.encode(current) != std.json.encode(entry) { return }
+        view.context.run_id = entry.run.clone()
+        view.context.targets.push(ocschedule.Target { id: entry.session.clone(), project: view.source.id.clone(),
+            directory: config.root.clone(), archived: false })
+        let key = ocqueue.Task { project: view.source.id.clone(), id: id.clone() }
+        let candidate = view.base.project.clone()
+        let base = view.base.clone()
+        defer ochandoff.finish()
+        if !owned_current(config,permit) { return }
+        if entry.phase == "created" {
+            let text = field_text(exec,"prompt")
+            let body = "{\"id\":${std.json.encode(message)},\"text\":${std.json.encode(text)}}"
+            let req = owned_request(config,permit,"$path/prompt",.Some(body)) ?? return
+            current.phase = "posting"
+            creation_record(mut candidate,current)
+            let _ = schedule_commit(config,view,base,candidate,.None)
+            let .Ok(saved) = ocprojectstore.load(view.source,view.scope) else { return }
+            // "posting" was not there before, so nothing was posted yet, also
+            // when another program saved the project right after this commit.
+            let after = view.clone()
+            after.base = saved.clone()
+            if !saved.same_pins(base) || std.json.encode(creation_read(after,id) ?? return) != std.json.encode(current) { return }
+            candidate = saved.project.clone()
+            base = move saved
+            if candidate.before_created_send(view.scope,view.context,key,entry.run,entry.session,config.root).status != 200 ||
+                !ochandoff.live() { return }
+            // This message has no row in the queue that would save its slot.
+            host.queue.with_mutex { mut q => queue_use_slot(mut q,config,key,entry.due ?? 0,machine_time()) }
+            let reply = opencode_execute(req) ?? return
+            if (reply.status != 200 && reply.status != 204) || !ochandoff.live() { return }
+        }
+        let receipt = candidate.settle(view.scope,key,entry.run,entry.due,ocdispatch.Reply { status: 200,
+            json: "{\"status\":\"sent\",\"sessionId\":${std.json.encode(entry.session)}}" })
+        if receipt.reply.status == 200 && schedule_commit(config,view,base,candidate,.None).status == 200 {
+            host.creations.retain { task => task != id }
+        }
+    }
+}

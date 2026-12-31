@@ -1,12 +1,12 @@
 import { z } from 'zod';
 
-import { CLAUDE_CODE_USER_AGENT, CLAUDE_LIMIT_RESETS_URL, claudeLimitResetsOf, claudeUsagePayloadOf, warnWhenClaudeRefusesClientVersion } from '../../web/server/lib/quota/providers/claude/limit-resets.js';
-import { CLAUDE_ACCESS_EXPIRED_ERROR, CLAUDE_SESSION_EXPIRED_ERROR, claudeAccessState } from '../../web/server/lib/quota/providers/claude/auth.js';
-import { CODEX_RESET_CREDITS_URL, codexLimitResetFieldsOf, codexLimitResetsOf } from '../../web/server/lib/quota/providers/codex-limit-resets.js';
-import { readCodexCliLogin } from '../../web/server/lib/quota/providers/codex-cli.js';
-import { codexAccessToken, codexCredentialEntry } from '../../web/server/lib/quota/providers/codex-credential.js';
-import { asNonEmptyString } from '../../web/server/lib/quota/utils/transformers.js';
-import type { UsageLimitResets } from '../../web/server/lib/quota/utils/contracts.js';
+import { CLAUDE_CODE_USER_AGENT, CLAUDE_LIMIT_RESETS_URL, claudeLimitResetsOf, claudeUsagePayloadOf, warnWhenClaudeRefusesClientVersion } from '../../host-shared/lib/quota/providers/claude/limit-resets.js';
+import { CLAUDE_ACCESS_EXPIRED_ERROR, CLAUDE_SESSION_EXPIRED_ERROR, claudeAccessState } from '../../host-shared/lib/quota/providers/claude/auth.js';
+import { CODEX_RESET_CREDITS_URL, codexLimitResetFieldsOf, codexLimitResetsOf } from '../../host-shared/lib/quota/providers/codex-limit-resets.js';
+import { readCodexCliLogin } from '../../host-shared/lib/quota/providers/codex-cli.js';
+import { codexAccessToken, codexCredentialEntry } from '../../host-shared/lib/quota/providers/codex-credential.js';
+import { asNonEmptyString } from '../../host-shared/lib/quota/utils/transformers.js';
+import type { UsageLimitResets } from '../../host-shared/lib/quota/utils/contracts.js';
 import { findClaudeLogin } from './claudeLogin';
 import { readOpenCodeCredentials } from './opencodeAuth';
 import { requestCodexUsage, requestUsageWithDeadline, type UsageResponse } from './usageRequest';

@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { createFsSearchRuntime } from '../../web/server/lib/fs/search.js';
+import { createFsSearchRuntime } from '../../host-shared/lib/fs/search.js';
 
 const uri = (fsPath) => ({ fsPath });
 let directoryEntries;

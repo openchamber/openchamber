@@ -1,6 +1,6 @@
-import { fetchUpdateNotes } from '@openchamber/web/server/lib/changelog/update-notes.js';
-import { fetchWithOutboundProxy } from '@openchamber/web/server/lib/outbound-proxy.js';
-import { compareVersions } from '@openchamber/web/server/lib/version-order.js';
+import { fetchUpdateNotes } from '../../host-shared/lib/changelog/update-notes.js';
+import { fetchWithOutboundProxy } from '../../host-shared/lib/outbound-proxy.js';
+import { compareVersions } from '../../host-shared/lib/version-order.js';
 import { resolveUpdaterChannel } from '../updater-channel.mjs';
 import { isCanaryVersion, normalizeUpdateChannel, resolveUpdaterFeed } from '../updater-feed.mjs';
 

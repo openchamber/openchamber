@@ -1,0 +1,282 @@
+namespace occapabilities
+
+// The whole environment.json and one project's change to it, as in
+// environment/store.ts. The caller owns the file, its lock and its mode.
+pub struct EnvironmentEntry {
+    pub variables: Vec<Variable> = []
+    pub secrets: Vec<Variable> = []
+    pub command: Option<str> = .None
+    pub agents: bool = true
+}
+
+pub struct EnvironmentFile {
+    pub user: EnvironmentEntry = EnvironmentEntry {}
+    priv projects: Vec<(str, EnvironmentEntry)> = []
+}
+
+pub enum EnvironmentRefusal {
+    Rules,
+    Invalid,
+    TooMany,
+    Exists(str),
+}
+
+pub fn EnvironmentRefusal.status(e: EnvironmentRefusal) -> u16 { if e is .Exists(_) { 409 } else { 400 } }
+
+pub fn EnvironmentRefusal.json(e: EnvironmentRefusal) -> str {
+    match e {
+        .Rules => r#"{"error":"A saved secret needs a name of at most 64 letters, digits and underscores, and a value of 1 to 16,000 characters without a NUL character."}"#,
+        .Invalid => r#"{"error":"Invalid environment update"}"#,
+        .TooMany => r#"{"error":"At most 200 variables"}"#,
+        .Exists(names) => "{\"error\":${std.json.encode("$names is already saved. Replace its value instead of adding it.")},\"code\":\"secret_exists\"}",
+    }
+}
+
+priv fn values(node: std.json.DocNode) -> Vec<Variable> {
+    let out: Vec<Variable> = []
+    let fields = node.fields()
+    while fields.next(node) is .Some(field) { put(mut out, field.key_str(), field.value.as_str() ?? "") }
+    out
+}
+
+priv fn full_entry(node: std.json.DocNode) -> EnvironmentEntry {
+    let out = EnvironmentEntry {}
+    let fields = node.fields()
+    while fields.next(node) is .Some(field) {
+        let key = field.key_str()
+        if key == "variables" { out.variables = values(field.value) }
+        if key == "secrets" { out.secrets = values(field.value) }
+        if key == "agents" { out.agents = false }
+        if key == "command" { out.command = .Some(trim(field.value.as_str() ?? "")) }
+    }
+    out
+}
+
+/// "" is an absent file. Anything the reader refuses is refused here too.
+pub fn environment_file(raw: str) -> EnvironmentFile fails { EnvironmentError } {
+    let out = EnvironmentFile {}
+    if raw.is_empty() { return out }
+    let _ = describe(std.bytes.of_str(raw).view_of(), "")?
+    let doc = std.json.Doc.parse(raw) ?? fail .InvalidJson
+    let root = doc.root()
+    let fields = root.fields()
+    while fields.next(root) is .Some(field) {
+        let key = field.key_str()
+        if key == "user" { out.user = full_entry(field.value) }
+        if key == "projects" {
+            out.projects = []
+            let node = field.value
+            let items = node.fields()
+            while items.next(node) is .Some(item) { store(mut out, item.key_str(), full_entry(item.value)) }
+        }
+    }
+    out
+}
+
+priv fn entry_empty(e: EnvironmentEntry) -> bool {
+    e.variables.is_empty() && e.secrets.is_empty() && e.command.is_none() && e.agents
+}
+
+priv fn store(mut file: EnvironmentFile, id: str, entry: EnvironmentEntry) {
+    if (file.projects.find_index { row => row.0 == id }) is .Some(i) { file.projects[i] = (id.clone(), entry.clone()) }
+    else { file.projects.push((id.clone(), entry.clone())) }
+}
+
+pub fn EnvironmentFile.project(file: EnvironmentFile, id: str) -> EnvironmentEntry {
+    for (key, entry) in file.projects { if key == id { return entry.clone() } }
+    EnvironmentEntry {}
+}
+
+/// Saved secrets alone reach no process, so they do not count.
+pub fn EnvironmentFile.applies(file: EnvironmentFile) -> bool {
+    for (_, entry) in file.projects { if !entry.variables.is_empty() || entry.command.is_some() { return true } }
+    false
+}
+
+priv fn values_json(list: Vec<Variable>) -> std.json.Value {
+    let out = std.json.object()
+    for item in list { out.push(item.name, .Str(item.value.clone())) }
+    out.finish()
+}
+
+priv fn entry_json(e: EnvironmentEntry) -> std.json.Value {
+    let out = std.json.object()
+    if !e.variables.is_empty() { out.push("variables", values_json(e.variables)) }
+    if e.command is .Some(command) { out.push("command", .Str(command.clone())) }
+    if !e.secrets.is_empty() { out.push("secrets", values_json(e.secrets)) }
+    if !e.agents { out.push("agents", .Bool(false)) }
+    out.finish()
+}
+
+pub fn EnvironmentFile.text(file: EnvironmentFile) -> Option<str> {
+    let out = std.json.object()
+    out.push("version", std.json.Value.from_u64(1))
+    if !entry_empty(file.user) { out.push("user", entry_json(file.user)) }
+    if !file.projects.is_empty() {
+        let rows = std.json.object()
+        for (id, entry) in file.projects { rows.push(id, entry_json(entry)) }
+        out.push("projects", rows.finish())
+    }
+    let pretty = std.json.format_pretty(out.finish().encode()) ?? return .None
+    .Some("$pretty\n")
+}
+
+// `.None` as a value removes the name.
+priv struct Change {
+    name: str
+    value: Option<str>
+}
+
+priv fn changes(node: std.json.DocNode) -> Vec<Change> fails { EnvironmentRefusal } {
+    if !node.is_object() { fail .Invalid }
+    let out: Vec<Change> = []
+    let last = positions(node)
+    if last.contains("__proto__") { fail .Invalid }
+    let index: u64 = 0
+    let fields = node.fields()
+    while fields.next(node) is .Some(field) {
+        index += 1
+        let name = field.key_str()
+        if last.lookup(name) != .Some(index) { continue }
+        if !valid_key(name, false) { fail .Invalid }
+        if field.value.is_null() {
+            out.push(Change { name, value: .None })
+            continue
+        }
+        let value = field.value.as_str() ?? fail .Invalid
+        if units(value) > 32000 { fail .Invalid }
+        out.push(Change { name, value: .Some(value) })
+    }
+    out
+}
+
+// Checked before the rest of the update, so its reason wins.
+priv fn secret_rules(node: std.json.DocNode) fails { EnvironmentRefusal } {
+    if node.is_array() {
+        for i in 0..node.len() { if node.at(i) is .Some(item) && !item.is_null() { fail .Rules } }
+        return
+    }
+    if !node.is_object() { return }
+    let last = positions(node)
+    let index: u64 = 0
+    let fields = node.fields()
+    while fields.next(node) is .Some(field) {
+        index += 1
+        let name = field.key_str()
+        // Zod leaves this name out, and the update itself is refused later.
+        if last.lookup(name) != .Some(index) || name == "__proto__" || field.value.is_null() { continue }
+        let value = field.value.as_str() ?? fail .Rules
+        if name.len() > 64 || !valid_key(name, false) || units(value) > 16000 || trim(value).is_empty() || value.contains("\0") { fail .Rules }
+    }
+}
+
+priv fn changed(mut list: Vec<Variable>, patch: Vec<Change>) fails { EnvironmentRefusal } {
+    for item in patch {
+        if item.value is .Some(value) { put(mut list, item.name, value) } else { dropped(mut list, item.name) }
+    }
+    if list.len() > 200 { fail .TooMany }
+}
+
+/// Whether the update touches what a command run produced.
+pub fn EnvironmentFile.patch(mut file: EnvironmentFile, id: str, body: str) -> bool fails { EnvironmentRefusal } {
+    let doc = std.json.Doc.parse(body) ?? fail .Invalid
+    let root = doc.root()
+    if !root.is_object() { fail .Invalid }
+    let last = positions(root)
+    let variables: Vec<Change> = []
+    let secrets: Vec<Change> = []
+    let command: Option<str> = .None
+    let agents: Option<bool> = .None
+    let fresh = false
+    let touches = false
+    for pass in 0..2 {
+        let index: u64 = 0
+        let fields = root.fields()
+        while fields.next(root) is .Some(field) {
+            index += 1
+            let key = field.key_str()
+            if last.lookup(key) != .Some(index) { continue }
+            if pass == 0 {
+                if key == "secrets" { secret_rules(field.value)? }
+                continue
+            }
+            match key {
+                "variables" => {
+                    variables = changes(field.value)?
+                    touches = true
+                },
+                "secrets" => secrets = changes(field.value)?,
+                "onlyNewSecrets" => fresh = field.value.as_bool() ?? fail .Invalid,
+                "agents" => agents = .Some(field.value.as_bool() ?? fail .Invalid),
+                "command" => {
+                    touches = true
+                    let raw = if field.value.is_null() { "" } else { field.value.as_str() ?? fail .Invalid }
+                    let clean = trim(raw)
+                    if (clean.is_empty() && !raw.is_empty()) || units(clean) > 4000 { fail .Invalid }
+                    command = .Some(clean)
+                },
+                _ => fail .Invalid,
+            }
+        }
+    }
+    let entry = file.project(id)
+    changed(mut entry.variables, variables)?
+    if command is .Some(next) { entry.command = if next.is_empty() { .None } else { .Some(next.clone()) } }
+    if fresh {
+        let held: Vec<str> = []
+        for item in secrets { if item.value.is_some() && found(entry.secrets, item.name).is_some() { held.push(item.name.clone()) } }
+        if !held.is_empty() { fail .Exists(std.text.join(held, ", ")) }
+    }
+    changed(mut entry.secrets, secrets)?
+    if agents is .Some(on) { entry.agents = on }
+    if entry_empty(entry) { file.projects.retain { row => row.0 != id } }
+    else { store(mut file, id, entry) }
+    touches
+}
+
+// The agent's shell hook. See environment/agent-shell.ts.
+pub struct ShellRequest {
+    pub directory: str
+    pub env: Vec<Variable>
+}
+
+/// `.None` is a malformed request. An empty directory gets no variables.
+pub fn shell_request(body: str, home: str) -> Option<ShellRequest> {
+    let doc = std.json.Doc.parse(body) ?? return .None
+    let root = doc.root()
+    if !root.is_object() { return .None }
+    let directory = text_field(root, "directory")?
+    let env = root.get("env")?
+    if directory.is_empty() || !env.is_object() { return .None }
+    let base = ""
+    if root.get("base") is .Some(node) {
+        base = node.as_str()?
+        if base.is_empty() { return .None }
+    }
+    if root.get("shell") is .Some(node) && !node.is_str() { return .None }
+    let list: Vec<Variable> = []
+    let local = false
+    let fields = env.fields()
+    while fields.next(env) is .Some(field) {
+        let name = field.key_str()
+        put(mut list, name, field.value.as_str()?)
+        // A command for another machine has no PATH from this one.
+        if folded(name) == "path" { local = true }
+    }
+    let place = ""
+    if local {
+        if directory == "~" || directory.starts_with("~/") { place = "$home${directory[1..directory.len()]}" }
+        else if directory.starts_with("/") { place = directory.clone() }
+        else if base.starts_with("/") { place = "$base/$directory" }
+    }
+    .Some(ShellRequest { directory: if place.is_empty() { "" } else { std.path.normalize(place) }, env: list })
+}
+
+/// Only the names whose value differs from what OpenCode built.
+pub fn shell_changes(request: ShellRequest, variables: Vec<Variable>) -> str {
+    let out: Vec<Variable> = []
+    for item in overlay(request.env, variables) {
+        if found(request.env, item.name) != .Some(item.value.clone()) { out.push(item.clone()) }
+    }
+    "{\"env\":${values_json(out).encode()}}"
+}

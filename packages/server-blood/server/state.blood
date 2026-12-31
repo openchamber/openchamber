@@ -1,0 +1,68 @@
+namespace server
+
+priv fn folders(req: http.Request, dir: str, now: u64, mut events: Vec<str>) -> http.Response needs { std.sys.Fs } fails { ocfolders.Error } {
+    let raw = std.text.from_utf8_slice(req.body_bytes()) ?? return problem(400, "Invalid folder request")
+    if req.route_id == 52 {
+        folder_notice(mut events,ocfolders.merge(dir, raw, now)?)
+        return json(200, r#"{"success":true}"#)
+    }
+    let snapshot = if req.route_id == 51 { ocfolders.read(dir)? } else { ocfolders.apply(dir, ocfolders.parse(raw)?, now, [])? }
+    folder_notice(mut events,snapshot)
+    let fields: Map<str, std.json.Value> = std.json.decode(snapshot.json) ?? return problem(500, "Invalid folder snapshot")
+    fields.insert("exists", .Bool(snapshot.exists))
+    json(200, std.json.encode(fields))
+}
+
+priv const DRAFT_BODY: u64 = 41943040
+
+priv fn drafts(req: http.Request, dir: str, now: u64) -> http.Response needs { std.sys.Fs } fails { ocdrafts.Error } {
+    let store = ocdrafts.Store.new(dir, .Profile)
+    if req.route_id == 54 {
+        let list: Vec<std.json.Value> = []
+        for draft in store.list()? { list.push(draft.public_value(.None)) }
+        return json(200, "{\"drafts\":${std.json.encode(list)}}")
+    }
+    let id = req.param(0) ?? ""
+    if req.route_id == 55 {
+        let raw = std.text.from_utf8_slice(req.body_bytes()) ?? return problem(400, "Invalid draft")
+        let saved = store.save(id, raw, now)?
+        return json(200, "{\"draft\":${std.json.encode(saved.public_value(.None))}}")
+    }
+    if req.route_id == 56 {
+        let deleted = store.discard(id)?
+        return json(200, "{\"deleted\":$deleted}")
+    }
+    let blob = store.attachment(id, req.param(1) ?? "")?
+    let mime = blob.mime
+    for i in 0..mime.len() {
+        let c = mime.byte(i)
+        if c < 32 || c >= 127 { return problem(400, "Invalid attachment type") }
+    }
+    http.Response { status: 200, content_type: mime,
+        headers: "Cache-Control: private, no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Disposition: attachment\r\n",
+        body: .Bytes(move blob.bytes) }
+}
+
+priv fn local_state(req: http.Request, config: Access) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let events: Vec<str> = []
+    local_state_events(req,config,mut events)
+}
+
+priv fn local_state_events(req: http.Request, config: Access, mut events: Vec<str>) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !valid_profile(config) { return problem(503, "Private profile unavailable") }
+    let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
+    if req.route_id <= 53 {
+        return folders(req, config.profile.path, now,mut events) catch {
+            ocfolders.Error.Invalid => problem(400, "Invalid session folder changes"),
+            ocfolders.Error.TooLarge => problem(413, "Payload too large"),
+            ocfolders.Error.Corrupt | ocfolders.Error.Io => problem(500, "Session folders unavailable"),
+        }
+    }
+    drafts(req, config.profile.path, now) catch {
+        ocdrafts.Error.Invalid | ocdrafts.Error.InvalidData(_) => problem(400, "Invalid draft"),
+        ocdrafts.Error.TooLarge => problem(413, "Payload too large"),
+        ocdrafts.Error.Limit => problem(409, "Draft limit reached"),
+        ocdrafts.Error.OutsideScope | ocdrafts.Error.Missing | ocdrafts.Error.Pending => problem(404, "Draft not found"),
+        ocdrafts.Error.Corrupt | ocdrafts.Error.Io | ocdrafts.Error.Rollback => problem(500, "Session drafts unavailable"),
+    }
+}

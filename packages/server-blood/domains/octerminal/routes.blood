@@ -1,0 +1,5 @@
+namespace octerminal
+
+pub fn owns(path: str) -> bool {
+    path == "/api/terminal" || path.starts_with("/api/terminal/")
+}

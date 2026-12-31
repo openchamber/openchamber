@@ -1,0 +1,66 @@
+namespace core.runtime
+
+priv struct Run { rows: Drains, book: core.turns.Book, id: u64 }
+
+priv fn run_new(continuing: bool) -> Run {
+    let rows = drains_new()
+    let id = drain_open(mut rows, "ses_1", continuing)
+    Run { rows: move rows, book: core.turns.book_new(), id }
+}
+
+// One pass of the runner: it reads its inbox, promotes and starts a step.
+priv fn pass(mut r: Run, messages: Vec<str>, assistant: str) {
+    drain_turn(mut r.rows, mut r.book, r.id)
+    drain_promote(mut r.rows, r.id)
+    for m in messages { drain_delivered(mut r.rows, r.id, m) }
+    let single = drain_promoted(mut r.rows, r.id, messages.len().to_f64())
+    drain_step(mut r.rows, mut r.book, r.id, single)
+    drain_started(mut r.rows, mut r.book, r.id, assistant)
+}
+
+priv fn who(r: Run, assistant: str) -> str { core.turns.author(r.book, "ses_1", assistant) ?? "-" }
+
+test "one prompt authors every step of its turn" {
+    let r = run_new(false)
+    pass(mut r, ["msg_u"], "msg_a")
+    assert who(r, "msg_a") == "msg_u"
+    pass(mut r, [], "msg_b")
+    assert who(r, "msg_b") == "msg_u" && who(r, "msg_a") == "-"
+    drain_close(mut r.rows, mut r.book, r.id)
+    assert who(r, "msg_b") == "-"
+}
+
+test "a steer inside a turn leaves no single author, one between turns is an author" {
+    let r = run_new(false)
+    pass(mut r, ["msg_u"], "msg_a")
+    pass(mut r, ["msg_s"], "msg_b")
+    assert who(r, "msg_b") == "-"
+    drain_settled(mut r.rows, r.id)
+    pass(mut r, ["msg_t"], "msg_c")
+    assert who(r, "msg_c") == "msg_t"
+    pass(mut r, ["msg_v", "msg_w"], "msg_d")
+    assert who(r, "msg_d") == "-"
+}
+
+test "a resumed turn, control input and compaction have no author" {
+    let r = run_new(true)
+    pass(mut r, ["msg_u"], "msg_a")
+    assert who(r, "msg_a") == "-"
+    let q = run_new(false)
+    drain_promote(mut q.rows, q.id)
+    assert drain_promoted(mut q.rows, q.id, -1.0) == ""
+    drain_promote(mut q.rows, q.id)
+    drain_delivered(mut q.rows, q.id, "msg_u")
+    let single = drain_promoted(mut q.rows, q.id, 1.0)
+    drain_step(mut q.rows, mut q.book, q.id, single)
+    drain_compacted(mut q.rows, q.id)
+    drain_started(mut q.rows, mut q.book, q.id, "msg_a")
+    assert who(q, "msg_a") == "-"
+}
+
+test "only the first message of a step is linked" {
+    let r = run_new(false)
+    pass(mut r, ["msg_u"], "msg_a")
+    drain_started(mut r.rows, mut r.book, r.id, "msg_b")
+    assert who(r, "msg_a") == "msg_u" && who(r, "msg_b") == "-"
+}

@@ -1,0 +1,33 @@
+namespace server
+
+// Kokoro 1.0 as speech-assets.ts pins it. The server runs it itself, so there
+// is no engine to unpack and every file is data.
+priv const KOKORO_ASSETS: str = """
+    Adj.csv 2644701 5a654779dd6e5eb8e4c1309779bc4b344298a6418c982a357cf49ea7ae425f36 https://raw.githubusercontent.com/taku910/mecab/61b90ba6e669dc2d7d533d4a80d206f3b31d52b1/mecab-ipadic/Adj.csv
+    Adverb.csv 210274 c534ec1095e298bc681c281084bd5e398c54fcf26c97a897e9ac198333ce1f3c https://raw.githubusercontent.com/taku910/mecab/61b90ba6e669dc2d7d533d4a80d206f3b31d52b1/mecab-ipadic/Adverb.csv
+    COPYING 3795 fca02d9adb601d101eccdf3131119abfff2d9c825ef5c759d7a89ebbaa972099 https://raw.githubusercontent.com/taku910/mecab/61b90ba6e669dc2d7d533d4a80d206f3b31d52b1/mecab-ipadic/COPYING
+    LICENSE 11358 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_0/resolve/f7b96bb6bef5c5da4d3aa4f4e0498fbbf62dc78b/LICENSE
+    Noun.adjv.csv 243211 e1be88858408754f45f4f322b15c20c4030e8f60e76af4ad98567bd374a70b4b https://raw.githubusercontent.com/taku910/mecab/61b90ba6e669dc2d7d533d4a80d206f3b31d52b1/mecab-ipadic/Noun.adjv.csv
+    Noun.adverbal.csv 52508 34df6bed9e23839c9c0ef64271c76d9f94236426cd36e00221d7f5e41cc37c61 https://raw.githubusercontent.com/taku910/mecab/61b90ba6e669dc2d7d533d4a80d206f3b31d52b1/mecab-ipadic/Noun.adverbal.csv
+    Noun.csv 3966125 2b3079bc7e30bbd0072d30b0ca859477cc9ca63ab2306f153491ffb97ea13c6e https://raw.githubusercontent.com/taku910/mecab/61b90ba6e669dc2d7d533d4a80d206f3b31d52b1/mecab-ipadic/Noun.csv
+    Noun.place.csv 5946437 42f2dcd0c4aff0a3499ebe78a52b7d40bf5199d377c3bf9e8168838e61985db1 https://raw.githubusercontent.com/taku910/mecab/61b90ba6e669dc2d7d533d4a80d206f3b31d52b1/mecab-ipadic/Noun.place.csv
+    Noun.proper.csv 2186802 ef2c9f64fbc13988f2ade0eb626c9acb539da833b74a23fef473e4146c49cea3 https://raw.githubusercontent.com/taku910/mecab/61b90ba6e669dc2d7d533d4a80d206f3b31d52b1/mecab-ipadic/Noun.proper.csv
+    Noun.verbal.csv 819625 8cef570bf12a83b8adf569d55921cfd3fa27c769b4e3ed7a3c52d60af28cc2d0 https://raw.githubusercontent.com/taku910/mecab/61b90ba6e669dc2d7d533d4a80d206f3b31d52b1/mecab-ipadic/Noun.verbal.csv
+    Prefix.csv 11947 137f976c93d6de387c283a1d587df9ee4f406e36e39322c2024866af52823168 https://raw.githubusercontent.com/taku910/mecab/61b90ba6e669dc2d7d533d4a80d206f3b31d52b1/mecab-ipadic/Prefix.csv
+    Suffix.csv 81516 abf4adea49c49e9007c85b9b06fa18c4b030e1c3adf235463acc58ac34e980b5 https://raw.githubusercontent.com/taku910/mecab/61b90ba6e669dc2d7d533d4a80d206f3b31d52b1/mecab-ipadic/Suffix.csv
+    Verb.csv 10797561 c61a0174fa0081eff979eda28fc74ba4ff3563b723f435d77ea2b378bc1e494f https://raw.githubusercontent.com/taku910/mecab/61b90ba6e669dc2d7d533d4a80d206f3b31d52b1/mecab-ipadic/Verb.csv
+    lexicon-zh.txt 2365182 902bc2d20ac7c449c5ecbbbb23c89d12119c03ed5b8ed27f114f0260c9e35229 https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_0/resolve/f7b96bb6bef5c5da4d3aa4f4e0498fbbf62dc78b/lexicon-zh.txt
+    model.onnx 325560556 b40f62b166ac8164b0627ef48a0b358eda0985e272fb03ef5252e7206305da11 https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_0/resolve/f7b96bb6bef5c5da4d3aa4f4e0498fbbf62dc78b/model.onnx
+    tokens.txt 687 6ebb6bb288f20f3ae8d004d3c2ca27697da27c037d75e81a60e2a6a663f95425 https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_0/resolve/f7b96bb6bef5c5da4d3aa4f4e0498fbbf62dc78b/tokens.txt
+    voices.bin 28200960 1c5a5b983d3d50d8586d437a51f3faa2da7919ce76a013c081e65671a3447c29 https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_0/resolve/f7b96bb6bef5c5da4d3aa4f4e0498fbbf62dc78b/voices.bin
+    """
+
+priv fn kokoro_tree() -> SpeechTree {
+    let assets: Vec<SpeechAsset> = []
+    for line in KOKORO_ASSETS.lines() {
+        let part = line.trim().split(" ")
+        if part.len() != 4 { continue }
+        assets.push(SpeechAsset { name: part[0].clone(), bytes: std.num.parse_u64(part[1]) ?? 0, sha256: part[2].clone(), url: part[3].clone() })
+    }
+    SpeechTree { model: KOKORO, dir: "kokoro-v1_0", python: "", digest: "", assets }
+}

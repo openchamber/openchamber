@@ -1,0 +1,251 @@
+namespace octodos
+
+@derive(std.Json)
+priv struct Record {
+    priv directory: str,
+    priv todos: Vec<Todo>,
+    priv checkedThrough: Option<f64>,
+    priv updatedAt: f64,
+}
+
+priv struct Call {
+    priv session: str,
+    priv directory: str,
+    priv todos: Option<Vec<Todo>> = .None,
+}
+
+@derive(Copy, Eq)
+pub enum Load { Missing, Present, Corrupt, Unavailable }
+
+pub struct Runtime {
+    pub loaded: Load,
+    priv dir: str,
+    priv revision: u64,
+    priv records: Map<str, Record>,
+    priv verified: Set<str>,
+    priv calls: Map<str, Call>,
+    priv flags: Map<str, bool>,
+    priv observed: Set<str>,
+    priv default_flag: Option<bool> = .None,
+    priv changes: Vec<Event> = [],
+    priv pending: Option<Walk> = .None,
+    priv token: u64 = 0,
+    priv dirty: Option<u64> = .None,
+    priv stopped: bool = false,
+}
+
+priv fn stored(item: std.json.DocNode) -> Option<Record> {
+    let stamp = item.get("checkedThrough")?
+    let checkedThrough: Option<f64> = if stamp.is_null() { .None } else { .Some(stamp.as_f64()?) }
+    let directory = item.get("directory")?.as_str()?
+    let updatedAt = item.get("updatedAt")?.as_f64()?
+    let todos = parse(item.get("todos")?)?
+    .Some(Record { directory, todos, checkedThrough, updatedAt })
+}
+
+priv fn Runtime.load(mut r: Runtime) -> Load needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(std.path.join(r.dir, "session-todos.json"), std.u64.MAX) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .Missing,
+        std.sys.IoError { .. } => return .Unavailable,
+    }
+    let doc = std.json.Doc.parse_bytes_with(bytes.view_of(), std.json.ParseOptions { max_depth: bytes.len() }) ?? return .Corrupt
+    let root = doc.root()
+    let .Some(version) = root.get("version") else { return .Corrupt }
+    if version.as_f64() != .Some(1.0) { return .Corrupt }
+    let .Some(sessions) = root.get("sessions") else { return .Corrupt }
+    if !sessions.is_object() { return .Corrupt }
+    let fields = sessions.fields()
+    while fields.next(sessions) is .Some(entry) {
+        let id = entry.key_str()
+        if valid(id) && stored(entry.value) is .Some(record) {
+            r.records.insert(id, move record)
+        }
+    }
+    .Present
+}
+
+pub fn Runtime.start(data_dir: str, now_ms: u64) -> Runtime needs { std.sys.Fs } {
+    let r = Runtime {
+        dir: data_dir.clone(), revision: now_ms, records: Map.new(), verified: Set.new(),
+        calls: Map.new(), flags: Map.new(), observed: Set.new(), loaded: .Missing,
+    }
+    let state = r.load()
+    r.loaded = state
+    r
+}
+
+priv fn schedule(mut r: Runtime, now: u64) {
+    if r.dirty.is_none() { r.dirty = .Some(now) }
+}
+
+priv fn Runtime.save(mut r: Runtime) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if r.dirty.is_none() { return }
+    std.sys.Fs.make_dir_all(r.dir)?
+    let data = "{\"version\":1,\"sessions\":${std.json.encode(r.records)}}"
+    std.sys.write_text(std.path.join(r.dir, "session-todos.json"), data)?
+    r.dirty = .None
+}
+
+pub fn Runtime.flush(mut r: Runtime, now_ms: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if r.dirty is .Some(at) && now_ms >= at && now_ms - at >= 1000 { r.save()? }
+}
+
+pub fn Runtime.stop(mut r: Runtime) needs { std.sys.Fs } fails { std.sys.IoError } {
+    r.stopped = true
+    r.pending = .None
+    r.save()?
+}
+
+pub fn Runtime.drain(mut r: Runtime) -> Vec<Event> {
+    std.mem.take(mut r.changes)
+}
+
+priv fn Runtime.announce(mut r: Runtime, sessionId: Option<str>, directory: Option<str>, todos: Option<Vec<Todo>>) {
+    r.revision += 1
+    r.changes.push(Event { properties: Properties { revision: r.revision, sessionId: sessionId.clone(), directory: directory.clone(), todos: todos.clone() } })
+}
+
+pub fn Runtime.connected(mut r: Runtime) {
+    if r.stopped { return }
+    r.calls = Map.new()
+    r.flags = Map.new()
+    r.observed = Set.new()
+    r.default_flag = .None
+    r.verified = Set.new()
+    r.pending = .None
+    r.announce(.None, .None, .None)
+}
+
+priv fn Runtime.trim(mut r: Runtime) {
+    while r.records.len() > 2000 {
+        let oldest = ""
+        let time = 0.0
+        for id in r.records.keys_view() {
+            if r.records.get_view(id) is .Some(record) && (oldest.is_empty() || record.updatedAt < time) {
+                oldest = id.clone()
+                time = record.updatedAt
+            }
+        }
+        let _ = r.records.shift_remove(oldest)
+        let _ = r.verified.remove(oldest)
+    }
+}
+
+priv fn latest(a: Option<f64>, b: Option<f64>) -> Option<f64> {
+    let stamp = std.num.max(a ?? 0.0, b ?? 0.0)
+    if stamp == 0.0 { return .None }
+    .Some(stamp)
+}
+
+priv fn write_record(mut r: Runtime, id: str, dir: str, todos: Vec<Todo>, at: f64, now: u64) fails { Error } {
+    let directory = dir.clone()
+    let previous: Option<f64> = .None
+    if r.records.get_view(id) is .Some(old) {
+        if directory.is_empty() { directory = old.directory.clone() }
+        if directory == old.directory { previous = old.checkedThrough }
+    }
+    r.records.insert(id.clone(), Record {
+        directory: directory.clone(), todos: todos.clone(), updatedAt: now.to_f64(),
+        checkedThrough: latest(previous, .Some(at)),
+    })
+    let _ = r.verified.insert(id.clone())
+    r.trim()
+    schedule(mut r, now)
+    if !r.records.contains(id) { fail .Unavailable }
+    r.announce(.Some(id.clone()), .Some(directory), .Some(todos.clone()))
+}
+
+priv fn Runtime.invalidate(mut r: Runtime, id: str, deleted: bool, now: u64) {
+    if r.pending is .Some(w) && w.id == id { r.pending = .None }
+    let ids: Vec<str> = []
+    for key in r.calls.keys_view() {
+        if r.calls.get_view(key) is .Some(call) && call.session == id { ids.push(key.clone()) }
+    }
+    for key in ids { let _ = r.calls.shift_remove(key) }
+    let _ = r.verified.remove(id)
+    let .Some(record) = r.records.lookup(id) else { return }
+    schedule(mut r, now)
+    if deleted {
+        let _ = r.records.shift_remove(id)
+        return
+    }
+    record.checkedThrough = .None
+    r.announce(.Some(id.clone()), .Some(record.directory.clone()), .None)
+    r.records.insert(id.clone(), move record)
+}
+
+priv fn event_list(data: std.json.Value, name: str, raw: str) -> Option<Vec<Todo>> {
+    if !raw.is_empty() {
+        let doc = document(raw) ?? return .None
+        return parse(doc.root().get("data")?.get(name)?.get("todos")?)
+    }
+    let list = data.get_view(name)?.get_view("todos")?
+    let doc = document(std.json.encode(list)) ?? return .None
+    parse(doc.root())
+}
+
+pub fn Runtime.event(mut r: Runtime, payload: std.json.Value, now_ms: u64) fails { Error } {
+    r.process(payload, now_ms, "")?
+}
+
+pub fn Runtime.event_json(mut r: Runtime, raw: str, now_ms: u64) fails { Error } {
+    let doc = document(raw) ?? fail .Invalid
+    r.process(doc.root().to_value(), now_ms, raw)?
+}
+
+priv fn Runtime.process(mut r: Runtime, payload: std.json.Value, now_ms: u64, raw: str) fails { Error } {
+    if r.stopped { return }
+    let kind = text(payload, "type")
+    let call_event = kind == "session.tool.called" || kind == "session.tool.success" || kind == "session.tool.failed"
+    let revert = kind == "session.revert.staged" || kind == "session.revert.cleared" || kind == "session.revert.committed"
+    if !call_event && !revert && kind != "session.tool.input.started" && kind != "session.deleted" && kind != "config.updated" { return }
+    let data = field(payload, "data")
+    let key = text(data, "id")
+    if call_event && !r.calls.contains(key) { return }
+    let dir = trimmed(text(field(payload, "location"), "directory"))
+    if kind == "config.updated" {
+        if dir.is_empty() {
+            r.flags = Map.new()
+            r.observed = Set.new()
+        } else {
+            let _ = r.flags.remove(dir)
+            let _ = r.observed.remove(dir)
+        }
+        if r.pending is .Some(w) && (dir.is_empty() || dir == w.dir) { r.pending = .None }
+        r.announce(.None, if dir.is_empty() { .None } else { .Some(dir) }, .None)
+        return
+    }
+    let id = trimmed(text(data, "sessionID"))
+    if call_event {
+        let .Some(call) = r.calls.lookup(key) else { return }
+        if (!id.is_empty() && id != call.session) || (!dir.is_empty() && !call.directory.is_empty() && dir != call.directory) { return }
+        if kind == "session.tool.called" {
+            call.todos = event_list(data, "input", raw)
+            r.calls.insert(key, move call)
+            return
+        }
+        let _ = r.calls.shift_remove(key)
+        if kind == "session.tool.failed" { return }
+        let fallback = call.todos
+        let metadata = event_list(data, "metadata", raw)
+        let .Some(todos) = (if metadata.is_some() { metadata } else { fallback }) else { return }
+        let at = field(payload, "created").as_f64() ?? now_ms.to_f64()
+        let directory = if call.directory.is_empty() { dir } else { call.directory }
+        if r.records.get_view(call.session) is .Some(old) && !directory.is_empty() && !old.directory.is_empty() && old.directory != directory { return }
+        write_record(mut r, call.session, directory, todos, at, now_ms)?
+        return
+    }
+    if !valid(id) { return }
+    if r.records.get_view(id) is .Some(old) && !dir.is_empty() && !old.directory.is_empty() && dir != old.directory { return }
+    if revert || kind == "session.deleted" {
+        r.invalidate(id, !revert, now_ms)
+        return
+    }
+    if key.is_empty() || text(data, "name") != "todowrite" { return }
+    if r.calls.len() >= 500 {
+        let oldest = r.calls.keys_view()[0].clone()
+        let _ = r.calls.shift_remove(oldest)
+    }
+    if !dir.is_empty() { let _ = r.observed.insert(dir.clone()) }
+    r.calls.insert(key, Call { session: id, directory: dir })
+}

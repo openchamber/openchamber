@@ -1,0 +1,143 @@
+namespace core
+
+priv fn schedule_text(c: Call, source: u64, key: str, limit: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = spaces_optional(c, source, key)?
+    if core.napi.js_type(c.env, raw)? != .Text { return c.undefined() }
+    let value = c.method(raw, "trim", [])?
+    if !core.napi.js_truthy(c.env, value)? { return c.undefined() }
+    if limit == 0 { return value }
+    c.method(value, "slice", [c.number(0.0)?, limit])?
+}
+
+priv fn schedule_finite(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [value])?)?
+}
+
+priv fn schedule_time(c: Call, source: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = spaces_optional(c, source, key)?
+    if !schedule_finite(c, value)? { return c.undefined() }
+    let math = core.napi.js_global(c.env, "Math")?
+    c.method(math, "max", [c.number(0.0)?, c.method(math, "round", [value])?])?
+}
+
+pub fn schedule_state(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let source = if core.napi.js_type(c.env, c.arg(0))? == .Object { c.arg(0) } else { c.arg(1) }
+    let result = c.object()?
+    for key in ["createdAt", "updatedAt"] {
+        let value = schedule_time(c, source, key)?
+        if core.napi.js_type(c.env, value)? == .Undefined { value = c.method(core.napi.js_global(c.env, "Date")?, "now", [])? }
+        c.set(result, key, value)?
+    }
+    let status = spaces_optional(c, source, "lastStatus")?
+    let valid = false
+    for item in ["running", "success", "error", "idle", "queued", "sent", "skipped", "failed", "cancelled"] {
+        if core.napi.js_is(c.env, status, item)? { valid = true }
+    }
+    c.set(result, "lastStatus", if valid { status } else { c.string("idle")? })?
+    for key in ["lastRunAt", "lastDurationMs", "nextRunAt", "lastScheduledFor", "waitingForFolder"] {
+        let value = schedule_time(c, source, key)?
+        if core.napi.js_type(c.env, value)? != .Undefined { c.set(result, key, value)? }
+    }
+    let retry = spaces_optional(c, source, "sendRetry")?
+    let attempts = spaces_optional(c, retry, "attempts")?
+    let due = schedule_time(c, retry, "due")?
+    if core.napi.js_type(c.env, due)? == .Number && schedule_finite(c, attempts)? && core.napi.js_f64(c.env, attempts)? >= 1.0 {
+        let normalized = c.object()?
+        c.set(normalized, "due", due)?
+        c.set(normalized, "attempts", schedule_time(c, retry, "attempts")?)?
+        c.set(result, "sendRetry", normalized)?
+    }
+    let digest = schedule_text(c, source, "lastCheckDigest", 0)?
+    if core.napi.js_truthy(c.env, digest)? { c.set(result, "lastCheckDigest", digest)? }
+    if core.napi.js_is(c.env, status, "running")? {
+        let owner = spaces_optional(c, source, "runningOwner")?
+        let pid = spaces_optional(c, owner, "pid")?
+        let safe = c.method(core.napi.js_global(c.env, "Number")?, "isSafeInteger", [pid])?
+        if core.napi.js_is_true(c.env, safe)? && core.napi.js_f64(c.env, pid)? > 0.0 {
+            let normalized = c.object()?
+            c.set(normalized, "pid", pid)?
+            let instance = schedule_text(c, owner, "instance", 0)?
+            if core.napi.js_truthy(c.env, instance)? { c.set(normalized, "instance", instance)? }
+            c.set(result, "runningOwner", normalized)?
+        }
+    }
+    let session = schedule_text(c, source, "lastSessionId", 0)?
+    if core.napi.js_truthy(c.env, session)? { c.set(result, "lastSessionId", session)? }
+    let error = schedule_text(c, source, "lastError", c.number(2000.0)?)?
+    if core.napi.js_truthy(c.env, error)? { c.set(result, "lastError", error)? }
+    let isolated = spaces_optional(c, source, "lastRunIsolated")?
+    c.set(result, "lastRunIsolated", if core.napi.js_is_true(c.env, isolated)? { isolated } else { c.undefined() })?
+    c.set(result, "lastRunBranch", schedule_text(c, source, "lastRunBranch", c.number(200.0)?)?)?
+    result
+}
+
+pub fn schedule_merge(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let stored = c.arg(1)
+    let retry = spaces_optional(c, stored, "sendRetry")?
+    let keep = core.napi.js_truthy(c.env, stored)? && (core.napi.js_is(c.env, c.get(stored, "lastStatus")?, "running")? ||
+        core.napi.js_is(c.env, c.get(state, "lastStatus")?, "running")? ||
+        (core.napi.js_truthy(c.env, retry)? && core.napi.js_same(c.env, c.get(stored, "lastScheduledFor")?, c.get(retry, "due")?)?))
+    let object = core.napi.js_global(c.env, "Object")?
+    let entries = c.method(object, "entries", [if keep { stored } else { state }])?
+    let result = c.method(object, "fromEntries", [entries])?
+    if keep {
+        c.set(result, "updatedAt", c.get(state, "updatedAt")?)?
+    } else {
+        for key in ["waitingForFolder", "sendRetry", "lastCheckDigest"] { c.set(result, key, spaces_optional(c, stored, key)?)? }
+        c.set(result, "runningOwner", c.undefined())?
+    }
+    if core.napi.js_truthy(c.env, c.arg(2))? {
+        for key in ["sendRetry", "nextRunAt"] {
+            let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "deleteProperty", [result, c.string(key)?])?
+        }
+    }
+    result
+}
+
+pub fn schedule_execution(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let source = c.arg(0)
+    if core.napi.js_type(c.env, source)? != .Object { core.napi.js_raise(c.env, "Error", "execution is required")? }
+    let check_type = core.napi.js_type(c.env, c.get(source, "check")?)?
+    if check_type != .Undefined && check_type != .Null && check_type != .Text {
+        core.napi.js_raise(c.env, "Error", "execution.check is invalid: expected a shell command string")?
+    }
+    let result = c.object()?
+    let defaults = core.napi.js_is_true(c.env, c.get(source, "useDefaults")?)?
+    let target = core.napi.js_truthy(c.env, c.arg(1))?
+    let prompt = schedule_text(c, source, "prompt", c.arg(2))?
+    if !core.napi.js_truthy(c.env, prompt)? { core.napi.js_raise(c.env, "Error", "execution.prompt is required")? }
+    c.set(result, "prompt", prompt)?
+    let check = schedule_text(c, source, "check", c.arg(3))?
+    if core.napi.js_truthy(c.env, check)? {
+        c.set(result, "check", check)?
+        if core.napi.js_is_true(c.env, c.get(source, "checkOnChange")?)? { c.set(result, "checkOnChange", c.boolean(true))? }
+    }
+    let provider = schedule_text(c, source, "providerID", 0)?
+    let model = schedule_text(c, source, "modelID", 0)?
+    let has_provider = core.napi.js_truthy(c.env, provider)?
+    let has_model = core.napi.js_truthy(c.env, model)?
+    if !defaults && !target {
+        if !has_provider { core.napi.js_raise(c.env, "Error", "execution.providerID is required")? }
+        if !has_model { core.napi.js_raise(c.env, "Error", "execution.modelID is required")? }
+    }
+    if target && has_provider != has_model { core.napi.js_raise(c.env, "Error", "execution providerID and modelID are required together")? }
+    if has_provider && has_model {
+        c.set(result, "providerID", provider)?
+        c.set(result, "modelID", model)?
+    }
+    if defaults { c.set(result, "useDefaults", c.boolean(true))? }
+    for key in ["variant", "agent"] {
+        let value = schedule_text(c, source, key, 0)?
+        if core.napi.js_truthy(c.env, value)? { c.set(result, key, value)? }
+    }
+    if core.napi.js_is_true(c.env, c.get(source, "goalEnabled")?)? {
+        c.set(result, "goalEnabled", c.boolean(true))?
+        let budget = c.get(source, "goalTokenBudget")?
+        if schedule_finite(c, budget)? && core.napi.js_f64(c.env, budget)? >= 1.0 {
+            c.set(result, "goalTokenBudget", c.method(core.napi.js_global(c.env, "Math")?, "floor", [budget])?)?
+        }
+    }
+    if core.napi.js_is_true(c.env, c.get(source, "permissionAutoAccept")?)? { c.set(result, "permissionAutoAccept", c.boolean(true))? }
+    result
+}

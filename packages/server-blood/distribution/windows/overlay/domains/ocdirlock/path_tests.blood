@@ -1,0 +1,76 @@
+namespace ocdirlock
+
+test "one Windows spelling is accepted" {
+    for path in ["C:/", "C:/Users/me", "D:/a b/.config", "C:/\u{456}\u{43c}/x"] { assert windows_absolute(path) }
+    for path in ["", "/", "/tmp", "C:", "C:x", "c:/x", "C:\\x", "C:/x\\y", "C:/x/", "C://x", "C:/x/../y", "C:/./x",
+        "C:/x.", "C:/x /y", "C:/x:stream", "C:/x::$$DATA", "//srv/share/x", "\\\\?\\C:\\x", "//?/C:/x", "1:/x"] {
+        assert !windows_absolute(path)
+    }
+}
+
+test "drive paths need a separator" {
+    assert drive("c:\\x")
+    assert drive("Z:/")
+    for path in ["", "C:", "C:x", "/C:/x", "\\\\srv\\x", "?:/x"] { assert !drive(path) }
+}
+
+test "a drive path from a request gets one spelling" {
+    for path in ["C:/dir/name", "c:/dir/name", "C:\\dir\\name", "c:\\dir/name"] { assert windows_wire(path) == "C:/dir/name" }
+    assert windows_wire("c:\\Dir\\..\\x") == "C:/Dir/../x"
+    for path in ["", "src/a.ts", "src\\a.ts", "c:", "c:x", "/c:/x", "\\\\srv\\share", "//srv/share", "\\\\?\\c:\\x"] { assert windows_wire(path) == path }
+}
+
+test "Windows joins stay on one drive spelling" {
+    let base = "C:/repo/src"
+    assert windows_joined(base, "a.txt") == "C:/repo/src/a.txt"
+    assert windows_joined(base, "../[a].txt") == "C:/repo/[a].txt"
+    assert windows_joined(base, "C:/repo/./x/../b.txt") == "C:/repo/b.txt"
+    assert windows_joined(base, "D:/x") == "D:/x"
+    assert windows_joined(base, "../../../../x") == "C:/x"
+    for path in ["/x", "//srv/share/x", "\\\\srv\\share\\x", "C:\\repo\\x", "..\\x", "c:/repo/x", "C:x", "x:stream", "x.", "x /y"] {
+        assert windows_joined(base, path).is_empty()
+    }
+    for path in ["repo", "/repo", "//srv/share", "C:\\repo"] { assert windows_joined(path, "x").is_empty() }
+}
+
+test "POSIX paths keep their rules" {
+    if (std.os.target() is .Windows) { return }
+    {
+        assert rooted("/a/") && rooted("/") && !rooted("a") && !rooted("C:/a")
+        assert absolute("/") && absolute("/a/b") && absolute("/a:b/c.")
+        for path in ["", "a", "/a/", "/a//b", "/a/../b", "/a\0", "C:/a"] { assert !absolute(path) }
+        for path in ["", "/a/../b", "C:\\x", "c:/x"] {
+            assert admitted(path) == path
+            assert wire(path) == path
+            assert windows_path(path).is_empty()
+        }
+        assert temporary().is_empty()
+        for path in ["/", "/a/", "/a/../b", "//a"] { assert accepted(path) }
+        for path in ["", "a", "C:/a"] { assert !accepted(path) }
+        assert joined("/a", "../b") == "/b" && joined("/a", "/c//d/") == "/c/d" && joined("/a", "x\\y:z.") == "/a/x\\y:z."
+    }
+}
+
+// Runs only on Windows. Everything else about path.blood there is untested here.
+test "a Windows directory is admitted under its stored name" {
+    if !(std.os.target() is .Windows) { return }
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("ocdirlock") catch {
+            std.sys.IoError { .. } => { assert false; return }
+        }
+        defer tmp.close_quiet()
+        let path = admitted(tmp.path())
+        assert absolute(path)
+        assert windows_path(path) == path
+        assert admitted(path.replace("/", "\\")) == path
+        assert admitted(std.text.ascii_upper_str(path)) == path
+        assert admitted("$path/Missing/x") == "$path/Missing/x"
+        assert windows_path("$path/Missing").is_empty()
+        let dir = pin(path) catch { std.os.Errno { .. } => { assert false; return } }
+        defer dir.close_quiet()
+        assert named(dir.borrow(), path)
+        assert !named(dir.borrow(), std.text.ascii_upper_str(path))
+        assert !named(dir.borrow(), "$path/x")
+        assert absolute(temporary())
+    }
+}

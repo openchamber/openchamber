@@ -1,0 +1,41 @@
+name: Prepare the native Linux Blood toolchain
+description: Verify the native tools, sysroot and voice SDK before building
+inputs:
+  arch:
+    description: Native Linux architecture, x64 or arm64
+    required: true
+  kit_url:
+    description: HTTPS kit archive, absent on a provisioned runner
+    default: ''
+  kit_sha256:
+    description: Trusted SHA256 of the entire archive
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Install the pinned Linux build kit
+      if: inputs.kit_url != ''
+      shell: bash
+      env:
+        KIT_URL: ${{ inputs.kit_url }}
+        KIT_SHA256: ${{ inputs.kit_sha256 }}
+      run: |
+        set -euo pipefail
+        [[ "$KIT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+        kit=$(mktemp -d "$RUNNER_TEMP/kit.XXXXXXXX")
+        curl --proto '=https' --proto-redir '=https' -fsSL "$KIT_URL" -o "$kit/archive"
+        printf '%s  %s\n' "$KIT_SHA256" "$kit/archive" | sha256sum --strict -c -
+        tar -xzf "$kit/archive" --no-same-owner -C "$kit"
+        rm "$kit/archive"
+        echo "OC_BLOOD_KIT=$kit" >> "$GITHUB_ENV"
+        echo "$kit/bin" >> "$GITHUB_PATH"
+        echo "$kit/go/bin" >> "$GITHUB_PATH"
+        # Core uses an absolute path even in the isolated release checks.
+        if [[ "$RUNNER_ENVIRONMENT" == github-hosted ]]; then
+          sudo ln -sfn "$kit/bin/node" /usr/bin/node
+        fi
+    - name: Check native build inputs
+      shell: bash
+      env:
+        ARCH: ${{ inputs.arch }}
+      run: bash packages/server-blood/distribution/runner-kit.sh "$ARCH"

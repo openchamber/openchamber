@@ -1,0 +1,222 @@
+namespace server
+
+// A machine names only its own folders. Anything relative or keyed to another
+// machine or space is dropped, and the list is as bounded as the hub's.
+priv fn machine_chats(id: str, value: std.json.Value) -> Vec<str> {
+    let roots = std.json.decode<Vec<str>>(value.encode()) ?? return []
+    let read: Vec<str> = []
+    let keys: Vec<str> = []
+    for raw in roots {
+        let size: u64 = 0
+        for c in raw.chars() { size += if c > 65535 { 2 } else { 1 } }
+        if size > 1024 || read.contains(raw) { continue }
+        if read.len() == 8 { break }
+        read.push(raw.clone())
+        let root = raw.replace("\\","/")
+        let drive = root.len() >= 3 && root.byte(1) == 58 && root.byte(2) == 47
+        if (!drive && !root.starts_with("/")) || root.starts_with("/nodes/") || node_local_path(id,root).is_none() { continue }
+        let key = "/nodes/$id${if drive { "/" } else { "" }}$root"
+        if !keys.contains(key) { keys.push(key) }
+    }
+    keys
+}
+
+// Keep the verified root as a display fallback for older peers. Only a
+// project report can supply an identity for automatic selection.
+priv fn machine_folders(config: Access, peer: MachinePeer, mut seen: ocnodes.Observation)
+    needs { PushDisk, std.sys.Fs, occapabilities.Idna, http.Client } {
+    let response = machine_request(config,peer.port,peer.relay,peer.server_id,peer.token,
+        "/api/openchamber/node/projects",.None,false,true) ?? return
+    if response.status != 200 || !answer_unique(response.data) { return }
+    let projects = response.data.get("projects") ?? return
+    if !projects.is_array() { return }
+    let rows: Vec<std.json.Value> = []
+    for i in 0..projects.len() {
+        let project = projects.at_view(i) ?? return
+        let path = node_local_path(peer.id,field_text(project,"directory").replace("\\","/")) ?? return
+        if !path.starts_with("/") && !(path.len() >= 3 && path.byte(1) == 58 && path.byte(2) == 47) { return }
+        let public = std.json.object()
+        public.push("directory",.Str(path.clone()))
+        public.push("path",.Str(path.clone()))
+        public.push("name",.Str(field_text(project,"name")))
+        public.push("identity",project.get("identity") ?? .Null)
+        public.push("defaultBranch",project.get("defaultBranch") ?? .Null)
+        let trees = project.get("worktrees") ?? .Null
+        let worktrees: Vec<std.json.Value> = []
+        if trees.is_array() {
+            for n in 0..trees.len() {
+                let tree = trees.at_view(n) ?? continue
+                let directory = field_text(tree,"directory")
+                if directory.is_empty() || node_local_path(peer.id,directory).is_none() { continue }
+                let entry = std.json.object()
+                entry.push("directory",.Str(directory))
+                entry.push("branch",tree.get("branch") ?? .Null)
+                worktrees.push(node_keyed(peer.id,entry.finish(),"directory"))
+            }
+        }
+        public.push("worktrees",.List { items:worktrees.items })
+        rows.push(node_keyed(peer.id,public.finish(),"directory"))
+    }
+    // A whole report replaces both lists, a bad one neither. An empty list is an
+    // answer too, unless the machine's status has just named its own folder.
+    seen.chats_roots = .Some(machine_chats(peer.id,response.data.get("chatsRoots") ?? .Null))
+    if !rows.is_empty() || seen.projects.is_none() { seen.projects = .Some(move rows) }
+}
+
+priv fn machine_cached(_config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, book: MachineBook) -> ocnodes.Live
+    needs { std.sys.Clock } {
+    let live = cold_nodes()
+    for row in book.rows {
+        let key = machine_binding(book,field_text(row,"id")) ?? continue
+        let seen: Option<ocnodes.Observation> = pages.with_mutex { mut p =>
+            let .Some(sample) = p.machine_live.samples.get_view(key) else { return .None }
+            .Some(sample.seen.clone())
+        }
+        if seen is .Some(value) { live.observations.push(value.clone()) }
+    }
+    live.now_ms = machine_time()
+    live
+}
+
+priv fn machine_refresh(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, refreshes: std.sync.Channel<u8>)
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    loop {
+        let _ = refreshes.recv() ?? break
+        let book = machine_book(config) ?? continue
+        let views = machine_views(config,cold_nodes()) ?? continue
+        for view in views {
+            if pages.with_mutex({ mut p => p.admission.closed }) { return }
+            if (view.get("linked") ?? .Null) != .Bool(true) { continue }
+            let id = field_text(view,"id")
+            let key = machine_binding(book,id) ?? continue
+            let _ = machine_sample(config,pages,book,id,key,true,true,true)
+        }
+    }
+}
+
+priv fn machine_settings(config: Access, reader: std.sync.Mutex<ocsettings.Reader>) -> Option<std.json.Value>
+    needs { std.sys.Fs, std.os.Libc } {
+    let snapshot = reader.with { mut state =>
+        state.read(ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() })
+    }
+    if snapshot.settings == .Invalid || snapshot.settings == .Unavailable || snapshot.preferences == .Invalid || snapshot.preferences == .Unavailable {
+        return .None
+    }
+    try std.json.Value.parse(snapshot.json)
+}
+
+priv fn machine_metrics(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, settings: std.json.Value,
+    cores: u64, confirm: bool) -> ocnodes.Resources needs { std.sys.Fs, std.sys.Clock, ocpairing.Native } {
+    let root = field_text(settings,"nodeProjectsRoot").trim()
+    if root == "~" || root.starts_with("~/") { root = "${config.options.home}${root[1..root.len()]}" }
+    if !ocdirlock.rooted(root) { root = if root.is_empty() { config.root.clone() } else { std.path.join(config.root,root) } }
+    // Keep filesystem reads outside the session/event mutex.
+    let state = pages.with_mutex { mut p => p.machine_live.sampler.clone() }
+    let result = ocnodes.sample(mut state,root,cores,confirm)
+    pages.with_mutex { mut p =>
+        if state.at > p.machine_live.sampler.at { p.machine_live.sampler = state.clone() }
+    }
+    result
+}
+
+priv fn machine_catalog_models(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, confirm: bool)
+    -> Option<Vec<str>> needs { http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock } {
+    let start = std.sys.Clock.now()
+    if !confirm {
+        let cached: Option<Vec<str>> = pages.with_mutex { mut p =>
+            let at = p.machine_live.catalog_at
+            if at == 0 || start < at || start - at >= 60000000000 { return .None }
+            .Some(p.machine_live.catalog.clone())
+        }
+        if cached.is_some() { return cached }
+    }
+    let bytes: u64 = 0
+    let doc = call_page(config,"/api/model",mut bytes)?
+    let rows = doc.get("data") ?? return .None
+    if !rows.is_array() { return .None }
+    let models = machine_models(rows,"id")
+    pages.with_mutex { mut p =>
+        if start > p.machine_live.catalog_at {
+            p.machine_live.catalog = models.clone()
+            p.machine_live.catalog_at = start
+        }
+    }
+    .Some(move models)
+}
+
+priv fn machine_notice(pages: std.sync.Shared<std.sync.Mutex<Pages>>, status: std.json.Value) -> bool needs { std.sys.Clock } {
+    let key = std.json.object()
+    for field in ["resources","running","slots","satellite","agentsOff","icon"] {
+        key.push(field.clone(),status.get(field) ?? .Null)
+    }
+    let signature = key.finish().encode()
+    let now = std.sys.Clock.now()
+    pages.with_mutex { mut p =>
+        if (p.local_events.is_empty() && !node_control_open(p)) || signature == p.machine_live.status_key { return true }
+        if p.machine_live.status_at != 0 && now < p.machine_live.status_at + 2000000000 { return false }
+        p.machine_live.status_key = signature.clone()
+        p.machine_live.status_at = now
+        let frame = "{\"type\":\"openchamber:node.status\",\"properties\":${status.encode()}}"
+        queue_local_notice(mut p.local_events,frame)
+        node_control_queue(mut p,frame)
+        true
+    }
+}
+
+priv fn machine_capabilities(mut local: ocnodes.Local) {
+    for capability in ["node.agent-tools.v1","node.schedule-approval.v1",NODE_SECRET_FEATURE,
+        "node.squad.v1","node.squad.coordinator.v1","node.squad.coordinator.v2","node.squad.coordinator.v3"] {
+        local.capabilities.push(capability.clone())
+    }
+}
+
+// No catalog or session calls while the control stream is closed. A change
+// during parent resolution is picked up by the next snapshot.
+priv fn machine_updates(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, stop: std.sync.Channel<u8>)
+    needs { occapabilities.Idna,ocpairing.Native,std.sys.Clock,std.sys.Fs,std.os.Libc,http.Client } {
+    let reader = settings_reader(config)
+    defer { let _ = reader.into_inner() }
+    let previous = ""
+    loop {
+        match move stop.recv_timeout(2000000000) {
+            .Err(.Timeout) => (),
+            _ => return,
+        }
+        let state = pages.with_mutex { mut p =>
+            if (p.local_events.is_empty() && !node_control_open(p)) || p.admission.closed { return "" }
+            let snapshot = p.activity.sessions_json(machine_time(),ocsync.Query { own:true })
+            let sessions = (std.json.Value.parse(snapshot) ?? .Null).get("sessions") ?? .Null
+            let holds: u64 = 0
+            let at = machine_time()
+            for entry in p.workflow_holds {
+                if at >= entry.at_ms && at - entry.at_ms < 60000 { holds += 1 }
+            }
+            let kept: Vec<str> = []
+            for entry in p.satellites.rows() { kept.push(entry.json()) }
+            "$holds:${sessions.encode()}:${std.text.join(kept,",")}"
+        }
+        if state.is_empty() { previous = ""; continue }
+        let settings = machine_settings(config,reader) ?? continue
+        let store = node_store(config) ?? continue
+        if !store.hubs_allowed || refusal(config,config.root,false).is_some() { continue }
+        let off = store.agents_off() ?? continue
+        let icon = ocsettings.machine_icon(settings.get("nodeIcon") ?? .Null)
+        let change = "$state:${std.json.encode(icon)}:${std.json.encode(off)}"
+        if change == previous { continue }
+        let local = machine_info()
+        local.version = config.version.clone()
+        local.icon = icon
+        local.agents_off = off
+        local.satellites = machine_satellites(pages)
+        local.sessions = machine_sessions(config,pages,.None) ?? continue
+        local.holds = pages.with_mutex { mut p => workflow_holds(mut p.workflow_holds,local.sessions,machine_time(),"") }
+        local.resources = machine_metrics(config,pages,settings,local.cores,false)
+        local.models = machine_catalog_models(config,pages,false) ?? []
+        local.hidden = machine_models(settings.get("hiddenModels") ?? .Null,"modelID")
+        machine_capabilities(mut local)
+        let reply = ocnodes.status(ocnodes.Request { store,caller:.Owner },local)
+        if reply.status != 200 { continue }
+        let doc = std.json.Value.parse(reply.body) ?? continue
+        if machine_notice(pages,doc) { previous = change }
+    }
+}

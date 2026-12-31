@@ -4,9 +4,9 @@
  *
  *   node scripts/design/shots.mjs --label <name>
  *
- * Starts an isolated server on the built UI (`packages/web/dist`) with scratch
- * state under `tmp/ui-shots/state`, seeds a project with believable sessions
- * through the fixture provider (cached in `tmp/ui-shots/seed`), drives headless
+ * Starts an isolated server on the built UI (`dist`) with scratch
+ * state under `.tmp/ui-shots/state`, seeds a project with believable sessions
+ * through the fixture provider (cached in `.tmp/ui-shots/seed`), drives headless
  * Chrome to each screen in the default dark and light themes, and writes
  * `tmp/ui-shots/<label>/<dark|light>/<nn-name>.png` with a `manifest.json`.
  * Everything it started is stopped on exit, failure included.
@@ -22,12 +22,13 @@ import { DatabaseSync } from "node:sqlite"
 
 import { CdpClient, launchChrome, reservePort, resolveChrome, resolveProfileDir, wait } from "../perf/cdp.mjs"
 import { DESIGN_PROJECT_FILES, DESIGN_RETRY_EDITED, DESIGN_SESSIONS } from "../perf/fixture-conversations.mjs"
-import { REPO_ROOT, markStateOwned, restoreState, snapshotState, startFixture, startIsolatedServer } from "../perf/isolated-server.mjs"
+import { REPO_ROOT, profileSessions, markStateOwned, restoreState, snapshotState, startFixture, startIsolatedServer } from "../perf/isolated-server.mjs"
 
 const HELP = `Usage: node scripts/design/shots.mjs --label <name> [options]
 
 Options:
   --label <name>     Output directory under tmp/ui-shots (required)
+  --dist <path>      Built UI directory (default: dist)
   --only <names>     Comma-separated shot names or numbers, such as 02,07-search
                      15-first-run starts its own empty server and runs alone (--only 15)
   --themes <list>    dark,light (default: both)
@@ -39,13 +40,12 @@ Options:
 SHOTS_DEBUG=1 prints what each wait for a still page sees: fonts, running
 animations, loading indicators, layout changes and requests in flight.`
 
-const ROOT = join(REPO_ROOT, "tmp/ui-shots")
+const ROOT = join(REPO_ROOT, ".tmp/ui-shots")
 const STATE = join(ROOT, "state")
 const SEED = join(ROOT, "seed")
 // A brand-new install's state for the first-run shots, emptied on every run.
 const FIRST_RUN_STATE = join(ROOT, "first-run-state")
 const PROJECT = join(ROOT, "project")
-const DIST = join(REPO_ROOT, "packages/web/dist")
 // Bump when the seeding steps below change what the seed holds.
 const SEED_VERSION = 2
 
@@ -99,11 +99,12 @@ const TIMEZONE = "Europe/Kyiv"
 const LOCALE = "en-US"
 
 const parseArgs = (argv) => {
-  const options = { label: null, only: null, themes: ["dark", "light"], reseed: false, hold: false, chrome: null }
+  const options = { label: null, dist: join(REPO_ROOT, "dist"), only: null, themes: ["dark", "light"], reseed: false, hold: false, chrome: null }
   for (let index = 0; index < argv.length; index += 1) {
     const value = argv[index]
     if (value === "--help") { console.log(HELP); process.exit(0) }
     else if (value === "--label") options.label = argv[++index]
+    else if (value === "--dist") options.dist = resolve(argv[++index])
     else if (value === "--only") options.only = String(argv[++index]).split(",").map((item) => item.trim()).filter(Boolean)
     else if (value === "--themes") options.themes = String(argv[++index]).split(",").map((item) => item.trim()).filter(Boolean)
     else if (value === "--reseed") options.reseed = true
@@ -111,7 +112,7 @@ const parseArgs = (argv) => {
     else if (value === "--chrome") options.chrome = argv[++index]
     else throw new Error(`Unknown option: ${value}`)
   }
-  if (!options.label || !/^[\w.-]+$/.test(options.label)) throw new Error("--label <name> is required (letters, digits, dot, dash, underscore)")
+  if (!options.label || [".", ".."].includes(options.label) || !/^[\w.-]+$/.test(options.label)) throw new Error("--label <name> is required (letters, digits, dot, dash, underscore)")
   if (options.themes.some((theme) => theme !== "dark" && theme !== "light")) throw new Error("--themes takes dark and/or light")
   return options
 }
@@ -217,6 +218,7 @@ const stampTimes = (ids, now) => {
       const remapJson = (text) => (text ? JSON.stringify(JSON.parse(text, remap)) : text)
       const metadata = JSON.parse(row.metadata ?? "{}", remap)
       metadata.openchamber = { ...metadata.openchamber }
+      if (session.pinned) metadata.openchamber.pinned = { at: newEnd }
       metadata.openchamber.work = session.inWork
         ? { state: "open", openedAt: map(start), openedBy: "auto" }
         : { state: "done", openedAt: map(start), openedBy: "auto", doneAt: newEnd + 60_000 }
@@ -252,36 +254,19 @@ const readSeed = () => {
   }
 }
 
-const runCli = (port, args, timeoutMs = 180_000) => {
-  const output = execFileSync(process.execPath, [join(REPO_ROOT, "packages/web/bin/cli.js"), "session", ...args, "--dir", PROJECT, "--port", String(port), "--json"], {
-    encoding: "utf8",
-    timeout: timeoutMs,
-    stdio: ["ignore", "pipe", "pipe"],
-  })
-  return JSON.parse(output)
-}
-
-/** Creates the sessions oldest first, plays each turn, and pins the pinned ones. */
-const seedSessions = async (server, port) => {
+/** Plays each turn oldest first. Pin and work timestamps are set together after restore. */
+const seedSessions = async (server) => {
+  const sessions = profileSessions(new URL(server.url).port, PROJECT)
   const ids = {}
   for (const session of [...DESIGN_SESSIONS].reverse()) {
-    const created = runCli(port, ["create", "--title", session.title])
-    ids[session.key] = created.sessionId
+    const id = await sessions.create(session.title)
+    ids[session.key] = id
     for (const turn of session.turns) {
-      runCli(port, ["send", "--session", created.sessionId, "--prompt", turn.prompt, "--model", SEED_MODEL, "--wait", "--timeout", "120"])
+      await sessions.send(id, turn.prompt, { model: SEED_MODEL, waitForReply: true })
     }
-    if (session.pinned) {
-      const response = await fetch(`${server.url}/api/openchamber/sessions/${encodeURIComponent(created.sessionId)}/metadata`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ patch: { openchamber: { pinned: { at: Date.now() } } } }),
-      })
-      if (!response.ok) throw new Error(`Pinning ${session.key} failed with ${response.status}: ${await response.text()}`)
-    }
-    log(`seeded ${session.key} (${created.sessionId})`)
+    log(`seeded ${session.key} (${id})`)
   }
-  const main = runCli(port, ["messages", "--session", ids.main, "--limit", "20"])
-  const assistant = (main.messages ?? []).filter((message) => (message.info?.role ?? message.role) === "assistant").length
+  const assistant = (await sessions.messages(ids.main)).filter(message => message.type === "assistant").length
   if (assistant < 2) throw new Error(`The main conversation has ${assistant} assistant messages; check ${join(ROOT, "fixture.log")}.`)
   return ids
 }
@@ -299,16 +284,16 @@ const runCleanups = async () => {
 const startStack = async () => {
   const fixturePort = await reservePort()
   const serverPort = await reservePort()
-  mkdirSync(ROOT, { recursive: true })
+  mkdirSync(ROOT, { recursive: true, mode: 0o700 })
   const fixture = await startFixture({ port: fixturePort, logFile: join(ROOT, "fixture.log") })
   cleanups.push(() => fixture.stop())
   return { fixturePort, serverPort }
 }
 
-const startServer = async (ports) => {
+const startServer = async (ports, dist) => {
   const server = await startIsolatedServer({
     repo: REPO_ROOT,
-    dist: DIST,
+    dist,
     state: STATE,
     project: PROJECT,
     port: ports.serverPort,
@@ -323,7 +308,7 @@ const startServer = async (ports) => {
 /** OpenChamber's own settings for the scratch state, written before its first start. */
 const writeSettings = () => {
   const dataDir = join(STATE, "oc-data")
-  mkdirSync(dataDir, { recursive: true })
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 })
   const id = `path_${Buffer.from(PROJECT).toString("base64url")}`
   writeFileSync(join(dataDir, "settings.json"), JSON.stringify({
     homeDirectory: join(STATE, "home"),
@@ -349,8 +334,8 @@ const ensureSeed = async (options, ports) => {
   markStateOwned(STATE)
   writeSettings()
   writeProject(ports.fixturePort, { uncommitted: false })
-  const server = await startServer(ports)
-  const ids = await seedSessions(server, ports.serverPort)
+  const server = await startServer(ports, options.dist)
+  const ids = await seedSessions(server)
   await cleanups.pop()()
   snapshotState(STATE, join(SEED, "state"))
   const seed = { key, ids }
@@ -987,7 +972,7 @@ const main = async () => {
     rmSync(FIRST_RUN_STATE, { recursive: true, force: true })
     server = await startIsolatedServer({
       repo: REPO_ROOT,
-      dist: DIST,
+      dist: options.dist,
       state: FIRST_RUN_STATE,
       project: null,
       port: ports.serverPort,
@@ -1002,7 +987,7 @@ const main = async () => {
     restoreState(STATE, join(SEED, "state"))
     stampTimes(seed.ids, now)
     writeProject(ports.fixturePort, { uncommitted: true })
-    server = await startServer(ports)
+    server = await startServer(ports, options.dist)
     log(`server ${server.url}, seeded in ${Math.round((Date.now() - startedAt) / 1000)}s`)
   }
 
@@ -1017,7 +1002,7 @@ const main = async () => {
     if (chrome.exitCode === null) chrome.kill("SIGKILL")
   })
 
-  const outDir = join(ROOT, options.label)
+  const outDir = join(REPO_ROOT, "tmp/ui-shots", options.label)
   rmSync(outDir, { recursive: true, force: true })
   mkdirSync(outDir, { recursive: true })
   const ctx = { url: server.url, ids: seed.ids, now }

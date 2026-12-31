@@ -48,11 +48,10 @@ export const REMOTE_MACHINE_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     isAvailable: (ctx) => !ctx.isVSCode && ctx.policyKnown !== false && ctx.remoteMachines !== false,
   },
   {
-    id: 'machines.local-slots',
+    id: 'machines.icon',
     page: 'remote-instances',
-    titleKey: 'settings.machines.slots.labelPlain',
-    descriptionKey: 'settings.machines.slots.info',
-    keywords: ['this computer', 'agent slots', 'concurrency', 'capacity', 'session limit'],
+    titleKey: 'settings.machines.icon.label',
+    keywords: ['computer', 'laptop', 'server'],
     isAvailable: (ctx) => !ctx.isVSCode && ctx.policyKnown !== false && ctx.remoteMachines !== false,
   },
   {

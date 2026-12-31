@@ -1,0 +1,246 @@
+namespace core
+
+priv fn ms_exec(c: Call, db: u64, sql: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(db, "exec", [c.string(sql)?])?
+}
+
+priv fn ms_run(c: Call, db: u64, sql: str, params: [u64]) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(db, "run", [c.string(sql)?, core.napi.js_list(c.env, params)?])?
+}
+
+priv fn ms_all(c: Call, db: u64, sql: str, params: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(db, "all", [c.string(sql)?, core.napi.js_list(c.env, params)?])?
+}
+
+priv fn ms_column(c: Call, db: u64, sql: str, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.method(db, "get", [c.string(sql)?])?
+    if missing_value(c, row)? { c.undefined() } else { c.get(row, key)? }
+}
+
+priv fn ms_number(c: Call, value: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if missing_value(c, value)? { return 0.0 }
+    core.napi.js_f64(c.env, c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [value])?)?
+}
+
+priv fn ms_pragma(c: Call, db: u64, name: str) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    ms_number(c, ms_column(c, db, "PRAGMA $name", name)?)?
+}
+
+priv fn ms_warn(c: Call, message: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = core.napi.js_catch(c.env)
+    let base = c.get(core.napi.js_global(c.env, "Error")?, "prototype")?
+    let known = core.napi.js_is_true(c.env, c.method(base, "isPrototypeOf", [error])?)?
+    let detail = if known { c.get(error, "message")? } else { error }
+    let _ = c.method(core.napi.js_global(c.env, "console")?, "warn", [c.string("[message-search] $message:")?, detail])?
+}
+
+priv fn ms_schema() -> str {
+    """
+    CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS sessions (
+      id TEXT PRIMARY KEY, directory TEXT NOT NULL, title TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL DEFAULT 0, revert_id TEXT,
+      user_cursor TEXT, assistant_cursor TEXT, user_anchor TEXT, assistant_anchor TEXT,
+      synced_updated_at INTEGER, archived_at INTEGER, lifecycle_known INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS messages (
+      seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, message_id TEXT NOT NULL,
+      session_id TEXT NOT NULL, role TEXT NOT NULL, created_at INTEGER NOT NULL, text TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS messages_by_session ON messages (session_id, created_at);
+    CREATE INDEX IF NOT EXISTS messages_by_created ON messages (created_at DESC, session_id DESC, id DESC);
+    CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+      text, content='messages', content_rowid='seq', tokenize='trigram'
+    );
+    CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
+      INSERT INTO messages_fts (rowid, text) VALUES (new.seq, new.text);
+    END;
+    CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
+      INSERT INTO messages_fts (messages_fts, rowid, text) VALUES ('delete', old.seq, old.text);
+    END;
+    CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE OF text ON messages BEGIN
+      INSERT INTO messages_fts (messages_fts, rowid, text) VALUES ('delete', old.seq, old.text);
+      INSERT INTO messages_fts (rowid, text) VALUES (new.seq, new.text);
+    END;
+    """
+}
+
+priv fn ms_stamp(c: Call, db: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    ms_run(c, db, "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", [c.string("schema")?, c.string("5")?])?
+}
+
+pub fn ms_migrate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let db = core.napi.js_at(c.env, c.receiver(), 0)?
+    let version = c.text(core.napi.js_at(c.env, c.receiver(), 1)?)?
+    if version.is_empty() {
+        ms_exec(c, db, """
+            DROP TRIGGER IF EXISTS messages_ai;
+            DROP TRIGGER IF EXISTS messages_ad;
+            DROP TRIGGER IF EXISTS messages_au;
+            DROP TABLE IF EXISTS messages_fts;
+            DROP TABLE IF EXISTS messages;
+            DROP TABLE IF EXISTS sessions;
+            DROP TABLE IF EXISTS meta;
+            """)?
+        ms_exec(c, db, ms_schema())?
+        ms_stamp(c, db)?
+        return c.undefined()
+    }
+    if version == "3" {
+        let archived = false
+        let known = false
+        for column in folder_rows(c, ms_all(c, db, "PRAGMA table_info(sessions)", [])?)? {
+            let name = c.get(column, "name")?
+            if core.napi.js_is(c.env, name, "archived_at")? { archived = true }
+            if core.napi.js_is(c.env, name, "lifecycle_known")? { known = true }
+        }
+        if !archived { ms_exec(c, db, "ALTER TABLE sessions ADD COLUMN archived_at INTEGER")? }
+        if !known { ms_exec(c, db, "ALTER TABLE sessions ADD COLUMN lifecycle_known INTEGER NOT NULL DEFAULT 0")? }
+    }
+    ms_exec(c, db, ms_schema())?
+    ms_run(c, db, "DELETE FROM messages WHERE role = 'reasoning'", [])?
+    ms_run(c, db, "DELETE FROM meta WHERE key = 'reasoning'", [])?
+    c.undefined()
+}
+
+priv fn ms_transaction(c: Call, db: u64, version: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let captures = core.napi.js_list(c.env, [db, c.string(version)?])?
+    let _ = c.method(db, "transaction", [c.closure("messageSearch.migrate", captures)?])?
+}
+
+priv fn ms_version(c: Call, db: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.method(db, "get", [c.string("SELECT value FROM meta WHERE key = ?")?, core.napi.js_list(c.env, [c.string("schema")?])?])?
+    if missing_value(c, row)? { return "" }
+    let value = c.get(row, "value")?
+    if delta_string(c, value)? { c.text(value)? } else { "" }
+}
+
+priv fn ms_compact(c: Call, db: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    ms_exec(c, db, "PRAGMA auto_vacuum = INCREMENTAL")?
+    ms_exec(c, db, "VACUUM")?
+}
+
+pub fn ms_open(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let db = c.arg(0)
+    let version = ms_version(c, db) catch { core.napi.Thrown { .. } => {
+        let _ = core.napi.js_catch(c.env)
+        ""
+    } }
+    if ms_pragma(c, db, "page_count")? == 0.0 { ms_exec(c, db, "PRAGMA auto_vacuum = INCREMENTAL")? }
+    ms_exec(c, db, "PRAGMA journal_mode = WAL")?
+    if version == "5" {
+        ms_exec(c, db, ms_schema())?
+        return c.undefined()
+    }
+    if version != "3" && version != "4" {
+        ms_transaction(c, db, "")?
+        return c.undefined()
+    }
+    let vacuum = ms_number(c, ms_column(c, db, "SELECT count(*) AS n FROM messages WHERE role = 'reasoning'", "n")?)? > 0.0 ||
+        core.napi.js_is(c.env, ms_column(c, db, "SELECT value FROM meta WHERE key = 'reasoning'", "value")?, "1")? ||
+        ms_pragma(c, db, "freelist_count")? > 0.0
+    ms_transaction(c, db, version)?
+    if vacuum || ms_pragma(c, db, "freelist_count")? > 0.0 {
+        ms_compact(c, db) catch { core.napi.Thrown { .. } => ms_warn(c, "VACUUM skipped during schema 5 migration")? }
+    }
+    ms_stamp(c, db)?
+    c.undefined()
+}
+
+priv fn ms_reclaim(c: Call, db: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let free = ms_pragma(c, db, "freelist_count")?
+    if free < 1024.0 { return }
+    if ms_pragma(c, db, "auto_vacuum")? == 2.0 {
+        ms_exec(c, db, "PRAGMA incremental_vacuum(8192)")?
+        return
+    }
+    if free >= ms_pragma(c, db, "page_count")? * 0.25 { ms_compact(c, db)? }
+}
+
+priv fn ms_settle(c: Call, db: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    ms_exec(c, db, "PRAGMA wal_checkpoint(TRUNCATE)")?
+    ms_exec(c, db, "PRAGMA optimize")?
+}
+
+pub fn ms_close(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let db = c.arg(0)
+    let options = c.arg(1)
+    if !core.napi.js_truthy(c.env, event_field(c, options, "skipMaintenance")?)? {
+        if core.napi.js_truthy(c.env, event_field(c, options, "reclaimSpace")?)? {
+            ms_reclaim(c, db) catch { core.napi.Thrown { .. } => ms_warn(c, "space reclaim skipped on close")? }
+        }
+        ms_settle(c, db) catch { core.napi.Thrown { .. } => ms_warn(c, "maintenance skipped on close")? }
+    }
+    let _ = c.method(db, "close", [])?
+    c.undefined()
+}
+
+pub fn ms_session(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let sql = "SELECT id, directory, title, revert_id, user_cursor, assistant_cursor, user_anchor, assistant_anchor, synced_updated_at, archived_at, lifecycle_known FROM sessions WHERE id = ?"
+    c.method(c.arg(0), "get", [c.string(sql)?, core.napi.js_list(c.env, [c.arg(1)])?])?
+}
+
+priv fn ms_or(c: Call, row: u64, key: str, fallback: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.get(row, key)?
+    if missing_value(c, value)? { fallback } else { value }
+}
+
+pub fn ms_upsert(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.arg(1)
+    let known = if core.napi.js_truthy(c.env, c.get(row, "lifecycleKnown")?)? { 1.0 } else { 0.0 }
+    ms_run(c, c.arg(0), """
+        INSERT INTO sessions (id, directory, title, created_at, archived_at, lifecycle_known) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT (id) DO UPDATE SET directory = excluded.directory, title = excluded.title,
+          archived_at = CASE WHEN excluded.lifecycle_known THEN excluded.archived_at ELSE sessions.archived_at END,
+          lifecycle_known = MAX(sessions.lifecycle_known, excluded.lifecycle_known)
+        """, [c.get(row, "id")?, c.get(row, "directory")?, ms_or(c, row, "title", c.string("")?)?,
+        ms_or(c, row, "createdAt", c.number(0.0)?)?, ms_or(c, row, "archivedAt", c.null())?, c.number(known)?])?
+    c.undefined()
+}
+
+pub fn ms_write(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let sql = match c.text(c.arg(1))? {
+        "archive" => "UPDATE sessions SET archived_at = ?, lifecycle_known = 1 WHERE id = ?",
+        "rename" => "UPDATE sessions SET title = ? WHERE id = ?",
+        "move" => "UPDATE sessions SET directory = ? WHERE id = ?",
+        "clear" => "DELETE FROM messages WHERE session_id = ?",
+        "forget" => "DELETE FROM sessions WHERE id = ?",
+        "restart" => "UPDATE sessions SET revert_id = ?, user_cursor = NULL, assistant_cursor = NULL, user_anchor = NULL, assistant_anchor = NULL, synced_updated_at = NULL WHERE id = ?",
+        "user" => "UPDATE sessions SET user_cursor = ?, user_anchor = ? WHERE id = ?",
+        "assistant" => "UPDATE sessions SET assistant_cursor = ?, assistant_anchor = ? WHERE id = ?",
+        "synced" => "UPDATE sessions SET synced_updated_at = ? WHERE id = ?",
+        "complete" => "INSERT OR REPLACE INTO meta (key, value) VALUES ('lifecycle_complete', '1')",
+        _ => "INSERT INTO messages_fts(messages_fts) VALUES('optimize')",
+    }
+    let _ = c.method(c.arg(0), "run", [c.string(sql)?, c.arg(2)])?
+    c.undefined()
+}
+
+pub fn ms_put(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for row in folder_rows(c, c.arg(1))? {
+        let id = c.get(row, "id")?
+        ms_run(c, c.arg(0), """
+            INSERT INTO messages (id, message_id, session_id, role, created_at, text) VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT (id) DO UPDATE SET text = excluded.text WHERE text <> excluded.text
+            """, [id, ms_or(c, row, "messageId", id)?, c.get(row, "sessionId")?, c.get(row, "role")?, c.get(row, "createdAt")?, c.get(row, "text")?])?
+    }
+    c.undefined()
+}
+
+pub fn ms_ids(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ids = Vec.new<u64>()
+    for row in folder_rows(c, ms_all(c, c.arg(0), "SELECT id FROM sessions", [])?)? { ids.push(c.get(row, "id")?) }
+    core.napi.js_list(c.env, ids)?
+}
+
+pub fn ms_counts(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let db = c.arg(0)
+    let counts = c.object()?
+    for table in ["sessions", "messages"] {
+        let n = ms_column(c, db, "SELECT count(*) AS n FROM $table", "n")?
+        c.set(counts, table, if missing_value(c, n)? { c.number(0.0)? } else { n })?
+    }
+    let complete = ms_column(c, db, "SELECT value FROM meta WHERE key = 'lifecycle_complete'", "value")?
+    c.set(counts, "lifecycleComplete", c.boolean(core.napi.js_is(c.env, complete, "1")?))?
+    counts
+}

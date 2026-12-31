@@ -1,0 +1,77 @@
+namespace server
+
+priv fn github_list_input(query: Map<str,str>, pull: bool) -> Option<ScmRequest> {
+    for key in query.keys_view() {
+        match key {
+            "instance" | "directory" | "repositoryId" | "primaryRemote" | "accountId" | "bindingRevision" |
+            "page" | "state" | "people" | "labels" | "query" => {},
+            _ => return .None,
+        }
+    }
+    let binding = ScmBinding { provider: "github", instance: query.lookup("instance")?, directory: query.lookup("directory")?,
+        repositoryId: query.lookup("repositoryId")?, accountId: query.lookup("accountId")?,
+        primaryRemote: query.lookup("primaryRemote")?, bindingRevision: gl_number(query.lookup("bindingRevision")?)?,
+        owner: "", repo: "" }
+    let page = gl_number(query.lookup("page") ?? "1")?
+    let state = match query.lookup("state") ?? "open" {
+        "merged" if pull => "merged", "closed" if pull => "closed", "all" if pull => "all", _ => "open",
+    }
+    let people = match query.lookup("people") ?? "" {
+        "assigned" if pull => "assignee:@me", "created" if pull => "author:@me",
+        "reviewRequested" if pull => "review-requested:@me", _ => "",
+    }
+    let labels = std.json.decode<Vec<str>>(query.lookup("labels") ?? "[]") ?? return .None
+    let search = (query.lookup("query") ?? "").trim()
+    let body = "state=$state"
+    if !search.is_empty() || state == "merged" || !people.is_empty() || (pull && !labels.is_empty()) {
+        let text = if pull { "is:pr" } else { "type:issue state:open" }
+        let explicit = false
+        for token in std.text.ascii_lower_str(search).split(" ") {
+            if token.starts_with("state:") || token == "is:open" || token == "is:closed" || token == "is:merged" ||
+                token == "is:unmerged" { explicit = true }
+        }
+        if pull && !explicit && state != "all" {
+            text.push(" is:$state")
+            if state == "closed" { text.push(" is:unmerged") }
+        }
+        if !people.is_empty() { text.push(" $people") }
+        if !search.is_empty() { text.push(" $search") }
+        for label in labels { text.push(" label:${std.json.encode(label)}") }
+        body = hub_query("q",text)
+    } else if !labels.is_empty() {
+        body.push("&labels=${gr_encoded(std.text.join(labels,","))}")
+    }
+    let kind = if pull { "pulls" } else { "issues" }
+    .Some(ScmRequest { method: "GET", path: "/api/source-control/github/$kind/list", context: binding,
+        number: page, body, idempotencyKey: "" })
+}
+
+priv fn github_search_items(g: ScmGrant, peer: str, q: ScmRequest, doc: std.json.Value,
+    dir: std.os.DirFd, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> Option<ScmReply>
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
+    let total = change_field(doc,"total_count").as_u64()?
+    let rows = change_field(doc,"items")
+    if !rows.is_array() || rows.len() > 50 { return .None }
+    let b = g.binding
+    let root = github_root(b,peer)
+    let api = "${sa_base("github","https://${b.instance}")}/repos/${b.owner}/${b.repo}"
+    let p = HubPeer { binding: b.clone(), user: g.providerUserId.clone(), raw: std.json.encode(g), port: peer.clone() }
+    let pull = q.path.ends_with("/pulls/list")
+    let items: buf<std.json.Value> = std.buf.new()
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return .None
+        let number = github_number(row,"number")?
+        if !field_text(row,"repository_url").eq_ignore_ascii_case(api) { return .None }
+        let kind = if pull { "pulls" } else { "issues" }
+        let text = hub_fetch(p,http.ClientRequest.get("$root/$kind/$number"),dir,config,meta,pages)?
+        let detail = std.json.Value.parse(text) ?? return .None
+        if !answer_unique(detail) || gl_id(detail,"number") != number { return .None }
+        items.push(std.json.Value.parse(github_item(b,detail,pull,false)?) ?? return .None)
+    }
+    let result = std.json.object()
+    result.push("items",.List { items })
+    result.push("page",std.json.Value.from_u64(q.number))
+    result.push("hasMore",.Bool(q.number < 20 && q.number*50 < total))
+    .Some(gl_ok(result.finish()))
+}

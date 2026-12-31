@@ -1,0 +1,91 @@
+namespace core
+
+priv fn strategy_store(c: Call, frame: u64, state: u64, owner: u64, phase: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let db = chat_db(c, state)?
+    match phase {
+        "storeClock" => {
+            let elapsed = c.get(frame, "elapsed")?
+            let _ = lead_invoke_optional(c, state, "checkpointMembers", [owner])?
+            let _ = c.lead_sql(db, "run", "INSERT INTO lead_clocks(owner,elapsed) VALUES(?,?) ON CONFLICT(owner) DO UPDATE SET elapsed=elapsed+excluded.elapsed", [owner, elapsed])?
+            let _ = c.lead_sql(db, "run", "UPDATE lead_strategy SET elapsed=elapsed+? WHERE owner=? AND enabled=1", [elapsed, owner])?
+        },
+        "brief" => {
+            let _ = c.lead_sql(db, "run", "UPDATE lead_strategy SET error=NULL WHERE owner=?", [owner])?
+            let _ = c.lead_sql(db, "run", "INSERT OR REPLACE INTO lead_review_status(owner,reason) VALUES(?,'brief')", [owner])?
+        },
+        "begin" => {
+            let elapsed = c.lead_num(strategy_status(c, state, owner)?, "activeMs")?
+            let reviewed = prompt_floor(c, elapsed / 10800000.0)? * 10800000.0
+            let _ = c.lead_sql(db, "run", "UPDATE lead_strategy SET reviewed=?,error=NULL WHERE owner=?", [c.number(reviewed)?, owner])?
+            let _ = c.lead_sql(db, "run", "INSERT OR REPLACE INTO lead_review_status(owner) VALUES(?)", [owner])?
+        },
+        "save" => {
+            let target = c.get(frame, "target")?
+            let report = c.get(frame, "report")?
+            let evidence = c.method(c.get(frame, "context")?, "evidence", [report])?
+            let at = c.get(frame, "at")?
+            let sql = "INSERT INTO lead_reviews(owner,id,at,model,variant,evidence,body) VALUES(?,?,?,?,?,?,?)"
+            let _ = c.lead_sql(db, "run", sql, [owner, c.get(frame, "id")?, at, c.get(target, "model")?, roster_nullable(c, target, "variant")?, c.lead_json(evidence)?, c.lead_json(report)?])?
+            let _ = c.lead_sql(db, "run", "UPDATE lead_strategy SET lastReview=?,windowStart=?,error=NULL,advice=? WHERE owner=?", [at, c.get(frame, "end")?, c.get(frame, "prior")?, owner])?
+            if c.lead_flag(frame, "staged")? { let _ = c.lead_sql(db, "run", "UPDATE lead_review_status SET pending=? WHERE owner=?", [c.get(frame, "staged")?, owner])? }
+        },
+        "sent" => {
+            let _ = c.lead_sql(db, "run", "UPDATE lead_strategy SET advice=?,error=NULL WHERE owner=?", [c.get(frame, "advice")?, owner])?
+            let _ = c.lead_sql(db, "run", "UPDATE lead_review_status SET pending=NULL,reason=NULL WHERE owner=?", [owner])?
+        },
+        _ => {
+            let _ = c.lead_sql(db, "run", "UPDATE lead_strategy SET error=? WHERE owner=?", [c.get(frame, "error")?, owner])?
+            let _ = c.lead_sql(db, "run", "INSERT INTO lead_review_status(owner,reason) VALUES(?,?) ON CONFLICT(owner) DO UPDATE SET reason=excluded.reason", [owner, c.get(frame, "reason")?])?
+        },
+    }
+}
+
+priv fn strategy_tick(c: Call, state: u64, owner: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    strategy_checkpoint(c, state, owner)?
+    strategy_start(c, state, owner)?
+}
+
+pub fn lead_strategy_step(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.get(c.receiver(), "frame")?
+    let state = c.get(frame, "state")?
+    let owner = c.get(frame, "owner")?
+    let phase = c.lead_str(c.receiver(), "phase")?
+    let value = c.arg(0)
+    match phase {
+        "tick" => {
+            if (try strategy_tick(c, state, owner)) is .Err(_) {
+                let _ = core.napi.js_catch(c.env)
+                let _ = c.method(core.napi.js_global(c.env, "console")?, "warn", [c.string("[session-lead] Could not checkpoint active time")?])?
+            }
+        },
+        "retry" => { c.lead_delete(c.get(state, "retry")?, owner)?; strategy_check(c, state, owner)? },
+        "current" => return c.boolean(strategy_current(c, frame, true)?),
+        "send" => return c.lead_invoke(state, "notify", [owner, value, c.get(frame, "advice")?, c.get(c.get(frame, "payload")?, "reviewId")?, c.get(frame, "signal")?])?,
+        "rotate" => {
+            let replacement = c.lead_invoke(c.get(state, "api")?, "createMessageId", [c.lead_invoke(state, "now", [])?])?
+            let payload = delta_copy(c, c.get(frame, "payload")?)?
+            c.set(payload, "messageId", replacement)?
+            let next = c.lead_json(payload)?
+            let _ = c.lead_sql(chat_db(c, state)?, "run", "UPDATE lead_review_status SET pending=? WHERE owner=? AND pending=?", [next, owner, c.get(frame, "expected")?])?
+            c.set(frame, "expected", next)?
+            return c.method(core.napi.js_global(c.env, "Promise")?, "resolve", [replacement])?
+        },
+        "delivered" => { if !core.napi.js_is(c.env, value, "aborted")? && strategy_current(c, frame, true)? { strategy_tx(c, frame, "sent")? } },
+        "goal" | "selection" => {
+            if !strategy_current(c, frame, false)? || !c.lead_has(c.get(state, "active")?, owner)? { return c.undefined() }
+            if phase == "selection" { return strategy_selected(c, frame, state, owner, value)? }
+            if !c.lead_truth(value)? || !c.lead_truth(c.method(value, "trim", [])?)? {
+                if !lead_kind(c, strategy_read(c, state, owner)?, "reason", "brief")? { strategy_tx(c, frame, "brief")? }
+                return c.undefined()
+            }
+            c.set(frame, "goal", value)?
+            return lead_next(c, frame, c.lead_invoke(state, "selection", [owner, c.get(frame, "signal")?])?, "selection", "")?
+        },
+        "consulted" => return strategy_consulted(c, frame, state, owner, value)?,
+        "failure" => strategy_failure(c, frame, state, owner, value)?,
+        "finish" => strategy_finish(c, frame, state, owner)?,
+        "warn" => { let _ = c.method(core.napi.js_global(c.env, "console")?, "warn", [c.string("[session-lead] Could not store review outcome")?])? },
+        _ => strategy_store(c, frame, state, owner, phase)?,
+    }
+    c.undefined()
+}

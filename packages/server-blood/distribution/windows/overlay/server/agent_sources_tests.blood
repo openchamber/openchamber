@@ -1,0 +1,43 @@
+namespace server
+
+test "an agent path is absolute and normalized" {
+    provide { std.sys.Host, std.os.Libc } {
+        for path in ["", "a", "a/b", "C:dir/a.md"] { assert !agent_parent(path) && agent_file(path).is_none() }
+        if std.os.target() is .Windows {
+            for path in ["C:/", "/dir/a.md", "//srv/share/a.md", "\\\\srv\\share\\a.md", "C:\\dir\\a.md", "c:/dir/a.md",
+                "C:/dir/../a.md", "C:/dir/a.md:s", "C:/dir./a.md"] { assert !agent_parent(path) && agent_file(path).is_none() }
+            assert agent_parent("C:/oc-missing-folder/a.md")
+            return
+        }
+        for path in ["/", "//a", "/a/", "/a/../b", "/a/./b", "/a\0b"] { assert !agent_parent(path) && agent_file(path).is_none() }
+        assert agent_parent("/a") && agent_parent("/oc-missing-folder/a.md")
+    }
+}
+
+test "an agent file is a single file behind real folders" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-agent") catch { std.sys.IoError { .. } => { assert false; return } }
+        defer tmp.close_quiet()
+        let root = ocdirlock.admitted(std.sys.Fs.resolve(tmp.path()) ?? "")
+        std.sys.Fs.make_dir_all("$root/agents/sub") catch { std.sys.IoError { .. } => { assert false } }
+        for name in ["a", "twin"] {
+            std.sys.write_text("$root/agents/$name.md", "text") catch { std.sys.IoError { .. } => { assert false } }
+        }
+        let .Some(file) = agent_file("$root/agents/a.md") else { assert false; return }
+        assert file.raw == .Some("text") && file.inode != 0
+        let .Some(absent) = agent_file("$root/none/sub/a.md") else { assert false; return }
+        assert absent.raw.is_none()
+        assert agent_file("$root/agents/sub").is_none() && agent_file("$root/agents/a.md/b.md").is_none()
+        // Creating links needs a privilege on Windows.
+        if std.os.target() is .Windows {
+            assert agent_file("$root/AGENTS/a.md").is_none() && agent_file("$root/agents/A.md").is_none()
+            return
+        }
+        assert (try std.os.symlink("$root/agents", "$root/link")).is_ok()
+        assert (try std.os.symlink("$root/agents/a.md", "$root/agents/link.md")).is_ok()
+        assert (try std.os.link("$root/agents/twin.md", "$root/agents/second.md")).is_ok()
+        for path in ["link/a.md", "link/none.md", "link/sub/none.md", "agents/link.md", "agents/twin.md"] {
+            assert agent_file("$root/$path").is_none()
+        }
+    }
+}

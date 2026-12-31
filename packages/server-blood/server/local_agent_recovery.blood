@@ -1,0 +1,137 @@
+namespace server
+
+// Private, single-use intent. Bind the exact MOVE record, including patches,
+// before Core can commit. This is never an invocation or a reader grant.
+@derive(std.Json)
+priv struct AgentMoveEvidence {
+    version: u64
+    session: str
+    caller: str
+    parent: str
+    created: str
+    claim: str
+    digest: str
+    contents: str
+    placement: str
+}
+
+priv layer AgentStartup(children: std.sync.Mutex<Vec<ocprocess.Child>>): DispatchGate needs { std.os.Libc } {
+    fn current() -> bool { alive(children) }
+}
+
+priv fn agent_moves_ready(config:Access, queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    children:std.sync.Mutex<Vec<ocprocess.Child>>)
+    needs { FetchNative, IndexProcess, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock,
+        std.sys.Random, ModelCollation, http.Client } {
+    provide { AgentStartup(children), std.sys.Env.Fixed(std.sys.EnvMap.empty()) } { agent_recover_moves(config,queue) }
+}
+
+priv fn agent_move_retire(transfer:std.sync.Mutex<Option<AgentTransfer>>, id:str) needs { std.sys.Fs } {
+    let .Some(saved) = transfer.with({ mut item => item.clone() }) else { return }
+    if saved.session == id { let _ = try std.sys.Fs.remove("${saved.tree.journal}.move-$id.agent") }
+}
+
+priv fn agent_recover_moves(config:Access, queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+    needs { DispatchGate, FetchNative, IndexProcess, ocrepo.Native, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Clock,
+        std.sys.Random, ModelCollation, http.Client } {
+    if !config.managed || !config.git_writes || !config.move_session.is_empty() || !dispatch_allowed(config) { return }
+    let origin = config.git_origin ?? return
+    if origin.root != config.root || origin.common_dir != origin.git_dir { return }
+    let tree = tree_identity(config,origin) ?? return
+    let prefix = "${tree.journal}.move-"
+    let entries = std.sys.Fs.list(config.profile.path) ?? return
+    for entry in entries {
+        let file = "${config.profile.path}/${entry.name}"
+        if !file.starts_with(prefix) || !file.ends_with(".agent") { continue }
+        let id = file[prefix.len()..file.len()-6].clone()
+        if work_id(id) { agent_recover_move(config,origin,id,queue) }
+    }
+}
+
+priv fn agent_recovery_current(config:Access, saved:AgentTransfer, evidence:AgentMoveEvidence, raw:str) -> bool
+    needs { DispatchGate, FetchNative, IndexProcess, ocrepo.Native, std.sys.Env, std.sys.Fs, std.os.Libc, http.Client } {
+    let id = saved.session
+    let journal = "${saved.tree.journal}.move-$id"
+    if !dispatch_allowed(config) || !agent_transfer_current(config,saved) ||
+        repo_text(journal) != .Some(raw.clone()) || repo_text("$journal.agent") != .Some(std.json.encode(evidence)) ||
+        (!saved.contents.is_empty() && tree_contents(saved.target) != saved.contents) { return false }
+    let row = move_read(config,"/$id") ?? return false
+    let location = queue_value(row,"location")
+    if !answer_unique(row) || field_text(row,"id") != id || field_text(location,"directory") != saved.target.root ||
+        !queue_value(location,"workspaceID").is_null() || queue_value(queue_value(row,"time"),"created").encode() != evidence.created {
+        return false
+    }
+    let current = config.clone()
+    current.root = saved.target.root.clone()
+    let session = dispatch_row(current,id,squad_fields([("data",row)])) ?? return false
+    if session.archived || session.parent != evidence.parent || (id != evidence.caller && session.parent != evidence.caller) { return false }
+    for key in ["poolId","poolFence","roundId","movedTo","reviewFlow"] {
+        if !queue_value(squad_link(session.row),key).is_null() { return false }
+    }
+    let items = move_read(config,"/$id/inbox") ?? return false
+    agent_move_item(items,id,saved.target.root) == .Some("") && dispatch_allowed(config)
+}
+
+priv fn agent_recover_move(config:Access, origin:ocrepo.Checkout, id:str, queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+    needs { DispatchGate, FetchNative, IndexProcess, ocrepo.Native, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Clock,
+        std.sys.Random, ModelCollation, http.Client } {
+    let owner = work_owner(config) ?? return
+    defer release_results(move owner)
+    if owner.file.fork_pending || owner.file.quarantined.contains(id) { return }
+    let dir = ocdirlock.pin(origin.common_dir) ?? return
+    let held = ocdirlock.hold(move dir,false) ?? return
+    defer held.close_quiet()
+    let tree = tree_scope(config,origin,config.root,.Null,182) ?? return
+    if tree.source_pin.revision != 0 || !refs_peer(config,origin) || !tree_config_safe(origin.common_dir,origin.git_dir) ||
+        !repo_missing("${config.root}/.gitmodules") || duplex_settings(config).is_none() { return }
+    let journal = "${tree.journal}.move-$id"
+    let raw = repo_text(journal) ?? return
+    let rec = std.json.Value.parse(raw) ?? return
+    let evidence = std.json.decode<AgentMoveEvidence>(repo_text("$journal.agent") ?? return) ?? return
+    let placement = std.json.Value.parse(evidence.placement) ?? return
+    // A normal MOVE can also die after saving done but before folder commit.
+    // Such records must match byte for byte except for the phase.
+    let original = raw.replace(r#""phase":"done""#,r#""phase":"relocate""#)
+    if evidence.version != 1 || evidence.session != id || !work_id(evidence.caller) ||
+        evidence.digest != std.enc.hex_32(std.crypto.sha256(original)) || evidence.claim != field_text(rec,"claim") ||
+        evidence.contents.is_empty() != (queue_value(rec,"files").len() == 0) { return }
+    let target = tree_owned(tree,field_text(rec,"target")) ?? return
+    let saved = AgentTransfer { session:id.clone(),message:"",call_id:"",tree:tree.clone(),target:target.clone(),
+        claim:evidence.claim.clone(),contents:evidence.contents.clone() }
+    if !agent_recovery_current(config,saved,evidence,raw) { return }
+    let ctx = octree.Context { owner:tree.owner.clone(),live_owner:tree.owner.clone(),checkout:origin.clone(),directory:config.root.clone(),
+        worktree_root:tree.root.clone(),journal:tree.journal.clone(),contributor:false,now_ms:machine_time() }
+    let scope = ocmove.Scope { tree:ctx,source:origin.clone(),session:id.clone(),owner:tree.owner.clone(),
+        directory:config.root.clone(),journal:journal.clone(),default_ref:"" }
+    provide { std.mem.Arena } {
+        let home = std.ffi.CStr.from_str(config.profile.path) ?? return
+        let p = IndexProcess.new(home) ?? return
+        defer { let _ = IndexProcess.free(p) }
+        let run = TreeRun { p,scope:tree.clone(),deadline:std.sys.Clock.now()+60000000000 }
+        let result = ocmove.recover(scope,raw) { cmd =>
+            let co = if cmd.root == origin.root { origin.clone() } else { target.clone() }
+            if cmd.root != co.root || !refs_peer(config,co) || !tree_pinned(tree,config,co) ||
+                !tree_config_safe(co.common_dir,co.git_dir) { return .None }
+            if cmd.kind == "file" && cmd.args.len() == 1 {
+                let ok = move_file_allowed(co,cmd.args[0]) { check => agent_git(run,config,check) }
+                return .Some(octree.Output { code:if ok { 0 } else { 403 },out:"" })
+            }
+            if cmd.kind == "carry" {
+                let (apply,reverse) = move_carry_git(cmd)?
+                if co != origin || !reverse || !agent_recovery_current(config,saved,evidence,raw) { return .None }
+                return agent_git(run,config,apply,move_withheld("${origin.root}/${cmd.args[0]}")?)
+            }
+            if cmd.kind != "git" || (cmd.args.get_cloned(0) == .Some("apply") && !cmd.args.contains("--check")) { return .None }
+            agent_git(run,config,cmd)
+        }
+        let .Some(receipt) = result else { return }
+        if !agent_recovery_current(config,saved,evidence,raw) { return }
+        if placement.is_object() {
+            let folder = queue.with_mutex { mut q => move_folder_commit(config,id,target.root,placement,mut q) }
+            receipt = lead_merge(receipt,folder)
+        }
+        let done = lead_merge(rec,squad_fields([("phase",.Str("done")),("receipt",receipt)]))
+        std.sys.Fs.write_atomic(journal,done.encode()) ?? return
+        let _ = try std.sys.Fs.remove("$journal.agent")
+    }
+}

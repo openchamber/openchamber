@@ -1,0 +1,209 @@
+namespace ocgoals
+
+priv fn review_fixture(dir: str) needs { std.sys.Fs } fails { ReviewError, std.json.Bad } {
+    let s = Reviews.open(dir, "host", "first", 10)?
+    let pair = ReviewPair { owner: "host", original: "ses_a", reviewer: "ses_b", directory: "/one" }
+    let input = std.json.Value.parse(r#"{"originalSessionID":"ses_a","reviewSessionID":"ses_b","directory":"/one","prompts":{"reviewStart":"private","reviewRules":"rules","feedbackToImplementer":"A {{ review_feedback }}","responseToReviewer":"B {{implementation_response}}"}}"#)?
+    assert(s.start(pair, input, 11).status == 200)
+    assert(s.snapshot("other").status == 403)
+    assert(s.remove("other", "ses_a", 11).status == 403)
+    assert(s.start(pair, input, 12).status == 409)
+    assert(s.holds("ses_a") && !s.holds("ses_b") && !s.snapshot("host").body.contains("private"))
+    assert(s.next(1000).is_none())
+    s.connection(true, 1000)
+    let read = s.next(1500) ?? fail .Invalid
+    let empty = std.json.Value.parse("[]")?
+    let ids: Vec<str> = ["msg_00000001", "msg_00000002", "msg_00000003"]
+    let first = s.observe(read, .Idle(empty.clone()), ids, 1500)? ?? fail .Invalid
+    assert(first.prompt.text == "private" && first.context.len() == 2)
+    assert((try Reviews.open(dir, "other", "first", 1500)) is .Err(.Denied))
+    let resumed = Reviews.open(dir, "host", "second", 1600)?
+    resumed.connection(true, 1600)
+    let replay = resumed.next(2100) ?? fail .Invalid
+    assert(!resumed.current(read) && replay.ids_needed == 0)
+    let again = resumed.observe(replay, .Idle(empty.clone()), [], 2100)? ?? fail .Invalid
+    assert(again.prompt.id == first.prompt.id && again.context[1].id == first.context[1].id)
+    resumed.ack(replay, 409, "", 2101)?
+    let page = std.json.Value.parse(r#"[{"type":"idle","id":"end","outcome":"succeeded","time":{"created":2102}},{"type":"assistant","content":[{"type":"text","text":"fix $& {{review_feedback}}"}],"time":{"created":2101}}]"#)?
+    let done = resumed.next(2601) ?? fail .Invalid
+    let _ = resumed.observe(done, .Idle(page.clone()), [], 2601)?
+    let _ = resumed.observe(done, .Idle(page.clone()), [], 2602)?
+    let impl_read = resumed.next(2602) ?? fail .Invalid
+    let delivery = resumed.observe(impl_read, .Idle(empty.clone()), ["msg_00000004"], 2602)? ?? fail .Invalid
+    assert(impl_read.session == "ses_a" && delivery.prompt.text == "A fix $& {{review_feedback}}")
+    assert(resumed.remove("host", "ses_b", 2603).status == 200 && resumed.holds("ses_a"))
+    assert(resumed.remove("host", "ses_a", 2604).status == 200 && !resumed.current(impl_read))
+    resumed.ack(impl_read, 200, "", 2605)?
+    let notices = resumed.drain()
+    assert(notices.len() == 3 && notices[2].release && notices[2].ended.is_none())
+    let after = Reviews.open(dir, "host", "third", 3000)?
+    after.connection(true, 3000)
+    assert(after.next(5000).is_none() && !after.holds("ses_a"))
+
+    // Neither an old registration nor a field in the request can wake a run.
+    let local = ReviewPair { owner: "/one", original: "ses_a", reviewer: "ses_b", directory: "/one" }
+    let old = Reviews.open(dir, "/one", "old", 0, "project.json", "", true)?
+    assert(old.start(local, input, 1).status == 200)
+    let native = Reviews.open(dir, "/one", "new", 2, "project.json", "", true)?
+    native.connection(true, 2)
+    native.event("/one", "ses_b", .Idle, 10)?
+    assert(!native.pending() && native.next(510).is_none())
+    assert(native.remove("/one", "ses_a", 511).status == 200)
+    assert(native.start(local, input, 512, true).status == 200)
+    assert(native.pending() && !native.snapshot("/one").body.contains("ownerActivated"))
+    native.event("/one", "ses_b", .Idle, 520)?
+    assert(native.next(1019).is_none())
+    let reading = native.next(1020) ?? fail .Invalid
+    native.event("/one", "ses_b", .Busy, 1021)?
+    assert(!native.current(reading) && native.next(2000).is_none())
+    native.event("/one", "ses_b", .Idle, 2001)?
+    let ready = native.next(2501) ?? fail .Invalid
+    let sent = native.observe(ready, .Idle(empty.clone()), ids, 2501)? ?? fail .Invalid
+    native.ack(ready, 503, "", 2502)?
+    let fresh = Reviews.open(dir, "/one", "restart", 3000, "project.json", "", true)?
+    fresh.connection(true, 3000)
+    assert(fresh.pending() && fresh.next(3499).is_none())
+    let retry = fresh.next(3500) ?? fail .Invalid
+    let resent = fresh.observe(retry, .Idle(empty.clone()), [], 3500)? ?? fail .Invalid
+    assert(sent.prompt.id == resent.prompt.id && sent.context[0].id == resent.context[0].id)
+    assert(fresh.remove("/one", "ses_a", 3501).status == 200)
+    fresh.ack(retry, 200, "", 3502)?
+    assert(!Reviews.open(dir, "/one", "stopped", 4000, "project.json", "", true)?.pending())
+
+    assert(fresh.start(local, input, 4001, true).status == 200)
+    let last = fresh.next(4001) ?? fail .Invalid
+    let _ = fresh.observe(last, .Idle(empty.clone()), ids, 4001)?
+    fresh.ack(last, 200, "", 4002)?
+    let recovered = Reviews.open(dir, "/one", "after-shutdown", 4100, "project.json", "", true)?
+    recovered.connection(true, 4100)
+    let abort = r#"{"type":"assistant","time":{"created":4101,"completed":4102},"finish":"error","error":{"type":"aborted","message":"Step interrupted"}}"#
+    let unrelated = std.json.Value.parse("[$abort,{\"type\":\"user\",\"id\":\"msg_00000004\"},{\"type\":\"user\",\"id\":\"msg_00000003\"}]")?
+    let check = recovered.next(4600) ?? fail .Invalid
+    let _ = recovered.observe(check, .Idle(unrelated), [], 4600)?
+    assert(recovered.pending())
+    let cut = std.json.Value.parse("[$abort,{\"type\":\"user\",\"id\":\"msg_00000003\"}]")?
+    let final_read = recovered.next(6600) ?? fail .Invalid
+    let _ = recovered.observe(final_read, .Idle(cut), [], 6600)?
+    assert(!recovered.pending() && recovered.snapshot("/one").body.contains("\"status\":\"stopped\""))
+    assert(!Reviews.open(dir, "/one", "again", 7000, "project.json", "", true)?.pending())
+}
+
+priv fn review_temp() needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, ReviewError, std.json.Bad } {
+    let temp = std.r#test.TempDir.with_prefix("ocreview")?
+    defer temp.close_quiet()
+    review_fixture(temp.join("data")?)?
+}
+
+priv fn retry_fixture(dir: str) needs { std.sys.Fs } fails { ReviewError, std.json.Bad, std.sys.IoError } {
+    let path = "$dir/auto-review.json"
+    std.sys.Fs.make_dir_all(dir)?
+    for raw in [
+        r#"{"owner":"other","revision":10,"runs":null}"#,
+        r#"{"owner":"other","revision":-1,"runs":[]}"#,
+        r#"{"owner":"other","revision":10,"runs":[]}"#,
+        r#"{"owner":null,"runs":null}"#,
+    ] {
+        std.sys.write_text(path, raw)?
+        assert((try Reviews.open(dir, "host", "1", 1000)) is .Err(.Denied))
+        assert(!std.sys.Fs.exists("$path.corrupt-1000")?)
+        assert(std.sys.Fs.read(path)? == std.bytes.of_str(raw))
+    }
+    std.sys.write_text(path, "{broken")?
+    let reviews = Reviews.open(dir, "host", "one", 1)?
+    let backup = std.sys.Fs.read_regular_bounded_nofollow("$path.corrupt-1", 100)?
+    assert((backup.to_str() ?? "") == "{broken")
+    let pair = ReviewPair { owner: "host", original: "ses_a", reviewer: "ses_b", directory: "/one" }
+    let body = std.json.Value.parse(r#"{"originalSessionID":"ses_a","reviewSessionID":"ses_b","directory":"/one","prompts":{"reviewStart":"start","reviewRules":"","feedbackToImplementer":"A","responseToReviewer":"B"}}"#)?
+    std.sys.Fs.make_dir_all("$path.pending")?
+    assert(reviews.start(pair, body, 10).status == 500)
+    assert(!reviews.holds("ses_a") && reviews.drain().is_empty())
+    std.sys.Fs.remove("$path.pending")?
+    reviews.connection(true, 10)
+    let foreign = ReviewPair { owner: "host", original: "ses_a", reviewer: "ses_other", directory: "/one" }
+    assert(reviews.start(foreign, body, 10).status == 403)
+    assert(reviews.start(pair, body, 10).status == 200)
+    let reading = reviews.next(10) ?? fail .Invalid
+    let _ = reviews.observe(reading, .Unknown, [], 10)?
+    assert(reviews.next(2009).is_none())
+    let children = reviews.next(2010) ?? fail .Invalid
+    let _ = reviews.observe(children, .Children, [], 2010)?
+    assert(reviews.next(7009).is_none())
+    let pending = reviews.next(7010) ?? fail .Invalid
+    reviews.connection(false, 7011)
+    assert(!reviews.current(pending))
+    reviews.connection(true, 7012)
+    assert(reviews.next(7511).is_none())
+    let empty = std.json.Value.parse("[]")?
+    let times: Vec<u64> = [7512, 9512, 13512, 21512, 37512]
+    for now in times {
+        let probe = reviews.next(now) ?? fail .Invalid
+        let ids: Vec<str> = if now == 7512 { ["msg_00000001", "msg_00000002", "msg_00000003"] } else { [] }
+        let effect = reviews.observe(probe, .Idle(empty.clone()), ids, now)? ?? fail .Invalid
+        assert(effect.context.len() == 1 && effect.prompt.id == "msg_00000003")
+        reviews.ack(probe, 503, "unavailable", now)?
+    }
+    assert(!reviews.holds("ses_a") && reviews.next(90000).is_none())
+    assert(reviews.speaks_for("ses_b", 37512) && !reviews.speaks_for("ses_b", 37513))
+    let notices = reviews.drain()
+    assert(notices.len() == 2 && notices[1].ended == .Some("failed") && notices[1].release)
+    assert(reviews.snapshot("host").body.contains("Could not send to the reviewer: unavailable"))
+}
+
+priv fn retry_temp() needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, ReviewError, std.json.Bad } {
+    let temp = std.r#test.TempDir.with_prefix("ocreview-retry")?
+    defer temp.close_quiet()
+    retry_fixture(temp.join("data")?)?
+}
+
+priv fn row(id: str, folder: str) -> str {
+    "{\"originalSessionID\":\"$id\",\"reviewSessionID\":\"ses_rev\",\"directory\":\"$folder\",\"status\":\"stopped\"}"
+}
+
+priv fn shared_runs(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, ReviewError } {
+    std.sys.Fs.make_dir_all(dir)?
+    let common = "$dir/auto-review.json"
+    let rows = "${row("ses_a", "/one")},${row("ses_b", "/two")},${row("ses_c", "/one")},${row("ses_c", "/two")}"
+    let web = "{\"version\":1,\"revision\":7000,\"runs\":[$rows]}"
+    std.sys.write_text(common, web)?
+    let s = Reviews.open(dir, "/one", "1", 10, "own.json", "auto-review.json")?
+    assert(s.slots.len() == 1 && s.slots[0].run.originalSessionID == "ses_a" && s.revision == 7000)
+    assert(!std.sys.Fs.exists("$dir/own.json")?)
+    assert(s.remove("/one", "ses_a", 20).status == 200)
+    // The own file decides from now on, even though the common one still has the run.
+    let again = Reviews.open(dir, "/one", "2", 30, "own.json", "auto-review.json")?
+    assert(again.slots.is_empty() && again.revision == 7001)
+    assert(std.sys.Fs.read(common)? == std.bytes.of_str(web))
+    let foreign = "{\"version\":1,\"revision\":7000,\"owner\":\"/two\",\"runs\":[${row("ses_a", "/one")}]}"
+    for raw in [foreign, "{broken", "[]"] {
+        std.sys.write_text(common, raw)?
+        assert(Reviews.open(dir, "/one", "3", 40, "new.json", "auto-review.json")?.slots.is_empty())
+        assert(std.sys.Fs.read(common)? == std.bytes.of_str(raw) && !std.sys.Fs.exists("$common.corrupt-40")?)
+    }
+}
+
+priv fn shared_fixture() needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, ReviewError } {
+    let temp = std.r#test.TempDir.with_prefix("ocreview-shared")?
+    defer temp.close_quiet()
+    shared_runs(temp.join("data")?)?
+}
+
+test "an owner takes only its own runs from the common file and never writes there" {
+    provide { std.sys.Host } {
+        let result: Option<()> = try shared_fixture()
+        assert(result.is_some())
+    }
+}
+
+test "review recovery quarantines corrupt data, rolls back failed starts and bounds admission retries" {
+    provide { std.sys.Host } {
+        let result: Option<()> = try retry_temp()
+        assert(result.is_some())
+    }
+}
+
+test "review owner, persisted admission, duplicate idle and removal across restarts" {
+    provide { std.sys.Host } {
+        let result: Option<()> = try review_temp()
+        assert(result.is_some())
+    }
+}

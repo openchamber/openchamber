@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths:
       - .github/workflows/macos-process-regression.yml
+      - packages/server-blood/integration/darwin-process/**
+      - packages/server-blood/server/guest_remove.c
+      - packages/server-blood/server/index_process.c
+      - packages/server-blood/server/tree_git.h
       - bun.lock
       - package.json
       - packages/web/package.json
@@ -50,6 +54,7 @@ jobs:
       - name: Check the system process-probe prerequisites
         run: /usr/bin/ruby --disable=rubyopt,gems -rfiddle -e 'Fiddle::Handle::DEFAULT["waitid"]; puts RUBY_DESCRIPTION'
       - name: Run the Web synthetic process regressions
+        if: hashFiles('packages/web/package.json') != ''
         working-directory: packages/web
         env:
           NODE_OPTIONS: --require=${{ github.workspace }}/scripts/verify/network-guard.cjs
@@ -74,6 +79,8 @@ jobs:
                 | [$results[] | select(.title == $title) | .status] == ["passed"])
           ' "$RUNNER_TEMP/macos-web-results.json" >/dev/null
           jq -es 'length > 0 and all(.[]; .type == "armed")' "$OPENCHAMBER_VERIFY_GUARD_LOG" >/dev/null
+      - name: Run the Blood synthetic process regressions
+        run: sh packages/server-blood/integration/darwin-process/run.sh
       - name: Run the VS Code synthetic process regressions
         env:
           NODE_OPTIONS: --require=${{ github.workspace }}/scripts/verify/network-guard.cjs

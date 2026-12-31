@@ -65,14 +65,14 @@ test('both lint commands report findings when bare Bun commands cannot run', { s
     mkdirSync(path.join(root, 'packages/web'), { recursive: true });
     writeFileSync(path.join(root, 'packages/web/package.json'), JSON.stringify({ scripts: { 'lint:server': 'echo server-lint-ran' } }));
     writeFileSync(path.join(root, 'oxlint.anti-slop.config.ts'), 'export default { rules: { "no-debugger": "error" } };\n');
-    const first = path.join(root, 'packages/web/a file.ts');
+    const first = path.join(root, 'packages/web/мій файл.ts');
     const large = path.join(root, 'packages/web/large.ts');
     writeFileSync(first, '// ї\n');
     writeFileSync(large, '// line\n'.repeat(801));
     execFileSync('git', ['init', '--quiet'], { cwd: root });
     execFileSync('git', ['add', '.'], { cwd: root });
     const base = execFileSync('git', ['write-tree'], { cwd: root, encoding: 'utf8' }).trim();
-    writeFileSync(first, '');
+    writeFileSync(first, 'debugger;\n');
     writeFileSync(large, '// line\n'.repeat(802));
     writeFileSync(path.join(root, 'probe.js'), 'debugger;\n');
 
@@ -85,10 +85,31 @@ test('both lint commands report findings when bare Bun commands cannot run', { s
     assert.equal(check.status, 1, check.stderr);
     assert.match(check.stdout, /server-lint-ran/);
     assert.match(check.stdout, /packages\/web\/large\.ts: 801 → 802 lines/);
-    assert.match(check.stdout, /no-debugger\): 0 → 1 \(grew in probe\.js\)/);
+    assert.match(check.stdout, /no-debugger\): 0 → 2 \(grew in packages\/web\/мій файл\.ts, probe\.js\)/);
     const deslop = run('anti-slop.mjs', ['file', 'probe.js', '--claims-dir', path.join(root, 'claims')]);
     assert.equal(deslop.status, 0, deslop.stderr);
     assert.match(deslop.stdout, /1 findings[\s\S]+no-debugger/);
+
+    rmSync(path.join(root, 'packages/web'), { recursive: true });
+    rmSync(path.join(root, 'probe.js'));
+    writeFileSync(path.join(root, 'scripts/check-i18n-keys.mjs'), '');
+    writeFileSync(path.join(root, 'oxlint.config.ts'), 'export default { rules: { "no-console": "error" } };\n');
+    const shared = path.join(root, 'packages/host-shared/lib');
+    mkdirSync(shared, { recursive: true });
+    writeFileSync(path.join(shared, 'host.ts'), 'export const port = 1;\n');
+    execFileSync('git', ['config', 'diff.renameLimit', '1'], { cwd: root });
+    const relocated = path.join(shared, 'relocated.ts');
+    writeFileSync(relocated, `${'// line\n'.repeat(800)}export const version = 1;\n`);
+    execFileSync('git', ['add', '-A', 'packages'], { cwd: root });
+    const checkShared = () => run('check-changed.mjs', ['--base', base, '--ratchet-only']);
+    const clean = checkShared();
+    assert.equal(clean.status, 0, clean.stderr || clean.stdout);
+    writeFileSync(relocated, `${'// line\n'.repeat(801)}export const version = 1;\n`);
+    writeFileSync(path.join(shared, 'host.d.ts'), 'export declare const port: number;\n');
+    const paired = checkShared();
+    assert.equal(paired.status, 1);
+    assert.match(paired.stdout, /relocated\.ts: 801 → 802 lines/);
+    assert.match(paired.stderr, /host\.ts: delete the paired/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -168,6 +189,11 @@ test('a renamed file is compared with its old path', () => {
     [...parseRenames('R100\told/a.ts\tnew/a.ts\nR087\tb.js\tc.js\n')],
     [['new/a.ts', 'old/a.ts'], ['c.js', 'b.js']],
   );
+  const before = counts([['old/a.ts', 'rule', 1]]);
+  const after = counts([['new/a.ts', 'rule', 1], ['new/b.ts', 'rule', 1]]);
+  assert.deepEqual(findRatchetViolations(before, after, parseRenames('R100\told/a.ts\tnew/a.ts\n')), [
+    { rule: 'rule', base: 1, current: 2, files: ['new/b.ts'] },
+  ]);
 });
 
 test('an implementation moved behind a rewritten entry keeps its old baseline', () => {

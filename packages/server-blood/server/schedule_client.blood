@@ -1,0 +1,247 @@
+namespace server
+
+priv fn schedule_owner(config:Access, generation:str) -> Option<str>
+    needs { ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire, ocprincipal.Native,
+        occapabilities.Idna, std.sys.Fs, std.sys.Clock } {
+    if !ochandoff.has_managed_host() || !ochandoff.has_binding() || !ochandoff.has_membership() ||
+        !ochandoff.has_unlock() || !ochandoff.live() || generation != ochandoff.generation() { return .None }
+    let bearer = ocunlockedsource.schedule_owner(generation)?
+    provide { OwnedUnlocked, OwnedAccountSource(config.profile.path), OwnedAccountPolicy(config) } {
+        let owner = oclivemembers.Source.lease()?
+        let principal = provide { oclivemembers.Adapter } { ocprincipal.resolve(config.profile.path,bearer) }?
+        let id = ocpolicy.identity(principal)?
+        if id.device != owner.device || id.owner != owner.account || !id.space.is_empty() ||
+            !ochandoff.live() || generation != ochandoff.generation() { return .None }
+    }
+    .Some(move bearer)
+}
+
+priv layer ManagedScheduleClient(config:Access): ScheduleClient
+    needs { ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire, ocprincipal.Native,
+        occapabilities.Idna, std.sys.Fs, std.sys.Clock } {
+    fn current(generation:str, intent:ScheduleIntent) -> Option<str> {
+        if !(intent is .Due { .. }) && !(intent is .Queued { .. }) { return .None }
+        schedule_owner(config,generation)
+    }
+}
+
+// This computer's own view of the project, without any client.
+priv fn schedule_here(config:Access) -> Option<(ocauthority.Scope,ocprojectstore.Source,ocschedule.Scope)>
+    needs { ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !ochandoff.has_managed_host() || !ochandoff.has_binding() || !ochandoff.has_membership() || !ochandoff.has_unlock() { return .None }
+    let pins = config.supervised?
+    let project = owned_project(config)?
+    let binding = owned_runtime_binding()?
+    let owner = provide { OwnedUnlocked } { ocaccountsource.lease(config.profile.path) }?
+    let target = ocauthority.Scope { owner:owner.account.clone(),device:owner.device.clone(),machine:binding.machine.clone(),
+        runtime:binding.runtime.clone(),space:"",project:project.clone(),directory:config.root.clone(),session:"",model:"",action:"schedule.list" }
+    let source = ocprojectstore.Source { projects:"${pins.data.path}/projects",home:pins.home.path.clone(),
+        id:project.clone(),machine:target.machine.clone(),sync_device:owner.device.clone(),worktree:config.root.clone(),timezone:managed_clock_zone() }
+    let scope = ocschedule.Scope { owner:target.owner.clone(),access:ocdispatch.Scope { caller:.Human,
+        owner:target.owner.clone(),project,directory:config.root.clone(),allowed:true,now:machine_time() } }
+    .Some((move target,move source,move scope))
+}
+
+// A run that waits unsent while its task is off, missing, moved to another chat
+// or no longer allowed here.
+priv fn schedule_held(config:Access, target:ocauthority.Scope, device:str, project:ocschedule.Project, run:QueueRun) -> bool
+    needs { std.sys.Fs, std.os.Libc } {
+    let tasks = project.config.get("scheduledTasks") ?? return false
+    for i in 0..tasks.len() {
+        let task = tasks.at(i) ?? continue
+        if field_text(task,"id") != run.key.id { continue }
+        return field_text(task,"targetSessionId") != run.session || run.due.is_some() && !queue_flag(task,"enabled") ||
+            !consent_allows(consent_rows(config),config.root,target,device,task,true)
+    }
+    true
+}
+
+// Discovery only produces hints. Each transition needs fresh authorization.
+priv fn schedule_discovery(config:Access, mut host:OwnedHost) -> Option<Vec<ocschedule.Alarm>>
+    needs { LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
+        ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let generation = ochandoff.generation()
+    // Without a task its owner allowed here there is nothing to arm. The sender
+    // may come later: a slot that falls due meanwhile then waits for it.
+    if consent_rows(config).is_empty() { return .None }
+    let (target,source,scope) = schedule_here(config)?
+    let project = target.project.clone()
+    let device = source.sync_device.clone()
+    let revision = policy_capture(config,mut host.policy_cursor,target,generation)?
+    let stamp = ocprojectstore.stamp(source)
+    let .Ok(base) = ocprojectstore.load(source,scope) else { return .None }
+    // Without the queue a slot that waits in it would look missed.
+    if !base.loops.is_empty() || !host.queue.with_mutex({ mut q => queue_ready(q,config) }) { return .None }
+    let context = ocschedule.Context { loops:[],timezone:source.timezone.clone(),machine:target.machine.clone(),sync_device:device.clone(),
+        targets:[],directories:[config.root.clone()],armed:host.alarms.clone(),waiting:schedule_waiting(host),known:host.schedule_known }
+    let .Ok(next) = base.project.alarms_ahead(scope,context,host.boot) else { return .None }
+    if policy_capture(config,mut host.policy_cursor,target,generation) != .Some(revision) || !ochandoff.live() { return .None }
+    if ocprojectstore.locked(source) {
+        // A killed writer may have left another program's save half returned.
+        // Finish that first. The next pass reads the project again.
+        let _ = schedule_writer(config,target,source,scope)
+        return .None
+    }
+    // The file can be missing for a moment. Read it again on the next pass
+    // while a run waits, or its claim would never be seen.
+    if !base.has_revision() && (!host.pending_receipts.is_empty() ||
+        host.queue.with_mutex({ mut q => !queue_runs(q).is_empty() })) { return .None }
+    host.schedule_source = .Some(source.clone())
+    host.schedule_stamp = stamp
+    host.schedule_known = scope.access.now
+    // A missing file changes no timer. It is read as soon as it is back.
+    if !base.has_revision() { return .Some(host.alarms.clone()) }
+    let found = consent_alarms(config,target,device,base.project,next)
+    // The durable queue receipt removes its row before the project can
+    // publish "sent". Recover that gap even after a process restart.
+    host.pending_receipts = []
+    host.pending_runs = []
+    host.queue.with_mutex { mut q =>
+        for run in queue_runs(q) {
+            if schedule_claims(base.project,run.key.id,run.run_id) {
+                // It waits for the owner. The other tasks of its chat do not.
+                if schedule_held(config,target,device,base.project,run) { queue_yield(mut q,config,run,scope.access.now) }
+                continue
+            }
+            // Nothing can finish this send any more. Its row would hold every
+            // later message of the chat, so only the record of it stays.
+            if queue_interrupted(q,run) { let _ = queue_set_aside(mut q,config,run,scope.access.now); continue }
+            // The slot starts again once its chat is free. Until then the row
+            // is the only proof of it that a restart leaves.
+            let waits = false
+            for a in found { if a.key.id == run.key.id && a.target == run.session && run.due == .Some(a.due) { waits = true } }
+            if !waits { let _ = schedule_unclaim(mut q,config,base.project,run) }
+        }
+    }
+    if queue_value(base.project.config,"nativeScheduleClaims") is .Object { keys,values } {
+        for i in 0..keys.len() {
+            let run = std.json.decode<QueueRun>(field_text(values.get(i),"queueV1")) ?? continue
+            if run.key.id != keys.get(i) || run.key.project != project { continue }
+            if host.queue.with_mutex({ mut q => queue_ready(q,config) && queue_delivered(q,run) }) {
+                host.pending_receipts.push(move run)
+            } else {
+                // Its message may be missing from the queue. The transition
+                // checks the state and adds it only before any send.
+                host.pending_runs.push(move run)
+            }
+        }
+    }
+    .Some(found)
+}
+
+priv fn schedule_delivery(config:Access, mut host:OwnedHost, bearer:str, grant:ScheduleAdmission, run:QueueRun, recover:bool) -> bool
+    needs { CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
+        ocsessionmembership.Wire, ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if recover {
+        if host.queue.with_mutex({ mut q => queue_delivered(q,run) && !queue_matches(q,run) }) {
+            return true
+        }
+        let evidence = delivery_lookup(config,run)
+        if host.queue.with_mutex({ mut q => queue_doubted(q,run) }) {
+            return evidence is .Found(_) && schedule_still_current(config,mut host,bearer,grant) &&
+                host.queue.with_mutex({ mut q => queue_confirm(mut q,config,run,machine_time()) })
+        }
+        if !(evidence is .Found(_)) || !schedule_still_current(config,mut host,bearer,grant) { return false }
+        return host.queue.with_mutex { mut q => queue_recover_run(mut q,config,run,evidence,machine_time()) }
+    }
+    let activity = delivery_status(config,run)
+    if !(activity is .Idle) || !schedule_still_current(config,mut host,bearer,grant) { return false }
+    let ticket = host.queue.with_mutex { mut q =>
+        if !q.online { queue_connected(mut q,true) }
+        queue_reserve_run(mut q,config,run,activity,machine_time())
+    }
+    let .Some(t) = ticket else { return false }
+    let current = schedule_still_current(config,mut host,bearer,grant)
+    if !host.queue.with_mutex({ mut q =>
+        if queue_before_send(mut q,config,t,{ saved => current && std.json.encode(saved) == std.json.encode(run) }) { return true }
+        let _ = queue_finish_run(mut q,config,t,.TargetRefused,machine_time())
+        false
+    }) { return false }
+    let result = delivery_schedule(config,run)
+    let valid = schedule_still_current(config,mut host,bearer,grant)
+    // A real delivery may itself invalidate the membership witness. Require
+    // a new grant and matching history before accepting such an attempt.
+    let outcome:ocqueue.Completion = if valid && result is .Accepted { .Accepted } else { .Ambiguous }
+    host.queue.with_mutex { mut q =>
+        queue_finish_run(mut q,config,t,outcome,machine_time()) && outcome is .Accepted && queue_delivered(q,run)
+    }
+}
+
+priv fn schedule_transition(config:Access, mut host:OwnedHost, bearer:str, grant:ScheduleAdmission, intent:ScheduleIntent) -> Option<http.Response>
+    needs { CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
+        ocsessionmembership.Wire, ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let view = grant.view.clone()
+    let candidate = view.base.project.clone()
+    if intent is .Queued { run,recover } {
+        if field_text(queue_value(schedule_task(view,run.key.id)?,"state"),"lastStatus") == "running" {
+            let later = true
+            let reply = host.queue.with_mutex { mut q =>
+                if !queue_delivered(q,run) && !queue_matches(q,run) && !queue_enqueue_run(mut q,config,run,machine_time()) {
+                    return dispatch_failure(503,"Queue unavailable")
+                }
+                schedule_queued(mut q,config,view,run,mut later)
+            }
+            // The next pass reads the project again and sends the run or
+            // records what is known about its send.
+            host.schedule_ready = false
+            if reply.status != 200 || later { return .None }
+            return .Some(json(200,"{}"))
+        }
+        if !schedule_delivery(config,mut host,bearer,grant,run,recover) { return .None }
+        if !schedule_still_current(config,mut host,bearer,grant) ||
+            schedule_receipt(mut candidate,view,run,"sent").status != 200 ||
+            schedule_commit(config,view,view.base,candidate,.None).status != 200 {
+            host.pending_receipts.push(run.clone())
+            host.schedule_ready = false
+            return .None
+        }
+        return .Some(json(200,"{}"))
+    }
+    if intent is .Due { alarm } {
+        if schedule_over(config,mut host,view,alarm) is .Some(reply) {
+            // Another save came first. The next pass reads the project again.
+            if reply.status != 200 { host.schedule_ready = false; return .None }
+            host.alarms = consent_alarms(config,view.permit.target,view.scope.device,view.base.project,host.alarms.clone())
+            return .Some(reply)
+        }
+        schedule_follow(mut candidate,view.scope,view.context,alarm)
+    }
+    let nonce = std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)
+    view.context.run_id = nonce.clone()
+    let step = match intent {
+        .Due { alarm } => candidate.tick(view.scope,view.context,alarm),
+        .Manual { id } => candidate.apply(view.scope,view.context,"run",id,.Null),
+        _ => return .None,
+    }
+    let .Run { key,due,payload,run_id,.. } = step.effect else { return .Some(json(step.reply.status,step.reply.json.clone())) }
+    let run = QueueRun { key:key.clone(),due,payload:payload.clone(),run_id:run_id.clone(),item_id:"scheduled_$nonce",
+        message_id:"msg_${nonce}z",session:view.permit.target.session.clone() }
+    schedule_intent(mut candidate,run)
+    if !schedule_still_current(config,mut host,bearer,grant) { return .None }
+    if !host.queue.with_mutex({ mut q =>
+        if !queue_ready(q,config) { return false }
+        let replaced: Vec<QueueRun> = []
+        for prior in queue_runs(q) {
+            if prior.key.id != key.id || prior.key.project != key.project { continue }
+            // The project came back without the claim of a waiting run. Its
+            // slot starts again here. Any other one is removed in the next pass.
+            if due.is_none() || prior.due != due || queue_uncertain(q,prior) { host.schedule_ready = false; return false }
+            replaced.push(prior.clone())
+        }
+        let saved = schedule_commit(config,view,view.base,candidate,step.effect)
+        if !schedule_saved(view.source,view.scope,saved.status,key.id,run_id) { return false }
+        // From here on the claim keeps the task busy, so a later pass has to
+        // finish what this one cannot.
+        host.schedule_ready = false
+        for prior in replaced { if !queue_cancel_run(mut q,config,prior) { return false } }
+        queue_enqueue_run(mut q,config,run,machine_time())
+    }) { return .None }
+    let later = true
+    let receipt = host.queue.with_mutex { mut q => schedule_queued(mut q,config,view,run,mut later) }
+    if receipt.status != 200 { return .Some(json(receipt.status,receipt.json.clone())) }
+    host.schedule_ready = !later
+    if candidate.alarms_ahead(view.scope,view.context,host.boot) is .Ok(next) {
+        host.alarms = consent_alarms(config,view.permit.target,view.scope.device,candidate,next)
+    }
+    .Some(json(200,receipt.json.clone()))
+}

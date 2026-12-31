@@ -1,0 +1,3 @@
+spaces.turnStamp machine_turn_stamp call
+spaces.turnEligible machine_turn_eligible call
+spaces.turnAdmission machine_turn_admission call

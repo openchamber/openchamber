@@ -1,0 +1,31 @@
+namespace server
+
+priv fn place_setup_route(route: u32) -> bool {
+    route == 463 || route == 464 || route == 479 || route == 480
+}
+
+// Only mutations returning a listed row fall through to the Place row builder.
+priv fn place_setup_action(route: u32, serial: u64, commands: Vec<str>, state: str,
+    pair: std.json.Value) -> Option<http.Response> needs { SpaceIO } {
+    if (state != "running" && state != "stopped") || !place_state(pair,state == "running",state == "running") {
+        return .Some(problem(503,"Local place unavailable"))
+    }
+    if state == "stopped" && route != 464 {
+        let message = if route == 463 {
+            "The journal lives in the memory of the space's gatekeeper and is gone with a stop. Start the space to record new attempts."
+        } else if route == 479 { "OpenCode runs inside a running space. Start the space." }
+        else { "The setup commands run inside a running space. Start the space." }
+        return .Some(spaces_error(409,"space_not_running",message))
+    }
+    let op = if route == 463 { "setupJournal" } else if route == 464 { "setupRead" }
+        else if route == 479 { "setupReload" } else { "setupStart" }
+    let reply = if route == 480 { std.json.encode(commands) } else { "" }
+    let answer = place_io(PlaceCall { serial, op, reply }) ?? return .Some(problem(503,"Local place unavailable"))
+    let code = field_text(answer,"code")
+    if !code.is_empty() {
+        let status: u16 = if code == "invalid_setup_commands" { 400 } else if code == "space_setup_running" { 409 } else { 502 }
+        return .Some(json(status,answer.encode()))
+    }
+    if route == 463 || route == 464 { return .Some(json(200,answer.encode())) }
+    .None
+}

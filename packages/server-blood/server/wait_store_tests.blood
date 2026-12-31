@@ -1,0 +1,47 @@
+namespace server
+
+test "wait.lock excludes a second writer, transfers on close and rejects a replaced inode" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("wait-writer")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let root = "/tmp/opencode/wait-project"
+        let config = Access { port: 0, token: "", root, upstream: 0, profile: profile(path,root), watch_owner: "ses_owner" }
+        let next = config.clone()
+        let dir = std.os.DirFd.open_dir(config.profile.path)?
+        defer dir.close_quiet()
+        let scope = wait_scope(config,false)
+        let saved = {
+            let first = writer_open(mut config,"wait.lock")?
+            defer writer_close(move first)
+            let .Some(state) = wait_load(config,scope) else { assert false; return }
+            let timer = std.json.Value.parse(r#"{"source":"timer","args":{"minutes":5}}"#)?
+            assert state.file.journal.apply(scope,.Start,timer,ocwait.Context { token: "timer" }).status == 200
+            let data = std.json.encode(state.file)
+            assert checkpoint(dir,config,WAIT_FILE,"",data)
+            match (try writer_open(mut next,"wait.lock")) {
+                .Err(reason) => assert reason.code == std.os.EAGAIN,
+                .Ok(other) => { writer_close(move other); assert false },
+            }
+            assert wait_load(config,scope).is_some()
+            data
+        }
+        let writer = writer_open(mut next,"wait.lock")?
+        defer writer_close(move writer)
+        config = move next
+        assert wait_load(config,scope).is_some()
+        assert result_raw(dir,WAIT_FILE) == .Some(saved.clone())
+        let lock = "${config.profile.path}/wait.lock"
+        std.sys.Fs.rename(lock,"$lock.old")?
+        let replacement = dir.open_at_bytes(std.bytes.of_str("wait.lock"),std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL,0o600)?
+        defer std.os.close_quiet(move replacement)
+        std.os.write_all(replacement,config.writer_generation)?
+        assert wait_load(config,scope).is_none()
+        assert !checkpoint(dir,config,WAIT_FILE,saved,"{}")
+        assert result_raw(dir,WAIT_FILE) == .Some(saved)
+    }
+}

@@ -1,0 +1,54 @@
+namespace server
+
+test "a queued file keeps the name its message cites after a restart" {
+    // name, path, name OpenCode gets
+    let rows: Vec<(str, str, str)> = [
+        ("same-2.mp4", "/Users/me/Movies/same.mp4", "same-2.mp4"),
+        ("Talk (1080p).mp4", r"C:\Users\me\Talk [1080p].mp4", "Talk (1080p).mp4"),
+        ("talk.mp4", r"C:\Users\me\talk.mp4", r"C:\Users\me\talk.mp4"),
+        ("talk.mp4", r"c:\Users/me/talk.mp4", r"c:\Users/me/talk.mp4"),
+        ("talk.mp4", r"\\nas\media\talk.mp4", r"\\nas\media\talk.mp4"),
+        ("talk.mp4", r"/home/me/a\talk.mp4", "talk.mp4"),
+        ("talk.mp4", "/home/me/talk.mp4", "/home/me/talk.mp4"),
+        ("plain.txt", "", "plain.txt"),
+    ]
+    let files: Vec<std.json.Value> = []
+    for (name, path, _) in rows {
+        let file = std.json.object()
+        file.push("filename", .Str(name.clone()))
+        file.push("mimeType", .Str("text/plain"))
+        file.push("dataUrl", .Str("data:text/plain;base64,YWJj"))
+        if !path.is_empty() { file.push("agentPath", .Str(path.clone())) }
+        files.push(file.finish())
+    }
+    let raw = std.json.object()
+    raw.push("content", .Str("look"))
+    raw.push("attachments", queue_list(files))
+    raw.push("sendConfig", std.json.Value.parse(r#"{"providerID":"p","modelID":"m"}"#)?)
+    let item = queue_item(raw.finish(), "queued-1", 1, .None, false)?
+    let queue = ocqueue.Queue.new("one", 1)
+    let _ = queue.enqueue("ses_work", "/work", ocqueue.Item { id: "queued-1", message_id: "msg_00000000a", created_ms: 1, payload: std.json.encode(item) })?
+    let again = ocqueue.Queue.restore(queue.checkpoint(), "two", 2)?
+    let kept = queue_value(std.json.Value.parse(again.take("ses_work", "queued-1")?.payload)?, "attachments")
+    assert kept.len() == rows.len()
+    for i in 0..rows.len() {
+        let file = kept.at(i) ?? .Null
+        let (name, path, wire) = rows[i]
+        assert field_text(file, "filename") == name && field_text(file, "agentPath") == path
+        assert queue_wire_name(file) == wire
+    }
+}
+
+priv fn large_reply() -> http.Outcome { .Reply(json(200, "A".repeat(32 * 1048576))) }
+
+test "messages taken from the queue reach the client at any size" {
+    let output = GitOutput { bytes: 300 * 1048576 }
+    let meta = http.RequestMeta { request_id: 7, conn_id: http.ConnId { slot: 1, gen: 1 }, route_id: 115 }
+    git_reserve(mut output, meta)
+    assert git_send(mut output, meta, false, large_reply()) is .Reply(http.Response { status: 503, .. })
+    assert git_send(mut output, meta, false, large_reply(), true) is .Pull { .. }
+    let out = std.bytes.Bytes.new()
+    while git_pull(mut output, 7, mut out) is .More {}
+    assert out.len() == 32 * 1048576 && output.bytes == 300 * 1048576
+    assert queue_take_route(112) && queue_take_route(115) && !queue_take_route(111)
+}

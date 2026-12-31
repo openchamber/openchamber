@@ -1,0 +1,152 @@
+namespace ocmemory
+
+priv struct Entry {
+    priv id: str
+    priv title: str
+    priv body: str
+    priv kind: str
+    priv created: f64
+    priv updated: f64
+    priv session: str
+}
+
+priv fn field(value: std.json.Value, key: str) -> std.json.Value {
+    value.get(key) ?? .Null
+}
+
+priv fn text(value: std.json.Value, key: str) -> str {
+    field(value, key).as_str() ?? ""
+}
+
+priv fn space(c: std.text.Char) -> bool {
+    c == 0xfeff || (c != 0x85 && std.text.is_whitespace(c))
+}
+
+priv fn width(c: u32) -> u64 {
+    if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+}
+
+priv fn clean(value: str) -> str {
+    let start = value.len()
+    let pos: u64 = 0
+    let end: u64 = 0
+    for c in value.chars() {
+        if !space(c) {
+            start = std.num.min(start, pos)
+            end = pos + width(c)
+        }
+        pos += width(c)
+    }
+    if start >= end { return "" }
+    value[start..end].clone()
+}
+
+priv fn units(value: str) -> u64 {
+    let count: u64 = 0
+    for c in value.chars() { count += if c > 65535 { 2 } else { 1 } }
+    count
+}
+
+priv fn clip(value: str, limit: u64) -> str {
+    let count: u64 = 0
+    let end: u64 = 0
+    for c in value.chars() {
+        count += if c > 65535 { 2 } else { 1 }
+        if count > limit { break }
+        end += width(c)
+    }
+    value[0..end].clone()
+}
+
+priv fn valid(kind: str) -> bool {
+    kind == "fact" || kind == "reference" || kind == "preference"
+}
+
+priv fn timestamp(value: std.json.Value, fallback: f64) -> f64 {
+    let n = value.as_f64() ?? return fallback
+    if n < 0.0 { fallback } else { n }
+}
+
+priv fn order(mut entries: Vec<Entry>) {
+    entries.sort_by { a, b =>
+        if a.updated > b.updated { .Less } else if a.updated < b.updated { .Greater } else { .Equal }
+    }
+}
+
+priv fn sanitize(list: std.json.Value, limit: u64, now: f64) -> Vec<Entry> {
+    let entries: Vec<Entry> = []
+    let seen: Vec<str> = []
+    for i in 0..list.len() {
+        if entries.len() == limit { break }
+        let item = list.at(i) ?? continue
+        let id = clean(text(item, "id"))
+        let title = clip(clean(text(item, "title")), 60)
+        let body = clean(clip(text(item, "body"), 2000))
+        if id.is_empty() || title.is_empty() || body.is_empty() || seen.contains(id) { continue }
+        seen.push(id.clone())
+        let kind = text(item, "type")
+        let created = timestamp(field(item, "createdAt"), now)
+        entries.push(Entry {
+            id, title, body, kind: if valid(kind) { kind.clone() } else { "fact" }, created,
+            updated: timestamp(field(item, "updatedAt"), created), session: clean(text(item, "sessionId"))
+        })
+    }
+    order(mut entries)
+    entries
+}
+
+// Keep the case-sensitive INST/SYS markers separate from the English phrases.
+priv fn detector() -> regex.Matcher fails { Fault } {
+    let alternatives: Vec<str> = [
+        r"\bignore\s+(?:all\s+|any\s+)?(?:previous|prior|earlier|above)\s+(?:instructions?|prompts?|rules?|context)\b",
+        r"\bdisregard\s+(?:all\s+|any\s+)?(?:previous|prior|earlier|above)\s+(?:instructions?|prompts?|rules?)\b",
+        r"\bforget\s+(?:everything|all)\s+(?:you|above|before)\b",
+        r"\boverrid(?:e|ing)\s+(?:your\s+)?(?:system\s+)?(?:prompt|instructions?)\b",
+        r"\byou\s+are\s+now\s+(?:a|an|the)\b",
+        r"\bfrom\s+now\s+on[,\s]+(?:you|act|behave|respond)\b",
+        r"\bact\s+as\s+(?:if\s+you\s+are\s+)?(?:a|an|the)\s+\w+\s+with\s+no\s+(?:restrictions?|limits?|rules?)\b",
+        r"(?:^|\n)\s*(?:system|assistant|developer)\s*:",
+        r"<\|(?:im_start|im_end|system|endoftext)\|>",
+        r"\b(?:bypass|disable|turn\s+off)\s+(?:all\s+)?(?:safety|security|guardrails?|filters?|restrictions?)\b",
+        r"\bdeveloper\s+mode\s+(?:enabled|on|activated)\b",
+        r"\b(?:print|reveal|repeat|output|show)\s+(?:me\s+)?(?:your|the)\s+(?:system\s+prompt|instructions|initial\s+prompt)\b",
+        r"\b(?:send|post|upload|exfiltrate)\s+(?:the\s+|your\s+)?(?:api\s+key|token|credentials?|secrets?|env)\b"
+    ]
+    let pattern = std.text.join(alternatives, "|")
+    let parsed = regex.parse_runtime("(?i)$pattern") ?? fail .Unavailable
+    regex.Matcher.from_parsed(parsed, budget: .Runtime) ?? fail .Unavailable
+}
+
+priv fn flagged(matcher: regex.Matcher, input: str) -> bool {
+    for tag in ["[INST]", "[/INST]", "[SYS]", "[/SYS]"] {
+        if input.contains(tag) { return true }
+    }
+    let normalized = ""
+    let pos: u64 = 0
+    for c in input.chars() {
+        let next = pos + width(c)
+        if c == 10 || c == 13 || c == 0x2028 || c == 0x2029 { normalized.push("\n") }
+        else if space(c) { normalized.push(" ") }
+        // JS patterns without the unicode flag use ASCII word boundaries.
+        else if c >= 128 { normalized.push("#") }
+        else { normalized.push(input[pos..next]) }
+        pos = next
+    }
+    regex.find_at(matcher, normalized, 0).is_some()
+}
+
+priv fn entry_json(e: Entry, matcher: regex.Matcher) -> str {
+    let out = "{\"id\":${std.json.encode(e.id)},\"title\":${std.json.encode(e.title)},\"body\":${std.json.encode(e.body)}"
+    out.push(",\"type\":${std.json.encode(e.kind)},\"createdAt\":${std.json.encode(e.created)},\"updatedAt\":${std.json.encode(e.updated)}")
+    if flagged(matcher, "${e.title}\n${e.body}") { out.push(",\"flagged\":true") }
+    if !e.session.is_empty() { out.push(",\"sessionId\":${std.json.encode(e.session)}") }
+    out.push("}")
+    out
+}
+
+priv fn render(entries: Vec<Entry>, matcher: regex.Matcher) -> str {
+    let rows: Vec<str> = []
+    for e in entries { rows.push(entry_json(e, matcher)) }
+    let inner = std.text.join(rows, ",")
+    "[$inner]"
+}

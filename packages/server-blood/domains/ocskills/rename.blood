@@ -1,0 +1,22 @@
+namespace ocskills
+
+/// The rename that refuses a taken name. std has only the one that replaces.
+pub shareable extern service Names {
+    @target(os = "linux") fn linux(from_dir: i32, from: std.ffi.CStr, to_dir: i32, to: std.ffi.CStr, flags: u32) -> i32 fails { std.os.Errno } = "renameat2"
+    @target(os = "macos") fn macos(from_dir: i32, from: std.ffi.CStr, to_dir: i32, to: std.ffi.CStr, flags: u32) -> i32 fails { std.os.Errno } = "renameatx_np"
+}
+
+/// Renames inside one folder in a single step, only if the new name is free: EEXIST otherwise.
+/// Some network disks cannot do that: EINVAL, ENOSYS or ENOTSUP.
+pub fn rename_new(dir: std.os.DirFd, from: str, to: str) needs { Names } fails { std.os.Errno } {
+    let fd = dir.raw_fd()
+    provide { std.mem.Arena } {
+        let old = std.ffi.CStr.from_str(from) ?? fail std.os.Errno { code: std.os.ENOENT }
+        let new = std.ffi.CStr.from_str(to) ?? fail std.os.Errno { code: std.os.ENOENT }
+        if std.os.target() is .Linux {
+            let _ = Names.linux(fd,old,fd,new,1)?
+        } else if std.os.target() is .MacOs {
+            let _ = Names.macos(fd,old,fd,new,4)?
+        } else { fail std.os.Errno { code: std.os.ENOSYS } }
+    }
+}

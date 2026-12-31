@@ -1,0 +1,65 @@
+namespace ocknowledge
+
+priv struct IdentityRow { id: str, json: str }
+
+// Same acceptance as recordSchema in web/server/lib/project-identity/runtime.ts.
+// One damaged record hides that project alone.
+priv fn identity_row(record: std.json.Value) -> Option<IdentityRow> {
+    if !record.is_object() || get_field(record, "resolvedAt").as_f64().is_none() { return .None }
+    let config = get_field(record, "gitConfig")
+    if record.get_view("gitConfig").is_none() { return .None }
+    if !config.is_null() && ((get_field(config, "path").as_str() ?? "").is_empty() ||
+        get_field(config, "mtimeMs").as_f64().is_none() || get_field(config, "size").as_f64().is_none()) {
+        return .None
+    }
+    if record.get_view("pendingFrom").is_some() && (get_field(record, "pendingFrom").as_str() ?? "").is_empty() { return .None }
+    if record.get_view("pendingStep").is_some() && get_field(record, "pendingStep").as_u64().is_none() { return .None }
+    let identity = get_field(record, "identity")
+    let kind = get_field(identity, "kind").as_str() ?? ""
+    let id = get_field(identity, "id").as_str() ?? ""
+    if kind == "path" {
+        if id.is_empty() { return .None }
+        return .Some(IdentityRow { id: id.clone(), json: "{\"kind\":\"path\",\"id\":${std.json.encode(id)}}" })
+    }
+    if kind != "git" || !git_id(id) || !get_field(identity, "subpath").is_str() { return .None }
+    let remote = get_field(identity, "remote")
+    let name = get_field(remote, "name").as_str() ?? ""
+    let url = get_field(remote, "url").as_str() ?? ""
+    let subpath = get_field(identity, "subpath").as_str() ?? ""
+    if name.is_empty() || url.is_empty() { return .None }
+    let body = "{\"kind\":\"git\",\"id\":${std.json.encode(id)}"
+    body.push(",\"remote\":{\"name\":${std.json.encode(name)},\"url\":${std.json.encode(url)}}")
+    body.push(",\"subpath\":${std.json.encode(subpath)}")
+    if identity.get_view("upstream").is_some() {
+        let upstream = get_field(identity, "upstream").as_str() ?? ""
+        if upstream.is_empty() { return .None }
+        body.push(",\"upstream\":${std.json.encode(upstream)}")
+    }
+    body.push("}")
+    .Some(IdentityRow { id: id.clone(), json: body.clone() })
+}
+
+// Reads the recorded identity and the checkouts that share its storage.
+// It never probes Git, adopts data or repairs the registry. `.None` means
+// the registry could not be read, which differs from an unrecorded project.
+pub fn identity_view(profile: str, id: str) -> Option<str> needs { std.sys.Fs } {
+    let loaded = json_file("$profile/project-identities.json") ?? return .None
+    let identity = "null"
+    let shared: Vec<str> = []
+    if loaded is .Some(registry) {
+        let projects = get_field(registry, "projects")
+        if get_field(registry, "version").as_u64() != .Some(1) || !projects.is_object() { return .None }
+        if identity_row(get_field(projects, id)) is .Some(mine) {
+            identity = mine.json.clone()
+            if projects is .Object { keys, values } {
+                for i in 0..keys.len() {
+                    if keys.get(i) == id { continue }
+                    if identity_row(values.get(i)) is .Some(row) {
+                        if row.id == mine.id { shared.push(keys.get(i).clone()) }
+                    }
+                }
+            }
+        }
+    }
+    .Some("{\"projectId\":${std.json.encode(id)},\"identity\":$identity,\"sharedWith\":${std.json.encode(shared)}}")
+}

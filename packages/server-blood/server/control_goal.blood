@@ -1,0 +1,72 @@
+namespace server
+
+priv fn goal_target(row: std.json.Value, id: str) -> bool {
+    let oc = (row.get("metadata") ?? .Null).get("openchamber") ?? .Null
+    ocgoals.valid_id(id) && answer_unique(row) &&
+        fork_detached(oc,["lead","poolId","roundId","squadId","movedTo","reviewSessionID","btwSessionID"])
+}
+
+priv fn control_goal_current(config: Access, id: str, goal_id: str, parent: str = "") -> bool
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let .Some(row) = dispatch_session(config,id) else { return false }
+    let .Some(goal) = ocgoals.parse(row.row.get("metadata") ?? .Null) else { return false }
+    !row.archived && row.parent == parent && goal_target(row.row,id) && goal.id == goal_id &&
+        goal.status == "active" && dispatch_allowed(config)
+}
+
+// The session writer and result locks are already held. Replace the whole
+// goal so that accounting and evaluation state from an old run cannot leak.
+priv fn control_goal_save(config: Access, row: std.json.Value, id: str, goal_id: str, text: str,
+    budget: Option<u64>, now: u64, parent: str = "") -> bool needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let previous = work_read(config,id)
+    if previous.status != 200 || (std.json.Value.parse(previous.body) ?? .Null) != row { return false }
+    let .Some(active) = dispatch_active(config) else { return false }
+    if active.get_view(id).is_some() || !dispatch_allowed(config) { return false }
+    let store = ocgoals.Store.new(config.profile.path)
+    let .Some(goal) = store.create(id,goal_id,text,budget,now) else { return false }
+    let expected = goal_metadata(row,goal)
+    let call = ocsession.Call { kind: .Update, id: id.clone(), directory: config.root.clone(),
+        body: "{\"metadata\":${expected.encode()}}" }
+    if work_write(config,call,previous.body).status != 204 { return false }
+    let .Some(saved) = dispatch_session(config,id) else { return false }
+    let .Some(current) = dispatch_active(config) else { return false }
+    !saved.archived && saved.parent == parent && (saved.row.get("metadata") ?? .Null) == expected &&
+        current.get_view(id).is_none() && dispatch_allowed(config)
+}
+
+priv fn goal_metadata(row: std.json.Value, goal: ocgoals.Goal) -> std.json.Value {
+    let record = std.json.object()
+    record.push("id",.Str(goal.id.clone()))
+    record.push("objective",.Str(goal.objective.clone()))
+    record.push("objectiveFile",.Bool(goal.objective_file))
+    record.push("status",.Str(goal.status.clone()))
+    record.push("tokenBudget",if goal.budget is .Some(n) { std.json.Value.from_u64(n) } else { .Null })
+    for key in ["tokensUsed","turnsUsed","blockedStreak"] { record.push(key,std.json.Value.from_u64(0)) }
+    for key in ["note","statusReason","lastAccountedMessageID"] { record.push(key,.Str("")) }
+    for key in ["createdAt","updatedAt"] { record.push(key,std.json.Value.from_u64(goal.created)) }
+    let metadata = row.get("metadata") ?? .Null
+    let oc = service_replace(metadata.get("openchamber") ?? .Null,"goal",.Some(record.finish()))
+    service_replace(metadata,"openchamber",.Some(oc))
+}
+
+priv fn goal_partial(id: str, directory: str) -> ocdispatch.Reply {
+    let body = std.json.object()
+    body.push("error",.Str("Dispatch could not be confirmed. Do not retry."))
+    body.push("partial",.Bool(true))
+    body.push("partialAction",.Str("goal-configured"))
+    body.push("sessionId",.Str(id.clone()))
+    body.push("directory",.Str(directory.clone()))
+    ocdispatch.Reply { status: 503, json: body.finish().encode() }
+}
+
+priv fn goal_intro(budget: Option<u64>, id: str = "") -> str {
+    let text = "<system-reminder>\nGoal mode is active for this session. The next user message defines the goal objective."
+    if budget is .Some(n) { text.push(" A token budget of $n tokens applies to this goal.") }
+    text.push("\n\n")
+    text.push(GOAL_INSTRUCTIONS)
+    text.push("\n</system-reminder>")
+    let key = if id.is_empty() { "" } else { "\"id\":${std.json.encode(id)}," }
+    "{${key}\"text\":${std.json.encode(text)},\"resume\":false}"
+}
+
+priv const GOAL_INSTRUCTIONS: str = "Work autonomously through the entire objective in this one run. The user is away and is not reading progress updates.\n- When a step is finished, start the next one in the same run.\n- Decide open questions yourself with the most sensible default, note the choice, and go on.\n- When something fails, find the cause and try another route.\n- When one part needs the user, finish every other part first.\n- Check each part by running it, and fix what the check finds.\n- Autonomy covers the objective's own work. Leave out irreversible or outward-facing actions it does not ask for.\n\nYour final message is read by an independent check, and it ends the run. Send it only when the whole objective is done and verified, or when only the user can unblock you. Stopping with work you could still do yourself is an early stop.\n\nBefore that message, stop every background command you started that does not finish on its own, such as a dev server or a watcher.\n\nEnd that message with a short status block, in the language of your reply, with exactly these four lines:\n- Done: what is finished.\n- Verified: how you checked it (the command, test or file), or \"not verified\".\n- Remaining: the parts of the objective you still have to do yourself, or \"nothing\".\n- Needs from the user: what only the user can provide before you can go on (credentials, access, a choice you cannot safely default), or \"nothing\".\nUnless the objective asks for them, testing in the app, review and committing are the user's steps after the work, not remaining work and not blockers. When it asks for them, such as a commit or a pull request, they are part of the work. Report what is true: unfinished work goes in Remaining."

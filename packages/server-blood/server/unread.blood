@@ -1,0 +1,101 @@
+namespace server
+
+priv fn marked_metadata(current: std.json.Value, mark: std.json.Value) -> Option<std.json.Value> {
+    let fields = std.json.object()
+    let chamber = std.json.object()
+    let previous = std.json.object()
+    if current is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys.get(i) != "openchamber" { fields.push(keys.get(i), values.get(i)) }
+        }
+    } else if current != .Null { return .None }
+    let local = current.get("openchamber") ?? .Null
+    if local is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys.get(i) != "markedUnread" { chamber.push(keys.get(i), values.get(i)) }
+        }
+    } else if local != .Null { return .None }
+    if mark != .Null {
+        if local.get_view("markedUnread") is .Some(old) && old is .Object { keys, values } {
+            for i in 0..keys.len() {
+                if keys.get(i) != "at" { previous.push(keys.get(i), values.get(i)) }
+            }
+        }
+        previous.push("at", mark.get("at") ?? return .None)
+        chamber.push("markedUnread", previous.finish())
+    }
+    fields.push("openchamber", chamber.finish())
+    .Some(fields.finish())
+}
+
+priv fn mark_unread(req: http.Request, config: Access) -> http.Outcome needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let id = req.param(0) ?? ""
+    let body = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? .Null)
+    let patch = body.get("patch") ?? .Null
+    let local = patch.get("openchamber") ?? .Null
+    let .Some(mark) = local.get_view("markedUnread") else { return .Reply(problem(400, "Expected an unread mark")) }
+    let at = (mark.get("at") ?? .Null).as_u64() ?? 0
+    if req.query().len > 0 || !safe_id(id) || patch.len() != 1 || local.len() != 1 ||
+        (mark != .Null && (mark.len() != 1 || at == 0 || at > 9007199254740991)) {
+        return .Reply(problem(400, "Invalid unread mark"))
+    }
+    if body.get_view("directory") is .Some(dir) && dir != .Null && (dir.as_str() ?? "") != config.root {
+        return .Reply(problem(403, "Directory not authorized"))
+    }
+    if refusal(config, config.root, false) is .Some(answer) { return .Reply(answer) }
+    let path = "/api/session/$id"
+    let .Some(reply) = execute(config, path, .None) else { return .Reply(problem(502, "Session unavailable")) }
+    if reply.status < 200 || reply.status >= 300 { return upstream_response(move reply) }
+    if reply.status != 200 { return .Reply(problem(502, "Unexpected session read response")) }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? .Null
+    let session = doc.get("data") ?? .Null
+    if field_text(session, "id") != id { return .Reply(problem(502, "Invalid session response")) }
+    let .Some(merged) = marked_metadata(session.get("metadata") ?? .Null, mark) else {
+        return .Reply(problem(502, "Invalid session metadata"))
+    }
+    let payload = "{\"metadata\":${merged.encode()}}"
+    if payload.len() > 1048576 { return .Reply(problem(413, "Session metadata too large")) }
+    if refusal(config, config.root, false) is .Some(answer) { return .Reply(answer) }
+    let .Some(write) = signed_request(config, path, .Some(payload.clone()), false, true) else {
+        return .Reply(problem(503, "OpenCode unavailable"))
+    }
+    let result = opencode_execute(write.with_max_response_bytes(16777216)) ?? return .Reply(problem(502, "Session update failed"))
+    if result.status < 200 || result.status >= 300 { return upstream_response(move result) }
+    if result.status != 204 { return .Reply(problem(502, "Unexpected session update response")) }
+    .Reply(json(200, move payload))
+}
+
+priv fn mark_viewed(req: http.Request, config: Access) -> http.Outcome {
+    let id = req.param(0) ?? ""
+    let body = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? .Null)
+    let idle = (body.get("idle") ?? .Null).as_u64() ?? 0
+    if !safe_id(id) || req.query().len > 0 || body.len() != 1 || idle == 0 || idle > 9007199254740991 {
+        return .Reply(problem(400, "Invalid session view"))
+    }
+    let .Some(signed) = signed_request(config, "/api/session/$id/view", .Some("{\"idle\":$idle}")) else {
+        return .Reply(problem(503, "OpenCode unavailable"))
+    }
+    .Pipe { upstream: signed, flight: http.FlightId.new(1) }
+}
+
+priv fn unread_records(data: std.json.Value, since: u64) -> std.json.Value {
+    let .List { items } = data else { return ocunread.overlay(data, .Some(since)) }
+    let result: buf<std.json.Value> = std.buf.new()
+    for i in 0..items.len() { result.push(ocunread.overlay(items.get(i), .Some(since))) }
+    .List { items: result }
+}
+
+priv fn unread_page(raw: str, since: u64) -> Option<str> {
+    let body = std.json.Value.parse(raw) ?? return .None
+    if body is .Object { keys, values } && body.get_view("data").is_some() {
+        let out = std.json.object()
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            let value = values.get(i)
+            if key == "data" { out.push(key, unread_records(value, since)) }
+            else { out.push(key, value) }
+        }
+        return .Some(out.finish().encode())
+    }
+    .Some(unread_records(body, since).encode())
+}

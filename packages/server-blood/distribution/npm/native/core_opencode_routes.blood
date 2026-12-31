@@ -1,0 +1,158 @@
+namespace core
+
+pub fn core_opencode_upgrade_refusal(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let capability = c.arg(0)
+    if c.ct(c.get(capability, "supported")?)? { return c.boolean(false) }
+    let reason = c.get(capability, "reason")?
+    let bundled = c.cis(reason, "bundled")?
+    let message = if bundled { "OpenCode is bundled with OpenChamber Desktop and updates with the app." }
+        else if c.cis(reason, "policy")? { "Your administrator manages this OpenCode installation." }
+        else { "This OpenCode runtime cannot be upgraded by OpenChamber." }
+    let code = if bundled { "OPENCODE_UPGRADE_MANAGED_BY_OPENCHAMBER" } else { "OPENCODE_UPGRADE_UNSUPPORTED" }
+    let _ = plugin_reply(c, c.arg(1), 409, c.co(["success", "code", "error"], [c.boolean(false), c.string(code)?, c.string(message)?])?)?
+    c.boolean(true)
+}
+
+priv fn opencode_reported_version(c: Call, info: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let version = c.cfg_opt(info, "version")?
+    if !(core.napi.js_type(c.env, version)? is .Text) { return c.null() }
+    let text = c.text(version)?
+    if !text.starts_with("v") { return version }
+    c.method(version, "slice", [c.number(1.0)?])?
+}
+
+// The status endpoint also compares the running version with the registry one.
+// A bundled or administrator-managed binary never offers an update here.
+pub fn core_opencode_version(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let upstream = c.arg(0)
+    let info = c.arg(1)
+    let field = c.text(c.arg(2))?
+    let failure = c.text(c.arg(3))?
+    if !c.ct(c.get(upstream, "ok")?)? {
+        let message = c.cfg_opt(info, "error")?
+        if !c.ct(message)? { message = c.get(upstream, "statusText")? }
+        if !c.ct(message)? { message = c.string(failure)? }
+        let missing = if field == "healthy" { c.boolean(false) } else { c.null() }
+        return c.co(["status", "body"], [c.get(upstream, "status")?, c.co([field, "error"], [missing, message])?])?
+    }
+    let current = opencode_reported_version(c, info)?
+    let body = c.object()?
+    if field == "version" { c.set(body, "version", current)? } else {
+        let latest = c.arg(4)
+        let capability = c.arg(5)
+        let known = c.ct(current)? && c.ct(latest)?
+        let reason = c.get(capability, "reason")?
+        let newer = known && !c.cis(reason, "bundled")? && !c.cis(reason, "policy")?
+            && core.napi.js_f64(c.env, c.call(c.arg(6), c.undefined(), [latest, current])?)? > 0.0
+        c.set(body, "available", if known { c.boolean(newer) } else { c.null() })?
+        c.set(body, "currentVersion", current)?
+        c.set(body, "latestVersion", if c.ct(latest)? { latest } else { c.null() })?
+        c.set(body, "upgrade", capability)?
+    }
+    c.co(["status", "body"], [c.number(200.0)?, body])?
+}
+
+pub fn core_opencode_settings_refusal(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let body = c.arg(1)
+    let surface = c.arg(2)
+    let res = c.arg(3)
+    let key = c.string("outboundProxyUrl")?
+    if !c.ct(body)? || !c.ct(c.method(c.cg("Object")?, "hasOwn", [body, key])?)? { return c.boolean(false) }
+    if c.ct(plugin_call(c, "isEnterpriseMode", [])?)? {
+        let _ = plugin_refuse(c, res, 403, c.text(c.get(c.arg(0), "ENTERPRISE_MODE_ERROR")?)?, "enterprise_mode")?
+        return c.boolean(true)
+    }
+    let parsed = c.method(c.get(c.arg(0), "outboundProxyUrlSchema")?, "safeParse", [c.get(body, "outboundProxyUrl")?])?
+    if !c.ct(c.get(parsed, "success")?)? {
+        let _ = plugin_refuse(c, res, 400, "Enter an HTTP or HTTPS proxy URL without credentials or a path.", "")?
+        return c.boolean(true)
+    }
+    if c.cis(surface, "mobile")? || c.cis(surface, "vscode")? {
+        let _ = plugin_refuse(c, res, 403, "The outbound proxy cannot be changed from this client.", "")?
+        return c.boolean(true)
+    }
+    if c.ct(plugin_call(c, "supportsOutboundProxySetting", [])?)? { return c.boolean(false) }
+    let _ = plugin_refuse(c, res, 501, "This server runtime cannot apply a saved outbound proxy. Configure the launch environment instead.", "")?
+    c.boolean(true)
+}
+
+pub fn core_opencode_provider_input(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let body = c.arg(0)
+    let res = c.arg(1)
+    let id = c.cfg_opt(body, "providerID")?
+    if !(core.napi.js_type(c.env, id)? is .Text) { id = c.cfg_opt(body, "providerId")? }
+    let name = c.cs_trim(id)?
+    let config = c.cfg_opt(body, "config")?
+    let scope = c.cfg_opt(body, "scope")?
+    if !(core.napi.js_type(c.env, scope)? is .Text) { scope = c.string("user")? }
+    if name == "" {
+        let _ = plugin_refuse(c, res, 400, "Provider ID is required", "")?
+        return c.null()
+    }
+    if !(core.napi.js_type(c.env, config)? is .Object) || core.napi.js_is_array(c.env, config)? {
+        let _ = plugin_refuse(c, res, 400, "Provider config is required", "")?
+        return c.null()
+    }
+    if !c.cis(scope, "user")? && !c.cis(scope, "project")? && !c.cis(scope, "custom")? {
+        let _ = plugin_refuse(c, res, 400, "Invalid scope", "")?
+        return c.null()
+    }
+    c.co(["providerID", "config", "scope"], [c.string(name)?, config, scope])?
+}
+
+// The user layer can hold the provider in several files, so it is removed until none is left.
+pub fn core_opencode_provider_remove(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let remove = c.arg(0)
+    let id = c.arg(1)
+    let dir = c.arg(2)
+    let user = c.string("user")?
+    let removed = false
+    while c.ct(c.call(remove, c.undefined(), [id, dir, user])?)? { removed = true }
+    if c.ct(dir)? && c.ct(c.call(remove, c.undefined(), [id, dir, c.string("project")?])?)? { removed = true }
+    if c.ct(c.call(remove, c.undefined(), [id, dir, c.string("custom")?])?)? { removed = true }
+    c.boolean(removed)
+}
+
+pub fn core_opencode_route_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let action = c.text(c.arg(0))?
+    let res = c.arg(1)
+    let error = c.arg(2)
+    let status = c.cfg_opt(error, "statusCode")?
+    let number = core.napi.js_type(c.env, status)? is .Number
+    if action == "disable" && number && core.napi.js_f64(c.env, status)? == 400.0 {
+        return plugin_reply(c, res, 400, c.cfg_one("error", c.get(error, "message")?)?)?
+    }
+    let (label, fallback) = match action {
+        "settings" => ("Failed to read settings", "Failed to read settings"),
+        "resolution" => ("Failed to resolve OpenCode binary", "Failed to resolve OpenCode binary"),
+        "disabled" => ("Failed to read disabled providers", "Failed to read disabled providers"),
+        "disable" => ("Failed to update disabled providers", "Failed to update disabled providers"),
+        "sources" => ("Failed to get provider sources", "Failed to get provider sources"),
+        "save" => ("Failed to upsert provider config", "Failed to save provider config"),
+        "renew" => ("Failed to renew provider account", "Failed to renew provider account"),
+        "discover" => ("", "Failed to discover provider models"),
+        "disconnect" => ("Failed to disconnect provider", "Failed to disconnect provider"),
+        "readAgents" => ("Failed to read AGENTS.md", "Failed to read AGENTS.md"),
+        _ => ("Failed to write AGENTS.md", "Failed to write AGENTS.md"),
+    }
+    if label != "" { let _ = c.method(c.cg("console")?, "error", [c.string("$label:")?, error])? }
+    let message = c.string(fallback)?
+    match action {
+        "renew" | "discover" => { if c.ct(c.arg(3))? { message = c.get(error, "message")? } }
+        "sources" | "save" | "disconnect" | "writeAgents" => {
+            if c.cs_nil(error)? {
+                core.napi.js_raise(c.env, "TypeError", "Cannot read properties of ${c.cs(error)?} (reading 'message')")?
+            }
+            let own = c.get(error, "message")?
+            if c.ct(own)? { message = own }
+        }
+        _ => {}
+    }
+    let body = c.cfg_one("error", message)?
+    if action == "discover" {
+        let code = c.cfg_opt(error, "code")?
+        c.set(body, "code", if core.napi.js_type(c.env, code)? is .Text { code } else { c.string("discovery_failed")? })?
+    }
+    if !number || (action != "save" && action != "discover") { status = c.number(500.0)? }
+    c.method(c.method(res, "status", [status])?, "json", [body])?
+}

@@ -1,0 +1,56 @@
+namespace core
+
+priv fn service_granted(c: Call, grants: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_array(c.env, grants)? && core.napi.js_is_true(c.env, c.method(grants, "includes", [c.string("service")?])?)?
+}
+
+pub fn guest_service_allowed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !service_granted(c, c.arg(0))? { return c.boolean(false) }
+    if !core.napi.js_truthy(c.env, c.arg(1))? { return c.boolean(true) }
+    c.boolean(!core.napi.js_truthy(c.env, c.get(c.arg(1), "pinPending")?)? && service_granted(c, c.arg(2))?)
+}
+
+pub fn guest_service_env(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    let keys = store_keys(c, c.arg(0))?
+    for i in 0..core.napi.js_len(c.env, keys)?.to_u64() {
+        let key = core.napi.js_at(c.env, keys, i.to_u32())?
+        let canonical = c.text(c.method(key, "toUpperCase", [])?)?
+        for allowed in ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TEMP", "TMP", "TZ",
+            "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+            "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "USERPROFILE", "HOMEDRIVE", "HOMEPATH",
+            "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "SYSTEMROOT", "SYSTEMDRIVE", "COMSPEC", "PATHEXT", "WINDIR"] {
+            if canonical == allowed {
+                let name = c.text(key)?
+                c.set(result, name, c.get(c.arg(0), name)?)?
+                break
+            }
+        }
+    }
+    result
+}
+
+priv fn service_remove(c: Call, target: u64, key: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "deleteProperty", [target, key])?
+}
+
+pub fn guest_service_setting(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let copy = c.arg(0)
+    let id = c.text(c.arg(1))?
+    if core.napi.js_type(c.env, c.arg(3))? == .Undefined {
+        let disabled = c.get(copy, "disabledGuests")?
+        if core.napi.js_is_true(c.env, c.arg(2))? {
+            service_remove(c, disabled, c.arg(1))?
+            service_remove(c, c.get(copy, "pendingSyncRemovals")?, c.arg(1))?
+        } else { c.set(disabled, id, c.boolean(true))? }
+    } else {
+        let overrides = c.get(copy, "serviceSocketOverrides")?
+        let sockets = c.arg(3)
+        let path = c.arg(4)
+        if core.napi.js_truthy(c.env, path)? { c.set(sockets, c.text(c.arg(2))?, path)? }
+        else { service_remove(c, sockets, c.arg(2))? }
+        if core.napi.js_len(c.env, store_keys(c, sockets)?)? > 0 { c.set(overrides, id, sockets)? }
+        else { service_remove(c, overrides, c.arg(1))? }
+    }
+    copy
+}

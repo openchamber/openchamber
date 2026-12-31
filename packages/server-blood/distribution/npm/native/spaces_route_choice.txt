@@ -1,0 +1,3 @@
+spaces.candidates machine_candidates call
+spaces.settle machine_settle call
+spaces.hiddenSections machine_hidden_sections call

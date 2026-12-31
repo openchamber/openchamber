@@ -1,0 +1,66 @@
+namespace core
+
+priv fn speech_model(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.text(c.arg(0))?
+    let sep = raw.find("/") ?? 0
+    if sep == 0 || sep+1 == raw.len() {
+        core.napi.js_throw(c.env,core.napi.js_new(c.env,c.arg(1),[c.string("No OpenCode model is chosen. Pick one in Settings > Voice.")?,c.number(400.0)?])?)?
+    }
+    let ref = c.object()?
+    c.set(ref,"providerID",c.string(raw[0..sep].clone())?)?
+    c.set(ref,"id",c.string(raw[sep+1..raw.len()].clone())?)?
+    ref
+}
+priv fn speech_sniff(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let hex = c.text(c.arg(0))?
+    let second = core.napi.js_f64(c.env,c.arg(1))?.to_u64()
+    let kind = if hex.starts_with("52494646") { "wav" }
+        else if hex.starts_with("494433") || hex.starts_with("ff") && (second & 0xe6) == 0xe2 { "mpeg" }
+        else if hex.starts_with("4f676753") { "ogg" }
+        else if hex.starts_with("664c6143") { "flac" }
+        else if hex.starts_with("ff") && (second & 0xf6) == 0xf0 { "aac" }
+        else if hex.len() == 16 && hex.ends_with("66747970") { "mp4" }
+        else if hex.starts_with("1a45dfa3") { "webm" } else { "" }
+    if kind.is_empty() { c.null() } else { c.string("audio/$kind")? }
+}
+priv fn speech_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let tag = c.text(c.arg(0))?
+    let message = c.text(c.arg(1))?
+    let model = c.text(c.arg(2))?
+    let status: f64 = match tag {
+        "ModelNotFoundError" | "UnsupportedModelError" => 409.0,
+        "InvalidRequestError" => 400.0,
+        "ServiceUnavailableError" => 503.0,
+        "ProviderRequestError" => 502.0,
+        _ => return c.null(),
+    }
+    let unreadable = tag == "ProviderRequestError" && message.ends_with("sent an invalid stream event")
+    let text = if tag == "ModelNotFoundError" { "$model is not available in OpenCode now. Pick another model in Settings > Voice." }
+        else if unreadable { "OpenCode could not read the response from $model. Try again, or pick another model in Settings > Voice." }
+        else if tag == "ProviderRequestError" { "$model: $message" } else { message.clone() }
+    core.napi.js_new(c.env,c.arg(3),[c.string(text)?,c.number(status)?,if unreadable { c.string("provider_response_unreadable")? } else { c.undefined() }])?
+}
+priv fn speech_catalog(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let providers = c.arg(1)
+    let out = c.object()?
+    c.set(out,"status",c.string("ready")?)?
+    for kind in ["speech","transcription"] {
+        let rows: Vec<u64> = []
+        for i in 0..core.napi.js_len(c.env,c.arg(0))? {
+            let item = core.napi.js_at(c.env,c.arg(0),i)?
+            if !c.sp_yes(c.get(item,"enabled")?)? || !core.napi.js_is(c.env,c.get(item,"type")?,kind)? { continue }
+            let provider = c.get(item,"providerID")?
+            let name = c.method(providers,"get",[provider])?
+            let row = c.object()?
+            let id = c.text(c.get(item,"id")?)?
+            c.set(row,"id",c.string("${c.text(provider)?}/$id")?)?
+            c.set(row,"name",c.get(item,"name")?)?
+            c.set(row,"provider",if c.sp_absent(name)? { provider } else { name })?
+            let voices = if kind == "speech" { c.call(c.arg(2),c.undefined(),[c.get(item,"modelID")?])? } else { core.napi.js_list(c.env,[])? }
+            c.set(row,"voices",voices)?
+            rows.push(row)
+        }
+        c.set(out,kind,c.method(core.napi.js_list(c.env,rows)?,"sort",[c.arg(3)])?)?
+    }
+    out
+}

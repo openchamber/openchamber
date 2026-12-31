@@ -1,7 +1,7 @@
 import * as net from 'node:net';
 import { spawnOwnedProcess } from './owned-process';
 import type { ManagedProcessRegistry } from './opencodeProcessRegistry';
-import { canUseDarwinProcessLease } from '../../web/server/lib/opencode/darwin-process-lease.js';
+import { canUseDarwinProcessLease } from '../../host-shared/lib/opencode/darwin-process-lease.js';
 
 export async function allocateManagedOpenCodePort(): Promise<number> {
   return await new Promise((resolve, reject) => {

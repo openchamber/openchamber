@@ -63,7 +63,7 @@ const voteLabels: ChangeRequestVoteLabel[] = [
 const setUp = async () => {
   const { useSourceControlProviderRegistry } = await import('@/lib/source-control/providers/registry');
   const { githubLikeDescriptor, changeHostDescriptor } = await import('@/lib/source-control/providers/descriptor.fixture');
-  const { createWebAPIs } = await import('../../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../../browser/src/api/index');
   const ordered = [githubLikeDescriptor(), changeHostDescriptor()];
   useSourceControlProviderRegistry.setState({ ordered, byId: new Map(ordered.map((entry) => [entry.id, entry])), status: 'ready', holdsList: true });
   const reviews: ReviewChangeRequestInput[] = [];

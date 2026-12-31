@@ -35,15 +35,26 @@
         "@openchamber/account-core": ["../account-core/src/index.ts"]
       },
       "entry": [
+        "browser/vite.config.ts",
+        "browser/vite.diag.config.ts",
+        "browser/src/main.tsx",
+        "browser/src/mobile-main.tsx",
+        "browser/src/mini-chat-main.tsx",
+        "browser/src/sw.ts",
+        "browser/src/pwa.d.ts",
+        "browser/**/*.{test,spec}.{js,cjs,mjs,jsx,ts,tsx}",
         "src/apps/renderVSCodeApp.tsx",
         "src/share-document/entry.tsx",
         "src/share-document/shims/*.{ts,tsx}",
         "src/test/preload.ts",
+        "src/**/*.d.ts",
         "src/**/*.bench.{ts,tsx}",
+        "src/**/*.vitest.tsx",
         "src/**/*.{test,spec}.{js,cjs,mjs,jsx,ts,tsx}",
         "src/**/__tests__/**/*.{js,cjs,mjs,jsx,ts,tsx}"
       ],
       "project": [
+        "browser/**/*.{ts,tsx,mjs}",
         "src/**/*.{ts,tsx}"
       ]
     },
@@ -53,7 +64,9 @@
       },
       "entry": [
         "bin/cli.js",
+        "server/lib/dictation/local/worker-process.js",
         "server/lib/git/credential-helper.js",
+        "server/lib/git/repository-credential-helper.js",
         "server/lib/git/ssh-wrapper.js",
         "server/lib/opencode/login-shell-env.ts",
         "server/lib/routing/iuliia/worker-process.js",
@@ -62,19 +75,13 @@
         "scripts/check-server-types.mjs",
         "scripts/register-server-sources.mjs",
         "scripts/smoke-server-build.mjs",
-        "src/mobile-main.tsx",
-        "src/mini-chat-main.tsx",
-        "src/main.tsx",
-        "src/sw.ts",
         "bin/**/*.{test,spec}.{js,cjs,mjs}",
-        "server/**/*.{test,spec}.{js,cjs,mjs}",
-        "src/**/*.{test,spec}.{ts,tsx}"
+        "server/**/*.{test,spec}.{js,cjs,mjs}"
       ],
       "project": [
         "bin/**/*.js",
         "server/**/*.{js,mjs,cjs}",
-        "server/lib/routing/runtime.ts",
-        "src/**/*.{ts,tsx}"
+        "server/lib/routing/runtime.ts"
       ]
     },
     "packages/electron": {
@@ -88,6 +95,7 @@
         "opencode-cwd.mjs",
         "server-service/service.mjs",
         "server-service/agent.mjs",
+        "server-service/blood-idle-check.mjs",
         "*.{test,spec}.{js,cjs,mjs}",
         "server-service/*.{test,spec}.{js,cjs,mjs}",
         "scripts/**/*.{js,cjs,mjs}"

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
+import { compile } from 'tailwindcss';
 
 const browser = new Window({ url: 'http://localhost/' });
 Object.assign(globalThis, {
@@ -9,7 +10,7 @@ Object.assign(globalThis, {
   Node: browser.Node, Element: browser.Element, HTMLElement: browser.HTMLElement, Event: browser.Event, CustomEvent: browser.CustomEvent,
   KeyboardEvent: browser.KeyboardEvent, MouseEvent: browser.MouseEvent, PointerEvent: browser.PointerEvent,
   ClipboardEvent: browser.ClipboardEvent, DataTransfer: browser.DataTransfer,
-  ResizeObserver: browser.ResizeObserver, IS_REACT_ACT_ENVIRONMENT: true,
+  ResizeObserver: browser.ResizeObserver, MutationObserver: browser.MutationObserver, DOMRect: browser.DOMRect, IS_REACT_ACT_ENVIRONMENT: true,
   requestAnimationFrame: browser.requestAnimationFrame.bind(browser), cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),
   getComputedStyle: browser.getComputedStyle.bind(browser),
 });
@@ -206,5 +207,46 @@ describe('TableArtifact capped files', () => {
     await table.scrollToEnd();
     await table.paste(99_999, 1, 'pasted-a\npasted-b');
     expect(table.text()).toBe(file.replace('\n100000,row100000\n', '\n100000,pasted-a\n'));
+  });
+});
+
+describe('TableArtifact column filter', () => {
+  test('a long value list on a short screen ends above the bottom inset, also when the inset changes while it is open', async () => {
+    const page = document.documentElement;
+    Object.defineProperty(page, 'clientHeight', { configurable: true, value: 300 });
+    page.style.setProperty('--oc-safe-area-bottom', '48px');
+    const stylesheet = document.createElement('style');
+    try {
+      await openTable(['item', ...Array.from({ length: 40 }, (_, row) => `value ${row}`), ''].join('\n'));
+      const heading = Array.from(container!.querySelectorAll('th')).find((cell) => cell.textContent?.includes('item'))!;
+      await act(async () => {
+        heading.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
+        await browser.happyDOM.waitUntilComplete();
+      });
+      const trigger = document.querySelector<HTMLElement>('[role="menuitem"][aria-haspopup="menu"]')!;
+      await act(async () => {
+        trigger.focus();
+        trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+        await browser.happyDOM.waitUntilComplete();
+      });
+      const submenu = document.querySelector<HTMLElement>('[data-slot="dropdown-menu-sub-content"]')!;
+      stylesheet.textContent = (await compile('@tailwind utilities;')).build(Array.from(submenu.classList));
+      document.head.append(stylesheet);
+      // The computed cap is a length or a min() of lengths; the smallest one stops the list.
+      const heightCap = () => Math.min(...Array.from(getComputedStyle(submenu).maxHeight.matchAll(/([\d.]+)(px|rem)/g),
+        ([, value, unit]) => Number(value) * (unit === 'rem' ? 16 : 1)));
+
+      const withInset = heightCap();
+      expect(withInset).toBeLessThanOrEqual(300 - 48 - 5);
+      await act(async () => {
+        page.style.setProperty('--oc-safe-area-bottom', '0px');
+        await browser.happyDOM.waitUntilComplete();
+      });
+      expect(heightCap() - withInset).toBe(48);
+    } finally {
+      stylesheet.remove();
+      page.style.removeProperty('--oc-safe-area-bottom');
+      Reflect.deleteProperty(page, 'clientHeight');
+    }
   });
 });

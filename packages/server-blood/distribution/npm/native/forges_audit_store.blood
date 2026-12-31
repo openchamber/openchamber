@@ -1,0 +1,183 @@
+namespace core
+
+priv fn fga_record(c: Call, row: u64, id: str, foreign: bool) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !fgm_shape(c, row, ["id", "initiator", "executorKind", "runtime", "repositoryId", "providerAccountId",
+        "transportReference", "target", "state", "plannedAt", "startedAt", "finishedAt", "result", "expiresAt"], [])? ||
+        forge_word(c, row, "id")? != id || !fga_text(c, c.get(row, "id")?, 1024.0, "id")? ||
+        forge_word(c, row, "initiator")? != "user" || !fga_target(c, row, foreign)? { return false }
+    let runtime = c.get(row, "runtime")?
+    if !fgm_shape(c, runtime, ["id", "platform"], ["label"])? || !fga_text(c, c.get(runtime, "id")?, 512.0, "safe")? ||
+        !fga_text(c, c.get(runtime, "platform")?, 512.0, "safe")? || !fga_optional(c, runtime, "label", 512.0)? { return false }
+    for key in ["repositoryId", "providerAccountId"] {
+        let value = c.get(row, key)?
+        if !core.napi.js_same(c.env, value, c.null())? && !fga_text(c, value, 512.0, if key == "repositoryId" { "safe" } else { "bounded" })? { return false }
+    }
+    let state = forge_word(c, row, "state")?
+    let planned = c.get(row, "plannedAt")?
+    let started = c.get(row, "startedAt")?
+    let finished = c.get(row, "finishedAt")?
+    let expires = c.get(row, "expiresAt")?
+    let result = c.get(row, "result")?
+    if !fgm_safe(c, planned, 0.0)? { return false }
+    let empty = core.napi.js_same(c.env, started, c.null())?
+    if !empty && !fgm_safe(c, started, core.napi.js_f64(c.env, planned)?)? { return false }
+    if state == "planned" || state == "running" {
+        return (state == "planned") == empty && core.napi.js_same(c.env, finished, c.null())? &&
+            core.napi.js_same(c.env, result, c.null())? && core.napi.js_same(c.env, expires, c.null())?
+    }
+    if empty || !fgm_safe(c, finished, core.napi.js_f64(c.env, started)?)? || !fga_result(c, result, foreign)? ||
+        forge_word(c, result, "state")? != state { return false }
+    if fga_terminal(state) { return fgm_safe(c, expires, core.napi.js_f64(c.env, finished)?)? }
+    core.napi.js_same(c.env, expires, c.null())?
+}
+
+priv fn fga_copy(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let json = core.napi.js_global(c.env, "JSON")?
+    c.method(json, "parse", [c.method(json, "stringify", [value])?])?
+}
+
+priv fn fga_time(c: Call, earliest: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.call(c.get(c.arg(1), "now")?, c.undefined(), [])?
+    if !fgm_safe(c, value, earliest)? { fga_bad(c)? }
+    value
+}
+
+pub fn fga_input(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mode = c.text(c.arg(0))?
+    let input = c.arg(2)
+    if mode == "options" {
+        if !fga_text(c, input, 4096.0, "safe")? || !fgm_safe(c, c.get(c.arg(1), "limit")?, 1.0)? ||
+            !fgm_safe(c, c.get(c.arg(1), "ttl")?, 0.0)? || !core.napi.js_is_true(c.env, c.arg(3))? {
+            core.napi.js_raise(c.env, "TypeError", "Invalid source control audit store options")?
+        }
+        return c.undefined()
+    }
+    if mode == "plan" {
+        let now = fga_time(c, 0.0)?
+        let row = fg_copy(c, input)?
+        let planned = c.get(row, "plannedAt")?
+        c.set(row, "state", c.string("planned")?)?
+        c.set(row, "plannedAt", if git_present(c, planned)? { planned } else { now })?
+        for key in ["startedAt", "finishedAt", "result", "expiresAt"] { c.set(row, key, c.null())? }
+        row = fga_copy(c, row)?
+        if !fga_record(c, row, forge_word(c, row, "id")?, false)? { fga_bad(c)? }
+        let frame = c.object()?
+        c.set(frame, "candidate", row)?
+        c.set(frame, "time", now)?
+        return frame
+    }
+    if mode != "list" && !fga_text(c, input, 1024.0, "id")? { fga_bad(c)? }
+    if mode == "finish" && !fga_result(c, c.arg(3), false)? { fga_bad(c)? }
+    input
+}
+
+priv fn fga_records(c: Call, snapshot: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let records = forge_field(c, snapshot, "records")?
+    if !fgm_shape(c, snapshot, ["version", "records"], [])? ||
+        !core.napi.js_same(c.env, c.get(snapshot, "version")?, c.number(1.0)?)? || !fg_binding_object(c, records)? { fga_bad(c)? }
+    let foreign = c.object()?
+    for id in fg_keys(c, records)? {
+        let row = c.get(records, id)?
+        if fga_record(c, row, id, false)? { continue }
+        if !fga_record(c, row, id, true)? { fga_bad(c)? }
+        let op = forge_word(c, c.get(row, "target")?, "operation")?
+        let unknown: Vec<str> = []
+        if !fga_git(op) && !core.napi.js_is_true(c.env, c.method(c.get(c.arg(1), "kinds")?, "includes", [c.string(op)?])?)? {
+            unknown.push("operation $op")
+        }
+        for value in fg_items(c, forge_field(c, c.get(row, "result")?, "steps")?)? {
+            let step = c.text(value)?
+            if !fga_step(step) { unknown.push("step $step") }
+        }
+        c.set(foreign, id, c.string(std.text.join(unknown, ", "))?)?
+    }
+    let _ = c.method(c.arg(1), "report", [foreign])?
+    records
+}
+
+priv fn fga_immutable(c: Call, row: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let fields = fg_pick(c, row, ["id", "initiator", "executorKind", "runtime", "repositoryId", "providerAccountId", "transportReference", "target"])?
+    c.method(core.napi.js_global(c.env, "JSON")?, "stringify", [fields])?
+}
+
+priv fn fga_plan(c: Call, records: u64, frame: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let now = core.napi.js_f64(c.env, c.get(frame, "time")?)?
+    let candidate = c.get(frame, "candidate")?
+    let key = forge_word(c, candidate, "id")?
+    let terminal: Vec<u64> = []
+    let reflect = core.napi.js_global(c.env, "Reflect")?
+    for id in fg_keys(c, records)? {
+        let row = c.get(records, id)?
+        let state = forge_word(c, row, "state")?
+        if (fga_terminal(state) && core.napi.js_f64(c.env, c.get(row, "expiresAt")?)? <= now) ||
+            (state == "planned" && forge_word(c, row, "executorKind")? == "openchamber-server-git" &&
+            core.napi.js_f64(c.env, c.get(row, "plannedAt")?)? + 3600000.0 <= now) {
+            let _ = c.method(reflect, "deleteProperty", [records, c.string(id)?])?
+        } else if fga_terminal(state) { terminal.push(row) }
+    }
+    let out = c.object()?
+    if core.napi.js_own(c.env, records, key)? {
+        let existing = c.get(records, key)?
+        if !core.napi.js_same(c.env, fga_immutable(c, existing)?, fga_immutable(c, candidate)?)? { fga_conflict(c, existing)? }
+        c.set(out, "status", c.string("existing")?)?
+        c.set(out, "record", existing)?
+        return fgm_reply(c, out, false)?
+    }
+    let count = fg_keys(c, records)?.len().to_f64()
+    let limit = core.napi.js_f64(c.env, c.get(c.arg(1), "limit")?)?
+    if count >= limit {
+        let ordered = c.method(core.napi.js_list(c.env, terminal)?, "sort", [c.get(c.arg(1), "oldest")?])?
+        for item in fg_items(c, ordered)? {
+            if count < limit { break }
+            let _ = c.method(reflect, "deleteProperty", [records, c.get(item, "id")?])?
+            count -= 1.0
+        }
+        if count >= limit { fgm_error(c, "SOURCE_CONTROL_AUDIT_CAPACITY", "Source control audit storage is at capacity", c.null())? }
+    }
+    let descriptor = c.object()?
+    c.set(descriptor, "value", candidate)?
+    for flag in ["enumerable", "writable", "configurable"] { c.set(descriptor, flag, c.boolean(true))? }
+    let _ = c.method(core.napi.js_global(c.env, "Object")?, "defineProperty", [records, c.string(key)?, descriptor])?
+    c.set(out, "status", c.string("planned")?)?
+    c.set(out, "record", candidate)?
+    fgm_reply(c, out, true)?
+}
+
+pub fn fga_apply(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mode = c.text(c.arg(0))?
+    let records = fga_records(c, c.arg(2))?
+    if mode == "plan" { return fga_plan(c, records, c.arg(3))? }
+    if mode == "list" {
+        let values = c.method(core.napi.js_global(c.env, "Object")?, "values", [records])?
+        return fgm_reply(c, c.method(values, "sort", [c.get(c.arg(1), "order")?])?, false)?
+    }
+    let id = c.text(c.arg(3))?
+    let row = if core.napi.js_own(c.env, records, id)? { c.get(records, id)? } else { c.null() }
+    if mode == "read" { return fgm_reply(c, row, false)? }
+    if !git_present(c, row)? { fgm_error(c, "SOURCE_CONTROL_AUDIT_NOT_FOUND", "Source control audit record was not found", c.null())? }
+    let state = forge_word(c, row, "state")?
+    if mode == "start" && state != "planned" { return fgm_reply(c, row, false)? }
+    let result = c.arg(4)
+    if state != "planned" && state != "running" {
+        let json = core.napi.js_global(c.env, "JSON")?
+        if core.napi.js_same(c.env, c.method(json, "stringify", [result])?, c.method(json, "stringify", [c.get(row, "result")?])?)? {
+            return fgm_reply(c, row, false)?
+        }
+        fga_conflict(c, row)?
+    }
+    let earliest = c.get(row, if state == "running" { "startedAt" } else { "plannedAt" })?
+    let now = fga_time(c, core.napi.js_f64(c.env, earliest)?)?
+    if state == "planned" { c.set(row, "startedAt", now)? }
+    if mode == "start" { c.set(row, "state", c.string("running")?)? }
+    else {
+        c.set(row, "state", c.get(result, "state")?)?
+        c.set(row, "result", fga_copy(c, result)?)?
+        c.set(row, "finishedAt", now)?
+        if fga_terminal(forge_word(c, result, "state")?) {
+            let ttl = core.napi.js_f64(c.env, c.get(c.arg(1), "ttl")?)?
+            c.set(row, "expiresAt", c.number(core.napi.js_f64(c.env, now)? + ttl)?)?
+        }
+        if !fga_record(c, row, id, false)? { fga_bad(c)? }
+    }
+    fgm_reply(c, row, true)?
+}

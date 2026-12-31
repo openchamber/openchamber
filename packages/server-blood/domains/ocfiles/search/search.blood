@@ -1,0 +1,130 @@
+namespace ocfilesearch
+
+pub struct File {
+    pub name: str,
+    pub path: str,
+    pub relativePath: str,
+    pub extension: Option<str>,
+}
+
+pub struct Files { pub files: Vec<File> }
+
+pub fn Files.json(result: Files) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.key("files")
+    w.begin_array()
+    for file in result.files {
+        w.begin_object()
+        w.field_str("name", file.name)
+        w.field_str("path", file.path)
+        w.field_str("relativePath", file.relativePath)
+        if file.extension is .Some(ext) { w.field_str("extension", ext) }
+        w.end_object()
+    }
+    w.end_array()
+    w.end_object()
+    std.json.Writer.finish(move w)
+}
+
+priv fn lower(text: str) -> str {
+    std.text.lower(text.replace("İ", "i̇"))
+}
+
+priv fn boundary(c: u8) -> bool {
+    c == '/' || c == '_' || c == '-' || c == '.' || c == ' '
+}
+
+// Keep the Files panel's substring bonus and subsequence score in UTF-16 units.
+priv fn score(query: str, candidate: str) -> Option<i64> {
+    if query.is_empty() { return .Some(0) }
+    let path = lower(candidate)
+    let length = units(path)
+    let contains = try path.find(query)
+    if contains is .Ok(index) {
+        let bonus: i64 = if index == 0 { 20 } else if boundary(path.byte(index - 1)) { 15 } else { 0 }
+        return .Some(100 + bonus - std.num.min(units(path[0..index]), 20).to_i64() - (length / 5).to_i64())
+    }
+    let total: i64 = 0
+    let at: u64 = 0
+    let offset: u64 = 0
+    for c in query.chars() {
+        if c == 32 { continue }
+        let symbol = std.text.from_scalar(c)
+        let found = try path.find_from(symbol, at)
+        let .Ok(index) = found else { return .None }
+        let gap = units(path[at..index])
+        offset += gap
+        total += 10 + std.num.max(0, 18 - offset.to_i64()) - std.num.min(gap, 10).to_i64()
+        if index == 0 { total += 12 } else if boundary(path.byte(index - 1)) { total += 10 }
+        if gap == 0 { total += 12 }
+        at = index + symbol.len()
+        offset += 1
+        if c > 65535 {
+            total += 22 + std.num.max(0, 18 - offset.to_i64())
+            offset += 1
+        }
+    }
+    .Some(total + std.num.max(0, 24 - (length / 3).to_i64()))
+}
+
+pub struct Candidate { pub rel: str, priv score: i64, priv size: u64 }
+
+/// The better score first, then the shorter path. `None` leaves a tie that
+/// the caller settles by path.
+pub fn Candidate.rank(a: Candidate, b: Candidate) -> Option<Ordering> {
+    if a.score != b.score { return .Some(b.score.cmp(a.score)) }
+    if a.size != b.size { return .Some(a.size.cmp(b.size)) }
+    .None
+}
+
+priv fn file(base: str, rel: str) -> File {
+    let parts = rel.split("/")
+    let name = parts[parts.len() - 1].clone()
+    let segments = name.split(".")
+    let extension: Option<str> = if segments.len() > 1 { .Some(lower(segments[segments.len() - 1])) } else { .None }
+    File { name, path: std.path.join(base, rel), relativePath: rel.clone(), extension }
+}
+
+pub fn search(root: str, path: str, options: Options, cancel: Cancel) -> Files
+    needs { std.os.Libc, std.sys.Clock } fails { Error }
+{
+    search_by(root, path, options, cancel, { a, b => a.rank(b) ?? lower(a.rel).cmp(lower(b.rel)) })?
+}
+
+/// `order` must start with `Candidate.rank`: the scan drops candidates that
+/// rank below a full page without asking `order`.
+pub fn search_by(root: str, path: str, options: Options, cancel: Cancel, order: (Candidate, Candidate) -> Ordering) -> Files
+    needs { std.os.Libc, std.sys.Clock } fails { Error }
+{
+    let scan = start_scan(root, path, options, false, cancel)?
+    let limit = std.num.clamp(options.limit ?? 60, 1, 500)
+    let query = lower(trimmed(options.query))
+    let candidates: Vec<Candidate> = []
+    let full = false
+    let worst: i64 = 0
+    let longest: u64 = 0
+    loop {
+        let .Some(rel) = next_file(mut scan, root, options, cancel)? else { break }
+        if score(query, rel) is .Some(value) {
+            let size = units(rel)
+            if full && (value < worst || (value == worst && size > longest)) { continue }
+            candidates.push(Candidate { rel, score: value, size })
+            if query.is_empty() && candidates.len() >= limit { break }
+            if candidates.len() >= limit * 2 {
+                candidates.sort_by(order)
+                candidates.truncate(limit)
+                full = true
+                worst = candidates[limit - 1].score
+                longest = candidates[limit - 1].size
+            }
+        }
+    }
+    if !query.is_empty() { candidates.sort_by(order) }
+    let files: Vec<File> = []
+    for i in 0..std.num.min(limit, candidates.len()) {
+        files.push(file(scan.base, candidates[i].rel))
+    }
+    check_cancel(cancel)?
+    Files { files }
+}

@@ -1,0 +1,22 @@
+namespace octerminal
+
+test "agent cannot list all folders or read a missing or unavailable terminal" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, ProcessTable } {
+        let reg = test_registry()
+        defer release(move reg)
+        assert agent_list(reg,"  ").status == 400
+        assert agent_read(reg,"",0.0).status == 400
+        let missing = agent_read(reg,"gone",0.0)
+        assert missing.status == 404 && missing.body.contains("terminal.list")
+        shutdown(reg)
+        assert agent_list(reg,"/tmp").status == 503
+    }
+}
+
+test "terminal text handles cursor edits and hidden strings before applying a UTF-8 byte limit" {
+    assert plain_history("old\rX\x1b[K\n\x1b]title\x07\x1b[31mred\x1b[m\x08D") == "X\nreD"
+    assert plain_history("abc\r\x1b[1K\nabc\x1b[2Kx") == " bc\n   x"
+    assert tail("a行b",3.0,false) == ("b",true)
+    assert tail("a行b",5.0,true) == ("a行b",true)
+    assert tail("abc\n",3.0,false) == ("bc\n",true)
+}

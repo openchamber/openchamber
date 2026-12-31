@@ -1,0 +1,218 @@
+/// SSE event formatting and standalone HTTP/1.1 chunked transfer-encoding helpers.
+///
+/// Follows the same WHATWG §9.2.6 line-splitting and CR/LF-sanitization rule as
+/// `sse_writer.blood` (`write_sse_field`, `sse_data`), writing through `std.bytes.SpareWriter`
+/// over raw `[u8]` slices to avoid per-line `str` slicing, `str` literal drops, and repeated
+/// capacity checks. Chunk framing uses `SpareWriter` as well so `encode_chunk` reserves once.
+///
+/// Covers [[write_sse_event]], [[format_sse_event]], [[encode_chunk]], [[encode_final_chunk]].
+namespace http
+
+@inline(always)
+@overflow(wrap)
+priv fn write_sse_field_spare(mut w: std.bytes.SpareWriter, name: [u8], value: [u8]) {
+    w.push_bytes(name)
+    w.push(58u8)
+    w.push(32u8)
+    let n: u64 = value.len()
+    let at: u64 = 0u64
+    loop {
+        let hit: u64 = std.bytes.find_byte2(value, at, n, 13u8, 10u8)
+        if at < hit { w.push_bytes(value[at..hit]) }
+        if hit >= n { break }
+        w.push(32u8)
+        at = hit + 1u64
+    }
+    w.push(10u8)
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn count_sse_breaks(data: [u8], first: u64) -> u64 {
+    let n: u64 = data.len()
+    let breaks: u64 = 0u64
+    let hit: u64 = first
+    while hit < n {
+        breaks += 1u64
+        let at: u64 = if data[hit] == 13u8 && hit + 1u64 < n && data[hit + 1u64] == 10u8 {
+            hit + 2u64
+        } else {
+            hit + 1u64
+        }
+        hit = std.bytes.find_byte2(data, at, n, 13u8, 10u8)
+    }
+    breaks
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn write_sse_u64_spare(mut w: std.bytes.SpareWriter, ms: u64) {
+    let buf: [u8; 20] = [0u8; 20]
+    let i: u64 = 20u64
+    let v: u64 = ms
+    loop {
+        i -= 1u64
+        buf[i] = (48u64 + (v % 10u64)).to_u8()
+        v = v / 10u64
+        if v == 0u64 { break }
+    }
+    w.push_bytes(buf[i..20u64])
+}
+
+/// Appends one WHATWG §9.2.6 Server-Sent Event frame to `out`, ending with the dispatching
+/// blank line (`\n`).
+///
+/// - `event`: emitted as `event: <value>\n` when `Some` and non-empty.
+/// - `id`: emitted as `id: <value>\n` when `Some` (including `Some("")` to reset the client's
+///   last event ID buffer; pass `None` to omit `id`). Values containing NUL are written verbatim
+///   and ignored by compliant clients such as [[SseParser]].
+/// - `retry_ms`: emitted as `retry: <ms>\n` when `Some`.
+/// - `data`: split on `\r\n`, `\r`, and `\n` so every line is prefixed with `data: `.
+///
+/// Any CR or LF in `event` or `id` is replaced with an ASCII space (matching [[sse_event]])
+/// so a field value can never inject a new SSE field. Performs zero heap allocations when
+/// `out` has enough spare capacity.
+pub fn write_sse_event(
+    mut out: std.bytes.Bytes,
+    event: Option<str>,
+    id: Option<str>,
+    data: str,
+    retry_ms: Option<u64>,
+) {
+    let data_b: [u8] = data
+    let dlen: u64 = data_b.len()
+    let first: u64 = std.bytes.find_byte2(data_b, 0u64, dlen, 13u8, 10u8)
+    let extra_lines: u64 = if first < dlen { count_sse_breaks(data_b, first) } else { 0u64 }
+    let ev_len: u64 = match event {
+        .Some(s) => if s.len() > 0 { sat_add_u64(s.len(), 8u64) } else { 0u64 },
+        .None => 0u64,
+    }
+    let id_len: u64 = match id {
+        .Some(s) => sat_add_u64(s.len(), 5u64),
+        .None => 0u64,
+    }
+    let retry_len: u64 = if retry_ms is .Some(_) { 28u64 } else { 0u64 }
+    let data_cap: u64 = sat_add_u64(sat_add_u64(dlen, 8u64), extra_lines * 6u64)
+    let need: u64 = sat_add_u64(sat_add_u64(data_cap, ev_len), sat_add_u64(id_len, retry_len))
+    let _ = out.write_spare(need, |mut w: std.bytes.SpareWriter| -> () {
+        if event is .Some(ev) && ev.len() > 0 {
+            write_sse_field_spare(mut w, b"event", ev)
+        }
+        if id is .Some(ev_id) {
+            write_sse_field_spare(mut w, b"id", ev_id)
+        }
+        if retry_ms is .Some(ms) {
+            w.push_bytes(b"retry: ")
+            write_sse_u64_spare(mut w, ms)
+            w.push(10u8)
+        }
+        if first >= dlen {
+            w.push_bytes(b"data: ")
+            if dlen > 0u64 { w.push_bytes(data_b) }
+            w.push(10u8)
+        } else {
+            let at: u64 = 0u64
+            let hit: u64 = first
+            loop {
+                w.push_bytes(b"data: ")
+                if at < hit { w.push_bytes(data_b[at..hit]) }
+                w.push(10u8)
+                if hit >= dlen { break }
+                at = if data_b[hit] == 13u8 && hit + 1u64 < dlen && data_b[hit + 1u64] == 10u8 {
+                    hit + 2u64
+                } else {
+                    hit + 1u64
+                }
+                hit = std.bytes.find_byte2(data_b, at, dlen, 13u8, 10u8)
+            }
+        }
+        w.push(10u8)
+    })
+}
+
+/// Formats one WHATWG §9.2.6 Server-Sent Event frame into a new `str` via [[write_sse_event]].
+pub fn format_sse_event(
+    event: Option<str>,
+    id: Option<str>,
+    data: str,
+    retry_ms: Option<u64>,
+) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    write_sse_event(mut out, event, id, data, retry_ms)
+    // `event`, `id`, and `data` are valid UTF-8 and every added byte is ASCII, so
+    // `from_utf8_lossy` takes its SIMD valid-UTF-8 fast path without a swallowing `catch`.
+    out.into_str_lossy()
+}
+
+/// Appends one HTTP/1.1 chunked transfer-encoding frame (`<hex-len>\r\n<data>\r\n`,
+/// RFC 9112 §7.1) into `out`.
+///
+/// An empty slice is a no-op so callers never emit a premature terminating `0\r\n\r\n` chunk;
+/// call [[encode_final_chunk]] to close the stream. Unlike [[write_chunk]] (which requires a
+/// linear [[ChunkWriter]] from [[begin_chunks]] to enforce HTTP/1.0 vs HTTP/1.1 framing), this
+/// helper writes raw chunk framing into any caller-owned `Bytes` buffer. Performs zero heap
+/// allocations when `out` has at least `data.len() + 20` bytes of spare capacity.
+@inline(always)
+@overflow(wrap)
+priv fn format_chunk_hdr(n: u64, mut hdr: [u8; 20]) -> u64 {
+    hdr[18u64] = 13u8
+    hdr[19u64] = 10u8
+    let i: u64 = 18u64
+    let v: u64 = n
+    loop {
+        i -= 1u64
+        let d: u8 = (v & 15u64).to_u8()
+        hdr[i] = if d < 10u8 { 48u8 + d } else { 87u8 + d }
+        v = v >> 4u64
+        if v == 0u64 { break }
+    }
+    i
+}
+
+@inline(always)
+priv fn encode_chunk_small(mut out: std.bytes.Bytes, data: [u8], n: u64) {
+    let hdr_len: u64 = if n < 16u64 { 3u64 } else { 4u64 }
+    let _ = out.write_spare(hdr_len + n + 2u64, |mut w: std.bytes.SpareWriter| -> () {
+        if n < 16u64 {
+            let d: u8 = n.to_u8()
+            w.push(if d < 10u8 { 48u8 + d } else { 87u8 + d })
+        } else {
+            let hi: u8 = (n >> 4u64).to_u8()
+            let lo: u8 = (n & 15u64).to_u8()
+            w.push(if hi < 10u8 { 48u8 + hi } else { 87u8 + hi })
+            w.push(if lo < 10u8 { 48u8 + lo } else { 87u8 + lo })
+        }
+        w.push(13u8)
+        w.push(10u8)
+        w.push_bytes(data[0u64..n])
+        w.push(13u8)
+        w.push(10u8)
+    })
+}
+
+@inline
+pub fn encode_chunk(mut out: std.bytes.Bytes, data: [u8]) {
+    let n: u64 = data.len()
+    if n == 0u64 { return }
+    if n <= 104u64 {
+        encode_chunk_small(mut out, data, n)
+        return
+    }
+    let hdr: [u8; 20] = [0u8; 20]
+    let hi: u64 = format_chunk_hdr(n, mut hdr)
+    let _ = out.write_spare((20u64 - hi) + n + 2u64, |mut w: std.bytes.SpareWriter| -> () {
+        w.push_bytes(hdr[hi..20u64])
+        w.push_bytes(data)
+        w.push(13u8)
+        w.push(10u8)
+    })
+}
+
+/// Appends the terminating HTTP/1.1 zero-length chunk (`0\r\n\r\n`, RFC 9112 §7.1) with no
+/// trailers into `out`. Performs zero heap allocations when `out` has at least 5 bytes of
+/// spare capacity. Use [[finish_chunks]] when writing through a [[ChunkWriter]] or emitting
+/// validated trailers.
+@inline
+pub fn encode_final_chunk(mut out: std.bytes.Bytes) {
+    out.push_bytes(b"0\r\n\r\n")
+}

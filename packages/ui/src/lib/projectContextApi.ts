@@ -174,14 +174,12 @@ const parseContext = (payload: unknown): ProjectContextData => {
   };
 };
 
-export const fetchProjectContext = async (
-  project: ProjectRef,
-  options: { signal?: AbortSignal } = {},
-): Promise<ProjectContextData> => {
-  const response = await runtimeFetch(basePath(requireProjectId(project)), {
-    cache: 'no-store',
-    signal: options.signal,
-  });
+const createdContext = (payload: unknown): ProjectContextData | null => (
+  payload === undefined ? null : parseContext(payload)
+);
+
+export const fetchProjectContext = async (project: ProjectRef): Promise<ProjectContextData> => {
+  const response = await runtimeFetch(basePath(requireProjectId(project)), { cache: 'no-store' });
   if (!response.ok) {
     throw new Error(await readErrorMessage(response, 'Failed to load project context'));
   }
@@ -251,13 +249,14 @@ export const writeProjectTodo = async (
   if (!response.ok) {
     throw new Error(await readErrorMessage(response, 'Failed to save project todos'));
   }
-  return parseContext(await response.json());
+  const payload: unknown = await response.json();
+  return change.kind === 'create' && payload === null ? null : parseContext(payload);
 };
 
 export const createProjectNote = async (
   project: ProjectRef,
   value: { body: string; source?: ProjectNoteSource; origin?: { sessionId: string; messageId?: string } },
-): Promise<{ note: ProjectNote; context: ProjectContextData }> => {
+): Promise<{ note: ProjectNote; context: ProjectContextData | null }> => {
   const response = await runtimeFetch(`${basePath(requireProjectId(project))}/notes`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -274,7 +273,7 @@ export const createProjectNote = async (
   if (!payload?.note) {
     throw new Error('Malformed note create response');
   }
-  return { note: payload.note, context: parseContext(payload.context) };
+  return { note: payload.note, context: createdContext(payload.context) };
 };
 
 export const updateProjectNote = async (
@@ -343,7 +342,7 @@ export const setProjectPlanPinned = async (
 export const createProjectPlan = async (
   project: ProjectRef,
   value: { title: string; body: string },
-): Promise<{ plan: ProjectPlanLink; context: ProjectContextData }> => {
+): Promise<{ plan: ProjectPlanLink; context: ProjectContextData | null }> => {
   const response = await runtimeFetch(`${basePath(requireProjectId(project))}/plans`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -356,7 +355,7 @@ export const createProjectPlan = async (
   if (!payload?.plan) {
     throw new Error('Malformed plan create response');
   }
-  return { plan: toPlanLink(payload.plan), context: parseContext(payload.context) };
+  return { plan: toPlanLink(payload.plan), context: createdContext(payload.context) };
 };
 
 export const fetchProjectPlan = async (

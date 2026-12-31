@@ -1,0 +1,61 @@
+namespace core
+
+pub fn core_goal_interrupt(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let goal = c.arg(0)
+    if missing_value(c, goal)? { return c.null() }
+    let out = delta_copy(c, goal)?
+    let written = c.arg(1)
+    if missing_value(c, written)? {
+        if !core.napi.js_is(c.env, c.get(goal, "status")?, "active")? { return c.null() }
+        let reason = c.text(c.arg(2))?
+        c.set(out, "status", c.string("paused")?)?
+        c.set(out, "statusReason", c.string("paused after $reason")?)?
+    } else {
+        if index_diff(c, goal, written, ["id", "turnsUsed"])? { return c.null() }
+        c.set(out, "turnsUsed", c.number(delta_count(c, goal, "turnsUsed")? - 1.0)?)?
+    }
+    c.set(out, "updatedAt", c.method(core.napi.js_global(c.env, "Date")?, "now", [])?)?
+    out
+}
+
+pub fn core_goal_reservation(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(!core.napi.js_is_true(c.env, c.arg(1))? && work_on(c, c.arg(0), "aborted")? && !work_on(c, c.arg(0), "replaced")?)
+}
+
+pub fn core_goal_signal(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let tick = schedule_map(c, "ticks", "get")?
+    match c.text(c.arg(2))? {
+        "pause" => { if !missing_value(c, tick)? { c.set(tick, "aborted", c.boolean(true))? } },
+        "busy" => {
+            let _ = schedule_map(c, "busy", "add")?
+            let _ = schedule_map(c, "superseded", "delete")?
+        },
+        "idle" => {
+            let _ = schedule_map(c, "busy", "delete")?
+            let _ = schedule_map(c, "stops", "delete")?
+        },
+        "change" => {
+            let goal = c.arg(3)
+            let id = event_field(c, goal, "id")?
+            let status = event_field(c, goal, "status")?
+            let resumed = core.napi.js_is(c.env, event_field(c, goal, "statusReason")?, "resumed")?
+            let reset = resumed && core.napi.js_same(c.env, c.get(goal, "turnsUsed")?, c.number(0.0)?)?
+            let paused = core.napi.js_is(c.env, status, "paused")?
+            let active = event_field(c, tick, "goalId")?
+            if event_text(c, active)? && (reset || !core.napi.js_same(c.env, active, id)?) {
+                c.set(tick, "replaced", c.boolean(true))?
+            } else if paused && !missing_value(c, tick)? { c.set(tick, "aborted", c.boolean(true))? }
+            if paused && core.napi.js_is_true(c.env, schedule_map(c, "busy", "has")?)? { let _ = schedule_map(c, "stops", "add")? }
+            if resumed && core.napi.js_is(c.env, status, "active")? && core.napi.js_is_true(c.env, schedule_map(c, "stops", "delete")?)? {
+                let _ = schedule_map(c, "superseded", "add")?
+            }
+            let attempt = schedule_map(c, "rollbacks", "get")?
+            if !missing_value(c, attempt)? {
+                if reset || !core.napi.js_same(c.env, c.get(attempt, "goalId")?, id)? { return c.string("cancel")? }
+                if resumed && !work_on(c, attempt, "running")? { return c.string("retry")? }
+            }
+        },
+        _ => {},
+    }
+    c.undefined()
+}

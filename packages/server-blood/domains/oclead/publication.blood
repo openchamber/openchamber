@@ -1,0 +1,244 @@
+namespace oclead
+
+priv fn nonblank(s: str) -> bool {
+    for c in s.chars() {
+        if c != 65279 && (c == 133 || !std.text.is_whitespace(c)) { return true }
+    }
+    false
+}
+
+@derive(std.Json)
+pub struct Ticket {
+    pub owner: str
+    pub anchor: str
+    pub mark: f64
+}
+
+pub fn stage(db: ocorchestrator.Db, ticket: Ticket) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if ticket.owner == "" || ticket.anchor == "" { fail .Invalid }
+    db.run("INSERT OR IGNORE INTO lead_publications(owner,anchor,mark) VALUES(?,?,?)",
+        [.Text(ticket.owner.clone()),.Text(ticket.anchor.clone()),.Real(ticket.mark)])?
+}
+
+pub fn owners(db: ocorchestrator.Db) -> Vec<str> needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let result: Vec<str> = []
+    let query = "SELECT DISTINCT owner FROM lead_publications"
+    if db.scalar("SELECT EXISTS(SELECT 1 FROM lead_summaries WHERE generated IS NOT NULL AND summary<>'')")? != 0 {
+        recap_schema(db)?
+        query.push(" UNION SELECT s.owner FROM lead_summaries s LEFT JOIN lead_recap_sync r ON r.owner=s.owner WHERE s.generated IS NOT NULL AND s.summary<>'' AND r.generated IS NOT s.generated")
+    }
+    for row in db.all(query,[])? {
+        result.push(string_cell(row,0)?)
+    }
+    result
+}
+
+pub fn pending(db: ocorchestrator.Db, owner: str) -> Vec<Ticket> needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let result: Vec<Ticket> = []
+    for row in db.all("SELECT anchor,mark FROM lead_publications WHERE owner=? ORDER BY rowid",[.Text(owner.clone())])? {
+        let mark = match row.get_view(1) {
+            .Some(.Integer(n)) => n.to_f64(),
+            .Some(.Real(n)) => n,
+            _ => { fail .Invalid },
+        }
+        result.push(Ticket { owner: owner.clone(), anchor: string_cell(row,0)?, mark })
+    }
+    result
+}
+
+// Only after durable metadata merge, or definitive cancellation.
+pub fn ack(db: ocorchestrator.Db, ticket: Ticket) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    db.run("DELETE FROM lead_publications WHERE owner=? AND anchor=? AND mark=?",
+        [.Text(ticket.owner.clone()),.Text(ticket.anchor.clone()),.Real(ticket.mark)])?
+}
+
+priv fn successful(answer: std.json.Value) -> bool fails { ocorchestrator.Error } {
+    if text(answer,"type") != "assistant" || text(answer,"finish") != "stop" { return false }
+    let problem = field(answer,"error")
+    if !problem.is_null() && problem.as_bool() != .Some(false) && problem.as_str() != .Some("") && problem.as_f64() != .Some(0.0) { return false }
+    if (field(field(answer,"time"),"completed").as_f64() ?? 0.0) == 0.0 { return false }
+    let parts = field(answer,"content")
+    if !parts.is_array() { fail .Invalid }
+    let found = false
+    let tool = false
+    for i in 0..parts.len() {
+        let part = parts.at(i) ?? fail .Invalid
+        let kind = field(part,"type").as_str() ?? fail .Invalid
+        if part.get_view("text").is_some() && field(part,"text").as_str().is_none() { fail .Invalid }
+        if kind == "tool" { tool = true }
+        if kind == "text" && nonblank(text(part,"text")) { found = true }
+    }
+    found && !tool
+}
+
+pub fn forget_cards(db: ocorchestrator.Db, owner: str) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    for ticket in pending(db,owner)? {
+        let (_,card) = ticket_step(ticket.anchor)
+        if card != "" { ack(db,ticket)? }
+    }
+}
+
+// One record per stretch of work in the descending history. OpenCode can
+// process several queued inputs before it writes one idle record, so a
+// completed answer behind a later input starts another stretch.
+priv struct Stretch {
+    end: str = ""
+    created: u64 = 0
+    succeeded: bool = false
+    reminded: bool = false
+    published: bool = false
+    direct: bool = false
+    inputs: u64 = 0
+    mark: f64 = 0.0
+    publishes: Vec<str> = []
+    cards: Vec<str> = []
+}
+
+priv fn unseen(turn: Stretch, answers: Map<str,str>) -> bool {
+    if turn.end == "" || !turn.succeeded || turn.reminded || turn.direct || turn.published { return false }
+    for anchor in turn.publishes { if (answers.get(anchor) ?? "") != "" { return false } }
+    turn.publishes.len() + turn.cards.len() > 0
+}
+
+// An older server drops this row as an unknown step.
+priv fn card_anchor(message: str, key: str) -> str {
+    let parts: Vec<str> = ["card",message.clone(),key.clone()]
+    std.json.encode(parts)
+}
+
+// The step a ticket belongs to, and the card revision for a card ticket.
+priv fn ticket_step(anchor: str) -> (str,str) {
+    let parts = strings(parsed(anchor))
+    if parts.len() == 3 && parts[0] == "card" { return (parts[1].clone(),parts[2].clone()) }
+    (anchor.clone(),"")
+}
+
+priv fn replied(db: ocorchestrator.Db, owner: str, items: Vec<std.json.Value>) -> Vec<str> needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let found: Vec<str> = []
+    if !chat_exists(db,owner)? { return found }
+    for row in db.all("SELECT anchor FROM lead_chat_replies WHERE owner=? AND anchor IN (SELECT value FROM json_each(?))",
+        [.Text(owner.clone()),.Text(std.json.encode(ids(items)))])? { found.push(string_cell(row,0)?) }
+    found
+}
+
+pub fn reconcile(db: ocorchestrator.Db, owner: str, io: Request -> Reply) -> Reply needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let tickets: Vec<Ticket> = []
+    let replay = false
+    for ticket in pending(db,owner)? {
+        if ticket.anchor.starts_with("reply:") { replay = true }
+        else { tickets.push(ticket.clone()) }
+    }
+    if replay {
+        let current = get(io,"session",owner)
+        if current.status != 200 { return current }
+        let result = deliver(db,owner,current.body,io)?
+        if result.status != 200 { return result }
+    }
+    if tickets.is_empty() { return recover_recap(db,owner,io)? }
+    let steps: Set<str> = Set.new()
+    for ticket in tickets {
+        let (step,_) = ticket_step(ticket.anchor)
+        let _ = steps.insert(step)
+    }
+    let answers: Map<str,str> = Map.new()
+    let waiting: Vec<str> = []
+    let turns: Vec<Stretch> = []
+    let open = false
+    let reminded = false
+    let next: std.json.Value = .Null
+    let cursor = ""
+    let seen: Vec<str> = []
+    while !steps.is_empty() || (open && unseen(turns[turns.len() - 1],answers)) {
+        let query = parsed("{\"sessionID\":${quoted(owner)},\"limit\":100}")
+        if cursor == "" { query = put(query,"order",.Str("desc")) }
+        else { query = put(query,"cursor",.Str(cursor.clone())) }
+        let page = send(io,"messages",owner,query)
+        if page.status != 200 { return page }
+        let data = field(page.body,"data")
+        if !data.is_array() { fail .Invalid }
+        let items = rows(data)
+        let sent = replied(db,owner,items)?
+        for item in items {
+            let id = field(item,"id").as_str() ?? fail .Invalid
+            let kind = field(item,"type").as_str() ?? fail .Invalid
+            for key in ["finish","outcome"] {
+                if has(item,key) && field(item,key).as_str().is_none() { fail .Invalid }
+            }
+            let time = field(item,"time")
+            if has(item,"time") && (!time.is_object() || (has(time,"completed") && field(time,"completed").as_f64().is_none())) { fail .Invalid }
+            if kind == "idle" {
+                open = false
+                if steps.is_empty() { break }
+                next = .Null
+                turns.push(Stretch { end: id.clone(), created: field(time,"created").as_u64() ?? 0,
+                    succeeded: text(item,"outcome") == "succeeded", reminded })
+                open = true
+            }
+            if !open {
+                turns.push(Stretch { reminded })
+                open = true
+            }
+            let at = turns.len() - 1
+            if turns[at].inputs > 0 && turns[at].end != "" && kind == "assistant" && text(item,"finish") == "stop" {
+                turns.push(Stretch { end: turns[at].end.clone(), created: turns[at].created, succeeded: true, reminded })
+                at += 1
+            }
+            if sent.contains(id) { turns[at].published = true }
+            if steps.contains(id) {
+                for ticket in tickets {
+                    let (step,card) = ticket_step(ticket.anchor)
+                    if step != id { continue }
+                    turns[at].mark = ticket.mark
+                    if turns[at].end == "" { waiting.push(ticket.anchor.clone()) }
+                    if card != "" { turns[at].cards.push(card); continue }
+                    turns[at].publishes.push(ticket.anchor.clone())
+                    if turns[at].end != "" && kind == "assistant" && (turns[at].succeeded || turns[at].inputs > 0) && successful(next)? {
+                        answers.insert(ticket.anchor.clone(),text(next,"id"))
+                    }
+                }
+                let _ = steps.remove(id)
+            }
+            if kind == "user" || kind == "synthetic" {
+                let meta = field(item,"metadata")
+                turns[at].inputs += 1
+                if direct_input(kind,meta) { turns[at].direct = true }
+                if text(meta,"source") == REMINDER { turns[at].reminded = true; reminded = true }
+            }
+            if steps.is_empty() && !unseen(turns[at],answers) { open = false; break }
+            if kind != "idle" && kind != "system" && kind != "skill" { next = item.clone() }
+        }
+        let more = field(field(page.body,"cursor"),"next")
+        if more.is_null() || more.as_str() == .Some("") { break }
+        cursor = more.as_str() ?? fail .Invalid
+        if seen.contains(cursor) { fail .Invalid }
+        seen.push(cursor.clone())
+    }
+    for ticket in tickets {
+        let answer = answers.get(ticket.anchor) ?? ""
+        if answer == "" { continue }
+        let current = get(io,"session",owner)
+        if current.status != 200 { return current }
+        if text(current.body,"id") != owner { fail .Invalid }
+        if field(lead_of(current.body),"at").as_f64() == .Some(ticket.mark) {
+            let written = send(io,"metadata",owner,parsed("{\"openchamber\":{\"leadPublished\":{${quoted(answer)}:true}}}"))
+            if written.status != 200 { return written }
+            if field(written.body,"changed").as_bool() != .Some(false) { event(io,owner,"overview") }
+        }
+    }
+    let missed: Vec<Stretch> = []
+    for turn in turns { if turn.inputs > 0 && unseen(turn,answers) { missed.push(turn.clone()) } }
+    if !missed.is_empty() {
+        // A row staged during the history read can change this decision.
+        for ticket in pending(db,owner)? {
+            let known = false
+            for old in tickets { if old.anchor == ticket.anchor { known = true } }
+            if !known { return ok(.Null) }
+        }
+        let reminder = remind(owner,missed,io)
+        if reminder.status != 200 { return reminder }
+    }
+    for ticket in tickets {
+        if !waiting.contains(ticket.anchor) { ack(db,ticket)? }
+    }
+    ok(.Null)
+}

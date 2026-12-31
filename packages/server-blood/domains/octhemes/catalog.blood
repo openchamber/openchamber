@@ -1,0 +1,315 @@
+namespace octhemes
+
+pub shareable extern service Transport {
+    fn icon(url: std.ffi.CStr) -> i64 = "octheme_icon"
+    fn get(url: std.ffi.CStr, catalog: i32, limit: u64, timeout: u64) -> i64 = "octheme_get"
+    fn copy(id: i64, mut bytes: [u8]) -> u64 = "octheme_copy"
+    fn close(id: i64) = "octheme_close"
+}
+
+pub fn download(url: str, catalog: bool, limit: u64, timeout: u64) -> Vec<u8> needs { Transport } fails { Error } {
+    let id = provide { std.mem.Arena } {
+        let endpoint = std.ffi.CStr.from_str(url) ?? fail .Invalid
+        Transport.get(endpoint, if catalog { 1 } else { 0 }, limit, timeout)
+    }
+    if id == -1 { fail .Invalid }
+    if id == -3 { fail .Size }
+    if id <= 0 { fail .Io }
+    take_bytes(id, limit)?
+}
+
+priv fn take_bytes(id: i64, limit: u64) -> Vec<u8> needs { Transport } fails { Error } {
+    defer Transport.close(id)
+    let empty = std.bytes.Bytes.new()
+    let n = Transport.copy(id, mut empty.slice_mut(0, 0))
+    if n > limit { fail .Size }
+    let bytes = std.bytes.Bytes.zeroed(n)
+    if Transport.copy(id, mut bytes.slice_mut(0, n)) != n { fail .Io }
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+priv fn catalog_icon(raw: str) -> std.json.Value needs { Transport } fails { Error } {
+    if raw.is_empty() || raw.contains("\0") { return .Null }
+    let id = provide { std.mem.Arena } {
+        Transport.icon(std.ffi.CStr.from_str(raw) ?? fail .Invalid)
+    }
+    if id == 0 { return .Null }
+    if id < 0 { fail .Invalid }
+    .Str(std.text.from_utf8(take_bytes(id, 3145728)?) ?? fail .Invalid)
+}
+
+priv fn word(c: u8) -> bool {
+    c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 95
+}
+
+priv fn identity(doc: std.json.Value, publisher: str) -> bool {
+    for key in [publisher.clone(), "name", "version"] {
+        let value = text(doc, key)
+        if value.is_empty() || value.len() > 160 || (key == "version" && value.len() > 80) { return false }
+        for i in 0..value.len() {
+            let c = value.byte(i)
+            if !word(c) && c != 45 && !(key == "version" && (c == 46 || c == 43)) { return false }
+        }
+    }
+    let version = text(doc, "version")
+    version != "." && version != ".."
+}
+
+priv fn has_word(s: str, wanted: str) -> bool {
+    let i: u64 = 0
+    while i < s.len() {
+        if !word(s.byte(i)) { i += 1; continue }
+        let start = i
+        while i < s.len() && word(s.byte(i)) { i += 1 }
+        if s[start..i] == wanted { return true }
+    }
+    false
+}
+
+priv fn popular(doc: std.json.Value, label: str) -> bool {
+    let name = std.text.ascii_lower_str(label)
+    if text(doc, "namespace") == "vscode" || has_word(name, "icon") || has_word(name, "icons") { return false }
+    let description = std.text.ascii_lower_str(text(doc, "description"))
+    let s = "$name $description"
+    s.contains("theme") || s.contains("color") || s.contains("colour") || s.contains("palette") ||
+        has_word(s, "dark") || has_word(s, "light")
+}
+
+priv fn optional_string(doc: std.json.Value, key: str) -> bool {
+    doc.get_view(key).is_none() || field(doc, key).is_str()
+}
+
+priv fn extension(doc: std.json.Value) -> bool {
+    identity(doc, "namespace") && optional_string(doc, "displayName") &&
+        (field(doc, "description").is_null() || field(doc, "description").is_str()) && field(doc, "files").is_object()
+}
+
+priv fn items_reply(move rows: Vec<std.json.Value>) -> Reply {
+    let obj = std.json.object()
+    obj.push("items", .List { items: rows.items })
+    Reply { status: 200, body: obj.finish().encode() }
+}
+
+priv fn search_catalog(query: str) -> Reply needs { Transport } fails { Error } {
+    let url = "https://open-vsx.org/api/-/search?"
+    if query.is_empty() { url.push("category=Themes&size=60&sortBy=downloadCount&sortOrder=desc") }
+    else {
+        let encoded = ""
+        std.enc.push_percent(mut encoded, query, .Component)
+        let term = encoded.replace("%20", "+")
+        url.push("query=$term&category=Themes&size=24&sortBy=relevance")
+    }
+    let result = std.json.Value.parse_bytes(download(url, true, 1048576, 45000)?) ?? fail .Invalid
+    let .List { items } = field(result, "extensions") else { fail .Invalid }
+    if items.len() > 60 { fail .Invalid }
+    let rows: Vec<std.json.Value> = []
+    for i in 0..items.len() {
+        let doc = items[i]
+        let files = field(doc, "files")
+        if !extension(doc) || !optional_string(files, "icon") { fail .Invalid }
+        let label = text(doc, "displayName")
+        if label.is_empty() { label = text(doc, "name") }
+        if query.is_empty() && (!popular(doc, label) || rows.len() == 24) { continue }
+        let row = std.json.object()
+        for key in ["namespace", "name", "version"] { row.push(key, field(doc, key)) }
+        row.push("label", .Str(label))
+        row.push("icon", catalog_icon(text(files, "icon"))?)
+        rows.push(row.finish())
+    }
+    items_reply(move rows)
+}
+
+priv fn theme_path(from: str, reference: str) -> str fails { Error } {
+    if reference.starts_with("/") || reference.contains("\\") || reference.contains(":") || reference.contains("\0") { fail .Invalid }
+    let path = std.path.normalize(std.path.join(std.path.parent(from) ?? fail .Invalid, reference))
+    if !path.starts_with("extension/") { fail .Invalid }
+    path
+}
+
+// Keep whitespace between tokens when removing comments. Delay commas until
+// the next token so trailing commas followed by comments are accepted.
+priv fn jsonc(zip: Archive, bytes: [u8], path: str) -> std.json.Value fails { Error } {
+    let raw = extract(zip, bytes, path, LIMIT)?
+    let out = std.bytes.Bytes.new()
+    let quoted = false
+    let comma = false
+    let previous: u8 = 0
+    let i: u64 = 0
+    while i < raw.len() {
+        let c = raw[i]
+        i += 1
+        if quoted {
+            out.push_byte(c)
+            if c == 92 && i < raw.len() { out.push_byte(raw[i]); i += 1 }
+            else if c == 34 { quoted = false }
+            continue
+        }
+        if c == 47 && i < raw.len() && raw[i] == 47 {
+            while i < raw.len() && raw[i] != 10 && raw[i] != 13 { i += 1 }
+            out.push_byte(32)
+            continue
+        }
+        if c == 47 && i < raw.len() && raw[i] == 42 {
+            i += 1
+            while i + 1 < raw.len() && !(raw[i] == 42 && raw[i + 1] == 47) { i += 1 }
+            if i + 1 >= raw.len() { fail .Invalid }
+            i += 2
+            out.push_byte(32)
+            continue
+        }
+        if c == 32 || c == 9 || c == 10 || c == 13 { out.push_byte(c); continue }
+        if comma && c != 93 && c != 125 { out.push_byte(44) }
+        comma = c == 44 && previous != 91 && previous != 123 && previous != 44
+        if !comma { out.push_byte(c) }
+        quoted = c == 34
+        previous = c
+    }
+    if comma { fail .Invalid }
+    std.json.Value.parse_bytes(out.view_of()) ?? fail .Invalid
+}
+
+priv fn settings(value: std.json.Value) -> std.json.Value fails { Error } {
+    if !value.is_object() || !optional_string(value, "foreground") { fail .Invalid }
+    let obj = std.json.object()
+    if value.get_view("foreground").is_some() { obj.push("foreground", field(value, "foreground")) }
+    obj.finish()
+}
+
+priv fn rules(value: std.json.Value, mut tokens: Vec<std.json.Value>) fails { Error } {
+    let .List { items } = value else { fail .Invalid }
+    for i in 0..items.len() {
+        let rule = std.json.object()
+        if items[i].get_view("scope") is .Some(scope) {
+            if scope is .List { items: names } {
+                for j in 0..names.len() { if !names[j].is_str() { fail .Invalid } }
+            } else if !scope.is_str() { fail .Invalid }
+            rule.push("scope", scope.clone())
+        }
+        rule.push("settings", settings(field(items[i], "settings"))?)
+        tokens.push(rule.finish())
+    }
+}
+
+priv fn merge_colors(doc: std.json.Value, key: str, mut target: Map<str, std.json.Value>) fails { Error } {
+    if doc.get_view(key).is_none() { return }
+    let .Object { keys, values } = field(doc, key) else { fail .Invalid }
+    for i in 0..keys.len() {
+        let v = values[i]
+        if v.is_str() || key == "colors" && v.is_null() { target.insert(keys[i].clone(), v.clone()) }
+        else if key != "colors" { target.insert(keys[i].clone(), settings(v)?) }
+    }
+}
+
+priv fn as_object(values: Map<str, std.json.Value>) -> std.json.Value {
+    let obj = std.json.object()
+    values.for_each { key, value => obj.push(key.clone(), value.clone()) }
+    obj.finish()
+}
+
+priv fn resolve_variant(zip: Archive, bytes: [u8], entry: std.json.Value, mut reads: u64) -> str fails { Error } {
+    let file = theme_path("extension/package.json", text(entry, "path"))?
+    let sources: Vec<std.json.Value> = []
+    let paths: Vec<str> = []
+    loop {
+        if paths.contains(file) || paths.len() >= 8 || reads >= 320 { fail .Invalid }
+        reads += 1
+        let doc = jsonc(zip, bytes, file)?
+        if !doc.is_object() || !optional_string(doc, "include") || !optional_string(doc, "name") || !optional_string(doc, "type") { fail .Invalid }
+        let reference = text(doc, "include")
+        paths.push(file.clone())
+        sources.push(doc)
+        if reference.is_empty() { break }
+        file = theme_path(file, reference)?
+    }
+    let colors: Map<str, std.json.Value> = Map.new()
+    let semantic: Map<str, std.json.Value> = Map.new()
+    let tokens: Vec<std.json.Value> = []
+    let kind: std.json.Value = .Null
+    let highlight: std.json.Value = .Null
+    while !sources.is_empty() {
+        let doc = sources.pop() ?? fail .Invalid
+        let path = paths.pop() ?? fail .Invalid
+        merge_colors(doc, "colors", mut colors)?
+        merge_colors(doc, "semanticTokenColors", mut semantic)?
+        if doc.get_view("type").is_some() { kind = field(doc, "type") }
+        if doc.get_view("semanticHighlighting").is_some() {
+            highlight = field(doc, "semanticHighlighting")
+            if highlight.as_bool().is_none() { fail .Invalid }
+        }
+        if doc.get_view("tokenColors").is_some() {
+            let t = field(doc, "tokenColors")
+            if t is .Str(reference) { rules(jsonc(zip, bytes, theme_path(path, reference)?)?, mut tokens)? }
+            else { rules(t, mut tokens)? }
+        }
+    }
+    let ui = text(entry, "uiTheme")
+    if !ui.is_empty() { kind = .Str(if ui == "vs" { "light" } else if ui == "vs-dark" { "dark" } else { ui }) }
+    let result = std.json.object()
+    result.push("name", field(entry, "label"))
+    if !kind.is_null() { result.push("type", kind) }
+    result.push("colors", as_object(colors))
+    result.push("tokenColors", .List { items: tokens.items })
+    if !highlight.is_null() { result.push("semanticHighlighting", highlight) }
+    result.push("semanticTokenColors", as_object(semantic))
+    result.finish().encode()
+}
+
+priv fn remaining(deadline: u64) -> u64 needs { std.sys.Clock } fails { Error } {
+    let now = std.sys.Clock.now() / 1000000
+    if now >= deadline { fail .Io }
+    deadline - now
+}
+
+priv fn read_catalog(input: std.json.Value) -> Reply needs { Transport, std.sys.Clock } fails { Error } {
+    let deadline = std.sys.Clock.now() / 1000000 + 45000
+    let publisher = text(input, "namespace")
+    let name = text(input, "name")
+    let version = text(input, "version")
+    let url = "https://open-vsx.org/api/$publisher/$name/$version"
+    let detail = std.json.Value.parse_bytes(download(url, true, LIMIT, remaining(deadline)?)?) ?? fail .Invalid
+    if !extension(detail) { fail .Invalid }
+    let files = field(detail, "files")
+    let bytes = download(text(files, "download"), true, 20971520, remaining(deadline)?)?
+    let checksum = std.text.from_utf8(download(text(files, "sha256"), true, 256, remaining(deadline)?)?) ?? fail .Invalid
+    let digest = clean(checksum)
+    if digest.len() < 64 || !digest.is_char_boundary(64) || (digest.len() > 64 && digest.byte(64) > 32) ||
+        !digest[0..64].eq_ignore_ascii_case(hash(bytes)) { fail .Invalid }
+    let zip = archive(bytes, 104857600, 5000)?
+    let manifest = jsonc(zip, bytes, "extension/package.json")?
+    if !identity(manifest, "publisher") || !publisher.eq_ignore_ascii_case(text(manifest, "publisher")) ||
+        text(manifest, "name") != name || text(manifest, "version") != version { fail .Invalid }
+    let .List { items } = field(field(manifest, "contributes"), "themes") else { fail .Invalid }
+    if items.len() == 0 || items.len() > 40 { fail .Invalid }
+    let rows: Vec<std.json.Value> = []
+    let total: u64 = 0
+    let reads: u64 = 0
+    for i in 0..items.len() {
+        let item = items[i]
+        let label = text(item, "label")
+        let path = text(item, "path")
+        let ui = text(item, "uiTheme")
+        if label.is_empty() || units(label) > 160 || path.is_empty() || units(path) > 1024 ||
+            (item.get_view("uiTheme").is_some() && ui != "vs" && ui != "vs-dark" && ui != "hc-light" && ui != "hc-black") { fail .Invalid }
+        let source = resolve_variant(zip, bytes, item, mut reads) ?? ""
+        let _ = remaining(deadline)?
+        total += source.len()
+        if source.len() > LIMIT || total > 10485760 { source = "" }
+        let row = std.json.object()
+        row.push("path", .Str(path))
+        row.push("name", .Str(label))
+        row.push("error", .Bool(source.is_empty()))
+        row.push("text", .Str(source))
+        rows.push(row.finish())
+    }
+    items_reply(move rows)
+}
+
+pub fn catalog(body: std.json.Value, search: bool) -> Reply needs { Transport, std.sys.Clock } {
+    if search {
+        let query = clean(field(body, "query").as_str() ?? return error_reply(400, "invalid"))
+        if units(query) > 160 { return error_reply(400, "invalid") }
+        return search_catalog(query) ?? error_reply(502, "catalog")
+    }
+    if !identity(body, "namespace") { return error_reply(400, "invalid") }
+    read_catalog(body) ?? error_reply(502, "catalog")
+}

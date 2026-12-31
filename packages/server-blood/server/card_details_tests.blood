@@ -1,0 +1,64 @@
+namespace server
+
+priv fn card_wake(gh: bool) -> str needs { http.Client } {
+    let url = if gh { "https://github.com/org/repo/pull/12" } else { "https://gitlab.com/org/repo/-/merge_requests/12" }
+    let batch = octracked.wait_batch(url) ?? return ""
+    let b = ScmBinding { provider: batch.provider.clone(), instance: batch.instance.clone(), accountId: "a",
+        directory: "/project", repositoryId: "id", primaryRemote: "origin", bindingRevision: 1, owner: "org", repo: "repo" }
+    let grant = CardGrant { binding:b, revision:1, user:7, token:"fixture" }
+    let .Some((_,read)) = pull_result(grant,batch,20) else { return "" }
+    let s = ocdispatch.Scope { caller:.Plugin,session:"ses_a",directory:"/project",project:"id",allowed:true,now:10 }
+    let j = ocwait.Journal.new("id")
+    let input = std.json.Value.parse("{\"source\":\"pr\",\"args\":{\"url\":${std.json.encode(url)}}}") ?? return ""
+    let baseline = std.json.Value.parse(r#"{"number":12,"state":"open","activity":1,"checks":{"state":"pending"}}"#) ?? return ""
+    assert j.apply(s,.Start,input,ocwait.Context { token:"read", provider:true, baseline }).status == 200
+    s.now = 30
+    assert j.observe(s,"read",read)
+    let saved = ocwait.Journal.decode("id",j.encode()) ?? return ""
+    assert !saved.observe(s,"read",read)
+    let post = saved.tick(s,"read","msg_read",true) ?? return ""
+    let body = std.json.Value.parse(post.json) ?? return ""
+    let meta = body.get("metadata") ?? return ""
+    assert (meta.get("events") ?? .Null).encode() == r#"["checks-failed","activity"]"#
+    assert saved.ack(s,post,200) && !saved.ack(s,post,200)
+    meta.encode()
+}
+
+test "GitHub wake carries the latest failed run and newest review through restart" {
+    let raw = r#"{"data":{"viewer":{"databaseId":7},"repository":{"nameWithOwner":"org/repo","p12":{"number":12,"state":"OPEN","title":"Update","isDraft":false,"headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","headRefName":"topic","baseRefName":"main","mergeStateStatus":"CLEAN","mergeable":"MERGEABLE","isInMergeQueue":false,"comments":{"totalCount":1},"reviews":{"totalCount":1},"recentComments":{"nodes":[{"author":{"__typename":"User","login":"old"},"createdAt":"2026-01-01T00:00:00Z"}]},"recentReviews":{"nodes":[null,{"author":{"__typename":"User","login":"pat"},"submittedAt":"2026-01-02T00:00:00Z"}]},"mergeQueueEntry":null,"autoMergeRequest":null,"headRepository":null,"commits":{"nodes":[{"commit":{"oid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","statusCheckRollup":{"contexts":{"totalCount":4,"nodes":[{"__typename":"CheckRun","name":"lint","databaseId":3,"status":"COMPLETED","conclusion":"SUCCESS","startedAt":null,"checkSuite":null},{"__typename":"CheckRun","name":"lint","databaseId":2,"status":"COMPLETED","conclusion":"FAILURE","startedAt":null,"checkSuite":null},{"__typename":"CheckRun","name":"build","databaseId":4,"status":"COMPLETED","conclusion":"FAILURE","startedAt":null,"checkSuite":null},{"__typename":"StatusContext","context":"build","state":"ERROR"}]}}}}]},"timelineItems":{"nodes":[]}}}}}"#
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post("/graphql",200,raw)
+        let meta = card_wake(true)
+        let calls = http.ClientStubCtrl.requests()
+        assert calls.len() == 1
+        let .Json { data } = calls[0].body else { assert false; return }
+        let query = field_text(std.json.Value.parse(data)?,"query")
+        assert query.contains("recentComments: comments(last:10)") && query.contains("recentReviews: reviews(last:10)")
+        assert meta.contains(r#""failedChecks":["build"]"#) && meta.contains(r#""authors":["pat"]"#)
+    }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post("/graphql",200,raw.replace("recentComments","missingComments")
+            .replace("recentReviews","missingReviews").replace("context\":\"build","context\":\"status"))
+        let meta = card_wake(true)
+        assert meta.contains(r#""failedChecks":["build","status"]"#) && meta.contains(r#""authors":[]"#)
+    }
+}
+
+test "GitLab wake keeps job and note reads independent when details are unavailable" {
+    let raw = r#"{"iid":12,"state":"opened","title":"Update","draft":false,"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","source_branch":"topic","target_branch":"main","detailed_merge_status":"mergeable","has_conflicts":false,"web_url":"https://gitlab.com/org/repo/-/merge_requests/12","user_notes_count":3,"head_pipeline":{"id":15,"project_id":9,"status":"failed"}}"#
+    for missing in [false,true] {
+        provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+            http.ClientStubCtrl.on_get("/api/v4/user",200,r#"{"id":7}"#)
+            http.ClientStubCtrl.on_get("/api/v4/projects/org%2Frepo/merge_requests/12",200,raw)
+            http.ClientStubCtrl.on_get("/api/v4/projects/9/pipelines/15/jobs",200,r#"[{"name":"build"},{"name":"build"},{}]"#)
+            http.ClientStubCtrl.on_get("/api/v4/projects/org%2Frepo/merge_requests/12/notes",if missing { 403 } else { 200 },
+                r#"[{"system":true,"author":{"username":"system"},"created_at":"4"},{"author":{"username":"pat"},"created_at":"3"},{"author":{"username":"pat"},"created_at":"2"},{"author":{"username":"old"},"created_at":"1"}]"#)
+            let meta = card_wake(false)
+            let calls = http.ClientStubCtrl.requests()
+            assert calls.len() == 4 && calls[2].url.ends_with("/jobs?scope=failed&per_page=100")
+            assert calls[3].url.ends_with("/notes?sort=desc&order_by=created_at&per_page=30")
+            assert meta.contains(r#""failedChecks":["build"]"#)
+            assert meta.contains(if missing { r#""authors":[]"# } else { r#""authors":["pat"]"# })
+        }
+    }
+}

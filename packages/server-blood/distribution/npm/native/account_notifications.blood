@@ -1,0 +1,53 @@
+namespace core
+
+pub fn account_notification_title(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let title = match c.text(c.arg(0))? {
+        "ready" => "Agent response is ready",
+        "error" => "Agent hit an error",
+        "question" => "Agent needs your input",
+        "permission" => "Agent needs permission",
+        "goal_complete" => "Goal complete",
+        "goal_blocked" => "Goal blocked",
+        "goal_budget" => "Goal reached its token budget",
+        "review" => "Review finished",
+        "pull-request" => "Pull request update",
+        "share-answer" => "A shared page was answered",
+        _ => "Agent update",
+    }
+    c.string(title)?
+}
+
+priv fn notification_length(c: Call, value: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? is .Number {
+        let n = core.napi.js_f64(c.env, value)?
+        if n > 0.0 && core.napi.js_truthy(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [value])?)? {
+            return n
+        }
+    }
+    250.0
+}
+
+// Keep UTF-16 offsets, even for an ellipsis that splits a surrogate pair.
+priv fn notification_cut(c: Call, text: u64, limit: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !(core.napi.js_type(c.env, text)? is .Text) { return c.string("")? }
+    let obj = c.call(core.napi.js_global(c.env, "Object")?, c.undefined(), [text])?
+    if core.napi.js_f64(c.env, c.get(obj, "length")?)? <= limit { return text }
+    let prefix = c.method(obj, "slice", [c.number(0.0)?, c.number(limit)?])?
+    c.call(c.get(obj, "concat")?, prefix, [c.string("...")?])?
+}
+
+pub fn account_truncate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    notification_cut(c, c.arg(0), notification_length(c, c.arg(1))?)?
+}
+
+pub fn account_last_message(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let message = c.arg(0)
+    if !(core.napi.js_type(c.env, message)? is .Text) || !core.napi.js_truthy(c.env, message)? {
+        return c.string("")?
+    }
+    let limit = std.num.min(1000.0, notification_length(c, c.arg(1))?)
+    let options = c.object()?
+    c.set(options, "fences", c.string("drop")?)?
+    let text = c.call(c.arg(2), c.undefined(), [message, options])?
+    notification_cut(c, text, limit)?
+}

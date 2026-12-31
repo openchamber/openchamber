@@ -1,0 +1,56 @@
+namespace server
+
+test "machine icon detection prefers known hardware over chassis" {
+    assert device_icon("Raspberry Pi 4","8") == "raspberry-pi"
+    assert device_icon("MacBookPro","") == "laptop"
+    assert device_icon("Amazon EC2","3") == "cloud"
+    assert device_icon("VMware","14") == "server"
+    assert device_icon("","36") == "mini"
+    assert device_icon("","") == "server"
+}
+
+test "machine icon persistence never applies a stale sample to a replacement pairing" {
+    let rows = std.json.decode<Vec<std.json.Value>>(r#"[{"id":"desk","serverId":"remote","clientId":"new","last":null}]"#)?
+    let seen = ocnodes.Observation { id:"desk", server_id:"remote", client_id:"old", checked_ms:1, reach:.Online, icon:.Some("tower") }
+    assert !remember_machine_icon(mut rows,seen)
+    seen.client_id = "new"
+    assert remember_machine_icon(mut rows,seen)
+    assert (rows[0].get("last") ?? .Null).get("icon")? == .Str("tower")
+    assert !remember_machine_icon(mut rows,seen)
+}
+
+test "macOS helpers get every set locale variable and the server PATH but no secret" {
+    let vars = std.sys.EnvMap.from_in(.Exact,[
+        ("OPENCHAMBER_UI_PASSWORD","dummy"),("HOME","/Users/me"),("OPENCHAMBER_TERMINAL_PATH","/terminal/bin"),
+        ("PATH","/usr/bin:/bin"),("LC_TIME","t"),("LC_NUMERIC","n"),("LC_MONETARY","m"),("LC_MESSAGES","s"),
+        ("LC_CTYPE","c"),("LC_COLLATE","o"),("LC_ALL","uk_UA.UTF-8"),("LANG","en_US.UTF-8"),("LC_SECRET","dummy"),
+        ("OPENCODE_SERVER_PASSWORD","dummy"),("TMPDIR","/var/folders/x/"),("ANTHROPIC_API_KEY","dummy"),
+        ("path","/wrong"),("DYLD_INSERT_LIBRARIES","dummy"),
+    ])?
+    assert helper_env(.MacOs,vars) == ["PATH=/usr/bin:/bin","HOME=/Users/me","TMPDIR=/var/folders/x/",
+        "LANG=en_US.UTF-8","LC_ALL=uk_UA.UTF-8","LC_COLLATE=o","LC_CTYPE=c","LC_MESSAGES=s",
+        "LC_MONETARY=m","LC_NUMERIC=n","LC_TIME=t"]
+    assert helper_env(.MacOs,std.sys.EnvMap.from_in(.Exact,[("LANG",""),("HOME","/Users/me")])?) == ["HOME=/Users/me"]
+}
+
+test "Windows helpers find system variables in any case but no server secret" {
+    let vars = std.sys.EnvMap.from_in(.AsciiFold,[
+        ("openchamber_ui_password","dummy"),("SYSTEMROOT","C:\\Windows"),("Path","C:\\Windows\\System32"),
+        ("openchamber_terminal_path","C:\\terminal"),("comspec","C:\\Windows\\System32\\cmd.exe"),
+        ("WINDIR","C:\\Windows"),("Temp","C:\\Temp"),("PSModulePath","C:\\other"),("GH_TOKEN","dummy"),
+        ("programfiles(X86)","C:\\Program Files (x86)"),
+    ])?
+    assert helper_env(.Windows,vars) ==
+        ["SystemRoot=C:\\Windows","windir=C:\\Windows","ComSpec=C:\\Windows\\System32\\cmd.exe",
+            "PATH=C:\\Windows\\System32","TEMP=C:\\Temp","ProgramFiles(x86)=C:\\Program Files (x86)"]
+}
+
+test "a started helper sees exactly the captured variables" {
+    let vars = std.sys.EnvMap.from([("PATH","/usr/bin:/bin"),("OPENCHAMBER_TERMINAL_PATH","/terminal/bin"),
+        ("OPENCHAMBER_UI_PASSWORD","dummy"),("LC_ALL","C.UTF-8")])?
+    let env = provide { std.sys.Env.Fixed(move vars) } { helper_capture() }
+    // The server keeps this list, so a secret must be absent here and not only in the child.
+    assert env == ["PATH=/usr/bin:/bin","LC_ALL=C.UTF-8"]
+    let seen = provide { std.sys.SystemProcess } { machine_hardware("/usr/bin/env",[],env) }
+    assert seen == .Some("PATH=/usr/bin:/bin\nLC_ALL=C.UTF-8")
+}

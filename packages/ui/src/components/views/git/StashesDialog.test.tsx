@@ -31,7 +31,7 @@ const renderDialog = async (props: { hasUncommittedChanges?: boolean; onChanged?
   const { createRoot } = await import('react-dom/client');
   const { I18nProvider } = await import('@/lib/i18n');
   const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
-  const { createWebAPIs } = await import('../../../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../../../browser/src/api/index');
   const { StashesDialog } = await import('./StashesDialog');
   const apis = createWebAPIs();
   const { getRegisteredRuntimeAPIs } = await import('@/contexts/runtimeAPIRegistry');
@@ -69,8 +69,6 @@ test('apply, pop and drop name the listed stash by its commit hash', async () =>
       },
     },
   });
-  const confirmations: string[] = [];
-  Object.defineProperty(window, 'confirm', { configurable: true, value: (text: string) => { confirmations.push(text); return true; } });
   const unmount = await renderDialog();
 
   try {
@@ -81,8 +79,11 @@ test('apply, pop and drop name the listed stash by its commit hash', async () =>
       expect(broken.disabled).toBe(true);
       await act(async () => { listed.click(); });
     }
+    expect(calls).toEqual([`apply:${hash}`, `pop:${hash}`]);
+    expect(document.body.textContent).toContain('Drop On main: My stash?');
+    const confirmDrop = [...document.querySelectorAll<HTMLButtonElement>('button:not([aria-label])')].find((entry) => entry.textContent?.trim() === 'Drop');
+    await act(async () => { confirmDrop?.click(); });
     expect(calls).toEqual([`apply:${hash}`, `pop:${hash}`, `drop:${hash}`]);
-    expect(confirmations).toEqual(['Drop On main: My stash?']);
   } finally {
     await unmount();
     await restoreDom();
@@ -130,8 +131,6 @@ for (const scenario of [
         },
       },
     });
-    const confirmations: string[] = [];
-    Object.defineProperty(window, 'confirm', { configurable: true, value: (text: string) => { confirmations.push(text); return true; } });
     const unmount = await renderDialog();
 
     try {
@@ -152,7 +151,7 @@ for (const scenario of [
         await act(async () => { button.click(); });
       }
       expect(calls).toEqual(scenario.stashes.map((stash) => `apply:${stash.hash}`));
-      expect(confirmations).toEqual([]);
+      expect(document.body.textContent).not.toContain('Drop On main: My stash?');
     } finally {
       await unmount();
       await restoreDom();

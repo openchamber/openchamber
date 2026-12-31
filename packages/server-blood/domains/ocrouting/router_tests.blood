@@ -1,0 +1,116 @@
+namespace ocrouting
+
+priv fn fixture() -> str {
+    """
+    {"version":1,"enabled":true,"fallback":{"model":{"providerID":"local","modelID":"base"},"variant":"high"},"categories":{"hard":{"builtin":true,"model":{"providerID":"local","modelID":"large"},"agent":"plan"},"research":{"builtin":true,"disabled":true}}}
+    """
+}
+
+test "auto switches the model then agent without modifying prompt text" {
+    let r = Router.new()
+    assert r.note("s", "{\"model\":{\"providerID\":\"openchamber\",\"id\":\"auto\"}}")?
+    let a = r.begin("s", "{\"text\":\"hi\"}", fixture(), Context { available: true, current_agent: .Some("build") })?
+    let s = r.route(move a) { q =>
+        assert q.contains("hi")
+        .Some("{\"answers\":{\"category\":{\"choice\":\"hard\",\"confidence\":0.6}}}")
+    }?
+    assert s.model_body() == "{\"model\":{\"providerID\":\"local\",\"id\":\"large\"}}"
+    assert s.agent_body() == .Some("{\"agent\":\"plan\"}")
+    let send = s.send()
+    assert send.next(true) is .ModelSwitch(_)
+    assert send.next(true) is .AgentSwitch(_)
+    assert send.next(true) is .Forward
+    assert send.next(true) is .Stop
+    let failed = s.send()
+    assert failed.next(true) is .ModelSwitch(_)
+    assert failed.next(false) is .Stop
+    assert failed.next(true) is .Stop
+    let b = r.begin("s", "{}", fixture(), Context { available: true, current_agent: .Some("plan") })?
+    let restored = r.finish(move b, .None)?
+    assert restored.agent == "build" && restored.reason == "error" && restored.model.variant == "high"
+}
+
+priv fn auto_body() -> str {
+    "{\"model\":{\"providerID\":\"openchamber\",\"modelID\":\"auto\"}}"
+}
+
+test "form answers enumerate canonical array indices before other fields" {
+    let r = Router.new()
+    assert r.note("s", auto_body())?
+    let raw = r#"{"answer":{"2":["large"],"01":"named","4294967295":"limit","1":["small"],"4294967294":"last","0":"first"}}"#
+    let a = r.begin("s", raw, fixture(), Context { available: true })?
+    let q = parse(a.question() ?? "")?
+    assert text(field(q, "state"), "request") == "first\nsmall\nlarge\nlast\nnamed\nlimit"
+}
+
+test "deep prompt metadata is validated but excluded from routing" {
+    let r = Router.new()
+    assert r.note("s", auto_body())?
+    let left = ""
+    let right = ""
+    for _ in 0..150 { left.push("["); right.push("]") }
+    let raw = "{\"text\":\"deep\",\"metadata\":${left}0${right}}"
+    let a = r.begin("s", raw, fixture(), Context { available: true })?
+    let q = parse(a.question() ?? "")?
+    assert text(field(q, "state"), "request") == "deep"
+    assert (try r.begin("s", raw.replace("0", "@"), fixture(), Context {})) is .Err(.InvalidBody)
+}
+
+test "create drops sentinel, explicit model invalidates in-flight selection, restart drops marks" {
+    assert create(auto_body())? == "{}"
+    let manual = "{\"model\":{\"providerID\":\"local\",\"id\":\"other\"}}"
+    assert create(manual)? == manual
+    let r = Router.new()
+    assert r.note("a", auto_body())?
+    assert r.note("b", auto_body())?
+    let a = r.begin("a", "{}", fixture(), Context {})?
+    let b = r.begin("b", "{}", fixture(), Context {})?
+    assert b.question().is_none()
+    assert !r.note("a", manual)?
+    assert !r.auto("a") && r.auto("b")
+    let other = r.finish(move b, .None)?
+    assert other.reason == "not-ready" && other.model.id == "base"
+    assert (try r.finish(move a, .None)) is .Err(.Stale)
+    assert !Router.new().auto("b")
+}
+
+test "invalid config and missing fallback never forward" {
+    let r = Router.new()
+    assert r.note("s", auto_body())?
+    assert (try r.begin("s", "{}", "{\"version\":1}", Context {})) is .Err(.NoFallback)
+    assert (try r.begin("s", "{}", fixture().replace("local", "openchamber").replace("base", "auto"), Context {})) is .Err(.InvalidConfig)
+    assert (try r.begin("s", "{}", fixture().replace("true", "null"), Context {})) is .Err(.InvalidConfig)
+    assert (try r.note("s", "{")) is .Err(.InvalidBody)
+    assert r.auto("s")
+}
+
+test "warm built-in holds only with matching agent and successful classification" {
+    assert warming_ms("[{\"info\":{\"warming\":true}},{}]") == 1800000
+    assert warming_ms("[{\"info\":{\"warming\":{\"duration\":\"1.5 m\"}}}]") == 90000
+    assert warming_ms("[{\"info\":{\"warming\":true}},{\"info\":{\"warming\":null}}]") == 0
+    let r = Router.new()
+    assert r.note("s", auto_body())?
+    let ctx = Context {
+        available: true, last: .Some(Model { provider: "local", id: "large" }),
+        idle_ms: 300000, warming_ms: 1,
+        catalog: [CatalogEntry { provider: "local", id: "base" }],
+    }
+    let prompt = "{\"agent\":\"plan\"}"
+    let answer = "{\"answers\":{\"category\":{\"choice\":\"trivial\",\"confidence\":0.9}}}"
+    let a = r.begin("s", prompt, fixture(), ctx)?
+    let held = r.finish(move a, .Some(answer.clone()))?
+    assert held.category == "hard" && held.held_from == "trivial"
+    let b = r.begin("s", "{}", fixture(), ctx)?
+    let different = r.finish(move b, .Some(answer.clone()))?
+    assert different.category == "trivial" && different.model.variant.is_empty()
+    let c = r.begin("s", prompt, fixture(), ctx)?
+    let low = r.finish(move c, .Some(answer.replace("0.9", "0.59")))?
+    assert low.reason == "low-confidence" && low.model.id == "base"
+    let d = r.begin("s", prompt, fixture(), ctx)?
+    let unknown = r.finish(move d, .Some(answer.replace("trivial", "research")))?
+    assert unknown.reason == "unknown-category"
+    ctx.idle_ms += 1
+    let e = r.begin("s", prompt, fixture(), ctx)?
+    let cold = r.finish(move e, .Some(answer.clone()))?
+    assert cold.category == "trivial"
+}

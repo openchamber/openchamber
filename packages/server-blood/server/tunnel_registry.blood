@@ -1,0 +1,192 @@
+namespace server
+
+priv fn tunnel_registry() -> str {
+    """
+    {"providers":[
+      {"provider":"cloudflare","defaults":{"mode":"quick","optionDefaults":{}},"modes":[
+        {"key":"quick","label":"Quick Tunnel","intent":"ephemeral-public","requires":[],"supports":["sessionTTL"],"stability":"ga"},
+        {"key":"managed-remote","label":"Managed Remote Tunnel","intent":"persistent-public","requires":["token","hostname"],"supports":["customDomain","sessionTTL"],"stability":"ga"},
+        {"key":"managed-local","label":"Managed Local Tunnel","intent":"persistent-public","requires":[],"supports":["configFile","customDomain","sessionTTL"],"stability":"ga"}]},
+      {"provider":"ngrok","defaults":{"mode":"quick","optionDefaults":{}},"modes":[
+        {"key":"quick","label":"Quick Tunnel","intent":"ephemeral-public","requires":[],"supports":["sessionTTL"],"stability":"beta"}]},
+      {"provider":"tailscale","defaults":{"mode":"serve","optionDefaults":{}},"modes":[
+        {"key":"serve","label":"Serve","intent":"private-network","requires":[],"supports":["sessionTTL"],"httpsPorts":[443,8443,10000],"stability":"beta"},
+        {"key":"funnel","label":"Funnel","intent":"persistent-public","requires":[],"supports":["sessionTTL"],"httpsPorts":[443,8443,10000],"stability":"beta"}]}
+    ]}
+    """
+}
+
+priv fn tunnel_modes(provider: str) -> Vec<std.json.Value> {
+    let doc = std.json.Value.parse(tunnel_registry()) ?? return []
+    let rows = doc.get("providers") ?? return []
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? continue
+        if field_text(row,"provider") == provider {
+            return std.json.decode<Vec<std.json.Value>>((row.get("modes") ?? .Null).encode()) ?? []
+        }
+    }
+    []
+}
+
+priv shareable extern service TunnelIO {
+    fn running() -> i32 = "octunnel_running"
+    fn begin(slot: i32, argv: [u8], token: [u8], temporary: i32) -> i32 = "octunnel_begin"
+    fn state(slot: i32) -> i32 = "octunnel_state"
+    fn read(slot: i32, mut data: [u8]) -> u64 = "octunnel_read"
+    fn stop(slot: i32) = "octunnel_stop"
+    fn drain() -> i32 = "octunnel_drain"
+    fn ngrok_env() -> i32 = "octunnel_ngrok_env"
+}
+
+priv fn tunnel_spawn(slot: i32, args: Vec<str>, secret: str, temp: i32) -> bool needs { TunnelIO } {
+    for arg in args { if arg.contains("\0") { return false } }
+    TunnelIO.begin(slot,std.bytes.of_str(std.text.join(args,"\0")),std.bytes.of_str(secret),temp) == 1
+}
+
+priv fn tunnel_probe(args: Vec<str>) -> Option<str> needs { TunnelIO, std.sys.Clock } {
+    if !tunnel_spawn(0,args,"",0) { return .None }
+    defer TunnelIO.stop(0)
+    let until = std.sys.Clock.now() + 4000000000
+    let data = std.bytes.Bytes.zeroed(262144)
+    let n: u64 = 0
+    while std.sys.Clock.now() < until && n < 262144 {
+        let count = TunnelIO.read(0,mut data.slice_mut(n,262144))
+        n += count
+        if count == 0 {
+            let state = TunnelIO.state(0)
+            if state == 0 { return .Some((std.text.from_utf8_slice(data.slice_mut(0,n)) ?? return .None).trim()) }
+            if state < 0 { return .None }
+        }
+    }
+    .None
+}
+
+@derive(std.Json)
+priv struct TunnelDependency {
+    available: bool
+    provider: str
+    dependency: str
+    version: Option<str>
+    installCommand: str
+    installUrl: str
+    platform: str = "linux"
+    message: str
+}
+
+priv fn tunnel_dependency(provider: str) -> TunnelDependency needs { TunnelIO, std.sys.Clock } {
+    let cf = provider == "cloudflare"
+    let binary = if cf { "cloudflared" } else { provider.clone() }
+    let url = match provider {
+        "tailscale" => "https://tailscale.com/download",
+        "ngrok" => "https://ngrok.com/download",
+        _ => "https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/",
+    }
+    let command = if provider == "tailscale" { "curl -fsSL https://tailscale.com/install.sh | sh" } else { "Download $binary from $url" }
+    let detail = if provider == "tailscale" { "Install it with: $command" } else { command.clone() }
+    let result = tunnel_probe([binary.clone(),if cf { "--version" } else { "version" }])
+    let available = result.is_some()
+    let version = result ?? ""
+    if provider == "tailscale" { version = version.split("\n")[0].trim() }
+    TunnelDependency { available, provider: provider.clone(), dependency: binary.clone(),
+        version: tunnel_optional(version), installCommand: command, installUrl: url, message: "$binary is not installed. $detail",
+        platform: if std.os.target() is .MacOs { "darwin" } else { "linux" } }
+}
+
+priv fn tunnel_optional(value: str) -> Option<str> {
+    if value.is_empty() { .None } else { .Some(value.clone()) }
+}
+
+@derive(std.Json)
+priv struct TunnelCheck {
+    id: str
+    label: str
+    status: str
+    detail: str
+}
+
+priv fn tunnel_check(id: str,label: str,ok: bool,detail: str) -> TunnelCheck {
+    TunnelCheck { id: id.clone(), label: label.clone(), status: if ok { "pass" } else { "fail" }, detail: detail.clone() }
+}
+
+priv fn tunnel_login(dep: TunnelDependency) -> TunnelCheck needs { TunnelIO, std.sys.Clock } {
+    if dep.provider == "ngrok" {
+        let present = TunnelIO.ngrok_env() != 0
+        let result: Option<str> = if present { .Some("NGROK_AUTHTOKEN is set.") } else if dep.available {
+            tunnel_probe(["ngrok","config","check"])
+        } else { .None }
+        let detail = if !dep.available && !present { dep.message.clone() } else if present { "NGROK_AUTHTOKEN is set." }
+            else if result.is_some() { "ngrok config is valid." } else { "Run: ngrok config add-authtoken <your-ngrok-token>" }
+        return tunnel_check("authtoken","ngrok authtoken configured",result.is_some(),detail)
+    }
+    let state = ""
+    if dep.available {
+        let doc = std.json.Value.parse(tunnel_probe(["tailscale","status","--json"]) ?? "") ?? .Null
+        state = field_text(doc,"BackendState")
+    }
+    let detail = if !dep.available { dep.message.clone() } else { match state {
+        "Running" => "Tailscale is running and signed in.",
+        "NeedsLogin" | "NeedsMachineAuth" => "Tailscale is not signed in. Open Tailscale and sign in.",
+        "Stopped" => "Tailscale is turned off. Turn it on and try again.",
+        "" => "Tailscale is not running.",
+        _ => "Tailscale is not ready ($state).",
+    } }
+    tunnel_check("running","Tailscale running and signed in",state == "Running",detail)
+}
+
+priv fn tunnel_doctor(dep: TunnelDependency, input: TunnelInput, fallback: bool) -> http.Response
+    needs { TunnelIO, std.sys.Clock } {
+    let provider = dep.provider.clone()
+    let dependency = tunnel_check("dependency","${dep.dependency} installed",dep.available,
+        if dep.available { dep.version ?? dep.dependency.clone() } else { dep.message.clone() })
+    let checks: Vec<TunnelCheck> = [dependency]
+    let ready = false
+    let reason = "Resolve provider checks before starting tunnels."
+    if provider != "cloudflare" {
+        let login = tunnel_login(dep)
+        if provider == "tailscale" {
+            ready = login.status == "pass"
+            reason = if ready { "Tailscale checks passed." } else { login.detail.clone() }
+        }
+        checks.push(login)
+    }
+    // The local launcher has no DNS resolver. Never infer network reachability from the version probe.
+    if provider != "tailscale" {
+        let label = if provider == "ngrok" { "ngrok" } else { "Cloudflare" }
+        checks.push(tunnel_check("network","$label API reachable",false,"Network check unavailable in local mode."))
+    }
+    let local_detail = if input.issue.is_empty() { "${input.path} (${input.local_host})" } else { input.issue.clone() }
+    let saved = "at least one saved profile present"
+    let host = !input.host.is_empty()
+    let host_detail = if host { input.host.clone() } else if fallback { saved } else { "Managed remote hostname is required (use --hostname)." }
+    let modes: Vec<str> = []
+    for row in tunnel_modes(provider) {
+        let mode = field_text(row,"key")
+        if !input.mode.is_empty() && input.mode != mode { continue }
+        let items: Vec<TunnelCheck> = [tunnel_check("startup_readiness","Provider startup readiness",ready,reason)]
+        if provider == "cloudflare" {
+            if mode == "quick" {
+                items.push(tunnel_check("quick_mode_prerequisites","Quick tunnel prerequisites",false,"Cloudflare edge is not reachable for quick tunnels."))
+            } else if mode == "managed-local" {
+                items.push(tunnel_check("managed_local_config","Managed local config",input.issue.is_empty(),local_detail))
+            } else {
+                let token = !input.token.is_empty()
+                let spaces = input.token.contains(" ") || input.token.contains("\t") || input.token.contains("\r") || input.token.contains("\n")
+                items.push(tunnel_check("managed_remote_hostname","Managed remote hostname",host || fallback,host_detail))
+                items.push(tunnel_check("managed_remote_token","Managed remote token",(token || fallback) && !spaces,
+                    if spaces { "Managed remote token has whitespace; provide the raw token value." }
+                    else if token { "Managed remote token looks valid." } else if fallback { "at least one saved profile present" } else { "Managed remote token is missing." }))
+            }
+        }
+        let blockers: Vec<str> = []
+        let failures: u64 = 0
+        for item in items {
+            if item.status == "fail" {
+                failures += 1
+                if provider != "cloudflare" || item.id != "startup_readiness" { blockers.push(item.detail.clone()) }
+            }
+        }
+        let ok = failures == 0
+        modes.push("{\"mode\":\"$mode\",\"checks\":${std.json.encode(items)},\"summary\":{\"ready\":$ok,\"failures\":$failures,\"warnings\":0},\"ready\":$ok,\"blockers\":${std.json.encode(blockers)}}")
+    }
+    json(200,"{\"ok\":true,\"provider\":\"$provider\",\"providerChecks\":${std.json.encode(checks)},\"modes\":[${std.text.join(modes,",")}]}")
+}

@@ -1,0 +1,63 @@
+namespace server
+
+priv extern service GitSsh {
+    fn start(settings: [u8]) = "ocfetch_ssh_start"
+    fn stop() = "ocfetch_ssh_stop"
+    fn terminal(args: [u8]) -> i32 = "ocfetch_ssh_terminal"
+}
+
+priv fn sb_ssh_start(config: Access) needs { std.sys.Fs, std.os.Libc, GitSsh } {
+    if !(std.os.target() is .Linux) || !config.git_store || config.supervised.is_some() || !valid_profile(config) { return }
+    let settings = std.json.object()
+    settings.push("root",.Str(config.root.clone()))
+    settings.push("profile",.Str(config.profile.path.clone()))
+    settings.push("home",.Str(if config.git_live.home.is_empty() { config.durable.home.clone() } else { config.git_live.home.clone() }))
+    settings.push("port",std.json.Value.from_u64(config.upstream.to_u64()))
+    settings.push("auth",.Str(config.upstream_auth.clone()))
+    GitSsh.start(std.bytes.of_str(std.json.encode(settings.finish())))
+}
+
+// Called over a private pipe by the profile owner for each new SSH connection.
+// The terminal never supplies the credential, OpenCode address or key path.
+priv fn sb_ssh_resolve(original: Access, query: str) -> Option<str>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Random, FetchNative, http.Client } {
+    let input = std.json.Value.parse(query) ?? return .None
+    let config = original.clone()
+    let port = (input.get("port") ?? .Null).as_u64()?
+    if port > 65535 || !valid_profile(config) { return .None }
+    config.upstream = port.to_u16()
+    config.upstream_auth = field_text(input,"auth")
+    let profile = config.profile.path
+    let git = "${config.root}/.git"
+    let id = contributor_repository(git,profile)?
+    let raw = repo_text("$git/config")?
+    let repo = sb_context(id,raw)?
+    let file = "$profile/source-control-bindings.json"
+    let text = repo_text(file)?
+    let rows = sb_store(text)?.get("repositories") ?? return .None
+    let record = rows.get(id) ?? return .None
+    let binding = record.get("binding") ?? return .None
+    let endpoint = field_text(input,"endpoint")
+    let direction = field_text(input,"direction")
+    if direction != "push" && direction != "fetch" { return .None }
+    let selected = ""
+    for grant in sb_inherit(sb_ready(binding,repo),repo) {
+        let point = grant.get(direction) ?? return .None
+        if field_text(point,"displayUrl") != endpoint { continue }
+        let reference = field_text(grant,"credentialId")
+        if field_text(grant,"mode") != "managed" || field_text(grant,"readiness") != "ready" ||
+            !reference.starts_with("ocgit:v1:ssh:") || (!selected.is_empty() && reference != selected) { return .None }
+        selected = reference.clone()
+    }
+    let expected = field_text(input,"expected")
+    if selected.is_empty() || (!expected.is_empty() && selected != expected) { return .None }
+    let row = sb_key(profile,selected,.Some(config.clone()))?
+    let credential = field_text(row,"passphraseCredentialId")
+    let phrase = if credential.is_empty() { "" } else { sb_phrase_read(config,credential)? }
+    if !repo_missing("$file.lock") || repo_text(file)? != text || repo_text("$git/config")? != raw ||
+        contributor_repository(git,profile)? != id || !valid_profile(config) { return .None }
+    let reply = std.json.object()
+    reply.push("path",.Str(field_text(row,"privateKeyPath")))
+    reply.push("phrase",.Str(phrase))
+    .Some(std.json.encode(reply.finish()))
+}

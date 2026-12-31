@@ -1,0 +1,74 @@
+namespace core
+
+pub fn git_archive_refs(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    let keys = ["branches", "tags", "stash", "remotes"]
+    for i in 0..4 {
+        let rows: Vec<u64> = []
+        for line in c.text(c.arg(i))?.split("\n") {
+            let text = line.trim()
+            if text.is_empty() { continue }
+            let row = c.object()?
+            if i == 3 {
+                let space = text.find(" ") ?? text.len()
+                let name = c.method(c.string(text)?, "slice", [c.number(7.0)?, c.number(space.to_f64())?])?
+                c.set(row, "name", git_replace(c, name, r"\.url$", "", c.string("")?)?)?
+                c.set(row, "url", c.method(c.string(text)?, "slice", [c.number(space.to_f64() + 1.0)?])?)?
+            } else {
+                let fields = text.split("\0")
+                let labels = match i { 0 => "name commit remote merge", 1 => "name object", _ => "commit message" }
+                let pos: u64 = 0
+                for key in labels.split(" ") {
+                    c.set(row, key, c.string(if pos < fields.len() { fields[pos] } else { "" })?)?
+                    pos += 1
+                }
+            }
+            rows.push(row)
+        }
+        c.set(result, keys[i], core.napi.js_list(c.env, rows)?)?
+    }
+    result
+}
+
+pub fn git_archive_tips(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let record = c.arg(0)
+    let tips: Vec<u64> = []
+    tips.push(c.get(record, "snapshot")?)
+    tips.push(c.get(record, "head")?)
+    for key in ["branches", "tags", "stash"] {
+        let entries = c.get(record, key)?
+        for i in 0..core.napi.js_len(c.env, entries)? {
+            tips.push(c.get(core.napi.js_at(c.env, entries, i)?, if key == "tags" { "object" } else { "commit" })?)
+        }
+    }
+    core.napi.js_list(c.env, tips)?
+}
+
+pub fn git_archive_links(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let bytes = c.arg(0)
+    let start = 0.0
+    let limit = 1048576.0
+    let len = core.napi.js_f64(c.env, c.get(bytes, "length")?)?
+    while start < len {
+        let end = core.napi.js_f64(c.env, c.method(bytes, "indexOf", [c.number(0.0)?, c.number(start)?])?)?
+        if (if end < 0.0 { len } else { end }) - start > limit { core.napi.js_raise(c.env, "Error", "git ls-tree produced an oversized record")? }
+        if end < 0.0 { break }
+        let prefix = c.method(bytes, "toString", [c.string("latin1")?, c.number(start)?, c.number(start + 7.0)?])?
+        if core.napi.js_is(c.env, prefix, "160000 ")? {
+            let tab = core.napi.js_f64(c.env, c.method(bytes, "indexOf", [c.number(9.0)?, c.number(start + 7.0)?])?)?
+            if tab < 0.0 || tab >= end - 1.0 { core.napi.js_raise(c.env, "Error", "git ls-tree produced an invalid gitlink record")? }
+            let part = c.method(bytes, "subarray", [c.number(tab + 1.0)?, c.number(end)?])?
+            let text = match try c.method(c.arg(1), "decode", [part]) {
+                .Ok(value) => value,
+                .Err(_) => {
+                    let _ = core.napi.js_catch(c.env)
+                    core.napi.js_raise(c.env, "Error", "git ls-tree listed a submodule path that is not valid UTF-8")?
+                    c.undefined()
+                },
+            }
+            let _ = c.method(c.arg(2), "push", [text])?
+        }
+        start = end + 1.0
+    }
+    c.method(bytes, "subarray", [c.number(start)?])?
+}

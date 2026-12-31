@@ -1,0 +1,57 @@
+namespace oclead
+
+priv fn review_source(db: ocorchestrator.Db, owner: str, id: str, snapshots: std.json.Value) -> std.json.Value
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    for snapshot in rows(snapshots) {
+        if text(snapshot,"id") != id { continue }
+        let kind = text(snapshot,"kind")
+        if !"board question reply squad".split(" ").contains(kind) { fail .Invalid }
+        return parsed("{\"kind\":${quoted(kind)},\"text\":${quoted(text(snapshot,"text"))}}")
+    }
+    let key = if id.starts_with("squad:squad_") { "pool:pool_${id[12..id.len()]}" }
+        else if id.starts_with("squad:") { "pool:${id[6..id.len()]}" } else { id.clone() }
+    let facts = db.all("SELECT body FROM lead_facts WHERE owner=? AND id=?",[.Text(owner.clone()),.Text(key)])?
+    if !facts.is_empty() {
+        let fact = std.json.Value.parse(string_cell(facts[0],0)?) ?? fail .Invalid
+        let out = std.json.object()
+        let kind = text(fact,"source")
+        out.push("kind",.Str(if kind == "pool" { "squad" } else { kind }))
+        out.push("text",.Str(cut(text(fact,"text"),320)))
+        for name in ["title","sessionId","machineId"] {
+            if field(fact,name).is_str() { out.push(if name == "machineId" { "nodeId" } else { name.clone() },field(fact,name)) }
+        }
+        return out.finish()
+    }
+    let decisions = db.all("SELECT json_extract(body,'$.decision') FROM lead_decisions WHERE owner=? AND id=?",[.Text(owner.clone()),.Text(id.clone())])?
+    if decisions.is_empty() { return parsed(r#"{"kind":"missing"}"#) }
+    parsed("{\"kind\":\"decision\",\"text\":${quoted(cut(string_cell(decisions[0],0)?,320))}}")
+}
+
+pub fn read_review(db: ocorchestrator.Db, s: Scope) -> Reply needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if !s.authorized || s.caller != "user" || s.session == "" { return error(403,"Lead owner required") }
+    let latest = db.all("SELECT json_object('at',at,'model',model,'variant',variant),body,evidence FROM lead_reviews WHERE owner=? ORDER BY at DESC,rowid DESC LIMIT 1",[.Text(s.session.clone())])?
+    let out = std.json.object()
+    out.push("sessionId",.Str(s.session.clone()))
+    if latest.is_empty() { out.push("review",.Null); return ok(out.finish()) }
+    let header = parsed(string_cell(latest[0],0)?)
+    let body = parsed(string_cell(latest[0],1)?)
+    let evidence = std.json.Value.parse(string_cell(latest[0],2)?) ?? fail .Invalid
+    if !field(body,"recommendations").is_array() { fail .Invalid }
+    let recommendations: Vec<std.json.Value> = []
+    for rec in rows(field(body,"recommendations")) {
+        let item = std.json.object()
+        for k in ["action","reason","check"] {
+            if !field(rec,k).is_str() { fail .Invalid }
+            item.push(k,field(rec,k))
+        }
+        let sources: Vec<std.json.Value> = []
+        let seen: Set<str> = Set.new()
+        for id in strings(field(rec,"evidenceIds")) {
+            if seen.insert(id.clone()) { sources.push(review_source(db,s.session,id,field(evidence,"sources"))?) }
+        }
+        item.push("sources",parsed(std.json.encode(sources)))
+        recommendations.push(item.finish())
+    }
+    out.push("review",put(header,"recommendations",parsed(std.json.encode(recommendations))))
+    ok(out.finish())
+}

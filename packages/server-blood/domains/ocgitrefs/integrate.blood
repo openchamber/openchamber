@@ -1,0 +1,304 @@
+namespace ocgitrefs
+
+@derive(std.Json)
+priv struct Plan {
+    repoRoot: str
+    sourceBranch: str
+    targetBranch: str
+    commits: Vec<str>
+}
+
+@derive(std.Json)
+priv struct State {
+    repoRoot: str
+    tempWorktreePath: str
+    revision: u64
+    sourceBranch: str
+    targetBranch: str
+    targetSha: str
+    pickBase: str
+    commits: Vec<str>
+    skippedCommits: Vec<str>
+    remainingCommits: Vec<str>
+    currentCommit: str
+}
+
+@derive(std.Json)
+priv struct Journal {
+    state: State
+    admin: str
+    expected: str
+    result: str
+    aborting: bool
+    published: bool = false
+}
+
+priv fn save(path: str, entry: Journal) needs { std.sys.Fs } fails { Failure } {
+    let tmp = "$path.pending"
+    std.sys.write_text(tmp, std.json.encode(entry)) ?? fail Failure { message: "Failed to write integration state" }
+    std.sys.Fs.rename(tmp, path) ?? fail Failure { message: "Failed to save integration state" }
+}
+
+priv fn read_journal(path: str) -> Option<Journal> needs { std.sys.Fs } fails { Failure } {
+    if !ocdirlock.accepted(path) { fail Failure { message: "Missing integration journal" } }
+    if !(std.sys.Fs.exists(path) ?? fail Failure { message: "Cannot check integration state" }) { return .None }
+    let data = std.sys.Fs.read_text(path) ?? fail Failure { message: "Cannot read integration state" }
+    let entry: Journal = std.json.decode(data) ?? fail Failure { message: "Invalid integration state" }
+    .Some(entry)
+}
+
+priv fn plan(root: str, body: std.json.Value, run: (Command) -> Option<Output>) -> Plan fails { Failure } {
+    let source = text(body,"sourceBranch").trim()
+    let target = text(body,"targetBranch").trim()
+    if source.is_empty() { fail Failure { message: "sourceBranch is required" } }
+    if target.is_empty() { fail Failure { message: "targetBranch is required" } }
+    if !safe(source) { fail Failure { message: "Invalid sourceBranch" } }
+    if !safe(target) { fail Failure { message: "Invalid targetBranch" } }
+    let result = Plan { repoRoot: root.clone(), sourceBranch: source.clone(), targetBranch: target.clone(), commits: [] }
+    if source == "HEAD" || target == "HEAD" { return result }
+    if verify(root, "refs/heads/$target", run)?.is_empty() {
+        let remote = "origin/$target"
+        if target.starts_with("remotes/") {
+            remote = target[8..target.len()].clone()
+            let slash = remote.find("/") ?? fail Failure { message: "branch is required" }
+            target = remote[slash+1..remote.len()].clone()
+        }
+        if safe(target) && !verify(root, "refs/remotes/$remote", run)?.is_empty() {
+            let _ = git(root, ["branch","--track",target.clone(),"refs/remotes/$remote"], run)?
+            result.targetBranch = target.clone()
+        }
+    }
+    let plus: Set<str> = Set.new()
+    for row in git(root, ["cherry",target.clone(),source.clone()], run)?.lines() {
+        if row.starts_with("+ ") { let _ = plus.insert(row[2..row.len()].trim()) }
+    }
+    for sha in git(root, ["rev-list","--reverse","$target..$source","--"], run)?.lines() {
+        if plus.contains(sha) { result.commits.push(sha.clone()) }
+    }
+    result
+}
+
+priv fn visible_state(entry: Journal) -> str {
+    let raw = std.json.encode(entry.state)
+    if !entry.aborting && entry.result.is_empty() { return raw }
+    let moved = entry.state.commits.len() - entry.state.skippedCommits.len()
+    let finish = if entry.aborting {
+        r#"{"outcome":"aborted","moved":0}"#
+    } else if entry.published {
+        "{\"outcome\":\"published\",\"moved\":$moved}"
+    } else {
+        "{\"outcome\":\"publishing\",\"moved\":$moved,\"result\":${q(entry.result)}}"
+    }
+    "${raw[0..raw.len()-1]},\"finish\":$finish}"
+}
+
+priv fn describe(entry: Journal, co: ocrepo.Checkout, reason: str, run: (Command) -> Option<Output>) -> str
+    needs { std.sys.Fs } fails { Failure } {
+    let suffix = if reason.is_empty() { "" } else { ",\"reason\":${q(reason)}" }
+    let patch = details(co, true, run)?
+    "{\"kind\":\"conflict\",\"state\":${visible_state(entry)},\"details\":$patch$suffix}"
+}
+
+priv fn destination(ctx: Context, target: str, run: (Command) -> Option<Output>) -> str
+    needs { ocrepo.Native } fails { Failure } {
+    let root = ctx.checkout.root.clone()
+    if exec(root, ["symbolic-ref","-q","refs/heads/$target"], run)?.code != 1 {
+        fail Failure { message: "Target must be a local branch" }
+    }
+    let path = holder(root,target,run)?
+    if path.is_empty() { return "" }
+    if path != root {
+        let .Some(other) = ctx.destination else { fail Failure { message: "Target checkout requires authorization" } }
+        if path != other.root || other.common_dir != ctx.checkout.common_dir || !ocrepo.current(other) {
+            fail Failure { message: "Target checkout changed" }
+        }
+    }
+    if git(path, ["symbolic-ref","-q","HEAD"], run)?.trim() != "refs/heads/$target" {
+        fail Failure { message: "Target branch moved" }
+    }
+    path
+}
+
+priv fn publish(ctx: Context, entry: Journal, run: (Command) -> Option<Output>)
+    needs { ocrepo.Native } fails { Failure } {
+    let root = ctx.checkout.root.clone()
+    let name = entry.state.targetBranch.clone()
+    let before = entry.state.targetSha.clone()
+    let after = entry.result.clone()
+    let path = destination(ctx,name,run)?
+    let tip = verify(root,"refs/heads/$name",run)?
+    if tip == after { return }
+    if tip != before || exec(root, ["merge-base","--is-ancestor",before.clone(),after.clone()], run)?.code != 0 {
+        fail Failure { message: "Target branch moved" }
+    }
+    if path.is_empty() {
+        let _ = git(root, ["update-ref","--no-deref","refs/heads/$name",after.clone(),before],run)?
+    } else {
+        let _ = git(path, ["merge","--ff-only","--no-squash","--no-autostash","--no-overwrite-ignore",after.clone()],run)?
+    }
+    if verify(root,"refs/heads/$name",run)? != after { fail Failure { message: "Target branch did not advance" } }
+}
+
+priv fn remove_checkout(ctx: Context, co: ocrepo.Checkout, run: (Command) -> Option<Output>)
+    needs { ocrepo.Native, std.sys.Fs } fails { Failure } {
+    if !ocrepo.current(co) { fail Failure { message: "Temporary checkout changed" } }
+    let _ = git(ctx.checkout.root, ["worktree","remove",co.root.clone()],run)?
+    std.sys.Fs.remove(ctx.journal) ?? fail Failure { message: "Cannot clear integration state" }
+}
+
+priv fn proceed(ctx: Context, co: ocrepo.Checkout, initial: Journal, op: Operation, run: (Command) -> Option<Output>) -> ocrepo.Reply
+    needs { ocrepo.Native, std.sys.Fs } fails { Failure } {
+    let entry = initial.clone()
+    let tmp = co.root.clone()
+    let root = ctx.checkout.root.clone()
+    let current = git(tmp, ["rev-parse","--verify","HEAD"],run)?.trim()
+    if exec(tmp, ["symbolic-ref","-q","HEAD"], run)?.code != 1 {
+        fail Failure { message: "Integration checkout is no longer detached" }
+    }
+    // A changed HEAD can mean the previous pick committed before the
+    // checkpoint reached disk. Never replay that pick or discard this work.
+    if current != entry.expected { fail Failure { message: "Temporary checkout changed; reconcile the completed commits before retrying" } }
+    // Recover a publication with a missing acknowledgement before accepting
+    // a new intent. A retry must never publish a second time.
+    if !entry.aborting && !entry.published && !entry.result.is_empty() {
+        let included = exec(root,["merge-base","--is-ancestor",entry.result.clone(),"refs/heads/${entry.state.targetBranch}"],run)?
+        entry.state.revision += 1
+        if included.code == 1 {
+            entry.result = ""
+            save(ctx.journal,entry)?
+            return ok(describe(entry,co,"changed",run)?)
+        }
+        let _ = checked(included)?
+        entry.published = true
+        save(ctx.journal,entry)?
+    }
+    if op is .Abort && !entry.aborting && !entry.published {
+        entry.aborting = true
+        entry.state.revision += 1
+        save(ctx.journal,entry)?
+    }
+    if entry.aborting && !ctx.release_allowed { return ok(describe(entry,co,"sessionsHeld",run)?) }
+    if !entry.aborting && entry.result.is_empty() {
+        while !entry.state.remainingCommits.is_empty() {
+            let sha = entry.state.remainingCommits[0].clone()
+            let active = verify(tmp,"CHERRY_PICK_HEAD",run)?
+            if !active.is_empty() && active != sha { fail Failure { message: "Cherry-pick changed" } }
+            let action = if active.is_empty() { sha.clone() } else { "--continue" }
+            let pick = exec(tmp, ["cherry-pick",action],run)?
+            if pick.code != 0 && !active.is_empty() && git(tmp, ["status","--porcelain"],run)?.is_empty() && verify(tmp,"CHERRY_PICK_HEAD",run)? == sha {
+                pick = exec(tmp, ["cherry-pick","--skip"],run)?
+                if pick.code == 0 { entry.state.skippedCommits.push(sha.clone()) }
+            }
+            if pick.code != 0 {
+                if op is .Run && unmerged(tmp,run)?.is_empty() {
+                    // This private checkout has never been handed to a session.
+                    // An empty cherry-pick is a failure, not a resumable conflict.
+                    if verify(tmp,"HEAD",run)? == entry.expected {
+                        remove_checkout(ctx,co,run)?
+                    }
+                    let reason = pick.err.trim()
+                    fail Failure { message: if reason.is_empty() { "Cherry-pick failed" } else { reason } }
+                }
+                entry.state.revision += 1
+                entry.state.currentCommit = sha
+                save(ctx.journal,entry)?
+                return ok(describe(entry,co,"",run)?)
+            }
+            let n = entry.state.remainingCommits.len()
+            entry.state.remainingCommits = entry.state.remainingCommits.slice(1,n)
+            entry.expected = git(tmp, ["rev-parse","--verify","HEAD"],run)?.trim()
+            save(ctx.journal,entry)?
+        }
+        if !git(tmp, ["status","--porcelain","--untracked-files=all","--ignore-submodules=none"],run)?.is_empty() {
+            fail Failure { message: "The temporary checkout at $tmp has uncommitted changes. Commit or remove them, then continue." }
+        }
+        entry.result = git(tmp, ["rev-parse","--verify","HEAD"],run)?.trim()
+        if verify(root,"refs/heads/${entry.state.targetBranch}",run)? != entry.result {
+            entry.state.revision += 1
+            save(ctx.journal,entry)?
+            publish(ctx,entry,run)?
+        }
+        entry.published = true
+        entry.state.revision += 1
+        save(ctx.journal,entry)?
+    }
+    if !(op is .Run) && !ctx.release_allowed { return ok(describe(entry,co,"sessionsHeld",run)?) }
+    if entry.aborting && !verify(tmp,"CHERRY_PICK_HEAD",run)?.is_empty() {
+        let _ = git(tmp, ["cherry-pick","--abort"],run)?
+    }
+    if initial.published && exec(root,["merge-base","--is-ancestor",entry.result.clone(),"refs/heads/${entry.state.targetBranch}"],run)?.code != 0 {
+        fail Failure { message: "Target branch moved; keeping the temporary checkout" }
+    }
+    remove_checkout(ctx,co,run)?
+    let moved = if entry.aborting { 0 } else { entry.state.commits.len() - entry.state.skippedCommits.len() }
+    if op is .Run { return ok("{\"kind\":\"success\",\"moved\":$moved}") }
+    let kind = if entry.aborting { "aborted" } else { "success" }
+    let moved_to = if ctx.sessions_directory is .Some(path) { q(path) } else { "null" }
+    ok("{\"kind\":${q(kind)},\"success\":true,\"moved\":$moved,\"kept\":false,\"sessionsMoved\":${ctx.sessions_moved},\"sessionsDirectory\":$moved_to}")
+}
+
+priv fn integrate(ctx: Context, op: Operation, body: std.json.Value, run: (Command) -> Option<Output>) -> ocrepo.Reply
+    needs { ocrepo.Native, std.sys.Fs } fails { Failure } {
+    let root = ctx.checkout.root.clone()
+    if op is .Plan { return ok(std.json.encode(plan(root,body,run)?)) }
+    if op is .IntegrateDetails { return ok(details(ctx.checkout,true,run)?) }
+    if op is .CherryPickStatus { return ok("{\"inProgress\":${!verify(root,"HEAD",run)?.is_empty()}}") }
+    let saved = read_journal(ctx.journal)?
+    if saved is .Some(entry) {
+        if entry.state.repoRoot != root { return error_reply(403,"Unauthorized integration") }
+        let tmp = entry.state.tempWorktreePath.clone()
+        let request = field(body,"state")
+        if op is .Abort || op is .Continue {
+            if text(request,"tempWorktreePath") != tmp { return ok(r#"{"kind":"gone"}"#) }
+        }
+        let .Some(co) = ctx.temporary else { fail Failure { message: "Temporary checkout requires authorization" } }
+        if co.root != tmp || co.git_dir != entry.admin || co.common_dir != ctx.checkout.common_dir || !ocrepo.current(co) {
+            fail Failure { message: "Temporary checkout changed" }
+        }
+        if op is .Conflicts { return ok("[${describe(entry,co,"",run)?}]") }
+        if op is .Run {
+            let input = field(body,"plan")
+            if text(input,"sourceBranch") != entry.state.sourceBranch || text(input,"targetBranch") != entry.state.targetBranch {
+                return ok(r#"{"kind":"busy"}"#)
+            }
+            return ok(describe(entry,co,"alreadyOpen",run)?)
+        }
+        if std.json.encode(field(request,"revision")) != "${entry.state.revision}" { return ok(describe(entry,co,"changed",run)?) }
+        return proceed(ctx,co,entry,op,run)?
+    }
+    if op is .Conflicts { return ok("[]") }
+    if !(op is .Run) { return ok(r#"{"kind":"gone"}"#) }
+    let input = field(body,"plan")
+    let target = text(input,"targetBranch")
+    let source = text(input,"sourceBranch")
+    if !safe(target) || !safe(source) || exec(root, ["check-ref-format","refs/heads/$target"],run)?.code != 0 {
+        fail Failure { message: "Invalid branch" }
+    }
+    let commits: Vec<str> = std.json.decode(std.json.encode(field(input,"commits"))) ?? fail Failure { message: "Invalid commit SHA" }
+    if commits.is_empty() { return ok(r#"{"kind":"noop","reason":"No commits to move"}"#) }
+    for sha in commits {
+        if !full_hash(sha) || verify(root,"$sha^{commit}",run)? != sha { fail Failure { message: "Invalid commit SHA" } }
+    }
+    let _ = destination(ctx,target,run)?
+    let before = git(root, ["rev-parse","--verify","--end-of-options","refs/heads/$target^{commit}"],run)?.trim()
+    let remote_ref = git(root,["for-each-ref","--format=%(upstream)","refs/heads/$target"],run)?.trim()
+    let upstream = if remote_ref.is_empty() { "" } else { verify(root,remote_ref,run)? }
+    let base = before.clone()
+    if !upstream.is_empty() {
+        if exec(root,["merge-base","--is-ancestor",before.clone(),upstream.clone()],run)?.code == 0 {
+            base = upstream
+        } else if exec(root,["merge-base","--is-ancestor",upstream,before.clone()],run)?.code != 0 {
+            fail Failure { message: "Fast-forward failed" }
+        }
+    }
+    let tmp = ctx.scratch.clone()
+    if !ocdirlock.accepted(tmp) || (std.sys.Fs.exists(tmp) ?? true) { fail Failure { message: "Invalid temporary checkout" } }
+    let _ = git(root, ["worktree","add","--detach",tmp.clone(),base.clone()],run)?
+    let .Some(co) = ocrepo.bind(tmp) else { fail Failure { message: "Cannot bind temporary checkout" } }
+    if co.common_dir != ctx.checkout.common_dir { fail Failure { message: "Wrong integration repository" } }
+    let state = State { repoRoot: root, tempWorktreePath: tmp, revision: 0, sourceBranch: source, targetBranch: target,
+        targetSha: before, pickBase: base.clone(), commits: commits.clone(), skippedCommits: [], remainingCommits: commits, currentCommit: "" }
+    let entry = Journal { state, admin: co.git_dir.clone(), expected: base, result: "", aborting: false }
+    save(ctx.journal,entry)?
+    proceed(ctx,co,entry,op,run)?
+}

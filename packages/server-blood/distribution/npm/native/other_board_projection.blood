@@ -1,0 +1,126 @@
+namespace core
+
+priv fn board_records(c: Call, pool: u64, result: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_is(c.env, pref_get(c, result, "source")?, "records")? { return result }
+    let members = c.method(c.arg(2), "members", [pool])?
+    let passed: Vec<u64> = []
+    let remaining: Vec<u64> = []
+    for i in 0..other_length(c, members)? {
+        let task = core.napi.js_at(c.env, members, i.to_u32())?
+        let pass = pool_is(c, task, "outcome", "pass")?
+        if pass && dispatch_flag(c, task, "summary")? { passed.push(task) }
+        if remaining.len() < 4 && (!pass || !pool_is(c, task, "state", "done")?) {
+            let text = board_or(c, task, "summary", board_or(c, task, "reason", c.get(task, "question")?)?)?
+            if core.napi.js_truthy(c.env, text)? { remaining.push(text) }
+        }
+    }
+    let sorted = c.method(core.napi.js_list(c.env, passed)?, "sort", [c.get(c.arg(2), "newest")?])?
+    let summaries: Vec<u64> = []
+    for i in 0..other_length(c, sorted)? {
+        if i >= 4 { break }
+        summaries.push(c.get(core.napi.js_at(c.env, sorted, i.to_u32())?, "summary")?)
+    }
+    let out = pool_fields(c, result, ["conclusion"])?
+    c.set(out, "summary", board_join(c, summaries, "\n")?)?
+    c.set(out, "remaining", board_join(c, remaining, "\n")?)?
+    out
+}
+
+pub fn board_unit(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.arg(0)
+    let status = c.arg(1)
+    let ports = c.arg(2)
+    let progress = c.method(ports, "unitStatus", [pool, status])?
+    let why = c.get(progress, "why")?
+    let needs_lead = core.napi.js_truthy(c.env, why)?
+    let requested = dispatch_flag(c, pool, "requests")?
+    let result = c.get(pool, "result")?
+    if !core.napi.js_truthy(c.env, result)? { result = c.method(ports, "composeResult", [pool])? }
+    let submitted = core.napi.js_truthy(c.env, result)?
+    let tasks = c.get(pool, "tasks")?
+    let lines: Vec<u64> = []
+    let stall = c.undefined()
+    for i in 0..other_length(c, tasks)? {
+        let task = core.napi.js_at(c.env, tasks, i.to_u32())?
+        stall = pref_get(c, c.get(task, "attempt")?, "providerStall")?
+        if core.napi.js_truthy(c.env, stall)? {
+            lines.push(board_cat(c, [c.get(task, "key")?, c.string(": stalled-on-provider")?])?)
+            break
+        }
+    }
+    let stalled = core.napi.js_truthy(c.env, stall)?
+    let state = if pool_is(c, pool, "state", "stopped")? { "stopped" }
+        else if needs_lead && !requested { "needs decision" }
+        else if submitted { "submitted" }
+        else if needs_lead { "needs decision" }
+        else if stalled { "stopped" } else { "working" }
+    if submitted {
+        lines.push(board_cat(c, [c.get(result, "conclusion")?, c.string(": ")?, c.get(result, "summary")?])?)
+    } else {
+        let pace = c.get(progress, "pace")?
+        lines.push(board_cat(c, [c.get(pool, "state")?, c.string(", ")?, c.get(pace, "ended")?, c.string(" of ")?, c.get(pace, "planned")?, c.string(" ended")?])?)
+    }
+    if needs_lead { lines.push(dispatch_line(c, "Needs you: ", why)?) }
+    let row = c.object()?
+    c.set(row, "id", c.method(ports, "shownId", [c.get(pool, "poolId")?])?)?
+    c.set(row, "kind", c.string("squad")?)?
+    let goal = c.get(pool, "goal")?
+    c.set(row, "title", board_clip(c, board_or(c, pool, "title", goal)?, 100.0)?)?
+    c.set(row, "outcome", goal)?
+    c.set(row, "result", board_records(c, pool, result)?)?
+    c.set(row, "said", if stalled { c.string("The model provider stopped responding")? } else { why })?
+    let since = board_or(c, stall, "since", board_or(c, result, "at", board_optional(c, status, "startedAt")?)?)?
+    board_place(c, row, state, since, board_join(c, lines, ". ")?)?
+    c.set(row, "stuck", c.boolean(stalled))?
+    c.set(row, "resultAt", board_optional(c, result, "at")?)?
+    for key in ["worker", "machine", "sessionId"] { c.set(row, key, c.null())? }
+    c.set(row, "attempts", c.number(1.0)?)?
+    for key in ["tokens", "cost"] { c.set(row, key, c.get(progress, key)?)? }
+    let verdict = submitted && (requested || needs_lead || !pool_is(c, result, "conclusion", "met")?)
+    c.set(row, "owed", if verdict { c.string("verdict")? } else { c.undefined() })?
+    row
+}
+
+pub fn board_project(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = c.arg(0)
+    let team = c.get(data, "team")?
+    let squads = c.get(data, "squads")?
+    let runs = c.get(data, "runs")?
+    let ports = c.arg(3)
+    let tasks = dispatch_flag(c, ports, "tasks")?
+    let found: Vec<u64> = []
+    for i in 0..other_length(c, squads)? {
+        let squad = core.napi.js_at(c.env, squads, i.to_u32())?
+        if tasks { board_append(c, mut found, c.method(ports, "tasks", [squad, c.arg(1)])?)? }
+        else { found.push(c.method(ports, "squadItem", [squad])?) }
+    }
+    if core.napi.js_truthy(c.env, team)? { board_append(c, mut found, c.method(ports, "sessionItems", [team])?)? }
+    for i in 0..other_length(c, runs)? {
+        found.push(c.method(ports, "runItem", [core.napi.js_at(c.env, runs, i.to_u32())?])?)
+    }
+    let follow = c.get(data, "followUps")?
+    let rows: Vec<u64> = []
+    for original in found {
+        let id = c.get(original, "id")?
+        let item = original
+        if pool_is(c, item, "state", "submitted")? && track_has(c, follow, board_cat(c, [id, c.string("@")?, c.get(item, "attempts")?])?)? {
+            item = pref_copy(c, original)?
+            c.set(item, "state", c.string("landed")?)?
+            c.set(item, "why", c.string("a follow-up task took it over")?)?
+            c.set(item, "cause", c.undefined())?
+        }
+        rows.push(c.method(ports, "applyMark", [item, c.method(c.arg(2), "get", [id])?])?)
+    }
+    let out = c.object()?
+    c.set(out, "at", c.arg(1))?
+    c.set(out, "items", core.napi.js_list(c.env, rows)?)?
+    for field in ["closedTasks", "unread"] { c.set(out, field, c.get(data, field)?)? }
+    c.set(out, "complete", board_or(c, team, "complete", c.boolean(true))?)?
+    let totals = pref_get(c, team, "totals")?
+    let spend = c.object()?
+    for field in ["tokens", "cost"] { c.set(spend, field, board_optional(c, totals, field)?)? }
+    c.set(spend, "missing", board_or(c, totals, "missingTokens", c.number(0.0)?)?)?
+    c.set(spend, "own", board_optional(c, pref_get(c, totals, "lead")?, "tokens")?)?
+    c.set(out, "spend", spend)?
+    out
+}

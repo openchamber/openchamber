@@ -1,0 +1,180 @@
+namespace server
+
+priv struct CheckoutModule {
+    path: str
+    oid: str
+    url: str
+}
+
+priv struct ModuleDownload {
+    parent: str
+    revision: str
+    link: CheckoutModule
+    path: str
+}
+
+priv fn module_endpoint(parent: str, raw: str) -> str {
+    if !raw.starts_with("./") && !raw.starts_with("../") { return raw.clone() }
+    if !fetch_endpoint(parent) && !git_ssh_endpoint(parent) { return "" }
+    if !parent.contains("://") {
+        let pair = parent.split(":")
+        if pair.len() != 2 { return "" }
+        let resolved = module_endpoint("ssh://${pair[0]}/${pair[1]}",raw)
+        if resolved.is_empty() { return "" }
+        return "${pair[0]}:${resolved[7+pair[0].len()..]}"
+    }
+    let segments = parent.split("/")
+    for part in raw.split("/") {
+        if part == "." { continue }
+        if part == ".." {
+            if segments.len() <= 3 { return "" }
+            let _ = segments.pop() ?? return ""
+        } else {
+            if part.is_empty() { return "" }
+            segments.push(part.clone())
+        }
+    }
+    std.text.join(segments,"/")
+}
+
+priv fn checkout_module_auth(config: Access, grant: CheckoutGrant, url: str) -> Option<GitTransportAuth>
+    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, std.sys.Random } {
+    let mode = grant.mode
+    if git_ssh_endpoint(url) {
+        if mode != "managed" || !grant.reference.starts_with("ocgit:v1:ssh:") || !(std.os.target() is .Linux) { return .None }
+        let user = if url.starts_with("ssh://") { url.split("/").get_cloned(2)? } else { url.split(":").get_cloned(0)? }
+        if user.contains("@") && !user.starts_with("git@") { return .None }
+        let row = sb_key(config.profile.path,grant.reference,.Some(config.clone()))?
+        let credential = field_text(row,"passphraseCredentialId")
+        let phrase = if credential.is_empty() { "" } else { sb_phrase_read(config,credential)? }
+        return .Some(GitTransportAuth { endpoint: url.clone(), user: sb_shell_path(field_text(row,"privateKeyPath"))?, secret: phrase })
+    }
+    if !fetch_endpoint(url) { return .None }
+    if mode == "managed" { return git_https_auth(config,url,grant.reference) }
+    if mode == "system" || mode == "anonymous" && url.starts_with("https://") {
+        return .Some(GitTransportAuth { endpoint: url.clone() })
+    }
+    .None
+}
+
+priv fn checkout_module_fetch(stage: str, auth: GitTransportAuth, refspec: str) -> Option<std.sys.Command>
+    needs { std.sys.Fs } {
+    let url = auth.endpoint
+    let protocol = if git_ssh_endpoint(url) { "ssh" } else if url.starts_with("https://") { "https" } else { "http" }
+    let cmd = std.sys.command("/usr/bin/git")
+    cmd.cwd = stage.clone()
+    let env: Vec<str> = ["PATH=/usr/bin:/bin","HOME=/dev/null","GIT_CONFIG_NOSYSTEM=1","GIT_CONFIG_GLOBAL=/dev/null",
+        "GIT_ALLOW_PROTOCOL=$protocol","GIT_LFS_SKIP_SMUDGE=1","GIT_TERMINAL_PROMPT=0","GIT_NO_LAZY_FETCH=1"]
+    cmd.args = ["-c","core.hooksPath=/dev/null","-c","http.followRedirects=false","-c","credential.useHttpPath=true"]
+    if protocol == "ssh" {
+        env.push("GIT_SSH_VARIANT=ssh")
+        env.push("GIT_SSH_COMMAND=/usr/bin/ssh -F none -l git -o IdentityFile=none -i ${auth.user} -o IdentitiesOnly=yes -o IdentityAgent=none -o StrictHostKeyChecking=yes -o PreferredAuthentications=publickey -o NumberOfPasswordPrompts=1")
+        if !auth.secret.is_empty() {
+            let exe = std.sys.Fs.resolve("/proc/self/exe") ?? return .None
+            env.push("SSH_ASKPASS=$exe")
+            env.push("DISPLAY=:0")
+            env.push("SSH_ASKPASS_REQUIRE=force")
+            env.push("OC_GIT_SSH_UNLOCK=${auth.secret}")
+        } else { env.push("SSH_ASKPASS_REQUIRE=never") }
+    } else if !auth.secret.is_empty() {
+        env.push("OC_LFS_URL=$url")
+        env.push("OC_LFS_USER=${auth.user}")
+        env.push("OC_LFS_SECRET=${auth.secret}")
+        cmd.args.push("-c")
+        cmd.args.push(lfs_helper())
+    }
+    cmd.env = .Some(env)
+    for arg in ["fetch","--quiet","--no-recurse-submodules","--no-tags","--",url.clone(),refspec.clone()] { cmd.args.push(arg.clone()) }
+    .Some(cmd)
+}
+
+// Publish only an exact detached gitlink. A directory rename cannot replace
+// a file or a nonempty directory, including one edited during the download.
+priv fn checkout_module_install(config: Access, root: str, job: ModuleDownload, lease: str, operation: str) -> str
+    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, std.sys.Random } {
+    let dest = "$root/${job.path}"
+    let parent = std.path.parent(dest) ?? return "INVALID_REQUEST"
+    if (std.sys.Fs.resolve(parent) ?? "") != parent || (std.sys.Fs.resolve(dest) ?? "") != dest ||
+        !(std.sys.Fs.list(dest) ?? return "INVALID_REQUEST").is_empty() { return "INVALID_REQUEST" }
+    let grant = checkout_grant(config,root,"submodule",job.link.url) ?? return "AUTHENTICATION_REQUIRED"
+    let auth = checkout_module_auth(config,grant,job.link.url) ?? return "AUTHENTICATION_REQUIRED"
+    let dir = std.os.DirFd.open_dir_nofollow(parent) ?? return "INVALID_REQUEST"
+    defer dir.close_quiet()
+    let profile = config.profile.path
+    let private_dir = std.os.DirFd.open_dir_nofollow(profile) ?? return "INVALID_REQUEST"
+    defer private_dir.close_quiet()
+    let stage = (sb_command(profile,"/usr/bin/mktemp",["-d","$profile/module-XXXXXXXXXX"]) ?? return "TRANSPORT_FAILED").trim()
+    if !stage.starts_with("$profile/module-") { return "TRANSPORT_FAILED" }
+    let name = stage[profile.len()+1..].clone()
+    let installed = false
+    defer { if !installed { private_dir.remove_tree_at_bytes(std.bytes.of_str(name)) ?? () } }
+    let git = "/usr/bin/git"
+    let link = job.link
+    if sb_command(stage,git,["init","--quiet","--template="]).is_none() ||
+        sb_command(stage,git,["remote","add","origin",link.url.clone()]).is_none() { return "TRANSPORT_FAILED" }
+    // Older upload-pack servers reject a direct request for an ancestor.
+    // Fetch advertised history into the private stage, then request the
+    // gitlink separately only if it was not reachable from any branch.
+    for refspec in ["refs/heads/*:refs/remotes/origin/*",link.oid.clone()] {
+        let cmd = checkout_module_fetch(stage,auth,refspec) ?? return "TRANSPORT_FAILED"
+        let code = checkout_download(config,root,grant,link.url,cmd,lease,operation)
+        if !code.is_empty() { return code }
+        if sb_command(stage,git,["cat-file","-e","${link.oid}^{commit}"]).is_some() { break }
+    }
+    if sb_command(stage,git,["-c","core.hooksPath=/dev/null","checkout","--quiet","--detach",link.oid.clone()]).is_none() ||
+        checkout_head(stage) != .Some(link.oid.clone()) { return "TRANSPORT_FAILED" }
+    if checkout_grant(config,root,"submodule",link.url) != .Some(grant.clone()) { return "AUTHENTICATION_REQUIRED" }
+    let current = checkout_module_auth(config,grant,link.url) ?? return "AUTHENTICATION_REQUIRED"
+    if current.endpoint != auth.endpoint || current.user != auth.user || current.secret != auth.secret ||
+        checkout_head(job.parent) != .Some(job.revision.clone()) ||
+        sb_command(job.parent,git,["ls-files","-s","-z","--",link.path.clone()]) != .Some("160000 ${link.oid} 0\t${link.path}\0") ||
+        (std.sys.Fs.resolve(dest) ?? "") != dest { return "INVALID_REQUEST" }
+    if checkout_stopped(lease) { return "CANCELLED" }
+    ocdirlock.rename_at(private_dir,name,dir,dest[parent.len()+1..]) ?? return "TRANSPORT_FAILED"
+    installed = true
+    ""
+}
+
+// Never use a working-copy manifest as authority. A manifest entry without
+// a gitlink is inert, and a staged replacement is not ours to check out.
+priv fn checkout_modules(root: str, head: str) -> Option<Vec<CheckoutModule>>
+    needs { std.sys.Process, std.sys.Clock, std.os.Libc } {
+    let git = "/usr/bin/git"
+    let links = Map.new<str,str>()
+    for row in sb_command(root,git,["ls-tree","-rz",head.clone()])?.split("\0") {
+        if !row.starts_with("160000 commit ") { continue }
+        let fields = row.split("\t")
+        if fields.len() != 2 || !sb_module_path(fields[1]) || links.len() >= 256 { return .None }
+        let oid = fields[0][14..].clone()
+        if !ph_hex(oid,40) && !ph_hex(oid,64) { return .None }
+        links.insert(fields[1].clone(),oid)
+    }
+    if links.is_empty() { return .Some([]) }
+    let manifest = sb_command(root,git,["config","--no-includes","--blob=$head:.gitmodules","-z","--list"])?
+    let paths = Map.new<str,str>()
+    let urls = Map.new<str,str>()
+    for row in manifest.split("\0") {
+        if row.is_empty() { continue }
+        let pair = row.split("\n")
+        if pair.len() != 2 || !pair[0].starts_with("submodule.") || pair[0].len() <= 15 { return .None }
+        let key = pair[0]
+        if key.ends_with(".path") {
+            let name = key[10..key.len()-5].clone()
+            if paths.contains(name) || !sb_module_path(pair[1]) { return .None }
+            paths.insert(name,pair[1].clone())
+        } else if key.ends_with(".url") {
+            let name = key[10..key.len()-4].clone()
+            if urls.contains(name) { return .None }
+            urls.insert(name,pair[1].clone())
+        }
+    }
+    let modules: Vec<CheckoutModule> = []
+    for name in paths.keys_view() {
+        let path = paths.lookup(name)?
+        let .Some(oid) = links.remove(path) else { continue }
+        if sb_command(root,git,["ls-files","-s","-z","--",path.clone()])? != "160000 $oid 0\t$path\0" { return .None }
+        modules.push(CheckoutModule { path, oid, url: urls.lookup(name)? })
+    }
+    if !links.is_empty() { return .None }
+    .Some(modules)
+}

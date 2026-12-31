@@ -1,0 +1,146 @@
+namespace server
+
+// Events on their way to one reader. Every reader gets whole events in order, but a large one goes out in pieces.
+// The HTTP library drops a reader with more than 262144 unsent bytes and calls refill below 65536. One turn can
+// send two pieces.
+priv const STREAM_PIECE: u64 = 65536
+// How often a paused reader looks whether the folder it waits for is known.
+priv const STREAM_LOOK: u64 = 10000000
+
+// Adds an event that may be shown to what waits for the reader.
+priv fn stream_put(mut places: ChatPlaces, mut filter: ChatStreamFilter, config: Access, block: str, now: u64) {
+    stream_again(places, mut filter, now)
+    if filter.deltas.enabled {
+        let frames = filter.deltas.sse(mut filter.tracker, block, now)
+        stream_append(mut filter, move frames)
+        return
+    }
+    filter.waiting += block.len()
+    filter.out.push(block.clone())
+}
+
+priv fn stream_append(mut filter: ChatStreamFilter, move frames: Vec<str>) {
+    for frame in move frames {
+        filter.waiting += frame.len()
+        filter.out.push(move frame)
+    }
+}
+
+// The open folders can change while events wait. Then each of them is checked again before it goes out.
+priv fn stream_again(places: ChatPlaces, mut filter: ChatStreamFilter, now: u64) {
+    if filter.roots == places.roots { return }
+    if filter.deltas.enabled {
+        let frames = filter.deltas.flush(now)
+        stream_append(mut filter, move frames)
+        filter.tracker = ocevents.Tracker.new()
+    }
+    filter.roots = places.roots.clone()
+    filter.doubt = filter.out.len()
+}
+
+// Whether the event at `first` may still go out. Later when the folder of its chat was forgotten, see CHAT_PLACES:
+// OpenCode is asked for it. Never for a chat that OpenCode does not have any more, since nothing tells its folder.
+priv fn stream_check(mut places: ChatPlaces, mut filter: ChatStreamFilter, config: Access, now: u64) -> EventPass {
+    if (!config.managed && filter.deltas.enabled) || filter.first >= filter.doubt { return .Now }
+    if !filter.read {
+        let payload = event_payload(filter.out[filter.first])
+        filter.chats = event_ids(payload)
+        filter.farewell = event_farewell(payload)
+        filter.read = true
+    }
+    let pass = EventPass.Now
+    for id in filter.chats {
+        match chat_home(places, config, places.roots, id, now) {
+            .In(_) => {}
+            .Foreign => return .Never,
+            .Absent => if !filter.farewell { return .Never }
+            .Unknown => if !filter.farewell {
+                let _ = places.wanted.insert(id.clone())
+                pass = .Later
+            }
+        }
+    }
+    pass
+}
+
+// Goes on to the event after `first`.
+priv fn stream_next(mut filter: ChatStreamFilter) {
+    filter.waiting -= filter.out[filter.first].len() - filter.offset
+    filter.first += 1
+    filter.offset = 0
+    filter.read = false
+    filter.until = 0
+}
+
+// The next bytes for the reader, at most STREAM_PIECE. None when the stream cannot go on.
+priv fn stream_piece(mut places: ChatPlaces, mut filter: ChatStreamFilter, config: Access, now: u64) -> Option<std.bytes.Bytes> {
+    // Only refill knows that the reader has room. An arriving event also gets here without it.
+    let room = filter.due
+    filter.due = false
+    filter.look = 0
+    stream_again(places, mut filter, now)
+    if filter.deltas.enabled {
+        let frames = if filter.ended { filter.deltas.flush(now) } else { filter.deltas.due(now) }
+        stream_append(mut filter, move frames)
+    }
+    if filter.broken || filter.waiting > 2 * CHAT_HELD { return .None }
+    let piece = std.bytes.Bytes.new()
+    while filter.first < filter.out.len() && piece.len() < STREAM_PIECE {
+        let pass = stream_check(mut places, mut filter, config, now)
+        if pass == .Never {
+            // Half of it is out already.
+            if filter.offset != 0 { return .None }
+            stream_next(mut filter)
+            continue
+        }
+        if pass == .Later {
+            // The time runs once the reader has room and everything before this event. Without room refill does not
+            // come, and a time to look again would stay in the past and keep the server turning.
+            if room && piece.len() == 0 {
+                if filter.until == 0 { filter.until = now + CHAT_WAIT }
+                if now >= filter.until { return .None }
+                filter.look = now + STREAM_LOOK
+            }
+            break
+        }
+        filter.until = 0
+        let block: [u8] = filter.out[filter.first]
+        let end = std.num.min(filter.offset + STREAM_PIECE - piece.len(), block.len())
+        piece.push_bytes(block[filter.offset..end])
+        filter.waiting -= end - filter.offset
+        filter.offset = end
+        if end == block.len() { stream_next(mut filter) }
+    }
+    if filter.first == filter.out.len() {
+        filter.out = []
+        filter.first = 0
+        filter.doubt = 0
+    }
+    .Some(move piece)
+}
+
+// Whether the reader has to take something from here first. It has room now, so the next piece is due unless it pauses.
+priv fn stream_waits(mut places: ChatPlaces, id: u64, now: u64) -> bool {
+    let .Some(filter) = places.streams.remove(id) else { return false }
+    let deadline = filter.deltas.deadline()
+    let waits = !filter.out.is_empty() || filter.ended || filter.broken || (deadline != 0 && now >= deadline)
+    filter.due = waits && now >= filter.look
+    places.streams.insert(id, move filter)
+    waits
+}
+
+priv fn stream_due(places: ChatPlaces) -> bool {
+    for filter in places.streams.values_view() { if filter.due { return true } }
+    false
+}
+
+// When the first paused reader looks again. Only a reader with room pauses.
+priv fn stream_look(places: ChatPlaces) -> Option<u64> {
+    let next: Option<u64> = .None
+    for filter in places.streams.values_view() {
+        let look = if filter.out.is_empty() { filter.deltas.deadline() } else { filter.look }
+        if look == 0 { continue }
+        next = .Some(if next is .Some(at) { std.num.min(at, look) } else { look })
+    }
+    next
+}

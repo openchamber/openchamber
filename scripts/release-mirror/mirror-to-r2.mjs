@@ -35,8 +35,7 @@ import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-if (!process.versions.bun) await import('../../packages/web/scripts/register-server-sources.mjs');
-const { compareVersions } = await import('../../packages/web/server/lib/version-order.js');
+import { compareVersions } from '../../packages/host-shared/lib/version-order.ts';
 import { NIGHTS_KEPT } from '../changelog/canary-notes.mjs';
 
 const BUCKET = 'openchamber-releases';

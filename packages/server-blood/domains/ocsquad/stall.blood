@@ -1,0 +1,149 @@
+namespace ocsquad
+
+priv const QUIET: u64 = 900000
+
+pub fn quiet(since: u64, now: u64) -> bool { since != 0 && now >= since + QUIET }
+
+// The last sign of work in a fresh reading of the chat. The newest answer in the
+// history keeps this correct after the scheduler restarts.
+pub fn observe(mut seen: Watched, turn: std.json.Value, now: u64) {
+    let at = num(turn,"activeAt")
+    for row in items(turn,"records") {
+        // A retry moves the creation time without any model output.
+        if text(row,"type") != "assistant" || has(row,"retry") { continue }
+        let time = get(row,"time")
+        at = std.num.max(at,std.num.max(num(time,"created"),num(time,"completed")))
+        break
+    }
+    seen.at = std.num.max(seen.at,std.num.min(at,now))
+}
+
+priv fn drop_stall(mut p: std.json.Value, key: str) -> bool {
+    let kept: Vec<std.json.Value> = []
+    for n in items(p,"outbox") { if text(n,"kind") != "stall" || text(n,"key") != key { kept.push(n.clone()) } }
+    if kept.len() == get(p,"outbox").len() { return false }
+    put(mut p,"outbox",kept)
+    true
+}
+
+// web pools/supervision.ts: one notice after fifteen minutes without progress,
+// another only after new progress. The claim stays with the worker.
+priv fn supervise(mut p: std.json.Value, s: Scope, seen: Vec<std.json.Value>) -> bool {
+    let changed = false
+    let open = text(p,"state") == "running"
+    for task in items(p,"tasks") {
+        let t = task.clone()
+        let a = get(t,"attempt")
+        if a.is_null() || has(a,"placed") || has(a,"delivered") { continue }
+        let key = text(t,"key")
+        let saved = if has(a,"progressAt") { num(a,"progressAt") } else { num(a,"claimedAt") }
+        let at = std.num.max(saved,num(find(seen,"fence",text(a,"fence")),"at"))
+        let told = has(a,"stallAt") && num(a,"stallAt") >= at
+        if !told && drop_stall(mut p,key) { changed = true }
+        let coordinator = has(p,"requests") && key == "coordinator"
+        // The board shows a coordinator as silent for as long as this mark stays.
+        if !told && coordinator && has(a,"stallAt") {
+            a = omit(a,"stallAt")
+            put(mut a,"progressAt",at)
+            put(mut t,"attempt",a)
+            save_task(mut p,t)
+            changed = true
+        }
+        if !open || told { continue }
+        let updates = items(a,"updates")
+        let last = if updates.is_empty() { std.json.Value.Null } else { updates[updates.len()-1].clone() }
+        if !has(a,"report") && has(a,"waitSince") && text(last,"state") == "waiting" { continue }
+        let stalls = num(a,"stalls")
+        let interval = QUIET
+        for _ in 0..std.num.min(stalls,3) { interval *= 2 }
+        if has(a,"stallAt") && at > num(a,"stallAt") + interval { stalls = 0; interval = QUIET }
+        if at == 0 || s.now < at + interval { continue }
+        put(mut a,"stalls",stalls+1)
+        put(mut a,"stallAt",s.now)
+        put(mut a,"progressAt",at)
+        put(mut t,"attempt",a)
+        save_task(mut p,t)
+        let session = text(a,"sessionId")
+        let squad = shown(text(p,"poolId"))
+        let minutes = (s.now-at)/60000
+        let message = if coordinator {
+            let place = if session == "" { "pending placement" } else { "local" }
+            "Squad $squad: coordinator silent on $place for $minutes minutes. The claim remains active. Check squad.status before intervening."
+        } else {
+            let place = if session == "" { "pending placement (awaiting admission)" } else { "local ($session)" }
+            let advice = if has(a,"report") { "" } else {
+                " If the worker cannot continue, squad.resolve with squad:{key:\"$key\",attempt:${num(t,"attempts")},decision:\"retry\" or \"cancel\",reason} stops it."
+            }
+            "Squad $squad, task $key on $place: no observed progress for $minutes minutes. Check squad.status and the worker before intervening. A long command or lost connection can explain the silence. The claim remains active.$advice"
+        }
+        note(mut p,s,key,"stall",message)
+        changed = true
+    }
+    changed
+}
+
+priv fn held_by(pools: Vec<std.json.Value>) -> Vec<str> {
+    let held: Vec<str> = []
+    for p in pools { for t in items(p,"tasks") { if has(t,"attempt") { for r in resources(t) { add(mut held,r) } } } }
+    held
+}
+
+// Ready tasks that this machine keeps refusing have no attempt to watch. The ID
+// depends on the oldest one, so a restarted scheduler repeats the same message.
+priv fn startable(p: std.json.Value, held: Vec<str>) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for t in items(p,"tasks") {
+        if text(t,"state") != "queued" || !blockers(p,t,[],true).is_empty() { continue }
+        let free = for r in resources(t) { if held.contains(r) { break false } } else { true }
+        if !free { continue }
+        out.push(t.clone())
+    }
+    out
+}
+
+priv fn unplaced(mut p: std.json.Value, held: Vec<str>) -> bool {
+    for n in items(p,"outbox") { if text(n,"kind") == "stall" && !has(n,"key") { return false } }
+    let ready = startable(p,held)
+    if ready.is_empty() { return false }
+    let names: Vec<str> = []
+    for t in ready { names.push(text(t,"key")) }
+    let seed = "${text(p,"poolId")}:unplaced:${names[0]}:${num(ready[0],"queuedAt")}"
+    let digest = std.enc.hex_32(std.crypto.sha256(seed))
+    let n = obj()
+    put(mut n,"id","msg_${digest[0..40]}")
+    put(mut n,"kind","stall")
+    put(mut n,"text",clip("Squad ${shown(text(p,"poolId"))}: ready tasks could not start for ${QUIET/60000} minutes. This machine offers no free worker, or not the model they need. They stay queued and start without your help once it does. Check squad.status and the models of their roles. Waiting: ${std.text.join(names,", ")}",8000))
+    append(mut p,"outbox",n)
+    true
+}
+
+test "a silent attempt is reported once until it shows progress" {
+    let p = json(r#"{"poolId":"pool_a","state":"running","outbox":[],"tasks":[{"key":"k","state":"running","attempts":2,"attempt":{"fence":"f","claimedAt":1000,"admitted":false}}]}"#)
+    let s = Scope { enabled: true, scheduler: true, session: "", directory: "/w", fence: .None, receipt: "", pid: 1, now: 900999, nonce: "n", temp: "", machine: .None }
+    assert(!supervise(mut p,s,[]))
+    s.now = 901000
+    assert(supervise(mut p,s,[]))
+    let said = text(items(p,"outbox")[0],"text")
+    assert(said.contains("pending placement (awaiting admission): no observed progress for 15 minutes. Check squad.status"))
+    assert(said.contains("attempt:2,decision:\"retry\" or \"cancel\""))
+    s.now = 9000000
+    assert(!supervise(mut p,s,[]))
+    // Progress withdraws an undelivered notice and starts a new period.
+    assert(supervise(mut p,s,[json(r#"{"fence":"f","at":8999000}"#)]))
+    assert(items(p,"outbox").is_empty())
+    s.now = 9899000
+    assert(supervise(mut p,s,[json(r#"{"fence":"f","at":8999000}"#)]))
+    assert(items(p,"outbox").len() == 1)
+}
+
+test "a silent coordinator is named as such, and its next step clears the mark" {
+    let p = json(r#"{"poolId":"pool_a","state":"running","requests":[],"outbox":[],"tasks":[{"key":"coordinator","state":"running","attempts":1,"attempt":{"fence":"f","claimedAt":1000,"sessionId":"ses_a"}}]}"#)
+    let s = Scope { enabled: true, scheduler: true, session: "", directory: "/w", fence: .None, receipt: "", pid: 1, now: 901000, nonce: "n", temp: "", machine: .None }
+    assert(supervise(mut p,s,[]))
+    assert(text(items(p,"outbox")[0],"text").ends_with("coordinator silent on local for 15 minutes. The claim remains active. Check squad.status before intervening."))
+    s.now = 1000000
+    assert(supervise(mut p,s,[json(r#"{"fence":"f","at":950000}"#)]))
+    let a = get(task(p,"coordinator"),"attempt")
+    assert(items(p,"outbox").is_empty() && !has(a,"stallAt") && num(a,"progressAt") == 950000)
+    assert(!supervise(mut p,s,[json(r#"{"fence":"f","at":950000}"#)]))
+}

@@ -1,0 +1,660 @@
+/// Bounded, origin-keyed HTTP/1.1 keep-alive client pool for sequential callers.
+///
+/// One borrower at a time; keep one pool per worker and release it with `Pool.close`
+/// (or drain idle links in place with `Pool.clear`). Every pooled connection is keyed by
+/// `(origin, is_https, allow_private_ips, trust_store_fingerprint)` so distinct origins,
+/// SSRF policies, or TLS trust stores never share a socket.
+namespace http
+
+/// Default whole-exchange deadline (connect through last redirect's body byte) in milliseconds.
+pub const FETCH_TIMEOUT_MS: u64 = 30_000
+
+/// Default maximum 3xx redirect hops followed by `Pool.send`.
+pub const FETCH_REDIRECTS: u8 = 5
+
+/// Default upper bound on total idle connections retained across all origins when using `Pool.new`.
+pub const POOL_DEFAULT_MAX_TOTAL: u64 = 64
+
+/// A request body in one of three shapes: empty, UTF-8 text, or raw bytes.
+@derive(std.Eq)
+pub enum FetchBody {
+    Empty,
+    Text { value: str },
+    Bytes { value: Vec<u8> },
+}
+
+/// One HTTP/1.1 request executed by `Pool.send`. `allow_http` permits cleartext `http://`
+/// (an `https://` redirect never downgrades to `http://`), `allow_private_ips` permits
+/// non-global RFC 6890 addresses, and `max_redirects: 0` returns the first 3xx reply verbatim.
+pub struct FetchRequest {
+    pub url: str,
+    pub method: Method = Method.Get,
+    pub headers: str = "",
+    pub body: FetchBody = FetchBody.Empty,
+    pub max_bytes: u64 = FETCH_MAX_BYTES,
+    pub timeout_ms: u64 = FETCH_TIMEOUT_MS,
+    pub max_redirects: u8 = FETCH_REDIRECTS,
+    pub allow_http: bool = false,
+    pub allow_private_ips: bool = false,
+    pub redirect_host_suffixes: Option<Vec<str>> = Option.None,
+}
+
+/// The final reply returned by `Pool.send`, together with `final_url` after any redirects.
+pub struct FetchReply {
+    pub status: u16,
+    pub headers: str,
+    pub body: Vec<u8>,
+    pub trailers: str = "",
+    pub final_url: str,
+}
+
+priv struct LiveLink {
+    priv origin: str,
+    priv allow_private_ips: bool,
+    priv roots_digest: [u8; 32],
+    priv io: SocketIO,
+}
+
+priv struct IdleLink {
+    priv live: LiveLink,
+    priv since: u64,
+}
+
+@derive(Copy)
+priv enum PoolOrigin { Fresh, Reused }
+
+@derive(Copy)
+priv enum PoolHeaderDrop { Creds, Body, Both }
+
+priv struct PoolRedirectStep {
+    priv url: Url,
+    priv method: Method,
+    priv headers: str,
+    priv body: FetchBody,
+}
+
+/// Bounded, origin-keyed keep-alive HTTP/1.1 connection pool.
+/// Holds linear socket handles and must be consumed via `Pool.close`.
+pub struct Pool {
+    priv links: Vec<IdleLink>,
+    priv max_per_origin: u64,
+    priv max_total: u64,
+    priv idle_ttl_ms: u64,
+    pub dials: u64 = 0,
+    pub reuses: u64 = 0,
+}
+
+priv fn pool_default_max_total(max_per_origin: u64) -> u64 {
+    if max_per_origin == 0 { return 0 }
+    if max_per_origin >= POOL_DEFAULT_MAX_TOTAL / 8 { return POOL_DEFAULT_MAX_TOTAL }
+    max_per_origin * 8
+}
+
+/// Creates a pool retaining up to `max_per_origin` idle connections per origin (counted
+/// across all `allow_private_ips` and `TrustStore` policies for that origin; links with
+/// distinct policies or `TrustStore.fingerprint()` are never shared) for `idle_ttl_ms`
+/// milliseconds, capped globally at `min(max_per_origin * 8, 64)`.
+/// Passing `0` for `max_per_origin` or `idle_ttl_ms` disables retention.
+pub fn Pool.new(max_per_origin: u64, idle_ttl_ms: u64) -> Pool {
+    Pool.with_max_total(max_per_origin, pool_default_max_total(max_per_origin), idle_ttl_ms)
+}
+
+/// Creates a pool with explicit per-origin (`max_per_origin`) and global (`max_total`)
+/// idle-connection caps and `idle_ttl_ms` retention window. `max_per_origin` counts all
+/// retained links for an origin across policies; distinct `allow_private_ips` or
+/// `TrustStore.fingerprint()` values are never shared.
+/// Passing `0` for any of the three arguments disables retention.
+pub fn Pool.with_max_total(max_per_origin: u64, max_total: u64, idle_ttl_ms: u64) -> Pool {
+    Pool { links: Vec.new_linear<IdleLink>(), max_per_origin, max_total, idle_ttl_ms }
+}
+
+/// Number of idle connections currently retained in `p`.
+pub fn Pool.idle(p: Pool) -> u64 { p.links.len_linear() }
+
+priv fn pool_retains(p: Pool) -> bool {
+    p.max_per_origin > 0 && p.max_total > 0 && p.idle_ttl_ms > 0
+}
+
+priv fn pool_close_live(move live: LiveLink) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let LiveLink { io, .. } = move live
+    socket_close(move io, false)
+}
+
+/// Immediately closes `live` without sending TLS `close_notify` or waiting on shutdown,
+/// so pruning, eviction, and dirty-link discard never burn the 50 ms close budget per link.
+priv fn pool_discard_live(move live: LiveLink) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let LiveLink { io, .. } = move live
+    socket_close(move io, true)
+}
+
+/// Maximum `EINTR` retries in `pool_quiet_fd` before failing closed and discarding the idle link.
+priv const POOL_QUIET_EINTR_MAX: u8 = 8
+
+/// Zero-timeout readiness probe on the link's existing poller. An idle HTTP/1.1 link
+/// between responses must have neither unread bytes nor `FIN`/`RST`/`HUP`/`ERR`;
+/// unlike `FIONREAD` alone, `Poll.wait(.Some(0))` catches bare `FIN` where readable is 0.
+/// Retries bounded `EINTR` interruptions — both `Poll.Live`'s `.Ok(0)` with
+/// `Poller.was_interrupted()` set and custom layers returning `.Err(EINTR)` — and fails
+/// closed (`false`) when the task scope is cancelled or retries are exhausted.
+priv fn pool_quiet_fd(fd: std.os.BorrowedFd, mut poll: std.sys.Poller, mut events: Vec<std.sys.PollEvent>) -> bool
+    needs { std.sys.Poll } {
+    if std.tasks.scope_cancelled() { return false }
+    let armed = try std.sys.Poll.modify_fd(mut poll, fd, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))
+    if armed is .Err { .. } { return false }
+    loop (retries: u8 = 0) {
+        let wait_res = try std.sys.Poll.wait(mut poll, mut events, .Some(0))
+        match wait_res {
+            .Ok(ready) => if ready != 0 || !poll.was_interrupted() { break ready == 0 },
+            .Err(err) => if !fetch_is_errno(err, std.os.EINTR) { break false },
+        }
+        if retries >= POOL_QUIET_EINTR_MAX || std.tasks.scope_cancelled() { break false }
+        continue(retries + 1)
+    }
+}
+
+priv fn pool_quiet_io(transport: SocketChannel, mut poll: std.sys.Poller, mut events: Vec<std.sys.PollEvent>) -> bool
+    needs { std.sys.Net, std.sys.Poll } {
+    match transport {
+        .Clear(fd) => pool_quiet_fd(fd.borrow(), mut poll, mut events) && (std.sys.Net.readable(fd) ?? 1) == 0,
+        .Tls(stream) => pool_quiet_fd(stream.borrow_fd(), mut poll, mut events) && (stream.readable() ?? 1) == 0,
+    }
+}
+
+priv fn pool_drained_transport(transport: SocketChannel) -> bool {
+    match transport {
+        .Clear { .. } => true,
+        .Tls(stream) => stream.buffered_read() == 0 && !stream.wants_write() && !stream.peer_closed() && stream.is_alive(),
+    }
+}
+
+priv fn pool_drained(io: SocketIO) -> bool {
+    pool_drained_transport(io.transport)
+}
+
+priv fn pool_remove(mut p: Pool, at: u64) -> Option<LiveLink> {
+    let n = p.idle()
+    if at >= n { return .None }
+    if at + 1 != n { p.links.items.swap(at, n - 1) }
+    let entry = p.links.pop_linear() ?? return .None
+    let IdleLink { live, .. } = move entry
+    .Some(live)
+}
+
+priv fn pool_match(p: Pool, want_origin: str, is_https: bool, allow_private_ips: bool, want_roots: [u8; 32]) -> Option<u64> {
+    let items = p.links.view_linear()
+    for i in 0..p.idle() {
+        let same_scheme = (items[i].live.io.transport is .Tls { .. }) == is_https
+        let same_roots = !is_https || std.bytes.eq(items[i].live.roots_digest, want_roots)
+        if same_scheme
+            && items[i].live.allow_private_ips == allow_private_ips
+            && items[i].live.origin.eq_ignore_ascii_case(want_origin)
+            && same_roots {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn pool_count_origin(p: Pool, want_origin: str) -> u64 {
+    let items = p.links.view_linear()
+    let count: u64 = 0
+    for i in 0..p.idle() {
+        if items[i].live.origin.eq_ignore_ascii_case(want_origin) { count += 1 }
+    }
+    count
+}
+
+priv fn pool_oldest_origin(p: Pool, want_origin: str) -> Option<u64> {
+    let items = p.links.view_linear()
+    let best: Option<u64> = .None
+    for i in 0..p.idle() {
+        if items[i].live.origin.eq_ignore_ascii_case(want_origin) {
+            best = match best {
+                .None => .Some(i),
+                .Some(prev) => if items[i].since < items[prev].since { .Some(i) } else { .Some(prev) },
+            }
+        }
+    }
+    best
+}
+
+priv fn pool_oldest(p: Pool) -> u64 {
+    let items = p.links.view_linear()
+    let oldest: u64 = 0
+    for i in 1..p.idle() {
+        if items[i].since < items[oldest].since { oldest = i }
+    }
+    oldest
+}
+
+/// Closes idle connections whose age has reached `idle_ttl_ms`. Also called before every checkout.
+/// Expired links are closed immediately without waiting on TLS shutdown so pruning cannot stall a request.
+pub fn Pool.prune(mut p: Pool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let i: u64 = 0
+    while i < p.idle() {
+        let since = p.links.view_linear()[i].since
+        if read_deadline(since, p.idle_ttl_ms) <= now {
+            if pool_remove(mut p, i) is .Some(live) { pool_discard_live(move live) }
+        } else {
+            i += 1
+        }
+    }
+}
+
+/// Closes every idle connection currently retained in `p` without consuming the pool.
+pub fn Pool.clear(mut p: Pool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    while p.idle() > 0 {
+        let last = p.idle() - 1
+        if pool_remove(mut p, last) is .Some(live) { pool_close_live(move live) }
+    }
+}
+
+/// Consumes `p` and closes every retained idle connection.
+pub fn Pool.close(move p: Pool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let Pool { links, .. } = move p
+    for entry in move links {
+        let IdleLink { live, .. } = move entry
+        pool_close_live(move live)
+    }
+}
+
+priv fn pool_take_idle(mut p: Pool, want_origin: str, is_https: bool, allow_private_ips: bool, want_roots: [u8; 32]) -> Option<LiveLink>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    loop {
+        let .Some(idx) = pool_match(p, want_origin, is_https, allow_private_ips, want_roots) else { return .None }
+        let .Some(live) = pool_remove(mut p, idx) else { return .None }
+        let LiveLink { origin: peer_origin, allow_private_ips: priv_ok, roots_digest, io } = move live
+        let SocketIO { transport, poll, events } = move io
+        let usable = pool_drained_transport(transport) && pool_quiet_io(transport, mut poll, mut events)
+        let rebuilt = LiveLink { origin: peer_origin, allow_private_ips: priv_ok, roots_digest, io: SocketIO { transport, poll, events } }
+        if usable { return .Some(rebuilt) }
+        pool_discard_live(move rebuilt)
+    }
+}
+
+priv fn pool_store(mut p: Pool, move live: LiveLink) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    if !pool_retains(p) {
+        pool_discard_live(move live)
+        return
+    }
+    p.prune()
+    while pool_count_origin(p, live.origin) >= p.max_per_origin {
+        let .Some(oldest) = pool_oldest_origin(p, live.origin) else { break }
+        if pool_remove(mut p, oldest) is .Some(evicted) { pool_discard_live(move evicted) }
+    }
+    while p.idle() >= p.max_total {
+        if pool_remove(mut p, pool_oldest(p)) is .Some(evicted) { pool_discard_live(move evicted) }
+    }
+    p.links.push_linear(IdleLink { live, since: std.sys.Clock.now() })
+}
+
+priv fn pool_body_len(body: FetchBody) -> u64 {
+    match body {
+        .Empty => 0,
+        .Text { value } => value.len(),
+        .Bytes { value } => value.len(),
+    }
+}
+
+priv fn pool_body_zeroize(move body: FetchBody) {
+    match move body {
+        .Empty => (),
+        .Text { value } => std.text.zeroize(mut value),
+        .Bytes { value } => std.crypto.Wipe.wipe_in_place(mut value),
+    }
+}
+
+priv fn pool_reply_zeroize(mut r: Reply) {
+    std.text.zeroize(mut r.headers)
+    std.crypto.Wipe.wipe_in_place(mut r.body)
+    std.text.zeroize(mut r.trailers)
+}
+
+priv fn pool_request_bytes(method: Method, u: Url, headers: str, body: FetchBody, keep_alive: bool) -> std.bytes.Bytes fails { FetchError } {
+    let body_len = pool_body_len(body)
+    let head = try { format_request_head(method, u, "*/*", headers, body_len, keep_alive)? } catch {
+        BadUrl { url } => fail FetchError.BadUrl { url },
+    }
+    defer std.text.zeroize(mut head)
+    let out = std.bytes.Bytes.with_capacity(head.len() + body_len)
+    out.push_str(head)
+    match body {
+        .Empty => (),
+        .Text { value } => if value.len() > 0 { out.push_str(value) },
+        .Bytes { value } => out.push_bytes(value.view_of()),
+    }
+    out
+}
+
+priv fn pool_retryable(err: FetchError, method: Method, received_nothing: bool, link_origin: PoolOrigin) -> bool {
+    link_origin is .Reused && fetch_retryable(err, method, received_nothing)
+}
+
+priv fn pool_over(mut io: SocketIO, mut reader: Reader, request: std.bytes.Bytes, deferred: u64, deadline: u64) -> (Reply, bool)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { FetchError } {
+    fetch_check_cancel()?
+    let sent = true
+    if deferred > 0 {
+        let offset = request.len() - deferred
+        let head = std.bytes.Bytes.with_capacity(offset)
+        defer head.zeroize()
+        head.push_bytes(request.view_range(0, offset))
+        socket_send(mut io, head, 0, deadline)?
+        sent = await_continue(mut io, mut reader, deadline)?
+        if sent { socket_send(mut io, request, offset, deadline)? }
+    } else {
+        socket_send(mut io, request, 0, deadline)?
+    }
+    while !reader.whole() {
+        if !socket_read(mut io, mut reader.plain, deadline)? {
+            if reader.open_ended() { break }
+            fail FetchError.Short {}
+        }
+        reader.process()?
+    }
+    fetch_check_cancel()?
+    (reader.reply()?, sent)
+}
+
+priv fn pool_exchange_once(
+    move active: LiveLink,
+    link_origin: PoolOrigin,
+    tries: u8,
+    method: Method,
+    headers: str,
+    deferred: u64,
+    max_bytes: u64,
+    retain: bool,
+    request: std.bytes.Bytes,
+    deadline: u64,
+) -> Option<(Option<LiveLink>, Reply)>
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll } fails { FetchError } {
+    let LiveLink { origin: peer_origin, allow_private_ips, roots_digest, io } = move active
+    let reader = Reader.new(max_bytes, method is .Head)
+    defer {
+        reader.plain.zeroize()
+        reader.body.zeroize()
+    }
+    let (reply, sent) = try {
+        pool_over(mut io, mut reader, request, deferred, deadline)?
+    } catch {
+        err => {
+            socket_close(move io, true)
+            fetch_check_cancel()?
+            let received_nothing = reader.plain.len() == 0 && reader.interim == 0
+            if tries == 0 && pool_retryable(err, method, received_nothing, link_origin) { return .None }
+            fail err
+        },
+    }
+    if std.tasks.scope_cancelled() {
+        socket_close(move io, true)
+        pool_reply_zeroize(mut reply)
+        fail FetchError.Cancelled {}
+    }
+    let rq = fetch_conn_tokens(headers)
+    let kept: Option<LiveLink> = if retain && sent && !rq.close && !rq.upgrade && reader.can_keep_alive() && pool_drained(io) {
+        .Some(LiveLink { origin: peer_origin, allow_private_ips, roots_digest, io })
+    } else {
+        socket_close_before(move io, deadline)
+        .None
+    }
+    .Some((kept, reply))
+}
+
+priv fn pool_exchange_hop(
+    mut p: Pool,
+    u: Url,
+    method: Method,
+    headers: str,
+    body: FetchBody,
+    req: FetchRequest,
+    roots: tls.TrustStore,
+    deadline: u64,
+) -> Reply
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, HostLookup }
+    fails { FetchError } {
+    fetch_check_cancel()?
+    if u.scheme is .Http && !req.allow_http { fail FetchError.Insecure { url: url_text(u) } }
+    let name = fetch_valid_host(u.host) ?? fail FetchError.BadUrl { url: url_text(u) }
+    let retain = pool_retains(p)
+    let request = pool_request_bytes(method, u, headers, body, retain)?
+    defer request.zeroize()
+    if deadline != std.u64.MAX && std.sys.Clock.now() >= deadline { fail FetchError.Timeout {} }
+    let want_origin = origin(u)
+    let is_https = u.scheme is .Https
+    let want_roots: [u8; 32] = if is_https { roots.fingerprint() } else { [0; 32] }
+    let deferred: u64 = if headers_have(headers, "expect") { pool_body_len(body) } else { 0 }
+    p.prune()
+    let initial = pool_take_idle(mut p, want_origin, is_https, req.allow_private_ips, want_roots)
+    loop (tries: u8 = 0, cur: Option<LiveLink> = initial) {
+        let (link_origin, active): (PoolOrigin, LiveLink) = match move cur {
+            .Some(live) => {
+                p.reuses += 1
+                (PoolOrigin.Reused, live)
+            },
+            .None => {
+                fetch_check_cancel()?
+                let addrs = try { fetch_addresses(req.allow_private_ips, u)? } catch {
+                    err => {
+                        fetch_check_cancel()?
+                        fail err
+                    },
+                }
+                fetch_check_cancel()?
+                p.dials += 1
+                let io = {
+                    let client = fetch_client_opt(u, name, roots, "http/1.1")
+                    defer fetch_client_close(move client)
+                    socket_dial(addrs, u, client, "http/1.1", deadline)?
+                }
+                (PoolOrigin.Fresh, LiveLink { origin: want_origin.clone(), allow_private_ips: req.allow_private_ips, roots_digest: want_roots, io })
+            },
+        }
+        match pool_exchange_once(move active, link_origin, tries, method, headers, deferred, req.max_bytes, retain, request, deadline)? {
+            .Some((kept, reply)) => {
+                if move kept is .Some(live) { pool_store(mut p, move live) }
+                break reply
+            },
+            .None => {
+                fetch_check_cancel()?
+                continue(tries + 1, .None)
+            },
+        }
+    }
+}
+
+priv fn pool_dns_labels_valid(name: str) -> bool {
+    let n = name.len()
+    if n == 0 || name.byte(0) == 46 || name.byte(n - 1) == 46 { return false }
+    for i in 1..n {
+        if name.byte(i) == 46 && name.byte(i - 1) == 46 { return false }
+    }
+    true
+}
+
+priv fn pool_host_matches_suffix(host: str, suffix: str) -> bool {
+    let s: str = if suffix.len() > 0 && suffix.byte(0) == 46 { suffix[1..suffix.len()] } else { suffix }
+    if !pool_dns_labels_valid(s) || !pool_dns_labels_valid(host) || host.len() < s.len() { return false }
+    if host.len() == s.len() { return host.eq_ignore_ascii_case(s) }
+    let at = host.len() - s.len()
+    host.byte(at - 1) == 46 && host[at..host.len()].eq_ignore_ascii_case(s)
+}
+
+priv fn pool_check_redirect_host(req: FetchRequest, from: Url, next: Url) fails { FetchError } {
+    if same_origin(from, next) { return }
+    let .Some(suffixes) = req.redirect_host_suffixes else { return }
+    for suf in suffixes {
+        if pool_host_matches_suffix(next.host, suf) { return }
+    }
+    fail FetchError.BadRedirect { why: "redirect host not allowed" }
+}
+
+priv fn pool_sensitive_name(name: str) -> bool {
+    let n = name.trim()
+    n.eq_ignore_ascii_case("authorization")
+        || n.eq_ignore_ascii_case("cookie")
+        || n.eq_ignore_ascii_case("proxy-authorization")
+}
+
+priv fn pool_body_header_name(name: str) -> bool {
+    let n = name.trim()
+    match n.len() {
+        6u64 => n.eq_ignore_ascii_case("expect"),
+        7u64 => n.eq_ignore_ascii_case("trailer"),
+        12u64 => n.eq_ignore_ascii_case("content-type"),
+        14u64 => n.eq_ignore_ascii_case("content-length"),
+        16u64 => n.eq_ignore_ascii_case("content-encoding") || n.eq_ignore_ascii_case("content-language") || n.eq_ignore_ascii_case("content-location"),
+        17u64 => n.eq_ignore_ascii_case("transfer-encoding"),
+        _ => false,
+    }
+}
+
+priv fn pool_filter_headers(headers: str, mode: PoolHeaderDrop) -> str {
+    let n = headers.len()
+    let out = std.text.with_capacity(n)
+    let at: u64 = 0
+    while at < n {
+        let end = line_end_of(headers, at, n)
+        if end + 1 >= n { break }
+        let colon = colon_in(headers, at, end)
+        let drop = colon < end && match mode {
+            .Creds => pool_sensitive_name(headers[at..colon]),
+            .Body => pool_body_header_name(headers[at..colon]),
+            .Both => pool_sensitive_name(headers[at..colon]) || pool_body_header_name(headers[at..colon]),
+        }
+        if !drop { out.push(headers[at..end + 2]) }
+        at = end + 2
+    }
+    out
+}
+
+priv fn pool_location(reply: Reply) -> str fails { FetchError } {
+    let count: u64 = 0
+    let n = reply.headers.len()
+    let at: u64 = 0
+    while at < n {
+        let end = line_end_of(reply.headers, at, n)
+        if end + 1 >= n { break }
+        let colon = colon_in(reply.headers, at, end)
+        if colon < end && reply.headers[at..colon].trim().eq_ignore_ascii_case("location") {
+            count += 1
+            if count > 1 { fail FetchError.BadRedirect { why: "multiple Location headers" } }
+        }
+        at = end + 2
+    }
+    try { reply_header(reply, "location")? } catch {
+        NotFound {} => fail FetchError.BadRedirect { why: "a redirect with no Location" },
+    }
+}
+
+priv fn pool_visit_key(method: Method, u: Url) -> str {
+    let out = method_name(method)
+    out.push(" ")
+    out.push(url_text(u))
+    out
+}
+
+priv fn pool_seen(visited: Vec<str>, key: str) -> bool {
+    for entry in visited {
+        if entry == key { return true }
+    }
+    false
+}
+
+priv fn pool_step_redirect(req: FetchRequest, from: Url, method: Method, headers: str, body: FetchBody, reply: Reply, visited: Vec<str>) -> PoolRedirectStep fails { FetchError } {
+    let loc = pool_location(reply)?
+    defer std.text.zeroize(mut loc)
+    let next = resolve_location(from, loc)?
+    if from.scheme is .Https && next.scheme is .Http {
+        fail FetchError.Downgrade { url: url_text(next) }
+    }
+    pool_check_redirect_host(req, from, next)?
+    let to_get = redirects_to_get(reply.status, method)
+    let next_method = if to_get { Method.Get } else { method }
+    if pool_seen(visited, pool_visit_key(next_method, next)) {
+        fail FetchError.BadRedirect { why: "redirect loop" }
+    }
+    let cross = !same_origin(from, next)
+    let kept = if cross && to_get { pool_filter_headers(headers, .Both) }
+        else if cross { pool_filter_headers(headers, .Creds) }
+        else if to_get { pool_filter_headers(headers, .Body) }
+        else { headers.clone() }
+    PoolRedirectStep {
+        url: next,
+        method: next_method,
+        headers: kept,
+        body: if to_get { .Empty } else { body.clone() },
+    }
+}
+
+/// Executes `req` over a matching idle connection when available (otherwise dialing fresh),
+/// enforcing `max_bytes`, `timeout_ms`, `allow_http`, `allow_private_ips`, TLS `roots`,
+/// and `max_redirects`. Retries once on a stale pooled connection pre-byte drop for
+/// `GET` and `HEAD` requests only.
+pub fn Pool.send(mut p: Pool, req: FetchRequest, roots: tls.TrustStore) -> FetchReply
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, HostLookup }
+    fails { FetchError } {
+    fetch_check_cancel()?
+    let deadline = read_deadline(std.sys.Clock.now(), req.timeout_ms)
+    let start = try { parse_url(req.url)? } catch { BadUrl { url } => fail FetchError.BadUrl { url } }
+    let first = pool_exchange_hop(mut p, start, req.method, req.headers, req.body, req, roots, deadline)?
+    if !is_redirect(first.status) || req.max_redirects == 0 {
+        return FetchReply {
+            status: first.status,
+            headers: first.headers,
+            body: first.body,
+            trailers: first.trailers,
+            final_url: url_text(start),
+        }
+    }
+    let visited: Vec<str> = [pool_visit_key(req.method, start)]
+    let step0 = try { pool_step_redirect(req, start, req.method, req.headers, req.body, first, visited)? } catch {
+        err => {
+            pool_reply_zeroize(mut first)
+            fail err
+        },
+    }
+    pool_reply_zeroize(mut first)
+    let PoolRedirectStep { url: u0, method: m0, headers: h0, body: b0 } = move step0
+    loop (u: Url = u0, method: Method = m0, headers: str = h0, body: FetchBody = b0, hops: u8 = 1) {
+        visited.push(pool_visit_key(method, u))
+        let reply = try { pool_exchange_hop(mut p, u, method, headers, body, req, roots, deadline)? } catch {
+            err => {
+                std.text.zeroize(mut headers)
+                pool_body_zeroize(move body)
+                fail err
+            },
+        }
+        if !is_redirect(reply.status) {
+            std.text.zeroize(mut headers)
+            pool_body_zeroize(move body)
+            break FetchReply {
+                status: reply.status,
+                headers: reply.headers,
+                body: reply.body,
+                trailers: reply.trailers,
+                final_url: url_text(u),
+            }
+        }
+        if hops >= req.max_redirects {
+            std.text.zeroize(mut headers)
+            pool_body_zeroize(move body)
+            pool_reply_zeroize(mut reply)
+            fail FetchError.TooManyRedirects { max: req.max_redirects }
+        }
+        let step = try { pool_step_redirect(req, u, method, headers, body, reply, visited)? } catch {
+            err => {
+                std.text.zeroize(mut headers)
+                pool_body_zeroize(move body)
+                pool_reply_zeroize(mut reply)
+                fail err
+            },
+        }
+        std.text.zeroize(mut headers)
+        pool_body_zeroize(move body)
+        pool_reply_zeroize(mut reply)
+        let PoolRedirectStep { url: next_u, method: next_m, headers: next_h, body: next_b } = move step
+        continue(move next_u, next_m, move next_h, move next_b, hops + 1)
+    }
+}

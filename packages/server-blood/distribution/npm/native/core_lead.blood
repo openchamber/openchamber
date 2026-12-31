@@ -1,0 +1,143 @@
+namespace core
+
+priv fn lead_error(c: Call, message: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "error", c.string(message)?)?
+    out
+}
+
+priv fn lead_key(c: Call, question: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.text(c.get(question, "id")?)?
+    let at = c.text(c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [c.get(question, "at")?])?)?
+    c.string("$id@$at")?
+}
+
+priv fn lead_contains(c: Call, keys: u64, key: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    !missing_value(c, keys)? && core.napi.js_is_true(c.env, c.method(keys, "includes", [key])?)?
+}
+
+pub fn lead_answers(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let current = core.napi.js_list(c.env, [])?
+    for row in draft_items(c, c.get(c.arg(0), "digest")?, "questions")? {
+        let _ = c.method(current, "push", [lead_key(c, row)?])?
+    }
+    let add = core.napi.js_list(c.env, [])?
+    for key in folder_rows(c, c.arg(1))? {
+        if lead_contains(c, current, key)? && !lead_contains(c, c.arg(2), key)? && !lead_contains(c, add, key)? {
+            let _ = c.method(add, "push", [key])?
+        }
+    }
+    let kept = core.napi.js_list(c.env, [])?
+    for key in draft_items(c, c.arg(0), "answered")? {
+        if !lead_contains(c, c.arg(2), key)? && !lead_contains(c, add, key)? { let _ = c.method(kept, "push", [key])? }
+    }
+    c.method(c.method(kept, "concat", [add])?, "slice", [c.number(-50.0)?])?
+}
+
+pub fn lead_open(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let digest = c.get(c.arg(0), "digest")?
+    if missing_value(c, digest)? { return c.undefined() }
+    let out = delta_copy(c, digest)?
+    let rows = Vec.new<u64>()
+    for row in draft_items(c, digest, "questions")? {
+        if !lead_contains(c, c.get(c.arg(0), "answered")?, lead_key(c, row)?)? { rows.push(row) }
+    }
+    c.set(out, "questions", core.napi.js_list(c.env, rows)?)?
+    out
+}
+
+priv fn lead_same(c: Call, old: u64, row: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if index_diff(c, old, row, ["title", "about", "question", "recommended", "sessionId", "directionId"])? { return false }
+    let before = c.get(old, "options")?
+    let after = c.get(row, "options")?
+    if activity_size(c, before)? != activity_size(c, after)? { return false }
+    for i in 0..activity_size(c, before)? {
+        if index_diff(c, core.napi.js_at(c.env, before, i.to_u32())?, core.napi.js_at(c.env, after, i.to_u32())?, ["label", "effect"])? { return false }
+    }
+    true
+}
+
+priv fn lead_merge(c: Call, digest: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let items = index_default(c, event_field(c, digest, key)?, core.napi.js_list(c.env, [])?)?
+    for change in draft_items(c, c.arg(1), key)? {
+        let id = c.get(change, "id")?
+        let close = core_has(c, change, "close")?
+        let row = change
+        let old = folder_find(c, items, id)?
+        if !close && key == "questions" {
+            row = delta_copy(c, change)?
+            let answers = c.get(c.arg(0), "answered")?
+            if core_has(c, row, "generated")? {
+                let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "deleteProperty", [row, c.string("generated")?])?
+            }
+            if work_on(c, change, "generated")? {
+                let duplicate = false
+                for card in folder_rows(c, items)? {
+                    if !lead_contains(c, answers, lead_key(c, card)?)? && lead_same(c, card, change)? { duplicate = true; break }
+                }
+                if duplicate { continue }
+                let base = c.text(id)?
+                let suffix: u64 = 1
+                while !missing_value(c, old)? && !lead_contains(c, answers, lead_key(c, old)?)? {
+                    id = c.string("$base-$suffix")?
+                    suffix = suffix + 1
+                    old = folder_find(c, items, id)?
+                }
+                c.set(row, "id", id)?
+            }
+            let same = !missing_value(c, old)? && !lead_contains(c, answers, lead_key(c, old)?)? && lead_same(c, old, change)?
+            c.set(row, "at", if same { c.get(old, "at")? } else { c.arg(2) })?
+        }
+        let next = Vec.new<u64>()
+        for item in folder_rows(c, items)? {
+            if !core.napi.js_same(c.env, c.get(item, "id")?, id)? { next.push(item) }
+            else if !close { next.push(row) }
+        }
+        if !close && missing_value(c, old)? { next.push(row) }
+        items = core.napi.js_list(c.env, next)?
+    }
+    items
+}
+
+pub fn lead_apply(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let old = c.get(c.arg(0), "digest")?
+    let answers = c.get(c.arg(0), "answered")?
+    let kept = Vec.new<u64>()
+    let removed = Vec.new<u64>()
+    for question in folder_rows(c, lead_merge(c, old, "questions")?)? {
+        if lead_contains(c, answers, lead_key(c, question)?)? { removed.push(c.get(question, "id")?) }
+        else { kept.push(question) }
+    }
+    let count = kept.len()
+    if count > 12 { return lead_error(c, "That would leave $count open questions; the queue takes at most 12. Close the ones that no longer need the user")? }
+    let tracks = lead_merge(c, old, "tracks")?
+    let size = activity_size(c, tracks)?
+    if size > 20 {
+        let ids = c.text(c.method(folder_members(c, tracks, "id")?, "join", [c.string(", ")?])?)?
+        return lead_error(c, "That would leave $size tracks; the digest takes at most 20. Close the finished ones: $ids")?
+    }
+    let refused = core.napi.js_list(c.env, [])?
+    for item in draft_items(c, c.arg(0), "dismissed")? {
+        let _ = c.method(refused, "push", [c.call(c.arg(3), c.undefined(), [item])?])?
+    }
+    let given = c.get(c.arg(1), "suggestions")?
+    let offered = Vec.new<u64>()
+    let dropped = Vec.new<u64>()
+    for item in folder_rows(c, index_default(c, given, event_field(c, old, "suggestions")?)?)? {
+        if !lead_contains(c, refused, c.call(c.arg(3), c.undefined(), [item])?)? { offered.push(item) }
+        else if !missing_value(c, given)? { dropped.push(item) }
+    }
+    let digest = c.object()?
+    c.set(digest, "questions", core.napi.js_list(c.env, kept)?)?
+    c.set(digest, "tracks", tracks)?
+    c.set(digest, "suggestions", core.napi.js_list(c.env, offered)?)?
+    c.set(digest, "updatedAt", c.arg(2))?
+    let news = event_field(c, old, "news")?
+    if !missing_value(c, news)? { c.set(digest, "news", news)? }
+    let out = c.object()?
+    c.set(out, "digest", digest)?
+    c.set(out, "answered", if activity_size(c, answers)? == 0 { c.null() } else { core.napi.js_list(c.env, [])? })?
+    c.set(out, "answeredRemoved", core.napi.js_list(c.env, removed)?)?
+    c.set(out, "droppedSuggestions", core.napi.js_list(c.env, dropped)?)?
+    out
+}

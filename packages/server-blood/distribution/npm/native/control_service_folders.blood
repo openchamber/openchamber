@@ -1,0 +1,440 @@
+namespace core
+
+priv fn cs_path(c: Call, value: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let path = c.cs_trim(value)?.replace("\\", "/")
+    if path == "/" || path.is_empty() { return path.clone() }
+    let end = path.len()
+    while end > 0 && path.byte(end - 1) == '/' { end -= 1 }
+    let start: u64 = if path.starts_with("//?/") { 4 } else { 0 }
+    if end >= start + 2 && path.byte(start + 1) == ':' {
+        let drive = path.byte(start)
+        let lower = drive >= 'a' && drive <= 'z'
+        if lower || (drive >= 'A' && drive <= 'Z') {
+            if end == start + 2 && path.len() > end { end += 1 }
+            if lower && start == 0 {
+                let upper = c.text(c.method(c.string(path[0..1].clone())?, "toUpperCase", [])?)?
+                return "$upper${path[1..end].clone()}"
+            }
+        }
+    }
+    path[0..end].clone()
+}
+
+priv fn cs_under(root: str, path: str) -> bool {
+    !root.is_empty() && (path == root || (path.starts_with(root) && (root.ends_with("/") || path.starts_with("$root/"))))
+}
+
+pub fn cs_normalize(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.cs_string(cs_path(c, c.arg(0))?)? }
+pub fn cs_member(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let path = cs_path(c, c.arg(0))?
+    if path.is_empty() { return c.null() }
+    c.string("worktree:$path")?
+}
+
+pub fn cs_folders(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let d = c.arg(0)
+    let roots: Vec<u64> = []
+    for root in c.cs_items(c.get(d, "chatRoots")?)? { roots.push(c.string(cs_path(c, root)?)?) }
+    c.set(d, "roots", core.napi.js_list(c.env, roots)?)?
+    c.set(d, "root", c.string(cs_path(c, c.get(d, "chatsRoot")?)?)?)?
+    c.lead_dict(["execute", "createWithFolder", "moveWithFolder"], [c.closure("controlService.executeFolder", d)?, c.closure("controlService.createWithFolder", d)?, c.closure("controlService.moveWithFolder", d)?])?
+}
+
+priv fn cs_chat(c: Call, d: u64, path: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if cs_under(c.text(c.get(d, "root")?)?, path) { return true }
+    for root in c.cs_items(c.get(d, "roots")?)? { if cs_under(c.text(root)?, path) { return true } }
+    false
+}
+
+priv fn cs_folder_ref(c: Call, folder: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.cs_nil(folder)? { return c.null() }
+    c.cs_copy(folder, ["id", "name"])?
+}
+
+priv fn cs_find_folder(c: Call, d: u64, folders: [u64], name: str, by_id: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if name.is_empty() && !by_id { return c.cs_error(d, "folder must be a non-empty folder id or name, or null", 400.0)? }
+    let found = c.null()
+    let matches: Vec<str> = []
+    let needle = c.method(c.string(name)?, "toLowerCase", [])?
+    for folder in folders {
+        let id = c.text(c.get(folder, "id")?)?
+        if id == name { return folder }
+        if by_id { continue }
+        let label = c.get(folder, "name")?
+        if c.lead_same(needle, c.method(c.method(label, "trim", [])?, "toLowerCase", [])?)? {
+            matches.push("${c.text(label)?} ($id)")
+            found = folder
+        }
+    }
+    if matches.len() > 1 {
+        let labels = std.text.join(matches, ", ")
+        return c.cs_error(d, "Multiple sidebar folders match \"$name\": $labels. Pass the folder id from folder.list", 400.0)?
+    }
+    found
+}
+
+priv fn cs_folder_list(c: Call, snapshot: u64, scope: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.cs_items(c.get(c.get(snapshot, "foldersMap")?, c.text(scope)?)?)?
+}
+
+priv fn cs_folder_change(c: Call, scope: u64, kind: str, member: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_dict(["type", "scopeKey", "sessionIds"], [c.string(kind)?, scope, core.napi.js_list(c.env, [member])?])?
+}
+
+pub fn cs_mutate_folder(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let f = c.receiver()
+    let d = c.get(f, "deps")?
+    let scope = c.get(f, "scopeKey")?
+    let folders = cs_folder_list(c, c.arg(0), scope)?
+    let mode = c.cs_read(f, "action")?
+    let create = mode == "folder.create"
+    let assign = mode != "folder.move" && !create
+    let parent = if create { c.get(f, "parent")? } else { c.null() }
+    let name = c.get(f, "name")?
+    let member = c.get(f, "member")?
+    let changes: Vec<u64> = []
+    let target = c.null()
+    if create {
+        if !c.cs_nil(parent)? && c.cs_nil(cs_find_folder(c, d, folders, c.text(parent)?, true)?)? {
+            return c.cs_error(d, "Parent folder not found: ${c.text(parent)?}", 404.0)?
+        }
+        let needle = c.method(name, "toLowerCase", [])?
+        for folder in folders {
+            let pid = c.get(folder, "parentId")?
+            if !c.lead_same(parent, if c.cs_nil(pid)? { c.null() } else { pid })? { continue }
+            if c.lead_same(needle, c.method(c.method(c.get(folder, "name")?, "trim", [])?, "toLowerCase", [])?)? {
+                target = cs_folder_ref(c, folder)?
+                break
+            }
+        }
+    } else {
+        let ref_id = c.cs_read(c.get(f, "destination")?, "id")?
+        if !ref_id.is_empty() { target = cs_folder_ref(c, cs_find_folder(c, d, folders, ref_id, true)?)? }
+        if c.cs_nil(target)? && !c.cs_nil(name)? { target = cs_folder_ref(c, cs_find_folder(c, d, folders, c.text(name)?, false)?)? }
+    }
+    let created = c.cs_nil(target)? && !c.cs_nil(name)?
+    if created {
+        target = c.lead_dict(["id", "name"], [c.lead_invoke(d, "createId", [])?, name])?
+        let record = c.cs_copy(target, ["id", "name"])?
+        c.set(record, "parentId", parent)?
+        c.set(record, "createdAt", c.arg(1))?
+        changes.push(c.lead_dict(["type", "scopeKey", "folder"], [c.string("create")?, scope, record])?)
+    }
+    if create {
+        c.set(target, "parentId", parent)?
+        target = c.lead_dict(["folder", "created"], [target, c.boolean(created)])?
+    } else if !c.cs_nil(target)? {
+        let old = c.get(f, "unassign")?
+        if c.lead_truth(old)? && !c.lead_same(old, member)? { changes.push(cs_folder_change(c, scope, "unassign", old)?) }
+        let change = cs_folder_change(c, scope, "assign", member)?
+        c.set(change, "folderId", c.get(target, "id")?)?
+        changes.push(change)
+    } else if !assign { changes.push(cs_folder_change(c, scope, "unassign", member)?) }
+    c.lead_dict(["changes", "value"], [core.napi.js_list(c.env, changes)?, target])?
+}
+
+// A fresh frame belongs to one operation. Promise continuations and the store
+// transaction close over it, never over a native handle from an earlier call.
+priv fn cs_folder_then(c: Call, f: u64, pending: u64, step: str, on_error: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let next = c.lead_dict(["frame", "step", "failure"], [f, c.string(step)?, c.string(on_error)?])?
+    c.lead_await(next, pending, "controlService.folderStep", if on_error.is_empty() { "" } else { "controlService.folderFail" })?
+}
+
+priv fn cs_scope(c: Call, f: u64, directory: u64, project: str, step: str, on_error: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let d = c.get(f, "deps")?
+    let path = c.cs_trim(directory)?
+    if !project.is_empty() && !path.is_empty() {
+        if on_error == "skip" { return cs_folder_then(c, f, c.null(), "run", "")? }
+        return c.cs_error(d, "Provide either projectId or directory, not both", 400.0)?
+    }
+    if !project.is_empty() { return cs_folder_then(c, f, c.lead_invoke(d, "resolveProjectById", [c.string(project)?])?, step, on_error)? }
+    let target = if path.is_empty() { c.get(f, "contextDirectory")? } else { directory }
+    if c.cs_trim(target)?.is_empty() {
+        if on_error == "skip" { return cs_folder_then(c, f, c.null(), "run", "")? }
+        return c.cs_error(d, "directory or projectId is required", 400.0)?
+    }
+    let root = c.get(d, "root")?
+    if c.lead_truth(root)? && cs_chat(c, d, cs_path(c, target)?)? { return cs_folder_then(c, f, root, step, "")? }
+    cs_folder_then(c, f, c.lead_invoke(d, "resolveProjectPath", [target])?, step, on_error)?
+}
+
+priv fn cs_target(c: Call, f: u64, directory: u64, id: u64, step: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let d = c.get(f, "deps")?
+    c.set(f, "targetSession", id)?
+    c.set(f, "targetDirectory", directory)?
+    if c.lead_truth(directory)? && !cs_chat(c, d, cs_path(c, directory)?)? {
+        return cs_folder_then(c, f, c.lead_invoke(d, "resolveWorktreeRoot", [directory])?, step, "ignore")?
+    }
+    c.set(f, "targetDirectory", c.null())?
+    cs_folder_then(c, f, c.null(), step, "")?
+}
+
+priv fn cs_resolved_target(c: Call, f: u64, top: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let root = cs_path(c, if c.lead_truth(top)? { top } else { c.get(f, "targetDirectory")? })?
+    let id = c.get(f, "targetSession")?
+    if !root.is_empty() && !cs_under(root, c.text(c.get(f, "scopeKey")?)?) {
+        return c.lead_dict(["kind", "memberId", "directory"], [c.string("worktree")?, c.string("worktree:$root")?, c.string(root)?])?
+    }
+    if c.lead_truth(id)? { return c.lead_dict(["kind", "memberId", "sessionId"], [c.string("session")?, id, id])? }
+    c.null()
+}
+
+priv fn cs_folder_start(c: Call, action: str, params: u64, input: u64, context: u64, caller: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let d = c.receiver()
+    let f = c.lead_dict(["deps", "action", "params", "contextDirectory", "caller"], [d, c.string(action)?, params, c.cs_string(c.cs_trim(context)?)?, c.cs_string(c.cs_trim(caller)?)?])?
+    let wrap = !c.cs_nil(params)?
+    let moving = action == "move"
+    let folder = c.get(input, "folder")?
+    let project = if moving { "" } else { c.cs_read(input, "projectId")? }
+    let dir = c.cs_string(c.cs_read(if moving { params } else { input }, "directory")?)?
+    c.set(f, "directory", dir)?
+    c.set(f, "project", c.string(project)?)?
+    if action == "folder.create" {
+        let name = c.cs_read(input, "name")?
+        if name.is_empty() { return c.cs_error(d, "name is required for folder.create", 400.0)? }
+        let label = c.string(name)?
+        if core.napi.js_f64(c.env, c.get(label, "length")?)? > 10000.0 { return c.cs_error(d, "name is too long", 400.0)? }
+        let parent = c.get(input, "parentId")?
+        if !c.cs_nil(parent)? && !(core.napi.js_type(c.env, parent)? is .Text) { return c.cs_error(d, "parentId must be a folder id or null", 400.0)? }
+        c.set(f, "name", label)?
+        c.set(f, "parent", c.cs_string(c.cs_trim(parent)?)?)?
+    } else if action != "folder.list" {
+        if !c.cs_nil(folder)? && !(core.napi.js_type(c.env, folder)? is .Text) { return c.cs_error(d, "folder must be a folder id or name, or null", 400.0)? }
+        if wrap && core.napi.js_type(c.env, folder)? is .Null { return c.method(params, action, [])? }
+        if !c.cs_nil(folder)? { c.set(f, "name", c.string(c.cs_trim(folder)?)?)? }
+        if wrap {
+            c.set(f, "explicit", c.boolean(!c.cs_nil(folder)?))?
+            return cs_scope(c, f, dir, project, "scope", if c.cs_nil(folder)? { "skip" } else { "" })?
+        }
+        if core.napi.js_type(c.env, folder)? is .Undefined { return c.cs_error(d, "folder is required for folder.move (a folder id or name, or null to remove from a folder)", 400.0)? }
+        if !project.is_empty() && c.lead_truth(dir)? { return c.cs_error(d, "Provide either projectId or directory, not both", 400.0)? }
+        let session = c.cs_read(input, "sessionId")?
+        if !session.is_empty() {
+            c.set(f, "session", c.string(session)?)?
+            return cs_folder_then(c, f, c.lead_invoke(d, "resolveSessionDirectory", [c.string(session)?])?, "session", "")?
+        }
+        if !c.lead_truth(dir)? {
+            let id = c.get(f, "caller")?
+            c.set(f, "session", id)?
+            return cs_folder_then(c, f, if c.lead_truth(id)? { c.lead_invoke(d, "resolveSessionDirectory", [id])? } else { c.null() }, "caller", "ignore")?
+        }
+    }
+    cs_scope(c, f, dir, project, "scope", "")?
+}
+
+pub fn cs_execute_folder(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let action = c.cs_trim(c.arg(0))?
+    cs_folder_start(c, if action == "folder.list" || action == "folder.create" { action } else { "folder.move" }, c.null(), c.arg(1), c.arg(2), c.arg(3))?
+}
+
+pub fn cs_create_with_folder(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    cs_folder_start(c, "create", c.arg(0), c.get(c.arg(0), "input")?, c.get(c.arg(0), "contextDirectory")?, c.get(c.arg(0), "contextSessionId")?)?
+}
+
+pub fn cs_move_with_folder(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    cs_folder_start(c, "move", c.arg(0), c.get(c.arg(0), "input")?, c.get(c.arg(0), "contextDirectory")?, c.get(c.arg(0), "callerSessionId")?)?
+}
+
+priv fn cs_assign_error(c: Call, f: u64, message: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.get(f, "result")?
+    if c.lead_truth(c.get(f, "explicit")?)? {
+        if c.lead_truth(message)? { return c.cs_merge(result, c.lead_dict(["folderError"], [message])?)? }
+    } else { let _ = c.method(core.napi.js_global(c.env, "console")?, "warn", [c.string("Failed to inherit sidebar folder:")?, message])? }
+    result
+}
+
+pub fn cs_folder_fail(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let next = c.receiver()
+    let f = c.get(next, "frame")?
+    let mode = c.cs_read(next, "failure")?
+    if mode == "skip" { return c.method(c.get(f, "params")?, c.cs_read(f, "action")?, [])? }
+    if mode == "assign" {
+        let message = c.cs_optional(c.arg(0), "message")?
+        return cs_assign_error(c, f, if c.cs_nil(message)? { c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [c.arg(0)])? } else { message })?
+    }
+    if mode == "ignore" || mode == "fallback" {
+        return cs_folder_then(c, f, if mode == "fallback" { c.get(f, "ownerDirectory")? } else { c.null() }, c.cs_read(next, "step")?, "")?
+    }
+    core.napi.js_throw(c.env, c.lead_invoke(c.get(f, "deps")?, "folderError", [c.arg(0), c.string(mode)?])?)?
+    c.undefined()
+}
+
+priv fn cs_folder_run(c: Call, f: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let action = c.cs_read(f, "action")?
+    let result = c.method(c.get(f, "params")?, action, [])?
+    if c.cs_nil(c.get(f, "destination")?)? && !c.lead_truth(c.get(f, "explicit")?)? { return result }
+    cs_folder_then(c, f, result, "result", "")?
+}
+
+priv fn cs_folder_owner(c: Call, f: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let d = c.get(f, "deps")?
+    let caller = c.get(f, "caller")?
+    let src = c.get(f, "session")?
+    let action = c.cs_read(f, "action")?
+    let dir = c.null()
+    let id = caller
+    if action == "move" && !c.lead_truth(c.get(f, "sourceTried")?)? {
+        c.set(f, "sourceTried", c.boolean(true))?
+        dir = c.get(f, "directory")?
+        id = src
+    } else {
+        if c.lead_truth(c.get(f, "callerTried")?)? || (action == "move" && (!c.lead_truth(caller)? || c.lead_same(src, caller)?)) { return cs_folder_run(c, f)? }
+        c.set(f, "callerTried", c.boolean(true))?
+        if !c.lead_truth(id)? { dir = c.get(f, "contextDirectory")? }
+    }
+    c.set(f, "owner", id)?
+    let pending = if !c.lead_truth(dir)? && c.lead_truth(id)? { c.lead_invoke(d, "resolveSessionDirectory", [id])? } else { dir }
+    cs_folder_then(c, f, pending, "owner", "ignore")?
+}
+
+priv fn cs_folder_write(c: Call, f: u64, failure: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let store = c.get(c.get(f, "deps")?, "store")?
+    let pending = c.method(store, "mutate", [c.closure("controlService.mutateFolder", f)?])?
+    cs_folder_then(c, f, pending, "committed", failure)?
+}
+
+priv fn cs_folder_held(c: Call, snapshot: u64, scope: u64, member: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.cs_nil(snapshot)? { return c.null() }
+    for folder in cs_folder_list(c, snapshot, scope)? {
+        if c.lead_truth(c.method(c.get(folder, "sessionIds")?, "includes", [member])?)? { return cs_folder_ref(c, folder)? }
+    }
+    c.null()
+}
+
+pub fn cs_folder_step(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let step = c.cs_read(c.receiver(), "step")?
+    let f = c.get(c.receiver(), "frame")?
+    let d = c.get(f, "deps")?
+    let value = c.arg(0)
+    let action = c.cs_read(f, "action")?
+    let listing = action == "folder.list"
+    let params = c.get(f, "params")?
+    let scope = c.get(f, "scopeKey")?
+    let dir = c.get(f, "directory")?
+    let project = c.cs_read(f, "project")?
+    let session = c.get(f, "session")?
+    let explicit = c.lead_truth(c.get(f, "explicit")?)?
+    let store = c.get(d, "store")?
+    if step == "run" { return cs_folder_run(c, f)? }
+    if step == "caller" {
+        let path = if c.lead_truth(value)? { value } else { c.get(f, "contextDirectory")? }
+        c.set(f, "directory", path)?
+        return cs_scope(c, f, path, project, "scope", "")?
+    }
+    if step == "session" {
+        if !c.lead_truth(value)? { return c.cs_error(d, "Session not found: ${c.text(session)?}", 404.0)? }
+        c.set(f, "sessionDirectory", value)?
+        return cs_scope(c, f, value, "", "sessionScope", "")?
+    }
+    if step == "scope" || step == "sessionScope" || step == "ownerScope" {
+        let path = cs_path(c, value)?
+        let root = c.get(d, "root")?
+        let key = if (step != "scope" || project.is_empty()) && c.lead_truth(root)? && cs_chat(c, d, path)? { root } else { c.cs_string(path)? }
+        if step == "ownerScope" {
+            if c.lead_same(key, scope)? || (listing && c.cs_nil(key)?) {
+                return cs_target(c, f, c.get(f, "ownerDirectory")?, c.get(f, "owner")?, "ownerTarget")?
+            }
+            if listing { return c.get(f, "list")? }
+            return cs_folder_owner(c, f)?
+        }
+        if step == "sessionScope" {
+            if c.cs_nil(key)? { return c.cs_error(d, "Could not resolve project for session: ${c.text(session)?}", 400.0)? }
+            c.set(f, "scopeKey", key)?
+            if !project.is_empty() || c.lead_truth(dir)? { return cs_scope(c, f, dir, project, "scope", "")? }
+            return cs_target(c, f, c.get(f, "sessionDirectory")?, session, "moveTarget")?
+        }
+        if c.cs_nil(key)? {
+            if !c.cs_nil(params)? && !explicit { return cs_folder_run(c, f)? }
+            if !project.is_empty() { return c.cs_error(d, "Project not found: $project", 404.0)? }
+            return c.cs_error(d, "directory is required", 400.0)?
+        }
+        if !c.cs_nil(scope)? && !c.lead_same(key, scope)? { return c.cs_error(d, "sessionId belongs to a different project than the requested scope", 400.0)? }
+        c.set(f, "scopeKey", key)?
+        if action == "folder.create" { return cs_folder_write(c, f, "Failed to create sidebar folder")? }
+        if action == "folder.move" { return cs_target(c, f, if c.cs_nil(scope)? { dir } else { c.get(f, "sessionDirectory")? }, session, "moveTarget")? }
+        if listing || explicit { return cs_folder_then(c, f, c.method(store, "readCurrent", [])?, "read", "Failed to read sidebar folders")? }
+        if action == "move" { c.set(f, "session", c.cs_string(c.cs_read(params, "sessionId")?)?)? }
+        return cs_folder_owner(c, f)?
+    }
+    if step == "read" {
+        let folders = cs_folder_list(c, value, scope)?
+        if !listing {
+            let name = c.text(c.get(f, "name")?)?
+            let dest = cs_find_folder(c, d, folders, name, false)?
+            c.set(f, "destination", cs_folder_ref(c, dest)?)?
+            if c.cs_read(dest, "id")? == name { c.set(f, "name", c.undefined())? }
+            return cs_folder_run(c, f)?
+        }
+        let rows: Vec<u64> = []
+        for folder in folders {
+            let row = cs_folder_ref(c, folder)?
+            let parent = c.get(folder, "parentId")?
+            c.set(row, "parentId", if c.cs_nil(parent)? { c.null() } else { parent })?
+            c.set(row, "memberCount", c.get(c.get(folder, "sessionIds")?, "length")?)?
+            rows.push(row)
+        }
+        c.set(f, "list", c.lead_dict(["scopeKey", "folders", "currentFolder"], [scope, core.napi.js_list(c.env, rows)?, c.null()])?)?
+        c.set(f, "snapshot", value)?
+        return cs_folder_owner(c, f)?
+    }
+    if step == "owner" {
+        let path = if listing && !c.lead_truth(value)? { c.get(f, "contextDirectory")? } else { value }
+        c.set(f, "ownerDirectory", path)?
+        if !c.lead_truth(path)? { return cs_target(c, f, path, c.get(f, "owner")?, "ownerTarget")? }
+        return cs_scope(c, f, path, "", "ownerScope", if listing { "fallback" } else { "ignore" })?
+    }
+    if step == "ownerTarget" {
+        let target = cs_resolved_target(c, f, value)?
+        let member = c.cs_optional(target, "memberId")?
+        if listing {
+            let list = c.get(f, "list")?
+            if c.lead_truth(member)? { c.set(list, "currentFolder", cs_folder_held(c, c.get(f, "snapshot")?, scope, member)?)? }
+            return list
+        }
+        if !c.lead_truth(member)? { return cs_folder_owner(c, f)? }
+        c.set(f, "ownerMember", member)?
+        return cs_folder_then(c, f, c.method(store, "readCurrent", [])?, "inherit", "ignore")?
+    }
+    if step == "inherit" {
+        let dest = cs_folder_held(c, value, scope, c.get(f, "ownerMember")?)?
+        if c.cs_nil(dest)? { return cs_folder_owner(c, f)? }
+        c.set(f, "destination", dest)?
+        return cs_folder_run(c, f)?
+    }
+    if step == "moveTarget" {
+        let target = cs_resolved_target(c, f, value)?
+        if c.cs_nil(target)? { return c.cs_error(d, "sessionId is required to move a session in the project root; pass a worktree directory to move a worktree", 400.0)? }
+        c.set(f, "target", target)?
+        c.set(f, "member", c.get(target, "memberId")?)?
+        return cs_folder_write(c, f, "Failed to update sidebar folders")?
+    }
+    if step == "result" {
+        c.set(f, "result", value)?
+        let path = c.cs_read(c.cs_optional(value, "worktree")?, "path")?
+        if action == "create" && path.is_empty() { return cs_target(c, f, c.get(value, "directory")?, c.get(value, "sessionId")?, "createdTarget")? }
+        let normalized = cs_path(c, c.string(path)?)?
+        if normalized.is_empty() { return value }
+        if action == "move" { c.set(f, "unassign", c.get(params, "sessionId")?)? }
+        c.set(f, "member", c.string("worktree:$normalized")?)?
+        return cs_folder_write(c, f, "assign")?
+    }
+    let result = c.get(f, "result")?
+    if step == "createdTarget" {
+        let target = cs_resolved_target(c, f, value)?
+        if !explicit && (c.cs_read(target, "kind")? == "worktree" || c.lead_truth(c.get(params, "ownWork")?)?) { return result }
+        if c.cs_nil(target)? { return result }
+        c.set(f, "member", c.get(target, "memberId")?)?
+        return cs_folder_write(c, f, "assign")?
+    }
+    let saved = c.get(value, "value")?
+    if action == "folder.create" { return c.cs_merge(c.lead_dict(["scopeKey"], [scope])?, saved)? }
+    if action == "folder.move" { return c.lead_dict(["scopeKey", "target", "folder", "moved"], [scope, c.get(f, "target")?, saved, c.get(value, "changed")?])? }
+    if c.cs_nil(saved)? {
+        let deleted = c.get(f, "destination")?
+        if explicit && !c.cs_nil(deleted)? { return cs_assign_error(c, f, c.string("Sidebar folder was deleted before assignment: ${c.cs_read(deleted, "name")?}")?)? }
+        return result
+    }
+    let committed = cs_find_folder(c, d, cs_folder_list(c, c.get(value, "snapshot")?, scope)?, c.cs_read(saved, "id")?, true)?
+    if c.cs_nil(committed)? || !c.lead_truth(c.method(c.get(committed, "sessionIds")?, "includes", [c.get(f, "member")?])?)? { return result }
+    c.cs_merge(result, c.lead_dict(["folder"], [cs_folder_ref(c, committed)?])?)?
+}

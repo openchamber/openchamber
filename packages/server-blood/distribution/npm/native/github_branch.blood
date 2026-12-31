@@ -1,0 +1,98 @@
+namespace core
+
+pub fn gh_normalize_change_request_write(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.object()?
+    if core.napi.js_is(c.env, c.arg(0), "base")? {
+        let base = c.call(c.arg(5), c.undefined(), [c.get(c.arg(1), "base")?, c.string("base")?])?
+        if core.napi.js_f64(c.env, c.get(base, "length")?)? > 256.0 || core.napi.js_is_true(c.env, c.method(base, "startsWith", [c.string("refs/heads/")?])?)? {
+            gh_bad_input(c, c.arg(4), "base is invalid")?
+        }
+        c.set(input, "base", base)?
+    } else if core.napi.js_is(c.env, c.arg(0), "update-branch")? || core.napi.js_is(c.env, c.arg(0), "rebase")? {
+        let sha = c.get(c.arg(1), "expectedHeadSha")?
+        let predicate = c.call(c.arg(6), c.undefined(), [sha])?
+        let regex = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string(r"^[0-9a-f]{40}$")?])?
+        if !core.napi.js_truthy(c.env, predicate)? || !core.napi.js_is_true(c.env, c.method(regex, "test", [sha])?)? {
+            gh_bad_input(c, c.arg(4), "expectedHeadSha is invalid")?
+        }
+        let expected = c.get(c.get(c.arg(2), "target")?, "headSha")?
+        if !(core.napi.js_type(c.env, expected)? is .Undefined) && !core.napi.js_same(c.env, expected, sha)? {
+            gh_bad_input(c, c.arg(4), "expectedHeadSha does not match the target head")?
+        }
+        c.set(input, "expectedHeadSha", sha)?
+    } else { return c.undefined() }
+    gh_normalized(c, input, input, c.arg(3))?
+}
+
+pub fn gh_base_reconciled(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_same(c.env, c.get(c.get(c.arg(0), "base")?, "ref")?, c.get(c.arg(1), "base")?)? { return gh_completion(c, true)? }
+    c.undefined()
+}
+
+pub fn gh_perform_change_request_write(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = c.arg(5)
+    let frame = core.napi.js_list(c.env, c.args)?
+    if core.napi.js_is(c.env, c.arg(0), "base")? {
+        let pulls = gh_path(c, c.arg(1), ["rest", "pulls"])?
+        let query = gh_project(c, c.arg(2), "pull_number", c.get(c.arg(3), "number")?)?
+        c.set(query, "base", c.get(c.arg(4), "base")?)?
+        return gh_await(c, try c.method(pulls, "update", [query]), frame, "github.baseUpdated", "")?
+    }
+    if core.napi.js_is(c.env, c.arg(0), "rebase")? {
+        let id = gh_field(c, c.arg(6), "pullRequestId")?
+        if !core.napi.js_truthy(c.env, c.method(deps, "isProviderString", [id])?)? || !core.napi.js_truthy(c.env, id)? {
+            gh_unexpected(c, deps, "GitHub returned an invalid pull request id")?
+        }
+        let input = c.object()?
+        c.set(input, "pullRequestId", id)?
+        c.set(input, "expectedHeadOid", c.get(c.arg(4), "expectedHeadSha")?)?
+        c.set(input, "updateMethod", c.string("REBASE")?)?
+        let variables = c.object()?
+        c.set(variables, "input", input)?
+        let document = c.string(r"mutation($input: UpdatePullRequestBranchInput!) { updatePullRequestBranch(input: $input) { clientMutationId } }")?
+        return gh_await(c, try c.method(deps, "graphqlWrite", [c.arg(1), document, variables]), frame, "github.emptyResult", "")?
+    }
+    let operation = c.closure("github.updateBranch", frame)?
+    gh_await(c, try c.method(deps, "rejected", [operation]), frame, "github.emptyResult", "")?
+}
+
+pub fn gh_base_updated(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = gh_saved(c, 5)?
+    let data = gh_field(c, c.arg(0), "data")?
+    let updated = c.method(deps, "requireMutationPullRequest", [data, c.string("GitHub returned an invalid updated pull request")?, gh_saved(c, 1)?])?
+    let project = c.method(deps, "pullTargetProject", [updated])?
+    let same = c.method(deps, "sameProject", [project, gh_saved(c, 2)?])?
+    if !core.napi.js_truthy(c.env, same)? { gh_unexpected(c, deps, "GitHub returned an updated pull request with an unexpected base")? }
+    let expected = gh_saved(c, 3)?
+    let base = c.get(gh_saved(c, 4)?, "base")?
+    if !(core.napi.js_type(c.env, base)? is .Undefined) {
+        expected = c.method(core.napi.js_global(c.env, "Object")?, "assign", [c.object()?, expected])?
+        c.set(expected, "base", base)?
+    }
+    if !core.napi.js_truthy(c.env, c.method(deps, "targetMatches", [expected, updated])?)? {
+        gh_unexpected(c, deps, "GitHub returned an updated pull request with an unexpected base")?
+    }
+    c.object()?
+}
+
+pub fn gh_update_branch(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pulls = gh_path(c, gh_saved(c, 1)?, ["rest", "pulls"])?
+    let query = gh_project(c, gh_saved(c, 2)?, "pull_number", c.get(gh_saved(c, 3)?, "number")?)?
+    c.set(query, "expected_head_sha", c.get(gh_saved(c, 4)?, "expectedHeadSha")?)?
+    c.method(pulls, "updateBranch", [query])?
+}
+
+pub fn gh_reconcile_update_branch(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pulls = gh_path(c, c.arg(0), ["rest", "pulls"])?
+    let query = gh_project(c, c.get(c.arg(1), "project")?, "pull_number", c.get(c.arg(1), "number")?)?
+    let frame = core.napi.js_list(c.env, c.args)?
+    gh_await(c, try c.method(pulls, "get", [query]), frame, "github.branchRead", "")?
+}
+
+pub fn gh_branch_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = gh_saved(c, 2)?
+    let args = [gh_field(c, c.arg(0), "data")?, c.string("GitHub returned an invalid pull request")?, gh_saved(c, 0)?]
+    gh_await(c, try c.method(deps, "requireMutationPullRequest", args), deps, "github.branchUnknown", "")?
+}
+
+pub fn gh_branch_unknown(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.method(c.receiver(), "unknownOutcome", [])? }

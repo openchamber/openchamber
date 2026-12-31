@@ -1,0 +1,66 @@
+namespace server
+
+// Immutable release data, linked into the executable. No environment or
+// profile file can add an asset or guest to a running image.
+priv shareable extern service ImageData {
+    fn read(slot: u64, mut out: [u8]) -> u64 = "occore_image_read"
+}
+
+priv fn image_data(slot: u64) -> str needs { ImageData } {
+    let empty = std.bytes.Bytes.new()
+    let size = ImageData.read(slot,mut empty.slice_mut(0,0))
+    if size == 0 { return "" }
+    let bytes = std.bytes.Bytes.zeroed(size)
+    if ImageData.read(slot,mut bytes.slice_mut(0,size)) != size { return "" }
+    bytes.to_str() ?? ""
+}
+
+priv struct Image {
+    guests: str = "",
+    adapter: str = "",
+    api: str = "",
+    relay: str = "",
+    dev_sync: bool = false,
+    enterprise: bool = false,
+}
+
+priv fn read_image() -> Image needs { ImageData } {
+    Image { guests: image_data(1), adapter: image_data(2), api: image_data(3),
+        relay: image_data(4), dev_sync: image_data(5) == "1", enterprise: image_data(6) == "1" }
+}
+
+priv fn account_api_origin(raw: str) -> str {
+    let url = occlassify.address(raw) catch {
+        occlassify.AddressError.Invalid | occlassify.AddressError.Scheme | occlassify.AddressError.Userinfo => return ""
+    }
+    // The host is ASCII here, so the converter is never needed.
+    occlassify.origin(url) { _name => "" } ?? ""
+}
+
+// The address rules of web's openchamber-account/endpoint.ts. "" keeps accounts off.
+priv fn account_api(raw: str) -> str {
+    let origin = account_api_origin(raw)
+    if !origin.starts_with("http://") { return origin }
+    let host = origin["http://".len()..origin.len()].clone()
+    if host == "[::1]" || host.starts_with("[::1]:") { return origin }
+    let name = host.split(":")[0]
+    if name == "localhost" || name == "127.0.0.1" || name.ends_with(".localhost") { origin } else { "" }
+}
+
+priv fn account_relay(api: str, raw: str) -> str {
+    if occlassify.trim(raw).is_empty() {
+        return if api == "https://api.openchamber.dev" { "https://relay.openchamber.dev" } else { "" }
+    }
+    let origin = account_api_origin(raw)
+    if origin.starts_with("https://") { origin } else { "" }
+}
+
+// The person who starts the server chooses the account service, as on web.
+// A supervised launch keeps the pair its own image names.
+priv fn account_launch(image: Image) -> Image needs { std.sys.Env } {
+    if !ACCOUNT_IMAGE || !image.api.is_empty() || std.sys.Env.var("OPENCHAMBER_HANDOFF").is_some() { return image.clone() }
+    let api = account_api(std.sys.Env.var("OPENCHAMBER_ACCOUNT_API_URL") ?? "")
+    if api.is_empty() { return image.clone() }
+    let relay = account_relay(api,std.sys.Env.var("OPENCHAMBER_ACCOUNT_RELAY_URL") ?? "")
+    Image { api, relay, ..image.clone() }
+}

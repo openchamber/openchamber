@@ -1,0 +1,167 @@
+namespace server
+
+priv fn assist_head(text: str, limit: u64) -> str {
+    if action_units(text) <= limit { return text.clone() }
+    "${model_prefix(text, limit).trim()} […]"
+}
+
+priv fn assist_edges(text: str, edge: u64) -> str {
+    let length = action_units(text)
+    if length <= edge * 2 { return text.clone() }
+    let head = model_prefix(text, length - edge)
+    let start = head.len()
+    // A character of two units on the border would make the tail one unit too long.
+    if action_units(head) < length - edge { start += 4 }
+    "${assist_head(text, edge)} ${text[start..text.len()].trim()}"
+}
+
+priv fn assist_question(context: str, question: str, criteria: bool = false) -> std.json.Value {
+    let item = std.json.object()
+    item.push("type", .Str("noul"))
+    let instructions: Vec<str> = [context.clone(), question.clone()]
+    item.push("instructions", std.json.Value.parse(std.json.encode(instructions)) ?? .Null)
+    if criteria {
+        let rules = std.json.object()
+        rules.push("true", .Str("The agent changed code, fixed or diagnosed something, answered a real question with a concrete finding, or the user and agent settled a decision."))
+        rules.push("false", .Str("Only small talk, a greeting, an acknowledgment, a trivial lookup, or a command whose output needs no reminder."))
+        item.push("criteria", rules.finish())
+    }
+    item.finish()
+}
+
+priv fn assist_questions(snapshot: ocproxy.Snapshot, recap: bool, suggestion: bool, waits: bool = false) -> str {
+    let history: Vec<std.json.Value> = []
+    let last = snapshot.turns.len() - 1
+    for i in 0..last {
+        let .Some(turn) = snapshot.turns.get_view(i) else { return "" }
+        for role in ["user", "assistant"] {
+            let text = if role == "user" { assist_head(turn.shown, 600) } else { assist_edges(turn.assistant, 300) }
+            if text.is_empty() { continue }
+            let item = std.json.object()
+            item.push("role", .Str(role.clone()))
+            item.push("text", .Str(text))
+            history.push(item.finish())
+        }
+    }
+    let state = std.json.object()
+    state.push("history", queue_list(history))
+    state.push("request", .Str(assist_head(snapshot.turns[last].shown, 1500)))
+    state.push("answer", .Str(assist_edges(snapshot.turns[last].assistant, 500)))
+    let questions = std.json.object()
+    let message = "`answer` is a message an AI coding agent wrote to its user. `request` and `history` are the conversation before it."
+    if suggestion { questions.push("agent_continues", assist_question(message, "Does `answer` say the agent will do more work itself?")) }
+    if suggestion || waits { questions.push("waits_reader", assist_question(message, "Does `answer` wait for the reader's answer or decision before going on?")) }
+    if suggestion { questions.push("offers_agent", assist_question(message, "Does `answer` offer optional extra work the agent could do?")) }
+    if recap {
+        let context = "This is a turn in a chat between a user and an AI coding agent. `request` is the latest user message, `answer` is the agent's reply to it, and `history` holds earlier turns, oldest first, only to explain what a short `request` refers to."
+        questions.push("recap", assist_question(context, "Is there substantive work or a finding in this conversation worth a one-line reminder later: something the agent changed, fixed, found out, or a decision that was reached?", true))
+    }
+    "{\"state\":${state.finish().encode()},\"questions\":${questions.finish().encode()}}"
+}
+
+priv fn assist_score(answers: std.json.Value, key: str) -> Option<f64> {
+    context_field(context_field(answers, key), "noul").as_f64()
+}
+
+priv fn assist_remember(mut q: QueueOwner, verdict: AssistVerdict) {
+    let kept: Vec<AssistVerdict> = []
+    let first: u64 = if q.assist.asked.len() >= 1024 { 1 } else { 0 }
+    for i in first..q.assist.asked.len() {
+        if q.assist.asked[i].id != verdict.id { kept.push(q.assist.asked[i].clone()) }
+    }
+    kept.push(verdict.clone())
+    q.assist.asked = move kept
+}
+
+priv fn assist_remembered(q: QueueOwner, id: str, message: str) -> Option<AssistVerdict> {
+    for i in 0..q.assist.asked.len() {
+        if q.assist.asked[i].id == id && q.assist.asked[i].message == message { return .Some(q.assist.asked[i].clone()) }
+    }
+    .None
+}
+
+// The one address the question may go to, or none. A saved choice that cannot be
+// read safely may say "off", so it is not replaced with the default source.
+priv fn assist_source(config: Access) -> Option<occlassify.Target>
+    needs { http.Client, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    if !valid_profile(config) || agent_file("${config.profile.path}/classification.json").is_none() { return .None }
+    let state = classification_load(config)?
+    if !state.auto() { return .None }
+    state.target()
+}
+
+// Sends excerpts of the conversation to the classifier the user chose, or to the
+// administrator's pin in enterprise mode. The reads before it take time, so the
+// choice, its key, the settings and the trust are all read again right here.
+// An outer .None drops the job. An inner one means nobody was asked.
+priv fn assist_ask(config: Access, id: str, context: AssistContext, metadata: std.json.Value) -> Option<Option<AssistVerdict>>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    let source = assist_source(config)
+    let settings = assist_settings(config)?
+    let recap = assist_enabled(settings, "sessionRecapEnabled")
+    let suggestion = assist_enabled(settings, "sessionSuggestionEnabled")
+    let waits = context.reply == context.last && assist_waits(settings, metadata)
+    if (!recap && !suggestion && !waits) || !dispatch_allowed(config) { return .None }
+    let .Some(target) = source else { return .Some(.None) }
+    let question = assist_questions(context.history, recap, suggestion, waits)
+    let answers: std.json.Value = .Null
+    if classification_ask(target, question, 4000) is .Answered(reply) { answers = target.answers(question, reply) ?? .Null }
+    .Some(.Some(assist_verdict(id, context.last, answers)))
+}
+
+// Without an answer, or for a question not asked, the field stays allowed. The
+// waiting sign needs a yes.
+priv fn assist_verdict(id: str, message: str, answers: std.json.Value) -> AssistVerdict {
+    AssistVerdict { id: id.clone(), message: message.clone(),
+        recap: (assist_score(answers, "recap") ?? 1.0) >= 0.3,
+        suggestion: (assist_score(answers, "agent_continues") ?? 1.0) >= 0.5 ||
+            (assist_score(answers, "waits_reader") ?? 1.0) >= 0.5 ||
+            (assist_score(answers, "offers_agent") ?? 1.0) >= 0.5,
+        waits: (assist_score(answers, "waits_reader") ?? 0.0) >= 0.5 }
+}
+
+// Decides which fields are worth the small model. Everything short of an answer
+// leaves both to the quiet wait, and assist_run checks the session again.
+priv fn assist_classify(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, job: AssistJob) -> Option<AssistJob>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    let settings = assist_settings(config)?
+    if !assist_wanted(settings) { return .None }
+    let updated = job.clone()
+    let replies = assist_enabled(settings, "sessionSuggestionEnabled")
+    updated.due = if replies { job.quiet - 59000 } else { job.quiet }
+    let fields = replies || assist_enabled(settings, "sessionRecapEnabled")
+    if !fields {
+        updated.recap = false
+        updated.suggestion = false
+    }
+    // Without a classifier to ask, the conversation is not read either.
+    if assist_source(config).is_none() { return .Some(move updated) }
+    let session = assist_session(config, job.id)
+    let metadata = context_field(session ?? .Null, "metadata")
+    if !fields && !assist_waits(settings, metadata) { return .Some(move updated) }
+    let read: Option<AssistContext> = if session.is_some() { assist_context(config, job.id) } else { .None }
+    if read is .Some(context) {
+        let verdict = queue.with_mutex { mut q => assist_remembered(q, job.id, context.last) }
+        if verdict.is_none() {
+            verdict = assist_ask(config, job.id, context, metadata)?
+            if verdict is .Some(fresh) { queue.with_mutex { mut q => assist_remember(mut q, fresh) } }
+        }
+        if verdict is .Some(known) && known.waits {
+            let _ = assist_keep_sign(config, job.id, context, metadata)
+            // A second report of the same end replaces this job. It tries again.
+            if dispatch_allowed(config) {
+                let settled = known.clone()
+                settled.waits = false
+                queue.with_mutex { mut q => assist_remember(mut q, settled) }
+            }
+        }
+        if fields && verdict is .Some(known) {
+            updated.recap = known.recap
+            updated.suggestion = known.suggestion
+        }
+        updated.classified = context.last.clone()
+    }
+    if !dispatch_allowed(config) { return .None }
+    if !updated.suggestion || !replies { updated.due = std.sys.Clock.now() / 1000000 + 60000 }
+    .Some(move updated)
+}

@@ -1,0 +1,101 @@
+namespace core
+
+pub fn spaces_satellite_projects(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let replace = core.napi.js_is_true(c.env, c.arg(1))?
+    let projects = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    for i in 0..core.napi.js_len(c.env, rows)?.to_u64() {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        for j in 0..core.napi.js_len(c.env, row)?.to_u64() {
+            let project = core.napi.js_at(c.env, row, j.to_u32())?
+            let key = c.get(project, "identity")?
+            if replace || !core.napi.js_is_true(c.env, c.method(projects, "has", [key])?)? {
+                let _ = c.method(projects, "set", [key, project])?
+            }
+        }
+    }
+    projects
+}
+
+priv fn satellite_null(c: Call, obj: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = spaces_optional(c, obj, key)?
+    if config_missing(c, value)? { c.null() } else { value }
+}
+
+priv fn satellite_list(c: Call, obj: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = spaces_optional(c, obj, key)?
+    if config_missing(c, value)? { core.napi.js_list(c.env, [])? } else { value }
+}
+
+pub fn spaces_satellite_views(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let bindings = c.arg(0)
+    let reported = c.arg(1)
+    let views = core.napi.js_list(c.env, [])?
+    for i in 0..core.napi.js_len(c.env, bindings)?.to_u64() {
+        let row = core.napi.js_at(c.env, bindings, i.to_u32())?
+        let identity = c.get(row, "identity")?
+        let files = c.get(row, "files")?
+        let status = c.undefined()
+        if !config_missing(c, reported)? {
+            for j in 0..core.napi.js_len(c.env, reported)?.to_u64() {
+                let entry = core.napi.js_at(c.env, reported, j.to_u32())?
+                if core.napi.js_same(c.env, c.get(entry, "identity")?, identity)? {
+                    status = entry
+                    break
+                }
+            }
+        }
+        let delivery = c.undefined()
+        let state = c.string("unknown")?
+        if core.napi.js_truthy(c.env, status)? {
+            delivery = c.call(c.arg(2), c.undefined(), [row, status])?
+            state = c.get(status, "state")?
+        }
+        let phase = spaces_optional(c, delivery, "state")?
+        if core.napi.js_is(c.env, state, "ready")? && core.napi.js_len(c.env, files)? > 0 && !core.napi.js_is(c.env, phase, "delivered")? {
+            state = c.string(if core.napi.js_is(c.env, phase, "refused")? { "files_refused" } else { "sending_files" })?
+        }
+        if core.napi.js_truthy(c.env, spaces_optional(c, row, "removing")?)? { state = c.string("removing")? }
+        let view = c.object()?
+        c.set(view, "identity", identity)?
+        c.set(view, "files", files)?
+        c.set(view, "state", state)?
+        for key in ["directory", "fetchedAt", "error"] { c.set(view, key, satellite_null(c, status, key)?)? }
+        c.set(view, "refusedFiles", satellite_list(c, delivery, "refused")?)?
+        c.set(view, "keptFiles", satellite_list(c, delivery, "kept")?)?
+        let _ = c.method(views, "push", [view])?
+    }
+    views
+}
+
+pub fn spaces_satellite_path(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let slash = c.string("/")?
+    let path = c.arg(0)
+    if core.napi.js_truthy(c.env, c.arg(1))? { path = c.method(c.arg(1), "concat", [slash, path])? }
+    if !core.napi.js_truthy(c.env, c.arg(2))? { return path }
+    let root = c.method(c.arg(2), "concat", [slash])?
+    if !core.napi.js_is_true(c.env, c.method(path, "startsWith", [root])?)? { return c.null() }
+    c.method(path, "slice", [c.get(root, "length")?])?
+}
+
+// A negative refspec would also exclude the default branch from its private ref, so that ref gets its own fetch.
+pub fn spaces_satellite_fetches(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let configured = c.arg(0)
+    let tracking = core.napi.js_list(c.env, [])?
+    let excluded = core.napi.js_list(c.env, [])?
+    for i in 0..core.napi.js_len(c.env, configured)?.to_u64() {
+        let row = core.napi.js_at(c.env, configured, i.to_u32())?
+        let sides = c.method(row, "split", [c.string(":")?])?
+        if core.napi.js_len(c.env, sides)? > 1 &&
+            core.napi.js_is_true(c.env, c.method(core.napi.js_at(c.env, sides, 1)?, "startsWith", [c.string("refs/remotes/")?])?)? {
+            let _ = c.method(tracking, "push", [row])?
+        }
+        if core.napi.js_is_true(c.env, c.method(row, "startsWith", [c.string("^")?])?)? { let _ = c.method(excluded, "push", [row])? }
+    }
+    let base = core.napi.js_list(c.env, [])?
+    if core.napi.js_truthy(c.env, c.arg(1))? { let _ = c.method(base, "push", [c.arg(1)])? }
+    let split = core.napi.js_len(c.env, tracking)? > 0 && core.napi.js_len(c.env, excluded)? > 0
+    let fetches = core.napi.js_list(c.env, [c.method(tracking, "concat", [if split { excluded } else { base }])?])?
+    if split { let _ = c.method(fetches, "push", [base])? }
+    fetches
+}

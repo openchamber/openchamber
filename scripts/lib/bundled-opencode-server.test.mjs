@@ -38,12 +38,21 @@ test('a same-version bundle is stale when its OpenChamber build recipe changed',
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-bundle-revision-'));
   try {
     const electron = path.join(root, 'packages', 'electron');
-    const web = path.join(root, 'packages', 'web');
     const artifact = path.join(electron, 'resources', 'opencode-server');
     fs.mkdirSync(path.join(artifact, 'assets'), { recursive: true });
-    for (const dir of [electron, web]) {
-      fs.mkdirSync(path.join(dir, 'scripts'), { recursive: true });
-      fs.writeFileSync(path.join(dir, 'scripts', 'prepare-opencode-server.mjs'), '// original recipe');
+    const inputs = [
+      'scripts/prepare-opencode-server.mjs', 'scripts/bundle-opencode-server.mjs',
+      'scripts/opencode-session-plugins.mjs', '../host-shared/lib/session-lead/lead-policy.ts',
+      '../host-shared/lib/opencode/model-request-hooks.ts',
+      'scripts/pacote-git-fallback-plugin.mjs', 'scripts/retry-kind-plugin.mjs', 'scripts/wildcard-match-plugin.mjs',
+      '../host-shared/lib/network-defaults.ts', '../host-shared/lib/system-ca.ts', '../host-shared/lib/inotify.ts',
+      '../host-shared/lib/guests/plugin-secret-vault.ts', '../host-shared/lib/opencode/atomic-write.ts',
+      'opencode-server/serve.mjs',
+    ];
+    for (const name of inputs) {
+      const file = path.join(electron, name);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, '// original recipe');
     }
     fs.writeFileSync(path.join(electron, 'package.json'), JSON.stringify({ devDependencies: { '@opencode/server': '2.5.1' } }));
     fs.writeFileSync(path.join(artifact, 'serve.mjs'), '');
@@ -53,8 +62,13 @@ test('a same-version bundle is stale when its OpenChamber build recipe changed',
     assert.equal(isBundledOpenCodeServerCurrent(root), false);
     fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, sourceFingerprint: bundledOpenCodeSourceFingerprint(root) }));
     assert.equal(ensureBundledOpenCodeServer(root), artifact);
-    fs.writeFileSync(path.join(web, 'scripts', 'prepare-opencode-server.mjs'), '// patched recipe');
-    assert.equal(isBundledOpenCodeServerCurrent(root), false);
+    for (const name of inputs) {
+      const file = path.join(electron, name);
+      fs.writeFileSync(file, '// patched recipe');
+      assert.equal(isBundledOpenCodeServerCurrent(root), false, name);
+      fs.writeFileSync(file, '// original recipe');
+    }
+    assert.equal(isBundledOpenCodeServerCurrent(root), true);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

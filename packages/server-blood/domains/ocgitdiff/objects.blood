@@ -1,0 +1,71 @@
+namespace ocgitdiff
+
+pub shareable extern service Native {
+    fn open(root: std.ffi.CStr) -> std.ffi.MutPtr<u8> = "ocgd_open"
+    fn valid(repo: std.ffi.MutPtr<u8>) -> i32 = "ocgd_valid"
+    fn conflict(repo: std.ffi.MutPtr<u8>, path: std.ffi.CStr) -> i32 = "ocgd_conflict"
+    fn close(repo: std.ffi.MutPtr<u8>) = "ocgd_close"
+    fn probe(repo: std.ffi.MutPtr<u8>, path: std.ffi.CStr) -> i32 = "ocgd_probe"
+    fn submodule(repo: std.ffi.MutPtr<u8>, path: std.ffi.CStr) -> i64 = "ocgd_submodule"
+    fn binary(repo: std.ffi.MutPtr<u8>, path: std.ffi.CStr, staged: i32) -> i32 = "ocgd_binary"
+    fn patch(repo: std.ffi.MutPtr<u8>, path: std.ffi.CStr, previous: std.ffi.CStr, staged: i32, context: u64, remaining: u64) -> i64 = "ocgd_patch"
+    fn side(repo: std.ffi.MutPtr<u8>, path: std.ffi.CStr, source: i32) -> i64 = "ocgd_side"
+    fn copy(repo: std.ffi.MutPtr<u8>, mut out: [u8]) -> i32 = "ocgd_copy"
+}
+
+priv fn cstr(value: str) -> std.ffi.CStr needs { std.mem.Arena } fails { Error } {
+    std.ffi.CStr.from_str(value) catch { std.Malformed { .. } => { fail .Missing } }
+}
+
+priv fn output(repo: std.ffi.MutPtr<u8>, size: i64) -> Vec<u8> needs { Native } fails { Error } {
+    if size == -4 { fail .Budget }
+    if size == -5 { fail .Changed }
+    if size == -3 { fail .Limit }
+    if size < 0 { fail .Read }
+    if size == 0 { return [] }
+    let bytes = std.bytes.Bytes.zeroed(size.to_u64())
+    if Native.copy(repo, mut bytes.slice_mut(0, size.to_u64())) != 0 { fail .Read }
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+priv fn media(path: str) -> str {
+    let parts = path.split(".")
+    let extension = std.text.ascii_lower_str(parts[parts.len() - 1])
+    match extension {
+        "jpg" | "jpeg" => "image/jpeg",
+        "svg" => "image/svg+xml",
+        "ico" => "image/x-icon",
+        "png" | "gif" | "webp" | "bmp" | "avif" => "image/$extension",
+        "docx" | "xlsx" | "pptx" | "odt" | "ods" | "odp" => "application/octet-stream",
+        _ => "",
+    }
+}
+
+// 0 = HEAD, 1 = index, 2 = worktree. An empty blob is present.
+priv fn side(repo: std.ffi.MutPtr<u8>, path: str, source: i32, mime: str) -> Option<str> needs { Native, std.mem.Arena } fails { Error } {
+    let size = Native.side(repo, cstr(path)?, source)
+    if size == -2 || (size == 0 && source != 2 && !mime.is_empty()) { return .None }
+    let bytes = output(repo, size)?
+    if !mime.is_empty() && !(source == 2 && Native.probe(repo, cstr(path)?) >= 5) {
+        return .Some("data:$mime;base64,${std.enc.base64_str(bytes, .Standard)}")
+    }
+    .Some(ocfiles.decode(bytes).text.replace("\r\n", "\n"))
+}
+
+priv fn fallback(repo: std.ffi.MutPtr<u8>, path: str, source: i32, mime: str) -> Option<str> needs { Native, std.mem.Arena } fails { Error } {
+    side(repo, path, source, mime) catch {
+        Error.Read => .None,
+        _ => ?,
+    }
+}
+
+priv fn original_side(repo: std.ffi.MutPtr<u8>, path: str, previous: str, staged: bool, mime: str) -> str needs { Native, std.mem.Arena } fails { Error } {
+    if !staged {
+        if fallback(repo, path, 1, mime)? is .Some(text) { return text }
+        if path != previous {
+            if fallback(repo, previous, 1, mime)? is .Some(text) { return text }
+        }
+    }
+    if staged { return side(repo, previous, 0, mime)? ?? "" }
+    fallback(repo, previous, 0, mime)? ?? ""
+}

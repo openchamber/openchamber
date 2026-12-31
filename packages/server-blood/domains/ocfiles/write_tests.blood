@@ -1,0 +1,139 @@
+namespace ocfiles
+
+priv fn body(path: str) -> Vec<u8> needs { std.sys.Fs } { std.sys.Fs.read(path) ?? [] }
+
+priv fn missing(path: str) -> bool needs { std.os.Libc } { (try std.os.lstat(path)).is_err() }
+
+priv fn exercise_writes() needs { std.sys.Fs, std.sys.Env, std.os.Libc } fails { std.sys.IoError, std.os.Errno, SaveError } {
+    let temp = std.r#test.TempDir.with_prefix("ocfiles-write")?
+    defer temp.close_quiet()
+    let path = temp.join("project")?
+    std.sys.Fs.make_dir_all(path)?
+    let root = Root.pin(path) ?? Root { path: "", dev: 0, inode: 0 }
+    check_save(root)?
+    check_encoding(root)?
+    check_create(root)?
+    check_folders(root)?
+    check_links(root)?
+    check_identity(root)?
+}
+
+priv fn check_save(root: Root) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno, SaveError } {
+    assert(!root.path.is_empty() && root.current())
+    let file = "${root.path}/run.sh"
+    std.sys.write_text(file, "echo a long first version\n")?
+    std.os.symlink("run.sh", "${root.path}/again")?
+    let before = std.os.lstat(file)?
+    for text in ["echo short\n", "echo a longer version than the short one\n", ""] {
+        assert(write_text(root, file, text, "")? == file)
+        assert(body(file) == std.bytes.of_str(text))
+    }
+    assert(write_text(root, "${root.path}/again", "via link", "")? == "${root.path}/again")
+    assert(body(file) == std.bytes.of_str("via link"))
+    let after = std.os.lstat(file)?
+    assert(std.sys.stat_ino(after) == std.sys.stat_ino(before) && std.sys.stat_mode(after) == std.sys.stat_mode(before))
+    assert(std.sys.stat_meta(std.os.lstat("${root.path}/again")?).kind is .Symlink)
+    // Watchers on the project restart on any other entry that comes or goes.
+    assert(std.sys.Fs.list(root.path)?.len() == 2)
+    let nested = "${root.path}/docs/deep/new.md"
+    assert((try write_text(root, nested, "missing", "", true)) is .Err(.Denied))
+    assert(missing("${root.path}/docs"))
+    let _ = write_text(root, nested, "hello", "")?
+    assert(body(nested) == std.bytes.of_str("hello"))
+    assert(write_text(root, nested, "changed", "", true)? == nested)
+    assert(body(nested) == std.bytes.of_str("changed"))
+    std.os.symlink("docs/deep", "${root.path}/folder")?
+    for (name, place) in [("docs", "docs"), ("folder", "docs/deep")] {
+        let .Err(.Folder(path)) = try write_text(root, "${root.path}/$name", "x", "") else { assert(false); return }
+        assert(path == "${root.path}/$place")
+    }
+    assert((try write_text(root, "$file/child", "x", "")) is .Err(.File(.NotDirectory)))
+}
+
+priv fn check_encoding(root: Root) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, SaveError } {
+    let file = "${root.path}/prices.txt"
+    // "Café 3,50 €\n" in Windows-1252.
+    let old: Vec<u8> = [67, 97, 102, 233, 32, 51, 44, 53, 48, 32, 128, 10]
+    std.sys.Fs.write(file, old)?
+    assert((try write_text(root, file, "Café 😀\n", "")) is .Err(.Unencodable("😀")))
+    assert((try write_text(root, file, "edited\n", "utf-8")) is .Err(.EncodingChanged))
+    assert(body(file) == old)
+    let _ = write_text(root, file, "Café 3,60 €\n", "windows-1252")?
+    let next: Vec<u8> = [67, 97, 102, 233, 32, 51, 44, 54, 48, 32, 128, 10]
+    assert(body(file) == next)
+    std.sys.write_text(file, "Cafe\n")?
+    let _ = write_text(root, file, "Café\n", "windows-1252")?
+    let legacy: Vec<u8> = [67, 97, 102, 233, 10]
+    assert(body(file) == legacy)
+    let cyrillic: Vec<u8> = [0xcf, 0xf0, 0xe8, 0xe2, 0xb3, 0xf2, 10]
+    std.sys.Fs.write(file, cyrillic)?
+    assert((try write_text(root, file, "replaced\n", "")) is .Err(.UnknownEncoding))
+    assert(body(file) == cyrillic)
+    std.sys.write_text(file, "\u{feff}Café\n")?
+    let _ = write_text(root, file, "Café edited\n", "")?
+    assert(body(file) == std.bytes.of_str("\u{feff}Café edited\n"))
+    assert((try write_text(root, file, "x\n", "windows-1252")) is .Err(.EncodingChanged))
+    assert((try write_text(root, "${root.path}/none/a", "x", "unknown")) is .Err(.UnknownEncoding))
+}
+
+priv fn check_create(root: Root) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno, SaveError } {
+    let file = "${root.path}/.env"
+    std.sys.write_text(file, "TOKEN=keep\n")?
+    std.os.symlink("nowhere", "${root.path}/gone")?
+    std.os.symlink("self", "${root.path}/self")?
+    for taken in [file.clone(), "${root.path}/docs", "${root.path}/gone", "${root.path}/self", root.path.clone()] {
+        assert((try create(root, taken)) is .Err(.Exists))
+    }
+    assert(body(file) == std.bytes.of_str("TOKEN=keep\n"))
+    let fresh = "${root.path}/src/deep/new.ts"
+    assert(create(root, fresh)? == fresh)
+    assert(!missing(fresh) && body(fresh).is_empty())
+}
+
+priv fn check_folders(root: Root) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno, SaveError } {
+    std.sys.Fs.make_dir_all("${root.path}/..notes")?
+    std.os.symlink("${root.path}/..notes", "${root.path}/notes")?
+    let _ = write_text(root, "${root.path}/notes/a.txt", "note", "")?
+    assert(body("${root.path}/..notes/a.txt") == std.bytes.of_str("note"))
+    assert(make_directory(root, "${root.path}/notes/sub/x")? == "${root.path}/notes/sub/x")
+    assert(std.sys.stat_meta(std.os.lstat("${root.path}/..notes/sub/x")?).kind is .Dir)
+    for known in [root.path.clone(), "${root.path}/notes", "${root.path}/docs"] { assert(make_directory(root, known)? == known) }
+    assert((try make_directory(root, "${root.path}/.env")) is .Err(.System(_)))
+}
+
+priv fn check_links(root: Root) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno, SaveError } {
+    let out = "${root.path}-outside"
+    std.sys.Fs.make_dir_all(out)?
+    std.sys.write_text("$out/keep", "outside")?
+    std.os.symlink(out, "${root.path}/link")?
+    std.os.symlink("../project-outside/keep", "${root.path}/leaf")?
+    std.os.symlink("$out/escaped", "${root.path}/dangling")?
+    std.os.symlink("absent/deep", "${root.path}/inner")?
+    for name in ["link/keep", "link/new", "leaf", "dangling", "inner", "inner/x", "gone"] {
+        assert((try write_text(root, "${root.path}/$name", "x", "")) is .Err(.Denied))
+    }
+    assert((try create(root, "${root.path}/link/new")) is .Err(.Denied))
+    assert((try make_directory(root, "${root.path}/link/new")) is .Err(.Denied))
+    for path in ["$out/keep", "${root.path}/../project-outside/keep", "/etc/hosts"] {
+        assert((try write_text(root, path, "x", "")) is .Err(.Outside))
+        assert((try create(root, path)) is .Err(.Outside))
+        assert((try make_directory(root, path)) is .Err(.Outside))
+    }
+    assert(body("$out/keep") == std.bytes.of_str("outside") && missing("$out/new") && missing("$out/escaped"))
+    assert(missing("${root.path}/absent"))
+}
+
+priv fn check_identity(root: Root) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    assert(root.current())
+    std.sys.Fs.rename(root.path, "${root.path}-moved")?
+    assert((try create(root, "${root.path}/late")) is .Err(.System(_)))
+    std.sys.Fs.make_dir_all(root.path)?
+    assert(!root.current())
+    assert((try write_text(root, "${root.path}/late", "x", "")) is .Err(.RootChanged))
+    assert((try make_directory(root, "${root.path}/late")) is .Err(.RootChanged))
+    assert(missing("${root.path}/late"))
+}
+
+test "writes stay inside the pinned root" {
+    provide { std.sys.Host, std.os.Libc } { exercise_writes()? }
+}

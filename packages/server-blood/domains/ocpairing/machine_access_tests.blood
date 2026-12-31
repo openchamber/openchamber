@@ -1,0 +1,69 @@
+namespace ocpairing
+
+priv fn access_rows(profile: str) needs { std.os.Libc, Native } fails { std.os.Errno, Error } {
+    let grant = "\"authMethod\":\"account-grant\",\"accountId\":\"acc\""
+    let parts: Vec<str> = [
+        "{\"id\":\"hub\",\"clientKind\":\"hub\",\"dedupeKey\":\"hub:remote-server-one\",\"accountDeviceKind\":\"desktop\",$grant,\"tokenHash\":\"a\"}",
+        "{\"id\":\"server\",\"clientKind\":\"mobile\",\"accountDeviceKind\":\"server\",$grant,\"tokenHash\":\"b\"}",
+        "{\"id\":\"unknown\",\"clientKind\":\"mobile\",$grant,\"tokenHash\":\"c\"}",
+        "{\"id\":\"issued\",\"clientKind\":\"hub\",\"dedupeKey\":\"hub:remote-server-two\",\"authMethod\":\"pairing\",\"issuedBy\":\"server\",\"tokenHash\":\"d\"}",
+        "{\"id\":\"phone\",\"clientKind\":\"mobile\",\"accountDeviceKind\":\"mobile\",$grant,\"tokenHash\":\"e\"}",
+        "{\"id\":\"paired\",\"clientKind\":\"hub\",\"dedupeKey\":\"hub:remote-server-xyz\",\"authMethod\":\"pairing\",\"tokenHash\":\"f\"}",
+    ]
+    let raw = "[${std.text.join(parts, ",")}]"
+    let rows: Vec<Map<str, std.json.Value>> = std.json.decode(raw) catch { std.json.Bad { .. } => fail .Corrupt }
+    store_rows(profile, rows)?
+}
+
+priv fn access_file(profile: str, body: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$profile/machine-work")?
+    std.sys.write_text("$profile/machine-work/machine-access.json", body)?
+}
+
+priv fn switch_steps(profile: str) needs { std.sys.Fs, std.os.Libc, Native, std.sys.Clock } fails { std.sys.IoError, std.os.Errno, std.Malformed, Error } {
+    let server = open_store(profile)
+    let window = Store { desktop: true, ..server.clone() }
+    assert(server.allows_machines() && !window.allows_machines())
+    for body in ["", "{", "[]", "{\"allowAccountHubs\":\"no\"}"] {
+        access_file(profile, body)?
+        assert(server.allows_machines() && !window.allows_machines())
+    }
+    access_rows(profile)?
+    // The desktop default is already off, so saving it again ends nobody.
+    assert(window.allow_machines(false)?.is_empty() && !server.allows_machines())
+    assert(server.allow_machines(true)?.is_empty() && server.allows_machines() && window.allows_machines())
+    let ended = server.allow_machines(false)?
+    assert(ended.len() == 4)
+    for id in ["hub", "server", "unknown", "issued"] { assert(ended.contains(id)) }
+    for row in server.clients()? {
+        let id = text(row, "id")
+        assert(absent(row, "revokedAt") == (id == "phone" || id == "paired"))
+    }
+    // A new process reads the same answer.
+    assert(!open_store(profile).allows_machines())
+    assert(std.sys.Fs.read_text("$profile/machine-work/machine-access.json")? == "{\"allowAccountHubs\":false}")
+    let held = locked(profile)?
+    defer held.close_quiet()
+    let row: Map<str, std.json.Value> = Map.new()
+    row.insert("authMethod", .Str("account-grant"))
+    assert(closed_to(server, held, row))
+    row.insert("accountDeviceKind", .Str("browser"))
+    assert(!closed_to(server, held, row))
+}
+
+test "the machine access switch defaults by runtime, survives a restart and ends only account machines" {
+    provide { Native, std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("ocpair-access")?
+        defer temp.close_quiet()
+        switch_steps(temp.path())?
+    }
+}
+
+test "a switch file that cannot be read keeps other machines out" {
+    provide { Native, std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("ocpair-access")?
+        defer temp.close_quiet()
+        std.sys.Fs.make_dir_all("${temp.path()}/machine-work/machine-access.json")?
+        assert(!open_store(temp.path()).allows_machines())
+    }
+}

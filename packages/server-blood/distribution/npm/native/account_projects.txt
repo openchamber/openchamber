@@ -1,0 +1,2 @@
+account.projectBindings account_project_bindings call
+account.catalogUpdate account_catalog_update call

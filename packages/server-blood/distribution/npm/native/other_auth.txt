@@ -1,0 +1,8 @@
+uiAuth.urlAllowed auth_url_allowed call
+uiAuth.rate auth_rate call
+uiAuth.cookie auth_cookie call
+uiAuth.browser auth_browser call
+uiAuth.host auth_host call
+uiAuth.label auth_label call
+uiAuth.payload auth_payload call
+uiAuth.client auth_client call

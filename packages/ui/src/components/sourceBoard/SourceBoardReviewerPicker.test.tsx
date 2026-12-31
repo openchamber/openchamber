@@ -68,7 +68,7 @@ const setUp = async (): Promise<RuntimeAPIs> => {
   const { githubLikeDescriptor } = await import('@/lib/source-control/providers/descriptor.fixture');
   const ordered = [githubLikeDescriptor()];
   useSourceControlProviderRegistry.setState({ ordered, byId: new Map(ordered.map((entry) => [entry.id, entry])), status: 'ready', holdsList: true });
-  const { createWebAPIs } = await import('../../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../../browser/src/api/index');
   return createWebAPIs();
 };
 

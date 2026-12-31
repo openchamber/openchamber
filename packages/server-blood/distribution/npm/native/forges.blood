@@ -1,0 +1,187 @@
+namespace core
+
+priv fn forge_field(c: Call, value: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? is .Undefined || core.napi.js_same(c.env, value, c.null())? { return c.undefined() }
+    c.get(value, key)?
+}
+
+priv fn forge_text(c: Call, value: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? is .Text { c.text(value)? } else { "" }
+}
+
+priv fn forge_match(c: Call, value: u64, pattern: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let re = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string(pattern)?])?
+    c.method(re, "exec", [value])?
+}
+
+pub fn forge_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = c.arg(0)
+    let lab = core.napi.js_is_true(c.env, c.arg(1))?
+    let code = forge_field(c, error, "code")?
+    if !lab && !(core.napi.js_type(c.env, code)? is .Text) {
+        code = forge_field(c, forge_field(c, error, "cause")?, "code")?
+    }
+    let key = forge_text(c, code)?
+    let name = forge_text(c, forge_field(c, error, "name")?)?
+    let codes: Vec<str> = ["ETIMEDOUT", "ENOTFOUND", "ECONNREFUSED", "ECONNRESET", "EAI_AGAIN"]
+    let offline = name == "AbortError" || key.starts_with("ERR_TLS") ||
+        (!lab && (name == "TimeoutError" || key == "UND_ERR_CONNECT_TIMEOUT")) ||
+        codes.contains(key)
+    c.string(if offline { "unreachable" } else { "provider-error" })?
+}
+
+pub fn forge_status(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let status = core.napi.js_f64(c.env, c.arg(0))?
+    if status == 401.0 { return c.string("invalid-token")? }
+    if status == 403.0 && core.napi.js_is_true(c.env, c.arg(1))? { return c.string("unavailable")? }
+    c.string(if status == 429.0 || status >= 500.0 { "temporarily-unavailable" } else { "provider-error" })?
+}
+
+pub fn forge_prefix(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let origin = c.arg(0)
+    let label = c.text(c.arg(1))?
+    let ns = c.arg(2)
+    let prefix = "/api/v1/"
+    if core.napi.js_is_true(c.env, c.arg(3))? {
+        prefix = if core.napi.js_is_true(c.env, ns)? { "/a/" } else { "/" }
+    } else if !core.napi.js_same(c.env, ns, c.null())? {
+        if !core.napi.js_truthy(c.env, forge_match(c, ns, "^[a-z][a-z0-9-]*$")?)? {
+            core.napi.js_raise(c.env, "Error", "$label client needs a plain API namespace")?
+        }
+        prefix = "/api/${c.text(ns)?}/v1/"
+    }
+    let url = core.napi.js_new(c.env, core.napi.js_global(c.env, "URL")?, [origin])?
+    if !core.napi.js_same(c.env, c.get(url, "origin")?, origin)? {
+        core.napi.js_raise(c.env, "Error", "$label client needs a normalized instance origin")?
+    }
+    c.string(prefix)?
+}
+
+priv fn forge_query(c: Call, params: u64, key: u64, value: u64, multi: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_same(c.env, value, c.null())? || core.napi.js_type(c.env, value)? is .Undefined ||
+        core.napi.js_is(c.env, value, "")? { return }
+    let text = c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [value])?
+    let _ = c.method(params, if multi { "append" } else { "set" }, [key, text])?
+}
+
+pub fn forge_request(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let origin = c.text(c.arg(0))?
+    let prefix = c.text(c.arg(1))?
+    let multi = prefix == "/" || prefix == "/a/"
+    let path = c.text(c.arg(2))?
+    let start: u64 = 0
+    while start < path.len() && path.byte(start) == '/' { start += 1 }
+    let url = core.napi.js_new(c.env, core.napi.js_global(c.env, "URL")?, [c.string(path[start..path.len()].clone())?, c.string("$origin$prefix")?])?
+    let name = c.text(c.get(url, "pathname")?)?
+    if c.text(c.get(url, "origin")?)? != origin || !name.starts_with(prefix) || (prefix == "/" && name.starts_with("/a/")) {
+        return c.null()
+    }
+    let params = c.get(url, "searchParams")?
+    let entries = c.method(core.napi.js_global(c.env, "Object")?, "entries", [c.arg(3)])?
+    for i in 0..core.napi.js_len(c.env, entries)? {
+        let pair = core.napi.js_at(c.env, entries, i)?
+        let key = core.napi.js_at(c.env, pair, 0)?
+        let value = core.napi.js_at(c.env, pair, 1)?
+        if multi && core.napi.js_is_array(c.env, value)? {
+            for j in 0..core.napi.js_len(c.env, value)? {
+                forge_query(c, params, key, core.napi.js_at(c.env, value, j)?, true)?
+            }
+        } else { forge_query(c, params, key, value, multi)? }
+    }
+    url
+}
+
+pub fn forge_action(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let status = core.napi.js_f64(c.env, c.arg(0))?
+    if core.napi.js_is(c.env, c.arg(1), "opaqueredirect")? || (status >= 300.0 && status < 400.0) { return c.string("redirect")? }
+    if core.napi.js_is_true(c.env, c.arg(2))? { return c.string(if status == 204.0 { "empty" } else { "read" })? }
+    if (status == 429.0 || status == 502.0 || status == -1.0) && core.napi.js_is(c.env, c.arg(3), "GET")? &&
+        core.napi.js_f64(c.env, c.arg(4))? < 3.0 { return c.string("retry")? }
+    c.string("reject")?
+}
+
+pub fn forge_page(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let items = c.arg(0)
+    if !core.napi.js_is_array(c.env, items)? { return c.null() }
+    let size = core.napi.js_len(c.env, items)?
+    let limit = core.napi.js_f64(c.env, c.arg(1))?
+    let more = size.to_f64() >= limit
+    let out = c.object()?
+    c.set(out, "items", items)?
+    if core.napi.js_type(c.env, c.arg(2))? is .Bool {
+        if core.napi.js_is_true(c.env, c.arg(2))? {
+            more = size > 0 && core.napi.js_is_true(c.env, forge_field(c, core.napi.js_at(c.env, items, size - 1)?, "_more_changes")?)?
+        }
+        c.set(out, "hasMore", c.boolean(more))?
+    } else {
+        let number = core.napi.js_global(c.env, "Number")?
+        let total = c.method(number, "parseInt", [c.arg(3), c.number(10.0)?])?
+        let valid = core.napi.js_is_true(c.env, c.method(number, "isInteger", [total])?)?
+        if !core.napi.js_same(c.env, c.arg(4), c.null())? {
+            let re = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string("<[^>]+>\\s*;\\s*rel=\"?next\"?")?, c.string("i")?])?
+            more = core.napi.js_is_true(c.env, c.method(re, "test", [c.arg(4)])?)?
+        } else if valid { more = core.napi.js_f64(c.env, c.arg(2))? * limit < core.napi.js_f64(c.env, total)? }
+        c.set(out, "hasMore", c.boolean(more))?
+        c.set(out, "total", if valid { total } else { c.null() })?
+    }
+    out
+}
+
+pub fn forge_fixture_key(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let path = c.text(c.arg(1))?
+    let relative = path.clone()
+    if core.napi.js_is_true(c.env, c.arg(2))? {
+        if path.starts_with("/a/") { relative = path[2..path.len()].clone() }
+    } else if path.starts_with("/api/forgejo/v1/") {
+        relative = "/forgejo${path[15..path.len()]}"
+    } else if path.starts_with("/api/v1") { relative = path[7..path.len()].clone() }
+    c.string("${c.text(c.arg(0))?} $relative")?
+}
+
+pub fn forge_version(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let gerrit = core.napi.js_is_true(c.env, c.arg(1))?
+    let value = c.arg(0)
+    let parts = if gerrit { c.null() } else { forge_match(c, value, r"\+gitea-(\d+)\.(\d+)")? }
+    let own = core.napi.js_truthy(c.env, parts)?
+    if !own { parts = forge_match(c, value, r"^v?(\d+)\.(\d+)")? }
+    let supported = true
+    if core.napi.js_truthy(c.env, parts)? {
+        let major = std.num.parse_u64(c.text(c.get(parts, "1")?)?) ?? std.u64.MAX
+        let minor = std.num.parse_u64(c.text(c.get(parts, "2")?)?) ?? std.u64.MAX
+        supported = if gerrit { major > 3 || (major == 3 && minor >= 8) } else { major > 1 || (major == 1 && minor >= 21) }
+    }
+    let out = c.object()?
+    c.set(out, "version", value)?
+    c.set(out, "supported", c.boolean(supported))?
+    if !gerrit { c.set(out, "edition", c.string(if own { "forgejo" } else { "gitea" })?)? }
+    out
+}
+
+pub fn forge_user(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let user = c.arg(0)
+    let gerrit = core.napi.js_is_true(c.env, c.arg(1))?
+    let id = forge_field(c, user, if gerrit { "_account_id" } else { "id" })?
+    if !core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isInteger", [id])?)? ||
+        core.napi.js_f64(c.env, id)? < 0.0 { return c.null() }
+    let login = forge_text(c, c.get(user, if gerrit { "username" } else { "login" })?)?.trim()
+    if login.is_empty() { return if gerrit { c.undefined() } else { c.null() } }
+    let out = c.object()?
+    c.set(out, "id", id)?
+    c.set(out, "login", c.string(login)?)?
+    let fields: Vec<str> = if gerrit { ["name", "email", "avatarUrl"] } else { ["avatarUrl", "name", "email"] }
+    for key in fields {
+        let field = if key == "avatarUrl" { "avatar_url" } else if key == "name" && !gerrit { "full_name" } else { key.clone() }
+        let value = c.get(user, field)?
+        if key == "avatarUrl" && gerrit {
+            let avatars = c.get(user, "avatars")?
+            if !core.napi.js_is_array(c.env, avatars)? { continue }
+            value = c.undefined()
+            for i in 0..core.napi.js_len(c.env, avatars)? {
+                value = forge_field(c, core.napi.js_at(c.env, avatars, i)?, "url")?
+                if !forge_text(c, value)?.is_empty() { break }
+            }
+        }
+        if !forge_text(c, value)?.is_empty() { c.set(out, key, value)? }
+    }
+    out
+}

@@ -1,0 +1,59 @@
+namespace server
+
+priv fn diagnostic_clock() -> u64 needs { std.sys.Clock } {
+    (std.sys.Clock.wall().ns/1000000).to_u64()
+}
+
+priv fn diagnostic_get(config: Access, path: str) -> std.json.Value needs { http.Client } {
+    let request = signed_request(config,path,.None) ?? return .Null
+    let reply = opencode_execute(request.with_max_response_bytes(16777216)
+        .with_timeout(http.ClientTimeout { total_ms: 4000, headers_ms: 4000, idle_ms: 4000 })) ?? return .Null
+    if reply.status < 200 || reply.status >= 300 { return .Null }
+    std.json.Value.parse_bytes(reply.body) ?? .Null
+}
+
+priv fn diagnostic_ps() -> str needs { std.sys.Process, std.sys.Clock, std.os.Libc } {
+    let cmd = std.sys.command(if std.os.target() is .MacOs { "/bin/ps" } else { "/usr/bin/ps" })
+    cmd.args = ["-A","-o","pid=,ppid=,rss=,comm="]
+    cmd.env = .Some(["LC_ALL=C","PATH=/usr/bin:/bin"])
+    cmd.cwd = "/"
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = .Null
+    options.stderr = .Null
+    let started = std.sys.Clock.now()
+    let child = std.sys.spawn_io(cmd,options) ?? return ""
+    defer std.sys.IoChild.abort(move child)
+    let data = std.bytes.Bytes.new()
+    loop {
+        let elapsed = std.sys.Clock.now()-started
+        if elapsed >= 4000000000 || data.len() > 8388608 { return "" }
+        let count = child.read_stdout_within(mut data,4000000000-elapsed) ?? return ""
+        if count == 0 { break }
+    }
+    let elapsed = std.sys.Clock.now()-started
+    if elapsed >= 4000000000 { return "" }
+    let exit = child.wait_within(4000000000-elapsed) ?? return ""
+    if exit != .Some(.Code(0)) { return "" }
+    data.to_str() ?? ""
+}
+
+priv fn diagnostic_response(meta: http.RequestMeta, config: Access, home: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> http.Response needs { ocdiagnostics.Native, LaunchImage, std.tasks.Tasks, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, http.Client } {
+    if !valid_profile(config) { return problem(500,"Diagnostics unavailable") }
+    if meta.route_id == 811 {
+        // The worker is created before the listener binds its ephemeral port.
+        let (snapshot,port) = pages.with_mutex { mut p => (p.diagnostics.snapshot(diagnostic_clock()),p.diagnostic_port) }
+        let startup = if std.os.target() is .MacOs { home.clone() } else { "" }
+        return json(200,snapshot.files(config.profile.path,port,startup))
+    }
+    if config.upstream == 0 || pages.with_mutex({ mut p => p.diagnostic_port == config.upstream }) {
+        return problem(404,"Diagnostics unavailable")
+    }
+    let (locations,info) = all {
+        diagnostic_get(config,"/api/debug/location"),
+        diagnostic_get(config,"/api/info"),
+    }
+    if !call_live(pages,meta) { return problem(401,"Authentication required") }
+    let processes = if ocdiagnostics.root_pid(info).is_some() { diagnostic_ps() } else { "" }
+    json(200,ocdiagnostics.load(locations,info,LaunchImage.pid(),processes))
+}

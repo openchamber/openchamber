@@ -1,0 +1,150 @@
+namespace server
+
+test "GitHub counts only the most recent attempt and rejects incomplete contexts" {
+    let raw = r#"{"contexts":{"totalCount":3,"nodes":[{"__typename":"CheckRun","name":"lint","databaseId":3,"status":"COMPLETED","conclusion":"SUCCESS","startedAt":null,"checkSuite":null},{"__typename":"CheckRun","name":"lint","databaseId":2,"status":"COMPLETED","conclusion":"FAILURE","startedAt":null,"checkSuite":null},{"__typename":"StatusContext","context":"ci","state":"PENDING"}]}}"#
+    let result = card_checks(std.json.Value.parse(raw)?) ?? .Null
+    assert field_text(result,"state") == "pending"
+    assert card_number(result,"success") == .Some(1)
+    assert card_number(result,"failure") == .Some(0)
+    assert card_number(result,"total") == .Some(2)
+    assert card_checks(std.json.Value.parse(raw.replace("Count\":3","Count\":4"))?).is_none()
+}
+
+test "GitHub wait requires the bound viewer and exact head even without queue history" {
+    let b = ScmBinding { provider: "github", instance: "github.com", accountId: "a", directory: "/project",
+        repositoryId: "id", primaryRemote: "origin", bindingRevision: 1, owner: "org", repo: "repo" }
+    let raw = r#"{"number":12,"state":"OPEN","title":"Update","isDraft":false,"headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","headRefName":"topic","baseRefName":"main","mergeStateStatus":"CLEAN","mergeable":"MERGEABLE","isInMergeQueue":false,"comments":{"totalCount":2},"reviews":{"totalCount":1},"mergeQueueEntry":null,"autoMergeRequest":null,"headRepository":null,"commits":{"nodes":[{"commit":{"oid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","statusCheckRollup":null}}]},"timelineItems":{"nodes":[]}}"#
+    let row = std.json.Value.parse(raw)?
+    let result = card_summary(b,12,row,true) ?? .Null
+    assert card_number(result,"activity") == .Some(3)
+    assert field_text(result.get("checks") ?? .Null,"state") == "unknown"
+    assert card_summary(b,13,row,true).is_none()
+    let partial = std.json.Value.parse(raw.replace("timelineItems","missing"))?
+    let .Some(summary) = card_summary(b,12,partial,true) else { assert false; return }
+    assert summary.get_view("latestQueueRemoval").is_none()
+    assert card_summary(b,12,partial,false).is_some()
+    assert card_summary(b,12,std.json.Value.parse(raw.replace("oid\":\"a","oid\":\"b"))?,false).is_none()
+    let url = "https://github.com/org/repo/pull/12"
+    let .Some(batch) = octracked.wait_batch(url) else { assert false; return }
+    let account = sd_store(true,"a","oc-test-fixture","repo",std.json.Value.parse(r#"{"id":7,"login":"alice"}"#)?,1,"",0)
+    let .Some(grant) = card_credential(b,account) else { assert false; return }
+    let envelope = r#"{"data":{"viewer":{"databaseId":7},"repository":{"nameWithOwner":"org/repo","p12":ROW}}}"#
+    let statuses: Vec<u16> = [200,502,504]
+    for status in statuses {
+        provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+            http.ClientStubCtrl.on_post("/graphql",status,r#"{"errors":[{"message":"unsupported field"}]}"#)
+            let _ = pull_result(grant,batch,20)
+            let calls = http.ClientStubCtrl.requests()
+            assert calls.len() == 2
+            for i in 0..2 {
+                let .Json { data } = calls[i].body else { assert false; return }
+                let query = field_text(std.json.Value.parse(data)?,"query")
+                assert query.contains("p12: pullRequest(number:12)")
+                assert query.contains("REMOVED_FROM_MERGE_QUEUE_EVENT") == (i == 0)
+            }
+        }
+    }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post("/graphql",200,r#"{"errors":[{"type":"RATE_LIMITED"}]}"#)
+        let (_,read) = pull_result(grant,batch,20) ?? fail std.NotFound {}
+        assert read.status == 503 && http.ClientStubCtrl.requests().len() == 1
+    }
+    let scope = ocdispatch.Scope { caller: .Plugin, allowed: true, session: "ses_a", directory: "/project", project: "id", now: 10 }
+    let input = std.json.Value.parse(r#"{"source":"pr","args":{"url":"https://github.com/org/repo/pull/12"}}"#)?
+    let journal = ocwait.Journal.new("id")
+    let ctx = ocwait.Context { token: "watch", provider: true, baseline: result.clone(), pull_owner: local_pull_owner(card_stamp(grant)) }
+    assert journal.apply(scope,.Start,input,ctx).status == 200
+    let .Some(restored) = ocwait.Journal.decode("id",journal.encode()) else { assert false; return }
+    scope.now = 30
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let removal = r#"{"id":"R12","createdAt":"1970-01-01T00:00:00.020Z","reason":"Checks\n<failed>"}"#
+        let response = envelope.replace("ROW",raw).replace("\"p12\":","\"queueRemoval12\":{\"timelineItems\":{\"nodes\":[$removal]}},\"p12\":")
+        http.ClientStubCtrl.on_post("/graphql",200,response)
+        let (_,read) = pull_result(grant,batch,20) ?? fail std.NotFound {}
+        assert read.data.get("latestQueueRemoval")?.encode() == removal
+        let queue = restored.clone()
+        assert queue.observe(scope,"watch",read)
+        let saved = ocwait.Journal.decode("id",queue.encode()) ?? fail std.NotFound {}
+        assert !saved.observe(scope,"watch",read)
+        let post = saved.tick(scope,"watch","msg_removal") ?? fail std.NotFound {}
+        let meta = std.json.Value.parse(post.json)?.get("metadata")?
+        assert meta.get("events")?.encode() == r#"["queue-removed"]"#
+        assert field_text(meta,"queueRemovalReason") == "Checks failed"
+        assert saved.ack(scope,post,200) && !saved.observe(scope,"watch",read)
+    }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post("/graphql",200,envelope.replace("ROW",raw.replace("OPEN","MERGED")))
+        let .Some((stamp,read)) = pull_result(grant,batch,20) else { assert false; return }
+        assert stamp == card_stamp(grant) && read.requested == 20 && read.status == 200
+        let changed = account.replace("oc-test-fixture","oc-test-replacement")
+        let .Some(replacement) = card_credential(b,changed) else { assert false; return }
+        assert card_stamp(replacement) != stamp
+        let other = stamp.clone()
+        other.binding.accountId = "account_b"
+        other.user = 8
+        let item = restored.pending()[0]
+        assert !owned_pull_current(restored,item,other)
+        assert owned_pull_current(restored,item,stamp)
+        assert !restored.observe(scope,"cancelled",read)
+        assert restored.observe(scope,"watch",read)
+        let .Some(post) = restored.tick(scope,"watch","msg_merge") else { assert false; return }
+        let .Some(reserved) = ocwait.Journal.decode("id",restored.encode()) else { assert false; return }
+        let wake = reserved.pending()[0]
+        assert !owned_pull_current(reserved,wake,other)
+        assert owned_pull_current(reserved,wake,stamp)
+        assert post.json.contains("\"events\":[\"merged\"]") && !post.json.contains(grant.token)
+        assert restored.ack(scope,post,200) && restored.pending().is_empty()
+    }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post("/graphql",200,envelope.replace("ROW","null"))
+        let .Some((_,read)) = pull_result(grant,batch,20) else { assert false; return }
+        assert read.status == 404 && read.data.is_null()
+    }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post("/graphql",200,envelope.replace("ROW",raw).replace("databaseId\":7","databaseId\":8"))
+        assert pull_result(grant,batch,20).is_none()
+    }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post("/graphql",200,envelope.replace("ROW",raw.replace("number\":12","number\":13")))
+        assert pull_result(grant,batch,20).is_none()
+    }
+}
+
+test "GitLab wait binds the nested project and distinguishes failed checks from an unreadable MR" {
+    let b = ScmBinding { provider: "gitlab", instance: "https://gitlab.com", accountId: "a", directory: "/project",
+        repositoryId: "id", primaryRemote: "origin", bindingRevision: 1, owner: "org/team", repo: "repo" }
+    let raw = r#"{"iid":12,"state":"opened","title":"Update","draft":false,"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","source_branch":"topic","target_branch":"main","detailed_merge_status":"mergeable","has_conflicts":false,"web_url":"https://gitlab.com/org/team/repo/-/merge_requests/12","user_notes_count":1,"head_pipeline":{"status":"failed"}}"#
+    let result = card_summary(b,12,std.json.Value.parse(raw)?,false) ?? .Null
+    let checks = result.get("checks") ?? .Null
+    assert field_text(checks,"state") == "failure"
+    assert card_number(checks,"total") == .Some(1)
+    assert card_summary(b,12,std.json.Value.parse(raw.replace("/team/","/other/"))?,false).is_none()
+    assert card_summary(b,12,std.json.Value.parse(raw.replace("head_pipeline","missing"))?,false).is_none()
+    let .Some(batch) = octracked.wait_batch("https://gitlab.com/org/team/repo/-/merge_requests/12") else { assert false; return }
+    let account = r#"{"version":2,"providers":{"gitlab":{"instances":{"https://gitlab.com":{"activeCredentialId":"a","cliActive":false,"cliDisabled":false,"credentials":[{"credentialId":"a","providerUserId":"https://gitlab.com#7","revision":2,"scope":"api","user":{"id":7,"login":"alice"},"source":"pat","status":"valid","token":"oc-test-fixture"}]}}}}}"#
+    let .Some(grant) = card_credential(b,account) else { assert false; return }
+    assert card_credential(b,account.replace("valid","invalid")).is_none()
+    let statuses: Vec<u16> = [200,401,403,404,503]
+    for status in statuses {
+        provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+            http.ClientStubCtrl.on_get("/api/v4/user",200,r#"{"id":7}"#)
+            http.ClientStubCtrl.on_get("/api/v4/projects/org%2Fteam%2Frepo/merge_requests/12",status,raw)
+            let .Some((stamp,read)) = pull_result(grant,batch,29) else { assert false; return }
+            assert stamp == card_stamp(grant) && read.status == status && read.requested == 29
+            if status != 200 { assert read.data.is_null(); continue }
+            let journal = ocwait.Journal.new("id")
+            let scope = ocdispatch.Scope { caller: .Plugin, allowed: true, session: "ses_b", directory: "/project", project: "id", now: 10 }
+            let input = std.json.Value.parse(r#"{"source":"pr","args":{"url":"https://gitlab.com/org/team/repo/-/merge_requests/12"}}"#)?
+            let baseline = std.json.Value.parse(r#"{"state":"open","checks":{"state":"pending"}}"#)?
+            assert journal.apply(scope,.Start,input,ocwait.Context { token: "check", provider: true, baseline }).status == 200
+            scope.now = 30
+            assert journal.observe(scope,"check",read)
+            let .Some(post) = journal.tick(scope,"check","msg_failed") else { assert false; return }
+            assert post.json.contains("\"events\":[\"checks-failed\"]")
+        }
+    }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_get("/api/v4/user",200,r#"{"id":8}"#)
+        assert pull_result(grant,batch,30).is_none() && http.ClientStubCtrl.request_count() == 1
+    }
+}

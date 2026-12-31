@@ -1,0 +1,89 @@
+namespace core
+
+priv fn local_match(input: [f64], output: [f64], offset: u64, center: u64, width: u64, overlap: u64) -> u64 {
+    let radius = width / 4
+    let lower = std.num.max(radius, center) - radius
+    let upper = std.num.min(input.len() - width, center + radius)
+    let best = center
+    let score = 0.0
+    let strides: Vec<u64> = [4, 1]
+    for step in strides {
+        let pos = if step == 4 { lower } else { std.num.max(lower + 3, best) - 3 }
+        let end = if step == 4 { upper } else { std.num.min(upper, best + 3) }
+        while pos <= end {
+            let dot = 0.0
+            let power = 0.0
+            let j: u64 = 0
+            while j < overlap {
+                let sample = input[pos + j]
+                dot += sample * output[offset + j]
+                power += sample * sample
+                j += 3
+            }
+            let distance = std.num.max(pos, center) - std.num.min(pos, center)
+            let similarity = dot / (1.0 + power).sqrt() * (1.0 - 0.02 * distance.to_f64() / radius.to_f64())
+            if similarity > score { score = similarity; best = pos }
+            pos += step
+        }
+    }
+    best
+}
+
+priv fn local_scale(n: u64, i: u64, steps: u64) -> u64 {
+    (n * i + steps / 2) / steps
+}
+
+priv fn local_stretch(input: [f64], length: u64, width: u64) -> Vec<f64> {
+    let output: Vec<f64> = []
+    if input.is_empty() { return output }
+    for i in 0..length { output.push(input[i * input.len() / length]) }
+    if length == input.len() || width < 4 { return output }
+    for i in 0..width { output[i] = input[i] }
+    let steps = ((length - width) * 2 + width - 1) / width
+    let previous: u64 = 0
+    for i in 1..=steps {
+        let offset = local_scale(length - width, i, steps)
+        let overlap = previous + width - offset
+        let center = local_scale(input.len() - width, i, steps)
+        let start = if i == steps { center } else { local_match(input, output, offset, center, width, overlap) }
+        for j in 0..width {
+            let mix = if j >= overlap { 1.0 } else { j.to_f64() / overlap.to_f64() }
+            let value = (1.0 - mix) * output[offset + j] + mix * input[start + j]
+            output[offset + j] = (value + 0.5).floor()
+        }
+        previous = offset
+    }
+    output
+}
+
+priv fn local_pcm(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let count = core.napi.js_f64(c.env, c.get(c.arg(0), "length")?)?.to_u64()
+    let length = core.napi.js_f64(c.env, c.get(c.arg(1), "length")?)?.to_u64()
+    let input: Vec<f64> = []
+    for i in 0..count {
+        let sample = core.napi.js_f64(c.env, core.napi.js_at(c.env, c.arg(0), i.to_u32())?)?
+        input.push(sample)
+    }
+    if core.napi.js_type(c.env, c.arg(2))? is .Undefined {
+        for i in 0..count {
+            let value = (std.num.clamp(input[i], -1.0, 1.0) * 32767.0 + 0.5).floor()
+            c.set(c.arg(1), "$i", c.number(value)?)?
+        }
+        return c.arg(1)
+    }
+    let pitch = std.num.clamp(core.napi.js_f64(c.env, c.arg(2))?, 0.5, 2.0)
+    let rate = core.napi.js_f64(c.env, c.arg(3))?
+    let size = (length.to_f64() * pitch + 0.5).floor().to_u64()
+    let width = std.num.min(std.num.min(count, size).to_f64().floor() * 0.5, std.num.max(0.0, rate * 0.032 + 0.5)).to_u64()
+    let samples = local_stretch(input, size, width)
+    if samples.is_empty() { return c.arg(1) }
+    for i in 0..length {
+        let position = (i * size).to_f64() / length.to_f64()
+        let index = position.floor().to_u64()
+        let left = samples[index]
+        let right = samples[std.num.min(index + 1, size - 1)]
+        let sample = left + (right - left) * (position - index.to_f64())
+        c.set(c.arg(1), "$i", c.number((sample + 0.5).floor())?)?
+    }
+    c.arg(1)
+}

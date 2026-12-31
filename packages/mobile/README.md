@@ -32,8 +32,19 @@ Android read-aloud requests transient audio focus through the app-local `Reading
 
 Run these from `packages/mobile`, or use the root `mobile:*` aliases.
 
-- `bun run build`: builds `packages/web` and prepares mobile web assets.
-- `bun run build:assets`: prepares mobile assets from an existing `packages/web/dist` build; the root workspace build uses this to avoid rebuilding web.
+- `bun run build`: prepares the mobile UI. Without `packages/web/package.json` or with `OPENCHAMBER_RUNTIME=blood`, run `bun run build:blood:ui` at the repository root in a fresh export first. Keep `dist` and `ui-dist.sha256` together. In a web workspace, `build` builds `packages/web` by default.
+- `bun run build --blood-ui`: selects the existing root `dist` even with the web workspace present. `build:assets`, `sync` and `sync:assets` accept the same flag. Preparation checks the export against `ui-dist.sha256` when present, then checks the mobile entry, its assets and service worker before replacing `packages/mobile/dist`.
+- `bun run build:assets`: stages the selected export without rebuilding it.
+- To stage an existing Blood UI export in both native projects without updating native dependencies, run these commands from `packages/mobile` with the workspace dependencies installed:
+
+  ```sh
+  bun run build:assets --blood-ui
+  bun run cap copy ios
+  bun run cap copy android
+  node scripts/check-blood-assets.mjs
+  ```
+
+  Capacitor writes `ios/App/App/public` and `android/app/src/main/assets/public`. Each `index.html` must match the export's `mobile.html`. Capacitor also generates `cordova.js` and `cordova_plugins.js` in each directory. Use `bun run sync --blood-ui` when native plugins need updating.
 - `bun run sync`: prepares assets and runs `cap sync`.
 - `bun run add:ios`: creates the native iOS project.
 - `bun run add:android`: creates the native Android project.

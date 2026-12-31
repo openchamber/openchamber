@@ -1,0 +1,100 @@
+namespace server
+
+priv fn passkey_route(id: u32) -> bool { id >= 202 && id <= 208 }
+
+priv fn passkey_admit(req: http.Request, fields: http.ClientHeaders, config: Access, current: BrowserSession)
+    -> http.ExchangeHeadVerdict needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let id = req.route_id
+    let auth = id == 204 || id == 205
+    if fields.get("authorization").is_some() { return .Reply(problem(403, "Browser session required")) }
+    if !auth && !browser_authorized(fields, current, false) { return .Reply(problem(401, "Authentication required")) }
+    if id == 209 && fields.get("origin").is_some() && browser_site(fields) { return .Proceed }
+    if id != 206 && (fields.get("origin").is_none() || fields.get("sec-fetch-site") != .Some("same-origin")) {
+        return .Reply(problem(403, "Cross-origin request denied"))
+    }
+    if id == 205 && std.sys.Clock.now() < current.retry { return .Reply(problem(429, "Please wait before trying again")) }
+    if current.blocked || config.ui_password.is_empty() || config.dist.is_empty() || config.jwt_override || !valid_profile(config) {
+        return .Reply(problem(503, "Passkey storage is unavailable"))
+    }
+    .Proceed
+}
+
+priv fn passkey_request(req: http.Request, config: Access, mut current: BrowserSession) -> http.Response
+    needs { std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Random, ocpasskey.Native, ocuisecret.Native } {
+    // Admission may precede the last body byte by a logout or a new login.
+    let fields = request_headers(req) ?? return problem(400, "Invalid headers")
+    if passkey_admit(req, fields, config, current) is .Reply(reply) { return reply }
+    let id = req.route_id
+    let now = std.sys.Clock.now()
+    let browser = if browser_grant(fields, current, false, now) is .Some(grant) { grant.id } else { 0 }
+    let body = std.json.Value.Null
+    if !req.body_bytes().is_empty() {
+        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return problem(415, "Expected application/json")
+        }
+        body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+        if !body.is_object() { return problem(400, "Invalid JSON") }
+    }
+    if id == 202 && (!body.is_object() || (body.get_view("label").is_some() && !(body.get("label") ?? .Null).is_str())) {
+        return problem(400, "Invalid passkey registration")
+    }
+    let key = ""
+    if id == 207 || id == 208 {
+        std.enc.push_percent_decode(mut key, req.param(0) ?? "") ?? return problem(400, "Invalid passkey ID")
+        if key.is_empty() || key.contains("/") || key.contains("\0") { return problem(400, "Invalid passkey ID") }
+    }
+    if id == 50 && !body.is_null() && body.len() != 0 { return problem(400, "Invalid reset request") }
+    if id == 203 {
+        let request = field_text(body, "requestId")
+        let .Some(entry) = current.registrations.lookup(request) else { return problem(400, "Passkey setup has expired. Please try again.") }
+        if entry.browser != browser || entry.until <= now { return problem(400, "Passkey setup has expired. Please try again.") }
+        let _ = current.registrations.remove(request)
+    }
+    let op: ocpasskey.Operation = match id {
+        50 => .Clear,
+        202 => .Register(field_text(body, "label")),
+        203 => .Confirm(body.clone()),
+        204 => .Authenticate,
+        205 => .Verify(body.clone()),
+        206 => .List,
+        207 => .Rename(key.clone(), field_text(body, "label")),
+        208 => .Revoke(key.clone()),
+        _ => return problem(503, "Global sign-out unavailable"),
+    }
+    let host = fields.get("host") ?? return problem(400, "Invalid host")
+    let ctx = ocpasskey.Context { scope: .Direct, session: if id == 204 || id == 205 { .Anonymous }
+            else if id == 203 && browser_claim(fields, current).is_some() { .Account } else { .Local },
+        origin: "http://$host", now_ms: machine_time() }
+    let runtime = std.mem.replace(mut current.keys, .None) ?? ocpasskey.Runtime.new(config.profile.path, "")
+    let expected = if config.web_session && id == 205 {
+        ocuisecret.readBinding(config.profile.path, config.ui_password) ?? return problem(503, "Session unavailable")
+    } else { "" }
+    let result = runtime.apply_checked(ctx, op, config.ui_password)
+    let valid = valid_profile(config)
+    if result.invalidate_sessions || !valid {
+        expire_browsers(mut current, now, 0, true)
+        current.blocked = !valid || result.rotation_error is .Some(.Uncertain)
+        if valid && result.status == 200 && result.action is .Cleared(n) && id == 50 {
+            return clear_cookie(config, json(200, "{\"cleared\":true,\"clearedPasskeys\":$n,\"signedOutEverywhere\":true}"))
+        }
+        return clear_cookie(config, problem(503, "Passkey storage is unavailable"))
+    }
+    current.keys = .Some(move runtime)
+    if id == 202 && result.status == 200 {
+        let options = std.json.Value.parse(result.body) ?? return problem(503, "Passkey registration unavailable")
+        let request = field_text(options, "requestId")
+        if request.is_empty() { return problem(503, "Passkey registration unavailable") }
+        current.registrations.insert(request, Registration { browser, until: now + 300000000000 })
+    }
+    match result.action {
+        .Failed => { current.retry = std.sys.Clock.now() + 1000000000 },
+        .AccountDenied => { current.retry = 0 },
+        .Login => {
+            if id != 205 || result.status != 200 { return problem(503, "Session unavailable") }
+            return issue_session(req, config, mut current, expected)
+        },
+        .Cleared(_) => return problem(503, "Global sign-out unavailable"),
+        .Reply => (),
+    }
+    json(result.status, move result.body)
+}

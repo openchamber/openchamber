@@ -1,0 +1,156 @@
+namespace ocpermissions
+
+pub struct Response {
+    pub status: u64,
+    pub body: str,
+}
+
+pub fn error_response(status: u64, message: str) -> Response {
+    Response { status, body: "{\"error\":${std.json.encode(message)}}" }
+}
+
+pub struct Put {
+    pub id: str,
+    pub directory: str,
+    pub mode: Mode,
+}
+
+@derive(Copy, std.Eq)
+pub struct Stream {
+    priv generation: u64,
+}
+
+pub struct Runtime {
+    priv generation: u64 = 0,
+    priv revision: u64 = 0,
+    priv seen: bool = false,
+    priv announced: str = "",
+    priv retry: Option<u64> = .None,
+}
+
+pub fn Runtime.new() -> Runtime { Runtime {} }
+
+pub fn Runtime.stream(rt: Runtime) -> Stream { Stream { generation: rt.generation } }
+
+pub fn Runtime.reconnect(mut rt: Runtime) -> Stream {
+    rt.generation += 1
+    rt.stream()
+}
+
+pub fn Runtime.put(mut rt: Runtime, id: str, body: str) -> Result<Put, Response> {
+    if body.len() > 16384 { return .Err(error_response(413, "request entity too large")) }
+    rt.seen = true
+    let target = id.trim()
+    if target.is_empty() { return .Err(error_response(400, "sessionId is required")) }
+    let v = std.json.decode<std.json.Value>(body) ?? .Null
+    let mode = field(v, "mode")
+    if mode.is_null() { mode = field(v, "enabled") }
+    let .Some(next) = decode(mode, .Auto) else {
+        return .Err(error_response(400, "mode must be ask, safety or auto"))
+    }
+    .Ok(Put { id: target, mode: next, directory: field(v, "directory").as_str() ?? "" })
+}
+
+pub fn Put.change(put: Put, session: Session) -> Result<Change, Response> {
+    if session.id != put.id || session.directory.is_empty() ||
+        (!put.directory.is_empty() && session.directory != put.directory) {
+        return .Err(error_response(404, "session ${put.id} was not found"))
+    }
+    .Ok(plan(session, .Some(put.mode), false))
+}
+
+priv struct Snapshot {
+    sessions: str,
+    modes: str,
+}
+
+priv fn snapshot(index: Option<Vec<Session>>, policy: Policy, saved: Option<Put>) -> Option<Snapshot> {
+    let .Some(rows) = index else { return .None }
+    let sessions = std.json.object()
+    let modes = std.json.object()
+    let ids = Set.new<str>()
+    for row in rows {
+        if row.id.is_empty() || !ids.insert(row.id.clone()) { return .None }
+        let mode = row.own()
+        if saved is .Some(put) {
+            if put.id == row.id { mode = .Some(put.mode) }
+        }
+        if mode is .Some(value) {
+            let actual = policy.limit(value)
+            sessions.push(row.id, .Bool(actual != .Ask))
+            modes.push(row.id, .Str(actual.name()))
+        }
+    }
+    if saved is .Some(put) {
+        if !ids.contains(put.id) {
+            let actual = policy.limit(put.mode)
+            sessions.push(put.id, .Bool(actual != .Ask))
+            modes.push(put.id, .Str(actual.name()))
+        }
+    }
+    .Some(Snapshot { sessions: std.json.encode(sessions.finish()), modes: std.json.encode(modes.finish()) })
+}
+
+priv fn Runtime.full(mut rt: Runtime, s: Snapshot, now: u64) -> Response {
+    rt.revision = std.num.max(rt.revision + 1, now)
+    Response { status: 200, body: "{\"sessions\":${s.sessions},\"modes\":${s.modes},\"revision\":${rt.revision}}" }
+}
+
+pub fn Runtime.get(mut rt: Runtime, index: Option<Vec<Session>>, policy: Policy, now: u64) -> Response {
+    rt.seen = true
+    let .Some(s) = snapshot(index, policy, .None) else {
+        return error_response(503, "The session list could not be read")
+    }
+    rt.full(s, now)
+}
+
+pub fn Runtime.saved(mut rt: Runtime, put: Put, index: Option<Vec<Session>>, policy: Policy, now: u64) -> Response {
+    if snapshot(index, policy, .Some(put.clone())) is .Some(s) { return rt.full(s, now) }
+    if rt.retry.is_none() { rt.retry = .Some(now + 5000) }
+    let key = std.json.encode(put.id)
+    let mode = policy.limit(put.mode)
+    Response { status: 200, body: "{\"sessions\":{$key:${mode != .Ask}},\"modes\":{$key:\"${mode.name()}\"}}" }
+}
+
+pub enum Notice {
+    Ignore,
+    Touch(str),
+    Broadcast(str),
+}
+
+pub fn Runtime.observe(rt: Runtime, stream: Stream, directory: str, space: bool, payload: std.json.Value) -> Notice {
+    if !rt.seen || space || stream != rt.stream() { return .Ignore }
+    let data = field(payload, "data")
+    let id = field(data, "sessionID").as_str() ?? ""
+    if id.is_empty() { return .Ignore }
+    match field(payload, "type").as_str() ?? "" {
+        "permission.asked" => {
+            let request = field(data, "id").as_str() ?? ""
+            if request.is_empty() { return .Ignore }
+            let props = std.json.object()
+            props.push("permissionId", .Str(request))
+            props.push("sessionId", .Str(id))
+            props.push("directory", if directory == "global" { .Null } else { .Str(directory.clone()) })
+            .Broadcast("{\"type\":\"openchamber:permission-auto-accept.left-for-user\",\"properties\":${std.json.encode(props.finish())}}")
+        },
+        "session.created" | "session.forked" | "session.metadata.updated" | "session.deleted" => .Touch(id),
+        _ => .Ignore,
+    }
+}
+
+pub fn Runtime.due(rt: Runtime, now: u64) -> bool {
+    if rt.retry is .Some(at) { return now >= at }
+    false
+}
+
+pub fn Runtime.announce(mut rt: Runtime, stream: Stream, index: Option<Vec<Session>>, policy: Policy, now: u64) -> Option<str> {
+    if !rt.seen || stream != rt.stream() { return .None }
+    let .Some(s) = snapshot(index, policy, .None) else {
+        if rt.retry.is_none() || rt.due(now) { rt.retry = .Some(now + 5000) }
+        return .None
+    }
+    rt.retry = .None
+    if s.modes == rt.announced { return .None }
+    rt.announced = s.modes.clone()
+    .Some("{\"type\":\"openchamber:permission-auto-accept.updated\",\"properties\":${rt.full(s, now).body}}")
+}

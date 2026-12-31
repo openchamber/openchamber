@@ -1,0 +1,90 @@
+namespace core
+
+priv fn fragment_flags(c: Call, share: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let flags = c.object()?
+    for key in ["Control", "Schedule", "Web", "Memory", "Knowledge", "Notify", "Image", "Secret", "Usage", "Terminal", "Actions", "Workflow"] {
+        c.set(flags, "include$key", c.boolean(!share))?
+    }
+    c.set(flags, "includeRender", c.boolean(true))?
+    c.set(flags, "includeShare", c.boolean(share))?
+    c.call(c.arg(0), c.undefined(), [flags])?
+}
+
+pub fn core_dynamic_fragment(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entries = fragment_flags(c, false)?
+    let shared = c.get(fragment_flags(c, true)?, "render")?
+    let parts = Vec.new<u64>()
+    parts.push(c.string(r#"      for (const existing of tools.list()) {
+        const ns = existing.options?.namespace
+        if (ns === "browser" || (typeof ns === "string" && ns.startsWith("browser."))) tools.remove(existing.id)
+      }"#)?)
+    for line in folder_rows(c, c.arg(1))? { parts.push(line) }
+    for key in ["control", "schedule", "web", "memory", "knowledge", "notify", "render", "secret", "image", "usage", "terminal", "actions", "workflow"] {
+        let body = c.get(entries, key)?
+        let header = c.string("      if (enabled.$key) {\n")?
+        let remove = match key {
+            "control" => folder_json(c, c.arg(2))?,
+            "schedule" => c.string(r#"["opencode_automation_create","opencode_automation_list","opencode_automation_pause","opencode_automation_resume","opencode_automation_delete","automation_create","automation_list","automation_pause","automation_resume","automation_delete"]"#)?,
+            "image" => c.string(r#"["experimental_image_generate","generate_image"]"#)?,
+            _ => c.null(),
+        }
+        if !missing_value(c, remove)? {
+            header = c.method(header, "concat", [c.string("        for (const id of ")?, remove, c.string(") tools.remove(id)\n")?])?
+        }
+        if key == "render" {
+            body = c.method(c.string("        if (enabled.share) {\n")?, "concat", [shared, c.string("        } else {\n")?, body, c.string("        }\n")?])?
+        }
+        parts.push(c.method(header, "concat", [body, c.string("      }")?])?)
+    }
+    let out = c.object()?
+    c.set(out, "helpers", c.arg(3))?
+    c.set(out, "transformBody", c.method(core.napi.js_list(c.env, parts)?, "join", [c.string("\n")?])?)?
+    c.set(out, "hooksSetup", fragment_hooks(c, c.arg(4))?)?
+    out
+}
+
+priv fn fragment_hooks(c: Call, hooks: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = Vec.new<u64>()
+    rows.push(c.get(hooks, "policy")?)
+    rows.push(c.string(r#"
+    const gateControlTools = async (draft) => {
+      const gated = "#)?)
+    rows.push(folder_json(c, c.get(hooks, "gated")?)?)
+    rows.push(c.string(r#".filter((name) => draft.tools && Object.hasOwn(draft.tools, name))
+      if (gated.length === 0) return
+      const session = await ctx.session.get({ sessionID: draft.sessionID }).catch(() => null)
+      const permissions = session?.permissions ?? session?.data?.permissions
+      const subagent = Boolean(session?.parentID ?? session?.data?.parentID)
+      for (const name of gated) {
+        const allowed = Array.isArray(permissions) && permissions.some((rule) => rule?.action === name && rule?.effect === "allow")
+        if (!allowed || (subagent && name === "#)?)
+    rows.push(folder_json(c, c.get(hooks, "report")?)?)
+    rows.push(c.string(r#")) delete draft.tools[name]
+      }"#)?)
+    rows.push(c.get(hooks, "squad")?)
+    rows.push(c.string(r#"
+    }
+    for (const name of "#)?)
+    rows.push(folder_json(c, c.get(hooks, "model")?)?)
+    rows.push(c.string(r#") {
+      await ctx.session.hook(name, (draft) => {
+        if (resolveConnection()?.tools.knowledge) notePlanSaves(draft)
+      })
+      await ctx.session.hook(name, gateControlTools)
+    }"#)?)
+    rows.push(c.string(r#"
+    await ctx.session.hook("prompt", (event) => {
+      if (!resolveConnection()) return
+      if (isAgentPrompt(event.metadata)) return
+      pendingByUser.set(event.messageID, event.sessionID)
+      if (event.delivery !== "queue") endWaits(event.sessionID)
+    })
+    if (ctx.event?.subscribe) {
+      followUserPrompts(ctx.event.subscribe({ types: ["session.inbox.delivery.changed", "session.inbox.delivered", "session.inbox.cancelled", "session.deleted"] }))
+        .catch((error) => console.warn("[openchamber] stopped following the user's prompts:", error?.message ?? error))
+    }"#)?)
+    rows.push(c.get(hooks, "pool")?)
+    rows.push(c.get(hooks, "lead")?)
+    rows.push(c.get(hooks, "subagent")?)
+    c.method(core.napi.js_list(c.env, rows)?, "join", [c.string("")?])?
+}

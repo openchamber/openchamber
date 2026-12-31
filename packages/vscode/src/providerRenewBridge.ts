@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { ENTERPRISE_MODE_ERROR, isEnterpriseMode } from '../../web/server/lib/enterprise-mode.js';
-import { renewProviderAccount } from '../../web/server/lib/opencode/login-exchange.js';
+import { ENTERPRISE_MODE_ERROR, isEnterpriseMode } from '../../host-shared/lib/enterprise-mode.js';
+import { renewProviderAccount } from '../../host-shared/lib/opencode/login-exchange.js';
 import type { BridgeResponse } from './bridge';
 
 const renewAccountPayloadSchema = z.object({ credentialId: z.string().trim().min(1) });

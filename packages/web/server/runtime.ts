@@ -229,6 +229,7 @@ import { openCodePluginDelivery } from './lib/guests/opencode-plugin.js';
 import { createSessionDirectoryCanonicalizer, relocateSessionsFromDriveTargets } from './lib/opencode/directory-canonicalization.js';
 import { createLimitFailover } from './lib/limit-failover/wiring.js';
 import { prepareInstanceDir } from './lib/opencode/instance-dir.js';
+import { holdProfile } from './lib/message-queue/profile-owner.js';
 import { createOpenChamberSessionService, type SessionCreatedEvent } from './lib/openchamber-sessions/routes.js';
 import { createSessionMetadataStore, createOpenCodeSessionMetadata, type MetadataDecider, type MetadataReadOptions, type SessionMetadata } from './lib/openchamber-sessions/session-metadata-store.js';
 import { createUnreadBaseline } from './lib/openchamber-sessions/unread-baseline.js';
@@ -442,6 +443,9 @@ const OPENCHAMBER_DEFAULT_CONFIG_ROOT = path.join(os.homedir(), '.config', 'open
 const OPENCHAMBER_USER_CONFIG_ROOT = process.env.OPENCHAMBER_DATA_DIR
   ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
   : OPENCHAMBER_DEFAULT_CONFIG_ROOT;
+const managedProcessRegistry = createWebManagedProcessRegistry(OPENCHAMBER_USER_CONFIG_ROOT);
+const managedInstanceId = managedProcessRegistry.supportsRecovery ? `${process.pid}-${crypto.randomUUID()}` : String(process.pid);
+const inheritedReceipts = holdProfile(OPENCHAMBER_USER_CONFIG_ROOT, managedInstanceId);
 const OPENCHAMBER_USER_THEMES_DIR = path.join(OPENCHAMBER_USER_CONFIG_ROOT, 'themes');
 const OPENCHAMBER_PROJECTS_CONFIG_DIR = path.join(OPENCHAMBER_USER_CONFIG_ROOT, 'projects');
 const OPENCHAMBER_CHATS_DIR = process.env.OPENCHAMBER_CHATS_DIR && process.env.OPENCHAMBER_CHATS_DIR.trim()
@@ -1239,6 +1243,7 @@ const autoReviewRuntime = createAutoReviewRuntime({
 });
 
 const messageQueueRuntime = createMessageQueueRuntime({
+  inheritedReceipts,
   globalEventHub: globalMessageStreamHub,
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
@@ -1740,8 +1745,6 @@ const openCodeLifecycleState = {
   set resolvedWslDistro(value: typeof resolvedWslDistro) { resolvedWslDistro = value; },
 };
 
-const managedProcessRegistry = createWebManagedProcessRegistry(OPENCHAMBER_DATA_DIR);
-const managedInstanceId = managedProcessRegistry.supportsRecovery ? `${process.pid}-${crypto.randomUUID()}` : String(process.pid);
 const openCodeLifecycleRuntime = createOpenCodeLifecycleRuntime({
   state: openCodeLifecycleState,
   managedProcessRegistry,

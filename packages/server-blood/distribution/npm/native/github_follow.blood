@@ -1,0 +1,356 @@
+namespace core
+
+priv fn gh_follow_events_of(c: Call, previous: u64, next: u64) -> Vec<str> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let events: Vec<str> = []
+    let state = c.text(c.get(next, "state")?)?
+    if state == "merged" || state == "closed" { events.push(move state); return events }
+    let waiting = gh_truth(c, c.get(previous, "isInMergeQueue")?)? || gh_truth(c, c.get(previous, "autoMergeRequest")?)?
+    if waiting && !gh_truth(c, c.get(next, "isInMergeQueue")?)? && !gh_truth(c, c.get(next, "autoMergeRequest")?)? { events.push("removed") }
+    if core.napi.js_is(c.env, gh_path(c, next, ["checks", "state"])?, "failure")? && (!core.napi.js_is(c.env, gh_path(c, previous, ["checks", "state"])?, "failure")? || !core.napi.js_same(c.env, c.get(previous, "headSha")?, c.get(next, "headSha")?)?) { events.push("checks-failed") }
+    events
+}
+
+pub fn gh_follow_events(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out: Vec<u64> = []
+    for event in gh_follow_events_of(c, c.arg(0), c.arg(1))? { out.push(c.string(event)?) }
+    core.napi.js_list(c.env, out)?
+}
+
+priv fn gh_map_new(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])? }
+priv fn gh_array_from(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.method(core.napi.js_global(c.env, "Array")?, "from", [value])? }
+priv fn gh_resolved(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.method(core.napi.js_global(c.env, "Promise")?, "resolve", [value])? }
+priv fn gh_follow_now(c: Call, state: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.call(c.get(state, "now")?, c.undefined(), [])? }
+
+pub fn gh_follow(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = c.arg(0)
+    let opts = c.arg(1)
+    let state = c.object()?
+    c.set(state, "deps", deps)?
+    c.set(state, "notify", c.get(opts, "notify")?)?
+    let now = c.get(opts, "now")?
+    c.set(state, "now", if gh_defined(c, now)? { now } else { c.get(core.napi.js_global(c.env, "Date")?, "now")? })?
+    let project = c.get(opts, "resolveProjectDirectory")?
+    c.set(state, "project", if gh_defined(c, project)? { project } else { c.get(deps, "primary")? })?
+    c.set(state, "entries", gh_map_new(c)?)?
+    c.set(state, "cancelling", gh_map_new(c)?)?
+    c.set(state, "queue", gh_resolved(c, c.undefined())?)?
+    let storage = c.method(deps, "storage", [c.get(opts, "dataDir")?])?
+    c.set(state, "storage", storage)?
+    let load = gh_await(c, try c.method(storage, "read", []), state, "github.followLoaded", "")?
+    c.set(state, "loaded", load)?
+    let _ = c.method(load, "catch", [c.closure("github.followWarning", c.string("load")?)?])?
+    let api = c.object()?
+    for key in ["attach", "onMutationStarting", "onMutationSucceeded", "stop", "accept"] {
+        c.set(api, key, c.closure("github.follow.$key", state)?)?
+    }
+    api
+}
+
+pub fn gh_follow_warning(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let stage = c.text(c.receiver())?
+    c.method(core.napi.js_global(c.env, "console")?, "warn", [c.string("[merge-follow] $stage failed:")?, c.get(c.arg(0), "message")?])?
+}
+
+pub fn gh_follow_loaded(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let deps = c.get(state, "deps")?
+    if gh_missing(c, c.arg(0))? { return c.method(c.get(state, "storage")?, "backup", [gh_follow_now(c, state)?])? }
+    for value in gh_values(c, c.arg(0))? {
+        let entry = gh_parsed(c, c.get(deps, "entry")?, value)?
+        if gh_missing(c, entry)? { continue }
+        let raw = c.get(entry, "item")?
+        if !gh_truth(c, c.method(deps, "isTrackedItemInput", [raw])?)? { continue }
+        let item = c.method(deps, "parseTrackedItem", [raw])?
+        if !core.napi.js_is(c.env, gh_field(c, item, "provider")?, "github")? || !core.napi.js_is(c.env, c.get(item, "kind")?, "pull")? { continue }
+        c.set(entry, "item", item)?
+        let _ = c.method(c.get(state, "entries")?, "set", [c.method(deps, "trackedItemKey", [item])?, entry])?
+    }
+    c.undefined()
+}
+
+priv fn gh_interest(c: Call, state: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let service = c.get(state, "service")?
+    if gh_missing(c, service)? { return }
+    let interest = gh_map_new(c)?
+    if !gh_truth(c, c.get(state, "stopped")?)? {
+        for pair in gh_values(c, gh_array_from(c, c.get(state, "entries")?)?)? {
+            let _ = c.method(interest, "set", [c.get(pair, "0")?, gh_path(c, pair, ["1", "item"])?])?
+        }
+    }
+    let _ = c.method(service, "setServerInterest", [c.string("github-user-merges")?, interest])?
+}
+
+priv fn gh_serialize(c: Call, state: u64, job: u64, name: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let queue = c.get(state, "queue")?
+    c.set(job, "state", state)?
+    let ready = if name == "github.releaseCount" { queue } else { c.method(queue, "then", [c.closure("github.followReady", state)?])? }
+    let result = c.method(ready, "then", [c.closure(name, job)?])?
+    c.set(state, "queue", c.method(result, "catch", [c.closure("github.fallback", state)?])?)?
+    result
+}
+
+pub fn gh_follow_ready(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.get(c.receiver(), "loaded")? }
+
+priv fn gh_unsubscribe(c: Call, state: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let unsubscribe = c.get(state, "unsubscribe")?
+    if !gh_missing(c, unsubscribe)? { let _ = c.call(unsubscribe, c.undefined(), [])? }
+    c.set(state, "unsubscribe", c.null())?
+}
+
+pub fn gh_follow_attach(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    c.set(state, "stopped", c.boolean(false))?
+    c.set(state, "service", c.arg(0))?
+    gh_unsubscribe(c, state)?
+    c.set(state, "unsubscribe", c.method(c.arg(0), "subscribe", [c.closure("github.followUpdate", state)?])?)?
+    gh_serialize(c, state, c.object()?, "github.followRefresh")?
+}
+
+pub fn gh_follow_refresh(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.get(c.receiver(), "state")?
+    gh_interest(c, state)?
+    let service = c.get(state, "service")?
+    if gh_missing(c, service)? { gh_ordinary_error(c, "Tracked items service is not attached")? }
+    let items: Vec<u64> = []
+    for pair in gh_values(c, gh_array_from(c, c.get(state, "entries")?)?)? { items.push(gh_path(c, pair, ["1", "item"])?) }
+    let _ = c.method(service, "refresh", [core.napi.js_list(c.env, items)?])?
+    c.undefined()
+}
+
+pub fn gh_follow_stop(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    c.set(state, "stopped", c.boolean(true))?
+    gh_unsubscribe(c, state)?
+    gh_interest(c, state)?
+    c.method(c.get(state, "queue")?, "then", [c.closure("github.fallback", state)?])?
+}
+
+pub fn gh_follow_accept(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let job = c.object()?
+    c.set(job, "records", c.arg(0))?
+    gh_serialize(c, c.receiver(), job, "github.followApply")?
+}
+
+pub fn gh_follow_update(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(gh_follow_accept(c)?, "catch", [c.closure("github.followWarning", c.string("update")?)?])?
+    c.undefined()
+}
+
+priv fn gh_follow_job(c: Call, starting: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let context = c.get(input, "context")?
+    if !core.napi.js_is(c.env, c.get(context, "provider")?, "github")? || !core.napi.js_is(c.env, c.get(input, "kind")?, "change-request-merge")? { return c.null() }
+    if !starting && gh_truth(c, c.get(input, "replayed")?)? { return c.null() }
+    let cancel = gh_truth(c, gh_path(c, input, ["input", "cancel"])?)?
+    let record = c.get(input, "record")?
+    let target = if starting { c.get(input, "target")? } else { c.get(record, "target")? }
+    if starting && (!cancel || gh_missing(c, target)?) { return c.null() }
+    let raw = c.object()?
+    c.set(raw, "provider", c.string("github")?)?
+    c.set(raw, "kind", c.string("pull")?)?
+    gh_copy(c, raw, context, ["instance", "accountId"])?
+    c.set(raw, "owner", gh_path(c, target, ["project", "owner"])?)?
+    c.set(raw, "repo", gh_path(c, target, ["project", "name"])?)?
+    c.set(raw, "number", c.get(target, "number")?)?
+    let deps = c.get(c.receiver(), "deps")?
+    let item = c.method(deps, "parseTrackedItem", [raw])?
+    if gh_missing(c, item)? { return c.null() }
+    let job = c.object()?
+    c.set(job, "state", c.receiver())?
+    c.set(job, "item", item)?
+    c.set(job, "key", c.method(deps, "trackedItemKey", [item])?)?
+    if !starting {
+        c.set(job, "input", c.get(input, "input")?)?
+        c.set(job, "record", record)?
+        c.set(job, "outcome", gh_path(c, record, ["result", "outcome"])?)?
+        c.set(job, "remove", c.boolean(cancel || gh_truth(c, gh_path(c, record, ["result", "merged"])?)?))?
+    }
+    job
+}
+
+priv fn gh_cancel_count(c: Call, job: u64, release: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let map = gh_path(c, job, ["state", "cancelling"])?
+    let key = c.get(job, "key")?
+    let prior = c.method(map, "get", [key])?
+    let count = if gh_missing(c, prior)? { 0.0 } else { core.napi.js_f64(c.env, prior)? }
+    if release && count <= 1.0 { let _ = c.method(map, "delete", [key])? }
+    else { let _ = c.method(map, "set", [key, c.number(if release { count - 1.0 } else { count + 1.0 })?])? }
+}
+
+pub fn gh_follow_starting(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let job = gh_follow_job(c, true)?
+    if gh_missing(c, job)? { return c.null() }
+    gh_cancel_count(c, job, false)?
+    c.closure("github.releaseFollow", job)?
+}
+
+pub fn gh_release_follow(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let job = c.receiver()
+    if !gh_truth(c, c.get(job, "released")?)? {
+        c.set(job, "released", c.boolean(true))?
+        let _ = gh_serialize(c, c.get(job, "state")?, job, "github.releaseCount")?
+    }
+    c.undefined()
+}
+
+pub fn gh_release_count(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_cancel_count(c, c.receiver(), true)?; c.undefined() }
+
+pub fn gh_follow_success(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let job = gh_follow_job(c, false)?
+    if gh_missing(c, job)? { return c.undefined() }
+    let outcome = gh_name(c, c.get(job, "outcome")?)?
+    let waiting = outcome == "queued" || outcome == "auto-merge" || outcome == "merging"
+    c.set(job, "waiting", c.boolean(waiting))?
+    if waiting && !gh_truth(c, c.get(job, "remove")?)? {
+        let dir = gh_path(c, c.arg(0), ["context", "directory"])?
+        let folder = if gh_missing(c, dir)? { c.undefined() } else { c.method(dir, "trim", [])? }
+        if gh_truth(c, folder)? {
+            c.set(job, "directory", folder)?
+            let read = c.call(c.get(state, "project")?, c.undefined(), [folder])?
+            let safe = c.method(read, "catch", [c.closure("github.fallback", state)?])?
+            return c.method(safe, "then", [c.closure("github.followDirectory", job)?])?
+        }
+        return c.method(gh_resolved(c, c.undefined())?, "then", [c.closure("github.followDirectory", job)?])?
+    }
+    gh_serialize(c, state, job, "github.followMutation")?
+}
+
+pub fn gh_follow_directory(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let job = c.receiver()
+    if !gh_missing(c, c.arg(0))? {
+        let project = c.method(c.arg(0), "trim", [])?
+        if gh_truth(c, project)? { c.set(job, "directory", project)? }
+    }
+    gh_serialize(c, c.get(job, "state")?, job, "github.followMutation")?
+}
+
+pub fn gh_follow_mutation(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let job = c.receiver()
+    let state = c.get(job, "state")?
+    let map = c.get(state, "entries")?
+    let key = c.get(job, "key")?
+    let prior = c.method(map, "get", [key])?
+    c.set(job, "previous", prior)?
+    if gh_truth(c, c.get(job, "remove")?)? {
+        if gh_missing(c, prior)? { return c.undefined() }
+        let _ = c.method(map, "delete", [key])?
+        return gh_follow_write(c, state, job)?
+    }
+    if !gh_truth(c, c.get(job, "waiting")?)? { return c.undefined() }
+    if gh_missing(c, prior)? && core.napi.js_f64(c.env, c.get(map, "size")?)? >= 200.0 { gh_ordinary_error(c, "Too many followed pull requests")? }
+    let entry = c.object()?
+    gh_copy(c, entry, job, ["item", "directory"])?
+    c.set(entry, "startedAt", gh_follow_now(c, state)?)?
+    let last = c.object()?
+    c.set(last, "state", c.string("open")?)?
+    c.set(last, "headSha", gh_path(c, job, ["record", "target", "headSha"])?)?
+    let outcome = c.get(job, "outcome")?
+    c.set(last, "isInMergeQueue", c.boolean(core.napi.js_is(c.env, outcome, "queued")?))?
+    let auto = c.null()
+    if core.napi.js_is(c.env, outcome, "auto-merge")? {
+        auto = c.object()?
+        let date = core.napi.js_new(c.env, core.napi.js_global(c.env, "Date")?, [gh_follow_now(c, state)?])?
+        c.set(auto, "enabledAt", c.method(date, "toISOString", [])?)?
+        let method = c.string(gh_string(c, gh_path(c, job, ["input", "method"])?)?)?
+        c.set(auto, "mergeMethod", c.method(method, "toUpperCase", [])?)?
+    }
+    c.set(last, "autoMergeRequest", auto)?
+    c.set(entry, "last", last)?
+    let _ = c.method(map, "set", [key, entry])?
+    gh_follow_write(c, state, job)?
+}
+
+priv fn gh_follow_write(c: Call, state: u64, job: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let values = c.method(c.get(state, "entries")?, "values", [])?
+    let args = [gh_array_from(c, values)?]
+    let storage = c.get(state, "storage")?
+    gh_await(c, try c.method(storage, "write", args), job, "github.followWritten", "github.followRollback")?
+}
+
+pub fn gh_follow_rollback(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let job = c.receiver()
+    let state = c.get(job, "state")?
+    let entries = c.get(state, "entries")?
+    let prior = c.get(job, "previous")?
+    let key = c.get(job, "key")?
+    if gh_defined(c, c.get(job, "records")?)? { c.set(state, "entries", prior)? }
+    else if gh_missing(c, prior)? { let _ = c.method(entries, "delete", [key])? }
+    else { let _ = c.method(entries, "set", [key, prior])? }
+    core.napi.js_throw(c.env, c.arg(0))?
+    c.undefined()
+}
+
+pub fn gh_follow_written(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let job = c.receiver()
+    let state = c.get(job, "state")?
+    gh_interest(c, state)?
+    if gh_defined(c, c.get(job, "records")?)? {
+        let chain = gh_resolved(c, c.undefined())?
+        for item in gh_values(c, c.get(job, "notifications")?)? {
+            let frame = core.napi.js_list(c.env, [c.get(state, "notify")?, item])?
+            let sent = c.method(chain, "then", [c.closure("github.followNotify", frame)?])?
+            chain = c.method(sent, "catch", [c.closure("github.followWarning", c.string("notification")?)?])?
+        }
+        return c.method(chain, "then", [c.closure("github.fallback", state)?])?
+    }
+    let service = c.get(state, "service")?
+    if !gh_missing(c, service)? && !gh_truth(c, c.get(job, "remove")?)? {
+        let _ = c.method(service, "refresh", [core.napi.js_list(c.env, [c.get(job, "item")?])?])?
+    }
+    c.undefined()
+}
+
+pub fn gh_follow_notify(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.call(gh_saved(c, 0)?, c.undefined(), [gh_saved(c, 1)?])? }
+
+pub fn gh_follow_apply(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let job = c.receiver()
+    let state = c.get(job, "state")?
+    let deps = c.get(state, "deps")?
+    let entries = c.get(state, "entries")?
+    let json = core.napi.js_global(c.env, "JSON")?
+    let notifications: Vec<u64> = []
+    let changed = false
+    for record in gh_values(c, c.get(job, "records")?)? {
+        let key = c.get(record, "key")?
+        let entry = c.method(entries, "get", [key])?
+        if gh_missing(c, entry)? { continue }
+        let next = gh_parsed(c, c.get(deps, "snapshot")?, c.get(record, "state")?)?
+        if gh_missing(c, next)? { continue }
+        let time = c.get(record, "requestedAt")?
+        if gh_missing(c, time)? { time = c.get(record, "fetchedAt")? }
+        let seen = c.get(entry, "observedAt")?
+        let stamp = c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [time])?
+        let at = core.napi.js_f64(c.env, stamp)?
+        let status = c.text(c.get(next, "state")?)?
+        if status != "merged" && (at < core.napi.js_f64(c.env, c.get(entry, "startedAt")?)? || at < (if gh_missing(c, seen)? { 0.0 } else { core.napi.js_f64(c.env, seen)? })) { continue }
+        let last = c.get(entry, "last")?
+        if core.napi.js_same(c.env, c.method(json, "stringify", [last])?, c.method(json, "stringify", [next])?)? { continue }
+        if !changed {
+            c.set(job, "previous", core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [entries])?)?
+            changed = true
+        }
+        if status == "merged" || status == "closed" { let _ = c.method(entries, "delete", [key])? }
+        else {
+            let updated = gh_identity(c, entry)?
+            c.set(updated, "observedAt", time)?
+            c.set(updated, "last", next)?
+            let _ = c.method(entries, "set", [key, updated])?
+        }
+        for event in gh_follow_events_of(c, last, next)? {
+            if event == "removed" && gh_truth(c, c.method(c.get(state, "cancelling")?, "has", [key])?)? { continue }
+            let item = c.get(entry, "item")?
+            let host = c.text(c.method(deps, "threadInstance", [item])?)?
+            let url = "https://$host/${c.text(c.get(item, "owner")?)?}/${c.text(c.get(item, "repo")?)?}/pull/${gh_string(c, c.get(item, "number")?)?}"
+            let note = c.object()?
+            c.set(note, "item", item)?
+            c.set(note, "event", c.string(event)?)?
+            c.set(note, "url", c.string(url)?)?
+            c.set(note, "directory", gh_or_null(c, c.get(entry, "directory")?)?)?
+            notifications.push(note)
+        }
+    }
+    if !changed { return c.undefined() }
+    c.set(job, "notifications", core.napi.js_list(c.env, notifications)?)?
+    gh_follow_write(c, state, job)?
+}

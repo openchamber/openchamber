@@ -1,0 +1,65 @@
+namespace server
+
+priv fn local_pull_start(tool:str,input:std.json.Value) -> bool {
+    tool == "openchamber" && field_text(input,"action") == "wait.start" && field_text(input,"source").trim() == "pr"
+}
+
+// Keep the project grant and journal on the launch root. Only requests to
+// Core for this session use its linked checkout, including after a restart.
+priv fn local_pull_access(config:Access,path:str) -> Option<Access>
+    needs { std.sys.Fs,std.os.Libc,ocrepo.Native } {
+    if path == config.root { return .Some(config.clone()) }
+    if !config.managed || config.supervised.is_some() || !config.satellite.is_empty() || !config.move_session.is_empty() ||
+        config.automation_root.path != config.root || fork_root(config.root) != config.automation_root ||
+        !valid_profile(config) || !ocdirlock.rooted(path) || resolved_path(path) != path { return .None }
+    let origin = repo_bind(config.root)?
+    let co = repo_bind(path)?
+    if co.root != path || co.git_dir == co.common_dir || co.common_dir != origin.common_dir ||
+        !refs_peer(config,co) || refusal(config,config.root,false).is_some() { return .None }
+    let reg = provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } { tree_registration(co) }?
+    if reg.path != path { return .None }
+    let child = config.clone()
+    child.root = path.clone()
+    child.session_work_root = fork_root(path)
+    if child.session_work_root.path != path { return .None }
+    if inside(path,config.profile.path) {
+        let key = std.enc.hex_32(std.crypto.sha256(origin.common_dir))
+        if (std.path.parent(path) ?? "") != "${config.profile.path}/worktrees/$key" { return .None }
+        child.session_tree_root = config.automation_root.clone()
+        if !session_tree_profile(child) { return .None }
+    }
+    .Some(child)
+}
+
+priv fn local_pull_caller(config:Access,id:str,pin:Profile) -> Option<DispatchSession>
+    needs { http.Client,std.sys.Fs,std.os.Libc,ocrepo.Native,occapabilities.Idna } {
+    if !lead_id(id) || pin.path.is_empty() { return .None }
+    let child = local_pull_access(config,pin.path)?
+    let row = if child.root == config.root { queue_target(child,id,3000)? } else { move_read(config,"/$id")? }
+    if fork_root(child.root) != pin || !timer_permitted(config,row,child.root) { return .None }
+    dispatch_row(child,id,squad_fields([("data",row)]),"wait.start")
+}
+
+priv fn local_pull_current(config:Access,id:str,path:str) -> bool
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,ocrepo.Native,occapabilities.Idna } {
+    let child = local_pull_access(config,path) ?? return false
+    let (status,row) = timer_lookup(child,id,config.root,"wait.start")
+    status == 200 && local_wait_allowed(config,row)
+}
+
+// Profile-owned worktrees cannot use queue_fetch: its linked-tree exception
+// is reserved for scheduled prompts. Limit this path to a journaled wake.
+priv fn local_pull_request(child:Access,post:ocwait.Post,part:str) -> Option<http.ClientResponse>
+    needs { http.Client,std.sys.Fs,std.os.Libc } {
+    if !child.managed || child.session_tree_root.path.is_empty() || child.session_tree_root.path == child.root ||
+        !lead_id(post.session) || child.watch_owner != post.session || !safe_id(post.message) || child.upstream == 0 || !queue_authorized(child) ||
+        !session_tree_profile(child) || fork_root(child.session_tree_root.path) != child.session_tree_root ||
+        fork_root(child.root) != child.session_work_root || refusal(child,child.root,false).is_some() { return .None }
+    let base = "/api/session/${post.session}"
+    match part {
+        "inbox" => execute(child,"$base/inbox",.None),
+        "history" => execute(child,"$base/message/${post.message}",.None),
+        "send" => execute(child,"$base/synthetic",.Some(post.json.clone())),
+        _ => .None,
+    }
+}

@@ -1,0 +1,51 @@
+namespace server
+
+priv fn installed() -> Vec<str> {
+    ["api.health.v1", "api.raw-file.v1", "realtime.sse.v1", "realtime.websocket.global-events.v1",
+        "terminal.websocket.v1", "api.message-part-shells.v1", "api.cold-message-window.v1"]
+}
+
+priv struct RewindProbe {
+    process: str = ""
+    result: occapabilities.Rewind = .Pending
+}
+
+priv fn rewind_support(config: Access, mut cache: RewindProbe) -> occapabilities.Rewind needs { http.Client } {
+    if !revert_host(config) { return .Unsupported }
+    if config.upstream == 0 { return .Pending }
+    let state = info(config, 500) ?? return .Pending
+    if state.status != 200 { return .Pending }
+    let doc = std.json.Value.parse_bytes(state.body) ?? return .Pending
+    let pid = (doc.get("pid") ?? .Null).as_u64() ?? 0
+    let key = "${config.upstream}:$pid:${field_text(doc, "version")}"
+    if pid != 0 && cache.process == key { return cache.result }
+    let req = signed_request(config, "/openapi.json", .None) ?? return .Pending
+    let timeout = http.ClientTimeout { connect_ms: 500, total_ms: 500, headers_ms: 500 }
+    let reply = http.Client.execute(req.with_timeout(timeout).with_max_response_bytes(4194304)) ?? return .Pending
+    if reply.status >= 500 { return .Pending }
+    let spec = std.json.Value.parse_bytes(reply.body) ?? .Null
+    let route = (spec.get("paths") ?? .Null).get("/api/session/{sessionID}/revert/conversation-only") ?? .Null
+    cache.process = key
+    cache.result = if reply.status == 200 && route.get_view("post").is_some() { .Supported } else { .Unsupported }
+    cache.result
+}
+
+priv fn capabilities(route: u32, config: Access, rewind: std.sync.Mutex<RewindProbe>) -> http.Response
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, http.Client } {
+    if route == 140 {
+        let features = installed()
+        if config.upstream != 0 { features.push("api.session-roots-only.v1") }
+        return json(200, occapabilities.version(occapabilities.Server {
+            version: config.version.clone(), runtime: "blood", started_at: config.started.clone(), server_id: config.server_id.clone(),
+            capabilities: features,
+            rewind: rewind.with { mut cache => rewind_support(config, mut cache) },
+        }))
+    }
+    if route == 142 {
+        let .Some(env) = config.policy else { return problem(503, "Policy unavailable") }
+        return json(200, std.json.encode(env.policy()))
+    }
+    if !valid_profile(config) { return problem(503, "Private profile unavailable") }
+    let names = occapabilities.environment(config.profile.path) catch { error => return json(500, error.json()) }
+    json(200, std.json.encode(names))
+}

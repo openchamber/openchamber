@@ -36,10 +36,10 @@ if (process.platform === "darwin") local("only registered worktrees inherit matc
   const portable = JSON.stringify({ code: "compiled", map: { version: 3, sources: [`@@openchamber-checkout-root@@/${module}`], sourcesContent: [source] } })
   function prepare(path) {
     mkdirSync(join(path, "packages/ui/src"), { recursive: true })
-    mkdirSync(join(path, "packages/web"), { recursive: true })
+    mkdirSync(join(path, "packages/ui/browser"), { recursive: true })
     mkdirSync(join(path, "scripts/verify"), { recursive: true })
     writeFileSync(join(path, module), source)
-    for (const name of ["bun.lock", "packages/web/vite.config.ts", "packages/web/vite-react-babel-cache.ts", ...standInputs]) writeFileSync(join(path, name), "same")
+    for (const name of ["bun.lock", "packages/ui/browser/vite.config.ts", "packages/ui/browser/vite-react-babel-cache.ts", ...standInputs]) writeFileSync(join(path, name), "same")
     for (const name of ["@vitejs/plugin-react", "babel-plugin-react-compiler", "vite"]) {
       const folder = join(path, "node_modules", name)
       mkdirSync(folder, { recursive: true })

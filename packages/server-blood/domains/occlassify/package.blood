@@ -1,0 +1,8 @@
+Package {
+    name: "occlassify"
+    ffi: Ffi {
+        symbols: ["occlassify_resolve_*"]
+        common: Link { c_sources: ["resolve.c"] }
+        windows: Link { libs: ["ws2_32"] }
+    }
+}

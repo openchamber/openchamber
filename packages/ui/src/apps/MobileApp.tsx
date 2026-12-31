@@ -31,7 +31,9 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { MobileToaster } from './MobileToaster';
 import { usePwaInstallPrompt } from '@/hooks/usePwaInstallPrompt';
 import { usePushVisibilityBeacon } from '@/hooks/usePushVisibilityBeacon';
+import { useInitializationRetry } from '@/hooks/useInitializationRetry';
 import { useKeepScreenAwake } from '@/hooks/useKeepScreenAwake';
+import { useMobileRuntimeReset } from '@/hooks/useMobileRuntimeReset';
 import { useRouter } from '@/hooks/useRouter';
 import { useTerminalSessionKeepalive } from '@/hooks/useTerminalSessionKeepalive';
 import { useUpdatePolling } from '@/hooks/useUpdatePolling';
@@ -48,12 +50,14 @@ import { useGuestMarksSync } from '@/hooks/useGuestMarksSync';
 import { subscribeMobilePlanRequests, type MobilePlan } from './mobilePlanRequests';
 import { opencodeClient } from '@/lib/opencode/client';
 import type { RuntimeAPIs } from '@/lib/api/types';
+import { isAppInBackground, subscribeAppActivity } from '@/lib/appActivity';
 import { readTabletLayout, useOrientation, useTabletLayout } from '@/lib/device';
 import { useHardwareKeyboard } from '@/lib/hardwareKeyboard';
 import { useI18n } from '@/lib/i18n';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 import { captureRuntimeInstance, getRuntimeApiBaseUrl, subscribeRuntimeEndpointChanged, switchRuntimeEndpoint, MOBILE_DISCONNECTED_RUNTIME_KEY } from '@/lib/runtime-switch';
 import { ServerUnavailableScreen } from '@/components/connection/ServerUnavailableScreen';
+import { useServerAvailabilityStore } from '@/lib/serverAvailability';
 import { hasReachedCurrentServer, useReachedCurrentServer } from '@/components/connection/connectionRecovery';
 import { subscribeActiveRelayTunnelStatus } from '@/lib/relay/runtime-tunnel';
 import { isRelayLimitReached } from '@/lib/relay/tunnel-client';
@@ -76,9 +80,10 @@ import { SyncProvider } from '@/sync/sync-context';
 import { toast } from '@/components/ui';
 
 import { SyncAppEffects } from './AppEffects';
-import { BusyDots } from '@/components/ui/busy-dots';
 import { MobileAccountSheets } from './MobileAccountSheets';
 import type { MobileConnectionNotice } from './MobileConnectionWelcome';
+import { MobileConnectingSplash } from './MobileConnectingSplash';
+import { autoConnectNoticeFor } from './autoConnectNotice';
 import { MobileDisconnectedHome } from './MobileOfflinePages';
 import { MobileHeader } from './MobileHeader';
 import { MobileInstancesSurface } from './MobileInstancesSurface';
@@ -104,14 +109,15 @@ import { MobileAppScope, type MobileAppActions } from './MobileAppScope';
 import { autoConnectLastInstance, getAutoConnectTargetLabel, logMobileConnectEvent, reprobeActiveConnection, resumeMobileConnection, suppressAutoConnectUntilManualConnect, type AutoConnectOutcome } from './mobileConnections';
 import { isCapacitorMobileApp, useAndroidParentSessionBack, useMobileBackHandlers, useMobileWebBackButton, useNativeMobileChrome, useNativeMobileLifecycle } from './mobileNativeChrome';
 import { shellColumnClasses } from './mobileWindowTop';
-import { reconnectAppForTransportSwitch, resetAppForRuntimeEndpointChange } from './runtimeEndpointReset';
+import { isSameDevice } from './runtimeEndpointReset';
 import { useAppFontEffects } from './useAppFontEffects';
 import { useFontsReady } from './useFontsReady';
 import { hasPendingSessionLink, useDeepLinkSource } from './deepLinkNavigation';
 import { useMobileDeepLinkHandlers } from './useMobileDeepLinkHandlers';
-import { useEdgeSwipe } from './useEdgeSwipe';
-import { useMobileChatInsets } from '@/lib/mobileChatInsets';
+import { useMobileDrawerSwipes } from './useMobileDrawerSwipes';
+import { chatInsetsOfPanels, useMobileChatInsets } from '@/lib/mobileChatInsets';
 import { useNativePushRegistration } from './useNativePushRegistration';
+import { useUnreachableRouteRecheck } from '@/hooks/useUnreachableRouteRecheck';
 import { useNativeWidgetSync } from './useNativeWidgetSync';
 import { IpadSidebarResizeHandle } from './IpadSidebarResizeHandle';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
@@ -339,9 +345,9 @@ const MobileShell: React.FC<{
   const offEnd = direction === 'rtl' ? '-100%' : '100%';
 
   React.useEffect(() => {
-    useMobileChatInsets.setState({ left: sidebarWidth, right: workspacePanelWidth });
+    useMobileChatInsets.setState(chatInsetsOfPanels(sidebarWidth, workspacePanelWidth, direction));
     return () => useMobileChatInsets.setState({ left: 0, right: 0 });
-  }, [sidebarWidth, workspacePanelWidth]);
+  }, [direction, sidebarWidth, workspacePanelWidth]);
 
   useChatWidthAttribute();
 
@@ -369,14 +375,11 @@ const MobileShell: React.FC<{
   }), [showChat, openChangesSurface, openFilesSurface, openSurface]);
 
   const chatMainRef = React.useRef<HTMLElement>(null);
-  const openSessionsFromEdge = () => {
-    if (isTabletLayout) setSidebarOpen(true);
-    else setSessionsSheetOpen(true);
-  };
-  const openWorkspaceFromEdge = () => openWorkspace();
-  useEdgeSwipe(chatMainRef, {
-    onLeftEdgeSwipe: direction === 'rtl' ? openWorkspaceFromEdge : openSessionsFromEdge,
-    onRightEdgeSwipe: direction === 'rtl' ? openSessionsFromEdge : openWorkspaceFromEdge,
+  const { sessionsDrag, workspaceDrag } = useMobileDrawerSwipes(chatMainRef, {
+    tablet: isTabletLayout,
+    covered: Boolean(sessionsSheetOpen || workspaceOpen || activeSurface || openPlan || openReceivedPage || guestPage),
+    openSessions: () => (isTabletLayout ? setSidebarOpen : setSessionsSheetOpen)(true),
+    openWorkspace: () => openWorkspace(),
   });
 
   const { settingsBackRef, previewBackRef, parentSessionBackRef, registerSettingsBackHandler, registerPreviewBackHandler, registerParentSessionBack } = useMobileBackHandlers();
@@ -490,7 +493,7 @@ const MobileShell: React.FC<{
           >
             <div
               className={columns.sidebar}
-              style={{ width: 'var(--oc-ipad-sidebar-width)', overflowX: 'hidden', paddingTop: 'var(--oc-safe-area-top, 0px)', translate: leftSlide.inPlace ? undefined : offStart }}
+              style={{ width: 'var(--oc-ipad-sidebar-width)', overflowX: 'hidden', paddingTop: 'var(--oc-mobile-header-top, 0px)', translate: leftSlide.inPlace ? undefined : offStart }}
             >
               <ErrorBoundary>
                 <MobileSessionsSheet
@@ -537,6 +540,7 @@ const MobileShell: React.FC<{
         {!isTabletLayout ? (
           <MobileSessionsSheet
             open={sessionsSheetOpen}
+            dragRef={sessionsDrag}
             onOpenChange={setSessionsSheetOpen}
             footer={sessionsFooter}
           />
@@ -559,10 +563,11 @@ const MobileShell: React.FC<{
         >
           <div
             className={columns.workspace}
-            style={{ width: 'var(--oc-ipad-sidebar-width)', overflowX: 'hidden', paddingTop: 'var(--oc-safe-area-top, 0px)', translate: workspaceSlide.inPlace ? undefined : offEnd }}
+            style={{ width: 'var(--oc-ipad-sidebar-width)', overflowX: 'hidden', paddingTop: 'var(--oc-mobile-header-top, 0px)', translate: workspaceSlide.inPlace ? undefined : offEnd }}
           >
             <ErrorBoundary>
               <MobileWorkspaceDrawer
+                dragRef={isTabletLayout ? undefined : workspaceDrag}
                 open={workspaceAsPanel ? workspaceSlide.placed : workspaceOpen} closing={!workspaceOpen}
                 onClose={closeWorkspace}
                 tab={workspaceTab}
@@ -792,6 +797,8 @@ function MobileAppContent({ apis, hasRuntimeEndpoint }: MobileAppProps & { hasRu
   const isInitialized = useConfigStore((state) => state.isInitialized);
   const isConnected = useConfigStore((state) => state.isConnected);
   const connectionPhase = useConfigStore((state) => state.connectionPhase);
+  const connectionCheckFailed = useConfigStore((state) => state.lastInitFailure !== null);
+  const openCodeUnavailable = useServerAvailabilityStore((state) => state.unavailable === 'opencode');
   const reachedCurrentServer = useReachedCurrentServer();
   const providersCount = useConfigStore((state) => state.providers.length);
   const agentsCount = useConfigStore((state) => state.agents.length);
@@ -815,11 +822,17 @@ function MobileAppContent({ apis, hasRuntimeEndpoint }: MobileAppProps & { hasRu
   const [showConnectionRecovery, setShowConnectionRecovery] = React.useState(false);
   const [autoConnectPhase, setAutoConnectPhase] = React.useState<'pending' | 'attempting' | 'done'>('pending');
   const [autoConnectNotice, setAutoConnectNotice] = React.useState<MobileConnectionNotice | null>(null);
-  const autoConnectLabel = React.useMemo(() => getAutoConnectTargetLabel(), []);
   const [, bumpTransportSwitch] = React.useReducer((count: number) => count + 1, 0);
   const isNativeMobileApp = React.useMemo(() => isCapacitorMobileApp(), []);
   const lastNativeResumeSyncEventAtRef = React.useRef(0);
   const nativeResumeValidationSeqRef = React.useRef(0);
+
+  const retryAutoConnectWithNotice = React.useCallback(async (label: string | null, isCancelled: () => boolean) => {
+    setAutoConnectNotice(label ? { kind: 'connecting', label } : null);
+    const outcome = await autoConnectLastInstance({ fast: false, skipIfConnected: true })
+      .catch((): AutoConnectOutcome => ({ status: 'no-candidate' }));
+    if (!isCancelled()) setAutoConnectNotice(getRuntimeApiBaseUrl() ? null : autoConnectNoticeFor(outcome));
+  }, []);
 
   const handleNativeResume = React.useCallback(async () => {
     const validationSeq = ++nativeResumeValidationSeqRef.current;
@@ -858,6 +871,7 @@ function MobileAppContent({ apis, hasRuntimeEndpoint }: MobileAppProps & { hasRu
 
   useNativeMobileChrome();
   useNativeMobileLifecycle(handleNativeResume);
+  useUnreachableRouteRecheck(isNativeMobileApp ? handleNativeResume : null);
 
   React.useEffect(() => {
     if (!isNativeMobileApp) return;
@@ -897,18 +911,10 @@ function MobileAppContent({ apis, hasRuntimeEndpoint }: MobileAppProps & { hasRu
 
   React.useEffect(() => {
     return subscribeRuntimeEndpointChanged((detail) => {
-      logMobileConnectEvent('endpoint:changed', {
-        runtimeKey: detail.runtimeKey || 'none',
-        previousRuntimeKey: detail.previousRuntimeKey || 'none',
-        connected: Boolean(detail.apiBaseUrl),
-      });
-      const sameDevice = Boolean(detail.runtimeKey) && detail.runtimeKey === detail.previousRuntimeKey;
-      if (sameDevice) {
-        reconnectAppForTransportSwitch();
+      if (isSameDevice(detail)) {
         bumpTransportSwitch();
         return;
       }
-      resetAppForRuntimeEndpointChange(detail);
       setActiveSurface(null);
       setRuntimeEndpointEpoch((epoch) => epoch + 1);
       setConnectionEpoch((epoch) => epoch + 1);
@@ -926,15 +932,9 @@ function MobileAppContent({ apis, hasRuntimeEndpoint }: MobileAppProps & { hasRu
       const outcome = await autoConnectLastInstance()
         .catch((): AutoConnectOutcome => ({ status: 'no-candidate' }));
       if (cancelled) return;
-      if (outcome.status === 'unreachable' || outcome.status === 'relay-limit') {
-        setAutoConnectNotice({ kind: outcome.status, label: outcome.label });
-      } else if (outcome.status === 'needs-login') {
-        setAutoConnectNotice({ kind: 'auth-expired', label: outcome.label });
-      }
       setAutoConnectPhase('done');
-      if (outcome.status === 'unreachable') {
-        void autoConnectLastInstance({ fast: false, skipIfConnected: true }).catch(() => null);
-      }
+      if (outcome.status === 'unreachable') void retryAutoConnectWithNotice(outcome.label, () => cancelled);
+      else setAutoConnectNotice(autoConnectNoticeFor(outcome));
     })();
     return () => {
       cancelled = true;
@@ -960,8 +960,8 @@ function MobileAppContent({ apis, hasRuntimeEndpoint }: MobileAppProps & { hasRu
         return;
       }
       if (outcome === 'unreachable') {
-        dropToConnectScreen(label ? { kind: 'unreachable', label } : null);
-        void autoConnectLastInstance({ fast: false, skipIfConnected: true }).catch(() => null);
+        dropToConnectScreen(null);
+        void retryAutoConnectWithNotice(label, () => cancelled);
         return;
       }
       if (outcome === 'relay-limit') {
@@ -970,13 +970,7 @@ function MobileAppContent({ apis, hasRuntimeEndpoint }: MobileAppProps & { hasRu
       }
       const fallback = await autoConnectLastInstance().catch((): AutoConnectOutcome => ({ status: 'no-candidate' }));
       if (cancelled || fallback.status === 'connected') return;
-      if (fallback.status === 'needs-login') {
-        dropToConnectScreen({ kind: 'auth-expired', label: fallback.label });
-      } else if (fallback.status === 'unreachable' || fallback.status === 'relay-limit') {
-        dropToConnectScreen({ kind: fallback.status, label: fallback.label });
-      } else {
-        dropToConnectScreen(null);
-      }
+      dropToConnectScreen(autoConnectNoticeFor(fallback));
     });
     return () => {
       cancelled = true;
@@ -992,6 +986,13 @@ function MobileAppContent({ apis, hasRuntimeEndpoint }: MobileAppProps & { hasRu
     if (isNativeMobileApp && !getRuntimeApiBaseUrl()) return;
     void initializeApp();
   }, [connectionEpoch, initializeApp, isNativeMobileApp]);
+
+  const isReconnecting = !isConnected && (isNativeMobileApp ? reachedCurrentServer : connectionPhase === 'reconnecting');
+  const inBackground = React.useSyncExternalStore(subscribeAppActivity, isAppInBackground);
+  useInitializationRetry({
+    wanted: !isConnected && !isReconnecting && !inBackground && (!isNativeMobileApp || hasRuntimeEndpoint),
+    epoch: connectionEpoch,
+  });
 
   React.useEffect(() => {
     if (!isConnected) return;
@@ -1079,8 +1080,6 @@ function MobileAppContent({ apis, hasRuntimeEndpoint }: MobileAppProps & { hasRu
   const fontsReady = useFontsReady();
   usePwaInstallPrompt(fontsReady && isInitialized && isConnected && activeSurface !== 'settings');
 
-  const isReconnecting = !isConnected && (isNativeMobileApp ? reachedCurrentServer : connectionPhase === 'reconnecting');
-
   if (!fontsReady) {
     return (
       <main className="flex min-h-dvh items-center justify-center bg-[var(--splash-background,var(--surface-background))] text-foreground">
@@ -1092,54 +1091,43 @@ function MobileAppContent({ apis, hasRuntimeEndpoint }: MobileAppProps & { hasRu
 
   if (isNativeMobileApp && (!hasRuntimeEndpoint || (!isConnected && !isReconnecting))) {
     if (hasRuntimeEndpoint) {
+      const serverListButton = (
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => {
+            switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null, runtimeKey: MOBILE_DISCONNECTED_RUNTIME_KEY });
+            setConnectionEpoch((value) => value + 1);
+          }}
+        >
+          {t('mobile.connect.cancelPassword')}
+        </Button>
+      );
+      if (!connectionCheckFailed && !openCodeUnavailable) {
+        return <MobileConnectingSplash>{showConnectionRecovery ? serverListButton : null}</MobileConnectingSplash>;
+      }
       return (
         <main className="flex min-h-dvh items-center justify-center bg-[var(--splash-background,var(--surface-background))] px-6 text-center text-foreground">
           <ServerUnavailableScreen apis={apis} />
           <div className="flex max-w-sm flex-col items-center gap-4">
-            <OpenChamberLogo width={120} height={120} isAnimated={!showConnectionRecovery} variant="splash" />
-            {showConnectionRecovery ? (
-              <>
-                <div className="space-y-2">
-                  <h1 className="typography-h3 text-foreground">{t('sessionAuth.error.networkTitle')}</h1>
-                  <p className="typography-markdown text-muted-foreground">{t('mobile.connect.recovery.description')}</p>
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null, runtimeKey: MOBILE_DISCONNECTED_RUNTIME_KEY });
-                    setConnectionEpoch((value) => value + 1);
-                  }}
-                >
-                  {t('mobile.connect.cancelPassword')}
-                </Button>
-              </>
-            ) : null}
+            <OpenChamberLogo width={120} height={120} isAnimated={false} variant="splash" />
+            <div className="space-y-2">
+              <h1 className="typography-h3 text-foreground">{t('sessionAuth.error.networkTitle')}</h1>
+              <p className="typography-markdown text-muted-foreground">{t('mobile.connect.recovery.description')}</p>
+            </div>
+            {serverListButton}
           </div>
         </main>
       );
     }
     if (autoConnectPhase !== 'done') {
-      return (
-        <main className="relative flex min-h-dvh items-center justify-center bg-[var(--splash-background,var(--surface-background))] text-foreground">
-          <OpenChamberLogo width={120} height={120} isAnimated variant="splash" />
-          {autoConnectLabel ? (
-            <div className="absolute inset-x-0 top-[calc(50%+84px)] flex flex-col items-center gap-0.5 px-6 text-center">
-              <p className="typography-small text-muted-foreground">{t('mobile.connect.splash.connectingTo')}</p>
-              <p className="typography-small text-foreground">
-                {autoConnectLabel}
-                <BusyDots />
-              </p>
-            </div>
-          ) : null}
-        </main>
-      );
+      return <MobileConnectingSplash />;
     }
     return <MobileDisconnectedHome onConnected={() => setConnectionEpoch((value) => value + 1)} notice={autoConnectNotice} />;
   }
 
   if (!isConnected && !isReconnecting) {
-    if (!showConnectionRecovery) {
+    if (!showConnectionRecovery || !connectionCheckFailed) {
       return (
         <main className="flex min-h-dvh items-center justify-center bg-[var(--splash-background,var(--surface-background))] text-foreground">
           <OpenChamberLogo width={120} height={120} isAnimated variant="splash" />
@@ -1160,7 +1148,7 @@ function MobileAppContent({ apis, hasRuntimeEndpoint }: MobileAppProps & { hasRu
     <ErrorBoundary>
       <SyncProvider key={runtimeEndpointEpoch} sdk={opencodeClient.getSdkClient()} directory={currentDirectory || ''}>
         <RuntimeAPIProvider apis={apis}>
-          <TooltipProvider delayDuration={300} skipDelayDuration={150}>
+          <TooltipProvider skipDelayDuration={150}>
             <div className="h-full bg-background text-foreground">
               {isNativeMobileApp ? <ServerUnavailableScreen apis={apis} reprobe={handleNativeResume} /> : null}
               <AppStartupOverlay ready={!isNativeMobileApp || !lastSessionRestorePending} animated />
@@ -1189,6 +1177,7 @@ function MobileAppContent({ apis, hasRuntimeEndpoint }: MobileAppProps & { hasRu
 }
 
 export function MobileApp(props: MobileAppProps) {
+  useMobileRuntimeReset();
   const endpoint = React.useSyncExternalStore(
     (notify) => subscribeRuntimeEndpointChanged(() => notify()),
     getRuntimeApiBaseUrl,

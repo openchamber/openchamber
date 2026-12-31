@@ -1,0 +1,105 @@
+namespace ocguestservice
+
+@derive(std.Json)
+pub struct Setting {
+    pub id: str,
+    pub kind: str,
+    pub secret: bool,
+    pub options: Vec<str>,
+}
+
+priv fn accepts(fields: Vec<Setting>, body: std.json.Value) -> bool {
+    let .Object { keys, .. } = body else { return false }
+    if keys.len() != 3 { return false }
+    let .Some(id) = string(body,"id") else { return false }
+    let .Some(value) = string(body,"value") else { return false }
+    let .Some(flag) = body.get_view("secret") else { return false }
+    let .Some(secret) = flag.as_bool() else { return false }
+    for f in fields {
+        if f.id != id { continue }
+        if secret != (f.kind == "text" && f.secret) { return false }
+        return match f.kind {
+            "boolean" => value == "true" || value == "false",
+            "select" => f.options.contains(value),
+            "text" => size(value) <= 2000 && (!secret || !value.is_empty()),
+            _ => false,
+        }
+    }
+    false
+}
+
+priv fn clipped(s: str, max: u64) -> str {
+    let n: u64 = 0
+    let end: u64 = 0
+    for c in s.chars() {
+        n += if c > 65535 { 2 } else { 1 }
+        if n > max { break }
+        end += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    s[0..end].clone()
+}
+
+pub fn search(cmd: Command, r: Installed, input: std.json.Value) -> Option<Command> {
+    if !(cmd.permit.op is .Search) || !cmd.permit.id.is_empty() || !identifier(r.guest.id) || !visible(.Search,r) { return .None }
+    let query = clipped(string(input,"query") ?? "",200)
+    let dir = string(input,"directory") ?? ""
+    let directory = if dir.is_empty() { "null" } else { std.json.encode(dir) }
+    let body = "{\"query\":${std.json.encode(query)},\"directory\":$directory}"
+    .Some(Command { permit: Permit { op: .Search, id: r.guest.id.clone(), revision: r.revision },
+        proxy: .Some(Proxy { method: "POST", path: "/mentions/search", query: .Null, body: .Some(move body),
+            viewer: "", offset: 0, binary: false, timeout_ms: 2000, limit: 256000 }) })
+}
+
+@derive(std.Json)
+pub struct Field { pub id: str, pub secret: bool }
+
+pub struct Settings {
+    pub id: str,
+    pub fields: Vec<Field>,
+    pub values: std.json.Value,
+}
+
+// For the private store only. The integration form replaces public values
+// and preserves blank secrets. The extension's PATCH has a separate schema.
+pub fn Settings.update(s: Settings, cmd: Command, body: std.json.Value) -> Option<std.json.Value> {
+    if !(cmd.permit.op is .Settings) || cmd.permit.id != s.id || !(body is .Object { .. }) { return .None }
+    let next = std.json.object()
+    for f in s.fields {
+        if string(body, f.id) is .Some(raw) {
+            let value = clipped(trim(raw), 2000)
+            if !f.secret || !value.is_empty() {
+                next.push(f.id, .Str(move value))
+                continue
+            }
+        }
+        if f.secret && string(s.values, f.id) is .Some(previous) {
+            next.push(f.id, .Str(previous.clone()))
+        }
+    }
+    .Some(next.finish())
+}
+
+@derive(std.Json)
+pub struct PublicSettings {
+    pub settings: std.json.Value,
+    pub secretsSet: Vec<str>,
+}
+
+pub fn Settings.public_values(s: Settings) -> PublicSettings {
+    let keys: Vec<str> = []
+    let values = std.json.object()
+    if s.values is .Object { keys: stored, .. } {
+        for i in 0..stored.len() {
+            let id = stored.get(i)
+            let .Some(value) = string(s.values,id) else { continue }
+            for f in s.fields {
+                if f.id != id { continue }
+                if f.secret {
+                    if !value.is_empty() { keys.push(id.clone()) }
+                } else { values.push(id, .Str(value.clone())) }
+                break
+            }
+        }
+    }
+    PublicSettings { settings: values.finish(), secretsSet: keys }
+}

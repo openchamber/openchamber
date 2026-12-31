@@ -1,0 +1,154 @@
+namespace core
+
+priv fn gh_bad_media(c: Call, message: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string(message)?])?
+    c.set(error, "status", c.number(400.0)?)?
+    core.napi.js_throw(c.env, error)?
+}
+
+priv fn gh_decode(c: Call, secret: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let invalid = "GitHub attachment target is invalid"
+    let token = c.text(secret)?
+    if token.len() < 16 || token.len() > 8192 { gh_bad_media(c, invalid)? }
+    for i in 0..token.len() {
+        let b = token.byte(i)
+        if !(b >= 65 && b <= 90 || b >= 97 && b <= 122 || b >= 48 && b <= 57 || b == 45 || b == 95) { gh_bad_media(c, invalid)? }
+    }
+    let bytes = c.method(core.napi.js_global(c.env, "Buffer")?, "from", [secret, c.string("base64url")?])?
+    let url = gh_url(c, c.method(bytes, "toString", [c.string("utf8")?])?)?
+    if gh_missing(c, url)? || !core.napi.js_is(c.env, c.get(url, "protocol")?, "https:")? { gh_bad_media(c, invalid)? }
+    for key in ["username", "password", "port", "hash"] { if gh_truth(c, c.get(url, key)?)? { gh_bad_media(c, invalid)? } }
+    url
+}
+
+pub fn gh_decode_media(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_decode(c, c.arg(0))? }
+
+priv fn gh_encode(c: Call, text: str) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.text(c.call(core.napi.js_global(c.env, "encodeURIComponent")?, c.undefined(), [c.string(text)?])?)?
+}
+
+priv struct GhFilePath { priv owner: str, priv repo: str, priv rest: str }
+
+priv fn gh_contents_urls(c: Call, base: str, file: GhFilePath) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let decoder = core.napi.js_global(c.env, "decodeURIComponent")?
+    let parts: Vec<str> = []
+    for segment in file.rest.split("/") {
+        if segment.is_empty() { continue }
+        let value = c.string(segment)?
+        let decoded = c.call(decoder, c.undefined(), [value]) catch { core.napi.Thrown {} => {
+            let _ = core.napi.js_catch(c.env)
+            value
+        } }
+        parts.push(gh_encode(c, c.text(decoded)?)?)
+    }
+    let urls: Vec<u64> = []
+    let prefix = "$base/repos/${gh_encode(c, file.owner)?}/${gh_encode(c, file.repo)?}/contents"
+    for i in 1..std.num.min(parts.len(), 9) {
+        let branch = std.text.join(parts.slice(0, i), "%2F")
+        let path = std.text.join(parts.slice(i, parts.len()), "/")
+        urls.push(c.string("$prefix/$path?ref=$branch")?)
+    }
+    urls
+}
+
+pub fn gh_media_request(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let url = gh_decode(c, c.arg(1))?
+    let instance = gh_lower(c, c.method(c.arg(2), "trim", [])?)?
+    if instance.is_empty() { instance = "github.com" }
+    let host = c.text(c.get(url, "hostname")?)?
+    let unsupported = "GitHub attachment host is not supported"
+    let raw = instance == "github.com" && host == "raw.githubusercontent.com"
+    if host != instance && !raw { gh_bad_media(c, unsupported)? }
+    let pathname = c.get(url, "pathname")?
+    let attachment = !raw && !gh_missing(c, gh_match(c, pathname, r"^/user-attachments/assets/[\w-]+/?$")?)? && c.text(pathname)?.starts_with("/user-attachments/assets/")
+    let urls: Vec<u64> = []
+    if attachment {
+        urls.push(c.method(url, "toString", [])?)
+    } else {
+        let pattern = if raw { "^/([^/]+)/([^/]+)/(.+)$" } else { "^/([^/]+)/([^/]+)/(?:blob|raw)/(.+)$" }
+        let regex = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string(pattern)?])?
+        let parts = c.method(regex, "exec", [pathname])?
+        if gh_missing(c, parts)? { gh_bad_media(c, unsupported)? }
+        if !raw && !core.napi.js_is(c.env, core.napi.js_at(c.env, c.method(pathname, "split", [c.string("/")?])?, 3)?, "raw")? {
+            let flag = c.method(c.get(url, "searchParams")?, "get", [c.string("raw")?])?
+            if !core.napi.js_is(c.env, flag, "true")? { gh_bad_media(c, unsupported)? }
+        }
+        let owner = core.napi.js_at(c.env, parts, 1)?
+        let repo = core.napi.js_at(c.env, parts, 2)?
+        let rest = core.napi.js_at(c.env, parts, 3)?
+        let base = c.call(c.arg(0), c.undefined(), [c.string(instance)?])?
+        urls = gh_contents_urls(c, c.text(base)?, GhFilePath { owner: c.text(owner)?, repo: c.text(repo)?, rest: c.text(rest)? })?
+        if urls.is_empty() { gh_bad_media(c, unsupported)? }
+        if gh_lower(c, owner)? != gh_lower(c, c.get(c.arg(3), "owner")?)? || gh_lower(c, repo)? != gh_lower(c, c.get(c.arg(3), "repo")?)? {
+            gh_bad_media(c, "GitHub attachment belongs to another repository")?
+        }
+    }
+    let out = c.object()?
+    c.set(out, "urls", core.napi.js_list(c.env, urls)?)?
+    c.set(out, "raw", c.boolean(!attachment))?
+    c.set(out, "authorized", c.boolean(true))?
+    out
+}
+
+priv fn gh_signature(bytes: str) -> str {
+    if bytes.starts_with("89504e470d0a1a0a") { return "image/png" }
+    if bytes.starts_with("ffd8ff") { return "image/jpeg" }
+    if bytes.starts_with("474946383761") || bytes.starts_with("474946383961") { return "image/gif" }
+    if bytes.starts_with("1a45dfa3") { return "video/webm" }
+    if bytes.len() < 24 { return "" }
+    if bytes.starts_with("52494646") && bytes[16..24] == "57454250" { return "image/webp" }
+    if bytes[8..16] != "66747970" { return "" }
+    match bytes[16..24] {
+        "61766966" | "61766973" => "image/avif",
+        "71742020" => "video/quicktime",
+        "69736f6d" | "69736f32" | "69736f33" | "69736f34" | "69736f35" | "69736f36" | "69736f37" | "69736f38" | "69736f39" | "6d703431" | "6d703432" | "6d703476" | "4d345620" | "61766331" | "64617368" => "video/mp4",
+        _ => "",
+    }
+}
+
+pub fn gh_sniff(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let prefix = c.method(c.arg(0), "subarray", [c.number(0.0)?, c.number(12.0)?])?
+    let bytes = c.method(core.napi.js_global(c.env, "Buffer")?, "from", [prefix])?
+    let mime = gh_signature(c.text(c.method(bytes, "toString", [c.string("hex")?])?)?)
+    if mime.is_empty() { return c.null() }
+    c.string(mime)?
+}
+
+pub fn gh_media_headers(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let headers = c.object()?
+    let raw = gh_truth(c, c.arg(0))?
+    c.set(headers, "accept", c.string(if raw { "application/vnd.github.raw" } else { "*/*" })?)?
+    c.set(headers, "user-agent", c.string("openchamber")?)?
+    if gh_truth(c, c.arg(1))? { c.set(headers, "authorization", c.string("Bearer ${gh_string(c, c.arg(1))?}")?)? }
+    if !raw && gh_truth(c, c.arg(2))? { c.set(headers, "range", c.arg(2))? }
+    headers
+}
+
+pub fn gh_redirect(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ctor = core.napi.js_global(c.env, "URL")?
+    let next = c.undefined()
+    if gh_truth(c, c.arg(0))? {
+        next = core.napi.js_new(c.env, ctor, [c.arg(0), c.arg(1)]) catch { core.napi.Thrown {} => {
+            let _ = core.napi.js_catch(c.env)
+            c.undefined()
+        } }
+    }
+    if gh_missing(c, next)? || !core.napi.js_is(c.env, c.get(next, "protocol")?, "https:")? {
+        gh_bad_media(c, "GitHub redirected the file to an address it may not be read from")?
+    }
+    c.method(next, "toString", [])?
+}
+
+pub fn gh_media_action(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let response = c.arg(0)
+    let status = core.napi.js_f64(c.env, c.get(response, "status")?)?
+    if status >= 300.0 && status < 400.0 && !gh_truth(c, c.arg(2))? { return c.string("redirect")? }
+    if status == 404.0 && gh_truth(c, c.arg(1))? { return c.string("retry")? }
+    if !gh_truth(c, c.get(response, "ok")?)? { return c.string("return")? }
+    let header = gh_header(c, c.get(response, "headers")?, "content-type")?
+    let types = gh_name(c, header)?.split(";")
+    let mime = gh_lower(c, c.method(c.string(types[0])?, "trim", [])?)?
+    if !mime.is_empty() && mime != "application/octet-stream" && mime != "application/vnd.github.raw" && mime != "binary/octet-stream" { return c.string("return")? }
+    if status != 200.0 || gh_missing(c, c.get(response, "body")?)? { return c.string("unsupported")? }
+    c.string("sniff")?
+}

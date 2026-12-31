@@ -1,0 +1,12 @@
+Package {
+    name: "ocgitdiff"
+    deps: [
+        Dep { name: "ocdirlock", allow_ffi: true }
+        Dep { name: "ocgit", caps: [.Env, .Fs] }
+        Dep { name: "ocfiles", caps: [.Clock], allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["ocgd_*"]
+        common: Link { c_sources: ["native.c"], libs: ["git2"] }
+    }
+}

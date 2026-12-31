@@ -1,0 +1,472 @@
+/// Pure HTTP client request, timeout, body, and buffered response value types.
+/// Staged under `Client*` names alongside existing server wire `http.WireRequest` / `http.Response`
+/// until the later wire-type rename PR.
+namespace http
+
+/// Default response-body ceiling (8 MiB, matching `http.FETCH_MAX_BYTES`).
+pub const CLIENT_DEFAULT_MAX_RESPONSE_BYTES: u64 = http.FETCH_MAX_BYTES;
+
+/// Per-phase request timeouts in milliseconds. Defaults are non-zero: 10 s connect,
+/// 30 s response headers, 60 s total, and 30 s idle gap between body reads. A `0` value
+/// disables that phase's ceiling at the transport layer.
+@derive(std.Eq, std.Show, Copy)
+pub struct ClientTimeout {
+    pub connect_ms: u64 = 10_000,
+    pub headers_ms: u64 = 30_000,
+    pub total_ms: u64 = 60_000,
+    pub idle_ms: u64 = 30_000,
+}
+
+/// Default phase timeouts (`10_000` / `30_000` / `60_000` / `30_000` ms).
+pub fn ClientTimeout.default() -> ClientTimeout {
+    ClientTimeout {}
+}
+
+/// Phase timeouts tuned for long-running streaming responses (such as SSE or LLM completions):
+/// 10 s connect, 120 s response headers, no total ceiling (`0`), and 60 s idle gap between reads.
+///
+/// Use with a per-phase streaming transport (`Client.Live`, `Client.Reactor`, or `HttpStream`)
+/// and `RetryConfig.deadline_ns: None`: `ClientFetch` enforces each phase independently
+/// (instead of collapsing to `connect_ms`), though it still buffers the full response body during
+/// `open`, so use `Client.Live`, `Client.Reactor`, or `HttpStream` for incremental streaming.
+/// `RetryConfig.deadline_ns` caps `total_ms: 0` to the remaining retry budget.
+pub fn ClientTimeout.streaming() -> ClientTimeout {
+    ClientTimeout {
+        connect_ms: 10_000,
+        headers_ms: 120_000,
+        total_ms: 0,
+        idle_ms: 60_000,
+    }
+}
+
+/// Buffered HTTP client request body. `Json` holds pre-encoded JSON text and implies
+/// `application/json` when the caller has not set an explicit `Content-Type` header.
+@derive(std.Eq)
+pub enum ClientBody {
+    Empty,
+    Bytes { data: Vec<u8> },
+    Text { data: str },
+    Json { data: str },
+}
+
+/// Whether `b` carries zero payload bytes.
+pub fn ClientBody.is_empty(b: ClientBody) -> bool {
+    match b {
+        ClientBody.Empty => true,
+        ClientBody.Bytes { data } => data.len() == 0,
+        ClientBody.Text { data } => data.len() == 0,
+        ClientBody.Json { data } => data.len() == 0,
+    }
+}
+
+/// Byte length of `b`'s serialized payload.
+pub fn ClientBody.len(b: ClientBody) -> u64 {
+    match b {
+        ClientBody.Empty => 0,
+        ClientBody.Bytes { data } => data.len(),
+        ClientBody.Text { data } => data.len(),
+        ClientBody.Json { data } => data.len(),
+    }
+}
+
+/// Wipes an owned [[ClientBody]] payload across full capacity (leaving empty/static buffers untouched).
+priv fn client_body_zeroize(move body: ClientBody) {
+    match move body {
+        ClientBody.Empty => (),
+        ClientBody.Bytes { data } => std.crypto.Wipe.wipe_in_place(mut data),
+        ClientBody.Text { data } => std.text.zeroize(mut data),
+        ClientBody.Json { data } => std.text.zeroize(mut data),
+    }
+}
+
+/// Wipes an owned [[ClientRequest]]'s URL (which can hold query tokens), headers, and body in place
+/// without allocating.
+priv fn client_request_zeroize(mut r: ClientRequest) {
+    std.text.zeroize(mut r.url)
+    client_headers_zeroize(mut r.headers)
+    let body: ClientBody = std.mem.replace<ClientBody>(mut r.body, ClientBody.Empty)
+    client_body_zeroize(move body)
+}
+
+/// Wipes an owned [[ClientResponse]]'s URL (which can hold query tokens), headers, and body in place
+/// without allocating.
+priv fn client_response_zeroize(mut r: ClientResponse) {
+    std.text.zeroize(mut r.url)
+    client_headers_zeroize(mut r.headers)
+    std.crypto.Wipe.wipe_in_place(mut r.body)
+}
+
+/// Wipes an owned [[ClientError]]'s URL and every owned string, header, and body buffer in place
+/// without allocating, returning the cleared error.
+priv fn client_error_wiped(move err: ClientError) -> ClientError {
+    match move err {
+        .Request { method, url, kind } => {
+            std.text.zeroize(mut url)
+            let wiped: RequestError = match move kind {
+                .InvalidUrl(detail) => {
+                    std.text.zeroize(mut detail)
+                    .InvalidUrl(detail)
+                },
+                .InvalidHeader(header_error) => {
+                    let wiped_header: InvalidHeader = match move header_error {
+                        .EmptyName => .EmptyName,
+                        .BadNameByte { name, at, byte } => {
+                            std.text.zeroize(mut name)
+                            .BadNameByte { name, at, byte }
+                        },
+                        .BadValueByte { name, at, byte } => {
+                            std.text.zeroize(mut name)
+                            .BadValueByte { name, at, byte }
+                        },
+                        .EmptyBearerToken => .EmptyBearerToken,
+                    }
+                    .InvalidHeader(move wiped_header)
+                },
+                .Insecure => .Insecure,
+                .Downgrade(target) => {
+                    std.text.zeroize(mut target)
+                    .Downgrade(target)
+                },
+                .BadRedirect(detail) => {
+                    std.text.zeroize(mut detail)
+                    .BadRedirect(detail)
+                },
+                .TooManyRedirects(max) => .TooManyRedirects(max),
+                .Connect(detail) => {
+                    std.text.zeroize(mut detail)
+                    .Connect(detail)
+                },
+                .Dns { host, detail } => {
+                    std.text.zeroize(mut host)
+                    std.text.zeroize(mut detail)
+                    .Dns { host, detail }
+                },
+                .Tls { kind: tls_kind, detail } => {
+                    std.text.zeroize(mut detail)
+                    .Tls { kind: tls_kind, detail }
+                },
+                .Timeout(phase) => .Timeout(phase),
+                .Cancelled => .Cancelled,
+                .Transport(detail) => {
+                    std.text.zeroize(mut detail)
+                    .Transport(detail)
+                },
+                .BodyRead(detail) => {
+                    std.text.zeroize(mut detail)
+                    .BodyRead(detail)
+                },
+            }
+            .Request { method, url, kind: move wiped }
+        },
+        .Response { method, url, status, headers, body, kind } => {
+            std.text.zeroize(mut url)
+            client_headers_zeroize(mut headers)
+            std.crypto.Wipe.wipe_in_place(mut body)
+            let wiped: ResponseError = match move kind {
+                .Status => .Status,
+                .BodyTooLarge { seen, max } => .BodyTooLarge { seen, max },
+                .Decode(detail) => {
+                    std.text.zeroize(mut detail)
+                    .Decode(detail)
+                },
+                .Malformed(detail) => {
+                    std.text.zeroize(mut detail)
+                    .Malformed(detail)
+                },
+            }
+            .Response { method, url, status, headers, body, kind: move wiped }
+        },
+    }
+}
+
+/// Wipes an owned [[ClientError]]'s URL, headers, body, and every owned error-string field in place
+/// without allocating.
+priv fn client_error_zeroize(move err: ClientError) {
+    let _ = client_error_wiped(move err)
+}
+
+/// Internal `@derive(http.Api)` runtime helper: wipes an owned [[ClientRequest]]'s URL, headers, and body in place.
+@inline
+pub fn http.internal.zeroize_client_request(mut r: ClientRequest) {
+    client_request_zeroize(mut r)
+}
+
+/// Internal `@derive(http.Api)` runtime helper: wipes an owned [[ClientHeaders]] map in place.
+@inline
+pub fn http.internal.zeroize_client_headers(mut h: ClientHeaders) {
+    client_headers_zeroize(mut h)
+}
+
+/// Internal `@derive(http.Api)` runtime helper: wipes an owned [[ClientResponse]]'s URL, headers, and body in place.
+@inline
+pub fn http.internal.zeroize_client_response(mut r: ClientResponse) {
+    client_response_zeroize(mut r)
+}
+
+/// Default `Content-Type` implied by `b` when the request sets none explicitly.
+pub fn ClientBody.default_content_type(b: ClientBody) -> Option<str> {
+    match b {
+        ClientBody.Empty => Option.None,
+        ClientBody.Bytes { .. } => Option.Some("application/octet-stream"),
+        ClientBody.Text { .. } => Option.Some("text/plain; charset=utf-8"),
+        ClientBody.Json { .. } => Option.Some("application/json"),
+    }
+}
+
+/// Owned, affine HTTP client request built through `ClientRequest.{get,post,...}` and
+/// consuming `with_*` methods.
+@derive(std.Eq)
+pub struct ClientRequest {
+    pub method: Method,
+    pub url: str,
+    pub headers: ClientHeaders = ClientHeaders.new(),
+    pub body: ClientBody = ClientBody.Empty,
+    pub timeout: ClientTimeout = ClientTimeout.default(),
+    pub max_response_bytes: u64 = CLIENT_DEFAULT_MAX_RESPONSE_BYTES,
+}
+
+/// Creates a request with `method`, `url`, empty headers/body, and default limits.
+pub fn ClientRequest.new(method: Method, url: str) -> ClientRequest {
+    ClientRequest { method, url: url.clone() }
+}
+
+/// Creates a `GET` request for `url`.
+pub fn ClientRequest.get(url: str) -> ClientRequest {
+    ClientRequest.new(Method.Get, url)
+}
+
+/// Creates a `POST` request for `url`.
+pub fn ClientRequest.post(url: str) -> ClientRequest {
+    ClientRequest.new(Method.Post, url)
+}
+
+/// Creates a `PUT` request for `url`.
+pub fn ClientRequest.put(url: str) -> ClientRequest {
+    ClientRequest.new(Method.Put, url)
+}
+
+/// Creates a `PATCH` request for `url`.
+pub fn ClientRequest.patch(url: str) -> ClientRequest {
+    ClientRequest.new(Method.Patch, url)
+}
+
+/// Creates a `DELETE` request for `url`.
+pub fn ClientRequest.delete(url: str) -> ClientRequest {
+    ClientRequest.new(Method.Delete, url)
+}
+
+/// Creates a `HEAD` request for `url`.
+pub fn ClientRequest.head(url: str) -> ClientRequest {
+    ClientRequest.new(Method.Head, url)
+}
+
+priv fn client_request_set_header_in_place(mut r: ClientRequest, name: str, value: str, append: bool) fails { InvalidHeader } {
+    try {
+        if append { r.headers.append(name, value)? } else { r.headers.set(name, value)? }
+    } catch {
+        err => {
+            client_request_zeroize(mut r)
+            fail err
+        },
+    }
+}
+
+/// Sets header `name` to `value`, replacing any prior entries matching `name` ASCII
+/// case-insensitively (use `with_added_header` to keep multiple values).
+pub fn ClientRequest.with_header(move r: ClientRequest, name: str, value: str) -> ClientRequest fails { InvalidHeader } {
+    client_request_set_header_in_place(mut r, name, value, false)?
+    r
+}
+
+/// Appends header `(name, value)` without replacing earlier entries of the same name.
+pub fn ClientRequest.with_added_header(move r: ClientRequest, name: str, value: str) -> ClientRequest fails { InvalidHeader } {
+    client_request_set_header_in_place(mut r, name, value, true)?
+    r
+}
+
+priv const CLIENT_BEARER_TOKEN_BYTES: std.bytes.ByteSet = std.bytes.ByteSet.from_bitmap([0xfffffffe00000000u64, 0x7fffffffffffffffu64, 0u64, 0u64])
+
+/// Sets `Authorization: Bearer <token>`, replacing any existing `Authorization` header.
+/// Rejects empty tokens and any whitespace, control byte, or non-ASCII byte in `token`.
+pub fn ClientRequest.with_bearer(move r: ClientRequest, token: str) -> ClientRequest fails { InvalidHeader } {
+    if token.len() == 0 {
+        client_request_zeroize(mut r)
+        fail InvalidHeader.EmptyBearerToken
+    }
+    let tb: [u8] = token
+    if tb.len >= 24u64 {
+        if CLIENT_BEARER_TOKEN_BYTES.find_first_not(tb, 0u64) is Option.Some(at) {
+            client_request_zeroize(mut r)
+            fail InvalidHeader.BadValueByte { name: "Authorization", at: 7 + at, byte: tb[at] }
+        }
+    } else {
+        for i in 0..tb.len {
+            let b: u8 = tb[i]
+            if b <= ' ' || b >= 127 {
+                client_request_zeroize(mut r)
+                fail InvalidHeader.BadValueByte { name: "Authorization", at: 7 + i, byte: b }
+            }
+        }
+    }
+    let value: str = "Bearer $token"
+    defer std.text.zeroize(mut value)
+    r.with_header("Authorization", value)?
+}
+
+/// Replaces the request body with pre-encoded JSON text.
+pub fn ClientRequest.with_json_body(move r: ClientRequest, data: str) -> ClientRequest {
+    let ClientRequest { method, url, headers, body, timeout, max_response_bytes } = move r
+    client_body_zeroize(move body)
+    ClientRequest { method, url, headers, body: ClientBody.Json { data: data.clone() }, timeout, max_response_bytes }
+}
+
+/// Encodes `value` as JSON and replaces the request body with it (implying `application/json`
+/// when no explicit `Content-Type` header is set), delegating to [[ClientRequest.with_json_body]].
+pub fn ClientRequest.with_json<T: std.Json>(move r: ClientRequest, value: T) -> ClientRequest {
+    let encoded: str = std.json.encode<T>(value)
+    defer std.text.zeroize(mut encoded)
+    r.with_json_body(encoded)
+}
+
+/// Replaces the request body with UTF-8 plain text.
+pub fn ClientRequest.with_text_body(move r: ClientRequest, data: str) -> ClientRequest {
+    let ClientRequest { method, url, headers, body, timeout, max_response_bytes } = move r
+    client_body_zeroize(move body)
+    ClientRequest { method, url, headers, body: ClientBody.Text { data: data.clone() }, timeout, max_response_bytes }
+}
+
+/// Replaces the request body with owned raw bytes.
+pub fn ClientRequest.with_bytes_body(move r: ClientRequest, move data: Vec<u8>) -> ClientRequest {
+    let ClientRequest { method, url, headers, body, timeout, max_response_bytes } = move r
+    client_body_zeroize(move body)
+    ClientRequest { method, url, headers, body: ClientBody.Bytes { data }, timeout, max_response_bytes }
+}
+
+/// Replaces the per-phase timeout configuration on `r`.
+pub fn ClientRequest.with_timeout(move r: ClientRequest, timeout: ClientTimeout) -> ClientRequest {
+    let ClientRequest { method, url, headers, body, timeout: _, max_response_bytes } = move r
+    ClientRequest { method, url, headers, body, timeout, max_response_bytes }
+}
+
+/// Replaces the maximum buffered response body size in bytes on `r`.
+pub fn ClientRequest.with_max_response_bytes(move r: ClientRequest, max_response_bytes: u64) -> ClientRequest {
+    let ClientRequest { method, url, headers, body, timeout, max_response_bytes: _ } = move r
+    ClientRequest { method, url, headers, body, timeout, max_response_bytes }
+}
+
+/// Optional per-request overrides applied by [[ClientRequest.with_options]] and the
+/// `Client.{get,post,put,patch,delete,head}` convenience methods.
+@derive(std.Eq)
+pub struct RequestOptions {
+    pub bearer: Option<str> = Option<str>.None,
+    pub headers: Vec<(str, str)> = [],
+    pub timeout: Option<ClientTimeout> = Option<ClientTimeout>.None,
+    pub max_response_bytes: Option<u64> = Option<u64>.None,
+}
+
+/// Applies the set fields of `options` to `r` in order: each `(name, value)` in `options.headers`
+/// via [[ClientRequest.with_header]], then `options.bearer` (if `Some`) via
+/// [[ClientRequest.with_bearer]] (replacing any prior `Authorization` header), then
+/// `options.timeout` and `options.max_response_bytes` (if `Some`). Fails with [[InvalidHeader]]
+/// (zeroizing `r`) if any header or bearer token is invalid.
+pub fn ClientRequest.with_options(move r: ClientRequest, options: RequestOptions) -> ClientRequest fails { InvalidHeader } {
+    let cur: ClientRequest = move r
+    for i in 0..options.headers.len() {
+        cur = cur.with_header(options.headers[i].0, options.headers[i].1)?
+    }
+    match options.bearer {
+        .None => (),
+        .Some(token) => { cur = cur.with_bearer(token)? },
+    }
+    match options.timeout {
+        .None => (),
+        .Some(timeout) => { cur = cur.with_timeout(timeout) },
+    }
+    match options.max_response_bytes {
+        .None => (),
+        .Some(limit) => { cur = cur.with_max_response_bytes(limit) },
+    }
+    cur
+}
+
+/// Buffered HTTP client response. Plain affine value that owns its headers and body bytes.
+@derive(std.Eq)
+pub struct ClientResponse {
+    pub status: u16,
+    pub headers: ClientHeaders = ClientHeaders.new(),
+    pub body: Vec<u8> = [],
+    pub method: Method = Method.Get,
+    pub url: str = "",
+}
+
+/// Whether `r.status` is a 2xx success code (`200..=299`).
+pub fn ClientResponse.is_ok(r: ClientResponse) -> bool {
+    r.status >= 200 && r.status < 300
+}
+
+/// Returns `r` unchanged when `200 <= r.status < 300`, otherwise fails with
+/// `ClientError.Response` (`ResponseError.Status`), preserving headers and body.
+pub fn ClientResponse.filter_status_ok(move r: ClientResponse) -> ClientResponse fails { ClientError } {
+    if r.is_ok() {
+        r
+    } else {
+        let ClientResponse { status, headers, body, method, url } = move r
+        fail ClientError.Response {
+            method,
+            url,
+            status,
+            headers,
+            body,
+            kind: ResponseError.Status,
+        }
+    }
+}
+
+/// Zero-copy slice view of `r`'s raw body bytes.
+pub fn ClientResponse.bytes(r: ClientResponse) -> [u8] {
+    r.body.view_of()
+}
+
+priv fn response_decode_error(r: ClientResponse, move detail: str) -> ClientError {
+    ClientError.Response {
+        method: r.method,
+        url: r.url.clone(),
+        status: r.status,
+        headers: r.headers.clone(),
+        body: r.body.clone(),
+        kind: ResponseError.Decode { detail },
+    }
+}
+
+/// Decodes `r`'s body as UTF-8, or fails with `ClientError.Response` (`ResponseError.Decode`).
+pub fn ClientResponse.text(r: ClientResponse) -> str fails { ClientError } {
+    try {
+        std.text.from_utf8_slice(r.body.view_of())?
+    } catch {
+        std.Malformed { at } => fail response_decode_error(r, "invalid UTF-8 at byte $at"),
+    }
+}
+
+/// Decodes `r`'s body as UTF-8 JSON into `T`, or fails with `ClientError.Response`
+/// (`ResponseError.Decode`) when the body is invalid UTF-8 or does not decode as `T`.
+pub fn ClientResponse.json<T: std.Json>(r: ClientResponse) -> T fails { ClientError } {
+    let bytes: [u8] = r.body.view_of()
+    try {
+        std.bytes.validate_utf8(bytes)?
+    } catch {
+        std.Malformed { at } => fail response_decode_error(r, "invalid UTF-8 at byte $at"),
+    }
+    try {
+        std.json.decode_bytes<T>(bytes)?
+    } catch {
+        std.json.Bad { at, field, expected, found } => {
+            let detail: str = json_bad_detail(at, field, expected, json_token_label(found))
+            fail response_decode_error(r, move detail)
+        },
+    }
+}
+
+/// First response header value matching `name` (ASCII case-insensitive), or `None`.
+pub fn ClientResponse.header(r: ClientResponse, name: str) -> Option<str> {
+    r.headers.get(name)
+}

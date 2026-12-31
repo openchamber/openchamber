@@ -1,0 +1,222 @@
+namespace ocwatch
+
+priv fn find(subs: Vec<Sub>, child: str) -> Option<Sub> {
+    let all: Option<Sub> = .None
+    for sub in subs {
+        if mode_of(sub) == "quota" { continue }
+        let children = field(sub.cfg,"childIds")
+        if children.is_null() && all.is_none() { all = .Some(sub.clone()) }
+        if includes(children,child) { return .Some(sub.clone()) }
+    }
+    all
+}
+
+pub fn matches(db: ocorchestrator.Db, owner: str, child: str) -> bool needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    find(list(db,owner)?,child).is_some()
+}
+
+pub fn pending_children(db: ocorchestrator.Db, owner: str) -> Vec<str> needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let result: Vec<str> = []
+    for row in db.all("SELECT DISTINCT child FROM watch_events WHERE owner=? AND pending=1",[.Text(owner.clone())])? {
+        result.push(string_cell(row,0)?)
+    }
+    result
+}
+
+priv fn body(s: str) -> str {
+    let end = "\n</openchamber-session>"
+    if s.starts_with("<openchamber-session ") && s.ends_with(end) {
+        let start = s.find(">\n") ?? s.len()
+        if start + 2 <= s.len() - end.len() { return s[start+2..s.len()-end.len()].clone() }
+    }
+    s.clone()
+}
+
+priv fn admit(db: ocorchestrator.Db, ctx: Context, post: ocdispatch.Post, wake: bool, raw: std.json.Value, lead: bool) -> Admission needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let seen = db.all("SELECT deferred FROM watch_events WHERE owner=? AND id=?", [.Text(ctx.owner.clone()),.Text(post.message.clone())])?
+    if seen.get_view(0) is .Some(row) {
+        if lead || row.get_view(0) is .Some(.Integer(1)) { return .Replay }
+        return .Deliver
+    }
+    let meta = field(raw,"metadata")
+    let state = text(meta,"state")
+    let status = text(meta,"status")
+    let origin = field(meta,"origin")
+    let content = body(text(raw,"text"))
+    let watch = "lead-default"
+    let label = if status == "" { state.clone() } else { status.clone() }
+    let d = Decision { deferred:true,pending:false }
+    if lead {
+        let cause = text(meta,"cause")
+        let waiting = status == "waiting" || cause == "works" || cause == "asks" || status == "" && cause == "reply"
+        let missing = !waiting && status == "" && !flag(meta,"oneShot")
+        label = if waiting { "waiting" } else if missing { "stopped without a result" } else if status == "" { "done" } else { status.clone() }
+        if !waiting {
+            let question = status == "needs-decision"
+            let item = if origin.is_null() { post.child.clone() } else { "${text(origin,"id")}:${post.child}" }
+            let urgent = if question { "Child needs a decision." } else if missing { "Child stopped without a result ($state)." } else { "" }
+            let result = Completion { item,summary:content.clone(),question,missing,urgent }
+            let _ = complete(db,ctx.owner,[result],post.message,true)?
+        }
+    } else {
+        let sub = find(list(db,ctx.owner)?,post.child) ?? return .Deliver
+        watch = sub.id.clone()
+        d = decide(state,status,flag(meta,"wakesLead"),false,mode_of(sub)=="immediate",wake)
+        if d.pending && sub.due.is_null() {
+            sub.due = next_stamp(sub,ctx.now)
+            save(sub,db)?
+        }
+    }
+    let event = std.json.object()
+    event.push("id",.Str(post.message.clone()))
+    event.push("at",num(ctx.now))
+    event.push("source",.Str("session"))
+    event.push("watchId",.Str(watch.clone()))
+    event.push("sessionId",.Str(post.child.clone()))
+    if field(meta,"title").as_str() is .Some(title) { event.push("title",.Str(move title)) }
+    if field(origin,"id").as_str() is .Some(id) { event.push("machineId",.Str(move id)) }
+    if field(origin,"name").as_str() is .Some(name) { event.push("machine",.Str(move name)) }
+    event.push("state",.Str(label))
+    event.push("text",.Str(content))
+    db.run("INSERT INTO watch_events(owner,id,watch,child,deferred,pending,batch,payload) VALUES(?,?,?,?,?,?,NULL,?)",
+        [.Text(ctx.owner.clone()),.Text(post.message.clone()),.Text(watch),.Text(post.child.clone()),
+         .Integer(if d.deferred { 1 } else { 0 }),.Integer(if d.pending { 1 } else { 0 }),.Text(event.finish().encode())])?
+    if d.deferred { .Deferred } else { .Deliver }
+}
+
+pub fn accept(db: ocorchestrator.Db, ctx: Context, post: ocdispatch.Post, wake: bool) -> Admission needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let .Some(lead) = ctx.lead else { fail .Cancelled }
+    if ctx.owner == "" || ctx.owner != post.parent || post.message == "" || post.child == "" || ctx.now > 9007199168340991 { fail .Invalid }
+    let raw = std.json.Value.parse(post.json) ?? fail .Invalid
+    let meta = field(raw,"metadata")
+    if post.child != text(meta,"sessionID") || text(meta,"state") == "" || text(raw,"id") != post.message || field(raw,"text").as_str().is_none() { fail .Invalid }
+    db.transaction { tx => try admit(tx,ctx,post,wake,raw,lead) }?
+}
+
+// The squad owner and current outbox row have been verified in this transaction.
+pub fn accept_note(db: ocorchestrator.Db, owner: str, now: u64, id: str, squad: str, kind: str, result: Completion)
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let event = std.json.object()
+    event.push("id",.Str(id.clone()))
+    event.push("at",num(now))
+    event.push("source",.Str("squad"))
+    event.push("watchId",.Str("lead-default"))
+    event.push("title",.Str(squad.clone()))
+    event.push("state",.Str(kind.clone()))
+    event.push("text",.Str(result.summary.clone()))
+    db.run("""
+        INSERT INTO watch_events(owner,id,watch,child,deferred,pending,batch,payload)
+        VALUES(?,?,'lead-default',NULL,1,0,NULL,?) ON CONFLICT(owner,id) DO NOTHING
+        """,[.Text(owner.clone()),.Text(id.clone()),.Text(event.finish().encode())])?
+    if db.scalar("SELECT changes()")? == 0 || kind == "result" || kind == "stall" && result.silence.is_null() { return }
+    let report = result.clone()
+    if kind == "failed" { report.summary = "failed: ${result.summary}" }
+    let _ = complete(db,owner,[report],id,true)?
+}
+
+priv fn event_of(row: Vec<ocorchestrator.Value>) -> std.json.Value fails { ocorchestrator.Error } {
+    let v = payload(row,1)?
+    if text(v,"id") == "" || text(v,"watchId") == "" || field(v,"text").as_str().is_none() || field(v,"at").as_f64().is_none() ||
+        field(v,"state").as_str().is_none() || !"session squad quota overview".split(" ").contains(text(v,"source")) { fail .Invalid }
+    let out = std.json.object()
+    for key in ["id","at","watchId","source","sessionId","title","machine","machineId","state","text"] {
+        if v.get_view(key) is .Some(x) { out.push(key,x.to_owned()) }
+    }
+    if row.get_view(2) is .Some(.Text(id)) { out.push("batchId",.Str(id.clone())) }
+    out.finish()
+}
+
+// Number(array) parses its comma-joined text. Multiple elements always
+// introduce a comma. A boolean in a singleton array becomes "true"/"false".
+priv fn page_number(value: std.json.Value) -> Option<f64> {
+    if value.is_bool() { return .Some(if value.as_bool() == .Some(true) { 1.0 } else { 0.0 }) }
+    let raw = value.clone()
+    while raw.is_array() {
+        if raw.len() == 0 { return .Some(0.0) }
+        if raw.len() != 1 { return .None }
+        raw = raw.at(0) ?? return .None
+    }
+    if raw.is_null() { return .Some(0.0) }
+    if raw.as_f64() is .Some(n) { return .Some(n) }
+    let s = trimmed(raw.as_str() ?? return .None)
+    if s == "" { return .Some(0.0) }
+    let radix: u64 = if s.starts_with("0x") || s.starts_with("0X") { 16 }
+        else if s.starts_with("0b") || s.starts_with("0B") { 2 }
+        else if s.starts_with("0o") || s.starts_with("0O") { 8 }
+        else { 0 }
+    if radix == 0 { return .Some(std.num.parse_f64(s) ?? return .None) }
+    if s.len() == 2 { return .None }
+    let n: u64 = 0
+    for i in 2..s.len() {
+        let c = s.byte(i).to_u64()
+        let digit = if c >= 48 && c <= 57 { c-48 }
+            else if c >= 65 && c <= 70 { c-55 }
+            else if c >= 97 && c <= 102 { c-87 }
+            else { return .None }
+        if digit >= radix { return .None }
+        // Above the page cap only syntax still matters.
+        if n <= 100 { n = n * radix + digit }
+    }
+    .Some(n.to_f64())
+}
+
+priv fn page(db: ocorchestrator.Db, owner: str, input: std.json.Value, id: str, desc: bool) -> Reply needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let cursor: u64 = if desc { 9007199254740991 } else { 0 }
+    let issues: Vec<std.json.Value> = []
+    if input.get_view("watchId").is_some() { string_errors(input,"watchId",100,mut issues) }
+    if given(input,"cursor") is .Some(raw) {
+        if raw.as_str() is .Some(s) {
+            let digits = s != ""
+            for c in s.chars() { if c < 48 || c > 57 { digits = false } }
+            cursor = std.num.parse_u64(s) ?? std.u64.MAX
+            if !digits { issues.push(pattern_error("cursor",.None)) }
+            else if cursor > 9007199254740991 {
+                // The integer and safe range checks each report the same limit.
+                for _ in 0..2 { issues.push(bounds("cursor","int",false,9007199254740991)) }
+            }
+        } else { issues.push(type_error(at_path("cursor"),"string",received(.Some(raw)))) }
+    }
+    let count: Option<f64> = page_number(input.get("limit") ?? num(10))
+    if count is .Some(n) { whole_errors("limit",n,100,mut issues) }
+    else { issues.push(type_error(at_path("limit"),"number","NaN")) }
+    if !issues.is_empty() { return refused(issues) }
+    let limit = (count ?? 10.0).to_u64()
+    let direction = if desc { "seq < ? ORDER BY seq DESC" } else { "seq > ? ORDER BY seq ASC" }
+    let rows = db.all("SELECT seq,payload,batch FROM watch_events WHERE owner=? AND (?='' OR watch=?) AND $direction LIMIT ?",
+        [.Text(owner.clone()),.Text(id.clone()),.Text(id.clone()),.Integer(cursor.to_i64()),.Integer(limit.to_i64()+1)])?
+    let events: Vec<std.json.Value> = []
+    let size: u64 = 0
+    let last: std.json.Value = .Null
+    for row in rows {
+        if events.len() == limit { break }
+        let event = event_of(row)?
+        size += units(text(event,"text"))
+        if !events.is_empty() && size > 64000 { break }
+        events.push(move event)
+        let .Some(.Integer(seq)) = row.get_view(0) else { fail .Invalid }
+        last = .Str("$seq")
+    }
+    let subs = subscriptions(db,owner)?
+    let more = events.len() < rows.len()
+    Reply { status: 200, json: "{\"subscriptions\":$subs,\"events\":${std.json.encode(events)},\"cursor\":${last.encode()},\"hasMore\":$more}" }
+}
+
+priv fn subscriptions(db: ocorchestrator.Db, owner: str) -> str needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let out: Vec<std.json.Value> = []
+    for s in list(db,owner)? { out.push(project(s,true)) }
+    std.json.encode(out)
+}
+
+pub fn read_quota(db: ocorchestrator.Db, owner: str, after: u64) -> Vec<std.json.Value> needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if after > 9007199254740991 { fail .Invalid }
+    let out: Vec<std.json.Value> = []
+    for row in db.all("SELECT seq,payload FROM watch_events WHERE owner=? AND seq>? AND json_extract(payload,'$.source')='quota' ORDER BY seq ASC LIMIT 40",[.Text(owner.clone()),.Integer(after.to_i64())])? {
+        let .Some(.Integer(seq)) = row.get_view(0) else { fail .Invalid }
+        let event = event_of(row)?
+        let item = std.json.object()
+        item.push("seq",num(seq.to_u64()))
+        for k in ["id","at","watchId","state","text"] { item.push(k,field(event,k)) }
+        out.push(item.finish())
+    }
+    out
+}

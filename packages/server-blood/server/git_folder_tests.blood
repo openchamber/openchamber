@@ -1,0 +1,150 @@
+namespace server
+
+test "an installed launch opens Git without a setting, and a launcher can still refuse" {
+    provide { std.sys.Host } {
+        let cases: Vec<(str, str, bool, bool)> = [("", "", true, true), ("", "", false, false),
+            ("OPENCHAMBER_LOCAL_GIT_WRITES", "", true, false), ("OPENCHAMBER_LOCAL_GIT_WRITES", "0", true, false),
+            ("OPENCHAMBER_LOCAL_GIT_WRITES", "1", false, true), ("OPENCHAMBER_LOCAL_SPACES", "docker-place", true, false),
+            ("OPENCHAMBER_HANDOFF", "9", true, false), ("OPENCHAMBER_SPACE_PROJECT", "/work", true, false),
+            ("OPENCHAMBER_LOCAL_SATELLITE_URL", "http://127.0.0.1:1", true, false), ("OPENCHAMBER_LOCAL_OWNER_MOVE", "ses_a", true, false)]
+        for (name, value, installed, open) in cases {
+            let env = std.sys.EnvMap.empty()
+            if !name.is_empty() { env = env.set(name, value)? }
+            provide { std.sys.Env.Fixed(move env) } {
+                if git_opened(installed) != open { std.test.fail_msg("$name=$value") }
+            }
+        }
+        let place = std.sys.EnvMap.empty().set("OPENCHAMBER_LOCAL_SPACES", "docker-place")?.set("OPENCHAMBER_LOCAL_GIT_WRITES", "1")?
+        provide { std.sys.Env.Fixed(move place) } { assert !git_opened(true) }
+    }
+}
+
+priv layer GitFolderApp(config: Access, session: BrowserSession, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.App
+    needs { FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Random,
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let repo: std.sync.Mutex<RepoOwner> = std.sync.Mutex.new(RepoOwner {})
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/api/git/status", 4)?
+        b.add(http.Method.Post, "/api/git/stage", 235)?
+        b.add(http.Method.Post, "/api/git/commit", 239)?
+        b.add(http.Method.Post, "/api/git/branches", 240)?
+    }
+    fn handle(mut req: http.Request) -> http.Response {
+        match admission(req, project_access(req, config), session) {
+            .Proceed => {},
+            .Reply(answer) => return answer,
+            _ => return problem(500, "Unexpected verdict"),
+        }
+        let found = chat_scope(req, config, pages)
+        if found.refused is .Some(answer) { return answer }
+        let scope = move found.config
+        provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } {
+            if git_folder_bound(req.route_id, mut scope) is .Some(answer) { return answer }
+            if req.route_id == 4 { return http.Response.text(200, scope.root) }
+            let meta = http.RequestMeta { request_id: 7, conn_id: http.ConnId { slot: 1, gen: 1 }, route_id: req.route_id }
+            git_write(req, meta, scope, config.profile.path, pages, repo)
+        }
+    }
+}
+
+priv fn git_ask(route: str, folder: str, body: str) -> http.TestReq {
+    http.TestReq.post("/api/git/$route?directory=$folder").host("localhost:4321").body_json(body)
+}
+
+test "the owner and a paired device change Git in open projects and their worktrees, others are refused" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, ocrepo.Native, IndexProcess, ocgitrefs.Locks, FetchNative, occapabilities.Idna, ocpairing.Native,
+        http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        let config = file_fixture("git-folders")?
+        let path = config.profile.path.clone()
+        let base = std.r#test.TempDir.with_prefix("oc-git-folders")?
+        defer base.close_quiet()
+        let projects = std.sys.Fs.resolve(base.path())?
+        config.root = "$projects/launch"
+        config.options = octrust.Options { home: projects.clone(), global_dirs: [] }
+        let cmd = std.sys.command("/bin/sh")
+        cmd.cwd = projects.clone()
+        cmd.env = .Some(["PATH=/usr/bin:/bin", "HOME=$path", "GIT_CONFIG_NOSYSTEM=1"])
+        cmd.args = ["-ec", r#"umask 077
+for name in launch second closed; do
+    git init -q -b main $name
+    git -C $name config user.name Test
+    git -C $name config user.email test@example.invalid
+    git -C $name commit -q --allow-empty -m first
+    echo change > $name/file
+done
+ln -s ../closed launch/link"#]
+        let _ = std.sys.Process.run(cmd)?
+        config.profile = private_directory(path)
+        config.managed = true
+        config.git_writes = true
+        config.git_origin = repo_bind(config.root)
+        let second = "$projects/second"
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        let .Some(owner) = folder_pin(path) else { assert false; return }
+        let .Some(pin) = folder_pin(second) else { assert false; return }
+        assert project_save(dir, std.json.encode(ProjectGrants { profile: owner.clone(), projects: [pin] }))
+
+        // One checkout of the second project is ours, the other only looks like it.
+        let .Some(origin) = repo_bind(second) else { assert false; return }
+        let .Some(tree) = tree_identity(config, origin) else { assert false; return }
+        let mine = "${tree.root}/mine"
+        let stranger = "${tree.root}/stranger"
+        cmd.cwd = second.clone()
+        cmd.args = ["-ec", "umask 077; mkdir -p \"${tree.root}\"; git worktree add -q -b mine \"$mine\"; git worktree add -q -b stranger \"$stranger\"; echo x > \"$mine/file\"; echo x > \"$stranger/file\""]
+        let _ = std.sys.Process.run(cmd)?
+        let .Some(linked) = repo_bind(mine) else { assert false; return }
+        std.sys.write_text(tree_marker(tree, mine), "${tree.owner}:${refs_stamp(linked)}")?
+
+        config.server_id = "server-peer-b-identity"
+        config.policy = .Some(occapabilities.PolicyEnv.capture())
+        let store = store_for(config)
+        let invite = store.issue(ocpairing.Options {})?
+        let grant = store.redeem(ocpairing.Redemption { pairingId: invite.id.clone(), secret: invite.secret.clone(),
+            clientKind: "hub", hubServerId: "server-hub-a-identity" })?
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        live(pages)
+        let device = "Bearer oc_client_mobile_0123456789abcdef0123456789abcdef"
+        let session = BrowserSession { active: [BrowserGrant { id: 1, cookie: "owner=session", until: std.u64.MAX },
+            BrowserGrant { id: 2, cookie: "", client: "phone", key: std.enc.hex_32(std.crypto.sha256(device)), until: std.u64.MAX }] }
+        let file = r#"{"paths":["file"]}"#
+        let commit = r#"{"message":"second","files":["file"]}"#
+        provide { GitFolderApp(config, session, pages) } {
+            for folder in [config.root.clone(), second.clone(), mine.clone()] {
+                let staged = http.call_req(git_ask("stage", folder, file).header("sec-fetch-site", "same-origin").header("cookie", "owner=session"))
+                if staged.status != 200 { std.test.fail_msg("stage $folder ${staged.status} ${std.text.from_utf8_lossy(staged.body)}") }
+                let saved = http.call_req(git_ask("commit", folder, commit).header("authorization", device))
+                if saved.status != 200 { std.test.fail_msg("commit $folder ${saved.status} ${std.text.from_utf8_lossy(saved.body)}") }
+            }
+            // The queues of the three folders do not replace one another.
+            assert http.call_req(git_ask("branches", config.root, r#"{"name":"next"}"#).header("sec-fetch-site", "same-origin").header("cookie", "owner=session")).status == 200
+
+            for folder in ["$projects/closed", "$projects/launch/link", "$projects/launch/../closed", "$second/..", stranger.clone(), projects.clone(), path.clone()] {
+                let answer = http.call_req(git_ask("stage", folder, file).header("sec-fetch-site", "same-origin").header("cookie", "owner=session"))
+                if answer.status != 403 { std.test.fail_msg("$folder ${answer.status}") }
+            }
+            assert http.call_req(git_ask("stage", second, file)).status == 401
+            assert http.call_req(git_ask("stage", second, file).header("cookie", "owner=other")).status == 401
+            assert http.call_req(git_ask("stage", second, file).header("sec-fetch-site", "same-origin").header("cookie", "owner=session").header("origin", "https://example.com")).status == 403
+            assert http.call_req(git_ask("stage", second, file).bearer("agent-token")).status == 401
+            // main lets a linked machine do this too. Here it still needs its own admission.
+            assert http.call_req(git_ask("stage", second, file).bearer(grant.clientToken)).status == 403
+
+            assert project_save(dir, std.json.encode(ProjectGrants { profile: owner }))
+            for folder in [second.clone(), mine.clone()] {
+                assert http.call_req(git_ask("stage", folder, file).header("sec-fetch-site", "same-origin").header("cookie", "owner=session")).status == 403
+            }
+        }
+        cmd.cwd = projects.clone()
+        cmd.args = ["-ec", "for name in launch second; do git -C $$name log --format=%s -1; done; git -C \"$mine\" log --format=%s -1; git -C closed status --short"]
+        let done = std.sys.Process.run(cmd)?
+        assert std.text.from_utf8_lossy(done.stdout) == "second\nsecond\nsecond\n?? file\n"
+        // A task container keeps its refusal.
+        config.git_writes = false
+        provide { GitFolderApp(config, session, pages) } {
+            assert http.call_req(git_ask("stage", config.root, file).header("sec-fetch-site", "same-origin").header("cookie", "owner=session")).status == 403
+        }
+    }
+}

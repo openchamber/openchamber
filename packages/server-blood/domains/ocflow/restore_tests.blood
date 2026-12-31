@@ -1,0 +1,51 @@
+namespace ocflow
+
+test "main pause binds owner and prior step and cannot overwrite a concurrent answer" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocflow-pause")?
+        defer tmp.close_quiet()
+        let root = tmp.join("profile")?
+        std.sys.Fs.create_dir_mode(root,0o700)?
+        let dir = private_dir(root) ?? fail std.NotFound {}
+        let scope = Scope { caller:"host",session:"ses_owner",directory:"/one",allowed:true,enabled:true,
+            policy:true,auto:"never",lead:false,worker:false,now:10,fresh:"",message:"msg_reply",
+            saved_name:"",source:"",catalog:"",approvals:[],machines:[] }
+        let id = "wf_ABCDEF0123456789"
+        let key = "ask-${hash("[\"Keep?\",null]")}-1"
+        let step = "{\"key\":\"step-${hash("read")}-1\",\"name\":\"read\",\"state\":\"completed\",\"result\":42,\"phase\":null,\"startedAt\":2,\"endedAt\":3}"
+        let run = "{\"version\":2,\"id\":\"$id\",\"parentSessionId\":\"ses_owner\",\"directory\":\"/one\",\"name\":\"probe\",\"inline\":true,\"script\":\"return await ask('Keep?')\",\"state\":\"waiting\",\"attempt\":2,\"createdAt\":1,\"startedAt\":2,\"agents\":[],\"logs\":[],\"phases\":[],\"steps\":[$step],\"questions\":[{\"key\":\"$key\",\"question\":\"Keep?\",\"choices\":null,\"askedAt\":4}]}"
+        let snapshot = "{\"format\":5,\"header\":{\"runId\":\"$id\",\"sources\":[]},\"records\":[{}],\"roots\":[]}"
+        let raw = "{\"run\":$run,\"snapshot\":${quoted(snapshot)},\"recover\":true}"
+        let input = std.json.Value.parse(raw)?
+        let other = scope.clone()
+        other.session = "ses_other"
+        assert apply(root,other,"restore",input).status == 403
+        let wrong = std.json.Value.parse("{\"run\":$run,\"snapshot\":${quoted(snapshot.replace(id,"wf_other123"))}}")?
+        assert apply(root,scope,"restore",wrong).status == 409
+        let broken = std.json.Value.parse("{\"run\":$run,\"snapshot\":\"{\"}")?
+        assert apply(root,scope,"restore",broken).status == 400
+        let check = apply(root,scope,"restore",input)
+        assert check.status == 202 && check.vm.contains(step)
+        let frame = Frame { request:check.vm.clone(),response:"{\"kind\":\"park\",\"changes\":[],\"calls\":[{\"op\":\"ask\",\"call\":\"$id:5\",\"payload\":{\"question\":\"Keep?\",\"choices\":null,\"occurrence\":1}}]}" }
+        let drift = frame.clone()
+        drift.response = drift.response.replace("Keep?","Changed?")
+        assert complete(root,scope,"restore",input,drift).status == 409
+        assert load(dir,id).is_none()
+        assert complete(root,scope,"restore",input,frame).status == 200
+        assert complete(root,scope,"restore",input,frame).status == 200
+        let ui = scope.clone()
+        ui.caller = "ui"
+        let answer = std.json.Value.parse("{\"runId\":\"$id\",\"key\":\"$key\",\"note\":\"yes\"}")?
+        let first = complete(root,ui,"answer",answer,Frame {},true)
+        let second = complete(root,ui,"answer",answer,Frame {},true)
+        assert first.vm.contains(step) && first.vm.contains("$id:5")
+        let done = Frame { request:first.vm.clone(),response:r#"{"kind":"done","changes":[],"value":42}"# }
+        assert complete(root,ui,"answer",answer,done,true).status == 200
+        done.request = second.vm.clone()
+        assert complete(root,ui,"answer",answer,done,true).status == 409
+        assert complete(root,scope,"restore",input,frame).status == 409
+        let row = load(dir,id) ?? fail std.NotFound {}
+        assert row.owner == scope.session && row.attempt == 2 && row.steps.len() == 1 && row.steps[0] == step
+        assert row.message == "msg_reply" && row.result == "42" && row.state == "completed"
+    }
+}

@@ -1,0 +1,7 @@
+Package {
+    name: "ocusage"
+    ffi: Ffi {
+        symbols: ["ocusage_*"]
+        common: Link { c_sources: ["native.c"], libs: ["icui18n", "icuuc"] }
+    }
+}

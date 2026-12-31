@@ -1,0 +1,78 @@
+namespace ocwatch
+
+@derive(Copy)
+pub enum Op { Start, Stop, List, Read, Http }
+@derive(Copy)
+pub enum State { Active, Archived, Unknown }
+@derive(Copy)
+pub enum Admission { Deliver, Deferred, Replay }
+
+pub struct Context {
+    pub owner: str,
+    pub now: u64,
+    pub state: State = .Unknown,
+    pub lead: Option<bool> = .None,
+    pub nonce: str = "",
+    pub messages: Vec<str> = [],
+    pub usage: std.json.Value = .Null,
+}
+
+pub struct Reply {
+    pub status: u16,
+    pub json: str,
+}
+
+@derive(Copy)
+priv struct Decision {
+    deferred: bool,
+    pending: bool,
+}
+
+priv fn decide(state: str, status: str, wakes: bool, lead: bool, immediate: bool, wake: bool) -> Decision {
+    let urgent = state != "completed" || status == "needs-decision" || status == "failed" || wakes || (lead && status == "")
+    let waiting = status == "waiting"
+    let deferred = !urgent && (waiting || !immediate)
+    Decision { deferred, pending: deferred && !waiting && wake }
+}
+
+priv fn clear_owner(db: ocorchestrator.Db, owner: str, deleted: bool) -> bool needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if owner == "" { fail .Invalid }
+    let key: Vec<ocorchestrator.Value> = [.Text(owner.clone())]
+    db.run("DELETE FROM watch_subscriptions WHERE owner=?", key)?
+    db.run("DELETE FROM watch_deliveries WHERE owner=?", key)?
+    if attention_table(db)? { db.run("DELETE FROM watch_attention WHERE owner=?", key)? }
+    if deleted {
+        db.run("DELETE FROM watch_events WHERE owner=?", key)?
+    } else {
+        db.run("UPDATE watch_events SET pending=0 WHERE owner=? AND pending=1", key)?
+    }
+    true
+}
+
+pub fn remove(db: ocorchestrator.Db, owner: str, deleted: bool) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let _ = db.transaction { tx => try clear_owner(tx, owner, deleted) }?
+}
+
+pub fn ack(db: ocorchestrator.Db, owner: str, id: str, status: u16) -> bool needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if owner == "" || id == "" { fail .Invalid }
+    if status != 404 && status != 409 && (status < 200 || status >= 300) { return false }
+    db.transaction { tx => try settle(tx, owner, id, status) }?
+}
+
+priv fn settle(db: ocorchestrator.Db, owner: str, id: str, status: u16) -> bool needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let key: Vec<ocorchestrator.Value> = [.Text(owner.clone()), .Text(id.clone())]
+    if db.all("SELECT 1 FROM watch_deliveries WHERE owner=? AND id=?", key)?.is_empty() { return false }
+    if status == 404 { return clear_owner(db, owner, true)? }
+    db.run("DELETE FROM watch_deliveries WHERE owner=? AND id=?", key)?
+    true
+}
+
+test "urgent reports bypass a batch and quiet waits never pend" {
+    assert(!decide("completed", "needs-decision", false, false, false, true).deferred)
+    assert(!decide("completed", "", false, true, false, true).deferred)
+    assert(!decide("cancelled", "", false, false, false, true).deferred)
+    assert(!decide("completed", "waiting", true, true, false, true).deferred)
+    let wait = decide("completed", "waiting", false, false, true, true)
+    assert(wait.deferred && !wait.pending)
+    assert(decide("completed", "done", false, true, false, true).pending)
+}

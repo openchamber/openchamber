@@ -1,0 +1,259 @@
+namespace core
+
+priv fn squad_obj(c: Call, fields: [str], values: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.object()?
+    for i in 0..fields.len() { c.set(row, fields[i], values[i])? }
+    row
+}
+
+priv fn squad_same(c: Call, left: u64, right: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_same(c.env, left, right)?
+}
+
+priv fn squad_truth(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_truthy(c.env, value)?
+}
+
+priv fn squad_remove(c: Call, row: u64, key: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "deleteProperty", [row, c.string(key)?])?
+}
+
+priv fn squad_add(c: Call, list: u64, value: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(list, "push", [value])?
+}
+
+priv fn squad_includes(c: Call, list: u64, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.method(list, "includes", [value])?)?
+}
+
+priv fn squad_json(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(core.napi.js_global(c.env, "JSON")?, "stringify", [value])?
+}
+
+priv fn squad_public(c: Call, message: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = pool_fields(c, message, ["id", "at", "from", "to", "text", "recipients"])?
+    if dispatch_flag(c, message, "peer")? { c.set(out, "peer", pool_fields(c, c.get(message, "peer")?, ["squadId", "title", "incoming"])?)? }
+    out
+}
+
+pub fn squad_message_page(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let messages = c.get(c.arg(0), "messages")?
+    let after = pool_number(c, c.arg(1), "after")?
+    let limit = pool_number(c, c.arg(1), "limit")?
+    let page = c.method(messages, "slice", [c.number(after)?, c.number(after + limit)?])?
+    let rows: Vec<u64> = []
+    let cursor = c.get(c.arg(1), "after")?
+    for row in squad_rows(c, page)? {
+        rows.push(squad_public(c, row)?)
+        cursor = c.get(row, "id")?
+    }
+    let more = after + rows.len().to_f64() < other_length(c, messages)?.to_f64()
+    squad_obj(c, ["messages", "after", "hasMore"], [core.napi.js_list(c.env, rows)?, cursor, c.boolean(more)])?
+}
+
+priv fn squad_name(c: Call, pool: u64, task: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !squad_truth(c, task)? { return c.undefined() }
+    if dispatch_flag(c, task, "attempt")? { return c.get(c.get(task, "attempt")?, "worker")? }
+    if pool_is(c, task, "state", "done")? { return pref_get(c, pool_last(c, c.get(task, "history")?)?, "worker")? }
+    let profile = pool_find(c, c.get(pool, "roles")?, "name", c.get(task, "role")?)?
+    if !squad_truth(c, profile)? || pool_independent(c, task, profile)? { return c.undefined() }
+    dispatch_default(c, c.get(task, "worker")?, c.get(profile, "worker")?)?
+}
+
+priv fn squad_matches(c: Call, pool: u64, to: u64, task: u64, sender: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let key = c.get(task, "key")?
+    if dispatch_flag(c, to, "task")? { return squad_same(c, key, c.get(to, "task")?)? }
+    if dispatch_flag(c, to, "tasks")? { return squad_includes(c, c.get(to, "tasks")?, key)? }
+    if dispatch_flag(c, to, "agent")? { return squad_same(c, squad_name(c, pool, task)?, c.get(to, "agent")?)? }
+    if dispatch_flag(c, to, "role")? { return squad_same(c, c.get(task, "role")?, c.get(to, "role")?)? }
+    if !pool_is(c, to, "group", "related")? { return squad_includes(c, pool_resources_of(c, task)?, c.get(to, "group")?)? }
+    if !squad_truth(c, sender)? { return false }
+    let tasks = c.get(pool, "tasks")?
+    if squad_includes(c, pool_deps(c, tasks, sender)?, key)? || squad_includes(c, pool_deps(c, tasks, task)?, c.get(sender, "key")?)? { return true }
+    let own = pool_resources_of(c, sender)?
+    for resource in squad_rows(c, pool_resources_of(c, task)?)? { if squad_includes(c, own, resource)? { return true } }
+    false
+}
+
+priv fn squad_destination(c: Call, pool: u64, task: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let worker = squad_name(c, pool, task)?
+    if squad_truth(c, worker)? {
+        for item in squad_rows(c, c.get(pool, "tasks")?)? {
+            let attempt = c.get(item, "attempt")?
+            if !dispatch_flag(c, item, "replyTo")? && pool_claim_live(c, attempt)? && squad_same(c, c.get(attempt, "worker")?, worker)? { return c.get(item, "key")? }
+        }
+    }
+    if pool_is(c, task, "state", "cancelled")? { c.undefined() } else { c.get(task, "key")? }
+}
+
+priv fn squad_consume(c: Call, message: u64, key: u64, next: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pending: Vec<u64> = []
+    let append = squad_truth(c, next)?
+    for value in squad_rows(c, c.get(message, "pending")?)? {
+        if squad_same(c, value, key)? { continue }
+        if squad_same(c, value, next)? { append = false }
+        pending.push(value)
+    }
+    if append { pending.push(next) }
+    c.set(message, "pending", core.napi.js_list(c.env, pending)?)?
+}
+
+pub fn squad_readdress(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.arg(0)
+    if !pool_open(c, pool)? { return c.undefined() }
+    let key = c.get(c.arg(1), "key")?
+    for message in squad_rows(c, c.get(pool, "messages")?)? {
+        if squad_includes(c, c.get(message, "pending")?, key)? { squad_consume(c, message, key, squad_destination(c, pool, c.arg(1))?)? }
+    }
+    c.undefined()
+}
+
+priv fn squad_unique(c: Call, values: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let unique = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [values])?
+    c.method(core.napi.js_global(c.env, "Array")?, "from", [unique])?
+}
+
+priv fn squad_recipients(c: Call, pool: u64, sender: u64, to: u64, name: u64, message: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let tasks = c.get(pool, "tasks")?
+    let candidates: Vec<u64> = []
+    let agent = dispatch_flag(c, to, "agent")?
+    for task in squad_rows(c, tasks)? {
+        if squad_same(c, task, sender)? || squad_same(c, c.get(task, "key")?, pref_get(c, sender, "replyTo")?)? || dispatch_flag(c, task, "replyTo")? ||
+            pool_is(c, task, "state", "cancelled")? || !squad_matches(c, pool, to, task, sender)? { continue }
+        candidates.push(task)
+    }
+    if agent {
+        candidates.sort_by { a, b =>
+            let x = pool_number(c, a, "finishedAt")?
+            let y = pool_number(c, b, "finishedAt")?
+            if x > y { .Less } else if x < y { .Greater } else { .Equal }
+        }?
+    }
+    let recipients = Map.new<str, u64>()
+    let names: Vec<u64> = []
+    let targets: Vec<u64> = []
+    let addressed: Vec<u64> = []
+    let many = dispatch_flag(c, to, "tasks")?
+    for task in candidates {
+        if dispatch_flag(c, sender, "replyTo")? && !pool_claim_live(c, c.get(task, "attempt")?)? { continue }
+        let worker = squad_name(c, pool, task)?
+        if squad_truth(c, worker)? && squad_same(c, worker, name)? { continue }
+        let key = c.get(task, "key")?
+        let recipient = if many { key } else { dispatch_default(c, worker, key)? }
+        let label = c.text(recipient)?
+        if recipients.contains(label) { continue }
+        let target = squad_destination(c, pool, task)?
+        if !squad_truth(c, target)? { continue }
+        recipients.insert(label, target)
+        names.push(recipient)
+        targets.push(target)
+        let assigned = pool_find(c, tasks, "key", target)?
+        let source = if dispatch_flag(c, assigned, "replyTo")? { task } else { dispatch_default(c, assigned, task)? }
+        let attempt = pool_number(c, source, "attempts")? + if pool_is(c, source, "state", "queued")? { 1.0 } else { 0.0 }
+        addressed.push(squad_obj(c, ["key", "attempt"], [c.get(source, "key")?, c.number(attempt)?])?)
+    }
+    if recipients.is_empty() { let _ = squad_error(c, "No other worker can receive this squad message")? }
+    if many {
+        for key in squad_rows(c, c.get(to, "tasks")?)? {
+            if !squad_same(c, key, pref_get(c, sender, "key")?)? && !recipients.contains(c.text(key)?) {
+                let _ = squad_error(c, "Some requested tasks cannot receive this message. Check squad.status and choose the recipients again.")?
+            }
+        }
+    }
+    c.set(message, "recipients", core.napi.js_list(c.env, names)?)?
+    c.set(message, "senderTask", pref_get(c, sender, "key")?)?
+    c.set(message, "senderAttempt", pref_get(c, sender, "attempts")?)?
+    c.set(message, "addressed", core.napi.js_list(c.env, addressed)?)?
+    c.set(message, "wakeDepth", dispatch_default(c, pref_get(c, sender, "messageDepth")?, c.number(0.0)?)?)?
+    c.set(message, "pending", squad_unique(c, core.napi.js_list(c.env, targets)?)?)?
+}
+
+pub fn squad_send(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.arg(0)
+    let sender = c.arg(2)
+    let to = c.get(c.arg(1), "to")?
+    let text = c.get(c.arg(1), "text")?
+    let messages = c.get(pool, "messages")?
+    if dispatch_flag(c, to, "tasks")? {
+        let ids = c.method(squad_unique(c, c.get(to, "tasks")?)?, "sort", [])?
+        c.set(to, "tasks", ids)?
+        for id in squad_rows(c, ids)? {
+            let task = pool_find(c, c.get(pool, "tasks")?, "key", id)?
+            if !squad_truth(c, task)? || pool_is(c, task, "state", "cancelled")? { return squad_error(c, "Unknown or cancelled task: ${c.text(id)?}")? }
+        }
+    }
+    let name = squad_name(c, pool, sender)?
+    let reply = pref_get(c, sender, "replyTo")?
+    let source = dispatch_default(c, pref_get(c, sender, "key")?, c.string("owner")?)?
+    let from = dispatch_default(c, reply, dispatch_default(c, name, source)?)?
+    for row in squad_rows(c, messages)? {
+        if dispatch_flag(c, row, "peer")? || !squad_same(c, c.get(row, "senderTask")?, pref_get(c, sender, "key")?)? ||
+            !squad_same(c, c.get(row, "senderAttempt")?, pref_get(c, sender, "attempts")?)? || !squad_same(c, c.get(row, "text")?, text)? ||
+            !squad_same(c, squad_json(c, c.get(row, "to")?)?, squad_json(c, to)?)? { continue }
+        if squad_truth(c, sender)? || !dispatch_flag(c, to, "task")? || !squad_same(c, c.get(to, "task")?, pref_get(c, squad_manager(c, pool)?, "key")?)? || dispatch_flag(c, c.get(row, "pending")?, "length")? { return squad_public(c, row)? }
+        break
+    }
+    if squad_truth(c, reply)? && !dispatch_flag(c, to, "task")? && !dispatch_flag(c, to, "agent")? { return squad_error(c, "Send a direct reply to an active teammate")? }
+    let count = other_length(c, messages)?
+    if count >= 1000 { return squad_error(c, "This squad has reached its message limit")? }
+    let out = squad_obj(c, ["id", "at", "from", "to", "text"], [c.number((count + 1).to_f64())?, c.undefined(), from, to, text])?
+    squad_recipients(c, pool, sender, to, name, out)?
+    c.set(out, "at", squad_now(c)?)?
+    squad_add(c, messages, out)?
+    squad_public(c, out)?
+}
+
+priv fn squad_peer_line(c: Call, message: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let peer = c.get(message, "peer")?
+    if !dispatch_flag(c, peer, "incoming")? { return "" }
+    let id = squad_read(c, peer, "squadId")?
+    "From the coordinator of \"${squad_read(c, peer, "title")?}\" ($id), a peer squad of your team:\n${squad_read(c, message, "text")?}\nReply with squad.message {squadId:\"$id\", text}."
+}
+
+pub fn squad_peer_prompt(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.string(squad_peer_line(c, c.arg(0))?)?
+}
+
+priv fn squad_agreed(c: Call, message: u64, source: u64, attempt: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if squad_same(c, c.get(message, "senderTask")?, source)? && squad_same(c, c.get(message, "senderAttempt")?, attempt)? { return true }
+    let addressed = c.get(message, "addressed")?
+    if !squad_truth(c, addressed)? { return squad_same(c, c.get(c.get(message, "to")?, "task")?, source)? }
+    for recipient in squad_rows(c, addressed)? {
+        if squad_same(c, c.get(recipient, "key")?, source)? && squad_same(c, c.get(recipient, "attempt")?, attempt)? { return true }
+    }
+    false
+}
+
+priv fn squad_recent(c: Call, messages: [u64]) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out: Vec<u64> = []
+    let first = if messages.len() > 4 { messages.len() - 4 } else { 0 }
+    for i in first..messages.len() { out.push(squad_public(c, messages[i])?) }
+    c.text(squad_json(c, core.napi.js_list(c.env, out)?)?)?
+}
+
+pub fn squad_messages(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.arg(0)
+    let item = c.arg(1)
+    let key = c.get(item, "key")?
+    let source = c.get(item, "replyTo")?
+    let has_source = squad_truth(c, source)? && squad_truth(c, pool_find(c, c.get(pool, "tasks")?, "key", source)?)?
+    let lines: Vec<str> = []
+    let incoming: Vec<u64> = []
+    let agreements: Vec<u64> = []
+    for message in squad_rows(c, c.get(pool, "messages")?)? {
+        if squad_includes(c, c.get(message, "pending")?, key)? {
+            squad_consume(c, message, key, c.undefined())?
+            if dispatch_flag(c, message, "peer")? { lines.push(squad_peer_line(c, message)?) }
+            else { incoming.push(message)
+                continue
+            }
+        }
+        if has_source && squad_agreed(c, message, source, c.get(item, "replyAttempt")?)? { agreements.push(message) }
+    }
+    if !agreements.is_empty() { lines.push("Saved agreements for ${c.text(source)?} (${agreements.len()}, last 4 shown): ${squad_recent(c, agreements)?}") }
+    if !incoming.is_empty() {
+        let prefix = if squad_same(c, item, squad_manager(c, pool)?)? { "Latest" } else { "Incoming" }
+        lines.push("$prefix messages (${incoming.len()}, read earlier ones with squad.messages): ${squad_recent(c, incoming)?}")
+    }
+    c.string(std.text.join(lines, "\n"))?
+}

@@ -1,0 +1,29 @@
+namespace core
+
+priv fn update_component(c: Call, a: u64, b: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let numeric = core.napi.js_type(c.env, a)? == .Number
+    if numeric != (core.napi.js_type(c.env, b)? == .Number) { return if numeric { -1.0 } else { 1.0 } }
+    if numeric {
+        let left = core.napi.js_f64(c.env, a)?
+        let right = core.napi.js_f64(c.env, b)?
+        return if left == right { 0.0 } else if left < right { -1.0 } else { 1.0 }
+    }
+    let left = c.text(a)?
+    let right = c.text(b)?
+    if left == right { return 0.0 }
+    if left < right { -1.0 } else { 1.0 }
+}
+
+pub fn spaces_guest_version(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let a = c.arg(0)
+    let b = c.arg(1)
+    if config_missing(c, a)? || config_missing(c, b)? { return c.null() }
+    let left = core.napi.js_len(c.env, a)?.to_u64()
+    let right = core.napi.js_len(c.env, b)?.to_u64()
+    for i in 0..left {
+        if i >= right { return c.number(if right == 3 { -1.0 } else { 1.0 })? }
+        let order = update_component(c, core.napi.js_at(c.env, a, i.to_u32())?, core.napi.js_at(c.env, b, i.to_u32())?)?
+        if order != 0.0 { return c.number(order)? }
+    }
+    c.number(if left == right { 0.0 } else if left == 3 { 1.0 } else { -1.0 })?
+}

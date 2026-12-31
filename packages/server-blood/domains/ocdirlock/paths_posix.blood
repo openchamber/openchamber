@@ -1,0 +1,14 @@
+namespace ocdirlock
+
+// Only Windows has ACL, drive and handle-based name queries. The shared
+// operations check their target before entering these bindings.
+priv fn native_trusted(_handle: u64, _exclusive: i32) -> i32 { 0 }
+priv fn native_named(_handle: u64, _path: [u8]) -> i32 { 0 }
+priv fn native_canonical(_path: [u8], mut _out: [u8]) -> i64 { -1 }
+priv fn native_access(_path: [u8], _directory: i32, _exclusive: i32) -> i32 { 0 }
+priv fn native_temporary(mut _out: [u8]) -> i64 { -1 }
+priv fn native_installed(_path: [u8], mut _out: [u8]) -> i64 { -1 }
+priv fn native_program_data(mut _out: [u8]) -> i64 { -1 }
+pub fn native_windows_directory(mut _units: [u16]) -> u32 { 0 }
+priv fn native_private_dir(_dir: u64, _name: [u8]) -> u32 { 1 }
+priv fn native_rename(_old_dir: u64, _old: [u8], _new_dir: u64, _name: [u8], _replace: i32) -> u32 { 1 }

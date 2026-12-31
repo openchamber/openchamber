@@ -1,0 +1,69 @@
+namespace server
+
+priv fn card_activity(author: str, at: str) -> std.json.Value {
+    let entry = std.json.object()
+    entry.push("author",.Str(author.clone()))
+    entry.push("at",.Str(at.clone()))
+    entry.finish()
+}
+
+priv fn card_github_activity(row: std.json.Value) -> std.json.Value {
+    let entries: Vec<(str,u64,str)> = []
+    for key in ["recentComments","recentReviews"] {
+        let .List(nodes) = (row.get(key) ?? .Null).get("nodes") ?? .Null else { continue }
+        for i in 0..nodes.len() {
+            let node = nodes.get(i)
+            let author = node.get("author") ?? .Null
+            let kind = field_text(author,"__typename")
+            let login = field_text(author,"login")
+            let at = field_text(node,if key == "recentComments" { "createdAt" } else { "submittedAt" })
+            if kind.is_empty() || login.is_empty() || at.is_empty() { continue }
+            if kind == "Bot" { login.push("[bot]") }
+            entries.push((at,entries.len(),login))
+        }
+    }
+    entries.sort_by { a,b => if a.0 == b.0 { a.1.cmp(b.1) } else { b.0.cmp(a.0) } }
+    let activity: Vec<std.json.Value> = []
+    for entry in entries { activity.push(card_activity(entry.2,entry.0)) }
+    .List(move activity.items)
+}
+
+// A denied jobs or notes read must not discard the verified MR or its other details.
+priv fn card_gitlab_details(grant: CardGrant, project: str, number: u64, row: std.json.Value, summary: std.json.Value)
+    -> std.json.Value needs { http.Client } {
+    let api = "${grant.binding.instance}/api/v4/projects"
+    let failed: Vec<std.json.Value> = []
+    let pipeline = row.get("head_pipeline") ?? .Null
+    if field_text(row,"state") == "opened" && field_text(pipeline,"status") == "failed" {
+        if card_number(pipeline,"id") is .Some(id) {
+            let target = if card_number(pipeline,"project_id") is .Some(pid) { "$pid" } else { project.clone() }
+            let req = http.ClientRequest.get("$api/$target/pipelines/$id/jobs?scope=failed&per_page=100")
+            if (card_http(move req,grant,false,true) ?? .Null) is .List(jobs) {
+                for i in 0..jobs.len() {
+                    let name = field_text(jobs.get(i),"name")
+                    if !name.is_empty() { failed.push(.Str(name)) }
+                }
+            }
+        }
+    }
+    let activity: Vec<std.json.Value> = []
+    let req = http.ClientRequest.get("$api/$project/merge_requests/$number/notes?sort=desc&order_by=created_at&per_page=30")
+    if (card_http(move req,grant,false,true) ?? .Null) is .List(notes) {
+        for i in 0..notes.len() {
+            let note = notes.get(i)
+            if (note.get("system") ?? .Null) == .Bool(true) { continue }
+            let author = field_text(note.get("author") ?? .Null,"username")
+            let at = field_text(note,"created_at")
+            if author.is_empty() || at.is_empty() { continue }
+            activity.push(card_activity(author,at))
+            if activity.len() == 10 { break }
+        }
+    }
+    let out = std.json.object()
+    if summary is .Object { keys, values } {
+        for i in 0..keys.len() { out.push(keys.get(i).clone(),values.get(i).clone()) }
+    }
+    out.push("failedChecks",.List(move failed.items))
+    out.push("recentActivity",.List(move activity.items))
+    out.finish()
+}

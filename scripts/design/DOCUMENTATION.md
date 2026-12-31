@@ -5,7 +5,8 @@
 `shots.mjs` captures a fixed set of desktop web screens, in the default dark and
 light themes, for design review: `node scripts/design/shots.mjs --label <name>`
 writes `tmp/ui-shots/<label>/<dark|light>/<nn-name>.png` and a `manifest.json`.
-It owns the scratch state under `tmp/ui-shots` (`state/`, `seed/`, `project/`)
+Set `OPENCHAMBER_HMR_BLOOD` to an unpacked native package before starting.
+The tool owns the scratch state under `.tmp/ui-shots` (`state/`, `seed/`, `project/`)
 and the order and setup of each shot.
 
 It reuses the perf stand: `scripts/perf/isolated-server.mjs` for the server and
@@ -109,7 +110,7 @@ its thinking level ("/ default"), the agent's icon, the mic and Send.
 
 `15-first-run` shows the app as a brand-new install meets it: no projects, no
 sessions, no chats. It cannot share the seeded server, so it starts its own on
-an empty state (`tmp/ui-shots/first-run-state`, emptied on every run), with no
+an empty state (`.tmp/ui-shots/first-run-state`, emptied on every run), with no
 project directory and no settings written, the server started from that empty
 home (`startIsolatedServer` with `project: null`). Nothing is added to make it
 look populated. It runs only when asked for and on its own

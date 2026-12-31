@@ -1,8 +1,10 @@
 import fs from 'fs';
+import { createHash } from 'node:crypto';
 import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMessageQueueRuntime, parseQueuedItemInput } from './runtime.js';
+import { holdProfile } from './profile-owner.js';
 import { createRoutingRuntime } from '../routing/runtime.js';
 import { createRoutingStore, resolveEffectiveConfig } from '../routing/store.js';
 
@@ -144,12 +146,13 @@ const createOpenCode = () => {
   return { state, fetchImpl };
 };
 
-const createRuntime = ({ dataDir = makeDataDir(), openCode = createOpenCode(), knowledge = null, retryDelayMs, resolveAutoSelection, now, beforeScheduledTaskSend, validateScheduledTaskTarget, onScheduledTaskResult, scheduledMaxAttempts, persistSessionGoal, isDeliveryHeld, deliveryHoldReady } = {}) => {
+const createRuntime = ({ dataDir = makeDataDir(), inheritedReceipts, openCode = createOpenCode(), knowledge = null, retryDelayMs, resolveAutoSelection, now, beforeScheduledTaskSend, validateScheduledTaskTarget, onScheduledTaskResult, scheduledMaxAttempts, persistSessionGoal, isDeliveryHeld, deliveryHoldReady } = {}) => {
   let eventHandler = () => {};
   let statusHandler = () => {};
   const broadcasts = [];
   const promptSent = [];
   const options = {
+    inheritedReceipts,
     globalEventHub: {
       subscribeEvent(handler) { eventHandler = handler; return () => {}; },
       subscribeStatus(handler) { statusHandler = handler; return () => {}; },
@@ -213,6 +216,60 @@ const sendPosts = (openCode) => openCode.fetchImpl.mock.calls
 const settle = async (ms = 30) => {
   await new Promise((resolve) => setTimeout(resolve, ms));
 };
+
+it.skipIf(process.platform !== 'linux')('refuses unfinished Blood work and honors delivered keys on handoff', async () => {
+  const dataDir = makeDataDir();
+  const project = createHash('sha256').update(DIRECTORY).digest('hex').slice(0, 16);
+  const file = path.join(dataDir, `message-queue.blood.${project}.json`);
+  const state = { version: 1, revision: 1, sessions: [{ id: SESSION }], receipts: [] };
+  const store = (root = DIRECTORY) => fs.writeFileSync(file, JSON.stringify({ root, snapshot: JSON.stringify(state) }), { mode: 0o600 });
+  store();
+  const pending = fs.readFileSync(file);
+  expect(() => holdProfile(dataDir, String(process.pid))).toThrow(/finish the message queue/);
+  expect(fs.readFileSync(file)).toEqual(pending);
+  state.sessions = [];
+  state.receipts.push({ session: SESSION, key: 'client-blood', id: 'queued-blood', message_id: 'msg_12345678' });
+  store('/other');
+  expect(() => holdProfile(dataDir, String(process.pid))).toThrow(/does not match its project/);
+  store();
+  const inheritedReceipts = holdProfile(dataDir, String(process.pid));
+  const { runtime, openCode } = createRuntime({ dataDir, inheritedReceipts });
+  const webQueue = path.join(dataDir, 'message-queue.json');
+  const conflict = JSON.stringify({ version: 1, revision: 1, sessions: {
+    [SESSION]: { directory: DIRECTORY, items: [{ ...item(), id: 'queued-web', clientKey: 'client-blood' }] },
+  } });
+  fs.writeFileSync(webQueue, conflict);
+  await expect(runtime.enqueue(SESSION, DIRECTORY, item(), 'client-blood')).rejects.toThrow(/delivery receipt/);
+  expect(fs.readFileSync(webQueue, 'utf8')).toBe(conflict);
+  fs.unlinkSync(webQueue);
+  const retry = await runtime.enqueue(SESSION, DIRECTORY, item(), 'client-blood');
+  expect(retry.itemId).toBe('queued-blood');
+  expect(retry.session.items).toEqual([]);
+  await expect(runtime.cancelEnqueue(SESSION, 'client-blood')).rejects.toMatchObject({ status: 409 });
+  await runtime.stop();
+  expect(sendPosts(openCode)).toEqual([]);
+});
+
+it('keeps the delivered client key through restart without a second send', async () => {
+  const first = createRuntime();
+  const stopped = new Promise((resolve) => {
+    first.openCode.state.onPost = (pathname) => {
+      if (pathname.endsWith('/prompt')) resolve(first.runtime.stop());
+    };
+  });
+  const sent = await first.runtime.enqueue(SESSION, DIRECTORY, item(), 'client-restart');
+  await stopped;
+  expect(sendPosts(first.openCode)).toHaveLength(1);
+  const second = createRuntime({ dataDir: first.dataDir });
+  const retry = await second.runtime.enqueue(SESSION, DIRECTORY, item(), 'client-restart');
+  expect(retry.itemId).toBe(sent.itemId);
+  expect(retry.session.items).toEqual([]);
+  await expect(second.runtime.cancelEnqueue(SESSION, 'client-restart')).rejects.toMatchObject({ status: 409 });
+  await second.replayAfterSend();
+  expect(sendPosts(second.openCode)).toEqual([]);
+  second.runtime.stop();
+  await second.runtime.flush();
+});
 
 describe('scheduled task items', () => {
   const scheduled = (projectId = 'project-1', overrides = {}) => item({

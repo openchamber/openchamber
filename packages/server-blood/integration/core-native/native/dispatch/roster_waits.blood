@@ -1,0 +1,238 @@
+namespace core.dispatch
+
+@derive(std.Json, Eq)
+pub struct RosterWaits {
+    pub complete: bool
+    pub revision: u64
+    pub waits: Vec<std.json.Value>
+}
+
+// Keep one clock per pinned profile for the lifetime of the local source.
+// The durable roster revision belongs to the caller.
+pub struct WaitClock {
+    priv mark: str
+    priv revision: u64
+}
+
+pub fn WaitClock.new() -> WaitClock { WaitClock { mark: "", revision: 0 } }
+
+// Bound by the local launcher only. Keep the runtime, never a cached pending
+// array: a journal can change between the two observations of a roster.
+pub struct WaitSource {
+    priv profile: str
+    priv instance: str
+    priv generation: str
+    priv runtime: u64
+    priv clock: WaitClock
+}
+
+priv fn loaded_pending(env: u64, runtime: u64, profile: str) -> Option<u64>
+    needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = core.napi.js_method(env,runtime,"pendingForRoster",[core.napi.js_text(env,profile)?])?
+    if !core.napi.js_is_array(env,rows)? { return .None }
+    .Some(rows)
+}
+
+pub fn WaitSource.bind(env: u64, profile: str, instance: str, generation: str, runtime: u64) -> Option<WaitSource>
+    needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if profile.is_empty() || instance.is_empty() || generation.is_empty() ||
+        loaded_pending(env,runtime,profile)?.is_none() { return .None }
+    .Some(WaitSource { profile: profile.clone(), instance: instance.clone(), generation: generation.clone(),
+        runtime: core.napi.js_hold(env,runtime)?, clock: WaitClock.new() })
+}
+
+pub fn WaitSource.read(mut source: WaitSource, env: u64, instance: str, generation: str, owner: str, members: Set<str>)
+    -> Option<RosterWaits> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if source.runtime == 0 || source.instance != instance || source.generation != generation { return .None }
+    let runtime = core.napi.js_held(env,source.runtime)?
+    let pending = loaded_pending(env,runtime,source.profile)? ?? return .None
+    read_waits(env,source.profile,pending,owner,members,mut source.clock)?
+}
+
+pub fn WaitSource.close(mut source: WaitSource, env: u64) needs { core.napi.Napi } {
+    if source.runtime != 0 {
+        core.napi.js_drop(env,source.runtime)
+        source.runtime = 0
+    }
+}
+
+priv fn wait_measure(value: std.json.Value, episode: bool, projected: bool) -> Option<std.json.Value> {
+    let result = std.json.object()
+    for key in ["since","at","minutes","first","reports","checkIns","openTurn"] {
+        if key == "openTurn" && !episode { continue }
+        if projected && (key == "at" || key == "checkIns") { continue }
+        let .Some(field) = value.get_view(key) else {
+            if key == "first" || key == "reports" || key == "openTurn" { continue }
+            return .None
+        }
+        let n = field.as_f64() ?? return .None
+        if n < 0.0 || (n == 0.0 && (key == "minutes" || key == "first" || key == "reports")) { return .None }
+        if (key == "reports" || key == "checkIns") && field.as_u64().is_none() { return .None }
+        if key != "at" && key != "checkIns" && key != "openTurn" { result.push(key,field.clone()) }
+    }
+    if !projected && !(value.get("summary") ?? .Null).is_str() { return .None }
+    result.push("waitingFor",.Str(value.get_view("waitingFor")?.as_str()?))
+    if episode && value.get_view("openTurn") is .Some(at) { result.push("openTurn",at.clone()) }
+    for key in ["blocked","escalated","overTold","stopAsked","asked"] {
+        if value.get_view(key).is_none() { continue }
+        if !yes(value,key) { return .None }
+        if key == "blocked" || key == "escalated" { result.push(key,.Bool(true)) }
+    }
+    if value.get_view("on") is .Some(items) {
+        let .List(rows) = items else { return .None }
+        let watched: Vec<std.json.Value> = []
+        let kinds: Vec<str> = ["shell","job","subagent","session","wait","workflow"]
+        for i in 0..rows.len() {
+            let row = rows[i]
+            let kind = text(row,"kind")
+            let id = text(row,"id")
+            if !kinds.contains(kind) || id.is_empty() { return .None }
+            for key in ["file","directory"] {
+                if row.get_view(key) is .Some(path) && !path.is_str() { return .None }
+            }
+            let item = std.json.object()
+            item.push("kind",.Str(kind))
+            item.push("id",.Str(id))
+            item.push("label",.Str(row.get_view("label")?.as_str()?))
+            if row.get_view("ended").is_some() {
+                if !yes(row,"ended") { return .None }
+                item.push("ended",.Bool(true))
+            }
+            watched.push(item.finish())
+        }
+        result.push("on",.List(move watched.items))
+    }
+    .Some(result.finish())
+}
+
+priv fn wait_standing(entries: std.json.Value, owner: str, members: Set<str>, projected: bool) -> Option<Vec<std.json.Value>> {
+    let .List(rows) = entries else { return .None }
+    let waits: Vec<std.json.Value> = []
+    for i in 0..rows.len() {
+        let row = rows[i]
+        let parent = text(row,"parentSessionId")
+        let child = text(row,"sessionId")
+        if !id_valid(parent,false) || !id_valid(child,false) || parent.len() > 128 || child.len() > 128 { return .None }
+        if row.get_view("remoteOwner").is_some() || parent != owner || !members.contains(child) { continue }
+        let entry = std.json.object()
+        entry.push("parentSessionId",.Str(parent))
+        entry.push("sessionId",.Str(child))
+        let current = false
+        for key in ["waiting","episode"] {
+            if row.get_view(key) is .Some(value) {
+                let measure = wait_measure(value,key == "episode",projected)?
+                current = current || key == "waiting" || measure.get_view("openTurn").is_some()
+                entry.push(key,measure)
+            }
+        }
+        if row.get_view("held") is .Some(held) {
+            let since = held.get("since") ?? return .None
+            if since.as_f64().is_none() { return .None }
+            let stamp = std.json.object()
+            stamp.push("since",since)
+            entry.push("held",stamp.finish())
+            current = true
+        }
+        if row.get_view("watching").is_some() {
+            if !yes(row,"watching") { return .None }
+            entry.push("watching",.Bool(true))
+            current = true
+        }
+        if current { waits.push(entry.finish()) }
+    }
+    .Some(move waits)
+}
+
+priv fn wait_stat(env: u64, stat: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_u64(env,core.napi.js_get(env,stat,key)?)? ?? std.u64.MAX
+}
+
+priv fn wait_mark(env: u64, stat: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let dev = wait_stat(env,stat,"dev")?
+    let ino = wait_stat(env,stat,"ino")?
+    let changed = wait_stat(env,stat,"ctimeNs")?
+    if dev == std.u64.MAX || ino == std.u64.MAX || changed == std.u64.MAX { return "" }
+    "$dev:$ino:$changed"
+}
+
+// pending() returns the loaded journal in dispatch order. Compare all fields
+// before filtering: a dropped entry must not become an authoritative empty read.
+priv fn wait_matches(env: u64, disk: u64, pending: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_is_array(env,disk)? || !core.napi.js_is_array(env,pending)? { return false }
+    let count = core.napi.js_len(env,disk)?
+    if count > 200 || count != core.napi.js_len(env,pending)? { return false }
+    let times: Vec<f64> = []
+    let order: Vec<u64> = []
+    for i in 0..count.to_u64() {
+        let row = core.napi.js_at(env,disk,i.to_u32())?
+        let time = core.napi.js_f64(env,core.napi.js_get(env,row,"dispatchedAt")?)?
+        times.push(time)
+        order.push(row)
+        let j = i
+        while j > 0 && times[j-1] > time {
+            times[j] = times[j-1]
+            order[j] = order[j-1]
+            j -= 1
+        }
+        times[j] = time
+        order[j] = row
+    }
+    let util = core.napi.js_builtin(env,"node:util")?
+    core.napi.js_is_true(env,core.napi.js_method(env,util,"isDeepStrictEqual",[core.napi.js_list(env,order)?,pending])?)?
+}
+
+priv fn wait_snapshot(env: u64, fs: u64, fd: u64, path: u64, pending: u64, owner: str, members: Set<str>) -> Option<(str,Vec<std.json.Value>)>
+    needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let opts = core.napi.js_object(env)?
+    core.napi.js_set(env,opts,"bigint",core.napi.js_bool(env,true))?
+    let stat = core.napi.js_method(env,fs,"fstatSync",[fd,opts])?
+    let uid = core.napi.js_f64(env,core.napi.js_method(env,core.napi.js_global(env,"process")?,"geteuid",[])?)?
+    let size = wait_stat(env,stat,"size")?
+    if !core.napi.js_is_true(env,core.napi.js_method(env,stat,"isFile",[])?)? || size > 67108864 ||
+        wait_stat(env,stat,"uid")?.to_f64() != uid || wait_stat(env,stat,"nlink")? != 1 ||
+        wait_stat(env,stat,"mode")? % 64 != 0 { return .None }
+    let mark = wait_mark(env,stat)?
+    if mark.is_empty() { return .None }
+    let length = core.napi.js_number(env,size.to_f64())?
+    let buffer = core.napi.js_method(env,core.napi.js_global(env,"Buffer")?,"alloc",[length])?
+    let zero = core.napi.js_number(env,0.0)?
+    let used = core.napi.js_method(env,fs,"readSync",[fd,buffer,zero,length,zero])?
+    if core.napi.js_f64(env,used)? != size.to_f64() { return .None }
+    let json = core.napi.js_global(env,"JSON")?
+    let stored = core.napi.js_method(env,json,"parse",[buffer])?
+    if core.napi.js_f64(env,core.napi.js_get(env,stored,"version")?)? != 1.0 ||
+        !wait_matches(env,core.napi.js_get(env,stored,"entries")?,pending)? { return .None }
+    let raw = core.napi.js_str(env,core.napi.js_method(env,json,"stringify",[pending])?)?
+    let entries = std.json.Value.parse(raw) ?? return .None
+    let waits = wait_standing(entries,owner,members,false) ?? return .None
+    let now = core.napi.js_method(env,fs,"lstatSync",[path,opts])?
+    if mark != wait_mark(env,now)? { return .None }
+    .Some((move mark,move waits))
+}
+
+// Only the pinned local source supplies profile, the loaded runtime.pending()
+// array and the direct, unarchived operator children. Never use request data.
+pub fn read_waits(env: u64, profile: str, pending: u64, owner: str, members: Set<str>, mut clock: WaitClock) -> Option<RosterWaits>
+    needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !id_valid(owner,false) || owner.len() > 128 { return .None }
+    let fs = core.napi.js_builtin(env,"node:fs")?
+    let path = core.napi.js_text(env,"$profile/dispatch-results.json")?
+    let constants = core.napi.js_get(env,fs,"constants")?
+    let flags = core.napi.js_f64(env,core.napi.js_get(env,constants,"O_NOFOLLOW")?)? +
+        core.napi.js_f64(env,core.napi.js_get(env,constants,"O_NONBLOCK")?)?
+    let fd = core.napi.js_method(env,fs,"openSync",[path,core.napi.js_number(env,flags)?])?
+    let snapshot = try { wait_snapshot(env,fs,fd,path,pending,owner,members)? } catch {
+        core.napi.Thrown {} => {
+            let _ = core.napi.js_catch(env)
+            .None
+        }
+    }
+    let _ = core.napi.js_method(env,fs,"closeSync",[fd])?
+    let .Some((mark,waits)) = snapshot else { return .None }
+    if clock.mark != mark {
+        if clock.revision >= 9007199254740991 { return .None }
+        clock.mark = move mark
+        clock.revision += 1
+    }
+    .Some(RosterWaits { complete: true, revision: clock.revision, waits })
+}

@@ -1,0 +1,187 @@
+namespace ocdirlock
+
+// Windows paths have the form C:/dir. Network shares are refused.
+priv fn root_length(path: str) -> u64 {
+    if !absolute(path) { return 0 }
+    if !(std.os.target() is .Windows) { return 1 }
+    if path.len() >= 3 && path.byte(1) == ':' && path.byte(2) == '/' { 3 } else { 0 }
+}
+
+// A normalized absolute path below the filesystem root.
+pub fn below_root(path: str) -> bool {
+    let root = root_length(path)
+    root > 0 && path.len() > root
+}
+
+// The part of an absolute path that names its root: "/" or "C:/". "" when the
+// path is relative or a Windows share.
+pub fn top(path: str) -> str {
+    if !rooted(path) { return "" }
+    if !(std.os.target() is .Windows) { return "/" }
+    if path.byte(2) == '/' { path[0..3].clone() } else { "" }
+}
+
+priv fn parts(path: str, root: u64) -> Vec<str> {
+    let result: Vec<str> = []
+    for part in path[root..path.len()].clone().split("/") {
+        if !part.is_empty() { result.push(part.clone()) }
+    }
+    result
+}
+
+// The names to open below `start(path)`, each through the previous handle.
+pub fn names(path: str) -> Vec<str> { parts(path, top(path).len()) }
+
+// The paths of every directory on the way to `path` and `path` itself, from the
+// root down and without the root: /a and /a/b, or C:/a and C:/a/b.
+pub fn levels(path: str) -> Vec<str> {
+    let result: Vec<str> = []
+    let root = top(path)
+    let at = if root.is_empty() { "" } else { root[0..root.len() - 1].clone() }
+    for name in names(path) {
+        at.push("/$name")
+        result.push(at.clone())
+    }
+    result
+}
+
+// Opens the directory an absolute path starts from. Windows has one root per
+// drive. A substituted or network drive stores another name and is refused.
+pub fn start(path: str) -> std.os.DirFd needs { std.os.Libc } fails { std.os.Errno } {
+    if !(std.os.target() is .Windows) { return std.os.DirFd.open_dir("/")? }
+    if !absolute(path) { fail std.os.Errno { code: std.os.EINVAL } }
+    let root = top(path)
+    let dir = std.os.DirFd.open_dir(root)?
+    if !named(dir.borrow(), root) {
+        dir.close_quiet()
+        fail std.os.Errno { code: std.os.ELOOP }
+    }
+    dir
+}
+
+// Windows also opens another case or an 8.3 alias. Only the stored name may pass.
+priv fn spelled(move dir: std.os.DirFd, path: str) -> std.os.DirFd needs { std.os.Libc } fails { std.os.Errno } {
+    if (std.os.target() is .Windows) && !named(dir.borrow(), path) {
+        dir.close_quiet()
+        fail std.os.Errno { code: std.os.ENOENT }
+    }
+    dir
+}
+
+// Opens every component from the root through the previous handle, so a link
+// anywhere in the path is refused.
+pub fn descend(path: str) -> std.os.DirFd needs { std.os.Libc } fails { std.os.Errno } {
+    if !below_root(path) { fail std.os.Errno { code: std.os.EINVAL } }
+    let dir = start(path)?
+    for part in names(path) {
+        let next = dir.open_dir_at_nofollow(part) catch {
+            std.os.Errno { code } => {
+                dir.close_quiet()
+                fail std.os.Errno { code }
+            },
+        }
+        dir.close_quiet()
+        dir = next
+    }
+    spelled(move dir, path)?
+}
+
+// Linux O_PATH and Darwin O_SEARCH (O_EXEC | O_DIRECTORY) allow lookup without
+// read permission. O_DIRECTORY also excludes an O_PATH symlink fd. Windows has
+// no such flag, so the user must be allowed to list the directory there.
+pub fn enter(parent: std.os.DirFd, name: str) -> std.os.DirFd needs { std.os.Libc } fails { std.os.Errno } {
+    if std.os.target() is .Windows { return parent.open_dir_at_nofollow(name)? }
+    let search: i32 = if std.os.linux() { 0x200000 } else { 0x40000000 }
+    let flags = search | std.os.o_directory() | std.os.o_nofollow() | std.os.O_CLOEXEC
+    let child = parent.open_at_bytes(std.bytes.of_str(name), flags, 0)?
+    std.os.DirFd.from_raw(std.os.into_raw(move child))
+}
+
+// Like `descend`, but also accepts the root itself and directories the user may
+// search and not list. The result serves lookups. Open "." from it to list.
+pub fn reach(path: str) -> std.os.DirFd needs { std.os.Libc } fails { std.os.Errno } {
+    let dir = start(path)?
+    for part in names(path) {
+        let next = enter(dir, part) catch {
+            std.os.Errno { code } => {
+                dir.close_quiet()
+                fail std.os.Errno { code }
+            },
+        }
+        dir.close_quiet()
+        dir = next
+    }
+    spelled(move dir, path)?
+}
+
+// Creates a directory only this user can reach. std.os ignores the mode on
+// Windows, where the directory would inherit the access of its parent.
+pub fn make_private(dir: std.os.DirFd, name: str) needs { std.os.Libc } fails { std.os.Errno } {
+    if std.os.target() is .Windows {
+        let parent = borrowed_handle(dir.borrow())
+        if parent == 0 { fail std.os.Errno { code: std.os.EBADF } }
+        let code = native_private_dir(parent, std.bytes.of_str(name))
+        if code != 0 { fail std.os.Errno { code: std.sys.win32_error_to_errno(code) } }
+        return
+    }
+    dir.mkdir_at_bytes(std.bytes.of_str(name), 0o700)?
+}
+
+// The Windows half of `owned` with a private mask, for callers that hold only
+// std.sys.Fs. Always false elsewhere.
+pub fn windows_private(fd: std.os.BorrowedFd) -> bool {
+    if std.os.target() is .Windows { return std.os.with_win32_handle(fd) { handle => native_trusted(handle, 1) } == .Some(1) }
+    false
+}
+
+// Only for an open directory in a no-follow walk. Check the drive root too.
+pub fn windows_guarded(fd: std.os.BorrowedFd, leaf: bool) -> bool {
+    if !(std.os.target() is .Windows) { return false }
+    let mode: i32 = if leaf { 3 } else { 2 }
+    std.os.with_win32_handle(fd) { handle => native_trusted(handle, mode) } == .Some(1)
+}
+
+// `mode` is the exact private POSIX mode, 0o700 or 0o600. Windows has no such
+// bits. There the owner, SYSTEM and Administrators may be the only accounts
+// with access to the open handle.
+pub fn exclusive_mode(fd: std.os.BorrowedFd, st: std.sys.CStat, mode: u16) -> bool {
+    if !(std.os.target() is .Windows) && (std.sys.stat_mode(st) & 0o7777) != mode { return false }
+    owned(fd, st, 0o077)
+}
+
+// stat_ino is zero on Windows when an ID needs more than 64 bits. Two such
+// objects would look equal to code that stores the number.
+pub fn numbered(st: std.sys.CStat) -> bool {
+    !(std.os.target() is .Windows) || std.sys.stat_ino(st) != 0
+}
+
+// The caller's borrow keeps the descriptor open, so the handle cannot be
+// closed or reused before the call that receives it returns.
+priv fn borrowed_handle(fd: std.os.BorrowedFd) -> u64 {
+    std.os.with_win32_handle(fd) { handle => handle } ?? 0
+}
+
+priv fn windows_rename(old_dir: std.os.DirFd, old: str, new_dir: std.os.DirFd, name: str, replace: i32) fails { std.os.Errno } {
+    let from = borrowed_handle(old_dir.borrow())
+    let to = borrowed_handle(new_dir.borrow())
+    if from == 0 || to == 0 { fail std.os.Errno { code: std.os.EBADF } }
+    let code = native_rename(from, std.bytes.of_str(old), to, std.bytes.of_str(name), replace)
+    if code != 0 { fail std.os.Errno { code: std.sys.win32_error_to_errno(code) } }
+}
+
+// Windows only, ENOSYS elsewhere. Fails with EEXIST when `name` is taken, also
+// by another case. Needs no hard links, so it works on exFAT and ReFS.
+pub fn rename_new_at(old_dir: std.os.DirFd, old: str, new_dir: std.os.DirFd, name: str) fails { std.os.Errno } {
+    if !(std.os.target() is .Windows) { fail std.os.Errno { code: std.os.ENOSYS } }
+    windows_rename(old_dir, old, new_dir, name, 0)?
+}
+
+// Replaces `name` atomically. std.os has no handle-relative rename on Windows
+// and answers ENOSYS, and a rename by path could follow a replaced parent.
+pub fn rename_at(old_dir: std.os.DirFd, old: str, new_dir: std.os.DirFd, name: str) needs { std.os.Libc } fails { std.os.Errno } {
+    if std.os.target() is .Windows {
+        windows_rename(old_dir, old, new_dir, name, 1)?
+        return
+    }
+    old_dir.rename_at_bytes(std.bytes.of_str(old), new_dir, std.bytes.of_str(name))?
+}

@@ -1,0 +1,73 @@
+namespace oclinear
+
+priv fn live(mut items: Vec<std.json.Value>, node: std.json.Value) {
+    let id = text(node,"identifier")
+    let state = field(node,"state")
+    let kind = text(state,"type")
+    if id == "" || kind == "" { return }
+    let view = std.json.object()
+    view.push("name",.Str(text(state,"name")))
+    view.push("category",.Str(fallback(category(kind),"todo")))
+    view.push("type",.Str(kind))
+    let out = std.json.object()
+    out.push("identifier",.Str(id))
+    out.push("title",.Str(text(node,"title")))
+    out.push("state",view.finish())
+    items.push(out.finish())
+}
+
+priv fn summaries(mut s: State, input: std.json.Value, send: Request -> Response) -> Reply fails { Failure } {
+    let workspace = s.active.clone()
+    let _ = valid_token(mut s,workspace,send)?
+    let wanted: Vec<str> = []
+    let asked: Vec<str> = []
+    let args: Vec<str> = []
+    let aliases: Vec<str> = []
+    let variables = std.json.object()
+    let source = if input.is_array() { rows(input) } else { rows(field(input,"identifiers")) }
+    let cache = std.json.object()
+    for key in keys_of(s.missing) {
+        let until = field(s.missing,key)
+        if (until.as_u64() ?? 0) > s.now_ms { cache.push(key,until) }
+    }
+    s.missing = cache.finish()
+    for item in source {
+        if wanted.len() == 50 { break }
+        let id = identifier((item.as_str() ?? "").trim(),false)
+        if id == "" || wanted.contains(id) { continue }
+        wanted.push(id.clone())
+        if s.missing.get_view("$workspace:$id").is_some() { continue }
+        let i = asked.len()
+        let variable = r"$v"
+        variable.push("$i")
+        args.push("$variable: String!")
+        aliases.push("i$i: issue(id: $variable) { identifier title state { name type } }")
+        variables.push("v$i",.Str(id.clone()))
+        asked.push(id)
+    }
+    let items: Vec<std.json.Value> = []
+    if asked.is_empty() { return connected("items",list(items)) }
+    let params = std.text.join(args,", ")
+    let fields = std.text.join(aliases," ")
+    let query = "query LinearIssueSummaries($params) { $fields }"
+    let data = request(mut s,workspace,query,variables.finish(),send) catch {
+        Failure.User(_) => .Null,
+        _ => ?,
+    }
+    if data.is_object() {
+        for i in 0..asked.len() { live(mut items,field(data,"i$i")) }
+    } else {
+        for id in asked {
+            let single = r"query LinearIssueSummary($id: String!) { issue(id: $id) { identifier title state { name type } } }"
+            let one_issue = request(mut s,workspace,single,one("id",.Str(id.clone())),send) catch {
+                Failure.User(_) => {
+                    s.missing = put(s.missing,"$workspace:$id",number(s.now_ms + 600000))
+                    continue
+                },
+                _ => ?,
+            }
+            live(mut items,field(one_issue,"issue"))
+        }
+    }
+    connected("items",list(items))
+}

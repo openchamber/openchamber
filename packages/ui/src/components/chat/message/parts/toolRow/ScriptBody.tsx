@@ -5,8 +5,11 @@ import { useI18n } from '@/lib/i18n';
 import { executeScript, isOpenChamberTool, isShellTool } from '@/lib/opencode/tools';
 import { dispatchInput, type ScriptCall } from '@/lib/opencode/script-calls';
 import { optionalText } from '@/lib/opencode/toolInputSchemas';
-import type { ToolInput, ToolPart } from '@/lib/opencode/model';
+import type { Agent, ToolInput, ToolPart } from '@/lib/opencode/model';
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { useChatTranscriptDirectory } from '@/components/chat/chatColumnSession';
+import { selectConfigAgentsForDirectory, useConfigStore } from '@/stores/useConfigStore';
+import { agentLabelById } from '@/lib/agentLabel';
 import { FOLD_DURATION_S, HeightMotion, prefersReducedMotion } from '../../../engine/heightMotion';
 import { BlockBody } from '../BlockLine';
 import { QuietAction, SessionLinkRow } from '../ToolResultParts';
@@ -55,7 +58,7 @@ function Code({ input, code }: { input?: ToolInput; code?: string }) {
     return <ToolScrollableSection maxHeightClass="max-h-60" className="tool-input-surface">
         <div dir="ltr">
             <HighlightedCode language={input ? 'json' : 'javascript'} code={input ? JSON.stringify(input, null, 2) : code ?? ''}
-                style={TOOL_COLLAPSED_CUSTOM_STYLE} codeStyle={CODE_TAG_PROPS.style} wrap />
+                style={TOOL_COLLAPSED_CUSTOM_STYLE} codeStyle={CODE_TAG_PROPS.style} />
         </div>
     </ToolScrollableSection>;
 }
@@ -80,6 +83,8 @@ export function ScriptDetails({ input, code, result }: { input?: ToolInput; code
     </>;
 }
 
+const NO_AGENTS: Agent[] = [];
+
 function Dispatch({ call, output }: { call: ScriptCall; output?: string }) {
     const { t } = useI18n();
     const sent = dispatchInput(call);
@@ -90,8 +95,9 @@ function Dispatch({ call, output }: { call: ScriptCall; output?: string }) {
     const id = target?.sessionId ?? (sent?.action === 'session.send' ? sent.id : undefined);
     const session = useGlobalSessionsStore((store) => id ? store.entityById.get(id) : undefined);
     const directory = (session && resolveGlobalSessionDirectory(session)) ?? target?.directory;
+    const agents = useConfigStore((store) => directory ? selectConfigAgentsForDirectory(store, directory) : NO_AGENTS);
     const model = target?.model;
-    const secondary = [model?.providerID && model.modelID ? `${model.providerID}/${model.modelID}` : undefined, target?.agent].filter(Boolean).join(' · ');
+    const secondary = [model?.providerID && model.modelID ? `${model.providerID}/${model.modelID}` : undefined, target?.agent ? agentLabelById(agents, target.agent, t) : undefined].filter(Boolean).join(' · ');
     return <div className="space-y-1.5">
         {id ? <SessionLinkRow sessionId={id} directory={directory} title={session?.title || target?.title || id} secondary={secondary || directory?.split(/[/\\]/).pop()} /> : null}
         {sent?.prompt ? <ToolScrollableSection maxHeightClass="max-h-60">
@@ -103,10 +109,16 @@ function Dispatch({ call, output }: { call: ScriptCall; output?: string }) {
     </div>;
 }
 
+function useTranscriptAgents() {
+    const directory = useChatTranscriptDirectory();
+    return useConfigStore((store) => selectConfigAgentsForDirectory(store, directory));
+}
+
 function CallRow({ part, call, directory, onOpen }: { part: ToolPart; call: ScriptCall; directory: string; onOpen: () => void }) {
     const { t } = useI18n();
     const [open, setOpen] = React.useState(false);
-    const { title, detail } = callLabel(call, part, directory, t);
+    const agents = useTranscriptAgents();
+    const { title, detail } = callLabel(call, part, directory, t, agents);
     const failed = callFailed(call);
     const running = call.status === 'running' && part.state.status === 'running';
     const stopped = call.status === 'interrupted';
@@ -119,7 +131,7 @@ function CallRow({ part, call, directory, onOpen }: { part: ToolPart; call: Scri
         <button type="button" aria-expanded={open} onClick={toggle}
             className={`group/call flex w-full min-w-0 items-center gap-1.5 rounded-xl py-1.5 ps-px pe-2 text-start sm:py-1 ${TOOL_ROW_DESCRIPTION_CLASS}`}>
             <span className="flex h-5 w-3.5 shrink-0 items-center text-[var(--tools-icon)]">
-                {!open ? <span className="group-hover/call:hidden">{getToolIcon(call.tool)}</span> : null}
+                {!open ? <span className="group-hover/call:hidden">{getToolIcon(call.tool, null, true)}</span> : null}
                 <Icon name={open ? 'arrow-down-s' : 'arrow-right-s'} className={open ? 'size-3.5' : 'hidden size-3.5 group-hover/call:block'} />
             </span>
             <span className="max-w-[45%] truncate text-[var(--tools-description)]">{title}</span>
@@ -139,13 +151,14 @@ function CallRow({ part, call, directory, onOpen }: { part: ToolPart; call: Scri
     </div>;
 }
 
-export function ScriptBody({ part, directory, result, changes, onInspect }: {
-    part: ToolPart; directory: string; result: React.ReactNode; changes: React.ReactNode; onInspect?: () => void;
+export function ScriptBody({ part, directory, result, changes }: {
+    part: ToolPart; directory: string; result: React.ReactNode; changes: React.ReactNode;
 }) {
     const { t } = useI18n();
     const [all, setAll] = React.useState(false);
     const [inspected, setInspected] = React.useState<ReadonlySet<number>>(() => new Set());
-    const script = scriptPresentation(part, directory, t);
+    const agents = useTranscriptAgents();
+    const script = scriptPresentation(part, directory, t, agents);
     if (!script) return null;
     const { calls, single, error } = script;
     const output = 'output' in part.state ? part.state.output : undefined;
@@ -157,7 +170,7 @@ export function ScriptBody({ part, directory, result, changes, onInspect }: {
     const limit = 8;
     const visible = all || calls.length <= limit ? calls : calls.filter((call, i) =>
         i < limit || inspected.has(call.index) || callFailed(call) || call.status === 'interrupted' || call.status === 'running');
-    return <div className="space-y-1.5" onClickCapture={onInspect}>
+    return <div className="space-y-1.5">
         {single && dispatch ? <Dispatch call={single} output={output} /> : null}
         {command ? <pre dir="ltr" className="typography-code whitespace-pre-wrap break-words">{command}</pre> : null}
         {!single ? <div>

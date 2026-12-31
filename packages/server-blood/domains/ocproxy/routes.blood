@@ -1,0 +1,152 @@
+namespace ocproxy
+
+pub struct Header {
+    pub name: str,
+    pub value: str,
+}
+
+pub struct Read {
+    pub path: str,
+    pub query: str = "",
+    pub last_event_id: str = "",
+}
+
+pub struct Plan {
+    pub url: str,
+    pub headers: Vec<Header>,
+    pub stream: bool,
+    pub body: str = "",
+}
+
+priv fn alphanumeric(c: u8) -> bool {
+    (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57)
+}
+
+priv fn identifier(s: str, prefix: str) -> bool {
+    if !s.starts_with(prefix) || s.len() <= prefix.len() { return false }
+    for i in prefix.len()..s.len() {
+        let c = s.byte(i)
+        if !alphanumeric(c) && c != 45 && c != 95 { return false }
+    }
+    true
+}
+
+priv fn events(path: str) -> bool {
+    path == "/api/event" || path == "/api/global/event"
+}
+
+pub fn candidate(path: str) -> bool {
+    if events(path) || path == "/api/global/health" || path == "/api/session" || path == "/api/session/active" {
+        return true
+    }
+    if path.starts_with("/api/experimental/session/") {
+        let parts = path.split("/")
+        return parts.len() == 6 && identifier(parts[4], "ses_") && parts[5] == "asset"
+    }
+    if !path.starts_with("/api/session/") { return false }
+    let segments = path.split("/")
+    if segments.len() < 4 || !identifier(segments[3], "ses_") { return false }
+    segments.len() == 4 || (segments.len() == 5 && segments[4] == "inbox") || (segments[4] == "message" &&
+        (segments.len() == 5 || (segments.len() == 6 && identifier(segments[5], "msg_"))))
+}
+
+// The SDK uses encodeURIComponent for headers and URLSearchParams for queries.
+pub fn encode_directory(directory: str, form: bool) -> str {
+    let hex = "0123456789ABCDEF"
+    let out = std.bytes.Bytes.new()
+    for i in 0..directory.len() {
+        let c = directory.byte(i)
+        if alphanumeric(c) || c == 45 || c == 46 || c == 95 || c == 42 ||
+            (!form && (c == 126 || c == 33 || c == 39 || c == 40 || c == 41)) {
+            out.push_byte(c)
+        } else if form && c == 32 {
+            out.push_str("+")
+        } else {
+            out.push_str("%")
+            out.push_byte(hex.byte(c.to_u64() / 16))
+            out.push_byte(hex.byte(c.to_u64() % 16))
+        }
+    }
+    out.to_str() ?? ""
+}
+
+pub fn matches_directory(directory: str, header: str) -> bool {
+    if std.os.target() is .Windows { return ocdirlock.absolute(directory) && windows_names(directory, header.replace("+", "%2B")) }
+    directory.starts_with("/") && header == encode_directory(directory, false)
+}
+
+// A client on Windows may encode c:\dir\name for the folder C:/dir/name.
+priv fn windows_names(directory: str, value: str) -> bool {
+    let text = ""
+    std.url.decode_component(value, mut text) ?? return false
+    ocdirlock.wire(text) == directory
+}
+
+priv fn allowed_key(path: str, key: str) -> bool {
+    if events(path) { return key == "types" || key == "lastEventId" }
+    if path.ends_with("/asset") {
+        return key == "type" || key == "order" || key == "counts" || key == "source" ||
+            key == "messageID" || key == "distinct" || key == "limit" || key == "cursor"
+    }
+    if path == "/api/session" || path.ends_with("/message") {
+        if key == "limit" || key == "cursor" || key == "order" { return true }
+        if path.ends_with("/message") { return key == "type" }
+        return key == "search" || key == "parentID" || key == "archived" ||
+            key == "project" || key == "subpath"
+    }
+    false
+}
+
+priv fn printable(s: str) -> bool {
+    for i in 0..s.len() {
+        if s.byte(i) < 33 || s.byte(i) > 126 { return false }
+    }
+    true
+}
+
+/// Only the launcher supplies port and directory. No incoming authority, cookies,
+/// runtime tokens or alternate location selectors enter the upstream request.
+pub fn plan(port: u16, directory: str, move request: Read) -> Option<Plan> {
+    let Read { path, query, last_event_id } = move request
+    if port == 0 || !ocdirlock.accepted(directory) || !candidate(path) { return .None }
+    if !printable(query) || query.contains("#") { return .None }
+    let encoded = encode_directory(directory, false)
+    let stream = events(path)
+    let target = if stream { "/api/event" } else { path.clone() }
+    let url = "http://127.0.0.1:$port$target"
+    if !query.is_empty() {
+        let separator = "?"
+        let scoped = false
+        for part in query.split("&") {
+            let pair = part.clone()
+            if pair == "origin=own" { continue }
+            let sep = pair.find("=") ?? pair.len()
+            let key = pair[0..sep]
+            if key == "directory" || key == "location%5Bdirectory%5D" || key == "location[directory]" {
+                if scoped || sep == pair.len() { return .None }
+                scoped = true
+                let value = pair[sep + 1..pair.len()]
+                if std.os.target() is .Windows {
+                    if !windows_names(directory, value) { return .None }
+                    pair = "$key=$encoded"
+                } else if value != encoded && value != encode_directory(directory, true) { return .None }
+            } else if !allowed_key(path, key) { return .None }
+            url.push(separator)
+            url.push(pair)
+            separator = "&"
+        }
+    }
+    let headers: Vec<Header> = [
+        Header { name: "x-opencode-directory", value: encoded },
+        Header { name: "accept", value: if stream { "text/event-stream" } else { "application/json" } },
+        Header { name: "accept-encoding", value: "identity" },
+    ]
+    if stream {
+        headers.push(Header { name: "cache-control", value: "no-cache" })
+        if !last_event_id.is_empty() {
+            if !printable(last_event_id) { return .None }
+            headers.push(Header { name: "last-event-id", value: last_event_id.clone() })
+        }
+    }
+    .Some(Plan { url, headers, stream })
+}

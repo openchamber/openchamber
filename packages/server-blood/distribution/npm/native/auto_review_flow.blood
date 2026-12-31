@@ -1,0 +1,116 @@
+namespace core
+
+priv fn auto_review_message(c: Call, session: u64, text: u64, context: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_dict(["sessionID", "text", "context"], [session, text, core.napi.js_list(c.env, context)?])?
+}
+
+// Joining keeps `$&` and similar text from the reply literal.
+priv fn auto_review_fill(c: Call, run: u64, template: str, slot: str, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parts = c.method(c.get(c.get(run, "prompts")?, template)?, "split", [c.cre("\\{\\{\\s*$slot\\s*\\}\\}", "")?])?
+    c.method(parts, "join", [value])?
+}
+
+priv fn auto_review_who(c: Call, run: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.cis(c.get(run, "step")?, "review")? { "reviewer" } else { "implementer" }
+}
+
+priv fn auto_review_end(c: Call, status: str, error: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_dict(["status", "error"], [c.string(status)?, error])?
+}
+
+// Moves a run to its next step. A returned status ends the review instead.
+pub fn auto_review_reply(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let run = c.arg(0)
+    let outcome = c.arg(1)
+    let rules = c.arg(2)
+    let who = auto_review_who(c, run)?
+    let state = c.text(c.get(outcome, "state")?)?
+    if state == "cancelled" { return auto_review_end(c, "stopped", c.undefined())? }
+    if state == "error" {
+        let message = c.get(outcome, "errorMessage")?
+        if !c.lead_truth(message)? { return auto_review_end(c, "failed", c.string("The $who's turn failed.")?)? }
+        return auto_review_end(c, "failed", c.method(c.string("The $who's turn failed: ")?, "concat", [message])?)?
+    }
+    let reply = c.get(outcome, "text")?
+    if !c.lead_truth(reply)? { return auto_review_end(c, "failed", c.string("The $who finished without a text reply.")?)? }
+    c.set(run, "awaiting", c.null())?
+    c.set(run, "updatedAt", c.call(c.arg(4), c.undefined(), [])?)?
+    let review = c.get(run, "reviewSessionID")?
+    let step = c.text(c.get(run, "step")?)?
+    if step == "handoff" {
+        let start = auto_review_fill(c, run, "reviewStart", "handoff", reply)?
+        c.set(run, "step", c.string("review")?)?
+        c.set(run, "send", auto_review_message(c, review, start, [c.get(c.get(run, "prompts")?, "reviewRules")?, rules])?)?
+        return c.null()
+    }
+    if step == "implement" {
+        let round = c.lead_num(run, "round")?
+        if round >= core.napi.js_f64(c.env, c.arg(3))? { return auto_review_end(c, "limit", c.undefined())? }
+        c.set(run, "round", c.number(round + 1.0)?)?
+        c.set(run, "step", c.string("review")?)?
+        let answer = auto_review_fill(c, run, "responseToReviewer", "implementation_response", reply)?
+        c.set(run, "send", auto_review_message(c, review, answer, [rules])?)?
+        return c.null()
+    }
+    let verdict = c.call(c.arg(5), c.undefined(), [reply])?
+    let kind = c.text(c.get(verdict, "kind")?)?
+    let feedback = c.get(verdict, "feedback")?
+    let written = c.lead_truth(feedback)?
+    if kind == "disputed" {
+        if written { c.set(run, "dispute", c.call(c.arg(6), c.undefined(), [feedback])?)? }
+        return auto_review_end(c, "disputed", c.undefined())?
+    }
+    if kind == "clean" && !written { return auto_review_end(c, "clean", c.undefined())? }
+    c.set(run, "step", c.string("implement")?)?
+    let findings = auto_review_fill(c, run, "feedbackToImplementer", "review_feedback", feedback)?
+    let send = auto_review_message(c, c.get(run, "originalSessionID")?, findings, [])?
+    if kind == "clean" { c.set(send, "settle", c.string("clean")?)? }
+    c.set(run, "send", send)?
+    c.null()
+}
+
+pub fn auto_review_settle(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let run = c.arg(0)
+    c.set(run, "status", c.arg(1))?
+    c.set(run, "send", c.null())?
+    c.set(run, "awaiting", c.null())?
+    if c.lead_truth(c.arg(2))? { c.set(run, "error", c.review_cut(c.arg(2), 500.0)?)? }
+    c.set(run, "updatedAt", c.call(c.arg(3), c.undefined(), [])?)?
+    c.undefined()
+}
+
+// The error that ends a review after a failed send, or nothing while it may retry.
+pub fn auto_review_send_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let who = auto_review_who(c, c.arg(0))?
+    if c.lead_truth(c.arg(2))? { return c.string("The $who session is gone.")? }
+    if core.napi.js_f64(c.env, c.arg(1))? < 5.0 { return c.undefined() }
+    c.method(c.string("Could not send to the $who: ")?, "concat", [c.arg(3)])?
+}
+
+pub fn auto_review_gone(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let reviewer = c.lead_same(c.arg(1), c.get(c.arg(0), "reviewSessionID")?)?
+    c.string(if reviewer { "The review session was deleted." } else { "The reviewed session was deleted." })?
+}
+
+pub fn auto_review_delay(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let left = core.napi.js_f64(c.env, c.arg(0))?
+    let ms: f64 = 2000.0
+    while left > 1.0 && ms < 60000.0 {
+        ms *= 2.0
+        left -= 1.0
+    }
+    c.number(std.num.min(ms, 60000.0))?
+}
+
+pub fn auto_review_idle(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for record in c.mq_rows(c.arg(0))? {
+        if !c.mq_record(record)? || !c.cis(c.get(record, "type")?, "idle")? { continue }
+        let id = c.get(record, "id")?
+        match core.napi.js_type(c.env, id)? {
+            .Text => return id,
+            .Undefined => return c.null(),
+            _ => {}
+        }
+    }
+    c.null()
+}

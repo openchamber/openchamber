@@ -1,0 +1,1 @@
+export declare const readProjects: <Entry>(directories: string[], readDirectory: (directory: string) => Promise<Entry>, failedDirectory: (directory: string, message: string) => Entry) => Promise<Entry[]>;

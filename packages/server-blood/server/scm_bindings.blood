@@ -1,0 +1,235 @@
+namespace server
+
+// Reads and mutations share the network owner's latest Git configuration pin.
+priv fn sb_route(id: u32) -> bool { id == 682 || id == 683 || (id >= 695 && id <= 699) }
+
+priv fn sb_store(raw: str) -> Option<std.json.Value> {
+    let doc = std.json.Value.parse(if raw.is_empty() { r#"{"version":2,"repositories":{}}"# } else { raw.clone() }) ?? return .None
+    if doc.len() != 2 || !answer_unique(doc) || (doc.get("version") ?? .Null).as_u64() != .Some(2) { return .None }
+    let rows = doc.get("repositories") ?? return .None
+    let .Object { keys, values } = rows else { return .None }
+    for i in 0..keys.len() {
+        if !stored_git_record(keys.get(i),values.get(i)) { return .None }
+    }
+    .Some(doc)
+}
+
+priv fn sb_record(revision: u64, binding: std.json.Value) -> std.json.Value {
+    let row = std.json.object()
+    row.push("revision",std.json.Value.from_u64(revision))
+    row.push("binding",binding)
+    row.finish()
+}
+
+priv fn sb_edit(route: u32, body: std.json.Value, repo: std.json.Value, record: std.json.Value,
+    auxiliary: std.json.Value, credential: str) -> Result<std.json.Value,ScmReply> {
+    let invalid = scm_error(400,"INVALID_SOURCE_CONTROL_BINDING")
+    let stale = scm_error(409,"SOURCE_CONTROL_BINDING_STALE")
+    let revision = (body.get("expectedRevision") ?? .Null).as_u64() ?? return .Err(invalid)
+    if revision >= 9007199254740991 || (revision == 0 && route >= 698) { return .Err(invalid) }
+    let id = field_text(repo,"repositoryId")
+    let config = field_text(repo,"configRevision")
+    if !contributor_id(field_text(body,"expectedRepositoryId")) { return .Err(invalid) }
+    if route != 695 && !contributor_id(field_text(body,"expectedConfigRevision")) { return .Err(invalid) }
+    if route == 697 || route == 698 {
+        for key in ["expectedFetchFingerprint","expectedPushFingerprint","remote"] {
+            if !contributor_id(field_text(body,key)) { return .Err(invalid) }
+        }
+    }
+    if field_text(body,"expectedRepositoryId") != id {
+        if route == 695 { return .Err(scm_error(409,"SOURCE_CONTROL_BINDING_REPOSITORY_MISMATCH")) }
+        return .Err(stale)
+    }
+    if (fetch_revision(record) ?? 0) != revision || (route != 695 && field_text(body,"expectedConfigRevision") != config) { return .Err(stale) }
+    let binding = sb_ready(record.get("binding") ?? .Null,repo)
+    if route == 696 {
+        if body.len() != 5 || (body.get("confirmed") ?? .Null) != .Bool(true) { return .Err(invalid) }
+        if binding.is_null() { return .Err(stale) }
+        return .Ok(sb_record(revision+1,.Null))
+    }
+    if binding.is_null() {
+        if route >= 698 { return .Err(stale) }
+        binding = std.json.Value.parse(r#"{"providers":[],"remotes":[],"auxiliary":[]}"#) ?? return .Err(invalid)
+        binding = service_replace(binding,"repositoryId",.Some(.Str(id.clone())))
+    }
+    let edited = if route == 695 { sb_providers(body,repo,binding) }
+        else { sb_transport(route,body,repo,binding,auxiliary,credential) }
+    match edited {
+        .Ok(next) => { binding = next },
+        .Err(error) => { return .Err(error) },
+    }
+    if route == 697 || binding.get_view("configRevision").is_none() {
+        binding = service_replace(binding,"configRevision",.Some(.Str(config.clone())))
+    }
+    binding = service_replace(binding,"revision",.Some(std.json.Value.from_u64(revision+1)))
+    let result = sb_record(revision+1,sb_ready(binding,repo))
+    if !stored_git_record(id,result) { return .Err(invalid) }
+    .Ok(result)
+}
+
+priv fn sb_auxiliary(root: str, body: std.json.Value, repo: std.json.Value) -> Option<std.json.Value>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock } {
+    let path = field_text(body,"path")
+    if field_text(body,"kind") == "lfs" {
+        if path == "." { return sb_lfs(root,repo,field_text(body,"parentRemote")) }
+        return sb_nested_lfs(root,path)
+    }
+    if field_text(body,"kind") != "submodule" || !ocgitnet.valid_id(path) { return .None }
+    if sa_discover(root,path) is .Some(url) { return sb_point(url) }
+    let remote = sb_remote(repo,field_text(body,"parentRemote"))
+    let parent = field_text(remote.get("fetch") ?? return .None,"displayUrl")
+    let head = checkout_head(root)?
+    for link in checkout_modules(root,head)? {
+        if link.path != path { continue }
+        let url = module_endpoint(parent,link.url)
+        if !git_ssh_endpoint(url) || checkout_head(root) != .Some(head.clone()) { return .None }
+        let authority = if url.starts_with("ssh://") { url.split("/").get_cloned(2)? } else { url.split(":").get_cloned(0)? }
+        if authority.contains("@") && !authority.starts_with("git@") { return .None }
+        let child = "$root/$path"
+        if !repo_missing(child) && (directory(child).is_empty() || !repo_missing("$child/.git")) { return .None }
+        return sb_point(url)
+    }
+    .None
+}
+
+priv fn sb_http(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut pin: str, paired_read: bool = false) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, ocrepo.Native, FetchNative, std.sys.Env, http.Client } {
+    let read = req.route_id == 683 && req.method() == http.Method.Get
+    if (!owner_request(req,config) && !(read && (paired_read || scm_browser_reader(req,meta,config,pages)))) ||
+        !request_header(req,config) || !repo_live(config,meta,pages) {
+        return problem(403,"Repository access denied")
+    }
+    if read &&
+        (managed_chat_root(config,config.root) || managed_chat_name(config,config.root)) {
+        // A signed-in browser may learn that its chat has no repository. It
+        // never inherits the launch checkout's binding or mutation grants.
+        let pairs = parameters(req) ?? return problem(403,"Repository access denied")
+        if pairs.len() != 1 || pairs[0].0 != "directory" || pairs[0].1 != config.root {
+            return problem(403,"Repository access denied")
+        }
+        if assessment(config,config.root) is .Some(report) && report.scan.repository == config.root &&
+            repo_missing("${config.root}/HEAD") {
+            return json(422,r#"{"error":"Directory is not a supported Git repository","code":"UNSUPPORTED_SOURCE_CONTROL_REPOSITORY","reason":"not-a-git-repository"}"#)
+        }
+        return problem(403,"Repository access denied")
+    }
+    let reply = sb_request(req,meta,config,pages,mut pin)
+    json(reply.status.to_u16(),move reply.json)
+}
+
+// A scoped checkout has no transport grant. Resolve only its common repository
+// metadata, checking the selected folder and the launch repository separately.
+priv fn sb_read_repository(config: Access) -> Option<std.json.Value>
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative } {
+    let primary = config.root.clone()
+    if !config.queue_root.is_empty() {
+        let launch = config.clone()
+        launch.root = config.queue_root.clone()
+        launch.queue_root = ""
+        launch.checkout_pin = .None
+        if config.checkout_pin.is_some() {
+            if folder_pin(config.root) != config.checkout_pin || worktree_primary(config.root) != launch.root ||
+                refusal(launch,launch.root,false).is_some() { return .None }
+            primary = launch.root.clone()
+        } else if !project_paths(launch).contains(config.root) { return .None }
+    }
+    let pin = git_local_pin(primary)
+    if pin.is_empty() { return .None }
+    let checkout = repo_bind(config.root)?
+    if checkout.common_dir != "$primary/.git" || (primary == config.root && checkout.git_dir != checkout.common_dir) ||
+        (config.git_origin.is_some() && config.git_origin != .Some(checkout.clone())) ||
+        contributor_checkout(config,checkout)?.revision != 0 { return .None }
+    let id = contributor_repository(checkout.common_dir,config.profile.path)?
+    let context = sb_context(id,repo_text("${checkout.common_dir}/config")?)?
+    if git_local_pin(primary) != pin { return .None }
+    .Some(context)
+}
+
+priv fn sb_request(req: http.Request, meta: http.RequestMeta, original: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut pin: str) -> ScmReply
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, ocrepo.Native, FetchNative, std.sys.Env, http.Client } {
+    let config = git_binding_scope(original)
+    let invalid = scm_error(400,"INVALID_SOURCE_CONTROL_BINDING")
+    let denied = scm_error(403,"METHOD_NOT_ALLOWED")
+    let busy = scm_error(503,"SOURCE_CONTROL_MUTATIONS_UNAVAILABLE")
+    let stale = scm_error(409,"SOURCE_CONTROL_BINDING_STALE")
+    let route = req.route_id
+    let write = route >= 695
+    let pairs = parameters(req) ?? return invalid
+    let body = std.json.Value.Null
+    if write {
+        body = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? return invalid)
+        if !pairs.is_empty() || !body.is_object() || !answer_unique(body) { return invalid }
+        if field_text(body,"directory") != config.root { return denied }
+    } else {
+        if pairs.len() != 1 { return denied }
+        for (key,value) in pairs { if key != "directory" || value != config.root { return denied } }
+    }
+    let repo = if route == 683 { sb_read_repository(config) ?? return denied } else {
+        if config.git_origin.is_none() || !config.git_writes || !config.git_store { return denied }
+        sb_repository(config) ?? return busy
+    }
+    let id = field_text(repo,"repositoryId")
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return busy
+    defer dir.close_quiet()
+    let file = "source-control-bindings.json"
+    let path = "${config.profile.path}/$file"
+    if !writer_dir(config,dir) || !repo_missing("$path.lock") { return busy }
+    let raw = result_raw(dir,file) ?? return busy
+    if raw.is_empty() && !repo_missing(path) { return busy }
+    let doc = sb_store(raw) ?? return busy
+    let rows = doc.get("repositories") ?? return busy
+    let current = rows.get(id) ?? sb_record(0,.Null)
+    let record = current.clone()
+    let auxiliary = std.json.Value.Null
+    let credential = ""
+    if route == 699 {
+        auxiliary = sb_auxiliary(config.root,body,repo) ?? return stale
+    }
+    if write {
+        let mode = field_text(body,"transport")
+        if (route == 697 || route == 699) && (mode == "https" || mode == "ssh") {
+            credential = sb_selected(dir,config,body,repo,auxiliary) ?? return invalid
+        }
+        match sb_edit(route,body,repo,current,auxiliary,credential) {
+            .Err(error) => {
+                if error.json == stale.json {
+                    let live = sb_record(fetch_revision(current) ?? 0,sb_ready(current.get("binding") ?? .Null,repo))
+                    let view = service_replace(live,"repository",.Some(repo.clone()))
+                    return ScmReply { status: 409, json: "{\"code\":\"SOURCE_CONTROL_BINDING_STALE\",\"error\":\"Repository binding changed. Reload before editing.\",\"current\":${view.encode()}}" }
+                }
+                return error
+            },
+            .Ok(next) => { record = next },
+        }
+    } else if route == 683 {
+        let binding = sb_ready(current.get("binding") ?? .Null,repo)
+        record = sb_record(fetch_revision(current) ?? 0,sb_present(dir,config,binding,repo))
+    }
+    let checked = if route == 683 { sb_read_repository(config) } else { sb_repository(config) }
+    if !repo_live(config,meta,pages) || !writer_dir(config,dir) || !repo_missing("$path.lock") ||
+        checked != .Some(repo.clone()) || result_raw(dir,file) != .Some(raw.clone()) { return stale }
+    if write {
+        if route == 699 && sb_auxiliary(config.root,body,repo) != .Some(auxiliary.clone()) { return stale }
+        if !credential.is_empty() && sb_selected(dir,config,body,repo,auxiliary) != .Some(credential.clone()) { return stale }
+        let updated = service_replace(rows,id,.Some(record.clone()))
+        let next = service_replace(doc,"repositories",.Some(updated))
+        if !sa_commit(dir,config,file,raw,next.encode()) { return busy }
+        let binding = sb_present(dir,config,record.get("binding") ?? .Null,repo)
+        if route == 696 || route == 697 || route == 698 {
+            let saved = next.encode()
+            let updated_pin = sb_sync(config,binding) {
+                repo_live(config,meta,pages) && writer_dir(config,dir) && repo_missing("$path.lock") &&
+                    result_raw(dir,file) == .Some(saved.clone())
+            }
+            let .Some(value) = updated_pin else {
+                return ScmReply { status: 500, json: r#"{"error":"The repository binding was saved, but its Git configuration could not be updated. Git in a terminal still uses the previous credentials; retry to apply it.","code":"SOURCE_CONTROL_TRANSPORT_CONFIG_PARTIAL","committed":true}"# }
+            }
+            if original.git_live.pin == config.git_live.pin && git_grant_pin(original) == value { pin = value }
+        }
+        record = sb_record(fetch_revision(record) ?? return busy,binding)
+    }
+    if route == 682 { return sa_ok(repo.encode()) }
+    sa_ok(service_replace(record,"repository",.Some(repo.clone())).encode())
+}

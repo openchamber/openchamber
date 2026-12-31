@@ -1,0 +1,5 @@
+core.planPage core_plan_page call
+core.pageRoots core_page_roots call
+core.turnStart core_turn_start call
+core.machineMcp core_machine_mcp call
+core.updateMcp core_update_mcp call

@@ -1,0 +1,6 @@
+core.workEvent core_work_event call
+core.workPlan core_work_plan call
+core.workOutcome core_work_outcome call
+core.workJobs core_work_jobs call
+core.workPage core_work_page call
+core.workPending core_work_pending call

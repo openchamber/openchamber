@@ -37,7 +37,7 @@ test('the walkthrough is about the active repository and follows it to the next 
   const { SyncProvider } = await import('@/sync/sync-context');
   const sdk = OpenCode.make({ baseUrl: 'http://walkthrough-repositories.test', fetch: () => new Promise<Response>(() => undefined) });
   const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
-  const { createWebAPIs } = await import('../../../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../../../browser/src/api/index');
   const { useGitStore } = await import('@/stores/useGitStore');
   const { WalkthroughView } = await import('./WalkthroughView');
 

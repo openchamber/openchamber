@@ -1,0 +1,70 @@
+namespace ocsessionmembership
+
+@derive(Eq)
+pub struct Proof {
+    pub project: str,
+    pub directory: str,
+    pub session: str,
+    pub generation: str,
+    pub revision: u64,
+}
+
+pub fn reset() needs { Wire } {
+    let _ = Wire.reset()
+}
+
+priv fn key(m: ocruntimebinding.Membership) -> str {
+    "${m.instance}\t${m.generation}\t${m.epoch}"
+}
+
+@derive(std.Json)
+pub struct Completion {
+    pub session: str,
+    pub title: str,
+    pub seq: u64,
+    pub cursor: u64,
+    pub kind: str,
+}
+
+pub fn fence(m: ocruntimebinding.Membership, project: str, root: str) -> u64 needs { Wire } {
+    let b = std.bytes.Bytes.new()
+    Wire.push_event(key(m),project,root,mut b.slice_mut(0,0))
+}
+
+// A one-byte output requests a fence checked against the committed index.
+pub fn refresh_fence(m: ocruntimebinding.Membership, project: str, root: str) -> u64 needs { Wire } {
+    let b = std.bytes.Bytes.zeroed(1)
+    Wire.push_event(key(m),project,root,mut b.slice_mut(0,1))
+}
+
+pub fn completion(m: ocruntimebinding.Membership, project: str, root: str) -> Option<Completion> needs { Wire } {
+    let b = std.bytes.Bytes.zeroed(4096)
+    let n = Wire.push_event(key(m),project,root,mut b.slice_mut(0,4096))
+    if n == 0 || n >= 4096 { return .None }
+    try std.json.decode<Completion>(std.text.from_utf8_slice(b.view_of()[0..n]) ?? return .None)
+}
+
+pub fn active(m: ocruntimebinding.Membership, project: str, root: str, session: str) -> bool needs { Wire } {
+    Wire.read(key(m),project,root,session) != 0
+}
+
+pub fn answer_pending(m: ocruntimebinding.Membership, project: str, root: str, session: str, revision: u64) -> bool needs { Wire } {
+    revision > 0 && Wire.answer(key(m),project,root,session,revision) >= revision
+}
+
+pub fn attach(fd: i32, instance: str, generation: str, epoch: u64) -> bool needs { ocruntimebinding.Wire, Wire } {
+    let .Some(m) = ocruntimebinding.membership() else { return false }
+    m.instance == instance && m.generation == generation && m.epoch == epoch && Wire.attach(fd,key(m)) == 1
+}
+
+pub fn current(target: ocauthority.Scope, generation: str) -> Option<Proof> needs { ocruntimebinding.Wire, Wire } {
+    let m = ocruntimebinding.membership()?
+    let b = ocruntimebinding.current()?
+    if m.generation != generation || b.generation != generation || b.machine != target.machine ||
+        b.runtime != target.runtime || b.space != target.space || !target.space.is_empty() ||
+        !target.session.starts_with("ses_") || target.session.len() <= 4 { return .None }
+    let rev = Wire.read(key(m),target.project,target.directory,target.session)
+    if rev == 0 || ocruntimebinding.membership() != .Some(m) { return .None }
+    .Some(Proof { project: target.project.clone(), directory: target.directory.clone(),
+        session: target.session.clone(), generation: generation.clone(), revision: rev })
+}

@@ -1,0 +1,317 @@
+namespace core
+
+pub fn settings_normalization(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    let names = [
+        ("normalizeDirectoryPath", "settings.directoryPath"), ("normalizePathForPersistence", "settings.persistedPath"),
+        ("normalizeSettingsPaths", "settings.normalizePaths"), ("refreshCanonicalPaths", "settings.refreshPaths"),
+        ("normalizeTunnelBootstrapTtlMs", "settings.bootstrapTtl"), ("normalizeTunnelSessionTtlMs", "settings.sessionTtl"),
+        ("normalizeManagedRemoteTunnelHostname", "settings.hostname"), ("normalizeManagedRemoteTunnelPresets", "settings.presets"),
+        ("normalizeManagedRemoteTunnelPresetTokens", "settings.presetTokens"), ("isUnsafeSkillRelativePath", "settings.unsafeSkillPath"),
+        ("normalizeStringArray", "settings.strings"), ("sanitizeModelRefs", "settings.modelRefs"),
+        ("sanitizeSkillCatalogs", "settings.skillCatalogs"), ("sanitizeProjects", "settings.projects"),
+    ]
+    for (name, method) in names { c.set(out, name, c.closure(method, c.arg(0))?)? }
+    out
+}
+
+priv fn settings_directory(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !settings_text(c, value)? { return value }
+    let path = c.method(value, "trim", [])?
+    let text = c.text(path)?
+    if text.len() >= 2 && (text.starts_with("\"") && text.ends_with("\"") || text.starts_with("'") && text.ends_with("'")) {
+        path = c.method(c.method(path, "slice", [c.number(1.0)?, c.number(-1.0)?])?, "trim", [])?
+        text = c.text(path)?
+    }
+    if text != "~" && !text.starts_with("~/") && !text.starts_with("~\\") { return path }
+    let home = c.method(c.get(c.receiver(), "os")?, "homedir", [])?
+    if text == "~" { return home }
+    c.method(c.get(c.receiver(), "path")?, "join", [home, c.method(path, "slice", [c.number(2.0)?])?])?
+}
+
+pub fn settings_directory_path(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    settings_directory(c, c.arg(0))?
+}
+
+priv fn settings_windows(c: Call) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.cis(c.get(c.get(c.receiver(), "processLike")?, "platform")?, "win32")?
+}
+
+priv fn settings_drive(c: Call, path: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !settings_windows(c)? { return path }
+    let text = c.text(path)?
+    if text.len() < 2 || text.byte(0) < 'a' || text.byte(0) > 'z' || text.byte(1) != ':' { return path }
+    let letter = c.method(c.method(path, "charAt", [c.number(0.0)?])?, "toUpperCase", [])?
+    c.method(letter, "concat", [c.method(path, "slice", [c.number(1.0)?])?])?
+}
+
+priv fn settings_canonical(c: Call, path: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.get(c.receiver(), "canonicalPaths")?, "of", [path])?
+}
+
+priv fn settings_persisted(c: Call, value: u64, resolve: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !settings_text(c, value)? { return value }
+    let path = c.method(settings_directory(c, value)?, "trim", [])?
+    if !c.ct(path)? { return path }
+    path = settings_drive(c, path)?
+    if resolve { path = settings_drive(c, settings_canonical(c, path)?)? }
+    if settings_windows(c)? { c.method(path, "replaceAll", [c.string("/")?, c.string("\\")?])? } else { path }
+}
+
+pub fn settings_persisted_path(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let skip = core.napi.js_same(c.env, c.copt(c.arg(1), "resolveRealpath")?, c.boolean(false))?
+    settings_persisted(c, c.arg(0), !skip)?
+}
+
+priv fn settings_project_path(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let path = settings_trim(c, value)?
+    if !c.ct(path)? { return path }
+    c.method(c.get(c.receiver(), "path")?, "resolve", [settings_directory(c, path)?])?
+}
+
+pub fn settings_refresh_paths(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let found: Vec<u64> = []
+    for doc in c.args {
+        if !settings_fields(c, doc)? { continue }
+        let values: Vec<u64> = [c.get(doc, "lastDirectory")?, c.get(doc, "homeDirectory")?]
+        for value in c.citems(c.get(doc, "pinnedDirectories")?)? { values.push(value) }
+        for value in values {
+            if !settings_text(c, value)? { continue }
+            let path = settings_drive(c, c.method(settings_directory(c, value)?, "trim", [])?)?
+            if c.ct(path)? { found.push(path) }
+        }
+        for project in c.citems(c.get(doc, "projects")?)? {
+            if !settings_fields(c, project)? { continue }
+            let path = settings_project_path(c, c.get(project, "path")?)?
+            if c.ct(path)? { found.push(path) }
+        }
+    }
+    c.method(c.get(c.receiver(), "canonicalPaths")?, "refresh", [core.napi.js_list(c.env, found)?])?
+}
+
+pub fn settings_unique(c: Call, values: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let seen = settings_set(c)?
+    let out: Vec<u64> = []
+    for value in values {
+        if settings_text(c, value)? && c.ct(value)? && !settings_seen(c, seen, value)? { out.push(value) }
+    }
+    core.napi.js_list(c.env, out)?
+}
+
+pub fn settings_strings(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    settings_unique(c, c.citems(c.arg(0))?)?
+}
+
+priv fn settings_color(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let color = settings_trim(c, value)?
+    let text = c.text(color)?
+    if !text.starts_with("#") || (text.len() != 4 && text.len() != 7) { return c.null() }
+    for i in 1..text.len() {
+        let b = text.byte(i)
+        if !(b >= '0' && b <= '9' || b >= 'a' && b <= 'f' || b >= 'A' && b <= 'F') { return c.null() }
+    }
+    c.method(color, "toLowerCase", [])?
+}
+
+priv fn settings_project_icon(c: Call, project: u64, image: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, image)? == .Null {
+        c.set(project, "iconImage", image)?
+        return
+    }
+    if !settings_fields(c, image)? { return }
+    let mime = settings_trim(c, c.get(image, "mime")?)?
+    let updated = c.get(image, "updatedAt")?
+    let source = c.get(image, "source")?
+    if !c.ct(mime)? || !settings_finite(c, updated)? || !settings_one_of(c, source, ["custom", "auto"])? { return }
+    let at = settings_round(c, updated, 0.0, std.f64.MAX)?
+    if core.napi.js_f64(c.env, at)? > 0.0 {
+        c.set(project, "iconImage", c.co(["mime", "updatedAt", "source"], [mime, at, source])?)?
+    }
+}
+
+priv fn settings_project(c: Call, entry: u64, ids: u64, paths: u64) -> Option<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = settings_trim(c, c.get(entry, "id")?)?
+    let resolved = settings_canonical(c, settings_project_path(c, c.get(entry, "path")?)?)?
+    let path = if c.ct(resolved)? { settings_persisted(c, resolved, false)? } else { resolved }
+    if !c.ct(id)? || !c.ct(path)? { return .None }
+    if core.napi.js_is_true(c.env, c.method(ids, "has", [id])?)? || settings_seen(c, paths, path)? { return .None }
+    let _ = c.method(ids, "add", [id])?
+    let project = c.co(["id", "path"], [id, path])?
+    let label = settings_trim(c, c.get(entry, "label")?)?
+    if c.ct(label)? { c.set(project, "label", label)? }
+    let icon = settings_trim(c, c.get(entry, "icon")?)?
+    if c.ct(icon)? { c.set(project, "icon", icon)? }
+    let background = settings_color(c, c.get(entry, "iconBackground")?)?
+    if c.ct(background)? { c.set(project, "iconBackground", background)? }
+    for key in ["color", "defaultAgent", "defaultModel"] {
+        let value = settings_trim(c, c.get(entry, key)?)?
+        if c.ct(value)? && (key != "defaultModel" || c.text(value)?.contains("/")) { c.set(project, key, value)? }
+    }
+    let variant = settings_trim(c, c.get(entry, "defaultVariant")?)?
+    if c.ct(variant)? && core.napi.js_own(c.env, project, "defaultModel")? { c.set(project, "defaultVariant", variant)? }
+    for key in ["addedAt", "lastOpenedAt"] {
+        let value = c.get(entry, key)?
+        if settings_timestamp(c, value)? { c.set(project, key, value)? }
+    }
+    let source = c.get(entry, "labelSource")?
+    if c.ct(label)? && settings_one_of(c, source, ["manual", "auto"])? { c.set(project, "labelSource", source)? }
+    settings_project_icon(c, project, c.get(entry, "iconImage")?)?
+    if core.napi.js_type(c.env, c.get(entry, "iconBackground")?)? == .Null { c.set(project, "iconBackground", c.null())? }
+    let collapsed = c.get(entry, "sidebarCollapsed")?
+    if core.napi.js_type(c.env, collapsed)? == .Bool { c.set(project, "sidebarCollapsed", collapsed)? }
+    .Some(project)
+}
+
+priv fn settings_project_list(c: Call, input: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ids = settings_set(c)?
+    let paths = settings_set(c)?
+    let out: Vec<u64> = []
+    for entry in c.citems(input)? {
+        if !settings_fields(c, entry)? { continue }
+        if settings_project(c, entry, ids, paths)? is .Some(project) { out.push(project) }
+    }
+    core.napi.js_list(c.env, out)?
+}
+
+pub fn settings_projects(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_is_array(c.env, c.arg(0))? { return c.undefined() }
+    settings_project_list(c, c.arg(0))?
+}
+
+priv fn settings_paths_equal(c: Call, a: u64, b: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let left = c.citems(a)?
+    let right = c.citems(b)?
+    if left.len() != right.len() { return false }
+    for i in 0..left.len() { if !core.napi.js_same(c.env, left[i], right[i])? { return false } }
+    true
+}
+
+pub fn settings_normalize_paths(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let doc = if settings_fields(c, c.arg(0))? { c.arg(0) } else { c.object()? }
+    let updates = c.object()?
+    for key in ["lastDirectory", "homeDirectory"] {
+        let value = c.get(doc, key)?
+        if !settings_text(c, value)? || !c.ct(value)? { continue }
+        let path = settings_persisted(c, value, true)?
+        if !core.napi.js_same(c.env, path, value)? { c.set(updates, key, path)? }
+    }
+    let pinned = c.get(doc, "pinnedDirectories")?
+    if core.napi.js_is_array(c.env, pinned)? {
+        let paths: Vec<u64> = []
+        for value in c.citems(pinned)? { if settings_text(c, value)? { paths.push(settings_persisted(c, value, true)?) } }
+        let list = settings_unique(c, paths)?
+        if !settings_paths_equal(c, list, pinned)? { c.set(updates, "pinnedDirectories", list)? }
+    }
+    let projects = c.get(doc, "projects")?
+    if core.napi.js_is_array(c.env, projects)? {
+        let list = settings_project_list(c, projects)?
+        let json = c.cg("JSON")?
+        if !core.napi.js_same(c.env, c.method(json, "stringify", [list])?, c.method(json, "stringify", [projects])?)? {
+            c.set(updates, "projects", list)?
+        }
+    }
+    if c.cfg_keys(updates)?.len() == 0 { return settings_change(c, doc, false)? }
+    settings_change(c, c.cfg_merge(c.ccopy(doc)?, updates)?, true)?
+}
+
+priv fn settings_ttl(c: Call, kind: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !settings_finite(c, c.arg(0))? { return c.get(c.receiver(), "tunnel${kind}TtlDefaultMs")? }
+    let low = core.napi.js_f64(c.env, c.get(c.receiver(), "tunnel${kind}TtlMinMs")?)?
+    let high = core.napi.js_f64(c.env, c.get(c.receiver(), "tunnel${kind}TtlMaxMs")?)?
+    settings_round(c, c.arg(0), low, high)?
+}
+
+pub fn settings_bootstrap_ttl(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, c.arg(0))? == .Null { return c.arg(0) }
+    settings_ttl(c, "Bootstrap")?
+}
+
+pub fn settings_session_ttl(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    settings_ttl(c, "Session")?
+}
+
+priv fn settings_host(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = settings_trim(c, value)?
+    if !c.ct(input)? { return c.undefined() }
+    let target = if c.text(input)?.contains("://") { input } else { c.method(c.string("https://")?, "concat", [input])? }
+    let class = c.cg("URL")?
+    if !core.napi.js_is_true(c.env, c.method(class, "canParse", [target])?)? { return c.undefined() }
+    let host = c.method(settings_trim(c, c.get(core.napi.js_new(c.env, class, [target])?, "hostname")?)?, "toLowerCase", [])?
+    if c.ct(host)? { host } else { c.undefined() }
+}
+
+pub fn settings_hostname(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    settings_host(c, c.arg(0))?
+}
+
+pub fn settings_presets(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_is_array(c.env, c.arg(0))? { return c.undefined() }
+    let ids = settings_set(c)?
+    let hosts = settings_set(c)?
+    let out: Vec<u64> = []
+    for entry in c.citems(c.arg(0))? {
+        if !settings_fields(c, entry)? { continue }
+        let id = settings_trim(c, c.get(entry, "id")?)?
+        let name = settings_trim(c, c.get(entry, "name")?)?
+        let host = settings_host(c, c.get(entry, "hostname")?)?
+        if !c.ct(id)? || !c.ct(name)? || !c.ct(host)? { continue }
+        if core.napi.js_is_true(c.env, c.method(ids, "has", [id])?)? || settings_seen(c, hosts, host)? { continue }
+        let _ = c.method(ids, "add", [id])?
+        out.push(c.co(["id", "name", "hostname"], [id, name, host])?)
+    }
+    core.napi.js_list(c.env, out)?
+}
+
+pub fn settings_preset_tokens(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !pref_record(c, c.arg(0))? { return c.undefined() }
+    let out = c.object()?
+    for key in c.cfg_keys(c.arg(0))? {
+        let id = c.method(key, "trim", [])?
+        let token = settings_trim(c, settings_at(c, c.arg(0), key)?)?
+        if c.ct(id)? && c.ct(token)? { settings_put(c, out, id, token)? }
+    }
+    if c.cfg_keys(out)?.len() == 0 { c.undefined() } else { out }
+}
+
+pub fn settings_unsafe_skill_path(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !settings_text(c, c.arg(0))? { return c.boolean(true) }
+    let path = c.text(c.arg(0))?.replace("\\", "/")
+    if path.is_empty() || path.starts_with("/") { return c.boolean(true) }
+    for part in path.split("/") { if part == ".." { return c.boolean(true) } }
+    c.boolean(false)
+}
+
+pub fn settings_model_refs(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_is_array(c.env, c.arg(0))? { return c.undefined() }
+    let seen = settings_set(c)?
+    let out: Vec<u64> = []
+    for entry in c.citems(c.arg(0))? {
+        if !settings_fields(c, entry)? { continue }
+        let provider = settings_trim(c, c.get(entry, "providerID")?)?
+        let model = settings_trim(c, c.get(entry, "modelID")?)?
+        if !c.ct(provider)? || !c.ct(model)? || settings_seen(c, seen, c.method(provider, "concat", [c.string("/")?, model])?)? { continue }
+        out.push(c.co(["providerID", "modelID"], [provider, model])?)
+        if out.len().to_f64() >= small_number(c, c.arg(1))? { break }
+    }
+    core.napi.js_list(c.env, out)?
+}
+
+pub fn settings_skill_catalogs(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_is_array(c.env, c.arg(0))? { return c.undefined() }
+    let seen = settings_set(c)?
+    let out: Vec<u64> = []
+    for entry in c.citems(c.arg(0))? {
+        if !settings_fields(c, entry)? { continue }
+        let id = settings_trim(c, c.get(entry, "id")?)?
+        let label = settings_trim(c, c.get(entry, "label")?)?
+        let source = settings_trim(c, c.get(entry, "source")?)?
+        if !c.ct(id)? || !c.ct(label)? || !c.ct(source)? || settings_seen(c, seen, id)? { continue }
+        let catalog = c.co(["id", "label", "source"], [id, label, source])?
+        let path = c.get(entry, "subpath")?
+        if settings_text(c, path)? && c.ct(path)? { c.set(catalog, "subpath", path)? }
+        let identity = settings_trim(c, c.get(entry, "gitIdentityId")?)?
+        if c.ct(identity)? { c.set(catalog, "gitIdentityId", identity)? }
+        out.push(catalog)
+    }
+    core.napi.js_list(c.env, out)?
+}

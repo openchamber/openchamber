@@ -50,14 +50,14 @@ const handlers = {
     todos,
     plans: [],
   }),
-  createNote: async (): Promise<{ note: NotePayload; context: ContextPayload }> => ({
+  createNote: async (): Promise<{ note: NotePayload; context: ContextPayload | null }> => ({
     note: note(),
     context: { notes: [note()], todos: [], plans: [] },
   }),
   updateNote: async (): Promise<NotePayload | null> => note(),
   deleteNote: async (): Promise<ContextPayload> => emptyPayload(),
   writeTodo: async (_change: ProjectTodoChange): Promise<ContextPayload | null> => emptyPayload(),
-  create: async (): Promise<{ plan: ContextPayload['plans'][number]; context: ContextPayload }> => ({
+  create: async (): Promise<{ plan: ContextPayload['plans'][number]; context: ContextPayload | null }> => ({
     plan: planLink(),
     context: { notes: [], todos: [], plans: [planLink()] },
   }),
@@ -620,6 +620,41 @@ describe('plans', () => {
 
     expect(plan?.id).toBe('p1');
     expect(entry().plans.map((item) => item.id)).toEqual(['p1']);
+  });
+
+  test('an entry confirmed without the project list stays shown when the list can no longer be read', async () => {
+    handlers.fetch = async () => ({ notes: [note({ id: 'old' })], todos: [], plans: [planLink({ id: 'old' })] });
+    await store().load(PROJECT);
+    handlers.fetch = failWith('Server stopping');
+    handlers.create = async () => ({ plan: planLink({ id: 'new' }), context: null });
+    handlers.createNote = async () => ({ note: note({ id: 'new' }), context: null });
+
+    expect((await store().createPlan(PROJECT, { title: 'A', body: 'x' }))?.id).toBe('new');
+    expect((await store().createNote(PROJECT, { body: 'x' }))?.id).toBe('new');
+    await store().load(PROJECT);
+
+    expect(entry().plans.map((plan) => plan.id)).toEqual(['new', 'old']);
+    expect(entry().notes.map((row) => row.id)).toEqual(['new', 'old']);
+    expect(calls.create + calls.createNote).toBe(2);
+  });
+
+  test('an entry confirmed during the first load does not hide or repeat the others', async () => {
+    const first = deferred<ContextPayload>();
+    const saved = deferred<{ plan: ContextPayload['plans'][number]; context: null }>();
+    handlers.fetch = () => first.promise;
+    handlers.create = () => saved.promise;
+    const loading = store().load(PROJECT);
+    const creating = store().createPlan(PROJECT, { title: 'A', body: 'x' });
+    const all = { notes: [], todos: [], plans: [planLink({ id: 'new' }), planLink({ id: 'old' })] };
+    first.resolve(all);
+    await loading;
+    handlers.fetch = async () => all;
+    saved.resolve({ plan: planLink({ id: 'new' }), context: null });
+    await creating;
+    await store().load(PROJECT);
+
+    expect(entry().plans.map((plan) => plan.id)).toEqual(['new', 'old']);
+    expect(calls.create).toBe(1);
   });
 
   test('createPlan reports failure without inserting a placeholder row', async () => {

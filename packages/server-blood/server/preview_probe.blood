@@ -1,0 +1,230 @@
+namespace server
+
+priv struct PreviewWire {
+    port: u16,
+    fd: i32 = -1,
+    family: i32 = 0,
+    connected: bool = false,
+    out: std.bytes.Bytes = std.bytes.Bytes.new(),
+    sent: u64 = 0,
+}
+
+priv fn preview_write(mut w: PreviewWire) -> bool needs { PreviewIO } {
+    while !w.connected {
+        if w.fd < 0 { w.fd = PreviewIO.dial(w.port,w.family) }
+        let state = if w.fd < 0 { -1 } else { PreviewIO.ready(w.fd) }
+        if state == 0 { return true }
+        if state == 1 { w.connected = true; break }
+        PreviewIO.close(w.fd)
+        w.fd = -1
+        if w.family == 1 { return false }
+        w.family = 1
+    }
+    if w.sent == w.out.len() { return true }
+    let n = PreviewIO.send(w.fd,w.out.view_range(w.sent,w.out.len()))
+    if n < 0 { return false }
+    w.sent += n.to_u64()
+    if w.sent == w.out.len() { w.out.clear(); w.sent = 0 }
+    true
+}
+
+priv struct PreviewProbe {
+    wire: PreviewWire,
+    key: str,
+    path: str = "/",
+    deadline: u64,
+    hops: u64 = 0,
+    icon: bool = false,
+    title: Option<str> = .None,
+    input: std.bytes.Bytes = std.bytes.Bytes.new(),
+    mime: str = "",
+    status: u64 = 0,
+    location: str = "",
+    length: Option<u64> = .None,
+    chunked: bool = false,
+    gzip: bool = false,
+    offset: u64 = 0,
+    body: std.bytes.Bytes = std.bytes.Bytes.new(),
+}
+
+priv fn preview_request(mut p: PreviewProbe, path: str) needs { PreviewIO } {
+    let port = p.wire.port
+    PreviewIO.close(p.wire.fd)
+    let wire = PreviewWire { port }
+    let accept = if p.icon { "*/*" } else { "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1" }
+    wire.out.push_str("GET $path HTTP/1.1\r\nHost: localhost:$port\r\nAccept: $accept\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n")
+    p = PreviewProbe { wire, key: p.key.clone(), path: path.clone(), deadline: p.deadline,
+        hops: p.hops, icon: p.icon, title: p.title.clone() }
+}
+
+// Resolve to an origin-form request target. The dialer only sees the original port.
+priv fn preview_path(port: u16, base: str, href: str) -> Option<str> {
+    let s = href.trim().split("#")[0].clone()
+    if s.contains("\\") || s.len() > 8192 { return .None }
+    for c in s.chars() { if c < 32 || c == 127 { return .None } }
+    let lower = std.text.ascii_lower_str(s)
+    if lower.starts_with("http://") || lower.starts_with("//") {
+        let start: u64 = if lower.starts_with("//") { 2 } else { 7 }
+        let stop = std.num.min(s.find_from("/",start) ?? s.len(),s.find_from("?",start) ?? s.len())
+        let host = lower[start..stop]
+        if host != "localhost:$port" && !(port == 80 && host == "localhost") { return .None }
+        s = s[stop..s.len()].clone()
+        if !s.starts_with("/") { s = "/$s" }
+    } else if s.split("/")[0].split("?")[0].contains(":") { return .None }
+    if s.is_empty() { return .Some(base.clone()) }
+    if s.starts_with("?") { s = "${base.split("?")[0]}$s" }
+    if !s.starts_with("/") {
+        let parts = base.split("?")[0].split("/")
+        let _ = parts.pop() ?? ""
+        s = "${std.text.join(parts,"/")}/$s"
+    }
+    let end = s.find("?") ?? s.len()
+    let clean = std.path.normalize(s[0..end].clone())
+    if s[0..end].ends_with("/") && !clean.ends_with("/") { clean.push("/") }
+    clean.push(s[end..s.len()])
+    // Encode UTF-8 bytes after resolution. Preserve existing escapes and URL separators.
+    let hex = "0123456789ABCDEF"
+    let out = std.bytes.Bytes.new()
+    let query = false
+    for i in 0..clean.len() {
+        let b = clean.byte(i)
+        if b == 63 { query = true }
+        let special = if query { b == 39 } else { b == 96 || b == 123 || b == 125 }
+        if b <= 32 || b >= 127 || b == 34 || b == 60 || b == 62 || special {
+            out.push_byte(37)
+            out.push_byte(hex.byte(b.to_u64()/16))
+            out.push_byte(hex.byte(b.to_u64()%16))
+        } else { out.push_byte(b) }
+    }
+    try out.to_str()
+}
+
+priv fn preview_page(title: Option<str>, icon: Option<str>) -> str {
+    "{\"title\":${std.json.encode(title)},\"icon\":${std.json.encode(icon)}}"
+}
+
+priv fn preview_fallback(mut p: PreviewProbe, now: u64) -> Option<str> needs { PreviewIO } {
+    if !p.icon { return .Some("null") }
+    if p.path == "/favicon.ico" { return .Some(preview_page(p.title,.None)) }
+    p.deadline = now + 2000000000
+    preview_request(mut p,"/favicon.ico")
+    .None
+}
+
+priv fn preview_finish(mut p: PreviewProbe, now: u64) -> Option<str> needs { PreviewIO } {
+    if p.gzip {
+        let limit: u64 = if !p.icon { 262144 } else if p.mime.ends_with("icon") { 1048576 } else { 32768 }
+        let decoded = std.compress.gzip.decompress(p.body.view_of(),limit) ?? return preview_fallback(mut p,now)
+        p.body.clear()
+        p.body.push_bytes(decoded)
+    }
+    if p.icon {
+        let icon = preview_icon(p.mime,p.body.view_of())
+        if icon.is_some() { return .Some(preview_page(p.title,icon)) }
+        return preview_fallback(mut p,now)
+    }
+    let (title,href) = preview_markup(p.body.to_str() ?? "")
+    p.title = title
+    p.icon = true
+    p.deadline = now + 2000000000
+    let lower = std.text.ascii_lower_str(href)
+    if lower.starts_with("data:") && href.len() <= 65536 && href.contains(",") {
+        let head = lower.split(",")[0].clone()
+        let mime = head[5..head.len()].clone().split(";")[0].clone()
+        if preview_image(mime) && (head == "data:$mime" || head == "data:$mime;base64") {
+            return .Some(preview_page(p.title,.Some(href)))
+        }
+    }
+    let path = if href.is_empty() { "/favicon.ico" } else { preview_path(p.wire.port,p.path,href) ?? "/favicon.ico" }
+    preview_request(mut p,path)
+    .None
+}
+
+priv fn preview_line(b: [u8], start: u64) -> Option<u64> {
+    let i = start
+    while i + 1 < b.len {
+        if b[i] == 13 && b[i+1] == 10 { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+priv fn preview_head(mut p: PreviewProbe) -> bool {
+    let b = p.input.view_of()
+    let end: u64 = 0
+    while end + 3 < b.len {
+        if b[end] == 13 && b[end+1] == 10 && b[end+2] == 13 && b[end+3] == 10 { break }
+        end += 1
+    }
+    if end > 32768 { return false }
+    if end+3 >= b.len { return true }
+    let head = std.text.from_utf8_slice(b[0..end]) ?? return false
+    let lines = head.split("\r\n")
+    let fields = preview_words(lines[0])
+    if fields.len() < 2 || !fields[0].starts_with("HTTP/") { return false }
+    p.status = std.num.parse_u64(fields[1]) ?? return false
+    p.offset = end+4
+    for line in lines {
+        let pos = line.find(":") ?? continue
+        let value = line[pos+1..line.len()].trim()
+        match std.text.ascii_lower_str(line[0..pos].clone()) {
+            "location" => p.location = value.clone(),
+            "content-length" => p.length = try std.num.parse_u64(value),
+            "content-type" => p.mime = std.text.ascii_lower_str(value.split(";")[0].trim()),
+            "content-encoding" => p.gzip = value.eq_ignore_ascii_case("gzip") || value.eq_ignore_ascii_case("x-gzip"),
+            "transfer-encoding" => p.chunked = value.eq_ignore_ascii_case("chunked"),
+            _ => (),
+        }
+    }
+    true
+}
+
+priv fn preview_step(mut p: PreviewProbe, now: u64, mut buf: std.bytes.Bytes) -> Option<str> needs { PreviewIO } {
+    if now >= p.deadline || !preview_write(mut p.wire) { return preview_fallback(mut p,now) }
+    if !p.wire.connected || !p.wire.out.is_empty() { return .None }
+    let n = PreviewIO.recv(p.wire.fd,mut buf.slice_mut(0,65536))
+    if n == 0 { return .None }
+    if n > 0 { p.input.push_bytes(buf.view_range(0,n.to_u64())) }
+    if p.input.len() > 2097152 { return preview_fallback(mut p,now) }
+    if p.offset == 0 {
+        if !preview_head(mut p) { return preview_fallback(mut p,now) }
+        if p.offset == 0 {
+            if n < 0 { return preview_fallback(mut p,now) }
+            return .None
+        }
+        if !p.icon && p.status >= 300 && p.status < 400 && !p.location.is_empty() {
+            let path = preview_path(p.wire.port,p.path,p.location) ?? return .Some(preview_page(.None,.None))
+            if p.hops >= 3 { return .Some("null") }
+            p.hops += 1
+            preview_request(mut p,path)
+            return .None
+        }
+        let ok = p.status >= 200 && p.status < 300
+        if p.icon {
+            if !ok || !preview_image(p.mime) { return preview_fallback(mut p,now) }
+        } else if (!ok && p.status < 500) || (p.mime != "text/html" && p.mime != "application/xhtml+xml") { return .Some("null") }
+    }
+    let done = n < 0
+    if p.chunked {
+        while p.offset < p.input.len() {
+            let end = preview_line(p.input.view_of(),p.offset) ?? break
+            let line = std.text.from_utf8_slice(p.input.view_range(p.offset,end)) ?? return preview_fallback(mut p,now)
+            let size = preview_hex(line.split(";")[0].trim()) ?? return preview_fallback(mut p,now)
+            if size == 0 { done = true; break }
+            if size > 2097152 { return preview_fallback(mut p,now) }
+            if end+size+4 > p.input.len() { break }
+            p.body.push_bytes(p.input.view_range(end+2,end+2+size))
+            p.offset = end+size+4
+        }
+    } else {
+        p.body.push_bytes(p.input.view_range(p.offset,p.input.len()))
+        p.offset = p.input.len()
+        if p.length is .Some(size) && p.body.len() >= size { p.body.truncate(size); done = true }
+    }
+    if !p.gzip && !p.icon && (p.body.len() >= 262144 || std.text.ascii_lower_str(p.body.to_str() ?? "").contains("</head>")) { done = true }
+    if !p.gzip && p.icon && (p.body.len() > 1048576 || (p.body.len() > 32768 && !p.mime.ends_with("icon"))) {
+        return preview_fallback(mut p,now)
+    }
+    if done { return preview_finish(mut p,now) }
+    .None
+}

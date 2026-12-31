@@ -44,7 +44,7 @@ test('a nested repository row keeps the separate-repository note without recursi
   const { I18nProvider } = await import('@/lib/i18n');
   const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
   const { SyncProvider } = await import('@/sync/sync-context');
-  const { createWebAPIs } = await import('../../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../../browser/src/api/index');
   const { GitPathUnavailableError } = await import('@/lib/api/git-path-diff');
   const { useGitStore } = await import('@/stores/useGitStore');
   const { MultiFileDiffEntry } = await import('./DiffView');

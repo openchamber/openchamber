@@ -1,0 +1,36 @@
+namespace ocschedule
+
+priv fn session_id(id: str) -> bool {
+    if !id.starts_with("ses_") || id.len() < 12 || id.len() > 68 { return false }
+    for i in 4..id.len() {
+        let b = id.byte(i)
+        if !(b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122) { return false }
+    }
+    true
+}
+
+pub fn heartbeat_ms(requested: str) -> u64 {
+    let value = std.num.parse_f64(requested.trim()) ?? 25000.0
+    if !value.is_finite() { return 25000 }
+    std.num.clamp(value, 15000.0, 30000.0).to_u64()
+}
+
+pub fn heartbeat(now: u64) -> str {
+    "{\"type\":\"openchamber:heartbeat\",\"properties\":{\"timestamp\":${now}}}"
+}
+
+/// Pages come from the host's session-filtered waiting page view.
+pub fn ready(s: Scope, tool: Option<str>, connection: str, pages: Option<std.json.Value>) -> ocdispatch.Reply {
+    let denied = ocdispatch.Reply { status: 403, json: r#"{"error":"A tool view needs a paired hub and a session."}"# }
+    if !s.access.allowed || s.access.cancelled || s.owner.is_empty() || connection.is_empty() { return denied }
+    let fields = ""
+    if tool is .Some(id) {
+        if !session_id(id) || s.access.caller != .Hub || s.hub.is_empty() || !s.access.session.is_empty() { return denied }
+        if pages is .Some(list) {
+            if !(list is .List(_)) { return denied }
+            fields = ",\"pages\":${std.json.encode(list)}"
+        }
+    }
+    let json = "{\"type\":\"openchamber:event-stream-ready\",\"properties\":{\"connectedAt\":${s.access.now},\"connectionId\":${std.json.encode(connection)}${fields}}}"
+    ocdispatch.Reply { status: 200, json: json }
+}

@@ -1,0 +1,261 @@
+namespace core
+
+pub fn gh_mutation_classify(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = gh_dep(c, "failureFields", [c.arg(0)])?
+    let status = gh_dep(c, "statusOf", [error])?
+    if gh_truth(c, error)? && gh_int(c, status)? {
+        let n = core.napi.js_f64(c.env, status)?
+        if n >= 400.0 && n <= 499.0 {
+            if !gh_int(c, c.get(error, "status")?)? { c.set(error, "status", status)? }
+            if !gh_str(c, c.get(error, "code")?)? { c.set(error, "code", c.string("GITHUB_MUTATION_REJECTED")?)? }
+            return c.string("failed")?
+        }
+    }
+    c.string("outcome-unknown")?
+}
+priv fn gh_provider_error(c: Call, cause: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let fields = gh_dep(c, "failureFields", [cause])?
+    if gh_truth(c, gh_field(c, fields, "response")?)? { return gh_dep(c, "providerRejection", [cause])? }
+    cause
+}
+pub fn gh_mutation_present(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = gh_dep(c, "failureFields", [gh_provider_error(c, c.arg(0))?])?
+    let status = gh_field(c, error, "status")?
+    if !gh_int(c, status)? || core.napi.js_f64(c.env, status)? < 400.0 || core.napi.js_f64(c.env, status)? > 599.0 { status = c.number(500.0)? }
+    let raw = gh_field(c, error, "code")?
+    let code = if gh_str(c, raw)? { c.text(raw)? } else { "" }
+    if code.is_empty() { code = "GITHUB_MUTATION_FAILED" }
+    let own = code.starts_with("SOURCE_CONTROL_") || code.starts_with("INVALID_SOURCE_CONTROL_")
+    let unauth = gh_eq(c, status, c.number(401.0)?)?
+    if !own && !unauth {
+        let name = gh_field(c, error, "name")?
+        let n = if gh_missing(c, name)? { "unknown" } else { gh_string(c, name)? }
+        let _ = c.method(core.napi.js_global(c.env, "console")?, "warn", [c.string("GitHub mutation failed: ${gh_string(c, status)?} $code $n")?])?
+    }
+    let message = if own { c.get(error, "message")? } else if unauth { c.string("GitHub account is unavailable")? } else { c.string("GitHub mutation failed")? }
+    let body = gh_obj(c, "error", message)?
+    c.set(body, "code", c.string(code)?)?
+    let current = gh_field(c, error, "current")?
+    if gh_defined(c, current)? { c.set(body, "current", current)? }
+    let out = gh_obj(c, "status", status)?
+    c.set(out, "body", body)?
+    out
+}
+pub fn gh_mutation_after(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = gh_from(c, c.arg(0), ["session", "target"])?
+    let project = gh_path(c, input, ["target", "project"])?
+    let _ = gh_invoke(c, "onSucceeded", [input])?
+    let api = gh_invoke(c, "octokitOf", [c.get(input, "session")?])?
+    gh_next(c, gh_invoke(c, "invalidatePulls", [c.get(project, "owner")?, c.get(project, "name")?, api])?, "fallback")?
+}
+pub fn gh_mutation_reject(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { core.napi.js_throw(c.env, gh_provider_error(c, c.arg(0))?)?; c.undefined() }
+pub fn gh_mutation_rejected(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_await(c, try c.call(c.arg(0), c.undefined(), []), c.receiver(), "", "github.mutationReject")? }
+pub fn gh_mutation_gql_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { core.napi.js_throw(c.env, gh_dep(c, "graphqlRejection", [c.arg(0)])?)?; c.undefined() }
+priv fn gh_mut_job(c: Call, mode: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = gh_identity(c, c.receiver())?
+    let request = c.arg(0)
+    c.set(frame, "mode", c.string(mode)?)?
+    c.set(frame, "op", gh_dep(c, "operationOf", [c.get(request, "kind")?])?)?
+    c.set(frame, "octokit", gh_invoke(c, "octokitOf", [c.get(request, "session")?])?)?
+    c.set(frame, "input", c.get(request, "input")?)?
+    if mode == "resolve" {
+        let context = c.get(request, "context")?
+        c.set(frame, "context", context)?
+        c.set(frame, "expected", c.get(context, "target")?)?
+        c.set(frame, "directory", c.get(context, "directory")?)?
+        c.set(frame, "remote", c.get(context, "primaryRemote")?)?
+        c.set(frame, "replay", c.get(request, "replayOf")?)?
+        c.set(frame, "project", gh_path(c, context, ["target", "project"])?)?
+        c.set(frame, "providerTarget", c.object()?)?
+    } else {
+        gh_copy(c, frame, c.get(request, "resolved")?, ["target", "providerTarget"])?
+        c.set(frame, "project", gh_path(c, frame, ["target", "project"])?)?
+    }
+    frame
+}
+priv fn gh_mut_mode(c: Call, mode: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } { gh_is(c, gh_req(c, "mode")?, mode)? }
+priv fn gh_project_eq(c: Call, a: u64, b: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in ["owner", "name"] { if !gh_eq(c, gh_field(c, a, key)?, gh_field(c, b, key)?)? { return false } }
+    true
+}
+pub fn gh_mutation_same_project(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.boolean(gh_project_eq(c, c.arg(0), c.arg(1))?) }
+priv fn gh_mut_project(c: Call, repo: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = gh_obj(c, "owner", gh_field(c, repo, "owner")?)?
+    c.set(out, "name", gh_field(c, repo, "repo")?)?
+    out
+}
+priv fn gh_mut_alias(c: Call, repo: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for row in gh_values(c, gh_req(c, "network")?)? {
+        let alias = c.get(row, "renamedFrom")?
+        if gh_defined(c, alias)? && gh_truth(c, gh_dep(c, "sameRepositoryName", [alias, repo])?)? { return gh_mut_project(c, row)? }
+    }
+    gh_mut_project(c, repo)?
+}
+priv fn gh_mut_resolved(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_from(c, c.receiver(), ["providerTarget", "target"])? }
+pub fn gh_mutation_resolved(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_mut_resolved(c)? }
+pub fn gh_mutation_resolve(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = gh_mut_job(c, "resolve")?
+    let resolve = c.closure("github.resolveNew", frame)?
+    let promise = c.call(resolve, c.undefined(), [])?
+    if gh_truth(c, c.get(frame, "replay")?)? { return promise }
+    c.method(promise, "catch", [c.closure("github.mutationReject", frame)?])?
+}
+pub fn gh_resolve_new(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gh_truth(c, gh_req(c, "replay")?)? {
+        gh_put(c, "target", gh_nested(c, "replay", "target")?)?
+        if gh_op(c)? != "create" { return gh_mut_resolved(c)? }
+    }
+    gh_next(c, gh_invoke(c, "resolveRepo", [gh_req(c, "directory")?, gh_req(c, "remote")?])?, "mutationPrimary")?
+}
+pub fn gh_mutation_primary(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let repo = gh_field(c, c.arg(0), "repo")?
+    if !gh_truth(c, repo)? { gh_bad_target(c, "Unable to resolve trusted GitHub primary remote")? }
+    gh_put(c, "primary", repo)?
+    gh_next(c, gh_resource_network(c)?, "mutationNetwork")?
+}
+priv fn gh_mut_route(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = gh_obj(c, "owner", gh_nested(c, "project", "owner")?)?
+    c.set(out, "repo", gh_nested(c, "project", "name")?)?
+    out
+}
+priv fn gh_mut_number(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_needed(c, gh_nested(c, "target", "number")?, "number")? }
+priv fn gh_mut_query(c: Call, issue: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_project(c, gh_req(c, "project")?, if issue { "issue_number" } else { "pull_number" }, gh_mut_number(c)?)? }
+pub fn gh_mutation_network(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let primary = gh_req(c, "primary")?
+    let network = gh_dep(c, "requireGitHubRepoNetwork", [c.arg(0), primary])?
+    gh_put(c, "network", network)?
+    let projects = core.napi.js_list(c.env, [gh_mut_project(c, primary)?])?
+    for repo in gh_values(c, network)? { gh_push(c, projects, gh_mut_project(c, repo)?)? }
+    gh_put(c, "projects", projects)?
+    let project = gh_req(c, "project")?
+    let same = c.closure("github.sameProject", c.receiver())?
+    if !gh_truth(c, gh_dep(c, "changeRequestNetworkTarget", [projects, project, same])?)? { gh_bad_target(c, "GitHub mutation target is outside the bound repository network")? }
+    if gh_truth(c, gh_req(c, "replay")?)? { return gh_mut_source(c)? }
+    let target = gh_from(c, gh_req(c, "context")?, ["repositoryId", "bindingRevision", "primaryRemote"])?
+    c.set(target, "project", gh_project_name(c, c.get(project, "owner")?, c.get(project, "name")?)?)?
+    gh_put(c, "target", target)?
+    let op = gh_op(c)?
+    if op == "create" {
+        let remote = gh_input(c, "remote")?
+        if gh_truth(c, remote)? { return gh_next(c, gh_invoke(c, "resolveRepo", [gh_req(c, "directory")?, remote])?, "mutationRemote")? }
+        return gh_mut_source(c)?
+    }
+    let number = gh_needed(c, gh_nested(c, "expected", "number")?, "number")?
+    c.set(target, "number", number)?
+    let disc = gh_kind_in(c, "DISCUSSION_KINDS")?
+    let issue = gh_kind_in(c, "ISSUE_KINDS")? && !op.starts_with("change-request-")
+    if disc || issue {
+        for name in ["head", "base", "headSha"] {
+            if gh_defined(c, gh_nested(c, "expected", name)?)? { gh_mut_invalid(c, if disc { "Discussion target is invalid" } else { "Issue target is invalid" })? }
+        }
+    }
+    if disc { return gh_disc_read(c)? }
+    if issue { return gh_next(c, gh_rest(c, "issues", "get", gh_mut_query(c, true)?)?, "mutationIssue")? }
+    gh_next(c, gh_rest(c, "pulls", "get", gh_mut_query(c, false)?)?, "mutationPull")?
+}
+pub fn gh_mutation_remote(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let repo = gh_field(c, c.arg(0), "repo")?
+    if !gh_truth(c, repo)? || !gh_project_eq(c, gh_mut_alias(c, repo)?, gh_req(c, "project")?)? { gh_bad_target(c, "remote does not match the mutation target")? }
+    gh_mut_source(c)?
+}
+priv fn gh_mut_source(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_next(c, gh_invoke(c, "resolveRepo", [gh_req(c, "directory")?, gh_input(c, "headRemote")?])?, "mutationSource")? }
+pub fn gh_mutation_source(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let repo = gh_field(c, c.arg(0), "repo")?
+    let project = if gh_truth(c, repo)? { gh_mut_alias(c, repo)? } else { c.null() }
+    c.set(gh_req(c, "providerTarget")?, "sourceProject", project)?
+    if !gh_truth(c, gh_req(c, "replay")?)? {
+        let valid = for row in gh_values(c, gh_req(c, "projects")?)? { if gh_project_eq(c, row, project)? { break true } } else { false }
+        if !valid || gh_missing(c, project)? { gh_bad_target(c, "GitHub mutation source is outside the bound repository network")? }
+        for key in ["head", "base"] { c.set(gh_req(c, "target")?, key, gh_need(c, key)?)? }
+    }
+    gh_mut_resolved(c)?
+}
+pub fn gh_mutation_issue(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let issue = gh_field(c, c.arg(0), "data")?
+    if !gh_plain(c, issue)? || !gh_eq(c, c.get(issue, "number")?, gh_mut_number(c)?)? { gh_invalid(c, "GitHub returned an invalid issue")? }
+    if gh_truth(c, c.get(issue, "pull_request")?)? { gh_bad_target(c, "GitHub issue is a pull request")? }
+    if gh_kind_in(c, "CONVERSATION_COMMENT_KINDS")? { return gh_conversation_read(c)? }
+    gh_mut_resolved(c)?
+}
+priv fn gh_mut_pr(c: Call, value: u64, message: u64, client: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_plain(c, value)? { gh_invalid(c, c.text(message)?)? }
+    let pr = gh_dep(c, "requireGitHubPullRequest", [value, message])?
+    let repo = gh_path(c, pr, ["base", "repo"])?
+    let owner = gh_field(c, repo, "owner")?
+    let login = gh_field(c, owner, "login")?
+    let name = gh_field(c, repo, "name")?
+    for item in [gh_path(c, pr, ["head", "sha"])?, login, name] { if !gh_str(c, item)? || gh_clean(c, item)?.is_empty() { gh_invalid(c, c.text(message)?)? } }
+    for key in ["draft", "merged"] { if !(core.napi.js_type(c.env, c.get(pr, key)?)? is .Bool) { gh_invalid(c, c.text(message)?)? } }
+    let host = gh_field(c, client, "openChamberHost")?
+    if !gh_truth(c, host)? { host = c.string("")? }
+    if !gh_plain(c, repo)? || !gh_plain(c, owner)? || !gh_truth(c, gh_dep(c, "matchesGitHubRepositoryUrl", [c.get(repo, "html_url")?, login, name, host])?)? { gh_invalid(c, c.text(message)?)? }
+    value
+}
+pub fn gh_mutation_validate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_mut_pr(c, c.arg(0), c.arg(1), c.arg(2))? }
+priv fn gh_mut_side(c: Call, pr: u64, side: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let repo = gh_field(c, gh_field(c, pr, side)?, "repo")?
+    let out = gh_obj(c, "owner", gh_path(c, repo, ["owner", "login"])?)?
+    c.set(out, "name", gh_field(c, repo, "name")?)?
+    out
+}
+pub fn gh_mutation_base(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_mut_side(c, c.arg(0), "base")? }
+priv fn gh_pr_fields(c: Call, pr: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = gh_obj(c, "number", c.get(pr, "number")?)?
+    c.set(out, "head", gh_path(c, pr, ["head", "ref"])?)?
+    c.set(out, "base", gh_path(c, pr, ["base", "ref"])?)?
+    c.set(out, "headSha", gh_path(c, pr, ["head", "sha"])?)?
+    out
+}
+priv fn gh_mut_matches(c: Call, expected: u64, pr: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let actual = gh_pr_fields(c, pr)?
+    for key in ["number", "head", "base", "headSha"] {
+        let v = c.get(expected, key)?
+        if (key == "number" || gh_defined(c, v)?) && !gh_eq(c, v, c.get(actual, key)?)? { return false }
+    }
+    true
+}
+pub fn gh_mutation_matches(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.boolean(gh_mut_matches(c, c.arg(0), c.arg(1))?) }
+pub fn gh_mutation_pull(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = gh_req(c, "octokit")?
+    let pr = gh_mut_pr(c, gh_field(c, c.arg(0), "data")?, c.string("GitHub returned an invalid pull request")?, api)?
+    let project = gh_req(c, "project")?
+    if !gh_project_eq(c, gh_mut_side(c, pr, "base")?, project)? || !gh_mut_matches(c, gh_req(c, "expected")?, pr)? { gh_conflict(c, "GitHub pull request no longer matches the mutation target", "TARGET_CHANGED")? }
+    let target = gh_merge_into(c, gh_req(c, "target")?, gh_pr_fields(c, pr)?)?
+    let provider = gh_req(c, "providerTarget")?
+    let op = gh_op(c)?
+    let number = gh_mut_number(c)?
+    let error = gh_wire(c, "mutationError")?
+    if op == "thread-reply" || op == "thread-resolve" { return gh_next(c, gh_dep(c, "readReviewThread", [api, gh_need(c, "threadId")?, project, number, error])?, "mutationResolved")? }
+    if op == "review-dismiss" { return gh_dep(c, "resolveReviewDismissTarget", [api, project, target, gh_number_value(c, gh_need(c, "reviewId")?)?, error])? }
+    if op == "review-comment-update" || op == "review-comment-delete" { return gh_node_read(c, gh_comment_id(c, false)?, true)? }
+    if gh_kind_in(c, "CONVERSATION_COMMENT_KINDS")? { return gh_conversation_read(c)? }
+    let node = c.get(pr, "node_id")?
+    if op == "review" || op == "review-comment" || op == "review-discard" {
+        gh_put(c, "node", node)?
+        let query = gh_obj(c, "octokit", api)?
+        let _ = gh_merge_into(c, query, gh_mut_route(c)?)?
+        c.set(query, "number", number)?
+        return gh_next(c, gh_dep(c, "readPendingReview", [query])?, "mutationPending")?
+    }
+    if op == "ready" || op == "draft" || op == "rebase" {
+        let id = gh_mtext(c, node, "pull request node id", true, true)?
+        if op == "rebase" { c.set(provider, "pullRequestId", gh_needed(c, id, "pull request node id")?)? }
+        else {
+            let already = gh_eq(c, c.get(pr, "draft")?, c.boolean(op == "draft"))?
+            if !already && !gh_truth(c, id)? { gh_invalid(c, "GitHub returned an invalid pull request node id")? }
+            c.set(provider, "already", c.boolean(already))?
+            c.set(provider, "nodeId", gh_or_null(c, id)?)?
+        }
+    }
+    gh_mut_resolved(c)?
+}
+pub fn gh_mutation_pending(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pending = c.arg(0)
+    let op = gh_op(c)?
+    if op == "review-discard" && !gh_truth(c, pending)? { gh_bad_target(c, "There is no review draft on this pull request")? }
+    if op == "review" && !gh_is(c, gh_input(c, "verdict")?, "comment")? && gh_truth(c, pending)? && !gh_eq(c, c.get(pending, "commit")?, gh_nested(c, "target", "headSha")?)? { gh_conflict(c, "This review draft was started on an older commit. Send it as a comment, then give your verdict.", "REJECTED")? }
+    let provider = gh_req(c, "providerTarget")?
+    c.set(provider, "pendingReviewId", gh_or_null(c, gh_field(c, pending, "id")?)?)?
+    c.set(provider, "pullRequestId", gh_req(c, "node")?)?
+    gh_mut_resolved(c)?
+}

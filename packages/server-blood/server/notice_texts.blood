@@ -1,0 +1,142 @@
+namespace server
+
+// The texts of web's template-locales.ts that turn, question and permission
+// notices use. {agent_name} and {model_name} are template variables.
+priv struct NoticeTexts {
+    priv ready_title: str
+    priv ready_message: str
+    priv error_title: str
+    priv error_body: str
+    priv question_title: str
+    priv question_body: str
+    priv permission_title: str
+    priv permission_body: str
+    priv plan_title: str
+    priv build_title: str
+}
+
+priv const NOTICE_LOCALES: str = "en de fr nl zh-CN zh-TW uk es pt-BR ko pl ja tr ar he it gl"
+
+priv fn notice_texts(locale: str) -> NoticeTexts {
+    match locale {
+        "de" => NoticeTexts {
+            ready_title: "{agent_name} ist bereit", ready_message: "{model_name} hat die Aufgabe abgeschlossen",
+            error_title: "Werkzeugfehler", error_body: "Ein Fehler ist aufgetreten",
+            question_title: "Eingabe erforderlich", question_body: "Der Agent wartet auf deine Antwort",
+            permission_title: "Berechtigung erforderlich", permission_body: "Der Agent wartet auf deine Freigabe",
+            plan_title: "Zum Planmodus wechseln", build_title: "Zum Build-Modus wechseln",
+        },
+        "fr" => NoticeTexts {
+            ready_title: "{agent_name} est prêt", ready_message: "{model_name} a terminé la tâche",
+            error_title: "Erreur d'outil", error_body: "Une erreur est survenue",
+            question_title: "Entrée nécessaire", question_body: "L'agent attend votre réponse",
+            permission_title: "Autorisation requise", permission_body: "L'agent attend votre autorisation",
+            plan_title: "Passer en mode plan", build_title: "Passer en mode build",
+        },
+        "nl" => NoticeTexts {
+            ready_title: "{agent_name} is gereed", ready_message: "{model_name} heeft de taak voltooid",
+            error_title: "Toolfout", error_body: "Er is een fout opgetreden",
+            question_title: "Invoer nodig", question_body: "De agent wacht op je antwoord",
+            permission_title: "Toestemming vereist", permission_body: "De agent wacht op je goedkeuring",
+            plan_title: "Naar planmodus schakelen", build_title: "Naar buildmodus schakelen",
+        },
+        "zh-CN" => NoticeTexts {
+            ready_title: "{agent_name} 已完成", ready_message: "{model_name} 已完成任务",
+            error_title: "工具错误", error_body: "发生错误",
+            question_title: "需要输入", question_body: "智能体正在等待你的回复",
+            permission_title: "需要权限", permission_body: "智能体正在等待你的批准",
+            plan_title: "切换到 Plan 模式", build_title: "切换到 Build 模式",
+        },
+        "zh-TW" => NoticeTexts {
+            ready_title: "{agent_name} 已完成", ready_message: "{model_name} 已完成任務",
+            error_title: "工具錯誤", error_body: "發生錯誤",
+            question_title: "需要輸入", question_body: "智慧體正在等待你的回覆",
+            permission_title: "需要權限", permission_body: "智慧體正在等待你的核准",
+            plan_title: "切換到 Plan 模式", build_title: "切換到 Build 模式",
+        },
+        "uk" => NoticeTexts {
+            ready_title: "{agent_name} готовий", ready_message: "{model_name} виконав завдання",
+            error_title: "Помилка інструменту", error_body: "Сталася помилка",
+            question_title: "Потрібна відповідь", question_body: "Агент чекає на вашу відповідь",
+            permission_title: "Потрібен дозвіл", permission_body: "Агент чекає на ваше схвалення",
+            plan_title: "Перейти в режим планування", build_title: "Перейти в режим збирання",
+        },
+        "es" => NoticeTexts {
+            ready_title: "{agent_name} está listo", ready_message: "{model_name} completó la tarea",
+            error_title: "Error de herramienta", error_body: "Se produjo un error",
+            question_title: "Entrada necesaria", question_body: "El agente espera tu respuesta",
+            permission_title: "Permiso necesario", permission_body: "El agente espera tu aprobación",
+            plan_title: "Cambiar al modo plan", build_title: "Cambiar al modo build",
+        },
+        "pt-BR" => NoticeTexts {
+            ready_title: "{agent_name} está pronto", ready_message: "{model_name} concluiu a tarefa",
+            error_title: "Erro de ferramenta", error_body: "Ocorreu um erro",
+            question_title: "Entrada necessária", question_body: "O agente está aguardando sua resposta",
+            permission_title: "Permissão necessária", permission_body: "O agente está aguardando sua aprovação",
+            plan_title: "Mudar para o modo plano", build_title: "Mudar para o modo build",
+        },
+        "ko" => NoticeTexts {
+            ready_title: "{agent_name} 준비 완료", ready_message: "{model_name}이(가) 작업을 완료했습니다",
+            error_title: "도구 오류", error_body: "오류가 발생했습니다",
+            question_title: "입력이 필요합니다", question_body: "에이전트가 답변을 기다리고 있습니다",
+            permission_title: "권한 필요", permission_body: "에이전트가 승인을 기다리고 있습니다",
+            plan_title: "Plan 모드로 전환", build_title: "Build 모드로 전환",
+        },
+        "pl" => NoticeTexts {
+            ready_title: "{agent_name} jest gotowy", ready_message: "{model_name} zakończył zadanie",
+            error_title: "Błąd narzędzia", error_body: "Wystąpił błąd",
+            question_title: "Wymagane dane wejściowe", question_body: "Agent czeka na Twoją odpowiedź",
+            permission_title: "Wymagane uprawnienie", permission_body: "Agent czeka na Twoją zgodę",
+            plan_title: "Przełącz na tryb planowania", build_title: "Przełącz na tryb budowania",
+        },
+        "ja" => NoticeTexts {
+            ready_title: "{agent_name} の準備ができました", ready_message: "{model_name} がタスクを完了しました",
+            error_title: "ツールエラー", error_body: "エラーが発生しました",
+            question_title: "入力が必要です", question_body: "エージェントが回答を待っています",
+            permission_title: "権限が必要です", permission_body: "エージェントが承認を待っています",
+            plan_title: "Plan モードに切り替え", build_title: "Build モードに切り替え",
+        },
+        "tr" => NoticeTexts {
+            ready_title: "{agent_name} hazır", ready_message: "{model_name} görevi tamamladı",
+            error_title: "Araç hatası", error_body: "Bir hata oluştu",
+            question_title: "Girdi gerekiyor", question_body: "Ajan yanıtınızı bekliyor",
+            permission_title: "İzin gerekiyor", permission_body: "Ajan onayınızı bekliyor",
+            plan_title: "Plan moduna geç", build_title: "Build moduna geç",
+        },
+        "ar" => NoticeTexts {
+            ready_title: "{agent_name} جاهز", ready_message: "أكمل {model_name} المهمة",
+            error_title: "خطأ في أداة", error_body: "حدث خطأ",
+            question_title: "مطلوب إدخال", question_body: "الوكيل بانتظار ردك",
+            permission_title: "مطلوب إذن", permission_body: "الوكيل بانتظار موافقتك",
+            plan_title: "التبديل إلى وضع التخطيط", build_title: "التبديل إلى وضع البناء",
+        },
+        "he" => NoticeTexts {
+            ready_title: "{agent_name} מוכן", ready_message: "{model_name} השלים את המשימה",
+            error_title: "שגיאת כלי", error_body: "אירעה שגיאה",
+            question_title: "נדרש קלט", question_body: "הסוכן ממתין לתשובתך",
+            permission_title: "נדרשת הרשאה", permission_body: "הסוכן ממתין לאישורך",
+            plan_title: "מעבר למצב תכנון", build_title: "מעבר למצב בנייה",
+        },
+        "it" => NoticeTexts {
+            ready_title: "{agent_name} è pronto", ready_message: "{model_name} ha completato l'attività",
+            error_title: "Errore dello strumento", error_body: "Si è verificato un errore",
+            question_title: "Input richiesto", question_body: "L’agente attende la tua risposta",
+            permission_title: "Serve un’autorizzazione", permission_body: "L’agente attende la tua approvazione",
+            plan_title: "Passa alla modalità piano", build_title: "Passa alla modalità build",
+        },
+        "gl" => NoticeTexts {
+            ready_title: "{agent_name} está preparado", ready_message: "{model_name} completou a tarefa",
+            error_title: "Erro da ferramenta", error_body: "Produciuse un erro",
+            question_title: "Necesítase unha resposta", question_body: "O axente agarda a túa resposta",
+            permission_title: "Necesítase permiso", permission_body: "O axente agarda a túa aprobación",
+            plan_title: "Cambiar ao modo plan", build_title: "Cambiar ao modo build",
+        },
+        _ => NoticeTexts {
+            ready_title: "{agent_name} is ready", ready_message: "{model_name} completed the task",
+            error_title: "Tool error", error_body: "An error occurred",
+            question_title: "Input needed", question_body: "Agent is waiting for your response",
+            permission_title: "Permission required", permission_body: "Agent is waiting for your approval",
+            plan_title: "Switch to plan mode", build_title: "Switch to build mode",
+        },
+    }
+}

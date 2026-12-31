@@ -1,0 +1,303 @@
+namespace server
+
+// A link can only target the configured relay. Its public viewer alias is
+// accepted outside enterprise mode, never as an override of a policy pin.
+priv struct PinRelay {
+    base:str,
+    bases:Vec<str>,
+    revision:str,
+    key:std.json.Value,
+}
+
+priv fn pin_relay(config:Access) -> Option<PinRelay> needs { std.sys.Fs, occapabilities.Idna } {
+    let env = config.policy?
+    let (revision,policy) = publication_policy(env,config.relay_pin)
+    if revision.is_empty() || (policy.enterprise && policy.url.is_none()) { return .None }
+    let reader = ocsettings.Reader.new(config.profile.path)
+    let choice = relay_load(config,mut reader)?
+    let base = publication_base(relay_address_for(choice,policy))
+    let bases:Vec<str> = []
+    if !policy.enterprise { bases.push("https://share.openchamber.dev") }
+    if base.starts_with("https://") && !bases.contains(base) { bases.push(base.clone()) }
+    .Some(PinRelay { base,bases,revision,key:choice.key.clone() })
+}
+
+priv fn pin_page_expiry(now:u64,hours:u64) -> u64 {
+    let left:u64 = 172800000
+    let end = now
+    while left > 0 {
+        let next = 86400000 - end % 86400000
+        if (end / 86400000 + 3) % 7 >= 5 { end += next; continue }
+        let step = std.num.min(left,next)
+        end += step
+        left -= step
+    }
+    std.num.min(end,now + std.num.min(hours,100) * 3600000)
+}
+
+priv fn pin_page_draft(config:Access,call:occaller.Call,title:str) -> occaller.Reply
+    needs { DispatchGate,std.sys.Fs,std.os.Libc,std.sys.Clock,occapabilities.Idna } {
+    let denied = occaller.finish(call,.Error(occaller.Failure { status:403,message:"Page sharing unavailable." }))
+    let invalid = occaller.finish(call,.Error(occaller.Failure { status:400,message:"Use one to ten distinct recipient names for a private page." }))
+    let share = queue_value(call.input,"share")
+    let names = queue_value(share,"recipients")
+    let summary = field_text(share,"summary")
+    let hours = (share.get("expiresInHours") ?? std.json.Value.from_u64(100)).as_u64() ?? return invalid
+    let want = (share.get("expectAnswer") ?? .Bool(true)).as_bool() ?? return invalid
+    if !names.is_array() || names.len() == 0 || names.len() > 10 || hours == 0 || action_units(summary) > 200 ||
+        !queue_value(share,"message").is_null() || !queue_value(share,"plan").is_null() { return invalid }
+    let labels:Vec<str> = []
+    let rows:Vec<std.json.Value> = []
+    let views:Vec<std.json.Value> = []
+    for i in 0..names.len() {
+        let .Some(name) = names.at_view(i) else { return invalid }
+        let label = (name.as_str() ?? return invalid).trim()
+        let folded = std.text.ascii_lower_str(label)
+        if label.is_empty() || action_units(label) > 60 || label.contains("@") || labels.contains(folded) { return invalid }
+        labels.push(folded)
+        let view = squad_fields([("label",.Str(label)),("status",.Str("preparing"))])
+        views.push(view.clone())
+        let row = page_set(view,"recipientId",.Str("r${i+1}"))
+        rows.push(page_set(row,"opens",queue_list([])))
+    }
+    let .Some(relay) = pin_relay(config) else { return denied }
+    if !relay.base.starts_with("https://") || !safe_id(call.session) || !safe_id(call.call_id) { return denied }
+    let id = page_id("sp_",call.session,call.call_id)
+    let profile = std.os.DirFd.open_dir(config.profile.path) ?? return denied
+    defer profile.close_quiet()
+    if !valid_profile_dir(config,profile) { return denied }
+    let dir = profile.open_dir_at_nofollow("share-pages") catch {
+        std.os.Errno { code } => {
+            if code != std.os.ENOENT { return denied }
+            ocdirlock.make_private(profile,"share-pages") ?? ()
+            profile.sync() ?? return denied
+            profile.open_dir_at_nofollow("share-pages") ?? return denied
+        },
+    }
+    defer dir.close_quiet()
+    let st = dir.fstatat(".",std.os.AT_SYMLINK_NOFOLLOW) ?? return denied
+    if !ocdirlock.exclusive_mode(dir.borrow(),st,0o700) { return denied }
+    let held = ocdirlock.hold(dir.open_dir_at_nofollow(".") ?? return denied,false) ?? return denied
+    defer held.close_quiet()
+    let now = queue_now()
+    let expiry = pin_page_expiry(now,hours)
+    let group = squad_fields([("version",std.json.Value.from_u64(1)),("id",.Str(id.clone())),("title",.Str(title.clone())),
+        ("sessionId",.Str(call.session.clone())),("callId",.Str(call.call_id.clone())),("relayBase",.Str(relay.base.clone())),
+        ("kind",.Str(if want { "questionnaire" } else { "page" })),("summary",.Str(summary)),("expectAnswer",.Bool(want)),
+        ("documentState",.Str("preparing")),("createdAt",std.json.Value.from_u64(now)),("expiresAt",std.json.Value.from_u64(expiry)),
+        ("recipients",queue_list(rows))])
+    if !dispatch_allowed(config) || !checkpoint(dir,config,"$id.json","",group.encode()) { return denied }
+    let shared = squad_fields([("recipients",queue_list(views)),("expiresAt",.Str(context_iso(expiry.to_f64()) ?? ""))])
+    occaller.finish(call,.Success(squad_fields([("title",.Str(title.clone())),("shared",shared),
+        ("note",.Str("The card shows the private links and PINs. Do not repeat them in chat."))])))
+}
+
+priv fn pin_request(config:Access,profile:std.os.DirFd,relay:PinRelay,base:str,packet:std.json.Value) -> std.json.Value
+    needs { std.sys.Fs,std.os.Libc,PushDisk } {
+    let viewer = "open status answer".split(" ").contains(field_text(packet,"action"))
+    if !relay.bases.contains(base) || (!viewer && base != relay.base) || !valid_profile_dir(config,profile) { return .Null }
+    let server = ""
+    if !viewer {
+        let .Ok(expected) = relay_identity(config,relay.key) else { return .Null }
+        server = publication_signer(config,profile,expected)
+        if server.is_empty() { return .Null }
+    }
+    let fields = squad_fields([("path",.Str(base.clone())),("content",.Str(relay.revision.clone())),
+        ("serverId",.Str(server)),("body",packet.clone())])
+    relay_call(profile.raw_fd(),"publication",fields)
+}
+
+priv fn pin_upload(config:Access,profile:std.os.DirFd,dir:std.os.DirFd,relay:PinRelay,mut group:std.json.Value,
+    input:std.json.Value,now:u64,mut event:str) -> http.Response needs { std.sys.Fs,std.os.Libc,PushDisk } {
+    let id = field_text(group,"id")
+    let base = field_text(group,"relayBase")
+    let expiry = queue_value(group,"expiresAt")
+    if base != relay.base || !relay.bases.contains(base) { return problem(403,"Relay unavailable") }
+    if (expiry.as_u64() ?? 0) <= now { return problem(409,"The page expired") }
+    let first = field_text(group,"documentState") == "preparing"
+    let old = result_raw(dir,"$id.html") ?? return page_bad_store()
+    let html = if first { field_text(input,"html") } else { old.clone() }
+    if html.trim().is_empty() { return problem(400,"html is required") }
+    let source = if first { queue_value(input,"source") } else { queue_value(group,"documentSource") }
+    let doc = squad_fields([("v",std.json.Value.from_u64(1)),("title",queue_value(group,"title")),("html",.Str(html.clone())),("source",source.clone())])
+    if doc.encode().len() + 29 > 33554432 { return problem(413,"Document too large") }
+    if first {
+        let ready = page_set(page_set(group,"documentSource",source),"documentState",.Str("ready"))
+        if !checkpoint(dir,config,"$id.html",old,html) || !checkpoint(dir,config,"$id.json",group.encode(),ready.encode()) { return page_bad_store() }
+        group = move ready
+    }
+    let rows = queue_value(group,"recipients")
+    let packet = squad_fields([("action",.Str("create")),("access",.Str("pin")),("kind",queue_value(group,"kind")),("expiresAt",expiry),("document",doc)])
+    let pending = false
+    for i in 0..rows.len() {
+        let .Some(item) = rows.at_view(i) else { return page_bad_store() }
+        if !"preparing failed".split(" ").contains(field_text(item,"status")) || !queue_value(item,"shareId").is_null() { continue }
+        pending = true
+        let reply = pin_request(config,profile,relay,base,packet)
+        let ok = page_token(field_text(reply,"id"),22) && page_token(field_text(reply,"key"),43) && field_text(reply,"pin").len() == 6
+        let row = page_set(item,"status",.Str(if ok { "open" } else { "failed" }))
+        if ok {
+            row = page_set(row,"shareId",queue_value(reply,"id"))
+            row = page_set(row,"linkKey",queue_value(reply,"key"))
+            row = page_set(row,"pin",queue_value(reply,"pin"))
+            row = page_set(row,"url",queue_value(reply,"url"))
+            row = page_set(row,"reached",.Bool(true))
+            row = page_set(row,"sentAt",std.json.Value.from_u64(now))
+        }
+        if !page_save(config,dir,mut group,i,row,mut event) {
+            if ok { let _ = pin_request(config,profile,relay,base,page_set(reply,"action",.Str("revoke"))) }
+            return page_bad_store()
+        }
+    }
+    if !pending { return problem(409,"No page to upload") }
+    json(200,sent_view(group,"detail",now).encode())
+}
+
+priv fn pin_withdraw(config:Access,profile:std.os.DirFd,dir:std.os.DirFd,relay:PinRelay,mut group:std.json.Value,
+    recipient:str,now:u64,mut event:str) -> Option<http.Response> needs { std.sys.Fs,std.os.Libc,PushDisk } {
+    let rows = queue_value(group,"recipients")
+    for i in 0..rows.len() {
+        let row = rows.at_view(i)?
+        if field_text(row,"recipientId") != recipient { continue }
+        let id = field_text(row,"shareId")
+        if id.is_empty() || field_text(row,"status") == "cancelled" { return .None }
+        if !"open locked".split(" ").contains(field_text(row,"status")) { return .Some(problem(409,"Page already settled")) }
+        let packet = squad_fields([("action",.Str("revoke")),("id",.Str(id.clone()))])
+        let reply = pin_request(config,profile,relay,field_text(group,"relayBase"),packet)
+        if field_text(reply,"id") != id || !queue_flag(reply,"closed") || field_text(reply,"status") != "cancelled" {
+            return .Some(page_remote())
+        }
+        let next = page_set(page_set(row,"relayClosed",.Bool(true)),"status",.Str("cancelled"))
+        if !page_save(config,dir,mut group,i,next,mut event) { return .Some(page_bad_store()) }
+        return .Some(json(200,sent_view(group,"detail",now).encode()))
+    }
+    .None
+}
+
+priv fn pin_open(config:Access,profile:std.os.DirFd,dir:std.os.DirFd,relay:PinRelay,row:std.json.Value,raw:str,
+    pin:str,now:u64,mut event:str) -> http.Response needs { std.sys.Fs,std.os.Libc,PushDisk } {
+    let packet = squad_fields([("action",.Str(if pin.is_empty() { "status" } else { "open" })),("access",.Str("pin")),("id",queue_value(row,"shareId")),
+        ("key",queue_value(row,"linkKey")),("pin",.Str(pin.clone()))])
+    let reply = pin_request(config,profile,relay,field_text(row,"base"),packet)
+    let doc = queue_value(reply,"document")
+    let id = field_text(row,"id")
+    let next = page_set(row,"updatedAt",std.json.Value.from_u64(now))
+    if doc.is_object() {
+        let html = field_text(doc,"html")
+        if (queue_value(doc,"v").as_u64() ?? 0) != 1 || html.trim().is_empty() || !queue_value(reply,"secrets").is_object() {
+            return problem(502,"Invalid page")
+        }
+        let old = result_raw(dir,"$id.html") ?? return page_bad_store()
+        if !checkpoint(dir,config,"$id.html",old,html) { return page_bad_store() }
+        next = page_set(next,"secrets",queue_value(reply,"secrets"))
+        next = page_set(next,"status",.Str("open"))
+        next = page_set(next,"attemptsLeft",.Null)
+        for key in ["title","source"] { next = page_set(next,key,queue_value(doc,key)) }
+    } else {
+        if !"open locked cancelled expired answered missing".split(" ").contains(field_text(reply,"status")) { return page_remote() }
+        for key in ["status","attemptsLeft","kind","expiresAt","wantsAnswer"] {
+            if reply.get_view(key).is_some() { next = page_set(next,key,queue_value(reply,key)) }
+        }
+    }
+    if !checkpoint(dir,config,"$id.json",raw,next.encode()) { return page_bad_store() }
+    event = page_changed(next,true)
+    json(200,page_set(inbox_view(next,false,now),"pinRejected",.Bool(queue_flag(reply,"pinRejected"))).encode())
+}
+
+priv fn pin_reply(config:Access,profile:std.os.DirFd,dir:std.os.DirFd,relay:PinRelay,row:std.json.Value,raw:str,
+    input:std.json.Value,now:u64,mut event:str) -> http.Response needs { std.sys.Fs,std.os.Libc,PushDisk } {
+    let data = queue_value(input,"data")
+    if action_units(data.encode()) > 16000 { return problem(413,"Answer too large") }
+    let answer = squad_fields([("summary",.Str(model_prefix(field_text(input,"summary").trim(),500))),
+        ("data",data),("submittedAt",std.json.Value.from_u64(now))])
+    let packet = squad_fields([("action",.Str("answer")),("access",.Str("pin")),("id",queue_value(row,"shareId")),
+        ("secrets",queue_value(row,"secrets")),("document",page_set(answer,"v",std.json.Value.from_u64(1)))])
+    let reply = pin_request(config,profile,relay,field_text(row,"base"),packet)
+    if queue_flag(reply,"refused") { return problem(409,"The page no longer takes an answer") }
+    if field_text(reply,"status") != "answered" { return page_remote() }
+    let next = page_set(page_set(row,"status",.Str("answered")),"answer",answer)
+    let id = field_text(row,"id")
+    if !checkpoint(dir,config,"$id.json",raw,next.encode()) { return page_bad_store() }
+    event = page_changed(next,true)
+    json(200,inbox_view(next,false,now).encode())
+}
+
+priv fn pin_observed(row:std.json.Value,state:std.json.Value) -> Option<std.json.Value> {
+    if field_text(state,"status") != "answered" { return page_observed(row,state,false) }
+    let answer = queue_value(state,"answer")
+    if !answer_unique(answer) || queue_value(answer,"v").as_u64() != .Some(1) { return .None }
+    let summary = (answer.get("summary") ?? .Str("")).as_str()?.trim()
+    let data = queue_value(answer,"data")
+    if action_units(data.encode()) > 16000 { return .None }
+    let normalized = squad_fields([("summary",.Str(model_prefix(summary,500))),("data",data),
+        ("submittedAt",queue_value(answer,"submittedAt"))])
+    let digest = fetch_digest(field_text(row,"shareId"))
+    let delivery = squad_fields([("messageId",.Str("msg_${digest[0..32]}")),("delivered",.Bool(false))])
+    page_observed(row,page_set(page_set(state,"answer",normalized),"delivery",delivery),false)
+}
+
+// Inspect at most one live PIN link per pass. The directory is locked only
+// when committing a transition, never while waiting for the relay.
+priv fn pin_pending(config:Access,receipt:std.json.Value,mut event:str,mut cursor:str) -> Option<std.json.Value>
+    needs { std.sys.Fs,std.os.Libc,occapabilities.Idna,PushDisk } {
+    let profile = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+    defer profile.close_quiet()
+    if !valid_profile_dir(config,profile) { return .None }
+    let dir = profile.open_dir_at_nofollow("share-pages") ?? return .None
+    defer dir.close_quiet()
+    let st = dir.fstatat(".",std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
+    if !ocdirlock.exclusive_mode(dir.borrow(),st,0o700) { return .None }
+    let files = dir.list_dir() ?? return .None
+    let names:Vec<str> = []
+    for file in files {
+        if file.name.len() == 40 && file.name.ends_with(".json") && page_name(file.name[0..35],false) {
+            names.push(file.name.clone())
+        }
+    }
+    names.sort()
+    for name in names {
+        let .Some(raw) = result_raw(dir,name) else { continue }
+        let .Some(group) = page_record(raw,name[0..35],false) else { continue }
+        if queue_flag(group,"nativeAccount") || !queue_flag(group,"expectAnswer") { continue }
+        let rows = queue_value(group,"recipients")
+        for i in 0..rows.len() {
+            let row = rows.at(i) ?? return .None
+            let id = field_text(row,"shareId")
+            if !page_token(id,22) || queue_flag(row,"relayClosed") { continue }
+            if !receipt.is_null() {
+                let .Some(saved) = page_receipted(group,row,.Null,receipt) else { continue }
+                let held = ocdirlock.hold(dir.open_dir_at_nofollow(".") ?? return .None,false) ?? return .None
+                defer held.close_quiet()
+                if !page_save(config,dir,mut group,i,saved,mut event) { return .None }
+                return .Some(.Bool(true))
+            }
+            let key = "$name:$i"
+            if key <= cursor || !"open locked answered".split(" ").contains(field_text(row,"status")) { continue }
+            cursor = key.clone()
+            let relay = pin_relay(config)?
+            let base = field_text(group,"relayBase")
+            if base != relay.base || !relay.bases.contains(base) { return .None }
+            let next = if field_text(row,"status") == "answered" {
+                if !queue_flag(queue_value(row,"delivery"),"delivered") { return .Some(page_message(group,row,.Null)) }
+                let packet = squad_fields([("action",.Str("revoke")),("id",.Str(id.clone()))])
+                let reply = pin_request(config,profile,relay,base,packet)
+                if field_text(reply,"id") != id || !queue_flag(reply,"closed") { return .None }
+                page_set(row,"relayClosed",.Bool(true))
+            } else {
+                let packet = squad_fields([("action",.Str("poll")),("id",.Str(id.clone())),("access",.Str("pin")),
+                    ("key",queue_value(row,"linkKey")),("pin",queue_value(row,"pin"))])
+                pin_observed(row,pin_request(config,profile,relay,base,packet))?
+            }
+            if next == row { return .None }
+            let held = ocdirlock.hold(dir.open_dir_at_nofollow(".") ?? return .None,false) ?? return .None
+            defer held.close_quiet()
+            if !page_save(config,dir,mut group,i,next,mut event) { return .None }
+            if field_text(next,"status") == "answered" && !queue_flag(next,"relayClosed") {
+                return .Some(page_message(group,next,.Null))
+            }
+            return .None
+        }
+    }
+    if receipt.is_null() { cursor = "" }
+    .None
+}

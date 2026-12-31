@@ -1,0 +1,147 @@
+namespace server
+
+test "switching to a project can discard only the prepared chat folder" {
+    provide { FileClone, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-chat-cleanup")?
+        defer tmp.close_quiet()
+        let root = "${tmp.path()}/Alpha"
+        std.sys.Fs.make_dir_all(root)?
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("chat-cleanup")? }
+        defer home.close_quiet()
+        let base = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(), base)?
+        defer { let _ = try std.sys.Fs.rename(base, home.path()) }
+        let config = Access { port: 4321, token: TEST_TOKEN, root: root.clone(), upstream: 0, managed: true, profile: profile(base, root) }
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        live(pages)
+        let chats = chats_root(config)
+        let day = "$chats/2026-12-30"
+        let path = "$day/session-f34a629e-0eec-407e-b50f-d61440c2f3ba"
+        let body = "{\"path\":\"$path\"}"
+        provide { FileApp(config, pages, 0) } {
+            sent(post("mkdir", body), 200, path)
+            assert std.sys.Fs.exists(path)?
+            sent(http.TestReq.post("/api/fs/delete").host("localhost:4321").body_json(body), 401, "Authentication required")
+            for other in [chats.clone(), day.clone(), "$day/other", "$path/nested"] {
+                sent(post("delete", "{\"path\":\"$other\"}"), 400, "outside of active workspace")
+            }
+            sent(post("rename", "{\"oldPath\":\"$path\",\"newPath\":\"$root/new\"}"), 400, "outside of active workspace")
+            std.os.symlink(day, "$chats/2026-12-31")?
+            sent(post("delete", body.replace("12-30", "12-31")), 403, "Access denied")
+            assert std.sys.Fs.exists(path)?
+            sent(post("delete", body), 200, "{\"success\":true,\"path\":\"$path\"}")
+            assert !std.sys.Fs.exists(path)?
+            assert std.sys.Fs.exists(day)?
+        }
+    }
+}
+
+test "a local clone requires confirmation and never replaces an existing checkout" {
+    provide { FileClone, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        let config = file_fixture("fs-clone")?
+        let root = config.root.clone()
+        let tmp = std.r#test.TempDir.with_prefix("oc-clone")?
+        defer tmp.close_quiet()
+        config.root = tmp.path().clone()
+        config.profile = profile(config.profile.path,config.root)
+        let peer = "${config.root}/peer.git"
+        let target = "${config.root}/copy"
+        std.sys.Fs.make_dir_all("$peer/refs/heads")?
+        std.sys.Fs.make_dir_all("$peer/objects")?
+        std.sys.write_text("$peer/HEAD","ref: refs/heads/main\n")?
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        live(pages)
+        provide { FileApp(config,pages,0) } {
+            let body = "{\"remoteUrl\":\"file://$peer\",\"destinationPath\":\"$target\",\"unverifiedConfirmed\":true}"
+            sent(post("clone",body.replace("true","false")),409,"GIT_NETWORK_OPERATION_REQUIRED")
+            sent(post("clone",body.replace(target,"$root/outside")),403,"not authorized")
+            sent(post("clone",body),200,target)
+            assert std.sys.Fs.read_text("$target/.git/config")?.contains(peer)
+            std.sys.write_text("$target/note","keep")?
+            sent(post("clone",body),409,"already exists")
+            assert std.sys.Fs.read_text("$target/note")? == "keep"
+            assert std.sys.Fs.list(config.root)?.len() == 2
+        }
+    }
+}
+
+priv fn check_change(root: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { http.App, std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.Malformed }
+{
+    let gone = "{\"path\":\"$root/a\"}"
+    let moved = "{\"oldPath\":\"$root/a\",\"newPath\":\"$root/b\"}"
+    for (action, body) in [("delete", gone.clone()), ("rename", moved.clone())] {
+        let path = "/api/fs/$action"
+        sent(http.TestReq.post(path).host("localhost:4321").body_json(body), 401, "Authentication required")
+        sent(http.TestReq.post(path).host("localhost:4321").bearer("wrong").body_json(body), 401, "Authentication required")
+        sent(http.TestReq.post(path).host("localhost:4321").bearer(TEST_TOKEN).header("content-type", "text/plain").body_text(body), 415, "application/json")
+        sent(post(action, body).header("origin", "http://evil.test"), 403, "Cross-origin")
+        sent(post(action, body).header("x-opencode-directory", "/tmp/opencode"), 403, "Directory not authorized")
+        sent(post(action, body), 401, "Authentication required")
+    }
+    live(pages)
+    std.sys.Fs.rename(root, "$root-old")?
+    std.sys.Fs.make_dir_all("$root/a")?
+    sent(post("delete", gone), 403, "Directory not authorized")
+    sent(post("rename", moved), 403, "Directory not authorized")
+    assert std.sys.Fs.exists("$root/a")?
+    std.sys.Fs.rename(root, "$root-new")?
+    std.sys.Fs.rename("$root-old", root)?
+    assert std.sys.Fs.read_text("$root/a")? == "one"
+    sent(post("rename", "{\"oldPath\":\"$root/a\",\"newPath\":\"$root/taken\"}"), 409, "already-exists")
+    sent(post("rename", moved).header("x-opencode-directory", root), 200, "{\"success\":true,\"path\":\"$root/b\"}")
+    sent(post("rename", moved), 404, "not-found")
+    sent(post("delete", "{\"path\":\"$root/b\"}"), 200, "{\"success\":true,\"path\":\"$root/b\"}")
+    sent(post("delete", "{\"path\":\"$root\"}"), 403, "Access denied")
+    sent(post("delete", "{\"path\":\"/tmp/opencode/oc-profile-fs-change\"}"), 400, "outside of active workspace")
+    assert std.sys.Fs.read_text("$root/taken")? == "two"
+}
+
+test "rename and delete need the owner, a live request and the pinned root" {
+    provide { FileClone, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        let config = file_fixture("fs-change")?
+        let root = config.root.clone()
+        std.sys.write_text("$root/a", "one")?
+        std.sys.write_text("$root/taken", "two")?
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        provide { FileApp(config, pages, 0) } {
+            check_change(root, pages)?
+        }
+        let body = "{\"path\":\"$root/taken\"}"
+        provide { FileApp(Access { satellite: "https://hub.test", ..config.clone() }, pages, 0) } {
+            sent(post("delete", body), 404, "error")
+        }
+        provide { FileApp(Access { move_session: "ses_x", ..config.clone() }, pages, 0) } {
+            sent(post("delete", body), 403, "error")
+        }
+        assert std.sys.Fs.exists("$root/taken")?
+    }
+}
+
+test "one file goes through create, save, rename and delete" {
+    provide { FileClone, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        let config = file_fixture("fs-journey")?
+        let root = config.root.clone()
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        live(pages)
+        provide { FileApp(config, pages, 0) } {
+            sent(post("mkdir", "{\"path\":\"$root/src/deep\"}"), 200, "$root/src/deep")
+            sent(post("create", "{\"path\":\"$root/src/deep/a\"}"), 200, "$root/src/deep/a")
+            sent(post("write", "{\"path\":\"$root/src/deep/a\",\"content\":\"one\"}"), 200, "success")
+            sent(post("rename", "{\"oldPath\":\"$root/src\",\"newPath\":\"$root/lib\"}"), 200, "$root/lib")
+            sent(post("write", "{\"path\":\"$root/lib/deep/a\",\"content\":\"two\"}"), 200, "success")
+            assert !std.sys.Fs.exists("$root/src")?
+            assert std.sys.Fs.read_text("$root/lib/deep/a")? == "two"
+            sent(post("delete", "{\"path\":\"$root/lib\"}"), 200, "$root/lib")
+            assert std.sys.Fs.list(root)?.is_empty()
+            sent(post("create", "{\"path\":\"$root/lib\"}"), 200, "$root/lib")
+            sent(post("write", "{\"path\":\"$root/lib/a\",\"content\":\"x\"}"), 500, "ENOTDIR")
+        }
+    }
+}

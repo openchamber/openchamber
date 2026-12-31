@@ -1,0 +1,77 @@
+{
+  "python.tar.gz": [
+    "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.11.18%2B20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
+    28534998,
+    "5f30d27b1b62ad31d6a229d8da25a8d331fecde5ee64f8aef0ed53be0dadd0a3"
+  ],
+  "numpy.whl": [
+    "https://files.pythonhosted.org/packages/02/03/74fe2a4cb3817d94d86402f2506554130a2f01414e299b5a843e5a8a957f/numpy-2.4.6-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+    16918164,
+    "89cd468399cfd2504718f0ba50e410dca55a170b61a02ad92bb18c8a65186e93"
+  ],
+  "marisa-trie.whl": [
+    "https://files.pythonhosted.org/packages/ce/39/5eb4eaa48bb8850e624648534c00552fbc1b6932d109504732228b7e8973/marisa_trie-1.4.2-cp311-cp311-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl",
+    1612002,
+    "2fab78864e8e3c42982152281e8380ec19902cde681f82e65902c1964115e173"
+  ],
+  "onnxruntime.whl": [
+    "https://files.pythonhosted.org/packages/1d/46/e6f356c9539d2eed44126de3421a81e217da2ad91b22dc11b379cb1e384f/onnxruntime-1.32.0-cp311-cp311-manylinux_2_28_x86_64.whl",
+    27773237,
+    "5a34fc4dfeb5a7b4a74c95dcba1e773d722abda720b474edf1b0c419dc6d163d"
+  ],
+  "ipa_uk.py": [
+    "https://raw.githubusercontent.com/patriotyk/ipa-uk/3faf05ec50fd4880965b6c76f8e479a4f82117f5/ipa_uk/__init__.py",
+    15316,
+    "81731fc798405a31b8568fa5e1f7a3252bdeaff662debabc96485560487d84ec"
+  ],
+  "stress.trie": [
+    "https://raw.githubusercontent.com/patriotyk/ukrainian-word-stress/d5b37ea0abe9711930d9c3b0b13edec5a0675512/ukrainian_word_stress/data/stress.trie",
+    12584944,
+    "c84b7add428b9fc1698b3abdac5a13f53361114d687eaa9b5e6116f1ca4fbbec"
+  ],
+  "decoder.onnx": [
+    "https://huggingface.co/patriotyk/HolosTTS/resolve/5d40fbaa99e55ebd3359a161bc86728ffdbd5c5f/onnx/decoder.onnx",
+    212379551,
+    "8de4592bea18d15398a949a60ea794c3affec31845623179f5245d48e301c800"
+  ],
+  "encoder.onnx": [
+    "https://huggingface.co/patriotyk/HolosTTS/resolve/5d40fbaa99e55ebd3359a161bc86728ffdbd5c5f/onnx/encoder.onnx",
+    266448569,
+    "948e4ebcc0fac1c8a31f5804d65459275a841cffff78e75d11b4fb14ae183060"
+  ],
+  "holos_onnx.json": [
+    "https://huggingface.co/patriotyk/HolosTTS/resolve/5d40fbaa99e55ebd3359a161bc86728ffdbd5c5f/onnx/holos_onnx.json",
+    2566,
+    "d83ca98a93515eef8bb85276bf5ae7710f07f6da39b87be3e6fedbfca4476919"
+  ],
+  "prosody.onnx": [
+    "https://huggingface.co/patriotyk/HolosTTS/resolve/5d40fbaa99e55ebd3359a161bc86728ffdbd5c5f/onnx/prosody.onnx",
+    68411510,
+    "ac5ca06e46b4e4c44670ecb94744e4f5d4214931bfb070b1c63e9f50dbe5e901"
+  ],
+  "source.onnx": [
+    "https://huggingface.co/patriotyk/HolosTTS/resolve/5d40fbaa99e55ebd3359a161bc86728ffdbd5c5f/onnx/source.onnx",
+    2467810,
+    "ced5242be197382289663f8a0b2760c92593b7c8a4dfedb976e43b0420aeac6b"
+  ],
+  "holos.whl": [
+    "https://files.pythonhosted.org/packages/72/c8/e4f0f4b0f655432b220e324636377c7bdc87c083707eaf5362f6095d286d/holos_tts_onnx-0.4-py3-none-any.whl",
+    13247,
+    "5aced3caa7f3454c0a0f12ca9ceb9750b695ce502a4360e3913a739b4dc2f621"
+  ],
+  "dep0.whl": [
+    "https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl",
+    140049,
+    "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2"
+  ],
+  "dep1.whl": [
+    "https://files.pythonhosted.org/packages/5d/b9/9420b2bd42654b864959f81a62da48d3ec5504698a42d929a53167144640/protobuf-7.37.0-py3-none-any.whl",
+    181459,
+    "34913c332e903b77d163aa93648243d050ad93687dae8fdd4ea88a0a88911e6f"
+  ],
+  "dep2.whl": [
+    "https://files.pythonhosted.org/packages/e6/7f/bcc7654037a71c703a330be75a85a76b0b548c8d0edbfe092a662d268724/flatbuffers-26.12.11-py3-none-any.whl",
+    30962,
+    "d66fbef33012bcb895eed8254f91ced8c3d5ef4ed6019ae3fe96195edd53e6b3"
+  ]
+}

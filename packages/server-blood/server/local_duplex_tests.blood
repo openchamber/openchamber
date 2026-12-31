@@ -1,0 +1,222 @@
+namespace server
+
+test "duplex admits the registered control actions but refuses mismatched tools and owner-only commands" {
+    let frame = r#"{"sessionID":"s","messageID":"m","id":"c","tool":"openchamber","input":{"action":"file.open"}}"#
+    for action in ["folder.create","folder.move","session.markDone","session.track","models.search","lead.wake","file.open"] {
+        assert duplex_frame(frame.replace("file.open",action)).is_some()
+    }
+    assert duplex_frame(frame.replace("file.open","pr.watch")).is_none()
+    assert duplex_frame(frame.replace("openchamber","openchamber_report")).is_none()
+    let panel = frame.replace("openchamber","openchamber_terminal")
+    assert duplex_frame(panel).is_none()
+    for action in ["terminal.list","terminal.read"] {
+        assert duplex_frame(panel.replace("file.open",action)).is_some()
+        assert duplex_frame(frame.replace("file.open",action)).is_none()
+    }
+}
+
+test "managed tool listener retires after refusal, Core exit and replacement" {
+    provide { std.sys.Host, std.os.Libc, DuplexIO } {
+        let windows = std.os.target() is .Windows
+        let address = std.bytes.Bytes.zeroed(104)
+        let name = std.enc.hex_str(std.sys.Random.bytes(32)?)
+        defer DuplexIO.close(0)
+        let size = DuplexIO.open(std.bytes.of_str(name),mut address.slice_mut(0,104))
+        assert size > 0
+        let path = std.text.from_utf8_slice(address.view_of()[0..size])?
+        if std.os.target() is .MacOs {
+            assert std.sys.Fs.exists(path)?
+            let dir = std.path.parent(path)?
+            DuplexIO.close(0)
+            assert !std.sys.Fs.exists(dir)?
+        } else if windows {
+            assert path == "\\\\.\\pipe\\LOCAL\\oc-tool-$name"
+            DuplexIO.close(0)
+        } else {
+            assert path == "\0$name"
+            DuplexIO.close(0)
+        }
+        let .Some(binary) = std.sys.Env.var("OCPROCESS_TEST_BINARY") else { return }
+        let executable = ocdirlock.admitted(binary)
+        if !executable.ends_with(if windows { "/opencode-server/launch.exe" } else { "/opencode-server/serve.mjs" }) { return }
+        let tmp = std.r#test.TempDir.with_prefix("managed-tools")?
+        defer tmp.close_quiet()
+        let previous:u64 = 0
+        for attempt in 0..3 {
+            let plugin = ocprocess.RetryPlugin { preload:"const entries = {}, initialSecret = false, usageEnabled = false, terminalEnabled = false, initialWorkflow = false, actions = ${std.json.encode(occaller.control_actions())}\n$SECRET_PRELOAD\n$TEAM_PRELOAD" }
+            assert duplex_prepare(mut plugin)
+            let child = ocprocess.start(executable,"${ocdirlock.admitted(tmp.path())}/home",15000,plugin)?
+            let pid = child.pid().to_u64()
+            let epoch = DuplexIO.attach(if attempt == 0 { 2147483647 } else { pid })
+            if attempt == 0 {
+                assert epoch == 0 && DuplexIO.attach(pid) == 0
+            } else {
+                assert epoch > previous
+                if previous != 0 { DuplexIO.close(previous) }
+                assert DuplexIO.current(epoch) == 1
+            }
+            ocprocess.stop(move child)
+            assert DuplexIO.current(epoch) == 0
+            previous = epoch
+        }
+    }
+}
+
+test "tools of a running Core work again after its server is killed, and no action runs twice" {
+    provide { std.sys.Host, std.os.Libc, DuplexIO } {
+        if !(std.os.target() is .Linux) { return }
+        let tmp = std.r#test.TempDir.with_prefix("tool-crash")?
+        defer tmp.close_quiet()
+        defer DuplexIO.close(0)
+        let home = ocdirlock.admitted(tmp.path())
+        let address = std.bytes.Bytes.zeroed(104)
+        let name = std.enc.hex_str(std.sys.Random.bytes(32)?)
+        let size = DuplexIO.open(std.bytes.of_str(name),mut address.slice_mut(0,104))
+        let channel = std.text.from_utf8_slice(address.view_of()[0..size])?
+        let setup = "const channel = ${std.json.encode(channel)}\nconst entries = {}, initialSecret = false, usageEnabled = false, terminalEnabled = false, renderEnabled = false, initialWorkflow = false, profilePath = '.', actions = ['projects.list','session.send']\n"
+        let verify = r###"
+import assert from 'node:assert/strict'
+import { existsSync, statSync, writeFileSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
+setTimeout(() => process.exit(1), 60000).unref()
+const tools = {}
+await globalThis[Symbol.for('openchamber.managed.setup')]({
+  session: {hook() {}}, permission: {hook() {}},
+  tool: {transform: fn => fn({add: t => { tools[t.name] = t }}), reload() {}}
+})
+const call = async (id, action = 'projects.list') => JSON.parse((await tools.openchamber.execute({action,parameters:{}},
+  {sessionID:'s',messageID:'m',id,signal:new AbortController().signal})).content)
+const quick = async (id, wanted, limit = 1000) => {
+  const from = Date.now()
+  await assert.rejects(call(id), wanted)
+  assert.ok(Date.now() - from < limit, id + ' waited ' + (Date.now() - from))
+}
+const again = async id => {
+  for (let n = 0; n < 100; n++) {
+    try { return await call(id) } catch (error) { assert.match(error.message, /was not sent/) }
+    await delay(50)
+  }
+  assert.fail(id + ' never reached a server')
+}
+assert.equal(statSync('openchamber-tools.json').mode & 0o777, 0o600)
+assert.equal((await call('first')).ok, true)
+for (const round of [1,2,3]) {
+  await assert.rejects(call('change-' + round,'session.send'), /result is unknown/)
+  await quick('refused-' + round, /was not sent/)
+  writeFileSync('down-' + round, '')
+  assert.equal((await again('after-' + round)).ok, true)
+}
+// Two calls on the way while the server dies: one is unknown, the other never left.
+const lost = call('change-4','session.send'), queued = call('queued')
+await assert.rejects(lost, /result is unknown/)
+await assert.rejects(queued, /was not sent/)
+writeFileSync('down-4', '')
+// Somebody else took the name and does not know the key.
+while (!existsSync('impostor')) await delay(20)
+await quick('stolen', /was not sent/, 3500)
+writeFileSync('foreign.mjs', 'export {}')
+await import('./foreign.mjs').catch(() => {})
+await import('data:text/javascript,export default 1')
+assert.equal(existsSync('openchamber-tools.json'), false)
+await quick('retired', /loaded other plugin code/)
+writeFileSync('verified', 'ok')
+process.exit(0)
+"###
+        std.sys.write_text("$home/verify.mjs","$setup$SECRET_PRELOAD\n$TEAM_PRELOAD\n$verify")?
+        let seen: Vec<str> = []
+        let cmd = std.sys.command(std.sys.Env.var("OC_TEST_NODE") ?? "node")
+        cmd.cwd = home.clone()
+        cmd.args = ["verify.mjs"]
+        let options = std.sys.SpawnOptions.piped()
+        options.stdin = .Null
+        options.stdout = .Null
+        options.stderr = .Null
+        let node = std.sys.spawn_io(cmd,options)?
+        defer std.sys.IoChild.abort(move node)
+        let pid = tool_test_pid(home)
+        assert pid > 0
+        let epoch = tool_test_attach(pid)
+        for round in 1..5 {
+            // Replies to everything except the change, which dies with the server.
+            assert tool_test_serve(home,pid,epoch,"change-$round",mut seen)
+            DuplexIO.close(epoch)
+            assert tool_test_written("$home/down-$round")
+            assert duplex_resume(home,pid)
+            // The server may ask before the plugin connects. That must not end the listening.
+            assert DuplexIO.attach(2147483647) == 0
+            if round < 4 { epoch = tool_test_attach(pid); assert epoch > 0 }
+        }
+        epoch = tool_test_attach(pid)
+        assert tool_test_line(epoch).starts_with("{\"hello\":")
+        assert duplex_reply(epoch,"{\"hello\":\"${std.enc.hex_str(std.bytes.Bytes.zeroed(32).view_of())}\"}")
+        std.sys.write_text("$home/impostor","")?
+        assert tool_test_line(epoch).is_empty()
+        let _ = node.wait_within(20000000000)?
+        assert std.sys.Fs.read_text("$home/verified")? == "ok"
+        assert tool_channel(home,pid).is_none()
+        let expected: Vec<str> = ["first","change-1","after-1","change-2","after-2","change-3","after-3","change-4"]
+        assert seen == expected
+    }
+}
+
+priv fn tool_test_pid(home:str) -> u64 needs { std.sys.Fs, std.sys.Clock } {
+    for _ in 0..250 {
+        let raw = std.sys.Fs.read_text("$home/$TOOL_CHANNEL") ?? ""
+        if !raw.is_empty() {
+            let saved: ToolChannel = std.json.decode(raw) ?? return 0
+            return saved.pid
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns:20000000 })
+    }
+    0
+}
+
+priv fn tool_test_written(path:str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    for _ in 0..250 {
+        if std.sys.Fs.exists(path) ?? false { return true }
+        std.sys.Clock.sleep(std.time.Duration { ns:20000000 })
+    }
+    false
+}
+
+priv fn tool_test_attach(pid:u64) -> u64 needs { DuplexIO, std.sys.Clock } {
+    for _ in 0..250 {
+        let epoch = DuplexIO.attach(pid)
+        if epoch != 0 { return epoch }
+        std.sys.Clock.sleep(std.time.Duration { ns:20000000 })
+    }
+    0
+}
+
+// One line of the plugin. Empty when it closed the channel.
+priv fn tool_test_line(epoch:u64) -> str needs { DuplexIO } {
+    let buffer = std.bytes.Bytes.zeroed(16384)
+    let line = std.bytes.Bytes.new()
+    for _ in 0..20 {
+        let n = DuplexIO.read(epoch,mut buffer.slice_mut(0,16384))
+        if n == 0 { return "" }
+        if n > 1 { line.push_bytes(buffer.view_of()[0..n-1]) }
+        if line.len() > 0 && line.view_of()[line.len()-1] == '\n' { return line.to_str() ?? "" }
+    }
+    ""
+}
+
+priv fn tool_test_serve(home:str,pid:u64,epoch:u64,last:str,mut seen:Vec<str>) -> bool
+    needs { DuplexIO, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    loop {
+        let text = tool_test_line(epoch).trim()
+        if text.is_empty() { return false }
+        if text.starts_with("{\"hello\":") {
+            if !duplex_reply(epoch,duplex_hello(home,pid,text)) { return false }
+            continue
+        }
+        if text.starts_with("{\"workflowAvailable\":") {
+            if !duplex_reply(epoch,"{\"enabled\":false}") { return false }
+            continue
+        }
+        let .Some(frame) = duplex_frame(text) else { return false }
+        seen.push(frame.call_id.clone())
+        if frame.call_id == last { return true }
+        if !duplex_reply(epoch,r#"{"ok":true}"#) { return false }
+    }
+}

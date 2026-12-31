@@ -1,0 +1,8 @@
+Package {
+    name: "ocpairing"
+    deps: [Dep { name: "ocdirlock", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["sysctlbyname", "sodium_init", "randombytes_buf", "crypto_hash_sha256", "sodium_memcmp", "ocnode_metrics", "ocnode_account"]
+        common: Link { libs: ["sodium"], c_sources: ["metrics.c"] }
+    }
+}

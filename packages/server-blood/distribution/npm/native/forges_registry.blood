@@ -1,0 +1,87 @@
+namespace core
+
+priv fn fgr_revoke(c: Call, entry: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let handles = c.get(c.get(entry, "services")?, "handles")?
+    let _ = c.method(handles, "revokeGuest", [c.get(c.get(entry, "guest")?, "id")?])?
+}
+
+pub fn fgr_register(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let services = c.arg(2)
+    if !git_present(c, services)? { core.napi.js_raise(c.env, "Error", "Extension source-control providers are unavailable in this runtime")? }
+    let entry = fg_pick(c, c.arg(3), ["descriptor", "guest"])?
+    let descriptor = c.get(entry, "descriptor")?
+    let id = c.get(descriptor, "id")?
+    let previous = c.method(c.arg(0), "get", [id])?
+    let _ = c.method(c.arg(1), "attachExtension", [descriptor])?
+    c.set(entry, "services", services)?
+    c.set(entry, "loading", c.null())?
+    let _ = c.method(c.arg(0), "set", [id, entry])?
+    if git_present(c, previous)? { fgr_revoke(c, previous)? }
+    c.undefined()
+}
+
+pub fn fgr_detach(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = c.method(c.arg(0), "get", [c.arg(2)])?
+    if !git_present(c, entry)? { return c.null() }
+    let _ = c.method(c.arg(0), "delete", [c.arg(2)])?
+    let _ = c.method(c.arg(1), "detachExtension", [c.arg(2)])?
+    fgr_revoke(c, entry)?
+    entry
+}
+
+pub fn fgr_services(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let descriptor = c.arg(1)
+    let shared = c.arg(0)
+    let id = c.text(c.get(descriptor, "id")?)?
+    let options = fg_pick(c, shared, ["readSettings", "configRoot"])?
+    fg_if(c, options, "fetch", c.get(shared, "fetch")?)?
+    let extra = forge_field(c, c.get(shared, "hostServices")?, id)?
+    if git_present(c, extra)? {
+        let _ = c.method(core.napi.js_global(c.env, "Object")?, "assign", [options, extra])?
+    }
+    c.set(options, "descriptor", descriptor)?
+    for key in ["authStore", "events"] { c.set(options, key, c.get(shared, key)?)? }
+    options
+}
+
+pub fn fgr_confirmed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let descriptors: Vec<u64> = []
+    for entry in fg_items(c, c.arg(0))? {
+        let id = c.get(entry, "id")?
+        if !core.napi.js_is(c.env, id, "github")? && !core.napi.js_is_true(c.env, c.method(c.arg(1), "has", [id])?)? &&
+            core.napi.js_truthy(c.env, c.get(c.arg(2), c.text(id)?)?)? { descriptors.push(entry) }
+    }
+    core.napi.js_list(c.env, descriptors)?
+}
+
+pub fn fgr_transport(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let transport = forge_field(c, c.arg(0), "transport")?
+    let read = forge_field(c, transport, "readCredential")?
+    if !(core.napi.js_type(c.env, read)? is .Function) { return c.null() }
+    c.call(read, transport, [fg_pick(c, c.arg(1), ["instance", "credentialId", "credentialRevision"])?])?
+}
+
+pub fn fgr_load(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.arg(0)
+    let extensions = c.arg(1)
+    let entry = c.method(extensions, "get", [id])?
+    if git_present(c, entry)? {
+        let pending = c.get(entry, "loading")?
+        if !git_present(c, pending)? {
+            pending = c.call(c.arg(5), c.undefined(), [entry])?
+            c.set(entry, "loading", pending)?
+        }
+        return pending
+    }
+    let descriptor = c.method(c.arg(2), "get", [id])?
+    if !git_present(c, descriptor)? { return c.method(core.napi.js_global(c.env, "Promise")?, "resolve", [c.null()])? }
+    let load = c.get(c.arg(3), c.text(id)?)?
+    if !(core.napi.js_type(c.env, load)? is .Function) { return c.method(core.napi.js_global(c.env, "Promise")?, "resolve", [c.null()])? }
+    let implementations = c.arg(4)
+    let pending = c.method(implementations, "get", [id])?
+    if !git_present(c, pending)? {
+        pending = c.call(c.arg(6), c.undefined(), [id, descriptor, load])?
+        let _ = c.method(implementations, "set", [id, pending])?
+    }
+    pending
+}

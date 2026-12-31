@@ -1,0 +1,37 @@
+namespace server
+
+// Sends repository downloads to their own pool, so they never wait for or
+// hold the two workers that answer everything else.
+priv layer DownloadLane(slow: http.WorkerPool): http.WorkerLane needs { http.WorkerLane, http.SseHub } {
+    fn is_active() -> bool { http.WorkerLane.is_active() }
+    fn is_closed() -> bool { http.WorkerLane.is_closed() }
+    fn max_response_bytes() -> u64 { http.WorkerLane.max_response_bytes() }
+    fn claim_reactor(id: u64, move wake: http.OffloadWake) -> bool {
+        let second = wake.share()
+        if !http.WorkerLane.claim_reactor(id, move wake) {
+            second.release()
+            return false
+        }
+        if (provide { http.WorkerLane.FromPool(slow) } { http.WorkerLane.claim_reactor(id, move second) }) { return true }
+        http.WorkerLane.release_reactor(id)
+        false
+    }
+    fn release_reactor(id: u64) {
+        provide { http.WorkerLane.FromPool(slow) } { http.WorkerLane.release_reactor(id) }
+        http.WorkerLane.release_reactor(id)
+    }
+    fn try_submit(id: u64, conn: http.ConnId, meta: http.RequestMeta, move req: http.Request, move body: http.CompletedBody)
+        -> Result<(), (http.Overloaded, http.Request)> {
+        if skill_repository_route(meta.route_id) || meta.route_id == 1754 {
+            return provide { http.WorkerLane.FromPool(slow) } { http.WorkerLane.try_submit(id, conn, meta, move req, move body) }
+        }
+        http.WorkerLane.try_submit(id, conn, meta, move req, move body)
+    }
+    fn in_flight() -> u64 {
+        http.WorkerLane.in_flight() + (provide { http.WorkerLane.FromPool(slow) } { http.WorkerLane.in_flight() })
+    }
+    fn drain_into(id: u64, mut out: Vec<http.OffloadResult<http.Outcome>>) -> u64 {
+        let count = http.WorkerLane.drain_into(id, mut out)
+        count + (provide { http.WorkerLane.FromPool(slow) } { http.WorkerLane.drain_into(id, mut out) })
+    }
+}

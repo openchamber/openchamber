@@ -1,0 +1,98 @@
+namespace core
+
+priv fn assignment_query() -> str {
+    r"SELECT json_extract(body,'$.assignment') AS measurement,json_extract(body,'$.state') AS state,json_extract(body,'$.sessionId') AS session,json_extract(body,'$.machineId') AS machine FROM lead_facts WHERE owner=? AND json_extract(body,'$.assignment') IS NOT NULL"
+}
+
+priv fn assignment_observe(c: Call, state: u64, row: u64, appended: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.lead_decode(c.get(state, "measurement")?, c.get(row, "measurement")?)?
+    let session = lead_string(c, c.get(row, "session")?)?
+    let prefix = if c.lead_flag(row, "machine")? { "${lead_string(c, c.get(row, "machine")?)?}:" } else { "" }
+    let key = c.string("$prefix$session/${c.lead_str(value, "id")?}")?
+    c.set(value, "waiting", c.boolean(lead_kind(c, row, "state", "waiting")?))?
+    let measured = c.get(state, "measured")?
+    let list = c.lead_at(measured, key)?
+    if c.lead_truth(list)? && appended {
+        let _ = c.method(list, "unshift", [value])?
+        let _ = c.method(list, "sort", [c.closure("lead.measureOrder", state)?])?
+    } else { let _ = history_push(c, measured, key, value)? }
+    c.set(state, "count", c.number(c.lead_num(state, "count")? + 1.0)?)?
+    c.get(value, "id")?
+}
+
+pub fn lead_assignment_history(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let db = c.method(c.arg(2), "database", [])?
+    let owner = c.arg(3)
+    let workers = c.arg(4)
+    let state = c.lead_dict(["db", "owner", "workers", "dispatch", "measurement", "count"], [db, owner, workers, c.arg(0), c.arg(1), c.number(0.0)?])?
+    for key in ["latest", "measured", "children", "byDirection", "byId"] { c.set(state, key, lead_new(c, "Map")?)? }
+    let rows = c.lead_sql(db, "all", "SELECT rowid,id,member,direction,sent,superseded FROM lead_assignments WHERE owner=? ORDER BY sent DESC,rowid DESC", [owner])?
+    for row in folder_rows(c, rows)? {
+        let item = c.method(c.arg(0), "parse", [row])?
+        let member = c.get(item, "member")?
+        let id = c.get(item, "id")?
+        c.lead_put(c.get(state, "byId")?, id, item)?
+        let latest = c.get(state, "latest")?
+        if !c.lead_has(latest, member)? { c.lead_put(latest, member, id)? }
+        if c.lead_flag(item, "direction")? { let _ = history_push(c, c.get(state, "byDirection")?, c.get(item, "direction")?, item)? }
+    }
+    for key in c.lead_iter(c.method(workers, "keys", [])?)? {
+        let _ = history_push(c, c.get(state, "children")?, c.get(c.lead_at(workers, key)?, "parent")?, key)?
+    }
+    let query = assignment_query()
+    query.push(r" ORDER BY json_extract(body,'$.assignment.ended') DESC,sequence DESC")
+    for row in folder_rows(c, c.lead_sql(db, "all", query, [owner])?)? { let _ = assignment_observe(c, state, row, false)? }
+    let project = c.closure("lead.assignments.project", state)?
+    for key in ["size", "refresh", "report"] { c.set(project, key, c.closure("lead.assignments.$key", state)?)? }
+    project
+}
+
+pub fn lead_assignment_size(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.number(c.lead_num(c.get(c.receiver(), "byId")?, "size")? + c.lead_num(c.receiver(), "count")?)?
+}
+
+pub fn lead_assignment_report(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let query = assignment_query()
+    let row = c.lead_sql(c.get(state, "db")?, "get", "$query AND id=?", [c.get(state, "owner")?, c.arg(0)])?
+    if !c.lead_truth(row)? { return c.undefined() }
+    assignment_observe(c, state, row, true)?
+}
+
+priv fn assignment_newest(c: Call, a: u64, b: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let sent = c.lead_num(b, "sent")? - c.lead_num(a, "sent")?
+    if sent == 0.0 { return c.lead_num(b, "rowid")? - c.lead_num(a, "rowid")? }
+    sent
+}
+
+pub fn lead_assignment_order(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.number(assignment_newest(c, c.arg(0), c.arg(1))?)?
+}
+
+pub fn lead_measure_order(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.number(c.lead_num(c.arg(1), "ended")? - c.lead_num(c.arg(0), "ended")?)?
+}
+
+pub fn lead_assignment_refresh(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let latest = c.get(state, "latest")?
+    let by_id = c.get(state, "byId")?
+    let member = c.arg(0)
+    let id = if core.napi.js_type(c.env, c.arg(1))? == .Undefined { c.lead_at(latest, member)? } else { c.arg(1) }
+    if !c.lead_truth(id)? { return c.undefined() }
+    let row = c.lead_sql(c.get(state, "db")?, "get", "SELECT rowid,id,member,direction,sent,superseded FROM lead_assignments WHERE owner=? AND id=?", [c.get(state, "owner")?, id])?
+    if !c.lead_truth(row)? { return c.undefined() }
+    let added = c.method(c.get(state, "dispatch")?, "parse", [row])?
+    let existing = c.lead_at(by_id, c.get(added, "id")?)?
+    if c.lead_truth(existing)? { c.set(existing, "superseded", c.get(added, "superseded")?)? }
+    else {
+        c.lead_put(by_id, id, added)?
+        let previous = c.lead_at(by_id, index_default(c, c.lead_at(latest, member)?, c.string("")?)?)?
+        if !c.lead_truth(previous)? || assignment_newest(c, added, previous)? < 0.0 { c.lead_put(latest, member, id)? }
+        if c.lead_flag(added, "direction")? {
+            let list = history_push(c, c.get(state, "byDirection")?, c.get(added, "direction")?, added)?
+            let _ = c.method(list, "sort", [c.closure("lead.assignmentOrder", state)?])?
+        }
+    }
+    added
+}

@@ -1,0 +1,166 @@
+namespace ocsquad
+
+priv fn decision_target(t: std.json.Value) -> str {
+    "\"${get(t,"title").as_str() ?? text(t,"brief")}\" (${text(t,"key")})"
+}
+
+priv fn verdict_error(p: std.json.Value, t: std.json.Value, choice: std.json.Value) -> str {
+    let op = text(choice,"decision")
+    let name = decision_target(t)
+    let key = text(t,"key")
+    if op == "accept" && text(t,"state") == "done" {
+        if text(t,"outcome") != "pass" {
+            return "$name ended as ${text(t,"outcome")}. Request a correction with openchamber_report {state:\"done\",summary,decisions:[{key:\"$key\",decision:\"rework\",reason}]}."
+        }
+        let check = verifier_of(p,key)
+        if !check.is_null() && !flag(check,"accepted") {
+            let action = if text(check,"outcome") == "pass" { "accept" } else { "rework" }
+            let next = if has(check,"attempt") || text(check,"state") == "queued" { "openchamber_report {state:\"waiting\",summary}" }
+                else { "openchamber_report {state:\"done\",summary,decisions:[{key:\"${text(check,"key")}\",decision:\"$action\",reason}]}" }
+            return "$name awaits ${decision_target(check)}, ${text(check,"state")}. Call $next."
+        }
+    }
+    if op != "close" || has(choice,"dependents") || text(t,"outcome") == "pass" { return "" }
+    let held:Vec<str> = []
+    for other in items(p,"tasks") {
+        if "queued blocked".split(" ").contains(text(other,"state")) && text(other,"key") != key &&
+            dependencies(p,other).contains(key) && !met(p,other,key) { held.push(decision_target(other)) }
+    }
+    if held.is_empty() { return "" }
+    "$name holds up ${std.text.join(held,", ")}. Repeat openchamber_report with dependents:\"start\" to use this result or \"cancel\" to drop dependent work."
+}
+
+// Decisions and new tickets are committed with the report receipt. A refused
+// report discards the entire in-memory pool, including earlier decisions.
+priv fn manager_choices(mut p: std.json.Value, s: Scope, body: std.json.Value) -> str {
+    let before = member_tasks(p)
+    let finished = for m in before {
+        if has(m,"question") || !"done cancelled".split(" ").contains(text(m,"state")) { break false }
+    } else { true }
+    let closed = false
+    let seen: Vec<str> = []
+    for choice in items(body,"decisions") {
+        let key = text(choice,"key")
+        if has(choice,"dependents") && !"start cancel".split(" ").contains(text(choice,"dependents")) {
+            return "For $key use dependents:\"start\" to use this result or \"cancel\" to drop dependent work."
+        }
+        let target = task(p,key)
+        let op = if has(choice,"answer") { "answer" } else { text(choice,"decision") }
+        if op == "close" { closed = true }
+        let reason = if op == "answer" { text(choice,"answer") } else { text(choice,"reason") }
+        let answering = "answer approve decline".split(" ").contains(op)
+        if target.is_null() || key == "coordinator" || seen.contains(key) || has(target,"replyTo") ||
+            has(target,"attempt") && !(answering && has(target,"question") && text(get(get(target,"attempt"),"report"),"state") == "needs-decision") {
+            return "Choose one decision per inactive member of this squad."
+        }
+        if reserved_for_lead(p,target) { return "The lead decides $key and its checks." }
+        if text(target,"state") == "cancelled" || flag(target,"accepted") && op != "rework" { return "$key already ended" }
+        if !valid_text(reason,8000) || !only(choice,"key answer decision reason attempt dependents title") { return "Invalid decision" }
+        let verdict = verdict_error(p,target,choice)
+        if verdict != "" { return verdict }
+        seen.push(key.clone())
+        let count = get(target,"decisions").len()
+        let issue = ""
+        if answering {
+            if op == "answer" && !flag(target,"continueAfterQuestion") { return "Use retry for a technical failure" }
+            issue = manage(mut p,s,"squad.answer",choice)
+        } else if op == "retry" || op == "rework" {
+            let author = if has(target,"verifies") { task(p,text(target,"verifies")) } else { target.clone() }
+            let limit = limit_for(author,verifier_of(p,text(author,"key")))
+            let extra = num(author,"reworks") >= limit || num(target,"reworks") >= limit
+            if extra {
+                let used = num(author,"extraCorrections")
+                if used >= 3 { return "Three extra corrections used. Close or re-plan this part." }
+                put(mut author,"extraCorrections",used+1)
+                save_task(mut p,author)
+            }
+            let updated = task(p,key)
+            if op == "retry" && text(updated,"state") == "blocked" {
+                let retries = num(updated,"reworks")+1
+                put(mut updated,"reworks",retries)
+                save_task(mut p,updated)
+                let answer = pick(choice,"key")
+                put(mut answer,"answer",reason)
+                issue = manage(mut p,s,"squad.answer",answer)
+            } else { issue = retry(mut p,updated,reason,s.now,extra) }
+        } else if op == "accept" {
+            issue = decide(mut p,s,"squad.accept",pick(choice,"key reason"))
+        } else if op == "close" || op == "cancel" { issue = decide(mut p,s,"squad.resolve",choice) }
+        else { return "Unknown coordinator decision" }
+        if issue != "" { return issue }
+        let changed = task(p,key)
+        if get(changed,"decisions").len() == count {
+            record(mut changed,s,s.session,op,reason)
+            save_task(mut p,changed)
+        }
+    }
+    for t in before {
+        if reserved_for_lead(p,t) && task(p,text(t,"key")) != t { return "Only the lead may change reserved work and its checks" }
+    }
+    if finished && !closed {
+        let progress = false
+        for spec in items(body,"tasks") { if task(p,text(spec,"key")).is_null() { progress = true } }
+        for m in member_tasks(p) { if text(m,"state") == "queued" { progress = true } }
+        if !progress { return "Planned work has ended. Add missing work, ask the lead or submit the result." }
+    }
+    if !seen.is_empty() { manager_progress(mut p) }
+    ""
+}
+
+priv fn check_plan(mut p: std.json.Value, s: Scope, t: std.json.Value, body: std.json.Value) -> str {
+    let managed = has(p,"requests")
+    let state = text(body,"state")
+    let decisions = get(body,"decisions").len()
+    let tasks = get(body,"tasks").len()
+    if has(body,"decisions") && (!get(body,"decisions").is_array() || decisions > 200) { return "Invalid decisions" }
+    if !managed || text(t,"key") != "coordinator" {
+        if has(body,"result") || decisions > 0 || managed && (has(body,"target") || tasks > 0 && state != "done") {
+            return "Only the squad coordinator can plan or conclude work."
+        }
+        return ""
+    }
+    if has(body,"target") || has(body,"requestedTask") || flag(get(t,"attempt"),"requestedHelp") { return "Ask the lead one question or assign a task" }
+    if state != "done" && (has(body,"result") || tasks > 0 || decisions > 0) { return "Use state done to plan or conclude" }
+    if state == "done" && (has(body,"question") || "blocked ready".split(" ").contains(text(body,"outcome"))) { return "Use needs-decision for a lead question" }
+    if decisions > 0 {
+        let issue = manager_choices(mut p,s,body)
+        if issue != "" { return issue }
+    }
+    if !"done waiting progress".split(" ").contains(state) { return "" }
+    if state == "waiting" && get(body,"waitingOn").len() == 0 && has(t,"question") { return impossible_dependency(p) }
+    if has(body,"result") && has_mail(p,"coordinator") {
+        for m in items(p,"messages") {
+            if strings(m,"pending").contains("coordinator") {
+                return "New message from ${text(m,"from")}: ${text(m,"text")}\nInclude it and repeat openchamber_report with your result."
+            }
+        }
+    }
+    for m in member_tasks(p) {
+        if has(m,"question") && !reserved_for_lead(p,m) {
+            let help = flag(get(m,"attempt"),"requestedHelp") || flag(latest_entry(m,"history"),"requestedHelp")
+            let decision = if help { "attempt:${num(m,"attempts")},decision:\"approve\"|\"decline\",reason" }
+                else if flag(m,"continueAfterQuestion") { "answer" } else { "decision:\"retry\",reason" }
+            return "Answer the pending question of ${decision_target(m)}: ${text(m,"question")}\nCall openchamber_report {state:\"done\",summary,decisions:[{key:\"${text(m,"key")}\",$decision}]}."
+        }
+        if has(body,"result") && (has(m,"attempt") || has(m,"question") || flag(m,"escalated") ||
+            "queued blocked".split(" ").contains(text(m,"state"))) {
+            let next = if has(m,"attempt") || text(m,"state") == "queued" { "{state:\"waiting\",summary}" } else { "{state:\"needs-decision\",summary,question}" }
+            return "${decision_target(m)} is ${text(m,"state")}. ${text(m,"question")} Call openchamber_report $next."
+        }
+    }
+    if state == "waiting" { return manager_wait_error(p,body) }
+    if state != "done" { return "" }
+    if !has(body,"result") {
+        if tasks == 0 && decisions == 0 { return "Send new tasks, decisions or a result with conclusion." }
+        return ""
+    }
+    let result = get(body,"result")
+    let conclusion = text(result,"conclusion")
+    if !only(result,"conclusion remaining decision") || !(conclusion == "met" || conclusion == "partly" || conclusion == "not met") ||
+        has(result,"decision") && !valid_text(text(result,"decision"),8000) { return "Invalid result" }
+    if decisions > 0 || tasks > 0 || flag(p,"changedInstructions") { return "Read new instructions before concluding" }
+    if get(body,"evidence").len() == 0 || (conclusion != "met" || has(result,"remaining")) && !valid_text(text(result,"remaining"),8000) {
+        return "Give evidence and name any remaining work."
+    }
+    ""
+}

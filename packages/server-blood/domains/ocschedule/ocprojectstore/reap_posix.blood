@@ -1,0 +1,48 @@
+namespace ocprojectstore
+
+// F_SETOWN looks the process up as kill(pid,0) does, but needs no signal
+// service. ESRCH alone proves that the owner has exited. The descriptor is
+// private and has no O_ASYNC, so nothing is ever sent.
+priv fn exited(fd: std.os.Fd, pid: u64) -> bool needs { std.os.Libc } {
+    if pid == 0 || pid > 2147483647 { return false }
+    let _ = std.os.Libc.fcntl(fd.borrow().raw_fd(),if std.os.macos() { 6 } else { 8 },pid.to_i32()) catch {
+        std.os.Errno { code } => return code == std.os.ESRCH,
+    }
+    false
+}
+
+priv fn dead_owner(fd: std.os.Fd) -> bool needs { std.os.Libc } {
+    let st = fd.fstat() ?? return false
+    let meta = std.sys.stat_meta(st)
+    if meta.kind != .File || meta.len == 0 || meta.len > 256 ||
+        std.os.current_euid() != .Some(std.sys.stat_uid(st)) { return false }
+    let bytes = std.bytes.Bytes.zeroed(257)
+    let n = fd.read(mut bytes.slice_mut(0,257)) ?? return false
+    if n != meta.len { return false }
+    let text = std.text.from_utf8_slice(bytes.view_of()[0..n]) ?? return false
+    let owner = std.json.decode<LockOwner>(text) ?? return false
+    exited(fd,owner.pid)
+}
+
+// Another writer can replace the lock between the check and the removal.
+// Move the entry aside, look at what was moved, and put a live lock back.
+priv fn clear_dead(dir: std.os.DirFd, name: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let flags = std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let fd = dir.open_at_bytes(std.bytes.of_str(name),flags,0) ?? return false
+    defer std.os.close_quiet(move fd)
+    let st = fd.fstat() ?? return false
+    let held = "${std.sys.stat_dev(st)}:${std.sys.stat_ino(st)}"
+    if !dead_owner(fd) || inode(dir,name) != .Some(held.clone()) { return false }
+    let (pid,nonce) = std.sys.Fs.temp_seed(name)
+    let aside = ".schedule-$pid-$nonce.dead"
+    dir.rename_at_bytes(std.bytes.of_str(name),dir,std.bytes.of_str(aside)) ?? return false
+    let ours = inode(dir,aside) == .Some(move held)
+    if !ours { dir.link_at_bytes(std.bytes.of_str(aside),dir,std.bytes.of_str(name),0) ?? () }
+    dir.unlink_at(aside,0) ?? ()
+    if !ours { return false }
+    // A web writer that read the same dead lock removes it by name. Let it
+    // finish before taking the name, or it would remove our new lock.
+    let none = std.os.poll_batch(-1,0)
+    let _ = std.os.Libc.poll(mut none,std.ffi.CNfds.from_u64(1),50) ?? 0
+    true
+}

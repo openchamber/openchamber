@@ -1,0 +1,29 @@
+namespace octrust
+
+test "Windows paths keep one drive spelling" {
+    let base = "C:/work/app"
+    assert windows_join(base, "./a/../b.ts") == "C:/work/app/b.ts"
+    assert windows_join(base, ".\\a\\b.ts") == "C:/work/app/a/b.ts"
+    assert windows_join(base, "../../../../x") == "C:/x"
+    assert windows_join(base, "d:\\x\\y") == "D:/x/y"
+    assert windows_join(base, "") == base
+    assert windows_join("C:/", "x") == "C:/x"
+    for path in ["/x", "\\x", "//srv/share/x", "\\\\srv\\share\\x", "\\\\?\\C:\\x"] {
+        assert !windows_drive(windows_join(base, path))
+    }
+    assert windows_parent("C:/work/app") == "C:/work"
+    assert windows_parent("C:/work") == "C:/"
+    assert windows_parent("C:/") == "C:/"
+    assert windows_relative("C:/work/app", "C:/work/lib/x.ts") == "../lib/x.ts"
+    assert windows_relative("C:/", "C:/x.ts") == "x.ts"
+    assert windows_relative("C:/work", "D:/x.ts") == "D:/x.ts"
+    assert within("C:/", "C:/x") && within("C:/x", "C:/x/y")
+    assert !within("C:/x", "C:/xy") && !within("C:/", "D:/x")
+}
+
+test "any Windows path is a local plugin and only drive URLs open" {
+    for spec in ["C:/x.ts", "c:x.ts", ".\\x.ts", "..\\x.ts", "\\\\srv\\x.ts", "/x.ts"] { assert windows_local(spec) }
+    for spec in ["", "x", "@scope/x@1.0.0", "https://example.invalid/x"] { assert !windows_local(spec) }
+    assert windows_url("/c:/a b/../x.ts")? == "C:/x.ts"
+    for path in ["", "/", "/x.ts", "//srv/x.ts", "/C:x.ts", "/C:/x\\y.ts"] { assert (try windows_url(path)).is_err() }
+}

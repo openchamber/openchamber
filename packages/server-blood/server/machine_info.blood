@@ -1,0 +1,20 @@
+namespace server
+
+// Darwin has no /proc. Its kernel answers the same three questions.
+priv fn machine_facts() -> (str, u64, u64) needs { ocpairing.Native, std.os.Libc } {
+    let raw = ocpairing.host_value("kern.hostname")
+    let name = std.text.from_utf8_lossy(raw).replace("\0", "").trim()
+    let size = ocpairing.host_value("hw.memsize")
+    let memory = if size.len() == 8 { std.bytes.load_u64_le(size, 0) } else { 0 }
+    (name, std.os.cpu_count(), memory)
+}
+
+priv fn machine_info() -> ocnodes.Local needs { ocpairing.Native, std.os.Libc, std.sys.Fs, std.sys.Clock } {
+    if std.os.target() is .Windows { return local_machine("",std.os.cpu_count(),0,"win32") }
+    if std.os.target() is .MacOs {
+        let (host, count, bytes) = machine_facts()
+        return local_machine(host, count, bytes, "darwin")
+    }
+    let (name, cores, memory) = proc_facts()
+    local_machine(name, cores, memory, "linux")
+}

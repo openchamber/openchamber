@@ -1,0 +1,271 @@
+namespace core
+
+priv fn fg_freeze(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(core.napi.js_global(c.env, "Object")?, "freeze", [value])?
+}
+
+priv fn fg_pick(c: Call, source: u64, keys: [str]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    for key in keys { c.set(result, key, c.get(source, key)?)? }
+    result
+}
+
+priv fn fg_only(c: Call, key: str, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    c.set(result, key, value)?
+    fg_freeze(c, result)?
+}
+
+priv fn fg_frozen_array(c: Call, list: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    fg_freeze(c, c.method(core.napi.js_global(c.env, "Array")?, "from", [list])?)?
+}
+
+priv fn fg_invalid_extension(c: Call, detail: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = fg_string(c, c.get(c.arg(0), "guestId")?)?
+    core.napi.js_raise(c.env, "Error", "Source control contribution of $name is invalid: $detail")?
+}
+
+priv fn fg_ext_template(c: Call, entry: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let path = forge_text(c, entry)?
+    if !path.starts_with("/") || core.napi.js_f64(c.env, c.get(entry, "length")?)? > 256.0 {
+        fg_invalid_extension(c, "URL template must be a path")?
+    }
+    let parts = path.split("/")
+    let seen: Vec<str> = []
+    let pattern = "(?:"
+    for part in parts.slice(1, parts.len()) {
+        if part.is_empty() { fg_invalid_extension(c, "URL template has an empty segment")? }
+        pattern.push("/")
+        if part == "{namespace+}" {
+            seen.push("{owner}")
+            pattern.push("[^/]{1,256}(?:/[^/]{1,256}){0,19}")
+        } else if part == "{owner}" || part == "{repo}" || part == "{number}" {
+            seen.push(part.clone())
+            pattern.push(if part == "{number}" { r"\d{1,16}" } else { "[^/]{1,256}" })
+        } else if part.contains("{") || part.contains("}") {
+            fg_invalid_extension(c, "URL template uses an unknown placeholder: $part")?
+        } else {
+            let escaped = git_replace(c, c.string(part)?, r"[.*+?^${}()|[\]\\]", "g", c.string(r"\$&")?)?
+            pattern.push(c.text(escaped)?)
+        }
+    }
+    if seen.len() != 3 || !seen.contains("{owner}") || !seen.contains("{repo}") || !seen.contains("{number}") {
+        fg_invalid_extension(c, "URL template must name the owner, repo and number once each")?
+    }
+    pattern.push(")")
+    pattern
+}
+
+priv fn fg_ext_pattern(c: Call, urls: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let sources: Vec<str> = []
+    for key in ["changeRequest", "issue"] {
+        let list = c.get(urls, key)?
+        if !core.napi.js_is_array(c.env, list)? || core.napi.js_len(c.env, list)? > 8 {
+            fg_invalid_extension(c, "URL templates are invalid")?
+        }
+    }
+    for key in ["changeRequest", "issue"] {
+        for item in fg_items(c, c.get(urls, key)?)? { sources.push(fg_ext_template(c, item)?) }
+    }
+    let options = std.text.join(sources, "|")
+    let pattern = if sources.is_empty() { "(?!)" } else { "^($options)(?:/|$)" }
+    core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string(pattern)?])?
+}
+
+pub fn fg_ext_normalize(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let origin = c.arg(0)
+    let declared = c.arg(1)
+    let label = c.text(c.arg(2))?
+    let url = core.napi.js_new(c.env, core.napi.js_global(c.env, "URL")?, [origin])?
+    if forge_word(c, url, "protocol")? == "http:" && !fg_yes(c, declared, "allowLoopbackHttp")? {
+        core.napi.js_raise(c.env, "Error", "$label instances must use HTTPS")?
+    }
+    if !forge_word(c, url, "port")?.is_empty() && !fg_yes(c, declared, "allowPort")? {
+        core.napi.js_raise(c.env, "Error", "$label instance must not name a port")?
+    }
+    let host = c.get(url, "hostname")?
+    if core.napi.js_is_true(c.env, c.method(c.arg(3), "has", [host])?)? {
+        core.napi.js_raise(c.env, "Error", "$label cannot serve ${c.text(host)?}, which a built-in provider serves")?
+    }
+    if !fg_yes(c, declared, "custom")? && git_present(c, c.arg(4))? &&
+        !core.napi.js_is_true(c.env, c.method(c.arg(4), "includes", [origin])?)? {
+        core.napi.js_raise(c.env, "Error", "$label does not serve the instance ${c.text(origin)?}")?
+    }
+    origin
+}
+
+priv fn fg_ext_capabilities(c: Call, caps: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = fg_pick(c, caps, ["projects", "issues", "changeRequests", "draftChangeRequests"])?
+    let merge = c.get(caps, "merge")?
+    c.set(out, "merge", if core.napi.js_truthy(c.env, merge)? {
+        fg_only(c, "methods", fg_frozen_array(c, c.get(merge, "methods")?)?)?
+    } else { c.boolean(false) })?
+    for key in ["ci", "comments", "commentEdit", "reviews", "state", "labels", "reviewers"] {
+        c.set(out, key, if key == "commentEdit" { c.boolean(fg_yes(c, caps, key)?) } else { c.get(caps, key)? })?
+    }
+    let threads = c.object()?
+    c.set(threads, "start", c.boolean(false))?
+    for key in ["reply", "resolve"] { c.set(threads, key, c.boolean(fg_yes(c, c.get(caps, "reviewThreads")?, key)?))? }
+    c.set(out, "reviewThreads", fg_freeze(c, threads)?)?
+    for key in ["uploads", "stacks"] { c.set(out, key, c.boolean(false))? }
+    for key in ["changeRequestPatch", "liveSummaries"] { c.set(out, key, c.get(caps, key)?)? }
+    c.set(out, "referencePicker", c.boolean(false))?
+    c.set(out, "multipleAccounts", c.boolean(true))?
+    fg_if(c, out, "reviewModel", c.get(caps, "reviewModel")?)?
+    for key in ["revisions", "draftConversion"] {
+        if core.napi.js_truthy(c.env, c.get(caps, key)?)? { c.set(out, key, c.boolean(true))? }
+    }
+    let drafts = c.get(caps, "reviewDrafts")?
+    if core.napi.js_truthy(c.env, drafts)? {
+        c.set(out, "reviewDrafts", fg_only(c, "fileComments", c.boolean(fg_yes(c, drafts, "fileComments")?))?)?
+    }
+    let dismiss = c.get(caps, "reviewDismiss")?
+    if !(core.napi.js_type(c.env, dismiss)? is .Undefined) { c.set(out, "reviewDismiss", dismiss)? }
+    if fg_yes(c, caps, "reviewUndismiss")? { c.set(out, "reviewUndismiss", c.boolean(true))? }
+    fg_freeze(c, out)?
+}
+
+priv fn fg_ext_features(c: Call, presentation: u64, caps: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let flags = c.get(presentation, "features")?
+    let out = c.object()?
+    for key in ["referenceSearch", "referenceDetail", "listStatuses", "referencesAcross", "startThread"] {
+        c.set(out, key, c.boolean(false))?
+    }
+    c.set(out, "authorCanReview", c.get(flags, "authorCanReview")?)?
+    c.set(out, "projectUploads", c.boolean(false))?
+    c.set(out, "issueCloseReason", c.get(flags, "issueCloseReason")?)?
+    for key in ["issueAssignees", "issueEdit", "changeRequestEdit", "baseChange", "updateBranch", "rebase"] {
+        c.set(out, key, c.boolean(fg_yes(c, flags, key)?))?
+    }
+    c.set(out, "advancedSearch", c.boolean(false))?
+    c.set(out, "commentEdit", c.get(caps, "commentEdit")?)?
+    let drafts = c.get(caps, "reviewDrafts")?
+    if git_present(c, drafts)? {
+        c.set(out, "reviewDrafts", c.boolean(true))?
+        c.set(out, "reviewDraftFileComments", c.get(drafts, "fileComments")?)?
+    }
+    if core.napi.js_truthy(c.env, c.get(flags, "submitRequirements")?)? { c.set(out, "submitRequirements", c.boolean(true))? }
+    c.set(out, "changeRequestTemplates", fg_frozen_array(c, c.get(presentation, "changeRequestTemplates")?)?)?
+    fg_freeze(c, out)?
+}
+
+priv fn fg_ext_settings(c: Call, token: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows: Vec<u64> = []
+    for key in ["instance", "username", "token"] {
+        if key == "username" && forge_word(c, token, "scheme")? != "basic" { continue }
+        if key == "token" && !core.napi.js_truthy(c.env, token)? { continue }
+        let row = c.object()?
+        c.set(row, "key", c.string(key)?)?
+        let kind = match key { "instance" => "instance-url", "username" => "username", _ => "personal-access-token" }
+        c.set(row, "type", c.string(kind)?)?
+        c.set(row, "secret", c.boolean(key == "token"))?
+        c.set(row, "scope", c.string("instance")?)?
+        rows.push(fg_freeze(c, row)?)
+    }
+    fg_freeze(c, core.napi.js_list(c.env, rows)?)?
+}
+
+priv fn fg_ext_presentation(c: Call, source: u64, caps: u64, declared: u64, defaults: u64, token: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = fg_pick(c, source, ["sharedNumberSpace", "abbreviation", "promptNoun"])?
+    let path = c.get(source, "iconPath")?
+    let icon = if core.napi.js_truthy(c.env, path)? { fg_only(c, "path", path)? } else { fg_only(c, "sprite", c.string("git-branch")?)? }
+    c.set(out, "icon", icon)?
+    let instances = c.object()?
+    c.set(instances, "multiple", c.boolean(fg_yes(c, declared, "custom")? || core.napi.js_len(c.env, defaults)? > 1))?
+    for key in ["allowLoopbackHttp", "allowPort"] { c.set(instances, key, c.get(declared, key)?)? }
+    c.set(instances, "reserved", fg_freeze(c, core.napi.js_list(c.env, [])?)?)?
+    c.set(instances, "placeholder", c.get(declared, "placeholder")?)?
+    c.set(out, "instances", fg_freeze(c, instances)?)?
+    c.set(out, "cliTransport", c.boolean(false))?
+    if core.napi.js_truthy(c.env, token)? {
+        let details = c.object()?
+        c.set(details, "scopes", fg_frozen_array(c, c.get(token, "scopes")?)?)?
+        fg_if(c, details, "createPath", c.get(token, "createPath")?)?
+        c.set(out, "token", fg_freeze(c, details)?)?
+    }
+    let urls = fg_copy(c, c.get(source, "urls")?)?
+    for key in ["changeRequest", "issue"] { c.set(urls, key, fg_frozen_array(c, c.get(urls, key)?)?)? }
+    c.set(out, "urls", fg_freeze(c, urls)?)?
+    c.set(out, "features", fg_ext_features(c, source, caps)?)?
+    fg_freeze(c, out)?
+}
+
+pub fn fg_ext_descriptor(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let args = c.arg(0)
+    let input = c.get(args, "contribution")?
+    let id = c.arg(1)
+    if !git_present(c, id)? { fg_invalid_extension(c, "the guest id cannot name a provider")? }
+    if !core.napi.js_same(c.env, forge_field(c, input, "wire")?, c.number(1.0)?)? { fg_invalid_extension(c, "unsupported wire version")? }
+    let declared = c.get(input, "instances")?
+    let custom = fg_yes(c, declared, "custom")?
+    let defaults = c.call(c.arg(2), c.undefined(), [])?
+    if !core.napi.js_is_array(c.env, defaults)? { fg_invalid_extension(c, "default instance: ${fg_string(c, defaults)?}")? }
+    if !custom && core.napi.js_len(c.env, defaults)? == 0 { fg_invalid_extension(c, "an extension without custom instances must name a default one")? }
+    let source = c.get(input, "presentation")?
+    let pattern = fg_ext_pattern(c, c.get(source, "urls")?)?
+    let out = c.object()?
+    c.set(out, "id", id)?
+    c.set(out, "label", c.get(input, "label")?)?
+    c.set(out, "terminology", fg_freeze(c, fg_pick(c, c.get(input, "terminology")?, ["changeRequest", "ci"])?)?)?
+    c.set(out, "referencePrefix", fg_freeze(c, fg_pick(c, c.get(input, "referencePrefix")?, ["changeRequest", "issue"])?)?)?
+    c.set(out, "iconId", c.string("branch")?)?
+    let instance = c.object()?
+    c.set(instance, "form", c.string("origin")?)?
+    c.set(instance, "defaultInstances", fg_frozen_array(c, defaults)?)?
+    c.set(instance, "normalize", c.arg(3))?
+    c.set(instance, "origin", c.arg(4))?
+    c.set(out, "instance", fg_freeze(c, instance)?)?
+    c.set(out, "repositoryPath", c.get(input, "repositoryPath")?)?
+    let caps = fg_ext_capabilities(c, c.get(input, "capabilities")?)?
+    c.set(out, "capabilities", caps)?
+    let token = c.get(input, "token")?
+    let login = c.get(input, "login")?
+    let auth = c.object()?
+    c.set(auth, "device", c.boolean(false))?
+    c.set(auth, "pat", c.boolean(core.napi.js_truthy(c.env, token)?))?
+    c.set(auth, "cli", if core.napi.js_truthy(c.env, login)? { fg_freeze(c, fg_copy(c, login)?)? } else { c.boolean(false) })?
+    c.set(out, "authMethods", fg_freeze(c, auth)?)?
+    let transport = c.object()?
+    let name = c.get(c.get(input, "transport")?, "httpsUsername")?
+    let username = if forge_word(c, name, "kind")? == "fixed" { fg_freeze(c, fg_pick(c, name, ["kind", "value"])?)? }
+        else { fg_only(c, "kind", c.string("login")?)? }
+    c.set(transport, "httpsUsername", username)?
+    c.set(transport, "managedHttpsInstances", c.string("any")?)?
+    c.set(transport, "appendDotGitToHttpsClone", c.get(c.get(input, "transport")?, "appendDotGitToHttpsClone")?)?
+    c.set(out, "transport", fg_freeze(c, transport)?)?
+    let thread = c.object()?
+    let hosts = c.string("any")?
+    if !custom {
+        let unique = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+        for origin in fg_items(c, defaults)? {
+            let link = core.napi.js_new(c.env, core.napi.js_global(c.env, "URL")?, [origin])?
+            let _ = c.method(unique, "add", [c.get(link, "hostname")?])?
+        }
+        hosts = fg_frozen_array(c, unique)?
+    }
+    c.set(thread, "hosts", hosts)?
+    c.set(thread, "pattern", pattern)?
+    c.set(out, "urls", fg_only(c, "thread", fg_freeze(c, thread)?)?)?
+    let tracked = c.object()?
+    c.set(tracked, "nestedOwners", c.boolean(forge_word(c, input, "repositoryPath")? == "namespace/name"))?
+    c.set(tracked, "defaultInstance", c.null())?
+    c.set(tracked, "batchLimit", c.get(c.get(input, "trackedItems")?, "batchLimit")?)?
+    c.set(out, "trackedItems", fg_freeze(c, tracked)?)?
+    let settings = c.get(input, "limits")?
+    let limits = fg_pick(c, settings, ["commentMaxLength"])?
+    let re = if forge_word(c, settings, "reviewerId")? == "numeric" { r"^\d{1,20}$" } else { r"^[^\0\r\n]{1,256}$" }
+    c.set(limits, "reviewerId", core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string(re)?])?)?
+    for key in ["labelsMax", "reviewersMax"] { c.set(limits, key, c.get(settings, key)?)? }
+    c.set(out, "limits", fg_freeze(c, limits)?)?
+    c.set(out, "identity", fg_only(c, "noReplyEmail", c.null())?)?
+    c.set(out, "settings", fg_ext_settings(c, token)?)?
+    c.set(out, "instances", fg_only(c, "legacyFlow", c.null())?)?
+    c.set(out, "presentation", fg_ext_presentation(c, source, caps, declared, defaults, token)?)?
+    let extension = fg_pick(c, args, ["guestId"])?
+    for key in ["name", "version"] { c.set(extension, key, c.get(c.get(args, "guest")?, key)?)? }
+    if core.napi.js_truthy(c.env, token)? {
+        c.set(extension, "token", fg_freeze(c, fg_pick(c, token, ["header", "scheme"])?)?)?
+    }
+    c.set(out, "extension", fg_freeze(c, extension)?)?
+    fg_freeze(c, out)?
+}

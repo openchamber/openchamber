@@ -8,7 +8,7 @@ import type { ChangeRequestRevision, RepositoryChangeRequestReference, Repositor
 import { I18nProvider } from '@/lib/i18n';
 import { changeHostDescriptor, githubLikeDescriptor } from '@/lib/source-control/providers/descriptor.fixture';
 import { useSourceControlProviderRegistry } from '@/lib/source-control/providers/registry';
-import { createWebAPIs } from '../../../../web/src/api';
+import { createWebAPIs } from '../../../browser/src/api';
 import { ReferencePreview, type RevisionChoice } from './ReferencePreview';
 
 const change: RepositoryChangeRequestReference = {

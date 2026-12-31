@@ -2,7 +2,7 @@ import React from 'react';
 import { toast } from '@/components/ui';
 import { syncVimMappings } from '@/lib/codemirror/vimModeExtension';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
-import { EditorView } from '@codemirror/view';
+import { EditorView, highlightActiveLine, highlightActiveLineGutter } from '@codemirror/view';
 import { useUIStore, normalizeContextPanelDirectoryKey } from '@/stores/useUIStore';
 import { useGitStore, useEffectiveGitDirectory } from '@/stores/useGitStore';
 import { useI18n } from '@/lib/i18n';
@@ -15,12 +15,18 @@ import { highlightSelectionMatches, getSearchQuery, SearchQuery, setSearchQuery 
 import { codeFolding } from '@/lib/codemirror/codeFolding';
 import { bracketAids, multipleCursors } from '@/lib/codemirror/editingAids';
 import { gitChangeGutter, setGitChangeBaseline } from '@/lib/codemirror/gitChangeGutter';
+import { lineBlame } from '@/lib/codemirror/lineBlame';
+import { useLineBlame } from '@/hooks/useLineBlame';
+import { copyTextToClipboard } from '@/lib/clipboard';
+import { listNestedRepositories, openGuestCommit, readCurrentBranch } from '@/lib/guests/open-commit';
+import { formatDateTimeForPreference } from '@/lib/timeFormat';
 import { importLinks, resolveRelativeImport } from '@/lib/codemirror/importLinks';
 import { indentGuides } from '@/lib/codemirror/indentGuides';
 import { isLintedJsonPath, jsonSyntaxLint } from '@/lib/codemirror/jsonSyntaxLint';
 import { stickyScope } from '@/lib/codemirror/stickyScope';
 import { gitBaselineTarget } from '../gitBaselineTarget';
 import { type useFileComments } from './useFileComments';
+import { type useFileDocument } from './useFileDocument';
 import { type useFileLanguage } from './useFileLanguage';
 import { type useFileMobileKeyboard } from './useFileMobileKeyboard';
 import { type useFileScope } from './useFileScope';
@@ -54,9 +60,11 @@ export function useFileEditor() {
   return { wrapLines, setWrapLines, isSearchOpen, setIsSearchOpen, handleToolbarDropdownOpenChange, editorViewRef, editorWrapperRef, editorViewReadyNonce, setEditorViewReadyNonce, isGoToLineOpen, setIsGoToLineOpen, isSymbolsOpen, setIsSymbolsOpen, fileEditorKeymap };
 }
 
-export function useFileEditorExtensions({ editor, fileComments, fileLanguage, mobileKeyboard, scope, tabs, themes, files, git, isMobile, t }: {
-  editor: Pick<ReturnType<typeof useFileEditor>, 'editorViewRef' | 'fileEditorKeymap' | 'wrapLines'>;
+export function useFileEditorExtensions({ editor, fileComments, fileDocument, fileKinds, fileLanguage, mobileKeyboard, scope, tabs, themes, files, git, isMobile, isTablet, t, visible }: {
+  editor: Pick<ReturnType<typeof useFileEditor>, 'editorViewRef' | 'editorViewReadyNonce' | 'fileEditorKeymap' | 'wrapLines'>;
   fileComments: Pick<ReturnType<typeof useFileComments>, 'codeSelectionComment'>;
+  fileDocument: Pick<ReturnType<typeof useFileDocument>, 'fileContent' | 'fileContentRevision' | 'fileLoading' | 'loadedFilePath'>;
+  fileKinds: Pick<ReturnType<typeof useFileKinds>, 'sourceEditorShown'>;
   fileLanguage: Pick<ReturnType<typeof useFileLanguage>, 'dynamicLanguageExtension' | 'staticLanguageExtension'>;
   mobileKeyboard: Pick<ReturnType<typeof useFileMobileKeyboard>, 'nudgeEditorSelectionAboveKeyboard'>;
   scope: Pick<ReturnType<typeof useFileScope>, 'currentDirectory' | 'panelRoot' | 'root'>;
@@ -65,9 +73,11 @@ export function useFileEditorExtensions({ editor, fileComments, fileLanguage, mo
   files: ReturnType<typeof useRuntimeAPIs>['files'];
   git: ReturnType<typeof useRuntimeAPIs>['git'];
   isMobile: boolean;
+  isTablet: boolean;
   t: ReturnType<typeof useI18n>['t'];
+  visible: boolean;
 }) {
-  const { editorViewRef, fileEditorKeymap, wrapLines } = editor;
+  const { editorViewRef, editorViewReadyNonce, fileEditorKeymap, wrapLines } = editor;
   const { codeSelectionComment } = fileComments;
   const { dynamicLanguageExtension, staticLanguageExtension } = fileLanguage;
   const { nudgeEditorSelectionAboveKeyboard } = mobileKeyboard;
@@ -134,6 +144,55 @@ export function useFileEditorExtensions({ editor, fileComments, fileLanguage, mo
   React.useEffect(() => {
     applyGitBaseline(editorViewRef.current);
   }, [applyGitBaseline, gitBaseline]);
+
+  const lineBlameEnabled = useUIStore((state) => state.fileEditorLineBlame) && !isMobile && !isTablet;
+  const sourceTextLoaded = !fileDocument.fileLoading && selectedFile !== null && fileDocument.loadedFilePath === selectedFile.path;
+  useLineBlame({
+    enabled: lineBlameEnabled && visible && fileKinds.sourceEditorShown && sourceTextLoaded,
+    directory: gitDirectory,
+    path: gitRelativePath,
+    revision: fileDocument.fileContentRevision,
+    savedText: fileDocument.fileContent,
+    viewRef: editorViewRef,
+    viewReadyNonce: editorViewReadyNonce,
+  });
+  const timeFormat = useUIStore((state) => state.timeFormatPreference);
+  const lineBlameTargetRef = React.useRef({ git, gitDirectory, panelRoot });
+  lineBlameTargetRef.current = { git, gitDirectory, panelRoot };
+  const lineBlameExtension = React.useMemo(() => lineBlame({
+    uncommitted: t('filesView.editor.blame.uncommitted'),
+    messageFailed: t('filesView.editor.blame.messageFailed'),
+    openCommit: t('filesView.editor.blame.openCommit'),
+    copySha: t('gitView.history.copySha'),
+    formatDate: (authorTime) => formatDateTimeForPreference(authorTime * 1000, timeFormat, {
+      year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+    }),
+  }, {
+    openCommit: (hash) => {
+      const { git: target, gitDirectory: directory, panelRoot: root } = lineBlameTargetRef.current;
+      void openGuestCommit({
+        sha: hash,
+        directory: root ?? directory,
+        git: target,
+        currentBranch: (folder) => readCurrentBranch(target, folder),
+        nestedRepositories: listNestedRepositories,
+        supported: true,
+      }).then((result) => {
+        if (!result.ok) toast.error(t('filesView.editor.blame.openCommitFailed'));
+      });
+    },
+    copySha: (hash) => {
+      void copyTextToClipboard(hash).then((result) => {
+        if (result.ok) toast.success(t('gitView.toast.commitHashCopied'));
+        else toast.error(t('gitView.toast.copyFailed'));
+      });
+    },
+    loadBody: async (hash) => {
+      const { git: target, gitDirectory: directory } = lineBlameTargetRef.current;
+      if (!directory || !target.getGitLog) return '';
+      return (await target.getGitLog(directory, { maxCount: 1, to: hash })).all[0]?.body ?? '';
+    },
+  }), [t, timeFormat]);
 
   const pinPreviewOnEditRef = React.useRef<() => void>(() => {});
   pinPreviewOnEditRef.current = () => {
@@ -207,12 +266,17 @@ export function useFileEditorExtensions({ editor, fileComments, fileLanguage, mo
         close: t('filesView.editor.gitHunk.close'),
       }),
       highlightSelectionMatches({ highlightWordAroundCursor: true, minSelectionLength: 2 }),
+      highlightActiveLine(),
+      highlightActiveLineGutter(),
       pinPreviewOnEditExtension,
       bracketAids(),
       indentGuides(),
       importLinksExtension,
       codeSelectionComment.extension,
     );
+    if (lineBlameEnabled) {
+      extensions.push(lineBlameExtension);
+    }
     if (isLintedJsonPath(selectedFile.path)) {
       extensions.push(jsonSyntaxLint(t('filesView.editor.jsonSyntaxError'), {
         error: currentTheme.colors.status.error,
@@ -238,7 +302,7 @@ export function useFileEditorExtensions({ editor, fileComments, fileLanguage, mo
       }));
     }
     return extensions;
-  }, [currentTheme, selectedFile?.path, staticLanguageExtension, dynamicLanguageExtension, wrapLines, isMobile, nudgeEditorSelectionAboveKeyboard, editorFontSize, pinPreviewOnEditExtension, fileEditorKeymap, t, importLinksExtension, codeSelectionComment.extension]);
+  }, [currentTheme, selectedFile?.path, staticLanguageExtension, dynamicLanguageExtension, wrapLines, isMobile, nudgeEditorSelectionAboveKeyboard, editorFontSize, pinPreviewOnEditExtension, fileEditorKeymap, t, importLinksExtension, codeSelectionComment.extension, lineBlameEnabled, lineBlameExtension]);
 
   const pierreTheme = React.useMemo(
     () => ({ light: ensurePierreThemeRegistered(lightTheme), dark: ensurePierreThemeRegistered(darkTheme) }),

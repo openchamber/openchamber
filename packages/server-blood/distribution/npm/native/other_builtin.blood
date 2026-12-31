@@ -1,0 +1,112 @@
+namespace core
+
+priv fn waits_fired(c: Call, row: u64, text: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let wake = c.object()?
+    c.set(wake, "messageID", c.null())?
+    c.set(wake, "outcome", c.string("fired")?)?
+    c.set(wake, "summary", text)?
+    c.set(row, "wake", wake)?
+}
+
+pub fn waits_mark(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    for i in 0..other_length(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        if core.napi.js_type(c.env, c.get(row, "guestId")?)? != .Null || !core.napi.js_is(c.env, c.get(row, "type")?, "timer")? { continue }
+        let minutes = c.get(c.get(row, "args")?, "minutes")?
+        waits_fired(c, row, c.method(waits_duration(c, "", minutes, "minute")?, "concat", [c.string(" passed.")?])?)?
+    }
+    c.undefined()
+}
+
+pub fn waits_prepare(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let args = c.arg(1)
+    let automation = c.arg(2)
+    let alarm = c.arg(3)
+    let started = c.call(c.arg(4), c.undefined(), [])?
+    let id = dispatch_line(c, "wait_", c.call(c.arg(5), c.undefined(), [])?)?
+    let row = c.object()?
+    c.set(row, "id", id)?
+    c.set(row, "sessionID", c.get(input, "sessionID")?)?
+    c.set(row, "directory", if dispatch_flag(c, input, "directory")? { c.get(input, "directory")? } else { c.null() })?
+    c.set(row, "guestId", c.null())?
+    c.set(row, "extensionName", c.null())?
+    let next = c.undefined()
+    let delay = 60000.0
+    if core.napi.js_truthy(c.env, alarm)? {
+        for key in ["type", "title", "label", "args", "state"] { c.set(row, key, c.get(alarm, key)?)? }
+        delay = core.napi.js_f64(c.env, c.get(alarm, "firstCheckInMs")?)?
+        next = c.string("The first matching condition wakes you once with your note. End your turn when you have nothing else to do.")?
+    } else {
+        let minutes = c.get(args, "minutes")?
+        let length = waits_duration(c, "", minutes, "minute")?
+        c.set(row, "args", args)?
+        if core.napi.js_truthy(c.env, automation)? {
+            c.set(row, "type", c.string("script")?)?
+            c.set(row, "title", c.string("Script")?)?
+            c.set(row, "label", dispatch_line(c, "every ", length)?)?
+            let state = c.object()?
+            c.set(state, "automationID", automation)?
+            c.set(row, "state", state)?
+            next = c.method(c.string("The script runs every ")?, "concat", [length, c.string(" for up to ")?, c.get(args, "hours")?,
+                c.string(" h, and a message arrives in this session when it returns a wake. One wake ends the wait. End your turn now if you have nothing else to do; never wait with a sleep loop.")?])?
+        } else {
+            c.set(row, "type", c.string("timer")?)?
+            c.set(row, "title", c.string("Timer")?)?
+            c.set(row, "label", c.method(c.string("")?, "concat", [minutes, c.string(" min")?])?)?
+            c.set(row, "state", c.null())?
+            delay = core.napi.js_f64(c.env, minutes)? * 60000.0
+            next = c.method(c.string("A message arrives in this session in ")?, "concat", [length,
+                c.string(". One wake ends the wait: call wait.start again only for something still pending that will not wake you itself. If a wake is already arranged, stop this timer with wait.stop and waitId \"")?,
+                id, c.string("\". End your turn now if you have nothing else to do.")?])?
+        }
+    }
+    c.set(row, "startedAt", started)?
+    c.set(row, "nextCheckAt", c.number(core.napi.js_f64(c.env, started)? + delay)?)?
+    for key in ["failingSince", "wake"] { c.set(row, key, c.null())? }
+    let result = c.object()?
+    c.set(result, "record", row)?
+    c.set(result, "next", next)?
+    result
+}
+
+pub fn waits_script_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.arg(0)
+    let check = c.arg(1)
+    let deps = c.arg(2)
+    let now = c.get(deps, "now")?
+    let end = c.get(deps, "endWait")?
+    if !core.napi.js_truthy(c.env, check)? {
+        if core.napi.js_type(c.env, c.get(row, "failingSince")?)? == .Null {
+            c.set(row, "failingSince", c.call(now, c.undefined(), [])?)?
+        }
+        let elapsed = core.napi.js_f64(c.env, c.call(now, c.undefined(), [])?)? - alarm_value(c, c.get(row, "failingSince")?)?
+        if elapsed >= core.napi.js_f64(c.env, c.get(deps, "failureLimitMs")?)? {
+            return c.call(end, c.undefined(), [row, c.get(deps, "failingReason")?])?
+        }
+    } else {
+        c.set(row, "failingSince", c.null())?
+        if !core.napi.js_truthy(c.env, c.call(c.get(deps, "isCurrent")?, c.undefined(), [row])?)? || dispatch_flag(c, row, "wake")? { return c.undefined() }
+        let kind = c.get(check, "kind")?
+        if core.napi.js_is(c.env, kind, "fired")? {
+            waits_fired(c, row, c.get(check, "summary")?)?
+            return c.undefined()
+        }
+        if core.napi.js_is(c.env, kind, "ended")? { return c.call(end, c.undefined(), [row, c.get(check, "reason")?])? }
+    }
+    let at = core.napi.js_f64(c.env, c.call(now, c.undefined(), [])?)?
+    let amount = c.get(c.get(row, "args")?, "minutes")?
+    let minutes = c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [amount])?
+    let delay = c.method(core.napi.js_global(c.env, "Math")?, "min", [c.number(60000.0)?, c.number(core.napi.js_f64(c.env, minutes)? * 60000.0)?])?
+    c.set(row, "nextCheckAt", c.number(at + core.napi.js_f64(c.env, delay)?)?)?
+    if core.napi.js_truthy(c.env, check)? {
+        let state = c.object()?
+        c.set(state, "automationID", c.arg(4))?
+        let previous = c.call(c.arg(3), c.undefined(), [c.get(row, "state")?])?
+        let latest = c.call(c.arg(3), c.undefined(), [check])?
+        let _ = c.method(core.napi.js_global(c.env, "Object")?, "assign", [state, previous, latest])?
+        c.set(row, "state", state)?
+    }
+    c.undefined()
+}

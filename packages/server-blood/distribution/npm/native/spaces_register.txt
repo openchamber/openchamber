@@ -1,0 +1,2 @@
+spaces.registerGuest guest_register call
+spaces.unregisterGuest guest_unregister call

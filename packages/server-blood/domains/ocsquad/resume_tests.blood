@@ -1,0 +1,110 @@
+namespace ocsquad
+
+priv fn legacy_restart() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native, Files } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("squad-restart")?
+    defer temp.close_quiet()
+    let dir = temp.join("private")?
+    let db = ocorchestrator.open(dir)?
+    defer db.close()
+    let p = json(r#"{"version":1,"poolId":"pool_old","revision":4,"owner":"owner","state":"running","goal":"Inspect","roles":[{"name":"verify","model":"fixture/local"}],"limit":32,"knowledge":[],"outbox":[],"approvedModels":["fixture/local"],"tasks":[{"key":"read","state":"queued","brief":"Read"},{"key":"check","role":"verify","brief":"Check","state":"running","attempts":1,"attempt":{"profile":{"name":"verify","model":"fixture/local"},"prompt":"Check","fence":"old","resolution":{"decision":"limit","reason":"Try again"}}}]}"#)
+    put(mut p,"directory",dir)
+    db.run("INSERT INTO pools(id,owner,active,body,summary) VALUES('pool_old','owner',1,?,'{}')",[.Text(p.encode())])?
+    let s = Scope { enabled:true, session:"owner", fence:.None, receipt:"", scheduler:true,
+        directory:dir.clone(), pid:1, now:123, nonce:"restart", machine:.None, temp:dir.clone() }
+    let ticket = latest_entry(apply(db,s,"reconnect",obj())?.body,"tickets")
+    assert(text(ticket,"requestId") == "old" && flag(ticket,"stopping"))
+    let restored = load(db,"pool_old")?
+    let check = task(restored,"check")
+    let a = get(check,"attempt")
+    assert(flag(check,"legacyVerify") && text(get(a,"resolution"),"decision") == "retry")
+    assert(get(a,"admitted") == .Bool(false) && text(a,"prompt") == "Check")
+    assert(text(task(restored,"read"),"role") == "execute" && has(task(restored,"read"),"attempts"))
+}
+
+test "restart preserves a legacy claim and converts its old correction limit resolution" {
+    provide { std.sys.Host, ocorchestrator.Native, Files } {
+        let result: Option<()> = try legacy_restart()
+        assert(result.is_some())
+    }
+}
+
+priv fn parked_restart() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native, Files } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("squad-park")?
+    defer temp.close_quiet()
+    let dir = temp.join("private")?
+    let db = ocorchestrator.open(dir)?
+    defer db.close()
+    let p = json(r#"{"version":1,"poolId":"pool_wait","revision":4,"owner":"owner","state":"running","goal":"Inspect","requests":[{"batch":1,"outcome":"Inspect","authority":"Read"}],"roles":[{"name":"coordinator","model":"fixture/local"},{"name":"execute","model":"fixture/local"}],"limit":1,"knowledge":[],"outbox":[],"approvedModels":["fixture/local"],"tasks":[{"key":"read","state":"queued","brief":"Read"},{"key":"coordinator","role":"coordinator","brief":"Inspect","state":"running","attempts":1,"attempt":{"profile":{"name":"coordinator","model":"fixture/local"},"prompt":"Inspect","fence":"claim","admitted":true,"sessionId":"ses_c","updates":[{"state":"waiting","summary":"Waiting for read","waitingOn":["read"]}]}}]}"#)
+    put(mut p,"directory",dir)
+    db.run("INSERT INTO pools(id,owner,active,body,summary) VALUES('pool_wait','owner',1,?,'{}')",[.Text(p.encode())])?
+    let s = Scope { enabled:true, session:"owner", fence:.None, receipt:"", scheduler:true,
+        directory:dir.clone(), pid:1, now:123, nonce:"restart", machine:.None, temp:dir.clone() }
+    let end = json(r#"{"runId":"pool_wait","agentKey":"coordinator","requestId":"claim","idleId":"idle_1","boundary":{"session":"ses_c","fence":"claim","idle":true,"jobs_clear":true,"grace_elapsed":true}}"#)
+    assert(apply(db,s,"end",end)?.body == .Bool(true))
+    assert(apply(db,s,"end",end)?.body == .Bool(false))
+    let restored = apply(db,s,"reconnect",obj())?.body
+    assert(get(restored,"tickets").len() == 0 && get(restored,"notes").len() == 0)
+    let manager = task(load(db,"pool_wait")?,"coordinator")
+    assert(text(manager,"state") == "done" && text(get(latest_entry(manager,"history"),"report"),"state") == "waiting")
+    s.scheduler = false
+    let target = json(r#"{"squadId":"squad_wait"}"#)
+    assert(apply(db,s,"squad.stop",target)?.status == 200)
+    assert(text(load(db,"pool_wait")?,"state") == "stopped")
+    assert(apply(db,s,"squad.resume",target)?.status == 200)
+    let resumed = load(db,"pool_wait")?
+    assert(text(task(resumed,"coordinator"),"state") == "queued" && text(task(resumed,"read"),"state") == "queued")
+}
+
+test "a waiting coordinator parks once across reconnect and resumes after stop" {
+    provide { std.sys.Host, ocorchestrator.Native, Files } {
+        let result: Option<()> = try parked_restart()
+        assert(result.is_some())
+    }
+}
+
+test "stopped squads keep cancelled work excluded and restore outstanding lead questions" {
+    let s = Scope { enabled:true, session:"owner", fence:.None, receipt:"", scheduler:false,
+        directory:"/fixture", pid:1, now:123, nonce:"stop", machine:.None, temp:"/fixture" }
+    let p = json(r#"{"poolId":"pool_resume","state":"running","requests":[{"batch":1,"outcome":"Review","authority":"Read","rejected":2}],"tasks":[{"key":"coordinator","state":"done"},{"key":"skip","state":"cancelled"},{"key":"ask","state":"blocked","question":"Which?","requireAcceptance":true},{"key":"work","state":"queued","firstEnding":{"state":"stopped"},"history":[{"finishedAt":5}]},{"key":"done","state":"done","accepted":true},{"key":"reply","replyTo":"done","state":"queued"}]}"#)
+    stop_squad(mut p,s)
+    assert(text(p,"state") == "stopped")
+    p = json(p.encode())
+    assert(resume_stopped(mut p,s) == "")
+    assert(text(p,"state") == "running" && !has(p,"stoppedTasks"))
+    assert(num(current_request(p),"rejected") == 0 && text(task(p,"coordinator"),"state") == "queued")
+    assert(text(task(p,"skip"),"state") == "cancelled" && text(task(p,"reply"),"state") == "cancelled")
+    assert(flag(task(p,"done"),"accepted"))
+    assert(text(task(p,"ask"),"question") == "Which?" && text(task(p,"ask"),"state") == "blocked")
+    assert(get(p,"outbox").len() == 1 && text(latest_entry(p,"outbox"),"key") == "ask")
+    let work = task(p,"work")
+    assert(flag(work,"continueAfterQuestion") && !has(work,"firstEnding") && num(work,"queuedAt") == 123)
+}
+
+test "legacy stop history never reopens a cancelled or answered question" {
+    let p = json(r#"{"roles":[{"name":"check","worker":"fresh"}]}"#)
+    let t = json(r#"{"key":"read","state":"cancelled","history":[{"finishedAt":12,"report":{"state":"needs-decision","question":"Where?"}}]}"#)
+    let cancelled = t.clone()
+    append(mut cancelled,"decisions",json(r#"{"action":"cancel","at":13}"#))
+    restore_member(mut cancelled,p,[],21)
+    assert(text(cancelled,"state") == "cancelled")
+    let answered = t.clone()
+    put(mut answered,"answer","Here")
+    restore_member(mut answered,p,[],21)
+    assert(text(answered,"state") == "queued" && !has(answered,"question"))
+    restore_member(mut t,p,[],21)
+    assert(text(t,"state") == "blocked" && text(t,"question") == "Where?")
+    let fresh = json(r#"{"key":"test","role":"check","state":"cancelled","history":[{"finishedAt":12}]}"#)
+    restore_member(mut fresh,p,[],21)
+    assert(text(fresh,"state") == "queued" && !has(fresh,"continueAfterQuestion"))
+}
+
+test "stopping snapshots unanswered reports but waits for every claim to drain" {
+    let s = Scope { enabled:true, session:"owner", fence:.None, receipt:"", scheduler:false,
+        directory:"/fixture", pid:1, now:123, nonce:"stop", machine:.None, temp:"/fixture" }
+    let p = json(r#"{"state":"running","requests":[{"batch":1,"outcome":"Inspect"}],"tasks":[{"key":"coordinator","state":"done"},{"key":"live","state":"running","attempt":{"report":{"state":"needs-decision","question":"Which?"}}},{"key":"answered","state":"running","attempt":{"questionAnswered":true,"report":{"state":"needs-decision","question":"Old?"}}},{"key":"skip","state":"running","attempt":{"resolution":{"decision":"cancel"}}}]}"#)
+    stop_squad(mut p,s)
+    assert(text(p,"state") == "stopping" && resume_stopped(mut p,s) != "")
+    let snapshot = items(p,"stoppedTasks")
+    assert(text(find(snapshot,"key","live"),"question") == "Which?")
+    assert(!has(find(snapshot,"key","answered"),"question") && find(snapshot,"key","skip").is_null())
+}

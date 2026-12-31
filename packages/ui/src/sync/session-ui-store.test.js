@@ -6,6 +6,7 @@ import { isWaitingSteer } from '@/lib/opencode/model';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useSessionWorktreeStore } from './session-worktree-store';
+import { vscodeFileAttachment } from './input-store';
 import { expandSlashCommandGoalObjective, materializeOpenDraftSession, resolveSendSelection, routeMessage, useSessionUIStore } from './session-ui-store';
 import { ChildStoreManager } from './child-store';
 import { getAllSyncSessions, setSyncRefs } from './sync-refs';
@@ -575,6 +576,25 @@ describe('sendMessage captured target', () => {
     expect(calls[0].runtimeKey).toBe(getRuntimeKey());
     expect(calls[0].id).toBe('session-captured');
     expect(calls[0].directory).toBe('/captured/project');
+  });
+
+  test('uses the VS Code file size for direct video and keeps an unknown-size reference path-only', async () => {
+    const previous = useConfigStore.getState().getModelMetadata;
+    useConfigStore.setState({ getModelMetadata: (providerId, id) => ({ providerId, id, modalities: { input: ['text', 'video'] } }) });
+    try {
+      const attachments = [
+        vscodeFileAttachment('a', '/repo/known.mp4', 'known.mp4', 20 * 1024 * 1024),
+        vscodeFileAttachment('b', '/repo/unknown.mp4', 'unknown.mp4', 0),
+      ];
+      await useSessionUIStore.getState().sendMessage('Watch', 'google', 'gemini', undefined, attachments);
+      const [video, copy, path] = calls[0].files;
+      expect(calls[0].files).toHaveLength(3);
+      expect(video.url).toBe('file:///repo/known.mp4');
+      expect(atob(copy.url.split(',')[1])).toContain('20971520 bytes');
+      expect(atob(path.url.split(',')[1])).toContain('unknown.mp4');
+    } finally {
+      useConfigStore.setState({ getModelMetadata: previous });
+    }
   });
 
   // The send path defers a waiting question only after a plain prompt reached its session (#5391).
@@ -2096,6 +2116,8 @@ describe('setCurrentSession and the one-project picker', () => {
 });
 
 describe('routeMessage skill invocation', () => {
+  let state;
+  let originalBackground;
   // OpenCode 2.x accepts skills as prompt attachments, separately from commands.
   const sendCommandCalls = [];
   const sendMessageCalls = [];
@@ -2115,13 +2137,10 @@ describe('routeMessage skill invocation', () => {
     liveLookup = async () => [];
 
     // Minimal optimistic + connection machinery so routeMessage can dispatch.
+    originalBackground = opencodeClient.backgroundSessionWork;
+    state = { session: [], message: {}, part: {}, session_status: {} };
     const childStore = {
-      getState: () => ({
-        session: [],
-        message: {},
-        part: {},
-        session_status: {},
-      }),
+      getState: () => state,
       setState: () => {},
     };
     const childStores = {
@@ -2161,11 +2180,62 @@ describe('routeMessage skill invocation', () => {
   });
 
   afterEach(() => {
+    opencodeClient.backgroundSessionWork = originalBackground;
     opencodeClient.sendCommand = originalSendCommand;
     opencodeClient.sendMessage = originalSendMessage;
     opencodeClient.listCommands = originalListCommands;
     useSkillsStore.setState({ skills: [], skillsByDirectory: {}, skillsCompleteByDirectory: {}, loadSkills: originalLoadSkills });
     useCommandsStore.setState({ commands: [], commandsByDirectory: {} });
+  });
+
+  test('each admitted steer moves work still blocking its own session, including work started during send', async () => {
+    const prompt = { sessionId: 's', directory: '/skills/project', content: 'change course', providerID: 'p', modelID: 'm', delivery: 'steer' };
+    state.session_status.s = { type: 'busy' };
+    const moves = [];
+    opencodeClient.backgroundSessionWork = async (...args) => {
+      moves.push(args);
+      if (moves.length === 1) throw new Error('offline');
+    };
+    // No tool events have arrived yet. The server already knows what is blocking.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const before = moves.length;
+      opencodeClient.sendMessage = async () => {
+        expect(moves).toHaveLength(before);
+      };
+      await routeMessage(prompt);
+      expect(moves).toHaveLength(before + 1);
+      expect(moves.at(-1)).toEqual(['s', '/skills/project']);
+    }
+    opencodeClient.sendMessage = async () => {};
+    await routeMessage({ ...prompt, delivery: undefined });
+    await routeMessage({ ...prompt, sessionId: 'other' });
+    opencodeClient.sendMessage = async () => { throw new Error('rejected'); };
+    await expect(routeMessage(prompt)).rejects.toThrow('rejected');
+    opencodeClient.sendMessage = async ({ messageId }) => {
+      state.message.s = [{ id: messageId, role: 'user', sessionID: 's', time: { created: 1 } }];
+    };
+    await routeMessage(prompt);
+    expect(moves).toHaveLength(3);
+  });
+
+  test('a lost response moves work only if the recovered steer is still waiting', async () => {
+    const original = opencodeClient.getSessionMessages;
+    const moves = [];
+    state.session_status.s = { type: 'busy' };
+    opencodeClient.backgroundSessionWork = async (id) => { moves.push(id); };
+    try {
+      for (const waiting of [false, true]) {
+        opencodeClient.sendMessage = async ({ messageId }) => {
+          const info = { id: messageId, role: 'user', sessionID: 's', time: { created: 1 }, ...(waiting && { pending: true, steer: true }) };
+          opencodeClient.getSessionMessages = async () => ({ items: [{ info, parts: [] }] });
+          throw Object.assign(new Error('gateway timeout'), { status: 504 });
+        };
+        await routeMessage({ sessionId: 's', directory: '/skills/project', content: 'change course', providerID: 'p', modelID: 'm', delivery: 'steer' });
+        expect(moves).toEqual(waiting ? ['s'] : []);
+      }
+    } finally {
+      opencodeClient.getSessionMessages = original;
+    }
   });
 
   test('a newline or tab after the slash word keeps the text a plain prompt', async () => {

@@ -30,7 +30,7 @@
  * cycle yields one cold visit per session.
  */
 
-import { spawn } from "node:child_process"
+import { profileSessions } from "./perf/isolated-server.mjs"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import process from "node:process"
@@ -592,27 +592,14 @@ const printComparison = (current, baseline) => {
 
 const fmt = (value) => (value === null || value === undefined ? "-" : `${Math.round(value)}ms`)
 
-const CLI_PATH = resolve(import.meta.dirname, "../packages/web/bin/cli.js")
-
-const runSessionCli = (url, args) => new Promise((resolveRun, reject) => {
-  const child = spawn(process.execPath, [CLI_PATH, "session", ...args, "--port", new URL(url).port, "--json"], { stdio: ["ignore", "pipe", "pipe"] })
-  let stdout = ""
-  child.stdout.on("data", (chunk) => { stdout += chunk })
-  child.on("error", reject)
-  child.on("close", (code) => {
-    try { resolveRun(JSON.parse(stdout)) } catch { reject(new Error(`session ${args[0]} exited with ${code}: ${stdout.slice(0, 300)}`)) }
-  })
-})
-
 /** Sends a prompt to each stream session unless it is already busy; resolves once all are busy. */
 const ensureStreaming = async (options) => (await Promise.all(options.stream.map((sessionId) => ensureSessionStreaming(options, sessionId)))).every(Boolean)
 
 const ensureSessionStreaming = async (options, sessionId) => {
-  const base = ["--session", sessionId, "--dir", options.dir]
-  const busy = async () => (await runSessionCli(options.url, ["status", ...base]))?.sessionStatus?.type === "busy"
+  const sessions = profileSessions(new URL(options.url).port, options.dir)
+  const busy = () => sessions.busy(sessionId)
   if (await busy()) return true
-  const sent = await runSessionCli(options.url, ["send", ...base, "--prompt", "Keep going with the next part.", "--model", options.streamModel])
-  if (sent?.status !== "ok") throw new Error(`Could not start the stream: ${JSON.stringify(sent).slice(0, 300)}`)
+  await sessions.send(sessionId, "Keep going with the next part.", { model: options.streamModel })
   for (let attempt = 0; attempt < 20; attempt += 1) {
     if (await busy()) { await wait(1500); return true }
     await wait(250)
@@ -621,11 +608,18 @@ const ensureSessionStreaming = async (options, sessionId) => {
 }
 
 /** Which of the message ids painted after a click belong to `sessionId` (null: unknown). */
-const classifySeen = async (options, sessionId, seen) => Promise.all(seen.map(async (entry) => {
-  if (!options.dir) return { ...entry, own: null }
-  const response = await fetch(`${options.url}/api/session/${sessionId}/message/${entry.id}?directory=${encodeURIComponent(options.dir)}`)
-  return { ...entry, own: response.status === 200 ? true : response.status === 404 ? false : null }
-}))
+const classifySeen = async (options, sessionId, seen) => {
+  if (!options.dir) return seen.map(entry => ({ ...entry, own: null }))
+  const sessions = profileSessions(new URL(options.url).port, options.dir)
+  return Promise.all(seen.map(async (entry) => {
+    try {
+      await sessions.request(`session/${encodeURIComponent(sessionId)}/message/${encodeURIComponent(entry.id)}?directory=${encodeURIComponent(options.dir)}`)
+      return { ...entry, own: true }
+    } catch (error) {
+      return { ...entry, own: error.status === 404 ? false : null }
+    }
+  }))
+}
 
 const main = async () => {
   const options = parseArgs(process.argv.slice(2))

@@ -1,0 +1,5 @@
+sessionRuntime.moveInput sr_move_input call
+sessionRuntime.startRef sr_start_ref call
+sessionRuntime.checkout sr_checkout call
+sessionRuntime.moveResult sr_move_result call
+sessionRuntime.stash sr_stash call

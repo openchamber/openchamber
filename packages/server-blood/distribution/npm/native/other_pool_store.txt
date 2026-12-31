@@ -1,0 +1,6 @@
+pools.plan pool_plan call
+pools.queue pool_queue call
+pools.detail pool_detail call
+pools.publicMessage pool_public_message call
+pools.hasMessages pool_has_messages call
+pools.decode pool_decode call

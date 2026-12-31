@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 
 import { z } from 'zod';
+import { machineFileKeySchema } from '../nodes/machine-file-key.js';
 
 import { importEcdhPublicKey } from '../relay/e2ee.js';
 import type { RelayIdentity } from '../relay/identity.js';
@@ -14,12 +15,7 @@ export const SEALED_PROJECT_FILES_CAPABILITY = 'node.project-files.sealed.v1';
 export const SEALED_PROJECT_FILES_ROUTE = '/api/openchamber/node/projects/files/sealed-copy';
 export const PROJECT_FILES_SEAL_PURPOSE = 'project-files';
 
-export const machineFileKeySchema = z.object({
-  kty: z.literal('EC'),
-  crv: z.literal('P-256'),
-  x: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
-  y: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
-});
+export { machineFileKeySchema };
 type MachineFileKey = z.infer<typeof machineFileKeySchema>;
 
 const proofSchema = z.object({

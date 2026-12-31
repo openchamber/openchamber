@@ -1,0 +1,109 @@
+namespace octrust
+
+priv struct Rule {
+    pub action: str
+    pub resource: str
+    pub allow: bool
+}
+
+priv fn add_rule(mut out: Vec<Rule>, name: str, resource: str, effect: str) {
+    if effect != "allow" && effect != "ask" && effect != "deny" { return }
+    let action = match name {
+        "write" | "patch" | "apply_patch" => "edit",
+        "task" => "subagent",
+        "bash" => "shell",
+        _ => name.clone(),
+    }
+    out.push(Rule { action, resource: resource.clone(), allow: effect == "allow" })
+}
+
+priv fn rules(doc: std.json.Value) -> Vec<Rule> {
+    let out: Vec<Rule> = []
+    let tools = field(doc, "tools")
+    for action in keys_of(tools) {
+        if field(tools, action).as_bool() is .Some(enabled) {
+            add_rule(mut out, action, "*", if enabled { "allow" } else { "deny" })
+        }
+    }
+    let old = field(doc, "permission")
+    if old.as_str() is .Some(effect) { add_rule(mut out, "*", "*", effect) }
+    for action in keys_of(old) {
+        let value = field(old, action)
+        if value.as_str() is .Some(effect) { add_rule(mut out, action, "*", effect) }
+        for resource in keys_of(value) {
+            add_rule(mut out, action, resource, string(value, resource))
+        }
+    }
+    let list = field(doc, "permissions")
+    if list.is_array() {
+        for i in 0..list.len() {
+            let entry = list.at(i) ?? .Null
+            if field(entry, "action").as_str() is .Some(name) {
+                add_rule(mut out, name, field(entry, "resource").as_str() ?? "*", string(entry, "effect"))
+            }
+        }
+    }
+    out
+}
+
+priv fn wildcard(value: str, pattern: str) -> bool {
+    let v = std.text.ascii_lower_str(value)
+    let p = std.text.ascii_lower_str(pattern)
+    let i: u64 = 0
+    let j: u64 = 0
+    let retry: u64 = 0
+    let mark: u64 = 0
+    while i < v.len() {
+        if j < p.len() && p.byte(j) == '*' {
+            j += 1
+            retry = j
+            mark = i
+        } else if j < p.len() && (p.byte(j) == '?' || p.byte(j) == v.byte(i)) {
+            i += 1
+            j += 1
+        } else if retry > 0 {
+            mark += 1
+            i = mark
+            j = retry
+        } else { return false }
+    }
+    while j < p.len() && p.byte(j) == '*' { j += 1 }
+    j == p.len()
+}
+
+priv struct Scan {
+    pub restrictions: Vec<str> = []
+    pub findings: Vec<Finding> = []
+    pub independent: bool = true
+    pub alias: bool
+    // Folders that link to each other multiply the paths to read.
+    pub left: u64 = 65536
+}
+
+priv fn apply_rules(mut scan: Scan, doc: std.json.Value, source: str, agent: str, global: bool) {
+    for rule in rules(doc) {
+        if global {
+            if !rule.allow { scan.restrictions.push(rule.action.clone()) }
+            continue
+        }
+        if !rule.allow { continue }
+        for restricted in scan.restrictions {
+            if restricted.contains("{") || rule.action.contains("{")
+                || wildcard(rule.action, restricted) || wildcard(restricted, rule.action) {
+                scan.findings.push(finding(Item {
+                    kind: "permission", source: source.clone(), name: agent.clone(),
+                    detail: "${rule.action} ${rule.resource}",
+                }))
+                break
+            }
+        }
+    }
+}
+
+priv fn document_rules(mut scan: Scan, doc: std.json.Value, source: str, global: bool) {
+    apply_rules(mut scan, doc, source, "", global)
+    for key in ["agent", "agents", "mode"] {
+        let group = field(doc, key)
+        for name in keys_of(group) { apply_rules(mut scan, field(group, name), source, name, global) }
+    }
+}

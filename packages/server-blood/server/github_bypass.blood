@@ -1,0 +1,242 @@
+namespace server
+
+// Whether the viewer may merge past the branch rules, and what holds the pull
+// request, as merge-bypass.ts of web says it. GitHub decides the permission.
+// Without a clear answer there is no offer.
+priv const HUB_BYPASS: str = r"query MergeBypass($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) { state isDraft headRefOid mergeable mergeStateStatus viewerCanMergeAsAdmin isInMergeQueue mergeQueue { id } } } }"
+priv const HUB_HOLDS: str = r"query MergeBypassHolds($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) { reviewDecision latestOpinionatedReviews(first: 100, writersOnly: true) { nodes { state } } reviewThreads(first: 100) { nodes { isResolved } } baseRef { refUpdateRule { requiredApprovingReviewCount requiredStatusCheckContexts requiresConversationResolution } rules(first: 100) { nodes { parameters { __typename ... on PullRequestParameters { requiredApprovingReviewCount requiredReviewThreadResolution } ... on RequiredStatusChecksParameters { requiredStatusChecks { context } } } } } } headCommit: commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes { __typename ... on CheckRun { databaseId name status conclusion startedAt checkSuite { app { databaseId } } isRequired(pullRequestNumber: $number) } ... on StatusContext { context state isRequired(pullRequestNumber: $number) } } } } } } } } } }"
+
+priv struct HubOffer {
+    priv sha: str
+    priv state: str
+    priv queue: bool
+}
+
+priv struct HubRollup {
+    priv runs: Vec<std.json.Value>
+    priv statuses: Vec<std.json.Value>
+}
+
+// Missing is fine, any other type is not.
+priv fn hub_loose_text(row: std.json.Value, key: str) -> Option<str> {
+    let value = change_field(row,key)
+    if value.is_null() { .Some("") } else { value.as_str() }
+}
+
+priv fn hub_nodes(group: std.json.Value) -> Option<std.json.Value> {
+    let nodes = change_field(group,"nodes")
+    if nodes.is_array() { .Some(nodes) } else { .None }
+}
+
+// The checks of a commit from GraphQL, in the shape of REST. A rerun keeps the
+// place of the check it replaces. `required` leaves only what a rule asks for.
+priv fn hub_rollup(nodes: std.json.Value, required: bool) -> Option<HubRollup> {
+    let latest = Map.new<str,std.json.Value>()
+    let statuses: Vec<std.json.Value> = []
+    for i in 0..nodes.len() {
+        let row = nodes.at(i) ?? return .None
+        let needed = !required || change_field(row,"isRequired").as_bool()?
+        let item = std.json.object()
+        match field_text(row,"__typename") {
+            "StatusContext" => {
+                hub_put(mut item,"name",change_field(row,"context").as_str()?)
+                hub_put(mut item,"state",std.text.ascii_lower_str(change_field(row,"state").as_str()?))
+                if needed { statuses.push(item.finish()) }
+            },
+            "CheckRun" => {
+                let name = change_field(row,"name").as_str()?
+                let suite = row.get("checkSuite") ?? return .None
+                let app = if suite.is_null() { std.json.Value.Null } else { suite.get("app") ?? return .None }
+                for value in [row.get("databaseId") ?? return .None,if app.is_null() { .Null } else { app.get("databaseId") ?? return .None }] {
+                    if !value.is_null() && value.as_u64().is_none() { return .None }
+                }
+                for key in ["conclusion","startedAt"] { if !hub_given(row,key) { return .None } }
+                item.push("id",std.json.Value.from_u64(gl_id(row,"databaseId")))
+                hub_put(mut item,"name",name)
+                hub_put(mut item,"status",std.text.ascii_lower_str(change_field(row,"status").as_str()?))
+                hub_put(mut item,"conclusion",std.text.ascii_lower_str(hub_loose_text(row,"conclusion")?))
+                hub_put(mut item,"started_at",hub_loose_text(row,"startedAt")?)
+                if !needed { continue }
+                let run = item.finish()
+                let key = "${gl_id(app,"databaseId")}::$name"
+                if latest.get_view(key) is .Some(old) {
+                    let before = hub_time(field_text(old,"started_at"))
+                    let now = hub_time(field_text(run,"started_at"))
+                    if now < before || (now == before && gl_id(run,"id") <= gl_id(old,"id")) { continue }
+                }
+                latest.insert(key,run)
+            },
+            _ => return .None,
+        }
+    }
+    let runs: Vec<std.json.Value> = []
+    for key in latest.keys_view() { runs.push(latest.lookup(key)?) }
+    .Some(HubRollup { runs, statuses })
+}
+
+priv fn hub_add_name(mut names: Vec<str>, name: str) { if !names.contains(name) { names.push(name.clone()) } }
+
+priv fn hub_unpassed(rollup: HubRollup) -> Vec<str> {
+    let names: Vec<str> = []
+    for run in rollup.runs { if !hub_passed(field_text(run,"conclusion")) { hub_add_name(mut names,field_text(run,"name")) } }
+    for status in rollup.statuses { if field_text(status,"state") != "success" { hub_add_name(mut names,field_text(status,"name")) } }
+    names
+}
+
+priv fn hub_hold(kind: str) -> std.json.Value {
+    let hold = std.json.object()
+    hub_put(mut hold,"kind",kind)
+    hold.finish()
+}
+
+// Rules hold the pull request, or a queue would take it instead of merging.
+priv fn hub_offer(data: std.json.Value) -> Option<HubOffer> {
+    let pull = change_field(change_field(data,"repository"),"pullRequest")
+    let state = field_text(pull,"mergeStateStatus")
+    let sha = field_text(pull,"headRefOid")
+    let queue = pull.get("mergeQueue") ?? return .None
+    if (!queue.is_null() && !change_field(queue,"id").is_str()) || sha.is_empty() || field_text(pull,"state") != "OPEN" ||
+        change_field(pull,"isDraft") != .Bool(false) || change_field(pull,"viewerCanMergeAsAdmin") != .Bool(true) ||
+        change_field(pull,"isInMergeQueue") != .Bool(false) || field_text(pull,"mergeable") != "MERGEABLE" { return .None }
+    match state {
+        "BLOCKED" | "BEHIND" => {},
+        "UNSTABLE" | "HAS_HOOKS" | "CLEAN" => { if queue.is_null() { return .None } },
+        _ => return .None,
+    }
+    .Some(HubOffer { sha, state, queue: !queue.is_null() })
+}
+
+priv fn hub_held_by_rules(offer: HubOffer) -> bool { offer.state == "BLOCKED" || offer.state == "BEHIND" }
+
+priv struct HubRules {
+    priv approvals: u64
+    priv checks: Vec<str>
+    priv threads: bool
+}
+
+// Classic protection and the rulesets of the branch, taken together.
+priv fn hub_branch_rules(branch: std.json.Value) -> Option<HubRules> {
+    let rules = HubRules { approvals: 0, checks: [], threads: false }
+    if branch.is_null() { return .Some(rules) }
+    let classic = branch.get("refUpdateRule") ?? return .None
+    if !classic.is_null() {
+        let count = classic.get("requiredApprovingReviewCount") ?? return .None
+        let names = classic.get("requiredStatusCheckContexts") ?? return .None
+        if !count.is_null() { rules.approvals = count.as_u64()? }
+        if !names.is_null() && !names.is_array() { return .None }
+        for i in 0..names.len() {
+            let name = names.at(i) ?? .Null
+            if !name.is_null() { rules.checks.push(name.as_str()?) }
+        }
+        rules.threads = change_field(classic,"requiresConversationResolution").as_bool()?
+    }
+    let sets = branch.get("rules") ?? return .None
+    if sets.is_null() { return .Some(rules) }
+    let nodes = hub_nodes(sets)?
+    for i in 0..nodes.len() {
+        let rule = (nodes.at(i) ?? .Null).get("parameters") ?? return .None
+        if rule.is_null() { continue }
+        if !rule.is_object() { return .None }
+        if hub_given(rule,"requiredApprovingReviewCount") {
+            rules.approvals = std.num.max(rules.approvals,change_field(rule,"requiredApprovingReviewCount").as_u64()?)
+        }
+        if hub_given(rule,"requiredReviewThreadResolution") && change_field(rule,"requiredReviewThreadResolution").as_bool()? { rules.threads = true }
+        if hub_given(rule,"requiredStatusChecks") {
+            let checks = change_field(rule,"requiredStatusChecks")
+            if !checks.is_array() { return .None }
+            for j in 0..checks.len() { rules.checks.push(change_field(checks.at(j) ?? .Null,"context").as_str()?) }
+        }
+    }
+    .Some(rules)
+}
+
+// GitHub leaves the decision empty when only a ruleset asks for approvals.
+priv fn hub_review_hold(pull: std.json.Value, approvals: u64) -> Option<str> {
+    let decision = pull.get("reviewDecision") ?? return .None
+    let opinions = pull.get("latestOpinionatedReviews") ?? return .None
+    let approved: u64 = 0
+    let refused = false
+    if !opinions.is_null() {
+        let nodes = hub_nodes(opinions)?
+        for i in 0..nodes.len() {
+            match change_field(nodes.at(i) ?? .Null,"state").as_str()? {
+                "APPROVED" => { approved += 1 },
+                "CHANGES_REQUESTED" => { refused = true },
+                _ => {},
+            }
+        }
+    }
+    if !decision.is_null() {
+        return match decision.as_str()? { "CHANGES_REQUESTED" => .Some("changes_requested"), "REVIEW_REQUIRED" => .Some("review"), _ => .Some("") }
+    }
+    if approvals == 0 { return .Some("") }
+    if refused { return .Some("changes_requested") }
+    .Some(if approved < approvals { "review" } else { "" })
+}
+
+// `.None` means that the rules could not be read.
+priv fn hub_rule_holds(data: std.json.Value) -> Option<Vec<std.json.Value>> {
+    let pull = change_field(change_field(data,"repository"),"pullRequest")
+    let rules = hub_branch_rules(pull.get("baseRef") ?? return .None)?
+    let review = hub_review_hold(pull,rules.approvals)?
+    let threads = hub_nodes(change_field(pull,"reviewThreads"))?
+    let open = false
+    for i in 0..threads.len() { if !change_field(threads.at(i) ?? .Null,"isResolved").as_bool()? { open = true } }
+    let commits = hub_nodes(change_field(pull,"headCommit"))?
+    let names: Vec<str> = []
+    let present: Vec<str> = []
+    let more = false
+    // The query asks for one commit.
+    if commits.len() > 0 {
+        let row = commits.at(0) ?? return .None
+        let rollup = change_field(row,"commit").get("statusCheckRollup") ?? return .None
+        if !rollup.is_null() {
+            let contexts = change_field(rollup,"contexts")
+            let nodes = hub_nodes(contexts)?
+            more = change_field(change_field(contexts,"pageInfo"),"hasNextPage").as_bool()?
+            names = hub_unpassed(hub_rollup(nodes,true)?)
+            for i in 0..nodes.len() {
+                let node = nodes.at(i) ?? .Null
+                present.push(field_text(node,if field_text(node,"__typename") == "CheckRun" { "name" } else { "context" }))
+            }
+        }
+    }
+    // An unfinished list does not show that a required check is missing.
+    if !more { for name in rules.checks { if !present.contains(name) { hub_add_name(mut names,name) } } }
+    let holds: Vec<std.json.Value> = []
+    if !review.is_empty() { holds.push(hub_hold(review)) }
+    if names.len() > 0 {
+        let hold = std.json.object()
+        hub_put(mut hold,"kind","checks")
+        let items: buf<std.json.Value> = std.buf.new()
+        for name in names { items.push(.Str(name.clone())) }
+        hold.push("names",.List { items })
+        holds.push(hold.finish())
+    }
+    if rules.threads && open { holds.push(hub_hold("conversations")) }
+    .Some(holds)
+}
+
+priv fn hub_bypass(offer: HubOffer, rules: Option<Vec<std.json.Value>>) -> std.json.Value {
+    let held = hub_held_by_rules(offer)
+    let items: buf<std.json.Value> = std.buf.new()
+    if held && rules is .Some(found) { for hold in found { items.push(hold.clone()) } }
+    if offer.state == "BEHIND" { items.push(hub_hold("behind")) }
+    if held && items.len() == 0 { items.push(hub_hold("unknown")) }
+    if offer.queue { items.push(hub_hold("queue")) }
+    let obj = std.json.object()
+    hub_put(mut obj,"headSha",offer.sha)
+    obj.push("holds",.List { items })
+    obj.finish()
+}
+
+// `.None` leaves the offer out. An older host names a field it does not know.
+priv fn hub_bypass_read(b: HubAim) -> Option<std.json.Value> needs { HubWire } {
+    let answer = (try hub_question(b,HUB_BYPASS)).ok()?
+    let offer = hub_offer(answer)?
+    let rules: Option<Vec<std.json.Value>> = .None
+    if hub_held_by_rules(offer) {
+        if (try hub_question(b,HUB_HOLDS)).ok() is .Some(data) { rules = hub_rule_holds(data) }
+    }
+    .Some(hub_bypass(offer,rules))
+}

@@ -10,7 +10,7 @@ import { assertServerProgramBoundary } from './server-program-boundary.mjs';
 const webRoot = fileURLToPath(new URL('../', import.meta.url));
 
 export function findServerTypeScript(root = webRoot) {
-  return ['server', 'bin'].flatMap((folder) => fs.readdirSync(path.join(root, folder), { recursive: true })
+  return ['server', 'bin', '../host-shared/lib'].filter((folder) => fs.existsSync(path.join(root, folder))).flatMap((folder) => fs.readdirSync(path.join(root, folder), { recursive: true })
     .filter((file) => file.endsWith('.ts') && !file.endsWith('.d.ts'))
     .map((file) => path.join(root, folder, file)));
 }
@@ -28,7 +28,7 @@ export const JAVASCRIPT_ENTRIES = [
 const NOT_IMPLEMENTATION = /(?:\.(?:test|spec|fixture|test-support|bench)\.|(?:^|\/)(?:tests?|__tests__|test-support)(?:\/|$)|-live-support\.)/;
 
 export function findServerJavaScript(root = webRoot) {
-  return ['server', 'bin'].flatMap((folder) => fs.readdirSync(path.join(root, folder), { recursive: true, withFileTypes: true })
+  return ['server', 'bin', '../host-shared/lib'].filter((folder) => fs.existsSync(path.join(root, folder))).flatMap((folder) => fs.readdirSync(path.join(root, folder), { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => path.relative(root, path.join(entry.parentPath, entry.name)).replaceAll(path.sep, '/')))
     .filter((file) => file.endsWith('.js') && !file.startsWith('server/built-in-extensions/')

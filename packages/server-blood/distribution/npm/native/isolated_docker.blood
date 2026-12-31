@@ -1,0 +1,250 @@
+namespace core
+
+pub fn isolated_docker_remedy(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if iso_true(c, c.arg(0), "available")? { return c.null() }
+    let system = c.text(c.arg(1))?
+    let colima = core.napi.js_type(c.env, c.call(c.arg(2), c.undefined(), [c.string("colima")?])?)? != .Null
+    let code = iso_text(c, c.arg(0), "code")?
+    if code == "docker_permission_denied" { return c.string("permission")? }
+    if code == "docker_cli_missing" {
+        if system == "darwin" {
+            if core.napi.js_type(c.env, c.call(c.arg(2), c.undefined(), [c.string("brew")?])?)? == .Null {
+                return c.string("get_brew")?
+            }
+            return c.string(if colima { "install_cli" } else { "install_all" })?
+        }
+        if system == "linux" { return c.string("linux_install")? }
+        if system == "win32" { return c.string("windows_install")? }
+    }
+    if code == "docker_daemon_unreachable" {
+        if colima && system != "win32" { return c.string("start_colima")? }
+        if system == "darwin" && core.napi.js_truthy(c.env, c.call(c.arg(3), c.undefined(), [])?)? {
+            return c.string("start_desktop")?
+        }
+        if system == "linux" { return c.string("linux_start")? }
+        if system == "win32" { return c.string("windows_start")? }
+    }
+    c.null()
+}
+
+pub fn isolated_docker_memory(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let fields = iso_values(c, c.arg(0))?
+    if fields.is_empty() || core.napi.js_type(c.env, fields[0])? != .Number { return c.null() }
+    let size = core.napi.js_f64(c.env, fields[0])?
+    if size <= 0.0 { return c.null() }
+    let colima = fields.len() > 1 && core.napi.js_truthy(c.env, c.method(c.arg(1), "test", [fields[1]])?)?
+    let desktop = fields.len() > 2 && core.napi.js_same(c.env, fields[2], c.string("Docker Desktop")?)?
+    let result = c.object()?
+    c.set(result, "bytes", fields[0])?
+    c.set(result, "engine", c.string(if colima { "colima" } else if desktop { "docker_desktop" } else { "other" })?)?
+    c.set(result, "low", c.boolean(size < 4831838208.0))?
+    result
+}
+
+pub fn isolated_colima_start(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let profile = ""
+    for row in iso_values(c, c.arg(0))? {
+        let name = iso_field(c, row, "name")?
+        if core.napi.js_type(c.env, name)? != .Text { continue }
+        let value = c.text(name)?
+        if value == "default" || profile == "" { profile = value }
+    }
+    let start = c.string("start")?
+    if profile == "" { return core.napi.js_list(c.env, [start, c.string("--memory")?, c.string("6")?])? }
+    core.napi.js_list(c.env, [start, c.string(profile)?])?
+}
+
+pub fn isolated_docker_size(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = iso_value(c, c.arg(0), "")?.trim()
+    let units: Vec<str> = ["B", "kB", "MB", "GB", "TB", "PB"]
+    let pattern = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?,
+        [c.string(r"^(\d+(?:\.\d+)?)\s*(B|kB|KB|MB|GB|TB|PB)$")?])?
+    let found = c.method(pattern, "exec", [c.string(value)?])?
+    if !core.napi.js_truthy(c.env, found)? { return c.number(0.0)? }
+    let unit = c.text(core.napi.js_at(c.env, found, 2)?)?.replace("KB", "kB")
+    let amount = c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [core.napi.js_at(c.env, found, 1)?])?
+    let multiplier: f64 = 1.0
+    for candidate in units {
+        if unit == candidate { break }
+        multiplier *= 1000.0
+    }
+    c.method(core.napi.js_global(c.env, "Math")?, "round", [c.number(core.napi.js_f64(c.env, amount)? * multiplier)?])?
+}
+
+priv fn iso_number(c: Call, obj: u64, key: str) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = iso_field(c, obj, key)?
+    if core.napi.js_type(c.env, value)? == .Number { return core.napi.js_f64(c.env, value)? }
+    0.0
+}
+
+pub fn isolated_disk_totals(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let volumes = c.arg(0)
+    let tools = c.arg(1)
+    let image = c.arg(3)
+    let pull = c.arg(5)
+    let found = core.napi.js_truthy(c.env, image)?
+    let free_image = found && !iso_true(c, image, "inUse")?
+    let state = c.object()?
+    let sizes = c.object()?
+    let tool_size: f64 = 0.0
+    let space_size: f64 = 0.0
+    let free: f64 = 0.0
+    for name in iso_values(c, c.get(tools, "volumes")?)? {
+        let usage = c.method(volumes, "get", [name])?
+        let size = iso_number(c, usage, "bytes")?
+        tool_size += size
+        if !core.napi.js_same(c.env, name, c.get(tools, "current")?)? && iso_number(c, usage, "links")? == 0.0 {
+            free += size
+        }
+    }
+    for space in iso_values(c, c.arg(2))? {
+        let key = iso_text(c, space, "spaceId")?
+        let value = c.method(volumes, "get", [c.get(space, "name")?])?
+        let size = iso_number(c, value, "bytes")?
+        space_size += size
+        c.set(sizes, key, c.number(size + iso_number(c, sizes, key)?)?)?
+    }
+    if free_image { free += iso_number(c, image, "bytes")? }
+    for old in iso_values(c, c.arg(4))? {
+        if !iso_true(c, old, "inUse")? { free += iso_number(c, old, "bytes")? }
+    }
+    c.set(state, "imageBytes", if found { c.get(image, "bytes")? } else { c.null() })?
+    c.set(state, "imagePulling", c.get(pull, "pulling")?)?
+    c.set(state, "imageFailure", if !found && !iso_true(c, pull, "pulling")? { c.get(pull, "failure")? } else { c.null() })?
+    c.set(state, "toolsBytes", c.number(tool_size)?)?
+    c.set(state, "spacesBytes", c.number(space_size)?)?
+    c.set(state, "bytesBySpace", sizes)?
+    c.set(state, "freeBytes", c.number(free)?)?
+    c.set(state, "freesImage", c.boolean(free_image))?
+    state
+}
+
+priv fn iso_resource(c: Call, id: u64, role: str, suffix: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.arg(1), "spaceResourceName", [id, c.string(role)?, c.string(suffix)?])?
+}
+
+priv fn iso_running(c: Call, item: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    iso_true(c, iso_field(c, iso_field(c, item, "entry")?, "State")?, "Running")?
+}
+
+pub fn isolated_docker_inventory(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let groups = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    let ids: Vec<u64> = []
+    for resource in iso_values(c, c.arg(0))? {
+        let id = c.get(c.get(resource, "labels")?, "id")?
+        let items = c.method(groups, "get", [id])?
+        if core.napi.js_type(c.env, items)? == .Undefined {
+            ids.push(id)
+            let _ = c.method(groups, "set", [id, core.napi.js_list(c.env, [resource])?])?
+        } else { let _ = c.method(items, "push", [resource])? }
+    }
+    let entries: Vec<u64> = []
+    for id in ids {
+        let group = iso_values(c, c.method(groups, "get", [id])?)?
+        let primary = iso_resource(c, id, "space", "")?
+        let main = c.undefined()
+        let guard = c.undefined()
+        let names = Set.new<str>()
+        for item in group {
+            let name = c.get(item, "name")?
+            let _ = names.insert(c.text(name)?)
+            let role = iso_text(c, c.get(item, "labels")?, "role")?
+            if role == "space" && (main == c.undefined() || core.napi.js_same(c.env, primary, name)?) { main = item }
+            if role == "gatekeeper" && guard == c.undefined() { guard = item }
+        }
+        let present = main != c.undefined()
+        let active = iso_running(c, main)?
+        let guarded = iso_running(c, guard)?
+        let state = if !present { "missing" } else if active { "running" } else { "exited" }
+        let missing: Vec<u64> = []
+        let orphans: Vec<u64> = []
+        if present {
+            for requirement in [iso_resource(c, id, "network", "")?, iso_resource(c, id, "outer-network", "")?,
+                iso_resource(c, id, "volume", "work")?, iso_resource(c, id, "volume", "home")?] {
+                if !names.contains(c.text(requirement)?) { missing.push(requirement) }
+            }
+            if guard == c.undefined() || (active && !guarded) { missing.push(iso_resource(c, id, "gatekeeper", "")?) }
+        } else {
+            for resource in group {
+                let info = c.object()?
+                for key in ["kind", "name"] { c.set(info, key, c.get(resource, key)?)? }
+                orphans.push(info)
+            }
+        }
+        let entry = c.object()?
+        let labels = c.get(if present { main } else { group[0] }, "labels")?
+        for key in ["id", "name", "project", "created"] { c.set(entry, key, c.get(labels, key)?)? }
+        let stopped = state == "exited" && core.napi.js_same(c.env, iso_field(c, c.get(c.get(main, "entry")?, "State")?, "ExitCode")?, c.arg(2))?
+        c.set(entry, "state", c.string(state)?)?
+        c.set(entry, "stoppedIdle", c.boolean(stopped))?
+        c.set(entry, "gatekeeperRunning", c.boolean(guarded))?
+        c.set(entry, "orphans", core.napi.js_list(c.env, orphans)?)?
+        c.set(entry, "damaged", c.boolean(!missing.is_empty()))?
+        c.set(entry, "missing", core.napi.js_list(c.env, missing)?)?
+        entries.push(entry)
+    }
+    core.napi.js_list(c.env, entries)?
+}
+
+priv fn iso_unavailable(c: Call, code: str, message: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    c.set(result, "available", c.boolean(false))?
+    c.set(result, "code", c.string(code)?)?
+    c.set(result, "message", c.string(message)?)?
+    result
+}
+
+pub fn isolated_docker_status(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let server = c.arg(0)
+    if !core.napi.js_truthy(c.env, server)? {
+        let said = c.arg(2)
+        if core.napi.js_type(c.env, c.arg(3))? == .Null {
+            if isolated_matches(c, said, "permission denied while trying to connect to the docker daemon")? {
+                return iso_unavailable(c, "docker_permission_denied", "Docker is running, but this user may not use it. Add the user to the docker group, sign in again, then try again.")?
+            }
+            return iso_unavailable(c, "docker_daemon_unreachable", "Docker is installed but not running. Start Docker Desktop or Colima, then try again.")?
+        }
+        let machine = c.text(c.arg(3))?
+        if isolated_matches(c, said, "cannot connect to the docker daemon|is the docker daemon running")? {
+            return iso_unavailable(c, "docker_daemon_unreachable", "Docker is not running on $machine. Start it there, then try again.")?
+        }
+        if isolated_matches(c, said, "docker: (?:command )?not found|no such file or directory")? {
+            return iso_unavailable(c, "docker_cli_missing", "Docker is not installed on $machine. Install Docker Engine there, then try again.")?
+        }
+        return iso_unavailable(c, "place_unreachable", "Could not reach $machine over SSH. Check the connection, then try again.")?
+    }
+    let options = iso_strings(c, c.arg(1))?
+    if !options.contains("name=seccomp,profile=builtin") && !options.contains("name=seccomp,profile=default") {
+        return iso_unavailable(c, "docker_seccomp_missing", "This Docker engine runs containers without its builtin seccomp profile. Turn seccomp back on in the Docker daemon settings, then try again.")?
+    }
+    let result = c.object()?
+    let version = c.get(server, "Version")?
+    c.set(result, "available", c.boolean(true))?
+    c.set(result, "version", version)?
+    c.set(result, "os", c.get(server, "Os")?)?
+    c.set(result, "arch", c.get(server, "Arch")?)?
+    let major = c.method(core.napi.js_global(c.env, "Number")?, "parseInt", [version, c.number(10.0)?])?
+    c.set(result, "hostIsolation", c.boolean(core.napi.js_f64(c.env, major)? >= 28.0))?
+    result
+}
+
+pub fn isolated_volume_action(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, c.arg(0))? { return c.string("fill")? }
+    let labels = c.arg(1)
+    if iso_text(c, labels, "role")? != "tools" ||
+        !core.napi.js_same(c.env, iso_field(c, labels, "owner")?, c.arg(2))? ||
+        !core.napi.js_same(c.env, iso_field(c, labels, "key")?, c.arg(3))? {
+        let name = c.text(c.arg(4))?
+        return isolated_error(c, c.arg(5), "tools_volume_not_ours", "Docker already has a volume named $name that this OpenChamber installation did not create. Remove it, then try again.")?
+    }
+    c.string("check")?
+}
+
+pub fn isolated_exec_args(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let target = c.arg(2)
+    let role = if core.napi.js_type(c.env, target)? == .Undefined { "space" } else { iso_value(c, target, "null")? }
+    if role != "gatekeeper" && role != "space" {
+        return isolated_error(c, c.arg(4), "invalid_exec_target", "A command runs in the space or in its gatekeeper, not in '$role'")?
+    }
+    core.napi.js_list(c.env, [c.string("exec")?, c.string("--interactive")?, c.string("--user")?, c.arg(3), iso_resource(c, c.arg(0), role, "")?])?
+}

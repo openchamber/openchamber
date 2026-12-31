@@ -1,0 +1,64 @@
+namespace ocsettings
+
+// Settings web saves and this server leaves to other owners. A usable value
+// stays in the update, so saving refuses it instead of reporting it as saved.
+priv fn unserved(key: str) -> bool {
+    match key {
+        "desktopLanAccessEnabled" | "desktopUiPassword" | "permissionAutoAccept" | "agentControlToolEnabled"
+        | "agentRenderToolEnabled" | "agentWorkflowToolEnabled"
+        | "agentWorkflowAutoApprove" | "agentWorkflowAutoApproveLeads"
+        | "managedRemoteTunnelPresets" | "managedRemoteTunnelPresetTokens" => true,
+        _ => false,
+    }
+}
+
+priv fn usable(key: str, value: std.json.Value, registered: str -> bool) -> bool {
+    match key {
+        // The route answers a bad proxy address itself, as on web.
+        "outboundProxyUrl" => true,
+        // Only the type is checked here. Saving refuses a bad row, because
+        // skipping it would turn a replacement into a partial list.
+        "projects" | "skillCatalogs" | "removedProjectIds" => value.is_array(),
+        "projectAdditions" | "projectRemovals" => value.is_object(),
+        "managedRemoteTunnelPresetTokens" => {
+            for id in keys_of(value) { if !trim(id).is_empty() && !trim(text(value, id)).is_empty() { return true } }
+            false
+        },
+        "desktopUiPassword" => value.is_str(),
+        "lastDirectory" => value.as_str() == .Some("") || !trim(value.as_str() ?? "").is_empty(),
+        "managedRemoteTunnelToken" => value.is_str() || value.is_null(),
+        _ => (registered(key) || instance_option(key) || unserved(key)) && valid(key, value),
+    }
+}
+
+/// The fields of a settings request that web would save. Web leaves out an
+/// unknown field or an invalid value and saves the rest. Repeated fields stay,
+/// so saving refuses them.
+pub fn usable_update(update: std.json.Value, registered: str -> bool) -> std.json.Value {
+    if !unique_fields(update) { return update.clone() }
+    let out = std.json.object()
+    for key in keys_of(update) {
+        let value = field(update, key)
+        if key == "savePastedImagesAsFiles" {
+            // Older clients send the switch the save mode replaced.
+            if value.as_bool() is .Some(pasted) && !usable("attachmentSaveMode", field(update, "attachmentSaveMode"), registered) {
+                out.push("attachmentSaveMode", .Str(if pasted { "pasted-images" } else { "none" }))
+            }
+        } else if usable(key, value, registered) { out.push(key, value) }
+    }
+    out.finish()
+}
+
+priv fn cost(clean: Map<str, std.json.Value>, fields: Map<str, str>, key: str, fallback: f64) -> f64 {
+    let own = clean.get(key) ?? field(std.json.Value.parse(fields.get(key) ?? "") ?? .Null, "value")
+    let amount = own.as_f64() ?? 0.0
+    if amount > 0.0 { amount } else { fallback }
+}
+
+// A warning at or above the critical amount leaves both stored amounts as they
+// were. An amount never set counts as its default, as on web.
+priv fn keep_ordered_costs(mut clean: Map<str, std.json.Value>, fields: Map<str, str>) {
+    if cost(clean, fields, "sessionCostWarnThreshold", 5.0) < cost(clean, fields, "sessionCostCriticalThreshold", 20.0) { return }
+    let _ = clean.remove("sessionCostWarnThreshold")
+    let _ = clean.remove("sessionCostCriticalThreshold")
+}

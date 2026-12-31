@@ -1,0 +1,186 @@
+namespace core
+
+pub fn isolated_login_due(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let end = isolated_login_end(c)?
+    if core.napi.js_type(c.env, end)? == .Null { return c.boolean(false) }
+    let now = c.call(c.arg(2), c.undefined(), [])?
+    if core.napi.js_f64(c.env, end)? > core.napi.js_f64(c.env, now)? + core.napi.js_f64(c.env, c.arg(3))? {
+        return c.boolean(false)
+    }
+    c.boolean(!core.napi.js_same(c.env, c.arg(4), c.get(c.arg(1), "expires")?)?)
+}
+
+pub fn isolated_login_notice(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let login = c.arg(1)
+    if !core.napi.js_truthy(c.env, login)? ||
+        !core.napi.js_same(c.env, c.get(login, "methodID")?, c.get(c.arg(2), "method")?)? { return c.null() }
+    let now = c.call(c.arg(3), c.undefined(), [])?
+    let end = isolated_login_end(c)?
+    if core.napi.js_type(c.env, end)? != .Null && core.napi.js_f64(c.env, end)? <= core.napi.js_f64(c.env, now)? {
+        return c.null()
+    }
+    let fingerprint = c.call(c.arg(4), c.undefined(), [c.get(login, "access")?])?
+    if core.napi.js_same(c.env, fingerprint, c.arg(5))? { return c.null() }
+    fingerprint
+}
+
+priv fn iso_pair(c: Call, key: str, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    c.set(result, key, value)?
+    result
+}
+
+priv fn iso_copy_defined(c: Call, dest: u64, source: u64, key: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.get(source, key)?
+    if core.napi.js_type(c.env, value)? != .Undefined { c.set(dest, key, value)? }
+}
+
+pub fn isolated_archive_chat(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let chat = c.arg(0)
+    let options = c.arg(1)
+    let info = c.get(chat, "info")?
+    let time = c.get(info, "time")?
+    let updated = c.object()?
+    for key in ["created", "updated"] { c.set(updated, key, c.get(time, key)?)? }
+    c.set(updated, "archived", c.get(options, "archivedAt")?)?
+    iso_copy_defined(c, updated, time, "idle")?
+    let record = c.object()?
+    for key in ["id", "projectID", "cost", "tokens"] { c.set(record, key, c.get(info, key)?)? }
+    c.set(record, "time", updated)?
+    let directory = c.get(options, "directory")?
+    c.set(record, "location", iso_pair(c, "directory", directory)?)?
+    c.set(record, "permissions", c.arg(2))?
+    if iso_true(c, options, "keepParent")? && core.napi.js_truthy(c.env, c.get(info, "parentID")?)? {
+        c.set(record, "parentID", c.get(info, "parentID")?)?
+    }
+    if core.napi.js_truthy(c.env, c.get(info, "outcome")?)? { c.set(record, "outcome", c.get(info, "outcome")?)? }
+    iso_copy_defined(c, record, info, "title")?
+    let result = iso_pair(c, "info", record)?
+    c.set(result, "messages", c.get(chat, "messages")?)?
+    c.set(result, "location", iso_pair(c, "directory", directory)?)?
+    result
+}
+
+priv fn iso_login_method(provider: str, method: str) -> str {
+    if provider == "github-copilot" && method == "device" { return "copilot" }
+    if provider != "openai" { return "" }
+    if method == "chatgpt-token-sharing" { return "chatgpt" }
+    if method == "chatgpt-browser" || method == "chatgpt-headless" { return "codex" }
+    ""
+}
+
+pub fn isolated_login_end(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if iso_login_method(c.text(c.arg(0))?, iso_text(c, c.arg(1), "methodID")?) == "copilot" { return c.null() }
+    c.get(c.arg(1), "expires")?
+}
+
+pub fn isolated_login_grant(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let login = c.arg(1)
+    let method = iso_login_method(c.text(c.arg(0))?, iso_text(c, login, "methodID")?)
+    if method == "" { return c.null() }
+    let base = if method == "copilot" { c.call(c.arg(2), c.undefined(), [c.get(login, "metadata")?])? }
+        else if method == "chatgpt" { c.string("https://api.openai.com/v1")? }
+        else { c.string("https://chatgpt.com/backend-api/codex")? }
+    let grant = iso_pair(c, "upstream", base)?
+    c.set(grant, "header", c.string("authorization")?)?
+    c.set(grant, "secret", c.get(login, "access")?)?
+    grant
+}
+
+pub fn isolated_login_row(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let provider = c.text(c.arg(0))?
+    let login = c.arg(1)
+    let id = iso_text(c, login, "methodID")?
+    let method = iso_login_method(provider, id)
+    if method == "" {
+        return isolated_error(c, c.arg(5), "login_not_supported", "The $provider login was made in a way a space cannot be given ($id).")?
+    }
+    let metadata = c.object()?
+    if method == "copilot" { c.set(metadata, "apiEndpoint", c.call(c.arg(3), c.undefined(), [c.arg(0)])?)? }
+    else {
+        for key in ["accountID", "clientID", "scopes"] { iso_copy_defined(c, metadata, c.get(login, "metadata")?, key)? }
+    }
+    let value = iso_pair(c, "type", c.string("oauth")?)?
+    c.set(value, "methodID", c.string(id)?)?
+    for key in ["access", "refresh"] { c.set(value, key, c.arg(4))? }
+    c.set(value, "expires", c.number(4102444800000.0)?)?
+    if !iso_keys(c, metadata)?.is_empty() { c.set(value, "metadata", metadata)? }
+    let row = iso_pair(c, "id", c.arg(2))?
+    c.set(row, "integrationID", c.arg(0))?
+    c.set(row, "label", c.string("OpenChamber space")?)?
+    c.set(row, "value", value)?
+    row
+}
+
+priv fn iso_settings(c: Call, url: u64, placeholder: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let settings = iso_pair(c, "baseURL", url)?
+    c.set(settings, "apiKey", placeholder)?
+    settings
+}
+
+pub fn isolated_start_config(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ids = iso_values(c, c.arg(0))?
+    if ids.is_empty() { return c.null() }
+    let entries = c.object()?
+    for id in ids {
+        let url = c.call(c.arg(1), c.undefined(), [id])?
+        c.set(entries, c.text(id)?, iso_pair(c, "settings", iso_settings(c, url, c.arg(2))?)?)?
+    }
+    c.method(core.napi.js_global(c.env, "JSON")?, "stringify", [iso_pair(c, "providers", entries)?])?
+}
+
+priv fn iso_catalog_settings(c: Call, entry: u64, upstream: u64, url: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let base = c.get(entry, "baseURL")?
+    if core.napi.js_type(c.env, base)? == .Null { return c.null() }
+    c.call(c.arg(4), c.undefined(), [base, upstream, url])?
+}
+
+pub fn isolated_provider_config(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let basic = c.object()?
+    let providers = c.object()?
+    for grant in iso_values(c, c.arg(0))? {
+        let kind = iso_text(c, grant, "kind")?
+        if kind != "model" && kind != "login" && kind != "custom" { continue }
+        let id = c.get(grant, "provider")?
+        let key = c.text(id)?
+        let method = iso_login_method(key, iso_text(c, grant, "method")?)
+        if kind == "login" && (method == "" || method == "copilot") { continue }
+        let url = c.call(c.arg(3), c.undefined(), [c.get(grant, "id")?])?
+        if kind == "login" {
+            let options = iso_pair(c, "baseURL", url)?
+            c.set(options, "transport", c.string("http")?)?
+            c.set(basic, key, iso_pair(c, "options", options)?)?
+            continue
+        }
+        let source = c.method(if kind == "custom" { c.arg(1) } else { c.arg(2) }, "get", [id])?
+        if !core.napi.js_truthy(c.env, source)? {
+            if kind == "model" { c.set(basic, key, iso_pair(c, "options", iso_settings(c, url, c.arg(5))?)?)? }
+            continue
+        }
+        let entry = c.object()?
+        if kind == "custom" {
+            for field in ["name", "package"] { c.set(entry, field, c.get(source, field)?)? }
+            c.set(entry, "settings", iso_settings(c, url, c.arg(5))?)?
+            c.set(entry, "models", c.get(source, "models")?)?
+        } else {
+            let upstream = c.get(grant, "upstream")?
+            let settings = iso_pair(c, "apiKey", c.arg(5))?
+            let base = iso_catalog_settings(c, source, upstream, url)?
+            if core.napi.js_truthy(c.env, base)? { c.set(settings, "baseURL", base)? }
+            c.set(entry, "settings", settings)?
+            let models = c.object()?
+            for model in iso_values(c, c.get(source, "models")?)? {
+                let address = iso_catalog_settings(c, model, upstream, url)?
+                if core.napi.js_truthy(c.env, address)? {
+                    c.set(models, iso_text(c, model, "id")?, iso_pair(c, "settings", iso_pair(c, "baseURL", address)?)?)?
+                }
+            }
+            if !iso_keys(c, models)?.is_empty() { c.set(entry, "models", models)? }
+        }
+        c.set(providers, key, entry)?
+    }
+    let config = iso_pair(c, r"$schema", c.string("https://opencode.ai/config.json")?)?
+    c.set(config, "provider", basic)?
+    if !iso_keys(c, providers)?.is_empty() { c.set(config, "providers", providers)? }
+    config
+}

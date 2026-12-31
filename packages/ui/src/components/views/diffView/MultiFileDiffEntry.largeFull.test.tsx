@@ -56,7 +56,7 @@ test('an oversized whole-file read waits for its own approval, and Find stays on
   const { I18nProvider } = await import('@/lib/i18n');
   const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
   const { SyncProvider } = await import('@/sync/sync-context');
-  const { createWebAPIs } = await import('../../../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../../../browser/src/api/index');
   const { MultiFileDiffEntry } = await import('../DiffView');
   const { terminateWorkerPoolsForTests } = await import('@/contexts/DiffWorkerProvider');
 

@@ -1,0 +1,8 @@
+Package {
+    name: "ocaccountsource"
+    deps: [Dep { name: "ocdirlock", allow_ffi: true },
+        Dep { name: "ocprincipal", caps: [.Fs,.Clock,.Random], allow_ffi: true }
+        Dep { name: "oclivemembers", caps: [.Fs,.Clock,.Random], allow_ffi: true }
+        Dep { name: "ocruntimebinding", caps: [.Fs,.Clock,.Random], allow_ffi: true }
+    ]
+}

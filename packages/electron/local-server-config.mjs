@@ -1,6 +1,6 @@
 import net from 'node:net';
 import { z } from 'zod';
-import { assignInjectedEnv } from '@openchamber/web/server/lib/injected-env.js';
+import { assignInjectedEnv } from '../host-shared/lib/injected-env.js';
 
 export const DEFAULT_DESKTOP_PORT = 57123;
 export const LOOPBACK_BIND_HOST = '127.0.0.1';

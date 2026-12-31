@@ -1,0 +1,223 @@
+namespace core
+
+priv fn forge_word(c: Call, v: u64, key: str) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    forge_text(c, forge_field(c, v, key)?)?
+}
+
+priv fn forge_integer(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isInteger", [value])?)?
+}
+
+priv fn forge_optional(c: Call, out: u64, name: str, raw: u64, field: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = forge_field(c, raw, field)?
+    if !forge_text(c, value)?.is_empty() { c.set(out, name, value)? }
+}
+
+priv fn lab_pipeline(c: Call, status: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if status.is_empty() { return c.null() }
+    let state = match status {
+        "success" | "skipped" => "success",
+        "failed" | "canceled" => "failure",
+        "created" | "waiting_for_resource" | "preparing" | "pending" | "running" | "manual" | "scheduled" => "pending",
+        _ => "unknown",
+    }
+    let checks = c.object()?
+    c.set(checks, "state", c.string(state)?)?
+    c.set(checks, "total", c.number(1.0)?)?
+    for key in ["success", "failure", "pending"] {
+        c.set(checks, key, c.number(if key == state { 1.0 } else { 0.0 })?)?
+    }
+    checks
+}
+
+pub fn forge_live(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let repo = c.arg(0)
+    let raw = c.arg(1)
+    let iid = forge_field(c, raw, "iid")?
+    if !forge_integer(c, iid)? { return c.null() }
+    let out = c.object()?
+    for key in ["owner", "repo"] { c.set(out, key, c.get(repo, key)?)? }
+    c.set(out, "number", iid)?
+    let title = c.string(forge_word(c, raw, "title")?)?
+    let state = forge_word(c, raw, "state")?
+    let open = state == "opened"
+    if !core.napi.js_is_true(c.env, c.arg(3))? {
+        c.set(out, "title", title)?
+        c.set(out, "state", c.string(if open { "open" } else { "completed" })?)?
+        return out
+    }
+    c.set(out, "state", c.string(if open { "open" } else if state == "merged" { "merged" } else { "closed" })?)?
+    c.set(out, "draft", c.boolean(core.napi.js_is_true(c.env, c.get(raw, "draft")?)? || core.napi.js_is_true(c.env, c.get(raw, "work_in_progress")?)?))?
+    c.set(out, "title", title)?
+    let conflict = core.napi.js_is_true(c.env, c.get(raw, "has_conflicts")?)?
+    let ready = forge_word(c, raw, "detailed_merge_status")? == "mergeable"
+    c.set(out, "mergeable", if conflict || ready { c.boolean(!conflict) } else { c.null() })?
+    c.set(out, "mergeableState", if conflict { c.string("dirty")? } else if ready { c.string("clean")? } else { c.null() })?
+    c.set(out, "checks", if open { lab_pipeline(c, forge_word(c, c.get(raw, "head_pipeline")?, "status")?)? } else { c.null() })?
+    forge_optional(c, out, "headSha", raw, "sha")?
+    forge_optional(c, out, "head", raw, "source_branch")?
+    let source = c.get(raw, "source_project_id")?
+    if forge_integer(c, source)? && core.napi.js_same(c.env, source, c.get(raw, "target_project_id")?)? {
+        let owner = forge_word(c, repo, "owner")?
+        c.set(out, "headRepository", c.string("$owner/${forge_word(c, repo, "repo")?}")?)?
+    } else if core.napi.js_truthy(c.env, c.arg(2))? { c.set(out, "headRepository", c.arg(2))? }
+    forge_optional(c, out, "base", raw, "target_branch")?
+    let count = c.get(raw, "user_notes_count")?
+    if forge_integer(c, count)? { c.set(out, "activity", count)? }
+    out
+}
+
+pub fn forge_approvals(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let approved = forge_field(c, c.arg(0), "approved_by")?
+    if !core.napi.js_is_array(c.env, approved)? { return c.undefined() }
+    let seen = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    let rows: Vec<u64> = []
+    let count = core.napi.js_len(c.env, approved)?
+    for i in 0..count {
+        let entry = core.napi.js_at(c.env, approved, i)?
+        let user = forge_field(c, entry, "user")?
+        let login = forge_word(c, user, "username")?
+        if login.is_empty() || core.napi.js_is_true(c.env, c.method(seen, "has", [c.string(login)?])?)? { continue }
+        let _ = c.method(seen, "add", [c.string(login)?])?
+        let author = c.object()?
+        c.set(author, "login", c.string(login)?)?
+        let avatar = c.get(user, "avatar_url")?
+        if !(core.napi.js_type(c.env, avatar)? is .Text) { avatar = c.get(user, "avatarUrl")? }
+        if core.napi.js_type(c.env, avatar)? is .Text { c.set(author, "avatarUrl", avatar)? }
+        let summary = c.object()?
+        c.set(summary, "id", c.string("approval:$login")?)?
+        c.set(summary, "state", c.string("approved")?)?
+        c.set(summary, "author", author)?
+        let date = c.get(entry, "approved_at")?
+        c.set(summary, "submittedAt", if core.napi.js_type(c.env, date)? is .Text { date } else { c.null() })?
+        rows.push(summary)
+    }
+    if rows.is_empty() && count > 0 { return c.undefined() }
+    core.napi.js_list(c.env, rows)?
+}
+
+priv fn forge_relative(own: str, path: str) -> str {
+    if path.is_empty() { return own.clone() }
+    if path.contains("/") { return path.clone() }
+    let last: u64 = 0
+    for i in 0..own.len() { if own.byte(i) == '/' { last = i } }
+    if last == 0 { path.clone() } else { "${own[0..last]}/$path" }
+}
+
+pub fn forge_references(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let notes = c.arg(0)
+    let base = c.method(core.napi.js_global(c.env, "URL")?, "parse", [c.arg(1)])?
+    let own = forge_text(c, c.arg(2))?
+    if own.is_empty() || !core.napi.js_truthy(c.env, base)? || !core.napi.js_is_array(c.env, notes)? {
+        return core.napi.js_list(c.env, [])?
+    }
+    let origin = c.text(c.get(base, "origin")?)?
+    let pattern = c.string(r"(?:issue|merge request)\s+((?:[\w.-]+\/)*[\w.-]+)?([#!])(\d+)")?
+    let re = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [pattern, c.string("g")?])?
+    let rows: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, notes)? {
+        let note = core.napi.js_at(c.env, notes, i)?
+        if !core.napi.js_is_true(c.env, forge_field(c, note, "system")?)? || !forge_word(c, note, "body")?.starts_with("mentioned in ") { continue }
+        let user = c.get(note, "author")?
+        let author = c.null()
+        if !forge_word(c, user, "username")?.is_empty() {
+            author = c.object()?
+            c.set(author, "login", c.get(user, "username")?)?
+            forge_optional(c, author, "avatarUrl", user, "avatar_url")?
+        }
+        let date = if forge_word(c, note, "created_at")?.is_empty() { c.null() } else { c.get(note, "created_at")? }
+        let all = c.method(c.get(note, "body")?, "matchAll", [re])?
+        let matches = c.method(core.napi.js_global(c.env, "Array")?, "from", [all])?
+        for j in 0..core.napi.js_len(c.env, matches)? {
+            let parts = core.napi.js_at(c.env, matches, j)?
+            let id = std.num.parse_u64(forge_word(c, parts, "3")?) ?? 0
+            if id < 1 || id > 9007199254740991 { continue }
+            let repo = forge_relative(own, forge_word(c, parts, "1")?)
+            let pull = forge_word(c, parts, "2")? == "!"
+            let path = if pull { "merge_requests" } else { "issues" }
+            let row = c.object()?
+            c.set(row, "kind", c.string(if pull { "pull" } else { "issue" })?)?
+            c.set(row, "number", c.number(id.to_f64())?)?
+            c.set(row, "url", c.string("$origin/$repo/-/$path/$id")?)?
+            c.set(row, "repo", c.string(repo)?)?
+            c.set(row, "createdAt", date)?
+            c.set(row, "author", author)?
+            rows.push(row)
+        }
+    }
+    c.method(core.napi.js_list(c.env, rows)?, "sort", [c.arg(3)])?
+}
+
+pub fn forge_candidate_query(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let opts = c.arg(0)
+    let issue = forge_word(c, opts, "kind")? == "issue"
+    let target = if issue { c.arg(1) } else { c.arg(2) }
+    let project = c.get(target, "project")?
+    let state = forge_word(c, opts, "state")?
+    let people = forge_word(c, opts, "people")?
+    let term = c.get(opts, "query")?
+    let direct = !issue && people == "any" && !core.napi.js_truthy(c.env, term)? && state != "merged"
+    let review = !issue && people == "reviewRequested"
+    let query = c.object()?
+    if !direct { c.set(query, "type", c.string(if issue { "issues" } else { "pulls" })?)? }
+    c.set(query, "state", c.string(match state { "closed" | "merged" => "closed", "all" => "all", _ => "open" })?)?
+    if direct { c.set(query, "sort", c.string("recentupdate")?)? } else { c.set(query, "q", term)? }
+    let path = "/repos/issues/search"
+    if review {
+        c.set(query, "owner", c.get(project, "owner")?)?
+        c.set(query, "review_requested", c.boolean(true))?
+    } else {
+        let base = c.text(c.call(c.arg(3), c.undefined(), [project])?)?
+        path = if direct { "$base/pulls" } else { "$base/issues" }
+    }
+    let out = c.object()?
+    c.set(out, "target", target)?
+    c.set(out, "path", c.string(path)?)?
+    c.set(out, "query", query)?
+    c.set(out, "loginKey", match people { "assigned" => c.string("assigned_by")?, "created" => c.string("created_by")?, _ => c.null() })?
+    c.set(out, "direct", c.boolean(direct))?
+    c.set(out, "issue", c.boolean(issue))?
+    c.set(out, "review", c.boolean(review))?
+    c.set(out, "merged", c.boolean(state == "merged"))?
+    out
+}
+
+pub fn forge_candidates(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let plan = c.arg(0)
+    let target = c.get(plan, "target")?
+    let project = c.get(target, "project")?
+    let repo = c.object()?
+    for name in ["owner", "name", "url"] { c.set(repo, name, c.get(project, name)?)? }
+    c.set(repo, "source", c.string(if core.napi.js_same(c.env, target, c.arg(1))? { "origin" } else { "upstream" })?)?
+    let direct = core.napi.js_is_true(c.env, c.get(plan, "direct")?)?
+    let issue = core.napi.js_is_true(c.env, c.get(plan, "issue")?)?
+    let items = c.get(c.arg(2), "items")?
+    let rows: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, items)? {
+        let raw = core.napi.js_at(c.env, items, i)?
+        let keep = core.napi.js_is_true(c.env, c.call(c.arg(3), c.undefined(), [raw])?)?
+        if keep && !direct {
+            let pull = c.get(raw, "pull_request")?
+            keep = git_present(c, pull)? != issue
+            if keep && !issue && core.napi.js_is_true(c.env, c.get(plan, "merged")?)? {
+                keep = core.napi.js_is_true(c.env, forge_field(c, pull, "merged")?)?
+            }
+            if keep && core.napi.js_is_true(c.env, c.get(plan, "review")?)? {
+                let id = forge_field(c, c.get(raw, "repository")?, "id")?
+                let number = c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [id])?
+                keep = core.napi.js_same(c.env, number, c.get(c.get(target, "raw")?, "id")?)?
+            }
+        }
+        let entry = c.object()?
+        c.set(entry, "raw", raw)?
+        c.set(entry, "keep", c.boolean(keep))?
+        rows.push(entry)
+    }
+    let out = c.object()?
+    c.set(out, "repo", repo)?
+    c.set(out, "entries", core.napi.js_list(c.env, rows)?)?
+    c.set(out, "hasMore", c.get(c.arg(2), "hasMore")?)?
+    c.set(out, "order", c.string(if direct { "updated" } else { "created" })?)?
+    c.set(out, "needsDetail", c.boolean(!issue && !direct))?
+    out
+}

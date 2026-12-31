@@ -1,0 +1,336 @@
+namespace server
+
+// Pure GitLab DTOs. The caller owns every read, so a list here says only what
+// the provider answered and whether that answer was complete.
+priv struct GlNotes {
+    priv issue: std.json.Value
+    priv review: std.json.Value
+    priv verdicts: std.json.Value
+}
+
+priv fn gl_note(g: ScmGrant, row: std.json.Value, url: str) -> Option<std.json.ObjectBuilder> {
+    let id = gl_id(row,"id")
+    if id == 0 { return .None }
+    let obj = gl_identity(g)
+    obj.push("id",.Str("$id"))
+    obj.push("body",.Str((row.get("body") ?? .Null).as_str()?))
+    let link = field_text(row,"web_url")
+    if !link.is_empty() && !link.starts_with("$url#") { return .None }
+    obj.push("url",.Str(if link.is_empty() { url.clone() } else { link }))
+    let author = change_field(row,"author")
+    if !author.is_null() { obj.push("author",gl_user(g,author)?) }
+    let mine = !author.is_null() && g.providerUserId == "${g.binding.instance}#${gl_id(author,"id")}"
+    obj.push("canUpdate",.Bool(mine))
+    obj.push("canDelete",.Bool(mine))
+    gl_copy(mut obj,row,"created_at","createdAt")
+    gl_copy(mut obj,row,"updated_at","updatedAt")
+    let thread = change_field(row,"discussionThread")
+    if thread.is_object() { obj.push("thread",thread) }
+    .Some(move obj)
+}
+
+priv fn gl_verdict(g: ScmGrant, row: std.json.Value, url: str) -> std.json.Value {
+    let state = match std.text.ascii_lower_str(field_text(row,"body").trim()) {
+        "approved this merge request" => "approved",
+        "requested changes" => "changes_requested",
+        _ => return .Null,
+    }
+    let obj = std.json.object()
+    let link = field_text(row,"web_url")
+    let at = field_text(row,"created_at")
+    obj.push("state",.Str(state))
+    obj.push("url",.Str(if link.is_empty() { url.clone() } else { link }))
+    obj.push("createdAt",if at.is_empty() { .Null } else { .Str(at) })
+    if gl_user(g,change_field(row,"author")) is .Some(author) { obj.push("author",author) }
+    obj.finish()
+}
+
+// A note on a file belongs to the review comments. It does not make the
+// conversation unreadable.
+priv fn gl_notes(g: ScmGrant, notes: std.json.Value, url: str) -> Option<GlNotes> {
+    if !notes.is_array() { return .None }
+    let issue: buf<std.json.Value> = std.buf.new()
+    let review: buf<std.json.Value> = std.buf.new()
+    let verdicts: buf<std.json.Value> = std.buf.new()
+    for i in 0..notes.len() {
+        let row = notes.at(i) ?? return .None
+        if change_field(row,"system") == .Bool(true) {
+            let verdict = gl_verdict(g,row,url)
+            if !verdict.is_null() { verdicts.push(verdict) }
+            continue
+        }
+        let obj = gl_note(g,row,url)?
+        let pos = change_field(row,"position")
+        if pos.is_null() {
+            issue.push(obj.finish())
+            continue
+        }
+        let path = field_text(pos,"new_path")
+        if path.is_empty() { path = field_text(pos,"old_path") }
+        if path.is_empty() { return .None }
+        obj.push("path",.Str(path))
+        let line = gl_id(pos,"new_line")
+        if line == 0 { line = gl_id(pos,"old_line") }
+        if line > 0 { obj.push("line",std.json.Value.from_u64(line)) }
+        review.push(obj.finish())
+    }
+    .Some(GlNotes { issue: .List { items: issue }, review: .List { items: review }, verdicts: .List { items: verdicts } })
+}
+
+priv fn gl_people(g: ScmGrant, rows: std.json.Value) -> std.json.Value {
+    let items: buf<std.json.Value> = std.buf.new()
+    if rows.is_array() {
+        for i in 0..rows.len() {
+            if gl_user(g,rows.at(i) ?? .Null) is .Some(user) { items.push(user.clone()) }
+        }
+    }
+    .List { items }
+}
+
+// The branch lookup keeps web's order: an open request of this project wins,
+// then the newest finished one, but only when this project is its source.
+priv fn gl_branch_request(g: ScmGrant, rows: std.json.Value, branch: str, open: bool) -> Option<std.json.Value> {
+    if !rows.is_array() { return .None }
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return .None
+        if field_text(row,"source_branch") != branch { return .None }
+        let state = field_text(row,"state")
+        let own = gl_id(row,"source_project_id") == g.projectId && gl_id(row,"target_project_id") == g.projectId
+        if open {
+            if state != "opened" { return .None }
+            if own { return .Some(row) }
+        } else if state == "closed" || state == "merged" {
+            return .Some(if own { row } else { .Null })
+        }
+    }
+    .Some(.Null)
+}
+
+priv fn gl_linked(g: ScmGrant, row: std.json.Value) -> bool {
+    let b = g.binding
+    let number = gl_id(row,"iid")
+    let source = field_text(row,"source_branch")
+    let target = field_text(row,"target_branch")
+    number > 0 && !source.is_empty() && !target.is_empty() && source != target &&
+        gl_id(row,"source_project_id") == g.projectId && gl_id(row,"target_project_id") == g.projectId &&
+        field_text(row,"web_url") == "${b.instance}/${b.owner}/${b.repo}/-/merge_requests/$number"
+}
+
+// Two open requests on one branch make the chain ambiguous, so it ends there.
+priv fn gl_only_link(g: ScmGrant, rows: std.json.Value) -> std.json.Value {
+    if !rows.is_array() || rows.len() != 1 { return .Null }
+    let row = rows.at(0) ?? return .Null
+    if gl_linked(g,row) { row } else { .Null }
+}
+
+priv fn gl_layer(row: std.json.Value) -> std.json.Value {
+    let obj = std.json.object()
+    obj.push("number",std.json.Value.from_u64(gl_id(row,"iid")))
+    obj.push("title",.Str(field_text(row,"title")))
+    obj.push("url",.Str(field_text(row,"web_url")))
+    let state = match field_text(row,"state") { "opened" => "open", "merged" => "merged", _ => "closed" }
+    obj.push("state",.Str(state))
+    obj.push("draft",.Bool(change_field(row,"draft") == .Bool(true) || change_field(row,"work_in_progress") == .Bool(true)))
+    obj.push("head",.Str(field_text(row,"source_branch")))
+    obj.finish()
+}
+
+// `below` and `above` start next to the current request and move away from it.
+priv fn gl_stack(base: str, row: std.json.Value, below: Vec<std.json.Value>, above: Vec<std.json.Value>) -> std.json.Value {
+    if below.is_empty() && above.is_empty() { return .Null }
+    let layers: buf<std.json.Value> = std.buf.new()
+    for i in 0..below.len() { layers.push(gl_layer(below[below.len() - 1 - i])) }
+    layers.push(gl_layer(row))
+    for item in above { layers.push(gl_layer(item)) }
+    let obj = std.json.object()
+    obj.push("number",.Null)
+    obj.push("base",.Str(base.clone()))
+    obj.push("layers",.List { items: layers })
+    obj.finish()
+}
+
+// Timeline reads below are independent. `.None` means the read is unknown, so
+// the field must be left out. An empty list means nobody has reviewed.
+priv fn gl_approvals(doc: std.json.Value) -> Option<std.json.Value> {
+    let rows = change_field(doc,"approved_by")
+    if !rows.is_array() { return .None }
+    let seen: Vec<str> = []
+    let items: buf<std.json.Value> = std.buf.new()
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return .None
+        let author = gl_person(change_field(row,"user"))
+        let name = field_text(author,"login")
+        if name.is_empty() || seen.contains(name) { continue }
+        seen.push(name.clone())
+        let at = field_text(row,"approved_at")
+        let obj = std.json.object()
+        obj.push("id",.Str("approval:$name"))
+        obj.push("state",.Str("approved"))
+        obj.push("author",author)
+        obj.push("submittedAt",if at.is_empty() { .Null } else { .Str(at) })
+        items.push(obj.finish())
+    }
+    if seen.is_empty() && rows.len() > 0 { return .None }
+    .Some(.List { items })
+}
+
+priv fn gl_reviewer_states(g: ScmGrant, rows: std.json.Value) -> Option<std.json.Value> {
+    if !rows.is_array() { return .None }
+    let seen: Vec<u64> = []
+    let items: buf<std.json.Value> = std.buf.new()
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return .None
+        let state = match field_text(row,"state") {
+            "unreviewed" | "review_started" | "unapproved" => "pending",
+            "reviewed" => "commented",
+            "approved" => "approved",
+            "requested_changes" => "changes_requested",
+            _ => continue,
+        }
+        let raw = change_field(row,"user")
+        let id = gl_id(raw,"id")
+        if seen.contains(id) { continue }
+        let user = gl_user(g,raw) ?? continue
+        seen.push(id)
+        let obj = std.json.object()
+        obj.push("user",user)
+        obj.push("state",.Str(state))
+        items.push(obj.finish())
+    }
+    if seen.is_empty() && rows.len() > 0 { return .None }
+    .Some(.List { items })
+}
+
+// Flatten discussions to notes and keep the thread on each one. Permissions
+// need a separate read, so canReply and canResolve stay absent here.
+priv fn gl_thread_notes(rows: std.json.Value, head: str) -> Option<std.json.Value> {
+    if !rows.is_array() { return .None }
+    let result: buf<std.json.Value> = std.buf.new()
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return .None
+        let notes = change_field(row,"notes")
+        if !notes.is_array() { return .None }
+        let id = field_text(row,"id")
+        let single = change_field(row,"individual_note") == .Bool(true) || id.is_empty()
+        let resolvable = false
+        let resolved = true
+        let opener: Option<u64> = .None
+        let outdated = false
+        for j in 0..notes.len() {
+            let note = notes.at(j) ?? return .None
+            if change_field(note,"resolvable") == .Bool(true) {
+                resolvable = true
+                if change_field(note,"resolved") != .Bool(true) { resolved = false }
+            }
+            if opener.is_none() && change_field(note,"system") != .Bool(true) {
+                opener = .Some(j)
+                let pos = change_field(note,"position")
+                let sha = field_text(pos,"head_sha")
+                outdated = !head.is_empty() && !sha.is_empty() && sha != head && field_text(pos,"position_type") != "file"
+            }
+        }
+        for j in 0..notes.len() {
+            let note = notes.at(j) ?? return .None
+            if single || change_field(note,"system") == .Bool(true) {
+                result.push(note)
+                continue
+            }
+            let thread = std.json.object()
+            thread.push("id",.Str(id.clone()))
+            thread.push("resolved",.Bool(resolvable && resolved))
+            thread.push("resolvable",.Bool(resolvable))
+            thread.push("first",.Bool(opener == .Some(j)))
+            if outdated { thread.push("outdated",.Bool(true)) }
+            let copy = std.json.object()
+            for key in ["id","body","web_url","author","created_at","updated_at","position"] {
+                if note.get_view(key).is_some() { copy.push(key,change_field(note,key)) }
+            }
+            copy.push("discussionThread",thread.finish())
+            result.push(copy.finish())
+        }
+    }
+    .Some(.List { items: result })
+}
+
+// GitLab lists commits newest first. The timeline reads oldest first.
+priv fn gl_commits(rows: std.json.Value) -> Option<std.json.Value> {
+    if !rows.is_array() { return .None }
+    let items: buf<std.json.Value> = std.buf.new()
+    for i in 0..rows.len() {
+        let row = rows.at(rows.len() - 1 - i) ?? return .None
+        let sha = field_text(row,"id")
+        if sha.is_empty() { continue }
+        let at = field_text(row,"committed_date")
+        if at.is_empty() { at = field_text(row,"created_at") }
+        let name = field_text(row,"author_name")
+        let url = field_text(row,"web_url")
+        let obj = std.json.object()
+        obj.push("sha",.Str(sha))
+        obj.push("headline",.Str(field_text(row,"title")))
+        obj.push("authorName",if name.is_empty() { .Null } else { .Str(name) })
+        obj.push("committedAt",if at.is_empty() { .Null } else { .Str(at) })
+        obj.push("url",if url.is_empty() { .Null } else { .Str(url) })
+        items.push(obj.finish())
+    }
+    .Some(.List { items })
+}
+
+priv fn gl_word(b: u8) -> bool {
+    b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 || b == 45 || b == 46 || b == 95
+}
+
+// One mention is `issue #4`, `merge request !4` or either with a project path
+// before the mark. A short path belongs to the namespace of this project.
+priv fn gl_mention(b: ScmBinding, body: str, start: u64) -> Option<std.json.ObjectBuilder> {
+    let at = start
+    while at < body.len() && (body.byte(at) == 32 || body.byte(at) == 9 || body.byte(at) == 10) { at += 1 }
+    if at == start { return .None }
+    let from = at
+    while at < body.len() && (gl_word(body.byte(at)) || body.byte(at) == 47) { at += 1 }
+    let repo = body[from..at].clone()
+    if at >= body.len() || (body.byte(at) != 35 && body.byte(at) != 33) { return .None }
+    let issue = body.byte(at) == 35
+    let tail = body[at + 1..].clone()
+    let number = std.num.parse_u64(tail[0..hub_digits(tail)]) ?? return .None
+    if number == 0 || number > 9007199254740991 { return .None }
+    if repo.is_empty() { repo = "${b.owner}/${b.repo}" }
+    else if !repo.contains("/") { repo = "${b.owner}/$repo" }
+    for part in repo.split("/") { if !scm_project_part(part) { return .None } }
+    let kind = if issue { "issues" } else { "merge_requests" }
+    let obj = std.json.object()
+    obj.push("kind",.Str(if issue { "issue" } else { "pull" }))
+    obj.push("number",std.json.Value.from_u64(number))
+    obj.push("url",.Str("${b.instance}/$repo/-/$kind/$number"))
+    obj.push("repo",.Str(repo))
+    .Some(move obj)
+}
+
+// GitLab records a mention from another item as a system note.
+priv fn gl_references(mut obj: std.json.ObjectBuilder, b: ScmBinding, notes: std.json.Value) {
+    let found: Vec<(str,std.json.Value)> = []
+    for i in 0..notes.len() {
+        let row = notes.at(i) ?? .Null
+        let body = field_text(row,"body")
+        if change_field(row,"system") != .Bool(true) || !body.starts_with("mentioned in ") { continue }
+        let at = field_text(row,"created_at")
+        let offset: u64 = 0
+        while offset < body.len() {
+            let first = body.byte(offset)
+            let word = if first == 105 { "issue" } else { "merge request" }
+            if (first == 105 || first == 109) && body[offset..].starts_with(word) {
+                if gl_mention(b,body,offset + word.len()) is .Some(link) {
+                    let entry = link.clone()
+                    entry.push("createdAt",if at.is_empty() { .Null } else { .Str(at.clone()) })
+                    entry.push("author",gl_person(change_field(row,"author")))
+                    found.push((at.clone(),entry.finish()))
+                }
+            }
+            offset += 1
+        }
+    }
+    if found.is_empty() { return }
+    found.sort_by { a, b => a.0.cmp(b.0) }
+    let items: buf<std.json.Value> = std.buf.new()
+    for entry in found { items.push(entry.1.clone()) }
+    obj.push("references",.List { items })
+}

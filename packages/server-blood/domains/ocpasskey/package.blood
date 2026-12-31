@@ -1,0 +1,9 @@
+Package {
+    name: "ocpasskey"
+    deps: [Dep { name: "ocuisecret", allow_ffi: true }, Dep { name: "ocdirlock", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["ocpk_random", "ocpk_hash", "ocpk_verify", "ocpk_valid", "ocpk_ipv6"]
+        common: Link { c_sources: ["native.c"], libs: ["crypto"] }
+        windows: Link { libs: ["ws2_32"] }
+    }
+}

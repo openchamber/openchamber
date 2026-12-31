@@ -1,0 +1,102 @@
+namespace core
+
+pub fn account_remote_trigger(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let event = c.arg(0)
+    let stamp = c.object()?
+    c.set(stamp, "messageID", c.get(event, "messageId")?)?
+    c.set(stamp, "turnID", c.get(event, "turnId")?)?
+    c.set(stamp, "receivedAt", c.arg(1))?
+    let announced = c.get(event, "announcedAt")?
+    if !core.napi.js_same(c.env, announced, c.null())? { c.set(stamp, "announcedAt", announced)? }
+    let message = c.object()?
+    c.set(message, "hubTurn", stamp)?
+    let props = c.object()?
+    c.set(props, "sessionID", c.get(event, "sessionId")?)?
+    c.set(props, "pushOnly", c.boolean(true))?
+    c.set(props, "turnMessage", message)?
+    let reply = c.get(event, "replyId")?
+    if !core.napi.js_same(c.env, reply, c.null())? { c.set(props, "replyID", reply)? }
+    let payload = c.object()?
+    let ready = core.napi.js_is(c.env, c.get(event, "kind")?, "ready")?
+    c.set(payload, "type", c.string(if ready { "session.idle" } else { "session.error" })?)?
+    c.set(payload, "properties", props)?
+    let result = c.object()?
+    c.set(result, "payload", payload)?
+    c.set(result, "spaceId", c.method(c.string("node:")?, "concat", [c.get(event, "nodeId")?])?)?
+    result
+}
+
+priv fn step_string(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [value])?
+}
+
+pub fn account_remember_step(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let info = c.arg(0)
+    if !core.napi.js_truthy(c.env, info)? || !core.napi.js_is(c.env, c.get(info, "role")?, "assistant")? { return c.undefined() }
+    let empty = c.string("")?
+    let id = step_string(c, sync_default(c, info, "id", empty)?)?
+    if !core.napi.js_truthy(c.env, id)? { return c.undefined() }
+    let session = step_string(c, sync_default(c, info, "sessionID", empty)?)?
+    let _ = c.method(c.arg(1), "remember", [session, id])?
+    let name = sync_default(c, info, "agent", c.null())?
+    let agent = step_string(c, if core.napi.js_same(c.env, name, c.null())? { sync_default(c, info, "mode", empty)? } else { name })?
+    let model = step_string(c, sync_default(c, info, "modelID", empty)?)?
+    if !core.napi.js_truthy(c.env, agent)? && !core.napi.js_truthy(c.env, model)? { return c.undefined() }
+    let item = c.object()?
+    c.set(item, "agent", agent)?
+    c.set(item, "modelID", model)?
+    let _ = c.method(c.arg(2), "delete", [id])?
+    let _ = c.method(c.arg(2), "set", [id, item])?
+    c.undefined()
+}
+
+pub fn account_merge_step(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let info = c.arg(0)
+    if !core.napi.js_truthy(c.env, info)? { return info }
+    let id = step_string(c, sync_default(c, info, "id", c.string("")?)?)?
+    let saved = c.method(c.arg(1), "get", [id])?
+    if account_missing(c, saved)? { return info }
+    let out = c.call(c.arg(2), c.undefined(), [info])?
+    if !core.napi.js_truthy(c.env, c.get(out, "agent")?)? && !core.napi.js_truthy(c.env, c.get(out, "mode")?)? {
+        let agent = c.get(saved, "agent")?
+        c.set(out, "agent", agent)?
+        c.set(out, "mode", agent)?
+    }
+    if !core.napi.js_truthy(c.env, c.get(out, "modelID")?)? { c.set(out, "modelID", c.get(saved, "modelID")?)? }
+    out
+}
+
+pub fn account_plugin_room(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let open = c.arg(0)
+    let room = core.napi.js_f64(c.env, c.arg(3))?
+    let limit = core.napi.js_f64(c.env, c.arg(4))?
+    let entries = c.method(core.napi.js_global(c.env, "Array")?, "from", [open])?
+    let own = room
+    let all = room
+    let dropped = false
+    let i = core.napi.js_len(c.env, entries)?
+    while i > 0 {
+        i = i - 1
+        let pair = core.napi.js_at(c.env, entries, i)?
+        let tag = core.napi.js_at(c.env, pair, 0)?
+        if core.napi.js_same(c.env, tag, c.arg(2))? || !(core.napi.js_type(c.env, tag)? is .Text) || !c.text(tag)?.starts_with("plugin-") { continue }
+        all = all + 1.0
+        let same = core.napi.js_same(c.env, c.get(core.napi.js_at(c.env, pair, 1)?, "sessionId")?, c.arg(1))?
+        if same { own = own + 1.0 }
+        if all > 100.0 || (same && own > 10.0) {
+            let _ = c.method(open, "delete", [tag])?
+            dropped = true
+        }
+    }
+    let keys = c.method(open, "keys", [])?
+    while transfer_number(c, open, "size")? + room > limit {
+        let next = c.method(keys, "next", [])?
+        if core.napi.js_truthy(c.env, c.get(next, "done")?)? { break }
+        let key = c.get(next, "value")?
+        if core.napi.js_same(c.env, key, c.arg(2))? || !(core.napi.js_type(c.env, key)? is .Text) || !c.text(key)?.starts_with("plugin-") { continue }
+        let _ = c.method(open, "delete", [key])?
+        dropped = true
+    }
+    if dropped { let _ = c.method(c.arg(5), "persist", [])? }
+    c.boolean(transfer_number(c, open, "size")? + room <= limit)
+}

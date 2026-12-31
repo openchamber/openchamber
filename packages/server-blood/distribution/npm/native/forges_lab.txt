@@ -1,0 +1,3 @@
+forges.labBody forge_lab_body call
+forges.labQuery forge_lab_query call
+forges.labRedirect forge_lab_redirect call

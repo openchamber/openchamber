@@ -1,0 +1,119 @@
+namespace ocskills
+
+priv fn exercise(root: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let p = Paths { home: root.clone(), config: "$root/config", directory: "$root/project" }
+    let dir = "$root/project/.agents/skills/example"
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.write_text("$dir/SKILL.md", "---\nname: original\ndescription: Test\n---\ntext")?
+    std.sys.write_text("$root/private", "outside")?
+    std.os.symlink("$root/private", "$dir/link")?
+    let reader = Reader.new()
+    let first = reader.begin(p)
+    assert(!first.warm)
+    let data = std.json.Value.parse(r#"[{"name":"docs:help","location":"skill://docs","content":"private","description":"","id":" tool:docs "},{"name":"Report","path":"/builtin/report"},{"name":"manual","path":"/builtin/manual","description":"Manual","autoinvoke":false}]"#) ?? .Null
+    let answer = Upstream.Answer(data)
+    let initial = reader.list(first, answer, 100)
+    assert(initial.json.contains("original") && !initial.json.contains("private"))
+    assert(initial.json.contains(r#""modelSkillIds":["tool:docs"]"#))
+    let second = reader.begin(p)
+    assert(second.warm)
+    let recent = reader.list(second, .Late, 60099)
+    assert(recent.json.contains("docs:help") && !recent.json.contains("openCodeSkillsUnavailable"))
+    assert(recent.json.contains(r#""modelSkillIds":["tool:docs"]"#))
+    let older = reader.list(second, .Late, 60100)
+    assert(older.json.contains("openCodeSkillsUnavailable"))
+    let other = p.clone()
+    other.directory = "$root/other"
+    let another = reader.begin(other)
+    let fallback = reader.list(another, .Failed, 61000)
+    assert(fallback.json.contains("Report") && !fallback.json.contains("docs:help"))
+    assert(!fallback.json.contains("modelSkillIds"))
+    let b = Upstream.Answer(std.json.Value.parse(r#"[{"name":"second","path":"/builtin/b","description":"B"}]"#) ?? .Null)
+    assert(reader.list(another, b, 61001).json.contains(r#""modelSkillIds":["second"]"#))
+    let back = reader.begin(p)
+    assert(reader.list(back, .Failed, 61002).json.contains(r#""modelSkillIds":["tool:docs"]"#))
+    let machine = p.clone()
+    machine.machine_only = true
+    let restricted = reader.begin(machine)
+    assert(!reader.list(restricted, answer, 62000).json.contains("docs:help"))
+    assert(read(p, .Failed, "original", .Some("link"), .None).status == 403)
+    assert(read(p, .Failed, "original", .Some("../private"), .None).status == 400)
+    assert(read(p, .Failed, "original", .Some("missing"), .None).status == 404)
+    assert(read(p, .Failed, "../private", .None, .None).status == 400)
+    std.sys.write_text("$dir/SKILL.md", "---\nname: renamed\ndescription: Changed\n---\ntext")?
+    reader.invalidate()
+    assert(reader.list(second, answer, 63000).status == 409)
+    let latest = reader.begin(p)
+    assert(!latest.warm)
+    let changed = reader.list(latest, .Failed, 64000)
+    assert(changed.json.contains("renamed") && !changed.json.contains("original") && !changed.json.contains("Report"))
+    let body = read(p, answer, "Report", .None, .Some("loaded"))
+    assert(body.json.contains("loaded"))
+}
+
+priv fn fixture() needs { std.sys.Fs, std.sys.Env, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let temp = std.r#test.TempDir.with_prefix("ocskills")?
+    defer temp.close_quiet()
+    exercise(temp.path())?
+}
+
+test "fresh disk, delayed upstream, permission and invalidation boundaries" {
+    provide { std.sys.Host, std.os.Libc } {
+        let result: Option<()> = try fixture()
+        assert(result.is_some())
+    }
+}
+
+priv fn refresh(root: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
+    let paths = Paths { home: root.clone(), config: "$root/config", directory: "$root/p" }
+    let dir = "$root/p/.opencode/skills/sample"
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.write_text("$dir/SKILL.md", "---\nname: sample\ndescription: Local\n---\nlocal")?
+    let reader = Reader.new()
+    let old = reader.begin(paths)
+    let new = reader.begin(paths)
+    let answer = Upstream.Answer(std.json.Value.parse("[{\"name\":\"sample\",\"path\":\"/builtin/sample\",\"description\":\"Remote\"},{\"name\":\"other\",\"location\":\"skill://other\"}]") ?? .Null)
+    let response = reader.list(new, answer, 5)
+    assert(response.json.contains("Remote") && !response.json.contains("Local"))
+    let empty = Upstream.Answer(std.json.Value.parse("[]") ?? .Null)
+    let delayed = reader.list(old, empty, 6)
+    assert(delayed.status == 200 && delayed.json.contains("Local") && !delayed.json.contains("other"))
+    let request = reader.begin(paths)
+    let failed = reader.list(request, .Failed, 7)
+    assert(failed.json.contains("Local") && failed.json.contains("other") && !failed.json.contains("Remote"))
+    assert(failed.json.contains(r#""modelSkillIds":["sample"]"#))
+    let cleared = reader.list(request, empty, 8)
+    assert(cleared.json.contains(r#""modelSkillIds":[]"#))
+    assert(cleared.json.contains("Local") && !cleared.json.contains("other") && !cleared.json.contains("openCodeSkillsUnavailable"))
+    let next = reader.begin(paths)
+    assert(!reader.list(next, .Failed, 9).json.contains("other"))
+    let forbidden = paths.clone()
+    forbidden.worktree = "$root/project"
+    assert(read(forbidden, answer, "sample", .None, .None).status == 400)
+    let outside = Upstream.Answer(std.json.Value.parse("[{\"name\":\"outside\",\"path\":${quote("$root/other/SKILL.md")}}]") ?? .Null)
+    std.sys.Fs.make_dir_all("$root/other")?
+    std.sys.write_text("$root/other/SKILL.md", "confidential")?
+    let detail = read(paths, outside, "outside", .None, .None)
+    assert(!detail.json.contains("confidential") && detail.json.contains("\"exists\":false"))
+}
+
+priv fn refresh_fixture() needs { std.sys.Fs, std.sys.Env, std.os.Libc } fails { std.sys.IoError } {
+    let temp = std.r#test.TempDir.with_prefix("ocskills-refresh")?
+    defer temp.close_quiet()
+    refresh(temp.path())?
+}
+
+test "upstream order, empty success and unauthorized locations" {
+    provide { std.sys.Host, std.os.Libc } {
+        let result: Option<()> = try refresh_fixture()
+        assert(result.is_some())
+    }
+}
+
+test "a URL that names no repository inside an owner is refused" {
+    for source in ["https://github.com/acme", "https://github.com/acme/", "https://github.com/acme#beta"] {
+        assert((try repository(source)) is .Err(.Https))
+    }
+    assert((try repository("git@github.com:acme.git")) is .Err(.Ssh))
+    assert(repository("https://gitlab.acme.dev/team/tools/skills")?.address() == "https://gitlab.acme.dev/team/tools/skills.git")
+}

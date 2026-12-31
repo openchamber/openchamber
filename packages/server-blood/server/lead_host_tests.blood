@@ -1,0 +1,38 @@
+namespace server
+
+priv layer NoteCore(bodies: std.sync.Shared<std.sync.Mutex<Vec<str>>>): http.Client needs { http.Client } {
+    fn open(req:http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        bodies.with_mutex { mut all => all.push(if req.body is .Json { data } { data.clone() } else { "" }) }
+        http.Client.open(req)?
+    }
+    fn read_body(mut handle:http.BodyHandle,max_bytes:u64) -> http.ClientBodyChunk fails { http.ClientError } {
+        http.Client.read_body(mut handle,max_bytes)?
+    }
+    fn close_body(move handle:http.BodyHandle) fails { http.ClientError } { http.Client.close_body(move handle)? }
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64) -> Vec<Result<http.ClientResponse,http.ClientError>> {
+        http.Client.execute_all(reqs,max_in_flight)
+    }
+}
+
+test "a lead note keeps its ID and delivery, and a repeat Core already has counts as sent" {
+    let bodies = std.sync.Shared.new(std.sync.Mutex.new<Vec<str>>([]))
+    defer bodies.release_mutex()
+    let config = Access { port:4321,token:"",root:"/project",upstream:1,upstream_auth:"Basic fixture",managed:true }
+    let note = std.json.Value.parse(r#"{"id":"msg_note","text":"Hi","metadata":{"source":"openchamber-publish-reminder"},"delivery":"queue","resume":true}"#) ?? .Null
+    let plain = std.json.Value.parse(r#"{"text":"Hi","description":"Handed over","metadata":{},"resume":false,"sessionID":"ses_a"}"#) ?? .Null
+    provide { http.Client.Stub(http.ClientStubConfig { routes:[
+        http.StubRoute.text(.Post,.Exact { path:"/api/session/ses_a/synthetic" },200,"{}"),
+        http.StubRoute.text(.Post,.Exact { path:"/api/session/ses_b/synthetic" },409,"{}"),
+        http.StubRoute.text(.Post,.Exact { path:"/api/session/ses_c/synthetic" },500,"{}")] }) } {
+        provide { NoteCore(bodies) } {
+            assert(lead_note(config,"ses_a",note).status == 200)
+            assert(lead_note(config,"ses_b",note).status == 200)
+            assert(lead_note(config,"ses_b",plain).status == 503)
+            assert(lead_note(config,"ses_c",note).status == 503)
+        }
+    }
+    bodies.with_mutex { mut all =>
+        assert(all.len() == 4 && (std.json.Value.parse(all[0]) ?? .Null) == note)
+        assert(all[2] == r#"{"text":"Hi","description":"Handed over","metadata":{},"resume":false}"#)
+    }
+}

@@ -1,6 +1,6 @@
 import { OpenCode, type ModelSettings } from '@opencode/client';
 import { z } from 'zod';
-import { waitForLocationPlugins } from '../../web/server/lib/opencode/location-plugins.js';
+import { waitForLocationPlugins } from '../../host-shared/lib/opencode/location-plugins.js';
 import type { BridgeResponse } from './bridge';
 import type { OpenCodeManager } from './opencode';
 import {

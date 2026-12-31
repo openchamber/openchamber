@@ -67,7 +67,7 @@ const show = async (
     import('./ReferenceBrowser'),
     import('@/lib/i18n'),
     import('@/contexts/runtimeAPIContext'),
-    import('../../../../web/src/api/index'),
+    import('../../../browser/src/api/index'),
     import('@/lib/trackers/registry'),
     import('@/stores/useTrackerAuthStore'),
     import('@/lib/trackers/descriptor.fixture'),

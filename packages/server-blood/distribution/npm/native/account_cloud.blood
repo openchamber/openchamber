@@ -1,0 +1,34 @@
+namespace core
+
+pub fn account_cloud_file(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let stat = c.arg(0)
+    if pair_empty(c, stat)? { return c.string("file was not found. Select a valid cloudflared config file.")? }
+    if !core.napi.js_is_true(c.env, c.method(stat, "isFile", [])?)? { return c.string("path is not a file. Select a cloudflared config file.")? }
+    let ext = c.text(c.arg(1))?
+    if ext != ".yaml" && ext != ".yml" && ext != ".json" { return c.string("must be a .yml, .yaml, or .json file.")? }
+    let size = transfer_number(c, stat, "size")?
+    if size <= 0.0 { return c.string("file is empty.")? }
+    if size > 262144.0 { return c.string("file is too large (max 262144 bytes).")? }
+    c.null()
+}
+
+pub fn account_cloud_host(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rules = c.arg(0)
+    for i in 0..core.napi.js_len(c.env, rules)?.to_u64() {
+        let rule = core.napi.js_at(c.env, rules, i.to_u32())?
+        if !(core.napi.js_type(c.env, rule)? is .Object) { continue }
+        let host = c.call(c.arg(1), c.undefined(), [c.get(rule, "hostname")?])?
+        if core.napi.js_truthy(c.env, host)? { return host }
+    }
+    c.null()
+}
+
+pub fn account_cloud_output(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let lines = c.arg(0)
+    for i in 0..core.napi.js_len(c.env, lines)?.to_u64() {
+        let line = core.napi.js_at(c.env, lines, i.to_u32())?
+        if core.napi.js_is_true(c.env, c.method(c.arg(1), "test", [line])?)? { return c.boolean(true) }
+        if core.napi.js_is_true(c.env, c.method(c.arg(2), "test", [line])?)? { return line }
+    }
+    c.null()
+}

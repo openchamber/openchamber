@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { parseMetadata } from '@/lib/metadataParse';
+import { getSessionGoal } from '@/lib/sessionGoalMetadata';
 import type { Metadata, Session } from '@/lib/opencode/model';
 
 const workSchema = z.object({
@@ -36,6 +37,16 @@ export function isReviewSuggested(session: Session | null | undefined, doneHintE
   return isHintCurrent(session, offeredAt) && !(doneHintEnabled && isDoneSuggested(session));
 }
 
+const waitingSchema = z.object({ openchamber: z.object({ turnSigns: z.object({ at: z.number(), waits_reader: z.literal(true) }) }) });
+
+export function isWaitingOnYou(session: Session | null | undefined): boolean {
+  const at = parseMetadata(waitingSchema, session?.metadata).data?.openchamber.turnSigns.at;
+  if (!session || at === undefined || session.revert || getSessionGoal(session)?.status === 'active') return false;
+  const work = getSessionWork(session);
+  if (work?.state === 'done' && (work.doneAt ?? 0) >= at) return false;
+  return at >= Math.max(session.time?.idle ?? 0, session.time?.busy ?? 0);
+}
+
 function isHintCurrent(session: Session | null | undefined, writtenAt: number | undefined): boolean {
   if (!session || writtenAt === undefined) return false;
   return writtenAt >= (session.time?.idle ?? 0);
@@ -57,5 +68,6 @@ export function withSessionWorkState(metadata: Metadata, state: SessionWork['sta
   const work: Metadata = { state: 'done', doneAt: now };
   if (current?.openedAt !== undefined) work.openedAt = current.openedAt;
   if (current?.openedBy !== undefined) work.openedBy = current.openedBy;
-  return { ...metadata, openchamber: { ...namespace, work } };
+  const { turnSigns: _dismissed, ...rest } = namespace;
+  return { ...metadata, openchamber: { ...rest, work } };
 }

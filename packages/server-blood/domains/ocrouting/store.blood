@@ -1,0 +1,328 @@
+namespace ocrouting
+
+// The contract of web/server/lib/routing/store.ts. `routing.json` keeps only
+// deviations from the built-ins, so later default wording reaches untouched
+// categories. The caller owns the file and its lock.
+
+/// A rejected settings update. Send `message` with status 400.
+pub struct Refusal { pub message: str }
+
+priv fn builtin_ids() -> Vec<str> { "trivial research implement hard".split(" ") }
+
+priv fn title(id: str) -> str {
+    match id {
+        "trivial" => "Trivial",
+        "research" => "Research",
+        "implement" => "Implement",
+        "hard" => "Hard",
+        _ => "",
+    }
+}
+
+priv fn either(value: str, other: str) -> str {
+    if value.is_empty() { other.clone() } else { value.clone() }
+}
+
+priv fn nullable(value: str) -> std.json.Value {
+    if value.is_empty() { .Null } else { .Str(value.clone()) }
+}
+
+priv fn member(doc: std.json.Value, key: str) -> Option<std.json.Value> {
+    let value = doc.get(key) catch { NotFound { .. } => return .None }
+    .Some(value)
+}
+
+priv fn listed(rows: Vec<std.json.Value>) -> std.json.Value {
+    std.json.Value.parse(std.json.encode(rows)) ?? .Null
+}
+
+priv fn model_view(model: std.json.Value) -> std.json.Value {
+    if !model.is_object() { return .Null }
+    let out = std.json.object()
+    out.push("providerID", .Str(trim(text(model, "providerID"))))
+    out.push("modelID", .Str(trim(text(model, "modelID"))))
+    out.finish()
+}
+
+// Router.begin needs a fallback. Settings must open without one.
+priv fn checked(stored: str) -> std.json.Value fails { Error } {
+    let source = trim(stored)
+    if source.is_empty() { return std.json.object().finish() }
+    let parsed: Result<Config, Error> = try config(stored)
+    if parsed is .Err(reason) {
+        if !(reason is .NoFallback) { fail reason }
+    }
+    std.json.decode<std.json.Value>(source) catch { std.json.Bad { .. } => fail .InvalidConfig }
+}
+
+priv fn row(id: str, entry: std.json.Value, builtin: bool) -> std.json.Value {
+    let out = std.json.object()
+    out.push("id", .Str(id.clone()))
+    out.push("builtin", .Bool(builtin))
+    out.push("enabled", .Bool(field(entry, "disabled") != .Bool(true)))
+    out.push("name", .Str(either(trim(text(entry, "name")), title(id))))
+    out.push("description", .Str(either(trim(text(entry, "description")), description(id))))
+    out.push("model", model_view(field(entry, "model")))
+    out.push("variant", nullable(trim(text(entry, "variant"))))
+    out.push("agent", nullable(trim(text(entry, "agent"))))
+    out.finish()
+}
+
+priv fn resolved(stored: str) -> std.json.Value fails { Error } {
+    let doc = checked(stored)?
+    let overrides = field(doc, "categories")
+    let rows: Vec<std.json.Value> = []
+    for id in builtin_ids() {
+        let entry = field(overrides, id)
+        if entry.is_object() && field(entry, "builtin") != .Bool(true) { continue }
+        if field(entry, "deleted") == .Bool(true) { continue }
+        rows.push(row(id, entry, true))
+    }
+    for id in answer_keys(overrides) {
+        let entry = field(overrides, id)
+        if field(entry, "builtin") == .Bool(false) { rows.push(row(id, entry, false)) }
+    }
+    let base = field(doc, "fallback")
+    let fallback: std.json.Value = .Null
+    if base.is_object() {
+        let next = std.json.object()
+        next.push("model", model_view(field(base, "model")))
+        next.push("variant", nullable(trim(text(base, "variant"))))
+        fallback = next.finish()
+    }
+    let net = field(doc, "safetyNet")
+    let safety = std.json.object()
+    safety.push("enabled", .Bool(field(net, "enabled") == .Bool(true)))
+    safety.push("threshold", number(field(net, "threshold").as_f64() ?? 0.6))
+    let out = std.json.object()
+    out.push("enabled", .Bool(field(doc, "enabled") == .Bool(true)))
+    out.push("fallback", fallback)
+    out.push("minConfidence", number(field(doc, "minConfidence").as_f64() ?? 0.6))
+    out.push("preserveCache", .Bool(field(doc, "preserveCache") != .Bool(false)))
+    out.push("safetyNet", safety.finish())
+    out.push("categories", listed(rows))
+    out.finish()
+}
+
+// JSON.stringify writes whole numbers without a fraction.
+priv fn number(value: f64) -> std.json.Value {
+    if value == 0.0 { return std.json.Value.from_u64(0) }
+    if value == 1.0 { return std.json.Value.from_u64(1) }
+    std.json.Value.from_f64(value)
+}
+
+/// The effective config the settings screen edits. An empty string means a
+/// missing file. `InvalidConfig` leaves the file for the user to repair.
+pub fn settings(stored: str) -> str fails { Error } { std.json.encode(resolved(stored)?) }
+
+/// Auto can be offered once a classifier is usable as well.
+pub fn ready(stored: str) -> bool fails { Error } {
+    let doc = resolved(stored)?
+    if field(doc, "enabled") != .Bool(true) || field(doc, "fallback") == .Null { return false }
+    let rows = field(doc, "categories")
+    let count: u64 = 0
+    for i in 0..rows.len() {
+        if field(rows.at(i) ?? .Null, "enabled") == .Bool(true) { count += 1 }
+    }
+    count >= 2
+}
+
+/// Shipped wording, used by the reset buttons in Settings.
+pub fn builtins() -> str {
+    let rows: Vec<std.json.Value> = []
+    for id in builtin_ids() {
+        let out = std.json.object()
+        out.push("id", .Str(id.clone()))
+        out.push("name", .Str(title(id)))
+        out.push("description", .Str(description(id)))
+        rows.push(out.finish())
+    }
+    std.json.encode(rows)
+}
+
+priv fn refuse(path: str, message: str) -> Refusal {
+    let place = if path.is_empty() { "root" } else { path.clone() }
+    Refusal { message: "Invalid routing config at $place: $message" }
+}
+
+priv fn child(path: str, key: str) -> str {
+    if path.is_empty() { key.clone() } else { "$path.$key" }
+}
+
+priv fn mismatch(path: str, expected: str, value: Option<std.json.Value>) -> Refusal {
+    let received = if value is .Some(v) {
+        if v == .Null { "null" } else if v.is_bool() { "boolean" } else if v.is_str() { "string" }
+            else if v.is_array() { "array" } else if v.is_object() { "object" } else { "number" }
+    } else { "undefined" }
+    refuse(path, "Invalid input: expected $expected, received $received")
+}
+
+priv fn known(value: std.json.Value, path: str, allowed: str) fails { Refusal } {
+    let keys = allowed.split(" ")
+    let extra: Vec<str> = []
+    for key in answer_keys(value) {
+        if !keys.contains(key) { extra.push("\"$key\"") }
+    }
+    if extra.is_empty() { return }
+    let label = if extra.len() == 1 { "Unrecognized key" } else { "Unrecognized keys" }
+    fail refuse(path, "$label: ${std.text.join(extra, ", ")}")
+}
+
+priv fn record(value: Option<std.json.Value>, path: str) -> std.json.Value fails { Refusal } {
+    let .Some(doc) = value else { fail mismatch(path, "object", value) }
+    if !doc.is_object() { fail mismatch(path, "object", value) }
+    doc.clone()
+}
+
+priv fn toggle(doc: std.json.Value, key: str, path: str) -> std.json.Value fails { Refusal } {
+    let value = member(doc, key)
+    if value is .Some(v) { if v.is_bool() { return v.clone() } }
+    fail mismatch(child(path, key), "boolean", value)
+}
+
+priv fn share(doc: std.json.Value, key: str, path: str) -> std.json.Value fails { Refusal } {
+    let value = member(doc, key)
+    let place = child(path, key)
+    let n = (value ?? .Null).as_f64()
+    let .Some(size) = n else { fail mismatch(place, "number", value) }
+    if size < 0.0 { fail refuse(place, "Too small: expected number to be >=0") }
+    if size > 1.0 { fail refuse(place, "Too big: expected number to be <=1") }
+    number(size)
+}
+
+priv fn label(doc: std.json.Value, key: str, path: str, limit: u64) -> str fails { Refusal } {
+    let value = member(doc, key)
+    let place = child(path, key)
+    let .Some(raw) = (value ?? .Null).as_str() else { fail mismatch(place, "string", value) }
+    let result = trim(raw)
+    if result.is_empty() { fail refuse(place, "Too small: expected string to have >=1 characters") }
+    if points(result) > limit { fail refuse(place, "Too big: expected string to have <=$limit characters") }
+    result
+}
+
+priv fn choice(doc: std.json.Value, key: str, path: str) -> str fails { Refusal } {
+    if member(doc, key) == .Some(.Null) { return "" }
+    label(doc, key, path, 80)?
+}
+
+priv fn recipient(doc: std.json.Value, path: str) -> std.json.Value fails { Refusal } {
+    let place = child(path, "model")
+    let model = record(member(doc, "model"), place)?
+    let provider = label(model, "providerID", place, 200)?
+    let id = label(model, "modelID", place, 200)?
+    known(model, place, "providerID modelID")?
+    if provider == "openchamber" && id == "auto" { fail refuse(place, "The Auto model cannot be a routing target") }
+    model_view(model)
+}
+
+priv struct Entry {
+    id: str
+    builtin: bool
+    value: std.json.Value
+}
+
+// Validate one settings row and keep only what differs from the shipped one.
+priv fn entry(value: Option<std.json.Value>, path: str) -> Entry fails { Refusal } {
+    let doc = record(value, path)?
+    let raw = member(doc, "id")
+    let .Some(id) = (raw ?? .Null).as_str() else { fail mismatch(child(path, "id"), "string", raw) }
+    if !valid_id(id) {
+        fail refuse(child(path, "id"), r"Invalid string: must match pattern /^[a-z0-9][a-z0-9-]{0,63}$/")
+    }
+    let builtin = toggle(doc, "builtin", path)? == .Bool(true)
+    let enabled = toggle(doc, "enabled", path)? == .Bool(true)
+    let name = label(doc, "name", path, 60)?
+    let desc = label(doc, "description", path, 2000)?
+    let model: std.json.Value = if member(doc, "model") == .Some(.Null) { .Null } else { recipient(doc, path)? }
+    let variant = choice(doc, "variant", path)?
+    let agent = choice(doc, "agent", path)?
+    known(doc, path, "id builtin enabled name description model variant agent")?
+    let out = std.json.object()
+    out.push("builtin", .Bool(builtin))
+    if builtin {
+        if !enabled { out.push("disabled", .Bool(true)) }
+        if name != title(id) { out.push("name", .Str(name)) }
+        if desc != description(id) { out.push("description", .Str(desc)) }
+    } else {
+        out.push("name", .Str(name))
+        out.push("description", .Str(desc))
+        if !enabled { out.push("disabled", .Bool(true)) }
+    }
+    if model != .Null { out.push("model", model) }
+    if !variant.is_empty() { out.push("variant", .Str(variant)) }
+    if !agent.is_empty() { out.push("agent", .Str(agent)) }
+    Entry { id: id.clone(), builtin, value: out.finish() }
+}
+
+priv fn variant_name(value: str) -> bool {
+    for c in value.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '.' || c == '-') { return false }
+    }
+    true
+}
+
+/// Validate the settings screen's `config` and return the next `routing.json`.
+/// `.None` is a request without that field.
+pub fn update(input: Option<std.json.Value>) -> str fails { Refusal } {
+    let doc = record(input, "")?
+    let out = std.json.object()
+    out.push("version", number(1.0))
+    out.push("enabled", toggle(doc, "enabled", "")?)
+    let fallback: std.json.Value = .Null
+    if member(doc, "fallback") != .Some(.Null) {
+        let base = record(member(doc, "fallback"), "fallback")?
+        let next = std.json.object()
+        next.push("model", recipient(base, "fallback")?)
+        let variant = choice(base, "variant", "fallback")?
+        if !variant.is_empty() { next.push("variant", .Str(variant)) }
+        known(base, "fallback", "model variant")?
+        fallback = next.finish()
+    }
+    out.push("minConfidence", share(doc, "minConfidence", "")?)
+    let preserve = member(doc, "preserveCache")
+    out.push("preserveCache", if preserve.is_none() { std.json.Value.Bool(true) } else { toggle(doc, "preserveCache", "")? })
+    let net = record(member(doc, "safetyNet"), "safetyNet")?
+    let safety = std.json.object()
+    safety.push("enabled", toggle(net, "enabled", "safetyNet")?)
+    safety.push("threshold", share(net, "threshold", "safetyNet")?)
+    known(net, "safetyNet", "enabled threshold")?
+    out.push("safetyNet", safety.finish())
+    let raw = member(doc, "categories")
+    let list = raw ?? .Null
+    if !list.is_array() { fail mismatch("categories", "array", raw) }
+    let rows: Vec<Entry> = []
+    for i in 0..list.len() {
+        rows.push(entry(try list.at(i), "categories.$i")?)
+    }
+    if list.len() > 32 { fail refuse("categories", "Too big: expected array to have <=32 items") }
+    known(doc, "", "enabled fallback minConfidence preserveCache safetyNet categories")?
+    let seen: Vec<str> = []
+    for item in rows {
+        if seen.contains(item.id) { fail Refusal { message: "Duplicate category id ${item.id}" } }
+        seen.push(item.id.clone())
+        if !variant_name(text(item.value, "variant")) { fail Refusal { message: "Invalid variant for ${item.id}" } }
+    }
+    let kept = std.json.object()
+    let shipped = builtin_ids()
+    for item in rows {
+        // A row must agree with the shipped list about what it is.
+        if item.builtin != shipped.contains(item.id) { continue }
+        if !item.builtin || item.value.len() > 1 { kept.push(item.id, item.value) }
+    }
+    for id in shipped {
+        if seen.contains(id) { continue }
+        let gone = std.json.object()
+        gone.push("builtin", .Bool(true))
+        gone.push("deleted", .Bool(true))
+        kept.push(id, gone.finish())
+    }
+    if fallback != .Null { out.push("fallback", fallback) }
+    let categories = kept.finish()
+    if categories.len() > 0 {
+        let ordered = std.json.object()
+        for id in answer_keys(categories) { ordered.push(id, field(categories, id)) }
+        out.push("categories", ordered.finish())
+    }
+    let compact = std.json.encode(out.finish())
+    "${std.json.format_pretty(compact) ?? compact}\n"
+}

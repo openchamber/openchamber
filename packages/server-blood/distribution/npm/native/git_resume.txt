@@ -1,0 +1,4 @@
+git.resumeRevision git_resume_revision call
+git.contributorResult git_contributor_result call
+git.archiveSessions git_archive_sessions call
+git.archiveListing git_archive_listing call

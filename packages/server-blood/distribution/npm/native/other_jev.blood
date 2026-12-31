@@ -1,0 +1,307 @@
+namespace core
+
+priv fn jev_question(c: Call, name: str, instructions: u64, criteria: u64, state: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let question = c.object()?
+    c.set(question, "type", c.string("choice")?)?
+    c.set(question, "instructions", instructions)?
+    c.set(question, "criteria", criteria)?
+    let questions = c.object()?
+    c.set(questions, name, question)?
+    let result = c.object()?
+    c.set(result, "state", state)?
+    c.set(result, "questions", questions)?
+    result
+}
+
+pub fn jev_routing(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let rows = c.get(input, "categories")?
+    let criteria = c.object()?
+    for i in 0..other_length(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        c.set(criteria, c.text(c.get(row, "id")?)?, c.get(row, "description")?)?
+    }
+    let state = c.object()?
+    c.set(state, "history", c.get(input, "history")?)?
+    c.set(state, "request", c.get(input, "request")?)?
+    jev_question(c, "category", c.arg(1), criteria, state)?
+}
+
+pub fn jev_permission(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let names = c.arg(1)
+    let criteria = c.method(core.napi.js_global(c.env, "Object")?, "assign",
+        [c.object()?, c.get(names, "SAFETY_RISKY_CATEGORIES")?, c.get(names, "SAFETY_ROUTINE_CATEGORIES")?])?
+    let state = c.object()?
+    c.set(state, "permission", c.arg(0))?
+    jev_question(c, "kind", c.get(names, "SAFETY_CATEGORY_INSTRUCTIONS")?, criteria, state)?
+}
+
+pub fn jev_probe(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let criteria = c.object()?
+    c.set(criteria, "blue", c.string("A colour.")?)?
+    c.set(criteria, "table", c.string("A piece of furniture.")?)?
+    let state = c.object()?
+    c.set(state, "request", c.string("Which of these is a colour: blue or table?")?)?
+    jev_question(c, "probe", c.string("Pick the word that names a colour.")?, criteria, state)?
+}
+
+priv fn jev_instructions(c: Call, question: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.get(question, "instructions")?
+    if core.napi.js_is_array(c.env, value)? { c.method(value, "join", [c.string("\n")?])? } else { value }
+}
+
+pub fn jev_gemini(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let request = c.arg(0)
+    let questions = c.get(request, "questions")?
+    let mapped = c.object()?
+    for name in pref_keys(c, questions)? {
+        let question = c.get(questions, name)?
+        let copy = pref_copy(c, question)?
+        c.set(copy, "instructions", jev_instructions(c, question)?)?
+        let criteria = c.get(question, "criteria")?
+        if core.napi.js_is(c.env, c.get(question, "type")?, "noul")? && core.napi.js_truthy(c.env, criteria)? {
+            let descriptions = c.object()?
+            c.set(descriptions, "true_description", c.get(criteria, "true")?)?
+            c.set(descriptions, "false_description", c.get(criteria, "false")?)?
+            c.set(copy, "criteria", descriptions)?
+        }
+        c.set(mapped, name, copy)?
+    }
+    let result = c.object()?
+    c.set(result, "input", watch_quote(c, c.get(request, "state")?)?)?
+    c.set(result, "questions", mapped)?
+    result
+}
+
+priv fn jev_record(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_type(c.env, value)? == .Object && !core.napi.js_is_array(c.env, value)?
+}
+
+priv fn jev_input(c: Call, state: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let structured = if core.napi.js_is_array(c.env, state)? {
+        for i in 0..other_length(c, state)? {
+            if !jev_record(c, core.napi.js_at(c.env, state, i.to_u32())?)? { break false }
+        } else { true }
+    } else { jev_record(c, state)? }
+    let part = c.object()?
+    c.set(part, "type", c.string(if structured { "input_json" } else { "input_text" })?)?
+    if structured { c.set(part, "data", state)? } else {
+        c.set(part, "text", dispatch_default(c, watch_quote(c, state)?, c.string("")?)?)?
+    }
+    part
+}
+
+pub fn jev_openai(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let request = c.arg(0)
+    let questions = c.get(request, "questions")?
+    let rows: Vec<u64> = []
+    for name in pref_keys(c, questions)? {
+        let question = c.get(questions, name)?
+        let instructions = jev_instructions(c, question)?
+        let criteria = c.get(question, "criteria")?
+        let predicate = core.napi.js_is(c.env, c.get(question, "type")?, "noul")?
+        let row = c.object()?
+        c.set(row, "name", c.string(name)?)?
+        c.set(row, "type", c.string(if predicate { "predicate" } else { "choice" })?)?
+        if predicate {
+            let gap = "\n\n"
+            for key in ["true", "false"] {
+                let meaning = pref_get(c, criteria, key)?
+                if core.napi.js_type(c.env, meaning)? == .Undefined { continue }
+                let label = if key == "true" { "True means: " } else { "False means: " }
+                instructions = c.method(c.string("")?, "concat", [instructions, c.string(gap)?, c.string(label)?, meaning])?
+                gap = "\n"
+            }
+            c.set(row, "instructions", instructions)?
+        } else {
+            let choices: Vec<u64> = []
+            if route_present(c, criteria)? {
+                for value in pref_keys(c, criteria)? {
+                    let choice = c.object()?
+                    let description = c.get(criteria, value)?
+                    c.set(choice, "value", c.string(value)?)?
+                    if route_present(c, description)? { c.set(choice, "description", description)? }
+                    choices.push(choice)
+                }
+            }
+            c.set(row, "instructions", instructions)?
+            c.set(row, "choices", core.napi.js_list(c.env, choices)?)?
+        }
+        rows.push(row)
+    }
+    let message = c.object()?
+    c.set(message, "role", c.string("user")?)?
+    c.set(message, "content", core.napi.js_list(c.env, [jev_input(c, c.get(request, "state")?)?])?)?
+    let result = c.object()?
+    c.set(result, "input", core.napi.js_list(c.env, [message])?)?
+    c.set(result, "questions", core.napi.js_list(c.env, rows)?)?
+    result
+}
+
+// Null when a requested question has no answer.
+pub fn jev_decode(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let answers = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    for i in 0..other_length(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        let answer = c.object()?
+        match c.text(c.get(row, "type")?)? {
+            "predicate" => c.set(answer, "noul", c.get(row, "probability")?)?,
+            "choice" => {
+                c.set(answer, "choice", c.get(row, "choice")?)?
+                c.set(answer, "confidence", c.get(row, "confidence")?)?
+            }
+            "score" => c.set(answer, "score", c.get(row, "score")?)?,
+            _ => {
+                c.set(answer, "refusal", c.boolean(true))?
+                let message = c.get(row, "message")?
+                if core.napi.js_type(c.env, message)? != .Undefined { c.set(answer, "message", message)? }
+            }
+        }
+        let _ = c.method(answers, "set", [c.get(row, "name")?, answer])?
+    }
+    if route_present(c, c.arg(1))? {
+        for name in pref_keys(c, c.arg(1))? {
+            if !core.napi.js_is_true(c.env, c.method(answers, "has", [c.string(name)?])?)? { return c.null() }
+        }
+    }
+    c.method(core.napi.js_global(c.env, "Object")?, "fromEntries", [answers])?
+}
+
+pub fn jev_category(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let answer = c.arg(0)
+    let known = core.napi.js_truthy(c.env, answer)?
+    let confidence = if known { c.get(answer, "confidence")? } else { c.number(0.0)? }
+    let category = if known { pool_find(c, c.arg(1), "id", c.get(answer, "choice")?)? } else { c.null() }
+    let found = core.napi.js_truthy(c.env, category)?
+    let low = found && core.napi.js_f64(c.env, confidence)? < core.napi.js_f64(c.env, c.arg(2))?
+    let result = c.object()?
+    c.set(result, "category", if found && !low { category } else { c.null() })?
+    c.set(result, "reason", c.string(if !found { "unknown-category" } else if low { "low-confidence" } else { "routed" })?)?
+    c.set(result, "confidence", confidence)?
+    result
+}
+
+pub fn jev_verdict(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let category = c.arg(0)
+    let names = c.arg(1)
+    if core.napi.js_type(c.env, category)? == .Undefined { return c.null() }
+    let id = c.text(category)?
+    let routine = core.napi.js_own(c.env, c.get(names, "SAFETY_ROUTINE_CATEGORIES")?, id)?
+    if !routine && !core.napi.js_own(c.env, c.get(names, "SAFETY_RISKY_CATEGORIES")?, id)? { return c.null() }
+    let result = c.object()?
+    c.set(result, "hold", c.boolean(!routine))?
+    c.set(result, "category", category)?
+    c.set(result, "kind", if routine { c.null() } else { c.get(c.get(names, "SAFETY_CATEGORY_KINDS")?, id)? })?
+    result
+}
+
+pub fn jev_request_text(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let answer = c.arg(0)
+    if core.napi.js_truthy(c.env, answer)? {
+        let values = c.method(core.napi.js_global(c.env, "Object")?, "values", [answer])?
+        return c.method(c.method(c.method(values, "flat", [])?, "join", [c.string("\n")?])?, "trim", [])?
+    }
+    let name = c.arg(1)
+    let raw = dispatch_default(c, c.arg(2), c.string("")?)?
+    let text = c.method(raw, "trim", [])?
+    if !core.napi.js_truthy(c.env, name)? { return text }
+    let gap = c.string(if core.napi.js_truthy(c.env, text)? { " " } else { "" })?
+    c.method(c.string("/")?, "concat", [name, gap, text])?
+}
+
+pub fn jev_selection(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let choice = c.arg(1)
+    let own = core.napi.js_truthy(c.env, choice)? && core.napi.js_truthy(c.env, c.get(choice, "model")?)?
+    let from = if own { choice } else { c.arg(0) }
+    let model = c.get(from, "model")?
+    let variant = c.get(from, "variant")?
+    let ref = c.object()?
+    c.set(ref, "providerID", c.get(model, "providerID")?)?
+    c.set(ref, "id", c.get(model, "modelID")?)?
+    if core.napi.js_truthy(c.env, variant)? { c.set(ref, "variant", variant)? }
+    let decision = c.object()?
+    c.set(decision, "providerID", c.get(model, "providerID")?)?
+    c.set(decision, "modelID", c.get(model, "modelID")?)?
+    c.set(decision, "variant", dispatch_default(c, variant, c.null())?)?
+    c.set(decision, "agent", dispatch_default(c, pref_get(c, choice, "agent")?, c.null())?)?
+    let result = c.object()?
+    c.set(result, "model", ref)?
+    c.set(result, "decision", decision)?
+    result
+}
+
+// Which agent to send with and which one the session returns to after a routed turn.
+pub fn jev_agent(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let category = c.arg(0)
+    let composer = c.arg(1)
+    let routed = c.arg(2)
+    let current = c.arg(3)
+    let last = pref_get(c, routed, "agent")?
+    let still = core.napi.js_truthy(c.env, routed)? && core.napi.js_same(c.env, last, current)?
+    let result = c.object()?
+    if core.napi.js_truthy(c.env, category)? {
+        let previous = if still { c.get(routed, "previous")? } else { current }
+        c.set(result, "agent", category)?
+        let back = core.napi.js_truthy(c.env, previous)? && !core.napi.js_same(c.env, previous, category)?
+        c.set(result, "previous", if back { previous } else { c.null() })?
+        c.set(result, "forget", c.boolean(true))?
+        return result
+    }
+    let changed = !still || (core.napi.js_truthy(c.env, composer)? && !core.napi.js_same(c.env, composer, last)?)
+    c.set(result, "agent", if changed { composer } else { c.get(routed, "previous")? })?
+    c.set(result, "previous", c.null())?
+    c.set(result, "forget", c.boolean(changed))?
+    result
+}
+
+pub fn jev_remember(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let map = c.arg(0)
+    let limit = core.napi.js_f64(c.env, c.arg(3))?
+    let _ = c.method(map, "delete", [c.arg(1)])?
+    let _ = c.method(map, "set", [c.arg(1), c.arg(2)])?
+    while core.napi.js_f64(c.env, c.get(map, "size")?)? > limit {
+        let oldest = c.get(c.method(c.method(map, "keys", [])?, "next", [])?, "value")?
+        let _ = c.method(map, "delete", [oldest])?
+    }
+    c.undefined()
+}
+
+pub fn jev_state(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let config = c.arg(0)
+    let access = c.arg(1)
+    let classifier = c.get(access, "classifier")?
+    let rows = c.get(config, "categories")?
+    let enabled: u64 = 0
+    for i in 0..other_length(c, rows)? {
+        if core.napi.js_truthy(c.env, c.get(core.napi.js_at(c.env, rows, i.to_u32())?, "enabled")?)? { enabled += 1 }
+    }
+    let available = core.napi.js_type(c.env, c.get(access, "endpoint")?)? != .Null
+    let ready = available && core.napi.js_truthy(c.env, c.get(config, "enabled")?)? &&
+        core.napi.js_truthy(c.env, c.get(config, "fallback")?)? && enabled >= 2
+    let saved = c.get(access, "customEndpoint")?
+    let endpoint = c.null()
+    if core.napi.js_truthy(c.env, saved)? {
+        endpoint = c.object()?
+        c.set(endpoint, "url", c.get(saved, "url")?)?
+        c.set(endpoint, "model", c.get(saved, "model")?)?
+        c.set(endpoint, "keyPresent", c.boolean(core.napi.js_truthy(c.env, c.get(saved, "key")?)?))?
+        c.set(endpoint, "pinned", c.get(access, "pinned")?)?
+        let format = c.get(saved, "format")?
+        if core.napi.js_truthy(c.env, format)? { c.set(endpoint, "format", format)? }
+    }
+    let result = c.object()?
+    c.set(result, "available", c.boolean(true))?
+    c.set(result, "autoReady", c.boolean(ready))?
+    c.set(result, "jevAvailable", c.boolean(available))?
+    for key in ["tokenPresent", "geminiKeyPresent", "geminiModel"] { c.set(result, key, c.get(access, key)?)? }
+    c.set(result, "customEndpoint", endpoint)?
+    c.set(result, "enterpriseMode", c.arg(2))?
+    let own = core.napi.js_is(c.env, c.get(classifier, "effective")?, "typesafe")?
+    c.set(result, "jevSource", c.string(if own { "typesafe" } else { "zen-free" })?)?
+    c.set(result, "classifier", c.arg(3))?
+    c.set(result, "classification", classifier)?
+    c.set(result, "config", config)?
+    c.set(result, "builtins", c.arg(4))?
+    result
+}

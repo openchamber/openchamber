@@ -1,0 +1,60 @@
+namespace ocgit
+
+pub struct Batch {
+    pub directories: Vec<str>
+    pub light: bool
+}
+
+pub enum Access {
+    Root(str)
+    Denied { error: str, code: Option<str> }
+}
+
+pub fn invalid_batch() -> Response {
+    Response { code: 400, body: r#"{"error":"Expected 1 to 200 directories and an optional light mode"}"# }
+}
+
+// Match the route's ECMAScript trim before authorization and deduplication.
+priv fn directory_key(value: str) -> str {
+    let start = value.len()
+    let end: u64 = 0
+    let offset: u64 = 0
+    for c in value.chars() {
+        let next = offset + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if c != 65279 && (c == 133 || !std.text.is_whitespace(c)) {
+            if start == value.len() { start = offset }
+            end = next
+        }
+        offset = next
+    }
+    if start >= end { return "" }
+    value[start..end].clone()
+}
+
+pub fn parse_batch(body: str) -> Option<Batch> {
+    let request = std.json.Value.parse(body) ?? .Null
+    let .Some(items) = request.get_view("directories") else { return .None }
+    if !items.is_array() || items.len() == 0 || items.len() > 200 { return .None }
+    let light = false
+    if request.get_view("mode") is .Some(mode) {
+        if (mode.as_str() ?? "") != "light" { return .None }
+        light = true
+    }
+    let directories: Vec<str> = []
+    for i in 0..items.len() {
+        let .Some(value) = items.at_view(i) else { return .None }
+        let directory = directory_key(value.as_str() ?? "")
+        if directory.is_empty() { return .None }
+        if !directories.contains(directory) { directories.push(directory) }
+    }
+    .Some(Batch { directories, light })
+}
+
+/// The request key is echoed only. Only the server's authorized root reaches the filesystem.
+pub fn batch_entry(directory: str, access: Access, light: bool) -> str needs { std.sys.Fs, std.sys.Env } {
+    let body = match access {
+        .Root(root) => read_root(root, .Batch(light)).body,
+        .Denied { error, code } => "{\"error\":${std.json.encode(error)},\"code\":${std.json.encode(code)}}",
+    }
+    "{\"directory\":${std.json.encode(directory)},${body[1..body.len()]}\n"
+}

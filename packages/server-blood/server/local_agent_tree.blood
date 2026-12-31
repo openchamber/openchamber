@@ -1,0 +1,364 @@
+namespace server
+
+// Each frame pins its own target. A later owner action also needs the live
+// session at that target and a completed MOVE, never a pending steer.
+priv struct AgentTransfer {
+    session: str
+    message: str
+    call_id: str
+    tree: TreeScope
+    target: ocrepo.Checkout
+    claim: str
+    contents: str
+    inbox: str = ""
+    action: str = "session.moveToWorktree"
+}
+
+priv fn agent_owner_transfer(config:Access, frame:ocinvocation.Execution) -> Option<AgentTransfer>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Env, FetchNative, ocrepo.Native, http.Client } {
+    let id = frame.session
+    let action = field_text(frame.input,"action")
+    if !work_id(id) || frame.tool != "openchamber" || (action != "work.name" && action != "session.messages") ||
+        !frame.pool_fence.is_empty() || !config.git_writes || duplex_settings(config).is_none() { return .None }
+    let requested = field_text(frame.input,"sessionId").trim()
+    if (action == "session.messages" || !requested.is_empty()) && requested != id { return .None }
+    let tree = tree_scope(config,config.git_origin?,config.root,.Null,182)?
+    let row = move_read(config,"/$id")?
+    let path = field_text(queue_value(row,"location"),"directory")
+    if path == config.root || field_text(row,"id") != id { return .None }
+    let co = tree_owned(tree,path)?
+    let rec = std.json.Value.parse(repo_text("${tree.journal}.move-$id")?) ?? return .None
+    if field_text(rec,"phase") != "done" { return .None }
+    .Some(AgentTransfer { session:id.clone(),message:frame.message.clone(),call_id:frame.call_id.clone(),
+        tree,target:co,claim:field_text(rec,"claim"),contents:"",action })
+}
+
+priv fn agent_action_session(config:Access, call:occaller.Call, id:str, transfer:std.sync.Mutex<Option<AgentTransfer>>) -> Option<DispatchSession>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    if (call.action == "work.name" || call.action == "session.messages") && transfer.with({ mut item => item.clone() }) is .Some(saved) {
+        if saved.action != call.action || id != call.session || id != saved.session || !dispatch_allowed(config) { return .None }
+        let current = config.clone()
+        current.root = saved.target.root.clone()
+        let row = move_read(config,"/$id")?
+        return dispatch_row(current,id,squad_fields([("data",row)]))
+    }
+    dispatch_session(config,id)
+}
+
+// Active Core sessions consume a steer only after their tool returns. Bind
+// that admission to one fresh inbox ID, and reject competing destinations.
+priv fn agent_move_item(items:std.json.Value, id:str, target:str) -> Option<str> {
+    if !items.is_array() { return .None }
+    let found = ""
+    for i in 0..items.len() {
+        let item = items.at(i) ?? return .None
+        if !item.is_object() || !answer_unique(item) { return .None }
+        if field_text(item,"type") != "move" { continue }
+        let location = queue_value(queue_value(item,"payload"),"location")
+        if !found.is_empty() || field_text(item,"sessionID") != id || field_text(item,"delivery") != "steer" ||
+            field_text(location,"directory") != target || !queue_value(location,"workspaceID").is_null() { return .None }
+        found = field_text(item,"id")
+        if found.is_empty() { return .None }
+    }
+    .Some(found)
+}
+
+priv fn agent_move_location(config:Access, saved:AgentTransfer, row:std.json.Value) -> bool needs { http.Client } {
+    if field_text(row,"id") != saved.session { return false }
+    let dir = field_text(queue_value(row,"location"),"directory")
+    if dir == saved.target.root { return true }
+    if dir != config.root || saved.inbox.is_empty() { return false }
+    let items = move_read(config,"/${saved.session}/inbox") ?? return false
+    agent_move_item(items,saved.session,saved.target.root) == .Some(saved.inbox.clone())
+}
+
+// Keep the settings and policy bound to the launch profile. The target lives
+// under that profile and is never a new launch root or an independent grant.
+priv fn agent_transfer_allowed(config:Access, saved:AgentTransfer, frame:ocinvocation.Execution) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Env, FetchNative, IndexProcess, ocrepo.Native, http.Client, occapabilities.Idna } {
+    let action = saved.action
+    if frame.session != saved.session || frame.tool != "openchamber" || field_text(frame.input,"action") != action ||
+        !frame.pool_fence.is_empty() || frame.message != saved.message || frame.call_id != saved.call_id ||
+        !agent_transfer_current(config,saved) || duplex_settings(config).is_none() { return false }
+    let active = move_read(config,"/active") ?? return false
+    if !queue_value(active,saved.session).is_object() { return false }
+    let row = move_read(config,"/${saved.session}") ?? return false
+    if !agent_move_location(config,saved,row) { return false }
+    let directory = field_text(queue_value(row,"location"),"directory")
+    let reader = settings_reader(config)
+    defer { let _ = reader.into_inner() }
+    let stored = permission_stored(config,reader) ?? return false
+    let session = permission_row(row,directory,stored) ?? return false
+    let mode = session.own() ?? .Ask
+    if permission_policy(config).limit(mode) != mode { return false }
+    let current = config.clone()
+    current.root = directory.clone()
+    let caller = dispatch_row(current,saved.session,squad_fields([("data",row)])) ?? return false
+    local_team_allowed(caller,action)
+}
+
+priv fn agent_transfer_current(config:Access, saved:AgentTransfer) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Env, FetchNative, IndexProcess, ocrepo.Native } {
+    let tree = saved.tree
+    let co = saved.target
+    if !config.git_writes || !work_id(saved.session) || saved.claim.len() != 64 || config.git_origin != .Some(tree.origin.clone()) ||
+        tree_scope(config,tree.origin,config.root,.Null,182) != .Some(tree.clone()) || co == tree.origin ||
+        tree_owned(tree,co.root) != .Some(co.clone()) || !tree_pinned(tree,config,co) || !refs_peer(config,co) ||
+        !tree_config_safe(co.common_dir,co.git_dir) || !repo_missing("${tree.journal}.pending") { return false }
+    let journal = "${tree.journal}.move-${saved.session}"
+    if !repo_missing("$journal.pending") { return false }
+    let rec = std.json.Value.parse(repo_text(journal) ?? return false) ?? return false
+    let req = queue_value(rec,"request")
+    let phase = field_text(rec,"phase")
+    if saved.action != "session.moveToWorktree" && phase != "done" { return false }
+    let reg = tree_registration(co) ?? return false
+    if !answer_unique(rec) || (phase != "relocate" && phase != "done") || field_text(rec,"claim") != saved.claim ||
+        field_text(req,"owner") != tree.owner || field_text(req,"common") != co.common_dir || field_text(req,"session") != saved.session ||
+        field_text(rec,"source") != config.root || field_text(rec,"target") != co.root || field_text(rec,"directory") != co.root ||
+        field_text(rec,"target_admin") != co.git_dir || field_text(rec,"head") != reg.head || field_text(rec,"branch") != reg.branch { return false }
+    let seal = std.json.Value.parse(repo_text("${co.git_dir}/openchamber-move") ?? return false) ?? return false
+    if !answer_unique(seal) || field_text(seal,"claim") != saved.claim || field_text(seal,"admin") != co.git_dir || field_text(seal,"head") != reg.head { return false }
+    let book = std.json.Value.parse(repo_text(tree.journal) ?? return false) ?? return false
+    if !answer_unique(book) || field_text(book,"owner") != tree.owner || field_text(book,"common") != co.common_dir { return false }
+    let entries = queue_value(book,"entries")
+    let ready = false
+    for i in 0..entries.len() {
+        let entry = entries.at(i) ?? return false
+        if field_text(entry,"path") != co.root { continue }
+        if ready || field_text(entry,"status") != "ready" || field_text(entry,"admin") != co.git_dir ||
+            field_text(entry,"head") != reg.head { return false }
+        ready = true
+    }
+    ready
+}
+
+// The managed execution has a live invocation ticket, not an HTTP owner ticket.
+// Only MOVE and TREE build command vectors. Use the same isolated Git process
+// as Control and check the invocation again while a command is running.
+priv fn agent_git(run: TreeRun, config: Access, cmd: octree.Command, withheld: i32 = 0) -> Option<octree.Output>
+    needs { DispatchGate, IndexProcess, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let args = std.bytes.Bytes.new()
+    for arg in cmd.args {
+        if arg.contains("\0") { return .None }
+        args.push_str(arg)
+        args.push_byte(0)
+    }
+    if !dispatch_allowed(config) || std.sys.Clock.now() >= run.deadline { return .None }
+    provide { std.mem.Arena } {
+        let root = std.ffi.CStr.from_str(cmd.root) ?? return .None
+        let empty = std.bytes.Bytes.new()
+        let mode: i32 = match cmd.args.get_cloned(0) {
+            .Some("checkout-index") => 1,
+            .Some("apply") => if cmd.args.contains("--check") { 1 } else { 4 | (withheld << 3) },
+            _ => 3,
+        }
+        if IndexProcess.start(run.p,root,args,std.bytes.of_str(cmd.input),if cmd.temporary { 1 } else { 0 },empty,mode,0,empty) == 0 { return .None }
+    }
+    let code = IndexProcess.step(run.p)
+    while code == -2 {
+        if !dispatch_allowed(config) || std.sys.Clock.now() >= run.deadline { return .None }
+        code = IndexProcess.step(run.p)
+    }
+    if code < 0 { return .None }
+    let out = git_stream(run.p,0)?
+    let _ = git_stream(run.p,1)?
+    .Some(octree.Output { code,out })
+}
+
+priv fn agent_tree_command(run: TreeRun, config: Access, id: str, cmd: octree.Command, call:occaller.Call,
+    transfer:std.sync.Mutex<Option<AgentTransfer>>, placement:std.json.Value) -> Option<octree.Output>
+    needs { DispatchGate, FetchNative, IndexProcess, ocrepo.Native, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let tree = run.scope
+    if !dispatch_allowed(config) || !ocrepo.current(tree.origin) || std.sys.Clock.now() >= run.deadline { return .None }
+    if cmd.kind == "read" && cmd.args == [id.clone()] {
+        let row = move_read(config,"/$id")?
+        if field_text(row,"id") != id { return .None }
+        // ocmove reads the committed destination, not the current tool's cwd.
+        if transfer.with({ mut item => item.clone() }) is .Some(saved) {
+            if saved.session != id || !agent_move_location(config,saved,row) || !agent_transfer_current(config,saved) { return .None }
+            let location = squad_fields([("directory",.Str(saved.target.root.clone()))])
+            row = lead_merge(row,squad_fields([("location",location)]))
+        }
+        return .Some(octree.Output { code:200,out:row.encode() })
+    }
+    let co = tree_owned(tree,cmd.root)?
+    if !refs_peer(config,co) || !tree_pinned(tree,config,co) || !tree_config_safe(co.common_dir,co.git_dir) { return .None }
+    let ok = octree.Output { code:0,out:"" }
+    if cmd.kind == "file" && cmd.args.len() == 1 {
+        let allowed = move_file_allowed(co,cmd.args[0]) { check => agent_git(run,config,check) }
+        return .Some(octree.Output { code:if allowed { 0 } else { 403 },out:"" })
+    }
+    if cmd.kind == "carry" {
+        let (apply,reverse) = move_carry_git(cmd)?
+        if reverse {
+            let saved = transfer.with { mut item => item.clone() }?
+            let after = move_read(config,"/$id")?
+            if co != tree.origin || saved.session != id || !agent_transfer_current(config,saved) ||
+                !agent_move_location(config,saved,after) ||
+                saved.contents.is_empty() || tree_contents(saved.target) != saved.contents { return .None }
+        } else if co == tree.origin { return .None }
+        return agent_git(run,config,apply,move_withheld("${tree.origin.root}/${cmd.args[0]}")?)
+    }
+    if cmd.kind == "carried" && cmd.args.len() == 1 {
+        let stamp = move_copy_stamp(tree.origin,co,cmd.args[0],true)?
+        return .Some(octree.Output { code:0,out:stamp })
+    }
+    if cmd.kind == "git" {
+        if cmd.args.get_cloned(0) == .Some("apply") && !cmd.args.contains("--check") { return .None }
+        if cmd.args.get_cloned(0) != .Some("worktree") { return agent_git(run,config,cmd) }
+        if cmd.args.get_cloned(1) != .Some("add") || cmd.args.len() < 4 || co != tree.origin { return .None }
+        let path = cmd.args[cmd.args.len()-2].clone()
+        let marker = tree_marker(tree,path)
+        if (std.path.parent(path) ?? "") != tree.root || directory(tree.root).is_empty() ||
+            !repo_missing(path) || !repo_missing(marker) || dispatch_session(config,id).is_none() { return .None }
+        // The pointer and admin files must not inherit group write. Populate
+        // the worktree separately with the caller's normal checkout modes.
+        let add = cmd.clone()
+        if !(std.os.target() is .Windows) {
+            add.args = ["worktree","add","--no-checkout"]
+            for i in 2..cmd.args.len() { add.args.push(cmd.args[i].clone()) }
+        }
+        let out = agent_git(run,config,add)?
+        if out.code != 0 { return .Some(out) }
+        let created = repo_bind(path)?
+        let stamp = refs_stamp(created)
+        if stamp.is_empty() || created.common_dir != co.common_dir || created.git_dir == co.common_dir ||
+            contributor_checkout(config,created) != .Some(ContributorPin {}) || tree_registration(created).is_none() { return .None }
+        if !(std.os.target() is .Windows) {
+            let populate: Vec<Vec<str>> = [["read-tree","HEAD"],["checkout-index","-a"]]
+            for args in populate {
+                if repo_bind(path) != .Some(created.clone()) || refs_stamp(created) != stamp ||
+                    !tree_config_safe(created.common_dir,created.git_dir) { return .None }
+                let result = agent_git(run,config,octree.Command { root:path.clone(),args:args.clone() })?
+                if result.code != 0 { return .Some(result) }
+            }
+        }
+        std.sys.Fs.write_atomic(marker,"${tree.owner}:$stamp") ?? return .None
+        return .Some(out)
+    }
+    if co == tree.origin { return .None }
+    if cmd.kind == "setup" {
+        let row = tree_registration(co)?
+        if cmd.args.len() != 3 || cmd.args[0] != row.head || !cmd.args[1].is_empty() ||
+            cmd.args[2].is_empty() || !repo_missing("${co.root}/.gitmodules") { return .None }
+        let files = agent_git(run,config,octree.Command { root:co.root.clone(),args:["ls-files","-z","--",".gitattributes",":(glob)**/.gitattributes"] })?
+        if files.code != 0 { return .None }
+        for path in files.out.split("\0") {
+            if !path.is_empty() && repo_text("${co.root}/$path")?.contains("filter=") { return .None }
+        }
+        let status = agent_git(run,config,octree.Command { root:co.root.clone(),args:["status","--porcelain","-z"] })?
+        if status.code != 0 || !status.out.is_empty() { return .None }
+        return .Some(ok)
+    }
+    let body = squad_fields([("directory",.Str(co.root.clone()))]).encode()
+    if cmd.kind == "directory" && cmd.args == [config.root.clone(),config.root.clone()] {
+        return .Some(octree.Output { code:0,out:body })
+    }
+    if cmd.kind != "relocate" || cmd.args != [id.clone(),config.root.clone(),co.root.clone()] { return .None }
+    let journal = "${tree.journal}.move-$id"
+    let raw = repo_text(journal)?
+    let rec = std.json.Value.parse(raw) ?? return .None
+    let carry = queue_value(call.input,"carry").len() != 0
+    let contents = if carry { tree_contents(co) } else { "" }
+    if carry && contents.is_empty() { return .None }
+    let proof = AgentTransfer { session:id.clone(),message:call.message.clone(),call_id:call.call_id.clone(),
+        tree:tree.clone(),target:co.clone(),claim:field_text(rec,"claim"),contents }
+    if field_text(rec,"phase") != "relocate" || !agent_transfer_current(config,proof) { return .None }
+    let fresh = dispatch_session(config,id)?
+    if fresh.archived || (id != config.watch_owner && fresh.parent != config.watch_owner) ||
+        tree_owned(tree,co.root) != .Some(co.clone()) || !dispatch_allowed(config) { return .None }
+    let prior = move_read(config,"/$id/inbox")?
+    if !agent_move_item(prior,id,co.root)?.is_empty() || !dispatch_allowed(config) { return .None }
+    let evidence = AgentMoveEvidence { version:1,session:id.clone(),caller:call.session.clone(),parent:fresh.parent.clone(),
+        created:queue_value(queue_value(fresh.row,"time"),"created").encode(),claim:proof.claim.clone(),
+        digest:std.enc.hex_32(std.crypto.sha256(raw)),contents:proof.contents.clone(),placement:placement.encode() }
+    let ticket = std.json.encode(evidence)
+    if repo_missing("$journal.agent") { std.sys.Fs.write_atomic("$journal.agent",ticket) ?? return .None }
+    if repo_text("$journal.agent") != .Some(ticket) || repo_text(journal) != .Some(raw) || !dispatch_allowed(config) { return .None }
+    let response = move_request(config,"/$id/move",.Some(body))?
+    if response.status != 200 && response.status != 204 { return .None }
+    let after = move_read(config,"/$id")?
+    if field_text(queue_value(after,"location"),"directory") == config.root {
+        let items = move_read(config,"/$id/inbox")?
+        proof.inbox = agent_move_item(items,id,co.root)?
+        if proof.inbox.is_empty() { return .None }
+    }
+    if !agent_move_location(config,proof,after) || !agent_transfer_current(config,proof) { return .None }
+    transfer.with { mut item => item = .Some(proof.clone()) }
+    .Some(octree.Output { code:200,out:"" })
+}
+
+priv fn agent_tree(config: Access, call: occaller.Call, id: str, target: DispatchSession,
+    transfer:std.sync.Mutex<Option<AgentTransfer>>, placement:std.json.Value) -> ocdispatch.Reply
+    needs { DispatchGate, FetchNative, IndexProcess, ocrepo.Native, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    let naming = call.action == "work.name"
+    let denied = dispatch_failure(403,"Worktree not authorized")
+    let conflict = dispatch_failure(409,"Check the session and both worktrees before retrying")
+    if target.archived || (id != call.session && target.parent != call.session) { return denied }
+    let raw = ocknowledge.clean(field_text(call.input,"title"))
+    let title = link_prefix(ocknowledge.clean(raw.split("\n").get_cloned(0) ?? ""),120)
+    if naming && (title.is_empty() || title.contains("\0")) { return dispatch_failure(400,"title is required") }
+    let bound = repo_bind(config.root)
+    let moved = transfer.with { mut item => item.clone() }
+    if naming && moved.is_none() && ((bound.is_none() && repo_missing("${config.root}/.git")) || (bound is .Some(co) && co.common_dir == co.git_dir)) {
+        let out = std.json.object()
+        out.push("task",.Str("session"))
+        out.push("sessionId",.Str(id.clone()))
+        out.push("title",.Str(target.title.trim()))
+        out.push("named",.Bool(false))
+        out.push("reason",.Str("Tasks in the main checkout or a plain folder use their session titles. Nothing needs naming here."))
+        if !field_text(call.input,"branch").trim().is_empty() {
+            out.push("branchRenamed",.Bool(false))
+            out.push("branchNote",.Str(octree.kept_note()))
+        }
+        return ocdispatch.Reply { status:200,json:out.finish().encode() }
+    }
+    if !config.git_writes || bound != config.git_origin || !dispatch_allowed(config) { return denied }
+    let origin = bound ?? return denied
+    let owner = work_owner(config) ?? return conflict
+    defer release_results(move owner)
+    if owner.file.fork_pending || owner.file.quarantined.contains(id) { return conflict }
+    let dir = ocdirlock.pin(origin.common_dir) ?? return conflict
+    let held = ocdirlock.hold(move dir,false) ?? return conflict
+    defer held.close_quiet()
+    let tree = tree_scope(config,origin,config.root,.Null,182) ?? return denied
+    if tree.source_pin.revision != 0 || !refs_peer(config,origin) || !tree_config_safe(origin.common_dir,origin.git_dir) ||
+        !repo_missing("${tree.journal}.pending") || (!repo_missing(tree.journal) && repo_text(tree.journal).is_none()) { return denied }
+    let ctx = octree.Context { owner:tree.owner.clone(),live_owner:tree.owner.clone(),checkout:origin.clone(),directory:config.root.clone(),
+        worktree_root:tree.root.clone(),journal:tree.journal.clone(),contributor:false,now_ms:machine_time() }
+    if naming {
+        if moved is .Some(saved) {
+            if saved.action != "work.name" || saved.session != id || id != call.session || saved.tree != tree ||
+                !agent_transfer_current(config,saved) { return denied }
+            ctx.checkout = saved.target.clone()
+            ctx.directory = saved.target.root.clone()
+        }
+        let body = squad_fields([("title",.Str(title)),("branch",.Str(field_text(call.input,"branch").trim()))])
+        let reply = octree.apply(ctx,.Name,body) { cmd =>
+            if cmd.kind != "name-owner" || cmd.root != ctx.directory || agent_action_session(config,call,id,transfer).is_none() ||
+                !tree_pinned(tree,config,origin) || !dispatch_allowed(config) { return .None }
+            .Some(octree.Output { code:0,out:"" })
+        }
+        return ocdispatch.Reply { status:reply.status,json:reply.body.clone() }
+    }
+    if origin.git_dir != origin.common_dir || !repo_missing("${config.root}/.gitmodules") { return denied }
+    let root = agent_dir(tree.root) ?? return conflict
+    root.close_quiet()
+    let scoped = config.clone()
+    scoped.watch_owner = call.session.clone()
+    let journal = "${tree.journal}.move-$id"
+    if !repo_missing("$journal.pending") || (!repo_missing(journal) && repo_text(journal).is_none()) { return conflict }
+    let scope = ocmove.Scope { tree:ctx,source:origin.clone(),session:id.clone(),owner:tree.owner.clone(),
+        directory:config.root.clone(),journal,default_ref:move_default(config.root) }
+    provide { std.mem.Arena } {
+        let home = std.ffi.CStr.from_str(config.profile.path) ?? return denied
+        let p = IndexProcess.new(home) ?? return dispatch_failure(503,"Git process unavailable")
+        defer { let _ = IndexProcess.free(p) }
+        let run = TreeRun { p,scope:tree.clone(),deadline:std.sys.Clock.now()+60000000000 }
+        let result = ocmove.apply(scope,call) { cmd => agent_tree_command(run,scoped,id,cmd,call,transfer,placement) }
+        match result {
+            .Success(data) => ocdispatch.Reply { status:200,json:data.encode() },
+            .Error(reason) => dispatch_failure(reason.status,reason.message),
+        }
+    }
+}

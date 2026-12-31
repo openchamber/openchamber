@@ -1,0 +1,276 @@
+namespace ocwarming
+
+@derive(Eq)
+pub struct Request {
+    pub id: str,
+    pub directory: str,
+    pub token: u64,
+    pub method: str = "GET",
+    pub path: str,
+    pub directory_header: str = "",
+    pub body: str = "",
+    pub timeout_ms: u64 = 10000,
+    priv active: bool = false,
+}
+
+priv fn encode(value: str, form: bool) -> str {
+    let digits = "0123456789ABCDEF"
+    let out = std.bytes.Bytes.new()
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if safe(c) || c == 46 || c == 42 || (!form && (c == 33 || c == 39 || c == 40 || c == 41 || c == 126)) {
+            out.push_byte(c)
+        } else if form && c == 32 {
+            out.push_str("+")
+        } else {
+            out.push_str("%")
+            out.push_byte(digits.byte(c.to_u64() / 16))
+            out.push_byte(digits.byte(c.to_u64() % 16))
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn ttl(raw: str) -> f64 {
+    let s = trim(raw)
+    let end: u64 = 0
+    let decimal = false
+    while end < s.len() {
+        let c = s.byte(end)
+        if c == '.' && !decimal && end > 0 { decimal = true }
+        else if c < '0' || c > '9' { break }
+        end += 1
+    }
+    if end == 0 || s.byte(end - 1) == '.' { return 0.0 }
+    let scale: f64 = match s[end..s.len()] {
+        "ms" => 1.0,
+        "s" => 1000.0,
+        "m" => 60000.0,
+        "h" => 3600000.0,
+        "d" => 86400000.0,
+        _ => return 0.0,
+    }
+    (std.num.parse_f64(s[0..end]) ?? 0.0) * scale
+}
+
+priv fn priced(layers: std.json.Value, id: str) -> bool {
+    if !layers.is_array() { return false }
+    for i in 0..layers.len() {
+        let layer = layers.at(i) ?? continue
+        for key in ["providers", "provider"] {
+            let provider = field(field(layer, key), "claude-agent")
+            let cost = field(field(field(provider, "models"), id), "cost")
+            if cost.is_object() || cost.is_array() { return true }
+        }
+    }
+    false
+}
+
+pub fn interval_ms(provider: str, id: str, models: std.json.Value, layers: std.json.Value) -> f64 {
+    if !models.is_array() { return 240000.0 }
+    let selected: Option<std.json.Value> = .None
+    for i in 0..models.len() {
+        let m = models.at(i) ?? return 240000.0
+        if !field(m, "id").is_str() || !field(m, "providerID").is_str() { return 240000.0 }
+        let settings = field(m, "settings")
+        if !settings.is_null() && !settings.is_object() { return 240000.0 }
+        let cache = field(settings, "cache")
+        if !cache.is_null() && !cache.is_object() { return 240000.0 }
+        if cache.get_view("ttl") is .Some(v) && !v.is_str() { return 240000.0 }
+        if selected.is_none() && text(m, "id") == id && text(m, "providerID") == provider { selected = .Some(m) }
+    }
+    let .Some(model) = selected else { return 240000.0 }
+    let lifetime = ttl(text(field(field(model, "settings"), "cache"), "ttl"))
+    if lifetime > 0.0 { return lifetime * 0.9 }
+    let cost = field(model, "cost")
+    if provider == "claude-agent" && (!cost.is_array() || cost.len() == 0 || priced(layers, id)) {
+        return 3240000.0
+    }
+    240000.0
+}
+
+/// How long the provider keeps a prompt cache, `.None` when neither the model
+/// nor the user's config tells.
+pub fn lifetime_ms(provider: str, id: str, models: std.json.Value, layers: std.json.Value) -> Option<u64> {
+    if !models.is_array() { return .None }
+    for i in 0..models.len() {
+        let model = models.at(i) ?? return .None
+        if text(model, "id") != id || text(model, "providerID") != provider { continue }
+        let configured = ttl(text(field(field(model, "settings"), "cache"), "ttl"))
+        if configured >= 1.0 { return .Some(configured.to_u64()) }
+        let cost = field(model, "cost")
+        if provider == "claude-agent" && (!cost.is_array() || cost.len() == 0 || priced(layers, id)) { return .Some(3600000) }
+        return .None
+    }
+    .None
+}
+
+priv fn request(id: str, e: Entry, token: u64, active: bool) -> Request {
+    let req = Request { id: id.clone(), directory: e.directory.clone(), token, active, path: "/api/session/active" }
+    if active { return req }
+    if e.stage == .Ping {
+        req.method = "POST"
+        req.path = "/api/session/$id/generate?directory=${encode(e.directory, true)}"
+        req.body = r#"{"prompt":"This is a keep-alive request. Do not perform any work or use tools. Reply with exactly: OK"}"#
+        req.timeout_ms = 120000
+    } else {
+        req.directory_header = encode(e.directory, false)
+        req.path = match e.stage {
+            .Session => "/api/session/$id",
+            .Plugins => "/api/plugin",
+            _ => "/api/model",
+        }
+    }
+    req
+}
+
+priv fn ready(r: Runtime, now: u64) -> Option<str> {
+    for id in r.sessions.keys_view() {
+        let .Some(e) = r.sessions.get_view(id) else { continue }
+        if e.probe is .Some(at) {
+            if e.checking == 0 && at <= now { return .Some(id.clone()) }
+        } else if e.pending == 0 && e.stage != .Rest && e.due <= now.to_f64() {
+            return .Some(id.clone())
+        }
+    }
+    .None
+}
+
+/// Whether [[Runtime.next]] has a session to look at now.
+pub fn Runtime.due(r: Runtime, now_ms: u64) -> bool { !r.stopped && ready(r, now_ms).is_some() }
+
+/// A reconnect probe gates dispatch without losing an existing idle beat.
+pub fn Runtime.next(mut r: Runtime, now_ms: u64) -> Option<Request> {
+    if r.stopped { return .None }
+    while ready(r, now_ms) is .Some(id) {
+        let e = r.sessions.get(id) ?? return .None
+        let active = e.probe.is_some()
+        if !active {
+            if e.stage == .Ping && (e.until ?? 0.0) <= now_ms.to_f64() {
+                e.stage = .Rest
+                r.sessions.insert(id.clone(), move e)
+                continue
+            }
+            if e.stage == .Plugins && now_ms >= e.plugins_until { e.stage = .Models }
+        }
+        r.token += 1
+        if active { e.checking = r.token } else { e.pending = r.token }
+        let req = request(id, e, r.token, active)
+        r.sessions.insert(id.clone(), move e)
+        return .Some(req)
+    }
+    .None
+}
+
+priv fn matches(r: Runtime, req: Request) -> bool {
+    if r.stopped { return false }
+    let .Some(e) = r.sessions.get_view(req.id) else { return false }
+    req.token != 0 && req.token == (if req.active { e.checking } else { e.pending })
+}
+
+pub fn Runtime.current(r: Runtime, req: Request) -> bool {
+    if !matches(r, req) { return false }
+    let .Some(e) = r.sessions.get_view(req.id) else { return false }
+    req.active || e.stage != .Ping || (e.probe.is_none() && e.sent_ping != req.token)
+}
+
+/// Claim a generate at the handoff to transport. A second claim cannot send it again.
+pub fn Runtime.dispatch(mut r: Runtime, req: Request, now_ms: u64) -> bool {
+    if !r.current(req) { return false }
+    let e = r.sessions.get(req.id) ?? return false
+    if req.active || e.stage != .Ping { return true }
+    if (e.until ?? 0.0) <= now_ms.to_f64() {
+        e.stage = .Rest
+        e.pending = 0
+        r.sessions.insert(req.id.clone(), move e)
+        return false
+    }
+    e.sent_ping = req.token
+    r.sessions.insert(req.id.clone(), move e)
+    true
+}
+
+priv fn unwrap(body: str) -> std.json.Value {
+    let doc = std.json.Value.parse(body) ?? return .Null
+    if doc.get_view("cursor").is_none() && doc.get_view("data").is_some() { return field(doc, "data") }
+    doc
+}
+
+priv fn Runtime.settle(mut r: Runtime, id: str, mut e: Entry, active: std.json.Value, now: u64) -> bool {
+    e.checking = 0
+    if !active.is_object() {
+        e.probe = .Some(now + 30000)
+        return false
+    }
+    e.probe = .None
+    let busy = truthy(field(active, id))
+    r.activity.insert(id.clone(), Activity { busy })
+    if busy {
+        let changed = e.until.is_some()
+        e.until = .None
+        e.pending = 0
+        e.stage = .Rest
+        return changed
+    }
+    if e.until.is_none() {
+        start_window(mut e, now, r.minutes, .None)
+        return true
+    }
+    // A ping may have completed during this probe with no beat left in the window.
+    if e.stage == .Rest {
+        if e.sent_ping != 0 && e.last is .Some(at) {
+            let due = std.num.max(now.to_f64(), at.to_f64() + e.interval)
+            arm(mut e, due)
+        } else { resume(mut e, .None) }
+    }
+    false
+}
+
+priv fn advance(mut e: Entry, doc: std.json.Value, layers: std.json.Value, now: u64, ok: bool) {
+    e.pending = 0
+    if e.stage == .Ping {
+        e.last = .Some(now)
+        let due = now.to_f64() + e.interval
+        arm(mut e, due)
+        return
+    }
+    if e.stage == .Session {
+        let model = field(doc, "model")
+        if field(model, "id").is_str() && field(model, "providerID").is_str() {
+            e.model = text(model, "id")
+            e.provider = text(model, "providerID")
+            e.stage = .Plugins
+            e.plugins_until = now + 5000
+            return
+        }
+        e.interval = 240000.0
+    } else if e.stage == .Plugins {
+        if ok && (!doc.is_array() || doc.len() == 0) && now < e.plugins_until {
+            e.due = std.num.min(now + 25, e.plugins_until).to_f64()
+        } else { e.stage = .Models }
+        return
+    } else {
+        e.interval = interval_ms(e.provider, e.model, doc, layers)
+    }
+    let due = if e.anchor is .Some(at) { std.num.max(now.to_f64(), at.to_f64() + e.interval) } else { now.to_f64() }
+    arm(mut e, due)
+}
+
+pub fn Runtime.reply(mut r: Runtime, req: Request, status: u64, body: str, config_layers: std.json.Value, now_ms: u64) -> bool {
+    if !matches(r, req) { return false }
+    let e = r.sessions.get(req.id) ?? return false
+    let ok = status >= 200 && status < 300
+    let doc: std.json.Value = if ok && (req.active || e.stage != .Ping) { unwrap(body) } else { .Null }
+    let changed = false
+    if req.active {
+        changed = r.settle(req.id, mut e, doc, now_ms)
+    } else if e.stage == .Ping && status == 404 {
+        forget(mut r, req.id)
+        return true
+    } else {
+        advance(mut e, doc, config_layers, now_ms, ok)
+    }
+    r.sessions.insert(req.id.clone(), move e)
+    if changed { commit(mut r) }
+    true
+}

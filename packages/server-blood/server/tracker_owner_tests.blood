@@ -1,0 +1,118 @@
+namespace server
+
+test "Linear follows admitted worktree and global events without leaking hidden, closed or isolated sessions" {
+    provide { std.sys.Host, std.os.Libc } {
+        let config = Access { port: 0, token: "", root: "/a", upstream: 0, managed: true, local_spaces: true }
+        let state = pages_new("/a")
+        state.places.roots = ["/a","/b"]
+        for id in ["ses_b","ses_hidden","ses_tagged","ses_wrong"] {
+            state.places.known.insert(id.clone(),ChatPlace { directory: "/b" })
+        }
+        state.places.known.insert("ses_other",ChatPlace { directory: "/closed" })
+        state.places.known.insert("ses_space",ChatPlace { directory: "/spaces/private/project" })
+        let pages = std.sync.Shared.new_mutex(move state)
+        defer pages.release_mutex()
+        let todos = std.sync.Shared.new_mutex(todos_init(config))
+        defer todos.release_mutex()
+        let queue = std.sync.Shared.new_mutex(queue_init(config))
+        defer queue.release_mutex()
+        let links = std.sync.Shared.new_mutex(children_init(config))
+        defer links.release_mutex()
+        let core = http.ClientReactorCore.open(http.ClientReactorConfig.default())?
+        let events = new_events(move core,"linear-test",config.root)
+        defer close_events(move events)
+        events.gate.folders(["/a","/b"])
+        events.hub.folders(["/a","/b"])
+        events.gate.hide(.Host,"ses_hidden")
+        let template = r#"data: {"directory":"DIR","payload":{"type":"session.execution.OUTCOME","data":{"sessionID":"SESSION"}}}"#
+        let success = template.replace("OUTCOME","succeeded")
+        for blocked in [
+            success.replace("DIR","global").replace("SESSION","ses_other"),
+            success.replace("DIR","global").replace("SESSION","ses_space"),
+            success.replace("DIR","/b").replace("SESSION","ses_hidden"),
+            success.replace("DIR","/closed").replace("SESSION","ses_wrong"),
+            success.replace("DIR","/b").replace("SESSION","ses_tagged").replace(r#""directory""#,r#""spaceId":"private","directory""#),
+        ] { events_late(mut events,[blocked.clone()],config,pages,todos,queue,links,1) }
+        assert pages.with_mutex({ mut p => p.linear_events.is_empty() })
+        for directory in ["/b","global"] {
+            for kind in ["succeeded","failed"] {
+                let block = template.replace("DIR",directory).replace("OUTCOME",kind).replace("SESSION","ses_b")
+                events_late(mut events,[block.clone(),block.clone()],config,pages,todos,queue,links,2)
+                let jobs = pages.with_mutex { mut p => std.mem.take(mut p.linear_events) }
+                assert jobs.len() == (if kind == "failed" { 2 } else { 1 })
+                assert field_text(std.json.Value.parse(jobs[0])?,"sessionId") == "ses_b"
+                assert field_text(std.json.Value.parse(jobs[0])?,"kind") == "completed"
+                if kind == "failed" { assert field_text(std.json.Value.parse(jobs[1])?,"kind") == "failure" }
+            }
+        }
+    }
+}
+
+test "Linear queues both statuses across a burst of retained sessions and coalesces replay" {
+    let p = pages_new()
+    for i in 0..oclinear.SESSION_LIMIT {
+        let failed = std.json.Value.parse("{\"type\":\"session.execution.failed\",\"data\":{\"sessionID\":\"ses_$i\"}}")?
+        linear_enqueue(mut p,oclinear.live_inputs(failed))
+        linear_enqueue(mut p,oclinear.live_inputs(failed))
+    }
+    assert p.linear_events.len() == 2 * oclinear.SESSION_LIMIT
+    let last = std.json.Value.parse(p.linear_events[p.linear_events.len() - 1])?
+    assert field_text(last,"kind") == "failure" && field_text(last,"sessionId") == "ses_${oclinear.SESSION_LIMIT - 1}"
+}
+
+test "Linear resumes cards after a blocked receipt without repeating a post or returning stale workspace data" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("linear")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let root = "/tmp/opencode/linear-project"
+        let config = Access { port: 0, token: "", root, upstream: 0, profile: profile(path,root) }
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        let auth = r#"{"workspaces":[{"workspaceId":"first","current":true,"accessToken":"fixture","expiresAt":5000000000000}]}"#
+        let records = r#"{"ses_one":{"started":true,"issueIdentifier":"APP-1","organizationId":"first","sessionOrigin":"https://app.test"}}"#
+        assert checkpoint(dir,config,"linear-auth.json","",auth)
+        assert checkpoint(dir,config,"settings.json","",r#"{"linearSessionComments":true}"#)
+        assert checkpoint(dir,config,"linear-session-status.json","",records)
+        let owner = TrackerOwner { pending: std.json.Value.parse(r#"{"local-flow":{"expires":5000000000000}}"#)? }
+        let event = std.json.Value.parse(r#"{"type":"session.execution.succeeded","data":{"sessionID":"ses_one"}}"#)?
+        let input = oclinear.live_inputs(event)[0].clone()
+        assert linear_linked(config,input)
+        let original = "$path/linear-session-status.json"
+        let consumed = linear_deliver(mut owner,config,"",input) { request =>
+            assert request.authorization == "Bearer fixture"
+            if request.body.contains("GetLinearIssue") {
+                return oclinear.Response { status: 200, body: r#"{"data":{"issue":{"id":"uuid","title":"Test","identifier":"APP-1","url":"url"}}}"# }
+            }
+            assert request.body.contains("session completed") && request.body.contains("https://app.test/?session=ses_one")
+            assert (try std.sys.Fs.rename(original,"$original.saved")).is_ok()
+            oclinear.Response { status: 200, body: r#"{"data":{"commentCreate":{"comment":{"id":"ack"}}}}"# }
+        }
+        assert !consumed && owner.unsaved.is_some()
+        std.sys.Fs.rename("$original.saved",original)?
+        assert linear_deliver(mut owner,config,"",input,{ _ => assert false; oclinear.Response { status: 500 } })
+        assert owner.unsaved.is_none() && !linear_linked(config,input)
+        assert owner.pending.get_view("local-flow").is_some()
+        let stored = std.json.Value.parse(std.sys.Fs.read_text(original)?)?
+        assert (stored.get("ses_one")?.get("completed") ?? .Null) == .Bool(true)
+
+        let batch = octracked.Batch { provider: "linear", instance: "", account: "", identifiers: ["APP-1"] }
+        let job = CardJob { scope: std.enc.hex_32(std.crypto.sha256(auth)), input: std.json.encode(batch.identifiers), batch }
+        let ok = cards_read(mut owner,config,"",job) { req =>
+            assert req.authorization == "Bearer fixture" && req.body.contains("APP-1")
+            oclinear.Response { status: 200, body: r#"{"data":{"i0":{"identifier":"APP-1","state":{"type":"started"}}}}"# }
+        }
+        let .Ok(cards) = ok else { assert false; return }
+        assert cards.items.len() == 1 && field_text(cards.items[0],"identifier") == "APP-1"
+        let stale = cards_read(mut owner,config,"",job) { _ =>
+            assert checkpoint(dir,config,"linear-auth.json",auth,r#"{"workspaces":[]}"#)
+            oclinear.Response { status: 200, body: r#"{"data":{"i0":{"identifier":"APP-1","state":{"type":"completed"}}}}"# }
+        }
+        assert stale is .Unavailable(_)
+        assert cards_read(mut owner,config,"",job,{ _ => assert false; oclinear.Response { status: 500 } }) is .Disconnected
+    }
+}

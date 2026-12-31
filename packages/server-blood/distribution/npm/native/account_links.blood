@@ -1,0 +1,48 @@
+namespace core
+
+pub fn account_receive_bases(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let restricted = core.napi.js_is_true(c.env, c.arg(0))?
+    let base = c.arg(1)
+    if restricted && pair_empty(c, base)? { return core.napi.js_list(c.env, [])? }
+    if restricted || core.napi.js_same(c.env, base, c.arg(2))? { return core.napi.js_list(c.env, [base])? }
+    core.napi.js_list(c.env, [c.arg(2), base])?
+}
+
+priv fn share_segment(value: str, size: u64) -> bool {
+    if value.len() != size { return false }
+    for ch in value.chars() {
+        if !(ch >= 65 && ch <= 90 || ch >= 97 && ch <= 122 || ch >= 48 && ch <= 57 || ch == 45 || ch == 95) { return false }
+    }
+    true
+}
+
+pub fn account_share_link(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let url = c.arg(0)
+    if !core.napi.js_is(c.env, c.get(url, "protocol")?, "https:")? { return c.null() }
+    for name in ["username", "password", "search"] {
+        if core.napi.js_truthy(c.env, c.get(url, name)?)? { return c.null() }
+    }
+    let path = c.text(c.get(url, "pathname")?)?
+    let hash = c.text(c.get(url, "hash")?)?
+    if path.len() < 25 || hash.len() != 44 { return c.null() }
+    let end = path.len() - 25
+    if path[end..end + 3] != "/p/" || !share_segment(path[end + 3..], 22) || !share_segment(hash[1..], 43) { return c.null() }
+    let n = end
+    while n > 0 && path.byte(n - 1) == 47 { n -= 1 }
+    let base = c.method(c.get(url, "origin")?, "concat", [c.string(path[0..n].clone())?])?
+    if !core.napi.js_is_true(c.env, c.method(c.arg(1), "includes", [base])?)? { return c.boolean(false) }
+    let result = c.object()?
+    c.set(result, "base", base)?
+    c.set(result, "shareId", c.string(path[end + 3..].clone())?)?
+    c.set(result, "linkKey", c.string(hash[1..].clone())?)?
+    c.set(result, "host", c.get(url, "host")?)?
+    result
+}
+
+pub fn account_viewer_status(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let route = c.text(c.arg(0))?
+    let status = core.napi.js_f64(c.env, c.arg(1))?
+    if status == 404.0 { return c.boolean(true) }
+    if status == 200.0 { return c.boolean(route != "open") }
+    c.boolean(route != "status" && (status == 403.0 || status == 409.0 || status == 410.0 || status == 423.0))
+}

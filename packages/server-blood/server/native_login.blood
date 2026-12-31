@@ -1,0 +1,346 @@
+namespace server
+
+@derive(std.Json)
+priv struct LoginWire {
+    priv path: str,
+    priv dev: u64,
+    priv inode: u64,
+    priv api: str,
+    priv relay: str,
+    priv version: str,
+    priv managed: bool,
+    priv localConfig: str,
+    priv op: str,
+    priv input: str,
+}
+
+priv fn login_wire(c: Access, op: str, input: str) -> str {
+    std.json.encode(LoginWire {
+        path: c.profile.path.clone(), dev: c.profile.dev, inode: c.profile.inode,
+        api: c.image.api.clone(), relay: c.image.relay.clone(), version: "2.11.2",
+        op: op.clone(), input: input.clone(), managed: c.supervised.is_some(),
+        localConfig: if c.managed && !c.options.global_dirs.is_empty() { c.options.global_dirs[0].clone() } else { "" },
+    })
+}
+
+// Call before taking the writer. The Account service can take 15 seconds per
+// request, and clients keep the access they have until it answers.
+priv fn login_prepare(c: Access, op: str, input: str = "")
+    needs { LoginIO, std.os.Libc, std.sys.Fs, occapabilities.Idna } {
+    if c.image.api.is_empty() || native_account_blocked(c) || !valid_profile(c) { return }
+    LoginIO.prepare(login_wire(c,op,input))
+}
+
+priv fn login_prepare_request(req: http.Request, c: Access)
+    needs { LoginIO, std.os.Libc, std.sys.Fs, occapabilities.Idna } {
+    let path = std.text.ascii_lower_str(std.text.from_utf8_slice(req.path()) ?? return)
+    if path.ends_with("/") { path = path[0..path.len()-1].clone() }
+    let base = "/api/openchamber-account"
+    // Neither the public projection nor a local sign-out waits for the service.
+    if path == "$base/status" || path == "$base/sign-in" || path == "$base/sign-ins" ||
+        path.starts_with("$base/sync/") || path.ends_with("/sign-out") { return }
+    let input = if req.method() != .Post { "" } else if path == "$base/refresh" { "refresh" } else if path == "$base/keys/refresh" { "keys" } else { "" }
+    login_prepare(c,"request",input)
+}
+
+priv fn login_io(c: Access, op: str, input: str = "") -> Option<std.json.Value> needs { LoginIO } {
+    let raw = login_wire(c,op,input)
+    let cap: u64 = 65536
+    let output = std.bytes.Bytes.zeroed(cap)
+    let n = LoginIO.call(raw,mut output.slice_mut(0,cap))
+    if n == 0 || n > cap { return .None }
+    .Some(std.json.Value.parse_bytes(output.view_of()[0..n]) ?? return .None)
+}
+
+priv fn login_ok(v: std.json.Value, key: str) -> bool {
+    sync_get(v,key).as_bool() ?? false
+}
+
+priv fn login_code(v: std.json.Value) -> u64 {
+    sync_get(v,"code").as_u64() ?? 0
+}
+
+priv fn login_status(c: Access, v: std.json.Value) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let raw = native_account_status(c,false)?
+    if !v.get_view("flow").is_some() { return .Some(move raw) }
+    let status = std.json.Value.parse(raw) ?? return .None
+    .Some(std.json.encode(sync_set(status,"signIn",sync_get(v,"flow"))))
+}
+
+priv fn login_keys(v: std.json.Value) -> str {
+    let account = field_text(v,"account")
+    if account.is_empty() { return r#"{"accounts":[]}"# }
+    let state = sync_get(v,"state").as_u64() ?? 0
+    let ready = login_ok(v,"ready")
+    let keys = if ready { "ready" } else if state == 202 { "waiting-approval" } else if state == 204 { "needs-setup" } else if state == 403 { "revoked" } else if state == 409 { "needs-enrolment" } else { "offline" }
+    let waiting = std.json.encode(sync_get(v,"enrolment"))
+    let ended = std.json.encode(sync_get(v,"ended"))
+    let requests = std.json.encode(sync_get(v,"requests"))
+    let draft = if login_ok(v,"newKit") { "\"new-kit\"" } else if login_ok(v,"draft") { "\"setup\"" } else { "null" }
+    let invitation = std.json.encode(sync_get(v,"invitation"))
+    let joined = std.json.encode(sync_get(v,"joined"))
+    let generation = sync_get(v,"generation").as_u64() ?? 0
+    let revocations = sync_get(v,"waitingRevocations").as_u64() ?? 0
+    let devices = if ready { std.json.encode(sync_get(v,"devices")) } else { "[]" }
+    "{\"accounts\":[{\"accountId\":${std.json.encode(account)},\"keys\":\"$keys\",\"draft\":$draft,\"syncs\":true,\"generation\":$generation,\"enrolment\":$waiting,\"invitation\":$invitation,\"joined\":$joined,\"enrolmentEnded\":$ended,\"pendingEnrolments\":$requests,\"devices\":$devices,\"waitingRevocations\":$revocations,\"error\":null}]}"
+}
+
+priv fn login_event(c: Access, v: std.json.Value, mut event: str) needs { std.sys.Fs, std.os.Libc } {
+    let status = login_status(c,v) ?? return
+    event = "{\"type\":\"openchamber:account.changed\",\"properties\":{\"status\":$status,\"signedOutRemotely\":[]}}\n"
+}
+
+// A restart never inherits an unlocked session. Renew from the service before
+// re-opening a pinned self wrap, even if a recent heartbeat remains on disk.
+priv fn login_renew(c: Access, refresh: bool, allow_offline: bool = false, keys_only: bool = false) -> Option<std.json.Value>
+    needs { LoginIO, std.os.Libc, std.sys.Fs, occapabilities.Idna } {
+    if !allow_offline { let _ = login_io(c,"lock")? }
+    if refresh {
+        let checked = login_io(c,"refresh")?
+        if login_code(checked) == 401 { return login_io(c,"remove") }
+        if login_code(checked) != 200 && !login_ok(checked,"unavailable") { return .None }
+    }
+    if native_account_blocked(c) || !valid_profile(c) { return .None }
+    let heartbeat = login_io(c,"heartbeat")?
+    if login_code(heartbeat) == 401 { return login_io(c,"remove") }
+    if allow_offline && login_ok(heartbeat,"unavailable") {
+        // The owner asked to confirm the keys. Web closes access when that fails.
+        if !keys_only { return .Some(move heartbeat) }
+        let held = login_io(c,"recheck")?
+        if login_code(held) == 401 { return login_io(c,"remove") }
+        return .Some(move held)
+    }
+    if login_code(heartbeat) != 200 { return .None }
+    let account = c.policy?.account_policy()
+    let policy = account.policy
+    let sync_allowed = account.accountSync && !policy.enterpriseMode && policy.policyError.is_none() &&
+        !policy.devicesBlocked && !policy.networkAccessBlocked && policy.source.is_none()
+    let keys = login_io(c,"unlock",if sync_allowed { "sync" } else { "" })?
+    if login_code(keys) == 401 { return login_io(c,"remove") }
+    if login_code(keys) != 200 { return .Some(move keys) }
+    if native_account_blocked(c) || !valid_profile(c) {
+        let _ = login_io(c,"stop")
+        return .None
+    }
+    let local = c.supervised.is_none()
+    if local && (!c.managed || c.options.global_dirs.is_empty()) { return .Some(move keys) }
+    if !sync_allowed {
+        let _ = login_io(c,"stop")
+        return .None
+    }
+    let scope = if local { "local-sync" } else if account.accountSyncSecrets { "sync-secrets" } else { "sync" }
+    let active = login_io(c,"activate",scope)
+    if active.is_none() || native_account_blocked(c) || !valid_profile(c) {
+        let _ = login_io(c,"lock")
+        return .None
+    }
+    move active
+}
+
+// Apply answers fetched by login_prepare. Only a sign-in completed in this
+// pass still asks the service here: no client can hold access yet.
+priv fn login_pass(c: Access, keys_only: bool, cancel: bool, mut event: str) -> Option<std.json.Value>
+    needs { LoginIO, std.os.Libc, std.sys.Fs, occapabilities.Idna } {
+    let _status = native_account_status(c,false)?
+    let view = login_io(c,"view")?
+    let changed = cancel
+    let signed_in = false
+    if cancel {
+        view = login_io(c,"cancel")?
+    } else if login_ok(view,"expired") && field_text(sync_get(view,"flow"),"state") == "waiting" {
+        view = login_io(c,"expired")?
+        changed = true
+    } else if login_ok(view,"poll") {
+        view = login_io(c,"poll")?
+        let code = login_code(view)
+        signed_in = code == 200
+        if code == 400 { view = login_io(c,"denied")? }
+        if code != 200 && code != 400 && code != 202 && code != 429 { view = login_io(c,"failed")? }
+        changed = code != 202 && code != 429
+    }
+    let answers = login_io(c,"apply")?
+    let renewal = login_ok(answers,"renewal")
+    let refresh = login_ok(answers,"refresh")
+    defer { if renewal { let _ = login_io(c,"applied") } }
+    if login_ok(view,"pending") && (refresh || field_text(view,"account").is_empty()) {
+        view = login_io(c,"drain")?
+    }
+    if !field_text(view,"account").is_empty() && (renewal || signed_in) {
+        view = login_renew(c,refresh,true,keys_only)?
+        changed = true
+    }
+    if changed { login_event(c,view,mut event) }
+    .Some(move view)
+}
+
+priv fn login_wake(c: Access) -> bool needs { LoginIO, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    if c.image.api.is_empty() || native_account_blocked(c) || !valid_profile(c) { return false }
+    login_ok(login_io(c,"wake") ?? return false,"due")
+}
+
+priv fn login_tick(c: Access, due: bool) needs { LoginIO, std.os.Libc, std.sys.Fs, occapabilities.Idna, LaunchImage } {
+    if c.image.api.is_empty() { return }
+    if native_account_blocked(c) || !valid_profile(c) {
+        let _ = login_io(c,"stop")
+        return
+    }
+    if !due { return }
+    let event = ""
+    if login_pass(c,false,false,mut event).is_none() {
+        let _ = login_io(c,"lock")
+        return
+    }
+    if !event.is_empty() && !native_account_blocked(c) { LaunchImage.account_event(event) }
+}
+
+priv fn login_request(req: http.Request, c: Access, path: str, mut event: str) -> http.Response
+    needs { LoginIO, std.os.Libc, std.sys.Fs, occapabilities.Idna } {
+    let method = req.method()
+    let post = method == .Post
+    let read = method == .Get || method == .Head
+    let delete = method == .Delete
+    let base = "/api/openchamber-account"
+    let lower = std.text.ascii_lower_str(path)
+    let cancel = delete && lower == "$base/sign-in"
+    let keys_only = post && lower == "$base/keys/refresh"
+    let parts = path.split("/")
+    let account_route = parts.len() >= 6 && lower.starts_with("$base/accounts/")
+    let input = std.text.from_utf8_slice(req.body_bytes()) ?? return problem(400,"Invalid JSON")
+    let body = if input.is_empty() { sync_empty() } else { std.json.Value.parse(input) ?? return problem(400,"Invalid JSON") }
+    if !body.is_object() || !answer_unique(body) { return problem(400,"Invalid JSON") }
+    // Reading the public projection never needs a usable device or network.
+    // Only an in-flight sign-in needs polling on ordinary status requests.
+    if cancel || (read && lower == "$base/status") {
+        let public = login_io(c,"public") ?? return problem(503,"Account unavailable")
+        if !login_ok(public,"pendingFlow") {
+            if cancel { login_event(c,public,mut event) }
+            return json(200,login_status(c,public) ?? return problem(503,"Account unavailable"))
+        }
+    }
+    // Local sign-out must still work when an expired lease cannot be renewed.
+    let signing_out = post && account_route && parts.len() == 6 && lower.ends_with("/sign-out")
+    let selected = if signing_out { login_io(c,"view") } else { login_pass(c,keys_only,cancel,mut event) }
+    let v = selected ?? return problem(503,"Account unavailable")
+    if native_account_blocked(c) || !valid_profile(c) {
+        let _ = login_io(c,"stop")
+        return problem(403,"Access denied")
+    }
+    if cancel || (post && lower == "$base/refresh") || (read && lower == "$base/status") {
+        return json(200,login_status(c,v) ?? return problem(503,"Account unavailable"))
+    }
+    if post && lower == "$base/sign-in" {
+        if !field_text(v,"account").is_empty() { return problem(409,"Already signed in") }
+        v = login_io(c,"start",input) ?? return problem(503,"Account unavailable")
+        if login_code(v) != 200 { return json(502,r#"{"error":"The account service could not be reached.","code":"unreachable"}"#) }
+        login_event(c,v,mut event)
+        return json(200,std.json.encode(sync_get(v,"flow")))
+    }
+    if (read && lower == "$base/keys") || (post && lower == "$base/keys/refresh") { return json(200,login_keys(v)) }
+    if !account_route || parts[4].is_empty() || parts[4] != field_text(v,"account") { return problem(404,"Unknown account") }
+    let root = "$base/accounts/${std.text.ascii_lower_str(parts[4])}"
+    if post && lower == "$root/sign-out" {
+        let _removed = login_io(c,"queue") ?? return problem(503,"Sign-out failed")
+        v = login_io(c,"drain") ?? return problem(503,"Sign-out failed")
+        login_event(c,v,mut event)
+        return json(200,if login_code(v) == 200 { r#"{"revoked":true}"# } else { r#"{"revoked":false}"# })
+    }
+    let enrol = (post || delete) && lower == "$root/keys/enrol"
+    let review = post && parts.len() == 9 && lower.starts_with("$root/keys/enrolments/") && (lower.ends_with("/approve") || lower.ends_with("/check"))
+    let matched = post && lower == "$root/keys/enrol/match-seen"
+    if enrol || review || matched {
+        let id = if review { parts[7].clone() } else { "" }
+        let op = if review {
+            if lower.ends_with("/check") { "enrol-check" } else { "enrol-approve" }
+        } else if matched { "enrol-match" } else if delete { "enrol-cancel" } else { "enrol-start" }
+        v = login_renew(c,false) ?? return problem(503,"Account unavailable")
+        if parts[4] != field_text(v,"account") || native_account_blocked(c) || !valid_profile(c) { return problem(403,"Access denied") }
+        if review && !login_ok(v,"ready") { return problem(409,"Account keys unavailable") }
+        let args = "{\"account\":${std.json.encode(parts[4])},\"id\":${std.json.encode(id)},\"body\":${std.json.encode(input)}}"
+        let action = login_io(c,op,args) ?? return problem(503,"Account unavailable")
+        let retries: u64 = 0
+        while login_code(action) == 412 && op == "enrol-approve" && retries < 2 {
+            retries += 1
+            v = login_renew(c,false) ?? return problem(503,"Account unavailable")
+            if parts[4] != field_text(v,"account") || !login_ok(v,"ready") || native_account_blocked(c) || !valid_profile(c) { return problem(403,"Access denied") }
+            action = login_io(c,op,args) ?? return problem(503,"Account unavailable")
+        }
+        let code = login_code(action)
+        if code == 400 { return json(400,r#"{"error":"The code is 12 letters and digits","code":"bad-code"}"#) }
+        if code == 410 { return json(410,r#"{"error":"That request is no longer waiting","code":"enrolment-ended"}"#) }
+        if matched && code == 409 { return json(409,r#"{"error":"There is no code to confirm","code":"not-enrolled"}"#) }
+        if code == 409 || code == 412 { return problem(409,"Account keys unavailable") }
+        if code != 200 { return problem(503,"Account unavailable") }
+        let result = sync_get(action,"result")
+        if op == "enrol-check" { return json(200,std.json.encode(result)) }
+        v = login_renew(c,false) ?? return problem(503,"Account unavailable")
+        if parts[4] != field_text(v,"account") || (review && !login_ok(v,"ready")) { return problem(503,"Account keys unavailable") }
+        let status = login_keys(v)
+        event = "{\"type\":\"openchamber:account-keys.changed\",\"properties\":$status}\n"
+        if result.is_object() { return json(200,std.json.encode(result)) }
+        return json(200,move status)
+    }
+    if post && lower == "$root/keys/new-kit" {
+        if !login_ok(v,"ready") { return json(409,r#"{"code":"not-ready","error":"Keys are not ready on this device"}"#) }
+        let draft = login_io(c,"new-kit") ?? return problem(503,"Account unavailable")
+        if login_code(draft) == 409 { return json(409,r#"{"code":"not-supported","error":"A new kit is made on a computer that syncs"}"#) }
+        return json(200,std.json.encode(draft))
+    }
+    if post && lower == "$root/keys/setup" {
+        if sync_get(v,"state").as_u64() != .Some(204) { return problem(409,"Keys are not ready for setup") }
+        v = login_renew(c,false) ?? return problem(503,"Account unavailable")
+        if parts[4] != field_text(v,"account") || sync_get(v,"state").as_u64() != .Some(204) {
+            return problem(409,"Keys are not ready for setup")
+        }
+        let draft = login_io(c,"prepare") ?? return problem(503,"Account unavailable")
+        return json(200,std.json.encode(draft))
+    }
+    if read && lower == "$root/keys/draft" {
+        let draft = login_io(c,"draft") ?? return problem(503,"Account unavailable")
+        if login_code(draft) == 404 { return json(404,r#"{"error":"No recovery kit is waiting","code":"no-draft"}"#) }
+        return json(200,std.json.encode(draft))
+    }
+    if post && lower == "$root/keys/restore" {
+        let kit = field_text(body,"kit")
+        let args = "{\"account\":${std.json.encode(parts[4])},\"kit\":${std.json.encode(kit)}}"
+        let restored = login_io(c,"restore",args) ?? return problem(503,"Account unavailable")
+        let failure = field_text(restored,"failure")
+        if failure == "invalid-input" { return json(400,r#"{"error":"Paste the recovery kit code","code":"bad-kit"}"#) }
+        if failure == "unauthorized" {
+            let _ = login_io(c,"remove")
+            return problem(401,"Account unavailable")
+        }
+        if failure == "unreachable" { return json(502,r#"{"error":"The account service could not be reached.","code":"unreachable"}"#) }
+        if !failure.is_empty() { return json(409,"{\"error\":\"Account recovery failed\",\"code\":${std.json.encode(failure)}}") }
+        if !login_ok(restored,"restored") || native_account_blocked(c) || !valid_profile(c) { return problem(503,"Account unavailable") }
+        v = login_renew(c,false) ?? return problem(503,"Account unavailable")
+        if parts[4] != field_text(v,"account") || !login_ok(v,"ready") { return problem(503,"Account keys unavailable") }
+    } else if delete && lower == "$root/keys/draft" {
+        v = login_io(c,"discard") ?? return problem(503,"Account unavailable")
+    } else if post && lower == "$root/keys/draft/confirm" {
+        let check = field_text(body,"check")
+        if login_ok(v,"newKit") {
+            let .Some(env) = c.policy else { return problem(403,"Access denied") }
+            let account = env.account_policy()
+            let policy = account.policy
+            if !account.accountSync || policy.devicesBlocked || policy.networkAccessBlocked || policy.source.is_some() {
+                return problem(403,"Access denied")
+            }
+        }
+        let published = login_io(c,"publish",check) ?? return problem(503,"Account unavailable")
+        let code = login_code(published)
+        if code == 400 { return json(400,r#"{"error":"Those are not the last four characters of the kit","code":"wrong-check"}"#) }
+        if code == 410 { return json(410,r#"{"error":"The recovery kit expired; start again","code":"no-draft"}"#) }
+        if code == 401 { let _ = login_io(c,"remove") }
+        if login_ok(v,"newKit") && code != 200 {
+            if code == 409 { return json(409,r#"{"code":"not-ready","error":"Keys are not ready on this device"}"#) }
+            return problem(503,"Account key rotation failed")
+        }
+        if code >= 500 { return json(409,r#"{"error":"Account setup failed","code":"server_error"}"#) }
+        if code != 200 { return problem(503,"Account setup failed") }
+        v = login_renew(c,false) ?? return problem(503,"Account unavailable")
+        if !login_ok(v,"ready") { return problem(503,"Account keys unavailable") }
+    } else { return problem(404,"Not found") }
+    let status = login_keys(v)
+    event = "{\"type\":\"openchamber:account-keys.changed\",\"properties\":$status}\n"
+    json(200,move status)
+}

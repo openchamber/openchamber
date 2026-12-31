@@ -1,6 +1,8 @@
 import { registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { z } from 'zod';
 
+import { recheckRuntimeServer } from '@/lib/runtime-server-identity';
+
 import type { RelayTunnelWebSocket } from './tunnel-client';
 
 const socketEventSchema = z.discriminatedUnion('type', [
@@ -68,6 +70,7 @@ export const openNativeWebSocket = (
   const finish = (code: number, reason: string): void => {
     if (state === 3) return;
     state = 3;
+    if (code !== 1000) recheckRuntimeServer();
     void listener?.remove().catch(() => undefined);
     listener = null;
     globalThis.window?.removeEventListener('pagehide', unload);

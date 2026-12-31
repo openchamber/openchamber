@@ -1,0 +1,3 @@
+core.conflict core_conflict call
+core.conflictWarning core_conflict_warning call
+core.conflictNext core_conflict_next call

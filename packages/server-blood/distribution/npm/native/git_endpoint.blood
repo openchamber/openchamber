@@ -1,0 +1,69 @@
+namespace core
+
+pub fn git_quote(value: str) -> str {
+    let escaped = value.replace("'", "'\\''")
+    "'$escaped'"
+}
+
+pub fn git_is_loopback(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let hostname = c.text(c.arg(0))?
+    if hostname == "localhost" || hostname == "::1" || hostname == "[::1]" { return c.boolean(true) }
+    let parts = hostname.split(".")
+    if parts.len() != 4 || parts[0] != "127" { return c.boolean(false) }
+    for i in 1..4 {
+        let part = parts[i]
+        if part.is_empty() || part.len() > 3 || (part.len() == 3 && part.starts_with("0")) { return c.boolean(false) }
+        for ch in part.chars() { if ch < 48 || ch > 57 { return c.boolean(false) } }
+        if (std.num.parse_u64(part) ?? 256) > 255 { return c.boolean(false) }
+    }
+    c.boolean(true)
+}
+
+priv fn git_segments(path: str) -> bool {
+    for segment in path.split("/") {
+        if segment.is_empty() || segment == "." || segment == ".." { return false }
+    }
+    true
+}
+
+priv fn git_test_string(c: Call, value: u64, pattern: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let regex = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string(pattern)?])?
+    core.napi.js_is_true(c.env, c.method(regex, "test", [value])?)?
+}
+
+pub fn git_endpoint_form(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.arg(0)
+    if core.napi.js_f64(c.env, c.get(raw, "length")?)? > 4096.0 || git_test_string(c, raw, r"[\0-\x20\x7f]")? {
+        return c.boolean(false)
+    }
+    let input = c.text(raw)?
+    if input.contains("://") { return c.null() }
+    if input.contains("?") || input.contains("#") ||
+        !git_test_string(c, raw, r"^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?:[^\s:\\]+$")? {
+        return c.boolean(false)
+    }
+    let parts = input.split(":")
+    c.boolean(parts.len() == 2 && !parts[1].starts_with("-") && git_segments(parts[1]))
+}
+
+pub fn git_endpoint_url(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let url = c.arg(0)
+    let protocol = c.text(c.get(url, "protocol")?)?
+    if protocol != "ssh:" && protocol != "https:" && !(protocol == "http:" && core.napi.js_truthy(c.env, c.arg(2))?) {
+        return c.boolean(false)
+    }
+    let user = c.get(url, "username")?
+    if core.napi.js_truthy(c.env, user)? && ((protocol != "ssh:" && !core.napi.js_truthy(c.env, c.arg(3))?) ||
+        !git_test_string(c, user, r"^[A-Za-z0-9._][A-Za-z0-9._-]*$")?) { return c.boolean(false) }
+    for key in ["password", "search", "hash"] {
+        if core.napi.js_truthy(c.env, c.get(url, key)?)? { return c.boolean(false) }
+    }
+    if !core.napi.js_truthy(c.env, c.get(url, "hostname")?)? { return c.boolean(false) }
+    let path = c.text(c.arg(1))?
+    for ch in path.chars() { if ch < 32 || ch == 92 || ch == 127 { return c.boolean(false) } }
+    c.boolean(path.starts_with("/") && path.len() > 1 && git_segments(path[1..path.len()]))
+}
+
+pub fn git_conflict(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(git_test_string(c, c.arg(0), r"(?:^|[\n\r\u2028\u2029])(?:diff --cc |\* Unmerged path )")?)
+}

@@ -1,0 +1,3 @@
+account.knowledgeEntry account_knowledge_entry call
+account.knowledgeResult account_knowledge_result call
+account.knowledgeApplied account_knowledge_applied call

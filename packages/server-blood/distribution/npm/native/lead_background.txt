@@ -1,0 +1,11 @@
+lead.background lead_background call
+lead.jobs.recover lead_jobs_recover async
+lead.jobs.observe lead_jobs_observe call
+lead.jobs.reconcile lead_jobs_reconcile call
+lead.jobs.drop lead_jobs_drop call
+lead.jobs.connected lead_jobs_connected call
+lead.jobs.stop lead_jobs_stop call
+lead.jobs.snapshot lead_jobs_snapshot call
+lead.jobs.remoteWait lead_jobs_wait call
+lead.jobs.tick lead_jobs_tick call
+lead.jobs.listed lead_jobs_listed call

@@ -1,0 +1,62 @@
+namespace octree
+
+// The add completed but provenance could not be confirmed. A failed
+// reservation records where to look, never authority to adopt or delete it.
+pub const FORK_RECOVERY: str = "CONTRIBUTOR_RECOVERY_REQUIRED"
+
+// The host supplies a checkout only after verifying its ownership marker,
+// current provider grant and complete contributor record. Never derive that
+// authority from the path or from an interrupted reservation alone.
+pub fn resume_contributor(ctx: Context, target: ocrepo.Checkout, input: std.json.Value,
+    run: (Command) -> Option<Output>) -> Option<ocrepo.Reply>
+    needs { std.sys.Fs, std.sys.Env, ocrepo.Native } {
+    if ctx.owner.is_empty() || ctx.owner != ctx.live_owner || ctx.directory != ctx.checkout.root ||
+        !ocrepo.current(ctx.checkout) || !ocrepo.current(target) || target.common_dir != ctx.checkout.common_dir ||
+        target.git_dir == target.common_dir || (std.path.parent(target.root) ?? "") != ctx.worktree_root { return .None }
+    let book = load_book(ctx) ?? return .None
+    let state = find_setup(book,target.root)?
+    let branch = value(input,"branchName")
+    let head = value(input,"startRef")
+    let row = registered(target) ?? return .None
+    if !resumable_fork(state,target.git_dir,head) || row.branch != branch || row.head != head || row.locked ||
+        !(std.sys.Fs.exists("${target.git_dir}/index") ?? false) { return .None }
+    // Repeat only the read-only checkout checks, never the setup command.
+    let checked = run(Command { root: target.root.clone(), kind: "setup", args: [head.clone(),""] })?
+    if checked.code != 0 { return .None }
+    let plan = remote_plan(input,ctx.directory,head,branch)
+    if plan.args[0].is_empty() || plan.args[1].is_empty() { return .None }
+    plan.kind = "remote-apply"
+    plan.args.push(target.root.clone())
+    plan.args.push(head.clone())
+    let configured = run(plan)?
+    if configured.code != 0 || !ocrepo.current(target) || !ocrepo.current(ctx.checkout) { return .None }
+    let after = registered(target) ?? return .None
+    if after.branch != branch || after.head != head || after.locked { return .None }
+    state.admin = target.git_dir.clone()
+    state.status = "ready"
+    state.phase = "setup-ready"
+    state.updated = ctx.now_ms
+    state.code = ""
+    save(ctx,book,target.root,.Some(state.clone())) ?? return .None
+    let parts = target.root.split("/")
+    let name = parts[parts.len()-1]
+    .Some(ok("{\"head\":${q(head)},\"name\":${q(name)},\"branch\":${q(branch)},\"path\":${q(target.root)},\"directoryCreated\":true,\"bootstrapStatus\":${setup_json(state)}}"))
+}
+
+priv fn resumable_fork(state: Setup, admin: str, head: str) -> bool {
+    state.phase == "directory-created" && (state.status == "failed" || state.status == "pending") &&
+        state.head == head && !head.is_empty() && (state.admin.is_empty() || state.admin == admin)
+}
+
+priv fn fork_recovery(ctx: Context, reserved: Book, state: Setup, branch: str) -> ocrepo.Reply
+    needs { std.sys.Fs } {
+    let failed = state.clone()
+    failed.status = "failed"
+    failed.code = FORK_RECOVERY
+    // Keep the original reservation if the journal changed. The caller
+    // still needs the recovery path even if the second checkpoint fails.
+    let recorded = (try save(ctx,reserved,state.path,.Some(failed))).is_ok()
+    let message = "Could not confirm contributor provenance. Inspect ${state.path} before using it. Retry with a different branch and worktree name."
+    let recovery = "{\"path\":${q(state.path)},\"branch\":${q(branch)},\"head\":${q(state.head)},\"recorded\":$recorded}"
+    ocrepo.Reply { status: 409, body: "{\"error\":${q(message)},\"code\":${q(FORK_RECOVERY)},\"recovery\":$recovery}" }
+}

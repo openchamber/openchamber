@@ -1,0 +1,75 @@
+namespace octree
+
+pub fn kept_note() -> str {
+    "Only a placeholder branch OpenChamber generated is renamed here; this one stays as it is."
+}
+
+priv fn item_key(requested: str, prefix: str) -> str {
+    let key = if prefix.starts_with("issue-") { prefix[6..prefix.len()].clone() } else { prefix.clone() }
+    while key.ends_with("-") { key = key[0..key.len()-1].clone() }
+    key = std.text.ascii_lower_str(key)
+    let lower = std.text.ascii_lower_str(requested)
+    if key.is_empty() || lower == key { return requested.clone() }
+    for left in ["-","/"] {
+        if lower.ends_with("$left$key") { return requested.clone() }
+        for right in ["-","/"] {
+            if lower.starts_with("$key$right") || lower.contains("$left$key$right") { return requested.clone() }
+        }
+    }
+    let parts = requested.split("/")
+    let last = parts.pop() ?? return requested.clone()
+    parts.push("$key-$last")
+    std.text.join(parts,"/")
+}
+
+priv fn name_work(ctx: Context, body: std.json.Value, run: (Command) -> Option<Output>) -> ocrepo.Reply
+    needs { ocrepo.Native, std.sys.Fs, std.sys.Env } fails { Failure } {
+    let root = ctx.directory
+    let row = registered(ctx.checkout)?
+    if ctx.checkout.common_dir == ctx.checkout.git_dir || row.admin != ctx.checkout.git_dir ||
+        row.prunable || ctx.contributor { fail denied() }
+    let title = label(value(body,"title"))
+    if title.is_empty() || title.contains("\0") { fail bad("title is required") }
+    let old = row.branch
+    if old.is_empty() { fail Failure { status: 409, message: "The worktree is not on a branch, so it has no task title" } }
+    let before = ocrepo.naming(ctx.checkout) ?? fail changed()
+    if old != before.branch || row.head != before.head || row.title != label(before.description) { fail changed() }
+    let requested = value(body,"branch").trim()
+    let out = std.json.object()
+    out.push("task",.Str("worktree"))
+    let rename = ""
+    if before.generated {
+        if requested.is_empty() {
+            fail bad("This worktree's branch `$old` is a placeholder OpenChamber generated, and it is not pushed. Call work.name again with both title and branch: the branch named after the task, following the naming the repository's other branches use (`git branch -a`); with none, `<type>/<short-kebab-case>` with the conventional commit types, such as `fix/login-timeout`. No tool or app prefix. Nothing was named yet.")
+        }
+        let name = item_key(requested,before.prefix.trim())
+        if name == old { fail bad("Name the branch after the task, not `$old`") }
+        if !ocrepo.valid_name(name) { fail bad("`$name` is not a valid branch name") }
+        for tree in listing(root)?.rows {
+            if tree.branch == name { fail Failure { status: 409, message: "Branch $name is already checked out in ${tree.path}" } }
+        }
+        rename = name.clone()
+        out.push("branch",.Str(name))
+        out.push("branchRenamed",.Bool(true))
+    } else if !requested.is_empty() {
+        out.push("branchRenamed",.Bool(false))
+        out.push("branchNote",.Str(kept_note()))
+    }
+    let applied = row.title.is_empty() || row.title == label(before.agent)
+    let next = if applied && row.title != title { title.clone() } else { "" }
+    let guard = Command { kind: "name-owner", root: root.clone() }
+    if (run(guard) ?? fail changed()).code != 0 { fail changed() }
+    for tree in listing(root)?.rows {
+        if tree.path != root && (tree.branch == old || (!rename.is_empty() && tree.branch == rename)) { fail changed() }
+    }
+    if !next.is_empty() || !rename.is_empty() {
+        let status = ocrepo.commit_name(ctx.checkout,before,rename,next)
+        if status == 410 { fail Failure { status: 409, message: "A branch named $rename already exists" } }
+        if status == 500 { fail problem("Worktree update interrupted. Check the branch and title before retrying.") }
+        if status != 200 { fail changed() }
+    } else if ocrepo.naming(ctx.checkout) != .Some(before.clone()) { fail changed() }
+    out.push("title",.Str(if applied { title.clone() } else { row.title.clone() }))
+    out.push("named",.Bool(applied))
+    if !applied { out.push("reason",.Str("The user named this task; keep their name.")) }
+    ok(out.finish().encode())
+}

@@ -1,0 +1,14 @@
+github.patchReaders gh_patch_readers call
+github.readPatch gh_read_patch async 1
+github.readFile gh_read_file async 1
+github.patchRepo gh_patch_repo call
+github.patchUnauthorized gh_patch_unauthorized async
+github.patchPersist gh_patch_persist call
+github.patchAccount gh_patch_account call
+github.patchNetwork gh_patch_network call
+github.patchResponse gh_patch_response call
+github.patchCompare gh_patch_compare call
+github.patchContent gh_patch_content async
+github.patchEntry gh_patch_entry call
+github.patchBlob gh_patch_blob call
+github.patchPair gh_patch_pair call

@@ -1,0 +1,177 @@
+namespace ocfilesearch
+
+pub enum Error {
+    File(ocfiles.Error), Cancelled, Deadline, InvalidQuery, InvalidPattern(str), Failed,
+}
+
+pub struct Cancel {
+    priv flag: std.sync.Atomic<u32>,
+    priv started: u64,
+    priv duration: u64,
+}
+
+pub fn Cancel.new() -> Cancel needs { std.sys.Clock } {
+    Cancel.with_timeout(30000)
+}
+
+pub fn Cancel.with_timeout(ms: u64) -> Cancel needs { std.sys.Clock } {
+    Cancel { flag: std.sync.Atomic.new<u32>(0), started: std.sys.Clock.now(), duration: std.num.min(ms, 30000) * 1000000 }
+}
+
+pub fn Cancel.abort(cancel: Cancel) {
+    cancel.flag.store(1, .Release)
+}
+
+priv fn check_cancel(cancel: Cancel) needs { std.sys.Clock } fails { Error } {
+    if cancel.flag.load(.Acquire) != 0 { fail .Cancelled }
+    if std.sys.Clock.now() - cancel.started >= cancel.duration { fail .Deadline }
+}
+
+pub struct Options {
+    pub query: str,
+    pub include_hidden: bool = false,
+    pub respect_gitignore: bool = true,
+    pub limit: Option<u64> = .None,
+    pub regex: bool = false,
+}
+
+priv fn folder(root: str, path: str) -> str needs { std.os.Libc } fails { Error } {
+    let result = try ocfiles.canonical_directory(root, path)
+    match result {
+        .Ok(dir) => dir,
+        .Err(reason) => fail .File(reason),
+    }
+}
+
+priv fn listing(root: str, path: str) -> ocfiles.Listing needs { std.os.Libc } fails { Error } {
+    let result = try ocfiles.list(root, path)
+    match result {
+        .Ok(value) => value,
+        .Err(reason) => fail .File(reason),
+    }
+}
+
+pub fn list(root: str, path: str, respect_gitignore: bool, cancel: Cancel) -> ocfiles.Listing
+    needs { std.os.Libc, std.sys.Clock } fails { Error }
+{
+    check_cancel(cancel)?
+    let raw = listing(root, path)?
+    check_cancel(cancel)?
+    if !respect_gitignore || raw.entries.is_empty() { return raw }
+    let dir = folder(root, path)?
+    let rules = Rules { content: false }
+    let above = above_root(mut rules, root, dir, cancel)?
+    let parent = ancestors(mut rules, root, dir, above, cancel)?
+    let layer = enter(mut rules, root, dir, parent)
+    let entries: Vec<ocfiles.Entry> = []
+    for entry in raw.entries {
+        check_cancel(cancel)?
+        if !excluded(rules, layer, std.path.join(dir, entry.name), entry.isDirectory && !entry.isSymbolicLink, false) {
+            entries.push(entry.clone())
+        }
+    }
+    check_cancel(cancel)?
+    ocfiles.Listing { path: raw.path.clone(), entries }
+}
+
+priv struct Pending {
+    dir: str,
+    prefix: str,
+    parent: u64,
+}
+
+priv struct Scan {
+    base: str,
+    queue: Vec<Pending>,
+    next_dir: u64 = 0,
+    rules: Rules,
+    files: Vec<str> = [],
+    next_file: u64 = 0,
+    skipped: bool = false,
+}
+
+priv fn start_scan(root: str, path: str, options: Options, content: bool, cancel: Cancel) -> Scan
+    needs { std.os.Libc, std.sys.Clock } fails { Error }
+{
+    check_cancel(cancel)?
+    let dir = folder(root, path)?
+    let base = std.path.normalize(std.path.join(root, path))
+    let rules = Rules { content }
+    let parent: u64 = 0
+    if options.respect_gitignore {
+        let above = above_root(mut rules, root, dir, cancel)?
+        parent = ancestors(mut rules, root, dir, above, cancel)?
+    }
+    let queue: Vec<Pending> = [Pending { dir, prefix: "", parent }]
+    Scan { base, queue, rules }
+}
+
+priv fn next_file(mut scan: Scan, root: str, options: Options, cancel: Cancel) -> Option<str>
+    needs { std.os.Libc, std.sys.Clock } fails { Error }
+{
+    check_cancel(cancel)?
+    while scan.next_file == scan.files.len() {
+        if scan.next_dir == scan.queue.len() { return .None }
+        let current = scan.queue[scan.next_dir].clone()
+        scan.next_dir += 1
+        let items = listing(root, current.dir) catch {
+            Error.File(reason) => {
+                if current.prefix.is_empty() || reason is .OutsideRoot { fail .File(reason) }
+                // Never blame the requested folder for an unreadable one inside it.
+                if !scan.rules.content { fail .Failed }
+                scan.skipped = true
+                continue
+            },
+            _ => ?,
+        }
+        check_cancel(cancel)?
+        let layer = if options.respect_gitignore {
+            enter(mut scan.rules, root, current.dir, current.parent)
+        } else { 0 }
+        scan.files.clear()
+        scan.next_file = 0
+        for item in items.entries {
+            check_cancel(cancel)?
+            if item.isSymbolicLink { continue }
+            if item.isDirectory || scan.rules.content {
+                let name = if scan.rules.content { item.name.clone() } else { std.text.lower(item.name) }
+                if name == ".git" || name == "node_modules" { continue }
+            }
+            let hidden = !options.include_hidden && item.name.starts_with(".")
+            if excluded(scan.rules, layer, item.path, item.isDirectory, hidden) { continue }
+            let rel = std.path.join(current.prefix, item.name)
+            if item.isDirectory {
+                scan.queue.push(Pending { dir: item.path.clone(), prefix: rel, parent: layer })
+            } else if item.isFile {
+                scan.files.push(move rel)
+            }
+        }
+    }
+    scan.next_file += 1
+    scan.files.get_cloned(scan.next_file - 1)
+}
+
+priv fn units(text: str) -> u64 {
+    let n: u64 = 0
+    for c in text.chars() { n += if c > 65535 { 2 } else { 1 } }
+    n
+}
+
+priv fn whitespace(c: u32) -> bool {
+    c == 0xfeff || (c != 0x85 && std.text.is_whitespace(std.text.Char(c)))
+}
+
+priv fn trimmed(text: str) -> str {
+    let result = ""
+    let spaces = ""
+    for c in text.chars() {
+        if whitespace(c) {
+            if !result.is_empty() { std.text.push_scalar(mut spaces, c) }
+        } else {
+            result.push(spaces)
+            spaces = ""
+            std.text.push_scalar(mut result, c)
+        }
+    }
+    result
+}

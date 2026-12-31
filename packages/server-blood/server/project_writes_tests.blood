@@ -1,0 +1,184 @@
+namespace server
+
+test "removing a remote drops only its own tracking pairs" {
+    let url = "https://example.invalid/repo.git"
+    let target = ocgitnet.Target { operation: "fetch", repository: "repo", binding: 0, config: "rev", remote: "peer",
+        display: url.clone(), fingerprint: "key", source: "refs/heads/main", runtime: "local", platform: "web", mode: "system" }
+    let keep = "[remote \"origin\"]\n\turl = $url\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"other\"]\n\tremote = origin\n\tmerge = refs/heads/main\n"
+    let raw = "$keep[remote \"peer\"]\n\turl = $url\n\tfetch = +refs/heads/*:refs/remotes/peer/*\n[branch \"main\"]\n\tmerge = refs/heads/main\n\tremote = peer\n"
+    let args: Vec<str> = ["remote","remove","--","peer"]
+    assert remove_config(raw,target,args) == .Some(keep.clone())
+    assert remove_config("${raw}\tremote = origin\n",target,args).is_none()
+    assert remove_config(raw,ocgitnet.Target { remote: "origin", ..target.clone() },["remote","remove","--","origin"]).is_none()
+}
+
+test "editing Git configuration retires the metadata pin and a moved instructions folder retires pending writes" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-pins")?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        let home = "$root/home"
+        let xdg = "$root/config"
+        for dir in [home.clone(),xdg.clone(),"$root/.git"] {
+            std.sys.Fs.make_dir_all(dir)?
+            let opened = std.os.DirFd.open_dir(dir)?
+            defer opened.close_quiet()
+            std.os.fchmod(opened.raw_fd(),0o700)?
+        }
+        let git = "$root/.git/config"
+        std.sys.write_text(git,"[core]\n")?
+        let pin = git_pin(root,home,xdg)
+        assert !pin.is_empty()
+        std.sys.write_text(git,"[core]\n\tbare = false\n")?
+        assert git_pin(root,home,xdg) != pin
+        let dir = agent_dir(xdg)?
+        defer dir.close_quiet()
+        let file = "$xdg/AGENTS.md"
+        let .Some(before) = agent_file(file) else { assert false; return }
+        assert agent_current(dir,before)
+        std.sys.write_text(file,"local edit")?
+        assert !agent_current(dir,before)
+        std.sys.Fs.rename(xdg,"$root/old")?
+        std.sys.Fs.make_dir_all(xdg)?
+        assert !agent_current(dir,before)
+        assert std.sys.Fs.read_text("$root/old/AGENTS.md")? == "local edit"
+    }
+}
+
+priv fn project_member(doc: std.json.Value, key: str) -> std.json.Value { doc.get(key) ?? .Null }
+
+test "a revoked managed write rolls back before the second rename" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-projects")?
+        defer tmp.close_quiet()
+        let path = tmp.path()
+        let st = private_directory(path)
+        let dev = st.dev
+        let ino = st.inode
+        let reader = ocsettings.Reader.new(path)
+        let id = "path_L3Jvb3Q"
+        let row = "\"id\":\"$id\",\"path\":\"/root\""
+        let old = "{\"projects\":[{$row,\"label\":\"old\"}]}"
+        let update = std.json.Value.parse("{\"projects\":[{$row,\"label\":\"new\"}],\"activeProjectId\":\"$id\"}") ?? .Null
+        let options = ocsettings.Options { cwd:"/root" }
+        let file = "$path/settings.json"
+        std.sys.write_text(file,old) ?? { assert false; return }
+        assert !reader.save(dev,ino,update,options,1,{ _ => false },true) { =>
+            (std.sys.Fs.read_text(file) ?? "") == old
+        }
+        assert (std.sys.Fs.read_text(file) ?? "") == old
+        assert !std.sys.Fs.exists("$path/preferences.json")?
+        assert reader.save(dev,ino,update,options,2,{ _ => false },true) { => true }
+        let saved = std.json.Value.parse(std.sys.Fs.read_text(file) ?? "") ?? .Null
+        assert field_text(saved,"activeProjectId") == id
+        assert field_text(project_member(saved,"projects").at(0) ?? .Null,"label") == "new"
+    }
+}
+
+test "a live current root cannot authorize a second persisted project" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-projects")?
+        defer tmp.close_quiet()
+        let path = tmp.path()
+        let st = private_directory(path)
+        let dev = st.dev
+        let ino = st.inode
+        let a = "path_L3Jvb3Q"
+        let b = "path_L290aGVy"
+        let first = "{\"id\":\"$a\",\"path\":\"/root\"}"
+        let second = "{\"id\":\"$b\",\"path\":\"/other\",\"membershipVersion\":2}"
+        let old = "{\"projects\":[$first,$second],\"activeProjectId\":\"$a\",\"projectRemovalVersions\":{\"$b\":2}}"
+        let file = "$path/settings.json"
+        std.sys.write_text(file,old) ?? { assert false; return }
+        let reader = ocsettings.Reader.new(path)
+        let options = ocsettings.Options { cwd:"/root" }
+        for raw in ["{\"activeProjectId\":\"$b\"}", "{\"projects\":[$second,$first],\"activeProjectId\":\"$b\"}",
+            "{\"projects\":[$first],\"activeProjectId\":\"$a\"}"] {
+            let edit = std.json.Value.parse(raw) ?? .Null
+            assert ocsettings.project_change(edit)
+            assert !reader.save(dev,ino,edit,options,1,{ _ => false },true) { => true }
+            assert (std.sys.Fs.read_text(file) ?? "") == old
+            assert !std.sys.Fs.exists("$path/preferences.json")?
+        }
+        std.sys.write_text(file,"{\"projects\":[$first]}") ?? { assert false; return }
+        let select = std.json.Value.parse("{\"activeProjectId\":\"$a\"}") ?? .Null
+        assert reader.save(dev,ino,select,options,2,{ _ => false },true) { => true }
+        let saved = std.json.Value.parse(std.sys.Fs.read_text(file) ?? "") ?? .Null
+        assert field_text(saved,"activeProjectId") == a
+    }
+}
+
+test "selected membership uses the locked web revisions across removal and restore" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-projects")?
+        defer tmp.close_quiet()
+        let path = tmp.path()
+        let st = private_directory(path)
+        let dev = st.dev
+        let ino = st.inode
+        let reader = ocsettings.Reader.new(path)
+        let id = "path_L290aGVy"
+        let root = "{\"id\":\"path_L3Jvb3Q\",\"path\":\"/root\"}"
+        let row = "{\"id\":\"$id\",\"path\":\"/other\",\"color\":\"#e5484d\",\"addedAt\":1700000000000}"
+        let old = "{\"projects\":[$root]}"
+        let file = "$path/settings.json"
+        std.sys.write_text(file,old)?
+        let options = ocsettings.Options { cwd:"/root", selection:["/root","/other"] }
+        let add = "{\"projects\":[$root,$row],\"activeProjectId\":\"$id\",\"projectAdditions\":{\"$id\":0}}"
+        let remove = "{\"projects\":[$root],\"projectRemovals\":{\"$id\":0},\"removedProjectIds\":[\"$id\"]}"
+        let rejected = std.json.Value.parse(add) ?? .Null
+        let other = ocsettings.Options { cwd:"/root", selection:["/root","/third"] }
+        assert !reader.save(dev,ino,rejected,other,1,{ _ => false },true) { => true }
+        assert !reader.save(dev,ino,rejected,options,1,{ _ => false },true) { =>
+            (std.sys.Fs.read_text(file) ?? "") == old
+        }
+        assert std.sys.Fs.read_text(file)? == old
+        let counts: Vec<u64> = [2,1,1,2,2]
+        let actions = [add.clone(),remove.clone(),add.clone(),add.replace(":0}",":1}"),remove.clone()]
+        for i in 0..actions.len() {
+            let update = std.json.Value.parse(actions[i]) ?? .Null
+            assert reader.save(dev,ino,update,options,i+2,{ _ => false },true) { => true }
+            let saved = std.json.Value.parse(std.sys.Fs.read_text(file)?) ?? .Null
+            assert project_member(saved,"projects").len() == counts[i]
+            assert (project_member(project_member(saved,"projectRemovalVersions"),id).as_u64() ?? 0) == (if i == 0 { 0 } else { 1 })
+        }
+    }
+}
+
+test "a write drops missing directories and keeps web revisions" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-projects")?
+        defer tmp.close_quiet()
+        let path = tmp.path()
+        let st = private_directory(path)
+        let dev = st.dev
+        let ino = st.inode
+        let reader = ocsettings.Reader.new(path)
+        let root = "{\"id\":\"path_L3Jvb3Q\",\"path\":\"/root\"}"
+        let id = "path_L290aGVy"
+        let row = "{\"id\":\"$id\",\"path\":\"/other\"}"
+        let history = "{\"$id\":2}"
+        let old = "{\"projects\":[$row,$root],\"activeProjectId\":\"$id\",\"projectRemovalVersions\":$history}"
+        let file = "$path/settings.json"
+        std.sys.write_text(file,old)?
+        let options = ocsettings.Options { cwd:"/root", selection:["/root","/other"], missing:["/other"] }
+        // Selecting alone does not inspect directories. Web leaves the row.
+        let select = std.json.Value.parse("{\"activeProjectId\":\"$id\"}") ?? .Null
+        assert reader.save(dev,ino,select,options,1,{ _ => false },true) { => true }
+        assert project_member(std.json.Value.parse(std.sys.Fs.read_text(file)?) ?? .Null,"projects").len() == 2
+        // A stale row version is metadata. It cannot change membership.
+        let stale = row.replace("}",",\"label\":\"x\",\"membershipVersion\":1}")
+        let present = ocsettings.Options { cwd:"/root", selection:["/root","/other"] }
+        let rename = std.json.Value.parse("{\"projects\":[$stale,$root]}") ?? .Null
+        assert reader.save(dev,ino,rename,present,2,{ _ => false },true) { => true }
+        let named = std.json.Value.parse(std.sys.Fs.read_text(file)?) ?? .Null
+        assert field_text(project_member(named,"projects").at(0) ?? .Null,"label") == "x"
+        assert project_member(named,"projectRemovalVersions") == (std.json.Value.parse(history) ?? .Null)
+        let replace = std.json.Value.parse("{\"projects\":[$row,$root],\"activeProjectId\":\"$id\"}") ?? .Null
+        assert reader.save(dev,ino,replace,options,3,{ _ => false },true) { => true }
+        let saved = std.json.Value.parse(std.sys.Fs.read_text(file)?) ?? .Null
+        assert project_member(saved,"projects").len() == 1
+        assert field_text(saved,"activeProjectId") == "path_L3Jvb3Q"
+        assert project_member(saved,"projectRemovalVersions") == (std.json.Value.parse(history) ?? .Null)
+    }
+}

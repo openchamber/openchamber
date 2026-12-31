@@ -1,0 +1,163 @@
+namespace server
+
+priv struct AssistTurn {
+    priv authored: str = ""
+    priv complete: bool = false
+    priv tools: Vec<str> = []
+}
+
+priv struct AssistContext {
+    priv history: ocproxy.Snapshot
+    priv last: str
+    priv turns: Vec<AssistTurn>
+    // The newest assistant message, when it ended, and when its turn was asked.
+    priv reply: str = ""
+    priv answered: u64 = 0
+    priv asked: u64 = 0
+}
+
+priv struct AssistRecord {
+    priv role: str
+    priv authored: str = ""
+    priv complete: bool = false
+    priv tools: Vec<str> = []
+}
+
+priv fn assist_transparent(row: std.json.Value) -> bool {
+    match field_text(row, "type") {
+        "agent-switched" | "model-switched" | "location-switched" => true,
+        "idle" => field_text(row, "outcome") == "succeeded",
+        _ => false,
+    }
+}
+
+priv fn assist_latest(page: std.json.Value) -> Option<str> {
+    let rows = page.get_view("data")?
+    for i in 0..rows.len() {
+        let row = rows.at_view(i)?
+        let id = field_text(row, "id")
+        if !id.is_empty() && !assist_transparent(row) { return .Some(move id) }
+    }
+    .None
+}
+
+priv fn assist_page(config: Access, id: str, query: str) -> Option<std.json.Value>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let page = dispatch_get(config, "/api/session/$id/message?$query")?
+    let rows = page.get_view("data")?
+    if !rows.is_array() || rows.len() > 50 { return .None }
+    let location = field_text(context_field(page, "location"), "directory")
+    if !location.is_empty() && location != config.root { return .None }
+    for i in 0..rows.len() {
+        let row = rows.at_view(i)?
+        if row.get_view("sessionID").is_some() && field_text(row, "sessionID") != id { return .None }
+    }
+    .Some(move page)
+}
+
+priv fn assist_authored(row: std.json.Value, role: str) -> str {
+    let meta = context_field(row, "metadata")
+    let context = context_field(meta, "openchamberContext")
+    match field_text(context, "kind") {
+        "code-comment" | "file-quote" | "chat-quote" | "browser-annotation" | "pr-comment" |
+        "pr-check" | "terminal" => return field_text(context, "text").trim(),
+        "repository-issue" | "repository-discussion" | "change-request" | "tracker-item" |
+        "github-issue" | "github-pr" | "linear-issue" => return "",
+        _ => {},
+    }
+    if meta.get_view("opencodeComment") is .Some(comment) { return field_text(comment, "comment").trim() }
+    if role != "user" { return "" }
+    let text = field_text(row, "text").trim()
+    if text.ends_with("\n</terminal_context>") {
+        let end = text.find("<terminal_context>\n") ?? return text
+        return text[0..end].trim()
+    }
+    text
+}
+
+// Keep only labels and outcomes. Tool output and command arguments are not
+// conversation evidence and may contain private data.
+priv fn assist_record(row: std.json.Value) -> AssistRecord {
+    let role = field_text(row, "type")
+    if role == "user" || role == "synthetic" {
+        let authored = assist_excerpt(assist_authored(row, role), 8000)
+        return AssistRecord { role, authored }
+    }
+    let record = AssistRecord { role }
+    if record.role != "assistant" { return record }
+    let .Some(parts) = row.get_view("content") else { return record }
+    for i in 0..parts.len() {
+        let .Some(part) = parts.at_view(i) else { continue }
+        if field_text(part, "type") == "text" && !field_text(part, "text").trim().is_empty() {
+            record.complete = field_text(row, "finish") == "stop" && context_field(row, "error").is_null() &&
+                (context_field(context_field(row, "time"), "completed").as_u64() ?? 0) > 0
+        }
+        if field_text(part, "type") != "tool" { continue }
+        let .Some(state) = part.get_view("state") else { continue }
+        let label = model_prefix(field_text(part, "name"), 60)
+        if label.is_empty() { continue }
+        let metadata = context_field(state, "metadata")
+        let status = field_text(state, "status")
+        let outcome = if status == "error" || context_field(metadata, "error") == .Bool(true) { "failed" }
+            else if status != "completed" || field_text(metadata, "status") == "running" { "unfinished" }
+            else if (context_field(metadata, "exit").as_i64() ?? 0) != 0 { "failed" }
+            else { "finished" }
+        record.tools.push("$label ($outcome)")
+    }
+    record
+}
+
+priv fn assist_context(config: Access, id: str) -> Option<AssistContext>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let history = ocproxy.History.new()
+    let records: Vec<AssistRecord> = []
+    let seen: Set<str> = Set.new()
+    let last = ""
+    let reply = ""
+    let answered: u64 = 0
+    let asked: u64 = 0
+    let query = "order=desc"
+    for _ in 0..8 {
+        let page = assist_page(config, id, "limit=50&$query")?
+        if last.is_empty() { last = assist_latest(page) ?? "" }
+        let rows = page.get_view("data")?
+        for i in 0..rows.len() {
+            let row = rows.at_view(i)?
+            let key = field_text(row, "id")
+            if key.is_empty() || !seen.insert(key) || assist_transparent(row) { continue }
+            let time = context_field(row, "time")
+            if reply.is_empty() && field_text(row, "type") == "assistant" {
+                reply = field_text(row, "id")
+                answered = context_field(time, "completed").as_u64() ?? 0
+            }
+            if asked == 0 && field_text(row, "type") == "user" { asked = context_field(time, "created").as_u64() ?? 0 }
+            records.push(assist_record(row))
+        }
+        match history.page(page.encode()) {
+            .Next(cursor) => query = "cursor=$cursor",
+            .Empty => return .None,
+            .Done => break,
+        }
+    }
+    let snapshot = history.finish()?
+    if last.is_empty() || snapshot.turns.is_empty() { return .None }
+    let turns: Vec<AssistTurn> = []
+    let comments: Vec<str> = []
+    for i in 0..records.len() {
+        let record = records.get_view(records.len() - 1 - i)?
+        if !record.authored.is_empty() { comments.push(record.authored.clone()) }
+        if record.role == "synthetic" { continue }
+        if record.role == "user" {
+            turns.push(AssistTurn { authored: assist_excerpt(std.text.join(comments, "\n\n"), 1200) })
+        } else if record.role == "assistant" && !turns.is_empty() {
+            let index = turns.len() - 1
+            turns[index].complete = record.complete
+            for label in record.tools { turns[index].tools.push(label.clone()) }
+        }
+        comments.clear()
+    }
+    if turns.len() < snapshot.turns.len() || !turns[turns.len() - 1].complete { return .None }
+    let first = turns.len() - snapshot.turns.len()
+    .Some(AssistContext { history: snapshot, last, turns: turns.slice(first, turns.len()),
+        reply, answered, asked })
+}

@@ -1,0 +1,16 @@
+namespace server
+
+test "Kokoro writes mono PCM with clamped peaks and produces timed silence for an empty result" {
+    provide { KokoroPcm } {
+        let samples: Vec<f32> = [-2.0,0.0,2.0]
+        let wav = std.bytes.Bytes.zeroed(9644)
+        assert KokoroPcm.render(samples.view_of(),24000,1.0,1.0,mut wav.slice_mut(0,50)) == 50
+        let bytes = wav.view_of()
+        assert speech_sniff(bytes) == "audio/wav"
+        assert bytes[22] == 1 && bytes[24] == 0xc0 && bytes[25] == 0x5d && bytes[34] == 16
+        assert bytes[44] == 1 && bytes[45] == 0x80 && bytes[48] == 0xff && bytes[49] == 0x7f
+        samples.clear()
+        assert KokoroPcm.render(samples.view_of(),24000,1.0,1.0,mut wav.slice_mut(0,9644)) == 9644
+        for i in 44..9644 { assert wav.view_of()[i] == 0 }
+    }
+}

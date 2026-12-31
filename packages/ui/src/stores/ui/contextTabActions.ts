@@ -32,6 +32,7 @@ import {
   clearContextZoneReturnStack,
   pruneContextZoneReturnStacks,
 } from './contextPanelState';
+import { sharedPanelClosed, sharedPanelShown } from './sharedPanels';
 
 let browserTabSequence = 0;
 
@@ -49,7 +50,7 @@ const noteBrowserTabAddressRequested = (
   noteBrowserTabOpenedWithAddress(directory, tabID);
 };
 
-const openFileTab = (state: UIStore, directory: string, filePath: string, preview: boolean) => {
+const openFileTab = (state: UIStore, directory: string, filePath: string, preview: boolean, targetDirectory?: string) => {
   const tabs = state.contextPanelByDirectory[directory]?.tabs ?? [];
   const previewTab = preview ? tabs.find((tab) => tab.preview && tab.targetPath !== filePath) : undefined;
   if (previewTab?.targetPath && readFileDraft(previewTab.targetPath)) {
@@ -57,7 +58,7 @@ const openFileTab = (state: UIStore, directory: string, filePath: string, previe
   }
   const replacedPreviewPath = previewTab?.targetPath && !readFileDraft(previewTab.targetPath) ? previewTab.targetPath : null;
   const alreadyOpen = tabs.some((tab) => tab.mode === 'file' && tab.targetPath === filePath);
-  state.openContextPanelTab(directory, { mode: 'file', targetPath: filePath, preview });
+  state.openContextPanelTab(directory, { mode: 'file', targetPath: filePath, targetDirectory, preview });
   if (replacedPreviewPath && !alreadyOpen) {
     useFilesViewTabsStore.getState().removeOpenPath(directory, replacedPreviewPath);
   }
@@ -230,11 +231,12 @@ export const createContextTabActions: UIStoreSlice<
       };
 
       const clamped = clampContextPanelRoots(byDirectory, 20);
-      return {
+      const opened = {
         contextPanelByDirectory: clamped,
         contextZoneReturnStack: pruneContextZoneReturnStacks(contextZoneReturnStack, clamped),
         contextEditorVisible: showsFile || state.contextEditorVisible,
       };
+      return reveals ? { ...opened, ...sharedPanelShown(state, nextTab.mode) } : opened;
     });
   },
 
@@ -277,6 +279,7 @@ export const createContextTabActions: UIStoreSlice<
       return {
         contextPanelByDirectory: clamped,
         contextZoneReturnStack: pruneContextZoneReturnStacks(contextZoneReturnStack, clamped),
+        ...sharedPanelShown(state, 'pr'),
       };
     });
     return buildContextPanelTabID('pr', dedupeKey);
@@ -311,7 +314,7 @@ export const createContextTabActions: UIStoreSlice<
       return;
     }
 
-    openFileTab(get(), normalizedDirectory, normalizedFilePath, options?.preview === true);
+    openFileTab(get(), normalizedDirectory, normalizedFilePath, options?.preview === true, options?.targetDirectory);
     get().setPendingFileFocusPath(normalizedFilePath);
     get().setPendingFileNavigation(null);
     if (options?.expanded) {
@@ -332,7 +335,7 @@ export const createContextTabActions: UIStoreSlice<
       return;
     }
 
-    openFileTab(get(), normalizedDirectory, normalizedFilePath, options?.preview === true);
+    openFileTab(get(), normalizedDirectory, normalizedFilePath, options?.preview === true, options?.targetDirectory);
     get().setPendingFileFocusPath(null);
     get().setPendingFileNavigation({
       path: normalizedFilePath,
@@ -489,6 +492,7 @@ export const createContextTabActions: UIStoreSlice<
         contextPanelByDirectory: clamped,
         contextZoneReturnStack: pruneContextZoneReturnStacks(contextZoneReturnStack, clamped),
         contextEditorVisible: showsFile || state.contextEditorVisible,
+        ...sharedPanelShown(state, targetTab.mode),
       };
     });
   },
@@ -559,7 +563,7 @@ export const createContextTabActions: UIStoreSlice<
     useFilesViewTabsStore.getState().removeOpenPath(normalizedDirectory, normalizedFilePath);
   },
 
-  closeContextPanelTabs: (directory, tabIds) => {
+  closeContextPanelTabs: (directory, tabIds, options) => {
     const normalizedDirectory = normalizeDirectoryPath((directory || '').trim());
     const branchTabIds = new Set((get().contextPanelByDirectory[normalizedDirectory]?.tabs ?? [])
       .filter(isTrackerBranchTab)
@@ -598,16 +602,24 @@ export const createContextTabActions: UIStoreSlice<
       };
 
       const clamped = clampContextPanelRoots(byDirectory, 20);
-      return {
+      const closed = {
         contextPanelByDirectory: clamped,
         contextZoneReturnStack: pruneContextZoneReturnStacks(contextZoneReturnStack, clamped),
       };
+      if (options?.onlyHere) return closed;
+      const stillShown = shownContextModes(next, placement);
+      return [...shownContextModes(current, placement)]
+        .filter((mode) => !stillShown.has(mode))
+        .reduce((patch, mode) => ({ ...patch, ...sharedPanelClosed({ ...state, ...patch }, mode) }), closed);
     });
 
     for (const tab of closedTabs) {
       if (tab.mode === 'browser') forgetBrowserTabOpenedWithAddress(normalizedDirectory, tab.id);
       if (tab.mode === 'file' && tab.targetPath) {
-        useFilesViewTabsStore.getState().removeOpenPath(normalizedDirectory, tab.targetPath);
+        const root = tab.targetDirectory ?? normalizedDirectory;
+        const openInRoot = Object.entries(get().contextPanelByDirectory).some(([directory, panel]) =>
+          panel.tabs.some((other) => other.mode === 'file' && other.targetPath === tab.targetPath && (other.targetDirectory ?? directory) === root));
+        if (!openInRoot) useFilesViewTabsStore.getState().removeOpenPath(root, tab.targetPath);
         const openElsewhere = Object.values(get().contextPanelByDirectory)
           .some((panel) => panel.tabs.some((other) => other.mode === 'file' && other.targetPath === tab.targetPath));
         if (!openElsewhere) discardFileDrafts([tab.targetPath]);

@@ -1,0 +1,20 @@
+namespace ocprocess
+
+// Windows uses a job and a stdin lease. It cannot adopt a process
+// by number or use the Linux pidfd service.
+priv fn left_ended(left: Left, wait_ms: i32) -> bool { left.fd < 0 }
+priv fn left_end(_left: Left, _wait_ms: i32) {}
+
+/// Ends the child together with the commands it started. `stop` alone does that only for a child of this server.
+pub fn retire(move c: Child) needs { std.sys.Process, std.sys.Fs, std.os.Libc } {
+    stop(move c)
+}
+
+pub fn identity(pid: u64) -> str { "" }
+
+pub fn end_known(pid: u64, known: str) -> bool { false }
+
+// open_profile takes a nonblocking lock before spawn. Never attach by PID.
+pub fn claim(profile: str, home: bool) -> Option<Child> fails { Error, Unowned } {
+    .None
+}

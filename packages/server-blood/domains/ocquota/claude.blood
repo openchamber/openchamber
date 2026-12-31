@@ -1,0 +1,81 @@
+namespace ocquota
+
+priv fn claude_window(mut rows: Vec<Row>, key: str, percent: std.json.Value, reset: std.json.Value, seconds: f64, at: At) {
+    let used = number(percent)
+    if used.is_none() { return }
+    put_window(mut rows, key, Window { used, seconds: .Some(seconds), reset: epoch(reset, at) })
+}
+
+priv fn claude_amount(v: std.json.Value) -> Option<f64> {
+    let n = number(pick(v, "amount_minor"))?
+    let places = number(pick(v, "exponent")) ?? 2.0
+    if !(places >= 0.0 && places <= 18.0) || floored(places) != places { return .None }
+    let scale: f64 = 1.0
+    let count: u64 = places.to_u64()
+    for _ in 0..count { scale *= 10.0 }
+    .Some(n / scale)
+}
+
+// Newer answers list limits. The older pair of fields is read only without them.
+priv fn claude(reads: Vec<Read>, at: At) -> Result<Sample, Response> {
+    let status = status_of(reads, 0)
+    if status == 429 { return .Err(Response.RateLimited(.None)) }
+    if status == 403 {
+        return .Err(failed("Anthropic does not let this Claude token read usage. A token from `claude setup-token` cannot; a Claude Code sign-in (`/login`) can."))
+    }
+    let doc = opened(reads, 0, Speech { garbage: "Unexpected response from Anthropic" })?
+    let limits = pick(doc, "limits")
+    let rows: Vec<Row> = []
+    let models = std.json.object()
+    let names: Vec<str> = []
+    let scoped: Vec<std.json.Value> = []
+    if limits.is_array() && limits.len() > 0 {
+        for i in 0..limits.len() {
+            let .Some(limit) = limits.at_view(i) else { continue }
+            let percent = pick(limit, "percent")
+            let reset = pick(limit, "resets_at")
+            match text(limit, "kind") {
+                "session" => claude_window(mut rows, "5h", percent, reset, 18000.0, at),
+                "weekly_all" => claude_window(mut rows, "7d", percent, reset, 604800.0, at),
+                "weekly_scoped" => {
+                    let name = text(pick(pick(limit, "scope"), "model"), "display_name").trim()
+                    let own: Vec<Row> = []
+                    claude_window(mut own, "7d", percent, reset, 604800.0, at)
+                    if name.is_empty() || own.is_empty() { continue }
+                    let usage = std.json.object()
+                    usage.push("windows", windows_json(own, at))
+                    let slot = names.len()
+                    for j in 0..names.len() { if names[j] == name { slot = j } }
+                    if slot < names.len() { scoped[slot] = usage.finish() }
+                    else {
+                        names.push(name)
+                        scoped.push(usage.finish())
+                    }
+                },
+                _ => {},
+            }
+        }
+    } else {
+        let session = pick(doc, "five_hour")
+        let week = pick(doc, "seven_day")
+        claude_window(mut rows, "5h", pick(session, "utilization"), pick(session, "resets_at"), 18000.0, at)
+        claude_window(mut rows, "7d", pick(week, "utilization"), pick(week, "resets_at"), 604800.0, at)
+    }
+    let spent = pick(doc, "spend")
+    if pick(spent, "enabled") == .Bool(true) {
+        let window = Window { used: number(pick(spent, "percent")) }
+        let currency = text(pick(spent, "used"), "currency").trim()
+        let prefix = if currency.is_empty() || currency == "USD" { "$$" } else { "${currency} " }
+        if claude_amount(pick(spent, "used")) is .Some(used) {
+            window.label = "${prefix}${money(used)}"
+            if claude_amount(pick(spent, "limit")) is .Some(limit) { window.label.push(" / ${prefix}${money(limit)}") }
+        }
+        if window.used.is_some() || !window.label.is_empty() { put_window(mut rows, "extra_usage", move window) }
+    }
+    let sample = Sample { windows: windows_json(rows, at) }
+    if !names.is_empty() {
+        for i in 0..names.len() { models.push(names[i], scoped[i].clone()) }
+        sample.models = .Some(models.finish())
+    }
+    .Ok(sample)
+}

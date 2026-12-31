@@ -1,0 +1,188 @@
+namespace core
+
+priv fn mq_restore_item(c: Call, raw: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !c.mq_record(raw)? { return c.null() }
+    let id = c.mq_field(raw, "id")?
+    if id.is_empty() { return c.null() }
+    let count = c.mq_count(c.get(raw, "createdAt")?)?
+    let created = if c.lead_same(count, c.null())? { c.method(core.napi.js_global(c.env, "Date")?, "now", [])? } else { count }
+    let parsed = c.mq_hook("parseQueuedItemInput", [raw])?
+    let out = c.mq_merge(c.lead_dict(["id", "createdAt"], [c.string(id)?, created])?, parsed)?
+    let _ = c.mq_merge(out, c.mq_hook("restoredQueuedCompactState", [c.string(c.mq_text(c.get(raw, "actionId")?)?)?])?)?
+    let key = c.get(raw, "clientKey")?
+    if core.napi.js_type(c.env, key)? is .Text && c.lead_truth(c.mq_hook("isClientKey", [key])?)? { c.set(out, "clientKey", key)? }
+    let ids = c.get(raw, "syntheticIds")?
+    let entries = c.mq_rows(ids)?
+    let good = !entries.is_empty()
+    for value in entries { if !c.mq_match(c.string(c.mq_text(value)?)?, r"^msg_[A-Za-z0-9]{8,64}$")? { good = false } }
+    if good { c.set(out, "syntheticIds", ids)? }
+    let instructions = Vec.new<u64>()
+    for row in c.mq_rows(c.mq_hook("parseSkillInstructions", [c.get(raw, "skillInstructions")?])?)? {
+        if c.mq_match(c.get(row, "id")?, r"^msg_[A-Za-z0-9]{8,64}$")? { instructions.push(row) }
+    }
+    if !instructions.is_empty() { c.set(out, "skillInstructions", core.napi.js_list(c.env, instructions.view_of())?)? }
+    out
+}
+
+pub fn mq_load(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let stored = c.arg(1)
+    let sessions = c.mq_read(stored, "sessions")?
+    if c.mq_record(sessions)? {
+        let keys = c.method(core.napi.js_global(c.env, "Object")?, "keys", [sessions])?
+        for id in c.mq_rows(keys)? {
+            if !c.mq_match(c.method(id, "trim", [])?, r"^[A-Za-z0-9_-]{4,128}$")? { continue }
+            let entry = c.get(sessions, c.text(id)?)?
+            let directory = c.mq_field(entry, "directory")?
+            if directory.is_empty() { continue }
+            let rows = Vec.new<u64>()
+            for raw in c.mq_rows(c.get(entry, "items")?)? {
+                match try mq_restore_item(c, raw) {
+                    .Ok(item) => { if c.lead_truth(item)? { rows.push(item) } },
+                    .Err(_) => { let _ = core.napi.js_catch(c.env) },
+                }
+            }
+            if !rows.is_empty() {
+                let queue = c.lead_dict(["directory", "items"], [c.string(directory)?, core.napi.js_list(c.env, rows.view_of())?])?
+                let _ = c.method(c.get(c.arg(0), "queues")?, "set", [id, queue])?
+            }
+        }
+    }
+    let revision = c.mq_count(c.mq_read(stored, "revision")?)?
+    if c.lead_truth(revision)? { return revision }
+    c.number(0.0)?
+}
+
+pub fn mq_event(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let payload = c.arg(1)
+    if !c.mq_record(payload)? { return c.undefined() }
+    let kind = c.mq_text(c.get(payload, "type")?)?
+    let data = c.get(payload, "properties")?
+    let info = c.mq_read(data, "info")?
+    let session = c.mq_field(data, "sessionID")?
+    if kind == "session.deleted" || kind == "session.updated" {
+        let id = c.mq_field(info, "id")?
+        if !id.is_empty() { session = id }
+    }
+    if kind == "message.updated" { session = c.mq_field(info, "sessionID")? }
+    let id = c.string(session)?
+    let queue = c.mq_at("queues", id)?
+    if !c.lead_truth(queue)? { return c.undefined() }
+    if kind == "session.deleted" { return c.mq_hook("forget", [id, c.boolean(true)])? }
+    if kind == "session.updated" {
+        let dir = c.mq_field(info, "directory")?
+        if !dir.is_empty() && !c.mq_field(info, "projectID")?.is_empty() && !c.mq_is(queue, "directory", dir)? {
+            let _ = c.mq_hook("replace", [id, c.string(dir)?, c.get(queue, "items")?])?
+            let _ = c.mq_hook("commit", [id])?
+        }
+    }
+    if kind == "session.status" {
+        let status = c.mq_field(c.get(data, "status")?, "type")?
+        if status.is_empty() { status = c.mq_field(info, "type")? }
+        if !status.is_empty() { return c.mq_hook(if status == "idle" { "arm" } else { "disarm" }, [id])? }
+    }
+    if kind == "session.idle" && core.napi.js_is_true(c.env, c.get(data, "aborted")?)? {
+        let _ = c.method(c.get(c.arg(0), "aborted")?, "set", [id, c.mq_hook("now", [])?])?
+    }
+    if kind == "message.updated" && c.mq_is(info, "role", "assistant")? && !c.lead_truth(c.mq_at("timers", id)?)? {
+        let completed = c.mq_count(c.mq_read(c.get(info, "time")?, "completed")?)?
+        if !c.lead_same(completed, c.null())? { return c.mq_hook("arm", [id])? }
+    }
+    c.undefined()
+}
+
+pub fn mq_idle(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let active = c.arg(0)
+    if !c.mq_record(active)? { return c.null() }
+    let statuses = if core.napi.js_own(c.env, active, "data")? { c.get(active, "data")? } else { active }
+    if !c.mq_record(statuses)? { return c.null() }
+    if c.mq_record(c.get(statuses, c.text(c.arg(1))?)?)? { return c.boolean(false) }
+    if c.lead_same(c.arg(2), c.undefined())? { return c.undefined() }
+    let data = c.mq_read(c.arg(2), "data")?
+    if !core.napi.js_is_array(c.env, data)? { return c.null() }
+    let tail = core.napi.js_at(c.env, data, 0)?
+    if c.mq_is(tail, "type", "assistant")? {
+        let time = c.get(tail, "time")?
+        if c.lead_same(c.mq_count(c.mq_read(time, "completed")?)?, c.null())? {
+            let created = c.mq_count(c.mq_read(time, "created")?)?
+            if c.lead_same(created, c.null())? || core.napi.js_f64(c.env, created)? >= core.napi.js_f64(c.env, c.arg(3))? { return c.boolean(false) }
+        }
+    }
+    c.boolean(true)
+}
+
+pub fn mq_head(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.arg(1)
+    let queue = c.mq_at("queues", id)?
+    if !c.lead_truth(queue)? || c.lead_truth(c.mq_at("sending", id)?)? { return c.null() }
+    let item = core.napi.js_at(c.env, c.get(queue, "items")?, 0)?
+    if !c.lead_truth(item)? { return c.null() }
+    let key = c.get(item, "id")?
+    if c.lead_truth(c.arg(2))? {
+        if !c.lead_same(key, c.arg(2))? { return c.null() }
+        let _ = c.method(c.get(c.arg(0), "sending")?, "set", [id, key])?
+        let _ = c.mq_hook("broadcast", [id])?
+    } else {
+        if c.lead_truth(c.mq_hook("held", [id])?)? { return c.null() }
+        let aborted = c.mq_at("aborted", id)?
+        let since = if c.lead_truth(aborted)? { core.napi.js_f64(c.env, aborted)? } else { 0.0 }
+        let end = since + core.napi.js_f64(c.env, c.get(c.arg(0), "holdMs")?)?
+        if end > core.napi.js_f64(c.env, c.mq_hook("now", [])?)? {
+            let _ = c.mq_hook("arm", [id, c.number(end - core.napi.js_f64(c.env, c.mq_hook("now", [])?)?)?])?
+            return c.null()
+        }
+        let delay = c.method(c.get(c.arg(0), "failures")?, "backoffMs", [id, key])?
+        if core.napi.js_f64(c.env, delay)? > 0.0 {
+            let _ = c.mq_hook("arm", [id, delay])?
+            return c.null()
+        }
+    }
+    c.lead_dict(["item", "directory"], [item, c.get(queue, "directory")?])?
+}
+
+pub fn mq_synthetic(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = Vec.new<u64>()
+    for part in c.mq_rows(c.get(c.arg(0), "context")?)? {
+        if c.mq_true(part, "instructions")? { rows.push(c.lead_dict(["text", "resume"], [c.get(part, "instructions")?, c.boolean(false)])?) }
+        let row = c.lead_dict(["text", "resume"], [c.get(part, "text")?, c.boolean(false)])?
+        mq_copy_truthy(c, row, part, ["metadata", "id"])?
+        rows.push(row)
+    }
+    let goal = c.get(c.arg(0), "goal")?
+    if c.lead_truth(goal)? {
+        let intro = c.call(c.arg(1), c.undefined(), [c.get(goal, "tokenBudget")?])?
+        rows.push(c.lead_dict(["text", "resume"], [intro, c.boolean(false)])?)
+    }
+    core.napi.js_list(c.env, rows.view_of())?
+}
+
+pub fn mq_outcome(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.arg(1)
+    let row = c.arg(2)
+    let status = c.text(c.arg(3))?
+    let failures = c.get(c.arg(0), "failures")?
+    if status == "retry" {
+        let limited = c.lead_truth(c.arg(5))? || c.mq_true(row, "scheduledTask")?
+        let delay = c.method(failures, "record", [id, row, c.arg(4), c.boolean(limited)])?
+        if !c.lead_same(delay, c.null())? {
+            let _ = c.mq_hook("report", [row, c.string("queued")?, c.arg(4)])?
+            let _ = c.mq_hook("broadcast", [id])?
+            return c.mq_hook("arm", [id, delay])?
+        }
+    }
+    let sent = status == "sent"
+    let queue = c.mq_at("queues", id)?
+    if c.lead_truth(queue)? {
+        let remaining = Vec.new<u64>()
+        for item in c.mq_rows(c.get(queue, "items")?)? {
+            if !c.lead_same(c.get(row, "id")?, c.get(item, "id")?)? { remaining.push(item) }
+        }
+        let result = if sent { "sent" } else { "failed" }
+        let _ = c.mq_hook("replace", [id, c.get(queue, "directory")?, core.napi.js_list(c.env, remaining.view_of())?, c.string(result)?, c.arg(4)])?
+    }
+    if sent { let _ = c.method(c.get(c.arg(0), "cancels")?, "delivered", [id, row])? }
+    let _ = c.method(failures, "clear", [id])?
+    if sent { let _ = c.method(c.get(c.arg(0), "sending")?, "delete", [id])? }
+    let _ = c.mq_hook("commit", [id])?
+    if !sent { let _ = c.mq_hook("arm", [id])? }
+    c.undefined()
+}

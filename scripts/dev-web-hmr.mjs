@@ -1,24 +1,30 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync, rmSync, watch } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 import { resolveBunExecutable } from './lib/bun-executable.mjs';
+import { useBlood } from './workspace-runtime.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const repoRoot = path.resolve(__dirname, '..');
 const useDetachedChildren = process.platform === 'darwin';
-const webRoot = path.join(repoRoot, 'packages/web');
+const uiRoot = path.join(repoRoot, 'packages/ui');
 
-const bunExecutable = resolveBunExecutable();
+const serverOnly = process.argv.slice(2).includes('--server-only');
+const lanUi = !serverOnly && process.argv.includes('--lan-ui');
+const bloodPackage = process.env.OPENCHAMBER_HMR_BLOOD;
+const fromCheckout = !bloodPackage && (serverOnly || lanUi || useBlood || process.argv.includes('--blood'));
+const bunExecutable = serverOnly ? null : resolveBunExecutable();
 
 function run(label, command, args, env = {}, options = {}) {
   return spawn(command, args, {
     cwd: options.cwd || repoRoot,
-    stdio: 'inherit',
+    stdio: options.stdio || 'inherit',
     env: { ...process.env, ...env },
     detached: useDetachedChildren,
     windowsHide: true,
@@ -87,8 +93,10 @@ async function stopChildTree(child) {
 }
 
 const uiPort = process.env.OPENCHAMBER_HMR_UI_PORT || '5180';
-const backendPort = process.env.OPENCHAMBER_HMR_API_PORT || '3902';
-const hmrHost = process.env.OPENCHAMBER_HMR_HOST || '127.0.0.1';
+const watchServer = fromCheckout && (!serverOnly || process.argv.includes('--watch-server'));
+const backendPort = process.env.OPENCHAMBER_HMR_API_PORT || (serverOnly && process.argv.includes('--watch-server') ? process.env.OPENCHAMBER_PORT || '3001' : '3902');
+const hmrHost = lanUi ? '0.0.0.0' : process.env.OPENCHAMBER_HMR_HOST || '127.0.0.1';
+let networkBlocked;
 
 function getLanAddresses() {
   const addresses = [];
@@ -108,16 +116,44 @@ function getLanAddresses() {
 // newly started server re-optimizes it under the running ones: their next
 // lazy chunk answers 504 "Outdated Optimize Dep" and that part of the page
 // never loads.
-const viteCacheDir = path.join(webRoot, `node_modules/.vite-dev-${uiPort}`);
+const viteCacheDir = path.join(uiRoot, `node_modules/.vite-dev-${uiPort}`);
 
 function clearViteCache() {
   if (!existsSync(viteCacheDir)) return;
   rmSync(viteCacheDir, { recursive: true, force: true });
 }
 
-clearViteCache();
+let blood = null;
+if (bloodPackage || fromCheckout) {
+  try {
+    if (lanUi) {
+      const { isNetworkAccessBlocked } = await import('../packages/host-shared/lib/enterprise-mode.ts');
+      networkBlocked = isNetworkAccessBlocked;
+      if (networkBlocked()) throw new Error('LAN access is disabled by enterprise policy.');
+    } else if (!['127.0.0.1', 'localhost'].includes(hmrHost)) {
+      throw new Error('OPENCHAMBER_HMR_BLOOD: the server answers only on this machine; unset OPENCHAMBER_HMR_HOST');
+    }
+    const { createBloodApi } = await import('./lib/dev-blood.mjs');
+    blood = createBloodApi({
+      packagePath: bloodPackage,
+      nativeCli: serverOnly && !fromCheckout,
+      checkout: fromCheckout ? repoRoot : undefined,
+      port: backendPort,
+      onCrash: (code, signal) => {
+        console.error(`[dev] Blood server exited (code=${code ?? 'null'} signal=${signal ?? 'none'}); type rs and press Enter to start it again`);
+      },
+    });
+  } catch (error) {
+    console.error(`[dev] ${error.message}`);
+    process.exit(1);
+  }
+}
 
-const api = run(
+// Blood mode clears it once the API port is its own: a second launcher on the
+// same ports is refused and must leave the cache of the running one alone.
+if (!blood) clearViteCache();
+
+const api = blood ? null : run(
   'api',
   bunExecutable,
   [
@@ -160,16 +196,24 @@ async function waitForApi() {
 }
 
 function startVite() {
+  if (networkBlocked?.()) throw new Error('LAN access is disabled by enterprise policy.');
+  const viteEnv = {
+    OPENCHAMBER_PORT: backendPort,
+    OPENCHAMBER_DISABLE_PWA_DEV: '1',
+    OPENCHAMBER_VITE_CACHE_DIR: viteCacheDir,
+  };
+  if (blood) {
+    const origins = [`http://localhost:${uiPort}`, `http://127.0.0.1:${uiPort}`];
+    if (lanUi) origins.push(...getLanAddresses().map(address => `http://${address}:${uiPort}`));
+    viteEnv.OPENCHAMBER_DEV_PROXY_ORIGINS = origins.join(',');
+  }
   vite = run(
     'vite',
     bunExecutable,
-    ['x', 'vite', '--force', '--host', hmrHost, '--port', uiPort, '--strictPort'],
-    {
-      OPENCHAMBER_PORT: backendPort,
-      OPENCHAMBER_DISABLE_PWA_DEV: '1',
-      OPENCHAMBER_VITE_CACHE_DIR: viteCacheDir,
-    },
-    { cwd: webRoot },
+    ['x', 'vite', 'browser', '--force', '--host', hmrHost, '--port', uiPort, '--strictPort'],
+    viteEnv,
+    // The launcher reads `rs` from the terminal in Blood mode.
+    { cwd: uiRoot, stdio: blood ? ['ignore', 'inherit', 'inherit'] : undefined },
   );
   vite.on('exit', onChildExit('vite'));
   printAddresses();
@@ -199,7 +243,7 @@ function printAddresses() {
 async function shutdown(exitCode = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
-  await Promise.all([stopChildTree(api), stopChildTree(vite)]);
+  await Promise.all([blood ? blood.stop() : stopChildTree(api), stopChildTree(vite)]);
   process.exit(exitCode);
 }
 
@@ -217,10 +261,69 @@ function onChildExit(label) {
   };
 }
 
-api.on('exit', onChildExit('api'));
-void waitForApi().then(() => {
-  if (!shuttingDown) startVite();
-});
+if (blood) {
+  const failed = (error) => {
+    if (shuttingDown) return;
+    console.error(`[dev] ${error.message}`);
+    shutdown(1).catch(() => process.exit(1));
+  };
+  blood.start().then(() => {
+    if (shuttingDown) return;
+    if (serverOnly) {
+      console.log(`[dev] API: http://127.0.0.1:${backendPort}`);
+    } else {
+      clearViteCache();
+      startVite();
+    }
+    console.log(fromCheckout
+      ? `[dev] Blood from checkout.${watchServer ? ' Watching server sources.' : ''} Type rs and press Enter to rebuild and restart.`
+      : '[dev] API server: prebuilt Blood; type rs and press Enter to restart it');
+    let restarting = false;
+    let pending = false;
+    const restart = () => {
+      if (shuttingDown) return;
+      if (restarting) {
+        pending = true;
+        return;
+      }
+      restarting = true;
+      console.log('[dev] Restarting the Blood server');
+      blood.restart().then(() => {
+        restarting = false;
+        if (pending) {
+          pending = false;
+          restart();
+          return;
+        }
+        if (!shuttingDown) console.log('[dev] Blood server is ready');
+      }, (error) => {
+        if (!watchServer) return failed(error);
+        restarting = false;
+        console.error(`[dev] ${error.message}. Edit the server sources or type rs to retry.`);
+        if (pending) {
+          pending = false;
+          restart();
+        }
+      });
+    };
+    createInterface({ input: process.stdin }).on('line', (line) => {
+      if (line.trim() === 'rs' && !restarting) restart();
+    });
+    if (watchServer) {
+      let timer;
+      watch(path.join(repoRoot, 'packages/server-blood'), { recursive: true }, (_, file) => {
+        if (!file || !/\.(blood|c|h|go)$/.test(file)) return;
+        clearTimeout(timer);
+        timer = setTimeout(restart, 300);
+      });
+    }
+  }).catch(failed);
+} else {
+  api.on('exit', onChildExit('api'));
+  void waitForApi().then(() => {
+    if (!shuttingDown) startVite();
+  });
+}
 
 process.on('SIGINT', () => {
   shutdown(130).catch(() => process.exit(130));

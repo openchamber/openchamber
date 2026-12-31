@@ -1,0 +1,118 @@
+namespace core
+
+pub fn Call.mq_true(c: Call, obj: u64, key: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_truth(c.mq_read(obj, key)?)?
+}
+
+pub fn Call.mq_is(c: Call, obj: u64, key: str, expected: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is(c.env, c.mq_read(obj, key)?, expected)?
+}
+
+pub fn Call.mq_count(c: Call, v: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.lead_truth(c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [v])?)? && core.napi.js_f64(c.env, v)? >= 0.0 { return c.method(core.napi.js_global(c.env, "Math")?, "floor", [v])? }
+    c.null()
+}
+
+pub fn Call.mq_merge(c: Call, a: u64, b: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(core.napi.js_global(c.env, "Object")?, "assign", [a, b])?
+}
+
+priv fn mq_goal(c: Call, input: u64, empty: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !c.mq_record(input)? { core.napi.js_raise(c.env, "TypeError", "invalid goal")? }
+    let value = c.get(input, "tokenBudget")?
+    let budget = if core.napi.js_type(c.env, value)? is .Undefined { c.null() } else { value }
+    if !c.lead_same(budget, c.null())? && (!c.lead_truth(c.method(core.napi.js_global(c.env, "Number")?, "isInteger", [budget])?)? || core.napi.js_f64(c.env, budget)? <= 0.0) { core.napi.js_raise(c.env, "TypeError", "invalid goal tokenBudget")? }
+    if empty { core.napi.js_raise(c.env, "TypeError", "a goal needs message text")? }
+    let goal = c.lead_dict(["tokenBudget"], [budget])?
+    c.mq_optional(input, goal, ["objective"], [])?
+    goal
+}
+
+priv fn mq_context(c: Call, raw: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !c.mq_record(raw)? { return c.null() }
+    let kind = c.get(raw, "kind")?
+    let name = c.mq_text(kind)?
+    if name != "context" && name != "instruction" && name != "synthetic" { return c.null() }
+    let out = c.lead_dict(["kind", "text"], [kind, c.string(c.mq_text(c.get(raw, "text")?)?)?])?
+    if name == "context" {
+        let meta = c.get(raw, "metadata")?
+        if !c.mq_record(meta)? { return c.null() }
+        c.set(out, "metadata", meta)?
+        c.mq_optional(raw, out, ["instructions"], [])?
+    } else if name == "synthetic" && c.mq_match(c.string(c.mq_text(c.get(raw, "id")?)?)?, r"^msg_[A-Za-z0-9]{8,64}$")? { c.set(out, "id", c.get(raw, "id")?)? }
+    out
+}
+
+pub fn mq_input(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let v = c.arg(0)
+    let api = c.arg(1)
+    if !c.mq_record(v)? { core.napi.js_raise(c.env, "TypeError", "item is required")? }
+    let content = c.lead_invoke(api, "content", [c.get(v, "content")?])?
+    if core.napi.js_f64(c.env, c.get(content, "length")?)? > 200000.0 { core.napi.js_raise(c.env, "TypeError", "item content is too long")? }
+    let raw = c.get(v, "text")?
+    let text = if core.napi.js_type(c.env, raw)? is .Undefined { content } else { c.string(c.mq_text(raw)?)? }
+    let files = Vec.new<u64>()
+    for entry in c.mq_rows(c.get(v, "attachments")?)? {
+        let file = c.lead_invoke(api, "parseAttachment", [entry])?
+        if !c.lead_truth(file)? { core.napi.js_raise(c.env, "TypeError", "invalid attachment")? }
+        files.push(file)
+    }
+    let parts = Vec.new<u64>()
+    for entry in c.mq_rows(c.get(v, "context")?)? {
+        let part = mq_context(c, entry)?
+        if !c.lead_truth(part)? { core.napi.js_raise(c.env, "TypeError", "invalid context part")? }
+        parts.push(part)
+    }
+    let cfg = c.lead_invoke(api, "parseSendConfig", [c.get(v, "sendConfig")?])?
+    let task = c.lead_invoke(api, "parseScheduledProvenance", [c.get(v, "scheduledTask")?])?
+    let goal = c.get(v, "goal")?
+    let has_goal = !c.lead_same(goal, c.undefined())?
+    let payload = !files.is_empty() || !parts.is_empty()
+    let action = c.lead_invoke(api, "parseQueuedCompact", [c.get(v, "action")?, c.get(v, "actionSelection")?, cfg, c.boolean(payload || c.lead_truth(task)? || has_goal)])?
+    let empty = !c.lead_truth(c.method(text, "trim", [])?)?
+    if !c.mq_true(action, "action")? {
+        if empty && !payload { core.napi.js_raise(c.env, "TypeError", "item needs text, attachments, or context")? }
+        if !c.lead_truth(cfg)? && !c.lead_truth(task)? { core.napi.js_raise(c.env, "TypeError", "item sendConfig with providerID and modelID is required")? }
+    }
+    let parsed = if has_goal { mq_goal(c, goal, empty)? } else { c.null() }
+    let out = c.mq_merge(c.lead_dict(["content", "text"], [content, text])?, action)?
+    c.mq_optional(v, out, ["agentMention"], [])?
+    let skills = c.lead_invoke(api, "parseQueuedSkills", [c.get(v, "skills")?])?
+    if core.napi.js_len(c.env, skills)? > 0 { c.set(out, "skills", skills)? }
+    c.set(out, "attachments", core.napi.js_list(c.env, files.view_of())?)?
+    c.set(out, "context", core.napi.js_list(c.env, parts.view_of())?)?
+    let preview = c.mq_field(v, "contextPreview")?
+    if !preview.is_empty() { c.set(out, "contextPreview", c.method(c.string(preview)?, "slice", [c.number(0.0)?, c.number(103.0)?])?)? }
+    let config = if c.lead_truth(cfg)? { cfg } else { c.object()? }
+    c.set(out, "sendConfig", config)?
+    if has_goal { c.set(out, "goal", parsed)? }
+    if c.lead_truth(task)? {
+        c.set(out, "scheduledTask", task)?
+        let agent = c.mq_field(c.get(v, "sendConfig")?, "agent")?
+        if !agent.is_empty() { c.set(config, "agent", c.string(agent)?)? }
+    }
+    out
+}
+
+pub fn mq_public_item(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let item = c.arg(0)
+    let out = c.object()?
+    for key in ["id", "createdAt", "content", "text"] { c.set(out, key, c.get(item, key)?)? }
+    mq_copy_truthy(c, out, item, ["action", "actionSelection", "clientKey", "agentMention"])?
+    if c.mq_true(item, "skills")? { c.set(out, "skills", c.method(c.get(item, "skills")?, "slice", [])?)? }
+    c.set(out, "attachments", c.method(c.get(item, "attachments")?, "map", [c.arg(1)])?)?
+    let preview = c.mq_field(item, "contextPreview")?
+    if preview.is_empty() {
+        for part in c.mq_rows(c.get(item, "context")?)? {
+            if c.mq_is(part, "kind", "instruction")? { continue }
+            preview = c.mq_field(c.mq_read(c.get(part, "metadata")?, "openchamberContext")?, "text")?
+            if preview.is_empty() { preview = c.mq_field(part, "text")? }
+            if !preview.is_empty() { break }
+        }
+    }
+    if !preview.is_empty() { c.set(out, "contextPreview", c.call(c.arg(2), c.undefined(), [c.string(preview)?])?)? }
+    for key in ["sendConfig", "goal"] { if c.mq_true(item, key)? { c.set(out, key, c.mq_merge(c.object()?, c.get(item, key)?)?)? } }
+    let task = c.get(item, "scheduledTask")?
+    if c.lead_truth(task)? { c.set(out, "scheduledTask", c.lead_dict(["projectId", "taskId"], [c.get(task, "projectId")?, c.get(task, "taskId")?])?)? }
+    out
+}

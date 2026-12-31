@@ -1,0 +1,182 @@
+namespace server
+
+priv fn prompt_exchange(config:Access,body:std.json.Value) -> Option<std.json.Value>
+    needs { LaunchImage, ochandoff.Channel, ocruntimebinding.Wire } {
+    let m = ocruntimebinding.membership()?
+    if !ochandoff.live() || m.generation != ochandoff.generation() { return .None }
+    let request = std.json.object()
+    request.push("instance",.Str(m.instance.clone()))
+    request.push("generation",.Str(m.generation.clone()))
+    request.push("directory",.Str(config.root.clone()))
+    request.push("body",body)
+    let buf = std.bytes.Bytes.zeroed(65536)
+    let n = LaunchImage.prompt(std.bytes.of_str(request.finish().encode()),mut buf.slice_mut(0,65536))
+    if n == 0 || n >= 65536 || !ochandoff.live() || ocruntimebinding.membership() != .Some(m.clone()) { return .None }
+    let doc = std.json.Value.parse(std.text.from_utf8_slice(buf.slice_mut(0,n)) ?? return .None) ?? return .None
+    if !doc.is_object() || !answer_unique(doc) { return .None }
+    .Some(move doc)
+}
+
+priv fn prompt_barrier(mut host:OwnedHost,book:std.sync.Shared<std.sync.Mutex<PromptBook>>) {
+    host.prompt_serial = 0
+    host.prompt_unlock = 0
+    host.prompt_target = .None
+    book.with_mutex { mut state => prompt_invalidate(mut state) }
+}
+
+// Invoke under the writer before publishing a voluntary change. Do not
+// reopen the old generation even if the change is rolled back.
+priv fn prompt_revoke(mut host:OwnedHost,book:std.sync.Shared<std.sync.Mutex<PromptBook>>) {
+    host.prompt_closed = true
+    prompt_barrier(mut host,book)
+}
+
+priv fn prompt_sweep(config:Access,mut host:OwnedHost,book:std.sync.Shared<std.sync.Mutex<PromptBook>>)
+    needs { LaunchImage, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire, ocisolation.Wire,
+        std.sys.Fs, std.os.Libc } {
+    if host.prompt_serial == 0 { return }
+    if host.policy_cursor.retired {
+        prompt_revoke(mut host,book)
+        return
+    }
+    let .Some(target) = host.prompt_target else { prompt_revoke(mut host,book); return }
+    // A key refresh invalidates every origin, but the next request can
+    // independently establish its own authority under the unchanged policy.
+    // Check this first: the policy cannot be read while the keys are locked,
+    // and that is not a withdrawal.
+    if owned_unlocked_revision() != .Some(host.prompt_unlock) {
+        prompt_barrier(mut host,book)
+        return
+    }
+    let observation = read_policy_observation(target,ochandoff.generation())
+    if !ochandoff.release_policy() {
+        host.policy_cursor.retired = true
+        prompt_revoke(mut host,book)
+        return
+    }
+    if !(observation is .Some(row) && row.serial == host.prompt_serial && row.enabled && row.trusted &&
+        row.placement == "managed-host") || owned_project(config) != .Some(target.project.clone()) {
+        prompt_revoke(mut host,book)
+        return
+    }
+    let body = std.json.object()
+    body.push("kind",.Str("Sweep"))
+    let result = prompt_exchange(config,body.finish()) ?? .Null
+    let ids = result.get("retired") ?? .Null
+    if !ids.is_array() || ids.len() > 512 {
+        prompt_barrier(mut host,book)
+        return
+    }
+    let empty = book.with_mutex { mut state =>
+        for i in 0..ids.len() { prompt_retire(mut state,(ids.at(i) ?? .Null).as_str() ?? "") }
+        state.active.is_empty()
+    }
+    if empty { prompt_barrier(mut host,book) }
+}
+
+priv fn prompt_target(config:Access,session:str,bearer:str) -> Option<ocauthority.Scope>
+    needs { ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire, ocprincipal.Native,
+        occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let principal = provide { OwnedUnlocked, OwnedAccountSource(config.profile.path), OwnedAccountPolicy(config) } {
+        provide { oclivemembers.Adapter } { ocprincipal.resolve(config.profile.path,bearer) }
+    }?
+    let id = ocpolicy.identity(principal)?
+    if !id.space.is_empty() || !lead_id(session) { return .None }
+    .Some(ocauthority.Scope { owner:id.owner.clone(),machine:id.machine.clone(),runtime:id.runtime.clone(),
+        device:id.device.clone(),space:"",project:owned_project(config)?,directory:config.root.clone(),
+        session:session.clone(),model:"",action:"session.prompt" })
+}
+
+// Under the same writer as Next and policy mutations. No lock on the book
+// spans an IPC operation. Once sent, uncertainty never triggers a retry.
+priv fn prompt_submit(config:Access,mut host:OwnedHost,book:std.sync.Shared<std.sync.Mutex<PromptBook>>,
+    session:str,bearer:str,text:str,mut uncertain:bool) -> Option<str>
+    needs { LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
+        ocsessionmembership.Wire, ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    if host.prompt_closed || !host.started || !host.active_window.is_empty() || !ochandoff.has_unlock() || !ochandoff.has_membership() ||
+        !ochandoff.has_managed_host() || text.trim().is_empty() || text.trim().starts_with("/") ||
+        text.len() > 20000 || text.contains("\0") || std.tasks.scope_cancelled() { return .None }
+    let generation = ochandoff.generation()
+    let unlocked = owned_unlocked_revision()?
+    let target = prompt_target(config,session,bearer)?
+    let witness = prompt_settled(config,target,generation)?
+    let revision = policy_capture(config,mut host.policy_cursor,target,generation)
+    let result = if revision is .Some(pin) {
+        prompt_send(config,mut host,book,witness,bearer,text,pin,unlocked,mut uncertain)
+    } else { Option<str>.None }
+    let released = ochandoff.release_policy()
+    if !released { host.policy_cursor.retired = true }
+    if !released || result.is_none() { prompt_revoke(mut host,book); return .None }
+    move result
+}
+
+priv fn prompt_send(config:Access,mut host:OwnedHost,book:std.sync.Shared<std.sync.Mutex<PromptBook>>,
+    witness:SessionWitness,bearer:str,text:str,revision:u64,unlocked:u64,mut uncertain:bool) -> Option<str>
+    needs { LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
+        ocsessionmembership.Wire, ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let target = witness.target
+    let generation = witness.binding.generation
+    let session = target.session
+    // The policy must hold between two equal witnesses. The counter covers
+    // every session, so another turn can move it. Then take both again.
+    let seen = witness.clone()
+    for _ in 0..100 {
+        let next = prompt_settled(config,target,generation)?
+        if next == seen { break }
+        if next.binding != witness.binding || policy_capture(config,mut host.policy_cursor,target,generation) != .Some(revision) {
+            return .None
+        }
+        seen = move next
+    } else { return .None }
+    if owned_unlocked_revision() != .Some(unlocked) { return .None }
+    let serial = host.policy_cursor.previous?.serial
+    if host.prompt_serial != 0 && host.prompt_serial != serial {
+        prompt_revoke(mut host,book)
+        return .None
+    }
+    // The first new admission can reach the writer before the next sweep.
+    if host.prompt_serial != 0 && host.prompt_unlock != unlocked {
+        prompt_barrier(mut host,book)
+    }
+    let user = book.with_mutex { mut state => prompt_reserve(mut state,session,bearer) }?
+    let body = std.json.object()
+    body.push("kind",.Str("Submit"))
+    body.push("sessionID",.Str(session.clone()))
+    body.push("id",.Str(user.clone()))
+    body.push("text",.Str(text.clone()))
+    // After dispatch a failed guard, a missing ACK or a failed release
+    // cannot establish that the user message was never admitted.
+    uncertain = true
+    let ack = prompt_exchange(config,body.finish()) ?? .Null
+    if field_text(ack,"type") == "refused" && field_text(ack,"sessionID") == session && field_text(ack,"id") == user {
+        uncertain = false
+        book.with_mutex { mut state => prompt_retire(mut state,user) }
+        return .None
+    }
+    let direct = field_text(ack,"type") == "user" && field_text(ack,"sessionID") == session && field_text(ack,"id") == user
+    if !direct {
+        prompt_barrier(mut host,book)
+        if owned_unlocked_revision() != .Some(unlocked) || std.tasks.scope_cancelled() ||
+            prompt_target(config,session,bearer) != .Some(target.clone()) { return .None }
+        let query = std.json.object()
+        query.push("text",.Str(text.clone()))
+        let lookup = DeliveryRequest { action:"submit-lookup",session:session.clone(),message:user.clone(),body:query.finish().encode() }
+        if delivery_exchange(config,mut lookup) != 3 { return .None }
+    }
+    // Admission changes the durable membership revision. Require the same
+    // owner and target, and a fresh live witness rather than the old counter.
+    let after = prompt_settled(config,target,generation)
+    let current = policy_capture(config,mut host.policy_cursor,target,generation)
+    if current != .Some(revision) || !(after is .Some(w) && w.binding == witness.binding) ||
+        owned_unlocked_revision() != .Some(unlocked) || prompt_target(config,session,bearer) != .Some(target.clone()) ||
+        std.tasks.scope_cancelled() || (direct && !book.with_mutex({ mut state => prompt_ack(mut state,user,ack) })) {
+        prompt_barrier(mut host,book)
+        return .None
+    }
+    // A history match confirms delivery only. Never restore tool authority.
+    if !direct { return .Some(move user) }
+    host.prompt_serial = serial
+    host.prompt_unlock = unlocked
+    host.prompt_target = .Some(target.clone())
+    .Some(move user)
+}

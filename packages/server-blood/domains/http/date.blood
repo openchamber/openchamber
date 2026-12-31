@@ -1,0 +1,281 @@
+/// RFC 9110 §5.6.7 HTTP-date parser across IMF-fixdate, RFC 850, and ANSI C `asctime()`.
+///
+/// Reuses `std.time` weekday/month names, civil calendar validation, and `Timestamp` range checks
+/// so parsing stays deterministic (no ambient clock), zero-allocation, and strictly ASCII.
+namespace http
+
+/// Default RFC 850 reference instant (`2019-12-31T23:59:59Z`) when the caller supplies no clock:
+/// places the 50-year cutoff at `2069-12-31T23:59:59Z`, mapping `70..=99` to `1970..=1999` and
+/// `00..=69` to `2000..=2069` (matching RFC 6265 §5.1.1) without reading an ambient clock.
+priv const RFC850_DEFAULT_REF: std.time.Timestamp = std.time.Timestamp {
+    ns: 1_577_836_799_000_000_000,
+}
+
+priv const WEEKDAYS: [std.time.Weekday; 7] = [
+    .Mon, .Tue, .Wed, .Thu, .Fri, .Sat, .Sun,
+]
+
+@inline
+priv fn parse_ascii_digit(b: u8) -> Option<u32> {
+    if b >= '0' && b <= '9' { .Some((b - '0').to_u32()) } else { .None }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn parse_2digits(raw: [u8], at: u64) -> Option<u32> {
+    if at > raw.len() || raw.len() - at < 2u64 { return .None }
+    let hi: u8 = raw[at] - 48u8
+    let lo: u8 = raw[at + 1u64] - 48u8
+    if hi > 9u8 || lo > 9u8 { return .None }
+    .Some(hi.to_u32() * 10u32 + lo.to_u32())
+}
+
+@inline(always)
+priv fn parse_4digits(raw: [u8], at: u64) -> Option<u32> {
+    let hi: u32 = parse_2digits(raw, at)?
+    let lo: u32 = parse_2digits(raw, at + 2u64)?
+    .Some(hi * 100u32 + lo)
+}
+
+@inline(always)
+priv fn match_ascii(raw: [u8], at: u64, lit: str) -> bool {
+    let n: u64 = lit.len()
+    at <= raw.len() && n <= raw.len() - at && std.bytes.eq(raw[at..at + n], lit)
+}
+
+@inline(always)
+priv fn parse_weekday_short(raw: [u8], at: u64) -> Option<std.time.Weekday> {
+    if at + 4u64 <= raw.len() {
+        match std.bytes.load_u32_le(raw, at) & 0x00ff_ffffu32 {
+            0x006e_6f4du32 => .Some(.Mon),
+            0x0065_7554u32 => .Some(.Tue),
+            0x0064_6557u32 => .Some(.Wed),
+            0x0075_6854u32 => .Some(.Thu),
+            0x0069_7246u32 => .Some(.Fri),
+            0x0074_6153u32 => .Some(.Sat),
+            0x006e_7553u32 => .Some(.Sun),
+            _ => .None,
+        }
+    } else {
+        for w in WEEKDAYS {
+            if match_ascii(raw, at, std.time.weekday_short(w)) { break .Some(w) }
+        } else { .None }
+    }
+}
+
+priv fn parse_weekday_long(raw: [u8]) -> Option<(std.time.Weekday, u64)> {
+    if raw.len() < 6u64 { return .None }
+    match std.bytes.load_u32_le(raw, 0u64) & 0x00ff_ffffu32 {
+        0x006e_6f4du32 => if match_ascii(raw, 3u64, "day") { .Some((.Mon, 6u64)) } else { .None },
+        0x0065_7554u32 => if match_ascii(raw, 3u64, "sday") { .Some((.Tue, 7u64)) } else { .None },
+        0x0064_6557u32 => if match_ascii(raw, 3u64, "nesday") { .Some((.Wed, 9u64)) } else { .None },
+        0x0075_6854u32 => if match_ascii(raw, 3u64, "rsday") { .Some((.Thu, 8u64)) } else { .None },
+        0x0069_7246u32 => if match_ascii(raw, 3u64, "day") { .Some((.Fri, 6u64)) } else { .None },
+        0x0074_6153u32 => if match_ascii(raw, 3u64, "urday") { .Some((.Sat, 8u64)) } else { .None },
+        0x006e_7553u32 => if match_ascii(raw, 3u64, "day") { .Some((.Sun, 6u64)) } else { .None },
+        _ => .None,
+    }
+}
+
+@inline(always)
+priv fn parse_month_short(raw: [u8], at: u64) -> Option<std.time.Month> {
+    if at + 4u64 <= raw.len() {
+        let m: u8 = match std.bytes.load_u32_le(raw, at) & 0x00ff_ffffu32 {
+            0x006e_614au32 => 1u8,
+            0x0062_6546u32 => 2u8,
+            0x0072_614du32 => 3u8,
+            0x0072_7041u32 => 4u8,
+            0x0079_614du32 => 5u8,
+            0x006e_754au32 => 6u8,
+            0x006c_754au32 => 7u8,
+            0x0067_7541u32 => 8u8,
+            0x0070_6553u32 => 9u8,
+            0x0074_634fu32 => 10u8,
+            0x0076_6f4eu32 => 11u8,
+            0x0063_6544u32 => 12u8,
+            _ => return .None,
+        }
+        .Some(std.time.Month(m))
+    } else {
+        for i in 1u64..13u64 {
+            let m = std.time.Month(i.to_u8())
+            if match_ascii(raw, at, std.time.month_short(m)) { break .Some(m) }
+        } else { .None }
+    }
+}
+
+priv fn parse_hms(raw: [u8], at: u64) -> Option<(u32, u32, u32)> {
+    if at > raw.len() || raw.len() - at < 8 { return .None }
+    if raw[at + 2] != ':' || raw[at + 5] != ':' { return .None }
+    let hour: u32 = parse_2digits(raw, at)?
+    let minute: u32 = parse_2digits(raw, at + 3)?
+    let second: u32 = parse_2digits(raw, at + 6)?
+    if hour > 23 || minute > 59 || second > 60 { return .None }
+    .Some((hour, minute, second))
+}
+
+priv fn after_anniversary(
+    month: std.time.Month,
+    day: u32,
+    hour: u32,
+    minute: u32,
+    second: u32,
+    cutoff_date: std.time.Date,
+    cutoff_time: std.time.TimeOfDay,
+) -> bool {
+    let m: u8 = month
+    let cm: u8 = cutoff_date.month
+    if m != cm { return m > cm }
+    let cd: u32 = cutoff_date.day.to_u32()
+    if day != cd { return day > cd }
+    let ch: u32 = cutoff_time.hour.to_u32()
+    if hour != ch { return hour > ch }
+    let cmin: u32 = cutoff_time.minute.to_u32()
+    if minute != cmin { return minute > cmin }
+    // HTTP-date has whole-second precision (nano == 0 <= cutoff_time.nano), so matching down to
+    // the second is never strictly past the cutoff, while a leap second (60) always exceeds 0..=59.
+    second > cutoff_time.second.to_u32()
+}
+
+/// Resolves a two-digit RFC 850 year (`0..=99`) per RFC 9110 §5.6.7 relative to `now`: timestamps
+/// strictly more than 50 calendar years after `now` (with Feb 29 clamped to Feb 28 via
+/// `std.time.add_months`) shift back 100 years. Compares civil fields to avoid `Timestamp`
+/// overflow near `1677` and `2262`.
+priv fn resolve_rfc850_year(
+    yy: u32,
+    month: std.time.Month,
+    day: u32,
+    hour: u32,
+    minute: u32,
+    second: u32,
+    now: std.time.Timestamp,
+) -> i64 {
+    let ref_dt: std.time.DateTime = std.time.utc(now)
+    let cutoff_date: std.time.Date = std.time.add_months(ref_dt.date, 600)
+    let cutoff_year: i64 = cutoff_date.year.to_i64()
+    let base: i64 = cutoff_year - std.i64.rem_floor(cutoff_year, 100) + yy.to_i64()
+    let candidate: i64 = if base > cutoff_year { base - 100 } else { base }
+    if candidate == cutoff_year
+        && after_anniversary(month, day, hour, minute, second, cutoff_date, ref_dt.time)
+    {
+        candidate - 100
+    } else {
+        candidate
+    }
+}
+
+priv fn assemble_http_timestamp(
+    wd: std.time.Weekday,
+    year: i64,
+    month: std.time.Month,
+    day: u32,
+    hour: u32,
+    minute: u32,
+    second: u32,
+) -> Option<std.time.Timestamp> {
+    if year < 1677 || year > 2262 || day < 1 || day > 31 { return .None }
+    let y: i32 = year.to_i32()
+    let date: std.time.Date = try {
+        std.time.date(y, month, std.time.Day(day.to_u8()))?
+    } catch {
+        std.Malformed { .. } => return .None,
+    }
+    if std.time.weekday(date) != wd { return .None }
+    if second == 60 {
+        if hour != 23 || minute != 59 || date.day != std.time.days_in_month(y, month) {
+            return .None
+        }
+    }
+    let days: i64 = std.time.days_from_civil(date)
+    let tod: i64 = hour.to_i64() * 3600 + minute.to_i64() * 60 + second.to_i64()
+    let ns: i64 = try {
+        days.checked_mul(86400)?.checked_add(tod)?.checked_mul(1_000_000_000)?
+    } catch {
+        std.Overflow { .. } => return .None,
+    }
+    .Some(std.time.Timestamp { ns })
+}
+
+priv fn parse_imf_fixdate(raw: [u8]) -> Option<std.time.Timestamp> {
+    if raw.len() != 29 { return .None }
+    let wd: std.time.Weekday = parse_weekday_short(raw, 0)?
+    if raw[3] != ',' || raw[4] != ' ' { return .None }
+    let day: u32 = parse_2digits(raw, 5)?
+    if raw[7] != ' ' { return .None }
+    let month: std.time.Month = parse_month_short(raw, 8)?
+    if raw[11] != ' ' { return .None }
+    let year: u32 = parse_4digits(raw, 12)?
+    if raw[16] != ' ' { return .None }
+    let (hour, minute, second) = parse_hms(raw, 17)?
+    if std.bytes.load_u32_le(raw, 25u64) != 0x544d_4720u32 { return .None }
+    assemble_http_timestamp(wd, year.to_i64(), month, day, hour, minute, second)
+}
+
+priv fn parse_rfc850(raw: [u8], now: std.time.Timestamp) -> Option<std.time.Timestamp> {
+    let (wd, sep) = parse_weekday_long(raw)?
+    if raw.len() - sep != 24 { return .None }
+    if raw[sep] != ',' || raw[sep + 1] != ' ' { return .None }
+    let day: u32 = parse_2digits(raw, sep + 2)?
+    if raw[sep + 4] != '-' { return .None }
+    let month: std.time.Month = parse_month_short(raw, sep + 5)?
+    if raw[sep + 8] != '-' { return .None }
+    let yy: u32 = parse_2digits(raw, sep + 9)?
+    if raw[sep + 11] != ' ' { return .None }
+    let (hour, minute, second) = parse_hms(raw, sep + 12)?
+    if !match_ascii(raw, sep + 20, " GMT") { return .None }
+    let year: i64 = resolve_rfc850_year(yy, month, day, hour, minute, second, now)
+    assemble_http_timestamp(wd, year, month, day, hour, minute, second)
+}
+
+priv fn parse_asctime(raw: [u8]) -> Option<std.time.Timestamp> {
+    if raw.len() != 24 { return .None }
+    let wd: std.time.Weekday = parse_weekday_short(raw, 0)?
+    if raw[3] != ' ' { return .None }
+    let month: std.time.Month = parse_month_short(raw, 4)?
+    if raw[7] != ' ' { return .None }
+    let day: u32 = if raw[8] == ' ' { parse_ascii_digit(raw[9])? } else { parse_2digits(raw, 8)? }
+    if raw[10] != ' ' { return .None }
+    let (hour, minute, second) = parse_hms(raw, 11)?
+    if raw[19] != ' ' { return .None }
+    let year: u32 = parse_4digits(raw, 20)?
+    assemble_http_timestamp(wd, year.to_i64(), month, day, hour, minute, second)
+}
+
+priv fn parse_date_raw(raw: [u8], now: std.time.Timestamp) -> Option<std.time.Timestamp> {
+    let n: u64 = raw.len()
+    if n == 29 {
+        parse_imf_fixdate(raw)
+    } else if n == 24 {
+        parse_asctime(raw)
+    } else if n >= 30 && n <= 33 {
+        parse_rfc850(raw, now)
+    } else {
+        .None
+    }
+}
+
+/// Parses an RFC 9110 §5.6.7 HTTP-date value (IMF-fixdate, RFC 850 `obs-date`, or ANSI C
+/// `asctime()`), resolving two-digit RFC 850 years relative to `now` per RFC 9110's 50-year
+/// cutoff: a candidate timestamp strictly more than 50 calendar years after `now` (Feb 29
+/// clamped to Feb 28) maps to the prior century.
+///
+/// Enforces exact ASCII digits, single ASCII spaces (double space before a single-digit day in
+/// `asctime()`), case-sensitive English day/month names and `GMT`, no leading or trailing
+/// whitespace or junk, valid proleptic Gregorian dates (including leap years), and matching
+/// weekday. Consistent with [[std.time.parse_rfc3339]], a UTC month-end `23:59:60` leap second
+/// maps to the following second, and timestamps outside `std.time.Timestamp`'s range
+/// (`1677-09-21 00:12:44`..`2262-04-11 23:47:16` GMT) return `.None`.
+pub fn http.parse_date_at(s: str, now: std.time.Timestamp) -> Option<std.time.Timestamp> {
+    parse_date_raw(s, now)
+}
+
+/// Parses an RFC 9110 §5.6.7 HTTP-date value without reading an ambient clock.
+///
+/// Equivalent to [[http.parse_date_at]] anchored at `2019-12-31T23:59:59Z`, so two-digit
+/// RFC 850 years map `70..=99` to `1970..=1999` and `00..=69` to `2000..=2069` (matching
+/// RFC 6265 §5.1.1; a `31-Dec-69 23:59:60` leap second exceeds the cutoff and resolves to `1969`).
+/// Call [[http.parse_date_at]] to apply RFC 9110's sliding 50-year window to a
+/// caller-supplied reference timestamp.
+pub fn http.parse_date(s: str) -> Option<std.time.Timestamp> {
+    parse_date_raw(s, RFC850_DEFAULT_REF)
+}

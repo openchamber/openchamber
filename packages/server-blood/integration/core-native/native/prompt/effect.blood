@@ -1,0 +1,170 @@
+namespace core.prompt
+
+pub extern service Callbacks {
+    @c_symbol("oc_cb_prompt_run") fn run() -> std.ffi.CFn<fn(u64, u64) -> u64>
+}
+
+priv extern service Values {
+    fn instance(env: u64, value: u64, class: u64, mut out: u8) -> i32 = "napi_instanceof"
+}
+
+// The continuation ledger lives in registration.so.
+priv extern service Registration {
+    fn step(fd: i32, start: i32, input: [u8], mut out: [u8]) -> i32 = "oc_go_delivery_step"
+}
+
+/// Every Effect callback enters here. Its captures name the step to run and
+/// hold that step's state, so both live as long as the Effect itself.
+@c_fn("oc_cb_prompt_run")
+pub fn run(env: u64, info: u64) -> u64 {
+    provide { core.napi.Napi, core.wire.Wake, core.wire.PromptPacket, Callbacks, Values, Registration, std.os.Libc } {
+        try {
+            let args: [u64; 2] = [0, 0]
+            let captures = core.napi.js_enter(env, info, mut args)?
+            let step = core.napi.js_str(env, core.napi.js_get(env, captures, "step")?)?
+            let state = core.napi.js_get(env, captures, "state")?
+            if step.starts_with("native.") { native_run(env, step, state, args[0])? }
+            else if step.starts_with("workflow.") { workflow(env, step, state, args[0])? }
+            else if step.starts_with("delivery.") { delivery_run(env, step, state, args[0])? }
+            else if step.starts_with("reader.") { reader_run(env, step, state, args[0], args[1])? }
+            else { submit_run(env, step, state, args[0])? }
+        } catch { core.napi.Thrown {} => 0 }
+    }
+}
+
+priv fn unknown(env: u64, step: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_raise(env, "Error", "Unknown prompt step $step")?
+    0
+}
+
+priv fn later(env: u64, step: str, state: u64, arity: u32) -> u64
+    needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let captures = core.napi.js_object(env)?
+    core.napi.js_set(env, captures, "step", core.napi.js_text(env, step)?)?
+    core.napi.js_set(env, captures, "state", state)?
+    core.napi.js_closure(env, Callbacks.run(), captures, arity)?
+}
+
+priv fn effect(env: u64, host: u64, name: str, args: [u64]) -> u64
+    needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_method(env, core.napi.js_get(env, host, "effect")?, name, args)?
+}
+
+priv fn succeed(env: u64, host: u64, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    effect(env, host, "succeed", [value])?
+}
+
+priv fn suspend(env: u64, host: u64, step: str, state: u64) -> u64
+    needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    effect(env, host, "suspend", [later(env, step, state, 0)?])?
+}
+
+priv fn sync(env: u64, host: u64, step: str, state: u64) -> u64
+    needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    effect(env, host, "sync", [later(env, step, state, 0)?])?
+}
+
+priv fn promise(env: u64, host: u64, step: str, state: u64) -> u64
+    needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    effect(env, host, "promise", [later(env, step, state, 0)?])?
+}
+
+/// Run `step` with the value of `first`. A step returns the next Effect, so
+/// a loop made of these does not grow the fiber's stack.
+priv fn then(env: u64, host: u64, first: u64, step: str, state: u64) -> u64
+    needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    effect(env, host, "flatMap", [first, later(env, step, state, 1)?])?
+}
+
+priv fn recover(env: u64, host: u64, first: u64, step: str) -> u64
+    needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    effect(env, host, "catchCause", [first, later(env, step, host, 1)?])?
+}
+
+priv fn host_new(env: u64, sessions: u64, launch: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let host = core.napi.js_object(env)?
+    core.napi.js_set(env, host, "effect", core.napi.js_get(env, core.napi.js_import(env, "effect")?, "Effect")?)?
+    core.napi.js_set(env, host, "sessions", sessions)?
+    core.napi.js_set(env, host, "launch", launch)?
+    host
+}
+
+/// A state object that refers back to its channel.
+priv fn child(env: u64, host: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = core.napi.js_object(env)?
+    core.napi.js_set(env, state, "host", host)?
+    state
+}
+
+priv fn absent(env: u64, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = core.napi.js_type(env, value)?
+    kind == .Undefined || kind == .Null
+}
+
+/// `value?.[key]`
+priv fn maybe(env: u64, value: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if absent(env, value)? { return core.napi.js_undefined(env) }
+    core.napi.js_get(env, value, key)?
+}
+
+/// Copy `from[key]` to `into[name]`. JSON omits it again when undefined.
+priv fn copy(env: u64, from: u64, key: str, into: u64, name: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_set(env, into, name, maybe(env, from, key)?)?
+}
+
+/// The JS engine writes Core values, so number format, key order and lone
+/// surrogates stay as they were.
+priv fn stringify(env: u64, value: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_str(env, core.napi.js_method(env, core.napi.js_global(env, "JSON")?, "stringify", [value])?)?
+}
+
+priv fn parse(env: u64, text: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_method(env, core.napi.js_global(env, "JSON")?, "parse", [core.napi.js_text(env, text)?])?
+}
+
+/// `JSON.parse` of an accepted packet. `size` is its length plus one, or
+/// negative when the bytes were not UTF-8.
+priv fn parse_packet(env: u64, packet: [u8], size: i32) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if size < 0 {
+        let error = core.napi.js_new(env, core.napi.js_global(env, "TypeError")?,
+            [core.napi.js_text(env, "The encoded data was not valid for encoding utf-8")?])?
+        core.napi.js_set(env, error, "code", core.napi.js_text(env, "ERR_ENCODING_INVALID_ENCODED_DATA")?)?
+        core.napi.js_throw(env, error)?
+    }
+    parse(env, std.text.from_utf8_lossy(packet[0..size.to_u64() - 1]))?
+}
+
+/// `value instanceof Set`
+priv fn is_set(env: u64, value: u64) -> bool needs { core.napi.Napi, Values } fails { core.napi.Thrown } {
+    let out: u8 = 0
+    core.napi.js_ok(env, Values.instance(env, value, core.napi.js_global(env, "Set")?, mut out))?
+    out != 0
+}
+
+/// One synchronous packet. An interrupted call has sent nothing.
+priv fn write(fd: i32, packet: [u8]) -> i64 needs { core.wire.PromptPacket } fails { std.os.Errno } {
+    loop {
+        let sent = core.wire.PromptPacket.send(fd, packet)
+        if sent >= 0 { return sent.to_i64() }
+        if -sent != std.os.EINTR { fail std.os.Errno { code: -sent } }
+    }
+}
+
+priv fn protect(env: u64, fd: i32, expected: i32, message: str)
+    needs { core.napi.Napi, std.os.Libc } fails { core.napi.Thrown } {
+    let safe = fd == expected && {
+        let stat = core.napi.js_method(env, core.napi.js_builtin(env, "node:fs")?, "fstatSync", [core.napi.js_number(env, fd.to_f64())?])?
+        core.napi.js_truthy(env, core.napi.js_method(env, stat, "isSocket", [])?)?
+    } && (std.os.Libc.fcntl(fd, 2, 1) catch { std.os.Errno { .. } => -1 }) == 0
+    if !safe { core.napi.js_raise(env, "Error", message)? }
+}
+
+/// Keep the delivery channel out of every child. Call before Core starts.
+pub fn protect_delivery(env: u64, fd: i32) needs { core.napi.Napi, std.os.Libc } fails { core.napi.Thrown } {
+    protect(env, fd, 6, "Invalid delivery channel")?
+}
+
+/// Keep the prompt channel out of every child. Call before Core starts.
+pub fn protect_submit(env: u64, fd: i32) needs { core.napi.Napi, std.os.Libc } fails { core.napi.Thrown } {
+    protect(env, fd, 8, "Invalid prompt channel")?
+}

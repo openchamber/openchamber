@@ -1,0 +1,210 @@
+namespace ocpairing
+
+// Use the pairing writer for the shared web store. A proof names a person
+// device; a client cannot supply an issuer, a dedupe key or an account ID.
+pub struct VerifiedDevice {
+    pub account: str,
+    pub device: str,
+    pub kind: str,
+    pub name: str,
+    pub platform: str,
+}
+
+priv fn same_device(row: Map<str,std.json.Value>, verified: VerifiedDevice) -> bool {
+    text(row,"accountId").trim() == verified.account && text(row,"proofDeviceId").trim() == verified.device
+}
+
+priv fn check_registry_dir(dir: std.os.DirFd, dev: u64, inode: u64) needs { std.os.Libc } fails { Error, std.os.Errno } {
+    let fd = dir.open_at_bytes(std.bytes.of_str("."),std.os.o_directory() | std.os.O_CLOEXEC,0)?
+    defer std.os.close_quiet(move fd)
+    let st = fd.fstat()?
+    if std.sys.stat_dev(st) != dev || std.sys.stat_ino(st) != inode || std.sys.stat_meta(st).mode & 0o777 != 0o700 {
+        fail .Unauthorized
+    }
+}
+
+pub fn issue_device(profile: str, dev: u64, inode: u64, verified: VerifiedDevice) -> Grant
+    needs { std.os.Libc, Native, std.sys.Clock } fails { Error, std.os.Errno } {
+    issue_role(profile,dev,inode,verified,"account:${verified.account}:${verified.device}",.None)?
+}
+
+// The background sender of scheduled tasks. It has a key of its own, works
+// only on this machine and ends with the lease.
+pub struct Sender {
+    pub key: str,
+    pub expires: str,
+}
+
+pub fn issue_sender(profile: str, dev: u64, inode: u64, verified: VerifiedDevice, sender: Sender) -> Grant
+    needs { std.os.Libc, Native, std.sys.Clock } fails { Error, std.os.Errno } {
+    if !sender.key.starts_with("schedule:") || verified.kind != "desktop" || timestamp(sender.expires) <= now() { fail .Invalid }
+    issue_role(profile,dev,inode,verified,sender.key,.Some(sender.clone()))?
+}
+
+priv fn issue_role(profile: str, dev: u64, inode: u64, verified: VerifiedDevice, key: str, sender: Option<Sender>) -> Grant
+    needs { std.os.Libc, Native, std.sys.Clock } fails { Error, std.os.Errno } {
+    let dir = locked(profile)?
+    defer dir.close_quiet()
+    check_registry_dir(dir.dir,dev,inode)?
+    let at = now()
+    let kinds: Vec<str> = ["browser","mobile","desktop"]
+    if at <= 0 || !kinds.contains(verified.kind) || verified.account.is_empty() || verified.device.is_empty() ||
+        verified.account.contains(":") || verified.device.contains(":") { fail .Invalid }
+    let kept: Vec<Map<str,std.json.Value>> = []
+    let replaced: Vec<str> = []
+    let off = false
+    for row in load(dir,CLIENTS)? {
+        if same_device(row,verified) && (row.get("denyAccountAccess") ?? .Bool(false)) != .Bool(false) &&
+            text(row,"denyAccountAccessScope") != "hub" { fail .Unauthorized }
+        if text(row,"dedupeKey") == key {
+            if !same_device(row,verified) || text(row,"authMethod") != "account-grant" ||
+                text(row,"clientKind") == "hub" || !absent(row,"issuedBy") { fail .Unauthorized }
+            off = off || agents_disabled(row)?
+            // The owner's withdrawal is the refusal checked above. A bare
+            // revokedAt is not: sign-out leaves it, and so may this server.
+            if sender.is_some() && off { fail .Unauthorized }
+            replaced.push(text(row,"id"))
+        } else { kept.push(row.clone()) }
+    }
+    for row in mut kept {
+        if replaced.contains(text(row,"issuedBy")) && absent(row,"revokedAt") { row.insert("revokedAt",.Str(iso(at))) }
+    }
+    let input = Redemption { pairingId:"",secret:"",clientKind:verified.kind.clone(),hubServerId:"",
+        deviceName:.Some(verified.name.clone()),devicePlatform:.Some(verified.platform.clone()) }
+    let client = client_for(Map.new(),input,"",off,at)
+    client.insert("authMethod",.Str("account-grant"))
+    client.insert("pairingId",.Null)
+    client.insert("clientKind",.Str(if verified.kind == "browser" { "mobile" } else { verified.kind.clone() }))
+    client.insert("accountId",.Str(verified.account.clone()))
+    client.insert("accountDeviceId",.Str(verified.device.clone()))
+    client.insert("accountDeviceKind",.Str(verified.kind.clone()))
+    client.insert("proofDeviceId",.Str(verified.device.clone()))
+    if sender is .Some(role) {
+        client.insert("label",.Str("Scheduled tasks"))
+        client.insert("localOnly",.Bool(true))
+        client.insert("expiresAt",.Str(role.expires.clone()))
+    }
+    let token = "oc_client_${std.enc.base64_str(random(32),.UrlNoPad)}"
+    let hash = digest(token)?
+    let stored = client.clone()
+    stored.insert("tokenHash",.Str(hash.clone()))
+    stored.insert("dedupeKey",.Str(key.clone()))
+    kept.push(stored)
+    save(dir,CLIENTS,kept)?
+    let _ = client.remove("agentsOff")
+    Grant { client,clientToken:token,fingerprint:hash,replacedClientIds:replaced }
+}
+
+/// Lets another machine of the account in as a hub. The proof names the device
+/// of that machine; `hub` is the server id it gave for itself. The switch and
+/// both refusals of the owner are read under the lock of the stores.
+pub fn Store.issue_hub(store: Store, dev: u64, inode: u64, verified: VerifiedDevice, hub: str, called: str, relay: bool) -> Grant
+    needs { std.os.Libc, Native, std.sys.Clock } fails { Error, std.os.Errno } {
+    if !store.hubs_allowed || !valid_id(store.server_id) || !valid_id(hub) || hub == store.server_id ||
+        verified.account.is_empty() || verified.device.is_empty() { fail .Invalid }
+    let held = locked(store.profile)?
+    defer held.close_quiet()
+    check_registry_dir(held.dir,dev,inode)?
+    let at = now()
+    if at <= 0 { fail .Invalid }
+    let key = "hub:$hub"
+    let input = Redemption { pairingId:"",secret:"",clientKind:"hub",deviceName:.Some(verified.name.clone()),devicePlatform:.Some(verified.platform.clone()) }
+    let state = Admitted {}
+    let rows = load(held,CLIENTS)?
+    let access = Identity { account:verified.account.clone(),proof:verified.device.clone(),scope:"hub" }
+    for row in rows {
+        // Only a new invitation lifts the owner's refusal of this computer.
+        if denies(row,access) || (flag(row,"denyHubAccess") && text(row,"dedupeKey") == key) { fail .Unauthorized }
+        if text(row,"dedupeKey") == key {
+            state.off = state.off || agents_disabled(row)?
+            // A credential from an invitation stays beside this one.
+            if account_hub(row) && !flag(row,"denyAccountAccess") {
+                if state.replaced.is_empty() { state.existing = text(row,"label") }
+                state.replaced.push(text(row,"id"))
+                continue
+            }
+        }
+        state.kept.push(row.clone())
+    }
+    for row in mut state.kept {
+        if state.replaced.contains(text(row,"issuedBy")) && absent(row,"revokedAt") { row.insert("revokedAt",.Str(iso(at))) }
+    }
+    let name = ""
+    for candidate in [state.existing.clone(),called.clone(),verified.name.clone(),"Account device"] {
+        if !trim(candidate).is_empty() { name = label(candidate); break }
+    }
+    let client = client_row(Map.new(),name,"hub","account-grant",input,state.off,at)
+    client.insert("usesRelay",.Bool(relay))
+    client.insert("accountId",.Str(verified.account.clone()))
+    client.insert("accountDeviceId",.Str(verified.device.clone()))
+    client.insert("accountDeviceKind",.Str(verified.kind.clone()))
+    client.insert("proofDeviceId",.Str(verified.device.clone()))
+    if closed_to(store, held,client) { fail .Policy }
+    let issued = publish(held,client,key,move state)?
+    Grant { client: view_new(client,key), clientToken: issued.0, fingerprint: "", replacedClientIds: issued.1 }
+}
+
+/// Take the background sender back: no task needs it any more, or its
+/// registration did not finish. The window of this device stays. A refusal by
+/// the owner stays on record too. True when a row was removed.
+pub fn end_sender(profile: str, dev: u64, inode: u64, account: str, device: str) -> bool
+    needs { std.os.Libc, Native } fails { Error, std.os.Errno } {
+    let dir = locked(profile)?
+    defer dir.close_quiet()
+    check_registry_dir(dir.dir,dev,inode)?
+    let rows = load(dir,CLIENTS)?
+    let kept: Vec<Map<str,std.json.Value>> = []
+    for row in rows {
+        if text(row,"dedupeKey").starts_with("schedule:") && text(row,"accountId").trim() == account &&
+            text(row,"proofDeviceId").trim() == device && text(row,"authMethod") == "account-grant" &&
+            (row.get("denyAccountAccess") ?? .Bool(false)) == .Bool(false) && !agents_disabled(row)? { continue }
+        kept.push(row.clone())
+    }
+    if kept.len() == rows.len() { return false }
+    save(dir,CLIENTS,kept)?
+    true
+}
+
+pub fn revoke_device(profile: str, dev: u64, inode: u64, id: str, actor: str) -> Map<str,std.json.Value>
+    needs { std.os.Libc, Native, std.sys.Clock } fails { Error, std.os.Errno } {
+    let dir = locked(profile)?
+    defer dir.close_quiet()
+    check_registry_dir(dir.dir,dev,inode)?
+    let rows = load(dir,CLIENTS)?
+    let at = now()
+    if at <= 0 || id.is_empty() { fail .Invalid }
+    for i in 0..rows.len() {
+        if text(rows[i],"id") != id { continue }
+        let deny = actor.is_empty()
+        if !deny && !matches(text(rows[i],"tokenHash"),actor) { fail .Unauthorized }
+        let account = text(rows[i],"accountId")
+        let device = text(rows[i],"proofDeviceId")
+        if account.is_empty() || device.is_empty() || text(rows[i],"authMethod") != "account-grant" ||
+            text(rows[i],"clientKind") == "hub" || !absent(rows[i],"issuedBy") { fail .Unauthorized }
+        if deny {
+            rows[i].insert("denyAccountAccess",.Bool(true))
+            rows[i].insert("denyAccountAccessScope",.Str("window"))
+        }
+        let ids: Vec<str> = [id.clone()]
+        if deny {
+            for row in rows {
+                if text(row,"accountId") == account && text(row,"proofDeviceId") == device &&
+                    text(row,"clientKind") != "hub" { ids.push(text(row,"id")) }
+            }
+        }
+        for row in mut rows {
+            if ids.contains(text(row,"id")) || ids.contains(text(row,"issuedBy")) {
+                row.insert("revokedAt",.Str(iso(at)))
+            }
+        }
+        save(dir,CLIENTS,rows)?
+        let result: Map<str,std.json.Value> = Map.new()
+        for key in ["id","label","createdAt","lastUsedAt","revokedAt","expiresAt","clientKind","authMethod",
+            "pairingId","deviceName","devicePlatform","deviceModel","appVersion","usesRelay","localOnly",
+            "lastTransport","accountId","accountDeviceId","accountDeviceKind","proofDeviceId","issuedBy"] {
+            result.insert(key.clone(),rows[i].get(key) ?? .Null)
+        }
+        return result
+    }
+    Map.new()
+}

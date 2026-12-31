@@ -1,0 +1,133 @@
+namespace server
+
+// Writer-local observation only. Build before the policy channel starts a
+// lookup (owned_scope needs identity), rebuild after any yield. Never cache.
+priv struct IssuerBridgeBatch {
+    event: ocwindowissuer.Event,
+    call: Option<CoreCall> = .None,
+}
+
+priv layer issuer_bridge_events(batch: IssuerBridgeBatch): ocwindowissuer.Events {
+    fn current() -> Option<Vec<ocwindowissuer.Event>> { .Some([batch.event.clone()]) }
+}
+
+priv fn issuer_bridge_bound(call: CoreCall) -> bool needs { ochandoff.Channel } {
+    safe_id(call.execution) && safe_id(call.session) && safe_id(call.id) &&
+        call.binding == "\"executionID\":\"${call.execution}\",\"session\":\"${call.session}\",\"call\":\"${call.id}\"" &&
+        ochandoff.core_current(call.pid, call.generation)
+}
+
+priv layer issuer_bridge_core(batch: IssuerBridgeBatch): ocwindowissuer.Core needs { CoreChannel, ochandoff.Channel } {
+    fn current(pid: u64, generation: str) -> bool {
+        let .Some(call) = batch.call else { return false }
+        pid == call.pid && generation == call.generation && issuer_bridge_bound(call)
+    }
+
+    fn before(execution: str, session: str, call: str) -> bool {
+        let .Some(active) = batch.call else { return false }
+        execution == active.execution && session == active.session && call == active.id &&
+            issuer_bridge_bound(active) && core_status(active, "Before") == "Accepted"
+    }
+}
+
+priv fn issuer_bridge_scope(config: Access, policy: ocpolicy.Evidence, action: str, session: str) -> bool
+    needs { ochandoff.Channel, std.sys.Fs, std.os.Libc } {
+    if session.is_empty() || policy.settings != .Allowed || policy.membership != .Allowed ||
+        policy.trust != .Allowed || policy.isolation != .Allowed { return false }
+    let .Some(target) = owned_scope(config, action, session, "") else { return false }
+    target == policy.scope
+}
+
+priv fn issuer_bridge_dispatch(config: Access, host: OwnedHost, call: CoreCall, frame: std.json.Value,
+    policy: ocpolicy.Evidence) -> Option<IssuerBridgeBatch> needs { ochandoff.Channel, std.sys.Fs, std.os.Libc } {
+    let tool = match call.action {
+        "wait.start" | "wait.list" | "wait.stop" => "openchamber",
+        "render.page" => "openchamber_render",
+        "secret.request" => "openchamber_secret",
+        _ => return .None,
+    }
+    let message = field_text(frame, "messageID")
+    if !issuer_bridge_bound(call) || !answer_unique(frame) || !safe_id(message) || !message.starts_with("msg_") ||
+        !host.executions.contains("${call.session}:$message:${call.id}") ||
+        ((frame.get("pid") ?? .Null).as_u64() ?? 0) != call.pid || field_text(frame, "generation") != call.generation ||
+        field_text(frame, "executionID") != call.execution || field_text(frame, "id") != call.id ||
+        field_text(frame, "sessionID") != call.session || field_text(frame, "action") != call.action ||
+        field_text(frame, "machine") != policy.scope.machine || field_text(frame, "directory") != config.root ||
+        field_text(frame, "tool") != tool || !call.input.is_object() || (frame.get("input") ?? .Null) != call.input ||
+        (call.input.get("action") ?? .Str(call.action.clone())) != .Str(call.action.clone()) { return .None }
+    if tool == "openchamber" && (host.waits.len() != 1 || host.waits[0].broken ||
+        !waits_bound(host.waits[0].file, policy.scope)) { return .None }
+    if call.registered.is_some() || host.receivers.contains("${call.session}:${call.id}") { return .None }
+    if !issuer_bridge_scope(config, policy, call.action, call.session) { return .None }
+    let active = call.clone()
+    active.input = .Null
+    .Some(IssuerBridgeBatch {
+        call: .Some(move active),
+        event: ocwindowissuer.Event {
+            policy: policy.clone(), dispatch: "${call.execution}:$message",
+            origin: .Plugin { session: call.session.clone(), call: call.id.clone(), execution: call.execution.clone(),
+                action: call.action.clone(), pid: call.pid, generation: call.generation.clone() },
+            resource: .Invocation { session: call.session.clone(), call: call.id.clone(), execution: call.execution.clone() },
+        },
+    })
+}
+
+// Only after authenticated route admission. The writer retains the wait
+// kind from the successful Reply for this execution (receiver.input is gone).
+priv fn issuer_bridge_answer(config: Access, host: OwnedHost, req: http.Request, dispatch: str,
+    policy: ocpolicy.Evidence, registered: ocissuer.Channel) -> Option<IssuerBridgeBatch>
+    needs { CoreChannel, ochandoff.Channel, std.sys.Fs, std.os.Libc } {
+    if req.method() != http.Method.Post || !safe_id(dispatch) || host.answers.len() != 1 ||
+        host.answers[0].needs_reload() { return .None }
+    let (action, registration, route) = match req.route_id {
+        292 if registered == .Page || registered == .Draw =>
+            ("render.answer", "render.page", "/api/openchamber/render/answer"),
+        293 if registered == .File => ("secret.answer", "secret.request", "/api/openchamber/secret/answer"),
+        _ => return .None,
+    }
+    if (std.text.from_utf8_slice(req.path()) ?? "") != route { return .None }
+    let input = answer_input(req, config.root)?
+    let session = field_text(input, "sessionId")
+    let id = field_text(input, "callId")
+    let call = host.receivers.lookup("$session:$id")?
+    if call.registered != .Some(registered) ||
+        call.id != id || call.session != session || call.action != registration || !issuer_bridge_bound(call) ||
+        !issuer_bridge_scope(config, policy, action, session) || core_status(call, "Before") != "Accepted" { return .None }
+    .Some(IssuerBridgeBatch { event: ocwindowissuer.Event {
+        policy: policy.clone(), dispatch: "$dispatch:${call.execution}", method: "POST", route,
+        origin: .Window, resource: .Waiting { session, call: id, channel: registered, saved: "" },
+    } })
+}
+
+priv fn issuer_bridge_page(config: Access, host: OwnedHost, ticket: ocanswers.Ticket, dispatch: str,
+    policy: ocpolicy.Evidence) -> Option<IssuerBridgeBatch> needs { ochandoff.Channel, std.sys.Fs, std.os.Libc } {
+    if !safe_id(dispatch) || host.answers.len() != 1 || host.answers[0].needs_reload() ||
+        host.answers[0].post(ticket, false).is_none() ||
+        !issuer_bridge_scope(config, policy, "render.deliver", ticket.key.session) { return .None }
+    .Some(IssuerBridgeBatch { event: ocwindowissuer.Event {
+        policy: policy.clone(), dispatch: dispatch.clone(), origin: .Queue,
+        resource: .PageDelivery { session: ticket.key.session.clone(), call: ticket.key.call.clone(), message: ticket.id.clone() },
+    } })
+}
+
+// Only a previously persisted wake. Empty message prevents tick from
+// creating a new wake. Compare the exact body, not just session and token.
+priv fn issuer_bridge_wake(config: Access, state: OwnedWait, post: ocwait.Post, dispatch: str,
+    policy: ocpolicy.Evidence) -> Option<IssuerBridgeBatch> needs { ochandoff.Channel, std.sys.Fs, std.os.Libc } {
+    if state.broken || !safe_id(dispatch) || !waits_bound(state.file, policy.scope) ||
+        !issuer_bridge_scope(config, policy, "wait.deliver", post.session) ||
+        state.file.journal != state.journal.encode() || state.original != std.json.encode(state.file) { return .None }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+    defer dir.close_quiet()
+    if !writer_dir(config, dir) || result_raw(dir, NATIVE_WAITS)? != state.original { return .None }
+    let scope = ocdispatch.Scope { caller: .Hub, session: post.session.clone(), project: policy.scope.project.clone(),
+        directory: policy.scope.directory.clone(), allowed: policy.membership == .Allowed, now: 0 }
+    let journal = state.journal.clone()
+    let saved = journal.tick(scope, post.token, "")?
+    if saved.session != post.session || saved.token != post.token || saved.message != post.message ||
+        saved.json != post.json { return .None }
+    .Some(IssuerBridgeBatch { event: ocwindowissuer.Event {
+        policy: policy.clone(), dispatch: dispatch.clone(), origin: .Timer,
+        resource: .Wake { session: post.session.clone(), token: post.token.clone(), message: post.message.clone() },
+    } })
+}

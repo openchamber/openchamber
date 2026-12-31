@@ -1,0 +1,143 @@
+namespace server
+
+// Only inspect local objects. Never run filters, hooks, remote helpers or a
+// lazy fetch while the person is editing a transport grant.
+priv fn sb_command(root: str, program: str, args: Vec<str>, no_match: bool = false, input: str = "")
+    -> Option<str> needs { std.sys.Process, std.sys.Clock, std.os.Libc } {
+    let cmd = sb_local_command(root,program,args)
+    let data = sb_run(cmd,no_match,input,5000000000)?
+    .Some(data.to_str() ?? return .None)
+}
+
+priv fn sb_local_command(root: str, program: str, args: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd.cwd = root.clone()
+    cmd.env = .Some(["PATH=/usr/bin:/bin","HOME=/dev/null","LC_ALL=C","GIT_CONFIG_NOSYSTEM=1",
+        "GIT_CONFIG_COUNT=1","GIT_CONFIG_KEY_0=core.fsmonitor","GIT_CONFIG_VALUE_0=false",
+        "GIT_CONFIG_GLOBAL=/dev/null","GIT_OPTIONAL_LOCKS=0","GIT_ALLOW_PROTOCOL=","GIT_NO_LAZY_FETCH=1",
+        "GIT_NO_REPLACE_OBJECTS=1","GIT_TERMINAL_PROMPT=0","GIT_LFS_SKIP_SMUDGE=1","SSH_ASKPASS_REQUIRE=never"])
+    cmd
+}
+
+priv fn sb_run(cmd: std.sys.Command, no_match: bool, input: str, timeout: u64) -> Option<std.bytes.Bytes>
+    needs { std.sys.Process, std.sys.Clock, std.os.Libc } {
+    let options = std.sys.SpawnOptions.piped()
+    if input.is_empty() { options.stdin = .Null }
+    options.stderr = .Null
+    let started = std.sys.Clock.now()
+    let child = std.sys.spawn_io(cmd,options) ?? return .None
+    defer std.sys.IoChild.abort(move child)
+    if !input.is_empty() {
+        child.write_all(input) ?? return .None
+        child.close_stdin()
+    }
+    let data = std.bytes.Bytes.new()
+    loop {
+        let elapsed = std.sys.Clock.now()-started
+        if elapsed >= timeout || data.len() > 16777216 { return .None }
+        if (child.read_stdout_within(mut data,timeout-elapsed) ?? return .None) == 0 { break }
+    }
+    let elapsed = std.sys.Clock.now()-started
+    if elapsed >= timeout { return .None }
+    let exit = child.wait_within(timeout-elapsed) ?? return .None
+    if exit == .Some(.Code(1)) && no_match && data.len() == 0 { return .Some(data) }
+    if exit != .Some(.Code(0)) { return .None }
+    .Some(data)
+}
+
+priv fn canonical_lfs_filter(pair: str) -> bool {
+    pair == "filter.lfs.clean\ngit-lfs clean -- %f" || pair == "filter.lfs.smudge\ngit-lfs smudge -- %f" ||
+        pair == "filter.lfs.process\ngit-lfs filter-process" || pair == "filter.lfs.required\ntrue"
+}
+
+priv fn sb_lfs_settings(raw: str, remote: str, committed: bool) -> Option<Map<str,str>> {
+    let settings = Map.new<str,str>()
+    for pair in raw.split("\0") {
+        if pair.is_empty() { continue }
+        let parts = pair.split("\n")
+        let key = std.text.ascii_lower_str(parts[0])
+        let prefix = "remote.${std.text.ascii_lower_str(remote)}"
+        if key == "lfs.url" || key == "$prefix.lfsurl" || key == "lfs.pushurl" || key == "$prefix.lfspushurl" {
+            if settings.contains(key) || parts.len() != 2 || !parts[1].starts_with("https://") || sb_point(parts[1]).is_none() {
+                return .None
+            }
+            settings.insert(key,parts[1].clone())
+        } else if key == "lfs.allowincompletepush" && parts.len() == 2 && parts[1] == "false" {
+            continue
+        } else if committed || key.starts_with("lfs.customtransfer.") || key.starts_with("lfs.extension.") || key == "lfs.standalonetransferagent" {
+            return .None
+        } else if key.starts_with("filter.") {
+            if !canonical_lfs_filter(pair) { return .None }
+        }
+    }
+    .Some(settings)
+}
+
+priv fn sb_lfs(root: str, repo: std.json.Value, name: str) -> Option<std.json.Value>
+    needs { std.sys.Process, std.sys.Clock, std.os.Libc } {
+    let git = "/usr/bin/git"
+    let parent = sb_remote(repo,name).get("fetch") ?? return .None
+    let url = field_text(parent,"displayUrl")
+    let head = sb_command(root,git,["rev-parse","--verify","HEAD^{commit}"])?.trim()
+    if head.len() != 40 && head.len() != 64 { return .None }
+    lfs_destination(root,head,name,url,false)
+}
+
+priv fn lfs_destination(root: str, head: str, name: str, url: str, publish: bool) -> Option<std.json.Value>
+    needs { std.sys.Process, std.sys.Clock, std.os.Libc } {
+    let found = lfs_destination_checked(root,head,name,url,publish)?
+    let point = found?
+    if point.is_null() { return .None }
+    .Some(point)
+}
+
+priv fn lfs_destination_checked(root: str, head: str, name: str, url: str, publish: bool) -> Option<Option<std.json.Value>>
+    needs { std.sys.Process, std.sys.Clock, std.os.Libc } {
+    let git = "/usr/bin/git"
+    let local = sb_lfs_settings(sb_command(root,git,["config","--local","--no-includes","-z","--list"])?,name,false)?
+    let manifest = sb_command(root,git,["ls-tree",head.clone(),"--",".lfsconfig"])?
+    let committed = Map.new<str,str>()
+    if !manifest.is_empty() {
+        if !manifest.starts_with("100644 blob ") { return .None }
+        committed = sb_lfs_settings(sb_command(root,git,["config","--blob=$head:.lfsconfig","--no-includes","-z","--list"])?,name,true)?
+    }
+    if !publish && committed.is_empty() {
+        let found = false
+        let paths = sb_command(root,git,["ls-files","-z"])?.split("\0")
+        let batch: Vec<str> = ["check-attr","--cached","-z","filter","--"]
+        for i in 0..paths.len() {
+            if !paths[i].is_empty() { batch.push(paths[i].clone()) }
+            if batch.len() == 5 || (batch.len() < 1029 && i+1 < paths.len()) { continue }
+            let attrs = sb_command(root,git,batch)?.split("\0")
+            if attrs.len() != (batch.len()-5)*3+1 { return .None }
+            for j in 0..batch.len()-5 {
+                if attrs[j*3+2] == "lfs" { found = true; break }
+            }
+            if found { break }
+            batch = batch.slice(0,5)
+        }
+        if !found {
+            let matches = sb_command(root,git,["grep","-l","-z","--no-textconv","-F","-e",
+                "version https://git-lfs.github.com/spec/v1",head.clone(),"--"],true)?
+            for item in matches.split("\0") {
+                if !item.starts_with("$head:") { continue }
+                let pointer = sb_command(root,git,["cat-file","blob",item.clone()])?
+                let lines = pointer.trim().split("\n")
+                if pointer.len() <= 1024 && lines.len() == 3 && lines[0] == "version https://git-lfs.github.com/spec/v1" &&
+                    lines[1].starts_with("oid sha256:") && ph_hex(lines[1][11..],64) && lines[2].starts_with("size ") &&
+                    "${std.num.parse_u64(lines[2][5..]) ?? continue}" == lines[2][5..] { found = true; break }
+            }
+        }
+        if !found { return .Some(.None) }
+    }
+    let prefix = "remote.${std.text.ascii_lower_str(name)}"
+    let keys: Vec<str> = if publish { ["lfs.pushurl","lfs.url","$prefix.lfspushurl","$prefix.lfsurl"] }
+        else { ["lfs.url","$prefix.lfsurl"] }
+    for key in keys {
+        if local.lookup(key) is .Some(value) { return .Some(sb_point(value)) }
+        if committed.lookup(key) is .Some(value) { return .Some(sb_point(value)) }
+    }
+    if url.is_empty() { return .Some(.Some(.Null)) }
+    .Some(.Some(sb_lfs_default(url)?))
+}

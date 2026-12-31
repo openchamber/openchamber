@@ -1,0 +1,3 @@
+spaces.refusesAgents machine_refusal call
+spaces.autoTarget machine_target call
+spaces.passedOver machine_reasons call

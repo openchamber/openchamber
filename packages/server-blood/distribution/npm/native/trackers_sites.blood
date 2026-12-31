@@ -1,0 +1,132 @@
+namespace core
+
+priv fn tk_word(c: Call, value: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !(core.napi.js_type(c.env, value)? is .Text) { return "" }
+    c.text(c.method(value, "trim", [])?)?
+}
+
+// A tracker answers on a bare https origin. Plain http is for a server on this machine only.
+priv fn tk_origin(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !(core.napi.js_type(c.env, value)? is .Text) { return c.null() }
+    let url = c.method(c.cg("URL")?, "parse", [c.method(value, "trim", [])?])?
+    if !c.ct(url)? { return c.null() }
+    for field in ["username", "password", "search", "hash"] { if c.ct(c.get(url, field)?)? { return c.null() } }
+    let path = c.text(c.get(url, "pathname")?)?
+    if !path.is_empty() && path != "/" { return c.null() }
+    match c.text(c.get(url, "protocol")?)? {
+        "https:" => c.get(url, "origin")?,
+        "http:" => {
+            let host = c.text(c.get(url, "hostname")?)?
+            if host != "127.0.0.1" && host != "localhost" && host != "[::1]" { return c.null() }
+            c.get(url, "origin")?
+        }
+        _ => c.null(),
+    }
+}
+
+pub fn tk_normalize(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { tk_origin(c, c.arg(0))? }
+
+pub fn tk_current_account(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { tk_current(c, c.arg(0))? }
+
+pub fn tk_account_on_site(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let stored = c.arg(0)
+    let site = c.arg(1)
+    let current = tk_current(c, stored)?
+    if !c.ct(site)? || (c.ct(current)? && tk_same(c, c.get(current, "instance")?, site)?) { return current }
+    for row in tk_accounts(c, stored)? {
+        if tk_same(c, c.get(row, "instance")?, site)? && c.cis(c.get(row, "status")?, "valid")? { return row }
+    }
+    c.null()
+}
+
+// make(status, code, message) builds the error class the routes recognise.
+priv fn tk_refuse(c: Call, make: u64, status: f64, code: str, message: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_throw(c.env, c.call(make, c.undefined(), [c.number(status)?, c.string(code)?, c.string(message)?])?)?
+}
+
+priv fn tk_typed(c: Call, site: u64, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if tk_word(c, value)?.is_empty() { return c.null() }
+    let origin = tk_origin(c, value)?
+    if !c.ct(origin)? {
+        tk_refuse(c, c.get(site, "refuse")?, 400.0, "INSTANCE_INVALID", "${c.text(c.get(site, "label")?)?} needs an https origin, like ${c.text(c.get(site, "example")?)?}.")?
+    }
+    origin
+}
+
+priv fn tk_agree(c: Call, site: u64, known: u64, typed: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.ct(typed)? && !tk_same(c, typed, known)? {
+        tk_refuse(c, c.get(site, "refuse")?, 409.0, "INSTANCE_MISMATCH", "The connected accounts live on ${c.text(known)?}; disconnect them before connecting to ${c.text(typed)?}.")?
+    }
+    known
+}
+
+pub fn tk_site(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let site = c.arg(0)
+    let action = c.text(c.arg(1))?
+    let stored = c.arg(2)
+    let fixed = c.get(site, "fixed")?
+    if action == "typed" { return tk_typed(c, site, c.arg(3))? }
+    if action == "reconnect" {
+        let known = tk_or(c, c.copt(tk_account(c, stored, c.arg(4))?, "instance")?, c.null())?
+        if ctl_nil(c, known)? { return known }
+        return tk_agree(c, site, known, if c.ct(fixed)? { c.null() } else { tk_typed(c, site, c.arg(3))? })?
+    }
+    if c.ct(fixed)? { return fixed }
+    let typed = tk_typed(c, site, c.arg(3))?
+    let sites = tk_sites(c, stored)?
+    let client = tk_or(c, c.copt(c.copt(stored, "client")?, "instance")?, c.null())?
+    if action == "oauth" {
+        // One saved client serves every browser sign-in, so they all have to share a server.
+        for row in tk_accounts(c, stored)? {
+            if c.cis(c.get(c.get(row, "credential")?, "kind")?, "oauth")? { return tk_agree(c, site, c.get(row, "instance")?, typed)? }
+        }
+        if sites.len() == 1 { return tk_agree(c, site, sites[0], typed)? }
+        if c.ct(typed)? { return typed }
+        if c.ct(client)? { return client }
+    } else {
+        if sites.len() > 0 && !c.cflag(site, "multiple")? { return tk_agree(c, site, sites[0], typed)? }
+        if c.ct(typed)? { return typed }
+        if sites.len() == 1 { return sites[0] }
+        if sites.len() == 0 && c.ct(client)? { return client }
+        let current = tk_current(c, stored)?
+        if c.ct(current)? { return c.get(current, "instance")? }
+    }
+    tk_refuse(c, c.get(site, "refuse")?, 400.0, "INSTANCE_REQUIRED", "Enter the server address as an https origin, like ${c.text(c.get(site, "example")?)?}.")?
+    c.undefined()
+}
+
+pub fn tk_origins(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let hosts = core.napi.js_new(c.env, c.cg("Map")?, [])?
+    for pattern in c.citems(c.arg(0))? {
+        let origin = c.get(pattern, "origin")?
+        if !c.ct(origin)? { continue }
+        let host = c.method(c.get(pattern, "host")?, "toLowerCase", [])?
+        let sites = c.method(hosts, "get", [host])?
+        if !c.ct(sites)? {
+            sites = core.napi.js_new(c.env, c.cg("Set")?, [])?
+            let _ = c.method(hosts, "set", [host, sites])?
+        }
+        let _ = c.method(sites, "add", [origin])?
+    }
+    hosts
+}
+
+// A link counts only on a server the tracker is connected to. A lone server also owns its other ports.
+pub fn tk_link(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let identifier = c.arg(0)
+    let url = c.method(c.cg("URL")?, "parse", [c.method(c.arg(1), "trim", [])?])?
+    if !c.ct(url)? { return c.null() }
+    let hosts = c.arg(2)
+    let origin = c.get(url, "origin")?
+    if core.napi.js_f64(c.env, c.get(hosts, "size")?)? > 0.0 {
+        let host = c.method(c.method(c.get(url, "hostname")?, "replace", [c.cre(r"^www\.", "")?, c.string("")?])?, "toLowerCase", [])?
+        let sites = c.method(hosts, "get", [host])?
+        if !c.ct(sites)? { return c.null() }
+        if !core.napi.js_is_true(c.env, c.method(sites, "has", [origin])?)? {
+            let known = c.citems(c.method(c.cg("Array")?, "from", [sites])?)?
+            if known.len() != 1 { return c.null() }
+            origin = known[0]
+        }
+    }
+    c.co(["identifier", "instance"], [identifier, origin])?
+}

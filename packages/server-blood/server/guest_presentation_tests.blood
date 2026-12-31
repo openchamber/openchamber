@@ -1,0 +1,62 @@
+namespace server
+
+test "directory presentation declarations survive approval and a cold catalog reload without exposing content paths" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-presentation")?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        let original = "$root/source"
+        let _ = release_fixture(original,"1.0.0","")?
+        let base = std.sys.Fs.read_text("$original/package.json")?
+        let accents = r#","toolAccents":[{"match":"agent*","agent":"input.agent"},{"match":"build","value":"input.result","tones":{"ok":"success"}}]"#
+        let widgets = r#","inlineWidgets":[{"name":"Issue","description":"An issue","args":["id","url"],"triggers":{"urls":{"origin":"https://*.example.org","identifier":"number","item":["/i/{id}","/?issue={id}"]}},"widget":{"parts":[{"text":"{id}"}]},"content":{"path":"/private"}}]"#
+        for accent in ["",accents] {
+            for widget in ["",widgets.clone()] {
+                let manifest = base.replace(r#","capabilities":["notify"]"#,"$accent$widget")
+                std.sys.write_text("$original/package.json",manifest)?
+                let data = directory_package(original) ?? fail std.NotFound {}
+                let pin = stage_package(root,data,"") ?? fail std.NotFound {}
+                let row = LocalGuest { pin: pin.clone(), original: original.clone(), storage: "00000000-0000-4000-8000-000000000001" }
+                let before = local_row(row)
+                assert before.guest.granted.is_empty()
+                let expected: Vec<str> = if widget.is_empty() { ["service"] } else { ["service","inlineWidgets"] }
+                assert before.guest.requested == expected
+                assert before.descriptor.get_view("toolAccents").is_some() == !accent.is_empty()
+                assert before.descriptor.get_view("inlineWidgets").is_some() == !widget.is_empty()
+                if !widget.is_empty() {
+                    let public = before.descriptor.get("inlineWidgets")?.encode()
+                    assert !public.contains("/private") && public.contains(r#""content":true"#)
+                    assert public.contains(r#""identifierPattern":"^\\d{1,16}$""#)
+                    assert public.contains(r#""path":"^/i/(\\d{1,16})(?:/|$)""#)
+                    assert public.contains(r#""query":{"name":"issue"}"#)
+                }
+                row.approved = true
+                let raw = local_store([row.clone()])
+                assert !raw.contains("toolAccents") && !raw.contains("/private")
+                let config = Access { root: root.clone(), port: 0, token: "", upstream: 0 }
+                let c = LocalCatalog { access: config, profile: root.clone(), root: root.clone(), pins: [],
+                    seal: local_hash(raw), generation: "test" }
+                assert local_decode(mut c,raw)
+                let after = local_row(c.rows[0])
+                assert after.guest.granted == expected && after.descriptor == local_row(row).descriptor
+                let wrong = raw.replace(r#""service""#,r#""toolAccents""#)
+                c.seal = local_hash(wrong)
+                assert !local_decode(mut c,wrong)
+                package_drop(root,pin.directory)
+            }
+        }
+    }
+}
+
+test "strict accents and inline trigger validation reject ambiguous or unsafe declarations" {
+    for bad in [r"[]",r#"[{"match":"run","agent":"output.agent"}]"#,r#"[{"match":"*","agent":"input.agent"}]"#,
+        r#"[{"match":"run","value":"input.status","tones":{}}]"#,r#"[{"match":"run","agent":"input.agent","tones":{"ok":"info"}}]"#] {
+        assert accent_rules(std.json.Value.parse(bad)?).is_none()
+    }
+    let valid = r#"[{"name":"Issue","description":"Open","args":["id"],"triggers":{"urls":{"origin":"https://example.org","identifier":"number","item":["/issues/{id}"]}},"widget":{"parts":[{"text":"{id}"}]},"content":{"path":"/read"}}]"#
+    assert widget_declarations(std.json.Value.parse(valid)?).is_some()
+    for (from,to) in [("/read","/../read"),("https://example.org","https://127.0.0.1"),("/issues/{id}","/{id}/{id}"),
+        ("{id}","{unknown}"),("text","unknown"),("number","invalid"),(r#"["id"]"#,r#"["url","url"]"#)] {
+        assert widget_declarations(std.json.Value.parse(valid.replace(from,to))?).is_none()
+    }
+}

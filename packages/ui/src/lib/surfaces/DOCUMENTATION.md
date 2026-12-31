@@ -126,6 +126,19 @@ height). The chat is always the centre and cannot move.
   measured once at drag start; the layout changes once, on drop
   (`moveContextSurfaceToZone`). A surface that was on screen stays on screen
   in its new zone, in every project; one that was not is opened by the drop.
+- By default each folder remembers its own open surfaces. With Settings ›
+  General › "Remember open side panels for each folder" off, the same ones are
+  open in every chat: `useUIStore.sharedContextPanels` lists them (null while
+  the setting is on). The rail applies the list when a directory comes on
+  screen (`useSharedContextPanels`), through `openContextSurface`, so a surface
+  tied to a folder shows the folder on screen, also when it was already open
+  there on another folder or chat (a tracker item keeps its project). One that is not available there
+  leaves its zone closed and opens once it is; in the folder already on screen
+  nothing else reopens, so a surface closed for room stays closed. A user's open or close changes
+  the list; a close the app makes for itself (no room, an extension or
+  Workflows gone, safe start) passes `onlyHere` and does not. A pinned chat or
+  a comparison belongs to one chat, so it never joins the list and stays where
+  it was opened. Safe start leaves the list alone and does not apply it.
 - Keep-alive surfaces mount once in `ContextSurfacePanes` and are portalled
   into the body of their zone (`MovablePane`), so a move keeps the editor's
   unsaved text and undo, the terminal session and the walkthrough's place. An
@@ -133,7 +146,9 @@ height). The chat is always the centre and cannot move.
   reloads when its surface moves to another zone; nothing else moves it.
 - In a narrow window the chat keeps 320 px: a side zone that opens without
   room folds the session sidebar, then closes the other side zone, and both
-  come back when it closes (`ZoneFitArbiter`, `lib/workspace/zoneFit.ts`).
+  come back when it closes (`ZoneFitArbiter`, `lib/workspace/zoneFit.ts`). The
+  side the sidebar folded for is stored with the device's layout
+  (`sidebarFoldedForSide`), so it also comes back after a reload.
 - Expanding a zone never covers the chat. The zone stays in the layout and
   leaves the chat a column: the one the user resized it to while expanded
   (`useUIStore.contextZoneExpandedChatSizes`, px per zone), else as wide as
@@ -236,7 +251,9 @@ with no new-session or worktree actions; attaching it to the session on screen
 stays. A link its project cannot read, the host not knowing it or no account
 reading it, opens in the browser and its tab closes, but only for the click
 that just opened the tab and before it ever showed the item
-(`wasTrackerItemRequested`). A tab restored on launch, or one that showed its
+(`wasTrackerItemRequested`). The panel closes with the tab when that click
+opened it and the tab is still the one on screen
+(`closeUnavailableTrackerItem`). A tab restored on launch, or one that showed its
 item before, says it cannot read it with a button to the browser, and a
 failed read shows Retry. A tracker answers a missing item and a failed read
 the same way, so a tracker item's tab, for every tracker, falls back only on

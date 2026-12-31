@@ -1,0 +1,125 @@
+namespace server
+
+priv const WORK_COOKIE: str = "oc_local_4321=session"
+
+// Real admission, project gate and session store. Only the listener is absent.
+priv layer WorkApp(config: Access, device: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
+    needs { DesktopChannel, PushDisk, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        for (id, method, path, _) in write_calls("{id}", "/") {
+            if browser_work_route(id) { b.add(write_verb(method), path, id)? }
+        }
+        b.add(http.Method.Get, "/api/openchamber/sessions/{id}/metadata", 300)?
+    }
+    fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        let scope = project_access(req, config)
+        let verdict = admission(req, scope, BrowserSession { active: [
+            BrowserGrant { id: 1, cookie: WORK_COOKIE.clone(), until: std.u64.MAX },
+            BrowserGrant { id: 2, cookie: "", until: std.u64.MAX, client: "phone", key: std.enc.hex_32(std.crypto.sha256("Bearer $device")) },
+        ] })
+        if verdict is .Proceed {
+            if project_refused(req, config, scope) is .Some(refusal) { return .Reply(refusal) }
+            pages.with_mutex { mut p => p.calls.insert(meta.conn_id.slot, CallTicket { id: meta.request_id, browser: 1, until: 0 }) }
+            archive_keep(pages, meta)
+        }
+        verdict
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let owner = SessionWorkOwner {}
+        let answer = session_work_request(req, meta, project_dispatch(req, config).config, pages, mut owner)
+        archive_done(pages, meta)
+        .Reply(move answer)
+    }
+}
+
+priv fn work_calls(root: str) -> Vec<(str, str, str)> {
+    let calls: Vec<(str, str, str)> = [("GET", "/api/openchamber/sessions/ses_here/metadata", "")]
+    for (id, method, path, body) in write_calls("ses_here", root) {
+        // The stub's chat was archived at 5.
+        if browser_work_route(id) { calls.push((method.clone(), path.clone(), body.replace("\"archivedBefore\":1", "\"archivedBefore\":9"))) }
+    }
+    calls
+}
+
+priv fn work_req(method: str, path: str, body: str, folder: str, auth: str) -> http.TestReq {
+    if method != "GET" { return write_req(method, path, body, folder, auth) }
+    http.TestReq.get(path).host("localhost:4321").header("x-opencode-directory", ocproxy.encode_directory(folder, false)).header("x-opencode-directory-encoding", "uri")
+}
+
+test "a browser and a phone manage chats without a UI password, and nobody else gains access" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-browser-work")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(), path)?
+        defer { let _ = try std.sys.Fs.rename(path, home.path()) }
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(), 0o700)?
+        let folder = std.r#test.TempDir.with_prefix("browser-work-project")?
+        defer folder.close_quiet()
+        let root = std.sys.Fs.resolve(folder.path())?
+        let plain = Access { root: root.clone(), port: 4321, token: "owner", upstream: 4099, upstream_auth: "Basic fixture", managed: true,
+            server_id: "server-peer-b-identity", profile: profile(path, root), automation_root: fork_root(root),
+            options: octrust.Options { home: path.clone(), global_dirs: [] }, policy: .Some(occapabilities.PolicyEnv.capture()) }
+        let store = store_for(plain)
+        let invite = store.issue(ocpairing.Options { uses_relay: true })?
+        let hub = store.redeem(ocpairing.Redemption { pairingId: invite.id.clone(), secret: invite.secret.clone(),
+            clientKind: "hub", hubServerId: "server-hub-a-identity" })?.clientToken.clone()
+        let phone = CREATE_TOKEN.clone()
+        let open = plain.clone()
+        open.web_session = true
+        open.cli_ui = true
+        open.open_ui = true
+        let locked = open.clone()
+        locked.open_ui = false
+        locked.ui_password = "password"
+        // A configured password that this server cannot use never means "no password".
+        let broken = locked.clone()
+        broken.ui_password = ""
+        broken.password_configured = true
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        http.ClientStubCtrl.on_get("/api/session/ses_here", 200, "{\"data\":{\"id\":\"ses_here\",\"time\":{\"archived\":5},\"metadata\":{},\"location\":{\"directory\":${std.json.encode(root)}}}}")
+        http.ClientStubCtrl.on_get("/api/session/active", 200, r#"{"data":{}}"#)
+        http.ClientStubCtrl.on(.Patch, .Url { url: "http://127.0.0.1:4099/api/session/ses_here" }, 204, "")
+        http.ClientStubCtrl.on_delete("/api/session/ses_here", 204, "")
+        for config in [open.clone(), locked.clone(), move broken, plain.clone()] {
+            let usable = config.open_ui || !config.ui_password.is_empty()
+            provide { WorkApp(config, phone, pages) } {
+                let app = http.TestServer.new()?
+                for (method, target, body) in work_calls(root) {
+                    let base = work_req(method, target, body, root, "")
+                    let here = base.clone().header("origin", "http://localhost:4321").header("sec-fetch-site", "same-origin")
+                    let web = here.clone().header("cookie", WORK_COOKIE)
+                    for req in [web.clone(), base.clone().bearer(phone)] {
+                        let answer = app.call(req)
+                        if answer.status != (if usable { 200u16 } else { 404 }) {
+                            std.sys.Stdio.eprintln("$method $target open=${config.open_ui} ${answer.status} ${std.text.from_utf8_slice(answer.body) ?? ""}")
+                        }
+                        assert answer.status == (if usable { 200u16 } else { 404 })
+                    }
+                    // A paired computer may write to a chat of this project, never read or name another one.
+                    if usable && method == "POST" { assert app.call(base.clone().bearer(hub)).status == 200 }
+                    http.ClientStubCtrl.clear_requests()
+                    let away = work_req(method, target, body, "/another", "").header("origin", "http://localhost:4321").header("sec-fetch-site", "same-origin").header("cookie", WORK_COOKIE)
+                    let refused: Vec<(str, http.TestReq)> = [("no cookie", here.clone()), ("unknown cookie", here.clone().header("cookie", "oc_local_4321=other")),
+                        ("no site", base.clone().header("cookie", WORK_COOKIE)),
+                        ("foreign origin", base.clone().header("cookie", WORK_COOKIE).header("origin", "http://evil.test").header("sec-fetch-site", "cross-site")),
+                        ("two credentials", web.clone().bearer(phone)), ("owner key", base.clone().bearer("owner")), ("paired computer", work_req(method, target, body, "/another", hub)),
+                        ("revoked phone", base.clone().bearer("oc_client_revoked")), ("another folder", move away)]
+                    for (who, req) in refused {
+                        let status = app.call(req).status
+                        let denied = status == 401 || status == 403 || (status == 400 && who == "two credentials") || (status == 404 && !usable)
+                        if !denied { std.sys.Stdio.eprintln("$who: $method $target open=${config.open_ui} $status") }
+                        assert denied
+                    }
+                    assert http.ClientStubCtrl.requests().is_empty()
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,107 @@
+namespace server
+
+priv const RESTORE_BODY: u64 = 8388608
+
+priv fn discovery_route(id: u32) -> bool { id == 1780 || id == 1781 }
+
+priv fn discovery_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    b.add_with_plan(http.Method.Get, "/api/fs/git-dirs", 1780, .Worker { max_bytes: .Some(0) })?
+    let restore = http.RoutePolicy { max_body: .Some(RESTORE_BODY), body_plan: .Worker { max_bytes: .Some(RESTORE_BODY) } }
+    b.add(http.Method.Post, "/api/fs/reverted-folders/check-restore", 1781, restore)?
+}
+
+// The folder a request works in: the project, or one inside it.
+priv fn discovery_folder(value: str, root: str) -> str needs { std.os.Libc } fails { ocfiles.Error } {
+    if value.trim().is_empty() || value == root { return root.clone() }
+    ocfiles.canonical_directory(root, value)?
+}
+
+priv fn git_dirs(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Outcome
+    needs { std.os.Libc, std.sys.Clock, std.tasks.Tasks, ModelCollation } {
+    let .Some(pairs) = parameters(req) else { return .Reply(problem(400, "Path is required")) }
+    let path = ""
+    for (name, value) in pairs {
+        if name == "path" { path = file_path(value, config.options.home) }
+        else if name != "directory" { return .Reply(problem(400, "Invalid query")) }
+        else {
+            let _ = discovery_folder(value, config.root) catch { error => return .Reply(file_error(error, 1780, value, false)) }
+        }
+    }
+    if path.is_empty() || path.contains("\0") { return .Reply(problem(400, "Path is required")) }
+    // The collection is not a workspace. Only discover repositories inside
+    // individual chat workspaces, never across other chats.
+    if managed_chat_root(config, config.root) {
+        if path != config.root { return .Reply(problem(403, "Path outside authorized directory")) }
+        return .Reply(json(200, "{\"path\":${std.json.encode(path)},\"repositories\":[],\"complete\":true}"))
+    }
+    watched_search(meta, pages, config.root, path, ocfilesearch.Options { query: "" })
+}
+
+priv fn git_dirs_reply(root: str, path: str, cancel: ocfilesearch.Cancel) -> http.Response needs { std.os.Libc, std.sys.Clock } {
+    let found = ocfilesearch.repositories(root, path, cancel) catch { error => return search_problem(error, 1780, path) }
+    let shown = std.path.normalize(if path.starts_with("/") { path.clone() } else { std.path.join(root, path) })
+    json(200, found.json(shown))
+}
+
+priv fn within(folder: str, path: str) -> bool {
+    path == folder || path.starts_with(if folder == "/" { "/" } else { "$folder/" })
+}
+
+// A project can be a folder of a larger repository, so the search goes on above it.
+priv fn restore_repository(start: str) -> Option<str> needs { std.os.Libc } {
+    let at = start.clone()
+    loop {
+        let marker = try ocfiles.child_kind(at, at, ".git")
+        match marker {
+            .Ok(_) => return .Some(at),
+            .Err(.Missing) => {}
+            _ => return .None,
+        }
+        if at == "/" { return .None }
+        at = std.path.parent(at) ?? return .None
+    }
+}
+
+priv fn restore_check(req: http.Request, config: Access) -> http.Response needs { std.os.Libc } {
+    if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+        return problem(415, "Expected application/json")
+    }
+    let .Some(query) = parameters(req) else { return problem(400, "Invalid query") }
+    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+    let .Some(list) = body.get_view("files") else { return problem(400, "files are required") }
+    if !list.is_array() { return problem(400, "files are required") }
+    let files: Vec<str> = []
+    for i in 0..list.len() {
+        let .Some(item) = list.at_view(i) else { return problem(400, "files are required") }
+        files.push(item.as_str() ?? return problem(400, "files are required"))
+    }
+    // An attached port can lead to another machine. Only an OpenCode this
+    // server started is known to restore the files checked here.
+    if !config.managed || config.upstream == 0 || !config.satellite.is_empty() {
+        return problem(501, "Cannot verify that OpenCode shares this filesystem")
+    }
+    let start = config.root.clone()
+    for (name, value) in query {
+        if name != "directory" { return problem(400, "Invalid query") }
+        start = discovery_folder(value, config.root) catch { error => return file_error(error, 1781, value, false) }
+    }
+    let .Some(repository) = restore_repository(start) else {
+        return problem(500, "Could not resolve the Git worktree for revert")
+    }
+    let keys: Vec<str> = []
+    for file in files {
+        if file.contains("\0") { return problem(500, "Could not check the files before restoring them") }
+        let target = std.path.normalize(if file.starts_with("/") { file.clone() } else { std.path.join(repository, file) })
+        if target == repository || !within(repository, target) { return problem(500, "Revert path is outside the Git worktree") }
+        // Another project of the same repository. Say nothing about what is there.
+        if !within(config.root, target) { return problem(403, "Path outside authorized directory") }
+        let .Some(key) = ocfiles.restore_key(target) else { return problem(500, "Could not check the files before restoring them") }
+        match ocfiles.restore_state(config.root, target) {
+            .Clear => keys.push(key),
+            .Collision => return json(200, "{\"collision\":${std.json.encode(file)},\"paths\":[]}"),
+            .Unknown => return problem(500, "Could not check the files before restoring them"),
+        }
+    }
+    json(200, "{\"collision\":null,\"paths\":${std.json.encode(keys)}}")
+}

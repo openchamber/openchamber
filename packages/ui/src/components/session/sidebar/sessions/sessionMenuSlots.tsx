@@ -9,6 +9,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { dropdownMenuPopupClass, dropdownMenuScrollClass, dropdownMenuSeparatorClass } from '@/components/ui/dropdown-menu.styles';
 import { PopupOverlayScrollbar } from '@/components/ui/AttachedOverlayScrollbar';
+import { MenuPositioner } from '@/components/ui/menu-positioner';
 import { usePopupScrollerRef } from '@/components/ui/popup-scroller-ref';
 import { ContextMenuItem, ContextMenuSubTrigger } from '@/components/ui/context-menu';
 import { cn } from '@/lib/utils';
@@ -40,7 +41,7 @@ export const contextSessionMenuSlots: SessionMenuSlots = {
     const [popup, setPopupRef] = usePopupScrollerRef(ref);
     return (
       <ContextMenu.Portal>
-        <ContextMenu.Positioner className="app-region-no-drag z-50">
+        <MenuPositioner className="app-region-no-drag z-50">
           <ContextMenu.Popup
             ref={setPopupRef}
             data-slot="dropdown-menu-sub-content"
@@ -54,7 +55,7 @@ export const contextSessionMenuSlots: SessionMenuSlots = {
             {children}
           </ContextMenu.Popup>
           <PopupOverlayScrollbar scroller={popup} />
-        </ContextMenu.Positioner>
+        </MenuPositioner>
       </ContextMenu.Portal>
     );
   },

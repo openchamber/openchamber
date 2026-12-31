@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+const load = name => import(pathToFileURL(resolve(process.argv[2], `lib/session-lead/${name}.js`)));
+const { createLeadJournal } = await load('journal');
+const { createRoster } = await load('roster');
+const root = mkdtempSync(join(tmpdir(), 'lead-roster-'));
+const journal = createLeadJournal(root, message => new Error(message));
+const log = [];
+const original = Date.now;
+let now = 100;
+try {
+  const db = journal.database();
+  Date.now = () => now;
+  const roster = createRoster(journal, id => log.push(id), {
+    reset: () => log.push('reset'), activity: (...args) => log.push(['activity', ...args]), member: (...args) => log.push(['member', ...args]),
+  });
+  const owner = 'lead';
+  const key = 'remote:worker';
+  const agent = { machine: { id: 'remote', name: 'host' }, sessionId: 'worker', startedAt: 5, label: 'title' };
+  const run = { parentSessionId: 'parent', agents: [agent] };
+  roster.workflow(owner, run);
+  roster.workflow(owner, run);
+  assert.deepEqual(log, [['member', owner, key], owner]);
+  agent.usage = { input: 1, output: 2, reasoning: 3, cacheRead: 4, cacheWrite: 5, cost: 0.1 };
+  roster.workflow(owner, run);
+  assert.equal(db.get('SELECT tokens FROM lead_workers').tokens, 15);
+  roster.ready();
+  assert.equal(roster.known('local'), true);
+  roster.observe(key);
+  roster.observe(key);
+  roster.transition(owner, key, true);
+  roster.transition(owner, key, true);
+  now += 10;
+  roster.flush(owner);
+  now += 10;
+  roster.disconnect();
+  assert.equal(roster.live(owner).size, 0);
+  assert.equal(roster.parent(key), undefined);
+  assert.equal(roster.known(key), false);
+  roster.restore();
+  assert.equal(roster.parent(key), 'parent');
+  roster.observe(key);
+  roster.drop('remote');
+  roster.finish(owner, key);
+  assert.equal(roster.parent(key), undefined);
+  assert.equal(roster.ancestor(key), 'parent');
+  const intervals = db.all('SELECT * FROM lead_intervals');
+  assert.equal(intervals.length, 1);
+  assert.equal(intervals[0].ended, 120);
+  console.log(JSON.stringify([intervals, log]));
+} finally { Date.now = original; journal.close(); rmSync(root, { force: true, recursive: true }); }

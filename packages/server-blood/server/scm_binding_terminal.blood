@@ -1,0 +1,215 @@
+namespace server
+
+priv fn sb_shell_path(path: str) -> Option<str> {
+    if !path.starts_with("/") || path.contains("'") || path.contains("\"") || path.contains("\\") ||
+        path.contains("\n") || path.contains("\r") || path.contains("\0") { return .None }
+    .Some("'$path'")
+}
+
+// Keep a checksum of the exact lines we added. If Git or the user edited
+// the block, do not erase their changes under the guise of resetting it.
+priv fn sb_uninstall(raw: str) -> Option<str> {
+    let marker = "# openchamber-git-v1 "
+    let start = raw.find(marker) ?? return .Some(raw.clone())
+    if start > 0 && raw.byte(start-1) != 10 { return .None }
+    let header = raw.find_from("\n",start) ?? return .None
+    let end = "# end-openchamber-git\n"
+    let stop = raw.find_from(end,header) ?? return .None
+    let lines = raw[header+1..stop].clone()
+    if raw[start+marker.len()..header] != fetch_digest(lines) || raw[stop+end.len()..].contains(marker) { return .None }
+    .Some("${raw[0..start]}${raw[stop+end.len()..]}")
+}
+
+priv fn sb_terminal_config(raw: str, helper: str, ssh: str) -> Option<str> {
+    let base = sb_uninstall(raw)?
+    if helper.is_empty() && ssh.is_empty() { return .Some(base) }
+    let lines = ""
+    if !helper.is_empty() {
+        let credential = false
+        let custom = false
+        for row in base.lines() {
+            let line = std.text.ascii_lower_str(row.trim())
+            if line.starts_with("[") { credential = line == "[credential]" }
+            if credential && line.split("=")[0].trim() == "usehttppath" { custom = true }
+        }
+        lines.push("[credential]\n\thelper =\n\thelper = \"$helper\"\n")
+        if !custom { lines.push("\tuseHttpPath = true\n[openchamber]\n\tcredentialUseHttpPath = true\n") }
+    }
+    if !ssh.is_empty() { lines.push("[core]\n\tsshCommand = \"$ssh\"\n") }
+    if !base.ends_with("\n") { base.push("\n") }
+    .Some("$base# openchamber-git-v1 ${fetch_digest(lines)}\n${lines}# end-openchamber-git\n")
+}
+
+priv fn sb_sync(config: Access, binding: std.json.Value, valid: () -> bool)
+    -> Option<str> needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Random, ocrepo.Native, http.Client } {
+    let dir = "${config.root}/.git"
+    let raw = repo_text("$dir/config") ?? return .None
+    let grants = binding.get("remotes") ?? .Null
+    let https = false
+    let ssh = false
+    for i in 0..grants.len() {
+        let grant = grants.at(i) ?? return .None
+        if field_text(grant,"mode") != "managed" || field_text(grant,"readiness") != "ready" { continue }
+        let id = field_text(grant,"credentialId")
+        if id.starts_with("ocgit:v2:https:") { https = true }
+        else if !ssh && id.starts_with("ocgit:v1:ssh:") {
+            let _ = sb_key(config.profile.path,id,.Some(config.clone()))?
+            ssh = true
+        }
+    }
+    // The helper resolves the remote and its current binding at each use.
+    // A key path in core.sshCommand would survive an external set-url.
+    let command = ""
+    if https || ssh {
+        let exe = sb_shell_path(std.sys.Fs.resolve("/proc/self/exe") ?? return .None)?
+        let profile = sb_shell_path(config.profile.path)?
+        command = "$exe git-credential-openchamber $profile"
+    }
+    let next = sb_terminal_config(raw,if https { "!$command" } else { "" },if ssh { "$command ssh" } else { "" })?
+    if raw == next { return .Some(config.git_live.pin.clone()) }
+    if !git_current(config) || !valid() { return .None }
+    commit_git_config(config,dir,raw,next,false) { _ => git_current(config) && valid() }
+}
+
+priv fn sb_terminal_ref(repo: std.json.Value, binding: std.json.Value, origin: str, path: str) -> Option<str> {
+    let grants = sb_inherit(sb_ready(binding,repo),repo)
+    let selected: Option<str> = .None
+    for grant in grants {
+        let matches = false
+        for key in ["fetch","push"] {
+            let url = field_text(grant.get(key) ?? .Null,"displayUrl")
+            if !url.starts_with("$origin/") { continue }
+            let own = url[origin.len()+1..].clone()
+            if own.ends_with(".git") { own = own[0..own.len()-4].clone() }
+            if path.is_empty() || path == own || path == "$own.git" || path.starts_with("$own/") ||
+                path.starts_with("$own.git/") { matches = true }
+        }
+        if !matches { continue }
+        let system = field_text(grant,"mode") == "system"
+        let id = if system { "" } else { field_text(grant,"credentialId") }
+        if !system && (field_text(grant,"mode") != "managed" || field_text(grant,"readiness") != "ready" ||
+            !id.starts_with("ocgit:v2:https:")) { return .None }
+        if selected is .Some(previous) { if previous != id { return .None } }
+        selected = .Some(id)
+    }
+    // An empty answer delegates to System. A refusal must never delegate.
+    .Some(selected ?? "")
+}
+
+// Repository Git invokes the helper with its working directory. Re-read
+// both authorities for each get; no token goes into config, argv or a cache.
+priv fn sb_terminal_get(config: Access, input: str) -> Option<str>
+    needs { std.sys.Fs, std.os.Libc, FetchNative, std.sys.Env, std.sys.Clock, std.sys.Process, http.Client } {
+    if !valid_profile(config) || input.contains("\0") || input.contains("\r") { return .None }
+    let fields = Map.new<str,str>()
+    for line in input.lines() {
+        if line.is_empty() { break }
+        let eq = line.find("=") ?? return .None
+        let name = line[0..eq].clone()
+        if name != "protocol" && name != "host" && name != "path" { continue }
+        if fields.contains(name) { return .None }
+        fields.insert(name,line[eq+1..].clone())
+    }
+    let origin = "${fields.lookup("protocol")?}://${fields.lookup("host")?}"
+    let profile = config.profile.path
+    let dir = std.os.DirFd.open_dir(profile) ?? return .None
+    defer dir.close_quiet()
+    let git = "${config.root}/.git"
+    let id = contributor_repository(git,profile)?
+    let raw = repo_text("$git/config") ?? return .None
+    let repo = sb_context(id,raw)?
+    let file = "source-control-bindings.json"
+    let text = result_raw(dir,file)?
+    let rows_by_id = sb_store(text)?.get("repositories") ?? return .None
+    let record = rows_by_id.get(id) ?? return .None
+    let binding = record.get("binding") ?? return .None
+    let reference = sb_terminal_ref(repo,binding,origin,fields.lookup("path") ?? "")?
+    if reference.is_empty() { return .Some("") }
+    let parts = reference.split(":")
+    if parts.len() != 8 { return .None }
+    let provider = parts[3]
+    let instance = sb_decoded(parts[4])?
+    let account = sb_decoded(parts[5])?
+    if sa_origin(provider,instance,0,0)? != origin { return .None }
+    let auth = sa_file(provider,instance)
+    let original = result_raw(dir,auth)?
+    if !repo_missing("$profile/$auth.lock") || !contributor_id(account) { return .None }
+    let row = sa_account(dir,config,original,provider,instance,account)?
+    let login = field_text(row.get("user") ?? .Null,"login")
+    let username = if provider == "github" { "x-access-token" } else if provider == "gitlab" { "oauth2" } else { login.clone() }
+    let password = field_text(row,if provider == "github" { "accessToken" } else { "token" })
+    if !sd_token(password) || !scm_project_part(username) || fetch_revision(row)? != (std.num.parse_u64(parts[6]) ?? return .None) ||
+        sb_row_credential(config,provider,instance,account,origin,row)?.reference != reference ||
+        !repo_missing("$profile/$auth.lock") || result_raw(dir,auth)? != original ||
+        !repo_missing("$profile/$file.lock") || result_raw(dir,file)? != text || repo_text("$git/config") != .Some(raw.clone()) ||
+        contributor_repository(git,profile)? != id || !valid_profile(config) { return .None }
+    .Some("username=$username\npassword=$password\n\n")
+}
+
+// Run outside the checkout so this repository's helper cannot call itself.
+priv fn sb_system_get(query: str) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.os.Libc } {
+    let cmd = std.sys.command("/usr/bin/git")
+    cmd.args = ["credential","fill"]
+    cmd.cwd = "/"
+    let env: Vec<str> = ["GIT_TERMINAL_PROMPT=0"]
+    for name in ["HOME","PATH","XDG_CONFIG_HOME","XDG_RUNTIME_DIR","DBUS_SESSION_BUS_ADDRESS","DISPLAY","SSH_AUTH_SOCK"] {
+        if std.sys.Env.var(name) is .Some(value) { env.push("$name=$value") }
+    }
+    cmd.env = .Some(env)
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .Null
+    let child = std.sys.spawn_io(cmd,options) ?? return ""
+    defer std.sys.IoChild.abort(move child)
+    child.write_all(query) ?? return ""
+    child.close_stdin()
+    let started = std.sys.Clock.now()
+    let out = std.bytes.Bytes.new()
+    loop {
+        let elapsed = std.sys.Clock.now()-started
+        if elapsed >= 15000000000 || out.len() > 65536 { return "" }
+        if (child.read_stdout_within(mut out,15000000000-elapsed) ?? return "") == 0 { break }
+    }
+    if (child.wait_within(1000000000) ?? return "") != .Some(.Code(0)) { return "" }
+    out.to_str() ?? ""
+}
+
+priv fn sb_helper(args: Vec<str>) -> u8
+    needs { std.sys.Fs, std.os.Libc, std.sys.Stdio, FetchNative, GitSsh, std.sys.Env, std.sys.Clock, std.sys.Process,
+        std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+    if args.len() < 3 { return 1 }
+    if args[2] == "ssh" {
+        return if GitSsh.terminal(std.bytes.of_str(std.json.encode(args))) == 0 { 0 } else { 1 }
+    }
+    if args.len() != 3 || (args[2] != "get" && args[2] != "ssh-resolve") { return 0 }
+    let root = std.sys.Fs.resolve(".") ?? return 1
+    let config = Access { root: root.clone(), port: 0, token: "", upstream: 0, profile: profile(args[1],root),
+        options: octrust.Options { home: std.sys.Env.var("HOME") ?? "", global_dirs: [] } }
+    if config.profile.path.is_empty() {
+        let path = args[1]
+        if !durable_plain(path) || durable_walk(path,false).is_some() || !standalone_profile(path) ||
+            !separate(path,root) { return 1 }
+        let held = std.os.lstat("$path/$DURABLE_LOCK") ?? return 1
+        let lock = Profile { path: DURABLE_LOCK.clone(), dev: std.sys.stat_dev(held), inode: std.sys.stat_ino(held) }
+        if !writer_stat(held,lock) { return 1 }
+        config.profile = private_directory(path)
+        config.durable = Durable { profile: config.profile.clone(), lock }
+    }
+    let data = std.bytes.Bytes.new()
+    while (std.sys.Stdio.read_in(mut data) ?? return 1) > 0 {
+        if data.len() > 65536 { return 1 }
+    }
+    let query = data.to_str() ?? return 1
+    if args[2] == "ssh-resolve" {
+        let answer = provide { http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+            sb_ssh_resolve(config,query) ?? return 1
+        }
+        std.sys.Stdio.write_out(answer) ?? return 1
+        return 0
+    }
+    let reply = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        sb_terminal_get(config,query) ?? "quit=1\n\n"
+    }
+    if reply.is_empty() { reply = sb_system_get(query) }
+    std.sys.Stdio.write_out(reply) ?? return 1
+    0
+}

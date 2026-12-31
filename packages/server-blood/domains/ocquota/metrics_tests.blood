@@ -1,0 +1,303 @@
+namespace ocquota
+
+// Thursday 2026-01-01T12:00:00Z.
+priv fn noon() -> At { At { ms: 1767268800000 } }
+
+priv fn ok_read(body: str) -> Read { .Answer { status: 200, body: body.clone() } }
+
+priv fn status_read(status: u16) -> Read { .Answer { status, body: "{}" } }
+
+priv fn run_reads(id: str, grant: Grant, reads: Vec<Read>) -> std.json.Value {
+    let a = builtin(id, id, [])
+    let reply = local_sample(a, 5, normalize(a, grant, reads, noon()))
+    std.json.Value.parse(reply.body) ?? .Null
+}
+
+priv fn run_one(id: str, body: str) -> std.json.Value { run_reads(id, .Key, [ok_read(body)]) }
+
+priv fn window_of(doc: std.json.Value, key: str) -> std.json.Value {
+    pick(pick(pick(doc, "usage"), "windows"), key)
+}
+
+priv fn count_windows(doc: std.json.Value) -> u64 { pick(pick(doc, "usage"), "windows").len() }
+
+priv fn value_at(doc: std.json.Value, key: str) -> f64 { pick(doc, key).as_f64() ?? -1.0 }
+
+priv fn close_to(doc: std.json.Value, key: str, expected: f64) -> bool {
+    let gap = value_at(doc, key) - expected
+    gap < 0.000001 && gap > -0.000001
+}
+
+test "money, credits and window names match the web formatters" {
+    assert(money(0.615) == "0.61")
+    assert(money(1.005) == "1.00")
+    assert(money(0.125) == "0.13")
+    assert(money(9.999) == "10.00")
+    assert(money(-1.5) == "-1.50")
+    assert(decimals(2.5, 0) == "3")
+    assert(credit_text(1234567.0) == "1,234,567")
+    assert(credit_text(1000.25) == "1,000.3")
+    assert(short_credits(950.0) == "950")
+    assert(short_credits(12000.0) == "12k")
+    assert(short_credits(12345.0) == "12.3k")
+    assert(window_name(.None) == "tokens")
+    assert(window_name(.Some(604800.0)) == "weekly")
+    assert(window_name(.Some(172800.0)) == "2d")
+    assert(window_name(.Some(18000.0)) == "5h")
+    assert(window_name(.Some(90.0)) == "90s")
+}
+
+test "reset times accept seconds, milliseconds and ISO dates and use the host offset" {
+    let at = noon()
+    assert(plain(epoch(std.json.Value.from_u64(1767268800), at) ?? 0.0) == "1767268800000")
+    assert(plain(epoch(std.json.Value.from_u64(1767268800000), at) ?? 0.0) == "1767268800000")
+    assert(plain(iso("2026-01-01T12:00:00.500Z", 0) ?? 0.0) == "1767268800500")
+    assert(plain(iso("2026-01-01T14:00:00+02:00", 0) ?? 0.0) == "1767268800000")
+    assert(plain(iso("2026-01-01 14:00:00", 120) ?? 0.0) == "1767268800000")
+    assert(plain(iso("2026-01-01", 120) ?? 0.0) == "1767225600000")
+    assert(iso("soon", 0).is_none() && epoch(std.json.Value.from_u64(0), at).is_none())
+    assert((reset_text(1767279900000.0, at) ?? "") == "3:05 PM")
+    assert((reset_text(1767312000000.0, at) ?? "") == "Fri, Jan 2, 12:00 AM")
+    assert((reset_text(1767312000000.0, At { ms: at.ms, offset: -300 }) ?? "") == "7:00 PM")
+    let past = window_json(Window { used: .Some(130.0), reset: .Some(1767268700000.0) }, at)
+    assert(value_at(past, "remainingPercent") == 0.0 && value_at(past, "resetAfterSeconds") == 0.0)
+    let empty = window_json(Window {}, at)
+    assert(empty.len() == 7 && pick(empty, "usedPercent").is_null() && pick(empty, "resetAt").is_null())
+}
+
+test "OpenRouter reports the key limit, its UTC period and unknown spending" {
+    let doc = run_one("openrouter", r#"{"data":{"limit":20,"limit_remaining":15,"limit_reset":"weekly","usage_monthly":7.5,"byok_usage_monthly":0}}"#)
+    let weekly = window_of(doc, "weekly")
+    assert(value_at(weekly, "usedPercent") == 25.0 && text(weekly, "valueLabel") == "$$5.00 / $$20.00")
+    // The next Monday after Thursday, January 1.
+    assert(value_at(weekly, "resetAt") == 1767571200000.0)
+    assert(value_at(window_of(doc, "monthly_total"), "resetAt") == 1769904000000.0)
+    assert(value_at(pick(window_of(doc, "monthly_total"), "value"), "spent") == 7.5)
+    assert(window_of(doc, "monthly_byok").is_null())
+    let partial = run_one("openrouter", r#"{"data":{"limit":20,"limit_remaining":"","usage_monthly":3}}"#)
+    assert(pick(window_of(partial, "key_limit"), "usedPercent").is_null())
+    assert(pick(pick(window_of(partial, "monthly_total"), "value"), "spent").is_null())
+    assert(!window_of(partial, "monthly_byok").is_null())
+    assert(text(run_one("openrouter", r#"{"data":{"is_management_key":true}}"#), "error").starts_with("Management key"))
+    assert(text(run_one("openrouter", r#"{"data":{}}"#), "error") == "No quota data in response")
+}
+
+test "NanoGPT keeps current limits, inactive state and degraded windows apart" {
+    let doc = run_one("nano-gpt", r#"{"state":"grace","limits":{"dailyInputTokens":200},"period":{"currentPeriodEnd":"2026-02-01"},"dailyInputTokens":{"used":50,"resetAt":1767312000},"weeklyInputTokens":{"percentUsed":0.5,"degraded":true},"monthly":{"percentUsed":0.25}}"#)
+    assert(value_at(window_of(doc, "daily"), "usedPercent") == 25.0)
+    assert(text(window_of(doc, "daily"), "valueLabel") == "(grace)")
+    assert(pick(window_of(doc, "weekly"), "usedPercent").is_null())
+    assert(value_at(window_of(doc, "monthly"), "usedPercent") == 25.0)
+    assert(value_at(window_of(doc, "monthly"), "resetAt") == 1769904000000.0)
+    assert(text(run_one("nano-gpt", r#"{"daily":{"percentUsed":"0.5"}}"#), "error") == "Invalid response from provider")
+}
+
+test "Z.ai credits, tool window and gift resets survive a failed gift read" {
+    let body = r#"{"code":200,"data":{"level":"pro","limits":[{"type":"CREDIT_LIMIT","unit":3,"number":5,"percentage":40,"currentValue":4000,"usage":10000,"remaining":6000,"nextResetTime":1767279900000},{"type":"TIME_LIMIT","percentage":7}]}}"#
+    let gifts = r#"{"data":{"fiveHourResets":[{"available":true,"recordId":2,"expireTime":"2026-01-03 08:00:00"},{"available":true,"recordId":1,"expireTime":"2026-01-02 08:00:00","grantType":"GLOBAL"},{"available":true,"recordId":3,"expireTime":"2025-12-01 08:00:00"}]}}"#
+    let doc = run_reads("zai-coding-plan", .Key, [ok_read(body), ok_read(gifts)])
+    let window = window_of(doc, "5h")
+    assert(value_at(window, "usedPercent") == 40.0 && text(window, "valueLabel") == "4k / 10k credits")
+    assert(value_at(pick(window, "credits"), "remaining") == 6000.0)
+    assert(value_at(pick(window, "giftReset"), "recordId") == 1.0)
+    assert(value_at(pick(window, "giftReset"), "expireAt") == 1767312000000.0)
+    assert(value_at(window_of(doc, "MCP Tools"), "windowSeconds") == 2592000.0)
+    assert(text(doc, "planLabel") == "pro")
+    let partial = run_reads("zai-coding-plan", .Key, [ok_read(body), .Timeout])
+    assert(pick(partial, "ok") == .Bool(true) && pick(window_of(partial, "5h"), "giftReset").is_null())
+}
+
+test "Zhipu derives a missing percentage and reports envelope errors" {
+    let doc = run_one("zhipuai-coding-plan", r#"{"success":true,"data":{"limits":[{"type":"TOKENS_LIMIT","unit":6,"number":1,"currentValue":1,"usage":3}]}}"#)
+    assert(value_at(window_of(doc, "weekly"), "usedPercent") == 33.0)
+    assert(text(run_one("zhipuai-coding-plan", r#"{"code":401,"msg":" expired "}"#), "error") == "expired")
+    assert(text(run_one("zhipuai-coding-plan", r#"{"code":500}"#), "error") == "API error: 500")
+}
+
+test "Kimi prefers a moved counter to a stale zero ratio and falls back to a balance" {
+    let doc = run_one("kimi-for-coding", r#"{"usages":{"limit_5h":{"used_ratio":0,"reset_time":"2026-01-01T15:00:00Z"},"limit_7d":{"used_ratio":0.2}},"limits":[{"window":{"duration":300,"timeUnit":"TIME_UNIT_MINUTE"},"detail":{"limit":"100","used":"12","resetTime":"2026-01-01T15:00:00Z"}}]}"#)
+    assert(close_to(window_of(doc, "5h"), "usedPercent", 12.0))
+    assert(close_to(window_of(doc, "weekly"), "usedPercent", 20.0))
+    let counted = run_one("kimi-for-coding", r#"{"usage":{"limit":10,"remaining":4},"limits":[{"window":{"duration":5,"timeUnit":"TIME_UNIT_HOUR"},"detail":{"limit":10,"used":1}}]}"#)
+    assert(close_to(window_of(counted, "weekly"), "usedPercent", 60.0))
+    assert(!window_of(counted, "Rate Limit (5h)").is_null())
+    let balance = ok_read(r#"{"data":{"available_balance":4.5}}"#)
+    assert(text(window_of(run_reads("kimi-for-coding", .Key, [status_read(401), balance]), "credits_balance"), "valueLabel") == "$$4.50")
+    assert(text(run_reads("kimi-for-coding", .Key, [status_read(403), .Failed]), "error") == "API error: 403")
+}
+
+test "MiniMax inverts token plan counts and explains an unusable key" {
+    let body = r#"{"base_resp":{"status_code":0},"model_remains":[{"model_name":"speech"},{"model_name":"MiniMax-M3","current_interval_total_count":100,"current_interval_usage_count":70,"start_time":1767268800000,"end_time":1767286800000,"current_weekly_total_count":10,"current_weekly_usage_count":5,"current_weekly_status":3}]}"#
+    let token = run_reads("minimax-coding-plan", .Key, [ok_read(body)])
+    assert(close_to(window_of(token, "5h"), "usedPercent", 30.0))
+    assert(value_at(window_of(token, "5h"), "windowSeconds") == 18000.0 && count_windows(token) == 1)
+    let coding = run_reads("minimax-cn-coding-plan", .Key, [status_read(404), ok_read(body)])
+    assert(close_to(window_of(coding, "5h"), "usedPercent", 70.0))
+    let refused = run_reads("minimax-coding-plan", .Key, [ok_read(r#"{"base_resp":{"status_code":1004}}"#), .Failed])
+    assert(text(refused, "error") == "MiniMax doesn't share limits for this key")
+}
+
+test "Wafer overage may pass 100 percent" {
+    let doc = run_one("wafer", r#"{"remaining_included_requests":0,"included_request_limit":50,"overage_request_count":5,"current_period_used_percent":110,"plan_tier":"Pro","window_start":"2026-01-01T10:00:00Z","window_end":"2026-01-01T15:00:00Z"}"#)
+    assert(value_at(window_of(doc, "5h"), "usedPercent") == 110.0)
+    assert(text(window_of(doc, "5h"), "valueLabel") == "Pro · 0 / 50 left · +5 overage")
+}
+
+test "NeuralWatt allowance is capped by the remaining balance" {
+    let doc = run_one("neuralwatt", r#"{"subscription":{"plan":"Solo","kwh_included":10,"kwh_used":4},"key":{"allowance":{"spent_usd":5,"limit_usd":100,"period":"month"}},"balance":{"credits_remaining_usd":5}}"#)
+    assert(close_to(window_of(doc, "Solo"), "usedPercent", 40.0))
+    assert(close_to(window_of(doc, "monthly"), "usedPercent", 50.0))
+    let balance = run_one("neuralwatt", r#"{"balance":{"credits_remaining_usd":"3"}}"#)
+    assert(text(window_of(balance, "credits_balance"), "valueLabel") == "$$3.00")
+}
+
+test "balances, budgets and plan labels keep their units" {
+    let hyper_doc = run_one("hyper", r#"{"balance":"100"}"#)
+    assert(text(window_of(hyper_doc, "credits_balance"), "valueLabel") == "$$5.00")
+    assert(text(window_of(hyper_doc, "credits"), "valueLabel") == "100")
+    assert(text(window_of(run_one("kilo", r#"{"balance":2.5}"#), "credits_balance"), "valueLabel") == "$$2.50")
+    assert(text(run_one("kilo", r#"{"balance":""}"#), "error") == "No quota data in response")
+    assert(text(window_of(run_one("zenmux", r#"{"data":{"total_credits":1}}"#), "credits_balance"), "valueLabel") == "$$1.00")
+    let exe = run_one("exe-dev", r#"{"total_cost_usd":5,"monthly_allowance_usd":20,"period_end":"2026-02-01T00:00:00Z"}"#)
+    assert(value_at(window_of(exe, "monthly"), "usedPercent") == 25.0)
+    assert(text(window_of(exe, "monthly"), "valueLabel") == "$$5.00 / $$20.00")
+    let budget = ok_read(r#"{"vibe_budget":{"initial_budget":50,"usage_percentage":10,"currency":"eur"}}"#)
+    let mistral_doc = run_reads("mistral", .Key, [budget.clone(), ok_read(r#"{"plan_name":"SCALE","vibe_payg_enabled":true}"#)])
+    assert(text(window_of(mistral_doc, "vibe"), "valueLabel") == "€5.00 / €50.00 · PAYG")
+    assert(text(mistral_doc, "planLabel") == "Scale")
+    let plain_doc = run_reads("mistral", .Key, [budget, .Timeout])
+    assert(pick(plain_doc, "ok") == .Bool(true) && text(plain_doc, "planLabel").is_empty())
+}
+
+test "ClinePass skips unreported limits, Ollama survives a missing plan" {
+    let doc = run_one("cline-pass", r#"{"data":{"limits":[{"type":"five_hour","percentUsed":12},{"type":"weekly","percentUsed":""},{"type":"other","percentUsed":1}]}}"#)
+    assert(count_windows(doc) == 1 && value_at(window_of(doc, "5h"), "windowSeconds") == 18000.0)
+    let cloud = ok_read(r#"{"included":{"allowance_usd":20,"balance_usd":15,"session":{"remaining_percent":90}},"purchased":{"balance_usd":3}}"#)
+    let ollama_doc = run_reads("ollama-cloud", .Key, [cloud, status_read(500)])
+    assert(value_at(window_of(ollama_doc, "monthly"), "usedPercent") == 25.0)
+    assert(value_at(window_of(ollama_doc, "session"), "usedPercent") == 10.0)
+    assert(text(window_of(ollama_doc, "purchased_credits"), "valueLabel") == "$$3.00")
+}
+
+test "Copilot separates metered, unlimited and counted plans" {
+    let metered = run_one("github-copilot", r#"{"copilot_plan":"individual_pro","quota_reset_date":"2026-02-01","quota_snapshots":{"premium_interactions":{"entitlement":1500,"remaining":1200}}}"#)
+    let window = window_of(metered, "premium_interactions")
+    assert(close_to(window, "usedPercent", 20.0) && text(window, "valueLabel") == "300 / 1,500 used")
+    assert(value_at(pick(window, "credits"), "limit") == 1500.0 && text(metered, "planLabel") == "Copilot Pro+")
+    let open = run_one("github-copilot-addon", r#"{"quota_snapshots":{"premium_interactions":{"unlimited":true}}}"#)
+    assert(text(window_of(open, "premium_interactions"), "valueLabel") == "Unlimited")
+    let counted = run_one("github-copilot", r#"{"quota_snapshots":{"premium_interactions":{"unlimited":true,"credits_used":0}}}"#)
+    assert(value_at(window_of(counted, "premium_interactions"), "creditsUsed") == 0.0)
+}
+
+test "Codex names windows by length and separates rate limits from expiry" {
+    let doc = run_one("codex", r#"{"email":"fixture@example.test","rate_limit":{"primary_window":{"used_percent":31,"limit_window_seconds":18000,"reset_at":1767279900},"secondary_window":{"used_percent":4,"limit_window_seconds":604800}},"credits":{"balance":"12.34"},"spend_control":{"individual_limit":{"unit":"usd","used":1,"limit":4,"used_percent":25}}}"#)
+    assert(value_at(window_of(doc, "5h"), "resetAt") == 1767279900000.0)
+    assert(value_at(window_of(doc, "weekly"), "remainingPercent") == 96.0)
+    assert(text(window_of(doc, "credits_balance"), "valueLabel") == "12.3")
+    assert(text(window_of(doc, "usage"), "valueLabel") == "$$1.00 / $$4.00")
+    assert(text(run_reads("codex", .Key, [status_read(429)]), "error") == "API error: 429")
+    assert(text(run_reads("codex", .Key, [status_read(401)]), "error") == "Session expired — please re-authenticate with OpenAI")
+}
+
+test "OpenCode Go reads each kind of login" {
+    let console = ok_read(r#"{"product":"go","access":{"meters":{"week":{"limitMicroCents":200,"usedMicroCents":50,"resetsAt":"2026-01-05T00:00:00Z"}}}}"#)
+    let billing = ok_read(r#"{"availableMicroCents":250000000}"#)
+    let signed = run_reads("opencode-go", .Console, [console.clone(), billing])
+    assert(value_at(window_of(signed, "weekly"), "usedPercent") == 25.0)
+    assert(text(window_of(signed, "credits_balance"), "valueLabel") == "$$2.50")
+    assert(count_windows(run_reads("opencode-go", .Console, [console, .Failed])) == 1)
+    let usage = ok_read(r#"{"usage":{"rolling":{"percent":130,"resetsAt":"2026-01-01T15:00:00Z"},"weekly":{"percent":3}}}"#)
+    let key = run_reads("opencode-go", .Key, [.Skipped, usage])
+    assert(value_at(window_of(key, "5h"), "usedPercent") == 100.0 && count_windows(key) == 1)
+    assert(text(run_reads("opencode-go", .ConsoleKey, [.Skipped, status_read(403)]), "error").starts_with("No active OpenCode Go"))
+    let expired_key: Read = .Answer { status: 401, body: r#"{"error":{"code":"api_key_expired"}}"# }
+    assert(text(run_reads("opencode-go", .Key, [.Skipped, expired_key]), "error").starts_with("OpenCode Go key expired"))
+}
+
+test "OpenCode Zen adds pages and leaves out an incomplete range" {
+    let first = ok_read(r#"{"items":[{"provider":"opencode","model":"a","totalRequests":2},{"provider":"other","model":"b","totalRequests":9}],"pageInfo":{"pageCount":2}}"#)
+    let second = ok_read(r#"{"items":[{"provider":"opencode","model":"a","totalRequests":"3"}],"pageInfo":{"pageCount":2}}"#)
+    assert(zen_pages(first) == 2 && zen_pages(.Timeout) == 1)
+    let budgets = ok_read(r#"[{"serviceAccountId":"svc","name":"CI","spentMicroCents":100000000,"limitMicroCents":400000000}]"#)
+    let reads = ZenReads { daily: [ok_read(r#"{"items":[]}"#)], weekly: [first.clone()], monthly: [first, second], budgets }
+    let .Success(sample) = normalize_zen(reads, noon()) else { assert(false); return }
+    assert(value_at(pick(pick(sample.windows, "daily"), "value"), "count") == 0.0)
+    assert(sample.windows.get_view("weekly").is_none())
+    assert(value_at(pick(pick(sample.windows, "monthly"), "value"), "count") == 5.0)
+    assert(value_at(pick(sample.windows, "CI (svc)"), "usedPercent") == 25.0)
+    let models = sample.models ?? .Null
+    assert(value_at(pick(pick(pick(pick(models, "a"), "windows"), "monthly"), "value"), "count") == 5.0)
+    reads.daily = [status_read(401)]
+    let .Failed(reason) = normalize_zen(reads, noon()) else { assert(false); return }
+    assert(reason == "OpenCode Zen authentication failed")
+}
+
+test "transport failures and refusals never look like empty usage" {
+    for id in ["openrouter", "wafer", "hyper", "kilo", "exe-dev", "ollama-cloud", "codex", "github-copilot", "cursor"] {
+        let late = run_reads(id, .Key, [.Timeout])
+        assert(text(late, "error") == "Request timed out" && pick(late, "usage").is_null())
+        assert(pick(run_reads(id, .Key, []), "ok") == .Bool(false))
+        assert(pick(run_reads(id, .Key, [status_read(500)]), "configured") == .Bool(true))
+        assert(pick(run_reads(id, .Key, [ok_read("<html>")]), "ok") == .Bool(false))
+    }
+    let a = builtin("wafer", "Wafer.ai", [])
+    assert(local_sample(a, 1, .Failed("")).body.contains("Request failed"))
+    assert(text(run_reads("cursor", .Key, [status_read(401)]), "error") == "Cursor session expired")
+}
+
+test "Cursor distinguishes an inactive subscription from an unavailable billing service" {
+    let inactive = run_one("cursor", r#"{"enabled":false,"planUsage":{"totalPercentUsed":0}}"#)
+    assert(text(inactive, "error") == "No active Cursor subscription" && pick(inactive, "usage").is_null())
+    let unavailable = run_reads("cursor", .Key, [status_read(503)])
+    assert(text(unavailable, "error") == "API error: 503" && pick(unavailable, "configured") == .Bool(true))
+    assert(text(run_reads("cursor", .Key, [.Failed]), "error") == "Request failed")
+}
+
+test "refusals use each provider's web wording" {
+    let expired_text = "Session expired — please re-authenticate with "
+    assert(text(run_reads("openrouter", .Key, [status_read(403)]), "error") == "${expired_text}OpenRouter")
+    assert(text(run_reads("hyper", .Key, [status_read(403)]), "error") == "${expired_text}Charm Hyper")
+    assert(text(run_reads("neuralwatt", .Key, [status_read(401)]), "error") == "${expired_text}NeuralWatt")
+    assert(text(run_reads("neuralwatt", .Key, [status_read(403)]), "error") == "API error: 403")
+    assert(text(run_reads("cline-pass", .Key, [status_read(403)]), "error") == "API error: 403")
+    assert(text(run_reads("codex", .Key, [status_read(403)]), "error") == "API error: 403")
+    assert(text(run_reads("nano-gpt", .Key, [status_read(401)]), "error") == "API error: 401")
+    assert(text(run_reads("zenmux", .Key, [status_read(401)]), "error") == "Invalid ZenMux Platform API key")
+    assert(text(run_reads("exe-dev", .Key, [status_read(500)]), "error") == "exe.dev usage API returned HTTP 500")
+    assert(text(run_reads("ollama-cloud", .Key, [status_read(401), .Skipped]), "error") == "Ollama Cloud authentication failed")
+    assert(text(run_reads("mistral", .Key, [status_read(404), .Skipped]), "error") == "Mistral does not report usage for this account")
+    assert(text(run_reads("opencode-go", .Key, [.Skipped, status_read(403)]), "error") == "OpenCode Go authentication failed")
+    assert(text(run_reads("opencode-go", .Console, [status_read(401), .Skipped]), "error").starts_with("OpenCode Console sign-in expired"))
+    assert(text(run_reads("minimax-coding-plan", .Key, [status_read(500), .Failed]), "error") == "API returned no usable quota data")
+    let blocked: Read = .Answer { status: 401, body: r#"{"error":{"type":"rejected_by_access_enforcement"}}"# }
+    assert(text(run_reads("codex", .Key, [blocked]), "error").starts_with("OpenAI shows usage for Sign in with ChatGPT only"))
+}
+
+test "labels, dates and missing fields follow the web adapters" {
+    assert(text(run_one("zai-coding-plan", r#"{"data":{"level":" pro "}}"#), "planLabel") == " pro ")
+    assert(text(run_one("zhipuai-coding-plan", r#"{"data":{"level":" pro "}}"#), "planLabel") == "pro")
+    assert(text(run_one("minimax-coding-plan", r#"{"base_resp":{}}"#), "error") == "API error: unknown")
+    assert(plain(iso("2026-01-01T12:00:00.123456Z", 0) ?? 0.0) == "1767268800123")
+    let wafer_doc = run_one("wafer", r#"{"current_period_used_percent":140}"#)
+    assert(value_at(window_of(wafer_doc, "5h"), "usedPercent") == 100.0)
+    assert(window_of(wafer_doc, "5h").get_view("valueLabel").is_none())
+    let codex_doc = run_one("codex", r#"{"rate_limit":{"primary_window":{"used_percent":3}},"credits":{"unlimited":true},"spend_control":{"individual_limit":{"used":2.5,"limit":10}}}"#)
+    assert(value_at(window_of(codex_doc, "tokens"), "usedPercent") == 3.0)
+    assert(text(window_of(codex_doc, "credits_balance"), "valueLabel") == "Unlimited")
+    assert(text(window_of(codex_doc, "credits"), "valueLabel") == "3 / 10 used")
+    let cli_doc = run_one("github-copilot", r#"{"access_type_sku":"free_limited_copilot","copilot_plan":"business","quota_snapshots":{"premium_interactions":{"percent_remaining":70}}}"#)
+    assert(close_to(window_of(cli_doc, "premium_interactions"), "usedPercent", 30.0) && text(cli_doc, "planLabel") == "Copilot Free")
+}
+
+test "Cursor's billing dates arrive as epoch milliseconds in text" {
+    let doc = run_one("cursor", r#"{"enabled":true,"billingCycleEnd":"1788220800000","planUsage":{"totalPercentUsed":42}}"#)
+    let cycle = pick(pick(pick(doc, "usage"), "windows"), "billing_cycle")
+    assert(value_at(cycle, "usedPercent") == 42.0 && value_at(cycle, "resetAt") == 1788220800000.0)
+    let blank = run_one("cursor", r#"{"enabled":true,"billingCycleEnd":"","planUsage":{"totalPercentUsed":42}}"#)
+    let undated = pick(pick(pick(blank, "usage"), "windows"), "billing_cycle")
+    assert(value_at(undated, "usedPercent") == 42.0 && pick(undated, "resetAt").is_null())
+    for raw in ["", "178822080000", "17882208000000", " 1788220800000", "178822080000x"] {
+        assert(epoch(.Str(raw.clone()), noon()).is_none())
+    }
+}

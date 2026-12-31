@@ -270,6 +270,38 @@ describe('list-backed references', () => {
     expect(detail.comments[0]?.thread).toMatchObject({ id: 'abc', resolved: true, outdated: false, canResolve: true, canReply: true, replies: [{ body: 'Done' }] });
   });
 
+  test('the comment total counts a thread once and includes the review threads past the shown ones', async () => {
+    const page = await fetchListBackedReferencePage(reads(), context, provider, 'pull', DEFAULT_REPOSITORY_FILTER, '', null);
+    if (page.kind !== 'page' || !page.items[0]) throw new Error('expected a page');
+    const thread = (first: boolean) => ({ id: 'abc', resolved: false, resolvable: true, first });
+    const threaded = await fetchListBackedReferenceDetail(reads({
+      changeRequestContext: async () => ({
+        identity, project, changeRequest: mergeRequest,
+        issueComments: [
+          { ...identity, id: 'n1', url: 'u1', body: 'Question', createdAt: '2026-01-01', thread: thread(true) },
+          { ...identity, id: 'n2', url: 'u2', body: 'Answer', createdAt: '2026-01-02', thread: thread(false) },
+          { ...identity, id: 'n3', url: 'u3', body: 'Thanks', createdAt: '2026-01-03', thread: thread(false) },
+        ],
+        reviewComments: [], files: [],
+      }),
+    }), context, page.items[0]);
+    expect(threaded.comments).toHaveLength(1);
+    expect(threaded.commentTotal).toBe(1);
+
+    const cut = await fetchListBackedReferenceDetail(reads({
+      changeRequestContext: async () => ({
+        identity, project, changeRequest: mergeRequest,
+        issueComments: [],
+        reviewComments: Array.from({ length: 60 }, (_, index) => ({
+          ...identity, id: `r${index}`, url: `r${index}`, body: 'Note', createdAt: '2026-01-01', path: 'a.ts', line: index + 1,
+        })),
+        files: [],
+      }),
+    }), context, page.items[0]);
+    expect(cut.comments).toHaveLength(50);
+    expect(cut.commentTotal).toBe(60);
+  });
+
   test('keeps an outdated thread, drops its old line, and leaves unknown permissions to the host', async () => {
     const page = await fetchListBackedReferencePage(reads(), context, provider, 'pull', DEFAULT_REPOSITORY_FILTER, '', null);
     if (page.kind !== 'page' || !page.items[0]) throw new Error('expected a page');

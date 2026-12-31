@@ -1,0 +1,229 @@
+namespace octerminal
+
+priv fn shell_ids() -> Vec<str> {
+    ["bash", "zsh", "sh", "fish", "pwsh", "powershell", "cmd", "dash", "ksh", "nu"]
+}
+
+priv fn default_shells(win: bool) -> Vec<str> needs { std.sys.Env } {
+    let shells: Vec<str> = [
+        std.sys.Env.var_non_empty("OPENCHAMBER_TERMINAL_SHELL") ?? "",
+        std.sys.Env.var_non_empty("SHELL") ?? "",
+    ]
+    if !win {
+        for shell in ["/bin/zsh", "/bin/bash", "/bin/sh", "zsh", "bash", "sh"] { shells.push(shell.clone()) }
+        return shells
+    }
+    let system = std.sys.Env.var_non_empty("SystemRoot") ?? "C:\\Windows"
+    shells.push(std.sys.Env.var_non_empty("ComSpec") ?? "")
+    shells.push(std.path.join_in(.Windows, system, "System32\\WindowsPowerShell\\v1.0\\powershell.exe"))
+    for shell in ["pwsh.exe", "powershell.exe", "cmd.exe"] { shells.push(shell.clone()) }
+    shells
+}
+
+// Every name here is visible to terminal commands. Windows programs need the
+// system, profile and temp locations: without SystemRoot even sockets fail.
+priv fn inherited_names(win: bool) -> Vec<str> {
+    if !win { return ["HOME", "USER", "LOGNAME", "LANG", "LC_CTYPE", "TMPDIR"] }
+    [
+        "SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "OS", "TEMP", "TMP",
+        "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "USERNAME", "USERDOMAIN", "COMPUTERNAME", "HOME", "LANG",
+        "APPDATA", "LOCALAPPDATA", "ProgramData", "ALLUSERSPROFILE", "PUBLIC", "PSModulePath",
+        "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432",
+        "CommonProgramFiles", "CommonProgramFiles(x86)", "CommonProgramW6432",
+        "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS",
+    ]
+}
+
+// CreateProcess and cmd.exe reject a verbatim working directory, and clients
+// send forward slashes. Keep one plain spelling for launch and comparison.
+priv fn native_dir(path: str, win: bool) -> str {
+    if !win || path.is_empty() { return path.clone() }
+    let plain = path.clone()
+    if path.starts_with("\\\\?\\UNC\\") { plain = "\\\\${path[8..path.len()]}" }
+    else if path.starts_with("\\\\?\\") && std.path.is_fully_qualified_win(path[4..path.len()]) {
+        plain = path[4..path.len()].clone()
+    }
+    std.path.trim_dir_in(.Windows, std.path.normalize_in(.Windows, plain))
+}
+
+// Clients compare folders written with forward slashes.
+priv fn client_dir(state: State, cwd: str) -> str {
+    if state.win { cwd.replace("\\", "/") } else { cwd.clone() }
+}
+
+priv fn same_directory(state: State, path: str, cwd: str) -> bool {
+    if !state.win { return path == cwd }
+    std.text.eq_ignore_ascii_case(native_dir(path, true), cwd)
+}
+
+priv fn shell_family(path: str, win: bool) -> str {
+    if !win { return std.path.file_name(path) ?? "" }
+    let name = std.text.ascii_lower_str(std.path.file_name_in(.Windows, path) ?? "")
+    if name.ends_with(".exe") { return name[0..name.len() - 4].clone() }
+    name
+}
+
+priv fn login_flag(family: str, win: bool) -> Option<str> {
+    if family == "bash" || family == "zsh" || family == "ksh" { return .Some("-l") }
+    if family == "fish" || family == "nu" { return .Some("--login") }
+    // pwsh accepts -Login only outside Windows.
+    if family == "pwsh" && !win { return .Some("-Login") }
+    .None
+}
+
+priv fn shell_paths(candidate: str, search: str, win: bool) -> Vec<str> {
+    let paths: Vec<str> = []
+    if !win {
+        if candidate.starts_with("/") { paths.push(candidate.clone()) }
+        else if !candidate.contains("/") {
+            for dir in search.split(":") {
+                if dir.starts_with("/") { paths.push(std.path.join(dir, candidate)) }
+            }
+        }
+        return paths
+    }
+    let name = if std.text.ascii_lower_str(candidate).ends_with(".exe") { candidate.clone() } else { "${candidate}.exe" }
+    if candidate.contains("\\") || candidate.contains("/") || candidate.contains(":") {
+        // Git Bash exports SHELL=/usr/bin/bash, which names no Windows file.
+        if std.path.is_fully_qualified_win(name) { paths.push(std.path.normalize_in(.Windows, name)) }
+        return paths
+    }
+    for dir in std.path.split_paths_in(.Windows, search) {
+        if std.path.is_fully_qualified_win(dir) { paths.push(std.path.join_in(.Windows, dir, name)) }
+    }
+    paths
+}
+
+priv fn configured_shells(win: bool) -> Vec<str> needs { std.sys.Fs } {
+    let shells: Vec<str> = []
+    if win { return shells }
+    let configured = std.sys.Fs.read_text("/etc/shells") ?? ""
+    for line in configured.lines() {
+        if line.starts_with("/") { shells.push(line.trim()) }
+    }
+    shells
+}
+
+priv fn shell_argv(family: str, args: Options, login: Option<str>) -> Vec<str> {
+    let argv: Vec<str> = []
+    if login is .Some(flag) { argv.push(flag.clone()) }
+    if args.command is .Some(command) {
+        if family == "pwsh" || family == "powershell" { argv.push("-Command") }
+        else if family == "cmd" { argv = ["/d", "/s", "/c"] }
+        else {
+            if family != "nu" { argv.push("-i") }
+            argv.push("-c")
+        }
+        argv.push(command.clone())
+    }
+    argv
+}
+
+// cmd.exe does not understand the C runtime's \" escapes. With /s it removes
+// only the outer quotes and runs the rest exactly as typed.
+priv fn raw_command(family: str, args: Options, win: bool) -> Option<str> {
+    if !win || family != "cmd" { return .None }
+    let .Some(command) = args.command else { return .None }
+    .Some("/d /s /c \"$command\"")
+}
+
+priv struct Attempt {
+    path: str,
+    family: str,
+    flag: Option<str>,
+}
+
+// Every executable worth trying, in order. The caller skips missing files, so a
+// long PATH costs nothing after the first shell that starts.
+priv fn attempts(state: State, candidates: Vec<str>, args: Options) -> Vec<Attempt> {
+    let found: Vec<Attempt> = []
+    let seen = Set.new<str>()
+    for login in [true, false] {
+        if login && !args.login { continue }
+        if !login && args.login && args.shell != "auto" { continue }
+        for candidate in candidates {
+            let family = shell_family(candidate, state.win)
+            if family.is_empty() || (args.shell != "auto" && family != args.shell) { continue }
+            let flag: Option<str> = if login { login_flag(family, state.win) } else { .None }
+            if login && flag.is_none() { continue }
+            for path in shell_paths(candidate, state.path, state.win) {
+                if seen.insert(path.clone()) { found.push(Attempt { path: path.clone(), family: family.clone(), flag: flag.clone() }) }
+            }
+        }
+    }
+    found
+}
+
+priv fn spawn_shell(state: State, cwd: str, cols: u64, rows: u64, args: Options, theme: Theme) -> (pty.Pty, str)
+    needs { pty.PtySys, std.sys.Fs } fails { std.sys.IoError } {
+    let candidates = state.shells.clone()
+    if args.shell != "auto" {
+        for shell in configured_shells(state.win) { candidates.push(shell.clone()) }
+        candidates.push(args.shell.clone())
+    }
+    for attempt in attempts(state, candidates, args) {
+        if !(std.sys.Fs.exists(attempt.path) ?? false) { continue }
+        let env = state.env.clone()
+        if !args.env.is_empty() {
+            env = args.env.clone()
+            env.push(("TERM", "xterm-256color"))
+            env.push(("COLORTERM", "truecolor"))
+        }
+        if !state.win { env.push(("SHELL", attempt.path.clone())) }
+        env.push(("COLORFGBG", if theme.light { "0;15" } else { "15;0" }))
+        let child = pty.Pty.spawn(attempt.path, shell_argv(attempt.family, args, attempt.flag), pty.SpawnOptions {
+            cwd: cwd.clone(), env: .Clear(env),
+            size: pty.WinSize.new(rows.to_u16(), cols.to_u16()),
+            raw_win_args: raw_command(attempt.family, args, state.win),
+        }) catch {
+            std.sys.IoError { .. } => continue,
+        }
+        return (child, attempt.family.clone())
+    }
+    fail std.sys.io(.NotFound, "shell")
+}
+
+priv fn shell_entry(id: str, name: str, login: bool) -> str {
+    "{\"id\":\"$id\",\"name\":\"$name\",\"supportsLogin\":$login}"
+}
+
+pub fn shells(reg: Registry) -> Reply needs { std.sys.Fs } {
+    // Look for files outside the registry lock.
+    let (defaults, search, win) = reg.inner.with_mutex { mut state =>
+        (state.shells.clone(), state.path.clone(), state.win)
+    }
+    let candidates = defaults.clone()
+    for shell in configured_shells(win) { candidates.push(shell.clone()) }
+    for id in shell_ids() { candidates.push(id.clone()) }
+    let known = shell_ids()
+    let found = Set.new<str>()
+    let entries: Vec<str> = []
+    let auto = false
+    let auto_login = false
+    for i in 0..candidates.len() {
+        let family = shell_family(candidates[i], win)
+        let wanted = !auto && i < defaults.len()
+        if family.is_empty() || (!wanted && (found.contains(family) || !known.contains(family))) { continue }
+        let present = for path in shell_paths(candidates[i], search, win) {
+            if std.sys.Fs.exists(path) ?? false { break true }
+        } else { false }
+        if !present { continue }
+        let login = login_flag(family, win).is_some()
+        if wanted {
+            auto = true
+            auto_login = login
+        }
+        if !known.contains(family) || !found.insert(family.clone()) { continue }
+        let name = match family {
+            "pwsh" => "PowerShell",
+            "powershell" => "Windows PowerShell",
+            "cmd" => "Command Prompt",
+            _ => family.clone(),
+        }
+        entries.push(shell_entry(family, name, login))
+    }
+    let list: Vec<str> = [shell_entry("auto", "Auto", auto_login)]
+    for entry in entries { list.push(entry.clone()) }
+    let body = std.text.join(list, ",")
+    Reply { status: 200, body: "[$body]" }
+}

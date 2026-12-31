@@ -1,0 +1,98 @@
+namespace ocschedule
+
+test "adding a check defaults to skipping duplicates but editing an opted out check keeps repeats" {
+    let (p,s,ctx,_) = scheduled(true)
+    for (patch,enabled) in [
+        (r#"{"check":"printf first"}"#,true),
+        (r#"{"checkOnChange":false}"#,false),
+        (r#"{"check":"printf edited"}"#,false),
+        (r#"{"name":"renamed"}"#,false),
+        (r#"{"checkOnChange":true}"#,true),
+        (r#"{"check":""}"#,false),
+        (r#"{"check":"printf again","checkOnChange":false}"#,false),
+    ] {
+        assert p.apply(s,ctx,"schedule.update","t",std.json.Value.parse(patch)?).reply.status == 200
+        p.config = std.json.Value.parse(p.config.encode())?
+        let exec = get(tasks(p)[0],"execution")
+        assert exec.get_view("checkOnChange").is_some() == enabled
+        assert yes(exec,"checkOnChange") == enabled
+    }
+}
+
+test "a changed check needs new approval even on a manual loop run" {
+    let p = fixture()
+    let ctx = context()
+    let s = caller()
+    ctx.local_execution = true
+    let file = Loop { path:"report.md",personal:false,
+        markdown:"---\nname: report\nschedule: \"0 9 * * *\"\nmodel: demo/small\ncheck: printf ok\nenabled: true\n---\nSummarize" }
+    let .Some((_,first)) = loop_identity(file,"UTC") else { assert false; return }
+    let approvals:std.json.Value = .Null
+    put(mut approvals,file.path,.Str(first.clone()))
+    put(mut p.config,"loopApprovals",approvals)
+    file.markdown = file.markdown.replace("printf ok","printf changed")
+    let .Some((_,second)) = loop_identity(file,"UTC") else { assert false; return }
+    assert first != second
+    file.fingerprint = second
+    ctx.loops = [file]
+    assert p.apply(s,ctx,"list","",.Null).reply.status == 200
+    let row = tasks(p)[0].clone()
+    assert !yes(row,"enabled")
+    assert p.apply(s,ctx,"run",text(row,"id"),.Null).reply.status == 409
+    assert get(p.config,"nativeScheduleClaims").is_null()
+}
+
+test "a saved folder wait with no next run survives restart beside a checked worktree task" {
+    let (p,s,ctx,alarms) = scheduled()
+    ctx.fresh_id = "tree"
+    let draft = std.json.Value.parse(r#"{"name":"branch","model":"provider/model","prompt":"build","cron":"*/10 * * * *","runInWorktree":true,"check":"printf changed","checkOnChange":true}"#)?
+    assert p.apply(s,ctx,"schedule.create","",draft).reply.status == 200
+    let list = tasks(p)
+    let index = find(list,"t")
+    let state = get(list[index],"state")
+    put(mut state,"waitingForFolder",.from_u64(alarms[0].due))
+    put(mut state,"lastStatus",.Str("queued"))
+    put(mut state,"nextRunAt",.Null)
+    put(mut list[index],"state",state)
+    store(mut p,list)
+    p.config = std.json.Value.parse(p.config.encode())?
+    assert p.supported(ctx)
+    s.access.now = alarms[0].due + 90000
+    let .Ok(resumed) = p.alarms(s,ctx,s.access.now) else { assert false; return }
+    let found = false
+    for alarm in resumed {
+        if alarm.key.id != "t" { continue }
+        found = true
+        assert alarm.waiting_folder && alarm.due == alarms[0].due
+        assert p.tick(s,ctx,alarm).effect is .Run { .. }
+        assert p.tick(s,ctx,alarm).reply.status == 409
+        assert get(get(tasks(p)[index],"state"),"waitingForFolder").is_null()
+    }
+    assert found && p.supported(ctx)
+    assert p.apply(s,ctx,"run","tree",.Null).reply.status == 503
+    ctx.local_execution = true
+    ctx.run_id = "new"
+    let .Run { key,.. } = p.apply(s,ctx,"run","tree",.Null).effect else { assert false; return }
+    p.keep_run("tree")
+    let claims = get(p.config,"nativeScheduleClaims")
+    let claim = get(claims,"tree")
+    put(mut claim,"directory",.Str("/worktrees/schedule-new"))
+    put(mut claim,"branch",.Str("schedule-new"))
+    put(mut claim,"treeStamp",.Str("trusted"))
+    put(mut claim,"checking",.Null)
+    put(mut claim,"checkDigest",.Str("digest"))
+    put(mut claims,"tree",claim)
+    put(mut p.config,"nativeScheduleClaims",claims)
+    assert p.supported(ctx)
+    let receipt = ocdispatch.Reply { status:200,json:r#"{"status":"running","sessionId":"ses_new","directory":"/worktrees/schedule-new"}"# }
+    assert p.settle(s,key,"new",.None,receipt).reply.status == 200
+    assert p.supported(ctx)
+    ctx.targets.push(Target { id:"ses_new",project:"p",directory:"/worktrees/schedule-new",archived:false })
+    assert p.before_created_send(s,ctx,key,"new","ses_new","/worktrees/schedule-new").status == 409
+    ctx.directories.push("/worktrees/schedule-new")
+    assert p.before_created_send(s,ctx,key,"new","ses_new","/worktrees/schedule-new").status == 200
+    let sent = ocdispatch.Reply { status:200,json:r#"{"status":"sent","sessionId":"ses_new","directory":"/worktrees/schedule-new"}"# }
+    assert p.settle(s,key,"new",.None,sent).reply.status == 200
+    let saved = tasks(p)
+    assert text(get(saved[find(saved,"tree")],"state"),"lastCheckDigest") == "digest"
+}

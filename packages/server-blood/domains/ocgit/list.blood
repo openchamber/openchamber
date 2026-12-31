@@ -1,0 +1,135 @@
+namespace ocgit
+
+pub fn branches(root: str) -> Response needs { std.sys.Fs, std.sys.Env } {
+    read_root(root, .Branches(.None))
+}
+
+/// A missing remote is unconfigured. A configured but unreachable remote keeps its cached refs.
+pub fn branches_live(root: str, heads: Map<str, Option<Vec<str>>>) -> Response needs { std.sys.Fs, std.sys.Env } {
+    read_root(root, .Branches(.Some(heads.clone())))
+}
+
+priv fn checked_out(repo: git.Repo) -> Set<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names = Set.new<str>()
+    let primary = metadata(repo.common_dir, "HEAD").trim()
+    let _ = names.insert(primary)
+    let dir = std.path.join(repo.common_dir, "worktrees")
+    if std.sys.Fs.exists(dir)? {
+        for entry in std.sys.Fs.list(dir)? {
+            let _ = names.insert(metadata(std.path.join(dir, entry.name), "HEAD").trim())
+        }
+    }
+    names
+}
+
+priv fn active(name: str, heads: Option<Map<str, Option<Vec<str>>>>) -> bool {
+    if !name.starts_with("remotes/") { return true }
+    let .Some(remotes) = heads else { return true }
+    let end = name.find_from("/", 8) catch { NotFound => return false }
+    let .Some(remote) = remotes.get_view(name[8..end]) else { return false }
+    let .Some(names) = remote else { return true }
+    names.contains(name[end + 1..name.len()])
+}
+
+priv fn tracking_label(repo: git.Repo, config: BranchConfig, id: git.Oid, mut store: git.object.Store) -> str needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+    if config.merge.is_empty() || (config.remote != "." && !config.remotes.contains(config.remote)) { return "" }
+    let name = if config.remote == "." { "refs/heads/${config.merge}" } else { "refs/remotes/${config.remote}/${config.merge}" }
+    let target: Option<git.Oid> = try git.refs.resolve_ref(repo, name)
+    let .Some(other) = target else { return "[gone] " }
+    let ahead = exclusive(id, [other], mut store)?
+    let behind = exclusive(other, [id], mut store)?
+    if ahead > 0 && behind > 0 { return "[ahead $ahead, behind $behind] " }
+    if ahead > 0 { return "[ahead $ahead] " }
+    if behind > 0 { return "[behind $behind] " }
+    ""
+}
+
+// The last value of a core setting, in lower case.
+priv fn core_setting(lines: Vec<str>, key: str) -> str {
+    let value = ""
+    let core = false
+    for raw in lines {
+        let line = std.text.ascii_lower_str(raw.trim())
+        if line.starts_with("[") {
+            core = line == "[core]"
+        } else if core {
+            let pos = line.find("=") catch { NotFound => continue }
+            if line[0..pos].trim() == key { value = line[pos + 1..line.len()].trim().clone() }
+        }
+    }
+    value
+}
+
+priv fn abbreviation(lines: Vec<str>, maximum: u64) -> u64 {
+    let length = match core_setting(lines, "abbrev") {
+        "false" | "no" | "off" | "0" => maximum,
+        value => std.num.parse_u64(value) ?? 7,
+    }
+    if length >= 4 && length <= maximum { length } else { 7 }
+}
+
+priv fn branch_list(repo: git.Repo, heads: Option<Map<str, Option<Vec<str>>>>) -> str needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+    let store = git.object.Store.open(repo)?
+    let lines = metadata(repo.common_dir, "config").lines()
+    let length = abbreviation(lines, repo.object_format()?.hex_len())
+    let current = ""
+    let branch = git.refs.head_branch(repo)?
+    if git.refs.resolve_head(repo)? is .Some(id) {
+        current = branch ?? id.short_hex(length)
+    }
+    let occupied = checked_out(repo)?
+    let defaults = Map.new<str, str>()
+    let all: Vec<str> = []
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("current", current)
+    w.key("branches")
+    w.begin_object()
+    for item in git.refs.list_refs(repo, "refs/")? {
+        let local = item.name.starts_with("refs/heads/")
+        if !local && !item.name.starts_with("refs/remotes/") { continue }
+        let name = if local { item.name[11..item.name.len()].clone() } else { item.name[5..item.name.len()].clone() }
+        if item.target is .Symbolic { target } {
+            let parts = name.split("/")
+            if !local && parts.len() == 3 && parts[2] == "HEAD" {
+                let prefix = "refs/remotes/${parts[1]}/"
+                if target.starts_with(prefix) {
+                    let _ = git.refs.resolve_ref(repo, target) catch {
+                        git.Error.RefNotFound => continue,
+                        git.Error.RefLoop => continue,
+                        _ => ?,
+                    }
+                    defaults.insert(parts[1].clone(), target[prefix.len()..target.len()].clone())
+                }
+            }
+            continue
+        }
+        let .Direct { oid } = item.target else { continue }
+        let commit = store.read_commit(oid)?
+        let selected = local && branch.is_some() && name == current
+        w.key(name)
+        w.begin_object()
+        w.field_bool("current", selected)
+        w.field_bool("linkedWorkTree", local && !selected && occupied.contains("ref: ${item.name}"))
+        w.field_str("name", name)
+        w.field_str("commit", oid.short_hex(length))
+        let label = if local { tracking_label(repo, branch_config(lines, name), oid, mut store)? } else { "" }
+        w.field_str("label", "$label${commit.summary}")
+        w.end_object()
+        if active(name, heads) { all.push(name) }
+    }
+    w.end_object()
+    if heads is .Some(remotes) {
+        for remote in remotes.keys_view() {
+            let .Some(names) = remotes.get(remote) ?? .None else { continue }
+            for name in names {
+                let full = "remotes/$remote/$name"
+                if !all.contains(full) { all.push(full) }
+            }
+        }
+    }
+    w.field("all", all)
+    w.field("defaultBranches", defaults)
+    w.end_object()
+    std.json.Writer.finish(move w)
+}

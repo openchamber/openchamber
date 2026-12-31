@@ -24,6 +24,7 @@ import { ReviewScopeAccordion, type StackedEntryHandles } from './ReviewScopeAcc
 import { ReviewScopeDrillPane } from './ReviewScopeDrillPane';
 import { useStackedLiveRows } from '@/hooks/useStackedLiveRows';
 import { useDiffViewComparisons } from '../diffView/useDiffViewComparisons';
+import { useDiffLayout } from '../diffView/diffLayout';
 import { useDiffViewEditor } from '../diffView/useDiffViewEditor';
 import { useReviewScopeDiffNavigation } from './useReviewScopeDiffNavigation';
 import { useAnswerCommentJump, useCommentJumpComparison } from '@/hooks/useReviewScopeCommentJump';
@@ -52,6 +53,7 @@ import { useWalkthroughStore } from '@/stores/useWalkthroughStore';
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
+import { FOCUS_REGION } from '@/lib/pointerFocus';
 import type { WalkthroughTarget } from '@/lib/walkthrough/types';
 
 interface UnifiedReviewScopeViewProps {
@@ -119,8 +121,6 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
   const openContextFileAtLine = useUIStore((state) => state.openContextFileAtLine);
   const pendingTurnDiffFile = useUIStore((state) => state.pendingTurnDiffFile);
   const setPendingTurnDiffFile = useUIStore((state) => state.setPendingTurnDiffFile);
-  const diffLayoutPreference = useUIStore((state) => state.diffLayoutPreference);
-  const diffFileLayout = useUIStore((state) => state.diffFileLayout);
   const setDiffLayoutForAllFiles = useUIStore((state) => state.setDiffLayoutForAllFiles);
   const diffWrapLines = useUIStore((state) => state.diffWrapLines);
   const setDiffWrapLines = useUIStore((state) => state.setDiffWrapLines);
@@ -161,8 +161,8 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
     prChangeRequestTerm, commitComparison, selectedCommitHash, chooseCommit, branches, setBaseOverride, clearBaseOverride,
     qualifiedBranchBase, branchBaseSource, isBranchBaseResolved, shownBaseMissing, showBranchOption, setComparisonRetryRevision,
     commentOrigin, changeRequestReview, reviewProvider, comparison, commitFiles, commitFilesError, branchFiles,
-    branchFilesError, fetchComparisonDiffEntry, loadFullComparisonDiff, comparisonDiffData, comparisonRangeKey, branchFileCount,
-    comparisonPathRevisions, changedFiles,
+    branchFilesError, fetchComparisonDiffEntry, loadFullComparisonDiff, readComparisonPatch, comparisonDiffData, comparisonRangeKey, branchFileCount,
+    comparisonPathRevisions, changedFiles, commentScope,
   } = useDiffViewComparisons({
     currentSessionId: turnSessionId,
     rootDirectory,
@@ -184,6 +184,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
     commitLimit,
     allRefs: graphMode,
     commentJump,
+    commentSurface: 'panel:',
   });
 
   const prDescriptor = useSourceControlProvider(prComparison.provider);
@@ -257,10 +258,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
     scrollTo(path);
   }, [expandTurnFile, scrollTo]);
 
-  const effectiveLayout: 'inline' | 'side-by-side' = diffLayoutPreference === 'side-by-side' ? 'side-by-side' : 'inline';
-  const getLayoutForFile = React.useCallback((path: string): 'inline' | 'side-by-side' => {
-    return diffFileLayout[path] ?? effectiveLayout;
-  }, [diffFileLayout, effectiveLayout]);
+  const { getLayoutForFile, modifiedFileLayout } = useDiffLayout();
 
   const handleToggleFileExpanded = React.useCallback((path: string, expanded: boolean) => {
     if (expanded) setSelectedFilePath(path);
@@ -316,7 +314,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
     }
   }, [visibleFiles, expandedFiles.size]);
 
-  const noopRegisterRef = React.useCallback(() => {}, []);
+  const noop = React.useCallback(() => {}, []);
 
   const filesShown = changedFiles.length > 0
     && (activeDiffScope === 'commit' ? commitDrilled && Boolean(selectedCommitHash)
@@ -411,20 +409,20 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
     return (
       <MultiFileDiffEntry
         key={`${activeDiffScope}:${selectedCommitHash ?? ''}:${file.path}`}
-        visible={visible}
+        visible={visible && isExpanded}
         directory={effectiveDirectory}
         file={file}
-        layout={getLayoutForFile(file.path)}
+        layout={getLayoutForFile(file)}
         wrapLines={diffWrapLines}
         hideWhitespace={diffHideWhitespace}
         isSelected={false}
         isExpanded={isExpanded}
         isMounted={isExpanded}
         singleFile={singleFile}
-        onSelect={() => {}}
+        onSelect={noop}
         onExpandedChange={singleFile ? () => {} : handleToggleFileExpanded}
         {...handles}
-        registerSectionRef={noopRegisterRef}
+        registerSectionRef={noop}
         showOpenInEditorAction
         isOpeningInEditor={openingEditorFilePath === file.path}
         onOpenInEditor={handleOpenInEditor}
@@ -432,8 +430,10 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
         initialDiffData={initialDiffData}
         comparisonDiff={isComparison ? (comparisonDiffData.get(file.path) ?? EMPTY_COMPARISON_DIFF) : undefined}
         commentOrigin={activeDiffScope === 'turn' ? turnOrigin : commentOrigin}
+        commentScope={commentScope}
         onRetryComparisonDiff={isComparison ? handleRetryComparisonDiff : undefined}
         loadFullComparisonDiff={isComparison ? loadFullComparisonDiff : undefined}
+        readComparisonPatch={isComparison ? readComparisonPatch : undefined}
         fullContext={isComparison && showsWholeFile(file.path)}
         readOnlyActions
         hunkActionsEnabled={false}
@@ -569,7 +569,6 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
         setDrilledCommit(null);
         setFocusTarget('list');
       }}
-      onCopyHash={onCopyCommitHash}
     />
   ) : null;
 
@@ -735,12 +734,13 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
                   size="sm"
                   onClick={onStartReview}
                   disabled={reviewSubmitting}
+                  aria-busy={reviewSubmitting}
                   className="git-header__review-button h-7 shrink-0 gap-1.5 px-2"
                   aria-label={t('diffView.actions.reviewAria')}
                 >
                   {reviewSubmitting
                     ? <Icon name="loader-4" className="size-4 animate-spin" />
-                    : <Icon name="search-eye" className="size-4 text-[var(--primary-text)]" />}
+                    : <Icon name="search-eye" className="size-4" />}
                   <span className="git-header__review-label typography-ui-label">{t('chat.work.reviewHint.aiReview')}</span>
                 </Button>
               </TooltipTrigger>
@@ -773,7 +773,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
             onToggleWrapLines={() => setDiffWrapLines(!diffWrapLines)}
             diffHideWhitespace={diffHideWhitespace}
             onToggleHideWhitespace={() => setDiffHideWhitespace(!diffHideWhitespace)}
-            currentLayoutForAllFiles={effectiveLayout}
+            currentLayoutForAllFiles={modifiedFileLayout}
             onLayoutChange={handleHeaderLayoutChange}
             showExpandCollapseAll={showExpandCollapseInToolbar && !isWide}
             anyExpanded={expandedFiles.size > 0}
@@ -789,7 +789,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
         </div>
       </ContextPanelHeaderToolbar>
 
-      <div ref={findRootRef} tabIndex={-1} data-find-surface="" className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div ref={findRootRef} tabIndex={-1} {...FOCUS_REGION} data-find-surface="" className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         <GitDiffFindBar find={diffFind} focusNonce={findFocusNonce} />
         {renderBody()}
       </div>

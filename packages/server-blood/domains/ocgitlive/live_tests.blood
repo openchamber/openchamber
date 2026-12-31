@@ -1,0 +1,13 @@
+namespace ocgitlive
+
+test "deny untrusted and cancelled reads before opening Git metadata" {
+    provide { Native } {
+        let cancel = Cancel.new()
+        let access = Access { trusted: false, scope: "scope", anonymous: [] }
+        let denied: Result<Map<str, Option<Vec<str>>>, Error> = try heads("/absent", access, cancel)
+        assert(denied is .Err(.Denied))
+        cancel.abort()
+        let stopped: Result<Map<str, Option<Vec<str>>>, Error> = try heads("/absent", access, cancel)
+        assert(stopped is .Err(.Cancelled))
+    }
+}

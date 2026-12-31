@@ -1,0 +1,71 @@
+namespace core
+
+priv fn projected_object(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_type(c.env, value)? == .Object && !core.napi.js_is_array(c.env, value)?
+}
+
+priv fn projected_holder(c: Call, holder: u64, id_key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !projected_object(c, holder)? { return holder }
+    let id = c.get(holder, id_key)?
+    if core.napi.js_type(c.env, id)? != .Text { return holder }
+    let parent = c.call(c.arg(1), c.undefined(), [id])?
+    if core.napi.js_type(c.env, parent)? == .Null { return holder }
+    let metadata = c.get(holder, "metadata")?
+    if !projected_object(c, metadata)? { return holder }
+    let original = c.get(metadata, "openchamber")?
+    if !projected_object(c, original)? || !projected_object(c, c.get(original, "remoteOwner")?)? { return holder }
+    let nested = c.call(c.arg(2), c.undefined(), [original])?
+    let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "deleteProperty", [nested, c.string("remoteOwner")?])?
+    c.set(nested, "kind", c.string("operator-child")?)?
+    c.set(nested, "parentID", parent)?
+    let copy = c.call(c.arg(2), c.undefined(), [metadata])?
+    c.set(copy, "openchamber", nested)?
+    let out = c.call(c.arg(2), c.undefined(), [holder])?
+    c.set(out, "metadata", copy)?
+    out
+}
+
+pub fn projected_parent(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    projected_holder(c, c.arg(0), "id")?
+}
+
+pub fn projected_event(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let payload = c.arg(0)
+    if !projected_object(c, payload)? { return payload }
+    let kind = c.get(payload, "type")?
+    if !core.napi.js_is(c.env, kind, "session.created")? && !core.napi.js_is(c.env, kind, "session.updated")? &&
+        !core.napi.js_is(c.env, kind, "session.metadata.updated")? { return payload }
+    let data = c.get(payload, "data")?
+    if !projected_object(c, data)? { return payload }
+    let input = c.get(data, "info")?
+    let info = projected_holder(c, input, "id")?
+    let projected = projected_holder(c, data, "sessionID")?
+    if core.napi.js_same(c.env, data, projected)? && core.napi.js_same(c.env, info, input)? { return payload }
+    let event = c.call(c.arg(2), c.undefined(), [payload])?
+    if core.napi.js_type(c.env, info)? != .Undefined {
+        projected = c.call(c.arg(2), c.undefined(), [projected])?
+        c.set(projected, "info", info)?
+    }
+    c.set(event, "data", projected)?
+    event
+}
+
+pub fn spaces_device(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let model = c.arg(0)
+    for (pattern, icon) in [
+        ("raspberry pi", "raspberry-pi"), ("^macbook", "laptop"), ("^imac", "monitor"),
+        ("^mac(mini|studio)", "mini"), ("^macpro", "tower"),
+        ("amazon ec2|google compute engine|digitalocean|openstack", "cloud"),
+        ("virtual machine|vmware|virtualbox|qemu|kvm", "server"),
+    ] {
+        if remote_test(c, model, pattern)? { return c.string(icon)? }
+    }
+    let number = c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [c.arg(1)])?
+    let chassis = core.napi.js_f64(c.env, number)?
+    let icon = if chassis == 8.0 || chassis == 9.0 || chassis == 10.0 || chassis == 14.0 || chassis == 31.0 || chassis == 32.0 { "laptop" }
+        else if chassis == 13.0 { "monitor" }
+        else if chassis == 35.0 || chassis == 36.0 { "mini" }
+        else if chassis == 3.0 || chassis == 4.0 || chassis == 5.0 || chassis == 6.0 || chassis == 7.0 { "tower" }
+        else { "server" }
+    c.string(icon)?
+}

@@ -1,7 +1,7 @@
 import { EventEmitter } from 'events';
 import { Readable, Writable } from 'node:stream';
 import path from 'path';
-import { copyFile, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import * as nativeFs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { execFileSync, spawn as nodeSpawn } from 'node:child_process';
@@ -3224,14 +3224,14 @@ describe('fs stat directory error handling', () => {
       await mkdir(path.join(directory, 'fs'));
       await mkdir(path.join(directory, 'git'));
       await mkdir(path.join(directory, 'shared'));
-      const helpers = ['routes', 'canonical-path', 'workspace-target', 'byte-range', 'preview-bridge', 'file-response-headers', 'workspace-file-names', 'relative-path-query', 'content-search', 'search', 'windows-shell-open', 'exec-jobs', 'exec-output', 'exec-command', 'text-encoding', 'text-read', 'text-write', 'text-file-routes', 'git-directories', 'reveal-routes', 'reverted-folders', 'removal-routes'];
+      const helpers = (await readdir(new URL('./', import.meta.url))).filter((name) => name.endsWith('.ts') && !name.includes('.test.'));
       const require = createRequire(import.meta.url);
       const compiler = path.join(path.dirname(require.resolve('typescript/package.json')), 'bin/tsc');
       execFileSync(process.execPath, [
         compiler, '--ignoreConfig', '--noCheck', '--noResolve', '--target', 'ES2022', '--module', 'ESNext',
         '--rootDir', fileURLToPath(new URL('../', import.meta.url)),
         '--outDir', directory,
-        ...helpers.map((name) => fileURLToPath(new URL(`./${name}.ts`, import.meta.url))),
+        ...helpers.map((name) => fileURLToPath(new URL(`./${name}`, import.meta.url))),
         fileURLToPath(new URL('../git/redaction.ts', import.meta.url)),
         fileURLToPath(new URL('../git/git-launch.ts', import.meta.url)),
         fileURLToPath(new URL('../git/ignored-paths.ts', import.meta.url)),
@@ -3938,7 +3938,7 @@ describe('GET /api/fs/find-by-name', () => {
     }
   });
 
-  const lookup = async (name) => {
+  const lookup = async (name, query = {}) => {
     const { spawn } = await import('node:child_process');
     const { app, getRoute } = createRouteRegistry();
     registerFsRoutes(app, {
@@ -3954,9 +3954,21 @@ describe('GET /api/fs/find-by-name', () => {
       openchamberUserConfigRoot: '/home/user/.config',
     });
     const res = createMockResponse();
-    await getRoute('GET', '/api/fs/find-by-name')({ query: { name }, headers: {} }, res);
+    await getRoute('GET', '/api/fs/find-by-name')({ query: { name, ...query }, headers: {} }, res);
     return res.body;
   };
+
+  it('reports a folder git cannot list as a failure, not as no match', async () => {
+    await rm(path.join(repo, '.git'), { recursive: true, force: true });
+    expect(await lookup('README.md')).toEqual({ error: 'Could not list the workspace files' });
+  });
+
+  it('leaves deleted tracked files out of a live lookup only', async () => {
+    execFileSync('git', ['add', '-A'], { cwd: repo });
+    await rm(path.join(repo, 'lib/util.ts'));
+    expect((await lookup('util.ts')).paths).toHaveLength(2);
+    expect(await lookup('util.ts', { live: 'true' })).toEqual({ paths: [path.join(repo, 'src/util.ts')] });
+  });
 
   it('resolves a relative path suffix the way an agent writes it', async () => {
     expect(await lookup('src/util.ts')).toEqual({ paths: [path.join(repo, 'src/util.ts')] });

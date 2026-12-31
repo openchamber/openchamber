@@ -1,0 +1,60 @@
+namespace ocproxy
+
+test "session page and message cursor keep their original wire encoding" {
+    let path = "/api/session/ses_1/message"
+    let query = "cursor=a%2Bb%3D&order=desc&limit=2"
+    let .Some(page) = plan(1234, "/a б", Read { path, query }) else { assert false; return }
+    assert page.url == "http://127.0.0.1:1234/api/session/ses_1/message?cursor=a%2Bb%3D&order=desc&limit=2"
+    assert !page.stream
+    assert page.headers[0].value == "%2Fa%20%D0%B1"
+    assert candidate("/api/session/active")
+    assert candidate("/api/session/ses_1")
+    assert candidate("/api/session/ses_1/message/msg_2")
+    assert plan(1234, "/a", Read { path: "/api/session", query: "directory=%2Fa&parentID=null&search=a+b" }).is_some()
+    assert plan(1234, "/a b", Read { path: "/api/session", query: "directory=%2Fa+b" }).is_some()
+    assert matches_directory("/a б!*'()~", "%2Fa%20%D0%B1!*'()~")
+    assert !matches_directory("/a b", "%2Fa+b")
+    assert !matches_directory("/a", "%2Fa%2F..")
+    assert !matches_directory("", "")
+}
+
+test "session assets preserve badge filters and gallery cursors without widening project access" {
+    let path = "/api/experimental/session/ses_1/asset"
+    for query in ["type=image&order=desc&distinct=true&counts=true&limit=1",
+        "type=image&type=video&order=desc&limit=100&cursor=a%2Bb%3D&source=user&messageID=msg_2"] {
+        let .Some(page) = plan(1234, "/a", Read { path: path.clone(), query: query.clone() }) else { assert false; return }
+        assert page.url == "http://127.0.0.1:1234$path?$query"
+        assert page.headers[0].value == "%2Fa"
+    }
+    for query in ["directory=%2Fb", "location%5Bdirectory%5D=%2Fb", "url=https://example.net"] {
+        assert plan(1234, "/a", Read { path: path.clone(), query: query.clone() }).is_none()
+    }
+    assert !candidate("/api/experimental/session/ses_1%2Fother/asset")
+    assert !candidate("/api/experimental/session/ses_1/export")
+    assert !candidate("$path/extra")
+}
+
+test "global events use the v2 endpoint and preserve replay and type filters" {
+    let .Some(p) = plan(1234, "/p", Read {
+        path: "/api/global/event", query: "types=a&origin=own&types=b", last_event_id: "evt_1",
+    }) else { assert false; return }
+    assert p.stream
+    assert p.url == "http://127.0.0.1:1234/api/event?types=a&types=b"
+    assert p.headers[1].value == "text/event-stream"
+    assert p.headers[4].name == "last-event-id"
+    assert p.headers[4].value == "evt_1"
+}
+
+test "reject route escapes, location overrides, runtime tokens and injected headers" {
+    for path in ["/api/session/", "/api/session/..", "/api/session/ses_1%2Fprompt",
+        "/api/session/ses_1/prompt", "/api/session/ses_1/message/../agent",
+        "/api/session/ses_1/message/", "//example.net/api/event", "/api/event/ws"] {
+        assert !candidate(path)
+    }
+    for query in ["location%5Bdirectory%5D=%2Fother", "directory=%2Fa&directory=%2Fb",
+        "oc_url_token=abc", "cursor=x#fragment", "cursor=x\r\nHost:other", "url=https://example.net"] {
+        assert plan(1234, "/a", Read { path: "/api/session", query: query.clone() }).is_none()
+    }
+    assert plan(1234, "/a", Read { path: "/api/event", last_event_id: "a\r\nx-header:1" }).is_none()
+    assert plan(0, "/a", Read { path: "/api/event" }).is_none()
+}

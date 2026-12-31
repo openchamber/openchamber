@@ -1,8 +1,10 @@
 import * as React from 'react';
-import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
+import { Button, ButtonFeedback } from '@/components/ui/button';
+import { useConfirmDialog } from '@/components/ui/confirm-dialog';
+import { Switch } from '@/components/ui/switch';
 import { toast } from '@/components/ui';
 import { Icon } from "@/components/icon/Icon";
+import { StableLabel } from '@/components/ui/StableLabel';
 import { Spinner } from "@/components/ui/spinner";
 import type { IconName } from "@/components/icon/icons";
 import { useUIStore } from '@/stores/useUIStore';
@@ -14,7 +16,7 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { refreshGlobalSessions, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
-import { openSessionFromRoute } from '@/lib/router/openSessionFromRoute';
+import { openSession } from '@/lib/router/openSessionFromRoute';
 import { PROJECT_ICON_MAP, resolveProjectColor, ProjectIconImage } from '@/lib/projectMeta';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { cn, formatDirectoryName } from '@/lib/utils';
@@ -24,8 +26,10 @@ import {
   deleteScheduledTask,
   deleteScheduledTaskLoopFile,
   fetchScheduledTasks,
-  runScheduledTaskNow,
   ScheduledTaskBusyError,
+  ScheduledTaskSettledError,
+  ScheduledTaskUncertainError,
+  ScheduledTaskWaitingError,
   setLoopScheduledTaskEnabled,
   upsertScheduledTask,
   type ScheduledTask,
@@ -49,6 +53,7 @@ import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { formatSchedule } from './scheduledTaskSchedule';
 import { RunHereButton, ScheduledTaskRunnerLine } from './ScheduledTaskRunner';
 import { useAccountDevices } from './scheduledTaskDevice';
+import { useScheduledTaskRunRequest } from './useScheduledTaskRunRequest';
 
 
 const TaskModelLine: React.FC<{ task: ScheduledTask }> = ({ task }) => {
@@ -81,6 +86,8 @@ const TaskModelLine: React.FC<{ task: ScheduledTask }> = ({ task }) => {
 };
 
 
+const WAITING_TOAST_MS = 15_000;
+
 const formatClockTime = (value: number | undefined, timeFormatPreference: TimeFormatPreference): string => {
   if (!value || !Number.isFinite(value)) {
     return '';
@@ -96,27 +103,27 @@ const formatRelativeTime = (value: number | undefined, t: ReturnType<typeof useI
   const abs = Math.abs(diff);
   const minute = 60_000;
   const hour = 60 * minute;
-  const day = 24 * hour;
   const future = diff >= 0;
   if (abs < minute) {
     return future ? t('sessions.scheduledTasks.dialog.relativeTime.inLessThanOneMinute') : t('sessions.scheduledTasks.dialog.relativeTime.justNow');
   }
-  if (abs < hour) {
-    const m = Math.round(abs / minute);
+  const minutes = Math.round(abs / minute);
+  if (minutes < 60) {
     return future
-      ? t('sessions.scheduledTasks.dialog.relativeTime.inMinutes', { count: m })
-      : t('sessions.scheduledTasks.dialog.relativeTime.minutesAgo', { count: m });
+      ? t('sessions.scheduledTasks.dialog.relativeTime.inMinutes', { count: minutes })
+      : t('sessions.scheduledTasks.dialog.relativeTime.minutesAgo', { count: minutes });
   }
-  if (abs < day) {
-    const h = Math.floor(abs / hour);
-    const m = Math.round((abs % hour) / minute);
+  if (minutes < 24 * 60) {
+    const h = Math.floor(minutes / 60);
+    const m = minutes % 60;
     const body = m > 0 ? `${h}h ${m}m` : `${h}h`;
     return future
       ? t('sessions.scheduledTasks.dialog.relativeTime.inDuration', { duration: body })
       : t('sessions.scheduledTasks.dialog.relativeTime.durationAgo', { duration: body });
   }
-  const d = Math.floor(abs / day);
-  const h = Math.round((abs % day) / hour);
+  const hours = Math.round(abs / hour);
+  const d = Math.floor(hours / 24);
+  const h = hours % 24;
   const body = h > 0 ? `${d}d ${h}h` : `${d}d`;
   return future
     ? t('sessions.scheduledTasks.dialog.relativeTime.inDuration', { duration: body })
@@ -125,11 +132,11 @@ const formatRelativeTime = (value: number | undefined, t: ReturnType<typeof useI
 
 type StatusTone = 'success' | 'error' | 'warning' | 'muted';
 
-type TaskStatusMeta = { tone: StatusTone; Icon: IconName; spin?: boolean };
+type TaskStatusMeta = { tone: StatusTone; Icon: IconName };
 const STATUS_META = {
   success: { tone: 'success', Icon: 'checkbox-circle' },
   error: { tone: 'error', Icon: 'error-warning' },
-  running: { tone: 'warning', Icon: 'loader-4', spin: true },
+  running: { tone: 'warning', Icon: 'loader-4' },
   idle: { tone: 'muted', Icon: 'pulse' },
   queued: { tone: 'warning', Icon: 'pulse' },
   sent: { tone: 'success', Icon: 'checkbox-circle' },
@@ -166,12 +173,13 @@ export function ScheduledTasksView({ layout, onLeave }: {
   const timeFormatPreference = useUIStore((state) => state.timeFormatPreference);
   const storedProjects = useProjectsStore((state) => state.projects);
   const projects = useProjectsInSidebarOrder(storedProjects);
-  const activeProject = useProjectsStore((state) => state.getActiveProject());
+  const activeProjectID = useProjectsStore((state) => state.getActiveProject()?.id ?? '');
   const homeDirectory = useDirectoryStore((state) => state.homeDirectory);
   const { currentTheme } = useThemeSystem();
 
   const [selectedProjectID, setSelectedProjectID] = React.useState<string>('');
   const selectedProjectRef = React.useRef<string>('');
+  const pickedProjectRef = React.useRef<{ projectID: string; activeProjectID: string } | null>(null);
   const listOwnerRef = React.useRef<string>('');
   const [taskRequestGate] = React.useState(createTaskRequestGate);
   const editorOwnerRef = React.useRef<string>('');
@@ -179,8 +187,10 @@ export function ScheduledTasksView({ layout, onLeave }: {
   const [loading, setLoading] = React.useState(true);
   const [editorOpen, setEditorOpen] = React.useState(false);
   const [editorTask, setEditorTask] = React.useState<ScheduledTask | null>(null);
-  const [mutatingTaskID, setMutatingTaskID] = React.useState<string | null>(null);
+  const [mutating, setMutating] = React.useState<{ taskID: string; action: 'toggle' | 'delete' | 'run' } | null>(null);
   const chatsAvailable = !isVSCodeRuntime();
+  const { confirm, dialog: confirmDialog } = useConfirmDialog();
+  const { requestRun, dismissSendAgain, sendAgainDialog } = useScheduledTaskRunRequest(listOwnerRef, selectedProjectRef);
   const accountDevices = useAccountDevices(tasks);
   const { counts, countsSettled, recordCount } = useScheduledTaskCounts();
 
@@ -223,9 +233,10 @@ export function ScheduledTasksView({ layout, onLeave }: {
   }, [projectName, currentTheme.metadata.variant, currentTheme.colors.surface.foreground]);
 
   const selectProjectScope = React.useCallback((nextProjectID: string) => {
+    if (nextProjectID !== selectedProjectRef.current) dismissSendAgain();
     selectedProjectRef.current = nextProjectID;
     setSelectedProjectID(nextProjectID);
-  }, []);
+  }, [dismissSendAgain]);
 
   const commitTaskList = React.useCallback((projectID: string, nextTasks: ScheduledTask[]) => {
     if (!mayCommitTaskList(projectID, selectedProjectRef.current)) {
@@ -278,15 +289,17 @@ export function ScheduledTasksView({ layout, onLeave }: {
   }, [commitTaskList, recordCount, taskRequestGate, t]);
 
   React.useEffect(() => {
-    const preferredProjectID = activeProject?.id || storedProjects[0]?.id || (chatsAvailable ? CHAT_DRAFT_PROJECT_ID : '');
-    selectProjectScope(preferredProjectID);
-    if (preferredProjectID) {
-      void reloadTasks(preferredProjectID);
-    } else {
-      commitTaskList('', []);
-      setLoading(false);
-    }
-  }, [activeProject, storedProjects, chatsAvailable, reloadTasks, selectProjectScope, commitTaskList]);
+    const picked = pickedProjectRef.current;
+    const keepsPick = picked !== null && picked.activeProjectID === activeProjectID && (picked.projectID === CHAT_DRAFT_PROJECT_ID
+      ? chatsAvailable
+      : storedProjects.some((project) => project.id === picked.projectID));
+    if (!keepsPick) pickedProjectRef.current = null;
+    const nextProjectID = keepsPick
+      ? picked.projectID
+      : activeProjectID || storedProjects[0]?.id || (chatsAvailable ? CHAT_DRAFT_PROJECT_ID : '');
+    selectProjectScope(nextProjectID);
+    void reloadTasks(nextProjectID);
+  }, [activeProjectID, storedProjects, chatsAvailable, reloadTasks, selectProjectScope]);
 
   React.useEffect(() => {
     let timeoutID: ReturnType<typeof setTimeout> | null = null;
@@ -340,7 +353,7 @@ export function ScheduledTasksView({ layout, onLeave }: {
     if (!projectID) {
       return;
     }
-    setMutatingTaskID(task.id);
+    setMutating({ taskID: task.id, action: 'toggle' });
     setTasks((prev) => prev.map((item) => (item.id === task.id ? { ...item, enabled, loopApproval: undefined } : item)));
     try {
       if (task.loopFile) {
@@ -353,7 +366,7 @@ export function ScheduledTasksView({ layout, onLeave }: {
       toast.error(error instanceof Error ? error.message : t('sessions.scheduledTasks.dialog.toast.updateFailed'));
       await reloadTasks(projectID, { silent: true });
     } finally {
-      setMutatingTaskID(null);
+      setMutating(null);
     }
   }, [reloadTasks, t]);
 
@@ -362,14 +375,20 @@ export function ScheduledTasksView({ layout, onLeave }: {
     if (!projectID) {
       return;
     }
-    const confirmed = window.confirm(task.loopFile
-      ? t('sessions.scheduledTasks.dialog.confirm.deleteLoopFile', { taskName: task.name })
-      : t('sessions.scheduledTasks.dialog.confirm.deleteTask', { taskName: task.name }));
+    const confirmed = await confirm({
+      title: t('sessions.scheduledTasks.dialog.actions.deleteAria', { taskName: task.name }),
+      message: task.loopFile
+        ? t('sessions.scheduledTasks.dialog.confirm.deleteLoopFile', { taskName: task.name })
+        : t('sessions.scheduledTasks.dialog.confirm.deleteTask', { taskName: task.name }),
+      object: task.name,
+      action: t('sessions.sidebar.bulkActions.delete'),
+      destructive: true,
+    });
     if (!confirmed) {
       return;
     }
 
-    setMutatingTaskID(task.id);
+    setMutating({ taskID: task.id, action: 'delete' });
     try {
       if (task.loopFile) {
         await deleteScheduledTaskLoopFile(projectID, task.id);
@@ -381,9 +400,9 @@ export function ScheduledTasksView({ layout, onLeave }: {
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t('sessions.scheduledTasks.dialog.toast.deleteFailed'));
     } finally {
-      setMutatingTaskID(null);
+      setMutating(null);
     }
-  }, [reloadTasks, t]);
+  }, [confirm, reloadTasks, t]);
 
   const handleEditTask = React.useCallback((task: ScheduledTask) => {
     if (!task.loopFile) {
@@ -401,24 +420,30 @@ export function ScheduledTasksView({ layout, onLeave }: {
     onLeave('file');
   }, [projects, onLeave]);
 
-  const openLastRunSession = React.useCallback((task: ScheduledTask) => {
-    const sessionId = task.state?.lastSessionId;
-    if (!sessionId) return;
-    void openSessionFromRoute(sessionId);
+  const openRunSession = React.useCallback((sessionId: string) => {
+    void openSession(sessionId);
     if (!useGlobalSessionsStore.getState().entityById.has(sessionId)) {
-      void refreshGlobalSessions().then(() => openSessionFromRoute(sessionId));
+      void refreshGlobalSessions().then(() => openSession(sessionId));
     }
     onLeave('session');
   }, [onLeave]);
+
+  const openLastRunSession = React.useCallback((task: ScheduledTask) => {
+    if (task.state?.lastSessionId) openRunSession(task.state.lastSessionId);
+  }, [openRunSession]);
 
   const handleRunNow = React.useCallback(async (task: ScheduledTask) => {
     const projectID = listOwnerRef.current;
     if (!projectID) {
       return;
     }
-    setMutatingTaskID(task.id);
+    setMutating({ taskID: task.id, action: 'run' });
     try {
-      const { sessionId, directory, persistError, skipped } = await runScheduledTaskNow(projectID, task.id);
+      const run = await requestRun(projectID, task);
+      if (!run) {
+        return;
+      }
+      const { sessionId, directory, persistError, skipped, waitsForInbox } = run;
       if (skipped) {
         await reloadTasks(projectID, { silent: true });
         toast.info(skipped);
@@ -428,7 +453,9 @@ export function ScheduledTasksView({ layout, onLeave }: {
         reloadTasks(projectID, { silent: true }),
         refreshGlobalSessions(),
       ]);
-      if (persistError) {
+      if (waitsForInbox) {
+        toast.info(t('sessions.scheduledTasks.dialog.toast.queuedBehindMessages'), { duration: WAITING_TOAST_MS });
+      } else if (persistError) {
         toast.warning(t('sessions.scheduledTasks.dialog.toast.startedPersistWarning'));
       } else {
         toast.success(t('sessions.scheduledTasks.dialog.toast.started'));
@@ -439,6 +466,16 @@ export function ScheduledTasksView({ layout, onLeave }: {
         onLeave('session');
       }
     } catch (error) {
+      if (error instanceof ScheduledTaskBusyError && error.waitsForInbox) {
+        const targetSessionId = task.targetSessionId;
+        toast.info(t('sessions.scheduledTasks.dialog.toast.queuedBehindMessages'), {
+          duration: WAITING_TOAST_MS,
+          ...(targetSessionId && {
+            action: { label: t('sessions.scheduledTasks.dialog.actions.openSession'), onClick: () => openRunSession(targetSessionId) },
+          }),
+        });
+        return;
+      }
       if (error instanceof ScheduledTaskBusyError) {
         const startedAt = task.state?.lastRunAt;
         const message = error.busy === 'queued'
@@ -451,11 +488,27 @@ export function ScheduledTasksView({ layout, onLeave }: {
           : undefined);
         return;
       }
+      if (error instanceof ScheduledTaskWaitingError) {
+        toast.info(error.taskChanged
+          ? t('sessions.scheduledTasks.dialog.toast.waitingInSessionChanged')
+          : t('sessions.scheduledTasks.dialog.toast.waitingInSession'), {
+          duration: WAITING_TOAST_MS,
+          action: { label: t('sessions.scheduledTasks.dialog.actions.openSession'), onClick: () => openRunSession(error.sessionId) },
+        });
+        return;
+      }
+      if (error instanceof ScheduledTaskUncertainError || error instanceof ScheduledTaskSettledError) {
+        await reloadTasks(projectID, { silent: true });
+        toast.info(error instanceof ScheduledTaskSettledError
+          ? t('sessions.scheduledTasks.dialog.toast.sendAgainSettled')
+          : t('sessions.scheduledTasks.dialog.toast.sendAgainChanged'));
+        return;
+      }
       toast.error(error instanceof Error ? error.message : t('sessions.scheduledTasks.dialog.toast.runFailed'));
     } finally {
-      setMutatingTaskID(null);
+      setMutating((current) => (current?.taskID === task.id ? null : current));
     }
-  }, [projects, reloadTasks, onLeave, t, timeFormatPreference, openLastRunSession]);
+  }, [projects, reloadTasks, requestRun, onLeave, t, timeFormatPreference, openLastRunSession, openRunSession]);
 
   const chatsLabel = (
     <span className="inline-flex min-w-0 items-center gap-1.5">
@@ -475,29 +528,26 @@ export function ScheduledTasksView({ layout, onLeave }: {
   };
 
   const selectProject = (nextProjectID: string) => {
+    pickedProjectRef.current = { projectID: nextProjectID, activeProjectID };
     selectProjectScope(nextProjectID);
-    if (nextProjectID) {
-      void reloadTasks(nextProjectID);
-    } else {
-      commitTaskList('', []);
-      setLoading(false);
-    }
+    void reloadTasks(nextProjectID);
   };
 
   const tasksList = (
       <div className="min-h-[280px]">
       {loading ? (
         <div className="flex items-center gap-2 typography-meta text-muted-foreground">
-          <Icon name="loader-4" className="h-4 w-4 animate-spin" /> {t('sessions.scheduledTasks.dialog.loading')}
+          <Spinner className="h-4 w-4" /> {t('sessions.scheduledTasks.dialog.loading')}
         </div>
       ) : tasks.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-border p-4 typography-meta text-muted-foreground">
+        <div className="oc-tile rounded-lg p-4 typography-meta text-muted-foreground">
           {selectedProjectID ? t('sessions.scheduledTasks.dialog.empty.noTasks') : t('sessions.scheduledTasks.dialog.empty.selectProject')}
         </div>
       ) : (
         <div className="space-y-2.5">
           {tasks.map((task) => {
-            const isBusy = mutatingTaskID === task.id;
+            const pendingAction = mutating?.taskID === task.id ? mutating.action : null;
+            const isBusy = pendingAction !== null;
             const status = task.state?.lastStatus || 'idle';
             const meta: TaskStatusMeta = STATUS_META[status];
             const statusLabel = status === 'queued' ? t('sessions.scheduledTasks.dialog.status.queued')
@@ -507,23 +557,17 @@ export function ScheduledTasksView({ layout, onLeave }: {
               : status === 'cancelled' ? t('sessions.scheduledTasks.dialog.status.cancelled')
               : status === 'success'
               ? t('sessions.scheduledTasks.dialog.status.success')
-              : status === 'error'
-                ? t('sessions.scheduledTasks.dialog.status.error')
-                : status === 'running'
-                  ? t('sessions.scheduledTasks.dialog.status.running')
-                  : t('sessions.scheduledTasks.dialog.status.idle');
+              : t('sessions.scheduledTasks.dialog.status.error');
             const nextAt = task.state?.nextRunAt;
             const lastAt = task.state?.lastRunAt;
 
             return (
               <div
                 key={task.id}
-                className={cn(
-                  'rounded-lg border border-border p-4 transition-opacity',
-                )}
+                className="oc-tile rounded-lg p-4"
               >
                 <div className={cn('min-w-0', !task.enabled && 'opacity-60')}>
-                  <div className="typography-ui-header truncate font-semibold text-foreground">
+                  <div className="typography-ui-header truncate font-medium text-foreground">
                     {task.name}
                   </div>
                   <div className="typography-micro truncate text-muted-foreground">
@@ -544,7 +588,7 @@ export function ScheduledTasksView({ layout, onLeave }: {
                   <ScheduledTaskRunnerLine task={task} devices={accountDevices} />
                 </div>
 
-                <div className={cn('mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 typography-micro text-muted-foreground', !task.enabled && 'opacity-60')}>
+                <div className={cn('mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 typography-micro tabular-nums text-muted-foreground', !task.enabled && 'opacity-60')}>
                   <span className="inline-flex items-center gap-1.5">
                     <Icon name="timer" className="h-3.5 w-3.5" />
                     <span className="font-medium text-foreground">{t('sessions.scheduledTasks.dialog.nextRun.label')}</span>
@@ -566,7 +610,7 @@ export function ScheduledTasksView({ layout, onLeave }: {
                         className="inline-flex items-center gap-1"
                         style={{ color: 'var(--status-warning)' }}
                       >
-                        <Icon name="loader-4" className="h-3.5 w-3.5 animate-spin" />
+                        <Spinner className="h-3.5 w-3.5" />
                         {t('sessions.scheduledTasks.dialog.lastRun.runningNow')}
                       </span>
                     ) : lastAt || status === 'queued' ? (
@@ -576,7 +620,7 @@ export function ScheduledTasksView({ layout, onLeave }: {
                             className="inline-flex items-center gap-1"
                             style={{ color: `var(--status-${meta.tone})` }}
                           >
-                            {meta.spin ? <Spinner className="h-3.5 w-3.5" /> : <Icon name={meta.Icon} className="h-3.5 w-3.5" />}
+                            <Icon name={meta.Icon} className="h-3.5 w-3.5" />
                             {statusLabel}
                           </span>
                         ) : status !== 'idle' ? (
@@ -616,15 +660,18 @@ export function ScheduledTasksView({ layout, onLeave }: {
                         isBusy && 'cursor-not-allowed opacity-50',
                       )}
                     >
-                      <Checkbox
+                      <Switch
                         checked={task.enabled}
-                        onChange={(enabled) => void handleToggleEnabled(task, enabled)}
-                        ariaLabel={task.enabled
+                        onCheckedChange={(enabled) => void handleToggleEnabled(task, enabled)}
+                        aria-label={task.enabled
                           ? t('sessions.scheduledTasks.dialog.taskToggle.pauseAria', { taskName: task.name })
                           : t('sessions.scheduledTasks.dialog.taskToggle.enableAria', { taskName: task.name })}
                         disabled={isBusy}
                       />
-                      {task.enabled ? t('sessions.scheduledTasks.dialog.taskToggle.enabled') : t('sessions.scheduledTasks.dialog.taskToggle.paused')}
+                      <StableLabel
+                        value={t(task.enabled ? 'sessions.scheduledTasks.dialog.taskToggle.enabled' : 'sessions.scheduledTasks.dialog.taskToggle.paused')}
+                        variants={[t('sessions.scheduledTasks.dialog.taskToggle.enabled'), t('sessions.scheduledTasks.dialog.taskToggle.paused')]}
+                      />
                     </label>
                     {task.loopApproval ? <LoopApprovalMark reason={task.loopApproval} /> : null}
                   </div>
@@ -646,11 +693,12 @@ export function ScheduledTasksView({ layout, onLeave }: {
                       size="sm"
                       onClick={() => void handleRunNow(task)}
                       disabled={isBusy}
+                      aria-busy={pendingAction === 'run'}
                     >
-                      <Icon name="play" className="h-4 w-4" /> {t('sessions.scheduledTasks.dialog.actions.runNow')}
+                      <ButtonFeedback state={pendingAction === 'run' ? 'pending' : null}><Icon name="play" className="h-4 w-4" /> {t('sessions.scheduledTasks.dialog.actions.runNow')}</ButtonFeedback>
                     </Button>
                     <Button
-                      variant="outline"
+                      variant="ghost"
                       size="sm"
                       onClick={() => handleEditTask(task)}
                       disabled={isBusy}
@@ -663,9 +711,10 @@ export function ScheduledTasksView({ layout, onLeave }: {
                       size="sm"
                       onClick={() => void handleDeleteTask(task)}
                       disabled={isBusy}
+                      aria-busy={pendingAction === 'delete'}
                       aria-label={t('sessions.scheduledTasks.dialog.actions.deleteAria', { taskName: task.name })}
                     >
-                      <Icon name="delete-bin" className="h-4 w-4" />
+                      <ButtonFeedback state={pendingAction === 'delete' ? 'pending' : null}><Icon name="delete-bin" className="h-4 w-4" /></ButtonFeedback>
                     </Button>
                   </div>
                 </div>
@@ -726,6 +775,8 @@ export function ScheduledTasksView({ layout, onLeave }: {
         onOpenChange={setEditorOpen}
         onSave={handleSaveTask}
       />
+      {confirmDialog}
+      {sendAgainDialog}
     </>
   );
 }

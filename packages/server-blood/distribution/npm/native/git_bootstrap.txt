@@ -1,0 +1,5 @@
+git.bootstrapState git_bootstrap_state call
+git.bootstrapAction git_bootstrap_action call
+git.worktreeSlug git_worktree_slug call
+git.worktreeInput git_worktree_input call
+git.worktreeErrors git_worktree_errors call

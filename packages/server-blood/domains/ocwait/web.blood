@@ -1,0 +1,180 @@
+namespace ocwait
+
+// Refuse a whole snapshot if a row cannot be represented. Never filter it out.
+priv fn shape(v: std.json.Value, required: Vec<str>, optional: Vec<str>) -> bool {
+    let .Object { keys, .. } = v else { return false }
+    let seen: Set<str> = Set.new()
+    for i in 0..keys.len() {
+        if !seen.insert(keys[i].clone()) || (!required.contains(keys[i]) && !optional.contains(keys[i])) { return false }
+    }
+    for key in required { if !seen.contains(key) { return false } }
+    true
+}
+
+priv fn field(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
+
+priv fn restore_message(mut w: Wait, wake: std.json.Value) -> bool {
+    if field(wake,"messageID") is .Null { return true }
+    w.message = field(wake,"messageID").as_str() ?? return false
+    if !w.message.starts_with("msg_") || w.message.len() <= 4 || !valid_id(w.message) { return false }
+    w.body = wake_body(w,w.message)
+    true
+}
+
+priv fn builtin(v: std.json.Value, saved: u64) -> Option<Wait> {
+    if !shape(v,["id","sessionID","directory","guestId","type","title","label","args","state","startedAt","nextCheckAt","wake"],["extensionName","failingSince"]) { return .None }
+    if !(field(v,"guestId") is .Null) || !(field(v,"extensionName") is .Null) { return .None }
+    let id = field(v,"id").as_str() ?? return .None
+    if !id.starts_with("wait_") || id.len() < 13 || id.len() > 69 { return .None }
+    let token = id[5..id.len()].clone()
+    if token.contains("_") || !valid_id(token) { return .None }
+    let session = field(v,"sessionID").as_str() ?? return .None
+    if session.len() < 4 { return .None }
+    let directory = if field(v,"directory") is .Null { "" } else {
+        let dir = field(v,"directory").as_str() ?? return .None
+        if dir.is_empty() { return .None }
+        move dir
+    }
+    let a = field(v,"args")
+    let state = field(v,"state")
+    let w = Wait { id, token, session, directory, source: field(v,"type").as_str() ?? return .None,
+        started: num(v,"startedAt") ?? return .None, due: num(v,"nextCheckAt") ?? return .None,
+        minutes: num(a,"minutes") ?? 0 }
+    if w.source == "timer" {
+        if !shape(a,["minutes"],["note"]) || !(state is .Null) || !(field(v,"failingSince") is .Null) { return .None }
+        if a.get_view("note").is_some() { w.note = field(a,"note").as_str() ?? return .None }
+        if field(v,"title") != .Str("Timer") || field(v,"label") != .Str("${w.minutes} min") { return .None }
+    } else if w.source == "alarm" {
+        if !shape(a,["note","when"],[]) || text(v,"title") != "Alarm" { return .None }
+        w.note = text(a,"note")
+        w.conditions = text(a,"when")
+        if !state.is_null() { w.answers = state.encode() }
+    } else if w.source == "script" {
+        if !shape(a,["minutes","hours","code"],[]) || !shape(state,["automationID"],["runCount","lastRunAt"]) { return .None }
+        if field(v,"title") != .Str("Script") || field(v,"label") != .Str("every ${minutes(w.minutes)}") { return .None }
+        w.automation = field(state,"automationID").as_str() ?? return .None
+        if !valid_id(w.automation) { return .None }
+        w.code = field(a,"code").as_str() ?? return .None
+        w.hours = num(a,"hours") ?? return .None
+        if state.get_view("runCount").is_some() { w.runs = .Some(num(state,"runCount") ?? return .None) }
+        if state.get_view("lastRunAt").is_some() { w.last_run = .Some(num(state,"lastRunAt") ?? return .None) }
+        if !(field(v,"failingSince") is .Null) {
+            let since = num(v,"failingSince") ?? return .None
+            w.failing = .Some(since)
+            w.observed = std.num.max(saved,since)
+        }
+    } else { return .None }
+    let wake = field(v,"wake")
+    if !(wake is .Null) {
+        if !shape(wake,["outcome","summary","messageID"],[]) { return .None }
+        let summary = field(wake,"summary").as_str() ?? return .None
+        let outcome = field(wake,"outcome").as_str() ?? return .None
+        if summary == "" || (outcome != "fired" && outcome != "ended") { return .None }
+        if w.source == "timer" {
+            if outcome != "fired" || summary != "${minutes(w.minutes)} passed." { return .None }
+            w.rung = true
+        } else {
+            w.summary = summary.clone()
+            w.ended = outcome == "ended"
+            w.due = 0
+        }
+        if !restore_message(mut w,wake) { return .None }
+    }
+    .Some(move w)
+}
+
+priv fn matches_item(item: std.json.Value, p: Pull) -> bool {
+    if !shape(item,["provider","kind","owner","repo","number"],["instance"]) || field(item,"kind") != .Str("pull") { return false }
+    let provider = field(item,"provider").as_str() ?? return false
+    let owner = field(item,"owner").as_str() ?? return false
+    let repo = field(item,"repo").as_str() ?? return false
+    let number = num(item,"number") ?? return false
+    let instance = if item.get_view("instance").is_none() { "github.com" } else { field(item,"instance").as_str() ?? return false }
+    if repo.contains("/") || number != p.number { return false }
+    let path = std.text.ascii_lower_str("$owner/$repo")
+    if provider == "github" { return !owner.contains("/") && !instance.contains("/") && p.key == "github:$instance/$path/pull/$number" }
+    provider == "gitlab" && (instance.starts_with("https://") || instance.starts_with("http://")) &&
+        instance.split("/").len() == 3 && p.key == "gitlab:$instance/$path/-/merge_requests/$number"
+}
+
+priv fn watch(v: std.json.Value, index: u64) -> Option<Wait> {
+    if !shape(v,["sessionID","directory","url","item","startedAt","last","wake"],["baselineAt","queueRemoval"]) { return .None }
+    let id = field(v,"url").as_str() ?? return .None
+    let p = parse_url(id) ?? return .None
+    if !matches_item(field(v,"item"),p) { return .None }
+    let session = field(v,"sessionID").as_str() ?? return .None
+    if session.len() < 4 { return .None }
+    let started = num(v,"startedAt") ?? return .None
+    let w = Wait { id, session, directory: field(v,"directory").as_str() ?? return .None, source: "pr",
+        token: "import_${started}_$index", started, observed: started, due: started + 1800000, pull: p.clone() }
+    if v.get_view("baselineAt").is_some() { w.observed = num(v,"baselineAt") ?? return .None }
+    w.armed = w.observed
+    if v.get_view("queueRemoval").is_some() {
+        let queue = field(v,"queueRemoval")
+        if !valid_queue(queue) { return .None }
+        w.queue = queue.encode()
+    }
+    let last = field(v,"last")
+    if !(last is .Null) {
+        if !shape(last,["state","headSha","checks","merge","activity","title"],[]) { return .None }
+        w.pull.state = field(last,"state").as_str() ?? return .None
+        if w.pull.state != "open" && w.pull.state != "closed" && w.pull.state != "merged" { return .None }
+        w.pull.title = field(last,"title").as_str() ?? return .None
+        if !(field(last,"headSha") is .Null) { w.pull.head = field(last,"headSha").as_str() ?? return .None }
+        if !(field(last,"merge") is .Null) { w.pull.merge = field(last,"merge").as_str() ?? return .None }
+        if !(field(last,"activity") is .Null) { w.pull.activity = .Some(num(last,"activity") ?? return .None) }
+        if !(field(last,"checks") is .Null) {
+            w.pull.checks = field(last,"checks").as_str() ?? return .None
+            let statuses: Vec<str> = ["pending","success","failure","unknown"]
+            if !statuses.contains(w.pull.checks) { return .None }
+        }
+    }
+    let wake = field(v,"wake")
+    if !(wake is .Null) {
+        if !shape(wake,["events","messageID"],["failedChecks","authors","notBefore","queueRemovalReason"]) { return .None }
+        if wake.get_view("failedChecks").is_some() {
+            w.failed_checks = clean_names(std.json.decode<Vec<str>>(field(wake,"failedChecks").encode()) ?? return .None)
+        }
+        if wake.get_view("authors").is_some() {
+            w.authors = clean_names(std.json.decode<Vec<str>>(field(wake,"authors").encode()) ?? return .None)
+        }
+        if wake.get_view("queueRemovalReason").is_some() {
+            w.reason = clean_name(field(wake,"queueRemovalReason").as_str() ?? return .None,true)
+        }
+        w.events = std.json.decode<Vec<str>>(field(wake,"events").encode()) ?? return .None
+        if w.events.is_empty() { return .None }
+        w.due = if wake.get_view("notBefore").is_some() { num(wake,"notBefore") ?? return .None } else { 0 }
+        if !restore_message(mut w,wake) { return .None }
+    }
+    .Some(move w)
+}
+
+pub fn from_web(project: str, waits: Option<str>, pulls: Option<str>) -> Option<Journal> {
+    let j = Journal.new(project)
+    if waits is .Some(raw) {
+        let v = std.json.Value.parse(raw) ?? return .None
+        if !shape(v,["version","revision","waits"],["savedAt"]) || num(v,"version") != .Some(1) { return .None }
+        j.revision = num(v,"revision") ?? return .None
+        let saved = if v.get_view("savedAt").is_some() { num(v,"savedAt") ?? return .None } else { 0 }
+        let .List(rows) = field(v,"waits") else { return .None }
+        if rows.len() > 200 { return .None }
+        let guests: Vec<str> = []
+        for i in 0..rows.len() {
+            if field(rows[i],"guestId") is .Str(_) { guests.push(rows[i].encode()) }
+            else { j.entries.push(builtin(rows[i],saved) ?? return .None) }
+        }
+        if !guests.is_empty() {
+            let at = if v.get_view("savedAt").is_some() { ",\"savedAt\":$saved" } else { "" }
+            j.guests = "{\"version\":1,\"revision\":${j.revision}$at,\"waits\":[${std.text.join(guests,",")}]}"
+        }
+    }
+    if pulls is .Some(raw) {
+        let v = std.json.Value.parse(raw) ?? return .None
+        if !shape(v,["version","revision","watches"],[]) || num(v,"version") != .Some(1) { return .None }
+        j.pulls = num(v,"revision") ?? return .None
+        let .List(rows) = field(v,"watches") else { return .None }
+        if rows.len() > 200 { return .None }
+        for i in 0..rows.len() { j.entries.push(watch(rows[i],i) ?? return .None) }
+    }
+    Journal.decode(project,j.encode())
+}

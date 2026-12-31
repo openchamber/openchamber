@@ -1,0 +1,123 @@
+namespace ocgit
+
+priv struct BranchConfig {
+    remote: str = ""
+    merge: str = ""
+    parent: str = ""
+    remotes: Vec<str> = []
+}
+
+// Read local branch settings only. Never invoke helpers or follow config includes.
+priv fn branch_config(lines: Vec<str>, current: str) -> BranchConfig {
+    let config = BranchConfig {}
+    let active = false
+    for raw in lines {
+        let line = raw.trim()
+        if line.starts_with("[") {
+            active = line == "[branch \"$current\"]"
+            if line.starts_with("[remote \"") && line.ends_with("\"]") && line.len() > 11 {
+                config.remotes.push(line[9..line.len() - 2].clone())
+            }
+        } else if active {
+            let pos = line.find("=") catch { NotFound => continue }
+            let key = line[0..pos].trim()
+            let value = line[pos + 1..line.len()].trim()
+            if key == "remote" { config.remote = value.clone() }
+            if key == "merge" && value.starts_with("refs/heads/") { config.merge = value[11..value.len()].clone() }
+            if key == "gh-merge-base" { config.parent = value.clone() }
+        }
+    }
+    config
+}
+
+priv fn exclusive(id: git.Oid, hidden: Vec<git.Oid>, mut store: git.object.Store) -> u64 needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+    if hidden.contains(id) { return 0 }
+    let walk = git.rev.Walk.new(git.rev.WalkOptions.default())
+    walk.push(id)
+    for other in hidden { walk.hide(other) }
+    walk.walk(mut store)?.len()
+}
+
+priv fn base_ref(repo: git.Repo, current: str, config: BranchConfig) -> Option<(str, git.Oid)> needs { std.sys.Fs } {
+    let names: Vec<str> = []
+    let parent = config.parent.clone()
+    if parent.is_empty() && git.refs.is_safe_ref_name("refs/heads/$current") {
+        let log = metadata(repo.common_dir, "logs/refs/heads/$current")
+        let marker = "\tbranch: Created from "
+        if (try log.find(marker)) is .Ok(pos) {
+            let source = log[pos + marker.len()..log.len()].clone().split("\n")[0].trim()
+            if source != "HEAD" { parent = source.clone() }
+        }
+    }
+    if !parent.is_empty() && parent != current {
+        names.push(parent.clone())
+        for remote in config.remotes { names.push("$remote/$parent") }
+    }
+    let origin = metadata(repo.common_dir, "refs/remotes/origin/HEAD").trim()
+    if origin.starts_with("ref: refs/remotes/") { names.push(origin[18..origin.len()].clone()) }
+    for fallback in ["origin/main", "origin/master", "main", "master"] { names.push(fallback.clone()) }
+    for name in names {
+        if name == current { continue }
+        for prefix in ["refs/heads/", "refs/remotes/"] {
+            let full = "$prefix$name"
+            if !git.refs.is_safe_ref_name(full) { continue }
+            let resolved: Option<git.Oid> = try git.refs.resolve_ref(repo, full)
+            if resolved is .Some(oid) { return .Some((name.clone(), oid)) }
+        }
+    }
+    .None
+}
+
+priv fn tracking_status(repo: git.Repo, current: str, head: Option<git.Oid>, light: bool, mut store: git.object.Store, mut w: std.json.Writer) needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+    let config = branch_config(metadata(repo.common_dir, "config").lines(), current)
+    let tracking: Option<str> = .None
+    let base: Option<str> = .None
+    let ahead: u64 = 0
+    let behind: u64 = 0
+    if head is .Some(id) {
+        let tracked: Option<git.Oid> = .None
+        if !config.merge.is_empty() && (config.remote == "." || config.remotes.contains(config.remote)) {
+            let local = config.remote == "."
+            let name = if local { config.merge.clone() } else { "${config.remote}/${config.merge}" }
+            tracking = .Some(name.clone())
+            let full = if local { "refs/heads/$name" } else { "refs/remotes/$name" }
+            tracked = try git.refs.resolve_ref(repo, full)
+        }
+        if tracked is .Some(other) {
+            ahead = exclusive(id, [other], mut store)?
+            behind = exclusive(other, [id], mut store)?
+        } else if !light {
+            let hidden: Vec<git.Oid> = []
+            if base_ref(repo, current, config) is .Some(pair) {
+                base = .Some(pair.0.clone())
+                hidden.push(pair.1)
+            }
+            if base.is_some() || tracking.is_some() {
+                for remote in git.refs.list_refs(repo, "refs/remotes/")? {
+                    if remote.target is .Direct { oid } { hidden.push(oid) }
+                }
+                ahead = exclusive(id, hidden, mut store)?
+            }
+        }
+        if !light && config.remote != "upstream" && config.remotes.contains("upstream") {
+            let upstream: Option<git.Oid> = try git.refs.resolve_ref(repo, "refs/remotes/upstream/$current")
+            if upstream is .Some(other) {
+                w.key("upstreamComparison")
+                w.begin_object()
+                w.field_str("remote", "upstream")
+                w.field_str("branch", current)
+                w.field_u64("ahead", exclusive(id, [other], mut store)?)
+                w.field_u64("behind", exclusive(other, [id], mut store)?)
+                w.end_object()
+            } else {
+                w.field_null("upstreamComparison")
+            }
+        }
+    } else if !light && config.remotes.contains("upstream") {
+        w.field_null("upstreamComparison")
+    }
+    w.field("tracking", tracking)
+    w.field("aheadBase", base)
+    w.field_u64("ahead", ahead)
+    w.field_u64("behind", behind)
+}

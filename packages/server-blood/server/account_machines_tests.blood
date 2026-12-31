@@ -1,0 +1,141 @@
+namespace server
+
+priv const OFFERED: str = "server-peer-b-identity"
+priv const OFFERED_CLIENT: str = "0123456789abcdef01234567"
+
+@derive(Copy)
+priv struct OfferLog { grants: u64 = 0 }
+
+// The account's answers: "" is a service that cannot be reached.
+priv layer OfferAccount(list: std.sync.Shared<std.sync.Mutex<str>>, log: std.sync.Shared<std.sync.Mutex<OfferLog>>): AccountOffers {
+    fn ask(input: str) -> std.json.Value {
+        let ask = std.json.Value.parse(input) ?? return .Null
+        let op = field_text(ask,"op")
+        let answer = if op == "connect" {
+            log.with_mutex { mut l => l.grants += 1 }
+            if field_text(ask,"instance") != "instance-b" || field_text(ask,"device") != "device-b" { return .Null }
+            r#"{"status":"ok","grant":"oc_grant_fixture","proof":{"deviceId":"device-a","nonce":"n","at":1,"sig":"s"}}"#
+        } else {
+            let rows = list.with_mutex { mut l => l.clone() }
+            if rows.is_empty() { "{\"status\":\"unreachable\",\"account\":\"owner\",\"ready\":true,\"machines\":null}" }
+            else { "{\"status\":\"ok\",\"account\":\"owner\",\"ready\":true,\"machines\":$rows}" }
+        }
+        std.json.Value.parse(answer) ?? .Null
+    }
+}
+
+priv fn offered(server: str, fields: str = "\"online\":true,\"current\":false,\"surface\":\"desktop\"") -> str {
+    "{\"id\":\"device-b\",\"instanceId\":\"instance-b\",\"serverId\":\"$server\",\"name\":\"studio\",$fields,\"routes\":[{\"kind\":\"direct\",\"url\":\"http://127.0.0.1:5001\"}]}"
+}
+
+priv fn offer_state(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, wanted: str = "") -> str
+    needs { AccountOffers, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    match account_machines(config,pages,.None,wanted,false) {
+        .Ok(rows) => {
+            let out: Vec<str> = []
+            for row in rows { out.push("${field_text(row,"state")}${field_text(row,"error")}") }
+            std.text.join(out,",")
+        },
+        .Err(_) => "error",
+    }
+}
+
+test "account machines are offered, connected on request and never lost to a failed request" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig.empty()) } { provide { std.sys.Clock.Test } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-offers")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+        let folder = std.r#test.TempDir.with_prefix("offers-project")?
+        defer folder.close_quiet()
+        let root = std.sys.Fs.resolve(folder.path())?
+        let config = Access { root:root.clone(),port:4321,token:"owner",upstream:4099,managed:true,server_id:"server-hub-a-identity",
+            image:Image { api:"http://127.0.0.1:28705",relay:"https://relay.test" },
+            profile:profile(path,root),policy:.Some(occapabilities.PolicyEnv.capture()) }
+        http.ClientStubCtrl.on_get("/health",200,"{\"serverId\":\"$OFFERED\"}")
+        http.ClientStubCtrl.on_post("/api/client-auth/account-grant/redeem",200,"{\"client\":{\"id\":\"$OFFERED_CLIENT\",\"clientKind\":\"hub\"},\"clientToken\":\"$CREATE_TOKEN\"}")
+        http.ClientStubCtrl.on_get("/api/openchamber/node/status",200,"{\"v\":1,\"serverId\":\"$OFFERED\",\"name\":\"studio\",\"slots\":{\"total\":1,\"busy\":0,\"free\":1}}")
+        http.ClientStubCtrl.on_get("/api/client-auth/clients",200,"{\"clients\":[{\"id\":\"$OFFERED_CLIENT\",\"clientKind\":\"hub\"}]}")
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let list = std.sync.Shared.new_mutex("[${offered(OFFERED)}]")
+        defer list.release_mutex()
+        let log = std.sync.Shared.new_mutex(OfferLog {})
+        defer log.release_mutex()
+        provide { OfferAccount(list,log) } {
+            // A server never connects a machine that nobody asked for.
+            assert offer_state(config,pages) == "not-connected"
+            assert offer_state(config,pages,"server-someone-else-1") == "not-connected"
+            assert log.with_mutex({ mut l => l.grants }) == 0
+            assert offer_state(config,pages,OFFERED) == "connected" && log.with_mutex({ mut l => l.grants }) == 1
+            let .Some(book) = machine_book(config) else { assert false; return }
+            assert book.rows.len() == 1 && field_text(book.rows[0],"source") == "account" && field_text(book.rows[0],"serverId") == OFFERED
+            assert !book.registry.contains(CREATE_TOKEN) && !book.registry.contains("oc_grant_")
+            // Connected already: no second grant.
+            assert offer_state(config,pages,OFFERED) == "connected" && log.with_mutex({ mut l => l.grants }) == 1
+
+            // A failed request is an error. It neither empties the list nor the registry.
+            list.with_mutex { mut l => l = "" }
+            assert offer_state(config,pages) == "error"
+            assert machine_book(config) is .Some(still) && still.registry == book.registry
+            list.with_mutex { mut l => l = "[${offered(OFFERED)}]" }
+
+            // With accounts off the row is out of sight and out of use, and
+            // another change of the registry keeps it.
+            let off = Access { image:Image {}, ..config.clone() }
+            let .Some(closed) = machine_book(off) else { assert false; return }
+            assert closed.rows.is_empty() && closed.hidden.len() == 1
+            assert (machine_views(off,cold_nodes()) ?? []).is_empty() && (machine_views(config,cold_nodes()) ?? []).len() == 1
+            let other = std.json.Value.parse("{\"id\":\"bbbbbbbbbbbb\",\"name\":\"By hand\",\"serverId\":\"server-peer-c-identity\",\"clientId\":\"c\",\"source\":\"pairing\",\"routes\":[]}")?
+            assert machine_save(off,closed,[other])
+            let .Some(both) = machine_book(config) else { assert false; return }
+            assert both.rows.len() == 2
+
+            // A person removed it: it is offered, but only a press brings it back.
+            assert machine_save(config,both,both.rows.filter { row => field_text(row,"source") != "account" })
+            assert offer_state(config,pages) == "removed"
+            assert offer_state(config,pages,OFFERED) == "connected" && log.with_mutex({ mut l => l.grants }) == 2
+
+            // Phones, browsers and this computer itself are no machines.
+            let phone = offered("server-phone-identity","\"online\":true,\"current\":false,\"surface\":\"mobile\"")
+            let own = offered("server-self-identity","\"online\":true,\"current\":true,\"surface\":\"server\"")
+            list.with_mutex { mut l => l = "[$phone,$own]" }
+            assert offer_state(config,pages).is_empty()
+
+            // The switch on the other machine is off.
+            provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+            http.ClientStubCtrl.on_get("/health",200,"{\"serverId\":\"server-peer-d-identity\"}")
+            http.ClientStubCtrl.on_post("/api/client-auth/account-grant/redeem",403,"{\"code\":\"machine_access_off\"}")
+            list.with_mutex { mut l => l = "[${offered("server-peer-d-identity")}]" }
+            assert offer_state(config,pages,"server-peer-d-identity").contains("does not let your other machines use it")
+            // Another computer answers at that address: no grant is asked.
+            let before = log.with_mutex { mut l => l.grants }
+            list.with_mutex { mut l => l = "[${offered("server-peer-e-identity")}]" }
+            assert offer_state(config,pages,"server-peer-e-identity").starts_with("failedNo route") && log.with_mutex({ mut l => l.grants }) == before
+            }
+        }
+    } }
+}
+
+priv fn network_sent(auth: str) -> http.ClientHeaders {
+    let fields = http.ClientHeaders.new()
+    fields.append("Host","10.77.0.2:4321") ?? ()
+    fields.append("Authorization",auth) ?? ()
+    fields
+}
+
+test "only an issued key comes in over the network" {
+    let config = Access { root:"/root",port:4321,upstream:0,token:"owner",foreground_host:"0.0.0.0" }
+    let app = Access { token:"oc_client_desktop_0123456789012345678901234567890123456789012", ..config.clone() }
+    assert local(network_sent("Bearer $CREATE_TOKEN"),config,191,"/api/openchamber/node/status")
+    assert !local(network_sent("Bearer owner"),config,191,"/api/openchamber/node/status")
+    assert !local(network_sent("Basic b3duZXI="),config,191,"/api/openchamber/node/status")
+    assert !local(network_sent("Bearer ${app.token}"),app,191,"/api/openchamber/node/status")
+}

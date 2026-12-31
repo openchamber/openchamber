@@ -1,0 +1,157 @@
+namespace server
+
+priv shareable extern service IndexProcess {
+    fn session_tree(root: std.ffi.CStr, path: std.ffi.CStr, branch: std.ffi.CStr, expected: std.ffi.CStr, mut oid: [u8]) -> i32 = "ocindex_session_tree"
+    fn session_clean(root: std.ffi.CStr) -> i32 = "ocindex_session_clean"
+    fn tree_config(text: std.ffi.CStr, common: i32) -> i32 = "ocindex_tree_config"
+    fn new(home: std.ffi.CStr) -> Option<std.ffi.MutPtr<u8>> = "ocindex_new"
+    fn start(p: std.ffi.MutPtr<u8>, root: std.ffi.CStr, args: [u8], input: [u8], temporary: i32, author: [u8], tree: i32, identity: i32, extra: [u8]) -> i32 = "ocindex_start"
+    fn step(p: std.ffi.MutPtr<u8>) -> i32 = "ocindex_step"
+    fn read(p: std.ffi.MutPtr<u8>, field: i32, mut data: [u8]) -> u64 = "ocindex_read"
+    fn free(p: std.ffi.MutPtr<u8>) -> i32 = "ocindex_free"
+}
+
+priv fn git_write_route(id: u32) -> bool { (id >= 235 && id <= 268) || tree_route(id) || id == 288 }
+
+// Both Control adapters share the isolated worktree Git environment.
+priv fn git_move_route(id: u32) -> bool { id == 288 || id == 182 }
+
+priv fn git_apply(mut q: ocrepo.Writes, checkout: ocrepo.Checkout, op: ocgitindex.Operation, body: std.json.Value, tree: Option<TreeScope>,
+    config: Access, home: str, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut pin: str, naming: bool = false,
+    creating: bool = false) -> http.Response
+    needs { FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    let ticket = q.enqueue()
+    let pending = true
+    defer { if pending { let _ = q.cancel(ticket) } }
+    let dir = std.os.DirFd.open_dir(checkout.common_dir) ?? return problem(409, "Checkout changed")
+    defer dir.close_quiet()
+    let fd = ocdirlock.lock_target(dir) ?? return problem(409, "Checkout changed")
+    defer ocdirlock.release(move fd)
+    let deadline = std.sys.Clock.now() + 30000000000
+    while (try std.os.flock(fd, .ExclusiveNonBlocking)).is_err() {
+        if !call_live(pages, meta) { return problem(401, "Authentication required") }
+        if std.sys.Clock.now() >= deadline { return problem(409, "Repository busy") }
+        std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+    }
+    if !repo_live(config, meta, pages) || repo_bind(config.root) != .Some(checkout.clone()) ||
+        directory(home).is_empty() || !repo_config("$home/.gitconfig") { return problem(409, "Checkout changed") }
+    let .Run(bound) = q.begin(ticket, config.root) else { return problem(409, "Checkout changed") }
+    pending = false
+    let result = problem(500, "Git operation failed")
+    if tree is .Some(scope) {
+        result = tree_apply(scope, body, config, home, meta, pages, deadline, mut pin, naming, creating)
+    } else if meta.route_id >= 240 {
+        result = refs_apply(bound, body, config, home, meta, pages, deadline)
+    } else {
+        provide { std.mem.Arena } {
+            if (try std.ffi.CStr.from_str(home)) is .Ok(value) {
+                if IndexProcess.new(value) is .Some(p) {
+                    let reply = ocgitindex.apply(bound, config.root, op, body) { cmd =>
+                        git_command(p, cmd, bound, config, meta, pages, deadline)
+                    }
+                    if IndexProcess.free(p) != 0 { result = repo_result(move reply) }
+                }
+            }
+        }
+    }
+    // No status cache. Read HEAD, index and working tree after reaping,
+    // including failed hooks and interrupted operations. Fail closed if lost.
+    if repo_bind(config.root) != .Some(bound.clone()) || ocgit.status(config.root, false).code != 200 ||
+        !q.finish(ticket) { return problem(500, "Git index state unavailable") }
+    move result
+}
+
+priv fn git_write(req: http.Request, meta: http.RequestMeta, config: Access, home: str,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, owner: std.sync.Mutex<RepoOwner>, control_move: Option<std.json.Value> = .None,
+    name_root: str = "", creating: bool = false) -> http.Response
+    needs { FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    let pin = ""
+    git_write_pinned(req,meta,config,home,pages,owner,mut pin,control_move,name_root,creating)
+}
+
+priv fn git_write_pinned(req: http.Request, meta: http.RequestMeta, original: Access, home: str,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, owner: std.sync.Mutex<RepoOwner>, mut pin: str,
+    control_move: Option<std.json.Value> = .None, name_root: str = "", creating: bool = false) -> http.Response
+    needs { FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, http.Client,
+        std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    let config = original.clone()
+    if !pin.is_empty() { config.git_live.pin = pin.clone() }
+    if !config.git_writes || !repo_live(config, meta, pages) { return problem(403, "Git writes not authorized") }
+    if creating && (meta.route_id != 182 || !name_root.is_empty() || !session_tree_live(config,meta,pages)) {
+        return problem(403,"Worktree not authorized")
+    }
+    let .Some(query) = parameters(req, true) else { return problem(400, "Invalid query") }
+    let lifecycle = tree_route(req.route_id)
+    if (meta.route_id == 182) != control_move.is_some() { return problem(403, "Move not authorized") }
+    if query.is_empty() && ((req.route_id < 262 && control_move.is_none()) || lifecycle) { return problem(400, "directory parameter is required") }
+    // Naming a worktree shares route 182 and stays available.
+    if (std.os.target() is .Windows) && git_move_route(meta.route_id) && name_root.is_empty() {
+        return problem(501, "Moving sessions between worktrees isn't supported on Windows yet")
+    }
+    let selected = config.root.clone()
+    if !name_root.is_empty() {
+        if meta.route_id != 182 || !query.is_empty() { return problem(403,"Worktree not authorized") }
+        selected = name_root.clone()
+    }
+    for (key, value) in query {
+        if key != "directory" || query.len() != 1 || (!lifecycle && value != config.root) { return problem(403, "Directory not authorized") }
+        selected = value.clone()
+    }
+    let data = std.json.object().finish()
+    let optional: Vec<u32> = [256, 257, 259, 260]
+    if control_move is .Some(input) {
+        data = input.clone()
+    } else if req.method() != http.Method.Get && !(req.body_bytes().is_empty() && optional.contains(req.route_id)) {
+        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return problem(415, "Expected application/json")
+        }
+        data = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON"))
+        if !data.is_object() { return problem(400, "Invalid JSON") }
+    }
+    let op: ocgitindex.Operation = match req.route_id {
+        235 => .Stage, 236 => .Unstage, 237 => .ApplyHunk, 238 => .Revert, _ => .Commit,
+    }
+    let .Some(bound) = repo_bind(config.root) else { return problem(409, "Checkout unavailable") }
+    if config.git_origin != .Some(bound.clone()) { return problem(409, "Checkout changed") }
+    let tree: Option<TreeScope> = .None
+    if lifecycle || git_move_route(meta.route_id) {
+        if meta.route_id == 270 || meta.route_id == 272 {
+            let remote = !field_text(data,"ensureRemoteName").trim().is_empty() || (data.get("setUpstream") ?? .Null) == .Bool(true)
+            let pull = !(data.get("changeRequestSource") ?? .Null).is_null()
+            if remote || pull {
+                if !answer_unique(data) || selected != config.root { return problem(403, "Worktree not authorized") }
+                // Only contributor_create derives the remote from a verified PR.
+                let browser = pull && !remote && config.git_store && scm_browser_reader(req,meta,config,pages)
+                if !browser && !owner_request(req,config) { return problem(403, "Worktree not authorized") }
+            }
+        }
+        if config.managed && (meta.route_id == 285 || meta.route_id == 286) &&
+            (!owner_request(req,config) || !answer_unique(data)) { return problem(403, "Worktree not authorized") }
+        if ((meta.route_id == 272 && !field_text(data,"startCommand").trim().is_empty()) ||
+            (meta.route_id >= 284 && meta.route_id <= 286 && !field_text(data,"teardownCommand").trim().is_empty())) &&
+            !owner_request(req,config) { return problem(403, "Owner access required") }
+        if git_move_route(meta.route_id) && (data.get_view("directory").is_some() || !owner_request(req, config)) {
+            return problem(403, "Move not authorized")
+        }
+        tree = tree_scope(config, bound, selected, data, meta.route_id)
+        if tree.is_none() { return problem(403, "Worktree not authorized") }
+        if control_move.is_some() && tree is .Some(scope) && scope.source_pin.revision > 0 {
+            return problem(403, "Move not authorized")
+        }
+    }
+    owner.with { mut state =>
+        repo_select(mut state, config.root)
+        if state.checkout.is_none() {
+            state.checkout = .Some(bound.clone())
+            state.queue = .Some(ocrepo.Writes.new(bound))
+        }
+        if state.checkout != .Some(bound.clone()) { return problem(409, "Checkout changed") }
+        let .Some(queue) = state.queue else { return problem(409, "Checkout unavailable") }
+        let q = queue.clone()
+        let result = git_apply(mut q, bound, op, data, tree, config, home, meta, pages, mut pin, !name_root.is_empty(), creating)
+        state.queue = .Some(move q)
+        move result
+    }
+}

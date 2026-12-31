@@ -1,0 +1,15 @@
+namespace server
+
+test "coordinator admission preserves the worker flag and rejects wrapped non-squad operations" {
+    for action in ["workflow-agent.start","workflow-agent.follow-up","workflow-agent.attach"] {
+        let body = squad_fields([("runId",.Str("pool_one")),("coordinator",.Bool(true))])
+        let request = squad_fields([("action",.Str(action.clone())),("input",body)])
+        assert(squad_unwrap(request) == request)
+        for version in ["node.squad.v1","node.squad.coordinator.v1","node.squad.coordinator.v2","node.squad.coordinator.v3","node.squad.coordinator.v4"] {
+            let wire = squad_fields([("action",.Str(version.clone())),("input",request.clone())])
+            if action == "workflow-agent.attach" || version.ends_with(".v4") { assert(squad_unwrap(wire).is_null()) }
+            else { assert(squad_unwrap(wire) == request) }
+        }
+    }
+    assert(squad_unwrap(std.json.Value.parse(r#"{"action":"node.squad.coordinator.v3","input":{"action":"workflow-agent.start","input":{"runId":"workflow"}}}"#)?).is_null())
+}

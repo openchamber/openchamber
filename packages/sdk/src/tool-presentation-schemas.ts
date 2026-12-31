@@ -122,8 +122,26 @@ export const guestToolInputCodeSchema = z.strictObject({
   language: z.string().trim().min(1).max(GUEST_TOOL_LANGUAGE_MAX),
 });
 
+const toolMatch = z.string().trim().min(1).max(GUEST_TOOL_MATCH_MAX).regex(GUEST_TOOL_MATCH);
+const accentField = z.string().max(GUEST_TOOL_TEMPLATE_MAX).regex(/^input(?:\.[A-Za-z0-9_-]+)+$/);
+const toolAccent = z.union([
+  z.strictObject({ match: toolMatch, agent: accentField }),
+  z.strictObject({
+    match: toolMatch,
+    value: accentField,
+    tones: z.record(z.string().min(1).max(GUEST_TOOL_CARD_TONE_KEY_MAX), z.enum(GUEST_TONES))
+      .refine((tones) => {
+        const size = Object.keys(tones).length;
+        return size > 0 && size <= GUEST_TOOL_CARD_TONES_MAX;
+      }),
+  }),
+]);
+export type GuestToolAccent = z.infer<typeof toolAccent>;
+export const guestToolAccentsSchema = z.array(toolAccent).min(1).max(GUEST_TOOLS_MAX);
+export const toolAccentIssue = `declare 1 to ${GUEST_TOOLS_MAX} tool accents. Each needs a tool match and either an agent path like "input.agent" or a value path like "input.status" with 1 to ${GUEST_TOOL_CARD_TONES_MAX} tones (${GUEST_TONES.join(', ')}).`;
+
 const toolSchema = z.object({
-  match: z.string().trim().min(1).max(GUEST_TOOL_MATCH_MAX).regex(GUEST_TOOL_MATCH),
+  match: toolMatch,
   name: z.string().trim().min(1).max(GUEST_TOOL_NAME_MAX).optional(),
   icon: z.string().trim().refine(isGuestIcon).optional(),
   title: z.string().trim().min(1).max(GUEST_TOOL_TEMPLATE_MAX).optional(),
@@ -139,6 +157,7 @@ const toolSchema = z.object({
   .refine((value) => (value.output === 'card') === (value.card !== undefined), { path: ['card'], message: 'card and output "card" come together: declare both or neither.' });
 
 export const guestToolsSchema = z.array(toolSchema).min(1).max(GUEST_TOOLS_MAX);
+export const toolRuleSummary = `contributes.tools lists up to 16 entries with a match of 1 to 128 characters ([A-Za-z0-9_.:-], "*" only at the end), optional name (1 to 40), icon (Remixicon name or package .svg path), title and subtitle templates (1 to 200), output "auto" | "text" | "json" | "markdown" | "code" | "table" | "card", language (code only), columns (table only, 1 to 16), and card (card only): { label?, title?, status?: { value, tones?: up to ${GUEST_TOOL_CARD_TONES_MAX} of "status text": ${GUEST_TONES.map((tone) => `"${tone}"`).join(' | ')} }, fields?: 1 to ${GUEST_TOOL_CARD_FIELDS_MAX} of { label, value }, link?: { label, url }, open?: { label, item } } with no other keys, where label, title, status.value, fields[].value, link.url and open.item are templates (1 to 200) and the other labels are text (1 to 40).`;
 
 export const toolRuleIssues = (
   contributes: Pick<OpenChamberContributes, 'panel' | 'tools' | 'integration'>,

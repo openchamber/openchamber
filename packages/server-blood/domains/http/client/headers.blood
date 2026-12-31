@@ -1,0 +1,262 @@
+/// Pure HTTP client header collection: preserves insertion order and original ASCII token
+/// casing, compares names ASCII case-insensitively, keeps raw field octets so RFC 9110
+/// `obs-text` (`0x80..=0xff`) passes through intact, and rejects invalid names or
+/// CR/LF/NUL/control-byte values on insertion.
+namespace http
+
+/// Why a header name, value, or bearer token was rejected before entering `ClientHeaders`.
+@derive(std.Eq, std.Show)
+pub enum InvalidHeader {
+    EmptyName,
+    BadNameByte { name: str, at: u64, byte: u8 },
+    BadValueByte { name: str, at: u64, byte: u8 },
+    EmptyBearerToken,
+}
+
+/// Maps [[InvalidHeader]] to `500 Internal Server Error` without exposing header bytes.
+impl Status for InvalidHeader {
+    fn status(_e: Self) -> u16 { 500u16 }
+}
+
+/// One validated HTTP header entry. Names preserve the caller's ASCII casing; values hold
+/// raw RFC 9110 field octets with no CR, LF, NUL, DEL, or other control bytes except `HTAB`.
+@derive(std.Eq)
+pub struct ClientHeader {
+    pub name: str,
+    pub value: Vec<u8>,
+}
+
+/// Ordered, multi-value, ASCII case-insensitive HTTP header collection.
+/// `entries` is private so every stored header passes `validate_header_name` and
+/// `validate_header_value`.
+@derive(std.Eq)
+pub struct ClientHeaders {
+    priv entries: Vec<ClientHeader> = [],
+}
+
+/// Rejects an empty header name or any byte outside RFC 9110 `tchar` (reusing `http.token_end`).
+@inline(always)
+@overflow(wrap)
+priv fn hdr_eq_ci(a: str, b: str) -> bool {
+    let ab: [u8] = a
+    let bb: [u8] = b
+    let n: u64 = ab.len
+    if n != bb.len { return false }
+    if n == 0u64 { return true }
+    if (ab[0u64] | 0x20u8) != (bb[0u64] | 0x20u8) { return false }
+    eq_ci_at(ab, 0u64, bb)
+}
+
+@inline
+pub fn validate_header_name(name: str) fails { InvalidHeader } {
+    let nb: [u8] = name
+    let n: u64 = nb.len
+    if n == 0u64 {
+        fail InvalidHeader.EmptyName
+    }
+    let end: u64 = scan_nibble_not_32(nb, 0u64, n, TCHAR_LOW32, TCHAR_HIGH32, TCHAR_LOW, TCHAR_HIGH)
+    if end < n {
+        fail InvalidHeader.BadNameByte { name: name.clone(), at: end, byte: nb[end] }
+    }
+}
+
+/// Rejects CR, LF, NUL, DEL, and other control bytes outside RFC 9110 field-value octets
+/// (reusing `http.field_value_end`; `HTAB` and `obs-text` are allowed).
+@inline
+pub fn validate_header_value(name: str, value: [u8]) fails { InvalidHeader } {
+    let n: u64 = value.len()
+    let end: u64 = scan_field_value_inner(value, 0u64, n)
+    if end < n {
+        fail InvalidHeader.BadValueByte { name: name.clone(), at: end, byte: value[end] }
+    }
+}
+
+/// Whether `(name, value)` is safe against header/CRLF injection as raw field octets.
+pub fn is_valid_header_bytes(name: str, value: [u8]) -> bool {
+    try {
+        validate_header_name(name)?
+        validate_header_value(name, value)?
+        true
+    } catch {
+        err => {
+            let _ = err
+            false
+        },
+    }
+}
+
+/// Whether `(name, value)` is safe against header/CRLF injection.
+pub fn is_valid_header(name: str, value: str) -> bool {
+    is_valid_header_bytes(name, value)
+}
+
+priv fn client_headers_drop_from(mut entries: Vec<ClientHeader>, name: str, start: u64) {
+    if start >= entries.len() { return }
+    let write: u64 = start
+    let read: u64 = start
+    while read < entries.len() {
+        if !hdr_eq_ci(entries[read].name, name) {
+            if write != read { entries.swap(write, read) }
+            write += 1
+        }
+        read += 1
+    }
+    for i in write..entries.len() {
+        std.crypto.Wipe.wipe_in_place(mut entries[i].value)
+    }
+    entries.truncate(write)
+}
+
+/// An empty header collection.
+pub fn ClientHeaders.new() -> ClientHeaders {
+    ClientHeaders { entries: [] }
+}
+
+@inline
+priv fn client_headers_with_cap(cap: u64) -> ClientHeaders {
+    ClientHeaders { entries: Vec.with_capacity(cap) }
+}
+
+@inline(always)
+priv fn client_headers_push_validated(mut h: ClientHeaders, move name: str, value: [u8]) {
+    let raw: Vec<u8> = if value.len() == 0u64 { [] } else {
+        let v: Vec<u8> = Vec.with_capacity_u8(value.len())
+        v.push_bytes(value)
+        v
+    }
+    h.entries.push(ClientHeader { name: move name, value: move raw })
+}
+
+/// Number of header entries (counting duplicate names separately, e.g. multiple `Set-Cookie`).
+pub fn ClientHeaders.len(h: ClientHeaders) -> u64 {
+    h.entries.len()
+}
+
+/// Whether `h` contains zero entries.
+pub fn ClientHeaders.is_empty(h: ClientHeaders) -> bool {
+    h.entries.len() == 0
+}
+
+/// Whether `h` contains at least one entry matching `name` ASCII case-insensitively.
+pub fn ClientHeaders.contains(h: ClientHeaders, name: str) -> bool {
+    for i in 0..h.entries.len() {
+        if hdr_eq_ci(h.entries[i].name, name) {
+            return true
+        }
+    }
+    false
+}
+
+/// The first entry matching `name` (ASCII case-insensitive) decoded as UTF-8, or `None` when
+/// absent or when that entry contains non-UTF-8 `obs-text` (use `get_bytes` for raw octets).
+pub fn ClientHeaders.get(h: ClientHeaders, name: str) -> Option<str> {
+    for i in 0..h.entries.len() {
+        if hdr_eq_ci(h.entries[i].name, name) {
+            return try {
+                Option.Some(std.text.from_utf8_slice(h.entries[i].value.view_of())?)
+            } catch {
+                std.Malformed { .. } => Option.None,
+            }
+        }
+    }
+    Option.None
+}
+
+/// Raw octets of the first entry matching `name` (ASCII case-insensitive), borrowing `h` without
+/// allocating, or `None` when absent.
+pub fn ClientHeaders.get_bytes(h: ClientHeaders, name: str) -> Option<[u8]> from { h } {
+    for i in 0..h.entries.len() {
+        if hdr_eq_ci(h.entries[i].name, name) {
+            return Option.Some(h.entries[i].value.view_of())
+        }
+    }
+    Option.None
+}
+
+/// All UTF-8 entries matching `name` (ASCII case-insensitive), in insertion order.
+pub fn ClientHeaders.get_all(h: ClientHeaders, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..h.entries.len() {
+        if hdr_eq_ci(h.entries[i].name, name) {
+            let text_opt: Option<str> = try {
+                Option.Some(std.text.from_utf8_slice(h.entries[i].value.view_of())?)
+            } catch {
+                std.Malformed { .. } => Option.None,
+            }
+            if text_opt is .Some(text) {
+                out.push(move text)
+            }
+        }
+    }
+    out
+}
+
+/// Read-only slice of all validated header entries in insertion order.
+pub fn ClientHeaders.entries(h: ClientHeaders) -> [ClientHeader] {
+    h.entries.view_of()
+}
+
+/// Appends one validated `(name, value)` entry as raw octets without replacing earlier matches.
+/// Leaves `h` unchanged on failure.
+pub fn ClientHeaders.append_bytes(mut h: ClientHeaders, name: str, value: [u8]) fails { InvalidHeader } {
+    validate_header_name(name)?
+    validate_header_value(name, value)?
+    if h.entries.len() == 0u64 { h.entries.reserve(8u64) }
+    client_headers_push_validated(mut h, name.clone(), value)
+}
+
+/// Appends one validated `(name, value)` entry without replacing earlier matches.
+/// Leaves `h` unchanged on failure.
+pub fn ClientHeaders.append(mut h: ClientHeaders, name: str, value: str) fails { InvalidHeader } {
+    h.append_bytes(name, value)?
+}
+
+/// Replaces every existing entry matching `name` (ASCII case-insensitive) with one validated
+/// `(name, value)` entry as raw octets. Updates the first match in place (adopting `name`'s
+/// casing) and drops later duplicates, or appends when absent. Leaves `h` unchanged on failure.
+pub fn ClientHeaders.set_bytes(mut h: ClientHeaders, name: str, value: [u8]) fails { InvalidHeader } {
+    validate_header_name(name)?
+    validate_header_value(name, value)?
+    let raw: Vec<u8> = if value.len() == 0u64 { [] } else {
+        let v: Vec<u8> = Vec.with_capacity_u8(value.len())
+        v.push_bytes(value)
+        v
+    }
+    let next: ClientHeader = ClientHeader { name: name.clone(), value: move raw }
+    let found: Option<u64> = Option.None
+    for i in 0..h.entries.len() {
+        if hdr_eq_ci(h.entries[i].name, name) {
+            found = Option.Some(i)
+            break
+        }
+    }
+    match found {
+        .None => h.entries.push(move next),
+        .Some(first) => {
+            std.crypto.Wipe.wipe_in_place(mut h.entries[first].value)
+            h.entries.set(first, move next) ?? ()
+            client_headers_drop_from(mut h.entries, name, first + 1)
+        },
+    }
+}
+
+/// Replaces every existing entry matching `name` (ASCII case-insensitive) with one validated
+/// `(name, value)` entry. Leaves `h` unchanged on failure.
+pub fn ClientHeaders.set(mut h: ClientHeaders, name: str, value: str) fails { InvalidHeader } {
+    h.set_bytes(name, value)?
+}
+
+/// Removes every entry matching `name` (ASCII case-insensitive), preserving the order of all
+/// remaining entries.
+pub fn ClientHeaders.remove(mut h: ClientHeaders, name: str) {
+    client_headers_drop_from(mut h.entries, name, 0)
+}
+
+/// Wipes every stored header's owned name and value buffers across full capacity and clears `h`.
+priv fn client_headers_zeroize(mut h: ClientHeaders) {
+    for e in mut h.entries {
+        std.text.zeroize(mut e.name)
+        std.crypto.Wipe.wipe_in_place(mut e.value)
+    }
+    h.entries.clear()
+}

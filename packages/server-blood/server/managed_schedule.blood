@@ -1,0 +1,20 @@
+namespace server
+
+priv fn managed_policy_target(target:ocauthority.Scope) -> bool {
+    match target.action {
+        "wait.list" | "wait.deliver" => managed_wait_target(target),
+        "lead.poolDetails" => target.model.is_empty() && lead_id(target.session),
+        "render.page" | "render.deliver" | "session.interrupt" | "session.prompt" if ACCOUNT_IMAGE =>
+            target.model.is_empty() && lead_id(target.session),
+        "schedule.list" => target.session.is_empty() && target.model.is_empty(),
+        "schedule.run" | "schedule.deliver" => safe_id(target.session) && target.session.starts_with("ses_") &&
+            target.session.len() > 4 && !target.model.is_empty(),
+        "schedule.create" | "schedule.update" => !target.model.is_empty() && (target.session.is_empty() ||
+            safe_id(target.session) && target.session.starts_with("ses_") && target.session.len() > 4),
+        "schedule.delete" => target.session.is_empty() && !target.model.is_empty(),
+        _ => ocissuer.agent_read(target.action) && target.model.is_empty() && lead_id(target.session),
+    }
+}
+
+// Only the matched dispatcher constructs List/Edit/Manual. Due and Queued are
+// private writer transitions; neither can be requested by a client.

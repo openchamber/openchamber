@@ -1,0 +1,194 @@
+namespace core.dispatch
+
+// Use the Database.Service of this launch. Its connection also writes the
+// projection, so data_version alone would miss same-connection commits.
+@derive(std.Json, Eq, Copy)
+priv struct RowStamp { version: u64, writes: u64 }
+
+priv struct ProjectRows {
+    rows: Vec<LocalRow>
+    members: Set<str>
+    stamp: RowStamp
+}
+
+// Keep unrelated metadata, payloads and model options out of the result.
+// Both bind parameters come from the resolved launch, never the tool.
+priv const PROJECT_ROWS: str = r#"SELECT s.id,s.parent_id,s.title,s.time_idle,s.time_busy,s.time_archived,s.time_suspended,
+    s.cost,s.tokens_input+s.tokens_output+s.tokens_reasoning+s.tokens_cache_read+s.tokens_cache_write AS tokens,
+    e.seq,e.owner_id,p.time_archived AS project_archived,p.id AS project,
+    json_extract(s.metadata,'$.openchamber.kind') AS kind,
+    json_extract(s.metadata,'$.openchamber.parentID') AS linked,
+    json_type(s.metadata,'$.openchamber.lead.at') AS lead_type,
+    json_extract(s.metadata,'$.openchamber.remoteOwner') IS NOT NULL AS remote,
+    json_type(s.metadata,'$.hidden') IS 'true' AS hidden,
+    s.model IS NOT NULL AS has_model,json_extract(s.model,'$.providerID') AS provider,
+    json_extract(s.model,'$.id') AS model_id,json_extract(s.model,'$.variant') AS variant
+    FROM session_v2 s LEFT JOIN event_sequence e ON e.aggregate_id=s.id LEFT JOIN project p ON p.id=s.project_id
+    WHERE s.project_id=? AND s.directory=? AND s.workspace_id IS NULL ORDER BY s.time_created,s.id LIMIT 5001"#
+
+priv fn query_rows(env: u64, state: u64, query: str, args: [u64]) -> std.json.Value
+    needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let db = core.napi.js_get(env,state,"db")?
+    let client = core.napi.js_get(env,db,"$$client")?
+    let statement = core.napi.js_method(env,client,"unsafe",[core.napi.js_text(env,query)?,core.napi.js_list(env,args)?])?
+    let rows = core.napi.js_method(env,core.napi.js_get(env,state,"Effect")?,"runSync",
+        [core.napi.js_get(env,statement,"withoutTransform")?])?
+    let json = core.napi.js_method(env,core.napi.js_global(env,"JSON")?,"stringify",[rows])?
+    std.json.Value.parse(core.napi.js_str(env,json)?) ?? .Null
+}
+
+priv fn row_stamp(env: u64, state: u64) -> Option<RowStamp> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = query_rows(env,state,"SELECT data_version AS version,total_changes() AS writes FROM pragma_data_version",[])?
+    let row = result.at(0) ?? return .None
+    .Some(std.json.decode<RowStamp>(row.encode()) ?? return .None)
+}
+
+priv fn local_row(row: std.json.Value, project: str) -> Option<LocalRow> {
+    let id = text(row,"id")
+    if !id_valid(id,false) || id.len() > 128 || text(row,"project") != project ||
+        !row.get_view("project_archived")?.is_null() || !row.get_view("owner_id")?.is_null() ||
+        row.get_view("seq")?.as_u64()? > 9007199254740991 { return .None }
+    let kind = row.get_view("kind")?.as_str()
+    let linked = row.get_view("linked")?.as_str()
+    let remote = row.get_view("remote")?.as_u64()? != 0
+    let hidden = row.get_view("hidden")?.as_u64()? != 0
+    let parent = row.get_view("parent_id")?.as_str()
+    if parent.is_none() && (kind == .Some("workflow-agent") || (kind == .Some("operator-child") && !remote)) {
+        parent = linked.clone()
+    }
+    let mark = text(row,"lead_type")
+    let lead = linked.is_none() && (mark == "integer" || mark == "real")
+    let model: Option<str> = .None
+    if row.get_view("has_model")?.as_u64()? != 0 {
+        let provider = row.get_view("provider")?.as_str()?
+        let name = row.get_view("model_id")?.as_str()?
+        let variant = text(row,"variant")
+        model = .Some(if variant.is_empty() { "$provider/$name" } else { "$provider/$name#$variant" })
+    }
+    .Some(LocalRow { id, parent, kind, lead, unavailable: remote || hidden,
+        archived: !row.get_view("time_archived")?.is_null(), suspended: !row.get_view("time_suspended")?.is_null(),
+        title: row.get_view("title")?.as_str(), model, tokens: row.get_view("tokens")?.as_u64()?,
+        cost: row.get_view("cost")?.as_f64()?, idle: row.get_view("time_idle")?.as_u64(),
+        busy: row.get_view("time_busy")?.as_u64() })
+}
+
+priv fn project_rows(env: u64, state: u64, owner: str) -> Option<ProjectRows>
+    needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let project = core.napi.js_get(env,state,"projectID")?
+    let root = core.napi.js_get(env,state,"root")?
+    let id = core.napi.js_str(env,project)?
+    if id.is_empty() || core.napi.js_str(env,root)?.is_empty() || !id_valid(owner,false) { return .None }
+    let stamp = row_stamp(env,state)? ?? return .None
+    let result = query_rows(env,state,PROJECT_ROWS,[project,root])?
+    let .List(items) = result else { return .None }
+    if items.len() == 0 || items.len() > 5000 { return .None }
+    let rows: Vec<LocalRow> = []
+    let members: Set<str> = Set.new()
+    let found = false
+    for i in 0..items.len() {
+        let row = local_row(items[i],id) ?? return .None
+        if row.id == owner {
+            if found || !row.lead || row.archived || row.unavailable || row.kind.is_some() || row.parent.is_some() { return .None }
+            found = true
+        } else if row.parent == .Some(owner.clone()) && row.kind == .Some("operator-child") && !row.archived && !row.unavailable {
+            let _ = members.insert(row.id.clone())
+        }
+        rows.push(move row)
+    }
+    if !found || row_stamp(env,state)? != .Some(stamp) { return .None }
+    .Some(ProjectRows { rows, members, stamp })
+}
+
+priv fn roster_activity(env: u64, state: u64) -> Option<RosterLive>
+    needs { core.napi.Napi, core.wire.Channel } fails { core.napi.Thrown } {
+    let book = core.napi.js_u64(env,core.napi.js_get(env,state,"book")?)? ?? return .None
+    read_active(env,core.napi.js_get(env,state,"Effect")?,core.napi.js_get(env,state,"sessions")?,
+        core.napi.js_get(env,state,"jobs")?,book)?
+}
+
+// A single-use continuation on the existing supervisor stream. Only the
+// public member IDs leave Core. The two local observations must still match.
+pub struct StandingRequest {
+    pub reply: str
+    priv nonce: str
+    priv slot: u32
+    priv owner: str
+    priv members: Vec<str>
+    priv stamp: RowStamp
+    priv live: RosterLive
+}
+
+pub enum InventoryStep { Request(StandingRequest), Complete(RosterRead) }
+
+priv fn standing(packet: std.json.Value, owner: str, members: Set<str>, mut source: RosterSource)
+    -> Option<RosterWaits> {
+    let body = packet.get("standing") ?? return .None
+    let waits = std.json.decode<RosterWaits>(body.encode()) ?? return .None
+    if !waits.complete || waits.revision == 0 || waits.revision > 9007199254740991 ||
+        waits.revision < source.standing_revision || waits.waits.len() > 200 { return .None }
+    let entries = body.get("waits") ?? return .None
+    let clean = wait_standing(entries,owner,members,true) ?? return .None
+    if clean.len() != waits.waits.len() { return .None }
+    source.standing_revision = waits.revision
+    .Some(RosterWaits { complete: true, revision: waits.revision, waits: clean })
+}
+
+pub fn local_inventory(env: u64, launch: u64, owner: str, slot: u32, mut source: RosterSource,
+    previous: Option<StandingRequest>, packet: std.json.Value)
+    -> Option<InventoryStep> needs { core.napi.Napi, core.wire.Channel } fails { core.napi.Thrown } {
+    if slot == 0 || !core.wire.wire_attached() { return .None }
+    let state = current_source(env,launch,source)? ?? return .None
+    let main = query_rows(env,state,"SELECT file FROM pragma_database_list WHERE name='main'",[])?
+    let file = main.at(0) ?? return .None
+    if text(file,"file") != core.napi.js_str(env,core.napi.js_get(env,state,"database")?)? { return .None }
+    let instance = core.napi.js_str(env,core.napi.js_get(env,state,"instance")?)?
+    let generation = core.napi.js_str(env,core.napi.js_get(env,state,"generation")?)?
+    let directory = core.napi.js_str(env,core.napi.js_get(env,state,"root")?)?
+    let live = roster_activity(env,state)? ?? return .None
+    let project = project_rows(env,state,owner)? ?? return .None
+    let waits: RosterWaits = if source.waits is .Some(wait) {
+        if !packet.is_null() { return .None }
+        let bound = wait.clone()
+        let result = bound.read(env,instance,generation,owner,project.members)? ?? return .None
+        source.waits = .Some(move bound)
+        result
+    } else {
+        let members = project.members.items_view().to_vec()
+        if packet.is_null() {
+            let nonce = core.napi.js_str(env,core.napi.js_method(env,core.napi.js_builtin(env,"node:crypto")?,"randomUUID",[])?)?
+            let reply = "{\"instance\":${std.json.encode(instance)},\"generation\":${std.json.encode(generation)},\"owner\":${std.json.encode(owner)},\"members\":${std.json.encode(members)},\"slot\":$slot,\"nonce\":${std.json.encode(nonce)}}"
+            if reply.len() >= 1048000 || !core.wire.wire_attached() || current_source(env,launch,source)?.is_none() { return .None }
+            return .Some(.Request(StandingRequest { reply, nonce, slot, owner: owner.clone(), members, stamp: project.stamp, live }))
+        }
+        let .Some(request) = previous else { return .None }
+        let slot_value = packet.get("slot") ?? return .None
+        let ids = packet.get("members") ?? return .None
+        if request.owner != owner || request.slot != slot || request.stamp != project.stamp || request.live != live ||
+            request.members != members || ids.encode() != std.json.encode(members) || slot_value.as_u64() != .Some(slot.to_u64()) ||
+            text(packet,"nonce") != request.nonce || text(packet,"profile") != core.napi.js_str(env,core.napi.js_get(env,state,"profile")?)? {
+            return .None
+        }
+        standing(packet,owner,project.members,mut source) ?? return .None
+    }
+    // The supervisor brackets the second exchange with its own journal
+    // checks. In-process hosts instead re-read their loaded journal here.
+    let confirmed = if source.waits is .Some(wait) {
+        let bound = wait.clone()
+        let result = bound.read(env,instance,generation,owner,project.members)? ?? return .None
+        source.waits = .Some(move bound)
+        result
+    } else { waits.clone() }
+    let before = Observation { database: project.stamp.version, live, waits }
+    let last = roster_activity(env,state)? ?? return .None
+    let end = row_stamp(env,state)? ?? return .None
+    let after = Observation { database: end.version, live: last, waits: confirmed }
+    if end != project.stamp || before != after || !core.wire.wire_attached() ||
+        current_source(env,launch,source)?.is_none() { return .None }
+    let read = RosterRead { instance, generation, directory, slot, owner: owner.clone(), revision: 1,
+        rows: project.rows, before, after }
+    let body = roster_projection(read) ?? return .None
+    let key = "${end.writes}:${std.json.encode(read.before)}:$body"
+    read.revision = next_revision(env,state,mut source,key)? ?? return .None
+    if current_source(env,launch,source)?.is_none() || row_stamp(env,state)? != .Some(end) { return .None }
+    .Some(.Complete(read))
+}

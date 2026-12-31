@@ -1,0 +1,33 @@
+namespace server
+
+test "forge plan keeps review verdict and expected head separate from provider paths" {
+    let g = state_grant("forgejo","http://127.0.0.1:4010")
+    let raw = r#"{"provider":"forgejo","instance":"http://127.0.0.1:4010","directory":"/work/app","repositoryId":"repo_1","primaryRemote":"origin","bindingRevision":1,"accountId":"acct","idempotencyKey":"key","target":{"project":{"owner":"team","name":"app"},"number":2,"headSha":"abc"},"verdict":"request-changes","body":"fix"}"#
+    let .Some(plan) = fw_plan(2532,state_doc(raw),g.binding) else { assert(false); return }
+    assert(plan.path == "/pulls/2/reviews")
+    assert(plan.sha == "abc")
+    assert(field_text(state_doc(plan.body),"event") == "REQUEST_CHANGES")
+    assert(fw_plan(2532,state_doc(raw.replace("fix"," ")),g.binding).is_none())
+    assert(fw_plan(2532,state_doc(raw.replace("team","other")),g.binding).is_none())
+    assert(fw_plan(2532,state_doc(raw.replace("headSha","base")),g.binding).is_none())
+    assert(fw_plan(2532,state_doc(raw.replace("request-changes","merge")),g.binding).is_none())
+    let pull = r#"{"number":2,"title":"Title","html_url":"url","state":"open","head":{"ref":"topic","sha":"abc"},"base":{"ref":"main","repo":{"id":13}}}"#
+    assert(fw_target(plan,g,state_doc(pull),"digest").is_some())
+    assert(fw_target(plan,g,state_doc(pull.replace("abc","def")),"digest").is_none())
+    assert(fw_target(plan,g,state_doc(pull.replace("13","14")),"digest").is_none())
+}
+
+test "forge replay preserves resolved head and a negative merge result" {
+    let g = state_grant("gitea","http://127.0.0.1:4010")
+    let raw = r#"{"provider":"gitea","instance":"http://127.0.0.1:4010","directory":"/work/app","repositoryId":"repo_1","primaryRemote":"origin","bindingRevision":1,"accountId":"acct","idempotencyKey":"key","target":{"project":{"owner":"team","name":"app"},"number":2},"method":"rebase"}"#
+    let .Some(plan) = fw_plan(2533,state_doc(raw),g.binding) else { assert(false); return }
+    let pull = state_doc(r#"{"number":2,"title":"Title","html_url":"url","state":"open","head":{"ref":"topic","sha":"abc"},"base":{"ref":"main","repo":{"id":13}}}"#)
+    let .Some(outcome) = fw_target(plan,g,pull,"digest") else { assert(false); return }
+    let row = ScmRow { key: "key", digest: std.json.encode(outcome), succeeded: true }
+    let saved = std.json.decode<ForgeOutcome>(row.digest) ?? { assert(false); return }
+    let receipt = state_doc(fw_receipt(g,plan,saved,true).json)
+    assert((receipt.get("replayed") ?? .Null).as_bool() == .Some(true))
+    assert(field_text(receipt.get("target") ?? .Null,"headSha") == "abc")
+    assert(((receipt.get("result") ?? .Null).get("merged") ?? .Null).as_bool() == .Some(false))
+    assert(scm_refusal(ScmRow { key: "key", digest: "failed:422:digest", succeeded: false },"other").is_none())
+}

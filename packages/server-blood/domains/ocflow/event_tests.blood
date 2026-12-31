@@ -1,0 +1,34 @@
+namespace ocflow
+
+test "a repeated event reservation after restart cannot launch a second workflow" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("ocflow-event")?
+        defer temp.close_quiet()
+        let profile = temp.join("data")?
+        std.sys.Fs.create_dir(profile)?
+        let source = "export const meta={name:'mixed',description:'Observe builds',triggers:[{webhook:'linear'},{event:'ci/build'}]};return args.trigger.summary;"
+        let c = ClockRun { index:1, directory:"/project", name:"mixed", source:source.clone(),
+            fingerprint:std.enc.hex_32(std.crypto.sha256(source)), due:0, now:1767225660123,
+            description:"Observe builds", phases:[], rule:std.json.Value.parse(r#"{"event":"ci/build","args":{}}"#)? }
+        let payload = std.json.Value.parse(r#"{"source":"ci/build","kind":"event","args":{},"description":"Done","summary":"ready"}"#)?
+        let initial = event_run(profile,c,"first",payload,Frame {})
+        assert initial.status == 202
+        let request = std.json.Value.parse(initial.vm)?
+        assert field(field(request,"args"),"trigger") == payload
+        let result = Frame { request:initial.vm.clone(),response:r#"{"kind":"done","changes":[],"value":"ready"}"# }
+        assert event_run(profile,c,"first",payload,result).status == 200
+        let id = event_id(c.directory,c.name,c.index,"first")
+        let raw = std.sys.Fs.read_text("$profile/workflow-runs-native/$id.json")?
+        let run = decode_journal(raw,id) ?? fail std.NotFound {}
+        let row = std.json.Value.parse(summary(run))?
+        assert clock_history(raw,row,c.directory,source)
+        assert field(field(row,"trigger"),"index").as_u64() == .Some(1)
+        c.now += 30000
+        assert event_run(profile,c,"first",payload,Frame {}).status == 409
+        let changed = std.json.Value.parse(payload.encode().replace("ready","different"))?
+        assert event_run(profile,c,"first",changed,Frame {}).status == 403
+        assert event_run(profile,c,"second",payload,Frame {}).status == 202
+        c.rule = std.json.Value.parse(r#"{"event":"other/build","args":{}}"#)?
+        assert event_run(profile,c,"third",payload,Frame {}).status == 403
+    }
+}

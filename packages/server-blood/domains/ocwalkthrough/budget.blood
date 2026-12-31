@@ -1,0 +1,108 @@
+namespace ocwalkthrough
+
+pub fn output_tokens(context: u64, limit: u64) -> u64 {
+    let wanted = std.num.clamp(context/4,24000,96000)
+    if limit == 0 { wanted } else { std.num.min(limit,wanted) }
+}
+
+priv fn upper(c: u8) -> bool { c >= 65 && c <= 90 }
+priv fn small(c: u8) -> bool { c >= 97 && c <= 122 }
+priv fn digit(c: u8) -> bool { c >= 48 && c <= 57 }
+
+// Model budgets count UTF-16 code units. A supplementary scalar contributes
+// two units to both the estimate and the overflow boundary.
+priv fn scan(s: str, limit: f64) -> (f64,u64) {
+    let tokens: f64 = 0.0
+    let i: u64 = 0
+    let chars: u64 = 0
+    while i < s.len() {
+        let start = i
+        let c = s.byte(i)
+        let cost: f64 = 0.0
+        if upper(c) || small(c) {
+            while i < s.len() && upper(s.byte(i)) { i += 1 }
+            while i < s.len() && small(s.byte(i)) { i += 1 }
+            cost = (i-start).to_f64()/7.6
+            if cost < 1.0 { cost = 1.0 }
+        } else if digit(c) {
+            while i < s.len() && digit(s.byte(i)) { i += 1 }
+            cost = ((i-start+2)/3).to_f64()
+        } else if c <= 32 {
+            while i < s.len() && s.byte(i) <= 32 { i += 1 }
+            if i-start > 1 || c != 32 { cost = 1.0 }
+        } else if c < 128 {
+            while i < s.len() && s.byte(i) == c { i += 1 }
+            cost = (i-start).to_f64()/16.0
+            if cost < 1.0/2.1 { cost = 1.0/2.1 }
+        } else {
+            let wide = c > 226 || c == 226 && s.byte(i+1) >= 186
+            cost = if wide { 1.0/1.8 } else { 0.25 }
+            i += if c < 224 { 2 } else if c < 240 { 3 } else { 4 }
+            if c >= 240 {
+                if tokens + cost > limit { return (tokens+cost,chars) }
+                tokens += cost
+                chars += 1
+            }
+        }
+        let width = if c >= 128 { 1 } else { i-start }
+        if tokens + cost > limit {
+            return (tokens+cost,chars + (width.to_f64()*(limit-tokens)/cost).to_u64())
+        }
+        tokens += cost
+        chars += width
+    }
+    (tokens,chars)
+}
+
+priv fn available(input: str, required: u64, model: std.json.Value, refused: bool) -> u64 {
+    fitting(input,required,if refused { instruction() } else { "Reply with JSON matching this schema and nothing else: ${schema()}" },model)
+}
+
+priv fn fitting(input: str, required: u64, around: str, model: std.json.Value) -> u64 {
+    let chars = std.num.min(required,number(model,"inputCharBudget"))
+    let cap = get(model,"inputTokenCap").as_u64() ?? return chars
+    if required + units(around) <= cap { return chars }
+    let (estimate,_) = scan(around,1000000000.0)
+    let whole = estimate.to_u64().to_f64()
+    let reserved = if whole < estimate { whole+1.0 } else { whole }
+    let extra = cap.to_f64()*0.15
+    let slack = if extra > 2000.0 { 2000.0 } else { extra }
+    let limit = cap.to_f64()+slack-reserved
+    if limit <= 0.0 { return 0 }
+    let (_,end) = scan(input,limit)
+    std.num.min(chars,end)
+}
+
+// The prompt and what the model leaves for it, as main reports an input that
+// does not fit.
+pub fn Attempt.room(a: Attempt) -> (u64,u64) {
+    let required = units(a.prompt)
+    let around = if a.response_schema == "" { a.system.clone() } else { "${a.system}Reply with JSON matching this schema and nothing else: ${a.response_schema}" }
+    (required,fitting(a.prompt,required,around,a.descriptor))
+}
+
+priv fn has_model(model: std.json.Value) -> bool { raw(model,"providerID") != "" && raw(model,"modelID") != "" }
+priv fn model_key(model: std.json.Value) -> str { "${raw(model,"providerID")}/${raw(model,"modelID")}" }
+priv fn only_generated(d: Digest) -> bool { d.generated > 0 && d.files.is_empty() }
+
+priv fn readiness(e: Engine, s: Scope, data: Collected, d: Digest) -> str {
+    if data.trust_directory != "" { return "{\"ready\":false,\"reason\":\"trust-required\",\"directory\":${q(data.trust_directory)}}" }
+    if !has_model(data.model) { return "{\"ready\":false,\"reason\":\"no-model\"}" }
+    let model = data.model.encode()
+    if d.aliases.len() == 0 {
+        let reason = if only_generated(d) { "only-generated" } else { "empty-diff" }
+        return "{\"ready\":false,\"reason\":\"$reason\",\"model\":$model,\"generatedFileCount\":${d.generated}}"
+    }
+    if get(data.model,"hasLogin") == .Bool(false) { return "{\"ready\":false,\"reason\":\"no-provider-login\"}" }
+    let instructions = if data.preference_error == "" { data.preferences.clone() } else { "" }
+    let input = system_text(s.language,instructions)
+    input.push(prompt(s.src,d,""))
+    let required = units(input)
+    let common = "\"model\":$model,\"requiredChars\":$required"
+    if get(data.model,"structuredOutput") == .Bool(false) {
+        return "{\"ready\":false,\"reason\":\"structured-output-unsupported\",$common}"
+    }
+    let fit = available(input,required,data.model,e.refused.contains(model_key(data.model)))
+    if required > fit { return "{\"ready\":false,\"reason\":\"context-too-small\",$common,\"availableChars\":$fit}" }
+    "{\"ready\":true,$common,\"availableChars\":${number(data.model,"inputCharBudget")},\"hunkCount\":${d.aliases.len()},\"fileCount\":${d.files.len()}}"
+}

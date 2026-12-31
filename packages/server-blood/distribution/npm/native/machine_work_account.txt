@@ -1,0 +1,10 @@
+machineWork.consentState mw_consent_state call
+machineWork.accountRoute mw_account_route call
+machineWork.machineView mw_machine_view call
+machineWork.machineConnects mw_machine_connects call
+machineWork.provisionRefusal mw_provision_refusal call
+machineWork.consentRefusal mw_consent_refusal call
+machineWork.signInRefusal mw_signin_refusal call
+machineWork.keysStep mw_keys_step call
+machineWork.syncPlan mw_sync_plan call
+machineWork.provisionProgress mw_provision_progress call

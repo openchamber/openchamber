@@ -1,0 +1,97 @@
+namespace core
+
+priv fn gh_user(c: Call, login: u64, avatar: u64, context: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let user = c.object()?
+    if context {
+        c.method(core.napi.js_global(c.env, "Object")?, "assign", [user, c.arg(2)])?
+        c.set(user, "id", login)?
+        c.set(user, "username", login)?
+        if core.napi.js_truthy(c.env, avatar)? { c.set(user, "avatarUrl", avatar)? }
+    } else {
+        c.set(user, "id", login)?
+        c.set(user, "login", login)?
+        c.set(user, "avatarUrl", if gh_missing(c, avatar)? { c.undefined() } else { avatar })?
+    }
+    user
+}
+
+priv fn gh_requested(c: Call, requests: u64, context: bool) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out: Vec<u64> = []
+    for request in gh_values(c, requests)? {
+        let user = if context { request } else { c.get(request, "requestedReviewer")? }
+        if !context && !core.napi.js_is(c.env, gh_field(c, user, "__typename")?, "User")? { continue }
+        let login = c.get(user, "login")?
+        if !core.napi.js_truthy(c.env, login)? { continue }
+        let avatar = c.get(user, if context { "avatar_url" } else { "avatarUrl" })?
+        out.push(gh_user(c, login, avatar, context)?)
+    }
+    out
+}
+
+pub fn gh_to_reviewers(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_list(c.env, gh_requested(c, c.arg(0), false)?)?
+}
+
+pub fn gh_review_order(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let key = c.text(c.receiver())?
+    c.number(gh_time(c, c.get(c.arg(0), key)?)? - gh_time(c, c.get(c.arg(1), key)?)?)?
+}
+
+priv fn gh_state(c: Call, user: u64, state: str, context: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = user
+    if context {
+        row = c.object()?
+        c.set(row, "user", user)?
+    }
+    c.set(row, "state", c.string(state)?)?
+    row
+}
+
+priv fn gh_reviews(c: Call, context: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let requested = gh_requested(c, c.arg(1), context)?
+    let key = c.string(if context { "submittedAt" } else { "createdAt" })?
+    let ordered = c.method(c.arg(0), "toSorted", [c.closure("github.reviewOrder", key)?])?
+    let tracked = Map.new<str, u64>()
+    let rows: Vec<u64> = []
+    for review in gh_values(c, ordered)? {
+        let author = c.get(review, "author")?
+        let login = gh_field(c, author, "login")?
+        if !core.napi.js_truthy(c.env, login)? { continue }
+        let name = c.text(login)?
+        let raw = c.get(review, "state")?
+        let state = for value in ["approved", "changes_requested", "commented", "dismissed"] {
+            let expected = if context { c.string(value)? } else { c.method(c.string(value)?, "toUpperCase", [])? }
+            if core.napi.js_same(c.env, raw, expected)? { break value.clone() }
+        } else { continue }
+        let avatar = c.get(author, "avatarUrl")?
+        let i = tracked.lookup(name) ?? rows.len()
+        if i < rows.len() {
+            let old = rows[i]
+            let user = if context { c.get(old, "user")? } else { old }
+            if gh_missing(c, avatar)? { avatar = c.get(user, "avatarUrl")? }
+            let previous = c.text(c.get(old, "state")?)?
+            if state == "commented" && (previous == "approved" || previous == "changes_requested") { state = move previous }
+        } else {
+            tracked.insert(move name, i)
+            rows.push(c.undefined())
+        }
+        if state == "dismissed" { state = "pending" }
+        rows[i] = gh_state(c, gh_user(c, login, avatar, context)?, state, context)?
+    }
+    for user in requested {
+        let name = c.text(c.get(user, "id")?)?
+        if tracked.contains(name) { continue }
+        tracked.insert(move name, rows.len())
+        rows.push(gh_state(c, user, "pending", context)?)
+    }
+    let states = core.napi.js_list(c.env, rows)?
+    if !context { return states }
+    let result = c.object()?
+    c.set(result, "reviews", c.arg(0))?
+    c.set(result, "reviewers", core.napi.js_list(c.env, requested)?)?
+    c.set(result, "reviewerStates", states)?
+    result
+}
+
+pub fn gh_to_reviewer_states(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_reviews(c, false)? }
+pub fn gh_context_review_fields(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_reviews(c, true)? }

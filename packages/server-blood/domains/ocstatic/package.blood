@@ -1,0 +1,7 @@
+Package {
+    name: "ocstatic"
+    ffi: Ffi { symbols: [] }
+    deps: [
+        Dep { name: "ocfiles", caps: [.Clock], allow_ffi: true }
+    ]
+}

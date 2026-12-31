@@ -1,0 +1,144 @@
+namespace core
+
+priv fn config_plugin_plan(c: Call, settings: u64, runtime: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let options = c.object()?
+    let active = false
+    for tool in ["Control", "Schedule", "Web", "Memory", "Knowledge", "Notify", "Render", "Image", "Secret", "Usage", "Terminal", "Actions", "Workflow"] {
+        let default_on = match tool {
+            "Control" | "Schedule" | "Web" | "Knowledge" | "Render" | "Secret" => true,
+            _ => false,
+        }
+        let value = c.cfg_opt(settings, "agent${tool}ToolEnabled")?
+        let enabled = if default_on { !core.napi.js_same(c.env, value, c.boolean(false))? } else { core.napi.js_is_true(c.env, value)? }
+        active = active || enabled
+        c.set(options, "include$tool", c.boolean(enabled))?
+        if tool == "Render" { c.set(options, "includeShare", c.boolean(enabled && c.cfg_has(c.cfg("isSharingAvailable", [])?)?))? }
+    }
+    let disabled: Vec<u64> = [c.string("-opencode.browser")?, c.string("-opencode.tool.codemode-agents")?]
+    if c.cfg_has(c.get(options, "includeImage")?)? { disabled.push(c.string("-opencode.tool.image-generate")?) }
+    if runtime && (c.cfg_has(c.get(options, "includeSchedule")?)? || c.cfg_has(c.get(options, "includeControl")?)?) {
+        disabled.push(c.string("-opencode.tool.automation")?)
+    }
+    let plan = c.cfg_one("disabled", core.napi.js_list(c.env, disabled)?)?
+    c.set(plan, "options", if runtime && active { options } else { c.null() })?
+    c.set(plan, "failover", c.boolean(runtime && c.cfg_has(c.arg(4))? && c.cfg_has(c.cfg("isLimitFailoverConfigured", [settings])?)?))?
+    plan
+}
+
+priv fn config_plugin_entries(c: Call, entries: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let filtered = Vec.new<u64>()
+    for entry in c.cfg_rows(entries)? {
+        if core.napi.js_type(c.env, entry)? == .Text {
+            filtered.push(entry)
+            continue
+        }
+        let options = c.get(entry, "options")?
+        let clean = c.object()?
+        for key in c.cfg_keys(options)? {
+            let item = c.get(options, c.text(key)?)?
+            if !c.cfg_has(c.cfg("isPluginSecretMarker", [item])?)? {
+                let desc = c.cfg_one("value", item)?
+                for attr in ["configurable", "enumerable", "writable"] { c.set(desc, attr, c.boolean(true))? }
+                let _ = c.method(core.napi.js_global(c.env, "Object")?, "defineProperty", [clean, key, desc])?
+            }
+        }
+        let package = c.get(entry, "package")?
+        if c.cfg_keys(clean)?.is_empty() { filtered.push(package) }
+        else {
+            let out = c.cfg_one("package", package)?
+            c.set(out, "options", clean)?
+            filtered.push(out)
+        }
+    }
+    core.napi.js_list(c.env, filtered)?
+}
+
+priv fn config_document(c: Call, parts: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let plugins = c.method(c.get(parts, "disabled")?, "concat", [c.get(parts, "directories")?, c.get(parts, "extensionPlugins")?])?
+    let doc = c.cfg_one("plugins", plugins)?
+    for key in ["skills", "commands"] { c.set(doc, key, c.get(parts, key)?)? }
+    let title = c.cfg("formatModelSelection", [c.cfg("titleModelOf", [c.get(parts, "settings")?])?])?
+    if c.cfg_has(title)? { c.set(doc, "agents", c.cfg_one("title", c.cfg_one("model", title)?)?)? }
+    for key in ["policies", "permissions"] {
+        let list = c.get(parts, key)?
+        if core.napi.js_len(c.env, list)? > 0 { c.set(doc, key, list)? }
+    }
+    doc
+}
+
+priv fn config_child_content(c: Call, doc: u64, content: u64, runtime: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = content
+    for entry in c.cfg_rows(c.get(doc, "plugins")?)? { raw = c.cfg("appendManagedPlugin", [raw, entry, c.string("managed plugin")?])? }
+    let policies = c.get(doc, "policies")?
+    if c.cfg_has(policies)? { raw = c.cfg("appendManagedPolicies", [raw, policies])? }
+    if runtime {
+        let options = c.cfg_one("includeControl", c.boolean(true))?
+        c.set(options, "includeWorkflow", c.boolean(true))?
+        raw = c.cfg("appendManagedPermissions", [raw, c.cfg("managedPermissionRules", [options])?])?
+    }
+    raw = c.cfg("appendManagedSkills", [raw, c.get(doc, "skills")?])?
+    let commands = c.get(doc, "commands")?
+    for key in c.cfg_keys(commands)? { raw = c.cfg("appendManagedCommand", [raw, key, c.get(commands, c.text(key)?)?])? }
+    raw
+}
+
+priv fn config_lifecycle(c: Call, op: str, state: u64, target: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let written = c.get(state, "written")?
+    let initial = c.get(state, "initial")?
+    let latest = c.method(written, "get", [initial])?
+    match op {
+        "adopt" => {
+            let adopted = c.get(state, "matched")?
+            if !c.cfg_has(adopted)? { adopted = latest }
+            c.set(state, "matched", c.undefined())?
+            if c.cfg_has(adopted)? { let _ = c.method(written, "set", [target, adopted])? }
+            c.set(state, "directory", target)?
+            c.boolean(c.cfg_has(c.get(state, "writing")?)? || (c.cfg_has(adopted)? && c.cfg_has(latest)? && !c.cfg_has(c.cfg("isDeepStrictEqual", [adopted, latest])?)?))
+        },
+        "written" => {
+            let previous = c.method(written, "get", [target])?
+            let _ = c.method(written, "set", [target, c.arg(4)])?
+            let reload = c.cfg_has(c.get(state, "changed")?)? || (c.cfg_has(previous)? && !c.cfg_has(c.cfg("isDeepStrictEqual", [previous, c.arg(4)])?)?)
+            c.set(state, "changed", c.boolean(false))?
+            c.boolean(reload && core.napi.js_same(c.env, target, c.get(state, "directory")?)?)
+        },
+        "reload" => {
+            if c.cfg_has(c.get(state, "closed")?)? || !core.napi.js_same(c.env, target, c.get(state, "directory")?)? { return c.boolean(false) }
+            let delivery = c.get(state, "delivery")?
+            c.boolean(c.cfg_has(delivery)? && c.cfg_eq(c.call(delivery, c.undefined(), [])?, "file")?)
+        },
+        "start" => {
+            let writing = c.get(state, "writing")?
+            if c.cfg_has(writing)? { c.set(state, "repeat", c.boolean(true))? }
+            writing
+        },
+        "next" => {
+            c.set(state, "repeat", c.boolean(false))?
+            c.get(state, "directory")?
+        },
+        _ => {
+            c.set(state, "matched", latest)?
+            c.boolean(true)
+        },
+    }
+}
+
+pub fn config_managed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let op = c.text(c.arg(1))?
+    match op {
+        "plan" => config_plugin_plan(c, c.arg(2), c.cfg_has(c.arg(3))?)?,
+        "plugins" => if core.napi.js_same(c.env, c.arg(3), c.boolean(false))? { config_plugin_entries(c, c.arg(2))? } else { c.arg(2) },
+        "document" => config_document(c, c.arg(2))?,
+        "content" => config_child_content(c, c.arg(2), c.arg(3), c.cfg_has(c.arg(4))?)?,
+        "env" => {
+            let env = c.arg(2)
+            if c.cfg_has(c.arg(3))? && !core.napi.js_same(c.env, c.arg(4), c.boolean(false))? {
+                c.set(env, c.text(c.get(c.arg(0), "PLUGIN_SECRETS_DIR_ENV")?)?, c.arg(3))?
+                let key = c.get(c.arg(5), "OPENCHAMBER_PLUGIN_KEY_FILE")?
+                if core.napi.js_type(c.env, key)? != .Undefined { c.set(env, "OPENCHAMBER_PLUGIN_KEY_FILE", key)? }
+            }
+            env
+        },
+        _ => config_lifecycle(c, op, c.arg(2), c.arg(3))?,
+    }
+}

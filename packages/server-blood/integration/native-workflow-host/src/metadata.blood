@@ -1,0 +1,118 @@
+namespace wfhost
+
+priv fn titles(items: std.json.Value, count: u64, limit: u64, error: str) -> Vec<str> fails { Failure } {
+    let result: Vec<str> = []
+    if !items.is_array() || items.len() > count { fail .Reject(error.clone()) }
+    for i in 0..items.len() {
+        let value = ((items.at(i) ?? .Null).as_str() ?? "").trim()
+        if value == "" || units(value) > limit { fail .Reject(error.clone()) }
+        result.push(move value)
+    }
+    move result
+}
+
+priv fn match_hook(t: std.json.Value, events: Vec<str>, payload: std.json.Value) -> bool {
+    if text(payload,"provider") != text(t,"webhook") { return false }
+    let event = text(payload,"event")
+    let action = field(payload,"action")
+    events.is_empty() || event != "" && (events.contains(event) ||
+        action is .Str(_) && events.contains("$event.${text(payload,"action")}"))
+}
+
+priv fn triggers(request: std.json.Value, meta: std.json.Value, mut buffer: std.bytes.Bytes) -> str needs { Engine, std.sys.Random } fails { Failure } {
+    let rules = field(meta,"triggers")
+    if !rules.is_null() && (!rules.is_array() || rules.len() > 10) { fail .Reject("meta.triggers lists at most 10 triggers") }
+    let index = field(field(request,"trigger"),"index").as_u64()
+    let matched = false
+    let hooked = false
+    let providers: Vec<str> = ["github","gitlab","linear","sentry","stripe","standard","generic"]
+    let rows: Vec<str> = []
+    for i in 0..rules.len() {
+        let rule = rules.at(i) ?? .Null
+        let at = "meta.triggers[$i]"
+        let invalid = "$at: invalid cron, event or webhook trigger"
+        let row = ""
+        if only(rule,["cron","timezone"]) && field(rule,"cron") is .Str(_) {
+            let cron = text(rule,"cron").trim()
+            let zone = text(rule,"timezone").trim()
+            if has(rule,"timezone") && zone == "" { fail .Reject(move invalid) }
+            let fields = cron_fields(cron)
+            if fields.len() != 5 { fail .Reject("$at.cron is a five-field cron expression such as \"0 9 * * 1-5\"") }
+            if !calendar(fields) || !zone_known(zone,mut buffer)? {
+                let extra = if zone == "" { "" } else { " in $zone" }
+                fail .Reject("$at: \"$cron\"$extra is not a cron expression and time zone OpenChamber can schedule")
+            }
+            row = "\"cron\":${q(cron)}"
+            if zone != "" { row.push(",\"timezone\":${q(zone)}") }
+        } else if only(rule,["event","args"]) && field(rule,"event") is .Str(_) {
+            let event = text(rule,"event").trim()
+            let tokens = event.split("/")
+            if event != "pr" && (tokens.len() != 2 || !ident(tokens[0],"event") || !ident(tokens[1],"event")) {
+                fail .Reject("$at.event is \"pr\" or a source wait.list names, such as \"github/pr-merged\"")
+            }
+            let args = field(rule,"args")
+            if has(rule,"args") && (!args.is_object() || args.len() > 20) { fail .Reject(move invalid) }
+            for name in keys(args) {
+                let value = field(args,name)
+                if value.as_bool().is_none() && !value.is_number() && (!(value is .Str(_)) || units(value.as_str() ?? "") > 2000) {
+                    fail .Reject(move invalid)
+                }
+            }
+            let raw = if args.is_null() { "{}" } else { args.encode() }
+            row = "\"event\":${q(event)},\"args\":$raw"
+        } else if only(rule,["webhook","events","deliveryHeader","readOnly"]) &&
+            providers.contains(text(rule,"webhook")) {
+            if hooked { fail .Reject("meta.triggers has at most one webhook trigger: one workflow has one webhook address") }
+            hooked = true
+            let provider = text(rule,"webhook")
+            let read = field(rule,"readOnly").as_bool()
+            if has(rule,"readOnly") && read.is_none() { fail .Reject(move invalid) }
+            row = "\"webhook\":${q(provider)},\"readOnly\":${read ?? false}"
+            let events: Vec<str> = []
+            if has(rule,"events") {
+                events = titles(field(rule,"events"),50,200,invalid)?
+                row.push(",\"events\":${std.json.encode(events)}")
+            }
+            if has(rule,"deliveryHeader") {
+                let header = text(rule,"deliveryHeader").trim()
+                if !ident(header,"header") || header.len() > 100 { fail .Reject(move invalid) }
+                if provider != "generic" { fail .Reject("$at.deliveryHeader is only for \"generic\"; $provider names its own delivery header") }
+                row.push(",\"deliveryHeader\":${q(header)}")
+            }
+            if index == .Some(i) { matched = match_hook(rule,events,field(field(request,"args"),"trigger")) }
+        } else { fail .Reject(move invalid) }
+        rows.push("{$row,\"nextFireAt\":null,\"error\":null}")
+    }
+    if text(request,"op") == "webhook" && !matched { fail .Reject("Webhook does not match the approved workflow") }
+    list(rows)
+}
+
+priv fn compile(request: std.json.Value, parsed: std.json.Value, mut buffer: std.bytes.Bytes) -> str needs { Engine, std.sys.Random } fails { Failure } {
+    let meta = field(parsed,"meta")
+    let name = text(meta,"name").trim()
+    if name.len() > 64 || !ident(name,"name") {
+        fail .Reject("meta.name is required: lowercase letters, digits and dashes, at most 64 characters, such as audit-routes")
+    }
+    let description = text(meta,"description").trim()
+    if description == "" { fail .Reject("meta.description is required: one sentence on what the workflow does") }
+    if units(description) > 500 { fail .Reject("meta.description is ${units(description)} characters; the limit is 500") }
+    let declared: Vec<str> = []
+    if has(meta,"phases") {
+        declared = titles(field(meta,"phases"),20,80,"meta.phases, when given, is a list of at most 20 titles of at most 80 characters")?
+    }
+    let calls = std.json.decode<Vec<str>>(field(parsed,"phases").encode()) ?? fail .Channel
+    for call in calls {
+        if !declared.is_empty() && !declared.contains(call) {
+            fail .Reject("phase(\"$call\") is not listed in meta.phases; list every phase title exactly as phase() spells it")
+        }
+    }
+    let phases = if declared.is_empty() { std.json.encode(calls) } else { std.json.encode(declared) }
+    let rules = triggers(request,meta,mut buffer)?
+    let n: u64 = 1
+    if has(meta,"concurrency") {
+        n = field(meta,"concurrency").as_u64() ?? 0
+        if n == 0 || n > 10 { fail .Reject("meta.concurrency, when given, is a whole number from 1 to 10") }
+    }
+    let args = arguments(request,meta)?
+    "{\"kind\":\"compiled\",\"name\":${q(name)},\"description\":${q(description)},\"phases\":$phases$args,\"triggers\":$rules,\"concurrency\":$n}"
+}

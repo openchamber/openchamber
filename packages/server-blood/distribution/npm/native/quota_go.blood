@@ -1,0 +1,93 @@
+namespace core
+
+const Q_GO_NONE: str = "No active OpenCode Go subscription on the selected Console account"
+const Q_GO_EXPIRED: str = "OpenCode Go key expired. Connect an OpenCode Console account on the OpenCode card in Providers."
+
+pub fn quota_go_balance(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.call(c.arg(1), c.undefined(), [q_get(c, c.arg(0), "availableMicroCents")?])?
+    if !q_present(c, value)? { return c.null() }
+    let n = core.napi.js_f64(c.env, value)?
+    if n < 0.0 { return c.null() }
+    c.number(n / 100000000.0)?
+}
+
+pub fn quota_go(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mode = c.text(c.arg(0))?
+    let data = c.arg(1)
+    let status = core.napi.js_f64(c.env, c.arg(2))?.to_u16()
+    let at = ocquota.At { ms: core.napi.js_f64(c.env, c.arg(3))?.to_u64(), offset: core.napi.js_f64(c.env, c.arg(4))?.to_i64() }
+    let a = ocquota.Adapter { id: "opencode-go", name: "OpenCode Go", aliases: [] }
+    let read = q_read(c, data)?
+    if mode == "meters" {
+        let wrapper = c.object()?
+        c.set(wrapper, "product", c.string("go")?)?
+        c.set(wrapper, "access", q_get(c, data, "access")?)?
+        read = q_read(c, wrapper)?
+    }
+    if status != 200 {
+        let body = if read is .Answer { body, .. } { body.clone() } else { "" }
+        read = .Answer { status, body: body.clone() }
+    }
+    let grant: ocquota.Grant = match mode {
+        "meters" | "oauth" => .Console,
+        "consoleKey" => .ConsoleKey,
+        _ => .Key,
+    }
+    let reads: Vec<ocquota.Read> = if grant == .Console || mode == "probe" { [read.clone()] } else { [.Skipped, read.clone()] }
+    let result = ocquota.normalize(a, grant, reads, at)
+    if result is .Success(sample) {
+        return c.method(core.napi.js_global(c.env, "JSON")?, "parse", [c.string(sample.windows.encode())?])?
+    }
+    if mode == "probe" { return c.null() }
+    if mode == "meters" || mode == "usage" { return c.object()? }
+    if result is .Failed(message) { core.napi.js_raise(c.env, "Error", message)? }
+    core.napi.js_raise(c.env, "Error", "OpenCode Go usage data could not be parsed")?
+    c.undefined()
+}
+
+pub fn quota_go_auth(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    for id in ["opencode", "opencode-go"] {
+        let entry = c.call(c.arg(1), c.undefined(), [c.get(c.arg(0), id)?])?
+        if !q_present(c, entry)? { continue }
+        let credential = c.object()?
+        let field = if id == "opencode" { "consoleKey" } else { "apiKey" }
+        if core.napi.js_is(c.env, c.get(entry, "type")?, "oauth")? {
+            if id != "opencode" || !core.napi.js_is(c.env, c.get(entry, "server")?, "https://opencode.ai/console")? { continue }
+            let token = q_first(c, entry, ["access"])?
+            let org = q_first(c, entry, ["orgID"])?
+            if !q_present(c, token)? || !q_present(c, org)? || !ocquota.organization(c.text(org)?) { continue }
+            field = "login"
+            c.set(credential, "access", token)?
+            c.set(credential, "orgID", org)?
+            c.set(credential, "expires", c.call(c.arg(2), c.undefined(), [c.get(entry, "expires")?])?)?
+        } else {
+            let token = q_first(c, entry, ["key", "token"])?
+            if !q_present(c, token)? { continue }
+            c.set(credential, "key", token)?
+            c.set(credential, "consoleKey", c.boolean(id == "opencode"))?
+        }
+        c.set(credential, "label", q_first(c, entry, ["label"])?)?
+        c.set(result, field, credential)?
+    }
+    result
+}
+
+pub fn quota_go_expired(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !q_present(c, c.arg(0))? { return c.boolean(false) }
+    let expires = core.napi.js_f64(c.env, c.arg(0))?
+    let expired = expires > 0.0 && expires <= core.napi.js_f64(c.env, c.arg(1))?
+    if expired && core.napi.js_is_true(c.env, c.arg(2))? {
+        core.napi.js_raise(c.env, "Error", "OpenCode Console sign-in expired. Sign in again in Providers.")?
+    }
+    c.boolean(expired)
+}
+
+pub fn quota_go_next(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let message = c.arg(1)
+    let has_key = core.napi.js_truthy(c.env, c.arg(2))?
+    if core.napi.js_is(c.env, c.arg(0), "apiKey")? { return c.boolean(core.napi.js_is(c.env, message, Q_GO_EXPIRED)?) }
+    if core.napi.js_is(c.env, message, Q_GO_NONE)? { return c.boolean(true) }
+    c.boolean(has_key && (core.napi.js_is(c.env, c.arg(0), "login")? ||
+        core.napi.js_is(c.env, message, Q_GO_EXPIRED)? || core.napi.js_is(c.env, message, "OpenCode Go authentication failed")?))
+}

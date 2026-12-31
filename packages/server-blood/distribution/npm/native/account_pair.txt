@@ -1,0 +1,8 @@
+account.pairKind account_pair_kind call
+account.pairKinds account_pair_kinds call
+account.pairRecord account_pair_record call
+account.pairPublic account_pair_public call
+account.pairLive account_pair_live call
+account.pairRedeem account_pair_redeem call
+account.pairClient account_pair_client call
+account.pairSubject account_pair_subject call

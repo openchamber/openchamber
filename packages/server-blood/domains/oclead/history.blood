@@ -1,0 +1,67 @@
+namespace oclead
+
+priv fn stored_reply(body: str) -> std.json.Value fails { ocorchestrator.Error } {
+    let message = parsed(body)
+    if !successful(message)? || field(message,"content").len() != 1 || !field(message,"id").is_str() ||
+        !field(field(message,"time"),"created").is_number() { fail .Invalid }
+    message
+}
+
+pub fn chat_message(db: ocorchestrator.Db, owner: str, id: str) -> std.json.Value needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    for row in db.all("SELECT body FROM lead_chat_replies WHERE owner=? AND id=?",[.Text(owner.clone()),.Text(id.clone())])? {
+        let message = stored_reply(string_cell(row,0)?)?
+        if text(message,"id") != id { fail .Invalid }
+        return message
+    }
+    .Null
+}
+
+pub fn chat_exists(db: ocorchestrator.Db, owner: str) -> bool needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    db.scalar("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='lead_chat_replies'")? > 0 &&
+        !db.all("SELECT 1 FROM lead_chat_replies WHERE owner=? LIMIT 1",[.Text(owner.clone())])?.is_empty()
+}
+
+pub fn chat_page(db: ocorchestrator.Db, owner: str, raw: str, order: str, cursor: str) -> str
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let page = parsed(raw)
+    let items = rows(field(page,"data"))
+    let anchors: Vec<str> = []
+    let known: Set<str> = Set.new()
+    for item in items {
+        let id = text(item,"id")
+        if text(item,"type") == "assistant" { anchors.push(id.clone()) }
+        let _ = known.insert(id.clone())
+    }
+    if anchors.is_empty() { return raw.clone() }
+    let found = db.all("SELECT anchor,body FROM lead_chat_replies WHERE owner=? AND anchor IN (SELECT value FROM json_each(?)) ORDER BY id",
+        [.Text(owner.clone()),.Text(std.json.encode(anchors))])?
+    if found.is_empty() { return raw.clone() }
+    let desc = order != "asc"
+    if !cursor.is_empty() {
+        let bytes = std.enc.base64_decode_vec(cursor,.UrlNoPad) ?? fail .Invalid
+        let direction = text(parsed(std.text.from_utf8(bytes) ?? fail .Invalid),"order")
+        if direction != "asc" && direction != "desc" { fail .Invalid }
+        desc = direction == "desc"
+    }
+    let groups: Map<str,Vec<std.json.Value>> = Map.new()
+    for row in found {
+        let anchor = string_cell(row,0)?
+        let message = stored_reply(string_cell(row,1)?)?
+        if !known.insert(text(message,"id")) { continue }
+        let group = groups.remove(anchor) ?? []
+        group.push(message)
+        groups.insert(anchor,group)
+    }
+    let result: buf<std.json.Value> = std.buf.new()
+    for item in items {
+        if !desc { result.push(item.clone()) }
+        if groups.remove(text(item,"id")) is .Some(group) {
+            for i in 0..group.len() {
+                let index = if desc { group.len() - 1 - i } else { i }
+                result.push(group[index].clone())
+            }
+        }
+        if desc { result.push(item.clone()) }
+    }
+    put(page,"data",.List { items: result }).encode()
+}

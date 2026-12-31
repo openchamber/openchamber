@@ -1,0 +1,189 @@
+namespace core
+
+priv fn fg_reason(c: Call, reason: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    if reason == "gone" { c.set(result, "gone", c.boolean(true))? }
+    else {
+        c.set(result, "unknown", c.boolean(true))?
+        c.set(result, "reason", c.string(reason)?)?
+    }
+    result
+}
+
+priv fn fg_token(c: Call, text: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    c.set(result, "token", c.string(text)?)?
+    result
+}
+
+pub fn forge_cli_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mode = c.text(c.arg(0))?
+    let output = c.arg(1)
+    let error = c.arg(2)
+    let code = forge_field(c, error, "code")?
+    let killed = core.napi.js_truthy(c.env, forge_field(c, error, "killed")?)?
+    let failed = core.napi.js_truthy(c.env, error)?
+    if core.napi.js_is(c.env, code, "ENOENT")? { return fg_reason(c, "missing")? }
+    let stdout = if core.napi.js_type(c.env, output)? is .Text { c.text(output)? } else { forge_word(c, output, "stdout")? }
+    if mode == "status" {
+        let text = stdout.clone()
+        if !(core.napi.js_type(c.env, output)? is .Text) {
+            text.push("\n")
+            text.push(forge_word(c, output, "stderr")?)
+        }
+        let pattern = c.string(r"^\s*(?:[^\s\w]\s*)?Token(?: found(?: in [^:\n]*)?)?:\s*(\S+)\s*$")?
+        let re = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [pattern, c.string("m")?])?
+        let token = forge_word(c, c.method(re, "exec", [c.string(text)?])?, "1")?
+        if !token.is_empty() && !git_present(c, forge_match(c, c.string(token)?, r"^\*+$")?)? { return fg_token(c, token)? }
+        if !failed || forge_integer(c, code)? {
+            return fg_reason(c, if text.contains("authenticated with glab") { "gone" } else { "unrecognized" })?
+        }
+    } else if mode == "config" || !failed {
+        let token = stdout.trim()
+        if !failed && !token.is_empty() && !git_present(c, forge_match(c, c.string(token)?, r"\s")?)? { return fg_token(c, token)? }
+        if mode == "config" { return c.null() }
+        return fg_reason(c, "unrecognized")?
+    } else if core.napi.js_same(c.env, code, c.number(4.0)?)? {
+        let detail = forge_word(c, error, "stderr")?
+        if detail.contains("no account for ") || detail.contains("is not logged in on ") ||
+           detail.contains("no active account on ") || detail.contains("signs requests with an SSH key and has no token") {
+            return fg_reason(c, "gone")?
+        }
+    }
+    let reason = if killed { "timeout" } else if (core.napi.js_type(c.env, code)? is .Text) ||
+        (mode == "gt" && forge_integer(c, code)?) { fg_string(c, code)? } else { "unknown" }
+    let _ = c.call(c.arg(3), c.undefined(), [c.string(reason)?])?
+    if mode == "gt" && forge_integer(c, code)? { return fg_reason(c, "unrecognized")? }
+    fg_reason(c, if killed { "timeout" } else { "unknown" })?
+}
+
+pub fn forge_gt_hosts(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let hosts = forge_field(c, c.arg(0), "hosts")?
+    let seen = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    for url in fg_keys(c, hosts)? {
+        let host = c.get(hosts, url)?
+        let login = forge_word(c, host, "user")?
+        if login.is_empty() { continue }
+        let users = c.get(host, "users")?
+        if !(core.napi.js_type(c.env, users)? is .Undefined) && !fg_plain(c, users)? { continue }
+        let valid = true
+        for key in fg_keys(c, users)? {
+            let account = c.get(users, key)?
+            if core.napi.js_same(c.env, account, c.null())? { continue }
+            if !fg_plain(c, account)? {
+                valid = false
+                break
+            }
+            let auth = c.get(account, "auth_method")?
+            if !(core.napi.js_type(c.env, auth)? is .Undefined) && !(core.napi.js_type(c.env, auth)? is .Text) { valid = false }
+            if key == login && (core.napi.js_is(c.env, auth, "ssh")? || core.napi.js_is(c.env, auth, "httpsign")?) { valid = false }
+        }
+        if valid {
+            let instance = c.call(c.arg(1), c.undefined(), [c.string(url)?])?
+            if git_present(c, instance)? { let _ = c.method(seen, "add", [instance])? }
+        }
+    }
+    c.method(core.napi.js_global(c.env, "Array")?, "from", [seen])?
+}
+
+pub fn forge_lab_id(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let stored = forge_text(c, c.arg(1))?.trim()
+    if !stored.is_empty() { return c.string(stored)? }
+    c.string(if core.napi.js_is(c.env, c.arg(0), "https://gitlab.com")? {
+        "b5db9852a2368e2fd232a9945d94123fb61cf4af67e7eca680418929f93bcf59"
+    } else { "" })?
+}
+
+priv fn lab_error(c: Call, kind: str, message: u64, status: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_throw(c.env, core.napi.js_new(c.env, c.arg(4), [c.string(kind)?, message, status])?)?
+}
+
+priv fn lab_capability(c: Call, reason: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "available", c.boolean(reason.is_empty()))?
+    if !reason.is_empty() { c.set(out, "reason", c.string(reason)?)? }
+    out
+}
+
+pub fn forge_device_probe(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let confirmed = core.napi.js_is_true(c.env, c.arg(0))?
+    let response = c.arg(1)
+    let reason = ""
+    if !confirmed { reason = "not-gitlab" }
+    else if !core.napi.js_truthy(c.env, c.arg(5))? { reason = "invalid-client" }
+    else if core.napi.js_truthy(c.env, c.arg(6))? { reason = "not-checked" }
+    else if !fg_yes(c, response, "ok")? {
+        let status = c.get(response, "status")?
+        let n = core.napi.js_f64(c.env, status)?
+        if n == 404.0 || n == 405.0 { reason = "unsupported" }
+        else if forge_word(c, c.arg(2), "error")? == "invalid_client" { reason = "invalid-client" }
+        else if n == 429.0 || n >= 500.0 {
+            lab_error(c, "temporarily-unavailable", c.string("GitLab authentication is temporarily unavailable")?, status)?
+        } else { reason = "provider-error" }
+    }
+    let out = c.object()?
+    c.set(out, "confirmed", c.boolean(confirmed))?
+    c.set(out, "device", lab_capability(c, reason)?)?
+    c.set(out, "pat", lab_capability(c, if confirmed { "" } else { "not-gitlab" })?)?
+    let cli = if !confirmed { "not-gitlab" } else if core.napi.js_is_true(c.env, c.arg(3))? { "" } else { "cli-unavailable" }
+    c.set(out, "cli", lab_capability(c, cli)?)?
+    out
+}
+
+pub fn forge_device(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let action = c.text(c.arg(0))?
+    let status = c.arg(1)
+    let n = core.napi.js_f64(c.env, status)?
+    let ok = core.napi.js_is_true(c.env, c.arg(2))?
+    let raw = c.arg(3)
+    let transient = n == 429.0 || n >= 500.0
+    if action == "confirm" {
+        if transient { lab_error(c, "temporarily-unavailable", c.string("GitLab instance is temporarily unavailable")?, status)? }
+        return c.boolean((ok && core.napi.js_type(c.env, forge_field(c, raw, "version")?)? is .Text) ||
+            ((n == 401.0 || n == 403.0) && core.napi.js_type(c.env, c.arg(5))? is .Text))
+    }
+    let error = forge_field(c, raw, "error")?
+    let description = forge_field(c, raw, "error_description")?
+    let out = c.object()?
+    if action == "exchange" {
+        if core.napi.js_is(c.env, error, "authorization_pending")? || core.napi.js_is(c.env, error, "slow_down")? {
+            c.set(out, "status", error)?
+            return out
+        }
+        if !ok {
+            c.set(out, "status", c.string("error")?)?
+            c.set(out, "error", if core.napi.js_truthy(c.env, error)? { error } else { c.string("provider_error")? })?
+            c.set(out, "message", if core.napi.js_truthy(c.env, description)? { description } else { c.string("GitLab authentication failed")? })?
+            return out
+        }
+        c.set(out, "status", c.string("connected")?)?
+    }
+    if !ok {
+        let start = action == "start"
+        let kind = if start {
+            if transient { "temporarily-unavailable" } else { "provider-error" }
+        } else if n == 400.0 || n == 401.0 { "invalid-token" } else { "temporarily-unavailable" }
+        if !core.napi.js_truthy(c.env, description)? { description = error }
+        if !core.napi.js_truthy(c.env, description)? {
+            description = c.string(if start { "Failed to start GitLab device flow" } else { "GitLab token refresh failed" })?
+        }
+        lab_error(c, kind, description, status)?
+    }
+    if action == "start" {
+        for key in ["device_code", "user_code", "verification_uri", "expires_in", "interval"] {
+            let value = forge_field(c, raw, key)?
+            let valid = if key == "expires_in" || key == "interval" {
+                core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [value])?)?
+            } else { core.napi.js_type(c.env, value)? is .Text }
+            if !valid { lab_error(c, "provider-error", c.string("Invalid GitLab device flow response")?, c.null())? }
+        }
+        return raw
+    }
+    if forge_word(c, raw, "access_token")?.is_empty() { lab_error(c, "provider-error", c.string("Missing access_token from GitLab")?, c.null())? }
+    c.set(out, "accessToken", c.get(raw, "access_token")?)?
+    if action == "exchange" { c.set(out, "scope", c.string(forge_word(c, raw, "scope")?)?)? }
+    forge_optional(c, out, "refreshToken", raw, "refresh_token")?
+    let expiry = c.get(raw, "expires_in")?
+    if forge_flow_number(c, expiry, false)? > 0.0 { c.set(out, "expiresIn", expiry)? }
+    out
+}

@@ -1,0 +1,20 @@
+namespace core.turns
+
+/// Addresses of this module's callbacks. Roots provide it next to `core.napi.Napi`.
+pub extern service Callbacks {
+    @c_symbol("oc_cb_turns_open") fn open() -> std.ffi.CFn<fn(u64, u64) -> u64>
+    @c_symbol("oc_cb_turns_listen") fn listen() -> std.ffi.CFn<fn(u64, u64) -> u64>
+    @c_symbol("oc_cb_turns_stop") fn stop() -> std.ffi.CFn<fn(u64, u64) -> u64>
+    @c_symbol("oc_cb_turns_event") fn event() -> std.ffi.CFn<fn(u64, u64) -> u64>
+    @c_symbol("oc_cb_turns_publish") fn publish() -> std.ffi.CFn<fn(u64, u64) -> u64>
+    @c_symbol("oc_cb_turns_retain") fn retain() -> std.ffi.CFn<fn(u64, u64) -> u64>
+    @c_symbol("oc_cb_turns_value") fn value() -> std.ffi.CFn<fn(u64, u64) -> u64>
+}
+
+/// The author of a live assistant message, for the other Blood owners.
+pub fn user(book: u64, session: str, assistant: str) -> Option<str> {
+    let rows = std.hot.box_take<Book>(book)
+    let found = author(rows, session, assistant)
+    std.hot.box_put(book, move rows)
+    found
+}

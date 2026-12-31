@@ -1,0 +1,68 @@
+namespace core.wire
+
+priv fn generation_valid(value: str) -> bool {
+    if value.len() != 32 { return false }
+    for c in value.chars() {
+        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+/// Otherwise fail with "Paired Core required".
+pub fn paired(mode: str) -> bool { mode == "paired-core" }
+
+/// The paired host uses the private Core instance API. Match the exact
+/// @opencode/core release whose chunks the managed image verifies.
+pub fn supported(version: str) -> bool { version == "2.7.0" }
+
+test "paired launch rejects stale and unverified Core releases" {
+    assert supported("2.7.0")
+    assert !supported("2.6.7")
+    assert !supported("2.7.1")
+    assert !supported("2.7.0-preview")
+}
+
+/// Reject invalid arguments before reading the manifest or requesting entropy.
+/// Otherwise fail with "Invalid managed launch".
+pub fn launch_valid(profile: str, root: str, generation: str) -> bool {
+    root.starts_with("/") && profile.starts_with("/") && generation_valid(generation)
+}
+
+pub struct Plan {
+    instance: str
+    project: str
+    marker: str
+    steps: Vec<str>
+}
+
+// The host supplies process identity and entropy. Project identity uses
+// the original absolute path bytes, including any trailing separator.
+/// None means the caller must fail with "Invalid managed launch".
+pub fn launch_plan(profile: str, root: str, generation: str, endpoint: str, mode: str, pid: u64, uuid: str) -> Option<Plan> {
+    if !paired(mode) || !launch_valid(profile, root, generation) { return .None }
+    let project = std.enc.base64_str(std.bytes.of_str(root),.UrlNoPad)
+    // Effects advance only after the previous instruction has succeeded.
+    // In particular, do not admit prompts until membership is acknowledged.
+    .Some(Plan {
+        instance: "$pid-$uuid",
+        project: "path_$project",
+        marker: if endpoint == "account-endpoint" { "N" } else { "" },
+        steps: ["install","resolve","status","register","activate","attach","submit","delivery","confirm","watch"],
+    })
+}
+
+pub fn delivery_packet(mut packet: [u8], n: u64) -> i32 {
+    if n == 0 || n > PROMPT_LIMIT || n > packet.len() { return 0 }
+    decode_packet(mut packet,n)
+}
+
+pub fn delivery_ack(written: i64) -> i32 {
+    if written == 1 { return 1 }
+    0
+}
+
+pub fn delivery_result(fd: i32, confirmed: i32) -> i32 {
+    if fd != 6 { return -1 }
+    if confirmed == 1 { return 3 }
+    0
+}

@@ -1,0 +1,3 @@
+forges.mutationKinds fgm_kinds call
+forges.mutationValidate fgm_validate call
+forges.mutationApply fgm_apply call

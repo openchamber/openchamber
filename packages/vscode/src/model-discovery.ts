@@ -1,6 +1,6 @@
 export {
   discoverProviderModels
-} from '../../web/server/lib/opencode/model-discovery.js';
+} from '../../host-shared/lib/opencode/model-discovery.js';
 import { readConfigLayers, readConfigSources } from './opencodeConfig';
 import { readStoredProviderEntry } from './opencode-config-v2';
 

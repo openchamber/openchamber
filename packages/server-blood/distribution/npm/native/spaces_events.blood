@@ -1,0 +1,112 @@
+namespace core
+
+priv fn guest_event_text(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_type(c.env, value)? == .Text && core.napi.js_truthy(c.env, value)?
+}
+
+priv fn guest_event_or(c: Call, value: u64, other: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? == .Text { value } else { other }
+}
+
+priv fn guest_event_rows(c: Call, value: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows: Vec<u64> = []
+    if !core.napi.js_is_array(c.env, value)? { return rows }
+    for i in 0..core.napi.js_len(c.env, value)?.to_u64() { rows.push(core.napi.js_at(c.env, value, i.to_u32())?) }
+    rows
+}
+
+pub fn spaces_event_field(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.arg(0)
+    for i in 1..c.args.len() { value = spaces_optional(c, value, c.text(c.arg(i))?)? }
+    value
+}
+
+pub fn spaces_event_links(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let items = core.napi.js_list(c.env, [])?
+    let number = core.napi.js_global(c.env, "Number")?
+    for entry in guest_event_rows(c, spaces_optional(c, spaces_optional(c, c.arg(0), "openchamber")?, "linked_issues")?)? {
+        let item = c.object()?
+        let whole = true
+        for key in ["id", "kind", "url"] {
+            let value = spaces_optional(c, entry, key)?
+            if guest_event_text(c, value)? { c.set(item, key, value)? } else { whole = false }
+        }
+        if !whole { continue }
+        for key in ["provider", "identifier"] {
+            let value = spaces_optional(c, entry, key)?
+            if guest_event_text(c, value)? { c.set(item, key, value)? }
+        }
+        let value = c.get(entry, "number")?
+        if core.napi.js_is_true(c.env, c.method(number, "isSafeInteger", [value])?)? { c.set(item, "number", value)? }
+        let _ = c.method(items, "push", [item])?
+    }
+    items
+}
+
+priv fn guest_event_options(c: Call, field: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let list = core.napi.js_list(c.env, [])?
+    for option in guest_event_rows(c, c.get(field, "options")?)? {
+        let value = spaces_optional(c, option, "value")?
+        if !guest_event_text(c, value)? { continue }
+        let item = c.object()?
+        c.set(item, "value", value)?
+        c.set(item, "label", guest_event_or(c, c.get(option, "label")?, value)?)?
+        let _ = c.method(list, "push", [item])?
+    }
+    list
+}
+
+priv fn guest_event_when(c: Call, field: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let list = core.napi.js_list(c.env, [])?
+    for clause in guest_event_rows(c, c.get(field, "when")?)? {
+        let key = spaces_optional(c, clause, "key")?
+        if !guest_event_text(c, key)? { continue }
+        let op = c.get(clause, "op")?
+        let value = c.get(clause, "value")?
+        let kind = core.napi.js_type(c.env, value)?
+        if !core.napi.js_is(c.env, op, "eq")? && !core.napi.js_is(c.env, op, "neq")? { continue }
+        if kind == .Undefined || kind == .Null || kind == .Object { continue }
+        let item = c.object()?
+        c.set(item, "key", key)?
+        c.set(item, "op", op)?
+        c.set(item, "value", value)?
+        let _ = c.method(list, "push", [item])?
+    }
+    list
+}
+
+pub fn spaces_event_ask(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let form = c.arg(0)
+    let empty = c.string("")?
+    let ask = c.object()?
+    c.set(ask, "kind", c.string("form")?)?
+    c.set(ask, "id", c.get(form, "id")?)?
+    c.set(ask, "title", guest_event_or(c, c.get(form, "title")?, empty)?)?
+    let fields = core.napi.js_list(c.env, [])?
+    for field in guest_event_rows(c, c.get(form, "fields")?)? {
+        let key = spaces_optional(c, field, "key")?
+        if !guest_event_text(c, key)? || core.napi.js_is_true(c.env, c.get(field, "hidden")?)? { continue }
+        let kind = c.get(field, "type")?
+        let known = false
+        for name in ["string", "number", "integer", "boolean", "multiselect", "external"] {
+            if core.napi.js_is(c.env, kind, name)? { known = true }
+        }
+        if !known { continue }
+        let item = c.object()?
+        c.set(item, "key", key)?
+        c.set(item, "type", kind)?
+        c.set(item, "title", guest_event_or(c, c.get(field, "title")?, empty)?)?
+        c.set(item, "description", guest_event_or(c, c.get(field, "description")?, c.null())?)?
+        c.set(item, "required", c.boolean(core.napi.js_is_true(c.env, c.get(field, "required")?)?))?
+        let options = guest_event_options(c, field)?
+        if core.napi.js_len(c.env, options)? > 0 { c.set(item, "options", options)? }
+        if core.napi.js_is(c.env, kind, "multiselect")? && core.napi.js_is_true(c.env, c.get(field, "custom")?)? {
+            c.set(item, "custom", c.boolean(true))?
+        }
+        let when = guest_event_when(c, field)?
+        if core.napi.js_len(c.env, when)? > 0 { c.set(item, "when", when)? }
+        let _ = c.method(fields, "push", [item])?
+    }
+    c.set(ask, "fields", fields)?
+    ask
+}

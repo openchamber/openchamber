@@ -1,0 +1,6 @@
+git.canonical git_canonical call
+git.receipt git_receipt call
+git.failureResult git_failure_result call
+git.auditTarget git_audit_target call
+git.replay git_replay call
+git.verifiedActor git_verified_actor call

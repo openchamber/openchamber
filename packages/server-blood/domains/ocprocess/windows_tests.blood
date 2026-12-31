@@ -1,0 +1,92 @@
+namespace ocprocess
+
+priv fn refused_path(path: str) -> bool { (try steps(path)).is_err() }
+
+test "profile steps start at the root and refuse unclean paths" {
+    let names: Vec<str> = steps("/one/two") ?? []
+    assert std.text.join(names, "|") == "/|one|two"
+    for path in ["", "/", "one", "/one/", "/one/../two", "/one//two", "/one\0"] {
+        assert refused_path(path)
+    }
+}
+
+test "drive paths split the same way with either separator" {
+    for path in ["C:/Users/me/profile", r"C:\Users\me\profile"] {
+        let names: Vec<str> = split_steps(path, true) ?? []
+        assert std.text.join(names, "|") == "C:/|Users|me|profile"
+    }
+    for path in ["C:/", "C:", "C:profile", "/Users/me", "//server/share/me", "//?/C:/me", "C:/a:b", "C:/a//b", "C:/a/"] {
+        assert (try split_steps(path, true)).is_err()
+    }
+}
+
+test "SystemRoot is taken only as a clean drive directory" {
+    assert system_root(r"C:\Windows") && system_root(r"D:\Win")
+    for bad in ["", r"\Windows", r"C:\", r"C:\a;C:\b", r"C:\a:b", r"\\host\share", "C:/Windows"] {
+        assert !system_root(bad)
+    }
+}
+
+priv fn value_of(env: Vec<str>, name: str) -> str {
+    let found = ""
+    let count: u64 = 0
+    for entry in env {
+        if entry.starts_with("$name=") { found = entry[(name.len() + 1)..entry.len()].clone(); count += 1 }
+    }
+    assert count == 1
+    found
+}
+
+test "the Windows child gets system folders and nothing of the real account" {
+    let env = windows_env(r"D:\Windows", "C:/Users/me/a b/opencode")
+    let home = r"C:\Users\me\a b\opencode"
+    assert value_of(env, "SystemRoot") == r"D:\Windows" && value_of(env, "windir") == r"D:\Windows"
+    assert value_of(env, "SystemDrive") == "D:"
+    assert value_of(env, "ComSpec") == r"D:\Windows\System32\cmd.exe"
+    assert value_of(env, "PATH").starts_with(r"D:\Windows\System32;")
+    for name in ["HOME", "USERPROFILE", "TEMP", "TMP", "TMPDIR", "XDG_RUNTIME_DIR"] {
+        assert value_of(env, name) == home
+    }
+    for name in ["APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"] {
+        assert value_of(env, name).starts_with("$home\\")
+    }
+    // Names differing only in case would overwrite each other in the block.
+    assert std.sys.win_sort_env(env).len() == env.len()
+}
+
+test "persistent Windows Core keeps the approved home and a single protected launch environment" {
+    let user: Vec<(str,str)> = [("HOME","C:/Users/me"),("USERPROFILE",r"C:\Users\me"),
+        ("PATH",r"C:\Git\bin"), ("SYSTEMROOT","invalid"), ("SAVED","previous")]
+    let plugin = RetryPlugin { variables: [("Saved","new"), ("SystemRoot","other"), ("userprofile","other"),
+        ("Opencode_Password","other"), ("node_options","other"), ("OPENCHAMBER_LOCAL_TOKEN","other")] }
+    let env = windows_managed(r"C:\Windows",user,plugin,r"C:\Users\me\switches.json","private")
+    assert std.sys.win_sort_env(env).len() == env.len()
+    assert value_of(env,"HOME") == "C:/Users/me" && value_of(env,"USERPROFILE") == r"C:\Users\me"
+    assert value_of(env,"SystemRoot") == r"C:\Windows" && value_of(env,"PATH").ends_with(r";C:\Git\bin")
+    assert value_of(env,"OPENCODE_PASSWORD") == "private" && value_of(env,"Saved") == "new"
+    for line in env { assert !line.ends_with("=other") && !line.ends_with("=invalid") }
+}
+
+test "the Windows command line quotes the program and leases stdin" {
+    let cmd = std.sys.command(r"C:\Program Files\OpenChamber\opencode.exe")
+    cmd.args = serve_args(true)
+    assert std.sys.win_command_line_for(cmd) ==
+        r#""C:\Program Files\OpenChamber\opencode.exe" serve --stdio --hostname 127.0.0.1 --port 0"#
+    assert !serve_args(false).contains("--stdio")
+}
+
+test "closing the lease lets the child leave and reports one that stays" {
+    provide { std.sys.Host, std.os.Libc } {
+        for script in ["cat >/dev/null; exit 0", "exec /bin/sleep 30"] {
+            let cmd = std.sys.command("/bin/sh")
+            cmd.args = ["-c", script.clone()]
+            cmd.env = .Some(["PATH=/usr/bin:/bin"])
+            let process = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch {
+                std.sys.IoError { .. } => { assert false; return }
+            }
+            let left = end_lease(mut process)
+            std.sys.IoChild.abort(move process)
+            assert left == script.starts_with("cat")
+        }
+    }
+}

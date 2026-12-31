@@ -1,4 +1,4 @@
 export {
   createManagedProcessRegistry,
   type ManagedProcessRegistry,
-} from '../../web/server/lib/opencode/managed-process-registry.js';
+} from '../../host-shared/lib/opencode/managed-process-registry.js';

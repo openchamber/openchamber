@@ -51,10 +51,7 @@ const configState: ConfigState = {
   currentAgentName: undefined,
 };
 
-const settingsState = {
-  showDeletionDialog: false,
-  setShowDeletionDialog: () => undefined,
-};
+const settingsState = { requestSettingsJump: () => undefined };
 
 const selectionState = {
   getSessionModelSelection: () => undefined,
@@ -133,7 +130,9 @@ mock.module('@/components/sections/agents/ModelSelector', () => ({
     onChange,
     variant,
     onVariantChange,
+    placeholder,
   }: {
+    placeholder?: string;
     providerId: string;
     modelId: string;
     onChange: (providerId: string, modelId: string) => void;
@@ -156,7 +155,7 @@ mock.module('@/components/sections/agents/ModelSelector', () => ({
           type="button"
           onClick={() => onChange(providerId, modelId === 'small' ? 'other' : modelId)}
         >
-          {providerId}/{modelId}
+          {providerId ? `${providerId}/${modelId}` : placeholder}
         </button>
         {onVariantChange && displayVariants.length > 0 ? (
           <div data-select-value={variant ?? '__default__'}>
@@ -398,6 +397,18 @@ describe('DefaultsSettings', () => {
 
     expect(host.textContent).toContain('Medium');
     expect(host.textContent).toContain('Low');
+  });
+
+  test('says OpenChamber picks the small model while none is chosen', async () => {
+    savedSettings = { smallModelUseDefault: false };
+
+    await act(async () => {
+      root.render(<DefaultsSettings />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(host.textContent).toContain('settings.openchamber.defaults.smallModel.default');
   });
 
   test('hides the small-model thinking row while the default small model is used', async () => {

@@ -1,0 +1,69 @@
+namespace core
+
+priv fn gip_text(c: Call, obj: u64, key: str) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !git_present(c, obj)? { return "" }
+    let value = c.get(obj, key)?
+    if !(core.napi.js_type(c.env, value)? is .Text) { return "" }
+    c.text(c.method(value, "trim", [])?)?
+}
+
+pub fn git_provision_matches(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let profile = c.arg(0)
+    let old = c.get(profile, "account")?
+    if !core.napi.js_truthy(c.env, old)? { return c.boolean(false) }
+    let account = c.arg(1)
+    for key in ["provider", "instance"] {
+        if !core.napi.js_same(c.env, c.get(old, key)?, c.get(account, key)?)? { return c.boolean(false) }
+    }
+    let email = c.arg(2)
+    if git_present(c, email)? {
+        return c.boolean(core.napi.js_truthy(c.env, email)? && core.napi.js_same(c.env, email, c.get(profile, "userEmail")?)?)
+    }
+    c.boolean(core.napi.js_same(c.env, c.get(old, "accountId")?, c.get(account, "accountId")?)?)
+}
+
+pub fn git_provision_signature(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let user = c.arg(0)
+    let login = gip_text(c, user, "login")?
+    if login == "" { login = gip_text(c, user, "username")? }
+    let name = gip_text(c, user, "name")?
+    if name == "" { name = login.clone() }
+    let email = c.string(gip_text(c, user, "email")?)?
+    if !core.napi.js_truthy(c.env, email)? && login != "" {
+        let identity = c.get(c.arg(1), "identity")?
+        if git_present(c, identity)? && core.napi.js_type(c.env, c.get(identity, "noReplyEmail")?)? is .Function {
+            let input = c.object()?
+            c.set(input, "id", c.get(user, "id")?)?
+            c.set(input, "login", c.string(login)?)?
+            let suggestion = c.method(identity, "noReplyEmail", [input])?
+            if git_present(c, suggestion)? { email = suggestion }
+        }
+    }
+    let result = c.object()?
+    c.set(result, "login", c.string(if login == "" { name.clone() } else { login })?)?
+    c.set(result, "userName", c.string(name)?)?
+    c.set(result, "userEmail", email)?
+    result
+}
+
+pub fn git_provision_label(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let profiles = c.arg(0)
+    let taken: Map<str, bool> = Map.new()
+    for i in 0..core.napi.js_len(c.env, profiles)? {
+        let name = gip_text(c, core.napi.js_at(c.env, profiles, i)?, "name")?
+        taken.insert(c.text(c.method(c.string(name)?, "toLowerCase", [])?)?, true)
+    }
+    let login = c.text(c.arg(1))?
+    for i in 0..101 {
+        let name = login.clone()
+        if i == 1 || i == 2 {
+            let part = c.arg(i + 1)
+            if !core.napi.js_truthy(c.env, part)? { continue }
+            name = "$login (${c.text(part)?})"
+        } else if i > 2 { name = "$login ${i - 1}" }
+        let key = c.text(c.method(c.string(name)?, "toLowerCase", [])?)?
+        if !(taken.lookup(key) ?? false) { return c.string(name)? }
+    }
+    let now = c.method(core.napi.js_global(c.env, "Date")?, "now", [])?
+    c.string("$login ${c.text(c.method(now, "toString", [])?)?}")?
+}

@@ -1,0 +1,223 @@
+namespace core
+
+priv fn gh_comments(c: Call, item: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } { gh_values(c, gh_path(c, item, ["comments", "nodes"])?)? }
+
+priv fn gh_detail_entry(c: Call, item: u64, review: u64, inline: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "author", gh_author(c, c.get(item, "author")?, true)?)?
+    gh_copy(c, out, item, ["body", "createdAt", "url"])?
+    c.set(out, "path", if inline { c.get(item, "path")? } else { c.null() })?
+    let line = if inline { c.get(item, "line")? } else { c.null() }
+    if inline && gh_missing(c, line)? { line = c.get(item, "originalLine")? }
+    c.set(out, "line", line)?
+    c.set(out, "review", gh_or_null(c, review)?)?
+    if inline {
+        let excerpt = gh_excerpt_dto(c, item)?
+        if gh_defined(c, excerpt)? { c.set(out, "excerpt", excerpt)? }
+    } else if !gh_defined(c, review)? {
+        let edit = c.get(item, "viewerCanUpdate")?
+        let remove = c.get(item, "viewerCanDelete")?
+        if gh_defined(c, edit)? { c.set(out, "canUpdate", edit)? }
+        if gh_defined(c, remove)? { c.set(out, "canDelete", remove)? }
+        let id = c.get(item, "id")?
+        let database = c.get(item, "databaseId")?
+        if gh_defined(c, id)? { c.set(out, "id", id)? }
+        else if gh_int(c, database)? { c.set(out, "id", c.string(gh_string(c, database)?)?)? }
+    }
+    out
+}
+
+priv fn gh_detail_base(c: Call, item: u64, comments: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    for key in ["number", "body", "viewerCanUpdate"] {
+        let value = c.get(item, key)?
+        if gh_defined(c, value)? { c.set(out, key, value)? }
+    }
+    c.set(out, "comments", comments)?
+    c.set(out, "commentTotal", gh_path(c, item, ["comments", "totalCount"])?)?
+    c.set(out, "pull", c.null())?
+    out
+}
+
+pub fn gh_discussion_detail(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let client = c.get(c.arg(1), "octokit")?
+    let args = [c.get(c.arg(0), "DISCUSSION_DETAIL_QUERY")?, gh_query_vars(c, c.arg(1))?]
+    gh_await(c, try c.method(client, "graphql", args), c.arg(0), "github.discussionPage", "")?
+}
+
+pub fn gh_discussion_page(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = c.method(c.get(c.receiver(), "discussionDetail")?, "parse", [c.arg(0)])?
+    let item = gh_path(c, data, ["repository", "discussion"])?
+    if gh_missing(c, item)? { return c.null() }
+    let answerable = gh_truth(c, gh_path(c, item, ["category", "isAnswerable"])?)?
+    let reply = c.boolean(!gh_truth(c, c.get(item, "locked")?)? || gh_truth(c, c.get(item, "viewerCanUpdate")?)?)
+    let comments: Vec<u64> = []
+    for comment in gh_comments(c, item)? {
+        let entry = gh_detail_entry(c, comment, c.undefined(), false)?
+        let thread = c.object()?
+        c.set(thread, "id", c.get(comment, "id")?)?
+        c.set(thread, "resolved", c.boolean(false))?
+        c.set(thread, "canResolve", c.boolean(false))?
+        c.set(thread, "canReply", reply)?
+        let replies: Vec<u64> = []
+        for row in gh_values(c, gh_path(c, comment, ["replies", "nodes"])?)? { replies.push(gh_detail_entry(c, row, c.undefined(), false)?) }
+        c.set(thread, "replies", core.napi.js_list(c.env, replies)?)?
+        c.set(entry, "thread", thread)?
+        if answerable {
+            let answer = c.object()?
+            let chosen = c.get(comment, "isAnswer")?
+            c.set(answer, "chosen", chosen)?
+            c.set(answer, "canChange", c.get(comment, if gh_truth(c, chosen)? { "viewerCanUnmarkAsAnswer" } else { "viewerCanMarkAsAnswer" })?)?
+            c.set(entry, "answer", answer)?
+        }
+        comments.push(entry)
+    }
+    let out = gh_detail_base(c, item, core.napi.js_list(c.env, comments)?)?
+    let fields = c.object()?
+    c.set(fields, "canComment", reply)?
+    c.set(fields, "canClose", c.get(item, "viewerCanClose")?)?
+    c.set(fields, "canReopen", c.get(item, "viewerCanReopen")?)?
+    c.set(out, "discussion", fields)?
+    out
+}
+
+pub fn gh_detail(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = c.arg(0)
+    let input = c.arg(1)
+    let client = c.get(input, "octokit")?
+    let query = gh_query_vars(c, input)?
+    let args = [client, c.get(query, "owner")?, c.get(query, "repo")?, c.get(query, "number")?]
+    let frame = c.object()?
+    c.set(frame, "deps", deps)?
+    let ignore = c.closure("github.fallback", frame)?
+    let threads = c.method(client, "graphql", [c.get(deps, "DETAIL_THREADS_QUERY")?, gh_identity(c, query)?])?
+    c.set(frame, "threads", c.method(threads, "catch", [ignore])?)?
+    let roster = c.method(deps, "readReferenceReviews", args)?
+    c.set(frame, "roster", c.method(roster, "catch", [ignore])?)?
+    let response = c.method(client, "graphql", [c.get(deps, "DETAIL_QUERY")?, query])?
+    let side = c.object()?
+    gh_copy(c, side, input, ["octokit", "owner", "repo", "number"])?
+    let reads = c.method(deps, "readPullSideReads", [side])?
+    let refs = if gh_truth(c, c.get(input, "includeReferences")?)? { c.method(deps, "referencesField", args)? } else { c.object()? }
+    let pending = core.napi.js_list(c.env, [response, reads, refs])?
+    let promise = core.napi.js_global(c.env, "Promise")?
+    gh_await(c, try c.method(promise, "all", [pending]), frame, "github.detailPage", "")?
+}
+
+pub fn gh_detail_page(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let deps = c.get(frame, "deps")?
+    let data = c.method(c.get(deps, "detail")?, "parse", [c.get(c.arg(0), "0")?])?
+    let item = gh_path(c, data, ["repository", "issueOrPullRequest"])?
+    if gh_missing(c, item)? { return c.null() }
+    let permission = gh_path(c, data, ["repository", "viewerPermission"])?
+    let comments: Vec<u64> = []
+    for row in gh_comments(c, item)? { comments.push(gh_detail_entry(c, row, c.undefined(), false)?) }
+    let out = gh_detail_base(c, item, core.napi.js_list(c.env, comments)?)?
+    let refs = c.get(c.arg(0), "2")?
+    if core.napi.js_is(c.env, c.get(item, "__typename")?, "Issue")? {
+        let _ = gh_merge_into(c, out, refs)?
+        let _ = gh_merge_into(c, out, c.method(deps, "itemAccessOf", [permission])?)?
+        let people = c.get(item, "assignees")?
+        if gh_defined(c, people)? {
+            let rows: Vec<u64> = []
+            for person in gh_values(c, c.get(people, "nodes")?)? {
+                let row = c.object()?
+                c.set(row, "id", c.get(person, "login")?)?
+                c.set(row, "login", c.get(person, "login")?)?
+                gh_optional(c, row, "avatarUrl", c.get(person, "avatarUrl")?)?
+                rows.push(row)
+            }
+            c.set(out, "assignees", core.napi.js_list(c.env, rows)?)?
+        }
+        return out
+    }
+    c.set(frame, "item", item)?
+    c.set(frame, "out", out)?
+    c.set(frame, "refs", refs)?
+    c.set(frame, "side", c.get(c.arg(0), "1")?)?
+    c.set(frame, "permission", permission)?
+    c.method(c.get(frame, "threads")?, "then", [c.closure("github.detailThreads", frame)?])?
+}
+
+pub fn gh_oldest_first(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.number(gh_date_value(c, c.arg(0), "createdAt")? - gh_date_value(c, c.arg(1), "createdAt")?)?
+}
+
+pub fn gh_detail_threads(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let deps = c.get(frame, "deps")?
+    let item = c.get(frame, "item")?
+    let out = c.get(frame, "out")?
+    let comments = c.get(out, "comments")?
+    let parsed = gh_parsed(c, c.get(deps, "threadSchema")?, c.arg(0))?
+    let threads = gh_path(c, parsed, ["repository", "pullRequest", "reviewThreads", "nodes"])?
+    if !gh_defined(c, threads)? { c.set(out, "threadsUnavailable", c.boolean(true))? }
+    for review in gh_values(c, gh_path(c, item, ["reviews", "nodes"])?)? {
+        let state = c.text(c.get(review, "state")?)?
+        let verdict = state == "APPROVED" || state == "CHANGES_REQUESTED"
+        if !verdict && !gh_truth(c, c.method(c.get(review, "body")?, "trim", [])?)? { continue }
+        let tag = if verdict || state == "COMMENTED" || state == "DISMISSED" { c.method(c.get(review, "state")?, "toLowerCase", [])? } else { c.null() }
+        let _ = c.method(comments, "push", [gh_detail_entry(c, review, tag, false)?])?
+    }
+    for thread in gh_values(c, threads)? {
+        let rows = gh_comments(c, thread)?
+        if rows.is_empty() { continue }
+        let summary = c.object()?
+        let resolved = c.get(thread, "isResolved")?
+        c.set(summary, "id", c.get(thread, "id")?)?
+        c.set(summary, "resolved", resolved)?
+        c.set(summary, "canResolve", c.get(thread, if gh_truth(c, resolved)? { "viewerCanUnresolve" } else { "viewerCanResolve" })?)?
+        c.set(summary, "canReply", c.get(thread, "viewerCanReply")?)?
+        let replies: Vec<u64> = []
+        let tag = c.string("commented")?
+        for i in 1..rows.len() { replies.push(gh_detail_entry(c, rows[i], tag, true)?) }
+        c.set(summary, "replies", core.napi.js_list(c.env, replies)?)?
+        if gh_truth(c, c.get(thread, "isOutdated")?)? { c.set(summary, "outdated", c.boolean(true))? }
+        let entry = gh_detail_entry(c, rows[0], tag, true)?
+        c.set(entry, "thread", summary)?
+        let _ = c.method(comments, "push", [entry])?
+    }
+    let _ = c.method(comments, "sort", [c.closure("github.oldestFirst", frame)?])?
+    let access = c.object()?
+    c.set(access, "permission", c.get(frame, "permission")?)?
+    c.set(access, "state", c.get(item, "state")?)?
+    let args = [c.get(frame, "roster")?, gh_path(c, item, ["reviewRequests", "nodes"])?, access]
+    gh_await(c, try c.method(deps, "readPullReviewSurface", args), frame, "github.detailSurface", "")?
+}
+
+pub fn gh_detail_surface(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let deps = c.get(frame, "deps")?
+    let item = c.get(frame, "item")?
+    let out = c.get(frame, "out")?
+    let pull = c.object()?
+    let decision = c.get(item, "reviewDecision")?
+    c.set(pull, "reviewDecision", if gh_truth(c, decision)? { c.method(decision, "toLowerCase", [])? } else { c.null() })?
+    let _ = gh_merge_into(c, pull, c.arg(0))?
+    let checks = c.null()
+    if core.napi.js_is(c.env, c.get(item, "state")?, "OPEN")? {
+        let nodes = gh_path(c, item, ["headCommit", "nodes", "0", "commit", "statusCheckRollup", "contexts", "nodes"])?
+        if gh_missing(c, nodes)? { nodes = core.napi.js_list(c.env, [])? }
+        checks = c.method(deps, "summarizeCheckContexts", [nodes])?
+    }
+    c.set(pull, "checks", checks)?
+    gh_copy(c, pull, item, ["additions", "deletions", "changedFiles"])?
+    let commits: Vec<u64> = []
+    for entry in gh_values(c, gh_path(c, item, ["commits", "nodes"])?)? {
+        let commit = c.get(entry, "commit")?
+        let row = c.object()?
+        c.set(row, "sha", c.get(commit, "oid")?)?
+        c.set(row, "headline", c.get(commit, "messageHeadline")?)?
+        c.set(row, "author", gh_author(c, gh_path(c, commit, ["author", "user"])?, true)?)?
+        c.set(row, "authorName", gh_or_null(c, gh_path(c, commit, ["author", "name"])?)?)?
+        c.set(row, "committedAt", c.get(commit, "committedDate")?)?
+        c.set(row, "url", c.get(commit, "url")?)?
+        commits.push(row)
+    }
+    c.set(pull, "commits", core.napi.js_list(c.env, commits)?)?
+    c.set(pull, "commitTotal", gh_path(c, item, ["commits", "totalCount"])?)?
+    c.set(out, "pull", gh_merge_into(c, pull, c.get(frame, "side")?)?)?
+    let _ = gh_merge_into(c, out, c.method(deps, "pullAccessOf", [c.get(frame, "permission")?])?)?
+    gh_merge_into(c, out, c.get(frame, "refs")?)?
+}

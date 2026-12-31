@@ -1,0 +1,182 @@
+namespace server
+
+priv shareable extern service MoveWriters {
+    fn writer(path: std.ffi.CStr, dev: u64, ino: u64, session: std.ffi.CStr) -> i64 = "ocpush_move_writer"
+    fn leave(token: i64) = "ocpush_move_leave"
+    fn reserve(dir: i32, session: std.ffi.CStr) -> i32 = "ocpush_move_reserve"
+    fn drop(dir: i32) = "ocpush_move_drop"
+}
+
+priv fn move_source_reserve(dir: i32, session: str) -> bool needs { MoveWriters } {
+    provide { std.mem.Arena } {
+        let id = std.ffi.CStr.from_str(session) ?? return false
+        MoveWriters.reserve(dir, id) == 1
+    }
+}
+
+priv fn move_source_drop(dir: i32) needs { MoveWriters } { MoveWriters.drop(dir) }
+
+priv fn move_queue_idle(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, session: str) -> bool {
+    queue.with_mutex { mut q =>
+        q.ready && !q.dirty && !q.stopped && !q.holds.contains(session) &&
+            q.queue.ids(session).is_empty() && q.queue.sending(session).is_none()
+    }
+}
+
+priv fn move_writer_take(config: Access, session: str) -> i64 needs { MoveWriters } {
+    if !config.managed { return 0 }
+    provide { std.mem.Arena } {
+        let root = std.ffi.CStr.from_str(config.profile.path) ?? return -3
+        let id = std.ffi.CStr.from_str(session) ?? return -3
+        MoveWriters.writer(root, config.profile.dev, config.profile.inode, id)
+    }
+}
+
+priv fn move_writer_leave(token: i64) needs { MoveWriters } {
+    if token > 0 { MoveWriters.leave(token) }
+}
+
+// The timer already owns the queue mutex. A source must first reserve its
+// session, then acquire that same mutex to verify there is nothing to send.
+priv fn move_schedule_allowed(config: Access, session: str) -> bool needs { MoveWriters } {
+    let token = move_writer_take(config, session)
+    move_writer_leave(token)
+    token >= 0
+}
+
+priv fn move_writer_denied(token: i64) -> http.Response {
+    if token == -3 { return json(503, r#"{"code":"move_journal_unavailable","error":"Cannot read the session move journal"}"#) }
+    if token == -2 { return json(409, r#"{"code":"session_moved","error":"This session already moved"}"#) }
+    json(409, r#"{"code":"session_moving","error":"This session is moving right now"}"#)
+}
+
+priv fn move_write_path(config: Access, path: str) -> i64 needs { MoveWriters } {
+    for prefix in ["/api/session/", "/api/experimental/session/", "/api/openchamber/sessions/",
+        "/api/message-queue/sessions/", "/api/auto-review/sessions/", "/api/goals/objective/"] {
+        if !path.starts_with(prefix) { continue }
+        let tail = path[prefix.len()..path.len()].clone()
+        let raw = tail.split("/")[0]
+        let id = ""
+        std.enc.push_percent_decode(mut id, raw) ?? return -3
+        return move_writer_take(config, if safe_id(id) && id.starts_with("ses_") { id.clone() } else { "" })
+    }
+    // A create can name a parent. Archive and permission actions can
+    // address sessions through their payload instead of the URL.
+    if path == "/api/session" || path == "/api/openchamber/sessions" || path == "/api/experimental/session" ||
+        path.starts_with("/api/permission/") || path.starts_with("/api/form/") {
+        return move_writer_take(config, "")
+    }
+    0
+}
+
+priv fn move_writer_enter(config: Access, req: http.Request) -> i64 needs { MoveWriters } {
+    if !config.managed || req.method() == .Get || req.method() == .Head || req.method() == .Options ||
+        (req.route_id >= 1940 && req.route_id <= 1943) { return 0 }
+    // Space deletion imports chats and rolls back through the native archive bridge.
+    if req.route_id == 460 { return move_writer_take(config, "") }
+    move_write_path(config, std.text.from_utf8_slice(req.path()) ?? return -3)
+}
+
+priv fn move_upstream_enter(config: Access, req: http.ClientRequest) -> i64 needs { MoveWriters } {
+    if !config.managed || req.method == .Get || req.method == .Head || req.method == .Options ||
+        !req.url.starts_with("http://127.0.0.1:") { return 0 }
+    let start = req.url.find_from("/", "http://127.0.0.1:".len()) ?? return 0
+    let path = req.url[start..req.url.len()].clone()
+    move_write_path(config, path.split("?")[0])
+}
+
+// Background senders and control actions can reach Core without going
+// through the public session routes. Fence their actual outbound requests.
+priv layer MoveClient(config: Access): http.Client needs { MoveWriters, http.Client } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        let token = move_upstream_enter(config, req)
+        if token < 0 { fail opencode_unreachable(req) }
+        defer move_writer_leave(token)
+        http.Client.open(req)?
+    }
+    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } {
+        http.Client.read_body(mut handle, max_bytes)?
+    }
+    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } { http.Client.close_body(move handle)? }
+    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse, http.ClientError>> {
+        let allowed: Vec<http.ClientRequest> = []
+        let leases: Vec<i64> = []
+        for req in reqs {
+            let token = move_upstream_enter(config, req)
+            leases.push(token)
+            if token >= 0 { allowed.push(req.clone()) }
+        }
+        defer { for token in leases { move_writer_leave(token) } }
+        let answers = http.Client.execute_all(allowed, max_in_flight)
+        let out: Vec<Result<http.ClientResponse, http.ClientError>> = []
+        let index: u64 = 0
+        for i in 0..reqs.len() {
+            if leases[i] < 0 || index >= answers.len() { out.push(.Err(opencode_unreachable(reqs[i]))) }
+            else {
+                out.push(answers[index].clone())
+                index += 1
+            }
+        }
+        out
+    }
+}
+
+priv fn move_pipe_done(mut leases: Map<u64, i64>, conn: http.ConnId) needs { MoveWriters } {
+    if leases.remove(conn.raw()) is .Some(token) { move_writer_leave(token) }
+}
+
+// Below Projected: a parked request may be dispatched much later than its
+// admission. Keep the reservation until completion, including cancellation.
+priv layer MovePipe(config: Access): http.PipeLane needs { MoveWriters, http.PipeLane } {
+    let leases: std.sync.Mutex<Map<u64, i64>> = std.sync.Mutex.new(Map.new<u64, i64>())
+    fn is_active() -> bool { http.PipeLane.is_active() }
+    fn claim_reactor(r: u64) -> bool { http.PipeLane.claim_reactor(r) }
+    fn release_reactor(r: u64, mut poll: std.sys.Poller) {
+        http.PipeLane.release_reactor(r, mut poll)
+        leases.with { mut held =>
+            for token in held.values_view() { move_writer_leave(token) }
+            held = Map.new()
+        }
+    }
+    fn next_deadline_ns(r: u64) -> Option<u64> { http.PipeLane.next_deadline_ns(r) }
+    fn enqueue(r: u64, conn: http.ConnId, meta: http.RequestMeta, move upstream: http.ClientRequest,
+        flight: http.FlightId, head_only: bool, minor: u8) -> bool {
+        let token = move_upstream_enter(config, upstream)
+        if token < 0 { return false }
+        let ok = http.PipeLane.enqueue(r, conn, meta, move upstream, flight, head_only, minor)
+        if !ok { move_writer_leave(token) }
+        else if token > 0 { leases.with { mut held => held.insert(conn.raw(), token) } }
+        ok
+    }
+    fn cancel(r: u64, conn: http.ConnId) {
+        http.PipeLane.cancel(r, conn)
+        leases.with { mut held => move_pipe_done(mut held, conn) }
+    }
+    fn step(r: u64, mut poll: std.sys.Poller, ready: [std.sys.PollEvent], now: u64, mut out: Vec<http.PipeAction>) -> bool {
+        let start = out.len()
+        let more = http.PipeLane.step(r, mut poll, ready, now, mut out)
+        leases.with { mut held =>
+            if !held.is_empty() {
+                for i in start..out.len() {
+                    match out[i] {
+                        .OpenedHead { conn, has_body, head_only, .. } => if !has_body || head_only { move_pipe_done(mut held, conn) },
+                        .Chunk { conn, done, .. } => if done { move_pipe_done(mut held, conn) },
+                        .Abort { conn } => move_pipe_done(mut held, conn),
+                        .OpenFailed { conn, .. } => move_pipe_done(mut held, conn),
+                    }
+                }
+            }
+        }
+        more
+    }
+    fn refill(r: u64, mut poll: std.sys.Poller, ready: [http.ConnId], now: u64, mut aborts: Vec<http.ConnId>) -> bool {
+        let start = aborts.len()
+        let more = http.PipeLane.refill(r, mut poll, ready, now, mut aborts)
+        leases.with { mut held => for i in start..aborts.len() { move_pipe_done(mut held, aborts[i]) } }
+        more
+    }
+    fn finish_conn(r: u64, mut poll: std.sys.Poller, conn: http.ConnId, abort: bool, now: u64) {
+        http.PipeLane.finish_conn(r, mut poll, conn, abort, now)
+        leases.with { mut held => move_pipe_done(mut held, conn) }
+    }
+}

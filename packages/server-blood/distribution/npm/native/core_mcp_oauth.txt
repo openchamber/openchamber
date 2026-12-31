@@ -1,0 +1,6 @@
+core.mcpOwns core_mcp_owns call
+core.mcpPlan core_mcp_plan call
+core.mcpPorts core_mcp_ports call
+core.mcpAssign core_mcp_assign call
+core.mcpQuery core_mcp_query call
+core.mcpAttempt core_mcp_attempt call

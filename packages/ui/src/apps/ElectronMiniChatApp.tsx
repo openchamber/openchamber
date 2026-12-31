@@ -14,6 +14,7 @@ import { OpenCodeTrustDialog } from '@/components/projects/OpenCodeTrustDialog';
 import { usePushVisibilityBeacon } from '@/hooks/usePushVisibilityBeacon';
 import { usePartLoadFailedNotice } from '@/hooks/usePartLoadFailedNotice';
 import { useWindowTitle } from '@/hooks/useWindowTitle';
+import { useEnterprisePolicySync } from '@/hooks/useEnterprisePolicySync';
 import { useRoutingSync } from '@/hooks/useRoutingSync';
 import { useTrackerProviderSync } from '@/hooks/useTrackerProviderSync';
 import { useRootScrollLock } from '@/hooks/useRootScrollLock';
@@ -27,9 +28,10 @@ import { useGitStore } from '@/stores/useGitStore';
 import { refreshTrackers } from '@/stores/useTrackerAuthStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { seedGlobalSessionStatusFromHost } from '@/sync/host-session-status-seed';
-import { refreshRecentGlobalSessions } from '@/stores/useGlobalSessionsStore';
+import { refreshRecentGlobalSessions, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { SyncProvider, useSessions } from '@/sync/sync-context';
+import { getKnownSession } from '@/sync/known-session';
 import { useSync } from '@/sync/use-sync';
 import { SyncRuntimeEffects } from './AppEffects';
 import { useAppFontEffects } from './useAppFontEffects';
@@ -62,6 +64,7 @@ const openSessionDetailSchema = z.object({
 
 const MiniChatBootstrap: React.FC<{ config: MiniChatConfig }> = ({ config }) => {
   const sessions = useSessions();
+  const globalSession = useGlobalSessionsStore((state) => (config.sessionId ? state.entityById.get(config.sessionId) : undefined));
   const currentDirectory = useDirectoryStore((state) => state.currentDirectory);
   const setDirectory = useDirectoryStore((state) => state.setDirectory);
   const projects = useProjectsStore((state) => state.projects);
@@ -144,7 +147,7 @@ const MiniChatBootstrap: React.FC<{ config: MiniChatConfig }> = ({ config }) => 
       sessionBootstrappedRef.current = true;
       return;
     }
-    const session = sessions.find((entry) => entry.id === config.sessionId);
+    const session = sessions.find((entry) => entry.id === config.sessionId) ?? globalSession ?? getKnownSession(config.sessionId);
     if (!session) {
       void sync.ensureSessionRenderable(config.sessionId);
       return;
@@ -152,7 +155,7 @@ const MiniChatBootstrap: React.FC<{ config: MiniChatConfig }> = ({ config }) => 
     const directory = (session as { directory?: string | null }).directory ?? config.directory;
     setCurrentSession(config.sessionId, directory);
     sessionBootstrappedRef.current = true;
-  }, [config, currentSessionId, sessions, setCurrentSession, sync]);
+  }, [config, currentSessionId, globalSession, sessions, setCurrentSession, sync]);
 
   React.useEffect(() => {
     const onOpenSession = (event: Event) => {
@@ -160,7 +163,7 @@ const MiniChatBootstrap: React.FC<{ config: MiniChatConfig }> = ({ config }) => 
       if (!parsed.success) return;
       const { sessionId, messageId, runtimeKey } = parsed.data;
       if (openSessionInOwningHostWindow(sessionId, runtimeKey || null, messageId || null)) return;
-      const sessionDirectory = (sessions.find((entry) => entry.id === sessionId) as { directory?: string | null } | undefined)?.directory?.trim();
+      const sessionDirectory = (sessions.find((entry) => entry.id === sessionId) ?? getKnownSession(sessionId))?.directory?.trim();
       const directory = sessionDirectory || parsed.data.directory || null;
       void sync.ensureSessionRenderable(sessionId);
       void openSession(sessionId, { directory, messageId: messageId || null });
@@ -276,6 +279,7 @@ const MiniChatPresencePublisher: React.FC = () => {
 
 const useSessionUnavailable = (config: MiniChatConfig): boolean => {
   const sessions = useSessions();
+  const globalSession = useGlobalSessionsStore((state) => (config.sessionId ? state.entityById.get(config.sessionId) : undefined));
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
   const draftOpen = useSessionUIStore((state) => state.newSessionDraft.open);
   const [timedOut, setTimedOut] = React.useState(false);
@@ -285,13 +289,13 @@ const useSessionUnavailable = (config: MiniChatConfig): boolean => {
       setTimedOut(false);
       return;
     }
-    if (sessions.some((entry) => entry.id === config.sessionId)) {
+    if (sessions.some((entry) => entry.id === config.sessionId) || globalSession || getKnownSession(config.sessionId)) {
       setTimedOut(false);
       return;
     }
     const timeout = window.setTimeout(() => setTimedOut(true), 5000);
     return () => window.clearTimeout(timeout);
-  }, [config.mode, config.sessionId, currentSessionId, draftOpen, sessions]);
+  }, [config.mode, config.sessionId, currentSessionId, draftOpen, globalSession, sessions]);
 
   return timedOut;
 };
@@ -329,6 +333,7 @@ export function ElectronMiniChatApp({ apis }: ElectronMiniChatAppProps) {
   usePushVisibilityBeacon({ enabled: true });
   useWindowTitle();
   useRoutingSync();
+  useEnterprisePolicySync();
   useRootScrollLock();
   useRecentSessions();
   usePartLoadFailedNotice();
@@ -337,7 +342,7 @@ export function ElectronMiniChatApp({ apis }: ElectronMiniChatAppProps) {
     <ErrorBoundary>
       <SyncProvider sdk={opencodeClient.getSdkClient()} directory={currentDirectory || config.directory || ''}>
         <RuntimeAPIProvider apis={apis}>
-          <TooltipProvider delayDuration={300} skipDelayDuration={150}>
+          <TooltipProvider skipDelayDuration={150}>
             <div className="h-full text-foreground bg-background">
               <ElectronMiniChatContent config={config} />
               <ThemeStateAttributes />

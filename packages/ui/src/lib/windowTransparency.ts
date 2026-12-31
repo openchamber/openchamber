@@ -16,3 +16,7 @@ function readTransparency() {
 }
 
 export const useWindowTransparency = () => useSyncExternalStore(subscribe, readTransparency, () => false);
+
+const readAfterRestart = () => getElectronRuntime()?.windowTransparencyAfterRestart?.() === true;
+
+export const useWindowTransparencyAfterRestart = () => useSyncExternalStore(subscribe, readAfterRestart, () => false);

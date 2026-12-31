@@ -1,0 +1,89 @@
+namespace core
+
+priv fn shutdown_next(c: Call, iterator: u64) -> Option<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let step = c.method(iterator, "next", [])?
+    if core.napi.js_is_true(c.env, c.get(step, "done")?)? { return .None }
+    .Some(c.get(step, "value")?)
+}
+
+priv fn shutdown_has(c: Call, collection: u64, pid: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.method(collection, "has", [pid])?)?
+}
+
+priv fn shutdown_own(c: Call, owned: u64, process: u64, terminal: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.set(process, "terminal", terminal)?
+    let _ = c.method(owned, "set", [c.get(process, "pid")?, process])?
+}
+
+priv fn shutdown_alive(c: Call, row: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_truthy(c.env, row)? && !core.napi.js_is_true(c.env, c.get(row, "zombie")?)?
+}
+
+pub fn shutdown_start(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let owned = c.get(state, "owned")?
+    let shells = c.get(state, "shells")?
+    for i in 0..core.napi.js_len(c.env, c.arg(2))?.to_u64() {
+        let target = core.napi.js_at(c.env, c.arg(2), i.to_u32())?
+        let pty = c.get(target, "process")?
+        let pid = c.get(pty, "pid")?
+        let current = c.method(c.arg(1), "get", [pid])?
+        if !shutdown_alive(c, current)? { continue }
+        shutdown_own(c, owned, current, pid)?
+        let name = c.call(c.arg(3), c.undefined(), [c.get(current, "command")?])?
+        let shell = c.call(c.arg(3), c.undefined(), [c.get(target, "shellExecutable")?])?
+        if core.napi.js_same(c.env, name, shell)? { let _ = c.method(shells, "set", [pid, pty])? }
+    }
+    c.undefined()
+}
+
+pub fn shutdown_update(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let snapshot = c.arg(1)
+    let owned = c.get(state, "owned")?
+    let shells = c.get(state, "shells")?
+    let sent = c.get(state, "sent")?
+    let previous = c.method(owned, "values", [])?
+    loop {
+        let .Some(row) = shutdown_next(c, previous)? else { break }
+        let pid = c.get(row, "pid")?
+        let current = c.method(snapshot, "get", [pid])?
+        if !shutdown_alive(c, current)? || !core.napi.js_same(c.env, c.get(current, "started")?, c.get(row, "started")?)? {
+            let _ = c.method(owned, "delete", [pid])?
+            let _ = c.method(shells, "delete", [pid])?
+        } else if !core.napi.js_same(c.env, c.get(current, "command")?, c.get(row, "command")?)? {
+            let _ = c.method(shells, "delete", [pid])?
+        }
+    }
+    let changed = true
+    while changed {
+        changed = false
+        let rows = c.method(snapshot, "values", [])?
+        loop {
+            let .Some(row) = shutdown_next(c, rows)? else { break }
+            let parent = c.method(owned, "get", [c.get(row, "parent")?])?
+            if !core.napi.js_truthy(c.env, parent)? || !shutdown_alive(c, row)? || shutdown_has(c, owned, c.get(row, "pid")?)? { continue }
+            shutdown_own(c, owned, row, c.get(parent, "terminal")?)?
+            changed = true
+        }
+    }
+    let jobs = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    let processes = c.method(owned, "values", [])?
+    loop {
+        let .Some(row) = shutdown_next(c, processes)? else { break }
+        let pid = c.get(row, "pid")?
+        let terminal = c.get(row, "terminal")?
+        if !core.napi.js_same(c.env, terminal, pid)? { let _ = c.method(jobs, "add", [terminal])? }
+        if shutdown_has(c, shells, pid)? || shutdown_has(c, sent, pid)? { continue }
+        let _ = c.call(c.arg(2), c.undefined(), [pid, c.string("SIGTERM")?])?
+        let _ = c.method(sent, "add", [pid])?
+    }
+    let pending = c.method(shells, "keys", [])?
+    loop {
+        let .Some(pid) = shutdown_next(c, pending)? else { break }
+        if shutdown_has(c, jobs, pid)? || shutdown_has(c, sent, pid)? { continue }
+        let _ = c.method(c.method(shells, "get", [pid])?, "kill", [c.string("SIGHUP")?])?
+        let _ = c.method(sent, "add", [pid])?
+    }
+    c.undefined()
+}

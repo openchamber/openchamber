@@ -18,7 +18,7 @@ test('New File sends one create per submit, however often Enter is pressed while
 
   const { createRoot } = await import('react-dom/client');
   const { useFileOperations } = await import('./useFileOperations');
-  const { createWebAPIs } = await import('../../../../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../../../../browser/src/api/index');
 
   const created: string[] = [];
   const answers: Array<{ resolve: () => void; reject: (error: unknown) => void }> = [];
@@ -39,9 +39,10 @@ test('New File sends one create per submit, however often Enter is pressed while
       fileDocument: { setDesktopImageSrc: noop, setFileContent: noop, setFileError: noop, setLoadedFilePath: noop },
       layout: { setShowMobilePageContent: noop },
       scope: { panelRoot: '/repo', root: '/repo' },
-      tabs: { removeOpenPathsByPrefix: noop, selectedFile: null, setSelectedPath: noop },
+      tabs: { selectedFile: null },
       files,
       isMobile: false,
+      onFileDeleted: undefined,
       t: (key) => key,
     });
     return null;

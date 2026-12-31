@@ -1,0 +1,157 @@
+namespace core
+
+pub fn quota_kimi(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows: Vec<u64> = []
+    let seen: Vec<str> = []
+    for alias in ["kimi-code-plan-cn", "kimi-for-coding", "kimi", "kimi-code-plan-global"] {
+        let raw = q_get(c, c.arg(0), alias)?
+        let entry = c.call(c.arg(1), c.undefined(), [raw])?
+        let key = q_first(c, entry, ["key", "token"])?
+        if !q_present(c, key)? { continue }
+        let domain = if alias == "kimi-code-plan-global" { "ai" } else { "com" }
+        let identity = "$domain:${c.text(key)?}"
+        if seen.contains(identity) { continue }
+        seen.push(identity.clone())
+        rows.push(core.napi.js_list(c.env, [key, c.string("https://api.kimi.$domain/coding/v1/usages")?])?)
+    }
+    core.napi.js_list(c.env, rows)?
+}
+
+pub fn quota_zen(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = c.arg(0)
+    let result = c.object()?
+    if core.napi.js_is(c.env, q_get(c, entry, "type")?, "oauth")? {
+        if !core.napi.js_is(c.env, c.get(entry, "server")?, "https://opencode.ai/console")? { return c.null() }
+        let token = q_first(c, entry, ["access"])?
+        let org = q_first(c, entry, ["orgID"])?
+        if !q_present(c, token)? || !q_present(c, org)? || !ocquota.organization(c.text(org)?) { return c.null() }
+        c.set(result, "accessToken", token)?
+        c.set(result, "orgID", org)?
+    } else {
+        let key = q_first(c, entry, ["key", "token"])?
+        if !q_present(c, key)? { return c.null() }
+        c.set(result, "apiKey", key)?
+    }
+    result
+}
+
+pub fn quota_plan(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let doc = c.arg(0)
+    let models = q_get(c, doc, "model_remains")?
+    if !core.napi.js_is_array(c.env, models)? || core.napi.js_len(c.env, models)? == 0 { return c.boolean(false) }
+    let error = c.call(c.arg(1), c.undefined(), [q_get(c, doc, "base_resp")?])?
+    c.boolean(!core.napi.js_truthy(c.env, error)?)
+}
+
+pub fn quota_openai(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let limits = q_get(c, c.arg(0), "rate_limit")?
+    let windows = c.object()?
+    for key in ["primary_window", "secondary_window"] {
+        let raw = q_get(c, limits, key)?
+        if !core.napi.js_truthy(c.env, raw)? { continue }
+        let input = c.object()?
+        let used = c.get(raw, "used_percent")?
+        let seconds = c.get(raw, "limit_window_seconds")?
+        let reset = c.get(raw, "reset_at")?
+        c.set(input, "usedPercent", if q_present(c, used)? { used } else { c.null() })?
+        c.set(input, "windowSeconds", if q_present(c, seconds)? { seconds } else { c.null() })?
+        let at = if core.napi.js_truthy(c.env, reset)? {
+            c.number(core.napi.js_f64(c.env, c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [reset])?)? * 1000.0)?
+        } else { c.null() }
+        c.set(input, "resetAt", at)?
+        c.set(windows, if key == "primary_window" { "5h" } else { "weekly" }, c.call(c.arg(1), c.undefined(), [input])?)?
+    }
+    windows
+}
+
+priv fn q_date(c: Call, value: u64, now: f64) -> Option<f64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, value)? { return .None }
+    let raw = c.text(value)?
+    let parsed_seconds: Option<u64> = try std.num.parse_u64(raw)
+    if parsed_seconds is .Some(seconds) {
+        let at = now + seconds.to_f64() * 1000.0
+        if at <= 8640000000000000.0 { return .Some(at) }
+        return .None
+    }
+    let date = core.napi.js_global(c.env, "Date")?
+    let months = "Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec"
+    let day = "(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)"
+    let clock = "([0-9]{2}):([0-9]{2}):([0-9]{2})"
+    for form in 0..3 {
+        let pattern = match form {
+            0 => "^$day, ([0-9]{2}) ($months) ([0-9]{4}) $clock GMT$$",
+            1 => "^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), ([0-9]{2})-($months)-([0-9]{2}) $clock GMT$$",
+            _ => "^$day ($months) ([0-9]{2}| [0-9]) $clock ([0-9]{4})$$",
+        }
+        let regex = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string(pattern)?])?
+        let fields = c.method(regex, "exec", [value])?
+        if !q_present(c, fields)? { continue }
+        let month = c.text(core.napi.js_at(c.env, fields, if form == 2 { 1 } else { 2 })?)?
+        let index = (months.find(month) ?? 0) / 4
+        let nums: Vec<f64> = []
+        let order: Vec<u32> = if form == 2 { [6, 2, 3, 4, 5] } else { [3, 1, 4, 5, 6] }
+        for i in order {
+            let text = c.text(core.napi.js_at(c.env, fields, i)?)?
+            nums.push(std.num.parse_f64(text.trim()) ?? 0.0)
+        }
+        let year = nums[0]
+        if form == 1 {
+            let today = core.napi.js_new(c.env, date, [c.number(now)?])?
+            let current = core.napi.js_f64(c.env, c.method(today, "getUTCFullYear", [])?)?.to_i64()
+            year += (current - current % 100).to_f64()
+            if year > current.to_f64() + 50.0 { year -= 100.0 }
+        }
+        if nums[2] > 23.0 || nums[3] > 59.0 || nums[4] > 60.0 { return .None }
+        let stamp = c.method(date, "UTC", [c.number(year)?, c.number(index.to_f64())?, c.number(nums[1])?, c.number(nums[2])?, c.number(nums[3])?, c.number(nums[4])?])?
+        let at = core.napi.js_f64(c.env, stamp)?
+        if at <= now { return .None }
+        let parsed = core.napi.js_new(c.env, date, [stamp])?
+        if core.napi.js_f64(c.env, c.method(parsed, "getUTCFullYear", [])?)? != year ||
+            core.napi.js_f64(c.env, c.method(parsed, "getUTCMonth", [])?)? != index.to_f64() ||
+            core.napi.js_f64(c.env, c.method(parsed, "getUTCDate", [])?)? != nums[1] { return .None }
+        return .Some(at)
+    }
+    .None
+}
+
+pub fn quota_cooldown(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let map = c.arg(0)
+    let key = c.arg(1)
+    let now = core.napi.js_f64(c.env, c.arg(4))?
+    let reported = q_date(c, c.arg(2), now)?
+    let fallback = core.napi.js_f64(c.env, c.get(c.arg(3), "fallbackMs")?)?
+    let limit = c.get(c.arg(3), "maxMs")?
+    let until = reported ?? (now + fallback)
+    if q_present(c, limit)? { until = std.num.min(until, now + core.napi.js_f64(c.env, limit)?) }
+    let result = c.object()?
+    c.set(result, "until", c.number(until)?)?
+    c.set(result, "retryAt", if reported.is_some() && until > now { c.number(until)? } else { c.undefined() })?
+    let _ = c.method(map, "delete", [key])?
+    if until > now {
+        let _ = c.method(map, "set", [key, result])?
+        if core.napi.js_f64(c.env, c.get(map, "size")?)? > 256.0 {
+            let first = c.method(c.method(map, "keys", [])?, "next", [])?
+            let _ = c.method(map, "delete", [c.get(first, "value")?])?
+        }
+    }
+    result
+}
+
+pub fn quota_active(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let record = c.method(c.arg(0), "get", [c.arg(1)])?
+    if q_present(c, record)? && core.napi.js_f64(c.env, c.arg(2))? < core.napi.js_f64(c.env, c.get(record, "until")?)? { return record }
+    let _ = c.method(c.arg(0), "delete", [c.arg(1)])?
+    c.null()
+}
+
+pub fn quota_clear(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let prefix = "${c.text(c.arg(1))?}:"
+    let keys = c.method(c.arg(0), "keys", [])?
+    loop {
+        let next = c.method(keys, "next", [])?
+        if core.napi.js_is_true(c.env, c.get(next, "done")?)? { break }
+        let key = c.get(next, "value")?
+        if c.text(key)?.starts_with(prefix) { let _ = c.method(c.arg(0), "delete", [key])? }
+    }
+    c.undefined()
+}

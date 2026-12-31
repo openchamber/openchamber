@@ -1,0 +1,119 @@
+namespace server
+
+priv fn sd_due(row: std.json.Value, now: u64) -> bool {
+    let expiry = (row.get("expiresAt") ?? .Null).as_u64() ?? return false
+    field_text(row,"status") == "valid" && field_text(row,"source") == "oauth" &&
+        sd_token(field_text(row,"refreshToken")) && (expiry <= now || expiry - now < 300000)
+}
+
+priv enum SdRenewal {
+    Updated { row: std.json.Value },
+    Rejected,
+    Offline,
+    Failed,
+    Stale,
+}
+
+priv fn sd_exchange(row: std.json.Value, client: str, instance: str = "https://gitlab.com") -> SdRenewal needs { http.Client, std.sys.Clock } {
+    let refresh = field_text(row,"refreshToken")
+    if field_text(row,"status") != "valid" || field_text(row,"source") != "oauth" ||
+        !sd_token(refresh) || !scm_project_part(client) { return .Failed }
+    let form = "client_id=$client&refresh_token="
+    std.enc.push_percent(mut form,refresh,.Component)
+    form.push("&grant_type=refresh_token")
+    let (status,reply) = sd_form(false,instance,false,form) ?? return .Failed
+    if status >= 500 || status == 429 { return .Offline }
+    if (status == 400 || status == 401) && field_text(reply,"error") == "invalid_grant" { return .Rejected }
+    let access = field_text(reply,"access_token")
+    if status != 200 || reply.get_view("error").is_some() || !sd_token(access) ||
+        (reply.get_view("scope").is_some() && !sd_scope(field_text(reply,"scope"),false)) { return .Failed }
+    let next = service_replace(row,"token",.Some(.Str(access)))
+    if reply.get_view("refresh_token").is_some() {
+        let rotated = field_text(reply,"refresh_token")
+        if !sd_token(rotated) { return .Failed }
+        next = service_replace(next,"refreshToken",.Some(.Str(rotated)))
+    }
+    let expiry: Option<std.json.Value> = .None
+    if reply.get_view("expires_in").is_some() {
+        let ttl = (reply.get("expires_in") ?? .Null).as_u64() ?? return .Failed
+        if ttl == 0 || ttl > 31536000 { return .Failed }
+        expiry = .Some(std.json.Value.from_u64(machine_time() + ttl * 1000))
+    }
+    .Updated { row: service_replace(next,"expiresAt",move expiry) }
+}
+
+priv fn sd_current(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    dir: std.os.DirFd, pin: Profile, file: str, raw: str) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    repo_live(config,meta,pages) && sd_settled(config,dir,pin,file,raw)
+}
+
+priv fn sd_settled(config: Access, dir: std.os.DirFd, pin: Profile, file: str, raw: str) -> bool
+    needs { std.sys.Fs, std.os.Libc } {
+    writer_dir(config,dir) &&
+        writer_stat(dir.fstatat(pin.path,std.os.AT_SYMLINK_NOFOLLOW) ?? return false,pin) &&
+        repo_missing("${config.profile.path}/scm-local-account.json") &&
+        repo_missing("${config.profile.path}/$file.lock") && result_raw(dir,file) == .Some(raw.clone())
+}
+
+// Hold the same renewal lock as web from the last read through publication.
+// Persist rotation separately from activation so a later failure cannot undo it.
+priv fn sd_renew(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    dir: std.os.DirFd, pin: Profile, mut raw: str, mut state: SdAccounts, index: u64) -> SdRenewal
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    sd_rotate(config,dir,pin,mut raw,mut state,index) { repo_live(config,meta,pages) }
+}
+
+priv fn sd_rotate(config: Access, dir: std.os.DirFd, pin: Profile, mut raw: str, mut state: SdAccounts, index: u64,
+    live: () -> bool) -> SdRenewal
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let file = "source-control-auth.json"
+    let lock = "$file.renew.lock"
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let fd = dir.open_at_bytes(std.bytes.of_str(lock),flags,0o600) ?? return .Stale
+    defer std.os.close_quiet(move fd)
+    let st = fd.fstat() ?? return .Stale
+    let held = Profile { path: lock.clone(), dev: std.sys.stat_dev(st), inode: std.sys.stat_ino(st) }
+    defer {
+        let current: Option<std.sys.CStat> = try dir.fstatat(lock,std.os.AT_SYMLINK_NOFOLLOW)
+        if current is .Some(last) {
+            if writer_stat(last,held) { dir.unlink_at(lock,0) ?? () }
+        }
+    }
+    let options = sd_options(config,false,state.instance) ?? return .Stale
+    let (client,_) = options
+    if !writer_stat(dir.fstatat(lock,std.os.AT_SYMLINK_NOFOLLOW) ?? return .Stale,held) ||
+        !live() || !sd_settled(config,dir,pin,file,raw) { return .Stale }
+    let result = sd_exchange(state.rows[index],client,state.instance)
+    if !writer_stat(dir.fstatat(lock,std.os.AT_SYMLINK_NOFOLLOW) ?? return .Stale,held) ||
+        !live() || !sd_settled(config,dir,pin,file,raw) || sd_options(config,false,state.instance) != .Some(options) { return .Stale }
+    if result is .Updated { row } {
+        let _ = state.rows.replace(index,row.clone()) ?? return .Stale
+        let next = sd_merge(raw,"gitlab",state,false) ?? return .Failed
+        if !sa_commit(dir,config,file,raw,next) { return .Stale }
+        raw = next
+    }
+    result
+}
+
+// A wait can outlive the pages that normally renew a GitLab token. True when
+// the stored token changed.
+priv fn card_renew(config: Access, instance: str, account: str) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    let name = "scm-local.lock"
+    let flags = std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_RDWR | std.os.O_CREAT
+    let fd = dir.open_at_bytes(std.bytes.of_str(name),flags,0o600) ?? return false
+    defer std.os.close_quiet(move fd)
+    std.os.flock(fd,.ExclusiveNonBlocking) ?? return false
+    let st = fd.fstat() ?? return false
+    let pin = Profile { path: name, dev: std.sys.stat_dev(st), inode: std.sys.stat_ino(st) }
+    let raw = result_raw(dir,"source-control-auth.json") ?? return false
+    let state = sd_view(raw,"gitlab",instance) ?? return false
+    for i in 0..state.rows.len() {
+        if field_text(state.rows[i],"credentialId") != account { continue }
+        if !sd_due(state.rows[i],machine_time()) { return false }
+        return sd_rotate(config,dir,pin,mut raw,mut state,i) { true } is .Updated { .. }
+    }
+    false
+}

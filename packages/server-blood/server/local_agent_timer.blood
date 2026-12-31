@@ -1,0 +1,204 @@
+namespace server
+
+priv fn team_tool(action:str) -> str {
+    if action == "workflow.answer" { return "openchamber_workflow_answer" }
+    if action.starts_with("workflow.") { return "openchamber_workflow" }
+    if action == "render.page" { return "openchamber_render" }
+    if action == "usage.read" { return "openchamber_usage" }
+    if action == "terminal.list" || action == "terminal.read" { return "openchamber_terminal" }
+    if action == "report.send" { return "openchamber_report" }
+    if action.starts_with("secret.") { return "openchamber_secret" }
+    if action.starts_with("schedule.") { return "openchamber_schedule" }
+    "openchamber"
+}
+
+priv fn local_agent_watch(config:Access,call:occaller.Call,db:std.sync.Mutex<Vec<ocorchestrator.Host>>,
+    timer:std.sync.Mutex<WatchTimer>,usage:std.json.Value) -> ocdispatch.Reply
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,ocorchestrator.Native } {
+    provide { WatchDatabase(db,timer) } { watch_call(config,call,usage) }
+}
+
+priv fn local_agent_timer(config:Access,call:occaller.Call,pages:std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,usage:std.json.Value) -> ocdispatch.Reply
+    needs { std.sys.Env, ModelCollation,GuestWait,IndexProcess,std.sys.Process,ocrepo.Native,FetchNative,DispatchGate,MoveWriters,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,ocorchestrator.Native,
+        DesktopChannel,PushDisk,ocsatellite.Native,std.sys.Net,std.sys.Poll,std.sys.Dns,std.sys.TlsRoots } {
+    let denied = dispatch_failure(403,"Local project access required")
+    if config.writer_pin.path != "schedule.lock" || !dispatch_allowed(config) { return denied }
+    let project = timer_project(config) ?? return denied
+    if call.action.starts_with("watch.") {
+        let db = orchestrator(config)
+        let timer = std.sync.Mutex.new(WatchTimer {})
+        defer {
+            orchestrator_stop(move db,timer)
+            let _ = timer.into_inner()
+        }
+        let reply = local_agent_watch(config,call,db,timer,usage)
+        if reply.status == 200 { queue.with_mutex { mut q => q.team_due = 0 } }
+        return reply
+    }
+    if call.action.starts_with("wait.") {
+        return provide { LivePullForge } { local_agent_wait(config,project,call,pages,queue) }
+    }
+    let id = field_text(call.input,"taskId").trim()
+    if id.is_empty() && call.action != "schedule.create" && call.action != "schedule.list" {
+        return dispatch_failure(400,"taskId is required")
+    }
+    let target = queue_value(call.input,"target")
+    match occaller.target(call.input) {
+        .Err(reason) => return dispatch_failure(400,reason.clone()),
+        .Ok(.Node(node)) => return match agent_machine_action(config,call,node) {
+            .Ok(data) => ocdispatch.Reply { status:200,json:data.encode() },
+            .Err(reason) => timer_failure(reason),
+        },
+        _ => {},
+    }
+    let selected = match timer_identity(config,call.input) {
+        .Ok(value) => value,
+        .Err(reason) => {
+            if reason.code != "task_not_found" || !target.is_null() { return timer_failure(reason) }
+            return timer_remote(config,call,timer_failure(reason))
+        },
+    }
+    let local = call.clone()
+    if call.action == "schedule.create" && timer_default_candidate(call.input) {
+        let session = dispatch_session(config,call.session,call.action) ?? return denied
+        let owner = timer_check_owner(config,session,call.session) ?? return dispatch_failure(503,"Session ownership unavailable")
+        if owner { local.input = lead_merge(call.input,squad_fields([("targetSessionId",.Str(call.session.clone()))])) }
+    }
+    timer_agent_action(selected,local,queue)
+}
+
+priv fn local_agent_wait(config:Access,project:str,call:occaller.Call,pages:std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> ocdispatch.Reply
+    needs { PullForge,GuestWait,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,ocorchestrator.Native,
+        ocrepo.Native,FetchNative } {
+    let failed = dispatch_failure(503,"Wait store unavailable")
+    let denied = dispatch_failure(403,"Local project access required")
+    let op:ocwait.Op = match call.action {
+        "wait.start" => .Start, "wait.list" => .List, "wait.stop" => .Stop,
+        _ => return denied,
+    }
+    if op == .Start && space_here(config) { return dispatch_failure(400,"Waits are not available inside an isolated space") }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return failed
+    defer dir.close_quiet()
+    if !local_wait_owner(config,dir) { return denied }
+    let (seen,first) = local_wait_snapshot(dir,project) ?? return failed
+    let scope = wait_scope(config,false)
+    let pull = local_pull_start(call.tool,call.input)
+    if pull {
+        scope.directory = config.session_work_root.path.clone()
+        if scope.directory.is_empty() || scope.session != call.session || fork_root(scope.directory) != config.session_work_root ||
+            !local_pull_current(config,scope.session,scope.directory) { return denied }
+        if scope.directory != config.root && !field_text(call.input,"waitId").trim().is_empty() &&
+            ocwait.pull_key(field_text(call.input,"waitId").trim()).is_none() { return denied }
+    }
+    if seen.is_empty() && !local_wait_sessions(config,first,if pull { "" } else { call.session.clone() }) { return denied }
+    let token = std.enc.hex_str(std.sys.Random.bytes(16) ?? return failed)
+    let context = ocwait.Context { token,owner:script_owner(config) }
+    if op == .Start { alarm_register(config,scope,call.input,mut context) }
+    let choose = op == .Stop && field_text(call.input,"waitId").trim().is_empty() && field_text(call.input,"url").trim().is_empty() &&
+        (call.input.get("all") ?? .Null) != .Bool(true)
+    if choose {
+        if GuestWait.read() is .Some(view) && view.scope.directory == scope.directory {
+            for row in view.rows { if row.session == scope.session { context.guest_ids.push(row.id.clone()) } }
+        }
+    }
+    let script = op == .Start && field_text(call.input,"source").trim() == "script"
+    if script || op == .List {
+        context.version = field_text(queue_read(config,"/api/info") ?? .Null,"version")
+    }
+    if op == .List || (op == .Start && field_text(call.input,"source").contains("/")) {
+        let current = first.clone()
+        let builtin = space_waits(config,current.apply(scope,op,call.input,context))
+        return guest_wait_action(config,scope,op,call.input,builtin,pages) ?? builtin
+    }
+    let stamp:Option<CardStamp> = .None
+    if op == .Start && pull {
+        // Validate and normalize the URL with the same reducer that will
+        // commit the start. Never hold the journal writer over a forge read.
+        context.provider = true
+        let preview = first.clone()
+        let plan = preview.apply(scope,op,call.input,context)
+        if plan.status != 200 { return plan }
+        let url = ""
+        for item in preview.pending() {
+            if item.token == context.token && item.source == "pr" { url = item.id.clone() }
+        }
+        if url.is_empty() || !local_pull_current(config,scope.session,scope.directory) { return denied }
+        let .Some((grant,read)) = PullForge.observe(config,url,scope.now) else {
+            if !dispatch_allowed(config) || !local_pull_current(config,scope.session,scope.directory) { return denied }
+            let target = octracked.wait_batch(url) ?? return denied
+            let service = if target.provider == "gitlab" { "GitLab" } else { "GitHub" }
+            return dispatch_failure(400,"OpenChamber has no $service account connected for ${target.instance}, so it cannot follow this pull request")
+        }
+        if !local_pull_bound(url,grant) { return denied }
+        if read.status == 404 {
+            return dispatch_failure(404,"The pull request could not be read: it does not exist, or the connected account cannot see it")
+        }
+        if read.status == 401 || read.status == 403 { return denied }
+        if read.status == 200 { context.baseline = read.data.clone() }
+        context.baseline_at = .Some(read.requested)
+        context.pull_owner = local_pull_identity(config,scope.directory,grant) ?? return denied
+        stamp = .Some(move grant)
+        if !local_pull_current(config,scope.session,scope.directory) { return denied }
+    }
+    if !local_wait_lock(pages) { return dispatch_failure(409,"Wait store busy") }
+    defer pages.with_mutex { mut p => p.local_wait_busy = false }
+    if !local_wait_owner(config,dir) || timer_project(config) != .Some(project.clone()) { return denied }
+    // Another wait or a poll may have been saved since the first read. Apply
+    // this action to the current journal, so neither is lost.
+    let (original,journal) = local_wait_snapshot(dir,project) ?? return failed
+    if local_wait_unchecked(original,journal,seen,first) { return failed }
+    let candidate = journal.clone()
+    scope.now = machine_time()
+    if script {
+        let plan = journal.prepare_script(scope,call.input,context)
+        if plan.status != 200 { return plan }
+        if !field_text(call.input,"waitId").trim().is_empty() {
+            let preview = journal.clone()
+            let stopped = preview.apply(scope,.Stop,call.input,context)
+            if stopped.status != 200 && stopped.status != 404 { return stopped }
+            if !script_can_retire(dir,journal,preview) { return dispatch_failure(503,"Script cleanup unavailable") }
+        }
+        if !local_wait_current(config,scope.session) { return denied }
+        if script_register(config,dir,scope,plan.json,mut context) is .Some(e) { return e.clone() }
+    }
+    let committed = false
+    defer {
+        if script && !committed && result_raw(dir,LOCAL_WAIT_JOURNAL) == .Some(original.clone()) {
+            script_collect(config,dir,journal,.Some(candidate.clone()))
+        }
+    }
+    let reply = candidate.apply(scope,op,call.input,context)
+    if reply.status != 200 && !(op == .Stop && reply.status == 404) { return reply }
+    if !script_can_retire(dir,journal,candidate) { return dispatch_failure(503,"Script cleanup unavailable") }
+    if op == .Stop {
+        // Never widen an implicit choice if a guest registered another wait since the read.
+        let combined:Option<ocdispatch.Reply> = if !choose { guest_wait_action(config,scope,op,call.input,reply,pages) }
+            else if context.guest_ids.len() == 1 {
+                let selected = std.json.object()
+                selected.push("waitId",.Str(context.guest_ids[0].clone()))
+                guest_wait_action(config,scope,op,selected.finish(),reply,pages)
+            } else { .None }
+        if combined is .Some(answer) {
+            if answer.status != 200 || candidate.encode() == journal.encode() { return answer.clone() }
+            reply = answer.clone()
+        }
+        if reply.status != 200 { return reply }
+    }
+    let next = candidate.encode()
+    if stamp is .Some(grant) && (!local_pull_current(config,scope.session,scope.directory) ||
+        local_pull_identity(config,scope.directory,grant) != .Some(context.pull_owner.clone()) || !card_valid(config,grant)) { return denied }
+    if ocwait.Journal.decode(project,next).is_none() || !dispatch_allowed(config) || !local_wait_owner(config,dir) ||
+        timer_project(config) != .Some(project.clone()) ||
+        !checkpoint(dir,config,LOCAL_WAIT_JOURNAL,original,next) { return failed }
+    committed = true
+    script_collect(config,dir,candidate,.Some(journal.clone()))
+    for pull in [false,true] {
+        let event = candidate.event(scope,pull)
+        if event != journal.event(scope,pull) && event.is_some() {
+            queue.with_mutex { mut q => q.events.push(event ?? "") }
+        }
+    }
+    reply
+}

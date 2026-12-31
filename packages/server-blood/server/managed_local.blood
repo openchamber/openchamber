@@ -1,0 +1,213 @@
+namespace server
+
+priv fn managed_local_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    let small_flow = http.BodyPlan.Worker { max_bytes: .Some(4096) }
+    let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
+    let write = http.BodyPlan.Worker { max_bytes: .Some(1048576) }
+    let folders = http.BodyPlan.Worker { max_bytes: .Some(4194304) }
+    let magic_body = http.BodyPlan.Worker { max_bytes: .Some(2097152) }
+    let command_read = http.RoutePolicy { encoding: .Encoded, body_plan: read }
+    let command_write = http.RoutePolicy { encoding: .Encoded, body_plan: write }
+    let agent_read = http.RoutePolicy { encoding: .Encoded, body_plan: read }
+    let agent_write = http.RoutePolicy { encoding: .Encoded, body_plan: write }
+    b.add_with_plan(http.Method.Get, "/api/openchamber/workflows/saved", 330, read)?
+    b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/saved/triggers", 332, small_flow)?
+    b.add_with_plan(http.Method.Get, "/api/openchamber/workflows", 321, read)?
+    b.add_with_plan(http.Method.Get, "/api/openchamber/workflows/{id}", 322, read)?
+    b.add_with_plan(http.Method.Get, "/api/openchamber/workflows/{id}/agents/{key}", 323, read)?
+    b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/{id}/answer", 325, .Worker { max_bytes: .Some(32768) })?
+    b.add_with_plan(http.Method.Post, "/api/openchamber/workflows/{id}/{action}", 324, small_flow)?
+    b.add_with_plan(http.Method.Get, "/api/project-context/{projectId}", 1250, read)?
+    b.add_with_plan(http.Method.Put, "/api/project-context/{projectId}/todos", 1251, .Worker { max_bytes: .Some(4194304) })?
+    b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/todos", 1252, write)?
+    b.add_with_plan(http.Method.Patch, "/api/project-context/{projectId}/todos/{item}", 1253, write)?
+    b.add_with_plan(http.Method.Delete, "/api/project-context/{projectId}/todos/{item}", 1254, read)?
+    b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/notes", 1255, write)?
+    b.add_with_plan(http.Method.Patch, "/api/project-context/{projectId}/notes/{item}", 1256, write)?
+    b.add_with_plan(http.Method.Delete, "/api/project-context/{projectId}/notes/{item}", 1257, read)?
+    b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/plans", 1258, write)?
+    b.add_with_plan(http.Method.Get, "/api/project-context/{projectId}/plans/{item}", 1259, read)?
+    b.add_with_plan(http.Method.Put, "/api/project-context/{projectId}/plans/{item}", 1260, .Worker { max_bytes: .Some(4194304) })?
+    b.add_with_plan(http.Method.Patch, "/api/project-context/{projectId}/plans/{item}", 1261, write)?
+    b.add_with_plan(http.Method.Delete, "/api/project-context/{projectId}/plans/{item}", 1262, read)?
+    b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/plans/{item}/share", 1263, write)?
+    b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/plans/{item}/unshare", 1264, write)?
+    b.add_with_plan(http.Method.Put, "/api/project-context/{projectId}/plans/{item}/session", 1265, write)?
+    b.add_with_plan(http.Method.Get, "/api/projects/{project}/config", 1266, read)?
+    b.add_with_plan(http.Method.Put, "/api/projects/{project}/config", 1267, write)?
+    b.add_with_plan(http.Method.Put, "/api/projects/{project}/config/shared", 1268, write)?
+    b.add_with_plan(http.Method.Get, "/api/config/skills", 168, read)?
+    b.add_with_plan(http.Method.Get, "/api/config/skills/{name}", 169, read)?
+    b.add_with_plan(http.Method.Get, "/api/config/skills/{name}/files/*file", 170, read)?
+    b.add_with_plan(http.Method.Get, "/api/agent-memory", 196, read)?
+    b.add_with_plan(http.Method.Get, "/api/agent-memory/all", 197, read)?
+    b.add_with_plan(http.Method.Patch, "/api/agent-memory/{id}", 198, write)?
+    b.add_with_plan(http.Method.Delete, "/api/agent-memory/{id}", 199, read)?
+    b.add_with_plan(http.Method.Post, "/api/agent-memory/dream/undo", 200, write)?
+    b.add_with_plan(http.Method.Get, "/api/session-folders", 51, read)?
+    b.add_with_plan(http.Method.Patch, "/api/session-folders", 53, folders)?
+    b.add_with_plan(http.Method.Get, "/api/session-drafts", 54, read)?
+    b.add(http.Method.Put, "/api/session-drafts/{id}", 55, large_body(DRAFT_BODY))?
+    b.add(http.Method.Get, "/api/config/commands/{name}/config", 155, command_read)?
+    b.add(http.Method.Post, "/api/config/commands/{name}", 156, command_write)?
+    b.add_with_plan(http.Method.Get, "/api/config/themes", 175, read)?
+    b.add_with_plan(http.Method.Post, "/api/config/themes", 176, write)?
+    b.add_with_plan(http.Method.Get, "/api/config/mcp", 184, read)?
+    b.add_with_plan(http.Method.Get, "/api/config/mcp/{name}", 185, read)?
+    b.add_with_plan(http.Method.Post, "/api/config/mcp/{name}", 188, write)?
+    b.add(http.Method.Get, "/api/config/agents/{name}/config", 231, agent_read)?
+    b.add(http.Method.Post, "/api/config/agents/{name}", 233, agent_write)?
+    b.add_with_plan(http.Method.Get, "/api/config/settings", 14, read)?
+    b.add_with_plan(http.Method.Put, "/api/config/settings", 851, http.BodyPlan.Worker { max_bytes: .Some(1048576) })?
+    b.add_with_plan(http.Method.Get, "/api/behavior/agents-md", 1650, read)?
+    b.add_with_plan(http.Method.Put, "/api/behavior/agents-md", 1651, write)?
+    b.add_with_plan(http.Method.Get, "/api/behavior/settings", 1652, read)?
+    b.add_with_plan(http.Method.Put, "/api/behavior/settings", 1653, write)?
+    b.add_with_plan(http.Method.Get, "/api/magic-prompts", 821, read)?
+    b.add_with_plan(http.Method.Put, "/api/magic-prompts/{id}", 822, magic_body)?
+    b.add_with_plan(http.Method.Delete, "/api/magic-prompts/{id}", 823, magic_body)?
+    b.add_with_plan(http.Method.Delete, "/api/magic-prompts", 824, magic_body)?
+    b.add_with_plan(http.Method.Get, "/api/config/plugins", 1270, read)?
+    b.add_with_plan(http.Method.Get, "/api/config/plugins/entry/{id}", 1271, read)?
+    b.add_with_plan(http.Method.Post, "/api/config/plugins/entry", 1272, write)?
+    b.add_with_plan(http.Method.Patch, "/api/config/plugins/entry/{id}", 1273, write)?
+    b.add_with_plan(http.Method.Delete, "/api/config/plugins/entry/{id}", 1274, read)?
+    b.add_with_plan(http.Method.Get, "/api/config/plugins/file/{id}", 1275, read)?
+    b.add_with_plan(http.Method.Post, "/api/config/plugins/file", 1276, write)?
+    b.add_with_plan(http.Method.Put, "/api/config/plugins/file/{id}", 1277, write)?
+    b.add_with_plan(http.Method.Delete, "/api/config/plugins/file/{id}", 1278, read)?
+    b.add_with_plan(http.Method.Post, "/api/config/skills/{name}", 660, write)?
+    b.add_with_plan(http.Method.Patch, "/api/config/skills/{name}", 661, write)?
+    b.add_with_plan(http.Method.Delete, "/api/config/skills/{name}", 662, read)?
+    b.add_with_plan(http.Method.Get, "/api/config/websearch", 670, read)?
+    b.add_with_plan(http.Method.Put, "/api/config/websearch", 671, write)?
+    b.add(http.Method.Get, "/api/config/skills/{name}/files/{file}", 173, http.RoutePolicy { encoding: .Encoded, body_plan: read })?
+    b.invalid_encoded_tail_json(173, r#"{"error":"Invalid file path"}"#)
+    b.add(http.Method.Put, "/api/config/skills/{name}/files/{file}", 663, http.RoutePolicy { encoding: .Encoded, body_plan: write })?
+    b.add(http.Method.Delete, "/api/config/skills/{name}/files/{file}", 664, http.RoutePolicy { encoding: .Encoded, body_plan: read })?
+    b.trim_encoded_spaces(822)
+    b.trim_encoded_spaces(823)
+}
+
+priv fn managed_local(id:u32) -> bool {
+    match id {
+        321 | 322 | 323 | 324 | 325 => true,
+        330 | 332 | 1250 | 1251 | 1252 | 1253 | 1254 | 1255 | 1256 | 1257 | 1258 | 1259 | 1260 | 1261 | 1262 | 1263 | 1264 | 1265 | 1266 | 1267 | 1268 | 168 | 169 | 170 | 196 | 197 | 198 | 199 | 200 | 51 | 53 | 54 | 55 | 155 | 156 | 175 | 176 | 184 | 185 | 188 | 231 | 233 | 14 | 851 | 1650 | 1651 | 1652 | 1653 | 821 | 822 | 823 | 824 | 1270 | 1271 | 1272 | 1273 | 1274 | 1275 | 1276 | 1277 | 1278 | 660 | 661 | 662 | 670 | 671 | 173 | 663 | 664 => true,
+        _ => false,
+    }
+}
+
+priv fn managed_local_config(id:u32) -> bool {
+    id == 1650 || id == 1651 || agent_route(id) || composer_route(id) || mcp_route(id) || (id >= 1270 && id <= 1278)
+}
+
+priv fn managed_search(id:u32) -> bool { id == 670 || id == 671 }
+
+priv fn managed_search_request(req:http.Request, meta:http.RequestMeta, config:Access,
+    pages:std.sync.Shared<std.sync.Mutex<Pages>>, pin:Profile)
+    -> http.Response needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !config.options.config_path.is_empty() { return problem(403,"Managed configuration required") }
+    if refusal(config,config.root,false) is .Some(answer) { return answer }
+    let body:Option<std.json.Value> = .None
+    if req.route_id == 671 {
+        let .Some(env) = config.policy else { return problem(503,"Policy unavailable") }
+        if env.policy().enterpriseMode { return problem(403,"Configuration changes are disabled") }
+        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return problem(415,"Expected application/json")
+        }
+        body = .Some(std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400,"Invalid JSON"))
+    }
+    let denied = problem(409,"OpenCode configuration unavailable or changed")
+    let dir = std.os.DirFd.open_dir(pin.path) ?? return denied
+    defer dir.close_quiet()
+    let info = dir.fstatat(".",std.os.AT_SYMLINK_NOFOLLOW) ?? return denied
+    if std.sys.stat_dev(info) != pin.dev || std.sys.stat_ino(info) != pin.inode { return denied }
+    let other = if agent_absent(dir,"opencode.json") && !agent_absent(dir,"opencode.jsonc") {
+        "opencode.json"
+    } else { "opencode.jsonc" }
+    if !agent_absent(dir,other) { return denied }
+    let name = if other == "opencode.json" { "opencode.jsonc" } else { "opencode.json" }
+    let .Some(file) = agent_file("${pin.path}/$name") else { return denied }
+    if (file.mode & 0o133) != 0 || !agent_current(dir,file) { return denied }
+    let raw = file.raw ?? ""
+    if raw.len() > 5000000 { return denied }
+    let next:Option<str> = .None
+    let reply = occomposer.websearch(raw,body,mut next)
+    if next.is_none() { return composer_reply(move reply) }
+    if file.raw.is_some() && (file.mode & 0o200) == 0 { return denied }
+    let edit = AgentEdit { before:file, after:next }
+    let .Some(stage) = agent_stage(edit.before.path) else { return denied }
+    defer agent_discard(dir,stage)
+    if !agent_prepare(dir,edit,mut stage) || !agent_live(config,meta,pages) ||
+        private_directory(pin.path) != pin || !agent_absent(dir,other) || !agent_swap(dir,edit,mut stage) ||
+        private_directory(pin.path) != pin || !agent_absent(dir,other) {
+        agent_restore(dir,edit,mut stage)
+        return denied
+    }
+    stage.published = false
+    composer_reply(move reply)
+}
+
+priv fn managed_local_current(config:Access, local:Profile, id:u32) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) { return false }
+    if !managed_local_config(id) && !managed_skill_route(id) && !managed_search(id) { return true }
+    !local.path.is_empty() && config.options.global_dirs.len() == 1 &&
+        private_directory(config.options.global_dirs[0]) == local
+}
+
+priv fn managed_plan_session(req:http.Request, config:Access) -> str needs { ocruntimebinding.Wire, ocsessionmembership.Wire } {
+    if req.route_id != 1265 { return "" }
+    let doc = std.json.Value.parse_bytes(req.body_bytes()) ?? return ""
+    let id = field_text(doc,"sessionId").trim()
+    if !safe_id(id) || !id.starts_with("ses_") { return "" }
+    let m = ocruntimebinding.membership() ?? return ""
+    if !ocsessionmembership.active(m,ocknowledge.project_id(config.root),config.root,id) ||
+        ocruntimebinding.membership() != .Some(m) { return "" }
+    move id
+}
+
+priv fn managed_local_request(req:http.Request, meta:http.RequestMeta, config:Access,
+    pages:std.sync.Shared<std.sync.Mutex<Pages>>, mut host:OwnedHost, changed:std.sync.Shared<std.sync.Mutex<bool>>)
+    -> http.Response needs { ProjectFiles, ocskills.Names, ocruntimebinding.Wire, ocsessionmembership.Wire, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    match req.route_id {
+        1250 | 1251 | 1252 | 1253 | 1254 | 1255 | 1256 | 1257 | 1258 | 1259 | 1260 | 1261 | 1262 | 1263 | 1264 | 1265 | 1266 | 1267 | 1268 =>
+            project_context_request(req,meta,config,pages,.Some(managed_plan_session(req,config))),
+        1270 | 1271 | 1272 | 1273 | 1274 | 1275 | 1276 | 1277 | 1278 => managed_plugins(req,meta,config,pages,mut host),
+        168 | 169 | 170 | 173 | 660 | 661 | 662 | 663 | 664 => {
+            if req.route_id == 170 || req.route_id == 173 || directory_present(req) {
+                if req.route_id >= 660 { return problem(403,"Project permission required") }
+                return project_skill_read(req,meta,config,pages,host.local_config)
+            }
+            managed_skill_request(req,meta,config,pages,mut host)
+        },
+        196 | 197 | 198 | 199 | 200 => memory_request(req,meta,config,pages),
+        51 | 53 | 54 | 55 => local_state(req,config),
+        155 | 156 => {
+            let reader = ocsettings.Reader.new(config.profile.path)
+            composer(req,config,mut reader)
+        },
+        175 | 176 => theme_request(req,config,mut host.local_themes,changed),
+        670 | 671 => managed_search_request(req,meta,config,pages,host.local_config),
+        184 | 185 | 188 => mcp_request(req,meta,config,pages),
+        231 | 233 => agent_request(req,meta,config,pages),
+        14 => {
+            let reader = settings_reader(config)
+            defer { let _ = reader.into_inner() }
+            settings(req,config,reader)
+        },
+        821 | 822 | 823 | 824 => {
+            let reader = ocsettings.Reader.new(config.profile.path)
+            let env = std.sys.EnvMap.empty().set("HOME",config.options.home) ?? std.sys.EnvMap.empty()
+            provide { std.sys.Env.Fixed(move env) } {
+                magic_request(req,meta,config,pages,mut reader)
+            }
+        },
+        1650 | 1651 => agents_md(req,meta,config,pages),
+        1652 | 1653 => {
+            let reader = settings_reader(config)
+            defer { let _ = reader.into_inner() }
+            behavior_settings(req,meta,config,pages,reader)
+        },
+        _ => problem(404,"Not found"),
+    }
+}

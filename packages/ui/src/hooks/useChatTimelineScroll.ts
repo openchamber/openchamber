@@ -34,6 +34,7 @@ import {
     markMessageFocusShown,
 } from '@/lib/router/messageFocus';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
+import type { TimelineListHandle } from '@/components/chat/lib/scroll/timelineListHandle';
 import type { TimelineRevealGate } from '@/components/chat/timelineRevealGate';
 import type { UseChatTimelineControllerResult } from '@/components/chat/hooks/useChatTimelineController';
 import {
@@ -41,10 +42,10 @@ import {
     lastRowBelowView,
     resolveTimelineIsAtEnd,
     TIMELINE_FOLLOW_REARM_THRESHOLD_PX,
-    type TimelineListMeasurementState,
     type TimelineScrollMode,
 } from '@/components/chat/lib/scroll/timelineScrollAnchoring';
-import { aimWaitingPageReveal, followScrollBehavior, pinEndAtRest, pinEndOnEntry } from '@/components/chat/lib/scroll/followScroll';
+import { alignOnEntry, takeShownPlace } from '@/components/chat/lib/scroll/placeOnEntry';
+import { aimWaitingPageReveal, followScrollBehavior, isAtRestEnd, pinEndAtRest, pinEndOnEntry } from '@/components/chat/lib/scroll/followScroll';
 import {
     isFollowReleaseKey,
     isMiddleButtonPan,
@@ -58,26 +59,7 @@ import {
     onTabStep,
 } from '@/components/chat/lib/scroll/timelineScrollIntent';
 
-export interface TimelineListHandle {
-    getState: () => TimelineListMeasurementState & {
-        readonly scroll: number;
-        readonly contentLength: number;
-        readonly listen?: (listenerType: 'totalSize', callback: (value: number) => void) => () => void;
-    };
-    readonly listenTotalSize?: (callback: (value: number) => void) => () => void;
-    getScrollableNode: () => HTMLElement | null;
-    readonly rows?: () => readonly unknown[];
-    readonly releaseEnd?: () => void;
-    readonly resumeEnd?: () => void;
-    scrollToEnd: (options?: { animated?: boolean }) => unknown;
-    scrollToOffset: (params: { offset: number; animated?: boolean }) => unknown;
-    scrollToIndex: (params: {
-        index: number;
-        animated?: boolean;
-        viewPosition?: number;
-        viewOffset?: number;
-    }) => unknown;
-}
+export type { TimelineListHandle };
 
 export type LinkedMessageState = 'exists' | 'missing' | 'unknown';
 
@@ -174,6 +156,7 @@ export const useChatTimelineScroll = ({
     const isAtEndRef = React.useRef(true);
     const pinnedThroughAnimationRef = React.useRef(false);
     const animationEndCorrectionRef = React.useRef(0);
+    const drawnEndRef = React.useRef<number | null>(null);
     const userGenerationRef = React.useRef(0);
     const liveFollowGenerationRef = React.useRef<number | null>(0);
     const showButtonTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -345,6 +328,7 @@ export const useChatTimelineScroll = ({
         userOwnsScrollRef.current = true;
         setIsPinned(false);
         setUserOwnsScroll(true);
+        listRef.current?.releaseEnd?.();
         cancelShowButtonTimer();
         setShowScrollButton(true);
     }, [cancelShowButtonTimer, clearGoToBottomReasserts]);
@@ -368,10 +352,9 @@ export const useChatTimelineScroll = ({
         releaseReveal: (() => void) | null,
     ): boolean => {
         const { anchor } = target;
-        const first = messageListRef.current?.alignViewportAnchor(anchor) ?? 'missing';
+        const first = target.kind === 'link' ? messageListRef.current?.alignViewportAnchor(anchor) ?? 'missing' : alignOnEntry(anchor, listRef.current, messageListRef.current);
         if (first === 'missing') return false;
         holdRememberedPosition();
-
         restoreRef.current?.cancel();
         const restore = holdPosition({
             node,
@@ -854,13 +837,13 @@ export const useChatTimelineScroll = ({
             handledEntryRef.current = { key: currentSessionKey, node: new WeakRef(scrollNode) };
             const linkRequest = peekMessageFocus(currentSessionIdRef.current, pinned);
             if (linkRequest?.messageId === null) goToBottom('instant', { takeViewport: true });
-            const pageRequested = !pinned && isWaitingPageRevealPending(currentSessionIdRef.current);
-            const remembered = pageRequested ? null : readSessionScrollPosition(currentSessionKey);
+            const shown = takeShownPlace(scrollNode, !pinned && isWaitingPageRevealPending(currentSessionIdRef.current));
+            const remembered = shown === 'end' ? null : shown ?? readSessionScrollPosition(currentSessionKey);
             const target: PositionTarget | null = linkRequest
                 ? messageFocusTarget(linkRequest, scrollNode)
-                : (pageRequested ? null : unreadStartTarget(messageListRef.current?.unreadReplyStart?.(), listRef.current?.getState(), scrollNode, listFooterSizeRef.current))
+                : (shown ? null : unreadStartTarget(messageListRef.current?.unreadReplyStart?.(), listRef.current?.getState(), scrollNode, listFooterSizeRef.current))
                     ?? (remembered ? { kind: 'remembered', anchor: remembered } : null);
-            lateUnreadRef.current = linkRequest || pageRequested || target?.kind === 'unread' || sessionIsWorkingRef.current ? null : { key: currentSessionKey, generation: userGenerationRef.current };
+            lateUnreadRef.current = linkRequest || shown || target?.kind === 'unread' || sessionIsWorkingRef.current ? null : { key: currentSessionKey, generation: userGenerationRef.current };
             if (target && showPositionTarget(target, scrollNode, currentSessionKey, revealGate, releaseReveal)) {
                 restoredEntryKeyRef.current = currentSessionKey;
                 return () => releaseReveal?.();
@@ -968,13 +951,19 @@ export const useChatTimelineScroll = ({
         let cancelMutationFrame: (() => void) | null = null;
         const mutations = new MutationObserver(() => { cancelMutationFrame ??= onNextFrame(() => { cancelMutationFrame = null; pin(); }); });
         mutations.observe(content, { childList: true, subtree: true });
-        const resizes = globalThis.ResizeObserver ? new ResizeObserver(() => { cancelMutationFrame?.(); cancelMutationFrame = null; pin(); }) : null;
+        const resizes = globalThis.ResizeObserver ? new ResizeObserver(() => {
+            cancelMutationFrame?.();
+            cancelMutationFrame = null;
+            drawnEndRef.current = scrollNode.scrollHeight - scrollNode.clientHeight;
+            pin();
+        }) : null;
         resizes?.observe(content);
         resizes?.observe(scrollNode);
         return () => {
             cancelMutationFrame?.();
             mutations.disconnect();
             resizes?.disconnect();
+            drawnEndRef.current = null;
         };
     }, [followEnd, offerEndIfLeftBehind, scrollNode]);
 
@@ -992,7 +981,8 @@ export const useChatTimelineScroll = ({
         };
         const release = onLayoutAnimationStart(() => {
             if (userOwnsScrollRef.current || !isAtEndRef.current || modeRef.current !== 'following-end') return;
-            const correction = scrollNode.scrollTop - (scrollNode.scrollHeight - scrollNode.clientHeight);
+            const end = scrollNode.scrollHeight - scrollNode.clientHeight;
+            const correction = isAtRestEnd(scrollNode) ? 0 : scrollNode.scrollTop - (drawnEndRef.current ?? end);
             animationEndCorrectionRef.current = Math.abs(correction) <= ANIMATION_END_CORRECTION_MAX_PX ? correction : 0;
             pinnedThroughAnimationRef.current = true;
             startGeneration = userGenerationRef.current;

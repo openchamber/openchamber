@@ -1,0 +1,1 @@
+Package { name: "ocschedule", deps: [Dep { name: "ocdispatch" }, Dep { name: "ocqueue" }] }

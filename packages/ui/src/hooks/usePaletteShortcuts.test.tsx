@@ -24,7 +24,7 @@ globalThis.fetch = async (input) => (
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
 const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
-const { createWebAPIs } = await import('../../../web/src/api/index');
+const { createWebAPIs } = await import('../../browser/src/api/index');
 const { getEffectiveShortcutCombo, shortcutRegistry, ShortcutDispatcher } = await import('@/lib/shortcuts');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { usePaletteShortcuts } = await import('./usePaletteShortcuts');

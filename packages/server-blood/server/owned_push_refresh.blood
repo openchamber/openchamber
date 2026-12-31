@@ -1,0 +1,86 @@
+namespace server
+
+// One client keeps one storage key for the whole Core generation. The row in
+// memory, not the key, carries permission: it names the exact unlock.
+priv fn owned_push_identity(config: Access, generation: str, key: str) -> str {
+    let binding: Vec<str> = [config.root.clone(),generation.clone(),key.clone()]
+    "owned:${std.enc.hex_32(std.crypto.sha256(std.json.encode(binding)))}"
+}
+
+// Pin the actual registered Web Push targets and VAPID pair, not just
+// their owner. A changed set requires explicit registration.
+priv fn owned_push_web(doc: std.json.Value, identity: str) -> str {
+    let rows = push_get(push_get(doc,"subscriptionsBySession"),identity)
+    if !rows.is_array() || rows.len() == 0 || rows.len() > 10 { return "" }
+    let data: Vec<str> = [push_get(doc,"vapidKeys").encode(),rows.encode()]
+    std.enc.hex_32(std.crypto.sha256(std.json.encode(data)))
+}
+
+// What it takes to look the same client up again after the lease ends. It
+// authorizes nothing and is taken only while the client is still admitted.
+priv struct PushLookup {
+    lookup: ocprincipal.Selector,
+    scope: str,
+}
+
+// A registration whose lease ended. Delivery stops until a later unlock
+// admits the same client. `gap` records that access was refused meanwhile.
+priv struct ParkedPush {
+    row: OwnedPush,
+    gap: bool,
+}
+
+priv fn owned_push_lookup(config: Access, row: OwnedPush) -> Option<PushLookup>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocprincipal.Native, occapabilities.Idna,
+        ocruntimebinding.Wire, ocunlockedsource.Wire, ochandoff.Channel } {
+    if row.web.is_empty() { return .None }
+    let scope = ocunlockedsource.refresh_scope()?
+    let lookup = provide { OwnedUnlocked, OwnedAccountSource(config.profile.path), OwnedAccountPolicy(config), oclivemembers.Adapter } {
+        ocprincipal.selector(config.profile.path,row.grant)
+    }?
+    if !ochandoff.live() || ochandoff.generation() != row.generation || owned_unlocked_revision() != .Some(row.unlocked) { return .None }
+    .Some(PushLookup { lookup, scope })
+}
+
+// Web keeps a subscription across every key refresh and resumes it once the
+// client is usable again. Admit the client from scratch: registry, live
+// membership, device proof, policy, account epoch, head and expiry. Anything
+// that changed drops the registration, a temporary failure keeps it parked.
+priv fn owned_push_restore(config: Access, mut host: OwnedHost)
+    needs { PushDisk, std.sys.Fs, std.os.Libc, std.sys.Clock, ocprincipal.Native, occapabilities.Idna,
+        ocruntimebinding.Wire, ocunlockedsource.Wire, ochandoff.Channel, ocsessionmembership.Wire } {
+    if host.parked.is_empty() || !ochandoff.has_unlock() || !ochandoff.has_managed_host() ||
+        !ochandoff.has_membership() || !ochandoff.has_binding() || config.supervised.is_none() ||
+        !config.satellite.is_empty() || !config.move_session.is_empty() || !valid_profile(config) { return }
+    let .Some(unlocked) = owned_unlocked_revision() else { return }
+    let .Some(scope) = ocunlockedsource.refresh_scope() else { return }
+    let .Some(m) = ocruntimebinding.membership() else { return }
+    let project = ocknowledge.project_id(config.root)
+    if owned_project(config) != .Some(project.clone()) || !ochandoff.core_current(ochandoff.core_pid(),m.generation) { return }
+    let dir = push_profile_lock(config)
+    if dir < 0 { return }
+    defer PushDisk.unlock(dir)
+    let .Some(doc) = push_load(dir,false) else { return }
+    let waiting: Vec<ParkedPush> = []
+    for item in host.parked {
+        let old = item.row
+        let .Some(known) = old.known else { continue }
+        if old.generation != m.generation || known.scope != scope || old.unlocked >= unlocked ||
+            owned_push_web(doc,old.identity) != old.web { continue }
+        let result = provide { OwnedUnlocked, OwnedAccountSource(config.profile.path), OwnedAccountPolicy(config), oclivemembers.Adapter } {
+            ocprincipal.revalidate(config.profile.path,known.lookup)
+        }
+        if owned_unlocked_revision() != .Some(unlocked) { waiting.push(item.clone()); continue }
+        let .Some(grant) = result else { continue }
+        if owned_push_identity(config,m.generation,grant.key) != old.identity { continue }
+        // A turn that ended while access was refused is not replayed. One that
+        // ended during an uninterrupted refresh is still due.
+        let after = if item.gap { ocsessionmembership.refresh_fence(m,project,config.root) } else { old.after }
+        if after == 0 { waiting.push(item.clone()); continue }
+        let row = OwnedPush { grant, generation: m.generation.clone(), unlocked, identity: old.identity.clone(),
+            after, web: old.web.clone() }
+        row.known = owned_push_lookup(config,row)
+        if row.known.is_some() { host.pushes.push(row) }
+    }
+    host.parked = move waiting
+}

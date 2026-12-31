@@ -1,0 +1,44 @@
+namespace core
+
+pub fn account_memory_target(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let target = c.object()?
+    let scope = c.text(c.arg(0))?
+    if scope == "global" {
+        c.set(target, "scope", c.string("global")?)?
+        return target
+    }
+    if !scope.starts_with("project/") { return c.null() }
+    let key = c.method(c.arg(0), "slice", [c.number(8.0)?])?
+    let ids = c.call(c.arg(2), c.undefined(), [c.arg(1), key])?
+    let id = core.napi.js_at(c.env, ids, 0)?
+    if !core.napi.js_truthy(c.env, id)? { return c.null() }
+    c.set(target, "scope", c.string("project")?)?
+    c.set(target, "projectId", id)?
+    target
+}
+
+pub fn account_plan_target(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parts = c.arg(0)
+    if core.napi.js_len(c.env, parts)? != 2 { return c.string("invalid")? }
+    let scope = core.napi.js_at(c.env, parts, 0)?
+    let id = core.napi.js_at(c.env, parts, 1)?
+    if !core.napi.js_truthy(c.env, scope)? || !core.napi.js_truthy(c.env, id)? { return c.string("invalid")? }
+    if !core.napi.js_truthy(c.env, c.call(c.arg(1), c.undefined(), [scope])?)? { return c.string("unavailable")? }
+    let ids = c.call(c.arg(3), c.undefined(), [c.arg(2), scope])?
+    let project = core.napi.js_at(c.env, ids, 0)?
+    if !core.napi.js_truthy(c.env, project)? { return c.string("unavailable")? }
+    let out = c.object()?
+    c.set(out, "project", project)?
+    c.set(out, "id", id)?
+    c.set(out, "scope", scope)?
+    out
+}
+
+pub fn account_personal_matches(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let prior = c.null()
+    if core.napi.js_truthy(c.env, c.arg(0))? {
+        let value = c.call(c.arg(1), c.undefined(), [c.arg(0)])?
+        prior = c.call(c.arg(2), c.undefined(), [value])?
+    }
+    c.boolean(core.napi.js_same(c.env, prior, c.get(c.arg(3), "expectedRevision")?)?)
+}

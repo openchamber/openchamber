@@ -1,0 +1,49 @@
+namespace server
+
+priv fn git_stream(p: std.ffi.MutPtr<u8>, field: i32) -> Option<str> needs { IndexProcess } {
+    let empty = std.bytes.Bytes.new()
+    let n = IndexProcess.read(p, field, mut empty.slice_mut(0, 0))
+    let bytes = std.bytes.Bytes.zeroed(n)
+    if IndexProcess.read(p, field, mut bytes.slice_mut(0, n)) != n { return .None }
+    try bytes.to_str()
+}
+
+priv fn git_command(p: std.ffi.MutPtr<u8>, cmd: ocgitindex.Command, bound: ocrepo.Checkout, config: Access,
+    meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, deadline: u64,
+    author: Vec<str> = [], identity: bool = false) -> Option<ocgitindex.Output>
+    needs { IndexProcess, std.sys.Clock, std.sys.Fs, std.os.Libc, ocrepo.Native } {
+    if cmd.root != bound.root || !repo_live(config, meta, pages) || repo_bind(cmd.root) != .Some(bound.clone()) ||
+        std.sys.Clock.now() >= deadline { return .None }
+    let args = std.bytes.Bytes.new()
+    for arg in cmd.args {
+        if arg.contains("\0") { return .None }
+        args.push_str(arg)
+        args.push_byte(0)
+    }
+    let fields = std.bytes.Bytes.new()
+    if !author.is_empty() {
+        if author.len() != 3 { return .None }
+        for item in author { if item.contains("\0") { return .None } }
+        fields.push_str("GIT_AUTHOR_NAME=${author[0]}\0GIT_AUTHOR_EMAIL=${author[1]}\0GIT_AUTHOR_DATE=${author[2]}\0")
+    }
+    provide { std.mem.Arena } {
+        let root = std.ffi.CStr.from_str(cmd.root) ?? return .None
+        if IndexProcess.start(p, root, args, std.bytes.of_str(cmd.input), if cmd.temporary { 1 } else { 0 }, fields,
+            if tree_route(meta.route_id) { 2 } else if git_move_route(meta.route_id) { 1 } else { 0 }, if identity { 1 } else { 0 }, environment_git(config, pages, cmd.root)) == 0 { return .None }
+    }
+    let code = IndexProcess.step(p)
+    while code == -2 {
+        if !call_live(pages, meta) || std.sys.Clock.now() >= deadline { return .None }
+        code = IndexProcess.step(p)
+    }
+    if code < 0 { return .None }
+    let .Some(out) = git_stream(p, 0) else { return .None }
+    let .Some(err) = git_stream(p, 1) else { return .None }
+    // Keep diagnostics private. Stage only needs the missing-path classifier.
+    if code != 0 && meta.route_id < 240 {
+        let missing = err.contains("pathspec") && err.contains("did not match any files")
+        // diff --no-index returns 1 for a successful nonempty patch.
+        return .Some(ocgitindex.Output { code, out: out.clone(), err: if missing { "pathspec did not match any files" } else { "Git operation failed" } })
+    }
+    .Some(ocgitindex.Output { code, out: out.clone(), err: err.clone() })
+}

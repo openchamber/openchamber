@@ -1,0 +1,18 @@
+import { createSession } from '@openchamber/web/server/lib/openchamber-sessions/create-session.js';
+import { createOpenCodeSessionMetadata } from '@openchamber/web/server/lib/openchamber-sessions/session-metadata-store.js';
+import { createWorkNamer } from '@openchamber/web/server/lib/openchamber-sessions/work-naming.js';
+import { createManagedSessionKnowledgeRuntime } from '@openchamber/web/server/lib/session-knowledge/managed-runtime.js';
+import { createSessionKnowledgeRuntime, buildKnowledgeEntries } from '@openchamber/web/server/lib/session-knowledge/runtime.js';
+declare const options: Parameters<typeof createSession>[0];
+declare const metadata: Parameters<typeof createOpenCodeSessionMetadata>[0];
+declare const managed: Parameters<typeof createManagedSessionKnowledgeRuntime>[0];
+declare const naming: Parameters<typeof createWorkNamer>[0];
+const result: Promise<string> = createSession({ ...options, indexCreated: session => session.id.toLowerCase() });
+const owner: string | undefined = (await naming.getSession(await result))?.parentID;
+const data = await createOpenCodeSessionMetadata(metadata).read(owner ?? '', {}, 'update');
+const runtime: ReturnType<typeof createSessionKnowledgeRuntime> = createManagedSessionKnowledgeRuntime(managed);
+const pins = runtime.readPins({metadata:data});
+const updates: Promise<boolean>[] = [runtime.syncTeam(await result, '/p', {owner:'lead'}), runtime.syncLeadBrief(await result, '/p', 'done')];
+const entries = buildKnowledgeEntries(await runtime.collect('/p', pins));
+await Promise.all(updates);
+entries['openchamber.memory'].trim();

@@ -243,7 +243,7 @@ describe('a source-control provider no UI code names', () => {
 
   test('New Worktree names the repository source after it and draws its mark', async () => {
     const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
-    const { createWebAPIs } = await import('../../../../../web/src/api/index');
+    const { createWebAPIs } = await import('../../../../browser/src/api/index');
     const { useProjectsStore } = await import('@/stores/useProjectsStore');
     const { NewWorktreeDialog } = await import('@/components/session/NewWorktreeDialog');
     const apis: RuntimeAPIs = { ...createWebAPIs(), sourceControl };
@@ -255,8 +255,8 @@ describe('a source-control provider no UI code names', () => {
           <NewWorktreeDialog open onOpenChange={() => {}} />
         </RuntimeAPIContext.Provider>,
       );
-      const fromItem = [...document.body.querySelectorAll<HTMLElement>('button, [role="button"], [role="radio"]')]
-        .find((entry) => entry.textContent?.startsWith('PR or issue'));
+      const fromItem = [...document.body.querySelectorAll<HTMLElement>('[role="radio"]')]
+        .find((entry) => document.getElementById(entry.getAttribute('aria-labelledby') ?? '')?.textContent?.startsWith('PR or issue'));
       if (!fromItem) throw new Error('Missing the "PR or issue" option');
       await act(async () => { fromItem.click(); });
 

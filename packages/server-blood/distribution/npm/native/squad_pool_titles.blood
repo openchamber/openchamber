@@ -1,0 +1,91 @@
+namespace core
+
+priv fn squad_test(c: Call, value: u64, pattern: str, flags: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let regex = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string(pattern)?, c.string(flags)?])?
+    squad_truth(c, c.method(regex, "test", [value])?)?
+}
+
+priv fn squad_no_ids(c: Call, text: u64, replacement: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_replace(c, text, r"\b(?:(?:ses|squad|pool|wf|msg|run|task|sh)_[\w./-]+|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\b", "gi", replacement)?
+}
+
+priv fn squad_trim(c: Call, text: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_replace(c, text, r"^[\s\p{P}]+|[\s\p{P}]+$", "gu", "")?
+}
+
+priv fn squad_unlabel(c: Call, text: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_replace(c, text, r"^(?:task\b\s*(?:#?\d+)?|task\d+\b)[\s:.)\]–—-]*", "i", "")?
+}
+
+priv fn squad_saved_title(c: Call, title: u64, key: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !squad_truth(c, title)? { return c.undefined() }
+    let value = c.method(title, "trim", [])?
+    if !squad_truth(c, value)? || squad_same(c, value, key)? || squad_test(c, value, r"^task\s*\d+$", "i")? { return c.undefined() }
+    if squad_test(c, squad_no_ids(c, value, "")?, r"[\p{L}\p{N}]", "u")? { value } else { c.undefined() }
+}
+
+pub fn squad_readable(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_saved_title(c, c.arg(0), c.arg(1))?
+}
+
+priv fn squad_finish_title(c: Call, text: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let title = text
+    let links = " a an the and or but nor so yet if when while because as at by for from in into of on onto per to via with without within about above across after against along among around before below between beyond during except over past since through throughout toward towards under until upon using including all і й та або чи а але проте однак що щоб якщо коли бо як у в на до з із зі від для за під над перед між поміж через після без по біля про при проти крім щодо серед об попри відповідно "
+    loop {
+        let at = c.method(title, "lastIndexOf", [c.string(" ")?])?
+        let index = core.napi.js_f64(c.env, at)?
+        if index < 0.0 { return title }
+        let word = c.method(title, "slice", [c.number(index + 1.0)?])?
+        if !links.contains(" ${c.text(c.method(word, "toLowerCase", [])?)?} ") { return title }
+        title = squad_trim(c, c.method(title, "slice", [c.number(0.0)?, at])?)?
+    }
+}
+
+priv fn squad_derive(c: Call, text: u64, key: u64, saved: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if squad_truth(c, saved)? && squad_same(c, squad_finish_title(c, saved)?, saved)? { return saved }
+    let source = squad_trim(c, squad_unlabel(c, squad_trim(c, squad_no_ids(c, text, " ")?)?)?)?
+    if squad_truth(c, key)? && squad_truth(c, c.method(source, "startsWith", [key])?)? {
+        let rest = c.method(source, "slice", [c.get(key, "length")?])?
+        if squad_test(c, rest, r"^(?:$|[\s:.)\]-])", "")? { source = squad_unlabel(c, squad_trim(c, rest)?)? }
+    }
+    let first = squad_replace(c, source, r"(?:[\r\n,;!?。！？；，：]|[.:](?=\s)|\s[–—-]\s)[\s\S]*$", "u", "")?
+    let prefix = squad_replace(c, squad_trim(c, first)?, r"\s+", "g", " ")?
+    let chars = c.method(core.napi.js_global(c.env, "Array")?, "from", [prefix])?
+    let cut = other_length(c, chars)? > 60
+    if cut {
+        prefix = c.method(c.method(chars, "slice", [c.number(0.0)?, c.number(60.0)?])?, "join", [c.string("")?])?
+        if !core.napi.js_is(c.env, core.napi.js_at(c.env, chars, 60)?, " ")? { prefix = squad_replace(c, prefix, r"\s+\S*$", "", "")? }
+        prefix = squad_trim(c, prefix)?
+    }
+    if squad_truth(c, saved)? && (!cut || !squad_same(c, saved, prefix)?) { return saved }
+    if cut || squad_test(c, text, r"[/\\\p{Ps}]\s*$", "u")? { squad_finish_title(c, prefix)? } else { prefix }
+}
+
+pub fn squad_derive_title(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_derive(c, c.arg(0), c.arg(1), c.undefined())?
+}
+
+priv fn squad_title(c: Call, row: u64, pool: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let key = c.get(row, if pool { "poolId" } else { "key" })?
+    let saved = squad_saved_title(c, c.get(row, "title")?, key)?
+    let value = squad_derive(c, c.get(row, if pool { "goal" } else { "brief" })?, if pool { c.undefined() } else { key }, saved)?
+    if squad_truth(c, value)? { value } else { c.string(if pool { "Squad" } else { "Assigned work" })? }
+}
+
+pub fn squad_task_title(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_title(c, c.arg(0), false)?
+}
+
+pub fn squad_pool_title(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_title(c, c.arg(0), true)?
+}
+
+pub fn squad_name_pool(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.arg(0)
+    c.set(pool, "title", squad_title(c, pool, true)?)?
+    for task in squad_rows(c, c.get(pool, "tasks")?)? {
+        let manager = dispatch_flag(c, pool, "requests")? && pool_is(c, task, "key", "coordinator")?
+        c.set(task, "title", if manager { c.string("Squad coordinator")? } else { squad_title(c, task, false)? })?
+    }
+    pool
+}

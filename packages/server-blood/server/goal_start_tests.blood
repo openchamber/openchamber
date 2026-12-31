@@ -1,0 +1,140 @@
+namespace server
+
+// One message with a goal goes through the real queue into the stand-in OpenCode of goal_loop_tests.
+priv fn goal_queued(config: Access, goal: str, text: str = "Build it") -> std.sync.Shared<std.sync.Mutex<QueueOwner>>
+    needs { std.sys.Host, std.os.Libc } {
+    let queue = std.sync.Shared.new_mutex(queue_init(config))
+    let body = "{\"content\":${std.json.encode(text)},\"text\":${std.json.encode(text)},\"sendConfig\":{\"providerID\":\"fixture\",\"modelID\":\"local\"},\"goal\":$goal}"
+    queue.with_mutex { mut q =>
+        let raw = queue_item(std.json.Value.parse(body) ?? .Null,"queued-goal",queue_now(),.None,false) ?? { assert(false); return }
+        let item = ocqueue.Item { id: "queued-goal", message_id: "msg_0123456789z", created_ms: queue_now(), payload: raw.encode() }
+        assert(queue_change_apply(mut q,config,GOAL_ID,.Add(item),queue_now()).status == 200)
+        queue_connected(mut q,true)
+    }
+    move queue
+}
+
+// Sends whatever is due within `ahead` ms and returns the paths written to, in order.
+priv fn goal_deliver(config: Access, core: std.sync.Mutex<GoalCoreState>, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, ahead: u64) -> Vec<str>
+    needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, occapabilities.Idna, occlassify.Resolver } {
+    core.with { mut s => s.writes = [] }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } { provide { GoalCore(core,pages) } {
+        let due = queue.with_mutex { mut q => queue_next_ordinary(mut q,config,queue_now() + ahead) }
+        if due is .Some(probe) { queue_probe(config,queue,pages,probe) }
+    } }
+    core.with { mut s => s.writes.clone() }
+}
+
+// A refused delivery waits out its pause on the real clock.
+priv fn goal_redeliver(config: Access, core: std.sync.Mutex<GoalCoreState>, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> Vec<str>
+    needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, occapabilities.Idna, occlassify.Resolver } {
+    for _ in 0..80 {
+        let sent = goal_deliver(config,core,pages,queue,100000)
+        if !sent.is_empty() { return sent }
+        std.sys.Clock.sleep(std.time.Duration { ns: 250000000 })
+    }
+    []
+}
+
+priv fn goal_later(id: str, tokens: u64) -> str needs { std.sys.Clock } {
+    goal_reply(id,"\"finish\":\"stop\"",tokens).replace("\"created\":50,\"completed\":60","\"created\":${machine_time() + 5},\"completed\":${machine_time() + 6}")
+}
+
+priv fn goal_waiting(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> u64 { queue.with_mutex { mut q => q.queue.ids(GOAL_ID).len() } }
+
+test "a queued goal is saved before its message, sent once and then carried on within its budget" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
+        // The old goal is over its limits. None of its counters may reach the new one.
+        let old = goal_fixture(",\"turnsUsed\":20,\"tokensUsed\":900,\"auditFailStreak\":1","blocked")
+        goal_bench("{}",old,[goal_reply("msg_a")]) { config, core, pages, _queue, owner =>
+            let held = config.clone()
+            let lock = writer_open(mut held,"schedule.lock") ?? { assert(false); return }
+            defer writer_close(move lock)
+            let queue = goal_queued(held,r#"{"tokenBudget":300}"#)
+            defer queue.release_mutex()
+            assert(goal_deliver(held,core,pages,queue,1000) == ["model","goal","synthetic","prompt"])
+            assert(goal_waiting(queue) == 0 && goal_redeliver(held,core,pages,queue).is_empty())
+            let goal = goal_now(core)
+            assert(goal.id != "g" && goal.status == "active" && goal.turns == 0 && goal.used == 0 && goal.streak == 0 && goal.budget == .Some(300))
+            assert(ocgoals.Store.new(config.profile.path).resolve(GOAL_ID,goal) == "Build it")
+            assert(core.with({ mut s => s.metadata.contains("\"keep\":1") && s.metadata.contains("\"other\":2") }))
+            assert(core.with({ mut s => s.note.contains("Goal mode is active") && s.note.contains("budget of 300 tokens") && s.note.contains("\"resume\":false") }))
+            // The turn of that message ends unfinished: one check and one continuation, then the budget ends it.
+            core.with { mut s => s.messages.push(goal_later("msg_b",200)) }
+            let _ = goal_run(held,core,pages,queue,owner,[goal_event("session.idle")])
+            assert(goal_sent(core) == (2,1) && goal_now(core).turns == 1)
+            core.with { mut s => s.messages.push(goal_later("msg_zz",900)) }
+            let _ = goal_run(held,core,pages,queue,owner,[goal_event("session.idle")])
+            assert(goal_sent(core) == (2,1) && goal_now(core).status == "budgetLimited")
+        }?
+    }
+}
+
+test "a repeated delivery keeps the goal it saved, also when it was paused since" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
+        goal_bench("{}","{\"keep\":1}",[goal_reply("msg_a")]) { config, core, pages, _queue, _owner =>
+            let held = config.clone()
+            let lock = writer_open(mut held,"schedule.lock") ?? { assert(false); return }
+            defer writer_close(move lock)
+            let queue = goal_queued(held,r#"{"objective":"Ship the plan","tokenBudget":null}"#)
+            defer queue.release_mutex()
+            core.with { mut s => s.prompt_status = 400 }
+            assert(goal_deliver(held,core,pages,queue,1000) == ["model","goal","synthetic","prompt"])
+            let first = goal_now(core)
+            assert(goal_waiting(queue) == 1 && ocgoals.Store.new(config.profile.path).resolve(GOAL_ID,first) == "Ship the plan")
+            core.with { mut s =>
+                s.metadata = s.metadata.replace("\"status\":\"active\"","\"status\":\"paused\"").replace("\"turnsUsed\":0","\"turnsUsed\":2")
+                s.prompt_status = 200
+            }
+            assert(goal_redeliver(held,core,pages,queue) == ["model","synthetic","prompt"])
+            let last = goal_now(core)
+            assert(goal_waiting(queue) == 0 && last.id == first.id && last.status == "paused" && last.turns == 2)
+        }?
+    }
+}
+
+test "a goal that cannot be carried on or saved leaves its message in the queue" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
+        goal_bench("{}","{\"keep\":1}",[goal_reply("msg_a")]) { config, core, pages, _queue, _owner =>
+            // Without the profile lock no loop runs here.
+            let queue = goal_queued(config,r#"{"tokenBudget":null}"#)
+            assert(goal_deliver(config,core,pages,queue,1000).is_empty() && goal_waiting(queue) == 1)
+            queue.release_mutex()
+        }?
+        goal_bench("{}","{\"keep\":1}",[goal_reply("msg_a")]) { config, core, pages, _queue, _owner =>
+            let held = config.clone()
+            let lock = writer_open(mut held,"schedule.lock") ?? { assert(false); return }
+            defer writer_close(move lock)
+            let queue = goal_queued(held,r#"{"tokenBudget":null}"#)
+            defer queue.release_mutex()
+            core.with { mut s => s.patch_status = 500 }
+            assert(goal_deliver(held,core,pages,queue,1000) == ["model","goal"])
+            assert(goal_waiting(queue) == 1 && goal_now(core).id.is_empty() && goal_sent(core).0 == 0)
+        }?
+    }
+}
+
+test "a long queued objective is reduced once by the model of the chat" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
+        goal_bench("{}","{\"keep\":1}",[goal_reply("msg_a")]) { config, core, pages, _queue, _owner =>
+            let held = config.clone()
+            let lock = writer_open(mut held,"schedule.lock") ?? { assert(false); return }
+            defer writer_close(move lock)
+            let text = "Do it. "
+            for _ in 0..10 { text = "$text$text" }
+            let queue = goal_queued(held,r#"{"tokenBudget":null}"#,text)
+            defer queue.release_mutex()
+            core.with { mut s =>
+                s.verdict = "Everything exists and works"
+                s.prompt_status = 400
+            }
+            let _ = goal_deliver(held,core,pages,queue,1000)
+            core.with { mut s => s.prompt_status = 200 }
+            let _ = goal_redeliver(held,core,pages,queue)
+            assert(goal_sent(core) == (2,1))
+            assert(ocgoals.Store.new(config.profile.path).resolve(GOAL_ID,goal_now(core)) == "Everything exists and works")
+        }?
+    }
+}

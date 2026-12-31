@@ -17,6 +17,8 @@ export type PopupImageSource = {
     protected?: boolean;
 };
 
+export type PopupVideoSource = { file: File } | { url: string } | { path: string; reference?: 'desktop' | 'disk' };
+
 export interface ToolPopupContent {
     open: boolean;
     title: string;
@@ -25,6 +27,8 @@ export interface ToolPopupContent {
     isDiff?: boolean;
     diffHunks?: Array<Record<string, unknown>>;
     metadata?: Record<string, unknown>;
+    video?: PopupVideoSource;
+    videoSize?: number;
     image?: PopupImageSource & {
         gallery?: PopupImageSource[];
         index?: number;

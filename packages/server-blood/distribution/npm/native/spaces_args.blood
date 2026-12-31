@@ -1,0 +1,87 @@
+namespace core
+
+priv fn wf_arg_error(c: Call, message: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.call(c.arg(1), c.undefined(), [c.string(message)?])?
+}
+
+priv fn wf_arg_pairs(c: Call, spec: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(core.napi.js_global(c.env, "Object")?, "entries", [spec])?
+}
+
+priv fn wf_arg_mismatch(c: Call, name: u64, arg: u64, value: u64) -> Option<str> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let problem = c.call(c.arg(2), c.undefined(), [name, arg, value])?
+    if !core.napi.js_truthy(c.env, problem)? { return .None }
+    .Some(c.text(problem)?)
+}
+
+pub fn wf_args_validate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pairs = wf_arg_pairs(c, c.arg(0))?
+    for i in 0..core.napi.js_len(c.env, pairs)?.to_u64() {
+        let pair = core.napi.js_at(c.env, pairs, i.to_u32())?
+        let key = core.napi.js_at(c.env, pair, 0)?
+        let name = c.text(key)?
+        let arg = core.napi.js_at(c.env, pair, 1)?
+        let kind = c.text(c.get(arg, "type")?)?
+        if core.napi.js_truthy(c.env, c.get(arg, "enum")?)? &&
+            !(kind == "string" || kind == "number" || kind == "integer" || kind == "array") {
+            return wf_arg_error(c, "meta.args.${name}.enum is for 'string', 'number', 'integer' and 'array' arguments")?
+        }
+        if kind != "array" && core.napi.js_truthy(c.env, c.get(arg, "items")?)? {
+            return wf_arg_error(c, "meta.args.${name}.items is only for an 'array' argument")?
+        }
+        let value = c.get(arg, "default")?
+        if core.napi.js_type(c.env, value)? != .Undefined {
+            if wf_arg_mismatch(c, key, arg, value)? is .Some(reason) {
+                return wf_arg_error(c, "meta.args.${name}.default does not fit its type: $reason")?
+            }
+        }
+    }
+    c.arg(0)
+}
+
+pub fn wf_args_apply(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let spec = c.arg(0)
+    let args = c.arg(3)
+    let checking = core.napi.js_is(c.env, c.arg(4), "check")?
+    let object = core.napi.js_global(c.env, "Object")?
+    let reflect = core.napi.js_global(c.env, "Reflect")?
+    if checking {
+        let keys = c.method(object, "keys", [args])?
+        for i in 0..core.napi.js_len(c.env, keys)?.to_u64() {
+            let key = core.napi.js_at(c.env, keys, i.to_u32())?
+            if !core.napi.js_is_true(c.env, c.method(object, "hasOwn", [spec, key])?)? {
+                let name = c.text(key)?
+                if name.is_empty() { break }
+                let list = c.text(c.method(c.method(object, "keys", [spec])?, "join", [c.string(", ")?])?)?
+                return wf_arg_error(c, "args.$name is not declared in meta.args; it declares $list")?
+            }
+        }
+    }
+    let pairs = wf_arg_pairs(c, spec)?
+    for i in 0..core.napi.js_len(c.env, pairs)?.to_u64() {
+        let pair = core.napi.js_at(c.env, pairs, i.to_u32())?
+        let key = core.napi.js_at(c.env, pair, 0)?
+        let arg = core.napi.js_at(c.env, pair, 1)?
+        let value = c.method(reflect, "get", [args, key])?
+        let kind = core.napi.js_type(c.env, value)?
+        if kind == .Undefined || kind == .Null {
+            let fallback = c.get(arg, "default")?
+            if core.napi.js_type(c.env, fallback)? != .Undefined {
+                let clone = c.call(core.napi.js_global(c.env, "structuredClone")?, c.undefined(), [fallback])?
+                let _ = c.method(reflect, "set", [args, key, clone])?
+            } else if checking && core.napi.js_truthy(c.env, c.get(arg, "required")?)? {
+                let name = c.text(key)?
+                let description = c.get(arg, "description")?
+                let message = "args.$name is required"
+                if core.napi.js_truthy(c.env, description)? {
+                    message.push(": ")
+                    message.push(c.text(description)?)
+                }
+                return wf_arg_error(c, message)?
+            } else { let _ = c.method(reflect, "deleteProperty", [args, key])? }
+        } else if checking {
+            if wf_arg_mismatch(c, key, arg, value)? is .Some(reason) { return wf_arg_error(c, reason)? }
+        }
+    }
+    args
+}

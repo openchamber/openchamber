@@ -1,0 +1,20 @@
+namespace ocgitindex
+
+test "only one complete hunk of the current blob" {
+    let head = "diff --git a/a b/a\nindex abc..def\n--- a/a\n+++ b/a\n"
+    let first = "@@ -1 +1 @@\n-hello\n+world\n"
+    let last = "@@ -20 +20 @@\n-end\n+fin\n"
+    let both = "$head$first$last"
+    assert current_hunk(both, "$head$first")
+    assert current_hunk(both, "$head$last")
+    assert !current_hunk(both, both)
+    assert !current_hunk(both, both.replace("abc", "xyz"))
+    assert !current_hunk(both, "$head${last.trim()}")
+}
+
+test "literal paths cannot escape or expand into other files" {
+    assert relative_path("src/*.md")? == "src/*.md"
+    assert (try relative_path("../bad")).is_err()
+    assert (try relative_path("/etc")).is_err()
+    assert (try relative_path(".git/config")).is_err()
+}

@@ -1,0 +1,97 @@
+namespace ocdispatch
+
+// The host supplies a contiguous newest-first page through the baseline.
+// Find the oldest unconsumed boundary, even when several turns ended offline.
+pub fn Live.read(mut live: Live, records: std.json.Value, complete: bool) -> bool {
+    live.turn = ""
+    live.outcome = ""
+    live.answer = ""
+    live.failure = ""
+    if !records.is_array() || !live.idle { return false }
+    let end = records.len()
+    let start = end
+    for i in 0..records.len() {
+        let record = records.at(i) ?? .Null
+        let kind = text(record,"type")
+        if kind == "" { return false }
+        if kind != "idle" { continue }
+        let id = text(record,"id")
+        if id == "" { return false }
+        if id == live.previous {
+            end = i
+            break
+        }
+        start = i
+    }
+    if start >= end || (end == records.len() && (!complete || live.previous != "")) { return false }
+    let idle = records.at(start) ?? .Null
+    let result = text(idle,"outcome")
+    if result != "succeeded" && result != "failed" && result != "interrupted" { return false }
+    for i in start+1..end {
+        let record = records.at(i) ?? .Null
+        if text(record,"type") != "assistant" { continue }
+        let parts = record.get("content") ?? .Null
+        if !parts.is_array() && !parts.is_null() { return false }
+        let body = ""
+        if parts.is_array() {
+            for k in 0..parts.len() {
+                let part = parts.at(k) ?? .Null
+                if text(part,"type") == "text" { body.push((part.get("text") ?? .Null).as_str() ?? "") }
+            }
+        }
+        live.answer = trim(body)
+        live.failure = text(record.get("error") ?? .Null, "message")
+        break
+    }
+    live.turn = text(idle,"id")
+    live.outcome = move result
+    true
+}
+
+// A held turn goes out with the later turns its own work started. An empty
+// `through` means the newest one, a saved delivery names its last turn.
+pub fn Live.fold(mut live: Live, records: std.json.Value, through: str) {
+    let last = through.clone()
+    for i in 0..records.len() {
+        if last != "" { break }
+        let row = records.at(i) ?? return
+        if text(row,"type") == "idle" { last = text(row,"id") }
+    }
+    let cursor = live.previous.clone()
+    let turn = live.turn.clone()
+    let outcome = live.outcome.clone()
+    let failure = live.failure.clone()
+    let texts: Vec<str> = [live.answer.clone()]
+    let turns: Set<str> = Set.new()
+    while live.turn != last {
+        live.previous = live.turn.clone()
+        if !turns.insert(live.turn.clone()) || !live.read(records,true) {
+            live.previous = cursor
+            live.turn = turn
+            live.outcome = outcome
+            live.failure = failure
+            live.answer = texts[0].clone()
+            return
+        }
+        texts.push(live.answer.clone())
+    }
+    live.previous = cursor
+    if turns.len() == 0 { return }
+    live.folded = true
+    live.answer = ""
+    for part in texts {
+        if part == "" { continue }
+        if live.answer != "" { live.answer.push("\n\n") }
+        live.answer.push(capped(part,50000/texts.len()-2) ?? part)
+    }
+    // The report names the turn before its own. Bind it to the saved cursor.
+    let .Object { keys, values } = live.report else { return }
+    let after = (live.report.get("afterIdleId") ?? .Null).as_str() ?? return
+    if !turns.contains(after) { return }
+    let bound = std.json.object()
+    for i in 0..keys.len() {
+        if keys.get(i) == "afterIdleId" { bound.push(keys.get(i),.Str(live.previous.clone())) }
+        else { bound.push(keys.get(i),values.get(i)) }
+    }
+    live.report = bound.finish()
+}

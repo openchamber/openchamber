@@ -1,7 +1,17 @@
 import { expect, test } from 'bun:test';
-import { injectPreviewBridge } from '../../../../web/server/lib/fs/preview-bridge';
+import { runInNewContext } from 'node:vm';
 import { SANDBOX_STORAGE_SCRIPT } from './sandboxStorage';
 
-test('chat pages and file previews get the same storage', () => {
-  expect(injectPreviewBridge(Buffer.from('<p>x</p>')).toString()).toContain(SANDBOX_STORAGE_SCRIPT);
+test('an opaque preview gets independent local and session storage without real cookies', () => {
+  const denied = { configurable: true, get() { throw new Error('opaque origin'); } };
+  const window = Object.defineProperties({}, { localStorage: denied, sessionStorage: denied });
+  const document = Object.defineProperty({}, 'cookie', denied);
+  runInNewContext(SANDBOX_STORAGE_SCRIPT, { window, document });
+  const result = runInNewContext(`
+    window.localStorage.setItem("key", "value");
+    document.cookie = "key=value";
+    [window.localStorage.key(0), window.localStorage.getItem("key"),
+      window.sessionStorage.getItem("key"), document.cookie]
+  `, { window, document });
+  expect(result).toEqual(['key', 'value', null, '']);
 });

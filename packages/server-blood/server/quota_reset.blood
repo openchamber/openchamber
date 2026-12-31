@@ -1,0 +1,204 @@
+namespace server
+
+priv const CREDITS_URL: str = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"
+
+priv fn reset_error(status: u16, code: str, message: str) -> http.Response {
+    json(status, "{\"code\":${std.json.encode(code)},\"error\":${std.json.encode(message)}}")
+}
+
+priv fn reset_failed() -> http.Response { reset_error(502, "RESET_FAILED", "Failed to use the limit reset") }
+priv fn reset_refused(message: str) -> http.Response { reset_error(409, "RESET_REFUSED", message) }
+priv fn reset_unknown(detail: str) -> http.Response {
+    let suffix = if detail.is_empty() { "" } else { " ($detail)" }
+    reset_error(502, "RESET_UNCONFIRMED", "Anthropic could not confirm the reset$suffix. Refresh usage to see whether it was used.")
+}
+
+priv fn reset_org(id: str) -> bool {
+    if id.len() != 36 { return false }
+    for i in 0..36 {
+        let b = id.byte(i)
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if b != 45 { return false }
+        } else if !(b >= 48 && b <= 57 || b >= 65 && b <= 70 || b >= 97 && b <= 102) { return false }
+    }
+    true
+}
+
+priv fn reset_ask(login: QuotaLogin, claude: bool) -> QuotaAsk {
+    if !claude {
+        let ask = codex_ask(login)
+        ask.ms = 10000
+        return ask
+    }
+    QuotaAsk { url: "https://api.anthropic.com/api/oauth/usage?cedar_ember=1", key: login.key.clone(), ms: 10000,
+        headers: [("anthropic-beta", "oauth-2025-04-20"), ("Content-Type", "application/json"),
+            ("User-Agent", "claude-cli/2.1.330 (external, cli)")] }
+}
+
+priv fn reset_marker(id: str, login: QuotaLogin, key: Vec<u8>) -> str {
+    let other = if id == "claude" { login.refresh.clone() } else { login.owner.clone() }
+    let parts: Vec<str> = [id.clone(), login.key.clone(), other]
+    provider_seal(key, "quota-reset:${std.json.encode(parts)}")
+}
+
+priv fn reset_verdict(claude: bool, answer: ocquota.Read, quota: std.sync.Mutex<ocquota.Registry>,
+    claim: str, repeated: bool) -> http.Response {
+    let status = quota_status(answer)
+    let ok = status >= 200 && status < 300
+    let body = quota_body(answer)
+    let success = json(200, r#"{"success":true}"#)
+    if !claude {
+        if status >= 400 && status < 500 { return reset_failed() }
+        let detail = if status == 0 { "OpenAI did not answer." } else if ok { "Unexpected answer from OpenAI." } else { "OpenAI answered $status." }
+        let unknown = reset_error(502, "RESET_UNCONFIRMED", "$detail Refresh usage to see whether the reset was used.")
+        if !ok { return unknown }
+        return match field_text(body, "code") {
+            "reset" => success,
+            "no_credit" => reset_refused("OpenAI says no limit reset is available."),
+            "already_redeemed" => reset_refused("OpenAI says this reset was already used."),
+            "nothing_to_reset" => reset_refused("OpenAI says your Codex limits do not need a reset right now. No reset was used."),
+            _ => unknown,
+        }
+    }
+    if status == 401 || status == 403 || status == 429 {
+        if repeated { return reset_unknown(if status == 429 { "rate limited" } else { "API error $status" }) }
+        quota.with { mut r => r.settle(claim) }
+        return reset_failed()
+    }
+    if !ok { return reset_unknown(if status == 0 { "no answer" } else { "API error $status" }) }
+    let result = field_text(body, "result")
+    let reason = field_text(body, "reason")
+    let detail = if grant_reason(reason) { reason.clone() } else { "" }
+    let verdicts: Vec<str> = ["reset", "already_used", "not_limited", "cooldown", "ineligible"]
+    if !verdicts.contains(result) { return reset_unknown(detail) }
+    if !repeated || result != "cooldown" { quota.with { mut r => r.settle(claim) } }
+    if result == "reset" || repeated && result == "already_used" { return success }
+    if repeated { return reset_unknown(if detail.is_empty() { result.clone() } else { detail.clone() }) }
+    reset_refused(match result {
+        "already_used" => "Anthropic says this reset was already used.",
+        "not_limited" => "Anthropic allows this reset only after a limit is reached.",
+        "cooldown" => "Anthropic is not accepting another reset yet. Try again later.",
+        _ => if detail.is_empty() { "Anthropic refused the reset." } else { "Anthropic refused the reset ($detail)." },
+    })
+}
+
+priv fn grant_reason(reason: str) -> bool {
+    if reason.len() > 80 { return false }
+    for i in 0..reason.len() {
+        let b = reason.byte(i)
+        if !(b >= 97 && b <= 122 || b == 95) { return false }
+    }
+    true
+}
+
+priv fn quota_reset_use(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    quota: std.sync.Mutex<ocquota.Registry>, reader: std.sync.Mutex<ocsettings.Reader>, zone: str) -> http.Response
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocusage.Native, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+    let id = req.param(0) ?? ""
+    if ocquota.resets_refusal(id) is .Some(reply) { return json(reply.status, reply.body.clone()) }
+    let spend = meta.route_id == 1298
+    let claude = id == "claude"
+    let target = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
+    let account = field_text(target, "account")
+    let kind = field_text(target, "kind")
+    let model = field_text(target, "model")
+    if spend {
+        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return reset_error(415, "INVALID_REQUEST", "A limit reset request must be JSON")
+        }
+        let kinds: Vec<str> = ["weekly", "session", "general", "model"]
+        if account.is_empty() || account.len() > 128 || !kinds.contains(kind) ||
+            target.get_view("model").is_some() && (model.is_empty() || model.len() > 200) ||
+            !claude && (kind != "general" || !model.is_empty()) {
+            return reset_error(400, "INVALID_REQUEST", "Invalid limit reset request")
+        }
+        if !quota.with({ mut r => r.start_reset(id) }) {
+            return reset_refused("A limit reset is already being used. Wait for it to finish.")
+        }
+    }
+    defer { if spend { quota.with { mut r => r.end_reset(id) } } }
+    if quota_guard(config, pages, meta, reader, true) is .Some(answer) { return answer }
+    let entries = quota_entries(config)
+    if !valid_profile(config) { return problem(503, "Private profile unavailable") }
+    if quota_guard(config, pages, meta, reader, true) is .Some(answer) { return answer }
+    let discovery = ocquota.discovery(entries, [], ocquota.Local {})
+    if discovery is .Failed(_) {
+        if spend { return reset_failed() }
+        let reply = ocquota.limit_resets(id, discovery)
+        return json(reply.status, move reply.body)
+    }
+    let login = if claude { claude_login(config, entries) } else { codex_login(entries) }
+    if login.key.is_empty() { return reset_error(400, "NOT_CONFIGURED", "Not configured") }
+    if claude && login.expires > 0.0 && login.expires <= machine_time().to_f64() { return reset_failed() }
+    let key = provider_label_key(pages)
+    if key.is_empty() { return reset_failed() }
+    let name = if claude { "Claude" } else { "Codex" }
+    let changed = reset_refused("The $name sign-in changed since usage was read. Refresh usage and try again.")
+    if spend && claude && !std.crypto.ct_eq(account, reset_marker(id, login, key)) { return changed }
+    if quota_guard(config, pages, meta, reader, true) is .Some(answer) { return answer }
+    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        let ask = reset_ask(login, claude)
+        let usage = quota_send(ask, 10000)
+        if !claude && quota_status(usage.read) == 401 &&
+            field_text(quota_body(usage.read).get("error") ?? .Null, "type") == "rejected_by_access_enforcement" {
+            let cli = codex_file(config)
+            if !cli.key.is_empty() {
+                if quota_guard(config, pages, meta, reader, true) is .Some(answer) { return answer }
+                login = cli
+                ask = reset_ask(login, false)
+                usage = quota_send(ask, 10000)
+            }
+        }
+        let status = quota_status(usage.read)
+        if !spend && (status == 0 || status == 200 && !quota_body(usage.read).is_object()) {
+            let reply = ocquota.limit_resets(id, discovery)
+            return json(reply.status, move reply.body)
+        }
+        if status < 200 || status >= 300 { return reset_failed() }
+        let marker = reset_marker(id, login, key)
+        if spend && !std.crypto.ct_eq(account, marker) { return changed }
+        let doc = quota_body(usage.read)
+        let now = machine_time()
+        let at = ocquota.At { ms: now, offset: ocusage.offset(zone, now.to_i64()) }
+        if quota_guard(config, pages, meta, reader, true) is .Some(answer) { return answer }
+        if !spend {
+            let inventory = std.json.Value.Null
+            if !claude && ocquota.codex_credits(doc) > 0 {
+                ask.url = CREDITS_URL
+                let result = quota_send(ask, 5000)
+                if quota_status(result.read) == 200 { inventory = quota_body(result.read) }
+            }
+            if quota_guard(config, pages, meta, reader, true) is .Some(answer) { return answer }
+            return json(200, ocquota.reset_list(id, marker, doc, inventory, at))
+        }
+        let fresh = memory_uuid()
+        if fresh.is_empty() { return reset_failed() }
+        let claim = ""
+        let repeated = false
+        if claude {
+            let grant = ocquota.claude_grant(doc, kind, model, at)
+            if grant.is_empty() { return reset_refused("No reset of this kind can be used right now. Refresh usage and try again.") }
+            ask.url = "https://api.anthropic.com/api/oauth/profile"
+            let profile = quota_send(ask, 10000)
+            if quota_status(profile.read) != 200 { return reset_failed() }
+            let data = quota_body(profile.read)
+            let org = field_text(data.get("organization") ?? .Null, "uuid")
+            if !reset_org(org) { return reset_failed() }
+            let user = field_text(data.get("account") ?? .Null, "uuid")
+            let parts: Vec<str> = [user, org.clone(), grant.clone()]
+            claim = provider_seal(key, "quota-claim:${std.json.encode(parts)}")
+            if quota_guard(config, pages, meta, reader, true) is .Some(answer) { return answer }
+            let request = quota.with { mut r => r.claim_id(claim, fresh, machine_time()) }
+            repeated = fresh != request
+            ask.url = "https://api.anthropic.com/api/organizations/$org/reset_rate_limits"
+            ask.body = .Some("{\"program\":\"cedar_ember\",\"grant_id\":\"$grant\",\"request_id\":\"$request\"}")
+        } else {
+            ask.url = "$CREDITS_URL/consume"
+            ask.body = .Some("{\"redeem_request_id\":\"$fresh\"}")
+        }
+        ask.ms = 25000
+        let answer = quota_send(ask, 25000)
+        quota.with { mut r => r.after_reset(id) }
+        reset_verdict(claude, answer.read, quota, claim, repeated)
+    }
+}

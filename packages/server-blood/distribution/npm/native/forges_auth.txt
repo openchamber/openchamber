@@ -1,0 +1,5 @@
+forges.cliResult forge_cli_result call
+forges.gtHosts forge_gt_hosts call
+forges.device forge_device call
+forges.deviceProbe forge_device_probe call
+forges.labId forge_lab_id call

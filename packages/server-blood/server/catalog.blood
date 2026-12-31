@@ -1,0 +1,72 @@
+namespace server
+
+priv const UK_ASR: str = "parakeet-uk-v3-int8"
+priv const PARAKEET_ASR: str = "parakeet-tdt-0.6b-v3-Q8_0"
+priv const WHISPER_ASR: str = "whisper-large-v3-turbo-Q8_0"
+
+priv fn recognition_file(root: str, choice: str) -> Option<str> needs { std.sys.Fs } {
+    if choice == UK_ASR {
+        if installed_model(root,false) { return .Some("$root/sherpa-onnx-parakeet-uk-v3-int8-8edc8db7") }
+        return .None
+    }
+    let bytes: u64 = if choice == PARAKEET_ASR { 739508576 } else if choice == WHISPER_ASR { 886381824 } else { return .None }
+    let path = "$root/$choice.gguf"
+    if directory(root).is_empty() || !model_entry(path,bytes) { return .None }
+    .Some(path)
+}
+
+priv shareable extern service ModelFiles {
+    fn gguf_available() -> i32 = "oc_asr_available"
+    fn relocate(profile: std.ffi.CStr, speech: i32, install: i32) -> i32 = "oc_model_move"
+}
+
+priv fn model_entry(path: str, bytes: u64) -> bool needs { std.sys.Fs } {
+    let info = std.sys.Fs.lstat(path) ?? return false
+    info.kind == std.sys.FileKind.File && info.len == bytes
+}
+
+priv fn installed_model(root: str, speech: bool) -> bool needs { std.sys.Fs } {
+    if directory(root).is_empty() { return false }
+    if !speech {
+        let uk = directory("$root/sherpa-onnx-parakeet-uk-v3-int8-8edc8db7")
+        if uk.is_empty() { return false }
+        if !model_entry("$uk/tokens.txt", 93939) { return false }
+        if !model_entry("$uk/decoder.int8.onnx", 11845274) { return false }
+        if !model_entry("$uk/joiner.int8.onnx", 6355277) { return false }
+        if !model_entry("$uk/encoder.int8.onnx", 652836023) { return false }
+        return true
+    }
+    let dir = directory("$root/kokoro-v1_0")
+    if dir.is_empty() { return false }
+    if !model_entry("$dir/Adj.csv", 2644701) { return false }
+    if !model_entry("$dir/Adverb.csv", 210274) { return false }
+    if !model_entry("$dir/COPYING", 3795) { return false }
+    if !model_entry("$dir/LICENSE", 11358) { return false }
+    if !model_entry("$dir/Noun.adjv.csv", 243211) { return false }
+    if !model_entry("$dir/Noun.adverbal.csv", 52508) { return false }
+    if !model_entry("$dir/Noun.csv", 3966125) { return false }
+    if !model_entry("$dir/Noun.place.csv", 5946437) { return false }
+    if !model_entry("$dir/Noun.proper.csv", 2186802) { return false }
+    if !model_entry("$dir/Noun.verbal.csv", 819625) { return false }
+    if !model_entry("$dir/Prefix.csv", 11947) { return false }
+    if !model_entry("$dir/Suffix.csv", 81516) { return false }
+    if !model_entry("$dir/Verb.csv", 10797561) { return false }
+    if !model_entry("$dir/lexicon-zh.txt", 2365182) { return false }
+    if !model_entry("$dir/model.onnx", 325560556) { return false }
+    if !model_entry("$dir/tokens.txt", 687) { return false }
+    if !model_entry("$dir/voices.bin", 28200960) { return false }
+    true
+}
+
+priv fn change_model(profile: str, route: u32) -> http.Response needs { ModelFiles, std.sys.Fs } {
+    let install = route == 444
+    let from = if install { "$profile/speech-inbox" } else { "$profile/speech-models" }
+    if !installed_model(from, false) { return problem(404, "Local model is missing or incomplete") }
+    provide { std.mem.Arena } {
+        let path = std.ffi.CStr.from_str(profile) ?? return problem(400, "Invalid profile")
+        if ModelFiles.relocate(path, 0, if install { 1 } else { 0 }) != 1 {
+            return problem(409, "Model could not be moved")
+        }
+    }
+    json(200, if install { r#"{"ok":true,"installed":true}"# } else { r#"{"ok":true,"installed":false}"# })
+}

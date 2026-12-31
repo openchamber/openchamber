@@ -1,0 +1,762 @@
+/// Incremental HTTP/1.1 chunked transfer decoding (RFC 9112 §7.1).
+namespace http
+
+/// Maximum hex digits permitted in one chunk-size line (covers 16-digit `u64` plus modest leading zeros).
+priv const CHUNK_SIZE_DIGITS_MAX: u64 = 32
+/// Maximum bytes permitted between a chunk size and its terminating `\r\n` (BWS plus extensions).
+priv const CHUNK_EXT_MAX: u64 = 4096
+/// Maximum total bytes permitted across the terminating trailer block (excluding the final `\r\n`).
+priv const CHUNK_TRAILER_MAX: u64 = 16384
+/// Upper bound on consecutive `next_chunk` reads with zero decoded body bytes (covers a 1-byte-at-a-time
+/// worst-case chunk header plus full trailer block so a degenerate `Net` layer cannot spin forever).
+priv const CHUNK_EMPTY_READS_MAX: u64 = CHUNK_SIZE_DIGITS_MAX + CHUNK_EXT_MAX + CHUNK_TRAILER_MAX + 8
+
+@derive(Copy, Eq, Show)
+priv enum ChunkExt {
+    BeforeSemi, AfterSemi, Name, AfterName, AfterEq, ValToken, ValQuote, ValQuoteEsc, AfterQuote, AfterVal,
+}
+
+@derive(Copy, Eq, Show)
+priv enum ChunkPhase {
+    Size { value: u64, digits: u64 }, Ext { size: u64, state: ChunkExt, len: u64 }, SizeLf { size: u64 },
+    Data { rem: u64 }, DataCr, DataLf, TrailerStart, TrailerName, TrailerValue, TrailerLf { empty: bool }, Done,
+}
+
+/// Incremental RFC 9112 §7.1 chunked transfer decoder (pure state machine).
+@derive(Copy)
+pub struct ChunkedDecoder {
+    priv phase: ChunkPhase = ChunkPhase.Size { value: 0, digits: 0 },
+    priv offset: u64 = 0,
+    priv trailer_len: u64 = 0,
+    priv line_start: u64 = 0,
+    priv trailer_name: u32 = 0,
+}
+pub fn ChunkedDecoder.new() -> ChunkedDecoder { ChunkedDecoder {} }
+pub fn ChunkedDecoder.is_done(d: ChunkedDecoder) -> bool { d.phase is ChunkPhase.Done }
+/// Whether the decoder is partway through a chunk-size/extension line that must be re-parsed whole.
+pub fn ChunkedDecoder.in_size_line(d: ChunkedDecoder) -> bool {
+    d.phase is ChunkPhase.Size { .. } || d.phase is ChunkPhase.Ext { .. } || d.phase is ChunkPhase.SizeLf { .. }
+}
+/// Call it once the input ends: fails `BadReply` if the body was cut off.
+pub fn ChunkedDecoder.finish(d: ChunkedDecoder) fails { BadReply } { if !d.is_done() { fail BadReply { at: d.offset } } }
+
+/// Decodes `src` into `out` under a decoded-body cap `max_body`, returning input bytes consumed
+/// (stops at the final `\r\n`). Fails `BodyTooLarge` as soon as a chunk's declared size would push
+/// `out.len()` past `max_body`, before copying that chunk's bytes into `out`.
+pub fn ChunkedDecoder.feed_bounded(mut d: ChunkedDecoder, src: [u8], mut out: std.bytes.Bytes, max_body: u64) -> u64 fails { BadReply, BodyTooLarge } {
+    let line_off: u64 = 0
+    d.feed_bounded_line(src, mut out, max_body, mut line_off)?
+}
+
+/// Parses a plain 1..=15-digit hex chunk-size line ending in `\r\n` starting at `src[at]`.
+/// Longer lines (leading zeros or overflow), extensions, and incomplete lines return `.None`
+/// so callers fall back to `chunk_next` / `chunk_step` for exact error offsets.
+@inline(always)
+@overflow(wrap)
+priv fn chunk_size_at(src: [u8], at: u64, n: u64, mut after_crlf: u64) -> Option<u64> {
+    let rem = n - at
+    let lim = at + (if rem < 16 { rem } else { 16 })
+    let value: u64 = 0
+    let i = at
+    while i < lim {
+        let b = src[i]
+        let digit = std.enc.HEX_VALUES[b.to_u64()]
+        if digit >= 16 {
+            if i == at || n - i < 2 || b != 13 || src[i + 1] != 10 { return .None }
+            after_crlf = i + 2
+            return .Some(value)
+        }
+        value = (value << 4) | digit.to_u64()
+        i += 1
+    }
+    .None
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn chunk_drain_spare(
+    src: [u8],
+    n: u64,
+    base: u64,
+    first_data: u64,
+    first_size: u64,
+    rem_init: u64,
+    mut w: std.bytes.SpareWriter,
+    mut at: u64,
+    mut done_line: u64,
+    mut done: bool,
+) {
+    let rem_body: u64 = rem_init - first_size
+    w.push_bytes(src[first_data..first_data + first_size])
+    at = first_data + first_size + 2u64
+    loop {
+        if n - at < 3u64 { break }
+        let data_at: u64 = 0u64
+        let .Some(sz) = chunk_size_at(src, at, n, mut data_at) else { break }
+        if sz == 0u64 {
+            if n - data_at >= 2u64 && src[data_at] == 13u8 && src[data_at + 1u64] == 10u8 {
+                done_line = base + at
+                at = data_at + 2u64
+                done = true
+            }
+            break
+        }
+        let avail: u64 = n - data_at
+        if sz > rem_body || avail < 2u64 || sz > avail - 2u64 { break }
+        let tail: u64 = data_at + sz
+        if src[tail] != 13u8 || src[tail + 1u64] != 10u8 { break }
+        w.push_bytes(src[data_at..tail])
+        rem_body -= sz
+        at = tail + 2u64
+    }
+}
+
+/// Like [[feed_bounded]], also reporting the absolute wire offset where the active
+/// incomplete chunk-size line starts so a caller can retain and re-parse it.
+pub fn ChunkedDecoder.feed_bounded_line(
+    mut d: ChunkedDecoder,
+    src: [u8],
+    mut out: std.bytes.Bytes,
+    max_body: u64,
+    mut line_off: u64,
+) -> u64 fails { BadReply, BodyTooLarge } {
+    let base: u64 = d.offset
+    let n: u64 = src.len()
+    if d.phase is .Size { value: 0, digits: 0 } && n >= 3u64 && out.len() <= max_body {
+        let first_data: u64 = 0u64
+        if chunk_size_at(src, 0u64, n, mut first_data) is .Some(first_size) {
+            let rem_body: u64 = max_body - out.len()
+            if first_size == 0u64 {
+                if n - first_data >= 2u64 && src[first_data] == 13u8 && src[first_data + 1u64] == 10u8 {
+                    let end: u64 = first_data + 2u64
+                    d.line_start = base
+                    d.offset = base + end
+                    d.phase = ChunkPhase.Done
+                    line_off = base
+                    return end
+                }
+            } else if first_size <= rem_body && n - first_data >= 2u64 && first_size <= n - first_data - 2u64
+                && src[first_data + first_size] == 13u8 && src[first_data + first_size + 1u64] == 10u8 {
+                let after_first: u64 = first_data + first_size + 2u64
+                if n - after_first >= 5u64
+                    && src[after_first] == '0'
+                    && src[after_first + 1u64] == 13u8
+                    && src[after_first + 2u64] == 10u8
+                    && src[after_first + 3u64] == 13u8
+                    && src[after_first + 4u64] == 10u8
+                {
+                    out.push_bytes(src[first_data..first_data + first_size])
+                    d.line_start = base + after_first
+                    d.offset = base + after_first + 5u64
+                    d.phase = ChunkPhase.Done
+                    line_off = base + after_first
+                    return after_first + 5u64
+                }
+                // Grow reservation geometrically instead of reserving all of `src`, so decoding
+                // many short pipelined messages from one large buffer stays O(N), not O(N^2).
+                let cur_data: u64 = first_data
+                let cur_size: u64 = first_size
+                let rem_left: u64 = rem_body
+                let owned_spare: u64 = out.cap() - out.len()
+                let cap: u64 = if owned_spare > 256u64 { owned_spare } else { 256u64 }
+                let at: u64 = 0u64
+                let done_line: u64 = base
+                let done: bool = false
+                loop {
+                    let avail_src: u64 = n - at
+                    let want: u64 = if cur_size > cap { cur_size } else { cap }
+                    let bound: u64 = if avail_src < rem_left { avail_src } else { rem_left }
+                    let spare_cap: u64 = if want < bound { want } else { bound }
+                    let before_len: u64 = out.len()
+                    let _ = out.write_spare(spare_cap, |mut w: std.bytes.SpareWriter| -> () {
+                        chunk_drain_spare(src, n, base, cur_data, cur_size, spare_cap, mut w, mut at, mut done_line, mut done)
+                    })
+                    rem_left -= out.len() - before_len
+                    if done {
+                        d.line_start = done_line
+                        d.offset = base + at
+                        d.phase = ChunkPhase.Done
+                        line_off = done_line
+                        return at
+                    }
+                    if n - at < 3u64 { break }
+                    let next_data: u64 = 0u64
+                    let .Some(next_size) = chunk_size_at(src, at, n, mut next_data) else { break }
+                    if next_size == 0u64 || next_size > rem_left || n - next_data < 2u64
+                        || next_size > n - next_data - 2u64
+                        || src[next_data + next_size] != 13u8
+                        || src[next_data + next_size + 1u64] != 10u8
+                    {
+                        break
+                    }
+                    cur_data = next_data
+                    cur_size = next_size
+                    cap = if spare_cap < rem_left / 2u64 { spare_cap * 2u64 } else { rem_left }
+                }
+                d.offset = base + at
+                d.line_start = base + at
+            }
+        }
+    }
+    loop {
+        let at: u64 = d.offset - base
+        let run = chunk_next(mut d, src[at..n], out.len(), max_body, .None)?
+        match run {
+            .Data { start, len } => out.push_bytes(src[at + start..at + start + len]),
+            .Stop(off) => { line_off = off; break d.offset - base },
+        }
+    }
+}
+
+/// Decodes `src` into `out`, returning input bytes consumed (stops at the final `\r\n`).
+pub fn ChunkedDecoder.feed(mut d: ChunkedDecoder, src: [u8], mut out: std.bytes.Bytes) -> u64 fails { BadReply } {
+    try { d.feed_bounded(src, mut out, std.u64.MAX)? } catch {
+        BadReply { at } => fail BadReply { at },
+        BodyTooLarge { .. } => fail BadReply { at: d.offset },
+    }
+}
+
+/// Above this payload size, drop the mutable window once and let `Bytes.copy_within` (`memmove`)
+/// move the chunk, then resume the inline loop for any following small chunks.
+priv const CHUNK_INLINE_COPY_LIMIT: u64 = 512
+
+@derive(Copy)
+priv enum InPlaceStop { Fallback, Done { line_off: u64 }, Large { data_off: u64, len: u64 } }
+
+/// Overlap-safe left shift of `n > 0` bytes from `win[src..src + n]` to `win[dst..dst + n]`
+/// with `dst < src`. Loads overlapping end words before storing so any gap `>= 1` is preserved.
+/// Kept completely inlined (no calls) so `win`'s pointer and length stay in registers.
+@inline(always)
+@overflow(wrap)
+priv fn chunk_shift_left(mut win: [u8], dst: u64, src: u64, n: u64)
+    requires dst < src && src <= win.len() && n > 0 && n <= win.len() - src {
+    if n >= 8 {
+        if n <= 16 {
+            let a = std.bytes.load_u64_le(win, src)
+            let b = std.bytes.load_u64_le(win, src + n - 8)
+            std.bytes.store_u64_le_slice(mut win, dst, a)
+            std.bytes.store_u64_le_slice(mut win, dst + n - 8, b)
+        } else if n <= 32 {
+            let a = std.simd.u8x16.load(win, src)
+            let b = std.simd.u8x16.load(win, src + n - 16)
+            std.simd.u8x16.store(a, mut win, dst)
+            std.simd.u8x16.store(b, mut win, dst + n - 16)
+        } else {
+            let end16 = n - 16
+            let tail = std.simd.u8x16.load(win, src + end16)
+            let i: u64 = 0
+            while i <= end16 {
+                let v = std.simd.u8x16.load(win, src + i)
+                std.simd.u8x16.store(v, mut win, dst + i)
+                i += 16
+            }
+            std.simd.u8x16.store(tail, mut win, dst + end16)
+        }
+    } else if n >= 4 {
+        let a = std.bytes.load_u32_le(win, src)
+        let b = std.bytes.load_u32_le(win, src + n - 4)
+        std.bytes.store_u32_le_slice(mut win, dst, a)
+        std.bytes.store_u32_le_slice(mut win, dst + n - 4, b)
+    } else {
+        let mid = n >> 1
+        let a = win[src]
+        let b = win[src + mid]
+        let c = win[src + n - 1]
+        win[dst] = a
+        win[dst + mid] = b
+        win[dst + n - 1] = c
+    }
+}
+
+/// Decodes a run of complete, plain (no-extension) chunks inside one checked mutable window
+/// `win` capped to `min(rx.len() - body_at, max_wire)`, stopping before any uncertain boundary.
+@overflow(wrap)
+priv fn chunk_drain_in_place(
+    mut win: [u8],
+    max_body: u64,
+    mut off: u64,
+    mut o: u64,
+) -> InPlaceStop {
+    let n = win.len()
+    let cur_off = off
+    let cur_o = o
+    if cur_o > cur_off || cur_off > n || cur_o > max_body { return .Fallback }
+    let rem_body = max_body - cur_o
+    loop {
+        if n - cur_off < 5 { break }
+        let data_off: u64 = 0
+        let .Some(sz) = chunk_size_at(win, cur_off, n, mut data_off) else { break }
+        let avail = n - data_off
+        if sz == 0 {
+            if avail >= 2 && win[data_off] == 13 && win[data_off + 1] == 10 {
+                off = data_off + 2
+                o = cur_o
+                return .Done { line_off: cur_off }
+            }
+            break
+        }
+        if sz > rem_body || avail < 2 || sz > avail - 2 { break }
+        let tail = data_off + sz
+        if win[tail] != 13 || win[tail + 1] != 10 { break }
+        if sz > CHUNK_INLINE_COPY_LIMIT {
+            off = cur_off
+            o = cur_o
+            return .Large { data_off, len: sz }
+        }
+        chunk_shift_left(mut win, cur_o, data_off, sz)
+        cur_o += sz
+        rem_body -= sz
+        cur_off = tail + 2
+    }
+    off = cur_off
+    o = cur_o
+    .Fallback
+}
+
+/// Incrementally decodes chunked wire bytes in `rx[body_at + d.offset .. rx.len()]` in place into
+/// `rx[body_at + out_len ..]`, advancing `d.offset` (consumed wire bytes) and `out_len` (decoded
+/// payload bytes), and returning the start wire offset of the active chunk-size header line.
+/// Fails `BodyTooLarge` when decoded payload bytes exceed `max_body` OR when the chunked stream's
+/// own wire bytes exceed `max_wire`.
+@overflow(wrap)
+pub fn ChunkedDecoder.feed_in_place(
+    mut d: ChunkedDecoder,
+    mut rx: std.bytes.Bytes,
+    body_at: u64,
+    mut out_len: u64,
+    max_body: u64,
+    max_wire: u64,
+) -> u64 fails { BadReply, BodyTooLarge } {
+    let rx_len = rx.len()
+    if body_at > rx_len || d.offset > rx_len - body_at || out_len > d.offset { fail BadReply { at: d.offset } }
+    let avail_wire = rx_len - body_at
+    let lim = if avail_wire < max_wire { avail_wire } else { max_wire }
+    loop {
+        if d.phase is .Size { value: 0, digits: 0 } && out_len <= max_body && d.offset <= lim {
+            let off = d.offset
+            let o = out_len
+            while lim - off >= 5 {
+                let win = rx.slice_mut(body_at, body_at + lim)
+                let stop = chunk_drain_in_place(mut win, max_body, mut off, mut o)
+                match stop {
+                    .Done { line_off } => {
+                        d.line_start = line_off
+                        d.offset = off
+                        d.phase = ChunkPhase.Done
+                        out_len = o
+                        return line_off
+                    },
+                    .Large { data_off, len } => {
+                        rx.copy_within(body_at + o, body_at + data_off, len)
+                        o += len
+                        off = data_off + len + 2
+                    },
+                    .Fallback => break,
+                }
+            }
+            if off != d.offset {
+                d.offset = off
+                d.line_start = off
+                out_len = o
+            }
+        }
+        let at = body_at + d.offset
+        let run = chunk_next(mut d, rx.view_range(at, rx_len), out_len, max_body, .Some(max_wire))?
+        match run {
+            .Stop(line_off) => break line_off,
+            .Data { start, len } => {
+                let dst = body_at + out_len
+                if dst != at + start { rx.copy_within(dst, at + start, len) }
+                out_len += len
+            },
+        }
+    }
+}
+
+/// Return indices, never a borrowed slice: an in-place caller must release the
+/// input view before moving the payload down over its framing.
+@derive(Copy)
+priv enum ChunkRun { Data { start: u64, len: u64 }, Stop { line_off: u64 } }
+
+/// Any prefix other than a complete, plain size line goes through chunk_step,
+/// which reports the exact offending byte.
+@inline(always)
+priv fn chunk_size_line(src: [u8]) -> Option<(u64, u64)> {
+    let used: u64 = 0u64
+    let v: u64 = chunk_size_at(src, 0u64, src.len(), mut used)?
+    .Some((v, used))
+}
+
+@cold
+@overflow(wrap)
+priv fn chunk_scan_ext(
+    src: [u8],
+    start: u64,
+    lim: u64,
+    mut state: ChunkExt,
+    mut ext_len: u64,
+) -> u64 {
+    let i: u64 = start
+    while i < lim {
+        let b: u8 = src[i]
+        if b == 13u8 || ext_len >= CHUNK_EXT_MAX || !is_field_byte(b) { break }
+        state = match state {
+            .BeforeSemi => if b == 59u8 { .AfterSemi } else if is_ows(b) { .BeforeSemi } else { break },
+            .AfterSemi => if is_ows(b) { .AfterSemi } else if is_tchar(b) { .Name } else { break },
+            .Name => if is_tchar(b) { .Name } else if b == 61u8 { .AfterEq } else if b == 59u8 { .AfterSemi } else if is_ows(b) { .AfterName } else { break },
+            .AfterName => if is_ows(b) { .AfterName } else if b == 61u8 { .AfterEq } else if b == 59u8 { .AfterSemi } else { break },
+            .AfterEq => if is_ows(b) { .AfterEq } else if is_tchar(b) { .ValToken } else if b == 34u8 { .ValQuote } else { break },
+            .ValToken => if is_tchar(b) { .ValToken } else if b == 59u8 { .AfterSemi } else if is_ows(b) { .AfterVal } else { break },
+            .ValQuote => if b == 34u8 { .AfterQuote } else if b == 92u8 { .ValQuoteEsc } else { .ValQuote },
+            .ValQuoteEsc => .ValQuote,
+            .AfterQuote => if b == 59u8 { .AfterSemi } else if is_ows(b) { .AfterVal } else { break },
+            .AfterVal => if is_ows(b) { .AfterVal } else if b == 59u8 { .AfterSemi } else { break },
+        }
+        ext_len += 1u64
+        i += 1u64
+    }
+    i
+}
+
+/// Consume framing up to one contiguous payload run or the end of input.
+/// Only the in-place reader has a wire budget and snapshots partial size lines.
+priv fn chunk_next(mut d: ChunkedDecoder, src: [u8], written: u64, max_body: u64, wire: Option<u64>)
+    -> ChunkRun fails { BadReply, BodyTooLarge } {
+    if written > max_body { fail BodyTooLarge { len: written, max: max_body } }
+    let base = d.offset
+    let line_off = if d.in_size_line() && d.line_start <= base { d.line_start } else { base }
+    loop {
+        let i = d.offset - base
+        if wire is .Some(limit) && d.offset > limit { fail BodyTooLarge { len: d.offset, max: limit } }
+        if d.phase is .Data(rem) {
+            if rem > max_body - written { fail BodyTooLarge { len: sat_add_u64(written, rem), max: max_body } }
+            if wire is .Some(limit) {
+                let room = limit - d.offset
+                if rem > room || room - rem < 2 { fail BodyTooLarge { len: sat_add_u64(sat_add_u64(d.offset, rem), 2), max: limit } }
+            }
+            if i == src.len() { break .Stop(line_off) }
+            let len = std.num.min<u64>(rem, src.len() - i)
+            d.offset += len
+            if len < rem { d.phase = .Data(rem - len) }
+            else if src.len() - i - len >= 2 && src[i + len] == '\r' && src[i + len + 1] == '\n' {
+                d.offset += 2
+                d.phase = .Size { value: 0, digits: 0 }
+                d.line_start = d.offset
+            } else { d.phase = .DataCr }
+            break .Data { start: i, len }
+        }
+        if d.phase is .Size { value: 0, digits: 0 } {
+            d.line_start = d.offset
+            line_off = d.offset
+            if chunk_size_line(src[i..src.len()]) is .Some((size, used)) {
+                d.offset += used
+                d.phase = if size == 0 { ChunkPhase.TrailerStart } else { ChunkPhase.Data(size) }
+                continue
+            }
+        }
+        if i == src.len() || d.is_done() { break .Stop(line_off) }
+        if d.phase is .Ext { size, state, len } {
+            let lim: u64 = match wire {
+                .Some(wlim) => std.num.min<u64>(src.len(), wlim - base),
+                .None => src.len(),
+            }
+            if i < lim && src[i] != 13u8 && len < CHUNK_EXT_MAX {
+                let st: ChunkExt = state
+                let el: u64 = len
+                let ni: u64 = chunk_scan_ext(src, i, lim, mut st, mut el)
+                if ni > i {
+                    d.phase = ChunkPhase.Ext { size, state: st, len: el }
+                    d.offset = base + ni
+                    continue
+                }
+            }
+        }
+        chunk_step(mut d, src[i])?
+        // A partial size ending at CR must fit the body cap even without a wire
+        // budget; otherwise a split size line could survive into a 32-bit snapshot
+        // and truncate modulo 2^32.
+        if d.phase is .SizeLf(size) && size > max_body - written {
+            fail BodyTooLarge { len: sat_add_u64(written, size), max: max_body }
+        }
+        d.offset += 1
+    }
+}
+
+/// Advances RFC 9112 §7.1.1 `chunk-ext = *( BWS ";" BWS token [ BWS "=" BWS ( token / quoted-string ) ] )`.
+@cold
+priv fn chunk_ext_step(state: ChunkExt, b: u8, at: u64) -> ChunkExt fails { BadReply } {
+    match state {
+        ChunkExt.BeforeSemi => if b == 59 { ChunkExt.AfterSemi } else if is_ows(b) { ChunkExt.BeforeSemi } else { fail BadReply { at } },
+        ChunkExt.AfterSemi => if is_ows(b) { ChunkExt.AfterSemi } else if is_tchar(b) { ChunkExt.Name } else { fail BadReply { at } },
+        ChunkExt.Name => if is_tchar(b) { ChunkExt.Name } else if is_ows(b) { ChunkExt.AfterName } else if b == 61 { ChunkExt.AfterEq } else if b == 59 { ChunkExt.AfterSemi } else { fail BadReply { at } },
+        ChunkExt.AfterName => if is_ows(b) { ChunkExt.AfterName } else if b == 61 { ChunkExt.AfterEq } else if b == 59 { ChunkExt.AfterSemi } else { fail BadReply { at } },
+        ChunkExt.AfterEq => if is_ows(b) { ChunkExt.AfterEq } else if is_tchar(b) { ChunkExt.ValToken } else if b == 34 { ChunkExt.ValQuote } else { fail BadReply { at } },
+        ChunkExt.ValToken => if is_tchar(b) { ChunkExt.ValToken } else if is_ows(b) { ChunkExt.AfterVal } else if b == 59 { ChunkExt.AfterSemi } else { fail BadReply { at } },
+        ChunkExt.ValQuote => if b == 34 { ChunkExt.AfterQuote } else if b == 92 { ChunkExt.ValQuoteEsc } else { ChunkExt.ValQuote },
+        ChunkExt.ValQuoteEsc => ChunkExt.ValQuote,
+        ChunkExt.AfterQuote => if is_ows(b) { ChunkExt.AfterVal } else if b == 59 { ChunkExt.AfterSemi } else { fail BadReply { at } },
+        ChunkExt.AfterVal => if is_ows(b) { ChunkExt.AfterVal } else if b == 59 { ChunkExt.AfterSemi } else { fail BadReply { at } },
+    }
+}
+/// Keep these names out of trailers across HTTP/1, HTTP/2, and HTTP/3. A trailer must not
+/// change framing, routing, authentication, response control or the way the
+/// representation is decoded. Valid trailers never merge into the head.
+/// Sorted: every prefix occupies a contiguous range. The two six-bit range
+/// bounds and five-bit offset fit above the packed 15-bit trailer length.
+priv const TRAILER_FORBIDDEN: [str; 31] = [
+    "authorization", "cache-control", "connection", "content-encoding",
+    "content-language", "content-length", "content-location", "content-range",
+    "content-type", "cookie", "expect", "host", "if-match", "if-modified-since",
+    "if-none-match", "if-range", "if-unmodified-since", "keep-alive", "location",
+    "max-forwards", "proxy-authenticate", "proxy-authorization", "proxy-connection",
+    "range", "retry-after", "set-cookie", "te", "transfer-encoding", "upgrade",
+    "vary", "www-authenticate",
+]
+
+/// Returns `true` if `name` is an RFC 9110 forbidden trailer field name
+/// (ASCII case-insensitive), matching [[TRAILER_FORBIDDEN]].
+pub fn http.is_forbidden_trailer(name: [u8]) -> bool {
+    let n: u64 = name.len()
+    if n < 2u64 || n > 19u64 { return false }
+    let lo: u64 = 0u64
+    let hi: u64 = TRAILER_FORBIDDEN.len()
+    while lo < hi {
+        let mid: u64 = lo + ((hi - lo) >> 1u64)
+        let entry: str = TRAILER_FORBIDDEN[mid]
+        let en: u64 = entry.len()
+        let min_len: u64 = if n < en { n } else { en }
+        let cmp: i32 = 0i32
+        for i: u64 in 0u64..min_len {
+            let a: u8 = std.text.ascii_lower(name[i])
+            let b: u8 = entry.byte(i)
+            if a != b {
+                cmp = if a < b { -1i32 } else { 1i32 }
+                break
+            }
+        }
+        if cmp == 0i32 {
+            if n == en { return true }
+            cmp = if n < en { -1i32 } else { 1i32 }
+        }
+        if cmp < 0i32 { hi = mid } else { lo = mid + 1u64 }
+    }
+    false
+}
+
+@cold
+priv fn trailer_name_step(mut d: ChunkedDecoder, b: u8, first: bool) fails { BadReply } {
+    let lo: u64 = if first { 0 } else { (d.trailer_name & 63).to_u64() }
+    let hi: u64 = if first { TRAILER_FORBIDDEN.len() } else { ((d.trailer_name >> 6) & 63).to_u64() }
+    let pos: u64 = if first { 0 } else { (d.trailer_name >> 12).to_u64() }
+    if lo >= hi { return }
+    let from = hi
+    let to: u64 = 0
+    for i in lo..hi {
+        let name = TRAILER_FORBIDDEN[i]
+        if b == ':' && pos == name.len() { fail BadReply { at: d.offset } }
+        if pos < name.len() && name.byte(pos) == std.text.ascii_lower(b) {
+            if from == hi { from = i }
+            to = i + 1
+        }
+    }
+    d.trailer_name = if from >= to { 0 } else { (from | (to << 6) | ((pos + 1) << 12)).to_u32() }
+}
+
+priv fn chunk_trailer_byte(mut d: ChunkedDecoder, at: u64) fails { BadReply } {
+    if d.trailer_len >= CHUNK_TRAILER_MAX { fail BadReply { at } }
+    d.trailer_len = d.trailer_len + 1
+}
+@cold
+priv fn chunk_step(mut d: ChunkedDecoder, b: u8) fails { BadReply } {
+    let at: u64 = d.offset
+    match d.phase {
+        ChunkPhase.Size { value, digits } => {
+            let dv: u8 = std.num.digit_value(b)
+            if dv < 16 {
+                if digits >= CHUNK_SIZE_DIGITS_MAX { fail BadReply { at } }
+                let next: u64 = try { value.checked_mul(16)?.checked_add(dv.to_u64())? } catch { std.Overflow {} => fail BadReply { at } }
+                d.phase = ChunkPhase.Size { value: next, digits: digits + 1 }
+            } else if digits == 0 { fail BadReply { at } }
+            else if b == 13 { d.phase = ChunkPhase.SizeLf { size: value } }
+            else if b == 59 { d.phase = ChunkPhase.Ext { size: value, state: ChunkExt.AfterSemi, len: 1 } }
+            else if is_ows(b) { d.phase = ChunkPhase.Ext { size: value, state: ChunkExt.BeforeSemi, len: 1 } }
+            else { fail BadReply { at } }
+        },
+        ChunkPhase.Ext { size, state, len } => {
+            if b == 13 {
+                let done_ok: bool = state is ChunkExt.Name || state is ChunkExt.ValToken || state is ChunkExt.AfterQuote
+                if !done_ok { fail BadReply { at } }
+                d.phase = ChunkPhase.SizeLf { size }
+            } else if len >= CHUNK_EXT_MAX || !is_field_byte(b) { fail BadReply { at } }
+            else {
+                let next: ChunkExt = chunk_ext_step(state, b, at)?
+                d.phase = ChunkPhase.Ext { size, state: next, len: len + 1 }
+            }
+        },
+        ChunkPhase.SizeLf { size } => if b != 10 { fail BadReply { at } }
+            else { d.phase = if size == 0 { ChunkPhase.TrailerStart } else { ChunkPhase.Data { rem: size } } },
+        ChunkPhase.DataCr => if b != 13 { fail BadReply { at } } else { d.phase = ChunkPhase.DataLf },
+        ChunkPhase.DataLf => if b != 10 { fail BadReply { at } } else { d.phase = ChunkPhase.Size { value: 0, digits: 0 } },
+        ChunkPhase.TrailerStart => {
+            if b == 13 { d.phase = ChunkPhase.TrailerLf { empty: true } }
+            else if is_tchar(b) { trailer_name_step(mut d, b, true)?; chunk_trailer_byte(mut d, at)?; d.phase = ChunkPhase.TrailerName }
+            else { fail BadReply { at } }
+        },
+        ChunkPhase.TrailerName => {
+            trailer_name_step(mut d, b, false)?
+            if b == 58 { chunk_trailer_byte(mut d, at)?; d.phase = ChunkPhase.TrailerValue }
+            else if is_tchar(b) { chunk_trailer_byte(mut d, at)? }
+            else { fail BadReply { at } }
+        },
+        ChunkPhase.TrailerValue => {
+            if b == 13 { chunk_trailer_byte(mut d, at)?; d.phase = ChunkPhase.TrailerLf { empty: false } }
+            else if is_field_byte(b) { chunk_trailer_byte(mut d, at)? }
+            else { fail BadReply { at } }
+        },
+        ChunkPhase.TrailerLf { empty } => if b != 10 { fail BadReply { at } }
+            else if empty { d.phase = ChunkPhase.Done }
+            else { chunk_trailer_byte(mut d, at)?; d.phase = ChunkPhase.TrailerStart },
+        ChunkPhase.Data { .. } => (), ChunkPhase.Done => (),
+    }
+}
+
+/// Compact 40-bit (`u32` + `u8`) snapshot of an in-progress `ChunkedDecoder` for `Conn`, keeping
+/// `Conn` at 128 bytes (`ConnSlot` at 136 bytes) so 10,000 idle connections stay under 1.5 MiB.
+@derive(Copy)
+priv struct PackedChunkDec {
+    priv val: u32 = 0,
+    priv meta: u8 = 0,
+    priv rewind_to_line: bool = false,
+}
+
+priv fn chunk_ext_to_u8(s: ChunkExt) -> u8 {
+    match s {
+        ChunkExt.BeforeSemi => 0,
+        ChunkExt.AfterSemi => 1,
+        ChunkExt.Name => 2,
+        ChunkExt.AfterName => 3,
+        ChunkExt.AfterEq => 4,
+        ChunkExt.ValToken => 5,
+        ChunkExt.ValQuote => 6,
+        ChunkExt.ValQuoteEsc => 7,
+        ChunkExt.AfterQuote => 8,
+        ChunkExt.AfterVal => 9,
+    }
+}
+
+priv fn chunk_ext_from_u8(b: u8) -> Option<ChunkExt> {
+    match b {
+        0 => .Some(.BeforeSemi), 1 => .Some(.AfterSemi), 2 => .Some(.Name),
+        3 => .Some(.AfterName), 4 => .Some(.AfterEq), 5 => .Some(.ValToken),
+        6 => .Some(.ValQuote), 7 => .Some(.ValQuoteEsc), 8 => .Some(.AfterQuote),
+        9 => .Some(.AfterVal),
+        _ => .None,
+    }
+}
+
+/// Only unfinished requests are suspended. No saved tag can complete a body.
+priv fn pack_chunk_decoder(d: ChunkedDecoder) -> Option<PackedChunkDec> {
+    let packed = match d.phase {
+        .Size { value, digits } => if value <= 0x03ff_ffff {
+            PackedChunkDec { meta: 0x10, val: (digits.to_u32() << 26) | value.to_u32() }
+        } else { PackedChunkDec { meta: 0x10, rewind_to_line: true } },
+        .Ext { size, state, len } => if size <= 0x0007_ffff {
+            PackedChunkDec { meta: 0x20 | chunk_ext_to_u8(state), val: (len.to_u32() << 19) | size.to_u32() }
+        } else { PackedChunkDec { meta: 0x10, rewind_to_line: true } },
+        .SizeLf(size) => if size <= 0xffff_ffff {
+            PackedChunkDec { meta: 0x30, val: size.to_u32() }
+        } else { return .None },
+        .Data(rem) => if rem <= 0xffff_ffff {
+            PackedChunkDec { meta: 0x40, val: rem.to_u32() }
+        } else { return .None },
+        .DataCr => PackedChunkDec { meta: 0x50 },
+        .DataLf => PackedChunkDec { meta: 0x60 },
+        .TrailerStart => PackedChunkDec { meta: 0x70, val: d.trailer_len.to_u32() },
+        .TrailerName => PackedChunkDec { meta: 0x80, val: d.trailer_len.to_u32() | (d.trailer_name << 15) },
+        .TrailerValue => PackedChunkDec { meta: 0x90, val: d.trailer_len.to_u32() },
+        .TrailerLf(empty) => PackedChunkDec { meta: if empty { 0xa1 } else { 0xa0 }, val: d.trailer_len.to_u32() },
+        .Done => return .None,
+    }
+    .Some(packed)
+}
+
+priv fn snapshot_trailer_len(val: u32, raw_offset: u64, min: u64) -> Option<u64> {
+    let len = val.to_u64()
+    if len < min || len > CHUNK_TRAILER_MAX || raw_offset < 3 + len { return .None }
+    .Some(len)
+}
+
+/// Restores an in-progress `ChunkedDecoder` from a packed snapshot and raw offset, returning `.None` if invalid.
+priv fn unpack_chunk_decoder(meta: u8, val: u32, raw_offset: u64) -> Option<ChunkedDecoder> {
+    // 0x2x (.Ext) and 0x30 (.SizeLf) snapshots omit prior size-line length; they never set
+    // `rewind_to_line`, so leaving `line_start` at `raw_offset` preserves their resume contract.
+    let d = ChunkedDecoder { offset: raw_offset, line_start: raw_offset }
+    if meta == 0 {
+        if val != 0 || raw_offset != 0 { return .None }
+        return .Some(d)
+    }
+    if meta >> 4 == 2 {
+        let state = chunk_ext_from_u8(meta & 0x0f)?
+        let len = (val >> 19).to_u64()
+        if len == 0 || len > CHUNK_EXT_MAX || len >= raw_offset { return .None }
+        d.phase = .Ext { size: (val & 0x0007_ffff).to_u64(), state, len }
+        return .Some(d)
+    }
+    // Match the entire byte so reserved low bits never alias a valid state.
+    // Shortest prefixes: "1\r" (2), "1\r\n" (3), "1\r\nx" (4), then CR (5); trailers follow "0\r\n".
+    let phase: ChunkPhase = match meta {
+        0x10 => {
+            let digits = (val >> 26).to_u64()
+            let value = (val & 0x03ff_ffff).to_u64()
+            if digits > CHUNK_SIZE_DIGITS_MAX || digits > raw_offset { return .None }
+            if digits < 7 && value >= (1u64 << (digits * 4)) { return .None }
+            d.line_start = raw_offset - digits
+            .Size { value, digits }
+        },
+        0x30 => {
+            if raw_offset < 2 { return .None }
+            .SizeLf(val.to_u64())
+        },
+        0x40 => {
+            if val == 0 || raw_offset < 3 { return .None }
+            .Data(val.to_u64())
+        },
+        0x50 => {
+            if val != 0 || raw_offset < 4 { return .None }
+            .DataCr
+        },
+        0x60 => {
+            if val != 0 || raw_offset < 5 { return .None }
+            .DataLf
+        },
+        0x70 => {
+            d.trailer_len = snapshot_trailer_len(val, raw_offset, 0)?
+            .TrailerStart
+        },
+        0x80 => {
+            let len = snapshot_trailer_len(val & 0x7fff, raw_offset, 1)?
+            let name = val >> 15
+            let lo = name & 63
+            let hi = (name >> 6) & 63
+            let pos = (name >> 12).to_u64()
+            if pos > len { return .None }
+            if name != 0 && (pos == 0 || lo >= hi || hi.to_u64() > TRAILER_FORBIDDEN.len()) { return .None }
+            d.trailer_name = name
+            d.trailer_len = len
+            .TrailerName
+        },
+        0x90 => {
+            d.trailer_len = snapshot_trailer_len(val, raw_offset, 2)?
+            .TrailerValue
+        },
+        0xa0 | 0xa1 => {
+            let empty = meta == 0xa1
+            d.trailer_len = snapshot_trailer_len(val, raw_offset, if empty { 0 } else { 3 })?
+            if empty && raw_offset < d.trailer_len + 4 { return .None }
+            .TrailerLf(empty)
+        },
+        _ => return .None,
+    }
+    d.phase = phase
+    .Some(d)
+}

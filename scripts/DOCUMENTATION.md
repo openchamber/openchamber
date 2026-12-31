@@ -52,19 +52,23 @@ When a declared root entry is missing from the staged snapshot but exists in the
 
 # Container healthcheck
 
-`docker-entrypoint.sh` clears the previous health target and passes its path
-to the server, including when a command override runs it in the foreground.
-After binding, the server records its actual address, port and per-start ID.
-`docker-healthcheck.sh` reads the target and matches that ID against
-`/api/system/info`, which works before UI login. Wildcard binds use the
-matching loopback address. Another server can reuse both the port and the PID
-in a separate namespace, so neither identifies the launch. The check does not
-run CLI discovery, write instance state, or check OpenCode readiness.
+The image starts the foreground server directly. Its healthcheck compares
+the launch ID in `/tmp/openchamber-instance` with `/health` and requires
+OpenCode readiness. A replacement process can reuse a PID and port.
+Compose restarts the container on exit, not on health status alone.
 
-The CLI log follower can keep the container running after the server exits.
-Compose inherits the image's healthcheck and reports `unhealthy` once the
-probe fails enough times. `restart: unless-stopped` acts on container exits.
-Compose does not restart a running container solely because it is unhealthy.
+Run `bash scripts/docker-lifecycle.sh IMAGE [UPDATE_IMAGE]` with local
+Linux images and Docker Compose 2.24.4 or newer. It disables networking
+and port publishing, checks login and session persistence across recreation,
+and rejects a stale launch ID. With two images it also rolls back to the
+first image using the same profile.
+
+`bash scripts/docker-migration.sh IMAGE` builds the reference Dockerfile
+from a separate `legacy-reference` checkout pinned to `cc3aa12a9`. The
+test starts the reference, opens the same profile with the release image,
+then returns to the reference. Only this migration test needs the checkout.
+For prebuilt local images, run
+`bash scripts/docker-lifecycle.sh --legacy LEGACY_IMAGE IMAGE`.
 
 # Remote web deployment
 
@@ -76,10 +80,26 @@ automatic discovery of the user or system `openchamber.service`. Set
 `packageManager` to `bun` or `npm` when the service needs a different global
 installation than the command on the SSH user's PATH.
 
-The installer replaces the existing Bun or npm global package. The same
-archive carries the SDK from the source checkout and the portable bundled
-OpenCode server. The host package manager selects native dependencies for
-its CPU. The service owns bind address, authentication and environment.
+The installer replaces the existing Bun or npm global package. Each private
+archive contains one native Linux component. The default build targets the
+local CPU. For a different CPU or a mixed fleet, pass `--archive <directory>`
+and `--ref <commit>`. On each Linux builder, use the same checked-out commit,
+installed dependencies and matching direct build. From the repository root:
+
+```sh
+version=$(node -p 'require("./package.json").version')
+node packages/server-blood/distribution/npm/pack.mjs "$version" /path/to/direct.tar.gz --local "$(git rev-parse HEAD)"
+file="linux-$(node -p process.arch).tgz"
+mv "openchamber-web-$version.tgz" "$file"
+sha256sum "$file" | cut -d' ' -f1 > "$file.sha256"
+```
+
+Collect the archives and their digest files from trusted builders in one
+directory. The SSH probe selects `linux-x64.tgz` or `linux-arm64.tgz` for
+each host. The installer checks the transfer digest, revision, component,
+native files and CLI version before running the global install. A single
+`--archive <file>` still works for retries on matching hosts.
+The service owns bind address, authentication and environment.
 Without a service, the existing launcher must restart the app.
 
 `--rollback <version|latest>` installs a registry release and restarts the

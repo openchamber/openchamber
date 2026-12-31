@@ -8,8 +8,12 @@ test('manual reconnect preserves secure headers through success and password can
   const secrets = new Map<string, string>();
   let authenticated = true;
   const received: string[] = [];
+  let connected = 0;
   const server = await serveTestHttp((request, response) => {
-    received.push(String(request.headers['x-proxy'] || ''));
+    if (request.url === '/health') {
+      // Once connected, the heartbeat asks the confirmed machine with the saved headers.
+      if (connected === 0) expect(request.headers['x-proxy']).toBeUndefined();
+    } else received.push(String(request.headers['x-proxy'] || ''));
     response.setHeader('Content-Type', 'application/json');
     response.end(JSON.stringify(request.url === '/health' ? { status: 'ok' } : { authenticated, disabled: authenticated }));
   });
@@ -51,7 +55,6 @@ test('manual reconnect preserves secure headers through success and password can
   document.body.append(container);
   const root = createRoot(container);
   const url = server.url.toString().replace(/\/$/, '');
-  let connected = 0;
   const onConnected = () => { connected += 1; };
   const input = async (selector: string, value: string) => {
     const element = document.querySelector<HTMLInputElement>(selector);
@@ -131,6 +134,22 @@ test('manual reconnect preserves secure headers through success and password can
     const retainedRelay = (await loadMobileConnections()).find((connection) => connection.id === relaySaved.id);
     expect(retainedRelay?.label).toBe('Relay only');
     expect(retainedRelay?.candidates).toEqual([{ kind: 'relay', relay }]);
+
+    const isSaved = async () => (await loadMobileConnections()).some((connection) => connection.id === relaySaved.id);
+    const actions = `[aria-label="Actions for ${retainedRelay?.label}"]`;
+    await click(actions);
+    await clickText('Delete');
+    expect(document.body.textContent).toContain('Delete "Relay only"?');
+    expect(await isSaved()).toBe(true);
+    // Leaving the sheet disarms the second tap.
+    await click('[aria-label="Close"]');
+    await click(actions);
+    expect(document.body.textContent).not.toContain('Delete "Relay only"?');
+    await clickText('Delete');
+    expect(await isSaved()).toBe(true);
+    await clickText('Delete "Relay only"?');
+    await settle(() => !document.querySelector(actions));
+    expect(await isSaved()).toBe(false);
   } finally {
     await act(async () => root.unmount());
     switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });

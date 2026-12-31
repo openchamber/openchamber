@@ -1,0 +1,28 @@
+namespace ocwatch
+
+// A replacement finishes the original assignment. Keep its group and wake
+// token, leaving historical events and explicit session subscriptions alone.
+pub fn replace_child(db: ocorchestrator.Db, owner: str, previous: str, next: str) -> bool
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if !attention_table(db)? { return true }
+    db.transaction { tx => try replace_request(tx,owner,previous,next) }?
+}
+
+priv fn replace_request(tx: ocorchestrator.Db, owner: str, previous: str, next: str) -> bool
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let a = attention(tx,owner)?
+    let changed = for r in mut a.requests {
+        if text(r,"item") != previous || flag(r,"done") { continue }
+        let updated = std.json.object()
+        if r.clone() is .Object { keys, values } {
+            for i in 0..keys.len() {
+                if keys.get(i) != "item" { updated.push(keys.get(i),values.get(i)) }
+            }
+        }
+        updated.push("item",.Str(next.clone()))
+        r = updated.finish()
+        break true
+    } else { false }
+    if changed { save_attention(a,tx,owner)? }
+    true
+}

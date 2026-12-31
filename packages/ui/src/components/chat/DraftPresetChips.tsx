@@ -1,4 +1,5 @@
 import React from 'react';
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react';
 import {
     DndContext,
     MouseSensor,
@@ -45,7 +46,7 @@ const CHIP_ICON_BUTTON_CLASS =
     'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-transparent transition-colors';
 
 const CHIP_CLASS =
-    'group inline-flex h-6 touch-none select-none items-center gap-1.5 rounded-full px-2.5 typography-meta text-muted-foreground transition-colors hover:bg-[var(--interactive-hover)] hover:text-foreground';
+    'group inline-flex h-6 touch-none select-none items-center gap-1.5 rounded-full px-2.5 typography-meta text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground';
 
 
 const SortableChip: React.FC<{
@@ -94,7 +95,7 @@ const SortableChip: React.FC<{
                             type="button"
                             onClick={(e) => { e.stopPropagation(); onToggleShared(); }}
                             aria-label={t(item.shared ? 'chat.draftStarters.makePersonal' : 'chat.draftStarters.share')}
-                            className="absolute -inset-s-1.5 -top-1.5 hidden h-4 w-4 items-center justify-center rounded-full border text-muted-foreground shadow-sm hover:text-foreground group-hover/chip:flex"
+                            className="absolute -inset-s-1.5 -top-1.5 hidden h-4 w-4 items-center justify-center rounded-full border text-muted-foreground shadow-sm hover:text-foreground group-hover/chip:flex group-has-[:focus-visible]/chip:flex"
                             style={chipStyle}
                         >
                             <Icon name={item.shared ? 'user' : 'team'} className="h-2.5 w-2.5" />
@@ -110,7 +111,7 @@ const SortableChip: React.FC<{
                             type="button"
                             onClick={(e) => { e.stopPropagation(); onRemove(); }}
                             aria-label={t('chat.draftStarters.remove')}
-                            className="absolute -inset-e-1.5 -top-1.5 hidden h-4 w-4 items-center justify-center rounded-full border text-muted-foreground shadow-sm hover:text-foreground group-hover/chip:flex"
+                            className="absolute -inset-e-1.5 -top-1.5 hidden h-4 w-4 items-center justify-center rounded-full border text-muted-foreground shadow-sm hover:text-foreground group-hover/chip:flex group-has-[:focus-visible]/chip:flex"
                             style={chipStyle}
                         >
                             <Icon name="close" className="h-2.5 w-2.5" />
@@ -338,9 +339,32 @@ const DraftPresetChipsContent: React.FC<DraftPresetChipsProps> = ({ onSubmit, cl
     );
 };
 
-const DraftPresetChipsView: React.FC<DraftPresetChipsProps> = (props) => {
+const FadingStarters: React.FC<DraftPresetChipsProps> = (props) => {
+    const present = useIsPresent();
+    const reduceMotion = useReducedMotion();
+    return (
+        <motion.div
+            className="min-w-0 self-start"
+            inert={!present}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: reduceMotion ? 0 : 0.12, ease: 'easeOut' }}
+        >
+            <DraftPresetChipsContent {...props} />
+        </motion.div>
+    );
+};
+
+const DraftPresetChipsView: React.FC<DraftPresetChipsProps & { showForProject?: boolean }> = ({ showForProject, ...props }) => {
     const visible = useUIStore((state) => state.draftStartersVisible);
-    return visible ? <DraftPresetChipsContent {...props} /> : null;
+    if (!visible) return null;
+    if (showForProject === undefined) return <DraftPresetChipsContent {...props} />;
+    return (
+        <AnimatePresence initial={false}>
+            {showForProject && <FadingStarters key="starters" {...props} />}
+        </AnimatePresence>
+    );
 };
 
 export const DraftPresetChips = React.memo(DraftPresetChipsView);

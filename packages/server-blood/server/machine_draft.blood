@@ -1,0 +1,340 @@
+namespace server
+
+priv struct DraftInput {
+    directory: str,
+    model: str,
+    preferred: str,
+    selected: str,
+}
+
+priv fn draft_input(body: std.json.Value, confirm: bool) -> Option<DraftInput> {
+    if !body.is_object() || !answer_unique(body) { return .None }
+    let directory = field_text(body,"directory")
+    let model = field_text(body,"model")
+    if directory.is_empty() || directory.len() > 4096 || model.len() > 300 ||
+        (model.is_empty() && !(body.get("model") ?? .Null).is_null()) { return .None }
+    let selected = if confirm { body.get("selected") ?? return .None } else { std.json.Value.Null }
+    let id = field_text(selected,"id")
+    let folder = field_text(selected,"directory")
+    if confirm && (folder.is_empty() || folder.len() > 4096 || (id != "local" && !ph_hex(id,12))) { return .None }
+    .Some(DraftInput { directory, model, preferred:id, selected:folder })
+}
+
+priv fn draft_origin(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, directory: str) -> str
+    needs { PushDisk, std.sys.Fs, std.os.Libc, ocsatellite.Native } {
+    let scoped = project_for_folder(config,directory)
+    if scoped.root != directory || refusal(scoped,directory,false).is_some() { return "" }
+    let root = ocfiles.Root.pin(directory) ?? return ""
+    let raw = project_native(scoped,root,"project-origin","",std.json.object().finish()) ?? ""
+    let url = field_text(std.json.Value.parse(raw) ?? .Null,"url")
+    let origin = ocsatellite.identity_of(url) ?? ""
+    pages.with_mutex { mut p => p.machine_live.origins.insert(directory.clone(),origin.clone()) }
+    origin
+}
+
+priv fn draft_remote(seen: ocnodes.Observation, name: str, origin: str, query: DraftInput, confirm: bool) -> Result<ocnodes.Candidate,str> {
+    if origin.is_empty() { return .Err("this project has no git origin to find it by") }
+    if !(seen.reach is .Online) || seen.route.is_none() { return .Err("not reachable now") }
+    let .Some(projects) = seen.projects else { return .Err("no current machine or project report") }
+    let folder = ""
+    for row in projects {
+        if field_text(row,"identity") != origin { continue }
+        if !folder.is_empty() { return .Err("has this project in several folders") }
+        folder = field_text(row,"directory")
+    }
+    if folder.is_empty() { return .Err("does not have this project") }
+    for report in seen.reports {
+        if report.identity == origin && report.state != "ready" { return .Err("its copy of this project is not ready yet") }
+    }
+    if !query.model.is_empty() {
+        let offered = if seen.models is .Some(models) { models.contains(query.model) } else { !confirm }
+        if !offered { return .Err("does not offer ${query.model}") }
+    }
+    if confirm && query.preferred == seen.id && query.selected != folder { return .Err("the project folder changed") }
+    if confirm && !ocnodes.confirmable(seen.resources) { return .Err("insufficient or unknown free disk space") }
+    let busy = if seen.slots is .Some(slots) { slots.busy } else { 0 }
+    .Ok(ocnodes.Candidate { id:seen.id.clone(),name:name.clone(),directory:folder,route:(seen.route ?? "").clone(),
+        running:seen.running ?? busy,resources:seen.resources })
+}
+
+priv fn draft_local(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    reader: std.sync.Mutex<ocsettings.Reader>, directory: str, query: DraftInput, mut draft: ocnodes.Draft)
+    needs { std.sys.Fs,std.sys.Clock,std.os.Libc,ocpairing.Native,http.Client } {
+    let here = machine_info()
+    let confirm = !query.preferred.is_empty()
+    if directory.is_empty() || (query.preferred == "local" && query.selected != directory) ||
+        (confirm && ocfiles.Root.pin(directory).is_none()) {
+        ocnodes.pass(mut draft,here.name,"could not confirm the local project folder")
+        return
+    }
+    let settings = machine_settings(config,reader) ?? {
+        ocnodes.pass(mut draft,here.name,"could not confirm machine availability")
+        return
+    }
+    if (settings.get("autoIncludesLocal") ?? .Null) == .Bool(false) {
+        ocnodes.pass(mut draft,here.name,"excluded from auto machine selection in Settings")
+        return
+    }
+    if !query.model.is_empty() {
+        let catalog = machine_catalog_models(config,pages,confirm)
+        let offered = if catalog is .Some(models) { models.contains(query.model) } else { !confirm }
+        if !offered || machine_models(settings.get("hiddenModels") ?? .Null,"modelID").contains(query.model) {
+            ocnodes.pass(mut draft,here.name,"does not offer ${query.model}")
+            return
+        }
+    }
+    let resources = machine_metrics(config,pages,settings,here.cores,confirm)
+    if confirm && !ocnodes.confirmable(resources) {
+        ocnodes.pass(mut draft,here.name,"insufficient or unknown free disk space")
+        return
+    }
+    here.sessions = node_sessions(config,pages,meta) ?? {
+        ocnodes.pass(mut draft,here.name,"could not confirm machine availability")
+        return
+    }
+    draft.choices.push(ocnodes.Candidate { id:"local",name:here.name.clone(),directory:directory.clone(),route:"local",
+        running:ocnodes.running(here),resources })
+}
+
+priv struct DraftJob { id: u64, meta: http.RequestMeta, query: DraftInput, start: u64 }
+priv struct DraftCheck { job: DraftJob, book: MachineBook, candidate: ocnodes.Candidate, origin: str, route: str }
+priv struct DraftReply { status: u16, body: str }
+
+priv fn draft_confirm(config: Access, book: MachineBook, candidate: ocnodes.Candidate, origin: str, query: DraftInput, until: u64, route: str) -> Result<ocnodes.Candidate,str>
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let seen = machine_seen(candidate.id)
+    let peer = machine_probe(config,book,candidate.id,mut seen,false,true,true,until,route) ?? return .Err("did not confirm availability in time")
+    if std.sys.Clock.now() >= until || (seen.route ?? "") != candidate.route { return .Err("did not confirm availability in time") }
+    seen.projects = .None
+    machine_folders(config,peer,mut seen)
+    if !machine_current(config,book) || seen.projects.is_none() { return .Err("did not confirm availability in time") }
+    draft_remote(seen,candidate.name,origin,query,true)
+}
+
+// The request owns its ticket. Removing it also discards late network replies.
+priv fn draft_checks(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, checks: std.sync.Channel<DraftCheck>)
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    loop {
+        let item = checks.recv() ?? break
+        let until = item.job.start + 1500000000
+        if std.sys.Clock.now() >= until || !call_live(pages,item.job.meta) { continue }
+        let key = machine_binding(item.book,item.candidate.id) ?? continue
+        let result = draft_confirm(config,item.book,item.candidate,item.origin,item.job.query,until,item.route)
+        pages.with_mutex { mut p =>
+            if p.machine_live.checking != item.job.id || !p.machine_live.drafts.contains(item.job.id) || std.sys.Clock.now() >= until { return }
+            let .Some(sample) = p.machine_live.samples.get_view(key) else { return }
+            if !(sample.seen.reach is .Online) || sample.seen.route_key != item.route { return }
+            p.machine_live.checked.insert(item.candidate.id.clone(),result.clone())
+        }
+    }
+}
+
+priv fn draft_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, drafts: std.sync.Channel<DraftJob>,
+    checks: std.sync.Channel<DraftCheck>)
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let reader = settings_reader(config)
+    defer { let _ = reader.into_inner() }
+    loop {
+        let job = drafts.recv() ?? break
+        if std.sys.Clock.now() >= job.start + 1550000000 || !call_live(pages,job.meta) { continue }
+        pages.with_mutex { mut p => p.machine_live.checking = job.id }
+        let reply = draft_choose(job,config,pages,reader,checks)
+        pages.with_mutex { mut p =>
+            p.machine_live.checking = 0
+            p.machine_live.checked = Map.new()
+            if p.machine_live.drafts.contains(job.id) { p.machine_live.replies.insert(job.id,reply.clone()) }
+        }
+    }
+}
+
+priv fn machine_draft(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    reader: std.sync.Mutex<ocsettings.Reader>, drafts: std.sync.Channel<DraftJob>, checks: std.sync.Channel<DraftCheck>) -> http.Response
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let confirm = req.route_id == 1906
+    let start = std.sys.Clock.now()
+    let query = draft_input(std.json.Value.parse_bytes(req.body_bytes()) ?? .Null,confirm) ?? {
+        return json(400,if confirm { r#"{"error":"Name the project and selected machine folder","code":"invalid_request"}"# }
+            else { r#"{"error":"Name the project folder","code":"invalid_request"}"# })
+    }
+    if !confirm {
+        let reply = draft_choose(DraftJob { id:0,meta,query,start },config,pages,reader,checks)
+        return json(reply.status,move reply.body)
+    }
+    let id = pages.with_mutex { mut p =>
+        p.machine_live.draft_sequence += 1
+        let key = p.machine_live.draft_sequence
+        let _ = p.machine_live.drafts.insert(key)
+        key
+    }
+    defer {
+        pages.with_mutex { mut p =>
+            let _ = p.machine_live.drafts.remove(id)
+            let _ = p.machine_live.replies.remove(id)
+        }
+    }
+    if drafts.try_send(DraftJob { id,meta,query,start }) is .Ok(_) {
+        loop {
+            if !call_live(pages,meta) { return problem(401,"Unauthorized") }
+            let reply = pages.with_mutex { mut p => p.machine_live.replies.remove(id) }
+            let now = std.sys.Clock.now()
+            if now >= start + 1550000000 { break }
+            if reply is .Some(answer) { return json(answer.status,answer.body.clone()) }
+            std.sys.Clock.sleep(std.time.Duration { ns:std.num.min(5000000,start + 1550000000 - now).to_i64() })
+        }
+    }
+    let failed = ocnodes.Draft {}
+    ocnodes.pass(mut failed,"This machine","could not confirm machine availability")
+    json(200,ocnodes.choice(failed))
+}
+
+priv fn draft_choose(job: DraftJob, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    reader: std.sync.Mutex<ocsettings.Reader>, checks: std.sync.Channel<DraftCheck>) -> DraftReply
+    needs { PushDisk, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let query = job.query.clone()
+    let meta = job.meta
+    let confirm = job.id != 0
+    let until = job.start + 1500000000
+    let snapshot = machine_book(config)
+    let live = if snapshot is .Some(book) { machine_cached(config,pages,book) } else { cold_nodes() }
+    let views = machine_views(config,live) ?? return DraftReply { status:503,body:r#"{"error":"Machine configuration unavailable"}"# }
+    let local = ""
+    let origin = ""
+    if query.directory.starts_with("/nodes/") {
+        for row in live.observations {
+            if row.projects is .Some(folders) {
+                for project in folders {
+                    if field_text(project,"directory") == query.directory { origin = field_text(project,"identity") }
+                }
+            }
+        }
+        if !origin.is_empty() {
+            for path in project_roots(config) {
+                if draft_origin(config,pages,path) != origin { continue }
+                if !local.is_empty() { local = ""; break }
+                local = path.clone()
+            }
+        }
+    } else if project_roots(config).contains(query.directory) && refusal(config,query.directory,false).is_none() {
+        local = query.directory.clone()
+        origin = draft_origin(config,pages,local)
+    }
+    let draft = ocnodes.Draft {}
+    draft_local(config,meta,pages,reader,local,query,mut draft)
+    for view in views {
+        let id = field_text(view,"id")
+        let name = field_text(view,"name")
+        if (view.get("auto") ?? .Null) != .Bool(true) {
+            ocnodes.pass(mut draft,name,"excluded from auto machine selection")
+            continue
+        }
+        let found = false
+        for row in live.observations {
+            if row.id != id || field_text(view,"reach") != "online" { continue }
+            found = true
+            match draft_remote(row,name,origin,query,false) {
+                .Ok(candidate) => {
+                    let item = candidate.clone()
+                    item.stale = live.now_ms > row.checked_ms && live.now_ms - row.checked_ms > 30000
+                    draft.choices.push(move item)
+                },
+                .Err(reason) => ocnodes.pass(mut draft,name,reason),
+            }
+        }
+        if !found { ocnodes.pass(mut draft,name,if origin.is_empty() { "this project has no git origin to find it by" } else { "not reachable now" }) }
+    }
+    ocnodes.rank(mut draft,query.preferred)
+    if snapshot is .Some(book) {
+        let started = Set.new<str>()
+        while confirm && !draft.choices.is_empty() && draft.choices[0].id != "local" {
+            for i in 0..std.num.min(2,draft.choices.len()) {
+                let choice = draft.choices[i].clone()
+                if choice.id == "local" || std.sys.Clock.now() >= until || !started.insert(choice.id.clone()) { continue }
+                for seen in live.observations {
+                    if seen.id != choice.id { continue }
+                    let _ = checks.try_send(DraftCheck { job:job.clone(),book:book.clone(),candidate:choice.clone(),origin:origin.clone(),route:seen.route_key.clone() })
+                    break
+                }
+            }
+            let candidate = draft.choices[0].clone()
+            let checked: Result<ocnodes.Candidate,str> = .Err("did not confirm availability in time")
+            loop {
+                let answer = pages.with_mutex { mut p => p.machine_live.checked.remove(candidate.id) }
+                if answer is .Some(value) { checked = value.clone(); break }
+                if std.sys.Clock.now() >= until || !call_live(pages,meta) { break }
+                std.sys.Clock.sleep(std.time.Duration { ns:2000000 })
+            }
+            match checked {
+                .Ok(checked) => { draft.choices[0] = checked.clone(); break },
+                .Err(reason) => {
+                    ocnodes.pass(mut draft,candidate.name,reason)
+                    draft.choices = draft.choices.slice(1,draft.choices.len())
+                },
+            }
+        }
+        if !machine_current(config,book) { return DraftReply { status:409,body:r#"{"error":"Machine registry changed"}"# } }
+    }
+    if !call_live(pages,meta) { return DraftReply { status:401,body:r#"{"error":"Unauthorized"}"# } }
+    DraftReply { status:200,body:ocnodes.choice(draft) }
+}
+
+priv fn legacy_slots(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { occapabilities.Idna,ocpairing.Native,std.sys.Fs,std.os.Libc,std.sys.Clock,http.Client } {
+    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
+    let total = (body.get("total") ?? .Null).as_u64() ?? 0
+    if !answer_unique(body) || total < 1 || total > 64 {
+        return json(400,r#"{"error":"Expected a whole number from 1 to 64","code":"invalid_request"}"#)
+    }
+    let local = machine_info()
+    local.sessions = node_sessions(config,pages,meta) ?? return problem(503,"Session state unavailable")
+    local.holds = pages.with_mutex { mut p => workflow_holds(mut p.workflow_holds,local.sessions,machine_time(),"") }
+    if machine_action_guard(req,config) is .Some(answer) { return answer }
+    json(200,"{\"slots\":${std.json.encode(ocnodes.slots(local))}}")
+}
+
+priv fn machine_patch(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { DesktopChannel,PushDisk,occapabilities.Idna,ocpairing.Native,std.sys.Fs,std.os.Libc,std.sys.Clock,http.Client } {
+    let invalid = json(400,r#"{"error":"Name a machine and what changes","code":"invalid_request"}"#)
+    let missing = json(404,r#"{"error":"There is no such machine","code":"node_not_found"}"#)
+    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return invalid
+    let id = req.param(0) ?? return invalid
+    if !ph_hex(id,12) || !body.is_object() || !answer_unique(body) { return invalid }
+    let book = machine_book(config) ?? return missing
+    let row = machine_named(book.rows,id) ?? return missing
+    let changed = false
+    for key in ["auto","agents"] {
+        if body.get_view(key) is .Some(value) {
+            if !value.is_bool() { return invalid }
+            row = push_change(row,key,value.to_owned())
+            changed = true
+        }
+    }
+    if body.get_view("name").is_some() {
+        let name = field_text(body,"name").trim()
+        if name.is_empty() || name.len() > 80 { return invalid }
+        row = push_change(row,"name",.Str(name))
+        changed = true
+    }
+    if body.get_view("slots") is .Some(value) {
+        let total = value.as_u64() ?? return invalid
+        if total < 1 || total > 64 { return invalid }
+        if !changed && body.get_view("icon").is_none() { return json(200,r#"{"ok":true}"#) }
+    }
+    if body.get_view("icon") is .Some(value) {
+        let icon = ocsettings.machine_icon(value) ?? return invalid
+        if machine_set_icon(config,book,id,icon) is .Some(error) { return error }
+        let last = row.get("last") ?? .Null
+        if !last.is_object() {
+            last = std.json.Value.parse(r#"{"platform":"","version":"","capabilities":[]}"#) ?? return invalid
+        }
+        row = push_change(row,"last",push_change(last,"icon",.Str(icon)))
+        changed = true
+    }
+    if !changed { return missing }
+    let next: Vec<std.json.Value> = []
+    for item in book.rows { next.push(if field_text(item,"id") == id { row.clone() } else { item.clone() }) }
+    if !call_live(pages,meta) || !machine_save(config,book,move next) { return problem(409,"Machine configuration changed") }
+    if body.get_view("icon").is_some() && machine_binding(book,id) is .Some(key) {
+        pages.with_mutex { mut p => let _ = p.machine_live.samples.remove(key) }
+    }
+    json(200,r#"{"ok":true}"#)
+}

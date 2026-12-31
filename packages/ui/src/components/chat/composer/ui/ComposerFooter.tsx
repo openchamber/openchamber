@@ -158,8 +158,8 @@ function ComposerFooterView(props: ComposerFooterProps) {
             className={cn(
                 'bg-transparent flex-shrink-0',
                 footerPaddingClass,
-                !isMobile && !isVSCode && 'pe-2',
-                isMobile && 'h-12 pe-3.5',
+                !isMobile && !isVSCode && 'pe-[9px]',
+                isMobile && 'py-0 pe-3.5',
                 isMobile ? 'flex items-center gap-x-1.5' : cn('flex items-center justify-between', footerGapClass)
             )}
             style={{
@@ -171,8 +171,8 @@ function ComposerFooterView(props: ComposerFooterProps) {
         >
             {isMobile ? (
                 <>
-                    <div className="flex w-full items-center justify-between gap-x-1.5">
-                        <div className="composer-mobile-actions flex items-center gap-x-2 ps-1">
+                    <div className="@container/composer-footer flex w-full flex-wrap items-center gap-x-1.5">
+                        <div className="composer-mobile-actions flex min-h-12 flex-auto flex-wrap items-center gap-x-2 gap-y-4 @max-[12.1rem]/composer-footer:gap-x-1 ps-1">
                             <ComposerAttachmentControls
                                 isVSCode={isVSCode}
                                 footerIconButtonClass={footerIconButtonClass}
@@ -202,11 +202,13 @@ function ComposerFooterView(props: ComposerFooterProps) {
                                 footerIconButtonClass={footerIconButtonClass}
                                 iconSizeClass={iconSizeClass}
                             /> : null}
-                            {!isBtw ? <SessionGoalObjectiveCounter length={messageLength} /> : null}
+                            {!isBtw ? <div className="flex h-6 w-0 flex-1 flex-wrap content-start items-center overflow-hidden before:h-full empty:hidden @max-[12.1rem]/composer-footer:hidden">
+                                <SessionGoalObjectiveCounter length={messageLength} />
+                            </div> : null}
                         </div>
-                        <div className="flex items-center min-w-0 gap-x-1 justify-end">
-                            {waitingForOpenCode ? <OpenCodeStartupNote /> : null}
-                            <div className="flex items-center gap-x-1 flex-shrink-0">
+                        <div className="ms-auto flex min-h-12 max-w-full items-center gap-x-1 justify-end">
+                            {waitingForOpenCode ? <OpenCodeStartupNote className="shrink-[999]" /> : null}
+                            <div className="flex flex-wrap items-center justify-end gap-x-1 gap-y-4">
                                 {!isBtw && showDictation ? <Tooltip><TooltipTrigger asChild><button
                                     type="button"
                                     className={footerIconButtonClass}

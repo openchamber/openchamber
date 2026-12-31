@@ -1,0 +1,770 @@
+namespace server
+
+priv fn managed_skill_route(id: u32) -> bool {
+    id == 168 || id == 169 || (id >= 660 && id <= 662)
+}
+
+// The Sync adapter uses the folder as the first component of the portable key.
+priv fn portable_skill(name: str) -> bool {
+    if name.is_empty() || name.len() > 64 || name.starts_with("-") || name.ends_with("-") ||
+        name.contains("--") || name == "catalog" || name == "install" || name == "scan" { return false }
+    for c in name.chars() {
+        if !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c != '-' { return false }
+    }
+    if name == "con" || name == "prn" || name == "aux" || name == "nul" { return false }
+    !(name.len() == 4 && (name.starts_with("com") || name.starts_with("lpt")) && name.byte(3) >= '1' && name.byte(3) <= '9')
+}
+
+priv fn skill_fields(value: std.json.Value, allowed: Vec<str>) -> bool {
+    let .Object { keys, .. } = value else { return false }
+    for i in 0..keys.len() {
+        if !allowed.contains(keys.get(i)) { return false }
+    }
+    true
+}
+
+// Refuse lossy rewrites of other authors' frontmatter.
+priv fn managed_skill_edit(name: str, before: AgentFile, body: std.json.Value, route: u32) -> Option<AgentEdit> {
+    let description = ""
+    let instructions = ""
+    let disabled = false
+    if before.raw is .Some(raw) {
+        if route == 660 || (before.mode & 0o7333) != 0o200 || raw.len() > 4194304 { return .None }
+        let doc = occomposer.skill_markdown(raw)
+        if doc.invalid || !skill_fields(doc.fields, ["name","description","disable-model-invocation","metadata"]) ||
+            (doc.fields.get("name") ?? .Null).as_str() != .Some(name.clone()) { return .None }
+        description = (doc.fields.get("description") ?? .Null).as_str() ?? return .None
+        instructions = doc.body.clone()
+        disabled = (doc.fields.get("disable-model-invocation") ?? .Bool(false)).as_bool() ?? return .None
+        if doc.fields.get_view("metadata") is .Some(metadata) {
+            if !skill_fields(metadata, ["opencode/autoinvoke"]) { return .None }
+            disabled = !((metadata.get("opencode/autoinvoke") ?? .Null).as_bool() ?? return .None)
+        }
+        if !skill_fields(body, ["description","instructions","targetPath","disableModelInvocation","supportingFiles"]) ||
+            (body.get("targetPath") ?? .Str(before.path.clone())).as_str() != .Some(before.path.clone()) { return .None }
+    } else {
+        if route != 660 || !skill_fields(body, ["name","description","instructions","scope","source","disableModelInvocation","supportingFiles"]) ||
+            (body.get("name") ?? .Str(name.clone())).as_str() != .Some(name.clone()) ||
+            (body.get("scope") ?? .Str("user")).as_str() != .Some("user") ||
+            (body.get("source") ?? .Str("opencode")).as_str() != .Some("opencode") { return .None }
+    }
+    if body.get_view("description") is .Some(d) { description = d.as_str() ?? return .None }
+    if body.get_view("instructions") is .Some(t) { instructions = t.as_str() ?? return .None }
+    if body.get_view("disableModelInvocation") is .Some(b) { disabled = b.as_bool() ?? return .None }
+    if description.trim().is_empty() || description.len() > 1024 || description.contains("\0") || instructions.contains("\0") { return .None }
+    let text = "---\nname: ${std.json.encode(name)}\ndescription: ${std.json.encode(description)}\n"
+    if disabled { text.push("disable-model-invocation: true\nmetadata:\n  opencode/autoinvoke: false\n") }
+    text.push("---\n$instructions\n")
+    let parsed = occomposer.skill_markdown(text)
+    if text.len() > 4194304 || parsed.invalid || (parsed.fields.get("description") ?? .Null).as_str() != .Some(description) {
+        return .None
+    }
+    .Some(AgentEdit { before: before.clone(), after: .Some(move text) })
+}
+
+priv fn skill_pinned(dir: std.os.DirFd, pin: Profile) -> bool needs { std.os.Libc } {
+    let st = dir.fstatat(".",std.os.AT_SYMLINK_NOFOLLOW) ?? return false
+    std.sys.stat_dev(st) == pin.dev && std.sys.stat_ino(st) == pin.inode
+}
+
+// A skill is not a secret: web and the catalog leave it readable to others, and
+// files follow the same rule. Only the owner may write. Profiles stay private.
+priv fn skill_directory(path: str) -> Profile needs { std.sys.Fs, std.os.Libc } {
+    if directory(path).is_empty() { return Profile {} }
+    let info = std.os.lstat(path) ?? return Profile {}
+    if std.os.current_euid() != .Some(std.sys.stat_uid(info)) || (std.sys.stat_mode(info) & 0o7722) != 0o700 ||
+        std.sys.stat_meta(info).kind != .Dir { return Profile {} }
+    Profile { path: path.clone(), dev: std.sys.stat_dev(info), inode: std.sys.stat_ino(info) }
+}
+
+priv fn managed_skill_root(base: Profile, mut pin: Profile, create: bool) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if base.path.is_empty() || private_directory(base.path) != base { return false }
+    let root = "${base.path}/skills"
+    let dir = std.os.DirFd.open_dir(base.path) ?? return false
+    defer dir.close_quiet()
+    if !skill_pinned(dir,base) || !agent_absent(dir, "skill") { return false }
+    if agent_absent(dir, "skills") {
+        if !pin.path.is_empty() { return false }
+        if !create { return true }
+        dir.mkdir_at_bytes(std.bytes.of_str("skills"), 0o700) ?? return false
+        dir.sync() ?? return false
+    }
+    let current = skill_directory(root)
+    if current.path.is_empty() || private_directory(base.path) != base { return false }
+    if pin.path.is_empty() { pin = current.clone() }
+    pin == current
+}
+
+priv fn skill_writes_main(body: std.json.Value, route: u32) -> bool {
+    route == 660 || body.get_view("description").is_some() || body.get_view("instructions").is_some() ||
+        body.get_view("disableModelInvocation").is_some()
+}
+
+priv fn skill_changes(folder: str, body: std.json.Value, route: u32, main: AgentEdit) -> Option<Vec<AgentEdit>>
+    needs { std.sys.Fs, std.os.Libc } {
+    let edits: Vec<AgentEdit> = []
+    let files = body.get("supportingFiles") ?? (std.json.Value.parse("[]") ?? return .None)
+    if !files.is_array() || files.len() > 32 { return .None }
+    let paths = Set.new<str>()
+    let budget: u64 = 8388608
+    for i in 0..files.len() {
+        let file = files.at(i) ?? return .None
+        if !skill_fields(file,["path","content","delete"]) { return .None }
+        let path = (file.get("path") ?? .Null).as_str() ?? return .None
+        if path.len() > 950 || path.contains("\\") || path.contains("\0") || !paths.insert(path.clone()) { return .None }
+        let parts = path.split("/")
+        if parts.len() > 32 { return .None }
+        for other in paths.items_view() {
+            if other.starts_with("$path/") || path.starts_with("$other/") { return .None }
+        }
+        for part in parts {
+            if part.is_empty() || part.len() > 255 || part.starts_with(".") || part.contains(".tmp-") ||
+                part.eq_ignore_ascii_case("SKILL.md") { return .None }
+        }
+        let remove = (file.get("delete") ?? .Bool(false)).as_bool() ?? return .None
+        let .Some(before) = agent_file("$folder/$path") else { return .None }
+        if before.raw is .Some(old) {
+            if route == 660 || old.len() > budget || (before.mode & 0o7333) != 0o200 { return .None }
+            budget -= old.len()
+        }
+        if remove {
+            if route == 660 || file.get_view("content").is_some() { return .None }
+            if before.raw.is_some() { edits.push(AgentEdit { before, after: .None }) }
+        } else {
+            let content = (file.get("content") ?? .Null).as_str() ?? return .None
+            if content.len() > 4194304 { return .None }
+            edits.push(AgentEdit { before, after: .Some(move content) })
+        }
+    }
+    if skill_writes_main(body,route) { edits.push(main.clone()) }
+    .Some(edits)
+}
+
+// Every existing folder from the skill down to the file, so nobody else can swap
+// one of them. Without a skill the file is a profile record and needs 0700.
+priv fn skill_folders(folder: str, parent: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if folder.is_empty() { return !private_directory(parent).path.is_empty() }
+    if parent != folder && !parent.starts_with("$folder/") { return false }
+    let here = folder.clone()
+    let rest = parent[folder.len()..parent.len()].clone()
+    for part in rest.split("/") {
+        if !part.is_empty() { here.push("/$part") }
+        let _ = std.os.lstat(here) catch { std.os.Errno { code } => return code == std.os.ENOENT }
+        if skill_directory(here).path.is_empty() { return false }
+    }
+    true
+}
+
+// A folder that this request made. While it is open, no other folder can get its inode.
+priv linear struct SkillMade {
+    at: str
+    dir: std.os.DirFd
+}
+
+priv fn skill_hold(name: str) -> str needs { std.sys.Fs } {
+    let (pid,nonce) = std.sys.Fs.temp_seed(name)
+    ".oc-agent-$pid-$nonce.dir"
+}
+
+// Gives a folder its name only if the name is free. Some network disks cannot promise that. There
+// the kernel still never puts a folder over a file, a link or a folder with something in it.
+priv fn skill_name_dir(dir: std.os.DirFd, from: str, to: str) needs { ocskills.Names, std.os.Libc } fails { std.os.Errno } {
+    ocskills.rename_new(dir,from,to) catch {
+        std.os.Errno { code } => {
+            if code != std.os.EINVAL && code != std.os.ENOSYS && code != std.os.ENOTSUP { fail std.os.Errno { code } }
+            if !agent_absent(dir,to) { fail std.os.Errno { code: std.os.EEXIST } }
+            dir.rename_at_bytes(std.bytes.of_str(from),dir,std.bytes.of_str(to))?
+        },
+    }
+}
+
+// mkdir does not say which folder it made, and by the time it is opened another one can
+// have its name. So the folder is made and opened under a name nobody else uses.
+priv fn skill_make(dir: std.os.DirFd, name: str, at: str, mut made: Vec<SkillMade>) -> std.os.DirFd
+    needs { ocskills.Names, std.sys.Fs, std.os.Libc } fails { std.os.Errno } {
+    let hold = skill_hold(name)
+    let remove_dir = if std.os.target() is .MacOs { 0x80 } else { 0x200 }
+    dir.mkdir_at_bytes(std.bytes.of_str(hold),0o700)?
+    let own = dir.open_dir_at_nofollow(hold) catch {
+        std.os.Errno { code } => {
+            dir.unlink_at(hold,remove_dir) ?? ()
+            fail std.os.Errno { code }
+        },
+    }
+    if (try skill_name_dir(dir,hold,name)) is .Err(e) {
+        if skill_same(dir,hold,own) { dir.unlink_at(hold,remove_dir) ?? () }
+        own.close_quiet()
+        fail e
+    }
+    let next = try own.open_dir_at_nofollow(".")
+    made.push_linear(SkillMade { at: at.clone(), dir: own })
+    next?
+}
+
+priv fn skill_same(dir: std.os.DirFd, name: str, own: std.os.DirFd) -> bool needs { std.os.Libc } {
+    let named = dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW) ?? return false
+    skill_pinned(own,Profile { dev: std.sys.stat_dev(named), inode: std.sys.stat_ino(named) })
+}
+
+// Only an empty folder goes, and only the one that is open in own. Another folder can take
+// the name after the look at it, so the last look is under a name nobody else uses.
+priv fn skill_unmake(dir: std.os.DirFd, name: str, own: std.os.DirFd) needs { ocskills.Names, std.sys.Fs, std.os.Libc } {
+    if !skill_same(dir,name,own) || !(own.list_dir() ?? return).is_empty() { return }
+    let hold = skill_hold(name)
+    dir.rename_at_bytes(std.bytes.of_str(name),dir,std.bytes.of_str(hold)) ?? return
+    if skill_same(dir,hold,own) && (try dir.unlink_at(hold,if std.os.target() is .MacOs { 0x80 } else { 0x200 })).is_ok() { return }
+    ocskills.rename_new(dir,hold,name) ?? ()
+}
+
+// Ends a request. After a failure its folders go, the deepest first, or the same creation
+// would be refused as occupied. A parent that is ours is found even if it was moved away.
+priv fn skill_settle(top: std.os.DirFd, move made: Vec<SkillMade>, keep: bool) needs { ocskills.Names, std.sys.Fs, std.os.Libc } {
+    while !keep {
+        let SkillMade { at, dir } = made.pop_linear() ?? break
+        let up = std.path.parent(at) ?? ""
+        let name = if up.is_empty() { at.clone() } else { at[up.len() + 1..at.len()].clone() }
+        let ours = false
+        for other in made.view_linear() {
+            if other.at == up {
+                skill_unmake(other.dir,name,dir)
+                ours = true
+            }
+        }
+        if !ours {
+            if (try skill_inside(top,up,false,mut made)) is .Ok(parent) {
+                skill_unmake(parent,name,dir)
+                parent.close_quiet()
+            }
+        }
+        dir.close_quiet()
+    }
+    made.drain_with { move last =>
+        let SkillMade { dir, .. } = last
+        dir.close_quiet()
+    }
+}
+
+// Opens a folder below top without links. make: also makes the missing ones.
+priv fn skill_inside(top: std.os.DirFd, path: str, make: bool, mut made: Vec<SkillMade>) -> std.os.DirFd
+    needs { ocskills.Names, std.sys.Fs, std.os.Libc } fails { std.os.Errno } {
+    let dir = top.open_dir_at_nofollow(".")?
+    errdefer dir.close_quiet()
+    let at = ""
+    for part in path.split("/") {
+        if part.is_empty() { continue }
+        at = if at.is_empty() { part.clone() } else { "$at/$part" }
+        let next = dir.open_dir_at_nofollow(part) catch {
+            std.os.Errno { code } => {
+                if !make || code != std.os.ENOENT { fail std.os.Errno { code } }
+                skill_make(dir,part,at,mut made)?
+            },
+        }
+        dir.close_quiet()
+        dir = next
+    }
+    dir
+}
+
+// A failure takes back the files and the folders of this call. Only a folder that is
+// there already is opened at the start: a skill that was moved away is not made anew.
+// Without a skill the file is a record in the profile.
+priv fn skill_publish(folder: str, edits: Vec<AgentEdit>, current: () -> bool) -> bool needs { ocskills.Names, std.sys.Fs, std.os.Libc } {
+    if !current() { return false }
+    // Refuse before the first change, not halfway through the edits.
+    for edit in edits { if !skill_folders(folder,std.path.parent(edit.before.path) ?? return false) { return false } }
+    if edits.is_empty() { return true }
+    let base = if folder.is_empty() { std.path.parent(edits[0].before.path) ?? return false } else { folder.clone() }
+    let top = std.os.DirFd.open_dir_nofollow(base) ?? return false
+    defer top.close_quiet()
+    if (!folder.is_empty() && !skill_pinned(top,skill_directory(folder))) || !current() { return false }
+    let made = Vec.new_linear<SkillMade>()
+    let saved = skill_apply(top,base,folder,edits,0,mut made) { _ => current() }
+    skill_settle(top,move made,saved)
+    saved
+}
+
+// Makes a new skill under a hidden name and gives it its own name in one step when every file is in
+// place. A crash leaves the name as it was or the whole skill, and a failure takes files back only
+// while they are hidden. Once the skill has its name, others can save in it, so nothing is taken back.
+// There may be an empty folder under the name. .None: created. Otherwise the answer.
+priv fn skill_build(root: std.os.DirFd, name: str, folder: str, edits: Vec<AgentEdit>, current: () -> bool) -> Option<(u16,str)>
+    needs { ocskills.Names, std.sys.Fs, std.os.Libc } {
+    let changed: (u16,str) = (409,"Skill changed")
+    let empty = Profile {}
+    if !agent_absent(root,name) {
+        empty = skill_directory(folder)
+        let dir = root.open_dir_at_nofollow(name) ?? return .Some((403,"Skill directory unavailable"))
+        defer dir.close_quiet()
+        if empty.path.is_empty() || !skill_pinned(dir,empty) { return .Some((403,"Skill directory unavailable")) }
+        if !(dir.list_dir() ?? return .Some((403,"Skill directory unavailable"))).is_empty() { return .Some((409,"Skill directory occupied")) }
+    }
+    let hold = skill_hold(name)
+    let temp = "${std.path.parent(folder) ?? return .Some(changed)}/$hold"
+    let hidden: Vec<AgentEdit> = []
+    for edit in edits {
+        if !edit.before.path.starts_with("$folder/") || edit.before.raw.is_some() { return .Some(changed) }
+        let path = "$temp${edit.before.path[folder.len()..edit.before.path.len()]}"
+        hidden.push(AgentEdit { before: AgentFile { path }, after: edit.after.clone() })
+    }
+    if !current() { return .Some(changed) }
+    let remove_dir = if std.os.target() is .MacOs { 0x80 } else { 0x200 }
+    root.mkdir_at_bytes(std.bytes.of_str(hold),0o700) ?? return .Some(changed)
+    let dir = root.open_dir_at_nofollow(hold) catch {
+        std.os.Errno { .. } => {
+            root.unlink_at(hold,remove_dir) ?? ()
+            return .Some(changed)
+        },
+    }
+    defer dir.close_quiet()
+    let made = Vec.new_linear<SkillMade>()
+    let saved = skill_apply(dir,temp,temp,hidden,0,mut made) { last =>
+        current() && skill_same(root,hold,dir) && (!last || skill_named(root,hold,name,folder,empty,dir))
+    }
+    skill_settle(dir,move made,saved)
+    if !saved {
+        if skill_same(root,hold,dir) { root.unlink_at(hold,remove_dir) ?? () }
+        return .Some(changed)
+    }
+    // The skill is there and whole, so a disk that fails now does not make the creation fail.
+    root.sync() ?? ()
+    if skill_same(root,name,dir) { .None } else { .Some(changed) }
+}
+
+// empty: the folder that had the name at the start. The kernel puts ours in its place only
+// while it is empty: a file saved there at the last moment stays and refuses the creation.
+priv fn skill_named(root: std.os.DirFd, hold: str, name: str, folder: str, empty: Profile, own: std.os.DirFd) -> bool
+    needs { ocskills.Names, std.sys.Fs, std.os.Libc } {
+    if empty.path.is_empty() { return (try skill_name_dir(root,hold,name)).is_ok() }
+    let theirs = std.os.lstat(folder) ?? return false
+    if skill_directory(folder) != empty { return false }
+    // Who may read the folder stays as it was.
+    std.os.fchmod(own.raw_fd(),(std.sys.stat_mode(theirs) & 0o777).to_u32()) ?? return false
+    (try root.rename_at_bytes(std.bytes.of_str(hold),root,std.bytes.of_str(name))).is_ok()
+}
+
+// Another process can have opened the file under its own name and save only now. Linux gives
+// a read lease only while nobody has the file open for writing.
+priv fn skill_writing(fd: std.os.Fd) -> bool needs { std.os.Libc } {
+    if !(std.os.target() is .Linux) { return false }
+    let raw = fd.borrow().raw_fd()
+    // Whoever opens it for writing during the lease makes the kernel send SIGIO, which would end the
+    // server. F_SETSIG asks for SIGURG, which is ignored.
+    let _ = std.os.Libc.fcntl(raw,10,23) ?? return false
+    // F_SETLEASE with F_RDLCK, then F_UNLCK. Other errors: this disk has no leases.
+    if (try std.os.Libc.fcntl(raw,1024,0)) is .Err(e) { return e.code == std.os.EAGAIN }
+    let _ = std.os.Libc.fcntl(raw,1024,2) ?? 0
+    false
+}
+
+// Is this the text of that file, and is nobody writing it? .None: it cannot be read.
+priv fn skill_text_is(dir: std.os.DirFd, name: str, text: str) -> Option<bool> needs { std.os.Libc } {
+    let fd = dir.open_at_bytes(std.bytes.of_str(name),std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow(),0) ?? return .None
+    defer std.os.close_quiet(move fd)
+    if skill_writing(fd) { return .Some(false) }
+    let size = text.len() + 1
+    let bytes = std.bytes.Bytes.zeroed(size)
+    let n: u64 = 0
+    while n < size {
+        let count = fd.read(mut bytes.slice_mut(n,size)) ?? return .None
+        if count == 0 { break }
+        n += count
+    }
+    .Some(n == text.len() && std.text.from_utf8_lossy(bytes.view_of()[0..n]) == text)
+}
+
+// Another process has saved its own text in the file we wrote. A file that cannot be read
+// is not proof of that.
+priv fn skill_touched(dir: std.os.DirFd, edit: AgentEdit) -> bool needs { std.os.Libc } {
+    let .Some(text) = edit.after else { return false }
+    let parent = std.path.parent(edit.before.path) ?? return false
+    skill_text_is(dir,edit.before.path[parent.len() + 1..edit.before.path.len()].clone(),text) == .Some(false)
+}
+
+// Puts a new file in place. A file that someone else saved under the name meanwhile stays.
+priv fn skill_add(dir: std.os.DirFd, edit: AgentEdit, mut stage: AgentStage) -> bool needs { ocskills.Names, std.sys.Fs, std.os.Libc } {
+    if !agent_current(dir,edit.before) || !agent_owned(dir,stage.temp,stage.next) { return false }
+    if (try ocskills.rename_new(dir,stage.temp,stage.name)) is .Err(e) {
+        if e.code != std.os.EINVAL && e.code != std.os.ENOSYS && e.code != std.os.ENOTSUP { return false }
+        // A network disk that cannot refuse a taken name in a rename refuses it in a link.
+        let temp = std.bytes.of_str(stage.temp)
+        dir.link_at_bytes(temp,dir,std.bytes.of_str(stage.name),0) ?? return false
+        dir.unlink_at(stage.temp,0) ?? ()
+    }
+    stage.published = true
+    (try dir.sync()).is_ok()
+}
+
+// Two saves of others met here. The older one is under a hidden name and stays beside the newer one.
+priv fn skill_beside(dir: std.os.DirFd, hidden: str, name: str) needs { ocskills.Names, std.sys.Fs, std.os.Libc } {
+    let (pid,nonce) = std.sys.Fs.temp_seed(name)
+    // A file name holds 255 bytes, so a long one loses its end, never half of a letter.
+    let mark = ".saved-$pid-$nonce"
+    let saved = "${name[0..name.floor_char_boundary(std.num.min(name.len(),255 - mark.len()))]}$mark"
+    if (try ocskills.rename_new(dir,hidden,saved)) is .Err(e) {
+        if !ocskills.unsupported(e.code) { return }
+        dir.link_at_bytes(std.bytes.of_str(hidden),dir,std.bytes.of_str(saved),0) ?? return
+        dir.unlink_at(hidden,0) ?? ()
+    }
+}
+
+// Takes back a new file, but only ours with our text. Someone can save in it between a look and
+// the removal, so it is looked at under a name nobody else uses and otherwise gets its name again.
+priv fn skill_take_back(dir: std.os.DirFd, edit: AgentEdit, mut stage: AgentStage) needs { ocskills.Names, std.sys.Fs, std.os.Libc } {
+    if !stage.published || !agent_owned(dir,stage.name,stage.next) { return }
+    dir.rename_at_bytes(std.bytes.of_str(stage.name),dir,std.bytes.of_str(stage.backup)) ?? return
+    let ours = agent_owned(dir,stage.backup,stage.next) && skill_text_is(dir,stage.backup,edit.after ?? "") == .Some(true)
+    if !ours || (try dir.unlink_at(stage.backup,0)).is_err() {
+        if (try ocskills.rename_new(dir,stage.backup,stage.name)) is .Err(_) {
+            let kept = std.bytes.of_str(stage.backup)
+            if (try dir.link_at_bytes(kept,dir,std.bytes.of_str(stage.name),0)).is_ok() {
+                dir.unlink_at(stage.backup,0) ?? ()
+            } else if !ours { skill_beside(dir,stage.backup,stage.name) }
+        }
+    }
+    dir.sync() ?? return
+    stage.published = false
+}
+
+// The file under a hidden name is still the one with this inode and text. .None for mode: a file
+// of ours that became unreadable is still ours.
+priv fn skill_unchanged(dir: std.os.DirFd, name: str, inode: u64, mode: Option<u16>, text: str) -> bool needs { std.os.Libc } {
+    if !agent_owned(dir,name,inode) { return false }
+    if mode is .Some(m) {
+        if std.sys.stat_mode(dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW) ?? return false) != m { return false }
+    }
+    skill_text_is(dir,name,text) ?? mode.is_none()
+}
+
+// Changes a file that is there already. A look at it and then a rename over it would lose what
+// another process saves between the two. So the two files change places in one step, and the old
+// one is looked at under the hidden name. If it is not the file this request has read, it goes back.
+// Afterwards stage.next is the old file. It stays the inode of ours on a disk without exchange.
+priv fn skill_swap(dir: std.os.DirFd, edit: AgentEdit, mut stage: AgentStage) -> bool needs { ocskills.Names, std.sys.Fs, std.os.Libc } {
+    let old = edit.before.raw ?? return false
+    if !agent_current(dir,edit.before) || !agent_owned(dir,stage.backup,stage.previous) { return false }
+    if edit.after.is_some() && !agent_owned(dir,stage.temp,stage.next) { return false }
+    let mine = stage.next
+    let done = if edit.after.is_some() { try ocskills.exchange(dir,stage.temp,stage.name) } else { try ocskills.rename_new(dir,stage.name,stage.temp) }
+    if done is .Err(e) { return ocskills.unsupported(e.code) && agent_swap(dir,edit,mut stage) }
+    if !skill_unchanged(dir,stage.temp,edit.before.inode,.Some(edit.before.mode),old) {
+        skill_put_back(dir,edit,mut stage,mine)
+        return false
+    }
+    stage.next = edit.before.inode
+    stage.published = true
+    (try dir.sync()).is_ok()
+}
+
+// Gives the file under the hidden name its own name back. mine is the inode of our file.
+// Nothing is removed unless it is ours or the text this request has read.
+priv fn skill_put_back(dir: std.os.DirFd, edit: AgentEdit, mut stage: AgentStage, mine: u64) needs { ocskills.Names, std.sys.Fs, std.os.Libc } {
+    let old = edit.before.raw ?? return
+    let gone = false
+    if edit.after is .Some(text) {
+        if (try ocskills.exchange(dir,stage.temp,stage.name)) is .Err(e) {
+            // Another process has deleted ours.
+            if e.code != std.os.ENOENT { return }
+            gone = true
+        } else {
+            if skill_unchanged(dir,stage.temp,mine,.None,text) {
+                stage.next = mine
+                stage.published = false
+                dir.sync() ?? ()
+                return
+            }
+            // Another process has saved over ours. Its text is the newest and stays under the name.
+            ocskills.exchange(dir,stage.temp,stage.name) ?? ()
+        }
+    } else {
+        if (try ocskills.rename_new(dir,stage.temp,stage.name)) is .Err(e) {
+            if e.code != std.os.EEXIST { return }
+        } else {
+            stage.next = 0
+            stage.published = false
+            dir.sync() ?? ()
+            return
+        }
+    }
+    stage.published = false
+    if skill_unchanged(dir,stage.temp,edit.before.inode,.Some(edit.before.mode),old) {
+        stage.next = edit.before.inode
+        return
+    }
+    if gone && (try ocskills.rename_new(dir,stage.temp,stage.name)).is_ok() { return }
+    skill_beside(dir,stage.temp,stage.name)
+}
+
+// Takes back a change of a file that was there already. mine is the inode our file had before skill_swap.
+priv fn skill_restore(dir: std.os.DirFd, edit: AgentEdit, mut stage: AgentStage, mine: u64) needs { ocskills.Names, std.sys.Fs, std.os.Libc } {
+    if !stage.published { return }
+    if stage.next != mine {
+        skill_put_back(dir,edit,mut stage,mine)
+        return
+    }
+    // This disk has no exchange. Someone else's text stays, only our backup goes.
+    if skill_touched(dir,edit) { stage.published = false }
+    agent_restore(dir,edit,mut stage)
+}
+
+// Keep each descriptor and backup until every edit has passed its live check.
+// current gets true once, when every edit is in place.
+priv fn skill_apply(top: std.os.DirFd, base: str, folder: str, edits: Vec<AgentEdit>, index: u64, mut made: Vec<SkillMade>, current: (bool) -> bool)
+    -> bool needs { ocskills.Names, std.sys.Fs, std.os.Libc } {
+    if !current(index == edits.len()) { return false }
+    if index == edits.len() { return true }
+    let edit = edits.get_view(index) ?? return false
+    let parent = std.path.parent(edit.before.path) ?? return false
+    if parent != base && !parent.starts_with("$base/") { return false }
+    let dir = skill_inside(top,parent[base.len()..parent.len()].clone(),true,mut made) ?? return false
+    defer dir.close_quiet()
+    if !skill_folders(folder,parent) { return false }
+    let .Some(stage) = agent_stage(edit.before.path) else { return false }
+    defer agent_discard(dir,stage)
+    let fresh = edit.before.raw.is_none()
+    if !agent_prepare(dir,edit,mut stage) || !current(false) { return false }
+    let mine = stage.next
+    if !(if fresh { skill_add(dir,edit,mut stage) } else { skill_swap(dir,edit,mut stage) }) ||
+        !skill_apply(top,base,folder,edits,index+1,mut made,current) {
+        if fresh { skill_take_back(dir,edit,mut stage) } else { skill_restore(dir,edit,mut stage,mine) }
+        return false
+    }
+    stage.published = false
+    true
+}
+
+// As in web, folders left empty go too. Removing a folder with files in it fails.
+priv fn skill_prune(folder: str, path: str) needs { std.sys.Fs, std.os.Libc } {
+    let here = std.path.parent(path) ?? folder.clone()
+    while here.len() > folder.len() {
+        let up = std.path.parent(here) ?? break
+        // A write that failed early may have made only the upper folders.
+        if (try std.os.lstat(here)).is_err() {
+            here = up
+            continue
+        }
+        if skill_directory(here).path.is_empty() { break }
+        let dir = agent_dir(up) ?? break
+        defer dir.close_quiet()
+        dir.unlink_at(here[up.len() + 1..here.len()],if std.os.target() is .MacOs { 0x80 } else { 0x200 }) ?? break
+        here = up
+    }
+}
+
+// A local package removal is distinct from a Sync tombstone. Verify every
+// entry before detaching the directory and again before committing removal.
+priv fn skill_inventory(dir: std.os.DirFd, dev: u64, prefix: str, depth: u64, mut rows: Vec<str>, erase: bool)
+    -> bool needs { std.os.Libc } {
+    if depth > 64 { return false }
+    let scan = dir.open_dir_at_nofollow(".") ?? return false
+    defer scan.close_quiet()
+    for entry in scan.list_dir() ?? return false {
+        let name = entry.name.clone()
+        if name.starts_with(".oc-agent-") || (!erase && rows.len() >= 4096) ||
+            (depth != 0 && name.eq_ignore_ascii_case("SKILL.md")) { return false }
+        let st = dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW) ?? return false
+        let mode = std.sys.stat_mode(st)
+        if std.sys.stat_dev(st) != dev || std.os.current_euid() != .Some(std.sys.stat_uid(st)) ||
+            (mode & 0o7022) != 0 { return false }
+        let meta = std.sys.stat_meta(st)
+        let time = std.sys.stat_mtime(st)
+        let inode = std.sys.stat_ino(st)
+        let row = "$inode:$mode:${meta.len}:${time.sec}:${time.nsec}:$prefix$name"
+        if erase {
+            if !rows.contains(row) { return false }
+        } else { rows.push(move row) }
+        if meta.kind == .Dir {
+            let child = dir.open_dir_at_nofollow(name) ?? return false
+            defer child.close_quiet()
+            if !skill_pinned(child,Profile { dev, inode }) ||
+                !skill_inventory(child,dev,"$prefix$name/",depth+1,mut rows,erase) { return false }
+            if erase {
+                let named = dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW) ?? return false
+                if std.sys.stat_ino(named) != inode { return false }
+                dir.unlink_at(name,if std.os.target() is .MacOs { 0x80 } else { 0x200 }) ?? return false
+            }
+        } else if meta.kind == .File && std.sys.stat_nlink(st) == 1 {
+            if erase {
+                if !agent_owned(dir,name,inode) { return false }
+                dir.unlink_at(name,0) ?? return false
+            }
+        } else { return false }
+    }
+    true
+}
+
+// The installation id a catalog download left in its folder, empty without one.
+// .None: it cannot be read, so nobody can tell which record belongs to the folder.
+priv fn skill_mark(dir: std.os.DirFd) -> Option<str> needs { std.os.Libc } {
+    let flags = std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let fd = dir.open_at_bytes(std.bytes.of_str(".openchamber-installed"),flags,0) catch {
+        std.os.Errno { code } => return if code == std.os.ENOENT { .Some("") } else { .None }
+    }
+    defer std.os.close_quiet(move fd)
+    if std.sys.stat_meta(fd.fstat() ?? return .None).kind != .File { return .None }
+    let bytes = std.bytes.Bytes.zeroed(65)
+    let n: u64 = 0
+    while n < 65 {
+        let count = fd.read(mut bytes.slice_mut(n,65)) ?? return .None
+        if count == 0 { return .Some(std.text.from_utf8_lossy(bytes.view_of()[0..n])) }
+        n += count
+    }
+    .None
+}
+
+// What a deletion may name in installationId: the id in the folder's marker, or
+// "root:" and the skills folder it was listed in, which only OpenCode's own folders have.
+// The list shows only folders with a SKILL.md, so "root:" needs one.
+priv fn skill_claimed(dir: std.os.DirFd, id: str, mark: str, source: str, root: str) -> bool needs { std.os.Libc } {
+    if id.starts_with("root:") { return source == "opencode" && id == "root:$root" && !agent_absent(dir,"SKILL.md") }
+    id.is_empty() || id == mark
+}
+
+// The record of catalog installations matters only when a skill is deleted, as in
+// web. .None: it cannot be read, so the skill stays. directory is empty for a global skill.
+priv fn skill_forget(profile: Profile, name: str, source: str, directory: str, mark: str, id: str) -> Option<Vec<AgentEdit>>
+    needs { std.sys.Fs, std.os.Libc } {
+    let .Some(before) = agent_file("${profile.path}/skills-installed-sources.json") else { return .None }
+    let edits: Vec<AgentEdit> = []
+    let .Some(raw) = before.raw else { return .Some(edits) }
+    if raw.is_empty() { return .None }
+    let .Some(rows) = ocskills.installed_sources(raw) else { return .None }
+    if ocskills.forget_source(rows,name,source,directory,mark,id.starts_with("root:")) is .Some(next) {
+        edits.push(AgentEdit { before, after: .Some(next.clone()) })
+    }
+    .Some(edits)
+}
+
+// The record changes between the detach and the erase. Either both happen or neither.
+// mark chose the record, so another installation in the folder stops the removal.
+// What SKILL.md says, or whether there is one, does not matter, as in web.
+priv fn skill_remove(root: std.os.DirFd, dir: std.os.DirFd, pin: Profile, name: str, mark: str, record: Vec<AgentEdit>, current: () -> bool)
+    -> bool needs { ocskills.Names, std.sys.Fs, std.os.Libc } {
+    let rows: Vec<str> = []
+    if !skill_pinned(dir,pin) || !skill_inventory(dir,pin.dev,"",0,mut rows,false) || skill_mark(dir) != .Some(mark.clone()) ||
+        skill_directory(pin.path) != pin || !current() { return false }
+    let (pid,nonce) = std.sys.Fs.temp_seed(pin.path)
+    let hold = ".oc-remove-$pid-$nonce"
+    root.mkdir_at_bytes(std.bytes.of_str(hold),0o700) ?? return false
+    let tmp = root.open_dir_at_nofollow(hold) ?? return false
+    defer tmp.close_quiet()
+    let remove_dir = if std.os.target() is .MacOs { 0x80 } else { 0x200 }
+    defer { root.unlink_at(hold,remove_dir) ?? () }
+    if !current() || skill_directory(pin.path) != pin { return false }
+    root.rename_at_bytes(std.bytes.of_str(name),tmp,std.bytes.of_str("bundle")) ?? return false
+    let verified: Vec<str> = []
+    let same = if (try tmp.open_dir_at_nofollow("bundle")) is .Ok(saved) {
+        defer saved.close_quiet()
+        skill_pinned(saved,pin) && skill_inventory(saved,pin.dev,"",0,mut verified,false)
+    } else { false }
+    rows.sort()
+    verified.sort()
+    if !same || rows != verified || !agent_absent(root,name) || !(try root.sync()).is_ok() || !skill_publish("",record,current) {
+        if agent_absent(root,name) { tmp.rename_at_bytes(std.bytes.of_str("bundle"),root,std.bytes.of_str(name)) ?? () }
+        return false
+    }
+    // The detach is committed. Never remove new entries added after it.
+    if skill_inventory(dir,pin.dev,"",0,mut rows,true) { tmp.unlink_at("bundle",remove_dir) ?? () }
+    true
+}
+
+priv fn managed_skill_request(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut host: OwnedHost) -> http.Response
+    needs { ocskills.Names, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let .Some(params) = parameters(req) else { return problem(400,"Invalid skill query") }
+    let seen = Set.new<str>()
+    let id = ""
+    for (key,value) in params {
+        if !seen.insert(key.clone()) { return problem(403,"Global skills required") }
+        if key == "machineOnly" && value == "1" { continue }
+        if req.route_id == 662 && key == "installationId" {
+            id = value.trim()
+            continue
+        }
+        if req.route_id != 662 || !((key == "scope" && value == "user") || (key == "source" && value == "opencode")) {
+            return problem(403,"Global skills required")
+        }
+    }
+    let named = seen.contains("installationId")
+    if (!named && seen.contains("scope") != seen.contains("source")) || directory_present(req) || req.header("cookie").is_some() || !agent_live(config,meta,pages) {
+        return problem(403,"Global skills required")
+    }
+    if named && (id.is_empty() || !seen.contains("scope") || !seen.contains("source")) { return problem(400,"Invalid skill installation") }
+    let base = host.local_config.clone()
+    let name = ""
+    if req.route_id != 168 {
+        std.enc.push_percent_decode(mut name, req.param(0) ?? "") ?? return problem(400,"Invalid skill name")
+        if !portable_skill(name) { return problem(400,"Invalid skill name") }
+    }
+    if !managed_skill_root(base,mut host.local_skills,false) { return problem(403,"Skill directory unavailable") }
+    if req.route_id == 168 || req.route_id == 169 {
+        let paths = ocskills.Paths { home: config.options.home.clone(), config: base.path.clone(), machine_only: true, config_only: true }
+        let result = if req.route_id == 168 {
+            let reader = ocskills.Reader.new()
+            let query = reader.begin(paths)
+            reader.list(query,.Failed,std.sys.Clock.now() / 1000000)
+        } else { ocskills.read(paths,.Failed,name,.None,.None) }
+        if !managed_skill_root(base,mut host.local_skills,false) { return problem(403,"Skill directory unavailable") }
+        return json(result.status.to_u16(),move result.json)
+    }
+    let body = if req.route_id == 662 { std.json.Value.Null } else {
+        std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400,"Invalid skill")
+    }
+    let deleting = req.route_id == 662
+    let folder = "${base.path}/skills/$name"
+    if !agent_parent("$folder/SKILL.md") { return problem(403,"Skill unavailable") }
+    let original = skill_directory(folder)
+    if original.path.is_empty() && req.route_id != 660 && (try std.os.lstat(folder)).is_ok() {
+        return problem(403,"Skill directory unavailable")
+    }
+    // A deletion takes the whole folder and never reads SKILL.md.
+    let before = if deleting { AgentFile { path: "$folder/SKILL.md" } } else {
+        agent_file("$folder/SKILL.md") ?? return problem(403,"Skill unavailable")
+    }
+    if (if deleting { original.path.is_empty() } else { req.route_id != 660 && before.raw.is_none() }) { return problem(if id.is_empty() { 404 } else { 500 },"Skill not found") }
+    if req.route_id == 660 && before.raw.is_some() { return problem(409,"Skill already exists") }
+    let edits: Vec<AgentEdit> = if deleting { [] } else {
+        let .Some(edit) = managed_skill_edit(name,before,body,req.route_id) else { return problem(400,"Unsupported skill") }
+        skill_changes(folder,body,req.route_id,edit) ?? return problem(400,"Unsupported skill file")
+    }
+    let owner = std.os.DirFd.open_dir(config.profile.path) ?? return problem(403,"Profile unavailable")
+    defer owner.close_quiet()
+    if !skill_pinned(owner,config.profile) || !managed_skill_root(base,mut host.local_skills,true) {
+        return problem(403,"Skill directory unavailable")
+    }
+    let root = std.os.DirFd.open_dir(host.local_skills.path) ?? return problem(403,"Skill directory unavailable")
+    defer root.close_quiet()
+    if !skill_pinned(root,host.local_skills) || !agent_absent(root,".openchamber-installed") { return problem(403,"Managed installation") }
+    if req.route_id == 660 {
+        if agent_absent(root,name) && !original.path.is_empty() { return problem(409,"Skill directory changed") }
+        let refused = skill_build(root,name,folder,edits) { =>
+            agent_live(config,meta,pages) && agent_absent(root,".openchamber-installed") &&
+            managed_skill_root(base,mut host.local_skills,false) && skill_pinned(root,host.local_skills)
+        }
+        return if refused is .Some((code,text)) { problem(code,text) } else { json(200,r#"{"success":true}"#) }
+    }
+    let pin = skill_directory(folder)
+    if pin.path.is_empty() || pin != original { return problem(403,"Skill directory unavailable") }
+    let dir = root.open_dir_at_nofollow(name) ?? return problem(403,"Skill directory unavailable")
+    defer dir.close_quiet()
+    if !skill_pinned(dir,pin) { return problem(403,"Skill directory unavailable") }
+    let ok = if deleting {
+        let .Some(mark) = skill_mark(dir) else { return problem(500,"Invalid installed skill marker") }
+        if !skill_claimed(dir,id,mark,"opencode",host.local_skills.path) { return problem(500,"The installed skill changed") }
+        let .Some(record) = skill_forget(config.profile,name,"opencode","",mark,id) else {
+            return problem(500,"Invalid installed skill provenance")
+        }
+        skill_remove(root,dir,pin,name,mark,record) { =>
+            agent_live(config,meta,pages) && agent_absent(root,".openchamber-installed") &&
+            managed_skill_root(base,mut host.local_skills,false) && skill_pinned(root,host.local_skills)
+        }
+    } else {
+        let keep_main = !skill_writes_main(body,req.route_id)
+        skill_publish(folder,edits) { =>
+            agent_live(config,meta,pages) && agent_absent(root,".openchamber-installed") &&
+            managed_skill_root(base,mut host.local_skills,false) && skill_directory(folder) == pin &&
+            (!keep_main || agent_current(dir,before))
+        }
+    }
+    if !ok { return problem(409,"Skill changed") }
+    json(200,r#"{"success":true}"#)
+}

@@ -1,0 +1,49 @@
+namespace core.wire
+
+priv fn emit(packet: str, mut out: [u8]) -> i32 {
+    if packet.len() > out.len() { return -1 }
+    for i in 0..packet.len() { out[i] = packet.byte(i) }
+    packet.len().to_i32()
+}
+
+priv fn record(instance: [u8], machine: [u8], epoch: u64, generation: [u8], project: [u8], marker: [u8], mut out: [u8]) -> i32 {
+    if epoch == 0 { return -1 }
+    let id = std.text.from_utf8_slice(instance) ?? return -1
+    let host = std.text.from_utf8_slice(machine) ?? return -1
+    let gen = std.text.from_utf8_slice(generation) ?? return -1
+    let path = std.text.from_utf8_slice(project) ?? return -1
+    let suffix = std.text.from_utf8_slice(marker) ?? return -1
+    emit("$id $host $epoch $gen $path\n$suffix", mut out)
+}
+
+priv fn ack(key_bytes: [u8], packet: [u8]) -> i32 {
+    if key_bytes.is_empty() || key_bytes.len() != packet.len() { return 0 }
+    for i in 0..packet.len() {
+        if key_bytes[i] != packet[i] { return 0 }
+    }
+    1
+}
+
+// Bus order is independent of each aggregate's revision. Preserve the exact
+// JSON spelling of IDs and event names when projecting the private tuple.
+priv fn event(fields: [u8], serial: u64) -> Option<str> {
+    let input = std.json.Cursor.new(fields)
+    let .Some(kind) = input.next_elem() ?? return .None else { return .None }
+    let name = std.text.from_utf8_slice(kind.raw() ?? return .None) ?? return .None
+    if name == "\"worktree.resolved\"" { return .None }
+    let .Some(durable) = input.next_elem() ?? return .None else { return .None }
+    if !(durable.as_bool() ?? return .None) { return .Some("") }
+    if serial >= 9007199254740991 || name.len() > 16384 { return .None }
+    let .Some(tag) = input.next_elem() ?? return .None else { return .None }
+    if (tag.as_str() ?? return .None) != "number" { return .None }
+    let .Some(revision) = input.next_elem() ?? return .None else { return .None }
+    let seq = revision.as_u64() ?? return .None
+    if seq > 9007199254740991 { return .None }
+    let .Some(aggregate) = input.next_elem() ?? return .None else { return .None }
+    let raw = aggregate.raw() ?? return .None
+    if raw.len() > 16384 { return .None }
+    let id = std.text.from_utf8_slice(raw) ?? return .None
+    let packet = "[${serial + 1},$id,$seq,$name]"
+    if packet.len() > 16384 { return .None }
+    .Some(packet)
+}

@@ -1,0 +1,811 @@
+/// Per-origin LIFO keep-alive pool, global oldest-first eviction, and `max_conns_per_host`
+/// FIFO wait queue backing `ClientReactorState` (`pkg/http/h1/outbound_reactor.blood`).
+namespace http
+
+priv fn pool_enabled(cfg: ClientReactorConfig) -> bool {
+    cfg.max_idle_per_host > 0u64 && cfg.max_idle_total > 0u64 && cfg.idle_pool_timeout_ms > 0u64
+}
+
+priv fn pool_digest_eq(a: [u8; 32], b: [u8; 32]) -> bool {
+    for i in 0u64..32u64 {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+priv fn pool_key_eq(a: PoolKey, b: PoolKey) -> bool {
+    a.secure == b.secure
+        && a.allow_private_ips == b.allow_private_ips
+        && a.origin == b.origin
+        && pool_digest_eq(a.roots_digest, b.roots_digest)
+}
+
+priv fn pool_transport_quiet(t: LiveTransport) -> bool needs { std.sys.Net } {
+    match t {
+        LiveTransport.Clear { fd } => (std.sys.Net.readable(fd) ?? 1u64) == 0u64,
+        LiveTransport.Tls { stream } =>
+            stream.is_alive()
+                && !stream.peer_closed()
+                && !stream.wants_write()
+                && stream.buffered_read() == 0u64
+                && (stream.readable() ?? 1u64) == 0u64,
+    }
+}
+
+/// Returns `true` when `c.ready` holds an unconsumed readiness event for `(slot, gen)`
+/// collected by `wait_poll` before `dispatch_ready` (for example a bare peer FIN where
+/// `FIONREAD` / `readable()` still reports 0).
+priv fn pool_slot_has_ready_event(c: ClientReactorState, slot: u64, gen: u32) -> bool {
+    let target: u64 = slot_token(slot, gen).raw
+    for i in 0u64..c.ready.len() {
+        let tok: std.sys.Token = c.ready[i].token
+        if tok.raw == std.sys.WAKE_TOKEN.raw || std.sys.Token.timer_slot(tok) is .Some(_) {
+            continue
+        }
+        if tok.raw == target {
+            return true
+        }
+    }
+    false
+}
+
+/// Header and entry layout for generation-stamped lazy-deletion idle queues packed into `Vec<u32>`.
+/// Empty queues have length `0`. Non-empty queues hold `[head_idx, live_count, s0, g0, s1, g1, ...]`
+/// where `head_idx` and `live_count` are entry indices/counts (not `u32` word offsets) and each
+/// pair `(s, g)` records a slot index and its generation at insertion. Stale pairs whose slot is no
+/// longer `IdlePooled` at generation `g` (or whose slot equals `IDLE_TOMBSTONE`) are skipped on
+/// scan/pop and compacted in place once dead entries reach `max(IDLE_COMPACT_MIN_DEAD, live)`.
+priv const IDLE_LIST_HDR: u64 = 2u64
+priv const IDLE_COMPACT_MIN_DEAD: u64 = 64u64
+/// Entry cap keeping `head_idx` and `live_count` strictly below `u32` overflow when removals
+/// trigger `idle_list_needs_compact` (checked on removal only, not on push). 31-bit generation
+/// wraparound ABA (`egress_next_gen` wraps `0x7fff_fffd` back to `1`) is prevented by calling
+/// `pool_compact_all` in `alloc_slot` whenever a recycled slot wraps (`gen <= 2`).
+priv const IDLE_LIST_MAX_ENTRIES: u64 = 0x3fff_ffffu64
+/// Sentinel slot written on in-place tombstone removal (`std.sys.TIMER_SLOTS < std.u32.MAX`).
+priv const IDLE_TOMBSTONE: u32 = std.u32.MAX
+
+priv fn idle_list_entries(v: Vec<u32>) -> u64 {
+    if v.len() <= IDLE_LIST_HDR { 0u64 } else { (v.len() - IDLE_LIST_HDR) / 2u64 }
+}
+
+priv fn idle_list_head(v: Vec<u32>) -> u64 {
+    if v.len() < IDLE_LIST_HDR { 0u64 } else { v[0u64].to_u64() }
+}
+
+priv fn idle_list_live(v: Vec<u32>) -> u64 {
+    if v.len() < IDLE_LIST_HDR { 0u64 } else { v[1u64].to_u64() }
+}
+
+priv fn idle_list_needs_compact(v: Vec<u32>) -> bool {
+    let entries: u64 = idle_list_entries(v)
+    if entries == 0u64 { return false }
+    let live: u64 = idle_list_live(v)
+    let dead: u64 = if entries > live { entries - live } else { 0u64 }
+    if dead == 0u64 { return false }
+    (dead >= IDLE_COMPACT_MIN_DEAD && dead >= live) || entries >= IDLE_LIST_MAX_ENTRIES
+}
+
+priv fn idle_list_push(mut v: Vec<u32>, raw_slot: u32, raw_gen: u32) {
+    if v.len() < IDLE_LIST_HDR {
+        v.clear()
+        v.push(0u32)
+        v.push(0u32)
+    }
+    v.push(raw_slot)
+    v.push(raw_gen)
+    v[1u64] = (v[1u64].to_u64() + 1u64).to_u32()
+}
+
+priv fn idle_list_trim_tombstones(mut v: Vec<u32>) {
+    let entries: u64 = (v.len() - IDLE_LIST_HDR) / 2u64
+    let head: u64 = v[0u64].to_u64()
+    while head < entries && v[IDLE_LIST_HDR + head * 2u64] == IDLE_TOMBSTONE {
+        head += 1u64
+    }
+    v[0u64] = head.to_u32()
+    while entries > head && v[IDLE_LIST_HDR + (entries - 1u64) * 2u64] == IDLE_TOMBSTONE {
+        entries -= 1u64
+    }
+    let want_len: u64 = IDLE_LIST_HDR + entries * 2u64
+    if want_len < v.len() { v.truncate(want_len) }
+}
+
+/// Records removal of one live `(raw_slot, raw_gen)` entry without scanning `v`.
+/// When the entry sits at the logical head or tail (FIFO eviction or LIFO checkout), it is trimmed
+/// immediately; otherwise it stays as a stale pair until skipped or compacted.
+/// Returns `(now_empty, needs_compact)`.
+priv fn idle_list_mark_removed(mut v: Vec<u32>, raw_slot: u32, raw_gen: u32) -> (bool, bool) {
+    if v.len() < IDLE_LIST_HDR || v[1u64].to_u64() <= 1u64 {
+        v.clear()
+        return (true, false)
+    }
+    v[1u64] = (v[1u64].to_u64() - 1u64).to_u32()
+    let entries: u64 = (v.len() - IDLE_LIST_HDR) / 2u64
+    let head: u64 = v[0u64].to_u64()
+    if head < entries {
+        let hoff: u64 = IDLE_LIST_HDR + head * 2u64
+        if v[hoff] == raw_slot && v[hoff + 1u64] == raw_gen {
+            v[hoff] = IDLE_TOMBSTONE
+        }
+    }
+    if entries > head {
+        let toff: u64 = IDLE_LIST_HDR + (entries - 1u64) * 2u64
+        if v[toff] == raw_slot && v[toff + 1u64] == raw_gen {
+            v[toff] = IDLE_TOMBSTONE
+        }
+    }
+    idle_list_trim_tombstones(mut v)
+    (false, idle_list_needs_compact(v))
+}
+
+/// Removes one live entry at known logical index `idx` without shifting surviving indices (only
+/// advancing `head` and truncating trailing tombstones). Returns `(now_empty, needs_compact)`.
+priv fn idle_list_remove_at(mut v: Vec<u32>, idx: u64) -> (bool, bool) {
+    if v.len() < IDLE_LIST_HDR || v[1u64].to_u64() <= 1u64 {
+        v.clear()
+        return (true, false)
+    }
+    v[1u64] = (v[1u64].to_u64() - 1u64).to_u32()
+    let entries: u64 = (v.len() - IDLE_LIST_HDR) / 2u64
+    if idx < entries {
+        v[IDLE_LIST_HDR + idx * 2u64] = IDLE_TOMBSTONE
+    }
+    idle_list_trim_tombstones(mut v)
+    (false, idle_list_needs_compact(v))
+}
+
+priv fn pool_entry_expiry(c: ClientReactorState, raw_slot: u32, raw_gen: u32) -> Option<u64> {
+    let s: u64 = raw_slot.to_u64()
+    if s >= c.slots.len_linear() || c.gens[s] != raw_gen { return Option.None }
+    if c.slots[s].phase is ClientSlotPhase.IdlePooled { expires_ns: exp, .. } {
+        Option.Some(exp)
+    } else {
+        Option.None
+    }
+}
+
+priv fn pool_entry_live(c: ClientReactorState, raw_slot: u32, raw_gen: u32) -> bool {
+    pool_entry_expiry(c, raw_slot, raw_gen) is .Some(_)
+}
+
+/// Compacts `v` in place, retaining only entries whose slot is still `IdlePooled` at the recorded
+/// generation in insertion order. Returns the surviving live count (clearing `v` on `0`).
+priv fn idle_list_compact(mut v: Vec<u32>, c: ClientReactorState) -> u64 {
+    let entries: u64 = idle_list_entries(v)
+    let w: u64 = 0u64
+    let i: u64 = idle_list_head(v)
+    while i < entries {
+        let src: u64 = IDLE_LIST_HDR + i * 2u64
+        let raw_s: u32 = v[src]
+        let raw_g: u32 = v[src + 1u64]
+        if pool_entry_live(c, raw_s, raw_g) {
+            let dst: u64 = IDLE_LIST_HDR + w * 2u64
+            if dst != src {
+                v[dst] = raw_s
+                v[dst + 1u64] = raw_g
+            }
+            w += 1u64
+        }
+        i += 1u64
+    }
+    if w == 0u64 {
+        v.clear()
+        return 0u64
+    }
+    v[0u64] = 0u32
+    v[1u64] = w.to_u32()
+    v.truncate(IDLE_LIST_HDR + w * 2u64)
+    w
+}
+
+/// Advances `v`'s head past dead entries and returns the oldest still-live slot, if any.
+priv fn idle_list_peek_oldest(mut v: Vec<u32>, c: ClientReactorState) -> Option<u32> {
+    let entries: u64 = idle_list_entries(v)
+    let head: u64 = idle_list_head(v)
+    let i: u64 = head
+    while i < entries {
+        let off: u64 = IDLE_LIST_HDR + i * 2u64
+        let raw_s: u32 = v[off]
+        let raw_g: u32 = v[off + 1u64]
+        if pool_entry_live(c, raw_s, raw_g) {
+            if i != head { v[0u64] = i.to_u32() }
+            return Option.Some(raw_s)
+        }
+        i += 1u64
+    }
+    v.clear()
+    Option.None
+}
+
+priv fn pool_host_compact_at(mut c: ClientReactorState, origin: str, mi: u64) {
+    let tmp: Vec<u32> = []
+    c.host_idle.with_value_mut(mi, |mut bucket: Vec<u32>| {
+        std.mem.swap<Vec<u32>>(mut bucket, mut tmp)
+    })
+    let live: u64 = idle_list_compact(mut tmp, c)
+    if live == 0u64 {
+        let _ = c.host_idle.remove(origin)
+    } else {
+        c.host_idle.with_value_mut(mi, |mut bucket: Vec<u32>| {
+            std.mem.swap<Vec<u32>>(mut bucket, mut tmp)
+        })
+    }
+}
+
+priv fn pool_host_maybe_compact(mut c: ClientReactorState, origin: str) {
+    let .Some(mi) = c.host_idle.index_of_str_opt(origin) else { return }
+    let need: bool = false
+    c.host_idle.with_value_mut(mi, |mut bucket: Vec<u32>| {
+        need = idle_list_needs_compact(bucket)
+    })
+    if need {
+        pool_host_compact_at(mut c, origin, mi)
+    }
+}
+
+priv fn pool_host_peek_oldest_if_at_cap(mut c: ClientReactorState, origin: str) -> Option<u32> {
+    let .Some(mi) = c.host_idle.index_of_str_opt(origin) else { return Option.None }
+    let cap: u64 = c.cfg.max_idle_per_host
+    let tmp: Vec<u32> = []
+    let at_cap: bool = false
+    c.host_idle.with_value_mut(mi, |mut bucket: Vec<u32>| {
+        let live: u64 = idle_list_live(bucket)
+        if live >= cap && live > 0u64 {
+            at_cap = true
+            std.mem.swap<Vec<u32>>(mut bucket, mut tmp)
+        }
+    })
+    if !at_cap { return Option.None }
+    let found: Option<u32> = idle_list_peek_oldest(mut tmp, c)
+    if found is .Some(_) {
+        c.host_idle.with_value_mut(mi, |mut bucket: Vec<u32>| {
+            std.mem.swap<Vec<u32>>(mut bucket, mut tmp)
+        })
+    } else {
+        let _ = c.host_idle.remove(origin)
+    }
+    found
+}
+
+priv fn pool_global_compact(mut c: ClientReactorState) {
+    let tmp: Vec<u32> = std.mem.replace<Vec<u32>>(mut c.global_idle, [])
+    let live: u64 = idle_list_compact(mut tmp, c)
+    if live == 0u64 {
+        c.earliest_idle_expiry_ns = std.u64.MAX
+    } else {
+        c.global_idle = move tmp
+    }
+}
+
+/// Compacts `c.global_idle` and every bucket of `c.host_idle` in place, dropping empty buckets
+/// and resetting `c.global_idle` (and `c.earliest_idle_expiry_ns`) when `live_count == 0`.
+priv fn pool_compact_all(mut c: ClientReactorState) {
+    if c.global_idle.len() > 0u64 {
+        pool_global_compact(mut c)
+    }
+    if c.host_idle.len() == 0u64 { return }
+    let prev: Map<str, Vec<u32>> = std.mem.replace<Map<str, Vec<u32>>>(mut c.host_idle, Map.new<str, Vec<u32>>())
+    let entries: Vec<(str, Vec<u32>)> = std.Map.into_entries<str, Vec<u32>>(move prev)
+    let next: Map<str, Vec<u32>> = Map.with_capacity<str, Vec<u32>>(entries.len())
+    for pair in move entries {
+        let (origin, bucket): (str, Vec<u32>) = move pair
+        if idle_list_compact(mut bucket, c) > 0u64 {
+            next.insert(move origin, move bucket)
+        }
+    }
+    if next.len() > 0u64 {
+        c.host_idle = move next
+    }
+}
+
+priv fn pool_host_trim_tail(mut c: ClientReactorState, origin: str, new_entries: u64) {
+    let .Some(mi) = c.host_idle.index_of_str_opt(origin) else { return }
+    let now_empty: bool = false
+    c.host_idle.with_value_mut(mi, |mut bucket: Vec<u32>| {
+        if bucket.len() < IDLE_LIST_HDR || new_entries <= bucket[0u64].to_u64() {
+            bucket.clear()
+            now_empty = true
+        } else {
+            let want_len: u64 = IDLE_LIST_HDR + new_entries * 2u64
+            if want_len < bucket.len() { bucket.truncate(want_len) }
+        }
+    })
+    if now_empty {
+        let _ = c.host_idle.remove(origin)
+    }
+}
+
+priv fn pool_global_peek_oldest(mut c: ClientReactorState) -> Option<u32> {
+    if c.global_idle.len() < IDLE_LIST_HDR { return Option.None }
+    let tmp: Vec<u32> = std.mem.replace<Vec<u32>>(mut c.global_idle, [])
+    let found: Option<u32> = idle_list_peek_oldest(mut tmp, c)
+    if found is .Some(_) {
+        c.global_idle = move tmp
+    } else {
+        c.earliest_idle_expiry_ns = std.u64.MAX
+    }
+    found
+}
+
+priv fn pool_untrack_host(mut c: ClientReactorState, origin: str, raw_slot: u32, raw_gen: u32) {
+    let .Some(mi) = c.host_idle.index_of_str_opt(origin) else { return }
+    let now_empty: bool = false
+    let need_compact: bool = false
+    c.host_idle.with_value_mut(mi, |mut bucket: Vec<u32>| {
+        let (empty, compact): (bool, bool) = idle_list_mark_removed(mut bucket, raw_slot, raw_gen)
+        now_empty = empty
+        need_compact = compact
+    })
+    if now_empty {
+        let _ = c.host_idle.remove(origin)
+    } else if need_compact {
+        pool_host_compact_at(mut c, origin, mi)
+    }
+}
+
+priv fn pool_untrack_host_at(mut c: ClientReactorState, origin: str, idx: u64) -> bool {
+    let .Some(mi) = c.host_idle.index_of_str_opt(origin) else { return false }
+    let now_empty: bool = false
+    let need_compact: bool = false
+    c.host_idle.with_value_mut(mi, |mut bucket: Vec<u32>| {
+        let (empty, compact): (bool, bool) = idle_list_remove_at(mut bucket, idx)
+        now_empty = empty
+        need_compact = compact
+    })
+    if now_empty {
+        let _ = c.host_idle.remove(origin)
+        return false
+    }
+    need_compact
+}
+
+priv fn pool_untrack_global(mut c: ClientReactorState, raw_slot: u32, raw_gen: u32) {
+    c.idle_count -= 1u64
+    let (now_empty, need_compact): (bool, bool) = idle_list_mark_removed(mut c.global_idle, raw_slot, raw_gen)
+    if now_empty || c.idle_count == 0u64 {
+        c.global_idle.clear()
+        c.earliest_idle_expiry_ns = std.u64.MAX
+    } else if need_compact {
+        pool_global_compact(mut c)
+    }
+}
+
+priv fn pool_untrack_slot(mut c: ClientReactorState, origin: str, raw_slot: u32, raw_gen: u32) {
+    pool_untrack_global(mut c, raw_slot, raw_gen)
+    pool_untrack_host(mut c, origin, raw_slot, raw_gen)
+}
+
+/// Closes an `IdlePooled` transport cleanly (50 ms `ClosingTls` for HTTPS, immediate for clear)
+/// or immediately (`abort == true`, used on peer `Readable`/`Hangup`/`Failed`).
+priv fn pool_close_idle_slot(
+    mut c: ClientReactorState, mut poll: std.sys.Poller,
+    slot: u64,
+    move t: LiveTransport,
+    abort: bool,
+    now_ns: u64,
+) needs { std.sys.Net, std.sys.Poll } {
+    clear_slot_deadline(mut c, slot)
+    if abort {
+        unwatch_and_abort_transport(mut c, mut poll, slot, move t)
+        release_slot(mut c, slot)
+        return
+    }
+    match move t {
+        LiveTransport.Clear { fd } => {
+            unwatch_slot_fd(mut c, mut poll, slot, fd.borrow())
+            std.sys.Net.close_quiet(move fd)
+            release_slot(mut c, slot)
+        },
+        LiveTransport.Tls { stream } => {
+            if close_tls_on_slot(mut c, mut poll, slot, move stream, now_ns, false) {
+                release_slot(mut c, slot)
+            }
+        },
+    }
+}
+
+priv fn pool_evict_slot(mut c: ClientReactorState, mut poll: std.sys.Poller, slot: u64, now_ns: u64) needs { std.sys.Net, std.sys.Poll } {
+    if slot >= c.slots.len_linear() { return }
+    let raw_gen: u32 = c.gens[slot]
+    let phase: ClientSlotPhase = take_slot_phase(mut c, slot)
+    match move phase {
+        ClientSlotPhase.IdlePooled { key, transport, expires_ns: _ } => {
+            pool_untrack_slot(mut c, key.origin, slot.to_u32(), raw_gen)
+            pool_close_idle_slot(mut c, mut poll, slot, move transport, false, now_ns)
+        },
+        other => put_slot_phase(mut c, slot, move other),
+    }
+}
+
+/// Inserts an idle, unwatched, cleanly completed transport into its own `IdlePooled` slot.
+/// Returns `None` on insertion, or `Some(transport)` back to the caller if the pool is disabled,
+/// the socket is not quiet, or a slot/poll registration cannot be obtained.
+priv fn pool_insert(
+    mut c: ClientReactorState, mut poll: std.sys.Poller,
+    move key: PoolKey,
+    move t: LiveTransport,
+    now_ns: u64,
+) -> Option<LiveTransport> needs { std.sys.Net, std.sys.Poll } {
+    if !pool_enabled(c.cfg) { return Option.Some(move t) }
+    prune_idle_inner(mut c, mut poll, now_ns)
+    if !pool_transport_quiet(t) { return Option.Some(move t) }
+
+    // Evict oldest per-origin entries until below `max_idle_per_host`.
+    loop {
+        let .Some(ev) = pool_host_peek_oldest_if_at_cap(mut c, key.origin) else { break }
+        pool_evict_slot(mut c, mut poll, ev.to_u64(), now_ns)
+    }
+
+    // Evict globally oldest entries until below `max_idle_total`.
+    while c.idle_count >= c.cfg.max_idle_total && c.idle_count > 0u64 {
+        let .Some(ev) = pool_global_peek_oldest(mut c) else { break }
+        pool_evict_slot(mut c, mut poll, ev.to_u64(), now_ns)
+    }
+
+    let .Some(idle_slot) = alloc_slot(mut c) else { return Option.Some(move t) }
+    if !watch_transport(mut c, mut poll, idle_slot, t, std.sys.Interest.of(.Readable)) {
+        release_slot(mut c, idle_slot)
+        return Option.Some(move t)
+    }
+    let expires_ns: u64 = http.read_deadline(now_ns, c.cfg.idle_pool_timeout_ms)
+    let raw_slot: u32 = idle_slot.to_u32()
+    let raw_gen: u32 = c.gens[idle_slot]
+    c.slots[idle_slot].origin = key.origin.clone()
+    c.slots[idle_slot].counts_host_active = false
+    c.slots[idle_slot].deadline = Option.None
+    set_slot_timer_at(mut c, idle_slot, Option.Some(expires_ns))
+    put_slot_phase(mut c, idle_slot, ClientSlotPhase.IdlePooled { key, transport: t, expires_ns })
+
+    let mi: u64 = c.host_idle.ensure_str(c.slots[idle_slot].origin, [])
+    c.host_idle.with_value_mut(mi, |mut bucket: Vec<u32>| {
+        idle_list_push(mut bucket, raw_slot, raw_gen)
+    })
+    idle_list_push(mut c.global_idle, raw_slot, raw_gen)
+    if expires_ns < c.earliest_idle_expiry_ns { c.earliest_idle_expiry_ns = expires_ns }
+    c.idle_count += 1u64
+    Option.None
+}
+
+/// Asks the socket of an idle transport whether it is still open and quiet. `pool_transport_quiet`
+/// alone cannot tell: a connection that the peer or the system closed also has no bytes waiting, and
+/// its readiness event may not have been seen while no request is polling. Cleartext is open only on
+/// `WouldBlock`/`EAGAIN` (not `EINTR`, EOF, or data). TLS is open only when `Stream.read` returns
+/// `Blocked` and `pool_transport_quiet` still holds, so a partial record or a backpressured
+/// reciprocal `KeyUpdate` is not reused.
+priv fn pool_ask_open(move t: LiveTransport) -> (LiveTransport, bool) needs { std.sys.Net } {
+    let scratch = std.bytes.Bytes.new()
+    match move t {
+        .Clear(fd) => {
+            let is_open = match try std.sys.Net.recv_upto(fd, mut scratch, 1) {
+                .Ok(_) => false,
+                .Err(err) => fetch_is_errno(err, std.os.EAGAIN),
+            }
+            (.Clear(fd), is_open)
+        },
+        .Tls(stream) => {
+            let (next, flow) = stream.read(mut scratch)
+            let transport = LiveTransport.Tls(next)
+            let is_open = (flow is .Blocked) && pool_transport_quiet(transport)
+            (transport, is_open)
+        },
+    }
+}
+
+/// Checks out the most recently used (LIFO) matching, unexpired, still open pooled transport for `key`.
+/// Unwatches and releases the `IdlePooled` slot before returning so the caller can register the
+/// descriptor on its own request slot with no token collision.
+priv fn pool_checkout(mut c: ClientReactorState, mut poll: std.sys.Poller, key: PoolKey, now_ns: u64) -> Option<LiveTransport>
+    needs { std.sys.Net, std.sys.Poll } {
+    if !pool_enabled(c.cfg) { return Option.None }
+    prune_idle_inner(mut c, mut poll, now_ns)
+    let scan_hi: u64 = std.u64.MAX
+    let need_host_compact: bool = false
+    loop {
+        let trim_to: u64 = std.u64.MAX
+        let candidate: Option<(u64, u32)> = if c.host_idle.get_view_str(key.origin) is .Some(bucket) {
+            let found: Option<(u64, u32)> = Option.None
+            let head: u64 = if bucket.len() < IDLE_LIST_HDR { 0u64 } else { bucket[0u64].to_u64() }
+            let entries: u64 = if bucket.len() <= IDLE_LIST_HDR { 0u64 } else { (bucket.len() - IDLE_LIST_HDR) / 2u64 }
+            let i: u64 = if scan_hi < entries { scan_hi } else { entries }
+            let seen_live: bool = i < entries
+            let next_end: u64 = entries
+            while i > head {
+                i -= 1u64
+                let off: u64 = IDLE_LIST_HDR + i * 2u64
+                let raw_s: u32 = bucket[off]
+                let raw_g: u32 = bucket[off + 1u64]
+                let s: u64 = raw_s.to_u64()
+                let is_live: bool = false
+                if s < c.slots.len_linear() && c.gens[s] == raw_g {
+                    if c.slots[s].phase is ClientSlotPhase.IdlePooled { key: sk, .. } {
+                        is_live = true
+                        if pool_key_eq(sk, key) {
+                            found = Option.Some((i, raw_s))
+                            scan_hi = i
+                            break
+                        }
+                    }
+                }
+                if is_live {
+                    seen_live = true
+                } else if !seen_live {
+                    next_end = i
+                }
+            }
+            if next_end < entries { trim_to = next_end }
+            found
+        } else {
+            Option.None
+        }
+        if trim_to != std.u64.MAX {
+            pool_host_trim_tail(mut c, key.origin, trim_to)
+        }
+        let .Some((idx, raw_s)) = candidate else {
+            if need_host_compact { pool_host_maybe_compact(mut c, key.origin) }
+            return Option.None
+        }
+        let s: u64 = raw_s.to_u64()
+        let raw_g: u32 = c.gens[s]
+        let has_ready: bool = pool_slot_has_ready_event(c, s, raw_g)
+        let phase: ClientSlotPhase = take_slot_phase(mut c, s)
+        pool_untrack_global(mut c, raw_s, raw_g)
+        need_host_compact = pool_untrack_host_at(mut c, key.origin, idx)
+        clear_slot_deadline(mut c, s)
+        match move phase {
+            ClientSlotPhase.IdlePooled { key: _, transport, expires_ns } => {
+                unwatch_transport(mut c, mut poll, s, transport)
+                release_slot(mut c, s)
+                if !has_ready && expires_ns > now_ns && pool_transport_quiet(transport) {
+                    let (asked, is_open) = pool_ask_open(move transport)
+                    if is_open {
+                        if need_host_compact { pool_host_maybe_compact(mut c, key.origin) }
+                        return Option.Some(move asked)
+                    }
+                    reactor_abort_transport(move asked)
+                } else {
+                    reactor_abort_transport(move transport)
+                }
+            },
+            other => {
+                reactor_abort_phase_no_poll(move other)
+                release_slot(mut c, s)
+            },
+        }
+    }
+}
+
+priv fn pool_on_idle_event(mut c: ClientReactorState, mut poll: std.sys.Poller, slot: u64, key: PoolKey, move t: LiveTransport)
+    needs { std.sys.Net, std.sys.Poll } {
+    pool_untrack_slot(mut c, key.origin, slot.to_u32(), c.gens[slot])
+    // Peer FIN/RST or unsolicited bytes: retire immediately with no `close_notify`.
+    pool_close_idle_slot(mut c, mut poll, slot, move t, true, 0u64)
+}
+
+priv fn pool_on_idle_timer(mut c: ClientReactorState, mut poll: std.sys.Poller, slot: u64, key: PoolKey, move t: LiveTransport, now_ns: u64)
+    needs { std.sys.Net, std.sys.Poll } {
+    pool_untrack_slot(mut c, key.origin, slot.to_u32(), c.gens[slot])
+    pool_close_idle_slot(mut c, mut poll, slot, move t, false, now_ns)
+}
+
+priv fn prune_idle_inner(mut c: ClientReactorState, mut poll: std.sys.Poller, now_ns: u64) needs { std.sys.Net, std.sys.Poll } {
+    if c.idle_count == 0u64 || now_ns < c.earliest_idle_expiry_ns { return }
+    let entries: u64 = idle_list_entries(c.global_idle)
+    let min_exp: u64 = std.u64.MAX
+    let w: u64 = 0u64
+    let i: u64 = idle_list_head(c.global_idle)
+    while i < entries {
+        let src: u64 = IDLE_LIST_HDR + i * 2u64
+        let raw_s: u32 = c.global_idle[src]
+        let raw_g: u32 = c.global_idle[src + 1u64]
+        if pool_entry_expiry(c, raw_s, raw_g) is .Some(exp_ns) {
+            if exp_ns <= now_ns {
+                let s: u64 = raw_s.to_u64()
+                let phase: ClientSlotPhase = take_slot_phase(mut c, s)
+                match move phase {
+                    ClientSlotPhase.IdlePooled { key, transport, expires_ns: _ } => {
+                        c.idle_count -= 1u64
+                        pool_untrack_host(mut c, key.origin, raw_s, raw_g)
+                        pool_close_idle_slot(mut c, mut poll, s, move transport, false, now_ns)
+                    },
+                    other => put_slot_phase(mut c, s, move other),
+                }
+            } else {
+                if exp_ns < min_exp { min_exp = exp_ns }
+                let dst: u64 = IDLE_LIST_HDR + w * 2u64
+                if dst != src {
+                    c.global_idle[dst] = raw_s
+                    c.global_idle[dst + 1u64] = raw_g
+                }
+                w += 1u64
+            }
+        }
+        i += 1u64
+    }
+    if w == 0u64 {
+        c.global_idle.clear()
+        c.earliest_idle_expiry_ns = std.u64.MAX
+    } else {
+        c.global_idle[0u64] = 0u32
+        c.global_idle[1u64] = w.to_u32()
+        c.global_idle.truncate(IDLE_LIST_HDR + w * 2u64)
+        c.earliest_idle_expiry_ns = min_exp
+    }
+}
+
+/// Evicts and cleanly closes all expired idle pooled connections at `now_ns`.
+pub fn ClientReactorCore.prune_idle(mut c: ClientReactorCore, now_ns: u64) needs { std.sys.Net, std.sys.Poll } {
+    client_state_prune_idle_with_poll(mut c.inner, mut c.poll, now_ns)
+}
+
+priv fn client_state_prune_idle_with_poll(mut c: ClientReactorState, mut poll: std.sys.Poller, now_ns: u64) needs { std.sys.Net, std.sys.Poll } {
+    defer reactor_drain_closed(mut c)
+    prune_idle_inner(mut c, mut poll, now_ns)
+}
+
+/// Cleanly closes every currently idle pooled connection (TLS connections use the 50 ms budget).
+pub fn ClientReactorCore.close_idle(mut c: ClientReactorCore, now_ns: u64) needs { std.sys.Net, std.sys.Poll } {
+    client_state_close_idle_with_poll(mut c.inner, mut c.poll, now_ns)
+}
+
+priv fn client_state_close_idle_with_poll(mut c: ClientReactorState, mut poll: std.sys.Poller, now_ns: u64) needs { std.sys.Net, std.sys.Poll } {
+    defer reactor_drain_closed(mut c)
+    let to_close: Vec<u32> = std.mem.replace<Vec<u32>>(mut c.global_idle, [])
+    c.host_idle.clear()
+    c.earliest_idle_expiry_ns = std.u64.MAX
+    let entries: u64 = idle_list_entries(to_close)
+    let i: u64 = idle_list_head(to_close)
+    while i < entries {
+        let off: u64 = IDLE_LIST_HDR + i * 2u64
+        let raw_s: u32 = to_close[off]
+        let raw_g: u32 = to_close[off + 1u64]
+        if pool_entry_live(c, raw_s, raw_g) {
+            let s: u64 = raw_s.to_u64()
+            let phase: ClientSlotPhase = take_slot_phase(mut c, s)
+            match move phase {
+                ClientSlotPhase.IdlePooled { key: _, transport, expires_ns: _ } => {
+                    c.idle_count -= 1u64
+                    pool_close_idle_slot(mut c, mut poll, s, move transport, false, now_ns)
+                },
+                other => put_slot_phase(mut c, s, move other),
+            }
+        }
+        i += 1u64
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Per-origin concurrency cap and FIFO wait queue
+// ---------------------------------------------------------------------------
+
+priv fn pool_host_active(c: ClientReactorState, origin: str) -> u64 {
+    c.host_active.get_cloned_str(origin) ?? 0u64
+}
+
+priv fn pool_can_start(c: ClientReactorState, origin: str) -> bool {
+    c.cfg.max_conns_per_host == 0u64 || pool_host_active(c, origin) < c.cfg.max_conns_per_host
+}
+
+priv fn pool_acquire_host(mut c: ClientReactorState, slot: u64) {
+    if c.slots[slot].counts_host_active { return }
+    let before: u64 = c.host_active.len()
+    let at: u64 = c.host_active.ensure_str(c.slots[slot].origin, 1u64)
+    if c.host_active.len() == before {
+        c.host_active.with_value_mut(at, |mut v: u64| { v += 1u64 })
+    }
+    c.slots[slot].counts_host_active = true
+}
+
+priv fn pool_release_host(mut c: ClientReactorState, slot: u64) -> bool {
+    if !c.slots[slot].counts_host_active { return false }
+    c.slots[slot].counts_host_active = false
+    match c.host_active.index_of_str_opt(c.slots[slot].origin) {
+        .None => (),
+        .Some(at) => {
+            let drop_key: bool = false
+            c.host_active.with_value_mut(at, |mut v: u64| {
+                if v <= 1u64 { drop_key = true } else { v -= 1u64 }
+            })
+            if drop_key { let _ = c.host_active.remove(c.slots[slot].origin) }
+        },
+    }
+    true
+}
+
+priv const WAITER_TOMBSTONE: u32 = std.u32.MAX
+
+priv struct WaiterQueue {
+    items: Vec<u32>,
+    head: u64 = 0u64,
+    pos: Map<u32, u64> = Map.new<u32, u64>(),
+}
+
+priv fn waiter_queue_compact(mut q: WaiterQueue) -> bool {
+    let live: u64 = q.pos.len()
+    if live == 0u64 {
+        return true
+    }
+    let n: u64 = q.items.len()
+    if n >= 64u64 && live * 2u64 <= n {
+        let next: Vec<u32> = Vec.with_capacity<u32>(live)
+        for i in q.head..n {
+            let s: u32 = q.items[i]
+            if s != WAITER_TOMBSTONE {
+                let _ = q.pos.put(s, next.len())
+                next.push(s)
+            }
+        }
+        q.items = move next
+        q.head = 0u64
+    }
+    false
+}
+
+priv fn pool_enqueue_waiter(mut c: ClientReactorState, origin: str, slot: u64) {
+    let target: u32 = slot.to_u32()
+    if target == WAITER_TOMBSTONE { return }
+    let mi: u64 = c.host_waiters.ensure_str(origin, WaiterQueue { items: [], head: 0u64, pos: Map.new<u32, u64>() })
+    let added: bool = false
+    c.host_waiters.with_value_mut(mi, |mut q: WaiterQueue| {
+        if !q.pos.contains(target) {
+            let _ = q.pos.put(target, q.items.len())
+            q.items.push(target)
+            added = true
+        }
+    })
+    if added { c.queued_count += 1u64 }
+}
+
+priv fn pool_remove_waiter(mut c: ClientReactorState, origin: str, slot: u64) {
+    if c.host_waiters.index_of_str_opt(origin) is .Some(mi) {
+        let removed: bool = false
+        let now_empty: bool = false
+        let target: u32 = slot.to_u32()
+        c.host_waiters.with_value_mut(mi, |mut q: WaiterQueue| {
+            if q.pos.remove(target) is .Some(i) {
+                if i == q.head {
+                    q.head += 1u64
+                } else {
+                    q.items[i] = WAITER_TOMBSTONE
+                }
+                removed = true
+            }
+            now_empty = waiter_queue_compact(mut q)
+        })
+        if removed { c.queued_count -= 1u64 }
+        if now_empty { let _ = c.host_waiters.remove(origin) }
+    }
+}
+
+priv fn pool_pop_waiter(mut c: ClientReactorState, origin: str) -> Option<u64> {
+    let .Some(mi) = c.host_waiters.index_of_str_opt(origin) else { return Option.None }
+    let popped: Option<u32> = Option.None
+    let now_empty: bool = false
+    c.host_waiters.with_value_mut(mi, |mut q: WaiterQueue| {
+        let n: u64 = q.items.len()
+        while q.head < n {
+            let s: u32 = q.items[q.head]
+            q.head += 1u64
+            if s != WAITER_TOMBSTONE {
+                let _ = q.pos.remove(s)
+                popped = Option.Some(s)
+                break
+            }
+        }
+        now_empty = waiter_queue_compact(mut q)
+    })
+    if now_empty { let _ = c.host_waiters.remove(origin) }
+    if popped is .Some(s) {
+        c.queued_count -= 1u64
+        Option.Some(s.to_u64())
+    } else {
+        Option.None
+    }
+}
+
+priv fn pool_schedule_origin(mut c: ClientReactorState, origin: str) {
+    if c.cfg.max_conns_per_host == 0u64 { return }
+    if c.host_waiters.contains_str(origin) {
+        c.pending_origins.push(origin.clone())
+    }
+}

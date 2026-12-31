@@ -1,0 +1,4 @@
+core.hubEvicted core_hub_evicted call
+core.hubConnect core_hub_connect call
+core.hubRoute core_hub_route call
+core.hubAfter core_hub_after call

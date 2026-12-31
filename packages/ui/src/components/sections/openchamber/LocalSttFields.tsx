@@ -71,6 +71,10 @@ const LOCAL_STT_MODELS = [
     },
 ] as const;
 
+const nativeModels = [
+    { id: 'parakeet-tdt-0.6b-v3-Q8_0', labelKey: 'settings.voice.page.stt.model.parakeetV3', size: '740 MB', languageHint: false, badgeKey: null },
+    { id: 'whisper-large-v3-turbo-Q8_0', labelKey: 'settings.voice.page.stt.model.whisperTurbo', size: '886 MB', languageHint: true, badgeKey: null },
+] as const;
 
 const european = 'bg hr cs da nl en et fi fr de el hu it lv lt mt pl pt ro sk sl es sv ru uk';
 const whisper = 'en zh de es ru ko fr ja pt tr pl ca nl ar sv it id hi fi vi he uk el ms cs ro da hu ta no th ur hr bg lt la mi ml cy sk te fa lv bn sr az sl kn et mk br eu is hy ne mn bs kk sq sw gl mr pa si km sn yo so af oc ka be tg sd gu am yi lo uz fo ht ps tk nn mt sa lb my bo tl mg as tt haw ln ha ba jw su';
@@ -88,31 +92,36 @@ export function LocalSttFields({ catalog, languageField, compact = false }: {
     const { t } = useI18n();
     const saved = useConfigStore(state => state.sttLocalModel);
     const select = useConfigStore(state => state.setSttLocalModel);
-    const selected = LOCAL_STT_MODELS.find(m => m.id === saved)
-        ?? LOCAL_STT_MODELS.find(m => m.id === catalog.activeModel) ?? LOCAL_STT_MODELS[1];
-    const models = LOCAL_STT_MODELS.map(entry => {
+    const offline = catalog.recognition.some(m => m.offline);
+    const installedNative = nativeModels.filter(entry => catalog.recognition.some(m => m.id === entry.id && m.offline && m.installed));
+    const entries = [...installedNative, ...LOCAL_STT_MODELS.filter(entry => !offline || catalog.recognition.some(m => m.id === entry.id))];
+    const selected = entries.find(m => m.id === saved)
+        ?? entries.find(m => m.id === catalog.activeModel) ?? (offline ? entries[0] : undefined) ?? LOCAL_STT_MODELS[1];
+    const models = entries.map(entry => {
         const status = catalog.recognition.find(m => m.id === entry.id);
         return {
             ...entry, installed: false, downloading: false, downloadError: null, downloadProgress: null, ...status,
             description: t(entry.labelKey), languages: recognitionLanguages(entry.id),
+            externallyManaged: installedNative.some(m => m.id === entry.id),
             recommendation: entry.badgeKey ? t(entry.badgeKey) : undefined,
         };
     });
+    const needsSelection = offline && !models.some(m => m.id === saved && m.installed);
     if (compact) return (
         <div className="min-w-0">
-            <Select value={selected.id} onValueChange={id => { if (id) select(id); }}>
+            <Select value={needsSelection ? '' : selected.id} onValueChange={id => { if (id) select(id); }}>
                 <SelectTrigger className="h-7 w-fit min-w-0 max-w-full" aria-label={t('settings.voice.page.recognition')}>
-                    <SelectValue>{t(selected.labelKey)}</SelectValue>
+                    <SelectValue>{needsSelection ? t('settings.agents.modelSelector.title') : t(selected.labelKey)}</SelectValue>
                 </SelectTrigger>
                 <SelectContent>
-                    {models.filter(m => m.installed || m.id === selected.id).map(m =>
+                    {models.filter(m => m.installed || (!offline && m.id === selected.id)).map(m =>
                         <SelectItem key={m.id} value={m.id}>{m.description}</SelectItem>)}
                 </SelectContent>
             </Select>
         </div>
     );
     return <>
-        <VoiceModelList models={models} selected={selected.id} onSelect={select} request={catalog.request} requestingId={catalog.requestingId} />
+        <VoiceModelList models={models} selected={offline ? saved : selected.id} onSelect={select} request={catalog.request} requestingId={catalog.requestingId} />
         {selected.languageHint && languageField}
     </>;
 }

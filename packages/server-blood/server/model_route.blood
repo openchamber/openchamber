@@ -1,0 +1,83 @@
+namespace server
+
+priv fn model_providers(models: std.json.Value, providers: std.json.Value) -> std.json.Value {
+    let enabled: Vec<str> = []
+    for i in 0..models.len() {
+        let row = models.at_view(i) ?? continue
+        let id = field_text(row,"providerID")
+        if !id.is_empty() && !model_public(row) && (row.get("enabled") ?? .Null) != .Bool(false) && !enabled.contains(id) { enabled.push(id) }
+    }
+    let ids: Vec<str> = []
+    for i in 0..providers.len() {
+        let id = field_text(providers.at_view(i) ?? continue,"id")
+        if enabled.contains(id) && !ids.contains(id) { ids.push(id) }
+    }
+    for id in enabled { if !ids.contains(id) { ids.push(id.clone()) } }
+    std.json.Value.parse(std.json.encode(ids)) ?? .Null
+}
+
+priv fn model_info(config: Access, settings: std.json.Value, input: std.json.Value) -> (u16,std.json.Value)
+    needs { http.Client, std.sys.Clock } {
+    let (status,models) = model_catalog(config)
+    if status != 200 { return (status,models) }
+    let (choice,denied) = model_resolve(config,settings,input,models)
+    if !denied.is_null() { return (403,denied) }
+    let title = model_title(settings)
+    let available = !choice.id.is_empty() && config.upstream != 0
+    let titles = available || (config.upstream != 0 && !title.id.is_empty() && !model_public(model_find(models,title)))
+    let (code,providers) = model_wire(config,"/api/provider",.None,10000)
+    if code == 403 { return (code,providers) }
+    let result = std.json.object()
+    result.push("available",.Bool(available))
+    result.push("titlesAvailable",.Bool(titles))
+    result.push("model",if available { model_description(choice,model_find(models,choice),0) } else { .Null })
+    result.push("authenticatedProviders",model_providers(models,providers.get("data") ?? .Null))
+    (200,result.finish())
+}
+
+priv fn model_settings(config: Access, reader: std.sync.Mutex<ocsettings.Reader>) -> Option<std.json.Value> needs { std.sys.Fs } {
+    let snapshot = reader.with { mut state =>
+        state.read(ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() })
+    }
+    if snapshot.settings == .Unavailable || snapshot.preferences == .Unavailable || snapshot.settings == .Invalid || snapshot.preferences == .Invalid { return .None }
+    try std.json.Value.parse(snapshot.json)
+}
+
+priv fn model_route(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response needs { http.Client, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    if !call_live(pages,meta) { return problem(401,"Unauthorized") }
+    if !valid_profile(config) { return problem(503,"Private profile unavailable") }
+    let settings = model_settings(config,reader) ?? return problem(503,"Settings unavailable")
+    let input = std.json.object()
+    let invalid = problem(400,"Invalid request")
+    let denied = problem(403,"Directory not authorized")
+    let query = request_query(std.text.from_utf8_slice(req.query()) ?? return invalid) ?? return invalid
+    for (key,value) in query {
+        if key == "directory" && !value.trim().is_empty() && value.trim() != config.root { return denied }
+        if meta.route_id == 881 {
+            if key == "providerID" { input.push("preferredProviderID",.Str(value.clone())) }
+            if key == "modelID" { input.push("preferredModelID",.Str(value.clone())) }
+        }
+    }
+    if meta.route_id == 882 {
+        let body = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? return invalid)
+        if !answer_unique(body) { return invalid }
+        let dir = field_text(body,"directory").trim()
+        if !dir.is_empty() && dir != config.root { return denied }
+        for key in ["prompt","system","maxOutputTokens","preferredProviderID","preferredModelID"] {
+            if body.get_view(key) is .Some(value) { input.push(key,value.to_owned()) }
+        }
+        let title = model_title(settings)
+        if field_text(body,"purpose") == "session-title" && !title.id.is_empty() {
+            input.push("model",.Str("${title.provider}/${title.id}"))
+            input.push("variant",.Str(title.variant.clone()))
+        } else { input.push("model",.Str(field_text(body,"model"))) }
+    }
+    if refusal(config,config.root,false) is .Some(reply) { return reply }
+    let data = input.finish()
+    if !answer_unique(data) { return invalid }
+    let (status,response) = if meta.route_id == 881 { model_info(config,settings,data) } else { model_generate(config,settings,data) }
+    if !call_live(pages,meta) { return problem(401,"Unauthorized") }
+    if refusal(config,config.root,false) is .Some(reply) { return reply }
+    json(status,response.encode())
+}

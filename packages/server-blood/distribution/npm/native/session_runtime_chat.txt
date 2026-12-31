@@ -1,0 +1,9 @@
+sessionRuntime.chatOwner sr_chat_owner call
+sessionRuntime.chatEvent sr_chat_event call
+sessionRuntime.chatFork sr_chat_fork call
+sessionRuntime.chatPage sr_chat_page call
+sessionRuntime.chatReferenced sr_chat_referenced call
+sessionRuntime.chatIdentity sr_chat_identity call
+sessionRuntime.chatTarget sr_chat_target call
+sessionRuntime.chatCurrent sr_chat_current call
+sessionRuntime.chatCommit sr_chat_commit call

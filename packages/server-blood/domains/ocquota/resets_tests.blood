@@ -1,0 +1,17 @@
+namespace ocquota
+
+test "reset selects a usable grant of the confirmed kind and keeps independent uncertain claims" {
+    let doc = std.json.Value.parse(r#"{"cedar_ember":{"next_grant_id":"second","grants":[{"id":"first","clears":["seven_day"],"resets_left":1,"usable_now":true},{"id":"second","clears":["seven_day"],"resets_left":2,"usable_now":true},{"id":"other","clears":["seven_day_overage_included"],"resets_left":1,"usable_now":true}]}}"#)?
+    let at = At { ms: 1000, offset: 0 }
+    assert(claude_grant(doc, "weekly", "", at) == "second")
+    assert(claude_grant(doc, "general", "", at).is_empty())
+    let list = reset_list("claude", "marker", doc, .Null, at)
+    assert(list.contains("\"count\":3") && !list.contains("second"))
+    let r = Registry.new()
+    assert(r.claim_id("a", "1", 1) == "1")
+    assert(r.claim_id("b", "2", 2) == "2")
+    assert(r.claim_id("a", "3", 600000) == "1")
+    assert(r.claim_id("a", "4", 600001) == "4")
+    r.settle("b")
+    assert(r.claim_id("b", "5", 600001) == "5")
+}

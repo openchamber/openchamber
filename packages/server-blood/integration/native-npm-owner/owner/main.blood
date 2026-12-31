@@ -1,0 +1,207 @@
+namespace npmowner
+
+// The launcher grants this process a private install root. Neither the
+// profile's update catalog nor requests on fd 3 can supply archive paths.
+priv extern service Linux {
+    fn init(root:[u8], profile:[u8], registry:i32) -> i32 = "npmio_init"
+    fn canonical(path:[u8], mut out:[u8]) -> u64 = "npmio_canonical"
+    fn private_dir(path:[u8]) -> i32 = "npmio_directory"
+    fn executable(path:[u8]) -> i32 = "npmio_executable"
+    fn marker(failed:i32) -> i32 = "npmio_marker"
+    fn temp(mut out:[u8]) -> u64 = "npmio_temp"
+    fn snapshot(file:[u8], sha:[u8]) -> i32 = "npmio_snapshot"
+    fn install(spec:[u8], view:i32) -> i32 = "npmio_install"
+    fn feed(body:[u8]) -> i32 = "npmio_feed"
+    fn exchange() -> i32 = "npmio_exchange"
+    fn lock(take:i32) -> i32 = "npmio_lock"
+    fn link(component:[u8], sha:[u8]) -> i32 = "npmio_link"
+    fn keep() = "npmio_keep"
+    fn finish() = "npmio_finish"
+    fn wait(ms:u64) -> i32 = "npmio_wait"
+    fn discard() -> i32 = "npmio_discard"
+    fn select() -> i32 = "npmio_select"
+    fn start(pkg:[u8], version:[u8], port:u64, mode:i32) -> u64 = "npmio_start"
+    fn probe(port:u64, mut out:[u8]) -> u64 = "npmio_probe"
+    fn stop() -> i32 = "npmio_stop"
+    fn next(mut out:[u8]) -> u64 = "npmio_next"
+    fn answer(accept:i32) -> i32 = "npmio_answer"
+    fn live() -> i32 = "npmio_live"
+}
+
+priv struct Owner {
+    root: str
+    prefix: str
+    version: str
+    port: u64
+    mode: i32
+}
+
+priv fn field(doc:std.json.Value, key:str) -> str {
+    let value = doc.get(key) ?? return ""
+    let .Some(s) = value.as_str() else { return "" }
+    s.clone()
+}
+
+priv fn read(path:str) -> std.json.Value needs { std.sys.Fs } {
+    let data = std.sys.Fs.read_regular_bounded_nofollow(path, 1048576) ?? return .Null
+    std.json.Value.parse_bytes(data) ?? .Null
+}
+
+priv fn canonical(path:str) -> str needs { Linux } {
+    let buf = std.bytes.Bytes.zeroed(4096)
+    let n = Linux.canonical(path,mut buf.slice_mut(0,4096))
+    std.text.from_utf8_slice(buf.slice_mut(0,n)) ?? ""
+}
+
+priv fn digits(s:str) -> bool {
+    if s.is_empty() { return false }
+    for c in s.chars() { if c < 48 || c > 57 { return false } }
+    true
+}
+
+priv fn valid(version:str) -> bool {
+    let parts = version.split("-canary.")
+    if parts.len() > 2 || "@openchamber/native@$version".len() > 128 { return false }
+    for i in 0..parts.len() {
+        let nums = parts[i].split(".")
+        if nums.len() != 3-i { return false }
+        for num in nums { if !digits(num) { return false } }
+    }
+    true
+}
+
+priv fn package_dir(prefix:str) -> str { "$prefix/lib/node_modules/@openchamber/native" }
+
+priv fn installed(prefix:str) -> str needs { Linux, std.sys.Fs } {
+    if Linux.private_dir(prefix) != 1 { return "" }
+    let pkg = package_dir(prefix)
+    let bin = "$pkg/bin/openchamber-server"
+    if canonical(bin) != bin || Linux.executable(bin) != 1 { return "" }
+    let doc = read("$pkg/package.json")
+    let version = field(doc,"version")
+    if field(doc,"name") != "@openchamber/native" || !valid(version) { return "" }
+    version
+}
+
+priv fn owns(o:Owner) -> bool needs { Linux, std.sys.Fs } {
+    canonical("${o.root}/current") == o.prefix && installed(o.prefix) == o.version
+}
+
+priv fn launch(o:Owner, prefix:str, version:str) -> u64 needs { Linux, std.sys.Fs } {
+    if installed(prefix) != version { return 0 }
+    probe(package_dir(prefix),version,o.port,o.mode)
+}
+
+priv fn probe(pkg:str, version:str, expected:u64, mode:i32) -> u64 needs { Linux } {
+    let port = Linux.start(pkg,version,expected,mode)
+    if port == 0 { return 0 }
+    let buf = std.bytes.Bytes.zeroed(1048576)
+    let n = Linux.probe(port,mut buf.slice_mut(0,1048576))
+    let doc = std.json.Value.parse_bytes(buf.slice_mut(0,n)) ?? .Null
+    if field(doc,"currentVersion") == version { return port }
+    Linux.stop()
+    0
+}
+
+priv fn stage(pin:std.json.Value) -> str needs { Linux, std.sys.Fs } {
+    let buf = std.bytes.Bytes.zeroed(4096)
+    let n = Linux.temp(mut buf.slice_mut(0,4096))
+    if n == 0 { return "" }
+    let next = std.text.from_utf8_slice(buf.slice_mut(0,n)) ?? return ""
+    if Linux.snapshot(field(pin,"file"),field(pin,"sha256")) != 1 { return "" }
+    if Linux.install("",0) != 1 || Linux.wait(300000) != 1 { return "" }
+    if installed(next) != field(pin,"version") { return "" }
+    next
+}
+
+priv fn update(mut o:Owner, pin:std.json.Value) -> bool needs { Linux, std.sys.Fs, std.sys.Stdio } {
+    let version = field(pin,"version")
+    let next = stage(pin)
+    let stopped = false
+    let failure = "stage"
+    if !next.is_empty() { failure = "ownership" }
+    if !next.is_empty() && Linux.live() == 1 && owns(o) {
+        if o.mode == 1 {
+            Linux.stop()
+            stopped = true
+        }
+        failure = "restart"
+        if !stopped || launch(o,next,version) == o.port {
+            failure = "select"
+            if Linux.live() == 1 && owns(o) && Linux.select() == 1 {
+                if stopped {
+                    o.prefix = next
+                    o.version = version
+                }
+                return true
+            }
+            if stopped { Linux.stop() }
+        }
+    }
+    std.sys.Stdio.eprintln("Update failed during $failure")
+    if Linux.discard() != 1 { std.sys.Stdio.eprintln("Could not discard update prefix") }
+    if Linux.marker(1) != 1 { std.sys.Stdio.eprintln("Could not record update failure") }
+    !stopped || (Linux.live() == 1 && owns(o) && launch(o,o.prefix,o.version) == o.port)
+}
+
+priv fn run() -> u8 needs { Linux, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() != 1 && args.len() != 3 { return 78 }
+    let port:u64 = 0
+    if args.len() == 3 {
+        if args[1] != "--port" || !digits(args[2]) { return 78 }
+        port = std.num.parse_u64(args[2]) ?? return 78
+        if port > 65535 { return 78 }
+    }
+    let pkg = args[0]
+    let root = canonical("$pkg/../../../../..")
+    let profile = std.sys.Env.var("OPENCHAMBER_LOCAL_PROFILE") ?? return 78
+    if pkg.contains("/lib/node_modules/@openchamber/web/node_modules/@openchamber/web-linux-") {
+        return registry(pkg,profile,port)
+    }
+    if root.is_empty() || Linux.init(root,profile,0) != 1 { return 78 }
+    let prefix = canonical("$root/current")
+    if !prefix.starts_with("$root/release-") || prefix[root.len()+1..prefix.len()].contains("/") ||
+        package_dir(prefix) != pkg { return 78 }
+    let config = read("$root/owner.json")
+    let mode:i32 = match field(config,"mode") {
+        "cli" => 1, "container" => 2, "foreground" => 3, _ => return 78,
+    }
+    let pins = config.get("releases") ?? return 78
+    if !pins.is_array() { return 78 }
+    let releases = Map.new<str,std.json.Value>()
+    for i in 0..pins.len() {
+        let .Some(pin) = pins.at_view(i) else { return 78 }
+        let v = field(pin,"version")
+        let spec = "@openchamber/native@$v"
+        if !valid(v) || releases.contains(spec) { return 78 }
+        releases.insert(spec,pin.to_owned())
+    }
+    let version = installed(prefix)
+    if version.is_empty() { return 78 }
+    let o = Owner { root, prefix, version, port, mode }
+    o.port = launch(o,o.prefix,o.version)
+    if o.port == 0 { return 1 }
+    defer { Linux.stop() }
+    std.sys.Stdio.eprintln("Listening on http://127.0.0.1:${o.port}")
+    let buf = std.bytes.Bytes.zeroed(128)
+    while Linux.live() == 1 {
+        let n = Linux.next(mut buf.slice_mut(0,128))
+        if n == 0 { break }
+        let request = std.text.from_utf8_slice(buf.slice_mut(0,n)) ?? ""
+        if mode != 3 && owns(o) && Linux.live() == 1 {
+            if releases.lookup(request) is .Some(pin) {
+                if Linux.marker(0) == 1 {
+                    if Linux.answer(1) != 1 || !update(mut o,pin) { return 1 }
+                    continue
+                }
+            }
+        }
+        if Linux.answer(0) != 1 { return 1 }
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Linux } { run() }
+}

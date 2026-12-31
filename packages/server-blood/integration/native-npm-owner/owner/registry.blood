@@ -1,0 +1,122 @@
+namespace npmowner
+
+// Each check pins the public package integrity and the platform CLI hash.
+// The web process can request a channel or accept a pin, never supply one.
+priv struct Release {
+    version: str = ""
+    integrity: str = ""
+    cli: str = ""
+    engine: str = ""
+}
+
+priv fn temp() -> str needs { Linux } {
+    let bytes = std.bytes.Bytes.zeroed(4096)
+    let n = Linux.temp(mut bytes.slice_mut(0,4096))
+    std.text.from_utf8_slice(bytes.slice_mut(0,n)) ?? ""
+}
+
+priv fn resolve(tag:str, component:str) -> Release needs { Linux, std.sys.Fs } {
+    let path = temp()
+    if path.is_empty() { return Release {} }
+    defer { Linux.discard() }
+    if Linux.install("@openchamber/web@$tag",1) != 1 || Linux.wait(11000) != 1 { return Release {} }
+    let doc = read("$path/metadata")
+    let version = field(doc,"version")
+    let integrity = field(doc.get("dist") ?? .Null,"integrity")
+    let cli = field(doc.get("cliHashes") ?? .Null,component)
+    let engine = field(doc.get("engines") ?? .Null,"opencode")
+    if !valid(version) || !integrity.starts_with("sha512-") || integrity.len() != 95 ||
+        cli.len() != 64 || !engine.starts_with(">=") || !valid(engine[2..engine.len()]) ||
+        (tag == "latest" && version.contains("-")) { return Release {} }
+    Release { version, integrity, cli, engine }
+}
+
+priv fn current(scope:str, component:str) -> str needs { Linux, std.sys.Fs } {
+    let web = "$scope/web"
+    let pkg = "$web/node_modules/$component"
+    let doc = read("$web/package.json")
+    let native = read("$pkg/package.json")
+    let version = field(doc,"version")
+    if !valid(version) || field(doc,"name") != "@openchamber/web" ||
+        field(doc.get("optionalDependencies") ?? .Null,component) != version ||
+        field(native,"name") != component || field(native,"version") != version ||
+        canonical("$pkg/bin/openchamber-server") != "$pkg/bin/openchamber-server" ||
+        canonical("$web/bin/openchamber.exe") != "$pkg/bin/openchamber" { return "" }
+    version
+}
+
+priv fn prepare(pin:Release, component:str) -> bool needs { Linux, std.sys.Fs } {
+    let path = temp()
+    if path.is_empty() || Linux.install("@openchamber/web@${pin.version}",0) != 1 ||
+        Linux.wait(300000) != 1 { return false }
+    let lock = read("$path/lib/package-lock.json")
+    let packages = lock.get("packages") ?? return false
+    let web = packages.get("node_modules/@openchamber/web") ?? return false
+    let scope = "$path/lib/node_modules/@openchamber"
+    field(web,"integrity") == pin.integrity && Linux.link(component,pin.cli) == 1 &&
+        current(scope,component) == pin.version
+}
+
+priv fn replace_global(mut o:Owner, pin:Release, component:str) -> bool needs { Linux, std.sys.Fs, std.sys.Stdio } {
+    defer { Linux.lock(0) }
+    if prepare(pin,component) && Linux.live() == 1 && current(o.root,component) == o.version {
+        Linux.stop()
+        if Linux.exchange() == 1 {
+            if probe(o.prefix,pin.version,o.port,4) == o.port {
+                Linux.keep()
+                o.version = pin.version.clone()
+                return true
+            }
+            if Linux.exchange() != 1 {
+                std.sys.Stdio.eprintln("Cannot restore the previous npm package. Its installation has been retained.")
+                Linux.marker(1)
+                return false
+            }
+        }
+        Linux.marker(1)
+        Linux.discard()
+        return Linux.live() == 1 && current(o.root,component) == o.version && probe(o.prefix,o.version,o.port,4) == o.port
+    }
+    Linux.marker(1)
+    Linux.discard()
+    true
+}
+
+priv fn registry(pkg:str, profile:str, port:u64) -> u8 needs { Linux, std.sys.Fs, std.sys.Stdio } {
+    let scope = canonical("$pkg/../../../..")
+    let component = if pkg.ends_with("/web-linux-arm64") { "@openchamber/web-linux-arm64" } else { "@openchamber/web-linux-x64" }
+    if scope.is_empty() || !scope.ends_with("/lib/node_modules/@openchamber") ||
+        pkg != "$scope/web/node_modules/$component" || profile.starts_with("$scope/") ||
+        scope.starts_with("$profile/") || canonical("$scope/../../../bin/openchamber") != "$pkg/bin/openchamber" ||
+        Linux.init(scope,profile,1) != 1 { return 78 }
+    let version = current(scope,component)
+    if version.is_empty() { return 78 }
+    let o = Owner { root:scope, prefix:pkg.clone(), version, port, mode:4 }
+    o.port = probe(pkg,o.version,port,4)
+    if o.port == 0 { return 1 }
+    defer { Linux.stop(); Linux.finish() }
+    std.sys.Stdio.eprintln("Listening on http://127.0.0.1:${o.port}")
+    let buf = std.bytes.Bytes.zeroed(128)
+    let pin = Release {}
+    while Linux.live() == 1 {
+        let n = Linux.next(mut buf.slice_mut(0,128))
+        if n == 0 { break }
+        let request = std.text.from_utf8_slice(buf.slice_mut(0,n)) ?? ""
+        if request == "latest" || request == "canary" {
+            pin = resolve(request,component)
+            let v = pin.version
+            let body = if v.is_empty() { "{}" } else {
+                "{\"tags\":{\"$request\":\"$v\"},\"requirements\":{\"$v\":\"${pin.engine}\"}}"
+            }
+            if Linux.feed(body) != 1 { return 1 }
+            continue
+        }
+        if !pin.version.is_empty() && request == "@openchamber/web@${pin.version}" &&
+            pin.version != o.version && current(o.root,component) == o.version &&
+            Linux.marker(0) == 1 && Linux.lock(1) == 1 {
+            if Linux.answer(1) != 1 || !replace_global(mut o,pin,component) { return 1 }
+            pin = Release {}
+        } else if Linux.answer(0) != 1 { return 1 }
+    }
+    0
+}

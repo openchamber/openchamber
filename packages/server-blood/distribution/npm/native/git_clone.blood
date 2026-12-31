@@ -1,0 +1,43 @@
+namespace core
+
+pub fn git_reference_tips(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let tips: Vec<u64> = []
+    let regex = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?,
+        [c.string(r"^([0-9a-f]{40}(?:[0-9a-f]{24})?)\trefs/heads/\S+\r?$")?])?
+    for row in c.text(c.arg(0))?.split("\n") {
+        let hit = c.method(regex, "exec", [c.string(row)?])?
+        if git_present(c, hit)? { tips.push(core.napi.js_at(c.env, hit, 1)?) }
+        if tips.len() == 64 { break }
+    }
+    core.napi.js_list(c.env, tips)?
+}
+
+pub fn git_clone_invocation(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let object = core.napi.js_global(c.env, "Object")?
+    let context = c.method(object, "assign", [c.object()?, c.arg(0)])?
+    let env = c.method(object, "assign", [c.object()?, c.get(context, "env")?])?
+    c.set(context, "env", env)?
+    c.set(env, "GIT_LFS_SKIP_SMUDGE", c.string("1")?)?
+    let args: Vec<u64> = []
+    let store = c.arg(3)
+    if git_present(c, store)? {
+        for key in ["GIT_NO_REPLACE_OBJECTS", "GIT_NO_LAZY_FETCH"] { c.set(env, key, c.string("1")?)? }
+        let tips = c.text(c.method(c.arg(4), "join", [c.string("\\n")?])?)?
+        for value in ["-c", "fetch.negotiationAlgorithm=noop", "-c", "core.alternateRefsCommand=printf '$tips\\n'"] { args.push(c.string(value)?) }
+        let secrets = c.method(c.get(context, "secrets")?, "concat", [store, c.arg(2)])?
+        c.set(context, "secrets", secrets)?
+    }
+    for value in ["clone", "--no-checkout", "--no-tags"] { args.push(c.string(value)?) }
+    if git_present(c, store)? {
+        args.push(c.string("--reference-if-able")?)
+        args.push(store)
+        args.push(c.string("--dissociate")?)
+    }
+    args.push(c.string("--")?)
+    args.push(c.arg(1))
+    args.push(c.arg(2))
+    let result = c.object()?
+    c.set(result, "args", core.napi.js_list(c.env, args)?)?
+    c.set(result, "context", context)?
+    result
+}

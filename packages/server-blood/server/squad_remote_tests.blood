@@ -1,0 +1,44 @@
+namespace server
+
+test "a coordinator requires peer support again before follow-up while a member uses the old envelope" {
+    let status = std.json.Value.parse(r#"{"capabilities":["node.squad.v1","node.squad.coordinator.v2"]}"#)?
+    assert(squad_remote_capability(status,false,"Build") == "")
+    assert(squad_remote_capability(status,true,"Build").contains("Update OpenChamber"))
+    let current = std.json.Value.parse(r#"{"capabilities":["node.squad.v1","node.squad.coordinator.v3"]}"#)?
+    assert(squad_remote_capability(current,true,"Build") == "")
+    for action in ["workflow-agent.start","workflow-agent.follow-up","workflow-agent.attach"] {
+        for manager in [true,false] {
+            let input = squad_fields([("runId",.Str("pool_build")),("coordinator",.Bool(manager))])
+            let wire = squad_remote_wire(action,input)
+            let version = if manager { "node.squad.coordinator.v3" } else { "node.squad.v1" }
+            let actual = field_text(wire,"action")
+            if action.ends_with("attach") { assert(actual == action) }
+            else { assert(actual == version) }
+            assert(queue_value(squad_unwrap(wire),"input") == input)
+        }
+    }
+}
+
+test "a remote worker cannot attach through another hub, squad, task, coordinator role or obsolete claim" {
+    let turn = MachineTurn { owner:"hub",directory:"/repo",session:"ses_work",run:"pool_team",agent:"review",
+        coordinator:true,request:"claim",fingerprint:"request",baseline:"",schema:"" }
+    let link = std.json.Value.parse(r#"{"kind":"workflow-agent","parentKind":"run","parentID":"pool_team","remoteOwner":"hub"}"#)?
+    let metadata = squad_fields([("openchamber",lead_merge(link,squad_claim_fields(turn)))])
+    let row = squad_fields([("metadata",metadata)])
+    assert(squad_claim_matches(row,turn))
+    let wrong = turn.clone()
+    wrong.owner = "other"
+    assert(!squad_claim_matches(row,wrong))
+    wrong = turn.clone()
+    wrong.run = "pool_other"
+    assert(!squad_claim_matches(row,wrong))
+    wrong = turn.clone()
+    wrong.agent = "other"
+    assert(!squad_claim_matches(row,wrong))
+    wrong = turn.clone()
+    wrong.coordinator = false
+    assert(!squad_claim_matches(row,wrong))
+    wrong = turn.clone()
+    wrong.request = "old"
+    assert(!squad_claim_matches(row,wrong))
+}

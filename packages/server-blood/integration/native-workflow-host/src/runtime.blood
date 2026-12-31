@@ -1,0 +1,398 @@
+namespace wfhost
+
+// Keys with a colon prefix are private notes, never names of the program:
+// ":lanes", ":lane:ID" and ":swap:ID" belong to lane_order(), ":job:ID" is a released
+// round, which the journal drops at the next pause. Those with ":taken" belong
+// to takeover(). ":hits" and ":shift" exist only while retrace.blood.in repeats a run.
+// pc points to the durable call while parked. All host accounting, including
+// the occurrence hash, has already happened when pending is nonempty.
+@derive(std.Json)
+priv struct Continuation {
+    pc: u64
+    seq: u64
+    cursor: u64
+    phase: str
+    pending: str
+    locals: Map<str,str>
+    counts: Map<str,u64>
+}
+
+priv fn occurrence(mut state: Continuation, kind: str, data: str) -> u64 {
+    let key = "$kind:${hash(data)}"
+    let n = (state.counts.get(key) ?? 0)+1
+    state.counts.insert(move key,n)
+    state.seq += 1
+    n
+}
+
+priv fn choices(options: std.json.Value) -> str fails { Failure } {
+    if !has(options,"choices") { return "null" }
+    let items = field(options,"choices")
+    let reason = "TypeError: choices is a list of 1 to 12 answers of at most 200 characters"
+    if items.len() == 0 { fail .Reject(move reason) }
+    let labels = titles(items,12,200,reason)?
+    let unique: Set<str> = Set.new()
+    for label in labels {
+        if !unique.insert(label.clone()) { fail .Reject("TypeError: choices must differ from each other") }
+    }
+    std.json.encode(labels)
+}
+
+priv fn payload(mut state: Continuation, op: str, first: str, second: str) -> str fails { Failure } {
+    if op == "nextJob" {
+        let index = state.cursor
+        state.cursor += 1
+        return "$index"
+    }
+    let prompt = (std.json.Value.parse(first) ?? std.json.Value.Null).as_str() ?? ""
+    let clean = prompt.trim()
+    let options = if second == "" || second == "null" { "{}" } else { external(second)? }
+    let given = std.json.Value.parse(options) ?? fail .Channel
+    let phase = state.phase.clone()
+    let fields = ""
+    let key = ""
+    if op == "ask" {
+        if clean == "" || units(prompt) > 2000 {
+            fail .Reject("TypeError: ask(question, { choices }) needs a question of at most 2000 characters")
+        }
+        let labels = choices(given)?
+        key = "[${q(clean)},$labels]"
+        fields = "\"question\":${q(clean)},\"choices\":$labels"
+    } else if op == "agent" {
+        if clean == "" { fail .Reject("TypeError: agent(prompt, options) needs a non-empty prompt string") }
+        for name in ["id","forkFrom"] {
+            let value = text(given,name).trim()
+            if has(given,name) && (value == "" || units(value) > 120) {
+                fail .Reject("$name must be a non-empty string of at most 120 characters")
+            }
+        }
+        let own = text(given,"phase").trim()
+        if own != "" { phase = q(own) }
+        key = "[${q(prompt)},$options]"
+        fields = "\"prompt\":${q(prompt)},\"options\":$options"
+    } else if op == "reply" {
+        if clean == "" || units(clean) > 60000 {
+            fail .Reject("TypeError: reply(text) needs a non-empty text of at most 60000 characters")
+        }
+        key = clean.clone()
+        fields = "\"text\":${q(clean)}"
+    } else { fail .Channel }
+    let count = occurrence(mut state,op,key)
+    "{$fields,\"phase\":$phase,\"occurrence\":$count}"
+}
+
+priv fn step_value(mut state: Continuation, name: str, node: std.json.Value, steps: Map<str,str>,
+    mut changes: Vec<str>, mut remaining: u64) -> str needs { Nesting, std.sys.Clock } fails { Failure } {
+    let title = ((std.json.Value.parse(name) ?? std.json.Value.Null).as_str() ?? "").trim()
+    if title == "" { fail .Reject("TypeError: step(name, fn) needs a non-empty name") }
+    let n = occurrence(mut state,"step",title)
+    let key = "step-${hash(title)}-$n"
+    state.seq += 1
+    if steps.get_view(key) is .Some(value) {
+        // Only a retrace counts these. See retrace.blood.in.
+        if state.counts.lookup(":hits") is .Some(hits) { state.counts.insert(":hits",hits+1) }
+        return js_data(std.json.Value.parse(value) ?? fail .Channel)?
+    }
+    let started = now()
+    state.seq += 2
+    let attrs = "\"key\":\"$key\",\"name\":${q(title)},\"phase\":${state.phase},\"startedAt\":$started"
+    let result = expr(node,state,mut remaining) catch {
+        Failure.Channel => fail .Channel,
+        Failure.Reject(reason) => {
+            let error = error_message(reason)
+            changes.push("{\"type\":\"step\",\"step\":{$attrs,\"endedAt\":${now()},\"state\":\"failed\",\"error\":${q(error)}}}")
+            fail .Reject(move reason)
+        },
+    }
+    let value = external(result)?
+    changes.push("{\"type\":\"step\",\"step\":{$attrs,\"endedAt\":${now()},\"state\":\"completed\",\"result\":$value}}")
+    move value
+}
+
+priv fn instruction(mut state: Continuation, item: std.json.Value, id: str, steps: Map<str,str>,
+    answers: Map<str,str>, mut changes: Vec<str>, mut remaining: u64, mut memo: Memo) -> str needs { Nesting, std.sys.Clock } fails { Failure } {
+    let op = text(item,"op")
+    if op == "pipeline" {
+        return pipeline_batch(mut state,item,id,answers,mut changes,mut remaining)?
+    }
+    if op == "parallel" {
+        return parallel_batch(mut state,item,id,answers,mut changes,mut remaining)?
+    }
+    if state.pending == "" {
+        let args = field(item,"args")
+        if op == "forOf" { return next_element(mut state,args,mut remaining)? }
+        if op == "next" || op == "breakFor" { return "" }
+        if op == "append" { return append_values(mut state,item,mut remaining)? }
+        if op == "collect" { return collect_values(mut state,item,mut remaining)? }
+        // The finalizer stores a returned value, but nothing can read it.
+        let last = op == "value" && field(item,"ret") == std.json.Value.Bool(true)
+        let note = memo_key(mut memo,state,args)
+        let room = remaining
+        let known = recall(mut memo,note,mut remaining)
+        // Whether the rules matter has to be known for this operand alone.
+        if note != "" { let _ = met_special(mut memo) }
+        memo.now = false
+        let first = if known is .Some(value) { value.clone() } else if last && text(args.at(0) ?? .Null,"kind") == "chain" {
+            chain_value(args.at(0) ?? fail .Channel,state,mut remaining,false,true)?
+        } else if args.len() > 0 {
+            eval_value(args.at(0) ?? fail .Channel,state,mut remaining,op == "value" && text(item,"bind") != "")?
+        } else { "" }
+        if note != "" && known.is_none() {
+            let _ = met_special(mut memo)
+            keep(mut memo,note,first,room,remaining,memo.now)
+        }
+        if op == "throw" {
+            // The cause has no reader, but evaluating it can throw first.
+            if args.len() > 1 { let _ = expr(args.at(1) ?? fail .Channel,state,mut remaining)? }
+            fail thrown(item,first)?
+        }
+        if op == "endFinally" { return end_finally(mut state,item)? }
+        if op == "pattern" { return destructure(first)? }
+        if op == "missingSymbolFor" { fail .Reject("TypeError: Symbol.for is not a function.") }
+        if op == "try" {
+            open_try(mut state,item)
+            return ""
+        }
+        if op == "while" {
+            if !truthy(first)? { return "" }
+            enter_iteration(mut state)?
+            return "true"
+        }
+        if op == "constIncrement" {
+            // Conversion can throw before the write to a read-only binding.
+            let _ = as_js(first)?
+            let name = text(item,"name")
+            fail .Reject("TypeError: Cannot assign to constant '$name'.")
+        }
+        if op == "increment" { return increment_value(first)? }
+        if op == "value" || op == "branch" || op == "jump" { return move first }
+        if op == "phase" {
+            state.seq += 1
+            state.phase = q(as_js(first)?)
+            changes.push("{\"type\":\"phase\",\"title\":${state.phase}}")
+            return ""
+        }
+        if op == "log" {
+            state.seq += 1
+            let message = if first.starts_with("\"") { as_js(first)? } else { external(first)? }
+            changes.push("{\"type\":\"log\",\"message\":${q(truncate(message))}}")
+            return ""
+        }
+        if op == "step" {
+            return step_value(mut state,first,args.at(1) ?? fail .Channel,steps,mut changes,mut remaining)?
+        }
+        let second = if args.len() > 1 { expr(args.at(1) ?? fail .Channel,state,mut remaining)? } else { "" }
+        let record = durable_call(mut state,id,item,first,second)?
+        state.pending = move record
+    }
+    let record = std.json.Value.parse(state.pending) ?? fail .Channel
+    let key = text(record,"call")
+    if text(record,"op") != op || state.seq == 0 || key != "$id:${state.seq-1}" { fail .Channel }
+    let answer = answers.get(key) ?? return ""
+    if op == "nextJob" { state.locals.insert(":job:${state.seq-1}",answer.clone()) }
+    state.pending = ""
+    durable_result(op,answer)?
+}
+
+priv fn durable_call(mut state: Continuation, id: str, item: std.json.Value, first: str, second: str) -> str fails { Failure } {
+    let op = text(item,"op")
+    if state.counts.remove(":shift") is .Some(steps) { state.seq += steps*2 }
+    let data = payload(mut state,op,first,second)?
+    let call = q("$id:${state.seq}")
+    state.seq += 1
+    "{\"op\":\"$op\",\"call\":$call,\"payload\":$data}"
+}
+
+priv fn durable_result(op: str, answer: str) -> str fails { Failure } {
+    let result = std.json.Value.parse(answer) ?? fail .Channel
+    if op != "reply" { return js_data(result)? }
+    if field(result,"error") is .Str(message) { fail .Reject("Error: $message") }
+    if result.is_null() { fail .Reject("TypeError: Cannot read properties of null (reading 'error').") }
+    if !has(result,"url") { return "{}" }
+    "{\"url\":${field(result,"url").encode()}}"
+}
+
+// An older native VM would read the numbers behind nested undefined and NaN as
+// plain data. Version 2 makes it refuse such a state. Every other state keeps
+// version 1 and its former bytes.
+priv fn checkpoint_version(state: Continuation, record: str) -> u64 {
+    if !record.contains("e999") { return 1 }
+    let raws: Vec<str> = []
+    for key in state.locals.keys_view() {
+        let raw = state.locals.get(key) ?? ""
+        // The value of a return is external. A thrown value is not.
+        if key.starts_with(":finally:") { raw = text(std.json.Value.parse(raw) ?? .Null,"reason") }
+        raws.push(move raw)
+    }
+    let batch = std.json.decode<Pipeline>(state.pending) ?? Pipeline { original:[], stages:[], waiting:[],
+        slots:std.json.decode<Vec<BatchSlot>>(state.pending) ?? [] }
+    for raw in batch.original { raws.push(raw.clone()) }
+    for row in batch.slots {
+        raws.push(row.result.clone())
+        raws.push(row.failure.clone())
+    }
+    while !raws.is_empty() {
+        let raw = raws.pop() ?? break
+        if raw.starts_with(":throw:") { raw = raw[7..raw.len()].clone() }
+        if raw.starts_with(":array:") {
+            for item in local_items(raw) ?? [] { raws.push(item.clone()) }
+        } else if (raw.starts_with("{") || raw.starts_with("[")) && raw.contains("e999") &&
+            holds_special(std.json.Value.parse(raw) ?? .Null) { return 2 }
+    }
+    1
+}
+
+priv fn checkpoint(id: str, script: str, state: Continuation) -> str fails { Failure } {
+    let record = std.json.encode(state)
+    let version = checkpoint_version(state,record)
+    let digest = std.enc.hex_32(std.crypto.sha256("[${q(id)},${q(script)},$record]"))
+    let snapshot = "{\"nativeWorkflow\":$version,\"header\":{\"runId\":${q(id)},\"digest\":\"$digest\"},\"state\":$record}"
+    if snapshot.len() > 16777216 { fail .Reject("Workflow snapshot budget exceeded") }
+    move snapshot
+}
+
+// engine marks a failure that the engine would not have.
+priv struct Slice {
+    frame: str
+    engine: bool = false
+    // Without the engine the program could catch this failure.
+    caught: bool = false
+}
+
+priv fn native_run(request: std.json.Value, native: std.json.Value, saved: std.json.Value, paired: bool) -> Slice needs { Nesting, std.sys.Clock } fails { Failure } {
+    let body = field(native,"body")
+    let id = text(request,"runId")
+    let script = text(request,"script")
+    let state = Continuation { pc:0, seq:0, cursor:0, phase:"null", pending:"", locals:Map.new(), counts:Map.new() }
+    if saved.is_null() {
+        state.locals.insert("args",js_data(field(request,"args"))?)
+        if racing_calls(body) { state.counts.insert(":lanes",1) }
+    } else {
+        let wrong = "Snapshot belongs to another program"
+        state = std.json.decode<Continuation>(field(saved,"state").encode()) ?? fail .Reject(wrong.clone())
+        if state.pc >= body.len() || state.pending == "" || checkpoint(id,script,state)? != saved.encode() {
+            fail .Reject(move wrong)
+        }
+    }
+    let memo = Memo { taken:if saved.is_null() { Map.new() } else { takeover(body,state,id)? } }
+    let _ = Nesting.met()
+    native_walk(request,native,mut state,paired,lookup(field(request,"steps"),true),lookup(field(request,"answers"),false),.None,mut memo)?
+}
+
+// Leaves the parked state in place. pending stays empty after a final result.
+// A search needs only that state, so with a trace a park has no frame. It also
+// ends the slice as soon as the recorded run cannot have come this way.
+priv fn native_walk(request: std.json.Value, native: std.json.Value, mut state: Continuation, paired: bool,
+    steps: Map<str,str>, answers: Map<str,str>, trace: Option<view Trace>, mut memo: Memo) -> Slice needs { Nesting, std.sys.Clock } fails { Failure } {
+    let body = field(native,"body")
+    let id = text(request,"runId")
+    let script = text(request,"script")
+    // Removed again before every checkpoint.
+    if paired { state.counts.insert(":engine",1) }
+    let changes: Vec<str> = []
+    let remaining: u64 = 33554432
+    let executed = state.counts.get(":instructions") ?? 0
+    let result = "null"
+    let repeats: u64 = 0
+    while state.pc < body.len() {
+        if state.pending == "" {
+            if executed >= 65536 {
+                return Slice { frame:"{\"kind\":\"failed\",\"error\":\"Workflow instruction budget exceeded\",\"changes\":${list(changes)}}" }
+            }
+            executed += 1
+        }
+        let item = body.at(state.pc) ?? fail .Channel
+        // Only a closed run of identical literal logs carries a repeat count.
+        // Reject the whole frame before allocating events. Otherwise charge
+        // every occurrence through the normal instruction and value budgets.
+        if executed == 1 && field(item,"repeat").as_u64() is .Some(count) {
+            if count > 4096 { fail .Reject("Workflow event budget exceeded") }
+            repeats = count
+        }
+        let value = instruction(mut state,item,id,steps,answers,mut changes,mut remaining,mut memo) catch {
+            Failure.Channel => fail .Channel,
+            Failure.Reject(reason) => {
+                if changes.len() > 4096 { fail .Reject("Workflow event budget exceeded") }
+                // The original loop grammar has always failed here. Newer programs
+                // ran in the engine, which has no such limit.
+                let engine = engine_only(reason) || has(native,"freshOnly") && reason == "Workflow iterable limit exceeded" || paired && reason == PARSE_FAILURE
+                if !engine && recover(mut state,body,reason)? { continue }
+                return Slice { frame:"{\"kind\":\"failed\",\"error\":${q(uncaught(reason))},\"changes\":${list(changes)}}", engine, caught:parse_reason(reason) }
+            },
+        }
+        if changes.len() > 4096 { fail .Reject("Workflow event budget exceeded") }
+        if repeats > 0 {
+            repeats -= 1
+            if repeats > 0 { continue }
+        }
+        if state.pending != "" {
+            if has_loop(body)? { state.counts.insert(":instructions",executed) }
+            let _ = state.counts.shift_remove(":engine")
+            if memo.on { return Slice { frame:"" } }
+            if !memo.taken.is_empty() && Nesting.met() != 0 {
+                for key in memo.taken.keys_view() { state.counts.insert(key.clone(),memo.taken.get(key) ?? fail .Channel) }
+            }
+            if state.counts.contains(":taken") {
+                let open: Map<str,u64> = Map.new()
+                note_open(item,state,id,mut open)?
+                for key in open.keys_view() {
+                    let place = open.get(key) ?? 0
+                    if place > 0 { state.counts.insert(key.clone(),place) }
+                }
+            }
+            let snapshot = checkpoint(id,script,state)?
+            let op = text(item,"op")
+            let calls = if op == "parallel" || op == "pipeline" { value.clone() } else { "[${state.pending}]" }
+            return Slice { frame:"{\"kind\":\"park\",\"snapshot\":${q(snapshot)},\"calls\":$calls,\"changes\":${list(changes)}}" }
+        }
+        let resumed = text(item,"op") == "endFinally" && value != ""
+        if resumed || exits(item) {
+            let done = if resumed { std.json.decode<Completion>(value) ?? fail .Channel }
+                else { completion(item,value,state.pc)? }
+            if leave(mut state,body,done)? { continue }
+            if done.ret { result = done.value.clone(); break }
+            // Run the interrupted jump with its own loop bookkeeping.
+            if resumed { item = body.at(done.origin) ?? fail .Channel }
+        }
+        let op = text(item,"op")
+        if op == "next" {
+            let target = field(item,"target").as_u64() ?? fail .Channel
+            if target >= state.pc { fail .Channel }
+            let head = body.at(target) ?? fail .Channel
+            if !loop_header(text(head,"op")) || field(head,"target").as_u64() != .Some(state.pc+1) { fail .Channel }
+            state.pc = target
+            continue
+        }
+        if op == "jump" || op == "breakFor" || (op == "branch" && !truthy(value)?) || (loop_header(op) && value == "") {
+            if op == "forOf" { let _ = state.locals.remove(text(item,"bind")) }
+            let target = field(item,"target").as_u64() ?? fail .Channel
+            if target <= state.pc || target > body.len() { fail .Channel }
+            if op == "breakFor" {
+                let trailer = body.at(target-1) ?? fail .Channel
+                let header = field(trailer,"target").as_u64() ?? fail .Channel
+                let head = body.at(header) ?? fail .Channel
+                if text(trailer,"op") != "next" || text(head,"op") != "forOf" ||
+                    field(head,"target").as_u64() != .Some(target) { fail .Channel }
+                discard_iterator(mut state,header,head)
+            }
+            state.pc = target
+            continue
+        }
+        let name = text(item,"bind")
+        if name != "" && op != "try" {
+            let stored = if op == "forOf" && value == ":undefined" { "" } else { move value }
+            if trace is .Some(past) {
+                if !settled(past,state.pc,name,stored)? {
+                    memo.ruled = .Some(state.pc)
+                    return Slice { frame:"", engine:true }
+                }
+            }
+            state.locals.insert(move name,move stored)
+        }
+        state.pc += 1
+        if op == "pipeline" {
+            if trace is .Some(past) { if !foreseen(past,body,state,mut memo)? { return Slice { frame:"", engine:true } } }
+        }
+    }
+    Slice { frame:"{\"kind\":\"done\",\"value\":$result,\"changes\":${list(changes)}}" }
+}

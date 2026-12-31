@@ -1,0 +1,69 @@
+namespace server
+
+test "clearing a model keeps the session agent constraint" {
+    let task = std.json.Value.parse(r#"{"targetSessionId":"ses_one","execution":{"agent":"build","prompt":"read","useDefaults":false}}"#)?
+    assert(local_ready(task,std.json.Value.parse(r#"{"agent":"build","model":{"id":"session-default"}}"#)?))
+    assert(!local_ready(task,std.json.Value.parse(r#"{"agent":"plan"}"#)?))
+}
+
+test "a peer list is not proof of task ownership and only an explicit miss permits fallback" {
+    let ok = ocdispatch.Reply { status:200,json:r#"{"projectId":"p","taskId":"t"}"# }
+    assert(timer_probe_result(ok,"t","Builder") is .Ok(id) && id == "p")
+    assert(timer_probe_result(ok,"another","Builder") is .Err(reason) && reason.status == 409)
+    let old = ocdispatch.Reply { status:200,json:r#"{"tasks":[{"id":"t"}]}"# }
+    assert(timer_probe_result(old,"t","Builder") is .Err(reason) && reason.status == 409)
+    let denied = dispatch_failure(404,"Project not found")
+    assert(timer_probe_result(denied,"t","Builder") is .Err(reason) && reason.status == 404)
+    let absent = timer_failure(occaller.Failure { status:404,message:"Missing",code:"task_not_found" })
+    assert(timer_probe_result(absent,"t","Builder") is .Ok(id) && id.is_empty())
+}
+
+test "session checks accept neutral defaults but leave an explicit, isolated or remote target alone" {
+    let input = std.json.Value.parse(r#"{"check":"date","checkOnChange":false,"runInWorktree":false,"baseBranch":"","cleanupWorktree":true,"permissionAutoAccept":false}"#)?
+    assert(timer_default_candidate(input))
+    for raw in [r#"{"check":"  "}"#,r#"{"targetSessionId":""}"#,r#"{"runInWorktree":true}"#,
+        r#"{"permissionAutoAccept":true}"#,r#"{"target":{"kind":"node","node":"other"}}"#] {
+        assert(!timer_default_candidate(lead_merge(input,std.json.Value.parse(raw)?)))
+    }
+}
+
+test "a task ID overrides the calling folder, never its grant, and explicit selectors break ties" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host,std.os.Libc,occapabilities.Idna } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(env.clone()) } { std.r#test.TempDir.with_prefix("timer-id")? }
+        defer home.close_quiet()
+        let repo = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("timer-roots")? }
+        defer repo.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+        let root = "${repo.path()}/first"
+        let other = "${repo.path()}/other"
+        std.sys.Fs.make_dir_all(root)?
+        std.sys.Fs.make_dir_all(other)?
+        let config = Access { root:root.clone(),port:4321,token:"",upstream:1,managed:true,
+            profile:profile(path,root),automation_root:fork_root(root),options:octrust.Options { home:path.clone(),global_dirs:[] },
+            policy:.Some(occapabilities.PolicyEnv.capture()) }
+        let a = ocknowledge.project_id(root)
+        let b = ocknowledge.project_id(other)
+        std.sys.write_text("$path/settings.json","{\"projects\":[{\"id\":\"$a\",\"path\":\"$root\"},{\"id\":\"$b\",\"path\":\"$other\"}]}")?
+        let input = std.json.Value.parse(r#"{"taskId":" t "}"#)?
+        assert(timer_identity(config,input) is .Err(missing) && missing.status == 404 && missing.code == "task_not_found")
+        let doc = r#"{"scheduledTasks":[{"id":"t"}]}"#
+        std.sys.write_text("$path/projects/$b.json",doc)?
+        assert(timer_identity(config,input) is .Err(denied) && denied.status == 403)
+        config.timer_roots = [fork_root(other)]
+        assert(timer_identity(config,input) is .Ok(selected) && selected.root == other)
+        std.sys.write_text("$path/projects/$a.json",doc)?
+        assert(timer_identity(config,input) is .Err(conflict) && conflict.status == 409)
+        for explicit in ["\"directory\":\"$other\"","\"projectId\":\"$b\""] {
+            let scoped = std.json.Value.parse("{\"taskId\":\"t\",$explicit}")?
+            assert(timer_identity(config,scoped) is .Ok(selected) && selected.root == other)
+        }
+    }
+}

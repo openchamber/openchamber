@@ -1,0 +1,157 @@
+namespace ocsettings
+
+priv fn project_id(path: str) -> str {
+    let canonical = path.replace("\\", "/")
+    let end = canonical.len()
+    while end > 0 && canonical.byte(end - 1) == '/' { end -= 1 }
+    let name = if end == 0 { path.clone() } else { trim(canonical[0..end]) }
+    "path_${std.enc.base64_str(name, .UrlNoPad)}"
+}
+
+priv fn version(versions: std.json.Value, id: str) -> u64 {
+    let n = field(versions, id).as_f64() ?? 0.0
+    if integer(n, 1, 9007199254740991) { n.to_u64() } else { 0 }
+}
+
+priv fn project_record(entry: std.json.Value, id: str, path: str, collapsed: Vec<str>, membership: u64) -> std.json.Value {
+    let item = std.json.object()
+    item.push("id", .Str(id.clone()))
+    item.push("path", .Str(path.clone()))
+    for k in ["label", "icon", "color", "defaultAgent", "defaultModel", "defaultVariant", "labelSource"] {
+        let s = trim(text(entry, k))
+        if s.is_empty() { continue }
+        if k == "labelSource" && (trim(text(entry, "label")).is_empty() || (s != "manual" && s != "auto")) { continue }
+        if (k == "defaultModel" || k == "defaultVariant") && !text(entry, "defaultModel").contains("/") { continue }
+        item.push(k, .Str(s))
+    }
+    for k in ["addedAt", "lastOpenedAt"] {
+        let n = field(entry, k)
+        if (n.as_f64() ?? -1.0) >= 0.0 { item.push(k, n) }
+    }
+    if !collapsed.is_empty() {
+        item.push("sidebarCollapsed", .Bool(collapsed.contains(trim(text(entry, "id")))))
+    } else if field(entry, "sidebarCollapsed").as_bool() is .Some(value) {
+        item.push("sidebarCollapsed", .Bool(value))
+    }
+    if membership > 0 { item.push("membershipVersion", std.json.Value.from_u64(membership)) }
+    if entry.get_view("iconBackground") is .Some(color) {
+        let hex = std.text.ascii_lower_str(trim(color.as_str() ?? ""))
+        if color.is_null() { item.push("iconBackground", .Null) }
+        else if (hex.len() == 4 || hex.len() == 7) && hex.starts_with("#") && std.enc.is_lower_hex(hex[1..hex.len()]) {
+            item.push("iconBackground", .Str(hex))
+        }
+    }
+    if entry.get_view("iconImage") is .Some(icon) {
+        let source = text(icon, "source")
+        let mime = trim(text(icon, "mime"))
+        let updated = field(icon, "updatedAt").as_f64() ?? 0.0
+        if icon.is_null() { item.push("iconImage", .Null) }
+        else if (source == "auto" || source == "custom") && updated >= 0.5 && updated < 9007199254740991.0 && !mime.is_empty() {
+            let image = std.json.object()
+            image.push("mime", .Str(mime))
+            image.push("source", .Str(source))
+            image.push("updatedAt", std.json.Value.from_u64((updated + 0.5).to_u64()))
+            item.push("iconImage", image.finish())
+        }
+    }
+    item.finish()
+}
+
+priv fn projects(data: Map<str, std.json.Value>, mut out: Map<str, std.json.Value>, options: Options, migrated: bool) {
+    let versions = data.get("projectRemovalVersions") ?? .Null
+    let revision: u64 = 0
+    for id in keys_of(versions) {
+        if !id.starts_with("path_") || id.len() <= 5 || id.len() > 4096 { continue }
+        let decoded = std.enc.base64_decode_vec(id[5..id.len()], .UrlNoPad) ?? []
+        if !decoded.is_empty() { revision = std.num.max(revision, version(versions, id)) }
+    }
+    out.insert("projectMembershipRevision", std.json.Value.from_u64(revision))
+    let list = data.get("projects") ?? .Null
+    let current = string_value(data, "activeProjectId")
+    if !migrated && !current.is_empty() { out.insert("activeProjectId", .Str(current.clone())) }
+    if !list.is_array() && (!migrated || current.is_empty()) { return }
+    let collapsed = if migrated { unique_strings(data.get("collapsedProjects") ?? .Null, false, options) } else { [] }
+    let ids = Set.new<str>()
+    let paths = Set.new<str>()
+    let items = Vec.new<std.json.Value>()
+    let active = ""
+    for i in 0..list.len() {
+        let .Some(entry) = list.at_view(i) else { continue }
+        let old = trim(text(entry, "id"))
+        let path = path_of(text(entry, "path"), options)
+        if old.is_empty() || path.is_empty() { continue }
+        if !ocdirlock.rooted(path) && !options.cwd.is_empty() { path = std.path.join(options.cwd, path) }
+        path = std.path.normalize(path)
+        if ids.contains(old) || paths.contains(path) { continue }
+        let _ = ids.insert(old.clone())
+        let _ = paths.insert(path.clone())
+        let id = project_id(path)
+        if migrated && (active.is_empty() || old == current) { active = id.clone() }
+        let membership = version(versions, id)
+        items.push(project_record(entry, if migrated { id } else { old }, path, collapsed, membership))
+    }
+    if !active.is_empty() { out.insert("activeProjectId", .Str(active)) }
+    out.insert("projects", .List { items: items.items })
+}
+
+priv fn models(list: std.json.Value, limit: u64) -> std.json.Value {
+    let items = Vec.new<std.json.Value>()
+    let seen = Set.new<str>()
+    for i in 0..list.len() {
+        let .Some(entry) = list.at_view(i) else { continue }
+        let provider = trim(text(entry, "providerID"))
+        let model = trim(text(entry, "modelID"))
+        if provider.is_empty() || model.is_empty() || !seen.insert("$provider/$model") { continue }
+        let item = std.json.object()
+        item.push("providerID", .Str(provider))
+        item.push("modelID", .Str(model))
+        items.push(item.finish())
+        if items.len() >= limit { break }
+    }
+    .List { items: items.items }
+}
+
+pub fn hostname(raw: str) -> str {
+    let parts = trim(raw).split("://")
+    let authority = parts[parts.len() - 1].split("/")[0].split("?")[0].split("#")[0].clone()
+    let segments = authority.split("@")
+    let host = segments[segments.len() - 1].split(":")[0].clone()
+    for c in host.chars() {
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_') {
+            return ""
+        }
+    }
+    std.text.ascii_lower_str(host)
+}
+
+priv fn tunnels(data: Map<str, std.json.Value>, mut out: Map<str, std.json.Value>, migrated: bool) {
+    for suffix in ["Hostname", "SelectedPresetId", "Presets"] {
+        let key = "managedRemoteTunnel$suffix"
+        if !migrated && !data.contains(key) { continue }
+        let value = data.get(key) ?? (data.get("namedTunnel$suffix") ?? .Null)
+        if suffix == "Presets" && value.is_array() {
+            let items = Vec.new<std.json.Value>()
+            let ids = Set.new<str>()
+            let hosts = Set.new<str>()
+            for i in 0..value.len() {
+                let .Some(preset) = value.at_view(i) else { continue }
+                let id = trim(text(preset, "id"))
+                let name = trim(text(preset, "name"))
+                let host = hostname(text(preset, "hostname"))
+                if id.is_empty() || name.is_empty() || host.is_empty() || ids.contains(id) || hosts.contains(host) { continue }
+                let _ = ids.insert(id.clone())
+                let _ = hosts.insert(host.clone())
+                let item = std.json.object()
+                item.push("id", .Str(id))
+                item.push("name", .Str(name))
+                item.push("hostname", .Str(host))
+                items.push(item.finish())
+            }
+            out.insert(key, .List { items: items.items })
+        } else if suffix != "Presets" {
+            let raw = value.as_str() ?? ""
+            let s = if suffix == "Hostname" { hostname(raw) } else { trim(raw) }
+            if !s.is_empty() { out.insert(key, .Str(s)) }
+        }
+    }
+}

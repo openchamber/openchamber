@@ -3,6 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { OpenCode } from '@opencode/client';
+import { useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { I18nProvider } from '@/lib/i18n';
 import { SyncProvider } from '@/sync/sync-context';
@@ -10,11 +11,12 @@ import { getSyncChildStores } from '@/sync/sync-refs';
 import { useSessionActivityTimingStore } from '@/sync/session-activity-timing';
 import { useGlobalSessionStatusStore } from '@/sync/global-session-status';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { createEmptyDirectoryScopedConfig } from '@/stores/config/directorySnapshots';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
 import { applyBackgroundShellEvents, resetBackgroundShells } from '@/sync/background-shells';
 import type { State } from '@/sync/types';
-import type { FormRequest, PermissionRequest, Session } from '@/lib/opencode/model';
+import type { Agent, FormRequest, PermissionRequest, Session } from '@/lib/opencode/model';
 
 let WorkStatusSubagentsSection: typeof import('./WorkStatusSubagentsSection').WorkStatusSubagentsSection;
 const directory = '/subagent-test';
@@ -178,6 +180,50 @@ describe('subagent status rows', () => {
     await publish({ session: [parent, { ...worker, title: 'Worker live', model: undefined }] });
     expect(rowContent().textContent).toContain('Worker live');
     expect(/build\s*·\s*Opus/.test(rowContent().textContent ?? '')).toBe(true);
+  });
+
+  test('names the effort of a catalog model with levels and leaves it off for a model outside the catalog', async () => {
+    const initialConfig = useConfigStore.getState();
+    const worker: Session = { ...child, agent: 'build', model: { providerID: 'known', id: 'reasoner', variant: 'high' } };
+    try {
+      await act(async () => useConfigStore.setState({
+        providers: [{
+          id: 'known', name: 'Known', activation: 'enabled', package: '@ai-sdk/anthropic',
+          models: [{
+            id: 'reasoner', modelID: 'reasoner', providerID: 'known', name: 'Reasoner', variants: [{ id: 'high' }],
+            capabilities: { tools: true, input: ['text'], output: ['text'] }, time: { released: 0 }, cost: [],
+            limit: { context: 200_000, output: 8_000 }, status: 'active', enabled: true,
+          }],
+        }],
+      }));
+      await publish({ session: [parent, worker] });
+      expect(rowContent().textContent).toContain('Reasoner');
+      expect(rowContent().textContent).toContain('high');
+      await publish({ session: [parent, { ...worker, model: { providerID: 'custom', id: 'custom-reasoner', variant: 'xhigh' } }] });
+      expect(rowContent().textContent).toContain('Custom Reasoner');
+      expect(rowContent().textContent).not.toContain('xhigh');
+    } finally {
+      await act(async () => useConfigStore.setState(initialConfig, true));
+    }
+  });
+
+  test('names a subagent through the catalog of its own folder, never the active one', async () => {
+    const config = useConfigStore.getState();
+    const agent = (displayName: string): Agent => ({
+      id: 'build', name: 'build', displayName, native: true, mode: 'subagent', hidden: false,
+      request: { settings: {}, headers: {}, body: {} }, permissions: [],
+    });
+    try {
+      await publish({ session: [parent, { ...child, directory: '/elsewhere', agent: 'build' }] });
+      await act(async () => useConfigStore.setState({ activeDirectoryKey: directory, agents: [agent('Chief Mechanic')], directoryScoped: {} }));
+      expect(rowContent().textContent).toContain('build');
+      expect(rowContent().textContent).not.toContain('Chief Mechanic');
+      const snapshot = createEmptyDirectoryScopedConfig([], [agent('Race Engineer')]);
+      await act(async () => useConfigStore.setState({ directoryScoped: { '/elsewhere': snapshot } }));
+      expect(rowContent().textContent).toContain('Race Engineer');
+    } finally {
+      await act(async () => useConfigStore.setState(config, true));
+    }
   });
 
   test('keeps live subagents in view and folds all but the two newest finished ones', async () => {

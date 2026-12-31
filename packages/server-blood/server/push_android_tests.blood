@@ -1,0 +1,116 @@
+namespace server
+
+priv layer AndroidFixture: AndroidRelay {
+    fn sign(message: str) -> Option<AndroidProof> {
+        if message.starts_with("0.") { return .None }
+        .Some(AndroidProof { x: "fixture-x", y: "fixture-y", sig: message.clone() })
+    }
+    fn seal(key: str, content: str) -> Option<str> {
+        if key == "fixture" && content.contains("private reply") { return .Some("v1.fixture") }
+        .None
+    }
+}
+
+test "Android relay binds case-sensitive tokens and requires a signer" {
+    provide { AndroidFixture } {
+        assert android_binding("aB",false,0).is_none()
+        let .Some(bind) = android_binding(" aB ",false,42) else {
+            assert false
+            return
+        }
+        assert bind.path == "/v1/push/register-token" && push_text(bind.body,"sig") == "42.aB.android"
+        assert push_text(bind.body,"platform") == "android"
+        assert push_text(push_get(bind.body,"publicKeyJwk"),"crv") == "P-256"
+        let .Some(remove) = android_binding("aB",true,42) else {
+            assert false
+            return
+        }
+        assert remove.path == "/v1/push/unregister-token" && push_text(remove.body,"sig") == "unregister.42.aB"
+    }
+}
+
+test "Android relay separates sealed alerts and only accepts a named delivery receipt" {
+    provide { AndroidFixture } {
+        let owner = std.json.Value.parse("""
+            {"currentClaim":true,"enterprise":false,"invalidSessionKeys":["old"],"accountDelivered":["done"],"tokensBySession":{"old":[{"deviceToken":"old","platform":"android"}],"s":[{"deviceToken":"z","platform":"android"},{"deviceToken":"A","platform":"android"},{"deviceToken":"A","platform":"android"},{"deviceToken":"ios","platform":"ios"},{"deviceToken":"sealed","platform":"android","pushKey":"fixture","environment":"sandbox"},{"deviceToken":"broken","platform":"android","pushKey":"broken"},{"deviceToken":"skip","platform":"android","accountDeviceIds":["done"]}]}}
+            """) ?? .Null
+        let payload = std.json.Value.parse("""
+            {"tag":"ready-1","badge":3,"data":{"type":"ready","sessionId":"1","serverId":"id","sessionName":"sample"},"phoneBody":"private reply","clear":["t@1","b@2"]}
+            """) ?? .Null
+        let packets = android_requests(owner,payload,false,42)
+        assert packets.len() == 2
+        let sealed = packets[0].body
+        assert push_text(sealed,"env") == "sandbox" && push_text(sealed,"body") == ""
+        assert push_text(push_get(sealed,"data"),"enc") == "v1.fixture"
+        assert !sealed.encode().contains("private reply") && !sealed.encode().contains("sample")
+        let plain = packets[1].body
+        assert push_list(plain,"tokens") == ["z","A"]
+        assert push_text(plain,"sig") == "42.A,z.Agent response is ready"
+        assert push_text(plain,"collapseId") == "ready-1" && push_text(plain,"body") == "sample"
+        assert push_text(push_get(plain,"data"),"clear") == "t@1,b@2"
+        assert push_text(push_get(plain,"data"),"serverId") == "id"
+        let dead = Set.new<str>()
+        let results = std.json.Value.parse("""
+            {"results":[{"token":"A","ok":true},{"token":"z","drop":true},{"token":"sealed","drop":true}]}
+            """) ?? .Null
+        assert !android_response(packets[1],503,results,mut dead) && dead.len() == 0
+        assert !android_response(packets[0],200,.Null,mut dead)
+        assert !android_response(packets[0],200,std.json.Value.parse("""
+            {"results":[{"token":"A","ok":true},{"ok":true}]}
+            """) ?? .Null,mut dead)
+        assert android_response(packets[1],200,results,mut dead)
+        assert dead.len() == 1 && dead.contains("z")
+        let kept = push_prune(push_get(owner,"tokensBySession"),dead,"deviceToken")
+        assert push_get(kept,"s").len() == 6
+        assert android_requests(.Null,payload,false,42).is_empty()
+    }
+}
+
+test "Android relay limits each environment to 100 plain recipients and defaults to enterprise privacy" {
+    provide { AndroidFixture } {
+        let rows: Vec<std.json.Value> = []
+        for i in 0..101 {
+            let row = std.json.object()
+            row.push("platform",.Str("android"))
+            row.push("deviceToken",.Str("token$i"))
+            rows.push(row.finish())
+        }
+        let sessions = std.json.object()
+        sessions.push("s",std.json.Value.parse(std.json.encode(rows)) ?? .Null)
+        let owner = std.json.object()
+        owner.push("currentClaim",.Bool(true))
+        owner.push("tokensBySession",sessions.finish())
+        owner.push("relayEnvironment",.Str("sandbox"))
+        let payload = std.json.Value.parse("""
+            {"tag":"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijkl🔵","data":{"type":"ready","sessionName":"sample"},"phoneBody":"private reply"}
+            """) ?? .Null
+        let packets = android_requests(owner.finish(),payload,false,42)
+        assert packets.len() == 1
+        let body = packets[0].body
+        let tokens = push_list(body,"tokens")
+        assert tokens.len() == 100 && !tokens.contains("token100")
+        assert push_text(body,"env") == "sandbox" && push_text(body,"collapseId").len() == 64
+        assert !body.encode().contains("sample") && !body.encode().contains("private reply")
+    }
+}
+
+test "Android relay batches clear tags without reporting an alert" {
+    provide { AndroidFixture } {
+        let owner = std.json.Value.parse("""
+            {"currentClaim":true,"tokensBySession":{"s":[{"deviceToken":"z","platform":"android","pushKey":"fixture"}]}}
+            """) ?? .Null
+        let payload = std.json.Value.parse("""
+            {"badge":0,"clear":["","a@1","b@2","c","d","e","f","g","h","i","j","k","l","m","n","o","p","q","r","s","t","u"]}
+            """) ?? .Null
+        let packets = android_requests(owner,payload,true,42)
+        assert packets.len() == 2 && packets[0].path == "/v1/push/clear"
+        assert push_list(packets[0].body,"tags").len() == 20
+        assert push_text(packets[1].body,"sig") == "42.z.clear.u"
+        let dead = Set.new<str>()
+        let results = std.json.Value.parse("""
+            {"results":[{"token":"z","drop":true}]}
+            """) ?? .Null
+        assert !android_response(packets[0],404,results,mut dead) && dead.len() == 0
+        assert !android_response(packets[0],200,results,mut dead) && dead.contains("z")
+    }
+}

@@ -1,0 +1,4 @@
+git.position git_position call
+git.diffLine git_diff_line call
+git.commentId git_comment_id call
+git.aliasField git_alias_field call

@@ -1,0 +1,216 @@
+namespace ocprojectstore
+
+pub struct Source {
+    pub projects: str,
+    pub id: str,
+    pub home: str,
+    pub worktree: str,
+    pub machine: str,
+    pub sync_device: str = "",
+    pub signed_out: bool = false,
+    pub timezone: str,
+}
+
+pub struct Snapshot {
+    pub project: ocschedule.Project,
+    pub loops: Vec<ocschedule.Loop>,
+    pub shadowed: bool = false,
+    priv pins: Vec<str>,
+    priv raw: str,
+    priv store: str,
+}
+
+pub fn Snapshot.matches_revision(s: Snapshot, revision: str) -> bool {
+    !revision.is_empty() && s.raw == revision
+}
+
+pub fn Snapshot.has_revision(s: Snapshot) -> bool { !s.raw.is_empty() }
+
+pub fn Snapshot.revision(s: Snapshot) -> str { s.raw.clone() }
+
+pub fn Snapshot.same_revision(s: Snapshot, other: Snapshot) -> bool { s.raw == other.raw }
+
+pub fn Snapshot.same_pins(s: Snapshot, other: Snapshot) -> bool { s.pins == other.pins }
+
+pub fn Snapshot.same_source(s: Snapshot, other: Snapshot) -> bool {
+    s.store == other.store && s.same_revision(other) && s.same_pins(other)
+}
+
+priv fn reply(status: u16) -> ocdispatch.Reply {
+    let message = if status == 403 { "Forbidden" } else if status == 409 { "Project changed" }
+        else if status == 500 { "Reload project before retrying" } else { "Unsupported project or storage unavailable" }
+    ocdispatch.Reply { status, json: if status == 200 { "{}" } else { "{\"error\":\"$message\"}" } }
+}
+
+priv fn unique(v: std.json.Value) -> bool {
+    if v is .Object { keys, values } {
+        let sorted: Vec<str> = []
+        for i in 0..keys.len() { sorted.push(keys.get(i).clone()) }
+        sorted.sort()
+        for i in 0..sorted.len() {
+            if i > 0 && sorted[i] == sorted[i-1] || !unique(values.get(i)) { return false }
+        }
+    } else if v is .List { items } {
+        for i in 0..items.len() { if !unique(items[i]) { return false } }
+    }
+    true
+}
+
+priv fn filename(id: str) -> str {
+    if id.len() <= 200 { return "$id.json" }
+    "path_sha256_${std.enc.hex_32(std.crypto.sha256(id))}.json"
+}
+
+priv fn valid(src: Source, s: ocschedule.Scope) -> bool {
+    let root = s.access.directory
+    if src.id.is_empty() || src.machine.is_empty() || !ocdirlock.below_root(root) || !ocdirlock.below_root(src.projects) || !ocdirlock.below_root(src.home) || !ocdirlock.below_root(src.worktree) ||
+        (root != src.worktree && !root.starts_with("${src.worktree}/")) ||
+        !ocschedule.known_zone(src.timezone) { return false }
+    // The ID names a file. A colon there would open an alternate data stream.
+    if (std.os.target() is .Windows) && src.id.contains(":") { return false }
+    for c in src.id.chars() {
+        if !(c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 95 || c == 45 || c == 46 || c == 58) { return false }
+    }
+    true
+}
+
+priv fn context(src: Source, loops: Vec<ocschedule.Loop>) -> ocschedule.Context {
+    ocschedule.Context { loops: loops.clone(), timezone: src.timezone.clone(), machine: src.machine.clone(),
+        sync_device:src.sync_device.clone(), signed_out: src.signed_out, directories: [], targets: [] }
+}
+
+// `folder` is "$root/.agents/loops", the spelling clients see and store.
+priv fn loop_folder(src: Source, folder: str) -> std.os.DirFd needs { std.os.Libc } fails { std.os.Errno } {
+    if !(std.os.target() is .Windows) { return ocdirlock.descend(folder)? }
+    let tail = "/.agents/loops"
+    if !folder.ends_with(tail) { fail std.os.Errno { code: std.os.EINVAL } }
+    let root = folder[0..folder.len() - tail.len()].clone()
+    if root == src.home { root = ocdirlock.own(root)? }
+    ocdirlock.descend(ocdirlock.placed(root, ".agents/loops")?)?
+}
+
+priv fn scan(mut snap: Snapshot, root: str, personal: bool, zone: str, mut seen: Vec<str>) -> bool needs { std.os.Libc } {
+    // The server may have named the home itself. Loops keep the given spelling.
+    let at = if personal { ocdirlock.own(root) ?? return false } else { root.clone() }
+    let parent = ocdirlock.descend(at) ?? return false
+    defer parent.close_quiet()
+    let identity = pin(parent) ?? return false
+    snap.pins.push("$root:$identity")
+    let hidden = ocdirlock.settled(parent,at,".agents") catch {
+        std.os.Errno { code } => return code == std.os.ENOENT,
+    }
+    let agents = parent.open_dir_at_nofollow(hidden) catch {
+        std.os.Errno { code } => return code == std.os.ENOENT,
+    }
+    defer agents.close_quiet()
+    let agents_pin = pin(agents) ?? return false
+    snap.pins.push(agents_pin)
+    let folder = ocdirlock.settled(agents,"$at/$hidden","loops") catch {
+        std.os.Errno { code } => return code == std.os.ENOENT,
+    }
+    let dir = agents.open_dir_at_nofollow(folder) catch {
+        std.os.Errno { code } => return code == std.os.ENOENT,
+    }
+    defer dir.close_quiet()
+    let loops_pin = pin(dir) ?? return false
+    snap.pins.push(loops_pin)
+    let names: Vec<str> = []
+    for entry in dir.list_dir() ?? return false {
+        if entry.name == ".account-sync" { return false }
+        if !entry.name.ends_with(".md") { continue }
+        if entry.kind != .File || entry.name.len() > 240 || names.len() >= 128 { return false }
+        names.push(entry.name.clone())
+    }
+    names.sort()
+    for name in names {
+        if snap.pins.len() >= 512 { return false }
+        let raw = read(dir,name,MAX_MARKDOWN) ?? return false
+        let file = ocschedule.Loop { path: "$root/.agents/loops/$name", personal, markdown: raw }
+        let (key,digest) = ocschedule.loop_identity(file,zone) ?? return false
+        snap.pins.push("${file.path}:${std.enc.hex_32(std.crypto.sha256(file.markdown))}")
+        if seen.contains(key) {
+            snap.shadowed = true
+            continue
+        }
+        seen.push(key)
+        file.fingerprint = digest
+        snap.loops.push(file)
+    }
+    true
+}
+
+priv fn document(dir: std.os.DirFd, id: str) -> Option<(str,std.json.Value)> needs { std.os.Libc } {
+    let raw = read(dir,filename(id),MAX_CONFIG)?
+    if id.len() > 200 && id.len() <= 250 && !read(dir,"$id.json",MAX_CONFIG)?.is_empty() {
+        return .None
+    }
+    let config = std.json.Value.parse(if raw.is_empty() { "{}" } else { raw.clone() }) ?? return .None
+    if !unique(config) { return .None }
+    .Some((raw,config))
+}
+
+// Inspect only profile documents. Discovery must not enter an unapproved
+// checkout or read its loop files. A match grants no rights over the folder.
+pub fn task_projects(projects: str, ids: Vec<str>, task: str) -> Option<Vec<str>> needs { std.os.Libc } {
+    let dir = ocdirlock.descend(ocdirlock.own(projects) ?? return .None) ?? return .None
+    defer dir.close_quiet()
+    let _ = pin(dir)?
+    let found:Vec<str> = []
+    for id in ids {
+        if !id.starts_with("path_") || id.contains("/") || id.contains("\\") || id.contains(":") || id.contains("\0") { return .None }
+        let (_,config) = document(dir,id)?
+        if !config.is_object() { return .None }
+        let .Some(rows) = config.get_view("scheduledTasks") else { continue }
+        if !rows.is_array() { return .None }
+        for i in 0..rows.len() {
+            let row = rows.at_view(i)?
+            if (row.get("id") ?? .Null).as_str() == .Some(task.clone()) {
+                if !found.contains(id) { found.push(id.clone()) }
+                break
+            }
+        }
+    }
+    .Some(found)
+}
+
+priv fn snapshot(src: Source, project: ocschedule.Project) -> Option<Snapshot> needs { std.os.Libc } {
+    let dir = ocdirlock.descend(ocdirlock.own(src.projects) ?? return .None) ?? return .None
+    defer dir.close_quiet()
+    let store = pin(dir)?
+    let (raw,config) = document(dir,src.id)?
+    let snap = Snapshot { project: project.clone(), raw, store, loops: [], pins: [src.projects.clone(),src.machine.clone(),src.timezone.clone(),src.home.clone(),src.worktree.clone()] }
+    snap.project.config = config
+    let root = project.directory.clone()
+    let seen: Vec<str> = []
+    let personal = true
+    let folders: Vec<str> = ["${src.home}/.agents/loops"]
+    loop {
+        if root == src.home { personal = false }
+        folders.push("$root/.agents/loops")
+        if !scan(mut snap,root,false,src.timezone,mut seen) { return .None }
+        if root == src.worktree { break }
+        root = std.path.parent(root) ?? return .None
+    }
+    // Project definitions win over personal definitions. Keep the web order
+    // for non-shadowed personal entries.
+    if personal {
+        let projects = std.mem.take(mut snap.loops)
+        if !scan(mut snap,src.home,true,src.timezone,mut seen) { return .None }
+        for file in projects { snap.loops.push(file.clone()) }
+    }
+    if (snap.project.config.get("scheduledTasks") ?? .Null) is .List { items } {
+        for i in 0..items.len() {
+            let file = (items[i].get("loopFile") ?? .Null).as_str() ?? continue
+            if !ocdirlock.below_root(file) || !file.ends_with(".md") || !folders.contains(std.path.parent(file) ?? "") { return .None }
+        }
+    }
+    if !snap.project.supported(context(src,snap.loops)) { return .None }
+    .Some(move snap)
+}
+
+pub fn load(src: Source, s: ocschedule.Scope) -> Result<Snapshot,ocdispatch.Reply> needs { std.os.Libc } {
+    let p = ocschedule.Project { owner: s.owner.clone(), id: src.id.clone(), directory: s.access.directory.clone(), config: .Null }
+    if !valid(src,s) || !p.authorized(s) { return .Err(reply(403)) }
+    let .Some(snap) = snapshot(src,p) else { return .Err(reply(503)) }
+    .Ok(move snap)
+}

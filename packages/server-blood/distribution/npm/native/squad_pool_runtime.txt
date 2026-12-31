@@ -1,0 +1,5 @@
+squadPool.finishRun squad_finish_run call
+squadPool.execute squad_execute call
+squadPool.leadNote squad_lead_note call
+squadPool.schedule squad_schedule call
+squadPool.work squad_work call

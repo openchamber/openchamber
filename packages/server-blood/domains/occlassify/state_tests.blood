@@ -1,0 +1,59 @@
+namespace occlassify
+
+priv fn chosen(move source: Option<str>, move pin: Option<Endpoint> = .None) -> State {
+    let enterprise = pin.is_some()
+    State.load(Files { token: .Some(r#"{"token":"synthetic"}"#), source }, Providers { openrouter: "synthetic" }, move pin, enterprise)
+}
+
+test "a choice that cannot be read asks nobody" {
+    for raw in ["", " ", "{", "null", "[]", "{}", r#"{"version":1}"#, r#"{"version":2,"source":"typesafe"}"#,
+        r#"{"version":1,"source":"later"}"#, r#"{"version":1,"source":5}"#, r#"{"version":1,"source":"off","more":1}"#] {
+        let s = chosen(.Some(raw.clone()))
+        assert(s.selected == "off" && !s.jev() && !s.auto() && s.target().is_none())
+        let pinned = chosen(.Some(raw.clone()), .Some(Endpoint { url: "https://pin.invalid/", model: "m" }))
+        assert(!pinned.auto() && pinned.target().is_none())
+    }
+}
+
+test "a missing choice keeps the default and a saved one stays exact" {
+    let fresh = chosen(.None)
+    assert(fresh.auto() && fresh.selected == "typesafe")
+    assert(chosen(.Some(r#"{"version":1,"source":"openrouter"}"#)).effective == "openrouter")
+    // No key for the picked source. Another key works, but it is not the choice.
+    let other = chosen(.Some(r#"{"version":1,"source":"vercel"}"#))
+    assert(other.jev() && !other.auto())
+    assert(!chosen(.Some(r#"{"version":1,"source":"off"}"#)).auto())
+}
+
+priv fn asked(s: State, body: str, machine: bool = false) -> str {
+    let target = s.probe(std.json.Value.parse(body) ?? .Null, machine) catch { Refused { status, .. } => return "$status" }
+    match target { .Some(t) => "${t.source} ${t.url}", .None => "nobody" }
+}
+
+test "Test asks only the picked source, a typed form or the pin" {
+    let own = r#"{"version":1,"endpoint":{"url":"https://own.invalid/","model":"m"}}"#
+    let every = Files { token: .Some(r#"{"token":"synthetic"}"#), endpoint: .Some(own) }
+    let form = r#"{"custom":{"url":"https://typed.invalid/","model":"m"}}"#
+    for (source, keys) in [("zen-key", Providers { openrouter: "k", vercel: "k", google: "k" }), ("openrouter", Providers { zen: "k", vercel: "k", google: "k" }),
+        ("vercel", Providers { zen: "k", openrouter: "k", google: "k" }), ("gemini", Providers { zen: "k", openrouter: "k", vercel: "k" })] {
+        let files = every.clone()
+        files.source = .Some("{\"version\":1,\"source\":\"$source\"}")
+        let s = State.load(files, keys.clone(), .None, false)
+        // Another source has a key, and that is not enough.
+        assert(s.jev() && !s.auto())
+        for machine in [false, true] {
+            assert(asked(s, "{}", machine) == "nobody")
+            assert(asked(s, form, machine) == "custom https://typed.invalid/")
+        }
+        assert(asked(s, r#"{"savedCustom":true}"#, true) == "custom https://own.invalid/")
+        assert(asked(s, r#"{"savedCustom":true}"#) == "nobody")
+    }
+    let picked = chosen(.Some(r#"{"version":1,"source":"openrouter"}"#))
+    assert(asked(picked, "{}") == "openrouter https://openrouter.ai/api/v1/systemone")
+    let pin: Option<Endpoint> = .Some(Endpoint { url: "https://pin.invalid/", model: "m" })
+    // Whatever was picked before, enterprise mode asks the pin and nothing else.
+    let fixed = chosen(.Some(r#"{"version":1,"source":"openrouter"}"#), move pin)
+    assert(asked(fixed, "{}") == "custom https://pin.invalid/" && asked(fixed, form) == "409")
+    let locked = State.load(every, Providers { openrouter: "k" }, .None, true)
+    assert(asked(locked, "{}") == "nobody" && asked(locked, form) == "403")
+}

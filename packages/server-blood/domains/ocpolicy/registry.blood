@@ -1,0 +1,169 @@
+namespace ocpolicy
+
+pub struct Principal {
+    pub identity: ocauthority.Identity,
+    pub account_owner: bool,
+    pub usable: bool,
+    pub person: bool,
+    pub runtime_bound: bool,
+    pub space_known: bool,
+}
+
+pub fn identity(source: Principal) -> Option<ocauthority.Identity> {
+    if !source.account_owner || !source.usable || !source.person || !source.runtime_bound || !source.space_known {
+        return .None
+    }
+    let id = source.identity.clone()
+    for field in [id.owner.clone(), id.machine.clone(), id.runtime.clone(), id.device.clone()] {
+        if field.trim().is_empty() || field.contains("\0") { return .None }
+    }
+    if id.space.contains("\0") || id.space != "" && id.space.trim().is_empty() { return .None }
+    .Some(move id)
+}
+
+pub struct Evidence {
+    pub scope: ocauthority.Scope,
+    pub settings: ocauthority.Decision,
+    pub trust: ocauthority.Decision,
+    pub membership: ocauthority.Decision,
+    pub isolation: ocauthority.Decision,
+}
+
+priv struct Record {
+    priv scope: ocauthority.Scope,
+    priv revision: str,
+    priv grant: ocauthority.Decision,
+}
+
+pub struct Registry {
+    priv profile: str,
+    priv epoch: str,
+    priv counter: u64,
+    priv active: bool,
+    priv serialized: bool = false,
+    priv records: Vec<Record>,
+}
+
+priv fn safe(profile: str) -> bool needs { std.sys.Fs } {
+    if !ocdirlock.absolute(profile) { return false }
+    let info = std.sys.Fs.lstat(profile) ?? return false
+    info.kind is .Dir && ocdirlock.private_at(profile, info, 0o777, 0o700)
+}
+
+priv fn read_generation(profile: str) -> Option<str> needs { std.sys.Fs } {
+    if !safe(profile) { return .None }
+    let path = std.path.join(profile, ".ocauthority-generation")
+    let info = std.sys.Fs.lstat(path) ?? return .None
+    if !(info.kind is .File) || info.len > 64 || !ocdirlock.private_at(path, info, 0o077, 0) { return .None }
+    let raw = std.sys.Fs.read_text(path) ?? return .None
+    let parts = raw.split(":")
+    if parts.len() != 2 || parts[1].len() != 32 { return .None }
+    let count = std.num.parse_u64(parts[0]) ?? return .None
+    if count == 0 || "$count" != parts[0] { return .None }
+    for c in parts[1].chars() {
+        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return .None }
+    }
+    .Some(move raw)
+}
+
+priv fn revision(r: Registry) -> str { "${r.counter}:${r.epoch}" }
+
+priv fn live(mut r: Registry) -> bool needs { std.sys.Fs } {
+    if !r.active { return false }
+    if read_generation(r.profile) != .Some(revision(r)) {
+        r.active = false
+        r.records.clear()
+        return false
+    }
+    true
+}
+
+priv fn advance(mut r: Registry) -> bool needs { std.sys.Fs } {
+    r.active = false
+    if r.counter == std.u64.MAX { return false }
+    r.counter += 1
+    std.sys.write_text(std.path.join(r.profile, ".ocauthority-generation"), revision(r)) ?? return false
+    r.active = true
+    live(mut r)
+}
+
+// Only the counter is durable. A restarted supervisor requires fresh issuance,
+// even if a previous generation file was restored from a backup.
+pub fn open(profile: str) -> Option<Registry> needs { std.sys.Fs, std.sys.Random } {
+    if !safe(profile) { return .None }
+    let count: u64 = 0
+    let entries = std.sys.Fs.list(profile) ?? return .None
+    for entry in entries {
+        if entry.name == ".ocauthority-generation" {
+            let raw = read_generation(profile)?
+            count = std.num.parse_u64(raw.split(":")[0]) ?? return .None
+        }
+    }
+    let epoch = std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)
+    let r = Registry { profile: profile.clone(), epoch, counter: count, active: false, records: [] }
+    if !advance(mut r) { return .None }
+    .Some(move r)
+}
+
+priv fn change(mut r: Registry, scope: ocauthority.Scope, grant: ocauthority.Decision) -> bool needs { std.sys.Fs } {
+    if !ocauthority.complete(scope) || !live(mut r) || !advance(mut r) { return false }
+    let version = revision(r)
+    for row in mut r.records {
+        if row.scope == scope {
+            row.grant = grant
+            row.revision = version.clone()
+            return true
+        }
+    }
+    r.records.push(Record { scope: scope.clone(), grant, revision: version })
+    true
+}
+
+pub fn Registry.issue(mut r: Registry, scope: ocauthority.Scope) -> bool needs { std.sys.Fs } {
+    change(mut r, scope, .Allowed)
+}
+
+// For supervisors that own every evidence transition. On every transition
+// revoke affected grants before releasing the writer, including changed-back
+// membership. A disconnected evidence source must retire the entire registry.
+pub fn open_serialized(profile: str) -> Option<Registry> needs { std.sys.Fs, std.sys.Random } {
+    let registry = open(profile)?
+    registry.serialized = true
+    .Some(move registry)
+}
+
+pub fn Registry.lookup_all(mut r: Registry, targets: Vec<ocauthority.Scope>, evidence: Vec<Evidence>)
+    -> Option<Vec<ocauthority.Snapshot>> needs { std.sys.Fs } {
+    if !r.serialized || targets.is_empty() || targets.len() > 32 || targets.len() != evidence.len() { return .None }
+    let project = targets[0].clone()
+    if project.session != "" || project.action != "wait.import" { return .None }
+    let sessions: Set<str> = Set.new()
+    let result: Vec<ocauthority.Snapshot> = []
+    for i in 0..targets.len() {
+        let expected = project.clone()
+        expected.session = targets[i].session.clone()
+        if expected != targets[i] || !sessions.insert(expected.session.clone()) { return .None }
+        let proof = r.lookup(expected, evidence[i])?
+        result.push(move proof)
+    }
+    .Some(move result)
+}
+
+pub fn Registry.revoke(mut r: Registry, scope: ocauthority.Scope) -> bool needs { std.sys.Fs } {
+    change(mut r, scope, .Denied)
+}
+
+pub fn Registry.lookup(mut r: Registry, target: ocauthority.Scope, evidence: Evidence)
+    -> Option<ocauthority.Snapshot> needs { std.sys.Fs } {
+    if !live(mut r) || target != evidence.scope { return .None }
+    for row in r.records {
+        if row.scope == target {
+            return .Some(ocauthority.Snapshot {
+                scope: row.scope.clone(), revision: row.revision.clone(), grant: row.grant,
+                settings: evidence.settings, trust: evidence.trust, membership: evidence.membership,
+                isolation: evidence.isolation,
+            })
+        }
+    }
+    .None
+}

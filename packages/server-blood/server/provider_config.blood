@@ -1,0 +1,188 @@
+namespace server
+
+priv fn provider_config_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
+    let write = http.BodyPlan.Worker { max_bytes: .Some(1048576) }
+    b.add_with_plan(http.Method.Put, "/api/provider", 1660, write)?
+    // A remote list needs a worker to request the peer's catalog projection.
+    b.add_with_plan(http.Method.Get, "/api/provider", 1665, read)?
+    b.add_with_plan(http.Method.Get, "/api/websearch/provider", 2214, read)?
+    b.add_with_plan(http.Method.Put, "/api/provider/{provider}/disabled", 1661, .Worker { max_bytes: .Some(16384) })?
+    b.add_with_plan(http.Method.Get, "/api/provider/{provider}/source", 1662, read)?
+    b.add_with_plan(http.Method.Get, "/api/provider/{provider}/removal-check", 1663, read)?
+    b.add_with_plan(http.Method.Delete, "/api/provider/{provider}/auth", 1664, read)?
+}
+
+priv fn provider_config_route(id: u32) -> bool { id >= 1660 && id <= 1664 }
+
+priv struct ProviderFiles {
+    snap: ocproviderconfig.Snapshot
+    files: Vec<AgentFile> = []
+}
+
+priv fn provider_layer(file: AgentFile) -> ocproviderconfig.Layer {
+    let layer = ocproviderconfig.Layer { path: file.path.clone(), doc: std.json.object().finish() }
+    let .Some(raw) = file.raw else { return layer }
+    layer.read_only = (file.mode & 0o200) == 0
+    if raw.trim().is_empty() { return layer }
+    if occomposer.parse_config(raw) is .Some(doc) && doc.is_object() { layer.doc = doc.clone() } else { layer.invalid = true }
+    layer
+}
+
+priv fn provider_file(mut src: ProviderFiles, path: str) -> Option<AgentFile> needs { std.os.Libc, std.sys.Fs } {
+    for item in src.files { if item.path == path { return .Some(item.clone()) } }
+    let .Some(file) = agent_file(path) else { return .None }
+    src.files.push(file.clone())
+    .Some(file)
+}
+
+// OpenCode also merges files above the checkout. The server has no authority
+// to read those, so any that exists, or cannot be ruled out, blocks removal.
+priv fn provider_outside(root: str, user: str) -> bool needs { std.os.Libc } {
+    let dir = std.path.parent(root) ?? return false
+    loop {
+        // std gives "C:" for the folder above C:/dir.
+        let top = dir == "/" || ((std.os.target() is .Windows) && dir.len() <= 3)
+        let prefix = if dir == "/" { "" } else { dir.clone() }
+        for name in ["opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc"] {
+            let path = "$prefix/$name"
+            if path == "$user/opencode.json" || path == "$user/opencode.jsonc" { continue }
+            match (try std.os.lstat(path)) {
+                .Ok(_) => return true,
+                .Err(reason) => { if reason.code != std.os.ENOENT && reason.code != std.os.ENOTDIR { return true } },
+            }
+        }
+        if top { return false }
+        dir = std.path.parent(dir) ?? return false
+    }
+}
+
+priv fn provider_files(config: Access, id: str, checkout: bool) -> Option<ProviderFiles> needs { std.os.Libc, std.sys.Fs } {
+    let user = config.options.global_dirs[0]
+    let src = ProviderFiles { snap: ocproviderconfig.Snapshot { id: id.clone(), user: ocproviderconfig.Layer {} } }
+    let .Some(base) = provider_file(mut src, "$user/opencode.json") else { return .None }
+    let .Some(extra) = provider_file(mut src, "$user/opencode.jsonc") else { return .None }
+    src.snap.user = provider_layer(if base.raw.is_none() && extra.raw.is_some() { extra } else { base })
+    if base.raw.is_some() && extra.raw.is_some() { src.snap.overlay = provider_layer(extra) }
+    let custom = config.options.config_path
+    if !custom.is_empty() {
+        let .Some(file) = provider_file(mut src, custom) else { return .None }
+        src.snap.custom = provider_layer(file)
+    }
+    if !checkout { return .Some(src) }
+    let found = false
+    let local = ocdirlock.placed(config.root, ".opencode") ?? return .None
+    for path in ["$local/opencode.json", "$local/opencode.jsonc", "${config.root}/opencode.json", "${config.root}/opencode.jsonc"] {
+        let .Some(file) = provider_file(mut src, path) else { return .None }
+        if file.raw.is_none() && !src.snap.project.path.is_empty() { continue }
+        if found {
+            if file.path != custom { src.snap.extra.push(provider_layer(file)) }
+            continue
+        }
+        src.snap.project = provider_layer(file)
+        found = file.raw.is_some()
+    }
+    src.snap.blocked = provider_outside(config.root, user)
+    .Some(src)
+}
+
+priv fn provider_edits(src: ProviderFiles, changes: Vec<ocproviderconfig.Change>) -> Option<Vec<AgentEdit>> {
+    let edits: Vec<AgentEdit> = []
+    for change in changes {
+        let found = false
+        for file in src.files {
+            if file.path != change.path { continue }
+            found = true
+            let before = file.raw ?? ""
+            let .Some(next) = occomposer.edit_config(before, change.doc) else { return .None }
+            if next != before { edits.push(AgentEdit { before: file.clone(), after: .Some(next) }) }
+            break
+        }
+        if !found { return .None }
+    }
+    .Some(edits)
+}
+
+// agent_publish rolls back a pair together. Removal can touch more files, so
+// the caller has to be told when an earlier pair is already on disk.
+priv fn provider_publish(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    edits: Vec<AgentEdit>) -> u64 needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let done: u64 = 0
+    while done < edits.len() {
+        let pair: Option<AgentEdit> = if done + 1 < edits.len() { .Some(edits[done + 1].clone()) } else { .None }
+        let size: u64 = if pair.is_some() { 2 } else { 1 }
+        if !agent_publish(config, meta, pages, edits[done], pair) { return done }
+        done += size
+    }
+    done
+}
+
+priv fn provider_config_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> http.Response needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let route = req.route_id
+    if !valid_profile(config) || config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
+    // Settings can list providers without a checkout. Otherwise this server's
+    // only project is the active one.
+    let checkout = route != 1661 && req.header("x-openchamber-settings-global").is_none()
+    let scope = "auth"
+    let .Some(params) = parameters(req) else { return problem(400, "Invalid query") }
+    for (key, value) in params {
+        if (key == "directory" || key == "location[directory]") && value != config.root {
+            return problem(403, "Directory not authorized")
+        }
+        if key == "machineOnly" && value == "1" { checkout = false }
+        if key == "scope" { scope = value.clone() }
+    }
+    // A paired computer never reaches this handler, so its owner may still turn
+    // a provider off in enterprise mode, as on the web server.
+    if route != 1661 && route != 1662 {
+        let .Some(env) = config.policy else { return problem(503, "Policy unavailable") }
+        if env.policy().enterpriseMode {
+            return json(403, r#"{"error":"Not available in enterprise mode: this server keeps conversations with the model providers configured in OpenCode.","code":"enterprise_mode"}"#)
+        }
+    }
+    let body: std.json.Value = .Null
+    if route == 1660 || route == 1661 {
+        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return problem(415, "Expected application/json")
+        }
+        body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+    }
+    let id = ""
+    if route == 1660 {
+        id = (if (body.get("providerID") ?? .Null).is_str() { field_text(body, "providerID") } else { field_text(body, "providerId") }).trim()
+    } else {
+        std.enc.push_percent_decode(mut id, req.param(0) ?? "") ?? return problem(400, "Invalid provider ID")
+        if id.is_empty() { return problem(400, "Provider ID is required") }
+    }
+    if id.len() > 256 || id.contains("\0") { return problem(400, "Invalid provider ID") }
+    if refusal(config, config.root, false) is .Some(answer) { return answer }
+    if !call_live(pages, meta) { return problem(401, "Authentication required") }
+    let .Some(src) = provider_files(config, id, checkout) else {
+        return if route == 1663 { problem(409, "The provider configuration could not be read or is read-only.") }
+            else { problem(500, "Failed to read OpenCode configuration") }
+    }
+    let plan = match route {
+        1660 => {
+            let target = body.get("scope") ?? .Null
+            let place = target.as_str() ?? "user"
+            let credential = (body.get("hasCredential") ?? .Null).as_bool() == .Some(true)
+            ocproviderconfig.save(src.snap, body.get("config") ?? .Null, place, credential)
+        },
+        1661 => ocproviderconfig.toggle(src.snap, body.get("disabled") ?? .Null),
+        1662 => ocproviderconfig.source(src.snap),
+        1663 => ocproviderconfig.removal_check(src.snap),
+        _ => ocproviderconfig.remove(src.snap, scope, checkout),
+    }
+    if plan.status != 200 || plan.changes.is_empty() { return json(plan.status, plan.body.clone()) }
+    let failed = problem(500, "Failed to write OpenCode configuration")
+    let .Some(edits) = provider_edits(src, plan.changes) else { return failed }
+    if edits.is_empty() { return json(200, plan.body.clone()) }
+    if !agent_live(config, meta, pages) { return problem(403, "Provider access revoked") }
+    let .Some(latest) = provider_files(config, id, checkout) else { return failed }
+    if latest.files != src.files { return problem(409, "The provider configuration changed on disk") }
+    let done = provider_publish(config, meta, pages, edits)
+    if done == edits.len() { return json(200, plan.body.clone()) }
+    if done == 0 { return failed }
+    problem(500, "Only part of the provider configuration was removed. Reload it before retrying.")
+}

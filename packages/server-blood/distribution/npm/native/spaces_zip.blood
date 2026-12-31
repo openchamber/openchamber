@@ -1,0 +1,15 @@
+namespace core
+
+pub fn guest_zip_accept(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = c.arg(0)
+    if !core.napi.js_truthy(c.env, name)? || remote_test(c, name, r"^(?:/|\./)|[\x00\\]|(?:^|/)\.\.(?:/|$)")? {
+        return c.boolean(false)
+    }
+    let state = c.arg(1)
+    let count = spaces_num(c, state, "count")? + 1.0
+    let size = spaces_num(c, state, "size")? + core.napi.js_f64(c.env, c.arg(2))?
+    if count > 500.0 || size > 41943040.0 { return c.boolean(false) }
+    c.set(state, "count", c.number(count)?)?
+    c.set(state, "size", c.number(size)?)?
+    c.boolean(true)
+}

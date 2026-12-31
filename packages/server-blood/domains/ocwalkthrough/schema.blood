@@ -1,0 +1,239 @@
+namespace ocwalkthrough
+
+priv fn units(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() { n += if c > 65535 { 2 } else { 1 } }
+    n
+}
+
+priv fn clip(s: str, limit: u64) -> str {
+    let n: u64 = 0
+    let end: u64 = 0
+    for c in s.chars() {
+        n += if c > 65535 { 2 } else { 1 }
+        if n > limit { break }
+        end += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    s[0..end].clone()
+}
+
+priv fn model_json(s: str) -> std.json.Value {
+    // Locate the first complete object without treating braces inside prose as delimiters.
+    let parsed = try std.json.Value.parse(s)
+    if parsed is .Ok(v) { return v.clone() }
+    let start = s.find("{") ?? return .Null
+    let depth: u64 = 0
+    let quoted = false
+    let escaped = false
+    for i in start..s.len() {
+        let b = s.byte(i)
+        if escaped { escaped = false } else if quoted && b == 92 { escaped = true }
+        else if b == 34 { quoted = !quoted }
+        else if !quoted && b == 123 { depth += 1 }
+        else if !quoted && b == 125 {
+            depth -= 1
+            if depth == 0 { return parse(s[start..i+1]) }
+        }
+    }
+    .Null
+}
+
+@derive(std.Json)
+priv struct Observation { pub kind: str, pub note: str }
+@derive(std.Json)
+priv struct Routine { pub path: str, pub note: str }
+@derive(std.Json)
+priv struct Stop {
+    pub id: str
+    pub title: str
+    pub hunkIds: Vec<str>
+    pub importance: str
+    pub prose: str
+    pub observations: Vec<Observation>
+}
+@derive(std.Json)
+priv struct Chapter {
+    pub id: str
+    pub title: str
+    pub icon: str
+    pub blurb: str
+    pub stops: Vec<Stop>
+}
+@derive(std.Json)
+priv struct Edge { pub from: str, pub to: str, pub when: str }
+// Walkthroughs saved before the story existed decode without it. An empty story
+// or diagram means none, and the JSON leaves it out.
+@derive(std.Json)
+priv struct Walkthrough {
+    pub story: str = ""
+    pub references: Map<str,str> = Map.new()
+    pub diagram: Vec<Edge> = []
+    pub title: str
+    pub focus: str
+    pub chapters: Vec<Chapter>
+    pub routine: Vec<Routine>
+}
+
+priv fn walkthrough_json(w: Walkthrough) -> str {
+    let out = std.json.object()
+    if parse(std.json.encode(w)) is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys[i]
+            if w.story == "" && (key == "story" || key == "references") || w.diagram.is_empty() && key == "diagram" { continue }
+            out.push(key,values[i])
+        }
+    }
+    out.finish().encode()
+}
+
+// Any malformed edge discards the whole diagram: a partial one would mislead.
+priv fn edges(v: std.json.Value) -> Vec<Edge> {
+    let items = rows(v,"diagram")
+    let out: Vec<Edge> = []
+    if items.len() > 9 { return out }
+    for item in items {
+        let from = text(item,"from")
+        let to = text(item,"to")
+        let when = text(item,"when")
+        if get(item,"when").as_str().is_none() || from == "" || to == "" || from == to ||
+            units(from) > 60 || units(to) > 60 || units(when) > 45 { return [] }
+        out.push(Edge { from, to, when })
+    }
+    out
+}
+
+// The names in "h1, h7)...", empty when anything else stands before the bracket.
+priv fn aliases(link: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < link.len() && link.byte(i) == 'h' {
+        let start = i
+        i += 1
+        while i < link.len() && digit(link.byte(i)) { i += 1 }
+        if i == start + 1 || i == link.len() { return [] }
+        out.push(link[start..i].clone())
+        if link.byte(i) == ')' { return out }
+        if link.byte(i) != ',' { return [] }
+        i += 1
+        while i < link.len() && (link.byte(i) == 32 || (link.byte(i) >= 9 && link.byte(i) <= 13)) { i += 1 }
+    }
+    []
+}
+
+// Story links look like [text](#h1,h7).
+priv fn citations(story: str, d: Digest) -> Map<str,str> {
+    let out: Map<str,str> = Map.new()
+    let parts = story.split("](#")
+    for i in 1..parts.len() {
+        for alias in aliases(parts[i]) {
+            if d.aliases.lookup(alias) is .Some(id) { out.insert(alias.clone(),id.clone()) }
+        }
+    }
+    out
+}
+
+priv struct Anchor { pub rank: u64, pub line: u64, pub id: str }
+
+// The first mention of a file sets its place in the explanation. Its hunks stay
+// together in diff order, including when the model interleaves files.
+priv fn in_order(ids: Vec<str>, d: Digest) -> Vec<str> {
+    let ranks: Map<u64,u64> = Map.new()
+    let anchors: Vec<Anchor> = []
+    for id in ids {
+        let place = d.places.get(id) ?? Place { file: d.files.len(), line: 0 }
+        if !ranks.contains(place.file) { ranks.insert(place.file,ranks.len()) }
+        anchors.push(Anchor { rank: ranks.get(place.file) ?? 0, line: place.line, id: id.clone() })
+    }
+    anchors.sort_by { a,b => if a.rank == b.rank { a.line.cmp(b.line) } else { a.rank.cmp(b.rank) } }
+    let out: Vec<str> = []
+    for anchor in anchors { out.push(anchor.id.clone()) }
+    out
+}
+
+priv fn normalize(body: str, d: Digest) -> Option<Walkthrough> {
+    let v = model_json(body)
+    let used: Set<str> = Set.new()
+    let count: u64 = 0
+    let notes: u64 = 0
+    let chapters: Vec<Chapter> = []
+    let icons: Vec<str> = ["bug","wrench","path","flask","doc","gear"]
+    let kinds: Vec<str> = ["decision","cost","limitation","asymmetry","unproven"]
+    let index: u64 = 0
+    for chapter in rows(v,"chapters") {
+        if chapters.len() >= 6 || count >= 16 { break }
+        index += 1
+        let stops: Vec<Stop> = []
+        for stop in rows(chapter,"stops") {
+            if count >= 16 { break }
+            // Only a stop with prose can claim a hunk.
+            let prose = text(stop,"prose")
+            if prose == "" { continue }
+            let ids: Vec<str> = []
+            for alias in rows(stop,"hunks") {
+                let id = d.aliases.get((alias.as_str() ?? "").trim()) ?? ""
+                if id == "" || used.contains(id) { continue }
+                if ids.len() >= 14 { break }
+                let _ = used.insert(id.clone())
+                ids.push(move id)
+            }
+            if ids.is_empty() { continue }
+            let observations: Vec<Observation> = []
+            for item in rows(stop,"observations") {
+                if notes >= 6 || observations.len() >= 2 { break }
+                let kind = raw(item,"kind")
+                let note = text(item,"note")
+                if note == "" || !kinds.contains(kind) { continue }
+                notes += 1
+                observations.push(Observation { kind, note })
+            }
+            count += 1
+            let importance = raw(stop,"importance")
+            if importance != "context" && importance != "critical" { importance = "normal" }
+            let id = "stop-$index-${stops.len()+1}"
+            stops.push(Stop { id, title: fallback(text(stop,"title"),"Step $count"), hunkIds: in_order(ids,d), importance, prose, observations })
+        }
+        if stops.is_empty() { continue }
+        let icon = raw(chapter,"icon")
+        if !icons.contains(icon) { icon = "doc" }
+        let n = chapters.len()+1
+        chapters.push(Chapter { id: "chapter-$n", title: fallback(clip(text(chapter,"title"),24),"Part $n"),
+            icon, blurb: text(chapter,"blurb"), stops })
+    }
+    if chapters.is_empty() { return .None }
+    let left: Set<str> = Set.new()
+    for id in d.ids {
+        if !used.contains(id) {
+            let path = d.paths.get(id) ?? continue
+            let _ = left.insert(move path)
+        }
+    }
+    let routine: Vec<Routine> = []
+    for row in rows(v,"routine") {
+        if routine.len() >= 200 { break }
+        let path = text(row,"path")
+        let note = text(row,"note")
+        if note != "" && left.remove(path) { routine.push(Routine { path, note }) }
+    }
+    let story = text(v,"story")
+    .Some(Walkthrough { references: citations(story,d), story, diagram: edges(v), title: fallback(text(v,"title"),"Change walkthrough"), focus: text(v,"focus"),
+        chapters, routine })
+}
+
+priv fn reconcile(w: Walkthrough, d: Digest) -> str {
+    let current: Set<str> = Set.new()
+    for id in d.ids { let _ = current.insert(id.clone()) }
+    let missing: Vec<str> = []
+    let stale: Vec<str> = []
+    for chapter in w.chapters {
+        for stop in chapter.stops {
+            let before = missing.len()
+            for id in stop.hunkIds {
+                if !current.remove(id) { missing.push(id.clone()) }
+            }
+            if before != missing.len() { stale.push(stop.id.clone()) }
+        }
+    }
+    let uncovered: Vec<str> = []
+    for id in d.ids { if current.contains(id) { uncovered.push(id.clone()) } }
+    "\"isStale\":${!missing.is_empty()},\"missingHunkIds\":${std.json.encode(missing)},\"staleStopIds\":${std.json.encode(stale)},\"uncoveredHunkIds\":${std.json.encode(uncovered)}"
+}

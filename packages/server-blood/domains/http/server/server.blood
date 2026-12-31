@@ -1,0 +1,962 @@
+/// Managed Rung 1 HTTP server lifecycle: [[BoundAddr]], [[ServerConfig]], [[ServerHandle]], and
+/// linear [[BoundServer]].
+///
+/// Because [[Exchange]] is non-`shareable` (so reactor handlers can keep local caches without a
+/// `Mutex`), [[BoundServer.bind]] separates binding from serving and returns
+/// `(BoundServer, ServerHandle)`:
+/// - `handle.port()` returns the resolved ephemeral port immediately when binding to port `0`
+///   (eliminating startup port-discovery races).
+/// - `handle` is `Portable + Shareable` (backed by `std.sync.Shared`), so callers can pass a
+///   [[ServerHandle.share]]d clone into another task or signal handler to inspect readiness,
+///   trigger [[ServerHandle.reload]] (bumping `generation` and recompiling [[Exchange.routes]]),
+///   request graceful [[ServerHandle.shutdown]], or park without spinning in [[ServerHandle.wait]].
+/// - `server.run()` (or [[BoundServer.run_on_signals]]) drives the reactor on the caller's thread
+///   with full access to non-`shareable` [[Exchange]] plus [[Ticker]] and [[SseHub]].
+///
+/// `ServerHandle` owns a reference-counted handle to the server control block (including a
+/// backend-dependent [[OffloadWake]] handle while running, backed by `std.sys.Waker` on `Poll` or
+/// `std.sys.UringWake` on Linux `io_uring`, and a 0-FD `std.sync.WaitFlag`), matching [[OffloadGate]]; release
+/// every handle with [[ServerHandle.release]].
+///
+/// Covers [[BoundAddr]], [[BoundAddr.port]], [[BoundAddr.is_unix]], [[ServerConfig]],
+/// [[ServerHandle]], [[ServerHandle.share]], [[ServerHandle.release]], [[ServerHandle.addr]],
+/// [[ServerHandle.port]], [[ServerHandle.is_ready]], [[ServerHandle.set_ready]],
+/// [[ServerHandle.generation]], [[ServerHandle.applied_generation]], [[ServerHandle.reload]],
+/// [[ServerHandle.is_stopping]], [[ServerHandle.is_done]], [[ServerHandle.wake]],
+/// [[ServerHandle.shutdown]], [[ServerHandle.wait]], [[ServerHandle.wait_timeout]],
+/// [[BoundServer]], [[BoundServer.bind]], [[BoundServer.bind_unix]], [[BoundServer.from_listener]],
+/// [[BoundServer.addr]], [[BoundServer.port]], [[BoundServer.handle]], [[BoundServer.run]],
+/// [[BoundServer.run_on_signals]], [[BoundServer.run_unix]], [[BoundServer.run_unix_on_signals]],
+/// [[BoundServer.run_tls]], [[BoundServer.run_tls_on_signals]], [[BoundServer.close]].
+namespace http
+
+/// Resolved listening endpoint held by a [[BoundServer]] and its [[ServerHandle]].
+@derive(std.Eq, std.Show)
+pub enum BoundAddr {
+    /// IPv4 TCP listener (`addr` in host byte order; `port` is the resolved OS-assigned port when
+    /// bound with port `0`).
+    Tcp { addr: u32, port: u16 },
+    /// Unix-domain stream socket listener at `path`.
+    Unix { path: str },
+}
+
+/// Returns the bound TCP port, or `0` for a Unix-domain socket.
+pub fn BoundAddr.port(a: BoundAddr) -> u16 {
+    match a {
+        BoundAddr.Tcp { addr: _, port } => port,
+        BoundAddr.Unix { path: _ } => 0u16,
+    }
+}
+
+/// `true` when `a` is a Unix-domain socket address.
+pub fn BoundAddr.is_unix(a: BoundAddr) -> bool {
+    a is BoundAddr.Unix { .. }
+}
+
+/// Configuration for [[BoundServer.bind]], [[BoundServer.bind_unix]], and
+/// [[BoundServer.from_listener]].
+///
+/// `addr` (IPv4 host byte order, default [[LOOPBACK]]), `port` (`0` requests an ephemeral OS port),
+/// and `reuseport` (`SO_REUSEPORT` when `true`) are read by [[BoundServer.bind]] and ignored by
+/// [[BoundServer.bind_unix]] and [[BoundServer.from_listener]].
+pub struct ServerConfig {
+    pub addr: u32 = LOOPBACK,
+    pub port: u16 = 0u16,
+    pub reuseport: bool = false,
+    pub config: Config = Config {},
+    pub max_conns: u64 = MAX_CONNS,
+    pub tick_ms: Option<u64> = Option.None,
+    pub drain_ms: u64 = 5000u64,
+    pub handshake_timeout_ms: u64 = 10_000u64,
+}
+
+priv const SERVER_STATE_READY: u8 = 1u8
+priv const SERVER_STATE_STOPPING: u8 = 2u8
+priv const SERVER_STATE_DONE: u8 = 4u8
+priv const SERVER_STATE_DRAINING: u8 = 8u8
+priv const SERVER_STATE_NOT_READY_MASK: u8 = 254u8
+priv const SERVER_STATE_TERMINAL_MASK: u8 = 14u8
+
+priv struct ServerControl {
+    priv bound: BoundAddr,
+    priv state: std.sync.Atomic<u8>,
+    priv generation: std.sync.Atomic<u64>,
+    priv applied_gen: std.sync.Atomic<u64>,
+    priv waker: std.sync.Mutex<OffloadWake>,
+    priv finished: std.sync.WaitFlag,
+}
+
+priv fn server_control_new(move bound: BoundAddr) -> ServerControl {
+    ServerControl {
+        bound,
+        state: std.sync.Atomic.new<u8>(0u8),
+        generation: std.sync.Atomic.new<u64>(0u64),
+        applied_gen: std.sync.Atomic.new<u64>(0u64),
+        waker: std.sync.Mutex.new<OffloadWake>(OffloadWake.none()),
+        finished: std.sync.WaitFlag.new(),
+    }
+}
+
+priv fn server_control_drop(move c: ServerControl) {
+    let ServerControl { bound: _, state: _, generation: _, applied_gen: _, waker, finished } = move c
+    std.sync.Mutex.into_inner<OffloadWake>(move waker).release()
+    finished.close()
+}
+
+priv fn server_state_transition(state: std.sync.Atomic<u8>, set_bits: u8) {
+    let cur: u8 = state.load(std.sync.Ordering.Acquire)
+    loop {
+        let next: u8 = (cur & SERVER_STATE_NOT_READY_MASK) | set_bits
+        if next == cur { break }
+        let (prev, won): (u8, bool) = state.compare_exchange(cur, next, std.sync.Ordering.AcqRel, std.sync.Ordering.Acquire)
+        if won { break }
+        cur = prev
+    }
+}
+
+/// Shareable, `Portable` control handle for a [[BoundServer]].
+///
+/// Structurally non-`Discard` via `std.sync.Shared`: clone with [[ServerHandle.share]] and release
+/// every handle with [[ServerHandle.release]].
+pub struct ServerHandle {
+    priv inner: std.sync.Shared<ServerControl>,
+}
+
+priv fn server_handle_new(move bound: BoundAddr) -> ServerHandle {
+    ServerHandle { inner: std.sync.Shared.new<ServerControl>(server_control_new(move bound)) }
+}
+
+/// Mints another owned reference to the same server control block; release each with
+/// [[ServerHandle.release]].
+pub fn ServerHandle.share(h: ServerHandle) -> ServerHandle {
+    ServerHandle { inner: std.sync.Shared.share<ServerControl>(h.inner) }
+}
+
+/// Drops this reference, freeing the control block (and any remaining `WaitFlag` or [[OffloadWake]]) once the
+/// last handle is released.
+pub fn ServerHandle.release(move h: ServerHandle) {
+    let ServerHandle { inner } = move h
+    std.sync.Shared.release_with<ServerControl>(move inner, |move c: ServerControl| {
+        server_control_drop(move c)
+    })
+}
+
+/// Returns a copy of the resolved listening address.
+pub fn ServerHandle.addr(h: ServerHandle) -> BoundAddr {
+    std.sync.Shared.with<ServerControl, BoundAddr>(h.inner, |c: ServerControl| -> BoundAddr {
+        c.bound.clone()
+    })
+}
+
+/// Returns the resolved TCP port (or `0` for a Unix-domain socket).
+pub fn ServerHandle.port(h: ServerHandle) -> u16 {
+    std.sync.Shared.with<ServerControl, u16>(h.inner, |c: ServerControl| -> u16 {
+        c.bound.port()
+    })
+}
+
+/// `true` while the server is marked ready to accept traffic (set automatically when
+/// [[BoundServer.run]] enters its serving loop and cleared atomically on [[ServerHandle.shutdown]],
+/// drain entry, or exit).
+pub fn ServerHandle.is_ready(h: ServerHandle) -> bool {
+    std.sync.Shared.with<ServerControl, bool>(h.inner, |c: ServerControl| -> bool {
+        (c.state.load(std.sync.Ordering.Acquire) & SERVER_STATE_READY) != 0u8
+    })
+}
+
+/// Updates the server's readiness flag (for example, `false` to fail load-balancer probes before
+/// draining). Setting `true` is ignored once draining, stopping, or done.
+pub fn ServerHandle.set_ready(h: ServerHandle, ready: bool) {
+    std.sync.Shared.with<ServerControl, ()>(h.inner, |c: ServerControl| {
+        if !ready {
+            let _ = c.state.fetch_and(SERVER_STATE_NOT_READY_MASK, std.sync.Ordering.AcqRel)
+            return
+        }
+        let cur: u8 = c.state.load(std.sync.Ordering.Acquire)
+        loop {
+            if (cur & SERVER_STATE_TERMINAL_MASK) != 0u8 || (cur & SERVER_STATE_READY) != 0u8 {
+                break
+            }
+            let (prev, won): (u8, bool) = c.state.compare_exchange(cur, cur | SERVER_STATE_READY, std.sync.Ordering.AcqRel, std.sync.Ordering.Acquire)
+            if won { break }
+            cur = prev
+        }
+    })
+}
+
+/// Returns the requested reload generation counter (starts at `0`).
+pub fn ServerHandle.generation(h: ServerHandle) -> u64 {
+    std.sync.Shared.with<ServerControl, u64>(h.inner, |c: ServerControl| -> u64 {
+        c.generation.load(std.sync.Ordering.Acquire)
+    })
+}
+
+/// Returns the latest reload generation whose [[compile_exchange]] succeeded (starts at `0`).
+/// Compare against [[ServerHandle.generation]] to detect a rejected reload ([[RouteConflict]]).
+pub fn ServerHandle.applied_generation(h: ServerHandle) -> u64 {
+    std.sync.Shared.with<ServerControl, u64>(h.inner, |c: ServerControl| -> u64 {
+        c.applied_gen.load(std.sync.Ordering.Acquire)
+    })
+}
+
+priv fn server_handle_set_applied(h: ServerHandle, gen: u64) {
+    std.sync.Shared.with<ServerControl, ()>(h.inner, |c: ServerControl| {
+        c.applied_gen.store(gen, std.sync.Ordering.Release)
+    })
+}
+
+/// Rings the server reactor's wake handle (outside any mutex) if the reactor is currently running.
+pub fn ServerHandle.wake(h: ServerHandle) {
+    let cloned = std.sync.Shared.with<ServerControl, OffloadWake>(h.inner) { c =>
+        std.sync.Mutex.with<OffloadWake, OffloadWake>(c.waker) { mut slot =>
+            slot.share()
+        }
+    }
+    cloned.signal()
+    cloned.release()
+}
+
+priv fn server_handle_bump_generation(h: ServerHandle) -> u64 {
+    std.sync.Shared.with<ServerControl, u64>(h.inner, |c: ServerControl| -> u64 {
+        std.u64.wrapping_add(c.generation.fetch_add(1u64, std.sync.Ordering.AcqRel), 1u64)
+    })
+}
+
+/// Atomically increments the reload generation, wakes the running reactor, and returns the new
+/// generation number. On the next turn, the server re-runs [[compile_exchange]] and swaps the
+/// active [[Router]] if compilation succeeds (retaining the previous router on [[RouteConflict]]).
+pub fn ServerHandle.reload(h: ServerHandle) -> u64 {
+    let next: u64 = server_handle_bump_generation(h)
+    h.wake()
+    next
+}
+
+/// `true` once [[ServerHandle.shutdown]] (or a terminal signal) has been requested.
+pub fn ServerHandle.is_stopping(h: ServerHandle) -> bool {
+    std.sync.Shared.with<ServerControl, bool>(h.inner, |c: ServerControl| -> bool {
+        (c.state.load(std.sync.Ordering.Acquire) & SERVER_STATE_STOPPING) != 0u8
+    })
+}
+
+/// `true` once the server has closed its listener and exited [[BoundServer.run]] (or
+/// [[BoundServer.close]]).
+pub fn ServerHandle.is_done(h: ServerHandle) -> bool {
+    std.sync.Shared.with<ServerControl, bool>(h.inner, |c: ServerControl| -> bool {
+        (c.state.load(std.sync.Ordering.Acquire) & SERVER_STATE_DONE) != 0u8
+    })
+}
+
+priv fn server_handle_mark_stopping(h: ServerHandle) {
+    std.sync.Shared.with<ServerControl, ()>(h.inner, |c: ServerControl| {
+        server_state_transition(c.state, SERVER_STATE_STOPPING)
+    })
+}
+
+priv fn server_handle_mark_draining(h: ServerHandle) {
+    std.sync.Shared.with<ServerControl, ()>(h.inner, |c: ServerControl| {
+        server_state_transition(c.state, SERVER_STATE_DRAINING)
+    })
+}
+
+/// Atomically clears readiness, requests a graceful drain, and wakes the running reactor. Safe to
+/// call repeatedly or before [[BoundServer.run]] starts.
+pub fn ServerHandle.shutdown(h: ServerHandle) {
+    server_handle_mark_stopping(h)
+    h.wake()
+}
+
+/// Parks up to `timeout_ns` nanoseconds (using 0 FDs via `std.sync.WaitFlag`) until the server
+/// exits, returning `true` when finished or `false` on timeout.
+pub fn ServerHandle.wait_timeout(h: ServerHandle, timeout_ns: u64) -> bool {
+    std.sync.Shared.with<ServerControl, bool>(h.inner, |c: ServerControl| -> bool {
+        c.finished.wait_timeout(timeout_ns)
+    })
+}
+
+/// Parks until the server exits [[BoundServer.run]] or is closed via [[BoundServer.close]].
+pub fn ServerHandle.wait(h: ServerHandle) {
+    while !h.wait_timeout(REACTOR_IDLE_WAIT_NS) {}
+}
+
+priv fn server_control_swap_waker(c: ServerControl, mut pending: OffloadWake) -> OffloadWake {
+    std.sync.Mutex.with<OffloadWake, OffloadWake>(c.waker) { mut slot =>
+        let next = std.mem.replace<OffloadWake>(mut pending, OffloadWake.none())
+        std.mem.replace<OffloadWake>(mut slot, move next)
+    }
+}
+
+priv fn server_handle_install_waker(h: ServerHandle, move waker: OffloadWake) {
+    let pending = move waker
+    let prev = std.sync.Shared.with<ServerControl, OffloadWake>(h.inner) { c =>
+        server_control_swap_waker(c, mut pending)
+    }
+    pending.release()
+    prev.release()
+}
+
+priv fn server_handle_clear_waker(h: ServerHandle) {
+    let prev = std.sync.Shared.with<ServerControl, OffloadWake>(h.inner) { c =>
+        std.sync.Mutex.with<OffloadWake, OffloadWake>(c.waker) { mut slot =>
+            std.mem.replace<OffloadWake>(mut slot, OffloadWake.none())
+        }
+    }
+    prev.release()
+}
+
+priv fn server_handle_mark_done(h: ServerHandle) {
+    std.sync.Shared.with<ServerControl, ()>(h.inner, |c: ServerControl| {
+        server_state_transition(c.state, SERVER_STATE_DONE)
+        c.finished.notify_all()
+    })
+}
+
+/// Linear owner of a bound listening socket paired with a [[ServerHandle]].
+///
+/// Consume with [[BoundServer.run]], [[BoundServer.run_on_signals]], [[BoundServer.run_unix]],
+/// [[BoundServer.run_unix_on_signals]], [[BoundServer.run_tls]],
+/// [[BoundServer.run_tls_on_signals]], or [[BoundServer.close]].
+pub linear struct BoundServer {
+    priv listener: std.os.Fd,
+    priv config: ServerConfig,
+    priv handle: ServerHandle,
+}
+
+/// Wraps an already-bound listening descriptor `listener` and resolved `addr` into a
+/// `(BoundServer, ServerHandle)` pair. `BoundServer` takes ownership of `listener` and closes it
+/// when graceful drain begins, on [[BoundServer.run]] exit, or on [[BoundServer.close]].
+pub fn BoundServer.from_listener(move listener: std.os.Fd, addr: BoundAddr, move config: ServerConfig) -> (BoundServer, ServerHandle) {
+    let handle: ServerHandle = server_handle_new(addr.clone())
+    let caller: ServerHandle = handle.share()
+    (BoundServer { listener, config, handle }, caller)
+}
+
+/// Binds a non-blocking IPv4 TCP listener according to `config` (resolving an ephemeral port when
+/// `config.port == 0`, and requesting `SO_REUSEPORT` when `config.reuseport == true`).
+pub fn BoundServer.bind(move config: ServerConfig) -> (BoundServer, ServerHandle) needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd: std.os.Fd = if config.reuseport {
+        listen_reuseport_on(config.addr, config.port)?
+    } else {
+        listen_on(config.addr, config.port)?
+    }
+    let nb_err: Option<std.sys.IoError> = try {
+        std.sys.Net.set_nonblocking(fd, true)?
+        Option.None
+    } catch {
+        err => Option.Some(err),
+    }
+    if nb_err is .Some(err) {
+        std.sys.Net.close_quiet(move fd)
+        fail err
+    }
+    let bound_port: u16 = if config.port == 0u16 {
+        match (try std.sys.Net.local_port(fd)) {
+            .Ok(p) => p,
+            .Err(err) => {
+                std.sys.Net.close_quiet(move fd)
+                fail err
+            },
+        }
+    } else {
+        config.port
+    }
+    let addr: u32 = config.addr
+    BoundServer.from_listener(move fd, BoundAddr.Tcp { addr, port: bound_port }, move config)
+}
+
+/// Binds a non-blocking Unix-domain stream listener at `path`. Serve it with
+/// [[BoundServer.run_unix]] or [[BoundServer.run_unix_on_signals]] (so accepted sockets use
+/// `std.sys.Unix.accept` without `TCP_NODELAY`). The caller remains responsible for removing any
+/// stale socket file at `path` before binding and cleaning it up after exit.
+pub fn BoundServer.bind_unix(path: str, move config: ServerConfig) -> (BoundServer, ServerHandle) needs { std.sys.Net, std.sys.Unix } fails { std.sys.IoError } {
+    let fd: std.os.Fd = std.sys.Unix.listen(path, SHARD_BACKLOG)?
+    let nb_err: Option<std.sys.IoError> = try {
+        std.sys.Net.set_nonblocking(fd, true)?
+        Option.None
+    } catch {
+        err => Option.Some(err),
+    }
+    if nb_err is .Some(err) {
+        std.sys.Net.close_quiet(move fd)
+        fail err
+    }
+    BoundServer.from_listener(move fd, BoundAddr.Unix { path: path.clone() }, move config)
+}
+
+/// Returns the resolved listening address of `s`.
+pub fn BoundServer.addr(s: BoundServer) -> BoundAddr { s.handle.addr() }
+
+/// Returns the resolved TCP port of `s` (or `0` for a Unix-domain socket).
+pub fn BoundServer.port(s: BoundServer) -> u16 { s.handle.port() }
+
+/// Returns an additional shared [[ServerHandle]] for `s` (release with [[ServerHandle.release]]).
+pub fn BoundServer.handle(s: BoundServer) -> ServerHandle { s.handle.share() }
+
+/// Closes `s` without running its accept loop, closing the listener descriptor first and then
+/// marking all associated [[ServerHandle]]s done (so waiters can rebind immediately).
+pub fn BoundServer.close(move s: BoundServer) needs { std.sys.Net } {
+    let BoundServer { listener, config: _, handle } = move s
+    bound_server_finish(move handle, .Some(move listener))
+}
+
+priv service ServerSignalOps {
+    fn watch(mut r: Reactor) fails { std.sys.IoError }
+    fn unwatch(mut r: Reactor)
+    fn has_fd() -> bool
+    fn drain(handle: ServerHandle) fails { std.sys.IoError }
+}
+
+priv layer NoServerSignals: ServerSignalOps {
+    fn watch(mut _r: Reactor) fails { std.sys.IoError } {}
+    fn unwatch(mut _r: Reactor) {}
+    fn has_fd() -> bool { true }
+    fn drain(_handle: ServerHandle) fails { std.sys.IoError } {}
+}
+
+priv layer LiveServerSignals(signals: std.sys.SignalWatcher): ServerSignalOps needs { std.sys.Signals, std.sys.Poll } {
+    fn watch(mut r: Reactor) fails { std.sys.IoError } {
+        if std.sys.Signals.poll_fd(signals) is .Some(sfd) {
+            r.watch_signal_fd(sfd)?
+        }
+    }
+    fn unwatch(mut r: Reactor) {
+        if std.sys.Signals.poll_fd(signals) is .Some(sfd) {
+            r.unwatch_signal_fd(sfd)
+        }
+    }
+    fn has_fd() -> bool {
+        std.sys.Signals.poll_fd(signals) is .Some(_)
+    }
+    fn drain(handle: ServerHandle) fails { std.sys.IoError } {
+        while !std.tasks.scope_cancelled() && std.sys.Signals.try_recv(signals)? is .Some(sig) {
+            match sig {
+                std.sys.Signal.Hup => {
+                    let _ = server_handle_bump_generation(handle)
+                },
+                _ => server_handle_mark_stopping(handle),
+            }
+        }
+    }
+}
+
+priv service ServerAcceptOps {
+    fn accept(listener: i32) -> Accepted
+}
+
+priv layer TcpServerAccept: ServerAcceptOps needs { std.sys.Net } {
+    fn accept(listener: i32) -> Accepted {
+        let t: SocketTransport = SocketTransport { listener }
+        provide { LiveSocketTransport(t) } {
+            SocketTransportOps.accept() ?? Accepted.Empty
+        }
+    }
+}
+
+priv fn accept_unix_nonblocking(listener: i32) -> i32 needs { std.sys.Unix, std.sys.Net } fails { std.os.Errno } {
+    let l: std.os.Fd = std.os.from_raw(listener)
+    defer { let _ = std.os.into_raw(move l) }
+    let fd: std.os.Fd = try { std.sys.Unix.accept(l)? } catch { err => fail std.os.Errno { code: errno_of(err) } }
+    if (try std.sys.Net.set_nonblocking(fd, true)) is .Err(err) {
+        std.sys.Net.close_quiet(move fd)
+        fail std.os.Errno { code: errno_of(err) }
+    }
+    std.os.into_raw(move fd)
+}
+
+priv layer UnixServerAccept: ServerAcceptOps needs { std.sys.Unix, std.sys.Net } {
+    fn accept(listener: i32) -> Accepted {
+        loop (left: u64 = ACCEPT_RETRIES) {
+            let got = accept_retry_step(try accept_unix_nonblocking(listener), left)
+            if got is .Some(res) { break res }
+            continue(left - 1u64)
+        }
+    }
+}
+
+priv layer ManagedSocketTransport(listener: i32): SocketTransportOps needs { ServerAcceptOps, std.sys.Net } {
+    fn accept() -> Option<Accepted> { .Some(ServerAcceptOps.accept(listener)) }
+    fn read(fd: i32, mut rx: std.bytes.Bytes, spare: u64) -> Option<Flow> {
+        let t: SocketTransport = SocketTransport { listener }
+        provide { LiveSocketTransport(t) } { SocketTransportOps.read(fd, mut rx, spare) }
+    }
+    fn write(fd: i32, tx: std.bytes.Bytes, from: u64) -> Option<Flow> {
+        let t: SocketTransport = SocketTransport { listener }
+        provide { LiveSocketTransport(t) } { SocketTransportOps.write(fd, tx, from) }
+    }
+    fn shutdown_write(fd: i32) -> bool {
+        let t: SocketTransport = SocketTransport { listener }
+        provide { LiveSocketTransport(t) } { SocketTransportOps.shutdown_write(fd) }
+    }
+    fn close(fd: i32) -> bool {
+        let t: SocketTransport = SocketTransport { listener }
+        provide { LiveSocketTransport(t) } { SocketTransportOps.close(fd) }
+    }
+    fn is_live() -> bool { true }
+}
+
+priv fn bound_server_finish(
+    move handle: ServerHandle,
+    move listener: Option<std.os.Fd>,
+) needs { std.sys.Net } {
+    drop_owned_listener(move listener)
+    server_handle_mark_done(handle)
+    handle.release()
+}
+
+priv fn server_begin_drain(
+    handle: ServerHandle,
+    mut r: Reactor,
+    mut listener: Option<std.os.Fd>,
+    now_ms: u64,
+    drain_ms: u64,
+    flush: DrainFlush,
+) needs {
+    SseHub, ServerSignalOps, ServiceDispatchOps, SocketTransportOps, std.sys.Net, std.sys.Poll
+} {
+    let none = NoTransport {}
+    server_handle_mark_draining(handle)
+    if flush is .FlushFirst {
+        flush_sse_hub_core(mut r, mut none, now_ms)
+        deliver_exchange_sockets(mut r)
+    }
+    ServerSignalOps.unwatch(mut r)
+    begin_drain_core(mut r, mut none, now_ms, drain_ms)
+    close_reactor_listener(mut r, mut listener)
+    deliver_exchange_sockets(mut r)
+}
+
+priv fn server_maybe_reload(handle: ServerHandle, mut seen_gen: u64, mut router: Router) needs { Exchange } {
+    let cur_gen: u64 = handle.generation()
+    if cur_gen == seen_gen {
+        return
+    }
+    seen_gen = cur_gen
+    if (try compile_exchange()) is .Ok(next_router) {
+        router = move next_router
+        server_handle_set_applied(handle, cur_gen)
+    }
+}
+
+priv fn bound_server_turn(
+    mut r: Reactor,
+    mut listener: Option<std.os.Fd>,
+    handle: ServerHandle,
+    session: ExchangeSession,
+    mut seen_gen: u64,
+    mut router: Router,
+    mut date_cache: DateCache,
+    eff_tick: Option<u64>,
+    mut next_tick_ms: u64,
+    has_sig_fd: bool,
+    drain_ms: u64,
+    pulls_more: bool,
+) -> (bool, u64) needs {
+    Exchange, Ticker, SseHub, WorkerLane, PipeLane, ServerSignalOps, ServiceDispatchOps,
+    SocketTransportOps, std.sys.Net, std.sys.Poll, std.sys.Clock
+} fails { std.sys.IoError } {
+    if !r.is_draining() {
+        if handle.is_stopping() {
+            let stop_ms = std.sys.Clock.now() / 1_000_000
+            SocketTransportOps.set_now(stop_ms)
+            server_begin_drain(handle, mut r, mut listener, stop_ms, drain_ms, .FlushFirst)
+            return (pulls_more, stop_ms)
+        }
+        // Apply any SIGHUP or reload() that landed before the waker was installed or while
+        // draining signals on entry so wait_until cannot sleep past a pending reload.
+        server_maybe_reload(handle, mut seen_gen, mut router)
+    }
+    let before_ns: u64 = std.sys.Clock.now()
+    let before_ms: u64 = before_ns / 1_000_000u64
+    let base_cap: Option<u64> = pipe_cap_wait_ms(r.id(), before_ns, next_wait_cap(r.is_draining(), eff_tick, before_ms, next_tick_ms))
+    let wait_cap: Option<u64> = if pulls_more {
+        Option.Some(0u64)
+    } else if !r.is_draining() && !has_sig_fd {
+        cap_wait_ms(base_cap, NO_FD_SIGNAL_POLL_MS)
+    } else {
+        base_cap
+    }
+    r.wait_until(before_ms, wait_cap)?
+    let moved = r.ready.len() > 0
+    if !r.is_draining() {
+        ServerSignalOps.drain(handle)?
+    }
+    let cur: Now = date_cache.now()
+    let cur_ns: u64 = std.sys.Clock.now()
+    SocketTransportOps.set_now(cur.ms)
+    if !r.is_draining() {
+        if handle.is_stopping() {
+            server_begin_drain(handle, mut r, mut listener, cur.ms, drain_ms, .FlushFirst)
+        } else {
+            server_maybe_reload(handle, mut seen_gen, mut router)
+        }
+    }
+    if moved && Ticker.moved(cur.ms) { next_tick_ms = cur.ms }
+    let none: NoTransport = NoTransport {}
+    dispatch_service_core(mut r, mut none, router, cur)?
+    let next_more: bool = pump_exchange_pulls_sockets(mut r, session, cur.ms)
+    pump_exchange_workers_sockets(mut r, session, cur)
+    if pump_exchange_pipes_sockets(mut r, session, cur, cur_ns) { next_more = true }
+    flush_sse_hub_core(mut r, mut none, cur.ms)
+    deliver_exchange_sockets(mut r)
+    if !r.is_draining() {
+        if handle.is_stopping() {
+            server_begin_drain(handle, mut r, mut listener, cur.ms, drain_ms, .FlushFirst)
+        } else if tick_due(eff_tick, cur.ms, next_tick_ms) is .Some(ms) {
+            let action: TickAction = Ticker.on_tick(ms)
+            flush_sse_hub_core(mut r, mut none, cur.ms)
+            deliver_exchange_sockets(mut r)
+            match action {
+                .Stop => server_begin_drain(handle, mut r, mut listener, cur.ms, drain_ms, .AlreadyFlushed),
+                .Continue => {
+                    next_tick_ms = next_tick_after(eff_tick, cur.ms, next_tick_ms)
+                    let rest = Ticker.rest(cur.ms)
+                    if rest.extra_ms != 0 && !next_more && WorkerLane.in_flight() == 0 {
+                        // Known already, or closed since: then the tick itself finds out.
+                        if rest.socket >= 0 {
+                            std.sys.Poll.register(mut r.poll, rest.socket, std.sys.Token { raw: SIGNAL_TOKEN },
+                                std.sys.Interest.of(.Readable).with(.Edge)) ?? ()
+                        }
+                        next_tick_ms = sat_add_ms(next_tick_ms, rest.extra_ms)
+                    }
+                },
+            }
+        }
+    } else {
+        close_reactor_listener(mut r, mut listener)
+    }
+    (next_more, cur.ms)
+}
+
+priv fn bound_server_prepare(
+    listener: std.os.Fd, handle: ServerHandle,
+) -> (u64, Router) needs { Exchange, std.sys.Net } fails { std.sys.IoError, RouteConflict } {
+    let seen_gen: u64 = handle.generation()
+    let router: Router = compile_exchange()?
+    server_handle_set_applied(handle, seen_gen)
+    std.sys.Net.set_nonblocking(listener, true)?
+    (seen_gen, move router)
+}
+
+priv fn bound_server_adopt_reactor(
+    move r: Reactor,
+) -> Reactor needs { SseHub, SocketTransportOps, std.sys.Poll } fails { std.sys.IoError } {
+    let none: NoTransport = NoTransport {}
+    if (try claim_sse_hub_reactor(mut r)) is .Err(err) {
+        close_core(mut r, mut none)
+        fail err
+    }
+    move r
+}
+
+priv fn bound_server_open_reactor(
+    cfg: Config, lraw: i32, max_conns: u64,
+) -> Reactor needs { SseHub, SocketTransportOps, std.sys.Poll } fails { std.sys.IoError } {
+    let r = Reactor.open(cfg, lraw, max_conns)?
+    bound_server_adopt_reactor(move r)?
+}
+
+priv fn bound_server_claim_lanes(
+    rid: u64, handle: ServerHandle, move waker: std.sys.Waker,
+) -> (bool, bool) needs { WorkerLane, PipeLane } fails { std.sys.IoError } {
+    let attached_workers: bool = false
+    if WorkerLane.is_active() {
+        try {
+            attached_workers = claim_worker_lane(rid, OffloadWake.from_waker(waker.share()))?
+        } catch {
+            err => {
+                waker.release()
+                fail err
+            },
+        }
+    }
+    errdefer { if attached_workers { WorkerLane.release_reactor(rid) } }
+    let attached_pipes: bool = false
+    try {
+        attached_pipes = claim_pipe_lane(rid)?
+    } catch {
+        err => {
+            waker.release()
+            fail err
+        },
+    }
+    server_handle_install_waker(handle, OffloadWake.from_waker(move waker))
+    (attached_workers, attached_pipes)
+}
+
+priv fn bound_server_arm(
+    mut r: Reactor,
+    mut listener: Option<std.os.Fd>,
+    handle: ServerHandle,
+    eff_tick: Option<u64>,
+    drain_ms: u64,
+) -> (bool, u64) needs {
+    SseHub, ServerSignalOps, SocketTransportOps, std.sys.Net, std.sys.Poll, std.sys.Clock,
+    ServiceDispatchOps
+} fails { std.sys.IoError } {
+    let has_sig_fd = ServerSignalOps.has_fd()
+    if !handle.is_stopping() {
+        ServerSignalOps.watch(mut r)?
+        ServerSignalOps.drain(handle)?
+    }
+    let start_ms = std.sys.Clock.now() / 1_000_000
+    let next_tick_ms = match eff_tick {
+        .Some(iv) => sat_add_ms(start_ms, iv),
+        .None => 0,
+    }
+    if handle.is_stopping() {
+        server_begin_drain(handle, mut r, mut listener, start_ms, drain_ms, .AlreadyFlushed)
+    } else {
+        // Atomic CAS refuses to set READY if a concurrent shutdown/drain already flipped state.
+        handle.set_ready(true)
+    }
+    (has_sig_fd, next_tick_ms)
+}
+
+/// Entrypoint mode passed into [[bound_server_loop]] to select listener validation and whether
+/// Linux `io_uring` routing applies.
+@derive(Copy, std.Eq)
+priv enum BoundServer.Mode {
+    /// Plain TCP [[BoundServer.run]]; uses Linux `io_uring` when eligible, else `Poll`.
+    Tcp
+    /// TCP [[BoundServer.run_on_signals]]; stays on `Poll` until `SignalWatcher` integrates with `io_uring`.
+    TcpSignals
+    /// Unix-domain [[BoundServer.run_unix]] / [[BoundServer.run_unix_on_signals]]; stays on `Poll`.
+    Unix
+}
+
+priv layer UringControl.Server(handle: ServerHandle): UringControl needs { Exchange } {
+    fn needs_wake() -> bool { true }
+    fn install_wake(move wake: OffloadWake) { server_handle_install_waker(handle, move wake) }
+    fn clear_wake() { server_handle_clear_waker(handle) }
+    fn is_stopping() -> bool { handle.is_stopping() }
+    fn mark_ready() { handle.set_ready(true) }
+    fn clear_ready() { handle.set_ready(false) }
+    fn mark_draining() { server_handle_mark_draining(handle) }
+    fn maybe_reload(mut seen_gen: u64, mut router: Router) {
+        server_maybe_reload(handle, mut seen_gen, mut router)
+    }
+}
+
+priv fn bound_server_session_loop(
+    lraw: i32,
+    mut listener: Option<std.os.Fd>,
+    move config: ServerConfig,
+    handle: ServerHandle,
+    session: ExchangeSession,
+    mode: BoundServer.Mode,
+) needs {
+    Exchange, Ticker, SseHub, WorkerLane, PipeLane, ServerSignalOps, SocketTransportOps,
+    std.sys.Net, std.sys.Poll, std.sys.Clock
+} fails { std.sys.IoError, RouteConflict } {
+    let (seen_gen, router) = match listener {
+        .Some(fd) => bound_server_prepare(fd, handle)?,
+        .None => fail std.sys.io(.Invalid, "missing listener"),
+    }
+    let max_conns = effective_max_conns(config.max_conns)
+    let raw_r: Reactor = if mode is .Tcp && std.os.linux() && !PipeLane.is_active() && http.uring.is_native_fd(lraw) {
+        match probe_poll()? {
+            .System => {
+                let opts = ServeOptions {
+                    addr: config.addr,
+                    config: config.config,
+                    max_conns: config.max_conns,
+                    tick_ms: config.tick_ms,
+                    drain_ms: config.drain_ms,
+                }
+                let ur = provide { UringControl.Server(handle) } {
+                    serve_exchange_uring_core(lraw, mut listener, mut router, mut seen_gen, session, opts)?
+                }
+                if ur == .Stopped { return }
+                Reactor.open(config.config, lraw, max_conns)?
+            }
+            .Custom(probe) => open_reactor_with_poller(config.config, lraw, max_conns, move probe)?
+        }
+    } else {
+        Reactor.open(config.config, lraw, max_conns)?
+    }
+    let r: Reactor = bound_server_adopt_reactor(move raw_r)?
+    let rid: u64 = r.id()
+    let none: NoTransport = NoTransport {}
+    defer SseHub.release_reactor(rid)
+    let date_cache: DateCache = DateCache.new()
+    let eff_tick: Option<u64> = normalize_tick_ms(config.tick_ms)
+    provide { ExchangeDispatchOps(session, rid) } {
+        // LIFO teardown: clear READY (and block concurrent set_ready(true) without flipping
+        // STOPPING) + release waker, unwatch signal fd, close reactor slots (recording Shutdown
+        // SSE/pull streams and closing undrained detached fds via active SocketTransportOps), then
+        // deliver on_close/unsubscribe_all before SseHub.release_reactor and bound_server_finish.
+        defer deliver_exchange_sockets(mut r)
+        defer close_core(mut r, mut none)
+        defer ServerSignalOps.unwatch(mut r)
+        defer {
+            server_handle_mark_draining(handle)
+            server_handle_clear_waker(handle)
+        }
+        let waker: std.sys.Waker = r.waker()?
+        let (attached_workers, attached_pipes): (bool, bool) = bound_server_claim_lanes(rid, handle, move waker)?
+        defer { if attached_workers { WorkerLane.release_reactor(rid) } }
+        defer { if attached_pipes { PipeLane.release_reactor(rid, mut r.poll) } }
+        let (has_sig_fd, next_tick_ms) = bound_server_arm(
+            mut r, mut listener, handle, eff_tick, config.drain_ms,
+        )?
+        let pulls_more = false
+        while keeps_serving(r) {
+            let (nm, _) = bound_server_turn(
+                mut r, mut listener, handle, session, mut seen_gen, mut router, mut date_cache,
+                eff_tick, mut next_tick_ms, has_sig_fd, config.drain_ms, pulls_more,
+            )?
+            pulls_more = nm
+        }
+    }
+}
+
+priv fn bound_server_loop(move s: BoundServer, mode: BoundServer.Mode) needs { Exchange, Ticker, SseHub, WorkerLane, PipeLane, ServerSignalOps, ServerAcceptOps, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, RouteConflict } {
+    let BoundServer { listener, config, handle } = move s
+    let lraw = listener.borrow().raw_fd()
+    let owned: Option<std.os.Fd> = .Some(move listener)
+    defer bound_server_finish(move handle, move owned)
+    let is_unix = handle.addr().is_unix()
+    let expect_unix = mode is .Unix
+    if expect_unix && !is_unix {
+        fail std.sys.io(.Invalid, "TCP BoundServer requires BoundServer.run")
+    }
+    if !expect_unix && is_unix {
+        fail std.sys.io(.Invalid, "Unix-domain BoundServer requires BoundServer.run_unix")
+    }
+    let session = ExchangeSession.new()
+    defer session.close()
+    provide { ManagedSocketTransport(lraw) } {
+        bound_server_session_loop(lraw, mut owned, move config, handle, session, mode)?
+    }
+}
+
+priv fn bound_server_tls_session(
+    lraw: i32,
+    mut listener: Option<std.os.Fd>,
+    move config: ServerConfig,
+    handle: ServerHandle,
+    session: ExchangeSession,
+    tls_t: TlsServerTransport,
+) needs {
+    Exchange, Ticker, SseHub, WorkerLane, PipeLane, ServerSignalOps, std.sys.Net, std.sys.Poll,
+    std.sys.Clock, std.sys.Random
+} fails { std.sys.IoError, RouteConflict } {
+    let max_c = effective_max_conns(config.max_conns)
+    tls_server_transport_refill_seeds(tls_t, max_c)?
+    let (seen_gen, router) = match listener {
+        .Some(fd) => bound_server_prepare(fd, handle)?,
+        .None => fail std.sys.io(.Invalid, "missing listener"),
+    }
+    provide { TlsSocketTransport(tls_t) } {
+        let r: Reactor = bound_server_open_reactor(config.config, lraw, max_c)?
+        let rid: u64 = r.id()
+        let none: NoTransport = NoTransport {}
+        defer SseHub.release_reactor(rid)
+        let date_cache: DateCache = DateCache.new()
+        let eff_tick: Option<u64> = normalize_tick_ms(config.tick_ms)
+        provide { ExchangeDispatchOps(session, rid) } {
+            defer deliver_exchange_sockets(mut r)
+            defer close_core(mut r, mut none)
+            defer ServerSignalOps.unwatch(mut r)
+            defer {
+                server_handle_mark_draining(handle)
+                server_handle_clear_waker(handle)
+            }
+            let waker: std.sys.Waker = r.waker()?
+            let (attached_workers, attached_pipes): (bool, bool) = bound_server_claim_lanes(rid, handle, move waker)?
+            defer { if attached_workers { WorkerLane.release_reactor(rid) } }
+            defer { if attached_pipes { PipeLane.release_reactor(rid, mut r.poll) } }
+            let (has_sig_fd, next_tick_ms) = bound_server_arm(
+                mut r, mut listener, handle, eff_tick, config.drain_ms,
+            )?
+            let pulls_more = false
+            while keeps_serving(r) {
+                if !r.is_draining() {
+                    tls_server_transport_refill_seeds(tls_t, max_c)?
+                }
+                let (nm, _) = bound_server_turn(
+                    mut r, mut listener, handle, session, mut seen_gen, mut router, mut date_cache,
+                    eff_tick, mut next_tick_ms, has_sig_fd, config.drain_ms, pulls_more,
+                )?
+                pulls_more = nm
+            }
+        }
+    }
+}
+
+priv fn bound_server_tls_loop(move s: BoundServer, move server: tls.TlsServer) needs { Exchange, Ticker, SseHub, WorkerLane, PipeLane, ServerSignalOps, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, RouteConflict } {
+    let BoundServer { listener, config, handle } = move s
+    let lraw = listener.borrow().raw_fd()
+    let owned: Option<std.os.Fd> = .Some(move listener)
+    defer bound_server_finish(move handle, move owned)
+    let init_ms = std.sys.Clock.now() / 1_000_000
+    let tls_t = tls_server_transport_new(
+        move server, lraw, config.handshake_timeout_ms, config.config.write_ms, init_ms,
+    )
+    defer tls_server_transport_close(move tls_t)
+    if handle.addr().is_unix() {
+        fail std.sys.io(.Invalid, "Unix-domain BoundServer does not support BoundServer.run_tls")
+    }
+    let session = exchange_session_new_tls()
+    defer session.close()
+    bound_server_tls_session(lraw, mut owned, move config, handle, session, tls_t)?
+}
+
+/// Runs a TCP [[BoundServer]] on the calling thread against the provided [[Exchange]], [[Ticker]],
+/// and [[SseHub]] until [[ServerHandle.shutdown]] or [[TickAction.Stop]] triggers a graceful drain, or
+/// until the task scope around it is cancelled, which ends it without one.
+/// On graceful drain, stops accepting new connections and closes the listener descriptor once any
+/// outstanding accept operation is retired. Always clears the reactor waker, ensures the listener is
+/// closed, and marks all [[ServerHandle]]s done on return.
+/// On Linux, when [[PipeLane.is_active]] is `false`, [[std.sys.Net.native_fd]] returns `Some`, and
+/// [[std.sys.Poll.open]] returns a kernel-backed queue ([[std.sys.Poller.is_system]]), this runs on
+/// the `io_uring` reactor and falls back to the `Poll` [[Reactor]] if `io_uring` is unavailable.
+/// Fails with `IoKind.Invalid` if `s` was bound with
+/// [[BoundServer.bind_unix]] (use [[BoundServer.run_unix]] instead).
+pub fn BoundServer.run(move s: BoundServer) needs { Exchange, Ticker, SseHub, WorkerLane, PipeLane, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, RouteConflict } {
+    provide { NoServerSignals, TcpServerAccept } {
+        bound_server_loop(move s, .Tcp)?
+    }
+}
+
+/// Like [[BoundServer.run]], also watching `signals`: `SIGHUP` bumps `generation` (matching
+/// [[ServerHandle.reload]]) and recompiles [[Exchange.routes]] without draining (leaving
+/// [[ServerHandle.applied_generation]] unchanged on [[RouteConflict]]), while any other watched
+/// signal (such as `SIGINT` or `SIGTERM`) clears readiness and triggers graceful drain.
+pub fn BoundServer.run_on_signals(move s: BoundServer, signals: std.sys.SignalWatcher) needs { Exchange, Ticker, SseHub, WorkerLane, PipeLane, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError, RouteConflict } {
+    provide { LiveServerSignals(signals), TcpServerAccept } {
+        bound_server_loop(move s, .TcpSignals)?
+    }
+}
+
+/// Like [[BoundServer.run]], for a Unix-domain [[BoundServer]] created with
+/// [[BoundServer.bind_unix]] (or [[BoundServer.from_listener]] with [[BoundAddr.Unix]]). Accepts
+/// via `std.sys.Unix.accept` so `TCP_NODELAY` is not applied to `AF_UNIX` sockets.
+pub fn BoundServer.run_unix(move s: BoundServer) needs { Exchange, Ticker, SseHub, WorkerLane, PipeLane, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, RouteConflict } {
+    provide { NoServerSignals, UnixServerAccept } {
+        bound_server_loop(move s, .Unix)?
+    }
+}
+
+/// Like [[BoundServer.run_on_signals]], for a Unix-domain [[BoundServer]].
+pub fn BoundServer.run_unix_on_signals(move s: BoundServer, signals: std.sys.SignalWatcher) needs { Exchange, Ticker, SseHub, WorkerLane, PipeLane, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError, RouteConflict } {
+    provide { LiveServerSignals(signals), UnixServerAccept } {
+        bound_server_loop(move s, .Unix)?
+    }
+}
+
+/// Like [[BoundServer.run]], serving HTTP/1.1 over TLS 1.3 using `server` (with ALPN restricted
+/// to `None` or `"http/1.1"`; other negotiated ALPN values fail closed). Fails closed with
+/// `501 Not Implemented` on [[Outcome.Upgrade]] until `on_upgrade` transfers a linear [[Duplex]],
+/// and fails with `IoKind.Invalid` if `s` was bound with [[BoundServer.bind_unix]].
+pub fn BoundServer.run_tls(move s: BoundServer, move server: tls.TlsServer) needs { Exchange, Ticker, SseHub, WorkerLane, PipeLane, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, RouteConflict } {
+    provide { NoServerSignals } {
+        bound_server_tls_loop(move s, move server)?
+    }
+}
+
+/// Like [[BoundServer.run_tls]], also watching `signals`.
+pub fn BoundServer.run_tls_on_signals(move s: BoundServer, move server: tls.TlsServer, signals: std.sys.SignalWatcher) needs { Exchange, Ticker, SseHub, WorkerLane, PipeLane, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Signals } fails { std.sys.IoError, RouteConflict } {
+    provide { LiveServerSignals(signals) } {
+        bound_server_tls_loop(move s, move server)?
+    }
+}

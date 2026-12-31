@@ -1,0 +1,41 @@
+namespace core
+
+pub fn account_skill_plan(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let op = c.arg(0)
+    let state = c.arg(1)
+    let guarded = core.napi.js_is_true(c.env, c.get(state, "guarded")?)?
+    if core.napi.js_is_true(c.env, c.get(state, "file")?)? {
+        if guarded { return tree_result(c, "deferred", "This machine has an installed skill with that name")? }
+        return c.null()
+    }
+    let count = transfer_number(c, state, "occupied")?
+    let revision = c.get(state, "revision")?
+    let existing = !pair_empty(c, revision)?
+    if guarded && !existing && count > 0.0 { return tree_result(c, "deferred", "This installed skill has no portable commit record")? }
+    if !core.napi.js_same(c.env, revision, c.get(op, "expectedRevision")?)? { return tree_result(c, "changed", "")? }
+    if !core.napi.js_is_true(c.env, c.call(c.arg(2), c.undefined(), [])?)? {
+        return tree_result(c, "deferred", "Installed skill has local file edits")?
+    }
+    if core.napi.js_is(c.env, c.get(op, "type")?, "delete")? { return c.null() }
+    let source = c.call(c.arg(3), c.undefined(), [c.get(op, "item")?])?
+    if pair_empty(c, source)? { return tree_result(c, "rejected", "Skill source does not match its key")? }
+    if count > (if existing { 1.0 } else { 0.0 }) { return tree_result(c, "deferred", "A local skill already has that name")? }
+    let out = c.object()?
+    c.set(out, "source", source)?
+    c.set(out, "conflictPolicy", c.string(if existing { "overwriteAll" } else { "skipAll" })?)?
+    out
+}
+
+pub fn account_skill_source(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = c.arg(0)
+    let source = c.get(entry, "sourceRef")?
+    if !(core.napi.js_type(c.env, source)? is .Text) { return c.null() }
+    let parts = c.method(source, "split", [c.string("#")?])?
+    if core.napi.js_len(c.env, parts)? > 2 { return c.null() }
+    let value = c.object()?
+    c.set(value, "ref", core.napi.js_at(c.env, parts, 0)?)?
+    let branch = core.napi.js_at(c.env, parts, 1)?
+    c.set(value, "sourceRef", if account_missing(c, branch)? { c.null() } else { branch })?
+    for key in ["skillDir", "commit"] { c.set(value, key, c.get(entry, key)?)? }
+    c.get(c.method(c.arg(1), "safeParse", [value])?, "data")?
+}

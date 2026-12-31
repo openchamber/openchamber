@@ -1,0 +1,5 @@
+squadPool.create squad_create call
+squadPool.enqueue squad_enqueue call
+squadPool.mutate squad_mutate call
+squadPool.remember squad_remember call
+squadPool.decide squad_decide call

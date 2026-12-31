@@ -1,0 +1,135 @@
+namespace core
+
+priv fn status_short(c: Call, api: u64, text: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let line = c.method(c.method(text, "replace", [c.get(api, "spaces")?, c.string(" ")?])?, "trim", [])?
+    if c.lead_num(line, "length")? <= 240.0 { return line }
+    c.method(c.method(line, "slice", [c.number(0.0)?, c.number(239.0)?])?, "concat", [c.string("…")?])?
+}
+
+priv fn status_usage(c: Call, target: u64, entries: [u64], missing: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if missing { c.set(target, "tokens", c.null())?; c.set(target, "cost", c.null())? }
+    for key in ["tokens", "cost"] {
+        let count: f64 = 0.0
+        let sum: f64 = 0.0
+        let known = entries.is_empty()
+        for entry in entries {
+            let value = c.get(entry, key)?
+            if core.napi.js_type(c.env, value)? == .Undefined { count += 1.0 }
+            if !missing_value(c, value)? {
+                known = true
+                sum += core.napi.js_f64(c.env, value)?
+            }
+        }
+        c.set(target, key, if known { c.number(sum)? } else { c.null() })?
+        if missing { c.set(target, if key == "tokens" { "missingTokens" } else { "missingCost" }, c.number(count)?)? }
+    }
+}
+
+priv fn status_wait(c: Call, api: u64, entry: u64, note: u64, now: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let wait = if c.lead_truth(entry)? { c.lead_invoke(api, "currentWait", [entry])? } else { c.undefined() }
+    wait = index_default(c, wait, event_field(c, note, "wait")?)?
+    if !c.lead_truth(wait)? && !c.lead_truth(entry)? && !c.lead_truth(note)? { return c.undefined() }
+    let since = index_default(c, event_field(c, event_field(c, entry, "held")?, "since")?, c.null())?
+    let text = c.null()
+    let first = c.null()
+    let minutes = c.null()
+    let reports = c.null()
+    let items = core.napi.js_list(c.env, [])?
+    let running = Vec.new<u64>()
+    let last = c.null()
+    if c.lead_truth(wait)? {
+        text = status_short(c, api, c.get(wait, "waitingFor")?)?
+        since = c.get(wait, "since")?
+        first = index_default(c, c.lead_invoke(api, "firstEstimate", [wait])?, c.null())?
+        minutes = roster_nullable(c, wait, "minutes")?
+        reports = index_default(c, c.get(wait, "reports")?, c.number(1.0)?)?
+        let on = index_default(c, c.get(wait, "on")?, items)?
+        items = c.lead_invoke(api, "publicWaitItems", [on])?
+        for item in folder_rows(c, on)? {
+            let stamp = c.get(item, "lastOutputAt")?
+            if !missing_value(c, stamp)? && (missing_value(c, last)? || core.napi.js_f64(c.env, stamp)? > core.napi.js_f64(c.env, last)?) { last = stamp }
+            if !c.lead_flag(item, "ended")? { running.push(c.lead_invoke(api, "describeItem", [item])?) }
+        }
+    }
+    let age = if missing_value(c, since)? { c.null() } else { c.number(std.num.max(0.0, prompt_floor(c, (now - core.napi.js_f64(c.env, since)?) / 60000.0)?))? }
+    let out = c.lead_dict(["for", "since", "ageMinutes", "firstEstimate", "estimate", "reports"], [text, since, age, first, minutes, reports])?
+    let jobs = core.napi.js_list(c.env, running)?
+    if !c.lead_truth(wait)? { c.set(out, "running", jobs)? }
+    c.set(out, "on", items)?
+    c.set(out, "lastOutputAt", last)?
+    c.set(out, "running", jobs)?
+    out
+}
+
+priv fn status_stands(c: Call, entry: u64, note: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !c.lead_truth(entry)? { return c.lead_truth(note)? && !c.lead_flag(c.get(note, "wait")?, "escalated")? }
+    if c.lead_flag(entry, "held")? || c.lead_flag(entry, "watching")? { return true }
+    let wait = c.get(entry, "waiting")?
+    if !c.lead_truth(wait)? || c.lead_flag(wait, "escalated")? { return false }
+    let items = draft_items(c, wait, "on")?
+    if items.is_empty() { return !c.lead_flag(wait, "checkIns")? }
+    for item in items { if !c.lead_flag(item, "ended")? { return true } }
+    false
+}
+
+priv fn status_pool(c: Call, api: u64, pool: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = draft_pick(c, pool, ["squadId", "goal", "state", "total", "done", "running", "blocked", "queued", "limit", "free", "claimable", "oldestQueuedAt", "tokens", "cost", "spendMissing"])?
+    c.set(row, "goal", status_short(c, api, c.get(pool, "goal")?)?)?
+    c.set(row, "oldestQueuedAt", roster_nullable(c, pool, "oldestQueuedAt")?)?
+    let reasons = Vec.new<u64>()
+    let omitted: f64 = 0.0
+    for task in draft_items(c, pool, "tasks")? {
+        if draft_items(c, task, "waitingFor")?.is_empty() { continue }
+        if reasons.len() >= 20 { omitted += 1.0 } else {
+            reasons.push(c.lead_dict(["key", "reasons"], [c.get(task, "key")?, c.get(task, "waitingFor")?])?)
+        }
+    }
+    c.set(row, "waiting", core.napi.js_list(c.env, reasons)?)?
+    c.set(row, "waitingOmitted", c.number(omitted)?)?
+    row
+}
+
+pub fn lead_team_status(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = draft_pick(c, c.arg(0), ["journal", "directions", "roster", "steps", "isHeld", "complete", "readWaits", "readPoolStatus"])?
+    c.set(deps, "api", c.arg(1))?
+    c.closure("lead.status.read", deps)?
+}
+
+pub fn lead_status_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = c.receiver()
+    let state = c.lead_dict(["deps", "owner", "digest", "observed", "full"], [deps, c.arg(0), c.arg(1), c.arg(2), c.arg(3)])?
+    let promises = [c.lead_invoke(deps, "readWaits", [])?, c.method(c.get(deps, "directions")?, "loadRemote", [])?]
+    let both = c.method(core.napi.js_global(c.env, "Promise")?, "all", [core.napi.js_list(c.env, promises)?])?
+    c.method(both, "then", [c.closure("lead.status.rows", state)?])?
+}
+
+priv fn status_reports(c: Call, state: u64, workers: u64, keys: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let observed = c.get(state, "observed")?
+    if c.lead_truth(observed)? { return c.get(observed, "reports")? }
+    let reports = lead_new(c, "Map")?
+    let deps = c.get(state, "deps")?
+    let schema = c.get(c.get(deps, "api")?, "evidenceSchema")?
+    let sessions = Vec.new<u64>()
+    for key in keys {
+        let id = event_field(c, c.lead_at(workers, key)?, "sessionId")?
+        if !missing_value(c, id)? { sessions.push(id) }
+    }
+    let sql = r"SELECT MAX(sequence),body FROM lead_facts WHERE owner=? AND json_extract(body,'$.source')='session' AND json_extract(body,'$.sessionId') IN (SELECT value FROM json_each(?)) GROUP BY json_extract(body,'$.sessionId'),json_extract(body,'$.machineId')"
+    let rows = c.lead_sql(chat_db(c, deps)?, "all", sql, [c.get(state, "owner")?, c.lead_json(core.napi.js_list(c.env, sessions)?)?])?
+    for row in folder_rows(c, rows)? {
+        let report = c.lead_decode(schema, c.get(row, "body")?)?
+        if !c.lead_flag(report, "sessionId")? { continue }
+        let id = c.get(report, "sessionId")?
+        let key = if c.lead_flag(report, "machineId")? { c.string("${c.lead_str(report, "machineId")?}:${c.text(id)?}")? } else { id }
+        c.lead_put(reports, key, report)?
+    }
+    reports
+}
+
+priv fn status_assignments(c: Call, state: u64, keys: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let sql = "SELECT member,id,direction,sent,COUNT(*) OVER (PARTITION BY member) AS total FROM lead_assignments WHERE owner=? AND member IN (SELECT value FROM json_each(?)) ORDER BY sent,rowid"
+    let rows = c.lead_sql(chat_db(c, c.get(state, "deps")?)?, "all", sql, [c.get(state, "owner")?, c.lead_json(core.napi.js_list(c.env, keys)?)?])?
+    let assignments = lead_new(c, "Map")?
+    for row in folder_rows(c, rows)? { c.lead_put(assignments, c.get(row, "member")?, row)? }
+    assignments
+}

@@ -1,0 +1,138 @@
+namespace core
+
+pub fn lead_review_sessions(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = c.arg(0)
+    let api = c.arg(1)
+    let options = delta_copy(c, deps)?
+    let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "deleteProperty", [options, c.string("hide")?])?
+    c.set(options, "requestTimeoutMs", c.number(10000.0)?)?
+    let request = c.lead_invoke(api, "dreamRequest", [options])?
+    let state = c.lead_dict(["api", "request", "hide", "active", "pending", "flow"], [api, request, c.get(deps, "hide")?, lead_new(c, "Map")?, lead_new(c, "Map")?, c.string("lead.sessions.step")?])?
+    let out = c.lead_dict(["run"], [c.closure("lead.sessions.run", state)?])?
+    for key in ["observe", "connect", "handle"] {
+        c.set(out, key, c.closure("lead.sessions.method", c.lead_dict(["state", "name"], [state, c.string(key)?])?)?)?
+    }
+    out
+}
+
+priv fn sessions_request(c: Call, state: u64, method: str, path: str, options: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_invoke(state, "request", [c.string(method)?, c.string(path)?, options])?
+}
+
+priv fn sessions_path(c: Call, id: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let encoded = c.call(core.napi.js_global(c.env, "encodeURIComponent")?, c.undefined(), [id])?
+    "/api/session/${c.text(encoded)?}"
+}
+
+priv fn sessions_schedule(c: Call, state: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    lead_clear_timer(c, c.get(state, "timer")?)?
+    let signal = c.get(state, "connection")?
+    let pending = c.get(state, "pending")?
+    if c.lead_flag(state, "cleaning")? || !c.lead_truth(signal)? || c.lead_flag(signal, "aborted")? || !c.lead_flag(pending, "size")? { return }
+    let next: f64 = 2000000000.0
+    let now = core.napi.js_f64(c.env, lead_now(c)?)?
+    for expiry in c.lead_values(pending)? { next = std.num.min(next, core.napi.js_f64(c.env, expiry)? - now) }
+    let frame = c.lead_dict(["state", "signal", "flow"], [state, signal, c.get(state, "flow")?])?
+    c.set(state, "timer", lead_timer(c, lead_step(c, frame, "clean")?, std.num.max(1.0, next))?)?
+}
+
+priv fn sessions_expiry(c: Call, state: u64, record: u64, expected: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parsed = c.method(c.get(c.get(state, "api")?, "privateReview")?, "safeParse", [record])?
+    let current = c.get(parsed, "data")?
+    if !c.lead_truth(current)? { return false }
+    let id = c.get(current, "id")?
+    if c.lead_has(c.get(state, "active")?, id)? || (!missing_value(c, expected)? && !c.lead_same(id, expected)?) { return false }
+    let expires = c.get(c.get(c.get(current, "metadata")?, "openchamber")?, "expires")?
+    if !missing_value(c, expected)? && core.napi.js_f64(c.env, expires)? <= core.napi.js_f64(c.env, lead_now(c)?)? { return true }
+    c.lead_put(c.get(state, "pending")?, id, expires)?
+    if missing_value(c, expected)? { sessions_schedule(c, state)? } else { c.set(state, "extended", c.boolean(true))? }
+    false
+}
+
+priv fn sessions_clean(c: Call, frame: u64, state: u64, phase: str, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pending = c.get(state, "pending")?
+    let signal = c.get(frame, "signal")?
+    let options = c.lead_dict(["signal"], [signal])?
+    if phase == "clean" {
+        c.set(state, "cleaning", c.boolean(true))?
+        c.set(frame, "iterator", c.method(pending, "entries", [])?)?
+    } else {
+        let id = c.get(frame, "id")?
+        if phase == "checked" && sessions_expiry(c, state, event_field(c, value, "data")?, id)? {
+            return lead_next(c, frame, sessions_request(c, state, "DELETE", sessions_path(c, id)?, options)?, "deleted", "deferred")?
+        }
+        if phase == "deferred" {
+            if !c.lead_flag(signal, "aborted")? {
+                if c.lead_same(event_field(c, value, "statusCode")?, c.number(404.0)?)? { c.lead_delete(pending, id)? }
+                else { c.lead_put(pending, id, c.number(core.napi.js_f64(c.env, lead_now(c)?)? + 30000.0)?)? }
+            }
+        } else if !c.lead_flag(state, "extended")? { c.lead_delete(pending, id)? }
+        c.set(state, "extended", c.boolean(false))?
+    }
+    while !c.lead_flag(signal, "aborted")? {
+        let next = c.method(c.get(frame, "iterator")?, "next", [])?
+        if c.lead_flag(next, "done")? { break }
+        let entry = c.get(next, "value")?
+        let id = core.napi.js_at(c.env, entry, 0)?
+        if core.napi.js_f64(c.env, core.napi.js_at(c.env, entry, 1)?)? > core.napi.js_f64(c.env, lead_now(c)?)? { continue }
+        if c.lead_has(c.get(state, "active")?, id)? { c.lead_delete(pending, id)?; continue }
+        c.set(frame, "id", id)?
+        return lead_next(c, frame, sessions_request(c, state, "GET", sessions_path(c, id)?, options)?, "checked", "deferred")?
+    }
+    c.set(state, "cleaning", c.boolean(false))?
+    sessions_schedule(c, state)?
+    c.undefined()
+}
+
+priv fn sessions_handle(c: Call, frame: u64, args: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !c.lead_truth(frame)? { return c.undefined() }
+    let api = c.get(c.get(frame, "state")?, "api")?
+    let calls = c.lead_num(frame, "calls")? + 1.0
+    c.set(frame, "calls", c.number(calls)?)?
+    if c.lead_flag(c.get(frame, "signal")?, "aborted")? || c.lead_flag(frame, "result")? || calls > 8.0 { return c.lead_dict(["accepted", "error"], [c.boolean(false), c.string("Review closed")?])? }
+    let input = c.get(args, "input")?
+    let context = c.get(frame, "context")?
+    if lead_kind(c, args, "tool", "review_read")? {
+        let query = c.get(c.method(c.get(api, "reviewPage")?, "safeParse", [input])?, "data")?
+        let reads = c.lead_num(frame, "reads")? + 1.0
+        let spent = c.lead_num(frame, "spent")?
+        if c.lead_truth(query)? { c.set(frame, "reads", c.number(reads)?)? }
+        if !c.lead_truth(query)? || reads > 5.0 || spent + c.lead_num(api, "REVIEW_PAGE_LIMIT")? > 60000.0 {
+            return c.lead_dict(["error"], [c.string("Invalid or exhausted page request. Submit with the available evidence.")?])?
+        }
+        let page = c.method(context, "read", [query])?
+        c.set(frame, "spent", c.number(spent + c.lead_num(page, "length")?)?)?
+        return c.lead_dict(["page", "readsLeft"], [c.lead_decode(c.get(api, "json")?, page)?, c.number(5.0 - reads)?])?
+    }
+    let parsed = c.method(c.get(api, "reviewResult")?, "safeParse", [input])?
+    if !c.lead_flag(parsed, "success")? {
+        let errors = Vec.new<u64>()
+        for issue in draft_items(c, c.get(parsed, "error")?, "issues")? {
+            if errors.len() == 3 { break }
+            errors.push(draft_pick(c, issue, ["path", "message"])?)
+        }
+        return c.lead_dict(["accepted", "error"], [c.boolean(false), core.napi.js_list(c.env, errors)?])?
+    }
+    let data = c.get(parsed, "data")?
+    let verified = c.method(context, "accept", [data])?
+    if activity_size(c, c.get(verified, "recommendations")?)? != activity_size(c, c.get(data, "recommendations")?)? {
+        return c.lead_dict(["accepted", "error"], [c.boolean(false), c.string("Use supplied IDs. Waiting requires the initial reason and later evidence from that session. Drop unsupported suggestions and retry.")?])?
+    }
+    c.set(frame, "result", verified)?
+    c.lead_dict(["accepted", "note"], [c.boolean(true), c.string("End the turn now.")?])?
+}
+
+pub fn lead_sessions_method(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.get(c.receiver(), "state")?
+    let value = c.arg(0)
+    match c.lead_str(c.receiver(), "name")? {
+        "handle" => return sessions_handle(c, c.lead_at(c.get(state, "active")?, c.get(value, "sessionID")?)?, value)?,
+        "observe" => { let _ = sessions_expiry(c, state, value, c.undefined())? },
+        _ => {
+            c.set(state, "connection", value)?
+            let _ = c.method(value, "addEventListener", [c.string("abort")?, lead_step(c, state, "abort")?, c.lead_dict(["once"], [c.boolean(true)])?])?
+            sessions_schedule(c, state)?
+        },
+    }
+    c.undefined()
+}

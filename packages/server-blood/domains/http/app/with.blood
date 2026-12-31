@@ -1,0 +1,244 @@
+/// Typed HTTP payload paired with an explicit status code and validated [[ClientHeaders]].
+///
+/// Lets typed `@derive(http.Api)` handlers return metadata such as `ETag`, `Cache-Control`,
+/// `Location`, `X-Total-Count`, or repeated `Set-Cookie` headers alongside a typed value `T`
+/// without dropping down to a raw [[Response]] and forfeiting OpenAPI or generated client codecs.
+///
+/// Header builder methods record the first [[InvalidHeader]] and wipe previously stored headers
+/// rather than failing inline, so typed `@derive(http.Api)` handlers stay free of `try`/`catch`
+/// and `Answered`. The recorded error is raised when converting via [[With.into_parts]] or
+/// `With.into_response_*` (which `@derive(http.Api)` maps to `500 application/problem+json`).
+///
+/// Covers [[With]], [[With.new]], [[With.ok]], [[With.created]], [[With.with_status]],
+/// [[With.with_header]], [[With.with_added_header]], [[With.with_header_bytes]],
+/// [[With.with_added_header_bytes]], [[With.header]],
+/// [[With.into_body]], [[With.into_parts]], [[With.apply_headers]], [[With.into_response_json]],
+/// [[With.into_response_text]], [[With.into_response_bytes]], [[With.into_response_empty]],
+/// [[With.from_client_json]], [[With.from_client_text]], [[With.from_client_bytes]].
+namespace http
+
+/// Typed response body `body` accompanied by HTTP `status` (default `200`) and ordered,
+/// multi-value, validated `headers` (reusing [[ClientHeaders]]).
+pub struct With<T> {
+    pub status: u16 = 200u16,
+    pub headers: ClientHeaders = ClientHeaders.new(),
+    pub body: T,
+    priv invalid_header: Option<InvalidHeader> = .None,
+}
+
+/// Wraps `body` with HTTP `status` and empty headers.
+pub fn With.new<T>(status: u16, move body: T) -> With<T> {
+    With { status, body }
+}
+
+/// Wraps `body` with `200 OK` and empty headers.
+pub fn With.ok<T>(move body: T) -> With<T> {
+    With { status: 200u16, body }
+}
+
+/// Wraps `body` with `201 Created` and empty headers.
+pub fn With.created<T>(move body: T) -> With<T> {
+    With { status: 201u16, body }
+}
+
+/// Returns `w` with its HTTP status replaced by `status`.
+pub fn With.with_status<T>(move w: With<T>, status: u16) -> With<T> {
+    w.status = status
+    w
+}
+
+/// Replaces any existing header matching `name` (ASCII case-insensitive) with `value`,
+/// validating both against RFC 9110 via [[ClientHeaders.set]]. Records the first
+/// [[InvalidHeader]] and clears stored headers on invalid input instead of failing inline.
+pub fn With.with_header<T>(move w: With<T>, name: str, value: str) -> With<T> {
+    let With { status, headers, body, invalid_header } = move w
+    if invalid_header is .Some(_) {
+        client_headers_zeroize(mut headers)
+        return With { status, headers, body, invalid_header }
+    }
+    let next_err: Option<InvalidHeader> = try {
+        headers.set(name, value)?
+        .None
+    } catch {
+        err => {
+            client_headers_zeroize(mut headers)
+            .Some(err)
+        },
+    }
+    With { status, headers, body, invalid_header: next_err }
+}
+
+/// Appends `(name, value)` without replacing earlier entries (for example multiple `Set-Cookie`
+/// or `Link` headers), validating both via [[ClientHeaders.append]]. Records the first
+/// [[InvalidHeader]] and clears stored headers on invalid input instead of failing inline.
+pub fn With.with_added_header<T>(move w: With<T>, name: str, value: str) -> With<T> {
+    let With { status, headers, body, invalid_header } = move w
+    if invalid_header is .Some(_) {
+        client_headers_zeroize(mut headers)
+        return With { status, headers, body, invalid_header }
+    }
+    let next_err: Option<InvalidHeader> = try {
+        headers.append(name, value)?
+        .None
+    } catch {
+        err => {
+            client_headers_zeroize(mut headers)
+            .Some(err)
+        },
+    }
+    With { status, headers, body, invalid_header: next_err }
+}
+
+/// Replaces any existing header matching `name` with raw RFC 9110 field octets via
+/// [[ClientHeaders.set_bytes]]. Records the first [[InvalidHeader]] and clears stored headers on
+/// invalid input instead of failing inline.
+pub fn With.with_header_bytes<T>(move w: With<T>, name: str, value: [u8]) -> With<T> {
+    let With { status, headers, body, invalid_header } = move w
+    if invalid_header is .Some(_) {
+        client_headers_zeroize(mut headers)
+        return With { status, headers, body, invalid_header }
+    }
+    let next_err: Option<InvalidHeader> = try {
+        headers.set_bytes(name, value)?
+        .None
+    } catch {
+        err => {
+            client_headers_zeroize(mut headers)
+            .Some(err)
+        },
+    }
+    With { status, headers, body, invalid_header: next_err }
+}
+
+/// Appends `(name, value)` as raw RFC 9110 field octets without replacing earlier entries via
+/// [[ClientHeaders.append_bytes]]. Records the first [[InvalidHeader]] and clears stored headers
+/// on invalid input instead of failing inline.
+pub fn With.with_added_header_bytes<T>(move w: With<T>, name: str, value: [u8]) -> With<T> {
+    let With { status, headers, body, invalid_header } = move w
+    if invalid_header is .Some(_) {
+        client_headers_zeroize(mut headers)
+        return With { status, headers, body, invalid_header }
+    }
+    let next_err: Option<InvalidHeader> = try {
+        headers.append_bytes(name, value)?
+        .None
+    } catch {
+        err => {
+            client_headers_zeroize(mut headers)
+            .Some(err)
+        },
+    }
+    With { status, headers, body, invalid_header: next_err }
+}
+
+/// Returns the first header value matching `name` (ASCII case-insensitive) when present and UTF-8.
+pub fn With.header<T>(w: With<T>, name: str) -> Option<str> {
+    if w.invalid_header is .Some(_) { .None } else { w.headers.get(name) }
+}
+
+/// Discards `w`'s `status`, `headers`, and any deferred [[InvalidHeader]] and returns its owned `body`.
+pub fn With.into_body<T>(move w: With<T>) -> T {
+    let With { status: _, headers: _, body, invalid_header: _ } = move w
+    body
+}
+
+/// Unpacks `w` into `(status, headers, body)`, failing with the first recorded
+/// [[InvalidHeader]] (after clearing stored headers).
+pub fn With.into_parts<T>(move w: With<T>) -> (u16, ClientHeaders, T) fails { InvalidHeader } {
+    let With { status, headers, body, invalid_header } = move w
+    if invalid_header is .Some(err) {
+        client_headers_zeroize(mut headers)
+        fail err
+    }
+    (status, move headers, move body)
+}
+
+/// Applies every entry in `headers` onto `res`, preserving repeated headers (such as `Set-Cookie`)
+/// and updating `Content-Type` cleanly. Fails with [[InvalidHeader.BadValueByte]] if an entry
+/// contains non-UTF-8 `obs-text` that cannot be represented in `Response.headers`. Forbidden
+/// framing headers (`Content-Length`, `Transfer-Encoding`, `Connection`, `Upgrade`, `Trailer`)
+/// are skipped immediately (matching `HeaderBuf.push` / `forbidden_response_header`). An empty
+/// `Content-Type` value leaves `res.content_type` unchanged, matching [[Response.with_added_header]].
+pub fn With.apply_headers(headers: ClientHeaders, move res: Response) -> Response fails { InvalidHeader } {
+    let entries: [ClientHeader] = headers.entries()
+    let out: Response = move res
+    for i in 0u64..entries.len {
+        let name: str = entries[i].name
+        if !name.eq_ignore_ascii_case("content-type") && forbidden_response_header(name, 0u64, name.len()) {
+            continue
+        }
+        let val: str = try {
+            std.text.from_utf8_slice(entries[i].value.view_of())?
+        } catch {
+            std.Malformed { at } => {
+                let bad_byte: u8 = if at < entries[i].value.len() { entries[i].value[at] } else { 0u8 }
+                fail InvalidHeader.BadValueByte { name: name.clone(), at, byte: bad_byte }
+            },
+        }
+        defer std.text.zeroize(mut val)
+        out = out.with_added_header(name, val)
+    }
+    out
+}
+
+/// Converts `w` into a JSON [[Response]] (`application/json` unless overridden in `w.headers`).
+pub fn With.into_response_json<T: std.Json>(move w: With<T>) -> Response fails { InvalidHeader } {
+    let (status, headers, body): (u16, ClientHeaders, T) = With.into_parts(move w)?
+    defer client_headers_zeroize(mut headers)
+    let base: Response = Response.json<T>(status, body)
+    With.apply_headers(headers, move base)?
+}
+
+/// Converts `w` into a `text/plain` [[Response]] (unless `Content-Type` is overridden in `w.headers`).
+pub fn With.into_response_text(move w: With<str>) -> Response fails { InvalidHeader } {
+    let (status, headers, body): (u16, ClientHeaders, str) = With.into_parts(move w)?
+    defer client_headers_zeroize(mut headers)
+    let base: Response = Response.text(status, move body)
+    With.apply_headers(headers, move base)?
+}
+
+/// Converts `w` into a binary [[Response]] (defaulting `Content-Type` to `application/octet-stream`
+/// unless overridden in `w.headers`).
+pub fn With.into_response_bytes(move w: With<Vec<u8>>) -> Response fails { InvalidHeader } {
+    let (status, headers, body): (u16, ClientHeaders, Vec<u8>) = With.into_parts(move w)?
+    defer client_headers_zeroize(mut headers)
+    let base: Response = Response.bytes(status, move body)
+    With.apply_headers(headers, move base)?
+}
+
+/// Converts `w` into a bodyless [[Response]] keeping `w.status` and `w.headers` (e.g. `204`/`304`).
+pub fn With.into_response_empty<T>(move w: With<T>) -> Response fails { InvalidHeader } {
+    let (status, headers, _body): (u16, ClientHeaders, T) = With.into_parts(move w)?
+    defer client_headers_zeroize(mut headers)
+    let base: Response = Response.empty(status)
+    With.apply_headers(headers, move base)?
+}
+
+/// Decodes `resp`'s body as JSON `T` while preserving `resp.status` and `resp.headers`
+/// (wiping the consumed raw body bytes and discarded URL after decoding).
+pub fn With.from_client_json<T: std.Json>(move resp: ClientResponse) -> With<T> fails { ClientError } {
+    errdefer client_response_zeroize(mut resp)
+    let body: T = resp.json<T>()?
+    let ClientResponse { status, headers, body: raw, method: _, url } = move resp
+    std.crypto.Wipe.wipe_in_place(mut raw)
+    std.text.zeroize(mut url)
+    With { status, headers, body }
+}
+
+/// Decodes `resp`'s body as UTF-8 text while preserving `resp.status` and `resp.headers`
+/// (wiping the consumed raw body bytes and discarded URL after decoding).
+pub fn With.from_client_text(move resp: ClientResponse) -> With<str> fails { ClientError } {
+    errdefer client_response_zeroize(mut resp)
+    let body: str = resp.text()?
+    let ClientResponse { status, headers, body: raw, method: _, url } = move resp
+    std.crypto.Wipe.wipe_in_place(mut raw)
+    std.text.zeroize(mut url)
+    With { status, headers, body }
+}
+
+/// Moves `resp`'s raw body bytes alongside `resp.status` and `resp.headers`, wiping the discarded URL.
+pub fn With.from_client_bytes(move resp: ClientResponse) -> With<Vec<u8>> {
+    let ClientResponse { status, headers, body, method: _, url } = move resp
+    std.text.zeroize(mut url)
+    With { status, headers, body }
+}

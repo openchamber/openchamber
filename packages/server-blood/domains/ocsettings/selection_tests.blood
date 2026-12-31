@@ -1,0 +1,52 @@
+namespace ocsettings
+
+priv fn selection_field(key: str) -> bool {
+    key.starts_with("default") || key.starts_with("fallback")
+}
+
+test "control permission is instance only and grants no other tool settings" {
+    let update = std.json.Value.parse(r#"{"agentControlToolEnabled":false}"#) ?? .Null
+    assert !accepts_update(update, Options {}, selection_field)
+    let owner = Options { local_control:true }
+    let old = r#"{"agentScheduleToolEnabled":true}"#
+    let (saved, prefs) = merge_settings(old, "", update, owner, 91, selection_field) ?? ("", "")
+    let settings = std.json.Value.parse(saved) ?? .Null
+    assert field(settings,"agentControlToolEnabled") == .Bool(false)
+    assert field(settings,"agentScheduleToolEnabled") == .Bool(true)
+    assert field(std.json.Value.parse(prefs) ?? .Null,"fields").len() == 0
+    let mixed = std.json.Value.parse(r#"{"agentControlToolEnabled":true,"agentWorkflowAutoApprove":true}"#) ?? .Null
+    assert !accepts_update(mixed, owner, selection_field)
+}
+
+test "switching folders remembers local paths without syncing them to another machine" {
+    let a = project_id("/one")
+    let b = project_id("/two")
+    let old = "{\"projects\":[{\"id\":\"$a\",\"path\":\"/one\"},{\"id\":\"$b\",\"path\":\"/two\"}],\"activeProjectId\":\"$a\"}"
+    let update = std.json.Value.parse("{\"activeProjectId\":\"$b\",\"lastDirectory\":\"/two\",\"homeDirectory\":\"/home/user\"}") ?? .Null
+    let (saved, prefs) = merge_settings(old, "", update, Options {}, 91, selection_field) ?? ("", "")
+    let settings = std.json.Value.parse(saved) ?? .Null
+    assert text(settings,"activeProjectId") == b && text(settings,"lastDirectory") == "/two"
+    assert text(settings,"homeDirectory") == "/home/user"
+    assert field(std.json.Value.parse(prefs) ?? .Null,"fields").len() == 0
+    let clear = std.json.Value.parse(r#"{"lastDirectory":""}"#) ?? .Null
+    let (reset, _) = merge_settings(saved, prefs, clear, Options {}, 92, selection_field) ?? ("", "")
+    assert field(std.json.Value.parse(reset) ?? .Null,"lastDirectory") == .Str("")
+    assert !accepts_update(std.json.Value.parse(r#"{"lastDirectory":42}"#) ?? .Null, Options {}, selection_field)
+}
+
+test "changing the model clears the old variant and disabling failover leaves a dated reset" {
+    let old = r#"{"defaultVariant":"deep","defaultAgent":"helper","fallbackModel":"demo/old","fallbackVariant":"light","other":42}"#
+    let update = std.json.Value.parse(r#"{"defaultModel":"demo/new","defaultVariant":"","defaultAgent":"","fallbackModel":"","fallbackVariant":""}"#) ?? .Null
+    let (saved, prefs) = merge_settings(old, "", update, Options {}, 91, selection_field) ?? ("", "")
+    let settings = std.json.Value.parse(saved) ?? .Null
+    let fields = field(std.json.Value.parse(prefs) ?? .Null, "fields")
+    assert text(settings, "defaultModel") == "demo/new" && field(settings, "other").encode() == "42"
+    assert text(field(fields, "defaultModel"), "value") == "demo/new"
+    for key in ["defaultVariant", "defaultAgent", "fallbackModel", "fallbackVariant"] {
+        assert settings.get_view(key).is_none()
+        assert field(fields, key).get_view("value").is_none()
+        assert field(field(fields, key), "updatedAt").encode() == "91"
+    }
+    let invalid = std.json.Value.parse(r#"{"fallbackModel":null}"#) ?? .Null
+    assert !accepts_update(invalid, Options {}, selection_field)
+}

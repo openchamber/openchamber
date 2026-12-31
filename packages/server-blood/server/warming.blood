@@ -1,0 +1,249 @@
+namespace server
+
+// Pages serializes the scoped owner with the same activity stream used by
+// the browser. No upstream reads run while the owner is locked.
+priv struct Warming {
+    scoped: Option<ocwarming.Scoped> = .None,
+    enabled: bool = false,
+    changed: bool = false,
+    denied: bool = false,
+}
+
+// A profile that stays has a file of this kind per project, see project_state.
+priv const WARMING: str = "session-warming.json"
+
+priv fn warming_route(id: u32) -> bool { id >= 210 && id <= 213 }
+
+priv fn warming_allowed(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+    valid_profile(config) && !config.options.global_dirs.is_empty() && refusal(config, config.root, false).is_none()
+}
+
+priv fn warming_start(config: Access) -> Warming needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !warming_allowed(config) { return Warming {} }
+    let file = project_state(config, config.root, WARMING)
+    let owner = ocwarming.Runtime.start_scoped(config.profile.path, machine_time(), config.root, file, WARMING) catch {
+        ocwarming.ScopeError.Denied => return Warming { denied: true },
+        ocwarming.ScopeError.Corrupt | ocwarming.ScopeError.Unavailable => return Warming {},
+    }
+    let snapshot = owner.snapshot() ?? return Warming {}
+    Warming { enabled: snapshot.enabled, scoped: .Some(move owner) }
+}
+
+priv fn warming_stop(mut w: Warming, config: Access) needs { std.sys.Fs, std.os.Libc } {
+    let .Some(owner) = std.mem.replace(mut w.scoped, .None) else { return }
+    if warming_allowed(config) { owner.stop() ?? () }
+}
+
+priv fn warming_notify(mut w: Warming, payload: std.json.Value) needs { std.sys.Clock } {
+    if !w.enabled { return }
+    let .Some(owner) = std.mem.replace(mut w.scoped, .None) else { return }
+    owner.event(payload, machine_time())
+    w.scoped = .Some(move owner)
+    w.changed = true
+}
+
+priv fn warming_connected(mut w: Warming) needs { std.sys.Clock } {
+    warming_notify(mut w, std.json.Value.parse(r#"{"type":"server.connected"}"#) ?? .Null)
+}
+
+priv fn warming_event(mut w: Warming, payload: std.json.Value, activity: ocsync.Directory) needs { std.sys.Clock } {
+    if !w.enabled { return }
+    let id = field_text(payload.get("data") ?? .Null, "sessionID")
+    if !safe_id(id) { return }
+    let kind = field_text(payload, "type")
+    let status = match activity.status(id) {
+        .Idle => "idle",
+        .Busy => "busy",
+        .Retrying(_) => "retry",
+    }
+    let event = if kind == "session.deleted" { "session.deleted" } else { "session.status" }
+    let raw = "{\"type\":\"$event\",\"properties\":{\"sessionID\":\"$id\",\"status\":{\"type\":\"$status\"}}}"
+    warming_notify(mut w, std.json.Value.parse(raw) ?? .Null)
+}
+
+priv fn warming_changes(mut w: Warming, config: Access, mut out: Vec<str>) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if w.scoped.is_none() { return false }
+    if w.changed {
+        let .Some(owner) = std.mem.replace(mut w.scoped, .None) else { return false }
+        if !warming_allowed(config) { return false }
+        owner.flush() ?? return false
+        let events = owner.drain() ?? return false
+        for event in events { out.push(std.json.encode(event)) }
+        w.changed = false
+        w.scoped = .Some(move owner)
+    }
+    w.enabled && config.upstream != 0
+}
+
+priv fn warming_session(config: Access, id: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
+    needs { std.sys.Fs, std.os.Libc, http.Client } {
+    if !safe_id(id) || config.upstream == 0 || !warming_allowed(config) ||
+        pages.with_mutex({ mut p => p.buffers.hidden_ids().contains(id) }) { return false }
+    let res = skill_fetch(config, "/api/session/$id", 10000) ?? return false
+    let doc = std.json.Value.parse_bytes(res.body) ?? return false
+    let session = doc.get("data") ?? return false
+    let dir = field_text(session, "directory")
+    let location = field_text(session.get("location") ?? .Null, "directory")
+    let metadata = session.get("metadata") ?? .Null
+    field_text(session, "id") == id && (dir == config.root || location == config.root) &&
+        (dir.is_empty() || dir == config.root) && (location.is_empty() || location == config.root) &&
+        (metadata.is_null() || metadata.is_object()) && (metadata.get("hidden") ?? .Bool(false)).as_bool() == .Some(false)
+}
+
+// In a profile that stays another OpenCode of the user can delete or move a chat while this server is
+// off. Only a clear answer counts, otherwise the chat stays.
+priv fn warming_gone(config: Access, id: str) -> bool needs { http.Client } {
+    if config.durable.home.is_empty() || !safe_id(id) { return false }
+    let folder = match chat_folder(config, id) {
+        .Known(path) => path,
+        .Absent => return true,
+        .Unknown => return false,
+    }
+    folder != config.root
+}
+
+priv fn warming_drop(mut w: Warming, id: str) needs { std.sys.Clock } {
+    warming_notify(mut w, std.json.Value.parse("{\"type\":\"session.deleted\",\"properties\":{\"sessionID\":\"$id\"}}") ?? .Null)
+}
+
+priv fn warming_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    if !call_live(pages, meta) { return problem(401, "Authentication required") }
+    if !warming_allowed(config) { return problem(503, "Session warming unavailable") }
+    let body = std.json.Value.Null
+    if meta.route_id != 210 {
+        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return problem(415, "Expected application/json")
+        }
+        body = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON"))
+    }
+    let id = req.param(0) ?? ""
+    let snapshot: Option<ocwarming.Snapshot> = pages.with_mutex { mut p =>
+        let .Some(owner) = p.warming.scoped else { return .None }
+        .Some(owner.snapshot() ?? return .None)
+    }
+    let .Some(before) = snapshot else {
+        if pages.with_mutex({ mut p => p.warming.denied }) { return problem(403, "Directory not authorized") }
+        return problem(503, "Session warming unavailable")
+    }
+    if meta.route_id == 213 {
+        let dir = field_text(body, "directory")
+        if !dir.is_empty() && dir != config.root { return problem(403, "Directory not authorized") }
+        if !safe_id(id) || id.len() < 4 || id.len() > 128 || dir.is_empty() || (body.get("warm") ?? .Null).as_bool().is_none() {
+            return problem(400, "a session id, directory and warm are required")
+        }
+        if before.enabled && !warming_session(config, id, pages) { return problem(404, "Session unavailable") }
+    }
+    let gone: Vec<str> = []
+    for selected in before.sessions {
+        if selected.sessionId == id || warming_session(config, selected.sessionId, pages) { continue }
+        if !warming_gone(config, selected.sessionId) { return problem(503, "Session warming unavailable") }
+        gone.push(selected.sessionId.clone())
+    }
+    if !call_live(pages, meta) { return problem(401, "Authentication required") }
+    let paths = occomposer.Paths { config: config.options.global_dirs[0].clone(), directory: "", custom: config.options.config_path.clone() }
+    pages.with_mutex { mut p =>
+        let .Some(owner) = std.mem.replace(mut p.warming.scoped, .None) else { return problem(503, "Session warming unavailable") }
+        if !warming_allowed(config) { return problem(403, "Directory not authorized") }
+        let snapshot = owner.snapshot() ?? return problem(503, "Session warming unavailable")
+        if snapshot.revision != before.revision {
+            p.warming.scoped = .Some(move owner)
+            return problem(409, "Session warming changed")
+        }
+        if !gone.is_empty() {
+            p.warming.scoped = .Some(move owner)
+            for lost in gone { warming_drop(mut p.warming, lost) }
+            let .Some(kept) = std.mem.replace(mut p.warming.scoped, .None) else { return problem(503, "Session warming unavailable") }
+            owner = move kept
+            snapshot = owner.snapshot() ?? return problem(503, "Session warming unavailable")
+        }
+        if meta.route_id == 210 {
+            p.warming.scoped = .Some(move owner)
+            return json(200, std.json.encode(snapshot))
+        }
+        let route: ocwarming.Route = match meta.route_id {
+            211 => .Mode,
+            212 => .Duration,
+            _ => .Session(id.clone()),
+        }
+        let reply = owner.put(route, body, machine_time()) { change =>
+            occomposer.save_warming(paths) { doc => change.apply(doc) }
+        } ?? return problem(503, "Session warming unavailable")
+        if reply.status == 200 {
+            owner.flush() ?? return problem(503, "Session warming unavailable")
+            let current = owner.snapshot() ?? return problem(503, "Session warming unavailable")
+            p.warming.enabled = current.enabled
+            p.warming.changed = true
+        }
+        p.warming.scoped = .Some(move owner)
+        if reply.status == 500 { return problem(500, "Failed to save session warming") }
+        json(reply.status.to_u16(), move reply.body)
+    }
+}
+
+priv fn warming_transport(config: Access, req: ocwarming.Request) -> Option<http.ClientRequest> {
+    let url = "http://127.0.0.1:${config.upstream}${req.path}"
+    let request = if req.method == "POST" { http.ClientRequest.post(url).with_json_body(req.body) } else { http.ClientRequest.get(url) }
+    request = request.with_header("accept", "application/json") ?? return .None
+    request = request.with_header("authorization", config.upstream_auth) ?? return .None
+    if !req.directory_header.is_empty() {
+        request = request.with_header("x-opencode-directory", req.directory_header) ?? return .None
+    }
+    let ms = req.timeout_ms
+    .Some(request.with_max_response_bytes(16777216).with_timeout(http.ClientTimeout {
+        connect_ms: ms, headers_ms: ms, idle_ms: ms, total_ms: ms
+    }))
+}
+
+priv fn warming_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let reserved: Option<ocwarming.Request> = pages.with_mutex { mut p =>
+        if !p.connected || !p.warming.enabled { return .None }
+        let .Some(owner) = std.mem.replace(mut p.warming.scoped, .None) else { return .None }
+        let next = owner.next(machine_time())
+        p.warming.scoped = .Some(move owner)
+        next
+    }
+    let .Some(req) = reserved else { return false }
+    let allowed = pages.with_mutex { mut p =>
+        let .Some(owner) = p.warming.scoped else { return false }
+        if !owner.current(req) { return false }
+        let _ = owner.snapshot() ?? return false
+        true
+    }
+    if !allowed || req.directory != config.root || !warming_session(config, req.id, pages) {
+        if allowed && warming_gone(config, req.id) {
+            pages.with_mutex { mut p => warming_drop(mut p.warming, req.id) }
+            return false
+        }
+        pages.with_mutex { mut p =>
+            if p.warming.scoped is .Some(owner) && owner.current(req) { p.warming = Warming {} }
+        }
+        return false
+    }
+    let request = warming_transport(config, req) ?? return false
+    let claimed = pages.with_mutex { mut p =>
+        let .Some(owner) = std.mem.replace(mut p.warming.scoped, .None) else { return false }
+        if !warming_allowed(config) || p.buffers.hidden_ids().contains(req.id) { return false }
+        let send = p.connected && (owner.dispatch(req, machine_time()) ?? return false)
+        p.warming.scoped = .Some(move owner)
+        send
+    }
+    if !claimed { return false }
+    let reply: Option<http.ClientResponse> = try opencode_execute(request)
+    let status: u64 = 0
+    let text = ""
+    if reply is .Some(res) {
+        status = res.status.to_u64()
+        if req.method != "POST" { text = std.text.from_utf8_slice(res.body) ?? "" }
+    }
+    let layers = std.json.Value.Null
+    if req.path == "/api/model" && warming_allowed(config) { layers = ocmcp.warming_layers(mcp_paths(config, true)) ?? .Null }
+    pages.with_mutex { mut p =>
+        let .Some(owner) = std.mem.replace(mut p.warming.scoped, .None) else { return }
+        let _ = owner.reply(req, status, text, layers, machine_time())
+        p.warming.changed = true
+        p.warming.scoped = .Some(move owner)
+    }
+    true
+}

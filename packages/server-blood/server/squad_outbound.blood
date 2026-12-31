@@ -1,0 +1,216 @@
+namespace server
+
+priv fn squad_remote_error(status:u16,message:str) -> oclead.Reply {
+    oclead.Reply { status,body:.Str(message.clone()) }
+}
+
+priv fn squad_remote_wire(action:str,input:std.json.Value) -> std.json.Value {
+    let request = squad_fields([("action",.Str(action.clone())),("input",input.clone())])
+    if action != "workflow-agent.start" && action != "workflow-agent.follow-up" { return request }
+    let version = if queue_flag(input,"coordinator") { "node.squad.coordinator.v3" } else { "node.squad.v1" }
+    squad_fields([("action",.Str(version)),("input",request)])
+}
+
+priv fn squad_remote_capability(status:std.json.Value,coordinator:bool,name:str) -> str {
+    let supported = std.json.decode<Vec<str>>(queue_value(status,"capabilities").encode()) ?? []
+    if !supported.contains("node.squad.v1") {
+        return "Update OpenChamber on $name before retrying this Squad task. This machine needs support for worker reports and permissions."
+    }
+    if coordinator && !supported.contains("node.squad.coordinator.v3") {
+        return "Update OpenChamber on $name so the coordinator can message other squads and share team facts."
+    }
+    ""
+}
+
+// Resolve a name once. After a response is lost, the stored node and
+// directory, never a new name match, receive the same request ID.
+priv fn squad_machine_request(config:Access,req:oclead.Request) -> oclead.Reply
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,DesktopChannel,PushDisk,std.sys.Clock,ocsatellite.Native } {
+    let denied = squad_remote_error(403,"Squad machine access denied")
+    let unavailable = squad_remote_error(503,"The worker machine is offline")
+    if req.session != config.watch_owner || !local_team_current(config,req.session) { return denied }
+    let book = machine_book(config) ?? return unavailable
+    let place = req.op == "placement"
+    let placed = queue_value(req.data,"placed")
+    let id = if place { workflow_named(book.rows,field_text(req.data,"node")) ?? return squad_remote_error(400,"Name one registered machine") }
+        else { field_text(placed,"nodeId") }
+    let row = machine_named(book.rows,id) ?? return denied
+    let name = field_text(row,"name")
+    let peer = workflow_peer(config,book,id) ?? return unavailable
+    let request = queue_value(req.data,"request")
+    let action = field_text(request,"action")
+    let input = queue_value(request,"input")
+    let admission = action == "workflow-agent.start" || action == "workflow-agent.follow-up"
+    if !place && (field_text(placed,"serverId") != "" && field_text(placed,"serverId") != peer.server_id ||
+        field_text(placed,"clientId") != "" && field_text(placed,"clientId") != peer.client_id ||
+        field_text(input,"directory") != field_text(placed,"directory")) { return denied }
+    if !place {
+        let directory = node_local_path(id,field_text(placed,"directory")) ?? return denied
+        if !project_destination(directory) { return denied }
+        input = push_change(input,"directory",.Str(directory))
+    }
+    if action != "workflow-agent.attach" {
+        let off = std.json.decode<Vec<str>>(queue_value(peer.status,"agentsOff").encode()) ?? []
+        if queue_value(row,"agents") == .Bool(false) || off.contains(peer.client_id) { return denied }
+    }
+    if place || admission {
+        let issue = squad_remote_capability(peer.status,queue_flag(if place { req.data } else { input },"coordinator"),name)
+        if issue != "" { return squad_remote_error(409,issue) }
+        let identity = workflow_origin(config) ?? return squad_remote_error(400,"This project has no git origin, so no machine can be matched to it")
+        let answer = workflow_send(config,book,peer,"/api/openchamber/node/projects",.None) ?? return unavailable
+        if answer.status != 200 { return unavailable }
+        let rows = queue_value(answer.data,"projects")
+        let folder = ""
+        for i in 0..rows.len() {
+            let project = rows.at(i) ?? return denied
+            if field_text(project,"identity") != identity { continue }
+            if folder != "" { return squad_remote_error(400,"$name has this project in several folders, so an agent cannot pick one") }
+            folder = field_text(project,"directory")
+            if !project_destination(folder) { return denied }
+        }
+        if folder == "" { return squad_remote_error(400,"$name does not have this project") }
+        if place {
+            return lead_ok(squad_fields([("nodeId",.Str(id)),("name",.Str(name)),("directory",.Str(folder)),
+                ("serverId",.Str(peer.server_id.clone())),("clientId",.Str(peer.client_id.clone()))]))
+        }
+        if folder != field_text(input,"directory") { return denied }
+        if team_rules(config,req.session) is .Some(rules) {
+            input = push_change(input,"team",push_change(queue_value(input,"team"),"rules",.Str(rules)))
+        }
+    }
+    let wire = squad_remote_wire(action,input)
+    let result = workflow_send(config,book,peer,WORKFLOW_AGENT,.Some(wire.encode())) ?? return unavailable
+    if result.status > 599 || result.status < 100 { return unavailable }
+    if result.status >= 400 {
+        if field_text(result.data,"code") == "no_free_slot" { return unavailable }
+        return squad_remote_error(result.status.to_u16(),field_text(result.data,"error"))
+    }
+    oclead.Reply { status:result.status.to_u16(),body:result.data.clone() }
+}
+
+priv fn squad_remote_call(host:SquadHost,ticket:std.json.Value,action:str,input:std.json.Value) -> oclead.Reply
+    needs { DispatchGate,LeadAux,std.sys.Fs,std.os.Libc } {
+    let placed = queue_value(ticket,"placed")
+    let args = push_change(input,"directory",queue_value(placed,"directory"))
+    let request = squad_fields([("action",.Str(action.clone())),("input",args)])
+    squad_ask(host,"remote",host.owner,squad_fields([("placed",placed),("request",request)]),ticket)
+}
+
+priv fn squad_remote_begin(host:SquadHost,db:std.sync.Mutex<Vec<ocorchestrator.Host>>,ticket:std.json.Value,task:std.json.Value) -> bool
+    needs { DispatchGate,LeadAux,std.sys.Random,std.sys.Clock,ocorchestrator.Native,ocsquad.Files,std.sys.Fs,std.os.Libc } {
+    let claim = ticket.clone()
+    if queue_flag(claim,"stopping") {
+        if queue_value(claim,"placed").is_object() {
+            let cancel = squad_fields([("requestId",queue_value(claim,"requestId"))])
+            if squad_remote_call(host,claim,"workflow-agent.cancel-admission",cancel).status >= 500 { return false }
+        }
+        return squad_lost(host,db,claim,"Stopped before dispatch")
+    }
+    if !queue_value(claim,"placed").is_object() {
+        let placement = squad_ask(host,"placement",host.owner,claim,ticket)
+        if placement.status != 200 { return squad_lost(host,db,claim,squad_failure(placement)) }
+        claim = lead_merge(claim,squad_fields([("placed",placement.body.clone())]))
+        if squad_schedule(host,db,"place",claim).body != .Bool(true) { return false }
+    }
+    let attempt = queue_value(task,"attempt")
+    let profile = queue_value(attempt,"profile")
+    if !host.approved.contains(field_text(profile,"model")) { return squad_lost(host,db,claim,"Model not approved") }
+    let input = std.json.object()
+    for key in ["runId","agentKey","requestId","coordinator"] {
+        if claim.get_view(key).is_some() { input.push(key,queue_value(claim,key)) }
+    }
+    input.push("text",queue_value(attempt,"prompt"))
+    input.push("team",squad_fields([("authority",.Str(squad_authority(host,db,claim,task)))]))
+    let start = field_text(claim,"sessionId") == ""
+    if start {
+        input.push("agent",.Str("build"))
+        input.push("model",queue_value(profile,"model"))
+        let named = field_text(task,"title")
+        if named.is_empty() { named = field_text(attempt,"worker") }
+        if named.is_empty() { named = field_text(task,"key") }
+        input.push("title",.Str("Squad: $named"))
+        input.push("readOnly",queue_value(claim,"readOnly"))
+        input.push("requireSlot",.Bool(true))
+    } else { input.push("sessionId",queue_value(claim,"sessionId")) }
+    let action = if start { "workflow-agent.start" } else { "workflow-agent.follow-up" }
+    let reply = squad_remote_call(host,claim,action,input.finish())
+    if reply.status >= 500 || reply.status == 429 || reply.status == 408 { return false }
+    if reply.status >= 300 { return squad_lost(host,db,claim,squad_failure(reply)) }
+    let session = if start { field_text(reply.body,"sessionId") } else { field_text(claim,"sessionId") }
+    if !lead_id(session) || reply.body.get_view("afterIdleId").is_none() { return false }
+    let receipt = squad_fields([("sessionId",.Str(session)),("afterIdleId",queue_value(reply.body,"afterIdleId"))])
+    squad_schedule(host,db,"remote",lead_merge(claim,receipt)).body == .Bool(true)
+}
+
+priv fn squad_remote_attend(host:SquadHost,db:std.sync.Mutex<Vec<ocorchestrator.Host>>,ticket:std.json.Value,task:std.json.Value,
+    mut seen:ocsquad.Watched) -> bool
+    needs { DispatchGate,LeadAux,std.sys.Random,std.sys.Clock,ocorchestrator.Native,ocsquad.Files,std.sys.Fs,std.os.Libc } {
+    if queue_flag(ticket,"stopping") {
+        let stop = squad_fields([("sessionId",queue_value(ticket,"sessionId"))])
+        let _ = squad_remote_call(host,ticket,"workflow-agent.interrupt",stop)
+    }
+    let input = std.json.object()
+    for key in ["runId","agentKey","sessionId","requestId","afterIdleId","coordinator"] {
+        if ticket.get_view(key).is_some() { input.push(key,queue_value(ticket,key)) }
+    }
+    let reply = squad_remote_call(host,ticket,"workflow-agent.attach",input.finish())
+    if reply.status >= 500 { return false }
+    if reply.status != 200 { return squad_lost(host,db,ticket,squad_failure(reply)) }
+    if !queue_value(reply.body,"mailbox").is_null() { return squad_remote_mail(host,db,ticket,reply.body) }
+    let a = queue_value(task,"attempt")
+    let activity = field_text(reply.body,"activity")
+    let jobs = reply.body.get("jobs") ?? queue_list([])
+    if !jobs.is_array() { return false }
+    if !queue_flag(ticket,"stopping") && !queue_value(a,"report").is_object() {
+        let output = queue_value(reply.body,"lastOutput")
+        if (queue_value(output,"at").as_u64() ?? 0) > (queue_value(a,"lastOutputAt").as_u64() ?? 0) {
+            let observation = squad_fields([("jobId",queue_value(output,"jobId")),("at",queue_value(output,"at"))])
+            let _ = squad_schedule(host,db,"observe",lead_merge(ticket,observation))
+        }
+        let active = activity == "active"
+        let job = activity == "job" && ocsquad.job_running(ticket,jobs)
+        if activity != "" && (queue_value(a,"idleSince").is_null() != active || queue_flag(a,"jobRunning") != job) {
+            let state = if active { "active" } else if job { "job" } else { "idle" }
+            let observation = squad_fields([("activity",.Str(state)),("updates",std.json.Value.from_u64(queue_value(a,"updates").len()))])
+            let _ = squad_schedule(host,db,"observe",lead_merge(ticket,observation))
+        }
+    }
+    let result = queue_value(reply.body,"result")
+    if result.is_null() { return queue_flag(reply.body,"armed") }
+    if field_text(result,"requestId") != field_text(ticket,"requestId") { return false }
+    if field_text(result,"errorMessage") != "" { return squad_lost(host,db,ticket,field_text(result,"errorMessage")) }
+    let records = queue_value(result,"records")
+    if !records.is_array() { return false }
+    let turn = squad_fields([("working",.Bool(false)),("records",records),("jobs",jobs.clone())])
+    seen.sent = true
+    match ocsquad.watch(ticket,turn,queue_value(a,"report").is_object(),mut seen,machine_time()) {
+        .End(end) => {
+            let usage = queue_value(result,"usage")
+            let tokens = team_tokens(queue_value(usage,"tokens"))
+            let spend = squad_fields([("missing",.Bool(tokens.is_null())),("tokens",tokens),("cost",queue_value(usage,"cost"))])
+            let extra = squad_fields([("spend",spend)])
+            if !queue_flag(a,"reportRequired") || queue_flag(ticket,"coordinator") {
+                extra = push_change(extra,"answer",.Str(ocsquad.legacy_answer(turn,field_text(ticket,"afterIdleId"))))
+            }
+            if queue_value(a,"report").is_object() && !queue_flag(ticket,"stopping") {
+                let live:Vec<std.json.Value> = []
+                for i in 0..jobs.len() {
+                    let job = jobs.at(i) ?? continue
+                    if queue_flag(job,"lost") { continue }
+                    let name = field_text(job,"command")
+                    if name.is_empty() { name = field_text(job,"kind") }
+                    live.push(.Str("Left running: $name (${field_text(job,"id")})"))
+                }
+                if !live.is_empty() { extra = push_change(extra,"leftRunning",queue_list(live)) }
+            }
+            squad_end(host,db,lead_merge(ticket,extra),end)
+        },
+        .Wake(message) => {
+            let note = squad_fields([("id",.Str(message.id.clone())),("text",.Str(message.text.clone()))])
+            if !squad_remote_notice(host,ticket,"message",note) { return false }
+            ocsquad.woken(mut seen,message.id)
+            true
+        },
+        _ => true,
+    }
+}

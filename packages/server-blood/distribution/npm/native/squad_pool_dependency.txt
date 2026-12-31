@@ -1,0 +1,4 @@
+squadPool.verifierOf squad_verifier call
+squadPool.canAnalyze squad_analyze call
+squadPool.impossibleDependencies squad_impossible call
+squadPool.checkWait squad_check_wait call

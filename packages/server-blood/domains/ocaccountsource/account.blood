@@ -1,0 +1,150 @@
+namespace ocaccountsource
+
+pub service Runtime {
+    fn active_api() -> Option<str>;
+    fn members(account: str) -> Option<Unlocked>;
+}
+
+pub layer Offline: Runtime {
+    fn active_api() -> Option<str> { .None }
+    fn members(_account: str) -> Option<Unlocked> { .None }
+}
+
+@derive(std.Json)
+priv struct Machine {
+    instanceId: Option<str>,
+    lastHeartbeatAt: Option<u64>,
+    accessEpoch: Option<u64>,
+    liveDeviceIds: Vec<str>,
+    relayClaim: str,
+    relayServerId: Option<str>,
+    pushDevicesVersion: Option<str>,
+}
+
+@derive(std.Json)
+priv struct Avatar {
+    sourceUrl: str,
+    contentType: str,
+}
+
+@derive(std.Json)
+priv struct Entry {
+    accountId: str,
+    deviceId: str,
+    apiUrl: str,
+    siteUrl: str,
+    token: str,
+    signedInAt: u64,
+    checkedAt: u64,
+    profile: Profile,
+    avatar: Option<Avatar>,
+    installId: Option<str>,
+    machine: Machine,
+}
+
+@derive(std.Json)
+priv struct Pending {
+    apiUrl: str,
+    token: str,
+    since: u64,
+}
+
+@derive(std.Json)
+priv struct Store {
+    version: u64,
+    accounts: Vec<Entry>,
+    pendingRevocations: Vec<Pending>,
+}
+
+priv fn read_private(profile: str, file: str) -> Option<str> needs { std.sys.Fs } {
+    if !ocdirlock.absolute(profile) { return .None }
+    let dir = std.sys.Fs.lstat(profile) ?? return .None
+    if !(dir.kind is .Dir) || !ocdirlock.private_at(profile, dir, 0o777, 0o700) { return .None }
+    let path = std.path.join(profile, file)
+    let info = std.sys.Fs.lstat(path) ?? return .None
+    if !(info.kind is .File) || !ocdirlock.private_at(path, info, 0o077, 0) || info.len > 16777216 { return .None }
+    .Some(std.sys.Fs.read_text(path) ?? return .None)
+}
+
+priv fn expiry(beat: u64, now: u64) -> Option<u64> {
+    if beat > now || now - beat > 604800000 || beat > 9007199254740991 { return .None }
+    .Some(beat + 604800000)
+}
+
+test "lease includes the last heartbeat millisecond but never a future beat" {
+    assert expiry(10, 604800010) == .Some(604800010)
+    assert expiry(10, 604800011).is_none()
+    assert expiry(11, 10).is_none()
+    assert expiry(std.u64.MAX, std.u64.MAX).is_none()
+}
+
+@derive(std.Json)
+priv struct Pin {
+    digest: str,
+    seq: u64,
+}
+
+@derive(std.Json)
+priv struct Record {
+    incarnation: str,
+    generation: u64,
+    selfWrap: str,
+    pin: Pin,
+}
+
+@derive(std.Json)
+priv struct Pair {
+    privateJwk: Map<str, std.json.Value>,
+    publicKey: str,
+}
+
+@derive(std.Json)
+priv struct DeviceKeys {
+    deviceId: str,
+    keyspaces: Map<str, Record>,
+    encKey: Pair,
+    signKey: Pair,
+}
+
+@derive(std.Json)
+priv struct KeyFile {
+    version: u64,
+    accounts: Map<str, std.json.Value>,
+}
+
+priv fn digest(raw: str) -> Option<str> needs { ocprincipal.Native } {
+    let bytes = std.bytes.Bytes.zeroed(32)
+    if ocprincipal.Native.init() < 0 || ocprincipal.Native.hash(mut bytes.slice_mut(0, 32), raw) != 0 { return .None }
+    .Some(std.enc.hex_str(bytes.view_of()))
+}
+
+pub fn members(profile: str, account: str) -> Option<oclivemembers.Members>
+    needs { std.sys.Fs, std.sys.Clock, ocruntimebinding.Wire, ocprincipal.Native, Runtime } {
+    let bound = ocruntimebinding.current()?
+    let owner = lease(profile)?
+    if owner.account != account { return .None }
+    let unlocked = Runtime.members(account)?
+    if unlocked.account != account || unlocked.api != Runtime.active_api()? || unlocked.generation != bound.generation
+        || unlocked.keys.device != owner.device || unlocked.seq == 0 || unlocked.incarnation.is_empty() { return .None }
+    let raw = read_private(profile, "account-keys.json")?
+    if digest(raw)? != unlocked.keys_sha256
+        || digest(read_private(profile, "openchamber-account.json")?)? != unlocked.accounts_sha256 { return .None }
+    let file: KeyFile = std.json.decode(raw) ?? return .None
+    if file.version != 1 { return .None }
+    let value = file.accounts.get(account) ?? return .None
+    let device: DeviceKeys = std.json.decode(std.json.encode(value)) ?? return .None
+    if device.deviceId != owner.device || device.encKey.publicKey.is_empty() || device.signKey.publicKey.is_empty()
+        || !device.encKey.privateJwk.contains("d") || !device.signKey.privateJwk.contains("d") { return .None }
+    let record = device.keyspaces.get("acct:$account") ?? return .None
+    if record.pin.digest != unlocked.keys.head || record.pin.seq != unlocked.seq || record.incarnation != unlocked.incarnation
+        || record.generation == 0 || record.selfWrap.is_empty() || lease(profile)? != owner
+        || ocruntimebinding.current()? != bound { return .None }
+    .Some(unlocked.keys.clone())
+}
+
+pub layer Account(profile: str): oclivemembers.Source
+    needs { std.sys.Fs, std.sys.Clock, ocruntimebinding.Wire, ocprincipal.Native, Runtime } {
+    fn binding() -> Option<oclivemembers.Binding> { ocruntimebinding.current() }
+    fn lease() -> Option<oclivemembers.Owner> { ocaccountsource.lease(profile) }
+    fn members(account: str) -> Option<oclivemembers.Members> { ocaccountsource.members(profile, account) }
+}

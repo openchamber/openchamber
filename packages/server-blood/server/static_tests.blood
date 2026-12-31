@@ -1,0 +1,41 @@
+namespace server
+
+priv layer ManifestSite(config: Access): http.App needs { std.sys.Fs, std.os.Libc } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/*path", 37)?
+    }
+    fn handle(mut req: http.Request) -> http.Response { static_response(req,config) }
+}
+
+test "missing manifest file serves only public PWA preferences and honors URL overrides" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("manifest")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+        std.sys.write_text("$path/settings.json",r#"{"pwaAppName":"My   app","pwaOrientation":"portrait","lastDirectory":"private-marker"}"#)?
+        let dist = std.r#test.TempDir.with_prefix("dist")?
+        defer dist.close_quiet()
+        let root = dist.path()
+        let config = Access { port: 0, token: "", root: root.clone(), upstream: 0, dist: root.clone(), profile: profile(path,root) }
+        provide { ManifestSite(config) } {
+            let result = http.call_req(http.TestReq.get("/manifest.webmanifest"))
+            assert result.status == 200
+            let raw = std.text.from_utf8_lossy(result.body)
+            assert !raw.contains("private-marker")
+            let doc = std.json.Value.parse(raw)?
+            assert field_text(doc,"name") == "My app"
+            assert field_text(doc,"orientation") == "portrait-primary"
+            let override = http.call_req(http.TestReq.get("/manifest.webmanifest?pwa_name=%22A%22&orientation=system"))
+            let changed = std.json.Value.parse(std.text.from_utf8_lossy(override.body))?
+            assert field_text(changed,"short_name") == "\"A\""
+            assert changed.get_view("orientation").is_none()
+        }
+    }
+}

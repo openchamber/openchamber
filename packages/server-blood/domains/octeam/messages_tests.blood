@@ -1,0 +1,17 @@
+namespace octeam
+
+test "worker pages follow task assignments rather than a reused agent name" {
+    let pool = std.json.Value.parse(r#"{"revision":7,"messages":[
+        {"id":1,"at":1,"from":"owner","to":{"task":"a"},"recipients":["agent"],"addressed":[{"key":"a"}],"text":"first","peer":{"squadId":"squad_other","title":"Other team","incoming":true,"leadReceipt":"private"}},
+        {"id":2,"at":2,"from":"a","senderTask":"b","to":{"task":"b"},"recipients":["a"],"addressed":[{"key":"b"}],"text":"unrelated"},
+        {"id":3,"at":3,"from":"agent","senderTask":"a","to":{"task":"b"},"recipients":["b"],"text":"reply"}
+    ]}"#)?
+    let request = value(r#"{"sessionId":"lead","poolId":"pool"}"#)
+    let first = value(messages(pool,request,"a",0,1)?.json)
+    assert(field(first,"hasMore") == .Bool(true) && field(first,"after").as_u64() == .Some(1))
+    let peer = field(field(first,"messages").at(0) ?? .Null,"peer")
+    assert(text(peer,"squadId") == "squad_other" && text(peer,"title") == "Other team" && field(peer,"incoming") == .Bool(true) && !has(peer,"leadReceipt"))
+    let next = value(messages(pool,request,"a",1,1)?.json)
+    assert(field(next,"hasMore") == .Bool(false) && field(next,"after").as_u64() == .Some(3))
+    assert(text(field(next,"messages").at(0) ?? .Null,"text") == "reply")
+}

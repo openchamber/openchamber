@@ -1,0 +1,50 @@
+namespace server
+
+test "a folder below the checkout is found by its spelling" {
+    for path in ["C:/work/tree", "C:/WORK/Tree", "C:/work/tree/a/b"] { assert tree_below("C:/work/tree", path) }
+    for path in ["C:/work/tree2", "C:/work", "D:/work/tree", ""] { assert !tree_below("C:/work/tree", path) }
+    assert tree_below("C:/Робота", "c:/РОБОТА/а")
+}
+
+test "session folders outside Windows are absolute and follow links" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-tree") catch { std.sys.IoError { .. } => { assert false; return } }
+        defer tmp.close_quiet()
+        let top = std.sys.Fs.resolve(tmp.path()) ?? ""
+        let root = "$top/tree"
+        std.sys.Fs.make_dir_all("$root/sub") ?? ()
+        std.os.symlink("$root/sub", "$top/link") ?? ()
+        for path in [root.clone(), "$root/sub", "$root/gone", "$root/../tree/a", "$top/link", "$top/link/gone"] {
+            assert tree_inside(root, path) == .Some(true)
+        }
+        for path in ["${root}2", top.clone(), "/", "$top/TREE", "/gone/a"] { assert tree_inside(root, path) == .Some(false) }
+        for path in ["", "tree", "C:/work", "$root\0"] { assert tree_inside(root, path) == .None }
+    }
+}
+
+test "session folders on Windows are drive paths" {
+    if !(std.os.target() is .Windows) { return }
+    provide { std.sys.Host } {
+        let top = "${ocdirlock.temporary()}/oc-tree-inside"
+        let root = "$top/tree"
+        for path in [root.clone(), std.text.lower("$root/a"), "$root/a".replace("/", "\\")] {
+            assert tree_inside(root, path) == .Some(true)
+        }
+        for path in ["${root}2", top.clone(), "$top\\other"] { assert tree_inside(root, path) == .Some(false) }
+        for path in ["", "tree", "/tree", "\\\\srv\\share", "\\\\?\\$root", "C:tree", "$root.", "$root:s"] {
+            assert tree_inside(root, path) == .None
+        }
+    }
+}
+
+test "a parked folder returns under its name" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-tree") catch { std.sys.IoError { .. } => { assert false; return } }
+        defer tmp.close_quiet()
+        let top = tmp.path().clone()
+        std.sys.Fs.make_dir_all("$top/parked/sub") ?? ()
+        assert tree_return("$top/parked", "$top/tree") && !repo_missing("$top/tree/sub")
+        assert !tree_return("$top/parked", "$top/tree") && !repo_missing("$top/tree/sub")
+    }
+}

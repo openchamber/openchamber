@@ -1,0 +1,22 @@
+namespace server
+
+priv fn enterprise_account(method: http.Method, lower: str, config: Access) -> Option<http.Response>
+    needs { std.sys.Fs, occapabilities.Idna } {
+    if !config.image.enterprise && config.policy is .Some(env) {
+        if !env.policy().enterpriseMode { return .None }
+    }
+    let path = if lower.ends_with("/") { lower[0..lower.len() - 1].clone() } else { lower.clone() }
+    let unavailable = r#"{"available":false,"reason":"enterprise_mode"}"#
+    if ((method == .Get || method == .Head) && path == "/api/openchamber-account/status") ||
+        (method == .Post && path == "/api/openchamber-account/refresh") {
+        return .Some(json(200, unavailable))
+    }
+    if path == "/api/openchamber-account/sign-in" && (method == .Delete || method == .Post) {
+        let body = if method == .Delete { unavailable } else {
+            r#"{"error":"Enterprise mode turns OpenChamber accounts off on this server.","code":"enterprise_mode"}"#
+        }
+        return .Some(http.Response { status: if method == .Delete { 200 } else { 403 },
+            content_type: "application/json; charset=utf-8", headers: "", body: .Text(move body) })
+    }
+    .None
+}

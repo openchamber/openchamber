@@ -156,7 +156,7 @@ const show = async (options: {
     import('./ReferencePreview'),
     import('@/lib/i18n'),
     import('@/contexts/runtimeAPIContext'),
-    import('../../../../web/src/api'),
+    import('../../../browser/src/api'),
   ]);
   const apis = createWebAPIs();
   const detail = options.comments ? { ...emptyDetail, comments: options.comments, commentTotal: options.comments.length } : emptyDetail;

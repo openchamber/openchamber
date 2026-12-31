@@ -1,0 +1,60 @@
+namespace ocgitnet
+
+// Sync pins the pull HEAD and both independent transport grants. Only the
+// post-rebase source commit may change before the publication phase.
+priv fn sync_matches(input: std.json.Value, t: Target, destination: str) -> bool {
+    let remote = field(input,"remote")
+    let endpoint = field(remote,"endpoint")
+    count(input) == 4 && count(remote) == 2 && count(endpoint) == 2 &&
+        text(remote,"name") == t.remote && text(endpoint,"displayUrl") == t.display &&
+        text(endpoint,"fingerprint") == t.fingerprint && text(input,"transportMode") == t.mode &&
+        text(input,"sourceRef") == t.source && text(input,"destinationRef") == destination
+}
+
+pub fn admit_sync(id: str, pull: Authority, push: Authority, b: std.json.Value, now: u64)
+    -> Result<Operation,ocrepo.Reply> needs { ocrepo.Native } {
+    let t = pull.target
+    let p = push.target
+    if count(b) != 8 || text(b,"operation") != "sync" || count(field(b,"pull")) != 1 ||
+        t.operation != "pull" || p.operation != "push" || p.mode == "anonymous" ||
+        !t.source.starts_with("refs/heads/") || !p.destination.starts_with("refs/heads/") ||
+        pull.provenance != 0 || push.provenance != 0 { return .Err(invalid()) }
+    if pull.checkout != push.checkout || t.repository != p.repository || t.config != p.config ||
+        t.binding != p.binding || t.destination != p.source || pull.expected_oid != push.source_oid ||
+        text(b,"directory") != pull.checkout.root || text(b,"repositoryId") != t.repository ||
+        text(b,"configRevision") != t.config || std.json.encode(field(b,"bindingRevision")) != "${t.binding}" ||
+        !sync_matches(field(b,"fetch"),t,"refs/remotes/${t.remote}/${t.source[11..]}") ||
+        text(field(b,"pull"),"destinationRef") != t.destination || !sync_matches(field(b,"push"),p,p.destination) {
+        return .Err(changed())
+    }
+    let .Some(op) = prepare(id,pull,now) else { return .Err(invalid()) }
+    if prepare(id,push,now).is_none() { return .Err(invalid()) }
+    op.record.sync_push = .Some(p.clone())
+    op.push_authority = .Some(push.clone())
+    .Ok(op)
+}
+
+pub fn Operation.sync_push(op: Operation) -> Option<Authority> { op.push_authority.clone() }
+
+pub fn Operation.sync_integrated(mut op: Operation, oid: str) {
+    if op.authority is .Some(a) {
+        op.record.pulled = if a.expected_oid == oid { "skipped" } else { "succeeded" }
+    }
+}
+
+pub fn Operation.sync_published(mut op: Operation) { op.record.pushed = true }
+
+pub fn clone_plan(id: str, t: Target, now: u64) -> Option<Operation> {
+    if !valid_id(id) || t.operation != "clone" || !safe(t) { return .None }
+    .Some(Operation { record: Record { id: id.clone(), target: t.clone(), created: now, state: "planned" }, authority: .None })
+}
+
+pub fn Operation.begin_clone(mut op: Operation, now: u64) -> bool {
+    if op.record.target.operation != "clone" || op.record.state != "planned" { return false }
+    if now < op.record.created || now - op.record.created >= 900000 {
+        let _ = op.cancel()
+        return false
+    }
+    op.record.state = "running"
+    op.mark("validated")
+}

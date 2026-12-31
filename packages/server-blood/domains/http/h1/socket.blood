@@ -1,0 +1,906 @@
+/// The owned, nonblocking socket shared by the HTTP/2 endpoint, the
+/// HTTP/1.1 TLS handler, and [[Socket]]. A failed or short write is never replayed.
+namespace http
+
+priv enum SocketChannel { Clear { fd: std.os.Fd }, Tls { stream: tls.io.Stream } }
+
+priv struct SocketIO {
+    priv transport: SocketChannel,
+    priv poll: std.sys.Poller,
+    priv events: Vec<std.sys.PollEvent> = [],
+}
+
+priv enum SocketFault {
+    Timeout,
+    Cancelled,
+    Short,
+    Io { err: std.sys.IoError },
+    Tls { err: tls.Error },
+}
+
+@derive(Copy)
+priv enum SocketWait {
+    Ready,
+    TimedOut,
+    Cancelled,
+}
+
+/// Fails `SocketFault.Cancelled` when the calling thread's active native task scope (or an
+/// enclosing scope) is cancelled. Always a no-op outside a scope and under VM fibers.
+priv fn socket_check_cancel() fails { SocketFault } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
+}
+
+priv fn socket_io(move fd: std.os.Fd, move poll: std.sys.Poller) -> SocketIO {
+    SocketIO { transport: .Clear(fd), poll }
+}
+
+priv fn socket_is_retryable(err: std.sys.IoError) -> bool {
+    fetch_is_errno(err, std.os.EAGAIN) || fetch_is_errno(err, std.os.EINTR)
+}
+
+priv fn tls_socket_fault(move error: tls.Error) -> SocketFault {
+    match move error {
+        .Io(fault) => .Io(fault),
+        other => .Tls(other),
+    }
+}
+
+priv fn fetch_fault(move err: SocketFault) -> FetchError {
+    match move err {
+        .Timeout => FetchError.Timeout {},
+        .Cancelled => FetchError.Cancelled {},
+        .Short => FetchError.Short {},
+        .Io(io) => FetchError.Network { err: io },
+        .Tls(tls_err) => FetchError.Tls { err: tls_err },
+    }
+}
+
+priv fn raise_socket_fault<T: ?Discard>(move err: SocketFault) -> T fails { std.sys.IoError, tls.Error } {
+    match move err {
+        .Timeout => fail std.sys.io(std.sys.IoKind.TimedOut, "http socket timed out"),
+        .Cancelled => fail std.sys.io(std.sys.IoKind.Other { code: std.os.EINTR }, "http socket cancelled"),
+        .Short => fail std.sys.io(std.sys.IoKind.BrokenPipe, "http socket write made no progress"),
+        .Io(io) => fail io,
+        .Tls(tls_err) => fail tls_err,
+    }
+}
+
+priv fn socket_expired(deadline: u64) -> bool needs { std.sys.Clock } {
+    deadline != std.u64.MAX && std.sys.Clock.now() >= deadline
+}
+
+/// Longest single `std.sys.Poll.wait` slice (fits Darwin `kevent`'s `INT_MAX` seconds cap).
+/// Matches `FETCH_WAIT_SLICE_NS` in `pkg/http/h1/fetch.blood`; shared with `pkg/http/tls`.
+pub const http.poll.MAX_SLICE_NS: u64 = FETCH_WAIT_SLICE_NS
+
+/// Smallest slice [[http.poll.wait_until]] allows for `max_slice_ns`, so sub-millisecond caps (including zero) cannot busy-spin.
+priv const POLL_MIN_SLICE_NS: u64 = 1_000_000u64
+
+/// Outcome of [[http.poll.wait_until]].
+@derive(Copy, Eq, Show)
+pub enum http.poll.Wait {
+    Ready,
+    TimedOut,
+    Cancelled,
+}
+
+/// Computes the next `std.sys.Poll.wait` timeout until `deadline_ns` (clamped to
+/// [[http.poll.MAX_SLICE_NS]] when finite, and further capped by `max_slice_ns` when set).
+/// Returns `None` once a finite `deadline_ns` has passed, `Some(None)` for an unbounded wait,
+/// or `Some(Some(slice_ns))` for the next slice.
+pub fn http.poll.timeout_until(deadline_ns: Option<u64>, max_slice_ns: Option<u64>) -> Option<Option<u64>>
+    needs { std.sys.Clock } {
+    match deadline_ns {
+        .Some(at_ns) => {
+            let now: u64 = std.sys.Clock.now()
+            if now >= at_ns { return .None }
+            let left: u64 = at_ns - now
+            let capped: u64 = if left > http.poll.MAX_SLICE_NS { http.poll.MAX_SLICE_NS } else { left }
+            let slice: u64 = match max_slice_ns {
+                .Some(cap) => if capped > cap { cap } else { capped },
+                .None => capped,
+            }
+            .Some(.Some(slice))
+        },
+        .None => match max_slice_ns {
+            .Some(cap) => .Some(.Some(if cap > http.poll.MAX_SLICE_NS { http.poll.MAX_SLICE_NS } else { cap })),
+            .None => .Some(.None),
+        },
+    }
+}
+
+/// Runs one `std.sys.Poll.wait` slice for `timeout_ns`, treating `EINTR` as `0` ready events.
+pub fn http.poll.wait_once(
+    mut poll: std.sys.Poller,
+    mut events: Vec<std.sys.PollEvent>,
+    timeout_ns: Option<u64>,
+) -> u64 needs { std.sys.Poll } fails { std.sys.IoError } {
+    let wait_res = try std.sys.Poll.wait(mut poll, mut events, timeout_ns)
+    match wait_res {
+        .Ok(n) => n,
+        .Err(err) => if fetch_is_errno(err, std.os.EINTR) { 0u64 } else { fail err },
+    }
+}
+
+/// Waits on `poll` (already registered/modified by the caller) until `ready > 0`, the calling
+/// task scope is cancelled, or `deadline_ns` expires, retrying `EINTR` and clamping each finite
+/// slice to [[http.poll.MAX_SLICE_NS]] (and `max_slice_ns` when set). Resamples `Clock.now()`
+/// before each `Poll.wait` so time spent in `Poll.modify_fd` counts against the budget.
+/// Cancellation wins over deadline expiry, readiness, and wait errors. Any `max_slice_ns` below
+/// `1 ms` (`1_000_000` ns, including `Some(0)`) is clamped up to `1 ms` to avoid busy-spinning
+/// on `epoll_pwait2`/`kevent64`; a finite `deadline_ns` with less than `1 ms` remaining is still
+/// honored unchanged.
+pub fn http.poll.wait_until(
+    mut poll: std.sys.Poller,
+    mut events: Vec<std.sys.PollEvent>,
+    deadline_ns: Option<u64>,
+    max_slice_ns: Option<u64> = .None,
+) -> http.poll.Wait needs { std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let slice_cap: Option<u64> = match max_slice_ns {
+        .Some(ns) => if ns < POLL_MIN_SLICE_NS { .Some(POLL_MIN_SLICE_NS) } else { .Some(ns) },
+        .None => .None,
+    }
+    loop {
+        if std.tasks.scope_cancelled() { break .Cancelled }
+        let timeout: Option<u64> = match http.poll.timeout_until(deadline_ns, slice_cap) {
+            .Some(t) => t,
+            .None => break .TimedOut,
+        }
+        let wait_res = try http.poll.wait_once(mut poll, mut events, timeout)
+        if std.tasks.scope_cancelled() { break .Cancelled }
+        let ready: u64 = match wait_res {
+            .Ok(n) => n,
+            .Err(err) => fail err,
+        }
+        if ready > 0u64 { break .Ready }
+    }
+}
+
+/// Opens a `Poller` and registers `fd` for `want`. Closes the poller before failing.
+priv fn prepare_poller(fd: std.os.BorrowedFd, want: std.sys.Interest) -> std.sys.Poller
+    needs { std.sys.Poll } fails { std.sys.IoError } {
+    let poll: std.sys.Poller = std.sys.Poll.open()?
+    let armed: Option<std.sys.IoError> = try {
+        std.sys.Poll.register_fd(mut poll, fd, std.sys.Token { raw: 1 }, want)?
+        .None
+    } catch { err => .Some(err) }
+    if armed is .Some(err) {
+        fetch_close_poll(mut poll)
+        fail err
+    }
+    poll
+}
+
+/// Switches `fd` to non-blocking mode and registers it on a fresh `Poller`.
+/// Takes ownership of `fd` and closes it on failure.
+priv fn prepare_socket_io(move fd: std.os.Fd) -> (std.os.Fd, std.sys.Poller)
+    needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let nb: Option<std.sys.IoError> = try {
+        std.sys.Net.set_nonblocking(fd, true)?
+        .None
+    } catch { err => .Some(err) }
+    if nb is .Some(err) {
+        std.sys.Net.close(move fd) ?? ()
+        fail err
+    }
+    let poll: std.sys.Poller = try { prepare_poller(fd.borrow(), std.sys.Interest.of(.Readable))? } catch {
+        err => {
+            std.sys.Net.close(move fd) ?? ()
+            fail err
+        },
+    }
+    (fd, poll)
+}
+
+/// Waits until `fd` is `want` ready, the calling task scope is cancelled, or `deadline` expires
+/// via [[http.poll.wait_until]], which retries `EINTR` and slices huge finite deadlines to
+/// `FETCH_WAIT_SLICE_NS`. Cancellation wins over deadline expiry, readiness, and wait errors; an
+/// already-cancelled or expired wait returns without calling `Poll.modify_fd` or `Poll.wait`.
+priv fn socket_wait_fd(
+    fd: std.os.BorrowedFd,
+    mut poll: std.sys.Poller,
+    mut events: Vec<std.sys.PollEvent>,
+    want: std.sys.Interest,
+    deadline: u64,
+) -> SocketWait needs { std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    if std.tasks.scope_cancelled() { return .Cancelled }
+    if socket_expired(deadline) { return .TimedOut }
+    try {
+        std.sys.Poll.modify_fd(mut poll, fd, std.sys.Token { raw: 1 }, want)?
+    } catch {
+        err => {
+            if std.tasks.scope_cancelled() { return .Cancelled }
+            fail err
+        },
+    }
+    let opt_deadline: Option<u64> = if deadline == std.u64.MAX { .None } else { .Some(deadline) }
+    match http.poll.wait_until(mut poll, mut events, opt_deadline)? {
+        .Cancelled => .Cancelled,
+        .TimedOut => .TimedOut,
+        .Ready => if socket_expired(deadline) { .TimedOut } else { .Ready },
+    }
+}
+
+priv fn socket_wait_fault(
+    fd: std.os.BorrowedFd,
+    mut poll: std.sys.Poller,
+    mut events: Vec<std.sys.PollEvent>,
+    want: std.sys.Interest,
+    deadline: u64,
+) needs { std.sys.Poll, std.sys.Clock } fails { SocketFault } {
+    let waited: SocketWait = try { socket_wait_fd(fd, mut poll, mut events, want, deadline)? } catch {
+        err => {
+            socket_check_cancel()?
+            fail .Io(err)
+        },
+    }
+    match waited {
+        .Ready => (),
+        .TimedOut => fail .Timeout,
+        .Cancelled => fail .Cancelled,
+    }
+}
+
+/// Writes `tx[start..]` under `deadline`, retrying `WouldBlock`/`EAGAIN`, `EINTR`, and short writes.
+priv fn socket_send_fd(
+    fd: std.os.Fd,
+    mut poll: std.sys.Poller,
+    mut events: Vec<std.sys.PollEvent>,
+    tx: std.bytes.Bytes,
+    start: u64,
+    deadline: u64,
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { SocketFault } {
+    socket_check_cancel()?
+    let total: u64 = tx.len()
+    let sent: u64 = start
+    while sent < total {
+        socket_wait_fault(fd.borrow(), mut poll, mut events, std.sys.Interest.of(.Writable), deadline)?
+        let step: Option<u64> = try {
+            .Some(std.sys.Net.send_from(fd, tx, sent)?)
+        } catch {
+            err => {
+                socket_check_cancel()?
+                if socket_is_retryable(err) { .None } else { fail .Io(err) }
+            },
+        }
+        if step is .Some(n) {
+            socket_check_cancel()?
+            if n == 0 { fail .Short }
+            if n > total - sent { sent = total } else { sent += n }
+        }
+    }
+}
+
+/// Bounds temporary staging when writing a `[u8]` slice onto a plain socket via `Net.send_from`.
+priv const SOCKET_WRITE_CHUNK: u64 = 65_536
+
+priv fn socket_send_fd_slice(
+    fd: std.os.Fd,
+    mut poll: std.sys.Poller,
+    mut events: Vec<std.sys.PollEvent>,
+    data: [u8],
+    deadline: u64,
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { SocketFault } {
+    if data.len() == 0 { return }
+    let cap: u64 = std.num.min<u64>(data.len(), SOCKET_WRITE_CHUNK)
+    let tx = std.bytes.Bytes.with_capacity(cap)
+    let at: u64 = 0
+    while at < data.len() {
+        let n: u64 = std.num.min<u64>(cap, data.len() - at)
+        tx.clear()
+        tx.push_bytes(data[at..at + n])
+        socket_send_fd(fd, mut poll, mut events, tx, 0, deadline)?
+        at += n
+    }
+}
+
+/// Waits for readability and reads once onto `into` with at least `spare` free bytes: returns the
+/// byte count landed, or `0` on EOF, retrying `WouldBlock`/`EAGAIN` and `EINTR`.
+priv fn socket_recv_fd(
+    fd: std.os.Fd,
+    mut poll: std.sys.Poller,
+    mut events: Vec<std.sys.PollEvent>,
+    mut into: std.bytes.Bytes,
+    spare: u64,
+    deadline: u64,
+) -> u64 needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { SocketFault } {
+    socket_check_cancel()?
+    loop {
+        socket_wait_fault(fd.borrow(), mut poll, mut events, std.sys.Interest.of(.Readable), deadline)?
+        let step: Option<u64> = try {
+            .Some(std.sys.Net.recv_upto(fd, mut into, spare)?)
+        } catch {
+            err => {
+                socket_check_cancel()?
+                if socket_is_retryable(err) { .None } else { fail .Io(err) }
+            },
+        }
+        if step is .Some(n) {
+            socket_check_cancel()?
+            break n
+        }
+    }
+}
+
+// Bound the ciphertext queued in wire.tx before a partial write applies backpressure.
+priv const TLS_WRITE_CHUNK: u64 = 16_384
+
+priv fn tls_send_slice(
+    mut stream: tls.io.Stream,
+    mut poll: std.sys.Poller,
+    mut events: Vec<std.sys.PollEvent>,
+    data: [u8],
+    deadline: u64,
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { SocketFault } {
+    socket_check_cancel()?
+    let at: u64 = 0
+    while at < data.len() || stream.wants_write() {
+        socket_wait_fault(stream.borrow_fd(), mut poll, mut events, std.sys.Interest.of(.Writable), deadline)?
+        if at == data.len() {
+            if stream.flush() is tls.io.Flush.Failed { error } {
+                socket_check_cancel()?
+                fail tls_socket_fault(move error)
+            }
+            socket_check_cancel()?
+            continue
+        }
+        let n: u64 = std.num.min<u64>(TLS_WRITE_CHUNK, data.len() - at)
+        let current = move stream
+        let (next, flow) = current.write(data[at..at + n])
+        stream = next
+        socket_check_cancel()?
+        match flow {
+            .Moved(sent) => if sent == 0 { fail .Short } else { at += sent },
+            .Blocked => (),
+            .Ended => fail .Short,
+            .Failed(error) => fail tls_socket_fault(move error),
+        }
+    }
+}
+
+/// A write accepts plaintext once. Drain the corresponding ciphertext before
+/// returning, even if the last record or the client Finished hit backpressure.
+priv fn socket_send(mut io: SocketIO, data: std.bytes.Bytes, from: u64, deadline: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { FetchError } {
+    let transport = move io.transport
+    let result = match transport {
+        .Clear(fd) => {
+            let res = try socket_send_fd(fd, mut io.poll, mut io.events, data, from, deadline)
+            io.transport = .Clear(fd)
+            res
+        },
+        .Tls(stream) => {
+            let res = try tls_send_slice(mut stream, mut io.poll, mut io.events, data.view_range(from, data.len()), deadline)
+            io.transport = .Tls(stream)
+            res
+        },
+    }
+    if result is .Err(err) { fail fetch_fault(move err) }
+}
+
+priv fn tls_read_io(
+    mut stream: tls.io.Stream,
+    mut poll: std.sys.Poller,
+    mut events: Vec<std.sys.PollEvent>,
+    mut plain: std.bytes.Bytes,
+    deadline: u64,
+) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { SocketFault } {
+    loop {
+        socket_check_cancel()?
+        if socket_expired(deadline) { fail .Timeout }
+        let current = move stream
+        let (next, flow) = current.read(mut plain)
+        stream = next
+        socket_check_cancel()?
+        match flow {
+            .Moved { .. } => break true,
+            .Ended => break false,
+            .Failed(error) => fail tls_socket_fault(move error),
+            .Blocked => {
+                let want: std.sys.Interest = if stream.wants_write() { std.sys.Interest.of(.Readable).with(.Writable) } else { std.sys.Interest.of(.Readable) }
+                socket_wait_fault(stream.borrow_fd(), mut poll, mut events, want, deadline)?
+            },
+        }
+    }
+}
+
+priv fn socket_read_io(mut io: SocketIO, mut plain: std.bytes.Bytes, spare: u64, deadline: u64) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { SocketFault } {
+    let transport = move io.transport
+    match transport {
+        .Clear(fd) => {
+            let result = try socket_recv_fd(fd, mut io.poll, mut io.events, mut plain, spare, deadline)
+            io.transport = .Clear(fd)
+            match result { .Ok(n) => n != 0, .Err(err) => fail err }
+        },
+        .Tls(stream) => {
+            let result = try tls_read_io(mut stream, mut io.poll, mut io.events, mut plain, deadline)
+            io.transport = .Tls(stream)
+            match result { .Ok(got) => got, .Err(err) => fail err }
+        },
+    }
+}
+
+priv fn socket_read(mut io: SocketIO, mut plain: std.bytes.Bytes, deadline: u64) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { FetchError } {
+    try { socket_read_io(mut io, mut plain, std.sys.READ_SPARE, deadline)? } catch {
+        err => fail fetch_fault(move err),
+    }
+}
+
+/// Drives `initial` against `poll` until open or `deadline`. Consumes both on every path;
+/// `tls.io.Handshake.advance` already closes the descriptor on protocol/I/O failure.
+priv fn socket_handshake_io(move initial: tls.io.Handshake, move poll: std.sys.Poller, deadline: u64) -> (SocketIO, Option<str>)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { SocketFault } {
+    let events: Vec<std.sys.PollEvent> = []
+    loop (hs: tls.io.Handshake = initial) {
+        if std.tasks.scope_cancelled() {
+            hs.close()
+            fetch_close_poll(mut poll)
+            fail .Cancelled
+        }
+        if socket_expired(deadline) {
+            hs.close()
+            fetch_close_poll(mut poll)
+            fail .Timeout
+        }
+        let progress = try { hs.advance()? } catch {
+            err => {
+                fetch_close_poll(mut poll)
+                if std.tasks.scope_cancelled() { fail .Cancelled }
+                fail tls_socket_fault(move err)
+            },
+        }
+        match progress {
+            .Open(stream) => {
+                if std.tasks.scope_cancelled() {
+                    fetch_close_poll(mut poll)
+                    stream.close()
+                    fail .Cancelled
+                }
+                let alpn = stream.alpn()
+                break (SocketIO { transport: .Tls(stream), poll, events }, alpn)
+            },
+            .Waiting(next) => {
+                let want: std.sys.Interest = if next.wants_write() { std.sys.Interest.of(.Writable) } else { std.sys.Interest.of(.Readable) }
+                try { socket_wait_fault(next.borrow_fd(), mut poll, mut events, want, deadline)? }
+                catch { err => { next.close(); fetch_close_poll(mut poll); fail err } }
+                continue(next)
+            },
+        }
+    }
+}
+
+priv fn socket_close(move io: SocketIO, failed: bool)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    socket_close_before(move io, if failed { 0 } else { std.u64.MAX })
+}
+
+priv fn socket_close_before(move io: SocketIO, until: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let SocketIO { transport, poll, events } = move io
+    match transport {
+        .Clear(fd) => fetch_close_socket(move fd, mut poll),
+        .Tls(stream) => {
+            if until == 0 || std.tasks.scope_cancelled() || socket_expired(until) {
+                fetch_close_poll(mut poll)
+                stream.close()
+                return
+            }
+            let deadline = std.num.min<u64>(until, sat_add_u64(std.sys.Clock.now(), FETCH_CLOSE_BUDGET_NS))
+            loop (outcome: tls.io.Shutdown = stream.shutdown_write()) {
+                match move outcome {
+                    .Done | .Failed { .. } => {
+                        fetch_close_poll(mut poll)
+                        break
+                    },
+                    .Pending { closing } => {
+                        let waited: SocketWait = try { socket_wait_fd(closing.borrow(), mut poll, mut events, std.sys.Interest.of(.Writable), deadline)? } catch {
+                            std.sys.IoError { .. } => .TimedOut,
+                        }
+                        if !(waited is .Ready) || std.tasks.scope_cancelled() || socket_expired(deadline) {
+                            fetch_close_poll(mut poll)
+                            closing.close()
+                            break
+                        }
+                        continue(closing.finish())
+                    },
+                }
+            }
+        },
+    }
+}
+
+/// Reusable, buffered, deadline-bounded plain TCP or TLS 1.3 byte stream owning its descriptor
+/// and readiness queue. Consume on every path via [[Socket.close]] or [[Socket.close_before]].
+///
+/// Unread bytes decoded or received ahead of a caller's request remain buffered and are preserved
+/// across interleaved [[Socket.read]], [[Socket.read_line]], and [[Socket.read_line_str]] calls.
+/// Deadlines are absolute monotonic nanoseconds from `std.sys.Clock.now()` (construct one with
+/// [[http.read_deadline]]); `std.u64.MAX` disables the deadline and waits without a timeout.
+pub struct Socket {
+    priv io: SocketIO,
+    priv rx: std.bytes.Bytes = std.bytes.Bytes.new(),
+    priv rx_at: u64 = 0,
+    priv rx_scan: u64 = 0,
+    priv eof: bool = false,
+}
+
+priv fn socket_wrap(move io: SocketIO) -> Socket {
+    Socket { io }
+}
+
+/// Takes ownership of a connected plain TCP descriptor on all paths, switches it to non-blocking
+/// mode, and registers it on a fresh `std.sys.Poller`.
+pub fn Socket.from_fd(move fd: std.os.Fd) -> Socket
+    needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let (peer, poll) = prepare_socket_io(move fd)?
+    socket_wrap(socket_io(move peer, move poll))
+}
+
+/// Takes ownership of an established non-blocking `tls.io.Stream` on all paths and registers it
+/// on a fresh `std.sys.Poller`.
+pub fn Socket.from_tls(move stream: tls.io.Stream) -> Socket
+    needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let want: std.sys.Interest = if stream.wants_write() { std.sys.Interest.of(.Readable).with(.Writable) } else { std.sys.Interest.of(.Readable) }
+    let poll: std.sys.Poller = try { prepare_poller(stream.borrow_fd(), want)? } catch {
+        err => {
+            stream.close()
+            fail err
+        },
+    }
+    socket_wrap(SocketIO { transport: .Tls(stream), poll })
+}
+
+/// Drives a non-blocking `tls.io.Handshake` to completion under `deadline`, taking ownership on
+/// all paths and returning the open TLS [[Socket]].
+pub fn Socket.handshake(move hs: tls.io.Handshake, deadline: u64) -> Socket
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, tls.Error } {
+    if std.tasks.scope_cancelled() {
+        hs.close()
+        return raise_socket_fault<Socket>(.Cancelled)?
+    }
+    if socket_expired(deadline) {
+        hs.close()
+        fail std.sys.io(std.sys.IoKind.TimedOut, "http socket timed out")
+    }
+    let want: std.sys.Interest = if hs.wants_write() { std.sys.Interest.of(.Readable).with(.Writable) } else { std.sys.Interest.of(.Readable) }
+    let poll: std.sys.Poller = try { prepare_poller(hs.borrow_fd(), want)? } catch {
+        err => {
+            hs.close()
+            if std.tasks.scope_cancelled() { return raise_socket_fault<Socket>(.Cancelled)? }
+            fail err
+        },
+    }
+    let res = try socket_handshake_io(move hs, move poll, deadline)
+    match move res {
+        .Ok(pair) => {
+            let (io, _alpn) = move pair
+            socket_wrap(move io)
+        },
+        .Err(err) => raise_socket_fault(move err)?,
+    }
+}
+
+/// True when `s` is backed by TLS 1.3 rather than cleartext TCP.
+pub fn Socket.is_tls(s: Socket) -> bool {
+    s.io.transport is .Tls { .. }
+}
+
+/// Negotiated ALPN protocol for a TLS socket, or `None` for cleartext or when ALPN was omitted.
+pub fn Socket.alpn(s: Socket) -> Option<str> {
+    match s.io.transport {
+        .Clear { .. } => .None,
+        .Tls(stream) => stream.alpn(),
+    }
+}
+
+/// Number of unread plaintext bytes already buffered in memory.
+pub fn Socket.buffered(s: Socket) -> u64 {
+    s.rx.len() - s.rx_at
+}
+
+priv fn socket_reset_if_empty(mut s: Socket) {
+    if s.rx_at >= s.rx.len() {
+        if s.rx.cap() > std.sys.READ_SPARE {
+            if s.io.transport is .Tls { .. } { s.rx.zeroize() }
+            s.rx = std.bytes.Bytes.new()
+        } else {
+            if s.io.transport is .Tls { .. } { s.rx.truncate_zeroize(0) } else { s.rx.clear() }
+        }
+        s.rx_at = 0
+        s.rx_scan = 0
+    }
+}
+
+priv fn socket_compact_rx(mut s: Socket) {
+    if s.rx_at >= s.rx.len() {
+        socket_reset_if_empty(mut s)
+    } else if s.rx_at > 0 {
+        let taken: u64 = s.rx_at
+        if s.io.transport is .Tls { .. } {
+            let rem: u64 = s.rx.len() - taken
+            s.rx.copy_within(0, taken, rem)
+            s.rx.truncate_zeroize(rem)
+        } else {
+            s.rx.consume(taken)
+        }
+        s.rx_at = 0
+        s.rx_scan = if s.rx_scan > taken { s.rx_scan - taken } else { 0 }
+    }
+}
+
+priv fn socket_drain_rx(mut s: Socket, mut dst: std.bytes.Bytes, max_bytes: u64) -> u64 {
+    let avail: u64 = s.rx.len() - s.rx_at
+    let take: u64 = std.num.min<u64>(avail, max_bytes)
+    if take > 0 {
+        dst.push_bytes(s.rx.view_range(s.rx_at, s.rx_at + take))
+        s.rx_at += take
+        if s.rx_scan < s.rx_at { s.rx_scan = s.rx_at }
+        socket_reset_if_empty(mut s)
+    }
+    take
+}
+
+priv fn socket_fill(mut s: Socket, spare: u64, deadline: u64) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, tls.Error } {
+    let res = try socket_read_io(mut s.io, mut s.rx, spare, deadline)
+    match res {
+        .Ok(got) => got,
+        .Err(err) => raise_socket_fault(move err)?,
+    }
+}
+
+/// Appends at least one and at most `max_bytes` bytes onto `dst`, returning how many bytes were
+/// appended or `0` on EOF. Passing `max_bytes == 0` returns `0` immediately without I/O.
+///
+/// Already-buffered bytes satisfy the call without touching the socket or clock; excess bytes
+/// received (or decrypted from a TLS record) stay buffered for later calls. Fails with
+/// `std.sys.IoKind.TimedOut` if `deadline` elapses before a needed read completes.
+pub fn Socket.read(mut s: Socket, mut dst: std.bytes.Bytes, max_bytes: u64, deadline: u64) -> u64
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, tls.Error } {
+    if max_bytes == 0 { return 0 }
+    if s.rx_at < s.rx.len() { return socket_drain_rx(mut s, mut dst, max_bytes) }
+    if s.eof { return 0 }
+    socket_reset_if_empty(mut s)
+    let spare: u64 = std.num.min<u64>(max_bytes, std.sys.READ_SPARE)
+    if !socket_fill(mut s, spare, deadline)? {
+        s.eof = true
+        return 0
+    }
+    socket_drain_rx(mut s, mut dst, max_bytes)
+}
+
+priv fn socket_take_line(mut s: Socket, max_bytes: u64, deadline: u64) -> Option<(u64, u64)>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { std.sys.IoError, tls.Error, std.io.TooLong } {
+    loop {
+        let len: u64 = s.rx.len()
+        let from: u64 = s.rx_at
+        let pending: u64 = len - from
+        if pending > 0 {
+            let nl: u64 = std.bytes.find_byte(s.rx.view_of(), s.rx_scan, len, '\n')
+            if nl < len {
+                let end: u64 = if nl > from && s.rx.byte(nl - 1) == '\r' { nl - 1 } else { nl }
+                if end - from > max_bytes {
+                    s.rx_scan = nl
+                    fail std.io.TooLong { max: max_bytes }
+                }
+                s.rx_at = nl + 1
+                s.rx_scan = nl + 1
+                return .Some((from, end))
+            }
+            s.rx_scan = len
+        }
+        if s.eof {
+            if pending == 0 { return .None }
+            let end: u64 = if s.rx.byte(len - 1) == '\r' { len - 1 } else { len }
+            if end - from > max_bytes {
+                fail std.io.TooLong { max: max_bytes }
+            }
+            s.rx_at = len
+            s.rx_scan = len
+            return .Some((from, end))
+        }
+        // Allow one extra trailing `\r` when pending == max_bytes + 1 in case `\n` or EOF follows.
+        if pending > max_bytes && (pending - 1 > max_bytes || s.rx.byte(len - 1) != '\r') {
+            fail std.io.TooLong { max: max_bytes }
+        }
+        socket_compact_rx(mut s)
+        let cur_len: u64 = s.rx.len()
+        let room: u64 = if max_bytes >= cur_len { max_bytes - cur_len } else { 0 }
+        let need: u64 = if room > std.u64.MAX - 2 { std.u64.MAX } else { room + 2 }
+        let spare: u64 = std.num.min<u64>(need, std.sys.READ_SPARE)
+        if !socket_fill(mut s, spare, deadline)? {
+            s.eof = true
+        }
+    }
+}
+
+/// Reads the next line as raw bytes (binary-safe, no UTF-8 check), or `None` at EOF.
+///
+/// Follows `std.io.FdLineReader`: `\n` ends a line, one `\r` immediately before `\n` (or at EOF)
+/// is stripped, mid-line `\r` is preserved, and a trailing unterminated line at EOF is returned.
+/// `max_bytes` bounds the line body excluding the stripped terminator. Failing with
+/// `std.io.TooLong` or `std.sys.IoKind.TimedOut` preserves all buffered bytes intact.
+pub fn Socket.read_line(mut s: Socket, max_bytes: u64, deadline: u64) -> Option<Vec<u8>>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { std.sys.IoError, tls.Error, std.io.TooLong } {
+    match socket_take_line(mut s, max_bytes, deadline)? {
+        .None => .None,
+        .Some(pair) => {
+            let (from, end): (u64, u64) = pair
+            let out = std.slice.to_vec(s.rx.view_range(from, end))
+            socket_reset_if_empty(mut s)
+            .Some(out)
+        },
+    }
+}
+
+/// Like [[Socket.read_line]], validating the returned line body as UTF-8 and failing
+/// `std.Malformed` (having consumed that line, like `std.io.FdLineReader.next_line`) if invalid.
+pub fn Socket.read_line_str(mut s: Socket, max_bytes: u64, deadline: u64) -> Option<str>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { std.sys.IoError, tls.Error, std.io.TooLong, std.Malformed } {
+    match socket_take_line(mut s, max_bytes, deadline)? {
+        .None => .None,
+        .Some(pair) => {
+            let (from, end): (u64, u64) = pair
+            let res = try s.rx.to_str_range(from, end)
+            socket_reset_if_empty(mut s)
+            match res {
+                .Ok(text) => .Some(text),
+                .Err(err) => fail err,
+            }
+        },
+    }
+}
+
+/// Writes every byte of `data` before `deadline` and drains any queued TLS ciphertext.
+/// An empty slice on a clear socket (or a TLS socket with no pending ciphertext) returns without
+/// I/O. Fails with `std.sys.IoKind.TimedOut` on deadline expiry, `std.sys.IoKind.BrokenPipe` on
+/// zero-progress writes, or the underlying socket/TLS error.
+pub fn Socket.write_all(mut s: Socket, data: [u8], deadline: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, tls.Error } {
+    let transport = move s.io.transport
+    let result = match transport {
+        .Clear(fd) => {
+            let res = try socket_send_fd_slice(fd, mut s.io.poll, mut s.io.events, data, deadline)
+            s.io.transport = .Clear(fd)
+            res
+        },
+        .Tls(stream) => {
+            let res = try tls_send_slice(mut stream, mut s.io.poll, mut s.io.events, data, deadline)
+            s.io.transport = .Tls(stream)
+            res
+        },
+    }
+    if result is .Err(err) { raise_socket_fault(move err)? }
+}
+
+/// Drains any queued TLS ciphertext before `deadline` (no-op on cleartext sockets).
+pub fn Socket.flush(mut s: Socket, deadline: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, tls.Error } {
+    s.write_all(b"", deadline)?
+}
+
+/// Closes `s`, sending a best-effort TLS `close_notify` up to `FETCH_CLOSE_BUDGET_NS`.
+pub fn Socket.close(move s: Socket) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    s.close_before(std.u64.MAX)
+}
+
+/// Closes `s`, sending a best-effort TLS `close_notify` until `until` (`0` aborts immediately
+/// without sending `close_notify`).
+pub fn Socket.close_before(move s: Socket, until: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let Socket { io, rx, .. } = move s
+    if io.transport is .Tls { .. } { rx.zeroize() }
+    socket_close_before(move io, until)
+}
+
+/// HTTP on one accepted TLS 1.3 connection. The server's ALPN preference
+/// determines the protocol. No negotiated protocol means HTTP/1.1 only.
+pub enum Negotiated {
+    Http1 { peer: H1Server },
+    Http2 { peer: H2Socket },
+}
+
+pub struct H1Server { priv io: SocketIO }
+
+/// Takes ownership of `fd` on all paths. Configure `server` for ["h2",
+/// "http/1.1"]. Only a positive ALPN "h2" selection admits HTTP/2.
+pub fn accept_tls(move fd: std.os.Fd, server: tls.TlsServer, config: H2Config, deadline: u64) -> Negotiated
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { FetchError } {
+    if std.tasks.scope_cancelled() {
+        std.sys.Net.close(move fd) ?? ()
+        fail FetchError.Cancelled {}
+    }
+    let (peer, poll) = try { prepare_socket(move fd)? } catch {
+        err => {
+            fetch_check_cancel()?
+            fail err
+        },
+    }
+    if std.tasks.scope_cancelled() {
+        fetch_close_socket(move peer, mut poll)
+        fail FetchError.Cancelled {}
+    }
+    let seed = try { fetch_seed()? } catch {
+        err => {
+            fetch_close_socket(move peer, mut poll)
+            fetch_check_cancel()?
+            fail err
+        },
+    }
+    if std.tasks.scope_cancelled() {
+        fetch_zero_bytes(mut seed)
+        fetch_close_socket(move peer, mut poll)
+        fail FetchError.Cancelled {}
+    }
+    let hs = tls.io.Handshake.server_manual(server, move peer, seed)
+    fetch_zero_bytes(mut seed)
+    let (io, alpn) = socket_handshake(move hs, move poll, deadline)?
+    if std.tasks.scope_cancelled() {
+        socket_close(move io, true)
+        fail FetchError.Cancelled {}
+    }
+    if alpn == .Some("h2") {
+        .Http2(h2_socket(move io, .Server, config))
+    } else if alpn is .None || alpn == .Some("http/1.1") {
+        .Http1(H1Server { io })
+    } else {
+        socket_close(move io, true)
+        fail alpn_error()
+    }
+}
+
+pub fn H1Server.close(move peer: H1Server) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    socket_close(move peer.io, false)
+}
+
+/// Drive one TLS client through the same Conn and Handler as the reactor.
+/// Phase deadlines are absolute monotonic milliseconds; readiness waits use
+/// nanoseconds. A pending pipeline is serviced before reading another record.
+pub fn H1Server.serve<H: Handler + ?Discard>(move peer: H1Server, mut h: H, config: Config)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { FetchError } {
+    let H1Server { io } = move peer
+    let failed = true
+    defer socket_close(move io, failed)
+    let cache = DateCache.new()
+    let c = Conn.open(config, std.sys.Clock.now() / 1_000_000)
+    loop {
+        match c.phase() {
+            .Reading(until) => {
+                let deadline = read_deadline(0, until)
+                let received = try { socket_read(mut io, mut c.rx, deadline)? } catch {
+                    FetchError.Timeout {} => { tick(mut c, config, cache.now()); continue },
+                    err => fail err,
+                }
+                if !received { break }
+                let now = cache.now()
+                if now.ms >= until { tick(mut c, config, now) }
+                else { received_with(mut c, mut h, config, now) }
+            },
+            .Writing { until_ms, .. } => {
+                socket_send(mut io, c.tx, 0, read_deadline(0, until_ms))?
+                let now = cache.now()
+                wrote(mut c, c.tx.len(), config, now.ms)
+                if c.owed() { received_with(mut c, mut h, config, now) }
+            },
+            .Body { .. } | .Upgraded | .Closing { .. } | .Closed => break,
+        }
+    }
+    failed = false
+}
+
+/// `sockaddr_in6` bytes in the 128-byte [[std.os.SockAddrIn]] storage if `os` is Linux (`0`),
+/// macOS (`1`) or Windows (`2`). `port` is host byte order; `hi`/`lo` are the two big-endian
+/// halves of the IPv6 address. Delegates layout encoding to [[std.os.sockaddr_in6_for]] with
+/// `scope_id = 0` (Darwin: `len = 28, family = 30`; Linux: `len = 10, family = 0`; Windows:
+/// `len = 23, family = 0`; other codes follow `std.os.sockaddr_in6_for`'s Wasm mapping).
+pub fn http.sockaddr_in6_for(os: u8, port: u16, hi: u64, lo: u64) -> std.os.SockAddrIn {
+    let addr: [u8; 16] = [0u8; 16]
+    std.bytes.store_u64_be_slice(mut addr, 0u64, hi)
+    std.bytes.store_u64_be_slice(mut addr, 8u64, lo)
+    std.os.sockaddr_in6_for(os, std.os.htons(port), addr, 0u32)
+}

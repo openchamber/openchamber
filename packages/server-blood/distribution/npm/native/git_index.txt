@@ -1,0 +1,4 @@
+git.indexSnapshot git_index_snapshot call
+git.indexFeed git_index_feed call
+git.indexSelection git_index_selection call
+git.indexMode git_index_mode call

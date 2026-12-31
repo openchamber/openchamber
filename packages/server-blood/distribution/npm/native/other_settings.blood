@@ -1,0 +1,330 @@
+namespace core
+
+pub fn pref_case_entry(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entries = c.arg(0)
+    if !core.napi.js_is_array(c.env, entries)? { return c.null() }
+    let segment = c.arg(1)
+    if core.napi.js_is_true(c.env, c.method(entries, "includes", [segment])?)? { return segment }
+    let lower = c.text(c.method(segment, "toLowerCase", [])?)?
+    let n = core.napi.js_len(c.env, entries)?
+    for i in 0..n.to_u64() {
+        let entry = core.napi.js_at(c.env, entries, i.to_u32())?
+        if core.napi.js_is(c.env, c.method(entry, "toLowerCase", [])?, lower)? { return entry }
+    }
+    c.null()
+}
+
+// Keep references to unchanged entries and per-surface values in Node.
+// The first argument to registry-aware operations is the registry's fields.
+priv fn pref_record(c: Call, v: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_type(c.env, v)? == .Object && !core.napi.js_is_array(c.env, v)?
+}
+
+priv fn pref_keys(c: Call, obj: u64) -> Vec<str> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let keys = c.method(core.napi.js_global(c.env, "Object")?, "keys", [obj])?
+    let names: Vec<str> = []
+    for i in 0..core.napi.js_len(c.env, keys)?.to_u64() {
+        names.push(c.text(core.napi.js_at(c.env, keys, i.to_u32())?)?)
+    }
+    names
+}
+
+priv fn pref_get(c: Call, obj: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = core.napi.js_type(c.env, obj)?
+    if kind == .Undefined || kind == .Null { return c.undefined() }
+    c.get(obj, key)?
+}
+
+priv fn pref_copy(c: Call, obj: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(core.napi.js_global(c.env, "Object")?, "assign", [c.object()?, obj])?
+}
+
+priv fn pref_stamp(c: Call, obj: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let stamp = c.get(obj, "updatedAt")?
+    if core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [stamp])?)? {
+        return stamp
+    }
+    c.number(0.0)?
+}
+
+priv fn pref_entry(c: Call, value: u64, stamp: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = c.object()?
+    c.set(entry, "value", value)?
+    c.set(entry, "updatedAt", stamp)?
+    entry
+}
+
+priv fn pref_error(c: Call, reason: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    c.set(result, "ok", c.boolean(false))?
+    c.set(result, "reason", c.string(reason)?)?
+    result
+}
+
+priv fn pref_platform(name: str) -> bool {
+    name == "web" || name == "desktop" || name == "vscode" || name == "mobile"
+}
+
+pub fn pref_surface(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, c.arg(0))? != .Text { return c.null() }
+    let name = c.method(c.arg(0), "trim", [])?
+    if pref_platform(c.text(name)?) { name } else { c.null() }
+}
+
+pub fn pref_validate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let doc = c.arg(0)
+    if !pref_record(c, doc)? || !core.napi.js_same(c.env, c.get(doc, "version")?, c.number(1.0)?)? || !pref_record(c, c.get(doc, "fields")?)? {
+        return pref_error(c, "not a version-1 preferences document")?
+    }
+    let fields = c.get(doc, "fields")?
+    let cleaned = c.object()?
+    for key in pref_keys(c, fields)? {
+        let entry = c.get(fields, key)?
+        let record = pref_record(c, entry)?
+        let has_value = record && core.napi.js_own(c.env, entry, "value")?
+        if record && !has_value && !core.napi.js_own(c.env, entry, "surfaces")? { continue }
+        let surfaces = pref_get(c, entry, "surfaces")?
+        if !record || (!has_value && !pref_record(c, surfaces)?) {
+            return pref_error(c, "field \"$key\" is not a { value, updatedAt } entry")?
+        }
+        let clean = c.object()?
+        c.set(clean, "updatedAt", pref_stamp(c, entry)?)?
+        if has_value { c.set(clean, "value", c.get(entry, "value")?)? }
+        if pref_record(c, surfaces)? {
+            let versions = c.object()?
+            for name in pref_keys(c, surfaces)? {
+                let item = c.get(surfaces, name)?
+                if !pref_platform(name) || !pref_record(c, item)? || !core.napi.js_own(c.env, item, "value")? {
+                    return pref_error(c, "field \"$key\" has an invalid surface entry \"$name\"")?
+                }
+                c.set(versions, name, pref_entry(c, c.get(item, "value")?, pref_stamp(c, item)?)?)?
+            }
+            c.set(clean, "surfaces", versions)?
+        }
+        c.set(cleaned, key, clean)?
+    }
+    let result = c.object()?
+    c.set(result, "ok", c.boolean(true))?
+    c.set(result, "fields", cleaned)?
+    result
+}
+
+priv fn pref_profile(c: Call, key: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is(c.env, pref_get(c, c.get(c.arg(0), key)?, "scope")?, "profile")?
+}
+
+priv fn pref_positive(c: Call, value: u64, fallback: f64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let number = core.napi.js_global(c.env, "Number")?
+    if !core.napi.js_is_true(c.env, c.method(number, "isFinite", [value])?)? { return fallback }
+    let n = core.napi.js_f64(c.env, value)?
+    if n > 0.0 { n } else { fallback }
+}
+
+pub fn pref_fraction(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(core.napi.js_is(c.env, c.arg(0), "sessionGoalDefaultBudget")? && pref_positive(c, c.arg(1), 1.0)? < 1.0)
+}
+
+priv fn pref_bound(c: Call, key: str, high: f64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.get(c.arg(0), key)?
+    let n = pref_positive(c, value, 0.0)?
+    if n >= 1.0 && n <= high && core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isInteger", [value])?)? {
+        c.set(c.arg(1), key, value)?
+    }
+}
+
+priv fn pref_drop(c: Call, obj: u64, key: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deleted = c.method(core.napi.js_global(c.env, "Reflect")?, "deleteProperty", [obj, c.string(key)?])?
+    if !core.napi.js_is_true(c.env, deleted)? { core.napi.js_raise(c.env, "TypeError", "Cannot delete property '$key'")? }
+}
+
+pub fn pref_limit(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let out = c.arg(1)
+    other_copy_bool(c, out, "sessionGoalEnabled")?
+    let checker = c.get(input, "sessionGoalChecker")?
+    if core.napi.js_is(c.env, checker, "classifier")? || core.napi.js_is(c.env, checker, "small-model")? {
+        c.set(out, "sessionGoalChecker", checker)?
+    }
+    pref_bound(c, "sessionGoalMaxAutoTurns", 200.0)?
+    let timeout = c.get(input, "sessionGoalAuditTimeout")?
+    if core.napi.js_is(c.env, timeout, "custom")? || core.napi.js_is(c.env, timeout, "default")? {
+        c.set(out, "sessionGoalAuditTimeout", timeout)?
+    }
+    pref_bound(c, "sessionGoalAuditTimeoutSeconds", 3600.0)?
+    other_copy_bool(c, out, "sessionGoalDefaultBudgetEnabled")?
+    let budget = c.get(input, "sessionGoalDefaultBudget")?
+    if pref_positive(c, budget, 0.0)? >= 1.0 {
+        c.set(out, "sessionGoalDefaultBudget", c.method(core.napi.js_global(c.env, "Math")?, "floor", [budget])?)?
+    }
+    other_copy_bool(c, out, "sessionCostAlertsEnabled")?
+    for key in ["sessionCostWarnThreshold", "sessionCostCriticalThreshold"] {
+        let value = c.get(input, key)?
+        if pref_positive(c, value, 0.0)? > 0.0 { c.set(out, key, value)? }
+    }
+    let warn = c.get(out, "sessionCostWarnThreshold")?
+    let critical = c.get(out, "sessionCostCriticalThreshold")?
+    if core.napi.js_type(c.env, warn)? == .Number && core.napi.js_type(c.env, critical)? == .Number
+        && core.napi.js_f64(c.env, warn)? >= core.napi.js_f64(c.env, critical)? {
+        pref_drop(c, out, "sessionCostWarnThreshold")?
+        pref_drop(c, out, "sessionCostCriticalThreshold")?
+    }
+    c.undefined()
+}
+
+pub fn pref_order(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.arg(1)
+    let warn = pref_positive(c, c.get(out, "sessionCostWarnThreshold")?, 5.0)?
+    let critical = pref_positive(c, c.get(out, "sessionCostCriticalThreshold")?, 20.0)?
+    if warn >= critical {
+        for key in ["sessionCostWarnThreshold", "sessionCostCriticalThreshold"] {
+            let current = c.get(c.arg(0), key)?
+            if core.napi.js_type(c.env, current)? == .Undefined { pref_drop(c, out, key)? }
+            else { c.set(out, key, current)? }
+        }
+    }
+    c.undefined()
+}
+
+pub fn pref_migrate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let current = c.arg(0)
+    let changed = core.napi.js_own(c.env, current, "approvedDirectories")?
+    let next = if changed { pref_copy(c, current)? } else { current }
+    if changed { pref_drop(c, next, "approvedDirectories")? }
+    if core.napi.js_type(c.env, c.arg(1))? == .Function {
+        let chosen = core.napi.js_type(c.env, c.get(next, "agentScheduleToolEnabled")?)? == .Bool
+        if !chosen && core.napi.js_same(c.env, c.get(next, "agentControlToolEnabled")?, c.boolean(false))? {
+            if !changed { next = pref_copy(c, current)? }
+            c.set(next, "agentScheduleToolEnabled", c.boolean(false))?
+            changed = true
+        }
+        let reset = c.call(c.arg(1), c.undefined(), [next])?
+        next = c.get(reset, "settings")?
+        changed = changed || core.napi.js_is_true(c.env, c.get(reset, "changed")?)?
+    }
+    let result = c.object()?
+    c.set(result, "settings", next)?
+    c.set(result, "changed", c.boolean(changed))?
+    result
+}
+
+priv fn pref_scoped(c: Call, key: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, pref_get(c, c.get(c.arg(0), key)?, "perSurface")?)?
+}
+
+pub fn pref_notifiable(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let key = c.text(c.arg(1))?
+    if !core.napi.js_own(c.env, c.arg(0), key)? { return c.boolean(false) }
+    let item = c.get(c.arg(0), key)?
+    c.boolean(!core.napi.js_is(c.env, c.get(item, "scope")?, "device")?
+        && !core.napi.js_is(c.env, c.get(item, "owner")?, "desktop-shell")?
+        && !core.napi.js_truthy(c.env, c.get(item, "computed")?)?
+        && !core.napi.js_truthy(c.env, c.get(item, "secret")?)?)
+}
+
+pub fn pref_filter(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    let profile = core.napi.js_is_true(c.env, c.arg(2))?
+    for key in pref_keys(c, c.arg(1))? {
+        let value = c.get(c.arg(1), key)?
+        if core.napi.js_type(c.env, value)? == .Undefined || pref_profile(c, key)? != profile { continue }
+        if !profile && key == "savePastedImagesAsFiles" { continue }
+        c.set(result, key, value)?
+    }
+    result
+}
+
+priv fn pref_legacy_mode(c: Call, previous: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = pref_get(c, c.get(previous, "savePastedImagesAsFiles")?, "value")?
+    if core.napi.js_type(c.env, value)? != .Bool { return c.undefined() }
+    c.string(if core.napi.js_is_true(c.env, value)? { "pasted-images" } else { "none" })?
+}
+
+pub fn pref_flatten(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let fields = c.arg(1)
+    let result = c.object()?
+    let legacy = pref_legacy_mode(c, fields)?
+    if !core.napi.js_own(c.env, fields, "attachmentSaveMode")? && core.napi.js_truthy(c.env, legacy)? {
+        c.set(result, "attachmentSaveMode", legacy)?
+    }
+    let surface = if core.napi.js_truthy(c.env, c.arg(2))? { c.text(c.arg(2))? } else { "" }
+    for key in pref_keys(c, fields)? {
+        if !pref_profile(c, key)? { continue }
+        let field = c.get(fields, key)?
+        let own = if surface.is_empty() { c.undefined() } else { pref_get(c, c.get(field, "surfaces")?, surface)? }
+        if core.napi.js_truthy(c.env, own)? {
+            c.set(result, key, c.get(own, "value")?)?
+        } else if core.napi.js_own(c.env, field, "value")? {
+            c.set(result, key, c.get(field, "value")?)?
+        }
+    }
+    result
+}
+
+priv fn pref_equal(c: Call, entry: u64, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, entry)? || !core.napi.js_own(c.env, entry, "value")? { return false }
+    let before = c.get(entry, "value")?
+    if core.napi.js_same(c.env, before, value)? { return true }
+    if core.napi.js_type(c.env, before)? == .Undefined { return false }
+    let json = core.napi.js_global(c.env, "JSON")?
+    core.napi.js_same(c.env, c.method(json, "stringify", [before])?, c.method(json, "stringify", [value])?)?
+}
+
+priv fn pref_update_surface(c: Call, previous: u64, name: str, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = pref_copy(c, previous)?
+    if !core.napi.js_truthy(c.env, previous)? { c.set(entry, "updatedAt", c.number(0.0)?)? }
+    let versions = pref_copy(c, c.get(entry, "surfaces")?)?
+    if !pref_equal(c, c.get(versions, name)?, value)? {
+        c.set(versions, name, pref_entry(c, value, c.arg(3))?)?
+    }
+    c.set(entry, "surfaces", versions)?
+    entry
+}
+
+pub fn pref_build(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let previous = c.arg(1)
+    let doc = c.arg(2)
+    let result = c.object()?
+    let surface = if core.napi.js_truthy(c.env, c.arg(4))? { c.text(c.arg(4))? } else { "" }
+    let limited = !surface.is_empty() && core.napi.js_truthy(c.env, c.arg(5))?
+    let keys = pref_keys(c, previous)?
+    if limited {
+        for key in keys {
+            if pref_scoped(c, key)? && !core.napi.js_is_true(c.env, c.method(c.arg(5), "has", [c.string(key)?])?)? {
+                c.set(result, key, c.get(previous, key)?)?
+            }
+        }
+    }
+    for key in pref_keys(c, doc)? {
+        let value = c.get(doc, key)?
+        if core.napi.js_type(c.env, value)? == .Undefined || !pref_profile(c, key)? { continue }
+        let old = c.get(previous, key)?
+        if key == "attachmentSaveMode" && !core.napi.js_truthy(c.env, old)? && core.napi.js_same(c.env, value, pref_legacy_mode(c, previous)?)? {
+            let legacy = c.get(previous, "savePastedImagesAsFiles")?
+            c.set(result, key, pref_entry(c, value, c.get(legacy, "updatedAt")?)?)?
+        } else if !surface.is_empty() && pref_scoped(c, key)? {
+            if limited && !core.napi.js_is_true(c.env, c.method(c.arg(5), "has", [c.string(key)?])?)? { continue }
+            c.set(result, key, pref_update_surface(c, old, surface, value)?)?
+        } else if pref_equal(c, old, value)? {
+            c.set(result, key, old)?
+        } else {
+            let next = pref_copy(c, old)?
+            c.set(next, "value", value)?
+            c.set(next, "updatedAt", c.arg(3))?
+            c.set(result, key, next)?
+        }
+    }
+    for key in keys {
+        if core.napi.js_own(c.env, result, key)? || !pref_scoped(c, key)? { continue }
+        let old = c.get(previous, key)?
+        if core.napi.js_own(c.env, old, "value")? { continue }
+        if !surface.is_empty() && core.napi.js_truthy(c.env, pref_get(c, c.get(old, "surfaces")?, surface)?)? { continue }
+        c.set(result, key, old)?
+    }
+    let mode = c.get(result, "attachmentSaveMode")?
+    let value = pref_get(c, mode, "value")?
+    if core.napi.js_is(c.env, value, "none")? || core.napi.js_is(c.env, value, "all")? || core.napi.js_is(c.env, value, "pasted-images")? {
+        let enabled = c.boolean(!core.napi.js_is(c.env, value, "none")?)
+        c.set(result, "savePastedImagesAsFiles", pref_entry(c, enabled, c.get(mode, "updatedAt")?)?)?
+    }
+    result
+}

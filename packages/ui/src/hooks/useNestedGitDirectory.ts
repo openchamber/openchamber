@@ -49,7 +49,8 @@ export const useNestedGitDirectory = (
   );
 
   const rootUnreadable = useGitRepoUnreadable(root);
-  const unreadable = rootUnreadable !== null && root ? { directory: root, message: rootUnreadable } : null;
+  const readsPickedRepository = selectedIsGitRepo === true && !autoSelected;
+  const unreadable = rootUnreadable !== null && root && !readsPickedRepository ? { directory: root, message: rootUnreadable } : null;
   const selectedUnreadable = useGitRepoUnreadable(gitDirectory && gitDirectory !== root ? gitDirectory : null) !== null;
 
   const { ensureStatus, recheckRepository, ensureNestedRepos, selectNestedRepo, clearNestedRepoSelection } = useGitStore(
@@ -157,7 +158,7 @@ export const useNestedGitDirectory = (
     repositoryOptions = rootIsGitRepo === true ? [root, ...discovered] : discovered;
   }
 
-  const repositoriesKnown = rootIsGitRepo !== null && (!searchesNested || nestedRepos !== undefined);
+  const repositoriesKnown = (rootIsGitRepo !== null || readsPickedRepository) && (!searchesNested || nestedRepos !== undefined);
 
   return { rootIsGitRepo, gitDirectory, nestedRepos, nestedRepoSelection, repositoryOptions, repositoriesKnown, unreadable };
 };

@@ -1,0 +1,47 @@
+namespace core
+
+priv fn assist_flat(c: Call, text: u64, spoken: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rules = c.arg(2)
+    let plain = if spoken { c.method(text, "replace", [c.get(rules, "marks")?, c.string("")?])? } else { text }
+    let flat = c.method(plain, "replace", [c.get(rules, "space")?, c.string(" ")?])?
+    c.method(flat, "trim", [])?
+}
+
+priv fn assist_suggestions(c: Call, listed: u64, limit: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let replies = core.napi.js_list(c.env, [])?
+    if !core.napi.js_is_array(c.env, listed)? { return replies }
+    for i in 0..core.napi.js_len(c.env, listed)?.to_u64() {
+        let value = core.napi.js_at(c.env, listed, i.to_u32())?
+        if !delta_string(c, value)? { continue }
+        let reply = assist_flat(c, value, false)?
+        if !core.napi.js_truthy(c.env, reply)? || delta_count(c, reply, "length")? > 500.0 { continue }
+        if core.napi.js_is_true(c.env, c.method(reply, "startsWith", [c.string("/")?])?)? { continue }
+        if core.napi.js_is_true(c.env, c.method(replies, "includes", [reply])?)? { continue }
+        let _ = c.method(replies, "push", [reply])?
+        if core.napi.js_len(c.env, replies)?.to_u64() == limit { break }
+    }
+    replies
+}
+
+pub fn core_read_replies(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let listed = event_field(c, c.arg(0), "replies")?
+    let quote = event_field(c, c.arg(0), "quote")?
+    quote = if delta_string(c, quote)? { c.method(quote, "trim", [])? } else { c.string("")? }
+    let limit: u64 = if core.napi.js_truthy(c.env, quote)? { 3 } else { 1 }
+    let replies = assist_suggestions(c, listed, limit)?
+    let question = assist_flat(c, quote, true)?
+    let asked = core.napi.js_truthy(c.env, question)?
+    let certain = false
+    if asked {
+        let cleaned = c.method(c.arg(1), "replace", [c.get(c.arg(2), "fences")?, c.string("\n")?])?
+        certain = core.napi.js_is_true(c.env, c.method(assist_flat(c, cleaned, true)?, "includes", [question])?)?
+        if !certain && core.napi.js_is_true(c.env, c.method(assist_flat(c, c.arg(1), true)?, "includes", [question])?)? {
+            return c.arg(3)
+        }
+    }
+    let out = c.object()?
+    c.set(out, "replies", replies)?
+    c.set(out, "quote", if certain && delta_count(c, quote, "length")? <= 600.0 { quote } else { c.string("")? })?
+    c.set(out, "asked", c.boolean(asked))?
+    out
+}

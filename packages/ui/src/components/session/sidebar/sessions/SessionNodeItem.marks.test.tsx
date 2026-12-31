@@ -9,6 +9,10 @@ import type { InstalledGuest } from '@/lib/guests/types';
 import { useGitStore } from '@/stores/useGitStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { replaceGlobalSessionStatusById } from '@/sync/global-session-status';
+import { applySessionActivityTimingMutations, resetSessionActivityTiming } from '@/sync/session-activity-timing';
+import { applyBackgroundShellEvents, resetBackgroundShells } from '@/sync/background-shells';
+import { backgroundImageRevision, replaceImageJobs, resetBackgroundImages } from '@/sync/background-images';
 import type { SessionNodeItemProps } from './SessionNodeItem';
 
 const surfaces: Array<{ mode: string; directory: string | null }> = [];
@@ -168,6 +172,10 @@ afterEach(async () => {
   useProjectsStore.setState(originalProjects, true);
   useGitStore.setState(originalGit, true);
   useGlobalSessionsStore.setState(originalSessions, true);
+  replaceGlobalSessionStatusById(new Map());
+  resetSessionActivityTiming();
+  resetBackgroundShells();
+  resetBackgroundImages();
   surfaces.length = 0;
   links.length = 0;
   selected.length = 0;
@@ -176,6 +184,73 @@ afterEach(async () => {
     if (descriptor) Object.defineProperty(globalThis, key, descriptor);
     else Reflect.deleteProperty(globalThis, key);
   }
+});
+
+test('a row shows the running mark while its linked /btw session works', async () => {
+  const props = rowProps();
+  const session = {
+    ...props.node.session,
+    metadata: { openchamber: { btwSessionID: 'ses_btw' } },
+  };
+  const linkedProps: SessionNodeItemProps = { ...props, node: { ...props.node, session } };
+  replaceGlobalSessionStatusById(new Map([['ses_btw', { status: { type: 'busy' }, directory: '/project-a' }]]));
+  await render(linkedProps);
+  expect(host.querySelector('[data-session-activity-indicator="running"]')).not.toBeNull();
+
+  await act(async () => replaceGlobalSessionStatusById(new Map()));
+  expect(host.querySelector('[data-session-activity-indicator="running"]')).toBeNull();
+});
+
+test('a row takes its running duration from a linked /btw session waiting on a background command', async () => {
+  const props = rowProps();
+  const session = {
+    ...props.node.session,
+    metadata: { openchamber: { btwSessionID: 'ses_btw' } },
+  };
+  applySessionActivityTimingMutations([{
+    type: 'observe',
+    sessionId: 'ses_btw',
+    phase: 'active',
+    turnStart: { at: Date.now() - 5000, source: 'host' },
+  }]);
+  applyBackgroundShellEvents('/project-a', [{
+    type: 'shell.started',
+    properties: {
+      shell: {
+        id: 'sh_btw',
+        sessionID: 'ses_btw',
+        command: 'sleep 300',
+        file: '/tmp/sh_btw.out',
+        startedAt: 1,
+      },
+    },
+  }]);
+  await render({ ...props, node: { ...props.node, session } });
+  expect(host.querySelector('[data-session-activity-indicator="shell"]')).not.toBeNull();
+  expect(host.querySelector('[aria-label^="Active for"]')).not.toBeNull();
+});
+
+test('the media mark and duration follow the owner before its linked /btw session', async () => {
+  const props = rowProps();
+  const session = { ...props.node.session, metadata: { openchamber: { btwSessionID: 'ses_btw' } } };
+  const startedAt = Date.now() - 5000;
+  const video = { kind: 'video' as const, id: 'video_1', path: 'clip.mp4', sessionID: 'ses_btw', startedAt };
+  const image = { kind: 'image' as const, id: 'image_1', path: 'frame.png', sessionID: session.id, startedAt };
+  applySessionActivityTimingMutations([{
+    type: 'observe', sessionId: video.sessionID, phase: 'active', turnStart: { at: startedAt, source: 'host' },
+  }]);
+  replaceImageJobs([image, video], backgroundImageRevision());
+  await render({ ...props, node: { ...props.node, session } });
+  expect(host.querySelector('[data-session-activity-indicator="image"]')).not.toBeNull();
+  expect(host.querySelector('[aria-label^="Active for"]')).toBeNull();
+
+  await act(async () => replaceImageJobs([video], backgroundImageRevision()));
+  expect(host.querySelector('[data-session-activity-indicator="video"]')).not.toBeNull();
+  expect(host.querySelector('[aria-label^="Active for"]')).not.toBeNull();
+
+  await act(async () => replaceImageJobs([], backgroundImageRevision()));
+  expect(host.querySelector('[data-session-activity-indicator="video"]')).toBeNull();
+  expect(host.querySelector('[aria-label^="Active for"]')).toBeNull();
 });
 
 test('a row draws two marks in catalog order, each named by its extension', async () => {
@@ -298,6 +373,22 @@ test('a detailed row of a session on another machine reads like the local row: m
   expect(mark).not.toBeNull();
   const branch = Array.from(host.querySelectorAll('span')).find((node) => node.textContent === 'feature/login');
   expect(mark?.compareDocumentPosition(branch ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+});
+
+test('a detailed row names a project that only another machine has', async () => {
+  const directory = '/nodes/f0f00f5875a1/home/exedev/mh-proj';
+  useProjectsStore.setState({ projects: [{ id: 'project-a', path: '/project-a' }, { id: 'project-b', path: '/project-b' }] });
+  useGitStore.setState({ directories: new Map([[directory, onBranch('main')]]) });
+  await render(rowProps({
+    renderContext: 'timeline-mixed',
+    detailed: true,
+    projectId: 'machine-project',
+    secondaryMeta: { projectLabel: 'mh-proj', machineName: 'island-sideboard', place: 'machine' },
+  }, directory));
+  expect(host.textContent).toContain('mh-proj·main');
+  const mark = host.querySelector('[aria-label="Machine: island-sideboard"]');
+  const name = Array.from(host.querySelectorAll('span')).find((node) => node.textContent === 'mh-proj');
+  expect(mark?.compareDocumentPosition(name ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 });
 
 test('a parent lead row of a session on another machine reads lead, machine, title, as a work row does, with the chevron over the lead', async () => {

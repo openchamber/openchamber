@@ -21,6 +21,7 @@ const { I18nProvider } = await import('@/lib/i18n');
 const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
 const { ThemeSystemContext } = await import('@/contexts/theme-system-context');
 const { ProviderAuthMethodCards } = await import('./ProviderAuthMethodCards');
+const { ProviderConnectAuth } = await import('./ProviderConnectAuth');
 const { toConfigDirectoryKey } = await import('@/stores/config/directories');
 const { useConfigStore } = await import('@/stores/useConfigStore');
 const { quotaScopeKey, quotaScopeOf, useQuotaStore } = await import('@/stores/useQuotaStore');
@@ -39,13 +40,31 @@ afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()?.();
 });
 
+const chatgptSignIn: SignInMethod = { id: 'chatgpt-browser', type: 'oauth', label: 'ChatGPT' };
 /** OpenCode Go signs in through the Console's `opencode` integration. */
 const consoleSignIn: SignInMethod = { id: 'console', type: 'oauth', label: 'OpenCode Console account' };
 const goKey: CredentialConnection = { type: 'credential', id: 'cred_key', label: 'OpenCode Go', method: 'key' };
 const consoleAccount: CredentialConnection = { type: 'credential', id: 'cred_console', label: 'Default', method: 'oauth' };
+const secondConsoleAccount: CredentialConnection = { ...consoleAccount, id: 'cred_console_second', label: 'Second' };
 
 const { createTestRuntimeAPIs, testThemeContext } = await import('@/contexts/testing/appContexts');
 const apis = createTestRuntimeAPIs({ runtime: { platform: 'vscode', isDesktop: false, isVSCode: true } });
+
+const mountProviderAuth = async (content: React.ReactNode) => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  cleanups.push(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+  await act(async () => root.render(
+    <RuntimeAPIContext.Provider value={apis}><ThemeSystemContext.Provider value={testThemeContext}><I18nProvider>
+      {content}
+    </I18nProvider></ThemeSystemContext.Provider></RuntimeAPIContext.Provider>,
+  ));
+  return host;
+};
 
 const render = async (input: {
   integrationId?: string;
@@ -56,47 +75,38 @@ const render = async (input: {
   canAdd?: boolean;
   inUseWithoutCredential?: CredentialConnection['method'] | null;
   renewingId?: string | null;
-  renewStates?: Readonly<Record<string, { status: 'renewed'; expires?: number } | { status: 'needs_signin'; methodID?: string } | { status: 'unsupported'; methodID?: string } | { status: 'failed' }>>;
+  renewStates?: Readonly<Record<string, { status: 'renewed' } | { status: 'needs_signin'; methodID?: string } | { status: 'unsupported'; methodID?: string } | { status: 'failed' }>>;
   onRenew?: (account: CredentialConnection) => void;
 }) => {
-  const host = document.createElement('div');
-  document.body.append(host);
-  const root = createRoot(host);
-  await act(async () => root.render(
-    <RuntimeAPIContext.Provider value={apis}><ThemeSystemContext.Provider value={testThemeContext}><I18nProvider>
-      <ProviderAuthMethodCards
-        integrationId={input.integrationId ?? 'opencode-go'}
-        showApiKey={input.showApiKey ?? true}
-        keyMethod={{ type: 'key' }}
-        signInIntegrationId={input.integrationId ?? 'opencode'}
-        signInMethods={input.signInMethods ?? [consoleSignIn]}
-        credentials={input.credentials ?? []}
-        accounts={input.credentials ? {
-          activeId: input.activeId ?? null,
-          unusedIds: new Set(),
-          busyId: null,
-          renewingId: input.renewingId ?? null,
-          renewStates: input.renewStates,
-          canSwitch: false,
-          showActive: true,
-          onActivate: () => {},
-          onRename: () => {},
-          onRemove: () => {},
-          onRenew: input.onRenew,
-        } : undefined}
-        canAdd={input.canAdd ?? true}
-        inUseWithoutCredential={input.inUseWithoutCredential ?? null}
-        directory={null}
-        connectKey={async () => {}}
-        onKeySaved={() => {}}
-        onSignedIn={() => {}}
-      />
-    </I18nProvider></ThemeSystemContext.Provider></RuntimeAPIContext.Provider>,
-  ));
-  cleanups.push(() => {
-    act(() => root.unmount());
-    host.remove();
-  });
+  const host = await mountProviderAuth(
+    <ProviderAuthMethodCards
+      integrationId={input.integrationId ?? 'opencode-go'}
+      showApiKey={input.showApiKey ?? true}
+      keyMethod={{ type: 'key' }}
+      signInIntegrationId={input.integrationId ?? 'opencode'}
+      signInMethods={input.signInMethods ?? [consoleSignIn]}
+      credentials={input.credentials ?? []}
+      accounts={input.credentials ? {
+        activeId: input.activeId ?? null,
+        unusedIds: new Set(),
+        busyId: null,
+        renewingId: input.renewingId ?? null,
+        renewStates: input.renewStates,
+        canSwitch: false,
+        showActive: true,
+        onActivate: () => {},
+        onRename: () => {},
+        onRemove: () => {},
+        onRenew: input.onRenew,
+      } : undefined}
+      canAdd={input.canAdd ?? true}
+      inUseWithoutCredential={input.inUseWithoutCredential ?? null}
+      directory={null}
+      connectKey={async () => {}}
+      onKeySaved={() => {}}
+      onSignedIn={() => {}}
+    />,
+  );
   const cards = () => [...host.querySelectorAll('button')].filter((button) => button.querySelector('[aria-live]'));
   const card = (name: string) => {
     const trigger = cards().find((button) => button.textContent?.includes(name));
@@ -116,6 +126,58 @@ const render = async (input: {
     },
   };
 };
+
+const renderConnectAuth = async (input: {
+  providerId?: string;
+  connections?: CredentialConnection[];
+  connectedProviderIds?: ReadonlySet<string>;
+  loading?: boolean;
+} = {}) => {
+  const openedProviders: string[] = [];
+  const host = await mountProviderAuth(
+    <ProviderConnectAuth
+      providerId={input.providerId ?? 'opencode-go'}
+      directory={null}
+      integrations={[{
+        id: 'opencode',
+        name: 'OpenCode Zen',
+        methods: [consoleSignIn],
+        connections: input.connections ?? [consoleAccount, secondConsoleAccount],
+      }]}
+      connectedProviderIds={input.connectedProviderIds ?? new Set(['opencode'])}
+      loading={input.loading ?? false}
+      connectKey={async () => {}}
+      onKeySaved={() => {}}
+      onSignedIn={() => {}}
+      onOpenProvider={(providerId) => openedProviders.push(providerId)}
+    />,
+  );
+  const manageAccounts = [...host.querySelectorAll('button')].find(
+    (button) => button.textContent?.trim() === 'Manage existing OpenCode accounts',
+  );
+  return { manageAccounts, openedProviders };
+};
+
+test('OpenCode Go opens the Zen accounts page when there is another account to switch to', async () => {
+  const { manageAccounts, openedProviders } = await renderConnectAuth();
+  if (!manageAccounts) throw new Error('Missing OpenCode account shortcut');
+  await act(async () => manageAccounts.click());
+  expect(openedProviders).toEqual(['opencode']);
+});
+
+for (const { reason, input } of [
+  { reason: 'there is no saved account', input: { connections: [] } },
+  { reason: 'a single account is saved', input: { connections: [consoleAccount] } },
+  { reason: 'only API keys are saved', input: { connections: [goKey, { ...goKey, id: 'cred_key_second' }] } },
+  { reason: 'Zen is unavailable', input: { connectedProviderIds: new Set(['opencode-go']) } },
+  { reason: 'the form is for OpenCode Zen', input: { providerId: 'opencode' } },
+  { reason: 'authentication methods are still loading', input: { loading: true } },
+]) {
+  test(`the OpenCode account shortcut is hidden when ${reason}`, async () => {
+    const { manageAccounts } = await renderConnectAuth(input);
+    expect(manageAccounts).toBeUndefined();
+  });
+}
 
 test('each way to connect is its own card, closed until picked', async () => {
   const view = await render({});
@@ -248,58 +310,65 @@ test('while sign-in methods load, the section holds the place of an open API key
 
 test('an OAuth account offers Check / renew, shows renewal results, and swaps to in-place Sign in again when renewal fails or is unsupported', async () => {
   const renewedIds: string[] = [];
+  const chatgpt = { integrationId: 'openai', signInMethods: [chatgptSignIn] };
   const view = await render({
+    ...chatgpt,
     credentials: [goKey, consoleAccount],
     activeId: 'cred_console',
     onRenew: (account) => { renewedIds.push(account.id); },
   });
 
-  await view.click(view.card('OpenCode Console account'));
+  await view.click(view.card('ChatGPT'));
   await view.click(view.button('Check / renew'));
   expect(renewedIds).toEqual(['cred_console']);
 
   const renewedView = await render({
+    ...chatgpt,
     credentials: [goKey, consoleAccount],
     activeId: 'cred_console',
     renewStates: { cred_console: { status: 'renewed' } },
     onRenew: () => {},
   });
-  await renewedView.click(renewedView.card('OpenCode Console account'));
+  await renewedView.click(renewedView.card('ChatGPT'));
   expect(renewedView.host.textContent).toContain('Sign-in renewed.');
   expect(renewedView.button('Check / renew')).not.toBe(undefined);
 
   const expiredView = await render({
+    ...chatgpt,
     credentials: [goKey, consoleAccount],
     activeId: 'cred_console',
-    renewStates: { cred_console: { status: 'needs_signin', methodID: 'console' } },
+    renewStates: { cred_console: { status: 'needs_signin', methodID: 'chatgpt-browser' } },
     onRenew: () => {},
   });
-  await expiredView.click(expiredView.card('OpenCode Console account'));
+  await expiredView.click(expiredView.card('ChatGPT'));
   expect(expiredView.host.textContent).toContain('Sign-in expired. Sign in again.');
   expect(expiredView.button('Check / renew')).toBe(undefined);
   expect(expiredView.button('Sign in again')).not.toBe(undefined);
 
   const unsupportedView = await render({
+    ...chatgpt,
     credentials: [goKey, consoleAccount],
     activeId: 'cred_console',
-    renewStates: { cred_console: { status: 'unsupported', methodID: 'console' } },
+    renewStates: { cred_console: { status: 'unsupported', methodID: 'chatgpt-browser' } },
     onRenew: () => {},
   });
-  await unsupportedView.click(unsupportedView.card('OpenCode Console account'));
+  await unsupportedView.click(unsupportedView.card('ChatGPT'));
   expect(unsupportedView.host.textContent).toContain('This sign-in can\'t be renewed here.');
   expect(unsupportedView.button('Sign in again')).not.toBe(undefined);
 
   const failedView = await render({
+    ...chatgpt,
     credentials: [goKey, consoleAccount],
     activeId: 'cred_console',
     renewStates: { cred_console: { status: 'failed' } },
     onRenew: () => {},
   });
-  await failedView.click(failedView.card('OpenCode Console account'));
+  await failedView.click(failedView.card('ChatGPT'));
   expect(failedView.host.textContent).toContain('Couldn\'t check sign-in. Try again.');
   expect(failedView.button('Check / renew')).not.toBe(undefined);
 
   const enterpriseView = await render({
+    ...chatgpt,
     credentials: [consoleAccount],
     activeId: 'cred_console',
     canAdd: false,
@@ -309,14 +378,31 @@ test('an OAuth account offers Check / renew, shows renewal results, and swaps to
 
   // Live needs_auth status overrides a stale local "renewed" state.
   const staleRenewedView = await render({
+    ...chatgpt,
     credentials: [{ ...consoleAccount, status: { status: 'needs_auth', message: 'Session expired' } }],
     activeId: 'cred_console',
     renewStates: { cred_console: { status: 'renewed' } },
     onRenew: () => {},
   });
-  await staleRenewedView.click(staleRenewedView.card('OpenCode Console account'));
+  await staleRenewedView.click(staleRenewedView.card('ChatGPT'));
   expect(staleRenewedView.host.textContent).toContain('Session expired');
   expect(staleRenewedView.host.textContent).not.toContain('Sign-in renewed.');
+});
+
+test('a sign-in OpenCode renews itself offers no Check / renew, and Sign in again only once it was refused', async () => {
+  const healthy = await render({ credentials: [goKey, consoleAccount], activeId: 'cred_console', onRenew: () => {} });
+  await healthy.click(healthy.card('OpenCode Console account'));
+  expect(healthy.button('Check / renew')).toBe(undefined);
+  expect(healthy.button('Sign in again')).toBe(undefined);
+
+  const refused = await render({
+    credentials: [goKey, { ...consoleAccount, status: { status: 'needs_auth', message: 'Session expired' } }],
+    activeId: 'cred_console',
+    onRenew: () => {},
+  });
+  await refused.click(refused.card('OpenCode Console account'));
+  expect(refused.button('Check / renew')).toBe(undefined);
+  expect(refused.button('Sign in again')).not.toBe(undefined);
 });
 
 test('only a refused Claude Code login in the home Claude Agent uses marks its row signed out', async () => {

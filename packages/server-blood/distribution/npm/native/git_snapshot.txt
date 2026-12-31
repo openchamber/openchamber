@@ -1,0 +1,4 @@
+git.stagedSides git_staged_sides call
+git.treeDelta git_tree_delta call
+git.submodulePaths git_submodule_paths call
+git.shallowInput git_shallow_input call

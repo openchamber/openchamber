@@ -1,0 +1,175 @@
+namespace ocanswers
+
+@derive(Eq)
+pub struct Key {
+    pub session: str,
+    pub call: str,
+}
+
+pub enum Access { Owner, Session(str), Hub(str), Denied }
+@derive(Copy, Eq)
+pub enum Op { Later, Fields, Answer, Secret, Forget }
+pub struct Reply {
+    pub status: u16,
+    pub body: str,
+}
+
+pub struct Page {
+    pub key: Key,
+    pub title: str,
+    pub directory: str = "",
+    pub field: str = "ui",
+    pub question: str = "",
+    pub captured: str = "",
+}
+
+pub enum Wait { Live, Draw, File, Card(Card) }
+pub struct Card {
+    pub fields: Vec<str> = [],
+    pub reused: Vec<str> = [],
+    pub saved: Vec<str> = [],
+    pub global: Vec<str> = [],
+    pub both: Vec<str> = [],
+    pub project_save: bool = false,
+    pub global_save: bool = false,
+    pub forget_all: bool = false,
+}
+
+// Only the pending tool has access to the private sink. Never serialize it.
+pub enum Effect {
+    Live { key: Key, answer: std.json.Value },
+    Draw { key: Key, ack: std.json.Value },
+    Decline(Key),
+    Write { key: Key, value: str },
+    Remove { key: Key, env: str, global: bool },
+    Submit { key: Key, values: std.json.Value, remember: Vec<str>, save: Vec<str>, global: Vec<str> },
+}
+@derive(Copy, Eq)
+pub enum ResultCode { Accepted, Changed, Unavailable, Cancelled }
+
+priv fn ok(body: str) -> Reply {
+    Reply { status: 200, body: body.clone() }
+}
+
+priv fn error(status: u16, message: str) -> Reply {
+    Reply { status: status, body: "{\"error\":${std.json.encode(message)}}" }
+}
+
+priv fn field(v: std.json.Value, name: str) -> std.json.Value {
+    v.get(name) ?? .Null
+}
+
+priv fn flag(v: std.json.Value, name: str) -> bool {
+    field(v, name).as_bool() ?? false
+}
+
+priv fn trim(s: str) -> str {
+    let start = s.len()
+    let end: u64 = 0
+    let pos: u64 = 0
+    for c in s.chars() {
+        let next = pos + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if c != 65279 && (c == 133 || !std.text.is_whitespace(c)) {
+            if start == s.len() { start = pos }
+            end = next
+        }
+        pos = next
+    }
+    if start >= end { return "" }
+    s[start..end].clone()
+}
+
+priv fn text(v: std.json.Value, name: str) -> str {
+    trim(field(v, name).as_str() ?? "")
+}
+
+priv fn units(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() { n += if c > 65535 { 2 } else { 1 } }
+    n
+}
+
+priv fn prefix(s: str, limit: u64) -> str {
+    let n: u64 = 0
+    let end: u64 = 0
+    for c in s.chars() {
+        n += if c > 65535 { 2 } else { 1 }
+        if n > limit { break }
+        end += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    s[0..end].clone()
+}
+
+// JSON.stringify uses fixed notation from 1e-6 through the value below 1e21.
+// Blood preserves raw JSON number tokens, so counting their bytes is unsafe.
+priv fn decimal(n: f64) -> str {
+    if n == 0.0 { return "0" }
+    if n < 0.0 { return "-${decimal(-n)}" }
+    let s = ""
+    std.text.push_f64_shortest_compact(mut s, n)
+    let i = s.find("e") ?? return move s
+    let exponent = std.num.parse_i64(s[i + 1..s.len()]) ?? return move s
+    if exponent < -6 { return move s }
+    if exponent >= 21 { return "${s[0..i]}e+$exponent" }
+    let digits = s[0..i].clone().replace(".", "")
+    if exponent < 0 {
+        let out = "0."
+        for _ in 1..(-exponent).to_u64() { out.push("0") }
+        out.push(digits)
+        return move out
+    }
+    let point = exponent.to_u64() + 1
+    if point < digits.len() { return "${digits[0..point]}.${digits[point..digits.len()]}" }
+    while digits.len() < point { digits.push("0") }
+    move digits
+}
+
+priv fn normalized(v: std.json.Value) -> std.json.Value {
+    if v.is_number() {
+        let .Some(n) = v.as_f64() else { return .Null }
+        return std.json.decode<std.json.Value>(decimal(n)) ?? .Null
+    }
+    if v is .List { items } {
+        let out: Vec<std.json.Value> = []
+        for i in 0..items.len() { out.push(normalized(items[i])) }
+        return .List { items: out.items }
+    }
+    if v is .Object { keys, values } {
+        let obj = std.json.object()
+        for i in 0..keys.len() { obj.push(keys.get(i), normalized(values.get(i))) }
+        return obj.finish()
+    }
+    v.clone()
+}
+
+priv fn parse_answer(input: std.json.Value) -> Result<std.json.Value, Reply> {
+    let answer = std.json.object()
+    let errors = field(input, "notDrawn")
+    if errors.is_array() {
+        let messages: Vec<str> = []
+        for i in 0..errors.len() {
+            if (errors.at(i) ?? .Null).as_str() is .Some(s) {
+                messages.push(prefix(s, 500))
+                if messages.len() == 20 { break }
+            }
+        }
+        answer.push("answered", .Bool(false))
+        answer.push("reason", .Str("ui-not-drawn"))
+        answer.push("errors", std.json.decode<std.json.Value>(std.json.encode(messages)) ?? .Null)
+    } else if flag(input, "declined") {
+        answer.push("answered", .Bool(false))
+        answer.push("reason", .Str("declined"))
+    } else {
+        let summary = text(input, "summary")
+        if summary.is_empty() { return .Err(error(400, "summary is required: what the user chose, in a few words")) }
+        let size = units(summary)
+        if size > 500 { return .Err(error(400, "summary is $size characters; the limit is 500")) }
+        let data = normalized(field(input, "data"))
+        let length = units(data.encode())
+        if length > 16000 { return .Err(error(413, "data is $length characters as JSON; the limit is 16000")) }
+        answer.push("answered", .Bool(true))
+        answer.push("summary", .Str(move summary))
+        answer.push("data", data)
+    }
+    .Ok(answer.finish())
+}

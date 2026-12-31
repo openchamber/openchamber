@@ -1,0 +1,38 @@
+namespace server
+
+priv fn theme_store(config: Access) -> std.sync.Mutex<octhemes.Store> {
+    std.sync.Mutex.new(octhemes.Store.new(config.profile.path))
+}
+
+priv fn theme_request(req: http.Request, config: Access, mut store: octhemes.Store,
+    changed: std.sync.Shared<std.sync.Mutex<bool>>) -> http.Response needs { std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) { return problem(503, "Private profile unavailable") }
+    if req.route_id == 175 {
+        let listing = store.list() ?? return problem(500, "Failed to load custom themes")
+        return json(200, std.json.encode(listing))
+    }
+    if req.route_id == 177 {
+        let id = ""
+        std.enc.push_percent_decode(mut id, req.param(0) ?? "") ?? return problem(400, "delete")
+        let removed = store.delete(id) catch {
+            octhemes.Error.Invalid => return problem(400, "delete"),
+            octhemes.Error.Size => return problem(413, "delete"),
+            octhemes.Error.Conflict => return problem(409, "delete"),
+            octhemes.Error.Io => return problem(500, "delete"),
+        }
+        if removed { changed.with_mutex { mut pending => pending = true } }
+        return json(200, r#"{"success":true}"#)
+    }
+    if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+        return problem(415, "Expected application/json")
+    }
+    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "invalid")
+    let saved = store.save(body) catch {
+        octhemes.Error.Invalid => return problem(400, "invalid"),
+        octhemes.Error.Size => return problem(413, "size"),
+        octhemes.Error.Conflict => return problem(409, "conflict"),
+        octhemes.Error.Io => return problem(500, "save"),
+    }
+    changed.with_mutex { mut pending => pending = true }
+    json(201, std.json.encode(saved))
+}

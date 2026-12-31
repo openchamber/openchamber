@@ -1,0 +1,168 @@
+namespace core
+
+priv struct DispatchHistory {
+    priv rows: Vec<u64>,
+    priv ends: Vec<u64>,
+    priv gaps: Vec<bool>,
+    priv newest: u64,
+    priv open: bool,
+    priv partial: bool,
+}
+
+priv fn dispatch_history(c: Call, input: u64) -> DispatchHistory needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows: Vec<u64> = []
+    let ends: Vec<u64> = []
+    let gaps: Vec<bool> = []
+    let size = other_length(c, input)?
+    let newest = size
+    let open = false
+    let compact = false
+    let turn = false
+    for i in 0..size {
+        let row = core.napi.js_at(c.env, input, i.to_u32())?
+        rows.push(row)
+        let kind = c.get(row, "type")?
+        if core.napi.js_is(c.env, kind, "idle")? {
+            if newest == size { newest = i }
+            if !core.napi.js_truthy(c.env, c.get(row, "idle")?)? { continue }
+            if ends.len() > 0 { gaps.push(compact && !turn) }
+            ends.push(i)
+            compact = false
+            turn = false
+        } else if core.napi.js_is(c.env, kind, "compaction")? { compact = true }
+        else if core.napi.js_is(c.env, kind, "synthetic")? { turn = true }
+        else if core.napi.js_is(c.env, kind, "user")? || core.napi.js_is(c.env, kind, "assistant")? {
+            turn = true
+            if newest == size { open = true }
+        }
+    }
+    gaps.push(false)
+    DispatchHistory { rows, ends, gaps, newest, open, partial: !turn }
+}
+
+priv fn dispatch_at(c: Call, history: DispatchHistory, index: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if index >= history.ends.len() { return c.null() }
+    c.get(history.rows[history.ends[index]], "id")?
+}
+
+priv fn dispatch_idle_position(c: Call, history: DispatchHistory, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for i in 0..history.ends.len() {
+        if core.napi.js_same(c.env, dispatch_at(c, history, i)?, id)? { return i }
+    }
+    history.ends.len()
+}
+
+priv fn dispatch_read_outcome(c: Call, history: DispatchHistory, position: u64, baseline: u64, at: u64, with_text: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let index = position
+    while history.gaps[index] && !core.napi.js_same(c.env, dispatch_at(c, history, index)?, baseline)? { index += 1 }
+    let begin = history.ends[index]
+    let idle = c.get(history.rows[begin], "idle")?
+    let ordered = core.napi.js_type(c.env, baseline)? != .Undefined
+    if ordered && core.napi.js_same(c.env, c.get(idle, "id")?, baseline)? { return c.null() }
+    if !ordered && small_number(c, c.get(c.get(idle, "time")?, "created")?)? < small_number(c, at)? { return c.null() }
+    let state = match c.text(c.get(idle, "outcome")?)? {
+        "succeeded" => "completed",
+        "failed" => "error",
+        _ => "cancelled",
+    }
+    let text = c.string("")?
+    let error = c.string("")?
+    let first = true
+    let first_index = begin + 1
+    for i in first_index..history.rows.len() {
+        let row = history.rows[i]
+        if ordered && core.napi.js_same(c.env, c.get(row, "id")?, baseline)? { break }
+        let assistant = c.get(row, "assistant")?
+        if !core.napi.js_truthy(c.env, assistant)? { continue }
+        if !ordered && !(small_number(c, c.get(c.get(assistant, "time")?, "created")?)? >= small_number(c, at)?) { continue }
+        if first {
+            first = false
+            let message = pref_get(c, c.get(assistant, "error")?, "message")?
+            if core.napi.js_truthy(c.env, message)? { error = c.method(message, "trim", [])? }
+        }
+        let parts = c.get(assistant, "content")?
+        let chunks: Vec<u64> = []
+        for j in 0..other_length(c, parts)? {
+            let part = core.napi.js_at(c.env, parts, j.to_u32())?
+            if core.napi.js_type(c.env, part)? != .Object || !core.napi.js_is(c.env, c.get(part, "type")?, "text")? { continue }
+            let content = c.get(part, "text")?
+            if core.napi.js_type(c.env, content)? == .Text { chunks.push(content) }
+        }
+        text = c.method(c.method(core.napi.js_list(c.env, chunks)?, "join", [c.string("")?])?, "trim", [])?
+        if !with_text || core.napi.js_truthy(c.env, text)? { break }
+    }
+    let result = c.object()?
+    c.set(result, "state", c.string(state)?)?
+    c.set(result, "text", text)?
+    c.set(result, "errorMessage", error)?
+    result
+}
+
+priv fn dispatch_turn(c: Call, id: u64, outcome: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let item = c.object()?
+    c.set(item, "idleId", id)?
+    c.set(item, "outcome", outcome)?
+    item
+}
+
+pub fn dispatch_turns(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let history = dispatch_history(c, c.arg(0))?
+    let action = c.text(c.arg(1))?
+    let cursor = c.arg(2)
+    let total = history.ends.len()
+    if action == "open" { return c.boolean(history.open) }
+    if action == "older" {
+        if total == 0 || !history.partial { return c.boolean(false) }
+        for i in 0..other_length(c, cursor)? {
+            let id = core.napi.js_at(c.env, cursor, i.to_u32())?
+            if !core.napi.js_truthy(c.env, id)? { return c.boolean(true) }
+            let found = for row in history.rows {
+                if core.napi.js_same(c.env, c.get(row, "id")?, id)? { break true }
+            } else { false }
+            if !found { return c.boolean(true) }
+        }
+        return c.boolean(false)
+    }
+    let pos = dispatch_idle_position(c, history, cursor)?
+    if action == "real" || action == "latest" {
+        if pos == total { return cursor }
+        if action == "real" {
+            while history.gaps[pos] { pos += 1 }
+        } else {
+            while pos > 0 && history.gaps[pos - 1] { pos -= 1 }
+        }
+        return dispatch_at(c, history, pos)?
+    }
+    if action == "read" {
+        if total == 0 || history.ends[0] != history.newest { return c.null() }
+        return dispatch_read_outcome(c, history, 0, cursor, c.arg(3), core.napi.js_truthy(c.env, c.arg(4))?)?
+    }
+    let turns: Vec<u64> = []
+    if action == "ended" || action == "cut" {
+        if action == "cut" { pos = 0 }
+        if pos < total {
+            let value = dispatch_read_outcome(c, history, pos, dispatch_at(c, history, pos + 1)?, c.number(0.0)?, action == "cut")?
+            if core.napi.js_truthy(c.env, value)? { turns.push(dispatch_turn(c, cursor, value)?) }
+        }
+    } else if core.napi.js_type(c.env, cursor)? == .Undefined {
+        if total > 0 && history.ends[0] == history.newest {
+            let value = dispatch_read_outcome(c, history, 0, cursor, c.arg(3), false)?
+            let index: u64 = 0
+            while history.gaps[index] { index += 1 }
+            if core.napi.js_truthy(c.env, value)? { turns.push(dispatch_turn(c, dispatch_at(c, history, index)?, value)?) }
+        }
+    } else {
+        let baseline = cursor
+        while pos > 0 {
+            pos -= 1
+            let id = dispatch_at(c, history, pos)?
+            if !history.gaps[pos] {
+                let value = dispatch_read_outcome(c, history, pos, baseline, c.arg(3), false)?
+                if core.napi.js_truthy(c.env, value)? { turns.push(dispatch_turn(c, id, value)?) }
+            }
+            if core.napi.js_same(c.env, id, c.arg(4))? { break }
+            baseline = id
+        }
+    }
+    core.napi.js_list(c.env, turns)?
+}

@@ -1,0 +1,249 @@
+namespace server
+
+// What Settings > Voice reads. System speech is handled by say_http. A stored
+// secret is read only for the speech status and for a confirmed address.
+priv fn voice_read_route(id: u32) -> bool { id >= 1710 && id <= 1714 }
+
+priv fn voice_read_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
+    b.add_with_plan(http.Method.Get, "/api/voice/key-providers", 1710, read)?
+    b.add_with_plan(http.Method.Get, "/api/voice/opencode/models", 1711, read)?
+    b.add_with_plan(http.Method.Get, "/api/tts/status", 1712, read)?
+    say_routes(mut b)?
+}
+
+@derive(std.Json)
+priv struct SpeechStatus {
+    pub available: bool,
+    pub enterpriseMode: bool,
+    pub voices: Vec<str>,
+}
+
+@derive(std.Json)
+priv struct VoiceModel {
+    pub id: str,
+    pub name: str,
+    pub provider: str,
+    pub voices: Vec<str>,
+}
+
+@derive(std.Json)
+priv struct VoiceModels {
+    pub status: str = "ready",
+    pub speech: Vec<VoiceModel>,
+    pub transcription: Vec<VoiceModel>,
+}
+
+@derive(std.Json)
+priv struct KeyProvider {
+    pub id: str,
+    pub name: str,
+    pub keyId: str,
+    pub matches: bool,
+    pub approved: bool = false,
+}
+
+@derive(std.Json)
+priv struct KeyProviders {
+    pub providers: Vec<KeyProvider>,
+}
+
+priv fn voice_read(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { http.Client, occapabilities.Idna, ModelCollation, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Random } {
+    if meta.route_id == 1713 || meta.route_id == 1714 { return say_http(req, meta, config, pages) }
+    let .Some(env) = config.policy else { return problem(503, "Policy unavailable") }
+    let enterprise = env.policy().enterpriseMode
+    if meta.route_id == 1712 {
+        // True promises that POST /api/tts/speak works without a key from the
+        // window or from voice-keys.json. Change both together.
+        return json(200, std.json.encode(SpeechStatus { available: !enterprise && !speech_openai(config).is_empty(), enterpriseMode: enterprise,
+            voices: ["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse", "marin", "cedar"] }))
+    }
+    if meta.route_id == 1711 && enterprise { return json(200, r#"{"status":"enterprise"}"#) }
+    if !valid_profile(config) { return problem(503, "Private profile unavailable") }
+    if refusal(config, config.root, false) is .Some(answer) { return answer }
+    let answer = if meta.route_id == 1711 {
+        voice_models(config) ?? problem(503, "The OpenCode voice models could not be read")
+    } else if voice_key_providers(config, pages, voice_query(req, "baseURL")) is .Some(providers) {
+        json(200, std.json.encode(KeyProviders { providers }))
+    } else { problem(503, "The OpenCode providers could not be read") }
+    // OpenCode may take seconds. A session, profile or approval lost meanwhile ends the answer.
+    if !call_live(pages, meta) { return problem(401, "Unauthorized") }
+    if !valid_profile(config) { return problem(503, "Private profile unavailable") }
+    if refusal(config, config.root, false) is .Some(refused) { return refused }
+    answer
+}
+
+priv fn voice_rows(config: Access, path: str, ms: u64) -> Option<std.json.Value> needs { http.Client } {
+    let (status, reply) = model_wire(config, path, .None, ms)
+    if status != 200 { return .None }
+    let rows = reply.get("data") ?? return .None
+    if rows.is_array() { .Some(move rows) } else { .None }
+}
+
+// 2.6.0 is the first OpenCode with voice models. An unusual version is not
+// called old, as on the web.
+priv fn voice_unsupported(version: str) -> bool {
+    let release = version.split("-")[0].split("+")[0].clone()
+    let parts: Vec<u64> = []
+    for part in release.split(".") {
+        if part.is_empty() { return false }
+        for i in 0..part.len() { if part.byte(i) < 48 || part.byte(i) > 57 { return false } }
+        parts.push(std.num.parse_u64(part) ?? return false)
+    }
+    parts.len() == 3 && (parts[0] < 2 || (parts[0] == 2 && parts[1] < 6))
+}
+
+// `family` at the start of the name or after a slash, then "-tts" or the end.
+priv fn voice_named(model: str, family: str) -> bool {
+    let from: u64 = 0
+    for part in model.split("/") {
+        if part.starts_with(family) {
+            let rest = model[from + family.len()..model.len()].clone()
+            if family == "tts-1" {
+                if rest.is_empty() || rest.starts_with("-") { return true }
+            } else if rest.ends_with("-tts") || rest.contains("-tts-") { return true }
+        }
+        from += part.len() + 1
+    }
+    false
+}
+
+priv fn voice_names(model: str) -> Vec<str> {
+    let voices: Vec<str> = ["nova", "alloy", "ash", "coral", "echo", "fable", "onyx", "sage", "shimmer"]
+    if voice_named(model, "tts-1") { return voices }
+    if voice_named(model, "gpt-") {
+        for name in ["ballad", "verse", "marin", "cedar"] { voices.push(name.clone()) }
+        return voices
+    }
+    if !voice_named(model, "gemini-") { return [] }
+    ["Kore", "Achernar", "Achird", "Algenib", "Algieba", "Alnilam", "Aoede", "Autonoe", "Callirrhoe", "Charon",
+        "Despina", "Enceladus", "Erinome", "Fenrir", "Gacrux", "Iapetus", "Laomedeia", "Leda", "Orus", "Puck",
+        "Pulcherrima", "Rasalgethi", "Sadachbia", "Sadaltager", "Schedar", "Sulafat", "Umbriel", "Vindemiatrix",
+        "Zephyr", "Zubenelgenubi"]
+}
+
+priv fn voice_order(a: str, b: str) -> Ordering needs { ModelCollation } {
+    let result = ModelCollation.compare(a, b)
+    if result == 2 { a.cmp(b) } else { result.cmp(0) }
+}
+
+priv fn voice_kind(models: std.json.Value, names: Map<str, str>, kind: str) -> Vec<VoiceModel> needs { ModelCollation } {
+    let result: Vec<VoiceModel> = []
+    for i in 0..models.len() {
+        let .Some(row) = models.at_view(i) else { continue }
+        if (row.get("enabled") ?? .Null) != .Bool(true) || field_text(row, "type") != kind { continue }
+        let provider = field_text(row, "providerID")
+        result.push(VoiceModel {
+            id: "$provider/${field_text(row, "id")}"
+            name: field_text(row, "name")
+            provider: names.lookup(provider) ?? provider
+            voices: if kind == "speech" { voice_names(field_text(row, "modelID")) } else { [] }
+        })
+    }
+    result.sort_by { a, b =>
+        let order = voice_order(a.provider, b.provider)
+        if order == .Equal { voice_order(a.name, b.name) } else { order }
+    }
+    result
+}
+
+// The catalog of OpenCode's own config folder, whichever project is open: that
+// is where the web sends speech and transcription.
+priv fn voice_models(config: Access) -> Option<http.Response>
+    needs { http.Client, ModelCollation, std.sys.Clock } {
+    let .Some(reply) = info(config, 10000) else { return .None }
+    let version = field_text(std.json.Value.parse_bytes(reply.body) ?? .Null, "version")
+    if reply.status != 200 || version.is_empty() { return .None }
+    if voice_unsupported(version) { return .Some(json(200, r#"{"status":"unsupported"}"#)) }
+    if !config.managed || config.options.global_dirs.is_empty() { return .Some(json(200, r#"{"status":"external"}"#)) }
+    let base = config.clone()
+    base.root = config.options.global_dirs[0].clone()
+    let (ready, _) = model_plugins(base, true)
+    if ready != 200 { return .None }
+    let .Some(models) = voice_rows(base, "/api/model?types=speech&types=transcription", 10000) else { return .None }
+    let .Some(providers) = voice_rows(base, "/api/provider", 10000) else { return .None }
+    let names: Map<str, str> = Map.new()
+    for i in 0..providers.len() {
+        let .Some(row) = providers.at_view(i) else { continue }
+        names.insert(field_text(row, "id"), field_text(row, "name"))
+    }
+    .Some(json(200, std.json.encode(VoiceModels {
+        speech: voice_kind(models, names, "speech"), transcription: voice_kind(models, names, "transcription"),
+    })))
+}
+
+// A value given twice is no value, as on the web.
+priv fn voice_query(req: http.Request, name: str) -> str {
+    let found: Vec<str> = []
+    let query = std.text.from_utf8_slice(req.query()) ?? return ""
+    for (key, value) in http.parse_query_pairs(query) ?? return "" {
+        if key == name { found.push(value.clone()) }
+    }
+    if found.len() == 1 { found[0].clone() } else { "" }
+}
+
+// Scheme, host and port as the web compares them, or none.
+priv fn voice_origin(address: str) -> Option<str> needs { occapabilities.Idna } {
+    occlassify.origin(address) { name => occapabilities.ascii_domain(name) }
+}
+
+priv struct VoiceLogin {
+    id: str,
+    name: str,
+    login: str,
+    origin: Option<str>,
+    // The key written into OpenCode's config, when there is one.
+    typed: str,
+}
+
+// Providers whose active login is a key. /api/integration names the login and
+// its method without the key and lists the active one first. A key written into
+// opencode.json has no login to name, so that provider is left out.
+priv fn voice_logins(config: Access) -> Option<Vec<VoiceLogin>> needs { http.Client, occapabilities.Idna, std.sys.Clock } {
+    let (ready, _) = model_plugins(config, true)
+    if ready != 200 { return .None }
+    let .Some(providers) = voice_rows(config, "/api/provider", 10000) else { return .None }
+    let .Some(integrations) = voice_rows(config, "/api/integration", 10000) else { return .None }
+    let logins: Map<str, str> = Map.new()
+    for i in 0..integrations.len() {
+        let .Some(row) = integrations.at_view(i) else { continue }
+        let connections = row.get("connections") ?? .Null
+        let .Some(active) = connections.at_view(0) else { continue }
+        if field_text(active, "type") == "credential" {
+            if field_text(active, "method") == "key" { logins.insert(field_text(row, "id"), field_text(active, "id")) }
+        } else if field_text(active, "type") == "env" && config.managed {
+            logins.insert(field_text(row, "id"), "env:${field_text(active, "name")}")
+        }
+    }
+    let result: Vec<VoiceLogin> = []
+    for i in 0..providers.len() {
+        let .Some(row) = providers.at_view(i) else { continue }
+        let id = field_text(row, "id")
+        let integration = field_text(row, "integrationID")
+        let .Some(login) = logins.lookup(if integration.is_empty() { id.clone() } else { integration }) else { continue }
+        let settings = row.get("settings") ?? .Null
+        // Web trims the saved address, but not the typed one.
+        result.push(VoiceLogin { id, name: field_text(row, "name"), login, origin: voice_origin(occlassify.trim(field_text(settings, "baseURL"))),
+            typed: occlassify.trim(field_text(settings, "apiKey")) })
+    }
+    .Some(move result)
+}
+
+// `keyId` is the login's ID. OpenCode never changes the key under one, and an
+// approval is recorded against the key's bytes, so only those decide `approved`.
+priv fn voice_key_providers(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, address: str) -> Option<Vec<KeyProvider>>
+    needs { http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let logins = voice_logins(config)?
+    let origin = voice_origin(address)
+    let keys = speech_keys(config)
+    let known = if origin is .Some(at) { speech_known(keys, at, .None) } else { false }
+    let entries = if known { quota_entries(config) } else { std.json.Value.Null }
+    let result: Vec<KeyProvider> = []
+    for login in logins {
+        let approved = known && speech_granted(keys, login, origin ?? "", speech_login_key(config, pages, entries, login))
+        result.push(KeyProvider { id: login.id.clone(), name: login.name.clone(), keyId: login.login.clone(),
+            matches: origin.is_some() && login.origin == origin, approved })
+    }
+    .Some(move result)
+}

@@ -1,0 +1,84 @@
+namespace server
+
+// Match discovery: the last active entry wins within the first matching alias.
+priv fn quota_key(entries: std.json.Value, a: ocquota.Adapter) -> str {
+    for alias in a.aliases {
+        for i in 0..entries.len() {
+            let .Some(row) = entries.at_view(entries.len() - i - 1) else { return "" }
+            if (row.get("active") ?? .Null) != .Bool(true) || field_text(row, "integrationID") != alias { continue }
+            let .Some(value) = row.get_view("value") else { return "" }
+            if field_text(value, "type") != "key" { return "" }
+            return field_text(value, "key")
+        }
+    }
+    ""
+}
+
+priv fn quota_amount(value: std.json.Value) -> Option<f64> {
+    let amount = if value is .Str(raw) { std.num.parse_f64(raw.trim()) ?? return .None }
+        else { value.as_f64()? }
+    if !(amount >= -1000000000000.0 && amount <= 1000000000000.0) { return .None }
+    .Some(amount)
+}
+
+priv fn infra_money(amount: f64) -> str {
+    let magnitude = if amount < 0.0 { -amount } else { amount }
+    let scaled = magnitude * 100.0
+    let cents = scaled.to_i64()
+    let fraction = scaled - cents.to_f64()
+    // DeepInfra rounds ties towards positive infinity before formatting.
+    if fraction > 0.5 || fraction == 0.5 && amount >= 0.0 { cents += 1 }
+    let prefix = if amount < 0.0 && cents > 0 { "-$" } else { "$" }
+    "$prefix${cents / 100}.${(cents / 10) % 10}${cents % 10}"
+}
+
+priv fn quota_label(infra: bool, doc: std.json.Value) -> Option<str> {
+    if infra {
+        let checklist = doc.get_view("checklist")?
+        let balance = quota_amount(checklist.get("stripe_balance") ?? .Null)?
+        let raw = checklist.get("recent") ?? .Null
+        let recent = if raw.is_null() || raw.is_str() && (raw.as_str() ?? "").trim().is_empty() {
+            0.0
+        } else { quota_amount(raw)? }
+        return .Some(infra_money(-(balance + recent)))
+    }
+    let balances = doc.get_view("balance_infos")?
+    if !balances.is_array() { return .None }
+    for positive in [true, false] {
+        for currency in ["USD", "CNY"] {
+            for i in 0..balances.len() {
+                let info = balances.at_view(i)?
+                if field_text(info, "currency") != currency { continue }
+                let amount = quota_amount(info.get("total_balance") ?? .Null)
+                if positive && (amount ?? 0.0) <= 0.0 { continue }
+                let symbol = if currency == "CNY" { "¥" } else { "$" }
+                return .Some("$symbol${ocquota.money(amount?)}")
+            }
+        }
+    }
+    .None
+}
+
+// Judges a finished read. It holds no key and sends nothing.
+priv fn quota_balance_answer(a: ocquota.Adapter, read: ocquota.Read) -> ocquota.Response {
+    match read {
+        .Timeout => .Timeout,
+        .Failed | .Skipped => .Failed("Request failed"),
+        .Answer { status, body } => quota_balance_sample(a, status, body),
+    }
+}
+
+priv fn quota_balance_sample(a: ocquota.Adapter, status: u16, body: str) -> ocquota.Response {
+    if status == 401 || status == 403 { return .Failed("Session expired — please re-authenticate with ${a.name}") }
+    if status < 200 || status >= 300 { return .Failed("API error: $status") }
+    let doc = std.json.Value.parse(body) ?? return .Failed("Invalid response from provider")
+    let label = quota_label(a.id == "deepinfra", doc) ?? return .Failed("No quota data in response")
+    let window = std.json.object()
+    for field in ["usedPercent", "remainingPercent", "windowSeconds", "resetAfterSeconds", "resetAt", "resetAtFormatted", "resetAfterFormatted"] {
+        window.push(field, .Null)
+    }
+    window.push("valueLabel", .Str(label))
+    let windows = std.json.object()
+    windows.push("credits_balance", window.finish())
+    .Success(ocquota.Sample { windows: windows.finish() })
+}

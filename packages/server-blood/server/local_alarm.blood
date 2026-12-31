@@ -1,0 +1,110 @@
+namespace server
+
+priv fn alarm_stamp(row:std.json.Value,key:str) -> u64 { queue_value(row,key).as_u64() ?? 0 }
+
+priv fn alarm_squads(config:Access,owner:str,reads:ocwait.AlarmReads) -> Option<Vec<ocwait.AlarmMember>>
+    needs { std.sys.Fs,std.os.Libc,ocorchestrator.Native } {
+    if !reads.workers && reads.pools.is_empty() { return .Some([]) }
+    let db = orchestrator(config)
+    let timer = std.sync.Mutex.new(WatchTimer {})
+    defer { orchestrator_stop(move db,timer); let _ = timer.into_inner() }
+    db.with { mut slots =>
+        if slots.is_empty() { return .None }
+        let found = slots[0].access(.Squad,.Existing) { conn =>
+            try conn.all("""
+                SELECT p.id,p.body FROM pools p
+                WHERE p.owner=? AND p.body->>'directory'=? AND
+                  (p.id IN (SELECT value FROM json_each(?)) OR
+                   (?='yes' AND EXISTS (SELECT 1 FROM json_each(p.body,'$.tasks') t WHERE t.value->>'state'='running')))
+                ORDER BY p.rowid
+                """,[.Text(owner.clone()),.Text(config.root.clone()),.Text(std.json.encode(reads.pools)),
+                    .Text(if reads.workers { "yes" } else { "no" })])
+        } ?? return .None
+        let members:Vec<ocwait.AlarmMember> = []
+        for pair in found ?? [] {
+            let .Text(pool) = pair[0] else { return .None }
+            let .Text(raw) = pair[1] else { return .None }
+            if !pool.starts_with("pool_") { continue }
+            let .Some(body) = ocsquad.decode_pool(pool,owner,raw) else { continue }
+            alarm_pool(body,reads,mut members)
+        }
+        .Some(move members)
+    }
+}
+
+priv fn alarm_pool(body:std.json.Value,reads:ocwait.AlarmReads,mut members:Vec<ocwait.AlarmMember>) {
+    let pool = field_text(body,"poolId")
+    let id = "squad_${pool[5..pool.len()]}"
+    let selected = reads.pools.contains(pool)
+    let pace = ocwait.AlarmPace {}
+    let tasks = queue_value(body,"tasks")
+    for i in 0..tasks.len() {
+        let .Some(task) = tasks.at_view(i) else { continue }
+        let key = field_text(task,"key")
+        let state = field_text(task,"state")
+        if !selected && state != "running" { continue }
+        if selected && reads.pace && queue_value(task,"replyTo").is_null() &&
+            (key != "coordinator" || queue_value(body,"requests").is_null()) {
+            let (board,stuck) = oclead.task_state(body,task)
+            pace.add(board,stuck)
+        }
+        let attempt = queue_value(task,"attempt")
+        let updates = queue_value(attempt,"updates")
+        let update = if updates.len() > 0 { updates.at(updates.len()-1) ?? .Null } else { std.json.Value.Null }
+        let since = if field_text(update,"state") == "waiting" { alarm_stamp(attempt,"waitSince") } else { 0 }
+        let progress = since
+        for stamp in ["progressAt","claimedAt","lastOutputAt"] { progress = std.num.max(progress,alarm_stamp(attempt,stamp)) }
+        let reason = field_text(update,"waitingFor")
+        members.push(ocwait.AlarmMember { id:"$id/$key",ending:if selected { ocsquad.task_ending(body,task) } else { "" },
+            session:field_text(attempt,"sessionId"),since,progress,
+            reason:if reason.is_empty() { field_text(update,"summary") } else { reason },
+            state:if state == "running" { "working" } else { state.clone() } })
+    }
+    if selected {
+        members.push(ocwait.AlarmMember { id,session:"",state:field_text(body,"state"),pace:.Some(pace) })
+    }
+}
+
+priv fn alarm_register(config:Access,scope:ocdispatch.Scope,input:std.json.Value,mut context:ocwait.Context)
+    needs { std.sys.Fs,std.os.Libc,ocorchestrator.Native } {
+    if scope.directory != config.root || field_text(input,"source").trim() != "alarm" { return }
+    context.alarm_squads = alarm_squads(config,scope.session,ocwait.alarm_start_reads(input)) ?? []
+}
+
+priv fn alarm_observe(config:Access,owner:str,reads:ocwait.AlarmReads) -> (Vec<ocwait.AlarmMember>,bool)
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,ocorchestrator.Native } {
+    let team:Option<Vec<ocwait.AlarmMember>> = if reads.team { alarm_team(config,owner) } else { .Some([]) }
+    let squads = alarm_squads(config,owner,reads)
+    let available = team.is_some() && squads.is_some()
+    let members = team ?? []
+    for m in squads ?? [] { members.push(m.clone()) }
+    (move members,available)
+}
+
+priv fn alarm_team(config:Access,owner:str) -> Option<Vec<ocwait.AlarmMember>>
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc } {
+    let active = dispatch_active(config)?
+    let members:Vec<ocwait.AlarmMember> = []
+    let ids = session_inventory(config) { row =>
+        let oc = queue_value(queue_value(row,"metadata"),"openchamber")
+        if field_text(oc,"parentID") != owner || field_text(oc,"kind") != "operator-child" { return }
+        let id = field_text(row,"id")
+        let envelope = std.json.object()
+        envelope.push("data",row.clone())
+        let session = dispatch_row(config,id,envelope.finish()) ?? return
+        if session.archived || session.parent != owner { return }
+        let time = queue_value(row,"time")
+        let report = session.report
+        let at = alarm_stamp(report,"at")
+        let busy = alarm_stamp(time,"busy")
+        let state = field_text(report,"state")
+        if active.get_view(id).is_some() {
+            if state != "waiting" || at < busy { state = "working" }
+        } else if at == 0 || at < busy { return }
+        let since = if state == "waiting" { queue_value(queue_value(report,"episode"),"since").as_u64() ?? at } else { 0 }
+        members.push(ocwait.AlarmMember { id:id.clone(),session:id,state,summary:field_text(report,"summary"),
+            reason:field_text(report,"waitingFor"),since,progress:std.num.max(at,std.num.max(busy,alarm_stamp(time,"updated"))) })
+    }?
+    if !ids.contains(owner) || dispatch_active(config)? != active { return .None }
+    .Some(move members)
+}

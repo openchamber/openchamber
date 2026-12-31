@@ -1,0 +1,277 @@
+namespace server
+
+// <profile>/speech-models holds programs the server runs. Nothing that writes
+// files on behalf of a client may reach it.
+priv const VOICE_ENGINE: str = "print('trusted')\n"
+
+priv struct VoiceCase { config: Access, models: str, out: str }
+
+// Two folders with a link between them, as a careless or hostile project has.
+priv fn voice_case(name: str) -> VoiceCase needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } fails { std.sys.IoError, std.os.Errno } {
+    let config = file_fixture(name)?
+    let models = "${config.profile.path}/speech-models"
+    std.sys.Fs.make_dir_all("$models/engine")?
+    std.sys.write_text("$models/engine/run.py", VOICE_ENGINE)?
+    std.sys.write_text("${config.root}/mine.py", "mine")?
+    voice_links(config.root, models)?
+    VoiceCase { out: "../${std.path.file_name(config.profile.path) ?? ""}/speech-models", models, config }
+}
+
+priv fn voice_links(folder: str, models: str) needs { std.os.Libc } fails { std.os.Errno } {
+    std.os.symlink(models, "$folder/voices")?
+    std.os.symlink("$models/engine/run.py", "$folder/run.py")?
+    std.os.symlink("$models/engine/new.py", "$folder/new.py")?
+}
+
+priv fn voice_safe(models: str) needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
+    assert std.sys.Fs.list(models)?.len() == 1
+    assert std.sys.Fs.list("$models/engine")?.len() == 1
+    assert std.sys.Fs.read_text("$models/engine/run.py")? == VOICE_ENGINE
+}
+
+priv fn voice_refused(req: http.TestReq) needs { http.App, std.test.Asserts } {
+    let answer = http.call_req(req)
+    if answer.status != 400 && answer.status != 403 {
+        std.test.fail_msg("expected a refusal, got ${answer.status} ${std.text.from_utf8_lossy(answer.body)}")
+    }
+}
+
+// Absolute, dotted and linked spellings of the engine folder.
+priv fn voice_folders(folder: str, models: str, out: str) -> Vec<str> { [models.clone(), "$folder/$out", "$folder/voices"] }
+
+test "file routes refuse the voice engine folder by absolute path, dots and links" {
+    provide { FileClone, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        let v = voice_case("fs-voice")?
+        let root = v.config.root.clone()
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        live(pages)
+        provide { FileApp(v.config, pages, 0) } {
+            for dir in voice_folders(root, v.models, v.out) {
+                for file in ["$dir/engine/run.py", "$dir/engine/new.py"] {
+                    voice_refused(post("write", "{\"path\":\"$file\",\"content\":\"x\"}"))
+                    voice_refused(post("rename", "{\"oldPath\":\"$root/mine.py\",\"newPath\":\"$file\"}"))
+                }
+                voice_refused(post("create", "{\"path\":\"$dir/engine/new.py\"}"))
+                voice_refused(post("mkdir", "{\"path\":\"$dir/other\"}"))
+                voice_refused(post("rename", "{\"oldPath\":\"$dir/engine\",\"newPath\":\"$root/taken\"}"))
+                voice_refused(post("delete", "{\"path\":\"$dir/engine\"}"))
+                voice_refused(post("delete", "{\"path\":\"$dir/engine/run.py\"}"))
+                voice_refused(post("clone", "{\"remoteUrl\":\"file://$root/none.git\",\"destinationPath\":\"$dir/copy\",\"unverifiedConfirmed\":true}"))
+            }
+            for link in ["run.py", "new.py"] { voice_refused(post("write", "{\"path\":\"$root/$link\",\"content\":\"x\"}")) }
+            voice_refused(post("write", "{\"path\":\"${v.models}/engine/run.py\",\"content\":\"x\"}").header("x-opencode-directory", v.models))
+            voice_safe(v.models)?
+            // The same routes do write in the project, so the refusals above mean something.
+            sent(post("write", "{\"path\":\"$root/ok\",\"content\":\"x\"}"), 200, "success")
+            // Deleting a link removes the link and leaves its target.
+            sent(post("delete", "{\"path\":\"$root/voices\"}"), 200, "success")
+        }
+        voice_safe(v.models)?
+        assert std.sys.Fs.read_text("$root/mine.py")? == "mine"
+    }
+}
+
+test "an upload cannot land in the voice engine folder" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
+        let v = voice_case("fs-voice-upload")?
+        let root = v.config.root.clone()
+        let pinned = ocfiles.Root.pin(root) ?? { assert false; return }
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        pages.with_mutex { mut p => p.calls.insert(upload_slot(7), CallTicket { id: 7, browser: 0, until: 0, writing: true }) }
+        let targets: Vec<str> = ["$root/run.py/x"]
+        for dir in voice_folders(root, v.models, v.out) {
+            targets.push("$dir/engine/run.py")
+            targets.push("$dir/engine/new.py")
+        }
+        targets.push("$root/ok")
+        for path in targets {
+            let fd = std.os.open("/dev/null", std.os.O_CLOEXEC, 0)?
+            defer std.os.close_quiet(move fd)
+            let head = UploadHead { id: 7, path: path.clone(), replace: true, octets: true, chunked: false, length: 1, expect: false }
+            let body = UploadBody { chunked: false, left: 0, raw: std.bytes.Bytes.new(), data: std.bytes.Bytes.new(), done: true }
+            let invited = true
+            let .Some(said) = upload_store(fd, head, mut body, mut invited, v.config, 100, pinned, pages) else { assert false; return }
+            if path == "$root/ok" { assert said.status == 200 } else if said.status != 400 && said.status != 403 && said.status != 409 {
+                std.test.fail_msg("$path: ${said.status} ${said.body}")
+            }
+        }
+        voice_safe(v.models)?
+    }
+}
+
+test "the voice engine folder and the profile around it never become a project" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
+        let v = voice_case("fs-voice-root")?
+        let home = v.config.profile.path.clone()
+        assert valid_profile(v.config)
+        for root in [v.models.clone(), home.clone(), "/tmp/opencode"] {
+            assert profile(home, root).path.is_empty()
+            assert !valid_profile(Access { root: root.clone(), ..v.config.clone() })
+            assert !separate(home, root)
+        }
+        // A confirmed list that names them, edited by hand or left from an older build.
+        let own = folder_pin(home) ?? { assert false; return }
+        let elsewhere = "/tmp/opencode/fs-voice-second"
+        std.sys.Fs.make_dir_all(elsewhere)?
+        let pins: Vec<FolderPin> = []
+        for path in [v.models.clone(), "${v.models}/engine", home.clone(), elsewhere.clone()] { pins.push(folder_pin(path) ?? { assert false; return }) }
+        let file = "$home/$PROJECT_ACCESS"
+        std.sys.write_text(file, std.json.encode(ProjectGrants { profile: own, projects: pins }))?
+        let dir = std.os.DirFd.open_dir(home)?
+        defer dir.close_quiet()
+        let saved = dir.open_at_bytes(std.bytes.of_str(PROJECT_ACCESS), std.os.O_CLOEXEC, 0)?
+        defer std.os.close_quiet(move saved)
+        std.os.fchmod(saved.borrow().raw_fd(), 0o600)?
+        assert project_paths(v.config) == [elsewhere.clone()]
+        assert project_for_folder(v.config, v.models).root == v.config.root
+    }
+}
+
+test "a chat folder inside the profile does not open the voice engine folder" {
+    provide { FileClone, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        let v = voice_case("fs-voice-chat")?
+        v.config.managed = true
+        let chats = chats_root(v.config)
+        let day = "$chats/2026-12-30"
+        let chat = "$day/session-voice"
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        live(pages)
+        provide { FileApp(v.config, pages, 0) } {
+            sent(post("mkdir", "{\"path\":\"$chat\"}"), 200, chat)
+            for path in ["$chats/../speech-models/session-x", "$day/../../speech-models", "$chat/../../../speech-models/engine", "${v.models}/2026-12-30/session-x"] {
+                for action in ["mkdir", "delete"] { voice_refused(post(action, "{\"path\":\"$path\"}")) }
+            }
+            std.os.symlink(v.models, "$chats/2026-12-31")?
+            voice_refused(post("mkdir", "{\"path\":\"$chats/2026-12-31/session-x\"}"))
+            voice_refused(post("delete", "{\"path\":\"$chats/2026-12-31/session-x\"}"))
+        }
+        // The files a chat saves go through a root pinned to that chat alone.
+        voice_links(chat, v.models)?
+        let root = ocfiles.Root.pin(chat) ?? { assert false; return }
+        for dir in voice_folders(chat, v.models, "../../../speech-models") {
+            assert (try ocfiles.write_text(root, "$dir/engine/run.py", "x", "")).is_err()
+            assert (try ocfiles.create(root, "$dir/engine/new.py")).is_err()
+            assert (try ocfiles.make_directory(root, "$dir/other")).is_err()
+            assert (try ocfiles.rename(root, "$chat/voices", "$dir/engine/link")).is_err()
+            assert (try ocfiles.remove(root, "$dir/engine")).is_err()
+        }
+        voice_safe(v.models)?
+    }
+}
+
+test "a worktree inside the profile and a paired machine cannot save voice engine files" {
+    if !(std.os.target() is .Linux) { return }
+    provide { FileClone, std.sys.Host, std.os.Libc, ocrepo.Native, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        let v = voice_case("fs-voice-tree")?
+        let config = v.config.clone()
+        let root = config.root.clone()
+        let path = config.profile.path.clone()
+        let cmd = std.sys.command("/bin/sh")
+        cmd.cwd = root.clone()
+        cmd.env = .Some(["PATH=/usr/bin:/bin", "HOME=$path", "GIT_CONFIG_NOSYSTEM=1",
+            "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.invalid", "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.invalid"])
+        cmd.args = ["-ec", "umask 077; git init -q -b main; git commit -q --allow-empty -m fixture; mkdir \"$path/worktrees\""]
+        let _ = std.sys.Process.run(cmd)?
+        config.managed = true
+        config.git_writes = true
+        config.git_origin = repo_bind(root)
+        let .Some(origin) = config.git_origin else { assert false; return }
+        let .Some(tree) = tree_identity(config, origin) else { assert false; return }
+        let folder = "${tree.root}/plain"
+        cmd.args = ["-ec", "umask 077; git worktree add -q -b plain \"$folder\""]
+        let _ = std.sys.Process.run(cmd)?
+        let .Some(linked) = repo_bind(folder) else { assert false; return }
+        let head = std.sys.Fs.read_text("$root/.git/refs/heads/main")?.trim()
+        std.sys.write_text(tree_marker(tree, folder), "${tree.owner}:${refs_stamp(linked)}")?
+        std.sys.write_text(tree.journal, "{\"owner\":\"${tree.owner}\",\"common\":\"${origin.common_dir}\",\"entries\":[{\"path\":\"$folder\",\"status\":\"ready\",\"admin\":\"${linked.git_dir}\",\"head\":\"$head\"}]}")?
+        voice_links(folder, v.models)?
+        config.server_id = "server-peer-b-identity"
+        config.policy = .Some(occapabilities.PolicyEnv.capture())
+        let store = store_for(config)
+        let invite = store.issue(ocpairing.Options {})?
+        let grant = store.redeem(ocpairing.Redemption { pairingId: invite.id.clone(), secret: invite.secret.clone(),
+            clientKind: "hub", hubServerId: "server-hub-a-identity" })?
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        live(pages)
+        provide { CheckoutApp(config, pages) } {
+            sent(save_in(folder, "$folder/ok"), 200, "success")
+            let up = "../../../speech-models"
+            for dir in voice_folders(folder, v.models, up) {
+                for name in ["run.py", "new.py"] { voice_refused(save_in(folder, "$dir/engine/$name")) }
+            }
+            for name in ["run.py", "new.py"] { voice_refused(save_in(folder, "$folder/$name")) }
+            voice_refused(save_in(v.models, "${v.models}/engine/run.py"))
+            // Another machine edits files that exist, so its key gets the same spellings.
+            let key = grant.clientToken.clone()
+            let hub = http.TestReq.post("/api/fs/write").host("localhost:4321").bearer(key).header("x-opencode-directory", root)
+            sent(hub.clone().body_json("{\"path\":\"$root/mine.py\",\"content\":\"hub\"}"), 200, "success")
+            for dir in voice_folders(root, v.models, v.out) {
+                voice_refused(hub.clone().body_json("{\"path\":\"$dir/engine/run.py\",\"content\":\"x\"}"))
+            }
+            voice_refused(hub.clone().body_json("{\"path\":\"$root/run.py\",\"content\":\"x\"}"))
+        }
+        voice_safe(v.models)?
+    }
+}
+
+test "an extension file call stays in the project even with access to outside files granted" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
+        let v = voice_case("fs-voice-guest")?
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        live(pages)
+        let meta = http.RequestMeta { request_id: 7, conn_id: http.ConnId { slot: 1, gen: 1 } }
+        let body = state_doc(r#"{"op":"write","content":"x"}"#)
+        let paths: Vec<str> = ["run.py", "new.py", "~/speech-models/engine/run.py"]
+        for dir in [v.models.clone(), v.out.clone(), "voices"] {
+            for name in ["run.py", "new.py"] { paths.push("$dir/engine/$name") }
+        }
+        let permit = ocguestservice.Permit { id: "board", revision: 1, op: .Files }
+        for path in paths {
+            let answer = service_files(v.config, meta, pages, ocguestservice.Command { permit: permit.clone(), path: path.clone() }, body)
+            if answer.status != 400 { std.test.fail_msg("$path: ${answer.status}") }
+        }
+        let read = service_files(v.config, meta, pages, ocguestservice.Command { permit, path: "mine.py" }, state_doc(r#"{"op":"read"}"#))
+        assert read.status == 200
+        voice_safe(v.models)?
+    }
+}
+
+test "panel storage cannot be pointed at the voice engine folder" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
+        let v = voice_case("fs-voice-storage")?
+        // Panel storage is a file in the profile next to the engines.
+        let guest = ocguest.Guest { id: "board", frame: true, bundled: false, git: false, requested: [], granted: [], blocked: [], schemes: [] }
+        let set = r#"{"op":"set","key":"k","value":2}"#
+        let home = v.config.profile.path.clone()
+        guest.id = "../speech-models/engine/new"
+        assert ocgueststore.apply(home, guest.id, set, .Some(guest.clone()), true).status == 400
+        guest.id = "board"
+        std.os.symlink("speech-models", "$home/guest-storage")?
+        assert ocgueststore.apply(home, "board", set, .Some(guest), true).status == 400
+        voice_safe(v.models)?
+    }
+}
+
+test "a space that mounts the host profile is refused" {
+    let tools = state_doc(r#"{"Name":"openchamber-tools-owner-0123456789abcdef","Labels":{"openchamber.space":"true","openchamber.space.owner":"owner","openchamber.space.role":"tools","openchamber.space.tools.key":"0123456789abcdef"}}"#)
+    let row = r#"{"Type":"volume","Source":"/volume","Destination":"/opt/openchamber-tools","Name":"openchamber-tools-owner-0123456789abcdef","RW":false}"#
+    let work = r#"{"Type":"volume","Source":"/work","Destination":"/home/space","Name":"space-volume-home","RW":true}"#
+    assert ph_mounts(state_doc("[$row,$work]"), "space-", "owner", tools)
+    let host = r#"{"Type":"bind","Source":"/home/me/.config/openchamber","Destination":"/profile","Name":"space-volume-home","RW":true}"#
+    for extra in [host.clone(), host.replace("true", "false"), work.replace("space-volume-home", "profile")] {
+        assert !ph_mounts(state_doc("[$row,$work,$extra]"), "space-", "owner", tools)
+    }
+}
+
+test "a space created with host binds or volumes of another container is refused" {
+    let limits = r#""ReadonlyRootfs":true,"Privileged":false,"Init":true,"NetworkMode":"net","Memory":1024,"MemorySwap":1024,"ShmSize":67108864,"PidsLimit":64,"LogConfig":{"Type":"local","Config":{"max-size":"10m","max-file":"1"}},"Tmpfs":{"/tmp":"rw,nosuid,exec,size=256m"},"CapDrop":["ALL"],"SecurityOpt":["no-new-privileges"],"ExtraHosts":null,"CapAdd":null,"Devices":[],"PortBindings":{},"PidMode":"","IpcMode":"private","UTSMode":"","UsernsMode":"","CgroupnsMode":"private","Runtime":"runc""#
+    let clean = r#","Binds":null,"VolumesFrom":null"#
+    assert ph_host(state_doc("{$limits$clean}"), "net", false)
+    assert !ph_host(state_doc("{$limits${clean.replace("\"Binds\":null", "\"Binds\":[\"/home/me/.config/openchamber:/profile\"]")}}"), "net", false)
+    assert !ph_host(state_doc("{$limits${clean.replace("\"VolumesFrom\":null", "\"VolumesFrom\":[\"other\"]")}}"), "net", false)
+}

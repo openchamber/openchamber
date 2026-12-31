@@ -1,0 +1,36 @@
+namespace ocgueststore
+
+priv fn fixture() -> ocguest.Guest {
+    ocguest.Guest { id: "board", frame: true, bundled: false, git: false, requested: ["notify"], granted: ["notify"], blocked: [], schemes: [] }
+}
+
+test "only current approved panels see their own keys" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/profile")?
+        let g = fixture()
+        let set = r#"{"op":"set","key":"k","value":2}"#
+        let get = r#"{"op":"get","key":"k"}"#
+        assert(apply("/profile", "board", set, .Some(g.clone()), true).status == 200)
+        assert(apply("/profile", "other", get, .Some(g.clone()), true).status == 400)
+        g.id = "other"
+        assert(apply("/profile", "other", get, .Some(g.clone()), true).body.contains("\"found\":false"))
+        g.frame = false
+        assert(apply("/profile", "other", set, .Some(g), true).status == 400)
+        assert(!remove("/profile", "../board"))
+        assert(apply("/profile", "board", get, .Some(fixture()), true).body.contains("\"value\":2"))
+    }
+}
+
+test "replace retains null and uninstall clears the namespace" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/profile")?
+        let g = fixture()
+        let get = r#"{"op":"get","key":"k"}"#
+        let set = r#"{"op":"set","key":"k","value":null}"#
+        assert(apply("/profile", "board", set, .Some(g.clone()), true).status == 200)
+        g.storage = "changed"
+        assert(apply("/profile", "board", get, .Some(g.clone()), true).body.contains("\"found\":true,\"value\":null"))
+        assert(remove("/profile", "board"))
+        assert(apply("/profile", "board", get, .Some(g), true).body.contains("\"found\":false"))
+    }
+}

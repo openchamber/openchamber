@@ -1,0 +1,20 @@
+namespace core
+
+pub fn lead_files(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.text(c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [c.arg(0)])?)?
+    if !c.lead_truth(c.method(c.arg(1), "test", [c.arg(0)])?)? {
+        if c.lead_truth(c.arg(2))? { core.napi.js_raise(c.env, "Error", "Not a session id: $id")? }
+        return core.napi.js_list(c.env, [])?
+    }
+    core.napi.js_list(c.env, [c.string("$id.md")?, c.string("$id.team.md")?, c.string("$id.entry.md")?])?
+}
+
+pub fn lead_file_event(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let file = c.text(c.arg(0))?
+    if !file.ends_with(".md") { return c.null() }
+    let team = file.ends_with(".team.md")
+    let suffix: u64 = if team { 8 } else { 3 }
+    let id = c.string(file[0..file.len() - suffix].clone())?
+    if !c.lead_truth(c.method(c.arg(1), "test", [id])?)? { return c.null() }
+    core.napi.js_list(c.env, [id, c.boolean(team)])?
+}

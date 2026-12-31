@@ -1,0 +1,184 @@
+namespace server
+
+test "interrupted extension updates recover only the registry version actually on disk" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-checkpoint")?
+        defer tmp.close_quiet()
+        let config = file_fixture("guest-recovery")?
+        config.local_guests = true
+        config.guest_project = fork_root(config.root)
+        config.guest_state = private_directory(tmp.path())
+        let state = std.os.DirFd.open_dir(tmp.path())?
+        defer state.close_quiet()
+        let old = local_hash("previous")
+        let pending = local_hash("replacement")
+        for committed in ["previous","replacement"] {
+            let before = guest_cursor(config,state) ?? fail std.NotFound {}
+            assert guest_advance(config,state,before,old,pending)
+            let intent = guest_cursor(config,state) ?? fail std.NotFound {}
+            assert !guest_recover(config,"unrelated")
+            assert guest_cursor(config,state) == .Some(intent.clone())
+            assert guest_recover(config,committed)
+            let stable = std.json.decode<GuestCursor>(guest_cursor(config,state) ?? fail std.NotFound {})?
+            assert stable.current == local_hash(committed) && stable.pending.is_empty()
+            assert guest_recover(config,committed)
+        }
+    }
+}
+
+priv fn release_fixture(dir: str, version: str, previous: str) -> LocalPin
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let panel = r#"{"id":"demo","name":"demo","entry":"index.html","icon":"puzzle"}"#
+    let service = r#"{"runtime":"host","entry":"service.mjs"}"#
+    let manifest = "{\"version\":\"$version\",\"openchamber\":{\"apiVersion\":1,\"contributes\":{\"panel\":$panel,\"service\":$service,\"capabilities\":[\"notify\"]}}}"
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.write_text("$dir/package.json",manifest)?
+    std.sys.write_text("$dir/index.html",version)?
+    std.sys.write_text("$dir/service.mjs","")?
+    LocalPin { id:"demo", directory:dir.clone(), version:version.clone(), previous:previous.clone(),
+        manifest:local_hash(manifest), entry:local_hash(""), panel:local_hash(version),
+        origin:"https://example.test/demo.git", allowed:true, snapshot:true, notify:true }
+}
+
+test "a directory install binds approval to the staged service even after restart" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-extension")?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        let original = "$root/source"
+        let _ = release_fixture(original,"1.0.0","")?
+        let bytes = directory_package(original) ?? fail std.NotFound {}
+        let pin = stage_package(root,bytes,"") ?? fail std.NotFound {}
+        let row = LocalGuest { pin: pin.clone(), original, approved: true, storage: "00000000-0000-4000-8000-000000000001" }
+        let raw = local_store([row])
+        let config = Access { root: root.clone(), port: 0, token: "", upstream: 0 }
+        let c = LocalCatalog { access: config, profile: root.clone(), root: root.clone(), pins: [],
+            seal: local_hash(raw), generation: "test" }
+        std.sys.write_text("$root/source/service.mjs","edited after approval")?
+        assert local_decode(mut c,raw)
+        assert c.rows[0].approved && c.rows[0].pin.entry == local_hash("")
+        std.sys.write_text("${pin.directory}/service.mjs","wrong service")?
+        assert !local_decode(mut c,raw)
+        package_drop(root,pin.directory)
+        assert local_absent(pin.directory)
+        assert local_read("$root/source/service.mjs") == .Some("edited after approval")
+    }
+}
+
+test "a missing extension release keeps the offer but changed bytes cancel it and preserve the installation" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-release")?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        let old = release_fixture("$root/old","1.9.0","")?
+        let next = release_fixture("$root/new","1.11.0",old.manifest)?
+        let storage = "00000000-0000-4000-8000-000000000001"
+        let item = LocalGuest { pin:old.clone(), storage:storage.clone(), approved:true, notify_enabled:true }
+        let config = Access { root:root.clone(), port:0, token:"", upstream:0 }
+        let c = LocalCatalog { access:config, profile:root.clone(), root:root.clone(), pins:[old,next],
+            rows:[item], seal:"", generation:"test" }
+        let saved = local_store(c.rows)
+        c.seal = local_hash(saved)
+        let .Updates(offer) = package_updates(mut c) else { assert false; return }
+        assert field_text(offer.get("demo") ?? .Null,"version") == "1.11.0"
+        assert local_store(c.rows) == saved
+        let active = c.rows[0].clone()
+        assert local_decode(mut c,saved)
+        assert c.rows[0].approved && c.rows[0].notify_enabled && c.rows[0].checked_next.is_empty()
+        std.sys.Fs.rename("$root/new","$root/away")?
+        let .Updates(cold) = package_updates(mut c) else { assert false; return }
+        assert cold.len() == 0
+        c.rows[0] = active.clone()
+        let .Updates(cached) = package_updates(mut c) else { assert false; return }
+        assert cached == offer
+        assert select_release(c,mut active) == .Some("clone-failed")
+        std.sys.Fs.rename("$root/away","$root/new")?
+        std.sys.write_text("$root/new/service.mjs","changed")?
+        assert select_release(c,mut active) == .Some("update-failed")
+        assert local_store([active.clone()]) == saved
+        let .Updates(withdrawn) = package_updates(mut c) else { assert false; return }
+        assert withdrawn.len() == 0
+        std.sys.write_text("$root/new/service.mjs","")?
+        assert select_release(c,mut active).is_none()
+        assert active.pin.version == "1.11.0" && active.storage == storage
+        assert !active.approved && !active.notify_enabled && active.checked_next.is_empty()
+    }
+}
+
+priv fn profile_launch(profile: Profile, state: Profile, root: str, generation: str) -> Access
+    needs { std.sys.Fs, std.os.Libc } {
+    let a = Access { root: root.clone(), port: 0, token: "", upstream: 0, local_guests: true }
+    a.profile = profile.clone()
+    a.guest_state = state.clone()
+    a.guest_project = fork_root(root)
+    a.writer_generation = generation.clone()
+    a
+}
+
+priv fn profile_lease(a: Access) -> Lease {
+    Lease { owner: guest_scope(a), machine: local_hash(a.profile.path), runtime: "local", directory: a.root.clone(),
+        project: local_hash(a.root), sessions: [], allowed: true, cancelled: false, inside: false,
+        caller: "hub", session: "host", action: "resume" }
+}
+
+priv fn profile_catalog(a: Access) -> LocalCatalog {
+    LocalCatalog { access: a.clone(), profile: a.profile.path.clone(), root: a.root.clone(), pins: [], seal: "", generation: "" }
+}
+
+test "installed extensions open from every launch folder and a restored backup asks for approval again" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-launch")?
+        defer tmp.close_quiet()
+        let home = std.sys.Fs.resolve(tmp.path())?
+        for name in ["profile","state","one","two"] {
+            std.sys.Fs.make_dir_all("$home/$name")?
+            let folder = std.os.DirFd.open_dir("$home/$name")?
+            defer folder.close_quiet()
+            std.os.fchmod(folder.raw_fd(),0o700)?
+        }
+        // A profile may not lie in a folder the server is opened in.
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let place = "${temporary_prefix()}oc-profile-${std.path.file_name(home)?}"
+        std.sys.Fs.rename("$home/profile",place)?
+        defer { let _ = try std.sys.Fs.rename(place,"$home/profile") }
+        let profile = private_directory(place)
+        let state = private_directory("$home/state")
+        let dir = std.os.DirFd.open_dir(profile.path)?
+        defer dir.close_quiet()
+        let _ = release_fixture("$home/source","1.0.0","")?
+        let data = directory_package("$home/source") ?? fail std.NotFound {}
+        let pin = stage_package(profile.path,data,"") ?? fail std.NotFound {}
+
+        let first = profile_launch(profile,state,"$home/one","g1")
+        first.guest_sources = inputs(dir,first) ?? fail std.NotFound {}
+        let lease = profile_lease(first)
+        let c = profile_catalog(first)
+        c.rows.push(LocalGuest { pin, original: "$home/source", approved: true, storage: "00000000-0000-4000-8000-000000000001" })
+        let made = import_combined(c,first,dir,"legacy","",lease) ?? fail std.NotFound {}
+        assert guest_write(dir,first,"",file_text(made))
+
+        // Another project, the home folder that contains the state, and a new writer.
+        for (root,generation) in [("$home/two","g2"),(home.clone(),"g3"),("$home/one","g4")] {
+            let a = profile_launch(profile,state,root,generation)
+            a.guest_sources = inputs(dir,a) ?? fail std.NotFound {}
+            let raw = result_raw(dir,COMBINED) ?? fail std.NotFound {}
+            let next = profile_catalog(a)
+            assert guest_restore(mut next,a,dir,raw,profile_lease(a))
+            assert next.rows.len() == 1 && next.rows[0].approved
+            assert combined(result_raw(dir,COMBINED) ?? "",a,profile_lease(a)).is_some()
+        }
+
+        let a = profile_launch(profile,state,"$home/one","g5")
+        a.guest_sources = inputs(dir,a) ?? fail std.NotFound {}
+        let raw = result_raw(dir,COMBINED) ?? fail std.NotFound {}
+        let older = raw.replace("\"g4\"","\"g0\"")
+        assert older != raw && checkpoint(dir,a,COMBINED,raw,older)
+        let restored = profile_catalog(a)
+        assert guest_restore(mut restored,a,dir,older,profile_lease(a))
+        assert restored.rows.len() == 1 && !restored.rows[0].approved
+        assert restored.rows[0].storage == "00000000-0000-4000-8000-000000000001"
+        let again = profile_catalog(a)
+        assert guest_restore(mut again,a,dir,result_raw(dir,COMBINED) ?? "",profile_lease(a))
+        assert !again.rows[0].approved
+    }
+}

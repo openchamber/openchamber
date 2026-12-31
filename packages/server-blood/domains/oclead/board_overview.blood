@@ -1,0 +1,179 @@
+namespace oclead
+
+priv fn sync_quota(db: ocorchestrator.Db, owner: str) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let cursor = db.all("SELECT cursor FROM lead_quota_cursors WHERE owner=?",[.Text(owner.clone())])?
+    let after: u64 = 0
+    if !cursor.is_empty() {
+        let .Integer(seq) = cursor[0][0] else { fail .Invalid }
+        after = seq.to_u64()
+    }
+    loop {
+        let events = ocwatch.read_quota(db,owner,after)?
+        if events.is_empty() { break }
+        for item in events {
+            if count(item,"seq") <= after { fail .Invalid }
+            after = count(item,"seq")
+            let id = "quota:${text(item,"id")}"
+            let body = put(put(put(item,"id",.Str(id.clone())),"source",.Str("quota")),"text",.Str(cut(text(item,"text"),1000)))
+            db.run("INSERT OR IGNORE INTO lead_facts(owner,id,body) VALUES(?,?,?)",[.Text(owner.clone()),.Text(id),.Text(body.encode())])?
+        }
+        db.run("INSERT OR REPLACE INTO lead_quota_cursors(owner,cursor) VALUES(?,?)",[.Text(owner.clone()),.Integer(after.to_i64())])?
+        if events.len() < 40 { break }
+    }
+}
+
+priv fn record_pool(db: ocorchestrator.Db, owner: str, pool: std.json.Value, now: u64)
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let id = text(pool,"poolId")
+    let key = "pool:$id:${count(pool,"revision")}"
+    let title = if text(pool,"title") == "" { text(pool,"goal") } else { text(pool,"title") }
+    let queue = std.json.object()
+    for k in ["done","total","running","blocked"] { queue.push(k,field(pool,k)) }
+    let detail = "${count(pool,"done")}/${count(pool,"total")} done, ${count(pool,"running")} running, ${count(pool,"blocked")} blocked"
+    let fact = "{\"id\":${quoted(key)},\"source\":\"pool\",\"poolId\":${quoted(id)},\"at\":$now,\"title\":${quoted(title)},\"state\":${field(pool,"state").encode()},\"queue\":${queue.finish().encode()},\"text\":${quoted(detail)}}"
+    db.run("INSERT INTO lead_pool_rows(owner,id,body) VALUES(?,?,?) ON CONFLICT(owner,id) DO UPDATE SET body=excluded.body WHERE body<>excluded.body",
+        [.Text(owner.clone()),.Text(id),.Text(pool.encode())])?
+    if db.scalar("SELECT changes()")? == 1 {
+        db.run("INSERT OR IGNORE INTO lead_facts(owner,id,body) VALUES(?,?,?)",[.Text(owner.clone()),.Text(key),.Text(fact)])?
+    }
+}
+
+pub fn board_overview(db: ocorchestrator.Db, s: Scope, directory: str, input: std.json.Value) -> Reply
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    overview(db,s,directory,input,.Null,.Null,.Null,false) { _ => error(503,"Unavailable") }?
+}
+
+pub fn overview(db: ocorchestrator.Db, s: Scope, directory: str, input: std.json.Value, session: std.json.Value,
+    roster: std.json.Value, runs: std.json.Value, refresh: bool, io: Request -> Reply) -> Reply
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if !s.authorized || s.caller != "user" || s.session == "" || text(input,"sessionId") != s.session {
+        return error(403,"Owner required")
+    }
+    if has(input,"directionId") { return error(404,"Direction unavailable") }
+    let before = if has(input,"before") { count(input,"before") } else { 9007199254740991 }
+    let history = parsed(page(db,s.session,before,false,"")?)
+    if has(input,"before") { return ok(history) }
+    recap_schema(db)?
+    let snap = Snapshot {}
+    if language_name(text(input,"locale")) != "" { snap.language = text(input,"locale") }
+    capture(mut snap,session)
+    let pools: Vec<std.json.Value> = []
+    let list: Vec<Work> = []
+    let sources: Map<str,std.json.Value> = Map.new()
+    for row in db.all("SELECT id,body FROM pools WHERE owner=? ORDER BY rowid DESC",[.Text(s.session.clone())])? {
+        let id = string_cell(row,0)?
+        let .Text(raw) = row[1] else { snap.stale = true; continue }
+        let .Some(pool) = ocsquad.decode_pool(id,s.session,raw) else { snap.stale = true; continue }
+        if text(pool,"directory") != directory { continue }
+        let projection = ocsquad.projection(pool,false)
+        if has(pool,"closedAt") {
+            snap.tasks += count(projection,"done")
+            if text(pool,"state") == "done" && text(projection,"outcome") != "fail" && text(projection,"outcome") != "partial" { snap.closed += 1 }
+        } else {
+            let w = squad_work(pool,Set.new(),Set.new(),false)
+            sources.insert(w.id.clone(),pool.clone())
+            list.push(move w)
+        }
+        pools.push(move projection)
+    }
+    for i in 0..pools.len() {
+        let pool = pools[pools.len()-1-i]
+        db.transaction { conn => try record_pool(conn,s.session,pool,s.now) }?
+    }
+    if (try db.transaction { conn => try sync_quota(conn,s.session) }).is_err() { snap.stale = true }
+    let members = team(db,s) { _ => ok(roster) } ?? error(503,"Roster unavailable")
+    if !flag(members.body,"complete") || !runs.is_array() { snap.stale = true }
+    for m in rows(field(members.body,"members")) {
+        let w = board_member(db,s,m,"",.Null)?
+        let report = field(m,"lastReport")
+        let said = ""
+        if has(m,"providerStall") {
+            w.state = "stopped"
+            w.since = count(field(m,"providerStall"),"since")
+            w.cause = "silent"
+            w.why = "stalled-on-provider"
+        } else if w.held { w.why = "waits for an answer or an approval in its session" }
+        else if w.cause == "noResult" {
+            if report.is_null() || count(report,"at") < count(m,"assignedAt") { w.cause = "idle" }
+            else if text(report,"state") == "waiting" { said = text(report,"summary") }
+            else { w.why = "ended its turn without a result" }
+        } else if text(report,"state") == "error" { w.why = "failed without a report" }
+        else if w.state == "submitted" || w.state == "stopped" || w.state == "needs decision" { said = text(report,"summary") }
+        let at = std.num.max(count(report,"at"),count(m,"assignedAt"))
+        sources.insert(w.id.clone(),put(put(.Null,"said",.Str(said)),"at",number(at)))
+        list.push(move w)
+    }
+    for run in rows(runs) {
+        let w = run_work(run)
+        let source = put(.Null,"at",field(run,"endedAt"))
+        if text(run,"state") == "completed" { source = put(source,"summary",field(run,"resultPreview")) }
+        if w.state == "working" { source = put(source,"said",field(run,"currentPhase")) }
+        if w.state == "dropped" || w.state == "stopped" { source = put(source,"said",field(run,"error")) }
+        sources.insert(w.id.clone(),source)
+        list.push(move w)
+    }
+    let _ = judge(db,s,mut list,[],!snap.stale)?
+    for w in list {
+        let source = sources.lookup(w.id) ?? .Null
+        let result = if w.kind == "squad" { squad_result(source) } else { source.clone() }
+        snap.work.push(work_fact(w,s.now,source,result))
+    }
+    let facts: Vec<std.json.Value> = []
+    let latest = field(history,"decisions").at(0) ?? .Null
+    snap.sequence = count(latest,"sequence")
+    let updated = count(latest,"at")
+    for row in db.all("SELECT body,max(sequence) OVER () FROM lead_facts WHERE owner=? ORDER BY json_extract(body,'$.at') DESC,sequence DESC LIMIT 40",[.Text(s.session.clone())])? {
+        let item = std.json.Value.parse(string_cell(row,0)?) ?? fail .Invalid
+        let .Integer(seq) = row[1] else { fail .Invalid }
+        snap.through = seq.to_u64()
+        updated = std.num.max(updated,count(item,"at"))
+        facts.push(put(item,"text",.Str(report_text(item))))
+    }
+    let summary = saved_recap(db,s.session)?
+    // A reappointed Lead starts a new generation even if the previous
+    // session cleanup did not reach the journal.
+    let appointed = count(lead_of(session),"at")
+    if !summary.is_null() && count(summary,"attempted") < appointed && count(summary,"summaryAt") < appointed {
+        db.run("DELETE FROM lead_summaries WHERE owner=? AND attempted<? AND coalesce(generated,0)<?",
+            [.Text(s.session.clone()),.Integer(appointed.to_i64()),.Integer(appointed.to_i64())])?
+        summary = saved_recap(db,s.session)?
+    }
+    let key = basis(snap)
+    let f = filters()?
+    if refresh && directory != "" && text(session,"id") == s.session && marked(session) {
+        summarize(db,f,s,snap,summary,key,needs_repair(f,summary),io)?
+        summary = saved_recap(db,s.session)?
+        // Join a concurrent refresh without holding a transaction or
+        // starting a second generation for the same owner.
+        let now = s.now
+        let flight = field(summary,"flight")
+        while running(summary,now) && field(summary,"flight") == flight {
+            let joined = get(io,"join",s.session)
+            let tick = joined.body.as_u64() ?? return error(503,"Refresh cancelled")
+            if tick <= now { return error(503,"Refresh cancelled") }
+            now = tick
+            summary = saved_recap(db,s.session)?
+        }
+    }
+    let repair = needs_repair(f,summary)
+    let busy = running(summary,s.now)
+    let pending = needed(snap,summary,key,repair)
+    let options = db.all("SELECT json_object('enabled',enabled,'error',error,'lastReviewAt',lastReview) FROM lead_strategy WHERE owner=?",[.Text(s.session.clone())])?
+    let strategy = if options.is_empty() { std.json.Value.Null } else { parsed(string_cell(options[0],0)?) }
+    let out = std.json.object()
+    out.push("sessionId",.Str(s.session.clone()))
+    out.push("pools",parsed(std.json.encode(pools)))
+    out.push("evidence",if flag(input,"compact") { parsed("[]") } else { parsed(std.json.encode(facts)) })
+    out.push("decisions",field(history,"decisions"))
+    out.push("nextBefore",field(history,"nextBefore"))
+    out.push("summary",.Str(text(summary,"summary")))
+    out.push("summaryAt",field(summary,"summaryAt"))
+    out.push("updatedAt",number(std.num.max(updated,count(summary,"summaryAt"))))
+    out.push("summaryOutdated",.Bool(text(summary,"summary") != "" && (snap.stale || repair || text(summary,"basis") != key)))
+    out.push("stale",.Bool(snap.stale))
+    let status = parsed("{\"running\":$busy,\"needed\":$pending,\"nextAllowedAt\":${field(summary,"nextAllowedAt").encode()},\"error\":${field(summary,"error").encode()}}")
+    if !field(summary,"reason").is_null() { status = put(status,"reason",field(summary,"reason")) }
+    out.push("refresh",status)
+    out.push("strategy",parsed("{\"enabled\":${count(strategy,"enabled") == 1},\"running\":false,\"error\":${field(strategy,"error").encode()},\"lastReviewAt\":${field(strategy,"lastReviewAt").encode()}}"))
+    ok(out.finish())
+}

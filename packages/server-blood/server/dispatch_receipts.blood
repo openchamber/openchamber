@@ -1,0 +1,31 @@
+namespace server
+
+@derive(std.Json)
+priv struct RegistrationReceipts {
+    base: str,
+    file: ResultFile,
+}
+
+// A crash can leave the delta behind after the journal rename. Never apply
+// that delta to a newer cursor or resurrect a retired assignment.
+priv fn registration_snapshot(config: Access, dir: std.os.DirFd, original: str) -> Option<(ResultFile,str)>
+    needs { std.os.Libc } {
+    let file = result_file(config,original)?
+    let raw = result_raw(dir,project_state(config,config.root,RECEIPTS))?
+    if raw.is_empty() { return .Some((move file,"")) }
+    let pending = std.json.decode<RegistrationReceipts>(raw) ?? return .None
+    if pending.base == std.enc.hex_32(std.crypto.sha256(original)) {
+        let delta = result_file(config,std.json.encode(pending.file))?
+        if !file.journal.restore_receipts(delta.journal) { return .None }
+    }
+    .Some((move file,move raw))
+}
+
+priv fn defer_registration(owner: ResultOwner, config: Access, parent: str, child: str, at: u64) -> bool
+    needs { std.sys.Fs, std.os.Libc } {
+    let journal = owner.file.journal.receipts(parent,child,at) ?? return false
+    let file = ResultFile { root: owner.file.root.clone(), runtime: owner.file.runtime.clone(),
+        machine: owner.file.machine.clone(), journal }
+    let receipt = RegistrationReceipts { base: std.enc.hex_32(std.crypto.sha256(owner.original)), file }
+    checkpoint(owner.dir,config,project_state(config,config.root,RECEIPTS),owner.receipts,std.json.encode(receipt))
+}

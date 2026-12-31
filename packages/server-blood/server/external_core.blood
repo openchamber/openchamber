@@ -1,0 +1,87 @@
+namespace server
+
+priv shareable extern service ExternalCore {
+    fn address(input: [u8], mut out: [u8]) -> i32 = "occore_address"
+    fn connect(origin: [u8], local: [u8], password: [u8]) -> i32 = "occore_connect"
+    fn disconnect() = "occore_disconnect"
+}
+
+priv fn managed_address(mut config: Access) -> bool needs { ExternalCore, std.sys.Env, std.sys.Stdio } {
+    if !(std.os.target() is .Linux) || !config.cli_ui || config.external_core { return true }
+    let .Some(raw) = std.sys.Env.var("OPENCHAMBER_OPENCODE_HOSTNAME") else { return true }
+    let data = std.bytes.Bytes.zeroed(64)
+    let n = ExternalCore.address(std.bytes.of_str(raw.trim()), mut data.slice_mut(0,64))
+    if n < 0 { return false }
+    if n == 0 {
+        std.sys.Stdio.eprintln("Invalid OPENCHAMBER_OPENCODE_HOSTNAME, falling back to 127.0.0.1")
+        return true
+    }
+    config.opencode_hostname = std.text.from_utf8_slice(data.view_of()[0..n.to_u64()]) ?? return false
+    true
+}
+
+priv fn managed_allowed(config: Access) -> bool needs { std.sys.Fs, occapabilities.Idna } {
+    let host = config.opencode_hostname.clone()
+    if host.starts_with("127.") || host == "::1" { return true }
+    let .Some(env) = config.policy else { return false }
+    let policy = env.policy()
+    !policy.networkAccessBlocked && policy.policyError.is_none() && !config.ui_password.trim().is_empty()
+}
+
+priv fn managed_transport(config: Access) -> bool {
+    let host = config.opencode_hostname.clone()
+    host != "127.0.0.1" && host != "0.0.0.0" && host != "::"
+}
+
+// The native HTTP, event and attachment clients share one loopback route.
+// Its lifetime is one launch, including a fresh password on every restart.
+priv fn managed_connect(config: Access, mut child: ocprocess.Child) -> bool needs { ExternalCore } {
+    if !(std.os.target() is .Linux) || !managed_transport(config) { return true }
+    let host = config.opencode_hostname.clone()
+    let address = if host.contains(":") { "[$host]" } else { host.clone() }
+    let origin = "http://$address:${child.port()}"
+    let port = ExternalCore.connect(std.bytes.of_str(origin),std.bytes.of_str(opencode_auth(child)),std.bytes.of_str(child.password()))
+    if port <= 0 { return false }
+    child.route(port.to_u16())
+    true
+}
+
+priv fn managed_close(config: Access) needs { ExternalCore } {
+    if (std.os.target() is .Linux) && managed_transport(config) { external_close() }
+}
+
+priv fn docker_launch(config: Access) -> bool needs { std.sys.Env } {
+    config.cli_ui && !config.durable.home.is_empty() && std.sys.Env.var("OPENCHAMBER_DOCKER") == .Some("1")
+}
+
+priv fn external_close() needs { ExternalCore } {
+    if std.os.target() is .Windows { return }
+    ExternalCore.disconnect()
+}
+
+priv fn external_open(mut config: Access) -> bool needs { ExternalCore, std.sys.Env, std.sys.Random, std.sys.Fs, occapabilities.Idna } {
+    if !docker_launch(config) { return true }
+    // The Windows desktop SDK does not include the Docker loopback proxy.
+    if std.os.target() is .Windows { return false }
+    let origin = (std.sys.Env.var("OPENCODE_HOST") ?? "").trim()
+    let skip = std.sys.Env.var("OPENCODE_SKIP_START") == .Some("true") || std.sys.Env.var("OPENCHAMBER_SKIP_OPENCODE_START") == .Some("true")
+    if origin.is_empty() && !skip { return true }
+    if !config.opencode_binary.is_empty() || config.ui_password.is_empty() || config.upstream != 0 ||
+        config.policy.is_none() || tunnel_enterprise(config) { return false }
+    if origin.is_empty() {
+        let port = (std.sys.Env.var("OPENCODE_PORT") ?? "").trim()
+        if !decimal(port) { return false }
+        origin = "http://127.0.0.1:$port"
+    }
+    let password = (std.sys.Env.var("OPENCODE_PASSWORD") ?? "").trim()
+    if password.is_empty() { password = (std.sys.Env.var("OPENCODE_SERVER_PASSWORD") ?? "").trim() }
+    let random = std.sys.Random.bytes(32) ?? return false
+    let auth = "Basic ${std.enc.base64_str(random,.Standard)}"
+    let port = ExternalCore.connect(std.bytes.of_str(origin),std.bytes.of_str(auth),std.bytes.of_str(password))
+    if port <= 0 { return false }
+    config.external_core = true
+    config.external_password = !password.is_empty()
+    config.upstream = port.to_u16()
+    config.upstream_auth = auth
+    true
+}

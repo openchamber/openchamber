@@ -1,0 +1,220 @@
+namespace core
+
+priv fn ms_marks(count: u64) -> str {
+    let marks = Vec.new<str>()
+    for _ in 0..count { marks.push("?") }
+    std.text.join(marks, ", ")
+}
+
+priv fn ms_scope(c: Call, query: u64, mut sql: str, mut params: Vec<u64>) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let directories = folder_rows(c, c.get(query, "directories")?)?
+    if !directories.is_empty() {
+        sql.push(" AND s.directory IN (${ms_marks(directories.len())})")
+        for directory in directories { params.push(directory) }
+    }
+    let role = c.get(query, "role")?
+    if core.napi.js_truthy(c.env, role)? {
+        sql.push(" AND m.role = ?")
+        params.push(role)
+    }
+    let lifecycle = c.get(query, "lifecycle")?
+    if core.napi.js_is(c.env, lifecycle, "active")? { sql.push(" AND s.lifecycle_known = 1 AND s.archived_at IS NULL") }
+    if core.napi.js_is(c.env, lifecycle, "archived")? { sql.push(" AND s.lifecycle_known = 1 AND s.archived_at IS NOT NULL") }
+}
+
+pub fn ms_search(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let query = c.arg(1)
+    let filter = "messages_fts MATCH ?"
+    let params = Vec.new<u64>()
+    params.push(c.get(query, "match")?)
+    let session = c.get(query, "sessionId")?
+    if core.napi.js_truthy(c.env, session)? {
+        filter.push(" AND m.session_id = ?")
+        params.push(session)
+    }
+    ms_scope(c, query, mut filter, mut params)?
+    let newest = core.napi.js_is(c.env, c.get(query, "order")?, "desc")?
+    let before = c.get(query, "before")?
+    if core.napi.js_truthy(c.env, before)? {
+        let op = if newest { "<" } else { ">" }
+        filter.push(" AND (m.created_at $op ? OR (m.created_at = ? AND m.id $op ?))")
+        let time = c.get(before, "createdAt")?
+        params.push(time)
+        params.push(time)
+        params.push(c.get(before, "id")?)
+    }
+    params.push(c.get(query, "limit")?)
+    let direction = if newest { "DESC" } else { "ASC" }
+    ms_all(c, c.arg(0), """
+        SELECT m.id AS rowId, m.message_id AS id, m.session_id AS sessionId, m.role AS role, m.created_at AS createdAt,
+               s.title AS sessionTitle, s.directory AS directory, s.archived_at AS archivedAt, m.text AS text
+        FROM messages_fts
+        JOIN messages m ON m.seq = messages_fts.rowid
+        JOIN sessions s ON s.id = m.session_id
+        WHERE $filter
+        ORDER BY m.created_at $direction, m.id $direction
+        LIMIT ?
+        """, params)?
+}
+
+priv fn ms_new_set(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+}
+
+priv fn ms_scan(c: Call, sql: str, params: Vec<u64>) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let scan = c.object()?
+    c.set(scan, "sql", c.string(sql)?)?
+    c.set(scan, "params", core.napi.js_list(c.env, params)?)?
+    c.set(scan, "seen", ms_new_set(c)?)?
+    scan
+}
+
+pub fn ms_newest(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let query = c.arg(0)
+    let filter = ""
+    let params = Vec.new<u64>()
+    params.push(c.get(query, "match")?)
+    ms_scope(c, query, mut filter, mut params)?
+    let scan = ms_scan(c, """
+        SELECT m.seq, m.session_id AS sessionId, m.created_at AS createdAt
+        FROM messages AS m INDEXED BY messages_by_created
+        JOIN sessions s ON s.id = m.session_id
+        WHERE m.seq IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)$filter
+        ORDER BY m.created_at DESC, m.session_id DESC, m.id DESC
+        """, params)?
+    c.set(scan, "rows", core.napi.js_list(c.env, [])?)?
+    c.set(scan, "sessions", core.napi.js_list(c.env, [])?)?
+    scan
+}
+
+// A session is marked before the cursor check: its older matches must not
+// bring it back on a later page.
+pub fn ms_pick(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let scan = c.arg(0)
+    let row = c.arg(1)
+    let session = c.get(row, "sessionId")?
+    let seq = c.get(row, "seq")?
+    if core.napi.js_type(c.env, session)? == .Undefined || core.napi.js_type(c.env, seq)? == .Undefined {
+        core.napi.js_raise(c.env, "TypeError", "Missing search index key")?
+    }
+    let seen = c.get(scan, "seen")?
+    if folder_has(c, seen, session)? { return c.boolean(false) }
+    let _ = c.method(seen, "add", [session])?
+    if core.napi.js_truthy(c.env, c.call(c.arg(3), c.undefined(), [row])?)? { return c.boolean(false) }
+    let _ = c.method(c.get(scan, "sessions")?, "push", [session])?
+    let count = c.method(c.get(scan, "rows")?, "push", [seq])?
+    c.boolean(core.napi.js_same(c.env, count, c.arg(2))?)
+}
+
+priv fn ms_new_map(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+}
+
+priv fn ms_match_counts(c: Call, db: u64, query: u64, sessions: Vec<u64>) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let params = sessions.clone()
+    params.push(c.get(query, "match")?)
+    let filter = ""
+    let role = c.get(query, "role")?
+    if core.napi.js_truthy(c.env, role)? {
+        filter = " AND m.role = ?"
+        params.push(role)
+    }
+    let counts = ms_new_map(c)?
+    let rows = ms_all(c, db, """
+        SELECT m.session_id AS sessionId, count(DISTINCT m.message_id) AS matchCount
+        FROM messages AS m INDEXED BY messages_by_session
+        WHERE m.session_id IN (${ms_marks(sessions.len())})
+          AND m.seq IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)$filter
+        GROUP BY m.session_id
+        """, params)?
+    for row in folder_rows(c, rows)? {
+        let _ = c.method(counts, "set", [c.get(row, "sessionId")?, c.get(row, "matchCount")?])?
+    }
+    counts
+}
+
+pub fn ms_hits(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let db = c.arg(0)
+    let keys = folder_rows(c, c.get(c.arg(2), "rows")?)?
+    let sessions = folder_rows(c, c.get(c.arg(2), "sessions")?)?
+    if keys.is_empty() { return core.napi.js_list(c.env, [])? }
+    let found = ms_new_map(c)?
+    let rows = ms_all(c, db, """
+        SELECT m.seq, m.id AS rowId, m.message_id AS messageId, m.session_id AS sessionId, m.role, m.created_at AS createdAt, m.text,
+               s.title AS sessionTitle, s.directory, s.archived_at AS archivedAt
+        FROM messages m JOIN sessions s ON s.id = m.session_id
+        WHERE m.seq IN (${ms_marks(keys.len())})
+        """, keys)?
+    for row in folder_rows(c, rows)? {
+        let hit = folder_object(c, "assign", [c.object()?, row])?
+        folder_drop(c, hit, c.string("seq")?)?
+        let _ = c.method(found, "set", [c.get(row, "seq")?, hit])?
+    }
+    let counts = ms_match_counts(c, db, c.arg(1), sessions)?
+    let hits = Vec.new<u64>()
+    for i in 0..keys.len() {
+        let hit = c.method(found, "get", [keys[i]])?
+        if missing_value(c, hit)? { core.napi.js_raise(c.env, "Error", "Missing message in search snapshot")? }
+        c.set(hit, "sessionId", sessions[i])?
+        let count = c.method(counts, "get", [sessions[i]])?
+        c.set(hit, "matchCount", if missing_value(c, count)? { c.number(0.0)? } else { count })?
+        hits.push(hit)
+    }
+    core.napi.js_list(c.env, hits)?
+}
+
+pub fn ms_tally(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let query = c.arg(0)
+    let filter = ""
+    let params = Vec.new<u64>()
+    params.push(c.get(query, "match")?)
+    ms_scope(c, query, mut filter, mut params)?
+    let join = if filter.contains("s.") { " JOIN sessions s ON s.id = m.session_id" } else { "" }
+    params.push(c.number(20000.0)?)
+    let scan = ms_scan(c, """
+        SELECT m.session_id AS sessionId FROM messages_fts JOIN messages m ON m.seq = messages_fts.rowid$join
+        WHERE messages_fts MATCH ?$filter LIMIT ?
+        """, params)?
+    c.set(scan, "count", c.number(0.0)?)?
+    scan
+}
+
+pub fn ms_tally_row(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let scan = c.arg(0)
+    let session = c.get(c.arg(1), "sessionId")?
+    if core.napi.js_type(c.env, session)? == .Undefined { core.napi.js_raise(c.env, "TypeError", "Missing sessionId column in search index")? }
+    c.set(scan, "count", c.number(delta_count(c, scan, "count")? + 1.0)?)?
+    let _ = c.method(c.get(scan, "seen")?, "add", [session])?
+    c.undefined()
+}
+
+// Exact totals need every match, so a scan that reached its cap reports none.
+pub fn ms_totals(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let scan = c.arg(1)
+    if delta_count(c, scan, "count")? >= 20000.0 { return c.null() }
+    let seen = c.get(scan, "seen")?
+    for session in folder_rows(c, c.arg(2))? { let _ = c.method(seen, "delete", [session])? }
+    let ids = folder_rows(c, c.method(core.napi.js_global(c.env, "Array")?, "from", [seen])?)?
+    let folders = c.object()?
+    let text = core.napi.js_global(c.env, "String")?
+    let at: u64 = 0
+    while at < ids.len() {
+        let end = std.num.min(at + 500, ids.len())
+        let rows = ms_all(c, c.arg(0), "SELECT directory FROM sessions WHERE id IN (${ms_marks(end - at)})", ids.slice(at, end))?
+        for row in folder_rows(c, rows)? {
+            let folder = c.text(c.call(text, c.undefined(), [c.get(row, "directory")?])?)?
+            let count = c.get(folders, folder)?
+            let next = match core.napi.js_type(c.env, count)? {
+                .Undefined | .Null => c.number(1.0)?,
+                .Number => c.number(core.napi.js_f64(c.env, count)? + 1.0)?,
+                _ => c.method(c.call(text, c.undefined(), [count])?, "concat", [c.string("1")?])?,
+            }
+            c.set(folders, folder, next)?
+        }
+        at = end
+    }
+    let totals = c.object()?
+    c.set(totals, "sessions", c.get(seen, "size")?)?
+    c.set(totals, "byDirectory", folders)?
+    totals
+}

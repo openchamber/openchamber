@@ -51,6 +51,20 @@ describe('useUIStore preview file tabs', () => {
     }
   });
 
+  test("a pinned chat's file keeps that chat's folder, and stays open there while another panel shows it", () => {
+    const path = '/chat/notes.md';
+    const openPaths = () => useFilesViewTabsStore.getState().byRoot['/chat']?.openPaths ?? [];
+    useFilesViewTabsStore.getState().addOpenPath('/chat', path);
+    for (const panel of ['/repo', '/other']) {
+      useUIStore.getState().openContextFile(panel, path, { targetDirectory: '/chat' });
+      expect(getContextPanelTabs(panel).map((tab) => tab.targetDirectory)).toEqual(['/chat']);
+    }
+    useUIStore.getState().closeContextFile('/repo', path);
+    expect(openPaths()).toEqual([path]);
+    useUIStore.getState().closeContextFile('/other', path);
+    expect(openPaths()).toEqual([]);
+  });
+
   test('a preview replaces the previous preview in its slot instead of adding a tab', () => {
     const store = useUIStore.getState();
     store.openContextFile('/repo', '/repo/kept.ts');

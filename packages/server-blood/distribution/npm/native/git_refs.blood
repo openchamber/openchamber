@@ -1,0 +1,74 @@
+namespace core
+
+pub fn git_unborn(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.object()?
+    c.set(state, "run", c.arg(0))?
+    c.set(state, "target", c.arg(1))?
+    let args = core.napi.js_list(c.env, [c.string("rev-parse")?, c.string("--verify")?, c.string("--quiet")?, c.string("HEAD")?])?
+    let pending = c.call(c.arg(0), c.undefined(), [args])?
+    let promise = c.method(core.napi.js_global(c.env, "Promise")?, "resolve", [pending])?
+    c.method(promise, "then", [c.closure("git.afterHead", state)?])?
+}
+
+pub fn git_after_head(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_same(c.env, c.get(c.arg(0), "exitCode")?, c.number(1.0)?)? { return c.boolean(false) }
+    let state = c.receiver()
+    let args = core.napi.js_list(c.env, [c.string("symbolic-ref")?, c.string("--quiet")?, c.string("HEAD")?])?
+    let pending = c.call(c.get(state, "run")?, c.undefined(), [args])?
+    let promise = c.method(core.napi.js_global(c.env, "Promise")?, "resolve", [pending])?
+    c.method(promise, "then", [c.closure("git.afterSymbolic", state)?])?
+}
+
+pub fn git_after_symbolic(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, c.get(c.arg(0), "success")?)? { return c.boolean(false) }
+    let name = c.text(c.method(c.get(c.arg(0), "stdout")?, "trim", [])?)?
+    let target = c.get(c.receiver(), "target")?
+    if !core.napi.js_truthy(c.env, target)? || core.napi.js_is(c.env, target, "HEAD")? ||
+        core.napi.js_is(c.env, target, name)? { return c.boolean(true) }
+    c.boolean(name.starts_with("refs/heads/") && core.napi.js_is(c.env, target, name[11..name.len()].clone())?)
+}
+
+pub fn git_upstreams(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let branches = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    for line in c.text(c.arg(0))?.replace("\r\n", "\n").split("\n") {
+        let fields = line.split(" ")
+        if fields.len() > 1 && fields[0].starts_with("refs/heads/") && !fields[1].is_empty() {
+            c.method(branches, "add", [c.string(fields[0][11..fields[0].len()].clone())?])?
+        }
+    }
+    branches
+}
+
+pub fn git_remote_list(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let fetches = Map.new<str, str>()
+    let pushes = Map.new<str, str>()
+    for line in c.text(c.arg(1))?.split("\n") {
+        let tab = line.find("\t") ?? 0
+        if tab == 0 { continue }
+        let name = line[0..tab].clone()
+        let url = line[tab+1..line.len()].clone()
+        let fetch = url.split(" (fetch)")
+        let push = url.split(" (push)")
+        if fetch.len() == 1 && push.len() == 1 { continue }
+        let left = std.text.join(fetch.slice(0, fetch.len()-1), " (fetch)")
+        let right = std.text.join(push.slice(0, push.len()-1), " (push)")
+        if push.len() == 1 || (fetch.len() > 1 && left.len() > right.len()) {
+            if !fetches.contains(name) { fetches.insert(name.clone(), left.clone()) }
+        } else if !pushes.contains(name) { pushes.insert(name.clone(), right.clone()) }
+    }
+    let items: Vec<u64> = []
+    let names = c.arg(0)
+    for index in 0..core.napi.js_len(c.env, names)? {
+        let value = core.napi.js_at(c.env, names, index)?
+        if core.napi.js_type(c.env, value)? is .Text {
+            let name = c.text(value)?
+            let .Some(url) = fetches.lookup(name) else { continue }
+            let row = c.object()?
+            c.set(row, "name", value)?
+            c.set(row, "fetchUrl", c.string(url)?)?
+            c.set(row, "pushUrl", c.string(pushes.get(name) ?? url.clone())?)?
+            items.push(row)
+        }
+    }
+    core.napi.js_list(c.env, items)?
+}

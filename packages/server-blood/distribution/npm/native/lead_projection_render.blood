@@ -1,0 +1,156 @@
+namespace core
+
+priv fn projection_advance(c: Call, row: u64, elapsed: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let copy_row = delta_copy(c, row)?
+    let stats = delta_copy(c, c.get(row, "stats")?)?
+    c.set(stats, "activeMs", c.number(c.lead_num(stats, "activeMs")? + elapsed)?)?
+    c.set(copy_row, "stats", stats)?
+    copy_row
+}
+
+priv fn projection_row(c: Call, frame: u64, item: u64, compact: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = c.get(frame, "data")?
+    let id = c.get(item, "id")?
+    let now = c.get(frame, "now")?
+    let pools = c.get(c.lead_at(c.get(data, "membership")?, id)?, "pools")?
+    let work = c.lead_invoke(data, "history", [item, pools, c.get(frame, "intervalsOf")?, c.arg(4), now, c.arg(6)])?
+    let scoped = c.get(work, "scoped")?
+    let _ = c.method(c.get(data, "dependencies")?, "track", [id, c.method(scoped, "keys", [])?])?
+    let prompts = Vec.new<u64>()
+    for report in draft_items(c, work, "reports")? {
+        let slash = core.napi.js_f64(c.env, c.method(report, "lastIndexOf", [c.string("/")?])?)?
+        prompts.push(c.method(report, "slice", [c.number(slash + 1.0)?])?)
+    }
+    let _ = c.method(c.get(data, "promptLinks")?, "track", [id, core.napi.js_list(c.env, prompts)?])?
+    let _ = c.method(c.get(data, "activityLinks")?, "track", [id, c.get(work, "sensitive")?])?
+    let keys = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [pools])?
+    for key in team_keys(c, scoped)? { c.lead_add(keys, key)? }
+    let details = projection_scope(c, frame, keys, item, work)?
+    let row = draft_pick(c, item, ["id", "title", "goal", "line"])?
+    c.set(row, "goal", roster_nullable(c, item, "goal")?)?
+    c.set(row, "state", c.string(if missing_value(c, c.get(item, "closedAt")?)? { "active" } else { "closed" })?)?
+    for field in ["closedAt", "updatedAt", "results"] { c.set(row, field, c.get(item, field)?)? }
+    c.set(row, "stats", c.get(details, "stats")?)?
+    let timer = c.lead_dict(["at", "advances", "expires"], [now, c.get(work, "advances")?, c.get(work, "expires")?])?
+    if compact {
+        let ticking = c.get(data, "ticking")?
+        if c.lead_flag(work, "advances")? || c.lead_num(work, "expires")? < core.napi.js_f64(c.env, core.napi.js_global(c.env, "Infinity")?)? { c.lead_put(ticking, id, timer)? }
+        else { c.lead_delete(ticking, id)? }
+        let sessions = Vec.new<u64>()
+        for entry in draft_items(c, details, "sessions")? { sessions.push(draft_pick(c, entry, ["sessionId", "title", "machineId"])?) }
+        c.set(row, "poolIds", c.get(item, "poolIds")?)?
+        c.set(row, "sessions", core.napi.js_list(c.env, sessions)?)?
+        return row
+    }
+    c.set(row, "pools", c.get(details, "pools")?)?
+    c.set(row, "sessions", c.get(details, "sessions")?)?
+    let selection = c.lead_dict(["id", "citations", "reports", "members", "pools"], [id, c.get(item, "reportIds")?, c.get(work, "reports")?, pools, c.get(item, "poolIds")?])?
+    let _ = c.method(c.get(frame, "selections")?, "push", [selection])?
+    let remote = for key in team_keys(c, c.get(work, "waits")?)? { if c.text(key)?.contains(":") { break true } } else { false }
+    if !remote && c.lead_flag(frame, "target")? {
+        c.set(timer, "direction", row)?
+        c.set(frame, "detail", timer)?
+    }
+    row
+}
+
+priv fn projection_refresh(c: Call, data: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let history = c.get(data, "history")?
+    let prompts = c.get(data, "prompts")?
+    for member in c.lead_iter(c.get(data, "superseded")?)? {
+        let _ = c.method(history, "refresh", [member])?
+        projection_invalidate(c, data, "dependencies", member)?
+    }
+    for id in team_keys(c, prompts)? {
+        let member = c.lead_at(prompts, id)?
+        let added = c.method(history, "refresh", [member, id])?
+        if c.lead_flag(added, "direction")? { c.lead_add(c.get(data, "dirty")?, c.get(added, "direction")?)? }
+        projection_invalidate(c, data, "dependencies", member)?
+        projection_invalidate(c, data, "promptLinks", id)?
+    }
+    for id in c.lead_iter(c.get(data, "reports")?)? {
+        let prompt = c.method(history, "report", [id])?
+        if c.lead_truth(prompt)? { projection_invalidate(c, data, "promptLinks", prompt)? }
+    }
+    for key in ["superseded", "prompts", "reports"] { let _ = c.method(c.get(data, key)?, "clear", [])? }
+    for key in c.lead_iter(c.get(data, "changed")?)? {
+        let _ = c.method(c.get(data, "intervals")?, "refresh", [key])?
+        projection_invalidate(c, data, "activityLinks", key)?
+    }
+}
+
+priv fn projection_compact(c: Call, frame: u64, data: u64, previous: u64, stats: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ticking = c.get(data, "ticking")?
+    let dirty = c.get(data, "dirty")?
+    let now = c.lead_num(frame, "now")?
+    let offsets = c.get(data, "offsets")?
+    for id in team_keys(c, ticking)? {
+        let timer = c.lead_at(ticking, id)?
+        if now >= c.lead_num(timer, "expires")? || now < c.lead_num(timer, "at")? { c.lead_add(dirty, id)? }
+    }
+    let rows = event_field(c, previous, "rows")?
+    if !c.lead_truth(previous)? {
+        let values = Vec.new<u64>()
+        for item in draft_items(c, data, "ordered")? { values.push(projection_row(c, frame, item, true)?) }
+        rows = core.napi.js_list(c.env, values)?
+    } else if c.lead_flag(dirty, "size")? {
+        rows = c.method(rows, "slice", [])?
+        for id in c.lead_iter(dirty)? {
+            let item = c.lead_at(c.get(data, "records")?, id)?
+            if c.lead_truth(item)? && c.lead_has(offsets, id)? {
+                let index = c.lead_at(offsets, id)?
+                let _ = c.method(rows, "splice", [index, c.number(1.0)?, projection_row(c, frame, item, true)?])?
+            }
+        }
+    }
+    let directions = if c.lead_flag(ticking, "size")? { c.method(rows, "slice", [])? } else { rows }
+    for id in team_keys(c, ticking)? {
+        let timer = c.lead_at(ticking, id)?
+        if !c.lead_flag(timer, "advances")? || !c.lead_has(offsets, id)? { continue }
+        let index = c.lead_at(offsets, id)?
+        let row = c.method(rows, "at", [index])?
+        if c.lead_truth(row)? { let _ = c.method(directions, "splice", [index, c.number(1.0)?, projection_advance(c, row, now - c.lead_num(timer, "at")?)?])? }
+    }
+    let _ = c.method(dirty, "clear", [])?
+    let memo = c.lead_dict(["rows", "aggregate"], [rows, stats])?
+    c.lead_dict(["directions", "stats", "memo"], [directions, stats, memo])?
+}
+
+priv fn projection_render(c: Call, state: u64, data: u64, previous: u64, target: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let now = lead_now(c)?
+    projection_refresh(c, data)?
+    let frame = c.method(c.get(data, "intervals")?, "snapshot", [c.arg(4), now])?
+    c.set(frame, "state", state)?
+    c.set(frame, "data", data)?
+    c.set(frame, "now", now)?
+    c.set(frame, "target", target)?
+    let stats = if c.lead_truth(previous)? && !c.lead_flag(data, "usageDirty")? {
+        projection_activity(c, data, c.get(previous, "aggregate")?, c.get(frame, "timed")?)?
+    } else {
+        let keys = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [c.method(c.get(data, "workers")?, "keys", [])?])?
+        c.get(projection_scope(c, frame, keys, c.undefined(), c.undefined())?, "stats")?
+    }
+    let _ = c.method(c.get(data, "changed")?, "clear", [])?
+    c.set(data, "usageDirty", c.boolean(false))?
+    if c.lead_flag(c.arg(8), "compact")? && !c.lead_truth(target)? { return projection_compact(c, frame, data, previous, stats)? }
+    let selections = core.napi.js_list(c.env, [])?
+    c.set(frame, "selections", selections)?
+    let rows = Vec.new<u64>()
+    let ids = Vec.new<u64>()
+    for item in draft_items(c, data, "ordered")? {
+        let id = c.get(item, "id")?
+        if c.lead_truth(target)? && !c.lead_same(target, id)? { continue }
+        rows.push(projection_row(c, frame, item, false)?)
+        ids.push(id)
+    }
+    let journal = c.get(state, "journal")?
+    let evidence = c.lead_invoke(c.get(state, "api")?, "directionEvidence", [journal, c.arg(0), selections])?
+    let decisions = c.method(journal, "directionPages", [c.arg(0), core.napi.js_list(c.env, ids)?])?
+    for row in rows {
+        let id = c.get(row, "id")?
+        c.set(row, "evidence", index_default(c, c.lead_at(evidence, id)?, core.napi.js_list(c.env, [])?)?)?
+        c.set(row, "decisions", index_default(c, c.lead_at(decisions, id)?, core.napi.js_list(c.env, [])?)?)?
+    }
+    let memo = if c.lead_truth(previous)? { c.lead_dict(["rows", "aggregate"], [c.get(previous, "rows")?, stats])? } else { c.undefined() }
+    c.lead_dict(["directions", "stats", "memo", "detail"], [core.napi.js_list(c.env, rows)?, stats, memo, c.get(frame, "detail")?])?
+}

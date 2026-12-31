@@ -1,0 +1,28 @@
+namespace server
+
+// Only the server inside the space has a complete session and wait snapshot.
+// Its exit code describes the stop. It never authorizes a Docker operation.
+priv fn place_idle_exit(pair: std.json.Value) -> bool {
+    let state = (pair.get("container") ?? .Null).get("State") ?? return false
+    if field_text(state,"Status") != "exited" || (state.get("Running") ?? .Null) != .Bool(false) ||
+        (state.get("ExitCode") ?? .Null).as_u64() != .Some(75) { return false }
+    for key in ["Restarting","Paused","Dead","OOMKilled"] {
+        if (state.get(key) ?? .Bool(false)) != .Bool(false) { return false }
+    }
+    true
+}
+
+priv fn place_idle_finish(info: std.json.Value, serial: u64, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta) -> Option<std.json.Value>
+    needs { SpaceIO, std.os.Libc, std.sys.Fs, std.sys.Clock } {
+    let pair = place_pair(info,serial)?
+    if !place_idle_exit(pair) || !valid_profile(config) || !git_current(config) || !call_live(pages,meta) { return .None }
+    if !place_state(pair,false,true) && !place_state(pair,false,false) { return .None }
+    SpaceIO.revoke(0)
+    if place_state(pair,false,true) && !place_step(serial,"stopGate") { return .None }
+    // A failed save can be retried on the next list even if the gate is down.
+    let after = place_pair(info,serial)?
+    if !place_idle_exit(after) || !place_state(after,false,false) || !valid_profile(config) ||
+        !git_current(config) || !call_live(pages,meta) || !place_step(serial,"stopped") { return .None }
+    .Some(move after)
+}

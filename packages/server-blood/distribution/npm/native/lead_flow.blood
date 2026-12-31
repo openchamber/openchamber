@@ -1,0 +1,36 @@
+namespace core
+
+// Keep only JS objects across promise boundaries. Each continuation holds its
+// own phase so a nested or concurrent operation cannot redirect the caller.
+priv fn lead_step(c: Call, frame: u64, phase: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if phase.is_empty() { return c.undefined() }
+    let target = c.text(c.get(frame, "flow")?)?
+    c.closure(target, c.lead_dict(["frame", "phase"], [frame, c.string(phase)?])?)?
+}
+
+priv fn lead_next(c: Call, frame: u64, value: u64, phase: str, failure: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let promise = c.method(core.napi.js_global(c.env, "Promise")?, "resolve", [value])?
+    c.method(promise, "then", [lead_step(c, frame, phase)?, lead_step(c, frame, failure)?])?
+}
+
+priv fn lead_invoke_optional(c: Call, deps: u64, key: str, args: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let fn_value = c.get(deps, key)?
+    if missing_value(c, fn_value)? { return c.undefined() }
+    c.call(fn_value, c.undefined(), args)?
+}
+
+priv fn lead_kind(c: Call, obj: u64, key: str, expected: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is(c.env, event_field(c, obj, key)?, expected)?
+}
+
+priv fn lead_new(c: Call, name: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_new(c.env, core.napi.js_global(c.env, name)?, [])?
+}
+
+priv fn lead_now(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(core.napi.js_global(c.env, "Date")?, "now", [])?
+}
+
+priv fn lead_string(c: Call, value: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.text(c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [value])?)?
+}

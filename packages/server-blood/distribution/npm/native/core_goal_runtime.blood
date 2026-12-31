@@ -1,0 +1,121 @@
+namespace core
+
+pub fn core_goal_limit(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let n = stream_number(c, c.arg(0), 0.0)?
+    if n >= 1.0 && n <= 200.0 && n == n.floor() { return c.arg(0) }
+    c.number(20.0)?
+}
+
+pub fn core_goal_parse(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let meta = event_field(c, c.arg(0), "metadata")?
+    let row = event_field(c, event_field(c, meta, "openchamber")?, "goal")?
+    if !core_record(c, row)? { return c.null() }
+    let id = goal_string(c, c.get(row, "id")?)?
+    let status = goal_string(c, c.get(row, "status")?)?
+    match c.text(status)? {
+        "active" | "paused" | "blocked" | "budgetLimited" | "complete" => {},
+        _ => return c.null(),
+    }
+    let file = work_on(c, row, "objectiveFile")?
+    let text = c.method(goal_string(c, c.get(row, "objective")?)?, "trim", [])?
+    if !event_text(c, id)? || (!file && !event_text(c, text)?) { return c.null() }
+    let out = c.object()?
+    c.set(out, "id", id)?
+    c.set(out, "objective", c.method(text, "slice", [c.number(0.0)?, c.arg(1)])?)?
+    c.set(out, "objectiveFile", c.boolean(file))?
+    c.set(out, "status", status)?
+    for key in ["tokenBudget", "tokensUsed", "tokensBaseline", "tokensCommitted", "turnsUsed", "auditFailStreak"] {
+        let n = stream_number(c, c.get(row, key)?, 0.0)?
+        c.set(out, key, if n > 0.0 { c.number(n.floor())? } else if key == "tokenBudget" { c.null() } else { c.number(0.0)? })?
+    }
+    let reason = goal_string(c, c.get(row, "statusReason")?)?
+    c.set(out, "statusReason", c.method(reason, "slice", [c.number(0.0)?, c.number(200.0)?])?)?
+    for key in ["evaluationProviderID", "evaluationModelID", "lastAccountedMessageID"] {
+        c.set(out, key, goal_string(c, c.get(row, key)?)?)?
+    }
+    for key in ["createdAt", "updatedAt"] { c.set(out, key, c.number(stream_number(c, c.get(row, key)?, 0.0)?)?)? }
+    out
+}
+
+priv fn goal_final(c: Call, patch: u64, status: str, reason: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.set(patch, "status", c.string(status)?)?
+    c.set(patch, "statusReason", c.method(c.string(reason)?, "slice", [c.number(0.0)?, c.number(200.0)?])?)?
+    if status != "paused" { c.set(patch, "auditFailStreak", c.number(0.0)?)? }
+    patch
+}
+
+pub fn core_goal_decision(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let goal = c.arg(0)
+    let history = c.arg(1)
+    let patch = delta_copy(c, c.get(history, "counts")?)?
+    let resumed = core.napi.js_is(c.env, c.get(goal, "statusReason")?, "resumed")?
+    let name = c.text(c.get(history, "name")?)?
+    let aborted = name == "aborted" || name == "MessageAbortedError"
+    let truncated = work_on(c, history, "length")?
+    if aborted && !resumed { return goal_final(c, patch, "paused", "paused after abort")? }
+    if !aborted && !truncated && work_on(c, history, "error")? {
+        return goal_final(c, patch, "blocked", if name.is_empty() { "assistant turn failed" } else { name })?
+    }
+    let limit = c.get(goal, "tokenBudget")?
+    if !missing_value(c, limit)? && delta_count(c, patch, "tokensUsed")? >= core.napi.js_f64(c.env, limit)? {
+        return goal_final(c, patch, "budgetLimited", "token budget reached")?
+    }
+    if delta_count(c, goal, "turnsUsed")? >= core.napi.js_f64(c.env, c.arg(2))? { return goal_final(c, patch, "blocked", "auto-continuation limit reached")? }
+    if !resumed && work_on(c, history, "repeat")? { return goal_final(c, patch, "blocked", "repeated output truncation")? }
+    let streak = delta_count(c, goal, "auditFailStreak")?
+    if !aborted && !truncated && !work_on(c, history, "summary")? {
+        let audit = c.arg(3)
+        if core.napi.js_type(c.env, audit)? is .Undefined { return c.null() }
+        if missing_value(c, audit)? {
+            streak += 1.0
+            if streak >= 2.0 { return goal_final(c, patch, "blocked", "progress audit unavailable")? }
+        } else {
+            streak = 0.0
+            let verdict = c.text(c.get(audit, "verdict")?)?
+            let model = c.get(audit, "evaluationModelID")?
+            if verdict == "continue" || core.napi.js_type(c.env, model)? != .Undefined {
+                c.set(patch, "evaluationProviderID", index_default(c, c.get(audit, "evaluationProviderID")?, c.string("")?)?)?
+                c.set(patch, "evaluationModelID", if verdict == "continue" { index_default(c, model, c.string("")?)? } else { model })?
+            }
+            if verdict == "complete" { return goal_final(c, patch, "complete", "verified by audit")? }
+            if verdict == "blocked" { return goal_final(c, patch, "blocked", "waiting for user input")? }
+        }
+    }
+    c.set(patch, "auditFailStreak", c.number(streak)?)?
+    c.set(patch, "statusReason", c.string("")?)?
+    patch
+}
+
+pub fn core_goal_jobs(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for item in folder_rows(c, c.arg(0))? {
+        if !missing_value(c, c.arg(1))? {
+            if !core.napi.js_same(c.env, c.get(item, "sessionID")?, c.arg(1))? { continue }
+        } else if !core.napi.js_is(c.env, c.get(item, "kind")?, "shell")? { return c.boolean(true) }
+        if missing_value(c, c.arg(2))? { continue }
+        let start = delta_count(c, item, "startedAt")?
+        if start >= core.napi.js_f64(c.env, c.arg(2))? && core.napi.js_f64(c.env, c.arg(3))? - start < 1800000.0 { return c.boolean(true) }
+    }
+    c.boolean(false)
+}
+
+pub fn core_goal_retry(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let attempt = c.arg(0)
+    let key = c.text(c.arg(1))?
+    let n = delta_count(c, attempt, key)? + 1.0
+    c.set(attempt, key, c.number(n)?)?
+    if n <= 3.0 { return c.number(core.napi.js_f64(c.env, c.arg(2))? * if n == 1.0 { 1.0 } else if n == 2.0 { 2.0 } else { 4.0 })? }
+    let reason = match key {
+        "failures" => "Session could not be read after repeated attempts. Resume to try again.",
+        "replyWaits" => "The last turn left no reply to check. Send a message, or Resume to check again.",
+        _ => "Session activity could not be read after repeated attempts. Resume to try again.",
+    }
+    goal_final(c, c.object()?, "blocked", reason)?
+}
+
+pub fn core_goal_kickoff(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let goal = c.arg(0)
+    if !core.napi.js_is(c.env, event_field(c, goal, "status")?, "active")? { return c.null() }
+    if core.napi.js_is(c.env, c.get(goal, "statusReason")?, "resumed")? { return c.number(250.0)? }
+    if delta_count(c, goal, "turnsUsed")? > 0.0 && !core.napi.js_is_true(c.env, c.arg(2))? { return c.undefined() }
+    c.arg(1)
+}

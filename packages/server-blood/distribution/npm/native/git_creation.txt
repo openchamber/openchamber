@@ -1,0 +1,4 @@
+git.clientAuthority git_client_authority call
+git.changeInput git_change_input call
+git.changeCredential git_change_credential call
+git.enterpriseHead git_enterprise_head call

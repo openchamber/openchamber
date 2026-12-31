@@ -1,0 +1,163 @@
+namespace core
+
+pub fn Call.mq_at(c: Call, key: str, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.get(c.arg(0), key)?, "get", [id])?
+}
+
+pub fn Call.mq_hook(c: Call, key: str, args: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_invoke(c.arg(0), key, args)?
+}
+
+pub fn mq_valid_session(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.arg(0)
+    if !(core.napi.js_type(c.env, value)? is .Text) || !c.mq_match(c.method(value, "trim", [])?, r"^[A-Za-z0-9_-]{4,128}$")? { core.napi.js_raise(c.env, "TypeError", "sessionId is invalid")? }
+    value
+}
+
+pub fn mq_order_ids(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ids = c.arg(0)
+    if !core.napi.js_is_array(c.env, ids)? { core.napi.js_raise(c.env, "TypeError", "itemIds must be a list of ids")? }
+    for id in c.mq_rows(ids)? {
+        if !(core.napi.js_type(c.env, id)? is .Text) || !c.lead_truth(c.method(id, "trim", [])?)? { core.napi.js_raise(c.env, "TypeError", "itemIds must be a list of ids")? }
+    }
+    ids
+}
+
+pub fn mq_replace(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.arg(1)
+    let directory = c.arg(2)
+    let items = c.arg(3)
+    let queues = c.get(c.arg(0), "queues")?
+    let before = c.mq_at("queues", id)?
+    let keep = Set.new<str>()
+    for v in c.mq_rows(items)? { let _ = keep.insert(c.text(c.get(v, "id")?)?) }
+    for old in c.mq_rows(c.mq_read(before, "items")?)? {
+        if c.mq_true(old, "scheduledTask")? && !keep.contains(c.text(c.get(old, "id")?)?) {
+            let status = if c.lead_truth(c.arg(4))? { c.arg(4) } else { c.string("cancelled")? }
+            let _ = c.mq_hook("report", [old, status, c.arg(5)])?
+        }
+    }
+    let _ = c.method(c.get(c.arg(0), "directories")?, "set", [id, directory])?
+    if core.napi.js_len(c.env, items)? == 0 {
+        let _ = c.method(queues, "delete", [id])?
+    } else {
+        if c.lead_same(directory, c.undefined())? { core.napi.js_raise(c.env, "Error", "Message queue directory is missing")? }
+        let _ = c.method(queues, "set", [id, c.lead_dict(["directory", "items"], [directory, items])?])?
+    }
+    c.undefined()
+}
+
+priv fn mq_task_match(c: Call, row: u64, project: u64, task: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = c.get(row, "scheduledTask")?
+    c.lead_truth(data)? && c.lead_same(c.get(data, "projectId")?, project)? && c.lead_same(c.get(data, "taskId")?, task)?
+}
+
+priv fn mq_oldest(c: Call, ids: u64, current: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let oldest = c.undefined()
+    let time: f64 = 0.0
+    for id in c.mq_rows(ids)? {
+        if c.lead_same(id, current)? || c.lead_truth(c.mq_at("sending", id)?)? { continue }
+        let first = core.napi.js_at(c.env, c.get(c.mq_at("queues", id)?, "items")?, 0)?
+        let created = core.napi.js_f64(c.env, c.get(first, "createdAt")?)?
+        if !c.lead_truth(oldest)? || created < time {
+            oldest = id
+            time = created
+        }
+    }
+    oldest
+}
+
+pub fn mq_enqueue(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.arg(1)
+    let key = c.arg(4)
+    let queue = c.mq_at("queues", id)?
+    let items = if c.lead_truth(queue)? { c.get(queue, "items")? } else { core.napi.js_list(c.env, [])? }
+    if c.lead_truth(key)? {
+        let settled = c.method(c.get(c.arg(0), "cancels")?, "settledItemId", [id, key, items])?
+        if !c.lead_same(settled, c.undefined())? {
+            let result = c.mq_hook("current", [id])?
+            c.set(result, "itemId", settled)?
+            return result
+        }
+    }
+    let task = c.get(c.arg(3), "scheduledTask")?
+    let queues = c.get(c.arg(0), "queues")?
+    if c.lead_truth(task)? {
+        for entry in c.mq_rows(c.mq_hook("keys", [])?)? {
+            for row in c.mq_rows(c.get(c.mq_at("queues", entry)?, "items")?)? {
+                if mq_task_match(c, row, c.get(task, "projectId")?, c.get(task, "taskId")?)? { return c.mq_error("task is already queued", "status", 409.0)? }
+            }
+        }
+        if core.napi.js_len(c.env, items)? >= 20 || (!c.lead_truth(queue)? && core.napi.js_f64(c.env, c.get(queues, "size")?)? >= 50.0) { return c.mq_error("message queue is full", "status", 409.0)? }
+    }
+    let item = c.mq_merge(c.mq_hook("newItem", [])?, c.arg(3))?
+    if c.lead_truth(key)? { c.set(item, "clientKey", key)? }
+    let all = c.method(items, "concat", [item])?
+    let _ = c.mq_hook("replace", [id, c.arg(2), c.method(all, "slice", [c.number(-20.0)?])?])?
+    if core.napi.js_f64(c.env, c.get(queues, "size")?)? > 50.0 {
+        let stale = mq_oldest(c, c.mq_hook("keys", [])?, id)?
+        if c.lead_truth(stale)? { let _ = c.mq_hook("forget", [stale, c.boolean(false)])? }
+    }
+    let result = c.mq_hook("commit", [id])?
+    let _ = c.mq_hook("arm", [id])?
+    c.set(result, "itemId", c.get(item, "id")?)?
+    result
+}
+
+priv fn mq_reorder(c: Call, items: u64, order: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let map = Map.new<str, u64>()
+    for item in c.mq_rows(items)? { map.insert(c.text(c.get(item, "id")?)?, item) }
+    let sorted = Vec.new<u64>()
+    let ids = c.mq_rows(order)?
+    for id in ids { if map.remove(c.text(id)?) is .Some(value) { sorted.push(value) } }
+    if map.len() != 0 || sorted.len() != ids.len() { core.napi.js_raise(c.env, "TypeError", "itemIds must list every queued message exactly once")? }
+    core.napi.js_list(c.env, sorted.view_of())?
+}
+
+pub fn mq_edit(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.arg(1)
+    let op = c.text(c.arg(2))?
+    let queue = c.mq_at("queues", id)?
+    let sending = c.mq_at("sending", id)?
+    let items = if c.lead_truth(queue)? { c.get(queue, "items")? } else { core.napi.js_list(c.env, [])? }
+    let target = c.arg(3)
+    if op == "cancel" {
+        let key = c.mq_hook("parseClientKey", [target])?
+        let row = c.method(c.get(c.arg(0), "cancels")?, "cancel", [id, key, items, sending])?
+        if !c.lead_truth(row)? { return c.mq_hook("current", [id])? }
+        target = c.get(row, "id")?
+    }
+    if (op == "take" || op == "remove") && c.lead_same(target, sending)? { return c.mq_error("message is being sent", "status", 409.0)? }
+    if op == "reorder" && c.lead_truth(queue)? {
+        c.set(queue, "items", mq_reorder(c, items, target)?)?
+        return c.mq_hook("commit", [id])?
+    }
+    let removed = Vec.new<u64>()
+    let kept = Vec.new<u64>()
+    for item in c.mq_rows(items)? {
+        let key = c.get(item, "id")?
+        let busy = c.lead_same(sending, key)?
+        let action = c.mq_true(item, "scheduledTask")? || c.mq_true(item, "action")?
+        let drop = match op {
+            "clear" => !busy,
+            "takeAll" => !busy && !action,
+            "scheduled" => mq_task_match(c, item, target, c.arg(4))? && !c.lead_truth(c.method(c.get(c.arg(0), "sends")?, "cancelIfSending", [item, sending])?)?,
+            _ => c.lead_same(key, target)?,
+        }
+        if drop {
+            if op == "take" && action { return c.mq_error("queued actions cannot be taken", "status", 409.0)? }
+            removed.push(item)
+        } else { kept.push(item) }
+    }
+    if op == "take" && removed.is_empty() { return c.mq_error("queued message not found", "status", 404.0)? }
+    let change = !removed.is_empty() || (op == "clear" && c.lead_truth(queue)?)
+    if change {
+        let _ = c.mq_hook("replace", [id, c.get(queue, "directory")?, core.napi.js_list(c.env, kept.view_of())?])?
+        if op == "clear" { let _ = c.mq_hook("disarm", [id])? }
+    }
+    let result = c.mq_hook(if change { "commit" } else { "current" }, [id])?
+    if op == "scheduled" && change { let _ = c.mq_hook("arm", [id])? }
+    if op == "takeAll" { c.set(result, "items", core.napi.js_list(c.env, removed.view_of())?)? }
+    if op == "take" { c.set(result, "item", removed[0])? }
+    result
+}

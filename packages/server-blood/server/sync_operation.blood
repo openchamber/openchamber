@@ -1,0 +1,19 @@
+namespace server
+
+priv fn sync_operation(req: http.Request) -> u32 {
+    let raw = std.text.ascii_lower_str(std.text.from_utf8_slice(req.path()) ?? "")
+    let path = if raw.ends_with("/") { raw[0..raw.len() - 1].clone() } else { raw.clone() }
+    if req.method() == .Get && path == "/api/openchamber-account/sign-ins" { return 370 }
+    if req.method() == .Get && path == "/api/openchamber-account/sync/conflict" { return 371 }
+    if req.method() == .Get && path == "/api/openchamber-account/sync/plan-conflict" { return 372 }
+    if req.method() == .Get && path == "/api/openchamber-account/sync/status" { return 373 }
+    if req.method() == .Post && path == "/api/openchamber-account/sync/confirm-deletes" { return 374 }
+    if req.method() == .Post && path == "/api/openchamber-account/sync/export" { return 375 }
+    if req.method() == .Post && path == "/api/openchamber-account/sync/first-sync" { return 376 }
+    if req.method() == .Post && path == "/api/openchamber-account/sync/now" { return 377 }
+    if req.method() == .Post && path == "/api/openchamber-account/sync/plan-resolve" { return 378 }
+    if req.method() == .Post && path == "/api/openchamber-account/sync/resolve" { return 379 }
+    if req.method() == .Post && path == "/api/openchamber-account/sync/retire" { return 380 }
+    if req.method() == .Put && path == "/api/openchamber-account/sync/kinds" { return 381 }
+    0
+}

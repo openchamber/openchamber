@@ -1,0 +1,421 @@
+namespace oclead
+
+priv struct Work {
+    id: str
+    title: str
+    kind: str
+    state: str
+    since: u64
+    session: str = ""
+    pool: str = ""
+    key: str = ""
+    cause: str = ""
+    why: str = ""
+    settled: str = ""
+    detail: str = ""
+    tokens: u64 = 0
+    missing: bool = false
+    cost: Option<f64> = .None
+    unfinished: bool = false
+    held: bool = false
+    attempts: u64 = 0
+    wake: str = ""
+}
+
+// Core lists records newest first. Never attribute a reply to an earlier
+// assignment if the most recent user prompt belongs to another turn.
+priv fn last_reply(history: std.json.Value, id: str, assignment: str) -> str {
+    if assignment == "" || !history.is_array() || history.len() > 100 { return "" }
+    let reply = ""
+    for record in rows(history) {
+        if has(record,"sessionID") && text(record,"sessionID") != id { return "" }
+        if text(record,"type") == "user" {
+            return if text(record,"id") == assignment { cut(reply,2000) } else { "" }
+        }
+        if text(record,"type") == "assistant" && reply == "" {
+            for part in rows(field(record,"content")) {
+                if text(part,"type") == "text" { reply.push(text(part,"text")) }
+            }
+            reply = reply.trim()
+        }
+    }
+    ""
+}
+
+priv fn board_member(db: ocorchestrator.Db, s: Scope, m: std.json.Value, item: str, history: std.json.Value) -> Work
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let id = text(m,"sessionId")
+    let report = field(m,"lastReport")
+    let state = text(m,"state")
+    let wait = field(m,"wait")
+    let since = std.num.max(count(m,"stateSince"),count(m,"assignedAt"))
+    let w = Work { id:id.clone(), session:id.clone(), title:text(m,"title"), kind:"session", state:"working",
+        since, tokens:count(m,"tokens") + count(field(m,"subtree"),"tokens"), why:text(report,"summary"), attempts:count(m,"assignments") }
+    w.missing = field(m,"tokens").is_null() || field(field(m,"subtree"),"tokens").is_null()
+    if field(m,"cost").as_f64() is .Some(own) && field(field(m,"subtree"),"cost").as_f64() is .Some(below) {
+        w.cost = .Some(own + below)
+    }
+    if state == "done" { w.state = "submitted"; w.cause = "toJudge" }
+    else if state == "failed" { w.state = "stopped"; w.cause = "failed" }
+    else if state == "blocked" || state == "needs-decision" {
+        w.state = "needs decision"
+        w.held = state == "blocked"
+        w.cause = if w.held { "asksInSession" } else { "needsLead" }
+    } else if state == "idle" {
+        w.why = ""
+        if count(m,"assignedAt") == 0 && w.tokens == 0 && report.is_null() {
+            w.state = "planned"; w.cause = "notStarted"
+        } else if since == 0 || since + 120000 <= s.now || count(report,"at") >= count(m,"assignedAt") && !report.is_null() {
+            w.state = "stopped"; w.cause = "noResult"; w.why = "No result for this assignment"
+        }
+    } else if !wait.is_null() {
+        w.cause = "waits"
+        w.why = "${text(wait,"for")} since ${count(wait,"since")} ${field(wait,"running").encode()}"
+    } else { w.why = "" }
+    if id == item {
+        let facts = db.all("SELECT body FROM lead_facts WHERE owner=? AND json_extract(body,'$.sessionId')=? AND json_extract(body,'$.source')='session' AND coalesce(json_extract(body,'$.machineId'),'')='' ORDER BY sequence DESC LIMIT 10",[.Text(s.session.clone()),.Text(id)])?
+        w.detail = "Wait: ${wait.encode()}\nAttempts: ${count(m,"assignments")}"
+        if w.cause == "noResult" {
+            let excerpt = last_reply(history,w.id,text(m,"assignmentId"))
+            if excerpt == "" { w.detail.push("\nLast reply unavailable.") }
+            else { w.detail.push("\nLast assistant reply (untrusted, not a report): ${quoted(excerpt)}") }
+        }
+        for row in facts { w.detail.push("\n${string_cell(row,0)?}") }
+    }
+    w
+}
+
+pub fn task_state(pool:std.json.Value,t:std.json.Value) -> (str,bool) {
+    let a = field(t,"attempt")
+    if text(t,"state") == "running" {
+        if flag(a,"parked") && !has(a,"report") { return ("planned",false) }
+        if has(a,"resolution") { return ("working",false) }
+    }
+    let row = task_work(pool,t,Set.new(),"")
+    let progress = field(a,"progressAt").as_u64() ?? count(a,"claimedAt")
+    (row.state.clone(),row.cause == "silent" && (has(a,"providerStall") || count(a,"stallAt") >= progress))
+}
+
+priv fn task_work(pool: std.json.Value, t: std.json.Value, held: Set<str>, requested: str) -> Work {
+    let pool_id = text(pool,"poolId")
+    let key = text(t,"key")
+    let id = "squad_${pool_id[5..pool_id.len()]}/$key"
+    let attempt = field(t,"attempt")
+    let session = field(attempt,"sessionId").as_str() ?? text(t,"sessionId")
+    let state = text(t,"state")
+    let outcome = text(t,"outcome")
+    let w = Work { id, pool:pool_id, key:key.clone(), title:field(t,"title").as_str() ?? key.clone(),
+        session:session.clone(), kind:"task", state:"submitted", since:count(t,"finishedAt"),
+        tokens:count(field(t,"spent"),"tokens"), attempts:count(t,"attempts"), why:"$outcome ${text(t,"summary")}" }
+    let spent = field(t,"spent")
+    w.missing = flag(spent,"missing") || has(attempt,"sessionId") || !has(spent,"tokens") && session != ""
+    if !w.missing || w.tokens > 0 { w.cost = field(spent,"cost").as_f64() }
+    if state == "running" {
+        w.state = "working"
+        w.since = count(attempt,"claimedAt")
+        w.held = held.contains(session)
+        let updates = rows(field(attempt,"updates"))
+        if !updates.is_empty() {
+            let last = updates[updates.len()-1]
+            w.why = text(last,"summary")
+            if text(last,"state") == "waiting" {
+                w.cause = "waits"
+                w.why = "${text(last,"waitingFor")} since ${count(attempt,"waitSince")}, last output ${field(attempt,"lastOutputAt").encode()} ${field(last,"waitingOn").encode()}"
+            }
+        }
+        if has(attempt,"providerStall") {
+            w.state = "stopped"
+            w.since = count(field(attempt,"providerStall"),"since")
+            w.cause = "silent"
+            w.why = "stalled-on-provider"
+        } else if has(attempt,"stallAt") && count(attempt,"stallAt") >= count(attempt,"progressAt") && w.cause == "" { w.cause = "silent" }
+    } else if state == "queued" {
+        w.state = "ready"
+        w.since = count(t,"queuedAt")
+        w.why = if text(pool,"state") == "paused" { "Squad paused" } else { "Waiting for a slot or resources" }
+        let dep = ocsquad.unmet_dependency(pool,t)
+        if dep != "" { w.state = "planned"; w.cause = "dependsOn"; w.why = "Waiting for $dep" }
+    } else if flag(t,"accepted") || has(pool,"closedAt") { w.state = "landed" }
+    else if state == "cancelled" || text(pool,"state") == "stopped" { w.state = "dropped" }
+    else if state == "blocked" || text(t,"question") != "" {
+        w.why = text(t,"question")
+        let history = rows(field(t,"history"))
+        let report = if history.is_empty() { std.json.Value.Null } else { field(history[history.len()-1],"report") }
+        let asks = state != "blocked" || text(report,"question") != "" || text(report,"state") == "needs-decision" || text(report,"outcome") == "blocked"
+        w.state = if asks { "needs decision" } else { "stopped" }
+        w.cause = if !asks { "failed" } else if flag(t,"escalated") { "correctionLimit" } else { "needsLead" }
+        w.settled = "squad.answer or squad.resolve"
+    } else {
+        w.unfinished = outcome != ""
+        if outcome == "pass" { w.settled = "squad.accept or squad.rework"; w.cause = "waitsAcceptance" }
+        for check in rows(field(pool,"tasks")) {
+            if text(check,"verifies") != key || flag(check,"accepted") || text(check,"state") == "cancelled" { continue }
+            if text(check,"state") != "done" { w.state = "working"; w.cause = "checkRuns" }
+            else if outcome == "pass" { w.state = "planned"; w.cause = "settlesCheck" }
+        }
+    }
+    if requested == w.id || requested == w.key || "$requested/" == "squad_${w.pool[5..w.pool.len()]}/" {
+        w.detail = "${text(t,"brief")}\n${text(t,"acceptance")}"
+        if !attempt.is_null() { w.detail.push("\nUpdates: ${field(attempt,"updates").encode()}") }
+        for row in rows(field(t,"history")) {
+            w.detail.push("\nAttempt ${count(row,"attempt")} ${text(row,"outcome")} ${text(row,"reason")}: ${field(row,"report").encode()}")
+        }
+    }
+    w
+}
+
+priv struct LateQuestion {
+    sent: u64
+    line: str
+}
+
+priv fn late_questions(pool: std.json.Value, now: u64, mut late: Vec<LateQuestion>) {
+    for m in rows(field(pool,"messages")) {
+        let peer = field(m,"peer")
+        let sent = count(m,"at")
+        if !flag(peer,"incoming") || flag(peer,"seen") || flag(peer,"answered") || sent >= now || now - sent <= 600000 { continue }
+        if late.len() == 3 && late[2].sent <= sent { continue }
+        let body = normalized(text(m,"text"),false)
+        let limit: u64 = 0
+        let points: u64 = 0
+        for c in body.chars() {
+            if points == 80 { break }
+            points += 1
+            limit += if c > 65535 { 2 } else { 1 }
+        }
+        let title = field(pool,"title").as_str() ?? text(pool,"goal")
+        let line = "Unanswered between squads: \"${text(peer,"title")}\" asked \"$title\" ${(now - sent) / 60000} min ago: ${cut(body,limit)}\n"
+        late.push(LateQuestion { sent, line })
+        late.sort_by { a,b => a.sent.cmp(b.sent) }
+        if late.len() > 3 { let _ = late.pop() ?? return }
+    }
+}
+
+priv fn board_tasks(db: ocorchestrator.Db, s: Scope, directory: str, item: str, roster: std.json.Value, lead: bool, enabled: Set<str>, mut late: Vec<LateQuestion>, mut unread: Vec<str>) -> Vec<Work>
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let held: Set<str> = Set.new()
+    for worker in rows(field(roster,"workers")) { if flag(worker,"held") { let _ = held.insert(text(worker,"id")) } }
+    let pools: Vec<std.json.Value> = []
+    for row in db.all("SELECT id,body,summary FROM pools WHERE owner=?",[.Text(s.session.clone())])? {
+        let id = string_cell(row,0)?
+        let raw = string_cell(row,1) ?? ""
+        if ocsquad.decode_pool(id,s.session,raw) is .Some(pool) {
+            if id.starts_with("pool_") {
+                if text(pool,"directory") == directory { pools.push(move pool) }
+                continue
+            }
+        }
+        let path = text(parsed(raw),"directory")
+        if path != "" && path != directory { continue }
+        let summary = parsed(string_cell(row,2) ?? "")
+        let known = path == directory && text(summary,"poolId") == id
+        if known && has(summary,"closedAt") && !item.starts_with(id.replace("pool_","squad_")) { continue }
+        let name = if known { text(summary,"title") } else { "" }
+        unread.push(if name != "" { name } else if known && text(summary,"goal") != "" { text(summary,"goal") } else { "squads" })
+    }
+    let list: Vec<Work> = []
+    let follows: Set<str> = Set.new()
+    let units = lead
+    if s.caller == "session" {
+        for pool in pools { if has(pool,"requests") { units = true; break } }
+    }
+    for pool in pools {
+        let id = text(pool,"poolId")
+        let closed = has(pool,"closedAt") || text(pool,"state") == "stopped"
+        if item == "" && s.caller == "session" { late_questions(pool,s.now,mut late) }
+        let squad = "squad_${id[5..id.len()]}"
+        if s.caller == "session" && (item == squad || units && (item == "" || item == "finished" || item == "unfinished")) {
+            if !closed || item == squad { list.push(squad_work(pool,held,enabled,lead)) }
+            continue
+        }
+        for t in rows(field(pool,"tasks")) {
+            if has(t,"replyTo") || has(pool,"requests") && text(t,"key") == "coordinator" { continue }
+            let f = field(t,"followUp")
+            if !f.is_null() { let _ = follows.insert("${text(f,"squadId").replace("pool_","squad_")}/${text(f,"key")}@${count(f,"attempt")}") }
+            if closed && !item.starts_with("squad_${id[5..id.len()]}/") { continue }
+            list.push(task_work(pool,t,held,item))
+        }
+    }
+    for work in mut list {
+        if work.state == "submitted" && follows.contains("${work.id}@${work.attempts}") { work.state = "landed" }
+    }
+    list
+}
+
+priv fn run_work(run: std.json.Value) -> Work {
+    let state = text(run,"state")
+    let w = Work { id:text(run,"id"), kind:"run", title:text(run,"name"), state:"working",
+        since:field(run,"endedAt").as_u64() ?? field(run,"startedAt").as_u64() ?? count(run,"createdAt"), detail:run.encode(), attempts:count(run,"attempt"), missing:true }
+    let done: u64 = 0
+    for agent in rows(field(run,"agents")) {
+        if text(agent,"state") == "completed" { done += 1 }
+        if text(agent,"state") == "failed" { w.unfinished = true }
+        let used = field(agent,"usage")
+        if !used.is_null() {
+            w.missing = false
+            for key in ["input","output","reasoning","cacheRead","cacheWrite"] { w.tokens += count(used,key) }
+            w.cost = .Some((w.cost ?? 0.0) + (field(used,"cost").as_f64() ?? 0.0))
+        }
+    }
+    w.why = "$done of ${field(run,"agents").len()} agents done"
+    if state == "completed" { w.state = "submitted"; w.why.push(" ${text(run,"resultPreview")}") }
+    else if state == "awaiting-approval" { w.state = "needs decision"; w.why = "Waiting for user approval" }
+    else if state == "waiting" || state == "running" {
+        for question in rows(field(run,"questions")) {
+            if has(question,"answeredAt") { continue }
+            w.state = "needs decision"; w.why = text(question,"question"); w.since = count(question,"askedAt")
+            break
+        }
+    } else if state == "failed" {
+        w.state = "stopped"; w.cause = "failed"; w.why = text(run,"error")
+    } else if state == "stopped" || state == "declined" { w.state = "dropped"; w.why = state.clone() }
+    w
+}
+
+priv fn markable(w: Work) -> bool { w.settled == "" && (w.state == "submitted" || w.state == "stopped") }
+
+priv fn matches_work(list: Vec<Work>, name: str) -> Vec<u64> {
+    let found: Vec<u64> = []
+    let keys: Vec<u64> = []
+    for i in 0..list.len() {
+        let w = list[i]
+        if w.id == name { return [i] }
+        if w.id.starts_with("$name/") { found.push(i) }
+        if w.key == name { keys.push(i) }
+    }
+    if found.is_empty() && keys.len() == 1 { return keys }
+    found
+}
+
+priv fn judge(db: ocorchestrator.Db, s: Scope, mut list: Vec<Work>, names: Vec<str>, complete: bool) -> str
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let saved = db.all("SELECT item,through FROM board_marks WHERE owner=?",[.Text(s.session.clone())])?
+    let marks: Map<str,u64> = Map.new()
+    for row in saved {
+        let .Some(.Integer(at)) = row.get_view(1) else { fail .Invalid }
+        marks.insert(string_cell(row,0)?,at.to_u64())
+    }
+    let accepted: Set<u64> = Set.new()
+    let notes = ""
+    for given in names {
+        let name = if given.starts_with("pool_") { "squad_${given[5..given.len()]}" } else { given.clone() }
+        let found: Vec<u64> = if name == "finished" { [] } else { matches_work(list,name) }
+        if name == "finished" && complete {
+            for i in 0..list.len() {
+                let w = list[i]
+                if w.state == "submitted" && !w.unfinished && w.since + 300000 < s.now { found.push(i) }
+            }
+        }
+        let reason = "not on the board"
+        if name == "finished" { reason = if complete { "nothing finished over 5 minutes ago" } else { "incomplete board" } }
+        let marked = false
+        for i in found {
+            let w = list[i]
+            if !markable(w) { reason = if w.settled != "" { w.settled.clone() } else { w.state.clone() }; continue }
+            if marks.lookup(w.id) is .Some(at) && at >= w.since { reason = "already judged"; continue }
+            let _ = accepted.insert(i)
+            marked = true
+        }
+        if !marked && notes.len() < 800 { notes.push("Not marked: $name ($reason).\n") }
+    }
+    for i in accepted.items_view() {
+        let w = list[i]
+        let at = if w.since == 0 { s.now } else { w.since }
+        db.run("INSERT INTO board_marks(owner,item,through,at) VALUES(?,?,?,?) ON CONFLICT(owner,item) DO UPDATE SET through=excluded.through,at=excluded.at",
+            [.Text(s.session.clone()),.Text(w.id.clone()),.Integer(at.to_i64()),.Integer(s.now.to_i64())])?
+        marks.insert(w.id.clone(),at)
+    }
+    for w in mut list {
+        if markable(w) && marks.lookup(w.id) is .Some(at) && at >= w.since {
+            w.state = if w.state == "submitted" { "landed" } else { "dropped" }
+            w.cause = ""
+        }
+    }
+    if !accepted.is_empty() { notes.push("Marked as judged: ${accepted.len()}.\n") }
+    notes
+}
+
+priv fn work_line(w: Work) -> str {
+    let reason = if w.settled != "" { " ${w.settled}" } else { "" }
+    let attempts = if w.attempts > 1 { ", ${w.attempts} attempts" } else { "" }
+    let since = if w.since > 0 { " since ${w.since}" } else { "" }
+    let usage = if !w.missing { "${w.tokens} tokens" } else if w.tokens > 0 { "at least ${w.tokens} tokens" } else { "tokens unknown" }
+    if w.cost is .Some(cost) { usage.push(", ${std.json.encode(cost)} USD") }
+    "${w.id} ${w.state}$since ${shortened(w.title)}: ${shortened(w.why)}$reason${w.wake} ($usage$attempts)\n"
+}
+
+pub fn board(db: ocorchestrator.Db, s: Scope, directory: str, input: std.json.Value, roster: std.json.Value, runs: std.json.Value, history: std.json.Value = .Null, lead: bool = false) -> Reply
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if !s.authorized || s.session == "" || (s.caller != "session" && s.caller != "user") { return error(403,"Owner required") }
+    let item = text(input,"item").trim()
+    if item.starts_with("pool_") { item = "squad_${item[5..item.len()]}" }
+    let judged = field(input,"judged")
+    let names = strings(judged)
+    if s.caller == "user" {
+        if !only(input,"sessionId lists") || text(input,"sessionId") != s.session { return error(403,"Owner required") }
+    } else if !only(input,"action item judged") || (has(input,"item") && (!valid_text(item,256) || has(input,"judged"))) ||
+        (has(input,"judged") && (names.is_empty() || names.len() > 400 || names.len() != judged.len())) { return error(400,"Send item or judged, not both") }
+    for name in names { if !valid_text(name,256) { return error(400,"Expected item ids") } }
+    let unread: Vec<str> = []
+    let list: Vec<Work> = []
+    let enabled: Set<str> = if lead { ocwatch.enabled_wakes(db,s.session)? } else { Set.new() }
+    let late: Vec<LateQuestion> = []
+    let tasks = try board_tasks(db,s,directory,item,roster,lead,enabled,mut late,mut unread)
+    if tasks is .Ok(work) { list = work.clone() } else { unread.push("squads"); late.clear() }
+    let team_data = std.json.Value.Null
+    if !roster.is_null() {
+        let result = team(db,s) { _req => ok(roster) } ?? error(503,"Team unavailable")
+        if result.status == 200 { team_data = result.body.clone() }
+    }
+    if team_data.is_null() { unread.push("sessions") }
+    for m in rows(field(team_data,"members")) {
+        let w = board_member(db,s,m,item,history)?
+        if lead && running_session(w) {
+            let machine = text(m,"machineId")
+            w.wake = wake_label(enabled,if machine == "" { w.id.clone() } else { "$machine:${w.id}" })
+        }
+        list.push(move w)
+    }
+    if !runs.is_array() { unread.push("workflow runs") }
+    for run in rows(runs) { list.push(run_work(run)) }
+    let complete = unread.is_empty() && flag(team_data,"complete")
+    let notes = if names.is_empty() { judge(db,s,mut list,names,complete)? }
+        else { db.transaction { conn => try judge(conn,s,mut list,names,complete) }? }
+    let totals = field(team_data,"totals")
+    let spend = parsed("{\"tokens\":${field(totals,"tokens").encode()},\"cost\":${field(totals,"cost").encode()},\"missing\":${count(totals,"missingTokens")},\"own\":${field(field(totals,"lead"),"tokens").encode()}}")
+    if s.caller == "user" { return board_view(s,list,field(input,"lists"),unread,complete,spend) }
+    if item != "" && item != "finished" && item != "unfinished" {
+        let found = matches_work(list,item)
+        if found.is_empty() { return error(404,"No item $item on your board") }
+        if found.len() != 1 { return error(400,"Name one squad task") }
+        let w = list[found[0]]
+        let detail = if units(w.detail) > 24000 { "${cut(w.detail,23900)}\nMore in the full report." } else { w.detail.clone() }
+        return ok(put(.Null,"item",.Str("${work_line(w)}$detail")))
+    }
+    let body = notes.clone()
+    if !complete { body.push("Incomplete board. Unread: ${std.text.join(unread,", ")}\n") }
+    body.push("Team: ${field(spend,"tokens").encode()} tokens, cost ${field(spend,"cost").encode()} USD. Own: ${field(spend,"own").encode()} tokens.\n")
+    let limit: u64 = if item == "" { 6000 } else { 24000 }
+    list.sort_by { a,b => b.since.cmp(a.since) }
+    for group in ["needs decision","stopped","unfinished","finished","working","ready","planned"] {
+        let state = if group == "finished" || group == "unfinished" { "submitted" } else { group.clone() }
+        if item != "" && item != group { continue }
+        let omitted: u64 = 0
+        let used: u64 = 0
+        let budget: u64 = if item == "" { if group == "unfinished" || group == "working" { 1050 } else { 580 } } else { 23500 }
+        for w in list {
+            if w.state != state || state == "submitted" && w.unfinished != (group == "unfinished") { continue }
+            let line = work_line(w)
+            let size = units(line)
+            if used > 0 && used + size > budget { omitted += 1; continue }
+            if used == 0 { body.push("$group:\n") }
+            used += size
+            body.push(line)
+        }
+        if omitted > 0 { body.push("$omitted more $group\n") }
+    }
+    let footer = ""
+    for q in late { footer.push(q.line) }
+    if footer != "" { body = "${cut(body,limit - std.num.min(limit,units(footer)))}$footer" }
+    ok(put(.Null,"board",.Str(cut(body,limit))))
+}

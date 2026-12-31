@@ -1,0 +1,41 @@
+namespace ocpairing
+
+priv fn check_pending(profile: str) needs { std.sys.Fs, std.os.Libc, Native, std.sys.Clock }
+    fails { std.sys.IoError, std.os.Errno, Error }
+{
+    let store = Store { profile: profile.clone(), server_id: "server-identifier", hubs_allowed: true }
+    assert(store.pending()?.is_empty())
+    assert(!std.sys.Fs.exists("$profile/$PAIRS")?)
+    let first = store.issue(Options { client_name: "Private", uses_relay: true })?
+    let cancelled = store.issue(Options {})?
+    let used = store.issue(Options {})?
+    let last = store.issue(Options { label: "Lab", local_only: true })?
+    let _ = store.issue(Options { ttl_ms: 0 })?
+    assert(store.cancel(cancelled.id)?)
+    let grant = store.redeem(input(used))?
+    assert(store.revoke(text(grant.client, "id"))?)
+    let before = std.sys.Fs.read("$profile/$PAIRS")?
+    let pending = store.pending()?
+    assert(before == std.sys.Fs.read("$profile/$PAIRS")?)
+    assert(pending.len() == 2)
+    assert(pending[0].id == first.id && pending[0].label == "Pair new device" && pending[0].usesRelay)
+    assert(pending[1].id == last.id && pending[1].label == "Lab" && pending[1].localOnly)
+    let json = std.json.encode(pending)
+    assert(!json.contains("secret") && !json.contains("Private") && !json.contains(first.secret))
+    assert(!json.contains(digest(last.secret)?) && !json.contains(grant.clientToken))
+}
+
+priv fn pending_fixture() needs { std.sys.Fs, std.sys.Env, std.os.Libc, Native, std.sys.Clock }
+    fails { std.sys.IoError, std.os.Errno, Error }
+{
+    let temp = std.r#test.TempDir.with_prefix("ocpair-pending")?
+    defer temp.close_quiet()
+    check_pending(temp.path())?
+}
+
+test "pending invites retain store order without disclosing credentials or changing disk" {
+    provide { Native, std.sys.Host, std.os.Libc } {
+        let result: Option<()> = try pending_fixture()
+        assert(result.is_some())
+    }
+}

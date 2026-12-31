@@ -1,0 +1,5 @@
+git.attachArgs git_attach_args call
+git.worktreeProvenance git_worktree_provenance call
+git.checkoutHydration git_checkout_hydration call
+git.checkoutRemote git_checkout_remote call
+git.worktreePreflight git_worktree_preflight call

@@ -1,5 +1,5 @@
-import { createConversationRewindProbe } from '../../web/server/lib/opencode/conversation-rewind-probe.js';
-import { conversationRewindState, type OpenCodeCapabilityState } from '../../web/server/lib/opencode/server-capabilities.js';
+import { createConversationRewindProbe } from '../../host-shared/lib/opencode/conversation-rewind-probe.js';
+import { conversationRewindState, type OpenCodeCapabilityState } from '../../host-shared/lib/opencode/server-capabilities.js';
 import type { BridgeResponse } from './bridge';
 import type { OpenCodeManager } from './opencode';
 

@@ -1,0 +1,165 @@
+namespace ocgitindex
+
+@derive(Copy)
+pub enum Operation { Stage, Unstage, ApplyHunk, Revert, Commit }
+
+@derive(std.Json)
+pub struct Command {
+    pub root: str
+    pub args: Vec<str>
+    pub input: str = ""
+    pub temporary: bool = false
+}
+
+@derive(std.Json)
+pub struct Output {
+    pub code: i32
+    pub out: str
+    pub err: str
+}
+
+priv enum Failure { Reject(u16, str) }
+
+priv fn error(status: u16, message: str) -> ocrepo.Reply {
+    ocrepo.Reply { status: status, body: "{\"error\":${std.json.encode(message)}}" }
+}
+
+priv fn field(body: std.json.Value, key: str) -> std.json.Value { body.get(key) ?? .Null }
+priv fn text(body: std.json.Value, key: str) -> str { field(body, key).as_str() ?? "" }
+
+priv fn relative_path(raw: str) -> str fails { Failure } {
+    if raw.is_empty() { fail .Reject(400, "path parameter is required") }
+    if raw.contains("\0") || raw.starts_with("/") { fail .Reject(500, "Invalid repository path") }
+    let path = if raw.ends_with("/") { raw[0..raw.len() - 1].clone() } else { raw.clone() }
+    for part in path.split("/") {
+        if part.is_empty() || part == "." || part == ".." || part == ".git" {
+            fail .Reject(500, "Invalid repository path")
+        }
+    }
+    path
+}
+
+priv fn resolve(repo: ocrepo.Checkout, run: (Command) -> Option<Output>, prefix: str, raw: str, directory: bool) -> str needs { ocrepo.Native } fails { Failure } {
+    let name = relative_path(raw)?
+    let candidates: Vec<str> = [name.clone()]
+    if !prefix.is_empty() { candidates.push("$prefix$name") }
+    let reason = "Path not found in working tree, index, or HEAD: $raw"
+    for path in candidates {
+        let names: Vec<str> = [path.clone()]
+        let files = checked(execute(repo, run, specs(["ls-files", "-z", "--cached", "--others"], names))?)?
+        let records = files.split("\0")
+        if records.contains(path) { return path.clone() }
+        if !files.is_empty() {
+            for record in records {
+                if record.ends_with("/") { fail .Reject(500, "Path is a separate Git repository: $raw") }
+            }
+            if directory && raw.ends_with("/") { return "$path/" }
+            reason = "Path is a directory of untracked files: $raw"
+            continue
+        }
+        // A staged deletion is present only in HEAD. It can be unstaged,
+        // but must never authorize cleaning a newly created directory.
+        let tree = execute(repo, run, specs(["ls-tree", "-z", "--name-only", "-r", "HEAD"], names))?
+        if tree.code == 0 && tree.out.split("\0").contains(path) { return path.clone() }
+    }
+    fail .Reject(500, reason)
+}
+
+priv fn paths(repo: ocrepo.Checkout, run: (Command) -> Option<Output>, prefix: str, values: std.json.Value, directory: bool) -> Vec<str> needs { ocrepo.Native } fails { Failure } {
+    let out: Vec<str> = []
+    for i in 0..values.len() {
+        let value = values.at(i) ?? .Null
+        let name = value.as_str() ?? ""
+        if name.is_empty() { continue }
+        let path = resolve(repo, run, prefix, name, directory)?
+        if !out.contains(path) { out.push(path) }
+    }
+    out
+}
+
+priv fn execute(repo: ocrepo.Checkout, run: (Command) -> Option<Output>, args: Vec<str>, input: str = "", temporary: bool = false) -> Output needs { ocrepo.Native } fails { Failure } {
+    if !ocrepo.current(repo) { fail .Reject(409, "Repository changed") }
+    let cmd = Command { root: repo.root.clone(), args: args.clone(), input: input.clone(), temporary }
+    run(cmd) ?? { fail .Reject(500, "Git operation interrupted") }
+}
+
+priv fn checked(result: Output) -> str fails { Failure } {
+    if result.code != 0 {
+        let message = if result.err.is_empty() { result.out.clone() } else { result.err.clone() }
+        fail .Reject(500, if message.is_empty() { "Git operation failed" } else { message })
+    }
+    result.out.clone()
+}
+
+priv fn specs(move args: Vec<str>, names: Vec<str>) -> Vec<str> {
+    args.push("--")
+    for name in names { args.push(":(literal)$name") }
+    move args
+}
+
+priv fn unstage(repo: ocrepo.Checkout, run: (Command) -> Option<Output>, names: Vec<str>) needs { ocrepo.Native } fails { Failure } {
+    let result = execute(repo, run, specs(["restore", "--staged"], names))?
+    if result.code != 0 {
+        checked(execute(repo, run, specs(["reset", "HEAD"], names))?)?
+    }
+    ()
+}
+
+priv fn stage(repo: ocrepo.Checkout, run: (Command) -> Option<Output>, names: Vec<str>) needs { ocrepo.Native } fails { Failure } {
+    let result = execute(repo, run, specs(["add"], names))?
+    if result.code == 0 { return }
+    if !result.err.contains("pathspec") || !result.err.contains("did not match any files") {
+        checked(result)?
+        return
+    }
+    for name in names {
+        let one = execute(repo, run, specs(["add"], [name.clone()]))?
+        if !one.err.contains("pathspec") || !one.err.contains("did not match any files") { checked(one)? }
+    }
+}
+
+priv fn revert(repo: ocrepo.Checkout, run: (Command) -> Option<Output>, path: str, scope: str) needs { ocrepo.Native } fails { Failure } {
+    let names: Vec<str> = [path.clone()]
+    let all = scope != "working"
+    if scope == "unstaged" {
+        all = !checked(execute(repo, run, specs(["ls-files", "--unmerged"], names))?)?.is_empty()
+    }
+    let tracked = checked(execute(repo, run, specs(["ls-files", "-z"], names))?)?
+    if tracked.is_empty() {
+        let untracked = checked(execute(repo, run, specs(["ls-files", "-z", "--others"], names))?)?
+        if untracked.split("\0").contains(path) {
+            checked(execute(repo, run, specs(["clean", "-f"], names))?)?
+        }
+        return
+    }
+    if all { unstage(repo, run, names)? }
+    checked(execute(repo, run, specs(["restore"], names))?)?
+    ()
+}
+
+priv fn mutate(repo: ocrepo.Checkout, prefix: str, op: Operation, body: std.json.Value, run: (Command) -> Option<Output>) -> ocrepo.Reply needs { ocrepo.Native } fails { Failure } {
+    match op {
+        .Commit => { return commit(repo, run, prefix, body)? },
+        .Revert => revert(repo, run, resolve(repo, run, prefix, text(body, "path"), false)?, text(body, "scope"))?,
+        .ApplyHunk => hunk(repo, run, prefix, body)?,
+        _ => {
+            let list = field(body, "paths")
+            let directory = op is .Stage
+            let names: Vec<str> = if list.is_array() { paths(repo, run, prefix, list, directory)? } else { [resolve(repo, run, prefix, text(body, "path"), directory)?] }
+            if names.is_empty() { fail .Reject(400, "path parameter is required") }
+            if op is .Stage { stage(repo, run, names)? } else { unstage(repo, run, names)? }
+        }
+    }
+    ocrepo.Reply { status: 200, body: r#"{"success":true}"# }
+}
+
+pub fn apply(checkout: ocrepo.Checkout, directory: str, op: Operation, body: std.json.Value, run: (Command) -> Option<Output>) -> ocrepo.Reply needs { ocrepo.Native } {
+    if directory.is_empty() { return error(400, "directory parameter is required") }
+    let prefix = ""
+    if checkout.root != directory {
+        let base = "${checkout.root}/"
+        if !directory.starts_with(base) || std.path.normalize(directory) != directory { return error(403, "Invalid directory") }
+        prefix = "${directory[base.len()..directory.len()]}/"
+    }
+    mutate(checkout, prefix, op, body, run) catch { Failure.Reject(status, message) => error(status, message) }
+}

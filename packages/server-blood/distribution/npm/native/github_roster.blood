@@ -1,0 +1,125 @@
+namespace core
+
+priv fn gh_variables(c: Call, owner: u64, repo: u64, number: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "owner", owner)?
+    c.set(out, "repo", repo)?
+    c.set(out, "number", number)?
+    out
+}
+
+priv fn gh_query_vars(c: Call, input: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_variables(c, c.get(input, "owner")?, c.get(input, "repo")?, c.get(input, "number")?)?
+}
+
+pub fn gh_read_reviews(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let args = [c.get(c.arg(0), "document")?, gh_variables(c, c.arg(2), c.arg(3), c.arg(4))?]
+    gh_await(c, try c.method(c.arg(1), "graphql", args), c.arg(0), "github.roster", "")?
+}
+
+priv fn gh_known_review(c: Call, state: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in ["APPROVED", "CHANGES_REQUESTED", "COMMENTED", "PENDING", "DISMISSED"] {
+        if core.napi.js_is(c.env, state, key)? { return true }
+    }
+    false
+}
+
+pub fn gh_roster(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parsed = c.method(c.get(c.receiver(), "response")?, "parse", [c.arg(0)])?
+    let pull = gh_path(c, parsed, ["repository", "pullRequest"])?
+    if gh_missing(c, pull)? { return c.undefined() }
+    let schema = c.get(c.receiver(), "entry")?
+    let rows: Vec<u64> = []
+    let ids = Set.new<str>()
+    let answered = false
+    for key in ["reviews", "latestOpinionatedReviews", "latestReviews"] {
+        let group = c.get(pull, key)?
+        if gh_truth(c, gh_path(c, group, ["pageInfo", "hasNextPage"])?)? { return c.undefined() }
+        for node in gh_values(c, c.get(group, "nodes")?)? {
+            answered = true
+            let row = c.get(c.method(schema, "safeParse", [node])?, "data")?
+            if gh_missing(c, row)? || !gh_known_review(c, c.get(row, "state")?)? { continue }
+            let id = c.get(row, "databaseId")?
+            if gh_int(c, id)? && !ids.insert(gh_string(c, id)?) { continue }
+            rows.push(row)
+        }
+    }
+    if answered && rows.is_empty() { return c.undefined() }
+    c.method(core.napi.js_list(c.env, rows)?, "sort", [c.closure("github.newestReview", c.undefined())?])?
+}
+
+pub fn gh_newest_review(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.number(gh_time(c, c.get(c.arg(1), "createdAt")?)? - gh_time(c, c.get(c.arg(0), "createdAt")?)?)?
+}
+
+priv fn gh_author(c: Call, author: u64, include_empty: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gh_missing(c, author)? { return c.null() }
+    let out = c.object()?
+    c.set(out, "login", c.get(author, "login")?)?
+    let avatar = c.get(author, "avatarUrl")?
+    if !gh_missing(c, avatar)? { c.set(out, "avatarUrl", avatar)? }
+    else if include_empty { c.set(out, "avatarUrl", c.undefined())? }
+    out
+}
+
+priv fn gh_summaries(c: Call, roster: u64, context: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows: Vec<u64> = []
+    for entry in gh_values(c, roster)? {
+        let state = c.get(entry, "state")?
+        let id = c.get(entry, "databaseId")?
+        if !gh_known_review(c, state)? || (context && !gh_int(c, id)?) { continue }
+        let out = c.object()?
+        if context { c.set(out, "id", c.string(gh_string(c, id)?)?)? }
+        c.set(out, "state", c.method(state, "toLowerCase", [])?)?
+        c.set(out, "author", gh_author(c, c.get(entry, "author")?, !context)?)?
+        let date = c.get(entry, "createdAt")?
+        c.set(out, "submittedAt", if !context && gh_missing(c, date)? { c.null() } else { date })?
+        if !context && gh_int(c, id)? { c.set(out, "id", c.string(gh_string(c, id)?)?)? }
+        rows.push(out)
+    }
+    core.napi.js_list(c.env, rows)?
+}
+
+pub fn gh_review_context(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let args = [c.arg(1), c.get(c.arg(2), "owner")?, c.get(c.arg(2), "repo")?, c.arg(3)]
+    let frame = core.napi.js_list(c.env, c.args)?
+    gh_await(c, try c.method(c.arg(0), "readReferenceReviews", args), frame, "github.contextResult", "github.contextFailed")?
+}
+
+priv fn gh_context_result(c: Call, roster: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let reviews = gh_summaries(c, roster, true)?
+    let context = c.method(gh_saved(c, 0)?, "contextReviewFields", [reviews, gh_saved(c, 4)?, gh_saved(c, 5)?])?
+    if gh_missing(c, roster)? || (core.napi.js_len(c.env, roster)? > 0 && core.napi.js_len(c.env, reviews)? == 0) {
+        let out = c.object()?
+        c.set(out, "reviewers", c.get(context, "reviewers")?)?
+        return out
+    }
+    context
+}
+
+pub fn gh_context_success(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_context_result(c, c.arg(0))? }
+pub fn gh_context_failed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_context_result(c, c.undefined())? }
+
+pub fn gh_review_surface(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = core.napi.js_list(c.env, c.args)?
+    let roster = c.method(c.arg(1), "catch", [c.closure("github.fallback", frame)?])?
+    c.method(roster, "then", [c.closure("github.surfaceResult", frame)?])?
+}
+
+pub fn gh_surface_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = gh_saved(c, 0)?
+    let requests = gh_saved(c, 2)?
+    let viewer = gh_saved(c, 3)?
+    let out = c.object()?
+    c.set(out, "reviewers", c.method(deps, "toReviewers", [requests])?)?
+    if gh_truth(c, c.arg(0))? {
+        c.set(out, "reviews", gh_summaries(c, c.arg(0), false)?)?
+        c.set(out, "reviewerStates", c.method(deps, "toReviewerStates", [c.arg(0), requests])?)?
+    }
+    let permission = c.get(viewer, "permission")?
+    if !gh_missing(c, permission)? {
+        let write = core.napi.js_is(c.env, permission, "WRITE")? || core.napi.js_is(c.env, permission, "MAINTAIN")? || core.napi.js_is(c.env, permission, "ADMIN")?
+        c.set(out, "canDismissReviews", c.boolean(write && core.napi.js_is(c.env, c.get(viewer, "state")?, "OPEN")?))?
+    }
+    out
+}

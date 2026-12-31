@@ -1,0 +1,103 @@
+namespace server
+
+priv const RELAY_DEFAULT: str = "wss://relay.openchamber.dev/ws"
+priv const RELAY_BLOCKED: str = "In enterprise mode the relay runs on your own endpoint: set relayUrl in the policy file or OPENCHAMBER_RELAY_URL to a self-hosted relay."
+
+// The same answers as the machine reads: a paired computer is recognized but
+// this belongs to the owner.
+priv fn relay_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+        return .Reply(problem(400, "Ambiguous credentials"))
+    }
+    if valid { return .Proceed }
+    if hub(req, config).is_none() { return .Reply(problem(401, "Authentication required")) }
+    .Reply(problem(403, "Owner access required"))
+}
+
+// The relay knows a machine by the digest of its public signing key.
+priv fn relay_server_id(key: std.json.Value) -> Option<str> {
+    if field_text(key, "crv") != "P-256" || field_text(key, "kty") != "EC" { return .None }
+    let parts: Vec<str> = []
+    for name in ["x", "y"] {
+        let part = field_text(key, name)
+        if part.len() != 43 || !safe_id(part) { return .None }
+        parts.push(part)
+    }
+    .Some(std.enc.base64_str(std.crypto.sha256("{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"${parts[0]}\",\"y\":\"${parts[1]}\"}"), .UrlNoPad))
+}
+
+// Empty when this profile has no identity yet. Creating one makes key pairs,
+// so a read never does it and never moves a key out of settings.json.
+// The error is the message for the owner. Only broken contents may suggest
+// removing the file: its keys are what paired devices know this server by.
+priv fn relay_identity(config: Access, legacy: std.json.Value) -> Result<str, str> needs { std.sys.Fs } {
+    let path = "${config.profile.path}/relay-identity.json"
+    let corrupt = "Relay identity file is corrupt: $path (fix or remove it, then retry)"
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 1048576) catch {
+        std.sys.IoError { kind, .. } => {
+            if !(kind is .NotFound) {
+                return .Err("Relay identity file could not be read: $path. Keep it, it holds this server's keys. It has to be a regular file, not a link, that this server may read, up to 1 MiB.")
+            }
+            if legacy.is_null() { return .Ok("") }
+            return relay_legacy(config, legacy)
+        }
+    }
+    let doc = std.json.Value.parse_bytes(bytes.view_of()) ?? return .Err(corrupt)
+    if !doc.is_object() { return .Err(corrupt) }
+    for name in ["signingKey", "encryptionKey"] {
+        if doc.get_view(name) is .Some(pair) {
+            if ocsettings.relay_public(pair).is_null() { return .Err(corrupt) }
+        }
+    }
+    if doc.get_view("signingKey") is .Some(pair) {
+        let .Some(id) = relay_server_id(ocsettings.relay_public(pair)) else { return .Err(corrupt) }
+        return .Ok(id)
+    }
+    if legacy.is_null() { return .Ok("") }
+    relay_legacy(config, legacy)
+}
+
+// The old key lives in settings.json, so its fault never points at the identity file.
+priv fn relay_legacy(config: Access, key: std.json.Value) -> Result<str, str> {
+    let .Some(id) = relay_server_id(key) else {
+        return .Err("The old relay key in ${config.profile.path}/settings.json (relaySigningKey) is not a valid P-256 key. Correct that field. Keep relay-identity.json if it exists, it is not the cause.")
+    }
+    .Ok(id)
+}
+
+// Control registration does not establish a client data channel.
+priv fn relay_status(config: Access, reader: std.sync.Mutex<ocsettings.Reader>, live: str = "disabled", conflict: bool = false,
+    last_error: str = "", subscribers: u64 = 0) -> http.Response
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) { return problem(503, "Private profile unavailable") }
+    let .Some(env) = config.policy else { return problem(503, "Policy unavailable") }
+    let (_,policy) = publication_policy(env,config.relay_pin)
+    let saved: Option<ocsettings.Relay> = reader.with { mut state =>
+        let status = state.read(ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() }).settings
+        if status == .Invalid || status == .Unavailable { return .None }
+        .Some(state.relay())
+    }
+    let .Some(relay) = saved else { return problem(503, "Settings unavailable") }
+    let id = match relay_identity(config, relay.key) {
+        .Ok(found) => found,
+        .Err(message) => return problem(500, message),
+    }
+    let blocked = policy.enterprise && policy.url.is_none()
+    let answer = std.json.object()
+    answer.push("enabled", .Bool(relay.enabled))
+    let current = if blocked || !relay.enabled || live.is_empty() { "disabled" } else { live.clone() }
+    answer.push("state", .Str(current.clone()))
+    answer.push("serverId", .Str(id))
+    answer.push("connectedClients", std.json.Value.from_u64(if current == "connected" { subscribers } else { 0 }))
+    answer.push("relayUrl", .Str(policy.url.clone() ?? (occapabilities.relay_address(relay.url) ?? RELAY_DEFAULT)))
+    answer.push("relayUrlLocked", .Bool(policy.url.is_some()))
+    answer.push("blockedByEnterprise", .Bool(blocked))
+    answer.push("identityConflict", .Bool(current != "disabled" && conflict))
+    if relay.enabled && current == "disabled" {
+        answer.push("lastError", .Str(if blocked { RELAY_BLOCKED } else { "This server does not connect to a relay" }))
+    } else if current == "reconnecting" && !last_error.is_empty() {
+        answer.push("lastError", .Str(last_error.clone()))
+    }
+    json(200, answer.finish().encode())
+}

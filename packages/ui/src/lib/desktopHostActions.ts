@@ -2,7 +2,7 @@
 import { takePendingDesktopHostActions } from '@/lib/desktop';
 import { runtimeKeyForDesktopHost } from '@/lib/desktopCurrentHost';
 import { machineRefusalCodeSchema, type AccountMachine, type MachineConnectOutcome, type MachineGrant } from '@/lib/account/machines';
-import { desktopHostsGet, desktopHostsSet, getDesktopHostApiUrl, importDesktopHostFromAccount, importDesktopHostPairing, normalizeHostUrl, type DesktopHost, type DesktopHostImport } from '@/lib/desktopHosts';
+import { desktopHostsGet, desktopHostsSet, getDesktopHostApiUrl, importDesktopHostFromAccount, importDesktopHostPairing, normalizeHostUrl, serverIdOf, type DesktopHost, type DesktopHostImport } from '@/lib/desktopHosts';
 import { restoreDesktopRelayRuntime } from '@/lib/desktopRelayRestore';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 
@@ -29,6 +29,7 @@ export const activateDesktopHost = async (hostId: string, options?: { reconnectA
     requestHeaders: host.requestHeaders || null,
     runtimeKey: runtimeKeyForDesktopHost(host),
     sshForwarded: host.sshForwarded === true,
+    serverId: serverIdOf(host),
   });
 };
 

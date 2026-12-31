@@ -1,0 +1,131 @@
+namespace core
+
+priv fn md_now(c: Call) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } { core.napi.js_f64(c.env, c.method(md_global(c, "Date")?, "now", [])?)? }
+priv fn md_then(c: Call, state: u64, value: u64, next: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let promise = c.method(md_global(c, "Promise")?, "resolve", [value])?
+    c.method(promise, "then", [c.closure(next, state)?])?
+}
+priv fn md_json(c: Call, obj: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.method(md_global(c, "JSON")?, "stringify", [obj])? }
+priv fn md_provider_entry(c: Call, state: u64, config: u64, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    md_service(c, state, "readSectionEntry", [config, c.string("providers")?, id])?
+}
+priv fn md_policy(c: Call, state: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } { md_yes(c, md_service(c, state, "isEnterpriseMode", [])?)? }
+priv fn md_writable(c: Call, state: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if md_policy(c, state)? { core.napi.js_raise(c.env, "Error", c.text(c.get(c.get(state, "services")?, "ENTERPRISE_MODE_ERROR")?)?)? }
+}
+priv fn md_auth_same(c: Call, auth: u64, body: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is(c.env, md_get(c, auth, "type")?, "api")? && md_eq(c, c.get(auth, "key")?, c.get(body, "key")?)?
+}
+priv fn md_create_error(c: Call, state: u64, name: str, args: [u64]) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ctor = c.get(c.get(state, "services")?, name)?
+    core.napi.js_throw(c.env, core.napi.js_new(c.env, ctor, args)?)?
+}
+priv fn md_save(c: Call, state: u64, config: u64, completed: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let body = c.get(state, "body")?
+    let _ = c.method(c.get(state, "receipt")?, "save", [c.get(body, "attempt")?, c.get(state, "request")?, config, c.boolean(completed)])?
+}
+pub fn md_receipt(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    md_save(c, c.receiver(), c.arg(0), false)?
+    c.undefined()
+}
+pub fn md_create(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.object()?
+    c.set(state, "services", c.arg(0))?
+    c.set(state, "body", c.arg(1))?
+    c.set(state, "client", c.arg(2))?
+    c.set(state, "checkout", c.arg(3))?
+    let list = c.method(c.get(c.arg(2), "integration")?, "list", [])?
+    let auth = md_api(c, "getProviderAuth", [c.get(c.arg(1), "providerID")?])?
+    let both = c.method(md_global(c, "Promise")?, "all", [core.napi.js_list(c.env, [list, auth])?])?
+    md_then(c, state, both, "models.createCheck")?
+}
+pub fn md_create_check(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let body = c.get(state, "body")?
+    let id = c.get(body, "providerID")?
+    let attempt = c.get(body, "attempt")?
+    let auth = core.napi.js_at(c.env, c.arg(0), 1)?
+    let layers = md_service(c, state, "readConfigLayers", [c.get(state, "checkout")?])?
+    let paths = c.get(layers, "paths")?
+    for key in md_keys(c, paths)? { let _ = md_service(c, state, "throwIfLayerError", [layers, c.get(paths, key)?])? }
+    let receipt = md_service(c, state, "providerCreationReceipt", [id])?
+    c.set(state, "receipt", receipt)?
+    if md_yes(c, c.method(receipt, "retired", [attempt])?)? { md_create_error(c, state, "RemovedProviderCreation", [])? }
+    let pending = c.method(receipt, "read", [])?
+    let request = c.object()?
+    c.set(request, "config", c.get(body, "config")?)?
+    c.set(request, "checkout", c.get(state, "checkout")?)?
+    let hash = md_service(c, state, "creationDigest", [md_json(c, request)?])?
+    c.set(state, "request", hash)?
+    let stored = c.get(md_provider_entry(c, state, c.get(layers, "mergedConfig")?, id)?, "value")?
+    let same = md_eq(c, md_get(c, pending, "attempt")?, attempt)?
+    let resume = same && md_eq(c, md_get(c, pending, "request")?, hash)? && md_yes(c, stored)? && md_eq(c, md_service(c, state, "creationDigest", [md_json(c, stored)?])?, c.get(pending, "entry")?)?
+    if resume && md_auth_same(c, auth, body)? { return c.boolean(true) }
+    let present = false
+    for entry in md_rows(c, c.get(core.napi.js_at(c.env, c.arg(0), 0)?, "data")?)? {
+        if md_eq(c, c.get(entry, "id")?, id)? { present = true }
+    }
+    if same && !md_defined(c, stored)? && !md_yes(c, auth)? && !present { md_create_error(c, state, "RemovedProviderCreation", [])? }
+    if (same && md_yes(c, md_get(c, pending, "completed")?)?) || md_yes(c, auth)? || (!resume && (md_defined(c, stored)? || present)) { return c.boolean(false) }
+    md_writable(c, state)?
+    let options = c.object()?
+    c.set(options, "hasStoredAuth", c.boolean(true))?
+    let created = md_service(c, state, "upsertProviderConfig", [id, c.get(body, "config")?, c.null(), c.string("user")?, options, c.closure("models.receipt", state)?])?
+    c.set(state, "created", created)?
+    c.set(state, "deadline", c.number(md_now(c)? + 30000.0)?)?
+    md_connect_attempt(c, state)?
+}
+priv fn md_connect_attempt(c: Call, state: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let promise = md_apply(c, c.closure("models.connect", state)?, [])?
+    c.method(promise, "then", [c.closure("models.connected", state)?, c.closure("models.notConnected", state)?])?
+}
+priv fn md_key_connect(c: Call, state: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let body = c.get(state, "body")?
+    let payload = c.object()?
+    c.set(payload, "integrationID", c.get(body, "providerID")?)?
+    c.set(payload, "key", c.get(body, "key")?)?
+    let integration = c.get(c.get(state, "client")?, "integration")?
+    c.method(c.get(integration, "connect")?, "key", [payload])?
+}
+pub fn md_connect(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    md_writable(c, c.receiver())?
+    md_key_connect(c, c.receiver())?
+}
+pub fn md_connected(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    md_save(c, c.receiver(), c.get(c.get(c.receiver(), "created")?, "config")?, true)?
+    c.boolean(true)
+}
+pub fn md_not_connected(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    if md_yes(c, md_service(c, state, "retryable", [c.arg(0)])?)? && md_now(c)? < core.napi.js_f64(c.env, c.get(state, "deadline")?)? {
+        let timer = md_service(c, state, "delay", [c.number(500.0)?])?
+        let promise = md_then(c, state, timer, "models.connect")?
+        return c.method(promise, "then", [c.closure("models.connected", state)?, c.closure("models.notConnected", state)?])?
+    }
+    c.set(state, "cause", c.arg(0))?
+    let auth = md_service(c, state, "getProviderAuth", [c.get(c.get(state, "body")?, "providerID")?])?
+    md_then(c, state, auth, "models.rollback")?
+}
+pub fn md_rollback(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let body = c.get(state, "body")?
+    if md_auth_same(c, c.arg(0), body)? { return md_connected(c)? }
+    let id = c.get(body, "providerID")?
+    let created = c.get(state, "created")?
+    let path = c.get(created, "path")?
+    let latest = md_service(c, state, "readConfigLayers", [c.null()])?
+    let _ = md_service(c, state, "throwIfLayerError", [latest, path])?
+    let config = md_service(c, state, "getConfigForPath", [latest, path])?
+    let cause = c.get(state, "cause")?
+    let entry = md_provider_entry(c, state, config, id)?
+    if !md_yes(c, c.arg(0))? && md_yes(c, md_service(c, state, "isDeepStrictEqual", [c.get(entry, "value")?, c.get(created, "config")?])?)? {
+        let _ = md_service(c, state, "deleteSectionEntry", [config, c.string("providers")?, id])?
+        let _ = md_service(c, state, "writeConfig", [config, path])?
+        let _ = c.method(c.get(state, "receipt")?, "clear", [])?
+        let options = c.object()?
+        c.set(options, "cause", cause)?
+        md_create_error(c, state, "RolledBackProviderCreation", [c.string("The provider configuration was rolled back.")?, options])?
+    }
+    core.napi.js_throw(c.env, cause)?
+    c.undefined()
+}

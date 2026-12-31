@@ -1,0 +1,101 @@
+namespace octerminal
+
+test "macOS process records keep names with spaces and reject missing processes" {
+    let .Some(p) = darwin_record(42, "7 40 1766563200.000123 Google Chrome He") else {
+        assert(false)
+        return
+    }
+    assert(p.pid == 42 && p.parent == 7 && p.sid == 40)
+    assert(p.started == "1766563200.000123" && p.name == "Google Chrome He")
+    assert(darwin_record(42, "").is_none())
+    assert(is_shell("zsh", "zsh") && !is_shell("node", "zsh") && !is_shell("bash", "zsh"))
+    assert(is_shell("bash", "sh") == std.os.macos())
+}
+
+test "restart reaps a stubborn job, and macOS does so on every ending" {
+    if !tracks_processes() { return }
+    let actions: Vec<str> = ["restart"]
+    if std.os.macos() { actions = ["restart", "close", "shutdown", "exit"] }
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, ProcessTable } {
+        for action in actions {
+            let tmp = std.r#test.TempDir.with_prefix("octerminal") catch { std.sys.IoError { .. } => { assert(false); return } }
+            defer tmp.close_quiet()
+            let held = "${tmp.path()}/held"
+            let reg = test_registry()
+            defer { release(move reg) }
+            let c = connect(reg)
+            assert(create(reg, "x", 80, 24).status == 200)
+            send(reg, c, "{\"v\":3,\"t\":\"attach\",\"s\":\"x\"}")
+            let cmd = "mkfifo $held; (trap '' HUP TERM; exec sleep 15 >$held) & sleep 0.05; printf '\\npid%s %s.\\n' \"$$$$\" \"$!\"\r"
+            send(reg, c, "{\"v\":3,\"t\":\"write\",\"s\":\"x\",\"d\":${std.json.encode(cmd)}}")
+            let text = ""
+            let shell: u64 = 0
+            let job: u64 = 0
+            for _ in 0..50 {
+                let raw = read_frame(reg, c)
+                assert(!raw.is_empty())
+                text.push(std.json.Cursor.new(raw).str_or("d", "") ?? "")
+                for line in text.lines() {
+                    // The full stop proves that the second number is complete.
+                    let row = line.trim()
+                    if !row.starts_with("pid") || !row.ends_with(".") { continue }
+                    let numbers = row[3..row.len() - 1].clone()
+                    let parts = numbers.split(" ")
+                    if parts.len() != 2 { continue }
+                    shell = std.num.parse_u64(parts[0]) ?? 0
+                    job = std.num.parse_u64(parts[1]) ?? 0
+                }
+                if shell > 1 && job > 1 { break }
+            }
+            assert(shell > 1 && job > 1)
+            assert(job_start(job, shell.to_u32()).is_some())
+            let pipe = std.sys.Fs.open(held, .Read) catch { std.sys.IoError { .. } => { assert(false); return } }
+            if action == "restart" {
+                assert(restart(reg, "x", []).status == 200)
+                assert(sessions(reg).body.contains("\"running\""))
+            } else if action == "close" {
+                assert(close(reg, "x").status == 200)
+            } else if action == "shutdown" {
+                provide { std.sys.Clock.Test } { shutdown(reg) }
+            } else {
+                send(reg, c, "{\"v\":3,\"t\":\"write\",\"s\":\"x\",\"d\":\"exit 7\\r\"}")
+                for _ in 0..20 {
+                    let frame = read_frame(reg, c)
+                    assert(!frame.is_empty())
+                    if frame.contains("\"t\":\"exit\"") { break }
+                }
+            }
+            assert(job_ended(move pipe))
+            assert(process(shell).is_none())
+        }
+    }
+}
+
+priv fn ends_within(mut child: pty.Pty, ns: i64) -> bool needs { pty.PtySys, std.os.Libc } {
+    let data = std.bytes.Bytes.new()
+    let _ = child.read_within(mut data, std.time.Duration { ns }) catch { std.sys.IoError { .. } => return false }
+    child.is_eof()
+}
+
+test "a signal reaches only the process with the recorded start and session" {
+    if !tracks_processes() { return }
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, ProcessTable } {
+        let child = pty.Pty.spawn("/bin/sleep", ["30"], pty.SpawnOptions { env: .Clear([]) }) catch {
+            std.sys.IoError { .. } => { assert(false); return },
+        }
+        let pid = child.process_id().raw().to_u64()
+        let .Some(p) = process(pid) else {
+            let _ = child.kill_and_close()
+            assert(false)
+            return
+        }
+        signal_process(pid, "another start", 0, 9)
+        signal_process(pid, p.started, p.sid + 1, 9)
+        // The terminal ends when its only process dies.
+        let spared = !ends_within(mut child, 100000000) && child.try_wait().is_none()
+        signal_process(pid, p.started, p.sid, 9)
+        let killed = ends_within(mut child, 2000000000)
+        let status = child.kill_and_close()
+        assert(spared && killed && status.signal() == .Some(9))
+    }
+}

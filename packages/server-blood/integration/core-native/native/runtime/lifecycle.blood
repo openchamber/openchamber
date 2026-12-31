@@ -1,0 +1,87 @@
+namespace core.runtime
+
+/// Starts managed execution and registers its plugin before any location
+/// activates. `options` is the argument of create_managed_execute.
+pub fn install(env: u64, owner: u64, options: u64) -> u64
+    needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    install_bound(env,owner,options,.None)?
+}
+
+pub fn install_bound(env: u64, owner: u64, options: u64, launch: Option<u64>) -> u64
+    needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let me = shared(env)?
+    if launch is .Some(state) { core.napi.js_set(env,me,"launch",state)? }
+    core.napi.js_set(env, me, "owner", core.napi.js_bigint(env, owner)?)?
+    core.napi.js_set(env, me, "options", options)?
+    core.napi.js_set(env, me, "closing", core.napi.js_bool(env, false))?
+    fx(env, me, "suspend", [later(env, me, "install")?])?
+}
+
+priv fn install_owner(env: u64, me: u64) -> u64
+    needs { core.napi.Napi, core.wire.Channel, core.wire.Stream, core.dispatch.Callbacks, core.execute.Callbacks, Callbacks } fails { core.napi.Thrown } {
+    let options = core.napi.js_get(env,me,"options")?
+    let core_ = if core.napi.js_own(env,me,"launch")? {
+        core.execute.create_with_roster(env,options,.Some(core.napi.js_get(env,me,"launch")?))?
+    } else { core.execute.create_managed_execute(env,options)? }
+    core.napi.js_set(env, me, "core", core_)?
+    let owner = core.napi.js_u64(env, core.napi.js_get(env, me, "owner")?)? ?? 0
+    core.turns.register(env, owner, core.napi.js_get(env, core_, "plugin")?)?
+    let added = fx(env, me, "addFinalizer", [later(env, me, "closing")?])?
+    fx(env, me, "flatMap", [added, later(env, me, "guarded")?])?
+}
+
+priv fn closing(env: u64, me: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    fx(env, me, "sync", [later(env, me, "close")?])?
+}
+
+priv fn close(env: u64, me: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_set(env, me, "closing", core.napi.js_bool(env, true))?
+    let _ = core.napi.js_method(env, core.napi.js_get(env, me, "core")?, "close", [])?
+    0
+}
+
+// EOF or protocol failure invalidates the whole generation, not only the
+// tool. The supervisor observes the pidfd and withdraws membership.
+priv fn guarded(env: u64, me: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let done = core.napi.js_get(env, core.napi.js_get(env, me, "core")?, "done")?
+    let lost = later(env, me, "lost")?
+    let _ = core.napi.js_method(env, done, "then", [lost, lost])?
+    nothing(env, me)?
+}
+
+priv fn lost(env: u64, me: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_is_true(env, core.napi.js_get(env, me, "closing")?)? {
+        let _ = core.napi.js_method(env, core.napi.js_global(env, "process")?, "exit", [core.napi.js_number(env, 89.0)?])?
+    }
+    0
+}
+
+/// Session.prompt waits for location activation before admitting input.
+/// Finish that cold start before confirming the managed generation.
+pub fn activate(env: u64, root: str) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let me = shared(env)?
+    core.napi.js_set(env, me, "root", core.napi.js_text(env, root)?)?
+    core.napi.js_set(env, me, "ready", opencode(env, "plugin/service", "awaitActivation")?)?
+    let locations = core.napi.js_get(env, opencode(env, "location-service-map", "LocationServiceMap")?, "Service")?
+    fx(env, me, "flatMap", [locations, later(env, me, "locate")?])?
+}
+
+priv fn locate(env: u64, me: u64, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ref_ = core.napi.js_object(env)?
+    core.napi.js_set(env, ref_, "directory", core.napi.js_get(env, me, "root")?)?
+    let location = core.napi.js_method(env, value, "get", [ref_])?
+    fx(env, me, "provide", [core.napi.js_get(env, me, "ready")?, location])?
+}
+
+/// `launch` is { instance, generation, root, projectID }.
+pub fn start_submit(env: u64, launch: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let me = shared(env)?
+    core.napi.js_set(env, me, "launch", launch)?
+    let sessions = core.napi.js_get(env, opencode(env, "session", "Session")?, "Service")?
+    fx(env, me, "flatMap", [sessions, later(env, me, "submit")?])?
+}
+
+priv fn submit(env: u64, me: u64, value: u64) -> u64
+    needs { core.napi.Napi, core.prompt.Callbacks } fails { core.napi.Thrown } {
+    fx(env, me, "forkScoped", [core.prompt.serve_submit(env, value, core.napi.js_get(env, me, "launch")?)?])?
+}

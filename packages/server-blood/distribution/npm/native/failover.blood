@@ -1,0 +1,250 @@
+namespace core
+
+priv fn failover_trim(c: Call, value: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !(core.napi.js_type(c.env, value)? is .Text) { return "" }
+    c.text(c.method(value, "trim", [])?)?
+}
+
+priv fn failover_parse(c: Call, value: u64, variant: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = failover_trim(c, value)?
+    let slash = text.find("/") ?? 0
+    if slash == 0 || slash + 1 == text.len() { return c.null() }
+    let out = c.object()?
+    c.set(out, "providerID", c.string(text[0..slash].clone())?)?
+    c.set(out, "id", c.string(text[slash + 1..text.len()].clone())?)?
+    let flavor = failover_trim(c, variant)?
+    if !flavor.is_empty() { c.set(out, "variant", c.string(flavor)?)? }
+    out
+}
+
+priv fn failover_model(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { failover_parse(c, c.arg(0), c.arg(1))? }
+
+priv fn failover_configured(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !usage_none(c, failover_parse(c, usage_field(c, c.arg(0), "fallbackModel")?, c.undefined())?)? { return c.boolean(true) }
+    let providers = usage_field(c, c.arg(0), "accountSwitchProviders")?
+    c.boolean(core.napi.js_is_array(c.env, providers)? && core.napi.js_len(c.env, providers)? > 0)
+}
+
+priv fn failover_hint(c: Call, hints: u64, now: f64) -> Option<f64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in ["resets_at", "reset_at", "resetsAt", "resetAt"] {
+        let v = usage_field(c, hints, key)?
+        if usage_none(c, v)? { continue }
+        let at = core.napi.js_f64(c.env, v)?
+        if at > now { return .Some(at) }
+        break
+    }
+    for key in ["retry_after", "retryAfter", "resets_in_seconds", "reset_in_seconds"] {
+        let seconds = usage_n(c, hints, key)?
+        if seconds > 0.0 { return .Some(now + seconds * 1000.0) }
+    }
+    .None
+}
+
+priv fn failover_time(c: Call, err: u64, now: f64, schema: u64) -> Option<f64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let retry = usage_n(c, err, "retryAfterMs")?
+    if retry > 0.0 { return .Some(now + retry) }
+    let result = c.method(schema, "safeParse", [usage_field(c, err, "body")?])?
+    let data = c.get(result, "data")?
+    if usage_none(c, data)? { return .None }
+    if failover_hint(c, data, now)? is .Some(at) { return .Some(at) }
+    let nested = c.get(data, "error")?
+    if usage_none(c, nested)? { nested = usage_field(c, c.get(data, "response")?, "error")? }
+    failover_hint(c, nested, now)?
+}
+
+priv fn failover_reset(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if failover_time(c, c.arg(0), core.napi.js_f64(c.env, c.arg(1))?, c.arg(2))? is .Some(at) { return c.number(at)? }
+    c.null()
+}
+
+priv fn failover_classify(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let err = c.get(c.arg(0), "error")?
+    let kind = c.get(err, "type")?
+    if !core.napi.js_truthy(c.env, c.method(c.arg(2), "has", [kind])?)? { return c.null() }
+    let now = core.napi.js_f64(c.env, c.arg(1))?
+    let reset = failover_time(c, err, now, c.arg(3))?
+    let proposed = c.get(c.arg(0), "proposed")?
+    let delay = if core.napi.js_truthy(c.env, c.get(proposed, "retry")?)? { usage_n(c, proposed, "delay")? } else { 0.0 }
+    if core.napi.js_is(c.env, kind, "provider.rate-limit")? && std.num.max(delay, (reset ?? now) - now) < 60000.0 { return c.null() }
+    let fallback = if delay >= 60000.0 { delay } else { 3600000.0 }
+    let out = c.object()?
+    c.set(out, "resetAt", c.number(reset ?? (now + fallback))?)?
+    out
+}
+
+priv fn failover_sweep(c: Call, state: u64, now: f64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in ["switched", "settled", "tickets"] {
+        let table = c.get(state, key)?
+        let entries = c.method(core.napi.js_global(c.env, "Array")?, "from", [table])?
+        for pair in usage_items(c, entries)? {
+            let item = core.napi.js_at(c.env, pair, 1)?
+            let time = if key == "tickets" { usage_n(c, item, "openedAt")? } else { core.napi.js_f64(c.env, item)? }
+            if time <= now - 60000.0 {
+                if key == "tickets" { let _ = c.method(item, "release", [])? }
+                let _ = c.method(table, "delete", [core.napi.js_at(c.env, pair, 0)?])?
+            }
+        }
+    }
+}
+
+priv fn failover_action(c: Call, kind: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "action", c.string(kind)?)?
+    out
+}
+
+priv fn failover_note(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    failover_sweep(c, c.arg(0), core.napi.js_f64(c.env, c.arg(1))?)?
+    let _ = c.method(c.get(c.arg(0), "switched")?, "set", [c.arg(2), c.arg(1)])?
+    c.undefined()
+}
+
+priv fn failover_begin(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let report = c.arg(1)
+    let now = c.arg(2)
+    if usage_none(c, c.arg(3))? { return failover_action(c, "none")? }
+    failover_sweep(c, state, core.napi.js_f64(c.env, now)?)?
+    let active = c.get(report, "activeCredentialID")?
+    if core.napi.js_truthy(c.env, active)? {
+        let session = c.text(c.get(report, "sessionID")?)?
+        let key = c.string("$session:${c.text(active)?}")?
+        let switched = c.method(c.get(state, "switched")?, "get", [active])?
+        let settled = c.get(state, "settled")?
+        let last = c.method(settled, "get", [key])?
+        if !usage_none(c, switched)? && (usage_none(c, last)? || core.napi.js_f64(c.env, last)? < core.napi.js_f64(c.env, switched)?) {
+            let _ = c.method(settled, "set", [key, now])?
+            return failover_action(c, "retry")?
+        }
+        let _ = c.method(c.get(state, "exhausted")?, "set", [active, c.get(c.arg(3), "resetAt")?])?
+    }
+    c.undefined()
+}
+
+priv fn failover_open(c: Call, state: u64, session: u64, credential: u64, notice: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ticket = c.object()?
+    c.set(ticket, "sessionID", session)?
+    c.set(ticket, "credentialID", credential)?
+    c.set(ticket, "announcement", notice)?
+    c.set(ticket, "openedAt", c.arg(2))?
+    c.method(state, "open", [ticket])?
+}
+
+priv fn failover_choose(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let report = c.arg(1)
+    let at = c.arg(2)
+    let settings = c.arg(4)
+    let session = c.get(report, "sessionID")?
+    let provider = c.get(report, "providerID")?
+    let model = c.get(report, "modelID")?
+    let notice = c.object()?
+    c.set(notice, "kind", c.string("model")?)?
+    c.set(notice, "sessionId", session)?
+    c.set(notice, "providerId", provider)?
+    let providers = usage_field(c, settings, "accountSwitchProviders")?
+    if core.napi.js_is_array(c.env, providers)? && core.napi.js_truthy(c.env, c.method(providers, "includes", [provider])?)? {
+        let credentials = usage_items(c, c.get(report, "credentials")?)?
+        let active = c.get(report, "activeCredentialID")?
+        let start: u64 = 0
+        let label = c.null()
+        for i in 0..credentials.len() {
+            if core.napi.js_same(c.env, c.get(credentials[i], "id")?, active)? {
+                start = i + 1
+                label = c.get(credentials[i], "label")?
+                break
+            }
+        }
+        let exhausted = c.get(state, "exhausted")?
+        let switched = c.get(state, "switched")?
+        for i in start..(start + credentials.len()) {
+            if start != 0 && i == start + credentials.len() - 1 { break }
+            let candidate = credentials[i % credentials.len()]
+            let id = c.get(candidate, "id")?
+            let until = c.method(exhausted, "get", [id])?
+            if !usage_none(c, until)? {
+                if core.napi.js_f64(c.env, until)? > core.napi.js_f64(c.env, at)? { continue }
+                let _ = c.method(exhausted, "delete", [id])?
+            }
+            let key = c.string("${c.text(session)?}:${c.text(id)?}")?
+            let _ = c.method(c.get(state, "settled")?, "set", [key, at])?
+            let decision = failover_action(c, "use-credential")?
+            c.set(decision, "credentialID", id)?
+            c.set(decision, "resetAt", c.get(c.arg(3), "resetAt")?)?
+            if core.napi.js_truthy(c.env, c.method(switched, "has", [id])?)? {
+                c.set(decision, "ticket", failover_open(c, state, session, c.null(), c.null())?)?
+            } else {
+                let _ = c.method(switched, "set", [id, at])?
+                c.set(notice, "kind", c.string("account")?)?
+                c.set(notice, "fromAccount", label)?
+                c.set(notice, "toAccount", c.get(candidate, "label")?)?
+                c.set(notice, "borrowed", c.boolean(false))?
+                c.set(decision, "ticket", failover_open(c, state, session, id, notice)?)?
+            }
+            return decision
+        }
+    }
+    let other = failover_parse(c, usage_field(c, settings, "fallbackModel")?, usage_field(c, settings, "fallbackVariant")?)?
+    if !usage_none(c, other)? && (!core.napi.js_same(c.env, c.get(other, "providerID")?, provider)? || !core.napi.js_same(c.env, c.get(other, "id")?, model)?) {
+        let decision = failover_action(c, "switch-model")?
+        c.set(notice, "modelId", model)?
+        c.set(notice, "toProviderId", c.get(other, "providerID")?)?
+        c.set(notice, "toModelId", c.get(other, "id")?)?
+        c.set(decision, "model", other)?
+        c.set(decision, "ticket", failover_open(c, state, session, c.null(), notice)?)?
+        return decision
+    }
+    let none = failover_action(c, "none")?
+    c.set(none, "exhausted", c.boolean(true))?
+    none
+}
+
+priv fn failover_settle(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let tickets = c.get(state, "tickets")?
+    let ticket = c.method(tickets, "get", [c.arg(1)])?
+    if usage_none(c, ticket)? { return c.boolean(false) }
+    let _ = c.method(tickets, "delete", [c.arg(1)])?
+    let _ = c.method(ticket, "release", [])?
+    let id = c.get(ticket, "credentialID")?
+    let notice = c.get(ticket, "announcement")?
+    if core.napi.js_truthy(c.env, c.arg(2))? {
+        if !usage_none(c, notice)? && !usage_none(c, c.arg(4))? {
+            if core.napi.js_is(c.env, c.get(notice, "kind")?, "account")? { c.set(notice, "borrowed", c.arg(3))? }
+            let event = c.object()?
+            c.set(event, "type", c.string("openchamber:limit-failover")?)?
+            c.set(event, "properties", notice)?
+            let _ = c.call(c.arg(4), c.undefined(), [event])?
+        }
+    } else if !usage_none(c, id)? {
+        let switched = c.get(state, "switched")?
+        if core.napi.js_same(c.env, c.method(switched, "get", [id])?, c.get(ticket, "openedAt")?)? {
+            let _ = c.method(switched, "delete", [id])?
+            let session = c.text(c.get(ticket, "sessionID")?)?
+            let _ = c.method(c.get(state, "settled")?, "delete", [c.string("$session:${c.text(id)?}")?])?
+        }
+    }
+    c.boolean(true)
+}
+
+priv fn failover_notice(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let event = c.arg(0)
+    let owner = c.arg(2)
+    if !core.napi.js_is(c.env, usage_field(c, owner, "kind")?, "local")? { return c.null() }
+    let id = c.text(c.get(event, "sessionId")?)?
+    let title = c.get(c.arg(1), "title")?
+    let name = if core.napi.js_truthy(c.env, title)? { c.text(title)? } else { "untitled" }
+    let from = "${c.text(c.get(event, "providerId")?)?}/${c.text(c.get(event, "modelId")?)?}"
+    let to = "${c.text(c.get(event, "toProviderId")?)?}/${c.text(c.get(event, "toModelId")?)?}"
+    let metadata = c.object()?
+    c.set(metadata, "source", c.arg(3))?
+    c.set(metadata, "sessionId", c.string(id)?)?
+    c.set(metadata, "model", c.string(to)?)?
+    let input = c.object()?
+    c.set(input, "sessionID", c.get(owner, "sessionId")?)?
+    c.set(input, "description", c.string("Session moved to the fallback model")?)?
+    c.set(input, "text", c.string("Your session $id ($name) hit the limit of $from and now runs on $to, the fallback model from the user's settings. Sessions you start on $from before its limit resets move the same way.")?)?
+    c.set(input, "metadata", metadata)?
+    c.set(input, "resume", c.boolean(false))?
+    input
+}

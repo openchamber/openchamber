@@ -1,0 +1,1985 @@
+/// routes: a table of HTTP endpoints, the request a matched route receives (`http.Hit`), the
+/// response a handler returns, and server loops over every connection at once (`server/reactor.blood`).
+///
+/// A table is data. Each `http.Endpoint` is a method and a path pattern (`/api/todos/{id}`); it
+/// holds no handler. A program builds its routes once (`http.get_route`, `http.post_route`,
+/// ..), `http.resolve` matches a parsed request against them, `http.openapi` writes the table
+/// as an OpenAPI 3.1 document. For live serving over a compiled [[Router]], provide an
+/// `http.App` layer (`app.blood`) and call `http.serve` / `http.serve_with` / `http.serve_on` /
+/// `http.serve_on_signals` (`server/app_service.blood`).
+/// `@derive(http.Route)` (`route.blood`) writes such a handler, `Route_for_<name>`, from an
+/// ordinary function: its parameters are the request, its result the reply, and its `fails`
+/// the status table.
+///
+/// Answers
+/// Covers [[Response]], [[HeaderBuf]], [[Response.text]], [[Response.json]], [[Answered]].
+///
+/// A request's place in a route
+/// Covers [[Param]], [[Hit]], [[Endpoint]], [[route]], [[route_summary]], [[Endpoint.with_status]],
+/// [[Endpoint.with_max_body]],
+/// [[get_route]], [[post_route]], [[put_route]], [[patch_route]], [[delete_route]],
+/// [[Endpoint.accepts]].
+///
+/// Matching
+/// Covers [[Found]], [[resolve]].
+///
+/// Request pieces a handler reads
+/// Covers [[JsonBodyProblem]], [[body_value]], [[path_u64]], [[path_str]], [[query_u64]],
+/// [[query_str]], [[query_str_opt]], [[header_str]], [[header_str_opt]], [[cookie_str]],
+/// [[cookie_str_opt]], [[param_u64]], [[param_bool]].
+///
+/// Writing an answer and docs
+/// Covers [[write_response]], [[openapi]].
+///
+/// The server
+/// Covers [[listen]], [[listen_on]], [[LOOPBACK]], [[ANY_ADDR]], [[MAX_CONNS]],
+/// [[ServeOptions]], [[serve_handler]], [[serve_sharded_until]], [[serve_on_signals_handler]].
+namespace http
+
+/// Usable capacity of `std.rt`'s largest `%BufCache` size class (`4104 - 8` guard bytes),
+/// keeping per-connection read buffers inside the TLS cache and `Reactor.rx_pool` (`0` malloc/free).
+priv const SERVE_READ: u64 = 4096;
+
+/// A buffered HTTP response body. `Text` holds a zero-alloc immortal literal or owned UTF-8
+/// string; `Bytes` holds arbitrary binary bytes without UTF-8 encoding; `SizedEmpty(n)` carries
+/// only a declared byte length for `BodyMode.HeadOnly` responses (such as `HEAD`), holds zero
+/// buffered bytes, and must not be serialized as a full response body when `n > 0` (serializers
+/// fail closed with `500 Internal Server Error` and `Content-Length: 0`). Because the payload is
+/// absent, representation-rewriting helpers such as [[Response.into_json_error]] fall back to the
+/// canonical status message when given `SizedEmpty`.
+@derive(std.Eq, std.Show)
+pub enum Body {
+    Empty,
+    Text(str),
+    Bytes(Vec<u8>),
+    SizedEmpty(u64),
+}
+
+/// Byte length of `b` (for `SizedEmpty(n)`, the declared byte length `n`, even though
+/// [[Body.as_bytes]] returns an empty slice).
+pub fn Body.len(b: Body) -> u64 {
+    match b {
+        .Empty => 0,
+        .Text(s) => s.len(),
+        .Bytes(v) => v.len(),
+        .SizedEmpty(n) => n,
+    }
+}
+
+/// Whether `b`'s declared byte length ([[Body.len]]) is zero.
+pub fn Body.is_empty(b: Body) -> bool {
+    b.len() == 0
+}
+
+/// Borrows `b`'s buffered bytes without allocating or encoding (`b""` for `SizedEmpty`).
+pub fn Body.as_bytes(b: Body) -> [u8] {
+    match b {
+        .Empty | .SizedEmpty(_) => b"",
+        .Text(s) => { let bytes: [u8] = s; bytes },
+        .Bytes(v) => v.view_of(),
+    }
+}
+
+/// One answer: its status, its `Content-Type` (defaulting to `text/plain; charset=utf-8` when
+/// empty for a non-`Body.Empty` body on a status with a representation; no default is synthesized
+/// for `Body.Empty` or bodyless statuses, invalid values are never preserved, and explicit valid
+/// values are preserved except empty or OWS-only values on `304 Not Modified`), extra header
+/// lines (`"Location: /\r\n"`, empty for none), and its body.
+pub struct Response {
+    pub status: u16,
+    pub content_type: str,
+    pub headers: str,
+    pub body: Body,
+}
+
+/// Answering stopped early: a handler fails with `Answered` to short-circuit to `answer` (a `Response`), and
+/// `@derive(http.Route)` catches it. A body that doesn't decode is a `422` problem this way.
+pub struct Answered {
+    pub answer: Response,
+}
+
+/// Whether `name` is a non-empty HTTP header token and `value` is a valid single-line field value.
+priv fn valid_header_pair(name: str, value: str) -> bool {
+    name.len() > 0
+        && http.token_end(name, 0, name.len()) == name.len()
+        && http.field_value_end(value, 0, value.len()) == value.len()
+}
+
+/// OWS-trimmed value of the first CRLF-terminated header line in `lines` whose token name matches
+/// `name` ASCII case-insensitively, or `None`.
+priv fn header_lines_find(lines: str, name: str) -> Option<view str> from { lines } {
+    let len: u64 = lines.len()
+    loop (at: u64 = 0) {
+        if at >= len { break Option<view str>.None }
+        let eol: u64 = http.line_end_of(lines, at, len)
+        if eol == len { break Option<view str>.None }
+        let colon: u64 = http.token_end(lines, at, eol)
+        if colon > at && colon < eol && lines.byte(colon) == 58
+            && std.bytes.eq_ignore_ascii_case(lines, at, colon, name) {
+            let v0: u64 = 0
+            let v1: u64 = 0
+            trim_ows(lines, colon + 1, eol, mut v0, mut v1)
+            break Option<view str>.Some(lines[v0..v1])
+        }
+        continue(eol + 2)
+    }
+}
+
+/// Whether any CRLF-terminated line in `lines` has a token name matching `name` ASCII case-insensitively.
+priv fn header_lines_contain(lines: str, name: str) -> bool {
+    header_lines_find(lines, name) is .Some(_)
+}
+
+/// Returns `lines` with every CRLF-terminated header matching `name` (ASCII case-insensitive)
+/// removed, paired with the count of removed lines.
+priv fn strip_header_lines_count(move lines: str, name: str) -> (str, u64) {
+    if lines.len() == 0 || !header_lines_contain(lines, name) { return (lines, 0) }
+    let len: u64 = lines.len()
+    let out: str = std.text.with_capacity(len)
+    let removed: u64 = 0
+    loop (at: u64 = 0) {
+        if at >= len { break }
+        let eol: u64 = http.line_end_of(lines, at, len)
+        if eol == len {
+            out.push(lines[at..len])
+            break
+        }
+        let colon: u64 = http.token_end(lines, at, eol)
+        if colon > at && colon < eol && lines.byte(colon) == 58
+            && std.bytes.eq_ignore_ascii_case(lines, at, colon, name) {
+            removed += 1
+        } else {
+            out.push(lines[at..eol + 2])
+        }
+        continue(eol + 2)
+    }
+    (out, removed)
+}
+
+/// Returns `lines` with every CRLF-terminated header matching `name` (ASCII case-insensitive) removed.
+priv fn strip_header_lines(move lines: str, name: str) -> str {
+    let (out, _removed) = strip_header_lines_count(move lines, name)
+    out
+}
+
+/// Appends the header line `name: value` to `a`, or nothing when that is not one line: a name that
+/// is not a token, or a value with CR, LF, or another control byte other than HTAB, so a value a handler echoed from
+/// a request cannot smuggle in a header of its own (`http.push_header`'s rule). Valid non-empty
+/// `Content-Type` updates `a.content_type` instead of appending a duplicate line.
+priv fn response_header(mut a: Response, name: str, value: str) {
+    if !valid_header_pair(name, value) { return }
+    if name.eq_ignore_ascii_case("content-type") {
+        if value.len() > 0 {
+            let prev: str = std.mem.replace(mut a.headers, "")
+            a.headers = strip_header_lines(move prev, "content-type")
+            a.content_type = value.clone()
+        }
+        return
+    }
+    if a.headers.len() == 0 && name.len() + value.len() >= 20 {
+        a.headers = std.text.with_capacity(name.len() + value.len() + 4)
+    }
+    a.headers.push(name)
+    a.headers.push(": ")
+    a.headers.push(value)
+    a.headers.push("\r\n")
+}
+
+/// Whether `name` frames a body in any case: `Content-Length` or `Transfer-Encoding` (RFC 9112 §6.3).
+priv fn framing_header(name: str) -> bool {
+    name.eq_ignore_ascii_case("content-length") || name.eq_ignore_ascii_case("transfer-encoding")
+}
+
+@inline
+priv fn forbidden_response_header(lines: str, at: u64, colon: u64) -> bool {
+    let n: u64 = colon - at
+    if n == 7u64 {
+        std.bytes.eq_ignore_ascii_case(lines, at, colon, "trailer")
+            || std.bytes.eq_ignore_ascii_case(lines, at, colon, "upgrade")
+    } else if n == 10u64 {
+        std.bytes.eq_ignore_ascii_case(lines, at, colon, "connection")
+    } else if n == 12u64 {
+        std.bytes.eq_ignore_ascii_case(lines, at, colon, "content-type")
+    } else if n == 14u64 {
+        std.bytes.eq_ignore_ascii_case(lines, at, colon, "content-length")
+    } else if n == 17u64 {
+        std.bytes.eq_ignore_ascii_case(lines, at, colon, "transfer-encoding")
+    } else {
+        false
+    }
+}
+
+/// Writes each whole header line `lines` holds and drops only the ones `http.header_line_ok` refuses, so
+/// one malformed line a handler assembled never takes a valid `Allow` beside it down with it, and
+/// no answer ever carries a stray line break inside a header, and a framing line a handler wrote is dropped.
+@overflow(wrap)
+priv fn write_header_lines(mut tx: std.bytes.Bytes, lines: str) {
+    let lb: [u8] = lines
+    let len: u64 = lb.len
+    let at: u64 = 0u64
+    let run_start: u64 = 0u64
+    while at < len {
+        let colon: u64 = scan_nibble_not_32(lb, at, len, TCHAR_LOW32, TCHAR_HIGH32, TCHAR_LOW, TCHAR_HIGH)
+        if colon > at && colon < len && lb[colon] == 58u8 {
+            let eol: u64 = scan_field_value_inner(lb, colon + 1u64, len)
+            if eol + 1u64 < len && lb[eol] == 13u8 && lb[eol + 1u64] == 10u8 {
+                let nlen: u64 = colon - at
+                let drop: bool = (nlen == 7u64 || nlen == 10u64 || nlen == 12u64 || nlen == 14u64 || nlen == 17u64)
+                    && forbidden_response_header(lines, at, colon)
+                if drop {
+                    if run_start < at { tx.push_bytes(lb[run_start..at]) }
+                    run_start = eol + 2u64
+                }
+                at = eol + 2u64
+                continue
+            }
+        }
+        if run_start < at { tx.push_bytes(lb[run_start..at]) }
+        let eol: u64 = http.line_end_of(lb, at, len)
+        if eol == len { return }
+        at = eol + 2u64
+        run_start = at
+    }
+    if run_start < len { tx.push_bytes(lb[run_start..len]) }
+}
+
+/// `text/plain` `text` with `status`.
+pub fn Response.text(status: u16, move text: str) -> Response {
+    Response { status, content_type: "text/plain", headers: "", body: Body.Text(text) }
+}
+
+/// `200 OK` `text/plain` `text`.
+pub fn Response.ok(move text: str) -> Response {
+    Response.text(200, move text)
+}
+
+/// `application/json`, with `value` written by its `std.Json` impl.
+pub fn Response.json<T: std.Json>(status: u16, value: T) -> Response {
+    Response { status, content_type: "application/json", headers: "", body: Body.Text(std.json.encode(value)) }
+}
+
+/// `status` with its reason phrase and a newline as the body (`Bad Request\n` for `400`): the
+/// one answer for a status with nothing more to say. Every refusal, timeout, miss and failed
+/// decode in this library is this, so one status never has two bodies.
+pub fn Response.status(status: u16) -> Response {
+    let body: str = match status {
+        100 => "Continue\n",
+        101 => "Switching Protocols\n",
+        200 => "OK\n",
+        201 => "Created\n",
+        202 => "Accepted\n",
+        204 => "No Content\n",
+        205 => "Reset Content\n",
+        206 => "Partial Content\n",
+        301 => "Moved Permanently\n",
+        302 => "Found\n",
+        303 => "See Other\n",
+        304 => "Not Modified\n",
+        307 => "Temporary Redirect\n",
+        308 => "Permanent Redirect\n",
+        400 => "Bad Request\n",
+        401 => "Unauthorized\n",
+        403 => "Forbidden\n",
+        404 => "Not Found\n",
+        405 => "Method Not Allowed\n",
+        408 => "Request Timeout\n",
+        409 => "Conflict\n",
+        410 => "Gone\n",
+        411 => "Length Required\n",
+        412 => "Precondition Failed\n",
+        413 => "Content Too Large\n",
+        414 => "URI Too Long\n",
+        415 => "Unsupported Media Type\n",
+        416 => "Range Not Satisfiable\n",
+        417 => "Expectation Failed\n",
+        422 => "Unprocessable Content\n",
+        429 => "Too Many Requests\n",
+        431 => "Request Header Fields Too Large\n",
+        500 => "Internal Server Error\n",
+        501 => "Not Implemented\n",
+        502 => "Bad Gateway\n",
+        503 => "Service Unavailable\n",
+        504 => "Gateway Timeout\n",
+        505 => "HTTP Version Not Supported\n",
+        _ => "\n",
+    }
+    Response.text(status, move body)
+}
+
+/// `status` with empty `content_type`, headers, and `Body.Empty`.
+pub fn Response.empty(status: u16) -> Response {
+    Response { status, content_type: "", headers: "", body: Body.Empty }
+}
+
+/// `204 No Content` with empty `content_type`, headers, and body.
+pub fn Response.no_content() -> Response {
+    Response.empty(204)
+}
+
+/// `application/octet-stream` binary `bytes` with `status`.
+pub fn Response.bytes(status: u16, move bytes: Vec<u8>) -> Response {
+    Response { status, content_type: "application/octet-stream", headers: "", body: Body.Bytes(bytes) }
+}
+
+/// `405 Method Not Allowed` carrying `Allow: allow` (what `resolve` gives with
+/// `Found.WrongMethod`), per RFC 9110 §15.5.6.
+pub fn Response.wrong_method(allow: str) -> Response {
+    Response.status(405).with_header("Allow", allow)
+}
+
+/// For `Content-Type` (ASCII case-insensitive), replaces `r.content_type` and strips any prior
+/// `Content-Type` line from `r.headers` when `value` is non-empty and valid, and leaves `r`
+/// unchanged when `value` is empty or invalid. For all other header names, appends `name: value`;
+/// leaves `r` unchanged when `name` is not a header token or `value` contains CR, LF, or another
+/// control byte other than HTAB.
+pub fn Response.with_added_header(move r: Response, name: str, value: str) -> Response {
+    response_header(mut r, name, value)
+    r
+}
+
+/// OWS-trimmed value of the first header on `r` matching `name` (ASCII case-insensitive), or
+/// `None`. Checks `r.content_type` for `Content-Type` (matching [[Response.with_added_header]],
+/// [[Response.with_header]], and [[HeaderBuf.get]]) and scans `r.headers` otherwise.
+pub fn Response.header(r: Response, name: str) -> Option<str> {
+    if name.eq_ignore_ascii_case("content-type") {
+        return if r.content_type.len() > 0 { .Some(r.content_type.clone()) } else { .None }
+    }
+    match header_lines_find(r.headers, name) {
+        .Some(v) => {
+            let out: str = ""
+            out.push(v)
+            .Some(out)
+        },
+        .None => .None,
+    }
+}
+
+/// Replaces any existing header matching `name` (ASCII case-insensitive) with `name: value` and
+/// returns `r`, leaving `r` unchanged when `name` or `value` is invalid (or when `name` is
+/// `Content-Type` and `value` is empty, matching [[Response.with_content_type]]).
+pub fn Response.with_header(move r: Response, name: str, value: str) -> Response {
+    if !valid_header_pair(name, value) { return r }
+    if name.eq_ignore_ascii_case("content-type") {
+        if value.len() > 0 {
+            let prev: str = std.mem.replace(mut r.headers, "")
+            r.headers = strip_header_lines(move prev, "content-type")
+            r.content_type = value.clone()
+        }
+        return r
+    }
+    let prev: str = std.mem.replace(mut r.headers, "")
+    r.headers = strip_header_lines(move prev, name)
+    response_header(mut r, name, value)
+    r
+}
+
+/// Replaces `r.content_type` with `ct` and returns `r` when `ct` is non-empty and valid, leaving
+/// `r` unchanged when `ct` is empty or contains CR, LF, or another control byte other than HTAB
+/// (`http.field_value_end`), without stripping raw `Content-Type` lines already in `r.headers`.
+pub fn Response.with_content_type(move r: Response, ct: str) -> Response {
+    if ct.len() > 0 && http.field_value_end(ct, 0, ct.len()) == ct.len() {
+        r.content_type = ct.clone()
+    }
+    r
+}
+
+/// Construction-time-validated response header buffer.
+///
+/// Every insertion enforces RFC 9110 `tchar` header names ([[http.token_end]]), single-line
+/// field-value bytes rejecting CR, LF, NUL, DEL, and other control bytes other than HTAB ([[http.field_value_end]]),
+/// and rejects framing/hop-by-hop headers (`Connection`, `Content-Length`, `Transfer-Encoding`,
+/// `Trailer`, `Upgrade`). `Content-Type` is stored deduplicated (rejecting empty values), while
+/// other repeated headers such as `Set-Cookie` are preserved in insertion order.
+@derive(std.Eq, std.Show)
+pub struct HeaderBuf {
+    priv lines: str = "",
+    priv content_type: str = "",
+    priv count: u64 = 0,
+}
+
+/// Creates an empty [[HeaderBuf]] with no heap allocation.
+pub fn HeaderBuf.new() -> HeaderBuf {
+    HeaderBuf {}
+}
+
+/// Creates an empty [[HeaderBuf]] with `cap` bytes pre-reserved for header lines.
+pub fn HeaderBuf.with_capacity(cap: u64) -> HeaderBuf {
+    HeaderBuf { lines: if cap > 0 { std.text.with_capacity(cap) } else { "" }, content_type: "", count: 0 }
+}
+
+/// Total number of headers stored in `b` (including `Content-Type` when set).
+@inline
+pub fn HeaderBuf.count(b: HeaderBuf) -> u64 {
+    b.count
+}
+
+/// Whether `b` contains zero headers.
+@inline
+pub fn HeaderBuf.is_empty(b: HeaderBuf) -> bool {
+    b.count == 0
+}
+
+/// Validated CRLF-terminated header lines stored in `b` (excluding `Content-Type`).
+@inline
+pub fn HeaderBuf.as_str(b: HeaderBuf) -> view str from { b } {
+    b.lines[..]
+}
+
+/// The deduplicated `Content-Type` value stored in `b`, or `None` when unset.
+@inline
+pub fn HeaderBuf.content_type(b: HeaderBuf) -> Option<view str> from { b } {
+    if b.content_type.len() > 0 { Option<view str>.Some(b.content_type[..]) } else { Option<view str>.None }
+}
+
+/// OWS-trimmed value of the first header matching `name` (ASCII case-insensitive), or `None`.
+pub fn HeaderBuf.get(b: HeaderBuf, name: str) -> Option<view str> from { b } {
+    if name.eq_ignore_ascii_case("content-type") {
+        return b.content_type()
+    }
+    header_lines_find(b.lines, name)
+}
+
+priv fn append_validated_header(mut lines: str, name: str, value: str) {
+    if lines.len() == 0 && name.len() + value.len() >= 20 {
+        lines = std.text.with_capacity(name.len() + value.len() + 4)
+    }
+    lines.push(name)
+    lines.push(": ")
+    lines.push(value)
+    lines.push("\r\n")
+}
+
+/// Validates and appends `name: value` to `b`, returning `false` without mutating `b` if `name`
+/// or `value` violates RFC 9110 syntax, `name` is a forbidden framing/hop-by-hop header, or
+/// `name` is `Content-Type` with an empty `value`. Repeated `Content-Type` replaces the previous
+/// value; all other valid headers (such as `Set-Cookie`) append in order.
+pub fn HeaderBuf.push(mut b: HeaderBuf, name: str, value: str) -> bool {
+    if !valid_header_pair(name, value) { return false }
+    if name.eq_ignore_ascii_case("content-type") {
+        if value.len() == 0 { return false }
+        if b.content_type.len() == 0 { b.count += 1 }
+        b.content_type = value.clone()
+        return true
+    }
+    if forbidden_response_header(name, 0, name.len()) { return false }
+    append_validated_header(mut b.lines, name, value)
+    b.count += 1
+    true
+}
+
+/// Validates `name: value` and replaces every existing header matching `name` (ASCII
+/// case-insensitive). Returns `false` and leaves `b` unchanged on invalid or forbidden input.
+pub fn HeaderBuf.set(mut b: HeaderBuf, name: str, value: str) -> bool {
+    if !valid_header_pair(name, value) { return false }
+    if name.eq_ignore_ascii_case("content-type") {
+        return b.push(name, value)
+    }
+    if forbidden_response_header(name, 0, name.len()) { return false }
+    let prev: str = std.mem.replace(mut b.lines, "")
+    let (cleaned, removed) = strip_header_lines_count(move prev, name)
+    b.lines = cleaned
+    b.count -= removed
+    append_validated_header(mut b.lines, name, value)
+    b.count += 1
+    true
+}
+
+/// Removes every header matching `name` (ASCII case-insensitive), returning `true` if at least
+/// one header was removed.
+pub fn HeaderBuf.remove(mut b: HeaderBuf, name: str) -> bool {
+    if name.eq_ignore_ascii_case("content-type") {
+        if b.content_type.len() == 0 { return false }
+        std.text.clear(mut b.content_type)
+        b.count -= 1
+        return true
+    }
+    let prev: str = std.mem.replace(mut b.lines, "")
+    let (cleaned, removed) = strip_header_lines_count(move prev, name)
+    b.lines = cleaned
+    b.count -= removed
+    removed > 0
+}
+
+/// Clears all stored headers while keeping any existing line buffer capacity.
+pub fn HeaderBuf.clear(mut b: HeaderBuf) {
+    if b.lines.len() > 0 { std.text.clear(mut b.lines) }
+    if b.content_type.len() > 0 { std.text.clear(mut b.content_type) }
+    b.count = 0
+}
+
+/// Applies every validated header in `headers` onto `r`, updating `r.content_type` (and stripping
+/// any prior raw `Content-Type` line) when set and appending remaining lines (moving the buffer
+/// when `r.headers` is empty).
+pub fn Response.with_headers(move r: Response, move headers: HeaderBuf) -> Response {
+    let HeaderBuf { lines, content_type, count: _ } = move headers
+    if content_type.len() > 0 {
+        let prev: str = std.mem.replace(mut r.headers, "")
+        r.headers = strip_header_lines(move prev, "content-type")
+        r.content_type = content_type
+    }
+    if lines.len() > 0 {
+        if r.headers.len() == 0 {
+            r.headers = lines
+        } else {
+            r.headers.push(lines)
+        }
+    }
+    r
+}
+
+/// How a caught error value is answered. Receiving `e: Self` lets enum errors return distinct
+/// HTTP status codes per variant while single-status structs ignore the value:
+///
+///     impl http.Status for BadTitle {
+///         fn status(_e: Self) -> u16 { 422 }
+///     }
+///
+/// Read it with `http.status_of(err)`. A route derived with `@derive(http.Route)` answers each
+/// error its function lists with that status and its reason phrase as the body
+/// (`Response.status`); a route function that lists an error with no impl does not check.
+pub trait Status {
+    fn status(e: Self) -> u16
+}
+
+/// The status `e` maps to via its `Status` impl. Every reader of a status calls this so the
+/// bound call is spelled here and nowhere else: `E.status(e)`.
+pub fn status_of<E: Status>(e: E) -> u16 {
+    E.status(e)
+}
+
+impl Status for NotFound {
+    fn status(_e: Self) -> u16 { 404 }
+}
+
+impl Status for std.Malformed {
+    fn status(_e: Self) -> u16 { 400 }
+}
+
+impl Status for std.Overflow {
+    fn status(_e: Self) -> u16 { 400 }
+}
+
+/// A `500`, so the path an `IoError` holds never reaches a client.
+impl Status for std.sys.IoError {
+    fn status(_e: Self) -> u16 { 500 }
+}
+
+/// One `{name}` segment of a matched path. `value` is still percent-encoded; `path_str` decodes it.
+pub struct Param {
+    pub name: str,
+    pub value: str,
+}
+
+/// A request matched to a route: the route's index in its table, the `{name}` params the path
+/// filled, in the pattern's order, and the request's query (everything after its `?`, still
+/// percent-encoded).
+pub struct Hit {
+    pub index: u64,
+    pub params: Vec<Param>,
+    pub query: str,
+}
+
+/// One endpoint: its method, its path pattern (`/api/todos/{id}`), its summary line for
+/// `http.openapi` (empty for none), the `status` its handler answers on success, and an optional
+/// per-route `max_body` byte limit (`None` inherits `Config.max_body`; `Some(0)` rejects any
+/// non-empty body). The handler is the app's `match` on `http.Hit.index`.
+pub struct Endpoint {
+    pub method: Method,
+    pub path: str,
+    pub summary: str,
+    pub status: u16,
+    pub max_body: Option<u64> = Option.None,
+}
+
+/// The table's answer to a request: the index of the route that takes it, the methods the path
+/// takes when the method is wrong, or no route at all.
+@derive(Eq, Show)
+pub enum Found {
+    Some { index: u64 },
+    WrongMethod { allow: str },
+    None,
+}
+
+/// One route answering `method` on `path` (`/api/todos/{id}`), with `summary` (`""` for none).
+pub fn route(method: Method, path: str) -> Endpoint {
+    Endpoint { method, path: path.clone(), summary: "", status: 200 }
+}
+
+/// One route answering `method` on `path`, with its `http.openapi` summary.
+pub fn route_summary(method: Method, path: str, summary: str) -> Endpoint {
+    Endpoint { method, path: path.clone(), summary: summary.clone(), status: 200 }
+}
+
+/// `route` answering `status` on success (`201` for a create), the same status its
+/// `@derive(http.Route)` function sets with `@http.Route(status: ..)`: `http.openapi` writes it.
+pub fn Endpoint.with_status(route: Endpoint, status: u16) -> Endpoint {
+    Endpoint {
+        method: route.method,
+        path: route.path.clone(),
+        summary: route.summary.clone(),
+        status,
+        max_body: route.max_body,
+    }
+}
+
+/// Returns a copy of `route` carrying a per-route request body byte limit of `max_body` (`0`
+/// rejects any non-empty body).
+pub fn Endpoint.with_max_body(route: Endpoint, max_body: u64) -> Endpoint {
+    Endpoint {
+        method: route.method,
+        path: route.path.clone(),
+        summary: route.summary.clone(),
+        status: route.status,
+        max_body: Option.Some(max_body),
+    }
+}
+
+/// A `GET` route on `path`.
+pub fn get_route(path: str) -> Endpoint {
+    route(Method.Get, path)
+}
+
+/// A `POST` route on `path`.
+pub fn post_route(path: str) -> Endpoint {
+    route(Method.Post, path)
+}
+
+/// A `PUT` route on `path`.
+pub fn put_route(path: str) -> Endpoint {
+    route(Method.Put, path)
+}
+
+/// A `PATCH` route on `path`.
+pub fn patch_route(path: str) -> Endpoint {
+    route(Method.Patch, path)
+}
+
+/// A `DELETE` route on `path`.
+pub fn delete_route(path: str) -> Endpoint {
+    route(Method.Delete, path)
+}
+
+/// Whether `route`'s pattern matches `path`, filling `params` with its `{name}` segments in
+/// order and clearing `params` first. A `{name}` takes any segment `takes_segment` admits;
+/// every other segment must be equal, and both split on `/`, so `/todos` and `/todos/` differ.
+pub fn Endpoint.accepts(route: Endpoint, path: str, mut params: Vec<Param>) -> bool {
+    accepts_bytes(route.path, path, true, mut params)
+}
+
+priv const MAX_INLINE_PARAMS: u64 = 16
+
+/// O(1) boundary-byte prefilter: any leading or trailing pattern byte outside a `{name}` segment
+/// (a segment must start with `{` and end with `}` to be a placeholder) is strictly literal.
+@inline
+priv fn pattern_anchors_match(
+    pat: [u8],
+    glen: u64,
+    g_first: u8,
+    g_second: u8,
+    g_last: u8,
+    g_last2: u8,
+) -> bool {
+    let plen: u64 = pat.len
+    if plen == 0 { return glen == 0 }
+    if glen == 0 { return false }
+    let p_last: u8 = pat[plen - 1]
+    if p_last != 125 {
+        if p_last != g_last { return false }
+        if plen > 1 && pat[plen - 2] != 125 && (glen <= 1 || pat[plen - 2] != g_last2) {
+            return false
+        }
+    }
+    let p_first: u8 = pat[0]
+    if p_first != 123 {
+        if p_first != g_first { return false }
+        if p_first == 47 && plen > 1 && pat[1] != 123 && (glen <= 1 || pat[1] != g_second) {
+            return false
+        }
+    }
+    true
+}
+
+/// Matches `pat` against `path` without allocating on failure: verifies equal-length static paths
+/// via word-at-a-time equality, strips matching literal suffix/prefix bytes before splitting
+/// `/`-separated segments, checks all literal segments before validating `{name}` captures, and
+/// materializes `Param` values once from recorded spans when `fill_params` is `true`.
+priv fn match_pattern_and_fill(pat: [u8], path: [u8], fill_params: bool, mut params: Vec<Param>) -> bool {
+    let plen: u64 = pat.len
+    let glen: u64 = path.len
+    if plen == 0 { return glen == 0 }
+    if glen == 0 { return false }
+    if plen == glen && std.bytes.eq(pat, path)
+        && std.bytes.find_byte(pat, 0, plen, 123) == plen
+    {
+        return true
+    }
+    // Trim strictly literal suffix bytes backwards until the last `}` (no placeholder can occur
+    // without a closing `}`).
+    let pe: u64 = plen
+    let ge: u64 = glen
+    while pe > 0 && ge > 0 {
+        let pb: u8 = pat[pe - 1]
+        if pb == 125 { break }
+        if pb != path[ge - 1] { return false }
+        pe -= 1
+        ge -= 1
+    }
+    if pe == 0 { return ge == 0 }
+    if ge == 0 { return false }
+    // Align `pe`/`ge` forward to a segment end so literal segments containing `}` stay whole.
+    while pe < plen && pat[pe] != 47 {
+        pe += 1
+        ge += 1
+    }
+    // Trim strictly literal prefix bytes forwards until the first `{`.
+    let ps: u64 = 0
+    while ps < pe && ps < ge {
+        let pb: u8 = pat[ps]
+        if pb == 123 { break }
+        if pb != path[ps] { return false }
+        ps += 1
+    }
+    if ps == pe { return ps == ge }
+    if ps == ge { return false }
+    // Align `ps` backward to a segment start so literal segments containing `{` stay whole.
+    while ps > 0 && pat[ps - 1] != 47 { ps -= 1 }
+    match_template_span(pat, ps, pe, path, ps, ge, fill_params, mut params)
+}
+
+/// Matches the segment-aligned middle slice `pat[ps..pe]` against `path[gs..ge]` in one pass:
+/// verifies segment count and every literal segment before calling `takes_segment_bytes`, recording
+/// up to `MAX_INLINE_PARAMS` placeholder spans on the stack so `fill_params` needs no second scan.
+priv fn match_template_span(
+    pat: [u8],
+    ps: u64,
+    pe: u64,
+    path: [u8],
+    gs: u64,
+    ge: u64,
+    fill_params: bool,
+    mut params: Vec<Param>,
+) -> bool {
+    let p_from: [u64; 16] = [0; 16]
+    let p_to: [u64; 16] = [0; 16]
+    let g_from: [u64; 16] = [0; 16]
+    let g_to: [u64; 16] = [0; 16]
+    let count: u64 = 0
+    let overflow: bool = false
+    let pat_at: u64 = ps
+    let got_at: u64 = gs
+    while true {
+        let p1: u64 = std.bytes.find_byte(pat, pat_at, pe, 47)
+        let g1: u64 = std.bytes.find_byte(path, got_at, ge, 47)
+        let p0: u64 = pat_at
+        let g0: u64 = got_at
+        let pat_end: bool = p1 == pe
+        let got_end: bool = g1 == ge
+        if pat_end != got_end { return false }
+        if is_placeholder_range(pat, p0, p1) {
+            if count < MAX_INLINE_PARAMS {
+                p_from[count] = p0 + 1
+                p_to[count] = p1 - 1
+                g_from[count] = g0
+                g_to[count] = g1
+                count += 1
+            } else {
+                overflow = true
+            }
+        } else if !std.bytes.eq(pat[p0..p1], path[g0..g1]) {
+            return false
+        }
+        if pat_end { break }
+        pat_at = p1 + 1
+        got_at = g1 + 1
+    }
+    if overflow {
+        if !accepts_template_bytes(pat, path, false, mut params) { return false }
+        if fill_params {
+            let _ = accepts_template_bytes(pat, path, true, mut params)
+        }
+        return true
+    }
+    for k in 0..count {
+        if !takes_segment_bytes(path, g_from[k], g_to[k]) { return false }
+    }
+    if fill_params && count > 0 {
+        params.reserve(count)
+        for k in 0..count {
+            let name: str = std.bytes.to_str(pat[p_from[k]..p_to[k]]) ?? ""
+            let val: str = std.bytes.to_str(path[g_from[k]..g_to[k]]) ?? ""
+            params.push(Param { name, value: val })
+        }
+    }
+    true
+}
+
+/// Zero-allocation in-place segment matcher over `pattern` and UTF-8 `path` bytes: clears `params`
+/// first and verifies every segment before materializing `Param` values when `fill_params` is `true`.
+priv fn accepts_bytes(pattern: str, path: [u8], fill_params: bool, mut params: Vec<Param>) -> bool {
+    if params.len() > 0 { params.clear() }
+    match_pattern_and_fill(pattern, path, fill_params, mut params)
+}
+
+/// Walks `/`-separated spans of a pattern containing `{` against `path` in lockstep, pushing
+/// `Param` values only when `fill_params` is `true`.
+priv fn accepts_template_bytes(pat_bytes: [u8], path: [u8], fill_params: bool, mut params: Vec<Param>) -> bool {
+    let plen: u64 = pat_bytes.len
+    let glen: u64 = path.len
+    let pat_at: u64 = 0
+    let got_at: u64 = 0
+    let pat_done: bool = false
+    let got_done: bool = false
+    while !pat_done && !got_done {
+        let p1: u64 = std.bytes.find_byte(pat_bytes, pat_at, plen, 47)
+        let g1: u64 = std.bytes.find_byte(path, got_at, glen, 47)
+        let p0: u64 = pat_at
+        let g0: u64 = got_at
+        if p1 == plen { pat_done = true } else { pat_at = p1 + 1 }
+        if g1 == glen { got_done = true } else { got_at = g1 + 1 }
+        if is_placeholder_range(pat_bytes, p0, p1) {
+            if !takes_segment_bytes(path, g0, g1) {
+                if fill_params && params.len() > 0 { params.clear() }
+                return false
+            }
+            if fill_params {
+                let name: str = std.bytes.to_str(pat_bytes[p0 + 1..p1 - 1]) ?? ""
+                let val: str = std.bytes.to_str(path[g0..g1]) ?? ""
+                params.push(Param { name, value: val })
+            }
+        } else if !std.bytes.eq(pat_bytes[p0..p1], path[g0..g1]) {
+            if fill_params && params.len() > 0 { params.clear() }
+            return false
+        }
+    }
+    if pat_done != got_done {
+        if fill_params && params.len() > 0 { params.clear() }
+        return false
+    }
+    true
+}
+
+priv fn is_placeholder_range(pat_bytes: [u8], from: u64, to: u64) -> bool {
+    to - from > 2 && pat_bytes[from] == 123 && pat_bytes[to - 1] == 125
+        && (for i in from + 1..to - 1 {
+            let b: u8 = pat_bytes[i]
+            if b == 123 || b == 125 { break false }
+        } else { true })
+}
+
+/// Whether `segment` is `{name}`: two braces around a non-empty name with no brace in it. The
+/// one rule for a path parameter: matching a request, naming a route and the deriver's check
+/// that a parameter has its segment all ask this, so `{a}{b}` is a literal segment to all three.
+priv fn is_placeholder(segment: str) -> bool {
+    let seg_bytes: [u8] = segment
+    is_placeholder_range(seg_bytes, 0, seg_bytes.len)
+}
+
+/// Decoded bytes a path segment may never contain (C0 controls, DEL, `/` and `\\`).
+priv fn segment_byte_bad(b: u8) -> bool { b < 32 || b == 47 || b == 92 || b == 127 }
+
+/// Trailing bytes (`.` and space) a path segment may never end with (stripped or aliased on Windows).
+priv fn segment_end_bad(b: u8) -> bool { b == 46 || b == 32 }
+
+/// Whether a `{name}` may take the raw segment `path[from..to]`, judged on the bytes it decodes
+/// to so it agrees with [[path_value]]: not empty, not ending in `.` or a space (so `.`, `..`,
+/// `...`, `.. `, `foo.` and `foo ` fill no param), and with no C0 control, DEL, `/` or `\\` in it,
+/// plainly or as `%2f`/`%0a`/…: the ways a segment carries a path out of the slot it matched or
+/// splits into another. A malformed escape (`%zz`) stays the raw byte `%`, so the request still
+/// matches its route and [[path_str]] answers `400` for the escape rather than the path naming
+/// nothing.
+priv fn takes_segment_bytes(path: [u8], from: u64, to: u64) -> bool {
+    let last: u8 = 0
+    let i: u64 = from
+    while i < to {
+        let b: u8 = path[i]
+        let step: u64 = 1
+        if b == 37 && i + 2 < to
+            && std.num.digit_value(path[i + 1]) < 16
+            && std.num.digit_value(path[i + 2]) < 16
+        {
+            let hi: u8 = std.num.digit_value(path[i + 1])
+            let lo: u8 = std.num.digit_value(path[i + 2])
+            b = (hi << 4) | lo
+            step = 3
+        }
+        if segment_byte_bad(b) { return false }
+        last = b
+        i += step
+    }
+    to > from && !segment_end_bad(last)
+}
+
+/// Whether decoded `text` is one segment a handler may hold: not empty, not ending in `.` or a
+/// space (so `.`, `..`, `...`, `.. `, `foo.` and `foo ` are refused), and with no C0 control, DEL,
+/// `/` or `\\` in it. An interior dot or space is one segment (`a.b`, `.gitignore`, `a b+c`).
+priv fn path_value(text: str) -> bool {
+    if text.len == 0 || segment_end_bad(text.byte(text.len - 1)) { return false }
+    for i in 0..text.len {
+        if segment_byte_bad(text.byte(i)) { break false }
+    } else { true }
+}
+
+/// Zero-alloc slice route resolver backing [[resolve]].
+priv fn resolve_path_bytes(routes: Vec<Endpoint>, method: Method, path_bytes: [u8], mut hit: Hit) -> Found {
+    let n: u64 = routes.len()
+    if n == 0 { return Found.None }
+    let glen: u64 = path_bytes.len
+    if routes[0].method.eq(method) {
+        let p0: [u8] = routes[0].path
+        if p0.len == glen && std.bytes.eq(p0, path_bytes)
+            && std.bytes.find_byte(p0, 0, glen, 123) == glen
+        {
+            hit = Hit { index: 0, params: Vec.new(), query: "" }
+            return Found.Some { index: 0 }
+        }
+    }
+    let found: Option<u64> = .None
+    let first_other: u64 = n
+    let last_other: u64 = 0
+    let params: Vec<Param> = Vec.new()
+    let is_head: bool = method is Method.Head
+    let g_first: u8 = if glen > 0 { path_bytes[0] } else { 0 }
+    let g_second: u8 = if glen > 1 { path_bytes[1] } else { 0 }
+    let g_last: u8 = if glen > 0 { path_bytes[glen - 1] } else { 0 }
+    let g_last2: u8 = if glen > 1 { path_bytes[glen - 2] } else { 0 }
+    for i in 0..n {
+        let r_method: Method = routes[i].method
+        if r_method.eq(method) {
+            let pat_bytes: [u8] = routes[i].path
+            if pattern_anchors_match(pat_bytes, glen, g_first, g_second, g_last, g_last2)
+                && match_pattern_and_fill(pat_bytes, path_bytes, true, mut params)
+            {
+                hit = Hit { index: i, params: move params, query: "" }
+                return Found.Some { index: i }
+            }
+        } else if is_head && r_method is Method.Get {
+            if found is .None {
+                let pat_bytes: [u8] = routes[i].path
+                if pattern_anchors_match(pat_bytes, glen, g_first, g_second, g_last, g_last2)
+                    && match_pattern_and_fill(pat_bytes, path_bytes, false, mut params)
+                {
+                    found = .Some(i)
+                }
+            }
+        } else {
+            if first_other == n { first_other = i }
+            last_other = i + 1
+        }
+    }
+    if found is .Some(value) {
+        let _ = match_pattern_and_fill(routes[value].path, path_bytes, true, mut params)
+        hit = Hit { index: value, params: move params, query: "" }
+        return Found.Some { index: value }
+    }
+    if first_other == n { return Found.None }
+    // Only a miss names the wrong-method routes the path takes, in table order. A `HEAD` stand-in
+    // route (a `GET`) already failed to match above.
+    let allow: str = ""
+    for i in first_other..last_other {
+        let r_method: Method = routes[i].method
+        if r_method.eq(method) || (is_head && r_method is Method.Get) { continue }
+        let pat_bytes: [u8] = routes[i].path
+        if pattern_anchors_match(pat_bytes, glen, g_first, g_second, g_last, g_last2)
+            && match_pattern_and_fill(pat_bytes, path_bytes, false, mut params)
+        {
+            if allow.len > 0 { allow.push(", ") }
+            allow.push(method_name(r_method))
+        }
+    }
+    if allow.len > 0 {
+        Found.WrongMethod { allow }
+    } else {
+        Found.None
+    }
+}
+
+/// The route `method` on `path` takes, filling `hit` when one matches. A `HEAD` with no route of
+/// its own takes the path's `GET` route: it is that `GET` without its content (RFC 9110 §9.3.2).
+/// `WrongMethod` names the methods the path takes (`"GET, DELETE"`, in table order) when only the
+/// method is wrong.
+pub fn resolve(routes: Vec<Endpoint>, method: Method, path: str, query: str, mut hit: Hit) -> Found {
+    let res: Found = resolve_path_bytes(routes, method, path, mut hit)
+    if res is Found.Some { .. } {
+        hit.query = if query.len == 0 { "" } else { query.clone() }
+    }
+    res
+}
+
+/// RFC 9457 Problem Details payload returned by [[body_value]] (`422`) when decoding a JSON
+/// request body fails, preserving the underlying [[std.json.Bad]] location and expectation.
+@derive(Eq, Show, std.Json)
+pub struct JsonBodyProblem {
+    @std.Json(flatten: true) pub problem: ProblemDetails,
+    pub at: u64,
+    @std.Json(omit_empty: true) pub field: Option<str> = .None,
+    pub expected: str,
+    pub found: str,
+}
+
+/// Human-readable label for a [[std.json.Token]] in [[JsonBodyProblem]] `found` and `detail`,
+/// replacing derived `Show` variant spellings such as `Token.Other` without echoing raw input.
+priv fn json_token_label(tok: std.json.Token) -> str {
+    match tok {
+        .Open => "{",
+        .Close => "}",
+        .OpenList => "[",
+        .CloseList => "]",
+        .Comma => ",",
+        .Colon => ":",
+        .Str => "string",
+        .Number => "number",
+        .True => "true",
+        .False => "false",
+        .Null => "null",
+        .End => "end of input",
+        .Missing => "missing value",
+        .Other => "unexpected token",
+    }
+}
+
+/// Human-readable one-line detail for a [[std.json.Bad]] failure using a labeled `found_text`.
+priv fn json_bad_detail(at: u64, field: Option<str>, expected: str, found_text: str) -> str {
+    match field {
+        .Some(name) => "invalid JSON at byte ${at} in field `${name}`: expected ${expected}, found ${found_text}",
+        .None => "invalid JSON at byte ${at}: expected ${expected}, found ${found_text}",
+    }
+}
+
+/// The request body of `req` in `rx` as a `T`. Fails `Answered` (`400`) if the framing span is
+/// out of bounds, or `Answered` (`422` `application/problem+json`, [[JsonBodyProblem]]) when
+/// JSON decoding fails. Only the body's own bytes are read: a byte past `req.body` belongs to
+/// the next pipelined request.
+pub fn body_value<T: std.Json>(req: WireRequest, rx: [u8]) -> T fails { Answered } {
+    let off: u64 = req.body.off.to_u64()
+    let end: u64 = off + req.body.len.to_u64()
+    if end > rx.len { fail Answered { answer: Response.status(400) } }
+    let body: [u8] = rx[off..end]
+    try {
+        std.json.decode_bytes<T>(body)?
+    } catch {
+        std.json.Bad { at, field, expected, found } => {
+            let found_text: str = json_token_label(found)
+            let detail: str = json_bad_detail(at, field, expected, found_text)
+            let problem: ProblemDetails = ProblemDetails {
+                title: status_title(422),
+                status: .Some(422),
+                detail,
+            }
+            fail Answered {
+                answer: Response.problem_json(422, JsonBodyProblem { problem, at, field, expected, found: found_text }),
+            }
+        },
+    }
+}
+
+/// The path param `name` of `hit` as a number, or `Answered` (`404`) when it isn't one or the
+/// route has no such param: a path segment that isn't an id names no resource.
+pub fn path_u64(hit: Hit, name: str) -> u64 fails { Answered } {
+    param_u64(path_str(hit, name)?, 404)?
+}
+
+/// The path param `name` of `hit`, decoded as a path segment (`std.url.decode_segment`: `%XX`
+/// only, so a `+` is a plus), or `Answered`: `404` when the route has no such param or the value
+/// is not one segment (`path_value`: empty, ending in `.` or space, or containing a C0 control,
+/// DEL, `/` or `\`), `400` when an escape in it is malformed.
+pub fn path_str(hit: Hit, name: str) -> str fails { Answered } {
+    for p in hit.params {
+        if p.name.eq(name) {
+            let out: str = ""
+            try {
+                std.url.decode_segment(p.value, mut out)?
+            } catch {
+                std.Malformed { at: _ } => fail Answered { answer: Response.status(400) },
+            }
+            if !path_value(out) {
+                fail Answered { answer: Response.status(404) }
+            }
+            break out
+        }
+    } else {
+        fail Answered { answer: Response.status(404) }
+    }
+}
+
+/// The decoded value of the first query field whose key is `name`, `None` when absent, or
+/// `Answered` (`400`) at a malformed escape. Delegates to `std.url.query_param` (keys and values
+/// decoded as form fields: `+` is a space, then `%XX`), so `?a%20b=1` matches `a b`.
+pub fn query_str_opt(hit: Hit, name: str) -> Option<str> fails { Answered } {
+    try { Option.Some { value: std.url.query_param(hit.query, name)? } } catch {
+        NotFound {} => Option.None,
+        std.Malformed { at: _ } => fail Answered { answer: Response.status(400) },
+    }
+}
+
+/// The decoded value of the first query field whose key is `name`, or `Answered` (`400`) when
+/// absent or carrying a malformed escape. Use [[query_str_opt]] for optional parameters.
+pub fn query_str(hit: Hit, name: str) -> str fails { Answered } {
+    match query_str_opt(hit, name)? {
+        .Some(v) => v,
+        .None => fail Answered { answer: Response.status(400) },
+    }
+}
+
+/// The query value named `name` as a number, or `Answered` (`400`) when missing or invalid.
+pub fn query_u64(hit: Hit, name: str) -> u64 fails { Answered } {
+    param_u64(query_str(hit, name)?, 400)?
+}
+
+/// The OWS-trimmed UTF-8 value of the first request header named `name` (ASCII
+/// case-insensitive), or `None` when absent, invalidly named, or non-UTF-8.
+pub fn header_str_opt(req: WireRequest, rx: [u8], name: str) -> Option<str> {
+    request_header(req, rx, name)
+}
+
+/// The OWS-trimmed UTF-8 value of the first request header named `name`, or `Answered` (`400`)
+/// when absent or non-UTF-8.
+pub fn header_str(req: WireRequest, rx: [u8], name: str) -> str fails { Answered } {
+    match header_str_opt(req, rx, name) {
+        .Some(v) => v,
+        .None => fail Answered { answer: Response.status(400) },
+    }
+}
+
+/// The trimmed, unquoted value of cookie `name` from the request's `Cookie` header
+/// (RFC 6265 §5.4), or `None` when absent.
+pub fn cookie_str_opt(req: WireRequest, rx: [u8], name: str) -> Option<str> {
+    let .Some(hdr) = request_header(req, rx, "Cookie") else { return .None }
+    http.Cookie.get(hdr, name)
+}
+
+/// The trimmed, unquoted value of cookie `name` from the request's `Cookie` header, or
+/// `Answered` (`400`) when absent.
+pub fn cookie_str(req: WireRequest, rx: [u8], name: str) -> str fails { Answered } {
+    match cookie_str_opt(req, rx, name) {
+        .Some(v) => v,
+        .None => fail Answered { answer: Response.status(400) },
+    }
+}
+
+/// `text` as a `u64`, or `Answered` with `miss` when it isn't one.
+pub fn param_u64(text: str, miss: u16) -> u64 fails { Answered } {
+    try {
+        std.num.parse_u64(text)?
+    } catch {
+        _ => fail Answered { answer: Response.status(miss) },
+    }
+}
+
+/// `text` as a `bool` (`true`/`1` or `false`/`0`, ASCII case-insensitive), or `Answered` with
+/// `miss` when it isn't one.
+pub fn param_bool(text: str, miss: u16) -> bool fails { Answered } {
+    if text.eq_ignore_ascii_case("true") || text == "1" {
+        true
+    } else if text.eq_ignore_ascii_case("false") || text == "0" {
+        false
+    } else {
+        fail Answered { answer: Response.status(miss) }
+    }
+}
+
+/// Whether `write_response` sends the body bytes (`Full`) or only `Content-Length` (`HeadOnly`, RFC 9110 §9.3.2).
+@derive(Eq, Show, Copy)
+pub enum BodyMode { Full, HeadOnly }
+
+/// Whether `status` and `body` take the default `text/plain; charset=utf-8` `Content-Type` when
+/// no explicit value is supplied.
+@inline
+priv fn needs_default_content_type(status: u16, body: Body) -> bool {
+    has_representation(status) && !(body is .Empty)
+}
+
+/// Appends `a`'s status line, `date`, its own header lines (`"Server: blood\r\n"`), its
+/// `Content-Type` (defaulting to plain text when empty or invalid on a header line for a
+/// non-`Body.Empty` body on a status with a representation; no default is synthesized for
+/// `Body.Empty` or bodyless statuses, while explicit valid values are preserved except empty or
+/// OWS-only values on `304 Not Modified`, which are omitted so cached media-type metadata is
+/// preserved),
+/// `Connection: close` when `close`, `Content-Length`, then its body. Frames a
+/// response exactly as `http.begin_response`/`http.begin_body_sized`/`http.end_response` do
+/// (exact-width `Content-Length: <n>` matching [[PreparedReply]] and [[write_bytes_response]]), so a
+/// table's answers and a hand-written reply are byte for byte the same. A line of a header block
+/// that is not whole (`write_header_lines`) is dropped alone, never sent. `BodyMode.HeadOnly`
+/// (the answer to a `HEAD`) keeps the `Content-Length` of the body it would have sent (including
+/// the declared length of [[Body.SizedEmpty]]) and sends none (RFC 9110 §9.3.2). Passing a
+/// non-zero `Body.SizedEmpty(n)` under `BodyMode.Full` for a status with a representation fails
+/// closed with `500 Internal Server Error` and `Content-Length: 0` before writing any bytes of `a`
+/// (preserving any earlier bytes in `tx`). A `1xx`, `204` or `304` answer has neither: no
+/// `Content-Length` and no body (RFC 9110 §6.4.1, §15.3.5, §15.4.5).
+pub fn write_response(mut tx: std.bytes.Bytes, move a: Response, date: [u8], close: bool, body: BodyMode) {
+    let Response { status: raw_status, content_type, headers, body: payload } = move a
+    let status: u16 = valid_status(raw_status)
+    let send_body: bool = body is BodyMode.Full
+    let has_repr: bool = has_representation(status)
+    let mismatch: bool = send_body && has_repr && (match payload {
+        .SizedEmpty(n) => n > 0u64,
+        _ => false,
+    })
+    if mismatch {
+        write_internal_error_empty(mut tx, date, close)
+        return
+    }
+    let default_ct = needs_default_content_type(status, payload)
+    let declared_len: u64 = payload.len()
+    let raw_body: [u8] = payload.as_bytes()
+    let body_bytes: u64 = if send_body && has_repr { raw_body.len() } else { 0 }
+    tx.reserve(160 + date.len + headers.len + content_type.len + body_bytes)
+    tx_put_status_line_valid(mut tx, status)
+    append_date(mut tx, date)
+    if headers.len > 0 { write_header_lines(mut tx, headers) }
+    if content_type.len == 0 {
+        if default_ct {
+            tx.push_str("Content-Type: text/plain; charset=utf-8\r\n")
+        }
+    } else if content_type == "text/plain; charset=utf-8" {
+        tx.push_str("Content-Type: text/plain; charset=utf-8\r\n")
+    } else if content_type == "text/plain" {
+        tx.push_str("Content-Type: text/plain\r\n")
+    } else if content_type == "application/json" {
+        tx.push_str("Content-Type: application/json\r\n")
+    } else if content_type == "application/octet-stream" {
+        tx.push_str("Content-Type: application/octet-stream\r\n")
+    } else if http.field_value_end(content_type, 0, content_type.len) == content_type.len {
+        let emit_ct: bool = if status == 304u16 {
+            let v0: u64 = 0
+            let v1: u64 = 0
+            trim_ows(content_type, 0, content_type.len, mut v0, mut v1)
+            v0 < v1
+        } else {
+            true
+        }
+        if emit_ct {
+            tx.push_str("Content-Type: ")
+            tx.push_str(content_type)
+            tx.push_str("\r\n")
+        }
+    } else if default_ct {
+        tx.push_str("Content-Type: text/plain; charset=utf-8\r\n")
+    }
+    finish_known_response_len(mut tx, status, close, raw_body, declared_len, send_body)
+}
+
+/// `routes` as an OpenAPI 3.1 document: one path per pattern, one operation per method, with its
+/// summary (when the route has one), its route name as the operation id (when a name spells it,
+/// `http.derive.name_of`) and its success `status` as the one response
+/// (`201`/`Created` for a route built with `Endpoint.with_status`). A `{name}` segment stays as it
+/// is, which is OpenAPI's own path-parameter spelling.
+pub fn openapi(routes: Vec<Endpoint>) -> str {
+    let paths = std.json.object()
+    for i in 0..routes.len() {
+        let path = routes[i].path
+        let already: bool = for k in 0..i {
+            if routes[k].path.eq(path) { break true }
+        } else {
+            false
+        }
+        if !already {
+            let methods = std.json.object()
+            for j in i..routes.len() {
+                let route = routes[j]
+                if route.path.eq(path) {
+                    methods.push(std.text.lower(method_name(route.method)), api_operation(route))
+                }
+            }
+            let by_method: std.json.Value = std.json.ObjectBuilder.finish(move methods)
+            paths.push(path, by_method)
+        }
+    }
+    let info = std.json.object()
+    info.push("title", std.json.Value.Str { value: "API" })
+    info.push("version", std.json.Value.Str { value: "1.0.0" })
+    let doc = std.json.object()
+    doc.push("openapi", std.json.Value.Str { value: "3.1.0" })
+    let about: std.json.Value = std.json.ObjectBuilder.finish(move info)
+    let every: std.json.Value = std.json.ObjectBuilder.finish(move paths)
+    doc.push("info", about)
+    doc.push("paths", every)
+    std.json.encode(std.json.ObjectBuilder.finish(move doc))
+}
+
+/// The OpenAPI operation for one route: its success status (`reason` as the description), its
+/// `operationId` when a name spells the route, and its summary when it has one.
+priv fn api_operation(route: Endpoint) -> std.json.Value {
+    let response = std.json.object()
+    response.push("description", std.json.Value.Str { value: reason(route.status) })
+    let responses = std.json.object()
+    let status: str = ""
+    status.push_u64(route.status.to_u64())
+    let described: std.json.Value = std.json.ObjectBuilder.finish(move response)
+    responses.push(status, described)
+    let op = std.json.object()
+    if http.derive.name_of(route.method, route.path) is .Some(name) {
+        op.push("operationId", std.json.Value.Str { value: name })
+    }
+    if route.summary.len > 0 {
+        op.push("summary", std.json.Value.Str { value: route.summary.clone() })
+    }
+    let answers: std.json.Value = std.json.ObjectBuilder.finish(move responses)
+    op.push("responses", answers)
+    std.json.ObjectBuilder.finish(move op)
+}
+
+/// The loopback address `listen`, `serve`, and `ServeOptions.addr` bind by default.
+pub const http.LOOPBACK: u32 = 2130706433;
+
+/// The address that takes every interface: what `listen_on` or `ServeOptions.addr` gets behind a proxy
+/// or in a container.
+pub const http.ANY_ADDR: u32 = 0;
+
+/// Serve a raw handler over a borrowed listener, including a listener from
+/// `listen_reuseport`. Runs until the task scope around it is cancelled. Every exit releases all accepted
+/// sockets and the poller.
+pub fn serve_handler<H: Handler + ?Discard>(listener: std.os.Fd, mut handler: H, config: Config, max_conns: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.Net.set_nonblocking(listener, true)?
+    let raw = listener.borrow().raw_fd()
+    let sockets = SocketTransport { listener: raw }
+    let reactor = Reactor.open(config, raw, max_conns)?
+    defer reactor.close_sockets(sockets)
+    let date = DateCache.new()
+    let ms = std.sys.Clock.now() / 1_000_000
+    while !std.tasks.scope_cancelled() {
+        reactor.wait(ms)?
+        let now = date.now()
+        reactor.dispatch_with_sockets(sockets, mut handler, now)?
+        ms = now.ms
+    }
+}
+
+/// Listens on `127.0.0.1:port` (`0` takes a free port; `std.sys.Net.local_port` reads back
+/// which). `listen_on` takes another address, `ANY_ADDR` for every interface.
+pub fn listen(port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    listen_on(LOOPBACK, port)?
+}
+
+/// Listens on `addr:port`, `addr` an IPv4 address in host byte order: `ANY_ADDR` takes every
+/// interface, so a server behind a proxy or in a container is reachable from outside this machine.
+pub fn listen_on(addr: u32, port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.listen(
+        std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(addr), port),
+        std.sys.ListenOptions { backlog: SHARD_BACKLOG },
+    )?
+}
+
+/// The most connections `ServeOptions` holds open by default; one accepted past it is closed at once.
+priv const MAX_CONNS: u64 = 10000
+
+/// Backlog used by `listen`, `listen_on`, `listen_reuseport`, `listen_shards`,
+/// and `BoundServer.bind_unix`.
+priv const SHARD_BACKLOG: i32 = 1024
+
+/// Opens a `SO_REUSEPORT` TCP listener on `127.0.0.1:port`.
+pub fn listen_reuseport(port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    listen_reuseport_on(LOOPBACK, port)?
+}
+
+/// Opens a `SO_REUSEPORT` TCP listener on `addr:port` (`ANY_ADDR` for every interface).
+pub fn listen_reuseport_on(addr: u32, port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(addr), port), std.sys.ListenOptions { reuse_port: true, backlog: SHARD_BACKLOG })?
+}
+
+/// A group of `>= 1` non-blocking TCP listeners bound to one `addr:port` (an ordinary
+/// `std.sys.Net.listen` listener without `SO_REUSEPORT` for a single shard, or `SO_REUSEPORT`
+/// listeners when `> 1` shards share the port; full Windows listener exclusivity relies on the
+/// Winsock2 PAL's `SO_EXCLUSIVEADDRUSE`).
+/// `linear`, so every underlying socket descriptor is closed explicitly via [[ListenerShards.close]].
+pub linear struct ListenerShards {
+    priv fds: Vec<std.os.Fd>,
+    pub port: u16,
+}
+
+/// Number of shard listeners in `s`.
+pub fn ListenerShards.len(s: ListenerShards) -> u64 {
+    s.fds.len_linear()
+}
+
+/// The local TCP port every listener in `s` is bound to.
+pub fn ListenerShards.port(s: ListenerShards) -> u16 {
+    s.port
+}
+
+/// Non-owning `Copy + Shareable` borrowed descriptors for passing into [[serve_sharded_until]]
+/// while `s` remains open.
+pub fn ListenerShards.borrowed(s: ListenerShards) -> Vec<std.os.BorrowedFd> {
+    let ls: [std.os.Fd] = s.fds.view_linear()
+    let out: Vec<std.os.BorrowedFd> = Vec.with_capacity(ls.len)
+    for i in 0..ls.len {
+        out.push(ls[i].borrow())
+    }
+    out
+}
+
+/// Closes every listener descriptor owned by `s`.
+pub fn ListenerShards.close(move s: ListenerShards) needs { std.sys.Net } {
+    let ListenerShards { fds, port: _ } = move s
+    for fd in move fds {
+        std.sys.Net.close(move fd) ?? ()
+    }
+}
+
+priv fn close_fd_vec(move fds: Vec<std.os.Fd>) needs { std.sys.Net } {
+    for fd in move fds {
+        std.sys.Net.close(move fd) ?? ()
+    }
+}
+
+/// Opens `shards` (`>= 1`) non-blocking listeners bound to the same `addr:port` (resolving an
+/// ephemeral `port == 0` on shard 0 first so every shard binds that exact port). Uses ordinary
+/// `std.sys.Net.listen` (without requesting `SO_REUSEPORT`; full Windows listener exclusivity
+/// relies on the Winsock2 PAL's `SO_EXCLUSIVEADDRUSE`) when `shards <= 1`, and `SO_REUSEPORT`
+/// only when `shards > 1`. Closes any already-opened descriptors if a later shard fails to bind.
+pub fn listen_shards(addr: u32, port: u16, shards: u64) -> ListenerShards needs { std.sys.Net } fails { std.sys.IoError } {
+    let count: u64 = if shards == 0 { 1 } else { shards }
+    let l0: std.os.Fd = if count == 1 {
+        listen_on(addr, port)?
+    } else {
+        listen_reuseport_on(addr, port)?
+    }
+    let prep0: Option<std.sys.IoError> = try {
+        std.sys.Net.set_nonblocking(l0, true)?
+        .None
+    } catch {
+        err => .Some(err),
+    }
+    if prep0 is .Some(err) {
+        std.sys.Net.close(move l0) ?? ()
+        fail err
+    }
+    let bound_port: u16 = if port == 0 {
+        match (try std.sys.Net.local_port(l0)) {
+            .Ok(p) => p,
+            .Err(err) => {
+                std.sys.Net.close(move l0) ?? ()
+                fail err
+            }
+        }
+    } else {
+        port
+    }
+    let out: Vec<std.os.Fd> = Vec.new_linear<std.os.Fd>()
+    out.push_linear(move l0)
+    for _i in 1..count {
+        let li: std.os.Fd = match (try listen_reuseport_on(addr, bound_port)) {
+            .Ok(fd) => fd,
+            .Err(err) => {
+                close_fd_vec(move out)
+                fail err
+            }
+        }
+        let prepi: Option<std.sys.IoError> = try {
+            std.sys.Net.set_nonblocking(li, true)?
+            .None
+        } catch {
+            err => .Some(err),
+        }
+        if prepi is .Some(err) {
+            std.sys.Net.close(move li) ?? ()
+            close_fd_vec(move out)
+            fail err
+        }
+        out.push_linear(move li)
+    }
+    ListenerShards { fds: move out, port: bound_port }
+}
+
+/// Fallback wait cap (ms) used by `serve_on_signals` when the signal watcher has no pollable
+/// descriptor (`poll_fd == None`, e.g. `Signals.Test` or Windows), bounding every wait to at most
+/// `NO_FD_SIGNAL_POLL_MS` so shutdown checks cannot block forever or wait for a long `tick_ms`.
+priv const NO_FD_SIGNAL_POLL_MS: u64 = 50
+
+/// Settings for `serve_with`, `serve_on`, `serve_on_signals`, and `serve_on_signals_handler*`:
+/// the bind address (`addr`, IPv4 host byte order, default [[LOOPBACK]]; use [[ANY_ADDR]] for every
+/// interface; ignored by `serve_on*`), the connection limits (`config`), how many connections are
+/// held open (`max_conns`, `0` for [[MAX_CONNS]]), how often `on_tick` runs (`tick_ms`: `None` or
+/// `Some(0)` disables periodic idle wakeups and runs `on_tick` once per reactor wakeup), and how
+/// long a drain may take. When the task scope around a server is cancelled, it ends without a drain.
+@derive(Copy)
+pub struct ServeOptions {
+    pub addr: u32 = LOOPBACK,
+    pub config: Config = Config {},
+    pub max_conns: u64 = MAX_CONNS,
+    pub tick_ms: Option<u64> = Option.None,
+    pub drain_ms: u64 = 5000,
+}
+
+/// What a server answers on its periodic turn: `TickAction.Continue` keeps serving,
+/// `TickAction.Stop` starts a drain. A hook is a type rather than the `on_tick` closure of
+/// [[serve_on_signals]], so it carries its own state, holds linear handles inside itself
+/// (`?Discard`) and declares the capabilities its body needs. [[serve_on_signals_handler]] runs
+/// one beside a [[Handler]].
+pub trait TickHook {
+    /// Runs once per `ServeOptions.tick_ms` (once per reactor turn when it is `None`), with the
+    /// monotonic clock in milliseconds.
+    fn on_tick(mut h: Self, now_ms: u64) -> TickAction
+}
+
+/// A tick that never asks to stop: the hook of a server that runs until a signal arrives.
+@derive(Copy)
+pub struct NoTick {}
+
+impl TickHook for NoTick {
+    fn on_tick(mut h: Self, now_ms: u64) -> TickAction { TickAction.Continue }
+}
+
+/// The connections a reactor holds open under `n`: `0` asks for [[MAX_CONNS]].
+priv fn effective_max_conns(n: u64) -> u64 { if n == 0 { MAX_CONNS } else { n } }
+
+/// Normalizes `tick_ms`: `Some(0)` means no periodic idle tick (`None`) rather than a 0 ms busy-spin.
+priv fn normalize_tick_ms(tick_ms: Option<u64>) -> Option<u64> {
+    match tick_ms {
+        .Some(0) => Option.None,
+        other => other,
+    }
+}
+
+/// How long the next wait may last: nothing while draining (the drain deadline already ends it),
+/// else the time left before the next tick, or nothing when no periodic tick is configured.
+priv fn next_wait_cap(draining: bool, tick_ms: Option<u64>, now_ms: u64, next_tick_ms: u64) -> Option<u64> {
+    if draining { return .None }
+    match tick_ms {
+        .Some(_) => Option.Some { value: if now_ms >= next_tick_ms { 0 } else { next_tick_ms - now_ms } },
+        .None => Option.None,
+    }
+}
+
+/// Bounds an optional wait duration by at most `cap_ms`: `None` becomes `Some(cap_ms)`, and
+/// `Some(ms)` becomes `Some(min(ms, cap_ms))`.
+priv fn cap_wait_ms(wait: Option<u64>, cap_ms: u64) -> Option<u64> {
+    match wait {
+        .Some(ms) => Option.Some { value: if ms < cap_ms { ms } else { cap_ms } },
+        .None => Option.Some(cap_ms),
+    }
+}
+
+/// Coordinates startup, first-error recording, scope cancellation, sibling [[Reactor.waker]]
+/// wakeups, and waker teardown across the shards of one [[serve_sharded_until]] run.
+priv struct ShardSupervisor {
+    priv wakes: std.sync.Channel<std.sys.Waker>,
+    priv first_err: std.sync.Channel<std.sys.IoError>,
+}
+
+priv fn shard_stopped(stop: std.sync.Atomic<bool>, tok: std.tasks.CancelToken) -> bool needs { std.tasks.Tasks } {
+    std.sync.Atomic.load(stop, std.sync.Ordering.Acquire) || std.tasks.CancelToken.is_cancelled(tok)
+}
+
+priv fn shard_supervisor_new(shards: u64) -> ShardSupervisor {
+    ShardSupervisor {
+        wakes: std.sync.Channel.new<std.sys.Waker>(shards),
+        first_err: std.sync.Channel.new<std.sys.IoError>(1),
+    }
+}
+
+/// Registers a shard's reactor waker so a sibling failure wakes it out of `Poll.wait`. Returns
+/// `false` (releasing `wake`) when shutdown has already started so the shard exits without
+/// parking.
+priv fn shard_supervisor_register(
+    sup: ShardSupervisor,
+    stop: std.sync.Atomic<bool>,
+    tok: std.tasks.CancelToken,
+    move wake: std.sys.Waker,
+) -> bool needs { std.tasks.Tasks } {
+    if shard_stopped(stop, tok) {
+        wake.release()
+        return false
+    }
+    match sup.wakes.try_send(move wake) {
+        .Ok(_) => true,
+        .Err(error) => {
+            match move error {
+                .Full { item } => item.release(),
+                .Closed { item } => item.release(),
+            }
+            false
+        }
+    }
+}
+
+/// Records the first shard failure, sets `stop`, cancels `tok`, and wakes every registered sibling.
+priv fn shard_supervisor_trip(
+    sup: ShardSupervisor,
+    stop: std.sync.Atomic<bool>,
+    tok: std.tasks.CancelToken,
+    move err: std.sys.IoError,
+) needs { std.tasks.Tasks } {
+    let _ = sup.first_err.try_send(move err)
+    std.sync.Atomic.store(stop, true, std.sync.Ordering.Release)
+    std.tasks.CancelToken.cancel(tok)
+    shard_supervisor_wake_all(sup)
+}
+
+/// Closes waker registration so no later shard parks after shutdown begins, then wakes and
+/// releases every registered waker.
+priv fn shard_supervisor_wake_all(sup: ShardSupervisor) {
+    sup.wakes.close()
+    let handles: Vec<std.sys.Waker> = Vec.new_linear<std.sys.Waker>()
+    let _ = sup.wakes.drain(mut handles)
+    for handle in move handles {
+        handle.wake()
+        handle.release()
+    }
+}
+
+/// Releases any remaining wakers and returns the first recorded shard error, if any.
+priv fn shard_supervisor_close(move sup: ShardSupervisor) -> Option<std.sys.IoError> {
+    let ShardSupervisor { wakes, first_err } = move sup
+    wakes.close_drain(|move w: std.sys.Waker| { w.release() })
+    let first: Option<std.sys.IoError> = if first_err.try_recv() is .Ok(err) { .Some(err) } else { .None }
+    std.sync.Channel.release(move first_err)
+    first
+}
+
+priv struct PreparedShard {
+    priv shard_id: u64,
+    priv reactor: Reactor,
+}
+
+priv fn close_prepared_shard(move shard: PreparedShard) needs { std.sys.Net, std.sys.Poll } {
+    let PreparedShard { shard_id: _, reactor } = move shard
+    let t: SocketTransport = SocketTransport { listener: reactor.listener }
+    reactor.close_sockets(t)
+}
+
+priv fn drain_prepared_shards(move ch: std.sync.Channel<PreparedShard>) needs { std.sys.Net, std.sys.Poll } {
+    let leftover: Vec<PreparedShard> = std.sync.Channel.into_vec<PreparedShard>(move ch)
+    for shard in move leftover {
+        close_prepared_shard(move shard)
+    }
+}
+
+priv fn push_prepared_shard(
+    ch: std.sync.Channel<PreparedShard>,
+    move shard: PreparedShard,
+    sup: ShardSupervisor,
+) -> bool needs { std.sys.Net, std.sys.Poll } {
+    match ch.try_send(move shard) {
+        .Ok(_) => true,
+        .Err(error) => {
+            match move error {
+                .Full { item } => close_prepared_shard(move item),
+                .Closed { item } => close_prepared_shard(move item),
+            }
+            shard_supervisor_wake_all(sup)
+            false
+        }
+    }
+}
+
+/// Opens a `Reactor` and registers its [[std.sys.Waker]] for every listener before any shard enters
+/// its serving loop, so startup failures cannot stall behind already-parked siblings when `Tasks`
+/// has fewer concurrent workers than `listeners.len() - 1`. On success, shard 0 sits in `primary`
+/// and shards `1..listeners.len()` sit in `workers` in FIFO order; on failure or shutdown, `sup` is
+/// tripped or woken and `false` is returned so the caller drains and closes any queued reactors.
+priv fn prepare_shards(
+    listeners: [std.os.BorrowedFd],
+    stop: std.sync.Atomic<bool>,
+    sup: ShardSupervisor,
+    tok: std.tasks.CancelToken,
+    primary: std.sync.Channel<PreparedShard>,
+    workers: std.sync.Channel<PreparedShard>,
+) -> bool needs { std.sys.Net, std.sys.Poll, std.tasks.Tasks } {
+    let count: u64 = listeners.len()
+    for i in 0..count {
+        if shard_stopped(stop, tok) {
+            shard_supervisor_wake_all(sup)
+            return false
+        }
+        let lraw: i32 = listeners[i].raw_fd()
+        let r: Reactor = try {
+            Reactor.open(Config {}, lraw, MAX_CONNS)?
+        } catch {
+            err => {
+                shard_supervisor_trip(sup, stop, tok, move err)
+                return false
+            }
+        }
+        let wake: std.sys.Waker = try {
+            r.waker()?
+        } catch {
+            err => {
+                close_prepared_shard(PreparedShard { shard_id: i, reactor: move r })
+                shard_supervisor_trip(sup, stop, tok, move err)
+                return false
+            }
+        }
+        if !shard_supervisor_register(sup, stop, tok, move wake) {
+            close_prepared_shard(PreparedShard { shard_id: i, reactor: move r })
+            shard_supervisor_wake_all(sup)
+            return false
+        }
+        let prepared: PreparedShard = PreparedShard { shard_id: i, reactor: move r }
+        let pushed: bool = if i == 0 {
+            push_prepared_shard(primary, move prepared, sup)
+        } else {
+            push_prepared_shard(workers, move prepared, sup)
+        }
+        if !pushed { return false }
+    }
+    true
+}
+
+priv fn run_prepared_shard<H: Handler + ?Discard>(
+    move shard: PreparedShard,
+    stop: std.sync.Atomic<bool>,
+    idle_poll_ms: u64,
+    sup: ShardSupervisor,
+    tok: std.tasks.CancelToken,
+    make_handler: |u64| -> H from {},
+    close_handler: |move H| -> () from {},
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } {
+    let PreparedShard { shard_id, reactor } = move shard
+    let t: SocketTransport = SocketTransport { listener: reactor.listener }
+    defer reactor.close_sockets(t)
+    if shard_stopped(stop, tok) { return }
+    let handler: H = make_handler(shard_id)
+    defer close_handler(move handler)
+    let date_cache: DateCache = DateCache.new()
+    let wait_ms: u64 = std.sys.Clock.now() / 1_000_000
+    while !shard_stopped(stop, tok) {
+        try {
+            reactor.wait_capped(wait_ms, idle_poll_ms)?
+        } catch {
+            err => {
+                shard_supervisor_trip(sup, stop, tok, move err)
+                return
+            }
+        }
+        if shard_stopped(stop, tok) { break }
+        let turn_now: Now = date_cache.now()
+        try {
+            reactor.dispatch_with_sockets(t, mut handler, turn_now)?
+        } catch {
+            err => {
+                shard_supervisor_trip(sup, stop, tok, move err)
+                return
+            }
+        }
+        wait_ms = turn_now.ms
+    }
+}
+
+priv fn run_queued_shard<H: Handler + ?Discard>(
+    ready: std.sync.Channel<PreparedShard>,
+    stop: std.sync.Atomic<bool>,
+    idle_poll_ms: u64,
+    sup: ShardSupervisor,
+    tok: std.tasks.CancelToken,
+    make_handler: |u64| -> H from {},
+    close_handler: |move H| -> () from {},
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } {
+    if ready.try_recv() is .Ok(shard) {
+        run_prepared_shard<H>(move shard, stop, idle_poll_ms, sup, tok, make_handler, close_handler)
+    }
+}
+
+priv fn run_shards_supervised<H: Handler + ?Discard>(
+    remaining: u64,
+    stop: std.sync.Atomic<bool>,
+    idle_poll_ms: u64,
+    sup: ShardSupervisor,
+    tok: std.tasks.CancelToken,
+    primary: std.sync.Channel<PreparedShard>,
+    workers: std.sync.Channel<PreparedShard>,
+    make_handler: |u64| -> H from {},
+    close_handler: |move H| -> () from {},
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } {
+    if remaining == 0 {
+        if !shard_stopped(stop, tok) {
+            run_queued_shard<H>(primary, stop, idle_poll_ms, sup, tok, make_handler, close_handler)
+        }
+        shard_supervisor_wake_all(sup)
+        return
+    }
+    if shard_stopped(stop, tok) {
+        shard_supervisor_wake_all(sup)
+        return
+    }
+    scope {
+        let job: std.tasks.Task<(), std.tasks.NoError> = fork {
+            run_queued_shard<H>(workers, stop, idle_poll_ms, sup, tok, make_handler, close_handler)
+        }
+        run_shards_supervised<H>(remaining - 1, stop, idle_poll_ms, sup, tok, primary, workers, make_handler, close_handler)
+        shard_supervisor_wake_all(sup)
+        let _ = std.tasks.Task.join<(), std.tasks.NoError>(move job)
+    }
+}
+
+/// Runs one independent `Reactor` shard per pre-bound non-blocking listener in `listeners` across
+/// `scope { fork }` supervised by a single [[ShardSupervisor]] and shared outer cancellation scope.
+/// Every listener's `Reactor` and [[Reactor.waker]] are opened and registered up front before any
+/// shard enters its serving loop, so startup completes or fails deterministically even when `Tasks`
+/// has fewer concurrent workers than `listeners.len() - 1`. Stopping happens when `stop` becomes
+/// `true` (checked at least every `idle_poll_ms` when `idle_poll_ms > 0`), when the enclosing task
+/// scope is cancelled, or when any shard fails during startup or serving — on failure the
+/// supervisor records the first error, sets `stop`, cancels the scope, and wakes every registered
+/// sibling immediately via [[Reactor.waker]] (even when `idle_poll_ms == 0`). Supports `?Discard`
+/// linear per-shard [[Handler]] state constructed on its own shard thread via
+/// `make_handler(shard_id)` and consumed via `close_handler` exactly once per constructed instance.
+pub fn serve_sharded_until<H: Handler + ?Discard>(
+    listeners: [std.os.BorrowedFd],
+    stop: std.sync.Atomic<bool>,
+    idle_poll_ms: u64,
+    make_handler: |u64| -> H from {},
+    close_handler: |move H| -> () from {},
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
+    let count: u64 = listeners.len()
+    if count == 0 { return }
+    let sup: ShardSupervisor = shard_supervisor_new(count)
+    let primary: std.sync.Channel<PreparedShard> = std.sync.Channel.new<PreparedShard>(1)
+    let workers: std.sync.Channel<PreparedShard> = std.sync.Channel.new<PreparedShard>(count)
+    scope {
+        let tok: std.tasks.CancelToken = std.tasks.scope_token()
+        if prepare_shards(listeners, stop, sup, tok, primary, workers) {
+            run_shards_supervised<H>(count - 1, stop, idle_poll_ms, sup, tok, primary, workers, make_handler, close_handler)
+        }
+    }
+    let first_err: Option<std.sys.IoError> = shard_supervisor_close(move sup)
+    drain_prepared_shards(move primary)
+    drain_prepared_shards(move workers)
+    if first_err is .Some(err) { fail err }
+}
+
+/// When one turn's clock asks a server's hook to run, with the millisecond to hand it: the due
+/// tick, or every turn when `tick_ms` is `None`. The rule a server obeys is stated here once.
+priv fn tick_due(tick_ms: Option<u64>, cur_ms: u64, next_tick_ms: u64) -> Option<u64> {
+    match tick_ms {
+        .Some(_) => if cur_ms >= next_tick_ms { Option.Some(cur_ms) } else { Option.None },
+        .None => Option.Some(cur_ms),
+    }
+}
+
+/// The next tick deadline after a `Continue` at `cur_ms`: one interval on from a tick that was
+/// due, unchanged otherwise (and under no tick at all).
+priv fn next_tick_after(tick_ms: Option<u64>, cur_ms: u64, next_tick_ms: u64) -> u64 {
+    match tick_ms {
+        .Some(iv) => if cur_ms >= next_tick_ms { sat_add_ms(cur_ms, iv) } else { next_tick_ms },
+        .None => next_tick_ms,
+    }
+}
+
+/// A signals-driven server's turn cycle, stated once: the watcher's descriptor that ends a wait,
+/// when the next tick is due, and the drain a stop begins. [[serve_on_signals]] (an [[App]])
+/// and [[serve_on_signals_handler]] (a [[Handler]]) both step it, so a
+/// signal, a tick and a drain behave identically whichever server they run.
+@derive(Copy)
+pub struct SignalCycle {
+    /// The watcher's pollable descriptor, when it has one (`Signals.Test` has none).
+    pub sig_fd: Option<std.os.BorrowedFd>,
+    /// The tick interval, when the server ticks at all.
+    pub eff_tick: Option<u64>,
+    /// When the next tick is due.
+    pub next_tick_ms: u64,
+    /// How long a stop keeps serving the connections it holds.
+    pub drain_ms: u64,
+    /// The `Date` line's cache, read once per turn.
+    pub date: DateCache,
+}
+
+/// Opens the server `options` describes on `listener` (switched to non-blocking; it stays the
+/// caller's and is never closed here), watches `signals` under the reactor's signal token when the
+/// watcher has a descriptor, starts the tick clock, and drains at once for a signal that arrived
+/// before serving began.
+pub fn SignalCycle.open(listener: std.os.Fd, signals: std.sys.SignalWatcher, options: ServeOptions) -> (SignalCycle, Reactor, SocketTransport) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError } {
+    std.sys.Net.set_nonblocking(listener, true)?
+    let lraw: i32 = listener.borrow().raw_fd()
+    let t: SocketTransport = SocketTransport { listener: lraw }
+    let r: Reactor = Reactor.open(options.config, lraw, effective_max_conns(options.max_conns))?
+    let sig_fd: Option<std.os.BorrowedFd> = std.sys.Signals.poll_fd(signals)
+    let eff_tick: Option<u64> = normalize_tick_ms(options.tick_ms)
+    let next_tick_ms: u64 = match eff_tick {
+        .Some(iv) => sat_add_ms(std.sys.Clock.now() / 1_000_000, iv),
+        .None => 0,
+    }
+    let cycle: SignalCycle = SignalCycle { sig_fd, eff_tick, next_tick_ms, drain_ms: options.drain_ms, date: DateCache.new() }
+    // A refused watch or drain closes what this call opened before it propagates: the descriptor
+    // stops being watched (when it was watched) and the reactor and transport go with it, so a
+    // server that never served leaves no descriptor, no connection and no watcher behind.
+    try {
+        if sig_fd is .Some(sfd) { r.watch_signal_fd(sfd)? }
+        drain_if_signal(mut r, t, signals, sig_fd, options.drain_ms)?
+    } catch { err => {
+        if sig_fd is .Some(sfd) { r.unwatch_signal_fd(sfd) }
+        r.close_sockets(t)
+        fail err
+    } }
+    (cycle, r, t)
+}
+
+/// Stops watching the signal descriptor (a descriptor already dropped from the queue is not a
+/// failure), so nothing outlives the server that opened it.
+pub fn SignalCycle.close(c: SignalCycle, mut r: Reactor) needs { std.sys.Poll } {
+    if c.sig_fd is .Some(sfd) { r.unwatch_signal_fd(sfd) }
+}
+
+/// Waits out one turn and answers its clock: bounded by the next tick and, with no pollable
+/// descriptor, by `NO_FD_SIGNAL_POLL_MS` so a signal is checked even while a long tick is pending.
+/// A signal that arrived drains before the caller answers anything.
+pub fn SignalCycle.begin(mut c: SignalCycle, mut r: Reactor, mut t: SocketTransport, signals: std.sys.SignalWatcher) -> Now needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError } {
+    let before_ms: u64 = std.sys.Clock.now() / 1_000_000
+    let base_cap: Option<u64> = next_wait_cap(r.is_draining(), c.eff_tick, before_ms, c.next_tick_ms)
+    let wait_cap: Option<u64> = if !r.is_draining() && c.sig_fd is .None {
+        cap_wait_ms(base_cap, NO_FD_SIGNAL_POLL_MS)
+    } else {
+        base_cap
+    }
+    r.wait_until(before_ms, wait_cap)?
+    drain_if_signal(mut r, t, signals, c.sig_fd, c.drain_ms)?
+    c.date.now()
+}
+
+/// When this turn's clock asks the hook to run, and the millisecond to hand it. A turn that is
+/// draining asks nothing: a connection already in flight finishes without a tick reaching it.
+pub fn SignalCycle.due(c: SignalCycle, r: Reactor, now_ms: u64) -> Option<u64> {
+    if r.is_draining() { return .None }
+    tick_due(c.eff_tick, now_ms, c.next_tick_ms)
+}
+
+/// Applies the tick's answer: a `Stop` starts the drain (and stops the signal descriptor from
+/// ending a wait the drain deadline now ends), a `Continue` waits for the next tick. A turn that
+/// is already draining applies nothing: the drain the first `Stop` began is the only one, so no
+/// later turn unwatches the descriptor again or restarts the deadline it set.
+pub fn SignalCycle.end(mut c: SignalCycle, mut r: Reactor, mut t: SocketTransport, now: Now, action: TickAction) needs { std.sys.Net, std.sys.Poll } {
+    if r.is_draining() { return }
+    if action is TickAction.Stop {
+        if c.sig_fd is .Some(sfd) { r.unwatch_signal_fd(sfd) }
+        r.begin_drain_sockets(t, now.ms, c.drain_ms)
+    } else {
+        c.next_tick_ms = next_tick_after(c.eff_tick, now.ms, c.next_tick_ms)
+    }
+}
+
+/// Serves `handler` on `listener` until `tick` asks to stop or `signals` reports one, draining
+/// for `options.drain_ms` so in-flight requests finish. The [[Handler]] twin of
+/// [[serve_on_signals]]: a handler writes every response, refusals included, straight into `tx`, so
+/// a custom catch-all, a `405` or a streamed body is its own rather than a route table's, and it
+/// sees each request head before the body is buffered. `handler` and `tick` are writable borrows
+/// for the whole loop and stay the caller's afterwards, so either may hold linear state.
+pub fn serve_on_signals_handler<H: Handler + ?Discard, T: TickHook + ?Discard>(listener: std.os.Fd, mut handler: H, signals: std.sys.SignalWatcher, options: ServeOptions, mut tick: T) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError } {
+    let (cycle, reactor, transport) = SignalCycle.open(listener, signals, options)?
+    defer { cycle.close(mut reactor); reactor.close_sockets(transport) }
+    while keeps_serving(reactor) {
+        let now: Now = cycle.begin(mut reactor, mut transport, signals)?
+        Reactor.dispatch_with_sockets(mut reactor, transport, mut handler, now)?
+        let action: TickAction = match cycle.due(reactor, now.ms) {
+            .Some(ms) => TickHook.on_tick(mut tick, ms),
+            .None => TickAction.Continue,
+        }
+        cycle.end(mut reactor, mut transport, now, action)
+    }
+}
+
+/// Serves `handler` until `signals` reports one, with no periodic tick: the [[NoTick]] shorthand
+/// for [[serve_on_signals_handler]].
+pub fn serve_on_signals_handler_plain<H: Handler + ?Discard>(listener: std.os.Fd, mut handler: H, signals: std.sys.SignalWatcher, options: ServeOptions) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError } {
+    let no_tick: NoTick = NoTick {}
+    serve_on_signals_handler<H, NoTick>(listener, mut handler, signals, options, mut no_tick)?
+}
+
+/// Drains when `signals` holds one and the reactor still serves: its descriptor stops ending the
+/// wait (the drain deadline ends it now) and every connection gets `drain_ms` to finish. One that
+/// arrived before the loop started is served the same way.
+priv fn drain_if_signal(mut r: Reactor, t: SocketTransport, signals: std.sys.SignalWatcher, sig_fd: Option<std.os.BorrowedFd>, drain_ms: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError } {
+    if r.is_draining() { return }
+    let pending: bool = std.sys.Signals.try_recv(signals)? is .Some(_)
+    if !pending { return }
+    if sig_fd is .Some(sfd) { r.unwatch_signal_fd(sfd) }
+    r.begin_drain_sockets(t, std.sys.Clock.now() / 1_000_000, drain_ms)
+}

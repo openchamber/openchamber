@@ -1,0 +1,195 @@
+namespace octeam
+
+priv fn copy_fields(mut out: std.json.ObjectBuilder, item: std.json.Value, names: str) {
+    for key in names.split(" ") {
+        if has(item,key) { out.push(key,field(item,key)) }
+    }
+}
+
+priv fn pick(item: std.json.Value, names: str) -> std.json.Value {
+    let out = std.json.object()
+    copy_fields(mut out,item,names)
+    out.finish()
+}
+
+priv fn objects(mut out: std.json.ObjectBuilder, item: std.json.Value, name: str, keys: str) {
+    if !has(item,name) { return }
+    let list: Vec<std.json.Value> = []
+    for entry in rows(field(item,name)) { list.push(pick(entry,keys)) }
+    out.push(name,value(std.json.encode(list)))
+}
+
+priv fn evidence(mut out: std.json.ObjectBuilder, report: std.json.Value) {
+    copy_fields(mut out,report,"evidence")
+    objects(mut out,report,"findings","id title detail")
+    objects(mut out,report,"artifacts","kind label pair id name size mime")
+}
+
+priv fn public_report(report: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    copy_fields(mut out,report,"state summary outcome waitingFor waitingOn minutes waitOver leftRunning")
+    evidence(mut out,report)
+    out.finish()
+}
+
+priv fn updates(mut out: std.json.ObjectBuilder, item: std.json.Value) {
+    if !has(item,"updates") { return }
+    let list: Vec<std.json.Value> = []
+    for entry in rows(field(item,"updates")) { list.push(public_report(entry)) }
+    out.push("updates",value(std.json.encode(list)))
+}
+
+priv fn spent(mut out: std.json.ObjectBuilder, item: std.json.Value) {
+    if has(item,"spent") { out.push("spent",pick(field(item,"spent"),"tokens cost missing")) }
+}
+
+priv fn interval(item: std.json.Value, history: bool) -> std.json.Value {
+    let out = std.json.object()
+    copy_fields(mut out,item,"requestedHelp attempt worker model startedAt finishedAt sessionId machine machineId phase reason outcome context")
+    spent(mut out,item)
+    if history {
+        updates(mut out,item)
+        if has(item,"report") { out.push("report",public_report(field(item,"report"))) }
+    }
+    out.finish()
+}
+
+priv fn link(mut out: std.json.ObjectBuilder, task: std.json.Value) {
+    let current = field(task,"attempt")
+    let machine = if current.is_null() { field(task,"machine") } else { field(current,"placed") }
+    if !current.is_null() {
+        copy_fields(mut out,current,"sessionId")
+        copy_fields(mut out,field(current,"profile"),"model")
+    } else {
+        if has(task,"machine") { copy_fields(mut out,task,"sessionId") }
+        copy_fields(mut out,task,"model")
+    }
+    if !machine.is_null() {
+        out.push("machine",field(machine,"name"))
+        out.push("machineId",field(machine,"nodeId"))
+    }
+}
+
+priv fn intervals(mut out: std.json.ObjectBuilder, task: std.json.Value, full: bool) {
+    let list: Vec<std.json.Value> = []
+    let history: Vec<std.json.Value> = []
+    let worker = text(task,"worker")
+    let entries = field(task,"history")
+    for item in rows(entries) {
+        list.push(interval(item,false))
+        if full { history.push(interval(item,true)) }
+    }
+    if entries.len() > 0 {
+        let last = entries.at(entries.len()-1) ?? .Null
+        if has(last,"worker") { worker = text(last,"worker") }
+    }
+    if full && has(task,"history") { out.push("history",value(std.json.encode(history))) }
+    let current = field(task,"attempt")
+    if !current.is_null() {
+        worker = text(current,"worker")
+        let item = std.json.object()
+        item.push("attempt",task.get("attempts") ?? value("0"))
+        if has(current,"claimedAt") { item.push("startedAt",field(current,"claimedAt")) }
+        copy_fields(mut item,current,"worker")
+        link(mut item,task)
+        let phase = field(task,"phases").at(field(task,"phaseIndex").as_u64() ?? 0) ?? .Null
+        if has(phase,"name") { item.push("phase",field(phase,"name")) }
+        list.push(item.finish())
+    }
+    if worker != "" { out.push("worker",.Str(worker)) }
+    if !list.is_empty() { out.push("intervals",value(std.json.encode(list))) }
+}
+
+// JS slice(0, 240) can end on a high surrogate. It exists only as a JSON
+// escape because a lone surrogate cannot be represented in a UTF-8 string.
+priv fn preview(s: str) -> str {
+    let end: u64 = 0
+    let units: u64 = 0
+    for c in s.chars() {
+        if units == 240 { break }
+        if units == 239 && c > 65535 {
+            let high = 0xd800 + (c.to_u64() - 65536) / 1024
+            let hex = "0123456789abcdef"
+            let prefix = std.json.encode(s[0..end].clone())
+            let token = prefix[0..prefix.len()-1].clone()
+            token.push("\\ud")
+            let places: Vec<u64> = [256,16,1]
+            for mult in places {
+                let digit = (high / mult) % 16
+                token.push(hex[digit..digit+1])
+            }
+            token.push("\"")
+            return token
+        }
+        units += if c > 65535 { 2 } else { 1 }
+        end += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    std.json.encode(s[0..end].clone())
+}
+
+priv fn base(mut out: std.json.ObjectBuilder, pool: std.json.Value) {
+    out.push("sessionId",field(pool,"owner"))
+    copy_fields(mut out,pool,"poolId revision")
+}
+
+priv fn task_view(pool: std.json.Value, held: Map<str,std.json.Value>, task: std.json.Value, full: bool) -> std.json.Value {
+    let out = std.json.object()
+    let current = field(task,"attempt")
+    let report = if current.is_null() { task.clone() } else { field(current,"report") }
+    copy_fields(mut out,task,"key title accepted verifies reworks reason dependencyConditions escalated")
+    out.push("dependsOn",task.get("dependsOn") ?? value("[]"))
+    if has(task,"followUp") { out.push("followUp",pick(field(task,"followUp"),"squadId key attempt findingId")) }
+    spent(mut out,task)
+    intervals(mut out,task,full)
+    copy_fields(mut out,report,"outcome")
+    if full {
+        base(mut out,pool)
+        copy_fields(mut out,task,"brief authority acceptance question answer")
+        out.push("resources",task.get("resources") ?? value("[]"))
+        objects(mut out,task,"phases","name brief resources")
+        objects(mut out,task,"decisions","at by reason attempt action")
+        copy_fields(mut out,report,"summary")
+        evidence(mut out,report)
+        updates(mut out,current)
+    } else {
+        copy_fields(mut out,task,"state role startedAt finishedAt")
+        out.push("attempts",task.get("attempts") ?? value("0"))
+        link(mut out,task)
+        copy_fields(mut out,ocsquad.queue_fields(pool,task,held),"dependencies waiting reasons")
+    }
+    out.finish()
+}
+
+priv fn project(pool: std.json.Value, key: str, selected: str, held: Map<str,std.json.Value>) -> Reply fails { ocorchestrator.Error } {
+    let tasks = rows(field(pool,"tasks"))
+    let out = std.json.object()
+    base(mut out,pool)
+    let queue: Vec<str> = []
+    for task in tasks {
+        let id = text(task,"key")
+        if id == "" || text(task,"brief") == "" || text(task,"role") == "" || !"running queued blocked done cancelled".split(" ").contains(text(task,"state")) { fail .Invalid }
+        if key == id { return ok(task_view(pool,held,task,true)) }
+        if key != "" { continue }
+        if selected == id { out.push("details",task_view(pool,held,task,true)) }
+        if has(pool,"requests") && id == "coordinator" { continue }
+        let fields = task_view(pool,held,task,false).encode()
+        let row = fields[0..fields.len()-1].clone()
+        row.push(",\"brief\":${preview(text(task,"brief"))}")
+        if has(task,"question") { row.push(",\"question\":${preview(text(task,"question"))}") }
+        let report = if has(task,"attempt") { field(field(task,"attempt"),"report") } else { task.clone() }
+        if has(report,"summary") { row.push(",\"summary\":${preview(text(report,"summary"))}") }
+        row.push("}")
+        queue.push(move row)
+    }
+    if key != "" { return error(404,"Squad task not found") }
+    let count = field(pool,"messages").len()
+    out.push("messageCount",value("$count"))
+    copy_fields(mut out,pool,"messageRevision result")
+    if !has(pool,"result") && !has(pool,"requests") && "done stopped".split(" ").contains(text(pool,"state")) {
+        out.push("result",ocsquad.record_result(tasks.filter { task => !has(task,"replyTo") }))
+    }
+    let base_json = out.finish().encode()
+    let json = base_json[0..base_json.len()-1].clone()
+    json.push(",\"tasks\":[${std.text.join(queue,",")}]}")
+    Reply { status: 200, json }
+}

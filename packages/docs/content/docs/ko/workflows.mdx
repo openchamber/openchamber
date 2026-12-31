@@ -98,14 +98,11 @@ return `Fixed the flaky tests found at ${checkedAt}.`
 
 ## 다른 머신에서 에이전트 실행
 
-[머신을 추가](/ko/remote-instances/)하고 [프로젝트를 준비합니다](/ko/projects-on-machines/). `agent(prompt, { target: { kind: 'node', node: 'studio' } })`에서 **머신**에 표시된 이름을 사용합니다. `target: { kind: 'auto' }`는 빈 에이전트 슬롯이 가장 많은 대상 머신을 선택하며 이 컴퓨터도 포함할 수 있습니다. 이 방식이 **머신 자동 선택**입니다.
+[머신을 추가](/ko/remote-instances/)하고 [프로젝트를 준비합니다](/ko/projects-on-machines/). `agent(prompt, { target: { kind: 'node', node: 'studio' } })`에서 **머신**에 표시된 이름을 사용합니다.
 
 ```js
 const readme = await agent('Summarize README.md.', {
   target: { kind: 'node', node: 'studio' },
-})
-const license = await agent('Summarize LICENSE.', {
-  target: { kind: 'auto' },
 })
 ```
 

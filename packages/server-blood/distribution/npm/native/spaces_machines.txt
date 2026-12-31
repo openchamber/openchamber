@@ -1,0 +1,3 @@
+spaces.machineUnread spaces_machine_unread call
+spaces.machineProjects spaces_machine_projects call
+spaces.machineListed spaces_machine_listed call

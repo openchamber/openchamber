@@ -1,0 +1,340 @@
+namespace server
+
+priv fn managed_account_request(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
+    writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, req: http.Request) -> http.Response
+    needs { PushDisk, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    writer.with_mutex { mut _host =>
+        if !owned_live(gate) || LaunchImage.check(0) != 1 { return problem(503,"Server stopping") }
+        let event = ""
+        let path = std.text.ascii_lower_str(std.text.from_utf8_slice(req.path()) ?? return problem(400,"Invalid path"))
+        if req.method() == .Post && req.body_bytes().len > 0 {
+            let fields = request_headers(req) ?? return problem(400,"Invalid headers")
+            if fields.get("content-type").is_none() { return problem(415,"Expected application/json") }
+        }
+        let response = if req.route_id >= 471 {
+            native_account_pages(req,config,mut event)
+        } else if path.starts_with("/api/openchamber-account/sync/") || path == "/api/openchamber-account/sign-ins" ||
+            path == "/api/openchamber-account/sign-ins/" {
+            managed_account_sync(req,config,mut _host,mut event)
+        } else {
+            // A renewal replaces the lease. Keep registrations across it.
+            // The public status never renews.
+            let renews = path != "/api/openchamber-account/status" && path != "/api/openchamber-account/status/"
+            if renews { owned_push_tick(config,mut _host) }
+            let reply = native_account_request(req,config,mut event)
+            if renews && owned_live(gate) && LaunchImage.check(0) == 1 { owned_push_tick(config,mut _host) }
+            move reply
+        }
+        if !owned_live(gate) || LaunchImage.check(0) != 1 { return problem(503,"Server stopping") }
+        if !event.is_empty() { LaunchImage.account_event(event) }
+        move response
+    }
+}
+
+priv fn image_local_request(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, changed: std.sync.Shared<std.sync.Mutex<bool>>,
+    gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>, writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>,
+    meta: http.RequestMeta, req: http.Request) -> http.Outcome
+    needs { FetchNative, ocpairing.Native, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names,
+        LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel,
+        ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    .Reply(writer.with_mutex { mut host =>
+        if !owned_live(gate) || !ochandoff.has_binding() || !ochandoff.has_managed_host() ||
+            LaunchImage.check(0) != 1 || !managed_local_current(config,host.local_config,meta.route_id) {
+            return problem(503,"Server stopping")
+        }
+        let fields = request_headers(req) ?? return problem(400,"Invalid headers")
+        if !authorized(fields,config.token) || !call_live(pages,meta) { return problem(401,"Authentication required") }
+        let reply = if flow_route(req.route_id) {
+            let local = managed_clock_config(config) ?? return problem(403,"Workflow access denied")
+            provide { PairedFlowLease(local,gate,flow_action(req) == "stop") } { paired_flow_request(req,meta,local,pages) }
+        } else if req.route_id == 330 || req.route_id == 332 {
+            managed_saved(req,meta,config,pages)
+        } else if req.route_id >= 660 && req.route_id <= 664 && directory_present(req) {
+            let local = host.local_config.clone()
+            project_skill_write(req,meta,config,pages) { =>
+                !local.path.is_empty() && private_directory(local.path) == local &&
+                    owned_project(config).is_some() && LaunchImage.check(0) == 1 && owned_live(gate)
+            }
+        } else if req.route_id == 851 {
+            let local = host.local_config.clone()
+            let selected = ochandoff.projects()
+            let choice = selection_choice(config,selected)
+            return managed_settings_save(req,meta,config,pages,choice,{ =>
+                owned_live(gate) && LaunchImage.check(0) == 1 && call_live(pages,meta) &&
+                    ochandoff.has_binding() && ochandoff.has_managed_host() &&
+                    (if selected.is_empty() { owned_project(config).is_some() && selected == ochandoff.projects() }
+                     else { selected != config.refused_selection && selection_live(config,selected,choice) })
+            }) { =>
+                owned_live(gate) && LaunchImage.check(0) == 1 && managed_local_current(config,local,meta.route_id)
+            }
+        } else { managed_local_request(req,meta,config,pages,mut host,changed) }
+        managed_local_reply(req,meta,config,pages,move reply,
+            owned_live(gate) && LaunchImage.check(0) == 1 && managed_local_current(config,host.local_config,meta.route_id))
+    })
+}
+
+priv fn account_worker_route(id: u32) -> bool needs { ochandoff.Channel } {
+    id == 28 || (id >= 645 && id <= 647) ||
+        (((id >= 461 && id <= 464) || (id >= 471 && id <= 477)) && ochandoff.has_managed_host())
+}
+
+priv fn image_bound_request(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
+    writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, book: std.sync.Shared<std.sync.Mutex<PromptBook>>,
+    meta: http.RequestMeta, req: http.Request) -> http.Outcome
+    needs { FetchNative, PushDisk, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel,
+        AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna,
+        ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire,
+        std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    if (req.route_id >= 461 && req.route_id <= 464) || (req.route_id >= 471 && req.route_id <= 477) {
+        if req.route_id <= 464 && LaunchImage.check(0) == 1 { login_prepare_request(req,config) }
+        let reply = managed_account_request(config,gate,writer,req)
+        if !sync_skill_round(req,reply) || !managed_skill_installs(config,gate,writer) { return .Reply(reply) }
+        let next = managed_account_request(config,gate,writer,req)
+        return .Reply(if next.status == 200 { next } else { reply })
+    }
+    if req.route_id == 645 || req.route_id == 646 {
+        return .Reply(writer.with_mutex { mut host =>
+            if !owned_live(gate) || LaunchImage.check(0) != 1 { return problem(503,"Server stopping") }
+            registry_http(config,req,mut host,book)
+        })
+    }
+    if req.route_id == 647 {
+        return .Reply(writer.with_mutex { mut host =>
+            if !owned_live(gate) || LaunchImage.check(0) != 1 { return problem(503,"Server stopping") }
+            managed_interrupt(config,meta,req,mut host,book)
+        })
+    }
+    if req.route_id == 28 {
+        let denied = http.Outcome.Reply(problem(403,"Access denied"))
+        let fields = request_headers(req) ?? return denied
+        if !window_candidate(req,fields) || req.query().len != 0 { return denied }
+        let token = (fields.get("authorization") ?? "").split(" ")
+        if token.len() != 2 { return denied }
+        let data = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
+        let .Object { keys, .. } = data else { return denied }
+        if keys.len() != 1 || !answer_unique(data) { return denied }
+        let session = req.param(0) ?? return denied
+        let result = writer.with_mutex { mut host =>
+            if !owned_live(gate) { return problem(403,"Access denied") }
+            let uncertain = false
+            let sent = registry_submit(config,mut host,book,session,token[1],field_text(data,"text"),mut uncertain)
+            if sent.is_some() && owned_live(gate) { return http.Response.empty(204) }
+            if uncertain { return problem(503,"Prompt delivery could not be confirmed") }
+            problem(403,"Access denied")
+        }
+        return .Reply(move result)
+    }
+    .Reply(problem(403,"Access denied"))
+}
+
+priv fn image_login_tick(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
+    writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, mut login_next: u64)
+    needs { LoginIO, PushDisk, LaunchImage, std.sys.Fs, std.os.Libc, std.sys.Clock, ocprincipal.Native, occapabilities.Idna,
+        ocruntimebinding.Wire, ocunlockedsource.Wire, ochandoff.Channel, ocsessionmembership.Wire } {
+    if owned_live(gate) && ochandoff.has_managed_host() && machine_time() >= login_next {
+        login_next = machine_time() + 1000
+        if LaunchImage.check(0) == 1 { login_prepare(config,"background") }
+        writer.with_mutex { mut host =>
+            if owned_live(gate) && LaunchImage.check(0) == 1 {
+                let due = login_wake(config)
+                // The regular tick below picks up the new lease.
+                if due { owned_push_tick(config,mut host) }
+                login_tick(config,due)
+            }
+        }
+    }
+}
+
+priv fn configure_owned_access(mut config: Access, pins: SupervisedPaths)
+    needs { ochandoff.Channel, ocruntimebinding.Wire, std.sys.Fs, std.sys.Env, std.os.Libc } {
+    if config.git_writes && ochandoff.has_managed_host() && ochandoff.has_binding() && owned_project(config).is_some() {
+        config.skill_git = supervised_skill_grant(config,pins)
+    }
+    let selection = ochandoff.projects()
+    if !selection.is_empty() && !selection_live(config,selection,selection_choice(config,selection)) {
+        config.refused_selection = selection.clone()
+    }
+}
+
+priv fn image_serve(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
+    writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, pool: http.WorkerPool, move listener: http.BoundServer,
+    handle: http.ServerHandle, signals: std.sys.SignalWatcher)
+    needs { ModelFiles, Transcribe, AsrCancellation, Sherpa, SherpaCancellation, KokoroPcm, VoiceProcs, GuestFiles, std.sys.Process, ocrepo.Native, FetchNative, std.sys.Dns, std.sys.TlsRoots, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client,
+        PushDisk, PushWire, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks, std.sys.Env } fails { std.sys.IoError, http.RouteConflict } {
+    // Never start a second owner if the guest registry already has a writer.
+    let active = ochandoff.has_managed_host() && ochandoff.has_binding() && owned_live(gate)
+    let portable = active && portable_enabled(config)
+    if portable || (active && managed_clock_config(config).is_some()) {
+        let access = config.clone()
+        if (try writer_open(mut access,"wait.lock")) is .Ok(lock) {
+            defer writer_close(move lock)
+            if guest_boot(mut access,lock.dir) is .Some(catalog) {
+                let slots = Vec.new_linear<ocservicehost.Host>()
+                slots.push_linear(ocservicehost.Host.new(config.profile.path,config.root))
+                let ready = local_publish(mut catalog,mut slots[0])
+                let state = std.sync.Mutex.new(move catalog)
+                let db = std.sync.Mutex.new(move slots)
+                let guests = std.sync.Mutex.new(GuestOwner {})
+                defer { let _ = guests.into_inner() }
+                defer { let _ = state.into_inner() }
+                defer { db.into_inner().drain_with { move host => host.shutdown() } }
+                if ready && portable && state.with({ mut c => portable_open(c) }) {
+                    scope {
+                        let bridge = fork { portable_service(guests,state,db) }
+                        defer {
+                            GuestFiles.sync_close()
+                            std.tasks.Task.join_ok<()>(move bridge)
+                        }
+                        paired_run(access, guests, state, db, config, gate, writer, pool, move listener, handle, signals,true)?
+                    }
+                    return
+                }
+                if ready && managed_clock_config(config).is_some() {
+                    paired_run(access,guests,state,db,config,gate,writer,pool,move listener,handle,signals,false)?
+                    return
+                }
+            }
+        }
+    }
+    provide { NoManagedZip, NoGuestWait } { owned_run(config, gate, writer, pool, move listener, handle, signals)? }
+}
+
+// Workflow events keep their own journal. A paired service can answer checks
+// but cannot mutate session waits or enqueue a synthetic session message.
+priv layer PairedEventWait(local: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
+    guests: std.sync.Mutex<GuestOwner>, state: std.sync.Mutex<LocalCatalog>,
+    db: std.sync.Mutex<Vec<ocservicehost.Host>>): GuestWait
+    needs { ServiceHost, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random,
+        std.sys.Fs, std.os.Libc, occapabilities.Idna, ochandoff.Channel, LaunchImage, ocruntimebinding.Wire } {
+    fn read() -> Option<GuestWaitView> {
+        guests.with { mut _g => state.with { mut c =>
+            if !paired_wait_current(local,gate,c) { return .None }
+            installed_wait_view(c,true)
+        } }
+    }
+    fn lease(raw: str, id: str) -> Option<ocservicehost.Lease> {
+        guests.with { mut _g => state.with { mut c =>
+            if !paired_wait_current(local,gate,c) { return .None }
+            let result = installed_wait_lease(c,db,raw,id,true)?
+            if !paired_wait_current(local,gate,c) { return .None }
+            .Some(move result)
+        } }
+    }
+    fn save(_raw: str, _receiver: ocextworkflow.Receiver) -> bool { false }
+    fn deliver(_raw: str, _post: ocwait.Post) -> bool { false }
+}
+
+priv fn paired_wait_current(local: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>, c: LocalCatalog) -> bool
+    needs { ochandoff.Channel, LaunchImage, ocruntimebinding.Wire, std.sys.Fs, std.os.Libc } {
+    let current = managed_clock_config(local) ?? return false
+    owned_live(gate) && current.server_id == local.server_id && owned_project(local).is_some() &&
+        local.profile == c.access.profile && local.root == c.root && local.move_session.is_empty()
+}
+
+priv layer ManagedZipOwner(access: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
+    guests: std.sync.Mutex<GuestOwner>, state: std.sync.Mutex<LocalCatalog>,
+    db: std.sync.Mutex<Vec<ocservicehost.Host>>, portable: bool): ManagedZip
+    needs { GuestFiles, FetchNative, std.sys.Process, std.os.Libc, std.sys.Fs, std.sys.Random, std.sys.Clock,
+        occapabilities.Idna, ochandoff.Channel, LaunchImage, ocruntimebinding.Wire } {
+    fn catalog() -> bool {
+        access.image.guests.is_empty() && managed_clock_config(access).is_some()
+    }
+    fn request(meta: http.RequestMeta, req: http.Request, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response {
+        let denied = problem(403,"forbidden")
+        if meta.route_id == 345 {
+            let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400,"invalid-request")
+            if body.get_view("url").is_some() || body.get_view("replace").is_some() { return denied }
+        }
+        guests.with { mut owner =>
+            if meta.cancelled || !owned_live(gate) || !access.image.guests.is_empty() ||
+                managed_clock_config(access).is_none() || owned_project(access).is_none() ||
+                !guest_policy(access) { return denied }
+            provide { NativeGuestHost(state,db) } {
+                guest_request(req,meta,access,pages,mut owner)
+            }
+        }
+    }
+    fn available() -> bool { portable }
+    fn install(meta: http.RequestMeta, req: http.Request) -> http.Response {
+        let denied = problem(403,"forbidden")
+        if !portable { return denied }
+        let failed = problem(503,"registry-unavailable")
+        let .Some(pairs) = parameters(req) else { return denied }
+        for (name,value) in pairs {
+            if name != "name" || value != "portable.zip" { return denied }
+        }
+        if !owned_live(gate) || !ochandoff.has_binding() || !ochandoff.has_managed_host() ||
+            LaunchImage.check(0) != 1 || !valid_profile(access) || !guest_policy(access) ||
+            refusal(access,access.root,false).is_some() { return denied }
+        guests.with { mut owner =>
+            let pinned = state.with { mut c =>
+                let .Some(pin) = archive_pin(c,req.body_bytes()) else { return false }
+                pin.id == "portable" && portable_supported(pin) &&
+                    pin.archive == "f61fcd8d32a6edc2375d2034fa3b59f0f6d4bc327ae69ddf167449f8952ae8c8"
+            }
+            if !pinned { return denied }
+            provide { NativeGuestHost(state,db) } {
+                let profile = access.profile.path.clone()
+                let .Some(snap) = GuestHost.snapshot(profile,"") else { return failed }
+                if snap.revision.is_empty() { return failed }
+                let input = ocguest.Request { op: .Upload, auth: .Ui, id: "", home: access.options.home.clone(),
+                    now: (std.sys.Clock.wall().ns / 1000000).to_u64(), settings: snap.settings.clone(),
+                    body: "{}", size: req.body_bytes().len, octets: true }
+                let cmd = match owner.tickets.plan(input,snap.guest) {
+                    .Err(reply) => return json(reply.status,reply.body.clone()),
+                    .Ok(cmd) => cmd,
+                }
+                if meta.cancelled || !owned_live(gate) || !ochandoff.has_binding() || !ochandoff.has_managed_host() ||
+                    LaunchImage.check(0) != 1 || !valid_profile(access) || !guest_policy(access) ||
+                    refusal(access,access.root,false).is_some() { return denied }
+                if !guest_change(mut owner,cmd) { return failed }
+                let result = ocguest.finish(cmd,GuestHost.apply(profile,snap.revision,cmd,req.body_bytes()))
+                if result.reply.status == 201 { owner.tickets.retire("portable") }
+                json(result.reply.status,result.reply.body.clone())
+            }
+        }
+    }
+}
+
+priv fn paired_run(access: Access, guests: std.sync.Mutex<GuestOwner>,
+    state: std.sync.Mutex<LocalCatalog>, db: std.sync.Mutex<Vec<ocservicehost.Host>>,
+    config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
+    writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, pool: http.WorkerPool, move listener: http.BoundServer,
+    server: http.ServerHandle, signals: std.sys.SignalWatcher, portable: bool)
+    needs { ModelFiles, Transcribe, AsrCancellation, Sherpa, SherpaCancellation, KokoroPcm, VoiceProcs, GuestFiles, std.sys.Process, ocrepo.Native, FetchNative, std.sys.Dns, std.sys.TlsRoots, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client,
+        PushDisk, PushWire, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks } fails { std.sys.IoError, http.RouteConflict } {
+    provide { ManagedZipOwner(access,gate,guests,state,db,portable) } {
+        if managed_clock_config(config) is .Some(local) {
+            provide { NativeServiceHost(guests,db,state) } {
+                provide { PairedEventWait(local,gate,guests,state,db) } {
+                    owned_run(config,gate,writer,pool,move listener,server,signals)?
+                }
+            }
+        } else {
+            provide { NoGuestWait } { owned_run(config,gate,writer,pool,move listener,server,signals)? }
+        }
+    }
+}
+
+priv fn image_owned_routes(config: Access, mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    let path = "/api/openchamber-account/*path"
+    b.add_with_plan(http.Method.Get, path, 461, .Worker { max_bytes: .Some(0) })?
+    b.add_with_plan(http.Method.Post, path, 462, .Worker { max_bytes: .Some(1048576) })?
+    b.add_with_plan(http.Method.Delete, path, 463, .Worker { max_bytes: .Some(0) })?
+    b.add_with_plan(http.Method.Put, path, 464, .Worker { max_bytes: .Some(1048576) })?
+    let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
+    let write = http.BodyPlan.Worker { max_bytes: .Some(32768) }
+    b.add_with_plan(http.Method.Get, "/api/openchamber/received-pages", 471, read)?
+    b.add_with_plan(http.Method.Post, "/api/openchamber/received-pages", 472, write)?
+    b.add_with_plan(http.Method.Get, "/api/openchamber/received-pages/*path", 473, read)?
+    b.add_with_plan(http.Method.Post, "/api/openchamber/received-pages/*path", 474, write)?
+    b.add_with_plan(http.Method.Get, "/api/openchamber/share-pages/*path", 475, read)?
+    b.add_with_plan(http.Method.Get, "/api/openchamber/sessions/{id}/share-pages/*path", 476, read)?
+    b.add_with_plan(http.Method.Post, "/api/openchamber/sessions/{id}/share-pages/*path", 477, write)?
+    if !config.image.api.is_empty() {
+        b.add_with_plan(http.Method.Post, "/api/session/{id}/prompt", 28, write)?
+        b.add_with_plan(http.Method.Post, "/api/session/{id}/interrupt", 647, .Worker { max_bytes: .Some(64) })?
+        b.add_with_plan(http.Method.Post, "/api/client-auth/account-grant/redeem", 645, .Worker { max_bytes: .Some(65536) })?
+        b.add_with_plan(http.Method.Delete, "/api/client-auth/clients/{id}", 646, read)?
+    }
+}

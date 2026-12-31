@@ -1,0 +1,6 @@
+account.triggerTarget account_trigger_target call
+account.triggerReady account_trigger_ready call
+account.triggerAsk account_trigger_ask call
+account.triggerClear account_trigger_clear call
+account.triggerChannel account_trigger_channel call
+account.triggerShare account_trigger_share call

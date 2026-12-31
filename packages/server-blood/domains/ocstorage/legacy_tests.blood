@@ -1,0 +1,164 @@
+namespace ocstorage
+
+priv fn round_trip(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = path_for(dir)
+    assert(read(dir)?.status == .Missing)
+    std.sys.write_text(path, "{}")?
+    assert(read(dir)?.status == .Present)
+    let raw = r#"{" ses_1 ":{},"__proto__":{"items":[null,true,"Привіт",1.25]},"constructor":{"x":1},"bad":[]," ":{},"dup":{},"dup":false}"#
+    std.sys.write_text(path, raw)?
+    let before = read(dir)?
+    assert(before.entries.len() == 3 && before.entries.contains("ses_1"))
+    let stat = std.sys.Fs.stat(path)?
+    assert((stat.mode & 0o777) == 0o600)
+    assert(forget(dir, " ses_1 ")?)
+    assert(!forget(dir, "ses_1")?)
+    let reopened = read(dir)?
+    assert(reopened.entries.len() == 2)
+    assert(reopened.entries.lookup("__proto__") == before.entries.lookup("__proto__"))
+    let replaced = std.sys.Fs.stat(path)?
+    assert(replaced.inode != stat.inode && (replaced.mode & 0o777) == 0o600)
+    assert(forget(dir, "__proto__")?)
+    std.sys.Fs.create_dir("$path.migrated")?
+    assert((try forget(dir, "constructor")).is_err())
+    assert(read(dir)?.entries.contains("constructor"))
+    std.sys.Fs.rename("$path.migrated", "$path.obstacle")?
+    assert(forget(dir, "constructor")?)
+    assert(read(dir)?.status == .Missing)
+    assert(std.sys.Fs.read("$path.migrated")? == std.bytes.of_str(r#"{"constructor":{"x":1}}"#))
+}
+
+priv fn recovery(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = path_for(dir)
+    std.sys.Fs.create_dir(path)?
+    assert((try read(dir)).is_err())
+    std.sys.Fs.rename(path, "$path.obstacle")?
+    std.sys.write_text(path, "{")?
+    assert(read(dir)?.status == .Corrupt)
+    assert((try forget(dir, "x")).is_err())
+    assert(quarantine(dir, 123)?)
+    assert(std.sys.Fs.read("$path.corrupt-123")? == std.bytes.of_str("{"))
+    std.sys.write_text(path, "[]")?
+    assert((try quarantine(dir, 123)).is_err())
+    assert(quarantine(dir, 124)?)
+    assert(read(dir)?.status == .Missing)
+    std.sys.write_text(path, r#"{"x":{}}"#)?
+    assert(!quarantine(dir, 125)?)
+    assert(read(dir)?.entries.contains("x"))
+}
+
+priv fn exercise() needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let temp = std.r#test.TempDir.with_prefix("ocstorage")?
+    defer temp.close_quiet()
+    let dir = temp.join("data")?
+    std.sys.Fs.create_dir(dir)?
+    round_trip(dir)?
+    compatibility(dir)?
+    deep_records(dir)?
+    let other = temp.join("other")?
+    std.sys.Fs.create_dir(other)?
+    recovery(other)?
+}
+
+priv fn deep_records(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = path_for(dir)
+    let depths: Vec<u64> = [126, 127, 128, 4096]
+    for depth in depths {
+        let record = r#"{"extra":"#
+        for _ in 0..depth { record.push("[") }
+        record.push(r#""\ud800""#)
+        for _ in 0..depth { record.push("]") }
+        record.push("}")
+        let source = " { \"b\" : $record , \"ses_a\" : {} } "
+        std.sys.write_text(path, source)?
+        assert(!quarantine(dir, 99)?)
+        let before = read(dir)?
+        assert(before.status == .Present && before.entries.len() == 2)
+        assert(forget(dir, "ses_a")?)
+        assert(std.sys.Fs.read(path)? == std.bytes.of_str("{\"b\":$record}"))
+        assert(read(dir)?.entries.lookup("b") == before.entries.lookup("b"))
+    }
+}
+
+priv fn compatibility(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = path_for(dir)
+    let raw = r#"{"\u00a0ses_a\ufeff":{}," 1 ":{"a":1},"1":{"a":2}," 4294967295 ":{"a":3},"4294967295":{"a":4},"ses_b":{"title":"\ud800","pair":"\ud83d\ude00","\udc00":"\\ud800"}}"#
+    std.sys.write_text(path, raw)?
+    let snapshot = read(dir)?
+    assert(snapshot.entries.contains("ses_a"))
+    assert(snapshot.entries.lookup("1") == .Some(Metadata { json: r#"{"a":1}"# }))
+    assert(snapshot.entries.lookup("4294967295") == .Some(Metadata { json: r#"{"a":4}"# }))
+    let expected = r#"{"title":"\ud800","pair":"\ud83d\ude00","\udc00":"\\ud800"}"#
+    assert(snapshot.entries.lookup("ses_b") == .Some(Metadata { json: expected }))
+    assert(forget(dir, "﻿ses_a ")?)
+    let after = read(dir)?
+    assert(after.entries.len() == 3)
+    assert(after.entries.lookup("ses_b") == snapshot.entries.lookup("ses_b"))
+    assert(after.entries.lookup("1") == snapshot.entries.lookup("1"))
+    let unsupported = r#"{"\ud800":{},"ses_a":{}}"#
+    std.sys.write_text(path, unsupported)?
+    assert((try forget(dir, "ses_a")).is_err())
+    assert(std.sys.Fs.read(path)? == std.bytes.of_str(unsupported))
+}
+
+test "legacy metadata survives atomic replacement, failed migration and recovery" {
+    provide { std.sys.Host } {
+        assert((try exercise()).is_ok())
+    }
+}
+
+priv fn denied_write() needs { std.sys.Fs, std.sys.Env, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let temp = std.r#test.TempDir.with_prefix("ocstorage-denied")?
+    defer temp.close_quiet()
+    let dir = temp.join("data")?
+    std.sys.Fs.create_dir_mode(dir, 0o700)?
+    let path = path_for(dir)
+    let target = temp.join("target")?
+    check_links(dir, path, target)?
+    if std.os.current_euid() != .Some(0) { check_denial(dir, path)? }
+}
+
+priv fn check_links(dir: str, path: str, target: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    std.sys.write_text(target, r#"{"one":{}}"#)?
+    std.os.symlink(target, path)?
+    assert((try read(dir)).is_err())
+    assert((try forget(dir, "one")).is_err())
+    assert((try quarantine(dir, 123)).is_err())
+    std.os.unlink(path)?
+    std.sys.write_text(path, r#"{"one":{}}"#)?
+    std.os.symlink(target, "$path.migrated")?
+    assert((try forget(dir, "one")).is_err())
+    assert(read(dir)?.entries.contains("one"))
+    std.os.unlink("$path.migrated")?
+    std.sys.write_text(path, "{")?
+    std.os.symlink(target, "$path.corrupt-123")?
+    assert((try quarantine(dir, 123)).is_err())
+    assert(std.sys.Fs.read(target)? == std.bytes.of_str(r#"{"one":{}}"#))
+    std.os.unlink("$path.corrupt-123")?
+}
+
+priv fn check_denial(dir: str, path: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let raw = r#"{"one":{},"two":{"keep":true}}"#
+    std.sys.write_text(path, raw)?
+    let fd = std.os.open(dir, std.os.O_RDONLY, 0)?
+    let denied = {
+        defer std.os.close_quiet(move fd)
+        let handle = fd.borrow().raw_fd()
+        std.os.fchmod(handle, 0o500)?
+        let result = try forget(dir, "one")
+        std.os.fchmod(handle, 0o700)?
+        result
+    }
+    assert(denied is .Err(std.sys.IoError { kind: .Denied, .. }))
+    assert(std.sys.Fs.read(path)? == std.bytes.of_str(raw))
+    assert(std.sys.Fs.list(dir)?.len() == 1)
+    assert(forget(dir, "one")?)
+    assert(read(dir)?.entries.contains("two"))
+}
+
+test "reject symlinks and retry a denied replacement with the previous bytes intact" {
+    provide { std.sys.Host, std.os.Libc } {
+        let result: Option<()> = try denied_write()
+        assert(result.is_some())
+    }
+}

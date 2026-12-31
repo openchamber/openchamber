@@ -1,0 +1,32 @@
+namespace server
+
+priv const HOLOS: str = "holos-uk-v1"
+
+// An optional Holos placed beside the server by whoever installed it, already
+// verified. Without one the voice comes from Voice settings like the others.
+// Python runs from the profile only after voice_start has compared the whole
+// engine with the digest built into the server. A project file, a PATH lookup
+// or an interpreter selected by the request never runs.
+priv fn holos_bundle(config: Access) -> str needs { std.sys.Fs } {
+    let exe = std.sys.Fs.resolve("/proc/self/exe") ?? return ""
+    let parent = std.path.parent(exe) ?? return ""
+    let base = "$parent/holos-uk-v1-linux-x64-onnx"
+    if directory(base).is_empty() { return "" }
+    for path in [config.root.clone(), config.profile.path.clone()] {
+        if path == "/" || path == base || base.starts_with("$path/") || path.starts_with("$base/") { return "" }
+    }
+    for name in ["python/bin", "runtime"] {
+        if directory("$base/$name").is_empty() { return "" }
+    }
+    let module = if directory("$base/runtime/holos_onnx").is_empty() { "runtime/holos_onnx.py" } else { "runtime/holos_onnx/__init__.py" }
+    for name in ["SHA256SUMS", "python/bin/python3.11", "runtime/numpy/__init__.py", "runtime/onnxruntime/__init__.py", module] {
+        if (std.sys.Fs.resolve("$base/$name") ?? "") != "$base/$name" { return "" }
+        let info = std.sys.Fs.lstat("$base/$name") ?? return ""
+        if info.kind != std.sys.FileKind.File || info.len == 0 { return "" }
+    }
+    if !model_entry("$base/voices.npz",3664) || !model_entry("$base/encoder.onnx",266448569) || !model_entry("$base/decoder.onnx",212379551) ||
+        !model_entry("$base/prosody.onnx",68411510) || !model_entry("$base/source.onnx",2467810) ||
+        !model_entry("$base/holos_onnx.json",2566) || !model_entry("$base/stress.trie",12584944) ||
+        !model_entry("$base/ipa_uk.py",15316) { return "" }
+    base
+}

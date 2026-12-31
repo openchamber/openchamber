@@ -6,7 +6,7 @@ import { MessageChannel, Worker, receiveMessageOnPort, workerData } from "node:w
 // Run the installed plugin with the stand's Babel setup. Keep the hook and its
 // imports in the worker for the whole first visit, then release its heap.
 async function serve({ port, setup, config }) {
-  const require = createRequire(new URL("../../packages/web/package.json", import.meta.url))
+  const require = createRequire(new URL("../../packages/ui/package.json", import.meta.url))
   const { default: react } = await import(pathToFileURL(require.resolve("@vitejs/plugin-react")).href)
   const babel = react({ babel: setup }).flat().find(plugin => plugin.name === "vite:react-babel")
   await babel.configResolved({ ...config, plugins: [] })

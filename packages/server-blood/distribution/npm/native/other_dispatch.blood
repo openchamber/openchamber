@@ -1,0 +1,184 @@
+namespace core
+
+// Keep slices and concatenations in V8 so JS limits count UTF-16 code units.
+priv fn report_cut(c: Call, text: u64, limit: u64, note: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if other_length(c, text)? <= limit { return text }
+    let head = c.method(text, "slice", [c.number(0.0)?, c.number(limit.to_f64())?])?
+    c.method(head, "concat", [c.string(note)?])?
+}
+
+priv fn report_replace(c: Call, value: u64, pattern: str, flags: str, sub: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let regex = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string(pattern)?, c.string(flags)?])?
+    c.method(value, "replace", [regex, c.string(sub)?])?
+}
+
+pub fn dispatch_excerpt(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = c.arg(0)
+    if other_length(c, text)? <= 2000 { return text }
+    let head = c.method(text, "slice", [c.number(0.0)?, c.number(1999.0)?])?
+    let clean = report_replace(c, head, r"[\ud800-\udbff]$", "u", "")?
+    c.method(c.method(clean, "trimEnd", [])?, "concat", [c.string("…")?])?
+}
+
+pub fn dispatch_running(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let lines: Vec<u64> = [c.string("Held for 30 minutes because its own work still runs:")?]
+    let count = other_length(c, c.arg(0))?
+    for i in 0..count {
+        if i >= 5 { break }
+        let label = core.napi.js_at(c.env, c.arg(0), i.to_u32())?
+        lines.push(c.method(c.string("- ")?, "concat", [label])?)
+    }
+    if count > 5 { lines.push(c.string("- ${count - 5} more")?) }
+    c.method(core.napi.js_list(c.env, lines)?, "join", [c.string("\n")?])?
+}
+
+priv fn report_join(c: Call, bodies: u64, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let delimiter = c.string("\n\n")?
+    let joined = c.method(bodies, "join", [delimiter])?
+    if other_length(c, joined)? <= 50000 { return joined }
+    let count = other_length(c, bodies)?
+    let first = if count > 50 { count - 50 } else { 0 }
+    let share = 50000 / (count - first + 1) - 200
+    let key = c.text(id)?
+    let output: Vec<u64> = []
+    if first > 0 { output.push(c.string("[$first earlier answers are left out; read them with session.messages for $key.]")?) }
+    for i in first..count {
+        let text = core.napi.js_at(c.env, bodies, i.to_u32())?
+        output.push(report_cut(c, text, share, "\n\n[Cut; read the rest with session.messages for $key.]")?)
+    }
+    c.method(core.napi.js_list(c.env, output)?, "join", [delimiter])?
+}
+
+pub fn dispatch_join(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    report_join(c, c.arg(0), c.arg(1))?
+}
+
+priv fn report_cap(c: Call, text: u64, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if other_length(c, text)? <= 50000 { return text }
+    report_cut(c, text, 50000, "\n\n[Cut at 50000 characters; read the rest with session.messages for ${c.text(id)?}.]")?
+}
+
+pub fn dispatch_cap(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    report_cap(c, c.arg(0), c.arg(1))?
+}
+
+priv fn report_body(c: Call, outcome: u64, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.get(outcome, "state")?
+    let answer = report_cap(c, c.get(outcome, "text")?, id)?
+    let has_text = core.napi.js_truthy(c.env, answer)?
+    if core.napi.js_is(c.env, state, "completed")? {
+        return if has_text { answer } else { c.string("The session finished without a text reply.")? }
+    }
+    let prefix = if core.napi.js_is(c.env, state, "error")? {
+        let message = c.get(outcome, "errorMessage")?
+        if core.napi.js_truthy(c.env, message)? { c.method(c.string("The session failed: ")?, "concat", [message])? }
+        else { c.string("The session failed.")? }
+    } else { c.string("The session was stopped before it finished.")? }
+    if !has_text { return prefix }
+    c.method(prefix, "concat", [c.string("\n\nIts last reply:\n")?, answer])?
+}
+
+pub fn dispatch_outcome(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    report_body(c, c.arg(0), c.arg(1))?
+}
+
+pub fn dispatch_combined(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let turns = c.arg(0)
+    let held = c.get(c.arg(1), "held")?
+    let id = c.get(c.arg(1), "sessionId")?
+    let notice = core.napi.js_truthy(c.env, c.arg(2))?
+    let bodies: Vec<u64> = []
+    if core.napi.js_truthy(c.env, held)? {
+        let prior = c.get(held, "bodies")?
+        if core.napi.js_truthy(c.env, prior)? {
+            for i in 0..other_length(c, prior)? { bodies.push(core.napi.js_at(c.env, prior, i.to_u32())?) }
+        }
+    }
+    let last = if notice || !bodies.is_empty() { c.arg(4) } else { c.arg(3) }
+    let failed = false
+    for i in 0..other_length(c, turns)? {
+        last = c.get(core.napi.js_at(c.env, turns, i.to_u32())?, "outcome")?
+        failed = failed || core.napi.js_is(c.env, c.get(last, "state")?, "error")?
+        bodies.push(report_body(c, last, id)?)
+    }
+    if notice { bodies.push(c.arg(2)) }
+    if failed {
+        last = pref_copy(c, last)?
+        c.set(last, "state", c.string("error")?)?
+    }
+    let body = if bodies.is_empty() { report_body(c, last, id)? }
+        else if bodies.len() == 1 { bodies[0] }
+        else { report_join(c, core.napi.js_list(c.env, bodies)?, id)? }
+    let result = c.object()?
+    c.set(result, "outcome", last)?
+    c.set(result, "body", body)?
+    result
+}
+
+priv fn report_escape(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let escaped = value
+    for char in ["&", "\"", "<", ">"] {
+        let entity = match char { "&" => "&amp;", "\"" => "&quot;", "<" => "&lt;", _ => "&gt;" }
+        escaped = c.method(escaped, "replaceAll", [c.string(char)?, c.string(entity)?])?
+    }
+    escaped
+}
+
+pub fn dispatch_escape(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    report_escape(c, c.arg(0))?
+}
+
+pub fn dispatch_body(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let match_body = c.method(c.arg(0), "match", [c.string(r"^<openchamber-session\b[^>]*>\n([\s\S]*)\n</openchamber-session>$")?])?
+    if !core.napi.js_truthy(c.env, match_body)? { return c.arg(0) }
+    core.napi.js_at(c.env, match_body, 1)?
+}
+
+pub fn dispatch_message(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let id = c.get(input, "sessionId")?
+    let outcome = c.get(input, "outcome")?
+    let state = c.get(outcome, "state")?
+    let body = c.get(input, "body")?
+    if core.napi.js_type(c.env, body)? == .Undefined { body = report_body(c, outcome, id)? }
+    let label = c.get(input, "title")?
+    if !core.napi.js_truthy(c.env, label)? { label = c.string("Dispatched session")? }
+    let metadata = c.object()?
+    c.set(metadata, "source", c.string("openchamber-session")?)?
+    c.set(metadata, "sessionID", id)?
+    c.set(metadata, "state", state)?
+    for key in ["status", "title", "origin", "chosenByAuto", "wakesLead", "cause"] {
+        let value = c.get(input, key)?
+        if core.napi.js_truthy(c.env, value)? {
+            c.set(metadata, key, if key == "chosenByAuto" || key == "wakesLead" { c.boolean(true) } else { value })?
+        }
+    }
+    let attrs = c.method(c.string("<openchamber-session sessionID=\"")?, "concat", [report_escape(c, id)?, c.string("\" state=\"")?, state])?
+    let status = c.get(metadata, "status")?
+    if core.napi.js_truthy(c.env, status)? { attrs = c.method(attrs, "concat", [c.string("\" status=\"")?, status])? }
+    attrs = c.method(attrs, "concat", [c.string("\" title=\"")?, report_escape(c, label)?])?
+    let origin = c.get(metadata, "origin")?
+    if core.napi.js_truthy(c.env, origin)? {
+        attrs = c.method(attrs, "concat", [c.string("\" machine=\"")?, report_escape(c, c.get(origin, "name")?)?])?
+    }
+    let inner = report_replace(c, body, r"<(?=\s*(?:/\s*)?openchamber-session(?![\w-]))", "gi", "<\\")?
+    let result = c.object()?
+    c.set(result, "text", c.method(attrs, "concat", [c.string("\">\n")?, inner, c.string("\n</openchamber-session>")?])?)?
+    c.set(result, "description", label)?
+    c.set(result, "metadata", metadata)?
+    result
+}
+
+pub fn dispatch_message_id(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let math = core.napi.js_global(c.env, "Math")?
+    let hex = c.method(c.arg(0), "toString", [c.number(16.0)?])?
+    let padded = c.method(hex, "padStart", [c.number(12.0)?, c.string("0")?])?
+    let clock = c.method(padded, "slice", [c.number(-12.0)?])?
+    let alphabet = c.string("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")?
+    let tail = ""
+    for _ in 0..14 {
+        let sample = core.napi.js_f64(c.env, c.method(math, "random", [])?)?
+        tail.push(c.text(c.method(alphabet, "charAt", [c.number(sample * 62.0)?])?)?)
+    }
+    c.string("msg_${c.text(clock)?}$tail")?
+}

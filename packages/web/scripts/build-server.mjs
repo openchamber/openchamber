@@ -21,35 +21,46 @@ export async function buildServer(outputDirectory = path.join(webRoot, 'build'))
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`Server compilation failed with exit code ${result.status}`);
 
-  const copyAssets = async (relative) => {
-    for (const entry of await fs.readdir(path.join(webRoot, relative), { withFileTypes: true })) {
+  const copyAssets = async (relative, source = webRoot, destination = outputDirectory) => {
+    for (const entry of await fs.readdir(path.join(source, relative), { withFileTypes: true })) {
       if (isTestFile(entry.name) || entry.name === 'test-support') continue;
       const child = path.join(relative, entry.name);
       if (entry.isDirectory()) {
         if (child === path.join('server', 'built-in-extensions')) {
           await fs.cp(path.join(webRoot, child), path.join(outputDirectory, child), { recursive: true });
         } else {
-          await copyAssets(child);
+          await copyAssets(child, source, destination);
         }
       } else {
         const declarationOnly = entry.name.endsWith('.d.ts') && await fs.stat(
-          path.join(webRoot, relative, entry.name.replace(/\.d\.ts$/, '.js')),
+          path.join(source, relative, entry.name.replace(/\.d\.ts$/, '.js')),
         ).then(() => false, (error) => {
           if (error.code === 'ENOENT') return true;
           throw error;
         });
         if (!declarationOnly && !assetExtensions.has(path.extname(entry.name))) continue;
-        await fs.mkdir(path.dirname(path.join(outputDirectory, child)), { recursive: true });
-        await fs.copyFile(path.join(webRoot, child), path.join(outputDirectory, child));
+        await fs.mkdir(path.dirname(path.join(destination, child)), { recursive: true });
+        await fs.copyFile(path.join(source, child), path.join(destination, child));
       }
     }
   };
   await copyAssets('server');
+  // Electron hashes and ships build/server on its own. Emit the shared
+  // implementations over the source re-exports, with maps at their final paths.
+  const shared = path.join(webRoot, '..', 'host-shared');
+  const server = path.join(outputDirectory, 'server');
+  const host = spawnSync(process.execPath, [
+    compiler, '--project', path.join(shared, 'tsconfig.build.json'),
+    '--outDir', server, '--composite', 'false',
+  ], { cwd: shared, stdio: 'inherit' });
+  if (host.error) throw host.error;
+  if (host.status !== 0) throw new Error(`Host compilation failed with exit code ${host.status}`);
+  await copyAssets('lib', shared, server);
   const conpty = 'server/lib/terminal/conpty';
-  const { verifyBinding } = require(path.join(webRoot, conpty, 'loader.cjs'));
+  const { verifyBinding } = require(path.join(shared, 'lib/terminal/conpty/loader.cjs'));
   for (const arch of ['x64', 'arm64']) {
     const relative = path.join(conpty, `win32-${arch}`, 'conpty.node');
-    const source = path.join(webRoot, relative);
+    const source = path.join(shared, 'lib/terminal/conpty', `win32-${arch}`, 'conpty.node');
     verifyBinding(source, arch, require('node-pty/package.json').version);
     await fs.mkdir(path.dirname(path.join(outputDirectory, relative)), { recursive: true });
     await fs.copyFile(source, path.join(outputDirectory, relative));

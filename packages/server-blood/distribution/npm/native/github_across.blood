@@ -1,0 +1,286 @@
+namespace core
+
+pub fn gh_map_across(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = core.napi.js_list(c.env, [])?
+    let frame = core.napi.js_list(c.env, [c.arg(0), c.arg(1), rows, c.number(0.0)?])?
+    let workers: Vec<u64> = []
+    let count = core.napi.js_len(c.env, c.arg(0))?.to_u64()
+    for _ in 0..std.num.min(count, 4) {
+        let worker = c.closure("github.worker", frame)?
+        workers.push(c.call(worker, c.undefined(), [])?)
+    }
+    let all = c.method(core.napi.js_global(c.env, "Promise")?, "all", [core.napi.js_list(c.env, workers)?])?
+    c.method(all, "then", [c.closure("github.mapped", frame)?])?
+}
+
+pub fn gh_mapped(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_saved(c, 2)? }
+
+pub fn gh_worker(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_advance(c, c.receiver())? }
+
+priv fn gh_advance(c: Call, frame: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entries = c.get(frame, "0")?
+    let index = c.get(frame, "3")?
+    let n = core.napi.js_f64(c.env, index)?
+    if n >= gh_width(c, entries)? { return c.undefined() }
+    c.set(frame, "3", c.number(n + 1.0)?)?
+    let entry = c.get(entries, gh_string(c, index)?)?
+    if !gh_defined(c, entry)? { core.napi.js_raise(c.env, "Error", "Missing reference search entry")? }
+    let callback = c.get(frame, "1")?
+    let state = core.napi.js_list(c.env, [frame, index])?
+    gh_await(c, try c.call(callback, c.undefined(), [entry, index]), state, "github.workerResult", "")?
+}
+
+pub fn gh_worker_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = gh_saved(c, 0)?
+    c.set(c.get(frame, "2")?, gh_string(c, gh_saved(c, 1)?)?, c.arg(0))?
+    gh_advance(c, frame)?
+}
+
+priv fn gh_bad_cursor(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string("Invalid references cursor")?])?
+    c.set(error, "code", c.string("INVALID_REFERENCES_CURSOR")?)?
+    c.set(error, "status", c.number(400.0)?)?
+    core.napi.js_throw(c.env, error)?
+    c.undefined()
+}
+
+priv fn gh_cursor_positions(c: Call, frame: u64, cursor: u64, count: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gh_width(c, cursor)? > 100000.0 || gh_missing(c, gh_match(c, cursor, "^[A-Za-z0-9_-]+$")?)? { return gh_bad_cursor(c)? }
+    let encoding = c.string("base64url")?
+    let bytes = c.method(core.napi.js_global(c.env, "Buffer")?, "from", [cursor, encoding])?
+    if !core.napi.js_same(c.env, cursor, c.method(bytes, "toString", [encoding])?)? { return gh_bad_cursor(c)? }
+    let json = c.method(core.napi.js_global(c.env, "JSON")?, "parse", [c.method(bytes, "toString", [])?])?
+    let parsed = c.method(gh_path(c, frame, ["deps", "cursorSchema"])?, "parse", [json])?
+    let searches = c.get(parsed, "searches")?
+    if !core.napi.js_same(c.env, c.get(frame, "scope")?, c.get(parsed, "scope")?)? || core.napi.js_len(c.env, searches)?.to_u64() != count { return gh_bad_cursor(c)? }
+    for pos in gh_values(c, searches)? { if !gh_truth(c, c.get(pos, "done")?)? { return searches } }
+    gh_bad_cursor(c)?
+}
+
+priv fn gh_page_position(c: Call, cursor: u64, offset: f64, done: bool, total: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pos = c.object()?
+    c.set(pos, "cursor", cursor)?
+    c.set(pos, "offset", c.number(offset)?)?
+    c.set(pos, "done", c.boolean(done))?
+    c.set(pos, "total", c.number(total)?)?
+    pos
+}
+
+pub fn gh_group_reader(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.closure("github.groups", c.arg(0))? }
+
+pub fn gh_groups(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = c.receiver()
+    let input = c.arg(0)
+    let frame = c.object()?
+    let filter = c.object()?
+    gh_copy(c, filter, input, ["kind", "state", "people", "labels", "text"])?
+    if !gh_defined(c, c.get(filter, "labels")?)? { c.set(filter, "labels", core.napi.js_list(c.env, [])?)? }
+    let groups = gh_values(c, c.get(input, "groups")?)?
+    let searches: Vec<u64> = []
+    let keys: Vec<u64> = []
+    let initial: Vec<u64> = []
+    let lookup = false
+    for i in 0..groups.len() {
+        let group = groups[i]
+        let repos = c.get(group, "repos")?
+        let match_number = c.method(deps, "parseReferenceLookup", [c.get(input, "text")?, core.napi.js_list(c.env, [])?, c.get(input, "kind")?, c.get(group, "host")?])?
+        if gh_truth(c, match_number)? { lookup = true }
+        let offset: u64 = 0
+        while offset < core.napi.js_len(c.env, repos)?.to_u64() {
+            let chunk = c.method(repos, "slice", [c.number(offset.to_f64())?, c.number(offset.to_f64() + 40.0)?])?
+            let entry = core.napi.js_list(c.env, [group, chunk, c.number(i.to_f64())?, match_number])?
+            searches.push(entry)
+            let key = c.object()?
+            gh_copy(c, key, group, ["accountId", "authority"])?
+            let names: Vec<u64> = []
+            for repo in gh_values(c, chunk)? {
+                let name = c.object()?
+                c.set(name, "key", c.method(deps, "repoKey", [c.get(repo, "owner")?, c.get(repo, "repo")?])?)?
+                c.set(name, "directory", c.get(repo, "directory")?)?
+                names.push(name)
+            }
+            c.set(key, "repos", core.napi.js_list(c.env, names)?)?
+            keys.push(key)
+            initial.push(gh_page_position(c, c.null(), 0.0, false, 0.0)?)
+            offset += 40
+        }
+    }
+    let cursor = c.get(input, "cursor")?
+    if lookup && gh_truth(c, cursor)? { return gh_bad_cursor(c)? }
+    let scope = gh_identity(c, filter)?
+    c.set(scope, "searches", core.napi.js_list(c.env, keys)?)?
+    let hash = c.method(deps, "createHash", [c.string("sha256")?])?
+    let json = c.method(core.napi.js_global(c.env, "JSON")?, "stringify", [scope])?
+    let _ = c.method(hash, "update", [json])?
+    c.set(frame, "scope", c.method(hash, "digest", [c.string("hex")?])?)?
+    c.set(frame, "deps", deps)?
+    c.set(frame, "filter", filter)?
+    c.set(frame, "lookup", c.boolean(lookup))?
+    c.set(frame, "onError", c.get(input, "onGroupError")?)?
+    let positions = core.napi.js_list(c.env, initial)?
+    if gh_truth(c, cursor)? {
+        positions = gh_cursor_positions(c, frame, cursor, searches.len()) catch { core.napi.Thrown {} => {
+            let _ = core.napi.js_catch(c.env)
+            gh_bad_cursor(c)?
+        } }
+    }
+    let entries = core.napi.js_list(c.env, searches)?
+    c.set(frame, "positions", positions)?
+    c.set(frame, "entries", entries)?
+    let args = [entries, c.closure("github.groupPage", frame)?]
+    gh_await(c, try c.method(deps, "mapReferencesAcross", args), frame, "github.groupPages", "")?
+}
+
+pub fn gh_group_page(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let entry = c.arg(0)
+    let pos = c.get(c.get(frame, "positions")?, gh_string(c, c.arg(1))?)?
+    if gh_truth(c, c.get(pos, "done")?)? || (gh_truth(c, c.get(frame, "lookup")?)? && !gh_truth(c, c.get(entry, "3")?)?) { return c.null() }
+    let group = c.get(entry, "0")?
+    let deps = c.get(frame, "deps")?
+    let query = gh_identity(c, c.get(frame, "filter")?)?
+    let repos = c.get(entry, "1")?
+    c.set(query, "octokit", c.get(group, "octokit")?)?
+    c.set(query, "repos", repos)?
+    c.set(query, "cursor", c.get(pos, "cursor")?)?
+    let args = [query, c.get(group, "host")?]
+    let state = core.napi.js_list(c.env, [deps, repos, pos])?
+    let read = gh_await(c, try c.method(deps, "searchGitHubReferences", args), state, "github.groupResult", "")?
+    c.method(read, "catch", [c.closure("github.groupError", state)?])?
+}
+
+pub fn gh_group_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "error", c.arg(0))?
+    out
+}
+
+pub fn gh_group_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let page = c.arg(0)
+    if gh_truth(c, c.get(page, "hasMore")?)? && !gh_truth(c, c.get(page, "cursor")?)? { core.napi.js_raise(c.env, "Error", "GitHub returned an invalid search cursor")? }
+    let items = c.method(c.get(page, "items")?, "slice", [c.get(gh_saved(c, 2)?, "offset")?])?
+    let deps = gh_saved(c, 0)?
+    for item in gh_values(c, items)? {
+        c.set(item, "directory", c.method(deps, "referenceDirectory", [gh_saved(c, 1)?, item, c.get(deps, "repoKey")?])?)?
+    }
+    c.set(page, "items", items)?
+    page
+}
+
+pub fn gh_group_pages(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    c.set(frame, "pages", c.arg(0))?
+    c.set(frame, "failures", c.object()?)?
+    return gh_notify_groups(c, 0)?
+}
+
+pub fn gh_group_notified(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_notify_groups(c, core.napi.js_u64(c.env, c.get(c.receiver(), "next")?)? ?? 0)?
+}
+
+priv fn gh_notify_groups(c: Call, start: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let pages = gh_values(c, c.get(frame, "pages")?)?
+    let entries = gh_values(c, c.get(frame, "entries")?)?
+    let failed = c.get(frame, "failures")?
+    for i in start..pages.len() {
+        let error = gh_field(c, pages[i], "error")?
+        let key = gh_string(c, c.get(entries[i], "2")?)?
+        if !gh_truth(c, error)? || gh_truth(c, c.get(failed, key)?)? { continue }
+        c.set(failed, key, c.boolean(true))?
+        c.set(frame, "next", core.napi.js_bigint(c.env, i + 1)?)?
+        let callback = c.get(frame, "onError")?
+        let args = [c.get(entries[i], "0")?, error]
+        return gh_await(c, try c.call(callback, c.undefined(), args), frame, "github.groupNotified", "")?
+    }
+    gh_join_pages(c, pages, entries, failed)?
+}
+
+priv fn gh_date_value(c: Call, item: u64, key: str) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let date = c.method(core.napi.js_global(c.env, "Date")?, "parse", [c.get(item, key)?])?
+    if gh_truth(c, date)? { core.napi.js_f64(c.env, date)? } else { 0.0 }
+}
+
+pub fn gh_recent_first(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.number(gh_date_value(c, c.arg(1), "updatedAt")? - gh_date_value(c, c.arg(0), "updatedAt")?)?
+}
+
+// A later page may contain newer items than the tail of a different group.
+// Retain the offset in that group's current page until it is safe to show it.
+priv fn gh_join_pages(c: Call, pages: [u64], entries: [u64], failed: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let lookup = gh_truth(c, c.get(frame, "lookup")?)?
+    let positions = gh_values(c, c.get(frame, "positions")?)?
+    let live: Vec<u64> = []
+    let bound = -9000000000000000.0
+    for i in 0..pages.len() {
+        let id = gh_string(c, c.get(entries[i], "2")?)?
+        if gh_truth(c, c.get(failed, id)?)? { live.push(c.undefined()); continue }
+        let page = pages[i]
+        live.push(page)
+        if gh_truth(c, gh_field(c, page, "hasMore")?)? {
+            let rows = gh_values(c, c.get(page, "items")?)?
+            if !rows.is_empty() {
+                let time = gh_date_value(c, rows[rows.len() - 1], "updatedAt")?
+                if time > bound { bound = time }
+            }
+        }
+    }
+    let counts: Vec<u64> = []
+    let any = false
+    for page in live {
+        let count: u64 = 0
+        for row in gh_values(c, gh_field(c, page, "items")?)? {
+            if gh_date_value(c, row, "updatedAt")? < bound { break }
+            count += 1
+            any = true
+        }
+        counts.push(count)
+    }
+    let items: Vec<u64> = []
+    let next: Vec<u64> = []
+    let total = 0.0
+    let more = false
+    for i in 0..live.len() {
+        let page = live[i]
+        let pos = positions[i]
+        if !gh_defined(c, page)? { next.push(gh_page_position(c, c.null(), 0.0, true, 0.0)?); continue }
+        if gh_missing(c, page)? {
+            next.push(pos)
+            total += core.napi.js_f64(c.env, c.get(pos, "total")?)?
+            continue
+        }
+        let rows = gh_values(c, c.get(page, "items")?)?
+        let n = if any { counts[i] } else { rows.len() }
+        for j in 0..n { items.push(rows[j]) }
+        let size = core.napi.js_f64(c.env, c.get(page, "total")?)?
+        total += size
+        if n < rows.len() {
+            more = true
+            let offset = core.napi.js_f64(c.env, c.get(pos, "offset")?)? + n.to_f64()
+            next.push(gh_page_position(c, c.get(pos, "cursor")?, offset, false, size)?)
+        } else {
+            let pending = gh_truth(c, c.get(page, "hasMore")?)?
+            if pending { more = true }
+            next.push(gh_page_position(c, if pending { c.get(page, "cursor")? } else { c.null() }, 0.0, !pending, size)?)
+        }
+    }
+    let rows = core.napi.js_list(c.env, items)?
+    if entries.len() > 1 || lookup { let _ = c.method(rows, "sort", [c.closure("github.recentFirst", frame)?])? }
+    let cursor = c.null()
+    if more && !lookup {
+        let data = c.object()?
+        c.set(data, "version", c.number(2.0)?)?
+        c.set(data, "scope", c.get(frame, "scope")?)?
+        c.set(data, "searches", core.napi.js_list(c.env, next)?)?
+        let json = c.method(core.napi.js_global(c.env, "JSON")?, "stringify", [data])?
+        let bytes = c.method(core.napi.js_global(c.env, "Buffer")?, "from", [json])?
+        cursor = c.method(bytes, "toString", [c.string("base64url")?])?
+    }
+    let out = c.object()?
+    c.set(out, "items", rows)?
+    c.set(out, "total", c.number(total)?)?
+    c.set(out, "hasMore", c.boolean(more && !lookup))?
+    c.set(out, "cursor", cursor)?
+    out
+}

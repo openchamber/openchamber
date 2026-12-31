@@ -1,0 +1,153 @@
+namespace server
+
+@derive(Eq)
+priv struct Profile {
+    pub path: str = "",
+    pub dev: u64 = 0,
+    pub inode: u64 = 0,
+}
+
+priv fn temporary_prefix() -> str needs { std.sys.Fs } {
+    if std.os.target() is .Windows {
+        let temp = ocdirlock.temporary()
+        // No admitted path contains NUL, so a failed lookup matches nothing.
+        return if temp.is_empty() { "\0" } else { "$temp/opencode/" }
+    }
+    if std.os.target() is .MacOs && (std.sys.Fs.resolve("/tmp") ?? "") == "/private/tmp" {
+        return "/private/tmp/opencode/"
+    }
+    "/tmp/opencode/"
+}
+
+priv fn profile(path: str, root: str) -> Profile needs { std.sys.Fs, std.os.Libc } {
+    let prefix = "${temporary_prefix()}oc-profile-"
+    if root.is_empty() || !path.starts_with(prefix) || path.len() <= prefix.len() ||
+        path[prefix.len()..path.len()].contains("/") || path == root ||
+        path.starts_with("$root/") || root.starts_with("$path/") {
+        return Profile {}
+    }
+    if !standalone_profile(path) { return Profile {} }
+    private_directory(path)
+}
+
+priv fn standalone_profile(path: str) -> bool needs { std.os.Libc } {
+    match (try std.os.lstat("$path/.openchamber-supervised-v1")) {
+        .Ok(_) => false,
+        .Err(reason) => reason.code == std.os.ENOENT,
+    }
+}
+
+// lstat has no owner on Windows. Pin the directory, then read the owner, DACL,
+// stored name and identity from that one handle.
+priv fn windows_directory(path: str, refused: u16) -> Profile needs { std.os.Libc } {
+    let dir = ocdirlock.pin(path) ?? return Profile {}
+    defer dir.close_quiet()
+    let info = dir.borrow().fstat() ?? return Profile {}
+    // An ID above 64 bits reads as zero and cannot be compared later.
+    let inode = std.sys.stat_ino(info)
+    if inode == 0 || !ocdirlock.owned(dir.borrow(), info, refused) ||
+        !ocdirlock.named(dir.borrow(), path) { return Profile {} }
+    Profile { path: path.clone(), dev: std.sys.stat_dev(info), inode }
+}
+
+priv fn private_directory(path: str) -> Profile needs { std.sys.Fs, std.os.Libc } {
+    if directory(path).is_empty() { return Profile {} }
+    if std.os.target() is .Windows { return windows_directory(path, 0o077) }
+    let .Some(uid) = std.os.current_euid() else { return Profile {} }
+    let info = std.os.lstat(path) catch { std.os.Errno { .. } => return Profile {} }
+    if std.sys.stat_uid(info) != uid || (std.sys.stat_mode(info) & 0o7777) != 0o700 ||
+        std.sys.stat_meta(info).kind != std.sys.FileKind.Dir { return Profile {} }
+    Profile { path: path.clone(), dev: std.sys.stat_dev(info), inode: std.sys.stat_ino(info) }
+}
+
+priv fn valid_profile(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let trusted = config.profile
+    if trusted.path.is_empty() { return false }
+    if config.supervised is .Some(paths) {
+        return supervised_current(paths, trusted, config.root) &&
+            (config.writer_pin.path.is_empty() || writer_current(config))
+    }
+    let now = profile_now(config, config.root)
+    !now.path.is_empty() && now.dev == trusted.dev && now.inode == trusted.inode &&
+        (config.writer_pin.path.is_empty() || writer_current(config))
+}
+
+// Keep the original descriptor open through shutdown. Its inode cannot be
+// recycled while we compare a fresh no-follow open and the directory entry.
+priv struct ProfileWriter {
+    priv dir: std.os.DirFd,
+    priv fd: std.os.Fd,
+}
+
+priv fn writer_close(move writer: ProfileWriter) needs { std.os.Libc } {
+    let ProfileWriter { dir, fd } = move writer
+    dir.close_quiet()
+    ocdirlock.release(move fd)
+}
+
+// Windows modes are synthetic. Callers also check the open handle.
+priv fn private_file(st: std.sys.CStat) -> bool {
+    if std.os.target() is .Windows { return std.sys.stat_ino(st) != 0 }
+    std.os.current_euid() == .Some(std.sys.stat_uid(st)) && (std.sys.stat_mode(st) & 0o7777) == 0o600
+}
+
+priv fn writer_stat(st: std.sys.CStat, pin: Profile) -> bool {
+    std.sys.stat_meta(st).kind == .File && std.sys.stat_nlink(st) == 1 &&
+        private_file(st) &&
+        std.sys.stat_dev(st) == pin.dev && std.sys.stat_ino(st) == pin.inode
+}
+
+priv fn writer_dir(config: Access, dir: std.os.DirFd) -> bool needs { std.os.Libc } {
+    let st = dir.fstatat(".", std.os.AT_SYMLINK_NOFOLLOW) ?? return false
+    std.sys.stat_dev(st) == config.profile.dev && std.sys.stat_ino(st) == config.profile.inode
+}
+
+priv fn writer_current(config: Access) -> bool needs { std.os.Libc } {
+    let pin = config.writer_pin
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    if !writer_dir(config, dir) || !writer_stat(dir.fstatat(pin.path, std.os.AT_SYMLINK_NOFOLLOW) ?? return false, pin) { return false }
+    let fd = dir.open_at_bytes(std.bytes.of_str(pin.path), std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_NONBLOCK, 0) ?? return false
+    defer std.os.close_quiet(move fd)
+    let st = fd.fstat() ?? return false
+    writer_stat(st, pin) && ocdirlock.owned(fd.borrow(), st, 0o077) && !config.writer_generation.is_empty() &&
+        result_raw(dir, pin.path) == .Some(config.writer_generation.clone()) &&
+        writer_stat(dir.fstatat(pin.path, std.os.AT_SYMLINK_NOFOLLOW) ?? return false, pin)
+}
+
+priv fn writer_open(mut config: Access, name: str) -> ProfileWriter needs { std.sys.Fs, std.sys.Random, std.os.Libc } fails { std.os.Errno } {
+    if !valid_profile(config) || (name != "schedule.lock" && name != "wait.lock") { fail std.os.Errno { code: std.os.EINVAL } }
+    let dir = std.os.DirFd.open_dir(config.profile.path)?
+    errdefer dir.close_quiet()
+    if !writer_dir(config, dir) { fail std.os.Errno { code: std.os.EINVAL } }
+    let state = if name == "schedule.lock" { "schedule-state.json" } else { WAIT_FILE }
+    let flags = std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_RDWR
+    match (try dir.fstatat(state, std.os.AT_SYMLINK_NOFOLLOW)) {
+        .Ok(_) => {},
+        .Err(reason) => {
+            if reason.code != std.os.ENOENT { fail reason }
+            flags = flags | std.os.O_CREAT
+        },
+    }
+    let fd = dir.open_at_bytes(std.bytes.of_str(name), flags, 0o600)?
+    errdefer std.os.close_quiet(move fd)
+    let st = fd.fstat()?
+    let pin = Profile { path: name.clone(), dev: std.sys.stat_dev(st), inode: std.sys.stat_ino(st) }
+    if !writer_stat(st, pin) || !ocdirlock.owned(fd.borrow(), st, 0o077) { fail std.os.Errno { code: std.os.EINVAL } }
+    std.os.flock(fd, .ExclusiveNonBlocking)?
+    config.writer_pin = move pin
+    if !writer_stat(dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW)?, config.writer_pin) { fail std.os.Errno { code: std.os.EINVAL } }
+    // A deleted lock could be recreated with the same inode after shutdown.
+    // Never initialize or repair a lock alongside an existing snapshot.
+    if std.sys.stat_meta(st).len == 0 && (flags & std.os.O_CREAT) != 0 {
+        let generation = std.enc.hex_str(std.sys.Random.bytes(16) ?? fail std.os.Errno { code: std.os.EINVAL })
+        if !valid_profile_dir(config, dir) || result_raw(dir, state) != .Some("") { fail std.os.Errno { code: std.os.EINVAL } }
+        std.os.write_all(fd, generation)?
+        std.os.sync(fd)?
+        dir.sync()?
+    }
+    if std.sys.stat_meta(fd.fstat()?).len != 32 { fail std.os.Errno { code: std.os.EINVAL } }
+    config.writer_generation = result_raw(dir, name) ?? fail std.os.Errno { code: std.os.EINVAL }
+    if !valid_profile(config) || !writer_stat(fd.fstat()?, config.writer_pin) { fail std.os.Errno { code: std.os.EINVAL } }
+    ProfileWriter { dir, fd }
+}

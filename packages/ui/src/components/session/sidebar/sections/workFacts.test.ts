@@ -11,9 +11,9 @@ const session = (metadata: Session['metadata']): Session => ({
   time: { created: 1, updated: 2 }, metadata,
 });
 
-const factsFor = (record: Session, doneHintEnabled = true) => buildSidebarWorkFacts(
+const factsFor = (record: Session, doneHintEnabled = true, activeIds: ReadonlySet<string> = new Set()) => buildSidebarWorkFacts(
   { kind: 'session', key: 'session:s1', projectId: 'p', rootSessionId: 's1' },
-  { sessionById: new Map([['s1', record]]), childrenMap: new Map(), runKeyBySessionId: new Map(), live: EMPTY_SIDEBAR_LIVE_FACTS, planSessionIds: new Set(), planKnownProjectIds: new Set(), folderByMember: new Map([['s1', { folderId: 'folder', projectId: 'p' }]]), doneHintEnabled },
+  { sessionById: new Map([['s1', record]]), childrenMap: new Map(), runKeyBySessionId: new Map(), live: { ...EMPTY_SIDEBAR_LIVE_FACTS, activeIds }, planSessionIds: new Set(), planKnownProjectIds: new Set(), folderByMember: new Map([['s1', { folderId: 'folder', projectId: 'p' }]]), doneHintEnabled },
 );
 
 describe('buildSidebarWorkFacts', () => {
@@ -44,7 +44,7 @@ describe('buildSidebarWorkFacts', () => {
     expect(matchesSidebarSectionFilter({ ...worktrees, text: ['Nightly triage'] }, facts, 4)).toBe(true);
     expect(matchesSidebarSectionFilter({ ...worktrees, text: ['Billing audit'] }, facts, 4)).toBe(false);
     expect(matchesSidebarSectionFilter({ ...worktrees, work: ['done'] }, facts, 4)).toBe(false);
-    expect(matchesSidebarSectionFilter({ ...worktrees, work: ['done'] }, { ...facts, done: true }, 4)).toBe(true);
+    expect(matchesSidebarSectionFilter({ ...worktrees, work: ['done'] }, Object.create(facts, { done: { value: true } }), 4)).toBe(true);
     const notWorktree = { ...EMPTY_SIDEBAR_SECTION_FILTER, text: ['Nightly triage'], exclude: worktrees };
     expect(matchesSidebarSectionFilter(notWorktree, facts, 4)).toBe(false);
     expect(matchesSidebarSectionFilter(notWorktree, factsFor(record), 4)).toBe(true);
@@ -123,6 +123,12 @@ describe('buildSidebarWorkFacts', () => {
     expect(factsFor(after)).toMatchObject({ scheduled: true, lead: true, inWork: true });
   });
 
+  test('a session with a running linked /btw session reads as running', () => {
+    const record = session({ openchamber: { btwSessionID: 'btw' } });
+    expect(factsFor(record, true, new Set(['btw']))).toMatchObject({ running: true });
+    expect(factsFor(record, true, new Set())).toMatchObject({ running: false });
+  });
+
   test('a running child excludes its open parent even while that child needs an answer', () => {
     const root = session({ openchamber: { work: { state: 'open', at: 3 } } });
     const child = { ...session({}), id: 'child', parentID: root.id };
@@ -136,5 +142,26 @@ describe('buildSidebarWorkFacts', () => {
     expect(waiting).toMatchObject({ inWork: true, running: true, needsAnswer: true });
     expect(matchesSidebarSectionFilter(filter, waiting, 4)).toBe(false);
     expect(matchesSidebarSectionFilter(filter, buildSidebarWorkFacts(ref, { ...context, live: EMPTY_SIDEBAR_LIVE_FACTS }), 4)).toBe(true);
+  });
+
+  test('waits for the reader only for a top-level session with the sign that is not running', () => {
+    const turnSigns = { forMessageID: 'msg_a', at: 2, waits_reader: true };
+    const signed = session({ openchamber: { turnSigns } });
+    const sibling: Session = { ...session({}), id: 's2' };
+    const child: Session = { ...signed, id: 'child', parentID: 's1' };
+    const factsOfGroup = (records: Session[], activeIds: string[]) => buildSidebarWorkFacts(
+      {
+        kind: 'group', key: 'p:wt', projectId: 'p',
+        group: { id: 'wt', label: 'wt', branch: 'f', description: null, isMain: false, directory: '/wt', worktree: null, sessions: records.map((record) => ({ session: record, children: [], worktree: null })) },
+      },
+      { sessionById: new Map(), childrenMap: new Map(), runKeyBySessionId: new Map(), live: { ...EMPTY_SIDEBAR_LIVE_FACTS, activeIds: new Set(activeIds) }, planSessionIds: new Set(), folderByMember: new Map(), doneHintEnabled: true },
+    ).waitingOnYou;
+
+    expect(factsOfGroup([signed], [])).toBe(true);
+    // A running subagent keeps its parent in the running ids.
+    expect(factsOfGroup([signed], ['s1'])).toBe(false);
+    expect(factsOfGroup([signed, sibling], ['s2'])).toBe(true);
+    expect(factsOfGroup([sibling, child], [])).toBe(false);
+    expect(factsOfGroup([], [])).toBe(false);
   });
 });

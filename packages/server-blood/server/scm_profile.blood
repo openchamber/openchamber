@@ -1,0 +1,168 @@
+namespace server
+
+priv struct SdAccounts {
+    rows: Vec<std.json.Value>
+    active: str
+    instance: str = "https://gitlab.com",
+}
+
+priv fn sd_section(doc: std.json.Value, gh: bool, instance: str) -> Option<std.json.Value> {
+    if gh { return .Some(doc.clone()) }
+    let providers = doc.get("providers") ?? return .None
+    let instances = (providers.get("gitlab") ?? .Null).get("instances") ?? return .None
+    try instances.get(instance)
+}
+
+priv fn sd_find(state: SdAccounts, key: str) -> std.json.Value {
+    for row in state.rows {
+        if field_text(row,"credentialId") == key { return row.clone() }
+    }
+    .Null
+}
+
+priv fn sd_encode(state: SdAccounts, gh: bool) -> str {
+    if state.rows.is_empty() { return sd_empty(gh) }
+    let fields = "\"activeCredentialId\":${std.json.encode(state.active)},\"credentials\":${std.json.encode(state.rows)}"
+    if gh { return "{\"version\":2,$fields}" }
+    let section = "{$fields,\"cliDisabled\":false,\"cliActive\":false}"
+    "{\"version\":2,\"providers\":{\"gitlab\":{\"instances\":{\"${state.instance}\":$section}}}}"
+}
+
+// JSON object order differs between web, sd_store and service_replace.
+// Compare against the canonical shape only after checking for duplicate keys.
+priv fn sd_same(value: std.json.Value, expected: std.json.Value) -> bool {
+    if expected is .Object { keys, values } {
+        if !value.is_object() || value.len() != keys.len() { return false }
+        for i in 0..keys.len() {
+            if !sd_same(value.get(keys.get(i)) ?? return false,values.get(i)) { return false }
+        }
+        return true
+    }
+    if expected.is_array() {
+        if !value.is_array() || value.len() != expected.len() { return false }
+        for i in 0..expected.len() {
+            if !sd_same(value.at(i) ?? return false,expected.at(i) ?? return false) { return false }
+        }
+        return true
+    }
+    value == expected
+}
+
+// Patch the selected instance in the snapshot used for the exchange.
+priv fn sd_merge(raw: str, provider: str, state: SdAccounts, activate: bool) -> Option<str> {
+    let gh = provider == "github"
+    let store = pat_open(raw,provider,state.instance)?
+    let active: std.json.Value = if state.active.is_empty() { .Null } else { .Str(state.active.clone()) }
+    let item = service_replace(store.item,"activeCredentialId",.Some(active))
+    item = service_replace(item,"credentials",.Some(.List { items: state.rows.clone().items }))
+    if activate && !gh { item = service_replace(item,"cliActive",.Some(.Bool(false))) }
+    let next = pat_encode(store,item)?
+    if sd_view(next,provider,state.instance).is_none() { return .None }
+    .Some(next)
+}
+
+priv fn sd_view(raw: str, provider: str, origin: str = "https://gitlab.com") -> Option<SdAccounts> {
+    if raw.is_empty() { return .None }
+    let gh = provider == "github"
+    let instance = if gh { sd_instance(true) } else { origin.clone() }
+    let item = pat_open(raw,provider,instance)?.item
+    let rows = item.get("credentials") ?? return .None
+    if !rows.is_array() || rows.len() > 64 { return .None }
+    let state = SdAccounts { rows: [], active: field_text(item,"activeCredentialId"), instance: instance.clone() }
+    let ids = Set.new<str>()
+    let tokens = Set.new<str>()
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return .None
+        let token = sd_checked(row,provider,instance)?
+        if !ids.insert(field_text(row,"credentialId")) || !tokens.insert(token) { return .None }
+        state.rows.push(row)
+    }
+    .Some(state)
+}
+
+priv fn sd_without(state: SdAccounts, key: str, invalidate: bool) -> SdAccounts {
+    let next = SdAccounts { rows: [], active: "", instance: state.instance.clone() }
+    for row in state.rows {
+        let id = field_text(row,"credentialId")
+        if id == key {
+            if invalidate {
+                let invalid = service_replace(row,"status",.Some(.Str("invalid")))
+                next.rows.push(service_replace(invalid,"invalidReason",.Some(.Str("unauthorized"))))
+            }
+        } else {
+            if field_text(row,"status") == "valid" && (next.active.is_empty() || id == state.active) { next.active = id }
+            next.rows.push(row.clone())
+        }
+    }
+    if next.active.is_empty() && !next.rows.is_empty() { next.active = field_text(next.rows[0],"credentialId") }
+    next
+}
+
+priv fn sd_reconcile(record: std.json.Value, provider: str, instance: str, account: str, reference: str)
+    -> Option<std.json.Value> {
+    let binding = record.get("binding") ?? return .None
+    if binding.is_null() { return .Some(record.clone()) }
+    let changed = false
+    for name in ["providers","remotes","auxiliary"] {
+        let entries = binding.get(name) ?? return .None
+        let kept: Vec<std.json.Value> = []
+        let association = name == "providers"
+        let target = if association { "account-unavailable" } else { "confirmation-required" }
+        for i in 0..entries.len() {
+            let entry = entries.at(i) ?? return .None
+            let matches = if association {
+                field_text(entry,"provider") == provider && field_text(entry,"instance") == instance &&
+                    field_text(entry,"accountId") == account
+            } else { field_text(entry,"mode") == "managed" && field_text(entry,"credentialId") == reference }
+            if matches && field_text(entry,"readiness") != target {
+                changed = true
+                entry = service_replace(entry,"readiness",.Some(.Str(target.clone())))
+            }
+            kept.push(entry)
+        }
+        binding = service_replace(binding,name,.Some(.List { items: kept.items }))
+    }
+    if !changed { return .Some(record.clone()) }
+    let revision = fetch_revision(record)? + 1
+    if revision > 9007199254740991 { return .None }
+    binding = service_replace(binding,"state",.Some(.Str("needs-attention")))
+    binding = service_replace(binding,"revision",.Some(std.json.Value.from_u64(revision)))
+    let result = std.json.object()
+    result.push("revision",std.json.Value.from_u64(revision))
+    result.push("binding",binding)
+    .Some(result.finish())
+}
+
+// Removed and invalidated are profile-local notifications, not a broadcast.
+// Fail closed before dropping the credential. Retrying an interrupted change
+// sees the same readiness and cannot increment a revision twice.
+priv fn sd_unavailable(dir: std.os.DirFd, config: Access, provider: str, row: std.json.Value, origin: str = "") -> bool
+    needs { std.sys.Fs, std.os.Libc } {
+    let file = "source-control-bindings.json"
+    if !repo_missing("${config.profile.path}/$file.lock") { return false }
+    let raw = result_raw(dir,file) ?? return false
+    if raw.is_empty() { return repo_missing("${config.profile.path}/$file") }
+    let doc = std.json.Value.parse(raw) ?? return false
+    if !answer_unique(doc) || doc.len() != 2 || (doc.get("version") ?? .Null).as_u64() != .Some(2) { return false }
+    let repositories = doc.get("repositories") ?? return false
+    let .Object { keys, values } = repositories else { return false }
+    let instance = if origin.is_empty() { sd_instance(provider == "github") } else { origin.clone() }
+    let account = field_text(row,"credentialId")
+    let host = std.enc.base64_str(std.bytes.of_str(instance),.UrlNoPad)
+    let id = std.enc.base64_str(std.bytes.of_str(account),.UrlNoPad)
+    let actor = std.enc.base64_str(std.bytes.of_str(field_text(row,"providerUserId")),.UrlNoPad)
+    let revision = fetch_revision(row) ?? return false
+    let reference = "ocgit:v2:https:$provider:$host:$id:$revision:$actor"
+    let updated = std.json.object()
+    let changed = false
+    for i in 0..keys.len() {
+        let record = values.get(i)
+        if !stored_git_record(keys.get(i),record) { return false }
+        let next = sd_reconcile(record,provider,instance,account,reference) ?? return false
+        if next != record { changed = true }
+        updated.push(keys.get(i),next)
+    }
+    if !changed { return true }
+    let next = service_replace(doc,"repositories",.Some(updated.finish()))
+    sa_commit(dir,config,file,raw,next.encode())
+}

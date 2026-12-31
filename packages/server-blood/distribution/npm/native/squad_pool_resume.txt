@@ -1,0 +1,4 @@
+squadPool.stopSquad squad_stop call
+squadPool.resumeStopped squad_resume_stopped call
+squadPool.parkCoordinator squad_park_manager call
+squadPool.startRequest squad_start_request call

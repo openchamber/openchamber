@@ -1,0 +1,39 @@
+namespace ocnodes
+
+test "a record written by the other server survives, a damaged one is dropped, and an unreadable file is not empty" {
+    let book = Delegations.decode(r#"{"version":1,"delegations":[
+        {"sessionId":"ses_a","nodeId":"abcdef012345","parentSessionId":"ses_p","recipient":{"kind":"session","sessionId":"ses_p"},"title":"Build","createdAt":"2026-12-30T10:00:00.000Z","closedAt":null,"returnResult":false,"deliveryProblemAt":7},
+        {"sessionId":"ses_run","nodeId":"abcdef012345","parentSessionId":"run_1","recipient":{"kind":"workflow-agent","runId":"run_1","agentKey":"one"},"createdAt":"2026-12-30T10:00:00.000Z","closedAt":null},
+        {"sessionId":"ses_b","nodeId":"abcdef012345"}]}"#) ?? fail std.NotFound {}
+    assert book.rows.len() == 2
+    let again = Delegations.decode(book.encode()) ?? fail std.NotFound {}
+    assert again.encode() == book.encode()
+    let row = again.find("abcdef012345","ses_a") ?? fail std.NotFound {}
+    assert row.owned && !row.returns && row.problem_at == 7 && row.title == "Build"
+    // The other server accepts these keys only when they are false.
+    assert !book.encode().contains("\"owned\"")
+    assert again.owned_by("run_1").is_empty()
+    assert Delegations.decode("{").is_none() && Delegations.decode(r#"{"version":2,"delegations":[]}"#).is_none()
+}
+
+test "a closed record still explains a late result for a week, and never wants its machine again" {
+    let book = Delegations { rows: [] }
+    let now: u64 = 1798680000000
+    book.add(Delegation { session:"ses_a",node:"one",parent:"ses_p" },now)
+    assert book.expects("one") && !book.expects("two") && book.known("ses_a")
+    assert book.find("two","ses_a").is_none()
+    book.close("one","ses_a",now)
+    assert !book.expects("one") && book.find("one","ses_a").is_none() && book.owned_by("ses_p").is_empty()
+    assert book.recent("one","ses_a",now+604799999).is_some() && book.recent("one","ses_a",now+604800000).is_none()
+    book.add(Delegation { session:"ses_b",node:"one",parent:"ses_p",owned:false },now+604800000)
+    assert book.rows.len() == 1 && book.owned_by("ses_p").is_empty() && book.expects("one")
+}
+
+test "a silent child starts returning results only when its parent asks" {
+    let book = Delegations { rows: [] }
+    book.add(Delegation { session:"ses_a",node:"one",parent:"ses_p",returns:false },1798680000000)
+    assert !book.expects("one") && book.owned_by("ses_p").len() == 1
+    book.failed("one","ses_a",5)
+    book.deliver("one","ses_a")
+    assert book.expects("one") && (book.find("one","ses_a") ?? fail std.NotFound {}).problem_at == 0
+}

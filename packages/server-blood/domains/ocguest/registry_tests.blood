@@ -1,0 +1,90 @@
+namespace ocguest
+
+priv fn fixture() -> Guest {
+    Guest { id: "one", storage: "first", frame: true, bundled: false, git: true,
+        requested: ["notify", "urlSchemes"], granted: ["notify", "urlSchemes"], blocked: [], schemes: ["test"] }
+}
+
+test "frame grants expire after idle time and are scoped to one owner" {
+    let r = Registry.new()
+    let token = "12345678901234567890123456789012"
+    let req = Request { op: .Frame, id: "one", grant: token.clone(), auth: .Ui }
+    assert(r.plan(req, .Some(fixture())).is_ok())
+    assert(Registry.new().resolve(token, 0).is_none())
+    let get = Request { op: .GrantedFile, grant: token.clone(), path: "index.html", id: "one", now: 43199999 }
+    assert(r.plan(get, .Some(fixture())).is_ok())
+    assert(r.resolve(token, 43200000).is_some())
+    assert(r.resolve(token, 86399999).is_none())
+    get.id = "two"
+    assert(r.plan(get, .Some(fixture())).is_err())
+    get.id = "one"
+    get.path = "../two/index.html"
+    assert(r.plan(get, .Some(fixture())).is_err())
+    get.auth = .Scoped("one")
+    get.op = .Remove
+    assert(r.plan(get, .Some(fixture())).is_err())
+}
+
+test "resolved asset respects directory boundaries and tools-only restrictions" {
+    let r = Registry.new()
+    let req = Request { op: .File, auth: .Scoped("one"), id: "one", path: "logo.svg" }
+    let g = fixture()
+    g.frame = false
+    let .Ok(cmd) = r.plan(req, .Some(g.clone())) else {
+        assert(false)
+        return
+    }
+    assert(asset(cmd, g, "/one", "/one-more/logo.svg").is_none())
+    assert(asset(cmd, g, "/one", "/one/../two/logo.svg").is_none())
+    assert(asset(cmd, g, "/one", "/one/index.JS").is_none())
+    assert(asset(cmd, g, "/one", "/one/logo.svg").is_some())
+    g.frame = true
+    assert(asset(cmd, g, "/one", "/one/index.JS").is_some())
+}
+
+test "approval refuses partial, stale and enterprise-blocked requests" {
+    let r = Registry.new()
+    let req = Request { op: .Capabilities, auth: .Ui, id: "one", body: r#"{"granted":["notify"]}"# }
+    let g = fixture()
+    assert(r.plan(req, .Some(g.clone())).is_err())
+    req.body = r#"{"granted":["notify","urlSchemes"],"urlSchemes":["old"]}"#
+    assert(r.plan(req, .Some(g.clone())) is .Err(stale) && stale.status == 409)
+    req.body = r#"{"granted":["notify","urlSchemes"],"urlSchemes":["test"]}"#
+    assert(r.plan(req, .Some(g.clone())).is_ok())
+    g.blocked = ["notify"]
+    assert(r.plan(req, .Some(g.clone())) is .Err(denied) && denied.status == 403)
+    req.body = r#"{"granted":[]}"#
+    assert(r.plan(req, .Some(g)) is .Ok(c) && (c.event is .Deactivated))
+}
+
+test "stale installation cannot write notification preferences and keep preserves peers" {
+    let r = Registry.new()
+    let req = Request { op: .Notify, auth: .Ui, id: "one", body: r#"{"enabled":true}"#,
+        settings: r#"{"storageIds":{"one":"other"},"disabledGuests":{"one":true,"two":true},"pendingSyncRemovals":{"one":true}}"# }
+    assert(r.plan(req, .Some(fixture())) is .Err(missing) && missing.status == 404)
+    req.op = .Keep
+    let .Ok(change) = r.plan(req, .None) else {
+        assert(false)
+        return
+    }
+    let patch = change.body
+    assert(patch.contains("\"two\":true"))
+    assert(!patch.contains("one"))
+    req.settings = "{"
+    assert(r.plan(req, .None) is .Err(failure) && failure.status == 500)
+}
+
+test "no publication after an interrupted swap or a mismatched catalog entry" {
+    let r = Registry.new()
+    let .Ok(cmd) = r.plan(Request { op: .Update, auth: .Ui, id: "one" }, .Some(fixture())) else {
+        assert(false)
+        return
+    }
+    let rejected = finish(cmd, .Rejected(Reply { status: 400, body: r#"{"error":"swap-failed"}"# }))
+    assert(rejected.reply.status == 400 && (rejected.event is .Quiet))
+    let wrong = std.json.decode<std.json.Value>(r#"{"id":"other"}"#)?
+    assert(finish(cmd, .Published { guest: wrong, replaced: true }).reply.status == 500)
+    let current = std.json.decode<std.json.Value>(r#"{"id":"one"}"#)?
+    assert(finish(cmd, .Published { guest: current, replaced: true }).event is .Package)
+    assert(finish(cmd, .Failed).event is .Quiet)
+}

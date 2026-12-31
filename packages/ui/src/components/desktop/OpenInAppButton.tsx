@@ -112,7 +112,7 @@ const OpenInAppButtonComponent = ({ directory, buttonClassName }: OpenInAppButto
         </ContextMenuTrigger>
         <TooltipContent side="bottom">{t('openInApp.actions.openInAria', { app: selectedApp.label })}</TooltipContent>
       </Tooltip>
-      <ContextMenuContent className="w-56 max-h-[70vh] overflow-y-auto">
+      <ContextMenuContent className="w-56 max-h-[min(70vh,var(--available-height))] overflow-y-auto">
         <ContextMenuItem className="flex items-center gap-2" onClick={() => void handleCopyPath()}>
           <Icon name="file-copy" className="h-4 w-4" />
           <span className="typography-ui-label text-foreground">{t('openInApp.actions.copyPath')}</span>
@@ -127,7 +127,7 @@ const OpenInAppButtonComponent = ({ directory, buttonClassName }: OpenInAppButto
             <Icon name={app.icon} className="h-4 w-4" />
             <span className="typography-ui-label text-foreground">{app.label}</span>
             {selectedApp.id === app.id ? (
-              <Icon name="check" className="ms-auto h-4 w-4 text-primary" />
+              <Icon name="check" className="ms-auto h-4 w-4 text-foreground" />
             ) : null}
           </ContextMenuItem>
         ))}

@@ -1,0 +1,244 @@
+namespace core
+
+priv fn remote_hub(c: Call, client: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is(c.env, c.get(client, "clientKind")?, "hub")? && core.napi.js_is(c.env, c.get(client, "authMethod")?, "account-grant")?
+}
+
+priv fn remote_label(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, value)? { return c.string("Remote client")? }
+    c.method(value, "slice", [c.number(0.0)?, c.number(80.0)?])?
+}
+
+pub fn account_client_record(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let out = c.object()?
+    let fresh = account_missing(c, c.arg(1))?
+    if !fresh {
+        let id = c.get(input, "id")?
+        if !(core.napi.js_type(c.env, id)? is .Text) { id = c.method(c.arg(1), "id", [])? }
+        c.set(out, "id", id)?
+        c.set(out, "label", remote_label(c, grant_text(c, input, "label")?)?)?
+        for key in ["tokenHash", "createdAt", "lastUsedAt", "revokedAt"] {
+            let value = c.get(input, key)?
+            if !(core.napi.js_type(c.env, value)? is .Text) {
+                value = c.null()
+                if key == "tokenHash" { value = c.string("")? }
+                if key == "createdAt" { value = c.method(c.arg(1), "now", [])? }
+            }
+            c.set(out, key, value)?
+        }
+        c.set(out, "expiresAt", c.call(c.arg(2), c.undefined(), [grant_text(c, input, "expiresAt")?])?)?
+    }
+    for key in ["clientKind", "dedupeKey", "issuedBy"] { c.set(out, key, grant_text(c, input, key)?)? }
+    if !fresh {
+        c.set(out, "denyAccountAccess", c.boolean(core.napi.js_is_true(c.env, c.get(input, "denyAccountAccess")?)?))?
+        let scope = c.get(input, "denyAccountAccessScope")?
+        if !core.napi.js_is(c.env, scope, "hub")? && !core.napi.js_is(c.env, scope, "window")? { scope = c.undefined() }
+        c.set(out, "denyAccountAccessScope", scope)?
+        for key in ["denyHubAccess", "agentsOff", "usesRelay", "localOnly"] {
+            c.set(out, key, c.boolean(core.napi.js_is_true(c.env, c.get(input, key)?)?))?
+        }
+        let via = c.get(input, "lastTransport")?
+        if !core.napi.js_is(c.env, via, "relay")? && !core.napi.js_is(c.env, via, "direct")? { via = c.null() }
+        c.set(out, "lastTransport", via)?
+    }
+    for key in ["authMethod", "pairingId", "deviceName", "devicePlatform", "deviceModel", "appVersion", "accountId", "accountDeviceId", "accountDeviceKind", "proofDeviceId"] {
+        c.set(out, key, grant_text(c, input, key)?)?
+    }
+    out
+}
+
+pub fn account_remote_view(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let client = c.arg(0)
+    let out = c.object()?
+    for key in ["id", "label", "createdAt", "lastUsedAt", "revokedAt", "expiresAt", "clientKind", "authMethod", "pairingId", "deviceName", "devicePlatform", "deviceModel", "appVersion", "usesRelay", "localOnly", "lastTransport", "accountId", "accountDeviceId", "accountDeviceKind", "proofDeviceId", "issuedBy"] {
+        c.set(out, key, sync_default(c, client, key, c.null())?)?
+    }
+    if core.napi.js_truthy(c.env, c.call(c.arg(1), c.undefined(), [client])?)? {
+        c.set(out, "agentsOff", c.boolean(core.napi.js_is_true(c.env, c.get(client, "agentsOff")?)?))?
+    }
+    out
+}
+
+priv fn remote_issuer(c: Call, client: u64, clients: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.get(client, "issuedBy")?
+    if core.napi.js_truthy(c.env, id)? {
+        for i in 0..core.napi.js_len(c.env, clients)?.to_u64() {
+            let entry = core.napi.js_at(c.env, clients, i.to_u32())?
+            if core.napi.js_same(c.env, id, c.get(entry, "id")?)? { return entry }
+        }
+    }
+    c.null()
+}
+
+priv fn account_remote_identity(c: Call, client: u64, clients: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, c.get(client, "accountId")?)? && remote_hub(c, client)? {
+        let issuer = remote_issuer(c, client, clients)?
+        if !pair_empty(c, issuer)? { return issuer }
+    }
+    client
+}
+
+priv fn remote_denies(c: Call, denial: u64, identity: u64, hub: bool) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_is_true(c.env, c.get(denial, "denyAccountAccess")?)? { return false }
+    for key in ["accountId", "proofDeviceId"] {
+        let value = c.get(identity, key)?
+        if !core.napi.js_truthy(c.env, value)? || !core.napi.js_same(c.env, value, c.get(denial, key)?)? { return false }
+    }
+    let scope = c.get(denial, "denyAccountAccessScope")?
+    account_missing(c, scope)? || core.napi.js_is(c.env, scope, if hub { "hub" } else { "window" })?
+}
+
+priv fn remote_blocked(c: Call, client: u64, clients: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let identity = account_remote_identity(c, client, clients)?
+    let hub = remote_hub(c, client)?
+    for i in 0..core.napi.js_len(c.env, clients)?.to_u64() {
+        if remote_denies(c, core.napi.js_at(c.env, clients, i.to_u32())?, identity, hub)? { return true }
+    }
+    false
+}
+
+priv fn remote_valid(c: Call, client: u64, clients: u64, hooks: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, c.method(hooks, "active", [client])?)? { return false }
+    let issuer = c.get(client, "issuedBy")?
+    if !core.napi.js_truthy(c.env, issuer)? { return true }
+    if core.napi.js_same(c.env, issuer, c.get(hooks, "desktop")?)? {
+        return core.napi.js_truthy(c.env, c.method(hooks, "trusted", [])?)?
+    }
+    let parent = remote_issuer(c, client, clients)?
+    !pair_empty(c, parent)? && core.napi.js_truthy(c.env, c.method(hooks, "active", [parent])?)?
+}
+
+pub fn account_remote_access(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let client = c.arg(0)
+    let hooks = c.arg(2)
+    if !remote_valid(c, client, c.arg(1), hooks)? { return c.boolean(false) }
+    let id = c.get(client, "accountId")?
+    let blocked = remote_blocked(c, client, c.arg(1))?
+    if blocked || (core.napi.js_truthy(c.env, id)? && !core.napi.js_truthy(c.env, c.method(hooks, "holds", [id, c.get(client, "proofDeviceId")?])?)?) {
+        if core.napi.js_truthy(c.env, c.arg(3))? && core.napi.js_truthy(c.env, id)? &&
+            core.napi.js_truthy(c.env, c.method(hooks, "pending", [id])?)? && !blocked {
+            let _ = c.method(hooks, "mark", [c.arg(3)])?
+        }
+        return c.boolean(false)
+    }
+    if hub_refused(c, c.get(client, "clientKind")?, c.get(hooks, "refuses")?)? { return c.boolean(false) }
+    c.boolean(core.napi.js_truthy(c.env, c.method(hooks, "hubs", [])?)? || !core.napi.js_truthy(c.env, c.method(hooks, "machine", [client])?)?)
+}
+
+pub fn account_remote_plan(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let client = c.arg(0)
+    let clients = c.arg(1)
+    let hooks = c.arg(2)
+    if remote_blocked(c, client, clients)? { return c.string("account")? }
+    let kind = c.get(client, "clientKind")?
+    let hub = core.napi.js_is(c.env, kind, "hub")?
+    let account = remote_hub(c, client)?
+    let key = c.get(client, "dedupeKey")?
+    let issuer = c.get(client, "issuedBy")?
+    let prior = c.null()
+    let disabled = false
+    let keep = core.napi.js_list(c.env, [])?
+    for i in 0..core.napi.js_len(c.env, clients)?.to_u64() {
+        let entry = core.napi.js_at(c.env, clients, i.to_u32())?
+        if core.napi.js_truthy(c.env, key)? && core.napi.js_same(c.env, key, c.get(entry, "dedupeKey")?)? {
+            if hub && core.napi.js_is_true(c.env, c.get(entry, "denyHubAccess")?)? {
+                if !core.napi.js_is(c.env, c.get(client, "authMethod")?, "pairing")? ||
+                    !core.napi.js_truthy(c.env, c.get(client, "pairingId")?)? || core.napi.js_truthy(c.env, issuer)? { return c.string("hub")? }
+                c.set(entry, "denyHubAccess", c.boolean(false))?
+            }
+            if core.napi.js_is_true(c.env, c.get(entry, "agentsOff")?)? { disabled = true }
+            if remote_hub(c, entry)? == account && !core.napi.js_is_true(c.env, c.get(entry, "denyAccountAccess")?)? {
+                if pair_empty(c, prior)? { prior = entry }
+                continue
+            }
+        }
+        let _ = c.method(keep, "push", [entry])?
+    }
+    let token = c.method(hooks, "token", [])?
+    if core.napi.js_truthy(c.env, issuer)? && !pair_empty(c, prior)? && remote_valid(c, prior, clients, hooks)? &&
+        !core.napi.js_same(c.env, issuer, c.get(prior, "issuedBy")?)? { return c.string("issuer")? }
+    let label = grant_text(c, c.arg(3), "label")?
+    if pair_empty(c, label)? { label = sync_default(c, prior, "label", c.null())? }
+    if pair_empty(c, label)? { label = grant_text(c, c.arg(3), "fallbackLabel")? }
+    label = remote_label(c, label)?
+    let retained = core.napi.js_list(c.env, [])?
+    let replaced = core.napi.js_list(c.env, [])?
+    let orphans = core.napi.js_list(c.env, [])?
+    let legacy = core.napi.js_truthy(c.env, key)? && core.napi.js_truthy(c.env, kind)? && !hub
+    for i in 0..core.napi.js_len(c.env, clients)?.to_u64() {
+        let entry = core.napi.js_at(c.env, clients, i.to_u32())?
+        let drop = legacy && core.napi.js_same(c.env, label, c.get(entry, "label")?)? &&
+            !core.napi.js_truthy(c.env, c.get(entry, "clientKind")?)? && !core.napi.js_truthy(c.env, c.get(entry, "dedupeKey")?)?
+        if drop || !core.napi.js_truthy(c.env, c.method(keep, "includes", [entry])?)? {
+            let _ = c.method(replaced, "push", [c.get(entry, "id")?])?
+        } else { let _ = c.method(retained, "push", [entry])? }
+    }
+    for i in 0..core.napi.js_len(c.env, retained)?.to_u64() {
+        let entry = core.napi.js_at(c.env, retained, i.to_u32())?
+        if !core.napi.js_truthy(c.env, c.get(entry, "revokedAt")?)? &&
+            core.napi.js_truthy(c.env, c.method(replaced, "includes", [c.get(entry, "issuedBy")?])?)? {
+            let _ = c.method(orphans, "push", [entry])?
+        }
+    }
+    let out = c.object()?
+    c.set(out, "label", label)?
+    c.set(out, "token", token)?
+    c.set(out, "agentsOff", c.boolean(disabled))?
+    c.set(out, "retained", retained)?
+    c.set(out, "replaced", replaced)?
+    c.set(out, "orphans", orphans)?
+    out
+}
+
+pub fn account_remote_revoke(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let client = c.arg(0)
+    let clients = c.arg(1)
+    if core.napi.js_truthy(c.env, c.arg(2))? {
+        if core.napi.js_truthy(c.env, c.call(c.arg(3), c.undefined(), [client])?)? { c.set(client, "denyHubAccess", c.boolean(true))? }
+        if !core.napi.js_is_true(c.env, c.get(client, "denyAccountAccess")?)? {
+            let identity = account_remote_identity(c, client, clients)?
+            let account = c.get(identity, "accountId")?
+            let proof = c.get(identity, "proofDeviceId")?
+            if core.napi.js_truthy(c.env, account)? && core.napi.js_truthy(c.env, proof)? {
+                c.set(client, "accountId", account)?
+                c.set(client, "proofDeviceId", proof)?
+                c.set(client, "denyAccountAccess", c.boolean(true))?
+                c.set(client, "denyAccountAccessScope", c.string(if remote_hub(c, client)? { "hub" } else { "window" })?)?
+            }
+        }
+    }
+    let ended = core.napi.js_list(c.env, [])?
+    let ids = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    for i in 0..core.napi.js_len(c.env, clients)?.to_u64() {
+        let entry = core.napi.js_at(c.env, clients, i.to_u32())?
+        if core.napi.js_same(c.env, c.get(entry, "id")?, c.get(client, "id")?)? ||
+            remote_denies(c, client, account_remote_identity(c, entry, clients)?, remote_hub(c, entry)?)? {
+            let _ = c.method(ended, "push", [entry])?
+            let _ = c.method(ids, "add", [c.get(entry, "id")?])?
+        }
+    }
+    for i in 0..core.napi.js_len(c.env, clients)?.to_u64() {
+        let entry = core.napi.js_at(c.env, clients, i.to_u32())?
+        if core.napi.js_truthy(c.env, c.method(ids, "has", [c.get(entry, "issuedBy")?])?)? {
+            let _ = c.method(ended, "push", [entry])?
+        }
+    }
+    ended
+}
+
+pub fn account_remote_usage(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let client = c.arg(0)
+    let via = c.arg(1)
+    let heal = core.napi.js_is(c.env, via, "relay")? && (!core.napi.js_is_true(c.env, c.get(client, "usesRelay")?)? ||
+        core.napi.js_is_true(c.env, c.get(client, "localOnly")?)?)
+    if heal {
+        c.set(client, "usesRelay", c.boolean(true))?
+        c.set(client, "localOnly", c.boolean(false))?
+    }
+    let last = c.method(core.napi.js_global(c.env, "Date")?, "parse", [sync_default(c, client, "lastUsedAt", c.string("")?)?])?
+    if !heal && core.napi.js_same(c.env, via, c.get(client, "lastTransport")?)? &&
+        core.napi.js_f64(c.env, c.arg(2))? - core.napi.js_f64(c.env, last)? < 60000.0 { return c.boolean(false) }
+    c.set(client, "lastTransport", via)?
+    c.boolean(true)
+}

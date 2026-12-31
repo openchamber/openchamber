@@ -9,9 +9,16 @@ import { fileURLToPath } from 'node:url';
 import { resolveBunExecutable } from './lib/bun-executable.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const RULES = ['gatekeeper-standard-library', 'no-app-imports-in-opencode', 'no-module-mocks-in-tests', 'no-real-waits-in-tests', 'no-source-text-in-tests', 'no-comments', 'no-cross-runtime-imports', 'no-effects-in-components', 'no-raw-fetch', 'no-timers', 'no-wire-client-imports', 'no-valueof-type-escape', 'origin-check-awaited'];
+const RULES = ['gatekeeper-standard-library', 'no-app-imports-in-opencode', 'no-module-mocks-in-tests', 'no-native-summary-marker', 'no-real-waits-in-tests', 'no-source-text-in-tests', 'no-comments', 'no-cross-runtime-imports', 'no-effects-in-components', 'no-raw-fetch', 'no-timers', 'no-wire-client-imports', 'no-valueof-type-escape', 'origin-check-awaited'];
 
 const FILES = {
+  'packages/ui/src/components/Disclosure.tsx': [
+    'const plain = <summary>Details</summary>;',
+    'const styled = <summary className="cursor-pointer">Details</summary>;',
+    'const custom = <summary className="list-none"><Icon />Details</summary>;',
+    'const shared = <DisclosureSummary>Details</DisclosureSummary>;',
+    'const forwarded = <summary {...props} />;',
+  ],
   'packages/web/server/lib/type-escape.ts': [
     'Object.prototype.valueOf.call(input);',
     'Object["prototype"]["valueOf"].apply(input, []);',
@@ -48,7 +55,7 @@ const FILES = {
   'packages/ui/src/components/Panel.tsx': [
     "import { useEffect, useLayoutEffect } from 'react';",
     "import type { Session } from '@opencode/client';",
-    "import { createWebAPIs } from '../../../web/src/api';",
+    "import { createWebAPIs } from '../../browser/src/api';",
     "import type { Bridge } from '@openchamber/electron/bridge';",
     '// plain remark',
     '/** A doc block. */',
@@ -76,7 +83,7 @@ const FILES = {
   'packages/ui/src/components/Evasive.tsx': [
     "import * as R from 'react';",
     "import { useEffect as effect } from 'react';",
-    "export type Runtime = typeof import('../../../web/src/api/index');",
+    "export type Runtime = typeof import('@web/api/index');",
     "export type Client = import('@opencode/client').OpenCodeClient;",
     "export { OpenCode } from '@opencode/client';",
     '// SAFETY: the guard above',
@@ -186,7 +193,7 @@ const FILES = {
   'packages/ui/src/lib/opencode/client.ts': ["export type { Session } from '@opencode/client';"],
   'packages/ui/src/lib/runtime-fetch.ts': ['export const runtimeFetch = (route: string) => fetch(route);'],
   'packages/ui/src/components/Panel.test.tsx': [
-    "import { createWebAPIs } from '../../../web/src/api';",
+    "import { createWebAPIs } from '../../browser/src/api';",
     '// arrange',
     'setTimeout(() => createWebAPIs, 0);',
     "void fetch('/x');",
@@ -252,6 +259,10 @@ const linesOf = (file, rule) => findings
   .filter((finding) => finding.file === file && finding.rule === rule)
   .map((finding) => finding.line)
   .sort((left, right) => left - right);
+
+test('a summary with the browser triangle needs a custom disclosure marker', () => {
+  assert.deepEqual(linesOf('packages/ui/src/components/Disclosure.tsx', 'no-native-summary-marker'), [1, 2]);
+});
 
 test('a product component takes no effect, timer, bare fetch, wire type or runtime import', () => {
   const panel = 'packages/ui/src/components/Panel.tsx';

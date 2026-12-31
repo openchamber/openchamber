@@ -1,0 +1,173 @@
+namespace core
+
+pub fn waits_ready(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    for i in 0..other_length(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        if !dispatch_flag(c, row, "wake")? { continue }
+        if !core.napi.js_is_true(c.env, c.method(c.arg(1), "has", [c.get(row, "id")?])?)? { return row }
+    }
+    c.undefined()
+}
+
+pub fn waits_retry(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.arg(0)
+    let deps = c.arg(1)
+    let counts = c.arg(2)
+    if core.napi.js_truthy(c.env, c.call(c.get(deps, "isStopped")?, c.undefined(), [])?)? ||
+        !core.napi.js_truthy(c.env, c.call(c.get(deps, "isConnected")?, c.undefined(), [])?)? ||
+        !core.napi.js_truthy(c.env, c.call(c.get(deps, "isCurrent")?, c.undefined(), [row])?)? { return c.undefined() }
+    let id = c.get(row, "id")?
+    let previous = dispatch_default(c, c.method(counts, "get", [id])?, c.number(0.0)?)?
+    let count = core.napi.js_f64(c.env, previous)? + 1.0
+    let _ = c.method(counts, "set", [id, c.number(count)?])?
+    if count >= core.napi.js_f64(c.env, c.get(deps, "maxFailures")?)? { return c.null() }
+    c.number(count)?
+}
+
+pub fn waits_swap(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let wake = c.arg(0)
+    if !core.napi.js_truthy(c.env, wake)? || !core.napi.js_same(c.env, c.get(wake, "messageID")?, c.arg(1))? { return c.boolean(false) }
+    c.set(wake, "messageID", c.arg(2))?
+    c.boolean(true)
+}
+
+pub fn waits_resume(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let loaded = core.napi.js_f64(c.env, c.arg(2))?
+    for i in 0..other_length(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        let failed = c.get(row, "failingSince")?
+        if core.napi.js_type(c.env, failed)? == .Null { continue }
+        let saved = dispatch_default(c, c.arg(1), failed)?
+        let elapsed = core.napi.js_f64(c.env, saved)? - core.napi.js_f64(c.env, failed)?
+        let next = if elapsed > 0.0 { loaded - elapsed } else { loaded }
+        c.set(row, "failingSince", c.number(if next < 0.0 { 0.0 } else { next })?)?
+    }
+    rows
+}
+
+priv fn waits_clean(c: Call, text: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.method(text, "replaceAll", [c.string("<")?, c.string("")?])?
+    c.method(c.method(value, "replaceAll", [c.string(">")?, c.string("")?])?, "trim", [])?
+}
+
+priv fn waits_escape(c: Call, text: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let start = c.method(text, "trim", [])?
+    let value = c.method(start, "replaceAll", [c.string("&")?, c.string("&amp;")?])?
+    let left = c.method(value, "replaceAll", [c.string("<")?, c.string("&lt;")?])?
+    c.method(left, "replaceAll", [c.string(">")?, c.string("&gt;")?])?
+}
+
+pub fn waits_subject(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let title = waits_clean(c, c.get(c.arg(0), "title")?)?
+    let label = c.get(c.arg(0), "label")?
+    if !core.napi.js_truthy(c.env, label)? { return title }
+    c.method(title, "concat", [c.string(" (")?, waits_clean(c, label)?, c.string(")")?])?
+}
+
+pub fn waits_message(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.arg(0)
+    let subject = waits_subject(c)?
+    let script = core.napi.js_is(c.env, c.arg(2), "script")?
+    let alarm = core.napi.js_is(c.env, c.arg(2), "alarm")?
+    let wake = c.get(row, "wake")?
+    let outcome = c.get(wake, "outcome")?
+    let fired = core.napi.js_is(c.env, outcome, "fired")?
+    let raw = c.get(wake, "summary")?
+    let summary = if script || alarm { c.method(raw, "trim", [])? } else { waits_clean(c, raw)? }
+    let shown = if script || alarm { waits_escape(c, summary)? } else { summary }
+    let args = c.get(row, "args")?
+    let note = c.get(args, "note")?
+    let lines: Vec<u64> = []
+    let id = c.get(row, "id")?
+    let head = c.method(c.string("<openchamber-wait source=\"")?, "concat", [report_escape(c, c.arg(1))?, c.string("\" wait=\"")?,
+        report_escape(c, id)?, c.string("\" outcome=\"")?, outcome, c.string("\">")?])?
+    lines.push(head)
+    if alarm {
+        let prefix = if fired { "Alarm fired. Your note: " } else { "Alarm ended without firing. Your note: " }
+        let value = c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [note])?
+        lines.push(dispatch_line(c, prefix, waits_escape(c, value)?)?)
+        lines.push(shown)
+    } else if fired {
+        if core.napi.js_is(c.env, c.arg(2), "timer")? {
+            lines.push(c.method(subject, "concat", [c.string(" fired: ")?, summary])?)
+            if core.napi.js_truthy(c.env, note)? {
+                let value = c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [note])?
+                let cut = c.method(waits_clean(c, value)?, "slice", [c.number(0.0)?, c.number(1000.0)?])?
+                lines.push(dispatch_line(c, "Your note: ", cut)?)
+            }
+        } else if script {
+            lines.push(c.method(subject, "concat", [c.string(" fired. What your script returned:")?])?)
+            lines.push(shown)
+        } else {
+            lines.push(c.method(subject, "concat", [c.string(" fired. What the extension \"")?, c.get(row, "guestId")?,
+                c.string("\" reports, its own words and not the user's:")?])?)
+            lines.push(summary)
+        }
+        lines.push(c.string("The wait is over. Act on it; start another wait only for something still pending that will not wake you itself.")?)
+    } else {
+        lines.push(c.method(subject, "concat", [c.string(" ended without firing: ")?, shown, c.string(".")?])?)
+        let hint = if script { "Nothing will wake you for it any more. Go on without it, or fix the script and start it again." }
+            else { "Nothing will wake you for it any more. Go on without it, or start it again once the extension is back." }
+        lines.push(c.string(hint)?)
+    }
+    lines.push(c.string("</openchamber-wait>")?)
+    let metadata = c.object()?
+    c.set(metadata, "source", c.string("openchamber-wait")?)?
+    c.set(metadata, "waitId", id)?
+    c.set(metadata, "extension", c.get(row, "guestId")?)?
+    for key in ["type", "title", "label"] { c.set(metadata, key, c.get(row, key)?)? }
+    c.set(metadata, "outcome", outcome)?
+    let minutes = if core.napi.js_truthy(c.env, c.arg(2))? { dispatch_default(c, c.get(args, "minutes")?, c.null())? } else { c.null() }
+    c.set(metadata, "minutes", minutes)?
+    c.set(metadata, "subject", subject)?
+    c.set(metadata, "summary", summary)?
+    let result = c.object()?
+    let first = core.napi.js_at(c.env, c.method(summary, "split", [c.string("\n")?])?, 0)?
+    let cut = c.method(first, "slice", [c.number(0.0)?, c.number(160.0)?])?
+    let sep = if fired { ": " } else { " ended: " }
+    c.set(result, "text", c.method(core.napi.js_list(c.env, lines)?, "join", [c.string("\n")?])?)?
+    c.set(result, "description", c.method(subject, "concat", [c.string(sep)?, cut])?)?
+    c.set(result, "metadata", metadata)?
+    result
+}
+
+pub fn waits_source(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let guest = c.get(c.arg(0), "guestId")?
+    let kind = c.get(c.arg(0), "type")?
+    if core.napi.js_type(c.env, guest)? == .Null { return kind }
+    c.method(guest, "concat", [c.string("/")?, kind])?
+}
+
+pub fn waits_public(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.arg(0)
+    let result = c.object()?
+    let guest = c.get(row, "guestId")?
+    c.set(result, "waitId", c.get(row, "id")?)?
+    for key in ["sessionID", "directory"] { c.set(result, key, c.get(row, key)?)? }
+    c.set(result, "source", waits_source(c)?)?
+    let extension = dispatch_default(c, c.get(row, "extensionName")?, guest)?
+    c.set(result, "extension", dispatch_default(c, extension, c.string("OpenChamber")?)?)?
+    for key in ["title", "label"] { c.set(result, key, c.get(row, key)?)? }
+    c.set(result, "args", pref_copy(c, c.get(row, "args")?)?)?
+    c.set(result, "startedAt", c.get(row, "startedAt")?)?
+    let status = if dispatch_flag(c, row, "wake")? { "waking" } else { "waiting" }
+    c.set(result, "status", c.string(status)?)?
+    if core.napi.js_type(c.env, guest)? == .Null && core.napi.js_is(c.env, c.get(row, "type")?, "script")? {
+        let history = c.call(c.arg(1), c.undefined(), [c.get(row, "state")?])?
+        let _ = c.method(core.napi.js_global(c.env, "Object")?, "assign", [result, history])?
+    }
+    result
+}
+
+pub fn waits_stop_info(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.arg(0)
+    let guest = c.arg(1)
+    let kind = waits_type(c, guest, c.get(row, "type")?)?
+    if !core.napi.js_is_true(c.env, pref_get(c, kind, "stop")?)? { return c.null() }
+    let result = c.object()?
+    for key in ["id", "type", "args"] { c.set(result, key, c.get(row, key)?)? }
+    c.set(result, "state", dispatch_default(c, c.get(row, "state")?, c.null())?)?
+    result
+}

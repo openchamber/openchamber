@@ -1,0 +1,145 @@
+namespace server
+
+// A machine started by `openchamber serve`: its launch token is not a desktop one.
+priv fn remote_window(req: http.TestReq, auth: str) -> http.TestReq {
+    let ask = req.clone().host("localhost:4321").header("origin","openchamber-ui://app").header("sec-fetch-site","cross-site")
+    if auth.is_empty() { ask } else { ask.bearer(auth) }
+}
+
+priv fn remote_enter(word: str) -> http.TestReq {
+    http.TestReq.post("/auth/session").host("localhost:4321").header("accept","application/json")
+        .body_json("{\"password\":${std.json.encode(word)},\"trustDevice\":true,\"issueClientToken\":true,\"clientLabel\":\"OpenChamber Desktop SSH\"}")
+}
+
+// OpenCode is off here, so a request let in may still end without data.
+priv fn remote_in(name: str, answer: http.TestRes, mut wrong: u64) needs { std.sys.Stdio } {
+    if answer.status != 400 && answer.status != 401 && answer.status != 403 && answer.status != 404 { return }
+    wrong += 1
+    std.sys.Stdio.eprintln("$name: refused with ${answer.status}")
+}
+
+priv fn remote_status(name: str, answer: http.TestRes, wanted: u16, mut wrong: u64) needs { std.sys.Stdio } {
+    if answer.status == wanted { return }
+    wrong += 1
+    std.sys.Stdio.eprintln("$name: expected $wanted, got ${answer.status}")
+}
+
+test "the desktop window opens a machine it did not start, with that machine's own login only" {
+    if !(std.os.target() is .Linux) { return }
+    provide { AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-remote")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(), path)?
+        defer { let _ = try std.sys.Fs.rename(path, home.path()) }
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(), 0o700)?
+        let folder = std.r#test.TempDir.with_prefix("remote-project")?
+        defer folder.close_quiet()
+        let root = std.sys.Fs.resolve(folder.path())?
+        let config = Access { root: root.clone(), port: 4321, token: "launch-token-of-an-ordinary-server", upstream: 0, dist: "/ui",
+            web_session: true, ui_password: "right-password", password_configured: true, server_id: "server-remote-identity",
+            profile: profile(path, root), options: octrust.Options { home: path.clone(), global_dirs: [] },
+            policy: .Some(occapabilities.PolicyEnv.capture()) }
+        let store = device_store(config) ?? fail std.NotFound {}
+        let made = store.create(ocpairing.NewClient { label: "Desktop", method: "password" })?
+        let key = made.clientToken.clone()
+        let id = (made.client.get("id") ?? .Null).as_str() ?? ""
+        let reg = octerminal.init("")
+        defer octerminal.release(move reg)
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let todos = std.sync.Shared.new_mutex(todos_init(config))
+        defer todos.release_mutex()
+        let queue = std.sync.Shared.new_mutex(queue_init(config))
+        defer queue.release_mutex()
+        let theme_change = std.sync.Shared.new_mutex(false)
+        defer theme_change.release_mutex()
+        let links = std.sync.Shared.new_mutex(children_init(config))
+        defer links.release_mutex()
+        let output = std.sync.Shared.new_mutex(GitOutput {})
+        defer output.release_mutex()
+        let voice = std.sync.Shared.new_mutex(VoiceHost {})
+        defer voice.release_mutex()
+        let uploads = std.sync.Channel.new<UploadJob>(1)
+        defer uploads.close_drain(|move job: UploadJob| { upload_drop(move job, pages) })
+        let bells = bells_new(.None)
+        defer bells_release(move bells)
+        let skills = std.sync.Shared.new_mutex(Skills { reader: ocskills.Reader.new() })
+        defer skills.release_mutex()
+        provide { http.SseHub.None, Routes("1.2.3", config, false, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), Unmanaged } {
+            let app = http.TestServer.new()?
+            let wrong: u64 = 0
+            let cors = ("access-control-allow-origin", "openchamber-ui://app")
+            let session = http.TestReq.get("/auth/session")
+            let ask = http.TestReq.options("/api/session").header("access-control-request-method","GET")
+                .header("access-control-request-headers","authorization,x-opencode-directory")
+
+            // Window: the preflight and the login the desktop saved for this machine.
+            let hello = app.call(remote_window(ask, ""))
+            remote_status("window preflight", hello, 200, mut wrong)
+            if !hello.headers.contains(cors) { wrong += 1; std.sys.Stdio.eprintln("window preflight: no CORS header") }
+            let open = app.call(remote_window(session, key))
+            remote_status("window with its key", open, 200, mut wrong)
+            if !open.headers.contains(cors) { wrong += 1; std.sys.Stdio.eprintln("window with its key: no CORS header") }
+            remote_in("window chat list", app.call(remote_window(http.TestReq.get("/api/session"), key)), mut wrong)
+            remote_status("window URL key", app.call(remote_window(http.TestReq.post("/auth/url-token").body_json("{}"), key)), 200, mut wrong)
+
+            // A gateway's cookie beside the key, from the window and from Electron's main process.
+            remote_status("key with a gateway cookie", app.call(session.clone().host("localhost:4321").bearer(key).header("cookie","gate=pass; other=1")), 200, mut wrong)
+            let servers = http.TestReq.get("/api/dev-servers").host("localhost:4321").bearer(key)
+            let plain = app.call(servers.clone())
+            assert plain.status != 400 && plain.status != 401 && plain.status != 403
+            remote_status("tunnel with a gateway cookie", app.call(servers.header("cookie","gate=pass").header("x-gate","pass")), plain.status, mut wrong)
+
+            // SSH: the exact request of ssh-manager.mjs, with no Origin.
+            let signed = app.call(remote_enter("right-password"))
+            remote_status("SSH password", signed, 200, mut wrong)
+            let answer = std.json.Value.parse_bytes(signed.body) ?? .Null
+            let issued = field_text(answer, "clientToken")
+            if field_text(answer, "serverId") != "server-remote-identity" { wrong += 1; std.sys.Stdio.eprintln("SSH password: no server identity") }
+            remote_status("window with the SSH key", app.call(remote_window(session, if issued.is_empty() { "none" } else { issued })), 200, mut wrong)
+            let ends = field_text(answer.get("client") ?? .Null, "expiresAt")
+            if ends.is_empty() { wrong += 1; std.sys.Stdio.eprintln("SSH key: no expiry") }
+            assert wrong == 0
+
+            // The Origin opens nothing by itself.
+            for req in [session.clone(), http.TestReq.get("/api/session"), http.TestReq.post("/auth/url-token").body_json("{}")] {
+                assert app.call(remote_window(req, "")).status == 401
+                assert app.call(remote_window(req, "oc_client_${"a".repeat(43)}")).status == 401
+                for origin in ["https://example.invalid", "null", "openchamber-ui://other"] {
+                    let foreign = app.call(req.clone().host("localhost:4321").header("origin",origin).bearer(key))
+                    assert foreign.status == 403
+                }
+            }
+            assert app.call(ask.clone().host("localhost:4321").header("origin","https://example.invalid")).status == 403
+            // Two of our own logins stay ambiguous, and a gateway cookie is no login.
+            for cookie in ["oc_ui_session_4321=x", "gate=pass; oc_ui_session_4321=x", "oc_local_4321=x", "oc_tunnel_session=x"] {
+                assert app.call(session.clone().host("localhost:4321").bearer(key).header("cookie",cookie)).status == 401
+                assert app.call(remote_window(session, key).header("cookie",cookie)).status == 403
+            }
+            assert app.call(http.TestReq.get("/api/session").host("localhost:4321").header("cookie","gate=pass")).status == 401
+            // A forged Relay marker neither signs in nor widens the window.
+            assert app.call(session.clone().host("localhost:4321").header("x-openchamber-relay-connection","1")).status == 403
+            assert app.call(remote_window(session, key).header("x-openchamber-relay-connection","1")).status == 403
+            assert app.call(remote_enter("right-password").header("x-openchamber-relay-connection","1")).status == 403
+            // A browser page of another site cannot use the sign-in without an Origin.
+            assert app.call(remote_enter("right-password").header("origin","https://example.invalid")).status == 403
+            assert app.call(remote_enter("right-password").header("sec-fetch-site","cross-site")).status == 403
+            assert app.call(remote_enter("right-password").header("referer","https://example.invalid/")).status == 403
+
+            // A wrong password issues nothing and starts the wait for everybody.
+            let before = store.clients()?.len()
+            assert app.call(remote_enter("wrong-password")).status == 401
+            assert app.call(remote_enter("right-password")).status == 429
+            assert store.clients()?.len() == before
+
+            let _ = store.remove(id, true)?
+            assert app.call(remote_window(session, key)).status == 401
+            assert app.call(session.clone().host("localhost:4321").bearer(key).header("cookie","gate=pass")).status == 401
+        }
+    }
+}

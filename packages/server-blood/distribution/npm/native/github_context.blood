@@ -1,0 +1,69 @@
+namespace core
+
+pub fn gh_pull_context(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.closure("github.contextParts", c.arg(0))? }
+
+// Start all reads before awaiting any of them. The first rejection in
+// argument order wins, even when later promises reject sooner.
+pub fn gh_context_parts(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let client = c.get(input, "octokit")?
+    let route = c.get(input, "route")?
+    let number = c.get(input, "number")?
+    let identity = c.get(input, "identity")?
+    let requested = c.get(input, "requestedReviewers")?
+    let checks = c.get(input, "readChecks")?
+    let diff = c.get(input, "readDiff")?
+    let pending: Vec<u64> = []
+    for method in ["listComments", "listReviewComments", "listFiles"] {
+        let issue = method == "listComments"
+        let service = c.get(c.get(client, "rest")?, if issue { "issues" } else { "pulls" })?
+        let query = gh_identity(c, route)?
+        c.set(query, if issue { "issue_number" } else { "pull_number" }, number)?
+        c.set(query, "per_page", c.number(100.0)?)?
+        let frame = core.napi.js_list(c.env, [c.receiver(), c.string(method)?, identity])?
+        let response = c.method(service, method, [query])?
+        pending.push(c.method(response, "then", [c.closure("github.contextRows", frame)?])?)
+    }
+    pending.push(c.call(checks, c.undefined(), [])?)
+    pending.push(c.call(diff, c.undefined(), [])?)
+    pending.push(c.method(c.receiver(), "readReviewContext", [client, route, number, requested, identity])?)
+    let promise = core.napi.js_global(c.env, "Promise")?
+    let settled = c.method(promise, "allSettled", [core.napi.js_list(c.env, pending)?])?
+    c.method(settled, "then", [c.closure("github.contextSettled", c.undefined())?])?
+}
+
+pub fn gh_context_rows(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = gh_saved(c, 0)?
+    let method = c.text(gh_saved(c, 1)?)?
+    let identity = gh_saved(c, 2)?
+    let list = gh_field(c, c.arg(0), "data")?
+    if !gh_array(c, list)? {
+        let kind = if method == "listComments" { "issue comment" } else if method == "listFiles" { "pull request file" } else { "review comment" }
+        gh_invalid(c, "GitHub returned an invalid $kind list")?
+    }
+    let rows: Vec<u64> = []
+    for entry in gh_values(c, list)? {
+        if method == "listComments" {
+            let comment = c.method(deps, "requireGitHubComment", [entry, c.string("GitHub returned an invalid issue comment")?])?
+            rows.push(c.method(deps, "mapComment", [comment, identity])?)
+        } else if method == "listFiles" {
+            let file = c.method(deps, "requireGitHubPullFile", [entry])?
+            rows.push(c.method(deps, "mapFile", [file])?)
+        } else {
+            let review = c.method(deps, "requireGitHubReviewComment", [entry])?
+            rows.push(c.method(deps, "mapReviewComment", [review, identity])?)
+        }
+    }
+    core.napi.js_list(c.env, rows)?
+}
+
+pub fn gh_context_settled(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    let keys = ["issueComments", "reviewComments", "files", "checks", "diff", "reviewFields"]
+    for i in 0..keys.len() {
+        let read = core.napi.js_at(c.env, c.arg(0), i.to_u32())?
+        if core.napi.js_is(c.env, c.get(read, "status")?, "rejected")? { core.napi.js_throw(c.env, c.get(read, "reason")?)? }
+        c.set(out, keys[i], c.get(read, "value")?)?
+    }
+    out
+}

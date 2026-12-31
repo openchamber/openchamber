@@ -1,0 +1,93 @@
+namespace server
+
+// One authorized job per generation. The host owns the verified v1_0 bundle.
+priv struct KokoroRequest {
+    generation: u64,
+    text: str,
+    speaker: Option<i64> = .None,
+    speed: f64 = 1.0,
+    pitch: f64 = 1.0,
+}
+
+priv struct KokoroAudio {
+    samples: Vec<f32>,
+    rate: u64,
+}
+
+@derive(Copy)
+priv enum KokoroOpen { MissingModel, Unavailable, Ready(u64) }
+priv enum KokoroResult { Invalid, MissingModel, Unavailable, Cancelled, Failed, Wav(Vec<u8>) }
+
+// A lease keeps the model alive through generate, even after cancellation.
+priv service KokoroHost {
+    fn current(generation: u64) -> bool;
+    fn acquire(generation: u64) -> KokoroOpen;
+    fn generate(lease: u64, text: str, speaker: u64, language: str) -> Option<KokoroAudio>;
+    fn release(lease: u64);
+}
+
+priv shareable extern service KokoroPcm {
+    fn render(samples: [f32], rate: u64, speed: f64, pitch: f64, mut wav: [u8]) -> u64 = "oc_kokoro_render"
+}
+
+priv fn kokoro_speaker(requested: Option<i64>) -> u64 {
+    let id = requested ?? 0
+    if id < 0 || id >= 54 { return 3 }
+    id.to_u64()
+}
+
+priv fn kokoro_language(id: u64) -> str {
+    if id < 20 { return "en-us" }
+    if id < 28 { return "en" }
+    if id < 30 || id == 53 { return "es" }
+    if id == 30 { return "fr" }
+    if id < 35 { return "hi" }
+    if id < 37 { return "it" }
+    if id < 42 { return "ja" }
+    if id < 45 { return "pt-br" }
+    "zh"
+}
+
+// Match ECMAScript String.trim: remove BOM at the edges but retain NEL.
+priv fn kokoro_trim(value: str) -> str {
+    let start = value.len()
+    let end: u64 = 0
+    let offset: u64 = 0
+    for c in value.chars() {
+        let next = offset + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if c != 0xfeff && (c == 0x85 || !std.text.is_whitespace(c)) {
+            if start == value.len() { start = offset }
+            end = next
+        }
+        offset = next
+    }
+    if start >= end { return "" }
+    value[start..end].clone()
+}
+
+priv fn kokoro_synthesize(job: KokoroRequest) -> KokoroResult needs { KokoroHost, KokoroPcm } {
+    let text = kokoro_trim(job.text)
+    if job.generation == 0 || text.is_empty() || text.contains("\0") { return .Invalid }
+    if !KokoroHost.current(job.generation) { return .Cancelled }
+    let lease = match KokoroHost.acquire(job.generation) {
+        .MissingModel => return .MissingModel,
+        .Unavailable => return .Unavailable,
+        .Ready(handle) => handle,
+    }
+    defer { KokoroHost.release(lease) }
+    if !KokoroHost.current(job.generation) { return .Cancelled }
+    let speaker = kokoro_speaker(job.speaker)
+    let result = KokoroHost.generate(lease, text, speaker, kokoro_language(speaker))
+    if !KokoroHost.current(job.generation) { return .Cancelled }
+    let .Some(audio) = result else { return .Failed }
+    let rate: u64 = if audio.rate == 0 { 24000 } else { audio.rate }
+    if rate > 192000 || audio.samples.len() > 14400000 { return .Failed }
+    let n = if audio.samples.is_empty() { (rate + 2) / 5 } else { audio.samples.len() }
+    let cap = 44 + 4 * n
+    let wav = std.bytes.Bytes.zeroed(cap)
+    let size = KokoroPcm.render(audio.samples.view_of(), rate, job.speed, job.pitch, mut wav.slice_mut(0, cap))
+    if !KokoroHost.current(job.generation) { return .Cancelled }
+    if size < 46 || size > cap { return .Failed }
+    let bytes = std.bytes.Bytes.into_vec(move wav)
+    .Wav(bytes.slice(0, size))
+}

@@ -1,0 +1,208 @@
+namespace occapabilities
+
+@derive(std.Json)
+pub struct Workflows {
+    pub enabled: bool = true,
+    pub autoApprove: Option<str> = .None,
+    pub webhooksReadOnly: bool = false,
+}
+
+// Keep this allowlist independent of the file schema. In particular neither
+// parse failures nor relay and Jev pins may contain a public credential.
+@derive(std.Json)
+pub struct Policy {
+    pub enterpriseMode: bool = false,
+    pub source: Option<str> = .None,
+    pub organization: Option<str> = .None,
+    pub policyError: Option<str> = .None,
+    pub networkAccessBlocked: bool = false,
+    pub devicesBlocked: bool = false,
+    pub opencodeBinary: Option<str> = .None,
+    pub permissionModes: Option<Vec<str>> = .None,
+    pub permissionDefaultMode: Option<str> = .None,
+    pub workflows: Workflows,
+    pub remoteMachines: bool = false,
+    pub remoteMachineFiles: bool = false,
+    pub doNotTrack: bool = false,
+    pub skipOnboarding: bool = false,
+}
+
+@derive(Copy)
+pub struct PolicyEnv {
+    priv enterprise: bool,
+    priv sync: bool,
+    priv secrets: bool,
+    priv network: bool,
+    priv machines: bool,
+    priv files: bool,
+    priv relay: bool,
+    priv dnt: bool,
+    priv skip: bool,
+}
+
+priv fn flag(name: str) -> bool needs { std.sys.Env } {
+    let value = std.text.ascii_lower_str(trim(std.sys.Env.var(name) ?? ""))
+    value == "true" || value == "1"
+}
+
+pub fn PolicyEnv.capture() -> PolicyEnv needs { std.sys.Env, Idna } {
+    let dnt = std.text.ascii_lower_str(trim(std.sys.Env.var("DO_NOT_TRACK") ?? ""))
+    let skip = std.sys.Env.var("OPENCHAMBER_SKIP_ONBOARDING") ?? ""
+    let dev = std.sys.Env.var("OPENCHAMBER_ALLOW_DEV_ORIGINS") == .Some("1") ||
+        std.sys.Env.var("OPENCHAMBER_ELECTRON_DEV") == .Some("1")
+    PolicyEnv {
+        enterprise: flag("OPENCHAMBER_ENTERPRISE_MODE"),
+        sync: flag("OPENCHAMBER_ALLOW_ACCOUNT_SYNC"),
+        secrets: flag("OPENCHAMBER_ALLOW_ACCOUNT_SYNC_SECRETS"),
+        network: flag("OPENCHAMBER_ALLOW_NETWORK_ACCESS"),
+        machines: flag("OPENCHAMBER_ALLOW_REMOTE_MACHINES"),
+        files: flag("OPENCHAMBER_ALLOW_REMOTE_MACHINE_FILES"),
+        relay: relay_valid(trim(std.sys.Env.var("OPENCHAMBER_RELAY_URL") ?? "")),
+        dnt: !dnt.is_empty() && dnt != "0" && dnt != "false",
+        skip: skip == "1" || (dev && skip != "0"),
+    }
+}
+
+priv fn closed(env: PolicyEnv, message: str) -> Policy {
+    Policy {
+        enterpriseMode: true, source: .Some("policy-file"), policyError: .Some(message.clone()),
+        networkAccessBlocked: true, devicesBlocked: true, permissionModes: .Some(["ask"]),
+        permissionDefaultMode: .Some("ask"), doNotTrack: env.dnt, skipOnboarding: env.skip,
+        workflows: Workflows { enabled: false, autoApprove: .Some("never"), webhooksReadOnly: true },
+    }
+}
+
+priv fn text(value: std.json.Value) -> Option<str> fails { Invalid } {
+    let s = trim(value.as_str() ?? fail .Shape)
+    if s.is_empty() { return .None }
+    .Some(move s)
+}
+
+priv fn boolean(v: std.json.Value, key: str) -> Option<bool> fails { Invalid } {
+    let .Some(value) = v.get_view(key) else { return .None }
+    .Some(value.as_bool() ?? fail .Shape)
+}
+
+priv fn optional(v: std.json.Value, key: str) -> Option<str> fails { Invalid } {
+    let .Some(value) = v.get_view(key) else { return .None }
+    text(value)?
+}
+
+priv fn validate_private(v: std.json.Value) fails { Invalid } {
+    for key in ["allowWebhooks", "allowLocalExtensions", "hideBuiltinSkillCatalogs",
+        "desktopBackgroundServer", "accountSync", "accountSyncSecrets"] {
+        let _ = boolean(v, key)?
+    }
+    if v.get_view("allowedExtensions") is .Some(list) {
+        if !list.is_array() || list.len() > 200 { fail .Shape }
+        for i in 0..list.len() {
+            if text(list.at(i) ?? .Null)?.is_none() { fail .Shape }
+        }
+    }
+    if v.get_view("jev") is .Some(jev) {
+        if !jev.is_object() { fail .Shape }
+        let url = optional(jev, "url")?
+        for key in ["model", "apiKey", "format"] {
+            if optional(jev, key)?.is_some() && url.is_none() { fail .Shape }
+        }
+    }
+}
+
+priv fn workflows(v: std.json.Value) -> Workflows fails { Invalid } {
+    let .Some(w) = v.get_view("workflows") else { return Workflows {} }
+    if !w.is_object() { fail .Shape }
+    let result = Workflows {
+        enabled: boolean(w, "enabled")? ?? true,
+        webhooksReadOnly: boolean(w, "webhooksReadOnly")? ?? false,
+    }
+    if w.get_view("autoApprove") is .Some(value) {
+        let mode = value.as_str() ?? fail .Shape
+        if mode != "never" && mode != "leads" && mode != "always" { fail .Shape }
+        result.autoApprove = .Some(move mode)
+    }
+    result
+}
+
+priv fn permissions(v: std.json.Value, mut p: Policy) fails { Invalid } {
+    let all: Vec<str> = ["ask", "safety", "auto"]
+    let modes: Vec<str> = ["ask"]
+    if v.get_view("permissionModes") is .Some(list) {
+        if !list.is_array() || list.len() == 0 { fail .Shape }
+        let seen: Vec<str> = []
+        for i in 0..list.len() {
+            let mode = (list.at(i) ?? .Null).as_str() ?? fail .Shape
+            if !all.contains(mode) { fail .Shape }
+            if !seen.contains(mode) { seen.push(move mode) }
+        }
+        for name in all {
+            if name != "ask" && seen.contains(name) { modes.push(name.clone()) }
+        }
+        p.permissionModes = .Some(modes.clone())
+    }
+    if v.get_view("permissionDefaultMode") is .Some(value) {
+        let mode = value.as_str() ?? fail .Shape
+        if !all.contains(mode) || (p.permissionModes.is_some() && !modes.contains(mode)) { fail .Shape }
+        p.permissionDefaultMode = .Some(move mode)
+    }
+}
+
+priv fn resolve(v: std.json.Value, env: PolicyEnv) -> Policy needs { Idna } fails { Invalid } {
+    if !v.is_object() { fail .Shape }
+    validate_private(v)?
+    let managed = boolean(v, "enterpriseMode")? ?? false
+    let on = managed || env.enterprise
+    let network = boolean(v, "allowNetworkAccess")? ?? (!managed && env.network)
+    let machines = boolean(v, "remoteMachines")? ?? (!managed && (!on || env.machines))
+    let files = boolean(v, "remoteMachineFiles")? ?? (!managed && (!on || env.files))
+    let relay = match optional(v, "relayUrl")? {
+        .Some(url) => relay_valid(url),
+        .None => !managed && env.relay,
+    }
+    let result = Policy {
+        enterpriseMode: on, organization: optional(v, "organization")?,
+        opencodeBinary: optional(v, "opencodeBinary")?, workflows: workflows(v)?,
+        networkAccessBlocked: on && !network, devicesBlocked: on && !network && !relay,
+        remoteMachines: machines, remoteMachineFiles: machines && files,
+        doNotTrack: env.dnt, skipOnboarding: env.skip,
+    }
+    if on { result.source = .Some(if managed { "policy-file" } else { "environment" }) }
+    permissions(v, mut result)?
+    result
+}
+
+// These flags belong to the private Account owner, outside public Policy JSON.
+pub struct AccountPolicy {
+    pub policy: Policy,
+    pub accountSync: bool = false,
+    pub accountSyncSecrets: bool = false,
+}
+
+priv fn read_policy(path: str, env: PolicyEnv) -> Policy needs { std.sys.Fs, Idna } {
+    read_account_policy(path, env).policy
+}
+
+// The administrator's classifier endpoint. It holds a key, so it has no JSON
+// form and stays outside Policy.
+pub struct ClassifierPin {
+    pub url: str = ""
+    pub model: str = ""
+    pub key: str = ""
+    pub format: str = ""
+}
+
+pub struct ClassifierPolicy {
+    pub enterprise: bool
+    pub pin: Option<ClassifierPin> = .None
+}
+
+/// The environment's pin, captured once from the host at start.
+pub fn ClassifierPin.capture() -> ClassifierPin needs { std.sys.Env } {
+    ClassifierPin {
+        url: trim(std.sys.Env.var("OPENCHAMBER_JEV_URL") ?? ""), model: trim(std.sys.Env.var("OPENCHAMBER_JEV_MODEL") ?? ""),
+        key: trim(std.sys.Env.var("OPENCHAMBER_JEV_API_KEY") ?? ""), format: trim(std.sys.Env.var("OPENCHAMBER_JEV_FORMAT") ?? ""),
+    }
+}
+
+pub fn policy() -> Policy needs { std.sys.Fs, std.sys.Env, Idna } {
+    PolicyEnv.capture().policy()
+}

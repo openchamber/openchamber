@@ -1,0 +1,619 @@
+namespace wfhost
+
+// Evaluation of {kind:"each"} nodes and of the two rows that change a local
+// collection. A Set is a flat :array: of values. A Map alternates keys and
+// values in the same encoding, so undefined and NaN survive a pause.
+
+priv fn special_value(raw: str) -> bool {
+    raw == "" || raw == "NaN" || raw == "Infinity" || raw == "-Infinity"
+}
+
+// Name the callee like the guest does, or not at all.
+priv fn each_callee(node: std.json.Value, source: str) -> str {
+    let kind = text(node,"kind")
+    if kind == "chain" || kind == "builtin" { return node_name(node) ?? "" }
+    if kind == "ref" {
+        let name = if source != "" { source.clone() } else { text(node,"name") }
+        if name.starts_with(":") { return "" }
+        let path = field(node,"path")
+        for i in 0..path.len() {
+            let key = (path.at(i) ?? return "").as_str() ?? return ""
+            if key == "" || syntax_digit(key.byte(0)) { return "" }
+            name.push(".$key")
+        }
+        return move name
+    }
+    let method = if kind == "map" { "map" } else { text(node,"method") }
+    if kind != "map" && (kind != "each" || !callback_method(method)) { return "" }
+    let base = each_callee(field(node,"items").at(0) ?? return "",text(node,"source"))
+    if base == "" { "" } else { "$base.$method(...)" }
+}
+
+priv fn callee_failure(receiver: std.json.Value, source: str, method: str) -> Failure {
+    let base = each_callee(receiver,source)
+    if base == "" { return .Reject("TypeError: The called value is not a function.") }
+    .Reject("TypeError: $base.$method is not a function.")
+}
+
+priv fn not_callable(receiver: std.json.Value, method: str) -> Failure { callee_failure(receiver,"",method) }
+
+// Elements of an array value, or None for anything else.
+priv fn collection_items(raw: str) -> Option<Vec<str>> fails { Failure } {
+    if raw.starts_with(":array:") { return .Some(local_items(raw)?) }
+    if !raw.starts_with("[") { return .None }
+    let value = std.json.Value.parse(raw) ?? fail .Channel
+    let items: Vec<str> = []
+    for i in 0..value.len() { items.push(element(value.at(i) ?? fail .Channel)) }
+    .Some(move items)
+}
+
+// Synchronous iteration without the element limit of a loop header.
+priv fn iterated(raw: str, reason: str) -> Vec<str> fails { Failure } {
+    if collection_items(raw)? is .Some(items) { return items.clone() }
+    if !raw.starts_with("\"") { fail .Reject(reason.clone()) }
+    let s = as_js(raw)?
+    let items: Vec<str> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let end = i+width(s.byte(i))
+        items.push(q(s[i..end]))
+        i = end
+    }
+    move items
+}
+
+priv fn described(raw: str) -> str {
+    let kind = js_type(raw)
+    if raw == "" || raw == "null" { return if raw == "" { "undefined" } else { "null" } }
+    if raw.starts_with(":array:") || raw.starts_with("[") { return "an array" }
+    if kind == "object" { "a data object" } else { "a $kind" }
+}
+
+priv fn array_parts(items: std.json.Value, state: Continuation, mut remaining: u64) -> Vec<str> needs { Nesting, std.sys.Clock } fails { Failure } {
+    let parts: Vec<str> = []
+    for i in 0..items.len() {
+        let item = items.at(i) ?? fail .Channel
+        if text(item,"kind") != "spread" {
+            parts.push(expr(item,state,mut remaining)?)
+            continue
+        }
+        let raw = eval_value(field(item,"items").at(0) ?? fail .Channel,state,mut remaining,true)?
+        for value in iterated(raw,"TypeError: Spread requires a synchronous iterable.")? { parts.push(value.clone()) }
+        if parts.len() > 65536 { fail .Reject("Workflow collection budget exceeded") }
+    }
+    move parts
+}
+
+// Alternating names and values of the own enumerable fields.
+priv fn field_pairs(raw: str) -> Vec<str> fails { Failure } {
+    let rows: Vec<str> = []
+    if collection_items(raw)? is .Some(items) {
+        for i in 0..items.len() {
+            rows.push("$i")
+            rows.push(items[i].clone())
+        }
+    } else if raw.starts_with("{") {
+        let value = std.json.Value.parse(raw) ?? fail .Channel
+        for key in js_order(keys(value)) {
+            rows.push(key.clone())
+            rows.push(element(field(value,key)))
+        }
+    } else if raw.starts_with("\"") {
+        // A string owns its UTF-16 indices. property() refuses to split a pair.
+        for i in 0..units(as_js(raw)?) {
+            rows.push("$i")
+            rows.push(property(raw,"$i")?)
+        }
+    }
+    move rows
+}
+
+priv fn fields_text(names: Vec<str>, fields: Map<str,str>) -> str needs { Nesting } fails { Failure } {
+    let parts: Vec<str> = []
+    for name in names {
+        let value = fields.get(name) ?? fail .Channel
+        put_field(mut parts,q(name),value)
+    }
+    js_inner(std.json.Value.parse("{${std.text.join(parts,",")}}") ?? fail .Channel)?
+}
+
+// A later field replaces a value and keeps the first position.
+priv fn spread_object(node: std.json.Value, state: Continuation, mut remaining: u64) -> str needs { Nesting, std.sys.Clock } fails { Failure } {
+    let items = field(node,"items")
+    let labels = field(node,"keys")
+    let names: Vec<str> = []
+    let fields: Map<str,str> = Map.new()
+    for i in 0..items.len() {
+        let item = items.at(i) ?? fail .Channel
+        let rows: Vec<str> = []
+        if text(item,"kind") == "spread" {
+            rows = field_pairs(eval_value(field(item,"items").at(0) ?? fail .Channel,state,mut remaining,true)?)?
+        } else {
+            rows.push((labels.at(i) ?? fail .Channel).as_str() ?? fail .Channel)
+            rows.push(expr(item,state,mut remaining)?)
+        }
+        for n in 0..rows.len()/2 {
+            let name = rows[n*2].clone()
+            if !safe_key(name) { fail .Reject("Workflow object key is not supported") }
+            if !fields.contains(name) { names.push(name.clone()) }
+            fields.insert(move name,rows[n*2+1].clone())
+        }
+    }
+    fields_text(names,fields)?
+}
+
+// Capture what a nested node reads from outside. Its own parameters are
+// bound later, and no name shadows another.
+priv fn each_captures(node: std.json.Value, state: Continuation, mut locals: Map<str,str>, params: Vec<str>) fails { Failure } {
+    let bound = params.clone()
+    for name in ["params","names"] {
+        let rows = field(node,name)
+        for i in 0..rows.len() { bound.push((rows.at(i) ?? fail .Channel).as_str() ?? fail .Channel) }
+    }
+    let parts = field(node,"parts")
+    for i in 0..parts.len() { bound.push(text(parts.at(i) ?? fail .Channel,"name")) }
+    for i in 0..parts.len() { map_captures(field(parts.at(i) ?? fail .Channel,"node"),state,mut locals,bound)? }
+    let items = field(node,"items")
+    for i in 0..items.len() { map_captures(items.at(i) ?? fail .Channel,state,mut locals,bound)? }
+}
+
+priv fn callback_scope(node: std.json.Value, state: Continuation) -> Continuation fails { Failure } {
+    let scope = Continuation { pc:0, seq:0, cursor:0, phase:"null", pending:"", locals:Map.new(), counts:Map.new() }
+    each_captures(node,state,mut scope.locals,[])?
+    move scope
+}
+
+priv fn fix_callback(node: std.json.Value, mut scope: Continuation) fails { Failure } {
+    let bound = std.json.decode<Vec<str>>(field(node,"params").encode()) ?? fail .Channel
+    let parts = field(node,"parts")
+    for i in 0..parts.len() { bound.push(text(parts.at(i) ?? fail .Channel,"name")) }
+    let room = PATH_ROOM
+    for i in 0..parts.len() { fix_paths(field(parts.at(i) ?? fail .Channel,"node"),mut scope,bound,mut room) }
+    fix_paths(field(node,"items").at(1) ?? fail .Channel,mut scope,bound,mut room)
+}
+
+priv fn bind_item_parts(mut state: Continuation, node: std.json.Value, mut remaining: u64) needs { Nesting, std.sys.Clock } fails { Failure } {
+    let parts = field(node,"parts")
+    for i in 0..parts.len() {
+        let part = parts.at(i) ?? fail .Channel
+        let value = eval_value(field(part,"node"),state,mut remaining,true)?
+        state.locals.insert(text(part,"name"),move value)
+    }
+}
+
+priv fn drop_item_parts(mut state: Continuation, node: std.json.Value) {
+    let parts = field(node,"parts")
+    for i in 0..parts.len() {
+        let part = parts.at(i) ?? continue
+        let _ = state.locals.remove(text(part,"name"))
+    }
+}
+
+priv fn call_back(node: std.json.Value, mut scope: Continuation, args: Vec<str>, mut remaining: u64) -> str needs { Nesting, std.sys.Clock } fails { Failure } {
+    let params = field(node,"params")
+    for i in 0..params.len() {
+        let name = (params.at(i) ?? fail .Channel).as_str() ?? fail .Channel
+        scope.locals.insert(move name,args.get(i) ?? fail .Channel)
+    }
+    bind_item_parts(mut scope,node,mut remaining)?
+    eval_value(field(node,"items").at(1) ?? fail .Channel,scope,mut remaining,true)?
+}
+
+// Results take the container form like the elements of a mapped array do.
+priv fn plain_value(raw: str) -> str needs { Nesting } fails { Failure } {
+    if raw.starts_with(":array:") { array_value(local_items(raw)?,false) } else { raw.clone() }
+}
+
+priv fn nullish_receiver(raw: str, method: str) fails { Failure } {
+    if raw == "" || raw == "null" {
+        fail .Reject("TypeError: Cannot read properties of ${as_js(raw)?} (reading '$method').")
+    }
+}
+
+priv fn each_value(node: std.json.Value, state: Continuation, mut remaining: u64, local: bool) -> str needs { Nesting, std.sys.Clock } fails { Failure } {
+    let method = text(node,"method")
+    if method == "undefined" { return "" }
+    if method == "array" { return array_value(array_parts(field(node,"items"),state,mut remaining)?,local) }
+    if method == "object" { return spread_object(node,state,mut remaining)? }
+    if method == "let" { return let_value(node,state,mut remaining,local)? }
+    if method == "position" {
+        // The header has already counted the element it just yielded.
+        let header = field(node,"loop").as_u64() ?? fail .Channel
+        let at = state.counts.get(":for:$header") ?? fail .Channel
+        if at == 0 { fail .Channel }
+        return "${at-1}"
+    }
+    if method.starts_with("group") { return group_value(node,method,state,mut remaining,local)? }
+    let items = field(node,"items")
+    let receiver = items.at(0) ?? fail .Channel
+    let raw = eval_value(receiver,state,mut remaining,true)?
+    if method == "isArray" { return std.json.encode(raw.starts_with(":array:") || raw.starts_with("[")) }
+    if method == "member" { return member_value(node,raw,local)? }
+    if method == "part" || method == "rest" {
+        let value = part_value(node,method,raw,state,mut remaining)?
+        return if local { move value } else { plain_value(value)? }
+    }
+    if method == "keys" {
+        let rows = field_pairs(raw)?
+        let names: Vec<str> = []
+        for i in 0..rows.len()/2 { names.push(q(rows[i*2])) }
+        return list(names)
+    }
+    if method == "from" { return array_value(from_values(node,raw,state,mut remaining)?,local) }
+    let shown = if method == "listed" { "forEach" } else { method.clone() }
+    nullish_receiver(raw,shown)?
+    let initial = if method.starts_with("reduce") && items.len() == 3 {
+        expr(items.at(2) ?? fail .Channel,state,mut remaining)?
+    } else { "" }
+    let elements = collection_items(raw)?
+    let input = elements ?? fail callee_failure(receiver,text(node,"source"),shown)
+    if method == "listed" { return array_value(input,local) }
+    if method == "entries" {
+        let rows: Vec<str> = []
+        for i in 0..input.len() { rows.push("[$i,${nested(input[i])}]") }
+        return list(rows)
+    }
+    if input.len() > 1024 { fail .Reject("Workflow map item budget exceeded") }
+    if method == "sort" || method == "toSorted" {
+        return array_value(sorted_values(node,input,state,mut remaining)?,local)
+    }
+    let scope = callback_scope(node,state)?
+    if input.len() > 1 { fix_callback(node,mut scope)? }
+    if method.starts_with("reduce") {
+        return reduced_value(node,method,input,items.len() == 3,initial,mut scope,mut remaining)?
+    }
+    let whole = if field(node,"params").len() == 3 { array_value(input,true) } else { "" }
+    let backwards = method.starts_with("findLast")
+    let output: Vec<str> = []
+    for n in 0..input.len() {
+        let i = if backwards { input.len()-1-n } else { n }
+        let args: Vec<str> = [input[i].clone(),"$i",whole.clone()]
+        let value = call_back(node,mut scope,args,mut remaining)?
+        if method == "map" {
+            output.push(plain_value(value)?)
+            continue
+        }
+        if method == "flatMap" {
+            if collection_items(value)? is .Some(rows) { for row in rows { output.push(row.clone()) } }
+            else { output.push(move value) }
+            if output.len() > 65536 { fail .Reject("Workflow collection budget exceeded") }
+            continue
+        }
+        // Do not hand an :array: to truthy(). Every array is true.
+        let yes = value.starts_with(":array:") || truthy(value)?
+        if method == "filter" { if yes { output.push(input[i].clone()) } }
+        else if method == "some" { if yes { return "true" } }
+        else if method == "every" { if !yes { return "false" } }
+        else if yes { return if method.ends_with("Index") { "$i" } else { input[i].clone() } }
+    }
+    match method {
+        "some" => "false",
+        "every" => "true",
+        "find" | "findLast" => "",
+        "findIndex" | "findLastIndex" => "-1",
+        "map" | "filter" | "flatMap" => array_value(output,local),
+        _ => fail .Channel,
+    }
+}
+
+priv fn reduced_value(node: std.json.Value, method: str, input: Vec<str>, seeded: bool, initial: str,
+    mut scope: Continuation, mut remaining: u64) -> str needs { Nesting, std.sys.Clock } fails { Failure } {
+    let backwards = method == "reduceRight"
+    let result = initial.clone()
+    let start: u64 = if seeded { 0 } else { 1 }
+    if !seeded {
+        if input.is_empty() { fail .Reject("TypeError: Array.$method of an empty array with no initial value.") }
+        result = input[if backwards { input.len()-1 } else { 0 }].clone()
+    }
+    let whole = if field(node,"params").len() == 4 { array_value(input,true) } else { "" }
+    for n in start..input.len() {
+        let i = if backwards { input.len()-1-n } else { n }
+        let args: Vec<str> = [result.clone(),input[i].clone(),"$i",whole.clone()]
+        result = plain_value(call_back(node,mut scope,args,mut remaining)?)?
+    }
+    move result
+}
+
+priv fn let_value(node: std.json.Value, state: Continuation, mut remaining: u64, local: bool) -> str needs { Nesting, std.sys.Clock } fails { Failure } {
+    let scope = callback_scope(node,state)?
+    let names = field(node,"names")
+    let items = field(node,"items")
+    if items.len() != names.len()+1 { fail .Channel }
+    for i in 0..names.len() {
+        let value = eval_value(items.at(i) ?? fail .Channel,scope,mut remaining,true)?
+        scope.locals.insert((names.at(i) ?? fail .Channel).as_str() ?? fail .Channel,move value)
+    }
+    eval_value(items.at(names.len()) ?? fail .Channel,scope,mut remaining,local)?
+}
+
+priv fn member_value(node: std.json.Value, first: str, local: bool) -> str needs { Nesting } fails { Failure } {
+    let raw = first.clone()
+    let path = field(node,"path")
+    let optional = field(node,"optional")
+    let next: u64 = 0
+    for i in 0..path.len() {
+        if next < optional.len() && (optional.at(next) ?? fail .Channel).as_u64() == .Some(i) {
+            if raw == "" || raw == "null" { return "" }
+            next += 1
+        }
+        raw = property(raw,(path.at(i) ?? fail .Channel).as_str() ?? fail .Channel)?
+    }
+    if local { move raw } else { plain_value(raw)? }
+}
+
+priv fn part_value(node: std.json.Value, method: str, raw: str, state: Continuation, mut remaining: u64) -> str needs { Nesting, std.sys.Clock } fails { Failure } {
+    let array = text(node,"shape") == "array"
+    let rows: Vec<str> = []
+    if array { rows = iterated(raw,"TypeError: Array destructuring requires a supported iterable value.")? }
+    else if raw == "" || raw == "null" {
+        let shown = as_js(raw)?
+        fail .Reject("TypeError: Cannot destructure $shown as it is $shown.")
+    }
+    if method == "rest" {
+        let from = field(node,"from").as_u64() ?? fail .Channel
+        if array { return array_value(if from < rows.len() { rows.slice(from,rows.len()) } else { [] },true) }
+        let omit = std.json.decode<Vec<str>>(field(node,"omit").encode()) ?? fail .Channel
+        let fields = field_pairs(raw)?
+        let names: Vec<str> = []
+        let values: Map<str,str> = Map.new()
+        for i in 0..fields.len()/2 {
+            let name = fields[i*2].clone()
+            if omit.contains(name) { continue }
+            names.push(name.clone())
+            values.insert(move name,fields[i*2+1].clone())
+        }
+        return fields_text(names,values)?
+    }
+    let key = text(node,"key")
+    let value = if array { rows.get(std.num.parse_u64(key) ?? fail .Channel) ?? "" } else { property(raw,key)? }
+    let items = field(node,"items")
+    // Only undefined takes the default. An explicit null stays.
+    if value != "" || items.len() < 2 { return move value }
+    eval_value(items.at(1) ?? fail .Channel,state,mut remaining,true)?
+}
+
+priv fn from_values(node: std.json.Value, raw: str, state: Continuation, mut remaining: u64) -> Vec<str> needs { Nesting, std.sys.Clock } fails { Failure } {
+    let input: Vec<str> = []
+    if raw.starts_with("{") {
+        // An array-like. A missing or invalid length counts as zero.
+        let size = numeric(property(raw,"length")?) ?? 0.0
+        if size == size && size > 0.0 {
+            if size > 1024.0 { fail .Reject("Workflow map item budget exceeded") }
+            for i in 0..size.to_u64() { input.push(property(raw,"$i")?) }
+        }
+    } else {
+        input = iterated(raw,"TypeError: Array.from expects an iterable or array-like value, received ${described(raw)}.")?
+    }
+    if field(node,"items").len() == 1 { return move input }
+    if input.len() > 1024 { fail .Reject("Workflow map item budget exceeded") }
+    let scope = callback_scope(node,state)?
+    let output: Vec<str> = []
+    for i in 0..input.len() {
+        output.push(plain_value(call_back(node,mut scope,[input[i].clone(),"$i"],mut remaining)?)?)
+    }
+    move output
+}
+
+// The guest's default order differs from JavaScript on purpose: an array of
+// numbers sorts by value. Everything else compares as text.
+priv fn sorted_values(node: std.json.Value, input: Vec<str>, state: Continuation, mut remaining: u64) -> Vec<str> needs { Nesting, std.sys.Clock } fails { Failure } {
+    let defined: Vec<str> = []
+    for value in input { if value != "" { defined.push(value.clone()) } }
+    let compared = field(node,"items").len() == 2
+    let labels: Vec<str> = []
+    let numbers = true
+    if !compared {
+        for value in defined {
+            if js_type(value) != "number" { numbers = false }
+            if value.starts_with("{") && defined.len() > 1 {
+                let name = text(node,"method")
+                fail .Reject("TypeError: $name without a comparator needs numbers or strings; pass a comparator for objects, e.g. (a, b) => a.age - b.age")
+            }
+        }
+        for value in defined { labels.push(if numbers { value.clone() } else { as_js(value)? }) }
+    }
+    let scope = if compared { callback_scope(node,state)? }
+        else { Continuation { pc:0, seq:0, cursor:0, phase:"null", pending:"", locals:Map.new(), counts:Map.new() } }
+    let order: Vec<u64> = []
+    for i in 0..defined.len() { order.push(i) }
+    let sorted = merge_order(order,node,defined,labels,numbers,mut scope,mut remaining)?
+    let output: Vec<str> = []
+    for i in sorted { output.push(defined[i].clone()) }
+    for _ in defined.len()..input.len() { output.push("") }
+    move output
+}
+
+// Compare in the guest's order: left half, right half, then the merge. An
+// inconsistent comparator then gives the same result.
+priv fn merge_order(order: Vec<u64>, node: std.json.Value, values: Vec<str>, labels: Vec<str>, numbers: bool,
+    mut scope: Continuation, mut remaining: u64) -> Vec<u64> needs { Nesting, std.sys.Clock } fails { Failure } {
+    if order.len() < 2 { return order.clone() }
+    let middle = order.len()/2
+    let left = merge_order(order.slice(0,middle),node,values,labels,numbers,mut scope,mut remaining)?
+    let right = merge_order(order.slice(middle,order.len()),node,values,labels,numbers,mut scope,mut remaining)?
+    let merged: Vec<u64> = []
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < left.len() && j < right.len() {
+        let a = left[i]
+        let b = right[j]
+        let first = if labels.is_empty() {
+            not_after(call_back(node,mut scope,[values[a].clone(),values[b].clone()],mut remaining)?)?
+        } else if numbers { number_first(labels[a],labels[b])? }
+        else { !js_less(labels[b],labels[a]) }
+        if first {
+            merged.push(a)
+            i += 1
+        } else {
+            merged.push(b)
+            j += 1
+        }
+    }
+    while i < left.len() {
+        merged.push(left[i])
+        i += 1
+    }
+    while j < right.len() {
+        merged.push(right[j])
+        j += 1
+    }
+    move merged
+}
+
+// NaN counts as equal, which keeps the sort stable.
+priv fn not_after(raw: str) -> bool needs { Nesting } fails { Failure } {
+    if raw == "Infinity" { return false }
+    if raw == "-Infinity" { return true }
+    let n = numeric(plain_value(raw)?) ?? return true
+    n <= 0.0 || n != n
+}
+
+priv fn number_first(a: str, b: str) -> bool fails { Failure } {
+    if b == "NaN" || a == "-Infinity" || b == "Infinity" { return true }
+    if a == "NaN" || b == "-Infinity" || a == "Infinity" { return false }
+    let x = std.num.parse_f64(a) ?? fail .Channel
+    let y = std.num.parse_f64(b) ?? fail .Channel
+    x <= y
+}
+
+// SameValueZero over the private encoding. Two containers with equal JSON may
+// or may not be one object, so stop instead of guessing.
+priv fn find_entry(items: Vec<str>, step: u64, key: str) -> Option<u64> fails { Failure } {
+    for i in 0..items.len()/step {
+        if items[i*step] != key { continue }
+        if key.starts_with("{") || key.starts_with("[") {
+            fail .Reject("A native workflow cannot tell two equal objects apart")
+        }
+        return .Some(i*step)
+    }
+    .None
+}
+
+priv fn insert_entry(mut items: Vec<str>, map: bool, key: str, value: str) fails { Failure } {
+    let found = find_entry(items,if map { 2 } else { 1 },key)?
+    if found is .Some(at) {
+        if map { items[at+1] = value.clone() }
+        return
+    }
+    if items.len() >= 8192 { fail .Reject("Workflow collection budget exceeded") }
+    items.push(key.clone())
+    if map { items.push(value.clone()) }
+}
+
+// In a checkpoint of an older native VM a nested array holds null where the
+// program put undefined or NaN. Only data from the host or from
+// Object.entries() is known to hold a real null.
+priv fn exact_pairs(node: std.json.Value) -> bool {
+    text(node,"kind") == "ref" && text(node,"name") == "args" ||
+        text(node,"kind") == "builtin" && text(node,"name") == "Object.entries"
+}
+
+priv fn check_pair(row: str) fails { Failure } {
+    if !row.starts_with("[") && !row.starts_with("{") { return }
+    if property(row,"0")? == "null" || property(row,"1")? == "null" {
+        fail .Reject("Workflow entry requires the isolated JavaScript engine")
+    }
+}
+
+priv fn group_items(raw: str) -> Vec<str> fails { Failure } {
+    if !raw.starts_with(":array:") { fail .Channel }
+    local_items(raw)?
+}
+
+priv fn group_value(node: std.json.Value, method: str, state: Continuation, mut remaining: u64, local: bool) -> str needs { Nesting, std.sys.Clock } fails { Failure } {
+    let items = field(node,"items")
+    let map = field(node,"map") is .Bool(true)
+    let step: u64 = if map { 2 } else { 1 }
+    let raw = if items.len() > 0 { eval_value(items.at(0) ?? fail .Channel,state,mut remaining,true)? } else { "" }
+    if method == "group" {
+        let entries: Vec<str> = []
+        if raw != "" && raw != "null" {
+            let exact = exact_pairs(items.at(0) ?? fail .Channel)
+            let reason = "TypeError: for...of requires an iterable value, received ${described(raw)}."
+            for item in iterated(raw,reason)? {
+                if !map {
+                    insert_entry(mut entries,false,item,"")?
+                    continue
+                }
+                if !item.starts_with("[") && !item.starts_with("{") {
+                    fail .Reject("TypeError: new Map(...) expects [key, value] pairs as entry objects.")
+                }
+                if !exact { check_pair(item)? }
+                insert_entry(mut entries,true,property(item,"0")?,property(item,"1")?)?
+            }
+        }
+        return ":array:${std.json.encode(entries)}"
+    }
+    let entries = group_items(raw)?
+    if method == "groupSize" { return "${entries.len()/step}" }
+    if method == "groupList" {
+        let shown = text(node,"list")
+        let output: Vec<str> = []
+        for i in 0..entries.len()/step {
+            let key = entries[i*step].clone()
+            let value = entries[i*step+step-1].clone()
+            if shown == "entries" || shown == "self" && map { output.push("[${nested(key)},${nested(value)}]") }
+            else { output.push(if shown == "keys" { move key } else { move value }) }
+        }
+        return array_value(output,local)
+    }
+    let key = expr(items.at(1) ?? fail .Channel,state,mut remaining)?
+    let found = find_entry(entries,step,key)?
+    if method == "groupHas" { return std.json.encode(found.is_some()) }
+    if method != "groupGet" || !map { fail .Channel }
+    if found is .Some(at) { return entries[at+1].clone() }
+    ""
+}
+
+// push(...). The parser proved that nothing else can observe this array, so
+// extend its encoding in place instead of charging a copy of the whole.
+priv fn append_values(mut state: Continuation, item: std.json.Value, mut remaining: u64) -> str needs { Nesting, std.sys.Clock } fails { Failure } {
+    let values = array_parts(field(item,"args"),state,mut remaining)?
+    let name = text(item,"name")
+    let raw = state.locals.get(name) ?? fail .Channel
+    let special = raw.starts_with(":array:")
+    for value in values { if special_value(value) { special = true } }
+    let stored = ""
+    if special {
+        let known = collection_items(raw)?
+        let items = known ?? fail .Channel
+        for value in values { items.push(value.clone()) }
+        stored = array_value(items,true)
+    } else {
+        if !raw.starts_with("[") || !raw.ends_with("]") { fail .Channel }
+        stored = raw[0..raw.len()-1].clone()
+        for value in values {
+            if stored.len() > 1 { stored.push(",") }
+            stored.push(value)
+        }
+        stored.push("]")
+    }
+    if stored.len() > 16777216 { fail .Reject("Workflow value budget exceeded") }
+    state.locals.insert(move name,move stored)
+    ""
+}
+
+priv fn collect_values(mut state: Continuation, item: std.json.Value, mut remaining: u64) -> str needs { Nesting, std.sys.Clock } fails { Failure } {
+    let args = array_parts(field(item,"args"),state,mut remaining)?
+    let name = text(item,"name")
+    let method = text(item,"method")
+    let map = field(item,"map") is .Bool(true)
+    let entries = group_items(state.locals.get(name) ?? fail .Channel)?
+    if method == "clear" { entries = [] }
+    else if method == "delete" {
+        let step: u64 = if map { 2 } else { 1 }
+        let found = find_entry(entries,step,args.get(0) ?? fail .Channel)?
+        if found is .Some(at) {
+            let kept: Vec<str> = []
+            for i in 0..entries.len() { if i < at || i >= at+step { kept.push(entries[i].clone()) } }
+            entries = move kept
+        }
+    } else {
+        let value = if map { args.get(1) ?? fail .Channel } else { "" }
+        insert_entry(mut entries,map,args.get(0) ?? fail .Channel,value)?
+    }
+    let stored = ":array:${std.json.encode(entries)}"
+    if stored.len() > 16777216 { fail .Reject("Workflow value budget exceeded") }
+    state.locals.insert(move name,move stored)
+    ""
+}

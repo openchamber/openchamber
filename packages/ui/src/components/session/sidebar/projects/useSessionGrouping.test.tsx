@@ -462,7 +462,7 @@ describe('useSessionGrouping malformed hierarchy fallbacks', () => {
     ];
     const project = { id: 'workspace', normalizedPath: '/workspace' };
     const machineWorks = machineWorksOf(new Map([[island, {
-      id: island, name: 'island', state: 'complete', reach: 'online', route: 'ssh', serverId: null, slots: null, conflicts: 0,
+      id: island, name: 'island', state: 'complete', reach: 'online', route: 'ssh', serverId: null, slots: null, conflicts: 0, chatsRoots: [],
       projects: [
         { directory: machineRoot, path: '/home/me/app', name: 'app', identity: null, hubProjectDirectory: '/closed-clone', hubProjectDirectories: ['/workspace'], worktrees: [machineWorktree, `${machineRoot}/old`], worktreeDetails: [{ directory: machineWorktree, branch: 'fix', title: 'My fix' }], chosenWorktrees: [] },
         { directory: unmatchedCheckout, path: '/home/me/other', name: 'other', identity: null, hubProjectDirectory: null, hubProjectDirectories: [], worktrees: [], chosenWorktrees: [] },
@@ -523,6 +523,63 @@ describe('useSessionGrouping malformed hierarchy fallbacks', () => {
     ]);
     // The project's own Show more caps machine sessions like any other.
     expect(listed(buildSessionSidebarRowModel({ ...rowArgs, sessionBatchSize: 1 }).rows)).toEqual(['on-island @0 machine:island', 'show more']);
+  });
+
+  test('resolves worktree metadata for a child session living in another registered project worktree', () => {
+    const lead = session('lead');
+    const foreignChild = { ...session('foreign-child', 'lead'), directory: '/other/.wt/docs' };
+    const foreignWorktree: WorktreeMetadata = {
+      source: 'sdk', name: 'docs', path: '/other/.wt/docs', projectDirectory: '/other', branch: 'docs/refresh', label: 'docs/refresh',
+    };
+    const fixture = groupingFixture([lead, foreignChild]);
+    const state: BuildCapture = {};
+    const Harness = () => {
+      state.build = useSessionGrouping({
+        homeDirectory: null,
+        worktreeMetadata: new Map(),
+        pinnedSessionIds: new Set(),
+        sessionOrderRanks: new Map(),
+        gitBranches: new Map(),
+        isVSCode: false,
+        allWorktreeByPath: new Map([['/other/.wt/docs', { meta: foreignWorktree }]]),
+        ...fixture.authority,
+      }).buildGroupedSessions;
+      return null;
+    };
+    renderToStaticMarkup(<I18nProvider><Harness /></I18nProvider>);
+    const groups = state.build?.([lead], '/workspace', [], 'main', true) ?? [];
+    const childNode = groups.find((group) => group.isMain)?.sessions[0]?.children[0];
+    expect(childNode?.session.id).toBe('foreign-child');
+    expect(childNode?.worktree).toBe(foreignWorktree);
+  });
+
+  test('a session in a checkout registered inside a worktree does not take that worktree', () => {
+    const lead = session('lead');
+    const worker = { ...session('worker', 'lead'), directory: '/wt/feat/tools' };
+    const sameWorktree = { ...session('same', 'lead'), directory: '/wt/feat/src' };
+    const feat: WorktreeMetadata = { source: 'sdk', name: 'feat', path: '/wt/feat', projectDirectory: '/workspace', branch: 'feat', label: 'feat' };
+    const fixture = groupingFixture([lead, worker, sameWorktree]);
+    const state: BuildCapture = {};
+    const Harness = () => {
+      state.build = useSessionGrouping({
+        homeDirectory: null,
+        worktreeMetadata: new Map(),
+        pinnedSessionIds: new Set(),
+        sessionOrderRanks: new Map(),
+        gitBranches: new Map(),
+        isVSCode: false,
+        sessionOwners: new Map([
+          ['lead', { scopeDirectory: '/workspace' }], ['same', { scopeDirectory: '/wt/feat' }], ['worker', { scopeDirectory: '/wt/feat/tools' }],
+        ]),
+        allWorktreeByPath: new Map([['/wt/feat', { meta: feat }]]),
+        ...fixture.authority,
+      }).buildGroupedSessions;
+      return null;
+    };
+    renderToStaticMarkup(<I18nProvider><Harness /></I18nProvider>);
+    const groups = state.build?.([lead], '/workspace', [feat], 'main', true) ?? [];
+    const children = groups.find((group) => group.isMain)?.sessions[0]?.children ?? [];
+    expect(Object.fromEntries(children.map((child) => [child.session.id, child.worktree]))).toEqual({ worker: null, same: feat });
   });
 });
 

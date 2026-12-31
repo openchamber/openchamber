@@ -1,0 +1,12 @@
+/// HTTP HTML response helper backed by `pkg/html`'s canonical [[html.Html]] type.
+namespace http
+
+/// `status` answering with `body` as an HTML document (`text/html; charset=utf-8`).
+pub fn Response.html(status: u16, move body: html.Html) -> Response {
+    Response {
+        status,
+        content_type: "text/html; charset=utf-8",
+        headers: "",
+        body: .Text(body.into_str()),
+    }
+}

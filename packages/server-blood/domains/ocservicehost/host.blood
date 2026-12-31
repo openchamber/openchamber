@@ -1,0 +1,209 @@
+namespace ocservicehost
+
+pub struct Lease {
+    pub id: str,
+    pub revision: u64,
+    pub instance: u64,
+    pub port: u16,
+    pub token: str,
+}
+
+priv linear struct Running {
+    id: str,
+    instance: u64,
+    child: ocprocess.Child,
+}
+
+pub linear struct Host {
+    priv profile: str,
+    priv root: str,
+    priv authority: Option<Authority>,
+    priv revision: u64,
+    priv instance: u64,
+    priv children: Vec<Running>,
+}
+
+pub fn Host.new(profile: str, root: str) -> Host {
+    Host { profile: profile.clone(), root: root.clone(), authority: .None,
+        revision: 0, instance: 0, children: Vec.new_linear() }
+}
+
+priv fn retire(move item: Running) needs { std.sys.Process, std.os.Libc } {
+    let Running { id: _, instance: _, child } = move item
+    ocprocess.stop(move child)
+}
+
+priv fn stop(mut children: Vec<Running>, id: str) needs { std.sys.Process, std.os.Libc } {
+    let old = std.mem.replace(mut children,Vec.new_linear<Running>())
+    old.drain_with { move item =>
+        if id.is_empty() || item.id == id { retire(move item) }
+        else { children.push_linear(move item) }
+    }
+}
+
+pub fn Host.revoke(mut host: Host) needs { std.sys.Process, std.os.Libc } {
+    host.authority = .None
+    stop(mut host.children,"")
+}
+
+// Called only by the GuestOwner writer. Failed publications retire the old
+// authority too. A grant restored to its former bytes still gets a new epoch.
+pub fn Host.publish(mut host: Host, move a: Authority) -> bool needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+    host.revoke()
+    if a.profile != host.profile || a.root != host.root || host.revision == std.u64.MAX { return false }
+    host.revision += 1
+    for inst in mut a.installations { inst.row.revision = host.revision }
+    if resolve(a,host.revision).is_none() { return false }
+    host.authority = .Some(move a)
+    true
+}
+
+// The local writer holds the service mutex from retirement through publication.
+// Unchanged rows must match both their pins and effective store projection.
+pub fn Host.retire_local(mut host: Host, id: str) needs { std.sys.Process, std.os.Libc } {
+    stop(mut host.children,id)
+}
+
+priv fn scoped(mut host: Host, move a: Authority, id: str) -> bool needs { std.sys.Fs } {
+    if id.is_empty() || a.profile != host.profile || a.root != host.root || host.revision == std.u64.MAX { return false }
+    let .Some(old) = host.authority else { return false }
+    let next = host.revision + 1
+    let found = false
+    for inst in mut a.installations {
+        if inst.row.guest.id == id { inst.row.revision = next; found = true; continue }
+        inst.row.revision = 0
+        for before in old.installations {
+            if before.row.guest.id != inst.row.guest.id { continue }
+            inst.row.revision = before.row.revision
+            if std.json.encode(inst) != std.json.encode(before) { return false }
+            break
+        }
+        if inst.row.revision == 0 || inst.row.revision > host.revision { return false }
+    }
+    if !found {
+        for before in old.installations {
+            if before.row.guest.id == id { found = true; break }
+        }
+        if !found { return false }
+    }
+    let rows = resolve(a,next) ?? return false
+    for before in old.installations {
+        if before.row.guest.id == id { continue }
+        let same = false
+        for row in rows {
+            if row.guest.id == before.row.guest.id {
+                same = std.json.encode(row) == std.json.encode(before.row)
+                break
+            }
+        }
+        if !same { return false }
+    }
+    host.revision = next
+    host.authority = .Some(move a)
+    true
+}
+
+pub fn Host.publish_local(mut host: Host, move a: Authority, id: str) -> bool
+    needs { std.sys.Process, std.os.Libc, std.sys.Fs } {
+    host.retire_local(id)
+    if scoped(mut host,move a,id) { return true }
+    host.revoke()
+    false
+}
+
+pub fn Host.catalog(mut host: Host, profile: str, root: str) -> Option<Vec<Snapshot>> needs { std.sys.Fs } {
+    if profile != host.profile || root != host.root { return .None }
+    let .Some(a) = host.authority else { return .None }
+    let rows = resolve(a,host.revision)
+    if rows.is_none() { host.authority = .None }
+    move rows
+}
+
+priv fn authorized(mut host: Host, id: str, revision: u64) -> Option<Installation> needs { std.sys.Fs } {
+    let .Some(a) = host.authority else { return .None }
+    let rows = resolve(a,host.revision)
+    let .Some(current) = rows else { host.authority = .None; return .None }
+    for i in 0..current.len() {
+        if current[i].guest.id == id && current[i].revision == revision && eligible(current[i]) { return a.installations.get_cloned(i) }
+    }
+    .None
+}
+
+priv fn probe(port: u16, token: str) -> bool needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random } {
+    let request = http.ClientRequest.new(.Get,"http://127.0.0.1:$port/health")
+    if !token.is_empty() { request = request.with_bearer(token) ?? return false }
+    request = request.with_timeout(http.ClientTimeout { total_ms: 1500, headers_ms: 1500, idle_ms: 1500 })
+        .with_max_response_bytes(65536)
+    let cfg = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
+    let prep = cfg.prepare_request(request,.None,["127.0.0.1"]) ?? return false
+    let core = http.ClientReactorCore.open(cfg) ?? { prep.zeroize(); return false }
+    defer core.shutdown()
+    let started = std.sys.Clock.now()
+    let _ = core.submit_open(move prep,started)
+    let done = false
+    let ok = false
+    while !done && std.sys.Clock.now() - started < 1500000000 {
+        let _ = core.poll_once(.Some(20000000)) ?? return false
+        let events = core.take_events()
+        events.drain_with { move event =>
+            done = true
+            match move event {
+                .Opened { response, .. } => {
+                    let (code, _, body) = response.into_parts()
+                    ok = if token.is_empty() { code == 401 } else { code == 200 }
+                    let _ = core.submit_close(move body,true,std.sys.Clock.now())
+                }
+                .Closed { .. } | .OpenFailed { .. } | .ReadFailed { .. } | .ReadDone { .. } => ok = false,
+            }
+        }
+    }
+    ok
+}
+
+priv fn health(mut item: Running, revision: u64) -> Option<Lease>
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.os.Libc } {
+    if !(item.child.running() ?? false) { return .None }
+    let port = item.child.port()
+    let token = item.child.password()
+    if !probe(port,"") || !probe(port,token) || !(item.child.running() ?? false) { return .None }
+    .Some(Lease { id: item.id.clone(), revision, instance: item.instance, port, token: move token })
+}
+
+pub fn Host.lease(mut host: Host, profile: str, id: str, revision: u64, start: bool) -> Option<Lease>
+    needs { std.sys.Process, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll } {
+    if profile != host.profile { return .None }
+    let .Some(inst) = authorized(mut host,id,revision) else {
+        if host.authority.is_none() { host.revoke() }
+        return .None
+    }
+    let answer: Option<Lease> = .None
+    for i in 0..host.children.len() {
+        if host.children[i].id == id { answer = health(mut host.children[i],revision); break }
+    }
+    if answer.is_none() {
+        stop(mut host.children,id)
+        if !start || host.instance == std.u64.MAX || authorized(mut host,id,revision).is_none() { return .None }
+        if host.instance == 0 {
+            let seed = std.sys.Random.bytes(6) ?? return .None
+            for byte in seed { host.instance = host.instance * 256 + byte.to_u64() }
+        }
+        let data = "$profile/guest-data/$id"
+        let child = if inst.direct {
+            ocprocess.start_service(inst.directory,data) ?? return .None
+        } else {
+            ocprocess.start(inst.launcher,data,5000) ?? return .None
+        }
+        host.instance += 1
+        let item = Running { id: id.clone(), instance: host.instance, child: move child }
+        answer = health(mut item,revision)
+        if answer.is_none() { retire(move item); return .None }
+        host.children.push_linear(move item)
+    }
+    if authorized(mut host,id,revision).is_none() { host.revoke(); return .None }
+    move answer
+}
+
+pub fn Host.shutdown(move host: Host) needs { std.sys.Process, std.os.Libc } {
+    let Host { profile: _, root: _, authority: _, revision: _, instance: _, children } = move host
+    children.drain_with { move item => retire(move item) }
+}

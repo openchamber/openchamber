@@ -1,0 +1,233 @@
+namespace server
+
+priv layer SignGate: DispatchGate { fn current() -> bool { true } }
+
+priv const SIGN_REPLY: str = r#"{"id":"msg_reply","type":"assistant","finish":"stop","model":{"id":"m","providerID":"p"},"content":[{"type":"text","text":"Shall I delete the old table?"}],"time":{"created":20,"completed":30}}"#
+priv const SIGN_ASK: str = r#"{"id":"msg_ask","type":"user","text":"Clean up the schema","time":{"created":10}}"#
+priv const SIGN_KEPT: str = r#"{"turnSigns":{"forMessageID":"msg_reply","at":40,"waits_reader":true}}"#
+
+// Core as this session sees it. Every call starts a fresh log of requests.
+priv fn sign_core(root: str, oc: str, messages: Vec<str>, jobs: str = "") needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.clear_routes()
+    http.ClientStubCtrl.clear_requests()
+    let row = "{\"id\":\"ses_a\",\"title\":\"T\",\"time\":{\"idle\":35},\"location\":{\"directory\":${std.json.encode(root)}},\"metadata\":{\"openchamber\":$oc}}"
+    http.ClientStubCtrl.on_get("/api/session/ses_a",200,"{\"data\":$row}")
+    http.ClientStubCtrl.on_get("/api/session/active",200,r#"{"data":{}}"#)
+    http.ClientStubCtrl.on_get("/api/experimental/job",200,"{\"data\":[$jobs]}")
+    http.ClientStubCtrl.on_get("/api/session/ses_a/message",200,"{\"data\":[${std.text.join(messages,",")}]}")
+    http.ClientStubCtrl.on_get("/api/credential",200,r#"{"data":[]}"#)
+    http.ClientStubCtrl.on_patch("/api/session/ses_a",204,"")
+}
+
+// The namespace the server saved last, or null when it saved nothing.
+priv fn sign_saved() -> std.json.Value needs { http.ClientStubCtrl } {
+    let saved: std.json.Value = .Null
+    for call in http.ClientStubCtrl.requests() {
+        if call.method != .Patch { continue }
+        let body = match call.body { .Json(raw) => raw.clone(), .Text(raw) => raw.clone(), .Bytes(raw) => std.text.from_utf8_slice(raw) ?? "", .Empty => "" }
+        saved = context_field(context_field(std.json.Value.parse(body) ?? .Null,"metadata"),"openchamber")
+    }
+    saved
+}
+
+priv fn sign_event(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, kind: str) needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    assist_event(config,queue,std.json.Value.parse("{\"type\":\"$kind\",\"data\":{\"sessionID\":\"ses_a\"}}") ?? .Null)
+}
+
+// Runs what the events left to do, the way assist_loop does.
+priv fn sign_due(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> bool
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let next = queue.with_mutex { mut q => q.assist.jobs = Map.new(); assist_next(mut q,1) }
+    let .Some(job) = next else { return false }
+    let _ = assist_run(config,job)
+    true
+}
+
+priv fn sign_profile(work: (Access,std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> () fails E) needs { std.sys.Host,std.os.Libc,occapabilities.Idna }
+    fails { E, std.sys.IoError, std.os.Errno, std.NotFound } {
+    std.sys.Fs.make_dir_all(temporary_prefix())?
+    let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix()) ?? std.sys.EnvMap.empty()
+    let home = provide { std.sys.Env.Fixed(env.clone()) } { std.r#test.TempDir.with_prefix("oc-profile-sign")? }
+    defer home.close_quiet()
+    let folder = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("sign-project")? }
+    defer folder.close_quiet()
+    let root = std.sys.Fs.resolve(folder.path())?
+    let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+    std.sys.Fs.rename(home.path(),path)?
+    defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+    let dir = std.os.DirFd.open_dir(path)?
+    defer dir.close_quiet()
+    std.os.fchmod(dir.raw_fd(),0o700)?
+    let config = Access { root:root.clone(),port:4321,token:"",upstream:1,upstream_auth:"Basic fixture",managed:true,
+        profile:profile(path,root),options:octrust.Options { home:path.clone(),global_dirs:[] },policy:.Some(occapabilities.PolicyEnv.capture()) }
+    let queue = std.sync.Shared.new_mutex(notice_probe())
+    defer queue.release_mutex()
+    queue.with_mutex { mut q => q.online = true }
+    work(config,queue)?
+}
+
+// Answers every question with yes and keeps the requests it got.
+priv const SIGN_JUDGE: str = r###"
+import { createServer } from 'node:http'
+import { appendFileSync, renameSync, writeFileSync } from 'node:fs'
+createServer((req, res) => {
+  let body = ''
+  req.on('data', part => { body += part }).on('end', () => {
+    const { questions } = JSON.parse(body)
+    appendFileSync('asked', Object.keys(questions).join(' ') + '\n')
+    res.setHeader('content-type', 'application/json')
+    res.end(JSON.stringify({ answers: Object.fromEntries(Object.keys(questions).map(id => [id, { noul: 0.9 }])) }))
+  })
+}).listen(0, '127.0.0.1', function () { writeFileSync('next', String(this.address().port)); renameSync('next', 'port') })
+setTimeout(() => process.exit(0), 60000)
+"###
+
+priv fn sign_run(cmd: std.sys.Command) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } { let _ = std.sys.Process.run(cmd)? }
+
+priv fn sign_asked(place: str) -> Vec<str> needs { std.sys.Fs } {
+    (std.sys.Fs.read_text("$place/asked") ?? "").trim().lines()
+}
+
+// The end of one turn, checked the way assist_loop checks it.
+priv fn sign_turn(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, oc: str, jobs: str = "") -> std.json.Value
+    needs { DispatchGate, http.Client, http.ClientStubCtrl, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    sign_core(config.root,oc,[SIGN_REPLY.clone(),SIGN_ASK.clone()],jobs)
+    queue.with_mutex { mut q => q.assist.asked = [] }
+    sign_event(config,queue,"session.execution.succeeded")
+    let next = queue.with_mutex { mut q => assist_next(mut q,1) }
+    if next is .Some(job) { let _ = assist_classify(config,queue,job) }
+    sign_saved()
+}
+
+test "a finished turn that asks the user leaves a sign, with the one request the check makes anyway" {
+    provide { std.sys.Host,std.os.Libc,occapabilities.Idna,occlassify.Resolver,SignGate,http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let home = std.r#test.TempDir.with_prefix("sign-judge")?
+        defer home.close_quiet()
+        let place = home.path().clone()
+        std.sys.write_text("$place/judge.mjs",SIGN_JUDGE)?
+        let cmd = std.sys.command("sh")
+        cmd.cwd = place.clone()
+        cmd.args = ["-c","${std.sys.Env.var("OC_TEST_NODE") ?? "node"} judge.mjs >/dev/null 2>&1 & echo $$! > pid; while [ ! -e port ]; do sleep 0.05; done"]
+        let _ = std.sys.Process.run(cmd)?
+        defer {
+            let stop = std.sys.command("sh")
+            stop.args = ["-c","kill $$(cat '$place/pid')"]
+            sign_run(stop) ?? ()
+        }
+        let port = std.sys.Fs.read_text("$place/port")?
+        sign_profile() { config,queue =>
+            std.sys.write_text("${config.profile.path}/classification.json",r#"{"version":1,"source":"custom"}"#)?
+            std.sys.write_text("${config.profile.path}/classifier-endpoint.json","{\"version\":1,\"endpoint\":{\"url\":\"http://127.0.0.1:$port/v1/systemone\",\"model\":\"test\"}}")?
+            let sign = context_field(sign_turn(config,queue,r#"{"kept":1}"#),"turnSigns")
+            assert(field_text(sign,"forMessageID") == "msg_reply" && context_field(sign,"waits_reader") == .Bool(true))
+            assert((context_field(sign,"at").as_u64() ?? 0) > 30)
+            assert(sign_asked(place) == ["agent_continues waits_reader offers_agent recap"])
+            // Its own subagent, or a command of this turn, will wake the agent.
+            let now = machine_time()
+            assert(sign_turn(config,queue,"{}",r#"{"kind":"subagent","status":"running","time":{"started":15}}"#).is_null())
+            assert(sign_turn(config,queue,"{}","{\"kind\":\"shell\",\"status\":\"running\",\"time\":{\"started\":$now}}").is_null())
+            assert(!sign_turn(config,queue,"{}",r#"{"kind":"shell","status":"running","time":{"started":5}}"#).is_null())
+            // Done was pressed after the reply.
+            assert(sign_turn(config,queue,r#"{"work":{"state":"done","doneAt":31}}"#).is_null())
+            let count = sign_asked(place).len()
+            std.sys.write_text("${config.profile.path}/settings.json",r#"{"sessionRecapEnabled":false,"sessionSuggestionEnabled":false}"#)?
+            assert(sign_turn(config,queue,"{}").is_null() && sign_asked(place).len() == count)
+            assert(!sign_turn(config,queue,r#"{"work":{"state":"open","openedAt":1}}"#).is_null())
+            let asked = sign_asked(place)
+            assert(asked.len() == count + 1 && asked[count] == "waits_reader")
+        }?
+    }
+}
+
+test "a compaction renews the sign once its turn ended, and an answer in between does not" {
+    provide { std.sys.Host,std.os.Libc,occapabilities.Idna,SignGate,http.Client.Stub(http.ClientStubConfig.empty()) } {
+        sign_profile() { config,queue =>
+            let compacted: Vec<str> = [r#"{"id":"msg_idle","type":"idle","outcome":"interrupted"}"#,r#"{"id":"msg_pack","type":"compaction"}"#,SIGN_REPLY.clone(),SIGN_ASK.clone()]
+            sign_core(config.root,SIGN_KEPT,compacted)
+            sign_event(config,queue,"session.compaction.ended")
+            assert(!sign_due(config,queue))
+            sign_event(config,queue,"session.execution.interrupted")
+            assert(sign_due(config,queue))
+            assert((context_field(context_field(sign_saved(),"turnSigns"),"at").as_u64() ?? 0) > 40)
+            queue.with_mutex { mut q => assist_forget(mut q,"ses_a") }
+            // Only the feed learns that a quiet compaction is over.
+            sign_event(config,queue,"session.compaction.failed")
+            queue.with_mutex { mut q => assist_settled(mut q,"ses_a") }
+            assert(sign_due(config,queue) && !sign_saved().is_null())
+            sign_event(config,queue,"session.execution.started")
+            assert(!sign_due(config,queue))
+            sign_event(config,queue,"session.compaction.ended")
+            sign_event(config,queue,"session.execution.started")
+            sign_event(config,queue,"session.execution.succeeded")
+            assert(!sign_due(config,queue))
+            // The user already wrote after the question.
+            sign_core(config.root,SIGN_KEPT,[r#"{"id":"msg_new","type":"user","text":"Yes","time":{"created":50}}"#,SIGN_REPLY.clone()])
+            sign_event(config,queue,"session.compaction.ended")
+            sign_event(config,queue,"session.execution.succeeded")
+            assert(sign_due(config,queue) && sign_saved().is_null())
+        }?
+    }
+}
+
+test "a revert removes the sign with its question and keeps it when only the answer went away" {
+    provide { std.sys.Host,std.os.Libc,occapabilities.Idna,SignGate,http.Client.Stub(http.ClientStubConfig.empty()) } {
+        sign_profile() { config,queue =>
+            sign_core(config.root,SIGN_KEPT,[r#"{"id":"msg_old","type":"assistant","finish":"stop"}"#])
+            sign_event(config,queue,"session.revert.committed")
+            assert(sign_due(config,queue))
+            let saved = sign_saved()
+            assert(saved.is_object() && saved.get_view("turnSigns").is_none())
+            sign_core(config.root,SIGN_KEPT,[SIGN_REPLY.clone(),SIGN_ASK.clone()])
+            sign_event(config,queue,"session.revert.committed")
+            assert(sign_due(config,queue) && sign_saved().is_null())
+        }?
+    }
+}
+
+test "a fork does not inherit the question of its source" {
+    provide { std.sys.Host,std.os.Libc,occapabilities.Idna,SignGate,http.Client.Stub(http.ClientStubConfig.empty()) } {
+        sign_profile() { config,_queue =>
+            sign_core(config.root,SIGN_KEPT.replace("{\"turnSigns\"","{\"kept\":1,\"turnSigns\""),[])
+            let copy = dispatch_session(config,"ses_a") ?? fail std.NotFound {}
+            // The stub never applies the edit, so only what was sent counts.
+            let _ = detach_fork(config,"ses_a",copy,false,"")
+            assert(sign_saved().encode() == r#"{"kept":1}"#)
+        }?
+    }
+}
+
+test "the feed hears a quiet compaction end although its turn is hidden, also without a folder" {
+    provide { std.sys.Host,std.os.Libc,occapabilities.Idna,ocrepo.Native } {
+        sign_profile() { base,_queue =>
+            let config = base.clone()
+            config.assist_root = fork_root(config.root)
+            config.automation_root = fork_root(config.root)
+            let state = pages_new(config.root)
+            state.places.roots = [config.root.clone()]
+            chat_learn(mut state.places,"ses_a",config.root,"")
+            let read = state.quiet.begin("ses_a") ?? fail std.NotFound {}
+            let now: u64 = 4 * PROJECT_LOOK
+            assert(state.quiet.mark(move read,.None,now / 1000000))
+            let pages = std.sync.Shared.new_mutex(move state)
+            defer pages.release_mutex()
+            let todos = std.sync.Shared.new_mutex(todos_init(config))
+            defer todos.release_mutex()
+            let queue = std.sync.Shared.new_mutex(queue_init(config))
+            defer queue.release_mutex()
+            queue.with_mutex { mut q => q.online = true }
+            let links = std.sync.Shared.new_mutex(children_init(config))
+            defer links.release_mutex()
+            let core = http.ClientReactorCore.open(http.ClientReactorConfig.default()) ?? fail std.NotFound {}
+            let events = new_events(move core,"sign-test",config.root)
+            defer close_events(move events)
+            let roots = event_roots(config,pages,now) ?? fail std.NotFound {}
+            events.hub.folders(roots)
+            events.gate.folders(roots)
+            for (kind,due) in [("execution.started",false),("compaction.ended",false),("execution.succeeded",true)] {
+                let block = "data: {\"id\":\"evt_$kind\",\"type\":\"session.$kind\",\"data\":{\"sessionID\":\"ses_a\"}}"
+                events_late(mut events,[block],config,pages,todos,queue,links,now + 1)
+                assert(queue.with_mutex({ mut q => assist_renewal(q).is_some() }) == due)
+            }
+        }?
+    }
+}

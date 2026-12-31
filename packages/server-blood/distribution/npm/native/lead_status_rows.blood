@@ -1,0 +1,173 @@
+namespace core
+
+priv fn status_number(c: Call, obj: u64, key: str) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = event_field(c, obj, key)?
+    if missing_value(c, value)? { return 0.0 }
+    core.napi.js_f64(c.env, value)?
+}
+
+priv fn status_place(c: Call, state: u64, key: u64, worker: u64, report: u64, current: u64, entry: u64, note: u64, wait: u64, active: f64, row: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = c.get(state, "deps")?
+    let live = c.get(state, "live")?
+    let observed = c.get(state, "observed")?
+    let since = c.null()
+    let name = "unknown"
+    let held = c.lead_truth(c.lead_invoke(deps, "isHeld", [key])?)? || (c.lead_truth(observed)? && c.lead_has(c.get(observed, "held")?, key)?)
+    if held || c.lead_flag(event_field(c, entry, "waiting")?, "blocked")? { name = "blocked" }
+    else if c.lead_has(live, key)? {
+        name = "working"
+        since = c.lead_at(live, key)?
+    } else if status_stands(c, entry, note)? {
+        name = "waiting"
+        since = index_default(c, event_field(c, wait, "since")?, index_default(c, event_field(c, note, "at")?, c.null())?)?
+    } else {
+        if c.lead_truth(current)? {
+            name = match c.lead_str(current, "state")? {
+                "done" => "done",
+                "failed" | "error" | "cancelled" => "failed",
+                "needs-decision" => "needs-decision",
+                _ => "unknown",
+            }
+        }
+        if name != "unknown" { since = c.get(current, "at")? }
+        else {
+            let known = if c.lead_truth(observed)? { c.lead_has(c.get(observed, "known")?, key)? } else { c.lead_truth(c.method(c.get(deps, "roster")?, "known", [key])?)? }
+            if known {
+                let job = c.lead_at(live, job_key(c, key)?)?
+                if !missing_value(c, job)? || active > 0.0 {
+                    name = "waiting"
+                    since = index_default(c, job, c.null())?
+                } else {
+                    name = "idle"
+                    if c.lead_flag(worker, "idle")? { since = c.get(worker, "idle")? }
+                    else if c.lead_flag(report, "at")? { since = c.get(report, "at")? }
+                }
+            }
+        }
+    }
+    c.set(row, "state", c.string(name)?)?
+    c.set(row, "stateSince", since)?
+}
+
+priv fn status_member(c: Call, state: u64, key: u64, title: u64, worker: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = c.get(state, "deps")?
+    let api = c.get(deps, "api")?
+    let report = c.lead_at(c.get(state, "reports")?, key)?
+    let problem = c.lead_at(c.get(state, "deliveryProblems")?, key)?
+    if !missing_value(c, problem)? { report = c.lead_dict(["state", "at", "text"], [c.string("failed")?, problem, c.string("Result delivery failed to register. Retrying automatically.")?])? }
+    let assignment = c.lead_at(c.get(state, "assignments")?, key)?
+    let assigned = index_default(c, event_field(c, assignment, "sent")?, index_default(c, c.lead_at(c.get(state, "prompts")?, key)?, c.null())?)?
+    let current = if c.lead_truth(report)? && c.lead_num(report, "at")? >= core.napi.js_f64(c.env, index_default(c, assigned, c.number(0.0)?)?)? { report } else { c.undefined() }
+    let entry = c.lead_at(c.get(state, "waits")?, key)?
+    let machine = c.get(worker, "machine")?
+    let note = if !c.lead_same(machine, c.null())? && lead_kind(c, current, "state", "waiting")? { current } else { c.undefined() }
+    let wait = status_wait(c, api, entry, note, c.lead_num(state, "now")?)?
+    let branch = Vec.new<u64>()
+    let active: f64 = 0.0
+    for child in c.lead_iter(c.lead_invoke(c.get(state, "inventory")?, "descend", [core.napi.js_list(c.env, [key])?])?)? {
+        if c.lead_same(child, key)? { continue }
+        let agent = c.lead_at(c.get(c.get(state, "inventory")?, "workers")?, child)?
+        if c.lead_truth(agent)? { branch.push(agent) }
+        if c.lead_has(c.get(state, "live")?, child)? { active += 1.0 }
+    }
+    let id = c.get(worker, "sessionId")?
+    let row = c.lead_dict(["sessionId", "title", "machine", "model"], [id, index_default(c, c.get(worker, "title")?, title)?, machine, roster_nullable(c, worker, "model")?])?
+    if !c.lead_same(key, id)? { c.set(row, "machineId", c.method(key, "slice", [c.number(0.0)?, c.number(0.0 - c.lead_num(id, "length")? - 1.0)?])?)? }
+    if !missing_value(c, problem)? {
+        c.set(row, "state", c.string("failed")?)?
+        c.set(row, "stateSince", problem)?
+    } else { status_place(c, state, key, worker, report, current, entry, note, wait, active, row)? }
+    let stalls = c.get(state, "stalls")?
+    if c.lead_has(stalls, key)? { c.set(row, "providerStall", c.lead_at(stalls, key)?)? }
+    let progress = std.num.max(status_number(c, worker, "idle")?, status_number(c, report, "at")?)
+    c.set(row, "lastProgressAt", index_default(c, c.lead_at(c.get(deps, "steps")?, key)?, if progress == 0.0 { c.null() } else { c.number(progress)? })?)?
+    let last = c.null()
+    if c.lead_truth(report)? {
+        last = draft_pick(c, report, ["state", "at"])?
+        let text = c.get(report, "text")?
+        c.set(last, "summary", if c.lead_flag(state, "full")? { text } else { status_short(c, api, text)? })?
+    }
+    c.set(row, "lastReport", last)?
+    c.set(row, "wait", wait)?
+    c.set(row, "idle", c.boolean(lead_kind(c, row, "state", "idle")?))?
+    let assignment_id = index_default(c, event_field(c, assignment, "id")?, c.null())?
+    c.set(row, "assignmentId", assignment_id)?
+    c.set(row, "assignedAt", assigned)?
+    c.set(row, "assignments", index_default(c, event_field(c, assignment, "total")?, c.number(if missing_value(c, assigned)? { 0.0 } else { 1.0 })?)?)?
+    let track = index_default(c, event_field(c, assignment, "direction")?, c.null())?
+    if c.lead_truth(assignment)? && missing_value(c, track)? {
+        for item in draft_items(c, state, "tracks")? {
+            if c.lead_flag(item, "assignmentIds")? && c.lead_truth(c.method(c.get(item, "assignmentIds")?, "includes", [assignment_id])?)? {
+                track = c.get(item, "id")?
+                break
+            }
+        }
+    }
+    c.set(row, "trackId", track)?
+    for field in ["tokens", "cost"] { c.set(row, field, roster_nullable(c, worker, field)?)? }
+    let subtree = c.lead_dict(["agents", "active"], [c.number(branch.len().to_f64())?, c.number(active)?])?
+    status_usage(c, subtree, branch, false)?
+    c.set(row, "subtree", subtree)?
+    row
+}
+
+pub fn lead_status_rows(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let deps = c.get(state, "deps")?
+    let api = c.get(deps, "api")?
+    let owner = c.get(state, "owner")?
+    let observed = c.get(state, "observed")?
+    let roster = c.get(deps, "roster")?
+    let directions = c.get(deps, "directions")?
+    let now = lead_now(c)?
+    let inventory = c.method(directions, "inventory", [owner])?
+    let workers = c.get(inventory, "workers")?
+    let direct = c.get(inventory, "members")?
+    let keys = c.lead_iter(c.method(direct, "keys", [])?)?
+    c.set(state, "now", now)?
+    c.set(state, "inventory", inventory)?
+    c.set(state, "live", if c.lead_truth(observed)? { c.get(observed, "live")? } else { c.method(roster, "live", [owner])? })?
+    c.set(state, "reports", status_reports(c, state, workers, keys)?)?
+    c.set(state, "assignments", status_assignments(c, state, keys)?)?
+    let tracks = c.method(directions, "read", [owner, c.get(state, "digest")?])?
+    c.set(state, "tracks", core.napi.js_list(c.env, c.lead_values(tracks)?)?)?
+    let waits = lead_new(c, "Map")?
+    let prompts = lead_new(c, "Map")?
+    let problems = index_default(c, c.get(inventory, "deliveryProblems")?, lead_new(c, "Map")?)?
+    let stalls = lead_new(c, "Map")?
+    c.set(state, "deliveryProblems", problems)?
+    c.set(state, "stalls", stalls)?
+    for entry in folder_rows(c, core.napi.js_at(c.env, c.arg(0), 0)?)? {
+        if c.lead_flag(entry, "remoteOwner")? || !c.lead_same(c.get(entry, "parentSessionId")?, owner)? { continue }
+        let id = c.get(entry, "sessionId")?
+        if c.lead_flag(entry, "deliveryProblem")? { c.lead_put(problems, id, c.get(entry, "dispatchedAt")?)? }
+        let stall = event_field(c, c.get(entry, "provider")?, "stall")?
+        if c.lead_truth(stall)? { c.lead_put(stalls, id, stall)? }
+        if c.lead_truth(c.lead_invoke(api, "currentWait", [entry])?)? || c.lead_flag(entry, "held")? || c.lead_flag(entry, "watching")? { c.lead_put(waits, id, entry)? }
+        if c.lead_truth(observed)? {
+            let old = core.napi.js_f64(c.env, index_default(c, c.lead_at(prompts, id)?, c.number(0.0)?)?)?
+            c.lead_put(prompts, id, c.number(std.num.max(old, std.num.max(c.lead_num(entry, "dispatchedAt")?, status_number(c, entry, "promptedAt")?)))?)?
+        }
+    }
+    c.set(state, "waits", waits)?
+    c.set(state, "prompts", prompts)?
+    let members = Vec.new<u64>()
+    for key in keys {
+        let worker = c.lead_at(workers, key)?
+        if c.lead_truth(worker)? { members.push(status_member(c, state, key, c.lead_at(direct, key)?, worker)?) }
+    }
+    let complete = c.lead_truth(c.lead_invoke(deps, "complete", [])?)? && (c.lead_truth(observed)? || c.lead_truth(c.method(roster, "hasSnapshot", [])?)?)
+    let totals = c.lead_dict(["members"], [c.number(members.len().to_f64())?])?
+    for name in ["working", "waiting", "idle", "needs-decision", "blocked", "done", "failed", "unknown"] {
+        let count: f64 = 0.0
+        for row in members { if lead_kind(c, row, "state", name)? { count += 1.0 } }
+        c.set(totals, if name == "needs-decision" { "needsDecision" } else { name }, c.number(count)?)?
+    }
+    status_usage(c, totals, c.lead_values(workers)?, true)?
+    let lead = c.object()?
+    for field in ["tokens", "cost"] { c.set(lead, field, index_default(c, event_field(c, c.get(inventory, "lead")?, field)?, c.null())?)? }
+    c.set(totals, "lead", lead)?
+    let squads = Vec.new<u64>()
+    for pool in folder_rows(c, c.lead_invoke(deps, "readPoolStatus", [owner])?)? { squads.push(status_pool(c, api, pool)?) }
+    c.lead_dict(["at", "complete", "totals", "members", "squads"], [now, c.boolean(complete), totals, core.napi.js_list(c.env, members)?, core.napi.js_list(c.env, squads)?])?
+}

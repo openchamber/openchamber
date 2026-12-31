@@ -1,0 +1,73 @@
+namespace core.turns
+
+test "a live hold lasts until both requests close and a missed reply invalidates the book" {
+    let rows = book_new()
+    update_activity(mut rows.activity, Change { kind: "permission.asked", session: "ses_a", request: "p" })
+    update_activity(mut rows.activity, Change { kind: "form.created", session: "ses_a", request: "f" })
+    update_activity(mut rows.activity, Change { kind: "form.cancelled", session: "ses_a", request: "f" })
+    let .Some((rev, held)) = activity_snapshot(rows.activity) else { assert false; return }
+    assert rev == 3 && held == ["ses_a"]
+    update_activity(mut rows.activity, Change { kind: "permission.replied", session: "ses_a", request: "p" })
+    assert rows.activity.pending.len() == 0 && !rows.activity.lost
+    update_activity(mut rows.activity, Change { kind: "form.replied", session: "ses_b", request: "unknown" })
+    update_activity(mut rows.activity, Change { kind: "session.step.started", session: "", request: "" })
+    assert activity_snapshot(rows.activity).is_none()
+}
+
+test "a worktree change, ambiguous request or wrong session loses roster continuity" {
+    for bad in [
+        Change { kind: "worktree.resolved", session: "", request: "" },
+        Change { kind: "form.created", session: "ses_a", request: "p" },
+        Change { kind: "permission.replied", session: "ses_b", request: "p" },
+        Change { kind: "form.created", session: "ses_", request: "f" },
+    ] {
+        let rows = book_new()
+        update_activity(mut rows.activity, Change { kind: "permission.asked", session: "ses_a", request: "p" })
+        update_activity(mut rows.activity, bad)
+        assert activity_snapshot(rows.activity).is_none()
+    }
+}
+
+test "a step answers only for its own live assistant message" {
+    let b = book_new()
+    let id = step_begin(mut b, "s", "msg_u")
+    assert author(b, "s", "").is_none()
+    step_link(mut b, "s", id, "msg_a")
+    assert author(b, "s", "msg_a") == .Some("msg_u")
+    assert author(b, "s", "msg_b").is_none()
+    assert author(b, "t", "msg_a").is_none()
+    step_close(mut b, "s", id)
+    assert author(b, "s", "msg_a").is_none()
+}
+
+test "an overlapping step invalidates both and the older one cannot close the newer" {
+    let b = book_new()
+    let old = step_begin(mut b, "s", "msg_u")
+    step_link(mut b, "s", old, "msg_a")
+    let new = step_begin(mut b, "s", "msg_v")
+    step_link(mut b, "s", new, "msg_b")
+    assert author(b, "s", "msg_a").is_none()
+    assert author(b, "s", "msg_b").is_none()
+    step_close(mut b, "s", old)
+    assert b.active.len() == 1
+    step_close(mut b, "s", new)
+    assert b.active.len() == 0
+}
+
+test "relinking, reused and malformed identifiers invalidate the step" {
+    let b = book_new()
+    let id = step_begin(mut b, "s", "msg_u")
+    step_link(mut b, "s", id, "msg_a")
+    step_link(mut b, "s", id, "msg_c")
+    assert author(b, "s", "msg_a").is_none()
+    step_close(mut b, "s", id)
+    for bad in ["msg_a", "msg_", "msg_a\n", "msg_é", "xmsg_a", "", "msg_u"] {
+        let n = step_begin(mut b, "s", "msg_u")
+        step_link(mut b, "s", n, bad)
+        assert author(b, "s", bad).is_none()
+        step_close(mut b, "s", n)
+    }
+    let n = step_begin(mut b, "s", "")
+    step_link(mut b, "s", n, "msg_z")
+    assert author(b, "s", "msg_z").is_none()
+}

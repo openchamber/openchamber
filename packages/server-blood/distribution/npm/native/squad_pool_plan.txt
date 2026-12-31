@@ -1,0 +1,3 @@
+squadPool.validateAssignments squad_validate_assignments call
+squadPool.planChange squad_plan_change call
+squadPool.protectCoordinator squad_protect_coordinator call

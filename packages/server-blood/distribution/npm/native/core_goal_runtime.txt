@@ -1,0 +1,7 @@
+core.goalHistory core_goal_history call
+core.goalDecision core_goal_decision call
+core.goalJobs core_goal_jobs call
+core.goalRetry core_goal_retry call
+core.goalKickoff core_goal_kickoff call
+core.goalParse core_goal_parse call
+core.goalLimit core_goal_limit call

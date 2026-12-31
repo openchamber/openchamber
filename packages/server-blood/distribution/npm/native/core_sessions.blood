@@ -1,0 +1,122 @@
+namespace core
+
+pub fn core_work_settings(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    let settings = c.arg(0)
+    let enabled = event_field(c, settings, "sessionWorkEnabled")?
+    let pinned = event_field(c, settings, "sessionWorkIncludesPinned")?
+    let hint = event_field(c, settings, "sessionDoneHintEnabled")?
+    c.set(result, "enabled", c.boolean(!core.napi.js_same(c.env, enabled, c.boolean(false))?))?
+    c.set(result, "pinnedInWork", c.boolean(core.napi.js_is_true(c.env, pinned)?))?
+    c.set(result, "doneHint", c.boolean(!core.napi.js_same(c.env, hint, c.boolean(false))?))?
+    result
+}
+
+pub fn core_goal_timeout(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let settings = c.arg(0)
+    if !core.napi.js_is(c.env, c.get(settings, "sessionGoalAuditTimeout")?, "custom")? { return c.undefined() }
+    let seconds = c.get(settings, "sessionGoalAuditTimeoutSeconds")?
+    if core.napi.js_type(c.env, seconds)? is .Undefined { return c.number(60000.0)? }
+    let whole = c.method(core.napi.js_global(c.env, "Number")?, "isInteger", [seconds])?
+    if !core.napi.js_is_true(c.env, whole)? { return c.undefined() }
+    let value = core.napi.js_f64(c.env, seconds)?
+    if value < 1.0 || value > 3600.0 { return c.undefined() }
+    c.number(1000.0 * value)?
+}
+
+pub fn core_goal_key(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, c.arg(0))? is .Text {
+        let value = c.text(c.arg(0))?
+        if value.len() < 4 || value.len() > 128 { return c.boolean(false) }
+        for ch in value.chars() {
+            if (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || (ch >= 48 && ch <= 57) || ch == 45 || ch == 95 { continue }
+            return c.boolean(false)
+        }
+        return c.boolean(true)
+    }
+    c.boolean(false)
+}
+
+pub fn core_goal_content(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if missing_value(c, c.arg(0))? { return c.string("")? }
+    let text = c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [c.arg(0)])?
+    c.method(c.method(text, "trim", [])?, "slice", [c.number(0.0)?, c.number(5000.0)?])?
+}
+
+pub fn core_receipt(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let assignment = c.get(c.arg(0), "assignmentId")?
+    let receipt = profile_pick(c, c.arg(0), ["promptDispatched", "dispatchedAsCommand"])?
+    if core.napi.js_truthy(c.env, assignment)? { c.set(receipt, "assignmentId", assignment)? }
+    receipt
+}
+
+priv fn model_reference(c: Call, provider: u64, model: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    c.set(result, "providerID", provider)?
+    c.set(result, "modelID", model)?
+    result
+}
+
+priv fn model_parts(c: Call, raw: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !nonempty(c, raw)? { return c.null() }
+    let text = c.method(raw, "trim", [])?
+    let slash = c.method(text, "indexOf", [c.string("/")?])?
+    let index = core.napi.js_f64(c.env, slash)?
+    if index <= 0.0 { return c.null() }
+    let model = c.method(text, "slice", [c.number(index + 1.0)?])?
+    if !core.napi.js_truthy(c.env, model)? { return c.null() }
+    model_reference(c, c.method(text, "slice", [c.number(0.0)?, slash])?, model)?
+}
+
+pub fn core_split_model(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    model_parts(c, c.arg(0))?
+}
+
+pub fn core_requested_model(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let split = model_parts(c, event_field(c, c.arg(0), "model")?)?
+    if !missing_value(c, split)? { return split }
+    let provider = event_field(c, c.arg(0), "providerID")?
+    let model = event_field(c, c.arg(0), "modelID")?
+    if !nonempty(c, provider)? || !nonempty(c, model)? { return c.null() }
+    model_reference(c, c.method(provider, "trim", [])?, c.method(model, "trim", [])?)?
+}
+
+pub fn core_empty_model(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let model = c.arg(1)
+    if !core.napi.js_truthy(c.env, model)? {
+        for key in ["model", "providerID", "modelID"] {
+            let value = c.get(c.arg(0), key)?
+            if !missing_value(c, value)? && !core.napi.js_is(c.env, value, "")? {
+                return control_error(c, c.arg(2), "model must be a 'provider/model' reference, or providerID with modelID", 400.0)?
+            }
+        }
+    } else if core.napi.js_is(c.env, event_field(c, model, "providerID")?, "openchamber")? {
+        if core.napi.js_is(c.env, c.get(model, "id")?, "auto")? || core.napi.js_is(c.env, c.get(model, "modelID")?, "auto")? {
+            return control_error(c, c.arg(2), c.text(c.arg(3))?, 400.0)?
+        }
+    }
+    c.undefined()
+}
+
+pub fn core_tool_envelope(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.arg(0)
+    let json = core.napi.js_global(c.env, "JSON")?
+    for _i in 0..2 {
+        if core.napi.js_type(c.env, value)? is .Text {
+            value = c.method(json, "parse", [value]) catch {
+                core.napi.Thrown {} => {
+                    let _ = core.napi.js_catch(c.env)
+                    return c.null()
+                }
+            }
+        } else { break }
+    }
+    if core.napi.js_same(c.env, value, c.arg(0))? || !core_record(c, value)? { return c.null() }
+    if core.napi.js_type(c.env, c.get(value, "ok")?)? is .Bool {
+        if !event_text(c, c.get(value, "action")?)? { return c.null() }
+        let result = profile_pick(c, value, ["ok", "action"])?
+        if core.napi.js_own(c.env, value, "data")? { c.set(result, "data", c.get(value, "data")?)? }
+        return result
+    }
+    c.null()
+}

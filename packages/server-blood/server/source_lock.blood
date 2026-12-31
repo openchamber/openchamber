@@ -1,0 +1,114 @@
+namespace server
+
+// Web takes the same lock around its source control files. Follow its record
+// and its timing, so either server can use a profile the other one left behind.
+priv const SOURCE_LOCK_WAIT_MS: u64 = 2000
+priv const SOURCE_LOCK_STALE_MS: u64 = 300000
+priv const SOURCE_GUARD_STALE_MS: u64 = 10000
+
+priv fn source_lock_age(st: std.sys.CStat) -> u64 needs { FetchNative } {
+    let written = (std.sys.stat_meta(st).modified.ns / 1000000).to_u64()
+    let now = FetchNative.now_ms()
+    if now <= written { 0 } else { now - written }
+}
+
+priv fn source_lock_host() -> str needs { FetchNative } {
+    let name = std.bytes.Bytes.zeroed(256)
+    let n = FetchNative.hostname(mut name.slice_mut(0,256))
+    if n <= 0 { return "" }
+    std.text.from_utf8_slice(name.view_of()[0..n.to_u64()]) ?? ""
+}
+
+// Only a PID of this machine proves anything. Another host or an unreadable
+// record keeps the lock for five minutes.
+priv fn source_lock_dead(text: str, age: u64) -> bool needs { FetchNative } {
+    let stale = age > SOURCE_LOCK_STALE_MS
+    let owner = std.json.Value.parse(text) ?? return stale
+    if (owner.get("released") ?? .Null) == .Bool(true) { return true }
+    let pid = (owner.get("pid") ?? .Null).as_u64() ?? 0
+    let host = source_lock_host()
+    if host.is_empty() || pid == 0 || pid > 2147483647 || field_text(owner,"host") != host { return stale }
+    FetchNative.exited(pid.to_i32()) == 1
+}
+
+// The open descriptor keeps the inode, so a lock made in the meantime differs.
+priv fn source_lock_clear(dir: std.os.DirFd, name: str) -> bool
+    needs { std.os.Libc, FetchNative } {
+    let flags = std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let fd = dir.open_at_bytes(std.bytes.of_str(name),flags,0) ?? return false
+    defer std.os.close_quiet(move fd)
+    let st = fd.fstat() ?? return false
+    if std.sys.stat_meta(st).kind != .File { return false }
+    let bytes = std.bytes.Bytes.zeroed(4096)
+    let n = fd.read(mut bytes.slice_mut(0,4096)) ?? return false
+    let text = std.text.from_utf8_slice(bytes.view_of()[0..n]) ?? ""
+    if !source_lock_dead(text,source_lock_age(st)) ||
+        !ocdirlock.same(dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW) ?? return false,st) { return false }
+    dir.unlink_at(name,0) ?? return false
+    true
+}
+
+// Two servers must not both clear: the slower one would remove the lock that
+// the faster one has just taken.
+priv fn source_lock_reclaim(dir: std.os.DirFd, name: str, until: u64) -> bool
+    needs { std.os.Libc, FetchNative } {
+    let guard = "$name.guard"
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+    loop {
+        let fd = dir.open_at_bytes(std.bytes.of_str(guard),flags,0o600) catch {
+            std.os.Errno { code } => {
+                if code != std.os.EEXIST { return false }
+                let st = dir.fstatat(guard,std.os.AT_SYMLINK_NOFOLLOW) ?? {
+                    if FetchNative.now_ms() >= until { return false }
+                    continue
+                }
+                if source_lock_age(st) > SOURCE_GUARD_STALE_MS && (try dir.unlink_at(guard,0)).is_ok() { continue }
+                if FetchNative.now_ms() >= until { return false }
+                FetchNative.pause_ms(2)
+                continue
+            },
+        }
+        defer {
+            std.os.close_quiet(move fd)
+            dir.unlink_at(guard,0) ?? ()
+        }
+        return source_lock_clear(dir,name)
+    }
+}
+
+// None when another owner keeps the lock for two seconds.
+priv fn source_lock_take(dir: std.os.DirFd, name: str) -> Option<Profile>
+    needs { std.os.Libc, std.sys.Fs, FetchNative } {
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let until = FetchNative.now_ms() + SOURCE_LOCK_WAIT_MS
+    let reclaimed = false
+    loop {
+        let fd = dir.open_at_bytes(std.bytes.of_str(name),flags,0o600) catch {
+            std.os.Errno { code } => {
+                if code != std.os.EEXIST { return .None }
+                if !reclaimed {
+                    reclaimed = source_lock_reclaim(dir,name,until)
+                    if reclaimed { continue }
+                }
+                if FetchNative.now_ms() >= until { return .None }
+                FetchNative.pause_ms(20)
+                continue
+            },
+        }
+        defer std.os.close_quiet(move fd)
+        let st = fd.fstat() ?? return .None
+        let pin = Profile { path: name.clone(), dev: std.sys.stat_dev(st), inode: std.sys.stat_ino(st) }
+        let (pid,nonce) = std.sys.Fs.temp_seed(name)
+        let owner = "{\"pid\":$pid,\"host\":${std.json.encode(source_lock_host())},\"at\":${FetchNative.now_ms()},\"nonce\":\"$nonce\"}\n"
+        std.os.write_all(fd,owner) ?? {
+            source_lock_release(dir,pin)
+            return .None
+        }
+        return .Some(move pin)
+    }
+}
+
+priv fn source_lock_release(dir: std.os.DirFd, pin: Profile) needs { std.os.Libc } {
+    let current = dir.fstatat(pin.path,std.os.AT_SYMLINK_NOFOLLOW) ?? return
+    if writer_stat(current,pin) { dir.unlink_at(pin.path,0) ?? () }
+}

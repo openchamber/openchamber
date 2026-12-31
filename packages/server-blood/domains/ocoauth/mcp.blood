@@ -1,0 +1,193 @@
+namespace ocoauth
+
+pub enum Lookup { Upstream, Forward, Named(str), Failure }
+
+priv fn payload(doc: std.json.Value) -> std.json.Value {
+    let data = field(doc, "data")
+    if data.is_object() { data } else { doc.clone() }
+}
+
+pub fn lookup(status: u16, body: str) -> Lookup {
+    if status == 0 { return .Failure }
+    if !ok(status) { return .Upstream }
+    let item = payload(std.json.Value.parse(body) ?? return .Failure)
+    let name = text(item, "name")
+    if name.is_empty() || text(field(item, "metadata"), "source") != "mcp" { return .Forward }
+    .Named(name)
+}
+
+@derive(Copy)
+pub enum Origin { LocalOrAbsent, Http, Https }
+@derive(Copy)
+pub enum Plan { Forward, Track, PasteRelay, PasteRemote, PasteOrPrepare, Prepare }
+
+pub struct Assignment {
+    pub name: str
+    pub redirect: str
+    pub port: u16
+}
+
+pub struct Config {
+    pub remote: bool
+    pub enabled: bool
+    pub redirect: str = ""
+    pub port: u16 = 0
+    pub assignment: Option<Assignment> = .None
+}
+
+@derive(Copy)
+pub struct Context {
+    pub named_invalid: bool = false
+    pub local: bool
+    pub relay: bool
+    pub origin: Origin
+    pub round: u64 = 0
+}
+
+pub fn plan(name: str, config: Config, ctx: Context) -> Plan fails { Error } {
+    if ctx.named_invalid { fail .BadRequest }
+    if ctx.round >= 3 { fail .Changing }
+    if !config.remote || !config.enabled { return .Forward }
+    let owned = if config.assignment is .Some(a) {
+        a.name == name && a.redirect == config.redirect && a.port == config.port && a.port > 0 && !a.redirect.is_empty()
+    } else { false }
+    if !owned && (!config.redirect.is_empty() || config.port != 0) { return .Forward }
+    if !ctx.local { return .PasteRemote }
+    if ctx.relay { return if owned { .Track } else { .PasteRelay } }
+    match ctx.origin {
+        .LocalOrAbsent => if owned { .Track } else { .Forward },
+        .Http => if owned { .Track } else { .PasteOrPrepare },
+        .Https => .Prepare,
+    }
+}
+
+pub struct Attempt {
+    pub integration: str
+    pub id: str
+}
+
+pub struct Server {
+    pub directory: Option<str>
+    pub name: str
+    pub integration: str
+}
+
+priv struct Bound {
+    server: Server
+    attempt: Attempt
+    port: u16
+    path: str
+    expires: u64
+}
+
+priv fn prune(mut r: Registry, now: u64) {
+    let expired: Vec<str> = []
+    for state in r.servers.keys_view() {
+        if r.servers.get_view(state) is .Some(b) {
+            if b.expires <= now { expired.push(state.clone()) }
+        }
+    }
+    for state in expired { let _ = r.servers.remove(state) }
+}
+
+pub fn Registry.supersede(mut r: Registry, server: Server, now_ms: u64) -> Vec<Attempt> {
+    prune(mut r, now_ms)
+    let old: Vec<str> = []
+    for state in r.servers.keys_view() {
+        if r.servers.get_view(state) is .Some(b) {
+            if b.server.name == server.name && b.server.directory == server.directory { old.push(state.clone()) }
+        }
+    }
+    let cancel: Vec<Attempt> = []
+    for state in old {
+        if r.servers.remove(state) is .Some(b) { cancel.push(b.attempt) }
+    }
+    cancel
+}
+
+pub fn Registry.ports(r: Registry) -> Vec<u16> {
+    let ports: Vec<u16> = []
+    for state in r.servers.keys_view() {
+        if r.servers.get_view(state) is .Some(b) { ports.push(b.port) }
+    }
+    ports
+}
+
+@derive(Copy)
+pub enum Next {
+    Upstream
+    Accepted
+    Prepare
+    Retry
+    Refuse(u16)
+}
+
+pub struct Step {
+    pub next: Next
+    pub cancel: Option<str> = .None
+}
+
+pub fn paste(policy: Plan, status: u16, body: str) -> Step fails { Error } {
+    if status == 0 { fail .Unreachable }
+    if !ok(status) { return Step { next: .Upstream } }
+    let item = payload(std.json.Value.parse(body) ?? fail .Unreachable)
+    if field(item, "paste").as_bool() == .Some(true) { return Step { next: .Accepted } }
+    let id = text(item, "attemptID")
+    Step {
+        next: if policy is .PasteOrPrepare { .Prepare } else { .Refuse(400) },
+        cancel: if id.is_empty() { .None } else { .Some(id) },
+    }
+}
+
+pub struct Routing {
+    pub assignment: Assignment
+    pub written: bool
+    pub deadline_ms: u64
+}
+
+pub fn Registry.track(mut r: Registry, server: Server, routing: Routing, status: u16, body: str, now_ms: u64) -> Step fails { Error } {
+    if status == 0 { fail .Unreachable }
+    let retry = now_ms < routing.deadline_ms
+    if !ok(status) {
+        return Step { next: if retry && routing.written { .Retry } else { .Upstream } }
+    }
+    let item = payload(std.json.Value.parse(body) ?? fail .Unreachable)
+    let id = text(item, "attemptID")
+    let .Some(query) = authorization(text(item, "url")) else { fail .Unreachable }
+    let a = routing.assignment
+    if first(query, "redirect_uri") != .Some(a.redirect.clone()) {
+        return Step { next: if retry { .Retry } else { .Refuse(503) }, cancel: .Some(id) }
+    }
+    let state = first(query, "state") ?? ""
+    let path = "/api/mcp/oauth/${server.name}/callback"
+    if state.is_empty() || a.name != server.name || a.port == 0 || !a.redirect.ends_with(path)
+        || server.name.contains("/") || server.name.contains("?") || server.name.contains("#")
+        || server.name.contains("\\") || server.name.contains("\r") || server.name.contains("\n") {
+        return Step { next: .Refuse(502), cancel: .Some(id) }
+    }
+    let expiry = field(field(item, "time"), "expires")
+    let expires = if expiry.is_number() { expiry.as_u64() ?? 0 } else { deadline(now_ms) }
+    r.servers.insert(state, Bound {
+        server: server.clone(), attempt: Attempt { integration: server.integration.clone(), id: id },
+        port: a.port, path: path, expires: expires,
+    })
+    Step { next: .Accepted }
+}
+
+pub fn Registry.callback(mut r: Registry, name: str, query: str, now_ms: u64) -> str fails { Error } {
+    prune(mut r, now_ms)
+    let .Some(items) = params(query) else { fail .InvalidCallback }
+    let .Some(state) = first(items, "state") else { fail .InvalidCallback }
+    let .Some(b) = r.servers.lookup(state) else { fail .InvalidCallback }
+    if b.server.name != name { fail .InvalidCallback }
+    let _ = r.servers.remove(state)
+    let allowed: Vec<str> = ["code", "state", "error", "error_description", "error_uri", "iss"]
+    let forwarded: Vec<str> = []
+    for k in allowed {
+        for pair in items {
+            if pair.name == k { forwarded.push("$k=${encode(pair.value)}") }
+        }
+    }
+    let search = std.text.join(forwarded, "&")
+    "http://127.0.0.1:${b.port}${b.path}?$search"
+}

@@ -1,0 +1,89 @@
+namespace core
+
+priv fn tree_result(c: Call, status: str, reason: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    c.set(result, "key", c.get(c.arg(0), "key")?)?
+    c.set(result, "result", c.string(status)?)?
+    if reason != "" { c.set(result, "reason", c.string(reason)?)? }
+    result
+}
+
+pub fn account_tree_disposition(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let op = c.arg(0)
+    if !core.napi.js_truthy(c.env, c.arg(1))? || !core.napi.js_same(c.env, c.get(op, "scope")?, c.arg(2))? {
+        return tree_result(c, "rejected", "not a file this kind syncs")?
+    }
+    let targets = c.call(c.arg(3), c.undefined(), [c.arg(1)])?
+    let current = core.napi.js_at(c.env, targets, 0)?
+    let revision = c.null()
+    if core.napi.js_truthy(c.env, current)? {
+        let stat = c.get(current, "stat")?
+        if core.napi.js_f64(c.env, c.get(stat, "size")?)? > 5000000.0 {
+            return tree_result(c, "deferred", "Local file exceeds the sync size limit")?
+        }
+        revision = c.call(c.arg(4), c.undefined(), [current])?
+    }
+    if !core.napi.js_same(c.env, revision, c.get(op, "expectedRevision")?)? {
+        return tree_result(c, "changed", "")?
+    }
+    let change = c.object()?
+    c.set(change, "current", current)?
+    if core.napi.js_is(c.env, c.get(op, "type")?, "put")? {
+        let meta = c.get(c.get(op, "item")?, "meta")?
+        let executable = core.napi.js_is_true(c.env, c.get(meta, "executable")?)?
+        if executable && core.napi.js_is_true(c.env, c.arg(5))? {
+            return tree_result(c, "deferred", "Executable file permissions are unavailable on this machine")?
+        }
+        c.set(change, "executable", c.boolean(executable))?
+    } else if core.napi.js_len(c.env, targets)? > 1 {
+        return tree_result(c, "deferred", "A second local file has the same logical key")?
+    }
+    change
+}
+
+pub fn account_tree_key(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let components = c.arg(0)
+    let prefix = c.arg(1)
+    let length = core.napi.js_len(c.env, components)?
+    let start = core.napi.js_len(c.env, prefix)?
+    if start >= length { return c.null() }
+    for i in 0..length.to_u64() {
+        let part = core.napi.js_at(c.env, components, i.to_u32())?
+        if i < start.to_u64() {
+            if !core.napi.js_same(c.env, part, core.napi.js_at(c.env, prefix, i.to_u32())?)? { return c.null() }
+        } else if !core.napi.js_truthy(c.env, c.call(c.arg(2), c.undefined(), [part])?)? {
+            return c.null()
+        }
+    }
+    let path = c.method(components, "slice", [c.number(start.to_f64())?])?
+    c.method(path, "join", [c.string("/")?])?
+}
+
+priv fn tree_sort(c: Call, value: u64, obj: u64, array: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, value)? { return value }
+    if core.napi.js_truthy(c.env, c.method(array, "isArray", [value])?)? {
+        let out = core.napi.js_list(c.env, [])?
+        for i in 0..core.napi.js_len(c.env, value)?.to_u64() {
+            let child = core.napi.js_at(c.env, value, i.to_u32())?
+            let _ = c.method(out, "push", [tree_sort(c, child, obj, array)?])?
+        }
+        return out
+    }
+    let kind = c.call(c.get(c.get(obj, "prototype")?, "toString")?, value, [])?
+    if !core.napi.js_is(c.env, kind, "[object Object]")? { return value }
+    let out = c.method(obj, "create", [c.null()])?
+    let keys = c.method(c.method(obj, "keys", [value])?, "sort", [])?
+    for i in 0..core.napi.js_len(c.env, keys)?.to_u64() {
+        let key = core.napi.js_at(c.env, keys, i.to_u32())?
+        let descriptor = c.method(obj, "getOwnPropertyDescriptor", [value, key])?
+        let child = c.get(descriptor, "value")?
+        let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "set", [out, key, tree_sort(c, child, obj, array)?])?
+    }
+    out
+}
+
+pub fn account_tree_json(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let object = core.napi.js_global(c.env, "Object")?
+    let array = core.napi.js_global(c.env, "Array")?
+    c.method(core.napi.js_global(c.env, "JSON")?, "stringify", [tree_sort(c, c.arg(0), object, array)?])?
+}

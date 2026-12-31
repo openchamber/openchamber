@@ -1,0 +1,180 @@
+namespace core
+
+priv fn gh_picker_limited(c: Call, host: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } { gh_truth(c, c.method(gh_req(c, "rateLimit")?, "isGitHubRateLimited", [host])?)? }
+priv fn gh_limit_guard(c: Call, host: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gh_picker_limited(c, host)? { core.napi.js_throw(c.env, gh_pause_answer(c)?)? }
+}
+priv fn gh_picker_client(c: Call, host: u64, step: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_next(c, c.method(gh_req(c, "github")?, "getOctokitOrNull", [host])?, step)?
+}
+pub fn gh_resource_loaded(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let op = gh_op(c)?
+    gh_put(c, "rateLimit", c.get(c.arg(0), "rateLimit")?)?
+    gh_put(c, "summaries", c.get(c.arg(0), "summaries")?)?
+    gh_put(c, "github", c.get(c.arg(0), "octokit")?)?
+    if op == "referencesAcross" { return gh_across_start(c)? }
+    let context = gh_input(c, "context")?
+    let linked = gh_truth(c, gh_field(c, context, "linked")?)?
+    if op == "referenceStatuses" {
+        let refs = gh_dep(c, "readPullStatusRefs", [gh_input(c, "pulls")?])?
+        if gh_missing(c, refs)? { core.napi.js_throw(c.env, gh_response_text(c, 400.0, "directory and pulls (owner/repo#number, comma separated) are required")?)? }
+        let map = gh_map_new(c)?
+        for item in gh_values(c, refs)? {
+            let host = gh_normal_name(c, c.get(item, "host")?)?
+            let key = c.string(if host.is_empty() { "github.com" } else { host.clone() })?
+            let group = c.method(map, "get", [key])?
+            if gh_missing(c, group)? { group = gh_array_empty(c)?; let _ = c.method(map, "set", [key, group])? }
+            gh_push(c, group, item)?
+        }
+        gh_put(c, "byHost", map)?
+        gh_put(c, "groups", gh_array_from(c, map)?)?
+        gh_put(c, "statuses", gh_array_empty(c)?)?
+        if linked {
+            let host = c.get(context, "instance")?
+            gh_limit_guard(c, host)?
+            return gh_picker_client(c, host, "linkedStatuses")?
+        }
+    }
+    if op == "referenceDetail" {
+        let requested = gh_normal_name(c, gh_input(c, "host")?)?
+        gh_put(c, "requestedHost", c.string(requested)?)?
+        if !requested.is_empty() { return gh_picker_client(c, c.string(requested)?, "detailClient")? }
+        gh_set_account(c)?
+        if !gh_truth(c, gh_req(c, "octokit")?)? { return gh_connected(c, false)? }
+        if linked { return gh_picker_checkout(c, c.null())? }
+    }
+    if op == "references" && linked {
+        let host = c.get(gh_input(c, "session")?, "instance")?
+        gh_limit_guard(c, host)?
+        return gh_picker_search(c, true)?
+    }
+    let read = gh_invoke(c, "resolveRepo", [gh_req(c, "directory")?, gh_req(c, "remote")?])?
+    if op == "changeRequestStatus" { read = gh_catch(c, read, "emptyRemote")? }
+    gh_next(c, read, "pickerCheckout")?
+}
+pub fn gh_detail_client(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_truth(c, c.arg(0))? { return gh_connected(c, false)? }
+    gh_put(c, "octokit", c.arg(0))?
+    gh_next(c, gh_invoke(c, "resolveRepo", [gh_req(c, "directory")?, gh_req(c, "remote")?])?, "pickerCheckout")?
+}
+pub fn gh_picker_checkout_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_picker_checkout(c, gh_field(c, c.arg(0), "repo")?)? }
+priv fn gh_picker_checkout(c: Call, repo: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let op = gh_op(c)?
+    gh_put(c, "repo", repo)?
+    let host = gh_field(c, repo, "host")?
+    if op == "changeRequestStatus" { return gh_resource_status(c, host)? }
+    if op == "referenceDetail" {
+        let requested = gh_req(c, "requestedHost")?
+        if !gh_truth(c, requested)? {
+            gh_limit_guard(c, if gh_truth(c, repo)? { host } else { c.get(gh_input(c, "session")?, "instance")? })?
+            return gh_bind_repo(c)?
+        }
+        gh_limit_guard(c, requested)?
+    } else { gh_limit_guard(c, host)? }
+    if op == "references" {
+        if gh_missing(c, repo)? {
+            let out = gh_connected(c, true)?
+            c.set(out, "repo", c.null())?
+            return gh_merge_into(c, out, gh_search_result(c, [], c.null(), c.null())?)?
+        }
+        return gh_next(c, gh_resource_network(c)?, "pickerBound")?
+    }
+    if gh_missing(c, repo)? { gh_not_project(c)? }
+    if op == "referenceStatuses" { host = c.string(gh_normal_name(c, host)?)? }
+    gh_put(c, "checkoutHost", host)?
+    if !gh_truth(c, host)? { host = c.string("github.com")? }
+    if op == "referenceStatuses" { gh_put(c, "checkoutHost", host)? }
+    gh_picker_client(c, host, "pickerNetwork")?
+}
+pub fn gh_picker_network(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_truth(c, c.arg(0))? { return gh_connected(c, false)? }
+    let frame = gh_identity(c, c.receiver())?
+    c.set(frame, "octokit", c.arg(0))?
+    let network = c.closure("github.readNetwork", frame)?
+    gh_next(c, c.call(gh_req(c, "pause")?, c.undefined(), [gh_req(c, "checkoutHost")?, network])?, "pickerBound")?
+}
+pub fn gh_picker_bound(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let repo = gh_req(c, "repo")?
+    let list = gh_repos(c, gh_dep(c, "requireGitHubRepoNetwork", [c.arg(0), repo])?, repo)?
+    let op = gh_op(c)?
+    if op == "references" { gh_put(c, "repos", list)?; return gh_picker_search(c, false)? }
+    let requested = gh_req(c, "requested")?
+    let refs = if op == "referenceDetail" { core.napi.js_list(c.env, [requested])? } else { c.method(gh_req(c, "byHost")?, "get", [gh_req(c, "checkoutHost")?])? }
+    for item in gh_values(c, refs)? {
+        let allowed = for entry in gh_values(c, list)? {
+            if gh_truth(c, gh_dep(c, "isNetworkRepository", [entry, item])?)? { break true }
+        } else { false }
+        if !allowed { gh_not_project(c)? }
+    }
+    if op == "referenceDetail" { return gh_resource_target(c, requested)? }
+    gh_picker_status_next(c)?
+}
+priv fn gh_picker_search(c: Call, linked: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let query = c.object()?
+    c.set(query, "octokit", gh_req(c, "octokit")?)?
+    c.set(query, "kind", gh_input(c, "kind")?)?
+    c.set(query, "state", gh_dep(c, "readReferenceState", [gh_input(c, "state")?])?)?
+    c.set(query, "people", gh_dep(c, "readReferencePeople", [gh_input(c, "people")?])?)?
+    let text = gh_input(c, "query")?
+    if gh_missing(c, text)? { text = c.string("")? }
+    if linked {
+        c.set(query, "instance", c.get(gh_input(c, "session")?, "instance")?)?
+        c.set(query, "link", text)?
+        return gh_dep(c, "searchLinkedReference", [query])?
+    }
+    c.set(query, "repos", gh_req(c, "repos")?)?
+    c.set(query, "text", text)?
+    let labels = gh_input(c, "labels")?
+    c.set(query, "labels", if gh_defined(c, labels)? { labels } else { gh_array_empty(c)? })?
+    let cursor = gh_input(c, "cursor")?
+    c.set(query, "cursor", if gh_truth(c, cursor)? { cursor } else { c.null() })?
+    let host = c.get(gh_req(c, "repo")?, "host")?
+    let args = [query, if gh_truth(c, host)? { host } else { c.string("github.com")? }]
+    gh_next(c, gh_dep(c, "searchGitHubReferences", args)?, "pickerPage")?
+}
+pub fn gh_picker_page(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = gh_connected(c, true)?
+    c.set(out, "repo", gh_req(c, "repo")?)?
+    gh_merge_into(c, out, c.arg(0))?
+}
+pub fn gh_linked_statuses(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_truth(c, c.arg(0))? { return gh_connected(c, false)? }
+    gh_picker_status_next(c)?
+}
+priv fn gh_picker_status_next(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let groups = gh_req(c, "groups")?
+    while core.napi.js_len(c.env, groups)? > 0 {
+        let pair = c.method(groups, "shift", [])?
+        let host = c.get(pair, "0")?
+        if gh_picker_limited(c, host)? { continue }
+        gh_put(c, "host", host)?
+        gh_put(c, "refs", c.get(pair, "1")?)?
+        return gh_picker_client(c, host, "pickerSummary")?
+    }
+    let out = gh_connected(c, true)?
+    c.set(out, "statuses", gh_req(c, "statuses")?)?
+    out
+}
+pub fn gh_picker_summary(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_truth(c, c.arg(0))? { return gh_picker_status_next(c)? }
+    gh_put(c, "octokit", c.arg(0))?
+    let host = gh_req(c, "host")?
+    let read = c.closure("github.summaryRead", c.receiver())?
+    let args = [host, read]
+    let pause = gh_req(c, "pause")?
+    gh_await(c, try c.call(pause, c.undefined(), args), c.receiver(), "github.summaryReadDone", if core.napi.js_is(c.env, host, "github.com")? { "" } else { "github.skipSummary" })?
+}
+pub fn gh_skip_summary(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_picker_status_next(c)? }
+pub fn gh_summary_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let query = c.object()?
+    gh_copy(c, query, c.receiver(), ["octokit", "refs"])?
+    c.method(gh_req(c, "summaries")?, "fetchPrSummaries", [query])?
+}
+pub fn gh_summary_read_done(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for item in gh_values(c, c.get(c.arg(0), "summaries")?)? {
+        let row = c.object()?
+        gh_copy(c, row, item, ["owner", "repo", "number", "checks", "mergeable", "mergeableState"])?
+        gh_push(c, gh_req(c, "statuses")?, row)?
+    }
+    gh_picker_status_next(c)?
+}

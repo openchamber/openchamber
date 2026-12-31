@@ -1,0 +1,4 @@
+waits.answers waits_answers call
+waits.duration waits_elapsed call
+waits.alarmTime waits_alarm_time call
+waits.squad waits_squad call

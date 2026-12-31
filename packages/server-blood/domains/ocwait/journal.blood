@@ -1,0 +1,226 @@
+namespace ocwait
+
+@derive(std.Json)
+priv struct Wait {
+    id: str,
+    session: str,
+    directory: str,
+    source: str,
+    started: u64,
+    due: u64,
+    minutes: u64 = 0,
+    note: str = "",
+    conditions: str = "",
+    answers: str = "",
+    token: str,
+    code: str = "",
+    hours: u64 = 0,
+    automation: str = "",
+    runs: Option<u64> = .None,
+    last_run: Option<u64> = .None,
+    failing: Option<u64> = .None,
+    pull: Pull = Pull {},
+    pull_owner: str = "",
+    observed: u64 = 0,
+    events: Vec<str> = [],
+    queue: str = "",
+    armed: u64 = 0,
+    failed_checks: Vec<str> = [],
+    authors: Vec<str> = [],
+    reason: str = "",
+    summary: str = "",
+    ended: bool = false,
+    rung: bool = false,
+    message: str = "",
+    body: str = "",
+    local_reservation: bool = false,
+}
+
+@derive(std.Json)
+pub struct Journal {
+    priv project: str,
+    priv revision: u64,
+    priv pulls: u64 = 0,
+    priv entries: Vec<Wait>,
+    priv guests: str = "",
+}
+
+pub struct Pending {
+    pub pull_owner: str = "",
+    pub session: str,
+    pub directory: str,
+    pub source: str,
+    pub id: str,
+    pub token: str,
+    pub due: u64,
+    pub automation: str,
+    pub waking: bool,
+    pub reserved: bool,
+    // Its wake only says that the pull could not be read.
+    pub unreadable: bool = false,
+}
+
+pub struct Post {
+    pub session: str,
+    pub token: str,
+    pub message: str,
+    pub json: str,
+    pub local_reservation: bool = false,
+}
+
+pub fn Journal.new(project: str) -> Journal {
+    Journal { project: project.clone(), revision: 0, entries: [] }
+}
+
+pub fn Journal.encode(j: Journal) -> str { std.json.encode(j) }
+
+pub fn Journal.resume(mut j: Journal, now: u64) -> bool {
+    if now > 9007199254740991 { return false }
+    j.revision = std.num.max(j.revision,now)
+    j.pulls = std.num.max(j.pulls,now)
+    for w in mut j.entries {
+        if waking(w) { continue }
+        if w.source == "pr" { w.due = now + 1800000 }
+        if w.failing is .Some(since) && w.observed >= since && now >= w.observed {
+            w.failing = .Some(now - (w.observed - since))
+            w.due = now
+        }
+    }
+    true
+}
+
+pub fn Journal.decode(project: str, raw: str) -> Option<Journal> {
+    let j = std.json.decode<Journal>(raw) ?? return .None
+    if project == "" || j.project != project || j.revision >= 9007199254740991 || j.pulls >= 9007199254740991 || j.entries.len() > 400 { return .None }
+    let tokens: Set<str> = Set.new()
+    let messages: Set<str> = Set.new()
+    let automations: Set<str> = Set.new()
+    let pulls: Set<str> = Set.new()
+    let builtins = guest_count(j,mut tokens,mut messages) ?? return .None
+    let known: Vec<str> = ["merged","closed","checks-failed","checks-passed","conflict","behind","queue-removed","activity","unreadable"]
+    for w in j.entries {
+        if !valid_id(w.session) || !valid_id(w.token) || !tokens.insert(w.token.clone()) || w.started > 9007199254740991 { return .None }
+        if (w.message == "") != (w.body == "") { return .None }
+        if w.local_reservation && w.message == "" { return .None }
+        if w.pull_owner != "" && (w.source != "pr" || !valid_id(w.pull_owner)) { return .None }
+        if w.message != "" && (!w.message.starts_with("msg_") || !valid_id(w.message) || !messages.insert(w.message.clone())) { return .None }
+        if w.source != "script" && (w.automation != "" || w.code != "") { return .None }
+        if w.source != "alarm" && (!w.conditions.is_empty() || !w.answers.is_empty() ||
+            (w.source != "script" && (w.summary != "" || w.ended))) { return .None }
+        if w.rung && w.source != "timer" { return .None }
+        if w.source == "timer" || w.source == "script" {
+            builtins += 1
+            if builtins > 200 || w.minutes < 1 || w.minutes > 1440 || w.id != "wait_${w.token}" || !w.events.is_empty() { return .None }
+            if w.source == "timer" && w.due != w.started + w.minutes * 60000 { return .None }
+            if w.source == "script" {
+                if w.automation == "" || !automations.insert(w.automation.clone()) || w.code == "" || units(w.code) > 8000 || w.hours < 1 || w.hours > 168 { return .None }
+                if (w.ended || w.message != "") && w.summary == "" { return .None }
+            }
+        } else if w.source == "alarm" {
+            builtins += 1
+            if builtins > 200 || w.id != "wait_${w.token}" || !valid_alarm(w) { return .None }
+        } else if w.source == "pr" {
+            if w.queue != "" && !valid_queue(std.json.Value.parse(w.queue) ?? return .None) { return .None }
+            let .Some(url) = parse_url(w.id) else { return .None }
+            if w.directory == "" || w.pull.key != url.key || w.pull.number != url.number || !pulls.insert("${w.session}:${url.key}") || pulls.len() > 200 { return .None }
+            if w.message != "" && w.events.is_empty() { return .None }
+            for event in w.events {
+                if !known.contains(event) { return .None }
+            }
+        } else { return .None }
+        if w.message != "" && wake_body(w, w.message) != w.body { return .None }
+    }
+    .Some(move j)
+}
+
+pub fn Journal.pending(j: Journal) -> Vec<Pending> {
+    let out: Vec<Pending> = []
+    for w in j.entries {
+        out.push(Pending { pull_owner:w.pull_owner.clone(), session: w.session.clone(), directory: w.directory.clone(), source: w.source.clone(), id: w.id.clone(), token: w.token.clone(), due: if w.message == "" || w.source == "pr" { w.due } else { 0 }, automation: w.automation.clone(), waking: waking(w), reserved: w.message != "", unreadable: w.events == ["unreadable"] })
+    }
+    move out
+}
+
+priv fn owns(j: Journal, s: ocdispatch.Scope) -> bool {
+    s.allowed && !s.cancelled && s.project != "" && j.project == s.project && valid_id(s.session) && s.now <= 9007199254740991
+}
+
+priv fn waking(w: Wait) -> bool { w.rung || w.message != "" || w.summary != "" || !w.events.is_empty() }
+
+priv fn wake_body(w: Wait, message: str) -> str {
+    if w.source == "pr" { return pull_body(w, message) }
+    if w.source == "script" { return script_body(w, message) }
+    if w.source == "alarm" { return alarm_body(w,message) }
+    timer_body(w, message)
+}
+
+pub fn Journal.tick(mut j: Journal, s: ocdispatch.Scope, token: str, message: str, local: bool = false) -> Option<Post> {
+    if !owns(j, s) { return .None }
+    if message != "" && j.guests != "" {
+        let tokens: Set<str> = Set.new()
+        let messages: Set<str> = Set.new()
+        let _ = guest_count(j,mut tokens,mut messages) ?? return .None
+        if messages.contains(message) { return .None }
+    }
+    for other in j.entries {
+        if message != "" && other.token != token && other.message == message { return .None }
+    }
+    for w in mut j.entries {
+        if w.session != s.session || w.directory != s.directory || w.token != token { continue }
+        if w.source == "pr" && s.now < w.due { return .None }
+        if w.message == "" {
+            if s.now < w.due || (w.source != "timer" && !waking(w)) || !message.starts_with("msg_") || message.len() <= 4 || !valid_id(message) { return .None }
+            let body = wake_body(w, message)
+            w.message = message.clone()
+            w.body = move body
+            w.local_reservation = local
+            if w.source == "timer" && !w.rung { j.revision += 1 }
+            if w.source != "pr" { j.revision += 1 }
+        }
+        return .Some(Post { session: w.session.clone(), token: w.token.clone(), message: w.message.clone(), json: w.body.clone(), local_reservation:w.local_reservation })
+    }
+    .None
+}
+
+pub fn Journal.replace_conflict(mut j: Journal, s: ocdispatch.Scope, post: Post, message: str) -> Option<Post> {
+    if !owns(j,s) || post.session != s.session || message == post.message || j.guests != "" ||
+        !message.starts_with("msg_") || message.len() <= 4 || !valid_id(message) { return .None }
+    for other in j.entries { if other.message == message { return .None } }
+    for w in mut j.entries {
+        if !w.local_reservation || w.session != s.session || w.directory != s.directory ||
+            w.token != post.token || w.message != post.message || w.body != post.json { continue }
+        w.body = wake_body(w,message)
+        w.message = message.clone()
+        if w.source == "pr" { j.pulls += 1 } else { j.revision += 1 }
+        return .Some(Post { session:w.session.clone(),token:w.token.clone(),message:w.message.clone(),json:w.body.clone(),local_reservation:true })
+    }
+    .None
+}
+
+pub fn Journal.ack(mut j: Journal, s: ocdispatch.Scope, post: Post, status: u16) -> bool {
+    if !owns(j, s) || post.session != s.session || post.message == "" { return false }
+    if (status < 200 || status >= 300) && status != 409 && status != 404 { return false }
+    let rest: Vec<Wait> = []
+    let pull = false
+    for w in j.entries {
+        if w.session == s.session && w.directory == s.directory && w.token == post.token && w.message == post.message && w.body == post.json {
+            pull = w.source == "pr"
+            continue
+        }
+        rest.push(w.clone())
+    }
+    if rest.len() == j.entries.len() { return false }
+    j.entries = move rest
+    if pull { j.pulls += 1 } else { j.revision += 1 }
+    true
+}
+
+priv fn timer_body(w: Wait, message: str) -> str {
+    let subject = "Timer (${w.minutes} min)"
+    let summary = if w.minutes == 1 { "1 minute passed." } else { "${w.minutes} minutes passed." }
+    let note = if w.note.is_empty() { "" } else { "\nYour note: ${clip(w.note.replace("<","").replace(">","").trim(),1000,false)}" }
+    let text = "<openchamber-wait source=\"timer\" wait=\"${w.id}\" outcome=\"fired\">\n$subject fired: $summary$note\nThe wait is over. Act on it; start another wait only for something still pending that will not wake you itself, never to watch a subagent or session that reports back.\n</openchamber-wait>"
+    let description = "$subject: $summary"
+    let meta = "{\"source\":\"openchamber-wait\",\"waitId\":${std.json.encode(w.id)},\"extension\":null,\"type\":\"timer\",\"title\":\"Timer\",\"label\":\"${w.minutes} min\",\"outcome\":\"fired\",\"minutes\":${w.minutes},\"subject\":\"$subject\",\"summary\":\"$summary\"}"
+    "{\"id\":${std.json.encode(message)},\"text\":${std.json.encode(text)},\"description\":${std.json.encode(description)},\"metadata\":$meta,\"delivery\":\"steer\",\"resume\":true}"
+}

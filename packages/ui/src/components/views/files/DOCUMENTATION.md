@@ -84,8 +84,9 @@ search results of another folder or query, a failed search, and a cleared
 search's rows still on screen are not the list. The context panel passes actual
 visibility, including the panel's open state, its active tab, and the editor
 toggle, to each file surface.
-Hidden surfaces retain drafts, loaded content and scroll state. They stop
-directory and file metadata polling; reopening checks freshness once before
+Hidden surfaces retain drafts, loaded content and scroll state. Unfinished
+comments outlive the surface itself (`lib/unfinishedComments.ts`). Hidden
+surfaces stop directory and file metadata polling; reopening checks freshness once before
 normal polling resumes. The visible open file is watched by OpenCode
 (`lib/watchedFiles.ts`, OpenCode 2.2): its `filesystem.changed` event starts
 the same freshness check at once, and the check otherwise runs every 30
@@ -188,6 +189,21 @@ so a tooltip per button would keep a root per file. `DelegatedTooltip`
 carrying `data-row-tooltip`. The sidebar tree keeps a tooltip per row because it
 mounts only the rows in view.
 
+### Why both file trees build their row menu from one component
+
+The tree in the Files tab (`layout/sidebarFilesTree`) and the tree on mobile
+(`view/FileRow.tsx`) mount rows differently, but a row's menu is the same list
+of actions in the same order. Each tree used to build its own list, and they
+drifted: mobile listed Copy relative path and the Files tab did not. Both now
+render `FileTreeRowMenuItems`, which takes the item, separator and submenu
+elements of the menu library the tree opened (a dropdown for the row's button,
+a context menu for right-click), and the tree's own callbacks for rename,
+delete and upload. The actions that need a desktop app decide inside it.
+
+Each tree calls `useInitializeOpenInApps` when it mounts. It can be the only
+thing in its window that lists installed apps, and a scan started by opening
+the submenu would add items under the pointer.
+
 ### Why the end lane paints the row's colour under a mask
 
 The fade has to cover the name with exactly the colour of the row behind it,
@@ -195,6 +211,17 @@ which is a translucent hover or selection fill over the pane. Fading the
 fill and the pane colour as separate gradients darkened the middle of the
 fade on a selected row. The lane paints the composed colour solid and a mask
 fades it in as a whole.
+
+### Why Reveal in Finder asks the server and not the app's own computer
+
+Revealing opens the file manager on the machine that runs the server, so
+`hooks/useFileReveal.ts` offers it only when that is also the computer the app
+runs on: not a browser client, not a `/nodes/…` or `/spaces/…` location, and in
+the desktop app neither an SSH-forwarded runtime nor a connection to another
+machine. The server also reports whether it has a file manager
+(`GET /api/fs/reveal`), as the project list already asks it: a server without one
+would answer with an error, so the item stays hidden and its label names the
+manager the server reports rather than the one the app's own system would use.
 
 ## Opening and closing a folder
 
@@ -230,7 +257,8 @@ The sidebar tree and the phone browser re-list folders when the agent changed
 them, with no watcher and no timer: an idle client sends nothing. OpenCode 2.x
 has no file events (`filesystem.changed` covers the repository HEAD only), so
 `lib/fileTreeChanges.ts` derives changes from what the event stream already
-carries, fed from `sync-context` and the revert actions:
+carries, fed from `sync-context` and the revert actions, and takes the app's own
+changes from the open file's menu:
 
 - a finished `write` or `patch` names its files, so only their parent folders
   change (`toolListingChanges` in `lib/opencode/tools.ts`; `edit` never
@@ -241,15 +269,20 @@ carries, fed from `sync-context` and the revert actions:
   list (snapshots off, not a Git repository, a failed step) is an unknown
   change. The snapshot skips Git-ignored files and untracked files over 2 MB;
 - a finished user shell command, staging a revert and clearing one are
-  unknown changes.
+  unknown changes;
+- a rename or delete confirmed from the open file's menu names its paths (old
+  and new for a rename). The desktop `FilesView` has no tree of its own to
+  refresh, so `useFileOperations` reports the change here and the sidebar tree
+  re-lists the parent folder.
 
 `useFileTreeChanges` collects changes for two seconds after the first one and
 delivers them as one batch, so a surface re-lists at most once per two seconds
 however fast the agent works; it holds the batch while the window is hidden.
 A folder whose last listing had more than 1000 entries
-(`AUTO_RELIST_MAX_ENTRIES`) is never re-listed on its own, because each
-re-list resends the whole listing; the refresh button and expanding it still
-read it. While a tree is hidden (a closed panel or tab, the phone drawer) it
+(`AUTO_RELIST_MAX_ENTRIES`) is never re-listed for the agent's changes, because
+each re-list resends the whole listing; the refresh button and expanding it still
+read it, and so does the user's own rename or delete (`byUser`), which happens
+once and must show. While a tree is hidden (a closed panel or tab, the phone drawer) it
 holds the changes and delivers them when it shows again; the phone browser
 keeps the listing if that reload fails. Reopening the sidebar tree re-lists
 nothing else unless it stayed hidden for 30 seconds or more
@@ -414,7 +447,8 @@ in the header, and the overlay covers them like any modal, as the Settings
 window does; the exit button stays reachable and the controls work again once
 the overlay closes. It carries the
 header's `header-safe-area` class too, so on an iPad its buttons sit below the
-status bar as the header's do. The dialog portals out of the mobile shell, so
+status bar as the header's do. In the mobile app it ends where the shell's top bar
+ends, at any text size. The dialog portals out of the mobile shell, so
 it carries `oc-side-safe-area` itself: the background stays full bleed and the
 bar and arrows keep clear of a side cutout. Its `DialogContent` is `fullWindow`,
 so in an installed app window 768 px wide or narrower it still fills the window
@@ -449,10 +483,13 @@ PDF, audio, video and fonts through `runtimeFetch` into an object URL: the
 browser cannot attach those headers to a URL it loads, the Android WebView
 blocks an `http:` media address from its `https://localhost` page as mixed
 content, and such a URL never enters the relay tunnel. The same test
-(`runtimeAssetsNeedFetch`) sends chat images through `runtimeFetch`. Reads retain at
-most the existing 10 MiB file-open limit and have a 30-second deadline. A
+(`runtimeAssetsNeedFetch`) sends chat images and videos through `runtimeFetch`. Reads retain at
+most the existing 10 MiB file-open limit and have a 30-second deadline. The
+chat video player passes a larger `maxBytes`, and the deadline grows with it. A
 file, revision or runtime change aborts the old read and revokes its URL;
-unmount does the same. Failed reads show the existing error without falling
+unmount does the same. An oversized audio or video file shows the limit
+and a Download action. `tooLarge` belongs to the current request and clears
+on a new selection. Other failures show the existing error without falling
 back to an unauthenticated browser URL. Playback seeks within the downloaded
 file and needs no URL-token renewal. Other runtimes keep streamed byte ranges.
 
@@ -466,7 +503,9 @@ a URL with a fresh token and resumes at the same position, speed and play
 state. One
 renewal per ten seconds; a renewal that returns the same URL, or fails, shows
 "cannot be played". A file changed on disk bumps the revision, which gives the
-preview a new URL and loads the new bytes.
+preview a new URL and loads the new bytes. Changing the file path or media
+source resets the player, including failures and pending retries. Rotating
+only the URL token keeps the same player so it can resume.
 
 ### Why proxy-protected mobile previews buffer the file
 
@@ -502,7 +541,9 @@ expires, a very large file over a slow link, is the case this leaves open.
 A PDF opens in a frame, and the runtime's own viewer draws it, with its zoom,
 search and print. The Android WebView and Android Chrome have no viewer and
 painted an empty frame (#5823). They report `navigator.pdfViewerEnabled ===
-false`, so there, and only there, `PdfArtifact` draws the pages with pdf.js:
+false`. WebKit on iPhone and iPad reports a viewer, but a PDF in a frame shows
+its first page and does not scroll to the next (#8833), so the flag cannot be
+trusted there. In both cases, and only there, `PdfArtifact` draws the pages with pdf.js:
 pages at the pane width and the device pixel ratio, scrolled down, each page
 painted while it is within a screen of view and cleared once it leaves, so a
 long document holds a few canvases. pdf.js everywhere would have replaced
@@ -521,16 +562,48 @@ next wheel or pinch event measures the width, and the point under the pointer
 or fingers stays put: the page under it is found from the rounded page heights
 the stack lays out, and the scroller moves by screen-space deltas. The page
 keeps its last bitmap stretched over the new box until the render for the
-settled width lands, so a gesture never blanks it. A page repaints at the new
-width, and the canvas is capped at eight million device pixels or 8192 pixels
-on the long side, so a deep zoom, or fit on a wide high-density pane, stretches
-a smaller bitmap instead of allocating one the WebView refuses. The percentage
-and actual size use 96 CSS pixels per inch, the unit a PDF viewer's 100% uses;
-because every page is drawn at one width the percentage follows the first page.
-`hooks/usePdfZoom.ts` holds the zoom state and the wheel and touch gestures.
+settled width lands, so a gesture never blanks it. A button step or a wheel
+notch is settled at once and repaints at the new width. A pinch is settled when
+the fingers lift: while two fingers are down the pages keep the bitmap drawn at
+the width the pinch started from, and each near page redraws once at the width
+the pinch ends on. The canvas is capped at eight million device pixels or 8192
+pixels on the long side, so a deep zoom, or fit on a wide high-density pane,
+stretches a smaller bitmap instead of allocating one the WebView refuses. The
+percentage and actual size use 96 CSS pixels per inch, the unit a PDF viewer's
+100% uses; because every page is drawn at one width the percentage follows the
+first page. `hooks/usePdfZoom.ts` holds the zoom state and the wheel and touch
+gestures.
 PDFs that need pdf.js's CMap,
 standard font or wasm data (CJK text without embedded fonts, JPEG 2000 images)
 may lose that text or image.
+
+### Why a pinch draws the pages once, when the fingers lift
+
+Every move of a pinch that changes the distance between the fingers changes the
+page width. Drawing each near page at every width restarted its pdf.js render
+on every move, and all but the last of those draws served a width the next move
+replaced. On the Android 17 emulator, with WebView 145, an 8-page PDF and a
+20-move pinch at about 7 moves per second, that was 40 to 45 render starts and
+185 to 244 million canvas pixels, with the canvas size written 290 to 322
+times. Those pinches had 6 to 16 long tasks and 7 to 17 frames over 50 ms.
+
+`usePdfZoom` publishes `rasterWidth` next to `pageWidth`. While two fingers are
+down it holds the width the pinch started from, `PdfPageCanvas` draws at it, and
+the box follows the fingers. The hold ends when a finger lifts, a third finger
+lands, the touch is cancelled or the view unmounts, and each near page then
+draws once at the width the pinch ended on. A page that comes near during the
+pinch draws once at the held width, so it is not left blank. A button step and a
+wheel notch hold nothing and still repaint per step. A timer that waits for the
+fingers to pause would draw in every pause and hold the sharp page back after
+the lift, so the hold ends on the touch events. A finger that started outside
+the page list, on the toolbar, can lift without the list hearing of it, so a
+move that shows any other number of fingers than two ends the hold as well.
+
+With the hold, the same pinches started 0 or 1 renders and wrote the canvas
+size 16 to 18 times. A pinch-out had at most one long task, 60 ms, and no pinch
+had more than 3 frames over 50 ms. After the lift, 2 or 3 draws totalling 4 to
+16 million pixels made the text sharp within 131 ms; six of twelve pinch-outs
+had one long task of 52 to 70 ms in that time.
 
 ### Why a changed PDF keeps its place
 
@@ -606,6 +679,9 @@ edit. A sheet's first row stays on top of a sort when it is all text. Column
 widths and Markdown table widths live in `lib/columnWidthMemory.ts`, per browser
 profile: a sheet is named by its file and sheet, a Markdown table by its file and
 headings, so adding a table above it keeps the widths.
+
+The active cell marks keyboard focus. Before a cell is chosen the grid draws its
+own outline above the sticky header, which would otherwise cover it.
 
 An empty last column takes what is left of a wide pane. Without it the browser
 stretches every column past its width, and a drag starts from a width the column
@@ -904,7 +980,7 @@ on open. Results are never written over from a failed calculation.
 ### Why these renderers
 
 Sending the file to Office Online or Google's viewer would take its contents to
-a third party, which `enterprise-boundary` rules out. `@docmentis/udoc-viewer`
+a third party, which [enterprise policy](../../../../../../.agents/skills/security-boundaries/references/enterprise.md) rules out. `@docmentis/udoc-viewer`
 draws closest to the original, but its WASM engine is proprietary and needs
 online authorization. SheetJS on npm is stuck on an old release with known
 vulnerabilities, and the workbook reader already existed for chat attachments.
@@ -1215,7 +1291,9 @@ otherwise, in the line endings the file was loaded with. It takes one snapshot
 and marks its version saved after the write; `markSaved` clears the dirty flag
 at once and the frame's answer to `file-saved` sets it again when edits landed
 during the write. A canvas that went away with its extension clears the flag
-instead of keeping autosave writing. The frame's `edited` notices hold
+instead of keeping autosave writing, and so does one whose editor unmounts:
+its edits are gone with the frame, and a flag left behind would mark the next
+file unsaved and write it back. The frame's `edited` notices hold
 autosave's timer back until the canvas has been quiet for the full delay.
 
 A canvas never mounts over a draft it cannot take (`shouldShowFileCanvas`): a

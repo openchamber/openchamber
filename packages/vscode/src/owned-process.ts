@@ -1,5 +1,5 @@
 import { execFile, spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
-import { spawnDarwinLeasedProcess } from '../../web/server/lib/opencode/darwin-process-lease.js';
+import { spawnDarwinLeasedProcess } from '../../host-shared/lib/opencode/darwin-process-lease.js';
 
 type ProcessExit = { code: number | null; signal: NodeJS.Signals | null; error: Error | null };
 

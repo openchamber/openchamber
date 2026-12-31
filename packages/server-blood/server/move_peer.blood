@@ -1,0 +1,83 @@
+namespace server
+
+// Only the launcher's child can supply these fields. They never come from
+// the envelope, a client header, a machine record or a session export.
+priv fn move_core(config: Access) -> Option<std.json.Value> {
+    if !config.managed || config.move_pid == 0 || config.upstream == 0 || config.upstream_auth.is_empty() ||
+        config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() { return .None }
+    let core = std.json.object()
+    core.push("pid", std.json.Value.from_u64(config.move_pid.to_u64()))
+    core.push("port", std.json.Value.from_u64(config.upstream.to_u64()))
+    core.push("auth", .Str(config.upstream_auth.clone()))
+    .Some(core.finish())
+}
+
+// Planning is read-only. A plan never authorizes capture or deletion.
+priv fn move_local_session(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta,
+    id: str) -> bool needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !config.managed || !move_session_id(id) || !call_live(pages, meta) { return false }
+    let bytes: u64 = 0
+    let .Some(info) = call_page(config, "/api/session/$id", mut bytes) else { return false }
+    let row = info.get("data") ?? .Null
+    if field_text(row, "id") != id || !field_text(row, "parentID").is_empty() ||
+        ocdirlock.wire(field_text(row.get("location") ?? .Null, "directory")) != config.root { return false }
+    let .Some(state) = call_page(config, "/api/session/active", mut bytes) else { return false }
+    let active = state.get("data") ?? .Null
+    if !active.is_object() || active.get_view(id).is_some() { return false }
+    let .Some(children) = call_page(config, "/api/session?parentID=$id&limit=1", mut bytes) else { return false }
+    let rows = children.get("data") ?? .Null
+    rows.is_array() && rows.len() == 0 && call_live(pages, meta)
+}
+
+priv fn move_peer(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<FileWrites>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
+    needs { MoveWriters, PushDisk, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    if !call_live(pages, meta) { return problem(401, "Unauthorized") }
+    let .Some(peer) = hub(req, config) else { return problem(401, "Authentication required") }
+    let .Some(root) = writes.with({ mut state => state.root.clone() }) else { return problem(403, "Project unavailable") }
+    if refusal(config, root.path, false) is .Some(answer) { return answer }
+    let wire = std.text.from_utf8_slice(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+    let input = std.json.object()
+    input.push("owner", .Str(peer.server_id.clone()))
+    input.push("wire", .Str(move wire))
+    let fields = input.finish()
+    let invalid = json(409, r#"{"code":"move_proof_invalid","error":"The session move could not verify the other computer’s answer"}"#)
+    let checked = project_native(config, root, "move-peer-check", config.server_id, fields) ?? return invalid
+    let step = std.json.Value.parse(checked) ?? return invalid
+    let action = field_text(step, "action")
+    if action == "plan" || action == "projects" || action == "prepare" || action == "stage" || action == "capture" || action == "validate" {
+        let empty = std.json.object().finish()
+        let raw = project_native(config, root, "project-origin", "", empty) ?? return problem(409, "Project origin unavailable")
+        let url = field_text(std.json.Value.parse(raw) ?? .Null, "url")
+        let identity = ocsatellite.identity_of(url) ?? return problem(409, "Project origin unavailable")
+        fields = push_change(fields, "origin", .Str(url))
+        fields = push_change(fields, "identity", .Str(identity))
+    }
+    if action != "plan" && action != "projects" {
+        if move_core(config) is .Some(core) { fields = push_change(fields, "core", core) }
+    }
+    let id = field_text(step, "sessionId")
+    if action == "plan" || action == "capture" {
+        if move_local_session(config, pages, meta, id) { fields = push_change(fields, "sessionId", .Str(id.clone())) }
+    }
+    if !call_live(pages, meta) { return problem(401, "Unauthorized") }
+    if machine_action_guard(req, config) is .Some(answer) { return answer }
+    let .Some(current) = hub(req, config) else { return problem(401, "Authentication required") }
+    if current.server_id != peer.server_id || current.client_id != peer.client_id { return problem(403, "Hub changed") }
+    if !valid_profile(config) || !project_source_current(config, root) { return invalid }
+    let dir = push_profile_lock(config)
+    if dir < 0 { return invalid }
+    defer PushDisk.unlock(dir)
+    let reserve = action == "capture"
+    if reserve && !move_source_reserve(dir, id) { return problem(409, "Session is busy") }
+    defer { if reserve { move_source_drop(dir) } }
+    if reserve && !move_queue_idle(queue, id) { return problem(409, "Session has queued messages") }
+    let limit: u64 = if reserve { MOVE_WIRE_BYTES } else { 262144 }
+    let raw = project_locked(dir, root, "move-peer-answer", config.server_id, fields, limit) ?? return invalid
+    let answer = std.json.Value.parse(raw) ?? return invalid
+    let status = (answer.get("status") ?? .Null).as_u64() ?? return invalid
+    let body = answer.get("body") ?? return invalid
+    if status != 200 && status != 400 && status != 404 && status != 409 && status != 503 { return invalid }
+    json(status.to_u16(), body.encode())
+}

@@ -1,0 +1,4 @@
+namespace ocunlockedsource
+
+// The standalone wire has no separate account instance or access epoch.
+priv fn valid_unlock(_row: Observation) -> bool { true }

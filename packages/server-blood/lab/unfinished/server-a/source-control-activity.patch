@@ -1,0 +1,92 @@
+diff --git a/packages/server-blood/server/source_activity_tests.blood b/packages/server-blood/server/source_activity_tests.blood
+new file mode 100644
+--- /dev/null
++++ b/packages/server-blood/server/source_activity_tests.blood
+@@ -0,0 +1,87 @@
++namespace server
++
++priv fn turn_end(kind: str, id: str, folder: str, data: str = "") -> str {
++    let place = if folder.is_empty() { "" } else { ",\"location\":{\"directory\":\"$folder\"}" }
++    "data: {\"id\":\"evt_$id\",\"type\":\"$kind\"$place,\"data\":{\"sessionID\":\"$id\"$data}}"
++}
++
++priv fn activity_frame(folder: str) -> str {
++    "{\"type\":\"openchamber:source-control.activity\",\"properties\":{\"directory\":\"$folder\"}}"
++}
++
++// Delivers Core's events as they arrived at `at`, then runs one control tick. Returns what each stream slot got.
++priv fn activity_heard(config: Access, blocks: Vec<str>, at: u64) -> (Vec<(u32, str)>, bool)
++    needs { std.sys.Host, std.os.Libc, http.SseHub } fails { std.sys.IoError } {
++    let core = http.ClientReactorCore.open(http.ClientReactorConfig.default()) ?? fail std.sys.IoError { kind: .Other, path: "" }
++    let events = new_events(move core, "activity-test", config.root)
++    defer close_events(move events)
++    let pages = std.sync.Shared.new_mutex(pages_new(config.root))
++    defer pages.release_mutex()
++    let todos = std.sync.Shared.new_mutex(todos_init(config))
++    defer todos.release_mutex()
++    let queue = std.sync.Shared.new_mutex(queue_init(config))
++    defer queue.release_mutex()
++    let links = std.sync.Shared.new_mutex(children_init(config))
++    defer links.release_mutex()
++    let roots = event_roots(config, pages, at) ?? []
++    events.hub.folders(roots)
++    events.gate.folders(roots)
++    pages.with_mutex { mut p =>
++        chat_learn(mut p.places, "ses_a", config.root, "")
++        chat_learn(mut p.places, "ses_b", roots[1], "")
++        chat_learn(mut p.places, "ses_x", "${std.path.parent(config.root) ?? ""}/closed", "")
++        // An open window, an expired sign-in, a replaced connection and a revoked device.
++        for id in 1..=4 {
++            let conn = http.ConnId { slot: id.to_u32(), gen: 1 }
++            p.browser_commands.beats.insert(id, ControlBeat { opened: 0, conn, due: std.u64.MAX, interval: 1000, context_revision: 0 })
++            p.calls.insert(conn.slot, CallTicket { id: if id == 3 { 9 } else { id }, browser: 0, until: if id == 2 { 1 } else { 0 } })
++        }
++        let gone = http.ConnId { slot: 4, gen: 1 }
++        p.revoked.insert(gone.raw(), gone)
++    }
++    events_late(mut events, blocks, config, pages, todos, queue, links, at)
++    let refresh = pages.with_mutex { mut p =>
++        control_tick(mut p, [], [], config.root)
++        control_tick(mut p, [], [], config.root)
++        p.cards_changed
++    }
++    let out: Vec<(u32, str)> = []
++    for item in http.SseHub.drain_pending() { out.push((item.conn.slot, item.frame.data.clone())) }
++    (out, refresh)
++}
++
++test "a finished turn tells open windows once which open project to look at again" {
++    if !(std.os.target() is .Linux) { return }
++    provide { std.sys.Host, std.os.Libc, http.SseHub.Memory(http.SseHubConfig {}) } {
++        move_bench() { b =>
++            let root = b.config.root.clone()
++            let now = std.sys.Clock.now()
++            let settled = now - 3000000000
++            let secret = r#","error":{"type":"unknown","message":"git push https://me:fake-token@git.example.test/a.git"}"#
++            let ended: Vec<str> = [
++                turn_end("session.execution.succeeded", "ses_a", root),
++                turn_end("session.execution.failed", "ses_a", root, secret),
++                turn_end("session.status", "ses_a", root, r#","status":{"type":"idle"}"#),
++                // Core can leave the folder out.
++                turn_end("session.execution.interrupted", "ses_b", "", r#","reason":"user""#),
++            ]
++            let (heard, refresh) = activity_heard(b.config, ended, settled)?
++            assert heard == [(1u32, activity_frame(root)), (1u32, activity_frame(b.second))]
++            assert refresh
++            // Pull requests on screen refresh after a turn in any open project.
++            assert activity_heard(b.config, [turn_end("session.idle", "ses_b", b.second)], settled)?.1
++            // The turn's last commands get three seconds to land.
++            assert activity_heard(b.config, ended, now)?.0.is_empty()
++            let (quiet, idle) = activity_heard(b.config, [
++                turn_end("session.execution.started", "ses_a", root),
++                turn_end("session.status", "ses_a", root, r#","status":{"type":"busy"}"#),
++                turn_end("session.renamed", "ses_a", root, r#","title":"git push""#),
++                turn_end("session.execution.interrupted", "ses_a", root, r#","reason":"shutdown""#),
++                // A project that is not open here.
++                turn_end("session.execution.succeeded", "ses_x", "${b.parent}/closed"),
++                turn_end("session.execution.succeeded", "ses_x", ""),
++            ], settled)?
++            assert quiet.is_empty() && !idle
++        }?
++    }
++}

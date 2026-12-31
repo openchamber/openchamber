@@ -1,0 +1,106 @@
+namespace core
+
+priv fn share_clip(c: Call, text: u64, length: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(text, "slice", [c.number(0.0)?, c.number(length)?])?
+}
+
+priv fn share_issue(c: Call, prefix: str, value: u64, suffix: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.string(prefix)?, "concat", [value, c.string(suffix)?])?
+}
+
+pub fn account_share_validate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let names = c.arg(0)
+    let count = core.napi.js_len(c.env, names)?.to_u64()
+    if count > 10 { return share_issue(c, "share.recipients names ", c.number(count.to_f64())?, " people; the limit is 10")? }
+    let too_long = c.null()
+    for i in 0..count {
+        let raw = c.get(core.napi.js_at(c.env, names, i.to_u32())?, "raw")?
+        if !core.napi.js_truthy(c.env, raw)? { return c.string("share.recipients must be non-empty names")? }
+        if pair_empty(c, too_long)? && transfer_number(c, raw, "length")? > 317.0 { too_long = raw }
+    }
+    if !pair_empty(c, too_long)? { return share_issue(c, "share.recipients: \"", share_clip(c, too_long, 20.0)?, "…\" is too long")? }
+    let long_plain = c.null()
+    let long_named = c.null()
+    let unique = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    let recipients = core.napi.js_list(c.env, [])?
+    for i in 0..count {
+        let name = core.napi.js_at(c.env, names, i.to_u32())?
+        let raw = c.get(name, "raw")?
+        let named = c.get(name, "named")?
+        let label = raw
+        let email = c.null()
+        if !pair_empty(c, named)? {
+            email = c.method(c.method(core.napi.js_at(c.env, named, 2)?, "trim", [])?, "toLowerCase", [])?
+            if !core.napi.js_truthy(c.env, c.method(c.arg(1), "test", [email])?)? || transfer_number(c, email, "length")? > 254.0 {
+                return share_issue(c, "share.recipients: \"", share_clip(c, raw, 40.0)?, "\" has no valid email")?
+            }
+            label = c.get(name, "display")?
+            if !core.napi.js_truthy(c.env, label)? { label = email }
+        } else if core.napi.js_truthy(c.env, c.method(c.arg(1), "test", [raw])?)? {
+            if transfer_number(c, raw, "length")? > 254.0 { return c.string("share.recipients: an email is longer than 254 characters")? }
+            email = c.method(raw, "toLowerCase", [])?
+            label = email
+        }
+        if transfer_number(c, label, "length")? > 60.0 {
+            if pair_empty(c, email)? && pair_empty(c, long_plain)? { long_plain = label }
+            if !core.napi.js_same(c.env, email, label)? && pair_empty(c, long_named)? { long_named = label }
+        }
+        let key = if pair_empty(c, email)? { c.method(label, "toLocaleLowerCase", [])? } else { email }
+        let _ = c.method(unique, "add", [key])?
+        let recipient = c.object()?
+        c.set(recipient, "label", label)?
+        c.set(recipient, "email", email)?
+        let _ = c.method(recipients, "push", [recipient])?
+    }
+    let long = if pair_empty(c, long_plain)? { long_named } else { long_plain }
+    if !pair_empty(c, long)? { return share_issue(c, "share.recipients: \"", share_clip(c, long, 20.0)?, "…\" is longer than 60 characters")? }
+    if transfer_number(c, unique, "size")? != count.to_f64() { return c.string("share.recipients names someone twice; each person gets one link")? }
+    let summary = c.arg(2)
+    if transfer_number(c, summary, "length")? > 200.0 {
+        return share_issue(c, "share.summary is ", c.get(summary, "length")?, " characters; the limit is 200")?
+    }
+    let message = c.arg(3)
+    let plan = c.arg(4)
+    if !pair_empty(c, plan)? {
+        let ids = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+        for i in 0..core.napi.js_len(c.env, plan)?.to_u64() {
+            let step = core.napi.js_at(c.env, plan, i.to_u32())?
+            let id = c.get(step, "id")?
+            if !core.napi.js_truthy(c.env, id)? { id = c.method(c.string("s")?, "concat", [c.number((i + 1).to_f64())?])? }
+            if core.napi.js_truthy(c.env, c.method(ids, "has", [id])?)? { return c.string("share.plan names a step id twice; each step needs its own")? }
+            let _ = c.method(ids, "add", [id])?
+            c.set(step, "id", id)?
+            if !core.napi.js_truthy(c.env, c.get(step, "detail")?)? { c.set(step, "detail", c.null())? }
+        }
+        if !pair_empty(c, message)? { return c.string("Send share.message or share.plan, not both")? }
+    }
+    if core.napi.js_is(c.env, message, "")? { return c.string("share.message is empty")? }
+    let out = c.object()?
+    c.set(out, "recipients", recipients)?
+    c.set(out, "summary", if core.napi.js_truthy(c.env, summary)? { summary } else { c.null() })?
+    c.set(out, "expectAnswer", c.boolean(!core.napi.js_same(c.env, c.arg(5), c.boolean(false))?))?
+    c.set(out, "expiresInHours", c.arg(6))?
+    c.set(out, "message", message)?
+    c.set(out, "plan", plan)?
+    out
+}
+
+pub fn account_share_source(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let group = c.arg(0)
+    let kind = c.get(group, "kind")?
+    let result = c.object()?
+    if core.napi.js_is(c.env, kind, "message")? && core.napi.js_truthy(c.env, c.get(group, "message")?)? {
+        c.set(result, "format", kind)?
+        c.set(result, "text", c.get(group, "message")?)?
+        c.set(result, "summary", c.null())?
+        return result
+    }
+    if core.napi.js_is(c.env, kind, "plan")? && core.napi.js_truthy(c.env, c.get(group, "plan")?)? {
+        c.set(result, "format", kind)?
+        c.set(result, "text", c.arg(1))?
+        c.set(result, "summary", c.get(group, "summary")?)?
+        c.set(result, "steps", c.get(group, "plan")?)?
+        return result
+    }
+    c.null()
+}

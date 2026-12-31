@@ -12,6 +12,7 @@ import { isPathWithinProject, normalizePath } from '../utils';
 import { buildWorktreeByPathIndex, findPrefixWorktreeEntry } from '../worktreeIndex';
 import { compareSessionsByLifecycleOrder, useSessionOrderingStore } from '@/sync/session-ordering';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { useWithoutPendingRemovals } from '@/sync/session-optimistic-edits';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { isVSCodeWithoutWorkspace } from '@/lib/vscodeBootstrap';
 import { isChatDirectoryPath } from '@/lib/chatDirectories';
@@ -22,7 +23,6 @@ import { isSessionDirectoryAdmitted } from '@/sync/session-admission-rule';
 export type SwitcherItem = {
   node: SessionNode;
   projectId: string | null;
-  groupDirectory: string | null;
   secondaryMeta: {
     projectLabel?: string | null;
     branchLabel?: string | null;
@@ -144,7 +144,7 @@ export const buildSwitcherNode = (
 
 export const useSwitcherItems = (enabled: boolean, options: SwitcherItemsOptions = {}): SwitcherItem[] => {
   const { scopeProjectId = null, currentSessionId = null, maxParents = MAX_PARENT_SESSIONS, ignorePins = false } = options;
-  const activeSessions = useGlobalSessionsStore((state) => state.activeSessions);
+  const activeSessions = useWithoutPendingRemovals(useGlobalSessionsStore((state) => state.activeSessions));
   const projects = useProjectsStore((state) => state.projects);
   const pinnedSessionIds = useSessionPinnedStore((state) => state.ids);
   const sessionOrderRanks = useSessionOrderingStore((state) => state.rankById);
@@ -216,7 +216,6 @@ export const useSwitcherItems = (enabled: boolean, options: SwitcherItemsOptions
       return {
         node: buildSwitcherNode(session, childrenByParent, isAdmitted),
         projectId: matchedProject?.id ?? null,
-        groupDirectory: directory,
         secondaryMeta: {
           projectLabel,
           branchLabel: branchLabel && branchLabel !== projectLabel ? branchLabel : null,

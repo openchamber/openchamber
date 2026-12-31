@@ -1,0 +1,138 @@
+namespace core
+
+pub fn origin_private_name(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = c.text(c.arg(0))?
+    if !name.contains(".") { return c.boolean(true) }
+    for suffix in [".localhost", ".local", ".internal", ".home.arpa", ".lan"] {
+        if name.ends_with(suffix) { return c.boolean(true) }
+    }
+    c.boolean(false)
+}
+
+priv fn origin_test(c: Call, value: str, pattern: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_truthy(c.env, other_match(c, value, pattern)?)?
+}
+
+pub fn origin_dev(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let preview = c.text(c.arg(1))?.replace(".", "\\.")
+    let pattern = "^https?://(localhost|127\\.0\\.0\\.1|$preview):\\d+$"
+    c.boolean(origin_test(c, c.text(c.arg(0))?, pattern)?)
+}
+
+pub fn origin_dev_enabled(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(core.napi.js_is(c.env, c.get(c.arg(0), "OPENCHAMBER_ELECTRON_DEV")?, "1")? ||
+        core.napi.js_is(c.env, c.get(c.arg(0), "OPENCHAMBER_ALLOW_DEV_ORIGINS")?, "1")?)
+}
+
+pub fn origin_frames(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let policy = "frame-ancestors 'self' openchamber-ui://app capacitor://localhost https://localhost"
+    if core.napi.js_truthy(c.env, c.arg(0))? { policy.push(" http://127.0.0.1:* http://localhost:*") }
+    let extra = c.arg(1)
+    for i in 0..other_length(c, extra)? {
+        let part = core.napi.js_at(c.env, extra, i.to_u32())?
+        let lower = c.text(c.method(part, "toLowerCase", [])?)?
+        if origin_test(c, lower, r"^(?:\*|https?://[a-z0-9.-]+(?::(?:\d{1,5}|\*))?)$")? {
+            policy.push(" ")
+            policy.push(c.text(part)?)
+        }
+    }
+    c.string(policy)?
+}
+
+priv fn origin_packaged(value: str) -> bool {
+    value == "openchamber-ui://app" || value == "capacitor://localhost" || value == "https://localhost"
+}
+
+pub fn origin_allowed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.text(c.arg(0))?
+    if origin_packaged(value) { return c.boolean(true) }
+    if core.napi.js_type(c.env, c.arg(1))? != .Text { return c.boolean(false) }
+    let protocol = c.text(c.arg(1))?
+    let host = c.text(c.arg(2))?
+    if host.is_empty() { return c.boolean(false) }
+    if value == "$protocol://$host" { return c.boolean(true) }
+    let parts = host.split(":")
+    let port = parts.get_cloned(1) ?? ""
+    let suffix = if port.is_empty() { "" } else { ":$port" }
+    let name = c.text(c.method(c.string(parts[0])?, "toLowerCase", [])?)?
+    if name == "localhost" { return c.boolean(value == "$protocol://127.0.0.1$suffix" || value == "$protocol://[::1]$suffix") }
+    c.boolean((name == "127.0.0.1" || name == "[::1]") && value == "$protocol://localhost$suffix")
+}
+
+pub fn origin_cors(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let origin = c.text(c.arg(0))?
+    if !origin_packaged(origin) && origin != "http://localhost" && !core.napi.js_is_true(c.env, c.arg(1))? { return c.null() }
+    let headers = "Content-Type,Authorization,Accept,X-Requested-With,Cache-Control,X-OpenCode-Directory,X-OpenCode-Directory-Encoding,Ngrok-Skip-Browser-Warning,CF-Access-Client-Id,CF-Access-Client-Secret,X-OpenChamber-Surface,X-OpenChamber-Provider,X-OpenChamber-Model,X-OpenChamber-Part-Shells,X-OpenChamber-Roots-Only,X-OpenChamber-Machine-Head,X-OpenChamber-Settings-Global"
+    if origin == "openchamber-ui://app" && core.napi.js_is_array(c.env, c.arg(2))? {
+        let names = c.arg(2)
+        let valid = for i in 0..other_length(c, names)? {
+            let name = c.text(core.napi.js_at(c.env, names, i.to_u32())?)?
+            if name == "*" || !origin_test(c, name, r"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")? { break false }
+        } else { true }
+        if valid { headers = c.text(c.method(names, "join", [c.string(", ")?])?)? }
+    }
+    let result = c.object()?
+    c.set(result, "Access-Control-Allow-Origin", c.arg(0))?
+    c.set(result, "Access-Control-Allow-Credentials", c.string("true")?)?
+    c.set(result, "Access-Control-Allow-Methods", c.string("GET,POST,PUT,PATCH,DELETE,OPTIONS")?)?
+    c.set(result, "Access-Control-Allow-Headers", c.string(headers)?)?
+    c.set(result, "Access-Control-Expose-Headers", c.string("content-length,content-encoding,x-next-cursor,x-openchamber-error,x-file-encoding,x-openchamber-file-type")?)?
+    c.set(result, "Access-Control-Max-Age", c.string("7200")?)?
+    c.set(result, "Vary", c.string("Origin, Access-Control-Request-Headers")?)?
+    result
+}
+
+pub fn origin_forwarded(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = c.text(c.method(c.arg(0), "toLowerCase", [])?)?
+    c.boolean(name.starts_with("x-forwarded-") || name == "forwarded" || name == "x-real-ip" ||
+        name == "cf-connecting-ip" || name == "true-client-ip")
+}
+
+priv fn origin_split(value: str, delimiter: u8) -> Vec<str> {
+    let out: Vec<str> = []
+    let quoted = false
+    let start: u64 = 0
+    let index: u64 = 0
+    while index < value.len() {
+        let ch = value.byte(index)
+        if quoted && ch == 92 { index += 1 }
+        else if ch == 34 { quoted = !quoted }
+        else if !quoted && ch == delimiter {
+            out.push(value[start..index].clone())
+            start = index + 1
+        }
+        index += 1
+    }
+    if quoted { return [] }
+    out.push(value[start..value.len()].clone())
+    out
+}
+
+pub fn origin_protocols(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let legacy = c.text(c.arg(0))?
+    let forwarded = c.text(c.arg(1))?
+    if legacy.is_empty() && forwarded.is_empty() { return c.boolean(false) }
+    if !legacy.is_empty() {
+        for value in legacy.split(",") {
+            if !origin_test(c, value, r"^\s*https\s*$")? { return c.boolean(false) }
+        }
+    }
+    if forwarded.is_empty() { return c.boolean(true) }
+    let hops = origin_split(forwarded, 44)
+    if hops.is_empty() { return c.boolean(false) }
+    for hop in hops {
+        let found = false
+        for part in origin_split(hop, 59) {
+            if !origin_test(c, part, r"^\s*proto\s*=")? { continue }
+            if found { return c.boolean(false) }
+            let raw = report_replace(c, c.string(part)?, r"^\s*proto\s*=", "", "")?
+            let value = c.method(raw, "trim", [])?
+            let unquoted = report_replace(c, value, "^\"(.*)\"$", "s", "$1")?
+            if !core.napi.js_same(c.env, value, unquoted)? { value = report_replace(c, unquoted, r"\\(.)", "gs", "$1")? }
+            if !origin_test(c, c.text(value)?, r"^\s*https\s*$")? { return c.boolean(false) }
+            found = true
+        }
+        if !found { return c.boolean(false) }
+    }
+    c.boolean(true)
+}

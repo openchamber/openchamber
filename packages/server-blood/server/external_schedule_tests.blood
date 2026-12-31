@@ -1,0 +1,110 @@
+namespace server
+
+// Real admission and handlers. Only the listener is absent.
+priv layer TimerApp(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>): http.Exchange
+    needs { ocrepo.Native,http.Client,ImageData,TunnelIO,occapabilities.Idna,ocpairing.Native,
+        std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random } {
+    fn routes(mut b:http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get,"/api/extension-waits",310)?
+        b.add(http.Method.Delete,"/api/extension-waits/sessions/{id}",311)?
+        b.add(http.Method.Delete,"/api/projects/{project}/scheduled-tasks/{task}",405)?
+        b.add(http.Method.Get,"/api/openchamber/scheduled-tasks/status",409)?
+        b.add(http.Method.Get,"/api/openchamber/sessions/{id}/tool-events",410)?
+        b.add(http.Method.Get,"/api/projects/{project}/scheduled-tasks",411)?
+        b.add_with_plan(http.Method.Put,"/api/projects/{project}/scheduled-tasks",415,.Buffer { max_bytes:.Some(65536) })?
+    }
+    fn check_head(meta:http.RequestMeta,req:http.Request) -> http.ExchangeHeadVerdict {
+        let verdict = admission(req,config,BrowserSession { active:[BrowserGrant { id:1,cookie:"owner=session",until:std.u64.MAX }] })
+        if verdict is .Proceed {
+            pages.with_mutex { mut p => p.calls.insert(meta.conn_id.slot,CallTicket { id:meta.request_id,browser:0,until:0 }) }
+        }
+        verdict
+    }
+    fn handle(meta:http.RequestMeta,mut req:http.Request,_body:http.CompletedBody) -> http.Outcome {
+        if meta.route_id < 400 { return provide { NoGuestWait } { .Reply(local_wait_http(req,meta,config,pages)) } }
+        .Reply(local_timer_http(req,meta,config,pages,queue))
+    }
+}
+
+priv fn timer_call(move req:http.TestReq) -> (u16,std.json.Value) needs { http.Exchange,std.test.Asserts } fails { std.Malformed } {
+    let app = http.TestServer.new() ?? return (0,.Null)
+    let reply = app.call(req.host("localhost:4321").header("cookie","owner=session")
+        .header("origin","http://localhost:4321").header("sec-fetch-site","same-origin"))
+    (reply.status,std.json.Value.parse_bytes(reply.body) ?? .Null)
+}
+
+test "a connected external OpenCode keeps tasks and waits, and other callers stay out" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host,std.os.Libc,ocrepo.Native,ImageData,TunnelIO,occapabilities.Idna,ocpairing.Native } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(env.clone()) } { std.r#test.TempDir.with_prefix("external-timer")? }
+        defer home.close_quiet()
+        let repo = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("external-project")? }
+        defer repo.close_quiet()
+        let root = std.sys.Fs.resolve(repo.path())?
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+        let id = ocknowledge.project_id(root)
+        std.sys.write_text("$path/settings.json","{\"projects\":[{\"id\":\"$id\",\"path\":\"$root\"}]}")?
+        let config = Access { root:root.clone(),port:4321,token:"owner",upstream:1,upstream_auth:"Basic fixture",external_core:true,
+            web_session:true,ui_password:"fixture",
+            profile:profile(path,root),automation_root:fork_root(root),options:octrust.Options { home:path.clone(),global_dirs:[] },
+            policy:.Some(occapabilities.PolicyEnv.capture()) }
+        config.durable.home = path.clone()
+        let writer = writer_open(mut config,"schedule.lock")?
+        defer writer_close(move writer)
+        let wait = "wait_0123456789abcdef"
+        let row = "{\"id\":\"$wait\",\"sessionID\":\"ses_one\",\"directory\":\"$root\",\"guestId\":null,\"type\":\"timer\",\"title\":\"Timer\",\"label\":\"5 min\",\"args\":{\"minutes\":5},\"state\":null,\"startedAt\":1,\"nextCheckAt\":300001,\"wake\":null}"
+        assert checkpoint(dir,config,"extension-waits.json","","{\"version\":1,\"revision\":9,\"savedAt\":1,\"waits\":[$row]}")
+        let pages = std.sync.Shared.new_mutex(pages_new(root))
+        defer pages.release_mutex()
+        let queue = std.sync.Shared.new_mutex(queue_init(config))
+        defer queue.release_mutex()
+        let core = http.ClientStubConfig { routes:[http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_one" },200,
+            "{\"data\":{\"id\":\"ses_one\",\"time\":{},\"location\":{\"directory\":\"$root\"}}}")] }
+        let tasks = "/api/projects/$id/scheduled-tasks"
+        provide { http.Client.Stub(move core) } {
+            // The timer and its deliveries stop as soon as this gate closes.
+            provide { TimerGate(config,pages) } { assert dispatch_allowed(config) }
+            provide { TimerApp(config,pages,queue) } {
+                let body = r#"{"task":{"name":"Notes","enabled":false,"schedule":{"kind":"daily","times":["09:00"],"timezone":"UTC"},"execution":{"prompt":"Read","providerID":"p","modelID":"m"}}}"#
+                let (created,saved) = timer_call(http.TestReq.put(tasks).body_json(body))?
+                assert created == 200
+                let (listed,rows) = timer_call(http.TestReq.get(tasks))?
+                assert listed == 200 && queue_value(rows,"tasks").len() == 1
+                let task = field_text(queue_value(rows,"tasks").at(0) ?? .Null,"id")
+                assert !task.is_empty() && saved.encode().contains(task)
+                assert timer_call(http.TestReq.get("/api/openchamber/scheduled-tasks/status"))?.0 == 200
+                assert timer_call(http.TestReq.delete("$tasks/$task"))?.0 == 200
+                let (_,empty) = timer_call(http.TestReq.get(tasks))?
+                assert queue_value(empty,"tasks").len() == 0
+                let (read,waits) = timer_call(http.TestReq.get("/api/extension-waits"))?
+                assert read == 200 && queue_value(waits,"waits").len() == 1
+                assert timer_call(http.TestReq.delete("/api/extension-waits/sessions/ses_one?waitId=$wait"))?.0 == 200
+                let (_,left) = timer_call(http.TestReq.get("/api/extension-waits"))?
+                assert queue_value(left,"waits").len() == 0
+                let app = http.TestServer.new() ?? fail std.NotFound {}
+                for url in [tasks.clone(),"/api/extension-waits"] {
+                    assert app.call(http.TestReq.get(url).host("localhost:4321")).status == 401
+                    assert app.call(http.TestReq.get(url).host("localhost:4321").bearer("owner")).status == 403
+                }
+                // Tool views come from the plugin of a managed OpenCode.
+                assert timer_call(http.TestReq.get("/api/openchamber/sessions/ses_one/tool-events"))?.0 == 404
+            }
+            // An address without a connected OpenCode grants nothing.
+            let bare = config.clone()
+            bare.external_core = false
+            provide { TimerGate(bare,pages) } { assert !dispatch_allowed(bare) }
+            provide { TimerApp(bare,pages,queue) } {
+                assert timer_call(http.TestReq.get(tasks))?.0 == 404
+                assert timer_call(http.TestReq.get("/api/extension-waits"))?.0 == 404
+            }
+        }
+    }
+}

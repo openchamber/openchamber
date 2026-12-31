@@ -1,0 +1,37 @@
+namespace core
+
+@export("napi_module_get_api_version_v1")
+pub fn api_version() -> i32 { 9 }
+
+/// Loaded before the entry point, by load.cjs beside this file. Core is not
+/// evaluated yet, so do not require its packages here.
+@export("napi_register_module_v1")
+pub fn init(env: u64, exports: u64) -> u64 {
+    if env == 0 {
+        // Never taken. Keeps callbacks reached only by address in the library.
+        let _ = core.wire.wire_turn(0, 0)
+        let _ = core.dispatch.sink_turn(0, 0)
+        let _ = core.launch.retain(0, 0)
+        let _ = core.runtime.run(0, 0)
+        let _ = core.prompt.run(0, 0)
+        let _ = core.execute.cb_call(0, 0)
+        let _ = core.turns.cb_open(0, 0)
+        let _ = core.turns.cb_listen(0, 0)
+        let _ = core.turns.cb_stop(0, 0)
+        let _ = core.turns.cb_event(0, 0)
+        let _ = core.turns.cb_publish(0, 0)
+        let _ = core.turns.cb_retain(0, 0)
+        let _ = core.turns.cb_value(0, 0)
+        return 0
+    }
+    provide { core.napi.Napi, core.launch.Callbacks } {
+        try {
+            let book = std.hot.box_new(core.turns.book_new())
+            core.launch.schedule(env, book)?
+            exports
+        } catch {
+            // The pending exception reaches load.cjs and ends the process.
+            core.napi.Thrown {} => 0
+        }
+    }
+}

@@ -1,0 +1,155 @@
+namespace ocdispatchsource
+
+@derive(Eq)
+pub struct Event {
+    pub pid: u64,
+    pub generation: str,
+    pub execution: str,
+    pub session: str,
+    pub call: str,
+    pub action: str,
+    pub message: str,
+    pub scope: ocauthority.Scope,
+    pub revision: u64,
+    pub dispatch: str,
+    pub registered: Option<ocissuer.Channel> = .None,
+}
+
+pub fn Event.origin(event: Event) -> ocissuer.Origin {
+    .Plugin { session: event.session.clone(), call: event.call.clone(), execution: event.execution.clone(),
+        action: event.action.clone(), pid: event.pid, generation: event.generation.clone() }
+}
+
+priv struct Pending {
+    event: Event,
+    expected: Option<ocissuer.Channel>,
+    arguments: str,
+}
+
+// Only the writer feeds this index, from its own validated Next and status exchanges.
+pub struct State {
+    pid: u64 = 0,
+    generation: str = "",
+    revision: u64 = 0,
+    active: Map<str, Pending> = Map.new(),
+    seen: Set<str> = Set.new(),
+}
+
+pub fn State.new() -> State { State {} }
+
+pub fn State.reset(mut state: State) {
+    state.active.clear()
+    // Keep tombstones until this writer retires, including across Reset.
+    state.generation = ""
+    state.pid = 0
+}
+
+priv fn identifier(value: str) -> bool {
+    if value.is_empty() || value.len() > 256 { return false }
+    for c in value.chars() {
+        if !(c >= 'A' && c <= 'Z') && !(c >= 'a' && c <= 'z') &&
+            !(c >= '0' && c <= '9') && c != '_' && c != '-' { return false }
+    }
+    true
+}
+
+priv fn text(frame: std.json.Value, key: str) -> str {
+    (frame.get(key) ?? .Null).as_str() ?? ""
+}
+
+// Only owner reads. Never strip write fields before classification.
+pub fn read_input(action: str, input: std.json.Value) -> bool {
+    if !ocissuer.agent_read(action) || text(input,"action") != action { return false }
+    let .Object { keys, .. } = input else { return false }
+    let allowed = match action {
+        "watch.read" => "action watchId cursor limit",
+        "lead.decisions" => "action before",
+        "squad.status" | "squad.result" | "squad.messages" | "squad.knowledge" => "action squadId squad",
+        _ => "action",
+    }
+    let seen: Set<str> = Set.new()
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        if !allowed.split(" ").contains(key) || !seen.insert(key.clone()) { return false }
+    }
+    if action.starts_with("squad.") && action != "squad.list" {
+        if text(input,"squadId").trim().is_empty() { return false }
+        if input.get_view("squad") is .Some(query) {
+            if !query.is_object() || query.get_view("knowledge").is_some() { return false }
+        }
+    }
+    true
+}
+
+pub fn State.before(mut state: State, frame: std.json.Value, scope: ocauthority.Scope, status: str) -> bool {
+    let key = text(frame,"executionID")
+    if status != "Accepted" {
+        let _ = state.active.remove(key)
+        return false
+    }
+    let .Some(row) = capture(frame,scope) else {
+        let _ = state.active.remove(key)
+        return false
+    }
+    if state.pid != 0 && (state.pid != row.event.pid || state.generation != row.event.generation) {
+        state.reset()
+        return false
+    }
+    if state.active.lookup(key) is .Some(old) {
+        row.event.revision = old.event.revision
+        if old.event == row.event && old.expected == row.expected && old.arguments == row.arguments { return true }
+        let _ = state.active.remove(key)
+        return false
+    }
+    if state.active.len() >= 513 || state.seen.len() >= 65536 || !state.seen.insert(key.clone()) { return false }
+    for id in state.active.keys_view() {
+        let other = state.active.get_view(id) ?? return false
+        if other.event.session == row.event.session && other.event.call == row.event.call { return false }
+    }
+    state.pid = row.event.pid
+    state.generation = row.event.generation.clone()
+    state.revision += 1
+    row.event.revision = state.revision
+    state.active.insert(key, move row)
+    true
+}
+
+pub fn State.reply(mut state: State, execution: str, session: str, call: str,
+    channel: Option<ocissuer.Channel>, status: str) -> bool {
+    let .Some(row) = state.active.remove(execution) else { return false }
+    if row.event.session != session || row.event.call != call || row.event.registered.is_some() ||
+        status != "Accepted" || channel != row.expected { return false }
+    if channel.is_none() { return true }
+    state.revision += 1
+    row.event.revision = state.revision
+    row.event.registered = channel
+    state.active.insert(execution.clone(), move row)
+    true
+}
+
+pub fn State.terminal(mut state: State, execution: str, session: str, call: str) {
+    let .Some(row) = state.active.get_view(execution) else { return }
+    if row.event.session != session || row.event.call != call { return }
+    let _ = state.active.remove(execution)
+}
+
+priv fn select_event(state: State, scope: ocauthority.Scope, call: str) -> Option<Event> {
+    let result: Option<Event> = .None
+    for id in state.active.keys_view() {
+        let row = state.active.get_view(id)?
+        if row.event.scope != scope || row.event.registered.is_some() == call.is_empty() ||
+            (!call.is_empty() && row.event.call != call) { continue }
+        if result.is_some() { return .None }
+        result = .Some(row.event.clone())
+    }
+    result
+}
+
+pub fn State.current(state: State, scope: ocauthority.Scope) -> Option<Event> {
+    select_event(state,scope,"")
+}
+
+pub fn State.receiver(state: State, scope: ocauthority.Scope, call: str) -> Option<Event> {
+    if call.is_empty() { return .None }
+    select_event(state,scope,call)
+}

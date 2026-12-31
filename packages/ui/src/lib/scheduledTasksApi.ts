@@ -200,33 +200,72 @@ const RunNowResponseSchema = z.object({
   directory: z.string().min(1).optional().catch(undefined),
   persistError: z.string().trim().min(1).optional().catch(undefined),
   skipped: z.string().trim().min(1).optional().catch(undefined),
+  waitsForInbox: z.boolean().optional().catch(undefined),
 });
 
-const BusyResponseSchema = z.object({ busy: z.enum(['running', 'queued']) });
+const BusyResponseSchema = z.object({ busy: z.enum(['running', 'queued']), waitsForInbox: z.boolean().catch(false) });
 
 export class ScheduledTaskBusyError extends Error {
-  constructor(readonly busy: 'running' | 'queued', message: string) {
+  constructor(readonly busy: 'running' | 'queued', message: string, readonly waitsForInbox = false) {
     super(message);
     this.name = 'ScheduledTaskBusyError';
   }
 }
 
+const UncertainResponseSchema = z.object({ uncertain: z.object({ token: z.string().min(1) }) });
+const SettledResponseSchema = z.object({ settled: z.literal(true) });
+const WaitingResponseSchema = z.object({
+  waiting: z.object({ sessionId: z.string().min(1), taskChanged: z.boolean().catch(false) }),
+});
+
+export class ScheduledTaskUncertainError extends Error {
+  constructor(readonly token: string) {
+    super('The last send of this scheduled task was interrupted');
+    this.name = 'ScheduledTaskUncertainError';
+  }
+}
+
+export class ScheduledTaskSettledError extends Error {
+  constructor() {
+    super('The earlier run is already settled');
+    this.name = 'ScheduledTaskSettledError';
+  }
+}
+
+export class ScheduledTaskWaitingError extends Error {
+  constructor(readonly sessionId: string, readonly taskChanged: boolean) {
+    super('The message of the last run still waits in its session');
+    this.name = 'ScheduledTaskWaitingError';
+  }
+}
+
+export type ScheduledTaskRun = z.infer<typeof RunNowResponseSchema>;
+
 export const runScheduledTaskNow = async (
   projectID: string,
   taskID: string,
-): Promise<{ sessionId?: string; directory?: string; persistError?: string; skipped?: string }> => {
+  confirmUncertain?: string,
+): Promise<ScheduledTaskRun> => {
   const safeProjectID = ensureProjectID(projectID);
   const safeTaskID = ensureProjectID(taskID);
   const response = await runtimeFetch(`/api/projects/${encodeURIComponent(safeProjectID)}/scheduled-tasks/${encodeURIComponent(safeTaskID)}/run`, {
     method: 'POST',
-    headers: {
-      accept: 'application/json',
-    },
+    ...(confirmUncertain === undefined
+      ? { headers: { accept: 'application/json' } }
+      : {
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({ confirmUncertain }),
+        }),
   });
   if (response.status === 409) {
     const body = await response.json().catch(() => null);
     const busy = BusyResponseSchema.safeParse(body);
-    if (busy.success) throw new ScheduledTaskBusyError(busy.data.busy, 'Scheduled task is already running');
+    if (busy.success) throw new ScheduledTaskBusyError(busy.data.busy, 'Scheduled task is already running', busy.data.waitsForInbox);
+    const uncertain = UncertainResponseSchema.safeParse(body);
+    if (uncertain.success) throw new ScheduledTaskUncertainError(uncertain.data.uncertain.token);
+    if (SettledResponseSchema.safeParse(body).success) throw new ScheduledTaskSettledError();
+    const waiting = WaitingResponseSchema.safeParse(body);
+    if (waiting.success) throw new ScheduledTaskWaitingError(waiting.data.waiting.sessionId, waiting.data.waiting.taskChanged);
     const refusal = z.object({ error: z.string().min(1) }).safeParse(body);
     throw new Error(refusal.success ? refusal.data.error : 'Failed to run scheduled task');
   }

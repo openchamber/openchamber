@@ -536,6 +536,20 @@ describe("requestedSecret", () => {
     // Forgetting the project's saved secrets waits for the user's confirmation.
     expect(openChamberToolCall("openchamber_secret", { action: "secret.forget", parameters: { saved: "true" } })?.awaitsAnswer).toBe(true)
   })
+
+  test("leaves secret.list to its tool row: it shows no card and waits for nobody", () => {
+    expect(requestedSecret("openchamber_secret", running({ action: "secret.list", label: "Key", reason: "Why" }))).toBeNull()
+    expect(isShownInPlace("openchamber_secret", running({ action: "list" }))).toBe(false)
+    expect(openChamberToolCall("openchamber_secret", { action: "secret.list" })?.awaitsAnswer).toBe(false)
+    expect(openChamberToolCall("openchamber_secret", { action: "list" })?.awaitsAnswer).toBe(false)
+  })
+
+  test("reads a padded action as the action the server runs", () => {
+    expect(requestedSecret("openchamber_secret", running({ action: " secret.list ", label: "Key", reason: "Why" }))).toBeNull()
+    expect(requestedSecret("openchamber_secret", running({ action: " list ", label: "Key", reason: "Why" }))).toBeNull()
+    expect(requestedSecretRun("openchamber_secret", running({ action: " run ", program: "wrangler", reason: "To deploy.", inputs: [{ env: "CF_TOKEN", label: "Token" }] })))
+      .toMatchObject({ program: "wrangler", fields: [{ env: "CF_TOKEN" }] })
+  })
 })
 
 describe("requestedSecretForget", () => {

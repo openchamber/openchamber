@@ -1,0 +1,128 @@
+namespace server
+
+// Only the managed child creates these IDs. Its create API never accepts
+// caller-selected IDs. Keep the creation receipt independent of imported waits.
+priv const SCRIPT_RECEIPTS:str = "local-script-receipts-v1.json"
+priv const SCRIPT_API:str = "/api/experimental/automation"
+
+@derive(std.Json)
+priv struct ScriptReceipt {
+    token:str,
+    session:str,
+    directory:str,
+    id:str,
+    fingerprint:str,
+    created:u64,
+}
+
+priv fn script_receipts(raw:str) -> Option<Vec<ScriptReceipt>> {
+    if raw.is_empty() { return .Some([]) }
+    let rows = std.json.decode<Vec<ScriptReceipt>>(raw) ?? return .None
+    let ids:Set<str> = Set.new()
+    let tokens:Set<str> = Set.new()
+    for row in rows {
+        if !safe_id(row.id) || !work_id(row.session) || !safe_id(row.token) ||
+            !ids.insert(row.id.clone()) || !tokens.insert(row.token.clone()) { return .None }
+    }
+    .Some(move rows)
+}
+
+priv fn script_owner(config:Access) -> str {
+    std.enc.hex_32(std.crypto.sha256(config.profile.path))[0..8].clone()
+}
+
+priv fn script_fingerprint(config:Access,row:std.json.Value,session:str,id:str) -> Option<str> {
+    let created = queue_value(queue_value(row,"time"),"created")
+    let action = queue_value(row,"action")
+    if field_text(row,"sessionID") != session || field_text(row,"id") != id || !safe_id(id) ||
+        field_text(row,"directory") != config.root || field_text(row,"name") != "OpenChamber script wait ${script_owner(config)}" ||
+        created.is_null() || field_text(action,"type") != "code" { return .None }
+    let fields:Vec<str> = [created.encode(),action.encode(),field_text(row,"projectID")]
+    .Some(std.enc.hex_32(std.crypto.sha256(std.json.encode(fields))))
+}
+
+priv fn script_read(config:Access,row:ScriptReceipt,now:u64) -> Option<ocwait.Observation>
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc } {
+    if row.directory != config.root || !dispatch_allowed(config) { return .None }
+    let result = ocwait.Observation { requested:now,status:0,data:.Null }
+    let reply = queue_fetch(config,"$SCRIPT_API/${row.id}",.None) ?? return .Some(move result)
+    result.status = reply.status
+    if reply.status == 200 {
+        let doc = std.json.Value.parse_bytes(reply.body) ?? return .None
+        result.data = doc.get("data") ?? return .None
+        if script_fingerprint(config,result.data,row.session,row.id)? != row.fingerprint { return .None }
+    }
+    .Some(move result)
+}
+
+priv fn script_erase(config:Access,row:ScriptReceipt) -> bool
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc } {
+    let live = script_read(config,row,0) ?? return false
+    if live.status == 404 { return true }
+    if live.status != 200 || !dispatch_allowed(config) { return false }
+    let req = signed_request(config,"$SCRIPT_API/${row.id}",.None,true) ?? return false
+    let reply = opencode_execute(req.with_timeout(http.ClientTimeout { total_ms:15000 })) ?? return false
+    reply.status == 404 || reply.status >= 200 && reply.status < 300
+}
+
+priv fn script_register(config:Access,dir:std.os.DirFd,scope:ocdispatch.Scope,plan:str,mut context:ocwait.Context)
+    -> Option<ocdispatch.Reply> needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc } {
+    let failed = dispatch_failure(503,"Script registration unavailable")
+    let raw = result_raw(dir,SCRIPT_RECEIPTS) ?? return .Some(failed)
+    let rows = script_receipts(raw) ?? return .Some(failed)
+    if !dispatch_allowed(config) || !local_wait_owner(config,dir) { return .Some(failed) }
+    let reply = queue_fetch(config,SCRIPT_API,.Some(plan.clone())) ?? return .Some(failed)
+    if reply.status < 200 || reply.status >= 300 { return .Some(dispatch_failure(reply.status,"OpenCode refused script automation")) }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .Some(failed)
+    let data = queue_value(doc,"data")
+    let id = field_text(data,"id")
+    let fingerprint = script_fingerprint(config,data,scope.session,id) ?? return .Some(failed)
+    for old in rows { if old.id == id || old.token == context.token { return .Some(failed) } }
+    let row = ScriptReceipt { id:id.clone(),session:scope.session.clone(),directory:config.root.clone(),
+        token:context.token.clone(),fingerprint,created:scope.now }
+    rows.push(row.clone())
+    if !checkpoint(dir,config,SCRIPT_RECEIPTS,raw,std.json.encode(rows)) {
+        let _ = script_erase(config,row)
+        return .Some(failed)
+    }
+    context.automation = move id
+    .None
+}
+
+priv fn script_matches(row:ScriptReceipt,item:ocwait.Pending) -> bool {
+    row.token == item.token && row.id == item.automation && row.session == item.session && row.directory == item.directory
+}
+
+priv fn script_can_retire(dir:std.os.DirFd,before:ocwait.Journal,after:ocwait.Journal) -> bool needs { std.os.Libc } {
+    let kept:Set<str> = Set.new()
+    for row in after.pending() { let _ = kept.insert(row.token.clone()) }
+    for item in before.pending() {
+        if item.automation.is_empty() || kept.contains(item.token) { continue }
+        let rows = script_receipts(result_raw(dir,SCRIPT_RECEIPTS) ?? return false) ?? return false
+        let found = false
+        for row in rows { if script_matches(row,item) { found = true } }
+        if !found { return false }
+    }
+    true
+}
+
+// With the wait writer held, a receipt absent from the committed journal
+// is retired. A crash between registration and commit gets five minutes.
+priv fn script_collect(config:Access,dir:std.os.DirFd,journal:ocwait.Journal,previous:Option<ocwait.Journal>)
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,occapabilities.Idna } {
+    let raw = result_raw(dir,SCRIPT_RECEIPTS) ?? return
+    let rows = script_receipts(raw) ?? return
+    let kept:Vec<ScriptReceipt> = []
+    let pending = journal.pending()
+    for row in rows {
+        let active = false
+        for item in pending { if item.automation == row.id || item.token == row.token { active = true } }
+        let retired = machine_time() >= row.created + 300000
+        if previous is .Some(old) {
+            for item in old.pending() { if script_matches(row,item) { retired = true } }
+        }
+        if active || !retired || row.directory != config.root || !local_wait_owner(config,dir) ||
+            timer_session(config,row.session,"wait.start").is_none() || !script_erase(config,row) { kept.push(row.clone()) }
+    }
+    if kept.len() != rows.len() { let _ = checkpoint(dir,config,SCRIPT_RECEIPTS,raw,std.json.encode(kept)) }
+}

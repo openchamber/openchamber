@@ -1,0 +1,133 @@
+namespace server
+
+priv fn shell_projection(value: str) -> bool {
+    !value.is_empty() && value.split(",")[0].trim() == "v1"
+}
+
+priv fn projection_route(id: u32) -> bool {
+    id >= 19 && id <= 21
+}
+
+priv fn page_timeout() -> http.ClientTimeout {
+    http.ClientTimeout { connect_ms: 1000, headers_ms: 5000, total_ms: 10000, idle_ms: 5000 }
+}
+
+priv fn proxy_route(req: http.Request, path: str) -> bool {
+    ((req.route_id == 2 || req.route_id == 2215 || projection_route(req.route_id)) && ocproxy.candidate(path)) ||
+        ((req.route_id == 10 || req.route_id == 22) && ocproxy.writable(path))
+}
+
+priv fn proxy(req: http.Request, config: Access, path: str, buffered: bool = false) -> http.Outcome needs { std.sys.Fs, std.os.Libc, ocorchestrator.Native } {
+    if config.upstream == 0 { return .Reply(problem(503, "OpenCode unavailable")) }
+    if directory(config.root).is_empty() { return .Reply(problem(403, "Directory not authorized")) }
+    let query = std.text.from_utf8_slice(req.query()) ?? "#"
+    let read = ocproxy.Read { path: path.clone(), query, last_event_id: req.header("last-event-id") ?? "" }
+    let writing = req.method() == http.Method.Post
+    let planned = if writing {
+        if req.body_bytes().len > 0 {
+            let media = req.header("content-type") ?? ""
+            if !media.split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+                return .Reply(problem(415, "Expected application/json"))
+            }
+        }
+        let body = std.text.from_utf8_slice(req.body_bytes()) ?? "#"
+        if path.ends_with("/model") && ocproxy.auto_selection(body) {
+            return .Reply(problem(501, "Automatic model routing unavailable"))
+        }
+        ocproxy.post(config.upstream, config.root, move read, body)
+    } else {
+        ocproxy.plan(config.upstream, config.root, move read)
+    }
+    let .Some(plan) = planned else {
+        return .Reply(problem(400, "Invalid OpenCode request"))
+    }
+    if !writing && path.contains("/message/") && path.contains("_published_") && valid_profile(config) {
+        let parts = path.split("/")
+        if parts.len() == 6 && parts[4] == "message" {
+            let result = ocorchestrator.inspect(config.profile.path) { db =>
+                try published_message(db,parts[3],parts[5])
+            } ?? return .Reply(problem(503,"Lead history unavailable"))
+            let message = result ?? .Null
+            if !message.is_null() {
+                let body = std.json.object()
+                body.push("data",message)
+                return .Reply(http.Response.json(200,body.finish()).with_header("Cache-Control","no-store"))
+            }
+        }
+    }
+    let upstream = if writing { http.ClientRequest.post(plan.url) } else { http.ClientRequest.get(plan.url) }
+    if !plan.body.is_empty() { upstream = upstream.with_json_body(plan.body) }
+    for h in plan.headers {
+        let updated: Option<http.ClientRequest> = try upstream.with_header(h.name, h.value)
+        let .Some(next) = updated else { return .Reply(problem(400, "Invalid header")) }
+        upstream = move next
+    }
+    let signed: Option<http.ClientRequest> = try upstream.with_header("Authorization", config.upstream_auth)
+    let .Some(ready) = signed else { return .Reply(problem(503, "Invalid upstream configuration")) }
+    upstream = move ready
+    if plan.stream { upstream = upstream.with_timeout(http.ClientTimeout.streaming()) }
+    if buffered {
+        upstream = upstream.with_max_response_bytes(16777216)
+            .with_timeout(page_timeout())
+    }
+    .Pipe { upstream: move upstream, flight: http.FlightId.new(1) }
+}
+
+priv fn published_message(db: ocorchestrator.Db, owner: str, id: str) -> std.json.Value
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if !oclead.chat_exists(db,owner)? { return .Null }
+    oclead.chat_message(db,owner,id)?
+}
+
+priv fn published_page(config: Access, owner: str, query: str, raw: str) -> Option<str> needs { std.sys.Fs, std.os.Libc, ocorchestrator.Native } {
+    if !valid_profile(config) { return .None }
+    let order = ""
+    let cursor = ""
+    for (key,value) in request_query(query) ?? return .None {
+        if key == "cursor" { cursor = value.clone() }
+        if key == "order" { order = value.clone() }
+    }
+    ocorchestrator.inspect(config.profile.path) { db => try oclead.chat_page(db,owner,raw,order,cursor) } ?? .None
+}
+
+priv fn projected_read(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: u64) -> http.Outcome
+    needs { std.sys.Fs, std.os.Libc, ocorchestrator.Native, occapabilities.Idna, ocpairing.Native, std.sys.Clock } {
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    let shells = req.header("x-openchamber-part-shells") ?? ""
+    let data_dir = if valid_profile(config) { config.profile.path.clone() } else { "" }
+    let owner = req.param(0) ?? ""
+    let replies = false
+    if req.route_id == 21 {
+        if !data_dir.is_empty() {
+            let found = ocorchestrator.inspect(data_dir) { db => try oclead.chat_exists(db,owner) }
+                ?? return .Reply(problem(503,"Lead history unavailable"))
+            replies = found == .Some(true)
+        }
+        if !replies && !shell_projection(shells) { return proxy(req, config, path) }
+    }
+    let plain = req.route_id == 20 && path != "/api/session/active" &&
+        !ocproxy.archived_override(data_dir, req.param(0) ?? "")
+    if plain && data_dir.is_empty() { return proxy(req, config, path) }
+    let planned = proxy(req, config, path, !plain)
+    if planned is .Pipe { .. } {
+        let query = std.text.from_utf8_slice(req.query()) ?? ""
+        let roots_only = req.header("x-openchamber-roots-only") == .Some("1")
+        if !pages.with_mutex({ mut p => p.buffers.begin(id, ocproxy.Projection { path: path.clone(), query: query.clone(), shells: shells.clone(), data_dir: data_dir.clone(), roots_only }) }) {
+            return .Reply(problem(503, "Too many pending reads"))
+        }
+        if req.route_id == 19 && request_folder(req).is_empty() && !query.contains("cursor=") {
+            if node_page_marks(req, config, pages) is .Some(marks) {
+                pages.with_mutex { mut p => p.node_marks.insert(id, marks.clone()) }
+            }
+        }
+        if replies { pages.with_mutex { mut p => p.published.insert(id,(owner.clone(),query.clone())) } }
+        if path == "/api/session/active" { pages.with_mutex { mut p => p.active.insert(id, p.activity.begin()) } }
+        else if !data_dir.is_empty() && req.route_id != 21 {
+            pages.with_mutex { mut p =>
+                let _ = p.profiled.insert(id)
+                if plain { let _ = p.plain.insert(id) }
+            }
+        }
+    }
+    planned
+}

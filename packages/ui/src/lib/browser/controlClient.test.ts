@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, mock, test } from 'bun:test';
 
 type RequestContext = { directory: string | null; sessionId: string | null };
 type Listener = (event: { type: string } & Record<string, unknown>) => void;
@@ -49,22 +49,31 @@ const cleanups: Array<() => void> = [];
 
 const emitOpen = (
   parameters: Record<string, unknown>,
-  context: RequestContext = UNKNOWN_CONTEXT,
-  preferredConnectionId: string | null = null,
-): void => {
-  listener?.({ type: 'browser-control-request', requestId: 'req-1', action: 'browser.open', parameters, context, preferredConnectionId });
-};
+  ...rest: [context?: RequestContext, preferredConnectionId?: string | null, timeoutMs?: number | null]
+): void => emit('browser.open', parameters, ...rest);
 
 const emit = (
   action: string,
   parameters: Record<string, unknown>,
   context: RequestContext = UNKNOWN_CONTEXT,
   preferredConnectionId: string | null = null,
+  timeoutMs: number | null = null,
 ): void => {
-  listener?.({ type: 'browser-control-request', requestId: 'req-1', action, parameters, context, preferredConnectionId });
+  listener?.({ type: 'browser-control-request', requestId: 'req-1', action, parameters, context, timeoutMs, preferredConnectionId });
 };
 
-const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+const CLOCK_STEP_MS = 10;
+
+/** Moves the paused clock in small steps, letting the client's pending work run between them. */
+const wait = async (ms: number): Promise<void> => {
+  for (let elapsed = 0; elapsed <= ms; elapsed += CLOCK_STEP_MS) {
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+    if (elapsed < ms) jest.advanceTimersByTime(CLOCK_STEP_MS);
+  }
+};
+
+beforeEach(() => { jest.useFakeTimers(); });
+afterEach(() => { jest.useRealTimers(); });
 
 /** An Electron renderer's window: the only host that can drive a page. */
 const desktopWindow = () => Object.assign(new EventTarget(), { __OPENCHAMBER_ELECTRON__: {} });
@@ -154,6 +163,39 @@ describe('opening a page before any view exists', () => {
       viewport: { mode: 'mobile', width: 390, height: 844 },
       drivable: false,
     });
+  });
+
+  test('gives the steps an open runs in the new view the deadline of the request', async () => {
+    Object.defineProperty(globalThis, 'window', { value: desktopWindow(), configurable: true, writable: true });
+    cleanups.push(() => Reflect.deleteProperty(globalThis, 'window'));
+    const steps: Array<{ action: string; expiresAt: number | null }> = [];
+    let finish: () => void = () => undefined;
+    const settled = new Promise<void>((resolve) => { finish = resolve; });
+    cleanups.push(registerBrowserOpener(() => {
+      cleanups.push(registerBrowserController({
+        tabId: 'tab-new',
+        directory: REPO,
+        ownerSessionId: null,
+        describe: () => ({ title: '', url: '' }),
+        run: async (action, _parameters, _sessionId, expiresAt) => {
+          steps.push({ action, expiresAt });
+          if (action === 'browser.settle') finish();
+          return {};
+        },
+      }));
+      return 'tab-new';
+    }));
+
+    const before = Date.now();
+    emitOpen({ url: 'https://example.test', viewport: 'mobile' }, UNKNOWN_CONTEXT, null, 45_000);
+    await settled;
+    const after = Date.now();
+
+    expect(steps.map((step) => step.action)).toEqual(['browser.resize', 'browser.settle']);
+    for (const { expiresAt } of steps) {
+      expect(expiresAt).toBeGreaterThanOrEqual(before + 45_000);
+      expect(expiresAt).toBeLessThanOrEqual(after + 45_000);
+    }
   });
 
   test('does nothing at all when another client was granted the request', async () => {
@@ -296,6 +338,34 @@ describe('choosing the tab an action runs in', () => {
     await wait(50);
 
     expect(ran).toEqual(['shown:browser.click']);
+  });
+
+  test('tells the tab when the server stops waiting for the action, and says nothing when the server names no wait', async () => {
+    const deadlines: Array<number | null> = [];
+    let finish: () => void = () => undefined;
+    const nextRun = () => new Promise<void>((resolve) => { finish = resolve; });
+    cleanups.push(registerBrowserController({
+      tabId: 'shown',
+      directory: REPO,
+      ownerSessionId: null,
+      describe: () => ({ title: '', url: '' }),
+      run: async (_action, _parameters, _sessionId, expiresAt) => { deadlines.push(expiresAt); finish(); return {}; },
+    }));
+    setShownBrowserTab(REPO, 'shown');
+
+    const before = Date.now();
+    const firstRun = nextRun();
+    emit('browser.click', { selector: 'button' }, UNKNOWN_CONTEXT, null, 20_000);
+    await firstRun;
+    const after = Date.now();
+    const secondRun = nextRun();
+    emit('browser.click', { selector: 'button' });
+    await secondRun;
+
+    expect(deadlines).toHaveLength(2);
+    expect(deadlines[0]).toBeGreaterThanOrEqual(before + 20_000);
+    expect(deadlines[0]).toBeLessThanOrEqual(after + 20_000);
+    expect(deadlines[1]).toBeNull();
   });
 
   test('routes browser.select with its option criterion', async () => {

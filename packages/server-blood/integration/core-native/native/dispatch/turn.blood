@@ -1,0 +1,98 @@
+namespace core.dispatch
+
+// Each plugin owns one zero-filled book. Slots are never reused during
+// the hook owner's 65536 attempts. The revision is also the slot number.
+priv const REV: u64 = 0
+priv const HEAD: u64 = 1
+priv const TAIL: u64 = 2
+priv const COUNT: u64 = 3
+priv const LIMIT: u32 = 65536
+priv const QUEUED: u32 = 1
+priv const TAKEN: u32 = 2
+priv const CHECKED: u32 = 3
+priv const ANSWERED: u32 = 4
+priv const REFUSED: u32 = 5
+priv const CANCEL: u32 = 6
+priv const END: u32 = 7
+
+// phase, previous, next. Slot zero is the null link.
+priv fn index(slot: u64) -> u64 { 4 + (slot - 1) * 3 }
+
+priv fn room(book: [u32]) -> bool {
+    book[REV] < LIMIT && book[COUNT] < 512
+}
+
+priv fn append(mut book: [u32], slot: u64, phase: u32) {
+    let i = index(slot)
+    let last = book[TAIL]
+    book[i] = phase
+    book[i+1] = last
+    book[i+2] = 0
+    if last == 0 { book[HEAD] = slot.to_u32() }
+    else { book[index(last.to_u64())+2] = slot.to_u32() }
+    book[TAIL] = slot.to_u32()
+    book[COUNT] += 1
+}
+
+priv fn unlink(mut book: [u32], slot: u64) {
+    let i = index(slot)
+    let prev = book[i+1]
+    let next = book[i+2]
+    if prev == 0 { book[HEAD] = next }
+    else { book[index(prev.to_u64())+2] = next }
+    if next == 0 { book[TAIL] = prev }
+    else { book[index(next.to_u64())+1] = prev }
+    book[i] = 0
+    book[COUNT] -= 1
+}
+
+priv fn enqueue(mut book: [u32]) -> u32 {
+    book[REV] += 1
+    let slot = book[REV]
+    append(mut book,slot.to_u64(),QUEUED)
+    slot
+}
+
+@derive(Copy)
+priv enum Taken { Empty, Proposal(u32), Ended(u32), Lost(u32) }
+
+priv fn take(mut book: [u32]) -> Taken {
+    let slot = book[HEAD]
+    if slot == 0 { return .Empty }
+    let i = index(slot.to_u64())
+    let phase = book[i]
+    unlink(mut book,slot.to_u64())
+    if phase == QUEUED {
+        book[i] = TAKEN
+        return .Proposal(slot)
+    }
+    if phase == END { return .Ended(slot) }
+    .Lost(slot)
+}
+
+@derive(Copy, Eq)
+priv enum Closed { Ignored, Dropped, Released, Cancelled }
+
+priv fn close_slot(mut book: [u32], slot: u64) -> Closed {
+    if slot == 0 || slot > book[REV].to_u64() { return .Ignored }
+    let i = index(slot)
+    let phase = book[i]
+    if phase == QUEUED {
+        unlink(mut book,slot)
+        return .Dropped
+    }
+    if phase == REFUSED {
+        book[i] = 0
+        return .Dropped
+    }
+    // Terminals must drain even when new dispatches are backpressured.
+    if phase == ANSWERED {
+        append(mut book,slot,END)
+        return .Released
+    }
+    if phase == TAKEN || phase == CHECKED {
+        append(mut book,slot,CANCEL)
+        return .Cancelled
+    }
+    .Ignored
+}

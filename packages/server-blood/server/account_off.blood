@@ -1,0 +1,22 @@
+namespace server
+
+// Express mounts prefixes case-insensitively on segment boundaries. Its
+// middleware sees the original case of the suffix and no query string.
+priv fn account_off(path: str, enabled: bool, dev_sync: bool) -> bool {
+    if enabled || path.len() < 13 || std.text.ascii_lower(path.byte(1)) != 97 { return false }
+    let lower = std.text.ascii_lower_str(path)
+    let base = "/api/openchamber-account"
+    if lower == base { return true }
+    if lower.starts_with("$base/") {
+        let suffix = path[base.len()..path.len()]
+        return !dev_sync || (!suffix.starts_with("/sync/") && suffix != "/sign-ins")
+    }
+    for prefix in ["/api/client-auth/account-grant", "/auth/account", "/api/openchamber/nodes/account-machines",
+        "/api/openchamber/node/account-consent", "/api/openchamber/node/machine-access",
+        "/api/openchamber/node/account-enrolment-claim"] {
+        if lower == prefix || lower.starts_with("$prefix/") { return true }
+    }
+    if !lower.starts_with("/api/openchamber/nodes/") { return false }
+    let parts = lower.split("/")
+    parts.len() >= 6 && !parts[4].is_empty() && parts[5] == "account"
+}

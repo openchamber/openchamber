@@ -1,0 +1,152 @@
+namespace ocdirlock
+
+// A Windows path has at most 32767 UTF-16 units, each at most 3 UTF-8 bytes.
+priv const PATH_LIMIT: u64 = 98304
+
+@derive(Copy, Eq)
+priv enum Found {
+    Refused,
+    Missing,
+    Object,
+}
+
+priv fn drive(path: str) -> bool {
+    if path.len() < 3 || path.byte(1) != ':' || (path.byte(2) != '/' && path.byte(2) != '\\') { return false }
+    let c = path.byte(0)
+    (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+}
+
+pub fn rooted(path: str) -> bool {
+    if std.os.target() is .Windows { return drive(path) }
+    path.starts_with("/")
+}
+
+// The spelling the server keeps on Windows is C:/dir/name, so joining with "/"
+// and comparing prefixes work as on POSIX. Win32 drops a trailing dot or space
+// and reads a colon as a stream, so such names would open another object.
+priv fn windows_absolute(path: str) -> bool {
+    if !drive(path) || path.byte(0) > 'Z' || path.contains("\\") || path[2..path.len()].contains(":") { return false }
+    let names = path[3..path.len()].clone()
+    for name in names.split("/") {
+        if name.ends_with(".") || name.ends_with(" ") { return false }
+    }
+    std.path.normalize_in(.Windows, path).replace("\\", "/") == path
+}
+
+pub fn absolute(path: str) -> bool {
+    if path.contains("\0") { return false }
+    if std.os.target() is .Windows { return windows_absolute(path) }
+    path.starts_with("/") && std.path.normalize(path) == path
+}
+
+// A path received from a caller. POSIX callers check only the leading slash.
+pub fn accepted(path: str) -> bool {
+    if std.os.target() is .Windows { return absolute(path) }
+    path.starts_with("/")
+}
+
+// std.path.normalize always uses POSIX rules, so the drive stays apart. A share,
+// a path on the current drive or any other refused spelling gives "".
+priv fn windows_joined(base: str, path: str) -> str {
+    let full = if drive(path) { path.clone() } else if path.starts_with("/") { "" } else { "$base/$path" }
+    if !drive(full) || full.contains("\\") { return "" }
+    let result = "${full[0..2]}${std.path.normalize(full[2..full.len()].clone())}"
+    if windows_absolute(result) { result } else { "" }
+}
+
+// `path` itself when absolute, otherwise below `base`, normalized as text.
+pub fn joined(base: str, path: str) -> str {
+    if std.os.target() is .Windows { return windows_joined(base, path) }
+    std.path.normalize(if path.starts_with("/") { path.clone() } else { "$base/$path" })
+}
+
+// Normalized text of one path. Windows gives "" for anything but a drive path
+// with forward slashes. std.path.normalize would turn C:/ into C:.
+pub fn normalized(path: str) -> str {
+    if std.os.target() is .Windows { return windows_joined("", path) }
+    std.path.normalize(path)
+}
+
+priv fn windows_text(size: i64, move data: std.bytes.Bytes) -> str {
+    if size <= 0 || size.to_u64() > PATH_LIMIT { return "" }
+    let text = std.text.from_utf8_slice(data.view_range(0, size.to_u64())) ?? return ""
+    if windows_absolute(text) { text } else { "" }
+}
+
+priv fn windows_find(path: str) -> (Found, str) {
+    if std.os.target() is .Windows {
+        if !drive(path) || path.contains("\0") { return (Found.Refused, "") }
+        let data = std.bytes.Bytes.zeroed(PATH_LIMIT)
+        let size = native_canonical(std.bytes.of_str(path), mut data.slice_mut(0, PATH_LIMIT))
+        if size == -1 { return (Found.Missing, "") }
+        let text = windows_text(size, move data)
+        if text.is_empty() { return (Found.Refused, "") }
+        return (Found.Object, text)
+    }
+    (Found.Refused, "")
+}
+
+// The stored name of an existing file or directory, or "" when it is missing,
+// not on a drive, or reached through a link, junction or substituted drive.
+// Always "" outside Windows.
+pub fn windows_path(path: str) -> str { windows_find(path).1 }
+
+// Launchers spell paths with backslashes, short names or another case. Resolve
+// those once at the boundary. Missing trailing names stay as written. A path
+// that cannot be resolved returns unchanged, so later checks still refuse it.
+pub fn admitted(path: str) -> str {
+    if !(std.os.target() is .Windows) || !drive(path) { return path.clone() }
+    let at = std.path.normalize_in(.Windows, path)
+    let tail = ""
+    loop {
+        let (found, text) = windows_find(at)
+        if found == Found.Object {
+            let full = if tail.is_empty() { text } else if text.ends_with("/") { "$text$tail" } else { "$text/$tail" }
+            return if windows_absolute(full) { full } else { path.clone() }
+        }
+        if found == Found.Refused { return path.clone() }
+        let name = std.path.file_name_in(.Windows, at) ?? return path.clone()
+        let up = std.path.parent_in(.Windows, at) ?? return path.clone()
+        tail = if tail.is_empty() { name } else { "$name/$tail" }
+        at = up
+    }
+}
+
+// Text only, for a directory named in a request. The caller still compares the
+// result with an admitted path.
+pub fn wire(path: str) -> str {
+    if std.os.target() is .Windows { return windows_wire(path) }
+    path.clone()
+}
+
+// Only a drive path changes. A relative name, a share or a device path stays as
+// written, so the later checks still refuse its backslashes.
+priv fn windows_wire(path: str) -> str {
+    if !drive(path) { return path.clone() }
+    let text = path.replace("\\", "/")
+    let letter = std.text.ascii_upper_str(text[0..1].clone())
+    let rest = text[1..text.len()].clone()
+    "$letter$rest"
+}
+
+// Whether the open object still has exactly this stored name.
+pub fn named(fd: std.os.BorrowedFd, path: str) -> bool {
+    if std.os.target() is .Windows {
+        if !windows_absolute(path) { return false }
+        let name = std.bytes.of_str(path)
+        let result = std.os.with_win32_handle(fd) { handle => native_named(handle, name) }
+        return result == .Some(1)
+    }
+    false
+}
+
+// The user's own Temp directory from the known folder API. Environment
+// variables cannot move it. "" outside Windows and on any failure.
+pub fn temporary() -> str {
+    if std.os.target() is .Windows {
+        let data = std.bytes.Bytes.zeroed(PATH_LIMIT)
+        let size = native_temporary(mut data.slice_mut(0, PATH_LIMIT))
+        return windows_text(size, move data)
+    }
+    ""
+}

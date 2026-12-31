@@ -1,0 +1,172 @@
+namespace core
+
+priv fn gpl_reject(c: Call, message: str, code: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string(message)?])?
+    c.set(error, "status", c.number(400.0)?)?
+    c.set(error, "code", c.string(code)?)?
+    core.napi.js_throw(c.env, error)?
+}
+
+priv fn gpl_bad(c: Call, name: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gpl_reject(c, "$name is invalid", "INVALID_GIT_NETWORK_OPERATION")?
+}
+
+priv fn gpl_ref(c: Call, ref: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = c.text(ref)?
+    !text.ends_with(".") && !text.contains("@{") && git_test_string(c, ref,
+        r"^(?!\.)(?!.*(?:\.\.|/\.|\.lock(?:/|$)))(?!.*[~^:?*[\\\s])(?!.*\/$)(?!.*//)[^\0-\x20\x7f]+$")?
+}
+
+priv fn gpl_required(c: Call, raw: u64, name: str, digest: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = if core.napi.js_type(c.env, raw)? is .Text { c.method(raw, "trim", [])? } else { c.string("")? }
+    if !core.napi.js_truthy(c.env, value)? { gpl_reject(c, "$name is required", "INVALID_GIT_NETWORK_OPERATION")? }
+    if (!digest && c.text(value)?.starts_with("-")) || git_test_string(c, value, r"[\0\r\n]")? { gpl_bad(c, name)? }
+    value
+}
+
+pub fn git_plan_text(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = c.text(c.arg(1))?
+    let kind = c.text(c.arg(2))?
+    let value = gpl_required(c, c.arg(0), name, kind == "digest" || kind == "fingerprint")?
+    let valid = match kind {
+        "sha" => {
+            if git_test_string(c, value, "^[a-fA-F0-9]{40}(?:[a-fA-F0-9]{24})?$")? { return c.method(value, "toLowerCase", [])? }
+            false
+        },
+        "fingerprint" => git_test_string(c, value, "^[A-Za-z0-9_-]{43}$")?,
+        "operation" => git_test_string(c, value, "^[A-Za-z0-9_-]{1,200}$")?,
+        "path" => {
+            let path = c.text(value)?
+            core.napi.js_same(c.env, value, c.arg(0))? && path != ".." && !path.starts_with("../") &&
+                !path.contains("/../") && !git_test_string(c, value, r"^(?:/|[A-Za-z]:/)|[\\\x00-\x1f\x7f]")? &&
+                core.napi.js_f64(c.env, c.get(value, "length")?)? <= 4096.0
+        },
+        "ref" => {
+            let ref = c.text(value)?
+            let matches = for i in 0..core.napi.js_len(c.env, c.arg(3))? {
+                let space = c.text(core.napi.js_at(c.env, c.arg(3), i)?)?
+                let prefix = "refs/$space/"
+                if ref.starts_with(prefix) && ref != prefix { break true }
+            } else { false }
+            if matches && ref.starts_with("refs/changes/") {
+                let hit = gs_match(c, value, r"^refs/changes/(\d{2})/([1-9]\d{0,9})/([1-9]\d{0,5})$")?
+                if !git_present(c, hit)? { gpl_bad(c, name)? }
+                let number = c.text(core.napi.js_at(c.env, hit, 2)?)?
+                if !"0$number".ends_with(c.text(core.napi.js_at(c.env, hit, 1)?)?) { gpl_bad(c, name)? }
+            }
+            matches && gpl_ref(c, value)?
+        },
+        _ => true
+    }
+    if !valid { gpl_bad(c, name)? }
+    value
+}
+
+priv fn gpl_option(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_type(c.env, value)? is .Text && git_test_string(c, value, "^[A-Za-z0-9._-]{1,128}$")?
+}
+
+pub fn git_plan_review(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    if !gr_keys(c, input, ["target"], ["topic", "wip", "private", "hashtags"])? { gpl_bad(c, "review")? }
+    let target = gpl_required(c, c.get(input, "target")?, "review target", false)?
+    if !core.napi.js_same(c.env, target, c.get(input, "target")?)? || git_test_string(c, target, "[%,]")? ||
+        !gpl_ref(c, c.string("refs/for/${c.text(target)?}")?)? { gpl_bad(c, "review target")? }
+    let result = c.object()?
+    c.set(result, "target", target)?
+    for key in ["topic", "wip", "private", "hashtags"] {
+        let value = c.get(input, key)?
+        if core.napi.js_type(c.env, value)? is .Undefined { continue }
+        if key == "hashtags" {
+            if !core.napi.js_is_array(c.env, value)? || core.napi.js_len(c.env, value)? > 16 {
+                gpl_reject(c, "review hashtags are invalid", "INVALID_GIT_NETWORK_OPERATION")?
+            }
+            for i in 0..core.napi.js_len(c.env, value)? {
+                if !gpl_option(c, core.napi.js_at(c.env, value, i)?)? {
+                    gpl_reject(c, "review hashtags are invalid", "INVALID_GIT_NETWORK_OPERATION")?
+                }
+            }
+            let unique = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [value])?
+            c.set(result, key, c.method(core.napi.js_global(c.env, "Array")?, "from", [unique])?)?
+        } else {
+            if key == "topic" {
+                if !gpl_option(c, value)? { gpl_bad(c, "review topic")? }
+            } else if !(core.napi.js_type(c.env, value)? is .Bool) { gpl_bad(c, "review $key")? }
+            c.set(result, key, value)?
+        }
+    }
+    result
+}
+
+pub fn git_plan_refspec(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(1)
+    let ref = "${c.text(c.arg(0))?}:refs/for/${c.text(c.get(input, "target")?)?}"
+    let options: Vec<str> = []
+    let topic = c.get(input, "topic")?
+    if git_present(c, topic)? { options.push("topic=${c.text(topic)?}") }
+    for key in ["wip", "private"] {
+        if core.napi.js_is_true(c.env, c.get(input, key)?)? { options.push(key.clone()) }
+    }
+    let tags = c.get(input, "hashtags")?
+    if git_present(c, tags)? {
+        for i in 0..core.napi.js_len(c.env, tags)? { options.push("t=${c.text(core.napi.js_at(c.env, tags, i)?)?}") }
+    }
+    if options.len() == 0 { return c.string(ref)? }
+    c.string("$ref%${std.text.join(options, ",")}")?
+}
+
+pub fn git_plan_transport(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mode = c.arg(0)
+    let result = c.object()?
+    let verification = c.object()?
+    if core.napi.js_is(c.env, mode, "anonymous")? { c.set(verification, "status", mode)? }
+    else if core.napi.js_is(c.env, mode, "managed")? {
+        c.set(verification, "status", c.string("verified")?)?
+        c.set(verification, "method", c.string("credential")?)?
+    } else if core.napi.js_is(c.env, mode, "system")? {
+        c.set(verification, "status", c.string("unverified")?)?
+        c.set(verification, "reason", c.string("system-credentials")?)?
+    } else { gpl_bad(c, "transportMode")? }
+    c.set(result, "mode", mode)?
+    c.set(result, "verification", verification)?
+    result
+}
+
+pub fn git_plan_bundle(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let object = core.napi.js_global(c.env, "Object")?
+    let plan = c.object()?
+    git_copy(c, plan, c.arg(0), ["operationId", "runtimeIdentity", "transport", "target"])?
+    c.set(plan, "completedSteps", core.napi.js_list(c.env, [])?)?
+    c.set(plan, "state", c.string("planned")?)?
+    let internal = c.method(object, "assign", [c.object()?, plan, c.arg(1)])?
+    if git_present(c, c.arg(2))? { c.set(internal, "rawEndpoint", c.arg(2))? }
+    let result = c.object()?
+    c.set(result, "internalPlan", c.call(c.arg(3), c.undefined(), [internal])?)?
+    c.set(result, "publicPlan", c.call(c.arg(3), c.undefined(), [plan])?)?
+    c.method(object, "freeze", [result])?
+}
+
+pub fn git_plan_selection(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !git_present(c, c.arg(0))? { return c.boolean(false) }
+    for key in ["worktreeId", "provenanceRevision", "repositoryId", "bindingRevision", "configRevision", "sourceSha",
+        "remoteName", "endpointFingerprint", "destinationRef"] {
+        if !core.napi.js_same(c.env, c.get(c.arg(0), key)?, c.get(c.arg(1), key)?)? { return c.boolean(false) }
+    }
+    c.boolean(true)
+}
+
+pub fn git_plan_mapping(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let remote = c.text(c.arg(0))?
+    if core.napi.js_f64(c.env, c.get(c.arg(0), "length")?)? > 512.0 { gpl_bad(c, "Remote Fetch remote name")? }
+    if !gpl_ref(c, c.string("refs/remotes/$remote/branch")?)? { gpl_bad(c, "remote name")? }
+    let mapping = "refs/heads/*:refs/remotes/$remote/*"
+    let output = c.text(c.arg(1))?
+    let force = output == "+$mapping\0"
+    if !force && output != "$mapping\0" {
+        gpl_reject(c, "Remote Fetch requires one configured heads-to-remote-tracking mapping", "INVALID_REQUEST")?
+    }
+    let result = c.object()?
+    c.set(result, "refspec", c.string(if force { "+$mapping" } else { mapping })?)?
+    c.set(result, "force", c.boolean(force))?
+    result
+}

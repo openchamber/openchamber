@@ -1,0 +1,208 @@
+namespace ocevents
+
+// The web reader measures both markdown and its pending queue in UTF-16 units.
+pub fn units(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() { n += if c > 65535 { 2 } else { 1 } }
+    n
+}
+
+priv struct Part {
+    line: str = "",
+    fence: str = "",
+    marked: bool = false,
+    title: bool = false,
+    lines: u64 = 0,
+    since: u64 = 0,
+    scanned: bool = false,
+}
+
+priv fn white(c: std.text.Char) -> bool { c == 65279 || (c != 133 && std.text.is_whitespace(c)) }
+
+priv fn skip_space(s: str, from: u64) -> u64 {
+    let i = from
+    for c in s[from..s.len()].chars() {
+        if !white(c) { break }
+        i += if c < 128 { 1 } else if c < 2048 { 2 } else { 3 }
+    }
+    i
+}
+
+priv fn has_path(s: str) -> bool {
+    for key in ["\"path\"", "\"filePath\"", "\"file_path\""] {
+        let start: u64 = 0
+        while start < s.len() {
+            let found = s.find_from(key, start) ?? break
+            start = found + key.len()
+            let i = skip_space(s, start)
+            if i == s.len() || s.byte(i) != 58 { continue }
+            i = skip_space(s, i + 1)
+            if i == s.len() || s.byte(i) != 34 { continue }
+            i += 1
+            while i < s.len() {
+                if s.byte(i) == 34 { return true }
+                if s.byte(i) == 92 { i += 1 }
+                i += 1
+            }
+        }
+    }
+    false
+}
+
+priv fn path_visible(mut part: Part, delta: str) -> bool {
+    if part.scanned { return false }
+    let size = units(part.line)
+    let end: u64 = 0
+    for c in delta.chars() {
+        size += if c > 65535 { 2 } else { 1 }
+        if size > 4096 { break }
+        end += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    part.line.push(delta[0..end])
+    let found = delta.contains("\"") && has_path(part.line)
+    if found || size >= 4096 { part.scanned = true; part.line = "" }
+    found
+}
+
+priv fn indent(line: str) -> u64 {
+    let i: u64 = 0
+    while i < line.len() && line.byte(i) == 32 { i += 1 }
+    i
+}
+
+priv fn heading(line: str) -> bool {
+    let first = indent(line)
+    if first > 3 { return false }
+    let i = first
+    while i < line.len() && line.byte(i) == 35 { i += 1 }
+    i > first && i - first <= 6 && skip_space(line, i) > i
+}
+
+priv fn block_start(line: str) -> bool {
+    if heading(line) { return true }
+    let first = skip_space(line, 0)
+    let i = first
+    while i < line.len() && line.byte(i) >= 48 && line.byte(i) <= 57 { i += 1 }
+    if i == line.len() { return false }
+    let c = line.byte(i)
+    let marker = if i == first { c == 45 || c == 42 || c == 43 } else { c == 46 || c == 41 }
+    marker && skip_space(line, i + 1) > i + 1
+}
+
+priv fn title_line(line: str) -> bool {
+    if heading(line) { return true }
+    if indent(line) > 3 { return false }
+    let s = normalized(line)
+    if s.len() < 5 || !(s.starts_with("**") || s.starts_with("__")) || s.byte(2) == 42 || s.byte(2) == 95 { return false }
+    s.ends_with("**") || s.ends_with("__") || s.ends_with("**:") || s.ends_with("__:")
+}
+
+priv fn marker(line: str) -> str {
+    let first = indent(line)
+    if first > 3 || first == line.len() { return "" }
+    let c = line.byte(first)
+    if c != 96 && c != 126 { return "" }
+    let i = first
+    while i < line.len() && line.byte(i) == c { i += 1 }
+    if i - first >= 3 { line[first..i].clone() } else { "" }
+}
+
+priv fn close_block(mut part: Part, keep: u64) {
+    if part.lines > 0 && !part.title { part.since = keep }
+    part.lines = 0
+    part.title = false
+}
+
+priv fn finish_line(mut part: Part) -> bool {
+    let fence = marker(part.line)
+    if !part.fence.is_empty() {
+        if !fence.starts_with(part.fence) || normalized(part.line) != fence { return false }
+        part.fence = ""
+        part.title = false
+        close_block(mut part, 0)
+        return true
+    }
+    if !fence.is_empty() {
+        part.fence = move fence
+        part.title = false
+    } else if normalized(part.line).is_empty() {
+        close_block(mut part, 0)
+        return true
+    } else { part.title = part.lines == 0 && title_line(part.line) }
+    part.lines += 1
+    false
+}
+
+priv fn text_visible(mut part: Part, delta: str) -> bool {
+    let past = part.since > 1500
+    let shows = false
+    let pieces = delta.split("\n")
+    for i in 0..pieces.len() {
+        part.line.push(pieces[i])
+        part.since += units(pieces[i])
+        if part.fence.is_empty() && !part.marked && block_start(part.line) {
+            part.marked = true
+            let keep = units(part.line)
+            close_block(mut part, keep)
+            shows = true
+        }
+        if i + 1 < pieces.len() {
+            part.since += 1
+            if finish_line(mut part) { shows = true }
+            part.line = ""
+            part.marked = false
+        }
+    }
+    shows || (part.since > 1500 && (!past || pieces.len() > 1 || units(part.line) > 320))
+}
+
+@derive(Copy, Eq)
+pub enum Visibility { Now, Reasoning, Held }
+
+pub struct Tracker {
+    priv parts: Map<str, Part> = Map.new(),
+}
+
+pub fn Tracker.new() -> Tracker { Tracker {} }
+
+pub fn Tracker.observe(mut tracker: Tracker, payload: std.json.Value) -> Visibility {
+    let name = text(payload, "type")
+    if !name.starts_with("session.") { return .Now }
+    let .Some(data) = payload.get_view("data") else { return .Now }
+    visibility(mut tracker.parts, name, data)
+}
+
+priv fn visibility(mut parts: Map<str, Part>, name: str, data: std.json.Value) -> Visibility {
+    let kind = match name {
+        "session.text.started" | "session.text.delta" | "session.text.ended" => "text",
+        "session.reasoning.started" | "session.reasoning.delta" | "session.reasoning.ended" => "reasoning",
+        "session.tool.input.started" | "session.tool.input.delta" | "session.tool.input.ended" => "tool",
+        _ => return .Now,
+    }
+    let .Some(message) = field(data, "assistantMessageID").as_str() else { return .Now }
+    let id = field(data, "id")
+    if id.is_null() { id = field(data, "ordinal") }
+    let suffix = if id.is_null() { "" } else { id.as_str() ?? std.json.encode(id) }
+    let fields: Vec<str> = [kind.clone(), message, suffix]
+    let key = std.json.encode(fields)
+    if name.ends_with(".ended") { let _ = parts.shift_remove(key); return .Now }
+    if name.ends_with(".started") {
+        parts.insert(key, Part {})
+        if parts.len() > 512 {
+            let oldest = parts.keys_view()[0].clone()
+            let _ = parts.shift_remove(oldest)
+        }
+        return .Now
+    }
+    if kind == "reasoning" { return .Reasoning }
+    let .Some(part) = parts.lookup(key) else { return .Now }
+    let .Some(delta) = field(data, "delta").as_str() else { return .Now }
+    let show = if kind == "text" { text_visible(mut part, delta) } else { path_visible(mut part, delta) }
+    // An unterminated line cannot retain an unbounded history on every socket.
+    if part.line.len() > 65536 || part.fence.len() > 65536 {
+        let _ = parts.shift_remove(key)
+        return .Now
+    }
+    parts.insert(key, move part)
+    if show { .Now } else { .Held }
+}

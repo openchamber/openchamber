@@ -1,0 +1,139 @@
+namespace ocfiles
+
+priv fn exercise() needs { std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Clock } fails { std.sys.IoError, std.os.Errno, Error } {
+    let temp = std.r#test.TempDir.with_prefix("ocfiles")?
+    defer temp.close_quiet()
+    check_tree(temp.join("project")?)?
+    check_boundary(temp.join("project")?)?
+    check_bytes(temp.join("project")?)?
+}
+
+priv fn check_tree(root: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno, Error } {
+    std.sys.Fs.make_dir_all("$root/src")?
+    std.sys.write_text("$root/src/тест", "hello")?
+    std.os.symlink("src", "$root/alias")?
+    let result = list(root, ".")?
+    assert(result.entries.len() == 2)
+    assert(result.entries[0].isDirectory && result.entries[0].isSymbolicLink)
+    let file = stat(root, "alias/тест")?
+    assert(file.size == 5 && file.mtimeMs > 0.0 && file.path == "$root/src/тест")
+    assert(std.json.encode(file).contains("\"isFile\":true"))
+    assert(std.json.encode(result).contains("\"isSymbolicLink\":true"))
+    let data = read(root, "$root/alias/тест", 5)?
+    assert(data == std.bytes.of_str("hello"))
+    assert(list(root, "alias")?.entries[0].path == "$root/alias/тест")
+    assert(list(root, ".opencode/plans")?.entries.is_empty())
+}
+
+priv fn check_boundary(root: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno, Error } {
+    std.sys.Fs.make_dir_all("${root}2")?
+    std.sys.write_text("${root}2/secret", "private")?
+    std.os.symlink("../project2", "$root/out")?
+    std.os.symlink("${root}2/secret", "$root/file")?
+    std.os.symlink("missing", "$root/dangling")?
+    std.os.symlink("cycle", "$root/cycle")?
+    std.os.symlink("$root/src/тест", "$root/internal")?
+    std.os.symlink("../internal", "$root/src/back")?
+    assert(stat(root, "src/back")?.size == 5)
+    for path in ["../project2/secret", "${root}2/secret", "out/secret", "file", "out/missing"] {
+        let bytes = try read(root, path, 128)
+        assert(bytes is .Err(.OutsideRoot))
+        let info = try stat(root, path)
+        assert(info is .Err(.OutsideRoot))
+    }
+    let outside = try list(root, "out")
+    assert(outside is .Err(.OutsideRoot))
+    let missing = try stat(root, "dangling")
+    assert(missing is .Err(.Missing))
+    let cycle = try read(root, "cycle", 10)
+    assert(cycle is .Err(.LinkLoop))
+    let invalid = try stat(root, "internal\0other")
+    assert(invalid is .Err(.InvalidPath))
+    let folder = try read(root, "src", 5)
+    assert(folder is .Err(.NotFile))
+    let file = try list(root, "internal")
+    assert(file is .Err(.NotDirectory))
+    let bad_root = try list("", ".")
+    assert(bad_root is .Err(.InvalidPath))
+    for entry in list(root, ".")?.entries {
+        if entry.name == "out" || entry.name == "dangling" || entry.name == "cycle" || entry.name == "internal" {
+            assert(entry.isSymbolicLink && !entry.isDirectory && !entry.isFile)
+        }
+    }
+}
+
+priv fn check_bytes(root: str) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { std.sys.IoError, Error } {
+    let binary: Vec<u8> = [0, 255, 0, 128]
+    std.sys.Fs.write("$root/data", binary)?
+    assert(read(root, "data", 4)? == binary)
+    let large = try read(root, "data", 3)
+    assert(large is .Err(.TooLarge))
+    let unknown = read_text(root, "data", 4)?
+    assert(unknown.encoding == "unknown" && unknown.text == "\0�\0�")
+    std.sys.write_text("$root/empty", "")?
+    assert(read_text(root, "empty", 0)?.encoding == "utf-8")
+    let long_text = std.text.repeat("я", 40000)
+    std.sys.write_text("$root/long", long_text)?
+    assert(read_text(root, "long", 80000)?.text == long_text)
+}
+
+test "directory links keep lexical paths and file metadata uses the target" {
+    provide { std.sys.Host, std.os.Libc } {
+        let result: Option<()> = try exercise()
+        assert(result.is_some())
+    }
+}
+
+priv fn search_only() needs { std.sys.Fs, std.sys.Env, std.os.Libc } fails { std.sys.IoError, std.os.Errno, Error } {
+    let temp = std.r#test.TempDir.with_prefix("ocfiles-search")?
+    defer temp.close_quiet()
+    let root = temp.path()
+    let locked = temp.join("locked")?
+    std.sys.Fs.make_dir_all("$locked/child")?
+    std.sys.write_text("$locked/f", "test")?
+    std.os.symlink("../f", "$locked/child/back")?
+    std.os.symlink("../../outside", "$locked/escape")?
+    let dir = std.os.DirFd.open_dir(locked)?
+    defer dir.close_quiet()
+    std.os.fchmod(dir.raw_fd(), 0o111)?
+    defer { std.os.fchmod(dir.raw_fd(), 0o700) ?? () }
+    let can_list = try std.os.list_dir(locked)
+    check_search_only(root, can_list.is_ok())?
+}
+
+priv fn check_search_only(root: str, can_list: bool) needs { std.os.Libc } fails { Error } {
+    assert(stat(root, "locked/f")?.size == 4)
+    assert(read(root, "locked/f", 4)? == std.bytes.of_str("test"))
+    assert(read(root, "locked/child/back", 4)? == std.bytes.of_str("test"))
+    assert(list(root, "locked/child")?.entries.len() == 1)
+    let escape = try read(root, "locked/escape", 4)
+    assert(escape is .Err(.OutsideRoot))
+    let listing = try list(root, "locked")
+    if can_list {
+        assert(listing.is_ok())
+    } else {
+        assert(listing is .Err(.Permission))
+    }
+}
+
+test "search permission allows known children without granting a directory listing" {
+    provide { std.sys.Host, std.os.Libc } {
+        let result: Option<()> = try search_only()
+        assert(result.is_some())
+    }
+}
+
+test "legacy encodings match the Files editor's read-only decision" {
+    let euro: Vec<u8> = [0x93, 0x80, 0x94, 0xe9]
+    assert(decode(euro).text == "“€”é")
+    assert(decode(euro).encoding == "windows-1252")
+    let polish: Vec<u8> = [122, 97, 191, 243, 179, 230]
+    let legacy: Vec<u8> = [0xe0, 0xe1, 0xe2]
+    let undefined: Vec<u8> = [0x81]
+    let truncated: Vec<u8> = [0xe2, 0x82, 0]
+    assert(decode(polish).encoding == "unknown")
+    assert(decode(legacy).encoding == "unknown")
+    assert(decode(undefined).encoding == "unknown")
+    assert(decode(truncated).text == "�\0")
+    assert(decode(std.bytes.of_str("hello\0")).encoding == "utf-8")
+}

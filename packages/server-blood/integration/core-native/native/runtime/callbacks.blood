@@ -1,0 +1,85 @@
+namespace core.runtime
+
+pub extern service Callbacks {
+    @c_symbol("oc_cb_runtime_run") fn run() -> std.ffi.CFn<fn(u64, u64) -> u64>
+}
+
+/// Every Effect callback of this module enters here. Its captures name the
+/// step and hold the state it shares with the steps before and after it. The
+/// addon init calls it with zeros so that it stays linked.
+@c_fn("oc_cb_runtime_run")
+pub fn run(env: u64, info: u64) -> u64 {
+    provide {
+        core.napi.Napi, core.wire.Wake, core.wire.PromptPacket, core.wire.Stream, core.wire.Channel, core.dispatch.Callbacks,
+        core.prompt.Callbacks, core.execute.Callbacks, Host, Callbacks, std.os.Libc
+    } {
+        try {
+            let args: [u64; 2] = [0, 0]
+            let captures = core.napi.js_enter(env, info, mut args)?
+            let step = core.napi.js_str(env, core.napi.js_get(env, captures, "step")?)?
+            let me = core.napi.js_get(env, captures, "state")?
+            match step {
+                "open" => open(env, me, args[0])?,
+                "ignore" => ignore(env, me)?,
+                "finish" => finish(env, me)?,
+                "watch" => watch(env, me)?,
+                "watching" => watching(env, me, args[0])?,
+                "first" => first(env, me)?,
+                "ready" => ready(env, me)?,
+                "request" => request(env, me, args[0])?,
+                "admit" => admit(env, me, args[0])?,
+                "select" => select(env, me)?,
+                "rows" => rows(env, me, args[0])?,
+                "refuse" => refuse(env, me)?,
+                "after" => after(env, me, args[0])?,
+                "release" => release(env, me, args[0])?,
+                "layer" => layer(env, me, args[0])?,
+                "registry" => registry(env, me, args[0])?,
+                "activate" => activate_first(env, me, args[0], args[1])?,
+                "unregistered" => unregistered(env, me, args[0])?,
+                "none" => none(env, me)?,
+                "install" => install_owner(env, me)?,
+                "closing" => closing(env, me)?,
+                "close" => close(env, me)?,
+                "guarded" => guarded(env, me)?,
+                "lost" => lost(env, me)?,
+                "locate" => locate(env, me, args[0])?,
+                "submit" => submit(env, me, args[0])?,
+                "runner" => runner(env, me, args[0])?,
+                "drain" => drain(env, me, args[0])?,
+                "drain-run" => drain_run(env, me)?,
+                "drained" => drained(env, me)?,
+                "inbox" => inbox(env, me, args[0])?,
+                "inbox-bus" => inbox_bus(env, me, args[0])?,
+                "event-kept" => event_kept(env, me, args[0])?,
+                "value" => held(env, me)?,
+                "inbox-ready" => inbox_ready(env, me, args[0])?,
+                "event" => event(env, me, args[0])?,
+                "serialized" => serialized(env, me, args[0], args[1])?,
+                "promote" => promote(env, me, args[0], args[1])?,
+                "compaction" => compaction(env, me, args[0])?,
+                "compact" => compact(env, me, args[0])?,
+                "compacted" => compacted(env, me, args[0])?,
+                "precompute" => precompute(env, me, args[0], args[1])?,
+                "in-drain" => attributed(env, me, args[0])?,
+                "promoted" => promoted(env, me, args[0])?,
+                "author" => author(env, me, args[0])?,
+                _ => {
+                    core.napi.js_raise(env, "Error", "Unknown runtime step $step")?
+                    0
+                },
+            }
+        } catch { core.napi.Thrown {} => 0 }
+    }
+}
+
+priv fn later(env: u64, me: u64, step: str) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let captures = core.napi.js_object(env)?
+    core.napi.js_set(env, captures, "step", core.napi.js_text(env, step)?)?
+    core.napi.js_set(env, captures, "state", me)?
+    core.napi.js_closure(env, Callbacks.run(), captures, 0)?
+}
+
+priv fn none(env: u64, me: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_list(env, [])?
+}

@@ -1,0 +1,105 @@
+namespace server
+
+// The control route's admission, scope and creation for a live pairing.
+priv layer PeerApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
+    needs { http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(http.Method.Post,"/api/openchamber/control",182)? }
+    fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict { admission(req,config,BrowserSession {}) }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        pages.with_mutex { mut p => p.calls.insert(meta.conn_id.slot,CallTicket { id:meta.request_id,browser:0,until:0 }) }
+        let reader = std.sync.Mutex.new(ocsettings.Reader.new(config.profile.path))
+        defer { let _ = reader.into_inner() }
+        let raw = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+        let call = match occaller.admit(.Control,call_access(req,config),raw) { .Ok(value) => value.clone(), .Err(reason) => return .Reply(call_reply(reason.clone())) }
+        if peer_gate(req,call,config,reader) is .Some(answer) { return .Reply(answer) }
+        let scope = match peer_scope(config,call) { .Ok(found) => found.clone(), .Err(reason) => return .Reply(call_reply(occaller.finish(call,.Error(reason.clone())))) }
+        if call.action != "session.create" { return .Reply(http.Response.text(200,"search ${scope.root}")) }
+        .Reply(peer_create(req,call,scope,meta,pages,reader))
+    }
+}
+
+priv fn peer_call(auth: str, action: str, input: str) -> http.TestReq {
+    let req = http.TestReq.post("/api/openchamber/control").host("localhost:4321").body_json("{\"action\":\"$action\",\"input\":$input}")
+    if auth.is_empty() { req } else { req.bearer(auth) }
+}
+
+test "a paired hub starts a session here and searches models, and nothing else or after revocation" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-peer")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+        let folder = std.r#test.TempDir.with_prefix("peer-project")?
+        defer folder.close_quiet()
+        let root = std.sys.Fs.resolve(folder.path())?
+        // No project, model or agent is saved: OpenCode chooses.
+        std.sys.write_text("$path/settings.json","{}")?
+        let config = Access { root:root.clone(),port:4321,token:"owner",upstream:4099,upstream_auth:"Basic fixture",managed:true,server_id:"server-peer-b-identity",
+            profile:profile(path,root),options:octrust.Options { home:path.clone(),global_dirs:[] },policy:.Some(occapabilities.PolicyEnv.capture()) }
+        let store = store_for(config)
+        let invite = store.issue(ocpairing.Options { uses_relay:true })?
+        let hub = store.redeem(ocpairing.Redemption { pairingId:invite.id.clone(),secret:invite.secret.clone(),clientKind:"hub",hubServerId:"server-hub-a-identity" })?.clientToken.clone()
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let row = "{\"data\":{\"id\":\"ses_new\",\"title\":\"T\",\"agent\":\"build\",\"model\":{\"providerID\":\"fix\",\"id\":\"local\"},\"time\":{\"created\":1},\"location\":{\"directory\":\"$root\"}}}"
+        http.ClientStubCtrl.on_get("/api/plugin",200,r#"{"data":[{"id":"one"}]}"#)
+        http.ClientStubCtrl.on_get("/api/model",200,r#"{"data":[{"id":"local","providerID":"fix"}]}"#)
+        http.ClientStubCtrl.on_get("/api/agent",200,r#"{"data":[{"id":"build","mode":"primary"}]}"#)
+        http.ClientStubCtrl.add_route(http.StubRoute.text(.Get,.Target { target:"/api/session?limit=500" },200,r#"{"data":[]}"#))
+        http.ClientStubCtrl.on_get("/api/session/active",200,r#"{"data":{}}"#)
+        http.ClientStubCtrl.on_get("/api/session/ses_new",200,row)
+        http.ClientStubCtrl.add_route(http.StubRoute.text(.Get,.Target { target:"/api/session/ses_new/message?limit=100&order=desc" },200,r#"{"data":[]}"#))
+        http.ClientStubCtrl.on_post("/api/session",200,row)
+        http.ClientStubCtrl.on_post("/api/session/ses_new/model",204,"")
+        http.ClientStubCtrl.on_post("/api/session/ses_new/agent",204,"")
+        http.ClientStubCtrl.on_post("/api/session/ses_new/prompt",200,r#"{"data":{"id":"msg_ok","sessionID":"ses_new"}}"#)
+        provide { PeerApp(config,pages) } {
+            let app = http.TestServer.new()?
+            let work = "{\"directory\":\"$root\",\"prompt\":\"x\",\"title\":\"T\"}"
+            let named = work.replace("\"title\"","\"model\":\"fix/local\",\"agent\":\"build\",\"title\"")
+            told(app.call(peer_call(hub,"models.search","{\"directory\":\"$root\"}")),200,"search $root")
+            // Everything here must be refused before OpenCode sees a write.
+            told(app.call(peer_call("","session.create",work)),401,"error")
+            told(app.call(peer_call(CREATE_TOKEN,"session.create",work)),401,"error")
+            told(app.call(peer_call(hub,"session.create",work.replace(root,"/another"))),403,"Directory not authorized")
+            told(app.call(peer_call(hub,"session.create",work.replace(root,"/nodes/aaaaaaaaaaaa/work"))),403,"Directory not authorized")
+            told(app.call(peer_call(hub,"session.create",r#"{"prompt":"x"}"#)),400,"directory is required")
+            told(app.call(peer_call(hub,"session.create","{\"directory\":\"$root\",\"prompt\":\"x\",\"worktree\":\"w\"}")),501,"worktree")
+            for action in ["session.send","session.fork","session.messages","session.status","folder.create","knowledge.list","file.open","lead.board"] {
+                told(app.call(peer_call(hub,action,work)),403,"Owner access required")
+            }
+            for call in http.ClientStubCtrl.requests() { assert call.method == .Get }
+            told(app.call(peer_call(hub,"session.create",work)),200,r#""sessionId":"ses_new""#)
+            let prompts: u64 = 0
+            for call in http.ClientStubCtrl.requests() { if call.url.ends_with("/ses_new/prompt") { prompts += 1 } }
+            assert prompts == 1
+            told(app.call(peer_call(hub,"session.create",named)),200,r#""model":{"providerID":"fix","modelID":"local"}"#)
+            told(app.call(peer_call(hub,"session.create",named.replace("fix/local","fix/absent"))),400,"error")
+            http.ClientStubCtrl.clear_requests()
+            let id = store.authenticate(hub,false)?.client_id
+            assert store.set_agents_off(id,true)?.is_some()
+            told(app.call(peer_call(hub,"session.create",work)),403,"refused_by_policy")
+            assert store.set_agents_off(id,false)?.is_some()
+            assert store.revoke(id)?
+            told(app.call(peer_call(hub,"session.create",work)),401,"error")
+            for call in http.ClientStubCtrl.requests() { assert call.method == .Get }
+        }
+    }
+}
+
+test "only the pairing can name a remote owner" {
+    let scope = ocdispatch.Scope { caller:.Cli,directory:"/p",project:"p",allowed:true,now:1 }
+    let input = std.json.Value.parse(r#"{"directory":"/p","prompt":"x","remoteOwner":{"sessionId":"ses_hub"}}"#)?
+    assert(ocdispatch.plan(scope,"session.create",input) is .Denied(cli) && cli.status == 403)
+    scope.caller = .Plugin
+    scope.session = "ses_agent"
+    assert(ocdispatch.plan(scope,"session.create",input) is .Denied(agent) && agent.status == 403)
+    assert(peer_input(input).get_view("remoteOwner").is_none())
+}

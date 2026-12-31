@@ -1,0 +1,109 @@
+namespace server
+
+// Registers the background sender described in integration/schedule-client.
+// It exists only while a task that its owner turned on at this computer is on
+// (schedule_consent.blood). Signing in, Sync, a window and an import never
+// create one. Its life is separate from the window: when no task needs it, only
+// the sender ends. Ending the device ends both. Call it with the writer held.
+priv fn schedule_sender(config:Access, mut host:OwnedHost)
+    needs { LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire, ocprincipal.Native,
+        ocpairing.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let now = machine_time()
+    if now < host.sender_due || !ochandoff.has_managed_host() || !ochandoff.has_binding() || !ochandoff.has_unlock() ||
+        !ochandoff.live() || !registry_enabled(config) || host.policy_cursor.retired { return }
+    let generation = ochandoff.generation()
+    host.sender_due = now + 10000
+    let .Some(wanted) = consent_wanted(config) else { return }
+    if !wanted && host.sender_idle || wanted && schedule_owner(config,generation).is_some() { return }
+    let owner = provide { OwnedUnlocked } { ocaccountsource.lease(config.profile.path) }
+    let .Some(here) = owner else { return }
+    let .Some(revision) = owned_unlocked_revision() else { return }
+    // A changed client moves the policy observation. Prompts of an open chat
+    // stay valid only when this one registration is all that changed.
+    let pin: Option<PolicyObservation> = .None
+    if host.prompt_serial != 0 {
+        let .Some(target) = host.prompt_target else { return }
+        pin = read_policy_observation(target,generation)
+        if !ochandoff.release_policy() { host.policy_cursor.retired = true; return }
+        let .Some(row) = pin else { host.sender_due = 0; return }
+        if row.serial != host.prompt_serial { host.sender_due = 0; return }
+    }
+    let profile = config.profile
+    if !wanted {
+        host.sender_asked = 0
+        let ended: Option<bool> = try ocpairing.end_sender(profile.path,profile.dev,profile.inode,here.account,here.device)
+        let .Some(gone) = ended else { return }
+        host.sender_idle = true
+        if gone { let _ = sender_moved(mut host,pin,generation) }
+        return
+    }
+    // The requests to the service run without the writer. Until they end, each
+    // pass only asks for the answer. Everything above was checked again by then.
+    let answer = registry_io(config,"sender","",.Null)
+    let asked = host.sender_asked
+    host.sender_asked = 0
+    // The service, the profile or the owner may have to change something first.
+    host.sender_due = now + 60000
+    let .Some(verified) = answer else { return }
+    if field_text(verified,"state") == "pending" {
+        host.sender_asked = if asked == 0 { revision } else { asked }
+        host.sender_due = now
+        return
+    }
+    if asked != revision { host.sender_due = now + 1000; return }
+    let device = ocpairing.VerifiedDevice { account:field_text(verified,"account"),device:field_text(verified,"device"),
+        kind:field_text(verified,"kind"),name:field_text(verified,"name"),platform:field_text(verified,"platform") }
+    let kinds = provide { OwnedAccountPolicy(config) } { ocprincipal.Policy.allowed_kinds() }
+    if !field_text(verified,"error").is_empty() || field_text(verified,"access") != "owner" || device.kind != "desktop" ||
+        !kinds.contains(device.kind) || device.account != here.account || device.device != here.device ||
+        field_text(verified,"generation") != generation || owned_unlocked_revision() != .Some(revision) ||
+        !registry_enabled(config) || !ochandoff.live() || std.tasks.scope_cancelled() { return }
+    let role = ocpairing.Sender { key:field_text(verified,"dedupe"),expires:field_text(verified,"expires") }
+    let made: Option<ocpairing.Grant> = try ocpairing.issue_sender(profile.path,profile.dev,profile.inode,device,role)
+    let .Some(issued) = made else {
+        // The owner withdrew this device or its agents. Turning a task on
+        // here again, or a restart, asks sooner.
+        host.sender_due = now + 3600000
+        return
+    }
+    host.sender_idle = false
+    let moved = sender_moved(mut host,pin,generation)
+    let held = registry_io(config,"hold",issued.clientToken,.Null) ?? .Null
+    if field_text(held,"generation") != generation || schedule_owner(config,generation).is_none() {
+        // Not a withdrawal by the owner, so nothing may look like one later.
+        let ended: Option<bool> = try ocpairing.end_sender(profile.path,profile.dev,profile.inode,here.account,here.device)
+        if ended == .Some(true) { let _ = sender_moved(mut host,moved,generation) }
+        return
+    }
+    host.sender_due = now + 10000
+}
+
+// The observation after this server changed only the sender's row. None when
+// anything else changed too: the open prompts then end as after any change.
+priv fn sender_moved(mut host:OwnedHost, before:Option<PolicyObservation>, generation:str) -> Option<PolicyObservation>
+    needs { LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire } {
+    let expected = before?.clone()
+    let target = host.prompt_target?
+    expected.serial += 1
+    expected.clients += 1
+    let after = read_policy_observation(target,generation)
+    if !ochandoff.release_policy() { host.policy_cursor.retired = true; return .None }
+    if after != .Some(expected.clone()) { return .None }
+    host.prompt_serial = expected.serial
+    .Some(expected)
+}
+
+// Run now right after a task was turned on or the server started: the sender
+// is being registered. Wait for it a moment, without holding the writer.
+priv fn sender_wait(config:Access, writer:std.sync.Shared<std.sync.Mutex<OwnedHost>>)
+    needs { LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire, ocprincipal.Native,
+        ocpairing.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    for _ in 0..30 {
+        let waiting = writer.with_mutex { mut host =>
+            schedule_sender(config,mut host)
+            host.sender_asked != 0 && ochandoff.live()
+        }
+        if !waiting { return }
+        std.sys.Clock.sleep(std.time.Duration { ns: 50000000 })
+    }
+}

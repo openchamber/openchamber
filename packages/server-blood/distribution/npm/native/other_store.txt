@@ -1,0 +1,4 @@
+dispatch.settled dispatch_settled call
+dispatch.pair dispatch_pair call
+dispatch.claim dispatch_claim call
+dispatch.commit dispatch_commit call

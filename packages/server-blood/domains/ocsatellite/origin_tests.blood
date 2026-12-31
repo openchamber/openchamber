@@ -1,0 +1,76 @@
+namespace ocsatellite
+
+test "SSH and HTTPS addresses of one repository share a name that carries no credentials" {
+    provide { Native } {
+        for (address,name) in [
+            ("https://github.com/Acme/App.git","github.com/acme/app"),
+            ("git@github.com:Acme/App.git","github.com/acme/app"),
+            ("github.com:acme/app","github.com/acme/app"),
+            ("ssh://git@github.com:22/acme/app.git/","github.com/acme/app"),
+            ("git://github.com:9418/acme/app","github.com/acme/app"),
+            ("https://dev:s3cret@GitHub.com:443/acme/app.git?token=s3cret#x","github.com/acme/app"),
+            ("https://dev:p@ss@github.com/acme/app","github.com/acme/app"),
+            ("https://git.example.com/Team/App.git","git.example.com/Team/App"),
+            ("ssh://git@git.example.com:2222/team/app.git","git.example.com:2222/team/app"),
+            ("https://git.example.com:8443/a/../team/app","git.example.com:8443/team/app"),
+            ("http://127.1/a","127.0.0.1/a"),
+            ("ssh://git@[0:0:0:0:0:0:0:1]:22/a","[::1]/a"),
+        ] {
+            assert "$address: ${repository_identity(address) ?? "none"}" == "$address: $name"
+        }
+        for address in ["","/srv/git/app.git","../app","C:/repos/app","file:///srv/app.git","https://github.com/","https://github.com/acme/%E0%A4%A",
+            "https://github.com:70000/a","ext::https://dev:s3cret@host/a"] {
+            assert "$address: ${repository_identity(address) ?? "none"}" == "$address: none"
+        }
+    }
+}
+
+test "a folder is named by the remote Git would fetch from" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, Native } {
+        let temp = std.r#test.TempDir.with_prefix("origin")?
+        defer temp.close_quiet()
+        let base = std.sys.Fs.resolve(temp.path())?
+        let ssh = "[remote \"origin\"]\n\turl = git@github.com:acme/app.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
+        std.sys.write_text("$base/shared","[remote \"origin\"]\n\turl = https://github.com/acme/included\n")?
+        for (kind,config,name) in [
+            ("unrelated sections","[user]\n\tname = \"A \\\"B\\\"\"\n[alias]\n\tst = status\n$ssh[branch \"main\"]\n\tremote = origin\n\trebase = true\n","github.com/acme/app"),
+            ("several remotes","[remote \"fork\"]\n\turl = https://github.com/me/app\n$ssh","github.com/acme/app"),
+            ("only another remote","[remote \"upstream\"]\n\turl = https://github.com/acme/app\n","github.com/acme/app"),
+            ("several without origin","[remote \"a\"]\n\turl = https://github.com/a/app\n[remote \"b\"]\n\turl = https://github.com/b/app\n",""),
+            ("first of several addresses","[remote \"origin\"]\n\turl = https://github.com/acme/app\n\turl = https://github.com/acme/mirror\n\tpushurl = git@github.com:me/app\n","github.com/acme/app"),
+            ("longest insteadOf","[url \"git@github.com:\"]\n\tinsteadOf = gh:\n[url \"https://git.example.com/work/\"]\n\tinsteadOf = gh:acme/\n[remote \"origin\"]\n\turl = gh:acme/app\n","git.example.com/work/app"),
+            ("included file","[include]\n\tpath = $base/shared\n","github.com/acme/included"),
+            ("partial clone","[extensions]\n\tpartialClone = origin\n$ssh\tpromisor = true\n","github.com/acme/app"),
+            ("local path","[remote \"origin\"]\n\turl = /srv/app.git\n",""),
+            ("no remote","",""),
+        ] {
+            let root = "$base/${kind.replace(" ","-")}"
+            for dir in ["objects","refs/heads"] { std.sys.Fs.make_dir_all("$root/.git/$dir")? }
+            std.sys.Fs.make_dir_all("$root/packages/ui")?
+            std.sys.write_text("$root/.git/HEAD","ref: refs/heads/main\n")?
+            let version = if config.contains("[extensions]") { "1" } else { "0" }
+            std.sys.write_text("$root/.git/config","[core]\n\trepositoryformatversion = $version\n\tbare = false\n$config")?
+            for folder in [root.clone(),"$root/packages/ui"] {
+                assert "$kind: ${origin_identity(folder) ?? ""}" == "$kind: $name"
+            }
+        }
+        assert origin_identity(base).is_none()
+        // A linked worktree reads the shared remotes and then its own settings.
+        let main = "$base/unrelated-sections"
+        let linked = "$base/linked"
+        std.sys.Fs.make_dir_all("$main/.git/worktrees/linked")?
+        std.sys.Fs.make_dir_all(linked)?
+        std.sys.write_text("$linked/.git","gitdir: $main/.git/worktrees/linked\n")?
+        std.sys.write_text("$main/.git/worktrees/linked/HEAD","ref: refs/heads/next\n")?
+        std.sys.write_text("$main/.git/worktrees/linked/commondir","../..\n")?
+        std.sys.write_text("$main/.git/worktrees/linked/gitdir","$linked/.git\n")?
+        assert origin_identity(linked) == .Some("github.com/acme/app")
+        let config = std.sys.Fs.read_text("$main/.git/config")?
+        std.sys.write_text("$main/.git/config","${config.replace("version = 0","version = 1")}[extensions]\n\tworktreeConfig = true\n")?
+        assert origin_identity(linked) == .Some("github.com/acme/app")
+        std.sys.write_text("$main/.git/worktrees/linked/config.worktree","[url \"https://git.example.com/\"]\n\tinsteadOf = git@github.com:\n")?
+        assert origin_identity(linked) == .Some("git.example.com/acme/app")
+        assert origin_identity(main) == .Some("github.com/acme/app")
+    }
+}

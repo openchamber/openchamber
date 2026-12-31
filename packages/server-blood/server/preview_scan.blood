@@ -1,0 +1,169 @@
+namespace server
+
+priv shareable extern service PreviewIO {
+    fn pid() -> u64 = "ocpreview_pid"
+    fn capture(kind: i32, ids: [u8], mut out: [u8]) -> i64 = "ocpreview_capture"
+    fn dial(port: u16, v6: i32) -> i32 = "ocpreview_dial"
+    fn ready(fd: i32) -> i32 = "ocpreview_ready"
+    fn send(fd: i32, buf: [u8]) -> i64 = "ocpreview_send"
+    fn recv(fd: i32, mut buf: [u8]) -> i64 = "ocpreview_recv"
+    fn close(fd: i32) = "ocpreview_close"
+    fn listen() -> i32 = "ocpreview_listen"
+    fn port(fd: i32) -> i32 = "ocpreview_port"
+    fn accept(fd: i32) -> i32 = "ocpreview_accept"
+    fn pair() -> i64 = "ocpreview_pair"
+    fn finish(fd: i32) = "ocpreview_finish"
+    fn near(fd: i32) -> i32 = "ocpreview_near"
+    fn poll(mut rows: [u8], ms: i32) -> i32 = "ocpreview_poll"
+}
+
+priv struct PreviewListener {
+    port: u64,
+    pid: Option<u64> = .None,
+    command: str = "",
+    directory: str = "",
+}
+
+priv fn preview_hex(s: str) -> Option<u64> {
+    if s.is_empty() || s.len() > 16 { return .None }
+    let n: u64 = 0
+    let lower = std.text.ascii_lower_str(s)
+    for i in 0..lower.len() {
+        let c = lower.byte(i)
+        n *= 16
+        if c >= 48 && c <= 57 { n += c.to_u64() - 48 }
+        else if c >= 97 && c <= 102 { n += c.to_u64() - 87 }
+        else { return .None }
+    }
+    .Some(n)
+}
+
+priv fn preview_words(line: str) -> Vec<str> {
+    line.replace("\t"," ").replace("\r"," ").replace("\n"," ").split(" ").filter { s => !s.is_empty() }
+}
+
+priv fn preview_bound(value: str) -> u64 {
+    let parts = value.trim().split(":")
+    if parts.len() < 2 { return 0 }
+    let digits = parts.pop() ?? return 0
+    let host = std.text.ascii_lower_str(std.text.join(parts, ":").trim())
+    let local: Vec<str> = ["127.0.0.1","localhost","[::1]","::1","*","0.0.0.0","[::]","::"]
+    if !local.contains(host) { return 0 }
+    std.num.parse_u64(digits) ?? 0
+}
+
+priv fn preview_proc(mut entries: Map<u64,PreviewListener>, table: str) {
+    let local: Vec<str> = ["0100007f","00000000","00000000000000000000000001000000","00000000000000000000000000000000"]
+    for line in table.lines() {
+        let fields = preview_words(line)
+        if fields.len() < 4 || fields[3] != "0A" { continue }
+        let pair = std.text.ascii_lower_str(fields[1]).split(":")
+        if pair.len() != 2 || !local.contains(pair[0]) { continue }
+        let port = preview_hex(pair[1]) ?? 0
+        if port > 0 && port <= 65535 && !entries.contains(port) { entries.insert(port, PreviewListener { port }) }
+    }
+}
+
+priv fn preview_lsof(mut entries: Map<u64,PreviewListener>, text: str) {
+    let pid: Option<u64> = .None
+    let command = ""
+    for line in text.lines() {
+        if line.starts_with("p") {
+            pid = try std.num.parse_u64(line[1..line.len()])
+            command = ""
+        } else if line.starts_with("c") { command = line[1..line.len()].trim() }
+        else if line.starts_with("n") && !line.contains("->") {
+            let port = preview_bound(line[1..line.len()])
+            if port == 0 || port > 65535 { continue }
+            if entries.get_view(port) is .Some(old) && old.pid.is_some() { continue }
+            entries.insert(port, PreviewListener { port, pid, command: command.clone() })
+        }
+    }
+}
+
+priv fn preview_process(line: str) -> bool {
+    let args = preview_words(std.text.ascii_lower_str(line))
+    for i in 1..args.len() {
+        let word = "/${args[i]}"
+        if word.ends_with("/opencode-server/serve.mjs") { return true }
+        if i + 1 == args.len() { continue }
+        let verb = args[i + 1]
+        if (word.ends_with("/openchamber") || word.ends_with("/opencode")) && (verb == "serve" || verb == "web") { return true }
+        if verb == "serve" {
+            for base in ["/@openchamber/web","/openchamber/packages/web"] {
+                if word.ends_with("$base/bin/cli.js") || word.ends_with("$base/build/bin/cli.js") { return true }
+            }
+        }
+    }
+    false
+}
+
+priv fn preview_select(entries: Map<u64,PreviewListener>, folders: str, commands: str,
+    own: u64, upstream: u64, self_pid: u64) -> Vec<PreviewListener> {
+    let excluded = Set.new<u64>()
+    let _ = excluded.insert(self_pid)
+    for line in commands.lines() {
+        if preview_process(line) {
+            let fields = preview_words(line)
+            let _ = excluded.insert(std.num.parse_u64(fields[0]) ?? 0)
+        }
+    }
+    let dirs = Map.new<u64,str>()
+    let pid: u64 = 0
+    for line in folders.lines() {
+        if line.starts_with("p") { pid = std.num.parse_u64(line[1..line.len()]) ?? 0 }
+        if line.starts_with("n/") && pid != 0 && !dirs.contains(pid) { dirs.insert(pid, line[1..line.len()].clone()) }
+    }
+    let result: Vec<PreviewListener> = []
+    let ports: Vec<u64> = []
+    for port in entries.keys_view() { ports.push(port) }
+    ports.sort()
+    let skip: Vec<u64> = [own,upstream,22,53,445,631,5432,3306,6379,27017,9229]
+    for port in ports {
+        if skip.contains(port) { continue }
+        let row = entries.lookup(port) ?? continue
+        if row.pid is .Some(id) {
+            if excluded.contains(id) { continue }
+            row.directory = dirs.lookup(id) ?? ""
+        }
+        result.push(move row)
+    }
+    result
+}
+
+priv fn preview_capture(kind: i32, ids: str) -> Option<str> needs { PreviewIO } {
+    let out = std.bytes.Bytes.zeroed(4194304)
+    let size = PreviewIO.capture(kind, ids, mut out.slice_mut(0,4194304))
+    if size < 0 || size > 4194304 { return .None }
+    try std.text.from_utf8_slice(out.view_of()[0..size.to_u64()])
+}
+
+priv fn preview_scan(own: u64, upstream: u64) -> Option<Vec<PreviewListener>> needs { std.sys.Fs, PreviewIO } {
+        // Nothing lists listeners with their arguments there, and /proc would be
+        // an ordinary folder on the current drive that anyone may create.
+        if (std.os.target() is .Windows) { return .None }
+        let entries = Map.new<u64,PreviewListener>()
+        let source = false
+        if preview_capture(0,"") is .Some(data) {
+            preview_lsof(mut entries,data)
+            source = true
+        }
+        for path in ["/proc/net/tcp","/proc/net/tcp6"] {
+            let table: Option<str> = try std.sys.Fs.read_text(path)
+            if table is .Some(data) {
+                preview_proc(mut entries,data)
+                source = true
+            }
+        }
+        if !source { return .None }
+        let pids = Set.new<u64>()
+        let ids: Vec<str> = []
+        for port in entries.keys_view() {
+            let .Some(row) = entries.get_view(port) else { continue }
+            if row.pid is .Some(id) && pids.insert(id) { ids.push("$id") }
+        }
+        let list = std.text.join(ids,",")
+        let cwd = if ids.is_empty() { "" } else { preview_capture(1,list) ?? "" }
+        let args = if ids.is_empty() { "" } else { preview_capture(2,list) ?? "" }
+        .Some(preview_select(entries,cwd,args,own,upstream,PreviewIO.pid()))
+}

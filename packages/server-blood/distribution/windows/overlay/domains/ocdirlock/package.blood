@@ -1,0 +1,7 @@
+Package {
+    name: "ocdirlock"
+    ffi: Ffi {
+        symbols: ["ocdl_trusted", "ocdl_canonical", "ocdl_named", "ocdl_access", "ocdl_temporary", "ocdl_rename", "ocdl_private_dir", "GetSystemWindowsDirectoryW", "ocdl_installed", "ocdl_program_data"]
+        windows: Link { c_sources: ["nt.c", "windows.c", "rename.c", "winfs.c", "machine.c"], libs: ["advapi32", "shell32", "ole32", "ntdll"] }
+    }
+}

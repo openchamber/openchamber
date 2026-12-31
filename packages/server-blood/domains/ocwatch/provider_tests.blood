@@ -1,0 +1,24 @@
+namespace ocwatch
+
+priv fn replacement_wake() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("provider-wake")?
+    defer temp.close_quiet()
+    let db = ocorchestrator.open(temp.join("private")?)?
+    defer db.close()
+    let choice = wake_choice(std.json.Value.parse(r#"{"note":"Check artifacts"}"#) ?? .Null) ?? fail .Invalid
+    for owner in ["ses_owner","ses_other"] {
+        assert(started(db,owner,"",[Assignment { key:"ses_old",choice:choice.clone() }],"msg_assigned")? == "")
+    }
+    for _ in 0..2 { assert(replace_child(db,"ses_owner","ses_old","ses_new")?) }
+    let a = attention(db,"ses_owner")?
+    assert(a.requests.len() == 1 && text(a.requests[0],"item") == "ses_new")
+    assert(text(a.requests[0],"token") == "msg_assigned" && field(a.requests[0],"choice") == choice)
+    assert(enabled_wakes(db,"ses_other")?.contains("ses_old"))
+}
+
+test "a repeated replacement transfers only the original pending wake" {
+    provide { std.sys.Host, ocorchestrator.Native } {
+        let result: Option<()> = try replacement_wake()
+        assert(result.is_some())
+    }
+}

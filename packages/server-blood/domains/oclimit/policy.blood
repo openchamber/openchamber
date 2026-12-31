@@ -1,0 +1,183 @@
+namespace oclimit
+
+priv fn field(doc: std.json.Value, key: str) -> std.json.Value {
+    doc.get(key) ?? .Null
+}
+
+priv fn text(doc: std.json.Value, key: str) -> str {
+    field(doc, key).as_str() ?? ""
+}
+
+priv fn parse(raw: str) -> std.json.Value {
+    std.json.decode<std.json.Value>(raw) ?? .Null
+}
+
+priv fn fallback(settings: std.json.Value) -> std.json.Value {
+    let name = text(settings, "fallbackModel").trim()
+    let slash = name.find("/") ?? return .Null
+    if slash == 0 || slash + 1 == name.len() { return .Null }
+    let model = std.json.object()
+    model.push("providerID", .Str(name[0..slash].clone()))
+    model.push("id", .Str(name[slash + 1..name.len()].clone()))
+    let variant = text(settings, "fallbackVariant").trim()
+    if !variant.is_empty() { model.push("variant", .Str(variant)) }
+    model.finish()
+}
+
+pub fn configured(settings: std.json.Value) -> bool {
+    let providers = field(settings, "accountSwitchProviders")
+    (providers.is_array() && providers.len() > 0) || fallback(settings).is_object()
+}
+
+priv fn opted_in(settings: std.json.Value, provider: str) -> bool {
+    let providers = field(settings, "accountSwitchProviders")
+    if !providers.is_array() { return false }
+    for i in 0..providers.len() {
+        if providers.at_view(i) is .Some(item) {
+            if item.as_str() == .Some(provider.clone()) { return true }
+        }
+    }
+    false
+}
+
+priv fn timestamp(s: str) -> Option<f64> {
+    let date = if s.len() == 10 { "${s}T00:00:00Z" } else { s.clone() }
+    if s.len() == 29 && s.ends_with(" GMT") {
+        let parts = s.split(" ")
+        if parts.len() != 6 || !parts[0].ends_with(",") { return .None }
+        let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        for i in 0..months.len() {
+            if parts[2] == months[i] {
+                let month = if i < 9 { "0${i + 1}" } else { "${i + 1}" }
+                date = "${parts[3]}-$month-${parts[1]}T${parts[4]}Z"
+                break
+            }
+        }
+    }
+    let instant = std.time.parse_rfc3339(date) ?? return .None
+    .Some((instant.ns / 1000000).to_f64())
+}
+
+priv fn absolute(value: std.json.Value) -> Option<f64> {
+    let n = value.as_f64() ?? 0.0
+    if value.as_str() is .Some(s) {
+        let pieces = s.split(".")
+        let decimal = pieces.len() <= 2 && !s.is_empty()
+        for piece in pieces {
+            if piece.is_empty() { decimal = false }
+            for c in piece.chars() {
+                if c < 48 || c > 57 { decimal = false }
+            }
+        }
+        if !decimal { return timestamp(s) }
+        n = std.num.parse_f64(s) ?? return .None
+    }
+    if n <= 0.0 { return .None }
+    .Some(if n < 10000000000.0 { n * 1000.0 } else { n })
+}
+
+// The web schema coerces relative waits with Number, including one-item arrays.
+priv fn seconds_hint(value: std.json.Value) -> f64 {
+    if value == .Bool(true) { return 1.0 }
+    let item = value.clone()
+    while item.is_array() && item.len() == 1 { item = item.at(0) ?? return 0.0 }
+    if item.as_f64() is .Some(n) { return n }
+    let s = (item.as_str() ?? "").trim()
+    if s.len() > 2 && s.starts_with("0") {
+        let radix: f64 = match s.byte(1) {
+            'x' | 'X' => 16.0,
+            'o' | 'O' => 8.0,
+            'b' | 'B' => 2.0,
+            _ => 0.0,
+        }
+        if radix > 0.0 {
+            let n = 0.0
+            for i in 2..s.len() {
+                let c = s.byte(i)
+                let digit = if c >= '0' && c <= '9' { c - '0' }
+                    else if c >= 'a' && c <= 'f' { c - 'a' + 10 }
+                    else if c >= 'A' && c <= 'F' { c - 'A' + 10 }
+                    else { return 0.0 }
+                if digit.to_f64() >= radix { return 0.0 }
+                n = n * radix + digit.to_f64()
+            }
+            return n
+        }
+    }
+    std.num.parse_f64(s) ?? 0.0
+}
+
+priv fn hints(doc: std.json.Value, now: f64) -> Option<f64> {
+    for key in ["resets_at", "reset_at", "resetsAt", "resetAt"] {
+        if absolute(field(doc, key)) is .Some(at) {
+            if at > now { return .Some(at) }
+            break
+        }
+    }
+    for key in ["retry_after", "retryAfter", "resets_in_seconds", "reset_in_seconds"] {
+        let seconds = seconds_hint(field(doc, key))
+        if seconds > 0.0 && seconds.is_finite() { return .Some(now + seconds * 1000.0) }
+    }
+    .None
+}
+
+priv fn reset(error: std.json.Value, now: f64) -> Option<f64> {
+    let ms = field(error, "retryAfterMs").as_f64() ?? 0.0
+    if ms > 0.0 { return .Some(now + ms) }
+    let body = parse(text(error, "body"))
+    if hints(body, now) is .Some(at) { return .Some(at) }
+    let nested = field(body, "error")
+    if nested.is_object() { return hints(nested, now) }
+    hints(field(field(body, "response"), "error"), now)
+}
+
+priv fn classify(error: std.json.Value, proposed: std.json.Value, now: f64) -> Option<f64> {
+    let kind = text(error, "type")
+    match kind {
+        "provider.quota" | "provider.free-limit" | "provider.budget-limit" | "provider.model-budget-limit"
+        | "provider.go-limit" | "provider.chatgpt-limit" | "provider.chatgpt-workspace-limit" | "provider.rate-limit" => (),
+        _ => return .None,
+    }
+    let delay = if field(proposed, "retry") == .Bool(true) { field(proposed, "delay").as_f64() ?? 0.0 } else { 0.0 }
+    let at = reset(error, now)
+    if kind == "provider.rate-limit" && delay < 60000.0 && (at ?? now) - now < 60000.0 { return .None }
+    if at is .Some(value) { return .Some(value) }
+    .Some(now + if delay >= 60000.0 { delay } else { 3600000.0 })
+}
+
+priv struct Account {
+    id: str
+    label: str
+}
+
+priv struct Report {
+    session: str
+    provider: str
+    model: str
+    active: str
+    accounts: Vec<Account>
+    until: Option<f64>
+}
+
+priv fn report(doc: std.json.Value, now: u64) -> Option<Report> {
+    let session = text(doc, "sessionID")
+    let provider = text(doc, "providerID")
+    let model = text(doc, "modelID")
+    let error = field(doc, "error")
+    if session == "" || provider == "" || model == "" || text(error, "type") == "" { return .None }
+    let accounts: Vec<Account> = []
+    let list = field(doc, "credentials")
+    if list.is_array() {
+        for i in 0..list.len() {
+            let .Some(item) = list.at_view(i) else { continue }
+            let id = text(item, "id")
+            if id == "" { continue }
+            let label = text(item, "label")
+            accounts.push(Account { id: id.clone(), label: if label == "" { id.clone() } else { label.clone() } })
+        }
+    }
+    .Some(Report {
+        session: session, provider: provider, model: model, active: text(doc, "activeCredentialID"),
+        accounts: accounts, until: classify(error, field(doc, "proposed"), now.to_f64()),
+    })
+}

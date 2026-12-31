@@ -1,0 +1,150 @@
+namespace core
+
+priv fn gc_truth(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_truthy(c.env, value)?
+}
+
+priv fn gc_text(c: Call, v: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, v)? is .Text { return c.text(v)? }
+    ""
+}
+
+priv fn gc_norm(c: Call, v: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = gc_text(c, v)?.trim()
+    c.text(c.method(c.string(text)?, "toLowerCase", [])?)?
+}
+
+priv fn gc_keys(c: Call, v: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gh_missing(c, v)? { return [] }
+    gh_values(c, c.method(core.napi.js_global(c.env, "Object")?, "keys", [v])?)?
+}
+
+priv fn gc_num_test(c: Call, v: u64, test_name: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gc_truth(c, c.method(core.napi.js_global(c.env, "Number")?, test_name, [v])?)?
+}
+
+pub fn ghc_device(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let r = c.arg(0)
+    let data = c.arg(1)
+    if !gc_truth(c, c.get(r, "ok")?)? {
+        let msg = gh_field(c, data, "error_description")?
+        if !gc_truth(c, msg)? { msg = gh_field(c, data, "error")? }
+        if !gc_truth(c, msg)? { msg = c.get(r, "statusText")? }
+        if !gc_truth(c, msg)? { msg = c.string("GitHub request failed")? }
+        let err = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string(gh_string(c, msg)?)?])?
+        c.set(err, "status", c.get(r, "status")?)?
+        c.set(err, "payload", data)?
+        core.napi.js_throw(c.env, err)?
+    }
+    if gc_truth(c, c.arg(2))? {
+        for k in ["device_code", "user_code", "verification_uri"] {
+            if gc_text(c, gh_field(c, data, k)?)?.is_empty() { core.napi.js_raise(c.env, "Error", "Invalid GitHub device flow response")? }
+        }
+        for k in ["expires_in", "interval"] {
+            if !gc_num_test(c, c.get(data, k)?, "isFinite")? { core.napi.js_raise(c.env, "Error", "Invalid GitHub device flow response")? }
+        }
+    }
+    data
+}
+
+priv fn gc_record(c: Call, v: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, v)? is .Object { return !core.napi.js_is_array(c.env, v)? }
+    false
+}
+
+priv fn gc_stored(c: Call, entry: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gc_record(c, entry)? { return false }
+    let found = false
+    for k in ["oauth_token", "user"] {
+        let v = c.get(entry, k)?
+        if core.napi.js_type(c.env, v)? is .Undefined { continue }
+        if !(core.napi.js_type(c.env, v)? is .Text) { return false }
+        if gc_truth(c, v)? { found = true }
+    }
+    let users = c.get(entry, "users")?
+    if core.napi.js_type(c.env, users)? is .Undefined { return found }
+    gc_record(c, users)? && (found || !gc_keys(c, users)?.is_empty())
+}
+
+pub fn ghc_hosts(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let doc = c.arg(0)
+    let host = gc_norm(c, c.arg(1))?
+    let env = gc_norm(c, c.arg(2))?
+    let by_host: Map<str, u64> = Map.new()
+    if gc_record(c, doc)? {
+        for key in gc_keys(c, doc)? { by_host.insert(gc_norm(c, key)?, c.get(doc, c.text(key)?)?) }
+    }
+    let mode = c.text(c.arg(3))?
+    if mode == "hosts" {
+        let list = core.napi.js_list(c.env, [])?
+        for key in by_host.keys_view() {
+            if key != "github.com" && key != env && gc_stored(c, by_host.lookup(key) ?? c.undefined())? { c.method(list, "push", [c.string(key)?])? }
+        }
+        if !env.is_empty() && env != "github.com" { c.method(list, "push", [c.string(env)?])? }
+        return c.method(list, "sort", [])?
+    }
+    let entry = by_host.lookup(host) ?? c.undefined()
+    let stored = gc_stored(c, entry)?
+    if mode == "trusted" { return c.boolean(host.is_empty() || host == "github.com" || env == host || stored) }
+    if mode == "stored" { return c.boolean(stored) }
+    let values: Vec<u64> = []
+    if stored {
+        let candidates = gc_keys(c, c.get(entry, "users")?)?
+        let seen: Set<str> = Set.new()
+        for i in 0..=candidates.len() {
+            let item = if i == 0 { c.get(entry, "user")? } else { candidates[i - 1] }
+            let name = gc_text(c, item)?.trim()
+            if !name.is_empty() && seen.insert(gc_norm(c, item)?) { values.push(c.string(name)?) }
+        }
+    }
+    let result = c.object()?
+    c.set(result, "active", values.get_cloned(0) ?? c.null())?
+    c.set(result, "logins", core.napi.js_list(c.env, values)?)?
+    result
+}
+
+pub fn ghc_fresh(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let cached = c.arg(0)
+    if gh_missing(c, cached)? || !core.napi.js_same(c.env, c.get(cached, "stamp")?, c.arg(1))? { return c.boolean(false) }
+    let full = if gc_truth(c, c.arg(2))? { gc_truth(c, c.get(cached, "complete")?)? } else { !gh_missing(c, c.get(cached, "token")?)? }
+    let ttl: f64 = if full { 300000.0 } else { 30000.0 }
+    c.boolean(core.napi.js_f64(c.env, c.arg(3))? - core.napi.js_f64(c.env, c.get(cached, "at")?)? < ttl)
+}
+
+pub fn ghc_login(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = c.arg(0)
+    let id = gh_field(c, data, "id")?
+    let login = gh_field(c, data, "login")?
+    if !gc_num_test(c, id, "isSafeInteger")? || gc_text(c, login)?.is_empty() { return c.null() }
+    let user = c.object()?
+    let entry = c.object()?
+    for obj in [user, entry] {
+        c.set(obj, "id", id)?
+        c.set(obj, "login", login)?
+    }
+    for key in ["avatar_url", "name"] {
+        let value = c.get(data, key)?
+        if !gh_missing(c, value)? && !(core.napi.js_type(c.env, value)? is .Text) { return c.null() }
+        c.set(user, if key == "name" { key.clone() } else { "avatarUrl" }, if gc_text(c, value)?.trim().is_empty() { c.null() } else { value })?
+    }
+    c.set(entry, "selector", c.arg(1))?
+    c.set(entry, "user", core.napi.js_freeze(c.env, user)?)?
+    c.set(entry, "profile", data)?
+    core.napi.js_freeze(c.env, entry)?
+}
+
+pub fn ghc_identities(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let seen: Set<str> = Set.new()
+    let values: Vec<u64> = []
+    for entry in gh_values(c, c.arg(0))? {
+        if !gh_missing(c, entry)? && seen.insert(gh_string(c, c.get(entry, "id")?)?) { values.push(entry) }
+    }
+    core.napi.js_freeze(c.env, core.napi.js_list(c.env, values)?)?
+}
+
+pub fn ghc_select(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let options = c.arg(1)
+    let token = c.get(options, "ghToken")?
+    if gc_truth(c, c.get(options, "ghCliActive")?)? && gc_truth(c, token)? { return token }
+    c.get(options, "storedToken")?
+}

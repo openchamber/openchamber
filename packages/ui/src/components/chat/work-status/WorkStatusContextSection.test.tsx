@@ -18,6 +18,7 @@ import { useAgentMemoryStore } from '@/stores/useAgentMemoryStore';
 import { resetSessionKnowledge } from '@/stores/useSessionKnowledgeStore';
 import { useSkillsStore } from '@/stores/useSkillsStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useGuestsStore } from '@/lib/guests/store';
 import { useGuestItemStore } from '@/lib/guests/item-store';
 import { connectMobileWorkspaceOpener, type MobileWorkspaceTab } from '@/lib/mobileWorkspaceTabs';
@@ -192,6 +193,34 @@ describe('agent-linked threads in the context section', () => {
     unlink.mockRestore();
   });
 
+  test('counts only runtime skills allowed in the session directory', async () => {
+    const store = getSyncChildStores().getChild(directory);
+    if (!store) throw new Error('Expected directory store');
+    const original = useSkillsStore.getState();
+    try {
+      await act(async () => {
+        useSkillsStore.setState({
+          modelSkillIdsByDirectory: { [directory]: ['demo', 'tools:a', 'tools:b', 'off'], '/other': ['other'] },
+          policiesByDirectory: { [directory]: [{ resource: 'skill:off', effect: 'deny', path: null }] },
+        });
+        store.setState({ session: [{ ...sessionWith([]), permissions: [
+          { action: 'skill', resource: 'tools:*', effect: 'deny' },
+          { action: 'skill', resource: 'tools:b', effect: 'ask' },
+          { action: 'skill', resource: 'DEMO', effect: 'deny' },
+        ] }] });
+      });
+      expect(container.textContent).toContain('2 skills');
+      await act(async () => { useSkillsStore.setState({ skillRulesIgnoreCase: true }); });
+      expect(container.textContent).toContain('1 skill');
+      await publish([]);
+      expect(container.textContent).toContain('3 skills');
+      await act(async () => { useSkillsStore.setState({ modelSkillIdsByDirectory: { [directory]: [] } }); });
+      expect(container.textContent).not.toContain('skills');
+    } finally {
+      await act(async () => { useSkillsStore.setState(original); });
+    }
+  });
+
   test('lists the skills the session loaded and opens each where it lives', async () => {
     const skillCall = (callID: string, id: string, skillDirectory: string): Part => ({
       id: callID, sessionID: sessionId, messageID: 'msg_a', type: 'tool', callID, tool: 'skill',
@@ -199,7 +228,7 @@ describe('agent-linked threads in the context section', () => {
     });
     const editor = { openFile: async (_path: string) => undefined, openDiff: async () => undefined };
     const openFile = spyOn(editor, 'openFile');
-    const { createWebAPIs } = await import('../../../../../web/src/api/index');
+    const { createWebAPIs } = await import('../../../../browser/src/api/index');
     await render({ ...createWebAPIs(), editor });
     const store = getSyncChildStores().getChild(directory);
     if (!store) throw new Error('Expected directory store');
@@ -231,7 +260,7 @@ describe('agent-linked threads in the context section', () => {
     skillsFor = (url) => [skillAt(url.includes(encodeURIComponent(directory)) ? directory : projectRoot)];
     const editor = { openFile: async (_path: string) => undefined, openDiff: async () => undefined };
     const openFile = spyOn(editor, 'openFile');
-    const { createWebAPIs } = await import('../../../../../web/src/api/index');
+    const { createWebAPIs } = await import('../../../../browser/src/api/index');
     await render({ ...createWebAPIs(), editor });
     const store = getSyncChildStores().getChild(directory);
     if (!store) throw new Error('Expected directory store');
@@ -244,6 +273,43 @@ describe('agent-linked threads in the context section', () => {
     await act(async () => { container.querySelector<HTMLElement>('[aria-label="Open skill notes"]')?.click(); });
     expect(openFile.mock.calls).toEqual([[`${directory}/.opencode/skills/notes/SKILL.md`]]);
     useProjectsStore.setState(originalProjects, true);
+  });
+
+  test('on the phone Work status opened before the folder is known fills in once it is', async () => {
+    const originalDirectory = useDirectoryStore.getState();
+    const originalSessionUI = useSessionUIStore.getState();
+    useDirectoryStore.setState({ currentDirectory: '' });
+    useSessionUIStore.setState({ currentSessionId: 'session-unplaced' });
+    const { MobileStatusPane } = await import('@/apps/MobileStatusPane');
+    const { ErrorBoundary } = await import('@/components/ui/ErrorBoundary');
+    const { createWebAPIs } = await import('../../../../browser/src/api/index');
+    const apis = createWebAPIs();
+    const renderPane = (syncDirectory: string) => act(async () => root.render(
+      <I18nProvider>
+        <RuntimeAPIContext.Provider value={apis}>
+          <SyncProvider sdk={sdk} directory={syncDirectory}>
+            <ErrorBoundary>
+              <MobileStatusPane visible onLeave={() => undefined} sectionsDialogOpen={false} onSectionsDialogOpenChange={() => undefined} />
+            </ErrorBoundary>
+          </SyncProvider>
+        </RuntimeAPIContext.Provider>
+      </I18nProvider>,
+    ));
+    try {
+      await renderPane('');
+      expect(container.querySelector('[data-theme-part="work-status"]')).not.toBeNull();
+      expect(container.querySelector('[data-work-status-section]')).toBeNull();
+
+      await act(async () => useDirectoryStore.setState({ currentDirectory: directory }));
+      await renderPane(directory);
+      const store = getSyncChildStores().getChild(directory);
+      await act(async () => store?.setState({ session: [{ ...sessionWith([linearIssue]), id: 'session-unplaced' }] }));
+      expect(container.querySelector('[data-theme-part="work-status"]')?.textContent).toContain('Broken login');
+    } finally {
+      await act(async () => root.render(null));
+      useDirectoryStore.setState(originalDirectory, true);
+      useSessionUIStore.setState(originalSessionUI, true);
+    }
   });
 
   test('on the phone a link an extension opens in its workspace tab keeps the drawer open on that tab', async () => {
@@ -268,12 +334,12 @@ describe('agent-linked threads in the context section', () => {
     useUIStore.setState({ workStatusHiddenSections: otherSections, mobileWorkStatusHiddenSections: otherSections });
     useSessionUIStore.setState({ currentSessionId: sessionId });
     const { MobileWorkspaceDrawer } = await import('@/apps/MobileWorkspaceDrawer');
-    const { createWebAPIs } = await import('../../../../../web/src/api/index');
+    const { createWebAPIs } = await import('../../../../browser/src/api/index');
     const theme = getDefaultTheme(false);
     const themeContext: ThemeContextValue = {
       currentTheme: theme, availableThemes: [theme], customThemeIds: [], setTheme: () => {}, customThemesLoading: false,
       reloadCustomThemes: async () => {}, importTheme: async () => theme, deleteImportedTheme: async () => {},
-      isSystemPreference: false, setSystemPreference: () => {}, themeMode: 'light', setThemeMode: () => {},
+      themeMode: 'light', setThemeMode: () => {},
       lightThemeId: theme.metadata.id, darkThemeId: theme.metadata.id, setLightThemePreference: () => {}, setDarkThemePreference: () => {},
     };
     // The phone shell around the real drawer, wired the way MobileApp wires it.

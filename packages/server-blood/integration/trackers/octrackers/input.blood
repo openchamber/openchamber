@@ -1,0 +1,208 @@
+namespace octrackers
+
+priv fn too_long(s: str, limit: u64) -> bool {
+    if s.len() <= limit { return false }
+    let units: u64 = 0
+    for c in s.chars() {
+        units += if c > 65535 { 2 } else { 1 }
+        if units > limit { return true }
+    }
+    false
+}
+
+priv fn decode(raw: str, form: bool) -> str {
+    let bytes = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < raw.len() {
+        let b = raw.byte(i)
+        if b == 37 && i + 2 < raw.len() {
+            let a = std.num.digit_value(raw.byte(i + 1))
+            let d = std.num.digit_value(raw.byte(i + 2))
+            if a < 16 && d < 16 {
+                bytes.push_byte(a * 16 + d)
+                i += 3
+                continue
+            }
+        }
+        bytes.push_byte(if form && b == 43 { 32 } else { b })
+        i += 1
+    }
+    bytes.to_str() ?? raw.clone()
+}
+
+priv fn query(raw: str, key: str) -> str {
+    for pair in raw.split("&") {
+        let eq = pair.find("=") ?? pair.len()
+        if decode(pair[0..eq].clone(), true) != key { continue }
+        if eq == pair.len() { return "" }
+        return decode(pair[eq + 1..pair.len()].clone(), true)
+    }
+    ""
+}
+
+priv fn text(body: std.json.Value, key: str) -> str {
+    let value = field(body, key)
+    if value.is_array() { return trim((value.at(0) ?? .Null).as_str() ?? "") }
+    trim(value.as_str() ?? "")
+}
+
+priv fn optional(mut out: std.json.ObjectBuilder, key: str, value: str) {
+    if !value.is_empty() { out.push(key, .Str(value.clone())) }
+}
+
+priv fn nullable(value: str) -> std.json.Value {
+    if value.is_empty() { return .Null }
+    .Str(value.clone())
+}
+
+priv fn list_input(raw: str, descriptor: std.json.Value) -> Result<std.json.Value, str> {
+    let filters = field(field(descriptor, "capabilities"), "filters")
+    let state = trim(query(raw, "state"))
+    if state.is_empty() { state = "open" }
+    if !includes(field(descriptor, "stateFilters"), state) { return .Err("Unknown state filter: $state") }
+    let people = trim(query(raw, "people"))
+    if people.is_empty() { people = "any" }
+    if people != "any" && people != "me" && people != "created" { return .Err("Unknown people filter: $people") }
+    if people != "any" && !flag(filters, "people") { return .Err("This tracker has no people filter") }
+    let priority = trim(query(raw, "priority"))
+    if priority.is_empty() { priority = "all" }
+    let priorities: Vec<str> = ["all", "none", "urgent", "high", "medium", "low"]
+    if !priorities.contains(priority) { return .Err("Unknown priority filter: $priority") }
+    if priority != "all" && !flag(filters, "priority") { return .Err("This tracker has no priority filter") }
+    let saved = query(raw, "savedFilter")
+    if too_long(saved, 1024) { return .Err("saved filter id is too long") }
+    if !saved.is_empty() && !flag(filters, "saved") { return .Err("This tracker has no saved filters") }
+    let account = query(raw, "account")
+    if too_long(account, 2305) { return .Err("account id is too long") }
+    let instance = trim(query(raw, "instance"))
+    if too_long(instance, 2048) { return .Err("instance is too long") }
+    let out = std.json.object()
+    optional(mut out, "query", trim(query(raw, "query")))
+    optional(mut out, "cursor", trim(query(raw, "cursor")))
+    out.push("state", .Str(state))
+    out.push("people", .Str(people))
+    out.push("priority", .Str(priority))
+    out.push("containerId", nullable(trim(query(raw, "containerId"))))
+    out.push("savedFilter", nullable(saved))
+    out.push("account", nullable(account))
+    optional(mut out, "instance", instance)
+    .Ok(out.finish())
+}
+
+priv fn mapping_input(body: std.json.Value) -> Result<std.json.Value, str> {
+    if !body.is_object() { return .Err("Mapping body must be an object") }
+    let paths = field(body, "containerProjectPaths")
+    if paths.is_null() { paths = std.json.Value.parse("{}") ?? .Null }
+    let .Object { keys, values } = paths else { return .Err("containerProjectPaths must be an object") }
+    for i in 0..keys.len() {
+        if too_long(keys.get(i), 256) { return .Err("container id is too long") }
+        if too_long(values.get(i).as_str() ?? "", 4096) { return .Err("project path is too long") }
+    }
+    let fallback = field(body, "defaultProjectPath")
+    if too_long(fallback.as_str() ?? "", 4096) { return .Err("defaultProjectPath is too long") }
+    let out = std.json.object()
+    out.push("defaultProjectPath", fallback)
+    out.push("containerProjectPaths", paths)
+    .Ok(out.finish())
+}
+
+priv fn input(action: str, req: Request, body: std.json.Value, descriptor: std.json.Value) -> Result<std.json.Value, str> {
+    let out = std.json.object()
+    if action == "list" { return list_input(req.query, descriptor) }
+    if action == "mapping.set" { return mapping_input(body) }
+    if action == "auth.status" {
+        out.push("origin", nullable(req.origin))
+    } else if action == "auth.start" || action == "auth.connectToken" || action == "auth.setOAuthClient" {
+        if action == "auth.start" {
+            out.push("origin", .Str(if (field(body, "origin").as_str() ?? "") == "desktop" { "desktop" } else { "web" }))
+            out.push("callbackOrigin", nullable(req.origin))
+        }
+        let instance = text(body, "instance")
+        if too_long(instance, 2048) { return .Err("instance is too long") }
+        optional(mut out, "instance", instance)
+        if action == "auth.connectToken" {
+            let token = field(body, "token").as_str() ?? ""
+            if too_long(token, 4096) { return .Err("token is too long") }
+            out.push("token", .Str(token))
+            let username = text(body, "username")
+            if too_long(username, 256) { return .Err("username is too long") }
+            optional(mut out, "username", username)
+        }
+        if action == "auth.setOAuthClient" {
+            let client = field(body, "clientId").as_str() ?? ""
+            let secret = field(body, "clientSecret").as_str() ?? ""
+            if too_long(client, 512) { return .Err("clientId is too long") }
+            if too_long(secret, 4096) { return .Err("clientSecret is too long") }
+            out.push("clientId", .Str(client))
+            out.push("clientSecret", .Str(secret))
+        } else {
+            let account = text(body, "accountId")
+            if too_long(account, 2305) { return .Err("accountId is too long") }
+            optional(mut out, "accountId", account)
+        }
+    } else if action == "auth.cancel" {
+        let attempt = text(body, "attempt")
+        if too_long(attempt, 128) { return .Err("attempt is too long") }
+        if attempt.is_empty() { return .Err("attempt is required") }
+        out.push("attempt", .Str(attempt))
+    } else if action == "auth.completeAuthorization" {
+        for key in ["code", "state", "error"] { out.push(key, .Str(trim(query(req.query, key)))) }
+        out.push("errorDescription", .Str(trim(query(req.query, "error_description"))))
+    } else if action == "auth.activate" {
+        let id = text(body, "accountId")
+        if id.is_empty() { return .Err("accountId is required") }
+        out.push("accountId", .Str(id))
+    } else if action == "get" || action == "states" {
+        let key = if action == "get" { "id" } else { "containerId" }
+        let id = trim(query(req.query, key))
+        if id.is_empty() { return .Err("$key is required") }
+        out.push(key, .Str(id))
+        let instance = trim(query(req.query, "instance"))
+        if too_long(instance, 2048) { return .Err("instance is too long") }
+        optional(mut out, "instance", instance)
+    } else if action == "updateState" {
+        let id = text(body, "id")
+        let state = text(body, "stateId")
+        if id.is_empty() || state.is_empty() { return .Err("id and stateId are required") }
+        out.push("id", .Str(id))
+        out.push("stateId", .Str(state))
+        let instance = text(body, "instance")
+        if too_long(instance, 2048) { return .Err("instance is too long") }
+        optional(mut out, "instance", instance)
+    } else if action == "comments.create" {
+        let id = text(body, "identifier")
+        if too_long(id, 128) { return .Err("identifier is too long") }
+        let account = field(body, "account")
+        if too_long(account.as_str() ?? "", 2305) { return .Err("account is too long") }
+        let instance = text(body, "instance")
+        if too_long(instance, 2048) { return .Err("instance is too long") }
+        let message = field(body, "body").as_str() ?? ""
+        if id.is_empty() || trim(message).is_empty() { return .Err("identifier and body are required") }
+        out.push("identifier", .Str(id))
+        out.push("body", .Str(message))
+        out.push("account", if account.is_str() { account.clone() } else { .Null })
+        optional(mut out, "instance", instance)
+    } else if action == "filters" {
+        let account = query(req.query, "account")
+        if too_long(account, 2305) { return .Err("account is too long") }
+        out.push("account", nullable(account))
+    } else if action == "preferences.set" {
+        let .Some(enabled) = field(body, "sessionComments").as_bool() else { return .Err("sessionComments must be a boolean") }
+        out.push("sessionComments", .Bool(enabled))
+    } else if action == "sessionStatus.post" {
+        let kind = text(body, "kind")
+        if kind != "started" && kind != "completed" && kind != "failure" { return .Err("kind must be started, completed or failure") }
+        let session = text(body, "sessionId")
+        if session.is_empty() { return .Err("sessionId is required") }
+        let id = text(body, "identifier")
+        if too_long(id, 128) { return .Err("identifier is too long") }
+        let instance = text(body, "instance")
+        if too_long(instance, 2048) { return .Err("instance is too long") }
+        out.push("kind", .Str(kind))
+        out.push("sessionId", .Str(session))
+        optional(mut out, "identifier", id)
+        optional(mut out, "instance", instance)
+        optional(mut out, "sessionOrigin", text(body, "sessionOrigin"))
+    }
+    .Ok(out.finish())
+}

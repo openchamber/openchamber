@@ -33,7 +33,7 @@ globalThis.fetch = Object.assign(() => new Promise<Response>(() => {}), globalTh
 const { createRoot } = await import('react-dom/client');
 const { toast } = await import('sonner');
 const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
-const { createWebAPIs } = await import('../../../../../../web/src/api');
+const { createWebAPIs } = await import('../../../../../browser/src/api');
 const { themes } = await import('@/lib/theme/themes');
 const { unknownTrackerDescriptor } = await import('@/lib/trackers/descriptor');
 const { linearLikeTrackerDescriptor } = await import('@/lib/trackers/descriptor.fixture');

@@ -1,0 +1,115 @@
+namespace server
+
+priv layer GhUsers: http.Client needs { http.Client } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        let next = req.clone()
+        if req.headers.get("Authorization") == .Some("Bearer fake-work") { next.url.push("/work") }
+        http.Client.open(next)?
+    }
+    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } {
+        http.Client.read_body(mut handle,max_bytes)?
+    }
+    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } { http.Client.close_body(move handle)? }
+    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse,http.ClientError>> {
+        http.Client.execute_all(reqs,max_in_flight)
+    }
+}
+
+test "gh selects a verified login per host, reopens it and returns to the unnamed lookup without switching gh" {
+    provide { std.sys.Host, std.os.Libc, ocrepo.Native, FetchNative, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let vars = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(vars.clone()) } { std.r#test.TempDir.with_prefix("oc-profile-gh")? }
+        defer home.close_quiet()
+        let checkout = provide { std.sys.Env.Fixed(move vars) } { std.r#test.TempDir.with_prefix("gh-checkout")? }
+        defer checkout.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let root = std.sys.Fs.resolve(checkout.path())?
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+        let config = Access { root: root.clone(), port: 4321, token: "", upstream: 0, profile: profile(path,root),
+            options: octrust.Options { home: path.clone(), global_dirs: [] }, git_origin: repo_bind(root), git_writes: true, git_store: true }
+        let lock = "scm-local.lock"
+        assert checkpoint(dir,config,lock,"","locked")
+        let st = dir.fstatat(lock,std.os.AT_SYMLINK_NOFOLLOW)?
+        let pin = Profile { path: lock.clone(), dev: std.sys.stat_dev(st), inode: std.sys.stat_ino(st) }
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        live(pages)
+        let meta = http.RequestMeta { request_id: 7, conn_id: http.ConnId { slot: 1, gen: 1 } }
+        let cmd = std.sys.command("/bin/sh")
+        cmd.cwd = path.clone()
+        cmd.env = .Some(["PATH=/usr/bin:/bin"])
+        cmd.args = ["-ec",r#"umask 077
+cat > gh <<'EOF'
+#!/bin/sh
+case "$GH_HOST" in github.com|corp.test) ;; *) exit 1 ;; esac
+case "$*" in
+"auth token") echo fake-main ;;
+"auth token --user work") echo fake-work ;;
+*) touch "$HOME/unexpected"; exit 1 ;;
+esac
+EOF
+chmod 700 gh"#]
+        let _ = std.sys.Process.run(cmd)?
+        let fixture = "    user: main\n    users:\n        main: {}\n        work: {}\n"
+        std.sys.write_text("$path/hosts.yml","github.com:\n${fixture}corp.test:\n$fixture")?
+        let env = std.sys.EnvMap.empty().set("HOME",path)?.set("GH_CONFIG_DIR",path)?.set("PATH","$path:/usr/bin:/bin")?
+        provide { std.sys.Env.Fixed(move env) } {
+            for instance in ["github.com","corp.test"] {
+                let host = gh_host(instance,path)
+                assert host.names.len() == 2
+                let origin = "https://$instance"
+                let url = if instance == "github.com" { "https://api.github.com/user" } else { "$origin/api/v3/user" }
+                http.ClientStubCtrl.on(.Get,.Url { url: url.clone() },200,r#"{"login":"main","id":9}"#)
+                http.ClientStubCtrl.on(.Get,.Url { url: "$url/work" },200,r#"{"login":"work","id":10}"#)
+                let file = sa_file("github",instance)
+                provide { GhUsers } {
+                    let ids: Vec<u64> = [10,9]
+                    for uid in ids {
+                        let state = pat_open(result_raw(dir,file) ?? "bad","github",instance) ?? fail std.NotFound {}
+                        let body = service_replace(.Null,"accountId",.Some(.Str("$instance#cli:$uid")))
+                        let reply = gh_action(688,meta,config,pages,dir,pin,state,origin,body,"",host) ?? fail std.NotFound {}
+                        assert reply.status == 200 && !reply.json.contains("fake-")
+                        let reopened = pat_open(result_raw(dir,file) ?? "bad","github",instance) ?? fail std.NotFound {}
+                        let choice = gh_choice(dir,reopened) ?? fail std.NotFound {}
+                        assert choice.active && choice.login == (if uid == 10 { "work" } else { "" }) && !choice.raw.contains("fake-")
+                        let bound = sb_credential(dir,config,"github",instance,"$instance#cli:10") ?? fail std.NotFound {}
+                        assert field_text(bound.presentation,"username") == "work"
+                        assert sb_credential(dir,config,"github",instance,"$instance#cli:11").is_none()
+                        let status = gh_action(685,meta,config,pages,dir,pin,reopened,origin,.Null,"",host) ?? fail std.NotFound {}
+                        let doc = std.json.Value.parse(status.json)?
+                        assert ((doc.get("user") ?? .Null).get("id") ?? .Null).as_u64() == .Some(uid)
+                        let rows = doc.get("accounts") ?? .Null
+                        assert rows.len() == 2
+                        for i in 0..2 {
+                            let row = rows.at(i) ?? .Null
+                            assert (row.get("current") ?? .Null) == .Bool(field_text(row,"id") == "$instance#cli:$uid")
+                        }
+                    }
+                    let state = pat_open(result_raw(dir,file) ?? "bad","github",instance) ?? fail std.NotFound {}
+                    let list = gh_list(host,state,origin,true,"")
+                    assert list.entries.len() == 2
+                    let row = gh_row(instance,list.entries[1])
+                    let credential = sb_row_credential(config,"github",instance,"$instance#cli:10",origin,row) ?? fail std.NotFound {}
+                    assert field_text(credential.presentation,"username") == "work"
+                    assert !credential.presentation.encode().contains("fake-") && !credential.reference.contains("fake-")
+                    assert sb_row_credential(config,"github",instance,"$instance#cli:9",origin,row).is_none()
+                    assert sb_row_credential(config,"github","other.test","other.test#cli:10","https://other.test",row).is_none()
+                    assert sb_credential(dir,config,"github",instance,"other.test#cli:10").is_none()
+                    let wrong = service_replace(.Null,"accountId",.Some(.Str("$instance#cli:11")))
+                    assert (gh_action(688,meta,config,pages,dir,pin,state,origin,wrong,"",host) ?? fail std.NotFound {}).status == 404
+                    let disable = service_replace(.Null,"disabled",.Some(.Bool(true)))
+                    assert (gh_action(689,meta,config,pages,dir,pin,state,origin,disable,"",host) ?? fail std.NotFound {}).status == 200
+                    let final_state = pat_open(result_raw(dir,file) ?? "bad","github",instance) ?? fail std.NotFound {}
+                    let saved = gh_choice(dir,final_state) ?? fail std.NotFound {}
+                    assert !saved.active && saved.disabled && saved.login.is_empty()
+                    assert sb_credential(dir,config,"github",instance,"$instance#cli:10").is_none()
+                }
+            }
+        }
+        assert repo_missing("$path/unexpected")
+    }
+}

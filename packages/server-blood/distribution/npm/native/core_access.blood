@@ -1,0 +1,76 @@
+namespace core
+
+pub fn core_current(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let lease = c.arg(0)
+    if missing_value(c, lease)? || !core.napi.js_same(c.env, c.get(lease, "accountId")?, c.arg(1))? {
+        return c.boolean(false)
+    }
+    let epoch = c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [c.arg(2)])?
+    c.boolean(core.napi.js_f64(c.env, epoch)? >= core.napi.js_f64(c.env, c.get(lease, "accessEpoch")?)?)
+}
+
+pub fn core_holds_owner(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let account = c.arg(0)
+    let expected = c.arg(1)
+    let owner = c.method(account, "ownerApi", [])?
+    if !core.napi.js_same(c.env, event_field(c, owner, "token")?, c.get(expected, "token")?)? { return c.boolean(false) }
+    let lease = c.method(account, "lease", [])?
+    c.boolean(core.napi.js_same(c.env, event_field(c, lease, "accountId")?, c.get(expected, "accountId")?)?)
+}
+
+pub fn core_grant_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let reply = c.arg(0)
+    let status = c.get(reply, "status")?
+    if core.napi.js_is(c.env, status, "revoked")? { return api_status(c, "not_signed_in")? }
+    if core.napi.js_is(c.env, status, "ok")? {
+        let account = c.get(c.get(reply, "verification")?, "account")?
+        if core.napi.js_same(c.env, c.get(account, "id")?, c.arg(1))? { return c.null() }
+        let rejected = api_status(c, "rejected")?
+        c.set(rejected, "reason", c.string("account_mismatch")?)?
+        return rejected
+    }
+    if core.napi.js_is(c.env, status, "rejected")? {
+        let rejected = api_status(c, "rejected")?
+        c.set(rejected, "reason", c.get(reply, "code")?)?
+        return rejected
+    }
+    api_status(c, "unreachable")?
+}
+
+pub fn core_route_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let reason = c.text(c.arg(0))?
+    let status: f64 = match reason {
+        "enterprise_mode" => 403.0,
+        "not_launched" => 404.0,
+        "not_enabled" => 503.0,
+        "unreachable" => 502.0,
+        _ => return c.null(),
+    }
+    let message = match reason {
+        "enterprise_mode" => "Enterprise mode turns OpenChamber accounts off on this server.",
+        "not_launched" => "OpenChamber accounts are not available in this build.",
+        "not_enabled" => "The account service does not take sign-ins yet.",
+        _ => "The account service could not be reached.",
+    }
+    let out = c.object()?
+    c.set(out, "status", c.number(status)?)?
+    c.set(out, "error", c.string(message)?)?
+    out
+}
+
+pub fn core_nonce(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let seen = c.arg(0)
+    let at = core.napi.js_f64(c.env, c.arg(1))?
+    let entries = c.method(seen, "entries", [])?
+    loop {
+        let next = c.method(entries, "next", [])?
+        if core.napi.js_is_true(c.env, c.get(next, "done")?)? { break }
+        let pair = c.get(next, "value")?
+        if core.napi.js_f64(c.env, core.napi.js_at(c.env, pair, 1)?)? <= at {
+            let _ = c.method(seen, "delete", [core.napi.js_at(c.env, pair, 0)?])?
+        }
+    }
+    if core.napi.js_is_true(c.env, c.method(seen, "has", [c.arg(2)])?)? { return c.boolean(true) }
+    let _ = c.method(seen, "set", [c.arg(2), c.number(at + 600000.0)?])?
+    c.boolean(false)
+}

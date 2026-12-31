@@ -1,0 +1,555 @@
+namespace server
+
+// The pull request of the checked-out branch, as web finds it. A supported
+// checkout has one remote, so its fork parent is the only other place to look.
+priv struct HubSaved {
+    priv json: str
+    priv at: u64
+}
+
+priv const HUB_FRESH_MS: u64 = 90000
+priv const HUB_STATUS_MS: u64 = 12000
+
+priv struct HubHome {
+    priv owner: str
+    priv name: str
+    priv main: str
+}
+
+priv struct HubView {
+    priv raw: str
+    priv grant: ScmGrant
+    priv peer: str
+    priv branch: str
+    priv force: bool
+    priv role: str = ""
+    priv owner: str = ""
+    priv name: str = ""
+    priv number: u64 = 0
+    priv links: bool = false
+    priv until: u64 = 0
+}
+
+// Each request checks the grant again. No lock is held while GitHub answers.
+priv layer HubReadWire(view: HubView, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    desk: std.sync.Shared<std.sync.Mutex<HubDesk>>): HubWire
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process } {
+    fn send(method: str, path: str, body: std.json.Value) -> HubAnswer {
+        let now = machine_time()
+        // A GraphQL question goes by POST. Nothing else may.
+        let question = method == "POST" && path == "/api/graphql" && field_text(body,"query").starts_with("query ")
+        if (method != "GET" && !question) || now >= view.until || hub_desk_stopped(desk) || !repo_live(config,meta,pages) ||
+            !hub_held(view.raw,view.peer,config) { return HubAnswer {} }
+        let answer = hub_exchange(view.grant,config,view.peer,method,path,body,std.num.min(view.until - now,HUB_REQUEST_MS))
+        // GraphQL tells about its own limit with HTTP 200 and names no time. Web
+        // pauses when the main question meets it, not when only a side read does.
+        if question && answer.status >= 200 && answer.status < 300 && field_text(body,"query").starts_with("query ReferenceDetail(") {
+            let errors = change_field(answer.doc,"errors")
+            for i in 0..errors.len() { if field_text(errors.at(i) ?? .Null,"type") == "RATE_LIMITED" { answer.limited = 60000 } }
+        }
+        if answer.limited > 0 {
+            desk.with_mutex { mut d => d.limited = std.num.max(d.limited,machine_time() + answer.limited) }
+        }
+        answer
+    }
+}
+
+priv fn hub_forget(desk: std.sync.Shared<std.sync.Mutex<HubDesk>>) {
+    desk.with_mutex { mut d =>
+        d.saved.clear()
+        d.epoch += 1
+    }
+}
+
+// The text that Octokit gives to a failed request.
+priv fn hub_message(doc: std.json.Value) -> str {
+    let message = field_text(doc,"message")
+    if message.is_empty() { return "GitHub request failed" }
+    let link = field_text(doc,"documentation_url")
+    let suffix = if link.is_empty() { "" } else { " - $link" }
+    let errors = change_field(doc,"errors")
+    if !errors.is_array() { return "$message$suffix" }
+    let parts: Vec<str> = []
+    for i in 0..errors.len() { parts.push(std.json.encode(errors.at(i) ?? .Null)) }
+    "$message: ${std.text.join(parts,", ")}$suffix"
+}
+
+priv fn hub_read_failed(answer: HubAnswer) -> HubFail {
+    if answer.limited > 0 { return hub_bad("GitHub rate limited","",503) }
+    if answer.status == 0 { return hub_bad("GitHub is temporarily unavailable","",503) }
+    let refusal_text = field_text(answer.doc,"message")
+    if answer.status == 403 && !refusal_text.is_empty() { return hub_bad(refusal_text,"",403) }
+    hub_bad(hub_message(answer.doc),"",if answer.status >= 400 { answer.status } else { 500 })
+}
+
+priv fn hub_ask(path: str) -> std.json.Value needs { HubWire } fails { HubFail } {
+    let answer = HubWire.send("GET",path,.Null)
+    if answer.status < 200 || answer.status >= 300 { fail hub_read_failed(answer) }
+    answer.doc.clone()
+}
+
+// GitHub hides a private repository behind 404 and 403. Both mean no list.
+priv fn hub_pulls(home: HubHome, query: str) -> Vec<std.json.Value> needs { HubWire } fails { HubFail } {
+    let answer = HubWire.send("GET","/api/v3/repos/${home.owner}/${home.name}/pulls?$query",.Null)
+    let rows: Vec<std.json.Value> = []
+    if (answer.status == 403 && answer.limited == 0) || answer.status == 404 { return rows }
+    if answer.status < 200 || answer.status >= 300 { fail hub_read_failed(answer) }
+    for i in 0..answer.doc.len() { rows.push(answer.doc.at(i) ?? .Null) }
+    rows
+}
+
+priv fn hub_homes(b: ScmBinding) -> Vec<HubHome> needs { HubWire } fails { HubFail } {
+    let homes: Vec<HubHome> = []
+    let answer = HubWire.send("GET","/api/v3/repos/${b.owner}/${b.repo}",.Null)
+    if answer.status == 404 { return homes }
+    if answer.status < 200 || answer.status >= 300 { fail hub_read_failed(answer) }
+    let own = HubHome { owner: b.owner.clone(), name: b.repo.clone(), main: scm_key(field_text(answer.doc,"default_branch")) }
+    if up_related(answer.doc) is .Some(now) && !up_same(now,b.owner,b.repo) {
+        own.owner = now.owner.clone()
+        own.name = now.name.clone()
+    }
+    homes.push(own)
+    for key in ["parent","source"] {
+        let .Some(item) = up_related(change_field(answer.doc,key)) else { continue }
+        let known = false
+        for home in homes { if up_same(item,home.owner,home.name) { known = true } }
+        if known { continue }
+        let info = HubWire.send("GET","/api/v3/repos/${item.owner}/${item.name}",.Null)
+        homes.push(HubHome { owner: item.owner.clone(), name: item.name.clone(), main: scm_key(field_text(info.doc,"default_branch")) })
+    }
+    homes
+}
+
+// The head of a listed pull request: its owner and, when known, repository.
+priv fn hub_head_rank(row: std.json.Value, homes: Vec<HubHome>, fallback: str) -> (u64,u64) {
+    let head = change_field(row,"head")
+    let repo = change_field(head,"repo")
+    let label = field_text(head,"label").split(":")
+    let before = if label.len() > 1 { label[0].trim().clone() } else { "" }
+    let owner = field_text(change_field(repo,"owner"),"login")
+    let name = field_text(repo,"name")
+    let known = !owner.is_empty() && !name.is_empty()
+    if !known { name = fallback.clone() }
+    let maker = if known { owner.clone() } else { before.clone() }
+    if owner.is_empty() { owner = field_text(change_field(head,"user"),"login") }
+    if owner.is_empty() { owner = before }
+    let none = homes.len()
+    let by_repo = none
+    let by_owner = none
+    for i in 0..none {
+        let home = homes[none - 1 - i]
+        if !maker.is_empty() && home.owner.eq_ignore_ascii_case(maker) && home.name.eq_ignore_ascii_case(name) { by_repo = none - 1 - i }
+        if !owner.is_empty() && home.owner.eq_ignore_ascii_case(owner) { by_owner = none - 1 - i }
+    }
+    (by_repo,by_owner)
+}
+
+priv fn hub_pick(rows: Vec<std.json.Value>, branch: str, homes: Vec<HubHome>, fallback: str) -> std.json.Value {
+    let found = std.json.Value.Null
+    let best = (homes.len(),homes.len())
+    for row in rows {
+        if scm_key(field_text(change_field(row,"head"),"ref")) != branch { continue }
+        let rank = hub_head_rank(row,homes,fallback)
+        if rank.0 == homes.len() && rank.1 == homes.len() { continue }
+        if found.is_null() || rank.0 < best.0 || rank.0 == best.0 && rank.1 < best.1 {
+            found = row.clone()
+            best = rank
+        }
+    }
+    found
+}
+
+priv fn hub_ended(row: std.json.Value) -> bool {
+    field_text(row,"state") == "closed" || !field_text(row,"merged_at").is_empty()
+}
+
+priv struct HubFound {
+    priv home: u64
+    priv pull: std.json.Value
+}
+
+// The open list answers most questions. A finished pull request, or a list
+// longer than one page, needs a question for this branch.
+priv fn hub_branch_pull(home: HubHome, branch: str, homes: Vec<HubHome>, listed: Option<Vec<std.json.Value>>, history: bool)
+    -> (std.json.Value,std.json.Value) needs { HubWire } fails { HubFail } {
+    let complete = false
+    if listed is .Some(rows) {
+        let open = hub_pick(rows,branch,homes,home.name)
+        if !open.is_null() { return (open,.Null) }
+        complete = rows.len() < 100
+    }
+    if complete && !history { return (.Null,.Null) }
+    let past = std.json.Value.Null
+    let asked: Vec<str> = []
+    for maker in homes {
+        let owner = std.text.ascii_lower_str(maker.owner)
+        if asked.contains(owner) { continue }
+        asked.push(owner)
+        let state = if history { "all" } else { "open" }
+        let rows = hub_pulls(home,"state=$state&${hub_query("head","${maker.owner}:$branch")}&per_page=100")?
+        let open = hub_pick(rows.filter { row => !hub_ended(row) },branch,homes,home.name)
+        if !open.is_null() { return (open,.Null) }
+        if !history || !past.is_null() { continue }
+        for row in rows {
+            if hub_ended(row) && gl_id(row,"number") > gl_id(past,"number") && !hub_pick([row.clone()],branch,homes,home.name).is_null() { past = row.clone() }
+        }
+    }
+    (.Null,past)
+}
+
+// The list was too long or unreadable. Search looks at every open request.
+priv fn hub_search(branch: str, homes: Vec<HubHome>) -> Option<(str,str,std.json.Value)> needs { HubWire } fails { HubFail } {
+    let answer = HubWire.send("GET","/api/v3/search/issues?${hub_query("q","is:pr state:open head:$branch")}&per_page=20",.Null)
+    if (answer.status == 403) || answer.status == 404 { return .None }
+    if answer.status < 200 || answer.status >= 300 { fail hub_read_failed(answer) }
+    let rows = change_field(answer.doc,"items")
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        let parts = field_text(row,"repository_url").split("/")
+        if parts.len() < 3 { continue }
+        let owner = parts[parts.len() - 2].clone()
+        let name = parts[parts.len() - 1].clone()
+        let inside = false
+        for home in homes { if home.owner.eq_ignore_ascii_case(owner) && home.name.eq_ignore_ascii_case(name) { inside = true } }
+        if !inside { continue }
+        let pull = HubWire.send("GET","/api/v3/repos/$owner/$name/pulls/${gl_id(row,"number")}",.Null)
+        if pull.status == 403 || pull.status == 404 { continue }
+        if pull.status < 200 || pull.status >= 300 { fail hub_read_failed(pull) }
+        if scm_key(field_text(change_field(pull.doc,"head"),"ref")) == branch { return .Some((owner,name,pull.doc.clone())) }
+    }
+    .None
+}
+
+// `git rev-parse @{upstream}` without its remote, for the checked-out branch.
+priv fn hub_tracking(root: str, branch: str = "", primary: str = "") -> str needs { std.sys.Fs, std.os.Libc } {
+    let current = branch.clone()
+    if current.is_empty() {
+        let head = repo_text("$root/.git/HEAD") ?? return ""
+        if !head.starts_with("ref: refs/heads/") { return "" }
+        current = head[16..].trim()
+    }
+    let section = "[branch \"$current\"]"
+    let inside = false
+    let remote = ""
+    let name = ""
+    for row in (repo_text("$root/.git/config") ?? return "").lines() {
+        let line = row.trim()
+        if line.starts_with("[") { inside = line == section }
+        else if inside && line.starts_with("remote = ") { remote = line[9..].clone() }
+        else if inside && line.starts_with("merge = refs/heads/") { name = line[19..].clone() }
+    }
+    if remote.is_empty() || remote == "." || (!primary.is_empty() && remote != primary) { "" } else { name }
+}
+
+// A finished pull request belongs to this checkout only if its commit is here,
+// or if the last commit was applied again by a rebase or a squash.
+priv fn hub_checkout_holds(root: str, pull: std.json.Value) -> bool needs { BranchRead } {
+    let sha = field_text(change_field(pull,"head"),"sha")
+    if !change_sha(sha) { return false }
+    provide { std.mem.Arena } {
+        let path = std.ffi.CStr.from_str(root) ?? return false
+        let commit = std.ffi.CStr.from_str(sha) ?? return false
+        BranchRead.holds(path,commit) == 1
+    }
+}
+
+priv struct HubAnswerHome {
+    priv owner: str
+    priv name: str
+    priv main: str
+    priv remote: str
+    priv pull: std.json.Value
+}
+
+priv fn hub_home_answer(home: HubHome, move pull: std.json.Value) -> HubAnswerHome {
+    HubAnswerHome { owner: home.owner.clone(), name: home.name.clone(), main: home.main.clone(), remote: "origin", pull }
+}
+
+priv fn hub_find(b: ScmBinding, branch: str, root: str) -> Option<HubAnswerHome>
+    needs { HubWire, BranchRead, std.sys.Fs, std.os.Libc } fails { HubFail } {
+    let homes = hub_homes(b)?
+    if homes.is_empty() { return .None }
+    let names: Vec<str> = [branch.clone()]
+    let tracked = hub_tracking(root,branch,b.primaryRemote)
+    if !tracked.is_empty() && !tracked.eq_ignore_ascii_case(branch) { names.push(tracked) }
+    let past: Option<HubFound> = .None
+    let complete = true
+    for i in 0..homes.len() {
+        let home = homes[i]
+        let listed: Option<Vec<std.json.Value>> = .None
+        let read = false
+        for j in 0..names.len() {
+            let name = names[j].clone()
+            if home.main == name && homes.len() == 1 { continue }
+            if !read {
+                read = true
+                listed = (try hub_pulls(home,"state=open&per_page=100")).ok()
+            }
+            if listed.is_none() || (listed ?? []).len() >= 100 { complete = false }
+            let (open,ended) = hub_branch_pull(home,name,homes,listed,j == 0 && name != home.main)?
+            if !open.is_null() { return .Some(hub_home_answer(home,move open)) }
+            if !ended.is_null() && past.is_none() { past = .Some(HubFound { home: i, pull: ended }) }
+        }
+    }
+    if !complete {
+        for name in names {
+            if hub_search(name,homes)? is .Some((owner,repo,pull)) {
+                let main = ""
+                for home in homes { if home.owner.eq_ignore_ascii_case(owner) && home.name.eq_ignore_ascii_case(repo) { main = home.main.clone() } }
+                return .Some(HubAnswerHome { owner: owner.clone(), name: repo.clone(), main, remote: "", pull: pull.clone() })
+            }
+        }
+    }
+    if past is .Some(found) && hub_checkout_holds(root,found.pull) { return .Some(hub_home_answer(homes[found.home],found.pull.clone())) }
+    .Some(hub_home_answer(homes[0],.Null))
+}
+
+priv fn hub_can_merge(home: HubAnswerHome) -> bool needs { HubWire } {
+    let login = field_text(HubWire.send("GET","/api/v3/user",.Null).doc,"login")
+    if login.is_empty() { return false }
+    let path = "/api/v3/repos/${home.owner}/${home.name}/collaborators/"
+    std.enc.push_percent(mut path,login,.Component)
+    let answer = HubWire.send("GET","$path/permission",.Null)
+    if answer.status != 200 { return false }
+    match field_text(answer.doc,"permission") { "admin" | "maintain" | "write" => true, _ => false }
+}
+
+priv fn hub_checks_read(home: HubAnswerHome, sha: str) -> std.json.Value needs { HubWire } {
+    if !hub_sha(sha) { return .Null }
+    let root = "/api/v3/repos/${home.owner}/${home.name}/commits/$sha"
+    let runs = HubWire.send("GET","$root/check-runs?per_page=100",.Null)
+    let statuses = HubWire.send("GET","$root/status?per_page=100",.Null)
+    let summary = hub_summary(hub_checks(if runs.status == 200 { runs.doc.clone() } else { .Null },if statuses.status == 200 { statuses.doc.clone() } else { .Null }))
+    if summary.is_null() { return .Null }
+    let ci = std.json.object()
+    ci.push("summary",summary)
+    ci.finish()
+}
+
+priv fn hub_text_or_null(value: str) -> std.json.Value { if value.is_empty() { .Null } else { .Str(value.clone()) } }
+
+priv fn hub_status_view(b: ScmBinding, branch: str, found: Option<HubAnswerHome>) -> std.json.Value
+    needs { HubWire, std.sys.Clock } fails { HubFail } {
+    let obj = std.json.object()
+    let project = std.json.Value.Null
+    let item = std.json.Value.Null
+    let ci = std.json.Value.Null
+    let merge = false
+    let main = ""
+    let remote = ""
+    if found is .Some(home) {
+        main = home.main.clone()
+        remote = if home.remote == "origin" { b.primaryRemote.clone() } else { home.remote.clone() }
+        let place = hub_identity(b)
+        let path = "${home.owner}/${home.name}"
+        hub_put(mut place,"id",path)
+        hub_put(mut place,"owner",home.owner)
+        hub_put(mut place,"name",home.name)
+        hub_put(mut place,"url","https://${b.instance}/$path")
+        project = place.finish()
+        if !home.pull.is_null() {
+            let pull = hub_ask("/api/v3/repos/$path/pulls/${gl_id(home.pull,"number")}")?
+            let at = b.clone()
+            at.owner = home.owner.clone()
+            at.repo = home.name.clone()
+            let .Some(text) = github_item(at,pull,true,false) else { fail hub_bad("GitHub returned an invalid pull request","",500) }
+            item = std.json.Value.parse(text) ?? .Null
+            if field_text(item,"state") == "open" {
+                ci = hub_checks_read(home,field_text(item,"headSha"))
+                merge = hub_can_merge(home)
+            }
+        }
+    }
+    obj.push("identity",hub_identity(b).finish())
+    obj.push("project",project)
+    hub_put(mut obj,"branch",branch)
+    obj.push("changeRequest",item)
+    obj.push("ci",ci)
+    obj.push("canMerge",.Bool(merge))
+    obj.push("defaultBranch",hub_text_or_null(main))
+    obj.push("resolvedRemoteName",hub_text_or_null(remote))
+    obj.push("fetchedAt",std.json.Value.from_u64(machine_time()))
+    obj.finish()
+}
+
+priv fn hub_plain(status: u64, message: str) -> http.Response { json(status.to_u16(),"{\"error\":${std.json.encode(message)}}") }
+
+priv fn hub_status_read(view: HubView, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    desk: std.sync.Shared<std.sync.Mutex<HubDesk>>) -> http.Response
+    needs { BranchRead, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process } {
+    let key = fetch_digest("${view.raw}\0${view.branch}")
+    let now = machine_time()
+    let (saved,epoch,limited) = desk.with_mutex { mut d =>
+        let old: Option<(str,u64)> = .None
+        if d.saved.get_view(key) is .Some(entry) { old = .Some((entry.json.clone(),entry.at)) }
+        (old,d.epoch,d.limited > now)
+    }
+    if !view.force && saved is .Some(old) && now < old.1 + HUB_FRESH_MS { return json(200,old.0.clone()) }
+    let b = view.grant.binding
+    let result: Result<std.json.Value,HubFail> = if limited { .Err(hub_bad("GitHub rate limited","",503)) } else {
+        provide { HubReadWire(view,config,meta,pages,desk) } {
+            try {
+                let found = hub_find(b,view.branch,config.root) catch { failure => {
+                    if failure.status != 404 { fail failure }
+                    .None
+                } }
+                hub_status_view(b,view.branch,found)?
+            }
+        }
+    }
+    match result {
+        .Ok(doc) => {
+            let text = std.json.encode(doc)
+            desk.with_mutex { mut d =>
+                if d.epoch == epoch {
+                    if d.saved.len() >= 64 { d.saved.clear() }
+                    d.saved.insert(key.clone(),HubSaved { json: text.clone(), at: machine_time() })
+                }
+            }
+            json(200,text)
+        },
+        .Err(failure) => {
+            // A pull request that vanished between two reads is no pull request.
+            if failure.status == 404 {
+                let empty = provide { HubReadWire(view,config,meta,pages,desk) } { try hub_status_view(b,view.branch,.None) }
+                if empty is .Ok(doc) { return json(200,std.json.encode(doc)) }
+            }
+            if failure.status == 429 || failure.status >= 500 && failure.message != "GitHub returned an invalid pull request" {
+                // The last known state is better than none while GitHub is away.
+                if saved is .Some(old) { return json(200,old.0.clone()) }
+                return hub_plain(503,failure.message)
+            }
+            hub_plain(failure.status,failure.message)
+        },
+    }
+}
+
+// The bound repository, or the parent or source of this fork.
+priv fn hub_same_network(view: HubView) needs { HubWire } fails { HubFail } {
+    let b = view.grant.binding
+    if view.owner.eq_ignore_ascii_case(b.owner) && view.name.eq_ignore_ascii_case(b.repo) { return }
+    for home in hub_homes(b)? { if home.owner.eq_ignore_ascii_case(view.owner) && home.name.eq_ignore_ascii_case(view.name) { return } }
+    fail hub_bad("Repository is not part of this project","",400)
+}
+
+priv fn hub_detail_http(view: HubView, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    desk: std.sync.Shared<std.sync.Mutex<HubDesk>>) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, std.tasks.Tasks, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process } {
+    let now = machine_time()
+    if desk.with_mutex({ mut d => d.limited > now }) { return hub_plain(503,"GitHub rate limited") }
+    let result: Result<std.json.Value,HubFail> = provide { HubReadWire(view,config,meta,pages,desk) } {
+        try {
+            hub_same_network(view)?
+            hub_detail_read(HubAim { owner: view.owner.clone(), name: view.name.clone(), number: view.number },view.links)?
+        }
+    }
+    match result {
+        .Ok(doc) => json(200,std.json.encode(doc)),
+        .Err(failure) => hub_plain(failure.status,failure.message),
+    }
+}
+
+priv fn hub_people(view: HubView, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    desk: std.sync.Shared<std.sync.Mutex<HubDesk>>) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process } {
+    let result: Result<std.json.Value,HubFail> = provide { HubReadWire(view,config,meta,pages,desk) } {
+        try {
+            hub_same_network(view)?
+            let items: buf<std.json.Value> = std.buf.new()
+            let page: u64 = 1
+            let more = true
+            while more {
+                let rows = hub_ask("/api/v3/repos/${view.owner}/${view.name}/assignees?per_page=100&page=$page")?
+                if !rows.is_array() { fail hub_bad("GitHub returned an invalid user list","",500) }
+                for i in 0..rows.len() {
+                    let row = rows.at(i) ?? .Null
+                    let login = field_text(row,"login")
+                    if login.is_empty() { continue }
+                    let person = std.json.object()
+                    hub_put(mut person,"id",login)
+                    hub_put(mut person,"login",login)
+                    gl_copy(mut person,row,"avatar_url","avatarUrl")
+                    items.push(person.finish())
+                }
+                // Web offers the first hundred reviewers, but every assignee.
+                more = view.role == "assignee" && rows.len() == 100
+                page += 1
+            }
+            let obj = std.json.object()
+            obj.push("connected",.Bool(true))
+            obj.push("items",.List { items })
+            obj.finish()
+        }
+    }
+    match result {
+        .Ok(doc) => json(200,std.json.encode(doc)),
+        .Err(failure) => hub_plain(failure.status,failure.message),
+    }
+}
+
+priv fn hub_view(req: http.Request, config: Access, route: u32) -> Result<HubView,http.Response>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let query = Map.new<str,str>()
+    let pairs = parameters(req) ?? return .Err(problem(400,"Invalid query"))
+    for (name,value) in pairs { query.insert(name.clone(),scm_key(value)) }
+    let owner = query.lookup("owner") ?? ""
+    let name = query.lookup("repo") ?? ""
+    let role = query.lookup("role") ?? ""
+    let branch = query.lookup("branch") ?? ""
+    let force = query.lookup("force") ?? ""
+    let number: u64 = 0
+    if route == 1867 {
+        if (query.lookup("directory") ?? "").is_empty() || branch.is_empty() { return .Err(problem(400,"directory and branch are required")) }
+    } else if route == 1869 {
+        number = gl_number(query.lookup("number") ?? "") ?? 0
+        if (query.lookup("directory") ?? "").is_empty() || !scm_project_part(owner) || !scm_project_part(name) || number == 0 || number > 2147483647 {
+            return .Err(problem(400,"directory, owner, repo and number are required"))
+        }
+        // Discussions and other hosts are not read here.
+        if query.lookup("kind") == .Some("discussion") || !(query.lookup("host") ?? "").is_empty() {
+            return .Err(problem(400,"Invalid source control context"))
+        }
+    } else {
+        if !scm_project_part(owner) || !scm_project_part(name) { return .Err(problem(400,"a complete project selector is required")) }
+        if !role.is_empty() && role != "assignee" && role != "reviewer" { return .Err(problem(400,"role must be assignee or reviewer")) }
+    }
+    let doc = std.json.object()
+    for key in ["directory","repositoryId","instance","accountId","primaryRemote"] {
+        let value = query.lookup(key) ?? ""
+        if value.is_empty() { return .Err(json(400,hub_failure(400,"$key is required","INVALID_SOURCE_CONTROL_BINDING").json.clone())) }
+        hub_put(mut doc,key,value)
+    }
+    let .Some(revision) = gl_number(query.lookup("bindingRevision") ?? "") else {
+        return .Err(json(400,hub_failure(400,"bindingRevision is required","INVALID_SOURCE_CONTROL_READ_CONTEXT").json.clone()))
+    }
+    doc.push("bindingRevision",std.json.Value.from_u64(revision))
+    hub_put(mut doc,"provider","github")
+    let selector = doc.finish()
+    let .Some((raw,g,peer)) = hub_grant(config,selector) else { return .Err(problem(401,"GitHub account is unavailable")) }
+    if hub_context_error(selector,g.binding) is .Some(reply) { return .Err(json(reply.status.to_u16(),reply.json.clone())) }
+    if !hub_bound(config,g.binding) {
+        return .Err(json(409,hub_failure(409,"Source control repository binding context does not match","SOURCE_CONTROL_BINDING_CONTEXT_MISMATCH").json.clone()))
+    }
+    .Ok(HubView { raw, grant: g, peer, branch, force: force == "1" || force == "true", role, owner, name, number,
+        links: query.lookup("references") == .Some("1"), until: machine_time() + HUB_STATUS_MS })
+}
+
+priv fn hub_read_http(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    desk: std.sync.Shared<std.sync.Mutex<HubDesk>>) -> http.Response
+    needs { BranchRead, std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client, std.tasks.Tasks } {
+    if !repo_live(config,meta,pages) || req.header("x-opencode-directory").is_some() &&
+        req.header("x-opencode-directory") != .Some(encoded_root(config)) { return problem(403,"Repository access denied") }
+    match hub_view(req,config,meta.route_id) {
+        .Err(reply) => reply,
+        .Ok(view) => {
+            let reply = match meta.route_id {
+                1867 => hub_status_read(view,config,meta,pages,desk),
+                1869 => hub_detail_http(view,config,meta,pages,desk),
+                _ => hub_people(view,config,meta,pages,desk),
+            }
+            // The binding can change during the read. Do not show the old one.
+            if !hub_bound(config,view.grant.binding) { return problem(409,"Checkout changed") }
+            reply
+        },
+    }
+}

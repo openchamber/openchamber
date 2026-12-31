@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
-import { parseJsonFileText } from '@openchamber/web/server/lib/shared/json-values.js';
+import { parseJsonFileText } from '../../host-shared/lib/shared/json-values.js';
+import { desktopBloodRoot } from './blood.mjs';
 
 const AGENT_LAUNCH_FILE = 'server-agent.json';
 const AGENT_PLIST_SUFFIX = '.server.plist';
@@ -73,6 +74,8 @@ export const readAgentLaunch = ({ helperExecutable, home }) => {
   return {
     ...record,
     resourcesPath,
+    bloodRoot: desktopBloodRoot({ packaged: true, resourcesPath }),
+    loginAgent: true,
     distDir: rebase(record.distDir),
     builtInExtensionsDir: rebase(record.builtInExtensionsDir),
     notifierPath: rebase(record.notifierPath),

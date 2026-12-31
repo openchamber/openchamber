@@ -6,7 +6,7 @@ import { guestPopoverOwnerBlocked, watchGuestPopoverOwner } from '@/lib/guests/p
 type GuestPopoverSheetProps = {
   height: number;
   label: string;
-  ownerFrame: HTMLIFrameElement | null;
+  ownerFrame: HTMLElement | null;
   onClose: () => void;
   children: React.ReactNode;
 };

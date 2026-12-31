@@ -1,0 +1,61 @@
+namespace ocprojectstore
+
+priv fn take(dir: std.os.DirFd, body: Option<str>) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let name = "p.json.lock"
+    if body is .Some(text) {
+        let fd = exclusive(dir,name) ?? return false
+        defer std.os.close_quiet(move fd)
+        std.os.write_all(fd,text) ?? return false
+    }
+    let before = inode(dir,name)
+    let lock = acquire(dir,name,1) catch {
+        std.os.Errno { .. } => {
+            // A refusal leaves the very same file in place.
+            assert(inode(dir,name) == before)
+            dir.unlink_at(name,0) ?? ()
+            return false
+        },
+    }
+    release(dir,name,move lock)
+    assert(inode(dir,name).is_none())
+    true
+}
+
+test "only a lock whose owner has exited is replaced" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("dead-lock")?
+        defer temp.close_quiet()
+        let dir = std.os.DirFd.open_dir(temp.path())?
+        defer dir.close_quiet()
+        let me = std.os.current_pid()
+        // No kernel hands out the largest PID.
+        assert(take(dir,.None))
+        assert(take(dir,.Some("{\"pid\":2147483647,\"at\":1}")))
+        assert(take(dir,.Some("{\"pid\":2147483647,\"at\":99999999999999}")))
+        for body in ["{\"pid\":$me,\"at\":1}","{\"pid\":1,\"at\":1}","","{","{}","null","{\"pid\":0,\"at\":1}",
+            "{\"pid\":-5,\"at\":1}","{\"pid\":4294967296,\"at\":1}","{\"at\":1}","oc-schedule-lock-v1:aa"] {
+            assert(!take(dir,.Some(body.clone())))
+        }
+        assert(std.sys.Fs.list(temp.path())?.is_empty())
+    }
+}
+
+test "a lock that changed hands is noticed" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("dead-lock")?
+        defer temp.close_quiet()
+        let path = std.sys.Fs.resolve(temp.path())?
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        let lock = acquire(dir,"p.json.lock",1)?
+        defer release(dir,"p.json.lock",move lock)
+        provide { HeldLock(path,"p.json.lock",inode(dir,"p.json.lock") ?? "") } {
+            assert(ImportGuard.current())
+            dir.rename_at_bytes(std.bytes.of_str("p.json.lock"),dir,std.bytes.of_str("old"))?
+            assert(!ImportGuard.current())
+            let other = exclusive(dir,"p.json.lock")?
+            assert(!ImportGuard.current())
+            std.os.close_quiet(move other)
+        }
+    }
+}

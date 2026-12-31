@@ -1,0 +1,27 @@
+namespace oclead
+
+priv fn revise_decision() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("lead")?
+    defer temp.close_quiet()
+    let db = ocorchestrator.open(temp.join("private")?)?
+    defer db.close()
+    let first = std.json.Value.parse(r#"{"topic":"build","decision":"hold","reason":"pending"}"#) ?? fail .Invalid
+    let change = std.json.Value.parse(r#"{"topic":"build","decision":"ready","reason":"passed","supersedes":"first"}"#) ?? fail .Invalid
+    assert(add(db,"lead","first",100,first)?.status == 200)
+    assert(add(db,"other","second",101,change)?.status == 409)
+    assert(add(db,"lead","second",102,change)?.status == 200)
+    assert(add(db,"lead","stale",103,change)?.status == 409)
+    let current = std.json.Value.parse(page(db,"lead",100,true,"")?) ?? fail .Invalid
+    let rows = field(current,"decisions")
+    assert(rows.len() == 1 && text(rows.at(0) ?? .Null,"id") == "second")
+    let history = std.json.Value.parse(page(db,"lead",100,false,"")?) ?? fail .Invalid
+    let all = field(history,"decisions")
+    assert(all.len() == 2 && text(all.at(1) ?? .Null,"supersededBy") == "second")
+}
+
+test "only the same lead can supersede a decision once and history keeps the link" {
+    provide { std.sys.Host, ocorchestrator.Native } {
+        let result: Option<()> = try revise_decision()
+        assert(result.is_some())
+    }
+}

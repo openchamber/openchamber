@@ -213,6 +213,8 @@ export const markCachedTranscript = (records: readonly CachedTranscriptRecord[])
 
 export const isCachedTranscriptRecord = (record: Message | Part): boolean => cachedObjects.has(record)
 
+export { resolveSessionRevertMessageID } from "./session-revert-resolver"
+
 type TranscriptState = { message: Record<string, Message[]>; part: Record<string, Part[]> }
 
 type ServerPage = { session: readonly Message[]; partsByMessageID: ReadonlyMap<string, readonly Part[]> }
@@ -247,10 +249,10 @@ export const withoutCachedTranscript = <S extends TranscriptState>(state: S, ses
 
 type FetchedWindow = { session: Message[]; partsByMessageID: Map<string, Part[]>; cursor: string | undefined; complete: boolean }
 
-type HeldSession = { message: Record<string, Message[]>; session: readonly { id: string; revert?: unknown }[] }
+type HeldSession = { message: Record<string, Message[]>; session: readonly { id: string; revert?: { messageID?: string } | null; time?: { archived?: number } }[] }
 
-export const fitPageToCachedWindow = <P extends FetchedWindow>(state: HeldSession, sessionID: string, page: P): P => {
-  if (state.session.find((session) => session.id === sessionID)?.revert) return page
+export const fitPageToCachedWindow = <P extends FetchedWindow>(state: HeldSession, sessionID: string, page: P, hasRevert?: boolean): P => {
+  if (hasRevert ?? Boolean(state.session.find((session) => session.id === sessionID)?.revert)) return page
   const firstCached = (state.message[sessionID] ?? []).find((message) => cachedObjects.has(message))
   const start = firstCached ? page.session.findIndex((message) => message.id === firstCached.id) : -1
   if (start <= 0 || !startsAtPrompt(page.session, start)) return page

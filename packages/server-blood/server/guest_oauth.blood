@@ -1,0 +1,215 @@
+namespace server
+
+priv struct AccountCallback { state: str = "", code: str = "", failed: bool = false }
+priv struct AccountProof { verifier: str, redirect: str, client: str, handle: u64, generation: (u64,u64) }
+priv struct AccountFlows {
+    pending: ocguestservice.PendingAuth = ocguestservice.PendingAuth.new(),
+    proofs: Map<u64,AccountProof> = Map.new(),
+    current: Map<str,u64> = Map.new(),
+    sequence: u64 = 0,
+}
+
+priv fn account_page(status: u16) -> http.Response {
+    let message = if status == 200 { "Connected. You can close this tab and return to OpenChamber." }
+        else { "Could not connect. Return to OpenChamber and try again." }
+    http.Response { status, content_type: "text/html; charset=utf-8",
+        headers: "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; frame-ancestors 'none'\r\n",
+        body: .Text("<!doctype html><title>OpenChamber</title><p>$message</p>") }
+}
+
+priv fn account_cancel(mut flows: AccountFlows, id: str) needs { std.sys.Clock } {
+    let _ = flows.current.remove(id)
+    for key in flows.pending.prune(machine_time(),id) { let _ = flows.proofs.remove(key) }
+}
+
+priv fn account_client(entry: std.json.Value) -> str {
+    let pair: Vec<str> = [field_text(entry,"clientId"),field_text(entry,"clientSecret")]
+    local_hash(std.json.encode(pair))
+}
+
+priv fn account_start(mut flows: AccountFlows, permit: ocguestservice.Permit, generation: (u64,u64),
+    row: ServiceSnapshot, entry: std.json.Value, uri: str) -> http.Response needs { std.sys.Random, std.sys.Clock } {
+    let client = field_text(entry,"clientId")
+    if client.is_empty() || !account_matches(entry.get("clientTarget") ?? .Null,row) {
+        return json(400,r#"{"error":"CLIENT_MISSING","message":"Client id is missing. Save it in Integrations first."}"#)
+    }
+    if flows.sequence == std.u64.MAX { return service_unavailable() }
+    let state = std.enc.base64_str(std.sys.Random.bytes(32) ?? return service_unavailable(),.UrlNoPad)
+    let verifier = std.enc.base64_str(std.sys.Random.bytes(32) ?? return service_unavailable(),.UrlNoPad)
+    let challenge = std.enc.base64_str(std.crypto.sha256(verifier),.UrlNoPad)
+    let target = oauth_target(row)
+    flows.sequence += 1
+    let handle = flows.sequence
+    let .Some(retired) = flows.pending.start(permit,target,machine_time(),state,handle) else { return service_unavailable() }
+    for key in retired { let _ = flows.proofs.remove(key) }
+    flows.current.insert(permit.id.clone(),handle)
+    flows.proofs.insert(handle,AccountProof { verifier, redirect: uri.clone(), client: account_client(entry), handle, generation })
+    let url = target.authorize.clone()
+    url.push(if url.contains("?") { "&" } else { "?" })
+    url.push("response_type=code&client_id=")
+    std.enc.push_percent(mut url,client,.Component)
+    url.push("&redirect_uri=")
+    std.enc.push_percent(mut url,uri,.Component)
+    url.push("&state=$state&code_challenge=$challenge&code_challenge_method=S256")
+    if row.endpoint.get_view("scopes") is .Some(values) {
+        let scopes = std.json.decode<Vec<str>>(values.encode()) ?? return account_page(400)
+        if !scopes.is_empty() {
+            url.push("&scope=")
+            std.enc.push_percent(mut url,std.text.join(scopes," "),.Component)
+        }
+    }
+    json(200,"{\"authorizationUrl\":${std.json.encode(url)},\"expiresIn\":600}")
+}
+
+priv fn oauth_target(row: ServiceSnapshot) -> ocguestservice.Target {
+    ocguestservice.Target { api: row.bearer_origin.clone(), authorize: field_text(row.endpoint,"authorizeUrl"),
+        token: field_text(row.endpoint,"tokenUrl") }
+}
+
+priv fn account_consume(mut flows: AccountFlows, permit: ocguestservice.Permit, row: ServiceSnapshot, state: str)
+    -> Option<AccountProof> needs { std.sys.Clock } {
+    let target = oauth_target(row)
+    match flows.pending.consume(permit,target,machine_time(),state) {
+        .Use(key) => flows.proofs.remove(key),
+        .Destroy(key) => { let _ = flows.proofs.remove(key)
+            .None },
+        .Refused => .None,
+    }
+}
+
+priv fn account_tokens(row: ServiceSnapshot, entry: std.json.Value, payload: std.json.Value)
+    -> Option<std.json.Value> needs { std.sys.Clock } {
+    let access = field_text(payload,"access_token").trim()
+    let refresh = field_text(payload,"refresh_token").trim()
+    let kind = field_text(payload,"token_type").trim()
+    if !answer_unique(payload) || payload.get_view("error").is_some() || access.is_empty() { return .None }
+    let now = machine_time()
+    let seconds = (payload.get("expires_in") ?? .Null).as_u64() ?? 0
+    let ttl = if seconds == 0 { 86400 } else { seconds }
+    if ttl > (std.u64.MAX - now) / 1000 { return .None }
+    let next = service_replace(entry,"accessToken",.Some(.Str(access.clone())))
+    next = service_replace(next,"refreshToken",.Some(if refresh.is_empty() { .Null } else { .Str(refresh.clone()) }))
+    next = service_replace(next,"tokenType",.Some(.Str(if kind.is_empty() { "bearer" } else { kind.clone() })))
+    next = service_replace(next,"account",.Some(.Str(field_text(entry,"account"))))
+    next = service_replace(next,"authorizedAt",.Some(std.json.Value.parse("$now") ?? return .None))
+    next = service_replace(next,"expiresAt",.Some(std.json.Value.parse("${now + ttl * 1000}") ?? return .None))
+    .Some(service_replace(next,"target",.Some(account_target(row.bearer_origin,row.auth,row.endpoint))))
+}
+
+priv fn account_refresh(row: ServiceSnapshot, entry: std.json.Value, live: () -> bool)
+    -> Option<std.json.Value> needs { std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    let refresh = field_text(entry,"refreshToken")
+    let client = field_text(entry,"clientId")
+    if refresh.is_empty() || client.is_empty() || !account_matches(entry.get("clientTarget") ?? .Null,row) { return .None }
+    let body = "grant_type=refresh_token"
+    for (key,value) in [("refresh_token",refresh.clone()),("client_id",client.clone()),("client_secret",field_text(entry,"clientSecret"))] {
+        if value.is_empty() { continue }
+        body.push("&$key=")
+        std.enc.push_percent(mut body,value,.Component)
+    }
+    let send = http.ClientRequest.post(oauth_target(row).token).with_bytes_body(std.bytes.of_str(body))
+    send = send.with_header("accept","application/json") ?? return .None
+    send = send.with_header("content-type","application/x-www-form-urlencoded") ?? return .None
+    let .Some((status,raw)) = account_send(row,move send,live) else { return .None }
+    if status < 200 || status >= 300 || !unique(raw) { return .None }
+    let payload = std.json.Value.parse(raw) ?? return .None
+    let next = account_tokens(row,entry,payload)?
+    if field_text(next,"accessToken") == field_text(entry,"accessToken") { return .None }
+    if field_text(next,"refreshToken").is_empty() {
+        next = service_replace(next,"refreshToken",.Some(.Str(refresh.clone())))
+    }
+    .Some(move next)
+}
+
+priv fn account_label(row: ServiceSnapshot, access: str, live: () -> bool) -> str
+    needs { std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    let account = row.endpoint.get("account") ?? return ""
+    let path = field_text(account,"path")
+    let request = http.ClientRequest.new(.Get,"${row.bearer_origin}$path").with_bearer(access) ?? return ""
+    let .Some((status,raw)) = account_send(row,move request,live) else { return "" }
+    if status < 200 || status >= 300 || !unique(raw) { return "" }
+    let value = std.json.Value.parse(raw) ?? return ""
+    for key in field_text(account,"name").split(".") { value = value.get(key) ?? return "" }
+    let label = (value.as_str() ?? "").trim()
+    let end = label.floor_char_boundary(std.num.min(label.len(),200))
+    label[..end].clone()
+}
+
+priv fn account_live(config: Access, guests: std.sync.Mutex<GuestOwner>, owner: std.sync.Mutex<ServiceOwner>,
+    p: ocguestservice.Permit, flow: AccountProof) -> bool needs { ServiceHost } {
+    guests.with({ mut g => guest_epoch(g,p.id) == flow.generation && service_current(config,p) }) &&
+        owner.with({ mut o => o.accounts.current.lookup(p.id) == .Some(flow.handle) })
+}
+
+priv fn account_flow(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    guests: std.sync.Mutex<GuestOwner>, owner: std.sync.Mutex<ServiceOwner>, generation: (u64,u64),
+    row: ServiceSnapshot, cmd: ocguestservice.Command, callback: AccountCallback, uri: str) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, ServiceHost, occapabilities.Idna } {
+    let p = cmd.permit
+    let id = p.id
+    if p.op is .Start {
+        return guests.with { mut g =>
+            if guest_epoch(g,id) != generation || !service_current(config,p) || service_guard(meta,config,pages).is_some() {
+                return problem(409,"Extension changed")
+            }
+            let entry = account_entry(config,id) ?? .Null
+            owner.with { mut o => account_start(mut o.accounts,p,generation,row,entry,uri) }
+        }
+    }
+    // Take ownership once, including on refusal. A wrong state cannot cancel a different attempt.
+    let proof = owner.with { mut o => account_consume(mut o.accounts,p,row,callback.state) }
+    let .Some(flow) = proof else { return account_page(400) }
+    defer {
+        owner.with { mut o =>
+            if o.accounts.current.lookup(id) == .Some(flow.handle) { let _ = o.accounts.current.remove(id) }
+        }
+    }
+    if callback.failed || callback.code.is_empty() || flow.redirect != uri || generation != flow.generation { return account_page(400) }
+    let .Some(entry) = account_entry(config,id) else { return account_page(400) }
+    if !account_matches(entry.get("clientTarget") ?? .Null,row) || flow.client != account_client(entry) { return account_page(400) }
+    let body = "grant_type=authorization_code"
+    for (key,value) in [("code",callback.code.clone()),("redirect_uri",uri.clone()),("client_id",field_text(entry,"clientId")),
+            ("client_secret",field_text(entry,"clientSecret")),("code_verifier",flow.verifier.clone())] {
+        if value.is_empty() { continue }
+        body.push("&$key=")
+        std.enc.push_percent(mut body,value,.Component)
+    }
+    let send = http.ClientRequest.post(oauth_target(row).token).with_bytes_body(std.bytes.of_str(body))
+    send = send.with_header("accept","application/json") ?? return account_page(500)
+    send = send.with_header("content-type","application/x-www-form-urlencoded") ?? return account_page(500)
+    let response = account_send(row,move send) { =>
+        service_guard(meta,config,pages).is_none() && account_live(config,guests,owner,p,flow)
+    }
+    let payload = token_payload(response) ?? .Null
+    if payload.is_null() {
+        let fields = std.json.object()
+        fields.push("client_id",.Str(field_text(entry,"clientId")))
+        let secret = field_text(entry,"clientSecret")
+        if !secret.is_empty() { fields.push("client_secret",.Str(secret.clone())) }
+        fields.push("code",.Str(callback.code.clone()))
+        let retry = http.ClientRequest.post(oauth_target(row).token).with_json_body(fields.finish().encode())
+        let result = account_send(row,move retry) { =>
+            service_guard(meta,config,pages).is_none() && account_live(config,guests,owner,p,flow)
+        }
+        payload = token_payload(result) ?? return account_page(400)
+    }
+    let label = account_label(row,field_text(payload,"access_token").trim()) { =>
+        service_guard(meta,config,pages).is_none() && account_live(config,guests,owner,p,flow)
+    }
+    payload = service_replace(payload,"account",.Some(.Str(label.clone())))
+    guests.with { mut g =>
+        if guest_epoch(g,id) != generation || !service_current(config,p) || service_guard(meta,config,pages).is_some() ||
+            !owner.with({ mut o => o.accounts.current.lookup(id) == .Some(flow.handle) }) { return account_page(409) }
+        let .Some(latest) = account_entry(config,id) else { return account_page(409) }
+        if latest != entry { return account_page(409) }
+        service_auth(config,row,cmd,payload,uri)
+    }
+}
+
+priv fn token_payload(response: Option<(u16,str)>) -> Option<std.json.Value> {
+    let .Some((status,raw)) = response else { return .None }
+    if status < 200 || status >= 300 || !unique(raw) { return .None }
+    let payload = std.json.Value.parse(raw) ?? return .None
+    if payload.get_view("error").is_some() || field_text(payload,"access_token").trim().is_empty() { return .None }
+    .Some(move payload)
+}

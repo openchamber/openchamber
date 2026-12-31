@@ -1,0 +1,10 @@
+{
+  "compilerOptions": {
+    "paths": {
+      "@openchamber/account-core": ["../../account-core/src/index.ts"],
+      "@openchamber/sdk": ["../../sdk/src/index.ts"],
+      "@openchamber/sdk/ui": ["../../sdk/src/ui/index.ts"],
+      "@openchamber/sdk/schemas": ["../../sdk/src/schemas.ts"]
+    }
+  }
+}

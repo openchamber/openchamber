@@ -1,0 +1,79 @@
+namespace core
+
+pub fn glp_status(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = c.arg(2)
+    let active = c.arg(3)
+    let cli = c.arg(4)
+    let state = c.arg(5)
+    let accounts = c.get(data, "accounts")?
+    let views: Vec<u64> = []
+    let current = fg_yes(c, data, "cliActive")?
+    for row in fg_items(c, accounts)? {
+        let selected = !current && core.napi.js_same(c.env, c.get(row, "id")?, active)?
+        views.push(c.call(c.arg(6), c.undefined(), [c.arg(1), row, c.boolean(selected), accounts])?)
+    }
+    if git_present(c, cli)? {
+        views.push(c.call(c.arg(7), c.undefined(), [c.arg(1), cli, c.boolean(current)])?)
+    }
+    let list = core.napi.js_list(c.env, views)?
+    if core.napi.js_is(c.env, state, "list")? { return list }
+    let out = fgp_identity(c, c.undefined())?
+    let connected = core.napi.js_is(c.env, state, "connected")?
+    c.set(out, "status", state)?
+    c.set(out, "connected", c.boolean(connected))?
+    let user = c.arg(8)
+    if connected {
+        c.set(out, "user", fgp_user(c, user)?)?
+        if git_present(c, active)? { c.set(out, "scope", c.arg(9))? }
+    } else if core.napi.js_is(c.env, state, "unsupported")? {
+        c.set(out, "reason", c.string("no-supported-auth-method")?)?
+    } else if !core.napi.js_is(c.env, state, "disconnected")? { c.set(out, "message", forge_field(c, user, "message")?)? }
+    c.set(out, "accounts", list)?
+    if connected || core.napi.js_is(c.env, state, "disconnected")? {
+        let info = c.object()?
+        c.set(info, "available", c.boolean(git_present(c, cli)?))?
+        c.set(info, "disabled", c.get(data, "cliDisabled")?)?
+        c.set(info, "active", c.get(data, "cliActive")?)?
+        if git_present(c, cli)? { c.set(info, "user", fgp_user(c, cli)?)? }
+        c.set(out, "cli", info)?
+    }
+    out
+}
+
+pub fn glp_session(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let requested = c.arg(2)
+    let active = c.arg(3)
+    let token = c.arg(4)
+    let user = c.arg(5)
+    if !core.napi.js_truthy(c.env, token)? {
+        let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string("GitLab is not connected")?])?
+        c.set(error, "status", c.number(401.0)?)?
+        c.set(error, "sourceControlAccountUnavailable", c.boolean(true))?
+        if core.napi.js_truthy(c.env, requested)? { c.set(error, "sourceControlIdentity", fgp_identity(c, requested)?)? }
+        core.napi.js_throw(c.env, error)?
+    }
+    let id = requested
+    let revision = c.null()
+    let provider = c.string("")?
+    let kind = "cli"
+    if git_present(c, active)? {
+        if !core.napi.js_truthy(c.env, id)? { id = c.get(active, "id")? }
+        revision = c.get(active, "credentialRevision")?
+        provider = c.get(active, "providerUserId")?
+        if !git_present(c, revision)? { revision = c.null() }
+        if !git_present(c, provider)? { provider = c.string("")? }
+        kind = if forge_word(c, active, "source")? == "pat" { "pat" } else { "oauth" }
+    } else if git_present(c, user)? {
+        revision = c.number(1.0)?
+        provider = fgp_cli_id(c, user, false)?
+    }
+    let session = c.object()?
+    c.set(session, "instance", c.arg(1))?
+    c.set(session, "accountId", id)?
+    c.set(session, "credentialRevision", revision)?
+    c.set(session, "providerUserId", provider)?
+    c.set(session, "secretKind", c.string(kind)?)?
+    c.set(session, "persisted", c.boolean(git_present(c, active)?))?
+    let _ = c.method(c.arg(6), "set", [fg_freeze(c, session)?, token])?
+    session
+}

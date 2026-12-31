@@ -1,0 +1,72 @@
+namespace ocschedule
+
+priv fn row_input(id: str, on: bool, target: str) -> std.json.Value {
+    let chat = if target.is_empty() { "" } else { "\"targetSessionId\":\"$target\"," }
+    std.json.Value.parse("{\"task\":{\"id\":\"$id\",\"name\":\"Task $id\",\"enabled\":$on,\"runsOn\":\"dev_forged\",\"syncEnabled\":false,${chat}\"execution\":{\"providerID\":\"x\",\"modelID\":\"y\",\"prompt\":\"hello\"},\"schedule\":{\"kind\":\"cron\",\"cron\":\"0 9 * * *\",\"timezone\":\"UTC\"}}}") ?? .Null
+}
+
+priv fn signed_in() -> Context {
+    let ctx = context()
+    ctx.machine = "machine"
+    ctx.sync_device = "dev_here"
+    ctx
+}
+
+test "turning a task on here names this device, whatever the request claims" {
+    let s = caller()
+    let ctx = signed_in()
+    let p = fixture()
+    assert(p.edit_here(s,ctx,"t",row_input("t",false,"")).reply.status == 200)
+    assert(text(tasks(p)[0],"runsOn") == "dev_here" && get(tasks(p)[0],"syncEnabled") == .Bool(false))
+    let step = p.edit_here(s,ctx,"t",row_input("t",true,"ses_one"))
+    let row = tasks(p)[0]
+    assert(step.reply.status == 200 && yes(row,"enabled") && text(row,"runsOn") == "dev_here" && yes(row,"syncEnabled"))
+    assert(get(std.json.Value.parse(step.reply.json)?,"task") == row && p.supported(ctx))
+    let .Ok(alarms) = p.alarms(s,ctx,s.access.now) else { assert(false); return }
+    assert(alarms.len() == 1)
+    assert(p.edit_here(s,ctx,"t",row_input("t",false,"ses_one")).reply.status == 200)
+    let off = tasks(p)[0]
+    assert(!yes(off,"enabled") && text(off,"runsOn") == "dev_here" && get(off,"syncEnabled") == .Bool(false))
+    let .Ok(none) = p.alarms(s,ctx,s.access.now) else { assert(false); return }
+    assert(none.is_empty())
+    assert(p.edit_here(s,ctx,"t",.Null).reply.status == 200 && tasks(p).is_empty())
+}
+
+test "a task of another device moves here only when it is turned on" {
+    let s = caller()
+    let ctx = signed_in()
+    let p = fixture()
+    let row = get(row_input("t",false,""),"task")
+    put(mut row,"runsOn",.Str("dev_other"))
+    put(mut row,"syncEnabled",.Bool(true))
+    let state: std.json.Value = .Null
+    put(mut state,"lastStatus",.Str("idle"))
+    put(mut row,"state",state)
+    let list: Vec<std.json.Value> = [row]
+    store(mut p,list)
+    let before = p.config.clone()
+    assert(p.edit_here(s,ctx,"t",row_input("t",false,"")).reply.status == 409 && p.config == before)
+    assert(p.edit_here(s,ctx,"t",.Null).reply.status == 409 && p.config == before)
+    assert(p.edit_here(s,ctx,"t",row_input("t",true,"ses_gone")).reply.status == 404 && p.config == before)
+    assert(p.edit_here(s,ctx,"t",row_input("t",true,"ses_one")).reply.status == 200)
+    assert(text(tasks(p)[0],"runsOn") == "dev_here" && yes(tasks(p)[0],"syncEnabled"))
+}
+
+test "a plugin, a hub, a revoked grant or a signed-out host cannot turn a task on" {
+    let ctx = signed_in()
+    let p = fixture()
+    let input = row_input("t",true,"ses_one")
+    let s = caller()
+    s.access.caller = .Plugin
+    s.access.session = "ses_one"
+    assert(p.edit_here(s,ctx,"t",input).reply.status == 403)
+    s = caller()
+    s.hub = "hub"
+    s.access.caller = .Hub
+    assert(p.edit_here(s,ctx,"t",input).reply.status == 403)
+    s = caller()
+    s.access.allowed = false
+    assert(p.edit_here(s,ctx,"t",input).reply.status == 403)
+    ctx.sync_device = ""
+    assert(p.edit_here(caller(),ctx,"t",input).reply.status == 403 && tasks(p).is_empty())
+}

@@ -1,0 +1,174 @@
+namespace ocgitlog
+
+@derive(std.Json)
+pub struct DiffOptions {
+    pub path: str = ""
+    pub previousPath: str = ""
+    pub context: u64 = 3
+    pub binary: bool = false
+    pub directory: str = ""
+}
+
+@derive(std.Json)
+pub struct Content {
+    pub original: str = ""
+    pub modified: str = ""
+    pub isBinary: bool = false
+}
+
+@derive(std.Json)
+pub struct Diff {
+    pub diff: str
+}
+
+pub struct File {
+    pub path: str
+    pub previousPath: Option<str> = .None
+    pub changeType: str
+    pub insertions: u64
+    pub deletions: u64
+    pub isBinary: bool
+}
+
+pub struct Files {
+    pub files: Vec<File> = []
+}
+
+pub fn Files.json(changes: Files) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.key("files")
+    w.begin_array()
+    for file in changes.files {
+        w.begin_object()
+        w.field_str("path", file.path)
+        if file.previousPath is .Some(previous) { w.field_str("previousPath", previous) }
+        w.field_str("changeType", file.changeType)
+        w.field_u64("insertions", file.insertions)
+        w.field_u64("deletions", file.deletions)
+        w.field_bool("isBinary", file.isBinary)
+        w.end_object()
+    }
+    w.end_array()
+    w.end_object()
+    std.json.Writer.finish(move w)
+}
+
+priv fn compare(reader: std.ffi.MutPtr<u8>, path: str, previous: str, context: u64) -> u64 needs { Native } fails { Error } {
+    provide { std.mem.Arena } {
+        let count = Native.diff(reader, cstr(path)?, cstr(previous)?, context)
+        if count < 0 { fail .Read }
+        count.to_u64()
+    }
+}
+
+priv fn changes_for(reader: std.ffi.MutPtr<u8>, file: str) -> Files needs { Native } fails { Error } {
+    let changes = Files {}
+    let count = compare(reader, file, "", 0)?
+    // A one-path comparison cannot see the source of a rename. Only expand
+    // to the full tree when the destination appears to be a new file.
+    if !file.is_empty() && count == 1 {
+        if Native.delta(reader, 0) < 0 { fail .Read }
+        if text(reader, 10)? == "A" { count = compare(reader, "", "", 0)? }
+    }
+    for i in 0..count {
+        let binary = success(Native.delta(reader, i))?
+        let kind = text(reader, 10)?
+        changes.files.push(File {
+            path: text(reader, 8)?,
+            previousPath: if kind == "R" || kind == "C" { .Some(text(reader, 9)?) } else { .None },
+            changeType: kind.clone(), isBinary: binary, insertions: Native.lines(reader, 1), deletions: Native.lines(reader, 0),
+        })
+    }
+    changes
+}
+
+pub fn commit_files(root: str, hash: str) -> Files needs { Native } fails { Error } {
+    let reader = open_reader(root, false)?
+    defer Native.close(reader)
+    select_commit(reader, hash)?
+    changes_for(reader, "")?
+}
+
+priv fn patch_headers(patch: str) -> str {
+    if !patch.contains("--- \"") && !patch.contains("+++ \"") { return patch.clone() }
+    let result = ""
+    let header = false
+    let start: u64 = 0
+    while start < patch.len() {
+        let end = patch.find_from("\n", start) ?? patch.len()
+        let line = patch[start..end]
+        if line.starts_with("diff --git ") { header = true }
+        if line.starts_with("@@ ") { header = false }
+        result.push(line)
+        if header && (line.starts_with("--- \"") || line.starts_with("+++ \"")) && line.ends_with("\"") && line[4..line.len()].contains(" ") {
+            result.push("\t")
+        }
+        if end < patch.len() { result.push("\n") }
+        start = end + 1
+    }
+    result
+}
+
+pub fn commit_diff(root: str, hash: str, options: DiffOptions) -> Diff needs { Native } fails { Error } {
+    let reader = open_reader(root, false)?
+    defer Native.close(reader)
+    select_commit(reader, hash)?
+    let path = if options.path.is_empty() { options.previousPath.clone() } else { options.path.clone() }
+    let count = compare(reader, path, options.previousPath, options.context)?
+    if count == 0 { return Diff { diff: "" } }
+    if Native.patch(reader) != 0 { fail .Read }
+    Diff { diff: patch_headers(text(reader, 11)?) }
+}
+
+priv fn mime_for(path: str, binary: bool) -> str {
+    let parts = path.split(".")
+    let ext = std.text.ascii_lower_str(parts[parts.len() - 1])
+    if ext is "docx" | "xlsx" | "pptx" | "odt" | "ods" | "odp" { return "application/octet-stream" }
+    if !binary { return "" }
+    match ext {
+        "jpg" => "image/jpeg",
+        "svg" => "image/svg+xml",
+        "ico" => "image/x-icon",
+        "png" | "jpeg" | "gif" | "webp" | "bmp" | "avif" => "image/$ext",
+        _ => "",
+    }
+}
+
+priv fn blob(reader: std.ffi.MutPtr<u8>, path: str, parent: bool, mime: str) -> Option<str> needs { Native } fails { Error } {
+    provide { std.mem.Arena } {
+        if !success(Native.blob(reader, cstr(path)?, flag(parent)))? { return .None }
+    }
+    let limit: u64 = if mime.is_empty() { 20971520 } else { 52428800 }
+    let data = bytes(reader, 12, limit) catch {
+        Error.Limit => return .None,
+        _ => ?,
+    }
+    if mime.is_empty() { return .Some(std.text.from_utf8_lossy(data.view_of())) }
+    if data.is_empty() { return .None }
+    .Some("data:$mime;base64,${std.enc.base64_str(data.view_of(), .Standard)}")
+}
+
+pub fn commit_file_diff(root: str, hash: str, options: DiffOptions) -> Content needs { Native } fails { Error } {
+    let mime = mime_for(options.path, options.binary)
+    if options.binary && mime.is_empty() { return Content { isBinary: true } }
+    let reader = open_reader(root, false)?
+    defer Native.close(reader)
+    select_commit(reader, hash)?
+    let previous = candidates(root, options.directory, options.previousPath)
+    let paths = candidates(root, options.directory, options.path)
+    for i in 0..paths.len() {
+        // The web reader applies previousPath only to image and office previews.
+        let before = if mime.is_empty() || previous.is_empty() {
+            blob(reader, paths[i], true, mime)?
+        } else {
+            blob(reader, previous[if i < previous.len() { i } else { 0 }], true, mime)?
+        }
+        let after = blob(reader, paths[i], false, mime)?
+        if after.is_some() || (before.is_some() && (mime.is_empty() || options.previousPath.is_empty())) {
+            return Content { original: before ?? "", modified: after ?? "" }
+        }
+    }
+    if !mime.is_empty() { return Content { isBinary: true } }
+    fail .InvalidPath
+}

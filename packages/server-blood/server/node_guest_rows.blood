@@ -1,0 +1,605 @@
+namespace server
+
+// A machine's extension list is data from another computer. Each row is rebuilt
+// field by field with the limits of the SDK's schemas. A row without its basic
+// fields is dropped alone, a rule that no manifest could declare only leaves
+// its row, and everything else the machine said stays behind.
+
+priv fn node_guest_text(text: str, limit: u64) -> bool { !text.is_empty() && action_units(text) <= limit }
+
+priv fn node_guest_mime(kind: str) -> bool {
+    let parts = kind.split("/")
+    if parts.len() != 2 { return false }
+    for part in parts { if part.is_empty() || part.len() > 64 || !release_word(part, ".+-") { return false } }
+    true
+}
+
+// A file of the package, never one of the machine's own routes under the same
+// address: those have no file extension.
+priv fn node_guest_path(path: str) -> bool {
+    let parts = path.split("/")
+    if parts.len() > 17 { return false }
+    for i in 0..parts.len() {
+        let part = parts[i]
+        if part.is_empty() || part.starts_with(".") || !release_word(part, "_.@-") { return false }
+    }
+    let name = parts[parts.len() - 1].split(".")
+    if name.len() < 2 { return false }
+    let kind = name[name.len() - 1]
+    !kind.is_empty() && kind.len() <= 8 && release_word(kind, "")
+}
+
+// isSafeAssetPath of the SDK.
+priv fn node_guest_asset(path: str) -> bool {
+    if path.is_empty() || !release_word(path[0..1], "") || !release_word(path, "._/-") { return false }
+    for part in path.split("/") { if part.is_empty() || part == "." || part == ".." { return false } }
+    true
+}
+
+priv fn node_guest_icon(icon: str) -> bool {
+    let first = if icon.is_empty() { return false } else { icon.byte(0) }
+    if first >= 'a' && first <= 'z' && release_word(icon, "-") && std.text.ascii_lower_str(icon) == icon { return true }
+    node_guest_asset(icon) && std.text.ascii_lower_str(icon).ends_with(".svg")
+}
+
+priv fn node_guest_key(key: str) -> bool {
+    !key.is_empty() && key.len() <= 128 && release_word(key[0..1], "") && release_word(key, "._-")
+}
+
+// Absent is fine, a wrong value is not.
+priv fn node_guest_flag(value: std.json.Value, key: str) -> bool {
+    value.get_view(key) is .Some(flag) && !flag.is_bool()
+}
+
+// A trimmed optional string. The outer None refuses the whole entry.
+priv fn node_guest_words(mut out: std.json.ObjectBuilder, value: std.json.Value, key: str, limit: u64, required: bool = false) -> bool {
+    let .Some(raw) = value.get_view(key) else { return !required }
+    let text = (raw.as_str() ?? return false).trim()
+    if !node_guest_text(text, limit) { return false }
+    out.push(key, .Str(text))
+    true
+}
+
+priv fn node_guest_choice(mut out: std.json.ObjectBuilder, value: std.json.Value, key: str, allowed: Vec<str>, required: bool = false) -> bool {
+    let .Some(raw) = value.get_view(key) else { return !required }
+    let text = raw.as_str() ?? return false
+    if !allowed.contains(text) { return false }
+    out.push(key, .Str(text.clone()))
+    true
+}
+
+priv fn node_guest_strings(value: std.json.Value, limit: u64, each: u64) -> Option<std.json.Value> {
+    if !value.is_array() || value.len() > limit { return .None }
+    let out: Vec<std.json.Value> = []
+    for i in 0..value.len() {
+        let text = (value.at(i) ?? return .None).as_str()?
+        if action_units(text) > each { return .None }
+        out.push(.Str(text))
+    }
+    .Some(queue_list(out))
+}
+
+priv fn node_guest_actions(value: std.json.Value) -> Option<std.json.Value> {
+    if !value.is_array() || value.len() == 0 || value.len() > 8 { return .None }
+    let seen = Set.new<str>()
+    let out: Vec<std.json.Value> = []
+    for i in 0..value.len() {
+        let row = value.at(i) ?? return .None
+        let item = std.json.object()
+        let id = field_text(row, "id").trim()
+        let place = field_text(row, "where")
+        if !action_name(id) || !seen.insert(id.clone()) { return .None }
+        item.push("id", .Str(id))
+        if !node_guest_words(mut item, row, "label", 40, true) { return .None }
+        if row.get_view("icon") is .Some(raw) {
+            let icon = (raw.as_str() ?? return .None).trim()
+            if !node_guest_icon(icon) { return .None }
+            item.push("icon", .Str(icon))
+        }
+        if !node_guest_choice(mut item, row, "where", ["message", "session", "selection", "file", "diff"], true) ||
+            !node_guest_choice(mut item, row, "mode", ["open", "background"]) ||
+            !node_guest_choice(mut item, row, "display", ["label", "icon", "both"]) { return .None }
+        if row.get_view("display").is_some() && place != "selection" { return .None }
+        if row.get_view("roles") is .Some(roles) {
+            if place != "message" || !roles.is_array() || roles.len() == 0 || roles.len() > 2 { return .None }
+            for n in 0..roles.len() { let role = (roles.at(n) ?? return .None).as_str()?; if role != "user" && role != "assistant" { return .None } }
+            item.push("roles", roles.to_owned())
+        }
+        if row.get_view("payload") is .Some(payload) {
+            if place != "session" || !payload.is_array() || payload.len() > 1 { return .None }
+            if payload.len() == 1 && (payload.at(0) ?? return .None).as_str() != .Some("messages") { return .None }
+            item.push("payload", payload.to_owned())
+        }
+        out.push(item.finish())
+    }
+    .Some(queue_list(out))
+}
+
+priv fn node_guest_commands(value: std.json.Value) -> Option<std.json.Value> {
+    if !value.is_array() || value.len() == 0 || value.len() > 8 { return .None }
+    let seen = Set.new<str>()
+    let out: Vec<std.json.Value> = []
+    for i in 0..value.len() {
+        let row = value.at(i) ?? return .None
+        let item = std.json.object()
+        let name = field_text(row, "name").trim()
+        if !action_name(name) || name.len() > 24 || !seen.insert(name.clone()) { return .None }
+        item.push("name", .Str(name))
+        if !node_guest_words(mut item, row, "description", 80) { return .None }
+        out.push(item.finish())
+    }
+    .Some(queue_list(out))
+}
+
+priv struct GuestHole {
+    priv start: u64,
+    priv end: u64,
+    priv root: str,
+    priv path: str,
+}
+
+// {output.path} and its siblings, as guestToolPlaceholderPattern finds them.
+priv fn node_guest_holes(template: str) -> Vec<GuestHole> {
+    let out: Vec<GuestHole> = []
+    let at: u64 = 0
+    while at < template.len() {
+        let start = template.find_from("{", at) ?? break
+        let end = template.find_from("}", start) ?? break
+        at = start + 1
+        let parts = template[start + 1..end].clone().split(".")
+        let root = parts[0].clone()
+        if root != "input" && root != "output" && root != "metadata" && root != "settings" { continue }
+        let valid = true
+        for i in 1..parts.len() { if parts[i].is_empty() || !release_word(parts[i], "_-") { valid = false } }
+        if !valid { continue }
+        let from = std.num.min(end, start + root.len() + 2)
+        out.push(GuestHole { start, end: end + 1, root, path: template[from..end].clone() })
+        at = end + 1
+    }
+    out
+}
+
+priv fn node_guest_template(mut out: std.json.ObjectBuilder, value: std.json.Value, key: str, required: bool = false) -> bool {
+    let .Some(raw) = value.get_view(key) else { return !required }
+    let text = (raw.as_str() ?? return false).trim()
+    let holes = node_guest_holes(text)
+    if !node_guest_text(text, 200) || holes.is_empty() { return false }
+    for hole in holes { if hole.root != "output" { return false } }
+    out.push(key, .Str(text))
+    true
+}
+
+// A card link is one placeholder, or an https address whose placeholders can
+// change neither the scheme nor a part of a host name.
+priv fn node_guest_link_template(text: str) -> bool {
+    let holes = node_guest_holes(text)
+    if !node_guest_text(text, 200) { return false }
+    let output = false
+    let plain = ""
+    let at: u64 = 0
+    for hole in holes {
+        if hole.root == "input" || hole.root == "metadata" { return false }
+        if hole.root == "settings" && !(node_guest_icon(hole.path) && !hole.path.contains(".")) { return false }
+        if hole.root == "output" { output = true }
+        plain.push(text[at..hole.start])
+        plain.push("x")
+        at = hole.end
+    }
+    if !output { return false }
+    if holes.len() == 1 && holes[0].start == 0 && holes[0].end == text.len() { return true }
+    plain.push(text[at..text.len()])
+    if !plain.starts_with("https://") || !text.starts_with("https://") { return false }
+    let stop = text.len()
+    for mark in ["/", "?", "#", "\\"] { stop = std.num.min(stop, text.find_from(mark, 8) ?? stop) }
+    if text[8..stop].contains("@") { return false }
+    let parsed = http.parse_url(plain) ?? return false
+    if parsed.host.is_empty() { return false }
+    for hole in holes {
+        if hole.start >= stop { continue }
+        if (hole.start > 8 && text.byte(hole.start - 1) != '.') || (hole.end < stop && text.byte(hole.end) != '.') { return false }
+    }
+    true
+}
+
+priv fn node_guest_tones(value: std.json.Value) -> bool {
+    let .Object { keys, values } = value else { return false }
+    if keys.len() > 16 { return false }
+    for i in 0..keys.len() { if !node_guest_text(keys.get(i), 64) || !presentation_tone(values.get(i)) { return false } }
+    true
+}
+
+priv fn node_guest_card(value: std.json.Value) -> Option<std.json.Value> {
+    if !wait_fields(value, ["label", "title", "status", "fields", "link", "open"]) { return .None }
+    let out = std.json.object()
+    if !node_guest_template(mut out, value, "label") || !node_guest_template(mut out, value, "title") { return .None }
+    if value.get_view("status") is .Some(status) {
+        let item = std.json.object()
+        if !wait_fields(status, ["value", "tones"]) || !node_guest_template(mut item, status, "value", true) { return .None }
+        if status.get_view("tones") is .Some(tones) {
+            if !node_guest_tones(tones) { return .None }
+            item.push("tones", tones.to_owned())
+        }
+        out.push("status", item.finish())
+    }
+    if value.get_view("fields") is .Some(fields) {
+        if !fields.is_array() || fields.len() == 0 || fields.len() > 8 { return .None }
+        let rows: Vec<std.json.Value> = []
+        for i in 0..fields.len() {
+            let field = fields.at(i) ?? return .None
+            let item = std.json.object()
+            if !wait_fields(field, ["label", "value"]) || !node_guest_words(mut item, field, "label", 40, true) ||
+                !node_guest_template(mut item, field, "value", true) { return .None }
+            rows.push(item.finish())
+        }
+        out.push("fields", queue_list(rows))
+    }
+    if value.get_view("link") is .Some(link) {
+        let item = std.json.object()
+        let url = field_text(link, "url").trim()
+        if !wait_fields(link, ["label", "url"]) || !node_guest_words(mut item, link, "label", 40, true) || !node_guest_link_template(url) { return .None }
+        item.push("url", .Str(url))
+        out.push("link", item.finish())
+    }
+    if value.get_view("open") is .Some(open) {
+        let item = std.json.object()
+        if !wait_fields(open, ["label", "item"]) || !node_guest_words(mut item, open, "label", 40, true) ||
+            !node_guest_template(mut item, open, "item", true) { return .None }
+        out.push("open", item.finish())
+    }
+    for key in ["label", "title", "status", "fields"] { if value.get_view(key).is_some() { return .Some(out.finish()) } }
+    .None
+}
+
+priv fn node_guest_tools(value: std.json.Value) -> Option<std.json.Value> {
+    if !value.is_array() || value.len() == 0 || value.len() > 16 { return .None }
+    let out: Vec<std.json.Value> = []
+    for i in 0..value.len() {
+        let row = value.at(i) ?? return .None
+        let item = std.json.object()
+        let pattern = field_text(row, "match").trim()
+        let base = if pattern.ends_with("*") { pattern[0..pattern.len() - 1].clone() } else { pattern.clone() }
+        if base.is_empty() || pattern.len() > 128 || !release_word(base, "_.:-") { return .None }
+        item.push("match", .Str(pattern))
+        if !node_guest_words(mut item, row, "name", 40) || !node_guest_words(mut item, row, "title", 200) ||
+            !node_guest_words(mut item, row, "subtitle", 200) { return .None }
+        if row.get_view("icon") is .Some(raw) {
+            let icon = (raw.as_str() ?? return .None).trim()
+            if !node_guest_icon(icon) { return .None }
+            item.push("icon", .Str(icon))
+        }
+        if row.get_view("inputCode") is .Some(code) {
+            let field = queue_value(code, "field").as_str() ?? return .None
+            let part = std.json.object()
+            if !wait_fields(code, ["field", "language"]) || !node_guest_text(field, 128) || field.trim().is_empty() || field == "__proto__" { return .None }
+            part.push("field", .Str(field))
+            if !node_guest_words(mut part, code, "language", 32, true) { return .None }
+            item.push("inputCode", part.finish())
+        }
+        if node_guest_flag(row, "hideInputPreview") { return .None }
+        if row.get_view("hideInputPreview") is .Some(hide) { item.push("hideInputPreview", hide.to_owned()) }
+        let output = field_text(row, "output")
+        if !node_guest_choice(mut item, row, "output", ["auto", "text", "json", "markdown", "code", "table", "card"]) ||
+            !node_guest_words(mut item, row, "language", 32) { return .None }
+        if (row.get_view("language").is_some() && output != "code") || (output == "table") != row.get_view("columns").is_some() ||
+            (output == "card") != row.get_view("card").is_some() { return .None }
+        if row.get_view("columns") is .Some(columns) {
+            if !columns.is_array() || columns.len() == 0 || columns.len() > 16 { return .None }
+            let names: Vec<std.json.Value> = []
+            for n in 0..columns.len() {
+                let name = (columns.at(n) ?? return .None).as_str()?.trim()
+                if !node_guest_text(name, 64) { return .None }
+                names.push(.Str(name))
+            }
+            item.push("columns", queue_list(names))
+        }
+        if row.get_view("card") is .Some(card) { item.push("card", node_guest_card(card.to_owned())?) }
+        out.push(item.finish())
+    }
+    .Some(queue_list(out))
+}
+
+priv fn node_guest_settings(value: std.json.Value) -> Option<std.json.Value> {
+    let .Object { keys, values } = value else { return .None }
+    for i in 0..keys.len() {
+        if !action_name(keys.get(i)) || !node_guest_text(values.get(i).as_str()?, 2000) { return .None }
+    }
+    .Some(value.clone())
+}
+
+priv fn node_guest_logos(value: std.json.Value) -> Option<std.json.Value> {
+    let .Object { keys, values } = value else { return .None }
+    if keys.len() == 0 || keys.len() > 256 { return .None }
+    let out = std.json.object()
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        let path = values.get(i).as_str()?.trim()
+        let name = std.text.ascii_lower_str(path)
+        if key.len() > 64 || !node_guest_key(key) || std.text.ascii_lower_str(key) != key || !node_guest_asset(path) ||
+            !(name.ends_with(".svg") || name.ends_with(".png")) { return .None }
+        out.push(key, .Str(path))
+    }
+    .Some(out.finish())
+}
+
+priv fn node_guest_images(value: std.json.Value) -> Option<Vec<str>> {
+    let .Object { keys, values } = value else { return .None }
+    if keys.len() > 256 { return .None }
+    let names: Vec<str> = []
+    for i in 0..keys.len() {
+        let path = values.get(i).as_str()?
+        if !node_guest_key(keys.get(i)) || path.len() > 500 || !node_guest_asset(path) || path.split("/").len() > 17 ||
+            path.contains("/.") || !std.text.ascii_lower_str(path).ends_with(".png") { return .None }
+        names.push(keys.get(i).clone())
+    }
+    .Some(names)
+}
+
+priv fn node_guest_packs(value: std.json.Value) -> Option<std.json.Value> {
+    if !value.is_array() || value.len() == 0 || value.len() > 8 { return .None }
+    let seen = Set.new<str>()
+    let out: Vec<std.json.Value> = []
+    for i in 0..value.len() {
+        let row = value.at(i) ?? return .None
+        let item = std.json.object()
+        let id = queue_value(row, "id").as_str()?
+        if !node_guest_key(id) || !seen.insert(id.clone()) || node_guest_flag(row, "tint") { return .None }
+        item.push("id", .Str(id))
+        if !node_guest_words(mut item, row, "name", 128, true) { return .None }
+        if row.get_view("tint") is .Some(tint) { item.push("tint", tint.to_owned()) }
+        let icons = queue_value(row, "icons")
+        let names = node_guest_images(icons)?
+        if names.is_empty() { return .None }
+        item.push("icons", icons)
+        if row.get_view("details") is .Some(details) {
+            for name in node_guest_images(details.to_owned())? { if !names.contains(name) { return .None } }
+            item.push("details", details.to_owned())
+        }
+        out.push(item.finish())
+    }
+    .Some(queue_list(out))
+}
+
+priv fn node_guest_arg(name: str) -> bool {
+    !name.is_empty() && name.len() <= 32 && name.byte(0) >= 'a' && name.byte(0) <= 'z' && release_word(name, "")
+}
+
+priv fn node_guest_json_args(value: std.json.Value, args: Vec<str>) -> Option<std.json.Value> {
+    if !value.is_array() || value.len() > 8 { return .None }
+    let seen = Set.new<str>()
+    let out: Vec<std.json.Value> = []
+    for i in 0..value.len() {
+        let name = (value.at(i) ?? return .None).as_str()?.trim()
+        if !node_guest_arg(name) || !seen.insert(name.clone()) || !args.contains(name) { return .None }
+        out.push(.Str(name))
+    }
+    .Some(queue_list(out))
+}
+
+priv fn node_guest_blocks(value: std.json.Value) -> Option<std.json.Value> {
+    if !value.is_array() || value.len() > 4 { return .None }
+    let out: Vec<std.json.Value> = []
+    for i in 0..value.len() {
+        let row = value.at(i) ?? return .None
+        let item = std.json.object()
+        let name = queue_value(row, "name").as_str()?
+        let text = queue_value(row, "description").as_str()?
+        let entry = queue_value(row, "entry").as_str()?
+        let args = std.json.decode<Vec<str>>(queue_value(row, "args").encode()) ?? return .None
+        if !widget_name(name) || !node_guest_text(text, 120) || entry.len() > 500 || !node_guest_path(entry) || args.len() > 8 { return .None }
+        for arg in args { if !node_guest_arg(arg) { return .None } }
+        item.push("name", .Str(name))
+        item.push("description", .Str(text))
+        item.push("args", queue_value(row, "args"))
+        // A bad declaration of JSON arguments leaves the block with text ones.
+        if row.get_view("jsonArgs") is .Some(names) {
+            if node_guest_json_args(names.to_owned(), args) is .Some(kept) { item.push("jsonArgs", kept.clone()) }
+        }
+        item.push("entry", .Str(entry))
+        if row.get_view("height") is .Some(raw) {
+            let height = raw.as_u64()?
+            if height == 0 || height > 960 { return .None }
+            item.push("height", raw.to_owned())
+        }
+        if node_guest_flag(row, "answers") { return .None }
+        if row.get_view("answers") is .Some(answers) { item.push("answers", answers.to_owned()) }
+        out.push(item.finish())
+    }
+    .Some(queue_list(out))
+}
+
+priv struct GuestUrls {
+    priv origin: str,
+    priv kind: str,
+    priv group: str,
+    priv paths: Vec<str>,
+}
+
+// No expression a machine wrote runs in the window. Its compiled patterns are
+// read back to the templates of a manifest, and only those are compiled again.
+priv fn node_guest_urls(value: std.json.Value) -> Option<GuestUrls> {
+    let source = queue_value(value, "identifierPattern").as_str()?
+    let origin = queue_value(value, "origin").as_str()?.trim()
+    if !widget_origin(origin) { return .None }
+    let kind = ""
+    for name in ["key-number", "number", "short-code"] {
+        let whole = "^${widget_group(name)?}"
+        whole.push(r"$")
+        if whole == source { kind = name.clone() }
+    }
+    let group = widget_group(kind)?
+    let patterns = queue_value(value, "patterns")
+    if !patterns.is_array() || patterns.len() == 0 || patterns.len() > 8 { return .None }
+    let paths: Vec<str> = []
+    let segment = "[^/]{1,256}"
+    for i in 0..patterns.len() {
+        let row = patterns.at(i) ?? return .None
+        let path = queue_value(row, "path").as_str()?
+        let template = "/"
+        if path != r"^/$" {
+            let tail = r"(?:/|$)"
+            let start: u64 = if path.starts_with("^") { 1 } else { 0 }
+            let end = if path.ends_with(tail) && path.len() >= start + tail.len() { path.len() - tail.len() } else { path.len() }
+            template = path[start..end].clone().replace("/$segment(?:/$segment){0,19}", "/{segments+}").replace("/$segment", "/{segment}")
+                .replace("/($group)", "/{id}").replace("\\.", ".")
+        }
+        if row.get_view("query") is .Some(query) { template.push("?${queue_value(query, "name").as_str()?}={id}") }
+        let _ = widget_pattern(template, group)?
+        if paths.contains(template) { return .None }
+        paths.push(template)
+    }
+    .Some(GuestUrls { origin, kind, group, paths })
+}
+
+priv fn node_guest_links(value: std.json.Value) -> Option<std.json.Value> {
+    // A link with the action "attach" would write in the chat of this window.
+    if field_text(value, "action") != "open" { return .None }
+    let keys = queue_value(value, "keys")
+    if !keys.is_array() || keys.len() > 8 { return .None }
+    let seen = Set.new<str>()
+    let names: Vec<std.json.Value> = []
+    for i in 0..keys.len() {
+        let key = (keys.at(i) ?? return .None).as_str()?.trim()
+        if key.is_empty() || key.len() > 32 || key.byte(0) < 'A' || key.byte(0) > 'Z' || !release_word(key, "_") ||
+            std.text.ascii_upper_str(key) != key || !seen.insert(key.clone()) { return .None }
+        names.push(.Str(key))
+    }
+    let out = std.json.object()
+    out.push("action", .Str("open"))
+    out.push("keys", queue_list(names))
+    let raw = value.get_view("urls") ?? return .None
+    if raw.is_null() {
+        if names.is_empty() { return .None }
+        out.push("urls", .Null)
+        return .Some(out.finish())
+    }
+    let urls = node_guest_urls(raw.to_owned())?
+    let item = std.json.object()
+    let first: std.json.Value = .Null
+    let patterns: Vec<std.json.Value> = []
+    for path in urls.paths {
+        patterns.push(widget_pattern(path, urls.group)?)
+        if first.is_null() && !path.contains("{segment") && !urls.origin.starts_with("https://*.") { first = .Str(path.clone()) }
+    }
+    let whole = "^${urls.group}"
+    whole.push(r"$")
+    item.push("origin", .Str(urls.origin.clone()))
+    item.push("identifierPattern", .Str(whole))
+    item.push("patterns", queue_list(patterns))
+    item.push("itemTemplate", first)
+    out.push("urls", item.finish())
+    .Some(out.finish())
+}
+
+// The manifest check of this server refuses block actions in a template. The
+// SDK allows them, so check each one here and leave a plain action for the rest.
+priv fn node_guest_block_action(action: std.json.Value) -> Option<std.json.Value> {
+    let .Some(block) = action.get_view("block") else { return .Some(action.clone()) }
+    let args = queue_value(block, "args")
+    let plain = std.json.object()
+    if args is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let text = values.get(i).as_str()?
+            if !text.is_empty() && !widget_text(text, 2048, true) { return .None }
+            plain.push(keys.get(i), .Str("x"))
+        }
+    } else if block.get_view("args").is_some() { return .None }
+    let checked = squad_fields([("block", fork_replace(block.to_owned(), "args", plain.finish()))])
+    if action.len() != 1 || !widget_action(checked, false) { return .None }
+    .Some(squad_fields([("service", squad_fields([("path", .Str("/"))]))]))
+}
+
+priv fn node_guest_plain_widget(widget: std.json.Value) -> Option<std.json.Value> {
+    if !widget.is_object() { return .None }
+    let out = widget.clone()
+    if widget.get_view("action") is .Some(action) { out = fork_replace(out, "action", node_guest_block_action(action.to_owned())?) }
+    let parts = queue_value(widget, "parts")
+    let rows: Vec<std.json.Value> = []
+    for i in 0..parts.len() {
+        let part = parts.at(i) ?? return .None
+        if part.get_view("button") is .Some(button) && button.get_view("action") is .Some(action) {
+            part = fork_replace(part, "button", fork_replace(button.to_owned(), "action", node_guest_block_action(action.to_owned())?))
+        }
+        rows.push(part)
+    }
+    .Some(if parts.is_array() { fork_replace(out, "parts", queue_list(rows)) } else { out })
+}
+
+priv fn node_guest_widgets(value: std.json.Value) -> Option<std.json.Value> {
+    if !value.is_array() || value.len() > 8 { return .None }
+    let out: Vec<std.json.Value> = []
+    for i in 0..value.len() {
+        let row = value.at(i) ?? return .None
+        let urls = node_guest_urls(queue_value(row, "urls"))?
+        let widget = row.get("widget") ?? return .None
+        let content = queue_value(row, "content").as_bool()?
+        let links = squad_fields([("origin", .Str(urls.origin.clone())), ("identifier", .Str(urls.kind.clone())),
+            ("item", std.json.Value.parse(std.json.encode(urls.paths)) ?? return .None)])
+        let item = std.json.object()
+        for key in ["name", "description", "args"] { item.push(key, queue_value(row, key)) }
+        item.push("triggers", squad_fields([("urls", links)]))
+        if !widget.is_null() { item.push("widget", node_guest_plain_widget(widget)?) }
+        // The path of the content stays on the machine that answers it.
+        if content { item.push("content", squad_fields([("path", .Str("/"))])) }
+        let shown = widget_projection(widget_declarations(queue_list([item.finish()]))?, false).at(0) ?? return .None
+        out.push(fork_replace(shown, "widget", widget))
+    }
+    .Some(queue_list(out))
+}
+
+priv fn node_guest_caps(value: std.json.Value) -> Option<std.json.Value> {
+    let out = std.json.object()
+    for key in ["requested", "granted"] {
+        let list = queue_value(value, key)
+        for i in 0..list.len() { if ((list.at(i) ?? return .None).as_str() ?? "").is_empty() { return .None } }
+        out.push(key, node_guest_strings(list, 64, 200)?)
+    }
+    .Some(out.finish())
+}
+
+priv fn node_guest_row(row: std.json.Value) -> Option<std.json.Value> {
+    let out = std.json.object()
+    let id = queue_value(row, "id").as_str()?
+    if !action_name(id) || !answer_unique(row) { return .None }
+    out.push("id", .Str(id))
+    // Plain text goes as it came, without trimming.
+    for (key, limit, required) in [("storageId", 128u64, false), ("name", 200, true), ("icon", 200, true), ("version", 200, false)] {
+        let .Some(raw) = row.get_view(key) else { if required { return .None } else { continue } }
+        let text = raw.as_str()?
+        if !node_guest_text(text, limit) { return .None }
+        out.push(key, .Str(text))
+    }
+    let panel = row.get_view("entry").is_some()
+    if panel {
+        let entry = queue_value(row, "entry").as_str()?
+        if !node_guest_path(entry) { return .None }
+        out.push("entry", .Str(entry))
+    }
+    if queue_value(row, "backgroundEntry").as_str() is .Some(entry) && entry.len() <= 500 && node_guest_path(entry) {
+        out.push("backgroundEntry", .Str(entry))
+    }
+    if row.get_view("entryMobile") is .Some(mobile) {
+        if mobile.as_bool() != .Some(true) { return .None }
+        out.push("entryMobile", .Bool(true))
+    }
+    if row.get_view("revision") is .Some(revision) {
+        if !revision.is_number() { return .None }
+        out.push("revision", revision.to_owned())
+    }
+    if node_guest_flag(row, "enabled") { return .None }
+    if row.get_view("enabled") is .Some(enabled) { out.push("enabled", enabled.to_owned()) }
+    if row.get_view("folders") is .Some(folders) { out.push("folders", node_guest_strings(folders.to_owned(), 100, 4096)?) }
+    let rules: Vec<(str, Option<std.json.Value>)> = [
+        ("actions", node_guest_actions(queue_value(row, "actions"))),
+        ("commands", node_guest_commands(queue_value(row, "commands"))),
+        ("links", if panel { node_guest_links(queue_value(row, "links")) } else { .None }),
+        ("tools", node_guest_tools(queue_value(row, "tools"))),
+        ("toolLinkSettings", node_guest_settings(queue_value(row, "toolLinkSettings"))),
+        ("providerLogos", node_guest_logos(queue_value(row, "providerLogos"))),
+        ("iconPacks", node_guest_packs(queue_value(row, "iconPacks"))),
+        ("blocks", node_guest_blocks(queue_value(row, "blocks"))),
+        ("inlineWidgets", node_guest_widgets(queue_value(row, "inlineWidgets"))),
+    ]
+    for (key, value) in rules { if value is .Some(kept) { out.push(key, kept.clone()) } }
+    out.push("capabilities", node_guest_caps(queue_value(row, "capabilities"))?)
+    .Some(out.finish())
+}

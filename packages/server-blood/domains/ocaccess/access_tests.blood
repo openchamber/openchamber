@@ -1,0 +1,101 @@
+namespace ocaccess
+
+priv fn local() -> Session {
+    return Session { principal: .Local, expires_ms: .Some(200) }
+}
+
+priv fn direct() -> Context {
+    return Context { now_ms: 100, relay: false, live: .Local }
+}
+
+test "a grant lasts one minute independently of the cookie and can be revoked early" {
+    let ctx = direct()
+    let .Some(grant) = issue(local(), ctx, .General) else { assert(false); return }
+    assert(grant.expires_ms() == 60100)
+    ctx.now_ms = 200
+    assert(!authorized(local(), ctx))
+    assert(issue(local(), ctx, .General).is_none())
+    ctx.now_ms = 60099
+    assert(allows(grant, ctx, .Read, "/api/event"))
+    ctx.now_ms = 60100
+    assert(!allows(grant, ctx, .Read, "/api/event"))
+    ctx.now_ms = 101
+    ctx.relay = true
+    assert(!allows(grant, ctx, .Read, "/api/event"))
+    assert(!authorized(local(), ctx))
+    ctx.relay = false
+    grant.revoke()
+    assert(!allows(grant, ctx, .Read, "/api/event"))
+}
+
+test "relay needs a matching live client even after URL issuance" {
+    let session = Session { principal: .Client("a"), expires_ms: .None }
+    let ctx = Context { now_ms: 0, relay: true, live: .UsableClient("a") }
+    let .Some(grant) = issue(session, ctx, .General) else { assert(false); return }
+    assert(allows(grant, ctx, .Upgrade, "/api/terminal/ws"))
+    ctx.live = .UsableClient("b")
+    assert(!allows(grant, ctx, .Upgrade, "/api/terminal/ws"))
+    ctx.live = .Denied
+    assert(!authorized(session, ctx))
+    assert(!allows(grant, ctx, .Upgrade, "/api/terminal/ws"))
+    ctx.live = .UsableClient("a")
+    ctx.now_ms = std.u64.MAX
+    assert(issue(session, ctx, .General).is_none())
+}
+
+priv fn account(id: str, epoch: i64, browser: str) -> Account {
+    return Account { id: id.clone(), epoch: epoch, browser: browser.clone() }
+}
+
+test "account sessions cannot create lasting credentials and lose access with membership or lease" {
+    let ctx = direct()
+    assert(may_register_credential(local(), ctx))
+    let session = Session { principal: .Browser(account("owner", 2, "device")), expires_ms: .Some(200) }
+    ctx.live = .Member(account("owner", 1, "device"))
+    assert(authorized(session, ctx))
+    assert(!may_register_credential(session, ctx))
+    let .Some(grant) = issue(session, ctx, .General) else { assert(false); return }
+    assert(allows(grant, ctx, .Read, "/api/event"))
+    for member in [account("owner", 3, "device"), account("other", 2, "device"), account("owner", 2, "new")] {
+        ctx.live = .Member(member.clone())
+        assert(!authorized(session, ctx))
+        assert(!allows(grant, ctx, .Read, "/api/event"))
+    }
+    ctx.live = .Denied
+    assert(!allows(grant, ctx, .Read, "/api/event"))
+    ctx.live = .Member(account("owner", 2, ""))
+    session.principal = .Browser(account("owner", 2, ""))
+    assert(!authorized(session, ctx))
+}
+
+test "guest scope cannot be widened by path prefixes or upgrades" {
+    let ctx = direct()
+    for id in ["", "9", "UPPER", "a/b", "a.b"] {
+        assert(issue(local(), ctx, .Guest(id.clone())).is_none())
+    }
+    let .Some(grant) = issue(local(), ctx, .Guest("a-1")) else { assert(false); return }
+    assert(allows(grant, ctx, .Read, "/api/guests/a-1/files/a.js"))
+    assert(!allows(grant, ctx, .Read, "/api/guests/a-11/files/a.js"))
+    assert(!allows(grant, ctx, .Read, "/api/guests/a-1"))
+    assert(!allows(grant, ctx, .Read, "/api/fs/raw"))
+    assert(!allows(grant, ctx, .Other, "/api/guests/a-1/files/a.js"))
+    assert(!allows(grant, ctx, .Upgrade, "/api/guests/a-1/surface/ws"))
+}
+
+test "general grants distinguish streams, upgrades, spaces and provider capabilities" {
+    let ctx = direct()
+    let .Some(grant) = issue(local(), ctx, .General) else { assert(false); return }
+    for path in ["/api/event", "/api/spaces/012345abcdef/fs/raw", "/api/projects/user/icon", "/api/source-control/gitlab/uploads/file"] {
+        assert(allows(grant, ctx, .Read, path))
+        assert(!allows(grant, ctx, .Upgrade, path))
+        assert(!allows(grant, ctx, .Other, path))
+    }
+    for path in ["/api/spaces/012345abcdef/global/event/ws", "/api/terminal/ws", "/api/dictation/ws"] {
+        assert(allows(grant, ctx, .Upgrade, path))
+        assert(!allows(grant, ctx, .Read, path))
+    }
+    for path in ["/api/spaces/012345abcdeF/fs/raw", "/api/spaces/012345abcdef/event", "/api/projects//icon", "/api/source-control/gitea/uploads/file", "/api/session", "/auth/url-token"] {
+        assert(!allows(grant, ctx, .Read, path))
+        assert(!allows(grant, ctx, .Upgrade, path))
+    }
+}

@@ -1,0 +1,109 @@
+namespace ocanswers
+
+priv fn describe(card: Card) -> Reply {
+    let names = card.fields.clone()
+    for name in card.saved { names.push(name.clone()) }
+    ok("{\"fields\":${std.json.encode(names)},\"reused\":${std.json.encode(card.reused)},\"saved\":${std.json.encode(card.saved)},\"savedGlobally\":${std.json.encode(card.global)},\"savedInBoth\":${std.json.encode(card.both)},\"canSave\":${card.project_save},\"canSaveGlobally\":${card.global_save}}")
+}
+
+priv fn choices(input: std.json.Value, values: std.json.Value, exclude: Vec<str>) -> Vec<str> {
+    let result: Vec<str> = []
+    if input.is_array() {
+        for i in 0..input.len() {
+            let .Some(s) = (input.at(i) ?? .Null).as_str() else { continue }
+            if values.get_view(s).is_some() && !result.contains(s) && !exclude.contains(s) { result.push(move s) }
+        }
+    }
+    move result
+}
+
+priv fn submit(key: Key, card: Card, input: std.json.Value) -> Result<Effect, Reply> {
+    let raw = field(input, "values")
+    if !raw.is_object() { return .Err(error(400, "values is required: one value per field")) }
+    let names = card.fields.clone()
+    for name in card.saved { names.push(name.clone()) }
+    for name in names {
+        if card.saved.contains(name) && raw.get_view(name).is_none() { continue }
+        let value = field(raw, name).as_str() ?? ""
+        if trim(value).is_empty() { return .Err(error(400, "A value for $name is required")) }
+        let size = units(value)
+        if size > 16000 { return .Err(error(413, "The value for $name is $size characters; the limit is 16000")) }
+        if value.contains("\0") { return .Err(error(400, "The value for $name contains a NUL character")) }
+    }
+    if raw is .Object { keys, values: _ } {
+        for i in 0..keys.len() {
+            let name = keys.get(i)
+            if !names.contains(name) { return .Err(error(400, "$name is not a field of this card")) }
+        }
+    }
+    let saved = field(input, "saved")
+    for name in card.saved {
+        if raw.get_view(name).is_some() { continue }
+        let found = false
+        if saved.is_array() {
+            for i in 0..saved.len() {
+                if (saved.at(i) ?? .Null).as_str() == .Some(name.clone()) { found = true; break }
+            }
+        }
+        if !found { return .Err(error(409, "The answer neither confirms the saved $name nor gives a value for it")) }
+    }
+    let remember = choices(field(input, "remember"), raw, [])
+    let save: Vec<str> = if card.project_save { choices(field(input, "save"), raw, []) } else { [] }
+    let global: Vec<str> = if card.global_save { choices(field(input, "saveGlobally"), raw, save) } else { [] }
+    .Ok(.Submit { key: key.clone(), values: move raw, remember, save, global })
+}
+
+priv fn closed() -> Reply {
+    error(404, "This request is no longer waiting for a secret")
+}
+
+priv fn settle(mut r: Runtime, key: Key, code: ResultCode, success: Reply) -> Reply {
+    if code == .Unavailable { return error(503, "This server cannot complete the request") }
+    r.cancel(key)
+    if code == .Cancelled { return error(499, "The card stopped waiting before the user answered") }
+    if code == .Changed { return error(409, "The saved secrets changed") }
+    success.clone()
+}
+
+priv fn secret(mut r: Runtime, key: Key, op: Op, input: std.json.Value, sink: Effect -> ResultCode) -> Reply {
+    let index = waiting(r, key)
+    if index is .Some(i) {
+        let kind = r.slots[i].kind.clone()
+        if !(kind is .File) && !(kind is .Card(_)) { return closed() }
+        if op == .Secret && flag(input, "declined") {
+            return settle(mut r, key, sink(.Decline(key.clone())), ok("{\"status\":\"declined\"}"))
+        }
+        if kind is .Card(card) {
+            if op == .Fields { return describe(card) }
+            if op == .Forget {
+                if card.forget_all { return error(400, "This card forgets the saved secrets all together, not one by one") }
+                let env = text(input, "env")
+                if card.fields.contains(env) { return describe(card) }
+                if !card.saved.contains(env) { return error(400, "$env is not saved for this card") }
+                let code = sink(.Remove { key: key.clone(), env: env.clone(), global: card.global.contains(env) })
+                if code == .Unavailable { return error(503, "Could not forget the secret") }
+                if code == .Cancelled { r.cancel(key); return closed() }
+                card.fields.push(env.clone())
+                card.saved = card.saved.filter { name => name != env }
+                card.global = card.global.filter { name => name != env }
+                card.both = card.both.filter { name => name != env }
+                r.slots[i].kind = .Card(card.clone())
+                if code == .Changed { return error(409, "$env changed since it was shown on this card, so nothing was forgotten") }
+                return describe(card)
+            }
+            match submit(key, card, input) {
+                .Err(reply) => return move reply,
+                .Ok(effect) => return settle(mut r, key, sink(effect), ok("{\"status\":\"submitted\"}")),
+            }
+        }
+    }
+    if op != .Secret || flag(input, "declined") { return closed() }
+    let value = field(input, "value").as_str() ?? ""
+    if trim(value).is_empty() { return error(400, "value is required") }
+    let size = units(value)
+    if size > 16000 { return error(413, "The secret is $size characters; the limit is 16000") }
+    if index.is_none() { return closed() }
+    let code = sink(.Write { key: key.clone(), value: move value })
+    if code == .Unavailable { return error(503, "This server cannot store secrets") }
+    settle(mut r, key, code, ok("{\"status\":\"saved\"}"))
+}

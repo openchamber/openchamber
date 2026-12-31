@@ -1,0 +1,269 @@
+namespace core
+
+priv fn iso_package_header(c: Call, value: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? != .Text { return "" }
+    let name = c.text(value)?
+    let auth: Vec<str> = ["aisdk:@ai-sdk/openai-compatible", "aisdk:@ai-sdk/openai",
+        "@opencode/ai/providers/openai-compatible", "@opencode/ai/providers/openai-compatible/responses",
+        "@opencode/ai/providers/openai-compatible-responses", "@opencode/ai/providers/openai",
+        "@opencode/ai/providers/openai/chat", "@opencode/ai/providers/openai/responses"]
+    if auth.contains(name) { return "authorization" }
+    if name == "aisdk:@ai-sdk/anthropic" || name == "@opencode/ai/providers/anthropic" ||
+        name == "@opencode/ai/providers/anthropic-compatible" { return "x-api-key" }
+    ""
+}
+
+pub fn isolated_package_header(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let header = iso_package_header(c, c.arg(0))?
+    if header == "" { return c.null() }
+    c.string(header)?
+}
+
+pub fn isolated_provider_header(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let header = iso_package_header(c, c.get(c.arg(0), "package")?)?
+    if header == "" { return c.null() }
+    let models = c.get(c.arg(0), "models")?
+    for key in iso_keys(c, models)? {
+        let package_name = iso_field(c, c.get(models, key)?, "package")?
+        if core.napi.js_truthy(c.env, package_name)? && iso_package_header(c, package_name)? != header { return c.null() }
+    }
+    c.string(header)?
+}
+
+pub fn isolated_provider_url(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let url = c.arg(0)
+    let protocol = iso_text(c, url, "protocol")?
+    if protocol != "http:" && protocol != "https:" { return c.null() }
+    let host = iso_text(c, url, "hostname")?
+    let local = host == "localhost" || host == "[::1]" || host == "0.0.0.0" || host.starts_with("127.")
+    if local { c.set(url, "hostname", c.arg(1))? }
+    let result = c.object()?
+    c.set(result, "loopback", c.boolean(local))?
+    c.set(result, "upstream", c.method(url, "toString", [])?)?
+    result
+}
+
+pub fn isolated_layer_ids(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let seen = Set.new<str>()
+    let result: Vec<u64> = []
+    for layer in iso_values(c, c.arg(0))? {
+        for key in ["providers", "provider"] {
+            let section = iso_field(c, layer, key)?
+            if !core.napi.js_truthy(c.env, c.call(c.arg(1), c.undefined(), [section])?)? { continue }
+            for name in iso_keys(c, section)? {
+                if seen.contains(name) { continue }
+                let id = c.string(name)?
+                if core.napi.js_truthy(c.env, c.method(c.arg(2), "test", [id])?)? {
+                    let _ = seen.insert(name.clone())
+                    result.push(id)
+                }
+            }
+        }
+    }
+    core.napi.js_list(c.env, result)?
+}
+
+priv fn iso_present_key(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_type(c.env, value)? == .Text && core.napi.js_truthy(c.env, value)?
+}
+
+pub fn isolated_provider_key(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if iso_present_key(c, c.arg(0))? { return c.arg(0) }
+    for name in iso_strings(c, c.get(c.arg(1), "env")?)? {
+        let candidate = c.get(c.arg(2), name)?
+        if iso_present_key(c, candidate)? { return candidate }
+    }
+    let fallback = iso_field(c, c.get(c.arg(1), "settings")?, "apiKey")?
+    if iso_present_key(c, fallback)? { return fallback }
+    c.null()
+}
+
+priv fn iso_provider_header(id: str) -> str {
+    if id == "google" { return "x-goog-api-key" }
+    if id == "anthropic" { return "x-api-key" }
+    let standard: Vec<str> = ["openai", "openrouter", "groq", "mistral", "deepseek", "xai"]
+    if standard.contains(id) { return "authorization" }
+    ""
+}
+
+pub fn isolated_provider_known(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(core.napi.js_type(c.env, c.arg(0))? == .Text && iso_provider_header(c.text(c.arg(0))?) != "")
+}
+
+priv fn iso_header(c: Call, package_name: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pattern = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?,
+        [c.string(r"^@opencode/ai/providers/([a-z0-9-]+)(?:/[a-z0-9/-]+)?$")?])?
+    let parts = c.method(pattern, "exec", [package_name])?
+    if !core.napi.js_truthy(c.env, parts)? { return "" }
+    let root = c.text(core.napi.js_at(c.env, parts, 1)?)?
+    if root == "anthropic-compatible" { return "x-api-key" }
+    let bearer: Vec<str> = ["openai-compatible", "openai-compatible-responses", "opencode", "venice", "baseten",
+        "cerebras", "cohere", "deepinfra", "digitalocean", "fireworks", "meta", "minimax", "moonshot",
+        "togetherai", "vercel-ai-gateway", "zai", "zai-coding-plan"]
+    if bearer.contains(root) { return "authorization" }
+    iso_provider_header(root)
+}
+
+pub fn isolated_catalog_header(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let header = iso_header(c, c.arg(0))?
+    if header == "" { return c.null() }
+    c.string(header)?
+}
+
+priv fn iso_https(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ctor = core.napi.js_global(c.env, "URL")?
+    if !core.napi.js_truthy(c.env, c.method(ctor, "canParse", [value])?)? { return c.null() }
+    let url = core.napi.js_new(c.env, ctor, [value])?
+    if iso_text(c, url, "protocol")? != "https:" { return c.null() }
+    for key in ["search", "hash", "username", "password"] {
+        if iso_text(c, url, key)? != "" { return c.null() }
+    }
+    url
+}
+
+priv fn iso_slash(path: str) -> str {
+    if path.ends_with("/") { return path[0..path.len() - 1].clone() }
+    path.clone()
+}
+
+pub fn isolated_catalog_window(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let definition = c.arg(0)
+    let id = iso_text(c, definition, "id")?
+    if id == "opencode" { return c.null() }
+    let gateway = id == "opencode-go"
+    let header = if gateway { "authorization" } else { "" }
+    let rows: Vec<u64> = [definition]
+    for model in iso_values(c, c.get(definition, "models")?)? { rows.push(model) }
+    let origin = ""
+    let prefix = ""
+    for row in rows {
+        let package_name = c.get(row, "package")?
+        if core.napi.js_type(c.env, package_name)? != .Undefined {
+            let next = iso_header(c, package_name)?
+            if next == "" || (!gateway && header != "" && header != next) { return c.null() }
+            if !gateway { header = next }
+        }
+        let address = c.get(row, "baseURL")?
+        if core.napi.js_type(c.env, address)? == .Null { continue }
+        let url = iso_https(c, address)?
+        if !core.napi.js_truthy(c.env, url)? { return c.null() }
+        let current = iso_text(c, url, "origin")?
+        let path = iso_slash(iso_text(c, url, "pathname")?)
+        path.push("/")
+        if origin == "" { origin = current.clone(); prefix = path.clone() }
+        if origin != current { return c.null() }
+        while !path.starts_with(prefix) {
+            prefix = iso_slash(prefix)
+            while !prefix.ends_with("/") && prefix != "" { prefix = prefix[0..prefix.len() - 1].clone() }
+        }
+    }
+    if origin == "" || header == "" { return c.null() }
+    let result = c.object()?
+    c.set(result, "upstream", c.string("$origin$prefix")?)?
+    c.set(result, "header", c.string(header)?)?
+    result
+}
+
+pub fn isolated_window_address(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let url = iso_https(c, c.arg(0))?
+    if !core.napi.js_truthy(c.env, url)? { return c.null() }
+    let path = iso_slash(iso_text(c, url, "pathname")?)
+    path.push("/")
+    let origin = iso_text(c, url, "origin")?
+    if !"$origin$path".starts_with(c.text(c.arg(1))?) { return c.null() }
+    let base = core.napi.js_new(c.env, core.napi.js_global(c.env, "URL")?, [c.arg(1)])?
+    let offset = iso_text(c, base, "pathname")?.len()
+    let rest = if offset < path.len() { path[offset..].clone() } else { "" }
+    let window = iso_slash(c.text(c.arg(2))?)
+    c.string(iso_slash("$window/$rest"))?
+}
+
+priv fn iso_or(c: Call, value: u64, fallback: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = core.napi.js_type(c.env, value)?
+    if kind == .Undefined || kind == .Null { return fallback }
+    value
+}
+
+priv fn iso_catalog_entry(c: Call, row: u64, entry: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.set(entry, "package", c.get(row, "package")?)?
+    c.set(entry, "baseURL", iso_or(c, iso_field(c, c.get(row, "settings")?, "baseURL")?, c.null())?)?
+}
+
+pub fn isolated_catalog_definition(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.arg(0)
+    let id = c.get(row, "id")?
+    let out = c.object()?
+    c.set(out, "id", id)?
+    let name = c.get(row, "name")?
+    c.set(out, "name", if core.napi.js_truthy(c.env, name)? { name } else { id })?
+    c.set(out, "integration", iso_or(c, c.get(row, "integrationID")?, id)?)?
+    iso_catalog_entry(c, row, out)?
+    c.set(out, "headers", iso_or(c, c.get(row, "headers")?, c.object()?)?)?
+    let models: Vec<u64> = []
+    for model in iso_values(c, c.arg(1))? {
+        if !core.napi.js_same(c.env, c.get(model, "providerID")?, id)? { continue }
+        let entry = c.object()?
+        c.set(entry, "id", c.get(model, "id")?)?
+        iso_catalog_entry(c, model, entry)?
+        models.push(entry)
+    }
+    c.set(out, "models", core.napi.js_list(c.env, models)?)?
+    c.set(out, "window", c.call(c.arg(2), c.undefined(), [out])?)?
+    out
+}
+
+pub fn isolated_model_grant(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let asked = c.arg(0)
+    let definition = c.arg(1)
+    let id = iso_text(c, asked, "provider")?
+    let header = iso_provider_header(id)
+    let known = header != ""
+    let window = iso_field(c, definition, "window")?
+    if !known && !core.napi.js_truthy(c.env, definition)? {
+        return isolated_error(c, c.arg(2), "provider_not_offered", "OpenCode on this computer does not offer $id, so a space cannot be given it. Connect it in Settings, Providers, then grant.")?
+    }
+    if !known && !core.napi.js_truthy(c.env, window)? {
+        return isolated_error(c, c.arg(2), "provider_not_supported", "A key for $id cannot be given through the network filter yet: it reads its key in a way the network filter does not know.")?
+    }
+    if known && !core.napi.js_truthy(c.env, c.get(asked, "upstream")?)? {
+        return isolated_error(c, c.arg(2), "invalid_grant_request", "A key for $id names the provider's API.")?
+    }
+    let secret = c.get(asked, "secret")?
+    let kind = iso_text(c, secret, "kind")?
+    let source = c.object()?
+    c.set(source, "kind", c.string(kind)?)?
+    if kind == "stored" { c.set(source, "integration", if known { c.string(id)? } else { c.get(definition, "integration")? })? }
+    if kind == "env" { c.set(source, "name", c.get(secret, "name")?)? }
+    let grant = c.object()?
+    c.set(grant, "kind", c.string("model")?)?
+    for key in ["id", "provider"] { c.set(grant, key, c.string(id)?)? }
+    c.set(grant, "upstream", c.get(if known { asked } else { window }, "upstream")?)?
+    c.set(grant, "header", if known { c.string(header)? } else { c.get(window, "header")? })?
+    c.set(grant, "source", source)?
+    grant
+}
+
+pub fn isolated_model_window(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let grant = c.arg(0)
+    let id = iso_text(c, grant, "id")?
+    let secret = c.arg(1)
+    if core.napi.js_type(c.env, secret)? != .Text || c.text(secret)? == "" {
+        let source = c.get(grant, "source")?
+        if iso_text(c, source, "kind")? == "stored" {
+            if core.napi.js_truthy(c.env, c.arg(2))? {
+                return isolated_error(c, c.arg(4), "stored_key_is_login", "$id is connected on this computer by a sign-in, not an API key, and a space can only be given a key. Connect it with an API key in Settings, Providers, or give a key another way.")?
+            }
+            return isolated_error(c, c.arg(4), "stored_key_missing", "OpenChamber has no key saved for $id. Add one in Settings, Providers, or give a key another way.")?
+        }
+        let name = iso_value(c, c.get(source, "name")?, "undefined")?
+        return isolated_error(c, c.arg(4), "secret_source_missing", "The environment variable $name is not set for OpenChamber, so there is no key to give.")?
+    }
+    let window = c.object()?
+    for key in ["upstream", "header"] { c.set(window, key, c.get(grant, key)?)? }
+    c.set(window, "secret", secret)?
+    if iso_provider_header(id) == "" && !iso_keys(c, c.arg(3))?.is_empty() { c.set(window, "headers", c.arg(3))? }
+    let result = c.object()?
+    c.set(result, "grant", grant)?
+    c.set(result, "window", window)?
+    result
+}

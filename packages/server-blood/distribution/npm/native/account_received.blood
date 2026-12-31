@@ -1,0 +1,66 @@
+namespace core
+
+pub fn account_received_view(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let record = c.arg(0)
+    let account = core.napi.js_is_true(c.env, c.arg(1))?
+    let view = c.object()?
+    c.set(view, "receivedId", c.get(record, "id")?)?
+    c.set(view, "archivedAt", sync_default(c, record, "archivedAt", c.null())?)?
+    c.set(view, "host", c.get(record, "host")?)?
+    let status = c.get(record, "status")?
+    let expiry = c.get(record, "expiresAt")?
+    if core.napi.js_is(c.env, status, "open")? && !pair_empty(c, expiry)? &&
+        core.napi.js_f64(c.env, c.call(c.arg(2), c.undefined(), [])?)? >= core.napi.js_f64(c.env, expiry)? {
+        status = c.string("expired")?
+    }
+    c.set(view, "status", status)?
+    for key in ["kind", "wantsAnswer", "expiresAt", "attemptsLeft"] { c.set(view, key, c.get(record, key)?)? }
+    c.set(view, "opened", c.boolean(account || !core.napi.js_same(c.env, c.get(record, "secrets")?, c.null())?))?
+    for key in ["title", "source", "answer"] { c.set(view, key, c.get(record, key)?)? }
+    c.set(view, "via", sync_default(c, record, "via", c.string("link")?)?)?
+    c.set(view, "shareId", if account { c.get(record, "shareId")? } else { c.null() })?
+    let sender = c.null()
+    if account {
+        let details = c.get(record, "account")?
+        sender = c.object()?
+        c.set(sender, "label", c.get(details, "senderLabel")?)?
+        c.set(sender, "contact", c.get(details, "contact")?)?
+    }
+    c.set(view, "sender", sender)?
+    view
+}
+
+pub fn account_received_state(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let record = c.arg(0)
+    let state = c.arg(1)
+    if !core.napi.js_truthy(c.env, c.get(record, "answer")?)? { c.set(record, "status", c.get(state, "status")?)? }
+    for key in ["kind", "wantsAnswer", "expiresAt", "attemptsLeft"] {
+        let field = c.get(state, key)?
+        if !account_missing(c, field)? { c.set(record, key, field)? }
+    }
+    c.undefined()
+}
+
+pub fn account_received_answer(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.arg(0)
+    let summary = if core.napi.js_is_true(c.env, c.arg(1))? { raw } else { share_clip(c, c.method(raw, "trim", [])?, 500.0)? }
+    if !core.napi.js_truthy(c.env, c.method(summary, "trim", [])?)? { return c.string("summary is required")? }
+    let size = c.get(summary, "length")?
+    if core.napi.js_f64(c.env, size)? > 500.0 { return share_issue(c, "summary is ", size, " characters; the limit is 500")? }
+    let json = core.napi.js_global(c.env, "JSON")?
+    let encoded = c.method(json, "stringify", [c.arg(2)])?
+    if account_missing(c, encoded)? || transfer_number(c, encoded, "length")? > 16000.0 { return c.null() }
+    let out = c.object()?
+    c.set(out, "summary", summary)?
+    c.set(out, "data", c.method(json, "parse", [encoded])?)?
+    out
+}
+
+pub fn account_received_refusal(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let record = c.arg(0)
+    let account = core.napi.js_is_true(c.env, c.arg(1))?
+    if !account && pair_empty(c, c.get(record, "secrets")?)? { return c.string("Open the page with its PIN first")? }
+    if core.napi.js_truthy(c.env, c.get(record, "answer")?)? { return c.string("The answer was already sent")? }
+    if !core.napi.js_truthy(c.env, c.get(record, "wantsAnswer")?)? { return c.string("This page does not take an answer")? }
+    c.null()
+}

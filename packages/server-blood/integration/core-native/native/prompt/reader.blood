@@ -1,0 +1,96 @@
+namespace core.prompt
+
+// One request is outstanding at a time on each private seqpacket channel.
+// A detached thread sleeps in poll and sends one byte when a packet or EOF
+// is ready. It never reads the channel and rests until this side arms it.
+// Bun's file pool has two workers on one CPU, so a read parked there would
+// starve every import and file operation of Core.
+
+/// A Promise of the reader. Raises `failure` when the waiter cannot start.
+pub fn reader_open(env: u64, fd: i32, failure: str) -> u64
+    needs { core.napi.Napi, core.wire.Wake, Callbacks } fails { core.napi.Thrown } {
+    let control = core.wire.Wake.watch(fd)
+    if control < 0 { core.napi.js_raise(env, "Error", failure)? }
+    let reader = core.napi.js_object(env)?
+    core.napi.js_set(env, reader, "fd", core.napi.js_number(env, fd.to_f64())?)?
+    let close = later(env, "reader.close", reader, 0)?
+    let handlers = core.napi.js_object(env)?
+    for event in ["close", "error", "end"] { core.napi.js_set(env, handlers, event, close)? }
+    core.napi.js_set(env, handlers, "data", later(env, "reader.data", reader, 2)?)?
+    let options = core.napi.js_object(env)?
+    core.napi.js_set(env, options, "fd", core.napi.js_number(env, control.to_f64())?)?
+    core.napi.js_set(env, options, "socket", handlers)?
+    let connected = core.napi.js_method(env, core.napi.js_global(env, "Bun")?, "connect", [options])?
+    core.napi.js_method(env, connected, "then", [later(env, "reader.connected", reader, 1)?])?
+}
+
+/// A Promise of true when one packet or EOF can be read, false once closed.
+pub fn reader_ready(env: u64, reader: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    core.napi.js_new(env, core.napi.js_global(env, "Promise")?, [later(env, "reader.arm", reader, 1)?])?
+}
+
+/// One nonblocking read. Zero or less means the channel is over. Pass one
+/// byte more than the limit, so that a truncated packet is recognized.
+pub fn reader_receive(fd: i32, mut packet: [u8]) -> i32 needs { core.wire.PromptPacket } {
+    core.wire.PromptPacket.receive(fd, mut packet)
+}
+
+/// Release the waiter. `shutdown` also refuses later packets at once.
+pub fn reader_stop(env: u64, reader: u64, shutdown: bool)
+    needs { core.napi.Napi, std.os.Libc } fails { core.napi.Thrown } {
+    reader_close(env, reader)?
+    if shutdown {
+        let fd = core.napi.js_f64(env, core.napi.js_get(env, reader, "fd")?)?.to_i32()
+        let _ = std.os.Libc.shutdown(fd, 0) catch { std.os.Errno { .. } => -1 }
+    }
+    let _ = core.napi.js_method(env, core.napi.js_get(env, reader, "socket")?, "terminate", [])?
+}
+
+priv fn reader_close(env: u64, reader: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_set(env, reader, "closed", core.napi.js_bool(env, true))?
+    reader_notify(env, reader, false)?
+}
+
+priv fn reader_notify(env: u64, reader: u64, ready: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let notify = core.napi.js_get(env, reader, "notify")?
+    if absent(env, notify)? { return }
+    let _ = core.napi.js_call(env, core.napi.js_undefined(env), notify, [core.napi.js_bool(env, ready)])?
+}
+
+priv fn reader_signal(env: u64, bytes: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_f64(env, core.napi.js_get(env, bytes, "length")?)? != 1.0 { return false }
+    core.wire.prompt_ready([core.napi.js_f64(env, core.napi.js_at(env, bytes, 0)?)?.to_u8()]) == 1
+}
+
+priv fn reader_run(env: u64, step: str, reader: u64, first: u64, second: u64) -> u64
+    needs { core.napi.Napi } fails { core.napi.Thrown } {
+    match step {
+        "reader.connected" => {
+            core.napi.js_set(env, reader, "socket", first)?
+            let arm = core.napi.js_list(env, [core.napi.js_number(env, 1.0)?])?
+            core.napi.js_set(env, reader, "arm",
+                core.napi.js_method(env, core.napi.js_global(env, "Buffer")?, "from", [arm])?)?
+            return reader
+        },
+        "reader.close" => reader_close(env, reader)?,
+        "reader.data" => {
+            // A byte nobody asked for means the waiter is out of step.
+            let waiting = !absent(env, core.napi.js_get(env, reader, "notify")?)?
+            if waiting && reader_signal(env, second)? {
+                reader_notify(env, reader, true)?
+                core.napi.js_set(env, reader, "notify", core.napi.js_undefined(env))?
+            } else { reader_close(env, reader)? }
+        },
+        "reader.arm" => {
+            if core.napi.js_truthy(env, core.napi.js_get(env, reader, "closed")?)? {
+                return core.napi.js_call(env, core.napi.js_undefined(env), first, [core.napi.js_bool(env, false)])?
+            }
+            core.napi.js_set(env, reader, "notify", first)?
+            let arm = core.napi.js_get(env, reader, "arm")?
+            let sent = core.napi.js_method(env, core.napi.js_get(env, reader, "socket")?, "write", [arm])?
+            if !core.napi.js_same(env, sent, core.napi.js_number(env, 1.0)?)? { reader_close(env, reader)? }
+        },
+        _ => return unknown(env, step)?,
+    }
+    core.napi.js_undefined(env)
+}

@@ -1,0 +1,4 @@
+{
+  "first": { "origin": "https://example.test/quiet-panel.git", "snapshot": true },
+  "second": { "origin": "https://example.test/quiet-panel.git", "snapshot": true, "previous": "first" }
+}

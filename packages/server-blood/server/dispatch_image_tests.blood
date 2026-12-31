@@ -1,0 +1,10 @@
+namespace server
+
+test "fork command arguments retain indentation after the first line break" {
+    let body = std.json.Value.parse(fork_command("/огляд \t\r\n  src\n  docs") ?? "") ?? .Null
+    assert field_text(body,"name") == "огляд"
+    assert field_text(body,"text") == "  src\n  docs"
+    for text in ["/", "/ review", "/\nreview", "see /review"] {
+        assert fork_command(text).is_none()
+    }
+}

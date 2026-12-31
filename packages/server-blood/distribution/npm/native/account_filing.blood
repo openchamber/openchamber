@@ -1,0 +1,97 @@
+namespace core
+
+priv fn filing_id(c: Call, row: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.get(row, "id")?
+}
+
+priv fn filing_reparent(c: Call, row: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parent = c.get(row, "parentId")?
+    if !core.napi.js_truthy(c.env, parent)? { return row }
+    let id = c.call(c.arg(2), c.undefined(), [parent, c.arg(1)])?
+    if core.napi.js_same(c.env, parent, id)? { return row }
+    let next = c.method(core.napi.js_global(c.env, "Object")?, "assign", [c.object()?, row])?
+    c.set(next, "parentId", if core.napi.js_same(c.env, id, filing_id(c, row)?)? { c.null() } else { id })?
+    next
+}
+
+pub fn account_filing_siblings(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let map = core.napi.js_global(c.env, "Map")?
+    let live = core.napi.js_new(c.env, map, [])?
+    let rows = c.arg(0)
+    let size = core.napi.js_len(c.env, rows)?.to_u64()
+    for i in 0..size {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        let _ = c.method(live, "set", [filing_id(c, row)?, row])?
+    }
+    for i in 0..size {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        let id = filing_id(c, row)?
+        let target = c.call(c.arg(2), c.undefined(), [id, c.arg(1)])?
+        if core.napi.js_same(c.env, target, id)? { continue }
+        let winner = c.method(live, "get", [target])?
+        if account_missing(c, winner)? { continue }
+        let _ = c.method(live, "set", [target, c.call(c.arg(3), c.undefined(), [winner, row])?])?
+        let _ = c.method(live, "delete", [id])?
+    }
+    let array = core.napi.js_global(c.env, "Array")?
+    let folders = c.method(array, "from", [c.method(live, "values", [])?])?
+    while true {
+        let unique = core.napi.js_new(c.env, map, [])?
+        let count = core.napi.js_len(c.env, folders)?
+        for i in 0..count.to_u64() {
+            let row = filing_reparent(c, core.napi.js_at(c.env, folders, i.to_u32())?)?
+            let name = c.call(c.arg(4), c.undefined(), [row])?
+            let other = c.method(unique, "get", [name])?
+            let next = row
+            if !account_missing(c, other)? {
+                let first = core.napi.js_is_true(c.env, c.call(c.arg(5), c.undefined(), [filing_id(c, row)?, filing_id(c, other)?])?)?
+                next = if first { c.call(c.arg(3), c.undefined(), [row, other])? } else { c.call(c.arg(3), c.undefined(), [other, row])? }
+            }
+            let _ = c.method(unique, "set", [name, next])?
+        }
+        folders = c.method(array, "from", [c.method(unique, "values", [])?])?
+        if core.napi.js_len(c.env, folders)? == count { break }
+    }
+    folders
+}
+
+pub fn account_filing_members(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let placements = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    let rows = c.arg(0)
+    for i in 0..core.napi.js_len(c.env, rows)?.to_u64() {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        let id = filing_id(c, row)?
+        let sessions = c.get(row, "sessionIds")?
+        for j in 0..core.napi.js_len(c.env, sessions)?.to_u64() {
+            let key = core.napi.js_at(c.env, sessions, j.to_u32())?
+            let previous = c.method(placements, "get", [key])?
+            if account_missing(c, previous)? || core.napi.js_is_true(c.env, c.call(c.arg(1), c.undefined(), [id, previous])?)? {
+                let _ = c.method(placements, "set", [key, id])?
+            }
+        }
+    }
+    placements
+}
+
+pub fn account_filing_guard(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let op = c.arg(0)
+    let parts = c.arg(1)
+    let scope = core.napi.js_at(c.env, parts, 0)?
+    let component = core.napi.js_at(c.env, parts, 1)?
+    let device = core.napi.js_at(c.env, parts, 2)?
+    let machine = !account_missing(c, device)?
+    if !core.napi.js_truthy(c.env, component)? || !core.napi.js_same(c.env, scope, c.get(op, "scope")?)? ||
+        (machine && (!core.napi.js_same(c.env, component, c.arg(2))? || core.napi.js_len(c.env, parts)? != 3 ||
+            !core.napi.js_is_true(c.env, c.method(c.arg(3), "test", [device])?)?)) {
+        return tree_result(c, "rejected", "invalid folder key")?
+    }
+    if !core.napi.js_truthy(c.env, c.arg(4))? { return tree_result(c, "deferred", "project unavailable")? }
+    if machine { return c.null() }
+    let current = c.call(c.arg(5), c.undefined(), [])?
+    if !core.napi.js_same(c.env, current, c.get(op, "expectedRevision")?)? { return tree_result(c, "changed", "")? }
+    if !core.napi.js_is(c.env, component, "order")? && core.napi.js_is(c.env, c.get(op, "type")?, "put")? &&
+        core.napi.js_is_true(c.env, c.call(c.arg(6), c.undefined(), [])?)? {
+        return tree_result(c, "deferred", "folder deleted locally")?
+    }
+    c.null()
+}

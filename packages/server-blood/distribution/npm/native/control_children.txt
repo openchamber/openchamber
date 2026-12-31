@@ -1,0 +1,16 @@
+control.handoff ctl_handoff call
+control.squadGate ctl_squad_gate call
+control.squadReport ctl_squad_report call
+control.returnCheck ctl_return_check call
+control.returnHandoff ctl_return_handoff call
+control.returnEntry ctl_return_entry call
+control.returnStatus ctl_return_status call
+control.remoteStep ctl_remote_step call
+control.remoteOwns ctl_remote_owns call
+control.remotePlacement ctl_remote_placement call
+control.remoteEntry ctl_remote_entry call
+control.routeSchedule ctl_route_schedule call
+control.routePrompt ctl_route_prompt call
+control.routeReturn ctl_route_return call
+control.routeRules ctl_route_rules call
+control.notRemote ctl_not_remote call

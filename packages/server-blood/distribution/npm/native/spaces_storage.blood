@@ -1,0 +1,47 @@
+namespace core
+
+priv fn storage_json(c: Call, value: u64, limit: str, message: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = c.method(core.napi.js_global(c.env, "JSON")?, "stringify", [value])?
+    let size = c.call(c.arg(3), c.undefined(), [data])?
+    if core.napi.js_f64(c.env, size)? > spaces_num(c, c.arg(2), limit)? {
+        core.napi.js_raise(c.env, "Error", message)?
+    }
+    data
+}
+
+pub fn guest_storage_request(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let map = c.arg(0)
+    let request = c.arg(1)
+    let key = c.get(request, "key")?
+    let op = c.get(request, "op")?
+    let result = c.object()?
+    c.set(result, "storage", c.boolean(true))?
+    c.set(result, "op", op)?
+    if core.napi.js_is(c.env, op, "get")? {
+        let found = c.method(map, "has", [key])?
+        c.set(result, "found", found)?
+        if core.napi.js_truthy(c.env, found)? { c.set(result, "value", c.method(map, "get", [key])?)? }
+        return result
+    }
+    if core.napi.js_is(c.env, op, "keys")? {
+        let keys = c.method(core.napi.js_global(c.env, "Array")?, "from", [c.method(map, "keys", [])?])?
+        c.set(result, "keys", c.method(keys, "sort", [])?)?
+        return result
+    }
+    if core.napi.js_is(c.env, op, "set")? {
+        let value = c.get(request, "value")?
+        let _ = storage_json(c, value, "value", "Storage value exceeds 64 KiB")?
+        let _ = c.method(map, "set", [key, value])?
+    } else {
+        let _ = c.method(map, "delete", [key])?
+    }
+    let obj = c.method(core.napi.js_global(c.env, "Object")?, "fromEntries", [map])?
+    let data = storage_json(c, obj, "total", "Extension storage is full")?
+    if spaces_num(c, map, "size")? > spaces_num(c, c.arg(2), "keys")? {
+        core.napi.js_raise(c.env, "Error", "Extension storage is full")?
+    }
+    let write = c.object()?
+    c.set(write, "data", data)?
+    c.set(write, "result", result)?
+    write
+}

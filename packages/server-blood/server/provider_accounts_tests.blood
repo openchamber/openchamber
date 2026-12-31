@@ -1,0 +1,46 @@
+namespace server
+
+priv layer ProviderAccountsApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
+    needs { http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+    let renewals: std.sync.Mutex<Renewals> = std.sync.Mutex.new(Renewals {})
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { provider_account_routes(mut b)? }
+    fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        let fields = request_headers(req) ?? return .Reply(problem(400, "Invalid headers"))
+        provider_account_admit(req, fields, config, authorized(fields, config.token))
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        pages.with_mutex { mut p => p.calls.insert(meta.conn_id.slot, CallTicket { id: meta.request_id, browser: 0, until: 0 }) }
+        provider_account_request(req, meta, config, pages, renewals)
+    }
+}
+
+test "a provider account is removed, renamed and renewed only by its owner, and its sign-in never leaves" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        credential_stand() { stand =>
+            let config = stand.clone()
+            config.token = "owner"
+            config.upstream = 4099
+            config.upstream_auth = "Basic core"
+            config.policy = .Some(occapabilities.PolicyEnv.capture())
+            http.ClientStubCtrl.on(.Delete, .Exact { path: "/api/credential/cred_one" }, 204, "")
+            http.ClientStubCtrl.on(.Patch, .Exact { path: "/api/credential/cred_one" }, 200, r#"{"data":{"id":"cred_one","label":"Work"}}"#)
+            let pages = std.sync.Shared.new_mutex(pages_new())
+            defer pages.release_mutex()
+            provide { ProviderAccountsApp(config, pages) } {
+                let app = http.TestServer.new() ?? { assert false; return }
+                let remove = http.TestReq.delete("/api/credential/cred_one").host("localhost:4321")
+                let rename = http.TestReq.patch("/api/credential/cred_one").host("localhost:4321").body_json(r#"{"label":"Work"}"#)
+                assert app.call(remove.clone()).status == 401 && app.call(rename.clone().bearer("oc_client_unknown")).status == 401
+                assert app.call(http.TestReq.post("/api/provider/accounts/cred_one/renew").host("localhost:4321")).status == 401
+                assert http.ClientStubCtrl.request_count() == 0
+                assert app.call(remove.bearer("owner")).status == 204
+                let named = app.call(rename.bearer("owner"))
+                assert named.status == 200 && std.text.from_utf8_lossy(named.body).contains("Work")
+                let sent = http.ClientStubCtrl.requests()
+                assert sent.len() == 2
+                for call in sent { assert call.url == "http://127.0.0.1:4099/api/credential/cred_one" && call.headers.get("authorization") == .Some("Basic core") }
+            }
+        }?
+    }
+}

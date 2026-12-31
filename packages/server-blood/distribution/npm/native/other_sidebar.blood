@@ -1,0 +1,65 @@
+namespace core
+
+pub fn sidebar_list(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let schema = c.arg(1)
+    let excluded = c.arg(2)
+    let sections = core.napi.js_is_array(c.env, excluded)?
+    let seen = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    let output: Vec<u64> = []
+    let max = core.napi.js_f64(c.env, c.arg(3))?
+    for i in 0..other_length(c, rows)? {
+        let parsed = c.method(schema, "safeParse", [core.napi.js_at(c.env, rows, i.to_u32())?])?
+        if !core.napi.js_is_true(c.env, c.get(parsed, "success")?)? || output.len().to_f64() >= max { continue }
+        let value = c.get(parsed, "data")?
+        let key = if sections { c.get(value, "id")? } else { value }
+        if core.napi.js_is_true(c.env, c.method(seen, "has", [key])?)? { continue }
+        if sections && !core.napi.js_is(c.env, c.get(value, "kind")?, "builtin")? && core.napi.js_is_true(c.env, c.method(excluded, "includes", [key])?)? { continue }
+        let _ = c.method(seen, "add", [key])?
+        output.push(value)
+    }
+    core.napi.js_list(c.env, output)?
+}
+
+priv fn sidebar_index(c: Call, rows: u64, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for i in 0..other_length(c, rows)? {
+        if core.napi.js_same(c.env, c.get(core.napi.js_at(c.env, rows, i.to_u32())?, "id")?, id)? { return i + 1 }
+    }
+    0
+}
+
+pub fn sidebar_keep(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let old = c.arg(0)
+    let rows = c.method(c.arg(1), "slice", [])?
+    for i in 0..other_length(c, old)? {
+        let row = core.napi.js_at(c.env, old, i.to_u32())?
+        if !core.napi.js_is(c.env, pref_get(c, row, "kind")?, "builtin")? || sidebar_index(c, rows, c.get(row, "id")?)? > 0 { continue }
+        let previous = i
+        let position: u64 = 0
+        while previous > 0 && position == 0 {
+            previous -= 1
+            let candidate = core.napi.js_at(c.env, old, previous.to_u32())?
+            position = sidebar_index(c, rows, pref_get(c, candidate, "id")?)?
+        }
+        let _ = c.method(rows, "splice", [c.number(position.to_f64())?, c.number(0.0)?, row])?
+    }
+    rows
+}
+
+pub fn preferences_hidden(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    for key in pref_keys(c, c.arg(0))? {
+        if profile_has(c, c.get(c.arg(1), key)?, "value")? { continue }
+        let value = c.get(c.arg(0), key)?
+        if core.napi.js_is_true(c.env, c.call(c.arg(3), c.undefined(), [value, c.get(c.arg(2), key)?])?)? { continue }
+        c.set(result, key, value)?
+    }
+    result
+}
+
+pub fn preferences_providers(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let set = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [c.arg(0)])?
+    let method = if core.napi.js_is_true(c.env, c.arg(2))? { "add" } else { "delete" }
+    let _ = c.method(set, method, [c.arg(1)])?
+    c.method(core.napi.js_global(c.env, "Array")?, "from", [set])?
+}

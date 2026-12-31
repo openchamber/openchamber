@@ -1,0 +1,3 @@
+spaces.machinePath paths_machine call
+spaces.queryPaths paths_query call
+spaces.bodyPaths paths_body call

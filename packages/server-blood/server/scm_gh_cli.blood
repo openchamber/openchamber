@@ -1,0 +1,350 @@
+namespace server
+
+priv struct GhHost {
+    program: str = ""
+    env: Vec<str> = []
+    names: Vec<str> = []
+    stored: bool = false
+    trusted: bool = false
+}
+
+// gh writes block mappings. Only collect selectors; tokens always come from
+// gh itself, including keychain-backed and environment-only logins.
+priv fn gh_names(mut host: GhHost, instance: str, text: str) {
+    let inside = false
+    let depth: u64 = 0
+    let users = false
+    let active = ""
+    for line in text.lines() {
+        let value = line.trim()
+        if value.is_empty() || value.starts_with("#") { continue }
+        let indent: u64 = 0
+        while indent < line.len() && line.byte(indent) == 32 { indent += 1 }
+        if indent == 0 {
+            inside = std.text.ascii_lower_str(value) == "$instance:"
+            depth = 0
+            users = false
+            continue
+        }
+        if !inside { continue }
+        if depth == 0 { depth = indent }
+        if indent == depth {
+            users = value == "users:"
+            if value.starts_with("user: ") { active = value[6..].trim() }
+            if value.starts_with("oauth_token: ") { host.stored = true }
+        } else if users && indent == depth*2 && host.names.len() < 64 {
+            let name = value.split(":")[0].trim()
+            if scm_project_part(name) && !name.starts_with("-") && !host.names.contains(name) { host.names.push(name) }
+        }
+    }
+    if scm_project_part(active) && !active.starts_with("-") {
+        let names: Vec<str> = [active.clone()]
+        for name in host.names { if name != active { names.push(name.clone()) } }
+        host.names = names
+    }
+    host.stored = host.stored || !host.names.is_empty()
+    host.trusted = host.trusted || host.stored
+}
+
+priv fn gh_host(instance: str, home: str) -> GhHost needs { std.sys.Env, std.sys.Fs } {
+    let host = GhHost { trusted: instance == "github.com" }
+    if home.is_empty() || std.sys.Env.var("HOME") != .Some(home.clone()) { return host }
+    let xdg = std.sys.Env.var("XDG_CONFIG_HOME") ?? "$home/.config"
+    let dir = std.sys.Env.var("GH_CONFIG_DIR") ?? "$xdg/gh"
+    let path = std.sys.Env.var("PATH") ?? "/usr/bin:/bin"
+    host.env = ["PATH=$path","HOME=$home","GH_HOST=$instance","GH_CONFIG_DIR=$dir","GH_PROMPT_DISABLED=1","GH_NO_UPDATE_NOTIFIER=1"]
+    let explicit = std.text.ascii_lower_str(std.sys.Env.var("GH_HOST") ?? "") == instance
+    host.trusted = host.trusted || explicit
+    for key in ["XDG_CONFIG_HOME","XDG_RUNTIME_DIR","DBUS_SESSION_BUS_ADDRESS","GH_TOKEN","GITHUB_TOKEN","GH_ENTERPRISE_TOKEN","GITHUB_ENTERPRISE_TOKEN"] {
+        if key.contains("TOKEN") && (if instance == "github.com" { key.contains("ENTERPRISE") } else { !explicit || !key.contains("ENTERPRISE") }) { continue }
+        if std.sys.Env.var(key) is .Some(value) { host.env.push("$key=$value") }
+    }
+    if dir.starts_with("/") { gh_names(mut host,instance,std.sys.Fs.read_text("$dir/hosts.yml") ?? "") }
+    for folder in path.split(":") {
+        if folder.starts_with("/") && (std.sys.Fs.exists("$folder/gh") ?? false) { host.program = "$folder/gh"; break }
+    }
+    host
+}
+
+priv fn gh_token(host: GhHost, selector: str) -> Option<str> needs { std.sys.Process, std.sys.Clock, std.os.Libc } {
+    if !host.trusted || host.program.is_empty() { return .Some("") }
+    let cmd = std.sys.command(host.program)
+    cmd.args = ["auth","token"]
+    if !selector.is_empty() {
+        if !scm_project_part(selector) || selector.starts_with("-") { return .None }
+        cmd.args.push("--user")
+        cmd.args.push(selector.clone())
+    }
+    cmd.env = .Some(host.env.clone())
+    cmd.cwd = "/"
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = .Null
+    options.stderr = .Null
+    let start = std.sys.Clock.now()
+    let child = std.sys.spawn_io(cmd,options) ?? return .None
+    defer std.sys.IoChild.abort(move child)
+    let data = std.bytes.Bytes.new()
+    loop {
+        let elapsed = std.sys.Clock.now()-start
+        if elapsed >= 5000000000 || data.len() > 4098 { return .None }
+        if (child.read_stdout_within(mut data,5000000000-elapsed) ?? return .None) == 0 { break }
+    }
+    let elapsed = std.sys.Clock.now()-start
+    if elapsed >= 5000000000 { return .None }
+    let exit = (child.wait_within(5000000000-elapsed) ?? return .None)?
+    if exit != .Code(0) { return .Some("") }
+    .Some((data.to_str() ?? return .None).trim())
+}
+
+priv struct GhLogin {
+    id: str
+    selector: str
+    user: std.json.Value
+    token: str
+}
+
+priv struct GhList {
+    entries: Vec<GhLogin> = []
+    uncertain: bool = false
+    available: bool = false
+}
+
+priv fn gh_list(host: GhHost, state: SiState, origin: str, all: bool, pinned: str) -> GhList
+    needs { std.os.Libc, http.Client, std.sys.Process, std.sys.Clock } {
+    let list = GhList {}
+    let selectors: Vec<str> = [""]
+    if all {
+        if !pinned.is_empty() { selectors.push(pinned.clone()) }
+        for name in host.names { if !selectors.contains(name) { selectors.push(name.clone()) } }
+    }
+    let unnamed = ""
+    let ids = Set.new<str>()
+    for name in selectors {
+        if !name.is_empty() && name != pinned && std.text.ascii_lower_str(name) == unnamed { continue }
+        let answer = gh_token(host,name)
+        let .Some(token) = answer else { list.uncertain = true; continue }
+        if token.is_empty() { continue }
+        list.available = true
+        let user = match pat_verify(state,origin,"",token,false) {
+            .Ok(value) => value,
+            .Err(err) => { if err.status != 401 { list.uncertain = true }; continue },
+        }
+        let uid = (user.get("id") ?? .Null).encode()
+        let id = "${state.instance}#cli:$uid"
+        if name.is_empty() { unnamed = std.text.ascii_lower_str(field_text(user,"login")) }
+        if ids.insert(id.clone()) { list.entries.push(GhLogin { id, selector: name.clone(), user, token }) }
+    }
+    list
+}
+
+priv struct GhChoice {
+    raw: str
+    doc: std.json.Value
+    active: bool
+    disabled: bool
+    login: str
+}
+
+priv fn gh_choice(dir: std.os.DirFd, state: SiState) -> Option<GhChoice> needs { std.os.Libc } {
+    let local = state.instance == "github.com"
+    let raw = if local { result_raw(dir,"settings.json")? } else { state.raw.clone() }
+    let doc = if local { std.json.Value.parse(if raw.is_empty() { "{}" } else { raw.clone() }) ?? return .None } else { state.item.clone() }
+    if !doc.is_object() || !answer_unique(doc) { return .None }
+    let prefix = if local { "ghCli" } else { "cli" }
+    let disabled = (doc.get("${prefix}Disabled") ?? .Bool(false)).as_bool()?
+    let active = !disabled && (doc.get("${prefix}Active") ?? .Bool(false)).as_bool()?
+    let login = if active { field_text(doc,"${prefix}Login").trim() } else { "" }
+    .Some(GhChoice { raw, doc, active, disabled, login })
+}
+
+priv fn gh_save(dir: std.os.DirFd, config: Access, state: SiState, choice: GhChoice) -> bool needs { std.os.Libc, std.sys.Fs } {
+    let local = state.instance == "github.com"
+    let prefix = if local { "ghCli" } else { "cli" }
+    let item = service_replace(choice.doc,"${prefix}Disabled",.Some(.Bool(choice.disabled)))
+    item = service_replace(item,"${prefix}Active",.Some(.Bool(choice.active)))
+    let login: std.json.Value = if choice.active && !choice.login.is_empty() { .Str(choice.login.clone()) } else { .Null }
+    item = service_replace(item,"${prefix}Login",.Some(login))
+    let file = if local { "settings.json" } else { "source-control-auth.json" }
+    let next = if local { item.encode() } else { pat_encode(state,item) ?? return false }
+    sa_commit(dir,config,file,choice.raw,next)
+}
+
+priv fn gh_cli_clear(dir: std.os.DirFd, config: Access) -> bool needs { std.os.Libc, std.sys.Fs } {
+    let state = pat_open("","github","github.com") ?? return false
+    let choice = gh_choice(dir,state) ?? return false
+    if !choice.active { return true }
+    choice.active = false
+    gh_save(dir,config,state,choice)
+}
+
+priv fn gh_row(instance: str, entry: GhLogin) -> std.json.Value {
+    let row = std.json.object()
+    row.push("credentialId",.Str(entry.id.clone()))
+    let uid = (entry.user.get("id") ?? .Null).encode()
+    row.push("providerUserId",.Str("$instance#$uid"))
+    row.push("revision",std.json.Value.from_u64(1))
+    row.push("status",.Str("valid"))
+    row.push("source",.Str("cli"))
+    row.push("user",entry.user)
+    row.push("accessToken",.Str(entry.token.clone()))
+    row.finish()
+}
+
+priv fn gh_cli_row(dir: std.os.DirFd, config: Access, instance: str, account: str) -> Option<std.json.Value>
+    needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, http.Client } {
+    let prefix = "$instance#cli:"
+    if !account.starts_with(prefix) { return .None }
+    let uid = std.num.parse_u64(account[prefix.len()..]) ?? return .None
+    if uid == 0 || uid > 9007199254740991 || account != "$prefix$uid" { return .None }
+    let origin = sa_origin("github",instance,config.port.to_u64(),config.upstream.to_u64())?
+    let file = sa_file("github",instance)
+    let state = pat_open(result_raw(dir,file)?,"github",instance)?
+    let choice = gh_choice(dir,state)?
+    if !choice.active || !repo_missing("${config.profile.path}/$file.lock") ||
+        (instance == "github.com" && !repo_missing("${config.profile.path}/settings.json.lock")) { return .None }
+    let list = gh_list(gh_host(instance,gh_home(config)),state,origin,true,choice.login)
+    if result_raw(dir,file) != .Some(state.raw.clone()) || gh_choice(dir,state)?.raw != choice.raw ||
+        !repo_missing("${config.profile.path}/$file.lock") || !writer_dir(config,dir) ||
+        (instance == "github.com" && !repo_missing("${config.profile.path}/settings.json.lock")) { return .None }
+    for entry in list.entries { if entry.id == account { return .Some(gh_row(instance,entry)) } }
+    .None
+}
+
+priv fn gh_home(config: Access) -> str {
+    if config.git_live.home.is_empty() { config.options.home.clone() } else { config.git_live.home.clone() }
+}
+
+priv fn gh_status(state: SiState, choice: GhChoice, list: GhList, current: str) -> ScmReply {
+    let item = state.item.clone()
+    if choice.active { item = service_replace(item,"activeCredentialId",.Some(.Null)) }
+    let base = si_status(state,item,false,true)
+    if base.status != 200 { return base }
+    let failed = scm_error(503,"SOURCE_CONTROL_ACCOUNT_UNAVAILABLE")
+    let doc = std.json.Value.parse(base.json) ?? return failed
+    let rows = doc.get("accounts") ?? return failed
+    let people: Vec<std.json.Value> = []
+    for i in 0..rows.len() { people.push(rows.at(i) ?? return failed) }
+    let cli = std.json.object()
+    cli.push("active",.Bool(choice.active))
+    cli.push("disabled",.Bool(choice.disabled))
+    cli.push("available",.Bool(list.available))
+    for entry in list.entries {
+        let selected = entry.id == current
+        let user = service_replace(entry.user,"provider",.Some(.Str("github")))
+        user = service_replace(user,"instance",.Some(.Str(state.instance.clone())))
+        user = service_replace(user,"username",.Some(.Str(field_text(entry.user,"login"))))
+        if selected {
+            cli.push("user",user)
+            if choice.active {
+                doc = service_replace(doc,"connected",.Some(.Bool(true)))
+                doc = service_replace(doc,"status",.Some(.Str("connected")))
+                doc = service_replace(doc,"user",.Some(user.clone()))
+            }
+        }
+        let person = std.json.object()
+        let uid = (user.get("id") ?? .Null).encode()
+        person.push("id",.Str(entry.id.clone()))
+        person.push("credentialId",.Str(entry.id.clone()))
+        person.push("credentialRevision",std.json.Value.from_u64(1))
+        person.push("providerUserId",.Str("${state.instance}#$uid"))
+        person.push("providerUserStatus",.Str("available"))
+        person.push("user",user)
+        person.push("current",.Bool(choice.active && selected))
+        person.push("usable",.Bool(choice.active))
+        person.push("status",.Str("valid"))
+        person.push("source",.Str("cli"))
+        people.push(person.finish())
+    }
+    doc = service_replace(doc,"accounts",.Some(.List { items: people.items }))
+    doc = service_replace(doc,"cli",.Some(cli.finish()))
+    sa_ok(doc.encode())
+}
+
+priv fn gh_cli_request(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, dir: std.os.DirFd, pin: Profile, state: SiState,
+    origin: str, body: std.json.Value, selected: str) -> Option<ScmReply>
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc, http.Client, std.sys.Env, std.sys.Process } {
+    if state.provider != "github" || req.route_id == 684 { return .None }
+    let host = gh_host(state.instance,gh_home(config))
+    gh_action(req.route_id,meta,config,pages,dir,pin,state,origin,body,selected,host)
+}
+
+priv fn gh_action(route: u32, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, dir: std.os.DirFd, pin: Profile, state: SiState,
+    origin: str, body: std.json.Value, selected: str, host: GhHost) -> Option<ScmReply>
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc, http.Client, std.sys.Process } {
+    if state.provider != "github" || (route != 685 && route != 687 && route != 688 && route != 689) { return .None }
+    let instance = state.instance
+    let local = instance == "github.com"
+    let account = if route == 688 { field_text(body,"accountId") } else { selected.clone() }
+    let generic = (local && account == "gh-cli") || account == "$instance#cli:0"
+    if (route == 688 || route == 687) && !generic && !account.starts_with("$instance#cli:") { return .None }
+    let invalid: Option<ScmReply> = .Some(scm_error(400,"INVALID_SOURCE_CONTROL_AUTH"))
+    let stale: Option<ScmReply> = .Some(scm_error(409,"SOURCE_CONTROL_BINDING_STALE"))
+    let unavailable: Option<ScmReply> = .Some(scm_error(503,"SOURCE_CONTROL_ACCOUNT_UNAVAILABLE"))
+    let choice = gh_choice(dir,state) ?? return unavailable
+    let original = choice.clone()
+    let file = sa_file("github",instance)
+    if !host.trusted && route >= 687 && (state.item.get("credentials") ?? .Null).len() == 0 { return invalid }
+    let result = sa_ok("{}")
+    let removed = std.json.Value.Null
+    if route == 689 {
+        choice.disabled = (body.get("disabled") ?? .Null).as_bool() ?? return invalid
+        if choice.disabled { choice.active = false; choice.login = "" }
+        result = sa_ok("{\"available\":${!choice.disabled && host.stored},\"disabled\":${choice.disabled}}")
+    } else {
+        let activate = route == 688
+        let remove = route == 687
+        let missing: Option<ScmReply> = .Some(sa_ok(r#"{"removed":false}"#))
+        if remove && !choice.active { return missing }
+        if activate && choice.disabled { return .Some(scm_error(401,"SOURCE_CONTROL_ACCOUNT_UNAVAILABLE")) }
+        let list = GhList { available: host.stored && (local || !choice.disabled) }
+        if !choice.disabled && (local || choice.active || activate) {
+            list = gh_list(host,state,origin,choice.active || activate,choice.login)
+        } else if !local && !choice.disabled && !host.names.is_empty() {
+            let user = std.json.object()
+            user.push("id",std.json.Value.from_u64(0))
+            user.push("login",.Str(host.names[0].clone()))
+            list.entries.push(GhLogin { id: "$instance#cli:0", user: user.finish(), selector: "", token: "" })
+        }
+        let current = ""
+        for entry in list.entries {
+            let matches = entry.selector == choice.login || (!choice.login.is_empty() &&
+                std.text.ascii_lower_str(field_text(entry.user,"login")) == std.text.ascii_lower_str(choice.login))
+            if (if activate && !generic { entry.id == account } else { matches }) {
+                current = entry.id.clone()
+                if activate { choice.login = entry.selector.clone() }
+                if remove { removed = gh_row(instance,entry) }
+                break
+            }
+        }
+        if current.is_empty() && list.uncertain && (choice.active || activate) { return unavailable }
+        if remove {
+            if !generic && current != account { return missing }
+            choice.active = false
+            result = sa_ok(r#"{"removed":true}"#)
+        } else {
+            if activate && current.is_empty() && !generic { return .Some(scm_error(404,"SOURCE_CONTROL_ACCOUNT_UNAVAILABLE")) }
+            choice.active = (choice.active || activate) && !current.is_empty()
+            if !choice.active && route == 685 {
+                let active = field_text(state.item,"activeCredentialId")
+                let rows = state.item.get("credentials") ?? return unavailable
+                for i in 0..rows.len() {
+                    let row = rows.at(i) ?? return unavailable
+                    if field_text(row,"credentialId") != active || field_text(row,"status") != "valid" { continue }
+                    let checked = pat_verify(state,origin,"",field_text(row,"accessToken"),false)
+                    let user = match checked { .Ok(value) => value, .Err(err) => return .Some(err) }
+                    if si_select(state,active,user).is_none() { return unavailable }
+                }
+            }
+            result = gh_status(state,choice,list,current)
+        }
+    }
+    if !sd_current(config,meta,pages,dir,pin,file,state.raw) ||
+        (local && !sd_current(config,meta,pages,dir,pin,"settings.json",original.raw)) { return stale }
+    if result.status == 200 && (choice.active != original.active || choice.login != original.login || choice.disabled != original.disabled) {
+        if !removed.is_null() && !sd_unavailable(dir,config,"github",removed,instance) { return stale }
+        if !gh_save(dir,config,state,choice) { return stale }
+    }
+    .Some(result)
+}

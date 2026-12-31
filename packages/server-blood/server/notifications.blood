@@ -1,0 +1,222 @@
+namespace server
+
+priv const NOTICE_STREAMS: u64 = 64
+priv const NOTICE_BEAT: u64 = 20000000000
+
+// 1760 stream, 1761 emit, 1762 retired auto-accept, 1763 and 1764 channel account.
+priv fn notice_route(id: u32) -> bool { id >= 1760 && id <= 1764 }
+
+@derive(Copy)
+priv struct NoticeStream {
+    conn: http.ConnId,
+    due: u64,
+}
+
+// The token this server gives plugins of the OpenCode it started.
+priv fn notice_plugin(fields: http.ClientHeaders, config: Access) -> bool {
+    config.limit_token.len() >= 32 && config.limit_token != config.token &&
+        fields.get("cookie").is_none() && fields.get("origin").is_none() && authorized(fields,config.limit_token)
+}
+
+priv fn notice_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
+    needs { std.sys.Fs, std.os.Libc } {
+    if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
+        return .Reply(problem(404,"Not found"))
+    }
+    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+        return .Reply(problem(400,"Ambiguous credentials"))
+    }
+    if !valid && !(req.route_id == 1761 && notice_plugin(fields,config)) {
+        return .Reply(problem(401,"Authentication required"))
+    }
+    // As on the control stream, only a password session may use a cookie here.
+    if req.route_id == 1760 && fields.get("cookie").is_some() && !config.web_session {
+        return .Reply(problem(401,"Authentication required"))
+    }
+    if req.route_id != 1762 && !valid_profile(config) { return .Reply(problem(503,"Private profile unavailable")) }
+    .Proceed
+}
+
+priv fn notice_open(meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Outcome
+    needs { http.SseHub, std.sys.Random, std.sys.Clock } {
+    // Web puts the session cookie here. No client reads it, so send an id
+    // that opens nothing.
+    let id = std.enc.hex_str(std.sys.Random.bytes(16) ?? return .Abort)
+    let ready = "{\"type\":\"openchamber:notification-stream-ready\",\"properties\":{\"uiToken\":\"$id\"}}"
+    let now = std.sys.Clock.now()
+    let full = pages.with_mutex { mut p =>
+        if p.notice_streams.len() >= NOTICE_STREAMS { return true }
+        // Ready goes first: a notification can follow as soon as the lock opens.
+        if !http.SseHub.push_to(meta.conn_id,http.SseFrame.data(ready)) { return true }
+        p.notice_streams.insert(meta.request_id,NoticeStream { conn: meta.conn_id, due: now + NOTICE_BEAT })
+        false
+    }
+    if full { return .Reply(problem(503,"Too many notification streams")) }
+    .Sse { head: http.ResponseHead.sse() }
+}
+
+// Sends to streams whose access is still valid. Closes the others.
+priv fn notice_write(mut p: Pages, request: u64, frame: str, now: u64) -> bool needs { http.SseHub } {
+    let .Some(stream) = p.notice_streams.lookup(request) else { return false }
+    let .Some(ticket) = p.calls.lookup(stream.conn.slot) else { return false }
+    if ticket.id != request { return false }
+    if (ticket.until == 0 || now < ticket.until) && http.SseHub.push_to(stream.conn,http.SseFrame.data(frame.clone())) { return true }
+    p.revoked.insert(stream.conn.raw(),stream.conn)
+    false
+}
+
+priv fn notice_tick(mut p: Pages) needs { http.SseHub, std.sys.Clock } {
+    if p.notice_streams.is_empty() { return }
+    let now = std.sys.Clock.now()
+    let due: Vec<u64> = []
+    p.notice_streams.for_each { request, stream => if now >= stream.due { due.push(request) } }
+    for request in due {
+        let beat = "{\"type\":\"openchamber:heartbeat\",\"properties\":{\"timestamp\":${machine_time()}}}"
+        let sent = notice_write(mut p,request,beat,now)
+        let .Some(stream) = p.notice_streams.remove(request) else { continue }
+        if sent { p.notice_streams.insert(request,NoticeStream { conn: stream.conn, due: now + NOTICE_BEAT }) }
+    }
+}
+
+// One rate window for plugins and the agent's notify tool. Returns the
+// seconds to wait, or zero when the slot is taken.
+priv fn notice_slot(mut p: Pages, now: u64) -> u64 {
+    if now >= p.notice_window.until { p.notice_window = NoticeWindow { until: now + 10000000000 } }
+    if p.notice_window.count >= 10 { return (p.notice_window.until - now + 999999999) / 1000000000 }
+    p.notice_window.count += 1
+    0
+}
+
+priv fn notice_broadcast(mut p: Pages, source: str, now: u64) needs { http.SseHub } {
+    let frame = desktop_notice(mut p.desktop_notices,source)
+    if p.notice_frames.len() < 128 { p.notice_frames.push(frame.clone()) }
+    p.browser_commands.beats.for_each { request, beat =>
+        if p.calls.lookup(beat.conn.slot) is .Some(ticket) && ticket.id == request &&
+            (ticket.until == 0 || ticket.until > now) {
+            let _ = http.SseHub.push_to(beat.conn,http.SseFrame.data(frame.clone()))
+        }
+    }
+    let open: Vec<u64> = []
+    p.notice_streams.for_each { request, _stream => open.push(request) }
+    for request in open {
+        if !notice_write(mut p,request,frame,now) { let _ = p.notice_streams.remove(request) }
+    }
+}
+
+// Same checks, order and texts as web's emitBodySchema.
+priv fn notice_fields(body: Option<std.json.Value>) -> Result<Map<str,str>,str> {
+    let .Some(input) = body else { return .Err("Invalid input: expected object, received undefined") }
+    if !input.is_object() { return .Err("Invalid input: expected object, received ${notice_type(input)}") }
+    let out: Map<str,str> = Map.new()
+    let limits: Vec<(str,u64)> = [("title",120),("body",500),("tag",128),("sessionId",128),("directory",4096)]
+    for (key,limit) in limits {
+        let .Some(value) = input.get_view(key) else { continue }
+        if !value.is_str() { return .Err("Invalid input: expected string, received ${notice_type(value)}") }
+        let (text,length) = notice_text(value.as_str() ?? "")
+        if length == 0 { return .Err("Too small: expected string to have >=1 characters") }
+        if length > limit { return .Err("Too big: expected string to have <=$limit characters") }
+        out.insert(key.clone(),text)
+    }
+    if input.get_view("showWhenFocused") is .Some(focus) {
+        if !focus.is_bool() { return .Err("Invalid input: expected boolean, received ${notice_type(focus)}") }
+        if focus.as_bool() == .Some(true) { out.insert("showWhenFocused","true") }
+    }
+    if !out.contains("title") && !out.contains("body") { return .Err("title or body required") }
+    .Ok(out)
+}
+
+priv fn notice_frame(fields: Map<str,str>, focus: bool) -> str {
+    let payload = std.json.object()
+    payload.push("title",.Str(fields.lookup("title") ?? "OpenChamber"))
+    for key in ["body","tag","sessionId","directory"] {
+        if fields.lookup(key) is .Some(value) { payload.push(key,.Str(value)) }
+    }
+    payload.push("kind",.Str("plugin"))
+    payload.push("requireHidden",.Bool(true))
+    payload.push("showWhenFocused",.Bool(focus))
+    payload.push("desktopNotificationDelivered",.Bool(false))
+    payload.push("desktopStdoutActive",.Bool(false))
+    "{\"type\":\"openchamber:notification\",\"properties\":${payload.finish().encode()}}"
+}
+
+// The outer None is malformed JSON. The inner None is a body Express leaves
+// undefined because it is not declared as JSON.
+priv fn notice_body(req: http.Request) -> Option<Option<std.json.Value>> {
+    let kind = (req.header("content-type") ?? "").split(";")[0].trim()
+    if !kind.eq_ignore_ascii_case("application/json") { return .Some(.None) }
+    if req.body_bytes().is_empty() { return .Some(.Some(std.json.object().finish())) }
+    let value = std.json.Value.parse_bytes(req.body_bytes()) ?? return .None
+    if !value.is_object() && !value.is_array() { return .None }
+    .Some(.Some(value))
+}
+
+priv fn notice_emit(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.SseHub } {
+    let .Some(body) = notice_body(req) else { return problem(400,"Invalid JSON") }
+    let fields = match notice_fields(body) {
+        .Ok(v) => v,
+        .Err(reason) => return problem(400,reason),
+    }
+    // A file that cannot be read may hold "notifications off". Web would show
+    // the notification here.
+    let .Some(doc) = assist_settings(config) else { return problem(503,"Settings unavailable") }
+    let focus = fields.contains("showWhenFocused") || field_text(doc,"notificationMode") == "always"
+    let enabled = (doc.get("nativeNotificationsEnabled") ?? .Null) != .Bool(false)
+    let frame = notice_frame(fields,focus)
+    let wait = pages.with_mutex { mut p =>
+        let now = std.sys.Clock.now()
+        let .Some(active) = p.calls.lookup(meta.conn_id.slot) else { return Option<u64>.None }
+        if p.admission.closed || active.id != meta.request_id || (active.until != 0 && active.until <= now) { return Option<u64>.None }
+        let seconds = notice_slot(mut p,now)
+        if seconds == 0 && enabled { notice_broadcast(mut p,frame,now) }
+        .Some(seconds)
+    }
+    let .Some(seconds) = wait else { return problem(401,"Unauthorized") }
+    if seconds > 0 { return problem(429,"too many notifications").with_header("Retry-After","$seconds") }
+    // Phones and browsers follow their own presence rules, whatever the
+    // pop-ups setting says.
+    push_notice(queue,PushNotice { title: fields.lookup("title") ?? "OpenChamber", body: fields.lookup("body") ?? "",
+        tag: fields.lookup("tag") ?? "", session: fields.lookup("sessionId") ?? "" })
+    if !enabled { return json(200,r#"{"delivered":false,"reason":"notifications-disabled"}"#) }
+    json(200,r#"{"delivered":true}"#)
+}
+
+priv fn notice_channel(mut reports: Reports, req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    if !valid_profile(config) { return problem(503,"Private profile unavailable") }
+    if !call_live(pages,meta) { return problem(401,"Unauthorized") }
+    if !reports.ready {
+        let result = reports.channels.reconcile([])
+        if result.status != 200 { return json(result.status,move result.body) }
+        reports.ready = true
+    }
+    let access = ocnotify.Access { profile: config.profile.path.clone(), root: config.root.clone(), owner: true }
+    let id = req.param(0) ?? ""
+    if meta.route_id == 1764 {
+        let reply = reports.channels.disconnect(access,id)
+        return json(reply.status,move reply.body)
+    }
+    let .Some(body) = notice_body(req) else { return problem(400,"Invalid JSON") }
+    let revision = std.Uuid.v4() ?? return problem(500,"Request failed")
+    let ticket = match reports.channels.begin(access,id,body ?? .Null,revision.text()) {
+        .Ok(v) => v,
+        .Err(reply) => return json(reply.status,reply.body.clone()),
+    }
+    // This server runs no extension notification service that could check the
+    // token. Say so and store nothing.
+    match reports.channels.probe(access,ticket,.Error(.Unavailable)) {
+        .Ok(_) => problem(500,"Request failed"),
+        .Err(reply) => json(reply.status,reply.body.clone()),
+    }
+}
+
+priv fn notice_request(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    reports: std.sync.Shared<std.sync.Mutex<Reports>>) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.SseHub } {
+    if meta.route_id == 1761 { return notice_emit(req,meta,config,pages,queue) }
+    if meta.route_id == 1762 { return problem(410,"This OpenChamber route has been retired") }
+    reports.with_mutex { mut state => notice_channel(mut state,req,meta,config,pages) }
+}

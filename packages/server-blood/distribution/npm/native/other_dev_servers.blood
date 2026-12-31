@@ -1,0 +1,266 @@
+namespace core
+
+priv fn dev_words(c: Call, line: str) -> Vec<str> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parts = c.method(c.method(c.string(line)?, "trim", [])?, "split", [tunnel_pattern(c, r"\s+", "")?])?
+    let words: Vec<str> = []
+    for i in 0..other_length(c, parts)? { words.push(c.text(core.napi.js_at(c.env, parts, i.to_u32())?)?) }
+    words
+}
+
+// Null when the text does not start with a number.
+priv fn dev_number(c: Call, text: str, radix: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.call(core.napi.js_global(c.env, "parseInt")?, c.undefined(), [c.string(text)?, c.number(radix)?])?
+    if core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isInteger", [value])?)? { value } else { c.null() }
+}
+
+priv fn dev_port(c: Call, text: str, radix: f64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = dev_number(c, text, radix)?
+    if core.napi.js_type(c.env, value)? == .Null { return 0.0 }
+    let port = core.napi.js_f64(c.env, value)?
+    if port > 0.0 && port <= 65535.0 { port } else { 0.0 }
+}
+
+priv fn dev_local(host: str) -> bool {
+    for name in ["127.0.0.1", "localhost", "[::1]", "::1", "*", "0.0.0.0", "[::]", "::"] {
+        if host == name { return true }
+    }
+    false
+}
+
+pub fn dev_reachable(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, c.arg(0))? { return c.boolean(false) }
+    let host = c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [c.arg(0)])?
+    c.boolean(dev_local(c.text(c.method(c.method(host, "trim", [])?, "toLowerCase", [])?)?))
+}
+
+// Zero for an address another computer cannot reach through localhost.
+priv fn dev_address(c: Call, value: str) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parts = other_match(c, value.trim(), r"^(\[[^\]]*\]|[^\[](?:.*(?=:))?|(?=:)):([^:]*)$")?
+    if !core.napi.js_truthy(c.env, parts)? { return 0.0 }
+    let host = c.text(c.method(c.method(core.napi.js_at(c.env, parts, 1)?, "trim", [])?, "toLowerCase", [])?)?
+    if !dev_local(host) { return 0.0 }
+    dev_port(c, c.text(core.napi.js_at(c.env, parts, 2)?)?, 10.0)?
+}
+
+priv fn dev_row(c: Call, port: f64, pid: u64, command: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.object()?
+    c.set(row, "port", c.number(port)?)?
+    c.set(row, "pid", pid)?
+    c.set(row, "command", c.string(command)?)?
+    row
+}
+
+priv fn dev_place(ports: [f64], port: f64) -> u64 {
+    for i in 0..ports.len() { if ports[i] == port { return i } }
+    ports.len()
+}
+
+pub fn dev_lsof(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, c.arg(0))? { return core.napi.js_list(c.env, [])? }
+    let ports: Vec<f64> = []
+    let known: Vec<bool> = []
+    let rows: Vec<u64> = []
+    let pid = c.null()
+    let command = ""
+    for line in c.text(c.arg(0))?.split("\n") {
+        if line.starts_with("p") {
+            pid = dev_number(c, line[1..line.len()].clone(), 10.0)?
+            command = ""
+        } else if line.starts_with("c") {
+            command = line[1..line.len()].clone().trim()
+        } else if line.starts_with("n") && !line.contains("->") {
+            let port = dev_address(c, line[1..line.len()].clone())?
+            if port == 0.0 { continue }
+            let at = dev_place(ports, port)
+            let owned = core.napi.js_type(c.env, pid)? != .Null
+            if at == ports.len() {
+                ports.push(port)
+                known.push(owned)
+                rows.push(dev_row(c, port, pid, command)?)
+            } else if !known[at] {
+                known[at] = owned
+                rows[at] = dev_row(c, port, pid, command)?
+            }
+        }
+    }
+    core.napi.js_list(c.env, rows)?
+}
+
+pub fn dev_directories(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    if !core.napi.js_truthy(c.env, c.arg(0))? { return result }
+    let pid = c.null()
+    for line in c.text(c.arg(0))?.split("\n") {
+        if line.starts_with("p") { pid = dev_number(c, line[1..line.len()].clone(), 10.0)? }
+        if !line.starts_with("n/") || core.napi.js_type(c.env, pid)? == .Null { continue }
+        if core.napi.js_is_true(c.env, c.method(result, "has", [pid])?)? { continue }
+        let _ = c.method(result, "set", [pid, c.string(line[1..line.len()].clone())?])?
+    }
+    result
+}
+
+pub fn dev_netstat(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ports: Vec<f64> = []
+    let rows: Vec<u64> = []
+    if !core.napi.js_truthy(c.env, c.arg(0))? { return core.napi.js_list(c.env, rows)? }
+    for line in c.text(c.arg(0))?.split("\n") {
+        if !line.contains(":") { continue }
+        let words = dev_words(c, line)?
+        if words.len() < 4 || !origin_test(c, words[0], "^[Tt][Cc][Pp]$")? || !origin_test(c, words[3], "^[Ll][Ii][Ss][Tt][Ee][Nn][Ii][Nn][Gg]$")? { continue }
+        let port = dev_address(c, words[1])?
+        if port == 0.0 || dev_place(ports, port) < ports.len() { continue }
+        ports.push(port)
+        rows.push(dev_row(c, port, dev_number(c, if words.len() > 4 { words[4].clone() } else { "" }, 10.0)?, "")?)
+    }
+    core.napi.js_list(c.env, rows)?
+}
+
+pub fn dev_proc(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ports: Vec<f64> = []
+    let rows: Vec<u64> = []
+    if !core.napi.js_truthy(c.env, c.arg(0))? { return core.napi.js_list(c.env, rows)? }
+    for line in c.text(c.arg(0))?.split("\n") {
+        if !line.contains(" 0A") { continue }
+        let words = dev_words(c, line)?
+        if words.len() < 4 || words[3] != "0A" { continue }
+        let address = words[1].split(":")
+        if address.len() < 2 { continue }
+        let host = c.text(c.method(c.string(address[0])?, "toUpperCase", [])?)?
+        if host != "00000000" && host != "00000000000000000000000000000000" && host != "0100007F" && host != "00000000000000000000000001000000" { continue }
+        let port = dev_port(c, address[1], 16.0)?
+        if port == 0.0 || dev_place(ports, port) < ports.len() { continue }
+        ports.push(port)
+        rows.push(dev_row(c, port, c.null(), "")?)
+    }
+    core.napi.js_list(c.env, rows)?
+}
+
+// System services and debuggers that listen on well-known ports are not pages to open.
+pub fn dev_candidate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let port = c.get(c.arg(0), "port")?
+    let pid = c.get(c.arg(0), "pid")?
+    if core.napi.js_is_true(c.env, c.method(c.arg(1), "includes", [port])?)? { return c.boolean(false) }
+    if core.napi.js_type(c.env, pid)? != .Null && core.napi.js_is_true(c.env, c.method(c.arg(2), "includes", [pid])?)? { return c.boolean(false) }
+    let value = core.napi.js_f64(c.env, port)?
+    for ignored in [22.0f64, 53.0, 445.0, 631.0, 5432.0, 3306.0, 6379.0, 27017.0, 9229.0] {
+        if value == ignored { return c.boolean(false) }
+    }
+    c.boolean(true)
+}
+
+pub fn dev_entity(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let whole = c.arg(0)
+    let name = c.text(c.method(c.arg(1), "toLowerCase", [])?)?
+    if !name.starts_with("#") {
+        return match name {
+            "amp" => c.string("&")?,
+            "lt" => c.string("<")?,
+            "gt" => c.string(">")?,
+            "quot" => c.string("\"")?,
+            "apos" => c.string("'")?,
+            "nbsp" => c.string(" ")?,
+            _ => whole,
+        }
+    }
+    let hex = name.starts_with("#x")
+    let code = dev_number(c, if hex { name[2..name.len()].clone() } else { name[1..name.len()].clone() }, if hex { 16.0 } else { 10.0 })?
+    if core.napi.js_type(c.env, code)? == .Null { return whole }
+    let value = core.napi.js_f64(c.env, code)?
+    if value > 0.0 && value <= 1114111.0 { c.method(core.napi.js_global(c.env, "String")?, "fromCodePoint", [code])? } else { whole }
+}
+
+priv fn dev_decode(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(value, "replace", [tunnel_pattern(c, r"&(#x[0-9a-f]+|#\d+|[a-z]+);", "gi")?, c.closure("devServer.entity", c.undefined())?])?
+}
+
+priv fn dev_markup(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let clean = c.method(c.arg(0), "replace", [tunnel_pattern(c, r"<!--[\s\S]*?(?:-->|$)", "g")?, c.string("")?])?
+    c.method(clean, "replace", [tunnel_pattern(c, r"<(script|style)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)", "gi")?, c.string("")?])?
+}
+
+pub fn dev_title(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parts = c.method(tunnel_pattern(c, r"<title\b[^>]*>([\s\S]*?)<\/title\s*>", "i")?, "exec", [dev_markup(c)?])?
+    if !core.napi.js_truthy(c.env, parts)? { return c.null() }
+    let text = dev_decode(c, core.napi.js_at(c.env, parts, 1)?)?
+    let title = c.method(c.method(text, "replace", [tunnel_pattern(c, r"\s+", "g")?, c.string(" ")?])?, "trim", [])?
+    if !core.napi.js_truthy(c.env, title)? { return c.null() }
+    c.method(title, "slice", [c.number(0.0)?, c.number(120.0)?])?
+}
+
+priv fn dev_attribute(c: Call, tag: u64, name: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pattern = std.text.join([r"\s", name.clone(), r#"\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#], "")
+    let parts = c.method(tunnel_pattern(c, pattern, "i")?, "exec", [tag])?
+    if !core.napi.js_truthy(c.env, parts)? { return c.null() }
+    let first = dispatch_default(c, core.napi.js_at(c.env, parts, 1)?, core.napi.js_at(c.env, parts, 2)?)?
+    c.method(dev_decode(c, dispatch_default(c, first, core.napi.js_at(c.env, parts, 3)?)?)?, "trim", [])?
+}
+
+pub fn dev_icon(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let tags = c.method(dev_markup(c)?, "match", [tunnel_pattern(c, r"<link\b[^>]*>", "gi")?])?
+    if !core.napi.js_truthy(c.env, tags)? { return c.null() }
+    for i in 0..other_length(c, tags)? {
+        let tag = core.napi.js_at(c.env, tags, i.to_u32())?
+        let rel = dev_attribute(c, tag, "rel")?
+        if !core.napi.js_truthy(c.env, rel)? { continue }
+        if !dev_words(c, c.text(c.method(rel, "toLowerCase", [])?)?)?.contains("icon") { continue }
+        let href = dev_attribute(c, tag, "href")?
+        if core.napi.js_truthy(c.env, href)? { return href }
+    }
+    c.null()
+}
+
+priv fn dev_png(c: Call, at: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    image_read(c, at, "readUInt32BE")? == 0x89504e47 && image_read(c, at + 4, "readUInt32BE")? == 0x0d0a1a0a
+}
+
+// Picks the image nearest to 32 px that fits the limit and tells where it lies.
+pub fn dev_ico(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let total = other_length(c, c.arg(0))?
+    let result = c.object()?
+    if total >= 8 && dev_png(c, 0)? {
+        c.set(result, "png", c.boolean(true))?
+        c.set(result, "entry", c.number(0.0)?)?
+        c.set(result, "offset", c.number(0.0)?)?
+        c.set(result, "size", c.number(total.to_f64())?)?
+        return result
+    }
+    if total < 6 || image_read(c, 0, "readUInt16LE")? != 0 || image_read(c, 2, "readUInt16LE")? != 1 { return c.null() }
+    let end = 6 + image_read(c, 4, "readUInt16LE")? * 16
+    if end > total { return c.null() }
+    let limit = core.napi.js_f64(c.env, c.arg(1))?.to_u64()
+    let best: f64 = 1000.0
+    let best_width: u64 = 0
+    let entry: u64 = 6
+    while entry < end {
+        let at = entry
+        entry += 16
+        let raw = image_read(c, at, "readUInt8")?
+        let width = if raw == 0 { 256 } else { raw }
+        let size = image_read(c, at + 8, "readUInt32LE")?
+        let offset = image_read(c, at + 12, "readUInt32LE")?
+        if size == 0 || offset < end || offset + size > total { continue }
+        let png = size >= 8 && dev_png(c, offset)?
+        if size + (if png { 0 } else { 22 }) > limit { continue }
+        let distance = if width > 32 { (width - 32).to_f64() } else { (32 - width).to_f64() }
+        if distance > best || (distance == best && width <= best_width) { continue }
+        best = distance
+        best_width = width
+        c.set(result, "png", c.boolean(png))?
+        c.set(result, "entry", c.number(at.to_f64())?)?
+        c.set(result, "offset", c.number(offset.to_f64())?)?
+        c.set(result, "size", c.number(size.to_f64())?)?
+    }
+    if best_width == 0 { c.null() } else { result }
+}
+
+// OpenChamber and OpenCode servers are not dev servers of the project.
+pub fn dev_own(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let own: Vec<u64> = []
+    if !core.napi.js_truthy(c.env, c.arg(0))? { return core.napi.js_list(c.env, own)? }
+    let server = tunnel_pattern(c, r"^\s*(\d+)\s+(?:.*[\s/])?(?:(?:openchamber|opencode)\s+(?:serve|web)\b|(?:@openchamber\/web|openchamber\/packages\/web)\/(?:build\/)?bin\/cli\.js\s+serve\b|opencode-server\/serve\.mjs\b)", "i")?
+    for line in c.text(c.arg(0))?.split("\n") {
+        let parts = c.method(server, "exec", [c.string(line)?])?
+        if core.napi.js_truthy(c.env, parts)? { own.push(dev_number(c, c.text(core.napi.js_at(c.env, parts, 1)?)?, 10.0)?) }
+    }
+    core.napi.js_list(c.env, own)?
+}

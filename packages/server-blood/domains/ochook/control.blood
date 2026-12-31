@@ -1,0 +1,138 @@
+namespace ochook
+
+// Scope, compiler frames and delivery evidence come only from the host.
+@derive(std.Json)
+pub struct Scope {
+    pub caller: str
+    pub directory: str
+    pub allowed: bool
+    pub enabled: bool
+    pub blocked: bool
+    pub ready: bool
+}
+
+@derive(std.Json)
+pub struct Reply {
+    pub status: u16 = 0
+    pub body: str = "{}"
+    pub effect: str = ""
+    pub vm: str = ""
+}
+
+priv fn q(s: str) -> str { std.json.encode(s) }
+priv fn field(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
+priv fn text(v: std.json.Value, key: str) -> str { (field(v,key).as_str() ?? "").trim() }
+priv fn error(status: u16, message: str) -> Reply {
+    Reply { status: status, body: "{\"error\":${q(message)}}" }
+}
+
+priv fn ensure_folder(path: str) -> bool needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(path) ?? return false) { std.sys.Fs.create_dir_mode(path,0o700) ?? return false }
+    let info = std.sys.Fs.lstat(path) ?? return false
+    info.kind is .Dir
+}
+
+priv fn save(s: Scope, input: std.json.Value, frame: ocflow.Frame) -> Reply needs { std.sys.Fs } {
+    if s.caller != "session" { return error(403,"Expected a calling session") }
+    if !s.enabled { return error(403,"Workflows are turned off in OpenChamber settings") }
+    if s.directory == "" { return error(400,"workflow.save needs the session directory") }
+    let script = text(input,"script")
+    if script == "" { return error(400,"script is required") }
+    let result = ocflow.checked(script,frame)
+    if result.status != 200 { return Reply { status: result.status, body: result.body.clone(), vm: result.vm.clone() } }
+    let parsed = std.json.Value.parse(result.body) ?? return error(503,"Invalid workflow compiler response")
+    let name = text(parsed,"name")
+    let parent = std.path.join(s.directory,".openchamber")
+    let folder = std.path.join(parent,"workflows")
+    let failure = error(500,"Could not save workflow")
+    if !ensure_folder(parent) || !ensure_folder(folder) { return failure.clone() }
+    let path = std.path.join(folder,"$name.js")
+    let overwrite = field(input,"overwrite").as_bool() ?? false
+    let exists = std.sys.Fs.exists(path) ?? return failure.clone()
+    if exists {
+        let info = std.sys.Fs.lstat(path) ?? return failure.clone()
+        if !(info.kind is .File) { return failure.clone() }
+        if !overwrite { return error(409,".openchamber/workflows/$name.js exists; pass overwrite: true to replace it") }
+    }
+    let tmp = "$path.tmp"
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(tmp),.CreateNew,0o600) ?? return failure.clone()
+    let written = try std.sys.Fs.write_all(fd,std.bytes.of_str("$script\n"))
+    let closed = try std.sys.Fs.close(move fd)
+    if written.is_err() || closed.is_err() || (try std.sys.Fs.rename(tmp,path)).is_err() {
+        std.sys.Fs.remove(tmp) ?? ()
+        return failure.clone()
+    }
+    Reply { status: 200, body: "{\"name\":${q(name)},\"path\":${q(path)},\"run\":\"workflow.run with name $name\"}" }
+}
+
+priv fn units(s: str) -> u64 {
+    let n: u64 = 0
+    for ch in s.chars() { n += if ch > 65535 { 2 } else { 1 } }
+    n
+}
+
+// Only approve the exact file listed in the panel. The trigger writer checks
+// the same fingerprint again before committing and on each subsequent fire.
+priv fn approval(directory: str, name: str, fingerprint: std.json.Value) -> Option<Reply> needs { std.sys.Fs } {
+    if name.len() > 64 { return .Some(error(400,"name is a saved workflow name such as audit-routes")) }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || (b == 45 && i > 0) { continue }
+        return .Some(error(400,"name is a saved workflow name such as audit-routes"))
+    }
+    let path = directory.clone()
+    let missing = error(404,"No saved workflow $name in .openchamber/workflows")
+    let failure = error(500,"Could not read saved workflow")
+    for component in [".openchamber","workflows","$name.js"] {
+        path = std.path.join(path,component)
+        let exists = std.sys.Fs.exists(path) ?? return .Some(failure.clone())
+        if !exists { return .Some(missing.clone()) }
+        let info = std.sys.Fs.lstat(path) ?? return .Some(failure.clone())
+        if component.ends_with(".js") {
+            if !(info.kind is .File) { return .Some(failure.clone()) }
+        } else if !(info.kind is .Dir) { return .Some(failure.clone()) }
+    }
+    let script = std.sys.Fs.read_text(path) ?? return .Some(failure.clone())
+    if (fingerprint.as_str() ?? "") != std.enc.hex_32(std.crypto.sha256(script)) {
+        return .Some(error(409,"$name changed since it was listed; look at it again before you turn it on"))
+    }
+    .None
+}
+
+pub fn apply(s: Scope, action: str, input: std.json.Value, frame: ocflow.Frame) -> Reply needs { std.sys.Fs } {
+    if !s.allowed { return error(403,"Workflow access denied") }
+    if action == "workflow.save" { return save(s,input,frame) }
+    if action == "direct" { return direct(s,input) }
+    if s.caller != "ui" { return error(403,"Expected the Workflows panel") }
+    let directory = text(input,"directory")
+    let name = text(input,"name")
+    if directory != "" && directory != s.directory { return error(403,"Workflow access denied") }
+    if action == "saved" {
+        if directory == "" { return error(400,"directory is required") }
+        return Reply { effect: "saved", body: "{\"directory\":${q(directory)}}" }
+    }
+    let pair = "\"directory\":${q(directory)},\"name\":${q(name)}"
+    if action == "triggers" {
+        let enabled = field(input,"enabled")
+        let fingerprint = field(input,"fingerprint")
+        if name == "" || directory == "" || !enabled.is_bool()
+            || (input.get_view("fingerprint").is_some() && (fingerprint.as_str() ?? "") == "") {
+            return error(400,"directory, name and enabled are required")
+        }
+        if enabled.as_bool() ?? false {
+            if approval(directory,name,fingerprint) is .Some(refusal) { return move refusal }
+        }
+        return Reply { effect: "triggers", body: "{$pair,\"enabled\":${enabled.encode()},\"fingerprint\":${fingerprint.encode()}}" }
+    }
+    if action == "secret" {
+        let secret = text(input,"secret")
+        if directory == "" || name == "" || units(secret) < 8 || units(secret) > 500 {
+            return error(400,"directory, name and a secret of 8 to 500 characters are required")
+        }
+        return Reply { effect: "secret", body: "{$pair,\"secret\":${q(secret)}}" }
+    }
+    if action != "rotate" && action != "github" { return error(404,"Unknown workflow operation") }
+    if name == "" || directory == "" { return error(400,"directory and name are required") }
+    if action == "github" && s.blocked { return error(403,"Enterprise mode does not allow webhooks on this machine") }
+    Reply { effect: action.clone(), body: "{$pair}" }
+}

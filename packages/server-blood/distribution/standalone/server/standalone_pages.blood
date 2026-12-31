@@ -1,0 +1,17 @@
+namespace server
+
+// Only link delivery is available without the paired page owner.
+priv fn page_online(_config: Access) -> bool { false }
+priv fn page_access(_group: std.json.Value) -> Option<std.json.Value> { .None }
+priv fn inbox_serves(_config: Access, _row: std.json.Value) -> bool { false }
+priv fn inbox_sync(_config: Access, _dir: std.os.DirFd, mut _event: str) {}
+priv fn page_tick(_config: Access, mut _host: OwnedHost, _now: u64) {}
+priv fn page_rpc(_op: str, _body: str) -> Option<std.json.Value> { .None }
+priv fn page_result(_config: Access, _pending: AgentRead, _call: CoreCall, _registry: std.sync.Shared<std.sync.Mutex<Executions>>,
+    _child: ocinvocation.Child, _authorization: str, _client: str) -> Option<str> { .None }
+priv fn inbox_reply(_config: Access, _dir: std.os.DirFd, _row: std.json.Value, _raw: str, _input: std.json.Value,
+    _now: u64, mut _event: str) -> http.Response { page_remote() }
+priv fn page_send(_config: Access, _dir: std.os.DirFd, mut _group: std.json.Value, _input: std.json.Value,
+    mut _event: str) -> http.Response { page_remote() }
+priv fn page_withdraw(_config: Access, _dir: std.os.DirFd, mut _group: std.json.Value, _recipient: str,
+    mut _event: str) -> http.Response { page_remote() }

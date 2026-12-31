@@ -1,0 +1,480 @@
+namespace server
+
+// Sets another machine up with an account over the hub's connection to it, as
+// main's machine-work/provision.ts does. Every step is read again from the
+// machine, so nothing here outlives a restart and a new start continues there.
+
+priv const PROVISION_KEEP: u64 = 600000
+priv const PROVISION_POLL: u64 = 1500
+priv const CONSENT_PATH: str = "/api/openchamber/node/account-consent/request"
+
+@derive(Copy, Eq)
+priv enum ProvisionPhase { Consent, Asked, SignIn, Enrol, Match, Seen, Sync }
+
+@derive(Copy, Eq)
+priv enum ProvisionNext { Again, Wait, Done }
+
+priv struct ProvisionJob {
+    node: str,
+    state: str = "running",
+    consenting: bool = false,
+    sign_in: std.json.Value = .Null,
+    account: str = "",
+    email: str = "",
+    no_storage: bool = false,
+    enrolment: std.json.Value = .Null,
+    invited: bool = false,
+    matching: bool = false,
+    ready: bool = false,
+    syncing: std.json.Value = .Null,
+    synced: std.json.Value = .Null,
+    logins: std.json.Value = .Null,
+    sync_off: bool = false,
+    code: str = "",
+    message: str = "",
+    started: u64,
+}
+
+priv struct ProvisionRun {
+    job: ProvisionJob,
+    id: u64 = 0,
+    phase: ProvisionPhase = .Consent,
+    due: u64 = 0,
+    finished: u64 = 0,
+    cancelled: bool = false,
+    // Requests that take back what a cancelled run left on the machine.
+    undo: Vec<str> = [],
+    asked: bool = false,
+    signing: bool = false,
+    requested: bool = false,
+    refreshed: u64 = 0,
+    chose: bool = false,
+    kicked: bool = false,
+}
+
+priv struct ProvisionBook {
+    priv runs: Map<str, ProvisionRun> = Map.new(),
+    priv busy: Set<str> = Set.new(),
+    priv serial: u64 = 0,
+    // Key requests of paired machines, see account_claim.blood.
+    priv sweep: ClaimSweep = ClaimSweep {},
+}
+
+priv service ProvisionIO {
+    fn call(method: str, path: str, body: str) -> Option<MachineAnswer>;
+    // Sent to the machine without waiting for its answer.
+    fn later(path: str);
+    fn cancelled() -> bool;
+    // The account's invitation code from this computer, "" when it holds no keys.
+    fn invitation(account: str) -> str;
+    fn accounts() -> Vec<str>;
+    fn email() -> str;
+    fn now() -> u64;
+}
+
+priv fn provision_view(job: ProvisionJob) -> str {
+    let out = std.json.object()
+    out.push("nodeId", .Str(job.node.clone()))
+    out.push("state", .Str(job.state.clone()))
+    out.push("awaitingConsent", .Bool(job.consenting && job.state == "running"))
+    out.push("signIn", job.sign_in.clone())
+    let account = std.json.Value.Null
+    if !job.account.is_empty() {
+        let row = std.json.object()
+        row.push("accountId", .Str(job.account.clone()))
+        row.push("email", .Str(job.email.clone()))
+        account = row.finish()
+    }
+    out.push("account", account)
+    out.push("storageNotSetUp", .Bool(job.no_storage))
+    out.push("enrolment", job.enrolment.clone())
+    out.push("invited", .Bool(job.invited))
+    out.push("awaitingMatch", .Bool(job.matching))
+    out.push("keysReady", .Bool(job.ready))
+    out.push("syncing", job.syncing.clone())
+    out.push("synced", job.synced.clone())
+    out.push("logins", if job.logins.is_array() { job.logins.clone() } else { std.json.Value.parse("[]") ?? .Null })
+    out.push("syncOff", .Bool(job.sync_off))
+    let error = std.json.Value.Null
+    if !job.code.is_empty() {
+        let row = std.json.object()
+        row.push("code", .Str(job.code.clone()))
+        row.push("message", .Str(job.message.clone()))
+        error = row.finish()
+    }
+    out.push("error", error)
+    out.push("startedAt", std.json.Value.parse("${job.started}") ?? .Null)
+    "{\"job\":${out.finish().encode()}}"
+}
+
+priv fn provision_fail(mut r: ProvisionRun, code: str, message: str) {
+    r.job.code = code.clone()
+    r.job.message = message.clone()
+}
+
+priv fn provision_told(doc: std.json.Value) -> str {
+    for key in ["error", "message"] {
+        if (doc.get(key) ?? .Null).as_str() is .Some(text) { return ": $text" }
+    }
+    ""
+}
+
+// None ends the run: the reason is already in the job.
+priv fn provision_read(mut r: ProvisionRun, method: str, path: str, body: str = "", old: bool = false) -> Option<std.json.Value>
+    needs { ProvisionIO } {
+    if ProvisionIO.cancelled() {
+        provision_fail(mut r, "cancelled", "Cancelled")
+        return .None
+    }
+    let .Some(answer) = ProvisionIO.call(method, path, body) else {
+        provision_fail(mut r, "request_failed", "The machine could not be reached")
+        return .None
+    }
+    let code = field_text(answer.data, "code")
+    let status = answer.status
+    if status == 403 && code == "enterprise_mode" {
+        provision_fail(mut r, "enterprise_mode", "Enterprise mode turns accounts off on this machine.")
+    } else if status == 404 && code == "not_launched" {
+        provision_fail(mut r, "accounts_unavailable", "This OpenChamber has no account service. Start it with OPENCHAMBER_ACCOUNT_API_URL set.")
+    } else if status == 404 && old {
+        provision_fail(mut r, "needs_update", "OpenChamber on that computer is too old to ask for permission there. Update it and start again.")
+    } else if status == 502 && code == "unreachable" {
+        provision_fail(mut r, "unreachable", "The account service could not be reached from this machine.")
+    } else if status == 403 && code == "consent_required" {
+        provision_fail(mut r, "consent_required", "Nobody on that computer allowed setting it up with this account. Start again and choose Allow there.")
+    } else if status < 200 || status >= 300 {
+        provision_fail(mut r, "request_failed", "$method $path answered $status${provision_told(answer.data)}")
+    } else { return .Some(move answer.data) }
+    .None
+}
+
+priv fn provision_unread(mut r: ProvisionRun, method: str, path: str) -> Option<ProvisionNext> {
+    provision_fail(mut r, "request_failed", "$method $path gave an answer this version does not read")
+    .None
+}
+
+priv fn provision_text(doc: std.json.Value, key: str) -> bool { (doc.get(key) ?? .Null).as_str().is_some() }
+priv fn provision_maybe(doc: std.json.Value, key: str) -> bool { (doc.get(key) ?? .Null).is_null() || provision_text(doc, key) }
+
+priv fn provision_consent(mut r: ProvisionRun) -> Option<ProvisionNext> needs { ProvisionIO } {
+    let first = r.phase == .Consent
+    let doc = provision_read(mut r, "GET", CONSENT_PATH, "", first)?
+    let state = field_text(doc.get("consent") ?? .Null, "state")
+    if first && (state.is_empty() || state == "declined" || state == "expired") {
+        let email = ProvisionIO.email()
+        let body = std.json.object()
+        body.push("email", if email.is_empty() { .Null } else { .Str(move email) })
+        doc = provision_read(mut r, "POST", CONSENT_PATH, body.finish().encode(), true)?
+        state = field_text(doc.get("consent") ?? .Null, "state")
+    }
+    r.phase = .Asked
+    if state == "not-needed" || state == "allowed" {
+        r.job.consenting = false
+        r.phase = .SignIn
+        return .Some(.Again)
+    }
+    if state == "pending" {
+        r.job.consenting = true
+        r.asked = true
+        return .Some(.Wait)
+    }
+    if state == "declined" { provision_fail(mut r, "consent_declined", "The setup was declined on that computer.") }
+    else if state == "expired" { provision_fail(mut r, "consent_timeout", "Nobody answered on that computer within 10 minutes.") }
+    else if (doc.get("consent") ?? .Null).is_null() {
+        provision_fail(mut r, "consent_required", "That computer no longer has this request. Start again and choose Allow there.")
+    } else { return provision_unread(mut r, "GET", CONSENT_PATH) }
+    .None
+}
+
+priv fn provision_sign_in(mut r: ProvisionRun) -> Option<ProvisionNext> needs { ProvisionIO } {
+    let path = "$ACCOUNT_BASE/status"
+    let doc = provision_read(mut r, "GET", path)?
+    if (doc.get("available") ?? .Null).as_bool() == .Some(false) {
+        if field_text(doc, "reason") == "enterprise_mode" {
+            provision_fail(mut r, "enterprise_mode", "Enterprise mode turns accounts off on this machine.")
+        } else {
+            provision_fail(mut r, "accounts_unavailable", "This OpenChamber has no account service. Start it with OPENCHAMBER_ACCOUNT_API_URL set.")
+        }
+        return .None
+    }
+    let accounts = doc.get("accounts") ?? .Null
+    if !accounts.is_array() { return provision_unread(mut r, "GET", path) }
+    if accounts.at_view(0) is .Some(row) {
+        let id = field_text(row, "id")
+        let email = field_text(row, "email")
+        if id.is_empty() || !safe_id(id) { return provision_unread(mut r, "GET", path) }
+        let own = ProvisionIO.accounts()
+        if !own.is_empty() && !own.contains(id) {
+            provision_fail(mut r, "other_account", "This machine is signed in to $email, another account than this computer's.")
+            return .None
+        }
+        r.job.sign_in = .Null
+        r.job.account = move id
+        r.job.email = move email
+        r.phase = .Enrol
+        return .Some(.Again)
+    }
+    let flow = doc.get("signIn") ?? .Null
+    let state = field_text(flow, "state")
+    if state == "waiting" {
+        if !provision_text(flow, "userCode") || !provision_text(flow, "verificationUri") { return provision_unread(mut r, "GET", path) }
+        let shown = std.json.object()
+        shown.push("step", .Str("sign-in"))
+        for key in ["userCode", "verificationUri", "verificationUriComplete", "expiresAt"] { shown.push(key, flow.get(key) ?? .Null) }
+        r.job.sign_in = shown.finish()
+        return .Some(.Wait)
+    }
+    if r.signing && !flow.is_null() {
+        let why = if state == "denied" { "The sign-in was declined." } else if state == "expired" {
+            "The sign-in code expired before it was approved." } else { "The sign-in failed." }
+        provision_fail(mut r, "sign_in_ended", why)
+        return .None
+    }
+    let _ = provision_read(mut r, "POST", "$ACCOUNT_BASE/sign-in", "{}")?
+    r.signing = true
+    .Some(.Again)
+}
+
+priv fn provision_broken(state: str) -> str {
+    match state {
+        "keys-unreadable" => "This machine cannot read its account keys. Sign out of the account here and run this again.",
+        "revoked" => "This machine was removed from the account. Sign out here and run this again.",
+        "fork-detected" => "The account storage history does not match what this machine saw. Sign out here and run this again.",
+        "incarnation-changed" => "The account storage was reset on the website. Join it again from the Account page.",
+        "unsupported-format" => "This OpenChamber is too old for the account storage. Update it and run this again.",
+        _ => "",
+    }
+}
+
+priv fn provision_enrol(mut r: ProvisionRun) -> Option<ProvisionNext> needs { ProvisionIO } {
+    let path = "$ACCOUNT_BASE/keys"
+    let doc = provision_read(mut r, "GET", path)?
+    let rows = doc.get("accounts") ?? .Null
+    if !rows.is_array() { return provision_unread(mut r, "GET", path) }
+    let entry = std.json.Value.Null
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? continue
+        if entry.is_null() && field_text(row, "accountId") == r.job.account { entry = move row }
+    }
+    let state = if entry.is_null() { "checking" } else { field_text(entry, "keys") }
+    if !entry.is_null() {
+        let syncs = (entry.get("syncs") ?? .Null).as_bool()
+        if syncs.is_none() || state.is_empty() || !provision_maybe(entry, "enrolmentEnded") { return provision_unread(mut r, "GET", path) }
+        if syncs == .Some(false) {
+            provision_fail(mut r, "other_account_syncs", "Another account already syncs on this machine.")
+            return .None
+        }
+    }
+    if state == "ready" {
+        r.job.no_storage = false
+        r.job.enrolment = .Null
+        r.job.ready = true
+        r.phase = .Sync
+        return .Some(.Again)
+    }
+    let broken = provision_broken(state)
+    if !broken.is_empty() { provision_fail(mut r, "keys_broken", broken); return .None }
+    let ended = field_text(entry, "enrolmentEnded")
+    let base = "$ACCOUNT_BASE/accounts/${r.job.account}/keys/enrol"
+    if r.requested && !ended.is_empty() && state == "needs-enrolment" {
+        provision_fail(mut r, "enrolment_ended", if ended == "denied" {
+            "The request to join the account storage was declined on the other device. Start the setup again to try once more."
+        } else { "The request to join the account storage ended ($ended)." })
+        return .None
+    }
+    if state == "needs-setup" {
+        r.job.no_storage = true
+        let now = ProvisionIO.now()
+        if now > r.refreshed + 10000 {
+            r.refreshed = now
+            let _ = provision_read(mut r, "POST", "$ACCOUNT_BASE/keys/refresh", "{}")?
+        }
+        return .Some(.Wait)
+    }
+    if state == "needs-enrolment" && !r.requested {
+        let code = ProvisionIO.invitation(r.job.account)
+        r.job.invited = !code.is_empty()
+        let body = std.json.object()
+        if !code.is_empty() { body.push("code", .Str(move code)) }
+        let _ = provision_read(mut r, "POST", base, body.finish().encode())?
+        r.requested = true
+        return .Some(.Again)
+    }
+    let waiting = entry.get("enrolment") ?? .Null
+    if state == "waiting-approval" && !waiting.is_null() {
+        if !provision_text(waiting, "code") || !provision_text(waiting, "link") || !provision_maybe(waiting, "match") {
+            return provision_unread(mut r, "GET", path)
+        }
+        let shown = std.json.object()
+        shown.push("step", .Str("enrolment"))
+        for key in ["code", "link", "check", "expiresAt", "match"] { shown.push(key, waiting.get(key) ?? .Null) }
+        r.job.enrolment = shown.finish()
+        if provision_text(waiting, "match") && (waiting.get("matchConfirmed") ?? .Null).as_bool() != .Some(true) {
+            r.job.matching = true
+            r.phase = .Match
+        }
+    }
+    .Some(.Wait)
+}
+
+priv fn provision_sync(mut r: ProvisionRun) -> Option<ProvisionNext> needs { ProvisionIO } {
+    let path = "$ACCOUNT_BASE/sync/status"
+    let doc = provision_read(mut r, "GET", path)?
+    let allowed = (doc.get("policy") ?? .Null).get("accountSync") ?? .Null
+    let .Some(syncs) = allowed.as_bool() else { return provision_unread(mut r, "GET", path) }
+    if !syncs { r.job.sync_off = true; return .Some(.Done) }
+    let status = doc.get("status") ?? .Null
+    if (doc.get("configured") ?? .Null).as_bool() != .Some(true) || status.is_null() { return .Some(.Wait) }
+    let spaces = status.get("namespaces") ?? .Null
+    let kinds = doc.get("kinds") ?? .Null
+    if !spaces.is_object() { return provision_unread(mut r, "GET", path) }
+    let choose = false
+    let failed: Option<(str, std.json.Value)> = .None
+    let waiting: Vec<str> = []
+    let here: u64 = 0
+    let held: u64 = 0
+    for name in sync_keys(spaces) {
+        if ((kinds.get(name) ?? .Null).get("enabled") ?? .Null).as_bool() == .Some(false) { continue }
+        let row = spaces.get(name) ?? .Null
+        let state = field_text(row, "state")
+        let never = (row.get("lastSyncedAt") ?? .Null).is_null()
+        held += (row.get("deferred") ?? .Null).len()
+        if state == "needs-choice" { choose = true }
+        if state == "error" && never && failed.is_none() { failed = .Some((name.clone(), row.get("error") ?? .Null)) }
+        // Turned off, blocked, retired or newer than that build: nothing to wait for.
+        if state == "disabled" || state == "blocked-by-policy" || state == "retired" || state == "needs-update" { continue }
+        here += 1
+        let settled = state == "idle" || state == "conflict" || state == "needs-confirmation" || state == "error"
+        if !settled || never { waiting.push(name.clone()) }
+    }
+    if choose && !r.chose {
+        let _ = provision_read(mut r, "POST", "$ACCOUNT_BASE/sync/first-sync", r#"{"choice":"account"}"#)?
+        r.chose = true
+        return .Some(.Again)
+    }
+    if !r.kicked {
+        r.kicked = true
+        ProvisionIO.later("$ACCOUNT_BASE/sync/now")
+    }
+    if failed is .Some((name, error)) {
+        provision_fail(mut r, "sync_failed", "Syncing $name failed${provision_told(error)}")
+        return .None
+    }
+    if !waiting.is_empty() {
+        r.job.syncing = std.json.Value.parse(std.json.encode(waiting)) ?? .Null
+        return .Some(.Wait)
+    }
+    r.job.syncing = .Null
+    r.job.synced = std.json.Value.parse("{\"kinds\":$here,\"held\":$held}") ?? .Null
+    let list = provision_read(mut r, "GET", "$ACCOUNT_BASE/sign-ins")?
+    let logins = list.get("logins") ?? .Null
+    if !logins.is_array() { return provision_unread(mut r, "GET", "$ACCOUNT_BASE/sign-ins") }
+    r.job.logins = move logins
+    .Some(.Done)
+}
+
+/// Runs until the machine has to be asked again later.
+priv fn provision_step(mut r: ProvisionRun) needs { ProvisionIO } {
+    let steps: u64 = 0
+    loop {
+        steps += 1
+        let next: Option<ProvisionNext> = match r.phase {
+            .Consent | .Asked => provision_consent(mut r),
+            .SignIn => provision_sign_in(mut r),
+            .Enrol => provision_enrol(mut r),
+            .Match => .Some(.Wait),
+            .Seen => {
+                let path = "$ACCOUNT_BASE/accounts/${r.job.account}/keys/enrol/match-seen"
+                if provision_read(mut r, "POST", path, "{}").is_some() { r.phase = .Enrol; .Some(.Again) } else { .None }
+            },
+            .Sync => provision_sync(mut r),
+        }
+        let now = ProvisionIO.now()
+        let .Some(step) = next else {
+            r.job.state = if ProvisionIO.cancelled() { "cancelled" } else { "failed" }
+            r.finished = now
+            return
+        }
+        if step == .Done { r.job.state = "done"; r.finished = now; return }
+        if step == .Wait || steps >= 16 { r.due = now + PROVISION_POLL; return }
+    }
+}
+
+// What a cancelled run may have left waiting on the machine.
+priv fn provision_undo(r: ProvisionRun) -> Vec<str> {
+    if r.job.consenting { return [CONSENT_PATH.clone()] }
+    let paths: Vec<str> = ["$ACCOUNT_BASE/sign-in"]
+    if !r.job.account.is_empty() && !r.job.enrolment.is_null() { paths.push("$ACCOUNT_BASE/accounts/${r.job.account}/keys/enrol") }
+    paths
+}
+
+priv fn provision_start(mut book: ProvisionBook, node: str, now: u64) -> str {
+    let old: Vec<str> = []
+    book.runs.for_each { id, run => if run.finished != 0 && now > run.finished + PROVISION_KEEP && run.undo.is_empty() { old.push(id.clone()) } }
+    for id in old { let _ = book.runs.remove(id) }
+    let undo: Vec<str> = []
+    if book.runs.get_view(node) is .Some(run) {
+        if run.job.state == "running" { return provision_view(run.job) }
+        undo = run.undo.clone()
+    }
+    book.serial += 1
+    let run = ProvisionRun { job: ProvisionJob { node: node.clone(), started: now }, id: book.serial, undo }
+    let view = provision_view(run.job)
+    book.runs.insert(node.clone(), move run)
+    view
+}
+
+priv fn provision_shown(book: ProvisionBook, node: str) -> str {
+    let .Some(run) = book.runs.get_view(node) else { return r#"{"job":null}"# }
+    provision_view(run.job)
+}
+
+priv fn provision_cancel(mut book: ProvisionBook, node: str, now: u64) {
+    let .Some(run) = book.runs.lookup(node) else { return }
+    if run.job.state != "running" { return }
+    // A step in flight keeps what it learned, so its lane undoes the rest.
+    run.undo = provision_undo(run)
+    run.cancelled = true
+    run.job.state = "cancelled"
+    provision_fail(mut run, "cancelled", "Cancelled")
+    run.finished = now
+    run.due = 0
+    book.runs.insert(node.clone(), move run)
+}
+
+priv fn provision_seen(mut book: ProvisionBook, node: str) {
+    let .Some(run) = book.runs.lookup(node) else { return }
+    if !run.job.matching || run.job.state != "running" { return }
+    run.job.matching = false
+    run.phase = .Seen
+    run.due = 0
+    book.runs.insert(node.clone(), move run)
+}
+
+/// The machines whose run is due, marked so that only one lane has each.
+priv fn provision_due(mut book: ProvisionBook, now: u64) -> Vec<str> {
+    let due: Vec<str> = []
+    book.runs.for_each { node, run =>
+        if book.busy.contains(node) { return }
+        let live = run.job.state == "running" && run.phase != .Match && now >= run.due
+        if live || !run.undo.is_empty() { due.push(node.clone()) }
+    }
+    for node in due { let _ = book.busy.insert(node.clone()) }
+    due
+}
+
+/// Keeps the lane's result unless the run was cancelled or replaced meanwhile.
+/// Answers with what has to be taken back on the machine then.
+priv fn provision_keep(mut book: ProvisionBook, node: str, run: ProvisionRun) -> Vec<str> {
+    let .Some(now) = book.runs.lookup(node) else { return [] }
+    if now.id == run.id && !now.cancelled {
+        book.runs.insert(node.clone(), run.clone())
+        return []
+    }
+    let undo = provision_undo(run)
+    if now.id == run.id {
+        now.undo = []
+        book.runs.insert(node.clone(), move now)
+    }
+    undo
+}

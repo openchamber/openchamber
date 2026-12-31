@@ -1,0 +1,103 @@
+namespace core
+
+priv fn guest_now(c: Call) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let now = c.get(c.receiver(), "clock")?
+    core.napi.js_f64(c.env, c.call(now, c.undefined(), [])?)?
+}
+
+pub fn guest_frame_mint(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let grants = c.get(c.receiver(), "grants")?
+    let at = guest_now(c)?
+    let keys = c.method(grants, "keys", [])?
+    let first = c.undefined()
+    loop {
+        let next = c.method(keys, "next", [])?
+        if core.napi.js_is_true(c.env, c.get(next, "done")?)? { break }
+        let id = c.get(next, "value")?
+        let entry = c.method(grants, "get", [id])?
+        if spaces_num(c, entry, "expiresAt")? <= at {
+            let _ = c.method(grants, "delete", [id])?
+        } else if core.napi.js_type(c.env, first)? == .Undefined { first = id }
+    }
+    if spaces_num(c, grants, "size")? >= 512.0 {
+        let _ = c.method(grants, "delete", [first])?
+    }
+    let id = c.call(c.get(c.receiver(), "random")?, c.undefined(), [])?
+    let expiry = c.number(guest_now(c)? + 43200000.0)?
+    let record = c.object()?
+    c.set(record, "guestId", c.arg(0))?
+    c.set(record, "expiresAt", expiry)?
+    let _ = c.method(grants, "set", [id, record])?
+    let grant = c.object()?
+    c.set(grant, "grant", id)?
+    c.set(grant, "expiresAt", expiry)?
+    grant
+}
+
+pub fn guest_frame_start(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_truthy(c.env, c.arg(1))? {
+        let env = c.get(core.napi.js_global(c.env, "process")?, "env")?
+        if core.napi.js_is(c.env, c.get(env, "OPENCHAMBER_GUEST_FRAME_INLINE")?, "1")? {
+            let result = c.object()?
+            c.set(result, "inline", c.boolean(true))?
+            return result
+        }
+    }
+    guest_frame_mint(c)?
+}
+
+pub fn guest_frame_use(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.arg(0)
+    if core.napi.js_type(c.env, id)? != .Text { return c.null() }
+    let value = c.text(id)?
+    if value.len() != 32 { return c.null() }
+    for ch in value.chars() {
+        if !(ch >= 65 && ch <= 90 || ch >= 97 && ch <= 122 || ch >= 48 && ch <= 57 || ch == 95 || ch == 45) {
+            return c.null()
+        }
+    }
+    let grants = c.get(c.receiver(), "grants")?
+    let record = c.method(grants, "get", [id])?
+    if core.napi.js_type(c.env, record)? == .Undefined { return c.null() }
+    if spaces_num(c, record, "expiresAt")? <= guest_now(c)? {
+        let _ = c.method(grants, "delete", [id])?
+        return c.null()
+    }
+    c.set(record, "expiresAt", c.number(guest_now(c)? + 43200000.0)?)?
+    c.get(record, "guestId")?
+}
+
+pub fn guest_frame_grants(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.object()?
+    c.set(state, "clock", c.arg(0))?
+    c.set(state, "random", c.arg(1))?
+    c.set(state, "grants", core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?)?
+    let api = c.object()?
+    c.set(api, "mint", c.closure("spaces.frameMint", state)?)?
+    c.set(api, "mintFrame", c.closure("spaces.frameStart", state)?)?
+    c.set(api, "use", c.closure("spaces.frameUse", state)?)?
+    api
+}
+
+pub fn guest_callback_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let status = core.napi.js_f64(c.env, c.arg(0))?.to_u64()
+    let (code, message) = match status {
+        404 => ("NOT_FOUND", "Unknown callback route"),
+        405 => ("BAD_METHOD", "Callback routes take POST"),
+        403 => ("BAD_ORIGIN", "Browsers cannot call this listener"),
+        401 => ("HANDLE_UNKNOWN", "A bearer is required"),
+        413 => ("BODY_TOO_LARGE", "The request body is too large"),
+        400 => ("BAD_REQUEST", "The request body is not JSON"),
+        _ => ("HOST_FAILED", "OpenChamber could not handle the request"),
+    }
+    let error = c.object()?
+    c.set(error, "message", c.string(message)?)?
+    c.set(error, "code", c.string(code)?)?
+    let body = c.object()?
+    c.set(body, "error", error)?
+    let response = c.object()?
+    c.set(response, "status", c.arg(0))?
+    c.set(response, "body", body)?
+    if status == 413 { c.set(response, "close", c.boolean(true))? }
+    response
+}

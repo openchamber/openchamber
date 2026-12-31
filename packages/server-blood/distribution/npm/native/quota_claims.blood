@@ -1,0 +1,108 @@
+namespace core
+
+priv fn q_refuse(c: Call, status: f64, code: str, message: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = core.napi.js_new(c.env, c.arg(0), [c.number(status)?, c.string(code)?, c.string(message)?])?
+    core.napi.js_throw(c.env, error)?
+}
+
+pub fn quota_claim_account(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_same(c.env, c.arg(1), c.arg(2))? {
+        q_refuse(c, 409.0, "RESET_REFUSED", "The ${c.text(c.arg(3))?} sign-in changed since usage was read. Refresh usage and try again.")?
+    }
+    c.undefined()
+}
+
+pub fn quota_codex_decision(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let status = core.napi.js_f64(c.env, c.arg(1))?.to_i64()
+    let detail = "Unexpected answer from OpenAI."
+    if status == 0 { detail = "OpenAI did not answer." }
+    else if status >= 500 { detail = "OpenAI answered $status." }
+    else if status < 200 || status >= 300 { q_refuse(c, 502.0, "RESET_FAILED", "Using the reset: API error $status")? }
+    else {
+        let code = q_get(c, c.arg(2), "code")?
+        if core.napi.js_is(c.env, code, "reset")? { return c.undefined() }
+        let message = if core.napi.js_is(c.env, code, "nothing_to_reset")? {
+            "OpenAI says your Codex limits do not need a reset right now. No reset was used."
+        } else if core.napi.js_is(c.env, code, "no_credit")? { "OpenAI says no limit reset is available." }
+        else if core.napi.js_is(c.env, code, "already_redeemed")? { "OpenAI says this reset was already used." }
+        else { "" }
+        if !message.is_empty() { q_refuse(c, 409.0, "RESET_REFUSED", message)? }
+    }
+    q_refuse(c, 502.0, "RESET_UNCONFIRMED", "$detail Refresh usage to see whether the reset was used.")?
+    c.undefined()
+}
+
+pub fn quota_claim_list(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let prior = c.arg(0)
+    if !q_present(c, prior)? || !core.napi.js_same(c.env, c.get(prior, "account")?, c.arg(1))? { return c.null() }
+    let now = core.napi.js_f64(c.env, c.arg(2))?
+    let resets = c.get(prior, "limitResets")?
+    let keep: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, resets)?.to_u64() {
+        let row = core.napi.js_at(c.env, resets, i.to_u32())?
+        let end = c.get(row, "expiresAt")?
+        if !q_present(c, end)? || core.napi.js_f64(c.env, end)? > now { keep.push(row) }
+    }
+    let result = c.object()?
+    c.set(result, "limitResets", core.napi.js_list(c.env, keep)?)?
+    c.set(result, "account", c.arg(1))?
+    result
+}
+
+pub fn quota_claim_request(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let key = c.arg(1)
+    let held = c.method(c.arg(0), "get", [key])?
+    let repeated = q_present(c, held)? && core.napi.js_f64(c.env, c.get(held, "until")?)? > core.napi.js_f64(c.env, c.arg(2))?
+    let request = c.object()?
+    c.set(request, "key", key)?
+    c.set(request, "repeated", c.boolean(repeated))?
+    c.set(request, "requestId", if repeated { c.get(held, "requestId")? } else { c.call(c.arg(3), c.undefined(), [])? })?
+    if repeated { c.set(request, "until", c.get(held, "until")?)? }
+    request
+}
+
+priv fn q_unconfirmed(c: Call, detail: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    q_refuse(c, 502.0, "RESET_UNCONFIRMED", "Anthropic could not confirm the reset$detail. Refresh usage to see whether it was used.")?
+}
+
+pub fn quota_claude_decision(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let claims = c.arg(1)
+    let request = c.arg(2)
+    let repeated = core.napi.js_is_true(c.env, c.get(request, "repeated")?)?
+    let key = c.get(request, "key")?
+    let status = core.napi.js_f64(c.env, c.arg(3))?.to_i64()
+    if repeated && status == 429 { q_unconfirmed(c, " (rate limited)")? }
+    if status == 401 || status == 403 { q_refuse(c, 502.0, "RESET_FAILED", c.text(c.arg(6))?)? }
+    if status == 429 { q_refuse(c, 502.0, "RESET_FAILED", "Anthropic is rate limiting requests. Try again in a few minutes.")? }
+    let payload = c.arg(4)
+    let raw = q_get(c, payload, "result")?
+    let result = if core.napi.js_type(c.env, raw)? == .Text { c.text(raw)? } else { "" }
+    let said = q_get(c, payload, "reason")?
+    let has_reason = core.napi.js_type(c.env, said)? == .Text
+    let reason = if has_reason { c.text(said)? } else { "" }
+    let refusal = match result {
+        "reset" => "",
+        "already_used" => "Anthropic says this reset was already used.",
+        "not_limited" => "Anthropic allows this reset only after a limit is reached.",
+        "cooldown" => "Anthropic is not accepting another reset yet. Try again later.",
+        "ineligible" => if reason.is_empty() { "Anthropic refused the reset." } else { "Anthropic refused the reset ($reason)." },
+        _ => {
+            if !repeated { c.set(request, "until", c.number(core.napi.js_f64(c.env, c.arg(5))? + 600000.0)?)? }
+            let _ = c.method(claims, "set", [key, request])?
+            let detail = if status == 0 { " (no answer)" }
+                else if status < 200 || status >= 300 { " (API error $status)" }
+                else if result == "unavailable" && !reason.is_empty() { " ($reason)" }
+                else { "" }
+            q_unconfirmed(c, detail)?
+            return c.undefined()
+        },
+    }
+    if !repeated || result != "cooldown" { let _ = c.method(claims, "delete", [key])? }
+    if result == "reset" || repeated && result == "already_used" { return c.undefined() }
+    if repeated {
+        let message = if has_reason { reason.clone() } else { result.clone() }
+        q_unconfirmed(c, " ($message)")?
+    }
+    q_refuse(c, 409.0, "RESET_REFUSED", refusal)?
+    c.undefined()
+}

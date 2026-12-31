@@ -4,7 +4,7 @@ import { useMobileAppActions } from '@/apps/mobileAppContext';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { useChatColumnDirectory, useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import type { AttachmentOpenTarget } from '@/lib/messages/attachmentPreview';
-import { getDirectoryForFilePath } from '@/lib/path-utils';
+import { getDirectoryForFilePath, isFilePathWithinDirectory } from '@/lib/path-utils';
 import { useOpenTrackerItem, type TrackerItemEvent } from '@/components/sourceBoard/openTrackerItem';
 import { useUIStore } from '@/stores/useUIStore';
 import type { ShowToolPopup } from './types';
@@ -22,6 +22,11 @@ export function useOpenAttachment(onShowPopup: ShowToolPopup | undefined) {
             return;
         }
         if (target.kind === 'popup') {
+            const { video } = target.popup;
+            if (runtime?.editor && video && 'path' in video && !isFilePathWithinDirectory(video.path, effectiveDirectory)) {
+                void runtime.editor.openFile(video.path);
+                return;
+            }
             onShowPopup?.(target.popup, trigger);
             return;
         }

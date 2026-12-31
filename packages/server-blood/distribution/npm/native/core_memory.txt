@@ -1,0 +1,6 @@
+core.memoryClean core_memory_clean call
+core.memoryInput core_memory_input call
+core.memoryCreate core_memory_create call
+core.memoryEdit core_memory_edit call
+core.memoryMerge core_memory_merge call
+core.memoryUndo core_memory_undo call

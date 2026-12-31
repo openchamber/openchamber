@@ -1,0 +1,144 @@
+namespace core
+
+pub fn mq_command_prompt(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !(core.napi.js_type(c.env, c.arg(0))? is .Text) { return c.null() }
+    let input = c.method(c.arg(0), "trim", [])?
+    let regex = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string(r"^/(\S+)[ \t]*(?:\r?\n)?([\s\S]*)$")?])?
+    let parts = c.method(input, "match", [regex])?
+    if !c.lead_truth(parts)? { return c.null() }
+    c.lead_dict(["command", "arguments"], [core.napi.js_at(c.env, parts, 1)?, core.napi.js_at(c.env, parts, 2)?])?
+}
+
+pub fn mq_title(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let zone = c.mq_field(c.mq_read(c.arg(0), "schedule")?, "timezone")?
+    let stamp = c.call(c.arg(2), c.undefined(), [c.arg(1), c.string(zone)?])?
+    let name = c.mq_field(c.arg(0), "name")?
+    let title = c.string(if name.is_empty() { "Scheduled task" } else { name })?
+    let limit = std.num.max(1.0, 119.0 - core.napi.js_f64(c.env, c.get(stamp, "length")?)?)
+    let prefix = c.method(title, "slice", [c.number(0.0)?, c.number(limit)?])?
+    c.method(prefix, "concat", [c.string(" ")?, stamp])?
+}
+
+priv fn mq_values(c: Call, map: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.mq_rows(c.method(core.napi.js_global(c.env, "Array")?, "from", [c.method(map, "values", [])?])?)?
+}
+
+pub fn mq_status(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let enabled: u64 = 0
+    for tasks in mq_values(c, c.get(c.arg(0), "projects")?)? {
+        for task in mq_values(c, tasks)? { if c.mq_true(task, "enabled")? { enabled += 1 } }
+    }
+    let running = core.napi.js_f64(c.env, c.get(c.get(c.arg(0), "running")?, "size")?)? + core.napi.js_f64(c.env, c.arg(1))?
+    let queued = c.get(c.get(c.arg(0), "queued")?, "size")?
+    c.lead_dict(["hasEnabledScheduledTasks", "hasRunningScheduledTasks", "enabledScheduledTasksCount", "runningScheduledTasksCount", "queuedScheduledTasksCount"], [c.boolean(enabled > 0), c.boolean(running > 0.0), c.number(enabled.to_f64())?, c.number(running)?, queued])?
+}
+
+priv fn mq_slots(c: Call, id: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let count = c.mq_at("counts", id)?
+    if c.lead_truth(count)? { return core.napi.js_f64(c.env, count)? }
+    0.0
+}
+
+priv fn mq_can_start(c: Call, project: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    core.napi.js_f64(c.env, c.get(state, "total")?)? < core.napi.js_f64(c.env, c.get(state, "globalLimit")?)? && mq_slots(c, project)? < core.napi.js_f64(c.env, c.get(state, "projectLimit")?)?
+}
+
+pub fn mq_capacity(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.boolean(mq_can_start(c, c.arg(1))?) }
+
+pub fn mq_slot(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let id = c.arg(1)
+    let delta = core.napi.js_f64(c.env, c.arg(2))?
+    let total = core.napi.js_f64(c.env, c.get(state, "total")?)?
+    c.set(state, "total", c.number(total + delta)?)?
+    let count = mq_slots(c, id)? + delta
+    let counts = c.get(state, "counts")?
+    if count == 0.0 { let _ = c.method(counts, "delete", [id])? }
+    else { let _ = c.method(counts, "set", [id, c.number(count)?])? }
+    c.undefined()
+}
+
+pub fn mq_schedule_queue(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let key = c.mq_hook("key", [c.arg(1), c.arg(2)])?
+    let waiting = c.get(c.arg(0), "queued")?
+    if c.lead_truth(c.method(waiting, "has", [key])?)? || c.lead_truth(c.method(c.get(c.arg(0), "running")?, "has", [key])?)? { return c.undefined() }
+    let _ = c.method(waiting, "add", [key])?
+    let row = c.lead_dict(["project", "task", "due", "armed", "key"], [c.arg(1), c.arg(2), c.arg(3), c.arg(4), key])?
+    let _ = c.method(c.get(c.arg(0), "queue")?, "push", [row])?
+    c.undefined()
+}
+
+pub fn mq_dequeue(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let queue = c.get(c.arg(0), "queue")?
+    let rows = c.mq_rows(queue)?
+    for i in 0..rows.len() {
+        let row = rows[i]
+        if !mq_can_start(c, c.get(row, "project")?)? { continue }
+        let _ = c.method(queue, "splice", [c.number(i.to_f64())?, c.number(1.0)?])?
+        let _ = c.method(c.get(c.arg(0), "queued")?, "delete", [c.get(row, "key")?])?
+        return row
+    }
+    c.null()
+}
+
+pub fn mq_finite(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_truth(c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [value])?)?
+}
+
+pub fn mq_schedule_patch(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let task = c.arg(1)
+    let now = c.arg(3)
+    let folder = c.get(c.arg(0), "folder")?
+    let once = c.get(c.arg(0), "once")?
+    let next = c.null()
+    if !c.lead_same(c.method(once, "pendingFor", [task])?, c.null())? {
+        next = c.get(c.get(task, "state")?, "nextRunAt")?
+    } else {
+        if c.lead_truth(c.arg(2))? { next = c.mq_hook("unstartedRunAt", [task, now])? }
+        if c.lead_same(next, c.null())? { next = c.mq_hook("imminentFutureRunAt", [task, now])? }
+        if c.lead_same(next, c.null())? { next = c.mq_hook("computeNextRunAt", [task, now])? }
+    }
+    let out = c.mq_merge(c.object()?, c.method(folder, "staleWaitPatch", [task])?)?
+    let _ = c.mq_merge(out, c.method(once, "staleRetryPatch", [task])?)?
+    c.set(out, "nextRunAt", if mq_finite(c, next)? { next } else { c.undefined() })?
+    c.set(out, "updatedAt", now)?
+    out
+}
+
+pub fn mq_refresh_patch(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let stored = c.arg(0)
+    let task = c.arg(1)
+    if !c.lead_same(c.get(stored, "enabled")?, c.get(task, "enabled")?)? || !c.lead_truth(c.call(c.arg(2), c.undefined(), [stored, task])?)? { return c.boolean(false) }
+    let a = c.get(stored, "state")?
+    let b = c.get(task, "state")?
+    if !c.lead_same(c.get(a, "nextRunAt")?, c.get(b, "nextRunAt")?)? { return c.boolean(false) }
+    for key in ["lastScheduledFor", "waitingForFolder"] { if !c.lead_same(c.get(a, key)?, c.get(b, key)?)? { return c.arg(3) } }
+    if !c.lead_same(c.mq_read(c.get(a, "sendRetry")?, "due")?, c.mq_read(c.get(b, "sendRetry")?, "due")?)? { return c.arg(3) }
+    c.null()
+}
+
+pub fn mq_claimable(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let task = c.arg(0)
+    if c.lead_truth(c.arg(1))? && (!c.mq_true(task, "enabled")? || c.mq_true(task, "targetSessionId")? || !c.lead_truth(c.call(c.arg(3), c.undefined(), [task, c.arg(1)])?)?) { return c.boolean(false) }
+    c.boolean(!mq_same_due(c, c.mq_read(c.get(task, "state")?, "lastScheduledFor")?, c.arg(2))?)
+}
+
+pub fn mq_occurrence(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let next = c.arg(3)
+    let due = c.method(core.napi.js_global(c.env, "Math")?, "round", [c.arg(0)])?
+    c.lead_dict(["lastScheduledFor", "lastRunAt", "lastStatus", "runningOwner", "waitingForFolder", "lastError", "lastSessionId", "updatedAt", "nextRunAt"], [due, c.arg(1), c.string("running")?, c.arg(2), c.undefined(), c.undefined(), c.undefined(), c.arg(1), if mq_finite(c, next)? { next } else { c.undefined() }])?
+}
+
+pub fn mq_session_input(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let selection = c.arg(2)
+    let metadata = c.lead_dict(["openchamber"], [c.lead_dict(["kind"], [c.string("scheduled")?])?])?
+    let input = c.lead_dict(["title", "location", "metadata"], [c.arg(0), c.lead_dict(["directory"], [c.arg(1)])?, metadata])?
+    if !c.lead_truth(c.arg(3))? && c.mq_true(selection, "providerID")? && c.mq_true(selection, "modelID")? {
+        let model = c.lead_dict(["providerID", "id"], [c.get(selection, "providerID")?, c.get(selection, "modelID")?])?
+        mq_copy_truthy(c, model, selection, ["variant"])?
+        c.set(input, "model", model)?
+    }
+    mq_copy_truthy(c, input, selection, ["agent"])?
+    input
+}

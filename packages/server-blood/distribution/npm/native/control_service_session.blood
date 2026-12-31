@@ -1,0 +1,130 @@
+namespace core
+
+pub fn cs_remote_create(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let f = c.cs_merge(c.receiver(), c.object()?)?
+    cs_start_session(c, c.get(f, "deps")?, f, c.arg(0), true)?
+}
+
+pub fn cs_create_session(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let f = c.receiver()
+    let args: Vec<u64> = [c.get(f, "payload")?]
+    let opts = c.get(f, "createOptions")?
+    if core.napi.js_len(c.env, c.method(core.napi.js_global(c.env, "Object")?, "keys", [opts])?)? > 0 { args.push(opts) }
+    c.method(c.get(c.get(f, "deps")?, "sessionService")?, "create", args)?
+}
+
+priv fn cs_delivery(c: Call, d: u64, f: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_invoke(c.get(d, "resultReturns")?, "assertReturnResult", [c.get(f, "action")?, c.get(f, "input")?, c.get(f, "sessionId")?])?
+}
+
+pub fn cs_start_session(c: Call, d: u64, f: u64, remote: u64, routed: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let a = c.get(f, "action")?
+    let action = c.text(a)?
+    let input = c.get(f, "input")?
+    let lead = c.lead_invoke(d, "checkDispatchFlags", [a, input])?
+    let wait = c.cs_true(input, "wait")?
+    if !wait && c.cs_has(input, "timeout")? { return c.cs_error(d, "timeout requires wait", 400.0)? }
+    if !wait && c.cs_true(input, "lastAssistant")? { return c.cs_error(d, "lastAssistant requires wait", 400.0)? }
+    cs_check_scope(c, d, input)?
+    if action != "session.create" {
+        if c.cs_has(input, "pullRequest")? { return c.cs_error(d, "pullRequest applies only to session.create", 400.0)? }
+        if c.cs_has(input, "folder")? { return c.cs_error(d, "folder applies only to session.create, session.moveToWorktree, and folder.move", 400.0)? }
+    }
+    let _ = c.lead_invoke(d, "assertSessionActionExistingBranch", [a, input])?
+    let id = c.cs_string(c.cs_read(input, "sessionId")?)?
+    let parent = c.get(f, "sessionId")?
+    let own = c.cs_true(input, "ownWork")?
+    if own && action != "session.create" {
+        let reason = if c.cs_nil(parent)? { "" } else if action == "session.send" && c.lead_same(parent, id)? { ". returnResult works only when sending to another session; to prompt your own session, omit both ownWork and returnResult" } else { ". To get this session's answer back from $action, pass returnResult: true with the prompt" }
+        return c.cs_error(d, "ownWork applies only to session.create$reason", 400.0)?
+    }
+    if own && c.cs_nil(parent)? { return c.cs_error(d, "ownWork needs a calling session to nest the new session under", 400.0)? }
+    if c.cs_true(input, "returnResult")? || (own && !wait && !c.cs_read(input, "prompt")?.is_empty()) { c.set(f, "delivery", cs_delivery(c, d, f)?)? }
+    c.set(f, "remote", remote)?
+    c.set(f, "lead", lead)?
+    c.set(f, "id", id)?
+    if routed { c.set(f, "auto", c.undefined())? } else { c.set(f, "wake", c.get(c.get(f, "options")?, "bindWake")?)? }
+    let dir = c.cs_string(c.cs_read(input, "directory")?)?
+    if c.cs_nil(dir)? && !c.lead_truth(c.get(input, "projectId")?)? {
+        if !c.cs_nil(id)? && action != "session.create" { return c.cs_then(f, c.lead_invoke(d, "resolveSessionDirectory", [id])?, "dispatch")? }
+        dir = c.get(f, "directory")?
+    }
+    cs_dispatch_session(c, d, f, dir)?
+}
+
+priv fn cs_dispatch_session(c: Call, d: u64, f: u64, dir: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let action = c.cs_read(f, "action")?
+    let input = c.get(f, "input")?
+    let parent = c.get(f, "sessionId")?
+    let id = c.get(f, "id")?
+    let by = if action == "session.send" && c.lead_same(id, parent)? { c.null() } else { parent }
+    let payload = c.lead_invoke(d, "sessionPayload", [input, dir, by])?
+    c.set(f, "payload", payload)?
+    c.set(f, "startedAt", c.lead_invoke(d, "now", [])?)?
+    let wake = c.get(f, "wake")?
+    if action == "session.create" {
+        let folders = c.get(d, "sessionFolderActions")?
+        if c.cs_has(input, "folder")? && c.cs_nil(folders)? { return c.cs_error(d, "Sidebar folders are not available on this server", 503.0)? }
+        let opts = c.cs_merge(c.get(f, "remote")?, c.null())?
+        if c.lead_truth(wake)? { c.set(opts, "beforePrompt", c.lead_invoke(d, "beforePrompt", [wake])?)? }
+        if c.lead_truth(c.get(f, "auto")?)? { c.set(opts, "chosenByAuto", c.boolean(true))? }
+        let ext = c.get(c.get(f, "options")?, "startedByExtension")?
+        if c.lead_truth(ext)? { c.set(opts, "startedByExtension", ext)? }
+        let own = c.cs_true(input, "ownWork")?
+        if own {
+            c.set(opts, "operatorParentId", parent)?
+            if !c.cs_read(input, "authority")?.is_empty() { c.set(opts, "authority", c.get(input, "authority")?)? }
+        }
+        if c.cs_true(f, "lead")? { c.set(opts, "lead", c.boolean(true))? }
+        c.set(f, "createOptions", opts)?
+        let run = c.closure("controlService.createSession", f)?
+        let result = if c.cs_nil(folders)? { c.call(run, c.undefined(), [])? } else {
+            let request = c.lead_dict(["input", "contextDirectory", "contextSessionId", "ownWork", "create"], [input, c.get(f, "context")?, c.cs_or(parent, c.undefined())?, c.boolean(own), run])?
+            c.method(folders, "createWithFolder", [request])?
+        }
+        return c.cs_then(f, result, "result")?
+    }
+    if c.cs_nil(id)? { return c.cs_error(d, "sessionId is required", 400.0)? }
+    if action == "session.send" { return c.cs_then(f, c.method(c.get(d, "waits")?, "runningBeforePrompt", [id])?, "running")? }
+    let args: Vec<u64> = [id, payload]
+    if c.lead_truth(wake)? { args.push(wake) }
+    c.cs_then(f, c.method(c.get(d, "sessionService")?, "fork", args)?, "result")?
+}
+
+pub fn cs_session_next(c: Call, d: u64, f: u64, step: str, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parent = c.get(f, "sessionId")?
+    let input = c.get(f, "input")?
+    let id = c.get(f, "id")?
+    let payload = c.get(f, "payload")?
+    if step == "dispatch" { return cs_dispatch_session(c, d, f, c.cs_or(value, c.get(f, "directory")?)?)? }
+    if step == "running" {
+        c.set(f, "running", value)?
+        let args: Vec<u64> = [id, payload]
+        if !c.cs_nil(parent)? { args.push(parent) }
+        return c.cs_then(f, c.method(c.get(d, "sessionService")?, "send", args)?, "sent")?
+    }
+    if step == "delivery" { return c.cs_merge(c.get(f, "publicResult")?, c.lead_dict(["resultDelivery"], [value])?)? }
+    if step == "waited" { return c.cs_merge(c.get(f, "publicResult")?, value)? }
+    let started = c.get(f, "startedAt")?
+    if step != "noted" {
+        let result = value
+        if step == "sent" {
+            let sent = c.lead_invoke(d, "omit", [value, c.string("resumedOwnWork")?])?
+            result = c.method(c.get(d, "waits")?, "withPromptHold", [id, c.get(f, "running")?, sent, c.boolean(c.lead_truth(c.get(payload, "promptedBySessionId")?)?)])?
+            if c.lead_truth(c.get(value, "resumedOwnWork")?)? && !c.cs_true(input, "wait")? && c.lead_truth(c.get(d, "dispatchResults")?)? { c.set(f, "delivery", cs_delivery(c, d, f)?)? }
+        }
+        let delivery = c.get(f, "delivery")?
+        let fields: Vec<u64> = [result, c.string("baselineAssistantMessageId")?]
+        if !c.cs_has(input, "remoteOwner")? { fields.push(c.string("commandPosition")?) }
+        if !c.cs_has(input, "remoteOwner")? || c.lead_truth(delivery)? { fields.push(c.string("baselineIdleRecordId")?) }
+        c.set(f, "publicResult", c.lead_invoke(d, "omit", fields)?)?
+        c.set(f, "result", result)?
+        let assignment = if (step == "sent" || c.cs_true(input, "ownWork")?) && !c.lead_truth(c.get(f, "remote")?)? { c.lead_invoke(d, "recoveryHandoff", [payload, result, c.get(input, "authority")?])? } else { c.undefined() }
+        let now = c.boolean(c.cs_true(input, "answerNow")?)
+        let returns = c.get(d, "resultReturns")?
+        if c.lead_truth(delivery)? { return c.cs_then(f, c.lead_invoke(returns, "scheduleResultDelivery", [result, delivery, started, c.get(f, "auto")?, now, assignment])?, "delivery")? }
+        if step == "sent" && !c.cs_nil(parent)? { return c.cs_then(f, c.method(returns, "noteParentMessage", [result, parent, started, now, assignment])?, "noted")? }
+    }
+    if !c.cs_true(input, "wait")? { return c.get(f, "publicResult")? }
+    c.cs_then(f, c.lead_invoke(d, "waitResult", [c.get(f, "result")?, input, started, c.get(f, "signal")?])?, "waited")?
+}

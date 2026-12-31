@@ -1,0 +1,148 @@
+namespace core
+
+priv fn small_min(a: f64, b: f64) -> f64 { if a < b { a } else { b } }
+priv fn small_max(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
+
+priv fn small_number(c: Call, value: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let n = c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [value])?
+    core.napi.js_f64(c.env, n)?
+}
+
+priv fn small_limit(c: Call, model: u64, key: str) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, model)? { return 0.0 }
+    let limits = c.get(model, "limit")?
+    if !core.napi.js_truthy(c.env, limits)? { return 0.0 }
+    let n = small_number(c, c.get(limits, key)?)?
+    if n > 0.0 { n } else { 0.0 }
+}
+
+pub fn small_budget(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let context = small_limit(c, c.get(c.arg(0), "modelInfo")?, "context")?
+    let total = if context > 0.0 { context } else { 64000.0 }
+    let reserve = small_number(c, c.get(c.arg(0), "outputReserveTokens")?)?
+    let answer = if reserve > 0.0 { reserve } else { 4000.0 }
+    let result = c.object()?
+    c.set(result, "maxChars", c.number(4.0 * small_max(total - answer, 1000.0))?)?
+    c.set(result, "contextTokens", c.number(total)?)?
+    c.set(result, "contextKnown", c.boolean(context > 0.0))?
+    result
+}
+
+pub fn small_cap(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let context = small_limit(c, c.arg(0), "context")?
+    let input = small_limit(c, c.arg(0), "input")?
+    let output = small_limit(c, c.arg(0), "output")?
+    if context <= 0.0 { return if input > 0.0 { c.number(input)? } else { c.null() } }
+    let reserve = small_min(context / 4.0, if output > 0.0 { small_min(output, 4000.0) } else { 4000.0 })
+    let cap = c.method(core.napi.js_global(c.env, "Math")?, "floor", [c.number(context - reserve)?])?
+    if input > 0.0 && input < core.napi.js_f64(c.env, cap)? { c.number(input)? } else { cap }
+}
+
+priv fn small_upper(x: u8) -> bool { x >= 65 && x <= 90 }
+priv fn small_lower(x: u8) -> bool { x >= 97 && x <= 122 }
+priv fn small_digit(x: u8) -> bool { x >= 48 && x <= 57 }
+
+// Model limits and the returned prefix are measured in JS code units.
+priv fn small_scan(s: str, limit: f64) -> (f64, u64) {
+    let index: u64 = 0
+    let units: u64 = 0
+    let tokens: f64 = 0.0
+    while index < s.len() {
+        let start = index
+        let before = tokens
+        let b = s.byte(index)
+        if b >= 128 {
+            let cost: f64 = if b > 226 || (b == 226 && s.byte(index + 1) >= 186) { 1.0 / 1.8 } else { 0.25 }
+            index += if b >= 240 { 4 } else if b >= 224 { 3 } else { 2 }
+            tokens += cost
+            if tokens > limit { return (tokens, units) }
+            units += 1
+            if b >= 240 {
+                tokens += cost
+                if tokens > limit { return (tokens, units) }
+                units += 1
+            }
+            continue
+        }
+        if small_lower(b) || small_upper(b) {
+            while index < s.len() && small_upper(s.byte(index)) { index += 1 }
+            while index < s.len() && small_lower(s.byte(index)) { index += 1 }
+            tokens += small_max(1.0, (index - start).to_f64() / 7.6)
+        } else if small_digit(b) {
+            while index < s.len() && small_digit(s.byte(index)) { index += 1 }
+            tokens += ((index - start + 2) / 3).to_f64()
+        } else if b <= 32 {
+            while index < s.len() && s.byte(index) <= 32 { index += 1 }
+            if b != 32 || index - start > 1 { tokens += 1.0 }
+        } else {
+            while index < s.len() && s.byte(index) == b { index += 1 }
+            tokens += small_max(1.0 / 2.1, (index - start).to_f64() / 16.0)
+        }
+        let width = index - start
+        if tokens > limit { return (tokens, units + (width.to_f64() * (limit - before) / (tokens - before)).to_u64()) }
+        units += width
+    }
+    (tokens, units)
+}
+
+priv fn small_count(s: str) -> f64 {
+    let (n, _) = small_scan(s, s.len().to_f64() + 1.0)
+    let whole = n.to_u64().to_f64()
+    if whole < n { whole + 1.0 } else { whole }
+}
+
+pub fn small_estimate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.number(small_count(c.text(c.arg(0))?))?
+}
+
+pub fn small_fit(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = c.get(c.arg(0), "text")?
+    let around = c.get(c.arg(0), "around")?
+    let cap = c.get(c.arg(0), "tokenCap")?
+    let length = other_length(c, text)?.to_f64()
+    let chars = small_min(length, small_number(c, c.get(c.arg(0), "charBudget")?)?)
+    if core.napi.js_type(c.env, cap)? == .Null { return c.number(chars)? }
+    let tokens = small_number(c, cap)?
+    if length + other_length(c, around)?.to_f64() <= tokens { return c.number(chars)? }
+    let limit = tokens + small_min(tokens * 0.15, 2000.0) - small_count(c.text(around)?)
+    if !(limit > 0.0) { return c.number(0.0)? }
+    let (_, end) = small_scan(c.text(text)?, limit)
+    c.number(small_min(end.to_f64(), chars))?
+}
+
+pub fn small_schema(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let encoded = c.method(core.napi.js_global(c.env, "JSON")?, "stringify", [c.arg(0)])?
+    c.method(c.string("Reply with JSON matching this schema and nothing else: ")?, "concat", [encoded])?
+}
+
+pub fn small_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(core.napi.js_type(c.env, c.arg(0))? == .Object)
+}
+
+pub fn small_overflow(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let failure = c.arg(0)
+    if core.napi.js_is(c.env, c.get(failure, "reason")?, "rate_limit")? { return c.boolean(false) }
+    if small_number(c, c.get(failure, "status")?)? == 413.0 { return c.boolean(true) }
+    let value = c.get(failure, "message")?
+    if core.napi.js_type(c.env, value)? != .Text { return c.boolean(false) }
+    let message = c.text(c.method(value, "toLowerCase", [])?)?
+    if core.napi.js_truthy(c.env, other_match(c, message, r"rate limit|too many requests|max[_ ]tokens must be less than|too many tokens.*please wait")?)? {
+        return c.boolean(false)
+    }
+    for pattern in [
+        r"prompt is too long|input is too long for (?:the )?(?:requested|selected) model|too large for the model'?s configured input limit",
+        r"exceed(?:s|ed) (?:the|this model) context window|exceeds (?:the )?(?:model'?s )?maximum context length(?: of [\d,]+ tokens?|\s*\([\d,]+\))",
+        r"input token count.*exceeds the maximum|number of input tokens exceeds maximum length|tokens in request more than max tokens allowed",
+        r"maximum prompt length is \d+|reduce the length of the messages|requested input length \d+ exceeds maximum input length",
+        r"maximum context length is [\d,]+ tokens|exceeds (?:the )?maximum allowed input length of [\d,]+ tokens?",
+        r"input(?: \(\d+ tokens\))? is longer than the model'?s context length|(?:prompt|token count).*exceeds the limit of \d+",
+        r"exceeds the available context size|greater than the context length|`inputs` tokens \+ `max_new_tokens` must be <= \d+",
+        r"context window exceed(?:s limit|ed)|exceeded model token limit|context[_ ]length[_ ]exceeded|context length is only \d+ tokens",
+        r"input length.*exceeds.*context length|prompt (?:too long|exceeds max length|超长)|too large for model with \d+ maximum context length",
+        r"prompt has [\d,]+ tokens?, but the configured context size is [\d,]+ tokens?|model_context_window_exceeded|range of input length should be",
+        r"too many tokens|token limit exceeded|request exceeds the maximum size|(?:request|payload)(?: entity|_)?[ _]too[ _]large"
+    ] {
+        if core.napi.js_truthy(c.env, other_match(c, message, pattern)?)? { return c.boolean(true) }
+    }
+    c.boolean(false)
+}

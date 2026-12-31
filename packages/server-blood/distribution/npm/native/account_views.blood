@@ -1,0 +1,81 @@
+namespace core
+
+priv fn share_account_row(c: Call, row: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is(c.env, c.get(row, "via")?, "account")? && core.napi.js_truthy(c.env, c.get(row, "account")?)? &&
+        core.napi.js_truthy(c.env, c.get(row, "email")?)?
+}
+
+pub fn account_share_recipient(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(share_account_row(c, c.arg(0))?)
+}
+
+pub fn account_share_status(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.arg(0)
+    let status = c.get(row, "status")?
+    let out = c.object()?
+    c.set(out, "label", c.get(row, "label")?)?
+    if core.napi.js_is(c.env, status, "open")? || core.napi.js_is(c.env, status, "locked")? || core.napi.js_is(c.env, status, "answered")? {
+        if share_account_row(c, row)? {
+            let posted = core.napi.js_truthy(c.env, c.get(c.get(row, "account")?, "posted")?)?
+            status = c.string(if posted { "sent" } else { "preparing" })?
+        } else {
+            let link = core.napi.js_truthy(c.env, c.get(row, "url")?)?
+            status = c.string(if link { "link-ready" } else { "preparing" })?
+        }
+    } else if core.napi.js_is(c.env, status, "no-account")? && !share_account_row(c, row)? {
+        status = c.string("failed")?
+    }
+    c.set(out, "status", status)?
+    if core.napi.js_is(c.env, status, "no-account")? { c.set(out, "email", c.get(row, "email")?)? }
+    out
+}
+
+pub fn account_share_info(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let group = c.arg(0)
+    let row = c.arg(1)
+    let out = c.object()?
+    c.set(out, "recipientId", c.get(row, "recipientId")?)?
+    c.set(out, "label", c.get(row, "label")?)?
+    c.set(out, "delivery", c.string(if share_account_row(c, row)? { "account" } else { "link" })?)?
+    c.set(out, "email", sync_default(c, row, "email", c.null())?)?
+    let status = c.get(row, "status")?
+    c.set(out, "status", status)?
+    c.set(out, "expiresAt", sync_default(c, row, "expiresAt", c.get(group, "expiresAt")?)?)?
+    let sent = core.napi.js_truthy(c.env, c.get(row, "url")?)? ||
+        core.napi.js_truthy(c.env, sync_default(c, c.get(row, "account")?, "posted", c.null())?)? ||
+        core.napi.js_truthy(c.env, c.get(row, "answer")?)? ||
+        (core.napi.js_is(c.env, status, "cancelled")? && core.napi.js_truthy(c.env, c.get(row, "reached")?)?)
+    c.set(out, "sentAt", if sent { sync_default(c, row, "sentAt", c.get(group, "createdAt")?)? } else { c.null() })?
+    let last = c.method(c.get(row, "opens")?, "at", [c.number(-1.0)?])?
+    c.set(out, "openedAt", if pair_empty(c, last)? { c.null() } else { last })?
+    c.set(out, "answeredAt", c.get(row, "answeredAt")?)?
+    c.set(out, "delivered", sync_default(c, c.get(row, "delivery")?, "delivered", c.null())?)?
+    out
+}
+
+priv fn share_cut(c: Call, text: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if transfer_number(c, text, "length")? <= 16000.0 { return text }
+    c.method(share_clip(c, text, 16000.0)?, "concat", [c.string("… (cut at 16000 characters)")?])?
+}
+
+pub fn account_share_answer(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let comments = c.arg(0)
+    if !pair_empty(c, comments)? {
+        let lines = core.napi.js_list(c.env, [c.string("Comments by step:")?])?
+        for i in 0..core.napi.js_len(c.env, comments)?.to_u64() {
+            let entry = core.napi.js_at(c.env, comments, i.to_u32())?
+            let body = c.method(c.get(entry, "text")?, "trim", [])?
+            if !core.napi.js_truthy(c.env, body)? { continue }
+            let id = c.get(entry, "stepId")?
+            let title = c.method(c.arg(1), "get", [id])?
+            let label = if account_missing(c, title)? { c.string("(not a step of the plan)")? } else { c.call(c.arg(2), c.undefined(), [title])? }
+            let line = c.method(c.string("- ")?, "concat", [c.call(c.arg(2), c.undefined(), [id])?, c.string(" ")?, label,
+                c.string(": ")?, c.call(c.arg(2), c.undefined(), [body])?])?
+            let _ = c.method(lines, "push", [line])?
+        }
+        if core.napi.js_len(c.env, lines)? == 1 { return c.string("Decision: they approved the plan without changes (no comments on any step).")? }
+        return share_cut(c, c.method(lines, "join", [c.string("\n")?])?)?
+    }
+    let value = c.call(c.arg(2), c.undefined(), [c.arg(3)])?
+    share_cut(c, value)?
+}

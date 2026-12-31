@@ -1,0 +1,9 @@
+namespace core.wire
+
+pub extern service Wake {
+    fn watch(fd: i32) -> i32 = "oc_wire_watch"
+}
+
+pub fn prompt_wake() -> i32 needs { Wake } {
+    Wake.watch(8)
+}

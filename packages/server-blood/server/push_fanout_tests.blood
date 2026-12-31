@@ -1,0 +1,34 @@
+namespace server
+
+test "desktop activity suppresses phone alerts only while fresh and Account receipts cover every token alias" {
+    let owner = std.json.Value.parse("""
+        {"now":40000,"suppressMobilePushWhileDesktopActive":true,"clients":[{"platform":"desktop","desktopActive":true,"updatedAt":10000}],"accountDelivered":["done"]}
+        """) ?? .Null
+    let plan = push_plan(owner)
+    assert plan.interactive && !plan.visible
+    assert !push_plan(push_change(owner,"now",std.json.Value.from_u64(40001))).interactive
+    let mobile = std.json.Value.parse(r#"{"clients":[{"platform":"ios","visible":true,"updatedAt":1}]}"#) ?? .Null
+    assert push_plan(mobile).visible && !push_plan(mobile).interactive
+    let rows = std.json.Value.parse("""
+        {"a":[{"deviceToken":"aa"},{"deviceToken":"bb"},{"deviceToken":"cc"}],"b":[{"deviceToken":"aa","accountDeviceIds":["done"]}],"c":[{"deviceToken":"bb"}]}
+        """) ?? .Null
+    let skip = push_confirmed(rows,std.json.Value.parse(r#"{"c":"done"}"#) ?? .Null,plan)
+    assert skip.len() == 2 && skip.contains("aa") && skip.contains("bb")
+}
+
+test "enterprise redaction covers extension links and content before phone encryption" {
+    let payload = std.json.Value.parse("""
+        {"tag":"job","title":"Private title","body":"Private body","data":{"type":"ready","url":"/?extension=Private","sessionName":"Private name"},"phoneBody":"Private reply","phoneUrl":"/Private","badge":3,"clear":["a","b"]}
+        """) ?? .Null
+    let plan = push_plan(.Null)
+    let browser = push_content(payload,plan,false,false)
+    assert !browser.encode().contains("Private") && push_text(push_get(browser,"data"),"url") == "/"
+    let phone = push_content(payload,plan,true,true)
+    assert !phone.encode().contains("Private") && push_text(push_get(phone,"privateContent"),"title") == "Agent response is ready"
+    assert push_get(push_get(phone,"aps"),"badge").as_u64() == .Some(3) && push_text(phone,"clear") == "a,b"
+    let personal = push_plan(std.json.Value.parse(r#"{"enterprise":false}"#) ?? .Null)
+    let sealed = push_content(payload,personal,true,true)
+    let content = push_get(sealed,"privateContent")
+    assert push_text(content,"body") == "Private reply" && push_text(content,"url") == "/Private"
+    assert push_text(content,"title") == "Private name" && !push_get(sealed,"aps").encode().contains("Private")
+}

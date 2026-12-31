@@ -1,0 +1,168 @@
+namespace ocnodes
+
+// The hub's record of work it started on other machines. The format is that
+// of nodes/delegations.json, so a profile keeps its open work when the server
+// that wrote it is replaced.
+priv const CLOSED_KEEP_MS: u64 = 604800000
+
+pub struct Delegation {
+    pub session: str,
+    pub node: str,
+    pub parent: str,
+    pub title: str = "",
+    pub created: str = "",
+    pub closed: str = "",
+    // Without ownership only the pending turn reports back.
+    pub owned: bool = true,
+    pub returns: bool = true,
+    pub problem_at: u64 = 0,
+    // Set only for a workflow agent. Its run, not a session, takes the result.
+    pub run: str = "",
+    pub agent: str = "",
+}
+
+pub struct Delegations {
+    pub rows: Vec<Delegation>,
+}
+
+pub fn stamp(ms: u64) -> str {
+    let full = std.time.format_rfc3339(std.time.Timestamp { ns: ms.to_i64() * 1000000 })
+    let part = "${1000 + ms % 1000}"
+    "${full[0..19]}.${part[1..4]}Z"
+}
+
+pub fn stamped(text: str) -> u64 {
+    let at = std.time.parse_rfc3339(text) ?? return 0
+    if at.ns <= 0 { return 0 }
+    (at.ns / 1000000).to_u64()
+}
+
+priv fn json_text(row: std.json.Value, key: str) -> str { (row.get(key) ?? .Null).as_str() ?? "" }
+
+priv fn delegation(row: std.json.Value) -> Option<Delegation> {
+    let recipient = row.get("recipient") ?? .Null
+    let item = Delegation { session: json_text(row,"sessionId"), node: json_text(row,"nodeId"), parent: json_text(row,"parentSessionId"),
+        title: json_text(row,"title"), created: json_text(row,"createdAt"), closed: json_text(row,"closedAt"),
+        owned: (row.get("owned") ?? .Null) != .Bool(false), returns: (row.get("returnResult") ?? .Null) != .Bool(false),
+        problem_at: (row.get("deliveryProblemAt") ?? .Null).as_u64() ?? 0,
+        run: json_text(recipient,"runId"), agent: json_text(recipient,"agentKey") }
+    if item.session == "" || item.node == "" || item.parent == "" || stamped(item.created) == 0 ||
+        (item.closed != "" && stamped(item.closed) == 0) { return .None }
+    let kind = json_text(recipient,"kind")
+    if kind == "session" && json_text(recipient,"sessionId") != "" {
+        item.run = ""
+        item.agent = ""
+        return .Some(item)
+    }
+    if kind != "workflow-agent" || item.run == "" || item.agent == "" { return .None }
+    .Some(item)
+}
+
+// An unreadable registry is not an empty one: its open work would be lost.
+pub fn Delegations.decode(raw: str) -> Option<Delegations> {
+    if raw == "" { return .Some(Delegations { rows: [] }) }
+    let doc = std.json.Value.parse(raw) ?? return .None
+    let list = doc.get("delegations") ?? return .None
+    if (doc.get("version") ?? .Null).as_u64() != .Some(1) || !list.is_array() { return .None }
+    let rows: Vec<Delegation> = []
+    for i in 0..list.len() {
+        if delegation(list.at(i) ?? .Null) is .Some(item) { rows.push(item.clone()) }
+    }
+    .Some(Delegations { rows })
+}
+
+pub fn Delegations.encode(book: Delegations) -> str {
+    let list: Vec<std.json.Value> = []
+    for item in book.rows {
+        let recipient = std.json.object()
+        if item.run == "" {
+            recipient.push("kind",.Str("session"))
+            recipient.push("sessionId",.Str(item.parent.clone()))
+        } else {
+            recipient.push("kind",.Str("workflow-agent"))
+            recipient.push("runId",.Str(item.run.clone()))
+            recipient.push("agentKey",.Str(item.agent.clone()))
+        }
+        let row = std.json.object()
+        row.push("sessionId",.Str(item.session.clone()))
+        row.push("nodeId",.Str(item.node.clone()))
+        row.push("parentSessionId",.Str(item.parent.clone()))
+        row.push("recipient",recipient.finish())
+        if item.title != "" { row.push("title",.Str(item.title.clone())) }
+        row.push("createdAt",.Str(item.created.clone()))
+        row.push("closedAt",if item.closed == "" { .Null } else { .Str(item.closed.clone()) })
+        // Only the exception is written. An older reader rejects `true`.
+        if !item.owned { row.push("owned",.Bool(false)) }
+        if !item.returns { row.push("returnResult",.Bool(false)) }
+        if item.problem_at != 0 { row.push("deliveryProblemAt",std.json.Value.from_u64(item.problem_at)) }
+        list.push(row.finish())
+    }
+    "{\"version\":1,\"delegations\":${std.json.encode(list)}}"
+}
+
+priv fn Delegations.prune(mut book: Delegations, now: u64) {
+    book.rows = book.rows.filter { row => row.closed == "" || now < stamped(row.closed) + CLOSED_KEEP_MS }
+}
+
+pub fn Delegations.add(mut book: Delegations, item: Delegation, now: u64) {
+    book.rows = book.rows.filter { row => row.node != item.node || row.session != item.session }
+    let row = item.clone()
+    row.created = stamp(now)
+    row.closed = ""
+    book.rows.push(row)
+    book.prune(now)
+}
+
+pub fn Delegations.close(mut book: Delegations, node: str, session: str, now: u64) {
+    for row in mut book.rows {
+        if row.node == node && row.session == session && row.closed == "" { row.closed = stamp(now) }
+    }
+    book.prune(now)
+}
+
+// More work for an archived child. Its owner has not changed.
+pub fn Delegations.reopen(mut book: Delegations, node: str, session: str) {
+    for row in mut book.rows { if row.node == node && row.session == session { row.closed = "" } }
+}
+
+pub fn Delegations.deliver(mut book: Delegations, node: str, session: str) {
+    for row in mut book.rows {
+        if row.node != node || row.session != session || row.closed != "" { continue }
+        row.returns = true
+        row.problem_at = 0
+    }
+}
+
+pub fn Delegations.failed(mut book: Delegations, node: str, session: str, now: u64) {
+    for row in mut book.rows { if row.node == node && row.session == session { row.problem_at = now } }
+}
+
+pub fn Delegations.find(book: Delegations, node: str, session: str) -> Option<Delegation> {
+    for row in book.rows {
+        if row.node == node && row.session == session && row.closed == "" { return .Some(row.clone()) }
+    }
+    .None
+}
+
+// A result can be owed after its record closed, as after an archive.
+pub fn Delegations.recent(book: Delegations, node: str, session: str, now: u64) -> Option<Delegation> {
+    if book.find(node,session) is .Some(row) { return .Some(row) }
+    for row in book.rows {
+        if row.node == node && row.session == session && now < stamped(row.closed) + CLOSED_KEEP_MS { return .Some(row.clone()) }
+    }
+    .None
+}
+
+pub fn Delegations.known(book: Delegations, session: str) -> bool {
+    for row in book.rows { if row.session == session { return true } }
+    false
+}
+
+pub fn Delegations.expects(book: Delegations, node: str) -> bool {
+    for row in book.rows { if row.node == node && row.closed == "" && row.returns { return true } }
+    false
+}
+
+pub fn Delegations.owned_by(book: Delegations, parent: str) -> Vec<Delegation> {
+    book.rows.filter { row => row.closed == "" && row.owned && row.run == "" && row.parent == parent }
+}

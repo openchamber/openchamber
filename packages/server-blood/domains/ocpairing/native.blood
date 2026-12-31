@@ -1,0 +1,28 @@
+namespace ocpairing
+
+// Each operation opens its own descriptor and uses local buffers. Sodium's
+// initialization is thread-safe, and ocdirlock serializes writers across workers.
+pub shareable extern service Native {
+    fn metrics(path: std.ffi.CStr, mut disk: u64, mut memory: u64, mut idle: u64, mut total: u64, mut load: f64) -> i32 = "ocnode_metrics"
+    /// Whether the account still holds this server and lists the device.
+    fn account(account: [u8], device: [u8]) -> i32 = "ocnode_account"
+    fn init() -> i32 = "sodium_init"
+    fn random(mut data: [u8]) = "randombytes_buf"
+    fn hash(@ptr mut out: [u8], data: [u8]) -> i32 = "crypto_hash_sha256"
+    fn compare(@ptr a: [u8], b: [u8]) -> i32 = "sodium_memcmp"
+    @target(os = "macos")
+    fn sysctl(name: std.ffi.CStr, @ptr mut out: [u8], mut size: u64, value: u64, length: u64) -> i32 = "sysctlbyname"
+}
+
+/// One kernel value of a Darwin host, at most 1024 bytes. Empty elsewhere.
+pub fn host_value(name: str) -> Vec<u8> needs { Native } {
+    if !(std.os.target() is .MacOs) { return [] }
+    let out = std.bytes.Bytes.zeroed(1024)
+    let size: u64 = 1024
+    let done = provide { std.mem.Arena } {
+        let key = std.ffi.CStr.from_str(name) catch { std.Malformed { .. } => return [] }
+        Native.sysctl(key, mut out.slice_mut(0, 1024), mut size, 0, 0) == 0
+    }
+    if !done || size > 1024 { return [] }
+    std.bytes.Bytes.into_vec(move out).slice(0, size)
+}

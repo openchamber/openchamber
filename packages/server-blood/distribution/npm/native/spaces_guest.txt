@@ -1,0 +1,5 @@
+spaces.frameMint guest_frame_mint call
+spaces.frameStart guest_frame_start call
+spaces.frameUse guest_frame_use call
+spaces.frameGrants guest_frame_grants call
+spaces.callbackError guest_callback_error call

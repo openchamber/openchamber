@@ -1,0 +1,705 @@
+namespace server
+
+priv const TEAM_PLUGIN: str = "openchamber-agent-tool"
+priv const TEAM_ENTRY: str = r###"export default {
+  id: 'openchamber-agent-tool',
+  async setup(ctx) {
+    await globalThis[Symbol.for('openchamber.managed.setup')]?.(ctx)
+  }
+}
+"###
+
+// The preload runs before Core. A plugin loaded later cannot claim the socket
+// by importing the entry again. Retire before evaluating any foreign module.
+// Core outlives a killed server. The next one finds the name and the key in
+// CHANNEL_FILE and proves itself with the key. Retiring removes the file, so
+// no later server listens for a Core that runs foreign code.
+priv const TEAM_PRELOAD: str = r###"
+import { registerHooks } from 'node:module'
+import { isMainThread } from 'node:worker_threads'
+import { fileURLToPath } from 'node:url'
+import { dirname, normalize, sep } from 'node:path'
+import nodeCrypto from 'node:crypto'
+import { createConnection } from 'node:net'
+import disk, { watch } from 'node:fs'
+if (isMainThread) {
+  const root = dirname(normalize(process.argv[1])) + sep
+  const sources = new Map(Object.entries(entries).map(([path, source]) => [normalize(path), source]))
+  const file = 'openchamber-tools.json', secret = nodeCrypto.randomBytes(32).toString('hex')
+  try {
+    const { pid } = process, name = String(channel).slice(-64)
+    disk.writeFileSync(file + '.tmp', JSON.stringify({ pid, name, key: secret }), { mode: 0o600 })
+    disk.renameSync(file + '.tmp', file)
+  } catch {}
+  const saved = normalize(process.cwd() + sep + file)
+  let live = true, wire, pending, retry, pause = 250, tail = Promise.resolve(), settingsWatch
+  const key = Symbol.for('openchamber.managed.setup')
+  const refusal = () => new Error(live
+    ? 'OpenChamber managed tool connection unavailable. The action was not sent. Try again in a few seconds.'
+    : 'OpenChamber tools are off in this OpenCode because it loaded other plugin code.')
+  const settle = (result, error) => {
+    const waiting = pending
+    pending = undefined
+    if (error) waiting?.reject(error)
+    else waiting?.resolve(result)
+  }
+  // A frame that was written may have run. Never send it again.
+  const drop = own => {
+    if (wire !== own) return
+    wire = undefined
+    own.socket.destroy()
+    own.fail(refusal())
+    settle(undefined, new Error('OpenChamber stopped during this action, so its result is unknown. Check what changed before you repeat it.'))
+    if (!live) return
+    retry = setTimeout(connect, pause)
+    retry.unref()
+    pause = Math.min(pause * 2, 2000)
+  }
+  const retire = () => {
+    live = false
+    clearTimeout(retry)
+    settingsWatch?.close()
+    delete globalThis[key]
+    try { disk.rmSync(saved, { force: true }) } catch {}
+    if (wire) drop(wire)
+  }
+  const exchange = (own, frame) => new Promise((resolve, reject) => {
+    if (wire !== own) return reject(refusal())
+    pending = { resolve, reject }
+    own.socket.write(JSON.stringify(frame) + '\n')
+  })
+  // What a new server must hear before the first call, with the reader of its reply.
+  const introductions = new Map()
+  let welcome = () => {}
+  const connect = () => {
+    if (!live || wire) return
+    clearTimeout(retry)
+    const own = { socket: createConnection(channel) }
+    own.ready = new Promise((resolve, reject) => { own.open = resolve; own.fail = reject })
+    own.ready.catch(() => {})
+    wire = own
+    let buffer = ''
+    const lost = () => drop(own)
+    own.socket.on('error', lost).on('close', lost).on('end', lost)
+    own.socket.setEncoding('utf8')
+    own.socket.on('data', chunk => {
+      if (wire !== own) return
+      buffer += chunk
+      if (!pending || buffer.length > 1048576) return lost()
+      if (!buffer.includes('\n')) return
+      if (buffer.indexOf('\n') !== buffer.length - 1) return lost()
+      let reply
+      try { reply = JSON.parse(buffer) } catch { return lost() }
+      buffer = ''
+      settle(reply)
+    })
+    own.socket.once('connect', async () => {
+      try {
+        const hello = nodeCrypto.randomBytes(32).toString('hex')
+        const proof = await exchange(own, { hello })
+        if (proof?.hello !== nodeCrypto.createHmac('sha256', secret).update(hello).digest('hex')) return lost()
+        for (const [frame, read] of introductions) read(await exchange(own, JSON.parse(frame)))
+        pause = 250
+        own.open()
+        welcome()
+      } catch { lost() }
+    })
+  }
+  connect()
+  await new Promise(resolve => wire.socket.once('connect', resolve).once('error', resolve))
+  // Refuse quickly while there is no server, also when it accepts and does not answer yet.
+  const opened = async signal => {
+    if (live && !wire) connect()
+    const own = wire
+    if (!own) throw refusal()
+    let timer, stop
+    try {
+      await Promise.race([own.ready, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(refusal()), 3000)
+        stop = () => reject(signal.reason)
+        signal.addEventListener('abort', stop, { once: true })
+      })])
+    } finally {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', stop)
+    }
+    if (wire !== own) throw refusal()
+    return own
+  }
+  const trusted = url => {
+    if (url.startsWith('node:')) return true
+    if (!url.startsWith('file:')) return false
+    const path = fileURLToPath(url)
+    return path.startsWith(root) || sources.has(path)
+  }
+  registerHooks({
+    resolve(specifier, context, next) {
+      const result = next(specifier, context)
+      if (live && !trusted(result.url)) retire()
+      return result
+    },
+    load(url, context, next) {
+      if (live && !trusted(url)) retire()
+      if (url.startsWith('file:')) {
+        const path = fileURLToPath(url)
+        if (sources.has(path)) return { format: 'module', source: sources.get(path), shortCircuit: true }
+      }
+      return next(url, context)
+    }
+  })
+  const request = async (frame, signal, same) => {
+    signal.throwIfAborted()
+    if (Buffer.byteLength(JSON.stringify(frame)) >= 1048576) throw new Error('OpenChamber input too large')
+    const own = await opened(signal)
+    if (same && same !== own) throw new Error('OpenChamber restarted and no longer waits for an answer on this page.')
+    signal.throwIfAborted()
+    const cancel = () => { if (wire === own && pending) own.socket.write('!') }
+    signal.addEventListener('abort', cancel, { once: true })
+    try {
+      const result = await exchange(own, frame)
+      // Hand a registered wait to answer() even if cancellation raced the
+      // response. Its finally block retires the ticket before propagating it.
+      if (!result.page && !result.secret) signal.throwIfAborted()
+      return result
+    } finally { signal.removeEventListener('abort', cancel) }
+  }
+  const send = (frame, signal, same) => {
+    // Calls behind a dead server are refused together, not one after another.
+    const early = opened(signal)
+    early.catch(() => {})
+    const result = tail.then(() => early).then(() => request(frame, signal, same))
+    tail = result.catch(() => {})
+    return result
+  }
+  const introduce = async (frame, read) => {
+    introductions.set(JSON.stringify(frame), read)
+    try { read(await send(frame, new AbortController().signal)) } catch {}
+  }
+  // Only a Core with the inbox guard calls this during module initialization.
+  // A timed-out request retains its slot until the socket consumes its reply.
+  Object.defineProperty(globalThis, Symbol.for('openchamber.managed.pullAdmission'), {
+    value() {
+      let admitted = false
+      const ready = introduce({ pullAdmissionReady: true }, reply => { admitted = reply?.ready === true })
+      return async (session, directory, body) => {
+        const signal = AbortSignal.timeout(3000)
+        const ask = async () => {
+          await ready
+          if (!admitted || !live) return false
+          const reply = await send({ pullAdmission: true, session, directory, body }, signal)
+          return live && !signal.aborted && reply?.allowed === true
+        }
+        return Promise.race([
+          ask().catch(() => false),
+          new Promise(resolve => signal.addEventListener('abort', () => resolve(false), { once: true }))
+        ])
+      }
+    }
+  })
+  // Keep the private channel available to other sessions while a page is open.
+  const answer = async (context, ticket, same) => {
+    const { signal } = context
+    try {
+      signal.throwIfAborted()
+      await context.progress({ openchamber_render: { schemaVersion: 1, action: 'render.page', accepted: true } })
+      while (true) {
+        await new Promise(resolve => setTimeout(resolve, 200))
+        const reply = await send({ page: ticket }, signal, same)
+        if (!reply.waiting) return reply
+      }
+    } finally {
+      if (wire && wire === same) await send({ page: ticket, cancel: true }, new AbortController().signal, same).catch(() => {})
+    }
+  }
+  // A card waits for the user and a command for minutes. Neither may hold the channel.
+  const secretCall = async (frame, signal) => {
+    const first = await send(frame, signal)
+    if (!first.secret) return first
+    const same = wire
+    let open = true
+    try {
+      while (true) {
+        await new Promise(resolve => setTimeout(resolve, 200))
+        signal.throwIfAborted()
+        const reply = await send({ secret: first.secret }, signal, same)
+        if (reply.waiting) continue
+        open = false
+        return reply
+      }
+    } finally {
+      if (open && wire && wire === same) await send({ secret: first.secret, cancel: true }, new AbortController().signal, same).catch(() => {})
+    }
+  }
+  const controlHelp = {
+    'session.create': 'Delegate with outcome and authority. Optional prompt adds context. Use prompt alone for a session the user will follow.',
+    'session.send': 'Send a prompt to sessionId.', 'session.fork': 'Fork sessionId at messageId, optionally with a prompt.',
+    'session.stop': 'Interrupt your own worker by sessionId. Its partial answer stays on the board.',
+    'session.list': 'Newest sessions first. Filter by busy, inWork, leads, mine, peers or query. Continue with cursor and the same filters. allProjects spans projects.',
+    'session.messages': 'Read text and status for sessionId. For the last reply use role:"assistant", limit:1.',
+    'session.status': 'Check whether sessionId is busy, idle or waiting for the user.',
+    'session.archive': 'Archive your own worker. Sending more work restores it.',
+    'session.track': 'Put sessionId back in work.', 'session.markDone': 'Mark done only on the user’s request.',
+    'session.link': 'Attach a link to a session.', 'session.unlink': 'Remove a link by URL or identifier.',
+    'session.moveToWorktree': 'Requires worktree. Move this session and its carry files together.',
+    'projects.list': 'Project IDs and Chats.', 'machines.list': 'Reachable machines and their projects.',
+    'models.list': 'Default, favorite and recent models.', 'models.search': 'Search by query or provider, with limit and offset.',
+    'folder.list': 'Sidebar folders.', 'folder.create': 'Create name under optional parentId.', 'folder.move': 'Move to folder or unfile with null.',
+    'work.name': 'Name the task with title.', 'file.open': 'Show path in the file panel.',
+    'lead.board': 'Read pending work, decisions and results. Pass item for details or judged for handled IDs.',
+    'lead.wake': 'Change wakeOnDone for a board item.', 'lead.team': 'Read team status for scripts.',
+    'lead.publish': 'Publish Markdown text to Chat during a background turn.',
+    'lead.digest': 'Read or update questions and suggestions.', 'lead.brief': 'Find the Markdown brief to edit directly.',
+    'lead.decisions': 'Read decisions or record topic, decision and reason.',
+    'wait.start': 'Wake once with when. See wait.list for conditions.', 'wait.list': 'Waits and available sources.',
+    'wait.stop': 'Stop the sole wait, waitId or all:true.',
+    'watch.start': 'Watch reports or provider quota. Leads use quota only.', 'watch.list': 'Current watches.',
+    'watch.read': 'Read reports with optional watchId and cursor.', 'watch.stop': 'Stop the sole watch, watchId or all:true.',
+    'squad.create': 'Give outcome and authority for a coordinator to plan and verify the work, or supply tasks.',
+    'squad.list': 'List your squads.', 'squad.status': 'Read the unit by squadId.',
+    'squad.result': 'Read the combined result. Pass squad:{key} for a member report.',
+    'squad.enqueue': 'Add tasks.', 'squad.configure': 'Change squad settings.', 'squad.resolve': 'Resolve a pending request.',
+    'squad.close': 'Close a squad.', 'squad.accept': 'Accept completed work.', 'squad.rework': 'Request another attempt.',
+    'squad.knowledge': 'Read or publish shared facts.', 'squad.message': 'Send text to a member or coordinator.',
+    'squad.messages': 'Read messages.', 'squad.answer': 'Answer a pending question.', 'squad.pause': 'Pause work.',
+    'squad.resume': 'Resume work.', 'squad.stop': 'Stop work.'
+  }
+  const controlAction = { type: 'string', description: actions.map(key => key + ': ' + controlHelp[key]).join('; ') }
+  const aliases = new Map()
+  for (const key of actions) {
+    const short = key.split('.').at(-1)
+    aliases.set(short, aliases.has(short) ? null : key)
+  }
+  const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+  const parsed = value => {
+    if (typeof value !== 'string') return value
+    try { return JSON.parse(value) } catch { return value }
+  }
+  const rename = (args, from, to) => {
+    if (Object.hasOwn(args, from) && !Object.hasOwn(args, to)) {
+      args[to] = args[from]
+      delete args[from]
+    }
+  }
+  const take = (args, keys) => {
+    const fields = Object.fromEntries(keys.filter(k => Object.hasOwn(args, k)).map(k => [k, args[k]]))
+    for (const k of Object.keys(fields)) delete args[k]
+    return fields
+  }
+  const waitInput = input => {
+    rename(input, 'kind', 'source')
+    const args = parsed(input.args)
+    if (args !== undefined && !object(args)) return
+    const extension = typeof input.source === 'string' && input.source.includes('/')
+    if (extension) { delete input.label; delete input.note }
+    else rename(input, 'label', 'note')
+    const fields = ['minutes','hours','code','note']
+    if (input.source !== 'pr') fields.push('url')
+    const merged = { ...take(input, fields), ...args }
+    if (!extension) {
+      rename(merged, 'label', 'note')
+      if (input.when !== undefined) { merged.when ??= input.when; delete input.when }
+      if (merged.when !== undefined) input.source ??= 'alarm'
+      if (!['timer','alarm'].includes(input.source)) delete merged.note
+    }
+    if (Object.keys(merged).length) input.args = merged
+  }
+  const squadInput = input => {
+    const { action } = input
+    if (Object.hasOwn(input, 'poolId')) { input.squadId = input.poolId; delete input.poolId }
+    if (Object.hasOwn(input, 'pool')) { input.squad = input.pool; delete input.pool }
+    if (['squad.list','squad.pause','squad.resume','squad.stop','squad.close'].includes(action)) return
+    const nested = parsed(input.squad)
+    if (nested !== undefined && !object(nested)) return
+    delete input.directionId
+    const routing = ['action','squadId','squad','directory','projectId','sessionId','wakeOnDone']
+    const flat = Object.keys(input).filter(key => !routing.includes(key))
+    if (action === 'squad.status' && flat.length && input.all === undefined) return
+    const squad = { ...take(input, flat), ...nested }
+    if (action === 'squad.message') {
+      if (input.squadId === undefined && typeof squad.squadId === 'string') {
+        input.squadId = squad.squadId
+        delete squad.squadId
+      }
+      rename(squad, 'message', 'text')
+      rename(squad, 'body', 'text')
+      rename(squad, 'key', 'task')
+      const address = take(squad, ['task','tasks','agent','role','group'])
+      if (Object.keys(address).length) squad.to ??= address
+      if (typeof squad.to === 'string') squad.to = { task: squad.to }
+      if (Array.isArray(squad.to)) squad.to = { tasks: squad.to }
+    } else {
+      rename(squad, 'task', action === 'squad.enqueue' ? 'tasks' : 'key')
+      if (['squad.enqueue','squad.configure'].includes(action) && squad.tasks === undefined && squad.key !== undefined) {
+        squad.tasks = take(squad, ['key','brief','outcome','authority','title','role','worker','dependsOn','dependencyConditions','resources','phases','acceptance','requireAcceptance','verifies','maxRework','followUp'])
+      }
+      if (object(squad.tasks)) squad.tasks = [squad.tasks]
+      if (Array.isArray(parsed(squad.tasks))) squad.tasks = parsed(squad.tasks).map(task => {
+        if (!object(task)) return task
+        const entry = { ...task }
+        if (typeof entry.dependsOn === 'string') entry.dependsOn = [entry.dependsOn]
+        if (Array.isArray(entry.acceptance) && entry.acceptance.every(line => typeof line === 'string')) entry.acceptance = entry.acceptance.join('\n')
+        return entry
+      })
+    }
+    if (action === 'squad.knowledge') {
+      for (const key of ['text','fact','facts','note']) rename(squad, key, 'knowledge')
+      if (typeof squad.knowledge === 'string') squad.knowledge = [squad.knowledge]
+    }
+    if (action === 'squad.answer' && squad.decision === undefined) rename(squad, 'text', 'answer')
+    if (action === 'squad.accept') squad.reason ??= 'Accepted by the owner'
+    if (['squad.knowledge','squad.messages'].includes(action) && Number(squad.limit) > 50) squad.limit = 50
+    if (action === 'squad.result' && Number(squad.limit) > 200) squad.limit = 200
+    if (Object.keys(squad).length) input.squad = squad
+    else if (['squad.status','squad.result'].includes(action) && typeof input.squadId === 'string' && input.squadId.startsWith('squad_')) input.squad = { view: 'unit' }
+  }
+  const reportText = { type: 'string', minLength: 1, maxLength: 8000 }
+  const taskKey = { type: 'string', pattern: '^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,95}$' }
+  const shortTitle = { type: 'string', maxLength: 160 }
+  const reportList = (items, maxItems) => ({ type: 'array', items, maxItems })
+  const record = (properties, required) => ({ type: 'object', properties, required, additionalProperties: false })
+  const followUp = record({ squadId: taskKey, key: taskKey, findingId: taskKey,
+    attempt: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER } }, ['squadId','key','attempt','findingId'])
+  const schedules = ['schedule.list','schedule.create','schedule.update','schedule.run','schedule.delete','schedule.toggle']
+  const scheduleActions = [...schedules, ...schedules.map(action => action.slice('schedule.'.length))]
+  let workflowEnabled = initialWorkflow, refreshing = false, again = false
+  const projects = new Set()
+  const refresh = async () => {
+    if (refreshing) { again = true; return }
+    refreshing = true
+    try {
+      do {
+        again = false
+        const next = await send({ workflowAvailable: true }, new AbortController().signal)
+        if (!live || (next.enabled === workflowEnabled && next.secret === secretEnabled)) continue
+        workflowEnabled = next.enabled === true
+        secretEnabled = next.secret === true
+        await Promise.allSettled([...projects].map(reload => reload()))
+      } while (live && again)
+    } finally { refreshing = false }
+  }
+  // Settings may have changed while no server answered.
+  welcome = () => { if (projects.size) void refresh().catch(() => {}) }
+  if (live) globalThis[key] = async ctx => {
+    const leadTools = ["opencode_session_create","opencode_session_fork"]
+    const createsSession = (action, resources) => action === "opencode_api" && resources.some((resource) => resource === "POST /api/session" || /^POST \/api\/session\/[^/]+\/fork$/.test(resource))
+    const isLeadSession = session => !session.parentID && Number.isFinite(session.metadata?.openchamber?.lead?.at)
+    const policySession = async sessionID => {
+      const session = await ctx.session.get({ sessionID })
+      if (!session || session.error) throw new Error("Session unavailable")
+      return session.data ?? session
+    }
+    const leadSession = async sessionID => isLeadSession(await policySession(sessionID))
+    const protectedWrite = async (resource, preview) => {
+      const fork = /^POST \/api\/session\/([^/]+)\/fork$/.exec(resource)
+      const patch = /^PATCH \/api\/session\/([^/]+)$/.exec(resource)
+      if (!fork && !patch && resource !== "POST /api/session") return false
+      const control = async id => (await policySession(id)).metadata?.openchamber
+      if (fork) return await control(decodeURIComponent(fork[1])) !== undefined
+      const body = preview === undefined ? {} : JSON.parse(preview)
+      if (!patch) return body.metadata?.openchamber !== undefined ||
+        (body.metadata === undefined && !!body.parentID && await control(body.parentID) !== undefined)
+      if (body.metadata === undefined) return false
+      const { isDeepStrictEqual } = await import("node:util")
+      return !isDeepStrictEqual(await control(decodeURIComponent(patch[1])), body.metadata?.openchamber)
+    }
+    if (ctx.permission?.hook) await ctx.permission.hook("evaluate", async event => {
+      if ((leadTools.includes(event.action) || createsSession(event.action, event.resources)) &&
+          await leadSession(event.sessionID).catch(() => true)) {
+        event.effect = "deny"
+        event.message = "A lead starts work through openchamber so it appears on your board and reports back: session.create {prompt} for a chat of the user's, session.create {outcome, authority} to hand work off, squad.create {outcome, authority} for a team. Sessions made directly in OpenCode are not tracked."
+        return
+      }
+      if (event.action !== "opencode_api" || event.metadata?.openchamberServerGuard) return
+      for (const resource of event.resources) {
+        if (!await protectedWrite(resource, event.metadata?.input?.body).catch(() => true)) continue
+        event.effect = "deny"
+        event.message = "Session metadata under \"openchamber\" is managed by OpenChamber and cannot be changed from a script."
+        return
+      }
+    })
+    // A lead's sleep compaction takes the note instead of a model call.
+    const sleepNote = async draft => {
+      if (draft.result || !live) return
+      const signal = AbortSignal.timeout(10000)
+      const reply = await Promise.race([
+        send({ leadCompaction: true, sessionID: draft.sessionID }, signal).catch(() => null),
+        new Promise(resolve => signal.addEventListener('abort', () => resolve(null), { once: true }))
+      ])
+      if (typeof reply?.summary === 'string' && reply.summary) draft.result = { summary: reply.summary }
+    }
+    for (const name of ["context","compaction","generate"]) await ctx.session.hook(name, async draft => {
+      if (name === "compaction") await sleepNote(draft)
+      const tools = draft.tools
+      if (!tools || (!tools.openchamber_report && !leadTools.some(id => tools[id]))) return
+      const session = await policySession(draft.sessionID)
+      if (isLeadSession(session)) for (const id of leadTools) delete tools[id]
+      if (session.parentID) delete tools.openchamber_report
+      const link = session.metadata?.openchamber
+      if (link?.kind !== 'workflow-agent' || !link.poolId || !link.poolFence) return
+      delete tools.opencode_worktree_remove
+      if (tools.openchamber) tools.openchamber = {
+        ...tools.openchamber,
+        description: "Only for missing squad data or a direct message. Your claim supplies squadId. Coordinator: squad.message {squadId,text} with another squad's ID or exact title reaches its coordinator. Publish a team fact with squad.knowledge {team:true,key,text} or knowledge:[{team:true,key,text}] in your report.",
+        input: { type: 'object', required: ['action', 'parameters'], properties: {
+          action: { type: 'string', enum: ['squad.status','squad.result','squad.knowledge','squad.message','squad.messages'] },
+          parameters: { type: 'object', properties: {
+            squadId: { type: 'string' }, text: { type: 'string' }, team: { type: 'boolean' }, key: { type: 'string' },
+            squad: { type: 'object', description: 'result:{key,attempt?}, message:{to:{task|tasks|agent|role|group},text}, knowledge:{knowledge?,query?}. Page with after,limit.' }
+          } }
+        } }
+      }
+    })
+    await secretKit.watch(ctx)
+    const install = () => ctx.tool.transform(tools => {
+      if (!live) return
+      if (secretEnabled) secretKit.install(tools, ctx, secretCall)
+      const flows = workflowEnabled ? ['openchamber_workflow', 'openchamber_workflow_answer'] : []
+      for (const name of ['openchamber', 'openchamber_report', 'openchamber_schedule', ...(renderEnabled ? ['openchamber_render'] : []), ...flows, ...(usageEnabled ? ['openchamber_usage'] : []), ...(terminalEnabled ? ['openchamber_terminal'] : [])]) {
+        const terminal = name === 'openchamber_terminal'
+        const workflow = name === 'openchamber_workflow'
+        const submit = name === 'openchamber_workflow_answer'
+        const render = name === 'openchamber_render'
+        const usage = name === 'openchamber_usage'
+        const report = name === 'openchamber_report'
+        const schedule = name === 'openchamber_schedule'
+        const allowed = workflow ? ['check','run','advance','status','result','stop','resume','save','list'].map(key => 'workflow.' + key)
+          : submit ? ['workflow.answer'] : render ? ['render.page'] : usage ? ['usage.read','read'] : terminal ? ['terminal.list','terminal.read'] : report ? ['report.send'] : schedule ? schedules : actions
+        tools.add({
+          name,
+          description: render ? 'Show a page in the chat. Pass one self-contained html document or openui-lang ui program and a title. Set awaitAnswer to wait for the user or answerLater to receive a message later. From a click in HTML call openchamber.submit(data, summary) with JSON data and a short summary in the user’s language.' :
+            workflow ? 'Check a workflow script or saved name with workflow.check, propose it with workflow.run. The report arrives in this chat. Read it with workflow.result and runId.' :
+            submit ? 'Submit the JSON answer requested in your workflow assignment. End your turn after acceptance.' :
+            usage ? 'Read provider usage limits and reset times. Pass providerId or omit it for every configured provider.' :
+            terminal ? "Read OpenChamber's terminal panel without typing, starting or stopping anything. Use terminal.list for this folder or pass directory. Use terminal.read with terminalId to read the end as plain text. Truncated means older output was omitted. Terminals can contain secrets. Read only the one the question is about." :
+            report ? "Send state and summary. For waiting, coordinators can omit waitingOn or give open member task keys. Members can name a running background job or a teammate's task in waitingOn, or omit it to wait for a message. Use waitingFor to describe the wait, minutes for display, waitOver to replace a wait. Share durable facts in knowledge. After acceptance end with one visible sentence." :
+            schedule ? 'Schedule prompts when the user asks or a duty they gave you needs it. Tasks run on the selected machine (default local). Use taskId for later changes.' :
+            "OpenChamber projects, sessions and worktrees. One action per call; projectId or directory scope it, default this session's directory. Delegate with outcome and authority. Smaller pieces go to the subagent tool. A dispatch returns at once. Use returnResult for a reply from someone else’s session. Leads read lead.board and wake once per assignment unless wakeOnDone:false. Other owners can defer reports with watch.start. Use a worktree when requested or to prevent independent edits overwriting each other. Say when you create one. session.moveToWorktree takes this session and carry files to a new branch from the default branch. This tool cannot delete sessions or worktrees.",
+          options: { codemode: name === 'openchamber' || schedule || terminal || usage },
+          input: { type: 'object', properties: {
+            action: schedule ? { type: 'string', enum: scheduleActions,
+              description: 'OpenChamber action to perform (schedule.list: Tasks and scheduler status; schedule.create: Give name, prompt and one of daily, weekly, once or cron. A local check for a lead or owner defaults to this session. Otherwise starts new sessions unless targetSessionId is set.; schedule.update: Change taskId in place, keeping its id and run state; pass only what changes. runInWorktree, baseBranch and cleanupWorktree switch a task to run in an isolated worktree (git only); schedule.run: Run taskId now; schedule.delete: Delete taskId; schedule.toggle: Requires taskId and disabled)' }
+              : name === 'openchamber' ? controlAction : { type: 'string', enum: terminal ? [...allowed, 'list', 'read'] : allowed },
+            parameters: { type: 'object', additionalProperties: true, properties: render ? {
+              title: { type: 'string' }, html: { type: 'string' }, ui: { type: 'string' },
+              awaitAnswer: { type: 'boolean' }, answerLater: { type: 'boolean' },
+              share: { type: 'object', description: 'Only when asked to share an HTML page. One private link and PIN per name. Do not combine with awaitAnswer or answerLater.',
+                properties: { recipients: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 10 },
+                  summary: { type: 'string' }, expectAnswer: { type: 'boolean' }, expiresInHours: { type: 'integer', minimum: 1 } },
+                required: ['recipients'] }
+            } : workflow ? {
+              name: { type: 'string' }, script: { type: 'string' }, args: {}, runId: { type: 'string' },
+              agent: { type: 'string' }, overwrite: { type: 'boolean' }, roundPlan: { type: 'array', items: { type: 'object' } }
+            } : submit ? { answer: { type: 'object', additionalProperties: true } } : usage ? {
+              providerId: { type: 'string' }
+            } : terminal ? {
+              directory: { type: 'string', description: "terminal.list: an absolute folder to list instead of this session's" },
+              terminalId: { type: 'string', description: 'From terminal.list' },
+              maxBytes: { type: 'integer', minimum: 1, maximum: 262144, description: 'terminal.read: how much of the end to return, 32768 by default, 262144 at most' }
+            } : report ? {
+              decisions: { type: 'array', items: { type: 'object' }, description: 'Coordinator: {key,answer} or {key,decision,reason,attempt?,dependents?}.' },
+              result: record({ conclusion: { type: 'string', enum: ['met','partly','not met'] }, remaining: reportText, decision: reportText }, ['conclusion']),
+              tasks: { type: 'array', items: { type: 'object', properties: {
+                key: taskKey, title: shortTitle, brief: reportText, acceptance: reportText,
+                verifies: taskKey, dependsOn: reportList(taskKey, 200), followUp
+              }, required: ['key','brief'], additionalProperties: true },
+                description: 'Optional role, worker, dependencyConditions, requireAcceptance, maxRework, authority and phases.' },
+              knowledge: reportList({ anyOf: [reportText, record({ team: { const: true }, key: taskKey, text: reportText }, ['team','key','text'])] }, 32),
+              help: record({ task: { ...reportText, maxLength: 3900 }, title: shortTitle, reason: { ...reportText, maxLength: 3900 } }, ['task','reason']),
+              findings: reportList(record({ id: taskKey, title: { ...shortTitle, minLength: 1 }, detail: reportText }, ['id','title','detail']), 64),
+              artifacts: reportList(record({
+                kind: { type: 'string', enum: ['screenshot','before','after','test','file','measurement'] },
+                label: { ...reportText, maxLength: 240 }, pair: { ...reportText, maxLength: 96 },
+                name: { type: 'string', pattern: '^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,119}$' }, text: { ...reportText, maxLength: 32000 }
+              }, ['kind','label']), 8), target: taskKey,
+              waitingOn: reportList(reportText, 64), minutes: { type: 'integer', minimum: 1, maximum: 1440 }, waitOver: { type: 'boolean' },
+              state: { type: 'string', enum: ['progress','waiting','done','failed','needs-decision'] },
+              outcome: { type: 'string', enum: ['pass','fail','partial','blocked','ready'] }, evidence: reportList(reportText, 32),
+              summary: reportText, question: reportText, waitingFor: reportText
+            } : schedule ? {
+              name: { type: 'string' }, taskId: { type: 'string' },
+              targetSessionId: { type: 'string', description: 'Run in this session instead of a new one; empty on update clears it' },
+              projectId: { type: 'string', description: 'Not with directory' },
+              directory: { type: 'string', description: "Absolute path; default: this session's directory" },
+              target: { type: 'object', description: 'Name a machine only when the user requested it. Omit to run here.',
+                properties: { kind: { type: 'string', enum: ['local','node'] }, node: { type: 'string' } },
+                required: ['kind'], additionalProperties: false },
+              prompt: { type: 'string' }, variant: { type: 'string', description: 'Only when the user asks' },
+              model: { type: 'string', description: 'provider/model, checked on save. Required for new sessions. Overrides an existing session’s model. Empty on update restores inheritance.' },
+              agent: { type: 'string', description: "Default for a new session: OpenCode's default_agent, which can be plan; pass build for a task that edits files, any other agent only when the user asks. With targetSessionId, the task's agent becomes that session's agent; without one the session keeps its own" },
+              goal: { type: ['boolean','string'], description: 'true: Goal Mode, only when the user asks. Text: squad.create, what the squad must reach' },
+              goalTokenBudget: { type: 'integer', minimum: 1000, maximum: 100000000, description: 'Requires goal' },
+              once: { type: 'string', description: 'YYYY-MM-DD' }, time: { type: 'string', description: 'HH:mm for weekly or once' },
+              daily: { type: 'string', description: 'HH:mm' }, weekly: { type: 'string', description: 'Comma-separated weekdays, 0 is Sunday' },
+              cron: { type: 'string' }, timezone: { type: 'string', description: 'IANA' }, disabled: { type: 'boolean' },
+              permissionAutoAccept: { type: 'boolean', description: 'New task sessions auto-accept permission requests; only when the user asks. Not with targetSessionId' },
+              check: { type: 'string', description: 'Shell command run in the project folder before each run, up to 60 s. Prints nothing or exits 1: the run is skipped, no session. Exit 0 with output: the run goes ahead with the output added to the prompt. Any other exit is a failed run. Empty on update removes it' },
+              checkOnChange: { type: 'boolean', description: 'Default true: skip unchanged output. False repeats.' },
+              runInWorktree: { type: 'boolean', description: 'Run each run in a fresh worktree of the project (git only); conflicts with targetSessionId' },
+              baseBranch: { type: 'string', description: 'Source ref the isolated run branches from (git only); default the checked-out HEAD at run time' },
+              cleanupWorktree: { type: 'boolean', description: "False keeps the run's worktree and branch for review; default removes them when the run settles (git only)" }
+            } : {
+              item: { type: 'string', description: 'lead.board: read an owned session, squadId/key, workflow run, finished or unfinished. Omit for the board.' },
+              judged: { type: 'array', items: { type: 'string' }, description: 'lead.board: mark results you have dealt with.' },
+              watchId: { type: 'string' }, mode: { type: 'string', enum: ['immediate','batch','quota'],
+                description: 'Quota watches a providerId and window from usage.read for a drop to remainingPercent or a confirmed reset.' },
+              providerId: { type: 'string' }, window: { type: 'string' }, reset: { type: 'boolean' },
+              remainingPercent: { type: 'number', minimum: 0, maximum: 100 },
+              childIds: { type: 'array', items: { type: 'string' } }, minutes: { type: 'integer' },
+              source: { type: 'string' }, args: { type: 'object', additionalProperties: true },
+              url: { type: 'string' }, identifier: { type: 'string' }, kind: { type: 'string' },
+              link: { type: 'object' }, target: { type: 'object', description: 'Name a machine only when the user requested it. Omit to run here.',
+                properties: { kind: { type: 'string', enum: ['local','node'] }, node: { type: 'string' } },
+                required: ['kind'], additionalProperties: false },
+              worktree: { type: 'string' }, branch: { type: 'string' }, startRef: { type: 'string' },
+              existingBranch: { type: 'string' }, carry: { type: 'array', items: { type: 'string' } },
+              setUpstream: { type: 'boolean' }, pullRequest: { type: 'integer', minimum: 1 },
+              goal: { type: 'boolean' }, goalTokenBudget: { type: 'integer', minimum: 1000, maximum: 100000000 },
+              inWork: { type: 'boolean' }, busy: { type: 'boolean' }, children: { type: 'boolean' },
+              mine: { type: 'boolean' }, peers: { type: 'boolean' }, leads: { type: 'boolean' },
+              allProjects: { type: 'boolean' }, withStatus: { type: 'boolean' },
+              wakeOnDone: { type: ['boolean','object'], description: 'false skips the wake. true or {note} requests one.' },
+              outcome: { type: 'string' }, authority: { type: 'string' },
+              supersedes: { type: 'string' }, before: { type: 'integer', minimum: 1 },
+              questions: { type: 'array', items: { type: 'object', properties: {
+                options: { type: 'array', items: { type: 'object', properties: { recommended: { type: 'boolean' } } } }
+              } } }, suggestions: { type: 'array', items: { type: 'string' } },
+              waitId: { type: 'string' }, cursor: { type: 'string' }, limit: { type: 'integer' },
+              squadId: { type: 'string' }, squad: { type: 'object', additionalProperties: true },
+              sessionId: { type: 'string' },
+              prompt: { type: 'string' }, model: { type: 'string', description: 'provider/model. See models.list for default, favorite and recent models.' },
+              projectId: { type: 'string', description: 'From projects.list. Use instead of directory.' },
+              query: { type: 'string' }, provider: { type: 'string' },
+              path: { type: 'string', description: 'file.open: show a project file in connected windows. Relative to the session directory.' },
+              name: { type: 'string', description: 'Sidebar folder name for folder.create.' },
+              parentId: { type: ['string','null'], description: 'Parent folder id from folder.list.' },
+              folder: { type: ['string','null'], description: 'For folder.move, a folder id or name, or null to unfile. Defaults to this session or its worktree. Only on user request.' },
+              directory: { type: 'string' }, agent: { type: 'string' }, variant: { type: 'string' },
+              messageId: { type: 'string', description: 'Fork before this message. Omit to copy the whole session. Provide a prompt for the copy.' },
+              role: { type: 'string', enum: ['all','user','assistant'] }, all: { type: 'boolean' },
+              offset: { type: 'integer', minimum: 0, description: 'Results to skip in models.search or newest matching messages to skip in session.messages.' },
+              returnResult: { type: 'boolean' },
+              title: { type: 'string' }, ownWork: { type: 'boolean' }, lead: { type: 'boolean' },
+              topic: { type: 'string' }, decision: { type: 'string' }, reason: { type: 'string' }, text: { type: 'string' }
+            } }
+          }, required: report || submit ? [] : ['action'], additionalProperties: true },
+          async execute(input, context) {
+            const { signal, sessionID, messageID, id } = context
+            signal.throwIfAborted()
+            const { action: requested = report ? 'report.send' : submit ? 'workflow.answer' : '', parameters, ...flat } = input
+            let action = schedule ? requested.trim().replace(/^[^.]+$/, 'schedule.$&') : terminal ? requested.trim().replace(/^[^.]+$/, 'terminal.$&') : requested.trim().replace(/^pool\./, 'squad.')
+            if (name === 'openchamber') {
+              if (action === 'status' && (parameters?.sessionId ?? flat.sessionId)) action = 'session.status'
+              else action = aliases.get(action) ?? action
+            }
+            const refused = result => {
+              if (context.codemode === true && result.ok === false) {
+                throw Object.assign(new Error(action + ' was refused: ' + (result.error?.message ?? 'unknown error')), { refusedInScript: true })
+              }
+              return { content: JSON.stringify(result), metadata: { openchamber: { schemaVersion: 1, action, ok: false } } }
+            }
+            const invalid = parameters != null && (typeof parameters !== 'object' || Array.isArray(parameters))
+            if (invalid || (parameters && Object.hasOwn(parameters, 'action') && parameters.action !== requested)) {
+              return refused({ schemaVersion: 1, action, ok: false, error: { kind: 'usage',
+                message: invalid ? 'parameters must be an object.' : 'parameters.action conflicts with action. Put action beside parameters once.' } })
+            }
+            if (!allowed.includes(action)) throw new Error('Unsupported action')
+            const args = { ...flat, ...parameters, action: usage ? 'usage.read' : action }
+            if (name === 'openchamber') {
+              for (const key of ['own', 'last', 'lastAssistant', 'answerNow', 'all', 'allProjects', 'inWork', 'busy', 'children', 'withStatus', 'mine', 'peers', 'leads', 'setUpstream']) {
+                if (args[key] === 'true' || args[key] === 'false') args[key] = args[key] === 'true'
+              }
+            }
+            if (action.startsWith('squad.')) squadInput(args)
+            if (action === 'wait.start') waitInput(args)
+            if (action === 'watch.start') rename(args, 'provider', 'providerId')
+            if (action === 'work.name') rename(args, 'name', 'title')
+            if (action === 'session.list') rename(args, 'own', 'mine')
+            if (action === 'session.messages') {
+              if (Number.isInteger(args.last)) {
+                args.limit ??= args.last
+                delete args.last
+              }
+              if (args.limit !== undefined) {
+                if (args.last === true) delete args.last
+                if (args.lastAssistant === true) delete args.limit
+              }
+            }
+            for (const field of schedule ? ['disabled','permissionAutoAccept','checkOnChange','runInWorktree','cleanupWorktree'] : ['ownWork', 'lead', 'returnResult', 'wakeOnDone']) {
+              if (args[field] === 'true' || args[field] === 'false') args[field] = args[field] === 'true'
+            }
+            const frame = { sessionID, messageID, id, tool: name, input: args }
+            let result = await send(frame, signal)
+            if (result.ok === false) return refused(result)
+            if (render && result.page) result = await answer(context, result.page, wire)
+            signal.throwIfAborted()
+            const metadata = { schemaVersion: 1, action: args.action, ok: result.ok === true }
+            if (render && typeof result.data?.answered === 'boolean') metadata.answer = result.data
+            return { content: JSON.stringify(result), metadata: { [render ? 'openchamber' : name]: metadata } }
+          }
+        })
+      }
+    })
+    let registration = await install()
+    // Settings are replaced atomically. Watch the directory, then ask the
+    // private host to resolve the current profile and enterprise policy.
+    const reload = async () => {
+      if (typeof registration?.dispose === 'function') {
+        await registration.dispose()
+        if (live && projects.has(reload)) registration = await install()
+      } else await ctx.tool.reload()
+    }
+    projects.add(reload)
+    if (!settingsWatch) try {
+      settingsWatch = watch(profilePath, { persistent: false }, (_, file) => {
+        if (!file || file === 'settings.json') void refresh().catch(() => {})
+      })
+      settingsWatch.on('error', () => settingsWatch?.close())
+      void refresh().catch(() => {})
+    } catch {}
+    if (renderEnabled) void introduce({ renderReady: true }, () => {})
+    return () => {
+      projects.delete(reload)
+      if (!projects.size) {
+        settingsWatch?.close()
+        settingsWatch = undefined
+      }
+    }
+  }
+}
+"###
+
+priv fn managed_tool_host(config:Access) -> bool {
+    let node = ((std.os.target() is .Linux) || (std.os.target() is .MacOs)) && config.opencode_binary.ends_with("/opencode-server/serve.mjs")
+    (node || ocprocess.electron_launch(config.opencode_binary) || config.windows_tool_host) &&
+        config.supervised.is_none() && config.satellite.is_empty() && config.move_session.is_empty()
+}
+
+priv fn team_plugin(config:Access, mut plugin:ocprocess.RetryPlugin) -> bool needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    if !managed_tool_host(config) { return true }
+    for vars in [config.opencode_env.clone(),plugin.variables.clone()] {
+        for (key,value) in vars {
+            if !value.is_empty() && (key == "NODE_OPTIONS" || key.starts_with("LD_") ||
+                ((std.os.target() is .MacOs) && key.starts_with("DYLD_"))) { return true }
+        }
+    }
+    if !plugin_folder(config,TEAM_PLUGIN,TEAM_ENTRY) { return false }
+    let doc = std.json.Value.parse(plugin.config) ?? return false
+    let plugins = doc.get("plugins") ?? return false
+    if !plugins.is_array() { return false }
+    let paths:Vec<str> = []
+    let entries = std.json.object()
+    for i in 0..plugins.len() {
+        let path = (plugins.at(i) ?? .Null).as_str() ?? return false
+        paths.push(std.json.encode(path))
+        entries.push("$path/index.js",.Str(if path == "${config.profile.path}/$SHELL_PLUGIN" { SHELL_SOURCE.clone() } else { limit_source() }))
+    }
+    let folder = "${config.profile.path}/$TEAM_PLUGIN"
+    entries.push("$folder/index.js",.Str(TEAM_ENTRY.clone()))
+    paths.push(std.json.encode(folder))
+    plugin.config = "{\"plugins\":[${std.text.join(paths,",")}],\"permissions\":[{\"action\":\"openchamber_report\",\"resource\":\"*\",\"effect\":\"deny\"},{\"action\":\"openchamber_workflow_answer\",\"resource\":\"*\",\"effect\":\"deny\"}]}"
+    plugin.preload = "const terminalEnabled = ${local_terminal_enabled(config)}\nconst usageEnabled = ${local_usage_enabled(config)}\nconst entries = ${entries.finish().encode()}\nconst actions = ${std.json.encode(occaller.control_actions())}\nconst initialSecret = ${secret_tool(config)}\n$SECRET_PRELOAD\n$TEAM_PRELOAD"
+    // Managed startup sets config.managed only after the child has started.
+    let render = !config.token.is_empty() && guest_policy(config) && duplex_settings(config,true).is_some()
+    plugin.preload = "const renderEnabled = $render\nconst initialWorkflow = ${automation_enabled(config)}\nconst profilePath = ${std.json.encode(config.profile.path)}\n${plugin.preload}"
+    true
+}

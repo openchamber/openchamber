@@ -1,0 +1,219 @@
+namespace core
+
+priv fn gh_text_value(c: Call, v: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } { gh_str(c, v)? && gh_truth(c, v)? }
+
+priv fn gh_text_or(c: Call, v: u64, fallback: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gh_text_value(c, v)? { v } else { fallback }
+}
+
+priv fn gh_http(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_text_value(c, value)? { return c.undefined() }
+    let scheme = gh_field(c, gh_url(c, value)?, "protocol")?
+    if core.napi.js_is(c.env, scheme, "https:")? || core.napi.js_is(c.env, scheme, "http:")? { return value }
+    c.undefined()
+}
+
+priv fn gh_identity(c: Call, identity: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(core.napi.js_global(c.env, "Object")?, "assign", [c.object()?, identity])?
+}
+
+priv fn gh_copy(c: Call, out: u64, source: u64, keys: [str]) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in keys { c.set(out, key, c.get(source, key)?)? }
+}
+
+priv fn gh_optional(c: Call, out: u64, key: str, value: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gh_text_value(c, value)? { c.set(out, key, value)? }
+}
+
+priv fn gh_nullable(c: Call, out: u64, key: str, value: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gh_defined(c, value)? { c.set(out, key, gh_text_or(c, value, c.null())?)? }
+}
+
+priv fn gh_map_person(c: Call, user: u64, identity: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = gh_identity(c, identity)?
+    let id = c.get(user, "id")?
+    if gh_missing(c, id)? { id = c.get(user, "login")? }
+    c.set(out, "id", c.string(gh_string(c, id)?)?)?
+    c.set(out, "username", c.get(user, "login")?)?
+    let avatar = c.get(user, "avatarUrl")?
+    if gh_missing(c, avatar)? { avatar = c.get(user, "avatar_url")? }
+    gh_optional(c, out, "avatarUrl", gh_http(c, avatar)?)?
+    for key in ["name", "email"] { gh_optional(c, out, key, c.get(user, key)?)? }
+    out
+}
+
+priv fn gh_optional_user(c: Call, user: u64, identity: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_plain(c, user)? || !gh_text_value(c, c.get(user, "login")?)? { return c.null() }
+    gh_map_person(c, user, identity)?
+}
+
+pub fn gh_map_user(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_map_person(c, c.arg(0), c.arg(1))? }
+
+priv fn gh_project_dto(c: Call, repo: u64, identity: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = gh_identity(c, identity)?
+    let owner = c.get(repo, "owner")?
+    let name = c.get(repo, "repo")?
+    let id = "${gh_string(c, owner)?}/${gh_string(c, name)?}"
+    c.set(out, "id", c.string(id)?)?
+    c.set(out, "owner", owner)?
+    c.set(out, "name", name)?
+    let url = gh_http(c, c.get(repo, "url")?)?
+    if gh_missing(c, url)? {
+        let instance = gh_string(c, c.get(identity, "instance")?)?
+        url = c.string("https://$instance/$id")?
+    }
+    c.set(out, "url", url)?
+    for key in ["cloneUrl", "sshUrl", "defaultBranch"] { gh_optional(c, out, key, c.get(repo, key)?)? }
+    for key in ["defaultBranchSha", "remoteName"] { gh_nullable(c, out, key, c.get(repo, key)?)? }
+    out
+}
+
+pub fn gh_map_project(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_project_dto(c, c.arg(0), c.arg(1))? }
+
+priv fn gh_head_project(c: Call, repo: u64, identity: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_plain(c, repo)? { return c.null() }
+    let owner = gh_path(c, repo, ["owner", "login"])?
+    let name = c.get(repo, "name")?
+    let url = gh_http(c, c.get(repo, "html_url")?)?
+    if !gh_text_value(c, owner)? || !gh_text_value(c, name)? || gh_missing(c, url)? { return c.null() }
+    let input = c.object()?
+    c.set(input, "owner", owner)?
+    c.set(input, "repo", name)?
+    c.set(input, "url", url)?
+    c.set(input, "cloneUrl", c.get(repo, "clone_url")?)?
+    c.set(input, "sshUrl", c.get(repo, "ssh_url")?)?
+    gh_project_dto(c, input, identity)?
+}
+
+priv fn gh_labels(c: Call, labels: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows: Vec<u64> = []
+    if gh_array(c, labels)? {
+        for label in gh_values(c, labels)? {
+            if !gh_plain(c, label)? || !gh_text_value(c, c.get(label, "name")?)? { continue }
+            let row = c.object()?
+            c.set(row, "name", c.get(label, "name")?)?
+            gh_optional(c, row, "color", c.get(label, "color")?)?
+            rows.push(row)
+        }
+    }
+    core.napi.js_list(c.env, rows)?
+}
+
+priv fn gh_dates(c: Call, out: u64, item: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_optional(c, out, "createdAt", c.get(item, "created_at")?)?
+    gh_optional(c, out, "updatedAt", c.get(item, "updated_at")?)?
+}
+
+priv fn gh_item_dto(c: Call, pull: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let item = c.arg(0)
+    let project = c.arg(1)
+    let identity = c.arg(2)
+    let out = gh_identity(c, identity)?
+    let id = gh_string(c, c.get(project, "id")?)?
+    let number = c.get(item, "number")?
+    c.set(out, "id", c.string("$id#${gh_string(c, number)?}")?)?
+    c.set(out, "number", number)?
+    c.set(out, "project", project)?
+    c.set(out, "title", c.get(item, "title")?)?
+    c.set(out, "url", c.get(item, "html_url")?)?
+    let merged = pull && (core.napi.js_is_true(c.env, c.get(item, "merged")?)? || gh_text_value(c, c.get(item, "merged_at")?)?)
+    let state = if merged { "merged" } else if core.napi.js_is(c.env, c.get(item, "state")?, "closed")? { "closed" } else { "open" }
+    c.set(out, "state", c.string(state)?)?
+    if pull {
+        c.set(out, "draft", c.boolean(gh_truth(c, c.get(item, "draft")?)?))?
+        for branch in ["base", "head"] { c.set(out, branch, gh_field(c, c.get(item, branch)?, "ref")?)? }
+    }
+    c.set(out, "body", gh_text_or(c, c.get(item, "body")?, c.string("")?)?)?
+    if pull { gh_optional(c, out, "headSha", gh_path(c, item, ["head", "sha"])?)? }
+    let author = gh_optional_user(c, c.get(item, "user")?, identity)?
+    if !pull || !gh_missing(c, author)? { c.set(out, "author", author)? }
+    out
+}
+
+pub fn gh_map_change_request(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = gh_item_dto(c, true)?
+    let pr = c.arg(0)
+    gh_dates(c, out, pr)?
+    gh_optional(c, out, "headLabel", gh_path(c, pr, ["head", "label"])?)?
+    let repo = gh_path(c, pr, ["head", "repo"])?
+    if gh_defined(c, repo)? { c.set(out, "headProject", gh_head_project(c, repo, c.arg(2))?)? }
+    let mergeable = c.get(pr, "mergeable")?
+    if gh_defined(c, mergeable)? {
+        c.set(out, "mergeable", if core.napi.js_type(c.env, mergeable)? is .Bool { mergeable } else { c.null() })?
+    }
+    gh_nullable(c, out, "mergeableState", c.get(pr, "mergeable_state")?)?
+    let labels = c.get(pr, "labels")?
+    if gh_array(c, labels)? { c.set(out, "labels", gh_labels(c, labels)?)? }
+    out
+}
+
+pub fn gh_map_issue(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = gh_item_dto(c, false)?
+    c.set(out, "labels", gh_labels(c, c.get(c.arg(0), "labels")?)?)?
+    let people = c.get(c.arg(0), "assignees")?
+    if gh_array(c, people)? {
+        let rows: Vec<u64> = []
+        for user in gh_values(c, people)? {
+            let mapped = gh_optional_user(c, user, c.arg(2))?
+            if !gh_missing(c, mapped)? { rows.push(mapped) }
+        }
+        c.set(out, "assignees", core.napi.js_list(c.env, rows)?)?
+    }
+    gh_dates(c, out, c.arg(0))?
+    out
+}
+
+pub fn gh_map_comment(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let item = c.arg(0)
+    let out = gh_identity(c, c.arg(1))?
+    c.set(out, "id", c.string(gh_string(c, c.get(item, "id")?)?)?)?
+    c.set(out, "url", c.get(item, "html_url")?)?
+    c.set(out, "body", gh_text_or(c, c.get(item, "body")?, c.string("")?)?)?
+    c.set(out, "author", gh_optional_user(c, c.get(item, "user")?, c.arg(1))?)?
+    gh_dates(c, out, item)?
+    out
+}
+
+pub fn gh_map_review_comment(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = gh_map_comment(c)?
+    c.set(out, "path", c.get(c.arg(0), "path")?)?
+    for key in ["line", "position"] {
+        let v = c.get(c.arg(0), key)?
+        c.set(out, key, if core.napi.js_type(c.env, v)? is .Number { v } else { c.null() })?
+    }
+    out
+}
+
+pub fn gh_map_file(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "path", c.get(c.arg(0), "filename")?)?
+    gh_copy(c, out, c.arg(0), ["status", "additions", "deletions", "changes"])?
+    gh_optional(c, out, "patch", c.get(c.arg(0), "patch")?)?
+    out
+}
+
+pub fn gh_map_account(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let item = c.arg(0)
+    let out = c.object()?
+    let id = c.get(item, "id")?
+    c.set(out, "id", id)?
+    let cred = c.get(item, "credentialId")?
+    c.set(out, "credentialId", if gh_missing(c, cred)? { id } else { cred })?
+    gh_copy(c, out, item, ["credentialRevision", "providerUserId"])?
+    let missing = core.napi.js_is(c.env, c.get(item, "providerUserStatus")?, "unavailable")?
+    c.set(out, "providerUserStatus", c.string(if missing { "unavailable" } else { "available" })?)?
+    let user = c.get(item, "user")?
+    if gh_missing(c, user)? {
+        user = c.object()?
+        c.set(user, "login", c.string(gh_string(c, id)?)?)?
+    }
+    c.set(out, "user", gh_map_person(c, user, c.arg(1))?)?
+    c.set(out, "scope", c.get(item, "scope")?)?
+    c.set(out, "current", c.boolean(gh_truth(c, c.get(item, "current")?)?))?
+    let source = c.get(item, "source")?
+    let cli = core.napi.js_is(c.env, source, "gh-cli")? || core.napi.js_is(c.env, source, "cli")?
+    c.set(out, "source", c.string(if cli { "cli" } else if core.napi.js_is(c.env, source, "pat")? { "pat" } else { "oauth" })?)?
+    c.set(out, "status", c.string(if core.napi.js_is(c.env, c.get(item, "status")?, "invalid")? { "invalid" } else { "valid" })?)?
+    c.set(out, "usable", c.boolean(!core.napi.js_same(c.env, c.get(item, "usable")?, c.boolean(false))?))?
+    out
+}

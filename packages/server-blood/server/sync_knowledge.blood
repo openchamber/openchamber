@@ -1,0 +1,58 @@
+namespace server
+
+// The worker holds both the local-state writer and the settings reader.
+// Resolve settings afresh, including on pending journal recovery.
+priv fn knowledge_sync_pin(config: Access) -> str needs { std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) || config.root.is_empty() || load_store(config).is_none() ||
+        refusal(config,config.root,false).is_some() { return "" }
+    let fresh = ocsettings.Reader.new(config.profile.path)
+    let snapshot = fresh.read(ocsettings.Options {})
+    if snapshot.settings == .Invalid || snapshot.settings == .Unavailable ||
+        snapshot.preferences == .Invalid || snapshot.preferences == .Unavailable { return "" }
+    let doc = std.json.Value.parse(snapshot.json) ?? return ""
+    let id = ocknowledge.project_id(config.root)
+    let scope = ""
+    let projects = sync_get(doc,"projects")
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("${config.profile.path}/settings.json",8388608) ?? return ""
+    let raw = std.json.Value.parse_bytes(bytes) ?? return ""
+    if !answer_unique(raw) { return "" }
+    let stored = sync_get(raw,"projects")
+    if projects.is_array() && projects.len() == 1 && stored.is_array() && stored.len() == 1 {
+        let project = projects.at(0) ?? .Null
+        let entry = stored.at(0) ?? .Null
+        if field_text(project,"path") == config.root && field_text(project,"id") == id &&
+            field_text(entry,"path") == config.root && field_text(entry,"id") == id {
+            scope = ocknowledge.sync_scope(ocknowledge.Sources {
+                profile: config.profile.path.clone(), root: config.root.clone(), now_ms: 0,
+            })
+        }
+    }
+    let pin = std.json.object()
+    pin.push("project",.Str(id))
+    pin.push("scope",.Str(scope))
+    pin.push("memory",.Bool(sync_get(doc,"agentMemoryToolEnabled").as_bool() == .Some(true)))
+    pin.finish().encode()
+}
+
+// An incomplete scope cannot imply a deletion. Reject a changed binding,
+// unsupported subkeys and other projects before reconciliation or upload.
+priv fn knowledge_sync_allowed(config: Access, doc: std.json.Value) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let raw = knowledge_sync_pin(config)
+    let pin = std.json.Value.parse(raw) ?? .Null
+    for name in ["memory","notes","todos","plans","folders","drafts"] {
+        if !sync_space(doc,"local",name).is_object() { continue }
+        let scope = field_text(pin,"scope")
+        if name == "memory" {
+            if sync_get(pin,"memory").as_bool() != .Some(true) { return false }
+            scope = "global"
+        }
+        if scope.is_empty() { return false }
+        for field in ["base","local","remote"] {
+            for key in sync_keys(sync_space(doc,field,name)) {
+                let parts = key.split("/")
+                if parts.len() != 2 || parts[0] != scope || parts[1].is_empty() { return false }
+            }
+        }
+    }
+    true
+}

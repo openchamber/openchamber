@@ -1,0 +1,85 @@
+name: Pack npm release
+description: Verify the installed CLI before publishing either the SDK or server.
+inputs:
+  version:
+    required: true
+    description: Expected CLI and server version
+  runtime:
+    required: true
+    description: Runtime selected by the shared build
+  artifact_id:
+    required: true
+    description: Linux direct artifact ID for Blood
+  sha256:
+    required: true
+    description: Linux direct archive digest for Blood
+  arm64_id:
+    required: true
+    description: Linux arm64 direct artifact ID
+  arm64_sha256:
+    required: true
+    description: Linux arm64 direct archive digest
+  desktop_receipts:
+    required: true
+    description: Target artifact IDs and digests from build-desktop-direct
+runs:
+  using: composite
+  steps:
+    - id: desktop
+      shell: bash
+      env:
+        RUNTIME: ${{ inputs.runtime }}
+        X64: ${{ inputs.artifact_id }}
+        ARM64: ${{ inputs.arm64_id }}
+        X64_SHA: ${{ inputs.sha256 }}
+        ARM64_SHA: ${{ inputs.arm64_sha256 }}
+        RECEIPTS: ${{ inputs.desktop_receipts }}
+      run: |
+        test "$RUNTIME" = blood
+        [[ "$X64_SHA" =~ ^[0-9a-f]{64}$ && "$ARM64_SHA" =~ ^[0-9a-f]{64}$ ]]
+        [[ "$X64" =~ ^[1-9][0-9]*$ && "$ARM64" =~ ^[1-9][0-9]*$ && "$X64" != "$ARM64" ]]
+        ids=$(jq -er --arg x "$X64" --arg a "$ARM64" '[.darwin_x64,.darwin_arm64,.win32_x64,.win32_arm64]
+          | map(select(test("^[1-9][0-9]*:[0-9a-f]{64}$")) | split(":")[0])
+          | unique - [$x,$a] | select(length == 4) | join(",")' <<<"$RECEIPTS")
+        echo "ids=$ids" >> "$GITHUB_OUTPUT"
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      with:
+        artifact-ids: ${{ inputs.artifact_id }}
+        merge-multiple: true
+        path: ${{ runner.temp }}/npm-inputs/linux-x64
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      with:
+        artifact-ids: ${{ inputs.arm64_id }}
+        merge-multiple: true
+        path: ${{ runner.temp }}/npm-inputs/linux-arm64
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      with:
+        artifact-ids: ${{ steps.desktop.outputs.ids }}
+        path: ${{ runner.temp }}/npm-release
+    - shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        X64_SHA: ${{ inputs.sha256 }}
+        ARM64_SHA: ${{ inputs.arm64_sha256 }}
+        RECEIPTS: ${{ inputs.desktop_receipts }}
+      run: |
+        set -euo pipefail
+        bun install --frozen-lockfile --ignore-scripts
+        if [[ "$VERSION" == *-canary.* ]]; then
+          npm pkg set version="$VERSION" --workspace @openchamber/sdk
+        fi
+        test "$(node -p 'require("./packages/sdk/package.json").version')" = "$VERSION"
+        bun run --cwd packages/sdk build
+        bash "$GITHUB_ACTION_PATH/check-sdk.sh"
+        inputs=$RUNNER_TEMP/npm-inputs
+        echo "$X64_SHA" > "$inputs/linux-x64/sha256"
+        echo "$ARM64_SHA" > "$inputs/linux-arm64/sha256"
+        for key in darwin-x64 darwin-arm64 win32-x64 win32-arm64; do
+          dirs=("$RUNNER_TEMP/npm-release/npm-direct-$key-"*)
+          [[ ${#dirs[@]} == 1 && -d ${dirs[0]} ]]
+          receipt=$(jq -er --arg key "${key/-/_}" '.[$key]' <<<"$RECEIPTS")
+          test "$(<"${dirs[0]}/sha256")" = "${receipt#*:}"
+          mv -T "${dirs[0]}" "$inputs/$key"
+        done
+        node packages/server-blood/distribution/npm/pack.mjs "$VERSION" "$inputs"
+        bash "$GITHUB_ACTION_PATH/check-installed.sh"

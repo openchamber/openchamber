@@ -9,7 +9,7 @@ const require = createRequire(import.meta.url);
 const gyp = createRequire(require.resolve('@electron/rebuild', { paths: [path.resolve(import.meta.dirname, '../../packages/electron')] }));
 const pty = path.dirname(require.resolve('node-pty/package.json'));
 const api = path.dirname(require.resolve('node-addon-api/package.json'));
-const output = path.resolve(import.meta.dirname, '../../packages/web/server/lib/terminal/conpty');
+const output = path.resolve(import.meta.dirname, '../../packages/host-shared/lib/terminal/conpty');
 const vswhere = path.join(process.env['ProgramFiles(x86)'], 'Microsoft Visual Studio/Installer/vswhere.exe');
 const vs = execFileSync(vswhere, ['-products', '*', '-version', '[17.0,18.0)', '-latest', '-property', 'installationPath'], { encoding: 'utf8' }).trim();
 if (!vs) throw new Error('Visual Studio 2022 Build Tools required');

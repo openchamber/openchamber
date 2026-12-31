@@ -24,6 +24,7 @@ let listResponse: unknown[] = [];
 let delayedList: Promise<Response> | null = null;
 let answerTrust: ((url: URL, init?: RequestInit) => Response) | null = null;
 let commandApproved = true;
+let connectRequests = 0;
 
 const runtimeFetchMock = async (url: string, init?: RequestInit) => {
   const method = init?.method ?? 'GET';
@@ -41,6 +42,10 @@ const runtimeFetchMock = async (url: string, init?: RequestInit) => {
 environment.respond(async (url, init) => {
   if (url.pathname === '/api/opencode/trust' && answerTrust) return answerTrust(url, init);
   if (url.pathname.startsWith('/api/config/mcp')) return runtimeFetchMock(`${url.pathname}${url.search}`, init);
+  if (url.pathname === '/api/experimental/mcp/probe/connect') {
+    connectRequests += 1;
+    return new Response(null, { status: 204 });
+  }
   if (url.pathname === '/api/fs/home') return Response.json({ home: '/workspace', chatsRoot: '/workspace/chats' });
   if (url.pathname === '/api/location' || url.pathname === '/api/session') return Response.json({}, { status: 401 });
   throw new Error(`Unexpected request: ${url}`);
@@ -227,6 +232,7 @@ test('switching on a disabled server asks about its command before the configura
   const directory = '/workspace/project';
   const trustRequests: string[] = [];
   captured = [];
+  connectRequests = 0;
   listResponse = [{ name: 'probe', type: 'local', command: ['fixture'], disabled: true }];
   commandApproved = false;
   answerTrust = (url, init) => {
@@ -253,6 +259,7 @@ test('switching on a disabled server asks about its command before the configura
     await settleOpenCodeTrust('skip');
     await declined;
     expect(captured).toEqual([]);
+    expect(connectRequests).toBe(0);
     expect(isOpenCodeTrustPaused('/machine/path')).toBe(false);
 
     prompt = prompted();
@@ -261,6 +268,7 @@ test('switching on a disabled server asks about its command before the configura
     expect(await settleOpenCodeTrust('trust')).toBe('saved');
     await approved;
     expect(captured.map(({ method, body }) => [method, body])).toEqual([['PATCH', { disabled: false }]]);
+    expect(connectRequests).toBe(1);
     expect(trustRequests.at(-1)).toBe(`POST ${directory} true`);
   } finally {
     commandApproved = true;

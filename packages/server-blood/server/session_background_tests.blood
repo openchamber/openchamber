@@ -1,0 +1,26 @@
+namespace server
+
+test "a waiting steer reaches Core with the same message ID and delivery mode" {
+    let body = r#"{"id":"msg_again","text":"Follow up","delivery":"steer","resume":true}"#
+    let path = "/api/session/ses_one/prompt"
+    let .Some(plan) = ocproxy.post(1234, "/a", ocproxy.Read { path }, body) else { assert false; return }
+    assert plan.body == body
+}
+
+test "desktop can request background work for the session by POST only" {
+    let routes = http.RouterBuilder.new()
+    routes.add(http.Method.Get, "/api/config/agents/{name}", 230, http.RoutePolicy { encoding: .Encoded })?
+    desktop_chat_routes(mut routes)?
+    let router = routes.compile()?
+    let path = "/api/session/ses_one/background"
+    assert router.route_pattern(2225) == .Some("/api/session/{id}/background")
+    assert desktop_chat_options(2225) && desktop_chat(2224, path)
+    let fields = http.ClientHeaders.new()
+    fields.set("origin", "openchamber-ui://app")?
+    fields.set("access-control-request-headers", "authorization,x-opencode-directory")?
+    for method in ["POST", "GET", "DELETE"] {
+        fields.set("access-control-request-method", method)?
+        let .Reply(answer) = desktop_chat_preflight(2225, fields, path) else { assert false; return }
+        assert answer.status == (if method == "POST" { 200 } else { 403 })
+    }
+}

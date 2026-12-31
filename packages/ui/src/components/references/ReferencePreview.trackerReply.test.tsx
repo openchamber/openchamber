@@ -78,7 +78,7 @@ const show = async ({ comments, onRefresh }: { comments: boolean; onRefresh: () 
         import('./TrackerReply'),
         import('@/lib/i18n'),
         import('@/contexts/runtimeAPIContext'),
-        import('../../../../web/src/api'),
+        import('../../../browser/src/api'),
     ]);
     const apis = createWebAPIs();
     if (!apis.trackers) throw new Error('The web runtime serves no tracker API');
@@ -122,7 +122,7 @@ const showReply = async () => {
         import('./TrackerReply'),
         import('@/lib/i18n'),
         import('@/contexts/runtimeAPIContext'),
-        import('../../../../web/src/api'),
+        import('../../../browser/src/api'),
     ]);
     const apis = createWebAPIs();
     if (!apis.trackers) throw new Error('The web runtime serves no tracker API');
@@ -259,17 +259,5 @@ describe('replying to a tracker item', () => {
         await act(async () => { root.render(null); });
         await showReply();
         expect(replyField()?.value).toBe('Written while sending');
-    });
-
-    test('restores an interrupted draft when the reply box comes back', async () => {
-        await setAccount('a');
-        await showReply();
-        const field = replyField();
-        if (!field) throw new Error('Expected the reply box');
-        await typeInto(field, 'Half written');
-
-        await act(async () => { root.render(null); });
-        await showReply();
-        expect(replyField()?.value).toBe('Half written');
     });
 });

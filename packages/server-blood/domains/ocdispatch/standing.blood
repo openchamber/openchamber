@@ -1,0 +1,262 @@
+namespace ocdispatch
+
+// Revision zero is an old or exhausted checkpoint. It can still deliver
+// replies, but cannot certify that no worker is waiting.
+priv fn next_revision(value: u64) -> u64 {
+    if value == 0 || value >= 9007199254740991 { return 0 }
+    value + 1
+}
+
+@derive(std.Json, Eq)
+priv struct Watched {
+    kind: str
+    id: str
+    label: str
+    ended: bool = false
+    lastOutputAt: Option<u64> = .None
+}
+
+@derive(std.Json, Eq)
+priv struct Measure {
+    since: u64
+    at: u64
+    minutes: Option<u64> = .None
+    first: Option<u64> = .None
+    reports: u64
+    reason: str
+    blocked: bool
+    open: bool
+    on: Option<Vec<Watched>>
+}
+
+@derive(std.Json, Eq)
+priv struct Standing {
+    waiting: Option<Measure>
+    episode: Option<Measure>
+    held: Option<u64>
+    watching: bool
+    empty_since: Option<u64> = .None
+}
+
+priv fn new_standing() -> Standing {
+    Standing { waiting: .None, episode: .None, held: .None, watching: false }
+}
+
+priv fn estimate(value: Option<u64>) -> bool { (value ?? 1) >= 1 && (value ?? 1) <= 1440 }
+
+priv fn Measure.valid(wait: Measure) -> bool {
+    if !estimate(wait.minutes) || !estimate(wait.first) ||
+        wait.since > wait.at || wait.at > 9007199254740991 || wait.reports == 0 ||
+        wait.reports > 9007199254740991 || wait.reason.is_empty() { return false }
+    let kinds: Vec<str> = ["shell","job","subagent","session","wait","workflow"]
+    if wait.on is .Some(items) {
+        for item in items {
+            if item.id.is_empty() || !kinds.contains(item.kind) || (item.lastOutputAt ?? 0) > 9007199254740991 { return false }
+        }
+    }
+    true
+}
+
+priv fn valid_standing(state: Standing) -> bool {
+    if state.waiting is .Some(wait) && (wait.open || !wait.valid()) { return false }
+    if state.episode is .Some(wait) && !wait.valid() { return false }
+    (state.held ?? 0) <= 9007199254740991 && (state.empty_since ?? 0) <= 9007199254740991
+}
+
+priv fn Standing.measure(state: Standing, report: std.json.Value, open: bool) -> Option<Measure> {
+    let at = (report.get("at") ?? .Null).as_u64()?
+    let given = report.get("minutes") ?? .Null
+    let minutes: Option<u64> = if given.is_null() { .None } else { .Some(given.as_u64()?) }
+    let wait = Measure { since: at, at, minutes, first: minutes, reports: 1,
+        reason: text(report,"waitingFor"), blocked: false, open, on: .None }
+    let episode = report.get("episode") ?? .Null
+    if !episode.is_null() {
+        wait.since = (episode.get("since") ?? .Null).as_u64()?
+        let first = episode.get("first") ?? .Null
+        wait.first = if first.is_null() { .None } else { .Some(first.as_u64()?) }
+        wait.reports = (episode.get("reports") ?? .Null).as_u64()?
+    } else {
+        let prior = if state.episode.is_some() { state.episode.clone() } else { state.waiting.clone() }
+        if prior is .Some(old) {
+            wait.since = old.since
+            wait.first = if old.first.is_some() { old.first } else { old.minutes }
+            wait.reports = old.reports + (if old.at == at { 0 } else { 1 })
+        }
+    }
+    let bound = report.get("waitingOn") ?? .Null
+    if !bound.is_null() {
+        let items: Vec<Watched> = std.json.decode(bound.encode()) ?? return .None
+        wait.on = .Some(move items)
+    }
+    if !wait.valid() { return .None }
+    .Some(move wait)
+}
+
+// The host calls this only after a successful metadata update or a fresh
+// observation of the running child. Never place a report on a later cursor.
+pub fn Journal.open_report(mut journal: Journal, parent: str, child: str, report: std.json.Value) -> bool {
+    let .Some(cursor) = (report.get("afterIdleId") ?? .Null).as_str() else { return false }
+    for row in mut journal.entries {
+        if row.parent != parent || row.child != child || !row.follow || row.cursor != cursor || row.message != "" { continue }
+        let .Some(before) = row.standing else { return false }
+        let next = before.clone()
+        let status = text(report,"state")
+        if status == "waiting" {
+            let .Some(wait) = next.measure(report,true) else { return false }
+            next.episode = .Some(move wait)
+        } else if next.episode is .Some(old) && old.open {
+            if status == "needs-decision" {
+                let wait = old.clone()
+                wait.open = false
+                next.episode = .Some(move wait)
+            } else if status == "done" || status == "failed" { next.episode = .None }
+            else { return false }
+        }
+        if next == before { return false }
+        row.standing = .Some(move next)
+        journal.revision = next_revision(journal.revision)
+        return true
+    }
+    false
+}
+
+priv fn Standing.aside(mut state: Standing) {
+    if state.episode.is_none() { state.episode = state.waiting.clone() }
+    if state.episode is .Some(old) {
+        let wait = old.clone()
+        wait.open = false
+        state.episode = .Some(move wait)
+    }
+    state.waiting = .None
+}
+
+priv fn grace_elapsed(mut state: Standing, live: Live) -> bool {
+    if !live.work_known || !live.running.is_empty() {
+        state.empty_since = .None
+        return false
+    }
+    let since = state.empty_since ?? live.now
+    state.empty_since = .Some(since)
+    live.now >= since && live.now - since >= 30000
+}
+
+priv fn nothing_left() -> str {
+    "Its background work ended without waking it, and nothing it runs is left to wake it."
+}
+
+// The cursor stays before a held turn. The host can recover the answer from
+// that exact history boundary without storing a second private copy.
+priv fn transition(mut state: Standing, live: Live, outcome: str, status: str, mut notice: str) -> bool {
+    if status == "waiting" {
+        let .Some(wait) = state.measure(live.report,false) else { return false }
+        wait.blocked = live.blocked
+        state.waiting = .Some(move wait)
+        state.episode = .None
+    } else if status == "needs-decision" || outcome != "completed" {
+        state.aside()
+    } else if status == "done" || status == "failed" {
+        state.waiting = .None
+        state.episode = .None
+    } else if !live.asked && !live.blocked && state.waiting.is_none() {
+        if state.held.is_some() && live.running.is_empty() && !live.folded {
+            if !grace_elapsed(mut state,live) { return false }
+            notice = nothing_left()
+        }
+        if !live.work_known && state.held.is_some() { return false }
+        if live.work_known && !live.running.is_empty() {
+            state.empty_since = .None
+            let since = state.held ?? live.now
+            state.held = .Some(since)
+            state.watching = false
+            if live.now < since || live.now - since < 1800000 { return false }
+            notice = "Held for 30 minutes because its own work still runs:"
+            for i in 0..std.num.min(live.running.len(),5) { notice.push("\n- ${live.running[i]}") }
+            if live.running.len() > 5 { notice.push("\n- ${live.running.len()-5} more") }
+            state.watching = true
+            return true
+        }
+    }
+    state.empty_since = .None
+    state.watching = false
+    true
+}
+
+// Paths stay in the journal. A panel or another machine sees only this.
+priv fn public_items(items: Vec<Watched>) -> std.json.Value {
+    let rows: Vec<std.json.Value> = []
+    for item in items {
+        let row = std.json.object()
+        row.push("kind",.Str(item.kind.clone()))
+        row.push("id",.Str(item.id.clone()))
+        row.push("label",.Str(item.label.clone()))
+        if item.lastOutputAt is .Some(at) { row.push("lastOutputAt",std.json.Value.from_u64(at)) }
+        if item.ended { row.push("ended",.Bool(true)) }
+        rows.push(row.finish())
+    }
+    .List(move rows.items)
+}
+
+priv fn report_wait(report: std.json.Value) -> Option<Measure> { new_standing().measure(report,false) }
+
+// The note a waiting result carries to its owner.
+priv fn wait_note(wait: Measure) -> std.json.Value {
+    let out = std.json.object()
+    out.push("since",std.json.Value.from_u64(wait.since))
+    out.push("at",std.json.Value.from_u64(wait.at))
+    out.push("reports",std.json.Value.from_u64(wait.reports))
+    out.push("waitingFor",.Str(wait.reason.clone()))
+    if wait.minutes is .Some(n) { out.push("minutes",std.json.Value.from_u64(n)) }
+    let first = if wait.first.is_some() { wait.first } else { wait.minutes }
+    if first is .Some(n) { out.push("first",std.json.Value.from_u64(n)) }
+    if wait.on is .Some(items) { out.push("on",public_items(items)) }
+    out.finish()
+}
+
+priv fn Measure.public_view(wait: Measure) -> std.json.Value {
+    let out = std.json.object()
+    out.push("since",std.json.Value.from_u64(wait.since))
+    if wait.minutes is .Some(n) { out.push("minutes",std.json.Value.from_u64(n)) }
+    if wait.first is .Some(n) { out.push("first",std.json.Value.from_u64(n)) }
+    out.push("reports",std.json.Value.from_u64(wait.reports))
+    out.push("waitingFor",.Str(wait.reason.clone()))
+    if wait.open { out.push("openTurn",std.json.Value.from_u64(wait.at)) }
+    if wait.blocked { out.push("blocked",.Bool(true)) }
+    if wait.on is .Some(items) { out.push("on",public_items(items)) }
+    out.finish()
+}
+
+pub fn Journal.standing(journal: Journal, owner: str, members: Set<str>) -> Option<std.json.Value> {
+    if owner.is_empty() || journal.revision == 0 || journal.revision > 9007199254740991 { return .None }
+    let waits: Vec<std.json.Value> = []
+    for row in journal.entries {
+        let state = row.standing?
+        if !valid_standing(state) { return .None }
+        if !row.follow || row.parent != owner || !members.contains(row.child) { continue }
+        let open = if state.episode is .Some(episode) { episode.open } else { false }
+        let stalled = if row.provider is .Some(p) && p.since != 0 { public_stall(p) } else { std.json.Value.Null }
+        if !open && state.waiting.is_none() && state.held.is_none() && !state.watching &&
+            stalled.is_null() && row.delivery_problem_at.is_none() { continue }
+        let item = std.json.object()
+        item.push("parentSessionId",.Str(row.parent.clone()))
+        item.push("sessionId",.Str(row.child.clone()))
+        if !stalled.is_null() { item.push("provider",stalled) }
+        if row.delivery_problem_at is .Some(at) {
+            item.push("deliveryProblem",.Bool(true))
+            item.push("dispatchedAt",std.json.Value.from_u64(at))
+        }
+        if state.waiting is .Some(wait) { item.push("waiting",wait.public_view()) }
+        if state.episode is .Some(wait) { item.push("episode",wait.public_view()) }
+        if state.held is .Some(since) {
+            let held = std.json.object()
+            held.push("since",std.json.Value.from_u64(since))
+            item.push("held",held.finish())
+        }
+        if state.watching { item.push("watching",.Bool(true)) }
+        waits.push(item.finish())
+    }
+    let out = std.json.object()
+    out.push("complete",.Bool(true))
+    out.push("revision",std.json.Value.from_u64(journal.revision))
+    out.push("waits",.List(move waits.items))
+    .Some(out.finish())
+}

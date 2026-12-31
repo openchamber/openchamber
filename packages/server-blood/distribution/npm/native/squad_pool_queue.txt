@@ -1,0 +1,3 @@
+squadPool.claim squad_claim call
+squadPool.settle squad_settle call
+squadPool.validateReport squad_validate_report call

@@ -1,0 +1,3 @@
+spaces.machineLookup machine_project_lookup call
+spaces.machineRecord machine_project_record call
+spaces.machineWaitRows machine_wait_rows call

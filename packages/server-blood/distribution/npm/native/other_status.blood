@@ -1,0 +1,269 @@
+namespace core
+
+priv fn dispatch_append(c: Call, row: u64, key: str, values: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let before = dispatch_default(c, c.get(row, key)?, core.napi.js_list(c.env, [])?)?
+    let all = c.method(before, "concat", [values])?
+    c.set(row, key, c.method(all, "slice", [c.number(-3.0)?])?)?
+}
+
+pub fn dispatch_keep(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = c.arg(0)
+    let turns = c.arg(1)
+    let quiet = core.napi.js_is_true(c.env, c.arg(2))?
+    let ids: Vec<u64> = []
+    let bodies: Vec<u64> = []
+    if !quiet && other_length(c, turns)? == 0 { return c.undefined() }
+    for i in 0..other_length(c, turns)? {
+        let turn = core.napi.js_at(c.env, turns, i.to_u32())?
+        ids.push(c.get(turn, "idleId")?)
+        if !quiet { bodies.push(c.call(c.arg(3), c.undefined(), [c.get(turn, "outcome")?, c.get(entry, "sessionId")?])?) }
+    }
+    dispatch_append(c, entry, "quiet", core.napi.js_list(c.env, ids)?)?
+    if !quiet { dispatch_append(c, entry, "passed", core.napi.js_list(c.env, bodies)?)? }
+    c.undefined()
+}
+
+pub fn dispatch_retain(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = c.arg(0)
+    let passed = c.get(entry, "passed")?
+    if core.napi.js_truthy(c.env, passed)? && other_length(c, passed)? > 0 {
+        let prior = c.get(entry, "held")?
+        let held = if core.napi.js_truthy(c.env, prior)? { pref_copy(c, prior)? } else { c.object()? }
+        let bodies = dispatch_default(c, c.get(held, "bodies")?, core.napi.js_list(c.env, [])?)?
+        if core.napi.js_type(c.env, c.get(held, "since")?)? == .Undefined { c.set(held, "since", c.call(c.arg(1), c.undefined(), [])?)? }
+        c.set(held, "bodies", c.method(passed, "concat", [bodies])?)?
+        c.set(entry, "held", held)?
+    }
+    pref_drop(c, entry, "passed")?
+    pref_drop(c, entry, "quiet")?
+    c.undefined()
+}
+
+pub fn dispatch_placement(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let after = c.arg(0)
+    let turns = c.arg(1)
+    if core.napi.js_type(c.env, after)? == .Undefined { return c.string("by-time")? }
+    let cursor = c.arg(2)
+    for i in 0..other_length(c, turns)? {
+        if core.napi.js_same(c.env, after, cursor)? { return c.number(i.to_f64() + 1.0)? }
+        cursor = c.get(core.napi.js_at(c.env, turns, i.to_u32())?, "idleId")?
+    }
+    if core.napi.js_same(c.env, after, c.arg(3))? { return c.string("pending")? }
+    let initial = core.napi.js_type(c.env, c.arg(2))?
+    if initial == .Null || initial == .Undefined { return c.string("by-time")? }
+    c.string("passed")?
+}
+
+pub fn dispatch_mint(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = c.arg(0)
+    let message = c.arg(3)
+    let options = c.arg(4)
+    let now = c.call(c.get(options, "now")?, c.undefined(), [])?
+    c.set(entry, "messageId", c.call(c.get(options, "createMessageId")?, c.undefined(), [now])?)?
+    if core.napi.js_truthy(c.env, c.arg(2))? { c.set(entry, "targetIdleId", c.arg(2))? }
+    let input = c.object()?
+    c.set(input, "sessionId", c.get(entry, "sessionId")?)?
+    c.set(input, "title", c.arg(1))?
+    let _ = c.method(core.napi.js_global(c.env, "Object")?, "assign", [input, message])?
+    let outgoing = c.call(c.get(options, "buildMessage")?, c.undefined(), [input])?
+    let wait = c.get(entry, "waiting")?
+    if core.napi.js_is(c.env, c.get(message, "status")?, "waiting")? && core.napi.js_truthy(c.env, wait)? {
+        let note = c.object()?
+        for key in ["since", "at", "waitingFor", "minutes", "escalated"] {
+            let value = c.get(wait, key)?
+            if core.napi.js_type(c.env, value)? != .Undefined { c.set(note, key, value)? }
+        }
+        c.set(note, "reports", dispatch_default(c, c.get(wait, "reports")?, c.number(1.0)?)?)?
+        let first = dispatch_first(c, wait)?
+        if core.napi.js_type(c.env, first)? != .Undefined { c.set(note, "first", first)? }
+        if dispatch_flag(c, wait, "on")? { c.set(note, "on", c.call(c.arg(5), c.undefined(), [c.get(wait, "on")?])?)? }
+        c.set(c.get(outgoing, "metadata")?, "wait", note)?
+    }
+    c.set(entry, "outgoing", outgoing)?
+    c.string("minted")?
+}
+
+pub fn dispatch_due(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let on = c.arg(0)
+    let since = c.arg(1)
+    let ended: Vec<u64> = []
+    let ids = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    for i in 0..other_length(c, on)? {
+        let item = core.napi.js_at(c.env, on, i.to_u32())?
+        if dispatch_flag(c, item, "ended")? { continue }
+        let id = c.get(item, "id")?
+        if !core.napi.js_is_true(c.env, c.method(c.arg(2), "has", [id])?)? && dispatch_is_live(c, id, c.arg(3))? { continue }
+        ended.push(item)
+        let _ = c.method(ids, "add", [id])?
+    }
+    let keys = c.method(core.napi.js_global(c.env, "Array")?, "from", [c.method(since, "keys", [])?])?
+    for i in 0..other_length(c, keys)? {
+        let id = core.napi.js_at(c.env, keys, i.to_u32())?
+        if !core.napi.js_is_true(c.env, c.method(ids, "has", [id])?)? { let _ = c.method(since, "delete", [id])? }
+    }
+    for item in ended {
+        let id = c.get(item, "id")?
+        if !core.napi.js_is_true(c.env, c.method(since, "has", [id])?)? {
+            let _ = c.method(since, "set", [id, c.call(c.arg(4), c.undefined(), [])?])?
+        }
+    }
+    let due: Vec<u64> = []
+    for item in ended {
+        let start = core.napi.js_f64(c.env, c.method(since, "get", [c.get(item, "id")?])?)?
+        if start + core.napi.js_f64(c.env, c.arg(5))? <= core.napi.js_f64(c.env, c.call(c.arg(4), c.undefined(), [])?)? { due.push(item) }
+    }
+    let result = c.object()?
+    c.set(result, "ended", core.napi.js_list(c.env, ended)?)?
+    c.set(result, "due", core.napi.js_list(c.env, due)?)?
+    result
+}
+
+priv fn dispatch_default(c: Call, value: u64, fallback: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = core.napi.js_type(c.env, value)?
+    if kind == .Undefined || kind == .Null { fallback } else { value }
+}
+
+priv fn dispatch_first(c: Call, wait: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    dispatch_default(c, c.get(wait, "first")?, c.get(wait, "minutes")?)?
+}
+
+pub fn dispatch_estimate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    dispatch_first(c, c.arg(0))?
+}
+
+pub fn dispatch_current_wait(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let episode = c.get(c.arg(0), "episode")?
+    if core.napi.js_type(c.env, pref_get(c, episode, "openTurn")?)? != .Undefined { return episode }
+    c.get(c.arg(0), "waiting")?
+}
+
+priv fn dispatch_build_wait(c: Call, entry: u64, report: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let at = c.get(report, "at")?
+    let episode = c.get(entry, "episode")?
+    if core.napi.js_same(c.env, pref_get(c, episode, "openTurn")?, at)? {
+        let value = pref_copy(c, episode)?
+        pref_drop(c, value, "openTurn")?
+        return value
+    }
+    let before = dispatch_default(c, episode, c.get(entry, "waiting")?)?
+    let minutes = c.get(report, "minutes")?
+    let prior = c.get(report, "episode")?
+    let wait = c.object()?
+    if core.napi.js_truthy(c.env, prior)? { wait = pref_copy(c, prior)? }
+    else {
+        let known = core.napi.js_truthy(c.env, before)?
+        let first = if known { dispatch_first(c, before)? } else { minutes }
+        let count = if known { core.napi.js_f64(c.env, dispatch_default(c, c.get(before, "reports")?, c.number(1.0)?)?)? } else { 0.0 }
+        c.set(wait, "since", dispatch_default(c, pref_get(c, before, "since")?, at)?)?
+        c.set(wait, "first", first)?
+        c.set(wait, "reports", c.number(count + 1.0)?)?
+    }
+    let same = core.napi.js_same(c.env, pref_get(c, before, "since")?, c.get(wait, "since")?)?
+    let checks = if same { pref_get(c, before, "checkIns")? } else { c.undefined() }
+    c.set(wait, "at", at)?
+    if core.napi.js_type(c.env, minutes)? != .Undefined { c.set(wait, "minutes", minutes)? }
+    c.set(wait, "waitingFor", dispatch_default(c, c.get(report, "waitingFor")?, c.string("its own work")?)?)?
+    c.set(wait, "summary", c.get(report, "summary")?)?
+    c.set(wait, "checkIns", dispatch_default(c, checks, c.number(0.0)?)?)?
+    if core.napi.js_type(c.env, c.get(wait, "first")?)? == .Undefined { pref_drop(c, wait, "first")? }
+    if dispatch_flag(c, report, "waitingOn")? { c.set(wait, "on", c.get(report, "waitingOn")?)? }
+    wait
+}
+
+pub fn dispatch_wait_from(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    dispatch_build_wait(c, c.arg(0), c.arg(1))?
+}
+
+pub fn dispatch_wait_aside(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = c.arg(0)
+    let before = dispatch_default(c, c.get(entry, "episode")?, c.get(entry, "waiting")?)?
+    pref_drop(c, entry, "waiting")?
+    if core.napi.js_truthy(c.env, before)? {
+        let episode = pref_copy(c, before)?
+        pref_drop(c, episode, "openTurn")?
+        c.set(entry, "episode", episode)?
+    }
+    c.undefined()
+}
+
+pub fn dispatch_report_new(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let report = c.arg(1)
+    if !core.napi.js_truthy(c.env, report)? { return c.null() }
+    let at = core.napi.js_f64(c.env, c.get(report, "at")?)?
+    let last = dispatch_default(c, c.get(c.arg(0), "reportAt")?, c.number(0.0)?)?
+    if at > core.napi.js_f64(c.env, last)? && at > small_number(c, c.get(c.arg(0), "dispatchedAt")?)? { return report }
+    c.null()
+}
+
+pub fn dispatch_open_report(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = c.arg(0)
+    let report = dispatch_report_new(c)?
+    if !core.napi.js_truthy(c.env, report)? { return c.boolean(false) }
+    let episode = c.get(entry, "episode")?
+    let open = pref_get(c, episode, "openTurn")?
+    let state = c.get(report, "state")?
+    if core.napi.js_is(c.env, state, "waiting")? {
+        let at = c.get(report, "at")?
+        if core.napi.js_same(c.env, open, at)? { return c.boolean(false) }
+        let wait = dispatch_build_wait(c, entry, report)?
+        c.set(wait, "openTurn", at)?
+        c.set(entry, "episode", wait)?
+    } else if core.napi.js_type(c.env, open)? == .Undefined { return c.boolean(false) }
+    else if core.napi.js_is(c.env, state, "needs-decision")? { pref_drop(c, episode, "openTurn")? }
+    else { pref_drop(c, entry, "episode")? }
+    c.boolean(true)
+}
+
+pub fn dispatch_check_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = c.arg(0)
+    let check = c.arg(1)
+    let admitted = core.napi.js_is_true(c.env, c.arg(2))?
+    let dropped = core.napi.js_type(c.env, c.arg(2))? == .Null
+    let reason = c.get(check, "reason")?
+    if admitted && (core.napi.js_is(c.env, reason, "ended")? || core.napi.js_is(c.env, reason, "nothing-runs")?) {
+        c.set(entry, "reminded", c.boolean(true))?
+    }
+    let at = c.get(check, "waitAt")?
+    if (admitted || dropped) && core.napi.js_type(c.env, at)? != .Undefined && dispatch_flag(c, entry, "waiting")? {
+        let wait = pref_copy(c, c.get(entry, "waiting")?)?
+        if dropped { c.set(wait, "at", at)? }
+        else { c.set(wait, "checkIns", c.number(core.napi.js_f64(c.env, c.get(wait, "checkIns")?)? + 1.0)?)? }
+        c.set(entry, "waiting", wait)?
+    }
+    pref_drop(c, entry, "checkIn")?
+    c.undefined()
+}
+
+pub fn dispatch_report_plan(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = c.arg(0)
+    let report = c.arg(1)
+    let turns = c.arg(2)
+    let size = other_length(c, turns)?
+    let placement = c.arg(3)
+    let fresh = core.napi.js_truthy(c.env, report)?
+    let waiting = dispatch_flag(c, entry, "waiting")? && !dispatch_flag(c, entry, "held")?
+    let polling = waiting && !dispatch_flag(c, c.get(entry, "waiting")?, "escalated")?
+    if fresh && core.napi.js_is(c.env, placement, "passed")? && dispatch_flag(c, entry, "afterIdleId")? { return c.string("passed")? }
+    if size == 0 {
+        if polling && dispatch_flag(c, entry, "afterIdleId")? { return c.string("poll")? }
+        return c.string("legacy")?
+    }
+    let pending = core.napi.js_is(c.env, placement, "pending")?
+    let waits = fresh && core.napi.js_is(c.env, c.get(report, "state")?, "waiting")?
+    if !fresh || waits || pending {
+        for i in 0..size {
+            let turn = core.napi.js_at(c.env, turns, i.to_u32())?
+            if !core.napi.js_is(c.env, c.get(c.get(turn, "outcome")?, "state")?, "completed")? {
+                if fresh && !pending { c.set(entry, "reportAt", c.get(report, "at")?)? }
+                return c.string("failed")?
+            }
+        }
+    }
+    if pending { return c.string("settle")? }
+    let answer = core.napi.js_f64(c.env, c.arg(4))?
+    if waiting && answer >= 0.0 && (!fresh || (waits && answer + 1.0 < core.napi.js_f64(c.env, c.arg(5))?)) { return c.string("answer")? }
+    if fresh { return c.string("report")? }
+    if dispatch_flag(c, entry, "unreported")? { return c.string("legacy")? }
+    if polling { return c.string("check")? }
+    c.string("remind")?
+}

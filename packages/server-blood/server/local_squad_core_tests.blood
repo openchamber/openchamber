@@ -1,0 +1,49 @@
+namespace server
+
+test "a reused squad session keeps project permissions and migrates only the legacy worker block" {
+    let policy = squad_rules(false,.Null)
+    let project = squad_rule("execute","deny","private/*")
+    let custom = squad_rule("execute","deny")
+    let rules:Vec<std.json.Value> = [project.clone(),custom.clone(),squad_rule("edit","deny"),custom.clone()]
+    let earlier = squad_rules(false,.Null,true)
+    for i in 0..earlier.len() { rules.push(earlier.at(i) ?? .Null) }
+    let updated = squad_follow_rules(queue_list(rules))
+    assert(updated.len() == policy.len()+3)
+    assert(updated.at(0)? == project && updated.at(1)? == custom)
+    assert(squad_rule_block(updated,3,policy))
+    assert(squad_follow_rules(updated) == updated)
+    assert(squad_follow_rules(.Null).is_null())
+}
+
+test "workers deny API and session creation even after a project allow and a pre-API claim" {
+    let rules:Vec<std.json.Value> = [squad_rule("*","allow")]
+    let earlier = squad_rules(false,.Null,true)
+    for i in 0..earlier.len() { rules.push(earlier.at(i)?) }
+    let fresh = squad_rules(false,.Null)
+    let migrated = squad_follow_rules(queue_list(rules))
+    assert(migrated.len() == fresh.len()+1 && squad_rule_block(migrated,1,fresh))
+    assert(squad_follow_rules(migrated) == migrated)
+    for tool in ["opencode_api","opencode_session_create","opencode_session_fork","openchamber_report","execute"] {
+        let effect = ""
+        for i in 0..migrated.len() {
+            let rule = migrated.at(i)?
+            if ocplugins.matches(tool,field_text(rule,"action")) { effect = field_text(rule,"effect") }
+        }
+        assert(effect == if tool == "openchamber_report" || tool == "execute" { "allow" } else { "deny" })
+    }
+}
+
+test "a live pre-API worker keeps its execute restriction until the next claim" {
+    let earlier = squad_rules(false,.Null,true)
+    let rules:Vec<std.json.Value> = [squad_rule("execute","deny")]
+    for i in 0..earlier.len() { rules.push(earlier.at(i)?) }
+    let live = squad_live_rules(queue_list(rules))
+    assert(live.at(0)? == squad_rule("execute","deny"))
+    assert(live.at(live.len()-1)? == squad_rule("opencode_api","deny"))
+    assert(squad_live_rules(live) == live)
+    let next = squad_follow_rules(live)
+    assert(next == squad_rules(false,.Null))
+    let agent = std.json.Value.parse(r#"{"permissions":[]}"#)?
+    let reply = squad_rules(true,agent)
+    assert(squad_live_rules(reply) == reply && reply.at(0)? == squad_rule("*","deny"))
+}

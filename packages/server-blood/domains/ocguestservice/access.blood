@@ -1,0 +1,144 @@
+namespace ocguestservice
+
+@derive(Copy)
+pub enum Op {
+    Disconnect, Marks, Callback, AuthStatus, Options, Failure, Status, Patch,
+    Files, Generate, Resolve, Notify, Start, GlobalConfig, Request, Service,
+    Transfer, Search, Client, SaveOptions, Sockets, Settings, Token,
+}
+
+@derive(Copy)
+pub enum Auth { Absent, OAuth, Token, Host }
+
+// Host projects a fresh installed record under the registry lock. A revision
+// must change on replacement, unload, grant or credential-target changes.
+pub struct Installed {
+    pub guest: ocguest.Guest,
+    pub revision: u64,
+    pub name: str,
+    pub enabled: bool,
+    pub auth: Auth = .Absent,
+    pub service: bool = false,
+    pub portable_allowed: bool = false,
+    pub settings: Vec<Setting> = [],
+    pub plugin: bool = false,
+    pub mentions: bool = false,
+    pub marks: bool = false,
+    pub sockets: Vec<str> = [],
+    pub notifier: bool = false,
+}
+
+pub fn visible(op: Op, r: Installed) -> bool {
+    if !r.enabled || !r.guest.blocked.is_empty() || !approved(r.guest) { return false }
+    match op {
+        .Marks => r.marks && r.guest.granted.contains("marks"),
+        .Search | .Resolve => r.mentions && r.service && r.portable_allowed && r.guest.granted.contains("service"),
+        _ => false,
+    }
+}
+
+@derive(Copy)
+pub enum Caller { Denied, Ui, Callback }
+
+pub struct Permit {
+    pub id: str,
+    pub revision: u64,
+    pub op: Op,
+}
+
+priv fn refusal(status: u16, code: str, message: str) -> Result<Permit,ocguest.Reply> {
+    .Err(problem(status, code, message))
+}
+
+priv fn problem(status: u16, code: str, message: str) -> ocguest.Reply {
+    let body = if message.is_empty() { "{\"error\":${std.json.encode(code)}}" }
+        else { "{\"error\":${std.json.encode(code)},\"message\":${std.json.encode(message)}}" }
+    ocguest.Reply { status, body }
+}
+
+priv fn approved(g: ocguest.Guest) -> bool {
+    for cap in g.requested {
+        if !g.granted.contains(cap) { return false }
+    }
+    true
+}
+
+priv fn authorize(caller: Caller, op: Op, id: str, current: Option<Installed>) -> Result<Permit,ocguest.Reply> {
+    if !(caller is .Ui || (caller is .Callback && op is .Callback)) {
+        return refusal(403, "forbidden", "")
+    }
+    if op is .Marks || op is .Search {
+        return .Ok(Permit { op, id: "", revision: 0 })
+    }
+    let .Some(record) = current else { return missing(op) }
+    let g = record.guest
+    if !identifier(id) || id != g.id { return missing(op) }
+    let active = record.enabled && approved(g) && g.blocked.is_empty()
+    match op {
+        .Status | .Failure | .Service | .Transfer | .Sockets => {
+            if !record.service { return refusal(404, "not-found", "") }
+            if op is .Service || op is .Transfer {
+                if !record.enabled { return disabled(record.name) }
+                if !record.portable_allowed || !active || !g.granted.contains("service") {
+                    return refusal(400, "NO_SERVICE", "Allow this extension's local service in Settings → Extensions.")
+                }
+            }
+        }
+        .Options | .SaveOptions | .GlobalConfig => {
+            if !record.plugin { return refusal(404, "no-plugin", "") }
+            if !(op is .Options) && g.blocked.contains("opencodePlugin") {
+                return refusal(403, "enterprise-mode", "")
+            }
+            if op is .GlobalConfig && (!active || !g.granted.contains("opencodePlugin")) {
+                return refusal(409, "inactive", "")
+            }
+        }
+        .Patch => {
+            if record.settings.is_empty() { return refusal(404, "not-found", "") }
+            if !active { return refusal(403, "disabled", "") }
+        }
+        .Request | .Start | .Callback | .Token | .Settings | .Client => {
+            if record.auth is .Absent { return refusal(404, "not-found", "") }
+            if op is .Client && !(record.auth is .OAuth) { return refusal(400, "NO_INTEGRATION", "") }
+            if op is .Token && !(record.auth is .Token) { return refusal(400, "NO_TOKEN_AUTH", "") }
+            if op is .Request {
+                if !record.enabled { return disabled(record.name) }
+                if !g.granted.contains("network") || g.blocked.contains("network") {
+                    return refusal(400, "NOT_GRANTED", "${record.name} has not been allowed to use external services. Review it in Settings → Extensions.")
+                }
+            }
+        }
+        .Generate | .Files => {
+            if !record.enabled { return disabled(record.name) }
+            if op is .Generate && (!g.granted.contains("model") || g.blocked.contains("model")) {
+                return refusal(400, "NOT_GRANTED", "${record.name} has not been allowed to use the Small Model. Review it in Settings → Extensions.")
+            }
+        }
+        .Resolve => {
+            if !visible(op, record) {
+                return refusal(404, "NOT_FOUND", "")
+            }
+        }
+        .Notify => if !record.notifier {
+            return refusal(503, "HOST_UNAVAILABLE", "Extension notifications are unavailable.")
+        },
+        .AuthStatus | .Disconnect | .Marks | .Search => {}
+    }
+    .Ok(Permit { id: id.clone(), revision: record.revision, op })
+}
+
+priv fn missing(op: Op) -> Result<Permit,ocguest.Reply> {
+    refusal(404, if op is .Resolve { "NOT_FOUND" } else { "not-found" }, "")
+}
+
+priv fn identifier(s: str) -> bool {
+    if s.is_empty() || s.byte(0) < 97 || s.byte(0) > 122 { return false }
+    for c in s.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') { return false }
+    }
+    true
+}
+
+priv fn disabled(name: str) -> Result<Permit,ocguest.Reply> {
+    refusal(400, "DISABLED", "$name is disabled in Settings → Extensions.")
+}

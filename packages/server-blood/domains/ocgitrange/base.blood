@@ -1,0 +1,258 @@
+namespace ocgitrange
+
+// Which branch a branch was started from. Git does not store this, so read the
+// recorded parent, then the reflog, and correct both for rebases and for
+// branches that were later inserted below this one.
+
+priv struct Step {
+    hash: str
+    subject: str
+}
+
+priv struct Tip {
+    hash: str
+    name: str
+}
+
+priv enum Parent {
+    // No rebase moved the branch off its known parent.
+    Same,
+    // A rebase moved it, and the new parent is ambiguous.
+    Unknown,
+    Name(str),
+}
+
+priv fn hex(value: str, least: u64, most: u64) -> bool {
+    if value.len() < least || value.len() > most { return false }
+    for i in 0..value.len() {
+        if std.num.digit_value(value.byte(i)) >= 16 { return false }
+    }
+    true
+}
+
+priv fn created_from(subject: str) -> Option<str> {
+    let text = subject.trim()
+    if !text.starts_with("branch: Created from ") || text.len() == 21 { return .None }
+    .Some(text[21..text.len()].trim().clone())
+}
+
+priv fn rebased(steps: Vec<Step>) -> bool {
+    for step in steps {
+        let text = step.subject.trim()
+        if text.starts_with("rebase ") || text.starts_with("rebase(") || text.starts_with("rebase\t") { return true }
+    }
+    false
+}
+
+// Empty when the branch started at HEAD or at a bare commit.
+priv fn creation(steps: Vec<Step>) -> str {
+    let i = steps.len()
+    while i > 0 {
+        i -= 1
+        let .Some(source) = created_from(steps[i].subject) else { continue }
+        if source == "HEAD" || source.starts_with("HEAD@") || hex(source, 7, 40) { return "" }
+        return source.clone()
+    }
+    ""
+}
+
+// "rebase (finish): refs/heads/x onto <sha>", also with -i.
+priv fn onto(subject: str) -> Option<str> {
+    for prefix in ["rebase (finish): ", "rebase -i (finish): "] {
+        let at = subject.find(prefix) ?? continue
+        let words = subject[at + prefix.len()..subject.len()].trim().split(" ")
+        if words.len() == 3 && !words[0].is_empty() && words[1] == "onto" && hex(words[2], 7, 64) {
+            return .Some(words[2].clone())
+        }
+    }
+    .None
+}
+
+priv fn pairs(raw: str) -> Vec<Tip> {
+    let result: Vec<Tip> = []
+    for line in raw.split("\n") {
+        let at = line.find(" ") ?? continue
+        result.push(Tip { hash: line[0..at].clone(), name: line[at + 1..line.len()].clone() })
+    }
+    result
+}
+
+// Newest first. None when the ref has no reflog.
+priv fn reflog(r: std.ffi.MutPtr<u8>, name: str) -> Option<Vec<Step>> needs { Native } fails { Error } {
+    let full = symbolic(r, name)?
+    if full.is_empty() { return .None }
+    let size = provide { std.mem.Arena } { Native.reflog(r, cstr(full)?) }
+    let .Some(raw) = found(r, size)? else { return .None }
+    let steps: Vec<Step> = []
+    for row in pairs(raw) { steps.push(Step { hash: row.hash.clone(), subject: row.name.clone() }) }
+    .Some(move steps)
+}
+
+priv fn refs(r: std.ffi.MutPtr<u8>, prefix: str) -> Vec<Tip> needs { Native } fails { Error } {
+    let size = provide { std.mem.Arena } { Native.refs(r, cstr(prefix)?) }
+    pairs(text(r, size)?)
+}
+
+priv fn recorded(r: std.ffi.MutPtr<u8>, branch: str) -> str needs { Native } fails { Error } {
+    let size = provide { std.mem.Arena } { Native.config(r, cstr("branch.$branch.gh-merge-base")?) }
+    let value = found(r, size)?
+    (value ?? "").trim().clone()
+}
+
+// "origin/x" without its remote.
+priv fn remote_branch(name: str) -> str {
+    let at = name.find("/") ?? return ""
+    name[at + 1..name.len()].clone()
+}
+
+// A branch checked out from its own remote copy was not started from it.
+priv fn own_copy(r: std.ffi.MutPtr<u8>, source: str, branch: str) -> bool needs { Native } fails { Error } {
+    let full = symbolic(r, source)?
+    if !full.starts_with("refs/remotes/") { return false }
+    let size = provide { std.mem.Arena } { Native.upstream(r, cstr("refs/heads/$branch")?) }
+    let upstream = found(r, size)?
+    if upstream == .Some(full.clone()) { return true }
+    remote_branch(full[13..full.len()].clone()) == branch
+}
+
+// Whether the ref ever pointed at the commit, other than when it was created.
+// None when it has no reflog to tell.
+priv fn was_at(r: std.ffi.MutPtr<u8>, name: str, commit: str) -> Option<bool> needs { Native } fails { Error } {
+    let .Some(steps) = reflog(r, name)? else { return .None }
+    for step in steps {
+        if step.hash == commit && created_from(step.subject).is_none() { return .Some(true) }
+    }
+    .Some(false)
+}
+
+priv fn restacked(r: std.ffi.MutPtr<u8>, branch: str, parents: Vec<str>) -> Parent needs { Native } fails { Error } {
+    let own = "refs/heads/$branch"
+    let .Some(steps) = reflog(r, own)? else { return .Same }
+    let .Some(top) = tip(r, own)? else { return .Same }
+    for step in steps {
+        let .Some(target) = onto(step.subject) else { continue }
+        let .Some(commit) = tip(r, target)? else { continue }
+        if !contains(r, top, commit)? { continue }
+        for parent in parents {
+            if tip(r, parent)? == .Some(commit.clone()) { return .Same }
+            if was_at(r, parent, commit)? == .Some(true) { return .Same }
+        }
+        let rows = refs(r, "refs/heads/")?
+        let remotes = refs(r, "refs/remotes/")?
+        for row in remotes { rows.push(Tip { hash: row.hash.clone(), name: row.name.clone() }) }
+        let own_only = false
+        let names: Vec<str> = []
+        for row in rows {
+            if row.name == own || row.name.ends_with("/HEAD") { continue }
+            // Check the reflog before the more expensive history walk.
+            let known = was_at(r, row.name, commit)?
+            if !(known ?? (row.hash == commit)) || !contains(r, row.hash, commit)? { continue }
+            if own_copy(r, row.name, branch)? {
+                own_only = true
+                continue
+            }
+            names.push(row.name.clone())
+        }
+        if names.is_empty() && own_only { continue }
+        let distinct: Vec<str> = []
+        for name in names {
+            // A remote branch is the same parent as its local counterpart.
+            let short = if name.starts_with("refs/heads/") { name[11..name.len()].clone() } else {
+                let remote = name[13..name.len()].clone()
+                let local = remote_branch(remote)
+                if names.contains("refs/heads/$local") { local.clone() } else { remote.clone() }
+            }
+            if !distinct.contains(short) { distinct.push(short.clone()) }
+        }
+        if distinct.len() != 1 { return .Unknown }
+        return .Name(distinct[0].clone())
+    }
+    .Same
+}
+
+// Whether a branch below this one was started from the lower parent rather
+// than split off from this branch.
+priv fn is_layer(r: std.ffi.MutPtr<u8>, name: str, branch: str, lower: str, bottom: str) -> bool needs { Native } fails { Error } {
+    let parent = recorded(r, name)?
+    if !parent.is_empty() { return parent != branch }
+    let .Some(steps) = reflog(r, "refs/heads/$name")? else { return false }
+    let full = symbolic(r, creation(steps))?
+    if full.starts_with("refs/heads/") { return full != "refs/heads/$branch" }
+    if full.starts_with("refs/remotes/") { return !own_copy(r, full, branch)? }
+    if steps.is_empty() { return false }
+    let first = steps[steps.len() - 1].hash.clone()
+    if created_from(steps[steps.len() - 1].subject).is_none() { return false }
+    if reflog(r, lower)? is .Some(moves) {
+        for step in moves {
+            if step.hash == first { return true }
+        }
+    }
+    contains(r, bottom, first)?
+}
+
+// The closest branch between this one and its known parent.
+priv fn nearer(r: std.ffi.MutPtr<u8>, branch: str, lower: str) -> Option<str> needs { Native } fails { Error } {
+    let .Some(bottom) = tip(r, lower)? else { return .None }
+    let .Some(top) = tip(r, "refs/heads/$branch")? else { return .None }
+    let size = provide { std.mem.Arena } { Native.line(r, cstr(top)?, cstr(bottom)?) }
+    let line = text(r, size)?
+    let commits = Set.new<str>()
+    for commit in line.split("\n") { let _ = commits.insert(commit.clone()) }
+    // Tips on this line are merged into the branch by definition.
+    let rows: Vec<Tip> = []
+    let heads = refs(r, "refs/heads/")?
+    for row in heads {
+        if row.name == "refs/heads/$branch" || !commits.contains(row.hash) { continue }
+        if contains(r, row.hash, bottom)? { rows.push(Tip { hash: row.hash.clone(), name: row.name[11..row.name.len()].clone() }) }
+    }
+    if rows.is_empty() { return .None }
+    for commit in line.split("\n") {
+        let layers: Vec<str> = []
+        for row in rows {
+            if row.hash == commit && is_layer(r, row.name, branch, lower, bottom)? { layers.push(row.name.clone()) }
+        }
+        if layers.len() == 1 { return .Some(layers[0].clone()) }
+        if layers.len() > 1 { return .None }
+    }
+    .None
+}
+
+pub fn branch_base(root: str, branch: str) -> Option<str> needs { Native } fails { Error } {
+    let r = open_reader(root)?
+    defer Native.close(r)
+    let parent = recorded(r, branch)?
+    if !parent.is_empty() && parent != branch {
+        let places: Vec<str> = ["refs/heads/$parent"]
+        let remotes = text(r, Native.remotes(r))?.split("\n")
+        remotes.sort()
+        for remote in remotes {
+            if !remote.is_empty() { places.push("refs/remotes/$remote/$parent") }
+        }
+        let known: Vec<str> = []
+        for place in places {
+            if tip(r, place)?.is_some() { known.push(place.clone()) }
+        }
+        if !known.is_empty() {
+            let moved = restacked(r, branch, known)?
+            if moved is .Name(name) { return .Some(name.clone()) }
+            let layer = nearer(r, branch, known[0])?
+            return .Some(layer ?? parent.clone())
+        }
+    }
+    let .Some(steps) = reflog(r, branch)? else { return .None }
+    let source = creation(steps)
+    let full = symbolic(r, source)?
+    if source == branch || !(full.starts_with("refs/heads/") || full.starts_with("refs/remotes/")) ||
+        own_copy(r, source, branch)? { source = "" }
+    let moved: Parent = .Same
+    if rebased(steps) {
+        let parents: Vec<str> = []
+        if !source.is_empty() { parents.push(source.clone()) }
+        moved = restacked(r, branch, parents)?
+    }
+    if moved is .Name(name) { return .Some(name.clone()) }
+    if source.is_empty() { return .None }
+    if nearer(r, branch, source)? is .Some(layer) { return .Some(layer.clone()) }
+    if moved is .Unknown { return .None }
+    .Some(source)
+}

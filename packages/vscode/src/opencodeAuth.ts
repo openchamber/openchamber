@@ -1,4 +1,4 @@
-import { openCodeCredentialSource as fromConnection, type CredentialSource } from '../../web/server/lib/opencode/auth.js';
+import { openCodeCredentialSource as fromConnection, type CredentialSource } from '../../host-shared/lib/opencode/auth.js';
 import { checkOpenCodeDirectoryTrust, openCodeTrust, type OpenCodeTrustGuard } from './opencodeTrust';
 import type { CredentialCreateInput, CredentialEntry, CredentialOAuth } from '@opencode/client';
 
@@ -6,7 +6,7 @@ export {
   configureOpenCodeCredentials,
   getProviderAuth,
   readOpenCodeCredentials,
-} from '../../web/server/lib/opencode/auth.js';
+} from '../../host-shared/lib/opencode/auth.js';
 
 type OAuthCreateInput = Omit<CredentialCreateInput, 'value'> & {
   value: Omit<Extract<CredentialCreateInput['value'], { type: 'oauth' }>, 'metadata'> & { metadata?: NonNullable<CredentialOAuth['metadata']> | undefined };

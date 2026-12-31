@@ -1,0 +1,265 @@
+namespace server
+
+priv fn squad_rule(action:str, effect:str, resource:str = "*") -> std.json.Value {
+    squad_fields([("action",.Str(action.clone())),("resource",.Str(resource.clone())),("effect",.Str(effect.clone()))])
+}
+
+priv fn squad_rules(read_only:bool, agent:std.json.Value, earlier:bool = false) -> std.json.Value {
+    let rules:Vec<std.json.Value> = []
+    if read_only {
+        rules.push(squad_rule("*","deny"))
+        let tools = ["read","grep","glob"]
+        for tool in tools { rules.push(squad_rule(tool,"allow")) }
+        let limits = queue_value(agent,"permissions")
+        if !limits.is_array() { return .Null }
+        for i in 0..limits.len() {
+            let rule = limits.at(i) ?? return .Null
+            let name = field_text(rule,"action")
+            for tool in tools {
+                if !ocplugins.matches(tool,name) { continue }
+                let effect = field_text(rule,"effect")
+                rules.push(squad_rule(tool,if effect == "allow" { "allow" } else { "deny" },field_text(rule,"resource")))
+            }
+        }
+    } else {
+        for tool in ["subagent","question","opencode_session_*","opencode_worktree_*","opencode_automation_*",
+            "openchamber_schedule","openchamber_notify","openchamber_workflow","openchamber_workflow_answer",
+            "openchamber_render","openchamber_secret"] { rules.push(squad_rule(tool,"deny")) }
+        if !earlier { rules.push(squad_rule("opencode_api","deny")) }
+    }
+    for tool in ["openchamber","openchamber_report"] { rules.push(squad_rule(tool,"allow")) }
+    queue_list(rules)
+}
+
+priv fn squad_start(config:Access, data:std.json.Value) -> oclead.Reply
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    let id = field_text(data,"id")
+    let denied = lead_error(403)
+    if !lead_id(id) || field_text(data,"directory") != config.root { return denied }
+    let agents = dispatch_get(config,"/api/agent") ?? return lead_error(503)
+    let .Ok(agent) = selection_entry(queue_value(agents,"data"),"build") else { return denied }
+    let rules = if queue_flag(data,"readOnly") { squad_rules(true,agent) } else {
+        let parent = queue_target(config,config.watch_owner) ?? return lead_error(503)
+        squad_follow_rules(parent.get("permissions") ?? queue_list([]))
+    }
+    let ref = field_text(data,"model")
+    let model = model_ref(ref,"","request")
+    if !rules.is_array() || !squad_models(config).contains(ref) { return denied }
+    let body = std.json.object()
+    for field in ["id","agent","metadata","title"] { body.push(field,queue_value(data,field)) }
+    body.push("location",squad_fields([("directory",.Str(config.root.clone()))]))
+    body.push("model",squad_fields([("providerID",.Str(model.provider.clone())),("id",.Str(model.id.clone()))]))
+    body.push("permissions",rules)
+    if !dispatch_allowed(config) { return denied }
+    let response = execute(config,"/api/session",.Some(body.finish().encode())) ?? return lead_error(503)
+    if response.status != 200 && response.status != 409 { return lead_error(response.status) }
+    let row = queue_target(config,id) ?? return lead_error(503)
+    let link = squad_link(data)
+    let selected = queue_value(row,"model")
+    if !squad_worker(row,config.watch_owner,field_text(link,"poolId")) || squad_link(row) != link ||
+        field_text(selected,"providerID") != model.provider || field_text(selected,"id") != model.id ||
+        !timer_permitted(config,row) { return denied }
+    if queue_value(row,"permissions") != rules {
+        // A restart may replay creation after Core saved the previous policy.
+        if response.status != 409 || queue_flag(data,"readOnly") ||
+            squad_follow_rules(queue_value(row,"permissions")) != rules { return denied }
+        return squad_follow(config,row,link)
+    }
+    lead_ok(row)
+}
+
+priv fn squad_rule_block(rules:std.json.Value, start:u64, block:std.json.Value) -> bool {
+    if start + block.len() > rules.len() { return false }
+    for i in 0..block.len() {
+        let rule = rules.at(start+i) ?? return false
+        let expected = block.at(i) ?? return false
+        if rule.len() != expected.len() { return false }
+        for key in ["action","resource","effect"] {
+            if field_text(rule,key) != field_text(expected,key) { return false }
+        }
+    }
+    true
+}
+
+// Only the complete old policy block identifies an obsolete execute denial.
+// Keep independent project rules in their original order.
+priv fn squad_without_block(current:std.json.Value, block:std.json.Value) -> std.json.Value {
+    let kept:Vec<std.json.Value> = []
+    let removed = false
+    let i:u64 = 0
+    while i < current.len() {
+        let rule = current.at(i) ?? return .Null
+        if !removed && squad_rule_block(current,i,block) {
+            i += block.len()
+            removed = true
+            continue
+        }
+        kept.push(move rule)
+        i += 1
+    }
+    queue_list(kept)
+}
+
+priv fn squad_follow_rules(current:std.json.Value) -> std.json.Value {
+    if !current.is_array() { return .Null }
+    let policy = squad_rules(false,.Null)
+    if current.len() == 0 { return policy }
+    let earlier = squad_rules(false,.Null,true)
+    let legacy:Vec<std.json.Value> = [squad_rule("execute","deny")]
+    for i in 0..earlier.len() { legacy.push(earlier.at(i) ?? return .Null) }
+    let source = current.clone()
+    // Drop the temporary live-turn guard only next to the exact old block.
+    if current.len() > earlier.len() && (current.at(current.len()-1) ?? .Null) == squad_rule("opencode_api","deny") &&
+        squad_rule_block(current,current.len()-1-earlier.len(),earlier) {
+        let prior:Vec<std.json.Value> = []
+        for i in 0..current.len()-1 { prior.push(current.at(i) ?? return .Null) }
+        source = queue_list(prior)
+    }
+    let kept = squad_without_block(squad_without_block(source,queue_list(legacy)),earlier)
+    if kept.len() >= policy.len() && squad_rule_block(kept,kept.len()-policy.len(),policy) { return kept }
+    let rules:Vec<std.json.Value> = []
+    for group in [kept,policy] {
+        for i in 0..group.len() { rules.push(group.at(i) ?? return .Null) }
+    }
+    queue_list(rules)
+}
+
+// An already admitted turn can survive the upgrade. Close only the newly
+// introduced API on that live turn; migrate the rest at the next idle claim.
+priv fn squad_live_rules(current:std.json.Value) -> std.json.Value {
+    if !current.is_array() { return .Null }
+    let earlier = squad_rules(false,.Null,true)
+    if current.len() < earlier.len() || !squad_rule_block(current,current.len()-earlier.len(),earlier) { return current.clone() }
+    let rules:Vec<std.json.Value> = []
+    for i in 0..current.len() { rules.push(current.at(i) ?? return .Null) }
+    rules.push(squad_rule("opencode_api","deny"))
+    queue_list(rules)
+}
+
+priv fn squad_follow(config:Access, row:std.json.Value, data:std.json.Value) -> oclead.Reply
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc } {
+    let id = field_text(row,"id")
+    if field_text(data,"poolId") != field_text(squad_link(row),"poolId") || !(queue_idle(config,id) is .Idle) {
+        return lead_error(409)
+    }
+    let patch = squad_fields([("openchamber",data.clone())])
+    let metadata = lead_merge(queue_value(row,"metadata"),patch)
+    let current = row.get("permissions") ?? queue_list([])
+    let permissions = squad_follow_rules(current)
+    if !permissions.is_array() { return lead_error(403) }
+    let body = std.json.object()
+    body.push("metadata",metadata)
+    if permissions != current { body.push("permissions",permissions) }
+    let req = signed_request(config,"/api/session/$id",.Some(body.finish().encode()),false,true) ?? return lead_error(503)
+    if !dispatch_allowed(config) { return lead_error(403) }
+    let reply = opencode_execute(req.with_max_response_bytes(16777216)) ?? return lead_error(503)
+    if reply.status >= 300 { return lead_error(reply.status) }
+    let updated = queue_target(config,id) ?? return lead_error(503)
+    if squad_link(updated) != queue_value(metadata,"openchamber") || queue_value(updated,"permissions") != permissions ||
+        !squad_worker(updated,config.watch_owner,field_text(data,"poolId")) { return lead_error(409) }
+    lead_ok(updated)
+}
+
+priv fn squad_core(config:Access, req:oclead.Request) -> oclead.Reply
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    let denied = lead_error(403)
+    let failed = lead_error(503)
+    let id = req.session.clone()
+    if !lead_id(id) || !local_team_current(config,config.watch_owner) { return denied }
+    if req.op == "changed" { return lead_ok(.Null) }
+    if req.op == "inventory" {
+        let models = squad_models(config)
+        if models.is_empty() { return failed }
+        return lead_ok(squad_fields([("online",.Bool(true)),("ready",.Bool(true)),("squad",.Bool(true)),
+            ("allowed",.Bool(true)),("free",std.json.Value.from_u64(1)),("models",std.json.Value.parse(std.json.encode(models)) ?? return failed)]))
+    }
+    if req.op == "start" { return squad_start(config,req.data) }
+    let path = "/api/session/$id"
+    if id != config.watch_owner {
+        let reply = execute(config,path,.None) ?? return failed
+        if reply.status != 200 { return lead_error(reply.status) }
+        let doc = std.json.Value.parse_bytes(reply.body) ?? return failed
+        let row = queue_value(doc,"data")
+        let link = squad_link(row)
+        if field_text(row,"id") != id || field_text(queue_value(row,"location"),"directory") != config.root ||
+            !squad_worker(row,config.watch_owner,field_text(link,"poolId")) || !timer_permitted(config,row) { return denied }
+        if req.op == "follow" { return squad_follow(config,row,req.data) }
+        if req.fence.is_empty() || field_text(link,"poolFence") != req.fence { return denied }
+        if req.op == "turn" || req.op == "prompt" {
+            let current = queue_value(row,"permissions")
+            let rules = squad_live_rules(current)
+            if !rules.is_array() { return denied }
+            if rules != current {
+                let patch = squad_fields([("permissions",rules.clone())])
+                let write = signed_request(config,path,.Some(patch.encode()),false,true) ?? return failed
+                if !dispatch_allowed(config) { return denied }
+                let updated = opencode_execute(write) ?? return failed
+                if updated.status >= 300 { return failed }
+                let saved = queue_target(config,id) ?? return failed
+                if squad_link(saved) != link || queue_value(saved,"permissions") != rules { return denied }
+            }
+        }
+        if req.op == "team" {
+            let entries = ocknowledge.team(row).update(team_rules(config,config.watch_owner),.Some(field_text(req.data,"authority")))
+            return if team_write(config,id,entries) { lead_ok(.Null) } else { failed }
+        }
+        if req.op == "shells" {
+            let rows = queue_read(config,"/api/shell") ?? return failed
+            return lead_ok(rows)
+        }
+        if req.op == "spend" {
+            let tokens = team_tokens(queue_value(row,"tokens"))
+            let cost = queue_value(row,"cost")
+            if tokens.is_null() || cost.as_f64().is_none() { return failed }
+            return lead_ok(squad_fields([("tokens",tokens),("cost",cost),("missing",.Bool(false))]))
+        }
+        if req.op == "synthetic" {
+            let run = field_text(queue_value(req.data,"metadata"),"poolId")
+            if !run.is_empty() && field_text(link,"poolId") != run { return denied }
+        }
+        if req.op == "turn" || req.op == "stop" {
+            let jobs = queue_read(config,"/api/experimental/job?sessionID=$id&descendants=true&status=running") ?? return failed
+            if !jobs.is_array() { return failed }
+            if req.op == "turn" {
+                let records = dispatch_history(config,id,field_text(req.data,"afterIdleId")) ?? return failed
+                let active = dispatch_active(config) ?? return failed
+                return lead_ok(squad_fields([("working",.Bool(active.get_view(id).is_some())),("jobs",jobs),("records",records)]))
+            }
+            for i in 0..jobs.len() {
+                let job = field_text(jobs.at(i) ?? .Null,"id")
+                if safe_id(job) && dispatch_allowed(config) {
+                    let _ = execute(config,"/api/experimental/job/$job/cancel?quiet=true",.Some("{}"))
+                }
+            }
+            let active = dispatch_active(config) ?? return failed
+            let .Object { keys, .. } = active else { return failed }
+            let parents:Map<str,str> = Map.new()
+            for i in 0..keys.len() {
+                let child = keys.get(i)
+                if child == id || !lead_id(child) || !(shell_descends(config,child,id,mut parents) ?? false) { continue }
+                if !dispatch_allowed(config) { return denied }
+                let _ = execute(config,"/api/session/$child/interrupt",.Some("{}"))
+            }
+            if !dispatch_allowed(config) { return denied }
+            let _ = execute(config,"$path/interrupt",.Some("{}")) ?? return failed
+            return lead_ok(.Null)
+        }
+    } else if req.op != "synthetic" { return denied }
+    if (req.op != "prompt" && req.op != "synthetic") || !dispatch_allowed(config) { return denied }
+    let result = execute(config,"$path/${req.op}",.Some(req.data.encode())) ?? return failed
+    if result.status == 409 && !timer_history(config,id,field_text(req.data,"id"),if req.op == "prompt" { "user" } else { "synthetic" },req.data) {
+        return failed
+    }
+    if result.status >= 300 && result.status != 409 { return lead_error(result.status) }
+    lead_ok(.Null)
+}
+
+priv layer LocalSquad(config:Access): LeadAux
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,DesktopChannel,PushDisk,std.sys.Clock,ocsatellite.Native } {
+    fn request(req:oclead.Request) -> oclead.Reply {
+        if req.op == "mailFiles" { return lead_ok(.Bool(mail_files(config))) }
+        if req.op == "peerSupport" { return squad_peer_support(config,req.session,field_text(req.data,"node")) }
+        if req.op == "remote" || req.op == "placement" { return squad_machine_request(config,req) }
+        squad_core(config,req)
+    }
+}

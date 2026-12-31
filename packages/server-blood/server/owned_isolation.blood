@@ -1,0 +1,17 @@
+namespace server
+
+priv fn owned_isolation_current(target: ocauthority.Scope, generation: str) -> Option<ocruntimebinding.Membership>
+    needs { ocruntimebinding.Wire, ochandoff.Channel, ocisolation.Wire } {
+    if !target.space.is_empty() || !ochandoff.has_managed_host() || !ochandoff.has_membership() ||
+        !ochandoff.has_binding() || generation != ochandoff.generation() { return .None }
+    let m = ocruntimebinding.membership()?
+    let b = ocruntimebinding.current()?
+    if m.generation != generation || b.generation != generation || !b.space.is_empty() ||
+        b.machine != target.machine || b.runtime != target.runtime { return .None }
+    let key = "$generation\t${m.instance}\t${b.machine}\t${b.runtime}\t${m.epoch}"
+    if ocisolation.Wire.check(std.bytes.of_str(key)) != 1 || !ochandoff.live() ||
+        ocruntimebinding.membership() != .Some(m.clone()) || ocruntimebinding.current() != .Some(b) {
+        return .None
+    }
+    .Some(move m)
+}

@@ -1,0 +1,66 @@
+namespace server
+
+@derive(std.Json)
+priv struct DeliveryRequest {
+    instance:str = "",
+    generation:str = "",
+    directory:str = "",
+    action:str,
+    session:str,
+    message:str,
+    body:str,
+}
+
+priv fn delivery_exchange(config:Access, mut request:DeliveryRequest) -> i32
+    needs { LaunchImage, ochandoff.Channel, ocruntimebinding.Wire } {
+    let session = request.session
+    let message = request.message
+    let m = ocruntimebinding.membership() ?? return 0
+    if !ochandoff.live() || !ochandoff.has_managed_host() || !ochandoff.has_unlock() || !ochandoff.has_membership() ||
+        m.generation != ochandoff.generation() || LaunchImage.check(0) != 1 ||
+        !session.starts_with("ses_") || !safe_id(session) || !message.starts_with("msg_") || !safe_id(message) { return 0 }
+    request.instance = m.instance.clone()
+    request.generation = m.generation.clone()
+    request.directory = config.root.clone()
+    let reply = LaunchImage.delivery(std.bytes.of_str(std.json.encode(request)))
+    if !ochandoff.live() || LaunchImage.check(0) != 1 || ocruntimebinding.membership() != .Some(m) { return 0 }
+    reply
+}
+
+priv fn delivery_run(config:Access, action:str, run:QueueRun) -> i32
+    needs { LaunchImage, ochandoff.Channel, ocruntimebinding.Wire } {
+    let request = DeliveryRequest { action:action.clone(),session:run.session.clone(),message:run.message_id.clone(),
+        body:run.payload.clone() }
+    delivery_exchange(config,mut request)
+}
+
+priv fn delivery_status(config:Access, run:QueueRun) -> ocqueue.Activity
+    needs { LaunchImage, ochandoff.Channel, ocruntimebinding.Wire } {
+    match delivery_run(config,"status",run) {
+        1 => .Idle,
+        2 => .Busy,
+        _ => .Unknown,
+    }
+}
+
+priv fn delivery_schedule(config:Access, run:QueueRun) -> ocqueue.Completion
+    needs { LaunchImage, ochandoff.Channel, ocruntimebinding.Wire } {
+    if delivery_run(config,"prompt",run) == 3 { return .Accepted }
+    .Ambiguous
+}
+
+priv fn delivery_lookup(config:Access, run:QueueRun) -> ocqueue.Evidence
+    needs { LaunchImage, ochandoff.Channel, ocruntimebinding.Wire } {
+    if delivery_run(config,"lookup",run) == 3 {
+        return .Found(run.message_id.clone())
+    }
+    .Unavailable
+}
+
+priv fn wake_receive(config: Access, post: ocwait.Post, recover:bool) -> u16
+    needs { LaunchImage, ochandoff.Channel, ocruntimebinding.Wire } {
+    let request = DeliveryRequest { action:if recover { "wait-lookup" } else { "synthetic" },session:post.session.clone(),message:post.message.clone(),
+        body:post.json.clone() }
+    if delivery_exchange(config,mut request) == 3 { return 204 }
+    0
+}

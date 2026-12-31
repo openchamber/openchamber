@@ -1,20 +1,19 @@
 import type { TurnActivityRecord } from '../../../lib/turns/types';
-import { isSkillTool } from '@/lib/opencode/tools';
+import { isSkillTool, normalizeToolName } from '@/lib/opencode/tools';
 import { getRelativeFilePath } from '@/lib/path-utils';
-import { isImageFile, getToolMetadata } from '@/lib/toolHelpers';
+import { isImageFile } from '@/lib/toolHelpers';
 import { TOOL_LINK_ICON_CLASS, linkIcon, mountLinkIcon } from '../../../markdown/linkIcon';
 import { openSkillSettings } from '@/components/sections/skills/openSkillSettings';
-import { isSkillFilePath } from '../../../work-status/loadedSkills';
 import {
-    getToolFilePath, getToolReadOffset, getToolShortDescription, getToolSkillMetadata,
-    isActivityRunning, openStaticToolFile, openStaticToolImage, resolveSkillFilePath,
+    getStaticToolTitle, getToolFilePath, getToolReadOffset, getToolShortDescription, getToolSkillEntries,
+    isActivityRunning, openStaticToolFile, openStaticToolImage, type SkillEntry,
 } from '../../../message/parts/staticToolDetails';
-import { TOOL_ROW_DESCRIPTION_CLASS, TOOL_ROW_TITLE_CLASS } from '../../../message/parts/toolRow/toolRowStyles';
+import { TOOL_ICON_ACTION_CLASS, TOOL_LINK_CLASS, TOOL_ROW_DESCRIPTION_CLASS, TOOL_ROW_TITLE_CLASS } from '../../../message/parts/toolRow/toolRowStyles';
 import { chatExternalLinkHref } from '../../../message/parts/chatExternalLinkHref';
 import { el, iconElement, syncAttribute, syncChildren, syncText } from '../dom';
 import type { NativeContext, NativeView } from '../types';
 import {
-    busyTitle, DESCRIPTION_COLOR, fileIcon, ICON_ACTION_CLASS, ICON_COLOR,
+    busyTitle, DESCRIPTION_COLOR, fileIcon, ICON_COLOR,
     syncColor, textSpan, TOOL_COLOR, toolIcon, toolPath,
 } from './toolDom';
 
@@ -34,11 +33,10 @@ function stopClick(event: MouseEvent) {
 }
 
 function readEntry() {
-    const button = el('button', `inline-flex !min-h-0 items-center justify-start gap-1 min-w-0 flex-1 text-start hover:opacity-90 ${TOOL_ROW_DESCRIPTION_CLASS}`, { type: 'button' });
-    const imageButton = el('button', ICON_ACTION_CLASS, { type: 'button' });
+    const button = el('button', `inline-flex !min-h-0 items-center justify-start gap-1 min-w-0 flex-1 text-start ${TOOL_LINK_CLASS} ${TOOL_ROW_DESCRIPTION_CLASS}`, { type: 'button' });
+    const imageButton = el('button', TOOL_ICON_ACTION_CLASS, { type: 'button' });
     imageButton.append(iconElement('fullscreen', 'h-3 w-3'));
     syncColor(button, DESCRIPTION_COLOR);
-    syncColor(imageButton, ICON_COLOR);
     const icon = fileIcon();
     const label = toolPath({
         singleClassName: textClass,
@@ -84,7 +82,7 @@ function searchEntry() {
 }
 
 function fetchEntry() {
-    const node = el('a', `min-w-0 flex-1 inline-flex items-center gap-1.5 underline decoration-[color:var(--tools-description)] underline-offset-2 hover:opacity-90 truncate whitespace-nowrap ${TOOL_ROW_DESCRIPTION_CLASS}`, { target: '_blank', rel: 'noopener noreferrer' });
+    const node = el('a', `min-w-0 flex-1 inline-flex items-center gap-1.5 underline decoration-[color:var(--tools-description)] underline-offset-2 hover:decoration-[color:var(--tools-title)] truncate whitespace-nowrap ${TOOL_ROW_DESCRIPTION_CLASS}`, { target: '_blank', rel: 'noopener noreferrer' });
     const label = el('span', 'min-w-0 truncate');
     const text = document.createTextNode('');
     const favicon = el('span', TOOL_LINK_ICON_CLASS);
@@ -116,21 +114,28 @@ function fetchEntry() {
 }
 
 function skillEntry() {
-    const node = el('button', `!min-h-0 min-w-0 flex-1 truncate whitespace-nowrap text-start hover:opacity-90 ${TOOL_ROW_DESCRIPTION_CLASS}`, { type: 'button' });
+    const node = el('button', `!min-h-0 min-w-0 flex-1 truncate whitespace-nowrap text-start ${TOOL_LINK_CLASS} ${TOOL_ROW_DESCRIPTION_CLASS}`, { type: 'button' });
     const text = document.createTextNode('');
     node.append(text);
     syncColor(node, TOOL_COLOR);
-    let current: { name: string; path: string };
+    const label = el('span', `min-w-0 flex-1 truncate ${TOOL_ROW_DESCRIPTION_CLASS}`);
+    syncColor(label, TOOL_COLOR);
+    let current: SkillEntry;
     let context: NativeContext;
     node.onclick = (event) => {
         stopClick(event);
-        if (current.path) openStaticToolFile(context.directory ?? '', context.toolRows?.runtime ?? null, context.toolRows?.mobileActions ?? null, current.path);
-        else openSkillSettings(current.name, context.directory);
+        if (current.path) openStaticToolFile(context.directory ?? '', context.toolRows?.runtime ?? null, context.toolRows?.mobileActions ?? null, current.path, current.offset);
+        else if (current.settings) openSkillSettings(current.settings, context.directory);
     };
     return (entry: typeof current, nextContext: NativeContext) => {
         current = entry;
         context = nextContext;
-        syncAttribute(node, 'title', entry.path);
+        const target = entry.path ?? entry.settings;
+        if (!target) {
+            if (label.textContent !== entry.name) label.textContent = entry.name;
+            return label;
+        }
+        syncAttribute(node, 'title', target);
         syncText(text, entry.name);
         return node;
     };
@@ -143,7 +148,6 @@ export function createStaticToolRow(input: StaticToolRowInput, context: NativeCo
     const titleText = document.createTextNode('');
     title.append(titleText);
     syncColor(iconContainer, ICON_COLOR);
-    syncColor(title, DESCRIPTION_COLOR);
     const icon = toolIcon(iconContainer);
     const busy = busyTitle(title);
     const fallback = textSpan();
@@ -155,18 +159,26 @@ export function createStaticToolRow(input: StaticToolRowInput, context: NativeCo
     const update = ({ toolName, activities, animateTailText: animate }: StaticToolRowInput, next: NativeContext) => {
         const firstPart = activities[0]?.part;
         const presentation = firstPart?.type === 'tool' ? next.toolRows?.resolvePresentation(firstPart.tool) ?? null : null;
-        const displayName = presentation?.name ?? getToolMetadata(toolName).displayName;
-        icon.update(toolName, presentation, next.islands);
+        const accent = activities.length === 1 && firstPart?.type === 'tool' ? next.toolRows?.resolveAccent?.(firstPart) : undefined;
+        syncColor(title, accent ?? DESCRIPTION_COLOR);
+        const kind = normalizeToolName(toolName);
+        const skills = getToolSkillEntries(toolName, activities, next.toolRows?.skills);
+        const displayName = presentation?.name ?? getStaticToolTitle(toolName, skills, next.i18n.t);
+        icon.update(skills.length ? 'skill' : toolName, presentation, next.islands);
         const running = activities.filter(isActivityRunning);
         const awaiting = next.toolRows?.callsAwaitingPermission;
         const held = running.length > 0 && running.every(({ part }) => part.type === 'tool' && awaiting?.has(part.callID));
         busy.update(running.length > 0, `${TOOL_ROW_TITLE_CLASS} inline-flex items-center flex-shrink-0`, 1000, next.toolRows?.clockPaused || held);
         syncAttribute(title, 'title', displayName);
         syncText(titleText, displayName);
-        const kind = toolName.toLowerCase();
         const children: Node[] = [iconContainer, title];
         const seen = new Set<string>();
-        if (kind === 'read') {
+        if (skills.length || isSkillTool(kind)) {
+            skills.forEach((entry, index) => {
+                const row = skillRows[index] ??= skillEntry();
+                children.push(row(entry, next));
+            });
+        } else if (kind === 'read') {
             for (const activity of activities) {
                 const path = getToolFilePath(activity);
                 if (!path || seen.has(path)) continue;
@@ -179,24 +191,6 @@ export function createStaticToolRow(input: StaticToolRowInput, context: NativeCo
                     readRows.set(path, row);
                 }
                 children.push(...row.update({ path, displayPath, offset: getToolReadOffset(activity) }, next, animate));
-            }
-        } else if (isSkillTool(kind)) {
-            const seen = new Map<string, Set<string>>();
-            let index = 0;
-            for (const activity of activities) {
-                const metadata = getToolSkillMetadata(activity);
-                const name = metadata.name ?? getToolShortDescription(activity);
-                if (!name) continue;
-                const skill = next.toolRows?.skillsByName.get(name);
-                const rawPath = skill?.path || metadata.directory;
-                const path = rawPath && isSkillFilePath(rawPath) ? resolveSkillFilePath(rawPath) : '';
-                const paths = seen.get(name) ?? new Set<string>();
-                if ((!path && !skill) || paths.has(path)) continue;
-                paths.add(path);
-                seen.set(name, paths);
-                const row = skillRows[index] ??= skillEntry();
-                index++;
-                children.push(row({ name, path }, next));
             }
         } else {
             const descriptions = [...new Set(activities.map(getToolShortDescription).filter((value): value is string => Boolean(value)))];

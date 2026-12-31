@@ -1,0 +1,198 @@
+namespace octrust
+
+priv fn independent(doc: std.json.Value, alias: bool) -> bool {
+    for key in keys_of(doc) {
+        if key == "$$schema" || key == "permission" || key == "permissions" || key == "tools"
+            || key == "shell" || key == "model" || key == "small_model" { continue }
+        if alias {
+            if key == "command" || key == "commands" || key == "skills" { continue }
+            return false
+        }
+        let value = field(doc, key)
+        if key == "worktree" && value.len() == 1 && !string(value, "directory").trim().is_empty() { continue }
+        if key == "skills" && value.is_array() {
+            for i in 0..value.len() {
+                let path = (value.at(i) ?? .Null).as_str() ?? ""
+                if !ocdirlock.rooted(path) && !path.starts_with("~/") && !path.starts_with("https://") && !path.starts_with("http://") { return false }
+            }
+            continue
+        }
+        if key == "mcp" && value.len() == 1 && field(value, "servers").is_object() {
+            let servers = field(value, "servers")
+            for name in keys_of(servers) {
+                let server = field(servers, name)
+                let url = string(server, "url")
+                if string(server, "type") != "remote" || !(url.starts_with("http://") || url.starts_with("https://")) { return false }
+                for k in keys_of(server) {
+                    if k == "type" || k == "url" { continue }
+                    if k == "oauth" && field(server, k).as_bool() == .Some(false) { continue }
+                    if k == "disabled" && field(server, k).is_bool() { continue }
+                    if k == "headers" && field(server, k).is_object() {
+                        for header in keys_of(field(server, k)) {
+                            if !field(field(server, k), header).is_str() { return false }
+                        }
+                        continue
+                    }
+                    return false
+                }
+            }
+            continue
+        }
+        return false
+    }
+    true
+}
+
+priv fn configured_plugins(mut scan: Scan, source: str, dir: str, doc: std.json.Value) needs { std.sys.Fs } fails { Invalid } {
+    for key in ["plugin", "plugins"] {
+        let specs = field(doc, key)
+        if specs.is_null() { continue }
+        if !specs.is_array() { fail Invalid {} }
+        for i in 0..specs.len() {
+            let v = specs.at(i) ?? .Null
+            let spec = if v.is_array() { (v.at(0) ?? .Null).as_str() ?? "" }
+                else if v.is_str() { v.as_str() ?? "" } else { string(v, "package") }
+            if spec.is_empty() { fail Invalid {} }
+            if spec.starts_with("-") { continue }
+            if local(spec) {
+                let path = local_path(dir, spec)?
+                let item = finding(Item { kind: "plugin", source: source.clone(), name: spec.clone() })
+                // A missing literal is a finding with null hash on web. Creating
+                // the target later must change the fingerprint, even if empty.
+                if kind(path)?.is_some() { item.hash = .Some(plugin_hash(path)?) }
+                else if kind(path, false)?.is_some() { fail Invalid {} }
+                scan.findings.push(move item)
+            } else {
+                scan.findings.push(finding(Item { kind: "package", source: source.clone(), name: spec.clone() }))
+            }
+        }
+    }
+}
+
+priv fn server(mut scan: Scan, source: str, name: str, v: std.json.Value, legacy: bool, mut remote: Vec<str>) fails { Invalid } {
+    if !field(v, "command").is_null() {
+        let f = finding(Item { kind: "mcp", source: source.clone(), name: name.clone(), detail: command(v)? })
+        let switch_key = if legacy { "enabled" } else { "disabled" }
+        f.disabled = field(v, switch_key).as_bool() == .Some(!legacy)
+        f.hash = .Some(launch_hash(v, switch_key))
+        f.recorded = .Some(command_hash(v))
+        scan.findings.push(move f)
+    } else if string(v, "type") == "remote" {
+        remote.push(array([quote(name), v.encode()]))
+    } else if string(v, "type") == "local" { fail Invalid {} }
+}
+
+priv fn mcp(mut scan: Scan, source: str, section: std.json.Value) -> Vec<str> fails { Invalid } {
+    let remote: Vec<str> = []
+    let native = field(section, "servers")
+    let names = keys_of(native)
+    let ordered: Vec<str> = []
+    for name in keys_of(section) {
+        let v = field(section, name)
+        let typed = string(v, "type") == "local" || string(v, "type") == "remote"
+        let reserved = name == "servers" || name == "timeout"
+        if typed && !reserved { ordered.push(name.clone()) }
+        if (!reserved || typed) && (reserved || !typed || names.contains(name)) {
+            server(mut scan, source, name, v, true, mut remote)?
+        }
+    }
+    for name in names {
+        if !ordered.contains(name) { ordered.push(name.clone()) }
+    }
+    for name in ordered {
+        let legacy = !names.contains(name)
+        let v = if legacy { field(section, name) } else { field(native, name) }
+        server(mut scan, source, name, v, legacy, mut remote)?
+    }
+    remote
+}
+
+priv fn substitutions(mut scan: Scan, source: str, text: str, remote: Vec<str>) {
+    let seen: Vec<str> = []
+    let i: u64 = 0
+    while i < text.len() {
+        let start = text.find_from("{", i) ?? text.len()
+        if start == text.len() { break }
+        i = start + 1
+        let suffix = text[i..text.len()]
+        if !suffix.starts_with("env:") && !suffix.starts_with("file:") { continue }
+        let end = text.find_from("}", i) ?? text.len()
+        if end == text.len() { break }
+        let kind = if suffix.starts_with("env:") { "env" } else { "file" }
+        let name_start = i + kind.len() + 1
+        i = end + 1
+        if end <= name_start { continue }
+        let line = start
+        while line > 0 && text.byte(line - 1) != '\n' { line -= 1 }
+        if text[line..start].trim().starts_with("//") { continue }
+        let token = text[start..i].clone()
+        if seen.contains(token) { continue }
+        seen.push(token.clone())
+        let item = finding(Item { kind, source: source.clone(), name: text[name_start..end].clone() })
+        let destinations: Vec<str> = []
+        for input in remote {
+            if input.contains(token) { destinations.push(input.clone()) }
+        }
+        if !destinations.is_empty() { item.hash = .Some(digest(std.json.encode(destinations))) }
+        scan.findings.push(move item)
+    }
+}
+
+// A link to nothing, if the missing file would be inside `root`.
+priv fn dangling(root: str, file: str) -> bool needs { std.sys.Fs } fails { Invalid } {
+    if root.is_empty() { return false }
+    let target = std.path.resolve(file) catch { std.sys.IoError { .. } => fail Invalid {} }
+    "$target/".starts_with("${real(root)?}/") && !"$target/".contains("/.git/")
+}
+
+// root is the folder a link may lead to a missing file in, or empty for none.
+priv fn document(mut scan: Scan, cwd: str, file: str, global: bool, root: str) needs { std.sys.Fs } fails { Invalid } {
+    if kind(file)?.is_none() {
+        if kind(file, false)?.is_some() && !dangling(root, file)? { fail Invalid {} }
+        return
+    }
+    let text = read(file)?
+    let doc = jsonc(text)?
+    let source = relative(cwd, file)
+    if !global && (doc.is_null() || text.starts_with("\u{feff}")) {
+        // Web cannot parse these, so it asks about the file as a whole.
+        scan.independent = false
+        let item = finding(Item { kind: "config", source })
+        item.hash = .Some(digest(text))
+        scan.findings.push(move item)
+        return
+    }
+    if !global {
+        let fixed = independent(doc, scan.alias)
+        if !fixed {
+            scan.independent = false
+            if scan.alias {
+                let item = finding(Item { kind: "config", source: source.clone() })
+                item.hash = .Some(digest(text))
+                scan.findings.push(move item)
+            }
+        }
+        configured_plugins(mut scan, source, parent(file), doc)?
+        let remote = mcp(mut scan, source, field(doc, "mcp"))?
+        for key in ["lsp", "formatter"] {
+            let commands = field(doc, key)
+            for name in keys_of(commands) {
+                let v = field(commands, name)
+                if field(v, "command").is_null() { continue }
+                let item = finding(Item { kind: key.clone(), source: source.clone(), name: name.clone(), detail: command(v)? })
+                item.hash = .Some(command_hash(v))
+                scan.findings.push(move item)
+            }
+        }
+        let shell = string(doc, "shell").trim()
+        if !shell.is_empty() { scan.findings.push(finding(Item { kind: "shell", source: source.clone(), detail: shell.clone() })) }
+        substitutions(mut scan, source, text, remote)
+    }
+    document_rules(mut scan, doc, source, global)
+}
+
+priv fn documents(mut scan: Scan, cwd: str, level: str, global: bool, root: str) needs { std.sys.Fs } fails { Invalid } {
+    for name in ["opencode.json", "opencode.jsonc"] {
+        document(mut scan, cwd, std.path.join(level, name), global, root)?
+    }
+}

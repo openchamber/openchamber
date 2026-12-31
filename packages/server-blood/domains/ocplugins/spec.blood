@@ -1,0 +1,268 @@
+namespace ocplugins
+
+priv fn letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+priv fn digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+// Every byte is an ASCII letter, a digit or one of `extra`.
+priv fn chars_ok(s: str, extra: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if letter(c) || digit(c) { continue }
+        if c >= 128 || !extra.contains(s[i..i + 1]) { return false }
+    }
+    true
+}
+
+// ECMAScript white space includes BOM and excludes NEXT LINE.
+priv fn js_space(c: std.text.Char) -> bool {
+    c == 0xfeff || (c != 0x85 && std.text.is_whitespace(c))
+}
+
+priv fn solid(s: str) -> bool {
+    if s.is_empty() { return false }
+    for c in s.chars() { if js_space(c) { return false } }
+    true
+}
+
+priv fn js_trim(s: str) -> str {
+    let start = s.len()
+    let end: u64 = 0
+    let offset: u64 = 0
+    for c in s.chars() {
+        let next = offset + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if !js_space(c) {
+            if start == s.len() { start = offset }
+            end = next
+        }
+        offset = next
+    }
+    if end == 0 { return "" }
+    s[start..end].clone()
+}
+
+priv fn host_ref(spec: str) -> bool {
+    let at = spec.find(":") ?? return false
+    let hosts: Vec<str> = ["github", "gitlab", "bitbucket", "gist"]
+    hosts.contains(std.text.ascii_lower_str(spec[0..at].clone())) && solid(spec[at + 1..spec.len()])
+}
+
+// True for "scheme://rest" when the scheme is in the list and rest has no spaces.
+priv fn url_ref(spec: str, schemes: Vec<str>) -> bool {
+    let at = spec.find("://") ?? return false
+    schemes.contains(std.text.ascii_lower_str(spec[0..at].clone())) && solid(spec[at + 3..spec.len()])
+}
+
+priv fn git_url(spec: str) -> bool { url_ref(spec, ["git", "git+http", "git+https", "git+ssh", "git+file"]) }
+
+priv fn windows_path(spec: str) -> bool {
+    if spec.starts_with("/") || spec.starts_with("\\") { return true }
+    spec.len() > 2 && letter(spec.byte(0)) && spec.byte(1) == ':' && (spec.byte(2) == '/' || spec.byte(2) == '\\')
+}
+
+pub fn path_ref(spec: str) -> bool {
+    windows_path(spec) || spec.starts_with("./") || spec.starts_with("../") || spec.starts_with("~") || spec.starts_with("file://")
+}
+
+pub fn control(spec: str) -> bool {
+    if spec.starts_with("-") { return spec.len() > 1 }
+    spec == "*" || spec.ends_with(".*") || spec.starts_with("opencode.")
+}
+
+pub fn kind(spec: str) -> str {
+    if control(spec) { return "control" }
+    if path_ref(spec) { return "path" }
+    if host_ref(spec) || git_url(spec) || scp_ref(spec) || shortcut(spec) { return "git" }
+    "npm"
+}
+
+// The npm parser is looser than the loadable grammar: it only splits a name
+// from a version. None means malformed.
+pub fn npm_name(spec: str) -> Option<str> {
+    let from: u64 = 0
+    if spec.starts_with("@") {
+        let slash = spec.find("/") ?? return .None
+        if slash < 2 || slash + 1 == spec.len() { return .None }
+        from = slash + 1
+    }
+    if spec.is_empty() { return .None }
+    let at = spec.find_from("@", from) ?? return .Some(spec.clone())
+    if at == 0 || at + 1 == spec.len() { return .None }
+    .Some(spec[0..at].clone())
+}
+
+priv fn package_name(name: str) -> bool {
+    let parts = name.split("/")
+    let last = parts[parts.len() - 1]
+    if name.len() > 214 || !chars_ok(last, "-._~") || last.byte(0) == '.' || last.byte(0) == '_' { return false }
+    if !name.starts_with("@") { return parts.len() == 1 }
+    if parts.len() != 2 { return false }
+    let scope = parts[0][1..parts[0].len()].clone()
+    chars_ok(scope, "-._~") && scope.byte(0) != '.' && scope.byte(0) != '_'
+}
+
+priv fn loadable_npm(spec: str) -> bool {
+    if spec.is_empty() { return false }
+    let at = spec.find_from("@", 1) ?? return package_name(spec)
+    let version = spec[at + 1..spec.len()].clone()
+    package_name(spec[0..at]) && chars_ok(version, "_.*^~<>=|+ -") && chars_ok(version[version.len() - 1..version.len()], "_*")
+}
+
+// Splits an optional "#ref". An empty or spaced ref is refused.
+priv fn without_ref(spec: str) -> Option<str> {
+    let at = spec.find("#") ?? return .Some(spec.clone())
+    if !solid(spec[at + 1..spec.len()]) { return .None }
+    .Some(spec[0..at].clone())
+}
+
+priv fn owner_repo(path: str) -> bool {
+    let parts = path.split("/")
+    parts.len() == 2 && chars_ok(parts[0], "_.-") && chars_ok(parts[1], "_.-")
+}
+
+// owner/repo with an optional #ref. The owner starts like a word, so .dir/x is no shortcut.
+priv fn shortcut(spec: str) -> bool {
+    let .Some(base) = without_ref(spec) else { return false }
+    owner_repo(base) && (letter(base.byte(0)) || digit(base.byte(0)) || base.byte(0) == '_')
+}
+
+// user@host.tld:path
+priv fn scp_ref(spec: str) -> bool {
+    let at = spec.find("@") ?? return false
+    let colon = spec.find_from(":", at) ?? return false
+    let labels = spec[at + 1..colon].clone().split(".")
+    for label in labels { if !chars_ok(label, "_-") { return false } }
+    labels.len() >= 2 && chars_ok(spec[0..at], "_.-") && solid(spec[colon + 1..spec.len()])
+}
+
+priv fn https_repository(spec: str) -> bool {
+    if !std.text.ascii_lower_str(spec).starts_with("https://") { return false }
+    let .Some(base) = without_ref(spec[8..spec.len()].clone()) else { return false }
+    if !solid(base) { return false }
+    let slash = base.find("/") ?? return false
+    let path = base[slash + 1..base.len()].clone()
+    let hosts: Vec<str> = ["github.com", "gitlab.com", "bitbucket.org"]
+    if hosts.contains(std.text.ascii_lower_str(base[0..slash].clone())) && owner_repo(path) { return true }
+    slash > 0 && path.len() > 4 && std.text.ascii_lower_str(path).ends_with(".git")
+}
+
+// The spec OpenCode can load, with a plain repository URL turned into git+https.
+pub fn loadable(spec: str) -> Option<str> {
+    if control(spec) || path_ref(spec) || loadable_npm(spec) ||
+        host_ref(spec) || git_url(spec) || scp_ref(spec) { return .Some(spec.clone()) }
+    if without_ref(spec) is .Some(base) { if owner_repo(base) { return .Some(spec.clone()) } }
+    if https_repository(spec) { return .Some("git+$spec") }
+    .None
+}
+
+// References that mean the same on another machine. A paired reader sees no others.
+pub fn portable(spec: str) -> bool {
+    if control(spec) { return false }
+    if host_ref(spec) {
+        let rest = spec[(spec.find(":") ?? return false) + 1..spec.len()].clone()
+        let parts = rest.split("#")
+        return parts.len() <= 2 && owner_repo(parts[0]) && (parts.len() == 1 || chars_ok(parts[1], "._/-"))
+    }
+    let .Some(name) = npm_name(spec) else { return false }
+    let parts = (if name.starts_with("@") { name[1..name.len()].clone() } else { name.clone() }).split("/")
+    if parts.len() != (if name.starts_with("@") { 2 } else { 1 }) { return false }
+    for part in parts { if !chars_ok(part, "._-") || !chars_ok(part[0..1], "") { return false } }
+    if name.len() == spec.len() { return true }
+    let version = spec[name.len() + 1..spec.len()].clone()
+    chars_ok(version, ".*^~+-") && chars_ok(version[0..1], "*^~")
+}
+
+// file:///C:/dir/x.ts names C:/dir/x.ts. An address without a drive has no path
+// on Windows, and an encoded separator is refused as in Node.
+priv fn windows_file(path: str, encoded: str) -> Option<str> {
+    if path.len() < 4 || !letter(path.byte(1)) || path.byte(2) != ':' || (path.byte(3) != '/' && path.byte(3) != '\\') { return .None }
+    if std.text.ascii_lower_str(encoded).contains("%5c") { return .None }
+    .Some("${std.text.ascii_upper_str(path[1..2].clone())}:${std.path.normalize(path[3..path.len()].clone().replace("\\", "/"))}")
+}
+
+// Resolves dot segments and keeps empty ones and a trailing slash, as a URL does.
+priv fn url_path(encoded: str) -> str {
+    let out: Vec<str> = []
+    let parts = encoded.split("/")
+    for i in 1..parts.len() {
+        let dots = std.text.ascii_lower_str(parts[i]).replace("%2e", ".")
+        if dots != "." && dots != ".." { out.push(parts[i].clone()); continue }
+        if dots == ".." { let _ = out.pop() ?? "" }
+        if i + 1 == parts.len() { out.push("") }
+    }
+    "/${std.text.join(out, "/")}"
+}
+
+// The path Node's fileURLToPath gives. None for an address Node refuses.
+priv fn file_url(spec: str) -> Option<str> {
+    let end = spec.len()
+    while end > 7 && spec.byte(end - 1) <= 32 { end -= 1 }
+    let rest = spec[7..end].clone()
+    for mark in ["\t", "\n", "\r"] { rest = rest.replace(mark, "") }
+    for mark in ["#", "?"] { rest = rest.split(mark)[0].clone() }
+    rest = rest.replace("\\", "/")
+    let slash = rest.find("/") ?? rest.len()
+    if slash == 2 && letter(rest.byte(0)) && rest.byte(1) == ':' { rest = "/$rest" }
+    else {
+        if slash > 0 && std.text.ascii_lower_str(rest[0..slash].clone()) != "localhost" { return .None }
+        rest = rest[slash..rest.len()].clone()
+    }
+    if std.text.ascii_lower_str(rest).contains("%2f") { return .None }
+    let path = ""
+    std.enc.push_percent_decode(mut path, url_path(rest)) ?? return .None
+    if path.contains("\0") { return .None }
+    if std.os.target() is .Windows { return windows_file(path, rest) }
+    .Some(path)
+}
+
+priv fn beside(source: str, spec: str) -> str {
+    std.path.normalize(std.path.join(std.path.parent(source) ?? "/", spec))
+}
+
+// Where a path reference points, before links are resolved.
+pub fn local_path(spec: str, source: str) -> Option<str> {
+    if spec.starts_with("file://") { return file_url(spec) }
+    if spec.starts_with("./") || spec.starts_with("../") { return .Some(beside(source, spec)) }
+    if spec.starts_with("/") { return .Some(std.path.normalize(spec)) }
+    if windows_path(spec) { return .Some(spec.clone()) }
+    .None
+}
+
+pub fn expand(spec: str, home: str, base: str) -> str {
+    if spec.starts_with("file://") { return file_url(spec) ?? spec.clone() }
+    if spec == "~" { return home.clone() }
+    if spec.starts_with("~/") { return std.path.normalize("$home/${spec[2..spec.len()]}") }
+    if spec.starts_with("./") || spec.starts_with("../") || spec.starts_with("~") {
+        return std.path.normalize(std.path.join(base, spec))
+    }
+    spec.clone()
+}
+
+// The policy name OpenCode matches when it decides whether a plugin may load.
+pub fn resource(spec: str, source: str, home: str) -> Option<str> {
+    if control(spec) { return .None }
+    if std.text.ascii_lower_str(spec).starts_with("file:") {
+        if !std.text.ascii_lower_str(spec).starts_with("file://") { return .None }
+        let .Some(path) = file_url(spec) else { return .None }
+        return .Some("plugin:$path")
+    }
+    if path_ref(spec) { return .Some("plugin:${slashed(expand(spec, home, std.path.parent(source) ?? "/"))}") }
+    let at = spec.rfind("@") ?? 0
+    .Some("plugin:${if at > 0 { spec[0..at].clone() } else { spec.clone() }}")
+}
+
+priv fn script(name: str) -> bool {
+    for ext in [".js", ".ts", ".mjs", ".cjs"] {
+        if name.ends_with(ext) && name.len() > ext.len() { return true }
+    }
+    false
+}
+
+pub fn existing_name(name: str) -> bool {
+    script(name) && !name.starts_with(".") && !name.contains("..") && !name.contains("/") &&
+        !name.contains("\\") && !name.contains("\0")
+}
+
+pub fn new_name(name: str) -> bool {
+    existing_name(name) && chars_ok(name, "-_.") && chars_ok(name[0..1], "") && std.text.ascii_lower_str(name) == name
+}

@@ -1,0 +1,10 @@
+controlService.directory cs_directory async
+controlService.messages cs_messages async
+controlService.page cs_page call
+controlService.idle cs_idle async
+controlService.poll cs_poll call
+controlService.answerError cs_answer_error call
+controlService.publicStatus cs_public_status async
+controlService.active cs_active call
+controlService.archive cs_archive call
+controlService.inbox cs_inbox call

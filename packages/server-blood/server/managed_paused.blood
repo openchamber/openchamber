@@ -1,0 +1,123 @@
+namespace server
+
+// A local task without a delivery target has no session witness. Limit
+// this branch to inert definitions; never fall back from a bound session.
+priv fn paused_fields(value: std.json.Value, allowed: str) -> bool {
+    let .Object { keys,.. } = value else { return false }
+    let names = allowed.split(" ")
+    for i in 0..keys.len() { if !names.contains(keys.get(i)) { return false } }
+    true
+}
+
+priv fn paused_definition(task: std.json.Value) -> bool {
+    let execution = queue_value(task,"execution")
+    queue_value(task,"enabled") == .Bool(false) &&
+        paused_fields(execution,"agent modelID prompt providerID useDefaults variant") &&
+        paused_fields(queue_value(task,"schedule"),"cron date kind time times timezone weekdays") &&
+        schedule_model(execution).is_some()
+}
+
+priv fn paused_row(task: std.json.Value, listing: bool = false) -> bool {
+    let state = queue_value(task,"state")
+    let fields = "id name enabled execution schedule state"
+    if listing && task.get_view("runsOn").is_some() {
+        if !safe_id(field_text(task,"runsOn")) || !queue_value(task,"syncEnabled").is_bool() { return false }
+        fields.push(" runsOn syncEnabled")
+    }
+    paused_fields(task,fields) &&
+        paused_definition(task) && safe_id(field_text(task,"id")) &&
+        paused_fields(state,"lastStatus createdAt updatedAt") && field_text(state,"lastStatus") == "idle"
+}
+
+priv struct PausedEdit {
+    action: str,
+    model: str,
+    candidate: ocschedule.Project,
+    step: ocschedule.Step,
+}
+
+priv fn paused_edit(project: ocschedule.Project, scope: ocschedule.Scope, context: ocschedule.Context,
+    id: str, input: std.json.Value) -> Option<PausedEdit> {
+    if !safe_id(id) || id.len() > 200 || !context.loops.is_empty() || !context.armed.is_empty() ||
+        project.config.get_view("nativeScheduleClaims").is_some() { return .None }
+    let rows = project.config.get("scheduledTasks") ?? (std.json.Value.parse("[]") ?? return .None)
+    if !rows.is_array() || rows.len() > 200 { return .None }
+    let old = std.json.Value.Null
+    for i in 0..rows.len() {
+        let task = rows.at_view(i)?
+        if !paused_row(task) { return .None }
+        if field_text(task,"id") == id {
+            if !old.is_null() { return .None }
+            old = task.to_owned()
+        }
+    }
+    let ctx = context.clone()
+    let removing = input.is_null()
+    if removing {
+        if old.is_null() { return .None }
+    } else {
+        let task = input.get_view("task")?
+        if !paused_fields(task,"id name enabled execution schedule state") || !paused_definition(task) ||
+            old.is_null() && rows.len() >= 200 { return .None }
+        if task.get_view("id").is_some() {
+            if field_text(task,"id") != id { return .None }
+        } else {
+            if !old.is_null() { return .None }
+            ctx.fresh_id = id.clone()
+        }
+    }
+    let candidate = project.clone()
+    let step = candidate.apply(scope,ctx,if removing { "delete" } else { "put" },id,input)
+    if step.reply.status != 200 || !step.events.is_empty() || !project.storage_change(candidate,step.effect,ctx) { return .None }
+    let task = if removing {
+        let .Cancel(key) = step.effect else { return .None }
+        if key.id != id || key.project != project.id { return .None }
+        old.clone()
+    } else {
+        if !(step.effect is .None) { return .None }
+        let reply = std.json.Value.parse(step.reply.json) ?? return .None
+        reply.get("task") ?? return .None
+    }
+    if !paused_row(task) || field_text(task,"id") != id { return .None }
+    let model = schedule_model(queue_value(task,"execution"))?
+    let action = if removing { "schedule.delete" } else if old.is_null() { "schedule.create" } else { "schedule.update" }
+    .Some(PausedEdit { action,model,candidate,step })
+}
+
+// The host writer holds the same dispatch until retirement. The checkpoint
+// at rename may only look up that lease, never refresh it.
+priv layer PausedGuard(config:Access, cursor:PolicyCursor, issuer:ocissuer.Issuer, bearer:str,
+    grant:ScheduleAdmission): ocprojectstore.ImportGuard
+    needs { CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire,
+        ocunlockedsource.Wire, ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    fn current() -> bool {
+        let target = grant.view.permit.target
+        let now = cursor.clone()
+        if policy_capture(config,mut now,target,grant.generation) != .Some(grant.revision) { return false }
+        let observed = issuer.clone()
+        if !schedule_lease_current(config,mut observed,bearer,grant) { return false }
+        owned_unlocked_revision() == .Some(grant.unlocked) && ochandoff.live() && !std.tasks.scope_cancelled()
+    }
+}
+
+priv fn paused_publish(config:Access, mut host:OwnedHost, bearer:str, grant:ScheduleAdmission,
+    id:str, input:std.json.Value) -> Option<http.Response>
+    needs { CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
+        ocsessionmembership.Wire, ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let view = grant.view
+    let target = view.permit.target
+    let edit = paused_edit(view.base.project,view.scope,view.context,id,input)?
+    if target.action != edit.action || target.model != edit.model || !(grant.event.origin is .Window) ||
+        !schedule_still_current(config,mut host,bearer,grant) { return .None }
+    let cursor = host.policy_cursor.clone()
+    let issuer = host.window_issuer[0].clone()
+    host.queue.with_mutex { mut q =>
+        if !queue_ready(q,config) || !queue_runs(q).is_empty() { return .None }
+        let .Ok(proof) = schedule_writer(config,target,view.source,view.scope) else { return .None }
+        provide { PausedGuard(config,cursor,issuer,bearer,grant) } {
+            let result = ocprojectstore.commit_import(view.source,view.scope,view.base,edit.candidate,edit.step.effect,proof)
+            if result.status != 200 { return .Some(problem(result.status,"Schedule write failed")) }
+            .Some(json(200,edit.step.reply.json.clone()))
+        }
+    }
+}

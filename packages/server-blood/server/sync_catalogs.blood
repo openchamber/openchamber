@@ -1,0 +1,19 @@
+namespace server
+
+// Only an authorized, pinned sign-ins transaction requests these lists.
+// The worker still holds the profile writer until the transaction closes.
+priv fn sync_catalogs(config: Access, handle: u64) -> bool needs { SyncIO, std.os.Libc, std.sys.Fs } {
+    let request = SyncIO.catalog_current(handle)
+    if request == 0 { return true }
+    if request != 1 { return false }
+    // Null means unavailable, never an authoritative empty array. Only the
+    // read-only status transaction can continue with the other namespaces.
+    let github = scm_signin_catalog(config,"github") { => SyncIO.catalog_current(handle) == 1 } ?? return sync_catalogs_missing(handle)
+    let scm = scm_signin_catalog(config,"source-control") { => SyncIO.catalog_current(handle) == 1 } ?? return sync_catalogs_missing(handle)
+    let linear = linear_signin_catalog(config) { => SyncIO.catalog_current(handle) == 1 } ?? return sync_catalogs_missing(handle)
+    SyncIO.catalog_finish(handle,github,scm,linear) == 1
+}
+
+priv fn sync_catalogs_missing(handle: u64) -> bool needs { SyncIO } {
+    SyncIO.catalog_finish(handle,"null","null","null") == 1
+}

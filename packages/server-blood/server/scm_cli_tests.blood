@@ -1,0 +1,90 @@
+namespace server
+
+test "glab and gt require activation, recheck the account and keep CLI secrets out of the profile" {
+    provide { std.sys.Host, std.os.Libc, ocrepo.Native, FetchNative, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let vars = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(vars.clone()) } { std.r#test.TempDir.with_prefix("oc-profile-cli")? }
+        defer home.close_quiet()
+        let checkout = provide { std.sys.Env.Fixed(move vars) } { std.r#test.TempDir.with_prefix("cli-checkout")? }
+        defer checkout.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let root = std.sys.Fs.resolve(checkout.path())?
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+        let config = Access { root: root.clone(), port: 4321, token: "", upstream: 0, profile: profile(path,root),
+            options: octrust.Options { home: path.clone(), global_dirs: [] }, git_origin: repo_bind(root), git_writes: true, git_store: true }
+        let lock = "scm-local.lock"
+        assert checkpoint(dir,config,lock,"","locked")
+        let st = dir.fstatat(lock,std.os.AT_SYMLINK_NOFOLLOW)?
+        let pin = Profile { path: lock.clone(), dev: std.sys.stat_dev(st), inode: std.sys.stat_ino(st) }
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        live(pages)
+        let cmd = std.sys.command("/bin/sh")
+        cmd.cwd = path.clone()
+        cmd.env = .Some(["PATH=/usr/bin:/bin"])
+        cmd.args = ["-ec",r#"umask 077
+cat > glab <<'EOF'
+#!/bin/sh
+case "$*" in
+"config get token --host lab.test") exit 1 ;;
+"auth status --hostname lab.test --show-token") echo "Token: synthetic-lab" >&2 ;;
+*) exit 2 ;;
+esac
+EOF
+cat > gt <<'EOF'
+#!/bin/sh
+[ "$*" = "auth token --host https://tea.test --no-input" ] || exit 2
+echo synthetic-tea
+EOF
+chmod 700 gt glab"#]
+        let _ = std.sys.Process.run(cmd)?
+        let env = std.sys.EnvMap.empty().set("HOME",path)?.set("PATH",path)?
+        provide { std.sys.Env.Fixed(move env), PatApp(config,pages,pin) } {
+            http.ClientStubCtrl.on_get("/api/v4/user",200,r#"{"id":7,"username":"lab"}"#)
+            http.ClientStubCtrl.on_get("/api/v1/user",200,r#"{"id":7,"login":"tea"}"#)
+            let file = "source-control-auth.json"
+            let oauth = sd_sample("gitlab",false)
+            let key = field_text(oauth,"credentialId")
+            let initial = sd_encode(SdAccounts { rows: [oauth], active: key.clone() },false)
+            assert checkpoint(dir,config,file,"",initial)
+            http.ClientStubCtrl.on_post("/oauth/token",200,r#"{"access_token":"rotated","refresh_token":"next","expires_in":7200}"#)
+            sent(http.TestReq.post("/gitlab/auth/token?instance=https://gitlab.com").body_json(r#"{"token":"synthetic-pat"}"#),200,"connected")
+            sent(http.TestReq.get("/gitlab/auth/status?instance=https://gitlab.com"),200,"connected")
+            let refreshed = sd_view(result_raw(dir,file) ?? "", "gitlab") ?? fail std.NotFound {}
+            assert field_text(sd_find(refreshed,key),"refreshToken") == "next"
+            assert field_text(sd_find(refreshed,refreshed.active),"source") == "pat"
+            assert http.ClientStubCtrl.request_count() == 3
+            for provider in ["gitlab","gitea"] {
+                let origin = if provider == "gitlab" { "https://lab.test" } else { "https://tea.test" }
+                let id = "$origin#cli:7"
+                let offer = http.call_req(http.TestReq.get("/$provider/auth/status?instance=$origin"))
+                let offered = std.text.from_utf8_slice(offer.body)?
+                assert offer.status == 200 && offered.contains(id) && offered.contains("\"connected\":false")
+                assert sc_cli_row(dir,config,provider,origin,id).is_none()
+                let body = service_replace(.Null,"accountId",.Some(.Str(id.clone())))
+                let active = http.call_req(http.TestReq.post("/$provider/auth/activate?instance=$origin").body_json(body.encode()))
+                let text = std.text.from_utf8_slice(active.body)?
+                assert active.status == 200 && text.contains("\"connected\":true") && !text.contains("synthetic-")
+                let raw = result_raw(dir,file) ?? fail std.NotFound {}
+                assert !raw.contains("synthetic-tea") && !raw.contains("synthetic-lab")
+                assert sc_cli_row(dir,config,provider,origin,id).is_some()
+                assert sc_cli_row(dir,config,provider,origin,"$origin#cli:8").is_none()
+                assert sa_account(dir,config,raw,provider,origin,id).is_none()
+                let program = if provider == "gitlab" { "glab" } else { "gt" }
+                std.sys.Fs.rename("$path/$program","$path/offline")?
+                let offline = http.call_req(http.TestReq.get("/$provider/auth/status?instance=$origin"))
+                let disconnected = std.json.Value.parse_bytes(offline.body)?
+                assert offline.status == 200 && disconnected.get("connected")? == .Bool(false)
+                assert disconnected.get("cli")?.get("active")? == .Bool(true)
+                assert result_raw(dir,file) == .Some(raw.clone())
+                sent(http.TestReq.post("/$provider/auth/cli?instance=$origin").body_json(r#"{"disabled":true}"#),200,"disabled")
+                std.sys.Fs.rename("$path/offline","$path/$program")?
+                assert sc_cli_row(dir,config,provider,origin,id).is_none()
+            }
+        }
+    }
+}

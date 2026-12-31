@@ -1,0 +1,289 @@
+namespace core
+
+// The npm byte range uses an inclusive end, ignores unknown units and
+// treats empty files as whole, unlike the HTTP server's response planner.
+pub fn other_byte_range(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    c.set(result, "kind", c.string("whole")?)?
+    if !core.napi.js_truthy(c.env, c.arg(0))? { return result }
+    let size = core.napi.js_f64(c.env, c.arg(1))?
+    if size <= 0.0 { return result }
+    let header = c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [c.arg(0)])?
+    let text = c.text(c.method(header, "trim", [])?)?
+    if !text.starts_with("bytes=") { return result }
+    let parts = text[6..text.len()].clone().split("-")
+    if parts.len() != 2 || (parts[0].is_empty() && parts[1].is_empty()) { return result }
+    for part in parts {
+        for ch in part.chars() {
+            if ch < 48 || ch > 57 { return result }
+        }
+    }
+    let number = core.napi.js_global(c.env, "Number")?
+    let left = core.napi.js_f64(c.env, c.call(number, c.undefined(), [c.string(parts[0])?])?)?
+    let right = core.napi.js_f64(c.env, c.call(number, c.undefined(), [c.string(parts[1])?])?)?
+    let start = if parts[0].is_empty() { std.num.max(0.0, size - right) } else { left }
+    let last = if parts[0].is_empty() || parts[1].is_empty() { size - 1.0 } else { std.num.min(right, size - 1.0) }
+    if start >= size || last < start {
+        c.set(result, "kind", c.string("unsatisfiable")?)?
+    } else {
+        c.set(result, "kind", c.string("range")?)?
+        c.set(result, "start", c.number(start)?)?
+        c.set(result, "end", c.number(last)?)?
+    }
+    result
+}
+
+pub fn other_curated_sources(_input: str) -> str {
+    r#"[
+      {"id":"anthropic","label":"Anthropic","description":"Anthropic's public skills repository","source":"anthropics/skills","defaultSubpath":"skills","sourceType":"github","excludedSkills":["docx","pdf","pptx","xlsx"]},
+      {"id":"openai","label":"OpenAI","description":"OpenAI's curated skills","source":"openai/skills","defaultSubpath":"skills/.curated","sourceType":"github"},
+      {"id":"cursor","label":"Cursor","description":"Cursor's plugin skills","source":"cursor/plugins","defaultSubpath":"pstack/skills","sourceType":"github"},
+      {"id":"mattpocock","label":"Matt Pocock","description":"Matt Pocock skills collection","source":"mattpocock/skills","sourceType":"github"}
+    ]"#
+}
+
+priv fn other_trim(c: Call, key: str) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.get(c.arg(0), key)?
+    if core.napi.js_type(c.env, value)? != .Text { return "" }
+    c.text(c.method(value, "trim", [])?)?
+}
+
+priv fn other_copy_bool(c: Call, out: u64, key: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.get(c.arg(0), key)?
+    if core.napi.js_type(c.env, value)? == .Bool { c.set(out, key, value)? }
+}
+
+pub fn other_chat_activity(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mode = other_trim(c, "activityRenderMode")?
+    let out = c.arg(1)
+    if mode == "text" {
+        c.set(out, "activityRenderMode", c.string("grouped")?)?
+        if !core.napi.js_is(c.env, c.get(c.arg(0), "chatRenderMode")?, "sorted")? {
+            c.set(out, "keepEarlierReplies", c.boolean(true))?
+        }
+    } else if mode == "collapsed" || mode == "grouped" || mode == "summary" {
+        c.set(out, "activityRenderMode", c.string(mode)?)?
+    }
+    other_copy_bool(c, out, "keepEarlierReplies")?
+    c.undefined()
+}
+
+priv fn other_enum(c: Call, out: u64, key: str, values: Vec<str>) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = other_trim(c, key)?
+    if values.contains(value) { c.set(out, key, c.string(value)?)? }
+}
+
+pub fn other_chat_enums(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    other_enum(c, out, "largeTextPasteBehavior", ["ask", "attach", "inline", "inline-double-paste"])?
+    other_enum(c, out, "documentAttachBehavior", ["ask", "save", "convert"])?
+    other_enum(c, out, "imageExportTarget", ["file", "clipboard", "both"])?
+    other_enum(c, out, "fileEditorKeymap", ["default", "vim"])?
+    out
+}
+
+priv fn other_clamp(c: Call, out: u64, key: str, lo: f64, hi: f64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.get(c.arg(0), key)?
+    if core.napi.js_type(c.env, value)? != .Number { return }
+    let number = core.napi.js_global(c.env, "Number")?
+    if !core.napi.js_is_true(c.env, c.method(number, "isFinite", [value])?)? { return }
+    let rounded = c.method(core.napi.js_global(c.env, "Math")?, "round", [value])?
+    c.set(out, key, c.number(std.num.clamp(core.napi.js_f64(c.env, rounded)?, lo, hi))?)?
+}
+
+pub fn other_typography(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    other_clamp(c, out, "fontSize", 50.0, 200.0)?
+    other_clamp(c, out, "chatFontSize", 50.0, 200.0)?
+    other_clamp(c, out, "chatLineHeight", 75.0, 150.0)?
+    other_clamp(c, out, "terminalFontSize", 9.0, 32.0)?
+    other_clamp(c, out, "editorFontSize", 9.0, 32.0)?
+    out
+}
+
+pub fn other_session_work(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    other_copy_bool(c, out, "sessionWorkEnabled")?
+    other_copy_bool(c, out, "sessionWorkIncludesPinned")?
+    other_copy_bool(c, out, "sessionDoneHintEnabled")?
+    let days = c.get(c.arg(0), "sessionWorkAutoDoneDays")?
+    let number = core.napi.js_global(c.env, "Number")?
+    if core.napi.js_is_true(c.env, c.method(number, "isInteger", [days])?)? {
+        let n = core.napi.js_f64(c.env, days)?
+        if n >= 0.0 && n <= 365.0 { c.set(out, "sessionWorkAutoDoneDays", days)? }
+    }
+    out
+}
+
+priv fn other_default(c: Call, out: u64, key: str, fallback: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.get(c.arg(0), key)?
+    let kind = core.napi.js_type(c.env, value)?
+    c.set(out, key, if kind == .Null || kind == .Undefined { fallback } else { value })?
+}
+
+pub fn other_session_fields(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    other_default(c, out, "sessionWorkIncludesPinned", c.boolean(false))?
+    other_default(c, out, "sessionDoneHintEnabled", c.boolean(true))?
+    other_default(c, out, "sessionWorkAutoDoneDays", c.number(0.0)?)?
+    out
+}
+
+priv fn other_length(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_f64(c.env, c.get(value, "length")?)?.to_u64()
+}
+
+pub fn other_file_query(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    if other_length(c, input)? > 255 || other_length(c, c.method(input, "trim", [])?)? == 0 { return c.null() }
+    let text = c.text(input)?
+    for part in text.split("/") {
+        if part.is_empty() || part == "." || part == ".." { return c.null() }
+        for forbidden in ["\\", "*", "?", "[", "]", ":"] {
+            if part.contains(forbidden) { return c.null() }
+        }
+    }
+    input
+}
+
+pub fn other_notification_switches(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    for event in ["Subtasks", "Completion", "PullRequests", "Error", "SubagentErrors", "Question", "WorkDone", "WaitingOnYou"] {
+        let enabled = event != "SubagentErrors" && event != "WorkDone" && event != "WaitingOnYou"
+        c.set(result, "notifyOn$event", c.boolean(enabled))?
+    }
+    result
+}
+
+priv fn other_invalid_source(c: Call, message: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    let reason = c.object()?
+    c.set(reason, "kind", c.string("invalidSource")?)?
+    c.set(reason, "message", c.string(message)?)?
+    c.set(result, "ok", c.boolean(false))?
+    c.set(result, "error", reason)?
+    result
+}
+
+priv fn other_match(c: Call, value: str, pattern: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let regex = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string(pattern)?])?
+    c.method(regex, "exec", [c.string(value)?])?
+}
+
+priv fn other_strip_git(name: str) -> str {
+    if name.len() < 4 { return name.clone() }
+    let pos = name.len() - 4
+    if std.bytes.eq_ignore_ascii_case(name, pos, name.len(), ".git") { return name[0..pos].clone() }
+    name.clone()
+}
+
+pub fn other_skill_source(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, c.arg(0))? != .Text { return other_invalid_source(c, "Repository source is required")? }
+    let source = c.text(c.method(c.arg(0), "trim", [])?)?
+    let chunks = source.split("#")
+    let branch = if chunks.len() > 1 { (chunks.pop() ?? "").trim() } else { "" }
+    let raw = std.text.join(chunks, "#").trim()
+    if raw.is_empty() { return other_invalid_source(c, "Repository source is required")? }
+    let folder = c.null()
+    if core.napi.js_type(c.env, c.arg(1))? != .Undefined {
+        let subpath = c.get(c.arg(1), "subpath")?
+        if core.napi.js_type(c.env, subpath)? == .Text && core.napi.js_truthy(c.env, subpath)? { folder = subpath }
+    }
+    let host = "github.com"
+    let owner = ""
+    let repo = ""
+    if raw.starts_with("https://") || raw.starts_with("git@") {
+        let ssh = raw.starts_with("git@")
+        let address = if ssh { raw.split("@")[1].split(":") } else { raw.split("/") }
+        host = if ssh { address[0].clone() } else { address[2].clone() }
+        let path = if ssh { (address.get_cloned(1) ?? "").split("/") } else { address.slice(3, address.len()) }
+        let segments = path.filter { part => !part.is_empty() }
+        if segments.len() >= 2 {
+            repo = other_strip_git(other_strip_git(segments[segments.len() - 1]).trim())
+            owner = std.text.join(segments.slice(0, segments.len() - 1), "/").trim()
+        }
+        if owner.is_empty() || repo.is_empty() {
+            let kind = if ssh { "ssh" } else { "https" }
+            return other_invalid_source(c, "Invalid $kind repository URL")?
+        }
+    } else {
+        let matched = other_match(c, raw, r"^([^/\s]+)/([^/\s]+)(?:/(.+))?$")?
+        if !core.napi.js_truthy(c.env, matched)? { return other_invalid_source(c, "Unsupported repository source format")? }
+        owner = c.text(core.napi.js_at(c.env, matched, 1)?)?
+        repo = other_strip_git(c.text(core.napi.js_at(c.env, matched, 2)?)?)
+        if repo.is_empty() { return other_invalid_source(c, "Invalid repository source")? }
+        let tail = core.napi.js_at(c.env, matched, 3)?
+        if !core.napi.js_truthy(c.env, folder)? && core.napi.js_truthy(c.env, tail)? {
+            let trimmed = c.method(tail, "trim", [])?
+            if core.napi.js_truthy(c.env, trimmed)? { folder = trimmed }
+        }
+    }
+    if !branch.is_empty() && !core.napi.js_truthy(c.env, other_match(c, branch, r"^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]+$")?)? {
+        return other_invalid_source(c, "Invalid branch or tag \"$branch\"")?
+    }
+    let result = c.object()?
+    let name = "$owner/$repo"
+    c.set(result, "ok", c.boolean(true))?
+    c.set(result, "host", c.string(host)?)?
+    c.set(result, "cloneUrlSsh", c.string("git@$host:$name.git")?)?
+    c.set(result, "cloneUrlHttps", c.string("https://$host/$name.git")?)?
+    c.set(result, "effectiveSubpath", folder)?
+    c.set(result, "normalizedRepo", c.string(name)?)?
+    c.set(result, "ref", if branch.is_empty() { c.null() } else { c.string(branch)? })?
+    result
+}
+
+priv fn other_stt(c: Call, key: str, limit: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.get(c.arg(0), key)?
+    if core.napi.js_type(c.env, value)? != .Text { return }
+    let field = if key == "sttPrompt" { value } else { c.method(value, "trim", [])? }
+    if other_length(c, field)? <= limit { c.set(c.arg(1), key, field)? }
+}
+
+pub fn other_dictation(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.arg(1)
+    other_copy_bool(c, out, "dictationEnabled")?
+    other_copy_bool(c, out, "dictationAutoSend")?
+    let provider = match other_trim(c, "sttProvider")? {
+        "server" | "openai-compatible" => "openai-compatible",
+        "browser" | "wasm" | "local" => "local",
+        "opencode" => "opencode",
+        _ => ""
+    }
+    if !provider.is_empty() { c.set(out, "sttProvider", c.string(provider)?)? }
+    other_stt(c, "sttServerUrl", 2048)?
+    other_stt(c, "sttModel", 256)?
+    other_stt(c, "sttOpencodeModel", 256)?
+    other_stt(c, "sttEndpointPath", 1024)?
+    other_stt(c, "sttKeyProvider", 256)?
+    other_stt(c, "sttLocalModel", 256)?
+    other_stt(c, "sttLanguage", 64)?
+    other_stt(c, "sttPrompt", 4096)?
+    other_copy_bool(c, out, "sttCorrectTranscript")?
+    c.undefined()
+}
+
+pub fn other_quick_replies(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let source = c.get(c.arg(0), "selectionQuickReplies")?
+    if !core.napi.js_is_array(c.env, source)? { return c.undefined() }
+    let length = core.napi.js_len(c.env, source)?
+    let icons: Vec<str> = ["thumb-up", "question-mark", "check", "lightbulb", "book-open", "bug", "fire", "search", "sparkling"]
+    let replies: Vec<u64> = []
+    for i in 0..length.to_u64() {
+        let entry = core.napi.js_at(c.env, source, i.to_u32())?
+        if core.napi.js_type(c.env, entry)? != .Object || core.napi.js_is_array(c.env, entry)? { continue }
+        let icon = c.get(entry, "icon")?
+        let prompt = c.get(entry, "prompt")?
+        if core.napi.js_type(c.env, icon)? != .Text || !icons.contains(c.text(icon)?) { continue }
+        if core.napi.js_type(c.env, prompt)? != .Text || other_length(c, prompt)? > 1000 { continue }
+        if replies.len() >= 5 { continue }
+        let clean = c.object()?
+        c.set(clean, "icon", icon)?
+        c.set(clean, "prompt", prompt)?
+        replies.push(clean)
+    }
+    if length == 0 || !replies.is_empty() {
+        c.set(c.arg(1), "selectionQuickReplies", core.napi.js_list(c.env, replies)?)?
+    }
+    c.undefined()
+}

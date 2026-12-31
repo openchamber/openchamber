@@ -1,0 +1,157 @@
+namespace server
+
+priv fn selection_listing(reply: std.json.Value) -> bool {
+    let rows = reply.get("data") ?? .Null
+    let cursor = reply.get("cursor") ?? .Null
+    answer_unique(reply) && rows.is_array() && rows.len() > 0 &&
+        (reply.get("partial") ?? .Bool(false)) == .Bool(false) &&
+        (reply.get("complete") ?? .Bool(true)) == .Bool(true) &&
+        (cursor.is_null() || (cursor.is_object() && (cursor.get("next") ?? .Null).is_null())) &&
+        (reply.get("next") ?? .Null).is_null()
+}
+
+priv fn selection_entry(rows: std.json.Value, id: str, provider: str = "") -> Result<std.json.Value,u16> {
+    let found = std.json.Value.Null
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { return .Err(503) }
+        if field_text(row,"id").is_empty() { return .Err(503) }
+        if !provider.is_empty() && field_text(row,"providerID") != provider { continue }
+        if field_text(row,"id") != id { continue }
+        if !found.is_null() { return .Err(503) }
+        found = row.to_owned()
+    }
+    if found.is_null() { return .Err(400) }
+    if (found.get("enabled") ?? .Bool(true)) != .Bool(true) ||
+        (found.get("hidden") ?? .Bool(false)) != .Bool(false) ||
+        (found.get("disabled") ?? .Bool(false)) != .Bool(false) { return .Err(400) }
+    .Ok(move found)
+}
+
+// With `core_defaults` a prompt may omit the agent and model that neither the
+// request nor settings name. Core then picks its own.
+priv fn session_options(root: str, doc: std.json.Value, args: std.json.Value, previous: std.json.Value,
+    models: std.json.Value, agents: std.json.Value, core_defaults: bool = false) -> Result<ControlSelection,u16> {
+    let projects = doc.get("projects") ?? .Null
+    let project = std.json.Value.Null
+    for i in 0..projects.len() {
+        let .Some(row) = projects.at_view(i) else { return .Err(503) }
+        if field_text(row,"path") == root {
+            if !project.is_null() { return .Err(503) }
+            project = row.to_owned()
+        }
+    }
+    if project.is_null() { return .Err(503) }
+    let prompt = !field_text(args,"prompt").is_empty()
+    let requested = field_text(args,"model")
+    let variant = field_text(args,"variant")
+    let agent = field_text(args,"agent")
+    let named = !agent.is_empty()
+    let bound = std.json.Value.Null
+    if prompt && !named {
+        agent = field_text(previous,"agent")
+        if agent.is_empty() { agent = field_text(project,"defaultAgent").trim() }
+        if agent.is_empty() { agent = field_text(doc,"defaultAgent").trim() }
+        if agent.is_empty() && !core_defaults { return .Err(503) }
+    }
+    if !agent.is_empty() {
+        let row = match selection_entry(agents,agent) {
+            .Err(status) => return .Err(if named { status } else { 503 }),
+            .Ok(item) => item.clone(),
+        }
+        if !safe_id(agent) || field_text(row,"mode") != "primary" { return .Err(if named { 400 } else { 503 }) }
+        bound = row.get("model") ?? .Null
+    }
+    // Empty sessions can store a model but cannot switch agents.
+    if !prompt && requested.is_empty() && variant.is_empty() {
+        return .Ok(ControlSelection { provider:"", model:"", agent:"" })
+    }
+    let model = model_ref(requested,"","request")
+    let reused = requested.is_empty() && !previous.is_null()
+    if reused {
+        let prior = previous.get("model") ?? .Null
+        model.provider = field_text(prior,"providerID")
+        model.id = field_text(prior,"id")
+        if variant.is_empty() {
+            let raw = prior.get("variant") ?? .Null
+            if !raw.is_null() && !raw.is_str() { return .Err(503) }
+            variant = field_text(prior,"variant")
+        }
+    } else if requested.is_empty() {
+        let defaults = if field_text(project,"defaultModel").trim().is_empty() { doc.clone() } else { project.clone() }
+        if named && !bound.is_null() {
+            model.provider = field_text(bound,"providerID")
+            model.id = field_text(bound,"id")
+            if variant.is_empty() { variant = field_text(bound,"variant") }
+        } else {
+            model = model_ref(field_text(defaults,"defaultModel"),"","settings")
+            if variant.is_empty() { variant = field_text(defaults,"defaultVariant").trim() }
+        }
+    }
+    if core_defaults && requested.is_empty() && variant.is_empty() && !reused &&
+        (model.id.is_empty() || (model.provider == "openchamber" && model.id == "auto")) {
+        return .Ok(ControlSelection { provider:"", model:"", agent })
+    }
+    let invalid: u16 = if requested.is_empty() { 503 } else { 400 }
+    if !safe_id(model.provider) || model.provider == "openchamber" || model.id.is_empty() || model.id.len() > 256 {
+        return .Err(invalid)
+    }
+    for part in model.id.split(".") {
+        if !safe_id(part) { return .Err(invalid) }
+    }
+    let found = match selection_entry(models,model.id,model.provider) {
+        .Ok(row) => row.clone(),
+        .Err(status) => return .Err(if requested.is_empty() { 503 } else { status }),
+    }
+    if !model_usable(found) { return .Err(invalid) }
+    let explicit = named || !requested.is_empty() || !field_text(args,"variant").is_empty()
+    if !explicit && !core_defaults && !variant.is_empty() { return .Err(503) }
+    if explicit && prompt && !reused && variant.is_empty() {
+        let ref = "${model.provider}/${model.id}"
+        if field_text(bound,"providerID") == model.provider && field_text(bound,"id") == model.id {
+            variant = field_text(bound,"variant")
+        }
+        let project_match = field_text(project,"defaultModel").trim() == ref
+        let remembered = doc.get("lastUsedEfforts") ?? .Null
+        let remember = field_text(remembered,ref)
+        if variant.is_empty() && project_match {
+            variant = field_text(project,"defaultVariant").trim()
+            if variant.is_empty() { variant = remember.clone() }
+        }
+        if variant.is_empty() && field_text(doc,"defaultModel").trim() == ref {
+            variant = field_text(doc,"defaultVariant").trim()
+        }
+        if variant.is_empty() && !project_match { variant = remember.clone() }
+    }
+    if !variant.is_empty() {
+        if !safe_id(variant) { return .Err(400) }
+        if selection_entry(found.get("variants") ?? .Null,variant) is .Err(status) {
+            return .Err(if field_text(args,"variant").is_empty() { 503 } else { status })
+        }
+    }
+    .Ok(ControlSelection { provider: model.provider.clone(), model: model.id.clone(), variant,
+        agent: if prompt { agent.clone() } else { "" } })
+}
+
+priv struct SelectionCatalog {
+    priv models: std.json.Value,
+    priv agents: std.json.Value,
+}
+
+// Core answers with empty lists until its plugins finish loading, so .None
+// means "not ready yet" and says nothing about the requested names.
+priv fn selection_catalog(config: Access) -> Option<SelectionCatalog>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    if !selection_listing(dispatch_get(config,"/api/plugin")?) { return .None }
+    let models = dispatch_get(config,"/api/model")?
+    if !selection_listing(models) { return .None }
+    let agents = dispatch_get(config,"/api/agent")?
+    if !selection_listing(agents) { return .None }
+    .Some(SelectionCatalog { models:models.get("data") ?? .Null, agents:agents.get("data") ?? .Null })
+}
+
+priv fn managed_selection(config: Access, doc: std.json.Value, args: std.json.Value, previous: std.json.Value)
+    -> Result<ControlSelection,u16>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let .Some(catalog) = selection_catalog(config) else { return .Err(503) }
+    session_options(config.root,doc,args,previous,catalog.models,catalog.agents)
+}

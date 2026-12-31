@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
+import { readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+export async function checkCli(root, version, env) {
+  const cwd = env.OPENCHAMBER_LOCAL_DIRECTORY;
+  const profile = env.OPENCHAMBER_LOCAL_PROFILE ?? env.OPENCHAMBER_DATA_DIR;
+  const windows = process.platform === 'win32';
+  const exe = join(root, windows ? 'bin/openchamber.exe' : 'bin/openchamber');
+  const { OPENCHAMBER_LOCAL_UI_PASSWORD: _, ...local } = env;
+  function cli(...args) {
+    const output = execFileSync(exe, [...args, '--json'],
+      { cwd, env: { ...local, PATH: '' }, encoding: 'utf8', timeout: windows ? 90000 : 45000 });
+    assert.ok(!output.includes(env.OPENCHAMBER_LOCAL_TOKEN));
+    return JSON.parse(output);
+  }
+  if (!windows) assert.ok(readFileSync(exe).equals(readFileSync(join(root, 'bin/openchamber-native'))));
+  const info = (...args) => execFileSync(exe, args, {
+    cwd, env: { PATH: '' }, encoding: 'utf8',
+  }).trim();
+  assert.equal(info('--version'), version);
+  assert.deepEqual(JSON.parse(info('-v', '--json')), { version });
+  assert.match(info('--help'), /--ui-password/);
+  const { pid, port } = cli('start');
+  try {
+    if (process.platform === 'darwin') {
+      const images = execFileSync('/usr/sbin/lsof', ['-anP', '-p', String(pid), '-d', 'txt', '-Fn'], { encoding: 'utf8' });
+      assert.ok(images.split('\n').includes(`n${join(root, 'libexec/server')}`));
+    } else if (windows) {
+      const path = execFileSync('pwsh.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${pid}).Path`],
+        { encoding: 'utf8', timeout: 15000 }).trim();
+      assert.equal(realpathSync(path), join(realpathSync(join(root, 'bin')), '../libexec/server.exe'));
+    } else assert.equal(realpathSync(`/proc/${pid}/exe`), join(root, 'libexec/server'));
+    assert.deepEqual(cli('status').instances.map(item => [item.port, item.pid]), [[port, pid]]);
+    assert.equal(cli('logs', '--no-follow').entries.length, 1);
+    assert.ok(Array.isArray(cli('projects').projects));
+    assert.equal(cli('restart').restartedCount, 1);
+    const [next] = cli('status').instances;
+    assert.ok(next.port === port && next.pid !== pid);
+  } finally {
+    assert.equal(cli('stop').stoppedCount, 1);
+  }
+  assert.equal(cli('status').state, 'stopped');
+  console.log('Native CLI: start, status, logs, projects, restart and stop with an empty caller PATH');
+  const passwordFile = join(cwd, 'ui-password');
+  for (const fromFile of [false, true]) {
+    let password = randomBytes(32).toString('hex');
+    if (fromFile) {
+      writeFileSync(passwordFile, password, { mode: 0o600 });
+      local.OPENCHAMBER_UI_PASSWORD_FILE = 'ui-password';
+    }
+    const started = fromFile ? cli('start') : cli('start', '--ui-password', password);
+    delete local.OPENCHAMBER_UI_PASSWORD_FILE;
+    try {
+      const state = readFileSync(windows
+        ? join(env.LOCALAPPDATA, 'OpenChamber/cli', createHash('sha256').update(profile.toLowerCase()).digest('hex'))
+        : join(profile, `.cli-${started.port}.state`));
+      assert.equal(state.includes(password), false);
+      if (fromFile) {
+        if (!windows) assert.ok(state.includes(passwordFile));
+        unlinkSync(passwordFile);
+        const failed = spawnSync(exe, ['restart', '--json'], { cwd, env: local, encoding: 'utf8', timeout: 45000 });
+        assert.equal(failed.status, 1);
+        assert.equal(cli('status').instances[0].pid, started.pid);
+        password = randomBytes(32).toString('hex');
+        writeFileSync(passwordFile, password, { mode: 0o600 });
+      }
+      assert.equal(cli('restart').restartedCount, 1);
+      const [next] = cli('status').instances;
+      assert.ok(next.passwordProtected && next.pid !== started.pid && next.port === started.port);
+      const origin = `http://127.0.0.1:${next.port}`;
+      const login = await fetch(`${origin}/auth/session`, {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
+        headers: { origin, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' },
+        body: JSON.stringify({ password }),
+      });
+      await login.body?.cancel();
+      assert.equal(login.status, 200);
+      assert.ok(login.headers.get('set-cookie')?.startsWith(`oc_ui_session_${next.port}=`));
+    } finally {
+      assert.equal(cli('stop').stoppedCount, 1);
+    }
+  }
+  console.log('Protected CLI restart: password retained, missing file refused before stop, replacement file accepted');
+}

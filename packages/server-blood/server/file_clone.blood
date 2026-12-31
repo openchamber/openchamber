@@ -1,0 +1,180 @@
+namespace server
+
+priv shareable extern service FileClone {
+    fn checkout(root: std.ffi.CStr, dev: u64, inode: u64, source: std.ffi.CStr, destination: std.ffi.CStr,
+        approved: std.ffi.CStr, name: std.ffi.CStr, email: std.ffi.CStr, global: i32,
+        mode: std.ffi.CStr, user: std.ffi.CStr, secret: std.ffi.CStr, operation: std.ffi.CStr) -> i64 = "oc_file_clone"
+}
+
+// Only an instance stored by a built-in provider can approve a private
+// HTTP origin. The transport also checks the resolved addresses before dialing.
+priv fn clone_http_origin(config: Access, source: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    if !source.starts_with("http://") { return "" }
+    let origin = "http://${std.text.ascii_lower_str(source.split("/")[2])}"
+    if origin.ends_with(":80") { origin = origin[0..origin.len()-3].clone() }
+    let file = "source-control-auth.json"
+    if !repo_missing("${config.profile.path}/$file.lock") { return "" }
+    let raw = card_raw(config,file) ?? return ""
+    for provider in ["gitlab","gitea","forgejo","gerrit"] {
+        if si_open(raw,provider,origin).is_some() { return origin }
+    }
+    ""
+}
+
+priv fn clone_author(config: Access, id: str) -> Option<(str,str)> needs { std.sys.Fs, std.os.Libc } {
+    if id.is_empty() || id == "global" { return .Some(("","")) }
+    let file = agent_file("${config.profile.path}/git-identities.json")?
+    let raw = file.raw?
+    if ocskills.identities(.Some(raw.clone())).is_none() { return .None }
+    let doc = std.json.Value.parse(raw) ?? return .None
+    if !answer_unique(doc) { return .None }
+    let profiles = doc.get("profiles") ?? return .None
+    for i in 0..profiles.len() {
+        let row = profiles.at(i) ?? return .None
+        if field_text(row,"id") == id { return .Some((field_text(row,"userName"),field_text(row,"userEmail"))) }
+    }
+    .None
+}
+
+priv fn clone_location(root: str, path: str) -> bool {
+    let prefix = if root.ends_with("/") { root.clone() } else { "$root/" }
+    if !path.starts_with(prefix) || !ocdirlock.absolute(path) { return false }
+    for part in path[prefix.len()..].clone().split("/") {
+        if part.is_empty() || part.eq_ignore_ascii_case(".git") { return false }
+    }
+    true
+}
+
+priv fn clone_endpoint(url: str) -> bool {
+    if url.len() > 4096 || url.contains("?") || url.contains("#") || url.contains("\\") { return false }
+    for c in url.chars() {
+        if c <= 32 || c == 127 { return false }
+    }
+    if !url.contains("://") { return stored_git_scp(url) && !url.ends_with("/") }
+    let parts = url.split("/")
+    if parts.len() < 4 || !(parts[0] == "https:" || parts[0] == "ssh:" || parts[0] == "http:") { return false }
+    let login = parts[2].split("@")
+    if login.len() > 2 { return false }
+    if login.len() == 2 {
+        if parts[0] == "http:" || login[0].is_empty() || login[0].starts_with("-") { return false }
+        for c in login[0].chars() {
+            if !(stored_git_alnum(c) || c == '.' || c == '-' || c == '_') { return false }
+        }
+    }
+    let host = login[login.len()-1]
+    let parsed = http.parse_url("https://$host/") ?? return false
+    if parsed.host.is_empty() { return false }
+    let path = ""
+    std.enc.push_percent_decode(mut path,std.text.join(parts.slice(3,parts.len()),"/")) ?? return false
+    for c in path.chars() {
+        if c < 32 || c == 127 || c == '\\' { return false }
+    }
+    for part in path.split("/") {
+        if part.is_empty() || part == "." || part == ".." { return false }
+    }
+    true
+}
+
+priv fn file_clone(req: http.Request, root: ocfiles.Root, home: str, config: Access) -> http.Response
+    needs { FileClone, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Env, http.Client } {
+    let .Some(query) = parameters(req) else { return problem(400, "Invalid query") }
+    for (key, value) in query {
+        if key != "directory" { return problem(400, "Invalid query") }
+        if value != root.path { return problem(403, "Directory not authorized") }
+    }
+    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+    if !body.is_object() || !answer_unique(body) { return problem(400, "Invalid JSON") }
+    if (body.get("unverifiedConfirmed") ?? .Null) != .Bool(true) {
+        return json(409, r#"{"code":"GIT_NETWORK_OPERATION_REQUIRED","error":"Use a planned clone with explicit transport selection, or explicitly confirm unverified System Git."}"#)
+    }
+    let id = field_text(body,"gitIdentityId").trim()
+    let _ = clone_author(config,id) ?? return problem(400, "Selected Git identity is unavailable")
+    let remote = field_text(body,"remoteUrl").trim()
+    let source = if remote.starts_with("file:///") {
+        wire_path(if std.os.target() is .Windows { remote[8..].clone() } else { remote[7..].clone() })
+    } else { wire_path(remote) }
+    let local = path_rooted(source)
+    if source.is_empty() { return problem(400, "Repository URL is required") }
+    if !local && !clone_endpoint(source) { return problem(400, "Repository URL is invalid") }
+    let destination = wire_path(file_path(field_text(body,"destinationPath"), home))
+    if destination.is_empty() { return problem(400, "Destination path is required") }
+    if !local {
+        let trailing = destination.ends_with("/") || destination.ends_with("\\")
+        if trailing && destination != path_top(destination) { destination = destination[0..destination.len()-1].clone() }
+        if trailing || destination == root.path || !(ocfiles.canonical_directory(root.path,destination) ?? "").is_empty() {
+            let parts = source.replace(":","/").split("/")
+            let name = parts[parts.len()-1].clone()
+            if name.ends_with(".git") { name = name[0..name.len()-4].clone() }
+            if name.is_empty() || name == "." || name == ".." { return problem(400, "Could not infer repository directory name from URL") }
+            destination = std.path.join(destination,name)
+        }
+    }
+    if (local && !clone_location(root.path, source)) || !clone_location(root.path, destination) {
+        return problem(403, "Directory not authorized")
+    }
+    let transfer: Option<CloneApproval> = .None
+    if body.get_view("projectTransfer") is .Some(request) {
+        if !local || !owner_request(req, config) || req.header("cookie").is_some() { return problem(403, "Owner confirmation required") }
+        let approval = clone_approval(config, source, request) ?? return problem(403, "Project transfer not authorized")
+        transfer = .Some(move approval)
+    }
+    let plan = CloneRequest { source: clone_source(source,.Null), destination: destination.clone(), identity: id }
+    let key = clone_id() ?? return problem(500,"Failed to plan clone")
+    let status = clone_stage(config,root,plan,CloneCredentials {},key)
+    if status == 200 || status == 201 {
+        let results: Vec<ocgitnet.Hydrated> = if status == 201 && root.current() { [] } else { clone_setup(config,root,plan,key) }
+        if !ocgitnet.hydration_error(results).is_empty() {
+            clone_retained(config,root,plan,key,results)
+            return json(200,"{\"success\":false,\"state\":\"partial\",\"setupRequired\":true,\"path\":${std.json.encode(destination)},\"operationId\":${std.json.encode(key)},\"error\":\"Checkout retained. Open Git setup to finish; do not clone again.\"}")
+        }
+        if transfer is .Some(approval) && (!root.current() || !clone_record(config, destination, approval)) {
+            return problem(409, "The local clone was created but could not be confirmed for project transfer")
+        }
+    }
+    if status == 501 && std.os.target() is .MacOs { return problem(501, "This volume does not support directory access by file ID for local clone") }
+    match status {
+        200 | 201 => json(200, "{\"success\":true,\"path\":${std.json.encode(destination)},\"output\":\"\"}"),
+        400 => problem(400, "Repository URL is invalid"),
+        422 => problem(400, "Selected Git identity is unavailable"),
+        409 => problem(409, "Destination path already exists"),
+        403 => problem(403, "Directory not authorized"),
+        _ => problem(500, "Failed to clone repository"),
+    }
+}
+
+priv fn clone_checkout(config: Access, root: ocfiles.Root, plan: CloneRequest, auth: CloneCredentials, key: str) -> i64
+    needs { FileClone, std.sys.Fs, std.os.Libc } {
+    let status = clone_stage(config,root,plan,auth,key)
+    if status == 201 { 200 } else { status }
+}
+
+// 201 means the Windows writer verified a plain index before publication.
+priv fn clone_stage(config: Access, root: ocfiles.Root, plan: CloneRequest, auth: CloneCredentials, key: str) -> i64
+    needs { FileClone, std.sys.Fs, std.os.Libc } {
+    let (author,mail) = clone_author(config,plan.identity) ?? return 422
+    provide { std.mem.Arena } {
+        let base = std.ffi.CStr.from_str(root.path) ?? return 403
+        let from = std.ffi.CStr.from_str(plan.source) ?? return 400
+        let into = std.ffi.CStr.from_str(plan.destination) ?? return 400
+        let approved = std.ffi.CStr.from_str(clone_http_origin(config,plan.source)) ?? return 400
+        let name = std.ffi.CStr.from_str(author) ?? return 400
+        let email = std.ffi.CStr.from_str(mail) ?? return 400
+        let mode = std.ffi.CStr.from_str(auth.mode) ?? return 400
+        let user = std.ffi.CStr.from_str(auth.user) ?? return 400
+        let secret = std.ffi.CStr.from_str(auth.secret) ?? return 400
+        let operation = std.ffi.CStr.from_str(key) ?? return 400
+        return FileClone.checkout(base, root.dev, root.inode, from, into, approved, name, email,
+            if plan.identity == "global" { 1 } else { 0 }, mode, user, secret, operation)
+    }
+}
+
+priv fn clone_setup(config: Access, root: ocfiles.Root, plan: CloneRequest, key: str) -> Vec<ocgitnet.Hydrated>
+    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Env, http.Client } {
+    if !root.current() { return [ocgitnet.Hydrated { kind: "lfs", path: ".", code: "INVALID_REQUEST" }] }
+    // Cloning an empty remote leaves an unborn HEAD and no checkout.
+    let destination = plan.destination
+    if sb_command(destination,"/usr/bin/git",["rev-parse","--verify","--quiet","HEAD"],true) == .Some("") &&
+        sb_command(destination,"/usr/bin/git",["rev-list","--all","--max-count=1"]) == .Some("") { return [] }
+    let endpoint = if path_rooted(plan.source) { "" } else { plan.source.clone() }
+    checkout_hydrate(config,destination,"origin",endpoint,"",[],key)
+}

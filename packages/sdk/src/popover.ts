@@ -1,4 +1,4 @@
-import type { JsonValue } from './contract.ts';
+import type { GuestBlockCall, JsonValue } from './contract.ts';
 
 export const GUEST_POPOVER_ID = /^[A-Za-z0-9_-]{1,80}$/;
 export const GUEST_POPOVER_COORDINATE_MAX = 100_000;
@@ -63,4 +63,23 @@ export const isGuestPopoverRequest = (request: GuestPopoverRequest): boolean => 
   } catch {
     return false;
   }
+};
+
+type ClosableFrame = {
+  surface?: string;
+  popover?: { id: string } | undefined;
+  block?: Pick<GuestBlockCall, 'name' | 'placement'> | undefined;
+} | null;
+
+export const guestPopoverBlockName = (ready: ClosableFrame): string | null => (
+  ready?.surface === 'block' && ready.block?.placement === 'popover' ? ready.block.name : null
+);
+
+export const guestPopoverEscapeHandler = (ready: () => ClosableFrame, close: (id: string) => void) => (event: Event): void => {
+  if (!('key' in event) || event.key !== 'Escape') return;
+  const frame = ready();
+  const id = frame?.surface === 'popover' ? frame.popover?.id : guestPopoverBlockName(frame);
+  if (!id) return;
+  event.preventDefault();
+  close(id);
 };

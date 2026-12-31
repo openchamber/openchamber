@@ -1,0 +1,747 @@
+namespace core
+
+// The state object belongs to one runtime. Callbacks may re-enter it, so every
+// transition reads the collections again instead of keeping values across calls.
+priv fn sst_map(c: Call, name: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.get(c.arg(0), name)?
+}
+
+priv fn sst_read(c: Call, name: str, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(sst_map(c, name)?, "get", [id])?
+}
+
+priv fn sst_has(c: Call, name: str, id: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    folder_has(c, sst_map(c, name)?, id)?
+}
+
+priv fn sst_write(c: Call, name: str, id: u64, value: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(sst_map(c, name)?, "set", [id, value])?
+}
+
+priv fn sst_drop(c: Call, name: str, id: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.method(sst_map(c, name)?, "delete", [id])?)?
+}
+
+priv fn sst_clear(c: Call, name: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(sst_map(c, name)?, "clear", [])?
+}
+
+priv fn sst_list(c: Call, source: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    folder_rows(c, c.method(core.napi.js_global(c.env, "Array")?, "from", [source])?)?
+}
+
+priv fn sst_keys(c: Call, map: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    sst_list(c, c.method(map, "keys", [])?)?
+}
+
+// Session ids stay JavaScript values, so a key keeps every UTF-16 unit.
+priv fn sst_put(c: Call, obj: u64, key: u64, value: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_ok(c.env, core.napi.Napi.set(c.env, obj, key, value))?
+}
+
+priv fn sst_pair(c: Call, pair: u64) -> (u64, u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    (core.napi.js_at(c.env, pair, 0)?, core.napi.js_at(c.env, pair, 1)?)
+}
+
+priv fn sst_new(c: Call, kind: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_new(c.env, core.napi.js_global(c.env, kind)?, [])?
+}
+
+priv fn sst_now(c: Call) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_f64(c.env, c.method(core.napi.js_global(c.env, "Date")?, "now", [])?)?
+}
+
+priv fn sst_time(c: Call, value: u64, fallback: f64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? is .Number { return core.napi.js_f64(c.env, value)? }
+    fallback
+}
+
+priv fn sst_id(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? is .Text { return c.method(value, "trim", [])? }
+    c.string("")?
+}
+
+priv fn sst_notify(c: Call) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let changed = sst_map(c, "onWorkChanged")?
+    if !missing_value(c, changed)? { let _ = c.call(changed, c.undefined(), [])? }
+}
+
+priv fn sst_emit(c: Call, kind: str, properties: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let broadcast = sst_map(c, "broadcastEvent")?
+    if missing_value(c, broadcast)? { return }
+    let event = c.object()?
+    c.set(event, "type", c.string(kind)?)?
+    c.set(event, "properties", properties)?
+    let _ = c.call(broadcast, c.undefined(), [event])?
+}
+
+priv fn sst_working(c: Call, status: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is(c.env, status, "busy")? || core.napi.js_is(c.env, status, "retry")?
+}
+
+priv fn sst_stop_timer(c: Call, timer: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if missing_value(c, timer)? { return }
+    let _ = c.call(core.napi.js_global(c.env, "clearTimeout")?, c.undefined(), [timer])?
+}
+
+// Waiting requests
+
+priv fn sst_note(c: Call, session: u64, request: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let changes = sst_map(c, "changes")?
+    if missing_value(c, changes)? { return }
+    let ids = c.method(changes, "get", [session])?
+    if !missing_value(c, ids)? { let _ = c.method(ids, "add", [request])? }
+}
+
+priv fn sst_requests(c: Call, session: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let held = sst_read(c, "pending", session)?
+    if !missing_value(c, held)? { return held }
+    let entry = c.object()?
+    for kind in ["permissions", "forms", "pages"] { c.set(entry, kind, sst_new(c, "Map")?)? }
+    sst_write(c, "pending", session, entry)?
+    if !sst_has(c, "isolated", session)? { sst_notify(c)? }
+    entry
+}
+
+priv fn sst_settle(c: Call, kind: str, session: u64, request: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if kind != "pages" { sst_note(c, session, request)? }
+    let entry = sst_read(c, "pending", session)?
+    if missing_value(c, entry)? { return }
+    let rows = c.get(entry, kind)?
+    if event_text(c, request)? {
+        let _ = sst_drop(c, "asked", request)?
+        let _ = c.method(rows, "delete", [request])?
+    } else {
+        for id in sst_keys(c, rows)? { let _ = sst_drop(c, "asked", id)? }
+        let _ = c.method(rows, "clear", [])?
+    }
+    for name in ["permissions", "forms", "pages"] {
+        if delta_count(c, c.get(entry, name)?, "size")? != 0.0 { return }
+    }
+    let _ = sst_drop(c, "pending", session)?
+    if !sst_has(c, "isolated", session)? { sst_notify(c)? }
+}
+
+priv fn sst_forget(c: Call, session: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = sst_read(c, "pending", session)?
+    if missing_value(c, entry)? { return }
+    for kind in ["permissions", "forms"] {
+        for id in sst_keys(c, c.get(entry, kind)?)? { let _ = sst_drop(c, "asked", id)? }
+    }
+    let _ = sst_drop(c, "pending", session)?
+}
+
+priv fn sst_ask(c: Call, kind: str, session: u64, request: u64, value: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !event_text(c, session)? || !event_text(c, request)? { return }
+    sst_note(c, session, request)?
+    let _ = c.method(c.get(sst_requests(c, session)?, kind)?, "set", [request, value])?
+    sst_write(c, "asked", request, c.number(sst_now(c)?)?)?
+}
+
+// Activity and status
+
+priv fn sst_phase(c: Call, session: u64, phase: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, session)? { return false }
+    let current = event_field(c, sst_read(c, "phases", session)?, "phase")?
+    if core.napi.js_is(c.env, current, phase)? { return false }
+    let was = core.napi.js_is(c.env, current, "busy")?
+    if phase == "cooldown" && !was { return false }
+    let timer = sst_read(c, "cooldowns", session)?
+    if !missing_value(c, timer)? {
+        sst_stop_timer(c, timer)?
+        let _ = sst_drop(c, "cooldowns", session)?
+    }
+    if was != (phase == "busy") {
+        let _ = c.method(sst_map(c, "active")?, if was { "delete" } else { "add" }, [session])?
+        sst_notify(c)?
+    }
+    let name = c.string(phase)?
+    let row = c.object()?
+    c.set(row, "phase", name)?
+    c.set(row, "updatedAt", c.number(sst_now(c)?)?)?
+    sst_write(c, "phases", session, row)?
+    if phase == "cooldown" {
+        sst_write(c, "cooldowns", session, c.call(sst_map(c, "cool")?, c.undefined(), [session])?)?
+    }
+    let properties = c.object()?
+    c.set(properties, "sessionId", session)?
+    c.set(properties, "phase", name)?
+    sst_emit(c, "openchamber:session-activity", properties)?
+    true
+}
+
+pub fn sst_cooled(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let session = c.arg(1)
+    if core.napi.js_is(c.env, event_field(c, sst_read(c, "phases", session)?, "phase")?, "cooldown")? {
+        let _ = sst_phase(c, session, "idle")?
+    } else { let _ = sst_drop(c, "cooldowns", session)? }
+    c.undefined()
+}
+
+priv fn sst_cancel_resume(c: Call, session: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let check = sst_read(c, "timers", session)?
+    if missing_value(c, check)? { return }
+    sst_stop_timer(c, c.get(check, "timer")?)?
+    let _ = sst_drop(c, "timers", session)?
+}
+
+priv fn sst_running(c: Call, session: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    work_on(c, sst_read(c, "starts", session)?, "running")?
+}
+
+priv fn sst_turn(c: Call, session: u64, started: u64, running: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.object()?
+    c.set(row, "startedAt", started)?
+    c.set(row, "running", c.boolean(running))?
+    sst_write(c, "starts", session, row)?
+}
+
+priv fn sst_end_turn(c: Call, session: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if sst_running(c, session)? { sst_turn(c, session, c.get(sst_read(c, "starts", session)?, "startedAt")?, false)? }
+    let _ = sst_drop(c, "reads", session)?
+}
+
+priv fn sst_status(c: Call, session: u64, state: u64, at: f64, started: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let properties = c.object()?
+    c.set(properties, "sessionID", session)?
+    c.set(properties, "status", c.get(state, "status")?)?
+    c.set(properties, "timestamp", c.number(at)?)?
+    c.set(properties, "metadata", c.get(state, "metadata")?)?
+    c.set(properties, "turnStartedAt", started)?
+    sst_emit(c, "openchamber:session-status", properties)?
+}
+
+priv fn sst_started(c: Call, session: u64, status: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if sst_working(c, status)? && !sst_running(c, session)? { return c.undefined() }
+    event_field(c, sst_read(c, "starts", session)?, "startedAt")?
+}
+
+priv fn sst_read_back(c: Call, session: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let read = sst_map(c, "readTurn")?
+    if missing_value(c, read)? || sst_has(c, "reads", session)? { return }
+    let token = c.object()?
+    sst_write(c, "reads", session, token)?
+    let _ = c.call(read, c.undefined(), [session, token])?
+}
+
+pub fn sst_turn_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let session = c.arg(1)
+    let started = c.arg(3)
+    if !core.napi.js_same(c.env, sst_read(c, "reads", session)?, c.arg(2))? { return c.undefined() }
+    let finite = c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [started])?
+    if !core.napi.js_is_true(c.env, finite)? || sst_running(c, session)? { return c.undefined() }
+    let state = sst_read(c, "states", session)?
+    if !sst_working(c, event_field(c, state, "status")?)? { return c.undefined() }
+    sst_turn(c, session, started, true)?
+    sst_status(c, session, state, sst_now(c)?, started)?
+    c.undefined()
+}
+
+priv fn sst_update(c: Call, session: u64, status: u64, metadata: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, session)? { return }
+    let now = sst_now(c)?
+    let time = c.number(now)?
+    let existing = sst_read(c, "states", session)?
+    let known = !missing_value(c, existing)?
+    let same = known && core.napi.js_same(c.env, c.get(existing, "status")?, status)?
+    let restarted = core.napi.js_is(c.env, c.get(metadata, "reason")?, "opencode-restart")?
+    if same && !restarted && delta_count(c, existing, "lastUpdateAt")? > now - 5000.0 {
+        c.set(existing, "lastEventAt", time)?
+        return
+    }
+    let state = c.object()?
+    c.set(state, "status", status)?
+    c.set(state, "lastUpdateAt", time)?
+    c.set(state, "lastEventAt", time)?
+    c.set(state, "metadata", folder_object(c, "assign", [c.object()?, event_field(c, existing, "metadata")?, metadata])?)?
+    sst_write(c, "states", session, state)?
+    let working = sst_working(c, status)?
+    if working { sst_cancel_resume(c, session)? }
+    if !same || restarted {
+        sst_status(c, session, state, now, if working { sst_started(c, session, status)? } else { c.undefined() })?
+    }
+    if working { let _ = sst_phase(c, session, "busy")? }
+    else if !core.napi.js_is(c.env, event_field(c, sst_read(c, "phases", session)?, "phase")?, "cooldown")? {
+        let _ = sst_phase(c, session, "idle")?
+    }
+}
+
+priv fn sst_finish(c: Call, session: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    sst_end_turn(c, session)?
+    let _ = sst_phase(c, session, "cooldown")?
+    sst_settle(c, "permissions", session, c.string("")?)?
+}
+
+// Live events
+
+priv fn sst_delete(c: Call, properties: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let session = sst_id(c, event_field(c, properties, "sessionID")?)?
+    if !event_text(c, session)? { session = sst_id(c, event_field(c, event_field(c, properties, "info")?, "id")?)? }
+    if !event_text(c, session)? { return }
+    sst_write(c, "deleted", session, c.number(sst_now(c)?)?)?
+    sst_cancel_resume(c, session)?
+    for name in ["resumes", "messages"] { let _ = sst_drop(c, name, session)? }
+    if sst_has(c, "active", session)? { let _ = sst_phase(c, session, "idle")? }
+    for name in ["states", "isolated"] { let _ = sst_drop(c, name, session)? }
+    sst_forget(c, session)?
+    for name in ["starts", "reads"] { let _ = sst_drop(c, name, session)? }
+    sst_notify(c)?
+}
+
+priv fn sst_count(c: Call, row: u64, key: str) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = sst_time(c, event_field(c, row, key)?, 0.0)?
+    if value > 0.0 && value - value == 0.0 { value } else { 0.0 }
+}
+
+priv fn sst_tokens(c: Call, tokens: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let total = sst_count(c, tokens, "total")?
+    if total > 0.0 { return total }
+    for key in ["input", "output", "reasoning"] { total += sst_count(c, tokens, key)? }
+    let cache = event_field(c, tokens, "cache")?
+    for key in ["read", "write"] { total += sst_count(c, cache, key)? }
+    total
+}
+
+priv fn sst_context(c: Call, session: u64, state: str, tokens: f64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let reading = c.object()?
+    c.set(reading, "state", c.string(state)?)?
+    if state == "measured" { c.set(reading, "tokens", c.number(tokens)?)? }
+    let _ = sst_drop(c, "contexts", session)?
+    sst_write(c, "contexts", session, reading)?
+    let readings = sst_map(c, "contexts")?
+    if delta_count(c, readings, "size")? > 2000.0 {
+        let oldest = c.get(c.method(c.method(readings, "keys", [])?, "next", [])?, "value")?
+        let _ = sst_drop(c, "contexts", oldest)?
+    }
+}
+
+priv fn sst_message(c: Call, info: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let session = sst_id(c, event_field(c, info, "sessionID")?)?
+    if !event_text(c, session)? { return }
+    let role = event_field(c, info, "role")?
+    if core.napi.js_is(c.env, role, "assistant")? {
+        let tokens = sst_tokens(c, c.get(info, "tokens")?)?
+        if tokens > 0.0 { sst_context(c, session, "measured", tokens)? }
+    }
+    if !core.napi.js_is(c.env, role, "user")? { return }
+    let message = sst_id(c, c.get(info, "id")?)?
+    if !event_text(c, message)? || core.napi.js_same(c.env, sst_read(c, "messages", session)?, message)? { return }
+    sst_write(c, "messages", session, message)?
+    sst_cancel_resume(c, session)?
+    let _ = sst_drop(c, "resumes", session)?
+}
+
+priv fn sst_live(c: Call, update: u64, space: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if missing_value(c, update)? { return }
+    let session = c.get(update, "sessionId")?
+    let status = c.get(update, "type")?
+    if core.napi.js_truthy(c.env, space)? { sst_write(c, "isolated", session, space)? }
+    let working = sst_working(c, status)?
+    if working {
+        let started = c.get(update, "turnStartedAt")?
+        if !missing_value(c, started)? {
+            sst_turn(c, session, started, true)?
+            let _ = sst_drop(c, "reads", session)?
+        }
+        let _ = sst_phase(c, session, "busy")?
+    } else if core.napi.js_is(c.env, status, "idle")? { sst_finish(c, session)? }
+    sst_update(c, session, status, draft_pick(c, update, ["attempt", "message", "next"])?)?
+    if working && !sst_running(c, session)? { sst_read_back(c, session)? }
+}
+
+pub fn sst_event(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(1)
+    let space = c.arg(2)
+    let properties = event_field(c, input, "properties")?
+    if core.napi.js_truthy(c.env, space)? {
+        for row in [properties, event_field(c, properties, "info")?, event_field(c, properties, "form")?] {
+            let session = sst_id(c, event_field(c, row, "sessionID")?)?
+            if event_text(c, session)? { sst_write(c, "isolated", session, space)? }
+        }
+    }
+    let kind = event_field(c, input, "type")?
+    if !delta_string(c, kind)? { return c.undefined() }
+    let session = event_field(c, properties, "sessionID")?
+    match c.text(kind)? {
+        "session.status" => sst_live(c, c.call(c.arg(3), c.undefined(), [input])?, space)?,
+        "message.updated" => sst_message(c, event_field(c, properties, "info")?)?,
+        "permission.asked" => sst_ask(c, "permissions", sst_id(c, session)?, sst_id(c, event_field(c, properties, "id")?)?, properties)?,
+        "form.created" => {
+            let form = event_field(c, properties, "form")?
+            let owner = sst_id(c, event_field(c, form, "sessionID")?)?
+            if !event_text(c, owner)? { owner = sst_id(c, session)? }
+            sst_ask(c, "forms", owner, sst_id(c, event_field(c, form, "id")?)?, form)?
+        },
+        "permission.replied" => sst_settle(c, "permissions", sst_id(c, session)?, sst_id(c, event_field(c, properties, "requestID")?)?)?,
+        "form.settled" => sst_settle(c, "forms", sst_id(c, session)?, sst_id(c, event_field(c, properties, "formID")?)?)?,
+        "session.compacted" => {
+            let id = sst_id(c, session)?
+            if event_text(c, id)? { sst_context(c, id, "compacted", 0.0)? }
+        },
+        "session.deleted" => {
+            sst_delete(c, properties)?
+            let _ = sst_drop(c, "contexts", sst_id(c, session)?)?
+        },
+        _ => {},
+    }
+    c.undefined()
+}
+
+pub fn sst_page(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let change = c.arg(1)
+    let session = sst_id(c, event_field(c, change, "sessionId")?)?
+    let call = sst_id(c, event_field(c, change, "callId")?)?
+    if !event_text(c, session)? || !event_text(c, call)? { return c.undefined() }
+    let kind = c.get(change, "type")?
+    if core.napi.js_is(c.env, kind, "waiting")? {
+        let title = c.get(change, "title")?
+        let page = c.object()?
+        c.set(page, "id", call)?
+        c.set(page, "sessionID", session)?
+        c.set(page, "title", if delta_string(c, title)? { title } else { c.string("")? })?
+        let _ = c.method(c.get(sst_requests(c, session)?, "pages")?, "set", [call, page])?
+    } else if core.napi.js_is(c.env, kind, "settled")? { sst_settle(c, "pages", session, call)? }
+    c.undefined()
+}
+
+// Reads that arrive beside the live channel
+
+pub fn sst_adopt(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let at = core.napi.js_f64(c.env, c.arg(2))?
+    let running = sst_new(c, "Set")?
+    for session in sst_list(c, c.arg(1))? {
+        if !core.napi.js_truthy(c.env, session)? { continue }
+        let deleted = sst_read(c, "deleted", session)?
+        if !missing_value(c, deleted)? && core.napi.js_f64(c.env, deleted)? >= at { continue }
+        let _ = c.method(running, "add", [session])?
+        let state = sst_read(c, "states", session)?
+        if sst_time(c, event_field(c, state, "lastEventAt")?, 0.0)? >= at { continue }
+        if sst_working(c, event_field(c, state, "status")?)? { let _ = sst_phase(c, session, "busy")? }
+        else { sst_update(c, session, c.string("busy")?, c.object()?)? }
+        if !sst_running(c, session)? { sst_read_back(c, session)? }
+    }
+    for pair in sst_list(c, sst_map(c, "states")?)? {
+        let (session, state) = sst_pair(c, pair)?
+        if !sst_working(c, c.get(state, "status")?)? || sst_has(c, "isolated", session)? { continue }
+        if folder_has(c, running, session)? || delta_count(c, state, "lastEventAt")? >= at { continue }
+        sst_finish(c, session)?
+        sst_update(c, session, c.string("idle")?, c.object()?)?
+    }
+    c.undefined()
+}
+
+pub fn sst_remote(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let origin = c.arg(1)
+    let pending = c.arg(2)
+    let at = core.napi.js_f64(c.env, c.arg(3))?
+    let changed = false
+    for pair in sst_list(c, sst_map(c, "pending")?)? {
+        let (session, entry) = sst_pair(c, pair)?
+        if !core.napi.js_same(c.env, sst_read(c, "isolated", session)?, origin)? { continue }
+        let listed: u64 = 0
+        core.napi.js_ok(c.env, core.napi.Napi.get(c.env, pending, session, mut listed))?
+        for kind in ["permissions", "forms"] {
+            let held = sst_new(c, "Set")?
+            for request in folder_rows(c, event_field(c, listed, kind)?)? {
+                let _ = c.method(held, "add", [sst_id(c, c.get(request, "id")?)?])?
+            }
+            for request in sst_keys(c, c.get(entry, kind)?)? {
+                if folder_has(c, held, request)? || sst_time(c, sst_read(c, "asked", request)?, 0.0)? >= at { continue }
+                sst_settle(c, kind, session, request)?
+                changed = true
+            }
+        }
+    }
+    let json = core.napi.js_global(c.env, "JSON")?
+    for pair in folder_rows(c, folder_object(c, "entries", [pending])?)? {
+        let (session, requests) = sst_pair(c, pair)?
+        sst_write(c, "isolated", session, origin)?
+        for kind in ["permissions", "forms"] {
+            for request in folder_rows(c, c.get(requests, kind)?)? {
+                let id = sst_id(c, c.get(request, "id")?)?
+                if !event_text(c, id)? { continue }
+                let rows = c.get(sst_requests(c, session)?, kind)?
+                let previous = c.method(json, "stringify", [c.method(rows, "get", [id])?])?
+                if core.napi.js_same(c.env, previous, c.method(json, "stringify", [request])?)? { continue }
+                let _ = c.method(rows, "set", [id, request])?
+                changed = true
+            }
+        }
+    }
+    c.boolean(changed)
+}
+
+pub fn sst_confirm(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let session = c.arg(2)
+    let at = core.napi.js_f64(c.env, c.arg(4))?
+    let state = sst_read(c, "states", session)?
+    if missing_value(c, state)? || !core.napi.js_same(c.env, sst_read(c, "isolated", session)?, c.arg(1))? { return c.boolean(false) }
+    if delta_count(c, state, "lastEventAt")? >= at { return c.boolean(true) }
+    if !core.napi.js_same(c.env, c.get(state, "status")?, c.arg(3))? { return c.boolean(false) }
+    let replay = c.arg(5)
+    if !missing_value(c, replay)? && core.napi.js_truthy(c.env, c.call(replay, c.undefined(), [c.arg(1), session])?)? { return c.boolean(false) }
+    for key in ["lastEventAt", "lastUpdateAt"] { c.set(state, key, c.arg(4))? }
+    c.boolean(true)
+}
+
+pub fn sst_plan(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ids = Vec.new<u64>()
+    let forms = sst_new(c, "Set")?
+    let changes = sst_new(c, "Map")?
+    for id in sst_list(c, sst_map(c, "active")?)? {
+        if !sst_has(c, "isolated", id)? { ids.push(id) }
+    }
+    for pair in sst_list(c, sst_map(c, "pending")?)? {
+        let (id, entry) = sst_pair(c, pair)?
+        if sst_has(c, "active", id)? || sst_has(c, "isolated", id)? || delta_count(c, c.get(entry, "forms")?, "size")? == 0.0 { continue }
+        let _ = c.method(forms, "add", [id])?
+        ids.push(id)
+    }
+    for id in ids { let _ = c.method(changes, "set", [id, sst_new(c, "Set")?])? }
+    c.set(c.arg(0), "changes", changes)?
+    let plan = c.object()?
+    c.set(plan, "ids", core.napi.js_list(c.env, ids)?)?
+    c.set(plan, "formsOnly", forms)?
+    c.set(plan, "changes", changes)?
+    plan
+}
+
+priv fn sst_waiting_forms(c: Call, session: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = sst_read(c, "pending", session)?
+    !missing_value(c, entry)? && delta_count(c, c.get(entry, "forms")?, "size")? > 0.0
+}
+
+pub fn sst_merge(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let unconfirmed = sst_new(c, "Set")?
+    for pair in sst_list(c, c.get(c.arg(1), "changes")?)? {
+        let (session, changed) = sst_pair(c, pair)?
+        if sst_has(c, "deleted", session)? || sst_has(c, "isolated", session)? { continue }
+        let active = sst_has(c, "active", session)?
+        let requests = c.method(c.arg(2), "get", [session])?
+        if missing_value(c, requests)? || folder_has(c, changed, c.string("")?)? {
+            if active || sst_waiting_forms(c, session)? { let _ = c.method(unconfirmed, "add", [session])? }
+            continue
+        }
+        for kind in ["permissions", "forms"] {
+            if kind == "permissions" && (!active || folder_has(c, c.get(c.arg(1), "formsOnly")?, session)?) { continue }
+            let held = sst_new(c, "Map")?
+            for request in folder_rows(c, c.get(requests, kind)?)? {
+                let _ = c.method(held, "set", [sst_id(c, c.get(request, "id")?)?, request])?
+            }
+            let entry = sst_read(c, "pending", session)?
+            if !missing_value(c, entry)? {
+                for id in sst_keys(c, c.get(entry, kind)?)? {
+                    if !folder_has(c, held, id)? && !folder_has(c, changed, id)? { sst_settle(c, kind, session, id)? }
+                }
+            }
+            for row in sst_list(c, held)? {
+                let (id, request) = sst_pair(c, row)?
+                if !event_text(c, id)? || folder_has(c, changed, id)? { continue }
+                let _ = c.method(c.get(sst_requests(c, session)?, kind)?, "set", [id, request])?
+            }
+        }
+    }
+    unconfirmed
+}
+
+// Restart
+
+priv fn sst_reset_all(c: Call) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for timer in sst_list(c, c.method(sst_map(c, "cooldowns")?, "values", [])?)? { sst_stop_timer(c, timer)? }
+    for name in ["cooldowns", "active"] { sst_clear(c, name)? }
+    sst_notify(c)?
+    let now = c.number(sst_now(c)?)?
+    for session in sst_keys(c, sst_map(c, "phases")?)? {
+        let row = c.object()?
+        c.set(row, "phase", c.string("idle")?)?
+        c.set(row, "updatedAt", now)?
+        sst_write(c, "phases", session, row)?
+    }
+}
+
+pub fn sst_reset(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    sst_reset_all(c)?
+    c.undefined()
+}
+
+priv fn sst_schedule(c: Call, session: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    sst_cancel_resume(c, session)?
+    let later = sst_map(c, "resumeLater")?
+    if sst_has(c, "isolated", session)? || missing_value(c, later)? { return false }
+    let resume = sst_read(c, "resumes", session)?
+    if work_on(c, resume, "attempted")? { return false }
+    if missing_value(c, resume)? {
+        resume = c.object()?
+        c.set(resume, "id", c.call(sst_map(c, "messageId")?, c.undefined(), [])?)?
+        c.set(resume, "attempted", c.boolean(false))?
+        sst_write(c, "resumes", session, resume)?
+    }
+    let check = c.object()?
+    c.set(check, "timer", c.null())?
+    c.set(check, "attempt", c.number(0.0)?)?
+    c.set(check, "resume", resume)?
+    sst_write(c, "timers", session, check)?
+    c.set(check, "timer", c.call(later, c.undefined(), [session, check])?)?
+    true
+}
+
+pub fn sst_interrupt(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let interrupted = sst_new(c, "Set")?
+    for (name, key) in [("states", "status"), ("phases", "phase")] {
+        for pair in sst_list(c, sst_map(c, name)?)? {
+            let (session, row) = sst_pair(c, pair)?
+            if sst_working(c, c.get(row, key)?)? { let _ = c.method(interrupted, "add", [session])? }
+        }
+    }
+    for session in sst_keys(c, sst_map(c, "pending")?)? {
+        if !sst_has(c, "isolated", session)? { sst_forget(c, session)? }
+    }
+    for name in ["starts", "reads"] { sst_clear(c, name)? }
+    let sessions = sst_list(c, interrupted)?
+    let resumed = Vec.new<u64>()
+    for session in sessions {
+        let metadata = c.object()?
+        c.set(metadata, "message", c.string("Interrupted by OpenCode restart")?)?
+        c.set(metadata, "reason", c.string("opencode-restart")?)?
+        sst_update(c, session, c.string("idle")?, metadata)?
+        let error = c.object()?
+        c.set(error, "name", c.string("MessageAbortedError")?)?
+        c.set(error, "message", c.string("The running turn was interrupted when OpenCode restarted.")?)?
+        let properties = c.object()?
+        c.set(properties, "sessionID", session)?
+        c.set(properties, "error", error)?
+        sst_emit(c, "session.error", properties)?
+        if sst_schedule(c, session)? { resumed.push(session) }
+    }
+    sst_reset_all(c)?
+    let result = c.object()?
+    c.set(result, "sessionIds", core.napi.js_list(c.env, sessions)?)?
+    c.set(result, "autoResumeSessionIds", core.napi.js_list(c.env, resumed)?)?
+    result
+}
+
+priv fn sst_current(c: Call) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_same(c.env, sst_read(c, "timers", c.arg(1))?, c.arg(2))?
+}
+
+pub fn sst_resume_due(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !sst_current(c)? { return c.boolean(false) }
+    let state = sst_read(c, "states", c.arg(1))?
+    if missing_value(c, state)? || sst_working(c, c.get(state, "status")?)? {
+        let _ = sst_drop(c, "timers", c.arg(1))?
+        return c.boolean(false)
+    }
+    c.set(c.get(c.arg(2), "resume")?, "attempted", c.boolean(true))?
+    c.boolean(true)
+}
+
+pub fn sst_resume_failed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !sst_current(c)? { return c.boolean(false) }
+    let session = c.arg(1)
+    let error = c.arg(3)
+    if core.napi.js_same(c.env, event_field(c, error, "status")?, c.number(404.0)?)? {
+        let _ = sst_drop(c, "timers", session)?
+        return c.boolean(false)
+    }
+    let attempt = delta_count(c, c.arg(2), "attempt")? + 1.0
+    c.set(c.arg(2), "attempt", c.number(attempt)?)?
+    if attempt < 3.0 { return c.boolean(true) }
+    let _ = sst_drop(c, "timers", session)?
+    let prefix = c.method(c.string("[session-runtime] could not resume interrupted session ")?, "concat", [session, c.string(":")?])?
+    let message = event_field(c, error, "message")?
+    let _ = c.method(core.napi.js_global(c.env, "console")?, "warn", [prefix, if missing_value(c, message)? { error } else { message }])?
+    c.boolean(false)
+}
+
+// Answers and retention
+
+priv fn sst_local(c: Call, session: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    !sst_has(c, "isolated", session)? && !sst_has(c, "deleted", session)? && !sst_has(c, "pending", session)?
+}
+
+pub fn sst_can_continue(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(sst_local(c, c.arg(1))?)
+}
+
+pub fn sst_runnable(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let skipped = c.arg(1)
+    let checked = !missing_value(c, skipped)?
+    for session in sst_list(c, sst_map(c, "active")?)? {
+        if (!checked || !folder_has(c, skipped, session)?) && sst_local(c, session)? { return c.boolean(true) }
+    }
+    c.boolean(false)
+}
+
+pub fn sst_working_in(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for session in sst_list(c, c.arg(1))? {
+        if sst_has(c, "active", session)? && !sst_has(c, "isolated", session)? { return c.boolean(true) }
+    }
+    c.boolean(false)
+}
+
+pub fn sst_states(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let own = core.napi.js_truthy(c.env, c.arg(1))?
+    let now = sst_now(c)?
+    let result = c.object()?
+    for pair in sst_list(c, sst_map(c, "states")?)? {
+        let (session, state) = sst_pair(c, pair)?
+        if own && sst_has(c, "isolated", session)? { continue }
+        if now - delta_count(c, state, "lastUpdateAt")? > 86400000.0 { continue }
+        let row = draft_pick(c, state, ["status", "lastUpdateAt", "metadata"])?
+        c.set(row, "turnStartedAt", sst_started(c, session, c.get(state, "status")?)?)?
+        sst_put(c, result, session, row)?
+    }
+    result
+}
+
+pub fn sst_phases(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    for pair in sst_list(c, sst_map(c, "phases")?)? {
+        let (session, row) = sst_pair(c, pair)?
+        let activity = c.object()?
+        c.set(activity, "type", c.get(row, "phase")?)?
+        sst_put(c, result, session, activity)?
+    }
+    result
+}
+
+pub fn sst_pending(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    for pair in sst_list(c, sst_map(c, "pending")?)? {
+        let (session, entry) = sst_pair(c, pair)?
+        let requests = c.object()?
+        for kind in ["permissions", "forms", "pages"] {
+            c.set(requests, kind, core.napi.js_list(c.env, sst_list(c, c.method(c.get(entry, kind)?, "values", [])?)?)?)?
+        }
+        sst_put(c, result, session, requests)?
+    }
+    result
+}
+
+pub fn sst_sweep(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let oldest = sst_now(c)? - 86400000.0
+    for pair in sst_list(c, sst_map(c, "deleted")?)? {
+        let (session, at) = sst_pair(c, pair)?
+        if core.napi.js_f64(c.env, at)? < oldest { let _ = sst_drop(c, "deleted", session)? }
+    }
+    for pair in sst_list(c, sst_map(c, "states")?)? {
+        let (session, state) = sst_pair(c, pair)?
+        if delta_count(c, state, "lastUpdateAt")? >= oldest { continue }
+        let _ = sst_drop(c, "states", session)?
+        sst_cancel_resume(c, session)?
+        if !sst_has(c, "resumes", session)? { let _ = sst_drop(c, "messages", session)? }
+    }
+    for session in sst_keys(c, sst_map(c, "starts")?)? {
+        if !sst_has(c, "states", session)? { let _ = sst_drop(c, "starts", session)? }
+    }
+    // A callback below can revive a session, so read each row when its turn comes.
+    let rows = c.method(sst_map(c, "phases")?, "entries", [])?
+    while shutdown_next(c, rows)? is .Some(pair) {
+        let (session, row) = sst_pair(c, pair)?
+        if delta_count(c, row, "updatedAt")? >= oldest { continue }
+        sst_stop_timer(c, sst_read(c, "cooldowns", session)?)?
+        for name in ["cooldowns", "phases"] { let _ = sst_drop(c, name, session)? }
+        if sst_drop(c, "active", session)? { sst_notify(c)? }
+    }
+    c.undefined()
+}

@@ -197,7 +197,6 @@ export function GoToLineDialog({ open, onOpenChange, viewRef, variant = 'overlay
     return (
       <div
         ref={panelRef}
-        data-editor-overlay
         className="ms-1 flex h-6 items-center gap-1"
       >
         <Input
@@ -215,7 +214,7 @@ export function GoToLineDialog({ open, onOpenChange, viewRef, variant = 'overlay
             }
           }}
           placeholder={t('goToLineDialog.field.linePlaceholderShort')}
-          className="h-6 w-20 rounded-md border-edge bg-transparent px-2 typography-meta"
+          className="h-6 w-20 px-2 typography-meta"
         />
         <Tooltip>
           <TooltipTrigger asChild>
@@ -240,9 +239,8 @@ export function GoToLineDialog({ open, onOpenChange, viewRef, variant = 'overlay
   return (
     <div
       ref={panelRef}
-      data-editor-overlay
       className={cn(
-        'absolute inset-s-3 top-3 z-40 w-[min(32rem,calc(100%-1.5rem))] rounded-xl border border-[var(--interactive-border)] bg-[color:color-mix(in_srgb,var(--surface-elevated)_94%,transparent)] p-2.5 shadow-lg backdrop-blur-sm transition-all',
+        'absolute inset-s-3 top-3 z-40 w-[min(32rem,calc(100%-1.5rem))] oc-glass-popover oc-glass-floating rounded-[var(--oc-radius-panel)] p-2.5 transition-[opacity,transform] motion-reduce:transition-none',
         open ? 'pointer-events-auto translate-y-0 opacity-100' : 'pointer-events-none -translate-y-1 opacity-0',
       )}
     >
@@ -262,9 +260,8 @@ export function GoToLineDialog({ open, onOpenChange, viewRef, variant = 'overlay
             }
           }}
           placeholder={t('goToLineDialog.field.linePlaceholder')}
-          className="h-8 w-full rounded-md border-edge bg-surface-elevated/60 typography-ui-label"
         />
-        <div className="mt-2 rounded-md bg-primary/15 px-3 py-1.5 typography-ui-label text-foreground/95">
+        <div className="mt-2 px-1 typography-meta text-muted-foreground">
           {helperText}
         </div>
       </div>

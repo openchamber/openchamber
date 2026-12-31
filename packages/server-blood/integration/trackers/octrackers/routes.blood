@@ -1,0 +1,163 @@
+namespace octrackers
+
+pub struct Request {
+    pub method: str
+    pub path: str
+    pub query: str = ""
+    pub origin: str = ""
+    pub body: str = ""
+    pub json: bool = true
+}
+
+pub struct Reply {
+    pub status: u64
+    pub body: str
+    pub html: bool = false
+}
+
+pub struct Call {
+    pub provider: str
+    pub action: str
+    pub input: str
+}
+
+pub enum Step { Outside, Done(Reply), Call(Call) }
+
+// Only the trusted provider adapter can identify a route-layer exception.
+pub enum Outcome { Success(str), Invalid(str), RouteError(u64, str, str), Failure(str) }
+
+pub fn request_origin(forwarded_proto: str, forwarded_host: str, host: str, secure: bool) -> str {
+    let first = forwarded_proto.split(",")[0].clone()
+    let proto = if !first.is_empty() { trim(first) } else if secure { "https" } else { "http" }
+    let authority = if forwarded_host.is_empty() { trim(host.split(",")[0]) } else { trim(forwarded_host.split(",")[0]) }
+    if authority.is_empty() { return "" }
+    "$proto://$authority"
+}
+
+priv fn error_reply(status: u64, code: str, message: str) -> Reply {
+    let result = std.json.object()
+    result.push("error", .Str(message.clone()))
+    optional(mut result, "code", code)
+    Reply { status, body: result.finish().encode() }
+}
+
+priv fn page(status: u64, title: str, message: str) -> Reply {
+    let safe = message.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
+    let body = "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>$title — OpenChamber</title>\n<style>\n"
+    body.push("  :root { color-scheme: light dark; }\n  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;\n")
+    body.push("         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;\n         background: Canvas; color: CanvasText; }\n")
+    body.push("  main { max-width: 34rem; padding: 2.5rem 2rem; text-align: center; }\n  h1 { font-size: 1.25rem; margin: 0 0 0.75rem; }\n")
+    body.push("  p { margin: 0; line-height: 1.5; opacity: 0.85; }\n</style>\n</head>\n<body>\n<main>\n<h1>$title</h1>\n<p>$safe</p>\n</main>\n</body>\n</html>")
+    Reply { status, body, html: true }
+}
+
+priv fn action_of(method: str, path: str) -> str {
+    match "$method $path" {
+        "GET auth/status" => "auth.status",
+        "POST auth/start" => "auth.start",
+        "POST auth/cancel" => "auth.cancel",
+        "POST auth/token" => "auth.connectToken",
+        "PUT auth/oauth-client" => "auth.setOAuthClient",
+        "GET oauth/callback" => "auth.completeAuthorization",
+        "POST auth/activate" => "auth.activate",
+        "DELETE auth" => "auth.disconnect",
+        "GET items/list" => "list",
+        "GET items/get" => "get",
+        "POST items/update" => "updateState",
+        "POST comments" => "comments.create",
+        "GET states" => "states",
+        "GET filters" => "filters",
+        "GET mapping" => "mapping.get",
+        "PUT mapping" => "mapping.set",
+        "GET preferences" => "preferences.get",
+        "PUT preferences" => "preferences.set",
+        "POST session-status" => "sessionStatus.post",
+        _ => "",
+    }
+}
+
+priv fn description(action: str) -> str {
+    match action {
+        "auth.status" => "read auth status",
+        "auth.start" => "start authorization",
+        "auth.cancel" => "cancel the sign-in",
+        "auth.connectToken" => "connect a token",
+        "auth.setOAuthClient" => "save the OAuth client",
+        "auth.activate" => "switch account",
+        "auth.disconnect" => "disconnect",
+        "list" => "list items",
+        "get" => "load item",
+        "updateState" => "update item",
+        "comments.create" => "post comment",
+        "states" => "load workflow states",
+        "filters" => "load saved filters",
+        "mapping.get" => "load project mapping",
+        "mapping.set" => "save project mapping",
+        "preferences.get" => "load preferences",
+        "preferences.set" => "save preferences",
+        _ => "post session status",
+    }
+}
+
+priv fn missing() -> Step {
+    .Done(error_reply(404, "NOT_FOUND", "Not found"))
+}
+
+pub fn prepare(registry: Registry, req: Request) -> Step {
+    let path = std.text.ascii_lower_str(req.path)
+    if path == "/api/tracker" { return missing() }
+    if !path.starts_with("/api/tracker/") { return .Outside }
+    if path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    let method = if req.method == "HEAD" { "GET" } else { req.method.clone() }
+    if method == "GET" && path == "/api/tracker/providers" {
+        return .Done(Reply { status: 200, body: providers(registry, trim(query(req.query, "patterns")) == "full") })
+    }
+    let start: u64 = 13
+    if path.len() <= start { return missing() }
+    let slash = path.find_from("/", start) ?? return missing()
+    if slash == start { return missing() }
+    let action = action_of(method, path[slash + 1..path.len()].clone())
+    if action.is_empty() { return missing() }
+    let body: std.json.Value = .Null
+    if (method == "POST" || method == "PUT") && req.json && !req.body.is_empty() {
+        if req.body.len() > 16384 { return .Done(error_reply(413, "", "Payload Too Large")) }
+        body = std.json.Value.parse(req.body) ?? .Null
+        if !body.is_array() && !body.is_object() { return .Done(error_reply(400, "", "Bad Request")) }
+    }
+    let provider = decode(req.path[start..slash].clone(), false)
+    let callback = action == "auth.completeAuthorization"
+    let .Some(entry) = registry.entries.get_view(provider) else {
+        if callback { return .Done(page(404, "Unknown tracker", "That tracker is not installed.")) }
+        return .Done(error_reply(404, "UNKNOWN_TRACKER", "Unknown tracker"))
+    }
+    if !supports(entry, action) {
+        if callback { return .Done(page(404, "Unknown tracker", "That tracker is not installed.")) }
+        return .Done(error_reply(404, "UNSUPPORTED", "This tracker does not support this action"))
+    }
+    match input(action, req, body, entry.descriptor) {
+        .Ok(value) => .Call(Call { provider, action, input: value.encode() }),
+        .Err(reason) => .Done(error_reply(400, "INVALID", reason)),
+    }
+}
+
+pub fn complete(call: Call, result: Outcome) -> Reply {
+    if call.action == "auth.completeAuthorization" {
+        return match result {
+            .Success(_) => page(200, "Connected", "You can close this tab and return to OpenChamber."),
+            .Invalid(message) => page(400, "Could not connect", message),
+            .RouteError(_, _, message) => page(400, "Could not connect", message),
+            .Failure(_) => page(500, "Could not connect", "The authorization callback failed."),
+        }
+    }
+    match result {
+        .Success(body) => {
+            if call.action == "auth.activate" && body.trim() == "null" {
+                return error_reply(404, "ACCOUNT_NOT_FOUND", "Account not found")
+            }
+            Reply { status: 200, body: body.clone() }
+        },
+        .Invalid(message) => error_reply(400, "INVALID", message),
+        .RouteError(status, code, message) => error_reply(status, code, message),
+        .Failure(message) => error_reply(500, "", if message.is_empty() { "Failed to ${description(call.action)}" } else { message.clone() }),
+    }
+}

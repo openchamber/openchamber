@@ -1,0 +1,4 @@
+git.repositoryGrant git_repository_grant call
+git.repositoryEnvironment git_repository_environment call
+git.sshCandidates git_ssh_candidates call
+git.sshCandidateFailure git_ssh_candidate_failure call

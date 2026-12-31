@@ -1,0 +1,195 @@
+namespace core
+
+priv fn gh_plain(c: Call, v: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } { gh_tag(c, v, "[object Object]")? }
+priv fn gh_str(c: Call, v: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } { gh_tag(c, v, "[object String]")? }
+priv fn gh_nonblank(c: Call, v: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } { gh_str(c, v)? && core.napi.js_truthy(c.env, c.method(v, "trim", [])?)? }
+priv fn gh_int(c: Call, v: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isSafeInteger", [v])?)?
+}
+priv fn gh_array(c: Call, v: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } { core.napi.js_is_array(c.env, v)? }
+priv fn gh_defined(c: Call, v: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } { !(core.napi.js_type(c.env, v)? is .Undefined) }
+priv fn gh_truth(c: Call, v: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } { core.napi.js_truthy(c.env, v)? }
+
+pub fn gh_is_plain_object(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.boolean(gh_plain(c, c.arg(0))?) }
+pub fn gh_is_provider_string(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.boolean(gh_str(c, c.arg(0))?) }
+pub fn gh_invalid_provider_payload(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_error(c, c.arg(0), c.string("MALFORMED_PROVIDER_RESPONSE")?, c.undefined())?
+}
+pub fn gh_require_provider_array(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_array(c, c.arg(0))? { gh_invalid(c, c.text(c.arg(1))?)? }
+    c.arg(0)
+}
+pub fn gh_same_repository_name(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.boolean(gh_same_repo(c, c.arg(0), c.arg(1))?) }
+pub fn gh_is_network_repository(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.boolean(gh_network(c, c.arg(0), c.arg(1))?) }
+
+pub fn gh_require_network(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let list = c.arg(0)
+    let message = "GitHub returned invalid fork metadata"
+    if core.napi.js_type(c.env, list)? is .Null { return list }
+    if !gh_array(c, list)? || core.napi.js_len(c.env, list)? == 0 { gh_invalid(c, message)? }
+    let found = !gh_truth(c, c.arg(1))?
+    for repo in gh_values(c, list)? {
+        if !gh_plain(c, repo)? || !gh_nonblank(c, c.get(repo, "owner")?)? || !gh_nonblank(c, c.get(repo, "repo")?)? { gh_invalid(c, message)? }
+        let source = c.get(repo, "source")?
+        let origin = core.napi.js_is(c.env, source, "origin")?
+        if !origin && !core.napi.js_is(c.env, source, "upstream")? { gh_invalid(c, message)? }
+        if !found && origin {
+            let remote = c.get(repo, "renamedFrom")?
+            if gh_missing(c, remote)? { remote = repo }
+            found = core.napi.js_same(c.env, c.get(remote, "owner")?, c.get(c.arg(1), "owner")?)? && core.napi.js_same(c.env, c.get(remote, "repo")?, c.get(c.arg(1), "repo")?)?
+        }
+    }
+    if !found { gh_invalid(c, message)? }
+    list
+}
+
+priv fn gh_validate_user(c: Call, user: u64, message: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gh_missing(c, user)? { return }
+    if !gh_plain(c, user)? || !gh_has(c, user, c.string("id")?)? || !gh_int(c, c.get(user, "id")?)? || !gh_has(c, user, c.string("login")?)? || !gh_nonblank(c, c.get(user, "login")?)? {
+        gh_invalid(c, message)?
+    }
+}
+
+priv fn gh_item_valid(c: Call, item: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_plain(c, item)? { return false }
+    let number = c.get(item, "number")?
+    gh_int(c, number)? && core.napi.js_f64(c.env, number)? > 0.0 && gh_str(c, c.get(item, "title")?)? && gh_nonblank(c, c.get(item, "html_url")?)? && gh_valid_state(c, c.get(item, "state")?)?
+}
+
+pub fn gh_require_issue(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.arg(0)
+    let message = c.text(c.arg(1))?
+    if !gh_item_valid(c, value)? { gh_invalid(c, message)? }
+    gh_validate_user(c, c.get(value, "user")?, message)?
+    for key in ["labels", "assignees"] {
+        let list = c.get(value, key)?
+        if gh_missing(c, list)? { continue }
+        if !gh_array(c, list)? { gh_invalid(c, message)? }
+        for entry in gh_values(c, list)? {
+            if key == "assignees" { gh_validate_user(c, entry, message)? }
+            else if !gh_plain(c, entry)? || !gh_has(c, entry, c.string("name")?)? || !gh_nonblank(c, c.get(entry, "name")?)? { gh_invalid(c, message)? }
+        }
+    }
+    value
+}
+
+priv fn gh_comment_valid(c: Call, message: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.arg(0)
+    if !gh_plain(c, value)? || !gh_int(c, c.get(value, "id")?)? || !gh_nonblank(c, c.get(value, "html_url")?)? || !gh_str(c, c.get(value, "body")?)? { gh_invalid(c, message)? }
+    gh_validate_user(c, c.get(value, "user")?, message)?
+    value
+}
+
+pub fn gh_require_comment(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_comment_valid(c, c.text(c.arg(1))?)? }
+pub fn gh_require_review_comment(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let message = "GitHub returned an invalid review comment"
+    let value = gh_comment_valid(c, message)?
+    if !gh_nonblank(c, c.get(value, "path")?)? { gh_invalid(c, message)? }
+    value
+}
+
+priv fn gh_url(c: Call, raw: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let url = core.napi.js_global(c.env, "URL")?
+    core.napi.js_new(c.env, url, [raw]) catch { core.napi.Thrown {} => {
+        let _ = core.napi.js_catch(c.env)
+        c.undefined()
+    } }
+}
+
+priv fn gh_ssh_user(c: Call, user: u64, host: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let login = gh_lower(c, user)?
+    if login == "git" { return true }
+    let name = gh_lower(c, host)?
+    if name.ends_with(".") { name = name[0..name.len() - 1].clone() }
+    !login.is_empty() && login == git_cloud_name(name)
+}
+
+priv fn gh_repo_url(c: Call, value: u64, owner: u64, repo: u64, host: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_nonblank(c, value)? { return false }
+    let raw = c.method(value, "trim", [])?
+    let path = "${gh_lower(c, owner)?}/${gh_lower(c, repo)?}"
+    let scp = gh_match(c, raw, r"^([^@/\s:]+)@([^/\s:]+):([^/\s]+)/([^/\s]+?)(?:\.git)?$")?
+    if !gh_missing(c, scp)? {
+        if !gh_ssh_user(c, core.napi.js_at(c.env, scp, 1)?, core.napi.js_at(c.env, scp, 2)?)? { return false }
+        return "${gh_lower(c, core.napi.js_at(c.env, scp, 3)?)?}/${gh_lower(c, core.napi.js_at(c.env, scp, 4)?)?}" == path
+    }
+    let url = gh_url(c, raw)?
+    if gh_missing(c, url)? { return false }
+    let scheme = c.text(c.get(url, "protocol")?)?
+    if scheme != "https:" && scheme != "ssh:" { return false }
+    for key in ["password", "search", "hash"] { if gh_truth(c, c.get(url, key)?)? { return false } }
+    let user = c.get(url, "username")?
+    let domain = c.get(url, "hostname")?
+    if scheme == "https:" {
+        if gh_truth(c, user)? || (gh_truth(c, host)? && !core.napi.js_is(c.env, host, gh_lower(c, domain)?)?) { return false }
+    } else if !gh_ssh_user(c, user, domain)? { return false }
+    let name = gh_lower(c, c.get(url, "pathname")?)?
+    let start: u64 = 0
+    let end = name.len()
+    while start < end && name.byte(start) == 47 { start += 1 }
+    while end > start && name.byte(end - 1) == 47 { end -= 1 }
+    if name[start..end].ends_with(".git") { end -= 4 }
+    name[start..end] == path
+}
+
+pub fn gh_matches_url(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.boolean(gh_repo_url(c, c.arg(0), c.arg(1), c.arg(2), c.arg(3))?) }
+
+pub fn gh_require_pull(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.arg(0)
+    let message = c.text(c.arg(1))?
+    if !gh_item_valid(c, value)? { gh_invalid(c, message)? }
+    for key in ["base", "head"] {
+        let branch = c.get(value, key)?
+        if !gh_plain(c, branch)? || !gh_nonblank(c, c.get(branch, "ref")?)? { gh_invalid(c, message)? }
+    }
+    gh_validate_user(c, c.get(value, "user")?, message)?
+    let repo = gh_path(c, value, ["head", "repo"])?
+    if gh_missing(c, repo)? { return value }
+    if !gh_plain(c, repo)? || !gh_plain(c, c.get(repo, "owner")?)? { gh_invalid(c, message)? }
+    let owner = gh_path(c, repo, ["owner", "login"])?
+    let name = c.get(repo, "name")?
+    if !gh_nonblank(c, owner)? || !gh_nonblank(c, name)? { gh_invalid(c, message)? }
+    for key in ["html_url", "clone_url", "ssh_url"] {
+        let url = c.get(repo, key)?
+        if key != "html_url" && gh_missing(c, url)? { continue }
+        if !gh_repo_url(c, url, owner, name, c.undefined())? { gh_invalid(c, message)? }
+    }
+    value
+}
+
+pub fn gh_require_file(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let file = c.arg(0)
+    let message = "GitHub returned an invalid pull request file"
+    if !gh_plain(c, file)? || !gh_nonblank(c, c.get(file, "filename")?)? || !gh_nonblank(c, c.get(file, "status")?)? { gh_invalid(c, message)? }
+    for key in ["additions", "deletions", "changes"] {
+        let n = c.get(file, key)?
+        if !gh_int(c, n)? || core.napi.js_f64(c.env, n)? < 0.0 { gh_invalid(c, message)? }
+    }
+    let patch = c.get(file, "patch")?
+    if !gh_missing(c, patch)? && !gh_str(c, patch)? { gh_invalid(c, message)? }
+    file
+}
+
+priv fn gh_require_runs(c: Call, jobs: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = if jobs { "workflow job" } else { "check run" }
+    if !gh_array(c, c.arg(0))? { gh_invalid(c, "GitHub returned invalid ${kind}s")? }
+    for run in gh_values(c, c.arg(0))? {
+        if !gh_plain(c, run)? || !gh_int(c, c.get(run, "id")?)? || !gh_nonblank(c, c.get(run, "name")?)? || (!jobs && !gh_nonblank(c, c.get(run, "status")?)?) {
+            gh_invalid(c, "GitHub returned an invalid $kind")?
+        }
+    }
+    c.arg(0)
+}
+
+pub fn gh_require_checks(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_require_runs(c, false)? }
+pub fn gh_require_jobs(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_require_runs(c, true)? }
+pub fn gh_require_statuses(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_array(c, c.arg(0))? { gh_invalid(c, "GitHub returned invalid combined status")? }
+    for item in gh_values(c, c.arg(0))? {
+        let state = gh_field(c, item, "state")?
+        if !gh_plain(c, item)? || !(core.napi.js_is(c.env, state, "error")? || core.napi.js_is(c.env, state, "failure")? || core.napi.js_is(c.env, state, "success")? || core.napi.js_is(c.env, state, "pending")?) {
+            gh_invalid(c, "GitHub returned an invalid combined status item")?
+        }
+    }
+    c.arg(0)
+}

@@ -1,0 +1,69 @@
+namespace core
+
+pub fn quota_providers(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows: Vec<u64> = []
+    let page = core.napi.js_is_true(c.env, c.arg(1))?
+    let entries = c.arg(0)
+    for i in 0..core.napi.js_len(c.env, entries)?.to_u64() {
+        let pair = core.napi.js_at(c.env, entries, i.to_u32())?
+        let id = core.napi.js_at(c.env, pair, 0)?
+        let provider = core.napi.js_at(c.env, pair, 1)?
+        if page {
+            if core.napi.js_is(c.env, id, "github-copilot-addon")? { continue }
+            let item = c.object()?
+            c.set(item, "providerId", id)?
+            c.set(item, "providerName", c.get(provider, "providerName")?)?
+            rows.push(item)
+        } else if core.napi.js_truthy(c.env, c.call(c.arg(2), c.undefined(), [provider, c.arg(3)])?)? {
+            rows.push(id)
+        }
+    }
+    core.napi.js_list(c.env, rows)?
+}
+
+priv fn q_stop(c: Call, status: f64, code: str, message: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = c.object()?
+    c.set(error, "code", c.string(code)?)?
+    c.set(error, "error", c.string(message)?)?
+    let response = c.method(c.arg(0), "status", [c.number(status)?])?
+    let _ = c.method(response, "json", [error])?
+    c.null()
+}
+
+pub fn quota_managed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.arg(1)
+    if core.napi.js_type(c.env, id)? == .Text && core.napi.js_is_true(c.env,
+        c.method(core.napi.js_global(c.env, "Object")?, "hasOwn", [c.arg(2), id])?)? { return id }
+    q_stop(c, 404.0, "UNSUPPORTED_PROVIDER", "Unsupported credential provider")?
+}
+
+pub fn quota_route(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.arg(1)
+    let kind = c.text(c.arg(2))?
+    if core.napi.js_is_true(c.env, c.arg(3))? {
+        if kind == "credentials" {
+            return q_stop(c, 403.0, "host_only_route", "Set up usage credentials in OpenChamber on this machine itself.")?
+        }
+        return q_stop(c, 403.0, "enterprise_mode", c.text(c.arg(4))?)?
+    }
+    if kind == "credentials" { return c.boolean(true) }
+    let codex = core.napi.js_is(c.env, id, "codex")?
+    let supported = if kind == "gift" { core.napi.js_is_true(c.env, c.method(c.arg(5), "includes", [id])?)? }
+        else { codex || core.napi.js_is(c.env, id, "claude")? }
+    if !supported { return q_stop(c, 404.0, "UNSUPPORTED_PROVIDER", "Unsupported quota provider")? }
+    if kind != "use" { return id }
+    if !core.napi.js_truthy(c.env, c.method(c.arg(6), "is", [c.string("application/json")?])?)? {
+        return q_stop(c, 415.0, "INVALID_REQUEST", "A limit reset request must be JSON")?
+    }
+    let parsed = c.method(c.arg(7), "safeParse", [c.get(c.arg(6), "body")?])?
+    let data = c.get(parsed, "data")?
+    if !q_present(c, data)? || codex && (!core.napi.js_is(c.env, c.get(data, "kind")?, "general")? ||
+        q_present(c, c.get(data, "model")?)?) {
+        return q_stop(c, 400.0, "INVALID_REQUEST", "Invalid limit reset request")?
+    }
+    if core.napi.js_is_true(c.env, c.method(c.arg(8), "has", [id])?)? {
+        return q_stop(c, 409.0, "RESET_REFUSED", "A limit reset is already being used. Wait for it to finish.")?
+    }
+    let _ = c.method(c.arg(8), "add", [id])?
+    data
+}

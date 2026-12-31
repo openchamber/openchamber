@@ -1,0 +1,52 @@
+namespace server
+
+test "a requested answer reaches an ordinary chat without the mark only Watch reads" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, HandlerTicket } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(env.clone()) } { std.r#test.TempDir.with_prefix("answer")? }
+        defer home.close_quiet()
+        let checkout = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("answer-project")? }
+        defer checkout.close_quiet()
+        let root = std.sys.Fs.resolve(checkout.path())?
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let config = Access { root:root.clone(),port:0,token:"",upstream:1,upstream_auth:"Basic fixture",managed:true,server_id:"test",
+            profile:profile(path,root),options:octrust.Options { home:path.clone(),global_dirs:[] } }
+        let scope = ocdispatch.Scope { caller:.Plugin,session:"ses_parent",target:"ses_other",directory:root.clone(),project:"repo",allowed:true,now:10 }
+        let plan = ocdispatch.plan(scope,"session.send",std.json.Value.parse(r#"{"sessionId":"ses_other","prompt":"Ask","returnResult":true}"#)?)
+        let receipt = std.json.Value.parse("{\"action\":\"send\",\"sessionId\":\"ses_other\",\"directory\":${std.json.encode(root)},\"promptDispatched\":true,\"dispatchedAsCommand\":false,\"baselineIdleRecordId\":null}")?
+        {
+            let owner = result_owner(config)?
+            defer release_results(move owner)
+            assert owner.file.journal.register(plan,receipt).status == 200
+            assert save_results(mut owner,config)
+        }
+        let routes: Vec<http.StubRoute> = [
+            http.StubRoute.text(.Get,.Exact { path:"/api/session/active" },200,r#"{"data":{}}"#),
+            http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_other/message" },200,
+                r#"{"data":[{"type":"idle","id":"idle_a","outcome":"succeeded"},{"type":"assistant","id":"msg_a","content":[{"type":"text","text":"The answer"}]},{"type":"user","id":"msg_u","metadata":{"openchamber":{"promptedBy":{"sessionID":"ses_parent"}}}}]}"#),
+            http.StubRoute.text(.Post,.Exact { path:"/api/session/ses_parent/synthetic" },200,"{}"),
+        ]
+        for id in ["ses_parent","ses_other"] {
+            routes.push(http.StubRoute.text(.Get,.Exact { path:"/api/session/$id" },200,
+                "{\"data\":{\"id\":\"$id\",\"title\":\"Chat\",\"location\":{\"directory\":${std.json.encode(root)}},\"time\":{\"created\":1}}}"))
+        }
+        let marked = false
+        let bodies: Vec<str> = []
+        provide { http.Client.Stub(http.ClientStubConfig { routes }) } {
+            assert replay_results(config,Map.new(),{ _owner,_old,_next => false }) { post,_target =>
+                marked = queue_flag(queue_value(std.json.Value.parse(post.json) ?? .Null,"metadata"),"oneShot")
+                .Some(false)
+            }
+            for req in http.ClientStubCtrl.requests() {
+                if !req.url.ends_with("/synthetic") { continue }
+                bodies.push(match req.body { .Bytes(raw) => std.text.from_utf8_slice(raw) ?? "", .Text(raw) => raw.clone(), .Json(raw) => raw.clone(), .Empty => "" })
+            }
+        }
+        assert marked && bodies.len() == 1
+        assert bodies[0].contains("The answer") && bodies[0].contains("\"source\":\"openchamber-session\"") && !bodies[0].contains("oneShot")
+    }
+}

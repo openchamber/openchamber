@@ -1,0 +1,75 @@
+namespace ocextworkflow
+
+test "revoking a provider retires its committed wake even after the same installation is reapproved" {
+    let scope = ocdispatch.Scope { caller:.Hub,allowed:true,owner:"fixture",directory:"/fixture",
+        project:"fixture",session:"host",now:1000 }
+    let sessions: Vec<str> = ["ses_test"]
+    let catalog: Vec<Source> = [Source {
+        installation:Installation { id:"build-panel",storage:"original",enabled:true,
+            requested:["service","wake"],granted:["service","wake"],blocked:[],waits:["build"] },
+        name:"build",title:"Build",interval:10000,params:[Param { name:"build",kind:"number",required:true }],
+    }]
+    let receiver = receive(ocwait.Journal.new(scope.project),scope,catalog,sessions) ?? return assert(false)
+    scope.caller = .Plugin
+    scope.session = "ses_test"
+    let id = "wait_12345678901234567890123456789012"
+    let start = receiver.request("start",id)
+    start.name = "build-panel"
+    start.source = "build"
+    start.args = std.json.Value.parse(r#"{"build":13}"#)?
+    start.label = .Some("service label")
+    start.state = .Str("private state")
+    receiver = receiver.register(scope,start,catalog,sessions) ?? return assert(false)
+    scope.caller = .Hub
+    let fire = receiver.request("fired",id)
+    fire.summary = "Completed"
+    assert receiver.step(scope,fire,catalog,sessions).is_none()
+    scope.now += 10000
+    receiver = receiver.step(scope,fire,catalog,sessions) ?? return assert(false)
+    let tick = receiver.request("tick",id)
+    tick.message = "msg_12345678901234567890123456789012z"
+    receiver = receiver.step(scope,tick,catalog,sessions) ?? return assert(false)
+    receiver = std.json.decode<Receiver>(std.json.encode(receiver))?
+    let post = receiver.post(scope,id,catalog) ?? return assert(false)
+    assert post.message == tick.message
+    let replacement = catalog.clone()
+    replacement[0].installation.storage = "replacement"
+    assert receiver.post(scope,id,replacement).is_none()
+    let revoked = receiver.fence(scope,"build-panel",true) ?? return assert(false)
+    assert revoked.post(scope,id,catalog).is_none()
+    assert (revoked.subscriptions(scope) ?? return assert(false)).is_empty()
+}
+
+test "a pending wait ends once without the removed service or its private state" {
+    let scope = ocdispatch.Scope { caller:.Hub,allowed:true,owner:"fixture",directory:"/fixture",
+        project:"fixture",session:"host",now:1000 }
+    let sessions: Vec<str> = ["ses_test"]
+    let catalog: Vec<Source> = [Source {
+        installation:Installation { id:"build-panel",storage:"original",enabled:true,
+            requested:["service","wake"],granted:["service","wake"],blocked:[],waits:["build"] },
+        name:"build",title:"Build",params:[],
+    }]
+    let receiver = receive(ocwait.Journal.new(scope.project),scope,catalog,sessions) ?? return assert(false)
+    scope.caller = .Plugin
+    scope.session = "ses_test"
+    let id = "wait_12345678901234567890123456789012"
+    let start = receiver.request("start",id)
+    start.name = "build-panel"
+    start.source = "build"
+    start.args = std.json.object().finish()
+    start.label = .Some("service label")
+    start.state = .Str("private state")
+    receiver = receiver.register(scope,start,catalog,sessions) ?? return assert(false)
+    scope.caller = .Hub
+    receiver = receiver.fence(scope,"build-panel",true) ?? return assert(false)
+    let tick = receiver.request("tick",id)
+    tick.message = "msg_12345678901234567890123456789012z"
+    receiver = receiver.step(scope,tick,[],sessions) ?? return assert(false)
+    let post = receiver.post(scope,id,[]) ?? return assert(false)
+    assert post.json.contains("withdrawn") && !post.json.contains("service label") && !post.json.contains("private state")
+    let ack = receiver.request("ack",id)
+    ack.message = post.message.clone()
+    ack.status = 200
+    receiver = receiver.step(scope,ack,[],sessions) ?? return assert(false)
+    assert receiver.post(scope,id,catalog).is_none()
+}

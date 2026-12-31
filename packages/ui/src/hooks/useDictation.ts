@@ -7,6 +7,7 @@ import { useDictationAudioSource, type DictationLevelListener } from '@/lib/dict
 import { getClientPlatform } from '@/lib/platform';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { holdScreenWakeLock } from '@/lib/screenWakeLock';
+import { openCodeVoiceFailure } from '@/lib/voice/openCodeVoiceFailure';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { readTranscriptionPrompt } from '@/stores/useTranscriptionPromptStore';
 
@@ -106,11 +107,16 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
         onErrorRef.current = onError;
     }, [onTranscript, onError]);
 
+    const sentModelRef = useRef<string | undefined>(undefined);
     const senderRef = useRef<DictationStreamSender | null>(null);
     if (!senderRef.current) {
         senderRef.current = new DictationStreamSender({
             client,
-            getStartOptions: getDictationStartOptions,
+            getStartOptions: () => {
+                const startOptions = getDictationStartOptions();
+                sentModelRef.current = startOptions.opencode?.model;
+                return startOptions;
+            },
         });
     }
 
@@ -132,10 +138,11 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
 
     const reportError = useCallback((err: unknown) => {
         const normalized = toError(err);
-        setError(normalized.message);
         const reason = (normalized as Error & { reasonCode?: string }).reasonCode;
+        const message = openCodeVoiceFailure(reason, sentModelRef.current, normalized.message);
+        setError(message);
         setErrorReason(typeof reason === 'string' ? reason : null);
-        onErrorRef.current?.(normalized);
+        onErrorRef.current?.(message === normalized.message ? normalized : new Error(message, { cause: normalized }));
     }, []);
 
     const clearError = useCallback(() => {

@@ -1,0 +1,13 @@
+namespace ocsessionmembership
+
+test "a detached reader cannot confirm a session or advance its completion cursor" {
+    provide { Wire, ocruntimebinding.Wire } {
+        let binding = ocruntimebinding.Membership { instance: "instance", generation: "generation", epoch: 1 }
+        reset()
+        assert !active(binding, "project", "/root", "ses_one")
+        assert fence(binding, "project", "/root") == 0
+        assert refresh_fence(binding, "project", "/root") == 0
+        assert completion(binding, "project", "/root").is_none()
+        assert !attach(-1, binding.instance, binding.generation, binding.epoch)
+    }
+}

@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
 import { injectPreviewBridge } from './preview-bridge.js';
+import { SANDBOX_STORAGE_SCRIPT } from '../../../../ui/src/lib/browser/sandboxStorage';
 
 const BRIDGE_START = '<script data-openchamber-preview-bridge>';
 
 const inject = (html) => injectPreviewBridge(Buffer.from(html, 'latin1')).toString('latin1');
 
 describe('injectPreviewBridge', () => {
+  it('gives chat pages and file previews the same storage', () => {
+    expect(inject('<p>x</p>')).toContain(SANDBOX_STORAGE_SCRIPT);
+  });
   it('puts the bridge first in the head', () => {
     const page = inject('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>x</title></head></html>');
     expect(page.startsWith(`<!doctype html><html lang="en"><head>${BRIDGE_START}`)).toBe(true);

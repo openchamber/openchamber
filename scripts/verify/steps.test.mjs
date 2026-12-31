@@ -4,6 +4,31 @@ import { runInNewContext } from "node:vm"
 
 import { runStep, StepFailure } from "./steps.mjs"
 
+test("direct send ignores an earlier reply and waits for live idle on the new turn", async () => {
+  let reads = 0
+  let statusReads = 0
+  const stand = {
+    apiUrl: "http://stand", bloodRoot: "/installed",
+    request: async (url, options) => {
+      options.signal.throwIfAborted()
+      switch (new URL(url).pathname) {
+        case "/api/session/ses_one/model": return Response.json({})
+        case "/api/session/ses_one/prompt": return Response.json({ data: { id: "msg_new" } })
+        case "/api/session/ses_one/message": {
+          const data = [{ id: "msg_new", type: "user" }, { id: "msg_old", type: "assistant" }]
+          if (++reads > 1) data.unshift({ id: "msg_answer", type: "assistant" })
+          return Response.json({ data })
+        }
+        case "/api/sessions/status":
+          return Response.json({ sessions: { ses_one: { status: ++statusReads === 1 ? "busy" : "idle" } } })
+        default: assert.fail(url)
+      }
+    },
+  }
+  await runStep({ do: "session.send", session: "s", prompt: "new", model: "perf/local", timeout: 3 }, { stand, vars: { s: "ses_one" } })
+  assert.equal(reads, 3)
+})
+
 test("clipboard line checks accept native newlines but preserve order, contents and strict text checks", async () => {
   const ctx = { vars: {}, page: { evaluate: async () => "first\r\nsecond\r\n" } }
   await runStep({ do: "clipboard", containsLines: ["first", "second"] }, ctx)

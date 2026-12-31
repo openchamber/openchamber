@@ -1,0 +1,108 @@
+namespace driver
+
+priv fn get(v: std.json.Value, k: str) -> std.json.Value { v.get(k) ?? .Null }
+priv fn text(v: std.json.Value, k: str) -> str { get(v,k).as_str() ?? "" }
+priv fn number(v: std.json.Value, k: str) -> u64 { get(v,k).as_u64() ?? 0 }
+priv fn fail_reply(code: u16, message: str) -> str { "[$code,{\"error\":${std.json.encode(message)}}]" }
+
+// Replay only the pure SESSION continuation over the pages already acquired.
+// The host fetches the next page once and checks the owner again before release.
+priv fn messages(v: std.json.Value) -> str {
+    let id = text(v,"id")
+    let step = ocsession.start(ocsession.Input { op: .Messages, id, directory: text(v,"directory"),
+        caller: "", body: get(v,"input").encode(), now: number(v,"now") })
+    let page: u64 = 0
+    loop {
+        match step {
+            .Done(reply) => return "[${reply.status},${reply.body}]",
+            .Call { call, continuation } => {
+                let data = match call.kind {
+                    .Read => get(v,"row"),
+                    .Status => get(v,"snapshot"),
+                    .Messages => {
+                        let pages = get(v,"pages")
+                        if page == pages.len() { return "[202,${call.body}]" }
+                        page += 1
+                        pages.at(page-1) ?? .Null
+                    },
+                    _ => return fail_reply(403,"Unexpected session operation"),
+                }
+                step = ocsession.resume(continuation, ocsession.Reply { status: 200, body: data.encode() })
+            },
+        }
+    }
+}
+
+priv fn observe(v: std.json.Value) -> str {
+    if get(v,"cancelled") == .Bool(true) { return fail_reply(499,"OpenChamber action was cancelled") }
+    let live = text(v,"live")
+    let busy = live == "busy"
+    if live != "idle" && !busy && live != "waiting" { return fail_reply(503,"Session status unavailable") }
+    let last = get(v,"last")
+    let baseline = text(v,"baseline")
+    let fresh = number(last,"completedAt") > 0 && if baseline == "" {
+        number(last,"completedAt") >= number(v,"started")
+    } else { text(last,"id") != baseline }
+    let seen = busy || get(v,"seen") == .Bool(true)
+    if live == "waiting" || (!busy && (seen || get(v,"prompt") == .Bool(false) || fresh)) { return "[200,{}]" }
+    let timeout = number(v,"seconds")
+    let elapsed = number(v,"elapsed")
+    if timeout > 86400 || timeout == 0 { return fail_reply(400,"timeout must be from 1 to 86400 seconds") }
+    if elapsed >= timeout * 1000 { return fail_reply(500,"Session did not become idle within $timeout seconds") }
+    let delay = std.num.min(500,timeout * 1000 - elapsed)
+    "[202,{\"seen\":$seen,\"delay\":$delay}]"
+}
+
+priv fn apply(v: std.json.Value) -> str {
+    let op = text(v,"op")
+    if op == "messages" { return messages(v) }
+    if op == "observe" { return observe(v) }
+    let access = occaller.Access { authority: if get(v,"allowed") == .Bool(true) { .Cli("local") } else { .Denied } }
+    let call = match occaller.admit(.Control, access, get(v,"request").encode()) {
+        .Ok(value) => value,
+        .Err(error) => return "[${error.status},${error.body}]",
+    }
+    let directory = text(v,"directory")
+    let input = call.input
+    if !call.directory.is_empty() && call.directory != directory || !get(input,"target").is_null() ||
+        (input.get_view("directory").is_some() && text(input,"directory") != directory) {
+        return fail_reply(403,"Directory not authorized")
+    }
+    if input.get_view("timeout").is_some() && (number(input,"timeout") == 0 || number(input,"timeout") > 86400) {
+        return fail_reply(400,"timeout must be from 1 to 86400 seconds")
+    }
+    let action = call.action
+    if action != "session.create" && action != "session.send" && action != "session.fork" {
+        return "[200,{}]"
+    }
+    let scope = ocdispatch.Scope { caller: .Cli, target: text(input,"sessionId"), directory: directory.clone(),
+        project: text(v,"project"), allowed: true, now: number(v,"now") }
+    let plan = ocdispatch.plan(scope,action,input)
+    if plan is .Denied(error) { return "[${error.status},${error.json}]" }
+    let .Dispatch { own, lead, delivery, wait, payload, .. } = plan else { return fail_reply(403,"Dispatch denied") }
+    if own || lead || delivery { return fail_reply(403,"Dispatch denied") }
+    let kind: ocsession.Op = if action == "session.create" { .Create } else if action == "session.send" { .Send } else { .Fork }
+    let step = ocsession.start(ocsession.Input { op: kind, id: scope.target.clone(), directory, caller: "",
+        body: payload.clone(), now: scope.now })
+    if step is .Done(error) { return "[${error.status},${error.body}]" }
+    let .Call { call: service, continuation } = step else { return fail_reply(403,"Dispatch denied") }
+    if op == "receipt" {
+        let resumed = ocsession.resume(continuation,ocsession.Reply { status: 200, body: get(v,"receipt").encode() })
+        let .Done(saved) = resumed else { return fail_reply(502,"Invalid receipt") }
+        if saved.status != 200 { return "[${saved.status},${saved.body}]" }
+        let journal = ocdispatch.Journal.new()
+        let reply = journal.register(plan,std.json.Value.parse(saved.body) ?? .Null)
+        return "[${reply.status},${reply.json}]"
+    }
+    "[200,{\"wait\":$wait,\"payload\":${service.body}}]"
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let b = std.bytes.Bytes.new()
+        while (std.sys.Stdio.read_in(mut b) ?? 0) > 0 {}
+        let v = std.json.Value.parse_bytes(b.view_of()) ?? { return 1 }
+        std.sys.Stdio.write_out(std.bytes.of_str(apply(v))) ?? { return 2 }
+        0
+    }
+}

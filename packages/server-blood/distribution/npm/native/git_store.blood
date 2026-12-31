@@ -1,0 +1,161 @@
+namespace core
+
+priv fn gst_message(code: str) -> str {
+    match code {
+        "INVALID_REQUEST" => "Git operation input was invalid",
+        "NOT_FOUND" => "Git operation target was not found",
+        "STALE_REPOSITORY" => "Git repository authority changed",
+        "STALE_BINDING" => "Source control binding changed",
+        "STALE_CONFIG" => "Git repository configuration changed",
+        "REMOTE_CHANGED" => "Git remote or transport authority changed",
+        "AUTHENTICATION_REQUIRED" => "Git authentication is required",
+        "AUTHENTICATION_FAILED" => "Git authentication failed",
+        "TRANSPORT_FAILED" => "Git transport failed",
+        "CONFLICT" => "Git operation left a conflict that requires inspection",
+        "CANCELLED" => "Git operation was cancelled",
+        "TIMEOUT" => "Git operation timed out",
+        "OUTCOME_UNKNOWN" => "Git operation outcome is unknown; inspect repository and remote state before retrying",
+        "RUNTIME_UNSUPPORTED" => "Git operation is unsupported by this runtime",
+        "UNKNOWN" => "Git operation failed; inspect repository state before retrying",
+        "GIT_LFS_CLIENT_MISSING" => "Git LFS is required but unavailable",
+        "CHECKOUT_TOO_LARGE" => "Checkout has too many files to inspect",
+        _ => ""
+    }
+}
+
+priv fn gst_drop(c: Call, value: u64, key: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "deleteProperty", [value, c.string(key)?])?
+}
+
+priv fn gst_scrub(c: Call, value: u64, depth: i64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if depth > 12 { return false }
+    if !(core.napi.js_type(c.env, value)? is .Object) { return true }
+    let keys = c.method(core.napi.js_global(c.env, "Object")?, "keys", [value])?
+    let code = c.get(value, "code")?
+    for i in 0..core.napi.js_len(c.env, keys)? {
+        let key = c.text(core.napi.js_at(c.env, keys, i)?)?
+        let item = c.get(value, key)?
+        match key {
+            "directory" | "temporaryDirectory" | "rawEndpoint" | "credentialId" | "sourceSha" | "destinationSha" |
+            "expectedRemoteSha" | "output" | "stdout" | "stderr" | "actor" | "forceWithLease" => gst_drop(c, value, key)?,
+            "displayUrl" => {
+                if core.napi.js_type(c.env, item)? is .Text && !c.text(item)?.contains("://") {
+                    c.set(value, key, git_replace(c, item, r"^(?:[^@/\s]+@)?([^:/\s]+):(.+)$", "", c.string(r"$1:$2")?)?)?
+                }
+            },
+            _ => {
+                if key == "message" && core.napi.js_type(c.env, code)? is .Text {
+                    let safe = gst_message(c.text(code)?)
+                    if safe != "" {
+                        c.set(value, key, c.string(safe)?)?
+                        continue
+                    }
+                }
+                if !gst_scrub(c, item, depth + 1)? { return false }
+            }
+        }
+    }
+    true
+}
+
+pub fn git_store_scrub(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let json = core.napi.js_global(c.env, "JSON")?
+    let copy = c.method(json, "parse", [c.method(json, "stringify", [c.arg(0)])?])?
+    if gst_scrub(c, copy, 0)? { copy } else { c.null() }
+}
+
+priv fn gst_error(c: Call, planned: bool, message: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = c.object()?
+    c.set(error, "code", c.string(if planned { "CANCELLED" } else { "OUTCOME_UNKNOWN" })?)?
+    c.set(error, "message", c.string(message)?)?
+    error
+}
+
+pub fn git_store_recover(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let record = c.arg(0)
+    let snapshot = c.get(record, "snapshot")?
+    let planned = core.napi.js_is(c.env, c.get(record, "state")?, "planned")?
+    let publishing = core.napi.js_is_true(c.env, c.get(record, "remotePublicationStarted")?)?
+    let integrating = core.napi.js_is_true(c.env, c.get(record, "localIntegrationStarted")?)?
+    let state = c.string(if planned { "cancelled" } else { "outcome-unknown" })?
+    let message = if planned { "Server restarted before the Git operation started; the operation was cancelled" }
+        else if publishing { "Server restarted after remote publication began; inspect remote and local state before retrying" }
+        else if integrating { "Server restarted after local integration began; inspect the repository before retrying" }
+        else { "Server restarted while the Git operation was running; inspect repository state before retrying" }
+    c.set(snapshot, "state", state)?
+    c.set(snapshot, "error", gst_error(c, planned, message)?)?
+    if core.napi.js_is(c.env, c.get(c.get(snapshot, "target")?, "operation")?, "sync")? {
+        let steps: Vec<u64> = []
+        let interrupted = if publishing { 2 } else if integrating { 1 } else { 0 }
+        for name in ["fetch", "pull", "push"] {
+            let step = c.object()?
+            c.set(step, "step", c.string(name)?)?
+            let status = if planned { "skipped" } else if steps.len() < interrupted { "succeeded" } else if steps.len() == interrupted { "cancelled" } else { "skipped" }
+            c.set(step, "status", c.string(status)?)?
+            if status == "cancelled" {
+                c.set(step, "error", gst_error(c, false, "Server restarted before this step outcome was recorded")?)?
+            }
+            steps.push(step)
+        }
+        c.set(snapshot, "stepResults", core.napi.js_list(c.env, steps)?)?
+    } else { gst_drop(c, snapshot, "stepResults")? }
+    c.set(record, "state", state)?
+    c.set(record, "finishedAt", c.arg(1))?
+    let expiry = if planned { c.number(core.napi.js_f64(c.env, c.arg(1))? + core.napi.js_f64(c.env, c.arg(2))?)? } else { c.null() }
+    c.set(record, "expiresAt", expiry)?
+    record
+}
+
+priv fn gst_plan(c: Call, snapshot: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let plan = c.method(core.napi.js_global(c.env, "Object")?, "assign", [c.object()?, snapshot])?
+    for key in ["state", "completedSteps", "error", "stepResults", "hydration"] { gst_drop(c, plan, key)? }
+    c.method(core.napi.js_global(c.env, "JSON")?, "stringify", [plan])?
+}
+
+pub fn git_store_transition(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let old = c.arg(0)
+    let next = c.arg(1)
+    let before = c.text(c.get(old, "state")?)?
+    let after = c.text(c.get(next, "state")?)?
+    if before == "planned" && after != "running" && after != "cancelled" && after != "outcome-unknown" { return c.boolean(false) }
+    if before == "running" && after == "planned" { return c.boolean(false) }
+    let completed = c.get(old, "completedSteps")?
+    for i in 0..core.napi.js_len(c.env, completed)? {
+        let present = c.method(c.get(next, "completedSteps")?, "includes", [core.napi.js_at(c.env, completed, i)?])?
+        if !core.napi.js_is_true(c.env, present)? { return c.boolean(false) }
+    }
+    c.boolean(core.napi.js_same(c.env, gst_plan(c, old)?, gst_plan(c, next)?)?)
+}
+
+pub fn git_store_prune(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let records = c.arg(0)
+    let now = core.napi.js_f64(c.env, c.arg(1))?
+    let keys = c.method(core.napi.js_global(c.env, "Object")?, "keys", [records])?
+    let changed = false
+    let oldest = ""
+    let finished = 0.0
+    let size = core.napi.js_len(c.env, keys)?
+    for i in 0..core.napi.js_len(c.env, keys)? {
+        let id = core.napi.js_at(c.env, keys, i)?
+        let record = c.get(records, c.text(id)?)?
+        let expiry = c.get(record, "expiresAt")?
+        if !git_present(c, expiry)? { continue }
+        if core.napi.js_f64(c.env, expiry)? <= now {
+            gst_drop(c, records, c.text(id)?)?
+            changed = true
+            size -= 1
+            continue
+        }
+        let time = core.napi.js_f64(c.env, c.get(record, "finishedAt")?)?
+        if oldest == "" || time < finished || (time == finished && core.napi.js_f64(c.env, c.method(id, "localeCompare", [c.string(oldest)?])?)? < 0.0) {
+            oldest = c.text(id)?
+            finished = time
+        }
+    }
+    if size.to_f64() >= core.napi.js_f64(c.env, c.arg(2))? && oldest != "" && !core.napi.js_is_true(c.env,
+        c.method(keys, "includes", [c.arg(3)])?)? {
+        gst_drop(c, records, oldest)?
+        changed = true
+    }
+    c.boolean(changed)
+}

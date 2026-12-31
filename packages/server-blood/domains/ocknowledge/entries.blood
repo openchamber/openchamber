@@ -1,0 +1,106 @@
+namespace ocknowledge
+
+pub struct Scope {
+    pub runtime: str
+    pub project: str
+    pub session: str
+    pub directory: str
+}
+
+pub struct Entry {
+    pub key: str
+    pub value: str
+}
+
+pub struct Current {
+    pub scope: Scope
+    pub entries: Vec<Entry>
+}
+
+pub enum Tools {
+    Unknown
+    Absent
+    Available
+    Worker(str)
+}
+
+pub struct Knowledge {
+    pub scope: Scope
+    pub agent: str
+    pub agent_is_json: bool = false
+    pub tools: Tools
+    pub entries: Vec<Entry>
+}
+
+pub enum Write { Put(Entry), Remove(str) }
+
+priv fn same(a: Scope, b: Scope) -> bool {
+    a.runtime == b.runtime && a.project == b.project &&
+        a.session == b.session && a.directory == b.directory
+}
+
+priv fn lookup(entries: Vec<Entry>, key: str) -> Option<str> {
+    let i = entries.len()
+    while i > 0 {
+        i -= 1
+        if entries[i].key == key { return .Some(entries[i].value.clone()) }
+    }
+    .None
+}
+
+priv fn intended(data: Knowledge, name: str, key: str) -> Option<str> {
+    if name == "pinned" || name == "extensions" { return lookup(data.entries, key) }
+    match data.tools {
+        .Unknown => .None
+        .Absent => .Some("")
+        .Available => lookup(data.entries, key)
+        .Worker(text) => {
+            if name == "guidance" { return .Some(text.clone()) }
+            if name == "checkout" || name == "memory" || name == "memory-rules" || name == "actions" {
+                return lookup(data.entries, key)
+            }
+            .Some("")
+        }
+    }
+}
+
+// Only an unavailable list calls for unconditional writes. A successful empty
+// list already proves there is nothing to delete.
+pub fn Switch.writes(s: Switch, owner: Scope, data: Knowledge, current: Option<Current>) -> Vec<Write> fails { Error } {
+    let .Some(target) = s.pending else { fail .WrongStage }
+    if owner.project.is_empty() || owner.runtime.is_empty() || owner.session != target.session ||
+        owner.directory != target.directory || target.agent != data.agent ||
+        target.agent_is_json != data.agent_is_json || !same(owner, data.scope) {
+        fail .WrongScope
+    }
+    if current is .Some(list) {
+        if !same(owner, list.scope) { fail .WrongScope }
+    }
+    let changes: Vec<Write> = []
+    for name in ["memory-rules", "memory", "guidance", "naming", "render", "secrets", "workflow",
+                 "cards", "actions", "machines", "pinned", "extensions", "checkout", "lead", "lead-brief"] {
+        let key = "openchamber.$name"
+        let .Some(text) = intended(data, name, key) else { continue }
+        if current is .Some(list) {
+            let held = lookup(list.entries, key)
+            if text.is_empty() {
+                if held.is_none() { continue }
+            } else if held is .Some(previous) {
+                if previous == text { continue }
+            }
+        }
+        if text.is_empty() { changes.push(.Remove(key)) }
+        else { changes.push(.Put(Entry { key: key, value: text })) }
+    }
+    changes
+}
+
+pub fn Switch.sync(mut s: Switch, owner: Scope, data: Knowledge, current: Option<Current>, write: (Write) -> bool) -> bool fails { Error } {
+    let changes = s.writes(owner, data, current)?
+    let ok = true
+    for change in changes {
+        if !write(change) { ok = false }
+    }
+    s.complete(ok)
+    ok
+}

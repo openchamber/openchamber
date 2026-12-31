@@ -1,0 +1,252 @@
+namespace server
+
+priv const COMBINED: str = "mixed-native.json"
+
+@derive(std.Json)
+priv struct Lease {
+    owner: str
+    machine: str
+    runtime: str
+    directory: str
+    project: str
+    sessions: Vec<str>
+    allowed: bool
+    cancelled: bool
+    inside: bool
+    caller: str
+    session: str
+    action: str
+}
+
+@derive(std.Json)
+priv struct File {
+    version: u64
+    machine: str
+    runtime: str
+    generation: str
+    receiver: ocextworkflow.Receiver
+    registry: str
+    retired: Vec<RetiredAutomation>
+    used: Vec<str>
+    messages: Vec<str>
+    pending: Option<Intent> = .None
+    sources: str
+    // Waits of other folders of this profile. Written only when there are any.
+    parked: Vec<ocextworkflow.Receiver> = []
+}
+
+priv fn file_text(file: File) -> str {
+    let raw = std.json.encode(file)
+    if file.parked.is_empty() { raw.replace(",\"parked\":[]}","}") } else { raw }
+}
+
+priv fn guest_place(scope: ocdispatch.Scope, r: ocextworkflow.Receiver) -> ocdispatch.Scope {
+    let place = scope.clone()
+    place.directory = r.place()
+    place.project = local_hash(place.directory)
+    place
+}
+
+
+priv fn unique(raw: str) -> bool {
+    raw.is_empty() || answer_unique(std.json.Value.parse(raw) ?? return false)
+}
+
+priv fn guest_current(dir: std.os.DirFd, config: Access) -> bool needs { std.os.Libc, std.sys.Fs } {
+    valid_profile(config) && writer_dir(config,dir) && inputs(dir,config) == .Some(config.guest_sources.clone())
+}
+
+@derive(std.Json)
+priv struct Intent {
+    id: str, guest: str, session: str, storage: str, digest: str,
+}
+
+@derive(std.Json)
+priv struct MixedV1 {
+    version: u64, machine: str, runtime: str, generation: str, receiver: ocextworkflow.Receiver,
+}
+
+// Commit only if every input still belongs to this handoff. Old readers must
+// be stopped. No old store is modified, and none is used as a resume fallback.
+// The schedule writer owns built-in timers and local PR watches. Keep
+// the original PR input hash in existing guest cursors, but never import
+// these rows as guest work. Only the local writer can verify membership.
+priv fn guest_web_waits(dir: std.os.DirFd, config: Access, pulls: bool = false) -> Option<str> needs { std.os.Libc } {
+    let raw = result_raw(dir,if pulls { "pr-watch.json" } else { "extension-waits.json" })?
+    if raw.is_empty() || !config.managed || !schedule_host(config) { return .Some(move raw) }
+    if !unique(raw) { return .None }
+    let journal = if pulls { ocwait.from_web(local_hash(config.root),.None,.Some(raw.clone()))? }
+        else { ocwait.from_web(local_hash(config.root),.Some(raw.clone()),.None)? }
+    if journal.guest_waits().is_some() { return .Some(move raw) }
+    for item in journal.pending() {
+        if item.source != (if pulls { "pr" } else { "timer" }) || item.directory != config.root { return .Some(move raw) }
+    }
+    .Some("")
+}
+
+priv fn inputs(dir: std.os.DirFd, config: Access) -> Option<str> needs { std.os.Libc } {
+    // Timers and watches of other owners change on their own. They are never
+    // imported here, so their files must not close installed extensions.
+    if ordinary_guests(config) { return .Some(local_hash("")) }
+    let pins: Vec<str> = []
+    for name in ["extensions.json","native-waits-v1.json","extension-waits-native.json",
+        "session-waits.blood.json","extension-waits.json","pr-watch.json"] {
+        // The ordinary host never imports built-in preferences as grants.
+        // Their independent writes must not invalidate an installed package.
+        let raw = if name == "extensions.json" && config.image.guests.is_empty() { "" }
+            else if name == "extension-waits.json" { guest_web_waits(dir,config)? } else { result_raw(dir,name)? }
+        pins.push(local_hash(raw))
+    }
+    .Some(local_hash(std.json.encode(pins)))
+}
+
+priv fn guest_hub(lease: Lease) -> ocdispatch.Scope {
+    ocdispatch.Scope { caller: .Hub, allowed: lease.allowed, cancelled: lease.cancelled,
+        project: lease.project.clone(), owner: lease.owner.clone(), directory: lease.directory.clone(),
+        session: "host", now: 0 }
+}
+
+priv fn safe_lease(raw: str) -> Option<Lease> {
+    if !unique(raw) { return .None }
+    let lease = std.json.decode<Lease>(raw) ?? return .None
+    if !lease.allowed || lease.cancelled || lease.inside || lease.owner.is_empty() || lease.machine.is_empty() ||
+        lease.runtime.is_empty() || lease.directory.is_empty() || lease.project.is_empty() { return .None }
+    .Some(move lease)
+}
+
+priv fn combined(raw: str, config: Access, lease: Lease) -> Option<File> {
+    let file = std.json.decode<File>(raw) ?? return .None
+    if file.version != 2 || file.generation != config.writer_generation || file.sources != config.guest_sources ||
+        file.machine != lease.machine || file.runtime != lease.runtime || file_text(file) != raw ||
+        !file.receiver.validate(guest_hub(lease)) { return .None }
+    .Some(move file)
+}
+
+priv fn imported_sources(c: LocalCatalog) -> Vec<ocextworkflow.Source> {
+    let sources: Vec<ocextworkflow.Source> = []
+    for row in c.rows {
+        if !row.pin.wake { continue }
+        let g = local_row(row).guest.clone()
+        let installation = ocextworkflow.Installation { id: g.id.clone(), storage: g.storage.clone(),
+            enabled: row.enabled, requested: g.requested.clone(), granted: g.granted.clone(),
+            blocked: g.blocked.clone(), waits: [] }
+        for item in row.pin.wait_specs { installation.waits.push(item.id.clone()) }
+        for item in row.pin.wait_specs {
+            sources.push(ocextworkflow.Source { installation:installation.clone(), name:item.id.clone(), title:item.title.clone(),
+                extension:if row.pin.title.is_empty() { g.id.clone() } else { row.pin.title.clone() },
+                description:item.description.clone(),params:item.args.clone(),schema:item.params.clone(),
+                interval:item.interval,stop:item.stop })
+        }
+    }
+    sources
+}
+
+priv fn import_combined(c: LocalCatalog, config: Access, dir: std.os.DirFd, mode: str, raw: str, lease: Lease)
+    -> Option<File> needs { std.os.Libc } {
+    let scope = guest_hub(lease)
+    let native = result_raw(dir,"native-waits-v1.json")?
+    let separate = result_raw(dir,"extension-waits-native.json")?
+    let session = result_raw(dir,"session-waits.blood.json")?
+    let retired: Vec<RetiredAutomation> = []
+    let receiver = if mode == "mixed" {
+        if !native.is_empty() || !separate.is_empty() || !session.is_empty() { return .None }
+        let old = std.json.decode<MixedV1>(raw) ?? return .None
+        if old.version != 1 || old.generation != config.writer_generation || old.machine != lease.machine ||
+            old.runtime != lease.runtime || std.json.encode(old) != raw || !old.receiver.validate(scope) { return .None }
+        old.receiver.clone()
+    } else {
+        if !raw.is_empty() { return .None }
+        let j = if ordinary_guests(config) {
+            separate = ""
+            ocwait.from_web(scope.project,.None,.None)?
+        } else if mode == "legacy" {
+            if !native.is_empty() || !separate.is_empty() || !session.is_empty() { return .None }
+            let waits = guest_web_waits(dir,config)?
+            let pulls = guest_web_waits(dir,config,true)?
+            if !unique(waits) || !unique(pulls) { return .None }
+            ocwait.from_web(scope.project,if waits.is_empty() { .None } else { .Some(waits.clone()) },
+                if pulls.is_empty() { .None } else { .Some(pulls.clone()) })?
+        } else if mode == "native" && !native.is_empty() && session.is_empty() {
+            let old = std.json.decode<OwnedWaitFile>(native) ?? return .None
+            if old.version != 1 || old.owner != lease.owner || old.machine != lease.machine ||
+                old.runtime != lease.runtime || old.directory != lease.directory || old.project != lease.project ||
+                std.json.encode(old) != native { return .None }
+            retired = old.retired.clone()
+            ocwait.Journal.decode(scope.project,old.journal)?
+        } else if mode == "session" && native.is_empty() && !session.is_empty() {
+            let old = std.json.decode<WaitFile>(session) ?? return .None
+            if old.machine != lease.machine || old.root != lease.directory || !lease.sessions.contains(old.session) ||
+                old.lock_generation != config.writer_generation || old.lock_dev != config.writer_pin.dev ||
+                old.lock_inode != config.writer_pin.inode || !old.retired.is_empty() ||
+                std.json.encode(old) != session { return .None }
+            for entry in old.journal.pending() { if entry.session != old.session { return .None } }
+            ocwait.Journal.decode(scope.project,old.journal.encode())?
+        } else { return .None }
+        let merged = ocextworkflow.merge_native(j,separate,scope)?
+        ocextworkflow.receive(merged,scope,imported_sources(c),lease.sessions)?
+    }
+    let used: Vec<str> = []
+    let messages: Vec<str> = []
+    if !receiver.inventory(scope,mut used,mut messages) { return .None }
+    .Some(File { version: 2, generation: config.writer_generation.clone(), machine: lease.machine.clone(),
+        runtime: lease.runtime.clone(), receiver, registry: local_store(c.rows), retired, used, messages,
+        sources: config.guest_sources.clone() })
+}
+
+priv enum RegistryWrite { Saved, Previous, Failed }
+
+// Only the guest writer may reconcile an interrupted release swap. The
+// previous checkpoint must still be byte-identical, including its non-guest
+// state. Never publish an old grant after a rename with a lost acknowledgement.
+priv fn recover_release(dir: std.os.DirFd, catalog: LocalCatalog, raw: str, next: str) -> bool
+    needs { std.sys.Fs, std.os.Libc } {
+    let a = catalog.access
+    if raw.is_empty() || !catalog.initial.is_empty() || !guest_current(dir,a) ||
+        result_raw(dir,COMBINED) != .Some(raw.clone()) { return false }
+    let state = std.os.DirFd.open_dir(a.guest_state.path) ?? return false
+    defer state.close_quiet()
+    let stable = GuestCursor { scope: guest_scope(a), current: local_hash(raw) }
+    let intent = stable.clone()
+    intent.pending = local_hash(next)
+    let observed = guest_cursor(a,state) ?? return false
+    if observed != std.json.encode(stable) && observed != std.json.encode(intent) { return false }
+    let pins = guest_packages(a) ?? return false
+    if std.json.encode(pins) != std.json.encode(catalog.pins) { return false }
+    guest_recover(a,raw) && guest_current(dir,a) &&
+        result_raw(dir,COMBINED) == .Some(raw.clone()) &&
+        guest_cursor(a,state) == .Some(std.json.encode(stable))
+}
+
+priv fn save_registry(catalog: LocalCatalog, registry: str, changed: str, update: bool) -> RegistryWrite
+    needs { std.sys.Fs, std.os.Libc } {
+    let config = catalog.access.clone()
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .Failed
+    defer dir.close_quiet()
+    if !guest_current(dir,config) { return .Failed }
+    let lease = safe_lease(config.guest_lease) ?? return .Failed
+    if lease.caller != "hub" || lease.session != "host" { return .Failed }
+    let raw = result_raw(dir,COMBINED) ?? return .Failed
+    if !catalog.initial.is_empty() && !raw.is_empty() { return .Failed }
+    let file = combined(if raw.is_empty() { catalog.initial } else { raw },config,lease) ?? return .Failed
+    if local_hash(file.registry) != catalog.seal ||
+        (update && file.registry != local_store(catalog.rows)) { return .Failed }
+    file.registry = registry.clone()
+    let saved = std.json.Value.parse(registry) ?? return .Failed
+    let grants = (saved.get("capabilityGrants") ?? .Null).get(changed) ?? .Null
+    let revoke = (saved.get("disabledGuests") ?? .Null).get_view(changed).is_some() ||
+        !(std.json.decode<Vec<str>>(grants.encode()) ?? []).contains("wake")
+    file.receiver = file.receiver.fence(guest_hub(lease),changed,revoke) ?? return .Failed
+    if file.pending is .Some(intent) {
+        if intent.guest == changed {
+            file.used.push(intent.id.clone())
+            file.pending = .None
+        }
+    }
+    for other in mut file.parked {
+        other = other.fence(guest_place(guest_hub(lease),other),changed,revoke) ?? return .Failed
+    }
+    let next = file_text(file)
+    if guest_write(dir,config,raw,next) { return .Saved }
+    if update && recover_release(dir,catalog,raw,next) { return .Previous }
+    .Failed
+}

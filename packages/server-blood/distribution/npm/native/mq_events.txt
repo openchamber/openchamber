@@ -1,0 +1,6 @@
+mqSchedule.load mq_load call
+mqSchedule.event mq_event call
+mqSchedule.idle mq_idle call
+mqSchedule.head mq_head call
+mqSchedule.synthetic mq_synthetic call
+mqSchedule.outcome mq_outcome call

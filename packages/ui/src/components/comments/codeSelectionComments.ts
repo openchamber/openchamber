@@ -1,7 +1,9 @@
 import type { EditorState, Extension } from '@codemirror/state';
 import { ViewPlugin, type EditorView, type ViewUpdate } from '@codemirror/view';
 
+import { getRuntimeKey } from '@/lib/runtime-switch';
 import { collectSelectionOverlayRects } from '@/lib/selectionOverlayRects';
+import { changeCommentFields, fileCommentKey, fileCommentStore, type CommentImages, type FileCommentPlace } from '@/lib/unfinishedComments';
 
 type CodeSelectionQuote = { from: number; to: number; code: string; startLine: number; endLine: number };
 
@@ -24,6 +26,8 @@ type CodeSelectionMenuState = {
   range: DisplayRange | null;
   anchor: Anchor | null;
   commentMode: boolean;
+  initialText?: string;
+  initialImages?: CommentImages;
   highlightRects: DOMRect[] | null;
 };
 
@@ -54,10 +58,7 @@ const highlightRectsFor = (view: EditorView, range: DisplayRange | null): DOMRec
   return collectSelectionOverlayRects(domRange).filter((rect) => rect.bottom > box.top && rect.top < box.bottom);
 };
 
-const mapRange = ({ from, to }: DisplayRange, code: string, update: ViewUpdate): DisplayRange | null => {
-  const mapped = { from: update.changes.mapPos(from, 1), to: update.changes.mapPos(to, -1) };
-  if (mapped.from < mapped.to) return mapped;
-  const text = update.state.doc.toString();
+const nearestCopy = (text: string, code: string, from: number): DisplayRange | null => {
   let nearest: number | null = null;
   for (let at = text.indexOf(code); at !== -1; at = text.indexOf(code, at + 1)) {
     if (nearest === null || Math.abs(at - from) < Math.abs(nearest - from)) nearest = at;
@@ -65,32 +66,50 @@ const mapRange = ({ from, to }: DisplayRange, code: string, update: ViewUpdate):
   return nearest === null ? null : { from: nearest, to: nearest + code.length };
 };
 
+const mapRange = ({ from, to }: DisplayRange, code: string, update: ViewUpdate): DisplayRange | null => {
+  const mapped = { from: update.changes.mapPos(from, 1), to: update.changes.mapPos(to, -1) };
+  if (mapped.from < mapped.to) return mapped;
+  return nearestCopy(update.state.doc.toString(), code, from);
+};
+
+const reopenedRange = ({ doc }: EditorState, { code, from, startLine }: CodeSelectionQuote): DisplayRange => {
+  const line = doc.line(Math.min(Math.max(startLine, 1), doc.lines)).from;
+  return nearestCopy(doc.toString(), code, from) ?? { from: line, to: line };
+};
+
 export class CodeSelectionComments {
   private state: CodeSelectionMenuState | null = null;
-  private filePath: string | null = null;
+  private place: FileCommentPlace | null = null;
+  private view: EditorView | null = null;
   private readonly listeners = new Set<() => void>();
   private menu: HTMLElement | null = null;
   private stopTracking: (() => void) | null = null;
   private readonly measureKey = {};
 
-  readonly extension: Extension = ViewPlugin.define((view) => ({
-    update: (update) => {
-      if (update.selectionSet || update.docChanged || update.focusChanged || update.geometryChanged) this.editorChanged(update);
-    },
-    destroy: () => {
-      if (this.state?.view === view) this.hide();
-    },
-  }));
+  readonly extension: Extension = ViewPlugin.define((view) => {
+    this.view = view;
+    this.reopen();
+    return {
+      update: (update) => {
+        if (update.selectionSet || update.docChanged || update.focusChanged || update.geometryChanged) this.editorChanged(update);
+      },
+      destroy: () => {
+        if (this.view === view) this.view = null;
+        if (this.state?.view === view) this.close();
+      },
+    };
+  });
 
   readonly getSnapshot = () => this.state;
 
   attach(filePath: string | null, notify: () => void) {
-    this.filePath = filePath;
+    this.place = filePath ? { runtimeKey: getRuntimeKey(), path: filePath, kind: 'quote' } : null;
     this.listeners.add(notify);
+    this.reopen();
     return () => {
       this.listeners.delete(notify);
-      this.filePath = null;
-      this.hide();
+      this.place = null;
+      this.close();
     };
   }
 
@@ -98,44 +117,91 @@ export class CodeSelectionComments {
     this.menu = element;
   };
 
-  private hasCommentText = false;
+  private commentText = '';
+  private commentImages: CommentImages | undefined;
 
-  readonly setHasCommentText = (hasText: boolean) => {
-    this.hasCommentText = hasText;
+  readonly setComment = (text: string, images?: CommentImages) => {
+    this.commentText = text;
+    this.commentImages = images;
+    this.keep();
   };
+
+  private get hasCommentText() {
+    return this.commentText.trim().length > 0;
+  }
 
   readonly openComment = () => {
     if (!this.state) return;
-    this.hasCommentText = false;
     this.publish({ ...this.state, commentMode: true });
     this.measure(this.state.view);
   };
 
   readonly hide = () => {
-    if (!this.state) return;
-    this.hasCommentText = false;
-    this.publish(null);
+    if (this.state?.commentMode) this.setComment('');
+    this.close();
   };
+
+  private keep() {
+    const { place, state } = this;
+    if (!place || !state?.commentMode) return;
+    const { code, startLine, endLine } = state.quote;
+    const range = state.range ?? state.quote;
+    const from = range.from < range.to ? range.from : state.quote.from;
+    changeCommentFields(fileCommentStore, fileCommentKey(place), () => ({
+      place,
+      fresh: this.hasCommentText
+        ? { selection: { start: startLine, end: endLine }, text: this.commentText, images: this.commentImages, anchor: { code }, from }
+        : undefined,
+      edits: {},
+    }));
+  }
+
+  private close() {
+    if (!this.state) return;
+    this.commentText = '';
+    this.commentImages = undefined;
+    this.publish(null);
+  }
+
+  private reopen() {
+    const { view, place } = this;
+    if (!view || !place || this.state?.commentMode) return;
+    const kept = fileCommentStore.getState().fields[fileCommentKey(place)]?.fresh;
+    if (!kept?.selection || !kept.anchor || kept.from === undefined) return;
+    const { code } = kept.anchor;
+    const quote = { from: kept.from, to: kept.from + code.length, code, startLine: kept.selection.start, endLine: kept.selection.end };
+    this.commentText = kept.text;
+    this.commentImages = kept.images;
+    this.publish({
+      view, filePath: place.path, quote, range: reopenedRange(view.state, quote), anchor: null, commentMode: true,
+      initialText: kept.text, initialImages: kept.images, highlightRects: null,
+    });
+    this.measure(view);
+  }
 
   private editorChanged(update: ViewUpdate) {
     const { view } = update;
     const current = this.state;
     if (current?.commentMode) {
       if (current.view !== view) return;
-      if (update.docChanged && current.range) this.publish({ ...current, range: mapRange(current.range, current.quote.code, update) });
+      if (update.docChanged && current.range) {
+        const { range, quote } = current;
+        this.publish({ ...current, range: range.from < range.to ? mapRange(range, quote.code, update) : reopenedRange(update.state, quote) });
+        if (this.place && fileCommentStore.getState().fields[fileCommentKey(this.place)]) this.keep();
+      }
       if (update.docChanged || update.geometryChanged) this.measure(view);
       return;
     }
     if (!view.hasFocus && current?.view !== view) return;
     const quote = readCodeSelectionQuote(view.state);
-    if (!quote || !this.filePath) {
+    if (!quote || !this.place) {
       this.hide();
       return;
     }
-    const same = current?.view === view && current.filePath === this.filePath && current.quote.from === quote.from
+    const same = current?.view === view && current.filePath === this.place.path && current.quote.from === quote.from
       && current.quote.to === quote.to && current.quote.code === quote.code;
     if (!same) {
-      this.publish({ view, filePath: this.filePath, quote, range: { from: quote.from, to: quote.to }, anchor: current?.view === view ? current.anchor : null, commentMode: false, highlightRects: null });
+      this.publish({ view, filePath: this.place.path, quote, range: { from: quote.from, to: quote.to }, anchor: current?.view === view ? current.anchor : null, commentMode: false, highlightRects: null });
     }
     this.measure(view);
   }
@@ -146,12 +212,13 @@ export class CodeSelectionComments {
       read: () => {
         const current = this.state;
         if (current?.view !== view) return null;
-        return { anchor: current.range && anchorFor(view, current.range), highlightRects: current.commentMode ? highlightRectsFor(view, current.range) : null };
+        const box = view.scrollDOM.getBoundingClientRect();
+        return { anchor: current.range && anchorFor(view, current.range), fallback: { x: (box.left + box.right) / 2, y: box.bottom - 8 }, highlightRects: current.commentMode ? highlightRectsFor(view, current.range) : null };
       },
       write: (measured) => {
         const current = this.state;
         if (!measured || current?.view !== view) return;
-        const anchor = measured.anchor ?? (current.commentMode ? current.anchor : null);
+        const anchor = measured.anchor ?? (current.commentMode ? current.anchor ?? measured.fallback : null);
         if (anchor?.x === current.anchor?.x && anchor?.y === current.anchor?.y && !measured.highlightRects && !current.highlightRects) return;
         this.publish({ ...current, anchor, highlightRects: measured.highlightRects });
       },

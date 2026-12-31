@@ -1,0 +1,161 @@
+namespace ocaccountsync
+
+priv fn fixture(account: str) -> Identity {
+    Identity {
+        profile: "/private", config: "/config", account: account.clone(),
+        credential_account: account.clone(), incarnation: "i", device: "d"
+    }
+}
+
+priv fn allow(i: Identity) -> Access {
+    Access { verified: .Some(i.clone()), account_sync: true }
+}
+
+priv fn synced(deferred: bool) -> Outcome {
+    .Confirmed(Completed { deferred: deferred })
+}
+
+test "file watcher pulls deferred snippets immediately and resumes debounce after recovery" {
+    let e = Engine.new()
+    e.update(allow(fixture("a")))
+    let .Some(r) = e.begin(1000000) else { assert false; return }
+    assert e.finish(r, synced(true), 1000001)
+    assert e.mark_dirty(r.binding, 1000002)
+    assert e.status().wake == .Some(1000002)
+    let .Some(pull) = e.begin(1000002) else { assert false; return }
+    assert e.finish(pull, synced(false), 1000003)
+    assert e.status().wake == .Some(1600000)
+    assert e.mark_dirty(r.binding, 1000004)
+    assert e.status().wake == .Some(1005004)
+}
+
+test "local transport accepts changes, coalesces writes and pulls deferred snippets immediately" {
+    let e = Engine.new()
+    e.update(allow(fixture("a")))
+    let owner = e.binding()
+    let .Some(first) = e.begin(0) else { assert false; return }
+    assert e.finish(first, synced(false), 1)
+    assert e.receive(owner, 200, false, 2) == .Inactive
+    assert e.receive(owner, 500, true, 3) == .Inactive
+    assert e.status().wake == .Some(600000)
+    assert e.receive(owner, 200, true, 4) == .Scheduled
+    e.update(allow(fixture("a")))
+    assert e.receive(owner, 200, true, 5) == .Scheduled
+    assert e.status().last_synced_at == .Some(1)
+    assert e.begin(5004).is_none()
+    let .Some(write) = e.begin(5005) else { assert false; return }
+    assert e.receive(owner, 200, true, 5006) == .Scheduled
+    assert e.begin(10006).is_none()
+    assert e.finish(write, synced(true), 10007)
+    assert e.status().wake == .Some(10006)
+    assert e.receive(owner, 200, true, 10008) == .Scheduled
+    let .Some(pull) = e.begin(10008) else { assert false; return }
+    assert !e.finish(write, .Revoked, 10009)
+    assert e.current(pull)
+    assert e.finish(pull, synced(false), 10010)
+    assert e.status().wake == .Some(600000)
+}
+
+test "account, profile, config, device and incarnation replacements drain the old transport" {
+    for k in 0..5 {
+        let e = Engine.new()
+        e.update(allow(fixture("a")))
+        let owner = e.binding()
+        let .Some(r) = e.begin(1) else { assert false; return }
+        let i = fixture("a")
+        match k {
+            0 => { i = fixture("b") }
+            1 => { i.profile = "/other" }
+            2 => { i.config = "/other" }
+            3 => { i.device = "new" }
+            _ => { i.incarnation = "reset" }
+        }
+        e.update(allow(i))
+        assert !e.current(r)
+        assert e.status().state == .Draining
+        assert e.begin(2).is_none()
+        assert !e.finish(r, synced(true), 3)
+        assert e.status().last_synced_at.is_none()
+        assert !e.status().deferred
+        assert e.receive(owner, 200, true, 4) == .Inactive
+        assert !e.request_pull(r.binding, 4)
+        assert !e.mark_dirty(r.binding, 4)
+        let .Some(next) = e.begin(4) else { assert false; return }
+        assert next.binding.generation > r.binding.generation
+        assert next.binding.account == i.account
+        assert e.finish(next, .Revoked, 5)
+        assert e.binding().is_none()
+    }
+}
+
+test "missing keys, mismatched credential, policy and kind changes retire the generation" {
+    let e = Engine.new()
+    assert e.receive(e.binding(), 200, true, 0) == .Inactive
+    let i = fixture("a")
+    i.credential_account = "b"
+    e.update(allow(i))
+    assert e.begin(1).is_none()
+    for k in 0..4 {
+        let a = allow(fixture("a"))
+        e.update(a)
+        let owner = e.binding()
+        assert e.receive(owner, 200, true, 2) == .Scheduled
+        match k {
+            0 => { a.account_sync = false; e.update(a); assert e.status().state == .BlockedByPolicy }
+            1 => { a.snippets = false; e.update(a); assert e.status().state == .Disabled }
+            2 => { a.verified = .None; e.update(a) }
+            _ => e.stop()
+        }
+        assert e.receive(owner, 200, true, 3) == .Inactive
+        assert e.begin(999999).is_none()
+        e.update(allow(fixture("a")))
+        assert e.receive(owner, 200, true, 4) == .Inactive
+    }
+}
+
+test "policy denial while syncing discards completion and reactivation rescans" {
+    let e = Engine.new()
+    let access = allow(fixture("a"))
+    e.update(access)
+    let .Some(r) = e.begin(0) else { assert false; return }
+    assert e.status().state == .Syncing
+    access.account_sync = false
+    e.update(access)
+    assert !e.current(r)
+    assert !e.finish(r, synced(true), 1)
+    assert e.status().state == .BlockedByPolicy
+    assert e.status().last_synced_at.is_none()
+    access.account_sync = true
+    e.update(access)
+    let .Some(next) = e.begin(2) else { assert false; return }
+    assert next.binding.generation > r.binding.generation
+    assert e.finish(next, .Confirmed(Completed { deferred: false, pending: true }), 3)
+    assert e.status().state == .Dirty
+}
+
+test "only transient errors back off, recovery resets retry and confirms a completed round" {
+    let e = Engine.new()
+    e.update(allow(fixture("a")))
+    let errors: Vec<Failure> = [.Offline, .ServerError, .RateLimited]
+    let now: u64 = 0
+    let delay: u64 = 5000
+    for reason in errors {
+        let .Some(r) = e.begin(now) else { assert false; return }
+        assert e.finish(r, .Failed(reason), now)
+        assert e.status().state == .Error(reason)
+        assert e.status().last_synced_at.is_none()
+        now += delay
+        assert e.begin(now - 1).is_none()
+        delay *= 2
+    }
+    let .Some(r) = e.begin(now) else { assert false; return }
+    assert e.finish(r, synced(false), now)
+    assert e.request_pull(r.binding, now)
+    let .Some(second) = e.begin(now) else { assert false; return }
+    assert e.finish(second, .Failed(.Offline), now)
+    assert e.status().wake == .Some(now + 5000)
+    let .Some(third) = e.begin(now + 5000) else { assert false; return }
+    assert e.finish(third, .Failed(.KeysBehind), now + 5001)
+    assert e.status().wake == .Some(600000)
+    assert e.status().last_synced_at == .Some(now)
+}

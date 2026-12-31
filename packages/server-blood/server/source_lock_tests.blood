@@ -1,0 +1,64 @@
+namespace server
+
+priv fn lock_case(dir: std.os.DirFd, path: str, body: str, age: i64) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.write_text(path,body)?
+    let at = std.sys.FileTime.At { value: std.time.Timestamp { ns: std.sys.Clock.wall().ns - age * 1000000 } }
+    std.sys.Fs.set_times(path,at,at)?
+}
+
+test "a lock is cleared only when its owner is gone, and a guard keeps two servers from clearing at once" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, FetchNative } {
+        let home = identity_profile("source-lock")?
+        defer { let _ = try std.sys.Fs.remove_tree(home) }
+        let dir = std.os.DirFd.open_dir(home)?
+        defer dir.close_quiet()
+        let path = "$home/a.lock"
+        let here = std.sys.Env.hostname()?
+        // No kernel hands out the largest PID.
+        let dead = "{\"pid\":2147483647,\"host\":\"$here\",\"at\":1,\"nonce\":\"a\"}\n"
+        let live = dead.replace("2147483647","${std.os.current_pid()}")
+        let away = dead.replace("\"$here\"","\"another-$here\"")
+        let cases: Vec<(str,i64,bool)> = [(dead.clone(),0,true),("{\"released\":true}\n",0,true),(live.clone(),900000,false),
+            (away.clone(),0,false),(away,900000,true),("",0,false),("",900000,true),("{\"pid\"",0,false),("{\"pid\"",900000,true)]
+        for (body,age,cleared) in cases {
+            lock_case(dir,path,body,age)?
+            assert source_lock_reclaim(dir,"a.lock",0) == cleared
+            assert repo_missing(path) == cleared && repo_missing("$path.guard")
+        }
+        lock_case(dir,path,dead,0)?
+        std.sys.write_text("$path.guard","")?
+        assert !source_lock_reclaim(dir,"a.lock",0) && !repo_missing(path)
+        lock_case(dir,"$path.guard","",60000)?
+        let pin = source_lock_take(dir,"a.lock") ?? fail std.NotFound {}
+        let owner = std.json.Value.parse(std.sys.Fs.read_text(path)?)?
+        assert (owner.get("pid") ?? .Null).as_u64() == .Some(std.os.current_pid().to_u64()) && field_text(owner,"host") == here
+        assert source_lock_take(dir,"a.lock").is_none()
+        // Someone else's lock survives our release.
+        std.sys.Fs.rename(path,"$home/ours")?
+        std.sys.write_text(path,live)?
+        source_lock_release(dir,pin)
+        assert !repo_missing(path)
+    }
+}
+
+test "a crash during a repository's first save does not refuse it after .git was made again" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, ocrepo.Native, FetchNative } {
+        let home = identity_profile("dead-lock")?
+        defer { let _ = try std.sys.Fs.remove_tree(home) }
+        let root = "$home/repo"
+        identity_git(home,root,"git init -q -b main")?
+        let git = "$root/.git"
+        let id = contributor_repository(git,home) ?? fail std.NotFound {}
+        let path = "$home/repository-identities/${fetch_digest(git)}.json"
+        let owner = "{\"pid\":PID,\"host\":\"${std.sys.Env.hostname()?}\",\"at\":1,\"nonce\":\"a\"}\n"
+        identity_git(home,root,"mv .git old.git\ngit init -q -b main")?
+        std.sys.write_text("$path.lock",owner.replace("PID","${std.os.current_pid()}"))?
+        assert contributor_repository(git,home).is_none() && !repo_missing("$path.lock")
+        std.sys.write_text("$path.lock",owner.replace("PID","2147483647"))?
+        let next = contributor_repository(git,home) ?? fail std.NotFound {}
+        assert next != id && repo_missing("$path.lock")
+        assert contributor_repository(git,home) == .Some(next)
+    }
+}

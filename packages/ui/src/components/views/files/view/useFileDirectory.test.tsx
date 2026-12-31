@@ -18,7 +18,7 @@ test('the phone tree lists only folders on screen, and nothing while an open fil
 
   const { createRoot } = await import('react-dom/client');
   const { useFileDirectory } = await import('./useFileDirectory');
-  const { createWebAPIs } = await import('../../../../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../../../../browser/src/api/index');
 
   const listed: string[] = [];
   const web = createWebAPIs();

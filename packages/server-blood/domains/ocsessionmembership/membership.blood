@@ -1,0 +1,13 @@
+namespace ocsessionmembership
+
+pub shareable extern service Wire {
+    fn attach(fd: i32, key: [u8]) -> i32 = "ocsm_attach"
+    fn running(session:[u8], mut out:[u8]) -> u64 = "ocsm_running"
+    fn eligible(session:[u8]) -> i32 = "ocsm_eligible"
+    fn agent(session:[u8], mut out:[u8]) -> u64 = "ocsm_agent"
+    fn lead(session:[u8], mut out:[u8]) -> u64 = "ocsm_lead"
+    fn reset() -> i32 = "ocsm_reset"
+    fn read(key: [u8], project: [u8], directory: [u8], session: [u8]) -> u64 = "ocsm_read"
+    fn answer(key: [u8], project: [u8], directory: [u8], session: [u8], revision: u64) -> u64 = "ocsm_answer"
+    fn push_event(key: [u8], project: [u8], directory: [u8], mut out: [u8]) -> u64 = "ocsm_push"
+}

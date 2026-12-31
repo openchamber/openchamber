@@ -1,0 +1,492 @@
+namespace server
+
+// An export is always fed by this host's admitted Core events. Imported
+// events go straight to the requesting readers, never back into that feed.
+priv struct NodeEvents {
+    exports: Map<u64,NodeListener> = Map.new(),
+    scoped: Map<u64,NodeListener> = Map.new(),
+    // Which machine made a session, for machines with an open event stream.
+    claims: Map<str,str> = Map.new(),
+    followed: Set<str> = Set.new(),
+    // Sessions by machine whose owner OpenCode here has not confirmed.
+    doubts: Map<str,Set<str>> = Map.new(),
+    // Streams of what agents do on a machine, by request. See node_view.blood.
+    views: Map<u64,NodeView> = Map.new(),
+    // What machines told this host's windows, until the next tick.
+    notices: Vec<str> = [],
+    // What this host knows about the sessions of each machine it follows.
+    remotes: Map<str,NodeRemote> = Map.new(),
+    guest_rates: Map<str,NodeGuestRate> = Map.new(),
+}
+
+priv struct NodeListener {
+    id: str,
+    binding: str,
+    root: str,
+    relay: bool = false,
+    // OpenChamber's own notices instead of Core's events.
+    control: bool = false,
+    due: u64 = 0,
+    check: u64 = 0,
+    pending: std.bytes.Bytes = std.bytes.Bytes.new(),
+    pos: u64 = 0,
+}
+
+priv fn node_event_request(req: http.Request) -> bool {
+    if req.method() != .Get { return false }
+    if req.route_id == 407 { return node_event_own(req) }
+    req.route_id == 2 && (std.text.from_utf8_slice(req.path()) ?? "") == "/api/event"
+}
+
+priv fn node_event_own(req: http.Request) -> bool {
+    (std.text.from_utf8_slice(req.query()) ?? "") == "origin=own"
+}
+
+priv fn node_event_host(config: Access) -> bool {
+    config.managed && config.supervised.is_none() && config.move_session.is_empty() && config.satellite.is_empty() &&
+        !config.server_id.is_empty() && !config.root.is_empty() && config.checkout_pin.is_none()
+}
+
+// Route 2 also handles short requests. Only these Pull responses are
+// endless; ordinary proxied event streams are tracked by StreamEnds itself.
+priv fn node_event_ticket(mut p: Pages, meta: http.RequestMeta) -> bool {
+    let ticket = p.calls.lookup(meta.conn_id.slot) ?? return false
+    if p.admission.closed || ticket.id != meta.request_id { return false }
+    ticket.endless = true
+    p.calls.insert(meta.conn_id.slot,ticket)
+    true
+}
+
+priv fn node_event_export(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, client: str) -> http.Outcome needs { std.sys.Fs, std.os.Libc } {
+    if !node_event_host(config) || directory_present(req) || refusal(config,config.root,false).is_some() {
+        return .Reply(transit())
+    }
+    let auth = req.header("authorization") ?? return .Reply(transit())
+    if !pages.with_mutex({ mut p =>
+        if p.node_events.exports.len() >= 64 || !node_event_ticket(mut p,meta) { return false }
+        p.node_events.exports.insert(meta.request_id,NodeListener { id:client.clone(),binding:auth.clone(),root:config.root.clone(),
+            relay:relayed(req,config),control:req.route_id == 407 })
+        true
+    }) { return .Reply(problem(503,"Too many event streams")) }
+    .Pull { head:http.ResponseHead.sse(),flight:http.FlightId.new(meta.request_id) }
+}
+
+priv fn node_event_subscribe(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Outcome
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !node_event_host(config) || !node_oauth_scope(req,request_headers(req) ?? return .Reply(transit())) { return .Reply(transit()) }
+    let folder = request_folder(req)
+    let id = folder[7..19].clone()
+    let root = node_local_path(id,folder) ?? return .Reply(transit())
+    let book = machine_book(config) ?? return .Reply(transit())
+    let binding = machine_binding(book,id) ?? return .Reply(transit())
+    let view = machine_named(machine_views(config,cold_nodes()) ?? [],id) ?? return .Reply(transit())
+    if (view.get("linked") ?? .Null) != .Bool(true) || !machine_current(config,book) { return .Reply(transit()) }
+    if !pages.with_mutex({ mut p =>
+        if p.node_events.scoped.len() >= 64 { return false }
+        if p.machine_live.samples.get_view(binding) is .Some(sample) {
+            if sample.seen.reach is .Refused { return false }
+            if sample.seen.projects is .Some(projects) && !projects.is_empty() {
+                let found = false
+                for project in projects { if field_text(project,"path") == root { found = true } }
+                if !found { return false }
+            }
+        }
+        if !node_event_ticket(mut p,meta) { return false }
+        p.node_events.scoped.insert(meta.request_id,NodeListener { id:id.clone(),binding:binding.clone(),root:root.clone() })
+        true
+    }) { return .Reply(transit()) }
+    .Pull { head:http.ResponseHead.sse(),flight:http.FlightId.new(meta.request_id) }
+}
+
+priv fn node_event_pull(meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    mut out: std.bytes.Bytes) -> http.PullStep
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let key = meta.request_id
+    let turn: Option<(bool,str,str,bool)> = pages.with_mutex { mut p =>
+        let export = p.node_events.exports.contains(key)
+        let stream = p.node_events.exports.get_view(key) ?? p.node_events.scoped.get_view(key) ?? return .None
+        if stream.pending.is_empty() && now < stream.due && now < stream.check { return .Some((export,"","",false)) }
+        .Some((export,stream.id.clone(),stream.binding.clone(),stream.relay))
+    }
+    let .Some((export,id,binding,relay)) = turn else { return .Abort }
+    if id.is_empty() { return .Wait }
+    if export {
+        let env = config.policy ?? return .Abort
+        if env.policy().policyError.is_some() { return .Abort }
+        let peer = hub_bearer(binding,config,relay) ?? return .Abort
+        if peer.client_id != id || refusal(config,config.root,false).is_some() { return .Abort }
+    } else {
+        let book = machine_book(config) ?? return .Abort
+        if machine_binding(book,id) != .Some(binding) { return .Abort }
+    }
+    pages.with_mutex { mut p =>
+        if export { node_event_step(mut p.node_events.exports,key,now,mut out) }
+        else { node_event_step(mut p.node_events.scoped,key,now,mut out) }
+    }
+}
+
+priv fn node_event_step(mut streams: Map<u64,NodeListener>, key: u64, now: u64, mut out: std.bytes.Bytes) -> http.PullStep {
+    let .Some(stream) = streams.remove(key) else { return .Abort }
+    stream.check = now + 1000000000
+    if now >= stream.due {
+        stream.pending.push_str(if stream.due != 0 { ": heartbeat\n\n" }
+            else if stream.control { "data: {\"type\":\"openchamber:event-stream-ready\",\"properties\":{}}\n\n" }
+            else { "data: {\"type\":\"server.connected\"}\n\n" })
+        stream.due = now + 15000000000
+    }
+    let end = std.num.min(stream.pos + 32768,stream.pending.len())
+    if end > stream.pos { out.push_bytes(stream.pending.view_range(stream.pos,end)) }
+    stream.pos = end
+    let more = end < stream.pending.len()
+    if !more { stream.pending.clear(); stream.pos = 0 }
+    streams.insert(key,move stream)
+    if more { .More } else { .Wait }
+}
+
+priv fn node_event_queue(mut streams: Map<u64,NodeListener>, id: str, root: str, binding: str, frame: str) {
+    let ids: Vec<u64> = []
+    streams.for_each { key,s =>
+        if !s.control && s.root == root && (id.is_empty() || (s.id == id && s.binding == binding)) { ids.push(key) }
+    }
+    node_event_append(mut streams,ids,frame)
+}
+
+priv fn node_event_append(mut streams: Map<u64,NodeListener>, ids: Vec<u64>, frame: str) {
+    for key in ids {
+        let stream = streams.remove(key) ?? continue
+        if stream.pending.len() + frame.len() > CHAT_HELD { continue }
+        stream.pending.push_str(frame)
+        streams.insert(key,move stream)
+    }
+}
+
+// Check every destination, including a move's new location. File names stay
+// native to B; UI directory selectors, not file bodies, carry the node key.
+priv fn node_event_allowed(payload: std.json.Value, root: str) -> bool {
+    let kind = field_text(payload,"type")
+    if kind.is_empty() || kind.starts_with("openchamber:") || kind.starts_with("server.") ||
+        payload.get_view("nodeId").is_some() || payload.get_view("payload").is_some() { return false }
+    let data = payload.get("data") ?? .Null
+    let info = data.get("info") ?? .Null
+    for row in [payload.clone(),data.clone(),info] {
+        for path in [field_text(row,"directory"),field_text(row.get("location") ?? .Null,"directory")] {
+            if !path.is_empty() && path != root { return false }
+        }
+        if ((row.get("metadata") ?? .Null).get("hidden") ?? .Null) == .Bool(true) { return false }
+    }
+    if kind == "filesystem.changed" {
+        let file = field_text(data,"file")
+        if !file.starts_with("$root/") || file.split("/").contains("..") || file.contains("\\") { return false }
+    }
+    true
+}
+
+priv fn node_event_publish(mut p: Pages, root: str, payload: std.json.Value) {
+    if p.node_events.exports.is_empty() || !node_event_allowed(payload,root) { return }
+    for id in event_ids(payload) {
+        let place = p.places.known.get_view(id) ?? return
+        if place.directory != root || place.gone { return }
+    }
+    node_event_queue(mut p.node_events.exports,"",root,"","data: ${payload.encode()}\n\n")
+}
+
+priv struct NodeConnection {
+    core: http.ClientReactorCore,
+    handles: Vec<http.BodyHandle>,
+}
+
+priv struct NodeRead {
+    key: str,
+    control: bool = false,
+    announced: bool = false,
+    id: str,
+    root: str,
+    binding: str,
+    relay: str = "",
+    server: str = "",
+    direct: Vec<NodeConnection>,
+    input: std.bytes.Bytes = std.bytes.Bytes.new(),
+    since: u64 = 0,
+    permanent: bool = false,
+    seed: NodeSeed,
+}
+
+priv fn node_event_token(read: NodeRead) -> std.json.Value {
+    let input = std.json.object()
+    input.push("key",.Str(read.relay.clone()))
+    input.push("serverId",.Str(read.server.clone()))
+    input.finish()
+}
+
+priv fn node_event_close(move read: NodeRead) needs { PushDisk, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    if !read.relay.is_empty() { let _ = relay_call(-1,"machine-events-close",node_event_token(read)) }
+    node_connections_close(move read.direct)
+    node_connections_close(move read.seed.calls)
+}
+
+priv fn node_connections_close(move connections: Vec<NodeConnection>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    connections.drain_with { move connection =>
+        connection.handles.drain_with { move body => let _ = connection.core.submit_close(move body,true,std.sys.Clock.now()) }
+        connection.core.shutdown()
+    }
+}
+
+priv fn node_event_open(config: Access, book: MachineBook, id: str, key: str) -> Option<NodeRead>
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock,
+        http.Client, std.sys.Net, std.sys.Poll, std.sys.Random } {
+    let control = key.ends_with(NODE_CONTROL)
+    let binding = if control { key[0..key.len()-NODE_CONTROL.len()].clone() } else { key.clone() }
+    let path = if control { "/api/openchamber/events" } else { "/api/event" }
+    let seen = machine_seen(id)
+    let peer = machine_probe(config,book,id,mut seen,false,true)?
+    let root = field_text(peer.status,"projectRoot")
+    if (!control && (root.is_empty() || node_local_path(id,root) != .Some(root.clone()))) || !machine_current(config,book) { return .None }
+    if peer.port == 0 {
+        let url = field_text(peer.relay,"relayUrl")
+        let policy = config.policy?.relay(config.relay_pin)
+        if !url.starts_with("wss://127.0.0.1:") || (policy.enterprise && policy.url.is_none()) ||
+            (policy.url ?? url.clone()) != url { return .None }
+        let request = std.json.object()
+        request.push("route",peer.relay.clone())
+        request.push("token",.Str(peer.token.clone()))
+        request.push("path",.Str(path.clone()))
+        let input = relay_input("",peer.server_id,relay_revision(),config.version)
+        let result = relay_call(-1,"machine-events-open",push_change(input,"body",request.finish()))
+        let relay = field_text(result,"id")
+        if relay.is_empty() { return .None }
+        return .Some(NodeRead { key:key.clone(),control,id:id.clone(),root,binding,relay,server:peer.server_id.clone(),
+            direct:Vec.new_linear<NodeConnection>(),seed:node_seed_new(peer) })
+    }
+    let request = http.ClientRequest.get("http://127.0.0.1:${peer.port}$path?origin=own")
+    request = request.with_header("Authorization","Bearer ${peer.token}") ?? return .None
+    request = request.with_header("accept","text/event-stream") ?? return .None
+    request = request.with_header("accept-encoding","identity") ?? return .None
+    request = request.with_timeout(http.ClientTimeout { connect_ms:1000,headers_ms:5000,idle_ms:45000,total_ms:0 })
+        .with_max_response_bytes(1073741824)
+    let core = http.ClientReactorCore.open(http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)) ?? return .None
+    let prepared: Option<http.PreparedOpen> = try core.config().prepare_request(move request,.None,["127.0.0.1"])
+    let .Some(prep) = move prepared else {
+        core.shutdown()
+        return .None
+    }
+    let _ = core.submit_open(move prep,std.sys.Clock.now())
+    let direct = Vec.new_linear<NodeConnection>()
+    direct.push_linear(NodeConnection { core:move core,handles:Vec.new_linear<http.BodyHandle>() })
+    .Some(NodeRead { key:key.clone(),control,id:id.clone(),root,binding,direct:move direct,seed:node_seed_new(peer) })
+}
+
+priv fn node_event_frame(id: str, root: str, payload: std.json.Value) -> str {
+    "data: ${node_event_payload(id,root,payload).encode()}\n\n"
+}
+
+priv fn node_event_payload(id: str, root: str, payload: std.json.Value) -> std.json.Value {
+    let directory = if root.starts_with("/") { "/nodes/$id$root" } else { "/nodes/$id/$root" }
+    let next = node_answer(id,payload)
+    if payload.get_view("directory").is_some() { next = node_keyed(id,next,"directory") }
+    if field_text(payload,"type").starts_with("session.") && next.get_view("data") is .Some(data) &&
+        data.get_view("info") is .Some(info) {
+        let record = node_keyed(id,node_record(id,info),"directory")
+        next = fork_replace(next,"data",fork_replace(data,"info",record))
+    }
+    // The global SSE wire carries the payload directly. Core can omit
+    // location on a delta; B already checked its placement in this root.
+    if next.get_view("location").is_none() {
+        let location = std.json.object()
+        location.push("directory",.Str(directory))
+        next = service_replace(next,"location",.Some(location.finish()))
+    }
+    next
+}
+
+priv fn node_event_import(mut p: Pages, read: NodeRead, payload: std.json.Value, at: u64) {
+    node_claim_event(mut p,read.id,payload)
+    let raw = "data: ${payload.encode()}\n\n"
+    node_event_queue(mut p.node_events.scoped,read.id,read.root,read.binding,raw)
+    let keyed = node_event_payload(read.id,read.root,payload)
+    node_remote_event(mut p,read.id,read.root,read.binding,keyed,at)
+    node_event_window(mut p,"data: ${keyed.encode()}\n\n")
+}
+
+priv fn node_event_window(mut p: Pages, frame: str) {
+    let ids: Vec<u64> = []
+    p.places.streams.for_each { id,s => if s.nodes && !s.ended && s.opened != 0 { ids.push(id) } }
+    for id in ids {
+        let filter = p.places.streams.remove(id) ?? continue
+        if filter.waiting + frame.len() > CHAT_HELD { filter.broken = true }
+        else { stream_append(mut filter,[frame.clone()]) }
+        filter.due = true
+        p.places.streams.insert(id,move filter)
+    }
+}
+
+priv fn node_event_bytes(mut read: NodeRead, config: Access, book: MachineBook, pages: std.sync.Shared<std.sync.Mutex<Pages>>, bytes: [u8]) -> bool
+    needs { http.Client, occapabilities.Idna, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    for byte in bytes {
+        if byte == 13 { continue }
+        if byte == 10 && !read.input.is_empty() && read.input.view_of()[read.input.len()-1] == 10 {
+            let block = read.input.to_str() ?? return false
+            read.input.clear()
+            let payload = event_payload(block)
+            if if read.control { !node_control_type(field_text(payload,"type")) } else { !node_event_allowed(payload,read.root) } { continue }
+            if !machine_current(config,book) { return false }
+            if read.control {
+                let here = node_sessions_here(config,pages,node_wait_sessions(payload.get("properties") ?? .Null))
+                pages.with_mutex { mut p =>
+                    node_doubt(mut p,read.id,here.unsure)
+                    node_control_import(mut p,read.id,payload,here.ids)
+                }
+            } else {
+                // Read the record of this machine's work outside the lock.
+                let shown = return_event_view(config,read.id,payload)
+                pages.with_mutex { mut p => node_event_import(mut p,read,shown,machine_time()) }
+            }
+        } else { read.input.push_byte(byte) }
+        if read.input.len() > CHAT_HELD { return false }
+    }
+    true
+}
+
+priv fn node_event_read(mut read: NodeRead, config: Access, book: MachineBook, pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u64) -> bool
+    needs { http.Client, PushDisk, occapabilities.Idna, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    if !read.relay.is_empty() {
+        let frame = relay_call(-1,"machine-events-read",node_event_token(read))
+        if !frame.is_object() { return false }
+        let data = field_text(frame,"data")
+        if data.is_empty() { return true }
+        let bytes = std.enc.base64_decode_vec(data,.Standard) ?? return false
+        if read.since == 0 { read.since = now }
+        return node_event_bytes(mut read,config,book,pages,bytes)
+    }
+    let connection = read.direct.pop_linear() ?? return false
+    defer read.direct.push_linear(move connection)
+    let _ = connection.core.poll_once(.Some(0)) ?? return false
+    let batch = connection.core.take_events()
+    let ok = true
+    batch.drain_with { move event =>
+        match move event {
+            .Opened { response, .. } => {
+                let (status,headers,body) = response.into_parts()
+                read.permanent = status >= 400 && status < 500 && status != 408 && status != 429
+                ok = status == 200 && (headers.get("content-type") ?? "").starts_with("text/event-stream") &&
+                    connection.core.submit_read(body,65536,now).is_ok()
+                if ok { read.since = now }
+                connection.handles.push_linear(move body)
+            }
+            .ReadDone { chunk, .. } => {
+                ok = node_event_bytes(mut read,config,book,pages,chunk.data) && !chunk.done
+                if ok { for body in connection.handles { ok = connection.core.submit_read(body,65536,now).is_ok() } }
+            }
+            .Closed { .. } | .OpenFailed { .. } | .ReadFailed { .. } => ok = false,
+        }
+    }
+    ok
+}
+
+// A second reader of the same pairing, for OpenChamber's own notices.
+priv const NODE_CONTROL: str = "/control"
+
+priv struct NodeRetry {
+    failures: u64 = 0,
+    due: u64 = 0,
+}
+
+// One reader per live binding, shared by scoped and global subscribers.
+// Only this task probes the peer. Neither the reactor nor Pages waits for it.
+priv fn node_event_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, stop: std.sync.Channel<u8>)
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock,
+        http.Client, std.sys.Net, std.sys.Poll, std.sys.Random } {
+    let reads = Vec.new_linear<NodeRead>()
+    defer reads.drain_with { move read => node_event_close(move read) }
+    let retries = Map.new<str,NodeRetry>()
+    let snapshot: Option<MachineBook> = .None
+    let linked: Vec<str> = []
+    let refresh: u64 = 0
+    let swept: u64 = 0
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= swept {
+            view_sweep(config,pages)
+            swept = now + 1000000000
+        }
+        let scoped = Set.new<str>()
+        let (global,watched) = pages.with_mutex { mut p =>
+            for sub in p.node_events.scoped.values_view() { let _ = scoped.insert(sub.id.clone()) }
+            let watched = !p.browser_commands.beats.is_empty()
+            for filter in p.places.streams.values_view() { if filter.nodes && !filter.ended { return (true,watched) } }
+            (false,watched)
+        }
+        if !global && !watched && scoped.is_empty() {
+            std.mem.replace(mut reads,Vec.new_linear<NodeRead>()).drain_with { move r => node_event_close(move r) }
+            snapshot = .None
+            refresh = 0
+        } else if now >= refresh {
+            snapshot = machine_book(config)
+            linked.clear()
+            if snapshot.is_some() {
+                for view in machine_views(config,cold_nodes()) ?? [] {
+                    if (view.get("linked") ?? .Null) == .Bool(true) { linked.push(field_text(view,"id")) }
+                }
+            }
+            refresh = now + 1000000000
+        }
+        let wanted = Map.new<str,str>()
+        let kept = Set.new<str>()
+        if snapshot is .Some(book) {
+            for id in linked {
+                let key = machine_binding(book,id) ?? continue
+                if watched { wanted.insert("$key$NODE_CONTROL",id.clone()) }
+                if global || scoped.contains(id) { wanted.insert(key,id.clone()); let _ = kept.insert(id.clone()) }
+            }
+            let current = std.mem.replace(mut reads,Vec.new_linear<NodeRead>())
+            current.drain_with { move read =>
+                if wanted.remove(read.key).is_none() { node_event_close(move read); return }
+                if node_event_read(mut read,config,book,pages,now) {
+                    // Windows read this machine's waits again: what changed while
+                    // the stream was down never arrives.
+                    if read.control && !read.announced && read.since != 0 {
+                        read.announced = true
+                        pages.with_mutex { mut p => node_reread(mut p,read.id) }
+                    }
+                    node_seed_turn(mut read,config,book,pages,now)
+                    reads.push_linear(move read)
+                    return
+                }
+                let retry = retries.remove(read.key) ?? NodeRetry {}
+                if read.since != 0 && now - read.since >= FEED_STEADY { retry.failures = 0 }
+                retry.failures += 1
+                retry.due = now + (if read.permanent { 60000000000 } else { feed_pause(retry.failures) })
+                retries.insert(read.key.clone(),move retry)
+                node_event_close(move read)
+            }
+            for key in wanted.keys_view() {
+                let retry = retries.lookup(key) ?? NodeRetry {}
+                if now < retry.due { continue }
+                let id = wanted.lookup(key) ?? continue
+                let opened = node_event_open(config,book,id,key)
+                if move opened is .Some(read) { reads.push_linear(move read) }
+                else {
+                    retry.failures += 1
+                    retry.due = std.sys.Clock.now() + feed_pause(retry.failures)
+                    retries.insert(key.clone(),move retry)
+                }
+                break
+            }
+        } else if !reads.is_empty_linear() {
+            std.mem.replace(mut reads,Vec.new_linear<NodeRead>()).drain_with { move r => node_event_close(move r) }
+        }
+        let live = Set.new<str>()
+        for read in reads { if !read.control { let _ = live.insert(read.id.clone()) } }
+        pages.with_mutex { mut p =>
+            node_follow(mut p,live)
+            node_remotes_keep(mut p,kept,linked)
+            node_doubt_ask(mut p,std.sys.Clock.now())
+        }
+        match move stop.recv_timeout(if reads.is_empty_linear() { 250000000 } else { 20000000 }) {
+            .Err(.Timeout) => (),
+            _ => return,
+        }
+    }
+}

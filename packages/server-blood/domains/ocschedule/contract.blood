@@ -1,0 +1,121 @@
+namespace ocschedule
+
+/// Bound by the host after authentication, independently of request input.
+pub struct Scope {
+    pub owner: str,
+    pub access: ocdispatch.Scope,
+    pub hub: str = "",
+    /// Account device ID of this host, when it is signed in.
+    pub device: str = "",
+}
+
+pub struct Project {
+    pub owner: str,
+    pub id: str,
+    pub directory: str,
+    pub config: std.json.Value,
+}
+
+pub struct Loop {
+    pub path: str,
+    pub personal: bool,
+    pub markdown: str,
+    pub fingerprint: str = "",
+}
+
+pub struct Target {
+    pub id: str,
+    pub project: str,
+    pub directory: str,
+    pub archived: bool,
+}
+
+pub struct Context {
+    pub loops: Vec<Loop>,
+    pub targets: Vec<Target>,
+    pub directories: Vec<str>,
+    pub fresh_id: str = "",
+    pub timezone: str,
+    pub scheduler: std.json.Value = .Null,
+    pub machine: str = "",
+    pub sync_device: str = "",
+    pub pending: Vec<str> = [],
+    pub active: Vec<str> = [],
+    pub armed: Vec<Alarm> = [],
+    /// Keep a due armed occurrence however late it is, not only for 5 seconds.
+    pub owed: bool = false,
+    /// Occurrences whose message still waits unsent in the queue of the host.
+    pub waiting: Vec<Waiting> = [],
+    /// Until when the host knows what the project held. 0 when it does not.
+    pub known: u64 = 0,
+    /// This host has no account device ID. Tasks synced from other devices
+    /// follow web's rules for that state instead of excluding the project.
+    pub signed_out: bool = false,
+    pub run_id: str = "",
+    // Only the local host can execute a check or prepare a worktree.
+    pub local_execution: bool = false,
+}
+
+pub struct Waiting {
+    pub id: str,
+    pub target: str,
+    pub due: u64,
+}
+
+pub enum Effect {
+    None,
+    Cancel(ocqueue.Task),
+    Write { file: Loop, replacement: Option<str> },
+    Run { key: ocqueue.Task, definition: std.json.Value, due: Option<u64>, directory: str, payload: str, run_id: str },
+}
+
+/// Effects and events become visible only after a successful project CAS.
+pub struct Step {
+    pub reply: ocdispatch.Reply,
+    pub effect: Effect = .None,
+    pub events: Vec<str> = [],
+}
+
+pub fn Project.authorized(p: Project, s: Scope) -> bool {
+    let a = s.access
+    if !a.allowed || a.cancelled || s.owner.is_empty() || p.owner != s.owner { return false }
+    if p.id.is_empty() || p.id != a.project || p.directory.is_empty() || p.directory != a.directory { return false }
+    if a.caller == .Hub { return !s.hub.is_empty() && a.session.is_empty() }
+    if !s.hub.is_empty() { return false }
+    if a.caller == .Plugin { return !a.session.is_empty() }
+    a.session.is_empty()
+}
+
+/// A live timer can wake late after sleep. Restart discards ordinary missed
+/// occurrences, but explicit recovery waits remain durable.
+pub struct Alarm {
+    pub key: ocqueue.Task,
+    pub owner: str,
+    pub directory: str,
+    pub schedule: str,
+    pub target: str,
+    pub due: u64,
+    pub wake: u64,
+    pub attempt: u64 = 0,
+    pub waiting_folder: bool = false,
+}
+
+pub fn Alarm.matches(armed: Alarm, current: Alarm) -> bool {
+    armed.owner == current.owner && armed.directory == current.directory &&
+    armed.key.project == current.key.project && armed.key.id == current.key.id &&
+    armed.schedule == current.schedule && armed.target == current.target &&
+    armed.due == current.due && armed.wake == current.wake &&
+    armed.attempt == current.attempt && armed.waiting_folder == current.waiting_folder
+}
+
+pub fn Alarm.resume(a: Alarm, boot: u64, enabled: bool, claimed: Option<u64>) -> bool {
+    if !enabled || a.due == 0 || a.wake == 0 { return false }
+    if a.attempt > 0 { return a.attempt <= 10 && !a.waiting_folder }
+    if claimed is .Some(at) && at == a.due { return false }
+    a.waiting_folder || a.due > boot
+}
+
+pub fn Alarm.delay(a: Alarm, now: u64) -> u64 {
+    if a.wake <= now { return 0 }
+    std.num.min(a.wake - now, 60000)
+}

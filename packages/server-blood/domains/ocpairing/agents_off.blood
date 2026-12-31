@@ -1,0 +1,62 @@
+namespace ocpairing
+
+priv fn canonical_client_id(id: str) -> bool {
+    if id.len() != 24 { return false }
+    for c in id.chars() {
+        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+// Older clients have no switch. A malformed switch cannot grant permission.
+priv fn agents_disabled(row: Map<str, std.json.Value>) -> bool fails { Error } {
+    if !row.contains("agentsOff") { return false }
+    let .Some(value) = (row.get("agentsOff") ?? .Null).as_bool() else { fail .Corrupt }
+    value
+}
+
+// Node status reports restrictions across all credentials of a hub, including
+// account grants. It never authenticates the holder of any of those credentials.
+priv fn disabled_ids(rows: Vec<Map<str, std.json.Value>>, at: i64) -> Vec<str> fails { Error } {
+    if at <= 0 { fail .Io }
+    let ids: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for row in rows {
+        let key = trim(text(row, "dedupeKey"))
+        if trim(text(row, "clientKind")) != "hub" {
+            if key.starts_with("hub:") { fail .Corrupt }
+            continue
+        }
+        if !absent(row, "revokedAt") {
+            if text(row, "revokedAt").is_empty() { fail .Corrupt }
+            continue
+        }
+        if !absent(row, "expiresAt") {
+            let expiry = std.time.parse_rfc3339(trim(text(row, "expiresAt"))) catch {
+                std.Malformed { .. } => fail .Corrupt,
+            }
+            if expiry.ns / 1000000 <= at { continue }
+        }
+        if !agents_disabled(row)? { continue }
+        if !key.starts_with("hub:") || text(row, "tokenHash").is_empty() { fail .Corrupt }
+        let id = key[4..key.len()].clone()
+        if !valid_id(id) { fail .Corrupt }
+        if seen.insert(id.clone()) { ids.push(id) }
+    }
+    ids
+}
+
+priv fn read_disabled(profile: str) -> Vec<str>
+    needs { std.os.Libc, Native, std.sys.Clock } fails { Error, std.os.Errno }
+{
+    let held = locked(profile)?
+    defer held.close_quiet()
+    let rows = load(held, CLIENTS)?
+    disabled_ids(rows, now())?
+}
+
+pub fn Store.agents_off(store: Store) -> Vec<str>
+    needs { std.os.Libc, Native, std.sys.Clock } fails { Error }
+{
+    read_disabled(store.profile) catch { std.os.Errno { .. } => fail .Io, _ => ? }
+}

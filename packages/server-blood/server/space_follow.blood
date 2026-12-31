@@ -1,0 +1,172 @@
+namespace server
+
+// The control stream of the server inside a space, as space-events.ts follows
+// it. The queue of a space's chat lives inside, so its changes come from there.
+// Only this loop picks the container. Go holds the connection.
+//
+// Nothing a space says is trusted. A queue change passes only when its folder
+// lies in that space and its chat is not one of this computer. The frame is
+// built again from the known fields, with the id this computer gave the space.
+
+priv const SPACE_LOOK: u64 = 15000000000
+priv const SPACE_SECOND: u64 = 1000000000
+
+@derive(std.Json)
+priv struct SpaceNote {
+    pub id: str,
+    pub kind: str,
+    pub data: str,
+}
+
+@derive(std.Json)
+priv struct SpaceTarget {
+    pub id: str,
+    pub argv: Vec<str>,
+}
+
+priv struct SpaceLink {
+    live: bool = false,
+    failures: u64 = 0,
+    due: u64 = 0,
+    // The agent's name for the task, until it is stored.
+    title: str = "",
+}
+
+priv struct SpaceFollow {
+    links: Map<str,SpaceLink> = Map.new(),
+    look: u64 = 0,
+    // Quick looks left after a space started: its request still holds the lease.
+    soon: u64 = 0,
+}
+
+// reconnectDelayAfter: one second, doubled up to a minute.
+priv fn space_pause(failures: u64) -> u64 {
+    let wait = SPACE_SECOND
+    for _ in 1..std.num.min(failures,7) { wait += wait }
+    std.num.min(wait,60 * SPACE_SECOND)
+}
+
+priv fn space_queue_frame(id: str, event: std.json.Value, host: (str) -> bool) -> Option<str> {
+    if !space_ident(id) || field_text(event,"type") != "openchamber:message-queue.updated" { return .None }
+    let props = event.get("properties") ?? return .None
+    let revision = props.get("revision") ?? return .None
+    let session = props.get("session") ?? return .None
+    let chat = (session.get("sessionId") ?? .Null).as_str()?
+    let folder = (session.get("directory") ?? .Null).as_str()?
+    let items = session.get("items") ?? return .None
+    let sending = session.get("sendingId") ?? return .None
+    if !revision.is_number() || !items.is_array() || !sending.is_str() && !sending.is_null() { return .None }
+    if chat.is_empty() || host(chat) || !space_under(space_normal(folder),"/spaces/$id") { return .None }
+    let row = std.json.object()
+    row.push("sessionId",.Str(chat))
+    row.push("directory",.Str(folder))
+    row.push("items",items)
+    row.push("sendingId",sending)
+    let fields = std.json.object()
+    fields.push("revision",revision)
+    fields.push("session",row.finish())
+    fields.push("spaceId",.Str(id.clone()))
+    .Some("{\"type\":\"openchamber:message-queue.updated\",\"properties\":${fields.finish().encode()}}")
+}
+
+priv fn space_agent_name(id: str, event: std.json.Value) -> str {
+    if field_text(event,"type") != "openchamber:space-task-title.updated" { return "" }
+    let props = event.get("properties") ?? return ""
+    if field_text(props,"spaceId") != id { return "" }
+    place_user_title(field_text(props,"title"))
+}
+
+// Queue frames go to open control streams only, never into the replayed
+// stream, and never to another machine's `origin=own` stream.
+priv fn space_heard(mut follow: SpaceFollow, mut p: Pages, note: SpaceNote, now: u64) {
+    let link = follow.links.remove(note.id) ?? return
+    match note.kind {
+        "connected" => {
+            link.failures = 0
+            node_window_notice(mut p,"{\"type\":\"openchamber:space-queue-stream\",\"properties\":{\"spaceId\":${std.json.encode(note.id)},\"status\":\"connected\"}}")
+        },
+        "gone" => {
+            link.live = false
+            link.failures += 1
+            link.due = now + space_pause(link.failures)
+            follow.look = std.num.min(follow.look,link.due)
+        },
+        "title" => link.title = place_user_title(note.data),
+        "event" => {
+            let event = std.json.Value.parse(note.data) ?? std.json.Value.Null
+            let name = space_agent_name(note.id,event)
+            if !name.is_empty() { link.title = name }
+            let frame = space_queue_frame(note.id,event,{ chat => p.places.known.get_view(chat).is_some() })
+            if frame is .Some(row) { node_window_notice(mut p,row) }
+        },
+        _ => {},
+    }
+    follow.links.insert(note.id.clone(),move link)
+}
+
+priv fn space_notes(mut follow: SpaceFollow, pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u64) needs { SpaceIO } {
+    let none = std.bytes.Bytes.zeroed(1)
+    let size = SpaceIO.follow_notes(mut none.slice_mut(0,0))
+    if size == 0 { return }
+    let buf = std.bytes.Bytes.zeroed(size)
+    // More can arrive in between. Then nothing was handed over yet.
+    if SpaceIO.follow_notes(mut buf.slice_mut(0,size)) > size { return }
+    let notes: Vec<SpaceNote> = std.json.decode(std.text.from_utf8_slice(buf.slice_mut(0,size)) ?? return) ?? return
+    pages.with_mutex { mut p => for note in notes { space_heard(mut follow,mut p,note,now) } }
+}
+
+// True when the name is settled. A busy Place is asked again.
+priv fn space_agent_title(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, title: str) -> bool
+    needs { SpaceIO, std.os.Libc, std.sys.Fs } {
+    let pin = config.profile
+    let info = place_io(PlaceCall { op: "open", path: pin.path.clone(), pin: config.git_live.pin.clone(),
+        dev: pin.dev, inode: pin.inode }) ?? return false
+    let serial = (info.get("serial") ?? .Null).as_u64() ?? return false
+    defer place_close(serial)
+    // The person's own name stays.
+    if !valid_profile(config) || field_text(info,"project") != config.root || field_text(info,"id") != id ||
+        !field_text(info,"userTitle").is_empty() { return true }
+    if field_text(info,"agentTitle") != title &&
+        place_io(PlaceCall { serial, op: "saveAgentTitle", reply: title.clone() }) != .Some(.Bool(true)) { return false }
+    space_titled(pages,id,place_task_title("",title))
+    true
+}
+
+priv fn space_follow(mut follow: SpaceFollow, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { SpaceIO, std.os.Libc, std.sys.Fs, std.sys.Clock, occapabilities.Idna } {
+    let now = std.sys.Clock.now()
+    space_notes(mut follow,pages,now)
+    if pages.with_mutex({ mut p => std.mem.replace(mut p.space_started,false) }) {
+        follow.soon = 5
+        follow.look = now + SPACE_SECOND / 2
+    }
+    if now < follow.look { return }
+    follow.look = now + SPACE_LOOK
+    if !dispatch_enabled(config) { return }
+    let ids: Vec<str> = []
+    for id in follow.links.keys_view() { ids.push(id.clone()) }
+    for id in ids {
+        let link = follow.links.lookup(id) ?? continue
+        if link.title.is_empty() { continue }
+        if space_agent_title(config,pages,id,link.title) { link.title = "" }
+        else { follow.look = now + SPACE_SECOND }
+        follow.links.insert(id.clone(),move link)
+    }
+    for link in follow.links.values_view() { if link.live { return } }
+    let found = space_running(config)
+    if found is .Some(target) {
+        follow.soon = 0
+        let link = follow.links.remove(target.id) ?? SpaceLink {}
+        // One Place holds one space. What is known of an earlier one is over.
+        follow.links = Map.new()
+        if now < link.due { follow.look = std.num.min(follow.look,link.due) }
+        else {
+            link.live = SpaceIO.follow(std.json.encode(target)) == 1
+            if !link.live { follow.look = now + SPACE_SECOND }
+        }
+        follow.links.insert(target.id.clone(),move link)
+    } else if follow.soon > 0 {
+        follow.soon -= 1
+        follow.look = now + SPACE_SECOND
+    }
+}

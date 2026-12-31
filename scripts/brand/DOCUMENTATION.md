@@ -20,7 +20,7 @@ The macOS menu bar animation lives in `packages/electron/tray.mjs`; this module 
 ## Invariants
 
 - Every logo file in the repository comes out of `generate.mjs`, except Canary's `AppIcon.icon`, the master its other files are generated from. A change to the logo is a change to `geometry.mjs` and a run of `bun run brand:generate`, never an edit of an output. One exception: the iOS widgets draw the in-app logo in SwiftUI (`CubeLogoView` in `packages/mobile/ios/App/OpenChamberWidget/WidgetShared.swift`), by hand from the same numbers. A change to the in-app logo updates it in the same change; `--check` does not cover it.
-- The VS Code loader in `webviewHtml.ts`, the headless server page in `static-routes-runtime.ts` and `OpenChamberLogo.tsx` draw the same in-app logo. The HTML documents carry it between `<!-- brand:flat-logo:start -->` and `<!-- brand:flat-logo:end -->`; the generator rewrites only that region.
+- The VS Code loader in `webviewHtml.ts` and `OpenChamberLogo.tsx` draw the same in-app logo. The generator rewrites only the region between `<!-- brand:flat-logo:start -->` and `<!-- brand:flat-logo:end -->` in the loader.
 - The web `index.html` and the Electron splash in `early-startup.mjs` draw no logo: the window opens as an empty frame in the theme's background and the cached transcript appears into it, so a logo would only flash between the two.
 - The in-app logo is drawn in `currentColor` (or the splash stroke colour), never a fixed colour, so it follows every theme.
 - Text outputs are checked by `generate.test.mjs`; image bytes are not, because they depend on the libvips build.

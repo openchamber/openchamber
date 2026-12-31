@@ -1,0 +1,4 @@
+git.storeScrub git_store_scrub call
+git.storeRecover git_store_recover call
+git.storeTransition git_store_transition call
+git.storePrune git_store_prune call

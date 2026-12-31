@@ -1,0 +1,280 @@
+namespace server
+
+priv fn move_default(root: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let reply = ocgit.branches(root)
+    if reply.code != 200 { return "" }
+    let doc = std.json.Value.parse(reply.body) ?? return ""
+    let names = std.json.decode<Vec<str>>((doc.get("all") ?? .Null).encode()) ?? return ""
+    let defaults = doc.get("defaultBranches") ?? .Null
+    if defaults is .Object { keys, .. } {
+        if keys.len() > 0 {
+            let remote = if defaults.get_view("origin").is_some() { "origin" } else { keys.get(0) }
+            let name = field_text(defaults, remote)
+            if !name.is_empty() { return if names.contains(name) { name } else { "remotes/$remote/$name" } }
+        }
+    }
+    for name in ["main", "master"] { if names.contains(name) { return name.clone() } }
+    "HEAD"
+}
+
+// OpenCode owns the location. A directory-scoped client would still be
+// bound to the old checkout when verifying a committed move.
+priv fn move_request(config: Access, suffix: str, body: Option<str>) -> Option<http.ClientResponse> needs { http.Client } {
+    let url = "http://127.0.0.1:${config.upstream}/api/session$suffix"
+    let req = if body is .Some(data) { http.ClientRequest.post(url).with_json_body(data) } else { http.ClientRequest.get(url) }
+    req = req.with_header("Authorization", config.upstream_auth) ?? return .None
+    req = req.with_header("accept", "application/json") ?? return .None
+    try opencode_execute(req.with_max_response_bytes(16777216))
+}
+
+priv fn move_read(config: Access, suffix: str) -> Option<std.json.Value> needs { http.Client } {
+    let .Some(reply) = move_request(config, suffix, .None) else { return .None }
+    if reply.status != 200 { return .None }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .None
+    if (doc.get("partial") ?? .Bool(false)) != .Bool(false) || (doc.get("complete") ?? .Bool(true)) != .Bool(true) ||
+        !((doc.get("cursor") ?? .Null).get("next") ?? .Null).is_null() { return .None }
+    try doc.get("data")
+}
+
+priv fn move_idle(config: Access) -> bool needs { http.Client } {
+    let .Some(active) = move_read(config, "/active") else { return false }
+    if !active.is_object() || active.get_view(config.move_session).is_some() { return false }
+    let .Some(inbox) = move_read(config, "/${config.move_session}/inbox") else { return false }
+    inbox.is_array() && inbox.len() == 0
+}
+
+priv fn move_row(config: Access) -> Option<std.json.Value> needs { http.Client, std.sys.Fs } {
+    let id = config.move_session
+    let .Some(raw) = move_read(config, "/$id") else { return .None }
+    local_work_row(config,id,raw)
+}
+
+priv fn local_work_row(config: Access, id: str, raw: std.json.Value) -> Option<std.json.Value> needs { std.sys.Fs } {
+    let state = ocproxy.State.new()
+    let .Some(text) = ocproxy.project(mut state, ocproxy.Projection { path: "/api/session/$id", data_dir: config.profile.path.clone() },
+        "{\"data\":${raw.encode()}}") else { return .None }
+    let doc = std.json.Value.parse(text) ?? return .None
+    let row = doc.get("data") ?? return .None
+    let metadata = row.get("metadata") ?? .Null
+    let oc = metadata.get("openchamber") ?? .Null
+    let location = field_text(row.get("location") ?? .Null, "directory")
+    let time = row.get("time") ?? .Null
+    if field_text(row, "id") != id || location.is_empty() || (row.get("directory") ?? .Str(location.clone())) != .Str(location.clone()) ||
+        !time.is_object() || !(time.get("archived") ?? .Null).is_null() || !(row.get("parentID") ?? .Null).is_null() ||
+        (!metadata.is_null() && !metadata.is_object()) || (metadata.get("hidden") ?? .Bool(false)) != .Bool(false) ||
+        (!oc.is_null() && !oc.is_object()) || !(oc.get("kind") ?? .Null).is_null() || !(oc.get("parentID") ?? .Null).is_null() ||
+        !(oc.get("remoteOwner") ?? .Null).is_null() { return .None }
+    .Some(row)
+}
+
+priv fn move_file_allowed(co: ocrepo.Checkout, name: str, git: octree.Command -> Option<octree.Output>) -> bool
+    needs { std.os.Libc } {
+    let path = co.root.clone()
+    let parts = name.split("/")
+    for i in 0..parts.len() {
+        let part = parts[i]
+        if part.is_empty() || part == "." || part == ".." || part.eq_ignore_ascii_case(".git") { return false }
+        path.push("/$part")
+        if repo_missing(path) { break }
+        let st = std.os.lstat(path) ?? return false
+        let info = std.sys.stat_meta(st)
+        if !ocdirlock.owned_at(path, st, 0o7022) { return false }
+        if i + 1 == parts.len() {
+            if info.kind != .File || info.len > 8388608 || std.sys.stat_nlink(st) != 1 { return false }
+        } else if info.kind != .Dir || !repo_missing("$path/.git") ||
+            (!repo_missing("$path/HEAD") && !repo_missing("$path/objects") && !repo_missing("$path/refs")) { return false }
+    }
+    let attr = octree.Command { root: co.root.clone(), args: ["check-attr", "-z", "--all", "--", name.clone()] }
+    let .Some(a) = git(attr) else { return false }
+    if a.code != 0 || !a.out.is_empty() { return false }
+    let ignored = octree.Command { root: co.root.clone(), args: ["check-ignore", "-q", "--", name.clone()] }
+    let .Some(g) = git(ignored) else { return false }
+    g.code == 1
+}
+
+// Git reapplies one verified patch. The host sees which file it writes.
+priv fn move_carry_git(cmd: octree.Command) -> Option<(octree.Command, bool)> {
+    let reverse = cmd.args.len() == 2 && cmd.args[1] == "--reverse"
+    if cmd.args.len() != 1 && !reverse { return .None }
+    let next = octree.Command { root: cmd.root.clone(), args: ["apply"], input: cmd.input.clone() }
+    if reverse { next.args.push("--reverse") }
+    next.args.push("--whitespace=nowarn")
+    next.args.push("-")
+    .Some((next, reverse))
+}
+
+// Permissions the source denies, as umask bits for the Git child that writes
+// its copy. Git also creates parent folders, so a class without read access
+// loses every bit instead of leaving a folder that lists but cannot open.
+priv fn move_withheld(source: str) -> Option<i32> needs { std.os.Libc } {
+    if repo_missing(source) { return .Some(0) }
+    let st = std.os.lstat(source) ?? return .None
+    if std.sys.stat_meta(st).kind != .File { return .None }
+    let mode = std.sys.stat_mode(st)
+    let mask: i32 = 0
+    if (mode & 0o040) == 0 { mask |= 0o070 } else if (mode & 0o110) == 0o100 { mask |= 0o010 }
+    if (mode & 0o004) == 0 { mask |= 0o007 } else if (mode & 0o101) == 0o100 { mask |= 0o001 }
+    .Some(mask)
+}
+
+// Identify the exact copy MOVE wrote. A retry accepts no other file, even
+// one with the same contents. Managed copies must also stay as private as
+// their source.
+priv fn move_copy_stamp(origin: ocrepo.Checkout, target: ocrepo.Checkout, name: str, private: bool) -> Option<str>
+    needs { std.os.Libc } {
+    let path = "${target.root}/$name"
+    if target == origin { return .None }
+    if repo_missing(path) { return .Some("absent") }
+    let st = std.os.lstat(path) ?? return .None
+    if std.sys.stat_meta(st).kind != .File || std.sys.stat_nlink(st) != 1 || !ocdirlock.owned_at(path,st,0o7022) { return .None }
+    let mode = std.sys.stat_mode(st) & 0o777
+    if private && !(std.os.target() is .Windows) {
+        let source = std.os.lstat("${origin.root}/$name") ?? return .None
+        if (mode & 0o077 & (std.sys.stat_mode(source) ^ 0o777)) != 0 { return .None }
+    }
+    .Some("${std.sys.stat_dev(st)}:${std.sys.stat_ino(st)}:$mode")
+}
+
+// The session POST may block while the target changes. Bind the readback
+// and every reverse patch to the exact copy verified before submission.
+priv fn move_sealed(run: TreeRun, co: ocrepo.Checkout, create: bool) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Env } {
+    let path = "${run.scope.journal}.move.target"
+    let contents = tree_contents(co)
+    if contents.is_empty() { return false }
+    let digest = std.enc.hex_32(std.crypto.sha256("${run.scope.owner}:${refs_stamp(co)}:$contents"))
+    if create && repo_missing(path) { std.sys.Fs.write_atomic(path, digest) ?? return false }
+    repo_text(path) == .Some(digest)
+}
+
+priv fn move_dispatch(run: TreeRun, cmd: octree.Command, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, extra: std.sync.Mutex<Vec<RefTicket>>) -> Option<octree.Output>
+    needs { FetchNative, IndexProcess, std.sys.Fs, std.sys.Env, std.os.Libc, ocrepo.Native, std.sys.Clock, http.Client, std.sys.Process, std.sys.Random } {
+    if !repo_live(config, meta, pages) || !ocrepo.current(run.scope.origin) { return .None }
+    let id = config.move_session
+    let denied = octree.Output { code: 403, out: "" }
+    if cmd.kind == "read" {
+        if cmd.args != [id.clone()] { return .Some(denied) }
+        let .Some(row) = move_row(config) else { return .Some(denied) }
+        return .Some(octree.Output { code: 200, out: row.encode() })
+    }
+    if cmd.kind == "git" || cmd.kind == "setup" || cmd.kind == "carry" {
+        let next = cmd.clone()
+        if cmd.kind == "carry" {
+            let (apply, _) = move_carry_git(cmd)?
+            next = apply.clone()
+        }
+        if cmd.kind == "carry" || (cmd.kind == "git" && cmd.args.get_cloned(0) == .Some("worktree")) {
+            if !move_idle(config) { return .None }
+            let .Some(row) = move_row(config) else { return .None }
+            let location = field_text(row.get("location") ?? .Null, "directory")
+            if cmd.args.contains("--reverse") {
+                let .Some(target) = tree_owned(run.scope, location) else { return .None }
+                if location == config.root || !move_sealed(run, target, false) { return .None }
+            } else if location != config.root { return .None }
+        }
+        return tree_dispatch(run, next, config, meta, pages, extra)
+    }
+    let .Some(co) = tree_owned(run.scope, cmd.root) else { return .Some(denied) }
+    if !refs_peer(config, co) || !tree_pinned(run.scope,config,co) { return .Some(denied) }
+    if cmd.kind == "file" && cmd.args.len() == 1 {
+        let allowed = move_file_allowed(co,cmd.args[0]) { check => tree_git(run,co,check,config,meta,pages) }
+        return .Some(if allowed { octree.Output { code: 0, out: "" } } else { denied })
+    }
+    if co == run.scope.origin { return .Some(denied) }
+    if cmd.kind == "carried" && cmd.args.len() == 1 {
+        // This route applies patches with the process mask, as Web does.
+        let stamp = move_copy_stamp(run.scope.origin,co,cmd.args[0],false)?
+        return .Some(octree.Output { code: 0, out: stamp })
+    }
+    if cmd.kind == "directory" && cmd.args == [config.root.clone(), config.root.clone()] {
+        return .Some(octree.Output { code: 0, out: "{\"directory\":${std.json.encode(co.root)}}" })
+    }
+    if cmd.kind != "relocate" || cmd.args != [id.clone(), config.root.clone(), co.root.clone()] || !move_idle(config) {
+        return .Some(denied)
+    }
+    let .Some(before) = move_row(config) else { return .None }
+    if field_text(before.get("location") ?? .Null, "directory") != config.root || !repo_live(config, meta, pages) ||
+        tree_owned(run.scope, co.root) != .Some(co.clone()) || !refs_peer(config, co) || !move_sealed(run, co, true) ||
+        !repo_live(config, meta, pages) || !tree_pinned(run.scope,config,co) { return .None }
+    let .Some(reply) = move_request(config, "/$id/move", .Some("{\"directory\":${std.json.encode(co.root)}}")) else { return .None }
+    if reply.status != 204 && reply.status != 200 { return .None }
+    for _ in 0..100 {
+        if !repo_live(config, meta, pages) || std.sys.Clock.now() >= run.deadline { return .None }
+        let .Some(after) = move_row(config) else { return .None }
+        let location = field_text(after.get("location") ?? .Null, "directory")
+        if location == co.root && move_idle(config) { return .Some(octree.Output { code: 200, out: "" }) }
+        if location != co.root && location != config.root { return .None }
+        std.sys.Clock.sleep(std.time.Duration { ns: 25000000 })
+    }
+    .None
+}
+
+priv fn move_execute(run: TreeRun, ctx: octree.Context, body: std.json.Value, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, extra: std.sync.Mutex<Vec<RefTicket>>) -> http.Response
+    needs { FetchNative, IndexProcess, std.sys.Fs, std.sys.Env, std.os.Libc, ocrepo.Native, std.sys.Clock, std.sys.Random, http.Client, std.sys.Process } {
+    let denied = problem(403, "Move not authorized")
+    let conflict = problem(409, "Check the session and both worktrees before retrying")
+    let id = config.move_session
+    if id.is_empty() || ctx.checkout.git_dir != ctx.checkout.common_dir { return denied }
+    let input = std.json.object()
+    input.push("sessionId", .Str(id.clone()))
+    let allowed: Vec<str> = ["worktree", "branch", "startRef", "existingBranch", "carry"]
+    let .Object { keys, values } = body else { return denied }
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        if !allowed.contains(key) || (key != "carry" && values.get(i).as_str().is_none()) { return problem(400, "Invalid move input") }
+        input.push(key, values.get(i))
+    }
+    let raw = "{\"action\":\"session.moveToWorktree\",\"input\":${input.finish().encode()}}"
+    let access = occaller.Access { authority: .Cli("local") }
+    let call = match occaller.admit(.Control, access, raw) {
+        .Ok(value) => value, .Err(reply) => return call_reply(reply.clone()),
+    }
+    let owner = result_owner(config) ?? return conflict
+    defer release_results(move owner)
+    if owner.file.fork_pending || owner.file.quarantined.contains(id) { return conflict }
+    let journal = "${ctx.journal}.move"
+    if !repo_missing("$journal.pending") { return conflict }
+    let .Some(row) = move_row(config) else { return denied }
+    let current = field_text(row.get("location") ?? .Null, "directory")
+    if !repo_missing(journal) {
+        let st = std.os.lstat(journal) ?? return conflict
+        if std.sys.stat_nlink(st) != 1 || !ocdirlock.owned_at(journal, st, 0o022) { return conflict }
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow(journal, 67108864) ?? return conflict
+        let prior = std.json.Value.parse_bytes(bytes.view_of()) ?? return conflict
+        let target = field_text(prior, "target")
+        if current != config.root && current != target { return conflict }
+        if !repo_missing(target) || field_text(prior, "phase") != "intent" {
+            let .Some(co) = tree_owned(run.scope, target) else { return conflict }
+            if co == ctx.checkout || (!repo_missing("$journal.target") && !move_sealed(run, co, false)) ||
+                repo_text("${co.git_dir}/openchamber-move").is_none() ||
+                !tree_safe(run, co, config, meta, pages) { return conflict }
+            let .Some(reg) = tree_registration(co) else { return conflict }
+            if field_text(prior, "phase") == "done" && (reg.head != field_text(prior, "head") ||
+                reg.branch != field_text(prior, "branch")) { return conflict }
+        }
+    } else if current != config.root { return denied }
+    if !move_idle(config) { return conflict }
+    if !tree_safe(run, ctx.checkout, config, meta, pages) || !repo_missing("${config.root}/.gitmodules") { return denied }
+    let settings = octree.Command { root: config.root.clone(), args: ["config", "--get-regexp",
+        "^core\\.(autocrlf|attributesfile|sparsecheckout|ignorecase|filemode)$"] }
+    let .Some(opts) = tree_git(run, ctx.checkout, settings, config, meta, pages) else { return denied }
+    if opts.code != 0 && opts.code != 1 { return denied }
+    let safe: Vec<str> = ["core.filemode true", "core.autocrlf false", "core.ignorecase false", "core.sparsecheckout false"]
+    for line in opts.out.lines() { if !safe.contains(line) { return denied } }
+    let dir = agent_dir(ctx.worktree_root) ?? return conflict
+    dir.close_quiet()
+    let scope = ocmove.Scope { tree: ctx.clone(), source: ctx.checkout.clone(), session: id.clone(), owner: ctx.owner.clone(),
+        directory: config.root.clone(), journal, default_ref: move_default(config.root) }
+    let result = ocmove.apply(scope, call) { cmd => move_dispatch(run, cmd, config, meta, pages, extra) }
+    if result is .Success(_) {
+        let .Some(row_after) = move_row(config) else { return conflict }
+        let loc = field_text(row_after.get("location") ?? .Null, "directory")
+        if loc != config.root {
+            let .Some(target) = tree_owned(run.scope, loc) else { return conflict }
+            if !move_sealed(run, target, false) { return conflict }
+        } else { return conflict }
+    }
+    call_reply(occaller.finish(call, result))
+}

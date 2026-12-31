@@ -1,0 +1,110 @@
+namespace core
+
+priv fn routing_text(c: Call, input: u64, name: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = pref_get(c, input, name)?
+    if core.napi.js_type(c.env, value)? == .Text { value } else { c.string("")? }
+}
+
+priv fn routing_cut(c: Call, text: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let size = other_length(c, text)?
+    if size <= 1500 { return text }
+    let part = c.method(text, "slice", [c.number(0.0)?, c.number(1500.0)?])?
+    c.method(part, "concat", [c.string("\n... (")?, c.number(size.to_f64() - 1500.0)?, c.string(" more characters)")?])?
+}
+
+priv fn routing_lines(c: Call, input: u64, field: str, prefix: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let body = routing_cut(c, routing_text(c, input, field)?)?
+    let lines = c.method(body, "replaceAll", [c.string("\n")?, c.string("\n$prefix")?])?
+    dispatch_line(c, prefix, lines)?
+}
+
+priv fn routing_result(c: Call, kind: str, metadata: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    c.set(result, "type", c.string(kind)?)?
+    c.set(result, "metadata", metadata)?
+    result
+}
+
+pub fn routing_tool(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = c.get(c.arg(0), "name")?
+    let input = c.get(c.arg(0), "input")?
+    let meta = c.object()?
+    if core.napi.js_is(c.env, name, "shell")? || core.napi.js_is(c.env, name, "webfetch")? {
+        let shell = core.napi.js_is(c.env, name, "shell")?
+        let field = if shell { "command" } else { "url" }
+        let value = routing_text(c, input, field)?
+        if !core.napi.js_truthy(c.env, value)? { return c.null() }
+        c.set(meta, field, value)?
+        return routing_result(c, if shell { "bash" } else { "webfetch" }, meta)?
+    }
+    let edit = core.napi.js_is(c.env, name, "edit")?
+    if edit || core.napi.js_is(c.env, name, "write")? {
+        let path = routing_text(c, input, "path")?
+        if !core.napi.js_truthy(c.env, path)? { path = routing_text(c, input, "filePath")? }
+        c.set(meta, "filePath", path)?
+        let diff = if edit {
+            let before = routing_lines(c, input, "oldString", "- ")?
+            c.method(before, "concat", [c.string("\n")?, routing_lines(c, input, "newString", "+ ")?])?
+        } else { routing_lines(c, input, "content", "+ ")? }
+        c.set(meta, "diff", diff)?
+        return routing_result(c, "edit", meta)?
+    }
+    for builtin in ["read", "grep", "glob", "skill", "todowrite", "subagent", "question", "execute", "websearch"] {
+        if core.napi.js_is(c.env, name, builtin)? { return c.null() }
+    }
+    c.set(meta, "tool", name)?
+    c.set(meta, "arguments", input)?
+    routing_result(c, "mcp", meta)?
+}
+
+priv fn routing_only(c: Call, data: u64, first: str, second: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in pref_keys(c, data)? {
+        if key != first && key != second { return false }
+    }
+    true
+}
+
+pub fn routing_permission(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let event = c.arg(0)
+    let action = c.get(event, "action")?
+    let files = c.get(event, "resources")?
+    let data = dispatch_default(c, c.get(event, "metadata")?, c.object()?)?
+    let meta = c.object()?
+    if core.napi.js_is(c.env, action, "shell")? && routing_only(c, data, "reason", "reason")? {
+        c.set(meta, "command", c.method(files, "join", [c.string("\n")?])?)?
+        return routing_result(c, "bash", meta)?
+    }
+    if core.napi.js_is(c.env, action, "edit")? && routing_only(c, data, "files", "files")? {
+        let changes = c.get(data, "files")?
+        let parts: Vec<u64> = []
+        if core.napi.js_is_array(c.env, changes)? {
+            for i in 0..other_length(c, changes)? {
+                let file = core.napi.js_at(c.env, changes, i.to_u32())?
+                if core.napi.js_type(c.env, file)? != .Object || core.napi.js_is_array(c.env, file)? { continue }
+                let patch = routing_text(c, file, "patch")?
+                if core.napi.js_truthy(c.env, patch)? { parts.push(patch) }
+            }
+        }
+        let path = if other_length(c, files)? == 1 { dispatch_default(c, core.napi.js_at(c.env, files, 0)?, c.string("")?)? } else { files }
+        c.set(meta, "filePath", path)?
+        c.set(meta, "diff", routing_cut(c, c.method(core.napi.js_list(c.env, parts)?, "join", [c.string("\n")?])?)?)?
+        return routing_result(c, "edit", meta)?
+    }
+    if core.napi.js_is(c.env, action, "webfetch")? && routing_only(c, data, "url", "method")? {
+        c.set(meta, "url", dispatch_default(c, core.napi.js_at(c.env, files, 0)?, routing_text(c, data, "url")?)?)?
+        let method = c.method(routing_text(c, data, "method")?, "toUpperCase", [])?
+        if core.napi.js_truthy(c.env, method)? && !core.napi.js_is(c.env, method, "GET")? { c.set(meta, "method", method)? }
+        return routing_result(c, "webfetch", meta)?
+    }
+    let parsed = c.method(c.arg(1), "safeParse", [c.get(data, "input")?])?
+    if dispatch_flag(c, parsed, "success")? && routing_only(c, data, "input", "input")? {
+        c.set(meta, "tool", action)?
+        c.set(meta, "arguments", c.get(parsed, "data")?)?
+        return routing_result(c, "mcp", meta)?
+    }
+    let raw = c.object()?
+    c.set(raw, "type", action)?
+    c.set(raw, "patterns", files)?
+    c.set(raw, "metadata", data)?
+    raw
+}

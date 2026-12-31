@@ -1,0 +1,40 @@
+namespace ocflow
+
+test "guest history filters project and owner before counting, paging and opening" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("ocflow")?
+        defer temp.close_quiet()
+        let profile = temp.join("data")?
+        std.sys.Fs.create_dir(profile)?
+        let query = GuestQuery { directory: "/one", session: "ses_one" }
+        assert((guest_history(profile,query) ?? "").contains("\"runsTotal\":0"))
+        let dir = "$profile/workflow-runs-native"
+        std.sys.Fs.create_dir_mode(dir,0o700)?
+        let r = Run { id: "wf_00000001", owner: "ses_one", directory: "/one", script: "private",
+            name: "one", description: "sample", phases: ["check"], saved: "", panel: false, created: 1 }
+        assert(write("$dir/${r.id}.json",journal(r)))
+        r.id = "wf_00000002"
+        r.created = 2
+        r.name = "two"
+        assert(write("$dir/${r.id}.json",journal(r)))
+        r.name = "private"
+        r.id = "wf_00000003"
+        r.owner = "ses_other"
+        assert(write("$dir/${r.id}.json",journal(r)))
+        r.owner = "ses_one"
+        r.id = "wf_00000004"
+        r.directory = "/other"
+        assert(write("$dir/${r.id}.json",journal(r)))
+        let page = guest_history(profile,query) ?? ""
+        assert(page.contains("\"runsTotal\":2") && !page.contains("private"))
+        query.offset = 1
+        let older = guest_history(profile,query) ?? ""
+        assert(older.contains("wf_00000002") && !older.contains("wf_00000001") && older.contains("\"complete\":false"))
+        query.run = "wf_00000001"
+        assert(guest_history(profile,query) == .Some("{\"allowed\":true}"))
+        query.run = "wf_00000003"
+        assert(guest_history(profile,query) == .Some(""))
+        query.run = "wf_00000004"
+        assert(guest_history(profile,query) == .Some(""))
+    }
+}

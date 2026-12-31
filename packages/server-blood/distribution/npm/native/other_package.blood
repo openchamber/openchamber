@@ -1,0 +1,199 @@
+namespace core
+
+pub fn other_non_npm(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let path = c.text(c.arg(0))?
+    for marker in ["/.pnpm/", "/pnpm/", "/pnpm-store/", "/.yarn/", "/.bun/", "/bun/install/", "/.volta/", "/tools/image/packages/"] {
+        if path.contains(marker) { return c.boolean(true) }
+    }
+    c.boolean(false)
+}
+
+priv fn pm_property(c: Call, key: str) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.get(c.arg(0), key)?
+    if core.napi.js_type(c.env, value)? == .Text { c.text(value)? } else { "" }
+}
+
+priv fn pm_path(c: Call, key: str) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.string(pm_property(c, key)?)?
+    c.text(c.method(value, "toLowerCase", [])?)?.replace("\\", "/")
+}
+
+priv fn pm_installed(path: str) -> str {
+    if path.contains("/.pnpm/") || path.contains("/pnpm/") || path.contains("/pnpm-store/") { return "pnpm" }
+    if path.contains("/.yarn/") { return "yarn" }
+    if path.contains("/.bun/") || path.contains("/bun/install/") { return "bun" }
+    if path.contains("/node_modules/") { return "npm" }
+    ""
+}
+
+priv fn pm_runtime(path: str) -> str {
+    if path.contains("/.bun/bin/bun") || path.ends_with("/bun") || path.ends_with("/bun.exe") { return "bun" }
+    if path.contains("/pnpm/") { return "pnpm" }
+    if path.contains("/yarn/") { return "yarn" }
+    if path.contains("/node") { return "npm" }
+    ""
+}
+
+priv fn pm_hint(c: Call, installed: str) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let agent = pm_property(c, "agent")?
+    let exec = pm_property(c, "exec")?
+    for name in ["pnpm", "yarn", "bun", "npm"] {
+        if agent.starts_with(name) { return name.clone() }
+    }
+    for name in ["pnpm", "yarn", "bun", "npm"] {
+        if exec.contains(name) { return name.clone() }
+    }
+    let path = pm_path(c, "invoked")?
+    if path.contains("/.bun/bin/") { return "bun" }
+    if path.contains("/.pnpm/") { return "pnpm" }
+    if path.contains("/.yarn/") { return "yarn" }
+    installed.clone()
+}
+
+priv fn pm_probe(c: Call, probe: str, name: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    !name.is_empty() && core.napi.js_truthy(c.env, c.method(c.arg(0), probe, [c.string(name)?])?)?
+}
+
+priv fn pm_result(c: Call, manager: str, reason: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.arg(0), "describe", [c.string(manager)?, c.string(reason)?])?
+}
+
+pub fn other_detect_manager(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let names: Vec<str> = ["pnpm", "yarn", "bun", "npm"]
+    let forced = pm_property(c, "forced")?.trim()
+    if names.contains(forced) && pm_probe(c, "available", forced)? {
+        return pm_result(c, forced, "forced-env")?
+    }
+    let installed = pm_installed(pm_path(c, "root")?)
+    if pm_probe(c, "owns", installed)? { return pm_result(c, installed, "install-path-owner")? }
+    for name in names {
+        if pm_probe(c, "owns", name)? { return pm_result(c, name, "global-root-owner")? }
+    }
+    let hinted = pm_hint(c, installed)?
+    if pm_probe(c, "visible", hinted)? { return pm_result(c, hinted, "hinted-visible-install")? }
+    let runtime = pm_runtime(pm_path(c, "runtime")?)
+    if pm_probe(c, "visible", runtime)? { return pm_result(c, runtime, "runtime-visible-install")? }
+    for name in names {
+        if pm_probe(c, "visible", name)? { return pm_result(c, name, "last-resort-visible-install")? }
+    }
+    pm_result(c, "npm", if installed.is_empty() { "unmanaged-install" } else { "default-fallback" })?
+}
+
+pub fn other_target_version(input: str) -> str {
+    let raw = input.trim()
+    let version = if raw.starts_with("v") { raw[1..raw.len()].clone() } else { raw.clone() }
+    let numbers: u64 = 0
+    let digits = false
+    let suffix = false
+    for ch in version.chars() {
+        if suffix {
+            if !(ch >= 48 && ch <= 57 || ch >= 65 && ch <= 90 || ch >= 97 && ch <= 122 || ch == 46 || ch == 45) { return "" }
+            digits = true
+        } else if ch >= 48 && ch <= 57 {
+            digits = true
+        } else if digits && numbers < 2 && ch == 46 {
+            numbers += 1
+            digits = false
+        } else if digits && numbers == 2 && (ch == 45 || ch == 43) {
+            digits = false
+            suffix = true
+        } else {
+            return ""
+        }
+    }
+    if digits && numbers == 2 { version } else { "" }
+}
+
+pub fn other_update_command(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let manager = c.text(c.arg(0))?
+    let command = c.text(c.arg(1))?
+    let version = c.text(c.arg(2))?
+    let flags = c.text(c.arg(3))?
+    let operation = match manager {
+        "pnpm" => "add -g$flags",
+        "yarn" => "global add",
+        "bun" => "add -g",
+        _ => "install -g$flags"
+    }
+    c.string("$command $operation @openchamber/web@$version")?
+}
+
+priv fn pm_choice(value: str, values: Vec<str>, fallback: str) -> str {
+    if values.contains(value) { value.clone() } else { fallback.clone() }
+}
+
+pub fn other_update_plan(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let app = pm_choice(pm_property(c, "appType")?, ["web", "desktop-electron", "vscode", "mobile-capacitor"], "web")
+    let device = pm_choice(pm_property(c, "deviceClass")?, ["mobile", "tablet", "desktop"], "unknown")
+    let system = match c.text(c.arg(1))? {
+        "linux" => "linux", "win32" => "windows", "darwin" => "macos", _ => "web"
+    }
+    let cpu = match c.text(c.arg(2))? {
+        "arm64" | "aarch64" => "arm64", "x64" | "amd64" => "x64", _ => "unknown"
+    }
+    let platform = if app == "web" { system.clone() } else {
+        pm_choice(pm_property(c, "platform")?, ["macos", "linux", "windows", "web", "android", "ios"], system)
+    }
+    let arch = if app == "web" { cpu.clone() } else {
+        pm_choice(pm_property(c, "arch")?, ["arm64", "x64", "unknown"], cpu)
+    }
+    let canary = c.text(c.arg(3))?.contains("-canary.")
+    let result = c.object()?
+    c.set(result, "appType", c.string(app)?)?
+    c.set(result, "deviceClass", c.string(device)?)?
+    c.set(result, "platform", c.string(platform)?)?
+    c.set(result, "arch", c.string(arch)?)?
+    c.set(result, "channel", c.string(if canary { "canary" } else { "stable" })?)?
+    result
+}
+
+priv fn pm_compare(c: Call, a: u64, b: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_f64(c.env, c.call(c.arg(1), c.undefined(), [a, b])?)?
+}
+
+pub fn other_android_asset(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let assets = c.arg(0)
+    if !core.napi.js_is_array(c.env, assets)? { return c.null() }
+    let newest = c.null()
+    let count = core.napi.js_len(c.env, assets)?
+    for i in 0..count.to_u64() {
+        let asset = core.napi.js_at(c.env, assets, i.to_u32())?
+        if core.napi.js_type(c.env, asset)? != .Object { continue }
+        let name = c.get(asset, "name")?
+        let url = c.get(asset, "browser_download_url")?
+        if core.napi.js_type(c.env, name)? != .Text || core.napi.js_type(c.env, url)? != .Text { continue }
+        let matched = other_match(c, c.text(name)?, r"^OpenChamber-(\d+\.\d+\.\d+-canary\.\d+\.\d+)-\d+-android\.apk$")?
+        if !core.napi.js_truthy(c.env, matched)? { continue }
+        let version = core.napi.js_at(c.env, matched, 1)?
+        if core.napi.js_truthy(c.env, newest)? && pm_compare(c, version, c.get(newest, "version")?)? <= 0.0 { continue }
+        newest = c.object()?
+        c.set(newest, "version", version)?
+        c.set(newest, "name", name)?
+        c.set(newest, "url", url)?
+    }
+    newest
+}
+
+pub fn other_update_answer(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = c.arg(0)
+    let current = c.arg(2)
+    if core.napi.js_type(c.env, data)? != .Object { return c.null() }
+    let latest = c.get(data, "latestVersion")?
+    if core.napi.js_type(c.env, latest)? != .Text { return c.null() }
+    let order = pm_compare(c, latest, current)?
+    if order < 0.0 { return c.null() }
+    let result = c.object()?
+    let notes = c.get(data, "releaseNotes")?
+    let url = c.get(data, "releaseNotesUrl")?
+    let interval = c.get(data, "nextSuggestedCheckInSec")?
+    let finite = c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [interval])?
+    c.set(result, "available", c.boolean(order > 0.0 && core.napi.js_truthy(c.env, c.get(data, "updateAvailable")?)?))?
+    c.set(result, "version", latest)?
+    c.set(result, "currentVersion", current)?
+    c.set(result, "body", if core.napi.js_type(c.env, notes)? == .Text { notes } else { c.undefined() })?
+    c.set(result, "releaseUrl", if core.napi.js_type(c.env, url)? == .Text { url } else {
+        c.string("https://github.com/openchamber/openchamber/releases/tag/v${c.text(latest)?}")?
+    })?
+    c.set(result, "nextSuggestedCheckInSec", if core.napi.js_is_true(c.env, finite)? { interval } else { c.undefined() })?
+    result
+}

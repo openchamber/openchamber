@@ -1,0 +1,8 @@
+Package {
+    name: "core",
+    ffi: Ffi {
+        symbols: ["oc_*", "napi_*", "node_api_*"],
+        linux: Link { c_sources: ["linux.c", "wake.c", "registration.c", "runtime.c"] },
+        macos: Link { c_sources: ["linux.c", "wake.c", "registration.c", "runtime.c"] },
+    },
+}

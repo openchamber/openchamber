@@ -1,0 +1,78 @@
+namespace ocsatellite
+
+@derive(std.Json, std.Eq)
+pub struct Project {
+    pub identity: str,
+    pub cloneUrl: str,
+    pub prefix: str = "",
+}
+
+@derive(std.Json)
+priv struct Request {
+    projects: Vec<Project>,
+}
+
+// The same file as on the web: what each hub asked for and where each
+// repository lives here. A folder stays listed after the last hub lets go.
+@derive(std.Json)
+pub struct Registry {
+    pub version: u64 = 1,
+    pub hubs: Map<str, Vec<Project>> = Map.new(),
+    pub clones: Map<str, str> = Map.new(),
+}
+
+/// A list that cannot be read starts empty, as on the web.
+pub fn registry(text: str) -> Registry {
+    let saved: Registry = std.json.decode(text) ?? return Registry {}
+    if saved.version != 1 { return Registry {} }
+    saved
+}
+
+pub enum Error { Invalid, InvalidUrl, Refused(str) }
+
+/// One hub's whole list. The first address that does not lead to the named
+/// repository refuses the request before anything is written.
+pub fn request(body: str) -> Vec<Project> needs { Native } fails { Error } {
+    if body.len() > 262144 { fail .Invalid }
+    let ask: Request = std.json.decode(body) catch { std.json.Bad { .. } => { fail .Invalid } }
+    if ask.projects.len() > 50 { fail .Invalid }
+    for p in mut ask.projects {
+        p.identity = trimmed(p.identity)
+        p.cloneUrl = trimmed(p.cloneUrl)
+    }
+    for p in ask.projects {
+        if units(p.identity) < 3 || units(p.identity) > 500 || units(p.cloneUrl) < 3 ||
+            units(p.cloneUrl) > 2000 || !prefix_ok(p.prefix) { fail .Invalid }
+    }
+    for p in ask.projects {
+        if (identity_of(p.cloneUrl) ?? "") != p.identity { fail .Refused(p.identity.clone()) }
+    }
+    // A repeated identity keeps its first place and its last value.
+    let unique: Vec<Project> = []
+    for p in ask.projects {
+        let known = false
+        for u in mut unique {
+            if u.identity == p.identity { u = p.clone(); known = true }
+        }
+        if !known { unique.push(p.clone()) }
+    }
+    unique
+}
+
+/// An empty list removes the hub.
+pub fn Registry.bind(mut r: Registry, hub: str, projects: Vec<Project>) {
+    if projects.is_empty() { let _ = r.hubs.shift_remove(hub) }
+    else { r.hubs.insert(hub.clone(), projects.clone()) }
+}
+
+// What this machine follows: the lists of all hubs. The first hub that names
+// a repository decides its address and folder.
+priv fn wanted(r: Registry) -> Vec<Project> {
+    let out: Vec<Project> = []
+    let seen: Set<str> = Set.new()
+    for hub in r.hubs.keys_view() {
+        let .Some(items) = r.hubs.lookup(hub) else { continue }
+        for p in items { if seen.insert(p.identity.clone()) { out.push(p.clone()) } }
+    }
+    out
+}

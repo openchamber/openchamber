@@ -1,0 +1,193 @@
+namespace ocguestservice
+
+pub struct Input {
+    pub body: std.json.Value = .Null,
+    pub frame: Vec<u8> = [],
+    pub octets: bool = false,
+}
+
+@derive(std.Json)
+pub struct Proxy {
+    pub method: str,
+    pub path: str,
+    pub query: std.json.Value,
+    pub body: Option<str>,
+    pub viewer: str,
+    pub offset: u64,
+    pub binary: bool,
+    pub timeout_ms: u64,
+    pub limit: u64,
+}
+
+pub struct Command {
+    pub permit: Permit,
+    pub proxy: Option<Proxy> = .None,
+    pub socket: str = "",
+    pub path: str = "",
+}
+
+priv fn size(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() { n += if c > 65535 { 2 } else { 1 } }
+    n
+}
+
+priv fn trim(s: str) -> str {
+    let a = s.len()
+    let b: u64 = 0
+    let i: u64 = 0
+    for c in s.chars() {
+        let next = i + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if c != 0xfeff && (c == 0x85 || !std.text.is_whitespace(c)) {
+            if a == s.len() { a = i }
+            b = next
+        }
+        i = next
+    }
+    if b == 0 { return "" }
+    s[a..b].clone()
+}
+
+priv fn string(v: std.json.Value, key: str) -> Option<str> {
+    let .Some(x) = v.get_view(key) else { return .None }
+    let .Some(s) = x.as_str() else { return .None }
+    .Some(s.clone())
+}
+
+priv fn valid(v: std.json.Value, key: str, min: u64, max: u64, strip: bool) -> bool {
+    let .Some(s) = string(v, key) else { return false }
+    let n = if strip { size(trim(s)) } else { size(s) }
+    n >= min && n <= max
+}
+
+priv fn target(head: std.json.Value, op: Op, offset: u64, remaining: u64) -> Option<Proxy> {
+    let method = string(head, "method")?
+    let methods: Vec<str> = ["GET","POST","PUT","PATCH","DELETE"]
+    if !methods.contains(method) { return .None }
+    let path = trim(string(head, "path")?)
+    if !path.starts_with("/") || path.contains("\0") || path.contains("\\") || path.contains("://") || size(path) > 2000 { return .None }
+    for segment in path.split("/") { if segment == "." || segment == ".." { return .None } }
+    let query: std.json.Value = .Null
+    if head.get_view("query") is .Some(q) {
+        let .Object { keys, .. } = q else { return .None }
+        for i in 0..keys.len() {
+            let k = keys.get(i)
+            if k.is_empty() || size(k) > 128 || !valid(q, k, 0, 2000, false) { return .None }
+        }
+        query = q.to_owned()
+    }
+    if head.get_view("body").is_some() && !valid(head, "body", 0, 64000, false) { return .None }
+    let body = string(head, "body")
+    let viewer = ""
+    if !(op is .Request) && head.get_view("viewerId").is_some() {
+        if !valid(head, "viewerId", 1, 128, false) { return .None }
+        viewer = string(head, "viewerId")?
+    }
+    let binary = false
+    let limit: u64 = 8000000
+    if op is .Transfer {
+        if head.get_view("bytes") is .Some(flag) {
+            if !(flag.as_bool() ?? false) || method == "GET" || body.is_some() { return .None }
+            binary = true
+        }
+        if remaining > 67108864 || (!binary && remaining > 0) { return .None }
+        if head.get_view("responseType").is_some() {
+            let kind = string(head, "responseType")?
+            if kind == "bytes" { limit = 67108864 }
+            else if kind != "text" { return .None }
+        }
+    }
+    .Some(Proxy { method, path, query, body, viewer, offset, binary, limit, timeout_ms: if op is .Transfer { 300000 } else { 20000 } })
+}
+
+priv fn transfer(frame: Vec<u8>) -> Option<Proxy> {
+    if frame.len() < 4 { return .None }
+    let n: u64 = 0
+    for i in 0..4 { n = n * 256 + frame[i].to_u64() }
+    if n > 262144 || frame.len() < n + 4 { return .None }
+    let .Ok(raw) = try std.text.from_utf8(frame.slice(4, n + 4)) else { return .None }
+    let .Ok(head) = try std.json.decode<std.json.Value>(raw) else { return .None }
+    target(head, .Transfer, n + 4, frame.len() - n - 4)
+}
+
+priv fn reject(status: u16, code: str, message: str) -> Result<Command,ocguest.Reply> {
+    .Err(problem(status, code, message))
+}
+
+priv fn invalid() -> Result<Command,ocguest.Reply> { reject(400, "invalid-request", "") }
+
+pub fn plan(caller: Caller, op: Op, id: str, current: Option<Installed>, input: Input) -> Result<Command,ocguest.Reply> {
+    if caller is .Denied || (caller is .Callback && !(op is .Callback)) { return reject(403, "forbidden", "") }
+    let v = input.body
+    if op is .Resolve && (string(v, "id") ?? "").is_empty() { return reject(400, "BAD_REQUEST", "") }
+    let proxy: Option<Proxy> = .None
+    if (op is .Service || op is .Transfer) && current is .Some(r) && r.guest.id == id && r.service {
+        if op is .Transfer {
+            if !input.octets { return reject(415, "unsupported-media-type", "") }
+            if input.frame.len() > 67371012 { return reject(413, "too-large", "") }
+            proxy = transfer(input.frame)
+        } else { proxy = target(v, op, 0, 0) }
+        if proxy.is_none() { return invalid() }
+    }
+    let permit = authorize(caller, op, id, current)?
+    if op is .Request {
+        proxy = target(v, op, 0, 0)
+        if proxy.is_none() { return invalid() }
+    }
+    if proxy is .Some(p) && p.path.replace("\t","").replace("\n","").replace("\r","").starts_with("//") {
+        return reject(400, "BAD_PATH", if op is .Request { "Request path must stay on the API origin." } else { "Request path must stay on the service." })
+    }
+    if op is .Resolve {
+        let item = string(v,"id") ?? ""
+        proxy = .Some(Proxy { method: "POST", path: "/mentions/resolve", query: .Null, viewer: "",
+            body: .Some("{\"id\":${std.json.encode(item)}}"), offset: 0, binary: false, timeout_ms: 10000, limit: 97024 })
+    }
+    let cmd = Command { permit, proxy }
+    let .Some(r) = current else { return .Ok(move cmd) }
+    match op {
+        .Sockets => {
+            let name = trim(string(v, "id") ?? "")
+            if !identifier(name) || name.len() > 64 { return invalid() }
+            if v.get_view("path") is .Some(value) && !(value is .Null) {
+                let .Some(raw) = value.as_str() else { return invalid() }
+                cmd.path = trim(raw)
+                if (!raw.is_empty() && cmd.path.is_empty()) || size(cmd.path) > 512 || cmd.path.contains("\0") { return invalid() }
+            }
+            if !r.sockets.contains(name) { return reject(400, "unknown-socket", "Socket id is not declared by this service.") }
+            cmd.socket = move name
+        }
+        .Files => {
+            let action = string(v, "op") ?? ""
+            let actions: Vec<str> = ["write","read","stat","list"]
+            if !actions.contains(action) || !valid(v,"path",1,1024,false) ||
+                ((action == "write" || v.get_view("content").is_some()) && !valid(v,"content",0,2000000,false)) { return invalid() }
+            cmd.path = string(v, "path") ?? ""
+            let outside = cmd.path.starts_with("/") || cmd.path == "~" || cmd.path.starts_with("~/")
+            let cap = if outside { "filesystem" } else { "files" }
+            if !r.guest.granted.contains(cap) || r.guest.blocked.contains(cap) {
+                return reject(400, "NOT_GRANTED", if outside { "This extension has not been allowed to read and write files outside the project." }
+                    else { "This extension has not been allowed to read and write project files." })
+            }
+            if cmd.path.contains("\\") || cmd.path.contains("\0") || cmd.path.split("/").contains("..") {
+                return reject(400,"BAD_PATH","File path is malformed or leaves its scope.")
+            }
+        }
+        .Client => if !valid(v,"clientId",1,400,true) || (v.get_view("clientSecret").is_some() && !valid(v,"clientSecret",1,400,true)) {
+            return reject(400,"invalid-client","")
+        },
+        .Token => if !valid(v,"token",1,800,true) || (v.get_view("username").is_some() && !valid(v,"username",0,200,true)) {
+            return reject(400,"invalid-token","")
+        },
+        .Settings => if !(v is .Object { .. }) { return reject(400,"invalid-settings","") },
+        .Patch => if !accepts(r.settings, v) { return reject(400,"invalid-settings","") },
+        .Generate => {
+            if !valid(v,"prompt",1,64000,true) || (v.get_view("system").is_some() && !valid(v,"system",1,8000,true)) { return invalid() }
+            if v.get_view("maxOutputTokens") is .Some(n) {
+                let count = n.as_u64() ?? 0
+                if count < 1 || count > 4000 { return invalid() }
+            }
+        }
+        _ => {}
+    }
+    .Ok(move cmd)
+}

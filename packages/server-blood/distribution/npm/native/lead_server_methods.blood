@@ -1,0 +1,116 @@
+namespace core
+
+priv fn server_nodes(c: Call, state: u64, owner: u64, recipients: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let inventory = c.method(c.get(state, "directions")?, "inventory", [owner])?
+    let workers = c.get(inventory, "workers")?
+    let nodes = lead_new(c, "Map")?
+    let out = Vec.new<u64>()
+    for key in team_keys(c, workers)? {
+        let worker = c.lead_at(workers, key)?
+        if !c.lead_flag(worker, "machine")? { continue }
+        let session = c.get(worker, "sessionId")?
+        let node = c.method(key, "slice", [c.number(0.0)?, c.number(0.0 - c.lead_num(session, "length")? - 1.0)?])?
+        if !recipients {
+            if !c.lead_same(session, key)? { c.lead_put(nodes, session, node)? }
+            continue
+        }
+        if !c.lead_same(c.get(worker, "parent")?, owner)? || c.lead_has(c.get(inventory, "closedDelegations")?, key)? { continue }
+        if !c.lead_flag(worker, "pool")? && !c.lead_has(c.get(inventory, "members")?, key)? { continue }
+        out.push(c.lead_dict(["nodeId", "sessionId", "owner"], [node, session, index_default(c, c.get(worker, "pool")?, owner)?])?)
+    }
+    if recipients { core.napi.js_list(c.env, out)? } else { nodes }
+}
+
+priv fn server_routes(c: Call, state: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = delta_copy(c, state)?
+    c.set(frame, "authorize", c.arg(2))?
+    for name in ["review", "compaction"] {
+        let limit = if name == "review" { "32kb" } else { "16kb" }
+        let json = c.method(c.arg(1), "json", [c.lead_dict(["limit"], [c.string(limit)?])?])?
+        let handler = server_callback(c, frame, name, name == "compaction")?
+        let _ = c.method(c.arg(0), "post", [c.string("/api/openchamber/agent-tool/lead-$name")?, json, handler])?
+    }
+}
+
+priv fn server_client(c: Call, state: u64, directory: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.lead_invoke(state, "buildOpenCodeUrl", [c.string("/")?, c.string("")?])?
+    let url = c.string(lead_string(c, raw)?)?
+    if c.text(url)?.ends_with("/") { url = c.method(url, "slice", [c.number(0.0)?, c.number(-1.0)?])? }
+    let options = c.lead_dict(["baseUrl", "headers", "directory"], [url, c.lead_invoke(state, "getOpenCodeAuthHeaders", [])?, directory])?
+    c.lead_invoke(c.get(state, "api")?, "createOpenCodeClient", [options])?
+}
+
+pub fn lead_server_method(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.get(c.receiver(), "state")?
+    let name = c.lead_str(c.receiver(), "name")?
+    let a = c.arg(0)
+    let b = c.arg(1)
+    let team = c.get(state, "team")?
+    let directions = c.get(state, "directions")?
+    let steps = c.get(state, "steps")?
+    let api = c.get(state, "api")?
+    match name {
+        "hasLeads" => return c.boolean(true),
+        "readSquads" => return c.lead_dict(["squads", "closedTasks", "followUps"], [core.napi.js_list(c.env, [])?, c.number(0.0)?, lead_new(c, "Set")?])?,
+        "openCode" => return server_client(c, state, a)?,
+        "overviewChanged" => server_changed(c, state, a, false)?,
+        "eligible" => return c.boolean(server_eligible(c, state, a)?),
+        "strategyEligible" => return c.boolean(server_eligible(c, state, a)? && !c.lead_flag(server_indexed(c, state, a)?, "archived")?),
+        "stepped" => c.lead_put(steps, a, lead_now(c)?)?,
+        "clock" => return c.method(c.get(state, "strategy")?, "clock", [a])?,
+        "activity" => return c.method(team, "activity", [a])?,
+        "identity" => {
+            let entry = server_indexed(c, state, a)?
+            if c.lead_truth(entry)? { return c.lead_json(core.napi.js_list(c.env, [c.get(entry, "created")?, c.get(entry, "leadDirectory")?])?)? }
+        },
+        "readModel" => {
+            let options = draft_pick(c, state, ["buildOpenCodeUrl", "getOpenCodeAuthHeaders"])?
+            c.set(options, "fetchImpl", core.napi.js_global(c.env, "fetch")?)?
+            return c.lead_invoke(api, "readSessionModel", [options, a, b])?
+        },
+        "readSquad" => return c.get(c.lead_invoke(state, "readSquads", [a, b])?, "squads")?,
+        "readNodes" => return server_nodes(c, state, a, false)?,
+        "readRemoteTeam" => return c.method(directions, "remoteTeam", [a, c.get(team, "isBusy")?])?,
+        "inventoryChanged" => {
+            if c.lead_flag(a, "before")? && !c.lead_flag(a, "after")? { c.lead_delete(steps, c.get(c.get(a, "before")?, "id")?)? }
+            let _ = c.method(directions, "inventoryChanged", [a])?
+        },
+        "usageChanged" => {
+            if c.lead_flag(a, "parentID")? { c.lead_put(steps, c.get(a, "id")?, lead_now(c)?)? }
+            let _ = c.method(directions, "usageChanged", [a])?
+        },
+        "observeRemote" => {
+            let props = c.get(a, "properties")?
+            if lead_kind(c, a, "type", "session.deleted")? && input_has(c, props, "sessionID")? { c.lead_delete(steps, c.string("${c.text(b)?}:${c.lead_str(props, "sessionID")?}")?)? }
+            if c.lead_truth(c.lead_invoke(state, "hasLeads", [])?)? { server_safe(c, state, name, a, b, c.arg(2))? }
+        },
+        "needsRemoteStatus" => {
+            let key = c.string("${c.text(a)?}:${c.text(b)?}")?
+            let roster = c.get(state, "roster")?
+            return c.boolean(!c.lead_truth(c.method(roster, "known", [key])?)? && c.lead_truth(c.method(roster, "parent", [key])?)?)
+        },
+        "stop" => {
+            let _ = c.method(c.get(state, "files")?, "stop", [])?
+            let _ = team_optional(c, state, "recovery", "abort", [])?
+            lead_clear_timer(c, c.get(state, "retry")?)?
+            let _ = c.method(c.get(state, "publications")?, "stop", [])?
+            let _ = c.method(c.get(state, "runtime")?, "stop", [])?
+            server_safe(c, state, "disconnect", a, b, c.arg(2))?
+            let _ = c.method(c.get(state, "journal")?, "close", [])?
+        },
+        "processPayload" => server_payload(c, state, a, b)?,
+        "onStreamStatus" => server_stream(c, state, a)?,
+        "registerRoutes" => server_routes(c, state)?,
+        "review" => {
+            if !c.lead_truth(c.lead_invoke(state, "authorize", [a])?)? { return c.method(b, "sendStatus", [c.number(401.0)?])? }
+            let args = c.get(c.method(c.get(api, "reviewCallback")?, "safeParse", [c.get(a, "body")?])?, "data")?
+            if c.lead_truth(args)? {
+                let answer = c.method(c.get(state, "reviews")?, "handle", [args])?
+                if c.lead_truth(answer)? { return c.method(b, "json", [answer])? }
+            }
+            return c.method(b, "sendStatus", [c.number(403.0)?])?
+        },
+        _ => server_safe(c, state, name, a, b, c.arg(2))?,
+    }
+    c.undefined()
+}

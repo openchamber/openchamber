@@ -18,6 +18,8 @@ import { getPermissionToolPresentation } from './permissionToolPresentation';
 import { usePermissionResponse } from './usePermissionResponse';
 import { useIsRequestFromSubagent } from './requestSource';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
+import { ActivityItem } from './composer/ui/SessionActivity';
+import { ActivityDisclosure, useSessionActivity } from './composer/ui/activityDisclosure';
 
 
 interface PermissionDockProps {
@@ -28,8 +30,19 @@ interface PermissionDockProps {
 
 const PermissionDockView: React.FC<PermissionDockProps> = ({ sessionId, directory, hidden }) => {
     const permissions = useScopedBlockingPermissions(sessionId, directory);
+    const { t } = useI18n();
+    if (useSessionActivity()) {
+        if (hidden || !permissions.length) return null;
+        return (
+            <ActivityItem kind="permission" icon="shield-check" label={t('chat.activity.permission')}
+                requestKeys={permissions.map(p => blockingRequestKey(p.sessionID, p.id))}
+                attention={blockingRequestKey(permissions[0].sessionID, permissions[0].id)} color="var(--status-warning)">
+                <PermissionDockPanel permissions={permissions} />
+            </ActivityItem>
+        );
+    }
     return (
-        <AnimatePresence>
+        <AnimatePresence initial={false}>
             {hidden || permissions.length === 0 ? null : <PermissionDockPanel key="permissions" permissions={permissions} />}
         </AnimatePresence>
     );
@@ -39,6 +52,7 @@ const PermissionDockPanel: React.FC<{ permissions: PermissionRequest[] }> = ({ p
     const { t } = useI18n();
     const [selectedId, setSelectedId] = React.useState<string | null>(null);
     const [collapsed, setCollapsed] = React.useState(false);
+    const disclosure = React.useContext(ActivityDisclosure);
     const bodyRef = React.useRef<HTMLDivElement | null>(null);
 
     const permissionIds = React.useMemo(() => permissions.map((permission) => permission.id), [permissions]);
@@ -46,7 +60,8 @@ const PermissionDockPanel: React.FC<{ permissions: PermissionRequest[] }> = ({ p
         const request = permissions.find((permission) => permission.id === id);
         if (request) setSelectedId(blockingRequestKey(request.sessionID, request.id));
         setCollapsed(false);
-    }, [permissions]));
+        disclosure?.reveal();
+    }, [permissions, disclosure]));
 
     const currentIndex = Math.max(0, permissions.findIndex((permission) => blockingRequestKey(permission.sessionID, permission.id) === selectedId));
     const current = permissions[currentIndex];
@@ -58,8 +73,8 @@ const PermissionDockPanel: React.FC<{ permissions: PermissionRequest[] }> = ({ p
             permission={current}
             permissions={permissions}
             currentIndex={currentIndex}
-            collapsed={collapsed}
-            onToggleCollapsed={() => setCollapsed((value) => !value)}
+            collapsed={disclosure ? !disclosure.expanded : collapsed}
+            onToggleCollapsed={disclosure?.toggle ?? (() => setCollapsed((value) => !value))}
             onSelect={(id) => setSelectedId(id)}
             bodyRef={bodyRef}
             availableMaxHeight={availableMaxHeight}
@@ -79,7 +94,7 @@ const PermissionDockRequest: React.FC<{
     availableMaxHeight: number | undefined;
     t: ReturnType<typeof useI18n>['t'];
 }> = ({ permission, permissions, currentIndex, collapsed, onToggleCollapsed, onSelect, bodyRef, availableMaxHeight, t }) => {
-    const { isResponding, respond, denyReason, setDenyReason, actionsRef } = usePermissionResponse(permission);
+    const { isResponding, responding, respond, denyReason, setDenyReason, actionsRef } = usePermissionResponse(permission);
     const isFromSubagent = useIsRequestFromSubagent(permission.sessionID);
     const tool = getPermissionToolPresentation(permission);
     const title = t('chat.permissionCard.title');
@@ -99,7 +114,7 @@ const PermissionDockRequest: React.FC<{
                     aria-label={collapsed ? t('chat.permissionDock.expandAria') : t('chat.permissionDock.collapseAria')}
                     className="flex min-w-0 flex-1 items-center gap-2 text-start text-muted-foreground transition-colors hover:text-foreground"
                 >
-                    <Icon name="question" className="size-3.5 shrink-0 text-[var(--status-warning)]" />
+                    <Icon name="shield-check" className="size-3.5 shrink-0 text-[var(--status-warning)]" />
                     <Icon name={collapsed ? 'arrow-up-s' : 'arrow-down-s'} className="size-4 shrink-0" />
                     <span className="typography-ui-label min-w-0 truncate text-foreground">{title}</span>
                     {isFromSubagent ? (
@@ -131,7 +146,7 @@ const PermissionDockRequest: React.FC<{
                                             onClick={() => onSelect(blockingRequestKey(entry.sessionID, entry.id))}
                                             className="flex size-4 items-center justify-center"
                                         >
-                                            <span className={cn('block size-1.5 rounded-full transition-colors', index === currentIndex ? 'bg-primary' : 'bg-foreground/15')} />
+                                            <span className={cn('block size-1.5 rounded-full transition-colors', index === currentIndex ? 'bg-foreground' : 'bg-foreground/15')} />
                                         </button>
                                     </TooltipTrigger>
                                     <TooltipContent side="top" sideOffset={6}>{label}</TooltipContent>
@@ -163,6 +178,7 @@ const PermissionDockRequest: React.FC<{
                         actionsRef={actionsRef}
                         permission={permission}
                         isResponding={isResponding}
+                        responding={responding}
                         denyReason={denyReason}
                         onDenyReasonChange={setDenyReason}
                         onRespond={respond}

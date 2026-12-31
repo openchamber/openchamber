@@ -1,0 +1,67 @@
+namespace ocgitindex
+
+// Compare the complete header too. Even a patch that still applies can
+// refer to an earlier blob or a different path.
+priv fn current_hunk(diff: str, patch: str) -> bool {
+    let first = diff.find("\n@@ ") ?? { return false }
+    let header = first + 1
+    if !patch.starts_with(diff[0..header]) { return false }
+    let start = header
+    while start < diff.len() {
+        let next = diff.find_from("\n@@ ", start) ?? diff.len()
+        let end = if next == diff.len() { next } else { next + 1 }
+        if patch[header..patch.len()] == diff[start..end] { return true }
+        start = end
+    }
+    false
+}
+
+priv fn hunk(repo: ocrepo.Checkout, run: (Command) -> Option<Output>, prefix: str, body: std.json.Value) needs { ocrepo.Native } fails { Failure } {
+    let raw = text(body, "path")
+    if raw.is_empty() { fail .Reject(400, "path parameter is required") }
+    let patch = text(body, "patch")
+    let action = text(body, "action")
+    if patch.trim().is_empty() { fail .Reject(400, "patch is required") }
+    if action != "stage" && action != "unstage" && action != "discard" {
+        fail .Reject(400, "action must be stage, unstage, or discard")
+    }
+    if !patch.contains("\n@@ ") { fail .Reject(500, "patch does not contain a hunk header") }
+    let path = resolve(repo, run, prefix, raw, false)?
+    let names: Vec<str> = [path.clone()]
+    if !checked(execute(repo, run, specs(["ls-files", "--unmerged"], names))?)?.is_empty() {
+        fail .Reject(500, "Resolve the merge conflict in this file before staging, unstaging or reverting its hunks.")
+    }
+    let args: Vec<str> = ["diff", "--no-color", "--full-index", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "-U3"]
+    if action == "unstage" { args.push("--cached") }
+    let diff = checked(execute(repo, run, specs(args.clone(), names))?)?
+    if diff.is_empty() && action != "unstage" && checked(execute(repo, run, specs(["ls-files", "-z"], names))?)?.is_empty() {
+        args.push("--no-index")
+        args.push("--")
+        args.push("/dev/null")
+        args.push(path.clone())
+        let result = execute(repo, run, args)?
+        if result.code != 1 { checked(result)? }
+        diff = result.out.clone()
+    }
+    let stale = "Hunk no longer applies — refresh and try again."
+    if !current_hunk(diff, patch) {
+        let target = ""
+        for line in patch.lines() {
+            if line.starts_with("@@ ") { break }
+            if line.starts_with("--- ") || line.starts_with("+++ ") {
+                let value = line[4..line.len()].clone().split("\t")[0].clone()
+                if value.starts_with("a/") || value.starts_with("b/") { target = value[2..value.len()].clone() }
+            }
+        }
+        if !target.is_empty() && target != path && target != raw { fail .Reject(500, "patch target path does not match the requested file") }
+        fail .Reject(500, stale)
+    }
+    let flags: Vec<str> = ["apply"]
+    if action != "discard" { flags.push("--cached") }
+    if action != "stage" { flags.push("--reverse") }
+    let check = flags.clone()
+    check.push("--check")
+    if execute(repo, run, check, patch)?.code != 0 { fail .Reject(500, stale) }
+    checked(execute(repo, run, flags, patch)?)?
+    ()
+}

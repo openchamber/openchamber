@@ -1,0 +1,18 @@
+namespace ocuisecret
+
+// Check a previously verified browser grant without persisting its cookie.
+pub struct PushGrant {
+    pub generation: str,
+    pub fingerprint: str,
+}
+
+pub fn pushGrant(profile: str, password: str, grant: PushGrant) -> bool
+    needs { Native, std.os.Libc } {
+    let dir = opened(profile) ?? return false
+    defer dir.close_quiet()
+    let active = readBindingLocked(dir,password) ?? return false
+    if active != grant.generation || grant.fingerprint.len() != 64 { return false }
+    let rows = logouts(dir) ?? return false
+    for row in rows { if row.fingerprint == grant.fingerprint { return false } }
+    true
+}

@@ -1,0 +1,147 @@
+namespace core
+
+priv fn squad_fact_note(c: Call, task: u64, page: u64, after: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows: Vec<u64> = []
+    for fact in squad_rows(c, c.get(page, "facts")?)? {
+        if squad_same(c, c.get(fact, "source")?, c.get(task, "key")?)? && squad_same(c, c.get(fact, "attempt")?, c.get(task, "attempts")?)? { continue }
+        let row = pool_fields(c, fact, ["id", "source"])?
+        c.set(row, "text", squad_cut(c, c.get(fact, "text")?, 240.0)?)?
+        rows.push(row)
+    }
+    if rows.is_empty() { return c.undefined() }
+    let since = squad_string(c, after)?
+    c.string("New squad facts since $since. Read full entries with squad.knowledge after:$since if needed. ${c.text(squad_json(c, core.napi.js_list(c.env, rows)?)?)?}")?
+}
+
+priv fn squad_message_note(c: Call, pool: u64, task: u64, message: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if dispatch_flag(c, message, "peer")? { return c.string(squad_peer_line(c, message)?)? }
+    let label = if squad_same(c, task, squad_manager(c, pool)?)? { "Latest squad message" } else { "Squad message" }
+    c.string("$label #${squad_read(c, message, "id")?} from ${squad_read(c, message, "from")?}. Reply only if needed. ${squad_read(c, message, "text")?}")?
+}
+
+pub fn squad_delivery(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.arg(1)
+    if !squad_truth(c, pool)? || !pool_open(c, pool)? { return c.undefined() }
+    let task = squad_by_fence(c, pool, c.arg(2))?
+    let attempt = pref_get(c, task, "attempt")?
+    if !dispatch_flag(c, attempt, "admitted")? || !dispatch_flag(c, attempt, "sessionId")? || !pool_claim_live(c, attempt)? { return c.undefined() }
+    let row = pool_fields(c, attempt, ["sessionId", "placed"])?
+    c.set(row, "agentKey", c.get(task, "key")?)?
+    c.set(row, "updates", pref_get(c, c.get(attempt, "updates")?, "length")?)?
+    if core.napi.js_is(c.env, c.arg(3), "knowledge")? {
+        let after = dispatch_default(c, c.get(attempt, "knowledgeAfter")?, c.number(0.0)?)?
+        let query = squad_obj(c, ["query", "knowledge", "after", "limit"], [c.string("")?, squad_array(c)?, after, c.number(32.0)?])?
+        let page = c.method(c.arg(0), "page", [c.get(pool, "poolId")?, query])?
+        let next = c.get(page, "after")?
+        if squad_same(c, next, after)? { return c.undefined() }
+        c.set(row, "after", next)?
+        c.set(row, "seed", next)?
+        c.set(row, "text", squad_fact_note(c, task, page, after)?)?
+        return row
+    }
+    let message = pool_pending(c, c.get(pool, "messages")?, c.get(task, "key")?)?
+    if squad_truth(c, message)? {
+        c.set(row, "messageId", c.get(message, "id")?)?
+        c.set(row, "incoming", c.boolean(dispatch_flag(c, c.get(message, "peer")?, "incoming")?))?
+        c.set(row, "seed", c.get(message, "id")?)?
+        c.set(row, "text", squad_message_note(c, pool, task, message)?)?
+        return row
+    }
+    let result = squad_wait_result(c, pool, attempt)?
+    if !squad_truth(c, result)? { return c.undefined() }
+    c.set(row, "seed", c.string("result:${squad_read(c, row, "updates")?}")?)?
+    c.set(row, "text", result)?
+    row
+}
+
+priv fn squad_waiting_message(c: Call, pool: u64, id: u64, key: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let message = pool_find(c, pref_get(c, pool, "messages")?, "id", id)?
+    if squad_truth(c, message)? && squad_includes(c, c.get(message, "pending")?, key)? { message } else { c.undefined() }
+}
+
+pub fn squad_notice_current(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.arg(0)
+    if !squad_truth(c, pool)? { return c.boolean(false) }
+    let manager = squad_manager(c, pool)?
+    let attempt = pref_get(c, manager, "attempt")?
+    c.boolean(pool_claim_live(c, attempt)? && squad_same(c, c.get(attempt, "fence")?, c.arg(1))? &&
+        squad_truth(c, squad_waiting_message(c, pool, c.get(c.arg(2), "messageId")?, c.get(manager, "key")?)?)?)
+}
+
+pub fn squad_notice_done(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.arg(0)
+    let note = c.arg(2)
+    let task = squad_by_fence(c, pool, c.arg(1))?
+    let attempt = pref_get(c, task, "attempt")?
+    if !pool_claim_live(c, attempt)? { return c.boolean(false) }
+    if !squad_unset(c, note, "after")? {
+        c.set(attempt, "knowledgeAfter", c.get(note, "after")?)?
+        return c.boolean(true)
+    }
+    if !squad_unset(c, note, "messageId")? {
+        let sent = pool_find(c, c.get(pool, "messages")?, "id", c.get(note, "messageId")?)?
+        if !squad_truth(c, sent)? { return c.boolean(false) }
+        squad_consume(c, sent, c.get(task, "key")?, c.undefined())?
+    }
+    if dispatch_flag(c, attempt, "parked")? && squad_same(c, pref_get(c, c.get(attempt, "updates")?, "length")?, c.get(note, "updates")?)? {
+        c.set(attempt, "parked", c.boolean(false))?
+        squad_clear(c, attempt, ["waitSince", "idleSince"])?
+    }
+    c.boolean(true)
+}
+
+pub fn squad_notices(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.arg(0)
+    let rows: Vec<u64> = []
+    if pool_open(c, pool)? {
+        for task in squad_items(c, pool)? {
+            let attempt = c.get(task, "attempt")?
+            if !dispatch_flag(c, attempt, "admitted")? || !pool_claim_live(c, attempt)? { continue }
+            let row = pool_fields(c, attempt, ["fence"])?
+            c.set(row, "message", c.boolean(squad_truth(c, pool_pending(c, c.get(pool, "messages")?, c.get(task, "key")?)?)? || squad_truth(c, squad_wait_result(c, pool, attempt)?)?))?
+            c.set(row, "knowledge", c.boolean(pool_number(c, attempt, "knowledgeAfter")? < pool_number(c, pool, "knowledgeNewest")?))?
+            rows.push(row)
+        }
+    }
+    core.napi.js_list(c.env, rows)?
+}
+
+priv fn squad_sent_copy(c: Call, source: u64, target: u64, message: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.get(c.get(message, "peer")?, "sourceId")?
+    for row in squad_rows(c, c.get(source, "messages")?)? {
+        let peer = c.get(row, "peer")?
+        if !squad_truth(c, peer)? || dispatch_flag(c, peer, "incoming")? || !squad_same(c, c.get(peer, "squadId")?, target)? { continue }
+        let same = if squad_truth(c, id)? { squad_same(c, c.get(row, "id")?, id)? }
+            else { squad_same(c, c.get(row, "at")?, c.get(message, "at")?)? && squad_same(c, c.get(row, "text")?, c.get(message, "text")?)? }
+        if same { return row }
+    }
+    c.undefined()
+}
+
+priv fn squad_touch_messages(c: Call, pool: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_put(c, pool, "messageRevision", pool_number(c, pool, "revision")? + 1.0)?
+}
+
+pub fn squad_redirect_pending(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let store = c.arg(1)
+    let target = c.arg(2)
+    if !squad_truth(c, target)? { return c.undefined() }
+    let receiver = squad_manager(c, target)?
+    if !squad_same(c, pref_get(c, pref_get(c, receiver, "attempt")?, "fence")?, c.arg(3))? { return c.undefined() }
+    let message = squad_waiting_message(c, target, c.arg(4), c.get(receiver, "key")?)?
+    let peer = pref_get(c, message, "peer")?
+    if !dispatch_flag(c, peer, "incoming")? { return c.undefined() }
+    let source = c.method(store, "get", [squad_port(c, "storedId", [c.get(peer, "squadId")?])?])?
+    if !squad_truth(c, source)? || !squad_same(c, c.get(source, "owner")?, c.get(target, "owner")?)? { return c.undefined() }
+    let outgoing = squad_sent_copy(c, source, squad_id(c, target)?, message)?
+    let machine = c.arg(5)
+    let receipt = squad_receipt(c, target, machine)?
+    squad_routed(c, message, receipt)?
+    squad_touch_messages(c, target)?
+    if squad_truth(c, outgoing)? {
+        squad_routed(c, outgoing, receipt)?
+        squad_touch_messages(c, source)?
+    }
+    squad_route(c, source, squad_update_ask(c, source, target, c.get(message, "text")?, machine, false)?, c.undefined())?
+    core.napi.js_list(c.env, [source, target])?
+}

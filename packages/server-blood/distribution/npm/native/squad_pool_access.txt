@@ -1,0 +1,1 @@
+squadPool.access squad_access call

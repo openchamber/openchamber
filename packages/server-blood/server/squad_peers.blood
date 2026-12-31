@@ -1,0 +1,32 @@
+namespace server
+
+priv fn squad_peer_support(config:Access,owner:str,node:str) -> oclead.Reply
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,DesktopChannel,PushDisk,std.sys.Clock } {
+    let unavailable = squad_remote_error(503,"Cannot check Squad coordinator support on $node. Update OpenChamber and reconnect.")
+    if owner != config.watch_owner || !local_team_current(config,owner) { return lead_error(403) }
+    let book = machine_book(config) ?? return unavailable
+    let id = workflow_named(book.rows,node) ?? return unavailable
+    let peer = workflow_peer(config,book,id) ?? return unavailable
+    if !machine_current(config,book) || !dispatch_allowed(config) { return unavailable }
+    let supported = std.json.decode<Vec<str>>(queue_value(peer.status,"capabilities").encode()) ?? []
+    lead_ok(.Bool(supported.contains("node.squad.coordinator.v3")))
+}
+
+// Probe outside the store lock. Every retry resolves both coordinators and
+// rechecks the claim under the lock before changing either message ledger.
+priv fn squad_peer_apply(host:SquadHost,db:std.sync.Mutex<Vec<ocorchestrator.Host>>,scope:ocsquad.Scope,action:str,input:std.json.Value)
+    -> ocsquad.Response needs { DispatchGate,LeadAux,ocorchestrator.Native,ocsquad.Files,std.sys.Fs,std.os.Libc } {
+    let checked = scope.clone()
+    for _ in 0..4 {
+        if !squad_current(host) { return squad_error(403,"Squad access denied") }
+        let result = squad_apply(host,db,checked,action,input)
+        if result.status != 428 { return result }
+        let node = result.body.as_str() ?? return squad_error(503,"Missing coordinator machine")
+        let reply = squad_ask(host,"peerSupport",host.owner,squad_fields([("node",.Str(node.clone()))]))
+        if reply.status != 200 { return squad_error(reply.status,reply.body.as_str() ?? "Machine unavailable") }
+        if reply.body == .Bool(true) { checked.peer_nodes.push(node.clone()) }
+        else if reply.body == .Bool(false) { checked.outdated_nodes.push(node.clone()) }
+        else { return squad_error(503,"Machine unavailable") }
+    }
+    squad_error(409,"The coordinator changed machines. Send your message again.")
+}

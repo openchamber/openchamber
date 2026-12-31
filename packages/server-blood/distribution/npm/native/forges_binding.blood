@@ -1,0 +1,55 @@
+namespace core
+
+pub fn fg_binding_summary(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for group in ["providers", "remotes", "auxiliary"] {
+        for item in fg_items(c, c.get(c.arg(0), group)?)? {
+            if forge_word(c, item, "readiness")? != "ready" { return c.string("needs-attention")? }
+        }
+    }
+    c.string("bound")?
+}
+
+priv fn fg_binding_invalid(c: Call) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let message = c.string("Source control binding storage is invalid")?
+    let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [message])?
+    c.set(error, "code", c.string("INVALID_SOURCE_CONTROL_BINDINGS")?)?
+    core.napi.js_throw(c.env, error)?
+}
+
+priv fn fg_binding_object(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !fg_plain(c, value)? { return false }
+    let ctor = core.napi.js_global(c.env, "Object")?
+    core.napi.js_same(c.env, c.method(ctor, "getPrototypeOf", [value])?, c.get(ctor, "prototype")?)?
+}
+
+priv fn fg_binding_stored(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for entry in fg_items(c, forge_field(c, value, "remotes")?)? {
+        for key in fg_keys(c, entry)? {
+            if key == "presentation" || key == "inherited" { fg_binding_invalid(c)? }
+        }
+    }
+    c.call(c.arg(2), c.undefined(), [value])?
+}
+
+pub fn fg_binding_parse(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.arg(0)
+    if !core.napi.js_is_true(c.env, c.arg(1))? { return fg_binding_stored(c, value)? }
+    if !fg_binding_object(c, value)? || fg_keys(c, value)?.len() != 2 ||
+        !core.napi.js_same(c.env, c.get(value, "version")?, c.number(2.0)?)? { fg_binding_invalid(c)? }
+    let repos = c.get(value, "repositories")?
+    if !fg_binding_object(c, repos)? { fg_binding_invalid(c)? }
+    for id in fg_keys(c, repos)? {
+        let record = c.get(repos, id)?
+        if id.is_empty() || !fg_binding_object(c, record)? || fg_keys(c, record)?.len() != 2 { fg_binding_invalid(c)? }
+        let revision = c.get(record, "revision")?
+        if !core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isSafeInteger", [revision])?)? ||
+            core.napi.js_f64(c.env, revision)? < 1.0 { fg_binding_invalid(c)? }
+        let stored = c.get(record, "binding")?
+        if core.napi.js_same(c.env, stored, c.null())? { continue }
+        let parsed = fg_binding_stored(c, stored)?
+        if !core.napi.js_is(c.env, c.get(parsed, "repositoryId")?, id)? ||
+            !core.napi.js_same(c.env, c.get(parsed, "revision")?, revision)? { fg_binding_invalid(c)? }
+    }
+    c.call(core.napi.js_global(c.env, "structuredClone")?, c.undefined(), [value])?
+}
+

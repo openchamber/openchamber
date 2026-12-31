@@ -1,0 +1,146 @@
+namespace core
+
+priv fn usage_day_stats(c: Call, info: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let day = c.object()?
+    for key in ["sessions", "subagents", "prompts", "steps"] { c.set(day, key, c.number(usage_positive(usage_n(c, info, key)?))?)? }
+    let rows: Vec<u64> = []
+    let costs = 0.0
+    for entry in usage_models(c, info)? {
+        let row = usage_model(c, c.get(entry, "model")?)?
+        let cost = usage_positive(usage_n(c, entry, "cost")?)
+        costs += cost
+        c.set(row, "steps", c.number(usage_positive(usage_n(c, entry, "steps")?))?)?
+        c.set(row, "tokens", usage_stats_tokens(c, c.get(entry, "tokens")?)?)?
+        c.set(row, "cost", c.number(cost)?)?
+        rows.push(row)
+    }
+    c.set(day, "models", core.napi.js_list(c.env, rows)?)?
+    let rest = c.object()?
+    let tokens = usage_stats_tokens(c, c.get(info, "tokens")?)?
+    for key in usage_fields() {
+        let sum = 0.0
+        for row in rows { sum += usage_n(c, c.get(row, "tokens")?, key)? }
+        c.set(tokens, key, c.number(std.num.max(0.0, usage_n(c, tokens, key)? - sum))?)?
+    }
+    c.set(rest, "tokens", tokens)?
+    c.set(rest, "cost", c.number(std.num.max(0.0, usage_positive(usage_n(c, info, "cost")?) - costs))?)?
+    c.set(day, "unattributed", rest)?
+    day
+}
+
+priv fn usage_dirty(c: Call, frame: u64) needs { core.napi.Napi } fails { core.napi.Thrown } { c.set(frame, "dirty", c.boolean(true))? }
+
+priv fn usage_same(c: Call, frame: u64, a: u64, b: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_truthy(c.env, c.method(frame, "equal", [a, b])?)?
+}
+
+priv fn usage_window(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let f = c.arg(0)
+    let id = c.text(c.arg(1))?
+    let state = c.get(c.get(c.get(f, "data")?, "projects")?, id)?
+    let start = usage_n(c, f, "started")?
+    let next = c.method(f, "start", [c.number(start - 3600000.0)?])?
+    let from = c.get(state, "cursor")?
+    let end = start
+    let backfill = usage_none(c, from)? || core.napi.js_f64(c.env, from)? < core.napi.js_f64(c.env, next)?
+    if backfill {
+        let until = start
+        if usage_none(c, from)? {
+            for session in usage_items(c, c.arg(2))? { until = std.num.min(until, usage_n(c, c.get(session, "time")?, "created")?) }
+        } else {
+            until = core.napi.js_f64(c.env, c.method(f, "week", [from])?)?
+        }
+        end = std.num.min(core.napi.js_f64(c.env, next)?, core.napi.js_f64(c.env, c.method(f, "start", [c.number(until)?])?)?)
+    }
+    let span = c.object()?
+    c.set(span, "from", if usage_none(c, from)? { c.undefined() } else { from })?
+    c.set(span, "to", c.number(end)?)?
+    c.set(span, "cursor", if backfill { c.number(end)? } else { next })?
+    c.set(span, "backfill", c.boolean(backfill))?
+    c.set(span, "reads", c.object()?)?
+    c.set(span, "answeredAt", c.object()?)?
+    span
+}
+
+priv fn usage_register_stats(c: Call, frame: u64, span: u64, key: str, stats: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.set(c.get(span, "reads")?, key, usage_day_stats(c, stats)?)?
+    c.set(c.get(span, "answeredAt")?, key, c.call(c.get(frame, "now")?, c.undefined(), [])?)?
+}
+
+priv fn usage_schedule(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let f = c.arg(0)
+    let span = c.arg(1)
+    let stats = c.arg(2)
+    let from = c.get(span, "from")?
+    let end = usage_n(c, span, "to")?
+    let orders: Vec<u64> = []
+    if !usage_none(c, from)? && core.napi.js_same(c.env, c.method(f, "start", [c.number(end - 1.0)?])?, from)? {
+        usage_register_stats(c, f, span, c.text(c.method(f, "date", [from])?)?, stats)?
+    } else {
+        for entry in usage_items(c, c.get(stats, "activity")?)? {
+            let date = c.get(entry, "date")?
+            let request = c.method(f, "bounds", [date])?
+            c.set(request, "to", c.number(std.num.min(end, usage_n(c, request, "to")?))?)?
+            c.set(request, "date", date)?
+            orders.push(request)
+        }
+    }
+    core.napi.js_list(c.env, orders)?
+}
+
+priv fn usage_answer(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    usage_register_stats(c, c.arg(0), c.arg(1), c.text(c.arg(2))?, c.arg(3))?
+    c.undefined()
+}
+
+priv fn usage_apply(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let f = c.arg(0)
+    let span = c.arg(1)
+    let id = c.text(c.arg(2))?
+    let data = c.get(f, "data")?
+    let state = c.get(c.get(data, "projects")?, id)?
+    let days = c.get(data, "days")?
+    let baselines = c.get(data, "baselines")?
+    let base = usage_bucket(c, baselines, id)?
+    let reads = c.get(span, "reads")?
+    let from = c.get(span, "from")?
+    let first = if usage_none(c, from)? { "" } else { c.text(c.method(f, "date", [from])?)? }
+    for key in usage_keys(c, base)? {
+        if key >= first && !core.napi.js_own(c.env, reads, key)? && usage_n(c, c.method(f, "bounds", [c.string(key)?])?, "from")? < usage_n(c, span, "to")? {
+            c.set(reads, key, c.method(f, "empty", [])?)?
+        }
+    }
+    let changed = core.napi.js_truthy(c.env, c.arg(3))?
+    for key in usage_keys(c, reads)? {
+        let read = c.get(reads, key)?
+        let prev = c.get(base, key)?
+        let kept = usage_field(c, c.get(days, key)?, id)?
+        let empty = usage_empty(c, read)?
+        if !usage_none(c, kept)? || !empty {
+            let next = read
+            if !usage_none(c, kept)? {
+                next = usage_merge(c, .Grow, kept, read, if usage_none(c, prev)? { kept } else { prev })?
+            }
+            if !usage_same(c, f, next, kept)? { changed = true }
+            c.set(usage_bucket(c, days, key)?, id, next)?
+        }
+        if (!empty || !usage_none(c, prev)?) && !usage_same(c, f, prev, read)? { changed = true }
+        c.set(base, key, read)?
+    }
+    let cursor = c.get(span, "cursor")?
+    let open = c.text(c.method(f, "date", [cursor])?)?
+    for key in usage_keys(c, base)? { if key < open { usage_delete(c, base, key)? } }
+    if usage_keys(c, base)?.is_empty() { usage_delete(c, baselines, id)? }
+    c.set(state, "cursor", cursor)?
+    if core.napi.js_truthy(c.env, c.get(span, "backfill")?)? {
+        usage_dirty(c, f)?
+    } else if changed || !core.napi.js_same(c.env, cursor, c.arg(4))? || usage_none(c, c.get(state, "read")?)? {
+        let read = c.object()?
+        c.set(read, "to", c.get(f, "started")?)?
+        c.set(read, "answeredAt", c.get(span, "answeredAt")?)?
+        c.set(state, "read", read)?
+        changed = true
+        usage_dirty(c, f)?
+    }
+    c.boolean(changed)
+}

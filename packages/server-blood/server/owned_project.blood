@@ -1,0 +1,56 @@
+namespace server
+
+@derive(std.Json)
+priv struct ProjectAttempt {
+    version: u64,
+    profile: str,
+    owner: str,
+    machine: str,
+    runtime: str,
+    project: str,
+    directory: str,
+    generation: str,
+    ticket: str,
+}
+
+priv const PROJECT_ATTEMPT: str = "native-schedule-writer-v1.json"
+
+// Called only by the supervised writer inside a live policy admission.
+// The durable record supplies identity, never the right to remove a lock.
+priv fn schedule_commit(config: Access, view: ScheduleView, base: ocprojectstore.Snapshot, candidate: ocschedule.Project,
+    effect: ocschedule.Effect) -> ocdispatch.Reply
+    needs { ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    let proof = match schedule_writer(config,view.permit.target,view.source,view.scope) {
+        .Ok(value) => value,
+        .Err(reason) => return reason,
+    }
+    ocprojectstore.commit_owned(view.source,view.scope,base,candidate,effect,proof)
+}
+
+priv fn schedule_writer(config: Access, t: ocauthority.Scope, source: ocprojectstore.Source, scope: ocschedule.Scope)
+    -> Result<ocprojectstore.LockProof,ocdispatch.Reply>
+    needs { ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    let failed: Result<ocprojectstore.LockProof,ocdispatch.Reply> = .Err(dispatch_failure(503,"Schedule writer unavailable"))
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return failed
+    defer dir.close_quiet()
+    if !valid_profile_dir(config,dir) || !ochandoff.live() || config.supervised.is_none() { return failed }
+    let original = result_raw(dir,PROJECT_ATTEMPT) ?? return failed
+    if !original.is_empty() {
+        let old = std.json.decode<ProjectAttempt>(original) ?? return failed
+        if old.version != 1 || old.profile != config.profile.path || old.directory != config.root || old.owner != t.owner ||
+            old.machine != t.machine || old.runtime != t.runtime || old.project != t.project ||
+            std.json.encode(old) != original || !ochandoff.live() { return failed }
+        let previous = ocprojectstore.LockProof { profile: old.profile.clone(), generation: old.generation.clone(),
+            ticket: old.ticket.clone(), exclusive: true }
+        let clean = ocprojectstore.recover_lock(source,scope,previous)
+        if clean.status != 200 { return .Err(clean) }
+    }
+    let record = ProjectAttempt { version: 1, profile: config.profile.path.clone(), directory: config.root.clone(),
+        owner: t.owner.clone(), machine: t.machine.clone(), runtime: t.runtime.clone(), project: t.project.clone(),
+        generation: ochandoff.generation(), ticket: std.enc.hex_str(std.sys.Random.bytes(32) ?? return failed) }
+    if record.generation.len() != 32 || !ochandoff.live() ||
+        !checkpoint(dir,config,PROJECT_ATTEMPT,original,std.json.encode(record)) || !ochandoff.live() { return failed }
+    let proof = ocprojectstore.LockProof { profile: record.profile.clone(), generation: record.generation.clone(),
+        ticket: record.ticket.clone(), exclusive: true }
+    .Ok(proof)
+}

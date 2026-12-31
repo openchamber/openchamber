@@ -1,0 +1,115 @@
+namespace core
+
+priv fn run_optional(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? == .Undefined { return c.null() }
+    value
+}
+
+priv fn run_brief(c: Call, value: u64, limit: str, snapshot: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = run_optional(c, value)?
+    if core.napi.js_type(c.env, text)? == .Null { return text }
+    if limit == "title" && spaces_num(c, text, "length")? > spaces_num(c, c.arg(2), limit)? {
+        c.set(snapshot, "complete", c.boolean(false))?
+    }
+    c.method(text, "slice", [c.number(0.0)?, c.get(c.arg(2), limit)?])?
+}
+
+priv fn run_timing(c: Call, item: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let record = c.object()?
+    c.set(record, "state", c.get(item, "state")?)?
+    for key in ["startedAt", "endedAt"] { c.set(record, key, run_optional(c, c.get(item, key)?)?)? }
+    record
+}
+
+priv fn run_children(c: Call, input: u64, key: str, snapshot: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result: Vec<u64> = []
+    let limit = spaces_num(c, c.arg(2), key)?
+    for i in 0..core.napi.js_len(c.env, input)?.to_u64() {
+        if i.to_f64() >= limit {
+            c.set(snapshot, "complete", c.boolean(false))?
+            break
+        }
+        let value = core.napi.js_at(c.env, input, i.to_u32())?
+        if key == "phases" { result.push(run_brief(c, value, "title", snapshot)?) }
+        else {
+            let agent = run_timing(c, value)?
+            c.set(agent, "index", c.number(i.to_f64())?)?
+            c.set(agent, "phase", run_brief(c, c.get(value, "phase")?, "title", snapshot)?)?
+            c.set(agent, "sessionId", run_optional(c, c.get(value, "sessionId")?)?)?
+            result.push(agent)
+        }
+    }
+    core.napi.js_list(c.env, result)?
+}
+
+pub fn guest_run_view(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let snapshot = c.arg(0)
+    let page = c.arg(1)
+    let result: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, page)?.to_u64() {
+        let input = core.napi.js_at(c.env, page, i.to_u32())?
+        let row = run_timing(c, input)?
+        for key in ["id", "attempt", "createdAt"] { c.set(row, key, c.get(input, key)?)? }
+        for key in ["name", "description"] { c.set(row, key, run_brief(c, c.get(input, key)?, key, snapshot)?)? }
+        c.set(row, "sessionId", c.get(snapshot, "sessionId")?)?
+        c.set(row, "currentPhase", run_brief(c, c.get(input, "currentPhase")?, "title", snapshot)?)?
+        c.set(row, "agentsTotal", c.get(c.get(input, "agents")?, "length")?)?
+        for key in ["phases", "agents"] { c.set(row, key, run_children(c, c.get(input, key)?, key, snapshot)?)? }
+        result.push(row)
+    }
+    c.set(snapshot, "runs", core.napi.js_list(c.env, result)?)?
+    snapshot
+}
+
+pub fn machine_limit(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let targets = c.arg(0)
+    let id = c.arg(1)
+    let state = c.method(targets, "get", [id])?
+    if core.napi.js_type(c.env, state)? == .Undefined {
+        state = c.object()?
+        c.set(state, "active", c.number(0.0)?)?
+        c.set(state, "queue", core.napi.js_list(c.env, [])?)?
+        let _ = c.method(targets, "set", [id, state])?
+    }
+    let ticket = c.arg(2)
+    c.set(ticket, "state", state)?
+    c.set(ticket, "id", id)?
+    c.set(ticket, "targets", targets)?
+    let grant = c.closure("spaces.limitGrant", ticket)?
+    c.set(ticket, "grant", grant)?
+    let abort = c.closure("spaces.limitAbort", ticket)?
+    c.set(ticket, "abort", abort)?
+    if spaces_num(c, state, "active")? < core.napi.js_f64(c.env, c.arg(3))? {
+        return c.call(grant, c.undefined(), [])?
+    }
+    let _ = c.method(c.get(state, "queue")?, "push", [grant])?
+    c.method(c.get(ticket, "signal")?, "addEventListener", [c.string("abort")?, abort, c.arg(4)])?
+}
+
+pub fn machine_limit_grant(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ticket = c.receiver()
+    let state = c.get(ticket, "state")?
+    let _ = c.method(c.get(ticket, "signal")?, "removeEventListener", [c.string("abort")?, c.get(ticket, "abort")?])?
+    c.set(state, "active", c.number(spaces_num(c, state, "active")? + 1.0)?)?
+    c.call(c.get(ticket, "resolve")?, c.undefined(), [c.closure("spaces.limitRelease", ticket)?])?
+}
+
+pub fn machine_limit_abort(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ticket = c.receiver()
+    let queue = c.get(c.get(ticket, "state")?, "queue")?
+    let index = c.method(queue, "indexOf", [c.get(ticket, "grant")?])?
+    if core.napi.js_f64(c.env, index)? >= 0.0 { let _ = c.method(queue, "splice", [index, c.number(1.0)?])? }
+    c.call(c.get(ticket, "cancel")?, c.undefined(), [])?
+}
+
+pub fn machine_limit_release(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ticket = c.receiver()
+    let state = c.get(ticket, "state")?
+    c.set(state, "active", c.number(spaces_num(c, state, "active")? - 1.0)?)?
+    let next = c.method(c.get(state, "queue")?, "shift", [])?
+    if core.napi.js_truthy(c.env, next)? { let _ = c.call(next, c.undefined(), [])? }
+    if spaces_num(c, state, "active")? == 0.0 {
+        let _ = c.method(c.get(ticket, "targets")?, "delete", [c.get(ticket, "id")?])?
+    }
+    c.undefined()
+}

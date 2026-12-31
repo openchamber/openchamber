@@ -1,0 +1,162 @@
+namespace server
+
+// These routes read the repository metadata and make their own API calls.
+// Capture the same checkout pin as binding/provider, once per operation.
+priv fn so_scope(config: Access) -> Access needs { std.sys.Fs, std.os.Libc } {
+    if config.scm_fixture { config.clone() } else { git_binding_scope(config) }
+}
+
+// WorkerHandler is shareable, Env is not. Keep this snapshot out of Access,
+// which is also passed to guest services and persisted jobs.
+priv fn so_cli_env() -> std.sys.EnvMap needs { std.sys.Env } {
+    let env = std.sys.EnvMap.empty()
+    for key in ["HOME","PATH","GH_CONFIG_DIR","GH_HOST","GH_TOKEN","GITHUB_TOKEN","GH_ENTERPRISE_TOKEN",
+        "GITHUB_ENTERPRISE_TOKEN","XDG_CONFIG_HOME","XDG_RUNTIME_DIR","DBUS_SESSION_BUS_ADDRESS","GLAB_CONFIG_DIR","GT_CONFIG_DIR"] {
+        if std.sys.Env.var(key) is .Some(value) { env = env.set(key,value) ?? return std.sys.EnvMap.empty() }
+    }
+    env
+}
+
+// Only the account selector comes from the request. The checkout selects
+// the repository, and the repository API supplies its numeric id.
+priv fn so_binding(doc: std.json.Value) -> ScmBinding {
+    ScmBinding { provider: field_text(doc,"provider"), instance: field_text(doc,"instance"),
+        directory: field_text(doc,"directory"), repositoryId: field_text(doc,"repositoryId"),
+        primaryRemote: field_text(doc,"primaryRemote"), bindingRevision: gl_id(doc,"bindingRevision"),
+        accountId: field_text(doc,"accountId"), owner: "", repo: "" }
+}
+
+priv fn so_input(req: http.Request, provider: str, root: str = "") -> Option<ScmBinding> {
+    if req.route_id == 2509 {
+        let doc = std.json.Value.parse_bytes(req.body_bytes()) ?? return .None
+        let contexts = change_field(doc,"contexts")
+        if !answer_unique(doc) || !contexts.is_array() || contexts.len() > 100 { return .None }
+        for i in 0..contexts.len() {
+            let context = contexts.at(i) ?? return .None
+            if field_text(context,"provider") == provider && field_text(context,"directory") == root {
+                return .Some(so_binding(context))
+            }
+        }
+        return .None
+    }
+    if req.method() == .Post {
+        let doc = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? return .None)
+        if !answer_unique(doc) || field_text(doc,"provider") != provider { return .None }
+        return .Some(so_binding(doc))
+    }
+    let obj = std.json.object()
+    obj.push("provider",.Str(provider.clone()))
+    let pairs = http.parse_query_pairs(std.text.from_utf8_slice(req.query()) ?? return .None) ?? return .None
+    for (name,value) in pairs {
+        if name == "bindingRevision" { obj.push("bindingRevision",std.json.Value.from_u64(gl_number(value)?)) }
+        else if name != "provider" && name != "label" { obj.push(name,.Str(value.clone())) }
+    }
+    let doc = obj.finish()
+    if !answer_unique(doc) { return .None }
+    .Some(so_binding(doc))
+}
+
+priv fn so_access(g: ScmGrant, dir: std.os.DirFd, config: Access) -> Option<ScmAccess>
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
+    let access = scm_access(dir,config,g.binding)?
+    if access.grant.credentialRevision != g.credentialRevision || access.grant.providerUserId != g.providerUserId ||
+        access.grant.binding != g.binding { return .None }
+    .Some(access)
+}
+
+priv fn so_sign(access: ScmAccess, move request: http.ClientRequest) -> Option<http.ClientRequest> {
+    let b = access.grant.binding
+    let base = access.base
+    if b.provider == "github" {
+        if request.url == "${sa_base("github","https://${b.instance}")}/graphql" && b.instance != "github.com" {
+            request.url = "https://${b.instance}/api/graphql"
+        } else if !request.url.starts_with("$base/") { return .None }
+        request = request.with_header("User-Agent","OpenChamber") ?? return .None
+    } else if !request.url.starts_with("$base/") { return .None }
+    if request.url.contains("/../") || request.url.contains("\\") { return .None }
+    try request.with_header("Authorization",access.authorization)
+}
+
+priv fn so_send(g: ScmGrant, dir: std.os.DirFd, config: Access, move request: http.ClientRequest)
+    -> Option<http.ClientResponse> needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
+    if config.scm_fixture { return try http.Client.execute(request) }
+    let access = so_access(g,dir,config)?
+    let signed = so_sign(access,move request)?
+    let reply = http.Client.execute(signed) ?? return .None
+    if so_access(g,dir,config).is_none() { return .None }
+    .Some(move reply)
+}
+
+priv fn so_local(req: http.Request, config: Access) -> bool {
+    if req.route_id == 2509 {
+        let provider = req.param(0) ?? return false
+        let b = so_input(req,provider,config.root) ?? return false
+        return b.instance.starts_with("http://127.0.0.1:") &&
+            sa_origin(provider,b.instance,config.port.to_u64(),config.upstream.to_u64()).is_some()
+    }
+    let pairs = http.parse_query_pairs(std.text.from_utf8_slice(req.query()) ?? return false) ?? return false
+    let instance = ""
+    for (name,value) in pairs {
+        if name != "instance" { continue }
+        if !instance.is_empty() || !value.starts_with("http://127.0.0.1:") { return false }
+        instance = value.clone()
+    }
+    sa_origin("gitlab",instance,config.port.to_u64(),config.upstream.to_u64()).is_some()
+}
+
+priv fn so_grant(b: ScmBinding, dir: std.os.DirFd, config: Access) -> Option<ScmGrant>
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
+    if config.scm_fixture {
+        let raw = result_raw(dir,"scm-local-account.json")?
+        if !answer_unique(std.json.Value.parse(raw) ?? return .None) { return .None }
+        return try std.json.decode<ScmGrant>(raw)
+    }
+    let access = scm_access(dir,config,b)?
+    let g = access.grant.clone()
+    let resolved = g.binding
+    if !gr_project_valid(resolved) { return .None }
+    let project = gr_project(resolved)
+    let suffix = match b.provider {
+        "gitlab" => "/api/v4/projects/${gr_encoded(project)}",
+        "gitea" | "forgejo" => "/api/v1/repos/$project",
+        "github" | "gerrit" => return .Some(g),
+        _ => return .None,
+    }
+    let req = http.ClientRequest.get("${access.base}$suffix").with_max_response_bytes(1048576)
+        .with_timeout(http.ClientTimeout { total_ms: 5000, connect_ms: 1000, headers_ms: 4000 })
+    let reply = so_send(g,dir,config,move req)?
+    if reply.status != 200 { return .None }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .None
+    let name = if b.provider == "gitlab" { "path_with_namespace" } else { "full_name" }
+    if !answer_unique(doc) || field_text(doc,name) != project || gl_id(doc,"id") == 0 { return .None }
+    g.projectId = gl_id(doc,"id")
+    .Some(g)
+}
+
+priv fn so_ledger(previous: str) -> Option<Vec<ScmRow>> {
+    if previous.is_empty() { return .Some([]) }
+    let rows = std.json.decode<Vec<ScmRow>>(previous) ?? return .None
+    if std.json.encode(rows) != previous { return .None }
+    .Some(rows)
+}
+
+// Labels are repeated query fields. Treat duplicates of authority fields as
+// ambiguous even when the two strings happen to be equal.
+priv fn so_list(req: http.Request) -> Option<Map<str,str>> {
+    let pairs = http.parse_query_pairs(std.text.from_utf8_slice(req.query()) ?? return .None) ?? return .None
+    let query = Map.new<str,str>()
+    let labels: Vec<str> = []
+    for (name,value) in pairs {
+        if name == "label" {
+            let label = value.trim()
+            if labels.len() < 20 && !label.is_empty() && gl_units(label) <= 256 && !labels.contains(label) {
+                labels.push(label)
+            }
+        } else {
+            if query.contains(name) || name == "labels" { return .None }
+            query.insert(name.clone(),value.clone())
+        }
+    }
+    if !labels.is_empty() { query.insert("labels",std.json.encode(labels)) }
+    .Some(move query)
+}

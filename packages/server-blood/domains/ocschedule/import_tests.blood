@@ -1,0 +1,26 @@
+namespace ocschedule
+
+test "import keeps a due neighbour and never reactivates a task that ran" {
+    let ctx = context()
+    ctx.machine = "machine"
+    ctx.sync_device = "dev_here"
+    let s = caller()
+    s.access.now = 1767225700000
+    let p = fixture()
+    let row = std.json.Value.parse(r#"{"id":"done","name":"Done","enabled":true,"targetSessionId":"ses_one","runsOn":"dev_here","syncEnabled":true,"execution":{"providerID":"p","modelID":"m","prompt":"hi"},"schedule":{"kind":"cron","cron":"0 9 * * *","timezone":"UTC"},"state":{"nextRunAt":1767225600000,"lastStatus":"sent","lastRunAt":1767225400000,"updatedAt":1767225400000,"createdAt":1767225400000}}"#)?
+    let near = row.clone()
+    put(mut near,"id",.Str("near"))
+    put(mut near,"name",.Str("Near"))
+    store(mut p,[near.clone(),row])
+    let edit = std.json.Value.parse(r#"{"id":"done","name":"Edited","enabled":true,"runsOn":"dev_other","execution":{"providerID":"p","modelID":"m","prompt":"changed"},"schedule":{"kind":"cron","cron":"0 9 * * *","timezone":"UTC"}}"#)?
+    for owner in ["dev_other","dev_here"] {
+        put(mut edit,"runsOn",.Str(owner.clone()))
+        assert(p.import_definition(s,ctx,"done",edit).reply.status == 200 && p.supported(ctx))
+        let rows = tasks(p)
+        assert(rows[0].encode() == near.encode())
+        assert(!yes(rows[1],"enabled") && text(rows[1],"runsOn") == owner)
+        assert(text(rows[1],"targetSessionId") == "ses_one")
+        let state = get(rows[1],"state")
+        assert(text(state,"lastStatus") == "sent" && state.get_view("nextRunAt").is_none())
+    }
+}

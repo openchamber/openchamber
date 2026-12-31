@@ -3,7 +3,7 @@ import { test } from "node:test"
 
 import { createSelector } from "./changed.mjs"
 import { recordRequests } from "./requests.mjs"
-import { matchRoute, routeTable } from "./server-routes.mjs"
+import { bloodPathsIn, matchRoute, routeTable } from "./server-routes.mjs"
 
 test("a serving file answers the /api paths it names and the ones in the constants it imports", () => {
   const sources = new Map([
@@ -79,6 +79,25 @@ const repo = (tree) => ({
   read: (file) => tree[file] ?? null,
   isFile: (file) => file in tree,
   list: (dir) => Object.keys(tree).filter((file) => file.startsWith(dir)),
+})
+
+test("Blood route edits select recorded requests across parameter renames and keep explicit owners", () => {
+  const file = "packages/server-blood/server/provider_config.blood"
+  const source = `b.add_with_plan(http.Method.Get, "/api/provider/{provider}/source", 1662, read)?
+    b.add(http.Method.Put, "/api/provider", 1660)?`
+  const zones = [{ zone: "settings", sources: [], features: [
+    { id: "read", scenarios: [] }, { id: "write", scenarios: [] },
+    { id: "listed", sources: [file], scenarios: [] }, { id: "other", scenarios: [] },
+  ] }]
+  const recorded = { "settings.read": ["GET /api/provider/:providerId/source"], "settings.write": ["PUT /api/provider"] }
+  const selector = createSelector(zones, repo({ [file]: source }), recorded)
+  assert.equal(matchRoute("/api/provider/demo/source", bloodPathsIn(source)), "/api/provider/:provider/source")
+  const [route, helper, removed, tests] = selector.explain([file, "packages/server-blood/domains/ocgit/status.c",
+    "packages/server-blood/server/deleted.blood", "packages/server-blood/server/routes_tests.blood"])
+  assert.deepEqual(route.features, ["settings.read", "settings.write", "settings.listed"])
+  assert.equal(helper.features.length, 4)
+  assert.equal(removed.features.length, 4)
+  assert.deepEqual(tests.features, [])
 })
 
 test("a changed server file selects the features that made requests to what it serves", () => {

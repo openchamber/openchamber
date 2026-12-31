@@ -133,7 +133,9 @@ describe('items as links in the composer text', () => {
 
     test('putting items back appends the links the text lacks', () => {
         expect(withMissingReferenceLinks('look https://relay.dev/p/abc', [issue, page]))
-            .toBe('look https://relay.dev/p/abc https://github.com/o/r/issues/7');
+            .toBe('look https://relay.dev/p/abc https://github.com/o/r/issues/7 ');
+        expect(withMissingReferenceLinks('look', [issue, page]))
+            .toBe('look https://github.com/o/r/issues/7 https://relay.dev/p/abc');
     });
 
     test('a page chip built before pages had their link falls back to its host and id', () => {

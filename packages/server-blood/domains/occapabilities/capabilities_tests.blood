@@ -1,0 +1,184 @@
+namespace occapabilities
+
+priv fn policy_cases() needs { std.sys.Fs, std.sys.Env, Idna } fails { std.sys.IoError } {
+    let tmp = std.r#test.TempDir.with_prefix("occap-policy")?
+    defer tmp.close_quiet()
+    check_policy(tmp.join("policy.json")?, tmp.join("directory")?)?
+}
+
+priv fn check_policy(path: str, dir: str) needs { std.sys.Fs, Idna } fails { std.sys.IoError } {
+    let env = fixture_env()
+    let absent = read_policy(path, env)
+    assert(!absent.enterpriseMode && absent.remoteMachines && absent.remoteMachineFiles)
+    assert(absent.source.is_none() && absent.permissionModes.is_none())
+    let vars = std.sys.EnvMap.empty()
+    for key in ["OPENCHAMBER_ENTERPRISE_MODE", "OPENCHAMBER_ALLOW_NETWORK_ACCESS",
+        "OPENCHAMBER_ALLOW_REMOTE_MACHINES", "OPENCHAMBER_ALLOW_REMOTE_MACHINE_FILES", "DO_NOT_TRACK"] {
+        vars = vars.set(key, " TruE ") ?? std.sys.EnvMap.empty()
+    }
+    vars = vars.set("OPENCHAMBER_RELAY_URL", "wss://private.example") ?? std.sys.EnvMap.empty()
+    vars = vars.set("OPENCHAMBER_ELECTRON_DEV", "1") ?? std.sys.EnvMap.empty()
+    let host = provide { std.sys.Env.Fixed(move vars) } { PolicyEnv.capture() }
+    let local = read_policy(path, host)
+    assert(local.source == .Some("environment") && !local.networkAccessBlocked && local.remoteMachineFiles)
+    assert(local.skipOnboarding && local.doNotTrack)
+    std.sys.write_text(path, r#"{"enterpriseMode":true,"organization":" Org ","jev":{"url":"private","apiKey":"secret"},"permissionModes":["auto","safety","auto"],"workflows":{"autoApprove":"leads"}} "#)?
+    let p = read_policy(path, host)
+    assert(p.source == .Some("policy-file") && p.organization == .Some("Org"))
+    assert(p.networkAccessBlocked && p.devicesBlocked && !p.remoteMachines && !p.remoteMachineFiles)
+    assert(p.permissionModes == .Some(["ask", "safety", "auto"]) && p.workflows.autoApprove == .Some("leads"))
+    let json = std.json.encode(p)
+    assert(!json.contains("secret") && !json.contains("private") && !json.contains("jev"))
+    std.sys.write_text(path, r#"{"permissionModes":["safety"],"remoteMachines":false,"remoteMachineFiles":true}"#)?
+    let limits = read_policy(path, env)
+    assert(!limits.enterpriseMode && !limits.remoteMachineFiles && limits.permissionModes == .Some(["ask", "safety"]))
+    for raw in ["{secret", "null", r#"{"accountSyncSecrets":"secret"}"#, r#"{"jev":{"apiKey":"secret"}}"#,
+        r#"{"permissionModes":["safety"],"permissionDefaultMode":"auto"}"#, r#"{"permissionModes":[]}"#,
+        r#"{"allowedExtensions":[" "]}"#, r#"{"workflows":{"autoApprove":"secret"}}"#] {
+        std.sys.write_text(path, raw)?
+        let bad = read_policy(path, host)
+        assert(bad.enterpriseMode && bad.policyError.is_some() && bad.devicesBlocked && !bad.remoteMachines)
+        assert(bad.permissionDefaultMode == .Some("ask") && bad.permissionModes == .Some(["ask"]))
+        assert(!bad.workflows.enabled && bad.workflows.webhooksReadOnly && bad.workflows.autoApprove == .Some("never"))
+        assert(!std.json.encode(bad).contains("secret"))
+    }
+    std.sys.Fs.make_dir_all(dir)?
+    assert(read_policy(dir, host).policyError.is_some())
+    assert(!read_policy(std.path.join(path, "missing"), env).enterpriseMode)
+}
+
+test "host flags cannot weaken a managed or broken policy, even after replacement" {
+    provide { std.sys.Host, Idna } { assert((try policy_cases()).is_ok()) }
+}
+
+priv fn classifier_cases() needs { std.sys.Fs, std.sys.Env, Idna } fails { std.sys.IoError } {
+    let tmp = std.r#test.TempDir.with_prefix("occap-classifier")?
+    defer tmp.close_quiet()
+    check_classifier(tmp.join("policy.json")?)?
+}
+
+priv fn check_classifier(path: str) needs { std.sys.Fs, Idna } fails { std.sys.IoError } {
+    let env = fixture_env()
+    let local = ClassifierPin { url: "https://env.example", key: "env-key" }
+    assert(classifier_policy(path, env, ClassifierPin {}).pin.is_none())
+    let open = classifier_policy(path, env, local)
+    assert(!open.enterprise && open.pin is .Some(p) && p.url == "https://env.example" && p.key == "env-key")
+    std.sys.write_text(path, r#"{"enterpriseMode":true}"#)?
+    let governed = classifier_policy(path, env, local)
+    assert(governed.enterprise && governed.pin.is_none())
+    std.sys.write_text(path, r#"{"enterpriseMode":true,"jev":{"url":" https://org.example ","apiKey":"k","format":"decisions"}}"#)?
+    let pinned = classifier_policy(path, env, local)
+    assert(pinned.enterprise && pinned.pin is .Some(p) && p.url == "https://org.example" && p.format == "decisions" && p.model.is_empty())
+    for raw in ["{", r#"{"jev":{"apiKey":"k"}}"#, r#"{"jev":{"url":7}}"#] {
+        std.sys.write_text(path, raw)?
+        let broken = classifier_policy(path, env, local)
+        assert(broken.enterprise && broken.pin.is_none())
+    }
+}
+
+test "a broken or governing policy never falls back to the environment's classifier" {
+    provide { std.sys.Host, Idna } { assert((try classifier_cases()).is_ok()) }
+}
+
+test "relay needs a WebSocket URL with a valid authority" {
+    provide { Idna } { relay_cases() }
+}
+
+priv fn relay_cases() needs { Idna } {
+    for s in ["WSS://relay.example:443/a", "ws://localhost", "ws://[::1]:8080", "wss://127.0.0.1"] {
+        assert(relay_valid(s))
+    }
+    for s in ["https://relay.example", "wss://", "ws://[::xyz]", "ws://a b", "ws://a:65536", "ws://999.1.1.1"] {
+        assert(!relay_valid(s))
+    }
+}
+
+priv fn environment_cases() needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, EnvironmentError } {
+    let tmp = std.r#test.TempDir.with_prefix("occap-env")?
+    defer tmp.close_quiet()
+    check_environment(tmp.join("data")?, tmp.join("other")?)?
+}
+
+priv fn check_environment(dir: str, bad_dir: str) needs { std.sys.Fs } fails { std.sys.IoError, EnvironmentError } {
+    std.sys.Fs.make_dir_all(dir)?
+    let file = std.path.join(dir, "environment.json")
+    assert(std.json.encode(environment(dir)?) == r#"{"names":[],"secrets":[]}"#)
+    std.sys.write_text(file, r#"{"version":1,"user":{"variables":{"z":"hidden","A":"private"},"secrets":{"TOKEN":"hidden"}},"projects":{"p":{"command":"private","secrets":{"OTHER":"hidden"}}}}"#)?
+    assert(std.json.encode(environment(dir)?) == r#"{"names":["A","z"],"secrets":["TOKEN"]}"#)
+    let own = project_environment(dir, "p")?
+    assert(own.names.is_empty() && own.secrets == ["OTHER"] && own.command == .Some("private") && own.agents)
+    std.sys.write_text(file, r#"{"version":1,"projects":{"p":{"variables":{"b":"1","A":"2"},"command":" run ","agents":false}}}"#)?
+    let quiet = project_environment(dir, "p")?
+    assert(quiet.names == ["A", "b"] && quiet.command == .Some("run") && !quiet.agents)
+    let unknown = project_environment(dir, "q")?
+    assert(unknown.names.is_empty() && unknown.command.is_none() && unknown.agents)
+    std.sys.write_text(file, "{private")?
+    let broken: Result<Environment, EnvironmentError> = try environment(dir)
+    assert(broken.err() == .Some(.InvalidJson))
+    for s in [r#"{"version":2}"#, r#"{"version":1,"user":{"secrets":{"1TOKEN":"hidden"}}}"#,
+        r#"{"version":1,"projects":{"x":{"agents":true}}}"#, r#"{"version":1,"user":{"variables":null}}"#,
+        r#"{"version":1,"user":{"variables":{"A":"ok","A":false}}}"#, r#"{"version":1,"user":{},"user":null}"#] {
+        std.sys.write_text(file, s)?
+        let invalid: Result<Environment, EnvironmentError> = try environment(dir)
+        assert(invalid.err() == .Some(.InvalidShape))
+    }
+    std.sys.Fs.make_dir_all(std.path.join(bad_dir, "environment.json"))?
+    let bad: Result<Environment, EnvironmentError> = try environment(bad_dir)
+    assert(bad.err() == .Some(.Unreadable))
+}
+
+test "only sorted user names leave the profile and corruption is never an empty success" {
+    provide { std.sys.Host } {
+        let result: Option<()> = try environment_cases()
+        assert(result.is_some())
+    }
+}
+
+test "the upstream probe can move rewind from pending to supported or unavailable" {
+    let info = Server { version: " 1.2.3 ", runtime: "web", started_at: "2026-01-02T03:04:05.000Z",
+        server_id: "", capabilities: ["api.health.v1"], rewind: .Pending }
+    let raw = version(info)
+    assert(!raw.contains("serverId") && raw.contains(r#""pendingCapabilities":["api.session-revert-conversation-only.v1"]"#))
+    info.server_id = "  machine  "
+    info.rewind = .Supported
+    let supported = version(info)
+    assert(supported.contains(r#""serverId":"machine""#) && supported.contains(r#""pendingCapabilities":[]"#))
+    assert(supported.contains(r#""capabilities":["api.health.v1","api.session-revert-conversation-only.v1"]"#))
+    info.rewind = .Unsupported
+    assert(!version(info).contains("revert"))
+}
+
+priv fn relay_policy_cases() needs { std.sys.Fs, std.sys.Env, Idna } fails { std.sys.IoError } {
+    let tmp = std.r#test.TempDir.with_prefix("occap-relay")?
+    defer tmp.close_quiet()
+    check_relay(tmp.join("policy.json")?)?
+}
+
+priv fn check_relay(path: str) needs { std.sys.Fs, Idna } fails { std.sys.IoError } {
+    let env = fixture_env()
+    let local = "wss://env.example/ws"
+    let open = relay_policy(path, env, local)
+    assert(!open.enterprise && open.url == .Some(local.clone()))
+    assert(relay_policy(path, env, "https://env.example").url.is_none())
+    let cases: Vec<(str, Option<str>)> = [
+        (r#"{"enterpriseMode":true}"#, .None),
+        (r#"{"enterpriseMode":true,"relayUrl":" wss://org.example/ws "}"#, .Some("wss://org.example/ws")),
+        (r#"{"enterpriseMode":true,"relayUrl":"https://org.example"}"#, .None),
+        ("{", .None),
+        (r#"{"relayUrl":7}"#, .None),
+    ]
+    for (raw, url) in cases {
+        std.sys.write_text(path, raw)?
+        let found = relay_policy(path, env, local)
+        assert(found.enterprise && found.url == url)
+    }
+    // Without the mode the file still wins, and a blank address counts as unset.
+    std.sys.write_text(path, r#"{"relayUrl":"ftp://org.example"}"#)?
+    assert(relay_policy(path, env, local).url.is_none())
+    std.sys.write_text(path, r#"{"relayUrl":" "}"#)?
+    assert(relay_policy(path, env, local).url == .Some(local))
+}
+
+test "a broken or governing policy never falls back to the environment's relay" {
+    provide { std.sys.Host, Idna } { assert((try relay_policy_cases()).is_ok()) }
+}

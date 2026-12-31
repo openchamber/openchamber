@@ -1,0 +1,24 @@
+namespace core
+
+pub fn loops_valid(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = c.arg(0)
+    if !core.napi.js_same(c.env, name, c.method(name, "normalize", [c.string("NFC")?])?)? { return c.boolean(false) }
+    let value = c.text(name)?
+    c.boolean(!value.starts_with(".") && origin_test(c, value, r"^[^/\\:\x00-\x1f]+\.md$")?)
+}
+
+pub fn loops_compare(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = c.arg(0)
+    if core.napi.js_truthy(c.env, data)? && other_length(c, data)?.to_f64() > core.napi.js_f64(c.env, c.arg(1))? {
+        return c.string("unavailable")?
+    }
+    if !core.napi.js_truthy(c.env, c.call(c.arg(2), c.undefined(), [data])?)? { return c.string("changed")? }
+    c.null()
+}
+
+pub fn loops_marker(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, c.arg(0))? { return c.boolean(false) }
+    if !core.napi.js_truthy(c.env, c.method(c.arg(0), "isFile", [])?)? { return c.boolean(true) }
+    let content = c.call(c.arg(1), c.undefined(), [c.arg(2), c.string("utf8")?])?
+    c.boolean(!core.napi.js_is(c.env, content, "approved")?)
+}

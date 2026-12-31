@@ -1,5 +1,5 @@
 import os from 'node:os';
-import { mergePathValues, pathLooksUserConfigured } from '@openchamber/web/server/lib/opencode/path-utils.js';
+import { mergePathValues, pathLooksUserConfigured } from '../host-shared/lib/opencode/path-utils.js';
 
 export const applyLoginShellEnvironment = (env, shellEnv, { platform = process.platform, homeDir = os.homedir() } = {}) => {
   if (!shellEnv) return;

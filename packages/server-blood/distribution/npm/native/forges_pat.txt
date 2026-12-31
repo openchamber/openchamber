@@ -1,0 +1,8 @@
+forges.patConfig fgp_config call
+forges.patAccount fgp_account call
+forges.patStatus fgp_status call
+forges.patSession fgp_session call
+forges.patEvent fgp_event call
+forges.patCheck fgp_check call
+forges.patCapability fgp_capability call
+forges.patCredential fgp_credential call

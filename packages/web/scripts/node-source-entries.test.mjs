@@ -39,7 +39,7 @@ let env;
 
 beforeAll(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-node-source-entries-'));
-  for (const relative of ['packages/web/server', 'packages/web/bin', 'packages/web/scripts', 'scripts']) {
+  for (const relative of ['packages/web/server', 'packages/host-shared/lib', 'packages/web/bin', 'packages/web/scripts', 'scripts']) {
     fs.cpSync(path.join(repo, relative), path.join(root, relative), { recursive: true });
   }
   for (const relative of ['package.json', 'packages/web/package.json']) {
@@ -47,6 +47,7 @@ beforeAll(() => {
   }
   fs.symlinkSync(path.join(repo, 'node_modules'), path.join(root, 'node_modules'), 'junction');
   fs.symlinkSync(path.join(repo, 'packages/web/node_modules'), path.join(root, 'packages/web/node_modules'), 'junction');
+  fs.symlinkSync(path.join(repo, 'packages/host-shared/node_modules'), path.join(root, 'packages/host-shared/node_modules'), 'junction');
   const sentinel = path.join(root, 'packages/web/server/node-entry-sentinel.ts');
   fs.writeFileSync(sentinel, 'const loaded: boolean = true; if (loaded) process.stderr.write("typescript-entry-loaded\\n");');
   for (const dependency of new Set([...entries.map(([, dependency]) => dependency), ...preloadedEntries, ...fixtures])) {

@@ -1,0 +1,6 @@
+trackers.instance tk_normalize call
+trackers.current tk_current_account call
+trackers.onSite tk_account_on_site call
+trackers.site tk_site call
+trackers.origins tk_origins call
+trackers.link tk_link call

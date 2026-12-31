@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -11,7 +11,8 @@ mock.module('@/hooks/useEffectiveDirectory', () => ({
 import { ChatSurfaceProvider } from '@/components/chat/ChatSurfaceContext';
 import { I18nProvider } from '@/lib/i18n';
 import { useI18nStore } from '@/lib/i18n/store';
-import type { CodemodeNotice, PageAnswerNotice, PullRequestNotice } from '@/lib/opencode/session-notices';
+import * as runtimeAuth from '@/lib/runtime-auth';
+import type { CodemodeNotice, PageAnswerNotice, PullRequestNotice, VideoNotice } from '@/lib/opencode/session-notices';
 import { SessionNoticeBlock } from './SessionNoticeBlock';
 
 const url = 'https://github.com/acme/app/pull/7';
@@ -161,14 +162,15 @@ describe('SessionNoticeBlock: the answer to a page shown with answerLater', () =
   });
 });
 
-describe('SessionNoticeBlock: a background Code Mode script result', () => {
-  const globalNames = ['window', 'document', 'HTMLElement', 'Element', 'Node', 'IS_REACT_ACT_ENVIRONMENT'];
+describe('SessionNoticeBlock: background results', () => {
+  const globalNames = ['window', 'document', 'HTMLElement', 'Element', 'Node', 'CustomEvent', 'ResizeObserver', 'requestAnimationFrame', 'cancelAnimationFrame',
+    'NodeList', 'SVGElement', 'getComputedStyle', 'IS_REACT_ACT_ENVIRONMENT'];
   let windowInstance: Window;
   let globalDescriptors: Map<string, PropertyDescriptor | undefined>;
   let host: HTMLDivElement;
   let root: Root;
 
-  const render = async (notice: CodemodeNotice) => {
+  const render = async (notice: CodemodeNotice | VideoNotice) => {
     await act(async () => root.render(
       <I18nProvider>
         <SessionNoticeBlock notice={notice} blockId="notice:cm_1" />
@@ -182,6 +184,13 @@ describe('SessionNoticeBlock: a background Code Mode script result', () => {
     Object.assign(globalThis, {
       window: windowInstance,
       document: windowInstance.document,
+      CustomEvent: windowInstance.CustomEvent,
+      NodeList: windowInstance.NodeList,
+      SVGElement: windowInstance.SVGElement,
+      getComputedStyle: windowInstance.getComputedStyle.bind(windowInstance),
+      ResizeObserver: windowInstance.ResizeObserver,
+      requestAnimationFrame: windowInstance.requestAnimationFrame.bind(windowInstance),
+      cancelAnimationFrame: windowInstance.cancelAnimationFrame.bind(windowInstance),
       HTMLElement: windowInstance.HTMLElement,
       Element: windowInstance.Element,
       Node: windowInstance.Node,
@@ -205,6 +214,26 @@ describe('SessionNoticeBlock: a background Code Mode script result', () => {
   });
 
   const rawEnvelope = '<background-result kind="codemode" id="cm_1" state="completed">\n{"exitCode":0,"output":"a\\nb"}\n</background-result>';
+
+  test('completed video results start folded, while errors and cancellations never mount a player', async () => {
+    const clip = { kind: 'video' as const, jobID: 'video_1', sessionID: 'ses_1', messageID: 'msg_1', text: 'result', path: '/project/clip.mp4' };
+    await render({ ...clip, state: 'completed' });
+    expect(host.textContent).toContain('Video ready');
+    expect(host.textContent).toContain('clip.mp4');
+    expect(host.querySelector('video')).toBeNull();
+    const auth = spyOn(runtimeAuth, 'refreshRuntimeUrlAuthToken').mockResolvedValue('');
+    try {
+      await act(async () => host.querySelector<HTMLElement>('[aria-expanded="false"]')?.click());
+      expect(host.querySelector('video')?.hasAttribute('controls')).toBe(true);
+      expect(host.querySelector('video')?.getAttribute('src')).toContain('clip.mp4');
+    } finally {
+      auth.mockRestore();
+    }
+    for (const state of ['error', 'cancelled'] as const) {
+      await render({ ...clip, state });
+      expect(host.querySelector('video')).toBeNull();
+    }
+  });
 
   test('renders completed, non-zero exit, failed, stopped, and empty script notices with clear status', async () => {
     await render({ kind: 'codemode', jobID: 'cm_1', state: 'completed', exitCode: 0, output: '```text\nline 1\nline 2\n```', text: rawEnvelope });

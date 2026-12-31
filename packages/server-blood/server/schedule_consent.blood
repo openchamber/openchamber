@@ -1,0 +1,153 @@
+namespace server
+
+// Turning a task on at this computer is the owner's permission to run that task
+// here. Nothing else is: not signing in, Sync, a window's credential, `enabled`
+// in the project file or an import. The record binds the exact name, chat,
+// prompt, model and time, so nothing changed elsewhere runs until it is turned
+// on again. The name counts because the model reads it.
+priv const CONSENTS: str = "schedule-consent-v1.json"
+
+@derive(std.Json, Eq)
+priv struct ScheduleConsent {
+    project: str,
+    task: str,
+    account: str,
+    device: str,
+    machine: str,
+    content: str,
+    time: str,
+    at: u64,
+}
+
+@derive(std.Json)
+priv struct ConsentFile {
+    version: u64,
+    tasks: Vec<ScheduleConsent>,
+}
+
+priv fn consent_content(root:str, task:std.json.Value) -> str {
+    let parts: Vec<str> = [root.clone(),field_text(task,"id"),field_text(task,"name"),field_text(task,"targetSessionId"),
+        field_text(task,"runsOn"),queue_value(task,"execution").encode()]
+    std.enc.hex_32(std.crypto.sha256(std.json.encode(parts)))
+}
+
+priv fn consent_for(root:str, target:ocauthority.Scope, device:str, task:std.json.Value, at:u64) -> ScheduleConsent {
+    ScheduleConsent { project:target.project.clone(),task:field_text(task,"id"),account:target.owner.clone(),
+        device:device.clone(),machine:target.machine.clone(),content:consent_content(root,task),
+        time:std.enc.hex_32(std.crypto.sha256(queue_value(task,"schedule").encode())),at }
+}
+
+// A file that cannot be read permits nothing.
+priv fn consent_decode(raw:str) -> Vec<ScheduleConsent> {
+    let file = std.json.decode<ConsentFile>(raw) ?? return []
+    if file.version != 1 { return [] }
+    file.tasks.clone()
+}
+
+priv fn consent_raw(config:Access) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) { return .None }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+    defer dir.close_quiet()
+    result_raw(dir,CONSENTS)
+}
+
+priv fn consent_rows(config:Access) -> Vec<ScheduleConsent> needs { std.sys.Fs, std.os.Libc } {
+    consent_decode(consent_raw(config) ?? return [])
+}
+
+priv fn consent_replace(raw:str, project:str, task:str, next:Option<ScheduleConsent>) -> str {
+    let rows: Vec<ScheduleConsent> = []
+    let changed = next.is_some()
+    for row in consent_decode(raw) {
+        if row.project == project && row.task == task { changed = true } else { rows.push(row.clone()) }
+    }
+    if !changed { return raw.clone() }
+    if next is .Some(row) { rows.push(row.clone()) }
+    std.json.encode(ConsentFile { version:1,tasks:rows })
+}
+
+priv fn consent_write(config:Access, original:str, next:str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if original == next { return true }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    checkpoint(dir,config,CONSENTS,original,if next.is_empty() { std.json.encode(ConsentFile { version:1,tasks:[] }) } else { next })
+}
+
+// `claimed` is for a run that already left at a permitted time. A new time in
+// the file does not hold it back, or the task could be neither sent nor edited.
+priv fn consent_allows(rows:Vec<ScheduleConsent>, root:str, target:ocauthority.Scope, device:str, task:std.json.Value,
+    claimed:bool = false) -> bool {
+    if device.is_empty() || field_text(task,"runsOn") != device { return false }
+    for row in rows {
+        let expected = consent_for(root,target,device,task,row.at)
+        if claimed { expected.time = row.time.clone() }
+        if row == expected { return true }
+    }
+    false
+}
+
+// Only a task the owner allowed may wake the timer.
+priv fn consent_alarms(config:Access, target:ocauthority.Scope, device:str, project:ocschedule.Project,
+    alarms:Vec<ocschedule.Alarm>) -> Vec<ocschedule.Alarm> needs { std.sys.Fs, std.os.Libc } {
+    let kept: Vec<ocschedule.Alarm> = []
+    if alarms.is_empty() { return kept }
+    let rows = consent_rows(config)
+    let tasks = project.config.get("scheduledTasks") ?? return kept
+    for alarm in alarms {
+        for i in 0..tasks.len() {
+            let task = tasks.at(i) ?? continue
+            if field_text(task,"id") == alarm.key.id && consent_allows(rows,config.root,target,device,task) { kept.push(alarm.clone()) }
+        }
+    }
+    kept
+}
+
+// Whether an allowed task is on here or still has a run to end. None while the
+// project cannot be read.
+priv fn consent_wanted(config:Access) -> Option<bool>
+    needs { ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let rows = consent_rows(config)
+    if rows.is_empty() { return .Some(false) }
+    let (target,source,scope) = schedule_here(config)?
+    let .Ok(base) = ocprojectstore.load(source,scope) else { return .None }
+    if !base.has_revision() { return .None }
+    let tasks = base.project.config.get("scheduledTasks") ?? return .Some(false)
+    let claims = queue_value(base.project.config,"nativeScheduleClaims")
+    for i in 0..tasks.len() {
+        let task = tasks.at(i) ?? continue
+        let claimed = claims.get_view(field_text(task,"id")).is_some()
+        if (claimed || queue_flag(task,"enabled")) &&
+            consent_allows(rows,config.root,target,source.sync_device,task,claimed) { return .Some(true) }
+    }
+    .Some(false)
+}
+
+test "permission covers one exact task of this device and ends when it is withdrawn" {
+    let task = std.json.Value.parse(r#"{"id":"one","name":"One","enabled":true,"targetSessionId":"ses_one","runsOn":"dev_here","execution":{"providerID":"fixture","modelID":"example","prompt":"Inert"},"schedule":{"kind":"cron","cron":"0 9 * * *","timezone":"UTC"}}"#)?
+    let target = ocauthority.Scope { owner:"person",machine:"machine",device:"dev_here",runtime:"runtime",space:"",
+        project:"project",directory:"/root",session:"ses_one",model:"fixture/example",action:"schedule.run" }
+    let raw = consent_replace("","project","one",.Some(consent_for("/root",target,"dev_here",task,5)))
+    let rows = consent_decode(raw)
+    assert consent_allows(rows,"/root",target,"dev_here",task)
+    // Its status is not part of the permission. Its name is: the model gets it.
+    assert consent_allows(rows,"/root",target,"dev_here",std.json.Value.parse(task.encode().replace("true","false"))?)
+    // A run that already waits is sent after a new time, and after nothing else.
+    let later = std.json.Value.parse(task.encode().replace("0 9","1 9"))?
+    assert !consent_allows(rows,"/root",target,"dev_here",later) && consent_allows(rows,"/root",target,"dev_here",later,true)
+    for (from,to) in [("\"One\"","\"Two\""),("ses_one","ses_two"),("Inert","Other"),("example","bigger")] {
+        assert !consent_allows(rows,"/root",target,"dev_here",std.json.Value.parse(task.encode().replace(from,to))?,true)
+    }
+    for (from,to) in [("\"One\"","\"Two\""),("\"one\"","\"two\""),("ses_one","ses_two"),("dev_here","dev_other"),("Inert","Other"),("0 9","1 9"),("example","bigger")] {
+        assert !consent_allows(rows,"/root",target,"dev_here",std.json.Value.parse(task.encode().replace(from,to))?)
+    }
+    assert !consent_allows(rows,"/other",target,"dev_here",task) && !consent_allows(rows,"/root",target,"dev_other",task)
+    assert !consent_allows(rows,"/root",target,"",task)
+    for field in ["owner","machine","project"] {
+        let other = target.clone()
+        if field == "owner" { other.owner = "x" } else if field == "machine" { other.machine = "x" } else { other.project = "x" }
+        assert !consent_allows(rows,"/root",other,"dev_here",task)
+    }
+    assert consent_replace(raw,"project","near",.None) == raw && consent_replace("","project","one",.None).is_empty()
+    assert consent_decode(consent_replace(raw,"project","one",.None)).is_empty()
+    assert consent_decode("{").is_empty() && consent_decode(raw.replace("\"version\":1","\"version\":2")).is_empty()
+}

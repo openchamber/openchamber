@@ -1,0 +1,144 @@
+namespace ocproxy
+
+pub struct HistoryTurn {
+    pub user: str,
+    /// `user` without text the app added on its own, such as hidden instructions.
+    pub shown: str = "",
+    pub assistant: str = "",
+}
+
+pub struct Snapshot {
+    pub turns: Vec<HistoryTurn>,
+    pub provider: str,
+    pub model: str,
+    pub completed: u64,
+}
+
+pub enum HistoryStep { Next(str), Done, Empty }
+
+priv struct Entry {
+    priv kind: str,
+    priv body: str = "",
+    priv injected: bool = false,
+    priv provider: str = "",
+    priv model: str = "",
+    priv completed: u64 = 0,
+}
+
+/// One descending read of one session. Never reuse across sends.
+pub struct History {
+    priv pages: u64 = 0,
+    priv users: u64 = 0,
+    priv ids: Set<str>,
+    priv cursors: Set<str>,
+    priv entries: Vec<Entry> = [],
+    priv ready: bool = false,
+    priv closed: bool = false,
+}
+
+pub fn History.new() -> History {
+    History { ids: Set.new(), cursors: Set.new() }
+}
+
+priv fn background(meta: std.json.Value) -> bool {
+    let source = text(meta, "source")
+    let key = if source == "shell" { "shellID" } else if source == "subagent" { "childID" }
+        else if source == "codemode" || source == "generate_image" || source == "generate_video" { "jobID" }
+        else { return false }
+    let .Some(value) = meta.get_view(key) else { return false }
+    value.is_str()
+}
+
+priv fn entry(msg: std.json.Value) -> Option<Entry> {
+    let kind = text(msg, "type")
+    if kind == "assistant" {
+        let parts: Vec<str> = []
+        if msg.get_view("content") is .Some(content) && content.is_array() {
+            for i in 0..content.len() {
+                let part = content.at_view(i)?
+                if text(part, "type") == "text" && part.get_view("text") is .Some(value) && value.is_str() {
+                    parts.push(text(part, "text"))
+                }
+            }
+        }
+        let body = excerpt(std.text.join(parts, "\n\n").trim(), 16000)
+        let model = msg.get("model") ?? .Null
+        let time = msg.get("time") ?? .Null
+        let complete = text(msg, "finish") == "stop" && (msg.get("error") ?? .Null).is_null()
+        let completed = if complete { (time.get("completed") ?? .Null).as_u64() ?? 0 } else { 0 }
+        return .Some(Entry { kind, body, provider: text(model, "providerID"), model: text(model, "id"), completed })
+    }
+    if kind == "user" || kind == "synthetic" {
+        let meta = msg.get("metadata") ?? .Null
+        let content = attached_text(msg, meta)?
+        let body = if kind == "synthetic" && background(meta) { "" }
+            else { excerpt(content.trim(), if kind == "user" { 8000 } else { 16000 }) }
+        // An attachment the user added says so in its metadata.
+        let injected = kind == "synthetic" && text(meta.get("openchamberContext") ?? .Null, "kind").is_empty() &&
+            (meta.get("opencodeComment") ?? .Null).is_null()
+        return .Some(Entry { kind, body, injected })
+    }
+    .Some(Entry { kind })
+}
+
+pub fn History.page(mut h: History, raw: str) -> HistoryStep {
+    if h.closed { return .Empty }
+    h.closed = true
+    let doc = std.json.Value.parse(raw) ?? return .Empty
+    let .Some(data) = doc.get_view("data") else { return .Empty }
+    if !data.is_array() || data.len() > 50 { return .Empty }
+    h.pages += 1
+    for i in 0..data.len() {
+        let .Some(msg) = data.at_view(i) else { return .Empty }
+        let id = text(msg, "id")
+        if id.is_empty() || !h.ids.insert(id) { continue }
+        let kind = text(msg, "type")
+        if kind == "agent-switched" || kind == "model-switched" || kind == "location-switched" ||
+            (kind == "idle" && text(msg, "outcome") == "succeeded") { continue }
+        let .Some(item) = entry(msg) else { return .Empty }
+        if h.entries.is_empty() && (item.completed == 0 || item.body.is_empty()) { return .Empty }
+        if kind == "user" { h.users += 1 }
+        h.entries.push(move item)
+    }
+    let next = text(doc.get("cursor") ?? .Null, "next")
+    if h.users < 3 && h.pages < 8 && !next.is_empty() {
+        if !h.cursors.insert(next.clone()) { return .Empty }
+        h.closed = false
+        return .Next(encode_directory(next, true))
+    }
+    if h.users == 0 { return .Empty }
+    h.ready = true
+    .Done
+}
+
+priv fn authored(parts: Vec<str>) -> str {
+    if parts.is_empty() { "[No text in user message]" } else { std.text.join(parts, "\n\n") }
+}
+
+pub fn History.finish(h: History) -> Option<Snapshot> {
+    if !h.ready { return .None }
+    let turns: Vec<HistoryTurn> = []
+    let attached: Vec<str> = []
+    let visible: Vec<str> = []
+    for i in 0..h.entries.len() {
+        let item = h.entries.get_view(h.entries.len() - 1 - i)?
+        if item.kind == "synthetic" {
+            if !item.body.is_empty() { attached.push(item.body.clone()) }
+            if !item.body.is_empty() && !item.injected { visible.push(item.body.clone()) }
+            continue
+        }
+        if item.kind == "user" {
+            if !item.body.is_empty() { attached.push(item.body.clone()); visible.push(item.body.clone()) }
+            turns.push(HistoryTurn { user: authored(attached), shown: authored(visible) })
+        } else if item.kind == "assistant" && !turns.is_empty() && !item.body.is_empty() {
+            let index = turns.len() - 1
+            turns[index].assistant = item.body.clone()
+        }
+        attached.clear()
+        visible.clear()
+    }
+    let last = h.entries.get_view(0)?
+    let first = if turns.len() > 3 { turns.len() - 3 } else { 0 }
+    .Some(Snapshot { turns: turns.slice(first, turns.len()), provider: last.provider.clone(),
+        model: last.model.clone(), completed: last.completed })
+}

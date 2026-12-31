@@ -1,0 +1,24 @@
+namespace ocprojectstore
+
+test "identity lookup reads only listed documents, counts duplicate projects and fails closed on a broken snapshot" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("task-owner")?
+        defer temp.close_quiet()
+        let path = std.sys.Fs.resolve(temp.path())?
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        let doc = r#"{"scheduledTasks":[{"id":"task_a"}]}"#
+        let long = "path_"
+        for _ in 0..210 { long.push("x") }
+        let ids:Vec<str> = ["path_A",long.clone(),"path_C"]
+        put(dir,filename(long),doc)?
+        put(dir,"path_unlisted.json",doc)?
+        assert(task_projects(path,ids,"missing") == .Some([]))
+        assert(task_projects(path,ids,"task_a") == .Some([long.clone()]))
+        put(dir,"path_A.json",doc)?
+        assert(task_projects(path,ids,"task_a") == .Some(["path_A",long.clone()]))
+        put(dir,"path_C.json","{")?
+        assert(task_projects(path,ids,"task_a").is_none())
+        assert(task_projects(path,["path_../x"],"task_a").is_none())
+    }
+}

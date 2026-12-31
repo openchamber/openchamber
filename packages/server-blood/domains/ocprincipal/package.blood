@@ -1,0 +1,8 @@
+Package {
+    name: "ocprincipal"
+    deps: [Dep { name: "ocdirlock", allow_ffi: true }, Dep { name: "ocpolicy", caps: [.Fs,.Random] }]
+    ffi: Ffi {
+        symbols: ["sodium_init", "crypto_hash_sha256", "sodium_memcmp"]
+        common: Link { libs: ["sodium"] }
+    }
+}

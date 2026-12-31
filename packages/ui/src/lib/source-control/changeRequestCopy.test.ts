@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { dict } from '@/lib/i18n/messages/en';
 import { changeRequestCopy, changeRequestCopyKeys } from './changeRequestCopy';
 import { githubLikeDescriptor, gitlabLikeDescriptor } from './providers/descriptor.fixture';
-import { changeRequestTermOfUrl, createRepositoryUrlMatcher } from './repositoryUrlMatcher';
+import { changeRequestReferenceOfUrl, changeRequestTermOfUrl, createRepositoryUrlMatcher } from './repositoryUrlMatcher';
 
 describe('change request copy', () => {
   test('speaks of merge requests on GitLab and leaves every other host and message alone', () => {
@@ -23,6 +23,16 @@ describe('change request copy', () => {
     expect(changeRequestTermOfUrl('https://gitlab.com/acme/app/-/merge_requests/7', urls)).toBe('mergeRequest');
     expect(changeRequestTermOfUrl('https://github.com/acme/app/pull/7', urls)).toBe('pullRequest');
     expect(changeRequestTermOfUrl('https://example.com/acme/app/7', urls)).toBe('pullRequest');
+  });
+
+  test('a reference has the sign of its provider, and the right one before the providers are known', () => {
+    const merge = 'https://gitlab.com/acme/app/-/merge_requests/7';
+    const gitlab = gitlabLikeDescriptor();
+    const own = createRepositoryUrlMatcher([{ ...gitlab, terminology: { ...gitlab.terminology, changeRequestPrefix: 'MR-' } }], []);
+    expect(changeRequestReferenceOfUrl(merge, 7, own)).toBe('MR-7');
+    const none = createRepositoryUrlMatcher([], []);
+    expect(changeRequestReferenceOfUrl(merge, 7, none)).toBe('!7');
+    expect(changeRequestReferenceOfUrl('https://github.com/acme/app/pull/7', 7, none)).toBe('#7');
   });
 
   test('speaks of changes on a review host', () => {

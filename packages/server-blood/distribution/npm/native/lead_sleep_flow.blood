@@ -1,0 +1,173 @@
+namespace core
+
+priv fn sleep_warn(c: Call, deps: u64, message: str, error: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let detail = event_field(c, error, "message")?
+    let text = if !missing_value(c, detail)? { detail } else { c.string(lead_string(c, error)?)? }
+    let _ = c.lead_invoke(deps, "warn", [c.string("[session-lead] $message")?, text])?
+}
+
+priv fn sleep_timer_fired(c: Call, frame: u64, state: u64, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_delete(c.get(state, "timers")?, id)?
+    if !sleep_current(c, frame)? { return c.undefined() }
+    let attempt = c.lead_dict(["stop", "sent"], [lead_new(c, "AbortController")?, c.boolean(false)])?
+    let attempts = c.get(state, "attempts")?
+    let running = c.lead_at(attempts, id)?
+    if !c.lead_truth(running)? { running = lead_new(c, "Set")? }
+    c.lead_add(running, attempt)?
+    c.lead_put(attempts, id, running)?
+    c.set(frame, "running", running)?
+    c.set(frame, "attempt", attempt)?
+    let job = c.call(c.closure("lead.sleep.attempt", frame)?, c.undefined(), [])?
+    let handled = c.method(job, "catch", [lead_step(c, frame, "warning")?])?
+    c.method(handled, "finally", [lead_step(c, frame, "finish")?])?
+}
+
+pub fn lead_sleep_attempt(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let deps = c.get(c.get(frame, "state")?, "deps")?
+    lead_next(c, frame, c.lead_invoke(deps, "readSettings", [])?, "settings", "settingsWarning")?
+}
+
+priv fn sleep_parse(c: Call, api: u64, key: str, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.get(api, key)?, "parse", [value])?
+}
+
+priv fn sleep_context(c: Call, frame: u64, state: u64, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.get(state, "api")?
+    let id = c.get(frame, "id")?
+    let deps = c.get(state, "deps")?
+    let latest = c.lead_at(c.get(state, "idles")?, id)?
+    let measured = c.undefined()
+    for row in folder_rows(c, sleep_parse(c, api, "context", value)?)? {
+        if lead_kind(c, row, "type", "assistant")? && c.lead_flag(row, "tokens")? { measured = c.get(row, "tokens")? }
+        let time = c.get(row, "time")?
+        let stamp = index_default(c, event_field(c, time, "completed")?, event_field(c, time, "created")?)?
+        if !missing_value(c, stamp)? && (missing_value(c, latest)? || core.napi.js_f64(c.env, stamp)? > core.napi.js_f64(c.env, latest)?) { latest = stamp }
+    }
+    if !input_has(c, frame, "attempt")? { return lead_next(c, frame, index_default(c, latest, c.undefined())?, "armed", "")? }
+    let tokens = if c.lead_truth(measured)? { core.napi.js_f64(c.env, index_total(c, measured)?)? } else { 0.0 }
+    let window = c.get(frame, "window")?
+    let threshold = c.lead_num(api, "SLEEP_COMPACTION_MIN_TOKENS")?
+    if !missing_value(c, window)? { threshold = std.num.min(threshold, core.napi.js_f64(c.env, window)? * 0.75) }
+    if tokens < threshold || !sleep_current(c, frame)? { return c.undefined() }
+    if !missing_value(c, latest)? {
+        let deadline = core.napi.js_f64(c.env, latest)? + c.lead_num(frame, "lifetime")? + 30000.0
+        if deadline > sleep_time(c, state)? {
+            sleep_schedule(c, frame, deadline)?
+            return c.undefined()
+        }
+    }
+    if c.lead_truth(lead_invoke_optional(c, deps, "isSessionWarm", [id, c.get(frame, "lifetime")?])?)? { return c.undefined() }
+    let metadata = c.lead_invoke(deps, "readSessionMetadata", [id, draft_pick(c, frame, ["directory"])?])?
+    lead_next(c, frame, metadata, "metadata", "")?
+}
+
+priv fn sleep_summary_context(c: Call, frame: u64, state: u64, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.get(state, "api")?
+    let id = c.get(frame, "id")?
+    let rows = match try sleep_parse(c, api, "compactions", value) {
+        .Ok(messages) => messages,
+        .Err(_) => {
+            let _ = core.napi.js_catch(c.env)
+            return c.null()
+        },
+    }
+    let last = c.undefined()
+    for row in folder_rows(c, rows)? {
+        if lead_kind(c, row, "type", "compaction")? && lead_kind(c, row, "status", "running")? { last = c.get(row, "id")? }
+    }
+    if !c.lead_same(last, c.get(c.get(frame, "entry")?, "inputID")?)? { return c.null() }
+    c.lead_delete(c.get(state, "pending")?, id)?
+    lead_next(c, frame, c.lead_invoke(c.get(state, "deps")?, "listChildren", [id])?, "children", "noChildren")?
+}
+
+pub fn lead_sleep_flow(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let phase = c.lead_str(c.receiver(), "phase")?
+    let frame = c.get(c.receiver(), "frame")?
+    let state = c.get(frame, "state")?
+    let api = c.get(state, "api")?
+    let deps = c.get(state, "deps")?
+    let id = c.get(frame, "id")?
+    let dir = c.get(frame, "directory")?
+    let signal = c.get(frame, "signal")?
+    let value = c.arg(0)
+    if phase == "active" { return c.boolean(c.lead_flag(sleep_parse(c, api, "active", value)?, c.text(id)?)?) }
+    if phase == "summary" { return sleep_summary_context(c, frame, state, value)? }
+    if phase == "noSummary" { return c.null() }
+    if phase == "children" || phase == "noChildren" {
+        return sleep_text(c, id, c.get(c.get(frame, "entry")?, "digest")?, if phase == "children" { value } else { c.null() })?
+    }
+    if phase == "retry" || phase == "inventory" || phase == "retryTimer" {
+        if c.lead_flag(signal, "aborted")? { return c.undefined() }
+        if phase == "retryTimer" {
+            c.set(state, "retry", c.null())?
+            return sleep_restore(c, frame)?
+        }
+        if phase == "retry" {
+            sleep_warn(c, deps, "could not list leads to resume sleep compaction:", value)?
+            let delay = c.get(frame, "delay")?
+            c.set(frame, "delay", c.number(std.num.min(60000.0, core.napi.js_f64(c.env, delay)? * 2.0))?)?
+            let timer = c.lead_invoke(deps, "setTimer", [lead_step(c, frame, "retryTimer")?, delay])?
+            c.set(state, "retry", timer)?
+            if c.lead_flag(timer, "unref")? { let _ = c.method(timer, "unref", [])? }
+        } else {
+            for row in folder_rows(c, value)? {
+                let child = sleep_frame(c, state, c.get(row, "id")?, c.get(row, "directory")?)?
+                c.set(child, "signal", signal)?
+                sleep_arm(c, child)?
+            }
+        }
+        return c.undefined()
+    }
+    let warning = match phase {
+        "clearWarning" => "could not clear what a child copied from its parent:",
+        "deleteWarning" => "could not remove a deleted lead's brief:",
+        "settingsWarning" => "could not read settings; skipping this sleep compaction:",
+        "warning" => "sleep compaction failed:",
+        _ => "",
+    }
+    if !warning.is_empty() {
+        sleep_warn(c, deps, warning, value)?
+        return c.undefined()
+    }
+    if phase == "skip" { return c.undefined() }
+    if phase == "timer" { return sleep_timer_fired(c, frame, state, id)? }
+    if phase == "finish" {
+        let running = c.get(frame, "running")?
+        c.lead_delete(running, c.get(frame, "attempt")?)?
+        if !c.lead_flag(running, "size")? { c.lead_delete(c.get(state, "attempts")?, id)? }
+        return c.undefined()
+    }
+    if phase == "settings" || phase == "arm" {
+        if phase == "arm" && !c.lead_truth(c.lead_invoke(api, "readLead", [value])?)? { return c.undefined() }
+        if phase == "settings" && (!c.lead_truth(value)? || c.lead_same(c.get(value, "leadsAutoCompact")?, c.boolean(false))?) { return c.undefined() }
+        return lead_next(c, frame, c.lead_invoke(deps, "readModel", [id, dir])?, "model", "noModel")?
+    }
+    if phase == "model" || phase == "noModel" {
+        let model = if phase == "model" { value } else { c.null() }
+        c.set(frame, "lifetime", c.number(sleep_lifetime(c, model)?)?)?
+        c.set(frame, "window", event_field(c, model, "window")?)?
+        if input_has(c, frame, "idle")? { return lead_next(c, frame, c.get(frame, "idle")?, "armed", "")? }
+        let request = sleep_request(c, frame, "/context")?
+        if input_has(c, frame, "attempt")? { return lead_next(c, frame, request, "context", "")? }
+        return c.method(lead_next(c, frame, request, "context", "")?, "catch", [lead_step(c, frame, "fallback")?])?
+    }
+    if phase == "context" { return sleep_context(c, frame, state, value)? }
+    if phase == "armed" || phase == "fallback" {
+        let idle = if phase == "fallback" || missing_value(c, value)? { sleep_time(c, state)? } else { core.napi.js_f64(c.env, value)? }
+        if sleep_current(c, frame)? && !c.lead_flag(signal, "aborted")? { sleep_schedule(c, frame, idle + c.lead_num(frame, "lifetime")? + 30000.0)? }
+        return c.undefined()
+    }
+    if phase == "metadata" {
+        let lead = c.lead_invoke(api, "readLead", [value])?
+        if !c.lead_truth(lead)? { return c.undefined() }
+        c.set(frame, "lead", lead)?
+        return lead_next(c, frame, c.method(c.get(deps, "briefs")?, "read", [id])?, "brief", "briefWarning")?
+    }
+    if phase == "brief" || phase == "briefWarning" {
+        if phase == "briefWarning" { sleep_warn(c, deps, "could not read the brief before sleeping; the model writes the summary:", value)? }
+        c.set(frame, "brief", c.boolean(phase == "brief" && !missing_value(c, value)? && c.lead_truth(c.method(value, "trim", [])?)?))?
+        return lead_next(c, frame, sleep_active(c, state, id)?, "admit", "")?
+    }
+    sleep_archive_flow(c, frame, state, phase, value)?
+}

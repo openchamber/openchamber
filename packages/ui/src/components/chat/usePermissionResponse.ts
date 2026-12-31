@@ -1,5 +1,6 @@
 import { isChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import React from 'react';
+import { ActivityDisclosure } from './composer/ui/activityDisclosure';
 import type { PermissionReply, PermissionRequest } from '@/types/permission';
 import { useChatColumnActions } from './chatColumnSession';
 import * as sessionActions from '@/sync/session-actions';
@@ -38,16 +39,18 @@ export const usePermissionResponse = (
   onResponse?: (response: PermissionReply) => void,
 ) => {
   const column: ColumnKind = useChatColumnActions().pinned ? 'pinned' : 'main';
-  const [isResponding, setIsResponding] = React.useState(false);
+  const [responding, setResponding] = React.useState<PermissionReply | null>(null);
   const [hasResponded, setHasResponded] = React.useState(false);
   const [denyReason, setDenyReason] = React.useState('');
   const actionsRef = React.useRef<HTMLDivElement>(null);
+  const disclosure = React.useContext(ActivityDisclosure);
+  const hidden = disclosure && (!disclosure.open || !disclosure.expanded);
   const respondToPermission = sessionActions.respondToPermission;
   const canSave = canSavePermission(permission.save);
 
   const respond = React.useCallback(async (response: PermissionReply) => {
     if (isChatActionUnavailable()) return;
-    setIsResponding(true);
+    setResponding(response);
     try {
       await respondToPermission(permission.sessionID, permission.id, response, undefined, response === 'reject' ? denyReason : undefined);
       setDenyReason('');
@@ -56,7 +59,7 @@ export const usePermissionResponse = (
     } catch (error) {
       console.error('[PermissionCard] Failed to respond to permission:', error);
     } finally {
-      setIsResponding(false);
+      setResponding(null);
     }
   }, [denyReason, onResponse, permission.id, permission.sessionID, respondToPermission]);
 
@@ -68,6 +71,7 @@ export const usePermissionResponse = (
     const card = { id: permission.id, sessionId: permission.sessionID, column, actionsRef };
     activePermissionCards.push(card);
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (useUIStore.getState().isOverviewOpen) return;
       if (event.target instanceof Element && event.target.matches('[data-permission-deny-reason]')) return;
       const target = columnOfEvent(event);
       let owner: typeof card | undefined;
@@ -78,10 +82,10 @@ export const usePermissionResponse = (
         if (event.target instanceof Node && entry.actionsRef.current?.contains(event.target)) focused = entry;
       }
       if (focused && owner && focused.id === owner.id && focused.sessionId === owner.sessionId) owner = focused;
-      if (owner !== card) return;
+      if (owner !== card || hidden) return;
       if (isChatActionUnavailable()) return;
       const response = permissionShortcutReply(event, canSave, useUIStore.getState().shortcutOverrides);
-      if (!response) return;
+      if (!response || document.querySelector('[data-overview-page]')) return;
       event.preventDefault();
       event.stopPropagation();
       void respondRef.current(response);
@@ -92,7 +96,7 @@ export const usePermissionResponse = (
       const index = activePermissionCards.lastIndexOf(card);
       if (index !== -1) activePermissionCards.splice(index, 1);
     };
-  }, [canSave, column, hasResponded, permission.id, permission.sessionID]);
+  }, [canSave, column, hasResponded, permission.id, permission.sessionID, hidden]);
 
-  return { isResponding, hasResponded, respond, denyReason, setDenyReason, actionsRef };
+  return { isResponding: responding !== null, responding, hasResponded, respond, denyReason, setDenyReason, actionsRef };
 };

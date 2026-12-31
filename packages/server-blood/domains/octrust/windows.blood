@@ -1,0 +1,54 @@
+namespace octrust
+
+// std.path.join, normalize, parent and relative always use POSIX rules. Windows
+// paths stay C:/dir/name, so their drive is handled apart from the rest.
+priv fn windows_drive(path: str) -> bool {
+    if path.len() < 3 || path.byte(1) != ':' || path.byte(2) != '/' { return false }
+    let c = path.byte(0)
+    (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+}
+
+// A result without a drive, a share or a stream stays recognizable, and `kind`
+// refuses it before any read.
+priv fn windows_join(base: str, child: str) -> str {
+    let path = child.replace("\\", "/")
+    if !windows_drive(path) {
+        if path.starts_with("/") || !windows_drive(base) { return path }
+        path = "$base/$path"
+    }
+    let letter = std.text.ascii_upper_str(path[0..1].clone())
+    "$letter:${std.path.normalize(path[2..path.len()].clone())}"
+}
+
+priv fn windows_parent(path: str) -> str {
+    if !windows_drive(path) { return path.clone() }
+    let up = std.path.parent(path[2..path.len()].clone()) ?? "/"
+    "${path[0..2]}$up"
+}
+
+priv fn windows_relative(base: str, path: str) -> str {
+    if !windows_drive(base) || !windows_drive(path) || base.byte(0) != path.byte(0) { return path.clone() }
+    std.path.relative(base[2..base.len()].clone(), path[2..path.len()].clone())
+}
+
+// Any spelling Windows could read as a path. Refusing a strange one later is
+// safe. Calling it a package name would leave its code out of the fingerprint.
+priv fn windows_local(spec: str) -> bool {
+    spec.starts_with("/") || spec.contains("\\") || (spec.len() > 1 && spec.byte(1) == ':')
+}
+
+priv fn accepted(path: str) -> bool {
+    if std.os.target() is .Windows { return ocdirlock.absolute(path) }
+    std.path.is_abs(path)
+}
+
+// Takes an accepted path. On Windows that is already normalized.
+priv fn normalized(path: str) -> str {
+    if std.os.target() is .Windows { return path.clone() }
+    std.path.normalize(path)
+}
+
+priv fn relative(base: str, path: str) -> str {
+    if std.os.target() is .Windows { return windows_relative(base, path) }
+    std.path.relative(base, path)
+}

@@ -1,5 +1,5 @@
 import * as path from 'path';
-import { flagIntegrateCheckouts } from '../../web/server/lib/git/integrate-checkouts.js';
+import { flagIntegrateCheckouts } from '../../host-shared/lib/git/integrate-checkouts.js';
 
 type WorktreeRow = { head: string; name: string; branch: string; path: string; integrateCheckout?: true };
 

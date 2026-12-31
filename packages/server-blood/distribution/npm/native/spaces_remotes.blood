@@ -1,0 +1,81 @@
+namespace core
+
+priv fn remote_test(c: Call, value: u64, expr: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.method(wf_pattern(c, expr, "i")?, "test", [value])?)?
+}
+
+pub fn remote_first(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let count = core.napi.js_len(c.env, rows)?.to_u64()
+    for i in 0..count {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        if core.napi.js_is(c.env, c.get(row, "name")?, "origin")? || count == 1 { return row }
+    }
+    c.undefined()
+}
+
+pub fn remote_identity(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.method(c.arg(0), "trim", [])?
+    let host = c.undefined()
+    let path = c.undefined()
+    let suffix = ""
+    if remote_test(c, value, r"^[a-z][a-z0-9+.-]*://")? {
+        let url = c.call(c.arg(1), c.undefined(), [value])?
+        if !core.napi.js_truthy(c.env, url)? { return c.null() }
+        let protocol = c.text(c.get(url, "protocol")?)?
+        if protocol == "file:" { return c.null() }
+        host = c.get(url, "hostname")?
+        path = c.get(url, "path")?
+        let port = c.text(c.get(url, "port")?)?
+        let standard = match protocol {
+            "http:" => "80",
+            "https:" => "443",
+            "ssh:" => "22",
+            "git:" => "9418",
+            _ => "",
+        }
+        if !port.is_empty() && port != standard { suffix = ":$port" }
+    } else {
+        let scp = wf_pattern(c, r"^(?:[^@/\s]+@)?([^:/\s]+):(?!//)(.+)$")?
+        let fields = c.method(scp, "exec", [value])?
+        if !core.napi.js_truthy(c.env, fields)? { return c.null() }
+        host = core.napi.js_at(c.env, fields, 1)?
+        if remote_test(c, host, r"^[a-z]$")? { return c.null() }
+        path = core.napi.js_at(c.env, fields, 2)?
+    }
+    host = c.method(host, "toLowerCase", [])?
+    let label = c.text(host)?
+    if label.is_empty() { return c.null() }
+    path = c.method(path, "replaceAll", [c.string("\\")?, c.string("/")?])?
+    let blank = c.string("")?
+    path = c.method(path, "replace", [wf_pattern(c, r"^/+|/+$", "g")?, blank])?
+    path = c.method(path, "replace", [wf_pattern(c, r"\.git$", "i")?, blank])?
+    path = c.method(path, "replace", [wf_pattern(c, r"/+$")?, blank])?
+    if !core.napi.js_truthy(c.env, path)? { return c.null() }
+    if label == "github.com" || label == "gitlab.com" || label == "bitbucket.org" || label == "codeberg.org" {
+        path = c.method(path, "toLowerCase", [])?
+    }
+    c.method(host, "concat", [c.string("$suffix/")?, path])?
+}
+
+pub fn remote_satellite(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.method(c.arg(0), "trim", [])?
+    if spaces_num(c, value, "length")? > 2000.0 || remote_test(c, value, r"[\s\x00-\x1f\x7f]")? { return c.null() }
+    let network = wf_pattern(c, r"^(https?|ssh)://(?:([a-z0-9_][a-z0-9_.-]*)@)?(\[[a-f0-9:.]+\]|[a-z0-9][a-z0-9.-]*)(?::[0-9]+)?/[^?#\\]+$", "i")?
+    let parsed = c.method(network, "exec", [value])?
+    if core.napi.js_truthy(c.env, parsed)? {
+        let protocol = c.text(c.method(core.napi.js_at(c.env, parsed, 1)?, "toLowerCase", [])?)?
+        if protocol == "http" && !core.napi.js_truthy(c.env, c.arg(1))? { return c.null() }
+        if protocol != "ssh" && core.napi.js_truthy(c.env, core.napi.js_at(c.env, parsed, 2)?)? { return c.null() }
+    } else if remote_test(c, value, "://")? || !remote_test(c, value, r"^(?:[a-z0-9_][a-z0-9_.-]*@)?[a-z0-9][a-z0-9.-]*:(?![:/]{2})[^:][^?#\\]*$")? {
+        return c.null()
+    }
+    let identity = c.call(c.arg(2), c.undefined(), [value])?
+    if !core.napi.js_truthy(c.env, identity)? || spaces_num(c, identity, "length")? > 500.0 || remote_test(c, identity, r"[\x00-\x1f\x7f?#]")? {
+        return c.null()
+    }
+    let result = c.object()?
+    c.set(result, "cloneUrl", value)?
+    c.set(result, "identity", identity)?
+    result
+}

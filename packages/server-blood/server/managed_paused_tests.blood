@@ -1,0 +1,74 @@
+namespace server
+
+test "a synced enabled definition is listable but carries no run authority" {
+    let raw = r#"{"id":"proof","name":"Paused","enabled":false,"runsOn":"_synthetic_sender","syncEnabled":true,"execution":{"providerID":"fixture","modelID":"example","prompt":"Inert"},"schedule":{"kind":"once","date":"2099-12-24","time":"09:00","timezone":"UTC"},"state":{"lastStatus":"idle"}}"#
+    let task = std.json.Value.parse(raw)?
+    assert paused_row(task,true) && !paused_row(task)
+    assert !paused_row(std.json.Value.parse(raw.replace("false","true"))?,true)
+    assert !paused_row(std.json.Value.parse(raw.replace("\"state\"","\"targetSessionId\":\"ses_none\",\"state\""))?,true)
+    let target = ocauthority.Scope { owner:"person",machine:"machine",device:"device",runtime:"runtime",space:"",
+        project:"project",directory:"/root",session:"",model:"fixture/example",action:"schedule.update" }
+    assert managed_policy_target(target)
+    target.session = "ses_one"
+    assert managed_policy_target(target)
+    target.session = "other"
+    assert !managed_policy_target(target)
+    target.session = ""
+    target.action = "schedule.run"
+    assert !managed_policy_target(target)
+}
+
+test "paused edit keeps the other row and refuses active inputs" {
+    let project = ocschedule.Project { owner:"person",id:"project",directory:"/root",
+        config:std.json.Value.parse(r#"{"version":1,"retained":true,"scheduledTasks":[]}"#)? }
+    let access = ocschedule.Scope { owner:"person",access:ocdispatch.Scope { caller:.Human,owner:"person",
+        project:"project",directory:"/root",allowed:true,now:1767225500000 } }
+    let ctx = ocschedule.Context { loops:[],targets:[],directories:["/root"],timezone:"UTC",machine:"fixture" }
+    let raw = r#"{"task":{"id":"proof","name":"Paused","enabled":false,"execution":{"providerID":"fixture","modelID":"example","prompt":"Inert"},"schedule":{"kind":"cron","cron":"0 9 * * *","timezone":"UTC"}}}"#
+    for invalid in [raw.replace("false","true"),raw.replace("false","false,\"targetSessionId\":\"ses_none\""),
+        raw.replace("\"prompt\"","\"permissionAutoAccept\":true,\"prompt\"")] {
+        assert paused_edit(project,access,ctx,"proof",std.json.Value.parse(invalid)?).is_none()
+    }
+    let neighbor = std.json.Value.parse(raw.replace("proof","other").replace("Paused","Neighbor"))?
+    let first = paused_edit(project,access,ctx,"other",neighbor)
+    assert first.is_some()
+    let .Some(one) = first else { return }
+    let before = queue_value(one.candidate.config,"scheduledTasks")
+    access.access.now += 1000
+    let added = paused_edit(one.candidate,access,ctx,"proof",std.json.Value.parse(raw)?)
+    assert added.is_some()
+    let .Some(two) = added else { return }
+    assert two.action == "schedule.create" && two.step.effect is .None
+    access.access.now += 1000
+    let changed = paused_edit(two.candidate,access,ctx,"proof",std.json.Value.parse(raw.replace("Paused","Updated"))?)
+    assert changed.is_some()
+    let .Some(edit) = changed else { return }
+    assert edit.action == "schedule.update" && edit.step.effect is .None
+    access.access.now += 1000
+    let deleted = paused_edit(edit.candidate,access,ctx,"proof",.Null)
+    assert deleted.is_some()
+    let .Some(last) = deleted else { return }
+    assert last.action == "schedule.delete" && last.step.effect is .Cancel(_)
+    assert queue_value(last.candidate.config,"scheduledTasks") == before
+    assert queue_flag(last.candidate.config,"retained")
+}
+
+priv fn late_neighbour(owed: bool) -> bool {
+    let project = ocschedule.Project { owner:"person",id:"project",directory:"/root",config:std.json.Value.parse(r#"{"version":1,"scheduledTasks":[]}"#) ?? return false }
+    let scope = ocschedule.Scope { owner:"person",device:"dev_here",access:ocdispatch.Scope { caller:.Human,owner:"person",project:"project",directory:"/root",allowed:true,now:1767225500000 } }
+    let ctx = ocschedule.Context { loops:[],targets:[ocschedule.Target { id:"ses_one",project:"project",directory:"/root",archived:false }],
+        directories:["/root"],timezone:"UTC",machine:"machine",sync_device:"dev_here" }
+    let on = std.json.Value.parse(r#"{"task":{"id":"late","name":"Late","enabled":true,"targetSessionId":"ses_one","execution":{"providerID":"fixture","modelID":"example","prompt":"Inert"},"schedule":{"kind":"once","date":"2026-01-01","time":"00:00","timezone":"UTC"}}}"#) ?? return false
+    let off = std.json.Value.parse(r#"{"task":{"id":"other","name":"Other","enabled":false,"execution":{"providerID":"fixture","modelID":"example","prompt":"Inert"},"schedule":{"kind":"cron","cron":"0 9 * * *","timezone":"UTC"}}}"#) ?? return false
+    let one = here_edit(project,scope,ctx,"late",on) ?? return false
+    let .Ok(alarms) = one.candidate.alarms(scope,ctx,scope.access.now) else { return false }
+    if alarms.len() != 1 { return false }
+    scope.access.now = alarms[0].due + 60000
+    ctx.armed = alarms.clone()
+    ctx.owed = owed
+    ctx.targets = []
+    let two = here_edit(one.candidate,scope,ctx,"other",off) ?? return false
+    let .Ok(after) = two.candidate.alarms(scope,ctx,1767225500000) else { return false }
+    after.len() == 1 && after[0].due == alarms[0].due
+}
+test "here_edit keeps a late once neighbour only with owed" { assert late_neighbour(true) && !late_neighbour(false) }

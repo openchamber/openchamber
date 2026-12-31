@@ -1,0 +1,138 @@
+namespace ocsquad
+
+priv fn json(raw: str) -> std.json.Value { std.json.Value.parse(raw) ?? .Null }
+priv fn obj() -> std.json.Value { std.json.object().finish() }
+priv fn val<T: std.Json>(v: T) -> std.json.Value { json(std.json.encode(v)) }
+priv fn get(v: std.json.Value, k: str) -> std.json.Value { v.get(k) ?? .Null }
+priv fn has(v: std.json.Value, k: str) -> bool { v.get_view(k).is_some() }
+priv fn text(v: std.json.Value, k: str) -> str { get(v,k).as_str() ?? "" }
+priv fn num(v: std.json.Value, k: str) -> u64 { get(v,k).as_u64() ?? 0 }
+priv fn flag(v: std.json.Value, k: str) -> bool { get(v,k).as_bool() ?? false }
+priv fn items(v: std.json.Value, k: str) -> Vec<std.json.Value> {
+    let a = get(v,k)
+    let out: Vec<std.json.Value> = []
+    if a.is_array() { for i in 0..a.len() { out.push(a.at(i) ?? .Null) } }
+    out
+}
+priv fn strings(v: std.json.Value, k: str) -> Vec<str> {
+    std.json.decode<Vec<str>>(get(v,k).encode()) ?? []
+}
+priv fn keys(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if v is .Object { keys, .. } {
+        for i in 0..keys.len() { out.push(keys.get(i).clone()) }
+    }
+    out
+}
+priv fn only(v: std.json.Value, names: str) -> bool {
+    if !v.is_object() { return false }
+    let kept = names.split(" ")
+    for k in keys(v) { if !kept.contains(k) { return false } }
+    true
+}
+priv fn pick(v: std.json.Value, names: str) -> std.json.Value {
+    let out = std.json.object()
+    for k in names.split(" ") { if has(v,k) { out.push(k,get(v,k)) } }
+    out.finish()
+}
+priv fn omit(v: std.json.Value, names: str) -> std.json.Value {
+    let out = std.json.object()
+    let skip = names.split(" ")
+    for k in keys(v) { if !skip.contains(k) { out.push(k,get(v,k)) } }
+    out.finish()
+}
+priv fn merge(a: std.json.Value, b: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    for k in keys(a) { if !has(b,k) { out.push(k,get(a,k)) } }
+    for k in keys(b) { out.push(k,get(b,k)) }
+    out.finish()
+}
+priv fn put<T: std.Json>(mut v: std.json.Value, k: str, x: T) {
+    let out = std.json.object()
+    for name in keys(v) { if name != k { out.push(name,get(v,name)) } }
+    out.push(k,val(x))
+    v = out.finish()
+}
+priv fn append(mut v: std.json.Value, k: str, x: std.json.Value) {
+    let list = items(v,k)
+    list.push(x.clone())
+    put(mut v,k,list)
+}
+priv fn find(list: Vec<std.json.Value>, name: str, key: str) -> std.json.Value {
+    for entry in list { if text(entry,name) == key { return entry.clone() } }
+    .Null
+}
+priv fn task(p: std.json.Value, key: str) -> std.json.Value { find(items(p,"tasks"),"key",key) }
+priv fn save_task(mut p: std.json.Value, t: std.json.Value) {
+    let list = items(p,"tasks")
+    for row in mut list { if text(row,"key") == text(t,"key") { row = t.clone() } }
+    put(mut p,"tasks",list)
+}
+priv fn shown(id: str) -> str {
+    if id.starts_with("pool_") { return "squad_${id[5..id.len()]}" }
+    id.clone()
+}
+priv fn stored(id: str) -> str {
+    if id.starts_with("squad_") { return "pool_${id[6..id.len()]}" }
+    id.clone()
+}
+priv fn units(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() { n += if c > 65535 { 2 } else { 1 } }
+    n
+}
+// Main limits text by characters, so an emoji counts once here and twice in units().
+priv fn letters(s: str) -> u64 {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    n
+}
+priv fn clip(s: str, limit: u64) -> str {
+    let n: u64 = 0
+    let i: u64 = 0
+    for c in s.chars() {
+        n += if c > 65535 { 2 } else { 1 }
+        if n > limit { break }
+        i += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    s[0..i].clone()
+}
+priv fn valid_key(s: str) -> bool {
+    if s == "" || s.len() > 96 { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 { continue }
+        if i == 0 || !(c == 45 || c == 95 || c == 46 || c == 58) { return false }
+    }
+    true
+}
+// Same edges as JavaScript trim(), which web applies when it reads the row.
+priv fn trimmed(s: str) -> str {
+    let from: u64 = 0
+    let to: u64 = 0
+    let i: u64 = 0
+    for c in s.chars() {
+        let size: u64 = if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+        let blank = c == 0xfeff || c != 0x85 && std.text.is_whitespace(c)
+        i += size
+        if !blank { to = i } else if to == 0 { from = i }
+    }
+    if to == 0 { return "" }
+    s[from..to].clone()
+}
+priv fn valid_text(s: str, limit: u64) -> bool { trimmed(s) != "" && letters(trimmed(s)) <= limit }
+priv fn tidy(mut v: std.json.Value, names: str) {
+    for k in names.split(" ") {
+        let field = get(v,k)
+        if field.is_array() {
+            let list = strings(v,k)
+            for line in mut list { line = trimmed(line) }
+            put(mut v,k,list)
+        } else if has(v,k) { put(mut v,k,trimmed(text(v,k))) }
+    }
+}
+priv fn range(v: std.json.Value, k: str, low: u64, high: u64) -> bool {
+    if !has(v,k) { return true }
+    let n = get(v,k).as_u64() ?? return false
+    n >= low && n <= high
+}

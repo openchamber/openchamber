@@ -1,0 +1,207 @@
+namespace ocgitnet
+
+@derive(Copy)
+pub enum Route { Fetch, Pull, Push, DeleteBranch, Remove, Counts, Refresh, Destinations, Ssh, Credential }
+pub struct Context {
+    pub checkout: ocrepo.Checkout
+    pub directory: str
+    pub provenance: Option<u64> = .Some(0)
+    pub candidates: Vec<Candidate> = []
+    pub helper_authorized: bool = false
+    pub ssh_available: bool = false
+    pub grant: Option<Authority> = .None
+    pub system_allowed: bool = false
+}
+pub struct Candidate {
+    pub target: Target
+    pub classification: str
+}
+pub enum Request {
+    Local(Vec<str>)
+    Refresh(str,str,bool)
+    Ssh(std.json.Value)
+    Resolve(str,str)
+}
+
+priv fn candidates(ctx: Context, revision: u64) -> ocrepo.Reply {
+    if revision == 0 { return reply(200,r#"{"kind":"ordinary"}"#) }
+    if ctx.candidates.is_empty() { return required() }
+    let first = ctx.candidates[0].target
+    let values: Vec<str> = []
+    for candidate in ctx.candidates {
+        let t = candidate.target
+        if t.mode != "managed" || !address(t.display) || coordinates(t) != coordinates(first) { return required() }
+        values.push("{\"remote\":${remote(t)},\"transportMode\":\"managed\",\"classification\":${q(candidate.classification)}}")
+    }
+    let list = std.text.join(values,",")
+    reply(200,"{\"kind\":\"contributor\",${coordinates(first)},\"provenanceRevision\":$revision,\"candidates\":[$list]}")
+}
+
+priv fn ssh_valid(b: std.json.Value) -> bool {
+    let operation = text(b,"operation")
+    if operation == "inventory" { return count(b) == 1 }
+    let n: u64 = 1
+    if !(field(b,"passphrase") is .Null) {
+        let pass = field(b,"passphrase").as_str() ?? return false
+        let length: u64 = 0
+        for c in pass.chars() {
+            if c == 0 || c == 10 || c == 13 { return false }
+            length += if c > 65535 { 2 } else { 1 }
+        }
+        if length > 1024 { return false }
+        n += 1
+    }
+    if operation == "discover" { return count(b) == n }
+    if operation != "import" || count(b) != n + 3 || !(field(b,"confirmed") is .Bool(true))
+        || !valid_id(text(b,"candidateId")) { return false }
+    let fp = text(b,"expectedFingerprint")
+    if !fp.starts_with("SHA256:") || !(fp.len() == 50 || fp.len() == 51 && fp.ends_with("=")) { return false }
+    for i in 7..50 {
+        let c = fp.byte(i)
+        if !(c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 43 || c == 47) { return false }
+    }
+    true
+}
+
+priv fn query_url(raw: str) -> Option<str> {
+    if raw.is_empty() || raw.len() > 65536 || raw.contains("\0") { return .None }
+    let protocol = ""
+    let host = ""
+    let path = ""
+    for line in raw.lines() {
+        if line.is_empty() { continue }
+        if line.starts_with("protocol=") && line.len() > 9 && protocol.is_empty() { protocol = line[9..].clone() }
+        else if line.starts_with("host=") && line.len() > 5 && host.is_empty() { host = std.text.ascii_lower_str(line[5..].clone()) }
+        else if line.starts_with("path=") && line.len() > 5 && path.is_empty() { path = line[5..].clone() }
+        else if !line.starts_with("username=") { return .None }
+    }
+    if protocol != "https" || host.is_empty() || host.contains("/") || host.contains("@") || path.is_empty() { return .None }
+    if host.ends_with(":443") { host = host[0..host.len()-4].clone() }
+    let url = "$protocol://$host/$path"
+    if !address(url) { return .None }
+    .Some(url)
+}
+
+// Host-supplied 256-bit random nonce. The host resolves the returned reference
+// in memory only, and serializes access on this operation through consumption.
+pub fn Operation.lease(mut op: Operation, nonce: str, now: u64) -> bool {
+    let .Some(a) = op.authority else { return false }
+    if !op.permits(a.endpoint,a.credential_id) || !a.endpoint.starts_with("https://")
+        || !valid_id(nonce) || nonce.len() < 43 || !op.nonce.is_empty() || op.record.started { return false }
+    op.nonce = nonce.clone()
+    op.issued = now
+    true
+}
+
+pub fn Operation.consume(mut op: Operation, live: Authority, nonce: str, query: str, now: u64) -> Option<str> needs { ocrepo.Native } {
+    if op.nonce.is_empty() || nonce != op.nonce || now < op.issued || now - op.issued >= 120000
+        || op.authority != .Some(live.clone()) || !ocrepo.current(live.checkout) { return .None }
+    let url = query_url(query)?
+    if !op.permits(url,live.credential_id) { return .None }
+    op.nonce = ""
+    .Some(live.credential_id.clone())
+}
+
+priv fn credential(ctx: Context, b: std.json.Value, run: (Request) -> Option<str>) -> ocrepo.Reply {
+    let none = reply(200,r#"{"mode":"none"}"#)
+    if text(b,"cwd") != ctx.checkout.root { return none }
+    let url = query_url(text(b,"query")) ?? return none
+    let .Some(a) = ctx.grant else {
+        if ctx.system_allowed { return reply(200,r#"{"mode":"system"}"#) }
+        return none
+    }
+    if a.checkout != ctx.checkout || a.target.mode != "managed" || !valid_authority(a) || !address(a.endpoint)
+        || a.endpoint != url { return none }
+    let value = run(.Resolve(a.credential_id.clone(),a.endpoint.clone())) ?? return none
+    reply(200,value)
+}
+
+priv fn counts(body: std.json.Value, run: (Request) -> Option<str>) -> ocrepo.Reply {
+    let names = std.json.decode<Vec<str>>(std.json.encode(field(body,"branches"))) ?? return error(400,"branches must be an array of branch names","")
+    let requested: Vec<str> = []
+    for name in names {
+        if !name.is_empty() && !requested.contains(name) { requested.push(name.clone()) }
+        if requested.len() == 5 { break }
+    }
+    if requested.is_empty() { return reply(200,r#"{"counts":{}}"#) }
+    let refs = run(.Local(["for-each-ref","--format=%(refname) %(upstream)","refs/heads/"])) ?? return error(500,"Failed to get branch push status","")
+    let fields: Vec<str> = []
+    for name in requested {
+        if name.starts_with("-") || !refname(name) { continue }
+        for line in refs.lines() {
+            if !line.starts_with("refs/heads/$name refs/") { continue }
+            let raw = run(.Local(["rev-list","--count","$name@{upstream}..$name"])) ?? ""
+            let number = std.num.parse_u64(raw.trim()) ?? 0
+            if number > 0 { fields.push("${q(name)}:$number") }
+            break
+        }
+    }
+    let list = std.text.join(fields,",")
+    reply(200,"{\"counts\":{$list}}")
+}
+
+priv fn refresh(body: std.json.Value, run: (Request) -> Option<str>) -> ocrepo.Reply {
+    let raw = text(body,"ref")
+    if raw.is_empty() { return error(400,"ref parameter is required","") }
+    let noop = reply(200,r#"{"updated":false,"oid":""}"#)
+    let name = raw.trim()
+    if name.starts_with("refs/heads/") { return noop }
+    let short = if name.starts_with("refs/remotes/") { name[13..].clone() }
+        else if name.starts_with("remotes/") { name[8..].clone() } else { name.clone() }
+    let slash = short.find("/") ?? return noop
+    if !refname(short) || short.starts_with("-") { return noop }
+    let remote_name = short[0..slash].clone()
+    let name_part = short[slash+1..].clone()
+    if name_part == "HEAD" { return noop }
+    let remotes = run(.Local(["remote"])) ?? return error(500,"Failed to refresh remote git ref","")
+    if !remotes.lines().contains(remote_name) { return noop }
+    let result = run(.Refresh(remote_name,name_part,field(body,"force") is .Bool(true))) ?? return error(500,"Failed to refresh remote git ref","")
+    reply(200,result)
+}
+
+pub fn auxiliary(ctx: Context, route: Route, body: std.json.Value, run: (Request) -> Option<str>)
+    -> ocrepo.Reply needs { ocrepo.Native } {
+    if route is .Ssh {
+        if !ssh_valid(body) { return error(400,"Invalid managed SSH inventory request","INVALID_REQUEST") }
+        if !ctx.ssh_available { return error(501,"Managed SSH inventory is unavailable","RUNTIME_UNSUPPORTED") }
+        let value = run(.Ssh(body.clone())) ?? {
+            let msg = match text(body,"operation") {
+                "inventory" => "Managed SSH inventory could not be read",
+                "import" => "Managed SSH key could not be imported",
+                _ => "Managed SSH keys could not be discovered"
+            }
+            return error(500,msg,"UNKNOWN")
+        }
+        return reply(200,value)
+    }
+    if route is .Credential && !ctx.helper_authorized { return reply(403,"") }
+    if ctx.directory.is_empty() { return error(400,"directory parameter is required","") }
+    if ctx.checkout.root != ctx.directory { return error(403,"Directory is not authorized","") }
+    if !ocrepo.current(ctx.checkout) { return changed() }
+    match route {
+        .Credential => credential(ctx,body,run),
+        .Counts => counts(body,run),
+        .Refresh => refresh(body,run),
+        .Remove => {
+            let name = text(body,"remote").trim()
+            if name.is_empty() { return error(400,"remote is required","") }
+            if name == "origin" { return error(500,"Cannot remove origin remote","") }
+            if !refname(name) || run(.Local(["remote","remove","--",name.clone()])).is_none() {
+                return error(500,"Failed to remove remote","")
+            }
+            reply(200,r#"{"success":true}"#)
+        },
+        .Destinations => {
+            let revision = ctx.provenance ?? return unsupported()
+            candidates(ctx,revision)
+        },
+        .Fetch | .Push | .Pull | .DeleteBranch => {
+            let revision = ctx.provenance ?? return error(500,"Failed to verify contributor worktree provenance","UNKNOWN")
+            if revision > 0 {
+                return error(409,"Contributor worktrees require an exact managed destination selection","DESTINATION_SELECTION_REQUIRED")
+            }
+            error(409,"Git network operations require the planned operation API","GIT_NETWORK_OPERATION_REQUIRED")
+        },
+        .Ssh => unsupported()
+    }
+}

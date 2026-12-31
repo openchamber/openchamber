@@ -1,0 +1,200 @@
+namespace server
+
+priv struct PlaceIdentity {
+    pub id: str,
+    pub owner: str,
+    pub inner: str,
+    pub outside: str,
+}
+
+// Inspect evidence only. The caller pins the container IDs and checks lifecycle state.
+priv fn place_secure(id: str, owner: str, container: std.json.Value, gatekeeper: std.json.Value,
+    network: std.json.Value, outer: std.json.Value, tools: std.json.Value) -> bool {
+    if !ph_hex(id, 12) || !ph_identifier(owner) { return false }
+    let prefix = "openchamber-space-$id-"
+    let place = PlaceIdentity { id: id.clone(), owner: owner.clone(), inner: "${prefix}network", outside: "${prefix}outer-network" }
+    if !ph_network(network, place, true) || !ph_network(outer, place, false) { return false }
+    let options = network.get("Options") ?? return false
+    if field_text(options, "com.docker.network.bridge.gateway_mode_ipv4") != "isolated" { return false }
+    let ranges = (network.get("IPAM") ?? .Null).get("Config") ?? return false
+    if !ranges.is_array() || ranges.len() == 0 { return false }
+    for i in 0..ranges.len() {
+        let .Some(range) = ranges.at_view(i) else { return false }
+        if field_text(range, "Subnet").is_empty() { return false }
+        if range.get_view("Gateway") is .Some(gateway) {
+            if gateway.as_str() != .Some("") { return false }
+        }
+    }
+    ph_container(container, place, false) && ph_container(gatekeeper, place, true) &&
+        ph_mounts(container.get("Mounts") ?? .Null, prefix, owner, tools)
+}
+
+priv fn ph_hex(value: str, width: u64) -> bool {
+    if value.len() != width { return false }
+    for c in value.chars() {
+        if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+priv fn ph_identifier(value: str) -> bool {
+    if value.is_empty() || value.len() > 64 { return false }
+    for c in value.chars() {
+        if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'z') &&
+            !(c >= 'A' && c <= 'Z') && c != '.' && c != '_' && c != '-' { return false }
+    }
+    true
+}
+
+priv fn ph_owned(labels: std.json.Value, owner: str, role: str) -> bool {
+    field_text(labels, "openchamber.space") == "true" &&
+        field_text(labels, "openchamber.space.owner") == owner &&
+        field_text(labels, "openchamber.space.role") == role
+}
+
+priv fn ph_network(net: std.json.Value, place: PlaceIdentity, internal: bool) -> bool {
+    let labels = net.get("Labels") ?? return false
+    let name = field_text(net, "Name")
+    answer_unique(net) && (if internal { name == place.inner } else { name == place.outside }) &&
+        ph_owned(labels, place.owner, if internal { "network" } else { "outer-network" }) &&
+        field_text(labels, "openchamber.space.id") == place.id &&
+        (net.get("Internal") ?? .Null).as_bool() == .Some(internal) &&
+        (net.get("EnableIPv6") ?? .Null).as_bool() == .Some(false)
+}
+
+priv fn ph_mounts(mounts: std.json.Value, prefix: str, owner: str, tools: std.json.Value) -> bool {
+    let labels = tools.get("Labels") ?? return false
+    let key = field_text(labels, "openchamber.space.tools.key")
+    let volume = "openchamber-tools-$owner-$key"
+    if !mounts.is_array() || !answer_unique(tools) || !ph_owned(labels, owner, "tools") ||
+        !ph_hex(key, 16) || field_text(tools, "Name") != volume { return false }
+    let found = false
+    for i in 0..mounts.len() {
+        let .Some(mount) = mounts.at_view(i) else { return false }
+        let name = field_text(mount, "Name")
+        let src = field_text(mount, "Source")
+        let dst = field_text(mount, "Destination")
+        if field_text(mount, "Type") != "volume" || src.is_empty() || dst.is_empty() ||
+            src.contains("docker.sock") || dst.contains("docker.sock") { return false }
+        if dst == "/opt/openchamber-tools" {
+            if found || name != volume || (mount.get("RW") ?? .Null).as_bool() != .Some(false) { return false }
+            found = true
+        } else if !name.starts_with(prefix) { return false }
+    }
+    found
+}
+
+priv fn ph_start(text: str) -> bool {
+    let doc = std.json.Value.parse(text) ?? return false
+    if !answer_unique(doc) || doc.len() != 1 { return false }
+    let .Object { keys, values } = doc.get("providers") ?? .Null else { return false }
+    for i in 0..keys.len() {
+        let id = keys.get(i)
+        let entry = values.get(i)
+        let settings = entry.get("settings") ?? return false
+        if !ph_identifier(id) || entry.len() != 1 || settings.len() != 2 ||
+            field_text(settings, "apiKey") != "space-window" ||
+            field_text(settings, "baseURL") != "http://gatekeeper:8080/model/$id" { return false }
+    }
+    true
+}
+
+priv fn ph_environment(env: std.json.Value, gate: bool) -> bool {
+    if !env.is_array() { return false }
+    let base: Vec<str> = ["HOME", "PATH", "NODE_VERSION", "YARN_VERSION"]
+    let space: Vec<str> = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy",
+        "NODE_USE_ENV_PROXY", "OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_DISABLE_AUTOUPDATE",
+        "OPENCHAMBER_RELAY_HOST", "OPENCHAMBER_SPACE_IDLE_STOP_FILE", "OPENCHAMBER_SPACE_PERMISSION_DEFAULT_FILE",
+        "OPENCHAMBER_SPACE_TASK_TITLE_FILE", "OPENCHAMBER_SPACE_USER_TASK_TITLE_FILE"]
+    let configured = false
+    for i in 0..env.len() {
+        let row = (env.at(i) ?? .Null).as_str() ?? return false
+        let split = row.find("=") ?? return false
+        let name = row[0..split]
+        if base.contains(name) { continue }
+        if gate { return false }
+        if name == "OPENCODE_CONFIG_CONTENT" {
+            if configured || !ph_start(row[split + 1..row.len()]) { return false }
+            configured = true
+        } else if !space.contains(name) { return false }
+    }
+    true
+}
+
+priv fn ph_strings(row: std.json.Value, key: str) -> Option<Vec<str>> {
+    let value = row.get(key) ?? return .None
+    if value.is_null() { return .Some([]) }
+    if !value.is_array() { return .None }
+    let items: Vec<str> = []
+    for i in 0..value.len() { items.push((value.at(i) ?? .Null).as_str()?) }
+    .Some(move items)
+}
+
+priv fn ph_host(host: std.json.Value, inner: str, gate: bool) -> bool {
+    if (host.get("ReadonlyRootfs") ?? .Null).as_bool() != .Some(true) ||
+        (host.get("Privileged") ?? .Null).as_bool() != .Some(false) ||
+        (host.get("Init") ?? .Null).as_bool() != .Some(true) ||
+        field_text(host, "NetworkMode") != inner { return false }
+    let memory = (host.get("Memory") ?? .Null).as_u64() ?? return false
+    if memory == 0 || (gate && memory != 268435456) ||
+        (host.get("MemorySwap") ?? .Null).as_u64() != .Some(memory) ||
+        (host.get("ShmSize") ?? .Null).as_u64() != .Some(67108864) ||
+        ((host.get("PidsLimit") ?? .Null).as_u64() ?? 0) == 0 { return false }
+    let log = host.get("LogConfig") ?? return false
+    let limits = log.get("Config") ?? return false
+    if field_text(log, "Type") != "local" || field_text(limits, "max-size") != "10m" ||
+        field_text(limits, "max-file") != "1" { return false }
+    let tmp = host.get("Tmpfs") ?? return false
+    let options = field_text(tmp, "/tmp").split(",")
+    if tmp.len() != 1 || options.len() != 4 || !options.contains("rw") || !options.contains("nosuid") ||
+        !options.contains(if gate { "noexec" } else { "exec" }) ||
+        !options.contains(if gate { "size=16m" } else { "size=256m" }) { return false }
+    if !(ph_strings(host, "CapDrop") ?? return false).contains("ALL") { return false }
+    let security = ph_strings(host, "SecurityOpt") ?? return false
+    if security.is_empty() { return false }
+    for option in security {
+        if option != "no-new-privileges" && option != "no-new-privileges:true" { return false }
+    }
+    for entry in (ph_strings(host, "ExtraHosts") ?? return false) {
+        if !gate || entry != "host.docker.internal:host-gateway" { return false }
+    }
+    for field in ["Binds", "VolumesFrom", "CapAdd", "Devices"] {
+        let list = host.get(field) ?? return false
+        if !list.is_null() && !(list.is_array() && list.len() == 0) { return false }
+    }
+    // Docker omits Sysctls when no overrides were requested.
+    let sys = host.get("Sysctls") ?? .Null
+    let ports = host.get("PortBindings") ?? return false
+    if !sys.is_null() && !(sys.is_object() && sys.len() == 0) { return false }
+    if !ports.is_null() && !(ports.is_object() && ports.len() == 0) { return false }
+    for field in ["PidMode", "IpcMode", "UTSMode", "UsernsMode", "CgroupnsMode"] {
+        let mode = (host.get(field) ?? .Null).as_str() ?? return false
+        if mode != "" && mode != "private" { return false }
+    }
+    let runtime = (host.get("Runtime") ?? .Null).as_str() ?? return false
+    runtime == "" || runtime == "runc"
+}
+
+priv fn ph_container(item: std.json.Value, place: PlaceIdentity, gate: bool) -> bool {
+    let config = item.get("Config") ?? return false
+    let labels = config.get("Labels") ?? return false
+    if !answer_unique(item) || !ph_owned(labels, place.owner, if gate { "gatekeeper" } else { "space" }) ||
+        field_text(labels, "openchamber.space.id") != place.id || field_text(config, "User") != "1000:1000" ||
+        !ph_environment(config.get("Env") ?? .Null, gate) ||
+        !ph_host(item.get("HostConfig") ?? .Null, place.inner, gate) { return false }
+    let nets = (item.get("NetworkSettings") ?? .Null).get("Networks") ?? return false
+    let endpoint = nets.get(place.inner) ?? return false
+    if !endpoint.is_object() { return false }
+    if !gate { return nets.len() == 1 }
+    let mounts = item.get("Mounts") ?? return false
+    if !mounts.is_array() || mounts.len() != 0 || nets.len() != 2 ||
+        !(nets.get(place.outside) ?? .Null).is_object() { return false }
+    let alias = false
+    for field in ["Aliases", "DNSNames"] {
+        if endpoint.get_view(field).is_some() {
+            let names = ph_strings(endpoint, field) ?? return false
+            if names.contains("gatekeeper") { alias = true }
+        }
+    }
+    alias
+}

@@ -8,6 +8,8 @@ import type { SessionSidebarRow } from '@/components/session/sidebar/sessionSide
 import type { SessionGroup, SessionNode } from '@/components/session/sidebar/types';
 import { ChildStoreManager } from '@/sync/child-store';
 import { applyGlobalBlockingRequestEvents, resetGlobalBlockingRequests } from '@/sync/global-blocking-requests';
+import { applyGlobalSessionStatusEvent, replaceGlobalSessionStatusById } from '@/sync/global-session-status';
+import { resetSessionActivityTiming } from '@/sync/session-activity-timing';
 import { SyncRuntimeContext, type SyncRuntime } from '@/sync/sync-runtime-context';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -133,6 +135,8 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   resetGlobalBlockingRequests();
+  replaceGlobalSessionStatusById(new Map());
+  resetSessionActivityTiming();
   useSessionDisplayStore.setState({ showSubagentSessions: originalShowSubagentSessions });
   useSessionUIStore.setState(originalSessionUI, true);
   takeWaitingPageReveal(null);
@@ -141,6 +145,25 @@ afterEach(async () => {
     if (descriptor) Object.defineProperty(globalThis, key, descriptor);
     else Reflect.deleteProperty(globalThis, key);
   }
+});
+
+test('a phone row runs with its linked /btw session, on its time, and clears when it settles', async () => {
+  const origin = node({ ...session('ses_parent'), metadata: { openchamber: { btwSessionID: 'ses_btw' } } });
+  const indicator = () => host.querySelector('[data-session-activity-indicator="running"]');
+  const duration = () => host.querySelector('[aria-label^="Active for"]');
+  await render(row(undefined, origin));
+  expect(indicator()).toBeNull();
+
+  await act(async () => applyGlobalSessionStatusEvent('/project', {
+    type: 'session.status',
+    properties: { sessionID: 'ses_btw', status: { type: 'busy' }, turnStart: { at: Date.now() - 5000, source: 'host' } },
+  }));
+  expect(indicator()).not.toBeNull();
+  expect(duration()).not.toBeNull();
+
+  await act(async () => applyGlobalSessionStatusEvent('/project', { type: 'session.idle', properties: { sessionID: 'ses_btw' } }));
+  expect(indicator()).toBeNull();
+  expect(duration()).toBeNull();
 });
 
 test('a parent row without listed children still reports a spawned child waiting on the user', async () => {
@@ -199,6 +222,32 @@ test('a two-line row of a session on another machine puts the server mark before
     const mark = host.querySelector('[aria-label="Machine: Studio"]');
     const projectIcon = host.querySelector('use[href="#oc-code-box"]');
     expect(mark && projectIcon ? mark.compareDocumentPosition(projectIcon) & Node.DOCUMENT_POSITION_FOLLOWING : 0).toBeTruthy();
+  } finally {
+    await act(async () => useProjectsStore.setState(originalProjects, true));
+  }
+});
+
+test('a two-line row names a project that only another machine has', async () => {
+  const originalProjects = useProjectsStore.getState();
+  useProjectsStore.setState({ projects: [{ id: 'project-a', path: '/project-a' }, { id: 'project-b', path: '/project-b' }] });
+  // SAFETY: the project icon reads the theme only for a custom image, which this project does not have.
+  const theme = {} as React.ContextType<typeof ThemeSystemContext>;
+  try {
+    const onMachine = node({ ...session('ses_parent'), directory: '/nodes/f0f00f5875a1/srv/app' });
+    await act(async () => root.render(
+      <I18nProvider>
+        <ThemeSystemContext.Provider value={theme}>
+          <SyncRuntimeContext.Provider value={runtime}>
+            <MobileSidebarActionsProvider value={actions}>
+              <MobileSessionRow row={{ ...row(undefined, onMachine), projectId: 'machine-project', renderContext: 'timeline-mixed', secondaryMeta: { projectLabel: 'mh-proj', machineName: 'Studio', place: 'machine' } }} geometry={MOBILE_TREE_GEOMETRY} toggleParent={() => undefined} />
+            </MobileSidebarActionsProvider>
+          </SyncRuntimeContext.Provider>
+        </ThemeSystemContext.Provider>
+      </I18nProvider>,
+    ));
+    const mark = host.querySelector('[aria-label="Machine: Studio"]');
+    const name = Array.from(host.querySelectorAll('span[dir="auto"]')).find((entry) => entry.textContent === 'mh-proj');
+    expect(mark && name ? mark.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING : 0).toBeTruthy();
   } finally {
     await act(async () => useProjectsStore.setState(originalProjects, true));
   }

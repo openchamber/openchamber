@@ -1,0 +1,67 @@
+namespace core
+
+pub fn account_task_definition(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let task = c.arg(0)
+    let out = c.object()?
+    for key in ["id", "name", "schedule", "execution"] { c.set(out, key, c.get(task, key)?)? }
+    let enabled = c.get(task, "enabled")?
+    c.set(out, "enabled", sync_default(c, task, "syncEnabled", enabled)?)?
+    let owner = if core.napi.js_truthy(c.env, enabled)? { c.arg(1) } else { c.null() }
+    c.set(out, "runsOn", sync_default(c, task, "runsOn", owner)?)?
+    if core.napi.js_truthy(c.env, c.get(task, "runInWorktree")?)? { c.set(out, "runInWorktree", c.boolean(true))? }
+    let branch = c.get(task, "baseBranch")?
+    if core.napi.js_truthy(c.env, branch)? { c.set(out, "baseBranch", branch)? }
+    out
+}
+
+pub fn account_task_owner(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let before = c.arg(0)
+    let here = c.arg(1)
+    let there = c.arg(2)
+    if !core.napi.js_truthy(c.env, before)? || core.napi.js_truthy(c.env, c.get(before, "enabled")?)? { return c.undefined() }
+    let local = c.get(here, "enabled")?
+    let remote = c.get(there, "enabled")?
+    if core.napi.js_same(c.env, local, remote)? { return c.undefined() }
+    let owner = c.get(before, "runsOn")?
+    if !core.napi.js_same(c.env, owner, c.null())? && !core.napi.js_same(c.env, c.method(c.arg(3), "has", [owner])?, remote)? {
+        return c.undefined()
+    }
+    if core.napi.js_truthy(c.env, local)? { here } else { there }
+}
+
+priv fn task_portable(c: Call, task: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, c.get(task, "targetSessionId")?)? { return true }
+    let execution = c.get(task, "execution")?
+    core.napi.js_truthy(c.env, c.get(execution, "useDefaults")?)? ||
+        (core.napi.js_truthy(c.env, c.get(execution, "providerID")?)? && core.napi.js_truthy(c.env, c.get(execution, "modelID")?)?)
+}
+
+pub fn account_task_portable(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(task_portable(c, c.arg(0))?)
+}
+
+pub fn account_task_target(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let matches = c.arg(0)
+    let count = core.napi.js_len(c.env, matches)?
+    if count > 1 { return c.null() }
+    if count == 0 { return c.arg(1) }
+    let entry = core.napi.js_at(c.env, matches, 0)?
+    if !task_portable(c, c.get(entry, "task")?)? { return c.null() }
+    c.get(entry, "project")?
+}
+
+pub fn account_task_adopt(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let loops = c.arg(0)
+    let accepted = core.napi.js_list(c.env, [])?
+    for i in 0..core.napi.js_len(c.env, loops)?.to_u64() {
+        let entry = core.napi.js_at(c.env, loops, i.to_u32())?
+        if core.napi.js_truthy(c.env, c.method(c.arg(1), "has", [c.get(entry, "project")?])?)? { continue }
+        let id = c.get(entry, "id")?
+        if core.napi.js_truthy(c.env, c.method(c.arg(2), "has", [id])?)? || c.text(id)?.starts_with("loop:") { continue }
+        let record = c.object()?
+        c.set(record, "scope", c.arg(3))?
+        c.set(record, "id", id)?
+        let _ = c.method(accepted, "push", [record])?
+    }
+    accepted
+}

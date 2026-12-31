@@ -1,0 +1,177 @@
+namespace ocwalkthrough
+
+priv fn q(s: str) -> str { std.json.encode(s) }
+priv fn parse(s: str) -> std.json.Value { std.json.Value.parse(s) ?? .Null }
+priv fn get(v: std.json.Value, k: str) -> std.json.Value { v.get(k) ?? .Null }
+priv fn raw(v: std.json.Value, k: str) -> str { get(v,k).as_str() ?? "" }
+priv fn text(v: std.json.Value, k: str) -> str { raw(v,k).trim() }
+priv fn yes(v: std.json.Value, k: str) -> bool { get(v,k).as_bool() ?? false }
+priv fn number(v: std.json.Value, k: str) -> u64 {
+    let n = get(v,k)
+    if n is .Str(s) { return std.num.parse_u64(s.trim()) ?? 0 }
+    n.as_u64() ?? 0
+}
+priv fn rows(v: std.json.Value, k: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if get(v,k) is .List { items } {
+        for i in 0..items.len() { out.push(items[i].clone()) }
+    }
+    out
+}
+priv fn lower(s: str) -> str { std.text.ascii_lower_str(s) }
+priv fn list(items: Vec<str>) -> str { "[${std.text.join(items,",")}]" }
+priv fn fallback(s: str, other: str) -> str { if s == "" { other.clone() } else { s.clone() } }
+priv fn sha(s: str) -> str { std.enc.hex_32(std.crypto.sha256(s)) }
+priv fn git_hash(data: [u8]) -> str {
+    let hash = std.crypto.sha1(data)
+    let alphabet = "0123456789abcdef"
+    let out = std.bytes.Bytes.new()
+    for i in 0..20 {
+        let b = hash[i].to_u64()
+        out.push_byte(alphabet.byte(b / 16))
+        out.push_byte(alphabet.byte(b % 16))
+    }
+    out.to_str() ?? ""
+}
+
+priv fn hex(s: str) -> bool {
+    for c in s.chars() {
+        if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { return false }
+    }
+    true
+}
+
+priv fn project(s: str, owner: bool) -> bool {
+    if owner && s.is_empty() { return true }
+    if s.is_empty() || (!owner && s.contains("/")) { return false }
+    for part in s.split("/") {
+        if owner && (part.is_empty() || part.starts_with(".") || part.ends_with(".") || part.contains("..")) { return false }
+        for c in part.chars() {
+            if !(c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 95 || c == 45 || c == 46) { return false }
+        }
+    }
+    true
+}
+
+priv struct Source {
+    pub json: str
+    pub key: str
+    pub scope: str
+    pub line: str
+}
+
+priv fn source(v: std.json.Value) -> Result<Source,str> {
+    if !v.is_object() && !v.is_array() { return .Err("source is required") }
+    let kind = get(v,"kind").as_str() ?? "undefined"
+    if kind == "working-tree" {
+        let scope = get(v,"scope").as_str() ?? "all"
+        if scope != "all" && scope != "working" && scope != "staged" { return .Err("Unknown working-tree scope \"$scope\"") }
+        let label = if scope == "all" { "staged and unstaged" } else { scope.clone() }
+        return .Ok(Source { json: "{\"kind\":\"working-tree\",\"scope\":\"$scope\"}", key: "working-tree:$scope",
+            line: "Uncommitted local changes ($label).", scope })
+    }
+    if kind == "branch" {
+        let base = text(v,"baseRef")
+        let head = text(v,"headRef")
+        if base == "" || head == "" { return .Err("branch sources require baseRef and headRef") }
+        return .Ok(Source { json: "{\"kind\":\"branch\",\"baseRef\":${q(base)},\"headRef\":${q(head)}}",
+            key: "branch:$base...$head", scope: "branch",
+            line: "All work on branch \"$head\" that is not in \"$base\". Changes merged in from $base are already excluded." })
+    }
+    if kind == "commit" {
+        let hash = lower(raw(v,"hash"))
+        if (hash.len() != 40 && hash.len() != 64) || !hex(hash) { return .Err("commit sources require a full commit hash") }
+        return .Ok(Source { json: "{\"kind\":\"commit\",\"hash\":\"$hash\"}", key: "commit:$hash", scope: "commit",
+            line: "Only the changes introduced by commit $hash, relative to its first parent (or the empty tree for a root commit)." })
+    }
+    if kind != "pr" { return .Err("Unknown source kind \"$kind\"") }
+    let n = number(v,"number")
+    if n == 0 { return .Err("pr sources require a positive number") }
+    let rev = lower(raw(v,"revision"))
+    if v.get_view("revision").is_some() && (rev.len() != 40 || !hex(rev)) { return .Err("pr sources require a full revision SHA") }
+    let json = "{\"kind\":\"pr\",\"number\":$n"
+    let key = "pr:$n"
+    if v.get_view("sourceRepo").is_some() {
+        let r = get(v,"sourceRepo")
+        let owner = get(r,"owner").as_str() ?? return .Err("pr sources require a valid repository")
+        let repo = raw(r,"repo")
+        if !project(owner,true) || !project(repo,false) { return .Err("pr sources require a valid repository") }
+        let name = if owner == "" { repo.clone() } else { "$owner/$repo" }
+        key = "pr:$name:$n"
+        json.push(",\"sourceRepo\":{\"owner\":${q(owner)},\"repo\":${q(repo)}}")
+    }
+    if rev != "" {
+        key.push("@$rev")
+        json.push(",\"revision\":\"$rev\"")
+    }
+    if yes(v,"linked") { json.push(",\"linked\":true") }
+    json.push("}")
+    .Ok(Source { json, key, scope: "pr:$n", line: "Pull request #$n." })
+}
+
+// Host-supplied capabilities and canonical binding. Never hydrate from request JSON.
+pub struct Authority {
+    pub directory: str
+    pub root: str
+    pub binding: std.json.Value = .Null
+    pub patch: bool = false
+    pub revisions: bool = false
+    pub top_level: bool = false
+    pub label: str = "Pull request #"
+    pub saved_model: str = ""
+    pub variant: str = ""
+    // Why the folder has no readable repository. A valid source reports it.
+    pub unreadable: Option<Reply> = .None
+}
+
+priv fn binding(auth: Authority, input: std.json.Value, src: std.json.Value) -> Result<str,Reply> {
+    if raw(src,"kind") != "pr" { return .Ok("") }
+    let b = auth.binding
+    if b.is_null() { return .Err(error(501,"Bound source control reads are unavailable","SOURCE_CONTROL_BINDING_UNAVAILABLE")) }
+    let invalid = error(400,"A trusted source control read context is required for pull request walkthroughs","INVALID_SOURCE_CONTROL_READ_CONTEXT")
+    let fields: Vec<str> = []
+    for k in ["provider","instance","accountId","repositoryId","bindingRevision","directory","primaryRemote"] {
+        if k == "bindingRevision" {
+            let revision = get(b,k).as_u64() ?? return .Err(invalid.clone())
+            let candidate = get(input,k)
+            let value = if candidate is .Str(s) { std.num.parse_u64(s.trim()) ?? return .Err(invalid.clone()) }
+                else { candidate.as_u64() ?? return .Err(invalid.clone()) }
+            if value != revision { return .Err(invalid.clone()) }
+            fields.push("\"bindingRevision\":$revision")
+        } else {
+            let value = get(b,k).as_str() ?? return .Err(invalid.clone())
+            if k == "directory" {
+                if auth.directory != value { return .Err(invalid.clone()) }
+            } else if get(input,k) != .Str(value.clone()) { return .Err(invalid.clone()) }
+            fields.push("\"$k\":${q(value)}")
+        }
+    }
+    if !auth.patch { return .Err(error(422,"This source control provider does not offer change request walkthroughs","UNSUPPORTED_WALKTHROUGH_PROVIDER")) }
+    if !auth.top_level && get(get(src,"sourceRepo"),"owner") == .Str("") { return .Err(error(400,"pr sources require a valid repository","")) }
+    if src.get_view("revision").is_some() && !auth.revisions {
+        return .Err(error(400,"This source control provider does not keep change request revisions","INVALID_SOURCE_CONTROL_READ_CONTEXT"))
+    }
+    .Ok("{${std.text.join(fields,",")}}")
+}
+
+priv fn blob(url: str) -> str {
+    let comma = url.find(",") ?? return "null"
+    if !url.starts_with("data:") || !url[0..comma].ends_with(";base64") { return "null" }
+    let bytes = std.enc.base64_decode_vec(url[comma+1..url.len()],.Standard) ?? return "null"
+    let data = std.bytes.Bytes.new()
+    data.push_str("blob ${bytes.len()}")
+    data.push_byte(0)
+    data.push_bytes(bytes.view_of())
+    q(git_hash(data.view_of()))
+}
+
+priv fn versions(v: std.json.Value, binary: bool) -> str {
+    if !binary { return v.encode() }
+    let .Object { keys, values } = v else { return v.encode() }
+    let fields: Vec<str> = []
+    for i in 0..keys.len() {
+        if keys[i] != "originalBlob" && keys[i] != "modifiedBlob" { fields.push("${q(keys[i])}:${values[i].encode()}") }
+    }
+    for side in ["original","modified"] { fields.push("\"${side}Blob\":${blob(raw(v,side))}") }
+    "{${std.text.join(fields,",")}}"
+}

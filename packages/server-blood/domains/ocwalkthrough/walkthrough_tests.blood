@@ -1,0 +1,178 @@
+namespace ocwalkthrough
+
+priv fn fixture() -> Authority {
+    Authority { directory: "/repo", root: "/repo", saved_model: "fake/test", variant: "high" }
+}
+
+priv fn local() -> std.json.Value { parse(r#"{"directory":"/repo","source":{"kind":"working-tree"}}"#) }
+
+priv fn progress(mut e: Engine) -> str {
+    let input = parse(r#"{"directory":"/repo","source":"{\"kind\":\"working-tree\"}"}"#)
+    let .Done(r) = e.begin(fixture(),"GET","/api/walkthrough/progress",input) else { return "error" }
+    raw(parse(r.body),"stage")
+}
+
+priv fn begin_job(mut e: Engine) -> Step { e.begin(fixture(),"POST","/api/walkthrough/generate",local()) }
+
+priv fn sample() -> Collected {
+    Collected { changes: Changes { working: "diff --git a/x b/x\n@@ -0,0 +1 @@\n+value\n" },
+        model: parse(r#"{"providerID":"fake","modelID":"test","inputCharBudget":50000}"#) }
+}
+
+test "one generation, explicit cancellation, late response cannot clear replacement" {
+    provide { std.sys.MemFs } {
+        let e = Engine.new("/test")
+        let .Collect(t) = begin_job(mut e) else { assert(false); return }
+        assert(t.model == "fake/test" && t.variant == "high")
+        assert(progress(mut e) == "collecting")
+        let .Join(id) = begin_job(mut e) else { assert(false); return }
+        assert(t.id == id)
+        let .Ask(a) = e.collected(move t,sample()) else { assert(false); return }
+        assert(a.timeout_ms == 125000 && progress(mut e) == "asking")
+        let .Cancel(stopped,r) = e.begin(fixture(),"POST","/api/walkthrough/cancel",local()) else { assert(false); return }
+        assert(stopped == id && yes(parse(r.body),"cancelled"))
+        assert(progress(mut e) == "asking")
+        assert(e.abort_settled(stopped))
+        let .Collect(next) = begin_job(mut e) else { assert(false); return }
+        assert(next.id != id)
+        assert(e.answered(move a,Answer {}) is .Discard)
+        assert(progress(mut e) == "collecting")
+        let .Done(failed) = e.collected(move next,Collected {}) else { assert(false); return }
+        assert(failed.status == 404 && progress(mut e) == "")
+    }
+}
+
+test "a folder without a repository fails every local read, but an invalid source is named first" {
+    provide { std.sys.MemFs } {
+        let e = Engine.new("/test")
+        let auth = fixture()
+        auth.unreadable = .Some(error(500,"no repository",""))
+        for path in ["/api/walkthrough/generate","/api/walkthrough/cancel"] {
+            let .Done(r) = e.begin(auth,"POST",path,local()) else { assert(false); return }
+            assert(r.status == 500 && raw(parse(r.body),"error") == "no repository")
+        }
+        let .Done(bad) = e.begin(auth,"POST","/api/walkthrough/generate",parse(r#"{"directory":"/repo"}"#)) else { assert(false); return }
+        assert(bad.status == 400)
+    }
+}
+
+test "a running request is wanted until it is cancelled or replaced" {
+    provide { std.sys.MemFs } {
+        let e = Engine.new("/test")
+        let .Collect(t) = begin_job(mut e) else { assert(false); return }
+        assert(e.wanted(t.id) && !e.wanted(t.id+1))
+        let _ = e.begin(fixture(),"POST","/api/walkthrough/cancel",local())
+        assert(!e.wanted(t.id))
+        let _ = e.abort_settled(t.id)
+        assert(!e.wanted(t.id))
+    }
+}
+
+test "schema fallback is learned only after a usable reply and retained across sources" {
+    provide { std.sys.MemFs } {
+        let e = Engine.new("/test")
+        let .Collect(t) = begin_job(mut e) else { assert(false); return }
+        let .Ask(a) = e.collected(move t,sample()) else { assert(false); return }
+        let .Ask(b) = e.answered(move a,Answer { status: 422 }) else { assert(false); return }
+        assert(b.response_schema == "" && progress(mut e) == "retrying")
+        let .Assemble(c,body) = e.answered(move b,Answer { text: "{}" }) else { assert(false); return }
+        let .Done(invalid) = e.assemble(c,body,"now") else { assert(false); return }
+        assert(invalid.status == 409 && e.refused.len() == 0)
+        let .Collect(t2) = begin_job(mut e) else { assert(false); return }
+        let .Ask(a2) = e.collected(move t2,sample()) else { assert(false); return }
+        assert(a2.response_schema != "")
+        let .Ask(b2) = e.answered(move a2,Answer { status: 400, reason: .Some("invalid_request") }) else { assert(false); return }
+        let reply = r#"{"chapters":[{"stops":[{"prose":"Explanation","hunks":["h1"]}]}]}"#
+        let .Assemble(c2,text2) = e.answered(move b2,Answer { text: reply }) else { assert(false); return }
+        assert(progress(mut e) == "assembling")
+        let .Done(saved) = e.assemble(c2,text2,"now") else { assert(false); return }
+        assert(saved.status == 200 && e.refused.contains("fake/test"))
+        let input = parse(r#"{"directory":"/repo","source":{"kind":"working-tree","scope":"working"}}"#)
+        let .Collect(t3) = e.begin(fixture(),"POST","/api/walkthrough/generate",input) else { assert(false); return }
+        let .Ask(a3) = e.collected(move t3,sample()) else { assert(false); return }
+        assert(a3.response_schema == "" && a3.system.ends_with(instruction()))
+        let .Done(failure) = e.answered(move a3,Answer { status: 400, code: "output-exhausted" }) else { assert(false); return }
+        assert(failure.status == 409 && progress(mut e) == "")
+    }
+}
+
+priv layer FixtureReader: Reader {
+    fn patch(_dir: str, op: Read) -> Result<str,Reply> {
+        if op is .ChangePatch(req) {
+            if number(parse(req),"number") == 9 { return .Ok("") }
+        }
+        .Err(error(502,"Unexpected patch",""))
+    }
+    fn untracked(_dir: str) -> Result<Vec<str>,Reply> { .Err(error(502,"Unexpected untracked","")) }
+    fn file(_dir: str, request: str) -> Result<std.json.Value,Reply> {
+        let v = parse(request)
+        if !yes(v,"binary") || raw(v,"path") != "new" || raw(v,"previousPath") != "old" || raw(v,"status") != "R" ||
+            !yes(get(v,"context"),"linked") { return .Err(error(502,"Unexpected file","")) }
+        .Ok(parse(r#"{"original":"data:image/png;base64,","modified":"data:image/png;base64,YQ=="}"#))
+    }
+}
+
+test "bound PR file, empty diff, changed binding and unavailable provider" {
+    provide { std.sys.MemFs, FixtureReader } {
+        let e = Engine.new("/test")
+        let auth = fixture()
+        let fields = "\"directory\":\"/repo\",\"provider\":\"github\",\"accountId\":\"a\",\"instance\":\"test\",\"repositoryId\":\"r\",\"bindingRevision\":1,\"primaryRemote\":\"origin\""
+        let src = q(r#"{"kind":"pr","number":9,"linked":true}"#)
+        let query = parse("{$fields,\"source\":$src,\"path\":\" new \",\"previousPath\":\"old\",\"status\":\"R\",\"binary\":\"true\"}")
+        let .Done(no_binding) = e.begin(auth,"GET","/api/walkthrough/pr-file",query) else { assert(false); return }
+        assert(no_binding.status == 501)
+        auth.binding = parse("{$fields}")
+        let .Done(unsupported) = e.begin(auth,"GET","/api/walkthrough/pr-file",query) else { assert(false); return }
+        assert(unsupported.status == 422)
+        auth.patch = true
+        let .Collect(file) = e.begin(auth,"GET","/api/walkthrough/pr-file",query) else { assert(false); return }
+        let data = Collected {}
+        collect_diff(file,mut data)
+        let .Done(versions_reply) = e.collected(move file,data) else { assert(false); return }
+        assert(raw(parse(versions_reply.body),"originalBlob") == "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391")
+        assert(raw(parse(versions_reply.body),"modifiedBlob") == "2e65efe2a145dda7ee51d1741299f848e5bf752e")
+        for path in ["/api/walkthrough/pr-diff","/api/walkthrough"] {
+            let .Collect(t) = e.begin(auth,"GET",path,query) else { assert(false); return }
+            let collected = Collected {}
+            collect_diff(t,mut collected)
+            let .Done(r) = e.collected(move t,collected) else { assert(false); return }
+            if path.ends_with("pr-diff") { assert(r.mime == "text/plain" && r.body == "") }
+            else { assert(r.status == 404 && raw(parse(r.body),"code") == "empty-diff") }
+        }
+        auth.binding = parse("{${fields.replace(":1,",":2,")}}")
+        let .Done(stale) = e.begin(auth,"GET","/api/walkthrough/progress",query) else { assert(false); return }
+        assert(stale.status == 400)
+    }
+}
+
+test "a story keeps its links and a malformed diagram is dropped whole" {
+    let .Ok(s) = source(get(local(),"source")) else { assert(false); return }
+    let d = digest(s,Changes { staged: "diff --git a/t b/t\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/m b/m\n@@ -1 +1 @@\n-c\n+d\n@@ -9 +9 @@\n-e\n+f" })
+    let ids = d.ids.clone()
+    let stops = r#"[{"hunks":["h2"],"prose":" "},{"hunks":["h3","h1","h2","h3"],"prose":"The guard and its test."}]"#
+    let story = r#"Write offline.\n\n[Save](#h1,h3) and [sync](#h1) or [skip](#h99)."#
+    let edge = r#"{"from":"Save","to":"Queue","when":""}"#
+    let .Some(w) = normalize("{\"story\":\"$story\",\"diagram\":[$edge],\"chapters\":[{\"stops\":$stops}]}",d) else { assert(false); return }
+    assert(w.chapters[0].stops[0].hunkIds == [ids[1].clone(),ids[2].clone(),ids[0].clone()])
+    assert(citations("[a](#h1, h2) [b](#h1,x) [d](#h2 ,h3) [e](#h) [f](#h3",d).keys_view().len() == 2)
+    assert(w.references.len() == 2 && (w.references.get("h3") ?? "") == ids[2] && w.diagram.len() == 1)
+    for bad in ["$edge,null",r#"{"from":"Save","to":"Save","when":""}"#,r#"{"from":"Save","to":"Queue"}"#] {
+        let .Some(other) = normalize("{\"story\":\"$story\",\"diagram\":[$bad],\"chapters\":[{\"stops\":$stops}]}",d) else { assert(false); return }
+        assert(other.diagram.is_empty() && other.story == w.story)
+        assert(!walkthrough_json(other).contains("\"diagram\"") && walkthrough_json(other).contains("\"references\""))
+    }
+    let old: Walkthrough = std.json.decode(r#"{"title":"a","focus":"","chapters":[],"routine":[],"droppedAnchors":0}"#) catch { std.json.Bad { .. } => { assert(false); return } }
+    assert(old.story == "" && old.diagram.is_empty())
+    assert(walkthrough_json(old) == r#"{"title":"a","focus":"","chapters":[],"routine":[]}"#)
+}
+
+test "generated files, duplicate hunk bodies and budgets" {
+    let .Ok(s) = source(get(local(),"source")) else { assert(false); return }
+    let patch = "diff --git a/x b/x\n@@ -1 +1 @@\n-a\n+b\n@@ -1 +1 @@\n-a\n+b"
+    let d = digest(s,Changes { staged: patch.clone(), working: patch.replace("/x","/bun.lock") })
+    assert(d.generated == 1 && d.files.len() == 1 && d.ids.len() == 4 && d.aliases.len() == 2)
+    assert(d.ids[1] == "${d.ids[0]}-2")
+    assert(output_tokens(100000,0) == 25000 && output_tokens(900000,0) == 96000 && output_tokens(1000,700) == 700)
+    assert(available("abcdef",6,parse(r#"{"inputCharBudget":9,"inputTokenCap":1}"#),false) == 0)
+    assert(language("zh_tw") == "zh-TW" && language("pt") == "en")
+}

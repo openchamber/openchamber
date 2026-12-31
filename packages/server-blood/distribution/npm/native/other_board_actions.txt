@@ -1,0 +1,3 @@
+board.choose board_choose call
+board.judge board_judge call
+board.footer board_footer call

@@ -1,0 +1,141 @@
+namespace ocfiles
+
+priv fn change_tree(root: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    std.sys.Fs.make_dir_all("$root/src/deep")?
+    std.sys.Fs.make_dir_all("$root/lib")?
+    std.sys.Fs.make_dir_all("${root}2/keep")?
+    std.sys.write_text("$root/src/a.ts", "source")?
+    std.sys.write_text("$root/lib/a.ts", "keep me")?
+    std.sys.write_text("${root}2/keep/secret", "outside")?
+    std.os.symlink("${root}2/keep", "$root/out")?
+    std.os.symlink("src", "$root/alias")?
+}
+
+priv fn change_rename(pinned: Root) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno, Error, ChangeError } {
+    let root = pinned.path.clone()
+    assert(rename(pinned, "$root/src/a.ts", "$root/src/deep/тест.ts")? == "$root/src/deep/тест.ts")
+    assert(read(root, "src/deep/тест.ts", 9)? == std.bytes.of_str("source"))
+    // A link inside the root is a valid route to a folder.
+    assert(rename(pinned, "$root/alias/deep/тест.ts", "$root/src/a.ts")? == "$root/src/a.ts")
+    let taken = try rename(pinned, "$root/src/a.ts", "$root/lib/a.ts")
+    assert(taken is .Err(.Exists))
+    assert(read(root, "lib/a.ts", 9)? == std.bytes.of_str("keep me"))
+    assert(read(root, "src/a.ts", 9)? == std.bytes.of_str("source"))
+    std.sys.Fs.make_dir_all("$root/lib/deep")?
+    let folder = try rename(pinned, "$root/src/deep", "$root/lib/deep")
+    assert(folder is .Err(.Exists))
+    let link = try rename(pinned, "$root/src/a.ts", "$root/out")
+    assert(link is .Err(.Exists))
+    let inside = try rename(pinned, "$root/src", "$root/src/deep/src")
+    assert(inside is .Err(.IntoItself))
+    let aliased = try rename(pinned, "$root/src", "$root/alias/deep/src")
+    assert(aliased is .Err(.IntoItself))
+    let missing = try rename(pinned, "$root/none", "$root/b")
+    assert(missing is .Err(.Missing))
+    let folderless = try rename(pinned, "$root/src/a.ts", "$root/none/b")
+    assert(folderless is .Err(.Missing))
+    let same = rename(pinned, "$root/src/a.ts", "$root/src/a.ts")?
+    assert(same == "$root/src/a.ts")
+    // Moving a link moves the link itself.
+    let _ = rename(pinned, "$root/out", "$root/lib/out")?
+    assert(std.sys.stat_meta(std.os.lstat("$root/lib/out")?).kind is .Symlink)
+    assert(std.sys.Fs.exists("$root/lib/out/secret")?)
+    let _ = rename(pinned, "$root/lib/out", "$root/out")?
+}
+
+priv fn change_refusals(pinned: Root) needs { std.os.Libc } fails { Error } {
+    let root = pinned.path.clone()
+    for path in ["${root}2/keep/secret", "$root/../project2/keep/secret", "src/a.ts", "~/a", ""] {
+        let gone = try remove(pinned, path)
+        assert(gone is .Err(.Outside))
+        let moved = try rename(pinned, path, "$root/moved")
+        assert(moved is .Err(.Outside))
+        let sent = try rename(pinned, "$root/src/a.ts", path)
+        assert(sent is .Err(.Outside))
+    }
+    let gone = try remove(pinned, "$root/out/secret")
+    assert(gone is .Err(.Denied))
+    let moved = try rename(pinned, "$root/out/secret", "$root/moved")
+    assert(moved is .Err(.Denied))
+    let sent = try rename(pinned, "$root/src/a.ts", "$root/out/a.ts")
+    assert(sent is .Err(.Denied))
+    // Destination containment wins over a missing source.
+    let both = try rename(pinned, "$root/none", "$root/out/a.ts")
+    assert(both is .Err(.Denied))
+    let whole = try remove(pinned, "$root/src/..")
+    assert(whole is .Err(.Denied))
+    let base = try rename(pinned, root, "$root/src/root")
+    assert(base is .Err(.IntoItself))
+    let over = try rename(pinned, "$root/src", root)
+    assert(over is .Err(.Exists))
+    assert(read("${root}2", "keep/secret", 9)? == std.bytes.of_str("outside"))
+    assert(read(root, "src/a.ts", 9)? == std.bytes.of_str("source"))
+}
+
+// A name that is not UTF-8 must not keep its folder alive.
+priv fn raw_name(path: str) needs { std.os.Libc } fails { std.os.Errno } {
+    let raw: Vec<u8> = [255]
+    let dir = std.os.DirFd.open_dir(path)?
+    defer dir.close_quiet()
+    dir.mkdir_at_bytes(raw, 0o700)?
+}
+
+priv fn locked(pinned: Root) -> Result<str, ChangeError> needs { std.os.Libc } fails { std.os.Errno } {
+    let root = pinned.path.clone()
+    let dir = std.os.DirFd.open_dir("$root/locked")?
+    defer dir.close_quiet()
+    std.os.fchmod(dir.raw_fd(), 0o500)?
+    let result = try remove(pinned, "$root/locked/in")
+    std.os.fchmod(dir.raw_fd(), 0o700)?
+    result
+}
+
+priv fn change_remove(pinned: Root) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno, Error, ChangeError } {
+    let root = pinned.path.clone()
+    std.os.symlink("${root}2/keep", "$root/src/deep/out")?
+    raw_name("$root/src/deep")?
+    assert(remove(pinned, "$root/alias/a.ts")? == "$root/alias/a.ts")
+    assert(!std.sys.Fs.exists("$root/src/a.ts")?)
+    assert(remove(pinned, "$root/alias")? == "$root/alias")
+    assert(std.sys.Fs.exists("$root/src/deep")?)
+    let _ = remove(pinned, "$root/src")?
+    assert(!std.sys.Fs.exists("$root/src")?)
+    let _ = remove(pinned, "$root/out")?
+    assert(read("${root}2", "keep/secret", 9)? == std.bytes.of_str("outside"))
+    // Like force: a missing entry or parent is already removed.
+    let _ = remove(pinned, "$root/src")?
+    let _ = remove(pinned, "$root/none/deeper")?
+    let below = try remove(pinned, "$root/lib/a.ts/x")
+    assert(below is .Err(.Failed))
+    std.sys.Fs.make_dir_all("$root/locked/in")?
+    assert(locked(pinned)? is .Err(.Permission))
+}
+
+priv fn change_identity(pinned: Root) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
+    let root = pinned.path.clone()
+    // Another folder at the same path is not the one that was authorized.
+    std.sys.Fs.rename(root, "$root-moved")?
+    std.sys.Fs.make_dir_all("$root/lib")?
+    assert((try remove(pinned, "$root/lib")) is .Err(.RootChanged))
+    assert((try rename(pinned, "$root/lib", "$root/b")) is .Err(.RootChanged))
+    assert(std.sys.Fs.exists("$root/lib")?)
+}
+
+priv fn change_scenario() needs { std.sys.Fs, std.sys.Env, std.os.Libc } fails { std.sys.IoError, std.os.Errno, Error, ChangeError } {
+    let temp = std.r#test.TempDir.with_prefix("occhange")?
+    defer temp.close_quiet()
+    let root = temp.join("project")?
+    change_tree(root)?
+    let pinned = Root.pin(root) ?? Root { path: "", dev: 0, inode: 0 }
+    change_rename(pinned)?
+    change_refusals(pinned)?
+    change_remove(pinned)?
+    change_identity(pinned)?
+}
+
+test "rename and remove stay inside the authorized root" {
+    provide { std.sys.Host, std.os.Libc } {
+        let result: Option<()> = try change_scenario()
+        assert(result.is_some())
+    }
+}

@@ -1,0 +1,48 @@
+namespace ocnodes
+
+test "pressure takes precedence over running and old peers retain a count" {
+    let r = Resources { cpuLoad: .Some(0.9), memoryAvailable: .Some(4294967296), diskFree: .Some(8589934591) }
+    assert activity(r,.Some(2)).encode() == r#"{"kind":"disk","bytes":8589934591}"#
+    assert !confirmable(r) && !confirmable(Resources {})
+    r.diskFree = .Some(8589934592)
+    assert confirmable(r) && activity(r,.Some(2)).encode() == r#"{"kind":"busy"}"#
+    r.cpuLoad = .Some(0.89)
+    assert activity(r,.Some(0)).encode() == r#"{"kind":"idle"}"#
+    assert activity(Resources {},.Some(2)).encode() == r#"{"kind":"running","count":2}"#
+    assert activity(Resources {},.Some(0)).encode() == r#"{"kind":"unknown"}"#
+}
+
+test "draft ranks health before roots and honours a current selection only" {
+    let r = Resources { cpuLoad: .Some(0.1), memoryAvailable: .Some(17179869184), diskFree: .Some(34359738368) }
+    let here = Candidate { id:"local",name:"here",directory:"/one",route:"local",running:3,resources:r }
+    let peer = Candidate { id:"abc",name:"there",directory:"/nodes/abc/two",route:"relay",running:1,resources:r }
+    let draft = Draft { choices:[here.clone(),peer.clone()] }
+    rank(mut draft,"")
+    assert choice(draft).contains(r#""reason":"fewer""#) && draft.choices[0].id == "abc"
+    peer.resources.cpuLoad = .Some(0.95)
+    draft = Draft { choices:[here.clone(),peer.clone()] }
+    rank(mut draft,"")
+    assert draft.choices[0].id == "local"
+    rank(mut draft,"abc")
+    assert draft.choices[0].id == "abc"
+    draft.choices[0].stale = true
+    rank(mut draft,"abc")
+    assert draft.choices.len() == 1 && choice(draft).contains("too old")
+}
+
+test "cgroup mount roots and split controllers keep their limiting ancestors" {
+    let (v2, paths) = levels("0::/tenant/job/worker","1 0 0:1 /tenant /sys/cg\\040test rw - cgroup2 none rw","cpu")
+    assert v2 && paths.len() == 3 && paths[0] == "/sys/cg test/job/worker" && paths[2] == "/sys/cg test"
+    let (single, cpu) = levels("1:cpu,cpuacct:/job\n2:memory:/other","","cpuacct")
+    assert !single && cpu[0] == "/sys/fs/cgroup/cpu,cpuacct/job"
+}
+
+test "reading an absent project folder measures the containing volume" {
+    provide { std.sys.Host, ocpairing.Native } {
+        let reader = Sampler {}
+        let r = sample(mut reader,"/tmp/oc-not-created/child",2,true)
+        assert r.diskFree.is_some() && r.memoryAvailable.is_some()
+        // Windows needs two samples for a load.
+        assert r.cpuLoad.is_some() || std.os.windows()
+    }
+}

@@ -1,0 +1,158 @@
+namespace core
+
+priv fn gr_plain(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !(core.napi.js_type(c.env, value)? is .Object) || core.napi.js_is_array(c.env, value)? { return false }
+    let object = core.napi.js_global(c.env, "Object")?
+    core.napi.js_same(c.env, c.method(object, "getPrototypeOf", [value])?, c.get(object, "prototype")?)?
+}
+
+priv fn gr_keys(c: Call, value: u64, required: [str], optional: [str]) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gr_plain(c, value)? { return false }
+    let keys = c.method(core.napi.js_global(c.env, "Object")?, "keys", [value])?
+    for key in required {
+        if !core.napi.js_is_true(c.env, c.method(keys, "includes", [c.string(key)?])?)? { return false }
+    }
+    for i in 0..core.napi.js_len(c.env, keys)? {
+        let name = c.text(core.napi.js_at(c.env, keys, i)?)?
+        let known = for key in required { if key == name { break true } } else { false }
+        if !known {
+            for key in optional { if key == name { break } } else { return false }
+        }
+    }
+    true
+}
+
+pub fn git_frozen(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.arg(0)
+    let object = core.napi.js_global(c.env, "Object")?
+    if core.napi.js_is_array(c.env, value)? {
+        return c.method(object, "freeze", [c.method(value, "map", [c.arg(1)])?])?
+    }
+    if !gr_plain(c, value)? { return value }
+    let items = c.method(object, "entries", [value])?
+    let pairs: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, items)? {
+        let pair = core.napi.js_at(c.env, items, i)?
+        let child = c.call(c.arg(1), c.undefined(), [core.napi.js_at(c.env, pair, 1)?])?
+        pairs.push(core.napi.js_list(c.env, [core.napi.js_at(c.env, pair, 0)?, child])?)
+    }
+    c.method(object, "freeze", [c.method(object, "fromEntries", [core.napi.js_list(c.env, pairs)?])?])?
+}
+
+priv fn gr_status(c: Call, parts: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let statuses: Map<str, bool> = Map.new()
+    let needed = false
+    for i in 0..core.napi.js_len(c.env, parts)? {
+        let field = c.get(core.napi.js_at(c.env, parts, i)?, "status")?
+        if !core.napi.js_is(c.env, field, "not-needed")? { needed = true }
+        if core.napi.js_type(c.env, field)? is .Text { statuses.insert(c.text(field)?, true) }
+    }
+    if !needed { return "not-needed" }
+    for status in ["cancelled", "invalid", "client-missing", "authorization-required", "failed"] {
+        if statuses.lookup(status) ?? false { return status.clone() }
+    }
+    "succeeded"
+}
+
+pub fn git_hydration_status(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.string(gr_status(c, c.arg(0))?)?
+}
+
+priv fn gr_has(c: Call, set: u64, item: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.method(set, "has", [item])?)?
+}
+
+priv fn gr_text(c: Call, value: u64, limit: f64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    ga_text(c, value)? && core.napi.js_f64(c.env, c.get(value, "length")?)? <= limit
+}
+
+priv fn gr_error(c: Call, error: u64, bounded: bool) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gr_keys(c, error, ["code", "message"], [])? || !gr_has(c, c.get(c.arg(1), "ERROR_CODES")?, c.get(error, "code")?)? { return false }
+    let msg = c.get(error, "message")?
+    if bounded { return gr_text(c, msg, 4096.0)? }
+    core.napi.js_type(c.env, msg)? is .Text && core.napi.js_truthy(c.env, msg)?
+}
+
+priv fn gr_steps(c: Call, steps: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_is_array(c.env, steps)? || core.napi.js_len(c.env, steps)? != 3 { return false }
+    let names = ["fetch", "pull", "push"]
+    for i in 0..3 {
+        let row = core.napi.js_at(c.env, steps, i.to_u32())?
+        if !gr_keys(c, row, ["step", "status"], ["error"])? || !core.napi.js_is(c.env, c.get(row, "step")?, names[i])? { return false }
+        let status = c.get(row, "status")?
+        let error = c.get(row, "error")?
+        if core.napi.js_is(c.env, status, "succeeded")? || core.napi.js_is(c.env, status, "skipped")? {
+            if !(core.napi.js_type(c.env, error)? is .Undefined) { return false }
+        } else if !(core.napi.js_is(c.env, status, "conflicted")? || core.napi.js_is(c.env, status, "failed")? ||
+            core.napi.js_is(c.env, status, "cancelled")?) || !gr_error(c, error, false)? { return false }
+    }
+    true
+}
+
+priv fn gr_hydration(c: Call, data: u64, succeeded: bool) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gr_keys(c, data, ["status", "submodules", "lfs"], [])? { return false }
+    let statuses = c.get(c.arg(1), "HYDRATION_STATUSES")?
+    let state = c.get(data, "status")?
+    if !gr_has(c, statuses, state)? { return false }
+    if succeeded && !core.napi.js_is(c.env, state, "succeeded")? && !core.napi.js_is(c.env, state, "not-needed")? { return false }
+    let parts: Vec<u64> = []
+    for key in ["submodules", "lfs"] {
+        let list = c.get(data, key)?
+        if !core.napi.js_is_array(c.env, list)? || core.napi.js_len(c.env, list)? > 256 { return false }
+        for i in 0..core.napi.js_len(c.env, list)? {
+            let row = core.napi.js_at(c.env, list, i)?
+            if !gr_keys(c, row, ["path", "status"], ["endpoint", "error"])? || !git_relative_checkout(c, c.get(row, "path")?)? { return false }
+            let status = c.get(row, "status")?
+            if !gr_has(c, statuses, status)? { return false }
+            let endpoint = c.get(row, "endpoint")?
+            if !(core.napi.js_type(c.env, endpoint)? is .Undefined) {
+                if !gr_keys(c, endpoint, ["displayUrl", "fingerprint"], [])? || !gr_text(c, c.get(endpoint, "fingerprint")?, 512.0)? ||
+                    !core.napi.js_is_true(c.env, c.method(c.arg(1), "isSafeDisplayEndpoint", [c.get(endpoint, "displayUrl")?])?)? { return false }
+            }
+            let error = c.get(row, "error")?
+            let ok = core.napi.js_is(c.env, status, "succeeded")? || core.napi.js_is(c.env, status, "not-needed")?
+            if ok != (core.napi.js_type(c.env, error)? is .Undefined) || (!ok && !gr_error(c, error, true)?) { return false }
+            parts.push(row)
+        }
+    }
+    core.napi.js_is(c.env, state, gr_status(c, core.napi.js_list(c.env, parts)?)?)?
+}
+
+pub fn git_valid_completion(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.arg(0)
+    if !gr_keys(c, value, ["state"], ["error", "stepResults", "hydration"])? { return c.boolean(false) }
+    let state = c.get(value, "state")?
+    if !gr_has(c, c.get(c.arg(1), "TERMINAL_STATES")?, state)? { return c.boolean(false) }
+    let ok = core.napi.js_is(c.env, state, "succeeded")?
+    let steps = c.get(value, "stepResults")?
+    if !(core.napi.js_type(c.env, steps)? is .Undefined) && !gr_steps(c, steps)? { return c.boolean(false) }
+    let hydration = c.get(value, "hydration")?
+    if !(core.napi.js_type(c.env, hydration)? is .Undefined) && !gr_hydration(c, hydration, ok)? { return c.boolean(false) }
+    let error = c.get(value, "error")?
+    if ok { return c.boolean(core.napi.js_type(c.env, error)? is .Undefined) }
+    let codes = c.get(c.get(c.arg(1), "STATE_ERROR_CODES")?, c.text(state)?)?
+    c.boolean(git_present(c, codes)? && gr_error(c, error, false)? && gr_has(c, codes, c.get(error, "code")?)?)
+}
+
+pub fn git_registry_actor(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.arg(0)
+    let actor = c.object()?
+    if gr_keys(c, value, ["fingerprint"], [])? {
+        let id = c.get(value, "fingerprint")?
+        if !(core.napi.js_type(c.env, id)? is .Text) || !git_test_string(c, id, r"^SHA256:[A-Za-z0-9+/]{43}=?$")? { return c.null() }
+        c.set(actor, "kind", c.string("ssh-key")?)?
+        c.set(actor, "fingerprint", id)?
+        return actor
+    }
+    if !gr_keys(c, value, ["provider", "instance", "accountId", "login"], [])? ||
+        !core.napi.js_is_true(c.env, c.call(c.arg(1), c.undefined(), [c.get(value, "provider")?])?)? ||
+        !gr_text(c, c.get(value, "instance")?, 4096.0)? || !gr_text(c, c.get(value, "accountId")?, 512.0)? { return c.null() }
+    c.set(actor, "kind", c.string("provider")?)?
+    git_copy(c, actor, value, ["provider", "instance", "accountId"])?
+    let login = c.get(value, "login")?
+    if !(core.napi.js_type(c.env, login)? is .Null) {
+        if !gr_text(c, login, 512.0)? { return c.null() }
+        c.set(actor, "login", login)?
+    }
+    actor
+}

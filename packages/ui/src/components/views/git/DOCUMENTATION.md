@@ -13,8 +13,10 @@ operation contracts belong to the runtime APIs and source-control modules.
 
 ### Comparison references
 
-- A comparison base must resolve to an existing ref and must differ from both
-  the current branch and its remote copy. A guessed `main` cannot make a
+- A comparison base must resolve to an existing ref and must never be the
+  current branch itself. Automatic detection also skips the current branch's
+  remote-tracking copy; an explicit choice may name that copy, which compares
+  the local branch with what was pushed. A guessed `main` cannot make a
   comparison available by itself.
 - Remote branch matching compares the whole branch name after the remote
   prefix. A suffix match would mistake `origin/feature/main` for `main`.
@@ -78,7 +80,11 @@ operation contracts belong to the runtime APIs and source-control modules.
 - An unreadable repository shows Git's diagnostic and retry. Initialization is
   unavailable because failure to read a repository does not establish its
   absence. Home and disk roots also exclude initialization because a repository
-  there would cover every file.
+  there would cover every file. A readable nested repository the user picked
+  shows its own content even when the project root is unreadable, as a worktree
+  inside a bare clone does. An automatic selection keeps the root's diagnostic.
+  `repositoriesKnown` is true for such a pick once discovery has answered:
+  surfaces wait for it to open a file, and an unreadable root never answers.
 - Once a repository becomes readable again, recovery re-reads its binding so a
   `safe.directory` refusal cannot leave a stale blocker behind.
 - Failed durable-operation reads and writes retain the blocker. An immediate
@@ -119,9 +125,12 @@ operation contracts belong to the runtime APIs and source-control modules.
   changes list. Its offset is kept per runtime and listed folder (the project
   root when repositories are listed, else the repository) in a module-level
   map and restored before the remounted list paints (`ChangesPanel`'s `memoryKey`).
-  A list of 1,000 rows or more is virtualized: the virtualizer reads its first
+  A list of 100 rows or more (1,000 on a phone, whose taller rows would correct
+  the scroll mid-flick) is virtualized: the virtualizer reads its first
   offset while rendering, before the scroller mounts, and writes it to the
   scroller when it attaches, so its `initialOffset` is the saved offset.
+- Bare icon actions in Git and diff rows share `ROW_ACTION_CLASS`: hover brightens
+  only the icon. Callers add the size.
 
 ### Unified Git and Changes surface
 
@@ -146,8 +155,8 @@ operation contracts belong to the runtime APIs and source-control modules.
   repository decides whether to reveal a working change or open the file in
   the editor. A chip with a renamed file's previous path reveals its current
   row. Staged entries and collapsed untracked folders count as working
-  changes. Failed reads keep the Changes path, and only files inside the
-  project are eligible for the editor fallback.
+  changes. Failed reads keep the Changes path. A file outside the project
+  opens in the editor at once, since no listed repository can hold it.
 - A file the panel is told to open is held at the top of the list until the
   reader moves it. Entries above it still load their diffs and grow, and a diff
   instance mounting shifts the shared scroller as it replaces content, so the
@@ -195,7 +204,7 @@ operation contracts belong to the runtime APIs and source-control modules.
   the sidebar lists commits or pull requests, picking one turns the sidebar
   into that item's file tree under a header with an icon-only back button, and
   the right side shows the selected file. Narrow: the list, then the item's
-  files as accordions under the same header (windowed from 1,000 files, as in
+  files as accordions under the same header (windowed from 40 files, as in
   `diffView/DOCUMENTATION.md`). Pull requests are listed in
   `PullRequestListPanel` instead of a dropdown; a pull request selected from
   elsewhere (a handoff or the branch's own) opens drilled in.
@@ -207,7 +216,16 @@ operation contracts belong to the runtime APIs and source-control modules.
   zone's target size (`data-zone-size`) minus the inset measured at rest. Deciding
   from the measured width swapped the whole body mid-animation, where the
   remount showed as a stall; widths seen during the animation are ignored, and
-  the settled width is measured again afterwards. The swap happens on the click,
+  the settled width is measured again afterwards. A view mounted while its panel
+  opens reads its width at once, because the card inside the moving panel already
+  has its final width, and renders no body before that (`isMeasured`): the first
+  open built the whole narrow list and swapped it for the wide one when the
+  panel stopped. While the panel moves, the body comes with the paint after the
+  header's (`lib/timing/betweenPaints.ts`), because both in one task held a frame
+  for 50 ms. A transition has no such limit: a busy page could hold the body back
+  until the panel stops. A panel hidden behind another
+  surface has no width and keeps its layout, or each visit elsewhere swapped the
+  body twice. The swap happens on the click,
   and through the animation the view's root is pinned to the target width on
   a compositor layer (`will-change: transform`), so the zone only clips and
   moves finished content: no layout or paint per frame. On a 120 Hz screen a
@@ -229,10 +247,16 @@ operation contracts belong to the runtime APIs and source-control modules.
   refresh rebuilds an equal one. Each cached entry remembers the status record
   it came from: one path can briefly sit in a group twice (an optimistic stage
   of a recreated deletion), and each row shows its own record.
+- Opening or closing the panel re-renders no collapsed changed-file row, in
+  either list. A row's `visible` is the panel's visibility and its own
+  expansion, the comparison's fetchers and the reviewed toggle keep their
+  identity, and only a shown diff reads `ZoneClosingContext`. Before that, each
+  click on the panel's button rendered every mounted row of a commit again,
+  most of the click's work.
 - A narrow row renders its full entry only while it is within 400px of the
   list's viewport, focused, held by the entry (an open comment, an editor
   opening, a context expansion, a hunk action), or has been expanded at least
-  once; the first 40 rows start full. An expanded-once row keeps the state that
+  once; the first 24 rows start full. An expanded-once row keeps the state that
   lives in the entry (unchanged context, Render anyway, the loaded staged patch,
   Find's full-context registration) across collapse and scrolling, as it did
   before windowing. Other rows show a placeholder of the same height with the
@@ -333,6 +357,7 @@ operation contracts belong to the runtime APIs and source-control modules.
   scope at the press, so the push and the refresh after it go to that
   repository whichever one is open when the commit returns. The header's
   sync state is per repository for the same reason.
+  Only the commit box reads the draft as it changes (`useCommitDraft` in `CommitSection`). The panels that call `useCommitBox` read it from the store when a commit, a generation or an insert runs, so a key in the message renders the commit box alone.
 - A sync, publish or push prepared in one repository stays valid when another
   repository is opened (`useGitPublishChooser`): only a change of that
   repository's branch, a runtime change or the panel closing makes it stale.
@@ -478,6 +503,13 @@ copy before a local branch. Explicit `refs/heads/` choices stay local, and refs
 on other remotes are rejected because matching names can belong to different
 projects. The shared base-selection precedence remains documented in the parent.
 
+### Why an explicit choice of the branch's own remote copy and not hiding it
+
+The picker lists every branch except the local branch itself, and comparing a
+branch with what was pushed is a real comparison. Automatic detection still
+skips the copy so a fresh tab never defaults to comparing a branch with itself,
+while a person choosing it asks for the unpushed range.
+
 ### Why a create form after closure and not a read-only preview
 
 A closed or merged request remains visible as branch history while the form
@@ -501,6 +533,15 @@ old folder reaches the new server.
 
 Git operations and inline diffs share the same working-tree loop: staging files or hunks, reviewing edits, and committing. Merging them into the retained `git` surface removes the tab-switch ping-pong, adapts automatically between narrow inline accordions and wide master-detail without a manual tree toggle, and keeps `DiffViewOptionsMenu` (`equalizer-2`) separate from repository operations in `···`.
 
+### Why the diff layout comes from one shared hook
+
+`useDiffLayout` (`../diffView/diffLayout.ts`) applies the Diff layout setting for
+this panel and for `DiffView`. Each used to read the setting itself, and here
+Dynamic fell through to inline. Dynamic shows new files inline and modified files
+side by side in a window at least 1100 px wide. The options menu shows what a
+modified file gets. Chat previews and the walkthrough keep Dynamic inline on
+purpose; see their own documents.
+
 ### Why the graph shares the commit list
 
 Each commit owns its section of the graph so wrapped refs and changes in row
@@ -517,9 +558,42 @@ In narrow docked panels, an always-expanded commit form consumes vertical space 
 ### Why positioned virtual rows and not flow stacking
 
 Changed-file rows use their virtual offsets because variable-height flow rows
-can drift from the computed total height before measurement. Tree actions
-replace statistics on hover to keep row geometry stable; touch layouts show
-both because hover is unavailable.
+can drift from the computed total height before measurement. The offset is
+`top` and not a transform: each transform is its own paint property node, and
+with about 45 rows Chromium spent 8 to 10 ms per frame of a panel animation
+assigning layers, 3 ms with `top` (2026-12-25). Row heights are remembered per
+kind, so a remounted list restores its offset over real heights, and a focused
+row stays mounted with the rows before and after it, so Tab reaches the next
+file after the list was scrolled away. Blur comes before the neighbor has
+focus, so the rows stay until focus has landed. A hidden panel reports a zero
+height, which the virtualizer ignores, or every row would unmount on close. A
+row that is mounted again keeps its known height without a read: the resize
+observer reports every row it starts to observe before that frame paints
+(`useChangeRowVirtualizer`). When a key press removes the focused row, by
+staging the file or marking it reviewed under the unreviewed filter, focus
+moves to the same control of the next file, or of the previous one at the end
+of the list (`useFocusAfterRemovedRow`). The narrow list does the same. Its
+focused row has more buttons than its neighbors, so the review and stage buttons
+are found by name (`data-row-control`). A row draws its review button only once
+it has focus or the pointer, so focus goes to the header first and on to the
+button before the paint. The next row can be far away after a scroll, so the
+list mounts it for the focus (`onNextRow`). It keeps the control because the next
+Space on a review button must not stage a file. A press with the pointer moves
+no focus, so a later Space does not act on a file nobody chose. Tree actions
+replace statistics on hover to keep
+row geometry stable; touch layouts show both because hover is unavailable.
+
+The file tree of Commit, Branch, Pull requests and Last turn (`FileTree` in
+`../diffView/DiffFileNavigation.tsx`) shares this window. It used to mount every
+file and folder row, and the browser walked all of them on every toggle of the
+panel: an 860-file commit was 1,022 rows and 17,000 elements.
+
+### Why a commit's file list is read once
+
+A commit cannot change, so `useGitComparison` keeps its list when the panel
+opens again. Other comparisons are read again, and keep the shown array when
+the answer is identical, so the tree is not rebuilt for nothing. A manual
+refresh always reads.
 
 ### Why retained input focus and not immediate form collapse
 
@@ -545,6 +619,10 @@ Measured on the production build with 60 changed files beside a 120-turn chat
 open from 62 to 72 ms down to 50 to 56 ms and the click's task from about 31 to
 26 ms.
 
+### Why the commit box reads its own draft and not the panel
+
+`useCommitBox` subscribed the panel that called it, `GitViewBody` or the phone's `MobileChangesPane`, to the draft store, so each key in the commit message rendered the whole panel. In the wide layout every changed-file and folder row of the tree rendered with it, because the panel hands the commit box to the changes body as a slot and `ChangesPanel` and its rows get new props on every render. The panels show nothing of the draft, and their handlers read it from the store when they run, so `CommitSection` subscribes itself (`useCommitDraft`). Memoizing `ChangesPanel` and its rows would have spared the rows and still rendered the panel body on every key. Measured on 2026-12-21, before and after back to back: on the diagnostic build a key rendered 1,014 components with 100 changed files and 3,663 with 500 in the wide layout, and 70 in the narrow one; it now renders 2 in each. On the production build with 500 changed files in the wide layout, the median input task of a key went from 39.9 to 7.2 ms and the median time to the next frame from 90.1 to 57.4 ms (90 keys a side).
+
 ### Why windowed narrow rows and not content-visibility
 
 After an open or close animation, the zone card's `inert` and pointer flip
@@ -557,6 +635,32 @@ Rendering offscreen rows as placeholders took the card from 1,835 to about
 1,040 elements. The placeholder keeps the row's exact height, so nothing moves
 when it swaps; `StackedDiffWindow`'s placeholder has its own height, which is
 why the working list does not reuse it.
+
+### Why far narrow rows leave the list
+
+Placeholders still cost two to five elements a file, and the browser rebuilt
+the accessibility tree over all of them on every toggle of the panel: 41 to 65
+ms for 864 files with every diff collapsed (2026-12-25). `WindowedRows`
+replaces each far run of up to 25 collapsed rows with one empty block of the
+same height, in the working list and in the comparison accordion. Expanded,
+focused and pressed rows, and rows whose entry holds a comment, an open editor
+or expanded context, always stay, each with its neighbors for Tab. A
+placeholder that takes focus becomes a full row and hands the focus to its
+header. It notes the focus in the capture phase: on a real Tab press React can
+commit before the bubble phase, and the placeholder is gone by then. Every jump
+to a file expands it first, so its row is there to scroll to. End, Home and the
+scrollbar can land in an empty block, and the intersection observer reports it
+only after that frame has painted, so the list showed nothing for 3 to 5
+frames. `useIntersectionRows` therefore checks the blocks on every scroll event
+and mounts the visible ones before the paint. Chromium also paints each step of
+a smooth scroll a frame before its scroll event, so `reportScrollBeforePaint`
+sends that event in the painted frame, here and in `useChangeRowVirtualizer`.
+Only the visible blocks are mounted there, and the observer adds their
+neighbors. The rows start as placeholders with the file path, and the observer
+turns them into full rows. Rows stay flat keyed siblings: wrapping them in
+blocks would remount a row, and lose its comment, when a file added above moved
+it to another block. The standalone `DiffView` keeps its light row per file,
+because its scroll memory reads every row's position.
 
 ### Why the stage button ends the row and not starts it
 
@@ -617,7 +721,7 @@ repository active.
 
 ### Why repository rows are rows of one list and not a list per repository
 
-`ChangesPanel` owns its scroller, its row virtualizer above 1,000 rows and its
+`ChangesPanel` owns its scroller, its row virtualizer from 100 rows and its
 saved scroll offset. A panel per repository would either nest scrollers inside
 the sidebar or lose all three, so a repository's row is an extra row of the
 same list instead, placed before that repository's first section. The body

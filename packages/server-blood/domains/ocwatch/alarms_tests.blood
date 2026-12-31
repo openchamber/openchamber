@@ -1,0 +1,126 @@
+namespace ocwatch
+
+test "only user turns and waking synthetic sources hold alerts" {
+    assert(waking(std.json.Value.parse(r#"[{"type":"user"}]"#) ?? .Null))
+    assert(waking(std.json.Value.parse(r#"[{"type":"synthetic","payload":{"metadata":{"source":"shell"}}}]"#) ?? .Null))
+    assert(!waking(std.json.Value.parse(r#"[{"type":"synthetic","payload":{"metadata":{"source":"annotation"}}}]"#) ?? .Null))
+}
+
+priv fn stop_scope() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("watch-stop")?
+    defer temp.close_quiet()
+    let db = ocorchestrator.open(temp.join("private")?)?
+    defer db.close()
+    let ctx = Context { owner:"ses_owner",now:1000,state:.Active,lead:.Some(false),nonce:"test" }
+    let other = ctx.clone()
+    other.owner = "ses_other"
+    let empty = std.json.object().finish()
+    for id in ["first","second"] {
+        let input = std.json.Value.parse("{\"watchId\":\"$id\",\"mode\":\"immediate\"}") ?? fail .Invalid
+        assert(apply(db,ctx,.Start,input)?.status == 200)
+        assert(apply(db,other,.Start,input)?.status == 200)
+    }
+    let choice = apply(db,ctx,.Stop,empty)?
+    assert(choice.status == 400 && choice.json == r#"{"error":"Choose watchId: second, first or pass all:true"}"#)
+    assert(apply(db,ctx,.Stop,std.json.Value.parse(r#"{"all":false}"#) ?? fail .Invalid)?.status == 400)
+    assert(list(db,ctx.owner)?.len() == 2)
+    let first = std.json.Value.parse(r#"{"watchId":"first","all":true}"#) ?? fail .Invalid
+    assert(apply(db,ctx,.Stop,first)?.json == r#"{"stopped":["first"]}"#)
+    assert(apply(db,ctx,.Stop,first)?.json == r#"{"stopped":[]}"#)
+    assert(apply(db,ctx,.Stop,empty)?.json == r#"{"stopped":["second"]}"#)
+    assert(apply(db,ctx,.Stop,empty)?.json == r#"{"stopped":[]}"#)
+    assert(list(db,other.owner)?.len() == 2)
+    let every = std.json.Value.parse(r#"{"all":true}"#) ?? fail .Invalid
+    assert(apply(db,other,.Stop,every)?.json == r#"{"stopped":["second","first"]}"#)
+    let _ = apply(db,other,.Start,std.json.Value.parse(r#"{"mode":"immediate"}"#) ?? fail .Invalid)?
+    other.lead = .Some(true)
+    assert(apply(db,other,.List,empty)?.json == r#"{"subscriptions":[]}"#)
+}
+
+test "watch.stop asks which of several watches to stop and never reaches another session" {
+    provide { std.sys.Host, ocorchestrator.Native } {
+        let result: Option<()> = try stop_scope()
+        assert(result.is_some())
+    }
+}
+
+priv fn alarm_restart() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("watch-alarm")?
+    defer temp.close_quiet()
+    let dir = temp.join("private")?
+    let ctx = Context { owner:"ses_owner",now:1000,state:.Active,lead:.Some(true) }
+    let _ = {
+        let db = ocorchestrator.open(dir)?
+        defer db.close()
+        let config = std.json.Value.parse(r#"{"mode":"batch","minutes":20}"#) ?? fail .Invalid
+        let denied = apply(db,ctx,.Start,config)?
+        assert(denied.status == 400 && denied.json.contains("lead.wake"))
+        save_alarm(db,ctx.owner,"msg_first","first")?
+        save_alarm(db,"ses_other","msg_other","other")?
+        save_alarm(db,ctx.owner,"msg_second","second")?
+        assert(deliveries(db,ctx,"")?.len() == 2)
+        let sealed = ready_alarm(db,ctx)? ?? fail .Invalid
+        assert(text(sealed,"text") == "first\n\nsecond" && field(field(sealed,"metadata"),"count") == num(2))
+        assert(!ack(db,ctx.owner,"msg_first",503)?)
+        save_alarm(db,ctx.owner,"msg_later","later")?
+    }
+    let db = ocorchestrator.open(dir)?
+    defer db.close()
+    let retry = ready_alarm(db,ctx)? ?? fail .Invalid
+    assert(text(retry,"id") == "msg_first" && text(retry,"text") == "first\n\nsecond")
+    assert(ack(db,ctx.owner,"msg_first",200)?)
+    assert(text(ready_alarm(db,ctx)? ?? fail .Invalid,"text") == "later")
+    assert(ack(db,ctx.owner,"msg_later",200)?)
+    assert(recipients(db)? == ["ses_other"])
+}
+
+test "idle seal survives a failed send and restart without absorbing later or foreign alerts" {
+    provide { std.sys.Host, ocorchestrator.Native } {
+        let result: Option<()> = try alarm_restart()
+        assert(result.is_some())
+    }
+}
+
+priv fn recheck_questions() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("watch-question")?
+    defer temp.close_quiet()
+    let db = ocorchestrator.open(temp.join("private")?)?
+    defer db.close()
+    let ctx = Context { owner:"ses_owner",now:1000,state:.Active,lead:.Some(true) }
+    db.run("""
+        INSERT INTO pools VALUES('pool_a','ses_owner',1,
+        '{"state":"running","questionAttempt":1,"tasks":[{"key":"coordinator","attempts":2,"question":"go?","attempt":{"stallAt":40,"progressAt":39}}]}','{}')
+        """,[])?
+    save_alarm(db,ctx.owner,"msg_question","go?")?
+    db.run("""
+        UPDATE watch_deliveries SET payload=json_set(payload,'$.parts',
+          json('[{"text":"go?","pending":{"poolId":"pool_a","key":"coordinator","attempt":1,"question":"go?"}}]'))
+        """,[])?
+    save_alarm(db,ctx.owner,"msg_result","finished")?
+    let mixed = ready_alarm(db,ctx)? ?? fail .Invalid
+    assert(text(mixed,"text") == "go?\n\nfinished")
+    db.run("UPDATE pools SET body=json_set(body,'$.questionAttempt',2)",[])?
+    let retry = ready_alarm(db,ctx)? ?? fail .Invalid
+    assert(text(retry,"text") == "finished" && field(field(retry,"metadata"),"count") == num(1))
+    assert(ack(db,ctx.owner,"msg_question",200)?)
+    save_alarm(db,ctx.owner,"msg_withdrawn","go?")?
+    db.run("""
+        UPDATE watch_deliveries SET payload=json_set(payload,'$.parts',
+          json('[{"text":"go?","pending":{"poolId":"pool_a","key":"coordinator","attempt":2,"question":"go?"}}]'))
+        """,[])?
+    db.run("UPDATE pools SET body=json_set(body,'$.state','stopping')",[])?
+    assert(ready_alarm(db,ctx)?.is_none() && recipients(db)?.is_empty())
+    db.run("UPDATE pools SET body=json_set(body,'$.state','running')",[])?
+    save_alarm(db,ctx.owner,"msg_stall","silent")?
+    db.run("UPDATE watch_deliveries SET payload=json_set(payload,'$.silence',json_object('poolId','pool_a','at',40))",[])?
+    assert(ready_alarm(db,ctx)?.is_some())
+    db.run("UPDATE pools SET body=json_set(body,'$.tasks[0].attempt.progressAt',41)",[])?
+    assert(ready_alarm(db,ctx)?.is_none() && recipients(db)?.is_empty())
+}
+
+test "a resumed coordinator keeps its open question until replaced and progress retires stale silence" {
+    provide { std.sys.Host, ocorchestrator.Native } {
+        let result: Option<()> = try recheck_questions()
+        assert(result.is_some())
+    }
+}

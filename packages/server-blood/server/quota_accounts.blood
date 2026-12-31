@@ -1,0 +1,96 @@
+namespace server
+
+priv struct AccountRequest {
+    key: str,
+    token: u64,
+    owner: str,
+    ask: QuotaAsk,
+}
+
+// Account reads never consult an active login, the CLI or another account.
+priv fn account_request(row: ocquota.Account, entries: std.json.Value) -> Option<AccountRequest> {
+    if row.standing == .Unsupported || row.standing == .Missing { return .None }
+    let entry = entries.at(row.index) ?? return .None
+    let login = quota_oauth(entry)
+    let owner = if row.provider == "codex" { login.owner.clone() } else { "" }
+    let method = field_text(entry.get("value") ?? .Null, "methodID")
+    let parts: Vec<str> = [row.provider.clone(), row.integration.clone(), row.id.clone(), method, owner.clone(), login.key.clone()]
+    let key = std.enc.hex_32(std.crypto.sha256(std.json.encode(parts)))
+    let ask = if row.provider == "codex" { codex_ask(login) } else {
+        QuotaAsk { url: "https://api.anthropic.com/api/oauth/usage", key: login.key.clone(),
+            headers: [("anthropic-beta", "oauth-2025-04-20")] }
+    }
+    .Some(AccountRequest { key, token: quota_mark(login.key), owner, ask })
+}
+
+priv fn account_read(rows: Vec<ocquota.Account>, index: u64, entries: std.json.Value, quota: std.sync.Mutex<ocquota.Registry>,
+    refresh: bool, until: u64, offset: i64, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta,
+    reader: std.sync.Mutex<ocsettings.Reader>) -> ocquota.AccountState
+    needs { http.Client, std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    let unavailable = ocquota.AccountState.unavailable()
+    let .Some(row) = rows.get_view(index) else { return unavailable }
+    let request = account_request(row, entries) ?? return unavailable
+    let force = refresh
+    loop {
+        let time = std.sys.Clock.now()
+        if time >= until || !call_live(pages, meta) { return unavailable }
+        let now = machine_time()
+        let step = quota.with { mut r => r.start_account(row, request.key, request.token, now, force) }
+        match step {
+            .Done(state) => return state.clone(),
+            .Wait => {
+                force = false
+                std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+            },
+            .Fetch => {
+                let heard = if quota_guard(config, pages, meta, reader, true).is_none() {
+                    quota_send(request.ask, (until - time) / 1000000)
+                } else { QuotaHeard { read: .Failed } }
+                let at = ocquota.At { ms: machine_time(), offset }
+                return quota.with { mut r =>
+                    r.finish_account(row.provider, request.key, request.token, request.owner, heard.read, quota_retry(heard.retry, at.ms), at)
+                }
+            },
+        }
+    }
+}
+
+priv fn quota_accounts(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    quota: std.sync.Mutex<ocquota.Registry>, reader: std.sync.Mutex<ocsettings.Reader>, offset: i64) -> http.Response
+    needs { std.tasks.Tasks, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net,
+        std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+    let providers = quota_selection(req) ?? return json(400, r#"{"code":"INVALID_REQUEST"}"#)
+    let refresh = false
+    for (name, value) in parameters(req) ?? [] { if name == "refresh" && value == "1" { refresh = true } }
+    if quota_guard(config, pages, meta, reader, true) is .Some(answer) { return answer }
+    let entries = quota_entries(config)
+    let .Some(rows) = ocquota.accounts(entries, providers, machine_time()) else {
+        return json(503, r#"{"code":"ACCOUNT_USAGE_UNAVAILABLE"}"#)
+    }
+    let until = std.sys.Clock.now() + QUOTA_BUDGET
+    let results: Vec<ocquota.AccountState> = []
+    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        while results.len() < rows.len() {
+            let i = results.len()
+            scope {
+                let a = fork { account_read(rows, i, entries, quota, refresh, until, offset, config, pages, meta, reader) }
+                let b = fork { account_read(rows, i + 1, entries, quota, refresh, until, offset, config, pages, meta, reader) }
+                let c = fork { account_read(rows, i + 2, entries, quota, refresh, until, offset, config, pages, meta, reader) }
+                let d = account_read(rows, i + 3, entries, quota, refresh, until, offset, config, pages, meta, reader)
+                results.push(std.tasks.Task.join_ok(move a))
+                results.push(std.tasks.Task.join_ok(move b))
+                results.push(std.tasks.Task.join_ok(move c))
+                results.push(d)
+            }
+        }
+    }
+    if quota_guard(config, pages, meta, reader, true) is .Some(answer) { return answer }
+    if entries != quota_entries(config) { return json(503, r#"{"code":"ACCOUNT_USAGE_UNAVAILABLE"}"#) }
+    let i: u64 = 0
+    for row in mut rows {
+        row.state = results[i].clone()
+        i += 1
+    }
+    let reply = ocquota.account_usage(rows, ["claude", "codex"])
+    json(reply.status, move reply.body)
+}

@@ -1,0 +1,5 @@
+namespace server
+
+priv layer EmbeddedSockets: std.sys.Unix needs { std.sys.Unix } {
+    ..
+}

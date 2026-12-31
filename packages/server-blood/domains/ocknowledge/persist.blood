@@ -1,0 +1,104 @@
+namespace ocknowledge
+
+pub enum Saved { Success, Failed(Option<str>) }
+
+pub struct Update {
+    pub metadata: str
+    pub patch: str
+    priv scope: Scope
+    priv response: str
+    priv finished: bool = false
+}
+
+// Merge only the fields we own. Passing the rest through Value would change
+// large numbers and unpaired escapes even in unrelated metadata.
+priv fn replace(raw: str, keys: Vec<str>, fields: str) -> str fails { PinError } {
+    let doc = document(raw)?
+    let root = doc.root()
+    let output = "{"
+    if root.is_object() {
+        let members = root.fields()
+        let delimiter = std.json.skip_ws(raw, 0)
+        while members.next(root) is .Some(field) {
+            let start = std.json.skip_ws(raw, delimiter + 1)
+            let .Some(span) = std.json.scan_string_span(raw, start, .Reject) else { fail .Store(.None) }
+            let colon = std.json.skip_ws(raw, span.end)
+            let end = std.json.skip_ws(raw, colon + 1) + field.value.raw_bytes().len()
+            delimiter = std.json.skip_ws(raw, end)
+            if keys.contains(field.key_str()) { continue }
+            output.push(raw[start..end])
+            output.push(",")
+        }
+    }
+    output.push(fields)
+    output.push("}")
+    output
+}
+
+priv fn change(mut list: Vec<str>, request: Pin) {
+    if request.pinned && request.snapshot.is_none() {
+        if !list.contains(request.id) { list.push(request.id.clone()) }
+    } else {
+        list = list.filter { id => id != request.id }
+    }
+}
+
+priv fn apply_pin(mut pins: Pins, request: Pin) {
+    if request.kind == "note" { change(mut pins.notes, request) }
+    else { change(mut pins.plans, request) }
+    pins.copies = pins.copies.filter { item => item.kind != request.kind || item.id != request.id }
+    if request.pinned && request.snapshot is .Some(item) { pins.copies.push(item.clone()) }
+}
+
+priv fn encoded(pins: Pins, visible: bool) -> str {
+    let notes = pins.notes.clone()
+    let plans = pins.plans.clone()
+    let copies: Vec<str> = []
+    for item in pins.copies {
+        if visible {
+            if item.kind == "note" { notes.push(item.id.clone()) }
+            else { plans.push(item.id.clone()) }
+        } else {
+            copies.push("{\"kind\":${std.json.encode(item.kind)},\"id\":${std.json.encode(item.id)},\"body\":${item.body},\"title\":${item.title}}")
+        }
+    }
+    let fields = "\"notes\":${std.json.encode(notes)},\"plans\":${std.json.encode(plans)}"
+    if !visible && (pins.had_copies || !copies.is_empty()) {
+        let rows = std.text.join(copies, ",")
+        fields.push(",\"copies\":[$rows]")
+    }
+    fields
+}
+
+pub fn prepare(owner: Scope, request: Pin, metadata: Metadata) -> Update fails { PinError } {
+    if owner.runtime.is_empty() || owner.session != request.session || owner.directory != request.directory {
+        fail .WrongScope
+    }
+    let current = stored(owner, metadata, true)?
+    let old = pin_data(current)
+    let pins = read_pins(old)?
+    apply_pin(mut pins, request)
+    let fields = encoded(pins, false)
+    let keys: Vec<str> = ["notes", "plans"]
+    if pins.had_copies || !pins.copies.is_empty() { keys.push("copies") }
+    let merged = replace(old, keys, fields)?
+    let chamber = replace(member(current, "openchamber") ?? "{}", ["project_context_pins"], "\"project_context_pins\":$merged")?
+    let full = replace(current, ["openchamber"], "\"openchamber\":$chamber")?
+    Update {
+        metadata: full
+        patch: "{\"openchamber\":{\"project_context_pins\":{$fields}}}"
+        scope: owner.clone()
+        response: "{\"pins\":{${encoded(pins, true)}}}"
+    }
+}
+
+pub fn Update.finish(mut update: Update, owner: Scope, result: Saved) -> Reply {
+    if update.finished || !same(owner, update.scope) {
+        return problem(500, "Unable to update pin")
+    }
+    update.finished = true
+    match result {
+        .Success => Reply { status: 200, json: update.response.clone() }
+        .Failed(message) => problem(500, message ?? "Unable to update pin")
+    }
+}

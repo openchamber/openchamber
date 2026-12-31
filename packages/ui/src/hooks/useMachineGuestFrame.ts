@@ -43,11 +43,13 @@ type MachineGuestFrame = {
   ready: HostReadyContext | null;
   postItem: (item: GuestItem | null, document: symbol, post: PostMessage) => void;
   answerBlock?: (text: string) => Promise<void>;
+  popoverBlock?: string | null;
+  closePopoverBlock?: (reason: 'closed' | 'escape') => void;
   resize?: (height: number) => void;
   onKeyboardTaken: () => void;
 };
 
-export const useMachineGuestFrame = ({ nodeId, guestId, invocation, page, isolated, ready, postItem, answerBlock, resize, onKeyboardTaken }: MachineGuestFrame) => {
+export const useMachineGuestFrame = ({ nodeId, guestId, invocation, page, isolated, ready, postItem, answerBlock, popoverBlock, closePopoverBlock, resize, onKeyboardTaken }: MachineGuestFrame) => {
   const columnId = useChatColumnIdentity();
   const { choose, dialog } = useConfirmDialog();
   const { t } = useI18n();
@@ -67,8 +69,8 @@ export const useMachineGuestFrame = ({ nodeId, guestId, invocation, page, isolat
   showChatRef.current = showChat;
   const onKeyboardTakenRef = React.useRef(onKeyboardTaken);
   onKeyboardTakenRef.current = onKeyboardTaken;
-  const blockRef = React.useRef({ answerBlock, resize });
-  blockRef.current = { answerBlock, resize };
+  const blockRef = React.useRef({ answerBlock, popoverBlock, closePopoverBlock, resize });
+  blockRef.current = { answerBlock, popoverBlock, closePopoverBlock, resize };
 
   const pushState = React.useCallback(() => {
     const context = readyRef.current;

@@ -1,0 +1,110 @@
+namespace server
+
+priv fn remote_row(root: str, owner: str, extra: str = "") -> str {
+    let link = if owner.is_empty() { "{}" } else { "{\"kind\":\"operator-child\",\"remoteOwner\":$owner$extra}" }
+    "{\"data\":{\"id\":\"ses_child\",\"title\":\"Build\",\"time\":{},\"location\":{\"directory\":${std.json.encode(root)}},\"metadata\":{\"openchamber\":$link}}}"
+}
+
+priv fn remote_core(row: str, history: str, status: u16 = 200) -> http.ClientStubConfig {
+    http.ClientStubConfig { routes:[
+        http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_child" },status,row),
+        http.StubRoute.text(.Get,.Exact { path:"/api/session/active" },200,r#"{"data":{}}"#),
+        http.StubRoute.text(.Get,.Target { target:"/api/session/ses_child/message?limit=100&order=desc" },200,"{\"data\":$history}"),
+    ] }
+}
+
+priv const REMOTE_TURN: str = r#"[{"id":"idle_1","type":"idle","outcome":"succeeded"},{"id":"msg_a","type":"assistant","content":[{"type":"text","text":"Built it"}]},{"id":"msg_u","type":"user","text":"go"}]"#
+
+priv fn remote_start(config: Access, work: RemoteWork) -> bool needs { std.sys.Fs,std.os.Libc } {
+    let owner = result_owner(config) ?? return false
+    defer release_results(move owner)
+    remote_follow(mut owner,config,work,"ses_child","")
+}
+
+priv fn remote_pending(config: Access) -> u64 needs { std.sys.Fs,std.os.Libc } {
+    let owner = result_owner(config) ?? return 99
+    defer release_results(move owner)
+    owner.file.journal.pending().len()
+}
+
+priv fn remote_entries(config: Access) -> std.json.Value needs { std.sys.Fs,std.os.Libc } {
+    queue_value(std.json.Value.parse(return_body(outbox_list(config,RETURN_HUB,"",true,true))) ?? .Null,"entries")
+}
+
+priv fn remote_run(config: Access, stub: http.ClientStubConfig) needs { std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random } {
+    let watch = RemoteWatch {}
+    provide { ReturnGate,http.Client.Stub(stub.clone()) } { remote_pass(config,mut watch) }
+}
+
+test "a finished remote turn enters its hub's outbox once, even if the journal lost the acknowledgement" {
+    provide { std.sys.Host,std.os.Libc } {
+        return_pair() { _hub,node =>
+            let work = RemoteWork { owner:ocdispatch.Remote { hub:RETURN_HUB.clone(),label:"Desk",session:"ses_parent" } }
+            assert(remote_start(node,work))
+            let row = remote_row(node.root,work.owner.metadata().encode())
+            remote_run(node,remote_core(row,"[]"))
+            assert(remote_entries(node).len() == 0 && remote_pending(node) == 1)
+            let journal = std.sys.Fs.read_text("${node.profile.path}/$RESULTS") ?? ""
+            remote_run(node,remote_core(row,REMOTE_TURN))
+            let first = remote_entries(node)
+            assert(first.len() == 1 && remote_pending(node) == 1)
+            let entry = first.at(0) ?? fail std.NotFound {}
+            assert(field_text(queue_value(entry,"recipient"),"sessionId") == "ses_parent" && field_text(entry,"text").contains("Built it"))
+            assert(!queue_flag(entry,"final"))
+            // The machine stopped after the outbox write: its journal still
+            // holds the minted message and must repeat that ID.
+            let minted = result_file(node,journal) ?? fail std.NotFound {}
+            let live = ocdispatch.Live { child:"ses_child",parent:work.owner.key(),owner:work.owner.key(),allowed:true,idle:true,previous:"",turn:"idle_1",
+                outcome:"succeeded",answer:"Built it",message:field_text(entry,"id"),title:"Build",work_known:true }
+            assert(minted.journal.tick(live).is_some())
+            std.sys.write_text("${node.profile.path}/$RESULTS",std.json.encode(minted)) ?? fail std.NotFound {}
+            for _ in 0..2 { remote_run(node,remote_core(row,REMOTE_TURN)) }
+            assert(remote_entries(node).len() == 1)
+        }?
+    }
+}
+
+test "a requested single answer ends its follower and an owned child keeps reporting" {
+    provide { std.sys.Host,std.os.Libc } {
+        return_pair() { _hub,node =>
+            let work = RemoteWork { owner:ocdispatch.Remote { hub:RETURN_HUB.clone(),label:"",session:"ses_parent" },own:false }
+            assert(remote_start(node,work))
+            remote_run(node,remote_core(remote_row(node.root,""),REMOTE_TURN))
+            let entry = remote_entries(node).at(0) ?? fail std.NotFound {}
+            assert(queue_flag(entry,"final") && queue_flag(queue_value(entry,"metadata"),"oneShot") && remote_pending(node) == 0)
+        }?
+    }
+}
+
+test "a child taken over or deleted on its machine sends one last notice, and an unreadable one sends none" {
+    provide { std.sys.Host,std.os.Libc } {
+        for (status,taken) in [(200u16,true),(404,false)] {
+            return_pair() { _hub,node =>
+                let work = RemoteWork { owner:ocdispatch.Remote { hub:RETURN_HUB.clone(),label:"",session:"ses_parent" } }
+                assert(remote_start(node,work))
+                remote_run(node,remote_core("{}","[]",503))
+                assert(remote_entries(node).len() == 0 && remote_pending(node) == 1)
+                let row = if taken { remote_row(node.root,"") } else { r#"{"_tag":"SessionNotFoundError"}"# }
+                for _ in 0..2 { remote_run(node,remote_core(row,"[]",status)) }
+                let rows = remote_entries(node)
+                assert(rows.len() == 1 && remote_pending(node) == 0)
+                let entry = rows.at(0) ?? fail std.NotFound {}
+                assert(queue_flag(entry,"final") && field_text(queue_value(entry,"metadata"),"state") == "cancelled")
+                assert(field_text(entry,"text").contains("Taken over") == taken)
+            }?
+        }
+    }
+}
+
+test "a local session never passes for the owner of remote work" {
+    let config = Access { port:0,token:"",root:"/work",upstream:1 }
+    let owner = ocdispatch.Remote { hub:RETURN_HUB.clone(),label:"",session:"ses_parent" }
+    provide { std.sys.Host } {
+        let row = std.json.Value.parse(remote_row("/work",owner.metadata().encode(),",\"parentID\":\"ses_parent\""))?
+        let seen = dispatch_row(config,"ses_child",row) ?? fail std.NotFound {}
+        assert(seen.parent == owner.key() && seen.parent != "ses_parent")
+        for raw in ["\"hub\"","{}","{\"hub\":\"h\",\"sessionId\":\"ses_parent\"}"] {
+            assert(dispatch_row(config,"ses_child",std.json.Value.parse(remote_row("/work",raw))?).is_none())
+        }
+    }
+}

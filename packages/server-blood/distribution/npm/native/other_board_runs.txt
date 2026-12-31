@@ -1,0 +1,3 @@
+board.canJudge board_can_judge call
+board.applyMark board_apply_mark call
+board.runItem board_run_item call

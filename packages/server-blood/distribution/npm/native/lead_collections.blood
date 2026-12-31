@@ -1,0 +1,52 @@
+namespace core
+
+pub fn Call.lead_iter(c: Call, iterable: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if missing_value(c, iterable)? { return Vec.new<u64>() }
+    folder_rows(c, c.method(core.napi.js_global(c.env, "Array")?, "from", [iterable])?)?
+}
+
+pub fn Call.lead_values(c: Call, map: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_iter(c.method(map, "values", [])?)?
+}
+
+pub fn Call.lead_has(c: Call, map: u64, key: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_truth(c.method(map, "has", [key])?)?
+}
+
+pub fn Call.lead_add(c: Call, set: u64, key: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(set, "add", [key])?
+}
+
+pub fn Call.lead_put(c: Call, map: u64, key: u64, value: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(map, "set", [key, value])?
+}
+
+pub fn Call.lead_at(c: Call, map: u64, key: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(map, "get", [key])?
+}
+
+pub fn Call.lead_delete(c: Call, map: u64, key: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(map, "delete", [key])?
+}
+
+pub fn Call.lead_flag(c: Call, obj: u64, key: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_truth(event_field(c, obj, key)?)?
+}
+
+pub fn Call.lead_num(c: Call, obj: u64, key: str) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_f64(c.env, c.get(obj, key)?)?
+}
+
+pub fn Call.lead_str(c: Call, obj: u64, key: str) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.text(c.get(obj, key)?)?
+}
+
+priv fn lead_timer(c: Call, callback: u64, ms: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let timer = c.call(core.napi.js_global(c.env, "setTimeout")?, c.undefined(), [callback, c.number(ms)?])?
+    if c.lead_flag(timer, "unref")? { let _ = c.method(timer, "unref", [])? }
+    timer
+}
+
+priv fn lead_clear_timer(c: Call, timer: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.call(core.napi.js_global(c.env, "clearTimeout")?, c.undefined(), [timer])?
+}

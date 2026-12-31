@@ -1,0 +1,11 @@
+Package {
+    name: "ocmove"
+    deps: [
+        Dep { name: "ocdirlock", allow_ffi: true }
+        Dep { name: "occaller" }
+        Dep { name: "ocsession" }
+        Dep { name: "ocknowledge" }
+        Dep { name: "ocrepo", allow_ffi: true }
+        Dep { name: "octree", allow_ffi: true, caps: [.Env,.Fs] }
+    ]
+}

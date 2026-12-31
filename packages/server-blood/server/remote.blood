@@ -1,0 +1,148 @@
+namespace server
+
+priv struct RemoteVisit {
+    digest: str
+    expires: u64
+    created: u64
+    seen: u64
+    claim: Option<ocuisecret.Claim> = .None
+}
+
+priv struct RemoteLinks {
+    visits: Vec<RemoteVisit> = []
+    failures: u64 = 0
+    last: u64 = 0
+    locked: u64 = 0
+}
+
+priv fn remote_prune(mut links: RemoteLinks, now: u64) {
+    let active: Vec<RemoteVisit> = []
+    for visit in links.visits {
+        if visit.expires > now && visit.created <= now { active.push(visit.clone()) }
+    }
+    links.visits = move active
+}
+
+priv fn remote_digest(value: str) -> str {
+    std.enc.hex_32(std.crypto.sha256(value))
+}
+
+priv fn remote_summary(owner: TunnelOwner) -> str {
+    let rows: Vec<str> = []
+    for i in 0..owner.links.visits.len() {
+        let visit = owner.links.visits[owner.links.visits.len()-1-i]
+        let id = remote_digest(visit.digest)
+        rows.push("{\"sessionId\":\"$id\",\"tunnelId\":${std.json.encode(owner.url)},\"publicUrl\":${std.json.encode(owner.url)},\"mode\":${std.json.encode(owner.mode)},\"createdAt\":${visit.created},\"lastSeenAt\":${visit.seen},\"expiresAt\":${visit.expires},\"status\":\"active\",\"revokedAt\":null,\"inactiveReason\":null}")
+    }
+    "[${std.text.join(rows,",")}]"
+}
+
+priv fn remote_match(mut links: RemoteLinks, value: str, now: u64) -> bool {
+    if value.len() != 43 { return false }
+    let digest = remote_digest(value)
+    for visit in mut links.visits {
+        if visit.created <= now && now < visit.expires && std.crypto.ct_eq(visit.digest,digest) {
+            visit.seen = now
+            return true
+        }
+    }
+    false
+}
+
+priv fn remote_cookie(value: str, seconds: u64) -> str {
+    "oc_tunnel_session=$value; Path=/; HttpOnly; SameSite=Lax; Max-Age=$seconds; Secure"
+}
+
+priv fn remote_redeem(mut owner: TunnelOwner, token: str, now: u64, ttl: u64, random: Vec<u8>) -> http.Response {
+    if now > owner.links.last + 300000 { owner.links.failures = 0 }
+    if owner.links.failures >= 20 && owner.links.locked <= now { owner.links.locked = now + 600000 }
+    if owner.links.locked > now {
+        let retry = (owner.links.locked - now + 999) / 1000
+        return http.Response.text(429,"Too many attempts. Please try again later.").with_header("Retry-After","$retry")
+    }
+    if token.len() != 43 || !std.crypto.ct_eq(remote_digest(token),owner.bootstrap) ||
+        (owner.deadline is .Some(limit) && now >= limit) {
+        owner.links.last = now
+        owner.links.failures += 1
+        return http.Response.text(401,"Connection link is invalid or expired.")
+    }
+    remote_prune(mut owner.links,now)
+    if owner.links.visits.len() >= 128 { return problem(503,"Too many sessions") }
+    if random.len() != 32 { return problem(503,"Session unavailable") }
+    let value = std.enc.base64_str(random,.UrlNoPad)
+    owner.links.visits.push(RemoteVisit { digest: remote_digest(value), created: now, seen: now, expires: now + ttl, claim: owner.claim.clone() })
+    owner.claim = .None
+    owner.bootstrap = ""
+    owner.deadline = .None
+    owner.links.failures = 0
+    http.Response.text(302,"Found. Redirecting to /").with_header("Location","/").with_header("Set-Cookie",remote_cookie(value,ttl / 1000))
+}
+
+priv fn remote_probe(mut owner: TunnelOwner, cookie: str, now: u64, ready: bool = false) -> http.Response {
+    let parts = cookie.split("=")
+    if parts.len() == 2 && parts[0] == "oc_tunnel_session" && remote_match(mut owner.links,parts[1],now) {
+        return json(200,r#"{"authenticated":true,"scope":"tunnel"}"#)
+    }
+    json(401,"{\"authenticated\":false,\"locked\":true,\"tunnelLocked\":true,\"accountLogin\":{\"available\":$ready}}").with_header("Set-Cookie",remote_cookie("",0))
+}
+
+// A successful static probe allows only the separate shell worker.
+priv fn remote_head(req: http.Request, fields: http.ClientHeaders, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { ImageData, TunnelIO, std.sys.Clock, std.sys.Random, std.sys.Fs, occapabilities.Idna, std.os.Libc } {
+    let denied = problem(403,"Cross-origin request denied")
+    let connect = req.route_id == 1348
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() ||
+        config.ui_password.is_empty() || !valid_profile(config) || fields.get_all("host").len() != 1 ||
+        (if static_route(req.route_id) { shell_pin(path).is_none() }
+            else { path != (if connect { "/connect" } else { "/auth/session" }) }) || req.method() != http.Method.Get { return denied }
+    let host = fields.get("host") ?? ""
+    if host.is_empty() || host == "localhost:${config.port}" || host == "127.0.0.1:${config.port}" { return denied }
+    if fields.get("transfer-encoding").is_some() || (fields.get("content-length") ?? "0") != "0" { return denied }
+    for key in ["origin","cookie","sec-fetch-site"] {
+        if fields.get_all(key).len() > 1 { return denied }
+    }
+    for header in fields.entries() {
+        let key = std.text.ascii_lower_str(header.name)
+        if key == "authorization" || key == "forwarded" || key.starts_with("x-forwarded-") ||
+            key.starts_with("x-openchamber-") || key.starts_with("x-opencode-") || key == "x-real-ip" ||
+            key == "cf-connecting-ip" || key == "true-client-ip" { return denied }
+    }
+    let origin = "https://$host"
+    let site = fields.get("sec-fetch-site") ?? "none"
+    if (fields.get("origin") ?? origin) != origin || (site != "none" && site != "same-origin") { return denied }
+    if pages.with_mutex({ mut p =>
+        if p.tunnel is .Some(owner) { return owner.url != origin }
+        false
+    }) { return denied }
+    let ttl: u64 = 0
+    let token = ""
+    if connect {
+        let pairs = parameters(req) ?? []
+        if pairs.len() == 1 {
+            let (name,value) = pairs[0]
+            if name == "t" { token = value.clone() }
+        }
+        let file = agent_file("${config.profile.path}/settings.json") ?? return problem(503,"Settings unavailable")
+        let settings = std.json.Value.parse(file.raw ?? "{}") ?? return problem(503,"Settings unavailable")
+        if !settings.is_object() || !answer_unique(settings) { return problem(503,"Settings unavailable") }
+        ttl = tunnel_ttl(settings,.Null).sessionTtlMs
+    }
+    let blocked = tunnel_enterprise(config)
+    pages.with_mutex { mut p =>
+        let .Some(owner) = std.mem.take(mut p.tunnel) else { return problem(503,"Tunnel busy") }
+        let answer = problem(403,"Cross-origin request denied")
+        if blocked {
+            owner.links = RemoteLinks {}
+            owner.bootstrap = ""
+            owner.deadline = .None
+            answer = tunnel_blocked()
+        } else if owner.url == origin && TunnelIO.running() == 1 {
+            let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
+            answer = if connect { remote_redeem(mut owner,token,now,ttl,std.sys.Random.bytes(32) ?? []) } else { remote_probe(mut owner,fields.get("cookie") ?? "",now,p.account_ready) }
+        }
+        p.tunnel = .Some(move owner)
+        move answer
+    }
+}

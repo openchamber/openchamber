@@ -1,0 +1,121 @@
+namespace server
+
+// Keep the project snapshot, file pins and grant in one transaction. An
+// upstream read must release the provider lock and revalidate the lease.
+priv struct ScheduleView {
+    permit: Permission,
+    source: ocprojectstore.Source,
+    scope: ocschedule.Scope,
+    base: ocprojectstore.Snapshot,
+    context: ocschedule.Context,
+}
+
+priv fn schedule_folder(config: Access, id: str) -> bool needs { ochandoff.Channel, std.sys.Fs, std.os.Libc } {
+    let profile = std.os.DirFd.open_dir(config.profile.path) ?? return false
+    defer profile.close_quiet()
+    if !valid_profile_dir(config, profile) || !ochandoff.live() { return false }
+    let stored = child_spelling(profile, config.profile.path, "projects") catch {
+        std.os.Errno { code } => {
+            if code != std.os.ENOENT { return false }
+            "projects"
+        },
+    }
+    let projects = profile.open_dir_at_nofollow(stored) catch {
+        std.os.Errno { code } => {
+            if code != std.os.ENOENT || !ochandoff.live() { return false }
+            profile.mkdir_at_bytes(std.bytes.of_str("projects"), 0o700) ?? return false
+            profile.sync() ?? return false
+            profile.open_dir_at_nofollow("projects") ?? return false
+        },
+    }
+    defer projects.close_quiet()
+    let name = if id.len() <= 200 { "$id.json" } else { "path_sha256_${std.enc.hex_32(std.crypto.sha256(id))}.json" }
+    for entry in projects.list_dir() ?? return false {
+        // A stopped writer can leave a draft, and one can hold another
+        // program's save. It stays, and the schedule goes on beside it.
+        if entry.name != name && entry.name != "$name.lock" && !ocprojectstore.leftover(entry.name) { return false }
+        if entry.kind != .File { return false }
+    }
+    valid_profile_dir(config, profile) && ochandoff.live()
+}
+
+priv fn schedule_view(config: Access, permit: Permission, caller: ocdispatch.Caller, armed: Vec<ocschedule.Alarm>)
+    -> Option<ScheduleView> needs { ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let pins = config.supervised?
+    let target = permit.target
+    let source = ocprojectstore.Source { projects: "${pins.data.path}/projects", home: pins.home.path.clone(),
+        id: target.project.clone(), machine: target.machine.clone(), worktree: config.root.clone(), timezone: "UTC" }
+    let access = owned_dispatch(permit, caller)
+    access.owner = target.owner.clone()
+    // The session on a project operation identifies the delivery target.
+    // It is not the identity of the human or CLI issuing the operation.
+    if caller != .Plugin { access.session = "" }
+    let scope = ocschedule.Scope { owner: target.owner.clone(), access }
+    defer ochandoff.finish()
+    if !owned_current(config, permit) || !schedule_folder(config, target.project) { return .None }
+    let .Ok(base) = ocprojectstore.load(source, scope) else { return .None }
+    let context = ocschedule.Context { loops: base.loops.clone(), timezone: source.timezone.clone(),
+        machine: source.machine.clone(), targets: [], directories: [config.root.clone()], armed: armed.clone() }
+    .Some(ScheduleView { permit: permit.clone(), source, scope, base, context })
+}
+
+priv fn schedule_publish(config: Access, view: ScheduleView, candidate: ocschedule.Project, effect: ocschedule.Effect)
+    -> ocdispatch.Reply needs { ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    defer ochandoff.finish()
+    if !owned_current(config, view.permit) { return dispatch_failure(403, "Access denied") }
+    if !schedule_folder(config, view.source.id) { return dispatch_failure(503, "Schedule unavailable") }
+    schedule_commit(config,view,view.base,candidate,effect)
+}
+
+priv fn schedule_discover(config: Access, mut host: OwnedHost) -> ocdispatch.Reply
+    needs { ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    host.schedule_ready = false
+    host.schedule_again = false
+    let failed = dispatch_failure(503, "Schedule unavailable")
+    let .Some(permit) = owned_admit(config, "schedule.list") else { return dispatch_failure(403, "Access denied") }
+    let view = schedule_view(config, permit, .Human, host.alarms) ?? return failed
+    if ocprojectstore.locked(view.source) {
+        // A killed writer may have left another program's save half returned.
+        let clean = {
+            defer ochandoff.finish()
+            owned_current(config,permit) && schedule_writer(config,permit.target,view.source,view.scope) is .Ok(_)
+        }
+        if !clean { return failed }
+        view = schedule_view(config, permit, .Human, host.alarms) ?? return failed
+    }
+    let candidate = view.base.project.clone()
+    let step = candidate.apply(view.scope, view.context, "list", "", std.json.object().finish())
+    if step.reply.status != 200 { return step.reply.clone() }
+    if !(step.effect is .None) { return failed }
+    let .Ok(alarms) = candidate.alarms(view.scope, view.context, host.boot) else { return failed }
+    let receipt = schedule_publish(config, view, candidate, step.effect)
+    if receipt.status != 200 {
+        // Another program saved at the same moment. The next pass reads it.
+        host.schedule_again = receipt.status == 409 || receipt.status == 500
+        return receipt
+    }
+    host.alarms = move alarms
+    host.reconcile_runs = candidate.config.get_view("nativeScheduleClaims").is_some() ||
+        host.queue.with_mutex({ mut q => !queue_runs(q).is_empty() })
+    host.creations = []
+    if queue_value(candidate.config,"nativeScheduleClaims") is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if values.get(i).get_view("creationV1").is_some() { host.creations.push(keys.get(i).clone()) }
+        }
+    }
+    host.schedule_ready = true
+    step.reply.clone()
+}
+
+priv fn owned_schedule_list(config: Access, mut host: OwnedHost, req: http.Request) -> http.Response
+    needs { ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let denied = problem(403, "Access denied")
+    let project = req.param(0) ?? return denied
+    if owned_project(config) != .Some(project.clone()) { return denied }
+    let pairs = parameters(req) ?? return problem(400, "Invalid query")
+    for (name, value) in pairs {
+        if name != "directory" || value != config.root { return denied }
+    }
+    let result = schedule_discover(config, mut host)
+    json(result.status, result.json.clone())
+}

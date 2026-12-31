@@ -1,0 +1,35 @@
+namespace server
+
+test "forge create accepts only branches on the bound repository and checks both returned projects" {
+    let g = state_grant("forgejo","http://127.0.0.1:4010")
+    let create = r#"{"provider":"forgejo","instance":"http://127.0.0.1:4010","directory":"/work/app","repositoryId":"repo_1","primaryRemote":"origin","bindingRevision":1,"accountId":"acct","idempotencyKey":"key","target":{"project":{"owner":"team","name":"app"},"head":"fix/item","base":"main"},"title":"  New  ","body":"","draft":true,"headRemote":"origin"}"#
+    let .Some(plan) = fw_pr_plan(2537,state_doc(create),g.binding) else { assert(false); return }
+    let body = state_doc(fw_pr_create_body(plan,state_doc(plan.body)))
+    assert(body.len() == 4 && field_text(body,"title") == "WIP: New")
+    assert((body.get("body") ?? .Null) == .Str("") && field_text(body,"head") == "fix/item")
+    assert(fw_pr_plan(2537,state_doc(create.replace("fix/item","someone:fix/item")),g.binding).is_none())
+    assert(fw_pr_plan(2537,state_doc(create.replace("origin","fork")),g.binding).is_none())
+    let reply = r#"{"number":12,"title":"WIP: New","html_url":"url","state":"open","head":{"ref":"fix/item","repo":{"id":13}},"base":{"ref":"main","repo":{"id":13}}}"#
+    let .Some(created) = fw_pr_created(plan,g,state_doc(reply)) else { assert(false); return }
+    assert(created.number == 12)
+    assert(fw_pr_created(plan,g,state_doc(reply.replace("fix/item","elsewhere"))).is_none())
+    assert(fw_pr_created(plan,g,state_doc(reply.replace("13}}}","44}}}"))).is_none())
+    assert(fw_pr_created(plan,g,state_doc(reply.replace("13}},","44}},"))).is_none())
+}
+
+test "forge draft conversion strips one WIP marker and preserves the remaining title" {
+    assert(fw_pr_ready_title("  [wIp]  Example  ") == .Some("Example  "))
+    assert(fw_pr_ready_title("WIP: WIP: Example") == .Some("WIP: Example"))
+    assert(fw_pr_ready_title("Wipe the cache").is_none())
+    assert(fw_pr_draft_title("[WIP] Example") == "[WIP] Example")
+    assert(fw_pr_draft(state_doc(r#"{"title":"Example","draft":true}"#)))
+}
+
+test "forge branch update requires the same lowercase SHA as the requested target" {
+    let g = state_grant("gitea","http://127.0.0.1:4010")
+    let raw = r#"{"provider":"gitea","instance":"http://127.0.0.1:4010","directory":"/work/app","repositoryId":"repo_1","primaryRemote":"origin","bindingRevision":1,"accountId":"acct","idempotencyKey":"key","target":{"project":{"owner":"team","name":"app"},"number":8,"headSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"expectedHeadSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#
+    assert(fw_pr_plan(2541,state_doc(raw),g.binding).is_some())
+    assert(fw_pr_plan(2541,state_doc(raw.replace("aaaa","AAAA")),g.binding).is_none())
+    assert(fw_pr_plan(2541,state_doc(raw.replace("aaaa","a")),g.binding).is_none())
+    assert(fw_pr_plan(2541,state_doc(raw.replace("expectedHeadSha\":\"a","expectedHeadSha\":\"b")),g.binding).is_none())
+}

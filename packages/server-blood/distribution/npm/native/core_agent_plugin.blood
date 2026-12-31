@@ -1,0 +1,103 @@
+namespace core
+
+pub fn core_agent_plugin(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let hooks = c.arg(1)
+    let flags = c.object()?
+    let included = c.object()?
+    let enabled = false
+    for field in folder_keys(c, c.arg(2))? {
+        let entry = c.get(c.arg(2), c.text(field)?)?
+        if !input_has(c, entry, "flag")? { continue }
+        let key = c.text(c.get(entry, "flag")?)?
+        let on = if input_has(c, c.arg(0), key)? { entry_enabled(c, key)? }
+            else { key == "includeControl" || key == "includeWeb" || key == "includeMemory" }
+        enabled = enabled || on
+        c.set(flags, key, c.boolean(on))?
+        c.set(included, c.text(c.get(entry, "name")?)?, c.boolean(on))?
+    }
+    if !enabled { return c.null() }
+    let render = work_on(c, flags, "includeRender")?
+    let secret = work_on(c, flags, "includeSecret")?
+    let control = work_on(c, flags, "includeControl")?
+    let knowledge = work_on(c, flags, "includeKnowledge")?
+    c.set(flags, "includeShare", c.boolean(render && entry_enabled(c, "includeShare")?))?
+    let source = Vec.new<u64>()
+    if secret {
+        source.push(c.string(agent_secret_helpers())?)
+        source.push(c.string("\n")?)
+    }
+    source.push(c.get(hooks, "fetch")?)
+    source.push(c.string(r#"const resolveConnection = () => {
+  const url = process.env.OPENCHAMBER_AGENT_TOOL_URL
+  const token = process.env.OPENCHAMBER_AGENT_TOOL_TOKEN
+  return url && token ? { url, token } : null
+}
+
+const exemptCallbackFromProxy = () => {
+  const endpoint = resolveConnection()?.url
+  if (!endpoint || !URL.canParse(endpoint)) return
+  const host = new URL(endpoint).hostname.replace(/^\[|\]$/g, "")
+  for (const key of ["NO_PROXY", "no_proxy"]) {
+    const entries = (process.env[key] || "").split(",").map((entry) => entry.trim()).filter(Boolean)
+    if (!entries.includes(host)) process.env[key] = [...entries, host].join(",")
+  }
+}
+
+// Session id -> abort controllers of the calls that wait for the user's answer
+// (a page, or a secret card).
+const pagesWaitingForChat = new Map()
+"#)?)
+    if render || secret {
+        source.push(c.string(agent_prompt_helpers())?)
+        source.push(c.string(r#"
+// Inbox id -> session id of the user's prompts not yet delivered. The user can
+// move one between queue and steer, and OpenCode does that without running the
+// prompt hook again, so the plugin follows the inbox events for these ids.
+"#)?)
+        source.push(c.string(agent_inbox_helpers())?)
+    }
+    if knowledge { source.push(c.get(hooks, "plan")?) }
+    if control { source.push(c.get(hooks, "pool")?) }
+    source.push(c.string(r#"
+export default {
+  id: "openchamber-agent-tool",
+  setup: async (ctx) => {
+    exemptCallbackFromProxy()
+    await ctx.tool.transform((tools) => {
+"#)?)
+    for line in folder_rows(c, c.call(c.get(hooks, "namespaces")?, c.undefined(), [included])?)? { source.push(line) }
+    if control {
+        source.push(c.string("    for (const id of ")?)
+        source.push(folder_json(c, c.get(hooks, "replaced")?)?)
+        source.push(c.string(") tools.remove(id)\n")?)
+    }
+    let entries = c.call(c.get(hooks, "build")?, c.undefined(), [flags])?
+    for line in folder_rows(c, folder_object(c, "values", [entries])?)? { source.push(line) }
+    source.push(c.string("    })")?)
+    source.push(c.get(hooks, "policy")?)
+    if render || secret {
+        source.push(c.string(r#"
+    await ctx.session.hook("prompt", (event) => {
+      // An agent's prompt is not the user writing, and a queued one arrives
+      // only after the turn: the page keeps waiting for the user.
+      if (isAgentPrompt(event.metadata)) return
+      pendingByUser.set(event.messageID, event.sessionID)
+      if (event.delivery !== "queue") endWaits(event.sessionID)
+    })
+    if (ctx.event?.subscribe) {
+      followUserPrompts(ctx.event.subscribe({ types: ["session.inbox.delivery.changed", "session.inbox.delivered", "session.inbox.cancelled", "session.deleted"] }))
+        .catch((error) => console.warn("[openchamber-agent-tool] stopped following the user's prompts:", error?.message ?? error))
+    }"#)?)
+    }
+    if knowledge {
+        source.push(c.string("\n    for (const name of ")?)
+        source.push(folder_json(c, c.get(hooks, "model")?)?)
+        source.push(c.string(") await ctx.session.hook(name, notePlanSaves)")?)
+    }
+    if control {
+        for key in ["names", "report", "compaction"] { source.push(c.get(hooks, key)?) }
+    }
+    source.push(c.get(hooks, "subagent")?)
+    source.push(c.string("\n  },\n}\n")?)
+    c.method(core.napi.js_list(c.env, source)?, "join", [c.string("")?])?
+}

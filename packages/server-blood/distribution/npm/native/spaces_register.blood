@@ -1,0 +1,44 @@
+namespace core
+
+priv fn installation_map(c: Call, store: u64, name: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let copy = c.method(core.napi.js_global(c.env, "Object")?, "assign", [c.object()?, c.get(store, name)?])?
+    c.set(store, name, copy)?
+    copy
+}
+
+pub fn guest_unregister(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let store = c.arg(0)
+    let preserve = core.napi.js_is_true(c.env, c.arg(2))?
+    for name in ["capabilityGrants", "capabilityScopes", "disabledGuests", "notifyEnabledGuests", "guestFolders",
+                 "serviceSocketOverrides", "storageIds", "syncApprovals", "importedApprovals", "pendingSyncRemovals"] {
+        let entries = installation_map(c, store, name)?
+        if preserve && (name == "storageIds" || name == "guestFolders") { continue }
+        service_remove(c, entries, c.arg(1))?
+    }
+    store
+}
+
+pub fn guest_register(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let store = c.arg(0)
+    let id = c.text(c.arg(1))?
+    let root = c.text(c.arg(2))?
+    let paths = c.get(store, "paths")?
+    if !core.napi.js_is_true(c.env, c.method(paths, "includes", [c.arg(2)])?)? {
+        c.set(store, "paths", c.method(paths, "concat", [c.arg(2)])?)?
+    }
+    c.set(installation_map(c, store, "installedIds")?, root, c.arg(1))?
+    c.set(installation_map(c, store, "sources")?, root, c.arg(3))?
+    if core.napi.js_truthy(c.env, c.arg(4))? {
+        c.set(installation_map(c, store, "gitOrigins")?, root, c.arg(4))?
+    }
+    c.set(installation_map(c, store, "storageIds")?, id, c.arg(5))?
+    if core.napi.js_truthy(c.env, c.arg(6))? {
+        let entry = c.object()?
+        c.set(entry, "id", c.arg(1))?
+        c.set(entry, "source", c.arg(6))?
+        c.set(installation_map(c, store, "portableSources")?, root, entry)?
+    } else if !core.napi.js_truthy(c.env, c.get(store, "portableSources")?)? {
+        c.set(store, "portableSources", c.object()?)?
+    }
+    store
+}

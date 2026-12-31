@@ -1,0 +1,127 @@
+namespace ocwalkthrough
+
+priv fn model_error(status: u16, msg: str, code: str, model: std.json.Value, extra: str) -> Reply {
+    Reply { status, body: "{\"error\":${q(msg)},\"code\":${q(code)},\"model\":${model.encode()}$extra}" }
+}
+
+priv fn base(s: Scope, d: Digest, count: u64) -> str {
+    "\"source\":${s.src.json},\"hunks\":${list(d.hunks)},\"hunkCount\":$count${context_field(s.context)}"
+}
+
+priv fn details(entry: Entry, d: Digest) -> str {
+    let lang = if entry.language == "" { "null" } else { q(entry.language) }
+    "\"walkthrough\":${walkthrough_json(entry.walkthrough)},\"model\":${entry.model.encode()},\"language\":$lang,\"generatedAt\":${q(entry.date)},${reconcile(entry.walkthrough,d)}"
+}
+
+priv fn generated_reply(s: Scope, entry: Entry, d: Digest, hit: bool) -> Reply {
+    ok("{${base(s,d,d.aliases.len())},\"fromCache\":$hit,${details(entry,d)}}")
+}
+
+priv fn load(mut e: Engine, t: Ticket, data: Collected, d: Digest) -> Reply needs { std.sys.Fs } {
+    let s = t.scope.clone()
+    let common = "${base(s,d,d.ids.len())},\"readiness\":${readiness(e,s,data,d)},\"generating\":${e.active.contains(s.pointer)}"
+    let last = pointed(e.dir,s)
+    if data.trust_directory == "" && has_model(data.model) {
+        let key = cache_id(s,data.model,d)
+        if cached(mut e,s,key) is .Some(entry) {
+            if key != last { point(e.dir,s,entry) }
+            return ok("{$common,${details(entry,d)}}")
+        }
+    }
+    if cached(mut e,s,last) is .Some(entry) { return ok("{$common,${details(entry,d)}}") }
+    ok("{$common,\"walkthrough\":null}")
+}
+
+priv fn start(mut e: Engine, move t: Ticket, data: Collected, move d: Digest) -> Step needs { std.sys.Fs } {
+    if d.aliases.len() == 0 {
+        if only_generated(d) { return finish(mut e,t,error(400,"Only generated files changed — there is nothing to review","only-generated")) }
+        return finish(mut e,t,error(400,"There are no changes to review","empty-diff"))
+    }
+    let key = cache_id(t.scope,data.model,d)
+    if !t.force {
+        if cached(mut e,t.scope,key) is .Some(entry) {
+            point(e.dir,t.scope,entry)
+            return finish(mut e,t,generated_reply(t.scope,entry,d,true))
+        }
+    }
+    let last = pointed(e.dir,t.scope)
+    let previous = ""
+    let model = model_key(data.model)
+    if last != key {
+        if cached(mut e,t.scope,last) is .Some(entry) {
+            if model_key(entry.model) == model && language(entry.language) == t.scope.language {
+                previous = outline(entry.walkthrough)
+            }
+        }
+    }
+    if data.preference_error != "" {
+        return finish(mut e,t,error(500,"Walkthrough instructions could not be read: ${data.preference_error}","instructions-unreadable"))
+    }
+    if get(data.model,"structuredOutput") == .Bool(false) {
+        return finish(mut e,t,model_error(409,"$model cannot produce structured output — choose a different small model","structured-output-unsupported",data.model,""))
+    }
+    let system = system_text(t.scope.language,data.preferences)
+    let body = prompt(t.scope.src,d,previous)
+    let plain = e.refused.contains(model)
+    let response_schema = if plain { "" } else { schema() }
+    if plain { system.push("\n${instruction()}") }
+    let stage = if plain { "retrying" } else { "asking" }
+    advance(mut e,t,stage)
+    let timeout = std.num.min(900000,120000+d.aliases.len()*5000)
+    let output = get(data.model,"outputTokens").as_u64() ?? 24000
+    .Ask(Attempt { ticket: t, system, prompt: body, response_schema, session_id: "openchamber-walkthrough-$key",
+        model, variant: raw(data.model,"variant"), timeout_ms: timeout, max_output_tokens: output,
+        descriptor: data.model.clone(), key, diff: d })
+}
+
+priv fn refuses(a: Answer) -> bool {
+    if a.code == "structured-output-unsupported" { return true }
+    if a.reason is .Some(reason) { return reason == "invalid_request" && a.status >= 400 && a.status < 500 }
+    a.status == 400 || a.status == 422
+}
+
+pub fn Engine.answered(mut e: Engine, move request: Attempt, a: Answer) -> Step {
+    let plain = request.response_schema == ""
+    let stage = if plain { "retrying" } else { "asking" }
+    if !active(e,request.ticket,stage) { return .Discard }
+    if a.code == "trust-required" {
+        return finish(mut e,request.ticket,trust(fallback(a.directory,request.ticket.directory),a.message))
+    }
+    if a.code == "context-too-small" || a.code == "output-exhausted" || a.code == "no-provider-login" {
+        let extra = if a.required_chars > 0 { ",\"requiredChars\":${a.required_chars},\"availableChars\":${a.available_chars}" } else { "" }
+        let status: u16 = if a.code == "no-provider-login" { 401 } else { 409 }
+        return finish(mut e,request.ticket,model_error(status,a.message,a.code,request.descriptor,extra))
+    }
+    if a.status >= 400 || a.code != "" {
+        if !plain && refuses(a) {
+            request.response_schema = ""
+            request.system.push("\n${instruction()}")
+            advance(mut e,request.ticket,"retrying")
+            return .Ask(move request)
+        }
+        let status: u16 = if a.status < 400 { 500 } else { a.status }
+        return finish(mut e,request.ticket,error(status,fallback(a.message,"Failed to generate walkthrough"),a.code))
+    }
+    advance(mut e,request.ticket,"assembling")
+    .Assemble(move request,a.text.clone())
+}
+
+pub fn Engine.assemble(mut e: Engine, request: Attempt, body: str, now_iso: str) -> Step needs { std.sys.Fs } {
+    if !active(e,request.ticket,"assembling") { return .Discard }
+    let plain = request.response_schema == ""
+    let .Some(walkthrough) = normalize(body,request.diff) else {
+        if plain {
+            let msg = "${request.model} could not return the structured response a walkthrough needs"
+            return finish(mut e,request.ticket,model_error(409,msg,"structured-output-unsupported",request.descriptor,""))
+        }
+        let msg = "${request.model} did not return a usable walkthrough — try a different small model"
+        return finish(mut e,request.ticket,model_error(502,msg,"invalid-walkthrough",request.descriptor,""))
+    }
+    if plain { let _ = e.refused.insert(request.model.clone()) }
+    let m = request.descriptor.clone()
+    let origin = if m.get_view("source").is_some() { ",\"source\":${get(m,"source").encode()}" } else { "" }
+    let model = parse("{\"providerID\":${q(raw(m,"providerID"))},\"modelID\":${q(raw(m,"modelID"))}$origin}")
+    let entry = Entry { key: request.key.clone(), model, date: now_iso.clone(), language: request.ticket.scope.language.clone(), walkthrough }
+    save(mut e,request.ticket.scope,entry)
+    finish(mut e,request.ticket,generated_reply(request.ticket.scope,entry,request.diff,false))
+}

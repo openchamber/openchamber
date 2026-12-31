@@ -65,16 +65,11 @@ export function useComposerInlineContext({
         return () => useInputStore.getState().setComposerAddress(null);
     }, [columnPinned, composerAddress]);
 
-    const draftCount = useInlineCommentDraftStore(
-        React.useCallback(
-            (state) => inlineDraftKey ? (state.drafts[inlineDraftKey] ?? []).length : 0,
-            [inlineDraftKey]
-        )
-    );
+    const inlineDrafts = useInlineCommentDraftStore((state) => inlineDraftKey ? state.drafts[inlineDraftKey] : undefined);
 
     const consumeDrafts = useInlineCommentDraftStore((state) => state.consumeDrafts);
 
-    const hasDrafts = draftCount > 0;
+    const hasDrafts = Boolean(inlineDrafts?.length);
 
     const mobileCommentController = useMobileCommentComposerController();
 
@@ -86,7 +81,7 @@ export function useComposerInlineContext({
     const attachMobileCommentRef = React.useRef<() => void>(() => undefined);
 
     return {
-        inlineDraftSessionKey, hasDrafts, isMobileCommentOpen, attachmentsToSend, inlineDraftTarget,
+        inlineDraftSessionKey, inlineDrafts, hasDrafts, isMobileCommentOpen, attachmentsToSend, inlineDraftTarget,
         consumeDrafts, inlineDraftDirectory, attachMobileCommentRef,
     };
 }

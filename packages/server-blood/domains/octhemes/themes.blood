@@ -1,0 +1,172 @@
+namespace octhemes
+
+@derive(Copy)
+pub enum Error { Invalid, Size, Conflict, Io }
+
+@derive(std.Json)
+pub struct Listing { pub themes: Vec<std.json.Value> }
+
+@derive(std.Json)
+pub struct Saved { pub theme: std.json.Value }
+
+priv fn field(value: std.json.Value, key: str) -> std.json.Value {
+    value.get(key) ?? .Null
+}
+
+priv fn text(value: std.json.Value, key: str) -> str {
+    field(value, key).as_str() ?? ""
+}
+
+priv fn units(value: str) -> u64 {
+    let n: u64 = 0
+    for _ in value.chars() { n += 1 }
+    n
+}
+
+priv fn clean(value: str) -> str {
+    let start = value.len()
+    let end: u64 = 0
+    let i: u64 = 0
+    while i < value.len() {
+        let next = i + 1
+        while next < value.len() && !value.is_char_boundary(next) { next += 1 }
+        let c = value[i..next]
+        if !"\t\n\r\u{b}\u{c} \u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}".contains(c) {
+            if start > i { start = i }
+            end = next
+        }
+        i = next
+    }
+    if start >= end { return "" }
+    value[start..end].clone()
+}
+
+priv fn theme_id(doc: std.json.Value) -> str {
+    text(field(doc, "metadata"), "id")
+}
+
+priv fn present(group: std.json.Value, names: str) -> bool {
+    for name in names.split(" ") {
+        if clean(text(group, name)).is_empty() { return false }
+    }
+    true
+}
+
+priv fn required(colors: std.json.Value) -> bool {
+    present(field(colors, "primary"), "base")
+        && present(field(colors, "surface"), "background foreground muted mutedForeground elevated")
+        && present(field(colors, "interactive"), "border")
+        && present(field(colors, "status"), "error warning success info")
+        && present(field(field(colors, "syntax"), "base"), "keyword string number function variable type comment operator")
+}
+
+priv fn copy_except(value: std.json.Value, omit: Vec<str>, mut target: std.json.ObjectBuilder) {
+    if value is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if !omit.contains(keys[i]) { target.push(keys[i].clone(), values[i].clone()) }
+        }
+    }
+}
+
+// Files can contain arbitrary CSS colors, extension fields and local assets.
+// Only the VS Code import route restricts the palette to hex colors.
+priv fn normalize(doc: std.json.Value) -> Option<std.json.Value> {
+    let meta = field(doc, "metadata")
+    let id = clean(text(meta, "id"))
+    let name = clean(text(meta, "name"))
+    let variant = text(meta, "variant")
+    if id.is_empty() || name.is_empty() || (variant != "light" && variant != "dark") || !required(field(doc, "colors")) { return .None }
+    let result = std.json.object()
+    let data = std.json.object()
+    copy_except(meta, ["name", "id", "description", "version", "tags"], mut data)
+    data.push("name", .Str(name))
+    data.push("id", .Str(id))
+    data.push("description", .Str(text(meta, "description")))
+    let version = text(meta, "version")
+    data.push("version", .Str(if clean(version).is_empty() { "1.0.0" } else { version }))
+    let tags: Vec<std.json.Value> = []
+    if field(meta, "tags") is .List { items } {
+        for i in 0..items.len() {
+            if !clean(items[i].as_str() ?? "").is_empty() { tags.push(items[i].clone()) }
+        }
+    }
+    data.push("tags", .List { items: tags.items })
+    result.push("metadata", data.finish())
+    copy_except(doc, ["metadata", "backgroundImageRevision", "fontFileRevisions"], mut result)
+    .Some(result.finish())
+}
+
+priv fn role(key: str) -> bool {
+    if key.is_empty() || key.len() > 64 { return false }
+    for i in 0..key.len() {
+        let b = key.byte(i)
+        if !(b >= 65 && b <= 90 || b >= 97 && b <= 122 || i > 0 && b >= 48 && b <= 57) { return false }
+    }
+    true
+}
+
+priv fn hex(s: str) -> bool {
+    for b in s.chars() {
+        if !(b >= 48 && b <= 57 || b >= 65 && b <= 70 || b >= 97 && b <= 102) { return false }
+    }
+    true
+}
+
+priv fn palette(value: std.json.Value, depth: u64) -> bool {
+    if depth >= 2 && value.is_str() {
+        let s = value.as_str() ?? ""
+        let n = s.len()
+        return (n == 4 || n == 5 || n == 7 || n == 9) && s.starts_with("#") && hex(s[1..n])
+    }
+    if depth == 3 { return false }
+    let .Object { keys, values } = value else { return false }
+    for i in 0..keys.len() {
+        if !role(keys[i]) || !palette(values[i], depth + 1) { return false }
+    }
+    true
+}
+
+priv fn limited(meta: std.json.Value, key: str, fallback: str, limit: u64) -> str fails { Error } {
+    let value = (meta.get(key) ?? .Str(fallback.clone())).as_str() ?? fail .Invalid
+    if units(value) > limit { fail .Invalid }
+    value
+}
+
+// Keep Zod's property order for JSON.stringify and the deterministic filename.
+priv fn imported(body: std.json.Value) -> std.json.Value fails { Error } {
+    let doc = field(body, "theme")
+    let colors = field(doc, "colors")
+    let meta = field(doc, "metadata")
+    let name = clean(text(meta, "name"))
+    let variant = text(meta, "variant")
+    if name.is_empty() || units(name) > 160 || (variant != "light" && variant != "dark") || !palette(colors, 0) || !required(colors) { fail .Invalid }
+    let data = std.json.object()
+    data.push("name", .Str(name))
+    if meta.get_view("author").is_some() { data.push("author", .Str(limited(meta, "author", "", 160)?)) }
+    data.push("variant", .Str(variant))
+    data.push("description", .Str(limited(meta, "description", "", 1024)?))
+    let version = limited(meta, "version", "1.0.0", 40)?
+    data.push("version", .Str(version.clone()))
+    let empty: Vec<std.json.Value> = []
+    let tags = meta.get("tags") ?? .List { items: empty.items }
+    if !tags.is_array() || tags.len() > 16 { fail .Invalid }
+    let kept: Vec<std.json.Value> = []
+    for i in 0..tags.len() {
+        let tag = (tags.at(i) ?? .Null).as_str() ?? fail .Invalid
+        if units(tag) > 40 { fail .Invalid }
+        if !clean(tag).is_empty() { kept.push(.Str(tag)) }
+    }
+    data.push("tags", tags)
+    let parsed = data.finish()
+    let raw = "{\"metadata\":${parsed.encode()},\"colors\":${colors.encode()}}"
+    let digest = std.enc.hex_32(std.crypto.sha256(raw))
+    let normalized = std.json.object()
+    copy_except(parsed, ["version", "tags"], mut normalized)
+    normalized.push("version", .Str(if clean(version).is_empty() { "1.0.0" } else { version }))
+    normalized.push("tags", .List { items: kept.items })
+    normalized.push("id", .Str("imported-vscode-${digest[0..24]}"))
+    let result = std.json.object()
+    result.push("metadata", normalized.finish())
+    result.push("colors", colors)
+    result.finish()
+}

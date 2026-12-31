@@ -1,0 +1,91 @@
+namespace core
+
+priv fn gh_parsed(c: Call, schema: u64, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.get(c.method(schema, "safeParse", [value])?, "data")?
+}
+
+pub fn gh_summary_refs(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let refs = gh_parsed(c, c.arg(0), c.arg(1))?
+    if gh_missing(c, refs)? { return c.null() }
+    let slots = Map.new<str, u64>()
+    let rows: Vec<u64> = []
+    for item in gh_values(c, refs)? {
+        let host = gh_lower(c, c.string(gh_name(c, c.get(item, "host")?)?)?)?
+        if host.is_empty() { host = "github.com" }
+        let owner = gh_lower(c, c.get(item, "owner")?)?
+        let repo = gh_lower(c, c.get(item, "repo")?)?
+        let number = gh_string(c, c.get(item, "number")?)?
+        let key = "$host::$owner/$repo#$number"
+        if slots.lookup(key) is .Some(i) { rows[i] = item }
+        else {
+            slots.insert(move key, rows.len())
+            rows.push(item)
+        }
+    }
+    core.napi.js_list(c.env, rows)?
+}
+
+priv fn gh_check_contexts(c: Call, deps: u64, contexts: u64, names: bool, failures: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let runs: Vec<u64> = []
+    let statuses: Vec<u64> = []
+    for item in gh_values(c, contexts)? {
+        let row = c.object()?
+        if core.napi.js_is(c.env, c.get(item, "__typename")?, "CheckRun")? {
+            c.set(row, "id", c.get(item, "databaseId")?)?
+            c.set(row, "name", c.get(item, "name")?)?
+            let app = c.object()?
+            c.set(app, "id", gh_path(c, item, ["checkSuite", "app", "databaseId"])?)?
+            c.set(row, "app", app)?
+            c.set(row, "status", c.method(c.get(item, "status")?, "toLowerCase", [])?)?
+            let result = c.get(item, "conclusion")?
+            c.set(row, "conclusion", if gh_truth(c, result)? { c.method(result, "toLowerCase", [])? } else { c.null() })?
+            c.set(row, "started_at", c.get(item, "startedAt")?)?
+            runs.push(row)
+        } else {
+            c.set(row, "name", c.get(item, "context")?)?
+            c.set(row, "state", c.method(c.get(item, "state")?, "toLowerCase", [])?)?
+            statuses.push(row)
+        }
+    }
+    let latest = c.method(deps, "dedupeCheckRuns", [core.napi.js_list(c.env, runs)?])?
+    if !names { return c.method(deps, "summarizeChecks", [latest, core.napi.js_list(c.env, statuses)?])? }
+    let distinct = Set.new<str>()
+    for run in gh_values(c, latest)? {
+        let result = gh_name(c, c.get(run, "conclusion")?)?
+        let status = c.text(c.get(run, "status")?)?
+        if result == "success" || result == "neutral" || result == "skipped" { continue }
+        if failures && (result.is_empty() || status == "queued" || status == "in_progress") { continue }
+        let _ = distinct.insert(c.text(c.get(run, "name")?)?)
+    }
+    for item in statuses {
+        let state = c.text(c.get(item, "state")?)?
+        if state == "success" || (failures && state != "failure" && state != "error") { continue }
+        let _ = distinct.insert(c.text(c.get(item, "name")?)?)
+    }
+    let out: Vec<u64> = []
+    for name in distinct.items_view() { out.push(c.string(name)?) }
+    core.napi.js_list(c.env, out)?
+}
+
+pub fn gh_check_totals(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_check_contexts(c, c.arg(0), c.arg(1), false, false)? }
+pub fn gh_unpassed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_check_contexts(c, c.arg(0), c.arg(1), true, false)? }
+
+priv fn gh_discussion(c: Call, item: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_truth(c, c.get(item, "closed")?)? { return c.string("open")? }
+    let reason = c.get(item, "stateReason")?
+    if core.napi.js_is(c.env, reason, "OUTDATED")? { return c.string("outdated")? }
+    if core.napi.js_is(c.env, reason, "DUPLICATE")? { return c.string("duplicate")? }
+    c.string("resolved")?
+}
+
+pub fn gh_discussion_state(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_discussion(c, c.arg(0))? }
+
+pub fn gh_graphql_limit(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let errors = gh_field(c, c.arg(0), "errors")?
+    if gh_array(c, errors)? {
+        for entry in gh_values(c, errors)? {
+            if core.napi.js_is(c.env, gh_field(c, entry, "type")?, "RATE_LIMITED")? { return c.boolean(true) }
+        }
+    }
+    c.boolean(false)
+}

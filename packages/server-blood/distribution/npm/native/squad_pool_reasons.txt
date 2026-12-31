@@ -1,0 +1,3 @@
+squadPool.queueReason squad_reason call
+squadPool.occupiedNames squad_occupied call
+squadPool.queueText squad_queue_text call

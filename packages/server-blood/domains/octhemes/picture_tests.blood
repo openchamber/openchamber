@@ -1,0 +1,92 @@
+namespace octhemes
+
+priv fn check_export() needs { std.sys.Fs, std.sys.Env, std.os.Libc } fails { std.sys.IoError, std.json.Bad, Error } {
+    let temp = std.r#test.TempDir.with_prefix("octheme-export")?
+    defer temp.close_quiet()
+    let profile = temp.join("data")?
+    let dir = "$profile/themes"
+    std.sys.Fs.make_dir_all(dir)?
+    let doc = field(std.json.Value.parse(SAMPLE)?, "theme").encode()
+    std.sys.write_text("$dir/forest.json", doc.replace("../x", "forest").replace("\"colors\":", r#""background":{"image":"photo.jpg"},"colors":"#))?
+    let original: Vec<u8> = [255, 216, 255, 254, 0, 5, 71, 80, 83, 255, 218, 0, 2, 42, 255, 217]
+    std.sys.Fs.write("$dir/photo.jpg", original)?
+    let store = Store.new(profile)
+    let .Some(pack) = store.binary("forest", "package")? else { fail .Invalid }
+    let zip = archive(pack.data, PACKAGE_LIMIT, 16)?
+    let clean: Vec<u8> = [255, 216, 255, 218, 0, 2, 42, 255, 217]
+    assert(extract(zip, pack.data, "photo.jpg", 1024)? == clean)
+    let .Some(local) = store.binary("forest", "image")? else { fail .Invalid }
+    assert(local.data == original)
+    std.sys.Fs.write("$dir/photo.jpg", original.slice(0, 9))?
+    assert((try store.binary("forest", "package")).is_err())
+}
+
+test "only the archive loses private photo data and broken images fail export" {
+    provide { std.sys.Host, std.os.Libc } {
+        let result: Option<()> = try check_export()
+        assert(result.is_some())
+    }
+}
+
+test "progressive scans survive stripping comments, thumbnails and private TIFF fields" {
+    let b = std.bytes.Bytes.new()
+    b.push_u16_be(0xffd8)
+    b.push_u32_be(0xffe00013)
+    b.push_str("JFIF\0abcdefg")
+    b.push_u16_be(257)
+    b.push_str("GPS")
+    b.push_u32_be(0xffe10025)
+    b.push_str("Exif\0\0")
+    b.push_bytes(tiff(6))
+    b.push_str("GPS")
+    let scan: Vec<u8> = [255, 218, 0, 3, 42, 255, 0, 255, 208, 4]
+    b.push_bytes(scan)
+    b.push_u32_be(0xfffe0005)
+    b.push_str("GPS")
+    b.push_bytes(scan)
+    b.push_u16_be(0xffd9)
+    b.push_str("GPS")
+    let out = clean_picture(b.view_of()) ?? []
+    assert(out.len() == 78)
+    assert(orientation(out.view_of()[12..38]) == 6)
+    assert(out[54] == 0 && out[55] == 0)
+    assert(out.slice(56, 66) == scan && out.slice(66, 76) == scan)
+    assert((clean_picture(out) ?? []) == out)
+}
+
+test "WebP rebuilds the container size and clears stale XMP and EXIF flags" {
+    let b = std.bytes.Bytes.new()
+    b.push_str("RIFF")
+    b.push_u32_le(36)
+    b.push_str("WEBPVP8X")
+    b.push_u32_le(1)
+    b.push_byte(44)
+    b.push_byte(0)
+    b.push_str("XMP ")
+    b.push_u32_le(3)
+    b.push_str("GPS\0VP8L")
+    b.push_u32_le(2)
+    b.push_str("ok")
+    let out = clean_picture(b.view_of()) ?? []
+    assert(out.len() == 32 && le32(out, 4) == 24 && out[20] == 32)
+    assert(matches_at(out, 22, "VP8L") && matches_at(out, 30, "ok"))
+}
+
+test "PNG rejects truncation and too many retained chunks" {
+    let b = std.bytes.Bytes.new()
+    b.push_u32_be(0x89504e47)
+    b.push_u32_be(0x0d0a1a0a)
+    b.push_u32_be(0)
+    b.push_str("IHDR")
+    b.push_u32_be(0)
+    assert((try clean_picture(b.view_of())).is_err())
+    for _ in 0..65535 {
+        b.push_u32_be(0)
+        b.push_str("IDAT")
+        b.push_u32_be(0)
+    }
+    b.push_u32_be(0)
+    b.push_str("IEND")
+    b.push_u32_be(0)
+    assert((try clean_picture(b.view_of())).is_err())
+}

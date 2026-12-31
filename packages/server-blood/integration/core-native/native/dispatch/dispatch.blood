@@ -1,0 +1,111 @@
+namespace core.dispatch
+
+priv fn text(obj: std.json.Value, key: str) -> str {
+    let .Some(v) = obj.get_view(key) else { return "" }
+    v.as_str() ?? ""
+}
+
+priv fn yes(obj: std.json.Value, key: str) -> bool {
+    (obj.get(key) ?? .Null) == .Bool(true)
+}
+
+priv fn allowed(tool: str, action: str) -> bool {
+    if tool == "openchamber_workflow_answer" { return action == "workflow.answer" }
+    if tool == "openchamber_render" { return action == "render.page" }
+    if tool != "openchamber" { return false }
+    let actions = ["watch.list","watch.read","lead.decisions","lead.team","squad.list",
+        "squad.status","squad.result","squad.messages","squad.knowledge"]
+    for candidate in actions {
+        if candidate == action { return true }
+    }
+    false
+}
+
+priv fn id_valid(id: str, message: bool) -> bool {
+    if message {
+        if !id.starts_with("msg_") || id.len() != 52 { return false }
+    } else if !id.starts_with("ses_") || id.len() <= 4 { return false }
+    for i in 4..id.len() {
+        let b = id.byte(i)
+        if (b >= 48 && b <= 57) || (b >= 97 && b <= 102) { continue }
+        if !message && ((b >= 65 && b <= 90) || (b >= 103 && b <= 122) || b == 45 || b == 95) { continue }
+        return false
+    }
+    true
+}
+
+priv fn meaningful(s: str) -> bool {
+    for c in s.chars() {
+        if (c >= 9 && c <= 13) || c == 32 || c == 160 || c == 5760 || (c >= 8192 && c <= 8202) ||
+            c == 8232 || c == 8233 || c == 8239 || c == 8287 || c == 12288 || c == 65279 { continue }
+        return true
+    }
+    false
+}
+
+priv fn receipt(row: std.json.Value, session: str, id: str, expected: str, pending: bool) -> bool {
+    if text(row,"id") != id || text(row,"type") != "user" { return false }
+    if pending && text(row,"delivery") != "queue" { return false }
+    if (pending || row.get_view("sessionID").is_some()) && text(row,"sessionID") != session { return false }
+    let payload = row.get("payload") ?? .Null
+    let body = if payload.is_null() { row.clone() } else { move payload }
+    if text(body,"text") != expected || !(body.get("description") ?? .Null).is_null() ||
+        !(body.get("metadata") ?? .Null).is_null() { return false }
+    for key in ["agents","skills","files"] {
+        let value = body.get(key) ?? .Null
+        if value.is_null() { continue }
+        let .List(items) = value else { return false }
+        if items.len() != 0 { return false }
+    }
+    true
+}
+
+// The only paths out of lookup are reads, rejection and a delivery receipt.
+priv fn lookup(step: str, data: std.json.Value) -> str {
+    let req = data.get("req") ?? .Null
+    if text(req,"action") != "submit-lookup" { return "native" }
+    let host = data.get("launch") ?? .Null
+    let session = text(req,"session")
+    let id = text(req,"message")
+    let root = text(host,"root")
+    if text(req,"instance") != text(host,"instance") || text(req,"generation") != text(host,"generation") ||
+        text(req,"directory") != root || root.is_empty() || text(host,"instance").is_empty() ||
+        text(host,"generation").is_empty() || text(host,"projectID").is_empty() ||
+        !id_valid(session,false) || !id_valid(id,true) { return "deny" }
+    let body = std.json.Value.parse(text(req,"body")) ?? return "deny"
+    let expected = text(body,"text")
+    if !meaningful(expected) { return "deny" }
+    if step == "lookup" { return "get" }
+    let row = data.get("value") ?? .Null
+    if step == "get" || step == "again" {
+        let parent = row.get("parentID") ?? .Null
+        if text(row,"id") != session || text(row,"projectID") != text(host,"projectID") ||
+            text(row.get("location") ?? .Null,"directory") != root ||
+            !((row.get("time") ?? .Null).get("archived") ?? .Null).is_null() ||
+            (!parent.is_null() && parent != .Str("")) || !(row.get("revert") ?? .Null).is_null() { return "deny" }
+        return if step == "get" { "inbox" } else { "confirmed" }
+    }
+    if step == "inbox" {
+        let .List(items) = row else { return "deny" }
+        for i in 0..items.len() {
+            let item = items[i]
+            if item.is_null() { return "deny" }
+            if text(item,"id") == id {
+                return if receipt(item,session,id,expected,true) { "again" } else { "deny" }
+            }
+        }
+        return "message"
+    }
+    if step == "message" && receipt(row,session,id,expected,false) { return "again" }
+    "deny"
+}
+
+pub fn decide(input: [u8], mut out: [u8]) -> i32 {
+    let raw = std.text.from_utf8_slice(input) ?? return 0
+    let data = std.json.Value.parse(raw) ?? return 0
+    let step = text(data,"step")
+    let command = lookup(step,data)
+    if command.len() > out.len() { return 0 }
+    for i in 0..command.len() { out[i] = command.byte(i) }
+    command.len().to_i32()
+}

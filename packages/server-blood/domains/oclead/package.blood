@@ -1,0 +1,5 @@
+Package {
+    name: "oclead"
+    ffi: Ffi { symbols: [] }
+    deps: [Dep { name: "ocorchestrator", allow_ffi: true }, Dep { name: "ocdispatch" }, Dep { name: "ocwatch", allow_ffi: true }, Dep { name: "ocsquad", allow_ffi: true }, Dep { name: "regex", source: .Blood }]
+}

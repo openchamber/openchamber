@@ -1,0 +1,91 @@
+namespace server
+
+test "Code Mode schedule aliases reach native admission without pinning a task to the caller project" {
+    provide { std.sys.Host } {
+        let home = std.r#test.TempDir.with_prefix("oc-schedule-plugin")?
+        defer home.close_quiet()
+        let setup = r###"
+import assert from 'node:assert/strict'
+import { createServer } from 'node:net'
+import { once } from 'node:events'
+import { createInterface } from 'node:readline'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { createHmac } from 'node:crypto'
+const entries = {}, initialSecret = false, initialWorkflow = false, usageEnabled = false, renderEnabled = false, terminalEnabled = false
+const profilePath = '.', actions = [], frames = []
+const peer = createServer(socket => {
+  createInterface({input:socket}).on('line', line => {
+    const frame = JSON.parse(line)
+    if (frame.hello) return socket.write(JSON.stringify({hello:createHmac('sha256',
+      JSON.parse(readFileSync('openchamber-tools.json')).key).update(frame.hello).digest('hex')})+'\n')
+    if (frame.input) frames.push(line)
+    socket.write(frame.input?.action === 'schedule.delete'
+      ? '{"ok":false,"error":{"message":"Task not found"}}\n' : '{"ok":true}\n')
+  })
+})
+peer.listen(0,'127.0.0.1')
+await once(peer,'listening')
+const channel = {host:'127.0.0.1',port:peer.address().port}
+"###
+        let verify = r###"
+const tools = {}
+await globalThis[Symbol.for('openchamber.managed.setup')]({
+  session: {hook() {}}, permission: {hook() {}},
+  tool: {transform: fn => fn({add: t => { tools[t.name] = t }})}
+})
+const tool = tools.openchamber_schedule
+assert.equal(tool.options.codemode,true)
+const schema = tool.input.properties
+const names = ['list','create','update','run','delete','toggle']
+assert.deepEqual(schema.action.enum,[...names.map(n => 'schedule.' + n), ...names])
+assert.match(schema.parameters.properties.checkOnChange.description,/Default true/)
+assert.match(schema.parameters.properties.model.description,/inheritance/)
+const call = input => tool.execute(input,{sessionID:'s',messageID:'m',id:input.action,
+  codemode:true,signal:new AbortController().signal})
+await call({action:'list'})
+await call({action:'create',name:'Review',prompt:'Read changes',daily:'12:00',check:'git status'})
+await call({action:'schedule.update',taskId:'other',parameters:{taskId:'t',model:'',checkOnChange:'false'}})
+await call({action:'run',taskId:'t'})
+await assert.rejects(call({action:'delete',taskId:'t'}),/schedule.delete was refused: Task not found/)
+await call({action:'toggle',taskId:'t',disabled:'true'})
+assert.equal(frames.length,6)
+writeFileSync('frames',frames.join('\n'))
+process.exit(0)
+"###
+        std.sys.write_text("${home.path()}/verify.mjs","$setup\n$SECRET_PRELOAD\n$TEAM_PRELOAD\n$verify")?
+        let cmd = std.sys.command(std.sys.Env.var("OC_TEST_NODE") ?? "node")
+        cmd.cwd = home.path().clone()
+        cmd.args = ["verify.mjs"]
+        let _ = std.sys.Process.run(cmd)?
+        let registry = ocinvocation.Registry.new()
+        let child = ocinvocation.Child { generation:1, pid:3, owner:"owner" }
+        assert registry.attach(child)
+        let scope = ocinvocation.Scope { session:"s", owner:"owner", directory:"/caller" }
+        let access = occaller.Access { authority:.Denied, same_machine:true, authorization:"Bearer fixture", child_token:"fixture" }
+        for line in std.sys.Fs.read_text("${home.path()}/frames")?.lines() {
+            let .Some(frame) = duplex_frame(line) else { assert(false); return }
+            let .Ok(value) = registry.begin(child,scope,frame,access) else { assert(false); return }
+            let call = value.call
+            assert call.tool == "openchamber_schedule" && call.directory == "/caller"
+            assert call.input.get_view("directory").is_none() && call.input.get_view("projectId").is_none()
+            if call.action == "schedule.create" {
+                assert field_text(call.input,"check") == "git status" && call.input.get_view("checkOnChange").is_none()
+            } else if call.action != "schedule.list" {
+                assert field_text(call.input,"taskId") == "t"
+                if call.action == "schedule.update" {
+                    assert call.input.get("checkOnChange")? == .Bool(false) && call.input.get("model")? == .Str("")
+                }
+                if call.action == "schedule.toggle" { assert call.input.get("disabled")? == .Bool(true) }
+            }
+        }
+    }
+}
+
+test "paired scheduler lookup retains taskId without an agent project" {
+    let access = occaller.Access { authority:.Hub("hub"), allow_remote:true, allow_agents:true }
+    let body = r#"{"action":"schedule.list","input":{"taskId":"t"}}"#
+    let .Ok(call) = occaller.admit(.Node,access,body) else { assert(false); return }
+    assert call.directory.is_empty() && field_text(call.input,"taskId") == "t"
+    access.allow_agents = false
+    assert occaller.admit(.Node,access,body).is_err()
+}

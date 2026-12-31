@@ -1,0 +1,291 @@
+namespace core.execute
+
+/// Address of this module's callback. Roots provide it next to `core.napi.Napi`.
+pub extern service Callbacks {
+    @c_symbol("oc_cb_execute_call") fn call() -> std.ffi.CFn<fn(u64, u64) -> u64>
+}
+
+// Every function given to JS is this callback with its own private captures:
+// the operation, the owner, and what the operation needs.
+priv fn captures(env: u64, owner: u64, op: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = core.napi.js_object(env)?
+    core.napi.js_set(env, out, "op", core.napi.js_text(env, op)?)?
+    core.napi.js_set(env, out, "owner", core.napi.js_bigint(env, owner)?)?
+    out
+}
+
+priv fn closure(env: u64, captured: u64, arity: u32) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let address = Callbacks.call()
+    core.napi.js_closure(env, address, captured, arity)?
+}
+
+priv fn plain(env: u64, owner: u64, op: str, arity: u32) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    closure(env, captures(env, owner, op)?, arity)?
+}
+
+// Effect.sync over one value, so a refusal stays a defect of the hook.
+priv fn deferred(env: u64, owner: u64, op: str, event: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let held = captures(env, owner, op)?
+    core.napi.js_set(env, held, "event", event)?
+    effect(env, owner, "sync", [closure(env, held, 0)?])?
+}
+
+priv fn step(env: u64, owner: u64, host: u64, next: str) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let held = captures(env, owner, next)?
+    core.napi.js_set(env, held, "host", host)?
+    closure(env, held, 0)?
+}
+
+priv fn attach(env: u64, owner: u64, host: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let o = std.hot.box_take<Owner>(owner)
+    let taken = o.attached || o.closed
+    let directory = o.directory.clone()
+    std.hot.box_put(owner, move o)
+    if taken { unavailable(env)? }
+    let location = core.napi.js_get(env, host, "location")?
+    if !core.napi.js_is(env, core.napi.js_get(env, location, "directory")?, directory)? { unavailable(env)? }
+    let p = std.hot.box_take<Owner>(owner)
+    p.attached = true
+    std.hot.box_put(owner, move p)
+    let closing = effect(env, owner, "addFinalizer", [plain(env, owner, "finalizer", 0)?])?
+    effect(env, owner, "flatMap", [closing, step(env, owner, host, "hook-before")?])?
+}
+
+priv fn hook(env: u64, owner: u64, host: u64, name: str, op: str, next: str) -> u64
+    needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let tool = core.napi.js_get(env, host, "tool")?
+    let added = core.napi.js_method(env, tool, "hook", [core.napi.js_text(env, name)?, plain(env, owner, op, 1)?])?
+    effect(env, owner, "flatMap", [added, step(env, owner, host, next)?])?
+}
+
+priv fn define(env: u64, owner: u64, editor: u64, name: str) needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let id = core.napi.js_text(env, name)?
+    if core.napi.js_truthy(env, core.napi.js_method(env, editor, "get", [id])?)? { unavailable(env)? }
+    let render = name == RENDER
+    let options = core.napi.js_object(env)?
+    core.napi.js_set(env, options, "codemode", core.napi.js_bool(env, false))?
+    let run = captures(env, owner, "execute")?
+    core.napi.js_set(env, run, "tool", id)?
+    let tool = core.napi.js_object(env)?
+    core.napi.js_set(env, tool, "name", id)?
+    let schema = if name == ANSWER { "answer" } else if render { "page" } else { "read" }
+    core.napi.js_set(env, tool, "input", module(env, owner, schema)?)?
+    let about = if name == ANSWER { "Submit the requested workflow answer and end your turn." }
+        else if render { "Share an HTML page" } else { "Read managed agent state" }
+    core.napi.js_set(env, tool, "description", core.napi.js_text(env, about)?)?
+    core.napi.js_set(env, tool, "options", options)?
+    core.napi.js_set(env, tool, "execute", closure(env, run, 2)?)?
+    let _ = core.napi.js_method(env, editor, "add", [tool])?
+}
+
+// `execute(input, context)`. The attempt must accept one argument, otherwise
+// Effect would neither pass an abort signal nor cancel the call.
+priv fn execute(env: u64, owner: u64, tool: u64, input: u64, context: u64) -> u64
+    needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let attempt = captures(env, owner, "attempt")?
+    core.napi.js_set(env, attempt, "tool", tool)?
+    core.napi.js_set(env, attempt, "input", input)?
+    core.napi.js_set(env, attempt, "context", context)?
+    let options = core.napi.js_object(env)?
+    core.napi.js_set(env, options, "try", closure(env, attempt, 1)?)?
+    core.napi.js_set(env, options, "catch", plain(env, owner, "refuse", 0)?)?
+    effect(env, owner, "tryPromise", [options])?
+}
+
+priv fn attempt(env: u64, owner: u64, held: u64, signal: u64) -> u64
+    needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let context = core.napi.js_get(env, held, "context")?
+    let serial = active(owner, identity(env, context)?) ?? 0
+    let codemode = core.napi.js_truthy(env, core.napi.js_get(env, context, "codemode")?)?
+    let o = std.hot.box_take<Owner>(owner)
+    let record: u64 = 0
+    if !codemode && o.calls.remove(serial) is .Some(row) {
+        if !row.running { record = row.held }
+        o.calls.insert(serial, Call { running: true, ..row })
+    }
+    std.hot.box_put(owner, move o)
+    if record == 0 { unavailable(env)? }
+    let facts = core.napi.js_held(env, record)?
+    core.napi.js_set(env, facts, "tool", core.napi.js_get(env, held, "tool")?)?
+    core.napi.js_set(env, facts, "context", context)?
+    core.napi.js_set(env, facts, "raw", core.napi.js_get(env, held, "input")?)?
+    let settle = captures(env, owner, "cancel")?
+    core.napi.js_set(env, settle, "serial", core.napi.js_bigint(env, serial)?)?
+    let cancel = closure(env, settle, 0)?
+    let once = core.napi.js_object(env)?
+    core.napi.js_set(env, once, "once", core.napi.js_bool(env, true))?
+    let _ = core.napi.js_method(env, signal, "addEventListener", [core.napi.js_text(env, "abort")?, cancel, once])?
+    let reply = try {
+        let _ = core.napi.js_method(env, signal, "throwIfAborted", [])?
+        commit(env, owner, serial)?
+    } catch {
+        core.napi.Thrown {} => {
+            let error = core.napi.js_catch(env)
+            settled(env, owner, serial, signal, cancel)?
+            core.napi.js_throw(env, error)?
+            0
+        }
+    }
+    let next: Vec<u64> = []
+    for op in ["answered", "failed"] {
+        let done = captures(env, owner, op)?
+        core.napi.js_set(env, done, "serial", core.napi.js_bigint(env, serial)?)?
+        core.napi.js_set(env, done, "signal", signal)?
+        core.napi.js_set(env, done, "cancel", cancel)?
+        next.push(closure(env, done, 1)?)
+    }
+    core.napi.js_method(env, reply, "then", next)?
+}
+
+priv fn settled(env: u64, owner: u64, serial: u64, signal: u64, cancel: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    end(env, owner, serial)
+    let _ = core.napi.js_method(env, signal, "removeEventListener", [core.napi.js_text(env, "abort")?, cancel])?
+    finish(env, owner, serial)?
+}
+
+// The answer counts only while the executor still waits for it.
+priv fn answered(env: u64, owner: u64, serial: u64, signal: u64, cancel: u64, text: u64) -> u64
+    needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let aborted = core.napi.js_truthy(env, core.napi.js_get(env, signal, "aborted")?)?
+    settled(env, owner, serial, signal, cancel)?
+    if aborted { let _ = core.napi.js_method(env, signal, "throwIfAborted", [])? }
+    let part = core.napi.js_object(env)?
+    core.napi.js_set(env, part, "type", core.napi.js_text(env, "text")?)?
+    core.napi.js_set(env, part, "text", text)?
+    let out = core.napi.js_object(env)?
+    core.napi.js_set(env, out, "content", core.napi.js_list(env, [part])?)?
+    out
+}
+
+priv fn handle(env: u64, info: u64) -> u64
+    needs { core.napi.Napi, core.wire.Stream, Callbacks } fails { core.napi.Thrown } {
+    let args: [u64; 2] = [0, 0]
+    let held = core.napi.js_enter(env, info, mut args)?
+    let owner = core.napi.js_u64(env, core.napi.js_get(env, held, "owner")?)? ?? 0
+    let op = core.napi.js_str(env, core.napi.js_get(env, held, "op")?)?
+    let nothing = core.napi.js_undefined(env)
+    match op {
+        "effect" => { return effect(env, owner, "suspend", [step(env, owner, args[0], "attach")?])? },
+        "attach" => { return attach(env, owner, core.napi.js_get(env, held, "host")?)? },
+        "hook-before" => { return hook(env, owner, core.napi.js_get(env, held, "host")?, "execute.before", "before", "hook-after")? },
+        "hook-after" => { return hook(env, owner, core.napi.js_get(env, held, "host")?, "execute.after", "after", "tools")? },
+        "tools" => {
+            let tool = core.napi.js_get(env, core.napi.js_get(env, held, "host")?, "tool")?
+            let added = core.napi.js_method(env, tool, "transform", [plain(env, owner, "transform", 1)?])?
+            return effect(env, owner, "asVoid", [added])?
+        },
+        "transform" => { for name in [TOOL, RENDER, ANSWER] { define(env, owner, args[0], name)? } },
+        "finalizer" => { return effect(env, owner, "sync", [plain(env, owner, "close", 0)?])? },
+        "close" => close(env, owner)?,
+        "before" => { return deferred(env, owner, "begin", args[0])? },
+        "begin" => begin(env, owner, core.napi.js_get(env, held, "event")?)?,
+        "after" => { return deferred(env, owner, "abandon", args[0])? },
+        "abandon" => {
+            // The executor never started, so nobody else will finish the call.
+            let serial = active(owner, identity(env, core.napi.js_get(env, held, "event")?)?) ?? 0
+            let o = std.hot.box_take<Owner>(owner)
+            let idle = if o.calls.get_view(serial) is .Some(call) { !call.running } else { false }
+            std.hot.box_put(owner, move o)
+            if idle { finish(env, owner, serial)? }
+        },
+        "execute" => { return execute(env, owner, core.napi.js_get(env, held, "tool")?, args[0], args[1])? },
+        "attempt" => { return attempt(env, owner, held, args[0])? },
+        "refuse" => { return tool_error(env, "Managed execution unavailable")? },
+        _ => {
+            let serial = core.napi.js_u64(env, core.napi.js_get(env, held, "serial")?)? ?? 0
+            if op == "cancel" {
+                finish(env, owner, serial)?
+                return nothing
+            }
+            let signal = core.napi.js_get(env, held, "signal")?
+            let cancel = core.napi.js_get(env, held, "cancel")?
+            if op == "answered" { return answered(env, owner, serial, signal, cancel, args[0])? }
+            settled(env, owner, serial, signal, cancel)?
+            core.napi.js_throw(env, args[0])?
+        },
+    }
+    nothing
+}
+
+@c_fn("oc_cb_execute_call")
+pub fn cb_call(env: u64, info: u64) -> u64 {
+    provide { core.napi.Napi, core.wire.Stream, Callbacks } {
+        try { handle(env, info)? } catch { core.napi.Thrown {} => 0 }
+    }
+}
+
+priv fn parse(env: u64, text: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_method(env, core.napi.js_global(env, "JSON")?, "parse", [core.napi.js_text(env, text)?])?
+}
+
+priv fn option(env: u64, options: u64, key: str) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = core.napi.js_get(env, options, key)?
+    if core.napi.js_type(env, value)? != .Text { unavailable(env)? }
+    if core.napi.js_is(env, core.napi.js_method(env, value, "trim", [])?, "")? { unavailable(env)? }
+    let text = core.napi.js_str(env, value)?
+    if text.contains("\0") { unavailable(env)? }
+    text
+}
+
+/// `{ plugin, done, close }` for one generation. `options` holds directory,
+/// machine, instance, generation, runtime and turns_state, the core.turns.Book
+/// handle as a bigint. Takes the only core side of fd 7. Register the plugin
+/// before any other plugin of the process.
+pub fn create_managed_execute(env: u64, options: u64) -> u64
+    needs { core.napi.Napi, core.wire.Channel, core.wire.Stream, core.dispatch.Callbacks, Callbacks } fails { core.napi.Thrown } {
+    create_with_roster(env,options,.None)?
+}
+
+// Only the native owner can supply a private reader. It is never taken from
+// options, the tool input or a supervisor event. Its lifetime is the plugin's.
+pub fn create_with_roster(env: u64, options: u64, roster: Option<u64>) -> u64
+    needs { core.napi.Napi, core.wire.Channel, core.wire.Stream, core.dispatch.Callbacks, Callbacks } fails { core.napi.Thrown } {
+    let directory = option(env, options, "directory")?
+    let machine = option(env, options, "machine")?
+    let instance = option(env, options, "instance")?
+    let generation = option(env, options, "generation")?
+    let runtime = option(env, options, "runtime")?
+    let turns = core.napi.js_u64(env, core.napi.js_get(env, options, "turns_state")?)? ?? 0
+    let modules = core.napi.js_object(env)?
+    core.napi.js_set(env, modules, "Effect", core.napi.js_get(env, core.napi.js_import(env, "effect")?, "Effect")?)?
+    core.napi.js_set(env, modules, "crypto", core.napi.js_builtin(env, "node:crypto")?)?
+    core.napi.js_set(env, modules, "util", core.napi.js_builtin(env, "node:util")?)?
+    core.napi.js_set(env, modules, "read", parse(env, READ_SCHEMA)?)?
+    core.napi.js_set(env, modules, "page", parse(env, PAGE_SCHEMA)?)?
+    core.napi.js_set(env, modules, "answer", parse(env, ANSWER_SCHEMA)?)?
+    let pid = core.napi.js_f64(env, core.napi.js_get(env, core.napi.js_global(env, "process")?, "pid")?)?.to_u64()
+    let waits: Option<core.dispatch.RosterSource> = .None
+    if roster is .Some(reader) {
+        if core.napi.js_type(env,reader)? == .Object {
+            waits = try { core.dispatch.RosterSource.bind(env,reader,turns,instance,generation,directory)? } catch {
+                core.napi.Thrown {} => {
+                    let _ = core.napi.js_catch(env)
+                    .None
+                }
+            }
+        }
+        if waits.is_some() || core.napi.js_type(env,reader)? == .Function { core.napi.js_set(env,modules,"roster",reader)? }
+    }
+    let has_roster = core.napi.js_own(env,modules,"roster")?
+    let channel = core.dispatch.channel_new(core.dispatch.Host {
+        directory: directory.clone(), machine: machine.clone(), instance, generation: generation.clone(), runtime, pid,
+    })
+    let owner = std.hot.box_new(Owner {
+        has_roster, waits, standing: .None,
+        directory, machine, generation, turns, channel, modules: core.napi.js_hold(env, modules)?, sink: 0,
+        closed: false, attached: false, attempts: 0, next: 0,
+        claimed: Set.new(), active: std.OrderedMap.new(), calls: Map.new(), slots: Map.new(),
+    })
+    let sink = core.dispatch.answer_sink(env, 7, owner)?
+    let o = std.hot.box_take<Owner>(owner)
+    o.sink = sink.handle
+    std.hot.box_put(owner, move o)
+    let plugin = core.napi.js_object(env)?
+    core.napi.js_set(env, plugin, "id", core.napi.js_text(env, "managed-execute")?)?
+    core.napi.js_set(env, plugin, "effect", plain(env, owner, "effect", 1)?)?
+    let out = core.napi.js_object(env)?
+    core.napi.js_set(env, out, "plugin", plugin)?
+    core.napi.js_set(env, out, "done", sink.done)?
+    core.napi.js_set(env, out, "close", plain(env, owner, "close", 0)?)?
+    core.napi.js_freeze(env, out)?
+}

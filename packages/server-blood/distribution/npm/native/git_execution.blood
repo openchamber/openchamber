@@ -1,0 +1,126 @@
+namespace core
+
+priv fn gx_invalid(c: Call) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_raise(c.env, "TypeError", "Mutation input contains an unsupported value")?
+}
+
+// Inspect data descriptors rather than reading properties. Digesting a
+// mutation must neither call a getter nor silently discard a symbol key.
+pub fn git_canonical(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.arg(0)
+    let ancestors = c.arg(1)
+    let json = core.napi.js_global(c.env, "JSON")?
+    match core.napi.js_type(c.env, value)? {
+        .Null | .Text | .Bool => { return c.method(json, "stringify", [value])? },
+        .Number => {
+            if !core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [value])?)? { gx_invalid(c)? }
+            return c.method(json, "stringify", [value])?
+        },
+        .Object => {},
+        _ => { gx_invalid(c)? },
+    }
+    let object = core.napi.js_global(c.env, "Object")?
+    let array = core.napi.js_is_array(c.env, value)?
+    if !array {
+        let proto = c.method(object, "getPrototypeOf", [value])?
+        if git_present(c, proto)? && !core.napi.js_same(c.env, proto, c.get(object, "prototype")?)? { gx_invalid(c)? }
+    }
+    if core.napi.js_is_true(c.env, c.method(ancestors, "has", [value])?)? { gx_invalid(c)? }
+    c.method(ancestors, "add", [value])?
+    let own = c.method(core.napi.js_global(c.env, "Reflect")?, "ownKeys", [value])?
+    let keys = if array { value } else { c.method(c.method(object, "keys", [value])?, "sort", [])? }
+    let size = core.napi.js_len(c.env, keys)?
+    if core.napi.js_len(c.env, own)? != size + (if array { 1 } else { 0 }) { gx_invalid(c)? }
+    let items: Vec<u64> = []
+    for i in 0..size {
+        let key = if array { c.number(i.to_f64())? } else { core.napi.js_at(c.env, keys, i)? }
+        let field = c.method(object, "getOwnPropertyDescriptor", [value, key])?
+        if !git_present(c, field)? || !core.napi.js_own(c.env, field, "value")? ||
+            (array && !core.napi.js_is_true(c.env, c.get(field, "enumerable")?)?) { gx_invalid(c)? }
+        let encoded = c.call(c.arg(2), c.undefined(), [c.get(field, "value")?, ancestors, c.arg(2)])?
+        if array { items.push(encoded) }
+        else {
+            let name = c.text(c.method(json, "stringify", [key])?)?
+            let text = c.text(encoded)?
+            items.push(c.string("$name:$text")?)
+        }
+    }
+    c.method(ancestors, "delete", [value])?
+    let body = c.text(c.method(core.napi.js_list(c.env, items)?, "join", [c.string(",")?])?)?
+    if array { c.string("[$body]")? } else { c.string("{$body}")? }
+}
+
+pub fn git_verified_actor(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.arg(0)
+    c.boolean(core.napi.js_type(c.env, id)? is .Text && core.napi.js_truthy(c.env, id)? &&
+        core.napi.js_same(c.env, c.method(id, "trim", [])?, id)?)
+}
+
+pub fn git_receipt(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let record = c.arg(0)
+    let out = c.object()?
+    c.set(out, "status", c.string("succeeded")?)?
+    let actor = git_section(c, out, "actor")?
+    git_copy(c, actor, c.get(record, "actor")?, ["provider", "instance"])?
+    c.set(actor, "providerAccountId", c.arg(2))?
+    c.set(out, "target", c.get(record, "target")?)?
+    c.set(out, "replayed", c.arg(1))?
+    c.set(out, "result", c.get(record, "result")?)?
+    out
+}
+
+pub fn git_failure_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    let status = git_optional(c, c.arg(0), "status")?
+    let code = git_optional(c, c.arg(0), "code")?
+    if git_integer(c, status)? && core.napi.js_f64(c.env, status)? >= 400.0 && core.napi.js_f64(c.env, status)? <= 599.0 {
+        c.set(out, "failureStatus", status)?
+    }
+    if core.napi.js_type(c.env, code)? is .Text && core.napi.js_truthy(c.env, code)? { c.set(out, "failureCode", code)? }
+    if core.napi.js_own(c.env, out, "failureCode")? || core.napi.js_own(c.env, out, "failureStatus")? { out } else { c.undefined() }
+}
+
+pub fn git_audit_target(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let op = c.text(c.get(c.arg(0), "kind")?)?
+    let target = c.get(c.arg(0), "target")?
+    let out = c.object()?
+    let kind = if op.starts_with("issue-") { "issue" } else if op.starts_with("discussion-") { "discussion" } else { "change-request" }
+    c.set(out, "kind", c.string(kind)?)?
+    c.set(out, "operation", c.string(op)?)?
+    c.set(out, "projectId", c.get(c.get(target, "project")?, "id")?)?
+    for key in ["number", "head", "base", "headSha"] {
+        let value = c.get(target, key)?
+        if !(core.napi.js_type(c.env, value)? is .Undefined) { c.set(out, key, value)? }
+    }
+    out
+}
+
+pub fn git_replay(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let record = c.arg(0)
+    let state = c.arg(1)
+    if core.napi.js_is(c.env, state, "succeeded")? {
+        let result = c.object()?
+        c.set(result, "record", record)?
+        c.set(result, "replayed", c.boolean(true))?
+        return result
+    }
+    let failed = core.napi.js_is(c.env, state, "failed")?
+    let conflict = core.napi.js_is(c.env, state, "conflict")?
+    let message = if failed { "Source control mutation previously failed" }
+        else if conflict { "Source control mutation idempotency key was already used with different input" }
+        else { "Source control mutation outcome is unknown" }
+    let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string(message)?])?
+    let code = if conflict { "SOURCE_CONTROL_MUTATION_CONFLICT" } else if failed { "SOURCE_CONTROL_MUTATION_FAILED" }
+        else { "SOURCE_CONTROL_MUTATION_OUTCOME_UNKNOWN" }
+    c.set(error, "code", c.string(code)?)?
+    c.set(error, "status", c.number(409.0)?)?
+    if failed {
+        let result = c.get(record, "result")?
+        let name = git_optional(c, result, "failureCode")?
+        let status = git_optional(c, result, "failureStatus")?
+        if core.napi.js_truthy(c.env, name)? { c.set(error, "code", name)? }
+        if core.napi.js_truthy(c.env, status)? { c.set(error, "status", status)? }
+    }
+    core.napi.js_throw(c.env, error)?
+    c.undefined()
+}

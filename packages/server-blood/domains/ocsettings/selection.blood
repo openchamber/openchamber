@@ -1,0 +1,34 @@
+namespace ocsettings
+
+// Every stored and incoming directory must fit the owner's set.
+// The ordinary merge decides revisions and the active project, as on web.
+priv fn approved_selection(old: str, update: std.json.Value, paths: Vec<str>) -> bool {
+    let doc = std.json.Value.parse(if old.is_empty() { "{}" } else { old.clone() }) ?? return false
+    if paths.is_empty() || !unique_fields(doc) || !unique_fields(update) || !project_shape(update) { return false }
+    if doc.get_view("projectRemovalVersions").is_some() && !unique_fields(field(doc,"projectRemovalVersions")) { return false }
+    let seen = Set.new<str>()
+    let old_rows = field(doc,"projects")
+    if doc.get_view("projects").is_some() && !old_rows.is_array() { return false }
+    for i in 0..old_rows.len() {
+        let .Some(row) = old_rows.at_view(i) else { return false }
+        let path = text(row,"path")
+        let id = text(row,"id")
+        if !unique_fields(row) || !paths.contains(path) || id != project_id(path) ||
+            !seen.insert(id.clone()) { return false }
+    }
+    let rows = field(update,"projects")
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { return false }
+        let path = text(row,"path")
+        if !paths.contains(path) { return false }
+        for key in keys_of(row) {
+            match key {
+                "id" | "path" | "label" | "labelSource" | "icon" | "iconImage" | "iconBackground" | "color"
+                | "defaultAgent" | "defaultModel" | "defaultVariant" | "sidebarCollapsed" | "addedAt"
+                | "lastOpenedAt" | "membershipVersion" => (),
+                _ => return false,
+            }
+        }
+    }
+    true
+}

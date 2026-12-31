@@ -1,0 +1,89 @@
+namespace core
+
+priv fn context_index(c: Call, rows: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let map = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    for i in 0..core.napi.js_len(c.env, rows)?.to_u64() {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        let _ = c.method(map, "set", [c.get(row, "id")?, row])?
+    }
+    map
+}
+
+pub fn context_union(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let into = c.arg(0)
+    let from = c.arg(1)
+    let target = context_index(c, into)?
+    let source = context_index(c, from)?
+    let merge = core.napi.js_is_true(c.env, c.arg(2))?
+    let result: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, into)?.to_u64() {
+        let row = core.napi.js_at(c.env, into, i.to_u32())?
+        let newer = c.method(source, "get", [c.get(row, "id")?])?
+        if merge && core.napi.js_truthy(c.env, newer)? {
+            let a = c.get(row, "updatedAt")?
+            let b = c.get(newer, "updatedAt")?
+            if !schedule_finite(c, a)? || !schedule_finite(c, b)? || core.napi.js_f64(c.env, a)? <= core.napi.js_f64(c.env, b)? {
+                row = newer
+            }
+        }
+        result.push(row)
+    }
+    for i in 0..core.napi.js_len(c.env, from)?.to_u64() {
+        let row = core.napi.js_at(c.env, from, i.to_u32())?
+        if !core.napi.js_is_true(c.env, c.method(target, "has", [c.get(row, "id")?])?)? { result.push(row) }
+    }
+    core.napi.js_list(c.env, result)?
+}
+
+priv fn context_visit(c: Call, rows: u64, seen: u64, row: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.get(row, "id")?
+    let visited = c.method(seen, "get", [id])?
+    if core.napi.js_type(c.env, visited)? == .Bool { return core.napi.js_is_true(c.env, visited)? }
+    let _ = c.method(seen, "set", [id, c.boolean(false)])?
+    let links = c.get(row, "dependsOn")?
+    if core.napi.js_is_array(c.env, links)? {
+        for i in 0..core.napi.js_len(c.env, links)?.to_u64() {
+            let next = c.method(rows, "get", [core.napi.js_at(c.env, links, i.to_u32())?])?
+            if core.napi.js_truthy(c.env, next)? && !context_visit(c, rows, seen, next)? { return false }
+        }
+    }
+    let _ = c.method(seen, "set", [id, c.boolean(true)])?
+    true
+}
+
+pub fn context_edges(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let old = context_index(c, c.arg(0))?
+    let rows = c.arg(1)
+    let map = context_index(c, rows)?
+    let count = core.napi.js_len(c.env, rows)?.to_u64()
+    for i in 0..count {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        let links = c.get(row, "dependsOn")?
+        if !core.napi.js_is_array(c.env, links)? { continue }
+        let id = c.get(row, "id")?
+        let plan = c.get(row, "planId")?
+        let prior = c.method(old, "get", [id])?
+        for j in 0..core.napi.js_len(c.env, links)?.to_u64() {
+            let link = core.napi.js_at(c.env, links, j.to_u32())?
+            if core.napi.js_same(c.env, link, id)? { return c.string("A todo cannot depend on itself")? }
+            let dep = c.method(map, "get", [link])?
+            if config_missing(c, dep)? {
+                let before = spaces_optional(c, prior, "dependsOn")?
+                if !core.napi.js_is_array(c.env, before)? || !core.napi.js_is_true(c.env, c.method(before, "includes", [link])?)? {
+                    return c.method(c.string("Dependency ")?, "concat", [link, c.string(" not found")?])?
+                }
+                dep = prior
+            }
+            if !core.napi.js_truthy(c.env, plan)? || !core.napi.js_same(c.env, plan, c.get(dep, "planId")?)? {
+                return c.string("A dependency must link two todos of the same plan")?
+            }
+        }
+    }
+    let seen = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    for i in 0..count {
+        if !context_visit(c, map, seen, core.napi.js_at(c.env, rows, i.to_u32())?)? {
+            return c.string("Dependencies cannot form a cycle")?
+        }
+    }
+    c.null()
+}

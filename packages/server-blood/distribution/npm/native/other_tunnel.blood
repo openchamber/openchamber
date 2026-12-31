@@ -1,0 +1,144 @@
+namespace core
+
+priv fn tunnel_json(c: Call, line: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let json = core.napi.js_global(c.env, "JSON")?
+    let value = c.method(json, "parse", [line]) catch {
+        core.napi.Thrown { .. } => {
+            let _ = core.napi.js_catch(c.env)
+            return c.undefined()
+        }
+    }
+    if pref_record(c, value)? { value } else { c.undefined() }
+}
+
+priv fn tunnel_pattern(c: Call, source: str, flags: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string(source)?, c.string(flags)?])?
+}
+
+priv fn tunnel_test(c: Call, text: u64, source: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.method(tunnel_pattern(c, source, "i")?, "test", [text])?)?
+}
+
+pub fn tunnel_tail_status(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = pref_get(c, tunnel_json(c, c.arg(0))?, "BackendState")?
+    let ready = core.napi.js_is(c.env, state, "Running")?
+    let detail = if ready { c.string("Tailscale is running and signed in.")? }
+        else if core.napi.js_is(c.env, state, "NeedsLogin")? || core.napi.js_is(c.env, state, "NeedsMachineAuth")? {
+            c.string("Tailscale is not signed in. Open Tailscale and sign in.")?
+        } else if core.napi.js_is(c.env, state, "Stopped")? { c.string("Tailscale is turned off. Turn it on and try again.")? }
+        else if core.napi.js_truthy(c.env, state)? { c.method(c.string("Tailscale is not ready (")?, "concat", [state, c.string(").")?])? }
+        else if core.napi.js_truthy(c.env, c.arg(1))? { dispatch_line(c, "Tailscale is not running: ", c.arg(1))? }
+        else { c.string("Tailscale is not running.")? }
+    let out = c.object()?
+    c.set(out, "ready", c.boolean(ready))?
+    c.set(out, "detail", detail)?
+    out
+}
+
+pub fn tunnel_tail_output(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    let urls = c.method(c.arg(0), "match", [tunnel_pattern(c, r#"https://[^\s"'<>]+"#, "gi")?])?
+    if !core.napi.js_truthy(c.env, urls)? { return out }
+    for i in 0..other_length(c, urls)? {
+        let value = core.napi.js_at(c.env, urls, i.to_u32())?
+        let url = c.method(core.napi.js_global(c.env, "URL")?, "parse", [value])?
+        if !core.napi.js_truthy(c.env, url)? { continue }
+        if core.napi.js_is_true(c.env, c.method(c.get(url, "hostname")?, "endsWith", [c.string(".ts.net")?])?)? {
+            c.set(out, "publicUrl", c.get(url, "origin")?)?
+            break
+        }
+        if core.napi.js_is_true(c.env, c.method(c.get(url, "pathname")?, "startsWith", [c.string("/f/")?])?)? {
+            c.set(out, "approvalUrl", c.get(url, "href")?)?
+            break
+        }
+    }
+    out
+}
+
+priv fn tunnel_ngrok_url(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? != .Text { return c.null() }
+    let url = c.method(core.napi.js_global(c.env, "URL")?, "parse", [c.method(value, "trim", [])?])?
+    if !core.napi.js_truthy(c.env, url)? || !core.napi.js_is(c.env, c.get(url, "protocol")?, "https:")? { return c.null() }
+    if !core.napi.js_is_true(c.env, c.method(c.get(url, "hostname")?, "includes", [c.string("ngrok")?])?)? { return c.null() }
+    report_replace(c, c.get(url, "href")?, "/$", "", "")?
+}
+
+pub fn tunnel_ngrok_output(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.method(c.arg(0), "split", [c.string("\n")?])?
+    let pattern = tunnel_pattern(c, r#"https://[^\s"']+"#, "i")?
+    for i in 0..other_length(c, rows)? {
+        let line = c.method(core.napi.js_at(c.env, rows, i.to_u32())?, "trim", [])?
+        if !core.napi.js_truthy(c.env, line)? { continue }
+        let parsed = tunnel_json(c, line)?
+        for key in ["url", "public_url"] {
+            let url = tunnel_ngrok_url(c, pref_get(c, parsed, key)?)?
+            if core.napi.js_truthy(c.env, url)? { return url }
+        }
+        let found = c.method(line, "match", [pattern])?
+        if !core.napi.js_truthy(c.env, found)? { continue }
+        let url = tunnel_ngrok_url(c, core.napi.js_at(c.env, found, 0)?)?
+        if core.napi.js_truthy(c.env, url)? { return url }
+    }
+    c.null()
+}
+
+pub fn tunnel_ngrok_port(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    if !core.napi.js_is_array(c.env, rows)? { return c.null() }
+    let suffix = dispatch_line(c, ":", c.arg(1))?
+    let fallback = c.null()
+    for i in 0..other_length(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        let addr = pref_get(c, pref_get(c, row, "config")?, "addr")?
+        if core.napi.js_type(c.env, addr)? != .Text || !core.napi.js_is_true(c.env, c.method(addr, "endsWith", [suffix])?)? { continue }
+        let url = tunnel_ngrok_url(c, c.get(row, "public_url")?)?
+        if !core.napi.js_truthy(c.env, url)? { continue }
+        if core.napi.js_is(c.env, c.get(row, "proto")?, "https")? { return url }
+        if !core.napi.js_truthy(c.env, fallback)? { fallback = url }
+    }
+    fallback
+}
+
+priv fn tunnel_clean(c: Call, text: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, text)? != .Text { return c.string("")? }
+    let clean = report_replace(c, text, "\r", "g", "")?
+    c.method(report_replace(c, clean, "\\s+", "g", " ")?, "trim", [])?
+}
+
+pub fn tunnel_ngrok_summary(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    if !core.napi.js_is_array(c.env, rows)? { return c.string("")? }
+    let selected = c.undefined()
+    let last = c.undefined()
+    let errors: Vec<u64> = []
+    let count = other_length(c, rows)?
+    for i in 0..count {
+        let raw = core.napi.js_at(c.env, rows, (count - i - 1).to_u32())?
+        if !core.napi.js_truthy(c.env, raw)? { continue }
+        let line = c.method(c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [raw])?, "trim", [])?
+        if !core.napi.js_truthy(c.env, line)? { continue }
+        let parsed = tunnel_json(c, line)?
+        let level = pref_get(c, parsed, "lvl")?
+        let err = tunnel_clean(c, pref_get(c, parsed, "err")?)?
+        let msg = tunnel_clean(c, pref_get(c, parsed, "msg")?)?
+        let valid = core.napi.js_truthy(c.env, err)? && !core.napi.js_is(c.env, err, "<nil>")?
+        if valid && core.napi.js_type(c.env, level)? == .Text && tunnel_test(c, level, "^(eror|error|crit)$")? { return err }
+        if !core.napi.js_truthy(c.env, selected)? {
+            if valid && !tunnel_test(c, err, "context canceled")? { selected = err }
+            else if tunnel_test(c, msg, "failed|error|invalid|auth")? { selected = msg }
+        }
+        if tunnel_test(c, line, "^ERROR:")? {
+            let body = tunnel_clean(c, report_replace(c, line, "^ERROR:\\s*", "i", "")?)?
+            if core.napi.js_truthy(c.env, body)? { errors.push(body) }
+        }
+        if !core.napi.js_truthy(c.env, last)? {
+            last = if core.napi.js_truthy(c.env, err)? { err } else if core.napi.js_truthy(c.env, msg)? { msg } else { tunnel_clean(c, line)? }
+        }
+    }
+    if core.napi.js_truthy(c.env, selected)? { return selected }
+    if !errors.is_empty() {
+        let forward = c.method(core.napi.js_list(c.env, errors)?, "reverse", [])?
+        return c.method(c.method(forward, "slice", [c.number(0.0)?, c.number(4.0)?])?, "join", [c.string(" ")?])?
+    }
+    dispatch_default(c, last, c.string("")?)?
+}

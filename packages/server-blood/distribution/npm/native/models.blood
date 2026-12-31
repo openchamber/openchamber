@@ -1,0 +1,147 @@
+namespace core
+
+priv fn md_global(c: Call, name: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_global(c.env, name)?
+}
+priv fn md_record(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? is .Object { return !core.napi.js_is_array(c.env, value)? }
+    false
+}
+priv fn md_defined(c: Call, v: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, v)? is .Undefined { return false }
+    true
+}
+priv fn md_get(c: Call, obj: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, obj)? is .Object { return c.get(obj, key)? }
+    c.undefined()
+}
+priv fn md_rows(c: Call, list: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = Vec.new<u64>()
+    if core.napi.js_is_array(c.env, list)? {
+        for i in 0..core.napi.js_len(c.env, list)?.to_u64() { rows.push(core.napi.js_at(c.env, list, i.to_u32())?) }
+    }
+    rows
+}
+priv fn md_keys(c: Call, obj: u64) -> Vec<str> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let keys = Vec.new<str>()
+    if md_record(c, obj)? {
+        for key in md_rows(c, c.method(md_global(c, "Object")?, "keys", [obj])?)? { keys.push(c.text(key)?) }
+    }
+    keys
+}
+priv fn md_copy(c: Call, obj: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    if md_record(c, obj)? {
+        let object = md_global(c, "Object")?
+        return c.method(object, "fromEntries", [c.method(object, "entries", [obj])?])?
+    }
+    out
+}
+priv fn md_del(c: Call, obj: u64, key: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(md_global(c, "Reflect")?, "deleteProperty", [obj, c.string(key)?])?
+}
+priv fn md_eq(c: Call, left: u64, right: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } { core.napi.js_same(c.env, left, right)? }
+priv fn md_yes(c: Call, v: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } { core.napi.js_truthy(c.env, v)? }
+priv fn md_apply(c: Call, f: u64, args: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.call(f, c.undefined(), args)? }
+priv fn md_id(c: Call, provider: u64, model: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ref = c.object()?
+    c.set(ref, "providerID", provider)?
+    c.set(ref, "modelID", model)?
+    ref
+}
+priv fn md_find(c: Call, rows: Vec<u64>, provider: u64, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let alias = c.null()
+    for row in rows {
+        if !md_eq(c, md_get(c, row, "providerID")?, provider)? { continue }
+        if md_eq(c, md_get(c, row, "id")?, id)? { return row }
+        if !md_yes(c, alias)? && md_eq(c, md_get(c, row, "modelID")?, id)? { alias = row }
+    }
+    alias
+}
+pub fn md_catalog_find(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { md_find(c, md_rows(c, c.arg(0))?, c.arg(1), c.arg(2))? }
+pub fn md_catalog_missing(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = md_rows(c, c.arg(0))?
+    let model = c.arg(1)
+    if rows.is_empty() || md_yes(c, md_apply(c, c.arg(2), [model])?)? { return c.boolean(false) }
+    let provider = c.get(model, "providerID")?
+    let id = c.get(model, "modelID")?
+    let entry = md_find(c, rows, provider, id)?
+    let missing = !md_yes(c, entry)? || md_eq(c, c.get(entry, "enabled")?, c.boolean(false))?
+    if missing && md_defined(c, c.arg(3))? {
+        let text = "Configured model '${c.text(provider)?}/${c.text(id)?}' is not available in this directory. Reconnect its provider, choose another default model, or pass an explicit model."
+        core.napi.js_throw(c.env, core.napi.js_new(c.env, c.arg(3), [c.string(text)?, c.number(400.0)?])?)?
+    }
+    c.boolean(missing)
+}
+priv fn md_hidden(c: Call, rows: Vec<u64>, provider: u64, id: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for row in rows {
+        if md_eq(c, md_get(c, row, "providerID")?, provider)? && md_eq(c, md_get(c, row, "modelID")?, id)? { return true }
+    }
+    false
+}
+pub fn md_catalog_hidden(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.boolean(md_hidden(c, md_rows(c, c.arg(0))?, c.arg(1), c.arg(2))?) }
+pub fn md_fallback(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = Vec.new<u64>()
+    let hidden = md_rows(c, c.arg(1))?
+    for row in md_rows(c, c.arg(0))? {
+        if md_yes(c, md_apply(c, c.arg(2), [md_get(c, row, "id")?])?)? && md_yes(c, md_apply(c, c.arg(2), [md_get(c, row, "providerID")?])?)? { rows.push(row) }
+    }
+    if rows.is_empty() { return c.null() }
+    let best = md_find(c, rows, c.string("opencode")?, c.string("big-pickle")?)?
+    let pick = if md_yes(c, best)? { best } else { rows[0] }
+    if md_hidden(c, hidden, c.get(pick, "providerID")?, c.get(pick, "id")?)? {
+        for row in rows {
+            if !md_hidden(c, hidden, c.get(row, "providerID")?, c.get(row, "id")?)? {
+                pick = row
+                break
+            }
+        }
+    }
+    md_id(c, c.get(pick, "providerID")?, c.get(pick, "id")?)?
+}
+
+pub fn md_video(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let config = c.arg(0)
+    let raw = c.get(config, "experimental")?
+    if md_defined(c, raw)? && !md_record(c, raw)? { core.napi.js_raise(c.env, "Error", "Invalid experimental settings")? }
+    let exp = md_copy(c, raw)?
+    let video = c.get(exp, "video_generate")?
+    if md_defined(c, video)? && !md_record(c, video)? {
+        if core.napi.js_type(c.env, video)? is .Bool {} else { core.napi.js_raise(c.env, "Error", "Invalid video settings")? }
+    }
+    let disabled = md_eq(c, video, c.boolean(false))?
+    let model = c.arg(2)
+    if c.args.len() < 3 {
+        let result = c.object()?
+        c.set(result, "disabled", c.boolean(disabled))?
+        c.set(result, "model", if md_record(c, video)? { md_apply(c, c.arg(1), [c.get(video, "model")?])? } else { c.null() })?
+        return result
+    }
+    let options = md_copy(c, video)?
+    if md_eq(c, model, c.null())? {
+        if !core.napi.js_own(c.env, options, "model")? { return c.boolean(false) }
+        md_del(c, options, "model")?
+    } else {
+        if disabled { core.napi.js_raise(c.env, "Error", "Video generation is disabled")? }
+        if md_eq(c, md_apply(c, c.arg(1), [c.get(options, "model")?])?, model)? { return c.boolean(false) }
+        c.set(options, "model", model)?
+    }
+    if md_keys(c, options)?.is_empty() { md_del(c, exp, "video_generate")? } else { c.set(exp, "video_generate", options)? }
+    if md_keys(c, exp)?.is_empty() { md_del(c, config, "experimental")? } else { c.set(config, "experimental", exp)? }
+    c.boolean(true)
+}
+
+pub fn md_write(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let target = c.arg(0)
+    let config = c.get(target, "config")?
+    let path = c.get(target, "path")?
+    let args = Vec.new<u64>()
+    args.push(config)
+    for i in 3..c.args.len() { args.push(c.arg(i)) }
+    let changed = md_apply(c, c.arg(1), args.view_of())?
+    if md_yes(c, changed)? { let _ = md_apply(c, c.arg(2), [config, path])? }
+    let result = c.object()?
+    c.set(result, "path", path)?
+    c.set(result, "changed", changed)?
+    result
+}

@@ -1,0 +1,51 @@
+namespace server
+
+// Only the managed core serving an active lead.team execution can answer.
+priv fn live_roster(config: Access, instance: str, generation: str, session: str) -> Option<str>
+    needs { CoreChannel, ochandoff.Channel, ocruntimebinding.Wire, std.sys.Fs, std.os.Libc } {
+    let membership = ocruntimebinding.membership()?
+    if instance.is_empty() || generation.is_empty() || !lead_id(session) ||
+        ochandoff.generation() != generation || membership.instance != instance ||
+        membership.generation != generation { return .None }
+    let binding = ocruntimebinding.current()?
+    if binding.generation != generation || !binding.space.is_empty() { return .None }
+    let settings = config.clone()
+    settings.managed = true
+    settings.server_id = binding.machine.clone()
+    let request = std.json.object()
+    request.push("kind",.Str("Roster"))
+    request.push("instance",.Str(instance.clone()))
+    request.push("generation",.Str(generation.clone()))
+    request.push("session",.Str(session.clone()))
+    let initial = core_exchange(request.finish().encode())?
+    if ochandoff.generation() != generation || ocruntimebinding.membership()? != membership { return .None }
+    let read = roster_continue(settings,instance,generation,session,initial)?
+    if ochandoff.generation() != generation || ocruntimebinding.current()? != binding ||
+        ocruntimebinding.membership()? != membership { return .None }
+    let doc = core_exchange(read.request)?
+    let result = roster_snapshot(instance,generation,session,doc)?
+    if !roster_confirm(settings,session,read,doc) || ochandoff.generation() != generation ||
+        ocruntimebinding.membership()? != membership || ocruntimebinding.current()? != binding { return .None }
+    .Some(move result)
+}
+
+priv fn roster_snapshot(instance: str, generation: str, session: str, doc: std.json.Value) -> Option<str> {
+    if !answer_unique(doc) || field_text(doc,"instance") != instance ||
+        field_text(doc,"generation") != generation || field_text(doc,"owner") != session ||
+        (doc.get("complete") ?? .Null) != .Bool(true) || (doc.get("snapshot") ?? .Null) != .Bool(true) ||
+        !(doc.get("waits") ?? .Null).is_array() { return .None }
+    let revision = (doc.get("revision") ?? .Null).as_u64() ?? return .None
+    let workers = doc.get("workers") ?? return .None
+    if revision == 0 || !workers.is_array() || workers.len() == 0 || workers.len() > 5000 { return .None }
+    let seen: Set<str> = Set.new()
+    for i in 0..workers.len() {
+        let worker = workers.at(i) ?? return .None
+        let id = field_text(worker,"id")
+        let archived = worker.get("archived") ?? .Bool(false)
+        if !lead_id(id) || !(worker.get("machine") ?? .Null).is_null() ||
+            (worker.get("delegated") ?? .Bool(false)) != .Bool(false) ||
+            (archived != .Bool(false) && (id == session || archived != .Bool(true))) || !seen.insert(id) { return .None }
+    }
+    if !seen.contains(session) { return .None }
+    .Some(doc.encode())
+}

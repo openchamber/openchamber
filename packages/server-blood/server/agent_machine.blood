@@ -1,0 +1,330 @@
+namespace server
+
+// An agent may name a machine only for these actions. `occaller` rejects Auto
+// and unknown kinds before dispatch, so this file sees a named machine.
+priv const AGENT_TARGETS: str = "session.create models.search projects.list session.list usage.read models.list schedule.list schedule.create schedule.update schedule.run schedule.delete schedule.toggle"
+priv const AGENT_CONTROL: str = "/api/openchamber/control"
+priv const AGENT_PEER: str = "/api/openchamber/node/agent-action"
+
+priv struct AgentMachine {
+    priv book: MachineBook,
+    priv id: str,
+    priv name: str,
+}
+
+priv struct AgentLink {
+    priv machine: AgentMachine,
+    priv peer: MachinePeer,
+    priv capabilities: Vec<str>,
+}
+
+priv fn agent_issue(status:u16,message:str,code:str = "") -> occaller.Failure {
+    occaller.Failure { status,message:message.clone(),code:code.clone() }
+}
+
+priv fn agent_without(input:std.json.Value,names:str) -> std.json.Value {
+    let dropped = names.split(" ")
+    let out = std.json.object()
+    if input is .Object { keys,values } {
+        for i in 0..keys.len() {
+            if !dropped.contains(keys.get(i)) { out.push(keys.get(i),values.get(i)) }
+        }
+    }
+    out.finish()
+}
+
+priv fn agent_key(id:str,path:str) -> str {
+    let value = path.replace("\\","/")
+    if value == "/" { return "/nodes/$id" }
+    if value.starts_with("/") { "/nodes/$id$value" } else { "/nodes/$id/$value" }
+}
+
+// The first item is the machine ID, the second is the folder on that machine.
+priv fn agent_folder_key(value:str) -> Option<(str,str)> {
+    let raw = value.replace("\\","/")
+    if !raw.starts_with("/nodes/") || raw.len() < 19 { return .None }
+    for i in 7..19 {
+        let c = raw.byte(i)
+        if !(c >= 48 && c <= 57) && !(c >= 97 && c <= 102) { return .None }
+    }
+    let id = raw[7..19].clone()
+    let path = raw[19..raw.len()].clone()
+    if path.is_empty() || path == "/" { return .Some((id,"/")) }
+    if !path.starts_with("/") { return .None }
+    if path.len() >= 3 && path.byte(2) == 58 && (path.len() == 3 || path.byte(3) == 47) { path = path[1..path.len()].clone() }
+    .Some((id,path))
+}
+
+// A record saved before the switch existed has no field and is enabled.
+priv fn agent_enabled(row:std.json.Value) -> bool { queue_value(row,"agents") != .Bool(false) }
+
+priv fn agent_row(rows:Vec<std.json.Value>,reference:str) -> Result<std.json.Value,occaller.Failure> needs { ModelCollation } {
+    let known:Vec<std.json.Value> = []
+    for row in rows {
+        if queue_value(row,"removal").is_null() { known.push(row.clone()) }
+    }
+    let found:Vec<std.json.Value> = []
+    for row in known { if field_text(row,"id") == reference { found.push(row.clone()) } }
+    if found.is_empty() {
+        let wanted = search_lower(reference.trim())
+        for row in known { if search_lower(field_text(row,"name")) == wanted { found.push(row.clone()) } }
+    }
+    if found.len() > 1 { return .Err(agent_issue(400,"Several machines are called $reference; name one by its id from machines.list")) }
+    if found.len() == 1 {
+        if agent_enabled(found[0]) { return .Ok(found[0].clone()) }
+        return .Err(agent_issue(403,"Agents are turned off for ${field_text(found[0],"name")}. The person can turn them on in Settings > Machines.","agents_off"))
+    }
+    let names:Vec<str> = []
+    for row in known { if agent_enabled(row) { names.push(field_text(row,"name")) } }
+    let list = if names.is_empty() { "none" } else { std.text.join(names,", ") }
+    .Err(agent_issue(400,"There is no machine called $reference. Machines: $list"))
+}
+
+// Resolve the name before any network request. A machine whose agents are
+// off must refuse even while it is unreachable.
+priv fn agent_machine(config:Access,reference:str) -> Result<AgentMachine,occaller.Failure>
+    needs { ModelCollation,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    let unavailable = agent_issue(503,"Machine configuration unavailable")
+    let .Some(store) = node_store(config) else { return .Err(unavailable) }
+    if !store.hubs_allowed {
+        return .Err(agent_issue(403,"The administrator turned off other machines for this computer: it does not connect to other OpenChamber servers and they do not connect to it as a hub.","enterprise_mode"))
+    }
+    let .Some(book) = machine_book(config) else {
+        if std.sys.Fs.exists("${store.profile}/nodes/nodes.json") ?? true { return .Err(unavailable) }
+        return .Err(match agent_row([],reference) { .Err(reason) => reason, .Ok(_) => unavailable })
+    }
+    match agent_row(book.rows,reference) {
+        .Ok(row) => .Ok(AgentMachine { id:field_text(row,"id"),name:field_text(row,"name"),book:book.clone() }),
+        .Err(reason) => .Err(reason),
+    }
+}
+
+priv fn agent_link(config:Access,machine:AgentMachine) -> Result<AgentLink,occaller.Failure>
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,DesktopChannel,PushDisk,std.sys.Clock } {
+    if !dispatch_allowed(config) { return .Err(agent_issue(403,"This session cannot perform this action.")) }
+    let seen = machine_seen(machine.id)
+    let .Some(peer) = machine_probe(config,machine.book,machine.id,mut seen) else {
+        return .Err(agent_issue(503,seen.error ?? "The machine cannot be reached right now",seen.error_code ?? "node_unreachable"))
+    }
+    let capabilities = std.json.decode<Vec<str>>(queue_value(peer.status,"capabilities").encode()) ?? []
+    .Ok(AgentLink { machine:machine.clone(),peer,capabilities })
+}
+
+priv fn agent_answer(status:u64,data:std.json.Value) -> Result<std.json.Value,occaller.Failure> {
+    if status >= 200 && status < 300 {
+        if !data.is_object() || !answer_unique(data) {
+            return .Err(agent_issue(502,"The machine answered in a shape this hub does not read"))
+        }
+        return .Ok(data.clone())
+    }
+    let code:u16 = if status == 401 || status == 403 { status.to_u16() } else if status >= 400 && status < 500 { status.to_u16() } else { 503 }
+    let reason = field_text(data,"error")
+    .Err(agent_issue(code,if reason.is_empty() { "The machine answered with $status" } else { reason },field_text(data,"code")))
+}
+
+// The two-second budget of a status probe is too short for work: creating a
+// session can add a worktree. A lost reply is never retried.
+priv fn agent_send(config:Access,link:AgentLink,path:str,body:Option<str>) -> Result<std.json.Value,occaller.Failure>
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,PushDisk } {
+    if !dispatch_allowed(config) || !machine_current(config,link.machine.book) {
+        return .Err(agent_issue(403,"This session cannot perform this action."))
+    }
+    let lost = agent_issue(503,"The machine did not answer in time","node_unreachable")
+    let peer = link.peer
+    if peer.port == 0 {
+        let .Some(answer) = machine_request(config,peer.port,peer.relay,peer.server_id,peer.token,path,body) else { return .Err(lost) }
+        return agent_answer(answer.status,answer.data)
+    }
+    if !machine_answers(peer.port,peer.server_id) { return .Err(agent_issue(503,"A different OpenChamber answers on this route now","server_mismatch")) }
+    let url = "http://127.0.0.1:${peer.port}$path"
+    let request = if body is .Some(data) { http.ClientRequest.post(url).with_json_body(data) } else { http.ClientRequest.get(url) }
+    let .Ok(signed) = try request.with_header("Authorization","Bearer ${peer.token}") else { return .Err(lost) }
+    let .Ok(reply) = try http.Client.execute(signed.with_max_response_bytes(8388608).with_timeout(http.ClientTimeout { total_ms:120000 })) else { return .Err(lost) }
+    agent_answer(reply.status.to_u64(),std.json.Value.parse_bytes(reply.body) ?? .Null)
+}
+
+priv fn agent_call(config:Access,link:AgentLink,path:str,action:str,input:std.json.Value) -> Result<std.json.Value,occaller.Failure>
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,PushDisk } {
+    agent_send(config,link,path,.Some(squad_fields([("action",.Str(action.clone())),("input",input.clone())]).encode()))
+}
+
+priv fn agent_match(machine:AgentMachine,projects:std.json.Value,origin:str) -> Result<str,occaller.Failure> {
+    let paths:Vec<str> = []
+    for i in 0..projects.len() {
+        let .Some(row) = projects.at_view(i) else { continue }
+        let path = field_text(row,"directory")
+        if field_text(row,"identity") == origin && project_destination(path) { paths.push(path) }
+    }
+    if paths.len() == 1 { return .Ok(paths[0].clone()) }
+    if paths.is_empty() {
+        return .Err(agent_issue(400,"${machine.name} doesn't have this project yet. Use the project menu → Use on a machine…"))
+    }
+    let keys:Vec<str> = []
+    for path in paths { keys.push(agent_key(machine.id,path)) }
+    .Err(agent_issue(400,"${machine.name} has this project in several folders: ${std.text.join(keys,", ")}. Pass one as directory"))
+}
+
+// A machine folder key is an address, not a grant. The machine checks it
+// against its own projects.
+priv fn agent_folder(config:Access,link:AgentLink,input:std.json.Value) -> Result<str,occaller.Failure>
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,PushDisk,ocsatellite.Native } {
+    let machine = link.machine
+    let named = field_text(input,"directory").trim()
+    if agent_folder_key(named) is .Some((id,path)) {
+        if id != machine.id { return .Err(agent_issue(400,"$named is a folder of another machine")) }
+        return .Ok(path)
+    }
+    if !queue_value(input,"projectId").is_null() {
+        return .Err(agent_issue(400,"On another machine, name the folder with directory (a key from machines.list) or leave it out to use the project of this session"))
+    }
+    if !named.is_empty() && named != config.root { return .Err(agent_issue(403,"Directory not authorized")) }
+    let .Some(origin) = workflow_origin(config) else {
+        return .Err(agent_issue(400,"This project has no git origin, so no machine can be matched to it; name the folder on the machine with directory (a key from machines.list)"))
+    }
+    match agent_send(config,link,"/api/openchamber/node/projects",.None) {
+        .Ok(data) => agent_match(machine,queue_value(data,"projects"),origin),
+        .Err(reason) => .Err(reason),
+    }
+}
+
+priv fn agent_create_issue(input:std.json.Value) -> Option<occaller.Failure> {
+    let own = queue_flag(input,"ownWork") || !queue_value(input,"outcome").is_null() || !queue_value(input,"authority").is_null()
+    if queue_flag(input,"lead") {
+        if own { return .Some(agent_issue(400,"lead cannot be combined with ownWork: a lead is a session the user follows and talks to; create it without ownWork")) }
+        return .Some(agent_issue(400,"A lead runs on this computer; create it without target"))
+    }
+    if !queue_value(input,"folder").is_null() {
+        return .Some(agent_issue(400,"Sidebar folders are kept on this computer; create a session on another machine without folder"))
+    }
+    if queue_flag(input,"wait") { return .Some(agent_issue(400,"wait is not available for a session on another machine")) }
+    .None
+}
+
+priv fn agent_create_body(input:std.json.Value,directory:str) -> std.json.Value {
+    let body = std.json.object()
+    for key in ["prompt","title","model","agent","variant","worktree","branch","startRef","existingBranch"] {
+        let value = field_text(input,key)
+        if !value.trim().is_empty() { body.push(key.clone(),.Str(value)) }
+    }
+    for key in ["setUpstream","goal"] {
+        if queue_value(input,key).as_bool() is .Some(value) { body.push(key.clone(),.Bool(value)) }
+    }
+    for key in ["pullRequest","goalTokenBudget"] {
+        if queue_value(input,key).as_u64() is .Some(_) { body.push(key.clone(),queue_value(input,key)) }
+    }
+    body.push("directory",.Str(directory.clone()))
+    body.finish()
+}
+
+priv fn agent_created(machine:AgentMachine,data:std.json.Value) -> Result<std.json.Value,occaller.Failure> {
+    let path = field_text(data,"directory")
+    if !safe_id(field_text(data,"sessionId")) || path.is_empty() {
+        return .Err(agent_issue(502,"${machine.name} answered the new session in a shape this hub does not read"))
+    }
+    let target = squad_fields([("kind",.Str("node")),("nodeId",.Str(machine.id.clone())),("name",.Str(machine.name.clone())),("chosenBy",.Str("caller"))])
+    .Ok(lead_merge(data,squad_fields([("directory",.Str(agent_key(machine.id,path))),("workDirectory",.Str(path)),("target",target)])))
+}
+
+priv fn agent_create(config:Access,call:occaller.Call,machine:AgentMachine) -> Result<std.json.Value,occaller.Failure>
+    needs { ocorchestrator.Native,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,DesktopChannel,PushDisk,std.sys.Clock,ocsatellite.Native } {
+    if agent_create_issue(call.input) is .Some(reason) { return .Err(reason) }
+    let caller = dispatch_session(config,call.session) ?? return .Err(agent_issue(403,"This session cannot perform this action."))
+    let lead = caller.parent.is_empty() && queue_value(queue_value(squad_link(caller.row),"lead"),"at").as_f64().is_some()
+    let work = match return_work(config,call,lead) { .Ok(value) => value, .Err(reason) => return .Err(reason) }
+    let link = match agent_link(config,machine) { .Ok(value) => value, .Err(reason) => return .Err(reason) }
+    let path = match agent_folder(config,link,call.input) { .Ok(value) => value, .Err(reason) => return .Err(reason) }
+    let data = match agent_call(config,link,AGENT_CONTROL,"session.create",return_request(work,agent_create_body(call.input,path))) {
+        .Ok(value) => value, .Err(reason) => return .Err(reason),
+    }
+    let receipt = match agent_created(machine,data) { .Ok(value) => value, .Err(reason) => return .Err(reason) }
+    let id = field_text(receipt,"sessionId")
+    if dispatch_session(config,id).is_some() {
+        return .Err(occaller.Failure { status:502,partial_action:"session-created",session:id,directory:field_text(receipt,"directory"),
+            message:"${machine.name} answered the new session with the id of a session this hub already knows, so the hub recorded nothing for it; work may be running on ${machine.name}" })
+    }
+    return_record(config,call,work,machine.id,machine.name,receipt)
+}
+
+// Paths in an answer belong to the machine. Return them as folder keys.
+priv fn agent_keyed(id:str,action:str,data:std.json.Value) -> std.json.Value {
+    let path = field_text(data,"directory")
+    let out = if path.is_empty() { data.clone() } else { push_change(data,"directory",.Str(agent_key(id,path))) }
+    let (list,field) = if action == "projects.list" { ("projects","path") } else if action == "session.list" { ("sessions","directory") } else { return out }
+    let rows = queue_value(data,list)
+    let keyed:Vec<std.json.Value> = []
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { continue }
+        let folder = field_text(row,field)
+        keyed.push(if folder.is_empty() { row.to_owned() } else { push_change(row,field,.Str(agent_key(id,folder))) })
+    }
+    push_change(out,list,queue_list(keyed))
+}
+
+priv fn agent_support(link:AgentLink,action:str,input:std.json.Value) -> Option<occaller.Failure> {
+    let name = link.machine.name
+    if !link.capabilities.contains("node.agent-tools.v1") || (action == "usage.read" && !link.capabilities.contains("node.quota.v1")) {
+        return .Some(agent_issue(409,"Update OpenChamber on $name to use $action there","needs_update"))
+    }
+    if (action == "schedule.toggle" || action == "schedule.update") && queue_value(input,"disabled") == .Bool(false) &&
+        !link.capabilities.contains("node.schedule-approval.v1") {
+        return .Some(agent_issue(409,"Update OpenChamber on $name to turn its scheduled tasks on from here, or turn this task on in Scheduled tasks on $name","needs_update"))
+    }
+    .None
+}
+
+priv fn agent_machine_action(config:Access,call:occaller.Call,node:str) -> Result<std.json.Value,occaller.Failure>
+    needs { ocorchestrator.Native,ModelCollation,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,DesktopChannel,PushDisk,std.sys.Clock,ocsatellite.Native } {
+    let machine = match agent_machine(config,node) { .Ok(value) => value, .Err(reason) => return .Err(reason) }
+    let action = call.action
+    if action == "session.create" { return agent_create(config,call,machine) }
+    let input = agent_without(call.input,"target action")
+    let link = match agent_link(config,machine) { .Ok(value) => value, .Err(reason) => return .Err(reason) }
+    let named = field_text(input,"directory").trim()
+    if action == "models.search" {
+        let body = agent_without(input,"directory projectId")
+        if agent_folder_key(named) is .Some((id,path)) {
+            if id != machine.id { return .Err(agent_issue(400,"$named is a folder of another machine")) }
+            body = push_change(body,"directory",.Str(path))
+        }
+        return agent_call(config,link,AGENT_CONTROL,action,body)
+    }
+    if agent_support(link,action,input) is .Some(reason) { return .Err(reason) }
+    let project = !queue_value(input,"projectId").is_null()
+    if !named.is_empty() || (action.starts_with("schedule.") && !project && field_text(input,"taskId").trim().is_empty()) {
+        if project { return .Err(agent_issue(400,"Provide only one of projectId or directory")) }
+        let path = match agent_folder(config,link,input) { .Ok(value) => value, .Err(reason) => return .Err(reason) }
+        input = push_change(input,"directory",.Str(path))
+    }
+    if action == "session.list" && queue_flag(input,"mine") {
+        if project { return .Err(agent_issue(400,"Name the folder with directory (a key from machines.list) to list your own sessions there")) }
+        let path = field_text(input,"directory")
+        let asked = call.clone()
+        asked.input = service_replace(input,"directory",if path.is_empty() { .None } else { .Some(.Str(agent_key(machine.id,path))) })
+        let reply = return_sessions(config,asked,machine.id) { _next => dispatch_failure(500,"The session list could not be read") }
+        let data = std.json.Value.parse(reply.json) ?? .Null
+        return if reply.status == 200 { .Ok(data) } else { .Err(agent_issue(reply.status,field_text(data,"error"))) }
+    }
+    let body = if action == "projects.list" || action == "models.list" { squad_fields([]) }
+        else if action == "usage.read" { agent_without(input,"directory projectId") } else { input }
+    match agent_call(config,link,AGENT_PEER,action,body) {
+        .Ok(data) => .Ok(agent_keyed(machine.id,action,data)),
+        .Err(reason) => .Err(reason),
+    }
+}
+
+priv fn agent_machine_finish(call:occaller.Call,result:Result<std.json.Value,occaller.Failure>) -> occaller.Reply {
+    match result {
+        .Ok(data) => occaller.finish(call,.Success(data.clone())),
+        .Err(reason) => occaller.finish(call,.Error(reason.clone())),
+    }
+}
+
+// Naming this computer runs the ordinary action. Only a new session says
+// where it was placed.
+priv fn agent_local_reply(call:occaller.Call,reply:occaller.Reply) -> occaller.Reply {
+    if call.action != "session.create" { return reply.clone() }
+    let doc = std.json.Value.parse(reply.body) ?? return reply.clone()
+    let data = queue_value(doc,"data")
+    if !queue_flag(doc,"ok") || field_text(data,"sessionId").is_empty() { return reply.clone() }
+    occaller.finish(call,.Success(push_change(data,"target",squad_fields([("kind",.Str("local"))]))))
+}

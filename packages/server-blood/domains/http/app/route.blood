@@ -1,0 +1,688 @@
+/// route: `@derive(http.Route)` on a function, which writes the handler that answers it.
+///
+/// The function is the route's work: its `mut` parameter is the app's state (none for a
+/// stateless app), its read parameters are the request, its `needs` propagate onto the generated
+/// handler (so handlers can use services such as databases or clocks from an `http.App`
+/// layer), and its result is the reply. The deriver writes `Route_for_<name>`:
+///
+///     @derive(http.Route)
+///     fn get_api_todos_by_id(mut todos: Todos, id: u64) -> todo.Item fails { std.NotFound }
+///
+///     let routes: Vec<http.Endpoint> = [http.get_route("/api/todos/{id}")];
+///
+/// The method and path come from the function's name, `<method>_<segment>_..` (`by_<name>` is a
+/// `{name}` segment and `<method>_root` is `/`; `http.derive.from_name`). Any parameter may set
+/// `@http.Route(..)` instead: `method` and `path` override the name, `status` sets the reply's
+/// status (200), `query: "name"` reads a query parameter, `header: "name"` reads a request header,
+/// `cookie: "name"` reads a cookie, and `body: true` reads the JSON request body (returning `422`
+/// `application/problem+json` on decode failure). A read parameter with no location attribute
+/// reads the path segment named after it. Path, query, header and cookie parameters accept `str`,
+/// `u64`, `bool` (`true`/`1`, `false`/`0`), and non-linear fieldless enums (matched by variant
+/// name); query, header and cookie parameters also accept `Option<T>` for optional values (a
+/// missing required query, header or cookie answers `400`; a missing path segment answers `404`).
+/// The deriver cannot see a route's table row, so an app whose function sets `status` gives
+/// `http.openapi` the same one on the row: `http.post_route("/api/todos").with_status(201)`.
+///
+/// Errors become responses through `http.Status`: each struct or non-empty enum error value the
+/// function lists is answered with the status its `impl http.Status` returns and that status's reason
+/// phrase as the body (`std.NotFound` is 404, `std.Malformed` and `std.Overflow` 400,
+/// `std.sys.IoError` 500; an app's error writes its own impl, and one with none does not check).
+///
+/// `@todo` A route's method and path belong on the function, not on one of its parameters: a
+/// parameterless route can only use its name until functions carry attributes.
+///
+/// The trait and its keys
+/// Covers [[Route]], [[RouteAttrs]].
+///
+/// The deriver
+/// Covers [[derive_route]], [[http.derive.Spec]], [[http.derive.Source]], [[http.derive.build]].
+namespace http
+
+/// What `@http.Route(..)` may set on a route function's parameter. Every key is optional: a
+/// parameter sets only the keys it means, and an unset key leaves the name or default in charge.
+/// At most one of `query`, `header`, `cookie`, and `body` may be set on a given parameter.
+pub struct RouteAttrs {
+    pub method: str = "",
+    pub path: str = "",
+    pub status: u16 = 200,
+    pub query: str = "",
+    pub header: str = "",
+    pub cookie: str = "",
+    pub body: bool = false,
+}
+
+/// `@derive(http.Route)` on a function writes `Route_for_<name>`, the handler that reads the
+/// request into the function's parameters, calls it, answers its result, and turns its errors
+/// into statuses.
+@deriver(derive_route, attrs: RouteAttrs, uses: [Response, Answered, Hit, WireRequest, Response.text, Response.status, Response.json, body_value, path_str, query_str, query_str_opt, header_str, header_str_opt, cookie_str, cookie_str_opt, param_u64, param_bool, status_of, std.Option])
+pub trait Route {
+    /// The path pattern the route answers on (`/todos/{id}`), as `Route_for_<name>` sends to the
+    /// table.
+    fn path() -> str
+}
+
+/// Writes the handler for a function with `@derive(http.Route)` (`http.derive.build`).
+@budget(max_steps: 2000000)
+pub fn derive_route(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try {
+        http.derive.build(s)?
+    } catch {
+        std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason },
+    }
+}
+
+/// The route a function answers: its method, its path pattern and its reply's status.
+pub struct http.derive.Spec {
+    pub method: Method,
+    pub path: str,
+    pub status: u16,
+}
+
+/// Where a scalar or fieldless-enum parameter is read from.
+@derive(Copy)
+priv enum http.derive.Location {
+    Path,
+    Query,
+    Header,
+    Cookie,
+}
+
+priv fn http.derive.Location.miss_status(loc: http.derive.Location) -> u16 {
+    match loc {
+        .Path => 404,
+        .Query | .Header | .Cookie => 400,
+    }
+}
+
+priv fn http.derive.Location.reader_name(loc: http.derive.Location, optional: bool) -> str {
+    match loc {
+        .Path => "http.path_str",
+        .Query => if optional { "http.query_str_opt" } else { "http.query_str" },
+        .Header => if optional { "http.header_str_opt" } else { "http.header_str" },
+        .Cookie => if optional { "http.cookie_str_opt" } else { "http.cookie_str" },
+    }
+}
+
+priv fn http.derive.Location.reader_can_fail(loc: http.derive.Location, optional: bool) -> bool {
+    !(optional && (loc is .Header || loc is .Cookie))
+}
+
+priv fn http.derive.Location.uses_req(loc: http.derive.Location) -> bool {
+    loc is .Header || loc is .Cookie
+}
+
+/// How an extracted raw string parameter is decoded into the route parameter's inner type.
+priv enum http.derive.ValueKind {
+    Str,
+    U64,
+    Bool,
+    Enum { def: std.meta.Def, variants: Vec<str> },
+}
+
+/// Each input already knows how to read itself. State and optional `str` header/cookie inputs do
+/// not introduce an `Answered` failure.
+priv enum http.derive.Source {
+    State,
+    Body { ty: std.meta.Ty },
+    Field {
+        location: http.derive.Location,
+        name: str,
+        optional: bool,
+        inner_ty: std.meta.Ty,
+        kind: http.derive.ValueKind,
+    },
+}
+
+/// A declared error type to catch and map via `http.Status`.
+priv enum http.derive.ErrorShape {
+    Struct { fields: Vec<std.meta.Field> },
+    Enum { variants: Vec<std.meta.Variant> },
+}
+
+/// Whether `fields` represents positional tuple fields (`"0"`, `"1"`, ...) rather than named
+/// identifier fields.
+priv fn http.derive.is_tuple_fields(fields: Vec<std.meta.Field>) -> bool {
+    if fields.len() == 0 { return false }
+    let name: str = fields[0].name
+    name.len() > 0 && name.byte(0) >= '0' && name.byte(0) <= '9'
+}
+
+/// Binds each field of a struct or enum variant pattern to a fresh local and rebuilds the value
+/// (using positional call syntax for tuple variants/structs and named initializers otherwise) so a
+/// multi-error `catch` arm can pass the caught error value to `status_of`.
+priv fn http.derive.rebuild_fields(
+    mut b: std.meta.Builder,
+    ty: std.meta.Def,
+    move variant: Option<str>,
+    fields: Vec<std.meta.Field>,
+) -> (Vec<std.meta.PatField>, std.meta.Expr) {
+    let pfields: Vec<std.meta.PatField> = []
+    if http.derive.is_tuple_fields(fields) {
+        let args: Vec<std.meta.CallArg> = []
+        for k in 0..fields.len() {
+            let f = fields[k]
+            let bind_name: str = std.meta.numbered("http_err_f_", k)
+            let loc = std.meta.local(mut b, bind_name)
+            let pat = std.meta.push_pat(mut b, std.meta.PatNode.Bind { name: move bind_name })
+            pfields.push(std.meta.PatField { name: f.name.clone(), pat })
+            args.push(std.meta.CallArg { convention: .Move, value: loc })
+        }
+        let ctor = match move variant {
+            .Some(vname) => std.meta.ExprNode.Call { callee: ty, type_args: [], has_member: true, member: vname, args },
+            .None => std.meta.ExprNode.Call { callee: ty, type_args: [], has_member: false, member: "", args },
+        }
+        return (pfields, std.meta.push_expr(mut b, ctor))
+    }
+    let finits: Vec<std.meta.FieldInit> = []
+    for k in 0..fields.len() {
+        let f = fields[k]
+        let bind_name: str = std.meta.numbered("http_err_f_", k)
+        let loc = std.meta.local(mut b, bind_name)
+        let pat = std.meta.push_pat(mut b, std.meta.PatNode.Bind { name: move bind_name })
+        pfields.push(std.meta.PatField { name: f.name.clone(), pat })
+        finits.push(std.meta.FieldInit { name: f.name.clone(), value: loc })
+    }
+    let init = match move variant {
+        .Some(vname) => std.meta.ExprNode.EnumInit { ty, type_args: [], variant: vname, fields: finits },
+        .None => std.meta.ExprNode.StructInit { ty, type_args: [], fields: finits },
+    }
+    (pfields, std.meta.push_expr(mut b, init))
+}
+
+priv struct http.derive.ErrorEntry {
+    priv def: std.meta.Def,
+    priv shape: http.derive.ErrorShape,
+}
+
+/// The handler `Route_for_<name>` for the function `s.target`. The quote arena
+/// also holds the generated signature and the four handles it lends the body.
+priv fn http.derive.build(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let info = std.meta.def_info(s, s.target)
+    let std.meta.DefShape.Fn { sig, .. } = info.shape else {
+        fail std.meta.Refused { field: "", reason: "only a function derives `http.Route`" }
+    }
+    let spec = http.derive.spec_of(s, info.name, sig)?
+    let sources = http.derive.sources(s, sig, spec.path)?
+    let answered = std.meta.declared_use(s, "http.Answered")?
+    let response_status = std.meta.declared_use(s, "http.Response.status")?
+    let errors = http.derive.status_errors(s, sig, answered)?
+    let b = std.meta.builder(s)
+    let answer_t = std.meta.named_ty(mut b, std.meta.declared_use(s, "http.Response")?)
+    let hit_t = std.meta.named_ty(mut b, std.meta.declared_use(s, "http.Hit")?)
+    let req_t = std.meta.named_ty(mut b, std.meta.declared_use(s, "http.WireRequest")?)
+    let byte_t = std.meta.push_ty(mut b, std.meta.TyNode.Scalar { kind: .U8 })
+    let rx_t = std.meta.push_ty(mut b, std.meta.TyNode.Slice { elem: byte_t })
+    let state_t = for p in sig.params {
+        if std.meta.is_inout(p.convention) { break p.ty }
+    } else { std.meta.push_ty(mut b, std.meta.TyNode.Unit) }
+    let params: Vec<std.meta.ParamSig> = [
+        http.derive.param("http_state", state_t, .Inout),
+        http.derive.param("http_hit", hit_t, .Read),
+        http.derive.param("http_req", req_t, .Read),
+        http.derive.param("http_rx", rx_t, .Read),
+    ]
+    let state = std.meta.param(mut b, 0)
+    let hit = std.meta.param(mut b, 1)
+    let req = std.meta.param(mut b, 2)
+    let rx = std.meta.param(mut b, 3)
+
+    // Decode in the function's argument order, before entering the route.
+    let body_value = std.meta.declared_use(s, "http.body_value")?
+    let args: Vec<std.meta.CallArg> = []
+    let answers = errors.len() != sig.fails.len()
+    for idx in 0..sources.len() {
+        let source = sources[idx]
+        match source {
+            .State => { args.push(std.meta.inout_arg(state)) },
+            .Body { ty } => {
+                answers = true
+                args.push(std.meta.read_arg(quote { $body_value::<$(ty)>($req, $rx)? }))
+            },
+            .Field { location, name, optional, inner_ty, kind } => {
+                let reader_fails = location.reader_can_fail(optional)
+                if reader_fails || !(kind is .Str) { answers = true }
+                let value = http.derive.read_field(
+                    s, mut b, idx, hit, req, rx, location, name, optional, inner_ty, kind,
+                    answered, response_status,
+                )?
+                args.push(std.meta.read_arg(value))
+            },
+        }
+    }
+    let target = s.target
+    let call = quote { $target(..$args) }
+    let result = if sig.fails.len() == 0 { call } else { quote { $call? } }
+    // An unsuffixed literal fits the u16 slot; a spliced u64 would not.
+    let code = std.meta.uint_lit(mut b, spec.status.to_u64())
+    let ret = sig.return_type
+    let body = match std.meta.ty_node(s, ret) {
+        .Unit => quote { $result; $(response_status)($code) },
+        .Str => {
+            let text = std.meta.declared_use(s, "http.Response.text")?
+            quote { let reply: $(ret) = $result; $(text)($code, move reply) }
+        },
+        _ => {
+            let json = std.meta.declared_use(s, "http.Response.json")?
+            quote { let reply: $(ret) = $result; $json::<$(ret)>($code, reply) }
+        },
+    }
+
+    // Catch `Answered` and every declared status error in one exhaustive `try`. The final
+    // status error is the sole remaining uncovered type, so it binds directly without rebuilding;
+    // earlier errors match and pass the caught value through `status_of` so enum impls see the
+    // exact variant and payload.
+    let status_of = std.meta.declared_use(s, "http.status_of")?
+    if answers || errors.len() > 0 {
+        let arms: Vec<std.meta.MatchArm> = []
+        if answers {
+            let ans_bind = std.meta.push_pat(mut b, std.meta.PatNode.Bind { name: "http_answer" })
+            let ans_pat = std.meta.push_pat(
+                mut b,
+                std.meta.PatNode.Struct {
+                    ty: answered,
+                    fields: [std.meta.PatField { name: "answer", pat: ans_bind }],
+                },
+            )
+            let ans_val = std.meta.local(mut b, "http_answer")
+            arms.push(std.meta.arm(mut b, ans_pat, ans_val))
+        }
+        for i in 0..errors.len() {
+            let entry = errors[i]
+            let err = entry.def
+            let ty = std.meta.named_ty(mut b, err)
+            if i + 1 == errors.len() {
+                let pat = std.meta.push_pat(mut b, std.meta.PatNode.Bind { name: "http_err" })
+                let err_val = std.meta.local(mut b, "http_err")
+                let response = quote { $(response_status)($status_of::<$(ty)>($err_val)) }
+                arms.push(std.meta.arm(mut b, pat, response))
+            } else {
+                match entry.shape {
+                    .Struct { fields } => {
+                        let (pfields, err_val) = http.derive.rebuild_fields(mut b, err, .None, fields)
+                        let pat = std.meta.push_pat(mut b, std.meta.PatNode.Struct { ty: err, fields: pfields })
+                        let response = quote { $(response_status)($status_of::<$(ty)>($err_val)) }
+                        arms.push(std.meta.arm(mut b, pat, response))
+                    },
+                    .Enum { variants } => {
+                        for v in variants {
+                            let (pfields, err_val) = http.derive.rebuild_fields(mut b, err, .Some(v.name.clone()), v.fields)
+                            let pat = std.meta.push_pat(mut b, std.meta.PatNode.Variant { ty: err, variant: v.name.clone(), fields: pfields })
+                            let response = quote { $(response_status)($status_of::<$(ty)>($err_val)) }
+                            arms.push(std.meta.arm(mut b, pat, response))
+                        }
+                    },
+                }
+            }
+        }
+        body = std.meta.push_expr(mut b, std.meta.ExprNode.Try { body, arms, pass_on: false })
+    }
+    std.meta.define(b, params, answer_t, body)
+}
+
+/// Emits extraction and parsing for one path, query, header, or cookie parameter.
+priv fn http.derive.read_field(
+    s: std.meta.Schema,
+    mut b: std.meta.Builder,
+    idx: u64,
+    hit: std.meta.Expr,
+    req: std.meta.Expr,
+    rx: std.meta.Expr,
+    location: http.derive.Location,
+    name: str,
+    optional: bool,
+    inner_ty: std.meta.Ty,
+    kind: http.derive.ValueKind,
+    answered: std.meta.Def,
+    response_status: std.meta.Def,
+) -> std.meta.Expr fails { std.meta.Refused } {
+    let reader = std.meta.declared_use(s, location.reader_name(optional))?
+    let can_fail = location.reader_can_fail(optional)
+    let raw = if location.uses_req() {
+        if can_fail { quote { $(reader)($req, $rx, $name)? } } else { quote { $(reader)($req, $rx, $name) } }
+    } else {
+        quote { $(reader)($hit, $name)? }
+    }
+    let miss = location.miss_status()
+    if !optional {
+        return http.derive.parse_value(s, mut b, raw, kind, miss, answered, response_status)?
+    }
+    if kind is .Str {
+        return raw
+    }
+    let opt_def = std.meta.declared_use(s, "std.Option")?
+    let vname: str = "http_val_${idx}"
+    let none_pat = std.meta.push_pat(mut b, std.meta.PatNode.Variant { ty: opt_def, variant: "None", fields: [] })
+    let none_val = std.meta.push_expr(mut b, std.meta.ExprNode.EnumInit { ty: opt_def, type_args: [inner_ty], variant: "None", fields: [] })
+    let local_v = std.meta.local(mut b, vname)
+    let bind_pat = std.meta.push_pat(mut b, std.meta.PatNode.Bind { name: move vname })
+    let some_pat = std.meta.push_pat(mut b, std.meta.PatNode.Variant { ty: opt_def, variant: "Some", fields: [std.meta.PatField { name: "value", pat: bind_pat }] })
+    let parsed = http.derive.parse_value(s, mut b, local_v, kind, miss, answered, response_status)?
+    let some_val = std.meta.push_expr(mut b, std.meta.ExprNode.EnumInit { ty: opt_def, type_args: [inner_ty], variant: "Some", fields: [std.meta.FieldInit { name: "value", value: parsed }] })
+    let none_arm = std.meta.arm(mut b, none_pat, none_val)
+    let some_arm = std.meta.arm(mut b, some_pat, some_val)
+    std.meta.match_expr(mut b, raw, [none_arm, some_arm])
+}
+
+/// Emits conversion from a decoded `str` expression into `kind`, failing `Answered(miss)` on mismatch.
+priv fn http.derive.parse_value(
+    s: std.meta.Schema,
+    mut b: std.meta.Builder,
+    raw: std.meta.Expr,
+    kind: http.derive.ValueKind,
+    miss: u16,
+    answered: std.meta.Def,
+    response_status: std.meta.Def,
+) -> std.meta.Expr fails { std.meta.Refused } {
+    match kind {
+        .Str => raw,
+        .U64 => {
+            let parser = std.meta.declared_use(s, "http.param_u64")?
+            let code = std.meta.uint_lit(mut b, miss.to_u64())
+            quote { $(parser)($raw, $code)? }
+        },
+        .Bool => {
+            let parser = std.meta.declared_use(s, "http.param_bool")?
+            let code = std.meta.uint_lit(mut b, miss.to_u64())
+            quote { $(parser)($raw, $code)? }
+        },
+        .Enum { def, variants } => {
+            let arms: Vec<std.meta.MatchArm> = []
+            for vname in variants {
+                let pat = std.meta.push_pat(mut b, std.meta.PatNode.Str { value: vname.clone() })
+                let val = std.meta.push_expr(mut b, std.meta.ExprNode.EnumInit { ty: def, type_args: [], variant: vname.clone(), fields: [] })
+                arms.push(std.meta.arm(mut b, pat, val))
+            }
+            let code = std.meta.uint_lit(mut b, miss.to_u64())
+            let bad = quote { fail $answered { answer: $(response_status)($code) } }
+            let wild = std.meta.push_pat(mut b, std.meta.PatNode.Wildcard)
+            arms.push(std.meta.arm(mut b, wild, bad))
+            std.meta.match_expr(mut b, raw, arms)
+        },
+    }
+}
+
+/// Errors answered by their type's `http.Status`, excluding the one that
+/// carries a ready-made answer. The generated call checks the trait impl.
+priv fn http.derive.status_errors(s: std.meta.Schema, sig: std.meta.FnSig, answered: std.meta.Def) -> Vec<http.derive.ErrorEntry> fails { std.meta.Refused } {
+    let errors: Vec<http.derive.ErrorEntry> = []
+    for e in sig.fails {
+        if e.id == answered.id { continue }
+        let info = std.meta.def_info(s, e)
+        match info.shape {
+            .Struct { fields, .. } => errors.push(http.derive.ErrorEntry { def: e, shape: .Struct { fields } }),
+            .Enum { variants, .. } => {
+                if variants.len() == 0 {
+                    fail std.meta.Refused { field: "", reason: "a route's error `${info.name}` is an empty enum; list a struct or non-empty enum error with an `impl http.Status`" }
+                }
+                errors.push(http.derive.ErrorEntry { def: e, shape: .Enum { variants } })
+            },
+            _ => fail std.meta.Refused { field: "", reason: "a route's error `${info.name}` must be a struct or enum with an `impl http.Status`" },
+        }
+    }
+    errors
+}
+
+/// A parameter of the generated handler.
+priv fn http.derive.param(move name: str, ty: std.meta.Ty, convention: std.meta.Convention) -> std.meta.ParamSig {
+    std.meta.ParamSig { name, ty, convention, attrs: [], refined: .None }
+}
+
+/// The route `name` answers: `@http.Route(method:, path:, status:)` when a parameter sets them,
+/// else the name's own convention (`get_api_todos_by_id` is `GET /api/todos/{id}`).
+pub fn http.derive.spec_of(s: std.meta.Schema, name: str, sig: std.meta.FnSig) -> http.derive.Spec fails { std.meta.Refused } {
+    let method_text: str = http.derive.param_attr_str(sig, "method")?
+    let path_text: str = http.derive.param_attr_str(sig, "path")?
+    let status: u16 = http.derive.param_status(sig)?
+    let from_name: http.derive.Spec = if method_text.len > 0 && path_text.len > 0 {
+        http.derive.Spec { method: Method.Get, path: "/", status }
+    } else {
+        http.derive.from_name(name)?
+    }
+    let method: Method = if method_text.len > 0 {
+        match http.derive.method_named(method_text) {
+            .Some(m) => m,
+            .None => fail std.meta.Refused { field: "", reason: "`@http.Route(method: ..)`: write `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`, `CONNECT` or `TRACE`, found `".concat(method_text).concat("`") },
+        }
+    } else {
+        from_name.method
+    }
+    let path: str = if path_text.len > 0 {
+        path_text
+    } else {
+        from_name.path
+    }
+    http.derive.Spec { method, path, status }
+}
+
+/// The route a function name spells, and the one place the naming rule is written:
+/// `<method>_<segment>_..`, where `by_<name>` is a `{name}` segment and `<method>_root` is `/`.
+/// A name is refused unless it is exactly the name its route has (`name_of`), so a name and its
+/// route go both ways: `get` is refused (the root is `get_root`), as are an empty part
+/// (`get__x`), a method not in lower case, and a byte that is not a letter, digit or `_`.
+pub fn http.derive.from_name(name: str) -> http.derive.Spec fails { std.meta.Refused } {
+    let spec: http.derive.Spec = http.derive.read_name(name)?
+    let spelled: str = http.derive.spelled(spec.method, spec.path)
+    if spelled != name {
+        fail std.meta.Refused { field: "", reason: "a route function's name spells its route one way: write `".concat(spelled).concat("`, or set `@http.Route(method: .., path: ..)` on a parameter") }
+    }
+    spec
+}
+
+/// The name that spells `method` on `path`, when one does: `get_api_todos_by_id` for
+/// `GET /api/todos/{id}`, `get_root` for `GET /`. `None` for a path no name spells: one with a
+/// literal `by` before another segment or a lone `root`, a `_` or a byte outside letters and
+/// digits in a segment, or an empty segment. It is `from_name` read backwards: the spelling
+/// counts only when `from_name` reads it back as this route.
+pub fn http.derive.name_of(method: Method, path: str) -> Option<str> {
+    let name: str = http.derive.spelled(method, path)
+    try {
+        let back: http.derive.Spec = http.derive.read_name(name)?
+        if back.method == method && back.path == path {
+            Option.Some { value: name }
+        } else {
+            Option.None
+        }
+    } catch {
+        std.meta.Refused { field: _, reason: _ } => Option.None,
+    }
+}
+
+/// `method` and `path`'s segments joined as a name would spell them, whether or not a name can.
+priv fn http.derive.spelled(method: Method, path: str) -> str {
+    let out: str = std.text.lower(http.method_name(method))
+    let parts: Vec<str> = path.split("/")
+    let segments: u64 = 0
+    for i: u64 in 0..parts.len() {
+        let part: str = parts[i]
+        if part.len > 0 {
+            segments = segments + 1
+            out.push("_")
+            if is_placeholder(part) {
+                out.push("by_")
+                out.push(part[1..part.len - 1])
+            } else {
+                out.push(part)
+            }
+        }
+    }
+    if segments == 0 {
+        out.push("_root")
+    }
+    out
+}
+
+/// The route `name`'s parts spell, read left to right, without asking whether `name` is that
+/// route's own name.
+priv fn http.derive.read_name(name: str) -> http.derive.Spec fails { std.meta.Refused } {
+    let why: str = "a route function is named `<method>_<segment>..` (`get_api_todos_by_id`, `get_root`) or sets `@http.Route(method: .., path: ..)` on a parameter"
+    for i: u64 in 0..name.len {
+        let c: u8 = name.byte(i)
+        if !(c == 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)) {
+            fail std.meta.Refused { field: "", reason: why }
+        }
+    }
+    let parts: Vec<str> = name.split("_")
+    let n: u64 = parts.len()
+    let method: Method = match http.derive.method_named(parts[0]) {
+        .Some(m) => m,
+        .None => fail std.meta.Refused { field: "", reason: why },
+    }
+    let path: str = "/"
+    if !(n == 2 && parts[1] == "root") {
+        loop (i: u64 = 1) {
+            if i >= n {
+                break
+            }
+            if i > 1 {
+                path.push("/")
+            }
+            if parts[i] == "by" && i + 1 < n {
+                path.push("{")
+                path.push(parts[i + 1])
+                path.push("}")
+                continue(i + 2)
+            } else {
+                path.push(parts[i])
+                continue(i + 1)
+            }
+        }
+    }
+    http.derive.Spec { method, path, status: 200 }
+}
+
+/// The method `text` names, ignoring ASCII case.
+pub fn http.derive.method_named(text: str) -> Option<Method> {
+    for i: u64 in 0..std.Variants.count<http.Method>() {
+        if std.Variants.at<http.Method>(i) is Option.Some { value: m } && text.eq_ignore_ascii_case(method_name(m)) {
+            break Option.Some { value: m }
+        }
+    } else { Option.None }
+}
+
+/// The `key` string any parameter sets with `@http.Route(..)`, or `""`.
+priv fn http.derive.param_attr_str(sig: std.meta.FnSig, key: str) -> str fails { std.meta.Refused } {
+    for p: std.meta.ParamSig in sig.params {
+        let v: str = std.meta.attr_str(p.attrs, key, "")?
+        if v.len > 0 { break v }
+    } else { "" }
+}
+
+/// The first explicit reply status, checked before narrowing; 200 when no parameter sets one.
+priv fn http.derive.param_status(sig: std.meta.FnSig) -> u16 fails { std.meta.Refused } {
+    for p: std.meta.ParamSig in sig.params {
+        match std.meta.attr(p.attrs, "status")? {
+            .None => (),
+            Option.Some { value: std.meta.AttrValue.Int { value } } => {
+                if value < 100 || value > 599 {
+                    fail std.meta.Refused { field: p.name.clone(), reason: "`@http.Route(status: ..)` must be in 100..=599" }
+                }
+                return value.to_u16()
+            },
+            .Some(_) => fail std.meta.Refused { field: p.name.clone(), reason: "`@http.Route(status: ..)` must be an integer in 100..=599" },
+        }
+    }
+    200
+}
+
+/// Classifies the decoded inner type of a path, query, header, or cookie parameter.
+priv fn http.derive.value_kind(s: std.meta.Schema, field_name: str, ty: std.meta.Ty) -> http.derive.ValueKind fails { std.meta.Refused } {
+    if std.meta.is_str(s, ty) { return .Str }
+    if std.meta.is_u64(s, ty) { return .U64 }
+    if std.meta.ty_node(s, ty) is std.meta.TyNode.Bool { return .Bool }
+    if std.meta.ty_node(s, ty) is std.meta.TyNode.Named { def, args } {
+        let info = std.meta.def_info(s, def)
+        if args.len() == 0 && info.type_args.len() == 0 && info.shape is .Enum { linear, variants } {
+            if linear {
+                fail std.meta.Refused { field: field_name.clone(), reason: "`${field_name}` uses a `linear` enum; route parameters cannot be linear" }
+            }
+            if variants.len() == 0 {
+                fail std.meta.Refused { field: field_name.clone(), reason: "`${field_name}` uses an empty enum `${info.name}`" }
+            }
+            let names: Vec<str> = []
+            for v in variants {
+                if v.fields.len() > 0 {
+                    fail std.meta.Refused { field: field_name.clone(), reason: "`${field_name}` uses enum `${info.name}` whose variant `${v.name}` carries fields; only fieldless enums can be read from request parameters" }
+                }
+                names.push(v.name.clone())
+            }
+            return .Enum { def, variants: names }
+        }
+    }
+    fail std.meta.Refused { field: field_name.clone(), reason: "`${field_name}` reads a request value, so its type must be `str`, `u64`, `bool`, or a fieldless enum (optionally wrapped in `Option<..>` for query/header/cookie); read it as `str` and parse it" }
+}
+
+/// Where each argument comes from, in the order the route declares it.
+priv fn http.derive.sources(s: std.meta.Schema, sig: std.meta.FnSig, path: str) -> Vec<http.derive.Source> fails { std.meta.Refused } {
+    let out: Vec<http.derive.Source> = []
+    let has_state = false
+    let path_segs: Set<str> = Set.new()
+    let path_segs_init = false
+    for p in sig.params {
+        if std.meta.is_inout(p.convention) {
+            if has_state {
+                fail std.meta.Refused { field: p.name.clone(), reason: "a route function has one `mut` parameter (the app's state)" }
+            }
+            has_state = true
+            out.push(.State)
+            continue
+        }
+        if !std.meta.is_read(p.convention) {
+            fail std.meta.Refused { field: p.name.clone(), reason: "a route function's parameters are read or `mut`" }
+        }
+        let is_body = std.meta.attr_bool(p.attrs, "body")?
+        let is_query = std.meta.has_attr(p.attrs, "query")?
+        let is_header = std.meta.has_attr(p.attrs, "header")?
+        let is_cookie = std.meta.has_attr(p.attrs, "cookie")?
+        let attr_count: u64 = (if is_body { 1 } else { 0 }) + (if is_query { 1 } else { 0 }) + (if is_header { 1 } else { 0 }) + (if is_cookie { 1 } else { 0 })
+        if attr_count > 1 {
+            fail std.meta.Refused { field: p.name.clone(), reason: "`${p.name}` sets more than one of `body`, `query`, `header`, and `cookie`" }
+        }
+        if is_body {
+            out.push(.Body { ty: p.ty })
+            continue
+        }
+        let (location, key): (http.derive.Location, str) = if is_query {
+            (.Query, std.meta.attr_str(p.attrs, "query", "")?)
+        } else if is_header {
+            (.Header, std.meta.attr_str(p.attrs, "header", "")?)
+        } else if is_cookie {
+            (.Cookie, std.meta.attr_str(p.attrs, "cookie", "")?)
+        } else {
+            if !path_segs_init {
+                path_segs_init = true
+                for part in path.split("/") {
+                    if is_placeholder(part) {
+                        path_segs.insert(part[1..part.len - 1].clone())
+                    }
+                }
+            }
+            if !path_segs.contains(p.name) {
+                fail std.meta.Refused { field: p.name.clone(), reason: "`${p.name}` reads nothing: name a `{${p.name}}` segment in the path, or set `@http.Route(query: \"..\")`, `header: \"..\"`, `cookie: \"..\"`, or `body: true`" }
+            }
+            (.Path, "")
+        }
+        let name = if key.len() > 0 { key } else { p.name.clone() }
+        let (optional, inner_ty): (bool, std.meta.Ty) = match std.meta.instance_item(s, p.ty, "std.Option") {
+            .Some(inner) => (true, inner),
+            .None => (false, p.ty),
+        }
+        if optional && location is .Path {
+            fail std.meta.Refused { field: p.name.clone(), reason: "path parameter `${p.name}` cannot be `Option<..>`" }
+        }
+        let kind = http.derive.value_kind(s, p.name, inner_ty)?
+        out.push(.Field { location, name, optional, inner_ty, kind })
+    }
+    out
+}
+
+/// Whether `path` has a `{name}` segment (`is_placeholder`, the rule the table matches by).
+pub fn http.derive.names_segment(path: str, name: str) -> bool {
+    let parts: Vec<str> = path.split("/")
+    for i: u64 in 0..parts.len() {
+        if is_placeholder(parts[i]) && parts[i][1..parts[i].len - 1] == name {
+            break true
+        }
+    } else {
+        false
+    }
+}

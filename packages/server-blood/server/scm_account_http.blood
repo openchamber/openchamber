@@ -1,0 +1,234 @@
+namespace server
+
+// Take the web store's exclusive creation lock in addition to the local
+// profile lock. checkpoint compares the original bytes before publication.
+priv fn sa_commit(dir: std.os.DirFd, config: Access, file: str, original: str, next: str) -> bool
+    needs { std.sys.Fs, std.os.Libc } {
+    let lock = "$file.lock"
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let fd = dir.open_at_bytes(std.bytes.of_str(lock),flags,0o600) ?? return false
+    defer std.os.close_quiet(move fd)
+    let st = fd.fstat() ?? return false
+    let pin = Profile { path: lock.clone(), dev: std.sys.stat_dev(st), inode: std.sys.stat_ino(st) }
+    defer {
+        let current: Option<std.sys.CStat> = try dir.fstatat(lock,std.os.AT_SYMLINK_NOFOLLOW)
+        if current is .Some(last) {
+            if writer_stat(last,pin) { dir.unlink_at(lock,0) ?? () }
+        }
+    }
+    writer_stat(st,pin) && writer_dir(config,dir) &&
+        writer_stat(dir.fstatat(lock,std.os.AT_SYMLINK_NOFOLLOW) ?? return false,pin) &&
+        checkpoint(dir,config,file,original,next)
+}
+
+priv fn sa_execute(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, dir: std.os.DirFd, raw: str) -> ScmReply
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, http.Client } {
+    let route = req.route_id
+    let invalid = scm_error(400,"INVALID_SOURCE_CONTROL_BINDING")
+    let busy = scm_error(503,"SOURCE_CONTROL_MUTATIONS_UNAVAILABLE")
+    let denied = scm_error(401,"SOURCE_CONTROL_ACCOUNT_UNAVAILABLE")
+    let unsupported = scm_error(501,"RUNTIME_UNSUPPORTED")
+    let mismatch = scm_error(409,"SOURCE_CONTROL_BINDING_CONTEXT_MISMATCH")
+    let g = std.json.decode<ScmGrant>(raw) ?? return denied
+    let b = g.binding
+    let query = Map.new<str,str>()
+    let pairs = parameters(req) ?? return invalid
+    for (name,value) in pairs { query.insert(name.clone(),value.clone()) }
+    if query.lookup("directory") is .Some(root) { if root != config.root { return scm_error(403,"METHOD_NOT_ALLOWED") } }
+    if !answer_unique(std.json.Value.parse(raw) ?? return denied) || !g.ready || g.credentialRevision == 0 ||
+        g.credentialRevision > 9007199254740991 || b.accountId.is_empty() || b.accountId.len() > 256 ||
+        b.bindingRevision == 0 || b.bindingRevision >= 9007199254740991 || g.projectId == 0 ||
+        !scm_project_part(b.owner) || !scm_project_part(b.repo) ||
+        (b.provider != "gitea" && b.provider != "forgejo") { return denied }
+    let actor = g.providerUserId.split("#")
+    if actor.len() != 2 || actor[0] != b.instance || actor[1].is_empty() { return denied }
+    for c in actor[1].chars() { if c < 48 || c > 57 { return denied } }
+    if !scm_bound(config,b) { return mismatch }
+    let write = route >= 694
+    let body = std.json.Value.Null
+    if route >= 688 {
+        body = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? return invalid)
+        if !answer_unique(body) { return invalid }
+    }
+    if route >= 684 && route <= 693 {
+        if req.param(0) != .Some(b.provider.clone()) || query.lookup("instance") != .Some(b.instance.clone()) { return denied }
+        if route == 687 { return unsupported }
+        // The local grant is already current. Never switch to a different
+        // principal, issue a token, or promote a Sync sign-in suggestion.
+        if route == 688 && (body.len() != 1 || field_text(body,"accountId") != b.accountId) { return denied }
+        if route >= 689 { return unsupported }
+        let failed = scm_error(502,"MALFORMED_PROVIDER_RESPONSE")
+        let request = http.ClientRequest.get("${b.instance}/api/v1/user")
+        if !repo_live(config,meta,pages) || !writer_dir(config,dir) ||
+            result_raw(dir,"scm-local-account.json") != .Some(raw.clone()) { return denied }
+        let reply = http.Client.execute(request.with_max_response_bytes(32768).with_timeout(http.ClientTimeout {
+            total_ms: 5000, connect_ms: 1000, headers_ms: 4000
+        })) ?? return failed
+        if reply.status != 200 { return failed }
+        return sa_auth(g,std.json.Value.parse_bytes(reply.body) ?? return failed,route != 684)
+    }
+    if write && (!g.writable || !config.git_writes || !config.git_store || !git_current(config) || config.git_origin.is_none() ||
+        config.git_origin != repo_bind(config.root)) { return scm_error(403,"METHOD_NOT_ALLOWED") }
+    let file = "source-control-bindings.json"
+    let next = ""
+    let result = busy.clone()
+    if route == 681 || route == 694 {
+        file = "source-control-instance-aliases.json"
+    }
+    let original = result_raw(dir,file) ?? return busy
+    let store = std.json.Value.parse(original) ?? return busy
+    if !answer_unique(store) || store.len() != 2 || !repo_missing("${config.profile.path}/$file.lock") { return busy }
+    if route == 681 || route == 694 {
+        let providers = store.get("providers") ?? return busy
+        if (store.get("version") ?? .Null).as_u64() != .Some(1) || !providers.is_object() || providers.len() > 1 { return busy }
+        let aliases: Vec<str> = []
+        if providers.len() == 1 {
+            let instances = providers.get(b.provider) ?? return busy
+            if instances.len() != 1 { return busy }
+            aliases = sa_aliases(instances.get(b.instance) ?? return busy) ?? return busy
+        }
+        if !write { return sa_instances(g,aliases) }
+        if field_text(body,"provider") != b.provider || field_text(body,"instance") != b.instance { return mismatch }
+        aliases = sa_aliases(body.get("aliases") ?? .Null) ?? return scm_error(400,"INVALID_INSTANCE_ALIAS")
+        let saved = std.json.encode(aliases)
+        let value = if aliases.is_empty() { "{}" } else { "{${std.json.encode(b.provider)}:{${std.json.encode(b.instance)}:$saved}}" }
+        next = "{\"version\":1,\"providers\":$value}"
+        result = sa_ok("{\"aliases\":$saved}")
+    } else {
+        let rows = store.get("repositories") ?? return busy
+        let row = rows.get(b.repositoryId) ?? return busy
+        if (store.get("version") ?? .Null).as_u64() != .Some(2) || rows.len() != 1 ||
+            !stored_git_record(b.repositoryId,row) || fetch_revision(row) != .Some(b.bindingRevision) { return mismatch }
+        if !write {
+            if query.lookup("directory") != .Some(config.root.clone()) { return invalid }
+            return sa_repository(g,row,route == 682,"") ?? return unsupported
+        }
+        let action = if route == 695 { "remove" } else if route == 696 { "reset" }
+            else if route == 697 { "transport" } else { "detach" }
+        if route == 699 {
+            if query.len() != 0 { return invalid }
+            result = sa_auxiliary(g,row,body)
+        } else { result = sa_edit(g,row,body,action) }
+        if result.status != 200 { return result }
+        let saved = std.json.Value.parse(result.json) ?? return busy
+        let value = std.json.encode(saved.get("binding") ?? return busy)
+        next = "{\"version\":2,\"repositories\":{${std.json.encode(b.repositoryId)}:{\"revision\":${b.bindingRevision+1},\"binding\":$value}}}"
+    }
+    if !repo_live(config,meta,pages) || !git_current(config) || !writer_dir(config,dir) || !scm_bound(config,b) ||
+        result_raw(dir,"scm-local-account.json") != .Some(raw.clone()) { return busy }
+    if route == 699 {
+        let stale = scm_error(409,"SOURCE_CONTROL_BINDING_STALE")
+        let url = sa_discover(config.root,field_text(body,"path")) ?? return stale
+        if fetch_digest(url) != field_text(body,"expectedEndpointFingerprint") { return stale }
+    }
+    if !sa_commit(dir,config,file,original,next) { return busy }
+    result
+}
+
+// Admission validates the cookie. Only the matching signed-in browser call
+// may read public SCM metadata; open UI and device credentials do not qualify.
+priv fn scm_browser_reader(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool {
+    // Only a paired device's key gives a bearer request a ticket with a browser number.
+    (req.header("authorization").is_some() ||
+        (config.web_session && !config.open_ui && req.header("cookie").is_some())) && pages.with_mutex { mut p =>
+            let .Some(ticket) = p.calls.lookup(meta.conn_id.slot) else { return false }
+            ticket.id == meta.request_id && ticket.browser != 0
+        }
+}
+
+priv fn sa_http(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocrepo.Native, FetchNative, http.Client,
+        std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Env, std.sys.Process } {
+    let list = (req.route_id == 680 || req.route_id == 681) && req.query().len == 0
+    let status = req.route_id == 685 && config.scm_identity.is_empty()
+    let public_read = (list || status) && req.method() == .Get && !config.scm_fixture && scm_browser_reader(req,meta,config,pages)
+    if (!public_read && !owner_request(req,config)) || !repo_live(config,meta,pages) || !request_header(req,config) {
+        return problem(403,"Repository access denied")
+    }
+    if req.route_id == 680 { return json(200,sa_providers()) }
+    if req.route_id == 681 && !config.scm_fixture {
+        let dir = std.os.DirFd.open_dir(config.profile.path) ?? return problem(503,"Profile unavailable")
+        defer dir.close_quiet()
+        let reply = pat_instances(dir,config)
+        return json(reply.status.to_u16(),move reply.json)
+    }
+    if req.route_id >= 684 && req.route_id <= 693 {
+        let provider = req.param(0) ?? ""
+        let label = if provider == "github" { "GitHub" } else if provider == "gitlab" { "GitLab" }
+            else if provider == "gitea" { "Gitea" } else if provider == "forgejo" { "Forgejo" }
+            else if provider == "gerrit" { "Gerrit" } else { "" }
+        if label.is_empty() { return json(404,scm_error(404,"SOURCE_CONTROL_PROVIDER_UNAVAILABLE").json.clone()) }
+        if req.route_id == 686 { return json(410,"{\"error\":\"$label account user route is retired\",\"code\":\"SOURCE_CONTROL_ACCOUNT_CONTEXT_REQUIRED\"}") }
+        if ((req.route_id == 690 || req.route_id == 692) && provider != "github" && provider != "gitlab") ||
+            (req.route_id == 689 && (provider == "forgejo" || provider == "gerrit")) {
+            return json(501,"{\"error\":\"This source control provider does not support this operation\",\"code\":\"SOURCE_CONTROL_CAPABILITY_UNSUPPORTED\"}")
+        }
+    }
+    let web = !config.scm_identity.is_empty() && req.route_id >= 684 && req.route_id <= 693
+    let ordinary = !config.scm_fixture && !web && req.route_id >= 684 && req.route_id <= 693
+    if !config.scm_fixture && !web && !ordinary { return json(501,scm_error(501,"RUNTIME_UNSUPPORTED").json.clone()) }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return problem(503,"Profile unavailable")
+    defer dir.close_quiet()
+    let name = "scm-local.lock"
+    let flags = std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_RDWR
+    if ordinary && !writer_dir(config,dir) { return problem(503,"Profile unavailable") }
+    if ordinary && repo_missing("${config.profile.path}/$name") { flags = flags | std.os.O_CREAT | std.os.O_EXCL }
+    let fd = dir.open_at_bytes(std.bytes.of_str(name),flags,0o600) ?? return problem(401,"Account unavailable")
+    defer std.os.close_quiet(move fd)
+    std.os.flock(fd,.ExclusiveNonBlocking) ?? return problem(503,"Source control busy")
+    let st = fd.fstat() ?? return problem(503,"Profile unavailable")
+    let pin = Profile { path: name.clone(), dev: std.sys.stat_dev(st), inode: std.sys.stat_ino(st) }
+    if !writer_stat(st,pin) || !writer_dir(config,dir) ||
+        !writer_stat(dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW) ?? return problem(503,"Profile unavailable"),pin) {
+        return problem(503,"Profile unavailable")
+    }
+    if ordinary {
+        // Only a literal loopback origin can opt into HTTP. pat_request
+        // enforces confirmation before the first account or version probe.
+        let local = false
+        for (key,value) in parameters(req) ?? return problem(400,"Invalid query") {
+            if key == "instance" && value.starts_with("http://127.0.0.1:") &&
+                sa_origin(req.param(0) ?? "",value,config.port.to_u64(),config.upstream.to_u64()).is_some() { local = true }
+        }
+        let reply = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: local, allow_private_ips: local }) } {
+            pat_request(req,meta,config,pages,dir,pin)
+        }
+        if !repo_live(config,meta,pages) || !writer_dir(config,dir) ||
+            !writer_stat(dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW) ?? return problem(503,"Profile unavailable"),pin) {
+            return problem(403,"Repository access denied")
+        }
+        return json(reply.status.to_u16(),move reply.json)
+    }
+    if web {
+        let reply = si_request(req,meta,config,pages,dir)
+        if !repo_live(config,meta,pages) || !writer_dir(config,dir) ||
+            !writer_stat(dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW) ?? return problem(503,"Profile unavailable"),pin) {
+            return problem(403,"Repository access denied")
+        }
+        if reply.status == 200 && (req.route_id == 684 || req.route_id == 685 || req.route_id == 688) {
+            let stale = problem(409,"SCM identity changed")
+            let raw = result_raw(dir,"source-control-auth.json") ?? return stale
+            let current = si_parse(raw,req.param(0) ?? "",config.scm_identity) ?? return stale
+            if !repo_missing("${config.profile.path}/source-control-auth.json.lock") ||
+                si_status(current,current.item,req.route_id == 684).json != reply.json { return stale }
+            return json(200,move reply.json).with_header("ETag",si_tag(current,current.item))
+        }
+        return json(reply.status.to_u16(),move reply.json)
+    }
+    let snapshot = result_raw(dir,"scm-local-account.json") ?? return problem(401,"Account unavailable")
+    let result = sa_execute(req,meta,config,pages,dir,snapshot)
+    if !repo_live(config,meta,pages) || !writer_dir(config,dir) ||
+        result_raw(dir,"scm-local-account.json") != .Some(snapshot.clone()) { return problem(403,"Repository access denied") }
+    if result.status == 200 && req.route_id < 694 {
+        let grant = std.json.decode<ScmGrant>(snapshot) ?? return problem(401,"Account unavailable")
+        if !scm_bound(config,grant.binding) { return problem(409,"Repository changed") }
+    }
+    json(result.status.to_u16(),move result.json)
+}
+
+priv fn sa_providers() -> str {
+    r###"{"providers":[{"id":"github","label":"GitHub","order":0,"terminology":{"changeRequest":"pullRequest","changeRequestPrefix":"#","issuePrefix":"#","sharedNumberSpace":true,"abbreviation":"PR","promptNoun":"pull request","ci":"checks"},"icon":{"sprite":"github","filledSprite":"github-fill"},"repository":{"nestedNamespaces":false},"instances":{"format":"host","defaultInstance":"github.com","defaultInstances":["github.com"],"multiple":true,"allowLoopbackHttp":false,"allowPort":false,"reserved":["github.com"],"placeholder":"https://github.example.com","legacyFlow":{"instance":"github.com","kind":"github-com-device"}},"auth":{"methods":["device","pat","cli"],"cliTransport":true,"cliName":"gh","token":{"scopes":["repo","read:org","workflow","read:user","user:email"],"createPath":"/settings/tokens"}},"settings":{"fields":[{"id":"instance","kind":"instance-url","secret":false},{"id":"token","kind":"personal-access-token","secret":true}]},"urls":{"changeRequest":["/{owner}/{repo}/pull/{number}"],"issue":["/{owner}/{repo}/issues/{number}"],"discussion":["/{owner}/{repo}/discussions/{number}"],"commit":["/{owner}/{repo}/commit/{sha}"],"user":["/{user}"]},"features":{"referenceSearch":true,"referenceDetail":true,"listStatuses":true,"referencesAcross":true,"startThread":false,"authorCanReview":false,"projectUploads":true,"absoluteProjectUploads":true,"issueCloseReason":true,"issueAssignees":true,"issueCloseReasonWrite":true,"issueEdit":true,"baseChange":true,"updateBranch":true,"rebase":true,"changeRequestEdit":true,"commentEdit":true,"advancedSearch":true,"reviewDrafts":true,"reviewDraftFileComments":true,"changeRequestTemplates":[],"changeRequestPatch":true,"reviews":true,"discussions":true},"capabilities":{"reviewThreads":{"start":false,"reply":true,"resolve":true},"reviewDismiss":"others"}},{"id":"gitlab","label":"GitLab","order":1,"terminology":{"changeRequest":"mergeRequest","changeRequestPrefix":"!","issuePrefix":"#","sharedNumberSpace":false,"abbreviation":"MR","promptNoun":"merge request","ci":"pipeline"},"icon":{"sprite":"gitlab"},"repository":{"nestedNamespaces":true},"instances":{"format":"origin","defaultInstance":"https://gitlab.com","defaultInstances":["https://gitlab.com"],"multiple":true,"allowLoopbackHttp":true,"allowPort":true,"reserved":[],"placeholder":"https://gitlab.example.com"},"auth":{"methods":["device","pat","cli"],"cliTransport":false,"cliName":"glab","token":{"scopes":["api"],"createPath":"/-/user_settings/personal_access_tokens"}},"settings":{"fields":[{"id":"instance","kind":"instance-url","secret":false},{"id":"sshUrl","kind":"instance-url","secret":false},{"id":"token","kind":"personal-access-token","secret":true}]},"urls":{"changeRequest":["/{namespace+}/{repo}/-/merge_requests/{number}"],"issue":["/{namespace+}/{repo}/-/issues/{number}","/{namespace+}/{repo}/-/work_items/{number}"],"commit":["/{namespace+}/{repo}/-/commit/{sha}"],"user":["/{user}"]},"features":{"referenceSearch":false,"referenceDetail":false,"listStatuses":false,"referencesAcross":false,"startThread":true,"reviewDrafts":true,"reviewDraftFileComments":true,"authorCanReview":true,"projectUploads":true,"issueCloseReason":false,"issueAssignees":true,"issueEdit":true,"baseChange":true,"updateBranch":false,"rebase":true,"changeRequestEdit":true,"commentEdit":true,"changeRequestTemplates":[".gitlab/merge_request_templates/Default.md"],"changeRequestPatch":true,"reviews":true},"capabilities":{"reviewThreads":{"start":true,"reply":true,"resolve":true},"reviewDismiss":"own"}},{"id":"gitea","label":"Gitea","order":2,"terminology":{"changeRequest":"pullRequest","changeRequestPrefix":"#","issuePrefix":"#","sharedNumberSpace":true,"abbreviation":"PR","promptNoun":"pull request","ci":"checks"},"icon":{"path":"M2 6h15v5.5a6.5 6.5 0 0 1-6.5 6.5h-2A6.5 6.5 0 0 1 2 11.5zM17 7h2.5a3.5 3.5 0 0 1 0 7H17v-2h2.5a1.5 1.5 0 0 0 0-3H17zM3 20h13v1.5H3z"},"repository":{"nestedNamespaces":false},"instances":{"format":"origin","defaultInstance":null,"defaultInstances":[],"multiple":true,"allowLoopbackHttp":true,"allowPort":true,"reserved":[],"placeholder":"https://gitea.example.com"},"auth":{"methods":["pat","cli"],"cliTransport":false,"cliName":"gt","token":{"scopes":["write:repository","write:issue","read:user"],"createPath":"/user/settings/applications"}},"settings":{"fields":[{"id":"instance","kind":"instance-url","secret":false},{"id":"sshUrl","kind":"instance-url","secret":false},{"id":"token","kind":"personal-access-token","secret":true}]},"urls":{"changeRequest":["/{owner}/{repo}/pulls/{number}"],"issue":["/{owner}/{repo}/issues/{number}"],"commit":["/{owner}/{repo}/commit/{sha}"],"user":["/{user}"]},"features":{"referenceSearch":false,"referenceDetail":false,"listStatuses":false,"referencesAcross":true,"startThread":false,"reviewDrafts":true,"reviewDraftFileComments":false,"authorCanReview":false,"projectUploads":false,"issueCloseReason":false,"issueAssignees":true,"issueEdit":true,"baseChange":true,"updateBranch":true,"rebase":false,"changeRequestEdit":true,"commentEdit":true,"changeRequestTemplates":[".gitea/pull_request_template.md",".gitea/PULL_REQUEST_TEMPLATE.md",".github/pull_request_template.md"],"changeRequestPatch":true,"reviews":true},"capabilities":{"reviewThreads":{"start":false,"reply":false,"resolve":false},"reviewDismiss":"others","reviewUndismiss":true}},{"id":"gerrit","label":"Gerrit","order":3,"terminology":{"changeRequest":"change","changeRequestPrefix":"#","issuePrefix":"#","sharedNumberSpace":true,"abbreviation":"CL","promptNoun":"change","ci":"checks"},"icon":{"path":"M5 2H13A3 3 0 0 1 16 5V6.5H14V5A1 1 0 0 0 13 4H5A1 1 0 0 0 4 5V13A1 1 0 0 0 5 14H6.5V16H5A3 3 0 0 1 2 13V5A3 3 0 0 1 5 2ZM11 8H19A3 3 0 0 1 22 11V19A3 3 0 0 1 19 22H11A3 3 0 0 1 8 19V11A3 3 0 0 1 11 8ZM11 10A1 1 0 0 0 10 11V19A1 1 0 0 0 11 20H19A1 1 0 0 0 20 19V11A1 1 0 0 0 19 10ZM12 12.25H18V13.75H12ZM14.25 15H15.75V16.25H17V17.75H15.75V19H14.25V17.75H13V16.25H14.25Z"},"repository":{"nestedNamespaces":true,"pathStyle":"path"},"instances":{"format":"origin","defaultInstance":null,"defaultInstances":[],"multiple":true,"allowLoopbackHttp":true,"allowPort":true,"reserved":[],"placeholder":"https://gerrit.example.com"},"auth":{"methods":["pat"],"cliTransport":false,"token":{"scopes":[],"createPath":"/settings/#HTTPCredentials"}},"settings":{"fields":[{"id":"instance","kind":"instance-url","secret":false},{"id":"username","kind":"username","secret":false},{"id":"token","kind":"http-password","secret":true}]},"urls":{"changeRequest":["/c/{project+}/+/{number}"],"issue":[]},"features":{"referenceSearch":false,"referenceDetail":false,"listStatuses":false,"referencesAcross":false,"startThread":false,"reviewDrafts":true,"reviewDraftFileComments":true,"authorCanReview":true,"projectUploads":false,"issueCloseReason":false,"commentEdit":false,"changeRequestTemplates":[],"branchHeads":false,"submitRequirements":true,"changeRequestPatch":true,"reviews":true,"reviewModel":"votes","revisions":true,"createByPush":true},"capabilities":{"reviewThreads":{"start":false,"reply":true,"resolve":false}}},{"id":"forgejo","label":"Forgejo","order":4,"terminology":{"changeRequest":"pullRequest","changeRequestPrefix":"#","issuePrefix":"#","sharedNumberSpace":true,"abbreviation":"PR","promptNoun":"pull request","ci":"checks"},"icon":{"path":"M15.78 8.62c-0.86 0-1.6 0.47-2 1.17h-1.06c-1.27 0-2.43 0.42-3.38 1.13v-1.62c0-1.86 1.51-3.38 3.38-3.38H13.78c0.39 0.7 1.14 1.17 2 1.17 1.27 0 2.3-1.03 2.3-2.3S17.05 2.5 15.78 2.5c-0.86 0-1.6 0.47-2 1.17h-1.06c-3.11 0-5.63 2.53-5.63 5.63v7.9c-0.7 0.39-1.17 1.14-1.17 2 0 1.27 1.03 2.3 2.3 2.3s2.3-1.03 2.3-2.3c0-0.86-0.48-1.61-1.17-2v-1.78c0-1.86 1.51-3.38 3.38-3.38H13.78c0.39 0.7 1.14 1.17 2 1.17 1.27 0 2.3-1.03 2.3-2.3S17.05 8.62 15.78 8.62m0-4.77c0.52 0 0.95 0.42 0.95 0.95s-0.43 0.95-0.95 0.95c-0.52 0-0.95-0.42-0.95-0.95s0.43-0.95 0.95-0.95M8.22 20.15c-0.52 0-0.95-0.43-0.95-0.95 0-0.52 0.43-0.95 0.95-0.95s0.95 0.43 0.95 0.95c0 0.52-0.43 0.95-0.95 0.95m7.56-8.28c-0.52 0-0.95-0.42-0.95-0.95s0.43-0.95 0.95-0.95c0.52 0 0.95 0.42 0.95 0.95s-0.43 0.95-0.95 0.95"},"repository":{"nestedNamespaces":false},"instances":{"format":"origin","defaultInstance":"https://codeberg.org","defaultInstances":["https://codeberg.org"],"multiple":true,"allowLoopbackHttp":true,"allowPort":true,"reserved":[],"placeholder":"https://forgejo.example.com"},"auth":{"methods":["pat"],"cliTransport":false,"token":{"scopes":["write:repository","write:issue","read:user"],"createPath":"/user/settings/applications"}},"settings":{"fields":[{"id":"instance","kind":"instance-url","secret":false},{"id":"sshUrl","kind":"instance-url","secret":false},{"id":"token","kind":"personal-access-token","secret":true}]},"urls":{"changeRequest":["/{owner}/{repo}/pulls/{number}"],"issue":["/{owner}/{repo}/issues/{number}"],"commit":["/{owner}/{repo}/commit/{sha}"],"user":["/{user}"]},"features":{"referenceSearch":false,"referenceDetail":false,"listStatuses":false,"referencesAcross":true,"startThread":false,"reviewDrafts":true,"reviewDraftFileComments":false,"authorCanReview":false,"projectUploads":false,"issueCloseReason":false,"issueAssignees":true,"issueEdit":true,"baseChange":true,"updateBranch":true,"rebase":false,"changeRequestEdit":true,"commentEdit":true,"changeRequestTemplates":["PULL_REQUEST_TEMPLATE.md","pull_request_template.md",".forgejo/PULL_REQUEST_TEMPLATE.md",".forgejo/pull_request_template.md",".gitea/PULL_REQUEST_TEMPLATE.md",".gitea/pull_request_template.md",".github/PULL_REQUEST_TEMPLATE.md",".github/pull_request_template.md"],"changeRequestPatch":true,"reviews":true},"capabilities":{"reviewThreads":{"start":false,"reply":false,"resolve":false},"reviewDismiss":"others","reviewUndismiss":true}}]}"###
+}

@@ -5,6 +5,8 @@ import { useUIStore } from '@/stores/useUIStore';
 import { phoneChangesViewMode } from '@/stores/ui/changesViewMode';
 import { getSettingsSurface } from '@/lib/settings/surface';
 import { setFilesViewShowGitignored, useFilesViewShowGitignored } from '@/lib/filesViewShowGitignored';
+import { isVSCodeRuntime } from '@/lib/desktop';
+import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
 import {
   SettingsSection,
@@ -24,6 +26,10 @@ export const GitSettings: React.FC = () => {
     getSettingsSurface() === 'mobile' ? phoneChangesViewMode(state) : state.gitChangesViewMode
   ));
   const setGitChangesViewMode = useUIStore((state) => state.setGitChangesViewMode);
+  const lineBlame = useUIStore((state) => state.fileEditorLineBlame);
+  const setLineBlame = useUIStore((state) => state.setFileEditorLineBlame);
+  const { isMobile, isTablet } = useDeviceInfo();
+  const showsLineBlame = !isVSCodeRuntime() && !isMobile && !isTablet;
 
   const [isLoading, setIsLoading] = React.useState(true);
   const viewOptions = React.useMemo(
@@ -59,15 +65,9 @@ export const GitSettings: React.FC = () => {
     loadSettings();
   }, [setSettingsGitmojiEnabled]);
 
-  const handleGitmojiChange = React.useCallback(async (enabled: boolean) => {
+  const handleGitmojiChange = React.useCallback((enabled: boolean) => {
     setSettingsGitmojiEnabled(enabled);
-    try {
-      await updateDesktopSettings({
-        gitmojiEnabled: enabled,
-      });
-    } catch (error) {
-      console.warn('Failed to save gitmoji setting:', error);
-    }
+    void updateDesktopSettings({ gitmojiEnabled: enabled });
   }, [setSettingsGitmojiEnabled]);
 
   const handleGitChangesViewModeChange = React.useCallback((mode: 'flat' | 'tree') => {
@@ -108,9 +108,7 @@ export const GitSettings: React.FC = () => {
         <SettingsCheckboxRow
           settingsItem="git.gitmoji"
           checked={settingsGitmojiEnabled}
-          onChange={(checked) => {
-            void handleGitmojiChange(checked);
-          }}
+          onChange={handleGitmojiChange}
           label={t('settings.openchamber.git.enableGitmoji')}
           ariaLabel={t('settings.openchamber.git.enableGitmojiAria')}
         />
@@ -122,6 +120,17 @@ export const GitSettings: React.FC = () => {
           label={t('settings.openchamber.git.showGitignored')}
           ariaLabel={t('settings.openchamber.git.showGitignoredAria')}
         />
+
+        {showsLineBlame ? (
+          <SettingsCheckboxRow
+            settingsItem="git.line-blame"
+            checked={lineBlame}
+            onChange={setLineBlame}
+            label={t('settings.openchamber.git.lineBlame')}
+            ariaLabel={t('settings.openchamber.git.lineBlameAria')}
+            info={t('settings.openchamber.git.lineBlameInfo')}
+          />
+        ) : null}
       </div>
     </SettingsSection>
   );

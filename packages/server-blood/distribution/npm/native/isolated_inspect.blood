@@ -1,0 +1,213 @@
+namespace core
+
+priv struct IsoFindings {
+    priv gate: bool,
+    priv checks: Vec<str>,
+    priv messages: Vec<str>,
+}
+
+priv fn IsoFindings.add(mut findings: IsoFindings, check: str, message: str) {
+    let gate = findings.gate
+    findings.checks.push(if gate { "gatekeeper_$check" } else { check.clone() })
+    findings.messages.push(if gate { "Gatekeeper: $message" } else { message.clone() })
+}
+
+priv fn iso_true(c: Call, obj: u64, key: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, iso_field(c, obj, key)?)?
+}
+
+priv fn iso_arr(c: Call, obj: u64, key: str) -> Vec<str> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    iso_strings(c, iso_field(c, obj, key)?)?
+}
+
+priv fn iso_positive(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_type(c.env, value)? == .Number && core.napi.js_f64(c.env, value)? > 0.0
+}
+
+priv fn iso_environment(c: Call, mut v: IsoFindings, config: u64, host: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let extra: Vec<str> = []
+    for entry in iso_arr(c, host, "ExtraHosts")? {
+        if !v.gate || entry != ISO_HOST { extra.push(entry.clone()) }
+    }
+    if !extra.is_empty() { v.add("extra_hosts", "The container was given names nobody set for it: ${std.text.join(extra, ", ")}") }
+    extra.clear()
+    let secret: Vec<str> = []
+    let allowed = iso_keys(c, c.get(c.arg(2), if v.gate { "GATEKEEPER_ENVIRONMENT" } else { "SPACE_ENVIRONMENT" })?)?
+    iso_extend(mut allowed, ["PATH", "NODE_VERSION", "YARN_VERSION"])
+    if !v.gate { allowed.push(ISO_START.clone()) }
+    let start_configs: Vec<str> = []
+    for entry in iso_arr(c, config, "Env")? {
+        let name = entry.split("=").get_cloned(0) ?? ""
+        if name == "OPENCHAMBER_UI_PASSWORD" { secret.push(name.clone()) }
+        else if !allowed.contains(name) { extra.push(name.clone()) }
+        if !v.gate && entry.starts_with("$ISO_START=") { start_configs.push(entry[ISO_START.len() + 1..entry.len()].clone()) }
+    }
+    if !secret.is_empty() { v.add("environment", "The container environment holds a secret: ${std.text.join(secret, ", ")}") }
+    if !extra.is_empty() { v.add("environment", "The container environment holds variables nobody set for it: ${std.text.join(extra, ", ")}") }
+    if start_configs.len() != 1 { return start_configs.is_empty() }
+    core.napi.js_is_true(c.env, c.call(c.arg(4), c.undefined(), [c.string(start_configs[0])?])?)?
+}
+
+priv fn iso_limits(c: Call, mut v: IsoFindings, config: u64, host: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let user = iso_text(c, c.arg(2), "SPACE_USER")?
+    if !core.napi.js_is(c.env, iso_field(c, config, "User")?, user)? {
+        v.add("user", "Runs as '${iso_text(c, config, "User")?}', expected $user")
+    }
+    if !iso_true(c, host, "ReadonlyRootfs")? { v.add("read_only", "The root filesystem is writable") }
+    if !core.napi.js_same(c.env, iso_field(c, host, "Privileged")?, c.boolean(false))? { v.add("privileged", "The container is privileged") }
+    if !iso_arr(c, host, "CapDrop")?.contains("ALL") { v.add("cap_drop", "Capabilities are not all dropped") }
+    let caps = iso_arr(c, host, "CapAdd")?
+    if !caps.is_empty() { v.add("cap_add", "Capabilities were added: ${std.text.join(caps, ", ")}") }
+    let no_new = false
+    let extras: Vec<str> = []
+    for opt in iso_arr(c, host, "SecurityOpt")? {
+        if opt == "no-new-privileges" || opt == "no-new-privileges:true" { no_new = true }
+        else { extras.push(opt.clone()) }
+    }
+    if !no_new { v.add("no_new_privileges", "Privilege escalation is not blocked") }
+    if !extras.is_empty() { v.add("security_options", "Unexpected security options: ${std.text.join(extras, ", ")}") }
+    if !iso_true(c, host, "Init")? { v.add("init", "There is no init process") }
+    if !iso_positive(c, iso_field(c, host, "PidsLimit")?)? { v.add("pids_limit", "There is no process limit") }
+    let memory = iso_field(c, host, "Memory")?
+    if !iso_positive(c, memory)? { v.add("memory", "There is no memory limit") }
+    if !core.napi.js_same(c.env, memory, iso_field(c, host, "MemorySwap")?)? { v.add("memory_swap", "Swap is allowed on top of the memory limit") }
+    let size = iso_field(c, host, "ShmSize")?
+    if !core.napi.js_same(c.env, size, c.number(67108864.0)?)? {
+        v.add("shm_size", "Shared memory is ${iso_value(c, size, "unset")?} bytes, expected 67108864")
+    }
+    let log = iso_field(c, host, "LogConfig")?
+    let settings = iso_field(c, log, "Config")?
+    if iso_text(c, log, "Type")? != "local" || !core.napi.js_is(c.env, iso_field(c, settings, "max-size")?, "10m")? ||
+        !core.napi.js_is(c.env, iso_field(c, settings, "max-file")?, "1")? {
+        v.add("log_limit", "Container output is not capped on the Docker host")
+    }
+    let tmp = iso_field(c, host, "Tmpfs")?
+    let options = iso_text(c, tmp, "/tmp")?.split(",")
+    let valid = iso_keys(c, tmp)?.len() == 1
+    for flag in iso_tmp(v.gate).split(",") { if !options.contains(flag) { valid = false } }
+    if !valid { v.add("tmpfs", "The only tmpfs must be /tmp with nosuid and a size limit") }
+}
+
+priv fn iso_mounts(c: Call, mut v: IsoFindings, host: u64, container: u64, prefix: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let binds = iso_arr(c, host, "Binds")?
+    if !binds.is_empty() { v.add("binds", "Host paths are mounted: ${std.text.join(binds, ", ")}") }
+    if !iso_arr(c, host, "VolumesFrom")?.is_empty() { v.add("volumes_from", "Volumes of another container are attached") }
+    let socket = false
+    for path in binds { if path.contains("docker.sock") { socket = true } }
+    let tools: Vec<u64> = []
+    let destinations: Vec<str> = []
+    let path = iso_text(c, c.arg(2), "TOOLS_MOUNT_PATH")?
+    for mount in iso_values(c, iso_field(c, container, "Mounts")?)? {
+        let dest = iso_text(c, mount, "Destination")?
+        if dest.contains("docker.sock") || iso_text(c, mount, "Source")?.contains("docker.sock") { socket = true }
+        if v.gate { destinations.push(dest.clone()) }
+        else if dest == path { tools.push(mount) }
+        else if iso_text(c, mount, "Type")? != "volume" || !iso_text(c, mount, "Name")?.starts_with(prefix) {
+            v.add("mounts", "Mount at ${iso_value(c, c.get(mount, "Destination")?, "undefined")?} is not a volume of this space")
+        }
+    }
+    if v.gate {
+        if !destinations.is_empty() { v.add("mounts", "The gatekeeper has ${destinations.len()} mount(s) and must have none: ${std.text.join(destinations, ", ")}") }
+    } else if tools.len() != 1 {
+        v.add("tools_mount", "Expected one tools volume at $path, found ${tools.len()}")
+    } else {
+        let mount = tools[0]
+        let name = c.get(mount, "Name")?
+        let owner = c.get(c.arg(0), "owner")?
+        let key = c.method(c.arg(3), "toolsKeyFromVolumeName", [name, owner])?
+        if iso_text(c, mount, "Type")? != "volume" || core.napi.js_type(c.env, key)? == .Null {
+            v.add("tools_mount", "Mount at $path is not a tools volume of this installation")
+        }
+        if !core.napi.js_same(c.env, c.get(mount, "RW")?, c.boolean(false))? {
+            v.add("tools_read_only", "The tools volume is writable from inside the space")
+        }
+        let volume = c.get(c.arg(0), "toolsVolume")?
+        let labels = c.method(c.arg(3), "parseToolsLabels", [iso_field(c, volume, "Labels")?])?
+        if !core.napi.js_same(c.env, iso_field(c, volume, "Name")?, name)? || iso_text(c, labels, "role")? != "tools" ||
+            !core.napi.js_same(c.env, iso_field(c, labels, "owner")?, owner)? || !core.napi.js_same(c.env, iso_field(c, labels, "key")?, key)? {
+            v.add("tools_labels", "The tools volume does not carry the tools labels of this installation")
+        }
+    }
+    if socket { v.add("runtime_socket", "The container runtime socket is mounted") }
+}
+
+priv fn iso_domains(c: Call, mut v: IsoFindings, host: u64, inner: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for field in ["PidMode", "IpcMode", "UTSMode", "UsernsMode", "CgroupnsMode"] {
+        let value = iso_text(c, host, field)?
+        if value != "" && value != "private" { v.add("namespace", "$field is '$value', which is not private") }
+    }
+    let mode = iso_text(c, host, "NetworkMode")?
+    if mode != inner { v.add("network_mode", "NetworkMode is '$mode', expected the network of this space") }
+    if !iso_keys(c, iso_field(c, host, "Sysctls")?)?.is_empty() { v.add("sysctls", "Kernel parameters were changed") }
+    let runtime = iso_text(c, host, "Runtime")?
+    if runtime != "" && runtime != "runc" { v.add("runtime", "Unexpected container runtime '$runtime'") }
+    if !iso_values(c, iso_field(c, host, "Devices")?)?.is_empty() { v.add("devices", "Host devices are attached") }
+    if !iso_keys(c, iso_field(c, host, "PortBindings")?)?.is_empty() { v.add("port_bindings", "Ports are published on the host") }
+}
+
+priv fn iso_network(c: Call, mut v: IsoFindings, networks: u64, inner: str, id: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let keys = iso_keys(c, networks)?
+    let network = c.get(c.arg(0), if v.gate { "outerNetwork" } else { "network" })?
+    if v.gate {
+        let outer = c.text(c.method(c.arg(3), "spaceResourceName", [id, c.string("outer-network")?])?)?
+        if keys.len() != 2 || !keys.contains(inner) || !keys.contains(outer) {
+            v.add("networks", "Attached to [${std.text.join(keys, ", ")}], expected the inner and the outer network of this space")
+        }
+        let endpoint = iso_field(c, networks, inner)?
+        let alias = iso_text(c, c.arg(2), "GATEKEEPER_ALIAS")?
+        if core.napi.js_truthy(c.env, endpoint)? && !iso_arr(c, endpoint, "Aliases")?.contains(alias) &&
+            !iso_arr(c, endpoint, "DNSNames")?.contains(alias) {
+            v.add("alias", "The gatekeeper is not reachable as '$alias' on the inner network of this space")
+        }
+        if iso_true(c, network, "Internal")? { v.add("outer_network", "The outer network of this space cannot reach outside, so the corridor would have no way out") }
+    } else {
+        if keys.len() != 1 || !keys.contains(inner) {
+            v.add("networks", "Attached to [${std.text.join(keys, ", ")}], expected only the network of this space")
+        }
+        if !iso_true(c, network, "Internal")? { v.add("network_internal", "The network of this space can reach outside") }
+        if iso_true(c, network, "EnableIPv6")? { v.add("network_ipv6", "The network of this space has IPv6") }
+        let gateway = false
+        for range in iso_values(c, iso_field(c, iso_field(c, network, "IPAM")?, "Config")?)? {
+            if core.napi.js_truthy(c.env, iso_field(c, range, "Gateway")?)? { gateway = true }
+        }
+        if gateway || iso_text(c, iso_field(c, network, "Options")?, ISO_GATEWAY)? != "isolated" {
+            v.add("network_host_isolation", "The network of this space has an address on the Docker host. Docker Engine 28 or newer is needed.")
+        }
+    }
+    let labels = c.method(c.arg(3), "parseSpaceLabels", [iso_field(c, network, "Labels")?])?
+    let role = if v.gate { "outer-network" } else { "network" }
+    if !core.napi.js_same(c.env, iso_field(c, labels, "id")?, id)? || iso_text(c, labels, "role")? != role ||
+        !core.napi.js_same(c.env, iso_field(c, labels, "owner")?, c.get(c.arg(0), "owner")?)? {
+        if v.gate { v.add("outer_network_labels", "The outer network does not carry the labels of this space") }
+        else { v.add("network_labels", "The network does not carry the labels of this space") }
+    }
+}
+
+pub fn isolated_inspect(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let v = IsoFindings { gate: core.napi.js_is_true(c.env, c.arg(1))?, checks: [], messages: [] }
+    let id = c.get(c.arg(0), "spaceId")?
+    let prefix = c.text(c.method(c.arg(3), "spaceResourcePrefix", [id])?)?
+    let inner = c.text(c.method(c.arg(3), "spaceResourceName", [id, c.string("network")?])?)?
+    let container = c.get(c.arg(0), "container")?
+    let config = iso_field(c, container, "Config")?
+    let host = iso_field(c, container, "HostConfig")?
+    let valid = iso_environment(c, mut v, config, host)?
+    iso_limits(c, mut v, config, host)?
+    iso_mounts(c, mut v, host, container, prefix)?
+    iso_domains(c, mut v, host, inner)?
+    if !valid { v.add("environment", "$ISO_START holds more than the providers' window addresses") }
+    let mem = iso_field(c, host, "Memory")?
+    if v.gate && iso_positive(c, mem)? && !core.napi.js_same(c.env, mem, c.number(268435456.0)?)? {
+        v.add("memory_limit", "The memory limit is ${iso_value(c, mem, "")?} bytes, expected 268435456")
+    }
+    let networks = iso_field(c, iso_field(c, container, "NetworkSettings")?, "Networks")?
+    iso_network(c, mut v, networks, inner, id)?
+    let output: Vec<u64> = []
+    for i in 0..v.checks.len() {
+        let entry = c.object()?
+        c.set(entry, "check", c.string(v.checks[i])?)?
+        c.set(entry, "message", c.string(v.messages[i])?)?
+        output.push(entry)
+    }
+    core.napi.js_list(c.env, output)?
+}

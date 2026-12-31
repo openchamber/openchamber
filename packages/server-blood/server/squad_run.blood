@@ -1,0 +1,355 @@
+namespace server
+
+// One pass of the Squad scheduler: web pools/runtime.ts schedule() and run() for
+// local workers. The caller holds the scheduler
+// grant, and LeadAux performs each request under its own authority. It decides
+// the permissions of a new chat (web worker-policy.ts) and may refuse any request.
+
+priv fn squad_fields(pairs: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let out = std.json.object()
+    for (key, value) in pairs { out.push(key, value) }
+    out.finish()
+}
+
+priv fn squad_ask(host: SquadHost, op: str, session: str, data: std.json.Value, ticket:std.json.Value = .Null) -> oclead.Reply
+    needs { DispatchGate, LeadAux, std.sys.Fs, std.os.Libc } {
+    if !squad_current(host) { return lead_error(403) }
+    LeadAux.request(oclead.Request { op: op.clone(), session: session.clone(), data: data.clone(), fence:field_text(ticket,"requestId") })
+}
+
+priv fn squad_task(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host>>, ticket: std.json.Value)
+    -> std.json.Value needs { ocorchestrator.Native } {
+    db.with { mut slots =>
+        if slots.is_empty() { return .Null }
+        let found = slots[0].access(.Squad, .Existing) { conn =>
+            try conn.all("""
+                SELECT t.value FROM pools p, json_each(CASE WHEN json_valid(p.body) THEN p.body END,'$.tasks') t
+                WHERE p.id=? AND p.owner=? AND t.type='object' AND t.value->>'key'=? AND t.value->'attempt'->>'fence'=?
+                """, [.Text(field_text(ticket, "runId")), .Text(host.owner.clone()), .Text(field_text(ticket, "agentKey")),
+                    .Text(field_text(ticket, "requestId"))])
+        } ?? return .Null
+        let rows = found ?? return .Null
+        if rows.len() != 1 { return .Null }
+        let .Text(raw) = rows[0][0] else { return .Null }
+        std.json.Value.parse(raw) ?? .Null
+    }
+}
+
+// The squad's decisions first, then those of this task.
+priv fn squad_authority(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host>>, ticket: std.json.Value, task: std.json.Value) -> str
+    needs { ocorchestrator.Native } {
+    let shared: str = db.with { mut slots =>
+        if slots.is_empty() { return "" }
+        let found = slots[0].access(.Squad, .Existing) { conn =>
+            try conn.all("SELECT CASE WHEN json_valid(body) THEN json_extract(body,'$.authority') END FROM pools WHERE id=? AND owner=?",
+                [.Text(field_text(ticket, "runId")), .Text(host.owner.clone())])
+        } ?? return ""
+        let rows = found ?? return ""
+        if rows.len() == 1 && rows[0][0] is .Text(text) { text.clone() } else { "" }
+    }
+    let own = field_text(task, "authority")
+    if shared.is_empty() { return own }
+    if own.is_empty() { shared } else { "$shared\n$own" }
+}
+
+priv fn squad_end(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host>>, ticket: std.json.Value, end: ocsquad.Ending) -> bool
+    needs { DispatchGate, LeadAux, std.sys.Random, std.sys.Clock, ocorchestrator.Native, ocsquad.Files, std.sys.Fs, std.os.Libc } {
+    // Grace periods are over by the time an ending is chosen.
+    let boundary = squad_fields([("session", .Str(field_text(ticket, "sessionId"))), ("fence", .Str(field_text(ticket, "requestId"))),
+        ("idle", .Bool(true)), ("jobs_clear", .Bool(queue_value(ticket,"leftRunning").len() == 0)), ("grace_elapsed", .Bool(true))])
+    let patch = squad_fields([("boundary", boundary), ("idleId", .Str(end.idle.clone())), ("failure", .Str(end.failure.clone())), ("cut", .Bool(end.cut))])
+    squad_schedule(host, db, "end", lead_merge(ticket, patch)).body == .Bool(true)
+}
+
+priv fn squad_lost(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host>>, ticket: std.json.Value, failure: str) -> bool
+    needs { DispatchGate, LeadAux, std.sys.Random, std.sys.Clock, ocorchestrator.Native, ocsquad.Files, std.sys.Fs, std.os.Libc } {
+    squad_end(host, db, ticket, ocsquad.Ending { idle: "", failure: failure.clone(), cut: true })
+}
+
+// As in web main, a start that fails becomes a question to the owner at once.
+priv fn squad_failure(reply: oclead.Reply) -> str {
+    let said = (reply.body.as_str() ?? "").trim()
+    if said.is_empty() { "The worker could not start (status ${reply.status})" } else { said }
+}
+
+priv fn squad_send(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host>>, ticket: std.json.Value, task: std.json.Value,
+    mut seen: ocsquad.Watched) -> bool
+    needs { DispatchGate, LeadAux, std.sys.Random, std.sys.Clock, ocorchestrator.Native, ocsquad.Files, std.sys.Fs, std.os.Libc } {
+    let attempt = task.get("attempt") ?? .Null
+    let id = ocsquad.assignment_id(ticket)
+    let standing = squad_fields([("authority",.Str(squad_authority(host,db,ticket,task)))])
+    if squad_ask(host,"team",field_text(ticket,"sessionId"),standing,ticket).status >= 300 {
+        // One more pass, as for a prompt that failed on the way.
+        if seen.failed { return squad_lost(host,db,ticket,TEAM_FAILED) }
+        seen.failed = true
+        return false
+    }
+    let reply = squad_ask(host, "prompt", field_text(ticket, "sessionId"), squad_fields([("id", .Str(id.clone())), ("text", .Str(field_text(attempt, "prompt")))]), ticket)
+    if reply.status < 300 { return true }
+    // After a timeout or a server error the message may still arrive a moment
+    // later. The next pass repeats the same ID, which cannot run it twice. A
+    // restarted scheduler has seen no refusal yet and repeats it once more.
+    if !seen.failed && (reply.status == 408 || reply.status == 429 || reply.status >= 500) {
+        seen.failed = true
+        return false
+    }
+    // OpenCode may have accepted the message before the answer was lost. The owner
+    // is asked only when the chat shows it did not, or a retry would run it twice.
+    let turn = squad_ask(host, "turn", field_text(ticket, "sessionId"), squad_fields([("afterIdleId", ticket.get("afterIdleId") ?? .Null)]), ticket)
+    if reply.status == 404 || turn.status == 404 { return squad_lost(host, db, ticket, "Worker session was deleted") }
+    let records = turn.body.get("records") ?? .Null
+    if turn.status != 200 || !records.is_array() || (turn.body.get("working") ?? .Null) != .Bool(false) { return false }
+    for i in 0..records.len() { if field_text(records.at(i) ?? .Null, "id") == id { return true } }
+    squad_lost(host, db, ticket, squad_failure(reply))
+}
+
+priv fn squad_begin(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host>>, ticket: std.json.Value, task: std.json.Value,
+    mut seen: ocsquad.Watched) -> bool
+    needs { DispatchGate, LeadAux, std.sys.Random, std.sys.Clock, ocorchestrator.Native, ocsquad.Files, std.sys.Fs, std.os.Libc } {
+    // Nothing was sent, so a continued chat still ends where this attempt found it.
+    if queue_value(ticket,"placed").is_object() || field_text(ticket,"node") != "" {
+        return squad_remote_begin(host,db,ticket,task)
+    }
+    if (ticket.get("stopping") ?? .Null) == .Bool(true) {
+        return squad_end(host, db, ticket, ocsquad.Ending { idle: field_text(ticket, "afterIdleId"), failure: "Stopped before dispatch", cut: true })
+    }
+    let refusal = ocsquad.role_refusal(queue_value(queue_value(task,"attempt"),"profile"))
+    if refusal != "" { return squad_lost(host,db,ticket,refusal) }
+    let session = field_text(ticket, "sessionId")
+    let run = field_text(ticket, "runId")
+    let fence = field_text(ticket, "requestId")
+    if session.is_empty() {
+        let attempt = task.get("attempt") ?? .Null
+        let named = field_text(task, "title")
+        if named.is_empty() { named = field_text(attempt, "worker") }
+        if named.is_empty() { named = field_text(task, "key") }
+        let link = squad_fields([("kind", .Str("workflow-agent")), ("parentID", .Str(host.owner.clone())), ("poolId", .Str(run.clone())), ("poolFence", .Str(fence.clone()))])
+        session = field_text(ticket, "createId")
+        let reply = squad_ask(host, "start", host.owner, squad_fields([("id", .Str(session.clone())), ("title", .Str("Squad: $named")),
+            ("agent", .Str("build")), ("model", .Str(field_text(attempt.get("profile") ?? .Null, "model"))),
+            ("directory", .Str(host.config.root.clone())), ("readOnly", ticket.get("readOnly") ?? .Bool(false)),
+            ("metadata", squad_fields([("openchamber", link)]))]))
+        if reply.status >= 300 { return squad_lost(host, db, ticket, squad_failure(reply)) }
+        if field_text(reply.body, "id") != session { return squad_lost(host, db, ticket, "Worker session differs from the admission receipt") }
+    } else {
+        // Continues a chat of this Squad: the host moves its claim to this attempt.
+        let reply = squad_ask(host, "follow", session, squad_fields([("poolId", .Str(run.clone())), ("poolFence", .Str(fence.clone()))]))
+        if reply.status == 409 { return squad_lost(host, db, ticket, "The worker no longer belongs to this squad") }
+        if reply.status == 404 { return squad_lost(host, db, ticket, "Worker session was deleted") }
+        if reply.status >= 300 { return squad_lost(host, db, ticket, squad_failure(reply)) }
+    }
+    let chat = lead_merge(ticket, squad_fields([("session", .Str(session.clone())), ("sessionId", .Str(session.clone()))]))
+    for action in ["session", "admitted"] {
+        if squad_schedule(host, db, action, chat).body != .Bool(true) { return false }
+    }
+    squad_send(host, db, chat, task, mut seen)
+}
+
+priv fn squad_output(shell: std.json.Value, jobs: std.json.Value, session: str) -> std.json.Value needs { std.os.Libc } {
+    let id = field_text(shell,"id")
+    let path = field_text(shell,"file")
+    if id == "" || !path.starts_with("/") || path.contains("\0") { return .Null }
+    for i in 0..jobs.len() {
+        let job = jobs.at(i) ?? continue
+        if field_text(job,"kind") != "shell" || field_text(job,"id") != id || field_text(job,"sessionID") != session { continue }
+        let st = std.os.lstat(path) ?? return .Null
+        let info = std.sys.stat_meta(st)
+        if info.kind != .File || info.len == 0 { return .Null }
+        let time = std.sys.stat_mtime(st)
+        if time.sec < 0 { return .Null }
+        let ms = time.sec*1000 + time.nsec/1000000
+        return squad_fields([("jobId",.Str(id.clone())),("at",std.json.Value.parse("$ms") ?? .Null)])
+    }
+    .Null
+}
+
+priv fn squad_observe(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host>>, ticket: std.json.Value,
+    a: std.json.Value, turn: std.json.Value, mut seen: ocsquad.Watched) -> bool
+    needs { DispatchGate, LeadAux, std.sys.Random, std.sys.Clock, ocorchestrator.Native, ocsquad.Files, std.sys.Fs, std.os.Libc } {
+    let session = field_text(ticket,"sessionId")
+    let now = machine_time()
+    let working = queue_flag(turn,"working")
+    // Core can stream a single part for longer than the timeout and stores it
+    // at its end. Read both the record and the live events.
+    if working {
+        let head = queue_value(turn,"records").at(0) ?? .Null
+        let digest = ocdispatch.output_key(head)
+        if seen.key != digest {
+            if !digest.is_empty() { seen.at = now }
+            seen.key = digest.clone()
+        }
+        seen.at = std.num.max(seen.at,std.num.min(host.heard.get(session) ?? 0,now))
+    }
+    if queue_flag(ticket,"stopping") || !queue_value(a,"report").is_null() { return false }
+    let jobs = queue_value(turn,"jobs")
+    if jobs.is_array() && (working || queue_value(turn,"working") == .Bool(false)) {
+        let job = !working && ocsquad.job_running(ticket,jobs)
+        if queue_value(a,"idleSince").is_null() != working || queue_flag(a,"jobRunning") != job {
+            let activity = if working { "active" } else if job { "job" } else { "idle" }
+            let updates = queue_value(a,"updates").len()
+            let observation = squad_fields([("activity",.Str(activity)),("updates",std.json.Value.parse("$updates") ?? .Null)])
+            let _ = squad_schedule(host,db,"observe",lead_merge(ticket,observation))
+        }
+    }
+    let waiting = !queue_value(a,"waitSince").is_null() && jobs.len() > 0
+    let probe = ocsquad.provider_probe(a,turn,seen.at,now)
+    if !waiting && probe.is_null() { return false }
+    let reply = squad_ask(host,"shells",session,.Null,ticket)
+    if reply.status != 200 { return false }
+    let shells = if reply.body.is_array() { reply.body.clone() } else { queue_value(reply.body,"data") }
+    if !shells.is_array() { return false }
+    for i in 0..shells.len() {
+        let shell = shells.at(i) ?? return false
+        if waiting {
+            let output = squad_output(shell,jobs,session)
+            if !output.is_null() && (queue_value(output,"at").as_u64() ?? 0) > (queue_value(a,"lastOutputAt").as_u64() ?? 0) {
+                let _ = squad_schedule(host,db,"observe",lead_merge(ticket,output))
+            }
+        } else if field_text(shell,"status") == "running" && field_text(queue_value(shell,"metadata"),"sessionID") == session {
+            seen.at = now
+            return false
+        }
+    }
+    if probe.is_null() { return false }
+    let observation = squad_fields([("providerStall",probe),("progressAt",queue_value(a,"progressAt"))])
+    if squad_schedule(host,db,"observe",lead_merge(ticket,observation)).body != .Bool(true) { return false }
+    return squad_ask(host,"stop",session,.Null,ticket).status < 300
+}
+
+priv fn squad_attend(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host>>, ticket: std.json.Value, task: std.json.Value,
+    mut seen: ocsquad.Watched) -> bool
+    needs { DispatchGate, LeadAux, std.sys.Random, std.sys.Clock, ocorchestrator.Native, ocsquad.Files, std.sys.Fs, std.os.Libc } {
+    let session = field_text(ticket, "sessionId")
+    if queue_value(ticket,"placed").is_object() { return squad_remote_attend(host,db,ticket,task,mut seen) }
+    if (ticket.get("stopping") ?? .Null) == .Bool(true) { let _ = squad_ask(host, "stop", session, .Null, ticket) }
+    let turn = squad_ask(host, "turn", session, squad_fields([("afterIdleId", ticket.get("afterIdleId") ?? .Null)]), ticket)
+    if turn.status == 404 { return squad_lost(host, db, ticket, "Worker session was deleted") }
+    if turn.status != 200 { return false }
+    ocsquad.observe(mut seen, turn.body, machine_time())
+    let a = queue_value(task,"attempt")
+    let reported = queue_value(a,"report").is_object()
+    if squad_observe(host,db,ticket,a,turn.body,mut seen) || queue_flag(turn.body,"working") { return true }
+    match ocsquad.watch(ticket, turn.body, reported, mut seen, machine_time()) {
+        .Wait => true,
+        .Send => {
+            let sent = squad_send(host, db, ticket, task, mut seen)
+            seen.sent = sent
+            sent
+        }
+        .Halt => squad_ask(host, "stop", session, .Null, ticket).status < 300,
+        .Wake(message) => {
+            let body = squad_fields([("id", .Str(message.id.clone())), ("text", .Str(message.text.clone())), ("description", .Str("OpenCode restarted")),
+                ("metadata", squad_fields([("source", .Str("openchamber-pool"))])), ("delivery", .Str("steer")), ("resume", .Bool(true))])
+            let reply = squad_ask(host, "synthetic", session, body, ticket)
+            if reply.status != 409 && reply.status >= 300 { return false }
+            ocsquad.woken(mut seen, message.id)
+            true
+        }
+        .End(end) => {
+            // The session read before the idle record can miss the final step.
+            let spent = squad_ask(host,"spend",session,.Null,ticket)
+            let total = if spent.status == 200 { spent.body.clone() } else { std.json.Value.Null }
+            let extra = squad_fields([("spend",total)])
+            if reported && !queue_flag(ticket,"stopping") {
+                let jobs = queue_value(turn.body,"jobs")
+                let live: Vec<std.json.Value> = []
+                for i in 0..jobs.len() {
+                    let job = jobs.at(i) ?? continue
+                    if queue_flag(job,"lost") { continue }
+                    let name = field_text(job,"command")
+                    if name.is_empty() { name = field_text(job,"kind") }
+                    live.push(.Str("Left running: $name (${field_text(job,"id")})"))
+                }
+                if !live.is_empty() { extra = lead_merge(extra,squad_fields([("leftRunning",queue_list(live))])) }
+            }
+            if !reported && (!queue_flag(a,"reportRequired") || field_text(ticket,"agentKey") == "coordinator") {
+                let answer = ocsquad.legacy_answer(turn.body,field_text(ticket,"afterIdleId"))
+                extra = lead_merge(extra,squad_fields([("answer",.Str(answer))]))
+            }
+            squad_end(host,db,lead_merge(ticket,extra),end)
+        },
+    }
+}
+
+// Called through squad_tick, which tells the host when to come back.
+// Attempts come first: a refused note must not hold up the end of a turn.
+priv fn squad_pass(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host>>, mut watched: Vec<ocsquad.Watched>) -> ocsquad.Response
+    needs { DispatchGate, LeadAux, std.sys.Random, std.sys.Clock, ocorchestrator.Native, ocsquad.Files, std.sys.Fs, std.os.Libc } {
+    let .Some(scope) = squad_scope(host, true) else { return squad_error(503, "Squad unavailable") }
+    if !squad_current(host) { return squad_error(403, "Scheduler not authorized") }
+    let found = squad_apply(host, db, scope, "reconnect", std.json.object().finish())
+    if found.status != 200 || !squad_changes(host, found) { return squad_error(503, "Squad unavailable") }
+    let tickets = found.body.get("tickets") ?? .Null
+    let kept: Vec<ocsquad.Watched> = []
+    let placed: Vec<str> = []
+    let again = false
+    for i in 0..tickets.len() {
+        let ticket = tickets.at(i) ?? .Null
+        let fence = field_text(ticket, "requestId")
+        let seen = ocsquad.Watched { fence: fence.clone() }
+        let known = false
+        for old in watched { if old.fence == fence { seen = old.clone(); known = true } }
+        // Claimed by a step that then failed, so its Squad did start a task.
+        if !known && !watched.is_empty() { placed.push(field_text(ticket, "runId")) }
+        let task = squad_task(host, db, ticket)
+        let settled = if task.is_null() { false }
+            else if (ticket.get("admitted") ?? .Null) == .Bool(true) { squad_attend(host, db, ticket, task, mut seen) }
+            else { squad_begin(host, db, ticket, task, mut seen) }
+        if !settled { again = true }
+        kept.push(move seen)
+    }
+    let refused = false
+    let broken = false
+    // Bound a pass across squads. Each squad enforces its own member limits.
+    let collect = std.json.Value.Null
+    for _ in 0..64 {
+        let next = squad_schedule(host, db, "next", squad_fields([("collect",.Bool(true))]))
+        if next.status == 200 && !queue_value(next.body,"collectAt").is_null() {
+            collect = queue_value(next.body,"collectAt")
+            break
+        }
+        // After a failed step the time keeps running, but it may have started a
+        // task. The next pass finds that attempt before anyone is told.
+        refused = next.status != 200
+        broken = refused && next.status != 403
+        if next.status != 200 { again = true }
+        if next.status != 200 || next.body.is_null() { break }
+        placed.push(field_text(next.body, "runId"))
+        let task = squad_task(host, db, next.body)
+        let seen = ocsquad.Watched { fence: field_text(next.body, "requestId") }
+        if task.is_null() || !squad_begin(host, db, next.body, task, mut seen) { again = true }
+        kept.push(move seen)
+    }
+    // Notes to the owner and messages to workers. Reads the tickets anew.
+    // An entry without a fence remembers since when one Squad has had ready tasks
+    // and started none of them.
+    let queues: Vec<ocsquad.Watched> = []
+    let waiting: Vec<str> = []
+    let due: Vec<str> = []
+    if refused {
+        let ready = found.body.get("ready") ?? .Null
+        for i in 0..ready.len() {
+            let run = (ready.at(i) ?? .Null).as_str() ?? continue
+            if placed.contains(run) { continue }
+            let queue = ocsquad.Watched { fence: "", key: run.clone(), since: machine_time() }
+            for old in watched { if old.fence.is_empty() && old.key == run { queue = old.clone() } }
+            if !broken && !queue.sent && ocsquad.quiet(queue.since, machine_time()) { due.push(run.clone()) }
+            waiting.push(run.clone())
+            queues.push(move queue)
+        }
+    }
+    let seen: Vec<std.json.Value> = []
+    for one in kept { seen.push(squad_fields([("fence", .Str(one.fence.clone())), ("at", std.json.Value.parse("${one.at}") ?? .Null)])) }
+    let request = squad_fields([("seen", std.json.Value.parse(std.json.encode(seen)) ?? .Null),
+        ("waiting", std.json.Value.parse(std.json.encode(waiting)) ?? .Null), ("unplaced", std.json.Value.parse(std.json.encode(due)) ?? .Null)])
+    let sent = squad_schedule(host, db, "reconnect", request)
+    for queue in queues {
+        let one = queue.clone()
+        if sent.status == 200 && due.contains(one.key) { one.sent = true }
+        kept.push(move one)
+    }
+    watched = move kept
+    let running = if sent.status == 200 { sent.body.len() } else { tickets.len() }
+    if sent.status != 200 { again = true }
+    ocsquad.Response { status: 200, body: squad_fields([("again", .Bool(again)), ("running", std.json.Value.parse("$running") ?? .Null), ("collectAt",collect)]), changes: [] }
+}

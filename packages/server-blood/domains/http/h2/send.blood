@@ -1,0 +1,1221 @@
+/// Outgoing HTTP/2 framing and stream scheduling.
+namespace http
+
+priv fn h2_emit(mut c: H2Conn, id: u32, fields: Vec<H2Field>, end: bool, mut out: std.bytes.Bytes) {
+    let hdr_at = out.len()
+    out.resize(hdr_at + 9, 0)
+    let reset_table: bool = !c.grpc_hpack_primed && (!c.sent_headers || c.peer_table_pending_reset)
+    hpack_encode(fields, reset_table, mut out)
+    c.sent_headers = true
+    if reset_table { c.peer_table_pending_reset = false }
+    h2_hpack_touch(mut c)
+    let total = out.len() - hdr_at - 9
+    if total <= H2_FRAME_CAP {
+        let flags = H2Flags.none()
+        if end { flags = flags.with_end_stream() }
+        flags = flags.with_end_headers()
+        h2_prefix_at(mut out, hdr_at, .Headers, flags, id, total)
+        return
+    }
+    let block = std.bytes.Bytes.with_capacity(total)
+    defer block.zeroize()
+    block.push_bytes(out.view_range(hdr_at + 9, out.len()))
+    out.truncate(hdr_at)
+    let at: u64 = 0
+    loop {
+        let n = std.num.min<u64>(H2_FRAME_CAP, block.len() - at)
+        let kind: H2FrameKind = if at == 0 { .Headers } else { .Continuation }
+        let flags = H2Flags.none()
+        if end && at == 0 { flags = flags.with_end_stream() }
+        if at + n == block.len() { flags = flags.with_end_headers() }
+        h2_prefix(mut out, kind, flags, id, n)
+        out.push_bytes(block.view_range(at, at + n))
+        at += n
+        if at == block.len() { break }
+    }
+}
+
+/// Retain just the pending body and trailers after encoding the head.
+priv fn h2_enqueue(mut c: H2Conn, slot: u64, move message: H2Message, mut out: std.bytes.Bytes) {
+    let H2Message { headers, body, trailers } = move message
+    let id = c.streams[slot].id
+    let end = body.len() == 0 && trailers.len() == 0
+    h2_emit(mut c, id, headers, end, mut out)
+    h2_zeroize_fields(mut headers)
+    if body.len() == 0 {
+        // A trailing field block is not subject to flow control.
+        if !end {
+            h2_emit(mut c, id, trailers, true, mut out)
+            h2_zeroize_fields(mut trailers)
+        }
+        std.crypto.Wipe.wipe_in_place(mut body)
+        c.streams[slot].outgoing = .Complete
+        h2_retire(mut c, slot)
+    } else {
+        let body_len = body.len()
+        h2_set_pending(mut c.streams[slot], H2Message { body, trailers })
+        c.queued_send_total += body_len
+        c.streams[slot].outgoing = .Sending
+        h2_flush_slot(mut c, slot, mut out)
+    }
+}
+
+priv fn h2_take_fields(mut fields: Vec<H2Field>) -> Vec<H2Field> {
+    let taken = move fields
+    fields = []
+    taken
+}
+
+/// Unsent payload bytes currently buffered on `s`.
+@inline(always)
+priv fn h2_unsent(s: H2Stream) -> u64 {
+    if s.sent < s.pending.body.len() { s.pending.body.len() - s.sent } else { 0 }
+}
+
+/// Replace `s.pending` and reset `s.sent` together so `sent <= pending.body.len()`.
+priv fn h2_set_pending(mut s: H2Stream, move message: H2Message) {
+    h2_zeroize_message(mut s.pending)
+    s.pending = move message
+    s.sent = 0
+}
+
+/// Wipe and clear `s.pending.body` (preserving owned capacity for reuse, no-op at `cap == 0`)
+/// and reset `s.sent` together without dropping queued trailers.
+priv fn h2_clear_pending_body(mut s: H2Stream) {
+    std.crypto.Wipe.wipe_in_place(mut s.pending.body)
+    s.sent = 0
+}
+
+/// Move `s.pending` out (replacing it with an empty message) and reset `s.sent`.
+priv fn h2_take_pending(mut s: H2Stream) -> H2Message {
+    s.sent = 0
+    h2_take(mut s.pending)
+}
+
+priv fn h2_compact_pending(mut s: H2Stream) -> u64 {
+    if s.sent == 0 { return 0 }
+    let cur = s.pending.body.len()
+    if h2_unsent(s) == 0 {
+        h2_clear_pending_body(mut s)
+        return cur
+    }
+    // Require both the 64 KiB floor and s.sent >= rem so draining a large queued
+    // streaming body through small flow-control updates stays amortized O(N).
+    let rem = cur - s.sent
+    if s.sent >= 65_536 && s.sent >= rem {
+        let dropped = s.sent
+        let next: Vec<u8> = Vec.with_capacity(rem)
+        next.push_bytes(s.pending.body.view_of()[dropped..cur])
+        let old: Vec<u8> = std.mem.replace(mut s.pending.body, move next)
+        std.crypto.Wipe.wipe_in_place(mut old)
+        s.sent = 0
+        return dropped
+    }
+    0
+}
+
+priv fn h2_send_frame(mut s: H2Stream, mut window: i64, mut out: std.bytes.Bytes) -> u64 {
+    let rem = h2_unsent(s)
+    if rem == 0 || window <= 0 || s.send_window <= 0 { return 0 }
+    let credit = std.num.min<i64>(window, s.send_window).to_u64()
+    let avail = std.num.min<u64>(credit, rem)
+    let n = std.num.min<u64>(avail, H2_FRAME_CAP)
+    let last = n == rem
+    let ending = if s.outgoing is .Streaming { s.out_end is .DataEnd } else { s.pending.trailers.len() == 0 }
+    let end = last && ending
+    let flags = H2Flags.none()
+    if end { flags = flags.with_end_stream() }
+    h2_prefix(mut out, .Data, flags, s.id, n)
+    out.push_bytes(s.pending.body.view_of()[s.sent..s.sent + n])
+    window -= n.to_i64()
+    s.send_window -= n.to_i64()
+    s.sent += n
+    n
+}
+
+/// Complete a streaming stream whose outgoing `END_STREAM` was just emitted. Retires cleanly
+/// when the peer already finished sending. When a streaming server finishes a final response to
+/// an open `expect: 100-continue` request with no received content and no `100 Continue`,
+/// consume the reset-budget slot reserved when `END_STREAM` was committed, append
+/// `RST_STREAM(NO_ERROR)`, and drop the stream (RFC 9110 §10.1.1, RFC 9113 §8.1).
+priv fn h2_finish_stream_outgoing(mut c: H2Conn, slot: u64, mut out: std.bytes.Bytes) {
+    if c.streams[slot].incoming is .Complete {
+        h2_retire(mut c, slot)
+        return
+    }
+    if c.role is .Server && c.cfg.mode is .Streaming && h2_continue_unstarted(c, slot) {
+        // Move the pre-emit reservation into spent resets so h2_drop keeps it charged.
+        h2_consume_refusal_reset(mut c, slot)
+        let id = c.streams[slot].id
+        c.reset(id, .NoError, mut out)
+    } else {
+        h2_refund_refusal_reset(mut c, slot)
+    }
+}
+
+/// Emit at most one DATA frame from stream slot `i`, returning `true` only when it sent a frame
+/// and still has both unsent bytes and positive stream send-window credit for a later round.
+priv fn h2_flush_one(mut c: H2Conn, i: u64, mut out: std.bytes.Bytes) -> bool {
+    if !(c.streams[i].outgoing is .Sending | .Streaming) { return false }
+    if h2_unsent(c.streams[i]) == 0 { return false }
+    let n = h2_send_frame(mut c.streams[i], mut c.send_window, mut out)
+    if n == 0 { return false }
+    // DATA on the wire is progress even when the frame that released it carried no event.
+    c.idle_frames = 0
+    if h2_unsent(c.streams[i]) > 0 {
+        let dropped = h2_compact_pending(mut c.streams[i])
+        if dropped > 0 && c.queued_send_total >= dropped { c.queued_send_total -= dropped }
+        return c.streams[i].send_window > 0
+    }
+    if c.streams[i].outgoing is .Streaming {
+        let id = c.streams[i].id
+        if c.streams[i].out_end is .Open {
+            let cleared = c.streams[i].pending.body.len()
+            if cleared > 0 && c.queued_send_total >= cleared { c.queued_send_total -= cleared }
+            h2_clear_pending_body(mut c.streams[i])
+            return false
+        }
+        if c.streams[i].out_end is .Trailers {
+            let trailers = h2_take_fields(mut c.streams[i].pending.trailers)
+            defer h2_zeroize_fields(mut trailers)
+            h2_emit(mut c, id, trailers, true, mut out)
+        }
+        let cleared = c.streams[i].pending.body.len()
+        if cleared > 0 && c.queued_send_total >= cleared { c.queued_send_total -= cleared }
+        h2_clear_pending_body(mut c.streams[i])
+        c.streams[i].out_end = .Done
+        c.streams[i].outgoing = .Complete
+        h2_finish_stream_outgoing(mut c, i, mut out)
+        return false
+    }
+    let pending = h2_take_pending(mut c.streams[i])
+    defer h2_zeroize_message(mut pending)
+    let cleared = pending.body.len()
+    if cleared > 0 && c.queued_send_total >= cleared { c.queued_send_total -= cleared }
+    let id = c.streams[i].id
+    if pending.trailers.len() > 0 { h2_emit(mut c, id, pending.trailers, true, mut out) }
+    c.streams[i].outgoing = .Complete
+    if c.streams[i].incoming is .Complete {
+        h2_credit(mut c)
+        h2_drop(mut c, i)
+    }
+    false
+}
+
+/// Share connection credit round-robin even when each WINDOW_UPDATE only releases one frame.
+/// Scans each active stream once in pass 1 and collects only streams that remain sendable into a
+/// bounded in-place ring for subsequent rounds, avoiding `O(N * F)` rescanning of blocked streams
+/// (and allocating nothing when no stream needs more than one frame).
+/// A SETTINGS reduction can leave stream credit negative until an update.
+/// Flush only stream `slot` when no connection-wide refund is pending; otherwise run a full
+/// round-robin `h2_flush`. Avoids `O(N)` active-stream scans when enqueueing on one stream.
+@inline
+priv fn h2_flush_slot(mut c: H2Conn, slot: u64, mut out: std.bytes.Bytes) {
+    if c.send_window <= 0 { return }
+    if c.pending_flush {
+        h2_flush(mut c, mut out)
+        return
+    }
+    while c.send_window > 0 {
+        let before = c.active()
+        let out_before = out.len()
+        let more = h2_flush_one(mut c, slot, mut out)
+        if c.active() < before {
+            c.send_cursor = slot
+            break
+        }
+        if out.len() > out_before { c.send_cursor = slot + 1 }
+        if !more { break }
+    }
+}
+
+priv fn h2_flush(mut c: H2Conn, mut out: std.bytes.Bytes) {
+    let rem: u64 = c.active()
+    if rem == 0 {
+        c.pending_flush = false
+        return
+    }
+    if c.send_window <= 0 { return }
+    c.pending_flush = false
+    if c.send_cursor >= rem { c.send_cursor = 0 }
+    let wrapped: bool = false
+    let ready: Vec<u32> = []
+    while c.send_window > 0 && rem > 0 {
+        let i = c.send_cursor
+        let id = c.streams[i].id
+        let before = c.active()
+        if h2_flush_one(mut c, i, mut out) { ready.push(id) }
+        if c.active() < before {
+            // h2_drop swap-removes `before - 1` into `i`. Before wrapping, `before - 1` is still
+            // unvisited; after wrapping, unvisited slots are `[i .. i + rem)`, so `before - 1`
+            // was already visited iff `before - 1 >= i + rem`.
+            if !wrapped {
+                if i == before - 1 { c.send_cursor = 0; wrapped = true }
+            } else if before - 1 >= i + rem {
+                c.send_cursor = i + 1
+            }
+        } else if !wrapped && i + 1 == before {
+            c.send_cursor = 0
+            wrapped = true
+        } else {
+            c.send_cursor = i + 1
+        }
+        rem -= 1
+    }
+    let rcap: u64 = ready.len()
+    let rcount: u64 = rcap
+    let rhead: u64 = 0
+    let rtail: u64 = 0
+    while c.send_window > 0 && rcount > 0 {
+        let id = ready[rhead]
+        rhead = if rhead + 1 == rcap { 0 } else { rhead + 1 }
+        rcount -= 1
+        let .Some(i) = h2_find_mut(mut c, id) else { continue }
+        let before = c.active()
+        if h2_flush_one(mut c, i, mut out) {
+            ready[rtail] = id
+            rtail = if rtail + 1 == rcap { 0 } else { rtail + 1 }
+            rcount += 1
+        }
+        c.send_cursor = if c.active() < before { i } else { i + 1 }
+    }
+}
+
+priv fn h2_validate_send(c: H2Conn, id: u32, message: H2Message, section: H2Section) -> H2Meta fails { H2Error } {
+    let meta = h2_meta(id, message.headers, section, c.peer_list, h2_send_field_cap(c))?
+    if meta.connect || (meta.status == 204 && meta.length is .Some { .. })
+        || (meta.status == 205 && meta.length is .Some(n) && n != 0) { fail h2_error(id, .Protocol) }
+    if section is .Request && meta.trace {
+        h2_check_trace_request(id, message.headers, meta)?
+        if message.body.len() > 0u64 || message.trailers.len() > 0u64 { fail h2_error(id, .Protocol) }
+    }
+    h2_check_length(id, meta, message.body.len(), true)?
+    if message.trailers.len() != 0 {
+        if meta.no_content { fail h2_error(id, .Protocol) }
+        let _ = h2_meta(id, message.trailers, .Trailers, c.peer_list, h2_send_field_cap(c))?
+    }
+    let incoming: bool = section is H2Section.Request
+    let body_cap: u64 = if !incoming && c.cfg.max_send_body > 0 { c.cfg.max_send_body } else { c.cfg.max_body }
+    let buffered_cap: u64 = if !incoming && c.cfg.max_send_buffered > 0 { c.cfg.max_send_buffered } else { c.cfg.max_buffered }
+    let queued = message.body.len()
+    if queued > body_cap { fail h2_error(id, .EnhanceYourCalm) }
+    if c.queued_send_total > buffered_cap || queued > buffered_cap - c.queued_send_total {
+        for s in c.streams { queued += h2_unsent(s) }
+        if queued > buffered_cap { fail h2_error(id, .EnhanceYourCalm) }
+    }
+    meta
+}
+
+/// Open a client-initiated stream. The request may be queued behind either
+/// flow-control window; `receive` resumes it as the peer returns credit.
+pub fn H2Conn.request(mut c: H2Conn, move message: H2Message, mut out: std.bytes.Bytes) -> u32 fails { H2Error } {
+    errdefer h2_zeroize_message(mut message)
+    if !(c.cfg.mode is .Buffered) { fail h2_error(0, .Protocol) }
+    if !(c.role is .Client) || c.draining() || c.last_request == 0x7fff_ffff
+        || c.active() >= c.cfg.max_streams.to_u64() || c.active() >= c.peer_max.to_u64() {
+        fail h2_error(0, .RefusedStream)
+    }
+    let id: u32 = if c.last_request == 0 { 1 } else { c.last_request + 2 }
+    let meta = h2_validate_send(c, id, message, .Request)?
+    let authority = for f in message.headers { if f.named(":authority") { break true } } else { false }
+    if !authority { fail h2_error(id, .Protocol) }
+    c.last_request = id
+    let window = c.peer_window
+    let slot = h2_stream_push(mut c, H2Stream { id, send_window: window, recv_window: h2_stream_limit(c.cfg), meta })
+    h2_enqueue(mut c, slot, move message, mut out)
+    id
+}
+
+/// Send a final response or a 1xx interim block to a completed request.
+/// A HEAD response retains representation length but never sends DATA.
+pub fn H2Conn.respond(mut c: H2Conn, id: u32, move message: H2Message, mut out: std.bytes.Bytes) fails { H2Error } {
+    errdefer h2_zeroize_message(mut message)
+    if !(c.cfg.mode is .Buffered) { fail h2_error(id, .Protocol) }
+    let .Some(slot) = h2_find(c, id) else { fail h2_error(id, .StreamClosed) }
+    if !(c.role is .Server) || c.phase is .Failed || !(c.streams[slot].outgoing is .AwaitReply)
+        || !(c.streams[slot].incoming is .Complete) { fail h2_error(id, .Protocol) }
+    let head_only = c.streams[slot].meta.head_only
+    if head_only { std.crypto.Wipe.wipe_in_place(mut message.body) }
+    let meta = h2_validate_send(c, id, message, .Response(head_only))?
+    if meta.status < 200 {
+        h2_emit(mut c, id, message.headers, false, mut out)
+        h2_zeroize_message(mut message)
+    } else { h2_enqueue(mut c, slot, move message, mut out) }
+}
+
+@inline(always)
+priv fn h2_send_field_cap(c: H2Conn) -> u64 {
+    if c.cfg.max_send_header_fields > 0 { c.cfg.max_send_header_fields } else { c.cfg.max_header_fields }
+}
+
+@inline(always)
+priv fn h2_send_caps(c: H2Conn) -> (u64, u64) {
+    let body_cap: u64 = if c.cfg.max_send_body > 0 { c.cfg.max_send_body } else { c.cfg.max_body }
+    let buffered_cap: u64 = if c.cfg.max_send_buffered > 0 { c.cfg.max_send_buffered } else { c.cfg.max_buffered }
+    (body_cap, buffered_cap)
+}
+
+/// Open a client stream in `H2Mode.Streaming` and emit its HEADERS immediately. `end_stream`
+/// sends a bodyless request (HEADERS END_STREAM); otherwise send_data/send_trailers follow.
+pub fn H2Conn.open_stream(mut c: H2Conn, move headers: Vec<H2Field>, end_stream: bool, mut out: std.bytes.Bytes) -> u32 fails { H2Error } {
+    defer h2_zeroize_fields(mut headers)
+    if !(c.cfg.mode is .Streaming) { fail h2_error(0, .Protocol) }
+    if !(c.role is .Client) || c.draining() || c.last_request == 0x7fff_ffff
+        || c.active() >= c.cfg.max_streams.to_u64() || c.active() >= c.peer_max.to_u64() {
+        fail h2_error(0, .RefusedStream)
+    }
+    let id: u32 = if c.last_request == 0 { 1 } else { c.last_request + 2 }
+    let meta = h2_meta(id, headers, .Request, c.peer_list, h2_send_field_cap(c))?
+    if meta.connect { fail h2_error(id, .Protocol) }
+    if meta.trace { h2_check_trace_request(id, headers, meta)? }
+    let authority = for f in headers { if f.named(":authority") { break true } } else { false }
+    if !authority { fail h2_error(id, .Protocol) }
+    if end_stream { h2_check_length(id, meta, 0, true)? }
+    let out_length = meta.length
+    // RFC 9110 §9.3.8: TRACE carries no content; reuse out_no_content to reject non-empty DATA,
+    // trailers, and direct gRPC frames on outbound client streams (while allowing empty END_STREAM).
+    let out_no_content: bool = meta.trace
+    let outgoing: H2Send = if end_stream { .Complete } else { .Streaming }
+    let out_end: H2StreamEnd = if end_stream { .Done } else { .Open }
+    c.last_request = id
+    let window = c.peer_window
+    let _ = h2_stream_push(mut c, H2Stream {
+        id, send_window: window, recv_window: h2_stream_limit(c.cfg),
+        outgoing, meta, out_length, out_end, out_no_content,
+    })
+    h2_emit(mut c, id, headers, end_stream, mut out)
+    id
+}
+
+/// Send a server's initial response HEADERS in `H2Mode.Streaming`, before or after the request
+/// ends. `end_stream` emits a single Trailers-Only/empty HEADERS block. A 1xx block keeps the
+/// response open and does not consume the final response slot. A raw `100 Continue` follows the
+/// same pending-expectation rules as `send_continue` and cannot be duplicated. Finishing a final
+/// response to an open `expect: 100-continue` request whose body has not started without sending
+/// `100 Continue` appends `RST_STREAM(NO_ERROR)` after `END_STREAM` and retires the stream
+/// (RFC 9113 §8.1). The refusal spends `max_resets`; exhaustion queues `GOAWAY`, aborts the
+/// connection, and fails with `H2Error { stream: 0, code: .EnhanceYourCalm }`.
+pub fn H2Conn.send_headers(mut c: H2Conn, id: u32, move headers: Vec<H2Field>, end_stream: bool, mut out: std.bytes.Bytes) fails { H2Error } {
+    defer h2_zeroize_fields(mut headers)
+    if !(c.cfg.mode is .Streaming) { fail h2_error(id, .Protocol) }
+    let .Some(slot) = h2_find(c, id) else { fail h2_error(id, .StreamClosed) }
+    if !(c.role is .Server) || c.phase is .Failed || !(c.streams[slot].outgoing is .AwaitReply) {
+        fail h2_error(id, .Protocol)
+    }
+    let head_only = c.streams[slot].meta.head_only
+    let meta = h2_meta(id, headers, .Response(head_only), c.peer_list, h2_send_field_cap(c))?
+    if meta.status < 200 {
+        if end_stream { fail h2_error(id, .Protocol) }
+        if meta.status == 100 && !h2_begin_continue(mut c, slot) {
+            fail h2_error(id, .Protocol)
+        }
+        h2_emit(mut c, id, headers, false, mut out)
+        return
+    }
+    if meta.length is .Some(n) {
+        if end_stream && !meta.no_content && n != 0 { fail h2_error(id, .Protocol) }
+    }
+    if end_stream { h2_reserve_refusal_reset(mut c, slot, mut out)? }
+    c.streams[slot].out_no_content = meta.no_content
+    c.streams[slot].out_length = if meta.no_content { .None } else { meta.length }
+    c.streams[slot].out_end = if end_stream { .Done } else { .Open }
+    c.streams[slot].outgoing = if end_stream { .Complete } else { .Streaming }
+    h2_emit(mut c, id, headers, end_stream, mut out)
+    if end_stream { h2_finish_stream_outgoing(mut c, slot, mut out) }
+}
+
+/// Send a `100 Continue` interim response on `id` in `H2Mode.Streaming` after accepting a
+/// request that carried `expect: 100-continue`. Fails with `H2Code.StreamClosed` if `id` is
+/// absent, `H2Code.EnhanceYourCalm` if the peer's header-list limit cannot fit the field, or
+/// `H2Code.Protocol` if the connection is not a live streaming server, the stream did not
+/// request `100-continue`, the request already ended or received request content bytes
+/// (empty or padding-only nonterminal `DATA` keeps it pending), `100 Continue` was already sent,
+/// or final response headers were already sent (or begun with [[H2Conn.begin_grpc_ok_into]]).
+pub fn H2Conn.send_continue(mut c: H2Conn, id: u32, mut out: std.bytes.Bytes) fails { H2Error } {
+    let headers: Vec<H2Field> = [H2Field.new(":status", "100")]
+    c.send_headers(id, move headers, false, mut out)?
+}
+
+/// Queue DATA for an open streaming stream and flush up to both flow-control windows.
+/// `end_stream` half-closes after the queued bytes (or emits zero-byte DATA END_STREAM when
+/// nothing is queued). The outbound queue is bounded by max_send_body/max_send_buffered.
+/// On a server stream with an open, unapproved `expect: 100-continue` request whose body has not
+/// started, `end_stream` reserves one `max_resets` slot for `RST_STREAM(NO_ERROR)` (see
+/// [[H2Conn.send_headers]]); exhaustion queues `GOAWAY`, aborts the connection, and fails with
+/// `H2Error { stream: 0, code: .EnhanceYourCalm }`.
+pub fn H2Conn.send_data(mut c: H2Conn, id: u32, bytes: [u8], end_stream: bool, mut out: std.bytes.Bytes) fails { H2Error } {
+    if !(c.cfg.mode is .Streaming) { fail h2_error(id, .Protocol) }
+    let .Some(slot) = h2_find(c, id) else { fail h2_error(id, .StreamClosed) }
+    if c.phase is .Failed || !(c.streams[slot].outgoing is .Streaming) || !(c.streams[slot].out_end is .Open) {
+        fail h2_error(id, .Protocol)
+    }
+    if c.streams[slot].out_no_content && bytes.len() > 0 { fail h2_error(id, .Protocol) }
+    let new_total = c.streams[slot].out_total + bytes.len()
+    if c.streams[slot].out_length is .Some(n) {
+        if new_total > n || (end_stream && new_total != n) { fail h2_error(id, .Protocol) }
+    }
+    let (body_cap, buffered_cap) = h2_send_caps(c)
+    // Bound retained pending bytes, including a partially sent prefix until the queue drains.
+    if c.streams[slot].pending.body.len() + bytes.len() > body_cap { fail h2_error(id, .EnhanceYourCalm) }
+    let queued: u64 = bytes.len() + c.queued_send_total
+    if queued > buffered_cap { fail h2_error(id, .EnhanceYourCalm) }
+    if end_stream { h2_reserve_refusal_reset(mut c, slot, mut out)? }
+    let ours = h2_unsent(c.streams[slot])
+    c.streams[slot].out_total = new_total
+    if bytes.len() == 0 {
+        if !end_stream { return }
+        if ours > 0 {
+            c.streams[slot].out_end = .DataEnd
+            h2_flush_slot(mut c, slot, mut out)
+            return
+        }
+        let cleared = c.streams[slot].pending.body.len()
+        if cleared > 0 && c.queued_send_total >= cleared { c.queued_send_total -= cleared }
+        h2_clear_pending_body(mut c.streams[slot])
+        c.streams[slot].out_end = .Done
+        c.streams[slot].outgoing = .Complete
+        h2_prefix(mut out, .Data, H2Flags.none().with_end_stream(), id, 0)
+        h2_finish_stream_outgoing(mut c, slot, mut out)
+        return
+    }
+    let need = bytes.len().to_i64()
+    if ours == 0 && !end_stream && c.queued_send_total == 0
+        && c.send_window >= need
+        && c.streams[slot].send_window >= need {
+        let blen: u64 = bytes.len()
+        if blen <= c.peer_frame.to_u64() {
+            h2_prefix(mut out, .Data, H2Flags.none(), id, blen)
+            out.push_bytes(bytes)
+        } else {
+            let frames: u64 = (blen + H2_FRAME_CAP - 1u64) / H2_FRAME_CAP
+            out.reserve(blen + frames * 9u64)
+            let off: u64 = 0u64
+            while off < blen {
+                let rem: u64 = blen - off
+                let n: u64 = if rem > H2_FRAME_CAP { H2_FRAME_CAP } else { rem }
+                h2_prefix(mut out, .Data, H2Flags.none(), id, n)
+                out.push_bytes(bytes[off .. off + n])
+                off += n
+            }
+        }
+        c.send_window -= need
+        c.streams[slot].send_window -= need
+        c.idle_frames = 0
+        return
+    }
+    c.streams[slot].pending.body.push_bytes(bytes)
+    c.queued_send_total += bytes.len()
+    if end_stream { c.streams[slot].out_end = .DataEnd }
+    h2_flush_slot(mut c, slot, mut out)
+}
+
+/// Queue a trailing HEADERS block (always END_STREAM) after any queued DATA. If nothing is
+/// queued it is emitted immediately.
+/// On a server stream with an open, unapproved `expect: 100-continue` request whose body has not
+/// started, reserves one `max_resets` slot for `RST_STREAM(NO_ERROR)` (see
+/// [[H2Conn.send_headers]]); exhaustion queues `GOAWAY`, aborts the connection, and fails with
+/// `H2Error { stream: 0, code: .EnhanceYourCalm }`.
+pub fn H2Conn.send_trailers(mut c: H2Conn, id: u32, move trailers: Vec<H2Field>, mut out: std.bytes.Bytes) fails { H2Error } {
+    errdefer h2_zeroize_fields(mut trailers)
+    if !(c.cfg.mode is .Streaming) { fail h2_error(id, .Protocol) }
+    let .Some(slot) = h2_find(c, id) else { fail h2_error(id, .StreamClosed) }
+    if c.phase is .Failed || !(c.streams[slot].outgoing is .Streaming) || !(c.streams[slot].out_end is .Open) {
+        fail h2_error(id, .Protocol)
+    }
+    let _ = h2_meta(id, trailers, .Trailers, c.peer_list, h2_send_field_cap(c))?
+    if c.streams[slot].out_no_content { fail h2_error(id, .Protocol) }
+    if c.streams[slot].out_length is .Some(n) && c.streams[slot].out_total != n {
+        fail h2_error(id, .Protocol)
+    }
+    h2_reserve_refusal_reset(mut c, slot, mut out)?
+    if h2_unsent(c.streams[slot]) == 0 {
+        let cleared = c.streams[slot].pending.body.len()
+        if cleared > 0 && c.queued_send_total >= cleared { c.queued_send_total -= cleared }
+        h2_clear_pending_body(mut c.streams[slot])
+        c.streams[slot].out_end = .Done
+        c.streams[slot].outgoing = .Complete
+        h2_emit(mut c, id, trailers, true, mut out)
+        h2_zeroize_fields(mut trailers)
+        h2_finish_stream_outgoing(mut c, slot, mut out)
+        return
+    }
+    h2_zeroize_fields(mut c.streams[slot].pending.trailers)
+    c.streams[slot].pending.trailers = move trailers
+    c.streams[slot].out_end = .Trailers
+    h2_flush_slot(mut c, slot, mut out)
+}
+
+/// Return stream receive credit for `consumed` delivered payload bytes by emitting
+/// WINDOW_UPDATE(id, consumed). Connection credit is already returned on acceptance.
+/// Releasing more than delivered, unreleased bytes fails FlowControl; a completed or
+/// absent stream is a no-op.
+pub fn H2Conn.release_stream_capacity(mut c: H2Conn, id: u32, consumed: u64, mut out: std.bytes.Bytes) fails { H2Error } {
+    if !(c.cfg.mode is .Streaming) { fail h2_error(id, .Protocol) }
+    let .Some(slot) = h2_find(c, id) else { return }
+    if c.streams[slot].incoming is .Complete { return }
+    if consumed == 0 { return }
+    if consumed > c.streams[slot].recv_held { fail h2_error(id, .FlowControl) }
+    c.streams[slot].recv_held -= consumed
+    c.streams[slot].recv_window += consumed.to_u32()
+    h2_control(mut out, .WindowUpdate, id, consumed.to_u32())
+}
+
+/// Return stream receive credit for `consumed` delivered payload bytes, emitting a stream
+/// WINDOW_UPDATE only once unreplenished available credit drops to half the stream window or less.
+@inline(always)
+priv fn h2_stream_release_lazy(mut s: H2Stream, id: u32, consumed: u64, target: u32, mut out: std.bytes.Bytes) fails { H2Error } {
+    if s.incoming is .Complete || consumed == 0u64 { return }
+    let held: u64 = s.recv_held
+    if consumed > held { fail h2_error(id, .FlowControl) }
+    let new_held: u64 = held - consumed
+    s.recv_held = new_held
+    let rwin: u32 = s.recv_window
+    if target > 0u32 && rwin <= (target >> 1) {
+        let avail: u64 = rwin.to_u64() + new_held
+        if avail < target.to_u64() {
+            let delta = (target.to_u64() - avail).to_u32()
+            s.recv_window = rwin + delta
+            h2_control(mut out, .WindowUpdate, id, delta)
+        }
+    }
+}
+
+@inline
+pub fn H2Conn.release_stream_capacity_lazy(mut c: H2Conn, id: u32, consumed: u64, mut out: std.bytes.Bytes) fails { H2Error } {
+    if !(c.cfg.mode is .Streaming) { fail h2_error(id, .Protocol) }
+    let .Some(slot) = h2_find_mut(mut c, id) else { return }
+    let target: u32 = h2_stream_limit(c.cfg)
+    h2_stream_release_lazy(mut c.streams[slot], id, consumed, target, mut out)?
+}
+
+/// Begin an incremental server response (or emit a 1xx interim block) on a completed request.
+/// When `end` is false and the response carries a body, the stream enters `.Streaming` and
+/// accepts subsequent [[H2Conn.respond_data]] chunks without buffering the full body.
+pub fn H2Conn.respond_head(mut c: H2Conn, id: u32, headers: Vec<H2Field>, end: bool, mut out: std.bytes.Bytes) fails { H2Error } {
+    if !(c.cfg.mode is .Buffered) { fail h2_error(id, .Protocol) }
+    let .Some(slot) = h2_find(c, id) else { fail h2_error(id, .StreamClosed) }
+    if !(c.role is .Server) || c.phase is .Failed || !(c.streams[slot].outgoing is .AwaitReply)
+        || !(c.streams[slot].incoming is .Complete) { fail h2_error(id, .Protocol) }
+    let head_only = c.streams[slot].meta.head_only
+    let meta = h2_meta(id, headers, .Response(head_only), c.peer_list, h2_send_field_cap(c))?
+    if meta.connect || (meta.status == 204 && meta.length is .Some { .. })
+        || (meta.status == 205 && meta.length is .Some(n) && n != 0) { fail h2_error(id, .Protocol) }
+    if meta.status < 200 {
+        if end { fail h2_error(id, .Protocol) }
+        h2_emit(mut c, id, headers, false, mut out)
+        return
+    }
+    let finish = end || head_only || meta.no_content
+    if finish {
+        h2_check_length(id, meta, 0, true)?
+        h2_emit(mut c, id, headers, true, mut out)
+        c.streams[slot].outgoing = .Complete
+        h2_retire(mut c, slot)
+    } else {
+        c.streams[slot].resp_meta = meta
+        c.streams[slot].stream_total = 0
+        h2_emit(mut c, id, headers, false, mut out)
+        c.streams[slot].outgoing = .Streaming
+    }
+}
+
+@inline
+priv fn h2_respond_direct_budget(c: H2Conn, slot: u64, id: u32, data_len: u64) -> u64 fails { H2Error } {
+    let pending_unsent = h2_unsent(c.streams[slot])
+    let direct_budget: u64 = if pending_unsent == 0 && c.send_window > 0 && c.streams[slot].send_window > 0 {
+        std.num.min<u64>(std.num.min<i64>(c.send_window, c.streams[slot].send_window).to_u64(), data_len)
+    } else { 0 }
+    let will_queue = data_len - direct_budget
+    if will_queue > 0 {
+        let buffered_cap: u64 = if c.cfg.max_send_buffered > 0 { c.cfg.max_send_buffered } else { c.cfg.max_buffered }
+        if c.queued_send_total > buffered_cap || will_queue > buffered_cap - c.queued_send_total {
+            let queued: u64 = will_queue
+            for s in c.streams { queued += h2_unsent(s) }
+            if queued > buffered_cap { fail h2_error(id, .EnhanceYourCalm) }
+        }
+    }
+    direct_budget
+}
+
+/// Emit one chunk of a streaming server response opened with [[H2Conn.respond_head]].
+/// Writes DATA frames directly while connection and stream flow-control windows allow, queues
+/// any blocked remainder for `WINDOW_UPDATE` flushing, and sets `END_STREAM` once `end` is true.
+pub fn H2Conn.respond_data(mut c: H2Conn, id: u32, data: [u8], end: bool, mut out: std.bytes.Bytes) fails { H2Error } {
+    if !(c.cfg.mode is .Buffered) { fail h2_error(id, .Protocol) }
+    let .Some(slot) = h2_find(c, id) else { fail h2_error(id, .StreamClosed) }
+    if !(c.role is .Server) || c.phase is .Failed || !(c.streams[slot].outgoing is .Streaming) {
+        fail h2_error(id, .Protocol)
+    }
+    if data.len > 0xffff_ffff_ffff_ffffu64 - c.streams[slot].stream_total {
+        fail h2_error(id, .Protocol)
+    }
+    let next_total = c.streams[slot].stream_total + data.len
+    h2_check_length(id, c.streams[slot].resp_meta, next_total, end)?
+    let direct_budget: u64 = h2_respond_direct_budget(c, slot, id, data.len)?
+    c.streams[slot].stream_total = next_total
+    let off: u64 = 0
+    let sent_end: bool = false
+    while off < direct_budget {
+        let n = std.num.min<u64>(direct_budget - off, H2_FRAME_CAP)
+        let is_final = end && off + n == data.len
+        let flags = H2Flags.none()
+        if is_final {
+            flags = flags.with_end_stream()
+            sent_end = true
+        }
+        h2_prefix(mut out, .Data, flags, id, n)
+        out.push_bytes(data[off..off + n])
+        c.send_window -= n.to_i64()
+        c.streams[slot].send_window -= n.to_i64()
+        c.idle_frames = 0
+        off += n
+    }
+    if off < data.len {
+        let dropped = h2_compact_pending(mut c.streams[slot])
+        if dropped > 0 && c.queued_send_total >= dropped { c.queued_send_total -= dropped }
+        c.streams[slot].pending.body.push_bytes(data[off..data.len])
+        c.queued_send_total += data.len - off
+    }
+    if end {
+        if sent_end {
+            let cleared = c.streams[slot].pending.body.len()
+            if cleared > 0 && c.queued_send_total >= cleared { c.queued_send_total -= cleared }
+            h2_clear_pending_body(mut c.streams[slot])
+            c.streams[slot].outgoing = .Complete
+            h2_retire(mut c, slot)
+        } else if h2_unsent(c.streams[slot]) == 0 {
+            h2_prefix(mut out, .Data, H2_END_STREAM, id, 0)
+            let cleared = c.streams[slot].pending.body.len()
+            if cleared > 0 && c.queued_send_total >= cleared { c.queued_send_total -= cleared }
+            h2_clear_pending_body(mut c.streams[slot])
+            c.streams[slot].outgoing = .Complete
+            h2_retire(mut c, slot)
+        } else {
+            c.streams[slot].outgoing = .Sending
+            h2_flush_slot(mut c, slot, mut out)
+        }
+    } else if h2_unsent(c.streams[slot]) > 0 {
+        h2_flush_slot(mut c, slot, mut out)
+    }
+}
+
+/// Emits a 200 OK response directly from a pre-validated, stateless HPACK header block
+/// (produced by [[hpack_encode_stateless]] starting with `:status: 200`) plus an optional raw
+/// `date` field value (RFC 9110 IMF-fixdate, length < 127) and borrowed `data`.
+pub fn H2Conn.respond_preencoded_200(
+    mut c: H2Conn,
+    id: u32,
+    preencoded: [u8],
+    base_list_bytes: u64,
+    base_fields: u64,
+    date_value: [u8],
+    data: [u8],
+    end_after_head: bool,
+    mut out: std.bytes.Bytes,
+) fails { H2Error } {
+    if !(c.cfg.mode is .Buffered) { fail h2_error(id, .Protocol) }
+    let .Some(slot) = h2_find(c, id) else { fail h2_error(id, .StreamClosed) }
+    if !(c.role is .Server) || c.phase is .Failed || !(c.streams[slot].outgoing is .AwaitReply)
+        || !(c.streams[slot].incoming is .Complete) { fail h2_error(id, .Protocol) }
+    let has_date: bool = date_value.len > 0
+    // HPACK 7-bit string-length prefix fits in 1 byte strictly for len < 127 (127 takes 2 bytes: 0x7f 0x00).
+    if has_date && (date_value.len >= 127 || !h2_value(date_value)) { fail h2_error(id, .Protocol) }
+    let field_cap: u64 = h2_send_field_cap(c)
+    let extra_fields: u64 = if has_date { 1 } else { 0 }
+    let extra_list: u64 = if has_date { 36 + date_value.len } else { 0 }
+    if base_fields > field_cap || extra_fields > field_cap - base_fields
+        || base_list_bytes > c.peer_list || extra_list > c.peer_list - base_list_bytes {
+        fail h2_error(id, .EnhanceYourCalm)
+    }
+    let reset_table: bool = !c.grpc_hpack_primed && (!c.sent_headers || c.peer_table_pending_reset)
+    let first_b: u64 = if reset_table { 1 } else { 0 }
+    let date_wire: u64 = if has_date { 3 + date_value.len } else { 0 }
+    if preencoded.len > H2_FRAME_CAP || first_b + date_wire > H2_FRAME_CAP - preencoded.len {
+        fail h2_error(id, .Protocol)
+    }
+    let blen: u64 = first_b + preencoded.len + date_wire
+    let head_only: bool = c.streams[slot].meta.head_only
+    let finish: bool = end_after_head || head_only || data.len == 0
+    if !finish { let _ = h2_respond_direct_budget(c, slot, id, data.len)? }
+    let flags = H2Flags.none().with_end_headers()
+    if finish { flags = flags.with_end_stream() }
+    h2_prefix(mut out, .Headers, flags, id, blen)
+    if reset_table {
+        out.push_byte(0x20)
+        c.peer_table_pending_reset = false
+    }
+    c.sent_headers = true
+    h2_hpack_touch(mut c)
+    out.push_bytes(preencoded)
+    if has_date { hpack_encode_date(date_value, mut out) }
+    if finish {
+        c.streams[slot].outgoing = .Complete
+        h2_retire(mut c, slot)
+        return
+    }
+    let meta = H2Meta { status: 200, length: .Some(data.len), no_content: false, head_only: false }
+    c.streams[slot].resp_meta = meta
+    c.streams[slot].stream_total = 0
+    c.streams[slot].outgoing = .Streaming
+    H2Conn.respond_data(mut c, id, data, true, mut out)?
+}
+
+/// Unsent payload bytes currently queued behind flow control for stream `id`, or 0.
+pub fn H2Conn.stream_pending(c: H2Conn, id: u32) -> u64 {
+    let .Some(slot) = h2_find(c, id) else { return 0 }
+    h2_unsent(c.streams[slot])
+}
+
+/// Decoded RFC 7541 §4.1 size and field count of the fixed gRPC OK response HEADERS block:
+/// `:status: 200` (42), `content-type: application/grpc+proto` (66), and
+/// `grpc-accept-encoding: identity,gzip` (65). The trailing `grpc-status: 0` block
+/// (44 bytes, 1 field) is strictly smaller.
+priv const H2_GRPC_OK_HEADER_BYTES: u64 = 173
+priv const H2_GRPC_OK_HEADER_FIELDS: u64 = 3
+
+/// Whether the peer's advertised header-list limit and local outbound field-count cap fit
+/// the fixed gRPC OK response HEADERS (and smaller trailing `grpc-status: 0`) block.
+@inline(always)
+priv fn h2_grpc_ok_headers_fit(c: H2Conn) -> bool {
+    c.peer_list >= H2_GRPC_OK_HEADER_BYTES && h2_send_field_cap(c) >= H2_GRPC_OK_HEADER_FIELDS
+}
+
+/// Emit gRPC OK response HEADERS using the primed dynamic-table shortcut when available:
+/// first response primes content-type (static 31) and grpc-accept-encoding incrementally;
+/// later responses send the 3-byte [0x88, 0xc0, 0xbf] indexed block. Otherwise literal
+/// fields (with the table-size-0 update when opening the table or resetting after shrink).
+@inline
+priv fn h2_grpc_ok_headers(mut c: H2Conn, id: u32, mut out: std.bytes.Bytes) {
+    h2_hpack_touch(mut c)
+    if c.grpc_hpack_primed && c.peer_table >= HPACK_LIMIT && !c.peer_table_pending_reset && c.sent_headers {
+        h2_push_grpc_ok_headers_primed(mut out, id)
+        return
+    }
+    h2_grpc_ok_headers_slow(mut c, id, mut out)
+}
+
+@cold
+priv fn h2_grpc_ok_headers_slow(mut c: H2Conn, id: u32, mut out: std.bytes.Bytes) {
+    let hdr_at = out.len()
+    out.resize(hdr_at + 9, 0)
+    if !c.sent_headers && c.peer_table >= HPACK_LIMIT && !c.peer_table_pending_reset {
+        out.push_byte(0x88)
+        out.push_byte(0x5f)
+        out.push_byte(22)
+        out.push_str("application/grpc+proto")
+        out.push_byte(0x40)
+        out.push_byte(20)
+        out.push_str("grpc-accept-encoding")
+        out.push_byte(13)
+        out.push_str("identity,gzip")
+        c.sent_headers = true
+        c.grpc_hpack_priming_trailers = true
+    } else if c.grpc_hpack_primed && c.peer_table >= HPACK_LIMIT && !c.peer_table_pending_reset && c.sent_headers {
+        out.push_byte(0x88)
+        out.push_byte(0xc0)
+        out.push_byte(0xbf)
+    } else {
+        if c.peer_table_pending_reset || !c.sent_headers {
+            out.push_byte(0x20)
+            c.peer_table_pending_reset = false
+        }
+        out.push_byte(0x88)
+        out.push_byte(0x0f)
+        out.push_byte(0x10)
+        out.push_byte(22)
+        out.push_str("application/grpc+proto")
+        out.push_byte(0x00)
+        out.push_byte(20)
+        out.push_str("grpc-accept-encoding")
+        out.push_byte(13)
+        out.push_str("identity,gzip")
+        c.sent_headers = true
+    }
+    let hdr_len = out.len() - hdr_at - 9
+    h2_prefix_at(mut out, hdr_at, .Headers, H2Flags.none().with_end_headers(), id, hdr_len)
+}
+
+/// Emit gRPC OK trailers: the first response inserts grpc-status:0 incrementally (setting
+/// grpc_hpack_primed); later responses send the 1-byte indexed [0xbe] block.
+@inline
+priv fn h2_grpc_ok_trailers(mut c: H2Conn, id: u32, mut out: std.bytes.Bytes) {
+    h2_hpack_touch(mut c)
+    if !c.grpc_hpack_priming_trailers && c.grpc_hpack_primed && c.peer_table >= HPACK_LIMIT && !c.peer_table_pending_reset {
+        h2_push_grpc_ok_trailers_primed(mut out, id)
+        return
+    }
+    h2_grpc_ok_trailers_slow(mut c, id, mut out)
+}
+
+@cold
+priv fn h2_grpc_ok_trailers_slow(mut c: H2Conn, id: u32, mut out: std.bytes.Bytes) {
+    let tr_at = out.len()
+    out.resize(tr_at + 9, 0)
+    if c.grpc_hpack_priming_trailers && c.peer_table >= HPACK_LIMIT && !c.peer_table_pending_reset {
+        out.push_byte(0x40)
+        out.push_byte(11)
+        out.push_str("grpc-status")
+        out.push_byte(1)
+        out.push_byte('0')
+        c.grpc_hpack_priming_trailers = false
+        c.grpc_hpack_primed = true
+    } else if c.grpc_hpack_primed && c.peer_table >= HPACK_LIMIT && !c.peer_table_pending_reset {
+        out.push_byte(0xbe)
+    } else {
+        if c.peer_table_pending_reset {
+            out.push_byte(0x20)
+            c.peer_table_pending_reset = false
+        }
+        c.grpc_hpack_priming_trailers = false
+        c.grpc_hpack_primed = false
+        out.push_byte(0x00)
+        out.push_byte(11)
+        out.push_str("grpc-status")
+        out.push_byte(1)
+        out.push_byte('0')
+    }
+    let tr_len = out.len() - tr_at - 9
+    h2_prefix_at(mut out, tr_at, .Headers, H2Flags.none().with_end_stream().with_end_headers(), id, tr_len)
+}
+
+/// Fast path for a streaming gRPC unary OK response: emits response HEADERS, DATA (5-byte
+/// gRPC envelope + payload) and grpc-status:0 trailers directly into `out` without temporary
+/// buffers when header limits, windows and the peer frame cap allow. Returns false without touching the
+/// stream or `out` when a precondition fails so the caller can fall back to the general
+/// send_headers/send_data/send_trailers path.
+/// On an open, unapproved `expect: 100-continue` request whose body has not started, reserves
+/// one `max_resets` slot before writing frames and spends it when emitting the trailing
+/// `RST_STREAM(NO_ERROR)`; exhaustion queues `GOAWAY`, aborts the connection, and fails with
+/// `H2Error { stream: 0, code: .EnhanceYourCalm }`.
+pub fn H2Conn.send_grpc_ok(mut c: H2Conn, id: u32, payload: [u8], mut out: std.bytes.Bytes) -> bool fails { H2Error } {
+    if !(c.cfg.mode is .Streaming) { fail h2_error(id, .Protocol) }
+    let .Some(slot) = h2_find(c, id) else { fail h2_error(id, .Protocol) }
+    if !(c.role is .Server) || c.phase is .Failed
+        || !(c.streams[slot].outgoing is .AwaitReply)
+        || !(c.streams[slot].out_end is .Open)
+        || c.streams[slot].meta.head_only {
+        fail h2_error(id, .Protocol)
+    }
+    let total = payload.len() + 5
+    let need = total.to_i64()
+    let (body_cap, buffered_cap) = h2_send_caps(c)
+    if !h2_grpc_ok_headers_fit(c)
+        || c.streams[slot].pending.body.len() != 0
+        || c.streams[slot].sent != 0
+        || total > c.peer_frame.to_u64()
+        || total > body_cap
+        || c.queued_send_total + total > buffered_cap
+        || c.send_window < need
+        || c.streams[slot].send_window < need {
+        return false
+    }
+    h2_reserve_refusal_reset(mut c, slot, mut out)?
+    h2_grpc_ok_headers(mut c, id, mut out)
+    // DATA: 5-byte gRPC envelope followed by the payload.
+    h2_push_grpc_data_hdr(mut out, id, payload.len())
+    if payload.len() > 0u64 { out.push_bytes(payload) }
+    h2_grpc_ok_trailers(mut c, id, mut out)
+    c.send_window -= need
+    c.streams[slot].send_window -= need
+    c.idle_frames = 0
+    c.streams[slot].out_total += total
+    c.streams[slot].out_end = .Done
+    c.streams[slot].outgoing = .Complete
+    h2_finish_stream_outgoing(mut c, slot, mut out)
+    true
+}
+
+@inline(always)
+priv fn h2_stream_send_grpc_data_check(mut s: H2Stream, id: u32, total: u64, need: i64, can_conn: bool, fits_frame: bool) -> bool fails { H2Error } {
+    if !(s.outgoing is .Streaming) || !(s.out_end is .Open) || s.out_no_content {
+        fail h2_error(id, .Protocol)
+    }
+    if !fits_frame { return false }
+    let new_total: u64 = s.out_total + total
+    if s.out_length is .Some(n) {
+        if new_total > n { fail h2_error(id, .Protocol) }
+    }
+    if !can_conn || s.pending.body.len() != 0u64 || s.sent != 0u64 || s.send_window < need {
+        return false
+    }
+    s.send_window -= need
+    s.out_total = new_total
+    true
+}
+
+/// Emits one uncompressed gRPC streaming DATA frame (9-byte HTTP/2 header + 5-byte gRPC
+/// envelope + `payload`) directly into `out` on an open `.Streaming` stream when no other data is
+/// queued and both connection and stream windows fit the frame within `peer_frame`. Returns
+/// `false` when the caller should fall back to framing and calling [[H2Conn.send_data]].
+pub fn H2Conn.send_grpc_data(mut c: H2Conn, id: u32, payload: [u8], mut out: std.bytes.Bytes) -> bool fails { H2Error } {
+    if !(c.cfg.mode is .Streaming) { fail h2_error(id, .Protocol) }
+    if c.phase is .Failed { fail h2_error(id, .Protocol) }
+    let .Some(slot) = h2_find_mut(mut c, id) else { fail h2_error(id, .StreamClosed) }
+    let peer_max = c.peer_frame.to_u64()
+    let plen: u64 = payload.len()
+    let (body_cap, buffered_cap) = h2_send_caps(c)
+    let total: u64 = plen + 5u64
+    let need: i64 = total.to_i64()
+    let fits_frame: bool = peer_max >= 5u64 && plen <= peer_max - 5u64
+    let can_conn: bool = fits_frame
+        && c.queued_send_total == 0u64
+        && total <= body_cap
+        && total <= buffered_cap
+        && c.send_window >= need
+    if !h2_stream_send_grpc_data_check(mut c.streams[slot], id, total, need, can_conn, fits_frame)? {
+        return false
+    }
+    h2_push_grpc_data_hdr(mut out, id, plen)
+    if plen > 0u64 { out.push_bytes(payload) }
+    c.send_window -= need
+    c.idle_frames = 0u64
+    true
+}
+
+/// Snapshot of the HPACK response priming state, taken before [[H2Conn.begin_grpc_ok_into]]
+/// so a failed handler can discard the unflushed HEADERS and restore the encoder state.
+@derive(Copy)
+pub struct H2GrpcOkSave {
+    priv conn_id: u64,
+    priv epoch: u64,
+    priv sent_headers: bool,
+    priv grpc_hpack_primed: bool,
+    priv grpc_hpack_priming_trailers: bool,
+    priv peer_table_pending_reset: bool,
+}
+
+/// Capture the response HPACK priming flags before a speculative direct response.
+pub fn H2Conn.grpc_ok_save(c: H2Conn) -> H2GrpcOkSave {
+    H2GrpcOkSave {
+        conn_id: c.conn_id,
+        epoch: c.hpack_epoch,
+        sent_headers: c.sent_headers,
+        grpc_hpack_primed: c.grpc_hpack_primed,
+        grpc_hpack_priming_trailers: c.grpc_hpack_priming_trailers,
+        peer_table_pending_reset: c.peer_table_pending_reset,
+    }
+}
+
+/// Restore response HPACK priming flags captured by [[H2Conn.grpc_ok_save]]. The caller
+/// truncates the unflushed HEADERS bytes from its output before restoring. Snapshots from
+/// another connection or invalidated by later header/trailer output or table-size updates are ignored.
+pub fn H2Conn.grpc_ok_restore(mut c: H2Conn, save: H2GrpcOkSave) {
+    if c.conn_id == 0u64 || save.conn_id != c.conn_id { return }
+    let delta: u64 = h2_hpack_delta(c.hpack_epoch, save.epoch)
+    if delta != 0u64 && !(c.grpc_ok_speculative && delta == 1u64) { return }
+    if delta == 1u64 && c.grpc_ok_reserved_stream != 0u32 {
+        let rid = c.grpc_ok_reserved_stream
+        c.grpc_ok_reserved_stream = 0u32
+        if h2_find(c, rid) is .Some(slot) { h2_refund_refusal_reset(mut c, slot) }
+    }
+    c.sent_headers = save.sent_headers
+    c.grpc_hpack_primed = save.grpc_hpack_primed
+    c.grpc_hpack_priming_trailers = save.grpc_hpack_priming_trailers
+    c.peer_table_pending_reset = save.peer_table_pending_reset
+    h2_hpack_touch(mut c)
+}
+
+/// Begin a direct-into-output gRPC OK response: writes the response HEADERS frame and
+/// reserves 14 placeholder bytes (DATA frame header + gRPC envelope header) in `out`,
+/// returning the placeholder offset for the caller to write the protobuf payload directly
+/// into `out` and then call [[H2Conn.finish_grpc_ok_into]]. Returns .None without touching
+/// the stream or `out` when the stream is ineligible (header limits, busy body or windows too small),
+/// letting the caller fall back to its scratch buffer.
+/// On an open, unapproved `expect: 100-continue` request whose body has not started, reserves one
+/// `max_resets` slot before writing `HEADERS` (refunded by a valid [[H2Conn.grpc_ok_restore]]);
+/// exhaustion queues `GOAWAY`, aborts the connection, and fails with
+/// `H2Error { stream: 0, code: .EnhanceYourCalm }`. While uncommitted,
+/// [[H2Conn.expects_continue]] returns `false` and [[H2Conn.send_continue]] fails with
+/// `H2Code.Protocol`.
+pub fn H2Conn.begin_grpc_ok_into(mut c: H2Conn, id: u32, mut out: std.bytes.Bytes) -> Option<u64> fails { H2Error } {
+    if !(c.cfg.mode is .Streaming) { return Option.None }
+    let .Some(slot) = h2_find(c, id) else { return Option.None }
+    if !(c.role is .Server) || c.phase is .Failed
+        || !(c.streams[slot].outgoing is .AwaitReply)
+        || !(c.streams[slot].out_end is .Open)
+        || c.streams[slot].meta.head_only {
+        return Option.None
+    }
+    if !h2_grpc_ok_headers_fit(c)
+        || c.streams[slot].pending.body.len() != 0
+        || c.streams[slot].sent != 0
+        || c.send_window <= 5
+        || c.streams[slot].send_window <= 5 {
+        return Option.None
+    }
+    let was_reserved: bool = c.streams[slot].continue_state is .ResetReserved
+    h2_reserve_refusal_reset(mut c, slot, mut out)?
+    let reserved_id: u32 = if !was_reserved && c.streams[slot].continue_state is .ResetReserved {
+        id
+    } else {
+        0u32
+    }
+    if c.grpc_hpack_primed && c.peer_table >= HPACK_LIMIT && !c.peer_table_pending_reset && c.sent_headers {
+        let pos: u64 = out.len() + 12u64
+        h2_push_grpc_ok_prefix_primed(mut out, id)
+        h2_hpack_touch(mut c)
+        c.grpc_ok_speculative = true
+        c.grpc_ok_reserved_stream = reserved_id
+        return Option.Some(pos)
+    }
+    h2_grpc_ok_headers(mut c, id, mut out)
+    c.grpc_ok_speculative = true
+    c.grpc_ok_reserved_stream = reserved_id
+    let pos = out.len()
+    out.resize(pos + 14, 0)
+    Option.Some(pos)
+}
+
+@cold
+priv fn h2_finish_grpc_ok_slow(mut c: H2Conn, id: u32, slot: u64, data_frame_pos: u64, payload_len: u64, mut out: std.bytes.Bytes) fails { H2Error } {
+    let framed: std.bytes.Bytes = std.bytes.Bytes.with_capacity(payload_len + 5u64)
+    let env: [u8; 5] = [
+        0u8,
+        (payload_len >> 24).to_u8(),
+        (payload_len >> 16).to_u8(),
+        (payload_len >> 8).to_u8(),
+        payload_len.to_u8(),
+    ]
+    framed.push_bytes(env)
+    framed.push_bytes(out.view_of()[data_frame_pos + 14u64 .. out.len()])
+    out.truncate(data_frame_pos)
+    c.streams[slot].outgoing = .Streaming
+    c.streams[slot].out_end = .Open
+    c.streams[slot].out_no_content = false
+    c.streams[slot].out_length = Option.None
+    c.streams[slot].out_total = 0
+    h2_hpack_touch(mut c)
+    H2Conn.send_data(mut c, id, framed.view_of(), false, mut out)?
+    let trailers: Vec<H2Field> = [H2Field.new("grpc-status", "0")]
+    H2Conn.send_trailers(mut c, id, move trailers, mut out)?
+}
+
+/// Finish a direct-into-output gRPC OK response started by [[H2Conn.begin_grpc_ok_into]].
+/// When the envelope fits the peer frame cap, flow-control windows and send buffers the DATA
+/// header, gRPC envelope length and grpc-status:0 trailers are patched/appended in place and
+/// this returns true. Otherwise the payload is extracted and sent through the standard
+/// multi-frame send_data + send_trailers path and this returns false.
+/// On an open, unapproved `expect: 100-continue` request whose body has not started, ensures a
+/// `max_resets` slot is reserved for `RST_STREAM(NO_ERROR)` (idempotent after
+/// [[H2Conn.begin_grpc_ok_into]]); exhaustion queues `GOAWAY`, aborts the connection, and fails
+/// with `H2Error { stream: 0, code: .EnhanceYourCalm }`.
+pub fn H2Conn.finish_grpc_ok_into(mut c: H2Conn, id: u32, data_frame_pos: u64, mut out: std.bytes.Bytes) -> bool fails { H2Error } {
+    if !(c.cfg.mode is .Streaming) { fail h2_error(id, .Protocol) }
+    let .Some(slot) = h2_find(c, id) else { fail h2_error(id, .Protocol) }
+    if !(c.role is .Server) || c.phase is .Failed
+        || !(c.streams[slot].outgoing is .AwaitReply)
+        || !(c.streams[slot].out_end is .Open)
+        || c.streams[slot].meta.head_only {
+        fail h2_error(id, .Protocol)
+    }
+    if out.len() < 14u64 || data_frame_pos > out.len() - 14u64 { fail h2_error(id, .Internal) }
+    let payload_len = out.len() - (data_frame_pos + 14)
+    let env_len = payload_len + 5
+    let need = env_len.to_i64()
+    let (body_cap, buffered_cap) = h2_send_caps(c)
+    let fits: bool = env_len <= c.peer_frame.to_u64()
+        && env_len <= body_cap
+        && c.queued_send_total + env_len <= buffered_cap
+        && c.streams[slot].pending.body.len() == 0
+        && c.streams[slot].sent == 0
+        && c.send_window >= need
+        && c.streams[slot].send_window >= need
+    if !fits {
+        h2_finish_grpc_ok_slow(mut c, id, slot, data_frame_pos, payload_len, mut out)?
+        return false
+    }
+    h2_reserve_refusal_reset(mut c, slot, mut out)?
+    h2_patch_grpc_data_hdr(mut out, data_frame_pos, id, payload_len)
+    h2_grpc_ok_trailers(mut c, id, mut out)
+    c.send_window -= need
+    c.streams[slot].send_window -= need
+    c.idle_frames = 0
+    c.streams[slot].out_total += env_len
+    c.streams[slot].out_end = .Done
+    c.streams[slot].outgoing = .Complete
+    h2_finish_stream_outgoing(mut c, slot, mut out)
+    true
+}
+
+@cold
+priv fn h2_finish_grpc_unary_slow(mut c: H2Conn, id: u32, frame_pos: u64, payload_len: u64, env_len: u64, mut out: std.bytes.Bytes) fails { H2Error } {
+    let framed: std.bytes.Bytes = std.bytes.Bytes.with_capacity(env_len)
+    let env: [u8; 5] = [
+        0u8,
+        (payload_len >> 24).to_u8(),
+        (payload_len >> 16).to_u8(),
+        (payload_len >> 8).to_u8(),
+        payload_len.to_u8(),
+    ]
+    framed.push_bytes(env)
+    framed.push_bytes(out.view_of()[frame_pos + 14u64 .. out.len()])
+    out.truncate(frame_pos)
+    let _ = h2_stream_push(mut c, H2Stream {
+        id, send_window: c.peer_window, recv_window: 0,
+        incoming: .Complete, outgoing: .Streaming, out_end: .Open,
+    })
+    h2_hpack_touch(mut c)
+    H2Conn.send_data(mut c, id, framed.view_of(), false, mut out)?
+    let trailers: Vec<H2Field> = [H2Field.new("grpc-status", "0")]
+    H2Conn.send_trailers(mut c, id, move trailers, mut out)?
+}
+
+/// Finalize a fused unary OK response started by [[H2Conn.try_grpc_unary]]. When the payload fits
+/// in one DATA frame and current flow-control windows, patches the 14-byte DATA/envelope header
+/// and appends the 10-byte primed `grpc-status: 0` trailer in place without touching `c.streams`.
+/// Otherwise materializes the stream and delegates to the general multi-frame path.
+pub fn H2Conn.finish_grpc_unary(mut c: H2Conn, id: u32, frame_pos: u64, mut out: std.bytes.Bytes) -> bool fails { H2Error } {
+    let .Some(pending) = c.pending_unary else { fail h2_error(id, .Protocol) }
+    if id == 0u32 || pending.stream != id || pending.frame_pos != frame_pos
+        || h2_find(c, id) is .Some { .. } {
+        fail h2_error(id, .Protocol)
+    }
+    if frame_pos < 12u64 || out.len() < 14u64 || frame_pos > out.len() - 14u64 {
+        c.pending_unary = .None
+        fail h2_error(id, .Internal)
+    }
+    c.pending_unary = .None
+    let payload_len = out.len() - frame_pos - 14u64
+    let env_len = payload_len + 5
+    let need = env_len.to_i64()
+    let (body_cap, buffered_cap) = h2_send_caps(c)
+    let fits: bool = env_len <= c.peer_frame.to_u64()
+        && env_len <= body_cap
+        && c.queued_send_total <= buffered_cap
+        && env_len <= buffered_cap - c.queued_send_total
+        && c.send_window >= need
+        && c.peer_window >= need
+        && c.grpc_hpack_primed
+        && !c.peer_table_pending_reset
+        && c.peer_table >= HPACK_LIMIT
+    if fits {
+        h2_patch_grpc_data_hdr(mut out, frame_pos, id, payload_len)
+        h2_push_grpc_ok_trailers_primed(mut out, id)
+        h2_hpack_touch(mut c)
+        c.send_window -= need
+        c.idle_frames = 0
+        h2_credit(mut c)
+        h2_remember(mut c.closed, id)
+        return true
+    }
+    h2_finish_grpc_unary_slow(mut c, id, frame_pos, payload_len, env_len, mut out)?
+    false
+}
+
+/// Roll back the speculative 12-byte OK HEADERS + 14-byte DATA placeholder emitted by
+/// [[H2Conn.try_grpc_unary]] when the handler returns an error status, and materialize the
+/// half-closed stream so the caller can send a normal Trailers-Only error response.
+pub fn H2Conn.abort_grpc_unary(mut c: H2Conn, id: u32, frame_pos: u64, mut out: std.bytes.Bytes) {
+    let .Some(pending) = c.pending_unary else { return }
+    if id == 0u32 || pending.stream != id || pending.frame_pos != frame_pos
+        || h2_find(c, id) is .Some { .. } {
+        return
+    }
+    c.pending_unary = .None
+    if frame_pos < 12u64 || out.len() < 14u64 || frame_pos > out.len() - 14u64 { return }
+    out.truncate(frame_pos - 12u64)
+    let _ = h2_stream_push(mut c, H2Stream {
+        id, send_window: c.peer_window, recv_window: 0,
+        incoming: .Complete, outgoing: .AwaitReply,
+    })
+}

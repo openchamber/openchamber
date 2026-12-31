@@ -1,0 +1,118 @@
+namespace server
+
+priv fn sa_ok(body: str) -> ScmReply { ScmReply { status: 200, json: body.clone() } }
+
+priv fn sa_auth(g: ScmGrant, user: std.json.Value, status: bool) -> ScmReply {
+    let b = g.binding
+    let id = (user.get("id") ?? .Null).as_u64() ?? 0
+    let login = field_text(user,"login")
+    if id == 0 || id > 9007199254740991 || g.providerUserId != "${b.instance}#$id" ||
+        !scm_project_part(login) || !answer_unique(user) { return scm_error(502,"MALFORMED_PROVIDER_RESPONSE") }
+    let identity = "\"provider\":${std.json.encode(b.provider)},\"instance\":${std.json.encode(b.instance)}"
+    let person = "{$identity,\"id\":$id,\"login\":${std.json.encode(login)}}"
+    let key = std.json.encode(b.accountId)
+    let account = "{\"id\":$key,\"credentialId\":$key,\"credentialRevision\":${g.credentialRevision},\"providerUserId\":${std.json.encode(g.providerUserId)},\"providerUserStatus\":\"available\",\"user\":$person,\"current\":true,\"source\":\"pat\",\"status\":\"valid\"}"
+    let detail = if status { ",\"connected\":true,\"status\":\"connected\",\"user\":$person" } else { "" }
+    sa_ok("{$identity,\"accounts\":[$account]$detail}")
+}
+
+// Only the single ready origin projection is public. Do not copy arbitrary
+// profile fields, managed credentials or provider responses into the result.
+priv fn sa_repository(g: ScmGrant, row: std.json.Value, context: bool, action: str, replacement: str = "") -> Option<ScmReply> {
+    let b = g.binding
+    let binding = row.get("binding") ?? return .None
+    let entries = binding.get("providers") ?? return .None
+    let entry = entries.at(0) ?? return .None
+    if binding.len() != 7 || entry.len() != 6 || field_text(binding,"state") != "bound" { return .None }
+    let extras = binding.get("auxiliary") ?? return .None
+    for i in 0..extras.len() {
+        let grant = extras.at(i) ?? return .None
+        let point = grant.get("endpoint") ?? return .None
+        let url = field_text(point,"displayUrl")
+        if grant.len() != 4 || field_text(grant,"mode") == "managed" || field_text(grant,"readiness") != "ready" ||
+            !fetch_endpoint(url) || !fetch_matches(point,url,fetch_digest(url)) { return .None }
+    }
+    let auxiliary = if action == "auxiliary" { replacement.clone() } else { std.json.encode(extras) }
+    let remote = binding.get("remotes") ?? return .None
+    let point = entry.get("endpoint") ?? return .None
+    let endpoint = std.json.encode(point)
+    if remote.len() != 0 {
+        let current = remote.at(0) ?? return .None
+        if remote.len() != 1 || current.len() != 5 || field_text(current,"name") != "origin" ||
+            field_text(current,"mode") != "system" || field_text(current,"readiness") != "ready" ||
+            (current.get("fetch") ?? .Null) != point || (current.get("push") ?? .Null) != point { return .None }
+    }
+    let revision = std.json.encode(binding.get("configRevision") ?? return .None)
+    let repo = "\"repositoryId\":${std.json.encode(b.repositoryId)},\"configRevision\":$revision"
+    let repository = "{$repo,\"supported\":true,\"bare\":false,\"remotes\":[{\"name\":\"origin\",\"fetch\":$endpoint,\"push\":$endpoint}]}"
+    if context { return .Some(sa_ok(repository)) }
+    let next = b.bindingRevision + (if action.is_empty() { 0 } else { 1 })
+    let providers = if action == "remove" { "[]" } else { std.json.encode(entries) }
+    let remotes = if action == "transport" {
+        "[{\"name\":\"origin\",\"mode\":\"system\",\"readiness\":\"ready\",\"fetch\":$endpoint,\"push\":$endpoint}]"
+    } else if action == "detach" { "[]" } else { std.json.encode(remote) }
+    let value = if action == "reset" { "null" } else {
+        "{$repo,\"revision\":$next,\"providers\":$providers,\"state\":\"bound\",\"remotes\":$remotes,\"auxiliary\":$auxiliary}"
+    }
+    .Some(sa_ok("{\"repository\":$repository,\"revision\":$next,\"binding\":$value}"))
+}
+
+priv fn sa_edit(g: ScmGrant, row: std.json.Value, body: std.json.Value, action: str) -> ScmReply {
+    let invalid = scm_error(400,"INVALID_SOURCE_CONTROL_BINDING")
+    let stale = scm_error(409,"SOURCE_CONTROL_BINDING_STALE")
+    let b = g.binding
+    if field_text(body,"directory") != b.directory || !answer_unique(body) { return invalid }
+    if field_text(body,"expectedRepositoryId") != b.repositoryId ||
+        (body.get("expectedRevision") ?? .Null).as_u64() != .Some(b.bindingRevision) { return stale }
+    if action == "remove" {
+        let target = body.get("target") ?? return invalid
+        if body.len() != 5 || target.len() != 4 || field_text(body,"operation") != "remove" { return invalid }
+        if field_text(target,"provider") != b.provider || field_text(target,"instance") != b.instance ||
+            field_text(target,"accountId") != b.accountId || field_text(target,"primaryRemote") != b.primaryRemote { return stale }
+    } else if action == "transport" || action == "detach" {
+        let binding = row.get("binding") ?? return stale
+        let providers = binding.get("providers") ?? return stale
+        let origin = providers.at(0) ?? return stale
+        let fingerprint = field_text(origin.get("endpoint") ?? .Null,"fingerprint")
+        if action == "transport" {
+            if field_text(body,"transport") != "system" { return scm_error(501,"RUNTIME_UNSUPPORTED") }
+            if body.len() != 9 || (body.get("unverifiedConfirmed") ?? .Null) != .Bool(true) { return invalid }
+        } else {
+            if body.len() != 7 { return invalid }
+            if (binding.get("remotes") ?? .Null).len() != 1 { return stale }
+        }
+        if field_text(body,"remote") != "origin" || field_text(body,"expectedConfigRevision") != field_text(binding,"configRevision") ||
+            field_text(body,"expectedFetchFingerprint") != fingerprint || field_text(body,"expectedPushFingerprint") != fingerprint { return stale }
+    } else {
+        if body.len() != 5 || action != "reset" || (body.get("confirmed") ?? .Null) != .Bool(true) { return invalid }
+        if field_text(body,"expectedConfigRevision") != field_text(row.get("binding") ?? .Null,"configRevision") { return stale }
+    }
+    sa_repository(g,row,false,action) ?? return stale
+}
+
+priv fn sa_aliases(input: std.json.Value) -> Option<Vec<str>> {
+    if !input.is_array() || input.len() > 8 { return .None }
+    let result: Vec<str> = []
+    for i in 0..input.len() {
+        let alias = (input.at(i) ?? .Null).as_str()?
+        if !alias.starts_with("https://") || !alias.ends_with(".test") || alias.len() < 14 || alias.len() > 76 { return .None }
+        let host = alias[8..alias.len()-5]
+        if host.starts_with("-") || host.ends_with("-") { return .None }
+        for c in host.chars() {
+            if !(c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 45) { return .None }
+        }
+        if !result.contains(alias) { result.push(alias.clone()) }
+    }
+    .Some(move result)
+}
+
+priv fn sa_instances(g: ScmGrant, aliases: Vec<str>) -> ScmReply {
+    let b = g.binding
+    let extra = if aliases.is_empty() { "" } else { ",\"instanceAliases\":${std.json.encode(aliases)}" }
+    let local = "{\"provider\":${std.json.encode(b.provider)},\"instance\":${std.json.encode(b.instance)}$extra}"
+    let github = "{\"provider\":\"github\",\"instance\":\"github.com\"}"
+    let gitlab = "{\"provider\":\"gitlab\",\"instance\":\"https://gitlab.com\"}"
+    let forgejo = "{\"provider\":\"forgejo\",\"instance\":\"https://codeberg.org\"}"
+    let tail = if b.provider == "forgejo" { "$forgejo,$local" } else { "$local,$forgejo" }
+    sa_ok("{\"instances\":[$github,$gitlab,$tail]}")
+}

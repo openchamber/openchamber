@@ -1,0 +1,4 @@
+spaces.headroom resource_headroom call
+spaces.machineActivity resource_activity call
+spaces.pendingStart resource_pending call
+spaces.pendingStarts resource_starts call

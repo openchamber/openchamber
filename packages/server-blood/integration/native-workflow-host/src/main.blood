@@ -1,0 +1,457 @@
+namespace wfhost
+
+priv extern service Engine {
+    fn limit() -> i32 = "ocwf_native_limit"
+    fn unlimit() -> i32 = "ocwf_engine_limit"
+    fn available() -> i32 = "ocwf_available"
+    fn next(request: [u8], mut out: [u8]) -> u64 = "ocwf_next"
+    fn finish() -> i32 = "ocwf_close"
+    fn cpu_time() -> i64 = "ocwf_cpu_time"
+    fn wall_time() -> i64 = "ocwf_wall_time"
+    fn last() -> i64 = "ocwf_last"
+    fn branch(wall: i64) -> i64 = "ocwf_branch"
+    // A forked branch exits here. A confined in-process branch returns its size.
+    fn leave(data: [u8]) -> i64 = "ocwf_leave"
+    fn result(mut out: [u8]) -> i32 = "ocwf_result"
+}
+
+// How containers keep undefined, NaN and the infinities. Only a branch that
+// repeats a run of an older VM ever selects the former rules.
+priv extern service Nesting {
+    // Asked only about such a value, and remembers that there was one.
+    fn former() -> i32 = "ocwf_former"
+    fn select(former: i32) = "ocwf_select_former"
+    // Was there one since the last call?
+    fn met() -> i32 = "ocwf_met_special"
+}
+
+priv enum Failure { Reject(str), Channel }
+
+priv fn field(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
+priv fn text(v: std.json.Value, key: str) -> str { field(v,key).as_str() ?? "" }
+priv fn has(v: std.json.Value, key: str) -> bool { v.get_view(key).is_some() }
+priv fn q(s: str) -> str { std.json.encode(s) }
+priv fn list(items: Vec<str>) -> str { "[${std.text.join(items,",")}]" }
+priv fn hash(s: str) -> str {
+    let full = std.enc.hex_32(std.crypto.sha256(s))
+    full[0..24].clone()
+}
+priv fn units(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() { n += if c > 65535 { 2 } else { 1 } }
+    n
+}
+priv fn truncate(s: str) -> str {
+    let i: u64 = 0
+    let n: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        n += if b >= 240 { 2 } else { 1 }
+        if n > 2000 { break }
+        i += if b < 128 { 1 } else if b < 224 { 2 } else if b < 240 { 3 } else { 4 }
+    }
+    s[0..i].clone()
+}
+
+priv fn exchange(mut buffer: std.bytes.Bytes, request: str) -> std.json.Value needs { Engine } fails { Failure } {
+    let n = Engine.next(request,mut buffer.slice_mut(0,33554432))
+    if n == 0 || n > 33554432 { fail .Channel }
+    let raw = std.text.from_utf8_slice(buffer.view_of()[0..n]) ?? fail .Channel
+    let frame = std.json.Value.parse(raw) ?? fail .Channel
+    if text(frame,"op") == "error" { fail .Reject(text(frame,"data")) }
+    move frame
+}
+
+priv fn lookup(rows: std.json.Value, steps: bool) -> Map<str,str> {
+    let result: Map<str,str> = Map.new()
+    if rows is .List { items } {
+        for i in 0..items.len() {
+            if !steps || text(items[i],"state") == "completed" {
+                let key = text(items[i],if steps { "key" } else { "call" })
+                result.insert(move key,field(items[i],if steps { "result" } else { "value" }).encode())
+            }
+        }
+    }
+    move result
+}
+
+priv fn hit(table: Map<str,str>, key: str) -> str {
+    if table.get_view(key) is .Some(value) { return "{\"hit\":true,\"value\":$value}" }
+    "{\"hit\":false}"
+}
+
+priv fn now() -> u64 needs { std.sys.Clock } {
+    (std.sys.Clock.wall().ns / 1000000).to_u64()
+}
+
+// Continue a paused native run in the engine. The journal holds every answer
+// and completed step, so one engine repeats the program from the top up to the
+// last pause. It gets no answer that arrived since then. Its snapshot takes the
+// recorded IDs, and a second engine resumes that snapshot with all answers, as
+// if the engine had owned the run from the start.
+priv struct Replay {
+    // Recorded call IDs, ascending. Racing lanes reach some in another order.
+    ids: Vec<u64> = []
+    order: Map<u64,u64> = Map.new()
+    known: Map<str,str> = Map.new()
+    pending: Map<str,str> = Map.new()
+}
+
+priv fn drifted() -> Failure { .Reject("Workflow replay differs from its journal") }
+
+priv fn call_index(call: str, id: str) -> u64 fails { Failure } {
+    let prefix = "$id:"
+    if !call.starts_with(prefix) { fail drifted() }
+    std.num.parse_u64(call[prefix.len()..call.len()]) ?? fail drifted()
+}
+
+priv fn replay_from(request: std.json.Value, body: std.json.Value, state: Continuation) -> Replay fails { Failure } {
+    let id = text(request,"runId")
+    let replay = Replay { order:replay_order(state,body)?, known:lookup(field(request,"answers"),false) }
+    let rounds: u64 = 0
+    for key in state.locals.keys_view() {
+        if !key.starts_with(":job:") { continue }
+        rounds += 1
+        replay.known.insert("$id:${key[5..key.len()]}",state.locals.get(key) ?? fail .Channel)
+    }
+    let record = std.json.Value.parse(state.pending) ?? fail .Channel
+    let rows = if has(record,"slots") { field(record,"slots") } else { record.clone() }
+    let sent: Vec<str> = []
+    if rows.is_array() {
+        for i in 0..rows.len() { sent.push(text(rows.at(i) ?? fail .Channel,"request")) }
+    } else { sent.push(record.encode()) }
+    for raw in sent {
+        if raw == "" { continue }
+        let row = std.json.Value.parse(raw) ?? fail .Channel
+        if text(row,"op") == "nextJob" { rounds += 1 }
+        let _ = replay.known.remove(text(row,"call"))
+        replay.pending.insert(text(row,"call"),raw.clone())
+    }
+    // The journal drops a released round, and an older VM kept no copy.
+    if rounds != state.cursor { fail drifted() }
+    for call in replay.known.keys_view() { replay.ids.push(call_index(call,id)?) }
+    for call in replay.pending.keys_view() { replay.ids.push(call_index(call,id)?) }
+    replay.ids.sort()
+    move replay
+}
+
+// Equal prompts in racing lanes swap their occurrence numbers with their IDs.
+priv fn same_payload(a: std.json.Value, b: std.json.Value, exact: bool) -> bool {
+    if exact || !a.is_object() || !b.is_object() { return a.encode() == b.encode() }
+    let names = keys(a)
+    if names.len() != keys(b).len() { return false }
+    for name in names {
+        if name != "occurrence" && field(a,name).encode() != field(b,name).encode() { return false }
+    }
+    true
+}
+
+// The engine snapshot of the last pause. Reject if the engine does not repeat
+// the recorded run. Nothing leaves this function before that.
+priv fn replay_pause(request: std.json.Value, body: std.json.Value, state: Continuation,
+    mut buffer: std.bytes.Bytes) -> str needs { Engine, std.sys.Clock } fails { Failure } {
+    let id = text(request,"runId")
+    let script = text(request,"script")
+    let source = text(prepare(script,mut buffer)?,"source")
+    let replay = replay_from(request,body,state)?
+    let steps = lookup(field(request,"steps"),true)
+    let open: Vec<OpenCall> = []
+    let at: u64 = 0
+    let last: u64 = 0
+    let shift: u64 = 0
+    let gap: u64 = 0
+    let issued: Map<u64,str> = Map.new()
+    let before = at
+    let phase = "null"
+    let command = "{\"op\":\"run\",\"snapshotLimit\":16777216,\"runId\":${q(id)},\"args\":${field(request,"args").encode()}}"
+    let reply = command.clone()
+    loop {
+        let message = exchange(mut buffer,reply)?
+        let op = text(message,"op")
+        let data = field(message,"data")
+        if op == "park" && at < replay.ids.len() && at > before {
+            // With one lane open the engine can park before another lane has
+            // used its answer. Resume its own snapshot while calls still follow.
+            before = at
+            if Engine.finish() != 0 { fail .Channel }
+            let _ = prepare(script,mut buffer)?
+            check_header(mut buffer,data.encode(),q(id),source)?
+            reply = command.clone()
+            continue
+        }
+        if op == "park" {
+            if at != replay.ids.len() || open.len() != replay.pending.len() || phase != state.phase { fail drifted() }
+            return restore_cursor(data.as_str() ?? fail .Channel,id,source,last,state.seq,open)?
+        }
+        reply = "null"
+        if op == "phase" { phase = data.encode(); continue }
+        if op == "log" || op == "step" && has(data,"error") { continue }
+        if op == "clock" { reply = "${now()}"; continue }
+        if op == "hash" { reply = q(hash(data.as_str() ?? "")); continue }
+        if op == "find" {
+            let n = field(data,"occurrence").as_u64() ?? fail .Channel
+            let key = "step-${hash(text(data,"name"))}-$n"
+            // The run that completed this step may have used two more IDs.
+            if steps.contains(key) { gap += 2 }
+            reply = hit(steps,key)
+            continue
+        }
+        if op != "call" { fail drifted() }
+        let sent = call_index(text(data,"call"),id)?
+        // A resumed engine asks again about the calls it still holds.
+        if issued.get_view(sent) is .Some(known) { reply = hit(replay.known,known); continue }
+        if at == replay.ids.len() || sent <= last && at > 0 { fail drifted() }
+        last = sent
+        let place = replay.ids[at]
+        if place < last+shift || place-last-shift > gap || (place-last)%2 != 0 { fail drifted() }
+        at += 1
+        shift = place-last
+        gap = 0
+        let recorded = replay.order.get(place) ?? place
+        let call = "$id:$recorded"
+        issued.insert(sent,call.clone())
+        if replay.pending.get_view(call) is .Some(raw) {
+            let row = std.json.Value.parse(raw) ?? fail .Channel
+            let asked = field(row,"payload")
+            if text(row,"op") != text(data,"op") || !same_payload(asked,field(data,"payload"),replay.order.is_empty()) { fail drifted() }
+            open.push(OpenCall { before:last, after:recorded, occurrence:field(asked,"occurrence").as_u64() ?? 0 })
+        } else if !replay.known.contains(call) { fail drifted() }
+        reply = hit(replay.known,call)
+    }
+}
+
+// None means that the engine did not repeat the recorded run.
+priv fn replay_run(request: std.json.Value, native: std.json.Value, saved: std.json.Value, wall: i64) -> Option<str> needs { Engine, Nesting, std.sys.Clock } fails { Failure } {
+    let state = std.json.decode<Continuation>(field(saved,"state").encode()) ?? fail .Channel
+    let buffer = std.bytes.Bytes.zeroed(33554432)
+    let script = text(request,"script")
+    let snapshot = try {
+        // An older native VM left out notes that the journal can still prove.
+        // Nothing has started yet, so a broken checkpoint is an ordinary refusal.
+        state = complete_notes(request,native,state,wall) catch { _ => fail drifted() }
+        replay_pause(request,field(native,"body"),state,mut buffer)?
+    } catch {
+        Failure.Channel => fail .Channel,
+        Failure.Reject(_) => return .None,
+    }
+    if Engine.finish() != 0 { fail .Channel }
+    let parsed = prepare(script,mut buffer)?
+    .Some(run(request,text(parsed,"source"),snapshot,mut buffer)?)
+}
+
+// Validate the same parsed header the executor would resume.
+priv fn check_header(mut buffer: std.bytes.Bytes, snapshot: str, id: str, source: str) needs { Engine } fails { Failure } {
+    let frame = exchange(mut buffer,"{\"op\":\"inspect\",\"snapshot\":$snapshot}")?
+    if text(frame,"op") != "header" { fail .Channel }
+    let header = field(frame,"data")
+    if field(header,"runId").encode() != id || text(header,"code") != source {
+        fail .Reject("Snapshot belongs to another program")
+    }
+}
+
+priv fn run(request: std.json.Value, source: str, resumed: str, mut buffer: std.bytes.Bytes) -> str needs { Engine, std.sys.Clock } fails { Failure } {
+    let steps = lookup(field(request,"steps"),true)
+    let answers = lookup(field(request,"answers"),false)
+    let calls: Vec<str> = []
+    let changes: Vec<str> = []
+    let bytes: u64 = 0
+    let id = q(text(request,"runId"))
+    let args = field(request,"args").encode()
+    let snapshot = q(resumed)
+    if snapshot != "\"\"" {
+        check_header(mut buffer,snapshot,id,source)?
+    }
+    let reply = "{\"op\":\"run\",\"snapshotLimit\":16777216,\"runId\":$id,\"args\":$args}"
+    loop {
+        let message = exchange(mut buffer,reply)?
+        let op = text(message,"op")
+        let data = field(message,"data")
+        if op == "done" || op == "failed" || op == "park" {
+            let extra = if op == "done" { "\"value\":${data.encode()}" }
+                else if op == "failed" { "\"error\":${data.encode()}" }
+                else { "\"snapshot\":${data.encode()},\"calls\":${list(calls)}" }
+            return "{\"kind\":\"$op\",$extra,\"changes\":${list(changes)}}"
+        }
+        if op == "fatal" {
+            return "{\"kind\":\"failed\",\"error\":${data.encode()},\"changes\":${list(changes)}}"
+        }
+        if op == "clock" { reply = "${now()}"; continue }
+        if op == "hash" { reply = q(hash(data.as_str() ?? "")); continue }
+        if op == "call" {
+            let key = text(data,"call")
+            if !answers.contains(key) {
+                if calls.len() >= 4096 { fail .Reject("Workflow call budget exceeded") }
+                let call = data.encode()
+                bytes += call.len()
+                if bytes > 33554432 { fail .Channel }
+                calls.push(move call)
+            }
+            reply = hit(answers,key)
+            continue
+        }
+        reply = "null"
+        let change = ""
+        if op == "find" || op == "step" {
+            let name = text(data,"name")
+            let occurrence = field(data,"occurrence").as_u64() ?? fail .Channel
+            let key = "step-${hash(name)}-$occurrence"
+            if op == "find" { reply = hit(steps,key); continue }
+            let phase = field(data,"phase").encode()
+            let started = field(data,"startedAt").as_u64() ?? fail .Channel
+            let outcome = if has(data,"error") {
+                "\"state\":\"failed\",\"error\":${q(text(data,"error"))}"
+            } else {
+                reply = field(data,"result").encode()
+                steps.insert(key.clone(),reply.clone())
+                "\"state\":\"completed\",\"result\":$reply"
+            }
+            change = "{\"type\":\"step\",\"step\":{\"key\":\"$key\",\"name\":${q(name)},\"phase\":$phase,\"startedAt\":$started,\"endedAt\":${now()},$outcome}}"
+        } else if op == "phase" {
+            change = "{\"type\":\"phase\",\"title\":${data.encode()}}"
+        } else if op == "log" {
+            change = "{\"type\":\"log\",\"message\":${q(truncate(data.as_str() ?? ""))}}"
+        } else { fail .Channel }
+        if changes.len() >= 4096 { fail .Reject("Workflow event budget exceeded") }
+        bytes += change.len()
+        if bytes > 33554432 { fail .Channel }
+        changes.push(move change)
+    }
+}
+
+priv fn error_frame(reason: str) -> str { "{\"kind\":\"error\",\"error\":${q(truncate(reason))}}" }
+
+// Repeat work of this slice in a branch: the whole replay, or else the native
+// slice so that the program handles its own error. None means that it was
+// refused or ran out of time. Nothing has left the process then.
+priv fn repeated(request: std.json.Value, native: std.json.Value, saved: std.json.Value, replay: bool, wall: i64) -> Option<str>
+    needs { Engine, Nesting, std.sys.Clock } fails { Failure } {
+    let size = Engine.branch(Engine.last())
+    if size < 0 { return .None }
+    if size == 0 {
+        let frame = try {
+            if replay {
+                if Engine.unlimit() != 0 { fail .Channel }
+                replay_run(request,native,saved,wall)? ?? ""
+            } else { native_run(request,native,saved,false)?.frame.clone() }
+        } catch {
+            Failure.Channel => {
+                let _ = Engine.finish()
+                let _ = Engine.leave("")
+                return .None
+            },
+            Failure.Reject(reason) => error_frame(reason),
+        }
+        // An engine that ends badly refuses its frame. Afterwards none is left running.
+        if Engine.finish() != 0 { frame = "" }
+        size = Engine.leave(frame)
+        if size <= 0 { return .None }
+    }
+    let data = std.bytes.Bytes.zeroed(size.to_u64())
+    if Engine.result(mut data.slice_mut(0,size.to_u64())) != 0 { fail .Channel }
+    .Some(data.to_str() ?? fail .Channel)
+}
+
+// None hands the slice to the engine. The native events and pending calls of
+// this slice have not left the process, so drop them. An imported pause still
+// belongs to the engine, and without one it stays usable for a paired host.
+priv fn native_slice(request: std.json.Value, native: std.json.Value, saved: std.json.Value, imported: bool) -> Option<str> needs { Engine, Nesting, std.sys.Clock } fails { Failure } {
+    let paired = Engine.available() != 0
+    let slice = native_run(request,native,saved,paired) catch {
+        Failure.Channel => fail .Channel,
+        Failure.Reject(reason) => {
+            if !paired || !engine_only(reason) { fail .Reject(move reason) }
+            Slice { frame:"{\"kind\":\"failed\",\"error\":${q(truncate(reason))},\"changes\":[]}", engine:true, caught:true }
+        },
+    }
+    if slice.engine && imported && !paired { return .None }
+    if !slice.engine || !paired { return .Some(slice.frame.clone()) }
+    if imported || saved.is_null() {
+        if Engine.unlimit() != 0 { fail .Channel }
+        return .None
+    }
+    let wall = if slice.caught { retrace_wall(Engine.wall_time()) } else { Engine.last() }
+    if repeated(request,native,saved,true,wall)? is .Some(frame) { return .Some(frame.clone()) }
+    // Let the program handle its own error after all. Without time for that,
+    // the limit itself ends the run. A run without a handler for it, or with
+    // any other limit, would only end the same way again.
+    if slice.caught {
+        if repeated(request,native,saved,false,0)? is .Some(frame) { return .Some(frame.clone()) }
+    }
+    .Some(slice.frame.clone())
+}
+
+priv fn process(request: std.json.Value) -> str needs { Engine, Nesting, std.sys.Clock, std.sys.Random } fails { Failure } {
+    let op = text(request,"op")
+    let script = text(request,"script")
+    if script.trim().is_empty() { fail .Reject("script is required: export const meta = { name, description, phases } followed by the body") }
+    let size = units(script)
+    if size > 100000 { fail .Reject("script is $size characters; the limit is 100000") }
+    if op == "project" { return project(request,script)? }
+    if op != "run" && op != "check" && op != "compile" && op != "webhook" { fail .Reject("Unknown interpreter operation") }
+    if op == "run" && has(request,"snapshot") && !(field(request,"snapshot") is .Str(_)) {
+        fail .Reject("Invalid workflow snapshot")
+    }
+    let snapshot = if op == "run" { text(request,"snapshot") } else { "" }
+    if snapshot.len() > 16777216 { fail .Reject("Workflow snapshot budget exceeded") }
+    let saved = if snapshot == "" { std.json.Value.Null } else {
+        std.json.Value.parse(snapshot) ?? fail .Reject("Invalid workflow snapshot")
+    }
+    if snapshot == "" || has(saved,"nativeWorkflow") {
+        let checking = op == "check" || op == "compile"
+        let native = native_parse(script,checking) catch {
+            Failure.Channel => fail .Channel,
+            Failure.Reject(reason) => {
+                if checking && check_diagnostic(reason) {
+                    fail .Reject(move reason)
+                }
+                std.json.Value.Null
+            },
+        }
+        if !native.is_null() && (op != "run" || snapshot != "" ||
+            !oversized_batch(native,request) && !inherited_argument(field(native,"body"),field(request,"args"))?) {
+            if Engine.limit() != 0 { fail .Channel }
+            let scratch = std.bytes.Bytes.new()
+            let metadata = compile(request,native,mut scratch)?
+            if op != "run" { return move metadata }
+            if native_slice(request,native,saved,false)? is .Some(frame) { return frame.clone() }
+        }
+        else if snapshot != "" { fail .Reject("Snapshot belongs to another program") }
+    } else if has(saved,"state") || !field(field(saved,"header"),"sources").is_array() {
+        fail .Reject("Invalid workflow snapshot")
+    } else {
+        // A miss here must leave the original frame and executor untouched.
+        let native = native_parse(script) ?? std.json.Value.Null
+        if !native.is_null() && !has(native,"freshOnly") && !oversized_batch(native,request) {
+            let converted = import_pause(request,native,saved) ?? std.json.Value.Null
+            if !converted.is_null() {
+                if Engine.limit() != 0 { fail .Channel }
+                let scratch = std.bytes.Bytes.new()
+                let _ = compile(request,native,mut scratch)?
+                if native_slice(request,native,converted,true)? is .Some(frame) { return frame.clone() }
+            }
+        }
+    }
+    if Engine.available() == 0 { fail .Reject("Workflow requires the isolated JavaScript engine") }
+    let buffer = std.bytes.Bytes.zeroed(33554432)
+    let parsed = prepare(script,mut buffer)?
+    let metadata = compile(request,parsed,mut buffer)?
+    if op == "run" { return run(request,text(parsed,"source"),text(request,"snapshot"),mut buffer)? }
+    move metadata
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Engine, Nesting } {
+        let input = std.bytes.Bytes.new()
+        while (std.sys.Stdio.read_in(mut input) ?? return 65) > 0 {
+            if input.len() > 33554432 { return 65 }
+        }
+        let request = std.json.Value.parse(input.to_str() ?? return 65) ?? return 65
+        let result = process(request) catch {
+            Failure.Channel => return 70,
+            Failure.Reject(reason) => error_frame(reason),
+        }
+        if Engine.finish() != 0 || result.len() > 33554432 { return 70 }
+        std.sys.Stdio.write_out(result) ?? return 74
+        0
+    }
+}

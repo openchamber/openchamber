@@ -1,0 +1,10 @@
+sessionRuntime.memory sr_memory call
+sessionRuntime.entries sr_entries call
+sessionRuntime.pins sr_pins call
+sessionRuntime.pinChange sr_pin_change call
+sessionRuntime.writes sr_writes call
+sessionRuntime.visibility sr_visibility call
+sessionRuntime.selection sr_selection call
+sessionRuntime.tools sr_tools call
+sessionRuntime.team sr_team call
+sessionRuntime.rules sr_rules call

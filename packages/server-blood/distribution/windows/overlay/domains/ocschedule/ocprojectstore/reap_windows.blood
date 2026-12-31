@@ -1,0 +1,7 @@
+namespace ocprojectstore
+
+// A process number cannot prove that the writer has exited on Windows.
+// Leave the file in place, even when it looks stale.
+priv fn clear_dead(dir: std.os.DirFd, name: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    false
+}

@@ -1,0 +1,3 @@
+account.templateText account_template_text call
+account.templateTarget account_template_target call
+account.templateAccept account_template_accept call

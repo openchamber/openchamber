@@ -1,0 +1,56 @@
+namespace octree
+
+test "interrupted contributor setup cannot resume a different Git directory or revision" {
+    let state = Setup { path: "/copy", head: "abc", admin: "", status: "pending", phase: "directory-created", updated: 1 }
+    assert resumable_fork(state,"/repo/.git/worktrees/copy","abc")
+    state.admin = "/repo/.git/worktrees/copy"
+    state.status = "failed"
+    state.code = FORK_RECOVERY
+    assert setup_json(state).contains("CONTRIBUTOR_RECOVERY_REQUIRED")
+    assert !resumable_fork(state,"/repo/.git/worktrees/other","abc")
+    assert !resumable_fork(state,state.admin,"def")
+    assert resumable_fork(state,state.admin,"abc")
+    state.status = "ready"
+    assert !resumable_fork(state,state.admin,"abc")
+}
+
+test "task branches carry the issue once and keep the repository prefix" {
+    assert item_key("fix/login","issue-123-") == "fix/123-login"
+    assert item_key("fix/1234-login","issue-123-") == "fix/123-1234-login"
+    assert item_key("fix/OC-12/login","oc-12-") == "fix/OC-12/login"
+}
+
+test "a stored submodule still reports local commits after its checkout is gone" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-modules")?
+        defer tmp.close_quiet()
+        let base = tmp.path()
+        let module = "$base/lib/ui"
+        std.sys.Fs.make_dir_all(module)?
+        std.sys.write_text("$module/HEAD","ref: refs/heads/main\n")?
+        let work = Work {}
+        let result = try stored_modules(base,"",0,mut work,[],{ cmd =>
+            if cmd.root != module || !cmd.args.contains("--git-dir=.") { return .None }
+            .Some(Output { code: 0, out: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n" })
+        })
+        assert result.is_ok() && work.unpushed == ["lib/ui"]
+        std.sys.Fs.symlink(module,"$base/link")?
+        assert (try stored_modules(base,"",0,mut work,[module],{ _ => .None })).is_err()
+    }
+}
+
+test "snapshot and archive names cannot escape their ref namespace" {
+    assert(!token("../heads/main",80,false))
+    assert(!token("run..ref",255,true))
+    assert(!token("a\0b",80,false))
+    assert(token("archive_001",80,false))
+    assert(slug("refs/heads/topic/linked task") == "topic-linked-task")
+}
+
+test "interrupted setup exposes the recovery code without private paths" {
+    let pending = Setup { path: "/tmp/example", head: "", admin: "", status: "failed", phase: "git-ready", updated: 1, code: "OUTCOME_UNKNOWN" }
+    let data = setup_json(pending)
+    assert(data.contains("\"errorCode\":\"OUTCOME_UNKNOWN\""))
+    assert(!data.contains("/tmp/example"))
+    assert(!data.contains("setup-ready"))
+}

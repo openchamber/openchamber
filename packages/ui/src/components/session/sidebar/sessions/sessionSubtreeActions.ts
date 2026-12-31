@@ -1,13 +1,16 @@
 import type { ExternalToast } from 'sonner';
 import type { Session } from '@/lib/opencode/model';
 import { toast } from '@/components/ui';
-import { getRuntimeKey } from '@/lib/runtime-switch';
+import { KEEP_TOAST_REACHABLE_CLASS } from '@/components/ui/toast';
+import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { takeSessionActionFailure } from '@/sync/session-action-failures';
 import { describeSessionActionError } from './sessionActionError';
 import type { I18nKey, I18nParams } from '@/lib/i18n';
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { readGlobalSessionLineage } from '@/stores/sessionLineage';
 import { useSessionUIStore, type SessionUIState } from '@/sync/session-ui-store';
+import { holdSessionsForDelete, useSessionsAwaitingDeleteStore } from '@/sync/session-optimistic-edits';
+import { afterDelay } from '@/lib/timing/afterDelay';
 import { ensureLineageLoaded } from '@/sync/session-children-window';
 import { areChildSessionsWindowed } from '@/stores/childSessionsWindow';
 import { buildActiveSessionNode } from '../list/sessionCollection';
@@ -19,8 +22,10 @@ export type SessionSubtreeAction = 'archive' | 'delete';
 
 export type SessionSubtreeStore = Pick<
   SessionUIState,
-  'archiveSession' | 'archiveSessions' | 'deleteSession' | 'deleteSessions'
+  'archiveSession' | 'archiveSessions' | 'deleteSessions'
 >;
+
+const DELETE_UNDO_WINDOW_MS = 5000;
 
 type SessionSubtreeOutcome = {
   succeededIds: string[];
@@ -62,7 +67,7 @@ export const collectParentIdDescendantIds = (root: SessionNode): string[] => {
 
 export const buildActiveSessionTreeFromCache = (root: Session): SessionNode => {
   const childrenByParentId = new Map<string, Session[]>();
-  for (const session of readGlobalSessionLineage().descendantsOf(root.id, 'active')) {
+  for (const session of readGlobalSessionLineage().descendantsOf(root.id, root.time?.archived ? 'all' : 'active')) {
     const parentId = session.parentID;
     if (!parentId) continue;
     const siblings = childrenByParentId.get(parentId) ?? [];
@@ -86,6 +91,13 @@ const failureDescription = (ids: readonly string[], t: Translate): { description
   return error ? { description: describeSessionActionError(error, t) } : undefined;
 };
 
+const reopenClosedSession = (reopenId: string): void => {
+  const ui = useSessionUIStore.getState();
+  if (ui.currentSessionId !== null) return;
+  const session = useGlobalSessionsStore.getState().entityById.get(reopenId);
+  if (session) ui.setCurrentSession(reopenId, resolveGlobalSessionDirectory(session));
+};
+
 export const undoArchive = async (
   archivedIds: readonly string[],
   reopenId: string | null,
@@ -97,12 +109,71 @@ export const undoArchive = async (
   if (failedIds.length > 0) {
     toast.error(t('sessions.sidebar.session.restore.error'), failureDescription(failedIds, t));
   }
-  if (!reopenId || !restoredIds.includes(reopenId)) return;
-  const ui = useSessionUIStore.getState();
-  if (ui.currentSessionId !== null || getRuntimeKey() !== runtimeKey) return;
-  const session = useGlobalSessionsStore.getState().entityById.get(reopenId);
-  if (session) ui.setCurrentSession(reopenId, resolveGlobalSessionDirectory(session));
+  if (reopenId && restoredIds.includes(reopenId) && getRuntimeKey() === runtimeKey) reopenClosedSession(reopenId);
 };
+
+type SessionDeleteResult = Awaited<ReturnType<SessionUIState['deleteSessions']>>;
+
+export const deleteSessionsAfterUndo = (
+  { ids: requestedIds, message, description, remove }: {
+    ids: string[];
+    message: string;
+    description?: ExternalToast['description'];
+    remove: SessionUIState['deleteSessions'];
+  },
+  t: Translate,
+): Promise<SessionDeleteResult | null> => new Promise((resolve, reject) => {
+  const awaitingDelete = useSessionsAwaitingDeleteStore.getState().ids;
+  const ids = requestedIds.filter((id) => !awaitingDelete.has(id));
+  if (ids.length === 0) {
+    resolve(null);
+    return;
+  }
+  const runtimeKey = getRuntimeKey();
+  const isCurrentRuntime = captureRuntimeInstance();
+  const release = holdSessionsForDelete(ids);
+  const ui = useSessionUIStore.getState();
+  const reopenId = ui.currentSessionId !== null && ids.includes(ui.currentSessionId) ? ui.currentSessionId : null;
+  if (reopenId) ui.setCurrentSession(null);
+  let settled = false;
+  const settle = (): void => {
+    settled = true;
+    stopWatchingRuntime();
+  };
+  const cancel = (): void => {
+    settle();
+    cancelDelete();
+    release();
+    resolve(null);
+  };
+  const toastId = toast.success(message, {
+    description,
+    duration: DELETE_UNDO_WINDOW_MS,
+    className: KEEP_TOAST_REACHABLE_CLASS,
+    action: {
+      label: t('sessions.sidebar.session.delete.undo'),
+      onClick: () => {
+        if (settled) return;
+        cancel();
+        if (reopenId) reopenClosedSession(reopenId);
+      },
+    },
+  });
+  // external: https://github.com/emilkowalski/sonner/blob/main/src/index.tsx Toast hover pauses expiry, so the undo deadline uses its own timer.
+  const cancelDelete = afterDelay(DELETE_UNDO_WINDOW_MS, () => {
+    settle();
+    toast.dismiss(toastId);
+    remove(ids, { expectedRuntimeKey: runtimeKey }).finally(release).then((result) => {
+      if (reopenId && result.failedIds.includes(reopenId) && isCurrentRuntime()) reopenClosedSession(reopenId);
+      resolve(result);
+    }, reject);
+  });
+  const stopWatchingRuntime = subscribeRuntimeEndpointChanged(() => {
+    if (isCurrentRuntime()) return;
+    cancel();
+    toast.dismiss(toastId);
+  });
+});
 
 export const archiveUndoToastOptions = (
   archivedIds: readonly string[],
@@ -125,35 +196,30 @@ export const runSessionSubtreeAction = async (
   store: SessionSubtreeStore,
   t: Translate,
 ): Promise<SessionSubtreeOutcome> => {
-  const hardDelete = action === 'delete';
-  const reopenId = useSessionUIStore.getState().currentSessionId === session.id ? session.id : null;
-  if (descendantIds.length === 0) {
-    const success = hardDelete
-      ? await store.deleteSession(session.id)
-      : await store.archiveSession(session.id);
-    if (success) {
-      if (hardDelete) toast.success(t('sessions.sidebar.session.delete.success'));
-      else toast.success(t('sessions.sidebar.session.archive.success'), archiveUndoToastOptions([session.id], reopenId, t));
-      return { succeededIds: [session.id], failedIds: [] };
+  const ids = [session.id, ...descendantIds];
+  if (action === 'delete') {
+    const result = await deleteSessionsAfterUndo({
+      ids,
+      message: descendantIds.length === 0
+        ? t('sessions.sidebar.session.delete.success')
+        : t('sessions.sidebar.bulkActions.deletedPlural', { count: ids.length }),
+      remove: store.deleteSessions,
+    }, t);
+    if (!result) return { succeededIds: [], failedIds: [] };
+    if (result.failedIds.length > 0) {
+      toast.error(t('sessions.sidebar.session.delete.error'), failureDescription(result.failedIds, t));
     }
-    toast.error(hardDelete
-      ? t('sessions.sidebar.session.delete.error')
-      : t('sessions.sidebar.session.archive.error'), failureDescription([session.id], t));
-    return { succeededIds: [], failedIds: [session.id] };
+    return { succeededIds: result.deletedIds, failedIds: result.failedIds };
   }
 
-  const ids = [session.id, ...descendantIds];
-  if (hardDelete) {
-    const { deletedIds, failedIds } = await store.deleteSessions(ids);
-    if (failedIds.length === 0) {
-      const totalDeleted = deletedIds.length;
-      toast.success(totalDeleted === 1
-        ? t('sessions.sidebar.bulkActions.deletedSingle', { count: totalDeleted })
-        : t('sessions.sidebar.bulkActions.deletedPlural', { count: totalDeleted }));
-    } else {
-      toast.error(t('sessions.sidebar.session.delete.error'), failureDescription(failedIds, t));
+  const reopenId = useSessionUIStore.getState().currentSessionId === session.id ? session.id : null;
+  if (descendantIds.length === 0) {
+    if (await store.archiveSession(session.id)) {
+      toast.success(t('sessions.sidebar.session.archive.success'), archiveUndoToastOptions([session.id], reopenId, t));
+      return { succeededIds: [session.id], failedIds: [] };
     }
-    return { succeededIds: deletedIds, failedIds };
+    toast.error(t('sessions.sidebar.session.archive.error'), failureDescription([session.id], t));
+    return { succeededIds: [], failedIds: [session.id] };
   }
 
   const { archivedIds, failedIds } = await store.archiveSessions(ids);

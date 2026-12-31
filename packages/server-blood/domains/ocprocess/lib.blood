@@ -1,0 +1,245 @@
+namespace ocprocess
+
+@derive(Copy)
+pub enum Error {
+    Invalid,
+    Entropy,
+    Profile,
+    Spawn,
+    Exited,
+    Timeout,
+    Output,
+}
+
+pub fn Child.port(c: Child) -> u16 { if c.local_port != 0 { c.local_port } else { c.bound } }
+/// The authenticated local transport for a Core bound to a specific interface.
+pub fn Child.route(mut c: Child, port: u16) { c.local_port = port }
+pub fn Child.password(c: Child) -> str { c.secret.clone() }
+pub fn Child.pid(c: Child) -> u32 { if c.process.is_empty() { c.left.pid.to_u32() } else { c.process[0].pid() } }
+pub fn Child.running(mut c: Child) -> bool needs { std.os.Libc } fails { std.sys.IoError } {
+    if c.process.is_empty() { return !left_ended(c.left, 0) }
+    c.process[0].try_wait()?.is_none()
+}
+
+priv fn announced(line: str, hostname: str = "127.0.0.1") -> u16 {
+    let url = ""
+    if line.starts_with("{") {
+        let msg: Announcement = std.json.decode(line) ?? return 0
+        url = msg.url.clone()
+    } else {
+        for prefix in ["server listening on ", "opencode server listening on "] {
+            if line.starts_with(prefix) { url = line[prefix.len()..line.len()].clone() }
+        }
+    }
+    let base = if hostname.contains(":") { "http://[$hostname]:" } else { "http://$hostname:" }
+    if !url.starts_with(base) || url.len() > base.len() + 5 { return 0 }
+    port_number(url[base.len()..url.len()].clone())
+}
+
+priv fn port_number(digits: str) -> u16 {
+    if digits.is_empty() || digits.len() > 5 { return 0 }
+    let port = std.num.parse_u64(digits) ?? return 0
+    if port > 65535 || "$port" != digits { return 0 }
+    port.to_u16()
+}
+
+/// Waits at most `budget` nanoseconds for the child to announce its port. False means not yet, so ask again.
+pub fn Child.listening(mut c: Child, budget: u64) -> bool
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc } fails { Error } {
+    if c.bound != 0 { return true }
+    if c.process.is_empty() { fail .Exited }
+    let started = std.sys.Clock.now()
+    loop {
+        let elapsed = std.sys.Clock.now() - started
+        if elapsed >= budget { return false }
+        let count = c.process[0].read_stdout_within(mut c.output, budget - elapsed) catch {
+            std.sys.IoError { kind, .. } => {
+                if kind is .TimedOut { return false }
+                fail .Output
+            }
+        }
+        if count == 0 { fail .Exited }
+        if c.output.len() > 65536 { fail .Output }
+        let from = c.offset
+        for i in from..c.output.len() {
+            if c.output.view_of()[i] == 10 {
+                let line = std.text.from_utf8_slice(c.output.view_of()[c.offset..i]) ?? fail .Output
+                c.offset = i + 1
+                let port = if c.service { port_number(line) } else { announced(line.trim(), c.hostname) }
+                if port != 0 {
+                    let exit = c.process[0].try_wait() ?? fail .Output
+                    if exit.is_some() { fail .Exited }
+                    validate(c.lock, c.home)?
+                    if !c.launch.is_empty() { owner_save(c.lock, c.home, c.secret, c.launch, port)? }
+                    c.bound = port
+                    return true
+                }
+            }
+        }
+    }
+}
+
+priv fn settle(move child: Child, budget: u64) -> Child
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } fails { Error } {
+    let c = move child
+    errdefer discard(move c)
+    if !c.listening(budget)? { fail .Timeout }
+    move c
+}
+
+pub struct RetryPlugin {
+    pub hostname: str = "127.0.0.1"
+    pub preload: str = ""
+    pub config: str = ""
+    pub token: str = ""
+    pub binding: str = ""
+    pub generation: str = ""
+    pub extra: Vec<str> = []
+    /// The user's variables. A name this launch sets itself stays as set.
+    pub variables: Vec<(str, str)> = []
+}
+
+// The environment of a launch. The second value is where the launcher's own variables begin.
+priv fn variables(profile: str, plugin: RetryPlugin, config_file: str, user: Vec<(str, str)>, secret: str) -> (Vec<str>, u64) {
+    let env: Vec<str> = ["PATH=/usr/bin:/bin"]
+    let base: Vec<str> = if user.is_empty() { [
+        "HOME=$profile", "TMPDIR=$profile",
+        "XDG_DATA_HOME=$profile/data", "XDG_CONFIG_HOME=$profile/config",
+        "XDG_CACHE_HOME=$profile/cache", "XDG_STATE_HOME=$profile/state",
+        "XDG_RUNTIME_DIR=$profile", "OPENCODE_DISABLE_MODELS_FETCH=1",
+    ] } else { [] }
+    for line in base { env.push(line.clone()) }
+    for (name, value) in user {
+        // The user's saved variables below win over these, HOME stays.
+        if name == "PATH" { env[0] = "PATH=$value" } else if name == "HOME" { env.push("HOME=$value") }
+    }
+    env.push("OPENCODE_DISABLE_AUTOUPDATE=1")
+    env.push("OPENCODE_PASSWORD=$secret")
+    env.push("OPENCODE_SERVER_PASSWORD=$secret")
+    if !config_file.is_empty() { env.push("OPENCODE_CONFIG=$config_file") }
+    if !plugin.config.is_empty() {
+        env.push("OPENCODE_CONFIG_CONTENT=${plugin.config}")
+    }
+    if !plugin.token.is_empty() {
+        env.push("OPENCHAMBER_AGENT_TOOL_TOKEN=${plugin.token}")
+        env.push("OPENCHAMBER_LIMIT_BINDING=${plugin.binding}")
+        env.push("OPENCHAMBER_LIMIT_GENERATION=${plugin.generation}")
+    }
+    for item in plugin.extra { env.push(item.clone()) }
+    let own = env.len()
+    for (name, value) in plugin.variables {
+        if name == "PATH" && !value.is_empty() { env[0] = "PATH=$value:/usr/bin:/bin" }
+        let taken = reserved(name)
+        for i in 0..own { if env[i].starts_with("$name=") { taken = true } }
+        if !taken { env.push("$name=$value") }
+    }
+    let saved = env.len()
+    for (name, value) in user {
+        let taken = name == "PATH" || reserved(name)
+        for i in 0..saved { if env[i].starts_with("$name=") { taken = true } }
+        if !taken { env.push("$name=$value") }
+    }
+    google_keys(mut env)
+    let kept = appimage_strip(mut env, saved)
+    (move env, kept)
+}
+
+// Names only the launcher gives, in any letter case.
+priv fn reserved(name: str) -> bool {
+    let upper = std.text.ascii_upper_str(name)
+    upper.starts_with("OPENCHAMBER_") || upper == "OPENCODE_CONFIG" || upper == "OPENCODE_CONFIG_CONTENT" ||
+        upper == "OPENCODE_PASSWORD" || upper == "OPENCODE_SERVER_PASSWORD"
+}
+
+priv fn line_at(env: Vec<str>, name: str) -> Option<u64> {
+    for i in 0..env.len() { if env[i].starts_with("$name=") { return .Some(i) } }
+    .None
+}
+
+priv fn line_value(env: Vec<str>, name: str) -> str {
+    let .Some(i) = line_at(env, name) else { return "" }
+    env[i][name.len() + 1..env[i].len()].clone()
+}
+
+// Google providers read different names for one key. The first name with a value fills the blank ones.
+priv fn google_keys(mut env: Vec<str>) {
+    let names: Vec<str> = ["GOOGLE_GENERATIVE_AI_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY"]
+    let key = ""
+    for name in names {
+        let value = line_value(env, name)
+        if key.is_empty() && !value.trim().is_empty() { key = move value }
+    }
+    if key.is_empty() { return }
+    for name in names {
+        if !line_value(env, name).trim().is_empty() { continue }
+        if line_at(env, name) is .Some(i) { env[i] = "$name=$key" } else { env.push("$name=$key") }
+    }
+}
+
+priv fn unslashed(path: str) -> str {
+    let end = path.len()
+    if end > 1 { while end > 0 && path.byte(end - 1) == '/' { end -= 1 } }
+    path[0..end].clone()
+}
+
+// The AppImage launcher puts folders of the app in front. Programs of the user must not load from them.
+// Returns where the user's own lines begin after the removals.
+priv fn appimage_strip(mut env: Vec<str>, saved: u64) -> u64 {
+    if line_at(env, "ARGV0") is .Some(i) { env[i] = "" }
+    let app = unslashed(line_value(env, "APPDIR"))
+    let launcher: Vec<(str, Vec<str>)> = [
+        ("PATH", [app.clone(), "$app/usr/sbin"]),
+        ("LD_LIBRARY_PATH", ["$app/usr/lib"]),
+        ("GSETTINGS_SCHEMA_DIR", ["$app/usr/share/glib-2.0/schemas"]),
+        ("XDG_DATA_DIRS", ["$app/usr/share", "./share"]),
+    ]
+    for (name, added) in launcher {
+        if app.is_empty() { break }
+        let .Some(i) = line_at(env, name) else { continue }
+        let kept: Vec<str> = []
+        for part in line_value(env, name).split(":") {
+            if (part.is_empty() && name != "PATH") || added.contains(unslashed(part)) { continue }
+            kept.push(part.clone())
+        }
+        env[i] = if !kept.is_empty() { "$name=${std.text.join(kept, ":")}" } else if name == "PATH" { "PATH=/usr/bin:/bin" } else { "" }
+    }
+    let left: Vec<str> = []
+    let begin = saved
+    for i in 0..env.len() {
+        if env[i].is_empty() { if i < saved { begin -= 1 } } else { left.push(env[i].clone()) }
+    }
+    env = move left
+    begin
+}
+
+pub fn start(binary: str, profile: str, timeout_ms: u64, plugin: RetryPlugin = RetryPlugin {}, config_file: str = "", user: Vec<(str, str)> = [], launch: str = "") -> Child
+    needs { std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } fails { Error } {
+    if timeout_ms == 0 || timeout_ms > std.u64.MAX / 1000000 { fail .Invalid }
+    settle(begin(binary, profile, plugin, config_file, user, launch)?, timeout_ms * 1000000)?
+}
+
+/// Run a host-approved, self-contained SDK entry using only the installed runtime.
+pub fn start_service(directory: str, profile: str) -> Child
+    needs { std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } fails { Error } {
+    let exe = std.sys.Fs.resolve("/proc/self/exe") ?? fail .Invalid
+    let parent = std.path.parent(exe) ?? fail .Invalid
+    let binary = "$parent/bun"
+    if !profile.starts_with("/") || !directory.starts_with("/") ||
+        (std.sys.Fs.resolve(binary) ?? fail .Invalid) != binary ||
+        (std.sys.Fs.resolve(directory) ?? fail .Invalid) != directory { fail .Invalid }
+    let secret = std.enc.hex_str(std.sys.Random.bytes(32) ?? fail .Entropy)
+    let cmd = std.sys.command(binary)
+    // Keep spawn's locked profile as cwd until Bun enters the reviewed package.
+    cmd.cwd = profile.clone()
+    cmd.args = ["--no-env-file", "--no-install", "--cwd", directory.clone(), "$directory/service.mjs",
+        "serve", "--hostname", "127.0.0.1", "--port", "0"]
+    cmd.env = .Some(["PATH=/usr/bin:/bin", "HOME=$profile", "TMPDIR=$profile",
+        "XDG_DATA_HOME=$profile/data", "XDG_CONFIG_HOME=$profile/config",
+        "XDG_CACHE_HOME=$profile/cache", "XDG_STATE_HOME=$profile/state", "XDG_RUNTIME_DIR=$profile",
+        "OPENCODE_DISABLE_MODELS_FETCH=1", "OPENCODE_DISABLE_AUTOUPDATE=1",
+        "OPENCHAMBER_SERVICE_DATA_DIR=$profile", "OPENCHAMBER_SERVICE_TOKEN=$secret", "OPENCHAMBER_SERVICE_PORT=0"])
+    let fd = open_profile(profile)?
+    let child = spawn(cmd, secret, .Some(move fd))?
+    child.service = true
+    settle(move child, 5000000000)?
+}

@@ -1,0 +1,134 @@
+namespace ocfilesearch
+
+priv const NAMES_BYTES: u64 = 16777216
+
+/// A file name or a relative path suffix, as an agent writes it in a message.
+pub fn file_name_query(value: str) -> bool {
+    if trimmed(value).is_empty() || units(value) > 255 { return false }
+    for part in value.split("/") {
+        if part.is_empty() || part == "." || part == ".." { return false }
+        for i in 0..part.len() {
+            let b = part.byte(i)
+            // \ * ? [ ] :
+            if b == 92 || b == 42 || b == 63 || b == 91 || b == 93 || b == 58 { return false }
+        }
+    }
+    true
+}
+
+priv fn take_name(mut found: Vec<str>, mut bytes: u64, rel: str) fails { Error } {
+    bytes += rel.len() + 1
+    if bytes > NAMES_BYTES { fail .Failed }
+    found.push(rel.clone())
+}
+
+// Index entries stay listed when the file is ignored or already deleted.
+// A conflicted path has up to three entries.
+priv fn take_tracked(repo: Repository, dir: str, mut found: Vec<str>, mut bytes: u64) fails { Error } {
+    let prefix = if dir == repo.base { "" } else { std.path.relative(repo.base, dir) }
+    let previous = ""
+    for row in repo.index.list(prefix, git.index.Options { stages: .All }) {
+        let path = std.text.from_utf8_slice(row.path(repo.index)) ?? continue
+        if path == previous { continue }
+        take_name(mut found, mut bytes, path)?
+        previous = path.clone()
+    }
+}
+
+/// Relative paths of the untracked files, then of the tracked ones, both in
+/// byte order. This is `git ls-files --cached --others --exclude-standard`
+/// for a folder within the authorized root. The repository may start above the
+/// root. A managed chat is a standalone workspace: never consult a repository
+/// above it, and list ordinary files when it has no repository of its own.
+pub fn names(root: str, path: str, cancel: Cancel, standalone: bool = false) -> Vec<str>
+    needs { std.os.Libc, std.sys.Clock } fails { Error }
+{
+    check_cancel(cancel)?
+    let dir = folder(root, path)?
+    let rules = Rules { content: false }
+    let above = if standalone || inside_repository(root, dir) { 0 } else { enclosing(mut rules, root, cancel)? }
+    let parent = ancestors(mut rules, root, dir, above, cancel)?
+    let found: Vec<str> = []
+    let bytes: u64 = 0
+    let repo: u64 = 0
+    let queue: Vec<Pending> = [Pending { dir: dir.clone(), prefix: "", parent }]
+    let next: u64 = 0
+    while next < queue.len() {
+        check_cancel(cancel)?
+        let current = queue[next].clone()
+        next += 1
+        let top = current.prefix.is_empty()
+        if !top {
+            // Git never lists the files of a nested repository.
+            let marker = kind(root, current.dir, ".git")
+            if (marker is .Dir) || (marker is .File) { continue }
+        }
+        let items = listing(root, current.dir) catch {
+            Error.File(reason) => {
+                if top || reason is .OutsideRoot { fail .File(reason) }
+                continue
+            },
+            _ => ?,
+        }
+        let layer = enter(mut rules, root, current.dir, current.parent)
+        if top {
+            repo = rules.layers[layer - 1].repo
+            if repo == 0 && !standalone || repo != 0 && rules.repos[repo - 1].broken { fail .Failed }
+        }
+        for item in items.entries {
+            check_cancel(cancel)?
+            if item.name == ".git" { continue }
+            let nested = item.isDirectory && !item.isSymbolicLink
+            if !nested && !item.isFile && !item.isSymbolicLink { continue }
+            if ignored(rules, layer, item.path, nested) { continue }
+            let rel = std.path.join(current.prefix, item.name)
+            if nested {
+                queue.push(Pending { dir: item.path.clone(), prefix: rel, parent: layer })
+            } else if repo == 0 || !tracked(rules.repos[repo - 1], item.path, false) {
+                take_name(mut found, mut bytes, rel)?
+            }
+        }
+    }
+    found.sort_by { a, b => a.cmp(b) }
+    if repo != 0 { take_tracked(rules.repos[repo - 1], dir, mut found, mut bytes)? }
+    check_cancel(cancel)?
+    found
+}
+
+// Only a file known to be gone is dropped. Opening one that could not be
+// checked reports the reason.
+priv fn may_exist(root: str, path: str) -> bool needs { std.os.Libc } {
+    let checked = try ocfiles.stat(root, path)
+    !(checked is .Err(.Missing) || checked is .Err(.NotDirectory) || checked is .Err(.NotFile))
+}
+
+/// `named`, without the files that are no longer on disk.
+pub fn live_named(root: str, paths: Vec<str>, base: str, name: str, cancel: Cancel) -> Vec<str>
+    needs { std.os.Libc, std.sys.Clock } fails { Error }
+{
+    let suffix = "/$name"
+    let found: Vec<str> = []
+    for rel in paths {
+        if rel != name && !rel.ends_with(suffix) { continue }
+        check_cancel(cancel)?
+        let full = std.path.join(base, rel)
+        if found.contains(full) || !may_exist(root, full) { continue }
+        found.push(full)
+        if found.len() == 20 { break }
+    }
+    found
+}
+
+/// The first 20 distinct paths that are `name` or end with it as a suffix.
+pub fn named(paths: Vec<str>, base: str, name: str) -> Vec<str> {
+    let suffix = "/$name"
+    let found: Vec<str> = []
+    for rel in paths {
+        if rel != name && !rel.ends_with(suffix) { continue }
+        let full = std.path.join(base, rel)
+        if found.contains(full) { continue }
+        found.push(full)
+        if found.len() == 20 { break }
+    }
+    found
+}

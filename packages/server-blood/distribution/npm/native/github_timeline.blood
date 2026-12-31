@@ -1,0 +1,50 @@
+namespace core
+
+priv fn gh_timeline_query(c: Call, client: u64, variables: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_await(c, try c.method(client, "graphql", [c.arg(1), variables]), c.arg(0), "github.timeline", "")?
+}
+
+pub fn gh_links(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_timeline_query(c, c.get(c.arg(2), "octokit")?, gh_query_vars(c, c.arg(2))?)?
+}
+
+pub fn gh_references_field(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let variables = gh_variables(c, c.arg(3), c.arg(4), c.arg(5))?
+    gh_await(c, try gh_timeline_query(c, c.arg(2), variables), c.undefined(), "github.timelineField", "github.emptyResult")?
+}
+
+pub fn gh_timeline_field(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    if core.napi.js_len(c.env, c.arg(0))? > 0 { c.set(out, "references", c.arg(0))? }
+    out
+}
+
+pub fn gh_timeline(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = c.method(c.receiver(), "parse", [c.arg(0)])?
+    let nodes = gh_path(c, data, ["repository", "issueOrPullRequest", "timelineItems", "nodes"])?
+    let rows: Vec<u64> = []
+    for node in gh_values(c, nodes)? {
+        let source = gh_field(c, node, "source")?
+        if gh_missing(c, source)? || !gh_int(c, c.get(source, "number")?)? || !gh_truth(c, c.get(source, "url")?)? { continue }
+        let out = c.object()?
+        let pull = core.napi.js_is(c.env, c.get(source, "__typename")?, "PullRequest")?
+        c.set(out, "kind", c.string(if pull { "pull" } else { "issue" })?)?
+        gh_copy(c, out, source, ["number", "url"])?
+        let date = c.get(node, "createdAt")?
+        c.set(out, "createdAt", if gh_missing(c, date)? { c.null() } else { date })?
+        let actor = c.get(node, "actor")?
+        let author = c.null()
+        if !gh_missing(c, actor)? {
+            author = c.object()?
+            c.set(author, "login", c.get(actor, "login")?)?
+            gh_optional(c, author, "avatarUrl", c.get(actor, "avatarUrl")?)?
+        }
+        c.set(out, "author", author)?
+        gh_optional(c, out, "title", c.get(source, "title")?)?
+        gh_optional(c, out, "repo", gh_path(c, source, ["repository", "nameWithOwner"])?)?
+        let closes = c.get(node, "willCloseTarget")?
+        if !gh_missing(c, closes)? { c.set(out, "willCloseTarget", closes)? }
+        rows.push(out)
+    }
+    core.napi.js_list(c.env, rows)?
+}

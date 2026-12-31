@@ -1,0 +1,53 @@
+namespace core
+
+priv fn status_initial(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let status = c.object()?
+    c.set(status, "state", c.string("idle")?)?
+    c.set(status, "lastSyncedAt", c.null())?
+    c.set(status, "pending", c.number(0.0)?)?
+    for key in ["conflicts", "deferred", "skipped", "rejected"] {
+        c.set(status, key, core.napi.js_list(c.env, [])?)?
+    }
+    c.set(status, "pendingDeletes", c.null())?
+    c.set(status, "error", c.null())?
+    status
+}
+
+pub fn account_status_update(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let current = c.method(c.arg(0), "get", [c.arg(1)])?
+    let object = core.napi.js_global(c.env, "Object")?
+    let status = if account_missing(c, current)? { status_initial(c)? } else { c.method(object, "assign", [c.object()?, current])? }
+    if !account_missing(c, c.arg(2))? {
+        let state = c.get(c.arg(2), "state")?
+        if !account_missing(c, state)? {
+            if !core.napi.js_is(c.env, state, "syncing")? { c.set(status, "error", c.null())? }
+            if !core.napi.js_is(c.env, state, "needs-confirmation")? { c.set(status, "pendingDeletes", c.null())? }
+        }
+        let _ = c.method(object, "assign", [status, c.arg(2)])?
+    }
+    let _ = c.method(c.arg(0), "set", [c.arg(1), status])?
+    c.undefined()
+}
+
+pub fn account_status_snapshot(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let values = c.method(c.arg(0), "values", [])?
+    let latest = c.null()
+    let state = "idle"
+    loop {
+        let row = c.method(values, "next", [])?
+        if core.napi.js_truthy(c.env, c.get(row, "done")?)? { break }
+        let status = c.get(row, "value")?
+        let current = c.get(status, "state")?
+        if core.napi.js_is(c.env, current, "syncing")? { state = "syncing" }
+        if state == "idle" && core.napi.js_is(c.env, current, "error")? { state = "error" }
+        let at = c.get(status, "lastSyncedAt")?
+        if !core.napi.js_same(c.env, at, c.null())? {
+            latest = if core.napi.js_same(c.env, latest, c.null())? { at } else { c.method(core.napi.js_global(c.env, "Math")?, "max", [latest, at])? }
+        }
+    }
+    let out = c.object()?
+    c.set(out, "state", c.string(state)?)?
+    c.set(out, "lastSyncedAt", latest)?
+    c.set(out, "namespaces", c.method(core.napi.js_global(c.env, "Object")?, "fromEntries", [c.arg(0)])?)?
+    out
+}

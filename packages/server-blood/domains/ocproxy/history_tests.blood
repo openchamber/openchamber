@@ -1,0 +1,50 @@
+namespace ocproxy
+
+test "a repeated cursor or malformed page discards even a complete recent answer" {
+    let first = r#"{"data":[{"id":"a","type":"assistant","finish":"stop","time":{"completed":42},"content":[{"type":"text","text":"ok"}]},{"id":"u","type":"user","text":"test"}],"cursor":{"next":"x+/="}}"#
+    for bad in [first.clone(), "{}", "{"] {
+        let h = History.new()
+        assert h.page(first) is .Next(cursor) && cursor == "x%2B%2F%3D"
+        assert h.page(bad) is .Empty
+        assert h.page(r#"{"data":[]}"#) is .Empty
+        assert h.finish().is_none()
+    }
+}
+
+test "routing stops after eight pages, preserving answer model only for a complete tail" {
+    let h = History.new()
+    for i in 0..7 {
+        let page = "{\"data\":[{\"id\":\"s$i\",\"type\":\"agent-switched\"}],\"cursor\":{\"next\":\"$i\"}}"
+        assert h.page(page) is .Next(_)
+    }
+    assert h.page(r#"{"data":[{"type":"assistant","id":"a","time":{"completed":1234567890123},"model":{"id":"m","providerID":"p"},"finish":"stop","content":[{"type":"text","text":"  yes  "}]},{"id":"u","type":"user"}],"cursor":{"next":"ignored"}}"#) is .Done
+    let .Some(s) = h.finish() else { assert false; return }
+    assert s.turns.len() == 1 && s.turns[0].user == "[No text in user message]"
+    assert s.turns[0].assistant == "yes"
+    assert s.provider == "p" && s.model == "m" && s.completed == 1234567890123
+}
+
+test "incomplete tails, failed jobs and invalid quotes cannot leak partial history" {
+    for tail in [
+        r#"{"id":"z","type":"idle","outcome":"interrupted"}"#,
+        r#"{"id":"z","type":"synthetic","text":"background"}"#,
+        r#"{"id":"z","type":"assistant","time":{"completed":1},"finish":"stop","content":[{"type":"reasoning","text":"hidden"}]}"#,
+        r#"{"id":"z","type":"assistant","time":{"completed":1},"finish":"stop","error":{"type":"aborted"},"content":[{"type":"text","text":"bad"}]}"#,
+    ] {
+        let h = History.new()
+        assert h.page("{\"data\":[$tail],\"cursor\":{\"next\":\"older\"}}") is .Empty
+        assert h.finish().is_none()
+    }
+    let h = History.new()
+    assert h.page(r#"{"data":[{"id":"a","type":"assistant","finish":"stop","time":{"completed":42},"content":[{"type":"text","text":"ok"}]},{"id":"u","type":"user","metadata":{"openchamberContext":{"kind":"terminal","output":42}}}]}"#) is .Empty
+    assert h.finish().is_none()
+}
+
+test "shown keeps the user's text and attachments without injected instructions" {
+    let h = History.new()
+    assert h.page(r#"{"data":[{"id":"a","type":"assistant","finish":"stop","time":{"completed":42},"content":[{"type":"text","text":"ok"}]},{"id":"u","type":"user","text":"fix it"},{"id":"s2","type":"synthetic","text":"hidden rule"},{"id":"s1","type":"synthetic","metadata":{"openchamberContext":{"kind":"file-quote","quote":"line","text":"here"}}}]}"#) is .Done
+    let .Some(s) = h.finish() else { assert false; return }
+    let quote = "Attached file-quote:\n> line\n\nUser comment:\nhere"
+    assert s.turns[0].user == "$quote\n\nhidden rule\n\nfix it"
+    assert s.turns[0].shown == "$quote\n\nfix it"
+}

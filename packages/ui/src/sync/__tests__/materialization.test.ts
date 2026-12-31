@@ -199,6 +199,66 @@ describe("materializeSessionSnapshots", () => {
     expect((result.part.msg_1[0] as { text?: string })?.text).toBe("First chunk ")
   })
 
+  test("preserves a finalized text or reasoning part when a snapshot of an open message omits time.end", () => {
+    const sealedText: Part = {
+      id: "msg_1:text:0",
+      messageID: "msg_1",
+      sessionID: "ses_1",
+      type: "text",
+      text: "Waiting for the test suite to finish.",
+      time: { start: 1000, end: 1100 },
+    }
+    const sealedReasoning: Part = {
+      id: "msg_1:reasoning:0",
+      messageID: "msg_1",
+      sessionID: "ses_1",
+      type: "reasoning",
+      text: "Checking the output",
+      time: { start: 900, end: 950 },
+    }
+    const openTextSnapshot: Part = {
+      id: "msg_1:text:0",
+      messageID: "msg_1",
+      sessionID: "ses_1",
+      type: "text",
+      text: "Waiting for the test suite to finish.",
+      time: { start: 800 },
+    }
+    const staleReasoningSnapshot: Part = {
+      id: "msg_1:reasoning:0",
+      messageID: "msg_1",
+      sessionID: "ses_1",
+      type: "reasoning",
+      text: "",
+      time: { start: 900 },
+    }
+    const state = {
+      message: { ses_1: [message("msg_1")] },
+      part: { msg_1: [sealedReasoning, sealedText] },
+    }
+
+    const result = materializeSessionSnapshots(
+      state,
+      "ses_1",
+      [{ info: message("msg_1"), parts: [staleReasoningSnapshot, openTextSnapshot] }],
+    )
+
+    expect(result.part).toBe(state.part)
+    expect(result.part.msg_1[0]).toBe(sealedReasoning)
+    expect(result.part.msg_1[1]).toBe(sealedText)
+
+    const completedTextSnapshot: Part = {
+      ...openTextSnapshot,
+      time: { start: 800, end: 4000 },
+    }
+    const settled = materializeSessionSnapshots(
+      state,
+      "ses_1",
+      [{ info: completedAssistantMessage("msg_1"), parts: [sealedReasoning, completedTextSnapshot] }],
+    )
+    expect(settled.part.msg_1[1]).toEqual(completedTextSnapshot)
+  })
+
   test("preserves live streaming parts omitted by a stale snapshot", () => {
     const livePart = part("prt_1", "msg_1", "text", "First chunk ")
     const state = {

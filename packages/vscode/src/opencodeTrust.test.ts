@@ -5,12 +5,12 @@ import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { createOpenCodeTrust } from '../../web/server/lib/opencode-trust/index.js';
+import { createOpenCodeTrust } from '../../host-shared/lib/opencode-trust/index.js';
 import {
   configureProjectStartCommandSource,
   openCodeProjectStartCommandSource,
   readProjectStartCommand,
-} from '../../web/server/lib/opencode/project-start-command.js';
+} from '../../host-shared/lib/opencode/project-start-command.js';
 import {
   assertOpenCodeDirectoryTrusted,
   createTrustReviewDelivery,

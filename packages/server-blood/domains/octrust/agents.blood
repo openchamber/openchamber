@@ -1,0 +1,119 @@
+namespace octrust
+
+// Expand aliases with a shared budget before projecting frontmatter into
+// the same rule reader as JSONC. Explicit keys override merged defaults.
+priv fn yaml_json(doc: yaml.Doc, id: yaml.NodeId, depth: u64, mut budget: u64) -> str fails { Invalid } {
+    if depth > 64 || budget == 0 { fail Invalid {} }
+    budget -= 1
+    let .Some(node) = doc.resolve(id) else { fail Invalid {} }
+    if doc.tag(node).is_some() { fail Invalid {} }
+    if doc.kind(node) is .Scalar {
+        if doc.is_null(node) { return "null" }
+        if doc.as_bool(node) is .Some(b) { return std.json.encode(b) }
+        let .Some(s) = doc.as_str(node) else { fail Invalid {} }
+        return quote(s)
+    }
+    let parts: Vec<str> = []
+    let child = doc.first_child(node)
+    if doc.kind(node) is .Seq {
+        while child is .Some(current) {
+            parts.push(yaml_json(doc, current, depth + 1, mut budget)?)
+            child = doc.next_child(node, current)
+        }
+        return array(parts)
+    }
+    if !(doc.kind(node) is .Map) { fail Invalid {} }
+    let merged: Vec<str> = []
+    while child is .Some(key) {
+        let .Some(name) = doc.as_str(key) else { fail Invalid {} }
+        let .Some(value) = doc.next_child(node, key) else { fail Invalid {} }
+        let raw = yaml_json(doc, value, depth + 1, mut budget)?
+        if name == "<<" {
+            let v = std.json.Value.parse(raw) catch { std.json.Bad { .. } => fail Invalid {} }
+            if v.is_array() {
+                let total = v.len()
+                while total > 0 {
+                    total -= 1
+                    merge_map(mut merged, v.at(total) ?? .Null)?
+                }
+            } else { merge_map(mut merged, v)? }
+        } else { parts.push("${quote(name)}:$raw") }
+        child = doc.next_child(node, value)
+    }
+    for part in move parts { merged.push(move part) }
+    let body = std.text.join(merged, ",")
+    "{$body}"
+}
+
+priv fn merge_map(mut merged: Vec<str>, map: std.json.Value) fails { Invalid } {
+    if !map.is_object() { fail Invalid {} }
+    for k in keys_of(map) { merged.push("${quote(k)}:${field(map, k).encode()}") }
+}
+
+priv fn frontmatter(raw: str) -> std.json.Value fails { Invalid } {
+    let options = yaml.Options { allow_duplicate_keys: false, validate_aliases: true }
+    let doc = yaml.parse_with(raw, options) catch {
+        yaml.Error { .. } => {
+            let lines: Vec<str> = []
+            for line in raw.lines() {
+                if !line.is_empty() && !space(line.byte(0)) && !line.starts_with("#") {
+                    if (try line.find(":")) is .Ok(i) {
+                        let value = line[i + 1..line.len()].trim()
+                        if value.contains(":") && !value.starts_with("\"") && !value.starts_with("'") {
+                            lines.push("${line[0..i]}: |-\n  $value")
+                            continue
+                        }
+                    }
+                }
+                lines.push(line.clone())
+            }
+            yaml.parse_with(std.text.join(lines, "\n"), options) catch { yaml.Error { .. } => fail Invalid {} }
+        },
+    }
+    let .Some(root) = doc.doc_root(0) else { fail Invalid {} }
+    let budget: u64 = 16384
+    let json = yaml_json(doc, root, 0, mut budget)?
+    std.json.Value.parse(json) catch { std.json.Bad { .. } => fail Invalid {} }
+}
+
+priv fn walk_agents(mut scan: Scan, cwd: str, root: str, dir: str, nested: bool, global: bool, mut walking: Vec<str>) needs { std.sys.Fs } fails { Invalid } {
+    if kind(dir, true, true)?.is_none() { return }
+    let resolved = real(dir)?
+    if walking.contains(resolved) { return }
+    if walking.len() >= 128 { fail Invalid {} }
+    walking.push(move resolved)
+    let entries = names(dir)?
+    if entries.len() > scan.left { fail Invalid {} }
+    scan.left -= entries.len()
+    for name in entries {
+        let path = std.path.join(dir, name)
+        let found = kind(path, true, true)?
+        // A link to nothing or to itself holds no rules. The next scan sees a file that appears.
+        if found.is_none() { continue }
+        if found is .Some(.Dir) {
+            if nested && name != ".git" && name != "node_modules" && name != ".venv" && name != "venv" && name != "__pycache__" {
+                walk_agents(mut scan, cwd, root, path, nested, global, mut walking)?
+            }
+            continue
+        }
+        if !name.ends_with(".md") { continue }
+        let text = read(path)?.replace("\r\n", "\n")
+        if !text.starts_with("---\n") { continue }
+        let end = text.find_from("\n---", 4) ?? 0
+        if end <= 4 { continue }
+        let raw = text[4..end]
+        let rel = relative(root, path)
+        let doc = frontmatter(raw)?
+        apply_rules(mut scan, doc, relative(cwd, path), rel[0..rel.len() - 3].clone(), global)
+    }
+    let _ = walking.pop() ?? ""
+}
+
+priv fn agents(mut scan: Scan, cwd: str, dir: str, global: bool) needs { std.sys.Fs } fails { Invalid } {
+    if !global && scan.restrictions.is_empty() { return }
+    let walking: Vec<str> = []
+    for name in ["agent", "agents", "mode", "modes"] {
+        let root = std.path.join(dir, name)
+        walk_agents(mut scan, cwd, root, root, name.starts_with("agent"), global, mut walking)?
+    }
+}

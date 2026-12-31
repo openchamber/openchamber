@@ -1,0 +1,216 @@
+namespace ocdispatch
+
+@derive(Copy, Eq)
+pub enum Caller { Human, Cli, Plugin, Hub }
+
+pub struct Scope {
+    pub caller: Caller,
+    pub session: str = "",
+    pub directory: str,
+    pub project: str,
+    pub target: str = "",
+    pub owner: str = "",
+    pub caller_lead: bool = false,
+    pub allowed: bool,
+    pub cancelled: bool = false,
+    pub now: u64,
+    pub baseline: str = "",
+    pub previous_report: std.json.Value = .Null,
+    pub running: std.json.Value = .Null,
+}
+
+pub struct Reply {
+    pub status: u16,
+    pub json: str,
+}
+
+pub enum Plan {
+    Denied(Reply),
+    Report { session: str, patch: str, answer: Reply },
+    Dispatch { action: str, target: str, directory: str, parent: str, payload: str, own: bool, lead: bool, delivery: bool, implicit: bool, wait: bool, at: u64 },
+}
+
+priv fn text(v: std.json.Value, key: str) -> str {
+    trim((v.get(key) ?? .Null).as_str() ?? "")
+}
+
+priv fn trim(s: str) -> str {
+    let start = s.len()
+    let end: u64 = 0
+    let pos: u64 = 0
+    for c in s.chars() {
+        let next = pos + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if c != 65279 && (c == 133 || !std.text.is_whitespace(c)) {
+            if start == s.len() { start = pos }
+            end = next
+        }
+        pos = next
+    }
+    if start >= end { return "" }
+    s[start..end].clone()
+}
+
+priv fn flag(v: std.json.Value, key: str) -> bool {
+    (v.get(key) ?? .Null).as_bool() ?? false
+}
+
+priv fn error(code: u16, message: str) -> Reply {
+    Reply { status: code, json: "{\"error\":${std.json.encode(message)}}" }
+}
+
+priv fn deny(code: u16, message: str) -> Plan { .Denied(error(code, message)) }
+
+priv fn report(s: Scope, v: std.json.Value) -> Plan {
+    if s.caller != .Plugin || s.owner == "" || s.session == "" || s.owner == s.session {
+        return deny(403, "openchamber_report is only for a session another agent runs; end your turn with your answer")
+    }
+    let state = text(v, "state")
+    let summary = text(v, "summary")
+    let question = text(v, "question")
+    let waiting = text(v, "waitingFor")
+    let raw = v.get("minutes") ?? .Null
+    let n = raw.as_f64() ?? 0.0
+    let minutes = if n >= 1.0 && n <= 1440.0 && n.to_u64().to_f64() == n { n.to_u64() } else { std.num.parse_u64(text(v, "minutes")) ?? 0 }
+    let again = "Fix it and call openchamber_report again."
+    let states: Vec<str> = ["done","failed","waiting","needs-decision"]
+    let issues: Vec<str> = []
+    if !states.contains(state) { issues.push("state is required: one of done, waiting, needs-decision, failed") }
+    if summary == "" { issues.push("summary is required: the result or where things stand, in plain words") }
+    let wake = v.get("waitingFor") ?? .Null
+    if !wake.is_null() && wake.as_str().is_none() { issues.push("waitingFor is what will wake this session") }
+    let binding = bind(v.get("waitingOn") ?? .Null, if state == "waiting" { s.running.clone() } else { .Null })
+    if binding.invalid { issues.push(binding.reason.clone()) }
+    if !raw.is_null() && (raw.as_str().is_none() || text(v,"minutes") != "") && (minutes == 0 || minutes > 1440) {
+        issues.push("minutes is how long the wait should take, a whole number from 1 to 1440")
+    }
+    let decision = v.get("question") ?? .Null
+    if !decision.is_null() && decision.as_str().is_none() { issues.push("question is the decision you need, in plain text") }
+    let over = v.get("waitOver") ?? .Null
+    if !over.is_null() && !over.is_bool() && over.as_str() != .Some("true") && over.as_str() != .Some("false") && trim(over.as_str() ?? "?") != "" {
+        issues.push("waitOver is true or false: whether what you reported waiting for before has come or is no longer needed")
+    }
+    if !issues.is_empty() { return deny(400, "${std.text.join(issues,"; ")}. $again") }
+    if state == "needs-decision" && question == "" {
+        return deny(400, "needs-decision needs question: the decision you need, in plain text. $again")
+    }
+    if state == "waiting" && waiting == "" {
+        return deny(400, "waiting needs waitingFor, what will wake this session. $again")
+    }
+    let q = if state == "needs-decision" { std.json.encode(question) } else { "null" }
+    let w = if state == "waiting" { std.json.encode(waiting) } else { "null" }
+    let m = if state == "waiting" && minutes > 0 { "$minutes" } else { "null" }
+    let ended = flag(v,"waitOver") || text(v,"waitOver") == "true"
+    let episode = next_episode(s, state, minutes, ended, binding.ids)
+    if binding.reason != "" { return deny(400, "${binding.reason} $again") }
+    let patch = "{\"openchamber\":{\"report\":{\"state\":\"$state\",\"summary\":${std.json.encode(summary)},\"question\":$q,\"waitingFor\":$w,\"minutes\":$m,\"waitingOn\":${binding.items},\"episode\":$episode,\"at\":${s.now},\"afterIdleId\":${std.json.encode(s.baseline)}}}}"
+    let response = if binding.items == "null" { "{\"accepted\":true,\"state\":\"$state\",\"note\":\"Accepted. End your turn now.\"}" }
+        else if binding.items == "[]" { "{\"accepted\":true,\"state\":\"$state\",\"note\":\"No running work found. You will get one check-in if nothing wakes you. End your turn now.\"}" }
+        else { "{\"accepted\":true,\"state\":\"$state\",\"waitingOn\":${std.json.encode(binding.labels)},\"note\":\"Accepted. You are woken when one of these ends or is gone. End your turn now.\"}" }
+    .Report { session: s.session.clone(), patch: move patch, answer: Reply { status: 200, json: move response } }
+}
+
+pub fn plan(scope: Scope, action: str, input: std.json.Value) -> Plan {
+    if scope.cancelled { return deny(499, "Cancelled") }
+    if !scope.allowed || scope.directory == "" || scope.project == "" || !input.is_object() {
+        return deny(403, "Dispatch denied")
+    }
+    let parent = scope.session.clone()
+    if (scope.caller == .Plugin) != (parent != "") { return deny(403, "Invalid caller") }
+    if input.get_view("remoteOwner").is_some() { return deny(403, "Remote ownership requires a verified delegation") }
+    for key in ["directory", "projectId", "sessionId"] {
+        let value = text(input, key)
+        let valid = if key == "directory" { scope.directory == value } else if key == "projectId" { scope.project == value }
+            else if action == "report.send" { parent == value } else { scope.target == value }
+        if value != "" && !valid { return deny(403, "Unexpected dispatch target") }
+    }
+    if action == "report.send" { return report(scope, input) }
+    let create = action == "session.create"
+    let send = action == "session.send"
+    if !create && !send && action != "session.fork" { return deny(400, "Unknown dispatch action") }
+    if !create && (scope.target == "" || text(input, "sessionId") == "") { return deny(400, "sessionId is required") }
+    if !create && parent != "" && scope.owner != "" && scope.owner != parent && parent != scope.target {
+        return deny(403, "Unexpected session owner")
+    }
+    for key in ["wait","returnResult","ownWork","lead"] {
+        if input.get_view(key) is .Some(value) {
+            if !value.is_bool() { return deny(400, "$key must be a boolean") }
+        }
+    }
+    let own = flag(input, "ownWork")
+    let lead = flag(input, "lead")
+    let wait = flag(input, "wait")
+    let prompt = text(input, "prompt")
+    let given = input.get_view("outcome").is_some() || input.get_view("authority").is_some()
+    if given && (!create || scope.caller != .Plugin) { return deny(400,"Only session.create accepts outcome and authority") }
+    if given && (input.get("ownWork") ?? .Null) == .Bool(false) {
+        return deny(400,"outcome and authority conflict with ownWork:false")
+    }
+    if create && (given || (scope.caller_lead && own)) {
+        let outcome = text(input,"outcome")
+        let authority = text(input,"authority")
+        if outcome.is_empty() || authority.is_empty() || input.get_view("brief").is_some() ||
+            !(input.get("prompt") ?? .Str("")).is_str() {
+            return deny(400,"session.create: give outcome and authority. An optional prompt adds context.")
+        }
+        let context = if prompt.is_empty() { "" } else { "\n\nContext: $prompt" }
+        prompt = "Outcome: $outcome\n\nYou decide: $authority$context"
+        own = true
+    }
+    if lead && !create { return deny(400, "lead applies only to session.create. Only the user turns an existing session into a lead, from its menu") }
+    if lead && own { return deny(400, "lead cannot be combined with ownWork: a lead is a session the user follows and talks to; create it without ownWork") }
+    if !wait && input.get_view("timeout").is_some() { return deny(400, "timeout requires wait") }
+    if !wait && flag(input,"lastAssistant") { return deny(400, "lastAssistant requires wait") }
+    if text(input,"projectId") != "" && text(input,"directory") != "" { return deny(400, "Provide only one of projectId or directory") }
+    let pr = input.get_view("pullRequest").is_some()
+    if pr && !create { return deny(400, "pullRequest applies only to session.create") }
+    if input.get_view("folder").is_some() && !create { return deny(400, "folder applies only to session.create, session.moveToWorktree, and folder.move") }
+    if input.get_view("existingBranch").is_some() {
+        if text(input,"existingBranch") == "" { return deny(400, "existingBranch must be a non-empty branch name") }
+        if !create { return deny(400, "existingBranch applies only to session.create or session.moveToWorktree") }
+        if !pr && text(input,"worktree") == "" { return deny(400, "existingBranch needs worktree: pass the folder name for the worktree that checks the branch out") }
+    }
+    if own && !create {
+        let detail = if parent == "" { "" } else if send && parent == scope.target { ". returnResult works only when sending to another session; to prompt your own session, omit both ownWork and returnResult" }
+            else { ". To get this session's answer back from $action, pass returnResult: true with the prompt" }
+        return deny(400, "ownWork applies only to session.create$detail")
+    }
+    if own && parent == "" { return deny(400, "ownWork needs a calling session to nest the new session under") }
+    let owned = own || (send && parent != "" && scope.owner == parent && scope.target != parent)
+    let requested = input.get("wakeOnDone") ?? .Bool(false)
+    if input.get_view("wakeOnDone").is_some() && !scope.caller_lead { return deny(400,"wakeOnDone needs a lead.") }
+    let background = !wait && prompt != "" && !(send && parent == scope.target)
+    let opt_out = (input.get("returnResult") ?? .Null) == .Bool(false)
+    if requested != .Bool(false) && (wait || (opt_out && !owned)) { return deny(400,"wakeOnDone needs background result delivery.") }
+    let delivery = flag(input, "returnResult") || requested != .Bool(false) ||
+        (background && (owned || (scope.caller_lead && !opt_out && (action == "session.fork" ||
+            (send && (input.get_view("wakeOnDone").is_some() || flag(input,"answerNow")))))))
+    if delivery && wait { return deny(400, "returnResult cannot be combined with wait") }
+    if delivery && parent == "" { return deny(400, "returnResult needs a calling session to deliver the result to") }
+    if delivery && prompt == "" { return deny(400, "returnResult requires prompt") }
+    if delivery && send && parent == scope.target { return deny(400, "returnResult cannot deliver a session's result to itself") }
+    if !create && prompt == "" { return deny(400, "prompt is required") }
+    let payload = std.json.object()
+    if text(input, "projectId") == "" { payload.push("directory", .Str(scope.directory.clone())) }
+    if prompt != "" { payload.push("prompt",.Str(prompt)) }
+    if given { payload.push("authority",.Str(text(input,"authority"))) }
+    for key in ["projectId","title","model","agent","variant","messageId"] {
+        let value = text(input, key)
+        if value != "" { payload.push(key, .Str(move value)) }
+    }
+    if parent != "" && !(send && parent == scope.target) { payload.push("promptedBySessionId", .Str(parent.clone())) }
+    if flag(input, "goal") { payload.push("goal", .Bool(true)) }
+    if input.get_view("goalTokenBudget") is .Some(n) { payload.push("goalTokenBudget", n.clone()) }
+    if text(input, "worktree") != "" || pr {
+        let tree = std.json.object()
+        for key in ["worktree","branch","startRef","existingBranch"] {
+            let value = text(input, key)
+            let name = if key == "branch" { "branchName" } else if key == "worktree" { "name" } else if key == "startRef" { "startRef" } else { "existingBranch" }
+            if value != "" { tree.push(name, .Str(move value)) }
+        }
+        payload.push("worktree", tree.finish())
+    }
+    if pr { payload.push("pullRequest", input.get("pullRequest") ?? .Null) }
+    if (input.get("setUpstream") ?? .Null).is_bool() { payload.push("setUpstream", .Bool(flag(input,"setUpstream"))) }
+    let implicit = send && parent != "" && parent != scope.target && input.get_view("returnResult").is_none() && !wait
+    .Dispatch { action: action.clone(), target: scope.target.clone(), directory: scope.directory.clone(), parent: move parent, payload: payload.finish().encode(), own, lead, delivery, implicit, wait, at: scope.now }
+}

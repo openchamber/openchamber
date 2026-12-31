@@ -1,0 +1,244 @@
+namespace server
+
+// Private to one call under OwnedHost. No wire representation or client grant.
+priv struct TaskRead {
+    owner: oclivemembers.Owner,
+    head: str,
+    generation: str,
+    unlocked: u64,
+    policy: u64,
+    target: ocauthority.Scope,
+    source: ocprojectstore.Source,
+    scope: ocschedule.Scope,
+    context: ocschedule.Context,
+    base: ocprojectstore.Snapshot,
+    identity: str,
+}
+
+priv fn task_member(config: Access) -> Option<(oclivemembers.Owner,str)>
+    needs { ocruntimebinding.Wire, ocunlockedsource.Wire, ocprincipal.Native, std.sys.Fs, std.sys.Clock, occapabilities.Idna } {
+    let account = config.policy?.account_policy()
+    let policy = account.policy
+    if !account.accountSync || policy.devicesBlocked || policy.networkAccessBlocked || policy.source.is_some() ||
+        native_account_blocked(config) { return .None }
+    provide { OwnedUnlocked, OwnedAccountSource(config.profile.path), oclivemembers.Adapter } {
+        let owner = oclivemembers.Source.lease()?
+        let live = ocprincipal.Host.current(owner.account)?
+        if !live.devices.contains(owner.device) || owner.epoch != live.epoch { return .None }
+        .Some((owner,live.head.clone()))
+    }
+}
+
+priv fn task_current(config: Access, cursor: PolicyCursor, read: TaskRead, target: ocauthority.Scope) -> bool
+    needs { LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire, ocsessionmembership.Wire,
+        ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let pin = std.json.Value.parse(knowledge_sync_pin(config)) ?? return false
+    let .Some((owner,head)) = task_member(config) else { return false }
+    let now = cursor.clone()
+    owner == read.owner && read.head == head && field_text(pin,"project") == read.source.id &&
+        field_text(pin,"scope") == read.identity && owned_unlocked_revision() == .Some(read.unlocked) &&
+        policy_capture(config,mut now,target,read.generation) == .Some(read.policy) &&
+        ochandoff.live() && !std.tasks.scope_cancelled()
+}
+
+priv fn task_read(config: Access, mut host: OwnedHost, request: std.json.Value) -> Option<TaskRead>
+    needs { LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire, ocsessionmembership.Wire,
+        ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    // Alarms and runs of this project do not matter here. An edit never keeps a
+    // task on, and import_scheduled_task leaves a task alone while it has a run.
+    if !host.active_window.is_empty() || host.reconcile_runs ||
+        !host.creations.is_empty() || !ochandoff.has_managed_host() ||
+        !ochandoff.has_binding() || !ochandoff.has_membership() || !ochandoff.has_unlock() { return .None }
+    let pins = config.supervised?
+    let generation = ochandoff.generation()
+    let unlocked = owned_unlocked_revision()?
+    let binding = owned_runtime_binding()?
+    let (owner,head) = task_member(config)?
+    let project = owned_project(config)?
+    let pin = std.json.Value.parse(knowledge_sync_pin(config)) ?? return .None
+    let identity = field_text(pin,"scope")
+    if binding.generation != generation || !binding.space.is_empty() || pins.data.path != config.profile.path ||
+        project != field_text(request,"project") || identity != field_text(request,"scope") { return .None }
+    let target = ocauthority.Scope { owner:owner.account.clone(),device:owner.device.clone(),machine:binding.machine.clone(),
+        runtime:binding.runtime.clone(),space:"",project:project.clone(),directory:config.root.clone(),session:"",model:"",action:"schedule.list" }
+    if !ocauthority.complete(target) { return .None }
+    let policy = policy_capture(config,mut host.policy_cursor,target,generation)?
+    let source = ocprojectstore.Source { projects:"${pins.data.path}/projects",home:pins.home.path.clone(),
+        id:project.clone(),machine:target.machine.clone(),sync_device:owner.device.clone(),worktree:config.root.clone(),timezone:"UTC" }
+    let scope = ocschedule.Scope { owner:target.owner.clone(),access:ocdispatch.Scope { caller:.Human,
+        owner:target.owner.clone(),project:project.clone(),directory:config.root.clone(),allowed:true,now:machine_time() } }
+    let .Ok(base) = ocprojectstore.load(source,scope) else { return .None }
+    if base.shadowed || !base.matches_revision(field_text(request,"revision")) { return .None }
+    let context = ocschedule.Context { loops:base.loops.clone(),timezone:"UTC",machine:target.machine.clone(),
+        sync_device:owner.device.clone(),targets:[],directories:[config.root.clone()],armed:[] }
+    let read = TaskRead { owner,head,generation,unlocked,policy,target:target.clone(),source,scope,context,base,identity }
+    if !task_current(config,host.policy_cursor,read,target) ||
+        !host.queue.with_mutex({ mut q => queue_ready(q,config) }) { return .None }
+    .Some(move read)
+}
+
+priv struct TaskAdmission { action: str, model: str, session: str = "" }
+priv struct TaskBatch { candidate: ocschedule.Project, admissions: Vec<TaskAdmission> }
+
+// Each operation is checked against its own expected item. No intermediate
+// project is persisted. A retained local activation needs its own admission.
+priv fn task_batch(base: ocprojectstore.Snapshot, scope: ocschedule.Scope, ctx: ocschedule.Context,
+    identity: str, operations: std.json.Value) -> Option<TaskBatch> {
+    if !operations.is_array() || operations.len() == 0 || operations.len() > 200 { return .None }
+    let staged = base.clone()
+    let seen: Vec<str> = []
+    let admissions: Vec<TaskAdmission> = []
+    for i in 0..operations.len() {
+        let op = operations.at_view(i)?
+        let key = field_text(op,"key")
+        let action = field_text(op,"action")
+        let expected = op.get("expected") ?? return .None
+        let item = op.get("item") ?? return .None
+        if expected == item || seen.contains(key) { return .None }
+        let change = sync_task_change(staged,scope,ctx,identity,action,key,expected,item)?
+        let rows = if item.is_null() { staged.project.config.clone() } else { change.candidate.config.clone() }
+        let tasks = rows.get_view("scheduledTasks")?
+        let model = ""
+        for j in 0..tasks.len() {
+            let task = tasks.at_view(j)?
+            let id = field_text(task,"id")
+            if key == "$identity/$id" {
+                model = schedule_model(task.get_view("execution")?)?
+                if !item.is_null() && queue_flag(task,"enabled") {
+                    admissions.push(TaskAdmission { action:"schedule.run",model:model.clone(),
+                        session:field_text(task,"targetSessionId") })
+                }
+            }
+        }
+        if model.is_empty() { return .None }
+        seen.push(key.clone())
+        admissions.push(TaskAdmission { action,model })
+        staged.project = change.candidate.clone()
+    }
+    // Reconciliation may normalize state outside the portable projection.
+    // Never let that change a task which was not part of this proposal.
+    if base.project.config.get_view("scheduledTasks") is .Some(previous) {
+        let rows = staged.project.config.get_view("scheduledTasks")?
+        for i in 0..previous.len() {
+            let task = previous.at_view(i)?
+            let id = field_text(task,"id")
+            if seen.contains("$identity/$id") { continue }
+            let retained = for j in 0..rows.len() {
+                if rows.at_view(j)? == task { break true }
+            } else { false }
+            if !retained { return .None }
+        }
+    }
+    .Some(TaskBatch { candidate:staged.project.clone(),admissions })
+}
+
+// The store calls this after fsync of the candidate, while both locks are held.
+priv layer TaskGuard(config: Access, cursor: PolicyCursor, read: TaskRead, targets: Vec<ocauthority.Scope>,
+    handle: u64, raw: Vec<u8>): ocprojectstore.ImportGuard
+    needs { SyncIO, LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire, ocsessionmembership.Wire,
+        ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    fn current() -> bool {
+        for target in targets {
+            if !task_current(config,cursor,read,target) { return false }
+        }
+        if SyncIO.tasks(handle,3,raw) != 1 { return false }
+        ochandoff.live() && !std.tasks.scope_cancelled()
+    }
+}
+
+// Sync has no independent run dispatch. Membership and policy alone
+// cannot retain activation, even for an otherwise valid schedule.run.
+priv fn task_edit_scope(target: ocauthority.Scope) -> bool {
+    target.session.is_empty() && (target.action == "schedule.update" || target.action == "schedule.create" ||
+        target.action == "schedule.delete")
+}
+
+priv fn import_scheduled_task(config: Access, mut host: OwnedHost, read: TaskRead, handle: u64,
+    raw: Vec<u8>, request: std.json.Value) -> bool
+    needs { SyncIO, LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire, ocsessionmembership.Wire,
+        ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    if !read.base.matches_revision(field_text(request,"revision")) || field_text(request,"scope") != read.identity ||
+        field_text(request,"project") != read.source.id || !task_current(config,host.policy_cursor,read,read.target) { return false }
+    let operations = request.get("operations") ?? return false
+    let batch = task_batch(read.base,read.scope,read.context,read.identity,operations) ?? return false
+    let targets: Vec<ocauthority.Scope> = []
+    for admission in batch.admissions {
+        let target = read.target.clone()
+        target.action = admission.action.clone()
+        target.model = admission.model.clone()
+        target.session = admission.session.clone()
+        if !ocauthority.complete(target) ||
+            policy_capture(config,mut host.policy_cursor,target,read.generation) != .Some(read.policy) { return false }
+        if !task_edit_scope(target) { return false }
+        targets.push(move target)
+    }
+    let cursor = host.policy_cursor.clone()
+    let touched: Vec<str> = []
+    for i in 0..operations.len() { touched.push(field_text(operations.at_view(i) ?? return false,"key")) }
+    let done = host.queue.with_mutex { mut q =>
+        let .Some(target) = targets.get_view(0) else { return false }
+        if !queue_ready(q,config) || !task_current(config,cursor,read,target) { return false }
+        for run in queue_runs(q) { if touched.contains("${read.identity}/${run.key.id}") { return false } }
+        let .Ok(proof) = schedule_writer(config,target,read.source,read.scope) else { return false }
+        provide { TaskGuard(config,cursor,read,targets,handle,raw) } {
+            let result = ocprojectstore.commit_import(read.source,read.scope,read.base,batch.candidate,.None,proof)
+            result.status == 200 && SyncIO.tasks(handle,4,batch.candidate.config.encode()) == 1
+        }
+    }
+    // Every edited task is off or gone now. The others keep their alarms.
+    if done {
+        host.alarms.retain { alarm => alarm.key.project != read.source.id ||
+            !touched.contains("${read.identity}/${alarm.key.id}") }
+    }
+    done
+}
+
+priv fn managed_account_sync(req: http.Request, config: Access, mut host: OwnedHost, mut event: str) -> http.Response
+    needs { SyncIO, LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire, ocsessionmembership.Wire,
+        ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    if sync_operation(req) != 377 { return native_account_sync(req,config,mut event) }
+    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
+    if field_text(body,"namespace") != "tasks" { return native_account_sync(req,config,mut event) }
+    if body.len() != 1 || !answer_unique(body) { return problem(400,"Invalid namespace request") }
+    if config.image.api.is_empty() && !config.image.dev_sync { return accounts_unavailable() }
+    if !valid_profile(config) { return problem(403,"Profile unavailable") }
+    let failed = problem(503,"Account sync unavailable")
+    let pin = config.profile
+    let blocked = native_account_blocked(config)
+    let handle = SyncIO.begin(pin.path,pin.dev,pin.inode,if blocked { 1 } else { 0 },"tasks",config.root,knowledge_sync_pin(config))
+    if handle == 0 { return failed }
+    defer { let _ = SyncIO.close(handle) }
+    let request = std.json.Value.parse_bytes(sync_read(handle,-2) ?? return failed) ?? return failed
+    let read: Option<TaskRead> = .None
+    if !request.is_object() { return failed }
+    if request.len() > 0 {
+        read = task_read(config,mut host,request)
+        if !ochandoff.release_policy() { host.policy_cursor.retired = true; return failed }
+        let .Some(snapshot) = read else { return failed }
+        let listing = sync_task_listing(snapshot.base.project,snapshot.scope,snapshot.context,snapshot.identity) ?? return failed
+        if SyncIO.tasks(handle,1,listing.encode()) != 1 { return failed }
+    }
+    let doc = std.json.Value.parse_bytes(sync_read(handle,-1) ?? return failed) ?? return failed
+    if sync_renewing(doc) { return failed }
+    let response = provide { NativeSync(handle,config,doc,blocked,true) } { account_sync(req,config.profile.path) }
+    if response.status != 200 { return response }
+    let .Some(snapshot) = read else { return failed }
+    let lease = sync_get(doc,"lease")
+    if field_text(lease,"account") != snapshot.owner.account || field_text(lease,"device") != snapshot.owner.device { return failed }
+    let raw = sync_read(handle,-3) ?? return failed
+    let operation = std.json.Value.parse_bytes(raw) ?? return failed
+    let next = sync_read(handle,-4) ?? return failed
+    if !operation.is_object() { return failed }
+    let accepted = if operation.len() == 0 {
+        host.queue.with_mutex { mut q => queue_ready(q,config) } &&
+            task_current(config,host.policy_cursor,snapshot,snapshot.target)
+    }
+        else { import_scheduled_task(config,mut host,snapshot,handle,raw,operation) }
+    if !ochandoff.release_policy() { host.policy_cursor.retired = true; return failed }
+    if !accepted || SyncIO.save(handle,next) != 1 || SyncIO.current(handle) != 1 { return failed }
+    let saved = std.json.Value.parse_bytes(next) ?? return failed
+    let board = std.json.encode(sync_board(saved))
+    let line = "{\"type\":\"openchamber:account-sync-changed\",\"properties\":{\"status\":$board}}\n"
+    if line.len() <= 2101248 { event = move line }
+    move response
+}

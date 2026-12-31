@@ -1,0 +1,345 @@
+namespace core
+
+priv fn walk_join(c: Call, parts: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.string("")?, "concat", parts)?
+}
+
+priv fn walk_exec(c: Call, value: u64, pattern: str, flags: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let re = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string(pattern)?, c.string(flags)?])?
+    c.method(re, "exec", [value])?
+}
+
+priv fn walk_test(c: Call, value: u64, pattern: str, flags: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_type(c.env, walk_exec(c, value, pattern, flags)?)? != .Null
+}
+
+priv fn walk_text(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_type(c.env, value)? == .Text
+}
+
+priv fn walk_items(c: Call, value: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let items: Vec<u64> = []
+    if core.napi.js_is_array(c.env, value)? {
+        for i in 0..core.napi.js_len(c.env, value)?.to_u64() { items.push(core.napi.js_at(c.env, value, i.to_u32())?) }
+    }
+    items
+}
+
+priv fn walk_file_line(line: str) -> bool { line.starts_with("diff --git ") }
+
+priv fn walk_hunk_line(c: Call, line: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !line.starts_with("@@") { return c.null() }
+    walk_exec(c, c.string(line)?, r"^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@(.*)$", "")?
+}
+
+priv fn walk_named(c: Call, lines: Vec<str>, marker: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for line in lines {
+        if !line.starts_with(marker) { continue }
+        let name = c.string(line[marker.len()..line.len()].clone())?
+        return c.call(c.arg(3), c.undefined(), [name])?
+    }
+    c.undefined()
+}
+
+priv fn walk_shown(c: Call, side: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, side)? { return c.string("")? }
+    let name = c.get(side, "name")?
+    if walk_text(c, name)? { return name }
+    let quote = c.string("\"")?
+    walk_join(c, [quote, c.get(side, "key")?, quote])?
+}
+
+priv fn walk_file(c: Call, header: Vec<str>) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let line = c.string(header[0])?
+    let paths = c.call(c.arg(2), c.undefined(), [line])?
+    let from = pref_get(c, paths, "from")?
+    let to = pref_get(c, paths, "to")?
+    let path = walk_shown(c, to)?
+    if !core.napi.js_truthy(c.env, path)? { path = walk_shown(c, from)? }
+    let key = pref_get(c, to, "key")?
+    if !core.napi.js_truthy(c.env, key)? { key = pref_get(c, from, "key")? }
+    if !core.napi.js_truthy(c.env, key)? { key = c.string("")? }
+    let old = c.null()
+    if core.napi.js_truthy(c.env, paths)? && !core.napi.js_same(c.env, c.get(from, "key")?, c.get(to, "key")?)? { old = walk_shown(c, from)? }
+    let legacy = walk_exec(c, line, r#"^diff --git (?:"?a\/(.+?)"?) (?:"?b\/(.+?)"?)$"#, "")?
+    let added = false
+    let deleted = false
+    let renamed = false
+    let binary = false
+    for row in header {
+        if row.starts_with("new file mode") { added = true }
+        if row.starts_with("deleted file mode") { deleted = true }
+        if row.starts_with("rename from") { renamed = true }
+        if row.starts_with("Binary files ") || row.starts_with("GIT binary patch") { binary = true }
+    }
+    let source = walk_named(c, header, "rename from ")?
+    if !core.napi.js_truthy(c.env, source)? { source = walk_named(c, header, "copy from ")? }
+    let target = walk_named(c, header, "rename to ")?
+    if !core.napi.js_truthy(c.env, target)? { target = walk_named(c, header, "copy to ")? }
+    if core.napi.js_truthy(c.env, source)? && core.napi.js_truthy(c.env, target)? {
+        path = walk_shown(c, target)?
+        key = c.get(target, "key")?
+        old = walk_shown(c, source)?
+    }
+    let file = c.object()?
+    c.set(file, "path", path)?
+    c.set(file, "key", key)?
+    c.set(file, "legacyPath", pref_get(c, legacy, "2")?)?
+    c.set(file, "oldPath", old)?
+    c.set(file, "status", c.string(if added { "added" } else if deleted { "deleted" } else if renamed { "renamed" } else { "modified" })?)?
+    c.set(file, "binary", c.boolean(binary))?
+    c.set(file, "headerText", c.string(std.text.join(header, "\n"))?)?
+    file
+}
+
+priv fn walk_short(data: str) -> str {
+    let hash = std.crypto.sha1(data)
+    let alphabet = "0123456789abcdef"
+    let out = std.bytes.Bytes.new()
+    for i in 0..4 {
+        let b = hash[i].to_u64()
+        out.push_byte(alphabet.byte(b / 16))
+        out.push_byte(alphabet.byte(b % 16))
+    }
+    out.to_str() ?? ""
+}
+
+priv fn walk_count(c: Call, parts: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let digits = c.get(parts, key)?
+    if core.napi.js_type(c.env, digits)? == .Undefined { return c.number(1.0)? }
+    c.number(small_number(c, digits)?)?
+}
+
+pub fn walk_parse(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let files: Vec<u64> = []
+    let patch = c.arg(0)
+    let result = c.object()?
+    if !walk_text(c, patch)? || !core.napi.js_truthy(c.env, c.method(patch, "trim", [])?)? {
+        c.set(result, "files", core.napi.js_list(c.env, files)?)?
+        return result
+    }
+    let scope = c.text(walk_join(c, [c.arg(1)])?)?
+    let lines = c.text(patch)?.replace("\r\n", "\n").split("\n")
+    let i: u64 = 0
+    while i < lines.len() {
+        if !walk_file_line(lines[i]) { i += 1; continue }
+        let start = i
+        let parts = c.null()
+        i += 1
+        while i < lines.len() && !walk_file_line(lines[i]) {
+            parts = walk_hunk_line(c, lines[i])?
+            if core.napi.js_type(c.env, parts)? != .Null { break }
+            i += 1
+        }
+        let file = walk_file(c, lines.slice(start, i))?
+        let head = c.text(c.get(file, "headerText")?)?
+        let key = c.text(c.get(file, "key")?)?
+        let hunks: Vec<u64> = []
+        let seen: Map<str, u64> = Map.new()
+        while core.napi.js_type(c.env, parts)? != .Null {
+            let current = parts
+            let header = lines[i].clone()
+            parts = c.null()
+            i += 1
+            let first = i
+            let added: f64 = 0.0
+            let deleted: f64 = 0.0
+            while i < lines.len() && !walk_file_line(lines[i]) {
+                parts = walk_hunk_line(c, lines[i])?
+                if core.napi.js_type(c.env, parts)? != .Null { break }
+                if lines[i].starts_with("+") { added += 1.0 }
+                if lines[i].starts_with("-") { deleted += 1.0 }
+                i += 1
+            }
+            let body = std.text.join(lines.slice(first, i), "\n")
+            let short = walk_short("$header\n$body")
+            let n = (seen.get_cloned(short) ?? 0) + 1
+            seen.insert(short.clone(), n)
+            let suffix = if n == 1 { "" } else { "-$n" }
+            let hunk = c.object()?
+            c.set(hunk, "id", c.string("$scope:$key:$short$suffix")?)?
+            c.set(hunk, "header", c.string(header)?)?
+            c.set(hunk, "oldStart", walk_count(c, current, "1")?)?
+            c.set(hunk, "oldLines", walk_count(c, current, "2")?)?
+            c.set(hunk, "newStart", walk_count(c, current, "3")?)?
+            c.set(hunk, "newLines", walk_count(c, current, "4")?)?
+            c.set(hunk, "added", c.number(added)?)?
+            c.set(hunk, "deleted", c.number(deleted)?)?
+            c.set(hunk, "patch", c.string("$head\n$header\n$body\n")?)?
+            c.set(hunk, "body", c.string(body)?)?
+            hunks.push(hunk)
+        }
+        c.set(file, "hunks", core.napi.js_list(c.env, hunks)?)?
+        if core.napi.js_truthy(c.env, c.get(file, "path")?)? { files.push(file) }
+    }
+    c.set(result, "files", core.napi.js_list(c.env, files)?)?
+    result
+}
+
+priv fn walk_map(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+}
+
+pub fn walk_index(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let index = walk_map(c)?
+    for file in walk_items(c, c.arg(0))? {
+        for hunk in walk_items(c, c.get(file, "hunks")?)? {
+            let row = pref_copy(c, hunk)?
+            c.set(row, "path", c.get(file, "path")?)?
+            c.set(row, "status", c.get(file, "status")?)?
+            let _ = c.method(index, "set", [c.get(hunk, "id")?, row])?
+        }
+    }
+    index
+}
+
+pub fn walk_ids(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ids: Vec<u64> = []
+    for file in walk_items(c, c.arg(0))? {
+        for hunk in walk_items(c, c.get(file, "hunks")?)? { ids.push(c.get(hunk, "id")?) }
+    }
+    core.napi.js_list(c.env, ids)?
+}
+
+priv fn walk_is_generated(path: str) -> bool {
+    if path.is_empty() { return false }
+    let segments = path.split("/")
+    let name = segments[segments.len() - 1].clone()
+    let locks: Vec<str> = ["bun.lock", "bun.lockb", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml",
+        "composer.lock", "Gemfile.lock", "Pipfile.lock", "poetry.lock", "uv.lock", "Cargo.lock", "go.sum", "mix.lock", "pubspec.lock",
+        "flake.lock", "gradle.lockfile", "packages.lock.json", "deno.lock"]
+    if locks.contains(name) || name.ends_with(".snap") || "/$path".contains("/__snapshots__/") { return true }
+    if std.text.ascii_lower_str("/$path").contains("/generated/") { return true }
+    let base = std.text.ascii_lower_str(name)
+    for suffix in [".min.js", ".min.css", ".js.map", ".css.map", ".pb.go", ".pb.ts", ".pb.js", "_pb2.py", "_pb2_grpc.py", ".pb.cc", ".pb.h"] {
+        if base.ends_with(suffix) { return true }
+    }
+    for marker in [".generated.", ".gen."] {
+        let at = base.find(marker) ?? base.len()
+        if at + marker.len() < base.len() { return true }
+    }
+    false
+}
+
+pub fn walk_generated(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let path = c.arg(0)
+    if !core.napi.js_truthy(c.env, path)? { return c.boolean(false) }
+    c.boolean(walk_is_generated(c.text(path)?))
+}
+
+priv fn walk_range(c: Call, hunk: u64, side: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let start = c.get(hunk, "${side}Start")?
+    let count = small_number(c, c.get(hunk, "${side}Lines")?)?
+    let last = small_number(c, start)? + small_max(0.0, count - 1.0)
+    walk_join(c, [start, c.string("-")?, c.number(last)?])?
+}
+
+pub fn walk_digest(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let files: Vec<u64> = []
+    let shown: Vec<u64> = []
+    let generated: Vec<u64> = []
+    let ids = walk_map(c)?
+    let aliases = walk_map(c)?
+    let counter: u64 = 0
+    for section in walk_items(c, c.arg(0))? {
+        let scope = c.get(section, "scope")?
+        let parsed = c.call(c.arg(1), c.undefined(), [c.get(section, "patch")?, scope])?
+        for source in walk_items(c, c.get(parsed, "files")?)? {
+            let file = pref_copy(c, source)?
+            let skip = walk_is_generated(c.text(c.get(file, "key")?)?)
+            c.set(file, "scope", scope)?
+            c.set(file, "generated", c.boolean(skip))?
+            files.push(file)
+            if skip { generated.push(c.get(file, "path")?); continue }
+            let row = c.object()?
+            c.set(row, "path", c.get(file, "path")?)?
+            let old = c.get(file, "oldPath")?
+            if core.napi.js_truthy(c.env, old)? { c.set(row, "oldPath", old)? }
+            c.set(row, "status", c.get(file, "status")?)?
+            let name = c.text(scope)?
+            if name != "branch" && !name.starts_with("pr:") { c.set(row, "scope", scope)? }
+            if core.napi.js_truthy(c.env, c.get(file, "binary")?)? { c.set(row, "binary", c.boolean(true))? }
+            let hunks: Vec<u64> = []
+            for hunk in walk_items(c, c.get(file, "hunks")?)? {
+                counter += 1
+                let alias = c.string("h$counter")?
+                let id = c.get(hunk, "id")?
+                let _ = c.method(ids, "set", [alias, id])?
+                let _ = c.method(aliases, "set", [id, alias])?
+                let entry = c.object()?
+                c.set(entry, "alias", alias)?
+                c.set(entry, "header", c.get(hunk, "header")?)?
+                c.set(entry, "oldLines", walk_range(c, hunk, "old")?)?
+                c.set(entry, "newLines", walk_range(c, hunk, "new")?)?
+                c.set(entry, "added", c.get(hunk, "added")?)?
+                c.set(entry, "deleted", c.get(hunk, "deleted")?)?
+                c.set(entry, "patch", c.get(hunk, "body")?)?
+                hunks.push(entry)
+            }
+            c.set(row, "hunks", core.napi.js_list(c.env, hunks)?)?
+            shown.push(row)
+        }
+    }
+    let digest = c.object()?
+    c.set(digest, "files", core.napi.js_list(c.env, shown)?)?
+    let result = c.object()?
+    c.set(result, "digest", digest)?
+    c.set(result, "files", core.napi.js_list(c.env, files)?)?
+    c.set(result, "idByAlias", ids)?
+    c.set(result, "aliasById", aliases)?
+    c.set(result, "hunkCount", c.number(counter.to_f64())?)?
+    c.set(result, "fileCount", c.number(shown.len().to_f64())?)?
+    c.set(result, "generatedFileCount", c.number(generated.len().to_f64())?)?
+    c.set(result, "generatedPaths", core.napi.js_list(c.env, generated)?)?
+    result
+}
+
+pub fn walk_hunks(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let files = walk_items(c, c.arg(0))?
+    let owners: Map<str, Vec<str>> = Map.new()
+    let names: Map<str, Vec<str>> = Map.new()
+    let moved: Set<str> = Set.new()
+    for file in files {
+        let key = c.text(c.get(file, "key")?)?
+        if core.napi.js_truthy(c.env, c.get(file, "oldPath")?)? || pool_is(c, file, "status", "renamed")? { let _ = moved.insert(key.clone()) }
+        for field in ["path", "oldPath", "legacyPath"] {
+            let value = c.get(file, field)?
+            if core.napi.js_truthy(c.env, value)? { walk_own(mut owners, c.text(value)?, key) }
+        }
+        walk_own(mut names, key, c.text(c.get(file, "path")?)?)
+    }
+    let rows: Vec<u64> = []
+    for file in files {
+        let key = c.text(c.get(file, "key")?)?
+        let path = c.text(c.get(file, "path")?)?
+        let legacy = c.undefined()
+        if core.napi.js_same(c.env, c.get(file, "legacyPath")?, c.get(file, "key")?)? && key.contains("\\") && key != path &&
+            path != "\"$key\"" && !path.contains("�") && !moved.contains(key) && walk_sole(owners, key) && walk_sole(owners, path) &&
+            walk_sole(names, key) { legacy = c.get(file, "key")? }
+        let old = c.get(file, "oldPath")?
+        if !core.napi.js_truthy(c.env, old)? { old = c.null() }
+        for hunk in walk_items(c, c.get(file, "hunks")?)? {
+            let row = c.object()?
+            c.set(row, "id", c.get(hunk, "id")?)?
+            c.set(row, "path", c.get(file, "path")?)?
+            c.set(row, "fileKey", c.get(file, "key")?)?
+            c.set(row, "legacyPath", legacy)?
+            c.set(row, "oldPath", old)?
+            for field in ["status", "scope"] { c.set(row, field, c.get(file, field)?)? }
+            for field in ["header", "newStart", "added", "deleted", "patch"] { c.set(row, field, c.get(hunk, field)?)? }
+            rows.push(row)
+        }
+    }
+    core.napi.js_list(c.env, rows)?
+}
+
+priv fn walk_own(mut map: Map<str, Vec<str>>, name: str, owner: str) {
+    let owners = map.get_cloned(name) ?? []
+    if !owners.contains(owner) { owners.push(owner.clone()) }
+    map.insert(name.clone(), owners)
+}
+
+priv fn walk_sole(map: Map<str, Vec<str>>, name: str) -> bool {
+    let owners = map.get_cloned(name) ?? []
+    owners.len() == 1
+}

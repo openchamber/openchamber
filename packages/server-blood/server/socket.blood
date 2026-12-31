@@ -1,0 +1,151 @@
+namespace server
+
+priv fn upgrade(req: http.Request, flight_id: u64 = 2) -> http.Outcome {
+    let key = req.header("sec-websocket-key") ?? ""
+    let decoded = std.enc.base64_decode_vec(key, .Standard) ?? []
+    if !req.head.is_upgrade() || !(req.header("upgrade") ?? "").eq_ignore_ascii_case("websocket") ||
+        (req.header("sec-websocket-version") ?? "") != "13" || decoded.len() != 16 || key.len() != 24 {
+        return .Reply(problem(400, "Invalid WebSocket handshake"))
+    }
+    let head = http.ResponseHead { status: 101 }
+    let result: Option<http.Outcome> = try {
+        head.headers.set("Connection", "Upgrade")?
+        head.headers.set("Upgrade", "websocket")?
+        head.headers.set("Sec-WebSocket-Accept", http.websocket_accept_key(key))?
+        http.Outcome.Upgrade { head, flight: http.FlightId.new(flight_id) }
+    }
+    result ?? http.Outcome.Abort
+}
+
+priv struct Peer {
+    pub fd: std.os.Fd,
+    pub client: u64,
+    pub rx: std.bytes.Bytes,
+    pub tx: std.bytes.Bytes = std.bytes.Bytes.new(),
+    pub sent: u64 = 0,
+    pub consumed: u64 = 0,
+    pub closing: bool = false,
+    pub browser: u64 = 0,
+    pub folder: str = "",
+    pub cursor: str = "",
+    pub scoped: bool = false,
+    pub ready: bool = false,
+    pub interval: u64 = 15000000000,
+    pub beat: u64 = 0,
+    pub aware: bool = false,
+    pub warned: bool = false,
+    pub drain_until: u64 = 0,
+    pub lines: bool = false,
+    pub batch: str = "",
+    pub chars: u64 = 0,
+    pub deltas: ocevents.Hold = ocevents.Hold.new(),
+}
+
+priv fn close_peer(move peer: Peer, reg: octerminal.Registry) needs { std.sys.Net } {
+    octerminal.disconnect(reg, peer.client)
+    std.sys.Net.close_quiet(move peer.fd)
+}
+
+priv fn attach(move conn: http.DetachedConn, reg: octerminal.Registry, peers: std.sync.Mutex<Vec<Peer>>, browser: u64) needs { std.sys.Net } {
+    let (fd, rx): (std.os.Fd, std.bytes.Bytes) = conn.into_fd()
+    let client = octerminal.connect(reg)
+    if client == 0 {
+        std.sys.Net.close_quiet(move fd)
+        return
+    }
+    let pending = Vec.new_linear<Peer>()
+    pending.push_linear(Peer { fd, client, rx, browser })
+    peers.with { mut list =>
+        let next: Option<Peer> = try pending.pop_linear()
+        if move next is .Some(peer) { list.push_linear(move peer) }
+    }
+    pending.drain_with { move peer => close_peer(move peer, reg) }
+}
+
+priv fn read_frames(mut peer: Peer, reg: octerminal.Registry) -> bool needs { std.sys.Net, std.sys.Clock } {
+    let n = std.sys.Net.recv_upto(peer.fd, mut peer.rx, 65536) catch {
+        std.sys.IoError { kind, .. } => if kind == std.sys.IoKind.WouldBlock { 1 } else { 0 }
+    }
+    if n == 0 || peer.rx.len() - peer.consumed > 1114112 { return false }
+    let at = peer.consumed
+    for _ in 0..64 {
+        match http.ws_decode_frame(peer.rx.view_range(at, peer.rx.len()), 1048576) {
+            .Incomplete => break,
+            .Frame { frame, consumed } => {
+                if !frame.masked || !frame.fin { return false }
+                at += consumed
+                match frame.opcode {
+                    2 => if peer.client != 0 { octerminal.receive(reg, peer.client, frame.payload) },
+                    1 => if peer.client != 0 { octerminal.receive(reg, peer.client, b"") }
+                        else if peer.deltas.enabled {
+                            let body = std.text.from_utf8_slice(frame.payload) ?? ""
+                            let frames = peer.deltas.control(body, std.sys.Clock.now())
+                            for item in frames { event_frame(mut peer, item) }
+                        },
+                    8 => {
+                        send_lines(mut peer)
+                        http.ws_encode_frame_into(mut peer.tx, true, 8, b"", .None)
+                        peer.closing = true
+                        break
+                    }
+                    9 => http.ws_encode_frame_into(mut peer.tx, true, 10, frame.payload, .None),
+                    10 => (),
+                    _ => return false,
+                }
+            }
+            _ => return false,
+        }
+    }
+    peer.consumed = at
+    if at > 0 && at >= peer.rx.len() - at {
+        let left = peer.rx.len() - at
+        peer.rx.copy_within(0, at, left)
+        peer.rx.truncate(left)
+        peer.consumed = 0
+    }
+    true
+}
+
+priv fn pump(mut peer: Peer, reg: octerminal.Registry) -> bool
+    needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Process, pty.PtySys, octerminal.ProcessTable, std.os.Libc } {
+    if peer.tx.is_empty() {
+        if !read_frames(mut peer, reg) { return false }
+        while !peer.closing && peer.tx.len() < 65536 {
+            let .Some(payload) = octerminal.poll(reg, peer.client) else { break }
+            if payload.is_empty() { return false }
+            http.ws_encode_frame_into(mut peer.tx, true, 2, payload, .None)
+        }
+    }
+    flush(mut peer)
+}
+
+priv fn flush(mut peer: Peer) -> bool needs { std.sys.Net } {
+    if peer.tx.is_empty() { return true }
+    let n = std.sys.Net.send_from(peer.fd, peer.tx, peer.sent) catch {
+        std.sys.IoError { kind, .. } => return kind == std.sys.IoKind.WouldBlock
+    }
+    if n == 0 { return false }
+    peer.sent += n
+    if peer.sent == peer.tx.len() {
+        peer.tx.clear()
+        peer.sent = 0
+        return !peer.closing
+    }
+    true
+}
+
+priv fn tick(reg: octerminal.Registry, peers: std.sync.Mutex<Vec<Peer>>)
+    needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Process, pty.PtySys, octerminal.ProcessTable, std.os.Libc } {
+    octerminal.tick(reg)
+    peers.with { mut list =>
+        if list.is_empty() { return }
+        let old = std.mem.replace(mut list, Vec.new_linear<Peer>())
+        old.drain_with { move peer =>
+            if pump(mut peer, reg) { list.push_linear(move peer) } else { close_peer(move peer, reg) }
+        }
+    }
+}
+
+priv fn close_peers(move peers: std.sync.Mutex<Vec<Peer>>, reg: octerminal.Registry) needs { std.sys.Net } {
+    peers.into_inner().drain_with { move peer => close_peer(move peer, reg) }
+}

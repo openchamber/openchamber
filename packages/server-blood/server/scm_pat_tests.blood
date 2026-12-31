@@ -1,0 +1,202 @@
+namespace server
+
+priv layer ScmListApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.App
+    needs { std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc, http.Client, std.sys.Env, std.sys.Process,
+        ocrepo.Native, FetchNative, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        standalone_routes(mut b)?
+    }
+    fn handle(mut req: http.Request) -> http.Response {
+        let meta = http.RequestMeta { request_id: 7, conn_id: http.ConnId { slot: 1, gen: 1 } }
+        sa_http(req,meta,config,pages)
+    }
+}
+
+priv layer PatApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, pin: Profile): http.App
+    needs { std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc, http.Client, std.sys.Env, std.sys.Process } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Post,"/{provider}/auth/token",693)?
+        b.add(http.Method.Get,"/{provider}/auth/accounts",684)?
+        b.add(http.Method.Get,"/{provider}/auth/status",685)?
+        b.add(http.Method.Post,"/{provider}/auth/activate",688)?
+        b.add(http.Method.Post,"/{provider}/auth/cli",689)?
+        b.add(http.Method.Delete,"/{provider}/auth",687)?
+    }
+    fn handle(mut req: http.Request) -> http.Response {
+        let dir = std.os.DirFd.open_dir(config.profile.path) ?? return problem(503,"Missing profile")
+        defer dir.close_quiet()
+        let meta = http.RequestMeta { request_id: 7, conn_id: http.ConnId { slot: 1, gen: 1 } }
+        let reply = pat_request(req,meta,config,pages,dir,pin)
+        json(reply.status.to_u16(),reply.json.clone())
+    }
+}
+
+test "ordinary PAT login survives reopening a private profile and keeps other accounts and providers" {
+    provide { std.sys.Host, std.os.Libc, ocrepo.Native, FetchNative, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(env.clone()) } { std.r#test.TempDir.with_prefix("pat-store")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let checkout = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("pat-root")? }
+        defer checkout.close_quiet()
+        let root = std.sys.Fs.resolve(checkout.path())?
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+        let cmd = std.sys.command("/bin/sh")
+        cmd.cwd = root.clone()
+        cmd.env = .Some(["PATH=/usr/bin:/bin","HOME=$path","GIT_CONFIG_NOSYSTEM=1","GIT_ALLOW_PROTOCOL=file"])
+        cmd.args = ["-ec","umask 077\ngit init -q -b main\ngit remote add origin https://git.test/team/one.git\ngit remote add review https://review.test/a/team/two.git"]
+        let _ = std.sys.Process.run(cmd)?
+        let grant = GitGrant { home: path.clone(), xdg: path.clone(), pin: git_pin(root,path,path) }
+        let config = Access { root: root.clone(), port: 4321, token: "", upstream: 0, profile: profile(path,root),
+            options: octrust.Options { home: path.clone(), global_dirs: [] },
+            git_origin: repo_bind(root), git_writes: true, git_store: true, git_live: grant }
+        let name = "scm-local.lock"
+        assert checkpoint(dir,config,name,"","locked")
+        let st = dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW)?
+        let pin = Profile { path: name.clone(), dev: std.sys.stat_dev(st), inode: std.sys.stat_ino(st) }
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        live(pages)
+        http.ClientStubCtrl.on_get("/a/accounts/self",200,r#"{"_account_id":9,"username":"bob"}"#)
+        http.ClientStubCtrl.on_get("/config/server/version",200,"\"3.8.2\"")
+        http.ClientStubCtrl.on_get("/api/v4/user",200,r#"{"id":7,"username":"alice"}"#)
+        http.ClientStubCtrl.on_get("/api/v3/user",200,r#"{"id":8,"login":"ann"}"#)
+        let gerrit = "?instance=https://review.test"
+        let gitlab = "?instance=https://git.test"
+        provide { PatApp(config,pages,pin) } {
+            sent(http.TestReq.post("/gerrit/auth/token?instance=http://127.0.0.1:49123").body_json(r#"{"username":"bob","token":"fake-first"}"#),403,"INSECURE_HTTP_UNCONFIRMED")
+            assert http.ClientStubCtrl.requests().is_empty()
+            sent(http.TestReq.post("/gerrit/auth/token$gerrit").body_json(r#"{"username":"bob","token":"fake-first"}"#),200,"connected")
+            sent(http.TestReq.post("/gitlab/auth/token$gitlab").body_json(r#"{"token":"fake-other"}"#),200,"alice")
+            sent(http.TestReq.post("/github/auth/token?instance=enterprise.test").body_json(r#"{"token":"fake-enterprise"}"#),200,"ann")
+            sent(http.TestReq.post("/gerrit/auth/token$gerrit").body_json(r#"{"username":"bob","token":"fake-second"}"#),200,"connected")
+            let reply = http.call_req(http.TestReq.get("/gerrit/auth/accounts$gerrit"))
+            assert reply.status == 200
+            let raw = std.text.from_utf8_slice(reply.body)?
+            assert !raw.contains("fake-") && !raw.contains("Basic")
+            let accounts = std.json.Value.parse(raw)?.get("accounts")?
+            assert accounts.len() == 2
+            let id = field_text(accounts.at(0)?,"credentialId")
+            let repo = sb_repository(config) ?? fail std.NotFound {}
+            let rid = field_text(repo,"repositoryId")
+            let body = state_doc("{\"expectedRepositoryId\":\"$rid\",\"expectedRevision\":0,\"operation\":\"add\",\"provider\":{\"provider\":\"gerrit\",\"instance\":\"https://review.test\",\"primaryRemote\":\"review\",\"accountId\":\"$id\"},\"directory\":\"$root\"}")
+            let .Ok(record) = sb_edit(695,body,repo,sb_record(0,.Null),.Null,"") else { assert false; return }
+            assert checkpoint(dir,config,"source-control-bindings.json","","{\"version\":2,\"repositories\":{\"$rid\":${record.encode()}}}")
+            let binding = ScmBinding { provider: "gerrit", instance: "https://review.test", directory: root.clone(), repositoryId: rid,
+                primaryRemote: "review", bindingRevision: 1, accountId: id.clone(), owner: "team", repo: "two" }
+            let access = scm_access(dir,config,binding) ?? fail std.NotFound {}
+            assert access.base == "https://review.test/a" && access.authorization == "Basic Ym9iOmZha2UtZmlyc3Q="
+            let context = binding.clone()
+            context.owner = ""
+            context.repo = ""
+            let upstream = ScmRequest { method: "GET", path: "/api/source-control/gerrit/repo/upstream", context, number: 0, body: "", idempotencyKey: "" }
+            let meta = http.RequestMeta { request_id: 7, conn_id: http.ConnId { slot: 1, gen: 1 } }
+            let upstream_reply = scm_execute(upstream,dir,config,meta,pages)
+            assert upstream_reply.status == 200 && !upstream_reply.json.contains("fake-")
+            sent(http.TestReq.post("/gerrit/auth/activate$gerrit").body_json("{\"accountId\":\"$id\"}"),200,"connected")
+            sent(http.TestReq.get("/gitlab/auth/status$gitlab"),200,"alice")
+            let stored = result_raw(dir,"source-control-auth.json") ?? fail std.NotFound {}
+            let selected = si_open(stored,"gerrit","https://review.test") ?? fail std.NotFound {}
+            assert field_text(selected.item,"activeCredentialId") == id
+            assert si_open(stored,"gitlab","https://git.test").is_some()
+            let enterprise = si_open(stored,"github","enterprise.test") ?? fail std.NotFound {}
+            assert field_text(enterprise.item.get("credentials")?.at(0)?,"accessToken") == "fake-enterprise"
+            let listed = pat_instances(dir,config)
+            let reader = config.clone()
+            reader.web_session = true
+            reader.git_writes = false
+            reader.git_origin = .None
+            let api = "/api/source-control"
+            provide { ScmListApp(reader,pages) } {
+                sent(http.TestReq.get("$api/instances").header("cookie","session=test"),403,"")
+                pages.with_mutex { mut p => p.calls.insert(1,CallTicket { id: 7, browser: 1, until: 0 }) }
+                sent(http.TestReq.get("$api/providers").header("cookie","session=test"),200,"GitHub")
+                let result = http.call_req(http.TestReq.get("$api/instances").header("cookie","session=test"))
+                assert result.status == 200
+                let text = std.text.from_utf8_slice(result.body)?
+                assert text == listed.json && text.contains("enterprise.test")
+                assert !text.contains("fake-") && !text.contains("alice") && !text.contains("credentialId")
+                sent(http.TestReq.get("$api/instances").header("cookie","session=test").header("x-opencode-directory","/foreign"),403,"")
+                sent(http.TestReq.get("$api/github/auth/accounts").header("cookie","session=test"),403,"")
+                sent(http.TestReq.delete("$api/github/auth").header("cookie","session=test"),403,"")
+                live(pages)
+            }
+            assert listed.status == 200 && listed.json.contains("review.test") && listed.json.contains("git.test") && !listed.json.contains("fake-")
+            sent(http.TestReq.delete("/gerrit/auth$gerrit&accountId=$id"),200,"removed")
+            assert scm_access(dir,config,binding).is_none()
+            sent(http.TestReq.get("/gerrit/auth/status$gerrit"),200,"bob")
+            assert !(result_raw(dir,"source-control-auth.json") ?? "").contains("fake-first")
+        }
+    }
+}
+
+test "Gerrit retries protected version discovery with Basic only under /a and refuses old versions" {
+    let origin = "https://review.test"
+    let state = pat_open("","gerrit",origin) ?? fail std.NotFound {}
+    for version in ["v3.7.9","3.8-rc1","4.0"] {
+        provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+            http.ClientStubCtrl.on_get("/a/accounts/self",200,")]}'\n{\"_account_id\":9,\"username\":\"bob\"}")
+            http.ClientStubCtrl.on_get("/config/server/version",403,"")
+            http.ClientStubCtrl.on_get("/a/config/server/version",200,")]}'\n\"$version\"")
+            let result = pat_verify(state,origin,"bob","abc",true)
+            if version == "v3.7.9" {
+                let .Err(err) = result else { assert false; return }
+                assert err.status == 400 && err.json.contains("UNSUPPORTED_PROVIDER_VERSION")
+            } else { assert result.is_ok() }
+            let requests = http.ClientStubCtrl.requests()
+            assert requests.len() == 3
+            assert requests[0].headers.get("Authorization") == .Some("Basic Ym9iOmFiYw==")
+            assert !requests[1].headers.contains("Authorization")
+            assert requests[2].headers.get("Authorization") == requests[0].headers.get("Authorization")
+        }
+    }
+}
+
+test "PAT verification sends the provider scheme to its account endpoint" {
+    for provider in ["github","gitlab","gitea","forgejo"] {
+        let host = if provider == "github" { "github.com" } else { "https://$provider.test" }
+        let origin = sa_origin(provider,host,0,0) ?? fail std.NotFound {}
+        let state = pat_open("",provider,host) ?? fail std.NotFound {}
+        let path = if provider == "github" { "/user" } else if provider == "gitlab" { "/api/v4/user" } else { "/api/v1/user" }
+        let bearer = provider == "github" || provider == "gitlab"
+        provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+            http.ClientStubCtrl.on_get(path,200,r#"{"id":2,"username":"bob","login":"bob"}"#)
+            http.ClientStubCtrl.on_get("/api/v1/version",200,if provider == "forgejo" { r#"{"version":"9.0+gitea-1.22"}"# } else { r#"{"version":"1.22"}"# })
+            http.ClientStubCtrl.on_get("/api/forgejo/v1/version",404,"")
+            assert pat_verify(state,origin,"","fake_test",true).is_ok()
+            let first = http.ClientStubCtrl.requests().get(0)?
+            let expected = if bearer { "Bearer fake_test" } else { "token fake_test" }
+            assert first.headers.get("Authorization") == .Some(expected.clone())
+            if provider == "github" { assert first.url == "https://api.github.com/user" }
+        }
+    }
+}
+
+test "binding access uses the named remote and account, never the first matching forge" {
+    let repo = sb_context("repo_1","[remote \"origin\"]\nurl = https://host.test/team/one.git\nfetch = +refs/heads/*:refs/remotes/origin/*\n[remote \"other\"]\nurl = https://host.test/team/two.git\nfetch = +refs/heads/*:refs/remotes/other/*\n") ?? fail std.NotFound {}
+    let b = state_grant("gitea","https://host.test").binding.clone()
+    b.primaryRemote = "other"
+    b.repo = "two"
+    b.bindingRevision = 2
+    let record = sb_record(0,.Null)
+    for remote in ["origin","other"] {
+        let rev = if remote == "origin" { "0" } else { "1" }
+        let body = state_doc("{\"expectedRepositoryId\":\"repo_1\",\"expectedRevision\":$rev,\"operation\":\"add\",\"provider\":{\"provider\":\"gitea\",\"instance\":\"https://host.test\",\"primaryRemote\":\"$remote\",\"accountId\":\"acct\"},\"directory\":\"/work/app\"}")
+        let .Ok(next) = sb_edit(695,body,repo,record,.Null,"") else { assert false; return }
+        record = next
+    }
+    let store = sb_store("{\"version\":2,\"repositories\":{\"repo_1\":${record.encode()}}}") ?? fail std.NotFound {}
+    assert sa_bound(b,repo,store) == .Some(b.clone())
+    b.accountId = "wrong"
+    assert sa_bound(b,repo,store).is_none()
+    b.accountId = "acct"
+    b.primaryRemote = "origin"
+    assert sa_bound(b,repo,store).is_none()
+    b.repo = "one"
+    b.bindingRevision = 1
+    assert sa_bound(b,repo,store).is_none()
+}

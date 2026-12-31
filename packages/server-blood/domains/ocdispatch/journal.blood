@@ -1,0 +1,415 @@
+namespace ocdispatch
+
+@derive(std.Json)
+priv struct Entry {
+    parent: str,
+    child: str,
+    cursor: str,
+    follow: bool,
+    message: str = "",
+    idle: str = "",
+    outgoing: str = "",
+    silent: bool = false,
+    standing: Option<Standing> = .None,
+    watch_end: bool = false,
+    provider: Option<Provider> = .None,
+    delivery_problem_at: Option<u64> = .None,
+    remote: Option<Remote> = .None,
+}
+
+@derive(std.Json)
+pub struct Journal {
+    priv entries: Vec<Entry>,
+    priv revision: u64 = 0,
+}
+
+pub struct Live {
+    pub child: str,
+    pub parent: str,
+    pub owner: str,
+    pub allowed: bool,
+    pub archived: bool = false,
+    pub parent_archived: bool = false,
+    pub parent_busy: bool = false,
+    pub idle: bool,
+    pub previous: str,
+    pub turn: str,
+    pub outcome: str,
+    pub answer: str,
+    pub failure: str = "",
+    pub provider_failure: bool = false,
+    pub title: str = "",
+    pub message: str,
+    pub report: std.json.Value = .Null,
+    pub asked: bool = false,
+    pub blocked: bool = false,
+    pub now: u64 = 0,
+    pub running: Vec<str> = [],
+    pub work_known: bool = false,
+    pub at_cursor: bool = false,
+    pub folded: bool = false,
+}
+
+pub struct Post {
+    pub parent: str,
+    pub child: str,
+    pub turn: str,
+    pub message: str,
+    pub json: str,
+}
+
+pub fn Journal.new() -> Journal { Journal { entries: [], revision: 1 } }
+
+priv fn Journal.advance(mut journal: Journal) {
+    journal.revision = next_revision(journal.revision)
+}
+
+pub struct Pending {
+    pub parent: str,
+    pub child: str,
+    pub cursor: str,
+    pub follow: bool,
+    pub saved_turn: str,
+    pub watching: bool,
+    pub held: bool = false,
+    pub watch_end: bool,
+    pub provider: Option<Provider> = .None,
+    pub remote: Option<Remote> = .None,
+}
+
+pub fn Journal.pending(journal: Journal) -> Vec<Pending> {
+    let out: Vec<Pending> = []
+    for e in journal.entries {
+        let watching = if e.standing is .Some(state) { state.watching } else { false }
+        let held = if e.standing is .Some(state) { state.held.is_some() } else { false }
+        out.push(Pending { held, parent: e.parent.clone(), child: e.child.clone(), cursor: e.cursor.clone(), follow: e.follow,
+            saved_turn: e.idle.clone(), watching, watch_end: e.watch_end, provider: e.provider.clone(), remote: e.remote.clone() })
+    }
+    move out
+}
+
+pub fn Journal.encode(journal: Journal) -> str { std.json.encode(journal) }
+
+pub fn Journal.decode(raw: str) -> Option<Journal> {
+    let journal = std.json.decode<Journal>(raw) ?? { return .None }
+    if journal.entries.len() > 200 || journal.revision > 9007199254740991 { return .None }
+    for row in journal.entries {
+        if row.provider is .Some(p) && (!row.follow || p.attempt > 2 || p.assignment == "" ||
+            (p.previous == "") != (p.prompt == "") || (p.prompt != "" && !p.prompt.starts_with("msg_"))) { return .None }
+        if row.standing is .Some(state) && !valid_standing(state) { return .None }
+        if row.remote is .Some(owner) && (row.parent != owner.key() || row.provider.is_some()) { return .None }
+        if row.child == "" || row.parent == "" || row.child == row.parent { return .None }
+        if row.watch_end && (!row.follow || row.message == "" || row.standing.is_none()) { return .None }
+        if (row.message == "") != (row.idle == "") || (row.message == "") != (row.outgoing == "") { return .None }
+        if row.message != "" {
+            let body = std.json.Value.parse(row.outgoing) ?? { return .None }
+            let meta = body.get("metadata") ?? .Null
+            if text(body,"id") != row.message || text(meta,"sessionID") != row.child || text(meta,"source") != "openchamber-session"
+                || text(body,"delivery") != "steer" || !(body.get("resume") ?? .Null).is_bool() ||
+                (row.idle == row.cursor) != row.watch_end { return .None }
+        }
+    }
+    .Some(move journal)
+}
+
+pub fn Journal.retire(mut journal: Journal, parent: str, child: str) {
+    let before = journal.entries.len()
+    journal.entries = journal.entries.filter { e => e.parent != parent || e.child != child }
+    if journal.entries.len() != before { journal.advance() }
+}
+
+// Follow before the prompt, so a turn that ends at once is not missed.
+pub fn Journal.follow_remote(mut journal: Journal, owner: Remote, child: str, cursor: str, follow: bool) -> bool {
+    let parent = owner.key()
+    for row in journal.entries { if row.parent == parent && row.child == child { return true } }
+    if child == "" || journal.entries.len() >= 200 { return false }
+    journal.entries.push(Entry { parent, child: child.clone(), cursor: cursor.clone(), follow, standing: .Some(new_standing()), remote: .Some(owner.clone()) })
+    journal.advance()
+    true
+}
+
+// A result that was minted before a crash. It must leave before any notice
+// that ends the follower.
+pub fn Journal.minted(journal: Journal, parent: str, child: str) -> Option<Post> {
+    for row in journal.entries {
+        if row.parent == parent && row.child == child && row.message != "" { return .Some(post(row)) }
+    }
+    .None
+}
+
+pub fn pending() -> std.json.Value {
+    let info = std.json.object()
+    info.push("status", .Str("pending"))
+    info.push("note", .Str("The session runs in the background. Its answer will be delivered to you automatically as a message when its turn ends, and you will continue from there; a session you run with ownWork keeps sending each later answer the same way until it is archived, or until it sits idle after answering while 200 sessions report back and gives its place to a newer one; then read its later answers with session.messages. Do not poll, sleep, or call session.messages to wait for it; carry on with other work or end your turn."))
+    info.finish()
+}
+
+priv fn unavailable(reason: str) -> std.json.Value {
+    let info = std.json.object()
+    info.push("status", .Str("not-scheduled"))
+    info.push("reason", .Str(reason.clone()))
+    info.finish()
+}
+
+pub fn Journal.register(mut journal: Journal, plan: Plan, receipt: std.json.Value) -> Reply {
+    let .Dispatch { action, target, directory, parent, own, delivery, implicit, wait, .. } = plan else { return error(403, "Invalid dispatch") }
+    let child = text(receipt, "sessionId")
+    let send = action == "session.send"
+    let forked = action == "session.fork"
+    if child == "" || text(receipt, "directory") != directory || (!send && child == parent)
+        || (send && (child != target || text(receipt, "action") != "send"))
+        || (forked && (child == target || text(receipt, "sourceSessionId") != target || text(receipt, "action") != "fork"))
+        || !(receipt.get("promptDispatched") ?? .Null).is_bool() || !(receipt.get("dispatchedAsCommand") ?? .Null).is_bool() {
+        return error(502, "Invalid dispatch receipt")
+    }
+    let out = std.json.object()
+    let hidden: Vec<str> = ["baselineIdleRecordId","baselineAssistantMessageId","commandPosition","resumedOwnWork","resultDelivery"]
+    if receipt is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if !hidden.contains(keys.get(i)) { out.push(keys.get(i), values.get(i)) }
+        }
+    }
+    if (delivery || (implicit && flag(receipt,"resumedOwnWork"))) && !wait {
+        let baseline = receipt.get("baselineIdleRecordId") ?? .Bool(false)
+        let result = if !flag(receipt, "promptDispatched") {
+            unavailable("The prompt was not dispatched, so there is no result to return.")
+        } else if !baseline.is_null() && baseline.as_str().is_none() {
+            unavailable("The session runs, but its result will not be delivered because the idle baseline is unknown.")
+        } else {
+            let cursor = baseline.as_str() ?? ""
+            let exists = false
+            for entry in journal.entries {
+                if entry.parent == parent && entry.child == child && (entry.follow || entry.cursor == cursor) { exists = true }
+            }
+            if exists { pending() }
+            else if journal.entries.len() >= 200 { unavailable("The session runs, but its result will not be delivered because the result queue is full.") }
+            else {
+                journal.entries.push(Entry { parent: parent.clone(), child: child.clone(), cursor: cursor.clone(), follow: own || flag(receipt, "resumedOwnWork"), standing: .Some(new_standing()) })
+                journal.advance()
+                pending()
+            }
+        }
+        out.push("resultDelivery", result)
+    }
+    Reply { status: 200, json: out.finish().encode() }
+}
+
+priv fn escape(value: str) -> str {
+    value.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+}
+
+// The start of a text longer than `limit` UTF-16 units.
+priv fn capped(raw: str, limit: u64) -> Option<str> {
+    let units: u64 = 0
+    let bytes: u64 = 0
+    for c in raw.chars() {
+        units += if c > 65535 { 2 } else { 1 }
+        if units > limit { return .Some(raw[0..bytes].clone()) }
+        bytes += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    .None
+}
+
+priv fn answer(l: Live, state: str) -> str {
+    let body = l.answer.clone()
+    if capped(body,50000) is .Some(start) {
+        body = "$start\n\n[Cut at 50000 characters; read the rest with session.messages for ${l.child}.]"
+    }
+    if state == "completed" {
+        if body == "" { return "The session finished without a text reply." }
+        return move body
+    }
+    let failure = if state == "cancelled" { "The session was stopped before it finished." }
+        else if l.failure == "" { "The session failed." } else { "The session failed: ${l.failure}" }
+    if body == "" { return move failure }
+    "$failure\n\nIts last reply:\n$body"
+}
+
+priv fn envelope(l: Live, state: str, status: str, silent: bool, notice: str, wait: Option<Measure> = .None, once: bool = false) -> str {
+    let meta = std.json.object()
+    meta.push("source", .Str("openchamber-session"))
+    meta.push("sessionID", .Str(l.child.clone()))
+    meta.push("state", .Str(state.clone()))
+    if l.title != "" { meta.push("title", .Str(l.title.clone())) }
+    // One answer was asked for. Watch must not read it as a worker that stopped.
+    if once && state == "completed" { meta.push("oneShot", .Bool(true)) }
+    let title = if l.title == "" { "Dispatched session" } else { l.title.clone() }
+    let body = answer(l, state)
+    let attr = ""
+    if status != "" {
+        attr = " status=\"$status\""
+        meta.push("status", .Str(status.clone()))
+        let prefix = "Status: $status\n${text(l.report, "summary")}"
+        if status == "needs-decision" { prefix.push("\nQuestion: ${text(l.report, "question")}") }
+        if status == "waiting" {
+            prefix.push("\nWaiting for: ${text(l.report, "waitingFor")}")
+            if wait is .Some(w) {
+                if w.minutes is .Some(n) { prefix.push(" (about $n min)") }
+                meta.push("wait", wait_note(w))
+                if w.reports > 1 {
+                    let spent = if l.now > w.since { (l.now - w.since + 30000) / 60000 } else { 0 }
+                    prefix.push("\n\nWaiting $spent min so far over ${w.reports} waiting reports")
+                    let first = if w.first.is_some() { w.first } else { w.minutes }
+                    if first is .Some(n) { prefix.push("; its first estimate was $n min") }
+                    prefix.push(".")
+                }
+            }
+            if l.blocked { prefix.push("\n\nSomething it runs waits on an answer or an approval right now.") }
+            if !l.asked { body = "Its full answer is left out; read it with session.messages for ${l.child}." }
+        }
+        body = if l.provider_failure { l.failure.clone() } else { "$prefix\n\n$body" }
+    }
+    if notice != "" {
+        if l.at_cursor { body = notice.clone() }
+        else { body.push("\n\n$notice") }
+    }
+    if l.asked || (status == "waiting" && l.blocked) || notice != "" { meta.push("wakesLead", .Bool(true)) }
+    let out = std.json.object()
+    out.push("id", .Str(l.message.clone()))
+    out.push("text", .Str("<openchamber-session sessionID=\"${escape(l.child)}\" state=\"$state\"$attr title=\"${escape(title)}\">\n${contained(body)}\n</openchamber-session>"))
+    out.push("description", .Str(move title))
+    out.push("metadata", meta.finish())
+    out.push("delivery", .Str("steer"))
+    out.push("resume", .Bool(!silent && !l.parent_archived))
+    out.finish().encode()
+}
+
+priv fn post(row: Entry) -> Post {
+    Post { parent: row.parent.clone(), child: row.child.clone(), turn: row.idle.clone(), message: row.message.clone(), json: row.outgoing.clone() }
+}
+
+// A one-shot send becomes a follower only after a live ownership check.
+// The first registration covers later baselines. An already minted message
+// must keep its identity across retries, even if ownership changed meanwhile.
+priv fn Journal.follow(mut journal: Journal, parent: str, child: str) {
+    let keep: u64 = 0
+    let priority: u64 = 0
+    let count: u64 = 0
+    for i in 0..journal.entries.len() {
+        let .Some(e) = journal.entries.get_view(i) else { return }
+        if e.parent != parent || e.child != child { continue }
+        count += 1
+        let rank: u64 = if e.message != "" { 3 } else if e.follow { 2 } else { 1 }
+        if rank > priority {
+            priority = rank
+            keep = i
+        }
+    }
+    if count == 0 { return }
+    if !journal.entries[keep].follow || count > 1 { journal.advance() }
+    journal.entries[keep].follow = true
+    if count == 1 { return }
+    let merged: Vec<Entry> = []
+    for i in 0..journal.entries.len() {
+        let .Some(e) = journal.entries.get_view(i) else { return }
+        if i == keep || e.parent != parent || e.child != child { merged.push(e.to_owned()) }
+    }
+    journal.entries = move merged
+}
+
+pub fn Journal.tick(mut journal: Journal, live: Live) -> Option<Post> {
+    if !live.allowed || !live.idle { return .None }
+    if live.owner == live.parent {
+        if live.archived { return .None }
+        journal.follow(live.parent, live.child)
+    }
+    for row in mut journal.entries {
+        if row.parent != live.parent || row.child != live.child { continue }
+        if (row.follow && (live.owner != row.parent || live.archived)) || (live.owner != "" && live.owner != row.parent) { return .None }
+        if row.message != "" {
+            if row.silent && live.parent_busy { return .None }
+            let saved = std.json.Value.parse(row.outgoing) ?? { return .None }
+            let resume = !row.silent && !live.parent_archived
+            if flag(saved,"resume") != resume && saved is .Object { keys, values } {
+                let updated = std.json.object()
+                for i in 0..keys.len() {
+                    if keys.get(i) == "resume" { updated.push("resume", .Bool(resume)) }
+                    else { updated.push(keys.get(i), values.get(i)) }
+                }
+                row.outgoing = updated.finish().encode()
+            }
+            return .Some(post(row))
+        }
+        if live.previous != row.cursor || !live.message.starts_with("msg_") { continue }
+        if live.at_cursor && row.follow && row.cursor != "" && live.turn == "" {
+            let .Some(before) = row.standing else { return .None }
+            if !before.watching { return .None }
+            let next = before.clone()
+            let ready = grace_elapsed(mut next,live)
+            if ready {
+                next.watching = false
+                next.empty_since = .None
+            }
+            if next != before {
+                row.standing = .Some(move next)
+                journal.revision = next_revision(journal.revision)
+            }
+            if !ready { return .None }
+            row.watch_end = true
+            row.idle = row.cursor.clone()
+            row.message = live.message.clone()
+            row.outgoing = envelope(live,"completed","",false,nothing_left())
+            return .Some(post(row))
+        }
+        if live.turn == "" || live.turn == row.cursor { continue }
+        let state = match live.outcome {
+            "succeeded" => "completed",
+            "failed" => "error",
+            "interrupted" => "cancelled",
+            _ => { return .None },
+        }
+        let status = ""
+        if live.provider_failure { status = "failed" }
+        if row.follow && state == "completed" && (live.report.get("afterIdleId") ?? .Null).as_str() == .Some(row.cursor.clone()) {
+            status = text(live.report, "state")
+            let valid: Vec<str> = ["needs-decision","failed","waiting","done"]
+            if !valid.contains(status) { return .None }
+        }
+        let notice = ""
+        let wait: Option<Measure> = if status == "waiting" { report_wait(live.report) } else { .None }
+        if row.follow && row.standing is .Some(before) {
+            let next = before.clone()
+            let send = transition(mut next,live,state,status,mut notice)
+            if send && status == "waiting" { wait = next.waiting.clone() }
+            if next != before {
+                row.standing = .Some(move next)
+                journal.revision = next_revision(journal.revision)
+            }
+            if !send { return .None }
+        }
+        let silent = status == "waiting" && !live.asked && !live.blocked
+        if silent && live.parent_busy { return .None }
+        row.silent = silent
+        if status == "done" || status == "failed" { row.provider = .None }
+        row.idle = live.turn.clone()
+        row.message = live.message.clone()
+        row.outgoing = envelope(live, state, status, silent,notice,wait,!row.follow)
+        return .Some(post(row))
+    }
+    .None
+}
+
+pub fn Journal.ack(mut journal: Journal, post: Post, status: u16) -> bool {
+    if status != 404 && status != 409 && (status < 200 || status >= 300) { return false }
+    let next: Vec<Entry> = []
+    let found = false
+    for row in journal.entries {
+        if row.message != "" && row.parent == post.parent && row.child == post.child && row.message == post.message && row.idle == post.turn && row.outgoing == post.json {
+            found = true
+            if row.follow && status != 404 {
+                let standing = row.standing.clone()
+                if standing is .Some(saved) {
+                    let state = saved.clone()
+                    state.held = .None
+                    standing = .Some(move state)
+                }
+                next.push(Entry { parent: row.parent.clone(), child: row.child.clone(), cursor: row.idle.clone(), follow: true, standing, provider: row.provider.clone(), remote: row.remote.clone() })
+            }
+        } else { next.push(row.clone()) }
+    }
+    if found {
+        journal.entries = move next
+        journal.advance()
+    }
+    found
+}

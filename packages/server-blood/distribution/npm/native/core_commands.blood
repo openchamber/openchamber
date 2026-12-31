@@ -1,0 +1,63 @@
+namespace core
+
+priv fn command_step(c: Call, step: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rules = c.arg(2)
+    let words = Vec.new<u64>()
+    let trimmed = c.method(step, "trim", [])?
+    let main = c.method(trimmed, "replace", [c.get(rules, "redirect")?, c.string("")?])?
+    let plain = c.method(c.method(main, "trim", [])?, "replace", [c.get(rules, "env")?, c.string("")?])?
+    let parts = c.method(plain, "split", [c.get(rules, "space")?, c.number(3.0)?])?
+    let program = core.napi.js_at(c.env, parts, 0)?
+    if visible_test(c, "program", program)? && !visible_test(c, "silent", program)? {
+        words.push(activity_basename(c, program)?)
+        let next = core.napi.js_at(c.env, parts, 1)?
+        if delta_string(c, next)? {
+            if visible_test(c, "script", next)? {
+                words.push(activity_basename(c, next)?)
+            } else if visible_test(c, "subcommand", next)? || visible_test(c, "flag", next)? {
+                words.push(next)
+                let script = core.napi.js_at(c.env, parts, 2)?
+                if core.napi.js_is(c.env, next, "run")? && delta_string(c, script)? && visible_test(c, "subcommand", script)? { words.push(script) }
+            }
+        }
+    }
+    let hit = c.method(c.get(rules, "target")?, "exec", [trimmed])?
+    if !missing_value(c, hit)? {
+        let path = core.napi.js_at(c.env, hit, 1)?
+        if !core.napi.js_is(c.env, path, "/dev/null")? {
+            words.push(c.method(c.string("> ")?, "concat", [activity_basename(c, path)?])?)
+        }
+    }
+    c.method(core.napi.js_list(c.env, words)?, "join", [c.string(" ")?])?
+}
+
+priv fn activity_description(c: Call, command: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parsed = c.call(c.arg(1), c.undefined(), [command])?
+    let chain = c.get(parsed, "chain")?
+    let raw = c.method(chain, "split", [c.get(c.arg(2), "steps")?])?
+    let steps = core.napi.js_list(c.env, [])?
+    let last = c.undefined()
+    let shown = c.undefined()
+    let count = activity_size(c, raw)?
+    for i in 0..count {
+        last = command_step(c, core.napi.js_at(c.env, raw, i.to_u32())?)?
+        if !core.napi.js_truthy(c.env, last)? || core.napi.js_is_true(c.env, c.method(steps, "includes", [last])?)? { continue }
+        shown = last
+        let _ = c.method(steps, "push", [last])?
+        if activity_size(c, steps)? > 4 { break }
+    }
+    let first = c.method(steps, "slice", [c.number(0.0)?, c.number(4.0)?])?
+    let kept = c.method(first, "join", [c.string(", ")?])?
+    let label = if core.napi.js_truthy(c.env, kept)? { activity_clip(c, kept)? } else { c.string("shell command")? }
+    if activity_size(c, steps)? > 4 { label = c.method(label, "concat", [c.string(", …")?])? }
+    let coverage = if count > 1 { "every" } else { "one" }
+    if visible_test(c, "sequential", chain)? {
+        coverage = if core.napi.js_same(c.env, label, kept)? && core.napi.js_same(c.env, shown, last)? { "last" } else { "none" }
+    }
+    if visible_test(c, "alternative", chain)? { coverage = "none" }
+    else if core.napi.js_is_true(c.env, c.get(parsed, "partial")?)? { coverage = "part" }
+    let out = c.object()?
+    c.set(out, "label", label)?
+    c.set(out, "coverage", c.string(coverage)?)?
+    out
+}

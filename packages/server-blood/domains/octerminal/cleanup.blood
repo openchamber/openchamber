@@ -1,0 +1,163 @@
+namespace octerminal
+
+// A job-control group can keep the PTY open after its leader has been reaped.
+// The kernel keeps the session ID reserved while such a group exists. Never use a
+// stored SID from an exited record: inspect it only at the reap boundary.
+priv struct Process {
+    pid: u64,
+    parent: u64,
+    sid: u64,
+    started: str,
+    name: str,
+    shell: bool = false,
+    signalled: bool = false,
+}
+
+priv fn tracks_processes() -> bool { std.os.linux() || std.os.macos() }
+
+// Windows has no sessions or /proc, and any user may create C:/proc there. The
+// PTY driver's Job Object ends descendants instead, so nothing is found here.
+priv fn process(pid: u64) -> Option<Process> needs { std.sys.Fs, ProcessTable } {
+    if !tracks_processes() { return .None }
+    if std.os.macos() { return darwin_record(pid, darwin_process(pid.to_u32())) }
+    let stat = std.sys.Fs.read_text("/proc/$pid/stat") ?? ""
+    let start = stat.find("(") ?? 0
+    let end = stat.rfind(")") ?? 0
+    if start == 0 || end <= start || end + 2 >= stat.len() { return .None }
+    let tail = stat[end + 2..stat.len()].clone()
+    let fields = tail.split(" ")
+    if fields.len() < 20 || fields[0] == "Z" { return .None }
+    .Some(Process {
+        pid, parent: std.num.parse_u64(fields[1]) ?? 0, sid: std.num.parse_u64(fields[3]) ?? 0,
+        started: fields[19].clone(), name: stat[start + 1..end].clone(),
+    })
+}
+
+priv fn process_ids() -> Vec<u64> needs { std.sys.Fs, ProcessTable } {
+    let ids: Vec<u64> = []
+    if !tracks_processes() { return ids }
+    if std.os.macos() {
+        let text = darwin_pids()
+        for line in text.lines() { ids.push(std.num.parse_u64(line) ?? 0) }
+        return ids
+    }
+    let entries = std.sys.Fs.list("/proc") ?? []
+    for entry in entries { ids.push(std.num.parse_u64(entry.name) ?? 0) }
+    ids
+}
+
+// Any process holding this PID counts, including a zombie.
+priv fn pid_taken(pid: u32) -> bool needs { std.sys.Fs, ProcessTable } {
+    if std.os.macos() { return ProcessTable.taken(pid) != 0 }
+    std.sys.Fs.exists("/proc/$pid") ?? true
+}
+
+// macOS /bin/sh is a stub that execs the shell selected in /private/var/select/sh.
+priv fn is_shell(name: str, shell: str) -> bool {
+    if name == shell { return true }
+    std.os.macos() && shell == "sh" && (name == "bash" || name == "zsh" || name == "dash")
+}
+
+priv fn job_start(pid: u64, sid: u32) -> Option<str> needs { std.sys.Fs, ProcessTable } {
+    let .Some(p) = process(pid) else { return .None }
+    if p.sid == sid.to_u64() { .Some(p.started) } else { .None }
+}
+
+// The PID may pass to a stranger between the check and the signal. On Linux the
+// kernel handle taken before the check keeps naming the same process, so the
+// signal cannot reach a new owner. macOS and Linux before 5.3 have no such
+// handle and check immediately before the signal. A `sid` of 0 accepts any session.
+priv fn signal_process(pid: u64, started: str, sid: u64, signal: i32) needs { std.sys.Fs, std.sys.Process, ProcessTable } {
+    if pid <= 1 { return }
+    let held = ProcessTable.hold(pid.to_u32())
+    if held == -1 { return }
+    let same = false
+    if process(pid) is .Some(p) { same = p.started == started && (sid == 0 || p.sid == sid) }
+    if held >= 0 { ProcessTable.finish(held, if same { signal } else { 0 }) }
+    else if same { std.sys.Process.kill(pid, signal) ?? () }
+}
+
+priv fn cleanup_jobs(sid: u32) needs { std.sys.Fs, std.sys.Process, ProcessTable } {
+    if !tracks_processes() || sid <= 1 { return }
+    for pid in process_ids() {
+        if pid <= 1 || pid == sid.to_u64() { continue }
+        let .Some(start) = job_start(pid, sid) else { continue }
+        if pid_taken(sid) { return }
+        signal_process(pid, start, sid.to_u64(), 9)
+    }
+}
+
+// Only server shutdown follows the process tree across setsid(). Once a job
+// has been reparented it is eligible only if we already observed its ancestry.
+// Neither a matching executable nor a directory alone proves ownership.
+priv fn signal_owned(p: Process, signal: i32) needs { std.sys.Fs, std.sys.Process, ProcessTable } {
+    signal_process(p.pid, p.started, 0, signal)
+}
+
+priv fn discover(mut owned: Map<u64, Process>) needs { std.sys.Fs, ProcessTable } {
+    let candidates: Vec<Process> = []
+    for pid in process_ids() {
+        if pid <= 1 || owned.contains(pid) { continue }
+        if process(pid) is .Some(p) { candidates.push(p) }
+    }
+    loop {
+        let before = owned.len()
+        for p in candidates {
+            if owned.contains(p.pid) { continue }
+            let .Some(parent) = owned.get_view(p.parent) else { continue }
+            let .Some(live) = process(p.parent) else { continue }
+            if live.started != parent.started { continue }
+            let .Some(current) = process(p.pid) else { continue }
+            if current.started == p.started && current.parent == p.parent {
+                owned.insert(p.pid, current)
+            }
+        }
+        if owned.len() == before { break }
+    }
+}
+
+priv fn stop_all(move terminals: Vec<Terminal>) needs { pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, ProcessTable } {
+    let owned = Map.new<u64, Process>()
+    let deadline = std.sys.Clock.now() + 20000000000
+    if tracks_processes() {
+        for t in terminals.view_of() {
+            let .Some(child) = t.child else { continue }
+            let pid = child.process_id().raw().to_u64()
+            let .Some(p) = process(pid) else { continue }
+            if p.sid != pid { continue }
+            p.shell = is_shell(p.name, t.shell)
+            owned.insert(pid, p)
+        }
+    }
+    while owned.len() > 0 {
+        let live = Map.new<u64, Process>()
+        for pid in owned.keys_view() {
+            let .Some(previous) = owned.get_view(pid) else { continue }
+            let .Some(p) = process(pid) else { continue }
+            if p.started != previous.started { continue }
+            p.shell = previous.shell && previous.name == p.name
+            p.signalled = previous.signalled
+            live.insert(pid, p)
+        }
+        owned = move live
+        if owned.len() == 0 { break }
+        discover(mut owned)
+        let force = std.sys.Clock.now() >= deadline
+        let jobs = false
+        let ids = owned.keys_view().to_vec()
+        for pid in ids {
+            let .Some(p) = owned.lookup(pid) else { continue }
+            if force { signal_owned(p, 9); continue }
+            if p.shell { continue }
+            jobs = true
+            if !p.signalled {
+                signal_owned(p, 15)
+                p.signalled = true
+                owned.insert(pid, p)
+            }
+        }
+        if force || !jobs { break }
+        std.sys.Clock.sleep(std.time.Duration { ns: 250000000 })
+    }
+    terminals.drain_with { move t => terminate(move t) }
+}

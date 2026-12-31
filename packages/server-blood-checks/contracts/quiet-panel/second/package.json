@@ -1,0 +1,12 @@
+{
+  "name": "quiet-panel",
+  "version": "2.0.0",
+  "openchamber": {
+    "apiVersion": 1,
+    "contributes": {
+      "panel": { "id": "quiet-panel", "name": "quiet-panel", "entry": "index.html", "icon": "puzzle" },
+      "service": { "runtime": "host", "entry": "service.mjs" },
+      "capabilities": ["notify"]
+    }
+  }
+}

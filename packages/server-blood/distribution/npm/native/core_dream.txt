@@ -1,0 +1,8 @@
+core.dreamDiff core_dream_diff call
+core.dreamReady core_dream_ready call
+core.dreamFailure core_dream_failure call
+core.dreamDue core_dream_due call
+core.dreamOutcome core_dream_outcome call
+core.dreamPrompt core_dream_prompt call
+core.dreamModel core_dream_model call
+core.dreamProject core_dream_project call

@@ -1,0 +1,31 @@
+namespace ocgoals
+
+priv fn objects() needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.json.Bad, NotFound } {
+    let temp = std.r#test.TempDir.with_prefix("ocgoals")?
+    defer temp.close_quiet()
+    run_objects(temp.join("profile")?)?
+}
+
+priv fn run_objects(dir: str) needs { std.sys.Fs } fails { std.json.Bad, NotFound } {
+    let s = Store.new(dir)
+    let g = s.create("ses_a", "one", "  first ", .Some(5), 10) ?? fail NotFound {}
+    assert(g.objective_file && parse(g.patch()) == .Some(g.clone()))
+    let body = std.json.Value.parse(r#"{"goalId":"one","content":["edited",true,null,{}]}"#)?
+    assert(s.put("ses_a", body, .None).status == 409)
+    assert(s.put("ses_a", body, .Some(g.clone())).status == 200)
+    assert(Store.new(dir).resolve("ses_a", g) == "edited,true,,[object Object]")
+    assert(s.get("ses_b").status == 404)
+    assert(s.delete("ses_a").status == 200)
+    assert(s.get("ses_a").status == 404)
+    assert(s.put("../a", .Null, .None).status == 400)
+    assert(s.put("ses_a", .Null, .None).status == 400)
+    let bad = std.json.Value.parse(r#"{"content":[{"toString":null}]}"#)?
+    assert(s.put("ses_a", bad, .None).status == 500)
+}
+
+test "objective files survive restart and require a matching goal on edit" {
+    provide { std.sys.Host } {
+        let result: Option<()> = try objects()
+        assert(result.is_some())
+    }
+}

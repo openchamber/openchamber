@@ -1,0 +1,5 @@
+forges.threadId fgs_thread call
+forges.standardRoutes fgs_routes call
+forges.standardPrepare fgs_prepare call
+forges.standardComment fgs_comment call
+forges.standardFail fgs_fail call

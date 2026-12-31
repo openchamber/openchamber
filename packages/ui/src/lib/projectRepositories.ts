@@ -212,3 +212,24 @@ export const wantsFullStatus = (
   directory: string,
   { root, activeDirectory, status }: { root: string; activeDirectory: string | null; status: GitStatus | null },
 ): boolean => directory === root || directory === activeDirectory || (status?.files.length ?? 0) > 0;
+
+export const splitHintedReads = ({ root, activeDirectory, directories, hint }: {
+  root: string;
+  activeDirectory: string | null;
+  directories: readonly string[];
+  hint: { directory: string; paths?: string[] };
+}) => {
+  const reads = repositoriesToReadForHint(root, directories, hint);
+  if (hint.paths?.length) return { atOnce: reads, sweep: [] };
+  const holder = findFileRepository(normalizePath(hint.directory) ?? '', directories);
+  const isAtOnce = (directory: string) => directory === root || directory === activeDirectory || directory === holder;
+  return { atOnce: reads.filter(isAtOnce), sweep: reads.filter((directory) => !isAtOnce(directory)) };
+};
+
+export const SWEEP_LIMIT_MS = 60_000;
+
+const BADGE_PAUSE_MS = 30_000;
+
+export const sweepPauseAfter = (sweepMs: number, background: boolean): number => (
+  Math.max(background ? BADGE_PAUSE_MS : 0, Math.min(4 * sweepMs, SWEEP_LIMIT_MS))
+);

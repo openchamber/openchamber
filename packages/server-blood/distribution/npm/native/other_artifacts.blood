@@ -1,0 +1,25 @@
+namespace core
+
+pub fn pools_prompt(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let start = c.string("Optional openchamber_report artifacts: up to 8 {kind,label,name or text,pair?}. For screenshot, before or after use a PNG, JPEG or WebP, share pair across comparisons. For test, measurement or file use text or a file. For name \"proof.png\" write a private regular file named \"")?
+    let end = c.string("proof.png\" directly in the worker's OS temp directory (Node os.tmpdir()), send only \"proof.png\". Use letters, digits, dots, underscores and hyphens, starting with a letter or digit. Max 4 MiB each, 5 MiB total. Staged files are removed after acceptance.")?
+    c.method(start, "concat", [c.arg(0), end])?
+}
+
+pub fn pools_mime(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = c.arg(0)
+    let bytes = c.arg(1)
+    let count = other_length(c, bytes)?
+    if count == 0 || count > 4194304 || core.napi.js_f64(c.env, c.arg(2))? > 5242880.0 { return c.null() }
+    let encoded = c.method(bytes, "toString", [c.string("base64")?])?
+    if !core.napi.js_same(c.env, encoded, c.arg(3))? { return c.null() }
+    if core.napi.js_type(c.env, c.arg(4))? != .Undefined && !core.napi.js_is_true(c.env, c.method(bytes, "equals", [c.arg(4)])?)? { return c.null() }
+    if core.napi.js_is(c.env, kind, "file")? { return c.string("application/octet-stream")? }
+    if core.napi.js_is(c.env, kind, "test")? || core.napi.js_is(c.env, kind, "measurement")? { return c.string("text/plain")? }
+    let hex = c.method(bytes, "toString", [c.string("hex")?, c.number(0.0)?, c.number(12.0)?])?
+    if core.napi.js_is_true(c.env, c.method(hex, "startsWith", [c.string("89504e470d0a1a0a")?])?)? { return c.string("image/png")? }
+    if core.napi.js_is_true(c.env, c.method(hex, "startsWith", [c.string("ffd8ff")?])?)? { return c.string("image/jpeg")? }
+    if core.napi.js_is_true(c.env, c.method(hex, "startsWith", [c.string("52494646")?])?)? &&
+        core.napi.js_is(c.env, c.method(hex, "slice", [c.number(16.0)?])?, "57454250")? { return c.string("image/webp")? }
+    c.undefined()
+}

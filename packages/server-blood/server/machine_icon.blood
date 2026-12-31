@@ -1,0 +1,157 @@
+namespace server
+
+priv const MACHINE_ICON: str = "/api/openchamber/node/icon"
+
+priv fn device_icon(model: str, chassis: str) -> str {
+    let name = std.text.ascii_lower_str(model)
+    if name.contains("raspberry pi") { return "raspberry-pi" }
+    if name.starts_with("macbook") { return "laptop" }
+    if name.starts_with("imac") { return "monitor" }
+    if name.starts_with("macmini") || name.starts_with("macstudio") { return "mini" }
+    if name.starts_with("macpro") { return "tower" }
+    for vendor in ["amazon ec2","google compute engine","digitalocean","openstack"] {
+        if name.contains(vendor) { return "cloud" }
+    }
+    for guest in ["virtual machine","vmware","virtualbox","qemu","kvm"] {
+        if name.contains(guest) { return "server" }
+    }
+    match std.num.parse_u64(chassis.trim()) ?? 0 {
+        8 | 9 | 10 | 14 | 31 | 32 => "laptop",
+        13 => "monitor",
+        35 | 36 => "mini",
+        3 | 4 | 5 | 6 | 7 => "tower",
+        _ => "server",
+    }
+}
+
+// System helpers get only these variables. Server secrets must not reach them,
+// so a new variable is absent until it is listed here.
+priv fn helper_env(os: std.os.Os, vars: std.sys.EnvMap) -> Vec<str> {
+    let names: Vec<str> = if os is .Windows {
+        ["SystemRoot","windir","SystemDrive","ComSpec","PATH","PATHEXT","TEMP","TMP","OS",
+            "USERPROFILE","APPDATA","LOCALAPPDATA","ALLUSERSPROFILE","ProgramData",
+            "ProgramFiles","ProgramFiles(x86)","ProgramW6432",
+            "CommonProgramFiles","CommonProgramFiles(x86)","CommonProgramW6432",
+            "NUMBER_OF_PROCESSORS","PROCESSOR_ARCHITECTURE"]
+    } else {
+        ["PATH","HOME","TMPDIR","LANG","LC_ALL","LC_COLLATE","LC_CTYPE","LC_MESSAGES",
+            "LC_MONETARY","LC_NUMERIC","LC_TIME"]
+    }
+    let env: Vec<str> = []
+    for name in names {
+        let value = vars.get(name) ?? continue
+        if !value.is_empty() { env.push("$name=$value") }
+    }
+    env
+}
+
+// Read once at startup. On Windows the snapshot ignores the case of a name.
+priv fn helper_capture() -> Vec<str> needs { std.sys.Env } { helper_env(std.os.target(),std.sys.Env.snapshot()) }
+
+priv fn helper_command(program: str, args: Vec<str>, env: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd.env = .Some(env.clone())
+    cmd
+}
+
+priv fn machine_hardware(program: str, args: Vec<str>, env: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let cmd = helper_command(program,args,env)
+    cmd.timeout_ns = 3000000000
+    let output = std.sys.Process.run_status(cmd) ?? return .None
+    if output.status != .Code(0) || output.stdout.len() > 4096 { return .None }
+    .Some(output.stdout.trim())
+}
+
+priv fn detect_machine_icon(env: Vec<str>) -> str needs { ocpairing.Native, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    if std.os.target() is .MacOs {
+        let model = std.text.from_utf8_lossy(ocpairing.host_value("hw.model")).replace("\0","").trim()
+        if !model.starts_with("Mac") || model.len() < 4 || model.byte(3) < 48 || model.byte(3) > 57 { return device_icon(model,"") }
+        let raw = machine_hardware("/usr/sbin/system_profiler",["SPHardwareDataType","-json"],env) ?? return "server"
+        let rows = (std.json.Value.parse(raw) ?? .Null).get("SPHardwareDataType") ?? return "server"
+        let row = rows.at_view(0) ?? return "server"
+        return device_icon(field_text(row,"machine_name").replace(" ",""),"")
+    }
+    if std.os.target() is .Windows {
+        let root = std.sys.Env.var("SystemRoot") ?? return "server"
+        if root.is_empty() { return "server" }
+        let program = std.path.join_in(.Windows,root,"System32\\WindowsPowerShell\\v1.0\\powershell.exe")
+        let raw = machine_hardware(program,["-NoProfile","-NonInteractive","-Command",
+            "(Get-CimInstance Win32_ComputerSystem).Model; (Get-CimInstance Win32_SystemEnclosure).ChassisTypes | Select-Object -First 1"],env) ?? return "server"
+        let lines = raw.lines()
+        return device_icon(lines.get_cloned(0) ?? "",lines.get_cloned(1) ?? "")
+    }
+    if (std.sys.Fs.read_text("/proc/1/cgroup") ?? "").contains("docker") || (std.sys.Fs.exists("/.dockerenv") ?? false) { return "docker" }
+    let board = std.sys.Fs.read_text("/proc/device-tree/model") ?? ""
+    let vendor = std.sys.Fs.read_text("/sys/class/dmi/id/sys_vendor") ?? ""
+    let model = std.sys.Fs.read_text("/sys/class/dmi/id/product_name") ?? ""
+    device_icon("$board $vendor $model",std.sys.Fs.read_text("/sys/class/dmi/id/chassis_type") ?? "")
+}
+
+priv fn seed_machine_icon(config: Access) -> bool
+    needs { ocpairing.Native, occapabilities.Idna, std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Clock } {
+    let reader = ocsettings.Reader.new(config.profile.path)
+    let options = ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() }
+    let initial = reader.read(options)
+    // Let the CLI register its first project before creating the settings file.
+    if config.cli_ui && config.managed && initial.settings == .Missing && initial.preferences == .Missing { return false }
+    if initial.settings == .Invalid || initial.settings == .Unavailable { return true }
+    let doc = std.json.Value.parse(initial.json) ?? return true
+    if ocsettings.machine_icon(doc.get("nodeIcon") ?? .Null).is_some() { return true }
+    let icon = detect_machine_icon(config.helper_env)
+    if valid_profile(config) {
+        let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
+        reader.seed_icon(config.profile.dev,config.profile.inode,icon,options,now,occomposer.profile_key)
+    }
+    true
+}
+
+priv fn remember_machine_icon(mut rows: Vec<std.json.Value>, seen: ocnodes.Observation) -> bool {
+    if !(seen.reach is .Online) { return false }
+    let .Some(icon) = seen.icon else { return false }
+    for row in mut rows {
+        if field_text(row,"id") != seen.id || field_text(row,"serverId") != seen.server_id ||
+            field_text(row,"clientId") != seen.client_id { continue }
+        if field_text(row.get("last") ?? .Null,"icon") == icon { return false }
+        let last = std.json.object()
+        last.push("version",.Str(seen.version.clone()))
+        last.push("platform",.Str(seen.platform.clone()))
+        last.push("capabilities",std.json.Value.parse(std.json.encode(seen.capabilities)) ?? return false)
+        last.push("icon",.Str(icon.clone()))
+        row = push_change(row,"last",last.finish())
+        return true
+    }
+    false
+}
+
+priv fn machine_icon_write(req: http.Request, config: Access, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocpairing.Native } {
+    let bad = json(400,r#"{"error":"Unknown machine icon","code":"invalid_request"}"#)
+    let input = std.json.Value.parse_bytes(req.body_bytes()) ?? return bad
+    if !input.is_object() || !answer_unique(input) { return bad }
+    let icon = ocsettings.machine_icon(input.get("icon") ?? .Null) ?? return bad
+    let update = std.json.object()
+    update.push("nodeIcon",.Str(icon.clone()))
+    let data = update.finish()
+    let options = ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() }
+    reader.with { mut state =>
+        if machine_action_guard(req,config) is .Some(answer) { return answer }
+        let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
+        if !state.save(config.profile.dev,config.profile.inode,data,options,now,occomposer.profile_key,false,{ => false }) {
+            return problem(500,"Failed to save settings")
+        }
+        json(200,"{\"icon\":${std.json.encode(icon)}}")
+    }
+}
+
+priv fn machine_set_icon(config: Access, book: MachineBook, id: str, icon: str) -> Option<http.Response>
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let seen = machine_seen(id)
+    let failed = json(502,r#"{"code":"node_unreachable","error":"The machine did not confirm the icon"}"#)
+    let peer = machine_probe(config,book,id,mut seen) ?? return .Some(failed)
+    if !machine_current(config,book) { return .Some(problem(409,"Machine registry changed")) }
+    let body = "{\"icon\":${std.json.encode(icon)}}"
+    let reply = machine_request(config,peer.port,peer.relay,peer.server_id,peer.token,MACHINE_ICON,.Some(body)) ?? return .Some(failed)
+    if reply.status != 200 || field_text(reply.data,"icon") != icon { return .Some(failed) }
+    .None
+}

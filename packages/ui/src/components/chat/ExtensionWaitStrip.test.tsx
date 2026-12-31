@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
-import { act } from 'react';
+import { act, useCallback, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
 // The app loads sync-context before the wait sync it reaches through host-session-status-seed.
 import '@/sync/sync-context';
 import { I18nProvider } from '@/lib/i18n';
 import { applyExtensionWaits, resetExtensionWaitsForRuntimeSwitch, type ExtensionWait } from '@/sync/extension-waits';
+import { Registry } from './composer/ui/activityDisclosure';
+import type { RegisterActivity } from './composer/ui/SessionActivity';
 import { ExtensionWaitStrip } from './ExtensionWaitStrip';
 
 const wait = (waitId: string, title: string, extra: Partial<ExtensionWait> = {}): ExtensionWait => ({
@@ -54,6 +56,25 @@ describe('ExtensionWaitStrip', () => {
     expect(buttonLabels(host)).toEqual(['Stop waiting']);
   });
 
+  test('a wait in the activity card hides "Waiting on" from view only', async () => {
+    const Card = () => {
+      const [content, setContent] = useState<ReactNode>(null);
+      const register = useCallback<RegisterActivity>((item) => {
+        setContent(item.children);
+        return () => {};
+      }, []);
+      return <Registry.Provider value={register}><ExtensionWaitStrip sessionId="ses_a" />{content}</Registry.Provider>;
+    };
+    const text = () => host.querySelector('bdi')?.parentElement;
+    await act(async () => applyExtensionWaits(1, 'ses_a', [wait('w1', 'Deploy')]));
+    expect(text()?.querySelector('.sr-only')).toBeNull();
+    await act(async () => root.render(<I18nProvider><Card /></I18nProvider>));
+    expect(text()?.textContent).toBe('Waiting on Deploy · Wait Kit');
+    expect(text()?.closest('[aria-hidden]')).toBeNull();
+    expect(text()?.querySelector('[aria-hidden]')).toBeNull();
+    expect(text()?.querySelector('.sr-only')?.textContent).toBe('Waiting on ');
+  });
+
   test('a label the extension updates in a later event reaches the row', async () => {
     await act(async () => applyExtensionWaits(1, 'ses_a', [wait('w1', 'Deploy', { label: 'queued' })]));
     expect(host.textContent).toContain('Waiting on Deploy (queued) · Wait Kit');
@@ -61,7 +82,7 @@ describe('ExtensionWaitStrip', () => {
     expect(host.textContent).toContain('Waiting on Deploy (running) · Wait Kit');
   });
 
-  test('several waits name one and open all of them above that row, each with its own stop', async () => {
+  test('several waits name one and open all of them below that row, each with its own stop', async () => {
     await act(async () => applyExtensionWaits(1, 'ses_a', [wait('w1', 'Deploy'), wait('w2', 'Review', { status: 'waking' }), wait('w3', 'Reply')]));
     const toggle = host.querySelector<HTMLButtonElement>('button[aria-expanded]');
     expect(toggle?.textContent).toBe('Waiting on Review · Wait Kit · waking the agent · +2');
@@ -77,7 +98,7 @@ describe('ExtensionWaitStrip', () => {
       'Waiting on Reply · Wait Kit',
     ]);
     expect(buttonLabels(list)).toEqual(['Stop waiting', 'Stop waiting', 'Stop waiting']);
-    expect(list && toggle ? list.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING : 0).toBeTruthy();
+    expect(list && toggle ? list.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_PRECEDING : 0).toBeTruthy();
   });
 
   test('each stop names its wait, and an ended row keeps its slot until the mouse leaves the list', async () => {

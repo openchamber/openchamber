@@ -1,0 +1,5 @@
+Package {
+    name: "octeam"
+    ffi: Ffi { symbols: [] }
+    deps: [Dep { name: "ocorchestrator", allow_ffi: true }, Dep { name: "ocsquad", allow_ffi: true }]
+}

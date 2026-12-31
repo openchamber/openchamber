@@ -1,0 +1,6 @@
+settings.projectFile settings_project_file call
+settings.projectNotes settings_project_notes call
+settings.orphanFiles settings_orphan_files call
+settings.orphanUsed settings_orphan_used call
+settings.orphanPaths settings_orphan_paths call
+settings.orphanNames settings_orphan_names call

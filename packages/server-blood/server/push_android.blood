@@ -1,0 +1,173 @@
+namespace server
+
+// Only an authorized relay owner can provide signing and per-device sealing.
+priv service AndroidRelay {
+    fn sign(message: str) -> Option<AndroidProof>;
+    fn seal(key: str, content: str) -> Option<str>;
+}
+
+priv struct AndroidProof { priv x: str, priv y: str, priv sig: str }
+priv struct AndroidRequest { priv path: str, priv body: std.json.Value }
+
+priv fn android_signed(path: str, fields: std.json.Value, ts: u64, message: str) -> Option<AndroidRequest>
+    needs { AndroidRelay } {
+    let .Some(proof) = AndroidRelay.sign(message) else { return .None }
+    if proof.x.is_empty() || proof.y.is_empty() || proof.sig.is_empty() { return .None }
+    let jwk = std.json.object()
+    jwk.push("kty",.Str("EC"))
+    jwk.push("crv",.Str("P-256"))
+    jwk.push("x",.Str(proof.x))
+    jwk.push("y",.Str(proof.y))
+    let out = std.json.object()
+    if fields is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            out.push(key,push_get(fields,key))
+        }
+    }
+    out.push("publicKeyJwk",jwk.finish())
+    out.push("ts",std.json.Value.from_u64(ts))
+    out.push("sig",.Str(proof.sig))
+    .Some(AndroidRequest { path: path.clone(), body: out.finish() })
+}
+
+priv fn android_binding(raw: str, remove: bool, ts: u64) -> Option<AndroidRequest> needs { AndroidRelay } {
+    relay_binding(raw,"android",remove,ts)
+}
+
+priv fn relay_binding(raw: str, platform: str, remove: bool, ts: u64) -> Option<AndroidRequest> needs { AndroidRelay } {
+    let token = raw.trim()
+    if token.is_empty() { return .None }
+    let out = std.json.object()
+    out.push("token",.Str(token.clone()))
+    if remove { return android_signed("/v1/push/unregister-token",out.finish(),ts,"unregister.$ts.$token") }
+    out.push("platform",.Str(platform.clone()))
+    android_signed("/v1/push/register-token",out.finish(),ts,"$ts.$token.$platform")
+}
+
+priv fn android_prefix(text: str, limit: u64) -> str {
+    let units: u64 = 0
+    let end: u64 = 0
+    for c in text.chars() {
+        units += if c > 65535 { 2 } else { 1 }
+        if units > limit { break }
+        end += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    text[0..end].clone()
+}
+
+priv fn android_packet(tokens: Vec<str>, env: str, content: std.json.Value, key: str,
+    tags: Vec<str>, badge: std.json.Value, ts: u64) -> Option<AndroidRequest> needs { AndroidRelay } {
+    if tokens.is_empty() || tokens.len() > 100 { return .None }
+    let sorted = tokens.clone()
+    sorted.sort()
+    let prefix = "$ts.${std.text.join(sorted,",")}"
+    let out = std.json.object()
+    out.push("tokens",std.json.Value.parse(std.json.encode(tokens)) ?? .Null)
+    out.push("env",.Str(env.clone()))
+    if badge.as_u64().is_some() { out.push("badge",badge) }
+    if !tags.is_empty() {
+        out.push("tags",std.json.Value.parse(std.json.encode(tags)) ?? .Null)
+        return android_signed("/v1/push/clear",out.finish(),ts,"$prefix.clear.${std.text.join(tags,",")}")
+    }
+    let alert = push_get(push_get(content,"aps"),"alert")
+    let title = push_text(alert,"title")
+    if title.is_empty() { title = "OpenChamber" }
+    out.push("title",.Str(title.clone()))
+    out.push("body",.Str(if key.is_empty() { push_text(alert,"body") } else { "" }))
+    out.push("collapseId",.Str(android_prefix(push_text(content,"tag"),64)))
+    let data = std.json.object()
+    for name in ["sessionId","messageId","nid","serverId","tag","clear"] {
+        let value = push_get(content,name)
+        if !value.is_null() { data.push(name,value) }
+    }
+    if !key.is_empty() {
+        let private_text = push_get(content,"privateContent")
+        if tokens.len() != 1 || private_text.is_null() { return .None }
+        let .Some(enc) = AndroidRelay.seal(key,private_text.encode()) else { return .None }
+        if !enc.starts_with("v1.") || enc.len() <= 3 { return .None }
+        data.push("enc",.Str(enc))
+    }
+    out.push("data",data.finish())
+    android_signed("/v1/push/send",out.finish(),ts,"$prefix.$title")
+}
+
+priv fn android_environment(forced: str, env: str) -> str {
+    if forced == "sandbox" || forced == "production" { forced.clone() } else { env.clone() }
+}
+
+// The owner supplies a current, authorized snapshot. Clears include keyed devices
+// in the same environment group and ignore earlier Account alert receipts.
+priv fn android_requests(owner: std.json.Value, payload: std.json.Value, clearing: bool, ts: u64)
+    -> Vec<AndroidRequest> needs { AndroidRelay } {
+    let requests: Vec<AndroidRequest> = []
+    let plan = push_plan(owner)
+    if !push_yes(owner,"currentClaim") || (!clearing && plan.interactive) { return requests }
+    let records = push_get(owner,"tokensBySession")
+    let seen = if clearing { Set.new<str>() } else { push_confirmed(records,push_get(owner,"accountBySession"),plan) }
+    let tags: Vec<str> = []
+    if clearing {
+        for tag in push_list(payload,"clear") {
+            if !tag.is_empty() && android_prefix(tag,100) == tag { tags.push(tag.clone()) }
+        }
+        if tags.is_empty() { return requests }
+    }
+    let badge = push_get(payload,"badge")
+    let production: Vec<str> = []
+    let sandbox: Vec<str> = []
+    let forced = push_text(owner,"relayEnvironment")
+    if records is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let session = keys.get(i)
+            if plan.invalid.contains(session) { continue }
+            let rows = push_get(records,session)
+            for j in 0..rows.len() {
+                let row = rows.at(j) ?? continue
+                let token = push_text(row,"deviceToken").trim()
+                if push_text(row,"platform") != "android" || token.is_empty() || !seen.insert(token.clone()) { continue }
+                let env = if push_text(row,"environment") == "sandbox" { "sandbox" } else { "production" }
+                let key = push_text(row,"pushKey")
+                if !clearing && !push_get(row,"pushKey").is_null() {
+                    if key.is_empty() { continue }
+                    let target = android_environment(forced,env)
+                    if android_packet([token],target,push_content(payload,plan,true,true),key,[],badge,ts) is .Some(packet) {
+                        requests.push(packet)
+                    }
+                } else if env == "sandbox" {
+                    if sandbox.len() < 100 { sandbox.push(token) }
+                } else if production.len() < 100 { production.push(token) }
+            }
+        }
+    }
+    for env in ["production","sandbox"] {
+        let tokens = if env == "sandbox" { sandbox.clone() } else { production.clone() }
+        if tokens.is_empty() { continue }
+        let target = android_environment(forced,env)
+        let content = if clearing { std.json.Value.Null } else { push_content(payload,plan,true,false) }
+        let offset: u64 = 0
+        loop {
+            let end = std.num.min(offset+20,tags.len())
+            if android_packet(tokens,target,content,"",tags.slice(offset,end),badge,ts) is .Some(packet) {
+                requests.push(packet)
+            }
+            if end == tags.len() { break }
+            offset = end
+        }
+    }
+    requests
+}
+
+priv fn android_response(request: AndroidRequest, status: u64, response: std.json.Value, mut dead: Set<str>) -> bool {
+    if status < 200 || status >= 300 { return false }
+    let tokens = push_list(request.body,"tokens")
+    let rows = push_get(response,"results")
+    let sent = false
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? continue
+        let token = push_text(row,"token")
+        if !tokens.contains(token) { continue }
+        if push_yes(row,"drop") { let _ = dead.insert(token) }
+        else if request.path == "/v1/push/send" && push_yes(row,"ok") { sent = true }
+    }
+    sent
+}

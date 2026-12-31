@@ -216,7 +216,7 @@ const listPullFiles = ({ github, owner, repo, pr }) =>
 const ASSET_ROOTS = [
   "packages/ui/src/assets/",
   "packages/ui/public/",
-  "packages/web/public/",
+  "packages/ui/browser/public/",
   "packages/electron/resources/",
   "packages/mobile/android/",
   "packages/mobile/ios/",

@@ -1,0 +1,24 @@
+namespace ocproxy
+
+/// Web custom Jev format. The question comes from ocrouting, never the caller's body.
+pub fn jev_body(question: str, model: str) -> Option<str> {
+    if model.trim().is_empty() { return .None }
+    let doc = std.json.Value.parse(question) ?? return .None
+    let state = doc.get_view("state")?
+    let questions = doc.get_view("questions")?
+    if !state.is_object() || !questions.is_object() { return .None }
+    let body = std.json.object()
+    body.push("state", state)
+    body.push("questions", questions)
+    body.push("model", .Str(model.clone()))
+    .Some(std.json.encode(body.finish()))
+}
+
+/// Validate only the wire envelope. Router.finish owns choice and confidence.
+pub fn jev_reply(raw: str) -> Option<str> {
+    if raw.len() > 65536 { return .None }
+    let doc = std.json.Value.parse(raw) ?? return .None
+    let answers = doc.get_view("answers")?
+    if !answers.is_object() { return .None }
+    .Some(raw.clone())
+}

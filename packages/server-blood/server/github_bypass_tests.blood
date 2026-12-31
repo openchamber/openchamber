@@ -1,0 +1,44 @@
+namespace server
+
+priv fn bypass_offer(fields: str) -> std.json.Value {
+    state_doc("{\"repository\":{\"pullRequest\":{\"state\":\"OPEN\",\"isDraft\":false,\"headRefOid\":\"abc\",\"mergeable\":\"MERGEABLE\",\"viewerCanMergeAsAdmin\":true,\"isInMergeQueue\":false,$fields}}}")
+}
+
+priv fn bypass_rules(fields: str, contexts: str = "", more: bool = false) -> std.json.Value {
+    state_doc("{\"repository\":{\"pullRequest\":{\"reviewThreads\":{\"nodes\":[{\"isResolved\":true},{\"isResolved\":false}]},$fields,\"headCommit\":{\"nodes\":[{\"commit\":{\"statusCheckRollup\":{\"contexts\":{\"pageInfo\":{\"hasNextPage\":$more},\"nodes\":[$contexts]}}}}]}}}}")
+}
+
+priv fn bypass_kinds(state: str, queue: str, rules: Option<Vec<std.json.Value>>) -> str {
+    let .Some(offer) = hub_offer(bypass_offer("\"mergeStateStatus\":\"$state\",\"mergeQueue\":$queue")) else { return "none" }
+    state_names(change_field(hub_bypass(offer,rules),"holds"),"kind")
+}
+
+test "a bypass is offered only when rules or a queue stand in the way" {
+    assert(bypass_kinds("BLOCKED","null",.None) == "unknown")
+    assert(bypass_kinds("BEHIND","null",.None) == "behind")
+    assert(bypass_kinds("BEHIND",r#"{"id":"Q"}"#,.Some([hub_hold("review")])) == "review,behind,queue")
+    for state in ["CLEAN","UNSTABLE","HAS_HOOKS"] {
+        assert(bypass_kinds(state,"null",.None) == "none")
+        assert(bypass_kinds(state,r#"{"id":"Q"}"#,.None) == "queue")
+    }
+    for state in ["DIRTY","UNKNOWN","DRAFT",""] { assert(bypass_kinds(state,r#"{"id":"Q"}"#,.None) == "none") }
+    assert(bypass_kinds("BLOCKED","{}",.None) == "none")
+    assert(hub_offer(bypass_offer(r#""mergeStateStatus":"BLOCKED""#)).is_none())
+}
+
+test "the holds name reviews, checks and conversations in this order" {
+    let run = r#"{"__typename":"CheckRun","databaseId":1,"name":"build","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-24T10:00:00Z","checkSuite":{"app":{"databaseId":5}},"isRequired":true}"#
+    let again = run.replace("FAILURE","SUCCESS").replace("T10","T11")
+    let base = r#""latestOpinionatedReviews":{"nodes":[{"state":"APPROVED"}]},"baseRef":{"refUpdateRule":{"requiredApprovingReviewCount":2,"requiredStatusCheckContexts":["build","deploy",null],"requiresConversationResolution":true},"rules":null}"#
+    let plain = r#""reviewDecision":null,"#
+    let .Some(holds) = hub_rule_holds(bypass_rules("$plain$base","$run,$again")) else { assert(false); return }
+    assert(holds.len() == 3 && field_text(holds[0],"kind") == "review" && field_text(holds[2],"kind") == "conversations")
+    assert(change_field(holds[1],"names") == state_doc(r#"["deploy"]"#))
+    // An unfinished list proves a failure, but not that a check is missing.
+    let .Some(part) = hub_rule_holds(bypass_rules("$plain$base",run,true)) else { assert(false); return }
+    assert(change_field(part[1],"names") == state_doc(r#"["build"]"#))
+    // One field of another type makes the whole answer unreadable.
+    assert(hub_rule_holds(bypass_rules("$plain$base",run.replace("\"isRequired\":true","\"isRequired\":null"))).is_none())
+    assert(hub_rule_holds(bypass_rules(base)).is_none())
+    assert(hub_rule_holds(.Null).is_none())
+}

@@ -1,0 +1,17 @@
+namespace server
+
+test "bound credentials stay scoped to their forge even when a different account is active" {
+    let raw = r#"{"version":4,"providers":{"github":{"instances":{}},"gitlab":{"instances":{}},"gerrit":{"instances":{"https://review.test":{"activeCredentialId":"other","credentials":[{"credentialId":"bound"},{"credentialId":"other"}]}}}}}"#
+    let state = si_open(raw,"gerrit","https://review.test") ?? fail std.NotFound {}
+    assert state.item.get("credentials")?.len() == 2
+    assert si_open(raw,"gerrit","https://elsewhere.test").is_none()
+    assert si_open(raw,"gitlab","https://review.test").is_none()
+    assert si_open(raw.replace("\"bound\"","\"other\""),"gerrit","https://review.test").is_none()
+}
+
+test "a public GitHub credential cannot be read as an enterprise account" {
+    let raw = r#"{"version":2,"activeCredentialId":"a","credentials":[{"credentialId":"a"}]}"#
+    assert si_open(raw,"github","github.com").is_some()
+    assert si_open(raw,"github","enterprise.test").is_none()
+    assert si_open(raw.replace("\"version\":2","\"version\":2,\"version\":2"),"github","github.com").is_none()
+}

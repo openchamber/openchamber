@@ -1,0 +1,227 @@
+namespace server
+
+// A chat attachment goes to OpenCode's own write route. OpenCode saves it, so
+// this also works with an OpenCode started elsewhere. The bytes pass through an
+// upload lane piece by piece and are never held whole.
+priv const RELAY_REPLY: u64 = 1048576
+// Nothing to read yet, unlike 0, which is the end.
+priv const RELAY_IDLE: u64 = 18446744073709551615
+priv const RELAY_TIMEOUT_MS: u64 = 240000
+
+priv enum RelayReply { More, Broken, Done(UploadAnswer) }
+
+priv fn attachment_route(id: u32) -> bool { id == 1708 }
+
+priv fn upload_route(id: u32) -> bool { id == 1705 || attachment_route(id) }
+
+priv fn upload_operation(attachment: bool) -> str { if attachment { "/api/experimental/fs/write" } else { "/api/fs/upload" } }
+
+// OPENCHAMBER_PROXY_TIMEOUT_MS as in the Node server. 0 removes the deadline.
+priv fn relay_timeout(text: str) -> u64 {
+    let value = std.num.parse_u64(text.trim()) ?? return RELAY_TIMEOUT_MS
+    if value <= 2147483647 { value } else { RELAY_TIMEOUT_MS }
+}
+
+// Text that may stand in a request head. A query also has no space or '#'.
+priv fn relay_clean(text: str, query: bool) -> bool {
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c < 32 || c == 127 || (query && (c == 32 || c == 35 || c > 127)) { return false }
+    }
+    true
+}
+
+priv fn relay_down() -> UploadAnswer { upload_said(503, "OpenCode service unavailable") }
+
+priv fn attachment_trust(config: Access) -> Option<UploadAnswer> needs { std.sys.Fs, std.os.Libc } {
+    let .Some(answer) = refusal(config, config.root, false) else { return .None }
+    let status = answer.status
+    match move answer.body {
+        .Text(body) => .Some(UploadAnswer { status, body }),
+        .Bytes(body) => .Some(UploadAnswer { status, body: std.text.from_utf8(body) ?? "{}" }),
+        // Empty and head-only responses carry no payload.
+        _ => .Some(UploadAnswer { status, body: "{}" }),
+    }
+}
+
+priv fn relay_head(head: UploadHead, config: Access) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str("POST /api/experimental/fs/write?${head.query} HTTP/1.1\r\nHost: 127.0.0.1:${config.upstream}\r\n")
+    out.push_str("Authorization: ${config.upstream_auth}\r\nx-opencode-directory: ${encoded_root(config)}\r\n")
+    out.push_str("Accept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n")
+    if !head.media.is_empty() { out.push_str("Content-Type: ${head.media}\r\n") }
+    if head.chunked { out.push_str("Transfer-Encoding: chunked\r\n\r\n") } else { out.push_str("Content-Length: ${head.length}\r\n\r\n") }
+    out
+}
+
+priv fn relay_hex(value: u64) -> str {
+    if value < 16 { return "0123456789abcdef"[value..value + 1].clone() }
+    "${relay_hex(value / 16)}${relay_hex(value % 16)}"
+}
+
+// The client's bytes in the framing the client itself used.
+priv fn relay_piece(body: UploadBody, mut out: std.bytes.Bytes) {
+    if !body.chunked {
+        out.push_bytes(body.data.view_of())
+        return
+    }
+    if !body.data.is_empty() {
+        out.push_str("${relay_hex(body.data.len())}\r\n")
+        out.push_bytes(body.data.view_of())
+        out.push_str("\r\n")
+    }
+    if body.done { out.push_str("0\r\n\r\n") }
+}
+
+priv fn relay_head_ended(raw: std.bytes.Bytes) -> bool {
+    let bytes = raw.view_of()
+    for i in 3..bytes.len {
+        if bytes[i] == 10 && bytes[i - 1] == 13 && bytes[i - 2] == 10 && bytes[i - 3] == 13 { return true }
+    }
+    false
+}
+
+priv fn relay_whole(raw: std.bytes.Bytes, head: http.ReplyHead, ended: bool) -> bool {
+    match head.framing {
+        .Empty => true,
+        .Sized { len } => raw.len() - head.body_start >= len,
+        .Chunked => {
+            let decoder = http.ChunkedDecoder.new()
+            let scratch = std.bytes.Bytes.new()
+            let _ = decoder.feed(raw.view_range(head.body_start, raw.len()), mut scratch) catch { http.BadReply { .. } => return ended }
+            decoder.is_done()
+        },
+        .UntilClose => ended,
+    }
+}
+
+// The same response headers the Node server keeps back.
+priv fn relay_hidden(name: str) -> bool {
+    match name {
+        "set-cookie" | "clear-site-data" | "connection" | "content-length" | "transfer-encoding" | "keep-alive" | "te" |
+        "trailer" | "upgrade" | "www-authenticate" | "content-encoding" | "content-type" | "date" => true,
+        _ => false,
+    }
+}
+
+priv fn relay_reply(raw: std.bytes.Bytes, ended: bool) -> RelayReply {
+    let unfinished: RelayReply = if ended || raw.len() > RELAY_REPLY { .Broken } else { .More }
+    if !relay_head_ended(raw) { return unfinished }
+    let head = http.parse_reply_head(raw.view_of(), false) catch { http.BadReply { .. } => return .Broken }
+    if head.status < 200 { return .Broken }
+    if !relay_whole(raw, head, ended) { return unfinished }
+    let reply = http.parse_reply_bounded(raw.view_of(), false, RELAY_REPLY) catch { http.BadReply { .. } | http.BodyTooLarge { .. } => return .Broken }
+    let parsed: Option<http.ClientHeaders> = try http.from_fetch_headers(reply.headers)
+    let .Some(fields) = parsed else { return .Broken }
+    let kept = ""
+    for h in fields.entries() {
+        let value = std.text.from_utf8_slice(h.value) ?? continue
+        if !relay_hidden(std.text.ascii_lower_str(h.name)) { kept.push("${h.name}: $value\r\n") }
+    }
+    .Done(UploadAnswer {
+        status: reply.status,
+        body: std.text.from_utf8(reply.body) ?? return .Broken,
+        kind: fields.get("content-type") ?? "application/octet-stream",
+        headers: kept,
+    })
+}
+
+// None means the client left. Closing `up` then ends the request early, and
+// OpenCode drops a body that never became whole.
+priv fn relay_run(fd: std.os.Fd, up: std.os.Fd, head: UploadHead, mut body: UploadBody, config: Access, root: ocfiles.Root,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<UploadAnswer>
+    needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let since = std.sys.Clock.now()
+    let limit = config.relay_ms * 1000000
+    let out = relay_head(head, config)
+    let raw = std.bytes.Bytes.new()
+    let scratch = std.bytes.Bytes.new()
+    let at: u64 = 0
+    let broken = false
+    let ended = false
+    loop {
+        let moved = false
+        let got = std.sys.Net.recv_upto(up, mut raw, 65536) catch {
+            std.sys.IoError { kind, .. } => {
+                if kind == std.sys.IoKind.WouldBlock { RELAY_IDLE } else { 0 }
+            },
+        }
+        if got != RELAY_IDLE {
+            moved = true
+            ended = got == 0
+            match relay_reply(raw, ended) {
+                .Done(said) => return .Some(said),
+                .Broken => return .Some(relay_down()),
+                .More => (),
+            }
+        }
+        if at < out.len() && !broken {
+            let n = std.sys.Net.send_from(up, out, at) catch {
+                std.sys.IoError { kind, .. } => {
+                    // OpenCode may have answered before it stopped reading.
+                    if kind != std.sys.IoKind.WouldBlock { broken = true }
+                    0
+                },
+            }
+            at += n
+            if n > 0 { moved = true }
+        }
+        if at == out.len() && !broken {
+            if body.done {
+                // Everything is with OpenCode. Only a client that leaves matters now.
+                scratch.clear()
+                let more = std.sys.Net.recv_upto(fd, mut scratch, 4096) catch {
+                    std.sys.IoError { kind, .. } => {
+                        if kind != std.sys.IoKind.WouldBlock { return .None }
+                        1
+                    },
+                }
+                if more == 0 { return .None }
+            } else {
+                body.data.clear()
+                if body.raw.is_empty() {
+                    let n = std.sys.Net.recv_upto(fd, mut body.raw, UPLOAD_PIECE) catch {
+                        std.sys.IoError { kind, .. } => {
+                            if kind != std.sys.IoKind.WouldBlock { return .None }
+                            1
+                        },
+                    }
+                    if n == 0 { return .None }
+                }
+                if !upload_decode(mut body) { return .None }
+                if body.done || !body.data.is_empty() {
+                    // OpenCode writes only a whole body, so its end waits for this check.
+                    if body.done {
+                        if upload_allowed(head, config, root, pages) is .Some(refused) { return .Some(refused) }
+                    }
+                    out.clear()
+                    at = 0
+                    relay_piece(body, mut out)
+                    moved = true
+                }
+            }
+        }
+        // Once the whole body is with OpenCode, a sign-out no longer matters.
+        if upload_lost(pages, head.id) is .Some(said) {
+            if !body.done || said.status == 503 { return .Some(said) }
+        }
+        if limit > 0 && std.sys.Clock.now() - since > limit { return .Some(upload_said(504, "OpenCode upstream timed out")) }
+        if !moved { upload_wait() }
+    }
+}
+
+priv fn upload_relay(fd: std.os.Fd, head: UploadHead, mut body: UploadBody, mut invited: bool, config: Access, root: ocfiles.Root,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<UploadAnswer>
+    needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    if head.bad_query { return .Some(upload_said(400, "Invalid query")) }
+    if upload_allowed(head, config, root, pages) is .Some(refused) { return .Some(refused) }
+    let here = opencode_here(config, pages)
+    if here.upstream == 0 || !relay_clean(here.upstream_auth, false) { return .Some(relay_down()) }
+    let address = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(http.LOOPBACK), here.upstream)
+    let up = std.sys.Net.connect(address, .Some(std.os.Timespec { sec: 1, nsec: 0 })) catch { std.sys.IoError { .. } => return .Some(relay_down()) }
+    defer std.sys.Net.close_quiet(move up)
+    std.sys.Net.set_nonblocking(up, true) catch { std.sys.IoError { .. } => return .Some(relay_down()) }
+    if head.expect && body.raw.is_empty() && !upload_invite(fd) { return .None }
+    invited = true
+    relay_run(fd, up, head, mut body, here, root, pages)
+}

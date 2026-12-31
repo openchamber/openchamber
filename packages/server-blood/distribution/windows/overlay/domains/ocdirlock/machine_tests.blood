@@ -1,0 +1,7 @@
+namespace ocdirlock
+
+test "a machine file is a Windows answer only" {
+    if std.os.target() is .Windows { return }
+    assert installed("/etc/hostname") is .Refused
+    assert program_data().is_empty()
+}

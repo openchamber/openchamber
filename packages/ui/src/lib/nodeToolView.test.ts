@@ -2,6 +2,7 @@ import { afterEach, expect, jest, test } from 'bun:test';
 import { applyWaitingPageEvent, resetGlobalBlockingRequests, useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { subscribeNodeToolView } from './nodeToolView';
+import { subscribeOpenchamberEvents } from './openchamberEvents';
 
 const MACHINE = '/nodes/a1b2c3d4e5f6/home/me/repo';
 const originalFetch = globalThis.fetch;
@@ -93,5 +94,34 @@ for (const [name, origin, expected] of statusAnswers) test(name, async () => {
     expect(waitingPageIds()).toEqual(expected);
   } finally {
     stop();
+  }
+});
+
+test('a browser request that comes through the tool view reaches the window with how long its machine waits for the answer', async () => {
+  const request = { type: 'openchamber:browser-control-request', properties: {
+    requestId: 'req-1', action: 'browser.click', parameters: { selector: '#go' },
+    context: { directory: '/home/me/repo', sessionId: 'm' }, timeoutMs: 20_000, preferredConnectionId: null,
+  } };
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url.includes('/tool-events')) {
+      return new Response(new ReadableStream<Uint8Array>({ start: (controller) => { controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(request)}\n\n`)); } }), { headers: { 'Content-Type': 'text/event-stream' } });
+    }
+    return new Response(null, { status: 404 });
+  }, originalFetch);
+  const received: { action: string; directory: string | null; timeoutMs: number | null }[] = [];
+  const unsubscribe = subscribeOpenchamberEvents((event) => {
+    if (event.type === 'browser-control-request') received.push({ action: event.action, directory: event.context.directory, timeoutMs: event.timeoutMs });
+  });
+
+  useSessionUIStore.setState({ currentSessionId: 'm', currentSessionDirectory: MACHINE });
+  jest.useFakeTimers();
+  const stop = subscribeNodeToolView();
+  try {
+    for (let attempt = 0; attempt < 10 && received.length === 0; attempt += 1) await flushMicrotasks();
+    expect(received).toEqual([{ action: 'browser.click', directory: MACHINE, timeoutMs: 20_000 }]);
+  } finally {
+    stop();
+    unsubscribe();
   }
 });

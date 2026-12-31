@@ -1,0 +1,65 @@
+namespace ocinvocation
+
+priv fn fixture() -> Execution {
+    Execution { session: "s", message: "msg", call_id: "call", tool: "openchamber",
+        input: std.json.decode<std.json.Value>(r#"{"action":"session.list"}"#) ?? .Null }
+}
+
+priv fn local() -> occaller.Access {
+    occaller.Access { authority: .Denied, same_machine: true, authorization: "Bearer fixture", child_token: "fixture" }
+}
+
+test "one execution per child session message and call, revoked on exit even with pid reuse" {
+    let registry = Registry.new()
+    let child = Child { generation: 1, pid: 3, owner: "owner" }
+    let scope = Scope { session: "s", owner: "owner", directory: "/project" }
+    let frame = fixture()
+    assert registry.begin(child, scope, frame, local()) is .Err(.Denied)
+    assert registry.attach(child)
+    let .Ok(first) = registry.begin(child, scope, frame, local()) else { assert(false); return }
+    assert registry.current(child, first.ticket, scope)
+    frame.tool = "openchamber_report"
+    assert registry.begin(child, scope, frame, local()) is .Err(.Denied)
+    frame.tool = "openchamber"
+    scope.subagent = true
+    assert !registry.current(child, first.ticket, scope)
+    scope.subagent = false
+    registry.end(first.ticket)
+    assert !registry.current(child, first.ticket, scope)
+    assert registry.begin(child, scope, frame, local()) is .Err(.Denied)
+    frame.message = "next"
+    let .Ok(second) = registry.begin(child, scope, frame, local()) else { assert(false); return }
+    let replacement = Child { generation: 2, pid: 3, owner: "owner" }
+    assert registry.attach(replacement)
+    assert !registry.current(replacement, second.ticket, scope)
+    assert registry.begin(child, scope, frame, local()) is .Err(.Denied)
+    let .Ok(third) = registry.begin(replacement, scope, frame, local()) else { assert(false); return }
+    registry.end(second.ticket)
+    registry.retire(child)
+    assert registry.current(replacement, third.ticket, scope)
+    registry.retire(replacement)
+    assert !registry.current(replacement, third.ticket, scope)
+    assert !registry.attach(replacement)
+}
+
+test "a foreign owner, wrong session, expired bearer and cancellation fail closed" {
+    let registry = Registry.new()
+    let child = Child { generation: 1, pid: 3, owner: "owner" }
+    assert registry.attach(child)
+    let scope = Scope { session: "s", owner: "foreign", directory: "/project" }
+    let frame = fixture()
+    assert registry.begin(child, scope, frame, local()) is .Err(.Denied)
+    scope.owner = "owner"
+    scope.session = "other"
+    frame.call_id = "second"
+    assert registry.begin(child, scope, frame, local()) is .Err(.Denied)
+    scope.session = "s"
+    frame.call_id = "third"
+    let access = local()
+    access.child_token = "new"
+    assert registry.begin(child, scope, frame, access) is .Err(.Refused(_))
+    access = local()
+    access.cancelled = true
+    frame.call_id = "fourth"
+    assert registry.begin(child, scope, frame, access) is .Err(.Refused(_))
+}

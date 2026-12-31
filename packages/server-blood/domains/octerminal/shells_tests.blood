@@ -1,0 +1,43 @@
+namespace octerminal
+
+test "Windows shells use qualified executables, plain folders and native login rules" {
+    assert(shell_family("C:\\Program Files\\Git\\bin\\BASH.EXE", true) == "bash")
+    assert(login_flag("pwsh", true).is_none() && login_flag("pwsh", false) == .Some("-Login"))
+    assert(shell_paths("/usr/bin/bash", "C:\\Tools", true).is_empty())
+    let paths = shell_paths("pwsh", "relative;\"C:\\Program Files\\PowerShell\\7\";D:\\bin", true)
+    assert(paths.len() == 2 && paths[0] == "C:\\Program Files\\PowerShell\\7\\pwsh.exe" && paths[1] == "D:\\bin\\pwsh.exe")
+    assert(native_dir("\\\\?\\C:\\work\\app\\", true) == "C:\\work\\app")
+    assert(native_dir("C:/work/app", true) == "C:\\work\\app")
+    assert(native_dir("\\\\?\\UNC\\host\\share\\app", true) == "\\\\host\\share\\app")
+    assert(native_dir("/tmp/a\\b", false) == "/tmp/a\\b")
+    let args = Options { command: .Some("echo \"a b\" && exit 3") }
+    assert(raw_command("cmd", args, true) == .Some("/d /s /c \"echo \"a b\" && exit 3\""))
+    assert(raw_command("cmd", args, false).is_none() && raw_command("pwsh", args, true).is_none())
+}
+
+test "Desktop project overlays start with the same PATH as shell discovery" {
+    let env = std.sys.EnvMap.from([
+        ("PATH", "/usr/bin:/bin"), ("OPENCHAMBER_TERMINAL_PATH", "/home/user/tools:/usr/bin"),
+    ]) ?? std.sys.EnvMap.empty()
+    provide { std.sys.Env.Fixed(move env) } {
+        assert(shell_path(false) == "/home/user/tools:/usr/bin")
+        let pairs = host_env()
+        assert(pairs.any { pair => pair.0 == "PATH" && pair.1 == "/home/user/tools:/usr/bin" })
+        assert(!(pairs.any { pair => pair.0 == "OPENCHAMBER_TERMINAL_PATH" }))
+    }
+}
+
+test "Windows environment keeps system locations and drops host secrets" {
+    let env = std.sys.EnvMap.from([
+        ("SystemRoot", "C:\\Windows"), ("ComSpec", "C:\\Windows\\System32\\cmd.exe"), ("PATH", "C:\\Windows\\System32"),
+        ("OPENCHAMBER_LOCAL_TOKEN", "OC_CANARY"),
+    ]) ?? std.sys.EnvMap.empty()
+    let state = provide { std.sys.Env.Fixed(move env) } { prepare("C:/work", true) }
+    assert(client_dir(state, state.cwd) == "C:/work")
+    assert(state.cwd == "C:\\work" && same_directory(state, "c:\\Work\\", state.cwd) && !same_directory(state, "C:\\other", state.cwd))
+    assert(state.shells.contains("C:\\Windows\\System32\\cmd.exe"))
+    assert(state.env.any { pair => pair.0 == "SystemRoot" })
+    assert(!(state.env.any { pair => pair.1.contains("CANARY") || pair.0 == "SHELL" }))
+    let State { terminals, .. } = state
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, ProcessTable } { terminals.drain_with { move t => terminate(move t) } }
+}

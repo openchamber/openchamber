@@ -1,0 +1,37 @@
+namespace octerminal
+
+pub shareable extern service ProcessTable {
+    priv fn pids(mut data: [u8]) -> u64 = "octerminal_pids"
+    priv fn process(pid: u32, mut data: [u8]) -> u64 = "octerminal_process"
+    priv fn taken(pid: u32) -> i32 = "octerminal_taken"
+    priv fn hold(pid: u32) -> i32 = "octerminal_hold"
+    priv fn finish(held: i32, signal: i32) = "octerminal_finish"
+}
+
+priv fn darwin_pids() -> str needs { ProcessTable } {
+    let size: u64 = 65536
+    for _ in 0..4 {
+        let data = std.bytes.Bytes.zeroed(size)
+        let n = ProcessTable.pids(mut data.slice_mut(0, size))
+        if n <= size { return std.text.from_utf8_slice(data.view_range(0, n)) ?? "" }
+        size = n + 4096
+    }
+    ""
+}
+
+priv fn darwin_process(pid: u32) -> str needs { ProcessTable } {
+    let data = std.bytes.Bytes.zeroed(128)
+    let n = ProcessTable.process(pid, mut data.slice_mut(0, 128))
+    std.text.from_utf8_slice(data.view_range(0, n)) ?? ""
+}
+
+priv fn darwin_record(pid: u64, text: str) -> Option<Process> {
+    let fields = text.split(" ")
+    if fields.len() < 4 { return .None }
+    // A process name may contain spaces, so it takes the rest of the line.
+    let name = fields[0].len() + fields[1].len() + fields[2].len() + 3
+    .Some(Process {
+        pid, parent: std.num.parse_u64(fields[0]) ?? 0, sid: std.num.parse_u64(fields[1]) ?? 0,
+        started: fields[2].clone(), name: text[name..text.len()].clone(),
+    })
+}

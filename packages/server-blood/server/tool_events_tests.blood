@@ -1,0 +1,77 @@
+namespace server
+
+priv fn tool_fixture() -> Map<u64,ToolStream> {
+    let streams: Map<u64,ToolStream> = Map.new()
+    streams.insert(1,ToolStream { auth: "", client: "one", session: "ses_first000", interval: 100, due: 100 })
+    streams.insert(2,ToolStream { auth: "", client: "two", session: "ses_first000", interval: 100, due: 100 })
+    streams.insert(3,ToolStream { auth: "", client: "one", session: "ses_second00", interval: 100, due: 100 })
+    move streams
+}
+
+priv fn tool_text(mut streams: Map<u64,ToolStream>, id: u64, now: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    let step = tool_step(mut streams,id,now,7,mut out)
+    if step == .Abort { return "abort" }
+    out.to_str() ?? "invalid"
+}
+
+test "tool events reach only the hubs that view their session" {
+    let streams = tool_fixture()
+    let later = r#"{"type":"openchamber:render-later.updated","properties":{"revision":2,"sessionID":"ses_first000","pages":[]}}"#
+    assert tool_queue(mut streams,[later.clone()]) == 2
+    assert tool_text(mut streams,1,1) == "data: $later\n\n"
+    assert tool_text(mut streams,1,2) == ""
+    assert tool_text(mut streams,3,1) == ""
+    let run = r#"{"type":"openchamber:workflow-run","properties":{"run":{"id":"r","parentSessionId":"ses_second00"}}}"#
+    let gone = r#"{"type":"openchamber:workflow-run-removed","properties":{"runId":"r","parentSessionId":"ses_second00"}}"#
+    assert tool_queue(mut streams,[run.clone(),gone.clone()]) == 2
+    assert tool_text(mut streams,3,1) == "data: $run\n\ndata: $gone\n\n"
+}
+
+test "tool events leave out global, ownerless and unanswerable events" {
+    let streams = tool_fixture()
+    let refused: Vec<str> = [
+        r#"{"type":"openchamber:themes-changed","properties":{}}"#,
+        r#"{"type":"openchamber:message-queue.updated","properties":{"session":"ses_first000","sessionId":"ses_first000"}}"#,
+        r#"{"type":"openchamber:workflow-run","properties":{"run":{"parentSessionId":null}}}"#,
+        r#"{"type":"openchamber:browser-control-request","properties":{"context":{"sessionId":"ses_first000"}}}"#,
+        r#"{"type":"openchamber:plan-open-request","properties":{"sessionId":"ses_first000"}}"#,
+        "not json",
+    ]
+    assert tool_queue(mut streams,refused) == 0
+    assert tool_text(mut streams,1,1) == ""
+}
+
+test "a revoked hub loses its streams and a heartbeat keeps the others" {
+    let streams = tool_fixture()
+    tool_drop(mut streams,"one")
+    assert tool_text(mut streams,1,1) == "abort"
+    assert tool_text(mut streams,3,1) == "abort"
+    assert tool_text(mut streams,2,99) == ""
+    assert tool_text(mut streams,2,100) == "data: ${ocschedule.heartbeat(7)}\n\n"
+    assert tool_text(mut streams,2,101) == ""
+}
+
+test "a large backlog leaves in bounded parts and an overflow closes the stream" {
+    let streams = tool_fixture()
+    let text = "x"
+    while text.len() < 40000 { text = "$text$text" }
+    let event = "{\"type\":\"openchamber:file-open-request\",\"properties\":{\"path\":\"$text\",\"sessionId\":\"ses_second00\"}}"
+    assert tool_queue(mut streams,[event.clone()]) == 1
+    let out = std.bytes.Bytes.new()
+    assert tool_step(mut streams,3,1,7,mut out) == .More
+    assert out.len() == 32768
+    while tool_step(mut streams,3,1,7,mut out) == .More {}
+    assert out.to_str()? == "data: $event\n\n"
+    let small = r#"{"type":"openchamber:file-open-request","properties":{"path":"a","sessionId":"ses_second00"}}"#
+    let frame = "data: $small\n\n"
+    let full = std.bytes.Bytes.new()
+    while full.len() + text.len() <= TOOL_BACKLOG - frame.len() { full.push_str(text) }
+    while full.len() < TOOL_BACKLOG - frame.len() { full.push_byte(120) }
+    streams.insert(3,ToolStream { auth: "", client: "one", session: "ses_second00", interval: 100, due: 100, pending: move full })
+    assert tool_queue(mut streams,[small.clone()]) == 1
+    assert streams.contains(3)
+    assert tool_queue(mut streams,[small]) == 0
+    assert tool_text(mut streams,3,1) == "abort"
+    assert tool_text(mut streams,1,1) == ""
+}

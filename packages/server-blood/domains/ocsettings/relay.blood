@@ -1,0 +1,59 @@
+namespace ocsettings
+
+/// The saved relay choice. `key` is the public half of a signing key that an
+/// older version kept in settings.json, or null.
+pub struct Relay {
+    pub enabled: bool
+    pub url: str
+    pub key: std.json.Value
+}
+
+/// The public half of a stored key pair, or null when it is not a pair.
+pub fn relay_public(pair: std.json.Value) -> std.json.Value {
+    let shown = field(pair, "publicJwk")
+    if text(field(pair, "privateJwk"), "kty").is_empty() || text(shown, "kty").is_empty() { return .Null }
+    shown
+}
+
+/// From the document the last `read` accepted. The display response omits it.
+pub fn Reader.relay(reader: Reader) -> Relay {
+    let saved = field(reader.instance, "privateRelay")
+    Relay { enabled: field(saved, "enabled") == .Bool(true), url: text(saved, "relayUrl"),
+        key: relay_public(field(reader.instance, "relaySigningKey")) }
+}
+
+// Keep unknown fields and number spellings byte-for-byte. A second writer
+// changing the relay choice between read and commit wins.
+priv fn relay_edit(data: str, expected: std.json.Value, value: std.json.Value) -> str fails { Refused } {
+    let key = "privateRelay"
+    let span = policy_span(data,key)?
+    let out = ""
+    if span is .Some(old) {
+        if old.value != expected { fail Refused {} }
+        out = data[0..old.start].clone()
+        out.push(value.encode())
+        out.push(data[old.end..data.len()])
+    } else {
+        if !expected.is_null() { fail Refused {} }
+        let start: u64 = if data.starts_with("\u{feff}") { 3 } else { 0 }
+        let offset = start + std.json.skip_ws(data[start..data.len()].clone(),0) + 1
+        out = data[0..offset].clone()
+        out.push("\"privateRelay\":${value.encode()}")
+        if data[offset..data.len()].trim() != "}" { out.push(",") }
+        out.push(data[offset..data.len()])
+    }
+    let .Some(check) = policy_span(out,key)? else { fail Refused {} }
+    if out.len() > SETTINGS_LIMIT || check.value != value { fail Refused {} }
+    out
+}
+
+pub fn Reader.save_relay(reader: Reader, dev: u64, inode: u64, enabled: bool, url: str) -> bool
+    needs { std.sys.Fs, std.os.Libc } {
+    let expected = field(reader.instance,"privateRelay")
+    let obj = std.json.object()
+    obj.push("enabled",.Bool(enabled))
+    obj.push("relayUrl",.Str(url.clone()))
+    let value = obj.finish()
+    store_instance_edit(reader.directory,dev,inode,|data| try relay_edit(data,expected,value)) ?? return false
+    true
+}

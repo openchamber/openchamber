@@ -14,7 +14,7 @@ import {
 
 const facts = (overrides: Partial<SidebarWorkFacts> = {}): SidebarWorkFacts => ({
   kind: 'session', inWorktree: false, projectId: 'p1', folderId: null, pins: [], inWork: false, done: false, running: false, needsAnswer: false,
-  unread: false, failed: false, looksDone: false, hasPr: false, hasIssue: false, hasTrackerItem: false, hasPlan: false, planKnown: true, hasGoal: false, lastActivityAt: 0, texts: [], lead: false, scheduled: false, ...overrides,
+  unread: false, failed: false, looksDone: false, waitingOnYou: false, hasPr: false, hasIssue: false, hasTrackerItem: false, hasPlan: false, planKnown: true, hasGoal: false, lastActivityAt: 0, texts: [], lead: false, scheduled: false, ...overrides,
 });
 
 describe('sidebarSectionsSchema', () => {
@@ -128,6 +128,16 @@ describe('sidebar section exclusions', () => {
     expect(matchesSidebarSectionFilter(inbox, facts(), now)).toBe(false);
   });
 
+  test('a reply that waits for the reader is its own state, kept on save and read with the live facts', () => {
+    const filter: SidebarSectionFilter = { ...EMPTY_SIDEBAR_SECTION_FILTER, states: ['waiting-on-you'] };
+    const saved = sidebarSectionsSchema.parse([{ kind: 'custom', id: 'w', name: 'W', filter: { states: ['waiting-on-you'] } }])
+      .find((entry) => entry.id === 'w');
+    expect(saved?.kind === 'custom' ? saved.filter.states : null).toEqual(['waiting-on-you']);
+    expect(matchesSidebarSectionFilter(filter, facts({ waitingOnYou: true }), now)).toBe(true);
+    expect(matchesSidebarSectionFilter(filter, facts({ needsAnswer: true, unread: true }), now)).toBe(false);
+    expect(sidebarSectionReadsLiveState(filter)).toBe(true);
+  });
+
   test('running and needs-answer are independent facts, with no implicit exception', () => {
     const waiting = facts({ inWork: true, running: true, needsAnswer: true });
     expect(matchesSidebarSectionFilter(inbox, waiting, now)).toBe(false);
@@ -170,6 +180,7 @@ describe('sidebar section exclusions', () => {
     const cases: { exclude: Partial<NonNullable<SidebarSectionFilter['exclude']>>; matching: Partial<SidebarWorkFacts>; other?: Partial<SidebarWorkFacts> }[] = [
       { exclude: { states: ['needs-answer'] }, matching: { needsAnswer: true } },
       { exclude: { states: ['looks-done'] }, matching: { looksDone: true } },
+      { exclude: { states: ['waiting-on-you'] }, matching: { waitingOnYou: true } },
       { exclude: { work: ['in-work'] }, matching: { inWork: true } },
       { exclude: { work: ['done'] }, matching: { done: true } },
       { exclude: { pins: ['favorites'] }, matching: { pins: ['favorites'] } },

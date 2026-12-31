@@ -1,0 +1,140 @@
+namespace ocsettings
+
+// skillCatalogs is instance data. The general settings writer refuses it
+// because an entry can carry a credential in its address or name an identity.
+priv const CATALOGS: str = "skillCatalogs"
+
+priv fn catalog_entries(rows: std.json.Value) -> bool {
+    if !rows.is_array() { return false }
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        for key in ["id", "label", "source"] { if text(row, key).is_empty() { return false } }
+        for key in ["subpath", "gitIdentityId"] {
+            if row.get_view(key) is .Some(value) { if !value.is_str() { return false } }
+        }
+    }
+    true
+}
+
+priv fn with_source(row: std.json.Value, source: str) -> std.json.Value {
+    let out = std.json.object()
+    for key in ["id", "label", "source", "subpath", "gitIdentityId"] {
+        if key == "source" { out.push(key, .Str(source.clone())) }
+        else if row.get_view(key).is_some() { out.push(key, field(row, key)) }
+    }
+    out.finish()
+}
+
+pub fn public_catalogs(rows: std.json.Value, public: str -> str) -> std.json.Value {
+    let out = Vec.new<std.json.Value>()
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        out.push(with_source(row, public(text(row, "source"))))
+    }
+    .List { items: out.items }
+}
+
+/// A client may only send addresses without credentials.
+pub fn catalog_update(update: std.json.Value, public: str -> str) -> Option<std.json.Value> {
+    let rows = field(update, CATALOGS)
+    if !update.is_object() || update.len() != 1 || !catalog_entries(rows) { return .None }
+    for i in 0..rows.len() {
+        let source = text(rows.at(i) ?? .Null, "source")
+        if public(source) != source { return .None }
+    }
+    .Some(move rows)
+}
+
+priv fn catalog_edit(data: str, rows: std.json.Value, public: str -> str) -> str fails { Refused } {
+    let span = policy_span(data, CATALOGS)?
+    let sources = Map.new<str, str>()
+    if span is .Some(old) {
+        if !catalog_entries(old.value) { fail Refused {} }
+        for i in 0..old.value.len() {
+            let row = old.value.at(i) ?? .Null
+            sources.insert(text(row, "id"), text(row, "source"))
+        }
+    }
+    let restored = Vec.new<std.json.Value>()
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        let source = text(row, "source")
+        if sources.lookup(text(row, "id")) is .Some(original) {
+            if public(original) == source { source = original.clone() }
+        }
+        restored.push(with_source(row, source))
+    }
+    let .Some(value) = records(CATALOGS, .List { items: restored.items }) else { fail Refused {} }
+    let start: u64 = if data.starts_with("\u{feff}") { 3 } else { 0 }
+    let out = ""
+    if span is .Some(old) {
+        out = data[0..old.start].clone()
+        out.push(value.encode())
+        out.push(data[old.end..data.len()])
+    } else {
+        let offset = start + std.json.skip_ws(data[start..data.len()].clone(), 0) + 1
+        let doc = std.json.Value.parse(data[start..data.len()].clone()) ?? fail Refused {}
+        out = data[0..offset].clone()
+        out.push("${std.json.encode(CATALOGS)}:${value.encode()}")
+        if doc.len() > 0 { out.push(",") }
+        out.push(data[offset..data.len()])
+    }
+    let .Some(check) = policy_span(out, CATALOGS)? else { fail Refused {} }
+    if out.len() > SETTINGS_LIMIT || check.value != value { fail Refused {} }
+    out
+}
+
+priv fn catalog_data(dir: std.os.DirFd) -> Option<Source> needs { std.os.Libc } fails { Refused, std.os.Errno } {
+    let source = read_instance(dir) catch {
+        std.os.Errno { code } => {
+            if code == std.os.ENOENT { return .None }
+            fail std.os.Errno { code }
+        },
+        Refused {} => fail Refused {},
+    }
+    .Some(move source)
+}
+
+priv fn store_instance_edit(path: str, dev: u64, inode: u64, edit: str -> Option<str>)
+    needs { std.sys.Fs, std.os.Libc } fails { Refused, std.os.Errno } {
+    let dir = profile_dir(path, dev, inode)?
+    defer dir.close_quiet()
+    let lock = exclusive(dir, SETTINGS_LOCK)?
+    defer std.os.close_quiet(move lock)
+    defer unlink_owned(dir, SETTINGS_LOCK, lock)
+    let before = catalog_data(dir)?
+    let data = if before is .Some(old) { old.data.clone() } else { "{}" }
+    let .Some(next) = edit(data) else { fail Refused {} }
+    if next == data { return }
+    let (pid, nonce) = std.sys.Fs.temp_seed(SETTINGS)
+    let temp = ".settings.json.$pid.$nonce.tmp"
+    let fd = exclusive(dir, temp)?
+    defer std.os.close_quiet(move fd)
+    errdefer unlink_owned(dir, temp, fd)
+    std.os.write_all(fd, next)?
+    if before is .Some(old) {
+        if std.sys.stat_gid(old.st) != std.sys.stat_gid(fd.fstat()?) { fail Refused {} }
+        std.os.fchmod(fd.borrow().raw_fd(), (std.sys.stat_mode(old.st) & 0o777).to_u32())?
+    }
+    std.os.sync(fd)?
+    let check = profile_dir(path, dev, inode)?
+    defer check.close_quiet()
+    if !owned(check, temp, fd) || !owned(check, SETTINGS_LOCK, lock) { fail Refused {} }
+    if before is .Some(old) {
+        let latest = read_instance(check)?
+        if !ocdirlock.same(old.st, latest.st) || latest.data != data { fail Refused {} }
+        ocdirlock.rename_at(dir, temp, dir, SETTINGS)?
+    } else {
+        dir.link_at_bytes(std.bytes.of_str(temp), dir, std.bytes.of_str(SETTINGS), 0)?
+        dir.unlink_at(temp, 0)?
+    }
+    dir.sync()?
+}
+
+/// Run inside the profile's reader mutex. Addresses that a client saw without
+/// credentials get the stored credentials back under the settings lock.
+pub fn Reader.save_catalogs(mut reader: Reader, dev: u64, inode: u64, rows: std.json.Value, public: str -> str) -> bool
+    needs { std.sys.Fs, std.os.Libc } {
+    store_instance_edit(reader.directory, dev, inode, |data| try catalog_edit(data, rows, public)) ?? return false
+    true
+}

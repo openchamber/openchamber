@@ -1,0 +1,432 @@
+namespace ocskills
+
+// The rules for reading a skill repository. The adapter owns the network,
+// credentials and files. Compare with web scan.ts, install.ts and skill-dirs.ts.
+
+pub struct TreeEntry {
+    pub mode: str
+    pub oid: str
+    pub path: str
+}
+
+/// The adapter's listing: "mode oid path" records, each ended by NUL, in Git order.
+pub fn tree_entries(raw: [u8]) -> Vec<TreeEntry> {
+    let entries: Vec<TreeEntry> = []
+    for record in std.text.from_utf8_lossy(raw).split("\0") {
+        if record.len() < 49 { continue }
+        entries.push(TreeEntry { mode: record[0..6].clone(), oid: record[7..47].clone(), path: record[48..record.len()].clone() })
+    }
+    entries
+}
+
+priv fn regular(mode: str) -> bool { mode == "100644" || mode == "100755" }
+
+priv fn leaf(path: str) -> str {
+    let parts = path.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+pub fn valid_skill_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 64 || name.starts_with("-") || name.ends_with("-") { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-') { return false }
+    }
+    true
+}
+
+/// A selected folder is a relative path without tricks, on every platform.
+pub fn installable_dir(dir: str) -> bool {
+    for part in dir.split("/") {
+        if part.is_empty() || part == "." || part == ".." || part.starts_with("-") { return false }
+        for i in 0..part.len() {
+            let b = part.byte(i)
+            if b == 0 || b == '\r' || b == '\n' || b == '\\' || b == ':' { return false }
+        }
+    }
+    true
+}
+
+// path.posix.normalize, then without the trailing slash. "." is the whole repository.
+priv fn folder(subpath: str) -> str {
+    let absolute = subpath.starts_with("/")
+    let parts: Vec<str> = []
+    for part in subpath.split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." {
+            if !parts.is_empty() && parts[parts.len() - 1] != ".." { let _ = parts.pop() ?? ""; continue }
+            if absolute { continue }
+        }
+        parts.push(part.clone())
+    }
+    let path = std.text.join(parts, "/")
+    if absolute && !path.is_empty() { "/$path" } else { path }
+}
+
+pub struct Refusals {
+    priv symlinks: Set<str>
+    priv readable: Set<str>
+    priv broken: Set<str>
+    priv files: Set<str>
+}
+
+priv fn prefixes(path: str) -> Vec<str> {
+    let result: Vec<str> = []
+    let at: u64 = 0
+    while (try path.find_from("/", at)) is .Ok(end) {
+        result.push(path[0..end].clone())
+        at = end + 1
+    }
+    result.push(path.clone())
+    result
+}
+
+/// Read once what makes each of these folders unusable.
+pub fn Refusals.new(entries: [TreeEntry], dirs: [str]) -> Refusals {
+    let r = Refusals { symlinks: Set.new(), readable: Set.new(), broken: Set.new(), files: Set.new() }
+    let wanted: Set<str> = Set.new()
+    let above: Set<str> = Set.new()
+    for dir in dirs {
+        let _ = wanted.insert(dir.clone())
+        for path in prefixes(dir) { let _ = above.insert(path.clone()) }
+    }
+    for entry in entries {
+        let plain = regular(entry.mode)
+        if plain && entry.path.ends_with("/SKILL.md") {
+            let dir = entry.path[0..entry.path.len() - 9].clone()
+            if wanted.contains(dir) { let _ = r.readable.insert(dir) }
+        }
+        let link = entry.mode == "120000"
+        if (plain || link) && above.contains(entry.path) { let _ = r.files.insert(entry.path.clone()) }
+        if link || entry.mode == "000000" {
+            for path in prefixes(entry.path) {
+                if !wanted.contains(path) { continue }
+                if link { let _ = r.symlinks.insert(path.clone()) } else { let _ = r.broken.insert(path.clone()) }
+            }
+        }
+    }
+    r
+}
+
+pub fn Refusals.reason(r: Refusals, dir: str) -> Option<str> {
+    if r.symlinks.contains(dir) { return .Some("Symlinks are not supported in skills") }
+    if !r.readable.contains(dir) { return .Some("SKILL.md not found in selected directory") }
+    if r.broken.contains(dir) { return .Some("Failed to check out selected skill") }
+    .None
+}
+
+/// Part of the selected path is a file or a link.
+pub fn Refusals.not_folder(r: Refusals, dir: str) -> bool {
+    for path in prefixes(dir) { if r.files.contains(path) { return true } }
+    false
+}
+
+pub struct Found {
+    pub dir: str
+    pub name: str
+    pub path: str
+    pub oid: str
+    regular: bool
+}
+
+/// Every folder with a SKILL.md below the subpath, in Git order.
+pub fn skill_folders(entries: [TreeEntry], subpath: str) -> Vec<Found> {
+    let base = folder(subpath)
+    let result: Vec<Found> = []
+    for entry in entries {
+        if !entry.path.ends_with("/SKILL.md") { continue }
+        if !base.is_empty() && entry.path != base && !entry.path.starts_with("$base/") { continue }
+        let dir = entry.path[0..entry.path.len() - 9].clone()
+        result.push(Found { name: leaf(dir), dir, path: entry.path.clone(), oid: entry.oid.clone(), regular: regular(entry.mode) })
+    }
+    result
+}
+
+/// Whether the file can be read at all. A link or a submodule cannot.
+pub fn Found.readable(f: Found) -> bool { f.regular }
+
+// ^---\r?\n([\s\S]*?)\r?\n---\r?\n
+priv fn header(content: str) -> Option<str> {
+    if !content.starts_with("---\n") && !content.starts_with("---\r\n") { return .None }
+    let start: u64 = if content.byte(3) == '\n' { 4 } else { 5 }
+    let at = start
+    while (try content.find_from("\n---", at)) is .Ok(end) {
+        let next = end + 4
+        if content[next..content.len()].starts_with("\n") || content[next..content.len()].starts_with("\r\n") {
+            let stop = if end > start && content.byte(end - 1) == '\r' { end - 1 } else { end }
+            return .Some(content[start..stop].clone())
+        }
+        at = end + 1
+    }
+    .None
+}
+
+/// One row of a scan. content is absent when the file could not be read.
+pub fn scan_item(found: Found, refusals: Refusals, content: Option<str>, source: str, subpath: str) -> std.json.Value {
+    let warnings: buf<std.json.Value> = std.buf.new()
+    let fields: std.json.Value = .Null
+    if content.is_none() { warnings.push(.Str("Failed to read SKILL.md")) }
+    if header(content ?? "") is .Some(raw) {
+        match occomposer.skill_header(raw) {
+            .Some(value) => { fields = value.clone() },
+            .None => warnings.push(.Str("Invalid SKILL.md: failed to parse YAML frontmatter")),
+        }
+    } else { warnings.push(.Str("Invalid SKILL.md: missing YAML frontmatter delimiter")) }
+    let valid = valid_skill_name(found.name)
+    if !valid { warnings.push(.Str("Skill directory name is not a valid OpenCode skill name")) }
+    let refusal: Option<str> = if installable_dir(found.dir) { refusals.reason(found.dir) } else { .Some("Invalid skill repository path") }
+    if refusal is .Some(reason) {
+        if reason != "Failed to check out selected skill" { warnings.push(.Str(reason.clone())) } else { refusal = .None }
+    }
+    let row = std.json.object()
+    row.push("repoSource", .Str(source.clone()))
+    if !subpath.is_empty() { row.push("repoSubpath", .Str(subpath.clone())) }
+    row.push("skillDir", .Str(found.dir.clone()))
+    row.push("skillName", .Str(found.name.clone()))
+    if (fields.get("name") ?? .Null).as_str() is .Some(name) { row.push("frontmatterName", .Str(name.clone())) }
+    if (fields.get("description") ?? .Null).as_str() is .Some(line) { row.push("description", .Str(line.clone())) }
+    row.push("installable", .Bool(valid && refusal.is_none()))
+    if warnings.len() > 0 { row.push("warnings", .List { items: warnings }) }
+    row.finish()
+}
+
+pub struct Plan {
+    pub dir: str
+    pub name: str
+    pub valid: bool
+    pub repeated: bool = false
+}
+
+/// The selected folders, once each. .None when a path is not acceptable.
+pub fn plans(selections: std.json.Value) -> Option<Vec<Plan>> {
+    let result: Vec<Plan> = []
+    if !selections.is_array() { return .Some(result) }
+    let seen: Set<str> = Set.new()
+    let names: Map<str, u64> = Map.new()
+    for i in 0..selections.len() {
+        let value = (selections.at(i) ?? .Null).get("skillDir") ?? continue
+        if !truthy(value) { continue }
+        // String(value) of anything but text is never a folder with a SKILL.md.
+        let dir = value.as_str() ?? value.encode()
+        if !seen.insert(dir.clone()) { continue }
+        let name = leaf(dir)
+        names.insert(name.clone(), (names.lookup(name) ?? 0) + 1)
+        result.push(Plan { valid: valid_skill_name(name), dir, name })
+    }
+    for i in 0..result.len() {
+        if !installable_dir(result[i].dir) { return .None }
+        result[i].repeated = (names.lookup(result[i].name) ?? 0) > 1
+    }
+    .Some(result)
+}
+
+/// Why a selected skill is not installed, before looking at the target folder.
+pub fn Plan.skipped(p: Plan, refusals: Refusals) -> Option<str> {
+    if !p.valid { return .Some("Invalid skill name (directory basename)") }
+    let refusal = refusals.reason(p.dir)
+    if p.repeated { return .Some(refusal ?? "Multiple selected folders have this skill name") }
+    if refusals.not_folder(p.dir) { return .Some("Selected skill path is not a plain directory") }
+    refusal
+}
+
+// JavaScript sorts UTF-16 units, so a character above U+FFFF comes before U+E000.
+priv fn js_order(a: str, b: str) -> Ordering {
+    for i in 0..std.num.min(a.len(), b.len()) {
+        let x = a.byte(i)
+        let y = b.byte(i)
+        if x == y { continue }
+        // UTF-8 leads: 0xf0 and up need a surrogate pair, 0xee and 0xef are U+E000 to U+FFFF.
+        if x >= 0xf0 && (y == 0xee || y == 0xef) { return .Less }
+        if y >= 0xf0 && (x == 0xee || x == 0xef) { return .Greater }
+        return x.cmp(y)
+    }
+    a.len().cmp(b.len())
+}
+
+pub struct Installed {
+    pub path: str
+    pub executable: u64
+    pub digest: str
+}
+
+/// The bytes web hashes to notice a later change of an installed skill.
+pub fn installed_text(mut files: Vec<Installed>) -> str {
+    files.sort_by { a, b =>
+        let left = a.path.split("/")
+        let right = b.path.split("/")
+        for i in 0..std.num.min(left.len(), right.len()) {
+            if left[i] != right[i] { return js_order(left[i], right[i]) }
+        }
+        left.len().cmp(right.len())
+    }
+    let out = ""
+    for file in files { out.push("[${quote(file.path)},${file.executable},${quote(file.digest)}]") }
+    out
+}
+
+priv fn source_entry(entry: std.json.Value) -> bool {
+    for key in ["skillName", "sourceId", "skillDir"] { if js_trim(text(entry, key)).is_empty() { return false } }
+    true
+}
+
+priv fn same_source(a: std.json.Value, b: std.json.Value) -> bool {
+    for key in ["sourceId", "skillDir", "scope", "source", "directory"] {
+        if (a.get(key) ?? .Null) != (b.get(key) ?? .Null) { return false }
+    }
+    true
+}
+
+/// Entries of skills-installed-sources.json. raw is empty when there is no file.
+pub fn installed_sources(raw: str) -> Option<Vec<std.json.Value>> {
+    let rows: Vec<std.json.Value> = []
+    if raw.is_empty() { return .Some(rows) }
+    let doc = std.json.Value.parse(raw) ?? return .None
+    let entries = doc.get("entries") ?? return .None
+    if (doc.get("version") ?? .Null).as_u64() != .Some(1) || !entries.is_array() { return .None }
+    for i in 0..entries.len() {
+        let entry = entries.at(i) ?? return .None
+        if !source_entry(entry) { return .None }
+        rows.push(entry)
+    }
+    .Some(rows)
+}
+
+priv fn source_groups(rows: Vec<std.json.Value>, mut names: Vec<str>) -> Map<str, Vec<std.json.Value>> {
+    let groups: Map<str, Vec<std.json.Value>> = Map.new()
+    for row in rows {
+        let name = js_trim(text(row, "skillName"))
+        if !groups.contains(name) { names.push(name.clone()) }
+        let list = groups.lookup(name) ?? []
+        list.push(row.clone())
+        groups.insert(name, list)
+    }
+    groups
+}
+
+priv fn source_text(names: Vec<str>, groups: Map<str, Vec<std.json.Value>>) -> str {
+    let out: buf<std.json.Value> = std.buf.new()
+    for name in names { for row in groups.lookup(name) ?? [] { out.push(row.clone()) } }
+    let doc = std.json.object()
+    doc.push("version", std.json.Value.from_u64(1))
+    doc.push("entries", .List { items: out })
+    let compact = doc.finish().encode()
+    std.json.format_pretty(compact) ?? compact
+}
+
+/// Record one installation. It replaces the earlier record of the same place.
+pub fn record_source(rows: Vec<std.json.Value>, entry: std.json.Value) -> str {
+    let names: Vec<str> = []
+    let groups = source_groups(rows, mut names)
+    let added = text(entry, "skillName")
+    if !groups.contains(added) { names.push(added.clone()) }
+    let list = groups.lookup(added) ?? []
+    let at = list.len()
+    for i in 0..list.len() {
+        let held = list[i].clone()
+        let place = (held.get("scope") ?? .Null) == (entry.get("scope") ?? .Null) && (held.get("source") ?? .Null) == (entry.get("source") ?? .Null) &&
+            (text(entry, "scope") == "user" || (!text(entry, "directory").is_empty() && text(held, "directory") == text(entry, "directory")))
+        if at == list.len() && (same_source(held, entry) || place) { at = i }
+    }
+    if at == list.len() { list.push(entry.clone()) } else { list[at] = entry.clone() }
+    groups.insert(added, list)
+    source_text(names, groups)
+}
+
+/// Drop the records of a skill deleted from one place. directory names the
+/// project and is empty for a global skill. A folder marked with an installation
+/// id drops only the records with that id. Without one, rooted keeps them all: the
+/// request named the skills folder, not an installation. .None: nothing records this name.
+pub fn forget_source(rows: Vec<std.json.Value>, name: str, source: str, directory: str, id: str, rooted: bool) -> Option<str> {
+    let names: Vec<str> = []
+    let groups = source_groups(rows, mut names)
+    let .Some(held) = groups.lookup(name) else { return .None }
+    let scope = if directory.is_empty() { "user" } else { "project" }
+    let kept: Vec<std.json.Value> = []
+    for row in held {
+        let keep = if !id.is_empty() { text(row, "installationId") != id } else {
+            rooted || text(row, "scope") != scope || text(row, "source") != source ||
+                (scope == "project" && text(row, "directory") != directory)
+        }
+        if keep { kept.push(row.clone()) }
+    }
+    groups.insert(name.clone(), kept)
+    .Some(source_text(names, groups))
+}
+
+/// Drop every record of a skill deleted from all its places. .None: nothing records this name.
+pub fn forget_sources(rows: Vec<std.json.Value>, name: str) -> Option<str> {
+    let names: Vec<str> = []
+    let groups = source_groups(rows, mut names)
+    if groups.remove(name).is_none() { return .None }
+    .Some(source_text(names, groups))
+}
+
+/// Records of this skill from this catalog and the same repository and branch.
+pub fn catalog_records(rows: Vec<std.json.Value>, name: str, catalog: str, dir: str, source: str) -> Vec<std.json.Value> {
+    let result: Vec<std.json.Value> = []
+    let wanted: Option<Repository> = try repository(source)
+    let .Some(repo) = wanted else { return result }
+    for row in rows {
+        if js_trim(text(row, "skillName")) != name || text(row, "sourceId") != catalog || text(row, "skillDir") != dir { continue }
+        let known: Option<Repository> = try repository(text(row, "sourceRef"))
+        let .Some(stored) = known else { continue }
+        if std.text.lower(stored.host) != std.text.lower(repo.host) || stored.branch != repo.branch { continue }
+        let same = if repo.github { std.text.lower(stored.name) == std.text.lower(repo.name) } else { stored.name == repo.name }
+        if same { result.push(row.clone()) }
+    }
+    result
+}
+
+/// The cache key web uses in skills-catalog-cache.json.
+pub fn cache_key(repo: Repository, subpath: str, identity: str) -> str {
+    let branch = if repo.branch.is_empty() { "" } else { "#${repo.branch}" }
+    "${js_trim(repo.address())}$branch::$subpath::${js_trim(identity)}"
+}
+
+/// A saved scan that has not expired.
+pub fn cached_scan(raw: str, key: str, now_ms: u64) -> Option<std.json.Value> {
+    let entry = (std.json.Value.parse(raw) ?? return .None).get(key) ?? return .None
+    if !(((entry.get("expiresAt") ?? .Null).as_f64() ?? 0.0) > now_ms.to_f64()) { return .None }
+    let value = entry.get("value") ?? return .None
+    if (value.get("ok") ?? .Null) != .Bool(true) || !(value.get("items") ?? .Null).is_array() { return .None }
+    .Some(value)
+}
+
+/// The cache file with this scan added and expired scans dropped.
+pub fn cache_scan(raw: str, key: str, scan: std.json.Value, now_ms: u64) -> str {
+    let doc = std.json.object()
+    let old = std.json.Value.parse(raw) ?? .Null
+    if old is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let entry = old.get(keys.get(i)) ?? .Null
+            if keys.get(i) == key || !(((entry.get("expiresAt") ?? .Null).as_f64() ?? 0.0) > now_ms.to_f64()) { continue }
+            doc.push(keys.get(i).clone(), entry)
+        }
+    }
+    let entry = std.json.object()
+    entry.push("expiresAt", std.json.Value.from_u64(now_ms + 10800000))
+    entry.push("value", scan.clone())
+    doc.push(key.clone(), entry.finish())
+    doc.finish().encode()
+}
+
+pub fn scan_result(repo: Repository, subpath: str, items: Vec<std.json.Value>) -> std.json.Value {
+    let row = std.json.object()
+    row.push("ok", .Bool(true))
+    row.push("normalizedRepo", .Str(repo.name.clone()))
+    row.push("effectiveSubpath", if subpath.is_empty() { .Null } else { .Str(subpath.clone()) })
+    row.push("items", .List { items: items.clone().items })
+    row.finish()
+}
+
+/// 401 with the identities a person can choose instead.
+pub fn identity_error(message: str, raw: Option<str>) -> Reply {
+    let rows: Vec<str> = []
+    let profiles = (std.json.Value.parse(raw ?? "") ?? .Null).get("profiles") ?? .Null
+    for i in 0..profiles.len() {
+        let item = profiles.at(i) ?? .Null
+        let name = item.get("name") ?? .Null
+        rows.push(if name.is_null() { "{\"id\":${quote(text(item, "id"))}}" } else { "{\"id\":${quote(text(item, "id"))},\"name\":${name.encode()}}" })
+    }
+    Reply { status: 401, json: "{\"ok\":false,\"error\":{\"kind\":\"authRequired\",\"message\":${quote(message)},\"identities\":[${std.text.join(rows, ",")}]}}" }
+}

@@ -1,0 +1,314 @@
+namespace server
+
+// 1741 POST /api/projects/session-directory
+// 1742 GET  /api/environment/projects/{project}
+// 1743 POST /api/session-knowledge/sync
+// 1744 POST /api/session-knowledge/pin
+// 1748 GET  /api/sessions/{id}/status, retired in web too
+// None of these can authorize a folder, see project_access.blood.
+priv fn session_project_route(id: u32) -> bool { (id >= 1741 && id <= 1744) || id == 1748 }
+
+priv fn session_project_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
+    let write = http.BodyPlan.Worker { max_bytes: .Some(1048576) }
+    b.add_with_plan(http.Method.Get, "/api/sessions/{id}/status", 1748, read)?
+    b.add_with_plan(http.Method.Post, "/api/projects/session-directory", 1741, .Worker { max_bytes: .Some(65536) })?
+    b.add_with_plan(http.Method.Get, "/api/environment/projects/{project}", 1742, read)?
+    b.add_with_plan(http.Method.Post, "/api/session-knowledge/sync", 1743, write)?
+    b.add_with_plan(http.Method.Post, "/api/session-knowledge/pin", 1744, write)?
+}
+
+priv fn session_project_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
+        return .Reply(problem(404, "Not found"))
+    }
+    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+        return .Reply(problem(400, "Ambiguous credentials"))
+    }
+    if !valid {
+        if hub(req, config).is_none() { return .Reply(problem(401, "Authentication required")) }
+        if req.route_id == 1742 || environment_route(req.route_id) {
+            return .Reply(json(403, r#"{"error":"Environment variables and saved secrets are set in OpenChamber on this machine itself.","code":"host_only_route"}"#))
+        }
+        return .Reply(problem(403, "Owner access required"))
+    }
+    if directory_scope(req, fields, config) is .Some(answer) { return .Reply(answer) }
+    .Proceed
+}
+
+priv fn session_project_json(req: http.Request) -> bool {
+    (req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json")
+}
+
+priv fn session_project_request(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<u64>,
+    reader: std.sync.Mutex<ocsettings.Reader>, metadata: std.sync.Mutex<u64>) -> http.Response
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    match meta.route_id {
+        1748 => json(410, r#"{"error":"This OpenChamber route has been retired"}"#),
+        1741 => session_directory(req, meta, config, pages, writes, reader),
+        1742 => project_environment_view(req, config, pages),
+        1743 => metadata.with { mut _guard => knowledge_sync(req, meta, config, pages) },
+        _ => metadata.with { mut _guard => knowledge_pin(req, meta, config, pages) },
+    }
+}
+
+// The name environment.json keeps this project under, or the refusal.
+priv fn environment_key(req: http.Request, config: Access) -> Result<str, http.Response> needs { std.sys.Fs, std.os.Libc } {
+    let project = ""
+    std.enc.push_percent_decode(mut project, req.param(0) ?? "") ?? return .Err(problem(400, "Invalid project id"))
+    if !occapabilities.valid_project(project) { return .Err(problem(400, "Invalid project id")) }
+    if project != ocknowledge.project_id(config.root) { return .Err(problem(403, "Project not authorized")) }
+    if !valid_profile(config) { return .Err(problem(503, "Private profile unavailable")) }
+    let .Some(key) = ocknowledge.environment_key(ocknowledge.Sources { profile: config.profile.path.clone(),
+        root: config.root.clone(), now_ms: 0 }) else { return .Err(problem(500, "Failed to read project environment")) }
+    .Ok(key)
+}
+
+priv fn project_environment_view(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { std.sys.Fs, std.os.Libc } {
+    let key = match environment_key(req, config) { .Ok(found) => found, .Err(answer) => return answer }
+    let view = occapabilities.project_environment(config.profile.path, key) catch { error => return json(500, error.json()) }
+    let out = std.json.object()
+    out.push("names", std.json.Value.parse(std.json.encode(view.names)) ?? .Null)
+    out.push("command", if view.command is .Some(command) { .Str(command.clone()) } else { .Null })
+    out.push("secrets", std.json.Value.parse(std.json.encode(view.secrets)) ?? .Null)
+    out.push("agents", .Bool(view.agents))
+    let status = pages.with_mutex { mut p => p.environment.status.lookup(config.root) }
+    out.push("status", std.json.Value.parse(status ?? "null") ?? .Null)
+    // Admission refuses forwarded requests and foreign hosts, so a value typed
+    // here never crossed a network in the clear.
+    out.push("canSaveSecrets", .Bool(!space_here(config)))
+    json(200, out.finish().encode())
+}
+
+priv struct SessionFolder {
+    requested: str
+    canonical: str
+}
+
+// `.Err` is the answer for a folder this server may not use or cannot read.
+priv fn session_folder(config: Access, raw: str) -> Result<SessionFolder, http.Response> needs { std.sys.Fs } {
+    let path = std.path.normalize(raw)
+    if !raw.starts_with("/") || raw.contains("\0") || !(path == config.root || path.starts_with("${config.root}/")) {
+        return .Err(problem(403, "Directory not authorized"))
+    }
+    let real = std.sys.Fs.resolve(path) ?? return .Err(problem(400, "Failed to validate directory"))
+    if !(real == config.root || real.starts_with("${config.root}/")) { return .Err(problem(403, "Directory not authorized")) }
+    let info = std.sys.Fs.stat(real) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .Err(problem(400, "Directory not found")),
+        std.sys.IoError { .. } => return .Err(problem(400, "Failed to validate directory")),
+    }
+    if info.kind != .Dir { return .Err(problem(400, "Specified path is not a directory")) }
+    let canonical = checked_path(config, path) ?? return .Err(problem(403, "Directory not authorized"))
+    .Ok(SessionFolder { requested: path, canonical })
+}
+
+priv fn session_recorded(config: Access, id: str) -> Option<str> needs { http.Client } {
+    let reply = execute(config, "/api/session/$id", .None)?
+    if reply.status != 200 { return .None }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .None
+    let data = doc.get("data") ?? return .None
+    let path = field_text(data.get("location") ?? .Null, "directory")
+    if field_text(data, "id") != id || path.is_empty() { return .None }
+    .Some(path)
+}
+
+priv fn session_directory(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    writes: std.sync.Mutex<u64>, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let failed = problem(503, "Session project could not be registered")
+    let changed = problem(409, "The session directory changed")
+    let body = if session_project_json(req) { std.json.Value.parse_bytes(req.body_bytes()) ?? .Null } else { std.json.Value.Null }
+    let id = ocknowledge.clean(field_text(body, "sessionId"))
+    let raw = ocknowledge.clean(field_text(body, "directory"))
+    let place = std.path.normalize(raw)
+    if id.is_empty() || raw.is_empty() || place == "/spaces" || place.starts_with("/spaces/") {
+        return problem(400, "A host session directory is required")
+    }
+    let folder = match session_folder(config, raw) {
+        .Ok(found) => found,
+        .Err(answer) => return answer,
+    }
+    if config.upstream == 0 || !valid_profile(config) || !safe_id(id) { return failed }
+    let recorded = session_recorded(config, id) ?? return failed
+    let respelled = recorded != folder.canonical
+    if respelled {
+        // Another spelling of this folder is followed. Any other folder is not.
+        let .Ok(old) = session_folder(config, recorded) else { return changed }
+        if old.canonical != folder.canonical { return changed }
+        if refusal(config, recorded, false) is .Some(answer) { return answer }
+    }
+    if refusal(config, folder.canonical, false) is .Some(answer) { return answer }
+    if !call_live(pages, meta) { return problem(401, "Authentication required") }
+    let found = writes.with { mut _guard => reader.with { mut state => session_project(config, mut state, folder.canonical) } }
+    let project = match found {
+        .Ok(row) => row,
+        .Err(answer) => return answer,
+    }
+    if respelled {
+        if session_recorded(config, id) != .Some(recorded) { return changed }
+        let data = "{\"directory\":${std.json.encode(folder.canonical)}}"
+        let moved = execute(config, "/api/session/$id/move", .Some(data)) ?? return failed
+        if moved.status < 200 || moved.status >= 300 { return failed }
+    }
+    json(200, "{\"project\":${project.encode()},\"directory\":${std.json.encode(folder.canonical)}}")
+}
+
+priv fn session_project_rows(config: Access, mut state: ocsettings.Reader) -> Option<std.json.Value> needs { std.sys.Fs } {
+    let snap = state.read(ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() })
+    if (snap.settings != .Valid && snap.settings != .Missing && snap.settings != .Blank) ||
+        snap.preferences == .Invalid || snap.preferences == .Unavailable { return .None }
+    try std.json.Value.parse(snap.json)
+}
+
+// The deepest project that holds the folder.
+priv fn session_project_in(settings: std.json.Value, path: str) -> Option<std.json.Value> {
+    let rows = settings.get("projects") ?? return .None
+    let best: Option<std.json.Value> = .None
+    let depth: u64 = 0
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? continue
+        let root = field_text(row, "path")
+        if root.len() <= depth || !(path == root || root == "/" || path.starts_with("$root/")) { continue }
+        depth = root.len()
+        best = .Some(row)
+    }
+    best
+}
+
+// Only the authorized root can become a project. The settings writer refuses
+// any other path, and a listed project grants nothing by itself.
+priv fn session_project(config: Access, mut state: ocsettings.Reader, path: str, initial: bool = false, exact: bool = false) -> Result<std.json.Value, http.Response>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let failed = problem(503, "Session project could not be registered")
+    let settings = session_project_rows(config, mut state) ?? return .Err(failed)
+    if session_project_in(settings, path) is .Some(row) {
+        if !exact || field_text(row, "path") == path { return .Ok(row) }
+    }
+    if path != config.root { return .Err(problem(403, "Project not authorized")) }
+    let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
+    let id = ocknowledge.project_id(path)
+    let parts = path.split("/")
+    let row = std.json.object()
+    row.push("id", .Str(id.clone()))
+    row.push("path", .Str(path.clone()))
+    row.push("label", .Str(parts[parts.len() - 1].clone()))
+    row.push("addedAt", std.json.Value.from_u64(now))
+    row.push("lastOpenedAt", std.json.Value.from_u64(now))
+    // The revision just read lets a project removed earlier come back.
+    let revision = (settings.get("projectMembershipRevision") ?? .Null).as_u64() ?? 0
+    let active = if initial { ",\"activeProjectId\":${std.json.encode(id)},\"lastDirectory\":${std.json.encode(path)}" } else { "" }
+    let update = std.json.Value.parse("{\"projects\":[${row.finish().encode()}],\"projectAdditions\":{${std.json.encode(id)}:$revision}$active}") ?? return .Err(failed)
+    let options = ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() }
+    if !valid_profile(config) || !state.save(config.profile.dev, config.profile.inode, update, options, now, occomposer.profile_key,
+        false, { => false }) {
+        return .Err(failed)
+    }
+    let saved = session_project_rows(config, mut state) ?? return .Err(failed)
+    .Ok(session_project_in(saved, path) ?? return .Err(failed))
+}
+
+priv fn knowledge_owner(config: Access, id: str) -> ocknowledge.Scope {
+    ocknowledge.Scope { runtime: "local:${config.upstream}", project: ocknowledge.project_id(knowledge_root(config)),
+        directory: config.root.clone(), session: id.clone() }
+}
+
+priv fn knowledge_refusal(config: Access, id: str, directory: str) -> Option<http.Response> needs { std.sys.Fs, std.os.Libc } {
+    if directory != config.root { return .Some(problem(403, "Directory not authorized")) }
+    if !safe_id(id) { return .Some(problem(400, "Invalid session")) }
+    if config.upstream == 0 { return .Some(problem(503, "OpenCode unavailable")) }
+    if !valid_profile(config) { return .Some(problem(503, "Private profile unavailable")) }
+    refusal(config, config.root, false)
+}
+
+// Resolve tool access from the same authoritative session as the pins.
+priv fn knowledge_sync(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let missing = problem(400, "sessionId and directory are required")
+    if !session_project_json(req) { return missing }
+    let ask = ocknowledge.sync_request(req.body_bytes()) ?? return missing
+    // The browser can send the folder only in the body. Never replace an
+    // explicit request scope. knowledge_write checks the session in Core.
+    let scope = if request_folder(req).is_empty() { project_for_folder(config, ask.directory) } else { config.clone() }
+    if knowledge_refusal(scope, ask.session, ask.directory) is .Some(answer) { return answer }
+    let .Some(row) = queue_target(scope,ask.session) else {
+        if scope.checkout_pin.is_some() { return chat_foreign() }
+        return json(200, r#"{"synced":false}"#)
+    }
+    let done = knowledge_write(scope, meta, pages, ask, row)
+    json(200, "{\"synced\":$done}")
+}
+
+priv fn knowledge_write(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    ask: ocknowledge.SyncRequest, row: std.json.Value) -> bool needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let standing = team_sync(config,row)
+    let owner = knowledge_owner(config, ask.session)
+    let stored = ocknowledge.Metadata.Read { scope:owner.clone(),json:(row.get("metadata") ?? std.json.object().finish()).encode() }
+    let tools = render_guidance(config,row,"",pages)
+    let pinned = ocknowledge.pinned_text(owner, stored, ocknowledge.Sources { profile: config.profile.path.clone(),
+        root: knowledge_root(config), now_ms: (std.sys.Clock.wall().ns / 1000000).to_u64(), checkout: true })
+    let path = "/api/experimental/session/${ask.session}/instructions/entries"
+    let .Some(reply) = execute(config, path, .None) else { return false }
+    if reply.status != 200 { return false }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return false
+    let .Some(data) = doc.get_view("data") else { return false }
+    if !data.is_array() { return false }
+    let held: Vec<ocknowledge.Entry> = []
+    for i in 0..data.len() {
+        let .Some(item) = data.at_view(i) else { return false }
+        held.push(ocknowledge.Entry { key: field_text(item, "key"), value: field_text(item, "value") })
+    }
+    let ok = true
+    for change in ocknowledge.sync_writes(pinned, ask.style, held,tools) {
+        if !call_live(pages, meta) || refusal(config, config.root, false).is_some() { return false }
+        let request = match change {
+            .Put(entry) => knowledge_put(config, "$path/${entry.key}", entry.value),
+            .Remove(key) => signed_request(config, "$path/$key", .None, true),
+        }
+        let .Some(send) = request else { return false }
+        let result: Option<http.ClientResponse> = try http.Client.execute(send)
+        if result is .Some(answer) && answer.status >= 200 && answer.status < 300 { continue }
+        ok = false
+    }
+    ok && standing && pinned.is_some()
+}
+
+priv fn knowledge_put(config: Access, path: str, value: str) -> Option<http.ClientRequest> {
+    let req = http.ClientRequest.put("http://127.0.0.1:${config.upstream}$path").with_json_body("{\"value\":${std.json.encode(value)}}")
+    req = req.with_header("x-opencode-directory", encoded_root(config)) ?? return .None
+    req = req.with_header("accept", "application/json") ?? return .None
+    try req.with_header("Authorization", config.upstream_auth)
+}
+
+priv fn knowledge_pin(req: http.Request, meta: http.RequestMeta, launch: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !session_project_json(req) { return problem(400, "Body must be an object") }
+    let body = std.text.from_utf8_slice(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+    let ask = ocknowledge.pin(body) catch { error => return knowledge_reply(error.reply()) }
+    // Like sync, a browser pin can name its workspace only in the body.
+    // summary_metadata verifies the session's actual location before writing.
+    let config = if request_folder(req).is_empty() { project_for_folder(launch, ask.directory) } else { launch.clone() }
+    if knowledge_refusal(config, ask.session, ask.directory) is .Some(answer) { return answer }
+    let owner = knowledge_owner(config, ask.session)
+    let update = ocknowledge.prepare(owner, ask, summary_metadata(config, owner)) catch { error => return knowledge_reply(error.reply()) }
+    let data = "{\"metadata\":${update.metadata}}"
+    if data.len() > 1048576 { return problem(413, "Session metadata too large") }
+    if !call_live(pages, meta) { return problem(401, "Authentication required") }
+    if refusal(config, config.root, false) is .Some(answer) { return answer }
+    let failed = ocknowledge.Saved.Failed(.None)
+    let .Some(send) = signed_request(config, "/api/session/${ask.session}", .Some(data), false, true) else {
+        return knowledge_reply(update.finish(owner, failed))
+    }
+    let result: Option<http.ClientResponse> = try http.Client.execute(send)
+    let saved = if result is .Some(answer) { answer.status == 204 } else { false }
+    if !saved { return knowledge_reply(update.finish(owner, failed)) }
+    let event = "{\"type\":\"openchamber:session-metadata\",\"properties\":{\"sessionID\":${std.json.encode(ask.session)},\"metadata\":${update.metadata}}}"
+    pages.with_mutex { mut p => p.routing_events.push(event.clone()) }
+    knowledge_reply(update.finish(owner, .Success))
+}
+
+priv fn knowledge_reply(move reply: ocknowledge.Reply) -> http.Response { json(reply.status.to_u16(), move reply.json) }

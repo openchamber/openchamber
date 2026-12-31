@@ -1,0 +1,81 @@
+namespace core
+
+pub fn self_update_single(value: str) -> str {
+    let escaped = value.replace("'", r"'\''")
+    "'$escaped'"
+}
+
+priv fn self_update_quote(value: str) -> str {
+    let safe = !value.is_empty()
+    for ch in value.chars() {
+        let word = ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '_'
+        if !word && ch != '.' && ch != '/' && ch != ':' && ch != '@' && ch != '-' { safe = false }
+    }
+    if safe { value.clone() } else { self_update_single(value) }
+}
+
+priv fn self_update_store(name: str) -> bool {
+    let digits = if name.starts_with("v") { name[1..name.len()] } else { name }
+    if digits.is_empty() { return false }
+    for ch in digits.chars() { if ch < '0' || ch > '9' { return false } }
+    true
+}
+
+// npm replaces one package folder. The others rewrite the whole shared tree.
+pub fn self_update_tree(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let manager = c.text(c.arg(1))?
+    if manager == "npm" { return c.arg(0) }
+    let sep = c.text(c.arg(2))?
+    let parts = c.text(c.arg(0))?.split(sep)
+    let modules: u64 = 0
+    while modules < parts.len() && parts[modules] != "node_modules" && parts[modules] != ".pnpm" { modules += 1 }
+    if modules == 0 || modules == parts.len() { return c.arg(0) }
+    if manager == "pnpm" {
+        let root: u64 = 0
+        for i in 0..modules { if parts[i] == "global" { root = i } }
+        if root > 0 && modules - root <= 3 && self_update_store(parts[root + 1]) {
+            return c.string(std.text.join(parts.slice(0, root + 1), sep))?
+        }
+    }
+    let end = if parts[modules] == ".pnpm" { modules } else { modules + 1 }
+    c.string(std.text.join(parts.slice(0, end), sep))?
+}
+
+pub fn self_update_scripts(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let tree = self_update_quote(c.text(c.arg(0))?)
+    let previous = self_update_quote(c.text(c.arg(1))?)
+    let discarded = self_update_quote(c.text(c.arg(2))?)
+    let partial = self_update_quote(c.text(c.arg(3))?)
+    let next = self_update_quote(c.text(c.arg(4))?)
+    c.co(["retain", "restore", "discardPrevious"], [
+        c.string("rm -rf $discarded* $next* && cp -a $tree $partial && mv $partial $previous")?,
+        c.string("rm -rf $tree && mv $previous $tree")?,
+        c.string("rm -rf $previous $discarded*")?,
+    ])?
+}
+
+pub fn self_update_stash(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let live = self_update_quote(c.text(c.arg(0))?)
+    let kept = self_update_quote(c.text(c.arg(1))?)
+    let ready = self_update_quote(c.text(c.arg(2))?)
+    c.string("mv $live $ready && { mv $kept $live || { mv $ready $live; false; }; } && touch $ready")?
+}
+
+pub fn self_update_install(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let retain = c.text(c.arg(0))?
+    let command = c.text(c.arg(1))?
+    let restore = c.text(c.arg(2))?
+    let stash = c.text(c.arg(3))?
+    c.string("$retain || exit 1\nif ! { $command; }; then $restore; exit 1; fi\n$stash")?
+}
+
+// A restart that spared the old server has failed, so its files must stay.
+pub fn self_update_restart(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let words: Vec<str> = ["systemctl"]
+    for flag in c.cfg_rows(c.arg(0))? { words.push(c.text(flag)?) }
+    let command = std.text.join(words, " ")
+    let unit = c.text(c.arg(1))?
+    let pid = c.cs(c.arg(2))?
+    let discard = c.text(c.arg(3))?
+    c.string("$command restart '$unit' || exit 1\nif kill -0 $pid 2>/dev/null; then exit 1; fi\n$discard")?
+}

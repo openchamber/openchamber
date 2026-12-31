@@ -144,7 +144,7 @@ const withPicker = async (
   const { PullRequestComparisonSelector } = await import('./PullRequestComparisonSelector');
   const { PullRequestListPanel } = await import('./PullRequestListPanel');
   const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
-  const { createWebAPIs } = await import('../../../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../../../browser/src/api/index');
   const { forgetSharedPullRequestLists, usePullRequestComparison } = await import('@/hooks/usePullRequestComparison');
   forgetSharedPullRequestLists();
   const { usePullRequestSelectionStore } = await import('@/stores/usePullRequestSelectionStore');

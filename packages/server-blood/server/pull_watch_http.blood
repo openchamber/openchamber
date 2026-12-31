@@ -1,0 +1,105 @@
+namespace server
+
+priv fn pull_watch_route(id:u32) -> bool { id == 312 || id == 313 }
+
+// The folder saved with a watch can differ from the chat's current one.
+// Both must be open here, otherwise the row would name a closed folder.
+priv fn pull_watch_folder(config:Access,roots:Vec<str>,place:str,path:str) -> bool needs { std.sys.Fs } {
+    if path == place { return true }
+    if !ocdirlock.rooted(path) || std.path.normalize(path) != path { return false }
+    if managed_chat_name(config,path) { return true }
+    let primary = worktree_primary(path)
+    for root in roots {
+        if inside(path,root) || (!primary.is_empty() && inside(primary,root)) { return true }
+    }
+    false
+}
+
+// The same decision that opens the chat itself. A deleted chat has no
+// folder of its own, so only the saved one counts.
+priv fn pull_watch_home(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,roots:Vec<str>,id:str) -> (ChatHome,str)
+    needs { http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock } {
+    pages.with_mutex { mut p => if p.places.roots != roots { p.places.roots = roots.clone() } }
+    chat_ask(config,pages,id)
+    pages.with_mutex { mut p =>
+        let place = if p.places.known.get_view(id) is .Some(row) { row.directory.clone() } else { "" }
+        (chat_home(p.places,config,roots,id,std.sys.Clock.now()),place)
+    }
+}
+
+// None when OpenCode did not answer. A shorter list would look like watches
+// that have ended.
+priv fn pull_watch_open(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,journal:ocwait.Journal) -> Option<Vec<str>>
+    needs { http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock } {
+    let roots = project_roots(config)
+    let homes:Map<str,(ChatHome,str)> = Map.new()
+    let tokens:Vec<str> = []
+    for item in journal.pending() {
+        if item.source != "pr" { continue }
+        if !homes.contains(item.session) {
+            homes.insert(item.session.clone(),pull_watch_home(config,pages,roots,item.session))
+        }
+        let (home,place) = homes.lookup(item.session) ?? return .None
+        if home == .Unknown { return .None }
+        if home != .Foreign && pull_watch_folder(config,roots,place,item.directory) { tokens.push(item.token.clone()) }
+    }
+    .Some(move tokens)
+}
+
+// Watches belong to the profile. The launch folder needs no project row, and
+// a watch in a folder that is not open here is left out and left alone.
+priv fn pull_watch_http(req:http.Request,meta:http.RequestMeta,config:Access,
+    pages:std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { std.sys.Fs,std.os.Libc,std.sys.Clock,http.Client } {
+    let failed = problem(503,"Wait store unavailable")
+    let offline = problem(503,"OpenCode unavailable")
+    let invalid = problem(400,"Invalid wait query")
+    let deleting = req.route_id == 313
+    let target = if deleting { req.param(0) ?? return invalid } else { "" }
+    if deleting && !work_id(target) { return problem(400,"sessionID is invalid") }
+    let input = std.json.object()
+    for (name,value) in parameters(req) ?? return invalid {
+        if !deleting || name != "url" || value.trim().is_empty() { return invalid }
+        input.push(name,.Str(value.clone()))
+    }
+    let project = ocknowledge.project_id(config.root)
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return failed
+    defer dir.close_quiet()
+    if !local_wait_owner(config,dir) { return problem(403,"Local project access required") }
+    let scope = ocdispatch.Scope { caller:.Human,allowed:true,owner:config.profile.path.clone(),
+        project:project.clone(),session:target.clone(),directory:config.root.clone(),now:machine_time() }
+    if !deleting {
+        let journal = local_wait_journal(dir,project) ?? return failed
+        let open = pull_watch_open(config,pages,journal) ?? return offline
+        let shown = journal.only_pulls(open)
+        let reply = shown.apply(scope,.GetPulls,.Null,ocwait.Context {})
+        return json(reply.status,reply.json.clone())
+    }
+    // Ask before taking the store: a slow answer must not hold up a wake.
+    let roots = project_roots(config)
+    let (home,place) = pull_watch_home(config,pages,roots,target)
+    if home == .Unknown { return offline }
+    if home == .Foreign { return chat_foreign() }
+    if !local_wait_enter(pages) { return problem(409,"Wait store busy") }
+    defer pages.with_mutex { mut p => p.local_wait_busy = false }
+    let original = result_raw(dir,LOCAL_WAIT_JOURNAL) ?? return failed
+    let journal = local_wait_journal(dir,project) ?? return failed
+    let open:Vec<str> = []
+    for item in journal.pending() {
+        if item.source == "pr" && item.session == target && pull_watch_folder(config,roots,place,item.directory) {
+            open.push(item.token.clone())
+        }
+    }
+    let left = journal.only_pulls(open)
+    let reply = left.apply(scope,.DeletePulls,input.finish(),ocwait.Context {})
+    if reply.status != 200 { return json(reply.status,reply.json.clone()) }
+    for item in left.pending() { open.retain { token => token != item.token } }
+    if open.is_empty() { return json(200,reply.json.clone()) }
+    journal.drop_pulls(open)
+    let next = journal.encode()
+    if ocwait.Journal.decode(project,next).is_none() || !call_live(pages,meta) || !local_wait_owner(config,dir) ||
+        !checkpoint(dir,config,LOCAL_WAIT_JOURNAL,original,next) { return failed }
+    // Other open windows drop the row too.
+    if left.event(scope,true) is .Some(event) { pages.with_mutex { mut p => p.routing_events.push(event.clone()) } }
+    json(200,reply.json.clone())
+}

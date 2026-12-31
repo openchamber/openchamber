@@ -1,0 +1,124 @@
+namespace core
+
+pub fn git_registry_transport(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let object = core.napi.js_global(c.env, "Object")?
+    let entry = c.arg(0)
+    let actor = c.arg(1)
+    let role = c.arg(2)
+    let data = c.get(c.get(entry, "publicPlan")?, "transport")?
+    let previous = c.get(entry, "transport")?
+    if git_present(c, role)? && git_present(c, previous)? { data = previous }
+    let result = c.method(object, "assign", [c.object()?, data])?
+    if git_present(c, role)? {
+        let key = c.text(role)?
+        let nested = c.method(object, "assign", [c.object()?, c.get(data, key)?])?
+        c.set(nested, "actor", actor)?
+        c.set(result, key, nested)?
+    } else { c.set(result, "actor", actor)? }
+    result
+}
+
+priv fn gr_failure(c: Call, target: u64, code: str, message: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = git_section(c, target, "error")?
+    c.set(error, "code", c.string(code)?)?
+    c.set(error, "message", c.string(message)?)?
+}
+
+pub fn git_registry_interruption(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = c.arg(0)
+    let reason = c.text(c.arg(1))?
+    let cancelled = core.napi.js_truthy(c.env, c.get(entry, "cancellationRequested")?)?
+    let publishing = gr_has(c, c.get(entry, "transferStarted")?, c.string("publication")?)?
+    let planned = reason == "cancel" || reason == "expired"
+    let result = c.object()?
+    let state = "failed"
+    let code = "UNKNOWN"
+    let message = "Git network operation failed"
+    if reason == "durability" || (reason == "thrown" && publishing) {
+        state = "outcome-unknown"
+        code = "OUTCOME_UNKNOWN"
+        message = if reason == "durability" { "Git operation state could not be saved; inspect repository and remote state before retrying" }
+            else { "Push was interrupted after it started; the remote outcome is unknown" }
+    } else if planned || cancelled {
+        state = "cancelled"
+        code = "CANCELLED"
+        message = if reason == "expired" { "Git network operation plan expired before it started" } else { "Git network operation was cancelled" }
+    } else if reason == "invalid" { message = "Git network operation returned an invalid result" }
+    c.set(result, "state", c.string(state)?)?
+    gr_failure(c, result, code, message)?
+    let plan = c.get(entry, if reason == "thrown" { "internalPlan" } else { "publicPlan" })?
+    let target = c.get(plan, "target")?
+    if reason != "invalid" && git_present(c, target)? && core.napi.js_is(c.env, c.get(target, "operation")?, "sync")? {
+        let names = ["fetch", "pull", "push"]
+        let current = if publishing { 2u64 } else if core.napi.js_truthy(c.env, c.get(entry, "integrationStarted")?)? { 1u64 } else { 0u64 }
+        let steps: Vec<u64> = []
+        for i in 0..3 {
+            let step = c.object()?
+            c.set(step, "step", c.string(names[i])?)?
+            let status = if planned || i > current { "skipped" } else if i == current { "cancelled" } else { "succeeded" }
+            c.set(step, "status", c.string(status)?)?
+            if status == "cancelled" { gr_failure(c, step, "OUTCOME_UNKNOWN", "Durable Git operation state could not be recorded")? }
+            steps.push(step)
+        }
+        c.set(result, "stepResults", core.napi.js_list(c.env, steps)?)?
+    }
+    result
+}
+
+pub fn git_registry_marker(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let role = c.arg(0)
+    let operation = c.arg(1)
+    if core.napi.js_is(c.env, role, "push")? || (core.napi.js_is(c.env, role, "operation")? &&
+        (core.napi.js_is(c.env, operation, "push")? || core.napi.js_is(c.env, operation, "delete-remote-branch")?)) {
+        return c.string("publication")?
+    }
+    role
+}
+
+pub fn git_registry_cleanup(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entries = c.arg(0)
+    let starts = c.arg(1)
+    let terminal = c.arg(2)
+    let capacity = core.napi.js_truthy(c.env, c.arg(3))?
+    let durable = core.napi.js_truthy(c.env, c.arg(4))?
+    let cutoff = core.napi.js_f64(c.env, c.arg(5))?
+    let expiry = core.napi.js_f64(c.env, c.arg(6))?
+    let items = c.method(core.napi.js_global(c.env, "Array")?, "from", [entries])?
+    let oldest = c.undefined()
+    let time = 0.0
+    let removed: u64 = 0
+    for i in 0..core.napi.js_len(c.env, items)? {
+        let pair = core.napi.js_at(c.env, items, i)?
+        let id = core.napi.js_at(c.env, pair, 0)?
+        let entry = core.napi.js_at(c.env, pair, 1)?
+        let state = c.get(entry, "state")?
+        if gr_has(c, terminal, state)? && !core.napi.js_is(c.env, state, "outcome-unknown")? {
+            let finished = core.napi.js_f64(c.env, c.get(entry, "finishedAt")?)?
+            if capacity {
+                if !git_present(c, oldest)? || finished < time {
+                    oldest = id
+                    time = finished
+                }
+                continue
+            }
+            if finished > cutoff { continue }
+        } else if !capacity && core.napi.js_is(c.env, state, "planned")? && core.napi.js_f64(c.env, c.get(entry, "createdAt")?)? <= expiry {
+            if durable {
+                if !core.napi.js_truthy(c.env, c.get(entry, "recovered")?)? && !core.napi.js_truthy(c.env, c.get(entry, "cancellationRequested")?)? {
+                    c.set(entry, "cancellationRequested", c.boolean(true))?
+                    c.call(c.arg(7), c.undefined(), [id, entry])?
+                }
+                continue
+            }
+        } else { continue }
+        c.method(entries, "delete", [id])?
+        c.method(starts, "delete", [id])?
+        removed += 1
+    }
+    if git_present(c, oldest)? {
+        c.method(entries, "delete", [oldest])?
+        c.method(starts, "delete", [oldest])?
+        removed += 1
+    }
+    c.number(removed.to_f64())?
+}

@@ -1,0 +1,172 @@
+namespace server
+
+priv shareable extern service ProjectFiles {
+    fn apply(input: [u8], mut out: [u8]) -> u64 = "oc_project_context"
+}
+
+@derive(std.Json)
+priv struct ProjectCall {
+    pub route: u32,
+    pub profile: str,
+    pub root: str,
+    pub rootDev: u64,
+    pub rootInode: u64,
+    pub writable: bool,
+    pub verifiedSession: str,
+    pub checkout: str,
+    pub dev: u64,
+    pub inode: u64,
+    pub scope: str,
+    pub item: str,
+    pub body: str,
+}
+
+priv fn project_context_route(id: u32) -> bool { id >= 1250 && id <= 1268 }
+
+// A chat's Core location stays at its dated leaf. Notes and memory
+// belong to the shared Chats project, which is not a settings row.
+priv fn knowledge_root(config: Access) -> str {
+    if managed_chat_name(config, config.root) { return chats_root(config) }
+    config.root.clone()
+}
+
+priv fn knowledge_folder(launch: Access, project: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    if project == ocknowledge.project_id(launch.root) { return .Some(launch.root.clone()) }
+    let chats = chats_root(launch)
+    if managed_chat_root(launch, chats) && project == ocknowledge.project_id(chats) { return .Some(chats) }
+    for path in project_paths(launch) {
+        if project == ocknowledge.project_id(path) { return .Some(path.clone()) }
+    }
+    .None
+}
+
+priv fn project_context_scope(config: Access) -> str needs { std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) || config.root.is_empty() || load_store(config).is_none() ||
+        refusal(config,config.root,false).is_some() { return "" }
+    let id = ocknowledge.project_id(config.root)
+    let fresh = ocsettings.Reader.new(config.profile.path)
+    let snapshot = fresh.read(ocsettings.Options {})
+    if snapshot.settings == .Invalid || snapshot.settings == .Unavailable ||
+        snapshot.preferences == .Invalid || snapshot.preferences == .Unavailable { return "" }
+    if managed_chat_root(config, config.root) {
+        return ocknowledge.personal_scope(ocknowledge.Sources {
+            profile:config.profile.path.clone(), root:config.root.clone(), now_ms:0,
+        })
+    }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("${config.profile.path}/settings.json",8388608) ?? return ""
+    let raw = std.json.Value.parse_bytes(bytes) ?? return ""
+    let settings = std.json.Value.parse(snapshot.json) ?? return ""
+    for doc in [raw,settings] {
+        if !answer_unique(doc) { return "" }
+        let list = doc.get("projects") ?? return ""
+        if !list.is_array() { return "" }
+        let found = false
+        for i in 0..list.len() {
+            let .Some(project) = list.at_view(i) else { return "" }
+            let path = field_text(project,"path")
+            let key = field_text(project,"id")
+            if path != config.root && key != id { continue }
+            if found || path != config.root || key != id { return "" }
+            found = true
+        }
+        if !found { return "" }
+    }
+    ocknowledge.personal_scope(ocknowledge.Sources {
+        profile:config.profile.path.clone(), root:config.root.clone(), now_ms:0,
+    })
+}
+
+// Creating a todo, note or plan again makes a second one, so its result must
+// reach the client even when access ended right after the save. The full answer
+// lists the whole project. This one holds only the new entry, or null for a
+// todo, whose text and id the client already has.
+priv fn project_context_receipt(route: u32, reply: http.Response) -> Option<http.Response> {
+    if reply.status != 201 { return .None }
+    let name = match route { 1252 => "", 1255 => "note", 1258 => "plan", _ => return .None }
+    let nothing = json(201,"null")
+    if name.is_empty() { return .Some(move nothing) }
+    let .Text(text) = reply.body else { return .Some(move nothing) }
+    let doc = std.json.Value.parse(text) ?? return .Some(move nothing)
+    let entry = doc.get(name) ?? return .Some(move nothing)
+    let out = std.json.object()
+    out.push(name,entry)
+    .Some(json(201,std.json.encode(out.finish())))
+}
+
+priv fn project_context_request(req:http.Request, meta:http.RequestMeta, launch:Access,
+    pages:std.sync.Shared<std.sync.Mutex<Pages>>, managed_session:Option<str> = .None)
+    -> http.Response needs { ProjectFiles, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let fields = request_headers(req) ?? return problem(400,"Invalid headers")
+    // Only a paired device's key gives a bearer request a ticket with a browser number.
+    let browser = managed_session.is_none() && (fields.get("authorization").is_some() ||
+        (launch.web_session && fields.get("cookie").is_some())) &&
+        pages.with_mutex { mut p =>
+            let .Some(ticket) = p.calls.lookup(meta.conn_id.slot) else { return false }
+            ticket.id == meta.request_id && ticket.browser != 0
+        }
+    if (!browser && !authorized(fields,launch.token)) || !call_live(pages,meta) {
+        return problem(401,"Local authorization required")
+    }
+    let project = ""
+    std.enc.push_percent_decode(mut project,req.param(0) ?? "") ?? return problem(400,"Invalid project")
+    let folder = knowledge_folder(launch, project) ?? return problem(403,"Project not authorized")
+    if req.query().len != 0 ||
+        (directory_present(req) && request_folder(req) != folder) { return problem(403,"Project not authorized") }
+    let config = project_scoped(launch,folder)
+    let item = ""
+    std.enc.push_percent_decode(mut item,req.param(1) ?? "") ?? return problem(400,"Invalid item")
+    let body = std.text.from_utf8_slice(req.body_bytes()) ?? return problem(400,"Invalid input")
+    let verified = ""
+    if req.method() != http.Method.Get && req.method() != http.Method.Delete &&
+        !((meta.route_id == 1263 || meta.route_id == 1264) && body.is_empty()) {
+        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return problem(415,"Expected application/json")
+        }
+        let doc = std.json.Value.parse(body) ?? return problem(400,"Invalid body")
+        if !doc.is_object() || !answer_unique(doc) { return problem(400,"Invalid body") }
+        if meta.route_id == 1265 {
+            let value = doc.get("sessionId") ?? return problem(400,"Missing sessionId")
+            if !value.is_null() {
+                let id = (value.as_str() ?? "").trim()
+                if !safe_id(id) || !id.starts_with("ses_") || id.len() <= 4 { return problem(400,"Invalid sessionId") }
+                if managed_session is .Some(active) {
+                    if id != active { return problem(403,"Session not authorized") }
+                } else {
+                    if config.supervised.is_some() || config.upstream == 0 { return problem(403,"Session not authorized") }
+                    let raw = todos_get(config,"/api/session/$id","") ?? return problem(403,"Session not authorized")
+                    if !todos_session(raw,id,config.root) { return problem(403,"Session not authorized") }
+                }
+                verified = move id
+            }
+        }
+    }
+    let scope = project_context_scope(config)
+    if scope.is_empty() { return problem(403,"Project storage unavailable") }
+    let pin = std.os.lstat(config.root) ?? return problem(403,"Project not authorized")
+    let current = git_current(config)
+    let input = std.json.encode(ProjectCall { route:meta.route_id, profile:config.profile.path.clone(),
+        root:config.root.clone(), rootDev:std.sys.stat_dev(pin), rootInode:std.sys.stat_ino(pin),
+        writable:config.git_writes && current, checkout:ocknowledge.checkout_id(config.root),
+        verifiedSession:verified,
+        dev:config.profile.dev, inode:config.profile.inode, scope:scope.clone(), item, body:body.clone() })
+    let size: u64 = 16777216
+    let out = std.bytes.Bytes.zeroed(size)
+    if !call_live(pages,meta) { return problem(401,"Unauthorized") }
+    if knowledge_folder(launch, project) != .Some(folder.clone()) { return problem(403,"Project not authorized") }
+    let result = ProjectFiles.apply(input,mut out.slice_mut(0,size))
+    let count = result % 100000000
+    let code = result % 1000000000000 / 100000000
+    if count == 0 || count > size || code < 200 || code > 599 { return problem(503,"Project storage unavailable") }
+    // Other windows learn of a saved change even when this request may no longer be answered in full.
+    if req.method() != http.Method.Get && code >= 200 && code < 300 &&
+        result < 1000000000000 && (meta.route_id != 1267 || code == 201) {
+        project_context_changed(pages,project)
+    }
+    let response = std.text.from_utf8_slice(out.slice_mut(0,count)) ?? return problem(503,"Invalid response")
+    if !call_live(pages,meta) || knowledge_folder(launch, project) != .Some(folder.clone()) ||
+        project_context_scope(config) != scope || (current && !git_current(config)) {
+        return project_context_receipt(meta.route_id,json(code.to_u16(),move response)) ?? problem(503,"Project storage unavailable")
+    }
+    if meta.route_id == 1267 && code == 201 { return json(200,move response) }
+    json(code.to_u16(),move response)
+}

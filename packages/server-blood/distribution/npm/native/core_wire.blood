@@ -1,0 +1,249 @@
+namespace core
+
+@derive(Copy)
+priv struct WireFrame {
+    data: u64,
+    session: u64,
+    directory: u64,
+    created: u64,
+    id: u64,
+}
+
+priv fn wire_trim(c: Call, row: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = event_field(c, row, key)?
+    if delta_string(c, value)? { return c.method(value, "trim", [])? }
+    c.string("")?
+}
+
+priv fn wire_optional(c: Call, row: u64, key: str, value: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? is .Undefined { return }
+    c.set(row, key, value)?
+}
+
+priv fn wire_nonempty(c: Call, row: u64, key: str, value: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_truthy(c.env, value)? { c.set(row, key, value)? }
+}
+
+pub fn core_wire_directory(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    wire_trim(c, event_field(c, c.arg(0), "location")?, "directory")?
+}
+
+priv fn wire_error(c: Call, error: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    let name = wire_trim(c, error, "type")?
+    if !core.napi.js_truthy(c.env, name)? { name = c.string("Error")? }
+    c.set(out, "name", name)?
+    c.set(out, "type", name)?
+    c.set(out, "message", if delta_string(c, error)? { error } else { wire_trim(c, error, "message")? })?
+    wire_optional(c, out, "status", event_field(c, error, "status")?)?
+    out
+}
+
+priv fn wire_event(c: Call, frame: WireFrame, kind: str, props: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "type", c.string(kind)?)?
+    c.set(out, "id", frame.id)?
+    c.set(out, "created", frame.created)?
+    wire_nonempty(c, props, "directory", frame.directory)?
+    c.set(out, "properties", props)?
+    out
+}
+
+priv fn wire_props(c: Call, frame: WireFrame) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let props = c.object()?
+    c.set(props, "sessionID", frame.session)?
+    props
+}
+
+priv fn wire_status(c: Call, frame: WireFrame, kind: str, started: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let props = wire_props(c, frame)?
+    let status = c.object()?
+    c.set(status, "type", c.string(kind)?)?
+    if kind == "retry" {
+        let attempt = c.get(frame.data, "attempt")?
+        if core.napi.js_type(c.env, attempt)? is .Number { c.set(status, "attempt", attempt)? }
+        let message = event_field(c, c.get(frame.data, "error")?, "message")?
+        if delta_string(c, message)? { c.set(status, "message", message)? }
+        let at = c.get(frame.data, "at")?
+        if core.napi.js_type(c.env, at)? is .Number { c.set(status, "next", at)? }
+    }
+    c.set(props, "status", status)?
+    if started { c.set(props, "turnStartedAt", frame.created)? }
+    wire_event(c, frame, "session.status", props)?
+}
+
+priv fn wire_session(c: Call, frame: WireFrame, kind: str, props: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let info = c.object()?
+    let time = c.object()?
+    let data = frame.data
+    c.set(info, "id", frame.session)?
+    let creating = kind == "session.created"
+    if creating {
+        wire_nonempty(c, info, "parentID", c.call(c.arg(1), c.undefined(), [data])?)?
+        c.set(time, "created", frame.created)?
+    }
+    if creating || kind == "session.moved" {
+        let directory = wire_trim(c, c.get(data, "location")?, "directory")?
+        if creating && !core.napi.js_truthy(c.env, directory)? { directory = frame.directory }
+        wire_nonempty(c, info, "projectID", wire_trim(c, data, "projectID")?)?
+        wire_nonempty(c, info, "directory", directory)?
+    } else if kind != "session.deleted" { wire_nonempty(c, info, "directory", frame.directory)? }
+    if creating || kind == "session.renamed" {
+        let title = c.get(data, "title")?
+        if delta_string(c, title)? { c.set(info, "title", title)? }
+    }
+    if creating {
+        wire_nonempty(c, info, "agent", wire_trim(c, data, "agent")?)?
+        for key in ["model", "metadata", "permissions"] { wire_optional(c, info, key, c.get(data, key)?)? }
+    }
+    if kind == "session.usage.updated" {
+        for key in ["cost", "tokens"] { wire_optional(c, info, key, c.get(data, key)?)? }
+    }
+    if kind != "session.deleted" {
+        c.set(time, "updated", frame.created)?
+        c.set(info, "time", time)?
+    }
+    c.set(props, "info", info)?
+    wire_event(c, frame, if creating || kind == "session.deleted" { kind } else { "session.updated" }, props)?
+}
+
+priv fn wire_parts(c: Call, text: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, text)? { return core.napi.js_list(c.env, [])? }
+    let part = c.object()?
+    c.set(part, "type", c.string("text")?)?
+    c.set(part, "text", text)?
+    core.napi.js_list(c.env, [part])?
+}
+
+priv fn wire_message(c: Call, frame: WireFrame, kind: str, props: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = frame.data
+    let user = kind == "session.inbox.enqueued"
+    let started = kind == "session.step.started"
+    let id = wire_trim(c, data, if user { "inboxID" } else { "assistantMessageID" })?
+    if !core.napi.js_truthy(c.env, id)? { return core.napi.js_list(c.env, [])? }
+    let info = c.object()?
+    c.set(props, "info", info)?
+    c.set(info, "id", id)?
+    c.set(info, "sessionID", frame.session)?
+    c.set(info, "role", c.string(if user { "user" } else { "assistant" })?)?
+    if user {
+        let item = c.get(data, "item")?
+        if !core.napi.js_is(c.env, event_field(c, item, "type")?, "user")? { return core.napi.js_list(c.env, [])? }
+        let payload = c.get(item, "payload")?
+        let text = event_field(c, payload, "text")?
+        if !delta_string(c, text)? { text = c.string("")? }
+        c.set(info, "text", text)?
+        c.set(info, "parts", wire_parts(c, text)?)?
+        wire_optional(c, info, "metadata", event_field(c, payload, "metadata")?)?
+        c.set(props, "parts", wire_parts(c, text)?)?
+    } else if started {
+        let model = c.get(data, "model")?
+        wire_nonempty(c, info, "agent", wire_trim(c, data, "agent")?)?
+        wire_nonempty(c, info, "providerID", wire_trim(c, model, "providerID")?)?
+        wire_nonempty(c, info, "modelID", wire_trim(c, model, "id")?)?
+    } else {
+        let finish = wire_trim(c, data, "finish")?
+        if kind == "session.step.failed" {
+            if !core.napi.js_truthy(c.env, finish)? { finish = c.string("error")? }
+            c.set(info, "error", wire_error(c, c.get(data, "error")?)?)?
+        }
+        wire_nonempty(c, info, "finish", finish)?
+        for key in ["cost", "tokens"] { wire_optional(c, info, key, c.get(data, key)?)? }
+    }
+    let time = c.object()?
+    c.set(time, if started || user { "created" } else { "completed" }, frame.created)?
+    c.set(info, "time", time)?
+    let event = wire_event(c, frame, "message.updated", props)?
+    if started { return core.napi.js_list(c.env, [event, wire_status(c, frame, "busy", false)?])? }
+    core.napi.js_list(c.env, [event])?
+}
+
+priv fn wire_end(c: Call, frame: WireFrame, kind: str, props: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if kind == "session.execution.interrupted" {
+        let reason = wire_trim(c, frame.data, "reason")?
+        if core.napi.js_is(c.env, reason, "shutdown")? { return core.napi.js_list(c.env, [])? }
+        c.set(props, "aborted", c.boolean(true))?
+        c.set(props, "reason", if core.napi.js_truthy(c.env, reason)? { reason } else { c.string("user")? })?
+        c.set(props, "error", c.arg(2))?
+    } else if kind != "session.idle" {
+        if kind == "session.execution.failed" { c.set(props, "error", wire_error(c, c.get(frame.data, "error")?)?)? }
+        wire_optional(c, props, "turnMessage", c.get(frame.data, "openchamberTurn")?)?
+    }
+    let ty = if kind == "session.execution.failed" { "session.error" } else { "session.idle" }
+    core.napi.js_list(c.env, [wire_status(c, frame, "idle", false)?, wire_event(c, frame, ty, props)?])?
+}
+
+pub fn core_translate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let payload = c.arg(0)
+    let empty = core.napi.js_list(c.env, [])?
+    let kind = c.text(wire_trim(c, payload, "type")?)?
+    if kind == "" { return empty }
+    let data = c.get(payload, "data")?
+    if !core_record(c, data)? { data = c.object()? }
+    let id = c.get(payload, "id")?
+    let created = c.get(payload, "created")?
+    if !core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [created])?)? {
+        created = c.method(core.napi.js_global(c.env, "Date")?, "now", [])?
+    }
+    let session = wire_trim(c, data, "sessionID")?
+    let frame = WireFrame { data: data, session: session, directory: core_wire_directory(c)?, created: created, id: if delta_string(c, id)? { id } else { c.string("")? } }
+    let props = c.object()?
+    if kind == "installation.update-available" {
+        c.set(props, "version", wire_trim(c, data, "version")?)?
+    } else if kind == "vcs.branch.updated" {
+        let branch = c.get(data, "branch")?
+        if delta_string(c, branch)? { c.set(props, "branch", branch)? }
+    } else if kind == "mcp.status.changed" {
+        c.set(props, "server", wire_trim(c, data, "server")?)?
+    } else if kind == "form.created" {
+        let form = c.get(data, "form")?
+        if !core.napi.js_truthy(c.env, wire_trim(c, form, "id")?)? { return empty }
+        c.set(props, "sessionID", wire_trim(c, form, "sessionID")?)?
+        c.set(props, "form", form)?
+    } else if kind != "server.connected" {
+        if !core.napi.js_truthy(c.env, session)? { return empty }
+        props = wire_props(c, frame)?
+        match kind {
+            "session.created" | "session.renamed" | "session.moved" | "session.usage.updated" | "session.deleted" => {
+                return core.napi.js_list(c.env, [wire_session(c, frame, kind, props)?])?
+            },
+            "session.forked" => {
+                let parent = wire_trim(c, data, "parentID")?
+                if !core.napi.js_truthy(c.env, parent)? { return empty }
+                c.set(props, "parentID", parent)?
+            },
+            "session.metadata.updated" | "session.status" => {
+                let key = if kind == "session.status" { "status" } else { "metadata" }
+                let value = c.get(data, key)?
+                if !core_record(c, value)? { return empty }
+                c.set(props, key, value)?
+            },
+            "session.archived" | "session.unarchived" | "session.shell.started" => {},
+            "session.execution.started" => return core.napi.js_list(c.env, [wire_status(c, frame, "busy", true)?])?,
+            "session.retry.scheduled" => return core.napi.js_list(c.env, [wire_status(c, frame, "retry", false)?])?,
+            "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" | "session.idle" => return wire_end(c, frame, kind, props)?,
+            "session.inbox.enqueued" | "session.step.started" | "session.step.ended" | "session.step.failed" => return wire_message(c, frame, kind, props)?,
+            "session.compaction.ended" => return core.napi.js_list(c.env, [wire_event(c, frame, "session.compacted", props)?])?,
+            "permission.asked" => {
+                let request = wire_trim(c, data, "id")?
+                if !core.napi.js_truthy(c.env, request)? { return empty }
+                c.set(props, "id", request)?
+                c.set(props, "action", wire_trim(c, data, "action")?)?
+                let resources = c.get(data, "resources")?
+                c.set(props, "resources", if core.napi.js_is_array(c.env, resources)? { resources } else { empty })?
+                let save = c.get(data, "save")?
+                if core.napi.js_is_array(c.env, save)? { c.set(props, "save", save)? }
+                for key in ["metadata", "source"] { wire_optional(c, props, key, c.get(data, key)?)? }
+                let message = c.get(data, "message")?
+                if delta_string(c, message)? { c.set(props, "message", message)? }
+            },
+            "permission.replied" => c.set(props, "requestID", wire_trim(c, data, "requestID")?)?,
+            "form.replied" | "form.cancelled" => {
+                c.set(props, "formID", wire_trim(c, data, "id")?)?
+                return core.napi.js_list(c.env, [wire_event(c, frame, "form.settled", props)?])?
+            },
+            _ => return empty,
+        }
+    }
+    core.napi.js_list(c.env, [wire_event(c, frame, kind, props)?])?
+}

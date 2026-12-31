@@ -5,7 +5,7 @@ import { Window } from 'happy-dom';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import type { TerminalAPI, TerminalServerSession } from '@/lib/api/types';
 import { useTerminalStore } from '@/stores/useTerminalStore';
-import { createWebAPIs } from '../../../../../../web/src/api/index';
+import { createWebAPIs } from '../../../../../browser/src/api/index';
 import { SidebarTerminalActivity } from './SidebarTerminalActivity';
 
 class MockEventSource {

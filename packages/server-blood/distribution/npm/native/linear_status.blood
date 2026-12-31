@@ -1,0 +1,88 @@
+namespace core
+
+priv fn ln_first(c: Call, v: u64, keys: [str]) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in keys {
+        let text = ln_field(c, v, key)?
+        if !text.is_empty() { return text }
+    }
+    ""
+}
+
+pub fn ln_event(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let event = c.arg(0)
+    let props = pref_get(c, event, "properties")?
+    if !pref_record(c, event)? || !pref_record(c, props)? { return c.null() }
+    let info = c.get(props, "info")?
+    let id = ln_first(c, info, ["sessionID", "sessionId"])?
+    if id.is_empty() { id = ln_first(c, props, ["sessionID", "sessionId", "session"])? }
+    if id.is_empty() { return c.null() }
+    let out = ln_one(c, "sessionId", c.string(id)?)?
+    if core.napi.js_is(c.env, c.get(event, "type")?, "session.error")? {
+        if ln_field(c, c.get(props, "error")?, "name")? == "MessageAbortedError" { return c.null() }
+        c.set(out, "kind", c.string("failure")?)?
+    } else {
+        if !core.napi.js_is(c.env, c.get(event, "type")?, "session.status")? { return c.null() }
+        let status = ln_field(c, c.get(props, "status")?, "type")?
+        if status.is_empty() { status = ln_field(c, info, "type")? }
+        if status != "idle" { return c.null() }
+        c.set(out, "kind", c.string("completed")?)?
+    }
+    out
+}
+
+pub fn ln_prune(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let keys = c.method(core.napi.js_global(c.env, "Object")?, "keys", [rows])?
+    let count = core.napi.js_len(c.env, keys)?.to_u64().to_f64()
+    let limit = if core.napi.js_type(c.env, c.arg(1))? == .Undefined { 500.0 } else { core.napi.js_f64(c.env, c.arg(1))? }
+    if count <= limit { return rows }
+    let out = c.object()?
+    for key in ln_rows(c, c.method(keys, "slice", [c.number(count - limit)?])?)? {
+        let name = c.text(key)?
+        c.set(out, name, c.get(rows, name)?)?
+    }
+    out
+}
+
+priv fn ln_origin(c: Call, row: u64, reader: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = pref_get(c, row, "sessionOrigin")?
+    let value = if core.napi.js_type(c.env, raw)? == .Text { raw } else { c.undefined() }
+    c.call(reader, c.undefined(), [value])?
+}
+
+pub fn ln_records(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    let rows = c.arg(0)
+    for key in pref_keys(c, rows)? {
+        let id = ln_str(c, c.string(key)?)?
+        let row = c.get(rows, key)?
+        if id.is_empty() || !ln_valid(c, row, ["issueIdentifier"], true)? { continue }
+        let record = ln_trimmed(c, row, ["issueIdentifier", "organizationId"])?
+        let origin = ln_origin(c, row, c.arg(1))?
+        c.set(record, "sessionOrigin", if core.napi.js_truthy(c.env, origin)? { origin } else { c.null() })?
+        for kind in ["started", "completed", "failure"] { c.set(record, kind, c.boolean(ln_true(c, row, kind)?))? }
+        c.set(out, id, record)?
+    }
+    out
+}
+
+pub fn ln_prepare(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let kind = ln_field(c, input, "kind")?
+    let id = ln_field(c, input, "sessionId")?
+    let old = c.get(c.arg(1), id)?
+    if ln_true(c, old, kind)? { return ln_one(c, "skipped", c.string("already-posted")?)? }
+    if kind != "started" && !ln_true(c, old, "started")? { return ln_one(c, "skipped", c.string("not-started")?)? }
+    let issue = linear_string(c, input, "issueIdentifier", linear_string(c, old, "issueIdentifier", c.null())?)?
+    if !core.napi.js_truthy(c.env, issue)? { return c.null() }
+    let origin = ln_origin(c, input, c.arg(2))?
+    if !core.napi.js_truthy(c.env, origin)? { origin = linear_string(c, old, "sessionOrigin", c.string("")?)? }
+    if !core.napi.js_truthy(c.env, c.call(c.arg(3), c.undefined(), [origin])?)? { return ln_one(c, "skipped", c.string("origin-not-public")?)? }
+    let org = linear_string(c, input, "organizationId", linear_string(c, old, "organizationId", c.null())?)?
+    if !core.napi.js_truthy(c.env, org)? { org = linear_string(c, c.call(c.arg(4), c.undefined(), [])?, "workspaceId", c.null())? }
+    let out = ln_one(c, "issueIdentifier", issue)?
+    c.set(out, "sessionOrigin", origin)?
+    c.set(out, "organizationId", org)?
+    for key in ["started", "completed", "failure"] { c.set(out, key, c.boolean(key == kind || ln_true(c, old, key)?))? }
+    out
+}

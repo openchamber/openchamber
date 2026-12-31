@@ -1,0 +1,103 @@
+namespace core
+
+pub fn account_config_change(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mcp = core.napi.js_is_true(c.env, c.arg(1))?
+    let current = c.arg(2)
+    if core.napi.js_is_true(c.env, sync_default(c, current, "machineBound", c.boolean(false))?)? {
+        return tree_result(c, "deferred", if mcp { "Local MCP server is machine-bound" } else { "Local OpenCode configuration is machine-bound" })?
+    }
+    let change = c.call(c.arg(3), c.undefined(), [])?
+    let next = c.get(change, "next")?
+    let result = c.get(change, "result")?
+    if account_missing(c, next)? { return result }
+    let resolved = c.call(c.arg(4), c.undefined(), [next])?
+    if core.napi.js_is_true(c.env, c.get(resolved, "missing")?)? {
+        return tree_result(c, "deferred", if mcp { "MCP server is waiting for its secrets" } else { "Configuration is waiting for its secrets" })?
+    }
+    let used = c.get(resolved, "used")?
+    if !pair_empty(c, current)? && !core.napi.js_is_true(c.env, c.call(c.arg(5), c.undefined(), [c.get(current, "secrets")?, used])?)? {
+        return tree_result(c, "deferred", if mcp { "A local MCP credential must be reconciled first" } else { "A local configuration credential must be reconciled first" })?
+    }
+    let value = c.get(resolved, "value")?
+    if (!mcp || !pair_empty(c, next)?) && !core.napi.js_is_true(c.env, c.call(c.arg(6), c.undefined(), [value, next])?)? {
+        return tree_result(c, "rejected", if mcp { "MCP server contains unsupported values" } else { "Configuration contains unsupported values" })?
+    }
+    let _ = c.call(c.arg(7), c.undefined(), [value, used, next])?
+    result
+}
+
+priv fn config_visit_node(c: Call, value: u64, parts: u64, obj: u64, array: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let replaced = c.call(c.arg(2), c.undefined(), [value, parts])?
+    if !core.napi.js_same(c.env, replaced, value)? || pair_empty(c, value)? { return replaced }
+    let list = core.napi.js_is_true(c.env, c.method(array, "isArray", [value])?)?
+    if !list {
+        let kind = c.call(c.get(c.get(obj, "prototype")?, "toString")?, value, [])?
+        if !core.napi.js_is(c.env, kind, "[object Object]")? { return value }
+    }
+    let entries = c.method(obj, "entries", [value])?
+    let output = core.napi.js_list(c.env, [])?
+    for i in 0..core.napi.js_len(c.env, entries)?.to_u64() {
+        let pair = core.napi.js_at(c.env, entries, i.to_u32())?
+        let key = core.napi.js_at(c.env, pair, 0)?
+        let path = c.method(parts, "concat", [key])?
+        let child = config_visit_node(c, core.napi.js_at(c.env, pair, 1)?, path, obj, array)?
+        if list {
+            let _ = c.method(output, "push", [if account_missing(c, child)? { c.null() } else { child }])?
+        } else if !account_missing(c, child)? {
+            let _ = c.method(output, "push", [core.napi.js_list(c.env, [key, child])?])?
+        }
+    }
+    if list { return output }
+    c.method(obj, "fromEntries", [output])?
+}
+
+pub fn account_config_walk(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    config_visit_node(c, c.arg(0), c.arg(1), core.napi.js_global(c.env, "Object")?, core.napi.js_global(c.env, "Array")?)?
+}
+
+pub fn account_config_safe(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for i in 0..core.napi.js_len(c.env, c.arg(0))?.to_u64() {
+        let entry = c.text(core.napi.js_at(c.env, c.arg(0), i.to_u32())?)?
+        if entry == "__proto__" || entry == "constructor" || entry == "prototype" { return c.boolean(false) }
+    }
+    c.boolean(true)
+}
+
+pub fn account_config_field(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let field = c.text(c.arg(0))?
+    let parent = c.text(c.arg(1))?
+    let mcp = core.napi.js_is_true(c.env, c.arg(2))?
+    if mcp && !core.napi.js_is_true(c.env, c.arg(3))? {
+        if parent == "oauth" && (field == "redirecturi" || field == "callbackport") { return c.string("omit")? }
+        for key in ["accesstoken", "refreshtoken", "idtoken", "expiresat", "token", "tokens", "verifier", "codeverifier"] {
+            if field == key { return c.string("omit")? }
+        }
+    }
+    for key in ["api", "url", "baseurl", "endpoint", "server", "authorizationendpoint", "tokenendpoint", "authservermetadataurl"] {
+        if field == key { return c.string("endpoint")? }
+    }
+    c.string("value")?
+}
+
+pub fn account_config_stage(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let staged = c.arg(0)
+    let values = c.arg(1)
+    let entries = c.method(core.napi.js_global(c.env, "Object")?, "entries", [staged])?
+    let pending = core.napi.js_list(c.env, [])?
+    let changed = false
+    for i in 0..core.napi.js_len(c.env, entries)?.to_u64() {
+        let pair = core.napi.js_at(c.env, entries, i.to_u32())?
+        let key = core.napi.js_at(c.env, pair, 0)?
+        let has = core.napi.js_is_true(c.env, c.method(values, "has", [key])?)?
+        let value = core.napi.js_at(c.env, pair, 1)?
+        let text = core.napi.js_is_true(c.env, c.call(c.arg(2), c.undefined(), [value])?)?
+        if text && !has {
+            let _ = c.method(pending, "push", [pair])?
+        } else if text || !has {
+            let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "deleteProperty", [staged, key])?
+            changed = true
+        }
+    }
+    if changed { let _ = c.call(c.arg(3), c.undefined(), [staged])? }
+    pending
+}

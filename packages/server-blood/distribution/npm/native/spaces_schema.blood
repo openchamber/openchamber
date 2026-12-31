@@ -1,0 +1,115 @@
+namespace core
+
+priv fn answer_plain(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.call(c.arg(4), c.undefined(), [value])?)?
+}
+
+priv fn answer_issue(c: Call, path: u64, message: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let subject = if core.napi.js_len(c.env, path)? == 0 { c.string("the answer")? } else { c.method(path, "join", [c.string(".")?])? }
+    c.method(subject, "concat", [c.string(message)?])?
+}
+
+priv fn answer_child(c: Call, path: u64, key: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(path, "concat", [core.napi.js_list(c.env, [key])?])?
+}
+
+priv fn answer_type(c: Call, name: u64, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let types = c.arg(5)
+    let check = c.method(core.napi.js_global(c.env, "Reflect")?, "get", [types, name])?
+    let kind = core.napi.js_type(c.env, check)?
+    if kind == .Undefined || kind == .Null { return false }
+    if kind != .Function { core.napi.js_raise(c.env, "TypeError", "Schema type check is not callable")? }
+    core.napi.js_truthy(c.env, c.call(check, types, [value])?)?
+}
+
+priv fn answer_options(c: Call, schema: u64, value: u64, path: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let types = c.get(schema, "type")?
+    if core.napi.js_type(c.env, types)? == .Text { types = core.napi.js_list(c.env, [types])? }
+    if core.napi.js_is_array(c.env, types)? && core.napi.js_len(c.env, types)? > 0 {
+        let valid = for i in 0..core.napi.js_len(c.env, types)?.to_u64() {
+            if answer_type(c, core.napi.js_at(c.env, types, i.to_u32())?, value)? {
+                break true
+            }
+        } else { false }
+        if !valid {
+            let names = c.method(types, "join", [c.string(" or ")?])?
+            return c.method(answer_issue(c, path, " must be ")?, "concat", [names])?
+        }
+    }
+    let choices = c.get(schema, "enum")?
+    if core.napi.js_is_array(c.env, choices)? {
+        let json = core.napi.js_global(c.env, "JSON")?
+        let labels: Vec<u64> = []
+        for i in 0..core.napi.js_len(c.env, choices)?.to_u64() {
+            let option = core.napi.js_at(c.env, choices, i.to_u32())?
+            let encoded = c.method(json, "stringify", [option])?
+            if core.napi.js_same(c.env, encoded, c.method(json, "stringify", [value])?)? { return c.null() }
+            labels.push(encoded)
+        }
+        let list = c.method(core.napi.js_list(c.env, labels)?, "join", [c.string(", ")?])?
+        return c.method(answer_issue(c, path, " must be one of ")?, "concat", [list])?
+    }
+    c.null()
+}
+
+priv fn answer_walk(c: Call, schema: u64, value: u64, path: u64, contradiction: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !answer_plain(c, schema)? { return c.null() }
+    if !contradiction {
+        let error = answer_options(c, schema, value, path)?
+        if core.napi.js_truthy(c.env, error)? { return error }
+    }
+    if contradiction || answer_plain(c, value)? {
+        let object = core.napi.js_global(c.env, "Object")?
+        let props = c.get(schema, "properties")?
+        if !answer_plain(c, props)? { props = c.object()? }
+        let strict = core.napi.js_same(c.env, c.get(schema, "additionalProperties")?, c.boolean(false))?
+        let required = c.get(schema, "required")?
+        if (!contradiction || strict) && core.napi.js_is_array(c.env, required)? {
+            let owner = if contradiction { props } else { value }
+            for i in 0..core.napi.js_len(c.env, required)?.to_u64() {
+                let key = core.napi.js_at(c.env, required, i.to_u32())?
+                if !core.napi.js_is_true(c.env, c.method(object, "hasOwn", [owner, key])?)? {
+                    if contradiction && !core.napi.js_truthy(c.env, key)? { break }
+                    let reason = if contradiction { " is required but additionalProperties: false leaves it out of properties" } else { " is required" }
+                    return answer_issue(c, answer_child(c, path, key)?, reason)?
+                }
+            }
+        }
+        if !contradiction && strict {
+            let keys = c.method(object, "keys", [value])?
+            for i in 0..core.napi.js_len(c.env, keys)?.to_u64() {
+                let key = core.napi.js_at(c.env, keys, i.to_u32())?
+                if !core.napi.js_is_true(c.env, c.method(object, "hasOwn", [props, key])?)? {
+                    return answer_issue(c, answer_child(c, path, key)?, " is not allowed")?
+                }
+            }
+        }
+        let entries = c.method(object, "entries", [props])?
+        for i in 0..core.napi.js_len(c.env, entries)?.to_u64() {
+            let pair = core.napi.js_at(c.env, entries, i.to_u32())?
+            let key = core.napi.js_at(c.env, pair, 0)?
+            let child = c.undefined()
+            if !contradiction {
+                if !core.napi.js_is_true(c.env, c.method(object, "hasOwn", [value, key])?)? { continue }
+                child = c.method(core.napi.js_global(c.env, "Reflect")?, "get", [value, key])?
+            }
+            let error = answer_walk(c, core.napi.js_at(c.env, pair, 1)?, child, answer_child(c, path, key)?, contradiction)?
+            if core.napi.js_truthy(c.env, error)? { return error }
+        }
+    }
+    if contradiction || core.napi.js_is_array(c.env, value)? {
+        let items = c.get(schema, "items")?
+        if !answer_plain(c, items)? { return c.null() }
+        if contradiction { return answer_walk(c, items, c.undefined(), answer_child(c, path, c.string("[]")?)?, true)? }
+        for i in 0..core.napi.js_len(c.env, value)?.to_u64() {
+            let child = core.napi.js_at(c.env, value, i.to_u32())?
+            let error = answer_walk(c, items, child, answer_child(c, path, c.string("$i")?)?, false)?
+            if core.napi.js_truthy(c.env, error)? { return error }
+        }
+    }
+    c.null()
+}
+
+pub fn answer_schema(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    answer_walk(c, c.arg(0), c.arg(1), c.arg(2), core.napi.js_is_true(c.env, c.arg(3))?)?
+}

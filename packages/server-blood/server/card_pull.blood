@@ -1,0 +1,196 @@
+namespace server
+
+priv enum CardFailure { Status(u16), Unavailable, Mismatch }
+
+// The provider URL is fixed by the implementation. Do not follow a redirect
+// or use the proxy client's private-address exceptions for these credentials.
+priv fn card_http(move request: http.ClientRequest, grant: CardGrant, lookup: bool = false, array: bool = false,
+    timeline: bool = false)
+    -> std.json.Value needs { http.Client } fails { CardFailure } {
+    let req = request.with_header("Authorization","Bearer ${grant.token}") ?? fail .Mismatch
+    req = req.with_header("User-Agent","OpenChamber") ?? fail .Unavailable
+    let res = http.Client.execute(req.with_max_response_bytes(4194304).with_timeout(http.ClientTimeout {
+        total_ms: 5000, connect_ms: 2000, headers_ms: 4000
+    })) ?? fail .Unavailable
+    if res.status == 401 || res.status == 403 || (lookup && res.status == 404) { fail .Status(res.status) }
+    if timeline && (res.status == 502 || res.status == 504) { fail .Status(res.status) }
+    if res.status != 200 { fail .Unavailable }
+    let doc = std.json.Value.parse_bytes(res.body) ?? fail .Unavailable
+    if !(if array { doc.is_array() } else { doc.is_object() }) || !answer_unique(doc) { fail .Unavailable }
+    move doc
+}
+
+priv fn card_number(row: std.json.Value, key: str) -> Option<u64> {
+    (row.get(key) ?? .Null).as_u64()
+}
+
+priv fn card_summary(b: ScmBinding, n: u64, row: std.json.Value, queue: bool,
+    history: std.json.Value = .Null, errors: std.json.Value = .Null, details: bool = false) -> Option<std.json.Value> {
+    let gh = b.provider == "github"
+    if card_number(row,if gh { "number" } else { "iid" }) != .Some(n) { return .None }
+    let state = match field_text(row,"state") {
+        "OPEN" => if gh { "open" } else { return .None },
+        "CLOSED" => if gh { "closed" } else { return .None },
+        "MERGED" => if gh { "merged" } else { return .None },
+        "opened" => if !gh { "open" } else { return .None },
+        "closed" => if !gh { "closed" } else { return .None },
+        "merged" => if !gh { "merged" } else { return .None },
+        _ => return .None,
+    }
+    let title = field_text(row,"title")
+    let head = field_text(row,if gh { "headRefOid" } else { "sha" })
+    let base = field_text(row,if gh { "baseRefName" } else { "target_branch" })
+    let branch = field_text(row,if gh { "headRefName" } else { "source_branch" })
+    if title.is_empty() || head.len() != 40 || base.is_empty() || branch.is_empty() { return .None }
+    for ch in head.chars() { if !(ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'f') { return .None } }
+    let draft = row.get(if gh { "isDraft" } else { "draft" }) ?? return .None
+    if !(draft is .Bool(_)) { return .None }
+    let out = std.json.object()
+    out.push("owner",.Str(b.owner.clone()))
+    out.push("repo",.Str(b.repo.clone()))
+    out.push("number",std.json.Value.from_u64(n))
+    out.push("state",.Str(state.clone()))
+    out.push("title",.Str(title))
+    out.push("draft",draft)
+    out.push("headSha",.Str(head))
+    out.push("head",.Str(branch))
+    out.push("base",.Str(base))
+    let summary = std.json.Value.Null
+    if gh {
+        let comments = card_number(row.get("comments") ?? .Null,"totalCount")?
+        let reviews = card_number(row.get("reviews") ?? .Null,"totalCount")?
+        if comments > 2147483647 || reviews > 2147483647 { return .None }
+        out.push("activity",std.json.Value.from_u64(comments + reviews))
+        let merge = field_text(row,"mergeStateStatus")
+        if merge.is_empty() { return .None }
+        out.push("mergeableState",.Str(std.text.ascii_lower_str(merge)))
+        out.push("mergeable",match field_text(row,"mergeable") {
+            "MERGEABLE" => std.json.Value.Bool(true), "CONFLICTING" => .Bool(false), "UNKNOWN" => .Null, _ => return .None,
+        })
+        let queued = row.get("isInMergeQueue") ?? return .None
+        if !(queued is .Bool(_)) { return .None }
+        out.push("isInMergeQueue",queued)
+        if queue {
+            if card_removal(n,history,errors) is .Some(last) {
+                out.push("latestQueueRemoval",last)
+            }
+        }
+        let rollup = (row.get("commits") ?? .Null).get("nodes") ?? return .None
+        let commit = (rollup.at(0) ?? .Null).get("commit") ?? return .None
+        if field_text(commit,"oid") != field_text(row,"headRefOid") { return .None }
+        let checks = commit.get("statusCheckRollup") ?? return .None
+        if details {
+            let failed: Vec<std.json.Value> = []
+            if state == "open" { summary = card_check_summary(checks,mut failed)? }
+            out.push("failedChecks",.List(move failed.items))
+            out.push("recentActivity",card_github_activity(row))
+        } else if state == "open" { summary = card_checks(checks)? }
+        for key in ["mergeQueueEntry","autoMergeRequest"] {
+            let value = row.get(key) ?? return .None
+            if !value.is_null() {
+                if key == "mergeQueueEntry" && (field_text(value,"state").is_empty() || card_number(value,"position").is_none()) { return .None }
+                if key == "autoMergeRequest" && (field_text(value,"enabledAt").is_empty() || field_text(value,"mergeMethod").is_empty()) { return .None }
+            }
+            out.push(key,value)
+        }
+        let source = row.get("headRepository") ?? return .None
+        if !source.is_null() { out.push("headRepository",.Str((source.get("nameWithOwner") ?? .Null).as_str()?)) }
+    } else {
+        if field_text(row,"web_url") != "${b.instance}/${b.owner}/${b.repo}/-/merge_requests/$n" { return .None }
+        out.push("activity",std.json.Value.from_u64(card_number(row,"user_notes_count")?))
+        let conflict = row.get("has_conflicts") ?? return .None
+        let merge = field_text(row,"detailed_merge_status")
+        if !(conflict is .Bool(_)) || merge.is_empty() { return .None }
+        let dirty = conflict == .Bool(true)
+        out.push("mergeableState",if dirty { .Str("dirty") } else if merge == "mergeable" { .Str("clean") } else { .Null })
+        out.push("mergeable",if dirty { .Bool(false) } else if merge == "mergeable" { .Bool(true) } else { .Null })
+        let pipeline = row.get("head_pipeline") ?? return .None
+        if !pipeline.is_null() && state == "open" {
+            let counts = match field_text(pipeline,"status") {
+                "success" | "skipped" => CardCounts { passed: 1 },
+                "failed" | "canceled" => CardCounts { failed: 1 },
+                "created" | "waiting_for_resource" | "preparing" | "pending" | "running" | "manual" | "scheduled" => CardCounts { pending: 1 },
+                "" => return .None,
+                _ => CardCounts {},
+            }
+            summary = card_counts(counts,false)
+        }
+    }
+    out.push("checks",summary)
+    .Some(out.finish())
+}
+
+priv fn card_provider(grant: CardGrant, pulls: Vec<octracked.Thread>, details: bool = false) -> octracked.Summaries
+    needs { http.Client } fails { CardFailure } {
+    let b = grant.binding
+    let result = octracked.Summaries {}
+    if b.provider == "github" {
+        let query = "query { viewer { databaseId } repository(owner: ${std.json.encode(b.owner)}, name: ${std.json.encode(b.repo)}) { nameWithOwner "
+        let history = ""
+        let activity = if details {
+            "recentComments: comments(last:10) { nodes { createdAt author { __typename login } } } recentReviews: reviews(last:10) { nodes { submittedAt author { __typename login } } }"
+        } else { "" }
+        for t in pulls {
+            if t.queue_removal {
+                history.push("queueRemoval${t.number}: pullRequest(number:${t.number}) { timelineItems(last:1,itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { id createdAt reason } } } } ")
+            }
+            query.push("p${t.number}: pullRequest(number:${t.number}) { number title state isDraft headRefOid headRefName headRepository { nameWithOwner } baseRefName mergeable mergeStateStatus isInMergeQueue mergeQueueEntry { state position } autoMergeRequest { enabledAt mergeMethod } comments { totalCount } reviews { totalCount } $activity commits(last:1) { nodes { commit { oid statusCheckRollup { contexts(first:100) { totalCount nodes { __typename ... on CheckRun { databaseId name status conclusion startedAt checkSuite { app { databaseId } } } ... on StatusContext { context state } } } } } } } } ")
+        }
+        let graph = if b.instance == "github.com" { "https://api.github.com/graphql" } else { "https://${b.instance}/api/graphql" }
+        let (doc,with_history) = card_pull_query(grant,graph,query,history)?
+        let data = doc.get("data") ?? fail .Unavailable
+        let viewer = card_number(data.get("viewer") ?? .Null,"databaseId") ?? fail .Unavailable
+        if grant.user != 0 && viewer != grant.user { fail .Mismatch }
+        let repo = data.get("repository") ?? fail .Unavailable
+        if !repo.is_null() {
+            let name = (repo.get("nameWithOwner") ?? .Null).as_str() ?? fail .Unavailable
+            if !name.eq_ignore_ascii_case("${b.owner}/${b.repo}") { fail .Mismatch }
+        }
+        if doc.get_view("errors") is .Some(errors) {
+            if errors.is_array() && errors.len() == 1 && field_text(errors.at(0) ?? .Null,"type") == "NOT_FOUND" &&
+                (repo.is_null() || (pulls.len() == 1 && repo.get_view("p${pulls[0].number}") is .Some(row) && row.is_null())) { fail .Status(404) }
+            if !with_history || !errors.is_array() { fail .Unavailable }
+        }
+        if repo.is_null() { fail .Status(404) }
+        for t in pulls {
+            let row = repo.get("p${t.number}") ?? fail .Unavailable
+            if row.is_null() { fail .Status(404) }
+            if card_number(row,"number") is .Some(number) && number != t.number { fail .Mismatch }
+            let timeline = repo.get("queueRemoval${t.number}") ?? .Null
+            result.pulls.push(card_summary(b,t.number,row,with_history && t.queue_removal,timeline,doc.get("errors") ?? .Null,details) ?? fail .Unavailable)
+        }
+    } else {
+        let identity = card_http(http.ClientRequest.get("${b.instance}/api/v4/user"),grant)?
+        let user = card_number(identity,"id") ?? fail .Unavailable
+        if grant.user != 0 && user != grant.user { fail .Mismatch }
+        let project = "${b.owner}/${b.repo}".replace("/","%2F")
+        for t in pulls {
+            let req = http.ClientRequest.get("${b.instance}/api/v4/projects/$project/merge_requests/${t.number}")
+            let row = card_http(move req,grant,true)?
+            if card_number(row,"iid") is .Some(number) && number != t.number { fail .Mismatch }
+            if row.get_view("web_url").is_some() && field_text(row,"web_url") != "${b.instance}/${b.owner}/${b.repo}/-/merge_requests/${t.number}" { fail .Mismatch }
+            let summary = card_summary(b,t.number,row,false) ?? fail .Unavailable
+            if details { summary = card_gitlab_details(grant,project,t.number,row,summary) }
+            result.pulls.push(move summary)
+        }
+    }
+    move result
+}
+
+priv fn card_fetch(config: Access, batch: octracked.Batch) -> Option<(CardGrant,octracked.Summaries)>
+    needs { ocrepo.Native, FetchNative, std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Dns,
+        std.sys.TlsRoots, std.sys.Random, std.sys.Clock } {
+    if batch.pulls.is_empty() || !batch.issues.is_empty() || !batch.discussions.is_empty() ||
+        batch.pulls.len() > (if batch.provider == "github" { 50 } else { 5 }) { return .None }
+    let first = batch.pulls[0]
+    for t in batch.pulls {
+        if t.owner != first.owner || t.repo != first.repo || t.number == 0 || t.number > 2147483647 { return .None }
+    }
+    let grant = card_grant(config,CardTarget { provider: batch.provider.clone(), instance: batch.instance.clone(),
+        account: batch.account.clone(), owner: first.owner.clone(), repo: first.repo.clone() })?
+    let rows = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        (try card_provider(grant,batch.pulls)).ok()
+    }
+    if !card_valid(config,card_stamp(grant)) { return .None }
+    .Some((move grant,rows?))
+}

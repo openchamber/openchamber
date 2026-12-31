@@ -1,0 +1,309 @@
+namespace server
+
+priv struct TeamLog {
+    rows: Map<str,str> = Map.new(),
+    held: Map<str,Map<str,str>> = Map.new(),
+    // What the session's instructions were when each prompt arrived.
+    prompts: Vec<str> = [],
+    writes: u64 = 0,
+    refuse: bool = false,
+    calls: u64 = 0,
+}
+
+priv fn team_held(log: TeamLog, id: str) -> str {
+    let map = log.held.lookup(id) ?? Map.new()
+    let out: Vec<str> = []
+    for key in map.keys_view() { out.push("$key=${map.lookup(key) ?? ""}") }
+    out.sort()
+    std.text.join(out,"|")
+}
+
+priv fn team_core(mut log: TeamLog, method: http.Method, path: str, body: str) -> (u16,str) {
+    let parts = path.split("?")[0].split("/")
+    if method == .Get && path.starts_with("/api/session?") {
+        let rows: Vec<str> = []
+        for id in log.rows.keys_view() { rows.push(log.rows.lookup(id) ?? "") }
+        return (200,"{\"data\":[${std.text.join(rows,",")}]}")
+    }
+    if path.starts_with("/api/experimental/session/") {
+        let id = parts[4].clone()
+        let map = log.held.lookup(id) ?? Map.new()
+        if method == .Get {
+            let rows: Vec<std.json.Value> = []
+            for key in map.keys_view() { rows.push(squad_fields([("key",.Str(key.clone())),("value",.Str(map.lookup(key) ?? ""))])) }
+            return (200,squad_fields([("data",queue_list(rows))]).encode())
+        }
+        if log.refuse { return (500,"{}") }
+        log.writes += 1
+        if method == .Put { map.insert(parts[7].clone(),field_text(std.json.Value.parse(body) ?? .Null,"value")) }
+        else { let _ = map.remove(parts[7]) }
+        log.held.insert(id,map)
+        return (204,"")
+    }
+    if path == "/api/session/active" { return (200,r#"{"data":{}}"#) }
+    if path == "/api/session" && method == .Post {
+        let given = std.json.Value.parse(body) ?? .Null
+        let id = field_text(given,"id")
+        if id.is_empty() { id = "ses_child" }
+        let row = push_change(push_change(given,"id",.Str(id.clone())),"time",squad_fields([("created",std.json.Value.from_u64(1))])).encode()
+        log.rows.insert(id,row.clone())
+        return (200,"{\"data\":$row}")
+    }
+    if parts.len() < 4 { return (404,"{}") }
+    let id = parts[3].clone()
+    if path.ends_with("/prompt") {
+        log.prompts.push(team_held(log,id))
+        let sent = field_text(std.json.Value.parse(body) ?? .Null,"id")
+        return (200,"{\"data\":{\"id\":\"${if sent.is_empty() { "msg_${log.prompts.len()}" } else { sent }}\"}}")
+    }
+    if path.ends_with("/synthetic") { return (204,"") }
+    if path.contains("/message/") { return (404,r#"{"_tag":"MessageNotFoundError"}"#) }
+    if parts.len() > 4 { return (200,r#"{"data":[]}"#) }
+    if method == .Patch {
+        let row = log.rows.lookup(id) ?? return (404,"{}")
+        log.rows.insert(id,lead_merge(std.json.Value.parse(row) ?? .Null,std.json.Value.parse(body) ?? .Null).encode())
+        return (204,"")
+    }
+    if log.rows.lookup(id) is .Some(row) { return (200,"{\"data\":$row}") }
+    (404,r#"{"_tag":"SessionNotFoundError"}"#)
+}
+
+// Core stands in here with the sessions and instruction entries it keeps.
+priv layer TeamCore(log: std.sync.Shared<std.sync.Mutex<TeamLog>>): http.Client needs { http.Client, http.ClientStubCtrl } {
+    fn open(req:http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        let next = req.clone()
+        let body = match req.body { .Bytes(raw) => std.text.from_utf8_slice(raw) ?? "", .Text(raw) => raw.clone(), .Json(raw) => raw.clone(), .Empty => "" }
+        let path = req.url["http://127.0.0.1:1".len()..req.url.len()].clone()
+        let (at,answer) = log.with_mutex { mut l => l.calls += 1; (l.calls,team_core(mut l,req.method,path,body)) }
+        next.url = "http://127.0.0.1:1/answer/$at"
+        http.ClientStubCtrl.add_route(http.StubRoute.text(req.method,.Exact { path:"/answer/$at" },answer.0,answer.1))
+        http.Client.open(next)?
+    }
+    fn read_body(mut handle:http.BodyHandle,max_bytes:u64) -> http.ClientBodyChunk fails { http.ClientError } {
+        http.Client.read_body(mut handle,max_bytes)?
+    }
+    fn close_body(move handle:http.BodyHandle) fails { http.ClientError } { http.Client.close_body(move handle)? }
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64) -> Vec<Result<http.ClientResponse,http.ClientError>> {
+        http.Client.execute_all(reqs,max_in_flight)
+    }
+}
+
+priv fn team_row_json(root: str, id: str, link: str, extra: str = "") -> str {
+    "{\"id\":\"$id\",\"agent\":\"build\",\"time\":{\"created\":1$extra},\"location\":{\"directory\":${std.json.encode(root)}},\"metadata\":{\"openchamber\":$link}}"
+}
+
+priv fn team_lead_json(root: str) -> str { team_row_json(root,"ses_lead",r#"{"lead":{"at":5}}"#) }
+
+// Runs with a private profile on disk and the stand-in Core.
+priv fn team_home(work: (Access,std.sync.Shared<std.sync.Mutex<TeamLog>>) -> () fails E) needs { std.sys.Host, std.os.Libc, occapabilities.Idna }
+    fails { E, std.sys.IoError, std.os.Errno, std.NotFound } {
+    std.sys.Fs.make_dir_all(temporary_prefix())?
+    let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix()) ?? std.sys.EnvMap.empty()
+    let home = provide { std.sys.Env.Fixed(env.clone()) } { std.r#test.TempDir.with_prefix("oc-profile-team")? }
+    defer home.close_quiet()
+    let checkout = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("team-project")? }
+    defer checkout.close_quiet()
+    let root = std.sys.Fs.resolve(checkout.path())?
+    let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+    std.sys.Fs.rename(home.path(),path)?
+    defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+    for folder in [path.clone(),"$path/leads","$path/nodes"] {
+        std.sys.Fs.make_dir_all(folder)?
+        let dir = std.os.DirFd.open_dir(folder)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+    }
+    let config = Access { root:root.clone(),port:4321,token:"",upstream:1,upstream_auth:"Basic fixture",managed:true,server_id:"home-server-id-01",
+        profile:profile(path,root),options:octrust.Options { home:path.clone(),global_dirs:[] },policy:.Some(occapabilities.PolicyEnv.capture()) }
+    let log = std.sync.Shared.new_mutex(TeamLog {})
+    defer log.release_mutex()
+    log.with_mutex { mut l => l.rows.insert("ses_lead",team_lead_json(root)) }
+    work(config,log)?
+}
+
+priv const BOTH: str = "openchamber.authority=You decide: Choose the fixtures|openchamber.team-rules=Use a scratch folder."
+
+test "a child reads its authority and the lead's current rules before every prompt, also after a restart" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, HandlerTicket, occapabilities.Idna } {
+        team_home() { config,log => provide { http.Client.Stub(http.ClientStubConfig.empty()) } { provide { TeamCore(log) } {
+            let file = "${config.profile.path}/leads/ses_lead$TEAM_SUFFIX"
+            std.sys.write_text(file,"\nUse a scratch folder.\n")?
+            let create = occaller.Call { caller:.Agent,directory:config.root.clone(),session:"ses_lead",tool:"openchamber",action:"session.create",
+                input:std.json.Value.parse(r#"{"outcome":"Build it","authority":"Choose the fixtures","ownWork":true}"#) ?? .Null }
+            let made = dispatch_local(config,create,false,.Null,"",true)
+            if made.status != 200 { std.test.fail_msg(made.json) }
+            let send = create.clone()
+            send.action = "session.send"
+            send.input = std.json.Value.parse(r#"{"sessionId":"ses_child","prompt":"Go on"}"#) ?? .Null
+            std.sys.write_text(file,"Ask before a release.")?
+            // Nothing of the first run is left in memory: the lock, journal and Core's entries are read again.
+            let restarted = config.clone()
+            restarted.profile = profile(config.profile.path,config.root)
+            let again = dispatch_local(restarted,send,false,.Null,"",true)
+            if again.status != 200 { std.test.fail_msg(again.json) }
+            std.sys.Fs.remove(file)?
+            assert dispatch_local(restarted,send,false,.Null,"",true).status == 200
+            let prompts = log.with_mutex { mut l => l.prompts.clone() }
+            assert prompts.len() == 3 && prompts[0] == BOTH
+            assert prompts[1] == "openchamber.authority=You decide: Choose the fixtures|openchamber.team-rules=Ask before a release."
+            assert prompts[2] == "openchamber.authority=You decide: Choose the fixtures"
+        } } }?
+    }
+}
+
+test "taking a session over clears its owner's instructions and leaves the others" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, HandlerTicket, occapabilities.Idna } {
+        team_home() { config,log => provide { http.Client.Stub(http.ClientStubConfig.empty()) } { provide { TeamCore(log) } {
+            std.sys.write_text("${config.profile.path}/leads/ses_lead$TEAM_SUFFIX","Use a scratch folder.")?
+            let row = std.json.Value.parse(team_row_json(config.root,"ses_child",r#"{"kind":"operator-child","parentID":"ses_lead","authority":"Choose the fixtures"}"#)) ?? .Null
+            log.with_mutex { mut l => let other: Map<str,str> = Map.new(); other.insert("plugin.note","keep"); l.held.insert("ses_child",other) }
+            assert team_sync(config,row) && log.with_mutex({ mut l => team_held(l,"ses_child") }) == "$BOTH|plugin.note=keep"
+            let settled = log.with_mutex { mut l => l.writes }
+            assert team_sync(config,row) && log.with_mutex({ mut l => l.writes }) == settled
+            // The owner is no longer a lead.
+            log.with_mutex { mut l => l.rows.insert("ses_lead",team_row_json(config.root,"ses_lead","{}")) }
+            assert team_sync(config,row) && log.with_mutex({ mut l => team_held(l,"ses_child") }) == "openchamber.authority=You decide: Choose the fixtures|plugin.note=keep"
+            log.with_mutex { mut l => l.rows.insert("ses_lead",team_lead_json(config.root)) }
+            assert team_sync(config,row)
+            let own = std.json.Value.parse(team_row_json(config.root,"ses_child","{}")) ?? .Null
+            assert team_sync(config,own) && log.with_mutex({ mut l => team_held(l,"ses_child") }) == "plugin.note=keep"
+        } } }?
+    }
+}
+
+test "an edited or deleted file reaches only this lead's open children, with no message" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, HandlerTicket, ocorchestrator.Native, occapabilities.Idna, DesktopChannel, PushDisk } {
+        team_home() { config,log => provide { http.Client.Stub(http.ClientStubConfig.empty()) } { provide { TeamCore(log) } {
+            let mine = r#"{"kind":"operator-child","parentID":"ses_lead"}"#
+            let rows: Vec<(str,str)> = [("ses_child",team_row_json(config.root,"ses_child",mine)),
+                ("ses_worker",team_row_json(config.root,"ses_worker",r#"{"kind":"workflow-agent","parentID":"ses_lead","poolId":"pool_a"}"#)),
+                ("ses_other",team_row_json(config.root,"ses_other",r#"{"kind":"operator-child","parentID":"ses_second"}"#)),
+                ("ses_foreign",team_row_json("/another/project","ses_foreign",mine)),
+                ("ses_closed",team_row_json(config.root,"ses_closed",mine,",\"archived\":9")),
+                ("ses_plain",team_row_json(config.root,"ses_plain","{}"))]
+            log.with_mutex { mut l => for (id,row) in rows { l.rows.insert(id.clone(),row.clone()) } }
+            let file = "${config.profile.path}/leads/ses_lead$TEAM_SUFFIX"
+            let watch = TeamWatch {}
+            team_pass(config,mut watch)
+            std.sys.write_text("$file.tmp","First rule")?
+            std.sys.Fs.rename("$file.tmp",file)?
+            team_pass(config,mut watch)
+            for id in ["ses_child","ses_worker"] { assert log.with_mutex({ mut l => team_held(l,id) }).ends_with("team-rules=First rule") }
+            for id in ["ses_lead","ses_other","ses_foreign","ses_closed","ses_plain"] { assert log.with_mutex({ mut l => team_held(l,id) }) == "" }
+            let writes = log.with_mutex { mut l => l.writes }
+            team_pass(config,mut watch)
+            assert log.with_mutex({ mut l => l.writes }) == writes
+            // A link is not the lead's file. The last text stays.
+            std.sys.Fs.rename(file,"$file.old")?
+            std.sys.Fs.symlink("$file.old",file)?
+            team_pass(config,mut watch)
+            assert log.with_mutex({ mut l => team_held(l,"ses_child") }) == "openchamber.team-rules=First rule"
+            std.sys.Fs.remove(file)?
+            team_pass(config,mut watch)
+            for id in ["ses_child","ses_worker"] { assert log.with_mutex({ mut l => team_held(l,id) }) == "" }
+            assert log.with_mutex({ mut l => l.prompts.is_empty() })
+        } } }?
+    }
+}
+
+test "a computer applies rules only to work of the hub that sent them" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, HandlerTicket, ocorchestrator.Native, occapabilities.Idna } {
+        team_home() { config,log => provide { http.Client.Stub(http.ClientStubConfig.empty()) } { provide { TeamCore(log) } {
+            let peer = ocpairing.Hub { client_id:"client-one",server_id:"hub-server-id-01",agents_off:false,agents_known:true }
+            let away = r#"{"kind":"operator-child","authority":"Pick","remoteOwner":{"hub":"HUB","hubLabel":"","sessionId":"ses_lead"}}"#
+            let rows: Vec<(str,str)> = [("ses_child",away.replace("HUB",peer.server_id)),("ses_other",away.replace("HUB","hub-server-id-02")),
+                ("ses_worker",r#"{"kind":"workflow-agent","parentKind":"run","parentID":"pool_a","poolId":"pool_a","remoteOwner":"client-one"}"#),
+                ("ses_local",r#"{"kind":"operator-child","parentID":"ses_lead"}"#)]
+            log.with_mutex { mut l => for (id,link) in rows { l.rows.insert(id.clone(),team_row_json(config.root,id,link)) } }
+            // The lead's side: what it recorded about this machine.
+            std.sys.write_text("${config.profile.path}/leads/ses_lead$TEAM_SUFFIX","Remote rule")?
+            let kept = return_change(config) { mut book =>
+                for id in ["ses_child","ses_other","ses_local"] { book.add(ocnodes.Delegation { session:id.clone(),node:"abcdef012345",parent:"ses_lead" },1798675200000) }
+            }
+            assert kept
+            let push = TeamPush { owner:"ses_lead",node:"abcdef012345" }
+            let asked = team_requests(config,push) ?? []
+            for body in asked { assert team_receive(config,peer,queue_value(std.json.Value.parse(body) ?? .Null,"input")).status == 200 }
+            assert asked.len() == 1 && log.with_mutex({ mut l => team_held(l,"ses_child") }) == "openchamber.team-rules=Remote rule"
+            for id in ["ses_other","ses_local"] { assert log.with_mutex({ mut l => team_held(l,id) }) == "" }
+            // Its own sync keeps what the hub sent, whatever a local file says.
+            let row = std.json.Value.parse(log.with_mutex { mut l => l.rows.lookup("ses_child") ?? "" }) ?? .Null
+            assert team_sync(config,row) && log.with_mutex({ mut l => team_held(l,"ses_child") }) == "openchamber.authority=You decide: Pick|openchamber.team-rules=Remote rule"
+            let worker = std.json.Value.parse(team_body("Squad rule",[TeamMember { node:"",session:"ses_worker",owner:"pool_a" },TeamMember { node:"",session:"ses_child",owner:"pool_a" }])) ?? .Null
+            let answer = team_receive(config,peer,queue_value(worker,"input"))
+            assert answer.body is .Text(text) && text == r#"{"updated":1}"#
+            assert log.with_mutex({ mut l => team_held(l,"ses_worker") }) == "openchamber.team-rules=Squad rule"
+            assert team_receive(config,peer,squad_fields([("rules",.Str("x"))])).status == 400
+        } } }?
+    }
+}
+
+test "a placed squad worker has its instructions before the prompt, and a repeated request stays one turn" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, HandlerTicket, occapabilities.Idna } {
+        team_home() { config,log => provide { http.Client.Stub(http.ClientStubConfig.empty()) } { provide { TeamCore(log) } {
+            let pages = std.sync.Shared.new_mutex(pages_new())
+            defer pages.release_mutex()
+            let link = r#"{"kind":"workflow-agent","parentKind":"run","parentID":"pool_a","remoteOwner":"hub","poolId":"pool_a","poolFence":"old","agentKey":"key","coordinator":false}"#
+            log.with_mutex { mut l => l.rows.insert("ses_worker",team_row_json(config.root,"ses_worker",link)); l.refuse = true }
+            let request = push_change(std.json.Value.parse(r#"{"runId":"pool_a","agentKey":"key","requestId":"one","sessionId":"ses_worker","text":"go"}"#) ?? .Null,"directory",.Str(config.root.clone()))
+            let first = push_change(request,"team",std.json.Value.parse(r#"{"authority":"Choose a fix","rules":"First"}"#) ?? .Null)
+            assert machine_turn_execute(config,"hub","workflow-agent.follow-up",first,false,pages,"hub").status == 503
+            assert log.with_mutex({ mut l => l.prompts.is_empty() })
+            log.with_mutex { mut l => l.refuse = false }
+            let later = push_change(request,"team",std.json.Value.parse(r#"{"authority":"Choose a fix","rules":"Edited"}"#) ?? .Null)
+            let done = machine_turn_execute(config,"hub","workflow-agent.follow-up",later,false,pages,"hub")
+            if done.status != 200 { std.test.fail_msg(if done.body is .Text(text) { text } else { "refused" }) }
+            assert log.with_mutex({ mut l => l.prompts.clone() }) == ["openchamber.authority=You decide: Choose a fix|openchamber.team-rules=Edited"]
+            assert machine_turn_execute(config,"hub","workflow-agent.follow-up",first,false,pages,"hub").status == 200
+            assert log.with_mutex({ mut l => l.prompts.len() }) == 1
+            let bad = push_change(request,"team",.Str("x"))
+            assert machine_turn_execute(config,"hub","workflow-agent.follow-up",bad,false,pages,"hub").status == 400
+        } } }?
+    }
+}
+
+priv layer TeamSquad(config: Access, asked: std.sync.Shared<std.sync.Mutex<Vec<str>>>): LeadAux
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    fn request(req: oclead.Request) -> oclead.Reply {
+        asked.with_mutex { mut all => all.push(req.op.clone()) }
+        squad_core(config,req)
+    }
+}
+
+test "a local squad worker takes the squad's and the task's authority before its prompt" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, HandlerTicket, occapabilities.Idna, ocorchestrator.Native, ocsquad.Files } {
+        team_home() { config,log => provide { http.Client.Stub(http.ClientStubConfig.empty()) } { provide { TeamCore(log) } {
+            std.sys.write_text("${config.profile.path}/leads/ses_lead$TEAM_SUFFIX","Use a scratch folder.")?
+            let link = r#"{"kind":"workflow-agent","parentID":"ses_lead","poolId":"pool_a","poolFence":"fence"}"#
+            let worker = push_change(std.json.Value.parse(team_row_json(config.root,"ses_worker",link)) ?? .Null,"permissions",squad_rules(false,.Null))
+            log.with_mutex { mut l => l.rows.insert("ses_worker",worker.encode()); l.refuse = true }
+            let db = orchestrator(config)
+            let timer = std.sync.Mutex.new(WatchTimer {})
+            defer { orchestrator_stop(move db,timer); let _ = timer.into_inner() }
+            let stored = db.with { mut slots => slots[0].access(.Squad,.Create) { conn =>
+                try conn.run("INSERT INTO pools(id,owner,active,body,summary) VALUES('pool_a','ses_lead',1,?,'{}')",[.Text(r#"{"authority":"Choose the audit method"}"#)])
+            } ?? .None }
+            assert stored.is_some()
+            let asked = std.sync.Shared.new_mutex<Vec<str>>([])
+            defer asked.release_mutex()
+            let host = squad_local_host(config,"ses_lead",[])
+            let ticket = std.json.Value.parse(r#"{"runId":"pool_a","agentKey":"key","requestId":"fence","sessionId":"ses_worker"}"#) ?? .Null
+            let task = std.json.Value.parse(r#"{"key":"key","authority":"Pick the tool","attempt":{"prompt":"go"}}"#) ?? .Null
+            let seen = ocsquad.Watched { fence:"fence" }
+            provide { TeamSquad(host.config,asked) } {
+                assert !squad_send(host,db,ticket,task,mut seen)
+                assert log.with_mutex({ mut l => l.prompts.is_empty() })
+                log.with_mutex { mut l => l.refuse = false }
+                assert squad_send(host,db,ticket,task,mut seen)
+            }
+            assert asked.with_mutex({ mut all => all.clone() }) == ["team","team","prompt"]
+            assert log.with_mutex({ mut l => l.prompts.clone() }) == ["openchamber.authority=You decide: Choose the audit method\nPick the tool|openchamber.team-rules=Use a scratch folder."]
+        } } }?
+    }
+}

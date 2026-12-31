@@ -1,0 +1,3 @@
+spaces.taskOwner ownership_check call
+spaces.assignOwner ownership_assign call
+spaces.forgetTasks deleted_filter call

@@ -1,0 +1,14 @@
+namespace server
+
+test "a peer checkout keeps its drive in the directory and gets a separate machine key segment" {
+    let path = "C:/Work/Two Words"
+    assert project_destination(path)
+    assert project_destination("/home/me/project")
+    for bad in ["C:relative", "C:\\Work", "C:/x/../y", "C:/x:stream", "C:/x.", "C:/x ", "//server/share", "/nodes/other/work"] {
+        assert !project_destination(bad)
+    }
+    let reply = project_delivery("peer", path, "example.test/org/repo", false, ProjectReceipt { written: [".env"], kept: [] })
+    let body = std.json.Value.parse_bytes(reply.body.as_bytes()) ?? .Null
+    assert field_text(body, "directory") == path
+    assert field_text(body, "key") == "/nodes/peer/C:/Work/Two Words"
+}

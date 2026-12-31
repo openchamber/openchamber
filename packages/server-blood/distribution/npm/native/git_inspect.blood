@@ -1,0 +1,52 @@
+namespace core
+
+pub fn git_helper_update(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let wanted = core.napi.js_list(c.env, [])?
+    for i in 0..core.napi.js_len(c.env, rows)? {
+        let value = core.napi.js_at(c.env, rows, i)?
+        let text = c.text(value)?
+        if text.starts_with("!") && text.contains("git-credential-openchamber") {
+            let last = c.method(wanted, "at", [c.number(-1.0)?])?
+            if core.napi.js_is(c.env, last, "")? { let _ = c.method(wanted, "pop", [])? }
+        } else { let _ = c.method(wanted, "push", [value])? }
+    }
+    if core.napi.js_truthy(c.env, c.arg(1))? { let _ = c.method(wanted, "push", [c.string("")?, c.arg(1)])? }
+    let json = core.napi.js_global(c.env, "JSON")?
+    if core.napi.js_same(c.env, c.method(json, "stringify", [rows])?, c.method(json, "stringify", [wanted])?)? { return c.null() }
+    wanted
+}
+
+pub fn git_checkout_actions(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let head = c.arg(0)
+    let hook = c.arg(1)
+    let actions: Vec<u64> = []
+    let digests: Vec<u64> = []
+    if git_present(c, hook)? {
+        let entry = c.object()?
+        git_copy(c, entry, hook, ["kind", "path", "contentDigest", "gitDir", "workTree"])?
+        let zero = c.string("0000000000000000000000000000000000000000")?
+        c.set(entry, "args", core.napi.js_list(c.env, [zero, head, c.string("1")?])?)?
+        actions.push(hook)
+        digests.push(entry)
+    }
+    for i in 2..4 {
+        let command = c.arg(i)
+        if !core.napi.js_truthy(c.env, command)? { continue }
+        let item = c.object()?
+        c.set(item, "kind", c.string(if i == 2 { "project-start-command" } else { "setup-command" })?)?
+        c.set(item, "command", command)?
+        actions.push(item)
+        digests.push(item)
+    }
+    let data = c.object()?
+    c.set(data, "head", head)?
+    c.set(data, "actions", core.napi.js_list(c.env, digests)?)?
+    let raw = c.method(core.napi.js_global(c.env, "JSON")?, "stringify", [data])?
+    let result = c.object()?
+    let object = core.napi.js_global(c.env, "Object")?
+    c.set(result, "state", c.string("awaiting-trust")?)?
+    c.set(result, "actions", c.method(object, "freeze", [core.napi.js_list(c.env, actions)?])?)?
+    c.set(result, "digest", c.call(c.arg(4), c.undefined(), [raw])?)?
+    c.method(object, "freeze", [result])?
+}

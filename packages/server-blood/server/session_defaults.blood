@@ -1,0 +1,204 @@
+namespace server
+
+// What a prompt leaves open: project, then settings, then OpenCode, then the
+// first agent or model that can run. A name that is set but gone is an error.
+
+priv fn agent_named(agents: std.json.Value, name: str) -> std.json.Value {
+    let wanted = std.text.lower(name)
+    for pass in 0..3 {
+        for i in 0..agents.len() {
+            let row = agents.at_view(i) ?? continue
+            if (pass == 0 && field_text(row,"id") == name) ||
+                (pass == 1 && std.text.lower(field_text(row,"name")) == wanted) ||
+                (pass == 2 && std.text.lower(field_text(row,"id")) == wanted) { return row.to_owned() }
+        }
+    }
+    .Null
+}
+
+// An agent of mode "all", which is what OpenCode gives a custom one, leads a
+// chat too. session_options knows only "primary".
+priv fn chat_agents(agents: std.json.Value) -> std.json.Value {
+    let rows: buf<std.json.Value> = std.buf.new()
+    for i in 0..agents.len() {
+        let row = agents.at_view(i) ?? continue
+        let mode = field_text(row,"mode")
+        if !mode.is_empty() && mode != "all" {
+            rows.push(row.to_owned())
+            continue
+        }
+        let next = std.json.object()
+        if row is .Object { keys, values } {
+            for j in 0..keys.len() {
+                if keys.get(j) != "mode" { next.push(keys.get(j),values.get(j)) }
+            }
+        }
+        next.push("mode",.Str("primary"))
+        rows.push(next.finish())
+    }
+    .List { items: rows }
+}
+
+priv fn agent_leads(row: std.json.Value) -> bool {
+    field_text(row,"mode") == "primary" && (row.get("hidden") ?? .Null) != .Bool(true)
+}
+
+// `agents` comes from chat_agents, `preset` is OpenCode's default_agent.
+priv fn default_agent(project: std.json.Value, doc: std.json.Value, preset: str, agents: std.json.Value) -> Option<std.json.Value> {
+    let named = field_text(project,"defaultAgent").trim().clone()
+    if named.is_empty() { named = field_text(doc,"defaultAgent").trim().clone() }
+    let configured = if named.is_empty() { preset.clone() } else { named.clone() }
+    if !configured.is_empty() {
+        let row = agent_named(agents,configured)
+        if row.is_null() { return .None }
+        if !named.is_empty() || (field_text(row,"id") == preset && agent_leads(row)) { return .Some(move row) }
+    }
+    let first = std.json.Value.Null
+    for i in 0..agents.len() {
+        let row = agents.at_view(i) ?? continue
+        if !agent_leads(row) { continue }
+        if field_text(row,"id") == "build" { return .Some(row.to_owned()) }
+        if first.is_null() { first = row.to_owned() }
+    }
+    if first.is_null() { .None } else { .Some(move first) }
+}
+
+priv fn default_usable(models: std.json.Value, choice: ModelChoice) -> bool {
+    match selection_entry(models,choice.id,choice.provider) {
+        .Ok(row) => model_usable(row),
+        .Err(_) => false,
+    }
+}
+
+priv fn default_hidden(doc: std.json.Value, provider: str, id: str) -> bool {
+    let hidden = doc.get("hiddenModels") ?? .Null
+    for i in 0..hidden.len() {
+        let row = hidden.at_view(i) ?? continue
+        if field_text(row,"providerID") == provider && field_text(row,"modelID") == id { return true }
+    }
+    false
+}
+
+priv fn default_bound(agent: std.json.Value) -> ModelChoice {
+    let bound = agent.get("model") ?? .Null
+    ModelChoice { provider: field_text(bound,"providerID"), id: field_text(bound,"id"), variant: field_text(bound,"variant"), source: "agent" }
+}
+
+priv fn default_model(project: std.json.Value, doc: std.json.Value, agent: std.json.Value, preset: ModelChoice, models: std.json.Value) -> ModelChoice {
+    let last = model_ref(field_text(doc,"lastSelectedModel"),"","last")
+    if last.provider == "openchamber" || default_hidden(doc,last.provider,last.id) { last = ModelChoice {} }
+    let order: Vec<ModelChoice> = [
+        model_ref(field_text(project,"defaultModel"),field_text(project,"defaultVariant"),"project"),
+        model_ref(field_text(doc,"defaultModel"),field_text(doc,"defaultVariant"),"settings"),
+        default_bound(agent), preset.clone(), last,
+    ]
+    for choice in order {
+        if !choice.id.is_empty() && default_usable(models,choice) { return choice.clone() }
+    }
+    for choice in order {
+        if !choice.id.is_empty() { return choice.clone() }
+    }
+    let free = ModelChoice { provider: "opencode", id: "big-pickle", source: "fallback" }
+    if default_usable(models,free) && !default_hidden(doc,free.provider,free.id) { return free }
+    for i in 0..models.len() {
+        let row = models.at_view(i) ?? continue
+        let choice = ModelChoice { provider: field_text(row,"providerID"), id: field_text(row,"id"), source: "fallback" }
+        if default_usable(models,choice) && !default_hidden(doc,choice.provider,choice.id) { return choice }
+    }
+    ModelChoice {}
+}
+
+// OpenCode lists its configuration documents from the weakest to the strongest.
+priv fn default_presets(entries: std.json.Value) -> (str,ModelChoice) {
+    let agent = ""
+    let model = ModelChoice {}
+    for i in 0..entries.len() {
+        let info = (entries.at_view(i) ?? continue).get("info") ?? continue
+        let name = field_text(info,"default_agent").trim().clone()
+        if !name.is_empty() { agent = name }
+        let raw = info.get("model") ?? .Null
+        let id = if raw.is_object() { "${field_text(raw,"providerID")}/${field_text(raw,if raw.get_view("modelID").is_some() { "modelID" } else { "model" })}" }
+            else { raw.as_str() ?? "" }
+        let picked = model_ref(id,field_text(raw,"variant"),"config",true)
+        if !picked.id.is_empty() { model = picked }
+    }
+    (agent,model)
+}
+
+// Neither the request nor the session names an agent, or neither names a model.
+priv fn defaults_open(args: std.json.Value, previous: std.json.Value) -> (bool,bool) {
+    if field_text(args,"prompt").is_empty() { return (false,false) }
+    (field_text(args,"agent").is_empty() && field_text(previous,"agent").is_empty(),
+        field_text(args,"model").is_empty() && field_text(previous.get("model") ?? .Null,"id").is_empty())
+}
+
+// The request with every open choice written out, for session_options to check.
+priv fn session_defaults(root: str, doc: std.json.Value, args: std.json.Value, previous: std.json.Value,
+    models: std.json.Value, agents: std.json.Value, entries: std.json.Value) -> Result<std.json.Value,u16> {
+    let (agent_open,model_open) = defaults_open(args,previous)
+    if !agent_open && !model_open { return .Ok(args.clone()) }
+    let project = std.json.Value.Null
+    let projects = doc.get("projects") ?? .Null
+    for i in 0..projects.len() {
+        let row = projects.at_view(i) ?? continue
+        if field_text(row,"path") == root { project = row.to_owned() }
+    }
+    let (preset,configured) = default_presets(entries)
+    let fallback = default_agent(project,doc,preset,agents)
+    let agent = field_text(args,"agent")
+    if agent.is_empty() { agent = field_text(previous,"agent") }
+    let row = fallback ?? .Null
+    if agent_open {
+        if row.is_null() { return .Err(503) }
+        agent = field_text(row,"id")
+    }
+    let out = std.json.object()
+    if args is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            if (key == "agent" && agent_open) || (key == "model" && model_open) { continue }
+            out.push(key,values.get(i))
+        }
+    }
+    if agent_open { out.push("agent",.Str(agent.clone())) }
+    if model_open {
+        // An agent the request or the session names brings its own model first.
+        let own = if agent_open { ModelChoice {} } else { default_bound(agent_named(agents,agent)) }
+        let choice = if own.id.is_empty() { default_model(project,doc,row,configured,models) } else { own }
+        if choice.id.is_empty() { return .Err(400) }
+        out.push("model",.Str("${choice.provider}/${choice.id}"))
+        if field_text(args,"variant").is_empty() && !choice.variant.is_empty() &&
+            selection_entry(models,choice.id,choice.provider) is .Ok(found) &&
+            selection_entry(found.get("variants") ?? .Null,choice.variant).is_ok() {
+            return .Ok(agent_with(out.finish(),"variant",choice.variant))
+        }
+    }
+    .Ok(out.finish())
+}
+
+priv fn agent_with(value: std.json.Value, key: str, text: str) -> std.json.Value {
+    let out = std.json.object()
+    if value is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys.get(i) != key { out.push(keys.get(i),values.get(i)) }
+        }
+    }
+    out.push(key,.Str(text.clone()))
+    out.finish()
+}
+
+priv fn chat_selection(config: Access, doc: std.json.Value, args: std.json.Value, previous: std.json.Value) -> Result<ControlSelection,u16>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let .Some(catalog) = selection_catalog(config) else { return .Err(503) }
+    let agents = chat_agents(catalog.agents)
+    let (agent_open,model_open) = defaults_open(args,previous)
+    let entries = std.json.Value.Null
+    if agent_open || model_open {
+        let .Some(answer) = dispatch_get(config,"/api/config") else { return .Err(503) }
+        entries = answer.clone()
+    }
+    match session_defaults(config.root,doc,args,previous,catalog.models,agents,entries) {
+        .Ok(filled) => session_options(config.root,doc,filled,previous,catalog.models,agents),
+        .Err(status) => .Err(status),
+    }
+}

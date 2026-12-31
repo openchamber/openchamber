@@ -1,0 +1,230 @@
+namespace server
+
+test "only a legacy capacity refusal releases the admission before session binding" {
+    let response = MachineAnswer { status:409,data:std.json.Value.parse(r#"{"code":"no_free_slot"}"#)? }
+    assert workflow_refusal(response,"") == "retry"
+    assert workflow_refusal(response,"ses_started") == ""
+    response.data = std.json.Value.parse(r#"{"code":"agents_off"}"#)?
+    assert workflow_refusal(response,"") == "rejected"
+    response.status = 503
+    response.data = .Null
+    assert workflow_refusal(response,"") == ""
+}
+
+test "a paired answer belongs to one hub, session and attempt and cannot be replaced" {
+    let turn = MachineTurn { owner:"hub",directory:"/repo",run:"run",agent:"one",session:"ses_abc",request:"req",
+        fingerprint:"hash",baseline:"",schema:r#"{"type":"number"}"#,prompted:true }
+    let row = std.json.Value.parse(r#"{"id":"ses_abc","location":{"directory":"/repo"},"metadata":{"openchamber":{"kind":"workflow-agent","parentKind":"run","parentID":"run","remoteOwner":"hub","agentKey":"one"}},"permissions":[{"action":"openchamber_workflow_answer","resource":"*","effect":"allow"}]}"#)?
+    assert machine_answer_bound(turn,row,"/repo","req")
+    assert !machine_answer_bound(turn,push_change(row,"id",.Str("ses_other")),"/repo","req")
+    assert !machine_answer_bound(turn,row,"/repo","newer")
+    assert !machine_answer_bound(turn,row,"/elsewhere","req")
+    assert !machine_answer_bound(turn,push_change(row,"permissions",queue_list([])),"/repo","req")
+    let other = turn.clone()
+    other.owner = "other"
+    assert !machine_answer_bound(other,row,"/repo","req")
+    other = turn.clone()
+    other.cancelled = true
+    assert !machine_answer_bound(other,row,"/repo","req")
+    assert machine_answer_accept(mut turn,std.json.Value.parse(r#"{"answer":false}"#)?).status == 400
+    assert machine_answer_accept(mut turn,std.json.Value.parse(r#"{"answer":{"value":7}}"#)?).status == 200
+    let restored = std.json.decode<MachineTurn>(std.json.encode(turn))?
+    assert machine_answer_accept(mut restored,std.json.Value.parse(r#"{"answer":9}"#)?).status == 409
+    assert restored.answer == "7"
+}
+
+test "machine load holds expire, release and never double count a busy session" {
+    let holds:Vec<ocnodes.Hold> = [
+        ocnodes.Hold { at_ms:1,session:.Some("old") },
+        ocnodes.Hold { at_ms:2,session:.Some("started") },
+        ocnodes.Hold { at_ms:3,session:.Some("cancelled") },
+        ocnodes.Hold { at_ms:4,session:.Some("waiting") },
+    ]
+    let busy = ocnodes.Session { id:"started",child:false,state:"retry" }
+    let active = workflow_holds(mut holds,[busy],60001,"cancelled")
+    assert active.len() == 1 && active[0].session == .Some("waiting")
+    assert workflow_holds(mut holds,[],60002,"").len() == 1
+    assert workflow_holds(mut holds,[],60004,"").is_empty()
+}
+
+test "a remote structured answer honors the schema and the scalar envelope" {
+    let number = std.json.Value.parse(r#"{"type":"number"}"#)?
+    assert machine_answer_value(number,std.json.Value.parse(r#"{"value":7}"#)?) == .Some("7")
+    assert machine_answer_value(number,std.json.Value.parse(r#"{"value":false}"#)?).is_none()
+    let object = std.json.Value.parse(r#"{"type":"object","required":["done"],"properties":{"done":{"type":"boolean"}}}"#)?
+    assert machine_answer_value(object,.Str(r#"{"done":true}"#)) == .Some(r#"{"done":true}"#)
+}
+
+test "workflow names cannot select an ambiguous or removed peer" {
+    let first = std.json.Value.parse(r#"{"id":"0123456789ab","name":"Builder"}"#)?
+    let second = std.json.Value.parse(r#"{"id":"123456789abc","name":"builder"}"#)?
+    let removed = push_change(second,"removal",.Str("pending"))
+    assert workflow_named([first.clone(),second.clone()],"builder").is_none()
+    assert workflow_named([first.clone(),removed.clone()],"BUILDER") == .Some("0123456789ab")
+    assert workflow_named([first,second],"123456789abc") == .Some("123456789abc")
+    assert workflow_named([removed],"123456789abc").is_none()
+}
+
+test "named machine admission tracks requireSlot without treating it as a slot reservation" {
+    let start = std.json.Value.parse(r#"{"directory":"/repo","runId":"flow","agentKey":"worker","requestId":"one","title":"Review","text":"read","requireSlot":true}"#)?
+    assert machine_turn_request("workflow-agent.start",start)
+    assert !machine_turn_request("workflow-agent.start",push_change(start,"requireSlot",.Str("yes")))
+    assert !machine_turn_request("workflow-agent.start",push_change(start,"requestId",.Str("")))
+    assert machine_turn_key("first","one") != machine_turn_key("second","one")
+    assert machine_turn_key("first","one") != machine_turn_key("first","two")
+    let attach = push_change(start,"sessionId",.Str("ses_abc"))
+    assert !machine_turn_request("workflow-agent.attach",attach)
+    let cursor = std.json.Value.parse(r#"{"directory":"/repo","runId":"flow","agentKey":"worker","sessionId":"ses_abc","afterIdleId":null}"#)?
+    assert machine_turn_request("workflow-agent.attach",cursor)
+}
+
+test "workflow follow-up returns only its first completed answer after the saved cursor" {
+    let turn = MachineTurn { owner:"hub",directory:"/repo",run:"run",agent:"one",session:"ses_abc",request:"req",
+        fingerprint:"hash",baseline:"previous",schema:"",prompted:true }
+    let history = std.json.Value.parse(r#"[{"type":"idle","id":"later","outcome":"succeeded"},{"type":"assistant","content":[{"type":"text","text":"another turn"}]},{"type":"idle","id":"current","outcome":"succeeded"},{"type":"assistant","content":[{"type":"reasoning","text":"private"},{"type":"text","text":"answer"}]},{"type":"idle","id":"previous","outcome":"succeeded"}]"#)?
+    let answer = machine_turn_result(turn,history,.Null,"")
+    let .Text(value) = answer.body else { assert false
+        return
+    }
+    assert !value.contains("private") && !value.contains("another turn")
+    let result = queue_value(std.json.Value.parse(value)?,"result")
+    assert field_text(result,"turn") == "ses_abc:previous" && field_text(result,"requestId") == "req"
+    let records = queue_value(result,"records")
+    assert field_text(records.at(0)?,"id") == "current" && records.encode().contains("answer")
+    turn.baseline = "missing"
+    let pending = machine_turn_result(turn,history,.Null,"")
+    assert pending.body is .Text(text) && text == r#"{"armed":true}"#
+}
+
+priv struct WarmingLog {
+    pub warm:bool = false
+    pub session:str = ""
+    pub created:Vec<str> = []
+    pub prompts:u64 = 0
+}
+
+// Lists stay empty until `warm`. A session exists only after its POST.
+priv layer WarmingCore(log:std.sync.Shared<std.sync.Mutex<WarmingLog>>): http.Client needs { http.Client } {
+    fn open(req:http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        let next = req.clone()
+        let body = match req.body { .Bytes(raw) => std.text.from_utf8_slice(raw) ?? "", .Text(raw) => raw.clone(), .Json(raw) => raw.clone(), .Empty => "" }
+        let stage = log.with_mutex { mut l =>
+            if req.method == .Post && req.url.ends_with("/api/session") {
+                l.created.push(body.clone())
+                l.session = field_text(std.json.Value.parse(body) ?? .Null,"id")
+            }
+            if req.method == .Post && req.url.ends_with("/prompt") { l.prompts += 1 }
+            if req.url.ends_with("/api/plugin") || req.url.ends_with("/api/model") || req.url.ends_with("/api/agent") {
+                if l.warm { "/warm" } else { "/cold" }
+            } else if l.session != "" && req.method == .Get && req.url.ends_with("/api/session/${l.session}") { "/made" }
+            else { "" }
+        }
+        next.url.push(stage)
+        http.Client.open(next)?
+    }
+    fn read_body(mut handle:http.BodyHandle,max_bytes:u64) -> http.ClientBodyChunk fails { http.ClientError } {
+        http.Client.read_body(mut handle,max_bytes)?
+    }
+    fn close_body(move handle:http.BodyHandle) fails { http.ClientError } { http.Client.close_body(move handle)? }
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64) -> Vec<Result<http.ClientResponse,http.ClientError>> {
+        http.Client.execute_all(reqs,max_in_flight)
+    }
+}
+
+test "a paired start waits for a warming Core, leaves the unnamed agent to it and still refuses unknown names" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, HandlerTicket } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(env.clone()) } { std.r#test.TempDir.with_prefix("oc-profile-start")? }
+        defer home.close_quiet()
+        let checkout = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("start-project")? }
+        defer checkout.close_quiet()
+        let root = std.sys.Fs.resolve(checkout.path())?
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+        std.sys.write_text("$path/settings.json","{\"projects\":[{\"path\":${std.json.encode(root)}}]}")?
+        let config = Access { root:root.clone(),port:4321,token:"",upstream:1,upstream_auth:"Basic fixture",managed:true,
+            profile:profile(path,root),options:octrust.Options { home:path.clone(),global_dirs:[] },policy:.Some(occapabilities.PolicyEnv.capture()) }
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let log = std.sync.Shared.new_mutex(WarmingLog {})
+        defer log.release_mutex()
+        let id = "ses_${machine_turn_key("hub","one")[0..26]}"
+        let row = r#"{"data":{"id":"SESSION","location":{"directory":"ROOT"},"metadata":{"openchamber":{"kind":"workflow-agent","parentKind":"run","parentID":"wf_run","remoteOwner":"hub","agentKey":"key"}}}}"#.replace("SESSION",id).replace("ROOT",root)
+        let routes:Vec<http.StubRoute> = [
+            http.StubRoute.text(.Get,.Exact { path:"/api/plugin/warm" },200,r#"{"data":[{"id":"opencode"}]}"#),
+            http.StubRoute.text(.Get,.Exact { path:"/api/model/warm" },200,r#"{"data":[{"providerID":"test","id":"fixture"}]}"#),
+            http.StubRoute.text(.Get,.Exact { path:"/api/agent/warm" },200,r#"{"data":[{"id":"build","mode":"primary"}]}"#),
+            http.StubRoute.text(.Get,.Exact { path:"/api/session/active" },200,r#"{"data":{}}"#),
+            http.StubRoute.text(.Post,.Exact { path:"/api/session" },200,row),
+            http.StubRoute.text(.Get,.Exact { path:"/api/session/$id/made" },200,row),
+            http.StubRoute.text(.Get,.Exact { path:"/api/session/$id/message" },200,r#"{"data":[]}"#),
+            http.StubRoute.text(.Get,.Exact { path:"/api/session/$id/inbox" },200,r#"{"data":[]}"#),
+            http.StubRoute.text(.Get,.Prefix { prefix:"/api/session/$id/message/" },404,r#"{"_tag":"MessageNotFoundError"}"#),
+            http.StubRoute.text(.Post,.Prefix { prefix:"/api/session/$id/" },200,"{}"),
+            http.StubRoute.text(.Get,.Prefix { prefix:"/api/session/ses_" },404,r#"{"_tag":"SessionNotFoundError"}"#),
+        ]
+        for kind in ["plugin","model","agent"] {
+            routes.push(http.StubRoute.text(.Get,.Exact { path:"/api/$kind/cold" },200,r#"{"data":[]}"#))
+        }
+        let input = push_change(std.json.Value.parse(r#"{"runId":"wf_run","agentKey":"key","requestId":"one","title":"Work","text":"go","model":"test/fixture","requireSlot":true}"#)?,"directory",.Str(root.clone()))
+        let fork = push_change(push_change(input,"requestId",.Str("fork")),"forkFromSessionId",.Str("ses_source"))
+        provide { http.Client.Stub(http.ClientStubConfig { routes }) } {
+            provide { WarmingCore(log) } {
+                for request in [input.clone(),input.clone(),fork.clone(),fork.clone()] {
+                    let cold = machine_turn_execute(config,"hub","workflow-agent.start",request,false,pages,"hub")
+                    assert cold.status == 503
+                    let .Text(text) = cold.body else { assert false; return }
+                    assert workflow_refusal(MachineAnswer { status:503,data:std.json.Value.parse(text)? },"") == ""
+                }
+                log.with_mutex { mut l => l.warm = true }
+                for (name,value) in [("agent","missing"),("model","test/missing")] {
+                    let bad = push_change(push_change(input,name,.Str(value.clone())),"requestId",.Str("bad-$name"))
+                    let refused = machine_turn_execute(config,"hub","workflow-agent.start",bad,false,pages,"hub")
+                    let .Text(text) = refused.body else { assert false; return }
+                    assert workflow_refusal(MachineAnswer { status:refused.status.to_u64(),data:std.json.Value.parse(text)? },"") == "rejected"
+                }
+                assert log.with_mutex({ mut l => l.created.is_empty() })
+                for _ in 0..2 {
+                    let started = machine_turn_execute(config,"hub","workflow-agent.start",input,false,pages,"hub")
+                    let .Text(text) = started.body else { assert false; return }
+                    if started.status != 200 { std.test.fail_msg(text) }
+                    assert field_text(std.json.Value.parse(text)?,"sessionId") == id
+                }
+            }
+        }
+        let (created,prompts) = log.with_mutex { mut l => (l.created.clone(),l.prompts) }
+        assert created.len() == 1 && prompts == 1
+        let body = std.json.Value.parse(created[0])?
+        assert body.get_view("agent").is_none() && field_text(queue_value(body,"model"),"id") == "fixture"
+    }
+}
+
+test "a project cloned over SSH or with extra Git settings still names its repository to other machines" {
+    provide { std.sys.Host,std.os.Libc,ocsatellite.Native } {
+        let folder = std.r#test.TempDir.with_prefix("workflow-origin")?
+        defer folder.close_quiet()
+        let root = std.sys.Fs.resolve(folder.path())?
+        for dir in ["objects","refs/heads"] { std.sys.Fs.make_dir_all("$root/.git/$dir")? }
+        std.sys.write_text("$root/.git/HEAD","ref: refs/heads/main\n")?
+        let core = "[core]\n\trepositoryformatversion = 0\n\tbare = false\n"
+        let fetch = "\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
+        let config = Access { root:root.clone(),port:4321,token:"owner",upstream:0,automation_root:fork_root(root) }
+        for git in [
+            "[remote \"origin\"]\n\turl = https://github.com/acme/app.git\n$fetch",
+            "[remote \"origin\"]\n\turl = git@github.com:Acme/App.git\n$fetch",
+            "[user]\n\tname = Dev\n[pull]\n\trebase = true\n[remote \"origin\"]\n\turl = https://github.com/acme/app\n$fetch",
+        ] {
+            std.sys.write_text("$root/.git/config","$core$git")?
+            assert "$git${workflow_origin(config) ?? "no origin"}" == "${git}github.com/acme/app"
+        }
+        // A folder that replaced the authorized one names nothing.
+        config.automation_root.inode += 1
+        assert workflow_origin(config).is_none()
+    }
+}

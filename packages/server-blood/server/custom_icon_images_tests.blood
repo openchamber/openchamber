@@ -1,0 +1,13 @@
+namespace server
+
+test "project and provider icons accept different image formats and colour overrides" {
+    let webp = std.json.Value.parse(r#"{"dataUrl":"data:image/webp;base64,YQ"}"#)?
+    assert icon_upload(webp,false).is_err()
+    let .Ok(logo) = icon_upload(webp,true) else { assert false; return }
+    assert logo.mime == "image/webp" && logo.bytes == std.bytes.of_str("a")
+    let query: Vec<(str,str)> = [("theme","dark"),("iconColor","#abc")]
+    assert svg_color(query,false,false) == "#abc"
+    assert svg_color(query,true,false) == "#f5f5f5"
+    assert favicon_score("fixtures/favicon.svg").is_none()
+    assert (favicon_score("public/favicon.svg") ?? 0) > (favicon_score("src/favicon.png") ?? 0)
+}

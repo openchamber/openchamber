@@ -8,11 +8,29 @@ on:
       app_version:
         type: string
         default: ''
+      runtime:
+        type: string
+        default: auto
+      linux_release:
+        type: boolean
+        default: false
     outputs:
       artifact_id:
         value: ${{ jobs.build.outputs.artifact_id }}
       web_digest:
         value: ${{ jobs.build.outputs.web_digest }}
+      ui_digest:
+        value: ${{ jobs.build.outputs.ui_digest }}
+      runtime:
+        value: ${{ jobs.build.outputs.runtime }}
+      linux_id:
+        value: ${{ jobs.linux.outputs.artifact_id }}
+      linux_sha256:
+        value: ${{ jobs.linux.outputs.sha256 }}
+      linux_arm64_id:
+        value: ${{ jobs.linux-arm64.outputs.artifact_id }}
+      linux_arm64_sha256:
+        value: ${{ jobs.linux-arm64.outputs.sha256 }}
 
 permissions:
   contents: read
@@ -23,6 +41,8 @@ jobs:
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       web_digest: ${{ steps.bundle.outputs.web_digest }}
+      ui_digest: ${{ steps.bundle.outputs.ui_digest }}
+      runtime: ${{ steps.select.outputs.runtime }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,6 +55,19 @@ jobs:
         with:
           node-version: '26'
 
+      - name: Select the asset format
+        id: select
+        env:
+          RUNTIME: ${{ inputs.runtime }}
+        run: |
+          case "$RUNTIME" in
+            auto) if [[ ${OPENCHAMBER_RUNTIME:-} != blood && -f packages/web/package.json ]]; then RUNTIME=web; else RUNTIME=blood; fi ;;
+            web) test -f packages/web/package.json ;;
+            blood) ;;
+            *) exit 2 ;;
+          esac
+          echo "runtime=$RUNTIME" >> "$GITHUB_OUTPUT"
+
       - name: Install dependencies
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
@@ -45,11 +78,7 @@ jobs:
         env:
           VERSION: ${{ inputs.app_version }}
         run: |
-          npm pkg set version="$VERSION" \
-            --workspace @openchamber/electron \
-            --workspace @openchamber/web \
-            --workspace @openchamber/ui \
-            --include-workspace-root
+          OPENCHAMBER_RUNTIME='${{ steps.select.outputs.runtime }}' bash scripts/set-artifact-version.sh "$VERSION" desktop
 
       - name: Build portable web outputs
         id: bundle
@@ -57,13 +86,22 @@ jobs:
           OPENCHAMBER_SKIP_BUNDLED_OPENCODE_SERVER: '1'
         run: |
           set -euo pipefail
-          bun run build:web
-          test -s packages/web/dist/index.html
-          test -s packages/web/dist/mobile.html
           mkdir -p "$RUNNER_TEMP/shared-web"
-          tar -cf "$RUNNER_TEMP/shared-web/web.tar" packages/web/build/server packages/web/build/bin packages/web/dist
+          if [[ '${{ steps.select.outputs.runtime }}' == blood ]]; then
+            bun run build:blood:ui
+            read -r ui_digest _ < <(sha256sum ui-dist.sha256)
+            echo "ui_digest=$ui_digest" >> "$GITHUB_OUTPUT"
+            tar -cf "$RUNNER_TEMP/shared-web/web.tar" dist ui-dist.sha256
+            manifest=./package.json
+          else
+            bun run build:web
+            test -s packages/web/dist/index.html
+            test -s packages/web/dist/mobile.html
+            tar -cf "$RUNNER_TEMP/shared-web/web.tar" packages/web/build/server packages/web/build/bin packages/web/dist
+            manifest=./packages/web/package.json
+          fi
           git rev-parse HEAD > "$RUNNER_TEMP/shared-web/source"
-          node -p "require('./packages/web/package.json').version" > "$RUNNER_TEMP/shared-web/version"
+          node -p 'require(process.argv[1]).version' "$manifest" > "$RUNNER_TEMP/shared-web/version"
           (cd "$RUNNER_TEMP/shared-web"; sha256sum web.tar > web.sha256)
           read -r digest _ < "$RUNNER_TEMP/shared-web/web.sha256"
           echo "web_digest=$digest" >> "$GITHUB_OUTPUT"
@@ -71,6 +109,84 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
         with:
-          name: shared-web-attempt-${{ github.run_attempt }}
+          name: shared-${{ steps.select.outputs.runtime }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/shared-web/
           if-no-files-found: error
+
+  # Distinct output names keep concurrent native jobs from overwriting one another.
+  linux:
+    needs: build
+    if: inputs.linux_release && (needs.build.outputs.runtime == 'blood' || vars.OPENCHAMBER_LINUX_BLOOD_RUNNER != '')
+    runs-on: ${{ vars.OPENCHAMBER_LINUX_BLOOD_RUNNER || 'ubuntu-24.04' }}
+    env:
+      ARCH: x64
+      KIT_URL: ${{ vars.OPENCHAMBER_LINUX_X64_KIT_URL }}
+      KIT_SHA256: ${{ vars.OPENCHAMBER_LINUX_X64_KIT_SHA256 }}
+      OPENCHAMBER_RUNTIME: blood
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      VERSION: ${{ inputs.app_version }}
+    outputs: &direct-outputs
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.archive.outputs.sha256 }}
+    steps: &direct-steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-linux-blood
+        with:
+          arch: ${{ env.ARCH }}
+          kit_url: ${{ env.KIT_URL }}
+          kit_sha256: ${{ env.KIT_SHA256 }}
+      - name: Prepare the native OpenCode bundle
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          if [[ -n "$VERSION" ]]; then bash scripts/set-artifact-version.sh "$VERSION" desktop; fi
+          bun run --cwd packages/electron prepare:opencode-server
+      - name: Restore the shared Blood UI
+        if: needs.build.outputs.runtime == 'blood'
+        uses: ./.github/actions/restore-shared-web
+        with:
+          artifact_id: ${{ needs.build.outputs.artifact_id }}
+          web_digest: ${{ needs.build.outputs.web_digest }}
+      - name: Compile the extension registry dependencies
+        if: needs.build.outputs.runtime == 'blood'
+        run: |
+          node node_modules/.bin/tsc -p packages/account-core/tsconfig.build.json
+          node node_modules/.bin/tsc -p packages/sdk/tsconfig.build.json
+      - name: Build Blood UI alongside workspace targets
+        if: needs.build.outputs.runtime != 'blood'
+        run: bun run build:blood:ui
+      - name: Build and verify Linux direct
+        id: archive
+        run: |
+          mkdir -p -m 700 /tmp/opencode
+          out=$(mktemp -d /tmp/opencode/linux.XXXXXXXX)
+          trap 'rm -rf "$out"' EXIT
+          bun run pack:blood "$out/direct.tar.gz"
+          read -r digest _ < <(sha256sum "$out/direct.tar.gz")
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+          mv "$out/direct.tar.gz" "$RUNNER_TEMP/direct.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: linux-direct-${{ env.ARCH }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/direct.tar.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  linux-arm64:
+    needs: build
+    if: inputs.linux_release && (needs.build.outputs.runtime == 'blood' || vars.OPENCHAMBER_LINUX_ARM64_BLOOD_RUNNER != '')
+    runs-on: ${{ vars.OPENCHAMBER_LINUX_ARM64_BLOOD_RUNNER || 'ubuntu-24.04-arm' }}
+    env:
+      ARCH: arm64
+      KIT_URL: ${{ vars.OPENCHAMBER_LINUX_ARM64_KIT_URL }}
+      KIT_SHA256: ${{ vars.OPENCHAMBER_LINUX_ARM64_KIT_SHA256 }}
+      OC_VOICE_ARM64_SHA256: ${{ vars.OPENCHAMBER_LINUX_ARM64_VOICE_SHA256 }}
+      OPENCHAMBER_RUNTIME: blood
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      VERSION: ${{ inputs.app_version }}
+    outputs: *direct-outputs
+    steps: *direct-steps

@@ -1,0 +1,90 @@
+namespace ocsatellite
+
+priv fn sample(identity: str) -> Binding {
+    Binding { identity: identity.clone(), cloneUrl: "https://$identity.git", files: [".env"], sourceDirectory: "/home/me/app", sourcePrefix: "" }
+}
+
+test "a removal waits for the machine and never takes a project chosen again" {
+    let rows = bindings(std.json.Value.parse(r#"[{"identity":"host/a","cloneUrl":"https://host/a","files":[],"sourceDirectory":"/a","sourcePrefix":"web"},
+        {"identity":"host/b"},7,{"identity":"host/c","cloneUrl":"https://host/c","files":[""],"sourceDirectory":"","sourcePrefix":""}]"#)?)
+    assert(rows.len() == 1 && rows[0].sourcePrefix == "web")
+    assert(!rows_of(rows).encode().contains("removing"))
+    let gone = leaving(rows, "host/a")
+    assert(rows_of(gone).encode().contains("\"removing\":true"))
+    assert(bindings(rows_of(gone))[0].removing)
+    assert(wanted_list(rows) == r#"{"projects":[{"identity":"host/a","cloneUrl":"https://host/a","prefix":"web"}]}"#)
+    assert(wanted_list(gone) == r#"{"projects":[]}"#)
+    let removed: Vec<str> = [binding_key(gone[0])]
+    assert(confirmed(gone, removed).is_empty())
+    let again = bound(gone, rows[0]) ?? []
+    assert(again.len() == 1 && confirmed(again, removed).len() == 1)
+}
+
+test "a machine keeps at most fifty projects, not counting those leaving" {
+    let rows: Vec<Binding> = []
+    for i in 0..50 { rows.push(sample("host/p$i")) }
+    assert(bound(rows, sample("host/new")).is_none())
+    assert((bound(rows, sample("host/p7")) ?? []).len() == 50)
+    assert((bound(leaving(rows, "host/p7"), sample("host/new")) ?? []).len() == 51)
+}
+
+test "a password, token or unusable remote never reaches a machine" {
+    provide { Native } {
+        for url in ["https://user:fixture-password@github.com/acme/app.git", "https://github.com/acme/app.git?token=fixture",
+            "ssh://git:fixture@example.com:2222/acme/app.git", "/home/me/app", "file:///home/me/app"] {
+            assert(source_of(url, "origin").is_none())
+        }
+        let .Some(found) = source_of("git@github.com:Acme/App.git", "origin") else { assert(false); return }
+        assert(found.identity == "github.com/acme/app" && found.clone_url == "git@github.com:Acme/App.git")
+        assert(source_of("http://github.com/acme/app.git", "origin").is_some())
+        assert(source_of("http://github.com/acme/app.git", "upstream").is_none())
+    }
+}
+
+test "a file keeps its place in the repository or has none on the machine" {
+    assert(place_of(".env", "", "") == .Some(".env"))
+    assert(place_of(".env", "apps/web", "") == .Some("apps/web/.env"))
+    assert(place_of(".env", "apps/web", "apps/web") == .Some(".env"))
+    assert(place_of(".env", "", "apps/web").is_none())
+    assert(place_of(".env", "apps/website", "apps/web").is_none())
+    assert(relative_path("./a//b") == .Some("a/b"))
+    for bad in ["", "/etc/passwd", "../x", "a/../b", "C:/x", ".git/config", "a\\b", "a/GIT~1", "x ", "."] {
+        if relative_path(bad).is_some() { std.test.fail_msg("accepted $bad") }
+    }
+}
+
+test "a project is ready only once the machine has every selected file" {
+    let row = sample("host/a")
+    let list = std.json.Value.parse(r#"[{"identity":"host/a","state":"ready","directory":"/p/a","fetchedAt":null,"error":null}]"#)?
+    let report = kept_row(kept_of(list) ?? [], "host/a")
+    let .Some(first) = report else { assert(false); return }
+    assert(first.prefix.is_none())
+    assert(state_of(row, .None, .Pending) == "unknown")
+    assert(state_of(row, report, .Pending) == "sending_files")
+    let kept: Vec<str> = [".env"]
+    assert(state_of(row, report, .Delivered(kept)) == "ready")
+    let refused: Vec<Withheld> = [Withheld { path: ".env", reason: "old", code: "insecure_route" }]
+    let shown = view(row, report, .Refused(refused)).encode()
+    assert(shown.contains(r#""state":"files_refused""#) && shown.contains(r#""code":"insecure_route""#))
+    assert(!shown.contains("https://") && !shown.contains("/home/me"))
+    assert(!view(row, report, .Pending).encode().contains("code"))
+    assert(state_of(leaving([row], "host/a")[0], report, .Pending) == "removing")
+    assert(kept_of(std.json.Value.parse(r#"[{"identity":"host/a","state":"new"}]"#)?).is_none())
+}
+
+test "projects without an address match nothing and hide nothing" {
+    let list = std.json.Value.parse(r#"[{"identity":null,"state":"ready","directory":"/p/x"},{"identity":"host/a","state":"ready","directory":"/p/a"},{"identity":null,"state":"ready","directory":"/p/y"}]"#)?
+    let rows = kept_of(list) ?? []
+    assert(rows.len() == 1 && kept_row(rows, "host/a").is_some())
+    assert(kept_row(rows, "").is_none())
+}
+
+test "a bound repository keeps its port and the letters its host tells apart" {
+    provide { Native } {
+        for (url,expected) in [("ssh://git@Git.Example.com:2222/Team/App.git","git.example.com:2222/Team/App"),
+            ("https://git.example.com:443/Team/App","git.example.com/Team/App"),("ssh://git@git.example.com:22/Team/App","git.example.com/Team/App"),
+            ("https://GitLab.com/Team/App.git","gitlab.com/team/app"),("https://codeberg.org/Team/App","codeberg.org/team/app")] {
+            assert source_of(url, "origin") is .Some(found) && found.identity == expected
+        }
+    }
+}

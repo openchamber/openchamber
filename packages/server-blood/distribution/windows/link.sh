@@ -1,0 +1,80 @@
+#!/bin/bash
+# Link a prepared tree with the offline Windows SDK and real import libraries.
+set -euo pipefail
+umask 077
+[[ $# == 4 ]] || { echo 'link.sh STAGE KIT x64|arm64 NEW-OUTPUT-DIR' >&2; exit 2; }
+stage=$(realpath -e "$1")
+kit=$(realpath -e "$2")
+case "$3" in
+  x64) target=x86_64-pc-windows-msvc; arch=amd64; machine=COFF-x86-64 ;;
+  arm64) target=aarch64-pc-windows-msvc; arch=arm64; machine=COFF-ARM64 ;;
+  *) exit 2 ;;
+esac
+out=$(realpath -m "$4")
+[[ ! -e $out && ! -L $4 && ! -e $kit/allow-unbacked && ! -L $kit/allow-unbacked ]]
+cmp "$kit/include/winfs.h" "$stage/domains/ocdirlock/winfs.h"
+tmp=$(mktemp -d "$(dirname "$out")/.link.XXXXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/bin"
+if [[ -d $kit/mingw ]]; then
+  ln -s "$(<"$kit/rust-lld.path")" "$tmp/lld-link"
+  "$tmp/lld-link" --version
+  export OC_LINK_ROOT=$kit OC_LINK_TEMP=$tmp OC_STAGE_INCLUDE=$stage/include OC_WINDOWS_TARGET=$target
+fi
+(
+  cd "$(dirname "$0")/launcher"
+  GOOS=windows GOARCH=$arch CGO_ENABLED=0 GOPROXY=off GOWORK=off \
+    go build -mod=readonly -trimpath -buildvcs=false -o "$tmp/bin/openchamber-server.exe" .
+)
+# The MinGW UCRT headers rely on inline definitions for e.g. SecureZeroMemory.
+# Keep the fast Blood dev link while optimizing only the C compilation steps.
+{
+  echo '#!/bin/bash'
+  cat <<'CC'
+for arg in "$@"; do
+  if [[ $arg == *.c ]]; then
+    args=(-O1)
+    for flag in "$@"; do
+      [[ $flag == -O0 ]] || args+=("$flag")
+    done
+    set -- "${args[@]}"
+    break
+  fi
+done
+CC
+  if [[ -d $kit/mingw ]]; then
+    cat <<'CC'
+if [[ " $* " != *" --target=$OC_WINDOWS_TARGET "* ]]; then exec clang-18 "$@"; fi
+if [[ " $* " == *".c "* ]]; then
+  args=()
+  for flag in "$@"; do
+    case "$flag" in
+      --target=*) args+=("--target=${OC_WINDOWS_TARGET%%-*}-w64-windows-gnu") ;;
+      -fms-runtime-lib=*) ;;
+      *) args+=("$flag") ;;
+    esac
+  done
+  exec clang-18 -D_WIN32_WINNT=0x0A00 -D_UCRT -D__USE_MINGW_ANSI_STDIO=0 \
+    -DU_DISABLE_RENAMING=1 -fno-emulated-tls -Werror=implicit-function-declaration \
+    -I"$OC_LINK_TEMP" -I"$OC_STAGE_INCLUDE" -I"$OC_LINK_ROOT/include" \
+    -isystem "$OC_LINK_ROOT/mingw" "${args[@]}"
+fi
+exec clang-18 "-B$OC_LINK_TEMP" "-Wl,-libpath:$OC_LINK_ROOT/lib" "$@"
+CC
+  else
+    printf 'exec %q -I%q -I%q "$@"\n' "$kit/bin/cc" "$tmp" "$stage/include"
+  fi
+} > "$tmp/cc"
+chmod 700 "$tmp/cc"
+cd "$stage"
+export BLOOD_STD_STORE=0 BLOOD_CC="$tmp/cc"
+blood build wfhost.main --target "$target" --dev -o "$tmp/bin/oc-workflow-vm.exe"
+digest=$(sha256sum < "$tmp/bin/oc-workflow-vm.exe" | cut -d' ' -f1)
+bytes=$(printf '%s' "$digest" | xxd -r -p | od -An -tu1 -v | xargs | tr ' ' ',')
+printf 'static const unsigned char automation_digest[32] = {%s};\n' "$bytes" > "$tmp/automation_digest.h"
+blood build server.main --target "$target" --dev -o "$tmp/bin/server.exe"
+grep -aq '>UTF-8</activeCodePage>' "$tmp/bin/server.exe"
+for file in "$tmp"/bin/*.exe; do
+  llvm-readobj-18 --file-headers "$file" | grep -Fx "Format: $machine"
+done
+mv -T "$tmp/bin" "$out"

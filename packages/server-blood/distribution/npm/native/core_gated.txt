@@ -1,0 +1,2 @@
+core.gatedHooks core_gated_hooks call
+core.gatedRules core_gated_rules call

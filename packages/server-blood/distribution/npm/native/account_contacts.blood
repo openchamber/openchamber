@@ -1,0 +1,58 @@
+namespace core
+
+pub fn account_contact_pin(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let old = c.arg(0)
+    let verified = c.arg(1)
+    let details = c.arg(2)
+    let id = c.get(verified, "accountId")?
+    let email = c.get(details, "email")?
+    let head = c.get(verified, "head")?
+    let label = c.get(details, "label")?
+    let addresses = core.napi.js_list(c.env, [])?
+    if !pair_empty(c, c.arg(3))? && !core.napi.js_same(c.env, c.arg(3), id)? { return c.null() }
+    if !pair_empty(c, old)? {
+        if !core.napi.js_same(c.env, c.get(old, "root")?, c.get(verified, "root")?)? { return c.null() }
+        let prior = c.get(old, "head")?
+        let seq = transfer_number(c, prior, "seq")?
+        let latest = transfer_number(c, head, "seq")?
+        if seq == latest && !core.napi.js_same(c.env, c.get(prior, "digest")?, c.get(head, "digest")?)? { return c.null() }
+        if seq > latest { head = prior }
+        if !core.napi.js_truthy(c.env, email)? { label = c.get(old, "label")? }
+        addresses = c.get(old, "emails")?
+    }
+    let known = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [addresses])?
+    if core.napi.js_truthy(c.env, email)? { let _ = c.method(known, "add", [email])? }
+    let out = c.object()?
+    c.set(out, "accountId", id)?
+    c.set(out, "emails", c.method(core.napi.js_global(c.env, "Array")?, "from", [known])?)?
+    c.set(out, "label", label)?
+    c.set(out, "name", sync_default(c, details, "name", sync_default(c, old, "name", c.null())?)?)?
+    c.set(out, "root", c.get(verified, "root")?)?
+    c.set(out, "incarnation", c.get(verified, "incarnation")?)?
+    c.set(out, "head", head)?
+    let first = if pair_empty(c, old)? { c.call(c.arg(4), c.undefined(), [])? } else { c.get(old, "firstSeenAt")? }
+    c.set(out, "firstSeenAt", first)?
+    out
+}
+
+pub fn account_contact_action(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.arg(0)
+    let outcome = c.get(result, "outcome")?
+    let ready = core.napi.js_is(c.env, outcome, "ready")?
+    if !ready && !core.napi.js_is(c.env, outcome, "first-contact")? { return c.string("keep")? }
+    let contact = c.get(result, "contact")?
+    let pin = !account_missing(c, c.arg(1))? && core.napi.js_truthy(c.env, c.arg(2))? &&
+        (!ready || !core.napi.js_truthy(c.env, c.arg(3))?) && core.napi.js_len(c.env, c.get(contact, "devices")?)? > 0
+    let newer = ready && transfer_number(c, c.get(contact, "head")?, "seq")? >
+        transfer_number(c, c.get(c.get(result, "stored")?, "head")?, "seq")?
+    if newer { return c.string(if pin { "advance-pin" } else { "advance" })? }
+    c.string(if pin { "pin" } else { "keep" })?
+}
+
+pub fn account_page_refusal(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let status = core.napi.js_f64(c.env, c.arg(0))?
+    let operation = c.text(c.arg(1))?
+    if operation == "lookup" { return c.boolean(status == 403.0 || status == 404.0) }
+    if status != 409.0 { return c.boolean(false) }
+    c.boolean(core.napi.js_is(c.env, c.arg(2), if operation == "send" { "share_exists" } else { "answered" })?)
+}

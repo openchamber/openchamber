@@ -1,0 +1,303 @@
+namespace core
+
+priv fn gh_clean(c: Call, value: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !(core.napi.js_type(c.env, value)? is .Text) { return "" }
+    c.text(c.method(value, "trim", [])?)?
+}
+
+priv fn gh_pair_key(c: Call, owner: u64, name: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let left = gh_normal_name(c, owner)?
+    let right = gh_normal_name(c, name)?
+    if left.is_empty() || right.is_empty() { return "" }
+    "$left/$right"
+}
+
+priv fn gh_repo_pair(c: Call, repo: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_pair_key(c, gh_field(c, repo, "owner")?, gh_field(c, repo, "repo")?)?
+}
+
+priv fn gh_scoped(c: Call, state: u64, client: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let identity = c.method(c.get(state, "deps")?, "getOctokitCacheIdentity", [client])?
+    if !key.is_empty() && gh_truth(c, identity)? { return c.string("$key::${gh_string(c, identity)?}")? }
+    c.string(key)?
+}
+
+priv fn gh_get_map(c: Call, state: u64, name: str, key: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.get(state, name)?, "get", [key])?
+}
+
+priv fn gh_remember(c: Call, map: u64, key: u64, value: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(map, "delete", [key])?
+    let _ = c.method(map, "set", [key, value])?
+    if core.napi.js_f64(c.env, c.get(map, "size")?)? > 500.0 {
+        let first = c.method(c.method(map, "keys", [])?, "next", [])?
+        let _ = c.method(map, "delete", [c.get(first, "value")?])?
+    }
+}
+
+pub fn gh_discovery(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.object()?
+    c.set(state, "deps", c.arg(0))?
+    for key in ["lists", "history", "writing", "misses", "searching", "disabled", "metadata", "defaults"] { c.set(state, key, gh_map_new(c)?)? }
+    let api = c.object()?
+    for key in ["invalidateRepoPullsCache", "isHistoricalPrOfCheckout", "findBranchPrCandidates", "resolveGitHubPrStatus"] {
+        c.set(api, key, c.closure("github.$key", state)?)?
+    }
+    c.set(state, "api", api)?
+    api
+}
+
+pub fn gh_invalidate_pulls(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let repo = gh_pair_key(c, c.arg(0), c.arg(1))?
+    let identity = if gh_str(c, c.arg(2))? { c.arg(2) } else { c.method(c.get(c.receiver(), "deps")?, "getOctokitCacheIdentity", [c.arg(2)])? }
+    for name in ["lists", "history", "writing", "misses", "searching"] {
+        let map = c.get(c.receiver(), name)?
+        let search = name == "misses" || name == "searching"
+        let pending = name == "writing" || name == "searching"
+        if repo.is_empty() && (search || name == "lists") { continue }
+        for entry in gh_values(c, gh_array_from(c, map)?)? {
+            let key = c.get(entry, if pending { "1" } else { "0" })?
+            let parts = c.method(key, "split", [c.string("::")?])?
+            if gh_truth(c, identity)? && !gh_truth(c, c.method(parts, "includes", [identity])?)? { continue }
+            for part in gh_values(c, parts)? {
+                let same = if search { gh_truth(c, c.method(c.method(part, "split", [c.string(",")?])?, "includes", [c.string(repo)?])?)? } else { core.napi.js_is(c.env, part, repo)? }
+                if same { let _ = c.method(map, "delete", [c.get(entry, "0")?])?; break }
+            }
+        }
+    }
+    c.undefined()
+}
+
+pub fn gh_checkout_history(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let sha = gh_clean(c, gh_path(c, c.arg(1), ["head", "sha"])?)?
+    if sha.is_empty() { return c.boolean(false) }
+    let deps = c.get(c.receiver(), "deps")?
+    let ancestor = gh_field(c, c.arg(2), "isAncestor")?
+    let patch = gh_field(c, c.arg(2), "isPatchEquivalent")?
+    if !gh_defined(c, ancestor)? { ancestor = c.get(deps, "isAncestorOfHead")? }
+    if !gh_defined(c, patch)? { patch = c.get(deps, "isPatchEquivalentOfHead")? }
+    let hash = c.string(sha)?
+    let frame = core.napi.js_list(c.env, [patch, c.arg(0), hash])?
+    c.set(frame, "fallback", c.boolean(false))?
+    gh_await(c, try c.call(ancestor, c.undefined(), [c.arg(0), hash]), frame, "github.afterAncestor", "github.fallback")?
+}
+
+pub fn gh_after_ancestor(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gh_truth(c, c.arg(0))? { return c.boolean(true) }
+    let patch = gh_saved(c, 0)?
+    let args = [gh_saved(c, 1)?, gh_saved(c, 2)?]
+    gh_await(c, try c.call(patch, c.undefined(), args), c.receiver(), "", "github.fallback")?
+}
+
+priv fn gh_rank_source(c: Call, frame: u64, pull: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let head = gh_field(c, pull, "head")?
+    let owner = gh_path(c, head, ["repo", "owner", "login"])?
+    let repo = gh_path(c, head, ["repo", "name"])?
+    let pair = gh_pair_key(c, owner, repo)?
+    let label = gh_clean(c, gh_field(c, head, "label")?)?
+    let parts = label.split(":")
+    let prefix = if parts.len() > 1 { c.string(parts[0])? } else { c.undefined() }
+    if pair.is_empty() { pair = gh_pair_key(c, prefix, gh_path(c, frame, ["repo", "repo"])?)? }
+    if gh_clean(c, owner)?.is_empty() { owner = gh_path(c, head, ["user", "login"])? }
+    if gh_clean(c, owner)?.is_empty() { owner = prefix }
+    let login = gh_normal_name(c, owner)?
+    let sources = gh_values(c, c.get(frame, "sourceCandidates")?)?
+    let a = sources.len()
+    let b = sources.len()
+    for i in 0..sources.len() {
+        let source = c.get(sources[i], "repo")?
+        if !pair.is_empty() && a == sources.len() && gh_repo_pair(c, source)? == pair { a = i }
+        if !login.is_empty() && b == sources.len() && gh_normal_name(c, gh_field(c, source, "owner")?)? == login { b = i }
+    }
+    a * (sources.len() + 1) + b
+}
+
+priv fn gh_pick(c: Call, frame: u64, rows: u64, direct: bool, history: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let branch = c.text(c.get(frame, "branch")?)?
+    let n = core.napi.js_len(c.env, c.get(frame, "sourceCandidates")?)?.to_u64()
+    let best = n * (n + 1) + n
+    let choice = c.null()
+    let number = 0.0
+    for pull in gh_values(c, rows)? {
+        if gh_clean(c, gh_path(c, pull, ["head", "ref"])?)? != branch { continue }
+        if direct {
+            let closed = core.napi.js_is(c.env, gh_field(c, pull, "state")?, "closed")? || gh_truth(c, gh_field(c, pull, "merged_at")?)?
+            if history != closed { continue }
+        }
+        let rank = gh_rank_source(c, frame, pull)?
+        if rank >= best { continue }
+        if history {
+            let value = c.get(pull, "number")?
+            let id = if gh_missing(c, value)? { 0.0 } else { core.napi.js_f64(c.env, value)? }
+            if !gh_missing(c, choice)? && id <= number { continue }
+            number = id
+        } else { best = rank }
+        choice = pull
+    }
+    choice
+}
+
+priv fn gh_candidates(c: Call, open: u64, historical: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "open", open)?
+    c.set(out, "historical", historical)?
+    out
+}
+
+priv fn gh_history_fresh(c: Call, entry: u64, ttl: f64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    !gh_missing(c, entry)? && gh_now(c)? - core.napi.js_f64(c.env, c.get(entry, "fetchedAt")?)? < ttl
+}
+
+priv fn gh_list_query(c: Call, frame: u64, owner: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let options = c.object()?
+    gh_copy(c, options, c.get(frame, "repo")?, ["owner", "repo"])?
+    let direct = gh_truth(c, owner)?
+    let history = direct && gh_truth(c, c.get(frame, "includeHistory")?)?
+    c.set(options, "state", c.string(if history { "all" } else { "open" })?)?
+    if direct { c.set(options, "head", c.string("${c.text(owner)?}:${c.text(c.get(frame, "branch")?)?}")?)? }
+    c.set(options, "per_page", c.number(100.0)?)?
+    let service = gh_path(c, frame, ["octokit", "rest", "pulls"])?
+    gh_await(c, try c.method(service, "list", [options]), frame, "github.listData", "github.listError")?
+}
+
+pub fn gh_list_data(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = gh_field(c, c.arg(0), "data")?
+    if gh_array(c, data)? { data } else { core.napi.js_list(c.env, [])? }
+}
+
+priv fn gh_has_status(c: Call, error: u64, status: f64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_same(c.env, gh_field(c, error, "status")?, c.number(status)?)?
+}
+
+pub fn gh_list_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = gh_path(c, c.receiver(), ["state", "deps"])?
+    let _ = c.method(deps, "noteIfGitHubRateLimit", [c.arg(0)])?
+    if gh_has_status(c, c.arg(0), 403.0)? || gh_has_status(c, c.arg(0), 404.0)? { return core.napi.js_list(c.env, [])? }
+    core.napi.js_throw(c.env, c.arg(0))?
+    c.undefined()
+}
+
+pub fn gh_find_candidates(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let frame = gh_identity(c, c.arg(0))?
+    let repo = gh_path(c, frame, ["target", "repo"])?
+    let client = c.get(frame, "octokit")?
+    let base = gh_network_key(c, repo)?
+    let key = gh_scoped(c, state, client, if base.is_empty() { "" } else { "$base::open" })?
+    c.set(frame, "state", state)?
+    c.set(frame, "repo", repo)?
+    c.set(frame, "key", key)?
+    let owners: Vec<u64> = []
+    let names = Set.new<str>()
+    let list: Vec<str> = []
+    for candidate in gh_values(c, c.get(frame, "sourceCandidates")?)? {
+        let owner = gh_path(c, candidate, ["repo", "owner"])?
+        let name = gh_normal_name(c, owner)?
+        if !name.is_empty() && names.insert(name.clone()) {
+            owners.push(c.string(gh_clean(c, owner)?)?)
+            list.push(move name)
+        }
+    }
+    c.set(frame, "owners", core.napi.js_list(c.env, owners)?)?
+    let branch = c.text(c.get(frame, "branch")?)?
+    let scope = if base.is_empty() { "" } else { "$base::$branch::${std.text.join(list, ",")}" }
+    c.set(frame, "historicalKey", gh_scoped(c, state, client, scope)?)?
+    let map = c.get(state, "lists")?
+    let cached = c.method(map, "get", [key])?
+    let promise = gh_field(c, cached, "promise")?
+    if gh_missing(c, promise)? {
+        if !gh_truth(c, c.get(frame, "force")?)? && gh_history_fresh(c, cached, 45000.0)? {
+            promise = gh_resolved(c, c.get(cached, "rows")?)?
+        } else {
+            let read = c.closure("github.listOpen", frame)?
+            let pending = c.call(read, c.undefined(), [])?
+            let entry = c.object()?
+            c.set(frame, "entry", entry)?
+            promise = c.method(pending, "then", [c.closure("github.cacheList", frame)?, c.closure("github.dropList", frame)?])?
+            c.set(entry, "promise", promise)?
+            if !base.is_empty() { let _ = c.method(map, "set", [key, entry])? }
+        }
+    }
+    c.method(promise, "then", [c.closure("github.pickOpen", frame)?, c.closure("github.openFailed", frame)?])?
+}
+
+pub fn gh_list_open(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_list_query(c, c.receiver(), c.null())? }
+
+priv fn gh_replace_pending(c: Call, ok: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let lists = gh_path(c, frame, ["state", "lists"])?
+    let key = c.get(frame, "key")?
+    let entry = c.get(frame, "entry")?
+    if core.napi.js_same(c.env, entry, c.method(lists, "get", [key])?)? {
+        if ok {
+            c.set(entry, "promise", c.undefined())?
+            c.set(entry, "fetchedAt", c.number(gh_now(c)?)?)?
+            c.set(entry, "rows", c.arg(0))?
+        } else { let _ = c.method(lists, "delete", [key])? }
+    }
+    if !ok { core.napi.js_throw(c.env, c.arg(0))? }
+    c.arg(0)
+}
+
+pub fn gh_cache_list(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_replace_pending(c, true)? }
+pub fn gh_drop_list(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_replace_pending(c, false)? }
+pub fn gh_open_failed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_open_miss(c, false)? }
+
+pub fn gh_pick_open(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let found = gh_pick(c, c.receiver(), c.arg(0), false, false)?
+    if gh_truth(c, found)? { return gh_candidates(c, found, c.null())? }
+    gh_open_miss(c, core.napi.js_len(c.env, c.arg(0))? < 100)?
+}
+
+priv fn gh_open_miss(c: Call, complete: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let state = c.get(frame, "state")?
+    let coverage = c.get(frame, "coverage")?
+    if !complete && gh_truth(c, coverage)? { c.set(coverage, "authoritative", c.boolean(false))? }
+    let history = gh_truth(c, c.get(frame, "includeHistory")?)?
+    if complete && !history { return gh_candidates(c, c.null(), c.null())? }
+    let key = c.get(frame, "historicalKey")?
+    if gh_truth(c, key)? && history {
+        if complete && !gh_truth(c, c.get(frame, "force")?)? {
+            let cached = gh_get_map(c, state, "history", key)?
+            let pr = gh_field(c, cached, "pr")?
+            if gh_history_fresh(c, cached, if gh_truth(c, pr)? { 21600000.0 } else { 600000.0 })? { return gh_candidates(c, c.null(), pr)? }
+        }
+        let _ = c.method(c.get(state, "writing")?, "set", [frame, key])?
+    }
+    c.set(frame, "historical", c.null())?
+    let run = c.closure("github.directList", frame)?
+    let promise = c.call(run, c.undefined(), [])?
+    c.method(promise, "finally", [c.closure("github.finishHistory", frame)?])?
+}
+
+pub fn gh_finish_history(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(gh_path(c, c.receiver(), ["state", "writing"])?, "delete", [c.receiver()])?
+}
+
+pub fn gh_direct_list(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let history = c.get(frame, "historical")?
+    let owner = c.method(c.get(frame, "owners")?, "shift", [])?
+    if gh_truth(c, owner)? {
+        let list = gh_resolved(c, gh_list_query(c, frame, owner)?)?
+        return c.method(list, "then", [c.closure("github.pickDirect", frame)?])?
+    }
+    let state = c.get(frame, "state")?
+    let key = gh_get_map(c, state, "writing", frame)?
+    if gh_truth(c, key)? {
+        let entry = c.object()?
+        c.set(entry, "pr", history)?
+        c.set(entry, "fetchedAt", c.number(gh_now(c)?)?)?
+        gh_remember(c, c.get(state, "history")?, key, entry)?
+    }
+    gh_candidates(c, c.null(), history)?
+}
+
+pub fn gh_pick_direct(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let found = gh_pick(c, frame, c.arg(0), true, false)?
+    if gh_truth(c, found)? { return gh_candidates(c, found, c.null())? }
+    if gh_truth(c, c.get(frame, "includeHistory")?)? && !gh_truth(c, c.get(frame, "historical")?)? { c.set(frame, "historical", gh_pick(c, frame, c.arg(0), true, true)?)? }
+    gh_direct_list(c)?
+}

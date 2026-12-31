@@ -1,0 +1,92 @@
+namespace core
+
+pub fn account_apns_groups(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let groups = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    let sealed = core.napi.js_list(c.env, [])?
+    for i in 0..core.napi.js_len(c.env, rows)?.to_u64() {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        if !core.napi.js_is_true(c.env, c.arg(1))? && core.napi.js_truthy(c.env, c.get(row, "pushKey")?)? {
+            let _ = c.method(sealed, "push", [row])?
+            continue
+        }
+        let env = c.get(row, "environment")?
+        let list = c.method(groups, "get", [env])?
+        if pair_empty(c, list)? {
+            list = core.napi.js_list(c.env, [])?
+            let _ = c.method(groups, "set", [env, list])?
+        }
+        let _ = c.method(list, "push", [c.get(row, "deviceToken")?])?
+    }
+    let out = c.object()?
+    c.set(out, "groups", groups)?
+    c.set(out, "sealed", sealed)?
+    out
+}
+
+pub fn account_apns_clear(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let tags = c.arg(0)
+    let valid = core.napi.js_list(c.env, [])?
+    let batches = core.napi.js_list(c.env, [])?
+    let batch = core.napi.js_list(c.env, [])?
+    for i in 0..core.napi.js_len(c.env, tags)?.to_u64() {
+        let tag = core.napi.js_at(c.env, tags, i.to_u32())?
+        if !core.napi.js_truthy(c.env, tag)? || !(core.napi.js_type(c.env, tag)? is .Text) || transfer_number(c, tag, "length")? > 100.0 { continue }
+        if core.napi.js_len(c.env, batch)? == 20 { batch = core.napi.js_list(c.env, [])? }
+        if core.napi.js_len(c.env, batch)? == 0 { let _ = c.method(batches, "push", [batch])? }
+        let _ = c.method(valid, "push", [tag])?
+        let _ = c.method(batch, "push", [tag])?
+    }
+    core.napi.js_list(c.env, [valid, batches])?
+}
+
+pub fn account_apns_payload(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let payload = c.arg(0)
+    let badge = c.get(payload, "badge")?
+    if core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [badge])?)? && core.napi.js_f64(c.env, badge)? >= 0.0 {
+        badge = c.method(core.napi.js_global(c.env, "Math")?, "trunc", [badge])?
+    } else { badge = c.undefined() }
+    let tags = c.arg(1)
+    let out = c.object()?
+    let tag = c.get(payload, "tag")?
+    if core.napi.js_is_true(c.env, c.arg(2))? {
+        let tokens = c.method(c.arg(3), "slice", [c.number(0.0)?, c.number(100.0)?])?
+        c.set(out, "tokens", tokens)?
+        if pair_empty(c, tags)? {
+            let title = c.get(payload, "title")?
+            c.set(out, "title", if core.napi.js_truthy(c.env, title)? { title } else { c.string("OpenChamber")? })?
+            c.set(out, "body", sync_default(c, payload, "body", c.string("")?)?)?
+        } else { c.set(out, "tags", tags)? }
+        c.set(out, "badge", badge)?
+        if !pair_empty(c, tag)? && pair_empty(c, tags)? { c.set(out, "collapseId", c.method(tag, "slice", [c.number(0.0)?, c.number(64.0)?])?)? }
+        c.set(out, "env", c.arg(4))?
+        if pair_empty(c, tags)? { c.set(out, "data", c.get(payload, "data")?)? }
+        return out
+    }
+    let aps = c.object()?
+    c.set(out, "aps", aps)?
+    if !pair_empty(c, tags)? {
+        c.set(aps, "content-available", c.number(1.0)?)?
+        c.set(out, "clear", c.method(tags, "join", [c.string(",")?])?)?
+        c.set(out, "badge", badge)?
+        return out
+    }
+    let alert = c.object()?
+    c.set(alert, "title", c.get(payload, "title")?)?
+    c.set(alert, "body", c.get(payload, "body")?)?
+    c.set(aps, "alert", alert)?
+    c.set(aps, "badge", badge)?
+    c.set(aps, "sound", c.string("default")?)?
+    c.set(aps, "thread-id", tag)?
+    c.set(aps, "mutable-content", c.number(1.0)?)?
+    out
+}
+
+pub fn account_apns_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let status = core.napi.js_f64(c.env, c.arg(0))?
+    if status == 200.0 { return c.string("sent")? }
+    let reason = c.arg(1)
+    if status == 410.0 || core.napi.js_is(c.env, reason, "BadDeviceToken")? || core.napi.js_is(c.env, reason, "Unregistered")? ||
+        core.napi.js_is(c.env, reason, "DeviceTokenNotForTopic")? { return c.string("drop")? }
+    c.string("warn")?
+}

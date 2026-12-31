@@ -1,0 +1,165 @@
+namespace ocorchestrator
+
+// Missing optional fields are allowed. Explicit null is a different value.
+priv fn strict(obj: std.json.Value, names: str) fails { Error } {
+    let .Object { keys, .. } = obj else { fail .Invalid }
+    let allowed = names.split(" ")
+    for i in 0..keys.len() {
+        if !allowed.contains(keys.get(i)) { fail .Invalid }
+    }
+}
+
+priv fn string_field(obj: std.json.Value, name: str) -> str fails { Error } {
+    let .Some(value) = obj.get_view(name) else { fail .Invalid }
+    let .Str(text) = value else { fail .Invalid }
+    text.clone()
+}
+
+priv fn integer(value: std.json.Value, minimum: i64, maximum: i64) fails { Error } {
+    let n = value.as_f64() ?? fail .Invalid
+    if !(n >= minimum.to_f64() && n <= maximum.to_f64()) || n.to_i64().to_f64() != n { fail .Invalid }
+}
+
+priv fn number(value: std.json.Value) fails { Error } {
+    let n = value.as_f64() ?? fail .Invalid
+    if !(n >= -1.7976931348623157e308 && n <= 1.7976931348623157e308) { fail .Invalid }
+}
+
+priv fn check_key(value: std.json.Value) fails { Error } {
+    let .Str(s) = value else { fail .Invalid }
+    if !publication_key(s) { fail .Invalid }
+}
+
+priv fn text_limit(value: std.json.Value, limit: u64) fails { Error } {
+    let .Str(s) = value else { fail .Invalid }
+    if !within(required_text(s)?, limit) { fail .Invalid }
+}
+
+priv fn key_list(value: std.json.Value, minimum: u64, maximum: u64) fails { Error } {
+    let .List { items } = value else { fail .Invalid }
+    if items.len() < minimum || items.len() > maximum { fail .Invalid }
+    for i in 0..items.len() { check_key(items.get(i))? }
+}
+
+priv fn target(obj: std.json.Value) fails { Error } {
+    if obj.get_view("target") is .Some(t) {
+        match string_field(t, "kind")? {
+            "auto" | "local" => (),
+            "node" => { let _ = required_text(string_field(t, "node")?)? },
+            _ => { fail .Invalid },
+        }
+    }
+}
+
+priv fn binding(obj: std.json.Value) fails { Error } {
+    for key in ["name","sessionId","idleId"] { let _ = string_field(obj, key)? }
+    if !model(string_field(obj, "model")?) { fail .Invalid }
+    target(obj)?
+    if obj.get_view("placed") is .Some(p) {
+        for key in ["nodeId","directory","name"] { let _ = string_field(p, key)? }
+    }
+    if obj.get_view("baseline") is .Some(b) {
+        number(b.get("tokens") ?? fail .Invalid)?
+        number(b.get("cost") ?? fail .Invalid)?
+        if (b.get("missing") ?? .Null).as_bool().is_none() { fail .Invalid }
+    }
+}
+
+priv fn message(obj: std.json.Value) fails { Error } {
+    strict(obj, "id at from recipients pending to text senderTask senderAttempt addressed wakeDepth")?
+    integer(obj.get("id") ?? fail .Invalid, 1, 9007199254740991)?
+    number(obj.get("at") ?? fail .Invalid)?
+    check_key(obj.get("from") ?? fail .Invalid)?
+    text_limit(obj.get("text") ?? fail .Invalid, 4000)?
+    for key in ["recipients","pending"] { key_list(obj.get(key) ?? fail .Invalid, 0, std.u64.MAX)? }
+    let to = obj.get("to") ?? fail .Invalid
+    let .Object { keys, values } = to else { fail .Invalid }
+    if keys.len() != 1 { fail .Invalid }
+    match keys.get(0) {
+        "task" | "group" | "agent" | "role" => check_key(values.get(0))?,
+        "tasks" => key_list(values.get(0), 1, 200)?,
+        _ => { fail .Invalid },
+    }
+    if obj.get_view("senderTask") is .Some(task) { check_key(task)? }
+    if obj.get_view("senderAttempt") is .Some(n) { number(n)? }
+    if obj.get_view("wakeDepth") is .Some(n) { integer(n, 0, 9007199254740991)? }
+    if obj.get_view("addressed") is .Some(entries) {
+        let .List { items } = entries else { fail .Invalid }
+        for i in 0..items.len() {
+            let entry = items.get(i)
+            check_key(entry.get("key") ?? fail .Invalid)?
+            integer(entry.get("attempt") ?? fail .Invalid, 0, 9007199254740991)?
+        }
+    }
+}
+
+priv fn collection(name: str, value: std.json.Value) fails { Error } {
+    let .List { items } = value else { fail .Invalid }
+    if name == "approvedModels" && items.len() == 0 { fail .Invalid }
+    if (name == "approvedModels" || name == "roles") && items.len() > 32 { fail .Invalid }
+    if name == "tasks" && items.len() > 200 { fail .Invalid }
+    for i in 0..items.len() {
+        let item = items.get(i)
+        match name {
+            "approvedModels" => {
+                let .Str(s) = item else { fail .Invalid }
+                if !model(s) { fail .Invalid }
+            },
+            "roles" => {
+                strict(item, "name model worker target instructions limit")?
+                check_key(item.get("name") ?? fail .Invalid)?
+                if !model(string_field(item, "model")?) { fail .Invalid }
+                if item.get_view("worker") is .Some(w) { check_key(w)? }
+                if item.get_view("instructions") is .Some(t) { text_limit(t, 8000)? }
+                if item.get_view("limit") is .Some(n) { integer(n, 1, 8)? }
+                target(item)?
+            },
+            "tasks" => {
+                check_key(item.get("key") ?? fail .Invalid)?
+                text_limit(item.get("brief") ?? fail .Invalid, 8000)?
+                let states: Vec<str> = ["queued","running","blocked","done","cancelled"]
+                if !states.contains(string_field(item, "state")?) { fail .Invalid }
+            },
+            "bindings" => binding(item)?,
+            "messages" => message(item)?,
+            "knowledge" => {
+                check_key(item.get("source") ?? fail .Invalid)?
+                text_limit(item.get("text") ?? fail .Invalid, 8000)?
+                if item.get_view("sessionId") is .Some(s) && !(s is .Str(_)) { fail .Invalid }
+                if item.get_view("attempt") is .Some(n) { integer(n, 1, 9007199254740991)? }
+            },
+            "outbox" => {
+                let _ = string_field(item, "id")?
+                let _ = string_field(item, "text")?
+                let kinds: Vec<str> = ["question","result","stall"]
+                if !kinds.contains(string_field(item, "kind")?) { fail .Invalid }
+                if item.get_view("key") is .Some(k) { check_key(k)? }
+            },
+            _ => { fail .Invalid },
+        }
+    }
+}
+
+priv fn validate_envelope(id: str, obj: std.json.Value) fails { Error } {
+    strict(obj, "approvedModels roles limit title version poolId owner directory pid goal state closedAt explicitVerification bindings revision tasks knowledge knowledgeNewest messages outbox")?
+    integer(obj.get("version") ?? fail .Invalid, 1, 1)?
+    integer(obj.get("limit") ?? fail .Invalid, 1, 8)?
+    integer(obj.get("revision") ?? fail .Invalid, -9007199254740991, 9007199254740991)?
+    if !publication_key(id) || string_field(obj, "poolId")? != id { fail .Invalid }
+    if string_field(obj, "owner")?.is_empty() || string_field(obj, "directory")?.is_empty() { fail .Invalid }
+    text_limit(obj.get("goal") ?? fail .Invalid, 8000)?
+    let states: Vec<str> = ["running","paused","stopping","stopped","done"]
+    if !states.contains(string_field(obj, "state")?) { fail .Invalid }
+    if obj.get_view("pid") is .Some(n) { integer(n, -9007199254740991, 9007199254740991)? }
+    if obj.get_view("knowledgeNewest") is .Some(n) { integer(n, 0, 9007199254740991)? }
+    if obj.get_view("title") is .Some(s) { text_limit(s, 160)? }
+    if obj.get_view("closedAt") is .Some(n) { number(n)? }
+    if obj.get_view("explicitVerification") is .Some(v) && v.as_bool() != .Some(true) { fail .Invalid }
+    for key in ["approvedModels","roles","tasks","knowledge","outbox"] {
+        let .Some(value) = obj.get_view(key) else { fail .Invalid }
+        collection(key, value)?
+    }
+    for key in ["messages","bindings"] {
+        if obj.get_view(key) is .Some(value) { collection(key, value)? }
+    }
+}

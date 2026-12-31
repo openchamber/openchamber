@@ -1,0 +1,272 @@
+namespace server
+
+// page follows upstream progress, while the anchor records only a visible
+// result. A run of discarded pages must advance even without an anchor.
+@derive(std.Json)
+priv struct FrCursor {
+    pub scope: str
+    pub page: u64
+    pub lastPage: u64
+    pub number: u64
+    pub order: i64
+}
+
+priv fn fr_cursor(encoded: str, scope: str) -> Option<FrCursor> {
+    let bytes = std.enc.base64_decode_vec(encoded,.UrlNoPad) ?? return .None
+    let cursor = std.json.decode<FrCursor>(std.text.from_utf8(bytes) ?? return .None) ?? return .None
+    if cursor.scope != scope || cursor.page == 0 || cursor.page > 2147483647 || cursor.lastPage > cursor.page ||
+        cursor.number > 9007199254740991 || (cursor.number == 0) != (cursor.lastPage == 0) ||
+        (cursor.number == 0 && cursor.order != 0) || std.enc.base64_str(std.bytes.of_str(std.json.encode(cursor)),.UrlNoPad) != encoded {
+        return .None
+    }
+    .Some(cursor)
+}
+
+priv fn fr_order(row: std.json.Value, direct: bool) -> i64 {
+    hub_time(field_text(row,if direct { "updated_at" } else { "created_at" }))
+}
+
+priv fn fr_resume(rows: std.json.Value, direct: bool, cursor: FrCursor) -> u64 {
+    if cursor.number == 0 { return 0 }
+    let next = rows.len()
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? continue
+        let n = gl_id(row,"number")
+        let time = fr_order(row,direct)
+        if n == cursor.number && time == cursor.order { return i + 1 }
+        if next == rows.len() && (time < cursor.order || (time == cursor.order && n < cursor.number)) { next = i }
+    }
+    next
+}
+
+priv fn fr_bound(context: std.json.Value, b: ScmBinding) -> bool {
+    context.len() == 7 && field_text(context,"provider") == b.provider && field_text(context,"instance") == b.instance &&
+        field_text(context,"accountId") == b.accountId && field_text(context,"directory") == b.directory &&
+        field_text(context,"repositoryId") == b.repositoryId && field_text(context,"primaryRemote") == b.primaryRemote &&
+        gl_id(context,"bindingRevision") == b.bindingRevision
+}
+
+// The local profile witnesses only one checkout. Preserve the other folders'
+// positions in the result without using any of their coordinates for I/O.
+priv fn fr_across_query(req: http.Request, b: ScmBinding) -> Option<Map<str,str>> {
+    let doc = std.json.Value.parse_bytes(req.body_bytes()) ?? return .None
+    let contexts = doc.get("contexts") ?? return .None
+    if !req.query().is_empty() || !answer_unique(doc) || !contexts.is_array() || contexts.len() > 100 { return .None }
+    let q = Map.new<str,str>()
+    let seen = Set.new<str>()
+    let bindings: Vec<str> = []
+    for i in 0..contexts.len() {
+        let context = contexts.at(i) ?? return .None
+        let folder = field_text(context,"directory")
+        if context.len() != 7 || folder.trim().is_empty() || field_text(context,"provider") != b.provider { return .None }
+        if !seen.insert(folder.clone()) { continue }
+        if fr_bound(context,b) { q.insert("included","1") }
+        for key in ["directory","repositoryId","instance","accountId","primaryRemote"] {
+            let value = field_text(context,key)
+            if value.is_empty() { return .None }
+            bindings.push(value.clone())
+        }
+        let revision = (context.get("bindingRevision") ?? .Null).as_u64()?
+        bindings.push("$revision")
+    }
+    let kind = field_text(doc,"kind")
+    if kind != "issue" && kind != "pull" { return .None }
+    q.insert("contexts",std.json.encode(contexts))
+    q.insert("kind",kind.clone())
+    let fields: u64 = 2
+    for key in ["query","state","people"] {
+        if doc.get_view(key) is .Some(v) {
+            q.insert(key.clone(),v.as_str()?.trim())
+            fields += 1
+        }
+    }
+    if doc.get_view("labels") is .Some(labels) {
+        if !labels.is_array() || labels.len() != 0 { return .None }
+        fields += 1
+    }
+    let selectors: Vec<str> = [std.json.encode(b),std.json.encode(bindings),kind,
+        q.lookup("query") ?? "",q.lookup("state") ?? "open",q.lookup("people") ?? "any"]
+    let scope = fetch_digest(std.json.encode(selectors))
+    q.insert("scope",scope.clone())
+    if doc.get_view("cursor") is .Some(cursor) {
+        fields += 1
+        if !cursor.is_null() {
+            if fr_cursor(cursor.as_str()?,scope) is .Some(position) {
+                q.insert("resume",std.json.encode(position))
+            } else { q.insert("invalidCursor","1") }
+        }
+    }
+    if doc.len() != fields { return .None }
+    .Some(move q)
+}
+
+priv fn fr_repo(b: ScmBinding, source: bool) -> std.json.Value {
+    let obj = std.json.object()
+    obj.push("owner",.Str(b.owner.clone()))
+    obj.push("repo",.Str(b.repo.clone()))
+    if source { obj.push("source",.Str("origin")) }
+    else { obj.push("url",.Str("${b.instance}/${b.owner}/${b.repo}")) }
+    obj.finish()
+}
+
+priv fn fr_across_result(b: ScmBinding, q: Map<str,str>, rows: std.json.Value, more: bool, status: str) -> Option<ScmReply> {
+    let contexts = std.json.Value.parse(q.lookup("contexts")?) ?? return .None
+    let results: buf<std.json.Value> = std.buf.new()
+    for i in 0..contexts.len() {
+        let folder = field_text(contexts.at(i) ?? return .None,"directory")
+        let obj = std.json.object()
+        let state = if folder == b.directory { status.clone() } else { "invalid-context" }
+        if state == "included" { obj.push("repo",fr_repo(b,false)) }
+        obj.push("status",.Str(state))
+        obj.push("directory",.Str(folder))
+        results.push(obj.finish())
+    }
+    let result = std.json.object()
+    result.push("repositories",.List { items: results })
+    result.push("total",std.json.Value.from_u64(rows.len()))
+    result.push("items",if rows.is_null() { .List { items: std.buf.new() } } else { rows })
+    result.push("hasMore",.Bool(more))
+    if more {
+        result.push("cursor",.Str(std.enc.base64_str(std.bytes.of_str(q.lookup("resume")?),.UrlNoPad)))
+    } else { result.push("cursor",.Null) }
+    .Some(gl_ok(result.finish()))
+}
+
+priv fn fr_reference(g: ScmGrant, item: std.json.Value, row: std.json.Value, pull: bool) -> Option<std.json.Value> {
+    let b = g.binding
+    let obj = std.json.object()
+    obj.push("kind",.Str(if pull { "pull" } else { "issue" }))
+    obj.push("directory",.Str(b.directory.clone()))
+    obj.push("sourceRepo",fr_repo(b,true))
+    for key in ["number","title","url","labels","createdAt","updatedAt"] { obj.push(key.clone(),item.get(key) ?? .Null) }
+    let state = field_text(item,"state")
+    obj.push("state",.Str(if !pull && state == "closed" { "completed" } else { state }))
+    let author = row.get("user") ?? .Null
+    if field_text(author,"login").is_empty() { obj.push("author",.Null) }
+    else { obj.push("author",gh_author(author)?) }
+    obj.push("commentCount",std.json.Value.from_u64(gl_id(row,"comments")))
+    let body = field_text(item,"body")
+    let units: u64 = 0
+    let end: u64 = 0
+    for c in body.chars() {
+        units += if c > 65535 { 2 } else { 1 }
+        if units > 20000 { break }
+        end += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    obj.push("body",.Str(body[0..end].clone()))
+    obj.push("bodyTruncated",.Bool(end < body.len()))
+    if pull {
+        for key in ["draft","head","base","headSha"] { obj.push(key.clone(),item.get(key) ?? return .None) }
+        obj.push("headRepo",if fr_repo_id(row.get("head") ?? return .None) == g.projectId { fr_repo(b,false) } else { .Null })
+    }
+    .Some(obj.finish())
+}
+
+priv fn fr_kept(g: ScmGrant, row: std.json.Value, people: str, labels: Vec<str>) -> bool {
+    let names = row.get("labels") ?? .Null
+    for label in labels {
+        let found = false
+        for i in 0..names.len() {
+            if field_text(names.at(i) ?? .Null,"name") == label { found = true }
+        }
+        if !found { return false }
+    }
+    if people == "any" { return true }
+    if people == "created" { return fr_mine(g,row.get("user") ?? .Null) }
+    let users = row.get(if people == "assigned" { "assignees" } else { "requested_reviewers" }) ?? .Null
+    for i in 0..users.len() {
+        if fr_mine(g,users.at(i) ?? .Null) { return true }
+    }
+    false
+}
+
+priv fn fr_list(g: ScmGrant, q: Map<str,str>, project: std.json.Value, pull: bool, across: bool, dir: std.os.DirFd,
+    config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<ScmReply>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let invalid = scm_error(400,"INVALID_SOURCE_CONTROL_READ_CONTEXT")
+    let page = gl_number(q.lookup("page") ?? "1") ?? return .Some(invalid)
+    let state = q.lookup("state") ?? "open"
+    let people = q.lookup("people") ?? "any"
+    if page > 2147483647 || (state != "open" && state != "closed" && state != "all" && state != "merged") ||
+        (people != "created" && people != "assigned" && people != "any" && !(pull && people == "reviewRequested")) {
+        return .Some(invalid)
+    }
+    let query = (q.lookup("query") ?? "").trim()
+    let labels = std.json.decode<Vec<str>>(q.lookup("labels") ?? "[]") ?? return .None
+    let direct = pull && state != "merged" && people == "any" && query.is_empty() && labels.is_empty()
+    let suffix = if direct { "/pulls?sort=recentupdate" } else if pull { "/issues?type=pulls" } else { "/issues?type=issues" }
+    let upstream = if state == "merged" { "closed" } else { state.clone() }
+    suffix.push("&state=$upstream")
+    if !query.is_empty() {
+        suffix.push("&q=")
+        std.enc.push_percent(mut suffix,query,.Component)
+    }
+    let sendable: Vec<str> = []
+    for label in labels { if !label.contains(",") { sendable.push(label.clone()) } }
+    if !sendable.is_empty() {
+        suffix.push("&labels=")
+        std.enc.push_percent(mut suffix,std.text.join(sendable,","),.Component)
+    }
+    let items: buf<std.json.Value> = std.buf.new()
+    let more = false
+    let cursor = FrCursor { scope: q.lookup("scope") ?? "", page, lastPage: 0, number: 0, order: 0 }
+    if q.lookup("resume") is .Some(saved) {
+        cursor = std.json.decode<FrCursor>(saved) ?? return .None
+        // Re-read the boundary page so a removal before the cursor cannot
+        // move an unseen row just outside the next request.
+        page = if cursor.number == 0 { cursor.page } else { std.num.max(cursor.lastPage,cursor.page - 1) }
+    }
+    let limit: u64 = if across { 50 } else { 20 }
+    let resuming = cursor.number != 0
+    for offset in 0..4 {
+        let current = page + offset
+        let result = fr_page(g,suffix,current,limit,dir,config,meta,pages)?
+        if result.status == 401 && across { return fr_across_result(g.binding,q,.Null,false,"disconnected") }
+        let rows = result.doc
+        if !rows.is_array() || rows.len() > limit { return .None }
+        more = result.more && rows.len() > 0
+        let start = if resuming { fr_resume(rows,direct,cursor) } else { 0 }
+        if start < rows.len() { resuming = false }
+        cursor.page = current + 1
+        for i in start..rows.len() {
+            let row = rows.at(i) ?? return .None
+            let n = gl_id(row,"number")
+            if n == 0 { return .None }
+            if !direct && pull != !(row.get("pull_request") ?? .Null).is_null() { continue }
+            let time = fr_order(row,direct)
+            if people != "reviewRequested" && !fr_kept(g,row,people,labels) { continue }
+            if pull && !direct {
+                let detail = fr_page(g,"/pulls/$n",0,0,dir,config,meta,pages)?
+                if detail.status == 404 && across { continue }
+                if detail.status == 401 && across { return fr_across_result(g.binding,q,.Null,false,"disconnected") }
+                if detail.status != 200 || gl_id(detail.doc,"number") != n { return .None }
+                row = detail.doc.clone()
+                if state == "merged" && (row.get("merged") ?? .Null) != .Bool(true) { continue }
+                if people == "reviewRequested" && !fr_kept(g,row,people,labels) { continue }
+            }
+            let item = fr_item(g,project,row,pull)?.finish()
+            items.push(if across { fr_reference(g,item,row,pull)? } else { item })
+            cursor.lastPage = current
+            cursor.number = n
+            cursor.order = time
+            if across && items.len() == 30 {
+                if i + 1 < rows.len() {
+                    more = true
+                    cursor.page = current
+                }
+                break
+            }
+        }
+        if !across || !more || items.len() == 30 { break }
+    }
+    if across {
+        let result = q.clone()
+        result.insert("resume",std.json.encode(cursor))
+        return fr_across_result(g.binding,result,.List { items },more,"included")
+    }
+    let obj = std.json.object()
+    obj.push("items",.List { items })
+    obj.push("page",std.json.Value.from_u64(page))
+    obj.push("hasMore",.Bool(more))
+    .Some(gl_ok(obj.finish()))
+}

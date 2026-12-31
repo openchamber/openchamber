@@ -1,0 +1,9 @@
+git.integrateBranch git_integrate_branch call
+git.integrateCommits git_integrate_commits call
+git.integratePlan git_integrate_plan call
+git.integrateCheckout git_integrate_checkout call
+git.integrateConflict git_integrate_conflict call
+git.integrateFinish git_integrate_finish call
+git.integrateOffline git_integrate_offline call
+git.integrateSessions git_integrate_sessions call
+git.integrateMove git_integrate_move call

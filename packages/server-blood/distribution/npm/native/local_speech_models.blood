@@ -1,0 +1,64 @@
+namespace core
+
+priv fn local_backend(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mlx = c.text(c.arg(0))? == "darwin" && c.text(c.arg(1))? == "arm64" && core.napi.js_f64(c.env, c.arg(2))? >= 23.0
+    c.string(if mlx { "mlx" } else { "onnx" })?
+}
+
+priv fn local_select(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ids = c.arg(0)
+    let count = core.napi.js_f64(c.env, c.get(ids, "length")?)?.to_u64()
+    for i in 0..=count {
+        let id = if i == 0 { c.arg(3) } else { core.napi.js_at(c.env, ids, (i - 1).to_u32())? }
+        let name = c.text(id)?
+        if !name.is_empty() {
+            let entry = c.get(c.arg(1), name)?
+            if core.napi.js_truthy(c.env, entry)? {
+                let langs = c.get(entry, "languages")?
+                if core.napi.js_truthy(c.env, langs)? && core.napi.js_is_true(c.env, c.method(langs, "includes", [c.arg(2)])?)? { return id }
+            }
+        }
+        if i == 0 && core.napi.js_is(c.env, c.arg(2), "uk")? { return c.string("holos-uk-v1")? }
+    }
+    c.null()
+}
+
+priv fn local_kokoro_language(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.string(match c.text(c.arg(0))? {
+        "b" => "en", "e" => "es", "f" => "fr", "h" => "hi", "i" => "it",
+        "j" => "ja", "p" => "pt-br", "z" => "zh", _ => "en-us",
+    })?
+}
+
+priv fn local_language(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.string(local_asr_language(c.text(c.arg(0))?, c.text(c.arg(1))?, c.text(c.arg(2))?))?
+}
+
+priv fn local_sounds(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.text(c.arg(0))?.replace("ː", "").replace("ˌ", "").replace("ŋɡ", "ŋ").replace("jˈ", "ˈj").replace("iən", "iɑn").replace("ʃən", "ʃɔn")
+    let sounds: Vec<str> = []
+    for cp in " $raw".replace(" ɪ", " i").replace(" ˈɪ", " ˈi").chars() {
+        let sound = ""
+        std.text.push_char(mut sound, cp)
+        sounds.push(move sound)
+    }
+    let stressed = false
+    let output = ""
+    let i: u64 = 1
+    while i < sounds.len() {
+        let single = sounds[i]
+        i += 1
+        if single == "ˈ" { stressed = true; continue }
+        let letters = if i < sounds.len() { local_letters("$single${sounds[i]}") } else { "" }
+        if letters.is_empty() { letters = local_letters(single) } else { i += 1 }
+        for cp in letters.chars() {
+            std.text.push_char(mut output, cp)
+            if stressed {
+                let s = ""
+                std.text.push_char(mut s, cp)
+                if "аеєиіїоуюя".contains(s) { output.push("́"); stressed = false }
+            }
+        }
+    }
+    c.string(output)?
+}

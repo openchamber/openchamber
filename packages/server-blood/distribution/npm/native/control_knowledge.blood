@@ -1,0 +1,209 @@
+namespace core
+
+priv fn ctl_know_text(c: Call, input: u64, field: str, limit: u64, empty: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.get(input, field)?
+    if !ctl_is_text(c, value)? || (!empty && !c.ct(ctl_trim(c, value)?)?) {
+        return c.cerr(c.arg(0), 400.0, if empty { "$field must be a string" } else { "$field must be a non-empty string" })?
+    }
+    if limit > 0 && c.clen(value)? > limit { return c.cerr(c.arg(0), 400.0, "$field must be at most $limit characters")? }
+    value
+}
+
+priv fn ctl_know_id(c: Call, input: u64, field: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    ctl_trim(c, ctl_know_text(c, input, field, 0, false)?)?
+}
+
+priv fn ctl_know_kind(c: Call, input: u64, plans: bool) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = c.get(input, "kind")?
+    if c.cis(kind, "plan")? { return "plan" }
+    if !plans && c.cis(kind, "note")? { return "note" }
+    if !plans && c.cis(kind, "todo")? { return "todo" }
+    c.cerr(c.arg(0), 400.0, if plans { "kind must be plan" } else { "kind must be note, todo, plan" })?
+    ""
+}
+
+priv fn ctl_know_flag(c: Call, input: u64, field: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.get(input, field)?
+    if c.cgiven(value)? && !(core.napi.js_type(c.env, value)? is .Bool) { return c.cerr(c.arg(0), 400.0, "$field must be a boolean")? }
+    value
+}
+
+pub fn ctl_know_scope(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(1)
+    let project = c.get(input, "projectId")?
+    let directory = c.get(input, "directory")?
+    if c.cgiven(project)? { project = ctl_know_id(c, input, "projectId")? }
+    if c.cgiven(directory)? { directory = ctl_know_id(c, input, "directory")? }
+    if c.cgiven(project)? && c.cgiven(directory)? { return c.cerr(c.arg(0), 400.0, "Provide only one of projectId or directory")? }
+    if !c.cgiven(directory)? { directory = ctl_trim(c, c.arg(2))? }
+    c.co(["projectId", "directory"], [project, directory])?
+}
+
+priv fn ctl_know_plan_entry(c: Call, plan: u64, path: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    for key in ["id", "title", "source", "createdAt"] { c.set(out, key, c.get(plan, key)?)? }
+    c.set(out, "path", path)?
+    for key in ["progress", "session"] { ctl_truth(c, out, key, c.get(plan, key)?)? }
+    out
+}
+
+pub fn ctl_know_entry(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.co(["projectId", "plan"], [c.arg(0), ctl_know_plan_entry(c, c.arg(1), c.arg(2))?])?
+    if c.args.len() > 3 && ctl_nil(c, c.arg(3))? {
+        c.set(out, "warning", c.string("This plan has no \"## Steps\" checklist (\"- [ ] step\" lines under a \"## Steps\" heading), so its progress cannot be shown. Add one with the plan's coarse steps.")?)?
+    }
+    out
+}
+
+pub fn ctl_know_filter(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(1)
+    let plan = c.get(input, "planId")?
+    if c.cgiven(plan)? { plan = ctl_know_id(c, input, "planId")? }
+    let ready = ctl_know_flag(c, input, "ready")?
+    let kind = c.get(input, "kind")?
+    if c.cgiven(kind)? { kind = c.string(ctl_know_kind(c, input, false)?)? }
+    c.co(["planId", "ready", "kind"], [plan, ready, kind])?
+}
+
+priv fn ctl_know_ready(c: Call, todo: u64, done: [u64]) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.ct(c.get(todo, "completed")?)? { return false }
+    for need in c.citems(c.get(todo, "dependsOn")?)? {
+        let met = false
+        for id in done { if core.napi.js_same(c.env, id, need)? { met = true } }
+        if !met { return false }
+    }
+    true
+}
+
+pub fn ctl_know_list(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let context = c.arg(1)
+    let filter = c.arg(2)
+    let plan = c.get(filter, "planId")?
+    let kind = c.get(filter, "kind")?
+    let all = !c.cgiven(kind)?
+    let notes = core.napi.js_list(c.env, [])?
+    let todos = core.napi.js_list(c.env, [])?
+    let plans = core.napi.js_list(c.env, [])?
+    if all || c.cis(kind, "note")? {
+        for note in c.citems(c.get(context, "notes")?)? {
+            if !c.cgiven(plan)? || core.napi.js_same(c.env, c.get(note, "planId")?, plan)? { ctl_push(c, notes, note)? }
+        }
+    }
+    if all || c.cis(kind, "todo")? {
+        let rows = c.citems(c.get(context, "todos")?)?
+        let done: Vec<u64> = []
+        for todo in rows { if c.ct(c.get(todo, "completed")?)? { done.push(c.get(todo, "id")?) } }
+        for todo in rows {
+            if c.cflag(filter, "ready")? && !ctl_know_ready(c, todo, done)? { continue }
+            if !c.cgiven(plan)? || core.napi.js_same(c.env, c.get(todo, "planId")?, plan)? { ctl_push(c, todos, todo)? }
+        }
+    }
+    let out = c.co(["projectId", "notes", "todos", "plans", "sharedPlansError"], [c.arg(0), notes, todos, plans, c.undefined()])?
+    if all || c.cis(kind, "plan")? {
+        for entry in c.citems(c.get(context, "plans")?)? {
+            if c.cgiven(plan)? && !core.napi.js_same(c.env, c.get(entry, "id")?, plan)? { continue }
+            let dir = if c.cis(c.get(entry, "source")?, "shared")? { c.get(context, "sharedPlansDir")? } else { c.arg(3) }
+            if c.ct(dir)? { ctl_push(c, plans, ctl_know_plan_entry(c, entry, c.method(c.arg(4), "join", [dir, c.get(entry, "file")?])?)?)? }
+        }
+        c.set(out, "sharedPlansError", c.get(context, "sharedPlansError")?)?
+    }
+    out
+}
+
+priv fn ctl_know_reject(c: Call, input: u64, kind: str, fields: [str]) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for field in fields {
+        if c.cgiven(c.get(input, field)?)? { c.cerr(c.arg(0), 400.0, "$field does not apply to a $kind")? }
+    }
+}
+
+// expected guards a replacement, so on a create it means the caller lost the id.
+priv fn ctl_know_expected(c: Call, input: u64, fresh: bool, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let options = c.object()?
+    if !c.cgiven(c.get(input, "expected")?)? { return options }
+    if fresh {
+        return c.cerr(c.arg(0), 400.0, "expected requires an id: pass the id of the note or plan you are replacing, or leave expected out to create")?
+    }
+    c.set(options, key, ctl_know_text(c, input, "expected", 0, true)?)?
+    options
+}
+
+priv fn ctl_know_step(c: Call, step: str, id: u64, value: u64, options: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.co(["step", "id", "value", "options"], [c.string(step)?, id, value, options])?
+}
+
+priv fn ctl_know_note(c: Call, input: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    ctl_know_reject(c, input, "note", ["dependsOn", "sessionId"])?
+    let fresh = !c.cgiven(c.get(input, "id")?)?
+    let link = c.get(input, "planId")?
+    if fresh {
+        let options = ctl_know_expected(c, input, true, "expectedBody")?
+        let body = ctl_know_text(c, input, "body", 3000, false)?
+        let session = ctl_trim(c, c.arg(2))?
+        if !c.ct(session)? { return c.cerr(c.arg(0), 400.0, "Creating a note requires a calling session")? }
+        let origin = c.co(["sessionId"], [session])?
+        return ctl_know_step(c, "createNote", c.undefined(), c.co(["body", "source", "origin", "planId"], [body, c.string("agent")?, origin, link])?, options)?
+    }
+    let id = ctl_know_id(c, input, "id")?
+    let options = ctl_know_expected(c, input, false, "expectedBody")?
+    let patch = c.co(["planId"], [link])?
+    if c.cgiven(c.get(input, "body")?)? { c.set(patch, "body", ctl_know_text(c, input, "body", 3000, false)?)? }
+    else if !c.cgiven(link)? { return c.cerr(c.arg(0), 400.0, "body or planId is required to change a note")? }
+    ctl_know_step(c, "updateNote", id, patch, options)?
+}
+
+priv fn ctl_know_todo(c: Call, input: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.cgiven(c.get(input, "expected")?)? {
+        return c.cerr(c.arg(0), 400.0, "expected applies to notes and plans; a todo save changes only the fields it names")?
+    }
+    ctl_know_reject(c, input, "todo", ["sessionId"])?
+    let completed = ctl_know_flag(c, input, "completed")?
+    let value = c.co(["planId", "dependsOn"], [c.get(input, "planId")?, c.get(input, "dependsOn")?])?
+    if !c.cgiven(c.get(input, "id")?)? {
+        c.set(value, "text", ctl_know_text(c, input, "body", 1000, false)?)?
+        c.set(value, "completed", c.boolean(core.napi.js_is_true(c.env, completed)?))?
+        return ctl_know_step(c, "createTodo", c.undefined(), value, c.undefined())?
+    }
+    let id = ctl_know_id(c, input, "id")?
+    if c.cgiven(c.get(input, "body")?)? { c.set(value, "text", ctl_know_text(c, input, "body", 1000, false)?)? }
+    ctl_put(c, value, "completed", completed)?
+    for key in ["text", "completed", "planId", "dependsOn"] {
+        if c.cgiven(c.get(value, key)?)? { return ctl_know_step(c, "updateTodo", id, value, c.undefined())? }
+    }
+    c.cerr(c.arg(0), 400.0, "body, completed, planId or dependsOn is required to change a todo")?
+}
+
+priv fn ctl_know_plan(c: Call, input: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    ctl_know_reject(c, input, "plan", ["planId", "dependsOn"])?
+    let fresh = !c.cgiven(c.get(input, "id")?)?
+    let session = c.get(input, "sessionId")?
+    if c.cgiven(session)? {
+        if fresh { return c.cerr(c.arg(0), 400.0, "sessionId links an existing plan: save the plan first, then pass its id")? }
+        if c.cgiven(c.get(input, "body")?)? || c.cgiven(c.get(input, "expected")?)? {
+            return c.cerr(c.arg(0), 400.0, "Save the plan markdown and its sessionId in separate calls")?
+        }
+        if !(core.napi.js_type(c.env, session)? is .Null) { ctl_know_text(c, input, "sessionId", 0, false)? }
+        return ctl_know_step(c, "linkPlan", ctl_know_id(c, input, "id")?, c.co(["sessionId"], [session])?, c.undefined())?
+    }
+    if fresh { ctl_know_expected(c, input, true, "expectedRaw")? }
+    let body = ctl_know_text(c, input, "body", 200000, false)?
+    if fresh {
+        if !ctl_test(c, r"^\s*#\s+\S", "", body)? { return c.cerr(c.arg(0), 400.0, "A plan starts with a # title line")? }
+        return ctl_know_step(c, "createPlan", c.undefined(), c.co(["raw"], [body])?, c.undefined())?
+    }
+    let id = ctl_know_id(c, input, "id")?
+    ctl_know_step(c, "updatePlan", id, c.co(["raw"], [body])?, ctl_know_expected(c, input, false, "expectedRaw")?)?
+}
+
+pub fn ctl_know_save(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(1)
+    match ctl_know_kind(c, input, false)? {
+        "note" => ctl_know_note(c, input)?,
+        "todo" => ctl_know_todo(c, input)?,
+        _ => ctl_know_plan(c, input)?,
+    }
+}
+
+pub fn ctl_know_target(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = ctl_know_kind(c, c.arg(1), c.ct(c.arg(2))?)?
+    c.co(["kind", "id"], [c.string(kind)?, ctl_know_id(c, c.arg(1), "id")?])?
+}

@@ -1,0 +1,100 @@
+namespace core
+
+priv fn index_diff(c: Call, a: u64, b: u64, keys: [str]) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in keys {
+        if !core.napi.js_same(c.env, event_field(c, a, key)?, event_field(c, b, key)?)? { return true }
+    }
+    false
+}
+
+priv fn index_replace(c: Call, target: u64, id: u64, row: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let old = c.method(target, "get", [id])?
+    let remove = missing_value(c, row)?
+    if remove { let _ = c.method(target, "delete", [id])? }
+    else { let _ = c.method(target, "set", [id, row])? }
+    if !core.napi.js_same(c.env, target, c.get(state, "entries")?)? { return }
+    let children = c.get(state, "children")?
+    let previous = event_field(c, old, "parentID")?
+    let parent = event_field(c, row, "parentID")?
+    if !core.napi.js_same(c.env, parent, previous)? {
+        if event_text(c, previous)? {
+            let group = c.method(children, "get", [previous])?
+            if !missing_value(c, group)? { let _ = c.method(group, "delete", [id])? }
+            if missing_value(c, group)? || delta_count(c, group, "size")? == 0.0 { let _ = c.method(children, "delete", [previous])? }
+        }
+        if event_text(c, parent)? {
+            let group = c.method(children, "get", [parent])?
+            if missing_value(c, group)? { group = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])? }
+            let _ = c.method(group, "add", [id])?
+            let _ = c.method(children, "set", [parent, group])?
+        }
+    }
+    let leads = c.get(state, "leads")?
+    if remove || missing_value(c, c.get(row, "leadDirectory")?)? { let _ = c.method(leads, "delete", [id])? }
+    else { let _ = c.method(leads, "set", [id, row])? }
+    if core.napi.js_is(c.env, c.get(state, "status")?, "ready")? {
+        let changed = if remove { !missing_value(c, old)? } else {
+            missing_value(c, old)? || index_diff(c, old, row, ["title", "leadDirectory", "directory", "archived", "hidden", "parentID"])? ||
+                index_diff(c, c.get(old, "pin")?, c.get(row, "pin")?, ["at", "list"])?
+        }
+        if changed {
+            let change = c.object()?
+            c.set(change, "before", index_default(c, old, c.null())?)?
+            c.set(change, "after", index_default(c, row, c.null())?)?
+            let _ = c.call(c.get(state, "onChange")?, c.undefined(), [change])?
+        }
+    }
+    if !remove && !missing_value(c, old)? && index_diff(c, old, row, ["idle", "created", "poolId", "tokens", "cacheReadTokens", "cost"])? {
+        let _ = c.method(state, "usage", [row])?
+    }
+}
+
+pub fn core_index_put(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    index_replace(c, c.arg(1), c.arg(2), c.arg(3))?
+    c.undefined()
+}
+
+priv fn index_usage(c: Call, data: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = schedule_map(c, "entries", "get")?
+    if missing_value(c, entry)? || missing_value(c, data)? { return }
+    let counts = c.get(data, "tokens")?
+    let total = index_total(c, counts)?
+    let cached = c.get(c.get(counts, "cache")?, "read")?
+    let cost = c.get(data, "cost")?
+    if core.napi.js_same(c.env, total, c.get(entry, "tokens")?)? && core.napi.js_same(c.env, cached, c.get(entry, "cacheReadTokens")?)? &&
+        core.napi.js_same(c.env, cost, c.get(entry, "cost")?)? { return }
+    c.set(entry, "tokens", total)?
+    c.set(entry, "cacheReadTokens", cached)?
+    c.set(entry, "cost", cost)?
+    let _ = c.method(c.arg(0), "usage", [entry])?
+}
+
+pub fn core_index_event(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let id = c.arg(1)
+    let kind = c.text(c.arg(2))?
+    match kind {
+        "session.usage.updated" => { index_usage(c, c.arg(3))?; return c.boolean(false) },
+        "session.status" | "session.text.delta" | "session.reasoning.delta" | "session.tool.input.delta" | "session.step.streamed" |
+        "session.step.first-token" | "session.compaction.delta" | "session.tool.progress" => return c.boolean(false),
+        "session.created" | "session.deleted" => {
+            let version = stream_number(c, schedule_map(c, "lifecycle", "get")?, 0.0)?
+            let _ = c.method(c.get(state, "lifecycle")?, "set", [id, c.number(version + 1.0)?])?
+            if kind == "session.deleted" {
+                let _ = schedule_map(c, "deleted", "add")?
+                let _ = schedule_map(c, "dirty", "delete")?
+                index_replace(c, c.get(state, "entries")?, id, c.null())?
+                return c.boolean(false)
+            }
+            let _ = schedule_map(c, "deleted", "delete")?
+        },
+        "session.forked" | "session.renamed" | "session.metadata.updated" | "session.moved" | "session.agent.selected" |
+        "session.model.selected" | "session.archived" | "session.unarchived" | "session.idle" | "session.execution.succeeded" |
+        "session.execution.failed" | "session.execution.interrupted" | "session.revert.staged" | "session.revert.cleared" |
+        "session.revert.committed" => {},
+        _ => { if !core.napi.js_is(c.env, c.get(state, "status")?, "building")? { return c.boolean(false) } },
+    }
+    let _ = schedule_map(c, "dirty", "add")?
+    c.boolean(true)
+}

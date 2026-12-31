@@ -1,0 +1,133 @@
+namespace core
+
+priv fn review_bounded(c: Call, text: u64, limit: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.lead_num(text, "length")? <= limit && c.lead_num(c.lead_json(text)?, "length")? <= limit + 2.0 { return text }
+    let half = prompt_floor(c, (limit - 5.0) / 2.0)?
+    while half > 0.0 {
+        let first = c.method(text, "slice", [c.number(0.0)?, c.number(half)?])?
+        let last = c.method(text, "slice", [c.number(0.0 - half)?])?
+        let part = c.method(first, "concat", [c.string("\n…\n")?, last])?
+        if c.lead_num(c.lead_json(part)?, "length")? <= limit + 2.0 { return part }
+        half = prompt_floor(c, half * 0.8)?
+    }
+    c.string("…")?
+}
+
+pub fn lead_review_records(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.lead_dict(["flow", "api", "facts", "rules", "read"], [c.string("lead.review.step")?, c.arg(0), c.arg(1), c.arg(2), c.arg(3)])?
+    let reply = c.closure("lead.review.reply", frame)?
+    let pending = c.method(c.get(c.arg(1), "published")?, "map", [reply])?
+    lead_next(c, frame, c.method(core.napi.js_global(c.env, "Promise")?, "allSettled", [pending])?, "records", "")?
+}
+
+pub fn lead_review_reply(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.lead_num(c.arg(0), "length")? > 250.0 { core.napi.js_raise(c.env, "Error", "Published reply ID exceeds the citation limit")? }
+    let frame = delta_copy(c, c.receiver())?
+    c.set(frame, "id", c.arg(0))?
+    lead_next(c, frame, c.lead_invoke(frame, "read", [c.arg(0)])?, "reply", "")?
+}
+
+pub fn lead_review_step(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.get(c.receiver(), "frame")?
+    let api = c.get(frame, "api")?
+    if lead_kind(c, c.receiver(), "phase", "reply")? {
+        let id = c.get(frame, "id")?
+        let reply = c.lead_invoke(api, "publishedText", [id, c.arg(0)])?
+        return c.lead_dict(["id", "at", "text"], [id, c.get(reply, "at")?, review_bounded(c, c.get(reply, "text")?, 600.0)?])?
+    }
+    let facts = c.get(frame, "facts")?
+    let board = c.get(facts, "board")?
+    let at = c.get(board, "at")?
+    let text = review_bounded(c, c.lead_invoke(api, "boardText", [board])?, c.lead_num(api, "BOARD_LIMIT")?)?
+    let record = c.lead_dict(["id", "at", "text", "spend"], [c.string("board:${lead_string(c, at)?}")?, at, text, c.get(board, "spend")?])?
+    let rules = c.get(frame, "rules")?
+    let partial = !c.lead_flag(board, "complete")? || activity_size(c, c.get(board, "unread")?)? > 0 || c.lead_same(rules, c.undefined())?
+    let questions = Vec.new<u64>()
+    for row in draft_items(c, facts, "questions")? {
+        if questions.len() == 12 { break }
+        let time = c.get(row, "at")?
+        let id = c.string("question:${lead_string(c, time)?}:${questions.len()}")?
+        questions.push(c.lead_dict(["id", "at", "title", "question"], [id, time, review_bounded(c, c.get(row, "title")?, 80.0)?, review_bounded(c, c.get(row, "question")?, 160.0)?])?)
+    }
+    let replies = Vec.new<u64>()
+    for reply in folder_rows(c, c.arg(0))? {
+        if lead_kind(c, reply, "status", "fulfilled")? { replies.push(c.get(reply, "value")?) } else { partial = true }
+    }
+    let team = if c.lead_truth(rules)? { review_bounded(c, rules, 2400.0)? } else { c.null() }
+    c.lead_dict(["board", "teamRules", "openQuestions", "publishedReplies", "partialSources"], [record, team, core.napi.js_list(c.env, questions)?, core.napi.js_list(c.env, replies)?, c.boolean(partial)])?
+}
+
+priv fn review_trim(c: Call, rows: u64, excess: f64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let left = excess
+    while left > 0.0 && activity_size(c, rows)? > 0 { left -= c.lead_num(c.lead_json(c.method(rows, "pop", [])?)?, "length")? }
+    left
+}
+
+priv fn review_data(c: Call, api: u64, db: u64, window: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let owner = c.arg(2)
+    let brief = c.arg(3)
+    let inputs = c.arg(4)
+    let records = c.arg(7)
+    let row = c.lead_sql(db, "get", "SELECT brief FROM lead_objectives WHERE owner=?", [owner])?
+    let saved = c.method(c.get(api, "text")?, "parse", [index_default(c, event_field(c, row, "brief")?, c.string("")?)?])?
+    let original = c.method(c.lead_invoke(api, "briefDirection", [saved])?, "trim", [])?
+    let goal = if c.lead_truth(brief)? { review_bounded(c, brief, 12000.0)? } else { c.null() }
+    let objective = if c.lead_truth(original)? && (!c.lead_truth(brief)? || !c.lead_same(original, c.method(brief, "trim", [])?)?) { review_bounded(c, original, 4500.0)? } else { c.null() }
+    let decisions = Vec.new<u64>()
+    for entry in draft_items(c, c.method(c.arg(1), "page", [owner, c.undefined(), c.boolean(true)])?, "decisions")? {
+        if decisions.len() == 5 { break }
+        let item = draft_pick(c, entry, ["id", "at", "authority"])?
+        for field in ["topic", "decision", "reason", "note"] {
+            let value = c.get(entry, field)?
+            let limit: f64 = if field == "topic" { 200.0 } else if field == "decision" { 600.0 } else { 400.0 }
+            c.set(item, field, if c.lead_truth(value)? { review_bounded(c, value, limit)? } else { value })?
+        }
+        decisions.push(item)
+    }
+    let stale = c.lead_flag(inputs, "stale")?
+    let open: f64 = 0.0
+    let scoped = Vec.new<u64>()
+    for pool in draft_items(c, inputs, "pools")? {
+        if lead_kind(c, pool, "state", "done")? || lead_kind(c, pool, "state", "stopped")? { continue }
+        open += 1.0
+        if scoped.len() == 12 { continue }
+        let key = c.get(pool, "poolId")?
+        let revision = c.get(pool, "revision")?
+        let id = c.lead_invoke(api, "shownEvidenceId", [c.string("pool:${c.text(key)?}:${lead_string(c, revision)?}")?])?
+        let item = c.lead_dict(["id", "goal"], [id, c.method(c.get(pool, "goal")?, "slice", [c.number(0.0)?, c.number(400.0)?])?])?
+        for field in ["state", "running", "blocked", "done", "total"] { c.set(item, field, c.get(pool, field)?)? }
+        c.set(item, "demand", if stale { c.null() } else { c.lead_invoke(api, "poolDemand", [db, owner, key, revision])? })?
+        scoped.push(item)
+    }
+    let reports = Vec.new<u64>()
+    for entry in draft_items(c, inputs, "evidence")? {
+        if reports.len() == 3 { break }
+        let item = draft_pick(c, entry, ["id", "source", "state", "at", "text", "sessionId", "machineId"])?
+        c.set(item, "id", c.lead_invoke(api, "shownEvidenceId", [c.get(entry, "id")?])?)?
+        if lead_kind(c, item, "source", "pool")? { c.set(item, "source", c.string("squad")?)? }
+        c.set(item, "text", c.method(c.get(entry, "text")?, "slice", [c.number(0.0)?, c.number(400.0)?])?)?
+        reports.push(item)
+    }
+    let data = c.lead_dict(["interval", "waitingStarts", "activity", "originalObjective", "goal", "decisions"], [c.get(window, "snapshot")?, c.get(window, "starts")?, c.arg(6), objective, goal, core.napi.js_list(c.env, decisions)?])?
+    let _ = c.method(core.napi.js_global(c.env, "Object")?, "assign", [data, records])?
+    c.set(data, "partialSources", c.boolean(stale || c.lead_flag(records, "partialSources")?))?
+    let squads = core.napi.js_list(c.env, scoped)?
+    c.set(data, "squads", squads)?
+    c.set(data, "evidence", core.napi.js_list(c.env, reports)?)?
+    c.set(data, "omittedSquads", c.number(open)?)?
+    let excess = c.lead_num(c.lead_json(data)?, "length")? - 48000.0
+    let index = scoped.len()
+    while index > 0 && excess > 0.0 {
+        index -= 1
+        let demand = c.get(scoped[index], "demand")?
+        if c.lead_truth(demand)? { excess = review_trim(c, c.get(demand, "candidates")?, excess)? }
+    }
+    excess = review_trim(c, squads, excess)?
+    c.set(data, "omittedSquads", c.number(open - activity_size(c, squads)?.to_f64())?)?
+    if excess > 0.0 && c.lead_truth(objective)? {
+        c.set(data, "originalObjective", c.null())?
+        excess = c.lead_num(c.lead_json(data)?, "length")? - 48000.0
+    }
+    for field in ["decisions", "waitingStarts", "evidence"] { excess = review_trim(c, c.get(data, field)?, excess)? }
+    data
+}

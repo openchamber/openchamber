@@ -1,0 +1,119 @@
+namespace ocwatch
+
+test "lead assignments require a complete group and a nonempty optional note" {
+    for raw in ["false","null",r#"{"note":"  "}"#,r#"{"total":2}"#,r#"{"group":"a"}"#,
+        r#"{"group":"a","total":0}"#,r#"{"group":"a","total":201}"#,r#"{"unknown":true}"#] {
+        assert(wake_choice(std.json.Value.parse(raw) ?? .Null).is_none())
+    }
+    let choice = wake_choice(std.json.Value.parse(r#"{"group":" pair ","total":2,"note":" check "}"#) ?? .Null) ?? .Null
+    assert(text(choice,"group") == "pair" && text(choice,"note") == "check")
+}
+
+priv fn team_finished() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("lead")?
+    defer temp.close_quiet()
+    let dir = temp.join("private")?
+    let ctx = Context { owner:"ses_owner",state:.Active,lead:.Some(true),now:1000,nonce:"first",messages:["msg_stop"] }
+    let _ = {
+        let db = ocorchestrator.open(dir)?
+        defer db.close()
+        for child in ["first","last"] {
+            let post = ocdispatch.Post { parent:ctx.owner.clone(),child:"ses_$child",turn:"turn",message:"msg_$child",
+                json:"{\"id\":\"msg_$child\",\"text\":\"$child result\",\"metadata\":{\"sessionID\":\"ses_$child\",\"state\":\"completed\",\"status\":\"done\"}}" }
+            assert(accept(db,ctx,post,true)? is .Deferred)
+            assert(accept(db,ctx,post,true)? is .Replay)
+        }
+        assert(next_due(db)?.is_none() && deliveries(db,ctx,"")?.is_empty())
+        stopped(db,ctx)?
+    }
+    let restored = ocorchestrator.open(dir)?
+    defer restored.close()
+    ctx.messages = ["msg_duplicate"]
+    stopped(restored,ctx)?
+    let alerts = deliveries(restored,ctx,"")?
+    assert(alerts.len() == 1 && text(alerts[0],"id") == "msg_stop" && text(alerts[0],"text").contains("last result"))
+    assert(ack(restored,ctx.owner,"msg_stop",204)?)
+    stopped(restored,ctx)?
+    assert(deliveries(restored,ctx,"")?.is_empty())
+}
+
+test "a lead receives one last-stop alert across restarts without a batch timer" {
+    provide { std.sys.Host, ocorchestrator.Native } {
+        let result: Option<()> = try team_finished()
+        assert(result.is_some())
+    }
+}
+
+priv fn assignment_wake() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("assignment-wake")?
+    defer temp.close_quiet()
+    let db = ocorchestrator.open(temp.join("private")?)?
+    defer db.close()
+    let ctx = Context { owner:"ses_owner",state:.Active,lead:.Some(true),now:1000,nonce:"first",messages:["msg_stop"] }
+    let choice = wake_choice(std.json.Value.parse(r#"{"note":"Check artifacts"}"#) ?? .Null) ?? fail .Invalid
+    assert(started(db,ctx.owner,"",[Assignment { key:"ses_child",choice }],"msg_assigned")? == "")
+    for status in ["waiting","done"] {
+        let post = ocdispatch.Post { parent:ctx.owner.clone(),child:"ses_child",turn:"turn",message:"msg_$status",
+            json:"{\"id\":\"msg_$status\",\"text\":\"$status report\",\"metadata\":{\"sessionID\":\"ses_child\",\"state\":\"completed\",\"status\":\"$status\"}}" }
+        assert(accept(db,ctx,post,true)? is .Deferred)
+        assert(accept(db,ctx,post,true)? is .Replay)
+        if status == "waiting" { assert(deliveries(db,ctx,"")?.is_empty()) }
+    }
+    stopped(db,ctx)?
+    let messages = deliveries(db,ctx,"")?
+    assert(messages.len() == 1 && text(messages[0],"text").contains("Check artifacts\nses_child\ndone report"))
+}
+
+test "a waiting child leaves its completion wake armed and its final report prevents a second stop wake" {
+    provide { std.sys.Host, ocorchestrator.Native } {
+        let result: Option<()> = try assignment_wake()
+        assert(result.is_some())
+    }
+}
+
+priv fn pending_report(dir: str, ctx: Context, post: ocdispatch.Post) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let db = ocorchestrator.open(dir)?
+    defer db.close()
+    let config = std.json.Value.parse(r#"{"watchId":"group","minutes":1,"childIds":["ses_child"]}"#) ?? fail .Invalid
+    assert(apply(db,ctx,.Start,config)?.status == 200)
+    assert(accept(db,ctx,post,true)? is .Deferred)
+    assert(next_due(db)? == .Some(ctx.now + 60000))
+}
+
+priv fn resume_batch() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("watch")?
+    defer temp.close_quiet()
+    let dir = temp.join("private")?
+    let ctx = Context { owner: "ses_owner", state: .Active, lead: .Some(false), now: 1000, nonce: "first" }
+    let post = ocdispatch.Post {
+        parent: ctx.owner.clone(), child: "ses_child", turn: "turn", message: "msg_report",
+        json: r#"{"id":"msg_report","text":"saved result","metadata":{"sessionID":"ses_child","state":"completed","status":"done"}}"#,
+    }
+    pending_report(dir,ctx,post)?
+    let db = ocorchestrator.open(dir)?
+    defer db.close()
+    assert(accept(db,ctx,post,true)? is .Replay)
+    assert(due(db,60999)?.is_empty())
+    let tickets = due(db,61000)?
+    assert(tickets.len() == 1)
+    ctx.now = 61000
+    ctx.messages = ["msg_batch"]
+    assert(advance(db,ctx,tickets[0])?)
+    assert(!advance(db,ctx,tickets[0])?)
+    assert(!ack(db,"ses_other","msg_batch",200)?)
+    assert(!ack(db,ctx.owner,"msg_batch",503)?)
+    let batch = deliveries(db,ctx,"")?
+    assert(batch.len() == 1 && text(batch[0],"text").contains("saved result"))
+    assert(field(field(batch[0],"metadata"),"count").as_u64() == .Some(1))
+    assert(ack(db,ctx.owner,"msg_batch",200)?)
+    assert(deliveries(db,ctx,"")?.is_empty())
+    assert(accept(db,ctx,post,true)? is .Replay)
+    assert(next_due(db)?.is_none())
+}
+
+test "a pending watch survives reopening and only its owner can settle the single delivery" {
+    provide { std.sys.Host, ocorchestrator.Native } {
+        let result: Option<()> = try resume_batch()
+        assert(result.is_some())
+    }
+}

@@ -1,0 +1,146 @@
+namespace octrackers
+
+// The host supplies the public descriptor and a list of implemented optional
+// actions. Neither is read from the incoming HTTP request.
+pub struct Entry {
+    pub descriptor: std.json.Value
+    pub optional: Vec<str>
+    pub uncached: bool = false
+}
+
+pub struct Registry {
+    priv foreign_ids: Vec<str>
+    priv entries: Map<str, Entry>
+}
+
+priv fn field(value: std.json.Value, key: str) -> std.json.Value {
+    value.get(key) ?? .Null
+}
+
+priv fn flag(value: std.json.Value, key: str) -> bool {
+    field(value, key).as_bool() ?? false
+}
+
+priv fn includes(items: std.json.Value, wanted: str) -> bool {
+    if !items.is_array() { return false }
+    for i in 0..items.len() {
+        if ((items.at(i) ?? .Null).as_str() ?? "") == wanted { return true }
+    }
+    false
+}
+
+pub fn linear() -> Entry {
+    let raw = r#"{"id":"linear","name":"Linear","authMethods":["oauth"],"#
+    raw.push(r#""capabilities":{"multipleAccounts":true,"stateUpdate":true,"children":true,"labels":true,"#)
+    raw.push(r#""priority":true,"fields":false,"filters":{"people":true,"priority":true,"saved":false},"#)
+    raw.push(r#""projectMapping":true,"sessionComments":true,"comments":false,"hostAccess":true},"#)
+    raw.push(r#""stateFilters":["open","all","backlog","todo","in-progress","inReview","done","canceled","duplicate"],"#)
+    raw.push(r#""urlPatterns":[{"host":"linear.app","path":"^/[^/]+/issue/([A-Za-z][A-Za-z0-9]*-\\d+)(?:/|$)"}],"#)
+    raw.push(r#""identifierPattern":"^[A-Za-z][A-Za-z0-9]*-\\d+$"}"#)
+    let descriptor = std.json.Value.parse(raw) ?? .Null
+    Entry { descriptor, optional: ["mapping.get", "mapping.set", "preferences.get", "preferences.set", "sessionStatus.post"] }
+}
+
+priv fn valid_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 32 || id.byte(0) < 97 || id.byte(0) > 122 { return false }
+    for c in id.chars() {
+        if !(c >= 97 && c <= 122) && !(c >= 48 && c <= 57) && c != 45 { return false }
+    }
+    true
+}
+
+pub fn Registry.new(entries: Vec<Entry>, foreign_ids: Vec<str>) -> Result<Registry, str> {
+    let registry = Registry { foreign_ids: foreign_ids.clone(), entries: Map.new() }
+    for entry in entries {
+        let id = field(entry.descriptor, "id").as_str() ?? ""
+        if !valid_id(id) { return .Err("malformed id") }
+        if id == "guest" || id == "link" || id == "external" || id == "repository" { return .Err("reserved id") }
+        if foreign_ids.contains(id) || id.starts_with("ext-") { return .Err("id belongs to a source-control provider") }
+        if registry.entries.contains(id) { return .Err("duplicate id") }
+        registry.entries.insert(id.clone(), entry.clone())
+    }
+    .Ok(move registry)
+}
+
+pub fn Registry.attach(mut registry: Registry, entry: Entry) -> Result<(), str> {
+    let id = field(entry.descriptor, "id").as_str() ?? ""
+    if !valid_id(id) || !id.starts_with("ext-") || !valid_id(id[4..id.len()]) {
+        return .Err("an extension tracker is named ext-<guestId>")
+    }
+    if registry.foreign_ids.contains(id) { return .Err("id belongs to a source-control provider") }
+    if flag(field(entry.descriptor, "capabilities"), "hostAccess") { return .Err("extension host access forbidden") }
+    registry.entries.insert(id.clone(), entry.clone())
+    .Ok(())
+}
+
+pub fn Registry.detach(mut registry: Registry, id: str) -> bool {
+    id.starts_with("ext-") && registry.entries.shift_remove(id).is_some()
+}
+
+pub fn Registry.has(registry: Registry, id: str) -> bool {
+    registry.entries.contains(id)
+}
+
+pub fn Registry.list(registry: Registry) -> Vec<str> {
+    let ids: Vec<str> = []
+    for id in registry.entries.keys_view() { ids.push(id.clone()) }
+    ids
+}
+
+pub fn Registry.descriptor(registry: Registry, id: str) -> Option<std.json.Value> {
+    let .Some(entry) = registry.entries.get_view(id) else { return .None }
+    .Some(entry.descriptor.clone())
+}
+
+pub fn Registry.uncached(registry: Registry, id: str) -> bool {
+    let .Some(entry) = registry.entries.get_view(id) else { return false }
+    entry.uncached
+}
+
+priv fn shipped(descriptor: std.json.Value) -> std.json.Value {
+    let patterns = field(descriptor, "urlPatterns")
+    if patterns.len() <= 8 { return descriptor.clone() }
+    let first: Vec<std.json.Value> = []
+    for i in 0..8 { first.push(patterns.at(i) ?? .Null) }
+    let result = std.json.object()
+    if descriptor is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            if key == "urlPatterns" { result.push(key, std.json.Value.parse(std.json.encode(first)) ?? .Null) }
+            else { result.push(key, values.get(i)) }
+        }
+    }
+    result.finish()
+}
+
+priv fn providers(registry: Registry, full: bool) -> str {
+    let rows: Vec<std.json.Value> = []
+    for id in registry.entries.keys_view() {
+        let .Some(entry) = registry.entries.get_view(id) else { continue }
+        rows.push(if full { entry.descriptor.clone() } else { shipped(entry.descriptor) })
+    }
+    "{\"providers\":${std.json.encode(rows)}}"
+}
+
+priv fn supports(entry: Entry, action: str) -> bool {
+    let caps = field(entry.descriptor, "capabilities")
+    let methods = field(entry.descriptor, "authMethods")
+    let has = entry.optional.contains(action)
+    match action {
+        "auth.cancel" => has,
+        "auth.connectToken" => has && includes(methods, "token"),
+        "auth.setOAuthClient" => has && includes(methods, "oauth"),
+        "auth.completeAuthorization" => has,
+        "auth.activate" => flag(caps, "multipleAccounts"),
+        "states" => flag(caps, "stateUpdate"),
+        "updateState" => flag(caps, "stateUpdate"),
+        "comments.create" => has && flag(caps, "comments"),
+        "filters" => has && flag(field(caps, "filters"), "saved"),
+        "mapping.get" => has && flag(caps, "projectMapping"),
+        "mapping.set" => has && flag(caps, "projectMapping"),
+        "preferences.get" => has && flag(caps, "sessionComments"),
+        "preferences.set" => has && flag(caps, "sessionComments"),
+        "sessionStatus.post" => has && flag(caps, "sessionComments"),
+        _ => true,
+    }
+}

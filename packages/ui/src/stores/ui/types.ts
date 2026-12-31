@@ -15,6 +15,7 @@ import type { CommentLocationRequest } from '@/lib/commentLocation';
 import type { UpstreamKey } from '@/lib/locations/location';
 import type { SelectionQuickReply } from '@/lib/selectionQuickReplies';
 import type { StateCreator } from 'zustand';
+import type { SharedContextPanels } from './sharedPanels';
 
 export type PendingDiffScope = 'working' | 'staged' | 'turn' | 'branch' | 'commit' | 'pr';
 
@@ -124,6 +125,7 @@ export interface UIStore {
   parallelComposerRequest: { id: number; prompt: string; isolate: boolean; plan: ParallelRunPlan | null } | null;
   isSidebarOpen: boolean;
   sidebarFoldedForExpandedZone: boolean;
+  sidebarFoldedForSide: 'left' | 'right' | null;
   sidebarWidth: number;
   contextPanelByDirectory: Record<string, ContextPanelDirectoryState>;
   contextZoneReturnStack: ContextZoneReturnStacks;
@@ -133,6 +135,8 @@ export interface UIStore {
   mobileWorkspaceHiddenTabs: string[];
   mobileWorkStatusHiddenSections: string[];
   contextSurfaceZones: ContextZonePlacement;
+  sharedContextPanels: SharedContextPanels | null;
+  sharedPanelsFollowedChat: boolean;
   contextEditorTreeVisible: boolean;
   fileTreeSide: 'left' | 'right';
   contextEditorVisible: boolean;
@@ -219,6 +223,7 @@ export interface UIStore {
   autoDeleteEnabled: boolean;
   autoSaveEnabled: boolean;
   fileEditorWrapLines: boolean;
+  fileEditorLineBlame: boolean;
   confirmFileTreeMove: boolean;
   layoutAnimations: boolean;
   sidebarEdgePeekEnabled: boolean;
@@ -392,6 +397,7 @@ export interface UIStore {
   toggleSidebar: () => void;
   setSidebarOpen: (open: boolean) => void;
   setSidebarFoldedForExpandedZone: (folded: boolean) => void;
+  setSidebarFoldedForSide: (side: 'left' | 'right' | null) => void;
   setSidebarWidth: (width: number) => void;
   setContextRailOrder: (order: string[]) => void;
   toggleContextEditorTree: () => void;
@@ -404,9 +410,9 @@ export interface UIStore {
   openTrackerItem: (directory: string, item: { url: string; key: string; label: string; targetDirectory: string | null }) => string | null;
   openContextDiff: (directory: string, filePath: string, staged?: boolean, scope?: PendingDiffScope | null) => void;
   openCommentLocation: (request: CommentLocationRequest) => void;
-  openContextFile: (directory: string, filePath: string, options?: { preview?: boolean; expanded?: boolean }) => void;
+  openContextFile: (directory: string, filePath: string, options?: { preview?: boolean; expanded?: boolean; targetDirectory?: string }) => void;
   pinContextPanelTab: (directory: string, tabID: string) => void;
-  openContextFileAtLine: (directory: string, filePath: string, line: number, column?: number, options?: { preview?: boolean }) => void;
+  openContextFileAtLine: (directory: string, filePath: string, line: number, column?: number, options?: { preview?: boolean; targetDirectory?: string }) => void;
   openContextOverview: (directory: string) => void;
   openContextPreview: (directory: string, url: string) => void;
   openContextBrowser: (directory: string, url?: string, options?: { reveal?: boolean }) => void;
@@ -418,18 +424,20 @@ export interface UIStore {
   reorderContextPanelTabs: (directory: string, activeTabID: string, overTabID: string) => void;
   closeContextPanelTab: (directory: string, tabID: string) => void;
   closeContextFile: (directory: string, filePath: string) => void;
-  closeContextPanelTabs: (directory: string, tabIds: readonly string[]) => void;
+  closeContextPanelTabs: (directory: string, tabIds: readonly string[], options?: { onlyHere?: boolean }) => void;
   closeContextPanel: (directory: string) => void;
   toggleContextPanel: (directory: string) => void;
   closeContextZone: (
     directory: string,
     zone: ContextZone,
-    options?: { returnToPrevious?: boolean; eligibleTabIds?: ReadonlySet<string> },
+    options?: { returnToPrevious?: boolean; eligibleTabIds?: ReadonlySet<string>; onlyHere?: boolean },
   ) => void;
   toggleContextPanelExpanded: (directory: string, zone?: ContextZone) => void;
   setContextZoneSize: (zone: ContextZone, size: number) => void;
   setContextZoneExpandedChatSize: (zone: ContextZone, size: number) => void;
   moveContextSurfaceToZone: (mode: ContextPanelMode, zone: ContextZone) => void;
+  setPanelsRememberedPerFolder: (directory: string, remembered: boolean) => void;
+  showSharedContextPanels: (directory: string, available: readonly ContextPanelMode[], arrived?: readonly ContextPanelMode[]) => void;
   setContextRailDock: (dock: RailDock) => void;
   setWorkStatusSectionExpanded: (sectionId: string, expanded: boolean) => void;
   setMessageQueueExpanded: (expanded: boolean) => void;
@@ -516,6 +524,7 @@ export interface UIStore {
   setWorktreeArchiveOnDoneEnabled: (value: boolean) => void;
   setAutoSaveEnabled: (value: boolean) => void;
   setFileEditorWrapLines: (value: boolean) => void;
+  setFileEditorLineBlame: (value: boolean) => void;
   setConfirmFileTreeMove: (value: boolean) => void;
   setLayoutAnimations: (value: boolean) => void;
   setSidebarEdgePeekEnabled: (value: boolean) => void;

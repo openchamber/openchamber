@@ -1,0 +1,231 @@
+namespace ocsearch
+
+@derive(Copy, Eq)
+pub enum Lifecycle { Active, Archived, All }
+
+pub struct Query {
+    pub q: str
+    pub grouped: bool = false
+    pub directories: Vec<str> = []
+    pub session: str = ""
+    pub role: Option<Role> = .None
+    pub lifecycle: Lifecycle = .All
+    pub ascending: bool = false
+    pub before: str = ""
+    pub limit: i64 = 20
+    pub exclude: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct Hit {
+    pub messageId: str
+    pub sessionId: str
+    pub sessionTitle: str
+    pub directory: str
+    pub archived: bool
+    pub role: str
+    pub createdAt: i64
+    pub snippet: str
+    pub matchCount: i64
+}
+
+@derive(std.Json)
+pub struct Totals {
+    pub sessions: u64 = 0
+    pub byDirectory: Map<str, u64>
+}
+
+pub struct Page {
+    pub status: str
+    pub hits: Vec<Hit> = []
+    pub next: Option<str> = .None
+    pub totals: Option<Totals> = .None
+}
+
+priv struct Cursor { time: f64, id: str }
+
+priv fn cursor(raw: str) -> Option<Cursor> {
+    let split = raw.find(":") ?? 0
+    if split == 0 || split + 1 >= raw.len() { return .None }
+    let time = std.num.parse_f64(raw[0..split].trim()) catch { std.Malformed { .. } => { return .None } }
+    if time - time != 0.0 { return .None }
+    .Some(Cursor { time, id: raw[split + 1..raw.len()].clone() })
+}
+
+priv fn clean(values: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for value in values {
+        let trimmed = value.trim()
+        if !trimmed.is_empty() { out.push(move trimmed) }
+    }
+    out
+}
+
+priv fn placeholders(count: u64) -> str {
+    let sql = "?"
+    for _ in 1..count { sql.push(",?") }
+    sql
+}
+
+priv struct Filter { sql: str, params: Vec<str> }
+
+priv fn filter_for(q: Query, expr: str) -> Filter {
+    let sql = ""
+    let params: Vec<str> = [expr.clone()]
+    let dirs = clean(q.directories)
+    if !dirs.is_empty() {
+        sql.push(" AND s.directory IN (${placeholders(dirs.len())})")
+        for dir in dirs { params.push(dir.clone()) }
+    }
+    if !q.grouped && !q.session.trim().is_empty() {
+        sql.push(" AND m.session_id=?")
+        params.push(q.session.trim())
+    }
+    if q.role is .Some(role) {
+        sql.push(" AND m.role=?")
+        params.push(role.name())
+    }
+    if q.lifecycle == .Active { sql.push(" AND s.lifecycle_known=1 AND s.archived_at IS NULL") }
+    if q.lifecycle == .Archived { sql.push(" AND s.lifecycle_known=1 AND s.archived_at IS NOT NULL") }
+    Filter { sql, params }
+}
+
+priv fn Db.totals(db: Db, filter: Filter, excluded: Vec<str>) -> Option<Totals> needs { Native } fails { Error } {
+    let rows = db.query("""
+        SELECT m.session_id,s.directory FROM messages_fts JOIN messages m ON m.seq=messages_fts.rowid
+        JOIN sessions s ON s.id=m.session_id WHERE messages_fts MATCH ? ${filter.sql} LIMIT 20000
+        """, filter.params)?
+    defer rows.close()
+    let seen: Set<str> = Set.new()
+    let totals = Totals { byDirectory: Map.new() }
+    let scanned: u64 = 0
+    while rows.next()? {
+        scanned += 1
+        if scanned == 20000 { return .None }
+        let id = rows.text(0)?
+        if !seen.insert(id.clone()) || excluded.contains(id) { continue }
+        let dir = rows.text(1)?
+        let n = totals.byDirectory.lookup(dir) ?? 0
+        totals.byDirectory.insert(move dir, n + 1)
+        totals.sessions += 1
+    }
+    .Some(move totals)
+}
+
+priv struct Key { seq: i64, session: str, cursor: str }
+
+priv fn Db.keys(db: Db, q: Query, filter: Filter, before: Option<Cursor>, size: u64) -> Vec<Key> needs { Native } fails { Error } {
+    let asc = !q.grouped && q.ascending
+    let direction = if asc { "ASC" } else { "DESC" }
+    let order = if q.grouped { "m.created_at DESC,m.session_id DESC,m.id DESC" } else { "m.created_at $direction,m.id $direction" }
+    let source = if q.grouped {
+        "messages m INDEXED BY messages_by_created JOIN sessions s ON s.id=m.session_id WHERE m.seq IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)"
+    } else {
+        "messages_fts JOIN messages m ON m.seq=messages_fts.rowid JOIN sessions s ON s.id=m.session_id WHERE messages_fts MATCH ?"
+    }
+    let params = filter.params.clone()
+    let cut = ""
+    let limit = ""
+    if !q.grouped {
+        if before is .Some(c) {
+            let op = if asc { ">" } else { "<" }
+            cut = " AND (m.created_at,m.id) $op (CAST(? AS REAL),?)"
+            params.push("${c.time}")
+            params.push(c.id.clone())
+        }
+        limit = " LIMIT ${size + 1}"
+    }
+    let rows = db.query("SELECT m.seq,m.session_id,m.created_at,m.id FROM $source ${filter.sql} $cut ORDER BY $order $limit", params)?
+    defer rows.close()
+    let seen: Set<str> = Set.new()
+    let keys: Vec<Key> = []
+    while rows.next()? {
+        let session = rows.text(1)?
+        let time = rows.number(2)?
+        if q.grouped {
+            // Mark before paging: older matches cannot represent this session again.
+            if !seen.insert(session.clone()) { continue }
+            if before is .Some(c) {
+                if time.to_f64() > c.time || (time.to_f64() == c.time && session >= c.id) { continue }
+            }
+        }
+        let id = if q.grouped { session.clone() } else { rows.text(3)? }
+        keys.push(Key { seq: rows.number(0)?, session, cursor: "$time:$id" })
+        if keys.len() > size { break }
+    }
+    keys
+}
+
+priv fn Db.hits(db: Db, q: Query, keys: Vec<Key>, terms: Vec<str>) -> Vec<Hit> needs { Native } fails { Error } {
+    if keys.is_empty() { return [] }
+    let counts: Map<str, i64> = Map.new()
+    let seqs: Vec<str> = []
+    for key in keys { seqs.push("${key.seq}") }
+    if q.grouped {
+        let params: Vec<str> = []
+        for key in keys { params.push(key.session.clone()) }
+        params.push(expression(terms))
+        let role = ""
+        if q.role is .Some(r) {
+            role = " AND m.role=?"
+            params.push(r.name())
+        }
+        let rows = db.query("""
+            SELECT m.session_id,count(DISTINCT m.message_id) FROM messages m INDEXED BY messages_by_session
+            WHERE m.session_id IN (${placeholders(keys.len())})
+            AND m.seq IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?) $role GROUP BY m.session_id
+            """, params)?
+        defer rows.close()
+        while rows.next()? { counts.insert(rows.text(0)?, rows.number(1)?) }
+    }
+    let ids = std.text.join(seqs, ",")
+    let rows = db.query("""
+        SELECT m.seq,m.message_id,m.session_id,s.title,s.directory,s.archived_at IS NOT NULL,m.role,m.created_at,m.text
+        FROM messages m JOIN sessions s ON s.id=m.session_id WHERE m.seq IN ($ids)
+        """, [])?
+    defer rows.close()
+    let found: Map<i64, Hit> = Map.new()
+    while rows.next()? {
+        let session = rows.text(2)?
+        let marked = snippet(rows.text(8)?, terms)
+        let count = if q.grouped { counts.lookup(session) ?? 0 } else { marked.count }
+        found.insert(rows.number(0)?, Hit {
+            messageId: rows.text(1)?, sessionId: session, sessionTitle: rows.text(3)?,
+            directory: rows.text(4)?, archived: rows.number(5)? != 0, role: rows.text(6)?,
+            createdAt: rows.number(7)?, snippet: marked.text, matchCount: count,
+        })
+    }
+    let hits: Vec<Hit> = []
+    for key in keys {
+        let .Some(hit) = found.remove(key.seq) else { fail .InvalidRow }
+        hits.push(move hit)
+    }
+    hits
+}
+
+pub fn Store.search(store: Store, query: Query) -> Page needs { Native } fails { Error } {
+    let raw = query.before.trim()
+    let before = cursor(raw)
+    let excluded = clean(query.exclude)
+    if query.grouped {
+        if query.limit < 1 || query.limit > 100 { fail .InvalidParameters }
+        if excluded.len() > 200 { fail .TooManyExcluded }
+        if !raw.is_empty() && before.is_none() { fail .InvalidCursor }
+    }
+    let terms = words(query.q)
+    if terms.is_empty() { return Page { status: "query-too-short" } }
+    let size = std.num.clamp(query.limit, 1, 200).to_u64()
+    let filter = filter_for(query, expression(terms))
+    let db = connect(store.path, 0)?
+    defer db.close()
+    db.exec("BEGIN")?
+    let keys = db.keys(query, filter, before, size)?
+    let page = Page { status: "ok" }
+    if keys.len() > size {
+        page.next = .Some(keys[size - 1].cursor.clone())
+        let _ = keys.pop() catch { NotFound { .. } => { fail .InvalidRow } }
+    }
+    page.hits = db.hits(query, keys, terms)?
+    if query.grouped && before.is_none() { page.totals = db.totals(filter, excluded)? }
+    page
+}

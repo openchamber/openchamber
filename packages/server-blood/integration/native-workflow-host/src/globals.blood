@@ -1,0 +1,280 @@
+namespace wfhost
+
+// Calls to global functions. The parser admits only the names handled here
+// and only where the program does not declare the same name.
+
+priv struct Fields {
+    names: Vec<str>
+    values: Vec<str>
+}
+
+priv fn own_fields(raw: str, label: str) -> Fields fails { Failure } {
+    if raw == "" || raw == "null" {
+        fail .Reject("TypeError: $label(...) cannot convert ${as_js(raw)?} to an object.")
+    }
+    let out = Fields { names:[], values:[] }
+    if raw.starts_with("{") {
+        let source = std.json.Value.parse(raw) ?? fail .Channel
+        out.names = js_order(keys(source))
+        for name in out.names { out.values.push(element(field(source,name))) }
+        return move out
+    }
+    let items: Vec<str> = []
+    if is_list(raw) { items = array_items(raw)? }
+    else if raw.starts_with("\"") { items = split_text(as_js(raw)?,[q("")])? }
+    for i in 0..items.len() { out.names.push("$i") }
+    out.values = move items
+    move out
+}
+
+priv fn object_text(fields: Map<str,str>) -> str needs { Nesting } {
+    let parts: Vec<str> = []
+    let names: Vec<str> = []
+    for name in fields.keys_view() { names.push(name.clone()) }
+    for name in js_order(names) {
+        let value = fields.get(name) ?? ""
+        put_field(mut parts,q(name),value)
+    }
+    "{${std.text.join(parts,",")}}"
+}
+
+// Spread reads a string by code point, unlike split("").
+priv fn sequence(raw: str) -> Vec<str> fails { Failure } {
+    if is_list(raw) { return array_items(raw)? }
+    if !raw.starts_with("\"") { fail .Reject("TypeError: Spread requires a synchronous iterable.") }
+    let s = as_js(raw)?
+    let items: Vec<str> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let end = i+width(s.byte(i))
+        budget(items.len(),1048576)?
+        items.push(q(s[i..end]))
+        i = end
+    }
+    move items
+}
+
+// A repeated key keeps its first position and its last value.
+priv fn parsed_data(value: std.json.Value, depth: u64) -> str needs { Nesting } fails { Failure } {
+    if depth > 64 { fail .Reject("Workflow value nesting limit exceeded") }
+    if value.is_object() {
+        let fields: Map<str,str> = Map.new()
+        for name in keys(value) {
+            if !fields.contains(name) { fields.insert(name.clone(),parsed_data(field(value,name),depth+1)?) }
+        }
+        return object_text(fields)
+    }
+    if value.is_array() {
+        let parts: Vec<str> = []
+        for i in 0..value.len() { parts.push(parsed_data(value.at(i) ?? fail .Channel,depth+1)?) }
+        return list(parts)
+    }
+    js_encode(value,depth,false)?
+}
+
+priv fn json_parse(raw: str) -> str needs { Nesting } fails { Failure } {
+    // The guest returns an already parsed object or array unchanged.
+    if raw.starts_with("{") || is_list(raw) { return raw.clone() }
+    let value = std.json.Value.parse(js_text(raw)?) ?? fail .Reject(PARSE_FAILURE.clone())
+    if value.is_number() && value.as_f64().is_none() {
+        return if value.encode().starts_with("-") { "-Infinity" } else { "Infinity" }
+    }
+    parsed_data(value,0)?
+}
+
+priv fn push_pretty(mut out: str, value: std.json.Value, indent: str, prefix: str, limit: u64) fails { Failure } {
+    budget(out.len(),limit)?
+    if !value.is_object() && !value.is_array() || value.len() == 0 {
+        out.push(js_data(value)?)
+        return
+    }
+    let deeper = "$prefix$indent"
+    let object = value.is_object()
+    let names = if object { js_order(keys(value)) } else { [] }
+    out.push(if object { "{" } else { "[" })
+    for i in 0..value.len() {
+        out.push(if i == 0 { "\n" } else { ",\n" })
+        out.push(deeper)
+        if object {
+            out.push(q(names[i]))
+            out.push(": ")
+            push_pretty(mut out,field(value,names[i]),indent,deeper,limit)?
+        } else { push_pretty(mut out,value.at(i) ?? fail .Channel,indent,deeper,limit)? }
+    }
+    out.push("\n")
+    out.push(prefix)
+    out.push(if object { "}" } else { "]" })
+}
+
+priv fn json_text(raw: str, space: str, limit: u64) -> str fails { Failure } {
+    if raw == "" { return "" }
+    let value = external(raw)?
+    let indent = ""
+    if space.starts_with("\"") { indent = unit_slice(as_js(space)?,0,10,false)? }
+    else if js_type(space) == "number" {
+        let n = to_integer(space)?
+        let count: u64 = if n >= 10.0 { 10 } else if n > 0.0 { n.to_u64() } else { 0 }
+        indent = " ".repeat(count)
+    }
+    if indent == "" { return q(value) }
+    let out = ""
+    push_pretty(mut out,std.json.Value.parse(value) ?? fail .Channel,indent,"",limit)?
+    q(out)
+}
+
+priv fn parse_int(raw: str, radix_raw: str) -> str fails { Failure } {
+    let s = js_trim(js_text(raw)?,true,false)
+    let i: u64 = 0
+    let negative = s.starts_with("-")
+    if negative || s.starts_with("+") { i = 1 }
+    let bits = to_uint32(radix_raw)?
+    let radix: u64 = if bits == 0 { 10 } else { bits }
+    if radix < 2 || radix > 36 { return "NaN" }
+    if (bits == 0 || bits == 16) && i+1 < s.len() && s.byte(i) == 48 && (s.byte(i+1) == 120 || s.byte(i+1) == 88) {
+        radix = 16
+        i += 2
+    }
+    let start = i
+    let n = 0.0
+    while i < s.len() {
+        let digit = digit_value(s.byte(i))
+        if digit >= radix { break }
+        n = n*radix.to_f64()+digit.to_f64()
+        i += 1
+    }
+    if i == start { return "NaN" }
+    // Decimal text beyond the safe range needs correct rounding.
+    if radix == 10 && n > 9007199254740991.0 { n = decimal_value(s[start..i].clone()) }
+    js_number(if negative { -n } else { n })?
+}
+
+priv fn parse_float(raw: str) -> str fails { Failure } {
+    let s = js_trim(js_text(raw)?,true,false)
+    let end = decimal_prefix(s)
+    if end == 0 { return "NaN" }
+    js_number(decimal_value(s[0..end].clone()))?
+}
+
+priv fn number_check(name: str, raw: str) -> bool fails { Failure } {
+    if js_type(raw) != "number" { return false }
+    let n = to_number(raw)?
+    match name {
+        "Number.isNaN" => n.is_nan(),
+        "Number.isFinite" => n.is_finite(),
+        "Number.isInteger" => n.is_finite() && n == n.trunc(),
+        "Number.isSafeInteger" => n.is_finite() && n == n.trunc() && n.abs() <= 9007199254740991.0,
+        _ => fail .Channel,
+    }
+}
+
+priv fn math_value(name: str, args: Vec<str>) -> str fails { Failure } {
+    if name == "Math.max" || name == "Math.min" {
+        let greatest = name == "Math.max"
+        let result = if greatest { std.f64.NEG_INFINITY } else { std.f64.INFINITY }
+        let missing = false
+        // Convert every operand, because a later one can still throw.
+        for item in args {
+            let n = to_number(item)?
+            if n.is_nan() { missing = true }
+            else if greatest && n > result || !greatest && n < result { result = n }
+        }
+        return if missing { "NaN" } else { js_number(result)? }
+    }
+    let x = to_number(arg(args,0))?
+    if name == "Math.pow" { return js_number(js_power(x,to_number(arg(args,1))?)?)? }
+    if !x.is_finite() && name != "Math.abs" && name != "Math.sign" && name != "Math.sqrt" { return js_number(x)? }
+    let n = match name {
+        "Math.abs" => x.abs(),
+        "Math.floor" => x.floor(),
+        "Math.ceil" => x.ceil(),
+        "Math.trunc" => x.trunc(),
+        // A tie goes toward positive infinity. The library rounds away from zero.
+        // Measure from the floor. The distance to the ceiling can round to 0.5.
+        "Math.round" => if x-x.floor() >= 0.5 { x.ceil() } else { x.floor() },
+        "Math.sign" => if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { x },
+        "Math.sqrt" => if x < 0.0 { std.f64.NAN } else { x.sqrt() },
+        _ => fail .Channel,
+    }
+    js_number(n)?
+}
+
+priv fn object_value(name: str, args: Vec<str>) -> str needs { Nesting } fails { Failure } {
+    let first = arg(args,0)
+    if name == "Object.fromEntries" {
+        let rows = if is_list(first) { array_items(first)? } else { iterable(first)? }
+        let fields: Map<str,str> = Map.new()
+        for row in rows {
+            if !row.starts_with("{") && !is_list(row) {
+                fail .Reject("TypeError: Object.fromEntries expects [key, value] entry objects.")
+            }
+            fields.insert(js_text(property(row,"0")?)?,property(row,"1")?)
+        }
+        return object_text(fields)
+    }
+    if name == "Object.assign" {
+        let fields: Map<str,str> = Map.new()
+        for item in args {
+            if item == "" || item == "null" { continue }
+            let more = own_fields(item,name)?
+            for i in 0..more.names.len() { fields.insert(more.names[i].clone(),more.values[i].clone()) }
+        }
+        return object_text(fields)
+    }
+    if name == "Object.hasOwn" {
+        if first == "" || first == "null" { let _ = own_fields(first,name)? }
+        return std.json.encode(own_property(first,js_text(arg(args,1))?)?)
+    }
+    let found = own_fields(first,name)?
+    if name == "Object.values" { return array_value(found.values,true) }
+    let rows: Vec<str> = []
+    for i in 0..found.names.len() {
+        if name == "Object.keys" { rows.push(q(found.names[i])) }
+        else { rows.push("[${q(found.names[i])},${nested(found.values[i])}]") }
+    }
+    list(rows)
+}
+
+priv fn global_value(name: str, args: Vec<str>, limit: u64) -> str needs { Nesting } fails { Failure } {
+    let first = arg(args,0)
+    let plain = settle(first)?
+    if name.starts_with("Math.") { return math_value(name,args)? }
+    if name.starts_with("Object.") { return object_value(name,args)? }
+    match name {
+        "JSON.parse" => json_parse(first)?,
+        "JSON.stringify" => json_text(first,arg(args,2),limit)?,
+        "String" => if args.is_empty() { q("") } else { q(js_text(first)?) },
+        "Number" => if args.is_empty() { "0" } else { js_number(to_number(first)?)? },
+        "Boolean" => std.json.encode(truthy(plain)?),
+        "parseInt" | "Number.parseInt" => parse_int(first,arg(args,1))?,
+        "parseFloat" | "Number.parseFloat" => parse_float(first)?,
+        "isNaN" => std.json.encode(to_number(first)?.is_nan()),
+        "isFinite" => std.json.encode(to_number(first)?.is_finite()),
+        "Array.of" => {
+            let items: Vec<str> = []
+            for item in args { items.push(settle(item)?) }
+            array_value(items,true)
+        },
+        _ => std.json.encode(number_check(name,plain)?),
+    }
+}
+
+priv fn builtin_value(node: std.json.Value, state: Continuation, mut remaining: u64, local: bool) -> str needs { Nesting, std.sys.Clock } fails { Failure } {
+    let items = field(node,"items")
+    let args: Vec<str> = []
+    for i in 0..items.len() {
+        let item = items.at(i) ?? fail .Channel
+        if text(item,"kind") == "spread" {
+            let source = eval_value(field(item,"items").at(0) ?? fail .Channel,state,mut remaining,true)?
+            for value in sequence(source)? { args.push(value.clone()) }
+        } else {
+            let value = eval_value(item,state,mut remaining,true)?
+            args.push(move value)
+        }
+    }
+    let name = text(node,"name")
+    if name == "Object.fromEntries" && is_list(arg(args,0)) && !exact_pairs(items.at(0) ?? fail .Channel) {
+        for row in array_items(arg(args,0))? { check_pair(row)? }
+    }
+    let raw = global_value(name,args,remaining)?
+    if local { move raw } else { settle(raw)? }
+}

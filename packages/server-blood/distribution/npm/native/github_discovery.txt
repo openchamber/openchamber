@@ -1,0 +1,31 @@
+github.discovery gh_discovery call
+github.invalidateRepoPullsCache gh_invalidate_pulls call 2
+github.isHistoricalPrOfCheckout gh_checkout_history async 2
+github.afterAncestor gh_after_ancestor call
+github.listData gh_list_data call
+github.listError gh_list_error call
+github.findBranchPrCandidates gh_find_candidates async 1
+github.listOpen gh_list_open async
+github.cacheList gh_cache_list call
+github.dropList gh_drop_list call
+github.pickOpen gh_pick_open call
+github.openFailed gh_open_failed call
+github.directList gh_direct_list async
+github.pickDirect gh_pick_direct call
+github.finishHistory gh_finish_history call
+github.resolveGitHubPrStatus gh_resolve_status async 1
+github.statusFolder gh_status_folder call
+github.statusGit gh_status_git call
+github.statusRemotes gh_status_remotes call
+github.statusExpand gh_status_expand call
+github.metaDone gh_meta_done call
+github.metaFailed gh_meta_failed call
+github.statusInitial gh_status_initial call
+github.statusDefault gh_status_default call
+github.statusFound gh_status_found call
+github.statusPast gh_status_past call
+github.statusHits gh_status_hits call
+github.statusSearchError gh_status_search_error call
+github.statusPull gh_status_pull call
+github.statusPullError gh_status_pull_error call
+github.statusFallback gh_status_fallback call

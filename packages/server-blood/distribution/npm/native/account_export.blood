@@ -1,0 +1,52 @@
+namespace core
+
+priv fn account_tar_copy(mut bytes: Vec<u8>, start: u64, text: str) {
+    let data = std.bytes.of_str(text).view_of()
+    for i in 0..data.len { bytes.items[start + i] = data[i] }
+}
+
+priv fn account_tar_octal(mut bytes: Vec<u8>, start: u64, width: u64, value: u64) {
+    let remaining = value
+    for i in 0..width {
+        bytes.items[start + width - 1 - i] = (48 + remaining % 8).to_u8()
+        remaining = remaining / 8
+    }
+}
+
+pub fn account_tar_split(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = c.text(c.arg(0))?
+    if name.len() <= 100 { return core.napi.js_list(c.env, [c.string("")?, c.arg(0)])? }
+    let bytes = std.bytes.of_str(name).view_of()
+    let cut = bytes.len
+    while cut > 1 {
+        cut -= 1
+        if bytes[cut] == 47 && cut <= 155 && bytes.len - cut <= 101 {
+            let prefix = std.text.from_utf8_lossy(bytes[0..cut])
+            let base = std.text.from_utf8_lossy(bytes[cut + 1..bytes.len])
+            return core.napi.js_list(c.env, [c.string(prefix)?, c.string(base)?])?
+        }
+    }
+    c.null()
+}
+
+pub fn account_tar_header(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let prefix = c.text(c.arg(0))?
+    let base = c.text(c.arg(1))?
+    if prefix.len() > 167 || base.len() > 100 { return c.null() }
+    let bytes = Vec.zeroed_u8(512)
+    account_tar_copy(mut bytes, 0, base)
+    account_tar_octal(mut bytes, 100, 7, 384)
+    account_tar_octal(mut bytes, 108, 7, 0)
+    account_tar_octal(mut bytes, 116, 7, 0)
+    account_tar_octal(mut bytes, 124, 11, core.napi.js_f64(c.env, c.arg(2))?.to_u64())
+    account_tar_octal(mut bytes, 136, 11, core.napi.js_f64(c.env, c.arg(3))?.to_u64() / 1000)
+    account_tar_copy(mut bytes, 148, "        0")
+    account_tar_copy(mut bytes, 257, "ustar")
+    account_tar_copy(mut bytes, 263, "00")
+    account_tar_copy(mut bytes, 345, prefix)
+    let checksum: u64 = 0
+    for byte in bytes.view_of() { checksum += byte.to_u64() }
+    account_tar_octal(mut bytes, 148, 6, checksum)
+    bytes.items[154] = 0
+    c.string(std.text.from_utf8_lossy(bytes.view_of()))?
+}

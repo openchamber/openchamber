@@ -1,0 +1,14 @@
+# Agent configuration
+
+`plan(snapshot, operation)` resolves a single OpenCode agent for the three reads and three mutations under `/api/config/agents/:name`. It has no effects. `occomposer` owns Markdown parsing and disabled-agent listing. Use `Update` for the whole PATCH route, including the disabled flag.
+
+## Host contract
+
+Check owner access and checkout trust before reading files. Keep the same config lock from source discovery through commit and revision reload. `trusted` defaults to false. Revalidate authorization, cancellation, file identity and containment before writes. Do not construct paths from unvalidated names. Return an error on I/O failure instead of passing a missing source.
+
+* `user_md` and `project_md` supply the matching file's absolute path and exact bytes as text. Use `raw: .None` with the candidate path for creation or an empty project path without a checkout. Resolve declared names, nested paths and the `agents`, `agent`, `modes`, `mode` directories in web order, nearest checkout ancestor first. Pass occupied candidates too. Set `extra_definitions` for additional matches hidden by this selection.
+* `user`, `overlay`, `project`, `custom` are decoded JSONC layers, each with its trusted absolute path. Use an empty object for a missing file with a known path and `Layer {}` for an absent layer. Preserve JSON key order and use web-compatible numeric representations for revision compatibility. Project Markdown shadows user Markdown. Both precede custom, project, overlay and user JSON. POST rejects duplicates across scopes. Existing project overrides can come from the checkout.
+* `Plan.body` is provisional for mutations. Apply `change` atomically, preserving JSONC comments and unrelated keys. A nonempty `prompt_reference` also requires a separately authorized prompt file write of `prompt_body`. Resolve that reference under the host's approved roots. Reject before modifying anything if either target or rollback cannot be secured. Keep both originals until both writes succeed. Never log the prompt or config.
+* For `reload_revision` after a successful JSON write, return `committed(plan.body, fresh_snapshot)` under the same lock. A JSONC editor can retain the original key order, so only the stored entry gives the correct revision. A reload failure after a successful commit requires a fresh read before retrying. Invalidate the affected catalog after commit.
+
+The editor only exposes canonical fields. To preserve unknown configuration, an edit retains unrecognized agent keys and untouched request extensions, even when the web writer would drop them. Explicit DELETE removes the definition. A config that is not an object and a broken Markdown header fail closed. An `agents` entry that is not an object reads as empty, as in web, so the editor can replace or delete it. An `agents` or `agent` section that is not an object defines nothing.

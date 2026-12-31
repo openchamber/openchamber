@@ -1,0 +1,155 @@
+namespace core
+
+priv fn chat_frame(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_dict(["flow", "state", "owner", "directory"], [c.string("lead.chat.flow")?, c.receiver(), c.arg(0), c.arg(1)])?
+}
+
+priv fn chat_signal(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(core.napi.js_global(c.env, "AbortSignal")?, "timeout", [c.number(10000.0)?])?
+}
+
+priv fn chat_history(c: Call, frame: u64, cursor: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.lead_dict(["sessionID", "limit"], [c.get(frame, "owner")?, c.number(50.0)?])?
+    if c.lead_truth(cursor)? { c.set(input, "cursor", cursor)? } else { c.set(input, "order", c.string("desc")?)? }
+    let response = c.method(c.get(c.get(frame, "client")?, "message")?, "list", [input, c.get(frame, "options")?])?
+    lead_next(c, frame, response, "history", "")?
+}
+
+pub fn chat_publish(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = c.arg(4)
+    if core.napi.js_type(c.env, text)? != .Undefined {
+        let chars = c.method(core.napi.js_global(c.env, "Array")?, "from", [text])?
+        if !c.lead_truth(c.method(text, "trim", [])?)? || activity_size(c, chars)? > 32000 {
+            return c.lead_error(c.receiver(), "error", "Pass 1 to 32,000 characters of Markdown in text.", 400.0)?
+        }
+    }
+    let frame = chat_frame(c)?
+    c.set(frame, "text", text)?
+    c.set(frame, "mark", c.arg(2))?
+    c.set(frame, "anchor", c.arg(3))?
+    c.set(frame, "client", c.lead_invoke(c.receiver(), "client", [c.arg(1)])?)?
+    c.set(frame, "options", c.lead_dict(["signal"], [chat_signal(c)?])?)?
+    c.set(frame, "delivered", core.napi.js_list(c.env, [])?)?
+    chat_history(c, frame, c.undefined())?
+}
+
+priv fn chat_user(c: Call, row: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    lead_kind(c, row, "type", "user")? || lead_kind(c, row, "type", "synthetic")?
+}
+
+priv fn chat_scan(c: Call, frame: u64, state: u64, page: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.get(state, "api")?
+    let delivered = c.get(frame, "delivered")?
+    let ended = for row in draft_items(c, page, "data")? {
+        if lead_kind(c, row, "type", "idle")? { break true }
+        let id = c.get(row, "id")?
+        if lead_kind(c, row, "type", "assistant")? {
+            if c.lead_same(id, c.get(frame, "anchor")?)? {
+                c.set(frame, "caller", c.method(c.get(api, "author")?, "parse", [row])?)?
+            } else if input_has(c, frame, "caller")? && c.lead_truth(c.get(frame, "turn")?)? && (lead_kind(c, row, "finish", "stop")? || c.lead_truth(c.get(row, "error")?)?) { break true }
+        }
+        if !chat_user(c, row)? { continue }
+        let user = c.lead_truth(c.lead_invoke(api, "isFromUser", [row])?)?
+        if input_has(c, frame, "caller")? {
+            c.set(frame, "turn", id)?
+            c.set(frame, "started", index_default(c, event_field(c, c.get(row, "time")?, "created")?, c.number(0.0)?)?)?
+            if user { c.set(frame, "direct", c.boolean(true))? }
+        } else if user {
+            let item = core.napi.js_list(c.env, [id, index_default(c, c.get(row, "text")?, c.string("")?)?])?
+            let _ = c.method(delivered, "push", [item])?
+        }
+    } else { false }
+    let cursor = event_field(c, c.get(page, "cursor")?, "next")?
+    if !ended && c.lead_truth(cursor)? { return chat_history(c, frame, cursor)? }
+    if !input_has(c, frame, "caller")? || !c.lead_truth(c.get(frame, "turn")?)? { core.napi.js_raise(c.env, "Error", "Could not identify the calling turn. Retry lead.publish.")? }
+    if input_has(c, frame, "direct")? {
+        return c.lead_dict(["published", "instruction"], [c.boolean(false), c.string("Your reply already appears in Chat. Answer the user normally.")?])?
+    }
+    let arrived = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [c.method(delivered, "reverse", [])?])?
+    c.set(frame, "arrived", arrived)?
+    let inbox = c.get(c.get(c.get(frame, "client")?, "session")?, "inbox")?
+    let query = c.lead_dict(["sessionID"], [c.get(frame, "owner")?])?
+    lead_next(c, frame, c.method(inbox, "list", [query, c.get(frame, "options")?])?, "inbox", "")?
+}
+
+priv fn chat_inbox(c: Call, frame: u64, state: u64, items: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.get(state, "api")?
+    let arrived = c.get(frame, "arrived")?
+    let started = core.napi.js_f64(c.env, c.get(frame, "started")?)?
+    for item in folder_rows(c, items)? {
+        if !chat_user(c, item)? { continue }
+        let time = event_field(c, c.get(item, "time")?, "created")?
+        if !missing_value(c, time)? && core.napi.js_f64(c.env, time)? < started { continue }
+        let payload = c.get(item, "payload")?
+        let message = c.lead_dict(["type", "metadata"], [c.get(item, "type")?, c.get(payload, "metadata")?])?
+        if c.lead_truth(c.lead_invoke(api, "isFromUser", [message])?)? {
+            let _ = c.method(arrived, "set", [c.get(item, "id")?, index_default(c, c.get(payload, "text")?, c.string("")?)?])?
+        }
+    }
+    let owner = c.get(frame, "owner")?
+    if !input_has(c, frame, "text")? {
+        let db = chat_db(c, state)?
+        let saved = c.lead_sql(db, "get", "SELECT id FROM lead_chat_replies WHERE owner=? AND anchor=? ORDER BY rowid DESC LIMIT 1", [owner, c.get(frame, "anchor")?])?
+        if c.lead_truth(saved)? {
+            let id = c.get(saved, "id")?
+            let queued = c.lead_sql(db, "get", "SELECT 1 FROM lead_publications WHERE owner=? AND anchor=?", [owner, c.string("reply:${c.text(id)?}")?])?
+            if c.lead_truth(queued)? {
+                return c.lead_dict(["pending", "messageId", "instruction"], [c.boolean(true), id, c.string("The reply is saved. OpenChamber will retry delivery. Do not send it again.")?])?
+            }
+            return c.lead_dict(["published", "messageId"], [c.boolean(true), id])?
+        }
+        let _ = c.method(c.get(state, "journal")?, "stagePublication", [owner, c.get(frame, "anchor")?, c.get(frame, "mark")?])?
+        return c.lead_dict(["pending", "instruction"], [c.boolean(true), c.string("Write the final answer now, without further tools.")?])?
+    }
+    lead_next(c, frame, lead_invoke_optional(c, state, "queued", [owner])?, "queued", "")?
+}
+
+priv fn chat_queue(c: Call, frame: u64, state: u64, items: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let arrived = c.get(frame, "arrived")?
+    let started = core.napi.js_f64(c.env, c.get(frame, "started")?)?
+    for item in folder_rows(c, items)? {
+        if c.lead_truth(c.get(item, "scheduledTask")?)? || c.lead_truth(c.get(item, "action")?)? { continue }
+        let at = c.get(item, "createdAt")?
+        if !missing_value(c, at)? && core.napi.js_f64(c.env, at)? >= started {
+            let _ = c.method(arrived, "set", [c.get(item, "id")?, c.get(item, "text")?])?
+        }
+    }
+    let owner = c.get(frame, "owner")?
+    let db = chat_db(c, state)?
+    let turn = c.get(frame, "turn")?
+    let row = c.lead_sql(db, "get", "SELECT ids FROM lead_seen_input WHERE owner=? AND turn=?", [owner, turn])?
+    let seen = lead_new(c, "Set")?
+    if c.lead_truth(row)? {
+        let api = c.get(state, "api")?
+        let raw = c.method(c.get(api, "text")?, "parse", [c.get(row, "ids")?])?
+        seen = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [c.lead_decode(c.get(api, "ids")?, raw)?])?
+    }
+    let array = core.napi.js_global(c.env, "Array")?
+    let ids = c.method(array, "from", [c.method(arrived, "keys", [])?])?
+    let messages = Vec.new<u64>()
+    for key in folder_rows(c, ids)? {
+        if !c.lead_truth(c.method(seen, "has", [key])?)? { messages.push(c.lead_dict(["id", "text"], [key, c.method(arrived, "get", [key])?])?) }
+    }
+    if !messages.is_empty() {
+        let all = c.method(c.method(array, "from", [seen])?, "concat", [ids])?
+        let _ = c.lead_sql(db, "run", "INSERT OR REPLACE INTO lead_seen_input VALUES(?,?,?)", [owner, turn, c.lead_json(all)?])?
+        return c.lead_dict(["published", "messages", "instruction"], [c.boolean(false), core.napi.js_list(c.env, messages)?, c.string("The user wrote while you were working. Account for these messages and call lead.publish with the updated text.")?])?
+    }
+    let at = lead_now(c)?
+    let anchor = c.get(frame, "anchor")?
+    let count = c.lead_sql(db, "get", "SELECT count(*) AS n FROM lead_chat_replies WHERE owner=? AND anchor=?", [owner, anchor])?
+    let n = c.string(lead_string(c, event_field(c, count, "n")?)?)?
+    let suffix = c.text(c.method(n, "padStart", [c.number(8.0)?, c.string("0")?])?)?
+    let id = c.string("${c.text(anchor)?}_published_$suffix")?
+    let message = delta_copy(c, c.get(frame, "caller")?)?
+    c.set(message, "type", c.string("assistant")?)?
+    c.set(message, "id", id)?
+    c.set(message, "finish", c.string("stop")?)?
+    c.set(message, "time", c.lead_dict(["created", "completed"], [at, at])?)?
+    let part = c.lead_dict(["type", "text"], [c.string("text")?, c.get(frame, "text")?])?
+    c.set(message, "content", core.napi.js_list(c.env, [part])?)?
+    c.set(frame, "message", message)?
+    c.set(frame, "db", db)?
+    let result = c.lead_invoke(state, "serialize", [owner, lead_step(c, frame, "deliver")?])?
+    lead_next(c, frame, result, "delivered", "retry")?
+}

@@ -2,6 +2,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const DEFAULT_RECONNECT_MAX_ATTEMPTS = 5;
 const DEFAULT_READY_TIMEOUT_SEC = 30;
+const LOGIN_TIMEOUT_MS = 10_000;
+const UNNAMED_SERVER_RETRY_MS = 500;
 
 class SshConnectCancelled extends Error {
   constructor() {
@@ -69,6 +71,23 @@ export const waitLocalForwardReady = async (localPort, signal) => {
     pollMs = Math.min(pollMs * 2, 2000);
   }
   throw new Error('Timed out waiting for forwarded OpenChamber health');
+};
+
+export const loginSender = async (serverId, cancelled) => {
+  if (!serverId) return (url, request) => fetch(url, { ...request, signal: AbortSignal.timeout(LOGIN_TIMEOUT_MS) });
+  const { fetchFromServer, ServerNotNamedError } = await import('../host-shared/lib/dev-tunnel/client.js');
+  return async (url, request) => {
+    const identitySignal = AbortSignal.any([cancelled, AbortSignal.timeout(DEFAULT_READY_TIMEOUT_SEC * 1000)]);
+    while (true) {
+      try {
+        return await fetchFromServer(url, { ...request, serverId, identitySignal, signal: () => AbortSignal.timeout(LOGIN_TIMEOUT_MS) });
+      } catch (error) {
+        cancelled.throwIfAborted();
+        if (!(error instanceof ServerNotNamedError) || identitySignal.aborted) throw error;
+        await delay(UNNAMED_SERVER_RETRY_MS, undefined, { signal: identitySignal }).catch(() => cancelled.throwIfAborted());
+      }
+    }
+  };
 };
 
 export const reconnectAfterDrop = async (manager, id, droppedReason) => {

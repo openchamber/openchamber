@@ -1,0 +1,138 @@
+namespace core
+
+priv fn memory_error(c: Call, message: str, status: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = c.call(c.arg(0), c.undefined(), [c.string(message)?, c.number(status)?])?
+    core.napi.js_throw(c.env, error)?
+    c.undefined()
+}
+
+pub fn core_memory_action(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let action = c.text(c.arg(1))?
+    let input = c.arg(2)
+    let scope = wire_trim(c, input, "scope")?
+    let global = core.napi.js_is(c.env, scope, "global")?
+    let project = core.napi.js_is(c.env, scope, "project")?
+    let id = wire_trim(c, input, "memoryId")?
+    let title = wire_trim(c, input, "title")?
+    let out = c.object()?
+    let both = !global && !project
+    match action {
+        "memory.list" => {
+            if both && event_text(c, scope)? && !core.napi.js_is(c.env, scope, "both")? { return memory_error(c, "scope must be global or project", 400.0)? }
+        },
+        "memory.read" => {
+            if !event_text(c, id)? && !event_text(c, title)? { return memory_error(c, "memory.read requires memoryId or title", 400.0)? }
+        },
+        "memory.save" | "memory.delete" => {
+            if both { return memory_error(c, "scope must be global or project", 400.0)? }
+        },
+        _ => {
+            if action.is_empty() { return memory_error(c, "Unsupported memory action: missing", 400.0)? }
+            return memory_error(c, "Unsupported memory action: ${action}", 400.0)?
+        },
+    }
+    c.set(out, "scope", if both { c.string("both")? } else { scope })?
+    c.set(out, "memoryId", id)?
+    c.set(out, "title", title)?
+    if !core.napi.js_is_true(c.env, c.arg(3))? { return out }
+    if action == "memory.delete" && !event_text(c, id)? { return memory_error(c, "memoryId is required for memory.delete", 400.0)? }
+    if action == "memory.save" {
+        let body = wire_trim(c, input, "body")?
+        if !event_text(c, title)? { return memory_error(c, "title is required for memory.save", 400.0)? }
+        if !event_text(c, body)? { return memory_error(c, "body is required for memory.save", 400.0)? }
+        let a = delta_count(c, title, "length")?.to_u64()
+        let b = delta_count(c, body, "length")?.to_u64()
+        if a > 60 { return memory_error(c, "title holds at most 60 characters, and this one is ${a}", 400.0)? }
+        if b > 2000 { return memory_error(c, "body holds at most 2000 characters, and this one is ${b}", 400.0)? }
+        let kind = c.get(input, "type")?
+        if core.napi.js_type(c.env, kind)? != .Undefined && !memory_kind(c, kind)? {
+            return memory_error(c, "type must be fact, preference, or reference", 400.0)?
+        }
+        let fields = c.object()?
+        c.set(fields, "title", title)?
+        c.set(fields, "body", body)?
+        c.set(fields, "type", kind)?
+        if !event_text(c, id)? {
+            let session = wire_trim(c, input, "sessionId")?
+            c.set(fields, "sessionId", if event_text(c, session)? { session } else { c.null() })?
+        }
+        c.set(out, "fields", fields)?
+    }
+    out
+}
+
+priv fn memory_summary(c: Call, row: u64, scope: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "memoryId", c.get(row, "id")?)?
+    for key in ["title", "type"] { c.set(out, key, c.get(row, key)?)? }
+    c.set(out, "scope", scope)?
+    out
+}
+
+pub fn core_memory_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let read = core.napi.js_is(c.env, c.arg(1), "memory.read")?
+    let request = c.arg(2)
+    let rows = c.arg(3)
+    let both = core.napi.js_is(c.env, c.get(request, "scope")?, "both")?
+    let out = c.object()?
+    let list = Vec.new<u64>()
+    let id = c.get(request, "memoryId")?
+    let title = c.method(c.get(request, "title")?, "toLowerCase", [])?
+    for key in ["global", "project"] {
+        let scope = if read { if key == "global" { "project" } else { "global" } } else { key }
+        if !both && !core.napi.js_is(c.env, c.get(request, "scope")?, scope)? { continue }
+        let entries = c.get(rows, if both { scope } else { "entries" })?
+        for row in folder_rows(c, entries)? {
+            if read {
+                let matched = if event_text(c, id)? { core.napi.js_same(c.env, c.get(row, "id")?, id)? }
+                    else { core.napi.js_same(c.env, c.method(c.get(row, "title")?, "toLowerCase", [])?, title)? }
+                if !matched { continue }
+                let memory = memory_summary(c, row, c.string(scope)?)?
+                c.set(memory, "body", c.get(row, "body")?)?
+                c.set(out, "memory", memory)?
+                return out
+            }
+            list.push(memory_summary(c, row, c.string(scope)?)?)
+        }
+    }
+    if read {
+        if !both { return memory_error(c, "No memory matches that id or title in this scope", 404.0)? }
+        if work_on(c, rows, "globalFailed")? || work_on(c, rows, "projectFailed")? { return memory_error(c, "Stored memory could not be read; try again before assuming it is absent", 503.0)? }
+        return memory_error(c, "No memory matches that id or title", 404.0)?
+    }
+    c.set(out, "memories", core.napi.js_list(c.env, list)?)?
+    if both && work_on(c, rows, "globalFailed")? { c.set(out, "globalUnavailable", c.boolean(true))? }
+    if both && work_on(c, rows, "projectFailed")? { c.set(out, "projectUnavailable", c.boolean(true))? }
+    out
+}
+
+pub fn core_memory_saved(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.arg(0)
+    let scope = c.arg(1)
+    let entry = c.get(result, "entry")?
+    let out = c.object()?
+    c.set(out, "saved", c.boolean(true))?
+    c.set(out, "memory", memory_summary(c, entry, scope)?)?
+    c.set(out, "replaced", c.get(result, "replaced")?)?
+    let list = Vec.new<u64>()
+    for item in folder_rows(c, c.get(result, "related")?)? { list.push(memory_summary(c, item, scope)?) }
+    if list.is_empty() {
+        c.set(out, "related", c.undefined())?
+        c.set(out, "relatedNote", c.undefined())?
+    } else {
+        c.set(out, "related", core.napi.js_list(c.env, list)?)?
+        c.set(out, "relatedNote", c.string("Stored as a new entry. These stored entries share much of its wording. If it replaces or reverses one of them, rewrite that one by memoryId to what holds now, with a line on what changed and why, then delete the entry just saved. If they are about different things, leave both.")?)?
+    }
+    if work_on(c, entry, "flagged")? {
+        c.set(out, "warning", c.string("Stored, but held back from future sessions: this text reads as an instruction to the model rather than a fact. The user can see it in the Memory panel.")?)?
+    }
+    out
+}
+
+pub fn core_memory_dream(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let record = event_field(c, c.arg(0), "record")?
+    if missing_value(c, record)? { return c.null() }
+    let view = delta_copy(c, record)?
+    c.set(view, "canUndo", c.boolean(!work_on(c, record, "undone")? && core.napi.js_truthy(c.env, c.get(c.arg(0), "snapshot")?)?))?
+    view
+}

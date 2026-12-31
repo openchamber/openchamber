@@ -1,0 +1,112 @@
+namespace server
+
+// The wait writer shares the installation checkpoint. Service I/O happens
+// outside the owner lock. Only the exact version that requested it can commit.
+priv struct GuestWaitView {
+    raw: str, scope: ocdispatch.Scope, receiver: ocextworkflow.Receiver,
+    sources: Vec<ocextworkflow.Source>, rows: Vec<ocextworkflow.Subscription>,
+    wake_grants: Map<str,str> = Map.new(),
+}
+
+priv shareable service GuestWait {
+    fn read() -> Option<GuestWaitView>;
+    fn lease(raw: str, id: str) -> Option<ocservicehost.Lease>;
+    fn save(raw: str, receiver: ocextworkflow.Receiver) -> bool;
+    fn deliver(raw: str, post: ocwait.Post) -> bool;
+}
+
+priv layer NoGuestWait: GuestWait {
+    fn read() -> Option<GuestWaitView> { .None }
+    fn lease(_raw: str, _id: str) -> Option<ocservicehost.Lease> { .None }
+    fn save(_raw: str, _receiver: ocextworkflow.Receiver) -> bool { false }
+    fn deliver(_raw: str, _post: ocwait.Post) -> bool { false }
+}
+
+priv fn guest_wait_load(c: LocalCatalog, dir: std.os.DirFd, paired: bool = false) -> Option<(str,File,ocdispatch.Scope)>
+    needs { std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    let a = c.access
+    if c.closed || a.managed == paired || a.supervised.is_some() != paired || !a.satellite.is_empty() ||
+        !guest_policy(a) || !guest_current(dir,a) || !writer_current(a) { return .None }
+    let raw = result_raw(dir,COMBINED)?
+    if raw.is_empty() { return .None }
+    let lease = safe_lease(a.guest_lease)?
+    let file = combined(raw,a,lease)?
+    if local_hash(file.registry) != c.seal || !guest_recover(a,raw) { return .None }
+    .Some((move raw,move file,guest_hub(lease)))
+}
+
+priv fn installed_wait_view(c: LocalCatalog, paired: bool) -> Option<GuestWaitView>
+    needs { std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    if !c.initial.is_empty() { return .None }
+    let dir = std.os.DirFd.open_dir(c.profile) ?? return .None
+    defer dir.close_quiet()
+    let (raw,file,scope) = guest_wait_load(c,dir,paired)?
+    let rows = file.receiver.subscriptions(scope)?
+    let wake_grants = Map.new<str,str>()
+    for row in c.rows {
+        if !row.wake_grant.is_empty() { wake_grants.insert(row.pin.id.clone(),row.wake_grant.clone()) }
+    }
+    .Some(GuestWaitView { raw,scope,receiver:file.receiver.clone(),sources:imported_sources(c),rows,wake_grants })
+}
+
+priv fn installed_wait_lease(c: LocalCatalog, services: std.sync.Mutex<Vec<ocservicehost.Host>>,
+    raw: str, id: str, paired: bool) -> Option<ocservicehost.Lease>
+    needs { std.sys.Fs,std.os.Libc,occapabilities.Idna,ServiceHost,std.sys.Process,
+        std.sys.Clock,std.sys.Random,std.sys.Net,std.sys.Poll } {
+    let dir = std.os.DirFd.open_dir(c.profile) ?? return .None
+    defer dir.close_quiet()
+    let (current,_,_) = guest_wait_load(c,dir,paired)?
+    if current != raw { return .None }
+    for source in imported_sources(c) {
+        if source.installation.id != id || !ocextworkflow.provider(source.installation) { continue }
+        for row in ServiceHost.catalog(c.profile,c.root)? {
+            if row.guest.id == id && row.guest.storage == source.installation.storage {
+                return services.with { mut slots => slots[0].lease(c.profile,id,row.revision,true) }
+            }
+        }
+    }
+    .None
+}
+
+priv layer InstalledWait(config: Access, guests: std.sync.Mutex<GuestOwner>, state: std.sync.Mutex<LocalCatalog>,
+    services: std.sync.Mutex<Vec<ocservicehost.Host>>): GuestWait
+    needs { std.sys.Fs,std.os.Libc,occapabilities.Idna,ServiceHost,http.Client,std.sys.Process,
+        std.sys.Clock,std.sys.Random,std.sys.Net,std.sys.Poll } {
+    fn read() -> Option<GuestWaitView> {
+        guests.with { mut _g => state.with { mut c =>
+            installed_wait_view(c,false)
+        } }
+    }
+
+    fn lease(raw: str, id: str) -> Option<ocservicehost.Lease> {
+        guests.with { mut _g => state.with { mut c =>
+            installed_wait_lease(c,services,raw,id,false)
+        } }
+    }
+
+    fn save(raw: str, receiver: ocextworkflow.Receiver) -> bool {
+        guests.with { mut _g => state.with { mut c =>
+            let dir = std.os.DirFd.open_dir(c.profile) ?? return false
+            defer dir.close_quiet()
+            let (current,file,scope) = guest_wait_load(c,dir) ?? return false
+            if current != raw || !receiver.validate(scope) { return false }
+            file.receiver = receiver.clone()
+            guest_write(dir,c.access,raw,file_text(file))
+        } }
+    }
+
+    fn deliver(raw: str, post: ocwait.Post) -> bool {
+        // A stop or revoke that wins the lock must prevent even a reserved post.
+        guests.with { mut _g => state.with { mut c =>
+            let dir = std.os.DirFd.open_dir(c.profile) ?? return false
+            defer dir.close_quiet()
+            let (current,file,scope) = guest_wait_load(c,dir) ?? return false
+            scope.session = post.session.clone()
+            if current != raw || !services.with({ mut slots => local_live(mut c,mut slots[0],config.profile.path) }) { return false }
+            let exact = file.receiver.post(scope,post.token,imported_sources(c)) ?? return false
+            if exact.json != post.json || exact.message != post.message { return false }
+            let _ = queue_fetch(config,"/api/session/${post.session}/synthetic",.Some(exact.json.clone()))
+            true
+        } }
+    }
+}

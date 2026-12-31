@@ -1,0 +1,165 @@
+namespace occapabilities
+
+@derive(std.Json)
+pub struct Environment {
+    pub names: Vec<str>,
+    pub secrets: Vec<str>,
+}
+
+/// What the project settings show. Values never leave the file.
+pub struct ProjectEnvironment {
+    pub names: Vec<str> = []
+    pub command: Option<str> = .None
+    pub secrets: Vec<str> = []
+    pub agents: bool = true
+}
+
+@derive(Copy, Eq)
+pub enum EnvironmentError { Unreadable, InvalidJson, InvalidShape }
+
+pub fn EnvironmentError.json(e: EnvironmentError) -> str {
+    let message = match e {
+        .Unreadable => "environment.json is unreadable: error",
+        .InvalidJson => "environment.json is not valid JSON",
+        .InvalidShape => "environment.json does not match the expected shape",
+    }
+    "{\"error\":${std.json.encode(message)}}"
+}
+
+priv fn valid_key(name: str, project: bool) -> bool {
+    if name.is_empty() || name == "__proto__" || name.len() > (if project { 512 } else { 256 }) { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c == '_' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') { continue }
+        if project && c == '-' { continue }
+        if (!project && i == 0) || c < '0' || c > '9' { return false }
+    }
+    true
+}
+
+priv fn units(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() { n += if c > 65535 { 2 } else { 1 } }
+    n
+}
+
+// JSON.parse keeps the last occurrence of a decoded key. Index positions
+// before validation so discarded values never invalidate a profile.
+priv fn positions(node: std.json.DocNode) -> Map<str, u64> {
+    let last = Map.new<str, u64>()
+    let fields = node.fields()
+    let index: u64 = 0
+    while fields.next(node) is .Some(field) {
+        index += 1
+        last.insert(field.key_str(), index)
+    }
+    last
+}
+
+priv fn names(node: std.json.DocNode) -> Vec<str> fails { EnvironmentError } {
+    if !node.is_object() { fail .InvalidShape }
+    let last = positions(node)
+    if last.len() > 200 { fail .InvalidShape }
+    let keys: Vec<str> = []
+    let fields = node.fields()
+    let index: u64 = 0
+    while fields.next(node) is .Some(field) {
+        index += 1
+        let key = field.key_str()
+        if last.lookup(key) != .Some(index) { continue }
+        if !valid_key(key, false) { fail .InvalidShape }
+        let value = field.value.as_str() ?? fail .InvalidShape
+        if units(value) > 32000 { fail .InvalidShape }
+        keys.push(move key)
+    }
+    keys.sort()
+    keys
+}
+
+priv fn entry(node: std.json.DocNode, project: bool) -> ProjectEnvironment fails { EnvironmentError } {
+    if !node.is_object() { fail .InvalidShape }
+    let out = ProjectEnvironment {}
+    let last = positions(node)
+    let index: u64 = 0
+    let fields = node.fields()
+    while fields.next(node) is .Some(field) {
+        index += 1
+        let key = field.key_str()
+        if last.lookup(key) != .Some(index) { continue }
+        if key == "variables" { out.names = names(field.value)? }
+        if key == "secrets" { out.secrets = names(field.value)? }
+        if project && key == "agents" {
+            if field.value.as_bool() != .Some(false) { fail .InvalidShape }
+            out.agents = false
+        }
+        if project && key == "command" {
+            let cmd = trim(field.value.as_str() ?? fail .InvalidShape)
+            if cmd.is_empty() || units(cmd) > 4000 { fail .InvalidShape }
+            out.command = .Some(cmd)
+        }
+    }
+    out
+}
+
+// An empty id selects the user entry.
+priv fn describe(raw: [u8], id: str) -> ProjectEnvironment fails { EnvironmentError } {
+    let doc = std.json.Doc.parse_bytes_with(raw, std.json.ParseOptions { max_depth: raw.len() }) ?? fail .InvalidJson
+    let root = doc.root()
+    if !root.is_object() { fail .InvalidShape }
+    let supported = false
+    let found = ProjectEnvironment {}
+    let last = positions(root)
+    let index: u64 = 0
+    let fields = root.fields()
+    while fields.next(root) is .Some(field) {
+        index += 1
+        let key = field.key_str()
+        if last.lookup(key) != .Some(index) { continue }
+        if key == "version" { supported = field.value.to_value().as_f64() == .Some(1.0) }
+        if key == "user" {
+            let user = entry(field.value, false)?
+            if id.is_empty() { found = user }
+        }
+        if key == "projects" {
+            let projects = field.value
+            if !projects.is_object() { fail .InvalidShape }
+            let ids = positions(projects)
+            let pos: u64 = 0
+            let items = projects.fields()
+            while items.next(projects) is .Some(item) {
+                pos += 1
+                if ids.lookup(item.key_str()) != .Some(pos) { continue }
+                if !valid_key(item.key_str(), true) { fail .InvalidShape }
+                let one = entry(item.value, true)?
+                if !id.is_empty() && item.key_str() == id { found = one }
+            }
+        }
+    }
+    if !supported { fail .InvalidShape }
+    found
+}
+
+priv fn stored_environment(data_dir: str, id: str) -> ProjectEnvironment needs { std.sys.Fs } fails { EnvironmentError } {
+    if !ocdirlock.absolute(data_dir) {
+        fail .Unreadable
+    }
+    let path = std.path.join(data_dir, "environment.json")
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, std.u64.MAX) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return ProjectEnvironment {},
+        std.sys.IoError { .. } => fail .Unreadable,
+    }
+    describe(raw.view_of(), id)?
+}
+
+pub fn environment(data_dir: str) -> Environment needs { std.sys.Fs } fails { EnvironmentError } {
+    let user = stored_environment(data_dir, "")?
+    Environment { names: user.names.clone(), secrets: user.secrets.clone() }
+}
+
+/// `id` is the storage identity of the project. An unknown one has no entry.
+pub fn project_environment(data_dir: str, id: str) -> ProjectEnvironment needs { std.sys.Fs } fails { EnvironmentError } {
+    if !valid_key(id, true) { fail .InvalidShape }
+    stored_environment(data_dir, id)?
+}
+
+pub fn valid_project(id: str) -> bool { valid_key(id, true) }

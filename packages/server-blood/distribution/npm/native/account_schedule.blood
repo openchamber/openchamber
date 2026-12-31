@@ -1,0 +1,138 @@
+namespace core
+
+priv fn scheduler_now(c: Call) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_f64(c.env, c.call(c.get(c.arg(0), "now")?, c.undefined(), [])?)?
+}
+
+priv fn scheduler_map(c: Call, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.get(c.arg(0), key)?
+}
+
+priv fn scheduler_keys(c: Call, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(core.napi.js_global(c.env, "Array")?, "from", [c.method(scheduler_map(c, key)?, "keys", [])?])?
+}
+
+priv fn scheduler_mode(c: Call, name: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let adapter = c.method(scheduler_map(c, "adapters")?, "get", [name])?
+    sync_default(c, adapter, "upload", c.undefined())?
+}
+
+priv fn scheduler_idle(c: Call, upload: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    !account_missing(c, upload)? && core.napi.js_is(c.env, c.get(upload, "mode")?, "idle")?
+}
+
+priv fn scheduler_enqueue(c: Call, name: u64, at: f64, immediate: bool, first: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let upload = c.object()?
+    c.set(upload, "at", c.number(at)?)?
+    c.set(upload, "immediate", c.boolean(immediate))?
+    c.set(upload, "firstAt", first)?
+    let _ = c.method(scheduler_map(c, "uploads")?, "set", [name, upload])?
+}
+
+pub fn account_mark_dirty(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = c.arg(1)
+    let mode = scheduler_mode(c, name)?
+    if account_missing(c, mode)? { return c.boolean(false) }
+    let now = scheduler_now(c)?
+    let user = core.napi.js_is(c.env, sync_default(c, c.arg(2), "origin", c.null())?, "user")?
+    let pending = c.method(scheduler_map(c, "uploads")?, "get", [name])?
+    let first = sync_default(c, pending, "firstAt", c.number(now)?)?
+    let delay = if user || scheduler_idle(c, mode)? { 0.0 } else { core.napi.js_f64(c.env, c.get(mode, "ms")?)? }
+    scheduler_enqueue(c, name, now + delay, user, first)?
+    c.boolean(true)
+}
+
+priv fn scheduler_due(c: Call, name: u64, mode: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pending = c.method(scheduler_map(c, "uploads")?, "get", [name])?
+    let at = core.napi.js_f64(c.env, c.get(pending, "at")?)?
+    if !scheduler_idle(c, mode)? || core.napi.js_truthy(c.env, c.get(pending, "immediate")?)? { return at }
+    let limit = core.napi.js_f64(c.env, c.get(pending, "firstAt")?)? + core.napi.js_f64(c.env, c.get(mode, "maxWaitMs")?)?
+    let since = scheduler_map(c, "idleSince")?
+    if core.napi.js_same(c.env, since, c.null())? { return limit }
+    std.num.min(limit, std.num.max(at, core.napi.js_f64(c.env, since)? + 60000.0))
+}
+
+pub fn account_next_wake(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let at = core.napi.js_f64(c.env, scheduler_map(c, "lastFull")?)? + 600000.0
+    let names = scheduler_keys(c, "uploads")?
+    let idle = false
+    for i in 0..core.napi.js_len(c.env, names)?.to_u64() {
+        let name = core.napi.js_at(c.env, names, i.to_u32())?
+        let mode = scheduler_mode(c, name)?
+        at = std.num.min(at, scheduler_due(c, name, mode)?)
+        if scheduler_idle(c, mode)? { idle = true }
+    }
+    let pulls = scheduler_keys(c, "pulls")?
+    for i in 0..core.napi.js_len(c.env, pulls)?.to_u64() {
+        let name = core.napi.js_at(c.env, pulls, i.to_u32())?
+        let time = c.method(scheduler_map(c, "pulls")?, "get", [name])?
+        at = std.num.min(at, core.napi.js_f64(c.env, time)?)
+    }
+    if idle { at = std.num.min(at, scheduler_now(c)? + 15000.0) }
+    c.number(std.num.max(scheduler_now(c)?, at) - scheduler_now(c)?)?
+}
+
+priv fn scheduler_pull(c: Call, rounds: u64, name: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, c.method(rounds, "has", [name])?)? {
+        let mode = if scheduler_idle(c, scheduler_mode(c, name)?)? { "pull-only" } else { "full" }
+        let _ = c.method(rounds, "set", [name, c.string(mode)?])?
+    }
+}
+
+pub fn account_rounds(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, c.arg(1))? {
+        c.set(c.arg(0), "idleSince", c.null())?
+    } else if core.napi.js_same(c.env, scheduler_map(c, "idleSince")?, c.null())? {
+        c.set(c.arg(0), "idleSince", c.number(scheduler_now(c)?)?)?
+    }
+    let rounds = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    let uploads = scheduler_keys(c, "uploads")?
+    for i in 0..core.napi.js_len(c.env, uploads)?.to_u64() {
+        let name = core.napi.js_at(c.env, uploads, i.to_u32())?
+        if scheduler_due(c, name, scheduler_mode(c, name)?)? <= scheduler_now(c)? {
+            let _ = c.method(rounds, "set", [name, c.string("full")?])?
+        }
+    }
+    let pulls = scheduler_keys(c, "pulls")?
+    for i in 0..core.napi.js_len(c.env, pulls)?.to_u64() {
+        let name = core.napi.js_at(c.env, pulls, i.to_u32())?
+        let time = c.method(scheduler_map(c, "pulls")?, "get", [name])?
+        if core.napi.js_f64(c.env, time)? <= scheduler_now(c)? { scheduler_pull(c, rounds, name)? }
+    }
+    if scheduler_now(c)? >= core.napi.js_f64(c.env, scheduler_map(c, "lastFull")?)? + 600000.0 {
+        c.set(c.arg(0), "lastFull", c.number(scheduler_now(c)?)?)?
+        let adapters = scheduler_keys(c, "adapters")?
+        for i in 0..core.napi.js_len(c.env, adapters)?.to_u64() {
+            scheduler_pull(c, rounds, core.napi.js_at(c.env, adapters, i.to_u32())?)?
+        }
+    }
+    rounds
+}
+
+pub fn account_retry(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let statuses = c.method(core.napi.js_global(c.env, "Object")?, "values", [c.arg(2)])?
+    let retry = for i in 0..core.napi.js_len(c.env, statuses)?.to_u64() {
+        let error = c.get(core.napi.js_at(c.env, statuses, i.to_u32())?, "error")?
+        let code = sync_default(c, error, "code", c.null())?
+        if core.napi.js_is(c.env, code, "offline")? || core.napi.js_is(c.env, code, "server_error")? || core.napi.js_is(c.env, code, "rate_limited")? {
+            break true
+        }
+    } else { false }
+    if !retry {
+        c.set(c.arg(0), "backoff", c.number(0.0)?)?
+        return c.undefined()
+    }
+    let delay = std.num.min(900000.0, std.num.max(5000.0, core.napi.js_f64(c.env, scheduler_map(c, "backoff")?)? * 2.0))
+    c.set(c.arg(0), "backoff", c.number(delay)?)?
+    let names = c.method(core.napi.js_global(c.env, "Array")?, "from", [c.method(c.arg(1), "keys", [])?])?
+    for i in 0..core.napi.js_len(c.env, names)?.to_u64() {
+        let name = core.napi.js_at(c.env, names, i.to_u32())?
+        let at = scheduler_now(c)? + delay
+        if core.napi.js_is(c.env, c.method(c.arg(1), "get", [name])?, "full")? {
+            scheduler_enqueue(c, name, at, true, c.number(scheduler_now(c)?)?)?
+        } else {
+            let _ = c.method(scheduler_map(c, "pulls")?, "set", [name, c.number(at)?])?
+        }
+    }
+    c.undefined()
+}

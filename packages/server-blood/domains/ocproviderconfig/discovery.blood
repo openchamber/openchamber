@@ -1,0 +1,216 @@
+namespace ocproviderconfig
+
+/// The models URL for a base address already serialized by the host, which
+/// drops the query. `.None` when the path is not one plain absolute path.
+pub fn models_url(address: str, path: str) -> Option<str> {
+    if !path.starts_with("/") || path.starts_with("//") || path.contains("?") || path.contains("#") { return .None }
+    let start = (address.find("://") ?? return .None) + 3
+    let end = address.find("?") ?? address.len()
+    let slash = address.find_from("/", start) ?? end
+    if slash > end { slash = end }
+    let base = address[slash..end].clone()
+    while base.ends_with("/") { base = base[0..base.len() - 1].clone() }
+    let joined = "$base$path"
+    while joined.contains("//") { joined = joined.replace("//", "/") }
+    .Some("${address[0..slash]}$joined")
+}
+
+priv fn first_positive(items: Vec<std.json.Value>) -> std.json.Value {
+    for item in items { if positive(item) { return item.clone() } }
+    .Null
+}
+
+priv fn found_limit(context: std.json.Value, output: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    if !context.is_null() { out.push("context", context) }
+    if !output.is_null() { out.push("output", output) }
+    out.finish()
+}
+
+// Entries of another type are left out, as in web.
+priv fn string_items(v: std.json.Value) -> Option<std.json.Value> {
+    if !v.is_array() { return .None }
+    let items: Vec<std.json.Value> = []
+    for i in 0..v.len() {
+        let item = v.at(i) ?? .Null
+        if item.is_str() { items.push(item) }
+    }
+    .Some(modalities(list(items)))
+}
+
+priv fn first_list(items: Vec<std.json.Value>) -> Option<std.json.Value> {
+    for item in items { if item.is_array() { return string_items(item) } }
+    .None
+}
+
+priv fn found_capabilities(input: Option<std.json.Value>, output: Option<std.json.Value>, tools: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    if tools.is_bool() { out.push("tools", tools) }
+    if input is .Some(items) { out.push("input", items.clone()) }
+    if output is .Some(items) { out.push("output", items.clone()) }
+    out.finish()
+}
+
+priv fn declared(items: Vec<std.json.Value>) -> std.json.Value {
+    for item in items { if !item.is_null() { return item.clone() } }
+    .Null
+}
+
+priv fn found_cost(raw: std.json.Value) -> std.json.Value {
+    if !raw.is_object() || !get(raw, "tier").is_null() || !price(get(raw, "input")) || !price(get(raw, "output")) { return .Null }
+    let cache = get(raw, "cache")
+    let read = declared([get(raw, "cacheRead"), get(raw, "cache_read"), get(cache, "read")])
+    let write = declared([get(raw, "cacheWrite"), get(raw, "cache_write"), get(cache, "write")])
+    if (!read.is_null() && !price(read)) || (!write.is_null() && !price(write)) { return .Null }
+    let out = put(put(.Null, "input", get(raw, "input")), "output", get(raw, "output"))
+    let prices = std.json.object()
+    if !read.is_null() { prices.push("read", read) }
+    if !write.is_null() { prices.push("write", write) }
+    let kept = prices.finish()
+    if kept.len() == 0 { out } else { put(out, "cache", kept) }
+}
+
+priv fn found_model(raw: std.json.Value) -> Option<std.json.Value> {
+    let id = if raw.is_str() { trim(raw.as_str() ?? "") } else { text(raw, "id") }
+    if id.is_empty() { return .None }
+    let name = id.clone()
+    for k in ["displayName", "display_name", "name"] { if !text(raw, k).is_empty() { name = text(raw, k) } }
+    let out = put(put(.Null, "id", .Str(id)), "name", .Str(name))
+    let limit = get(raw, "limit")
+    let limits = found_limit(
+        first_positive([get(limit, "context"), get(raw, "context_window"), get(raw, "contextWindow"), get(raw, "context_length"), get(raw, "max_input_tokens")]),
+        first_positive([get(limit, "output"), get(raw, "max_output_tokens"), get(raw, "max_completion_tokens"), get(raw, "maxOutputTokens")]))
+    if limits.len() > 0 { out = put(out, "limit", limits) }
+    let able = get(raw, "capabilities")
+    let old = get(raw, "modalities")
+    let input = first_list([get(able, "input"), get(old, "input"), get(raw, "input_modalities")])
+    let output = first_list([get(able, "output"), get(old, "output")])
+    let tools = if get(able, "tools").is_bool() { get(able, "tools") } else { get(raw, "supports_tool_call") }
+    let abilities = found_capabilities(input, output, tools)
+    if abilities.len() > 0 { out = put(out, "capabilities", abilities) }
+    let cost = found_cost(get(raw, "cost"))
+    .Some(if cost.is_null() { out } else { put(out, "cost", cost) })
+}
+
+/// The models a provider listed, each ID once, in its order. `.None` when the
+/// answer holds no list.
+pub fn found_models(payload: std.json.Value) -> Option<Vec<std.json.Value>> {
+    let rows = if payload.is_array() { payload.clone() } else { get(payload, "data") }
+    if !rows.is_array() { return .None }
+    let seen: Set<str> = Set.new()
+    let out: Vec<std.json.Value> = []
+    for i in 0..rows.len() {
+        let .Some(model) = found_model(rows.at(i) ?? .Null) else { continue }
+        if seen.insert(get(model, "id").as_str() ?? "") { out.push(model) }
+    }
+    .Some(out)
+}
+
+priv fn cut_word(id: str, words: Vec<str>, digits: bool) -> str {
+    let end = id.len()
+    if digits { while end > 0 && id.byte(end - 1) >= '0' && id.byte(end - 1) <= '9' { end -= 1 } }
+    let head = id[0..end].clone()
+    for item in words {
+        if !head.ends_with(item) || head.len() <= item.len() { continue }
+        let c = head.byte(head.len() - item.len() - 1)
+        if c == '-' || c == '_' || c == '.' { return head[0..head.len() - item.len() - 1].clone() }
+    }
+    id.clone()
+}
+
+// Deployments of one model carry a stage or a region in their name.
+priv fn plain_id(id: str) -> str {
+    let parts = id.split("/")
+    let name = cut_word(std.text.lower(parts[parts.len() - 1]), ["deployment", "deploy", "region", "production", "prod", "latest"], false)
+    cut_word(name, ["eastus", "westus", "us", "eu", "apac"], true)
+}
+
+priv struct CatalogRow { provider: str, id: str, plain: str, row: std.json.Value }
+
+priv fn catalog_rows(catalog: std.json.Value) -> Vec<CatalogRow> {
+    let out: Vec<CatalogRow> = []
+    for key in keys(catalog) {
+        let item = get(catalog, key)
+        let models = get(item, "models")
+        if !models.is_object() { continue }
+        let provider = if text(item, "id").is_empty() { key.clone() } else { text(item, "id") }
+        for id in keys(models) {
+            let row = get(models, id)
+            if row.is_object() { out.push(CatalogRow { provider: provider.clone(), id: id.clone(), plain: plain_id(id), row }) }
+        }
+    }
+    out
+}
+
+priv fn catalog_metadata(item: CatalogRow) -> std.json.Value {
+    let out = put(put(.Null, "providerID", .Str(item.provider.clone())), "modelID", .Str(item.id.clone()))
+    let name = text(item.row, "name")
+    if !name.is_empty() { out = put(out, "name", .Str(name)) }
+    let limit = get(item.row, "limit")
+    let limits = found_limit(first_positive([get(limit, "context")]), first_positive([get(limit, "output")]))
+    if limits.len() > 0 { out = put(out, "limit", limits) }
+    let kinds = get(item.row, "modalities")
+    let able = found_capabilities(string_items(get(kinds, "input")), string_items(get(kinds, "output")), get(item.row, "tool_call"))
+    if able.len() > 0 { put(out, "capabilities", able) } else { out }
+}
+
+priv fn matched(model: std.json.Value, rows: Vec<CatalogRow>, provider: str) -> std.json.Value {
+    let id = get(model, "id").as_str() ?? ""
+    let own: Vec<u64> = []
+    let same: Vec<u64> = []
+    for i in 0..rows.len() {
+        if rows[i].id != id { continue }
+        same.push(i)
+        if !provider.is_empty() && rows[i].provider == provider { own.push(i) }
+    }
+    let exact = if own.is_empty() { same } else { own }
+    if exact.len() == 1 {
+        return put(put(model, "metadata", catalog_metadata(rows[exact[0]])), "metadataMatch", .Str("exact"))
+    }
+    let near = exact.clone()
+    if near.is_empty() {
+        let plain = plain_id(id)
+        for i in 0..rows.len() { if rows[i].plain == plain { near.push(i) } }
+    }
+    if near.is_empty() { return put(model, "metadataMatch", .Str("none")) }
+    let items: Vec<std.json.Value> = []
+    for i in near { if items.len() < 20 { items.push(catalog_metadata(rows[i])) } }
+    put(put(model, "metadataMatch", .Str("ambiguous")), "metadataCandidates", list(items))
+}
+
+/// The reply to a discovery request. `requested` is false when the caller
+/// wanted no catalog. `.None` as the catalog means it could not be read.
+pub fn discovery_reply(models: Vec<std.json.Value>, requested: bool, catalog: Option<std.json.Value>, stale: bool, provider: str) -> std.json.Value {
+    let state = put(.Null, "requested", .Bool(requested && !models.is_empty()))
+    if !requested || models.is_empty() {
+        return put(put(.Null, "models", list(models)), "enrichment", put(state, "available", .Bool(false)))
+    }
+    let out: Vec<std.json.Value> = []
+    let .Some(source) = catalog else {
+        for model in models { out.push(put(model, "metadataMatch", .Str("unavailable"))) }
+        return put(put(.Null, "models", list(out)), "enrichment", put(state, "available", .Bool(false)))
+    }
+    let rows = catalog_rows(source)
+    for model in models { out.push(matched(model, rows, provider)) }
+    put(put(.Null, "models", list(out)), "enrichment", put(put(state, "available", .Bool(true)), "stale", .Bool(stale)))
+}
+
+/// Whether the machine route accepts this body. The host checks the address.
+pub fn machine_discovery(body: std.json.Value) -> bool {
+    if !only(body, ["baseURL", "providerID", "apiKey", "headers", "tls", "enrich", "metadataProviderID"]) { return false }
+    if !get(body, "baseURL").is_str() || !get(body, "tls").is_null() { return false }
+    for k in ["providerID", "metadataProviderID"] { if has(body, k) && !get(body, k).is_str() { return false } }
+    if has(body, "enrich") && !get(body, "enrich").is_bool() { return false }
+    if has(body, "apiKey") && !literal(get(body, "apiKey")) { return false }
+    if !has(body, "headers") { return true }
+    let headers = get(body, "headers")
+    if !headers.is_object() { return false }
+    for k in keys(headers) { if !literal(get(headers, k)) { return false } }
+    true
+}
+
+priv fn literal(v: std.json.Value) -> bool {
+    let .Some(raw) = v.as_str() else { return false }
+    let value = std.text.ascii_lower_str(trim(raw))
+    !value.starts_with("{env:") && !value.starts_with("{file:")
+}

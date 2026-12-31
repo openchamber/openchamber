@@ -1,0 +1,247 @@
+namespace ocsync
+
+@derive(std.Eq)
+pub struct Stream {
+    runtime: str
+    directory: str
+    generation: u64
+    connection: u64 = 0
+}
+
+pub struct Read {
+    stream: Stream
+    request: u64
+    revision: u64
+}
+
+pub struct StartRead {
+    stream: Stream
+    id: str
+    turn: u64
+}
+
+@derive(std.Eq)
+pub struct Retry {
+    pub attempt: Option<u64> = .None
+    pub message: Option<str> = .None
+    pub next: Option<u64> = .None
+}
+
+@derive(std.Eq)
+pub enum Status { Idle, Busy, Retrying(Retry) }
+
+pub enum Event {
+    Started(u64)
+    StatusUpdate(Status)
+    Interrupted(str)
+    Deleted
+    Other
+}
+
+pub struct Change {
+    pub id: str
+    pub status: Status
+}
+
+priv struct Entry {
+    status: Status = .Idle
+    started: Option<u64> = .None
+    sequence: Option<u64> = .None
+    turn: u64 = 0
+    revision: u64 = 0
+    report: Option<Report> = .None
+    phase: Phase = .Absent
+    phase_at: u64 = 0
+    last_start: Option<u64> = .None
+}
+
+pub struct Directory {
+    source: Stream
+    entries: Map<str, Entry>
+    revision: u64 = 0
+    request: u64 = 0
+    pending: bool = false
+    ready: bool = false
+    requests: Map<str, Requests>
+    context: Map<str, std.json.Value>
+    reads: Map<str, PendingChanges>
+    request_epoch: u64 = 0
+    // Other folders of this host whose chats are shown.
+    others: Vec<str> = []
+}
+
+pub fn Directory.folders(mut d: Directory, directories: Vec<str>) { d.others = directories.clone() }
+
+pub fn Directory.new(runtime: str, directory: str, generation: u64) -> Directory {
+    Directory {
+        source: Stream { runtime: runtime.clone(), directory: directory.clone(), generation: generation },
+        entries: Map.new(),
+        requests: Map.new(),
+        context: Map.new(),
+        reads: Map.new(),
+    }
+}
+
+pub fn Directory.stream(owner: Directory) -> Stream {
+    owner.source.clone()
+}
+
+pub fn Directory.reconnect(mut owner: Directory) -> Stream {
+    owner.source.connection += 1
+    owner.pending = false
+    owner.ready = false
+    owner.reads = Map.new()
+    owner.stream()
+}
+
+pub fn Directory.status(owner: Directory, id: str) -> Status {
+    let .Some(entry) = owner.entries.get_view(id) else { return .Idle }
+    entry.status.clone()
+}
+
+pub fn Directory.started_at(owner: Directory, id: str) -> Option<u64> {
+    let .Some(entry) = owner.entries.get_view(id) else { return .None }
+    entry.started
+}
+
+/// A historical timestamp can enrich an already active turn only.
+pub fn Directory.missing_start(owner: Directory, id: str) -> Option<StartRead> {
+    let .Some(entry) = owner.entries.get_view(id) else { return .None }
+    if entry.status is .Idle || entry.started.is_some() { return .None }
+    .Some(StartRead { stream: owner.stream(), id: id.clone(), turn: entry.turn })
+}
+
+pub fn Directory.restore_start(mut owner: Directory, read: StartRead, at: u64) -> bool {
+    if read.stream != owner.source || at == 0 { return false }
+    let .Some(entry) = owner.entries.lookup(read.id) else { return false }
+    if entry.turn != read.turn || entry.status is .Idle || entry.started.is_some() { return false }
+    entry.started = .Some(at)
+    entry.last_start = .Some(at)
+    owner.entries.insert(read.id.clone(), move entry)
+    true
+}
+
+// Match readRequestId and the wire translator's ECMAScript trim.
+priv fn normalized(value: str) -> str {
+    let start = value.len()
+    let end: u64 = 0
+    let offset: u64 = 0
+    for c in value.chars() {
+        let next = offset + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if c != 65279 && (c == 133 || !std.text.is_whitespace(c)) {
+            if start == value.len() { start = offset }
+            end = next
+        }
+        offset = next
+    }
+    if start >= end { return "" }
+    value[start..end].clone()
+}
+
+/// Returns whether visible activity changed. Even repeated statuses protect
+/// the session against an older snapshot, including idle for an absent ID.
+pub fn Directory.apply(mut owner: Directory, source: Stream, session_id: str, seq: Option<u64>, event: Event) -> bool {
+    owner.apply_at(source, session_id, seq, event, 0)
+}
+
+pub fn Directory.apply_at(mut owner: Directory, source: Stream, session_id: str, seq: Option<u64>, event: Event, now_ms: u64) -> bool {
+    if source != owner.source { return false }
+    let id = normalized(session_id)
+    if id.is_empty() { return false }
+    let entry = owner.entries.lookup(id) ?? Entry {}
+    if seq is .Some(n) {
+        if entry.sequence is .Some(last) {
+            if n <= last { return false }
+        }
+        entry.sequence = seq
+    }
+    let before = entry.status.clone()
+    let start = entry.started
+    match event {
+        .Started(at) => {
+            entry.status = .Busy
+            entry.started = .Some(at)
+        },
+        .StatusUpdate(status) => entry.status = status.clone(),
+        .Deleted => entry.status = .Idle,
+        .Interrupted(reason) if normalized(reason) != "shutdown" => entry.status = .Idle,
+        _ => {
+            if seq.is_some() { owner.entries.insert(move id, move entry) }
+            return false
+        },
+    }
+    if entry.status is .Idle { entry.started = .None }
+    owner.revision += 1
+    entry.revision = owner.revision
+    if before is .Idle || event is .Started(_) { entry.turn = owner.revision }
+    if event is .Deleted {
+        entry.report = .None
+        entry.last_start = .None
+        if entry.phase is .Busy { set_phase(mut entry, .Idle, now_ms) }
+        let _ = owner.requests.remove(id)
+        let _ = owner.reads.remove(id)
+        let _ = owner.context.shift_remove(id)
+    } else {
+        observe(mut entry, now_ms, false)
+        if entry.status is .Idle { clear_permissions(mut owner, id) }
+    }
+    let changed = before != entry.status || start != entry.started
+    owner.entries.insert(move id, move entry)
+    changed
+}
+
+pub fn Directory.begin(mut owner: Directory) -> Read {
+    owner.request += 1
+    owner.pending = true
+    Read { stream: owner.stream(), request: owner.request, revision: owner.revision }
+}
+
+/// Only the latest complete read may commit. Never infer idle from failure.
+pub fn Directory.finish(mut owner: Directory, read: Read, ids: Option<Vec<str>>) -> Option<Vec<Change>> {
+    owner.finish_at(read, ids, 0)
+}
+
+pub fn Directory.finish_at(mut owner: Directory, read: Read, ids: Option<Vec<str>>, now_ms: u64) -> Option<Vec<Change>> {
+    if !owner.pending || read.stream != owner.source || read.request != owner.request { return .None }
+    owner.pending = false
+    owner.ready = false
+    let .Some(active) = ids else { return .None }
+    let running: Set<str> = Set.new()
+    for id in active {
+        if id.is_empty() || normalized(id) != id { return .None }
+        let _ = running.insert(id.clone())
+    }
+    owner.ready = true
+    let changes: Vec<Change> = []
+    for id in running.items_view() {
+        let entry = owner.entries.lookup(id) ?? Entry {}
+        if entry.revision > read.revision { continue }
+        if entry.status is .Idle {
+            changes.push(Change { id: id.clone(), status: .Busy })
+        } else if !(entry.phase is .Busy) {
+            // Hourly cleanup can retire an old phase while a newer status
+            // still exists. Re-adoption restores it without losing retry data.
+            set_phase(mut entry, .Busy, now_ms)
+            owner.entries.insert(id.clone(), move entry)
+        }
+    }
+    for id in owner.entries.keys_view() {
+        if running.contains(id) { continue }
+        let .Some(entry) = owner.entries.get_view(id) else { continue }
+        if entry.revision <= read.revision && !(entry.status is .Idle) {
+            changes.push(Change { id: id.clone(), status: .Idle })
+        }
+    }
+    for change in changes {
+        let entry = owner.entries.lookup(change.id) ?? Entry {}
+        owner.revision += 1
+        entry.revision = owner.revision
+        entry.turn = owner.revision
+        entry.status = change.status.clone()
+        entry.started = .None
+        observe(mut entry, now_ms, true)
+        if entry.status is .Idle { clear_permissions(mut owner, change.id) }
+        owner.entries.insert(change.id.clone(), move entry)
+    }
+    .Some(move changes)
+}

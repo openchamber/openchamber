@@ -1,0 +1,69 @@
+namespace server
+
+test "SSH discovery verifies encrypted snapshots through stdin and rechecks the supplied phrase on import" {
+    provide { std.sys.Host, std.os.Libc, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let home = std.r#test.TempDir.with_prefix("encrypted-binding")?
+        defer home.close_quiet()
+        let root = std.sys.Fs.resolve(home.path())?
+        std.sys.Fs.make_dir_all("$root/.ssh")?
+        let key = "$root/.ssh/id_ed25519"
+        let phrase = r#"synthetic $ with "quotes" \ and spaces"#
+        assert sb_command(root,"/usr/bin/ssh-keygen",["-q","-t","ed25519","-N",phrase.clone(),"-f",key.clone()]).is_some()
+        let candidates = Map.new<str,SbCandidate>()
+        assert (sb_discover(root,mut candidates,"wrong") ?? "").contains("encrypted-or-unverifiable")
+        assert candidates.is_empty()
+        let config = Access { root: root.clone(), port: 0, token: "", upstream: 0, profile: private_directory(root),
+            git_live: GitGrant { home: root.clone() } }
+        for supplied in ["","wrong",phrase.clone()] {
+            let .Some(raw) = sb_discover(root,mut candidates,phrase) else { assert false; return }
+            assert !raw.contains("synthetic") && raw.contains("\"ready\"")
+            let item = std.json.Value.parse(raw)?.get("candidates")?.at(0)?
+            let request = service_replace(item,"expectedFingerprint",.Some(item.get("fingerprint")?))
+            let body = service_replace(request,"passphrase",.Some(.Str(supplied.clone())))
+            let reply = sb_import(config,body,mut candidates)
+            if supplied == phrase { assert reply.is_none() }
+            else {
+                assert (reply ?? "").contains("candidate-unavailable")
+                assert candidates.is_empty()
+            }
+        }
+        assert repo_missing("$root/git-ssh-credentials.json")
+        assert std.sys.Fs.list("$root/git-ssh-private-keys")?.is_empty()
+    }
+}
+
+test "LFS uses an initialized committed submodule endpoint and refuses a changed checkout or untracked sibling" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tree = std.r#test.TempDir.with_prefix("nested-lfs")?
+        defer tree.close_quiet()
+        let root = std.sys.Fs.resolve(tree.path())?
+        let git = "/usr/bin/git"
+        let path = "vendor/large.assets"
+        let child = "$root/$path"
+        let url = "https://forge.invalid/team/media"
+        let commit: Vec<str> = ["-c","user.name=Test","-c","user.email=test@example.invalid","-c","core.hooksPath=/dev/null","commit","--allow-empty","-qm","assets"]
+        std.sys.Fs.make_dir_all(child)?
+        assert sb_command(root,git,["init","-q","-b","main"]).is_some()
+        assert sb_command(child,git,["init","-q","-b","main"]).is_some()
+        assert sb_command(child,git,["remote","add","origin",url.clone()]).is_some()
+        std.sys.write_text("$child/.gitattributes","*.bin filter=lfs\n")?
+        std.sys.write_text("$child/file.bin","asset")?
+        assert sb_command(child,git,["add",".gitattributes","file.bin"]).is_some()
+        assert sb_command(child,git,commit).is_some()
+        std.sys.write_text("$root/.gitmodules","[submodule \"$path\"]\n\tpath = $path\n\turl = $url\n")?
+        assert sb_command(root,git,["add",".gitmodules",path.clone()]).is_some()
+        assert sb_command(root,git,commit).is_some()
+        assert sb_command(root,git,["submodule","absorbgitdirs"]).is_some()
+        let body = std.json.Value.parse("{\"kind\":\"lfs\",\"path\":\"$path\",\"parentRemote\":\"origin\"}")?
+        let .Some(point) = sb_auxiliary(root,body,.Null) else { assert false; return }
+        assert field_text(point,"displayUrl") == "$url.git/info/lfs"
+        assert sb_lfs_default("ssh://forge.invalid:2222/team/media") == .Some(point.clone())
+        assert sb_lfs_default("git@forge.invalid:team/media.git") == .Some(point.clone())
+        assert sb_nested_lfs(root,"vendor/../vendor/large.assets").is_none()
+        assert sb_command(child,git,["remote","set-url","origin","https://other.invalid/team/media"]).is_some()
+        assert sb_nested_lfs(root,path).is_none()
+        assert sb_command(child,git,["remote","set-url","origin",url.clone()]).is_some()
+        assert sb_command(child,git,commit).is_some()
+        assert sb_nested_lfs(root,path).is_none()
+    }
+}

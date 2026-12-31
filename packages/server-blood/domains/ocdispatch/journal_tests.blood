@@ -1,0 +1,257 @@
+namespace ocdispatch
+
+test "failed writes, a changed owner and a stale acknowledgement do not advance a turn" {
+    let j = Journal.new()
+    let s = Scope { caller: .Plugin, session: "p", directory: "/repo", project: "repo", allowed: true, now: 1 }
+    let p = plan(s, "session.create", std.json.Value.parse(r#"{"prompt":"do","ownWork":true}"#)?)
+    let receipt = std.json.Value.parse(r#"{"sessionId":"c","directory":"/repo","promptDispatched":true,"dispatchedAsCommand":false,"baselineIdleRecordId":null}"#)?
+    assert(j.register(p, receipt).status == 200)
+    let live = Live { child: "c", parent: "p", owner: "p", allowed: true, idle: true, previous: "", turn: "a", outcome: "failed", answer: "partial", message: "msg_000000000001AAAAAAAAAAAAAA" }
+    let .Some(post) = j.tick(live) else { assert(false); return }
+    assert(!j.ack(post, 503))
+    let .Some(restart) = Journal.decode(j.encode()) else { assert(false); return }
+    live.owner = "other"
+    assert(restart.tick(live).is_none())
+    live.owner = "p"
+    assert(restart.ack(post, 409))
+    assert(!restart.ack(post, 200))
+    assert(restart.tick(live).is_none())
+}
+
+test "unknown state is not idle and an empty journal is explicit" {
+    assert(Journal.decode("broken").is_none())
+    assert(Journal.decode("{}").is_none())
+    let j = Journal.new()
+    assert(Journal.decode(j.encode()).is_some())
+    let s = Scope { caller: .Cli, directory: "/repo", project: "repo", allowed: true, now: 1 }
+    let p = plan(s, "session.create", std.json.Value.parse(r#"{"prompt":"do","returnResult":true}"#)?)
+    let .Denied(e) = p else { assert(false); return }
+    assert(e.status == 400)
+}
+
+test "operator waits survive replay, acknowledgements and a question without leaking the private report" {
+    let members: Set<str> = Set.new()
+    assert(members.insert("ses_worker"))
+    let .Some(old) = Journal.decode(r#"{"entries":[]}"#) else { assert(false); return }
+    assert(old.standing("ses_owner",members).is_none())
+    let j = Journal.new()
+    let scope = Scope { caller: .Plugin, session: "ses_owner", directory: "/repo", project: "repo", allowed: true, now: 1 }
+    let p = plan(scope,"session.create",std.json.Value.parse(r#"{"prompt":"do","ownWork":true}"#)?)
+    let receipt = std.json.Value.parse(r#"{"sessionId":"ses_worker","directory":"/repo","promptDispatched":true,"dispatchedAsCommand":false,"baselineIdleRecordId":null}"#)?
+    assert(j.register(p,receipt).status == 200)
+    let report = std.json.Value.parse(r#"{"state":"waiting","at":12,"afterIdleId":"","minutes":3,"summary":"PRIVATE","waitingFor":"tests","waitingOn":[{"kind":"shell","id":"shell_a","label":"run","file":"PRIVATE"}]}"#)?
+    assert(j.open_report("ses_owner","ses_worker",report))
+    assert(!j.open_report("ses_owner","ses_worker",report))
+    let .Some(open) = j.standing("ses_owner",members) else { assert(false); return }
+    assert(open.encode().contains("\"openTurn\":12") && !open.encode().contains("PRIVATE"))
+    let live = Live { child: "ses_worker", parent: "ses_owner", owner: "ses_owner", allowed: true, idle: true,
+        previous: "", turn: "a", outcome: "succeeded", answer: "PRIVATE", message: "msg_a", report, parent_busy: true }
+    assert(j.tick(live).is_none())
+    let .Some(restart) = Journal.decode(j.encode()) else { assert(false); return }
+    let .Some(wait) = restart.standing("ses_owner",members) else { assert(false); return }
+    assert(wait.encode().contains("\"waiting\":") && !wait.encode().contains("openTurn") && !wait.encode().contains("PRIVATE"))
+    live.parent_busy = false
+    let .Some(post) = restart.tick(live) else { assert(false); return }
+    assert(!restart.ack(post,503) && restart.ack(post,409))
+    live.previous = "a"
+    live.turn = "b"
+    live.message = "msg_b"
+    live.report = std.json.Value.parse(r#"{"state":"needs-decision","question":"Which?","at":21,"afterIdleId":"a"}"#)?
+    let .Some(question) = restart.tick(live) else { assert(false); return }
+    assert(restart.ack(question,200))
+    let .Some(aside) = restart.standing("ses_owner",members) else { assert(false); return }
+    assert(aside.encode().contains("\"waits\":[]"))
+    live.previous = "b"
+    live.turn = "c"
+    live.message = "msg_c"
+    live.report = std.json.Value.parse(r#"{"state":"waiting","at":32,"afterIdleId":"b","minutes":8,"waitingFor":"checks"}"#)?
+    live.blocked = true
+    let .Some(again) = restart.tick(live) else { assert(false); return }
+    assert(restart.ack(again,200))
+    let .Some(resumed) = restart.standing("ses_owner",members) else { assert(false); return }
+    assert(resumed.encode().contains("\"first\":3") && resumed.encode().contains("\"reports\":2") && resumed.encode().contains("\"blocked\":true"))
+    live.previous = "c"
+    live.turn = "d"
+    live.message = "msg_d"
+    live.report = std.json.Value.parse(r#"{"state":"done","at":40,"afterIdleId":"c"}"#)?
+    let .Some(done) = restart.tick(live) else { assert(false); return }
+    assert(restart.ack(done,200))
+    live.previous = "d"
+    live.turn = "e"
+    live.message = "msg_e"
+    live.report = .Null
+    live.blocked = false
+    live.now = 50
+    live.running = ["session ses_nested"]
+    live.work_known = true
+    assert(restart.tick(live).is_none())
+    let .Some(saved) = Journal.decode(restart.encode()) else { assert(false); return }
+    let .Some(held) = saved.standing("ses_owner",members) else { assert(false); return }
+    assert(held.encode().contains("\"held\":{\"since\":50}") && !held.encode().contains("\"waiting\":"))
+    live.now = 1800050
+    let .Some(notice) = saved.tick(live) else { assert(false); return }
+    assert(notice.json.contains("Held for 30 minutes") && saved.ack(notice,200))
+    let .Some(watching) = saved.standing("ses_owner",members) else { assert(false); return }
+    assert(watching.encode().contains("\"watching\":true") && !watching.encode().contains("\"held\":"))
+    live.previous = "e"
+    live.turn = ""
+    live.at_cursor = true
+    live.running = []
+    live.message = "msg_end"
+    assert(saved.tick(live).is_none())
+    live.now += 30000
+    let .Some(end) = saved.tick(live) else { assert(false); return }
+    assert(end.json.contains("background work ended") && !end.json.contains("PRIVATE"))
+    let .Some(retry) = Journal.decode(saved.encode()) else { assert(false); return }
+    assert(retry.ack(end,409) && retry.pending()[0].cursor == "e")
+    let .Some(clear) = retry.standing("ses_owner",members) else { assert(false); return }
+    assert(clear.encode().contains("\"waits\":[]"))
+    retry.retire("ses_owner","ses_worker")
+    let .Some(retired) = retry.standing("ses_owner",members) else { assert(false); return }
+    assert(retired.encode().contains("\"waits\":[]"))
+}
+
+test "a live background job holds the answer until a full quiet interval after restart" {
+    let journal = Journal.new()
+    let scope = Scope { caller: .Plugin, session: "ses_owner", directory: "/repo", project: "repo", allowed: true, now: 1 }
+    let plan = plan(scope,"session.create",std.json.Value.parse(r#"{"prompt":"do","ownWork":true}"#)?)
+    let receipt = std.json.Value.parse(r#"{"sessionId":"ses_worker","directory":"/repo","promptDispatched":true,"dispatchedAsCommand":false,"baselineIdleRecordId":null}"#)?
+    assert(journal.register(plan,receipt).status == 200)
+    let live = Live { child: "ses_worker", parent: "ses_owner", owner: "ses_owner", allowed: true, idle: true,
+        previous: "", turn: "a", outcome: "succeeded", answer: "answer", message: "msg_a", work_known: true, now: 50 }
+    live.running = ["shell: build"]
+    assert(journal.tick(live).is_none())
+    let .Some(saved) = Journal.decode(journal.encode()) else { assert(false); return }
+    live.running = []
+    live.now = 100
+    assert(saved.tick(live).is_none())
+    live.now += 30000
+    live.work_known = false
+    assert(saved.tick(live).is_none())
+    live.work_known = true
+    assert(saved.tick(live).is_none())
+    live.now += 29999
+    assert(saved.tick(live).is_none())
+    live.now += 1
+    let .Some(post) = saved.tick(live) else { assert(false); return }
+    assert(post.json.contains("background work ended"))
+}
+
+test "read two offline turns in order and never guess a missing boundary" {
+    let live = Live { child: "c", parent: "p", owner: "p", allowed: true, idle: true, previous: "", turn: "", outcome: "", answer: "", message: "msg_000000000001AAAAAAAAAAAAAA" }
+    let page = std.json.Value.parse(r#"[{"type":"idle","id":"b","outcome":"failed"},{"type":"idle","id":"a","outcome":"succeeded"},{"type":"assistant","content":[{"type":"text","text":"old"}]}]"#)?
+    assert(!live.read(page, false))
+    assert(live.read(page, true) && live.turn == "a" && live.answer == "old")
+    live.previous = "a"
+    assert(live.read(page, false) && live.turn == "b" && live.answer == "" && live.outcome == "failed")
+    live.previous = "b"
+    assert(!live.read(page, true))
+    live.previous = "missing"
+    assert(!live.read(page, true))
+}
+
+test "adopting two pending sends retains the unacknowledged message and later turn" {
+    let j = Journal.new()
+    let scope = Scope { caller: .Plugin, session: "p", target: "c", directory: "/repo", project: "repo", allowed: true, now: 1 }
+    let p = plan(scope, "session.send", std.json.Value.parse(r#"{"sessionId":"c","prompt":"work","returnResult":true}"#)?)
+    let receipt = std.json.Value.parse(r#"{"action":"send","sessionId":"c","directory":"/repo","promptDispatched":true,"dispatchedAsCommand":false,"baselineIdleRecordId":null}"#)?
+    assert(j.register(p, receipt).status == 200)
+    let live = Live { child: "c", parent: "p", owner: "", allowed: true, idle: true, previous: "", turn: "a", outcome: "succeeded", answer: "first", message: "msg_000000000001AAAAAAAAAAAAAA" }
+    let .Some(first) = j.tick(live) else { assert(false); return }
+    let next = std.json.Value.parse(r#"{"action":"send","sessionId":"c","directory":"/repo","promptDispatched":true,"dispatchedAsCommand":false,"baselineIdleRecordId":"a"}"#)?
+    assert(j.register(p, next).status == 200)
+    let .Some(restart) = Journal.decode(j.encode()) else { assert(false); return }
+    live.owner = "p"
+    live.previous = "a"
+    live.turn = "b"
+    live.answer = "second"
+    live.message = "msg_000000000002AAAAAAAAAAAAAA"
+    let .Some(retry) = restart.tick(live) else { assert(false); return }
+    assert(retry.json == first.json && restart.pending().len() == 1)
+    assert(restart.ack(retry,409))
+    let .Some(second) = restart.tick(live) else { assert(false); return }
+    assert(second.turn == "b" && second.message != first.message)
+    assert(restart.ack(second,200) && restart.tick(live).is_none())
+}
+
+test "waits saved with an estimate still load beside waits without one, and output times leave without paths" {
+    let raw = r#"{"entries":[{"parent":"ses_owner","child":"ses_worker","cursor":"","follow":true,"standing":{"waiting":{"since":60000,"at":60000,"minutes":3,"first":2,"reports":1,"reason":"tests","blocked":false,"open":false,"on":[{"kind":"shell","id":"shell_a","label":"run"}]},"episode":null,"held":null,"watching":false}}],"revision":4}"#
+    let .Some(journal) = Journal.decode(raw) else { assert(false); return }
+    let members: Set<str> = Set.new()
+    assert(members.insert("ses_worker"))
+    let .Some(view) = journal.standing("ses_owner",members) else { assert(false); return }
+    let before = (view.get("waits")?.at(0) ?? .Null).get("waiting")?
+    assert(before.get("minutes")?.as_u64() == .Some(3) && before.get("first")?.as_u64() == .Some(2))
+    assert(before.get("on")? == std.json.Value.parse(r#"[{"kind":"shell","id":"shell_a","label":"run"}]"#)?)
+    let live = Live { child: "ses_worker", parent: "ses_owner", owner: "ses_owner", allowed: true, idle: true,
+        previous: "", turn: "a", outcome: "succeeded", answer: "Answer", message: "msg_a", now: 390000,
+        report: std.json.Value.parse(r#"{"state":"waiting","at":360000,"afterIdleId":"","summary":"Building","waitingFor":"CI","waitingOn":[{"kind":"shell","id":"shell_a","label":"run","file":"/private/out","directory":"/private","lastOutputAt":350000}]}"#)? }
+    let .Some(post) = journal.tick(live) else { assert(false); return }
+    let sent = std.json.Value.parse(post.json)?
+    let body = text(sent,"text")
+    assert(body.contains("Status: waiting\nBuilding\nWaiting for: CI\n\nWaiting 6 min so far over 2 waiting reports; its first estimate was 2 min.\n\nIts full answer is left out;"))
+    assert(sent.get("metadata")?.get("wait")? == std.json.Value.parse(r#"{"since":60000,"at":360000,"reports":2,"waitingFor":"CI","first":2,"on":[{"kind":"shell","id":"shell_a","label":"run","lastOutputAt":350000}]}"#)?)
+    let .Some(saved) = Journal.decode(journal.encode()) else { assert(false); return }
+    assert(saved.ack(post,200))
+    let .Some(later) = saved.standing("ses_owner",members) else { assert(false); return }
+    let after = (later.get("waits")?.at(0) ?? .Null).get("waiting")?
+    assert(after.get_view("minutes").is_none() && after.get("first")?.as_u64() == .Some(2) && !after.encode().contains("private"))
+    live.report = std.json.Value.parse(r#"{"state":"waiting","at":400000,"afterIdleId":"a","summary":"Building","waitingFor":"CI","episode":{"since":400000,"reports":1}}"#)?
+    live.previous = "a"
+    live.turn = "b"
+    live.message = "msg_b"
+    let .Some(plain) = saved.tick(live) else { assert(false); return }
+    let next = std.json.Value.parse(plain.json)?
+    assert(!text(next,"text").contains("min") && next.get("metadata")?.get("wait")? == std.json.Value.parse(r#"{"since":400000,"at":400000,"reports":1,"waitingFor":"CI"}"#)?)
+}
+
+test "a single requested answer is marked, a follower's turn is not" {
+    let scope = Scope { caller: .Plugin, session: "p", target: "c", directory: "/repo", project: "repo", allowed: true, now: 1 }
+    let once = plan(scope, "session.send", std.json.Value.parse(r#"{"sessionId":"c","prompt":"work","returnResult":true}"#)?)
+    let receipt = std.json.Value.parse(r#"{"action":"send","sessionId":"c","directory":"/repo","promptDispatched":true,"dispatchedAsCommand":false,"baselineIdleRecordId":null}"#)?
+    for (owner,outcome,marked) in [("","succeeded",true),("","failed",false),("p","succeeded",false)] {
+        let j = Journal.new()
+        assert(j.register(once,receipt).status == 200)
+        let live = Live { child: "c", parent: "p", owner: owner.clone(), allowed: true, idle: true, previous: "", turn: "a",
+            outcome: outcome.clone(), answer: "first", message: "msg_000000000001AAAAAAAAAAAAAA" }
+        let .Some(post) = j.tick(live) else { assert(false); return }
+        assert(flag(std.json.Value.parse(post.json)?.get("metadata")?,"oneShot") == marked && !post.shown().contains("oneShot"))
+    }
+}
+
+test "a held answer goes out once with the turn its command woke, keeping recovery armed" {
+    let journal = Journal.new()
+    let scope = Scope { caller:.Plugin,session:"p",directory:"/repo",project:"repo",allowed:true,now:1 }
+    let plan = plan(scope,"session.create",std.json.Value.parse(r#"{"prompt":"do","ownWork":true}"#)?)
+    let receipt = std.json.Value.parse(r#"{"sessionId":"c","directory":"/repo","promptDispatched":true,"dispatchedAsCommand":false,"baselineIdleRecordId":null}"#)?
+    assert(journal.register(plan,receipt).status == 200)
+    assert(journal.track("p","c",.Some(Provider { assignment:"do",progress:1 })))
+    let first = r#"{"type":"idle","id":"a","outcome":"succeeded"},{"type":"assistant","content":[{"type":"text","text":"Started"}]},{"type":"user","id":"u"}]"#
+    let live = Live { child:"c",parent:"p",owner:"p",allowed:true,idle:true,previous:"",turn:"",outcome:"",answer:"",message:"msg_a",work_known:true,now:50 }
+    assert(live.read(std.json.Value.parse("[$first")?,true))
+    live.running = ["shell: sleep 90"]
+    assert(journal.tick(live).is_none())
+    let second = r#"[{"type":"idle","id":"b","outcome":"succeeded"},{"type":"assistant","content":[{"type":"text","text":"Finished"}]},{"type":"synthetic","id":"s"},"#
+    let held = Journal.decode(journal.encode()) ?? fail std.NotFound {}
+    assert(held.pending()[0].held && held.pending()[0].cursor == "")
+    let rows = std.json.Value.parse("$second$first")?
+    let next = Live { child:"c",parent:"p",owner:"p",allowed:true,idle:true,previous:"",turn:"",outcome:"",answer:"",message:"msg_b",work_known:true,now:60,
+        report:std.json.Value.parse(r#"{"state":"done","at":55,"afterIdleId":"a","summary":"Built"}"#)? }
+    assert(next.read(rows,true) && next.turn == "a")
+    let plain = Live { child:"c",parent:"p",owner:"p",allowed:true,idle:true,previous:"",turn:"",outcome:"",answer:"",message:"msg_c",work_known:true,now:60 }
+    assert(plain.read(rows,true))
+    next.fold(rows,"")
+    assert(next.turn == "b" && next.previous == "" && next.answer == "Started\n\nFinished")
+    plain.fold(rows,"a")
+    assert(plain.turn == "a" && plain.answer == "Started" && !plain.folded)
+    plain.fold(rows,"gone")
+    assert(plain.turn == "a" && plain.previous == "")
+    plain.fold(rows,"")
+    let quiet = Journal.decode(held.encode()) ?? fail std.NotFound {}
+    let answer = quiet.tick(plain) ?? fail std.NotFound {}
+    assert(answer.turn == "b" && !answer.json.contains("without waking") && quiet.ack(answer,200))
+    assert(quiet.pending()[0].cursor == "b" && !quiet.pending()[0].held && quiet.pending()[0].provider.is_some())
+    let post = held.tick(next) ?? fail std.NotFound {}
+    assert(post.turn == "b" && post.json.contains("Status: done") && held.ack(post,200))
+    assert(held.pending()[0].provider.is_none())
+}

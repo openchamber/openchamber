@@ -1,0 +1,188 @@
+namespace core
+
+priv fn wr_rule(c: Call, action: u64, resource: u64, effect: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rule = c.object()?
+    c.set(rule, "action", action)?
+    c.set(rule, "resource", resource)?
+    c.set(rule, "effect", c.string(effect)?)?
+    rule
+}
+
+priv fn wr_allow(c: Call, rules: u64, tools: Vec<u64>) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for tool in tools { wr_push(c, rules, wr_rule(c, tool, c.string("*")?, "allow")?)? }
+}
+
+// Read-only sessions may keep an agent's narrower read limits, never an ask.
+pub fn workflow_run_read_only(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let every = c.string("*")?
+    let reads: Vec<u64> = [c.string("read")?, c.string("grep")?, c.string("glob")?]
+    let rules = core.napi.js_list(c.env, [wr_rule(c, every, every, "deny")?])?
+    wr_allow(c, rules, reads)?
+    for rule in wh_rows(c, c.arg(0))? {
+        let effect = c.text(c.get(rule, "effect")?)?
+        for tool in reads {
+            if !wh_yes(c, c.call(c.arg(2), c.undefined(), [tool, c.get(rule, "action")?])?)? { continue }
+            wr_push(c, rules, wr_rule(c, tool, c.get(rule, "resource")?, if effect == "ask" { "deny" } else { effect })?)?
+        }
+    }
+    wr_allow(c, rules, wh_rows(c, c.arg(1))?)?
+    rules
+}
+
+pub fn workflow_run_permissions(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rules = core.napi.js_list(c.env, [])?
+    let answer = c.arg(2)
+    let fork = wh_yes(c, answer)?
+    for rule in wh_rows(c, c.arg(0))? {
+        if !fork || !core.napi.js_same(c.env, c.get(rule, "action")?, answer)? { wr_push(c, rules, rule)? }
+    }
+    if fork {
+        let allowed = wh_yes(c, c.method(c.arg(1), "includes", [answer])?)?
+        wr_push(c, rules, wr_rule(c, answer, c.string("*")?, if allowed { "allow" } else { "deny" })?)?
+    } else { wr_allow(c, rules, wh_rows(c, c.arg(1))?)? }
+    rules
+}
+
+pub fn workflow_run_model(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parts = c.method(c.arg(0), "split", [c.string("#")?])?
+    let model = core.napi.js_at(c.env, parts, 0)?
+    let slash = wh_num(c, c.method(model, "indexOf", [c.string("/")?])?)?
+    if slash <= 0.0 || slash == wh_num(c, c.get(model, "length")?)? - 1.0 { return c.null() }
+    let out = c.object()?
+    c.set(out, "providerID", c.method(model, "slice", [c.number(0.0)?, c.number(slash)?])?)?
+    c.set(out, "id", c.method(model, "slice", [c.number(slash + 1.0)?])?)?
+    let variant = core.napi.js_at(c.env, parts, 1)?
+    if wh_yes(c, variant)? { c.set(out, "variant", variant)? }
+    out
+}
+
+pub fn workflow_run_link(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let run = c.arg(0)
+    let parent = c.arg(1)
+    let remote = c.arg(2)
+    let squad = c.text(run)?.starts_with("pool_")
+    let link = c.object()?
+    c.set(link, "kind", c.string("workflow-agent")?)?
+    if wh_yes(c, parent)? {
+        c.set(link, "parentID", parent)?
+        if wh_yes(c, c.arg(4))? { c.set(link, "roundId", run)? }
+        else if squad { c.set(link, "poolId", run)? }
+    } else {
+        c.set(link, "parentID", run)?
+        c.set(link, "parentKind", c.string("run")?)?
+        if wh_yes(c, remote)? {
+            let owner = wr_spread(c, remote)?
+            c.set(owner, "sessionId", run)?
+            c.set(link, "remoteOwner", owner)?
+        }
+        if squad { c.set(link, "poolId", run)? }
+    }
+    if squad && wh_yes(c, c.arg(3))? && !wh_yes(c, c.arg(4))? { c.set(link, "poolFence", c.arg(3))? }
+    let out = c.object()?
+    c.set(out, "openchamber", link)?
+    out
+}
+
+priv fn wr_record(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_type(c.env, value)? == .Object && !core.napi.js_is_array(c.env, value)?
+}
+
+priv fn wr_strings(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let empty = core.napi.js_list(c.env, [])?
+    if !core.napi.js_is_array(c.env, value)? { return empty }
+    for item in wh_rows(c, value)? { if core.napi.js_type(c.env, item)? != .Text { return empty } }
+    value
+}
+
+// Records run from newest to oldest. The first report call in this turn wins,
+// together with the idle marker that ended the step which made it.
+pub fn workflow_run_latest_report(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let idle = c.null()
+    for record in wh_rows(c, c.arg(0))? {
+        if !wr_record(c, record)? { continue }
+        let id = c.get(record, "id")?
+        if core.napi.js_same(c.env, id, c.arg(1))? { break }
+        if wh_is(c, record, "type", "idle")? {
+            idle = if core.napi.js_type(c.env, id)? == .Text && wh_yes(c, id)? { id } else { c.null() }
+        }
+        let content = c.get(record, "content")?
+        if !wh_is(c, record, "type", "assistant")? || !core.napi.js_is_array(c.env, content)? { continue }
+        for part in wh_rows(c, c.method(c.method(content, "slice", [])?, "reverse", [])?)? {
+            if !wr_record(c, part)? || !wh_is(c, part, "type", "tool")? { continue }
+            let state = c.get(part, "state")?
+            if !core.napi.js_same(c.env, c.get(part, "name")?, c.arg(2))? || !wr_record(c, state)? || !wh_is(c, state, "status", "completed")? { continue }
+            let metadata = c.get(state, "metadata")?
+            if !wr_record(c, metadata)? { continue }
+            let receipt = c.get(metadata, "openchamber")?
+            let input = c.get(state, "input")?
+            if !wr_record(c, receipt)? || !wr_record(c, input)? || !core.napi.js_is_true(c.env, c.get(receipt, "ok")?)? { continue }
+            let nested = c.get(input, "parameters")?
+            let parameters = if wr_record(c, nested)? { nested } else { input }
+            let out = c.object()?
+            let kind = if wh_is(c, parameters, "state", "progress")? { "progress" } else if wh_is(c, parameters, "state", "waiting")? { "waiting" } else { "final" }
+            c.set(out, "state", c.string(kind)?)?
+            c.set(out, "idleId", idle)?
+            c.set(out, "ids", wr_strings(c, c.get(parameters, "waitingOn")?)?)?
+            return out
+        }
+    }
+    c.null()
+}
+
+pub fn workflow_run_unfinished(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for record in wh_rows(c, c.arg(0))? {
+        if !wr_record(c, record)? { continue }
+        if wh_is(c, record, "type", "idle")? { return c.boolean(false) }
+        if wh_is(c, record, "type", "assistant")? { return c.boolean(true) }
+    }
+    c.boolean(true)
+}
+
+pub fn workflow_run_ended_waits(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ended: Vec<u64> = []
+    let jobs = wh_rows(c, c.arg(1))?
+    for id in wh_rows(c, c.arg(0))? {
+        let running = false
+        for job in jobs {
+            for key in ["id", "childSessionID", "sessionID"] {
+                if core.napi.js_same(c.env, c.get(job, key)?, id)? { running = true }
+            }
+        }
+        if !running { ended.push(id) }
+    }
+    wr_list(c, ended)?
+}
+
+pub fn workflow_run_machine_refused(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let code = c.arg(0)
+    if core.napi.js_type(c.env, code)? != .Text { return c.boolean(false) }
+    let name = c.text(code)?
+    if name == "no_free_slot" { return c.boolean(!wh_yes(c, c.arg(1))?) }
+    for refusal in ["squad_update_required", "squad_status_unavailable", "workflow_schema_unavailable", "invalid_workflow_model",
+        "invalid_request", "no_transit", "hub_only", "node_refused", "node_removed", "refused_by_policy", "enterprise_mode",
+        "agents_off", "workflow_session_gone"] {
+        if name == refusal { return c.boolean(true) }
+    }
+    c.boolean(false)
+}
+
+pub fn workflow_run_machine_start(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let out = wr_spread(c, c.arg(1))?
+    c.set(out, "requestId", c.arg(2))?
+    c.set(out, "title", c.get(input, "title")?)?
+    let tools = c.get(input, "allowTools")?
+    c.set(out, "allowTools", if wh_yes(c, tools)? { tools } else { core.napi.js_list(c.env, [])? })?
+    c.set(out, "readOnly", c.boolean(core.napi.js_is_true(c.env, c.get(input, "readOnly")?)?))?
+    c.set(out, "text", c.get(input, "text")?)?
+    if wh_yes(c, c.get(input, "coordinator")?)? { c.set(out, "coordinator", c.boolean(true))? }
+    let fork = c.get(input, "forkFromSessionId")?
+    c.set(out, "forkFromSessionId", if wr_missing(c, fork)? { c.null() } else { fork })?
+    c.set(out, "requireSlot", c.boolean(true))?
+    let team = wh_opt(c, c.get(input, "admission")?, "team")?
+    for key in ["agent", "team", "model"] {
+        let value = if key == "team" { team } else { c.get(input, key)? }
+        if wh_yes(c, value)? { c.set(out, key, value)? }
+    }
+    out
+}

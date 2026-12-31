@@ -1,0 +1,435 @@
+namespace server
+
+priv layer BindingApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.App
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, ocrepo.Native, FetchNative, std.sys.Env, http.Client } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get,"/api/source-control/repository-context",682)?
+        b.add(http.Method.Get,"/api/source-control/binding",683)?
+        b.add(http.Method.Post,"/api/source-control/binding/provider",695)?
+        b.add(http.Method.Post,"/api/source-control/binding/reset",696)?
+        b.add(http.Method.Post,"/api/source-control/binding/transport",697)?
+        b.add(http.Method.Post,"/api/source-control/binding/transport/remove",698)?
+        b.add(http.Method.Post,"/api/source-control/binding/auxiliary",699)?
+    }
+    fn handle(mut req: http.Request) -> http.Response {
+        let meta = http.RequestMeta { request_id: 7, conn_id: http.ConnId { slot: 1, gen: 1 } }
+        let pin = ""
+        if config.managed {
+            let scope = project_dispatch(req,config)
+            if scope.refused is .Some(reply) { return reply }
+            return sb_http(req,meta,scope.config,pages,mut pin)
+        }
+        let reply = sb_request(req,meta,config,pages,mut pin)
+        json(reply.status.to_u16(),reply.json.clone())
+    }
+}
+
+test "chat binding reports a missing repository only to its browser and owner" {
+    provide { std.sys.Host, std.os.Libc, ocrepo.Native, FetchNative, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-binding")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+        let root = std.r#test.TempDir.with_prefix("binding-launch")?
+        defer root.close_quiet()
+        let launch = std.sys.Fs.resolve(root.path())?
+        let config = Access { root: launch.clone(), port: 4321, token: TEST_TOKEN, upstream: 0,
+            managed: true, web_session: true, profile: profile(path,launch),
+            options: octrust.Options { home: path.clone(), global_dirs: [] } }
+        let leaf = "$path/chats/2026-12-30/session-first"
+        assert managed_chat_create(config,leaf)
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let api = "/api/source-control/binding"
+        provide { BindingApp(config,pages) } {
+            for browser in [true,false] {
+                let key = if browser { "cookie" } else { "authorization" }
+                let value = if browser { "session=test" } else { "Bearer $TEST_TOKEN" }
+                pages.with_mutex { mut p => p.calls.insert(1,CallTicket { id: 7, browser: if browser { 1 } else { 0 }, until: 0 }) }
+                for dir in ["$path/chats",leaf.clone()] {
+                    sent(http.TestReq.get("$api?directory=$dir").header(key,value),422,"UNSUPPORTED_SOURCE_CONTROL_REPOSITORY")
+                    sent(http.TestReq.post("$api/reset").header(key,value).body_json("{\"directory\":\"$dir\"}"),403,"")
+                }
+                sent(http.TestReq.get("$api?directory=$path").header(key,value),403,"")
+            }
+            sent(http.TestReq.get("$api?directory=$leaf").header("cookie","session=test"),403,"")
+            std.sys.Fs.make_dir_all("$leaf/.git")?
+            sent(http.TestReq.get("$api?directory=$leaf").header("authorization","Bearer $TEST_TOKEN"),403,"")
+        }
+    }
+}
+
+test "ordinary repository HTTP binding starts empty, persists without a fixture account and rejects stale writes" {
+    provide { std.sys.Host, std.os.Libc, ocrepo.Native, FetchNative, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(env.clone()) } { std.r#test.TempDir.with_prefix("binding-store")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let checkout = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("binding-git")? }
+        defer checkout.close_quiet()
+        let root = std.sys.Fs.resolve(checkout.path())?
+        let git = "$root/.git"
+        let endpoint = "https://github.com/team/app.git"
+        let module = "https://github.com/team/module.git"
+        std.sys.write_text("$root/.gitmodules","[submodule \"module\"]\n\tpath = module\n\turl = $module\n")?
+        let cmd = std.sys.command("/bin/sh")
+        cmd.cwd = root.clone()
+        cmd.env = .Some(["PATH=/usr/bin:/bin","HOME=$path","GIT_CONFIG_NOSYSTEM=1","GIT_ALLOW_PROTOCOL=file",
+            "GIT_AUTHOR_NAME=Test","GIT_AUTHOR_EMAIL=test@example.invalid","GIT_COMMITTER_NAME=Test","GIT_COMMITTER_EMAIL=test@example.invalid"])
+        let commands: Vec<Vec<str>> = [["init","-q","-b","main"],["remote","add","origin",endpoint.clone()],
+            ["add",".gitmodules"],["update-index","--add","--cacheinfo","160000,1111111111111111111111111111111111111111,module"],
+            ["commit","-qm","module"]]
+        for args in commands {
+            cmd.args = ["-ec",r#"umask 077; exec /usr/bin/git "$@""#,"git"]
+            for arg in args { cmd.args.push(arg.clone()) }
+            let _ = std.sys.Process.run(cmd)?
+        }
+        for folder in [git.clone(),root.clone(),path.clone()] {
+            let dir = std.os.DirFd.open_dir(folder)?
+            defer dir.close_quiet()
+            std.os.fchmod(dir.raw_fd(),0o700)?
+        }
+        let grant = GitGrant { home: path.clone(), xdg: path.clone(), pin: git_pin(root,path,path) }
+        let config = Access { root: root.clone(), port: 4321, token: "", upstream: 0, profile: profile(path,root),
+            options: octrust.Options { home: path.clone(), global_dirs: [] },
+            git_origin: repo_bind(root), git_writes: true, git_store: true, git_live: grant }
+        assert config.git_origin.is_some()
+        assert !config.git_live.pin.is_empty()
+        assert git_current(config)
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        live(pages)
+        let ssh_dir = "$path/.ssh"
+        std.sys.Fs.make_dir_all(ssh_dir)?
+        let source_key = "$ssh_dir/id_ed25519"
+        assert sb_command(path,"/usr/bin/ssh-keygen",["-q","-t","ed25519","-N","","-f",source_key.clone()]).is_some()
+        let candidates = Map.new<str,SbCandidate>()
+        let .Some(discovered) = sb_discover(path,mut candidates) else { assert false; return }
+        let candidate = std.json.Value.parse(discovered)?.get("candidates")?.at(0)?
+        let candidate_id = field_text(candidate,"candidateId")
+        let fingerprint = field_text(candidate,"fingerprint")
+        let request = std.json.Value.parse("{\"operation\":\"import\",\"candidateId\":\"$candidate_id\",\"confirmed\":true,\"expectedFingerprint\":\"$fingerprint\"}")?
+        let .Some(imported) = sb_import(config,request,mut candidates) else { assert false; return }
+        assert imported.contains("\"imported\"") && !imported.contains(path)
+        assert (sb_import(config,request,mut candidates) ?? "").contains("candidate-expired")
+        std.sys.Fs.remove(source_key)?
+        let ssh_id = field_text(std.json.Value.parse(imported)?.get("selectedCredential")?,"credentialId")
+        let .Some(verified) = sb_key(path,ssh_id) else { assert false; return }
+        assert field_text(verified,"fingerprint") == fingerprint
+        let ssh_binding = std.json.Value.parse("{\"remotes\":[{\"mode\":\"managed\",\"readiness\":\"ready\",\"credentialId\":\"$ssh_id\"}]}")?
+        let .Some(ssh_pin) = sb_sync(config,ssh_binding,{ => true }) else { assert false; return }
+        let command = sb_command(root,"/usr/bin/git",["config","--get","core.sshCommand"]) ?? ""
+        assert command.trim().ends_with(" git-credential-openchamber '$path' ssh") &&
+            !command.contains(field_text(verified,"privateKeyPath")) && !command.contains(source_key)
+        config.git_live.pin = ssh_pin
+        let .Some(clean_pin) = sb_sync(config,.Null,{ => true }) else { assert false; return }
+        config.git_live.pin = clean_pin
+        assert git_current(config)
+        assert sb_command(root,"/usr/bin/git",["config","--get","core.sshCommand"],true) == .Some("")
+        provide { BindingApp(config,pages) } {
+            let api = "/api/source-control"
+            let query = "$api/binding?directory=$root"
+            let first = http.call_req(http.TestReq.get(query))
+            assert first.status == 200
+            let initial = std.json.Value.parse_bytes(first.body)?
+            assert initial.get("binding")?.is_null() && initial.get("revision")?.as_u64() == .Some(0)
+            let context = http.call_req(http.TestReq.get("$api/repository-context?directory=$root"))
+            assert context.status == 200 && std.json.Value.parse_bytes(context.body)? == initial.get("repository")?
+            let id = field_text(initial.get("repository")?,"repositoryId")
+            let body = "{\"directory\":\"$root\",\"expectedRepositoryId\":\"$id\",\"expectedRevision\":0,\"operation\":\"add\",\"provider\":{\"provider\":\"github\",\"instance\":\"github.com\",\"primaryRemote\":\"origin\",\"accountId\":\"a\"}}"
+            sent(http.TestReq.post("$api/binding/provider").body_json(body),200,"\"revision\":1")
+            sent(http.TestReq.post("$api/binding/provider").body_json(body),409,"SOURCE_CONTROL_BINDING_STALE")
+            sent(http.TestReq.get(query),200,"\"owner\":\"team\"")
+            sent(http.TestReq.get("$api/binding?directory=/another"),403,"METHOD_NOT_ALLOWED")
+            let revision = field_text(initial.get("repository")?,"configRevision")
+            let base = "\"directory\":\"$root\",\"expectedRepositoryId\":\"$id\",\"expectedConfigRevision\":\"$revision\""
+            let fp = fetch_digest(endpoint)
+            let pair = "\"remote\":\"origin\",\"expectedFetchFingerprint\":\"$fp\",\"expectedPushFingerprint\":\"$fp\""
+            let transport = "{$base,$pair,\"expectedRevision\":1,\"transport\":\"anonymous\"}"
+            sent(http.TestReq.post("$api/binding/transport").body_json(transport),200,"\"mode\":\"anonymous\"")
+            let aux = "$base,\"kind\":\"submodule\",\"path\":\"module\",\"parentRemote\":\"origin\",\"expectedParentFingerprint\":\"$fp\",\"expectedEndpointFingerprint\":\"${fetch_digest(module)}\""
+            let add = "{$aux,\"operation\":\"configure\",\"expectedRevision\":2,\"transport\":\"anonymous\"}"
+            sent(http.TestReq.post("$api/binding/auxiliary").body_json(add),200,"\"kind\":\"submodule\"")
+            let remove = "{$aux,\"operation\":\"remove\",\"expectedRevision\":3}"
+            sent(http.TestReq.post("$api/binding/auxiliary").body_json(remove),200,"\"auxiliary\":[]")
+            sent(http.TestReq.post("$api/binding/transport/remove").body_json("{$base,$pair,\"expectedRevision\":4}"),200,"\"revision\":5")
+            let writes: Vec<u32> = [695,696,697,698,699]
+            for route in writes { assert git_part(route) is .Some(.Network) }
+            cmd.args = ["-ec",r#"umask 077; exec /usr/bin/git remote set-url origin https://github.com/team/moved.git"#]
+            let _ = std.sys.Process.run(cmd)?
+            assert !git_current(config)
+            let current = config.clone()
+            current.git_live.pin = git_pin(root,path,path)
+            assert git_current(current)
+            provide { BindingApp(current,pages) } {
+                let changed = http.call_req(http.TestReq.get(query))
+                assert changed.status == 200
+                let view = std.json.Value.parse_bytes(changed.body)?
+                assert field_text(view.get("binding")?,"state") == "needs-attention"
+                let latest = field_text(view.get("repository")?,"configRevision")
+                assert latest != revision
+                let reset = "{$base,\"expectedRevision\":5,\"confirmed\":true}"
+                sent(http.TestReq.post("$api/binding/reset").body_json(reset),409,"SOURCE_CONTROL_BINDING_STALE")
+                sent(http.TestReq.post("$api/binding/reset").body_json(reset.replace(revision,latest)),200,"\"binding\":null")
+                sent(http.TestReq.get(query),200,"\"revision\":6")
+                let key = "occred:v1:github:01234567-0123-4123-a123-0123456789ab:r1"
+                let user = std.json.Value.parse(r#"{"id":12,"login":"tester"}"#)?
+                let auth = sd_store(true,key,"oc-test-token","repo,read:user,user:email,workflow",user,1000,"",0)
+                let store = std.os.DirFd.open_dir(path)?
+                defer store.close_quiet()
+                assert sa_commit(store,current,"github-auth.json","",auth)
+                let grant_body = "\"transport\":\"https\",\"credentialAccount\":{\"provider\":\"github\",\"instance\":\"github.com\",\"accountId\":\"$key\"}"
+                let moved = fetch_digest("https://github.com/team/moved.git")
+                let fields = "${base.replace(revision,latest)},${pair.replace(fp,moved)}"
+                let route = "$api/binding/transport"
+                let before = std.sys.Fs.read_text("$git/config")?
+                std.sys.write_text("$git/config.lock","another writer")?
+                sent(http.TestReq.post(route).body_json("{$fields,\"expectedRevision\":6,$grant_body}"),500,"\"committed\":true")
+                assert std.sys.Fs.read_text("$git/config")? == before && std.sys.Fs.read_text("$git/config.lock")? == "another writer"
+                sent(http.TestReq.get(query),200,"\"revision\":7")
+                std.sys.Fs.remove("$git/config.lock")?
+                sent(http.TestReq.post(route).body_json("{$fields,\"expectedRevision\":7,$grant_body}"),200,"\"revision\":8")
+                let next_config = std.sys.Fs.read_text("$git/config")?
+                assert next_config.contains("git-credential-openchamber") && !next_config.contains("oc-test-token")
+                assert sb_command(root,"/usr/bin/git",["config","--get","credential.useHttpPath"]) == .Some("true\n")
+                let request = "protocol=https\nhost=github.com\npath=team/moved.git/info/lfs\n\n"
+                assert sb_terminal_get(current,request) == .Some("username=x-access-token\npassword=oc-test-token\n\n")
+                assert sb_terminal_get(current,request.replace("moved","other")) == .Some("")
+                assert sb_terminal_get(current,request.replace("github.com","other.invalid")) == .Some("")
+                let pinned = current.clone()
+                pinned.git_live.pin = git_pin(root,path,path)
+                let reader = Access { root: root.clone(), port: 4321, token: TEST_TOKEN, upstream: 0,
+                    managed: true, web_session: true, profile: profile(path,root), options: config.options.clone() }
+                provide { BindingApp(reader,pages) } {
+                    sent(http.TestReq.get(query).header("cookie","session=test"),403,"")
+                    pages.with_mutex { mut p => p.calls.insert(1,CallTicket { id: 7, browser: 1, until: 0 }) }
+                    let view = http.call_req(http.TestReq.get(query).header("cookie","session=test"))
+                    assert view.status == 200
+                    let text = std.text.from_utf8_lossy(view.body)
+                    assert text.contains(id) && text.contains("\"revision\":8") && !text.contains("oc-test-token") && !text.contains(path)
+                    sent(http.TestReq.get(query).header("cookie","session=test").header("x-opencode-directory","/another"),403,"")
+                    sent(http.TestReq.get("$query&directory=$root").header("cookie","session=test"),400,"INVALID_SOURCE_CONTROL_BINDING")
+                    sent(http.TestReq.get("$api/repository-context?directory=$root").header("cookie","session=test"),403,"")
+                    for op in ["provider","reset","transport","transport/remove","auxiliary"] {
+                        sent(http.TestReq.post("$api/binding/$op").header("cookie","session=test").body_json(body),403,"")
+                    }
+                    live(pages)
+                    sent(http.TestReq.get(query).header("authorization","Bearer $TEST_TOKEN"),200,"\"revision\":8")
+                    sent(http.TestReq.post(route).header("authorization","Bearer $TEST_TOKEN").body_json(body),403,"")
+                }
+                provide { BindingApp(pinned,pages) } {
+                    let system = "{$fields,\"expectedRevision\":8,\"transport\":\"system\",\"unverifiedConfirmed\":true}"
+                    sent(http.TestReq.post(route).body_json(system),200,"\"revision\":9")
+                }
+                assert std.sys.Fs.read_text("$git/config")? == before
+                assert sb_terminal_get(current,request) == .Some("")
+            }
+        }
+    }
+}
+
+test "provider projection verifies self-hosted origins and Gerrit project paths" {
+    let .Some(point) = sb_point("https://review.example/a/platform/kernel.git") else { assert false; return }
+    let gerrit = std.json.Value.parse(r#"{"provider":"gerrit","instance":"https://review.example","accountId":"a","primaryRemote":"review"}"#)?
+    let .Some(entry) = sb_provider(gerrit,point) else { assert false; return }
+    assert field_text(entry.get("repository")?,"owner") == "platform"
+    assert field_text(entry.get("repository")?,"name") == "kernel"
+    let .Some(ssh) = sb_point("ssh://git@review.example:2222/org/code.git") else { assert false; return }
+    assert !field_text(ssh,"displayUrl").contains("git@")
+    for forge in ["gitea","forgejo"] {
+        let provider = service_replace(gerrit,"provider",.Some(.Str(forge.clone())))
+        assert sb_provider(provider,ssh).is_some()
+        let other = service_replace(provider,"instance",.Some(.Str("https://other.example")))
+        assert sb_provider(other,ssh).is_none()
+    }
+    assert sb_point("https://name:secret@review.example/org/code.git").is_none()
+}
+
+test "LFS grant follows the committed checkout and Git configuration before the working copy" {
+    provide { std.sys.Host, std.os.Libc } {
+        let checkout = std.r#test.TempDir.with_prefix("binding-lfs")?
+        defer checkout.close_quiet()
+        let root = std.sys.Fs.resolve(checkout.path())?
+        let git = "/usr/bin/git"
+        let origin = "https://forge.invalid/team/repo.git"
+        let .Some(repo) = sb_context("repo_a","[remote \"origin\"]\nurl = $origin") else { assert false; return }
+        assert sb_command(root,git,["init","-q","-b","main"]).is_some()
+        let commit: Vec<str> = ["-c","user.name=Test","-c","user.email=test@example.invalid","-c","core.hooksPath=/dev/null","commit","--allow-empty","-qm","assets"]
+        assert sb_command(root,git,commit).is_some()
+        assert sb_lfs(root,repo,"origin").is_none()
+        std.sys.write_text("$root/.gitattributes","*.bin filter=lfs\n")?
+        std.sys.write_text("$root/item.bin","asset")?
+        assert sb_command(root,git,["add",".gitattributes","item.bin"]).is_some()
+        assert sb_command(root,git,commit).is_some()
+        assert sb_lfs(root,repo,"origin") == sb_point("$origin/info/lfs")
+        let target = "https://store.invalid/team/assets"
+        std.sys.write_text("$root/.lfsconfig","[lfs]\nurl = $target\n")?
+        assert sb_command(root,git,["add",".lfsconfig"]).is_some()
+        assert sb_command(root,git,commit).is_some()
+        std.sys.write_text("$root/.lfsconfig","[lfs]\nurl = https://other.invalid/stale\n")?
+        assert sb_lfs(root,repo,"origin") == sb_point(target)
+        assert sb_command(root,git,["config","lfs.url","$target/override"]).is_some()
+        assert sb_lfs(root,repo,"origin") == sb_point("$target/override")
+        assert sb_command(root,git,["config","filter.lfs.clean","custom"]).is_some()
+        assert sb_lfs(root,repo,"origin").is_none()
+    }
+}
+
+test "unmatched terminal requests delegate to the machine outside the checkout, stale account grants refuse" {
+    provide { std.sys.Host, std.os.Libc } {
+        let home = std.r#test.TempDir.with_prefix("binding-system")?
+        defer home.close_quiet()
+        let path = std.sys.Fs.resolve(home.path())?
+        let env = std.sys.EnvMap.empty().set("HOME",path)?.set("XDG_CONFIG_HOME",path)?.set("PATH","/usr/bin:/bin")?
+        std.sys.write_text("$path/.gitconfig","[credential]\n\thelper =\n\thelper = store --file=$path/credentials\n")?
+        std.sys.write_text("$path/credentials","https://fixture:synthetic@system.invalid\n")?
+        let response = provide { std.sys.Env.Fixed(move env) } {
+            sb_system_get("protocol=https\nhost=system.invalid\n\n")
+        }
+        assert response.contains("username=fixture") && response.contains("password=synthetic")
+        let .Some(repo) = sb_context("repo_a","[remote \"origin\"]\nurl = https://system.invalid/team/app") else { assert false; return }
+        let remote = sb_remote(repo,"origin")
+        let grant = service_replace(remote,"mode",.Some(.Str("managed")))
+        grant = service_replace(grant,"credentialId",.Some(.Str("ocgit:v2:https:fixture")))
+        grant = service_replace(grant,"readiness",.Some(.Str("config-changed")))
+        let entries: Vec<std.json.Value> = [grant]
+        let binding = service_replace(.Null,"remotes",.Some(.List { items: entries.items }))
+        assert sb_terminal_ref(repo,binding,"https://system.invalid","team/app").is_none()
+        assert sb_terminal_ref(repo,binding,"https://system.invalid","another") == .Some("")
+    }
+}
+
+test "SSH inventory checks the private key rather than its public sibling and refuses mixed protocols" {
+    provide { std.sys.Host, std.os.Libc, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let home = std.r#test.TempDir.with_prefix("binding-keys")?
+        defer home.close_quiet()
+        let root = std.sys.Fs.resolve(home.path())?
+        let key = "$root/identity"
+        let gen = "/usr/bin/ssh-keygen"
+        assert sb_command(root,gen,["-q","-t","ed25519","-N","","-f",key.clone()]).is_some()
+        let .Some(output) = sb_command(root,gen,["-lf","$key.pub","-E","sha256"]) else { assert false; return }
+        let fp = output.split(" ")[1]
+        let dir = std.os.DirFd.open_dir(root)?
+        defer dir.close_quiet()
+        let fd = dir.open_at_bytes(std.bytes.of_str("git-ssh-credentials.json"),std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL,0o600)?
+        defer std.os.close_quiet(move fd)
+        std.os.write_all(fd,"{\"version\":1,\"keys\":[{\"id\":\"deploy\",\"privateKeyPath\":\"$key\",\"fingerprint\":\"$fp\"}]}")?
+        let .Some(inventory) = sb_inventory(root) else { assert false; return }
+        assert inventory.contains("\"ready\"") && !inventory.contains(root)
+        let reference = "ocgit:v1:ssh:${sb_encoded("deploy")}"
+        let config = Access { root: root.clone(), port: 0, token: "", upstream: 0, profile: private_directory(root) }
+        let raw = "[remote \"origin\"]\nurl = git@forge.invalid:team/app.git\n"
+        let .Some(repo) = sb_context("repo_a",raw) else { assert false; return }
+        let .Some(mixed) = sb_context("repo_a","${raw}pushurl = https://forge.invalid/team/app.git") else { assert false; return }
+        let body = std.json.Value.parse("{\"remote\":\"origin\",\"transport\":\"ssh\",\"sshCredentialId\":\"$reference\"}")?
+        assert sb_selected(dir,config,body,repo,.Null) == .Some(reference.clone())
+        assert sb_selected(dir,config,body,mixed,.Null).is_none()
+        assert sb_command(root,gen,["-q","-t","ed25519","-N","","-f","$key.new"]).is_some()
+        std.sys.Fs.rename("$key.new",key)?
+        assert sb_selected(dir,config,body,repo,.Null).is_none()
+        assert (sb_inventory(root) ?? "").contains("fingerprint-mismatch")
+    }
+}
+
+test "provider edits preserve other associations and never approve a moved endpoint" {
+    let raw = "[remote \"origin\"]\nurl = https://github.com/org/app.git\n[remote \"mirror\"]\nurl = git@gitlab.com:team/sub/app.git"
+    let .Some(repo) = sb_context("repo_a",raw) else { assert false; return }
+    let a = r#"{"provider":"github","instance":"github.com","primaryRemote":"origin","accountId":"a"}"#
+    let b = r#"{"provider":"gitlab","instance":"https://gitlab.com","primaryRemote":"mirror","accountId":"b"}"#
+    let base = "\"directory\":\"/project\",\"expectedRepositoryId\":\"repo_a\""
+    let add = std.json.Value.parse("{$base,\"expectedRevision\":0,\"operation\":\"add\",\"provider\":$a}")?
+    let .Ok(one) = sb_edit(695,add,repo,.Null,.Null,"") else { assert false; return }
+    let second = std.json.Value.parse("{$base,\"expectedRevision\":1,\"operation\":\"add\",\"provider\":$b}")?
+    let .Ok(two) = sb_edit(695,second,repo,one,.Null,"") else { assert false; return }
+    assert sb_edit(695,second,repo,two,.Null,"").is_err()
+    let entries = two.get("binding")?.get("providers")?
+    assert entries.len() == 2 && field_text(entries.at(1)?.get("repository")?,"owner") == "team/sub"
+    let .Some(moved) = sb_context("repo_a",raw.replace("org/app","org/other")) else { assert false; return }
+    let replace = std.json.Value.parse("{$base,\"expectedRevision\":2,\"operation\":\"replace\",\"target\":$a,\"provider\":${a.replace("\"a\"","\"c\"")}}")?
+    let .Ok(three) = sb_edit(695,replace,moved,two,.Null,"") else { assert false; return }
+    let changed = three.get("binding")?.get("providers")?
+    assert field_text(changed.at(0)?,"readiness") == "config-changed"
+    assert field_text(changed.at(0)?,"accountId") == "c" && changed.at(1)? == entries.at(1)?
+    let remove = std.json.Value.parse("{$base,\"expectedRevision\":3,\"operation\":\"remove\",\"target\":$b}")?
+    let .Ok(four) = sb_edit(695,remove,moved,three,.Null,"") else { assert false; return }
+    assert four.get("binding")?.get("providers")?.len() == 1
+}
+
+test "mixed Git transport grants survive profile reload and conflicts, reset leaves a tombstone" {
+    provide { std.sys.Host, std.os.Libc, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("bindings")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let root = "/tmp/opencode/binding-project"
+        let config = Access { root: root.clone(), port: 0, token: "", upstream: 0, profile: profile(path,root) }
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        assert valid_profile(config)
+        let file = "source-control-bindings.json"
+        let raw = r#"{"version":2,"repositories":{"other":{"revision":7,"binding":null}}}"#
+        assert sa_commit(dir,config,file,"",raw)
+        let git = "[remote \"origin\"]\nurl = https://github.com/org/app.git\n[remote \"mirror\"]\nurl = https://gitlab.com/team/app.git\npushurl = git@gitlab.com:team/app.git"
+        let .Some(repo) = sb_context("repo_a",git) else { assert false; return }
+        let key = "occred:v1:github:01234567-0123-4123-a123-0123456789ab:r1"
+        let user = std.json.Value.parse(r#"{"id":12,"login":"tester"}"#)?
+        let auth = sd_store(true,key,"oc-test-token","repo,read:user,user:email,workflow",user,1000,"",0)
+        assert sa_commit(dir,config,"github-auth.json","",auth)
+        let account = std.json.Value.parse("{\"provider\":\"github\",\"instance\":\"github.com\",\"accountId\":\"$key\"}")?
+        let credential = service_replace(.Null,"credentialAccount",.Some(account))
+        let selected = service_replace(credential,"remote",.Some(.Str("origin")))
+        let .Some(reference) = sb_https(dir,config,selected,repo,.Null) else { assert false; return }
+        assert !reference.contains("oc-test-token")
+        let .Some(display) = sb_display(dir,config,reference) else { assert false; return }
+        assert field_text(display,"username") == "tester" && !display.encode().contains("oc-test-token")
+        assert sb_https(dir,config,service_replace(credential,"remote",.Some(.Str("mirror"))),repo,.Null).is_none()
+        assert sa_commit(dir,config,"github-auth.json",auth,sd_empty(true))
+        assert sb_display(dir,config,reference).is_none()
+        let common = "\"directory\":\"$root\",\"expectedRepositoryId\":\"repo_a\",\"expectedConfigRevision\":\"${field_text(repo,"configRevision")}\""
+        let row = std.json.Value.Null
+        let keys = ["origin","mirror"]
+        for i in 0..keys.len() {
+            let remote = sb_remote(repo,keys[i])
+            let grant = if i == 0 { "\"transport\":\"anonymous\"" } else { "\"transport\":\"system\",\"unverifiedConfirmed\":true" }
+            let body = std.json.Value.parse("{$common,\"expectedRevision\":$i,\"remote\":\"${keys[i]}\",\"expectedFetchFingerprint\":\"${sb_hash(remote,"fetch")}\",\"expectedPushFingerprint\":\"${sb_hash(remote,"push")}\",$grant}")?
+            let .Ok(next) = sb_edit(697,body,repo,row,.Null,"") else { assert false; return }
+            row = next
+        }
+        let .Some(store) = sb_store(raw) else { assert false; return }
+        let rows = service_replace(store.get("repositories")?,"repo_a",.Some(row.clone()))
+        let saved = service_replace(store,"repositories",.Some(rows)).encode()
+        assert sa_commit(dir,config,file,raw,saved)
+        assert !sa_commit(dir,config,file,raw,raw)
+        let .Some(live) = sb_store(result_raw(dir,file) ?? "") else { assert false; return }
+        let repositories = live.get("repositories")?
+        assert fetch_revision(repositories.get("other")?) == .Some(7)
+        assert repositories.get("repo_a")? == row
+        let remote = sb_remote(repo,"mirror")
+        let body = std.json.Value.parse("{$common,\"expectedRevision\":2,\"remote\":\"mirror\",\"expectedFetchFingerprint\":\"${sb_hash(remote,"fetch")}\",\"expectedPushFingerprint\":\"${sb_hash(remote,"push")}\"}")?
+        let wrong = service_replace(body,"expectedPushFingerprint",.Some(.Str(sb_hash(remote,"fetch"))))
+        assert sb_edit(698,wrong,repo,row,.Null,"").is_err()
+        let .Ok(removed) = sb_edit(698,body,repo,row,.Null,"") else { assert false; return }
+        assert removed.get("binding")?.get("remotes")?.len() == 1
+        let .Some(point) = sb_point("https://github.com/org/module.git") else { assert false; return }
+        let parent = sb_hash(sb_remote(repo,"origin"),"fetch")
+        let aux = std.json.Value.parse("{$common,\"expectedRevision\":3,\"operation\":\"configure\",\"parentRemote\":\"origin\",\"expectedParentFingerprint\":\"$parent\",\"expectedEndpointFingerprint\":\"${field_text(point,"fingerprint")}\",\"path\":\"module\",\"kind\":\"submodule\",\"transport\":\"anonymous\"}")?
+        assert sb_edit(699,aux,repo,removed,remote.get("fetch")?,"").is_err()
+        let .Ok(extra) = sb_edit(699,aux,repo,removed,point,"") else { assert false; return }
+        assert extra.get("binding")?.get("auxiliary")?.len() == 1
+        let reset = std.json.Value.parse("{$common,\"expectedRevision\":3,\"confirmed\":true}")?
+        let .Ok(done) = sb_edit(696,reset,repo,removed,.Null,"") else { assert false; return }
+        assert fetch_revision(done) == .Some(4) && done.get("binding")?.is_null()
+    }
+}

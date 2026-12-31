@@ -1,0 +1,207 @@
+namespace server
+
+// The machine's side of work another computer started here. The hub owns the
+// session; this server follows it and keeps each result until the hub has it.
+priv const OUTBOX: str = "dispatch-outbox.json"
+
+priv struct RemoteWork {
+    owner: ocdispatch.Remote,
+    own: bool = true,
+    returns: bool = true,
+    authority: str = "",
+    rules: str = "",
+}
+
+// What dispatch_session reports as the parent of this work.
+pub fn RemoteWork.parent(work: RemoteWork) -> str { if work.own { work.owner.key() } else { "" } }
+
+priv fn remote_request(input: std.json.Value, peer: ocpairing.Hub, label: str) -> Result<Option<RemoteWork>,occaller.Failure> {
+    let .Some(request) = input.get_view("remoteOwner") else { return .Ok(.None) }
+    let session = field_text(request,"sessionId")
+    let valid = request.is_object() && answer_unique(request.to_owned()) && session.len() >= 4 && session.len() <= 128 && safe_id(session) &&
+        !peer.server_id.is_empty()
+    for key in ["ownWork","returnResult"] {
+        if request.get_view(key) is .Some(flag) && !flag.is_bool() { valid = false }
+    }
+    for key in ["authority","teamRules"] {
+        if request.get_view(key) is .Some(text) && !text.is_str() { valid = false }
+    }
+    if !valid { return .Err(occaller.Failure { status:400,message:"remoteOwner names the hub session that owns the new one: { sessionId }" }) }
+    .Ok(.Some(RemoteWork { owner:ocdispatch.Remote { hub:peer.server_id.clone(),label:label.clone(),session },
+        own:(request.get("ownWork") ?? .Null) != .Bool(false),returns:(request.get("returnResult") ?? .Null) != .Bool(false),
+        authority:field_text(request,"authority"),rules:field_text(request,"teamRules") }))
+}
+
+priv fn remote_note(config: Access, work: RemoteWork, id: str) needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc } {
+    let label = work.owner.label.trim()
+    if label.is_empty() { label = "another computer" }
+    let text = "Your working directory on this computer is ${std.json.encode(config.root)}. Work there and resolve relative paths from that directory. The agent that started you runs on $label. Hub paths, including /nodes/ directory keys, are not local paths here; find the corresponding files under your working directory."
+    let meta = std.json.object()
+    meta.push("source",.Str("openchamber-operator-child"))
+    if work.own {
+        text = "Your parent agent runs this session. Send questions to the parent with openchamber_report. End every turn with a report.\n\n$text"
+        meta.push("parentSessionID",.Str(work.owner.session.clone()))
+    }
+    let note = squad_fields([("metadata",meta.finish()),("text",.Str(text)),
+        ("description",.Str("Part of another session's work")),("resume",.Bool(false))])
+    if dispatch_allowed(config) { let _ = execute(config,"/api/session/$id/synthetic",.Some(note.encode())) }
+}
+
+// Call with the results lock held, before the prompt.
+priv fn remote_follow(mut owner: ResultOwner, config: Access, work: RemoteWork, child: str, baseline: str) -> bool
+    needs { std.sys.Fs,std.os.Libc } {
+    if !work.returns { return true }
+    owner.file.journal.follow_remote(work.owner,child,baseline,work.own) && save_results(mut owner,config)
+}
+
+priv fn remote_unfollow(mut owner: ResultOwner, config: Access, work: RemoteWork, child: str) needs { std.sys.Fs,std.os.Libc } {
+    if !work.returns { return }
+    owner.file.journal.retire(work.owner.key(),child)
+    let _ = save_results(mut owner,config)
+}
+
+// The caller holds the lock of this profile.
+priv fn outbox_put(config: Access, dir: std.os.DirFd, entry: std.json.Value, now: u64) -> bool needs { std.sys.Fs,std.os.Libc } {
+    let raw = result_raw(dir,OUTBOX) ?? return false
+    let box = ocdispatch.Outbox.decode(raw) ?? return false
+    if !box.put(entry,now) { return false }
+    checkpoint(dir,config,OUTBOX,raw,box.encode())
+}
+
+priv fn remote_put(config: Access, remote: ocdispatch.Remote, post: ocdispatch.Post, follow: bool, last: bool) -> bool
+    needs { std.sys.Fs,std.os.Libc,std.sys.Clock } {
+    let now = machine_time()
+    let entry = ocdispatch.outbox_entry(remote,post,follow,last,ocnodes.stamp(now)) ?? return false
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    outbox_put(config,dir,entry,now)
+}
+
+// The session was deleted here or the user took it over.
+priv fn remote_end(config: Access, mut owner: ResultOwner, entry: ocdispatch.Pending, notice: str) -> bool
+    needs { std.sys.Fs,std.os.Libc,std.sys.Clock } {
+    let remote = entry.remote ?? return false
+    if owner.file.journal.minted(entry.parent,entry.child) is .Some(post) {
+        if !remote_put(config,remote,post,true,false) { return false }
+    }
+    if !remote_put(config,remote,ocdispatch.closing(remote,entry.child,entry.cursor,notice),true,true) { return false }
+    owner.file.journal.retire(entry.parent,entry.child)
+    save_results(mut owner,config)
+}
+
+priv fn remote_scopes(config: Access) -> Vec<Access> needs { std.sys.Fs,std.os.Libc } {
+    let out: Vec<Access> = []
+    for root in project_roots(config) {
+        let scope = project_scoped(config,root)
+        if std.sys.Fs.exists("${config.profile.path}/${project_state(scope,root,RESULTS)}") ?? false { out.push(scope) }
+    }
+    out
+}
+
+priv struct RemoteWatch {
+    due: u64 = 0,
+    busy: Set<str> = Set.new(),
+}
+
+// Read a child's history when its turn ends. The slow pass recovers an end
+// this server did not see, and finishes the holds that depend on time.
+priv fn remote_pass(config: Access, mut watch: RemoteWatch)
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random } {
+    let now = machine_time()
+    let slow = now >= watch.due
+    if slow { watch.due = now + 15000 }
+    let busy: Set<str> = Set.new()
+    for scope in remote_scopes(config) {
+        let owner = work_owner(scope,50000000) ?? continue
+        let pending = owner.file.journal.pending()
+        release_results(move owner)
+        let keys: Set<str> = Set.new()
+        let active: std.json.Value = .Null
+        for entry in pending {
+            if entry.remote.is_none() { continue }
+            if active.is_null() { active = dispatch_active(scope) ?? break }
+            if active.get_view(entry.child).is_some() { let _ = busy.insert(entry.child.clone()) }
+            if slow || (watch.busy.contains(entry.child) && !busy.contains(entry.child)) { let _ = keys.insert(entry.parent.clone()) }
+        }
+        for key in keys.items_view() {
+            let owned = scope.clone()
+            owned.watch_owner = key.clone()
+            // The store was busy. Try this child again on the next pass.
+            if !dispatch_replay(owned) { watch.due = std.num.min(watch.due,now + 2000) }
+        }
+    }
+    watch.busy = move busy
+}
+
+priv fn outbox_hold(config: Access) -> Option<ocdirlock.Held> needs { std.os.Libc,std.sys.Clock } {
+    let until = std.sys.Clock.now() + 3000000000
+    loop {
+        let dir = ocdirlock.pin(config.profile.path) ?? return .None
+        let held: Option<ocdirlock.Held> = try ocdirlock.hold(move dir,false)
+        if move held is .Some(lock) { return .Some(move lock) }
+        if std.sys.Clock.now() >= until { return .None }
+        std.sys.Clock.sleep(std.time.Duration { ns:20000000 })
+    }
+}
+
+priv fn outbox_error(status: u16, code: str, message: str) -> http.Response { machine_turn_error(status,code,message) }
+
+priv fn outbox_after(query: str) -> Option<str> {
+    if query.is_empty() { return .Some("") }
+    if !query.starts_with("after=") || query.contains("&") { return .None }
+    let id = query[6..query.len()].clone()
+    if !ocdispatch.outbox_id(id) { return .None }
+    .Some(id)
+}
+
+priv fn outbox_list(config: Access, hub: str, query: str, allowed: bool, files: bool) -> http.Response needs { std.sys.Fs,std.os.Libc } {
+    let after = outbox_after(query) ?? return outbox_error(400,"invalid_request","The outbox cursor is invalid")
+    let broken = problem(500,"The request could not be answered")
+    if !valid_profile(config) { return broken }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return broken
+    defer dir.close_quiet()
+    let box = ocdispatch.Outbox.decode(result_raw(dir,OUTBOX) ?? return broken) ?? return broken
+    let page = box.page(hub,after,files)
+    let rows: Vec<std.json.Value> = []
+    for entry in page.entries {
+        let row = if allowed { entry.clone() } else { ocdispatch.outbox_refused(entry) }
+        if !row.is_null() { rows.push(row) }
+    }
+    json(200,squad_fields([("entries",queue_list(rows)),("next",if page.next.is_empty() { .Null } else { .Str(page.next.clone()) })]).encode())
+}
+
+priv fn outbox_ack(config: Access, hub: str, body: [u8]) -> http.Response needs { std.sys.Fs,std.os.Libc,std.sys.Clock } {
+    let invalid = outbox_error(400,"invalid_request","Name the results to acknowledge")
+    let doc = std.json.Value.parse_bytes(body) ?? return invalid
+    let list = queue_value(doc,"ids")
+    if !answer_unique(doc) || !list.is_array() || list.len() > 1000 { return invalid }
+    let ids: Vec<str> = []
+    for i in 0..list.len() {
+        let id = (list.at(i) ?? .Null).as_str() ?? return invalid
+        if id.is_empty() || id.len() > 200 { return invalid }
+        ids.push(id)
+    }
+    let broken = problem(500,"The request could not be answered")
+    let held = outbox_hold(config) ?? return problem(503,"The outbox is busy")
+    defer held.close_quiet()
+    let raw = result_raw(held.dir,OUTBOX) ?? return broken
+    let box = ocdispatch.Outbox.decode(raw) ?? return broken
+    let now = machine_time()
+    let count = box.ack(hub,ids,now,ocnodes.stamp(now))
+    if count != 0 && !checkpoint(held.dir,config,OUTBOX,raw,box.encode()) { return broken }
+    json(200,"{\"acknowledged\":$count}")
+}
+
+priv const OUTBOX_LIST: u32 = 1930
+priv const OUTBOX_ACK: u32 = 1931
+
+priv fn outbox_route(id: u32) -> bool { id == OUTBOX_LIST || id == OUTBOX_ACK }
+
+// Only the hub that started the work may read or acknowledge its results.
+// The hub's identity comes from its live pairing, never from the request.
+priv fn outbox_request(req: http.Request, meta: http.RequestMeta, config: Access) -> http.Response
+    needs { ocpairing.Native,std.sys.Clock,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    let peer = hub(req,config) ?? return outbox_error(403,"hub_only","Only another OpenChamber that added this one as a machine may do this")
+    if meta.route_id == OUTBOX_ACK { return outbox_ack(config,peer.server_id,req.body_bytes()) }
+    outbox_list(config,peer.server_id,std.text.from_utf8_slice(req.query()) ?? "?",peer.agents_known && !peer.agents_off,mail_files(config))
+}

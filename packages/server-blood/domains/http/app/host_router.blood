@@ -1,0 +1,862 @@
+/// Virtual-host router (`http.HostRouter`) layering exact DNS, IPv4, bracketed IPv6, and
+/// single-label wildcard (`*.example.com`) host selection plus TLS SNI agreement over compiled
+/// [[Router]] tables, with zero heap allocations on lookup.
+///
+/// Host selection precedence is strictly `exact > single-label wildcard > default`. Because
+/// wildcards match exactly one DNS label (`*.example.com` matches `a.example.com` but not
+/// `example.com` or `a.b.example.com`), at most one wildcard can ever match a given host, so both
+/// exact and wildcard lookups run in bounded O(1) time (contiguous linear scan for `<= 12` entries,
+/// bounded open-addressed power-of-two table otherwise).
+///
+/// When TLS SNI is supplied to [[HostRouter.select_host]], [[HostRouter.match_bytes]], or
+/// [[HostRouter.match_target_bytes]], SNI is validated per RFC 6066 §3 (DNS hostname only: no
+/// trailing dot, port, brackets, or IP literal) and must match the normalized `Host` header
+/// (ASCII case-insensitive, port stripped, at most one trailing dot removed); any disagreement
+/// returns `Mismatch` / `HostMismatch` (`421 Misdirected Request`) before probing any route table
+/// or default router.
+namespace http
+
+/// Sentinel virtual-host identifier indicating that no default or matching host is present.
+pub const NO_HOST: u32 = std.u32.MAX
+priv const HOST_LINEAR_MAX: u64 = 12
+priv const MAX_DNS_HOST_LEN: u64 = 253
+priv const MAX_DNS_LABEL_LEN: u64 = 63
+
+priv const HOST_KIND_DNS: u8 = 0
+priv const HOST_KIND_IPV4: u8 = 1
+priv const HOST_KIND_IPV6: u8 = 2
+
+priv const EMPTY_HOST_SLOT: HostSlot = HostSlot {
+    hash: 0,
+    off: 0,
+    len: 0,
+    router_idx: NO_HOST,
+}
+
+/// Registration failure returned by [[HostRouterBuilder.add_host]] and
+/// [[HostRouterBuilder.set_default]].
+@derive(Eq, Show)
+pub enum HostConflict {
+    /// Host pattern is empty, includes a port, uses an invalid wildcard, or violates hostname / IP
+    /// literal syntax.
+    InvalidHost { host: str, reason: str },
+    /// Two registrations canonicalize to the same exact host (or IPv6 address) or wildcard domain.
+    DuplicateHost { host: str },
+    /// [[HostRouterBuilder.set_default]] was called more than once.
+    DuplicateDefault,
+}
+
+/// Zero-allocation host-selection outcome returned by [[HostRouter.select_host]] and
+/// [[HostRouter.select_sni]].
+@derive(Copy, Eq, Show)
+pub enum HostSelect {
+    /// Matched exact virtual host at `index`.
+    Exact { index: u32 },
+    /// Matched single-label wildcard virtual host at `index`.
+    Wildcard { index: u32 },
+    /// Matched the fallback default virtual host at `index`.
+    Default { index: u32 },
+    /// No virtual host (and no default router) matched the validated host.
+    NotFound,
+    /// TLS SNI and HTTP `Host` resolved to different hosts (reply `421 Misdirected Request`).
+    Mismatch,
+    /// `Host` header or TLS SNI value was empty or syntactically invalid (reply `400`).
+    InvalidHost,
+}
+
+/// Zero-allocation combined host and path match outcome returned by [[HostRouter.match_bytes]].
+@derive(Copy)
+pub enum HostMatch {
+    /// Matched virtual host `host_index` and route `index` with `param_count` captured spans.
+    Found { host_index: u32, index: u64, param_count: u8 },
+    /// Matched virtual host `host_index` and path leaf, excluding the requested method (`405`).
+    WrongMethod { host_index: u32, allow: view str },
+    /// No virtual host matched, or the matched virtual host had no route for the path (`404`).
+    NotFound,
+    /// TLS SNI and HTTP `Host` disagreed (`421 Misdirected Request`).
+    HostMismatch,
+    /// `Host` header or TLS SNI was empty or malformed (`400`).
+    InvalidHost,
+}
+
+impl std.Eq for HostMatch {
+    fn eq(a: Self, b: Self) -> bool {
+        match a {
+            HostMatch.Found { host_index: ha, index: ia, param_count: pa } => match b {
+                HostMatch.Found { host_index: hb, index: ib, param_count: pb } => ha == hb && ia == ib && pa == pb,
+                _ => false,
+            },
+            HostMatch.WrongMethod { host_index: ha, allow: aa } => match b {
+                HostMatch.WrongMethod { host_index: hb, allow: ab } => ha == hb && std.bytes.eq(aa, ab),
+                _ => false,
+            },
+            HostMatch.NotFound => b is HostMatch.NotFound,
+            HostMatch.HostMismatch => b is HostMatch.HostMismatch,
+            HostMatch.InvalidHost => b is HostMatch.InvalidHost,
+        }
+    }
+}
+
+impl std.Show for HostMatch {
+    fn show(x: Self, mut s: str) {
+        match x {
+            HostMatch.Found { host_index, index, param_count } => {
+                s.push("Found { host_index: ")
+                s.push_u64(host_index.to_u64())
+                s.push(", index: ")
+                s.push_u64(index)
+                s.push(", param_count: ")
+                s.push_u64(param_count.to_u64())
+                s.push(" }")
+            },
+            HostMatch.WrongMethod { host_index, allow } => {
+                s.push("WrongMethod { host_index: ")
+                s.push_u64(host_index.to_u64())
+                s.push(", allow: \"")
+                s.push(allow)
+                s.push("\" }")
+            },
+            HostMatch.NotFound => s.push("NotFound"),
+            HostMatch.HostMismatch => s.push("HostMismatch"),
+            HostMatch.InvalidHost => s.push("InvalidHost"),
+        }
+    }
+}
+
+/// Zero-allocation combined host and raw request-target match outcome returned by
+/// [[HostRouter.match_target_bytes]].
+@derive(Copy)
+pub enum HostTargetMatch {
+    /// Matched virtual host `host_index` and route `index` with `param_count` captured spans, raw
+    /// query span inside `target`, and flattened route [[PolicySummary]].
+    Found { host_index: u32, index: u64, param_count: u8, query: ParamSpan, has_query: bool, policy: PolicySummary },
+    /// Matched virtual host `host_index` for asterisk-form `OPTIONS *` (`204` with `Allow`).
+    OptionsStar { host_index: u32, allow: view str },
+    /// Matched virtual host `host_index` and path leaf, excluding the requested method (`405`).
+    WrongMethod { host_index: u32, allow: view str },
+    /// No virtual host matched, or the matched virtual host had no route for the path (`404`).
+    NotFound,
+    /// Matched a virtual host, but the request target was malformed or disallowed (`400`).
+    BadTarget,
+    /// TLS SNI and HTTP `Host` disagreed (`421 Misdirected Request`).
+    HostMismatch,
+    /// `Host` header or TLS SNI was empty or malformed (`400`).
+    InvalidHost,
+}
+
+impl std.Eq for HostTargetMatch {
+    fn eq(a: Self, b: Self) -> bool {
+        match a {
+            HostTargetMatch.Found {
+                host_index: ha,
+                index: ia,
+                param_count: pa,
+                query: qa,
+                has_query: hqa,
+                policy: pola,
+            } => match b {
+                HostTargetMatch.Found {
+                    host_index: hb,
+                    index: ib,
+                    param_count: pb,
+                    query: qb,
+                    has_query: hqb,
+                    policy: polb,
+                } => ha == hb && ia == ib && pa == pb && qa == qb && hqa == hqb && pola == polb,
+                _ => false,
+            },
+            HostTargetMatch.OptionsStar { host_index: ha, allow: aa } => match b {
+                HostTargetMatch.OptionsStar { host_index: hb, allow: ab } => ha == hb && std.bytes.eq(aa, ab),
+                _ => false,
+            },
+            HostTargetMatch.WrongMethod { host_index: ha, allow: aa } => match b {
+                HostTargetMatch.WrongMethod { host_index: hb, allow: ab } => ha == hb && std.bytes.eq(aa, ab),
+                _ => false,
+            },
+            HostTargetMatch.NotFound => b is HostTargetMatch.NotFound,
+            HostTargetMatch.BadTarget => b is HostTargetMatch.BadTarget,
+            HostTargetMatch.HostMismatch => b is HostTargetMatch.HostMismatch,
+            HostTargetMatch.InvalidHost => b is HostTargetMatch.InvalidHost,
+        }
+    }
+}
+
+impl std.Show for HostTargetMatch {
+    fn show(x: Self, mut s: str) {
+        match x {
+            HostTargetMatch.Found { host_index, index, param_count, .. } => {
+                s.push("Found { host_index: ")
+                s.push_u64(host_index.to_u64())
+                s.push(", index: ")
+                s.push_u64(index)
+                s.push(", param_count: ")
+                s.push_u64(param_count.to_u64())
+                s.push(" }")
+            },
+            HostTargetMatch.OptionsStar { host_index, allow } => {
+                s.push("OptionsStar { host_index: ")
+                s.push_u64(host_index.to_u64())
+                s.push(", allow: \"")
+                s.push(allow)
+                s.push("\" }")
+            },
+            HostTargetMatch.WrongMethod { host_index, allow } => {
+                s.push("WrongMethod { host_index: ")
+                s.push_u64(host_index.to_u64())
+                s.push(", allow: \"")
+                s.push(allow)
+                s.push("\" }")
+            },
+            HostTargetMatch.NotFound => s.push("NotFound"),
+            HostTargetMatch.BadTarget => s.push("BadTarget"),
+            HostTargetMatch.HostMismatch => s.push("HostMismatch"),
+            HostTargetMatch.InvalidHost => s.push("InvalidHost"),
+        }
+    }
+}
+
+@derive(Copy)
+priv struct HostEntry {
+    priv router_idx: u32,
+    priv off: u32,
+    priv len: u16,
+    priv first_byte: u8,
+    priv last_byte: u8,
+}
+
+@derive(Copy)
+priv struct HostSlot {
+    priv hash: u64,
+    priv off: u32,
+    priv len: u16,
+    priv router_idx: u32,
+}
+
+@derive(Copy)
+priv struct Ipv6HostEntry {
+    priv hi: u64,
+    priv lo: u64,
+    priv router_idx: u32,
+}
+
+@derive(Copy, Eq, Hash)
+priv struct Ipv6HostKey {
+    priv hi: u64,
+    priv lo: u64,
+}
+
+@derive(Copy)
+priv struct ParsedHost {
+    priv kind: u8,
+    priv start: u64,
+    priv end: u64,
+    priv v6_hi: u64,
+    priv v6_lo: u64,
+}
+
+priv struct HostTable {
+    priv min_len: u16,
+    priv max_len: u16,
+    priv max_probe_len: u32,
+    priv buf: Vec<u8>,
+    priv linear: Vec<HostEntry>,
+    priv slots: Vec<HostSlot>,
+}
+
+/// Mutable builder that collects per-host [[Router]] tables and compiles them into an immutable
+/// [[HostRouter]].
+pub struct HostRouterBuilder {
+    priv routers: Vec<Router>,
+    priv exact_keys: Map<str, u32>,
+    priv wildcard_keys: Map<str, u32>,
+    priv exact_entries: Vec<HostEntry>,
+    priv exact_buf: Vec<u8>,
+    priv wildcard_entries: Vec<HostEntry>,
+    priv wildcard_buf: Vec<u8>,
+    priv ipv6_keys: Set<Ipv6HostKey>,
+    priv ipv6_entries: Vec<Ipv6HostEntry>,
+    priv default_router: u32,
+}
+
+/// Compiled immutable virtual-host router mapping validated TLS SNI + HTTP `Host` values to
+/// [[Router]] instances with zero heap allocations on lookup.
+pub struct HostRouter {
+    priv routers: Vec<Router>,
+    priv exact: HostTable,
+    priv wildcard: HostTable,
+    priv ipv6: Vec<Ipv6HostEntry>,
+    priv default_router: u32,
+}
+
+@inline
+@overflow(wrap)
+priv fn fnv1a_lower_ascii(bs: [u8]) -> u64 {
+    let h: u64 = 0xcbf2_9ce4_8422_2325u64
+    for i in 0..bs.len() {
+        h = (h ^ std.text.ascii_lower(bs[i]).to_u64()) * 0x0000_0100_0000_01b3u64
+    }
+    h
+}
+
+@inline
+priv fn bytes_eq_lower_ascii(raw: [u8], lower: [u8]) -> bool {
+    let n: u64 = raw.len()
+    if n != lower.len() {
+        return false
+    }
+    for i in 0..n {
+        if std.text.ascii_lower(raw[i]) != lower[i] {
+            return false
+        }
+    }
+    true
+}
+
+@inline
+priv fn bytes_eq_ascii_nocase(a: [u8], b: [u8]) -> bool {
+    let n: u64 = a.len()
+    if n != b.len() {
+        return false
+    }
+    for i in 0..n {
+        if std.text.ascii_lower(a[i]) != std.text.ascii_lower(b[i]) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn is_dns_label_bytes(bs: [u8], from: u64, to: u64) -> bool {
+    let n: u64 = to - from
+    if n == 0 || n > MAX_DNS_LABEL_LEN {
+        return false
+    }
+    if bs[from] == '-' || bs[to - 1] == '-' {
+        return false
+    }
+    for i in from..to {
+        let b: u8 = bs[i]
+        if !std.text.is_ascii_alnum(b) && b != '-' {
+            return false
+        }
+    }
+    true
+}
+
+/// Whether `bs[from..to]` is a valid RFC 1123 DNS hostname (1..=253 bytes, labels of 1..=63 ASCII
+/// letters/digits/`-` with no leading or trailing `-`, no empty labels, and no all-numeric final
+/// label so short/non-canonical IPv4 forms like `127.1` are rejected).
+priv fn is_dns_hostname_bytes(bs: [u8], from: u64, to: u64) -> bool {
+    if from >= to || to - from > MAX_DNS_HOST_LEN {
+        return false
+    }
+    let at: u64 = from
+    let last_start: u64 = from
+    while true {
+        let dot: u64 = std.bytes.find_byte(bs, at, to, 46)
+        if !is_dns_label_bytes(bs, at, dot) {
+            return false
+        }
+        last_start = at
+        if dot == to {
+            break
+        }
+        at = dot + 1
+    }
+    for i in last_start..to {
+        if !std.text.is_ascii_digit(bs[i]) {
+            return true
+        }
+    }
+    false
+}
+
+/// Validates an RFC 9110 §7.2 port suffix `bs[from..to]` (`1..=65535`, non-empty ASCII digits).
+priv fn is_valid_port_bytes(bs: [u8], from: u64, to: u64) -> bool {
+    if from >= to {
+        return false
+    }
+    let acc: u64 = 0
+    for i in from..to {
+        let b: u8 = bs[i]
+        if !std.text.is_ascii_digit(b) {
+            return false
+        }
+        acc = acc * 10 + (b - 48).to_u64()
+        if acc > 65535 {
+            return false
+        }
+    }
+    acc > 0
+}
+
+/// Parses and validates an incoming HTTP `Host` header value (`uri-host [ ":" port ]`), stripping
+/// any valid port and at most one trailing dot on DNS hostnames, with zero heap allocations.
+priv fn parse_host_header(raw: [u8], allow_port: bool) -> Option<ParsedHost> {
+    let n: u64 = raw.len()
+    if n == 0 {
+        return .None
+    }
+    if raw[0] == '[' {
+        let close: u64 = std.bytes.find_byte(raw, 1, n, 93)
+        if close >= n || close <= 1 {
+            return .None
+        }
+        if close + 1 < n {
+            if !allow_port || raw[close + 1] != ':' || !is_valid_port_bytes(raw, close + 2, n) {
+                return .None
+            }
+        }
+        let ip: std.sys.Ipv6Addr = try {
+            std.sys.Ipv6Addr.parse_bytes(raw[1..close])?
+        } catch {
+            std.Malformed { .. } => return .None,
+        }
+        return .Some(ParsedHost { kind: HOST_KIND_IPV6, start: 1, end: close, v6_hi: ip.hi, v6_lo: ip.lo })
+    }
+    let colon: u64 = std.bytes.find_byte(raw, 0, n, 58)
+    let host_end: u64 = if colon < n {
+        if !allow_port || !is_valid_port_bytes(raw, colon + 1, n) {
+            return .None
+        }
+        colon
+    } else {
+        n
+    }
+    if host_end == 0 {
+        return .None
+    }
+    let trimmed_end: u64 = if raw[host_end - 1] == '.' {
+        host_end - 1
+    } else {
+        host_end
+    }
+    if trimmed_end == 0 {
+        return .None
+    }
+    if http_ipv4_ok(raw, 0, trimmed_end) {
+        if trimmed_end != host_end {
+            return .None
+        }
+        return .Some(ParsedHost { kind: HOST_KIND_IPV4, start: 0, end: trimmed_end, v6_hi: 0, v6_lo: 0 })
+    }
+    if is_dns_hostname_bytes(raw, 0, trimmed_end) {
+        return .Some(ParsedHost { kind: HOST_KIND_DNS, start: 0, end: trimmed_end, v6_hi: 0, v6_lo: 0 })
+    }
+    .None
+}
+
+priv fn lower_ascii_owned(bs: [u8]) -> str {
+    let out: Vec<u8> = Vec.with_capacity(bs.len())
+    for i in 0..bs.len() {
+        out.push(std.text.ascii_lower(bs[i]))
+    }
+    std.bytes.to_str(out.view_of()) ?? ""
+}
+
+priv fn build_host_table(move entries: Vec<HostEntry>, move buf: Vec<u8>) -> HostTable {
+    let count: u64 = entries.len()
+    if count == 0 {
+        return HostTable {
+            min_len: std.u16.MAX,
+            max_len: 0,
+            max_probe_len: 0,
+            buf,
+            linear: Vec.new(),
+            slots: Vec.new(),
+        }
+    }
+    let min_len: u16 = std.u16.MAX
+    let max_len: u16 = 0
+    for i in 0..count {
+        let l: u16 = entries[i].len
+        if l < min_len { min_len = l }
+        if l > max_len { max_len = l }
+    }
+    if count <= HOST_LINEAR_MAX {
+        return HostTable {
+            min_len,
+            max_len,
+            max_probe_len: 0,
+            buf,
+            linear: move entries,
+            slots: Vec.new(),
+        }
+    }
+    let cap: u64 = 4
+    let need: u64 = count * 2
+    while cap < need {
+        cap = cap << 1
+    }
+    let mask: u64 = cap - 1
+    let slots: Vec<HostSlot> = Vec.filled(cap, EMPTY_HOST_SLOT)
+    let max_probe: u32 = 0
+    for i in 0..count {
+        let e: HostEntry = entries[i]
+        let off: u64 = e.off.to_u64()
+        let len: u64 = e.len.to_u64()
+        let h: u64 = fnv1a_lower_ascii(buf.view_range(off, off + len))
+        let idx: u64 = h & mask
+        let probes: u32 = 1
+        while slots[idx].router_idx != NO_HOST {
+            idx = (idx + 1) & mask
+            probes += 1
+        }
+        if probes > max_probe {
+            max_probe = probes
+        }
+        slots[idx] = HostSlot { hash: h, off: e.off, len: e.len, router_idx: e.router_idx }
+    }
+    HostTable {
+        min_len,
+        max_len,
+        max_probe_len: max_probe,
+        buf,
+        linear: Vec.new(),
+        slots,
+    }
+}
+
+@inline
+priv fn lookup_host_table(t: HostTable, key: [u8]) -> u32 {
+    let klen: u64 = key.len()
+    if klen < t.min_len.to_u64() || klen > t.max_len.to_u64() {
+        return NO_HOST
+    }
+    let linear_len: u64 = t.linear.len()
+    if linear_len > 0 {
+        let first: u8 = std.text.ascii_lower(key[0])
+        let last: u8 = std.text.ascii_lower(key[klen - 1])
+        for i in 0..linear_len {
+            let e: HostEntry = t.linear[i]
+            if e.len.to_u64() == klen && e.first_byte == first && e.last_byte == last {
+                let off: u64 = e.off.to_u64()
+                if klen <= 2 || bytes_eq_lower_ascii(key, t.buf.view_range(off, off + klen)) {
+                    return e.router_idx
+                }
+            }
+        }
+        return NO_HOST
+    }
+    let cap: u64 = t.slots.len()
+    if cap == 0 {
+        return NO_HOST
+    }
+    let h: u64 = fnv1a_lower_ascii(key)
+    let mask: u64 = cap - 1
+    let idx: u64 = h & mask
+    for _ in 0..t.max_probe_len.to_u64() {
+        let slot: HostSlot = t.slots[idx]
+        if slot.router_idx == NO_HOST {
+            return NO_HOST
+        }
+        if slot.hash == h && slot.len.to_u64() == klen {
+            let off: u64 = slot.off.to_u64()
+            if bytes_eq_lower_ascii(key, t.buf.view_range(off, off + klen)) {
+                return slot.router_idx
+            }
+        }
+        idx = (idx + 1) & mask
+    }
+    NO_HOST
+}
+
+@inline
+priv fn lookup_ipv6(entries: [Ipv6HostEntry], hi: u64, lo: u64) -> u32 {
+    let lo_i: u64 = 0
+    let hi_i: u64 = entries.len()
+    while lo_i < hi_i {
+        let mid: u64 = lo_i + ((hi_i - lo_i) >> 1)
+        let e: Ipv6HostEntry = entries[mid]
+        if e.hi < hi || (e.hi == hi && e.lo < lo) {
+            lo_i = mid + 1
+        } else {
+            hi_i = mid
+        }
+    }
+    if lo_i < entries.len() && entries[lo_i].hi == hi && entries[lo_i].lo == lo {
+        entries[lo_i].router_idx
+    } else {
+        NO_HOST
+    }
+}
+
+priv fn push_host_entry(mut entries: Vec<HostEntry>, mut buf: Vec<u8>, lower_key: str, router_idx: u32, raw_host: str) fails { HostConflict } {
+    let kb: [u8] = lower_key
+    let klen: u64 = kb.len()
+    if klen > MAX_DNS_HOST_LEN || buf.len() > MAX_U32 - klen {
+        fail HostConflict.InvalidHost { host: raw_host.clone(), reason: "host table exceeds maximum size" }
+    }
+    let off: u32 = buf.len().to_u32()
+    buf.push_bytes(kb)
+    entries.push(HostEntry {
+        router_idx,
+        off,
+        len: klen.to_u16(),
+        first_byte: kb[0],
+        last_byte: kb[klen - 1],
+    })
+}
+
+/// Creates an empty [[HostRouterBuilder]].
+pub fn HostRouterBuilder.new() -> HostRouterBuilder {
+    HostRouterBuilder {
+        routers: Vec.new(),
+        exact_keys: Map.new(),
+        wildcard_keys: Map.new(),
+        exact_entries: Vec.new(),
+        exact_buf: Vec.new(),
+        wildcard_entries: Vec.new(),
+        wildcard_buf: Vec.new(),
+        ipv6_keys: Set.new(),
+        ipv6_entries: Vec.new(),
+        default_router: NO_HOST,
+    }
+}
+
+/// Number of virtual-host routers currently registered in `b` (including the default router).
+pub fn HostRouterBuilder.len(b: HostRouterBuilder) -> u64 {
+    b.routers.len()
+}
+
+/// Registers `router` under `pattern` and returns its assigned `host_index`.
+///
+/// Accepts exact RFC 1123 DNS hostnames (ASCII case-insensitive, optional single trailing dot),
+/// dotted-quad IPv4 literals (`"127.0.0.1"`), bracketed RFC 4291 IPv6 literals (`"[::1]"`), and
+/// single-label wildcard DNS patterns (`"*.example.com"`). Ports, unbracketed IPv6 literals,
+/// multi-label/partial wildcards (`"*"`, `"*.*"`, `"a.*.com"`, `"foo*.com"`), wildcard IP literals,
+/// and duplicate canonical patterns are rejected.
+pub fn HostRouterBuilder.add_host(
+    mut b: HostRouterBuilder,
+    pattern: str,
+    move router: Router,
+) -> u32 fails { HostConflict } {
+    if b.routers.len() >= NO_HOST.to_u64() {
+        fail HostConflict.InvalidHost { host: pattern.clone(), reason: "too many virtual hosts" }
+    }
+    let pb: [u8] = pattern
+    let plen: u64 = pb.len()
+    if plen == 0 {
+        fail HostConflict.InvalidHost { host: "", reason: "host pattern must not be empty" }
+    }
+    let router_idx: u32 = b.routers.len().to_u32()
+    if plen >= 2 && pb[0] == '*' && pb[1] == '.' {
+        let rest: [u8] = pb[2..plen]
+        if rest.len() == 0 {
+            fail HostConflict.InvalidHost { host: pattern.clone(), reason: "wildcard host must name a domain after '*.'" }
+        }
+        let end: u64 = if rest[rest.len() - 1] == '.' { rest.len() - 1 } else { rest.len() }
+        if end > MAX_DNS_HOST_LEN - 2u64 || !is_dns_hostname_bytes(rest, 0, end) {
+            fail HostConflict.InvalidHost { host: pattern.clone(), reason: "wildcard base must be a valid DNS hostname" }
+        }
+        let key: str = lower_ascii_owned(rest[0..end])
+        if b.wildcard_keys.lookup_str(key) is .Some(_) {
+            fail HostConflict.DuplicateHost { host: pattern.clone() }
+        }
+        push_host_entry(mut b.wildcard_entries, mut b.wildcard_buf, key, router_idx, pattern)?
+        let _ = b.wildcard_keys.put(move key, router_idx)
+        b.routers.push(move router)
+        return router_idx
+    }
+    let .Some(parsed) = parse_host_header(pb, false) else {
+        fail HostConflict.InvalidHost { host: pattern.clone(), reason: "invalid host pattern" }
+    }
+    if parsed.kind == HOST_KIND_IPV6 {
+        if !b.ipv6_keys.insert(Ipv6HostKey { hi: parsed.v6_hi, lo: parsed.v6_lo }) {
+            fail HostConflict.DuplicateHost { host: pattern.clone() }
+        }
+        b.ipv6_entries.push(Ipv6HostEntry { hi: parsed.v6_hi, lo: parsed.v6_lo, router_idx })
+        b.routers.push(move router)
+        return router_idx
+    }
+    let key: str = lower_ascii_owned(pb[parsed.start..parsed.end])
+    if b.exact_keys.lookup_str(key) is .Some(_) {
+        fail HostConflict.DuplicateHost { host: pattern.clone() }
+    }
+    push_host_entry(mut b.exact_entries, mut b.exact_buf, key, router_idx, pattern)?
+    let _ = b.exact_keys.put(move key, router_idx)
+    b.routers.push(move router)
+    router_idx
+}
+
+/// Registers the fallback `router` selected when a validated host (with matching TLS SNI, if
+/// present) matches no exact or wildcard virtual host. Returns its assigned `host_index`.
+pub fn HostRouterBuilder.set_default(mut b: HostRouterBuilder, move router: Router) -> u32 fails { HostConflict } {
+    if b.default_router != NO_HOST {
+        fail HostConflict.DuplicateDefault
+    }
+    if b.routers.len() >= NO_HOST.to_u64() {
+        fail HostConflict.InvalidHost { host: "", reason: "too many virtual hosts" }
+    }
+    let router_idx: u32 = b.routers.len().to_u32()
+    b.routers.push(move router)
+    b.default_router = router_idx
+    router_idx
+}
+
+/// Compiles all virtual hosts registered in `b` into an immutable [[HostRouter]].
+pub fn HostRouterBuilder.compile(move b: HostRouterBuilder) -> HostRouter {
+    let HostRouterBuilder {
+        routers,
+        exact_entries,
+        exact_buf,
+        wildcard_entries,
+        wildcard_buf,
+        ipv6_entries,
+        default_router,
+        ..
+    } = move b
+    if ipv6_entries.len() > 1 {
+        ipv6_entries.sort_unstable_by(|a: Ipv6HostEntry, b: Ipv6HostEntry| -> std.Ordering {
+            if a.hi < b.hi { std.Ordering.Less }
+            else if a.hi > b.hi { std.Ordering.Greater }
+            else if a.lo < b.lo { std.Ordering.Less }
+            else if a.lo > b.lo { std.Ordering.Greater }
+            else { std.Ordering.Equal }
+        })
+    }
+    HostRouter {
+        routers,
+        exact: build_host_table(move exact_entries, move exact_buf),
+        wildcard: build_host_table(move wildcard_entries, move wildcard_buf),
+        ipv6: ipv6_entries,
+        default_router,
+    }
+}
+
+/// Number of compiled virtual-host routers stored in `h` (including the default router).
+pub fn HostRouter.len(h: HostRouter) -> u64 {
+    h.routers.len()
+}
+
+/// Whether `h` has a registered default fallback router.
+pub fn HostRouter.has_default(h: HostRouter) -> bool {
+    h.default_router != NO_HOST
+}
+
+/// Borrows the compiled [[Router]] at `index`, or `.None` when out of bounds.
+@inline
+pub fn HostRouter.router(h: HostRouter, index: u32) -> Option<view Router> from { h } {
+    h.routers.get_view(index.to_u64())
+}
+
+@inline
+priv fn select_dns_or_v4(h: HostRouter, key: [u8], is_dns: bool) -> HostSelect {
+    let ex: u32 = lookup_host_table(h.exact, key)
+    if ex != NO_HOST {
+        return HostSelect.Exact { index: ex }
+    }
+    if is_dns {
+        let dot: u64 = std.bytes.find_byte(key, 0, key.len(), 46)
+        if dot > 0 && dot + 1 < key.len() {
+            let wc: u32 = lookup_host_table(h.wildcard, key[dot + 1..key.len()])
+            if wc != NO_HOST {
+                return HostSelect.Wildcard { index: wc }
+            }
+        }
+    }
+    if h.default_router != NO_HOST {
+        HostSelect.Default { index: h.default_router }
+    } else {
+        HostSelect.NotFound
+    }
+}
+
+/// Selects a virtual host from a raw TLS SNI `HostName` (RFC 6066 §3: DNS hostname without port,
+/// brackets, trailing dot, or IP literal) with zero heap allocations.
+@budget(max_heap_allocs: 0)
+pub fn HostRouter.select_sni(h: HostRouter, sni: [u8]) -> HostSelect {
+    if !is_dns_hostname_bytes(sni, 0, sni.len()) {
+        return HostSelect.InvalidHost
+    }
+    select_dns_or_v4(h, sni, true)
+}
+
+/// Selects a virtual host from optional TLS SNI `sni` and HTTP `Host` header `host` with zero heap
+/// allocations.
+///
+/// Validates `host` (RFC 9110 §7.2, stripping any `:port` in `1..=65535` and at most one trailing
+/// dot on DNS hostnames). When `sni` is `.Some`, validates it per RFC 6066 §3 and rejects any
+/// disagreement with `Host` via [[HostSelect.Mismatch]] (`421 Misdirected Request`), even when both
+/// hosts would match the same wildcard or a default router is installed.
+@budget(max_heap_allocs: 0)
+pub fn HostRouter.select_host(h: HostRouter, sni: Option<[u8]>, host: [u8]) -> HostSelect {
+    let .Some(parsed) = parse_host_header(host, true) else {
+        return HostSelect.InvalidHost
+    }
+    if sni is .Some(sni_bytes) {
+        if !is_dns_hostname_bytes(sni_bytes, 0, sni_bytes.len()) {
+            return HostSelect.InvalidHost
+        }
+        if parsed.kind != HOST_KIND_DNS || !bytes_eq_ascii_nocase(sni_bytes, host[parsed.start..parsed.end]) {
+            return HostSelect.Mismatch
+        }
+    }
+    if parsed.kind == HOST_KIND_IPV6 {
+        let idx: u32 = lookup_ipv6(h.ipv6, parsed.v6_hi, parsed.v6_lo)
+        if idx != NO_HOST {
+            return HostSelect.Exact { index: idx }
+        }
+        if h.default_router != NO_HOST {
+            return HostSelect.Default { index: h.default_router }
+        }
+        return HostSelect.NotFound
+    }
+    select_dns_or_v4(h, host[parsed.start..parsed.end], parsed.kind == HOST_KIND_DNS)
+}
+
+/// Selects the virtual host for `(sni, host)` and runs [[Router.match_bytes]] against its compiled
+/// router with zero heap allocations.
+@budget(max_heap_allocs: 0)
+pub fn HostRouter.match_bytes(
+    h: HostRouter,
+    sni: Option<[u8]>,
+    host: [u8],
+    method: Method,
+    path: [u8],
+    mut spans: [ParamSpan; 16],
+) -> HostMatch from { h } {
+    let idx: u32 = match h.select_host(sni, host) {
+        HostSelect.Exact { index } => index,
+        HostSelect.Wildcard { index } => index,
+        HostSelect.Default { index } => index,
+        HostSelect.NotFound => return HostMatch.NotFound,
+        HostSelect.Mismatch => return HostMatch.HostMismatch,
+        HostSelect.InvalidHost => return HostMatch.InvalidHost,
+    }
+    match h.routers[idx.to_u64()].match_bytes(method, path, mut spans) {
+        MatchResult.Found { index, param_count } => HostMatch.Found { host_index: idx, index, param_count },
+        MatchResult.WrongMethod { allow } => HostMatch.WrongMethod { host_index: idx, allow },
+        MatchResult.NotFound => HostMatch.NotFound,
+    }
+}
+
+/// Selects the virtual host for `(sni, host)` and runs [[Router.match_target_bytes]] against its
+/// compiled router with zero heap allocations (including per-host `OPTIONS *`).
+@budget(max_heap_allocs: 0)
+pub fn HostRouter.match_target_bytes(
+    h: HostRouter,
+    sni: Option<[u8]>,
+    host: [u8],
+    method: Method,
+    target: [u8],
+    mut spans: [ParamSpan; 16],
+) -> HostTargetMatch from { h } {
+    let idx: u32 = match h.select_host(sni, host) {
+        HostSelect.Exact { index } => index,
+        HostSelect.Wildcard { index } => index,
+        HostSelect.Default { index } => index,
+        HostSelect.NotFound => return HostTargetMatch.NotFound,
+        HostSelect.Mismatch => return HostTargetMatch.HostMismatch,
+        HostSelect.InvalidHost => return HostTargetMatch.InvalidHost,
+    }
+    match h.routers[idx.to_u64()].match_target_bytes(method, target, mut spans) {
+        TargetMatch.Found { index, param_count, query, has_query, policy } => {
+            HostTargetMatch.Found { host_index: idx, index, param_count, query, has_query, policy }
+        },
+        TargetMatch.OptionsStar { allow } => HostTargetMatch.OptionsStar { host_index: idx, allow },
+        TargetMatch.WrongMethod { allow } => HostTargetMatch.WrongMethod { host_index: idx, allow },
+        TargetMatch.NotFound => HostTargetMatch.NotFound,
+        TargetMatch.BadTarget => HostTargetMatch.BadTarget,
+    }
+}

@@ -1,0 +1,8 @@
+appearance.svgColor appearance_svg_color call
+appearance.iconUpload appearance_icon_upload call
+appearance.logoUpload appearance_logo_upload call
+appearance.iconFiles appearance_icon_files call
+appearance.iconMime appearance_icon_mime call
+appearance.iconTheme appearance_icon_theme call
+appearance.favicon appearance_favicon call
+appearance.setIcon appearance_set_icon call

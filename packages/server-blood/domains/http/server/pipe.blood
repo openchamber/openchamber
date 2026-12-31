@@ -1,0 +1,927 @@
+/// Shared-poller upstream splicing lane for [[Outcome.Pipe]].
+///
+/// Shares the owning ingress [[Reactor]]'s [[std.sys.Poller]] directly (zero extra poller file
+/// descriptors) by running a `ClientReactorState` tagged with [[EGRESS_TOKEN_BIT]]. Each
+/// [[http.PipeLane.Live]] instance belongs to at most one [[Reactor]] at a time (matching
+/// [[SseHub.Memory]] and [[WorkerPool]]), enforced fail-closed by `claim_reactor` /
+/// `release_reactor`.
+///
+/// Covers [[DEFAULT_PIPE_MAX_IN_FLIGHT]], [[PipeConfig]], [[PipeAction]], [[PipeLane]],
+/// [[PipeLane.None]], [[http.PipeLane.Live]].
+namespace http
+
+/// Default ceiling on concurrent in-flight [[Outcome.Pipe]] exchanges per [[PipeLane]].
+pub const DEFAULT_PIPE_MAX_IN_FLIGHT: u64 = 1024u64
+
+priv const DEFAULT_PIPE_READ_CHUNK_BYTES: u64 = 16_384u64
+priv const PIPE_CHUNK_FRAME_HEADROOM: u64 = 32u64
+priv const PIPE_MAX_READ_CHUNK_BYTES: u64 = EXCHANGE_PULL_MAX_QUEUE_BYTES - EXCHANGE_PULL_HIGH_WATER - PIPE_CHUNK_FRAME_HEADROOM
+
+/// Configuration for [[http.PipeLane.Live]].
+///
+/// Note: upstream host resolution (`http.HostLookup.resolve`) runs synchronously on the ingress
+/// reactor thread when opening each pipe (and `std.sys.TlsRoots` loads once on the first HTTPS
+/// open), matching Blood's synchronous `HostLookup` contract. Prefer IP literals or a caching /
+/// bounded `HostLookup` when serving concurrent traffic on the same reactor.
+@derive(Copy, std.Eq, std.Show)
+pub struct PipeConfig {
+    /// Outbound HTTP/1.1 reactor configuration (SSRF, pooling, timeouts, TLS policy).
+    /// Defaults to fail-closed [[ClientReactorConfig.default]] (`allow_http: false`,
+    /// `allow_private_ips: false`). `read_chunk_bytes` is clamped to leave headroom under the
+    /// downstream pull queue budget (`EXCHANGE_PULL_MAX_QUEUE_BYTES - EXCHANGE_PULL_HIGH_WATER - 32`).
+    pub client: ClientReactorConfig = ClientReactorConfig.default(),
+    /// Maximum concurrent in-flight piped exchanges (`0` sheds every `Outcome.Pipe` with `503`).
+    pub max_in_flight: u64 = DEFAULT_PIPE_MAX_IN_FLIGHT,
+}
+
+/// One upstream event translated by [[PipeLane.step]] for the ingress [[Reactor]] to emit.
+pub enum PipeAction {
+    /// Upstream response status and hop-by-hop-stripped headers are ready.
+    OpenedHead {
+        conn: ConnId,
+        meta: RequestMeta,
+        status: u16,
+        headers: ClientHeaders,
+        head_only: bool,
+        minor: u8,
+        has_body: bool,
+    },
+    /// Upstream resolution, dial, handshake, or header read failed before any bytes were sent.
+    OpenFailed {
+        conn: ConnId,
+        meta: RequestMeta,
+        status: u16,
+        head_only: bool,
+    },
+    /// Upstream body chunk arrived (`done == true` marks clean upstream EOF; upstream handle is
+    /// already closed and returned to the pool when reusable).
+    Chunk {
+        conn: ConnId,
+        meta: RequestMeta,
+        flight: FlightId,
+        chunk: Vec<u8>,
+        done: bool,
+        minor: u8,
+    },
+    /// Upstream failed mid-body after headers were sent; abort the downstream connection without
+    /// emitting a clean terminator.
+    Abort {
+        conn: ConnId,
+    },
+}
+
+/// Non-`shareable` reactor-facing seam connecting [[Outcome.Pipe]] responses to an upstream
+/// outbound client sharing the reactor's [[std.sys.Poller]].
+pub service PipeLane default PipeLane.None {
+    /// Whether an active upstream pipe lane is wired (`false` for [[PipeLane.None]], where
+    /// `Outcome.Pipe` responds `501 Not Implemented`).
+    fn is_active() -> bool;
+    /// Claims ownership of this lane for `reactor_id`. Idempotent for the same id; returns `false`
+    /// if already bound to a different reactor.
+    fn claim_reactor(reactor_id: u64) -> bool;
+    /// Releases `reactor_id`, deregistering and closing all upstream sockets on `poll` and
+    /// clearing pending opens/cancels. Must run before `poll` is closed.
+    fn release_reactor(reactor_id: u64, mut poll: std.sys.Poller);
+    /// Earliest upstream timer deadline in nanoseconds, `Some(0)` when immediate queued work
+    /// (opens, cancels, or buffered reactor events) is pending, or `None` when idle.
+    fn next_deadline_ns(reactor_id: u64) -> Option<u64>;
+    /// Enqueues a new [[Outcome.Pipe]] exchange for `conn`. On wrong owner or `max_in_flight`
+    /// saturation, zeroizes `upstream` and returns `false` (so the caller replies `503`).
+    fn enqueue(
+        reactor_id: u64,
+        conn: ConnId,
+        meta: RequestMeta,
+        move upstream: ClientRequest,
+        flight: FlightId,
+        head_only: bool,
+        minor: u8,
+    ) -> bool;
+    /// Records that downstream `conn` closed so the next `step` cancels or closes its upstream leg.
+    fn cancel(reactor_id: u64, conn: ConnId);
+    /// Applies queued cancels, submits queued opens onto `poll`, dispatches matching egress events
+    /// from `ready` and due upstream timers at `now_ns`, and appends translated actions to `out`.
+    /// Returns `true` if a bounded-batch lane still has immediate work buffered and needs another
+    /// call; `PipeLane.Live` drains everything in one call and always returns `false`.
+    fn step(
+        reactor_id: u64,
+        mut poll: std.sys.Poller,
+        ready: [std.sys.PollEvent],
+        now_ns: u64,
+        mut out: Vec<PipeAction>,
+    ) -> bool;
+    /// Issues the next upstream read for each `conn` in `ready_conns` that is currently streaming
+    /// with no read in flight (enforcing downstream-driven backpressure). Returns `true` if any
+    /// read immediately queued a completion event.
+    fn refill(reactor_id: u64, mut poll: std.sys.Poller, ready_conns: [ConnId], now_ns: u64, mut aborts: Vec<ConnId>) -> bool;
+    /// Terminates tracking for `conn` and cancels/closes its upstream leg (`abort == true` closes
+    /// without returning an unread socket to the keep-alive pool).
+    fn finish_conn(reactor_id: u64, mut poll: std.sys.Poller, conn: ConnId, abort: bool, now_ns: u64);
+}
+
+/// Zero-cost default [[PipeLane]] leaving [[Outcome.Pipe]] returning `501 Not Implemented`.
+pub layer http.PipeLane.None: PipeLane {
+    @inline fn is_active() -> bool { false }
+    @inline fn claim_reactor(_reactor_id: u64) -> bool { true }
+    @inline fn release_reactor(_reactor_id: u64, mut _poll: std.sys.Poller) {}
+    @inline fn next_deadline_ns(_reactor_id: u64) -> Option<u64> { Option.None }
+    fn enqueue(
+        _reactor_id: u64,
+        _conn: ConnId,
+        _meta: RequestMeta,
+        move upstream: ClientRequest,
+        _flight: FlightId,
+        _head_only: bool,
+        _minor: u8,
+    ) -> bool {
+        client_request_zeroize(mut upstream)
+        false
+    }
+    @inline fn cancel(_reactor_id: u64, _conn: ConnId) {}
+    @inline fn step(
+        _reactor_id: u64,
+        mut _poll: std.sys.Poller,
+        _ready: [std.sys.PollEvent],
+        _now_ns: u64,
+        mut _out: Vec<PipeAction>,
+    ) -> bool { false }
+    @inline fn refill(_reactor_id: u64, mut _poll: std.sys.Poller, _ready_conns: [ConnId], _now_ns: u64, mut _aborts: Vec<ConnId>) -> bool { false }
+    @inline fn finish_conn(_reactor_id: u64, mut _poll: std.sys.Poller, _conn: ConnId, _abort: bool, _now_ns: u64) {}
+}
+
+priv struct PendingPipeOpen {
+    priv conn: ConnId,
+    priv meta: RequestMeta,
+    priv upstream: ClientRequest,
+    priv flight: FlightId,
+    priv head_only: bool,
+    priv minor: u8,
+}
+
+priv enum PipePhase {
+    Empty,
+    Opening { ticket: ReactorTicket },
+    Streaming { ticket: ReactorTicket, body: BodyHandle, read_in_flight: bool },
+}
+
+@derive(Copy)
+priv struct PipeMeta {
+    priv conn: ConnId,
+    priv meta: RequestMeta,
+    priv flight: FlightId,
+    priv upstream_method: Method,
+    priv head_only: bool,
+    priv minor: u8,
+}
+
+priv struct PipeInner {
+    priv config: PipeConfig,
+    priv reactor_id: Option<u64>,
+    priv core: Option<ClientReactorState>,
+    priv roots: Option<tls.TrustStore>,
+    priv metas: Vec<PipeMeta>,
+    priv phases: Vec<PipePhase>,
+    priv free: Vec<u64>,
+    priv conn_to_idx: Map<u64, u64>,
+    priv ticket_to_idx: Map<u64, u64>,
+    priv pending_opens: Vec<PendingPipeOpen>,
+    priv pending_cancels: Vec<ConnId>,
+}
+
+priv fn pipe_ticket_key(slot: u32, gen: u32) -> u64 {
+    (gen.to_u64() << 32u64) | slot.to_u64()
+}
+
+priv fn pipe_state_new(config: PipeConfig) -> std.sync.Mutex<Option<PipeInner>> from {} {
+    let inner: PipeInner = PipeInner {
+        config,
+        reactor_id: Option.None,
+        core: Option.None,
+        roots: Option.None,
+        metas: [],
+        phases: Vec.new_linear<PipePhase>(),
+        free: [],
+        conn_to_idx: Map.new<u64, u64>(),
+        ticket_to_idx: Map.new<u64, u64>(),
+        pending_opens: [],
+        pending_cancels: [],
+    }
+    std.sync.Mutex.new<Option<PipeInner>>(Option.Some(move inner))
+}
+
+priv fn pipe_take(slot: std.sync.Mutex<Option<PipeInner>>) -> Option<PipeInner> from {} {
+    std.sync.Mutex.with<Option<PipeInner>, Option<PipeInner>>(slot, |mut cur: Option<PipeInner>| -> Option<PipeInner> {
+        std.mem.replace<Option<PipeInner>>(mut cur, Option.None)
+    })
+}
+
+priv fn pipe_put(slot: std.sync.Mutex<Option<PipeInner>>, move inner: PipeInner) needs { std.sys.Net } {
+    let pending: Option<PipeInner> = Option.Some(move inner)
+    let prev: Option<PipeInner> = std.sync.Mutex.with<Option<PipeInner>, Option<PipeInner>>(slot, |mut cur: Option<PipeInner>| -> Option<PipeInner> {
+        let next: Option<PipeInner> = std.mem.replace<Option<PipeInner>>(mut pending, Option.None)
+        std.mem.replace<Option<PipeInner>>(mut cur, move next)
+    })
+    pipe_inner_drop_no_poll_opt(move pending)
+    pipe_inner_drop_no_poll_opt(move prev)
+}
+
+priv fn pipe_inner_drop_no_poll_opt(move opt: Option<PipeInner>) needs { std.sys.Net } {
+    match move opt {
+        .Some(inn) => pipe_inner_drop_no_poll(move inn),
+        .None => (),
+    }
+}
+
+priv fn pipe_zeroize_pending_opens(move opens: Vec<PendingPipeOpen>) {
+    for p in move opens {
+        let PendingPipeOpen { upstream, .. } = move p
+        client_request_zeroize(mut upstream)
+    }
+}
+
+priv fn pipe_inner_drop_no_poll(move inn: PipeInner) needs { std.sys.Net } {
+    let PipeInner { core, phases, pending_opens, .. } = move inn
+    pipe_zeroize_pending_opens(move pending_opens)
+    match move core {
+        .Some(c) => {
+            for ph in move phases {
+                match move ph {
+                    PipePhase.Empty | PipePhase.Opening { .. } => (),
+                    PipePhase.Streaming { ticket: _, body, read_in_flight: _ } => client_state_drop_body(c, move body),
+                }
+            }
+            client_state_shutdown_no_poll(move c)
+        },
+        .None => {
+            for ph in move phases {
+                match move ph {
+                    PipePhase.Empty | PipePhase.Opening { .. } => (),
+                    PipePhase.Streaming { ticket: _, body, read_in_flight: _ } => {
+                        let tmp: ClientReactorState = client_state_open_shared(ClientReactorConfig.default(), 0u64)
+                        client_state_drop_body(tmp, move body)
+                        client_state_shutdown_no_poll(move tmp)
+                    },
+                }
+            }
+        },
+    }
+}
+
+priv fn pipe_state_drop(move slot: std.sync.Mutex<Option<PipeInner>>) needs { std.sys.Net } {
+    let opt: Option<PipeInner> = std.sync.Mutex.into_inner<Option<PipeInner>>(move slot)
+    pipe_inner_drop_no_poll_opt(move opt)
+}
+
+priv fn pipe_alloc_slot(
+    mut inn: PipeInner,
+    core: ClientReactorState,
+    conn: ConnId,
+    meta: RequestMeta,
+    flight: FlightId,
+    upstream_method: Method,
+    head_only: bool,
+    minor: u8,
+    ticket: ReactorTicket,
+) {
+    let pm: PipeMeta = PipeMeta { conn, meta, flight, upstream_method, head_only, minor }
+    let idx: u64 = match (try inn.free.pop()) {
+        .Ok(f) => {
+            inn.metas[f] = pm
+            let old: PipePhase = std.mem.replace<PipePhase>(mut inn.phases[f], PipePhase.Opening { ticket })
+            match move old {
+                PipePhase.Empty | PipePhase.Opening { .. } => (),
+                PipePhase.Streaming { ticket: _, body, read_in_flight: _ } => client_state_drop_body(core, move body),
+            }
+            f
+        },
+        .Err(_) => {
+            let next_i: u64 = inn.metas.len()
+            inn.metas.push(pm)
+            inn.phases.push_linear(PipePhase.Opening { ticket })
+            next_i
+        },
+    }
+    let _ = inn.conn_to_idx.put(conn.raw(), idx)
+    let _ = inn.ticket_to_idx.put(pipe_ticket_key(ticket.slot, ticket.gen), idx)
+}
+
+priv fn pipe_remove_idx(
+    mut inn: PipeInner,
+    mut core: ClientReactorState,
+    mut poll: std.sys.Poller,
+    idx: u64,
+    abort: bool,
+    now_ns: u64,
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let raw_conn: u64 = inn.metas[idx].conn.raw()
+    let _ = inn.conn_to_idx.remove(raw_conn)
+    let phase: PipePhase = std.mem.replace<PipePhase>(mut inn.phases[idx], PipePhase.Empty)
+    match move phase {
+        PipePhase.Empty => (),
+        PipePhase.Opening { ticket } => {
+            let _ = inn.ticket_to_idx.remove(pipe_ticket_key(ticket.slot, ticket.gen))
+            let _ = client_state_submit_cancel_with_poll(mut core, mut poll, ticket, now_ns)
+            inn.free.push(idx)
+        },
+        PipePhase.Streaming { ticket, body, .. } => {
+            let _ = inn.ticket_to_idx.remove(pipe_ticket_key(ticket.slot, ticket.gen))
+            let _ = client_state_submit_close_with_poll(mut core, mut poll, move body, abort, now_ns)
+            inn.free.push(idx)
+        },
+    }
+}
+
+priv fn pipe_remove_conn(
+    mut inn: PipeInner,
+    mut core: ClientReactorState,
+    mut poll: std.sys.Poller,
+    conn: ConnId,
+    abort: bool,
+    now_ns: u64,
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let raw: u64 = conn.raw()
+    if inn.conn_to_idx.get_cloned(raw) is .Some(idx) && idx < inn.metas.len() && inn.metas[idx].conn == conn {
+        pipe_remove_idx(mut inn, mut core, mut poll, idx, abort, now_ns)
+    }
+}
+
+priv fn pipe_error_status(err: ClientError) -> u16 {
+    if err is ClientError.Request { kind: RequestError.Timeout { .. }, .. } {
+        504u16
+    } else {
+        502u16
+    }
+}
+
+priv fn pipe_trim_ascii_ws(s: str) -> str {
+    let b: [u8] = s
+    let lo: u64 = 0u64
+    let hi: u64 = b.len()
+    while lo < hi && (b[lo] == 32u8 || b[lo] == 9u8) { lo += 1u64 }
+    while hi > lo && (b[hi - 1u64] == 32u8 || b[hi - 1u64] == 9u8) { hi -= 1u64 }
+    (try std.bytes.to_str(b[lo..hi])).ok() ?? ""
+}
+
+/// Strips RFC 9110 hop-by-hop headers (plus any header names nominated by `Connection:`) and
+/// framing headers (`Content-Length`, `Transfer-Encoding`, `Trailer`) because `Outcome.Pipe`
+/// re-frames upstream bodies through `Exchange.pipe_chunk` as chunked/close-delimited.
+priv fn pipe_strip_hop_by_hop(mut headers: ClientHeaders) {
+    let nominated: Vec<str> = []
+    let entries: [ClientHeader] = headers.entries()
+    for i in 0u64..entries.len() {
+        if entries[i].name.eq_ignore_ascii_case("connection") {
+            let val: str = (try std.bytes.to_str(entries[i].value.view_of())).ok() ?? ""
+            for part in std.text.split(val, ",") {
+                let name: str = pipe_trim_ascii_ws(part)
+                if name.len() > 0u64 {
+                    nominated.push(name)
+                }
+            }
+        }
+    }
+    headers.remove("connection")
+    headers.remove("keep-alive")
+    headers.remove("proxy-authenticate")
+    headers.remove("proxy-authorization")
+    headers.remove("te")
+    headers.remove("trailer")
+    headers.remove("transfer-encoding")
+    headers.remove("upgrade")
+    headers.remove("content-length")
+    for name in nominated {
+        headers.remove(name)
+    }
+}
+
+priv fn pipe_load_roots_if_https(
+    mut inn: PipeInner,
+    method: Method,
+    url: str,
+) -> Option<tls.TrustStore> needs { std.sys.TlsRoots } fails { ClientError } {
+    let parsed: Url = client_fetch_parse_url(method, url)?
+    if !(parsed.scheme is http.Scheme.Https) {
+        return Option.None
+    }
+    if inn.roots is .Some(cached) {
+        return Option.Some(cached.clone())
+    }
+    let loaded: tls.TrustStore = try {
+        tls.TrustStore.system()?
+    } catch {
+        err => fail map_fetch_error_for(method, url, FetchError.Tls { err }),
+    }
+    inn.roots = Option.Some(loaded.clone())
+    Option.Some(move loaded)
+}
+
+priv fn pipe_chunk_size(config: ClientReactorConfig) -> u64 {
+    let raw: u64 = if config.read_chunk_bytes == 0u64 { DEFAULT_PIPE_READ_CHUNK_BYTES } else { config.read_chunk_bytes }
+    if raw > PIPE_MAX_READ_CHUNK_BYTES { PIPE_MAX_READ_CHUNK_BYTES } else { raw }
+}
+
+priv fn pipe_drop_phase(mut core: ClientReactorState, mut poll: std.sys.Poller, move p: PipePhase, abort: bool, now_ns: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    match move p {
+        PipePhase.Empty | PipePhase.Opening { .. } => (),
+        PipePhase.Streaming { ticket: _, body, read_in_flight: _ } => {
+            let _ = client_state_submit_close_with_poll(mut core, mut poll, move body, abort, now_ns)
+        },
+    }
+}
+
+priv fn pipe_take_phase(mut inn: PipeInner, idx: u64) -> PipePhase from {} {
+    std.mem.replace<PipePhase>(mut inn.phases[idx], PipePhase.Empty)
+}
+
+priv fn pipe_put_phase(mut inn: PipeInner, mut core: ClientReactorState, mut poll: std.sys.Poller, idx: u64, move next: PipePhase, now_ns: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let old: PipePhase = std.mem.replace<PipePhase>(mut inn.phases[idx], move next)
+    pipe_drop_phase(mut core, mut poll, move old, true, now_ns)
+}
+
+priv fn pipe_op_claim(slot: std.sync.Mutex<Option<PipeInner>>, reactor_id: u64) -> bool needs { std.sys.Net } {
+    let .Some(inn) = pipe_take(slot) else { return false }
+    let ok: bool = match inn.reactor_id {
+        .Some(cur) => cur == reactor_id,
+        .None => {
+            inn.reactor_id = Option.Some(reactor_id)
+            let prev: Option<ClientReactorState> = std.mem.replace<Option<ClientReactorState>>(
+                mut inn.core,
+                Option.Some(client_state_open_shared_retaining_stale(inn.config.client, EGRESS_TOKEN_BIT)),
+            )
+            match move prev {
+                .Some(old) => client_state_shutdown_no_poll(move old),
+                .None => (),
+            }
+            true
+        },
+    }
+    pipe_put(slot, move inn)
+    ok
+}
+
+priv fn pipe_op_release(slot: std.sync.Mutex<Option<PipeInner>>, reactor_id: u64, mut poll: std.sys.Poller) needs { std.sys.Net, std.sys.Poll } {
+    let .Some(inn) = pipe_take(slot) else { return }
+    if inn.reactor_id == Option.Some(reactor_id) {
+        let opens: Vec<PendingPipeOpen> = std.mem.replace<Vec<PendingPipeOpen>>(mut inn.pending_opens, [])
+        pipe_zeroize_pending_opens(move opens)
+        inn.pending_cancels.clear()
+        let core_opt: Option<ClientReactorState> = std.mem.replace<Option<ClientReactorState>>(mut inn.core, Option.None)
+        let phases: Vec<PipePhase> = std.mem.replace<Vec<PipePhase>>(mut inn.phases, Vec.new_linear<PipePhase>())
+        match move core_opt {
+            .Some(core) => {
+                // Consume linear BodyHandles without submit_close_with_poll so teardown never runs
+                // drain_pending_origins (which could start stray dials for queued host waiters
+                // immediately before client_state_shutdown_shared unwatches and aborts all slots).
+                for ph in move phases {
+                    match move ph {
+                        PipePhase.Empty | PipePhase.Opening { .. } => (),
+                        PipePhase.Streaming { ticket: _, body, read_in_flight: _ } => client_state_drop_body(core, move body),
+                    }
+                }
+                client_state_shutdown_shared(move core, mut poll)
+            },
+            .None => {
+                for ph in move phases {
+                    match move ph {
+                        PipePhase.Empty | PipePhase.Opening { .. } => (),
+                        PipePhase.Streaming { ticket: _, body, read_in_flight: _ } => {
+                            let tmp: ClientReactorState = client_state_open_shared(ClientReactorConfig.default(), 0u64)
+                            client_state_drop_body(tmp, move body)
+                            client_state_shutdown_no_poll(move tmp)
+                        },
+                    }
+                }
+            },
+        }
+        inn.metas.clear()
+        inn.free.clear()
+        inn.conn_to_idx.clear()
+        inn.ticket_to_idx.clear()
+        inn.reactor_id = Option.None
+    }
+    pipe_put(slot, move inn)
+}
+
+priv fn pipe_op_next_deadline(slot: std.sync.Mutex<Option<PipeInner>>, reactor_id: u64) -> Option<u64> needs { std.sys.Net } {
+    let .Some(inn) = pipe_take(slot) else { return Option.None }
+    let due: Option<u64> = if inn.reactor_id != Option.Some(reactor_id) {
+        Option.None
+    } else if inn.pending_opens.len() > 0u64 || inn.pending_cancels.len() > 0u64 {
+        Option.Some(0u64)
+    } else {
+        match inn.core {
+            .Some(core) => if client_state_has_events(core) { Option.Some(0u64) } else { client_state_next_deadline_ns(core) },
+            .None => Option.None,
+        }
+    }
+    pipe_put(slot, move inn)
+    due
+}
+
+priv fn pipe_op_enqueue(
+    slot: std.sync.Mutex<Option<PipeInner>>,
+    reactor_id: u64,
+    conn: ConnId,
+    meta: RequestMeta,
+    move upstream: ClientRequest,
+    flight: FlightId,
+    head_only: bool,
+    minor: u8,
+) -> bool needs { std.sys.Net } {
+    let .Some(inn) = pipe_take(slot) else {
+        client_request_zeroize(mut upstream)
+        return false
+    }
+    let active: u64 = inn.conn_to_idx.len() + inn.pending_opens.len()
+    let ok: bool = if inn.reactor_id == Option.Some(reactor_id) && active < inn.config.max_in_flight {
+        inn.pending_opens.push(PendingPipeOpen { conn, meta, upstream, flight, head_only, minor })
+        true
+    } else {
+        client_request_zeroize(mut upstream)
+        false
+    }
+    pipe_put(slot, move inn)
+    ok
+}
+
+priv fn pipe_op_cancel(slot: std.sync.Mutex<Option<PipeInner>>, reactor_id: u64, conn: ConnId) needs { std.sys.Net } {
+    let .Some(inn) = pipe_take(slot) else { return }
+    if inn.reactor_id == Option.Some(reactor_id) {
+        inn.pending_cancels.push(conn)
+    }
+    pipe_put(slot, move inn)
+}
+
+priv fn pipe_restore_core(mut inn: PipeInner, mut poll: std.sys.Poller, move core: ClientReactorState) needs { std.sys.Net, std.sys.Poll } {
+    let prev_c: Option<ClientReactorState> = std.mem.replace<Option<ClientReactorState>>(mut inn.core, Option.Some(move core))
+    match move prev_c {
+        .Some(old) => client_state_shutdown_shared(move old, mut poll),
+        .None => (),
+    }
+}
+
+priv fn pipe_op_step(
+    slot: std.sync.Mutex<Option<PipeInner>>,
+    reactor_id: u64,
+    mut poll: std.sys.Poller,
+    ready: [std.sys.PollEvent],
+    now_ns: u64,
+    mut out: Vec<PipeAction>,
+) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(inn) = pipe_take(slot) else { return false }
+    if inn.reactor_id != Option.Some(reactor_id) {
+        pipe_put(slot, move inn)
+        return false
+    }
+    let .Some(core) = std.mem.replace<Option<ClientReactorState>>(mut inn.core, Option.None) else {
+        pipe_put(slot, move inn)
+        return false
+    }
+
+    // Stage stripped egress events into core.ready before cancels so any cancel-triggered
+    // pool_checkout sees pending peer FIN/hangup events via pool_slot_has_ready_event.
+    client_state_stage_ready(mut core, ready)
+
+    let cancels: Vec<ConnId> = std.mem.replace<Vec<ConnId>>(mut inn.pending_cancels, [])
+    for cid in cancels {
+        pipe_remove_conn(mut inn, mut core, mut poll, cid, true, now_ns)
+    }
+
+    // Dispatch staged egress readiness and due timers before opening new requests so idle pooled
+    // sockets with a pending peer FIN/hangup or expired idle timer are evicted before pool checkout.
+    client_state_dispatch_staged(mut core, mut poll, now_ns)
+
+    let opens: Vec<PendingPipeOpen> = std.mem.replace<Vec<PendingPipeOpen>>(mut inn.pending_opens, [])
+    let cancel_set: Set<u64> = Set.new()
+    if opens.len() > 0u64 && cancels.len() > 16u64 {
+        for cid in cancels { let _ = cancel_set.insert(cid.raw()) }
+    }
+    let client_cfg: ClientReactorConfig = inn.config.client
+    for p in move opens {
+        let PendingPipeOpen { conn, meta, upstream, flight, head_only, minor } = move p
+        let was_cancelled: bool = if !cancel_set.is_empty() {
+            cancel_set.contains(conn.raw())
+        } else {
+            let hit: bool = false
+            for cid in cancels {
+                if cid == conn {
+                    hit = true
+                    break
+                }
+            }
+            hit
+        }
+        if was_cancelled {
+            client_request_zeroize(mut upstream)
+            continue
+        }
+        let up_method: Method = upstream.method
+        let roots_res: Result<Option<tls.TrustStore>, ClientError> = try {
+            Result.Ok(pipe_load_roots_if_https(mut inn, up_method, upstream.url)?)
+        } catch {
+            err => Result.Err(err),
+        }
+        let prep_res: Result<PreparedOpen, ClientError> = match move roots_res {
+            .Ok(roots_opt) => try {
+                Result.Ok(client_cfg.resolve_request(move upstream, move roots_opt)?)
+            } catch {
+                err => Result.Err(err),
+            },
+            .Err(err) => {
+                client_request_zeroize(mut upstream)
+                Result.Err(err)
+            },
+        }
+        match move prep_res {
+            .Ok(prep) => {
+                let ticket: ReactorTicket = client_state_submit_open_with_poll(mut core, mut poll, move prep, now_ns)
+                if ticket.gen == 0u32 {
+                    // Synchronous open failure (slot/gen 0): emit 502 immediately instead of
+                    // inserting into ticket_to_idx where two failures could collide on key 0.
+                    out.push(PipeAction.OpenFailed { conn, meta, status: 502u16, head_only })
+                } else {
+                    pipe_alloc_slot(mut inn, core, conn, meta, flight, up_method, head_only, minor, ticket)
+                }
+            },
+            .Err(err) => {
+                out.push(PipeAction.OpenFailed { conn, meta, status: pipe_error_status(err), head_only })
+            },
+        }
+    }
+
+    while client_state_has_events(core) {
+        let events: Vec<ReactorEvent> = client_state_take_events(mut core)
+        for ev in move events {
+            match move ev {
+                ReactorEvent.Opened { slot: eslot, gen: egen, response } => {
+                    let tkey: u64 = pipe_ticket_key(eslot, egen)
+                    let .Some(idx) = inn.ticket_to_idx.remove(tkey) else {
+                        let body: BodyHandle = reactor_take_body_and_wipe_headers(move response)
+                        let _ = client_state_submit_close_with_poll(mut core, mut poll, move body, true, now_ns)
+                        continue
+                    }
+                    let (status, headers, body): (u16, ClientHeaders, BodyHandle) = OpenedResponse.into_parts(move response)
+                    let pm: PipeMeta = inn.metas[idx]
+                    pipe_strip_hop_by_hop(mut headers)
+                    let wants_body: bool = has_representation(status) && !pm.head_only
+                    if wants_body {
+                        let ticket: ReactorTicket = ReactorTicket { slot: eslot, gen: egen }
+                        pipe_put_phase(mut inn, mut core, mut poll, idx, PipePhase.Streaming { ticket, body, read_in_flight: false }, now_ns)
+                        let _ = inn.ticket_to_idx.put(tkey, idx)
+                    } else {
+                        let abort_up: bool = has_representation(status) && !(pm.upstream_method is Method.Head)
+                        let _ = client_state_submit_close_with_poll(mut core, mut poll, move body, abort_up, now_ns)
+                        let _ = inn.conn_to_idx.remove(pm.conn.raw())
+                        pipe_put_phase(mut inn, mut core, mut poll, idx, PipePhase.Empty, now_ns)
+                        inn.free.push(idx)
+                    }
+                    out.push(PipeAction.OpenedHead {
+                        conn: pm.conn,
+                        meta: pm.meta,
+                        status,
+                        headers,
+                        head_only: pm.head_only,
+                        minor: pm.minor,
+                        has_body: wants_body,
+                    })
+                },
+                ReactorEvent.OpenFailed { slot: eslot, gen: egen, err, retryable_stale } => {
+                    let tkey: u64 = pipe_ticket_key(eslot, egen)
+                    let stale_opt: Option<PreparedOpen> = client_state_take_stale_open(mut core, eslot, egen)
+                    if inn.ticket_to_idx.remove(tkey) is .Some(idx) {
+                        let mut_err: ClientError = move err
+                        let mut_step_ns: u64 = now_ns
+                        if retryable_stale {
+                            if move stale_opt is .Some(stale_prep) {
+                                let retry_method: Method = stale_prep.method
+                                let retry_connect_dl: Option<u64> = stale_prep.connect_dl
+                                let retry_total_dl: Option<u64> = stale_prep.total_dl
+                                let before_ns: u64 = std.num.max<u64>(now_ns, std.sys.Clock.now())
+                                mut_step_ns = before_ns
+                                if reactor_expired_open_phase(before_ns, retry_connect_dl, retry_total_dl) is .Some(phase) {
+                                    stale_prep.zeroize()
+                                    client_error_zeroize(move mut_err)
+                                    mut_err = reactor_timeout_err(retry_method, "", phase)
+                                } else {
+                                    let anchored_connect_dl: Option<u64> = reactor_clamp_deadline(
+                                        reactor_deadline_ms(before_ns, stale_prep.timeout.connect_ms),
+                                        retry_connect_dl,
+                                    )
+                                    match (try prepared_open_refresh_addrs(move stale_prep)) {
+                                        .Ok(refreshed) => {
+                                            let after_ns: u64 = std.num.max<u64>(before_ns, std.sys.Clock.now())
+                                            mut_step_ns = after_ns
+                                            if reactor_expired_open_phase(after_ns, anchored_connect_dl, retry_total_dl) is .Some(phase) {
+                                                refreshed.zeroize()
+                                                client_error_zeroize(move mut_err)
+                                                mut_err = reactor_timeout_err(retry_method, "", phase)
+                                            } else {
+                                                refreshed.connect_dl = anchored_connect_dl
+                                                let ticket2: ReactorTicket = client_state_submit_open_with_poll(mut core, mut poll, move refreshed, after_ns)
+                                                if ticket2.gen != 0u32 {
+                                                    pipe_put_phase(mut inn, mut core, mut poll, idx, PipePhase.Opening { ticket: ticket2 }, after_ns)
+                                                    let _ = inn.ticket_to_idx.put(pipe_ticket_key(ticket2.slot, ticket2.gen), idx)
+                                                    client_error_zeroize(move mut_err)
+                                                    continue
+                                                }
+                                            }
+                                        },
+                                        .Err(refresh_err) => {
+                                            let after_ns: u64 = std.num.max<u64>(before_ns, std.sys.Clock.now())
+                                            mut_step_ns = after_ns
+                                            client_error_zeroize(move mut_err)
+                                            if reactor_expired_open_phase(after_ns, anchored_connect_dl, retry_total_dl) is .Some(phase) {
+                                                client_error_zeroize(move refresh_err)
+                                                mut_err = reactor_timeout_err(retry_method, "", phase)
+                                            } else {
+                                                mut_err = move refresh_err
+                                            }
+                                        },
+                                    }
+                                }
+                            }
+                        } else if move stale_opt is .Some(unused_prep) {
+                            unused_prep.zeroize()
+                        }
+                        let pm: PipeMeta = inn.metas[idx]
+                        let _ = inn.conn_to_idx.remove(pm.conn.raw())
+                        pipe_put_phase(mut inn, mut core, mut poll, idx, PipePhase.Empty, mut_step_ns)
+                        inn.free.push(idx)
+                        let st: u16 = pipe_error_status(mut_err)
+                        client_error_zeroize(move mut_err)
+                        out.push(PipeAction.OpenFailed { conn: pm.conn, meta: pm.meta, status: st, head_only: pm.head_only })
+                    } else {
+                        if move stale_opt is .Some(orphan_prep) {
+                            orphan_prep.zeroize()
+                        }
+                        client_error_zeroize(move err)
+                    }
+                },
+                ReactorEvent.ReadDone { slot: eslot, gen: egen, chunk } => {
+                    let tkey: u64 = pipe_ticket_key(eslot, egen)
+                    let .Some(idx) = inn.ticket_to_idx.get_cloned(tkey) else {
+                        reactor_wipe_chunk(move chunk)
+                        continue
+                    }
+                    let pm: PipeMeta = inn.metas[idx]
+                    let ClientBodyChunk { data, done } = move chunk
+                    if done {
+                        let _ = inn.ticket_to_idx.remove(tkey)
+                        let _ = inn.conn_to_idx.remove(pm.conn.raw())
+                        let old_p: PipePhase = pipe_take_phase(mut inn, idx)
+                        pipe_drop_phase(mut core, mut poll, move old_p, false, now_ns)
+                        inn.free.push(idx)
+                    } else {
+                        let old_p: PipePhase = pipe_take_phase(mut inn, idx)
+                        match move old_p {
+                            PipePhase.Streaming { ticket, body, read_in_flight: _ } => {
+                                pipe_put_phase(mut inn, mut core, mut poll, idx, PipePhase.Streaming { ticket, body, read_in_flight: false }, now_ns)
+                            },
+                            other => pipe_put_phase(mut inn, mut core, mut poll, idx, move other, now_ns),
+                        }
+                    }
+                    out.push(PipeAction.Chunk { conn: pm.conn, meta: pm.meta, flight: pm.flight, chunk: data, done, minor: pm.minor })
+                },
+                ReactorEvent.ReadFailed { slot: eslot, gen: egen, .. } => {
+                    let tkey: u64 = pipe_ticket_key(eslot, egen)
+                    if inn.ticket_to_idx.remove(tkey) is .Some(idx) {
+                        let pm: PipeMeta = inn.metas[idx]
+                        let _ = inn.conn_to_idx.remove(pm.conn.raw())
+                        pipe_put_phase(mut inn, mut core, mut poll, idx, PipePhase.Empty, now_ns)
+                        inn.free.push(idx)
+                        out.push(PipeAction.Abort { conn: pm.conn })
+                    }
+                },
+                ReactorEvent.Closed { .. } => (),
+            }
+        }
+    }
+
+    pipe_restore_core(mut inn, mut poll, move core)
+    pipe_put(slot, move inn)
+    false
+}
+
+priv fn pipe_op_refill(
+    slot: std.sync.Mutex<Option<PipeInner>>,
+    reactor_id: u64,
+    mut poll: std.sys.Poller,
+    ready_conns: [ConnId],
+    now_ns: u64,
+    mut aborts: Vec<ConnId>,
+) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    if ready_conns.len() == 0u64 { return false }
+    let .Some(inn) = pipe_take(slot) else { return false }
+    if inn.reactor_id != Option.Some(reactor_id) {
+        pipe_put(slot, move inn)
+        return false
+    }
+    let .Some(core) = std.mem.replace<Option<ClientReactorState>>(mut inn.core, Option.None) else {
+        pipe_put(slot, move inn)
+        return false
+    }
+    let chunk_sz: u64 = pipe_chunk_size(inn.config.client)
+    for i in 0u64..ready_conns.len() {
+        let conn: ConnId = ready_conns[i]
+        let .Some(idx) = inn.conn_to_idx.get_cloned(conn.raw()) else { continue }
+        if idx >= inn.metas.len() || inn.metas[idx].conn != conn { continue }
+        let old_p: PipePhase = pipe_take_phase(mut inn, idx)
+        match move old_p {
+            PipePhase.Streaming { ticket, body, read_in_flight } => {
+                if read_in_flight {
+                    pipe_put_phase(mut inn, mut core, mut poll, idx, PipePhase.Streaming { ticket, body, read_in_flight: true }, now_ns)
+                } else if client_state_submit_read_with_poll(mut core, mut poll, body, chunk_sz, now_ns) is .Ok(()) {
+                    pipe_put_phase(mut inn, mut core, mut poll, idx, PipePhase.Streaming { ticket, body, read_in_flight: true }, now_ns)
+                } else {
+                    let _ = inn.conn_to_idx.remove(conn.raw())
+                    let _ = inn.ticket_to_idx.remove(pipe_ticket_key(ticket.slot, ticket.gen))
+                    let _ = client_state_submit_close_with_poll(mut core, mut poll, move body, true, now_ns)
+                    inn.free.push(idx)
+                    aborts.push(conn)
+                }
+            },
+            other => pipe_put_phase(mut inn, mut core, mut poll, idx, move other, now_ns),
+        }
+    }
+    let more: bool = client_state_has_events(core)
+    pipe_restore_core(mut inn, mut poll, move core)
+    pipe_put(slot, move inn)
+    more
+}
+
+priv fn pipe_drop_pending_open(mut inn: PipeInner, conn: ConnId) {
+    let has: bool = false
+    for p in inn.pending_opens {
+        if p.conn == conn { has = true; break }
+    }
+    if !has { return }
+    let opens: Vec<PendingPipeOpen> = std.mem.replace<Vec<PendingPipeOpen>>(mut inn.pending_opens, [])
+    let kept: Vec<PendingPipeOpen> = Vec.with_capacity(opens.len() - 1u64)
+    for p in move opens {
+        if p.conn == conn {
+            let PendingPipeOpen { upstream, .. } = move p
+            client_request_zeroize(mut upstream)
+        } else {
+            kept.push(move p)
+        }
+    }
+    inn.pending_opens = move kept
+}
+priv fn pipe_op_finish(
+    slot: std.sync.Mutex<Option<PipeInner>>,
+    reactor_id: u64,
+    mut poll: std.sys.Poller,
+    conn: ConnId,
+    abort: bool,
+    now_ns: u64,
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let .Some(inn) = pipe_take(slot) else { return }
+    if inn.reactor_id == Option.Some(reactor_id) {
+        let core_opt: Option<ClientReactorState> = std.mem.replace<Option<ClientReactorState>>(mut inn.core, Option.None)
+        match move core_opt {
+            .Some(core) => {
+                pipe_remove_conn(mut inn, mut core, mut poll, conn, abort, now_ns)
+                pipe_restore_core(mut inn, mut poll, move core)
+            },
+            .None => (),
+        }
+        pipe_drop_pending_open(mut inn, conn)
+    }
+    pipe_put(slot, move inn)
+}
+
+/// [[PipeLane]] layer sharing the owning ingress [[Reactor]]'s [[std.sys.Poller]] with zero extra
+/// poller descriptors. Host lookup (`http.HostLookup`) and the first HTTPS `std.sys.TlsRoots` load
+/// run synchronously on the ingress reactor thread (see [[PipeConfig]]).
+pub layer http.PipeLane.Live(config: PipeConfig): PipeLane
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+{
+    let slot: std.sync.Mutex<Option<PipeInner>> = pipe_state_new(config)
+    defer pipe_state_drop(move slot)
+
+    fn is_active() -> bool { true }
+    fn claim_reactor(reactor_id: u64) -> bool { pipe_op_claim(slot, reactor_id) }
+    fn release_reactor(reactor_id: u64, mut poll: std.sys.Poller) { pipe_op_release(slot, reactor_id, mut poll) }
+    fn next_deadline_ns(reactor_id: u64) -> Option<u64> { pipe_op_next_deadline(slot, reactor_id) }
+    fn enqueue(
+        reactor_id: u64,
+        conn: ConnId,
+        meta: RequestMeta,
+        move upstream: ClientRequest,
+        flight: FlightId,
+        head_only: bool,
+        minor: u8,
+    ) -> bool { pipe_op_enqueue(slot, reactor_id, conn, meta, move upstream, flight, head_only, minor) }
+    fn cancel(reactor_id: u64, conn: ConnId) { pipe_op_cancel(slot, reactor_id, conn) }
+    fn step(
+        reactor_id: u64,
+        mut poll: std.sys.Poller,
+        ready: [std.sys.PollEvent],
+        now_ns: u64,
+        mut out: Vec<PipeAction>,
+    ) -> bool { pipe_op_step(slot, reactor_id, mut poll, ready, now_ns, mut out) }
+    fn refill(reactor_id: u64, mut poll: std.sys.Poller, ready_conns: [ConnId], now_ns: u64, mut aborts: Vec<ConnId>) -> bool {
+        pipe_op_refill(slot, reactor_id, mut poll, ready_conns, now_ns, mut aborts)
+    }
+    fn finish_conn(reactor_id: u64, mut poll: std.sys.Poller, conn: ConnId, abort: bool, now_ns: u64) {
+        pipe_op_finish(slot, reactor_id, mut poll, conn, abort, now_ns)
+    }
+}

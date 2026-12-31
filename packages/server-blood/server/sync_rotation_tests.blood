@@ -1,0 +1,26 @@
+namespace server
+
+test "a saved first sync choice cannot resolve new items after a checkpoint" {
+    provide { SyncIO } {
+        let doc = std.json.Value.parse(r#"{"engine":{"firstSync":{"snippets":{"choice":"local"}}},"base":{"snippets":{}},"local":{"snippets":{"note":"mine"}},"remote":{"snippets":{"note":"theirs"}},"digests":{"snippets":{"note":"rev"}}}"#) ?? .Null
+        let view = SyncView { epoch:1, identity:.None, allowed:true, secrets:false, kinds:sync_set(sync_empty(),"snippets",.Bool(true)), board:sync_empty() }
+        sync_one(mut doc,view,"snippets",10)
+        assert field_text(sync_space(doc,"status","snippets"),"state") == "conflict"
+        assert field_text(sync_space(doc,"remote","snippets"),"note") == "theirs"
+    }
+}
+
+test "a reduced set of imported paused deletes still needs its own confirmation" {
+    provide { SyncIO } {
+        let doc = std.json.Value.parse(r#"{"pausedDeletes":{"snippets":["note","other"]},"base":{"snippets":{"note":"base"}},"local":{"snippets":{}},"remote":{"snippets":{"note":"base"}}}"#) ?? .Null
+        let view = SyncView { epoch:1, identity:.None, allowed:true, secrets:false, kinds:sync_set(sync_empty(),"snippets",.Bool(true)), board:sync_empty() }
+        sync_one(mut doc,view,"snippets",10)
+        let pending = sync_get(sync_space(doc,"status","snippets"),"pendingDeletes")
+        assert sync_get(pending,"keys").len() == 1
+        assert field_text(sync_space(doc,"remote","snippets"),"note") == "base"
+        sync_put(mut doc,"confirmed","snippets",sync_get(pending,"token"))
+        sync_one(mut doc,view,"snippets",11)
+        assert sync_get(sync_space(doc,"remote","snippets"),"note").is_null()
+        assert sync_space(doc,"pausedDeletes","snippets").is_null()
+    }
+}

@@ -1,0 +1,14 @@
+forges.teaTitle tea_title call
+forges.teaUser tea_user call
+forges.teaRepo tea_repo call
+forges.teaBranch tea_branch call
+forges.teaItem tea_item call
+forges.teaComment tea_comment call
+forges.teaStates tea_states call
+forges.teaVerdict tea_verdict call
+forges.teaCommit tea_commit call
+forges.teaFile tea_file call
+forges.teaCI tea_ci call
+forges.teaLive tea_live call
+forges.teaReviews tea_reviews call
+forges.teaDismiss tea_dismiss call

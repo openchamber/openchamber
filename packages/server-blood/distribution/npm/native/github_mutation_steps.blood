@@ -1,0 +1,218 @@
+namespace core
+
+priv fn gh_mut_callbacks(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = gh_from(c, gh_req(c, "deps")?, ["invalidProviderPayload", "isProviderString"])?
+    for key in ["requireMutationPullRequest", "sameProject", "pullTargetProject", "targetMatches", "rejected", "graphqlWrite", "sameNames", "setState", "unknownOutcome", "definiteFailure"] { c.set(out, key, c.closure("github.$key", c.receiver())?)? }
+    out
+}
+pub fn gh_mut_definite(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = gh_obj(c, "failureStatus", c.number(409.0)?)?
+    c.set(result, "failureCode", c.arg(0))?
+    let out = gh_obj(c, "state", c.string("failed")?)?
+    c.set(out, "result", result)?
+    out
+}
+priv fn gh_mut_failed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.call(c.closure("github.definiteFailure", c.receiver())?, c.undefined(), [c.string("SOURCE_CONTROL_MUTATION_NOT_APPLIED")?])? }
+priv fn gh_verify_state(c: Call, state: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gh_eq(c, state, gh_input(c, "state")?)? { return gh_mut_completion(c, gh_obj(c, "state", state)?)? }
+    if gh_is(c, state, "open")? || gh_is(c, state, "closed")? { return gh_mut_failed(c)? }
+    gh_unknown_outcome(c)?
+}
+priv fn gh_names_match(c: Call, left: u64, right: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_len(c.env, left)? != core.napi.js_len(c.env, right)? { return false }
+    let sorted = gh_values(c, c.method(c.method(left, "slice", [])?, "sort", [])?)?
+    for i in 0..sorted.len() { if !gh_eq(c, sorted[i], c.get(right, "$i")?)? { return false } }
+    true
+}
+pub fn gh_mut_same_names(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.boolean(gh_names_match(c, c.arg(0), c.arg(1))?) }
+priv fn gh_reconcile_names(c: Call, names: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_confirm(c, gh_truth(c, names)? && gh_truth(c, gh_dep(c, "labelsMatch", [names, gh_req(c, "input")?, c.closure("github.sameNames", c.receiver())?])?)?)?
+}
+pub fn gh_mut_names(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_reconcile_names(c, c.arg(0))? }
+pub fn gh_mut_reconcile(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.call(c.closure("github.mutationStep", gh_mut_job(c, "reconcile")?)?, c.undefined(), [])? }
+pub fn gh_mut_perform(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.call(c.closure("github.mutationStep", gh_mut_job(c, "perform")?)?, c.undefined(), [])? }
+pub fn gh_mutation_step(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let op = gh_op(c)?
+    let api = gh_req(c, "octokit")?
+    let target = gh_req(c, "target")?
+    let project = gh_req(c, "project")?
+    let input = gh_req(c, "input")?
+    let provider = gh_req(c, "providerTarget")?
+    let check = gh_mut_mode(c, "reconcile")?
+    if op == "create" { return gh_create_step(c, check)? }
+    if check && (op == "comment" || op == "review" || op == "issue-comment" || op == "thread-reply" || op == "discussion-comment" || gh_kind_in(c, "REVIEW_DRAFT_OPERATIONS")?) { return gh_unknown_outcome(c)? }
+    if op == "update-branch" || op == "rebase" || (op == "base" && !check) {
+        if check { return gh_dep(c, "reconcileUpdateBranch", [api, target, gh_mut_callbacks(c)?])? }
+        return gh_dep(c, "performChangeRequestWrite", [gh_req(c, "op")?, api, project, target, input, gh_mut_callbacks(c)?, provider])?
+    }
+    if op == "issue-assignees" || op == "issue-state" {
+        let kind = if op == "issue-state" { "IssueState" } else { "Assignees" }
+        if check { return gh_dep(c, "reconcile$kind", [api, target, input, gh_mut_callbacks(c)?])? }
+        return gh_dep(c, "perform$kind", [api, project, target, input, gh_mut_callbacks(c)?])?
+    }
+    if op == "review-dismiss" {
+        let number = gh_mut_number(c)?
+        let review = gh_number_value(c, gh_need(c, "reviewId")?)?
+        if check { return gh_dep(c, "reconcileReviewDismiss", [api, project, number, review])? }
+        return gh_dep(c, "performReviewDismiss", [api, project, number, review, gh_need(c, "message")?])?
+    }
+    if op == "labels" || op == "issue-labels" {
+        if check { return gh_next(c, gh_dep(c, "issueLabelNames", [api, project, gh_mut_number(c)?])?, "mutNames")? }
+        return gh_dep(c, "writeIssueLabels", [api, project, gh_mut_number(c)?, input, c.closure("github.rejected", c.receiver())?])?
+    }
+    if op == "thread-reply" || op == "thread-resolve" {
+        let thread = gh_need(c, "threadId")?
+        if check { return gh_next(c, gh_dep(c, "readReviewThread", [api, thread, project, gh_mut_number(c)?, gh_wire(c, "mutationError")?])?, "verifyThread")? }
+        let reply = op == "thread-reply"
+        return gh_dep(c, if reply { "replyToReviewThread" } else { "setReviewThreadResolved" }, [api, thread, gh_need(c, if reply { "body" } else { "resolved" })?, gh_wire(c, "graphqlRejection")?])?
+    }
+    if op == "reviewers" {
+        let query = gh_mut_query(c, false)?
+        gh_put(c, "reviewers", gh_need(c, "reviewers")?)?
+        return gh_next(c, gh_rest(c, "pulls", "listRequestedReviewers", query)?, "reviewersRead")?
+    }
+    if check {
+        if gh_kind_in(c, "CONVERSATION_COMMENT_KINDS")? { return gh_conversation_read(c)? }
+        if op == "discussion-answer" || op == "discussion-comment-update" || op == "discussion-comment-delete" { return gh_node_read(c, gh_comment_id(c, false)?, false)? }
+        if gh_kind_in(c, "DISCUSSION_KINDS")? { return gh_disc_read(c)? }
+        if op == "issue-update" { return gh_next(c, gh_rest(c, "issues", "get", gh_project(c, project, "issue_number", c.get(target, "number")?)?)?, "verifyIssue")? }
+        return gh_next(c, gh_rest(c, "pulls", "get", gh_mut_query(c, false)?)?, "verifyPull")?
+    }
+    if op == "merge" {
+        if gh_truth(c, gh_input(c, "cancel")?)? { return gh_await(c, try gh_dep(c, "cancelWaitingMerge", [api, project, target]), c.receiver(), "", "github.gqlReject")? }
+        let args = gh_from(c, c.receiver(), ["octokit", "project", "target"])?
+        c.set(args, "method", gh_need(c, "method")?)?
+        c.set(args, "bypassRules", c.boolean(core.napi.js_is_true(c.env, gh_input(c, "bypassRules")?)?))?
+        return gh_dep(c, "mergePullRequest", [args])?
+    }
+    if op == "update" || op == "issue-update" {
+        let issue = op == "issue-update"
+        let query = gh_mut_query(c, issue)?
+        c.set(query, "title", gh_need(c, "title")?)?
+        gh_write_optional(c, query, "body")?
+        if issue { return gh_reject_rest(c, "issues", "update", query, "issueUpdated")? }
+        return gh_next(c, gh_rest(c, "pulls", "update", query)?, "pullUpdated")?
+    }
+    if op == "state" {
+        let state = gh_need(c, "state")?
+        let query = gh_mut_query(c, false)?
+        c.set(query, "state", state)?
+        gh_put(c, "state", state)?
+        return gh_reject_rest(c, "pulls", "update", query, "mutStateUpdated")?
+    }
+    if op == "comment" || op == "issue-comment" {
+        let query = gh_mut_query(c, true)?
+        c.set(query, "body", gh_need(c, "body")?)?
+        return gh_reject_rest(c, "issues", "createComment", query, "commentUpdated")?
+    }
+    if gh_kind_in(c, "CONVERSATION_COMMENT_KINDS")? {
+        let query = gh_project(c, project, "comment_id", gh_comment_id(c, true)?)?
+        if op.ends_with("-delete") { return gh_reject_rest(c, "issues", "deleteComment", query, "mutationEmpty")? }
+        c.set(query, "body", gh_need(c, "body")?)?
+        return gh_reject_rest(c, "issues", "updateComment", query, "commentUpdated")?
+    }
+    if gh_kind_in(c, "DISCUSSION_KINDS")? { return gh_disc_write(c)? }
+    gh_review_write(c)?
+}
+priv fn gh_write_optional(c: Call, query: u64, name: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = gh_input(c, name)?
+    if gh_defined(c, value)? { c.set(query, name, value)? }
+}
+priv fn gh_reject_rest(c: Call, service: str, method: str, query: u64, next: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_await(c, try gh_rest(c, service, method, query), c.receiver(), "github.$next", "github.mutationReject")?
+}
+pub fn gh_mutation_empty(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.object()? }
+pub fn gh_verify_thread(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_confirm(c, gh_eq(c, c.get(c.arg(0), "isResolved")?, gh_input(c, "resolved")?)?)? }
+pub fn gh_verify_issue(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let issue = gh_field(c, c.arg(0), "data")?
+    if !gh_plain(c, issue)? || !gh_str(c, c.get(issue, "title")?)? { return gh_unknown_outcome(c)? }
+    let copy = gh_identity(c, issue)?
+    if gh_missing(c, c.get(copy, "body")?)? { c.set(copy, "body", c.string("")?)? }
+    gh_confirm(c, gh_text_match(c, copy)?)?
+}
+pub fn gh_verify_pull(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = gh_req(c, "octokit")?
+    let pr = gh_mut_pr(c, gh_field(c, c.arg(0), "data")?, c.string("GitHub returned an invalid pull request")?, api)?
+    let op = gh_op(c)?
+    if op == "merge" {
+        if core.napi.js_is_true(c.env, c.get(pr, "merged")?)? || gh_str(c, c.get(pr, "merged_at")?)? { return gh_mut_completion(c, gh_obj(c, "merged", c.boolean(true))?)? }
+        if !gh_truth(c, gh_input(c, "bypassRules")?)? { return gh_next(c, gh_dep(c, "readWaitingMerge", [api, gh_req(c, "project")?, gh_req(c, "target")?])?, "verifyMerge")? }
+    }
+    if op == "state" { return gh_verify_state(c, c.get(pr, "state")?)? }
+    if op == "ready" || op == "draft" {
+        if gh_eq(c, c.get(pr, "draft")?, c.boolean(op == "draft"))? { return gh_mut_completion(c, gh_obj(c, op, c.boolean(true))?)? }
+        if gh_is(c, c.get(pr, "state")?, "open")? { return gh_mut_failed(c)? }
+    }
+    if op == "base" {
+        let value = gh_dep(c, "baseReconciled", [pr, gh_req(c, "input")?])?
+        if !gh_missing(c, value)? { return value }
+    }
+    gh_unknown_outcome(c)?
+}
+pub fn gh_verify_merge(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pull = c.get(c.arg(0), "pull")?
+    let queue = gh_truth(c, c.get(pull, "isInMergeQueue")?)?
+    let auto = gh_truth(c, c.get(pull, "autoMergeRequest")?)?
+    if gh_truth(c, gh_input(c, "cancel")?)? == (queue || auto) { return gh_unknown_outcome(c)? }
+    let result = gh_obj(c, "merged", c.boolean(false))?
+    c.set(result, "outcome", c.string(if queue { "queued" } else if auto { "auto-merge" } else { "cancelled" })?)?
+    gh_mut_completion(c, result)?
+}
+pub fn gh_issue_updated(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let issue = gh_field(c, c.arg(0), "data")?
+    if !gh_plain(c, issue)? || !gh_eq(c, c.get(issue, "number")?, gh_mut_number(c)?)? { gh_invalid(c, "GitHub returned an invalid issue update")? }
+    let copy = gh_identity(c, issue)?
+    if gh_eq(c, c.get(copy, "body")?, c.null())? { c.set(copy, "body", c.string("")?)? }
+    if !gh_text_match(c, copy)? { gh_invalid(c, "GitHub returned an invalid issue update")? }
+    c.object()?
+}
+pub fn gh_pull_updated(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pr = gh_mut_pr(c, gh_field(c, c.arg(0), "data")?, c.string("GitHub returned an invalid updated pull request")?, gh_req(c, "octokit")?)?
+    if !gh_project_eq(c, gh_mut_side(c, pr, "base")?, gh_req(c, "project")?)? || !gh_mut_matches(c, gh_req(c, "target")?, pr)? { gh_invalid(c, "GitHub returned an updated pull request with an unexpected target")? }
+    c.object()?
+}
+pub fn gh_comment_updated(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = gh_field(c, c.arg(0), "data")?
+    if !gh_plain(c, row)? || !(if gh_op(c)?.ends_with("-update") { gh_eq(c, c.get(row, "body")?, gh_input(c, "body")?)? } else { gh_int(c, c.get(row, "id")?)? }) { gh_invalid(c, "GitHub returned an invalid comment")? }
+    c.object()?
+}
+pub fn gh_set_state(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_put(c, "state", c.arg(1))?
+    gh_await(c, try c.call(c.arg(0), c.undefined(), []), c.receiver(), "github.mutStateUpdated", "github.mutationReject")?
+}
+pub fn gh_mut_state_updated(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = gh_req(c, "state")?
+    if !gh_eq(c, gh_path(c, c.arg(0), ["data", "state"])?, state)? { gh_invalid(c, "GitHub returned an unexpected state")? }
+    gh_obj(c, "state", state)?
+}
+priv fn gh_diff_names(c: Call, from: u64, except: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result: Vec<u64> = []
+    for name in gh_values(c, from)? { if !gh_truth(c, c.method(except, "includes", [name])?)? { result.push(name) } }
+    core.napi.js_list(c.env, result)?
+}
+pub fn gh_reviewers_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let users = gh_path(c, c.arg(0), ["data", "users"])?
+    if !gh_array(c, users)? { gh_invalid(c, "GitHub returned an invalid reviewer list")? }
+    let names: Vec<u64> = []
+    for user in gh_values(c, users)? {
+        let login = gh_field(c, user, "login")?
+        if !gh_str(c, login)? { gh_invalid(c, "GitHub returned an invalid reviewer list")? }
+        names.push(login)
+    }
+    let current = core.napi.js_list(c.env, names)?
+    let requested = gh_req(c, "reviewers")?
+    if gh_mut_mode(c, "reconcile")? { return gh_confirm(c, gh_names_match(c, current, requested)?)? }
+    let add = gh_diff_names(c, requested, current)?
+    gh_put(c, "remove", gh_diff_names(c, current, requested)?)?
+    if core.napi.js_len(c.env, add)? == 0 { return gh_reviewers_remove(c)? }
+    let query = gh_mut_query(c, false)?
+    c.set(query, "reviewers", add)?
+    gh_reject_rest(c, "pulls", "requestReviewers", query, "reviewersRemove")?
+}
+pub fn gh_reviewers_remove(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let remove = gh_req(c, "remove")?
+    if core.napi.js_len(c.env, remove)? == 0 { return c.object()? }
+    let query = gh_mut_query(c, false)?
+    c.set(query, "reviewers", remove)?
+    gh_reject_rest(c, "pulls", "removeRequestedReviewers", query, "mutationEmpty")?
+}

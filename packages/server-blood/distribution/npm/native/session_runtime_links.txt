@@ -1,0 +1,9 @@
+sessionRuntime.link sr_link call
+sessionRuntime.patch sr_patch call
+sessionRuntime.matches sr_matches call
+sessionRuntime.guest sr_guest call
+sessionRuntime.archivedProject sr_archived_project call
+sessionRuntime.archiveBatch sr_archive_batch call
+sessionRuntime.archiveDeletion sr_archive_deletion call
+sessionRuntime.archiveState sr_archive_state call
+sessionRuntime.route sr_route call

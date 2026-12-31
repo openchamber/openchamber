@@ -1,0 +1,244 @@
+namespace core
+
+priv fn pool_more() -> str {
+    "Read full reports and evidence with squad.result and squad:{key,attempt?}. For pages use squad:{after:0,limit:5} and continue with the returned after while hasMore."
+}
+
+priv fn pool_last(c: Call, rows: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, rows)? { return c.undefined() }
+    c.method(rows, "at", [c.number(-1.0)?])?
+}
+
+priv fn pool_find(c: Call, rows: u64, field: str, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_truthy(c.env, rows)? {
+        for i in 0..other_length(c, rows)? {
+            let row = core.napi.js_at(c.env, rows, i.to_u32())?
+            if core.napi.js_same(c.env, c.get(row, field)?, value)? { return row }
+        }
+    }
+    c.undefined()
+}
+
+priv fn pool_is(c: Call, row: u64, key: str, value: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is(c.env, pref_get(c, row, key)?, value)?
+}
+
+priv fn pool_deps(c: Call, tasks: u64, item: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let keys = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [c.get(item, "dependsOn")?])?
+    let own = c.get(item, "verifies")?
+    if core.napi.js_truthy(c.env, own)? { let _ = c.method(keys, "add", [own])? }
+    for i in 0..other_length(c, tasks)? {
+        let task = core.napi.js_at(c.env, tasks, i.to_u32())?
+        if pool_is(c, task, "state", "cancelled")? { continue }
+        let target = c.get(task, "verifies")?
+        if !core.napi.js_truthy(c.env, target)? { continue }
+        let key = c.get(task, "key")?
+        if core.napi.js_is_true(c.env, c.method(keys, "has", [key])?)? { let _ = c.method(keys, "add", [target])? }
+        if !core.napi.js_same(c.env, target, own)? && !squad_depends(c, task, c.get(item, "key")?)? && core.napi.js_is_true(c.env, c.method(keys, "has", [target])?)? &&
+            !dispatch_flag(c, pool_find(c, tasks, "key", target)?, "closed")? {
+            let _ = c.method(keys, "add", [key])?
+        }
+    }
+    c.method(core.napi.js_global(c.env, "Array")?, "from", [keys])?
+}
+
+pub fn pool_dependencies(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    pool_deps(c, c.get(c.arg(0), "tasks")?, c.arg(1))?
+}
+
+priv fn pool_result_name(c: Call, task: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let outcome = c.get(task, "outcome")?
+    if pool_is(c, task, "state", "done")? {
+        let row = pool_last(c, c.get(task, "history")?)?
+        if !pool_is(c, pref_get(c, row, "report")?, "state", "failed")? {
+            if core.napi.js_is(c.env, outcome, "fail")? { return c.string("completed, negative verdict")? }
+            if core.napi.js_is(c.env, outcome, "partial")? { return c.string("completed, partial result")? }
+        }
+    }
+    let name = dispatch_default(c, outcome, c.get(task, "state")?)?
+    if dispatch_flag(c, task, "closed")? { return c.method(name, "concat", [c.string(", closed by the owner")?])? }
+    if core.napi.js_same(c.env, c.get(task, "accepted")?, c.boolean(false))? { return c.method(name, "concat", [c.string(", unaccepted")?])? }
+    name
+}
+
+pub fn pool_result_label(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    pool_result_name(c, c.arg(0))?
+}
+
+priv fn pool_keys(c: Call, tasks: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let keys: Vec<u64> = []
+    for i in 0..other_length(c, tasks)? { keys.push(c.get(core.napi.js_at(c.env, tasks, i.to_u32())?, "key")?) }
+    core.napi.js_list(c.env, keys)?
+}
+
+pub fn pool_completion(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.arg(0)
+    let tasks = c.get(pool, "tasks")?
+    let title = c.method(c.string("Squad ")?, "concat", [c.arg(1), c.string(" ")?, c.get(pool, "state")?, c.string(". ")?, c.string(pool_more())?])?
+    let keys = dispatch_line(c, "Task keys: ", c.method(pool_keys(c, tasks)?, "join", [c.string(", ")?])?)?
+    let lines: Vec<u64> = [title, keys]
+    let used = other_length(c, title)? + other_length(c, keys)? + 120
+    let omitted: u64 = 0
+    for i in 0..other_length(c, tasks)? {
+        let task = core.napi.js_at(c.env, tasks, i.to_u32())?
+        let context = pref_get(c, pool_last(c, c.get(task, "history")?)?, "context")?
+        let summary = dispatch_default(c, c.get(task, "summary")?, c.get(task, "state")?)?
+        let line = c.method(c.get(task, "key")?, "concat", [c.string(" (")?, pool_result_name(c, task)?, c.string("): ")?, summary])?
+        if core.napi.js_truthy(c.env, context)? { line = c.method(line, "concat", [c.string("\n")?, context])? }
+        let size = other_length(c, line)? + 1
+        if used + size > 12000 { omitted += 1 }
+        else { used += size; lines.push(line) }
+    }
+    if omitted > 0 { lines.push(c.string("$omitted summaries omitted. Use squad.result for the complete records.")?) }
+    c.method(core.napi.js_list(c.env, lines)?, "join", [c.string("\n")?])?
+}
+
+priv fn pool_missing(c: Call, message: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_throw(c.env, core.napi.js_new(c.env, c.arg(3), [c.string(message)?, c.number(404.0)?])?)?
+}
+
+priv fn pool_record(c: Call, task: u64, number: u64, row: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let prior = core.napi.js_truthy(c.env, row)?
+    let attempts = c.get(task, "attempts")?
+    if core.napi.js_truthy(c.env, number)? && !prior && (!core.napi.js_same(c.env, attempts, number)? || dispatch_flag(c, task, "attempt")?) {
+        pool_missing(c, "No report for this attempt")?
+    }
+    let result = c.object()?
+    let report = if prior { c.get(row, "report")? } else { task }
+    c.set(result, "key", c.get(task, "key")?)?
+    c.set(result, "attempt", dispatch_default(c, number, attempts)?)?
+    c.set(result, "outcome", c.get(if prior { row } else { task }, "outcome")?)?
+    for key in ["summary", "evidence", "findings", "artifacts"] { c.set(result, key, pref_get(c, report, key)?)? }
+    c.set(result, "closedByOwner", if prior { c.undefined() } else { c.get(task, "closed")? })?
+    result
+}
+
+pub fn pool_inputs(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let tasks = c.get(c.arg(0), "tasks")?
+    let item = c.arg(1)
+    let keys = pool_deps(c, tasks, item)?
+    let reply = c.get(item, "replyTo")?
+    if core.napi.js_truthy(c.env, reply)? { let _ = c.method(keys, "unshift", [reply])? }
+    let used = other_length(c, watch_quote(c, keys)?)? + pool_more().len() + 100
+    let truncated = false
+    let results: Vec<u64> = []
+    for i in 0..other_length(c, tasks)? {
+        let task = core.napi.js_at(c.env, tasks, i.to_u32())?
+        let key = c.get(task, "key")?
+        if !core.napi.js_is_true(c.env, c.method(keys, "includes", [key])?)? { continue }
+        let number = if core.napi.js_same(c.env, key, reply)? { c.get(item, "replyAttempt")? } else { c.undefined() }
+        let row = if core.napi.js_truthy(c.env, number)? { pool_find(c, c.get(task, "history")?, "attempt", number)? } else { c.undefined() }
+        let record = pool_record(c, task, number, row)?
+        let size = other_length(c, watch_quote(c, record)?)? + 1
+        if used + size > 32000 {
+            truncated = true
+            let preview = c.object()?
+            for field in ["key", "attempt", "outcome"] { c.set(preview, field, c.get(record, field)?)? }
+            let summary = c.get(record, "summary")?
+            if core.napi.js_truthy(c.env, summary)? { summary = c.method(summary, "slice", [c.number(0.0)?, c.number(240.0)?])? }
+            c.set(preview, "summary", summary)?
+            c.set(preview, "truncated", c.boolean(true))?
+            record = preview
+            size = other_length(c, watch_quote(c, record)?)? + 1
+        }
+        if used + size <= 32000 { results.push(record); used += size }
+    }
+    let payload = c.object()?
+    c.set(payload, "keys", keys)?
+    c.set(payload, "results", core.napi.js_list(c.env, results)?)?
+    c.set(payload, "truncated", c.boolean(truncated))?
+    if truncated { c.set(payload, "read", c.string(pool_more())?)? }
+    dispatch_line(c, "Inputs: ", watch_quote(c, payload)?)?
+}
+
+priv fn pool_full_task(c: Call, item: u64, status: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let task = pref_copy(c, item)?
+    pref_drop(c, task, "machine")?
+    pref_drop(c, task, "attempt")?
+    pref_drop(c, task, "resources")?
+    let _ = c.method(core.napi.js_global(c.env, "Object")?, "assign", [task, status])?
+    for key in ["brief", "acceptance", "summary", "question"] { c.set(task, key, c.get(item, key)?)? }
+    c.set(task, "progress", pool_last(c, pref_get(c, c.get(item, "attempt")?, "updates")?)?)?
+    c.set(task, "truncated", c.boolean(false))?
+    task
+}
+
+priv fn pool_select_attempt(c: Call, task: u64, item: u64, number: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = pool_find(c, c.get(item, "history")?, "attempt", number)?
+    let record = pool_record(c, item, number, row)?
+    let selected = task
+    let prior = core.napi.js_truthy(c.env, row)?
+    if prior {
+        selected = c.object()?
+        for key in ["title", "role", "brief", "authority", "acceptance"] { c.set(selected, key, c.get(task, key)?)? }
+        c.set(selected, "attempts", c.get(item, "attempts")?)?
+        for key in ["worker", "model", "machine", "sessionId", "startedAt", "finishedAt", "spent", "context"] {
+            c.set(selected, key, c.get(row, key)?)?
+        }
+        c.set(selected, "history", core.napi.js_list(c.env, [row])?)?
+    }
+    let _ = c.method(core.napi.js_global(c.env, "Object")?, "assign", [selected, record])?
+    if prior { c.set(selected, "waitingFor", c.undefined())? }
+    let result = c.object()?
+    c.set(result, "tasks", core.napi.js_list(c.env, [selected])?)?
+    c.set(result, "after", c.number(1.0)?)?
+    c.set(result, "hasMore", c.boolean(false))?
+    result
+}
+
+pub fn pool_results(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let tasks = c.get(c.arg(0), "tasks")?
+    let keys = pool_keys(c, tasks)?
+    let statuses = c.arg(1)
+    let query = c.arg(2)
+    let key = c.get(query, "key")?
+    let single = core.napi.js_truthy(c.env, key)?
+    let result = c.object()?
+    let task = c.undefined()
+    let rows = c.undefined()
+    if single {
+        let index = core.napi.js_f64(c.env, c.method(keys, "indexOf", [key])?)?
+        if index < 0.0 { pool_missing(c, "Task not found in this squad")?; return c.undefined() }
+        let item = core.napi.js_at(c.env, tasks, index.to_u32())?
+        let status = core.napi.js_at(c.env, statuses, index.to_u32())?
+        if !core.napi.js_truthy(c.env, status)? { pool_missing(c, "Task not found in this squad")?; return c.undefined() }
+        task = pool_full_task(c, item, status)?
+        if dispatch_flag(c, query, "attempt")? { return pool_select_attempt(c, task, item, c.get(query, "attempt")?)? }
+        rows = dispatch_default(c, c.get(item, "history")?, core.napi.js_list(c.env, [])?)?
+    } else {
+        let full: Vec<u64> = []
+        for i in 0..other_length(c, tasks)? {
+            let status = core.napi.js_at(c.env, statuses, i.to_u32())?
+            if !core.napi.js_truthy(c.env, status)? { core.napi.js_raise(c.env, "Error", "Missing squad task status")? }
+            full.push(pool_full_task(c, core.napi.js_at(c.env, tasks, i.to_u32())?, status)?)
+        }
+        rows = core.napi.js_list(c.env, full)?
+        c.set(result, "keys", keys)?
+    }
+    let after = alarm_value(c, c.get(query, "after")?)?.to_u64()
+    let limit = core.napi.js_f64(c.env, dispatch_default(c, c.get(query, "limit")?, c.number(200.0)?)?)?.to_u64()
+    let entries: Vec<u64> = []
+    let used: u64 = 0
+    let count = other_length(c, rows)?
+    for i in 0..count {
+        if i >= limit || i + after >= count { break }
+        let row = core.napi.js_at(c.env, rows, (i + after).to_u32())?
+        used += other_length(c, watch_quote(c, row)?)?
+        if used > 256000 && i > 0 { break }
+        entries.push(row)
+    }
+    let cursor = after + entries.len()
+    let more = cursor < count
+    let page = core.napi.js_list(c.env, entries)?
+    if single {
+        c.set(task, "history", page)?
+        page = core.napi.js_list(c.env, [task])?
+    }
+    c.set(result, "tasks", page)?
+    c.set(result, "after", c.number(cursor.to_f64())?)?
+    c.set(result, "hasMore", c.boolean(more))?
+    c.set(result, "truncated", c.boolean(more))?
+    let next = if single { "Continue squad.result with the same key and the returned after for more attempts." } else { pool_more() }
+    c.set(result, "read", if more { c.string(next)? } else { c.undefined() })?
+    result
+}

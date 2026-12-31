@@ -1,0 +1,62 @@
+namespace core
+
+pub fn account_limiter(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let attempts = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    let out = c.object()?
+    c.set(out, "check", c.closure("account.checkRedeem", attempts)?)?
+    c.set(out, "clear", c.closure("account.clearRedeem", attempts)?)?
+    out
+}
+
+pub fn account_clear_redeem(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(c.receiver(), "delete", [c.arg(0)])?
+    c.undefined()
+}
+
+priv fn redeem_seconds(c: Call, ms: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(core.napi.js_global(c.env, "Math")?, "ceil", [c.number(ms / 1000.0)?])?
+}
+
+pub fn account_check_redeem(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let at = c.method(core.napi.js_global(c.env, "Date")?, "now", [])?
+    let now = core.napi.js_f64(c.env, at)?
+    let attempts = c.receiver()
+    let iterator = c.method(attempts, "entries", [])?
+    let oldest = c.undefined()
+    loop {
+        let next = c.method(iterator, "next", [])?
+        if core.napi.js_truthy(c.env, c.get(next, "done")?)? { break }
+        let pair = c.get(next, "value")?
+        let key = core.napi.js_at(c.env, pair, 0)?
+        let record = core.napi.js_at(c.env, pair, 1)?
+        let expiry = core.napi.js_f64(c.env, c.get(record, "expires")?)?
+        if now >= expiry {
+            let _ = c.method(attempts, "delete", [key])?
+        } else if account_missing(c, oldest)? {
+            oldest = key
+        }
+    }
+    let entry = c.method(attempts, "get", [c.arg(0)])?
+    if account_missing(c, entry)? {
+        if core.napi.js_f64(c.env, c.get(attempts, "size")?)? >= 4096.0 && !account_missing(c, oldest)? {
+            let _ = c.method(attempts, "delete", [oldest])?
+        }
+        entry = c.object()?
+        c.set(entry, "expires", c.number(now + 300000.0)?)?
+        c.set(entry, "count", c.number(0.0)?)?
+        let _ = c.method(attempts, "set", [c.arg(0), entry])?
+    }
+    let count = core.napi.js_f64(c.env, c.get(entry, "count")?)?
+    let expires = core.napi.js_f64(c.env, c.get(entry, "expires")?)?
+    let allowed = count < 10.0
+    let out = c.object()?
+    c.set(out, "allowed", c.boolean(allowed))?
+    c.set(out, "remaining", c.number(if allowed { 9.0 - count } else { 0.0 })?)?
+    c.set(out, "reset", redeem_seconds(c, expires)?)?
+    if allowed {
+        c.set(entry, "count", c.number(count + 1.0)?)?
+    } else {
+        c.set(out, "retryAfter", redeem_seconds(c, expires - now)?)?
+    }
+    out
+}

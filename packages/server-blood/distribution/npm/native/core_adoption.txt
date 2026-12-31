@@ -1,0 +1,4 @@
+core.adoptCandidate core_adopt_candidate call
+core.adoptWorker core_adopt_worker call
+core.adoptResult core_adopt_result call
+core.adoptPublish core_adopt_publish call

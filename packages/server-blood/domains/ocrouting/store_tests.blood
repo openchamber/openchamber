@@ -1,0 +1,65 @@
+namespace ocrouting
+
+priv fn saved(change: str) -> str fails { Error, Refusal, std.json.Bad } {
+    // Start from what the settings screen receives and edit one part of it.
+    let doc = std.json.Value.parse(settings("")?)?
+    let edit = std.json.Value.parse(change)?
+    let out = std.json.object()
+    for key in names(doc) { out.push(key, edit.get(key) ?? field(doc, key)) }
+    for key in names(edit) { if !names(doc).contains(key) { out.push(key, field(edit, key)) } }
+    update(.Some(out.finish()))?
+}
+
+priv fn message(change: str) -> str {
+    let result: Result<str, Refusal> = try update(try std.json.Value.parse(change))
+    if result is .Err(r) { r.message.clone() } else { "" }
+}
+
+test "a missing file is the shipped configuration" {
+    let doc = std.json.Value.parse(settings("")?)?
+    assert field(doc, "enabled") == .Bool(false) && field(doc, "fallback") == .Null
+    assert field(doc, "categories").len() == 4 && !ready("")?
+    assert settings("\u{feff} \n")? == settings("")?
+}
+
+test "saving defaults stores no categories and survives a reload" {
+    let raw = saved("{}")?
+    assert !raw.contains("categories") && raw.ends_with("}\n")
+    assert settings(raw)? == settings("")?
+}
+
+test "only deviations are stored and a removed built-in stays removed" {
+    let rows = r#"{"enabled":true,"fallback":{"model":{"providerID":" local ","modelID":"base"},"variant":null},"categories":[{"id":"hard","builtin":true,"enabled":true,"name":"Hard","description":"Mine","model":{"providerID":"local","modelID":"large"},"variant":"high","agent":null},{"id":"9","builtin":false,"enabled":true,"name":"Nine","description":"d","model":null,"variant":null,"agent":null}]}"#
+    let raw = saved(rows)?
+    let doc = std.json.Value.parse(raw)?
+    let kept = field(doc, "categories")
+    assert names(kept) == ["9", "trivial", "research", "implement", "hard"] || names(kept) == ["9", "hard", "trivial", "research", "implement"]
+    assert field(field(kept, "trivial"), "deleted") == .Bool(true)
+    assert !names(field(kept, "hard")).contains("name")
+    assert ready(raw)?
+    let view = field(std.json.Value.parse(settings(raw)?)?, "categories")
+    assert view.len() == 2 && text(view.at(0)?, "description") == "Mine" && text(view.at(1)?, "id") == "9"
+}
+
+test "the saved file drives the next Auto decision" {
+    let raw = saved(r#"{"enabled":true,"fallback":{"model":{"providerID":"local","modelID":"base"},"variant":"low"}}"#)?
+    let r = Router.new()
+    assert r.note("s", r#"{"model":{"providerID":"openchamber","id":"auto"}}"#)?
+    let a = r.begin("s", r#"{"text":"hi"}"#, raw, Context { available: true, current_agent: .Some("build") })?
+    assert a.question().is_some()
+    let s = r.finish(move a, .Some(r#"{"answers":{"category":{"choice":"hard","confidence":0.9}}}"#))?
+    assert s.reason == "routed" && s.model.id == "base" && s.model.variant == "low"
+}
+
+test "an unusable file is reported and never replaced by defaults" {
+    for raw in ["{", "[]", r#"{"version":2}"#, r#"{"version":1,"categories":{"x":{"builtin":false}}}"#] {
+        let result: Result<str, Error> = try settings(raw)
+        assert result is .Err(.InvalidConfig)
+    }
+}
+
+test "rejected updates name the field" {
+    assert message("[]") == "Invalid routing config at root: Invalid input: expected object, received array"
+    assert message(r#"{"enabled":true,"fallback":{"model":{"providerID":"openchamber","modelID":"auto"},"variant":null}}"#) ==
+        "Invalid routing config at fallback.model: The Auto model cannot be a routing target"
+}

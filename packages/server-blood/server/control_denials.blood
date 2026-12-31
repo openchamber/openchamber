@@ -1,0 +1,26 @@
+namespace server
+
+// The HTTP body cannot supply a trusted calling session or authorize a run.
+priv fn control_secret_denial(call: occaller.Call, disabled: bool) -> http.Response {
+    if disabled {
+        return call_error(call,403,"The secret tool is turned off in OpenChamber settings")
+    }
+    if call.action == "secret.run" {
+        return call_error(call,403,"secret.run is only available to agents, through the openchamber_secret tool")
+    }
+    if call.action == "secret.forget" {
+        return call_error(call,400,"secret.forget needs the calling session")
+    }
+    let label = context_trim(field_text(call.input,"label"))
+    let reason = context_trim(field_text(call.input,"reason"))
+    if label.is_empty() || reason.is_empty() {
+        return call_error(call,400,"label and reason are required: what the secret is, and what you will do with it")
+    }
+    let labels = action_units(label)
+    if labels > 120 { return call_error(call,400,"label is $labels characters; the limit is 120") }
+    let reasons = action_units(reason)
+    if reasons > 1000 { return call_error(call,400,"reason is $reasons characters; the limit is 1000") }
+    let placeholders = action_units(context_trim(field_text(call.input,"placeholder")))
+    if placeholders > 80 { return call_error(call,400,"placeholder is $placeholders characters; the limit is 80") }
+    call_error(call,400,"This connection cannot wait for a secret")
+}

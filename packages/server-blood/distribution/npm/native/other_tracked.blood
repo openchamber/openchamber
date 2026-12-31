@@ -1,0 +1,132 @@
+namespace core
+
+priv fn tracked_tag(c: Call, value: u64, tag: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let proto = c.get(core.napi.js_global(c.env, "Object")?, "prototype")?
+    core.napi.js_is(c.env, c.call(c.get(proto, "toString")?, value, [])?, tag)?
+}
+
+pub fn tracked_record(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(tracked_tag(c, c.arg(0), "[object Object]")?)
+}
+
+pub fn tracked_work(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(core.napi.js_is(c.env, c.get(c.arg(0), "kind")?, "work-item")?)
+}
+
+priv fn tracked_str(c: Call, obj: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.get(obj, key)?
+    if tracked_tag(c, value, "[object String]")? { c.method(value, "trim", [])? } else { c.string("")? }
+}
+
+priv fn tracked_parse_item(c: Call, obj: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !tracked_tag(c, obj, "[object Object]")? { return c.null() }
+    let api = c.arg(1)
+    let provider = tracked_str(c, obj, "provider")?
+    if !core.napi.js_is_true(c.env, c.method(api, "isProviderId", [provider])?)? { return c.null() }
+    let kind = c.text(tracked_str(c, obj, "kind")?)?
+    let descriptor = c.method(c.get(api, "descriptors")?, "get", [provider])?
+    let known = core.napi.js_truthy(c.env, descriptor)?
+    let result = c.object()?
+    if kind == "work-item" || (kind.is_empty() && core.napi.js_is(c.env, provider, "linear")?) {
+        if known || core.napi.js_is_true(c.env, c.method(api, "isReservedProviderId", [provider])?)? { return c.null() }
+        let identifier = c.method(tracked_str(c, obj, "identifier")?, "toUpperCase", [])?
+        if !core.napi.js_truthy(c.env, other_match(c, c.text(identifier)?, r"^[A-Z0-9][A-Z0-9._-]{0,127}$")?)? { return c.null() }
+        c.set(result, "provider", provider)?
+        c.set(result, "kind", c.string("work-item")?)?
+        c.set(result, "identifier", identifier)?
+        let raw = c.get(obj, "instance")?
+        let t = core.napi.js_type(c.env, raw)?
+        if t != .Null && t != .Undefined && !core.napi.js_is(c.env, raw, "")? {
+            let origin = c.method(api, "origin", [tracked_str(c, obj, "instance")?])?
+            if !core.napi.js_truthy(c.env, origin)? { return c.null() }
+            c.set(result, "instance", origin)?
+        }
+        return result
+    }
+    if !known { return c.null() }
+    if kind != "pull" && kind != "issue" && !(kind == "discussion" && core.napi.js_is_true(c.env, c.get(c.get(descriptor, "capabilities")?, "discussions")?)?) {
+        return c.null()
+    }
+    let number = c.get(obj, "number")?
+    if !health_number(c, number)? || core.napi.js_f64(c.env, number)? <= 0.0 { return c.null() }
+    let repo = tracked_str(c, obj, "repo")?
+    let owner = tracked_str(c, obj, "owner")?
+    let settings = c.get(descriptor, "trackedItems")?
+    if !core.napi.js_truthy(c.env, other_match(c, c.text(repo)?, r"^[^\s/]+$")?)? { return c.null() }
+    if core.napi.js_truthy(c.env, owner)? || !core.napi.js_is_true(c.env, c.method(api, "allowsTopLevelProjects", [descriptor])?)? {
+        let pattern = if core.napi.js_truthy(c.env, c.get(settings, "nestedOwners")?)? { r"^[^\s/]+(?:/[^\s/]+)*$" } else { r"^[^\s/]+$" }
+        if !core.napi.js_truthy(c.env, other_match(c, c.text(owner)?, pattern)?)? { return c.null() }
+    }
+    let instance = tracked_str(c, obj, "instance")?
+    if core.napi.js_is(c.env, c.get(c.get(descriptor, "instance")?, "form")?, "origin")? {
+        instance = c.method(api, "origin", [instance])?
+        if !core.napi.js_truthy(c.env, instance)? { return c.null() }
+    } else if core.napi.js_truthy(c.env, instance)? {
+        instance = c.method(instance, "toLowerCase", [])?
+    } else {
+        if !core.napi.js_truthy(c.env, c.get(settings, "defaultInstance")?)? { return c.null() }
+        instance = c.undefined()
+    }
+    c.set(result, "provider", c.get(descriptor, "id")?)?
+    c.set(result, "instance", instance)?
+    c.set(result, "kind", c.string(kind)?)?
+    c.set(result, "owner", owner)?
+    c.set(result, "repo", repo)?
+    c.set(result, "number", number)?
+    let account = tracked_str(c, obj, "accountId")?
+    if core.napi.js_truthy(c.env, account)? { c.set(result, "accountId", account)? }
+    result
+}
+
+pub fn tracked_parse(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    tracked_parse_item(c, c.arg(0))?
+}
+
+priv fn tracked_host(c: Call, item: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let instance = c.get(item, "instance")?
+    let kind = core.napi.js_type(c.env, instance)?
+    if kind != .Undefined && kind != .Null { return instance }
+    let descriptor = c.method(c.get(c.arg(1), "descriptors")?, "get", [c.get(item, "provider")?])?
+    if !core.napi.js_truthy(c.env, descriptor)? { return c.string("")? }
+    let fallback = c.get(c.get(descriptor, "trackedItems")?, "defaultInstance")?
+    if core.napi.js_truthy(c.env, fallback)? { fallback } else { c.string("")? }
+}
+
+pub fn tracked_instance(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    tracked_host(c, c.arg(0))?
+}
+
+priv fn tracked_item_key(c: Call, item: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let provider = c.get(item, "provider")?
+    let kind = c.get(item, "kind")?
+    let divider = c.string("|")?
+    if core.napi.js_is(c.env, kind, "work-item")? {
+        let key = c.method(c.get(item, "identifier")?, "toUpperCase", [])?
+        let instance = c.get(item, "instance")?
+        if !core.napi.js_truthy(c.env, instance)? { return c.method(provider, "concat", [divider, key])? }
+        return c.method(provider, "concat", [divider, c.method(instance, "toLowerCase", [])?, divider, key])?
+    }
+    let project = c.method(c.arg(1), "joinProjectPath", [c.get(item, "owner")?, c.get(item, "repo")?])?
+    let thread = c.method(kind, "concat", [divider, project, c.string("#")?, c.get(item, "number")?])?
+    let host = c.method(tracked_host(c, item)?, "toLowerCase", [])?
+    let key = c.method(provider, "concat", [divider, host, divider, c.method(thread, "toLowerCase", [])?])?
+    let account = c.get(item, "accountId")?
+    if core.napi.js_truthy(c.env, account)? { c.method(key, "concat", [c.string("@")?, account])? } else { key }
+}
+
+pub fn tracked_key(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    tracked_item_key(c, c.arg(0))?
+}
+
+pub fn tracked_list(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_is_array(c.env, c.arg(0))? { return c.null() }
+    let size = other_length(c, c.arg(0))?
+    if core.napi.js_type(c.env, c.arg(2))? == .Number && size.to_f64() > core.napi.js_f64(c.env, c.arg(2))? { return c.null() }
+    let result = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    for i in 0..size {
+        let item = tracked_parse_item(c, core.napi.js_at(c.env, c.arg(0), i.to_u32())?)?
+        if !core.napi.js_truthy(c.env, item)? { continue }
+        let _ = c.method(result, "set", [tracked_item_key(c, item)?, item])?
+    }
+    result
+}

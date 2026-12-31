@@ -1,0 +1,46 @@
+namespace ocdispatchsource
+
+priv fn capture(frame: std.json.Value, scope: ocauthority.Scope) -> Option<Pending> {
+    let pid = (frame.get("pid") ?? .Null).as_u64() ?? return .None
+    let generation = text(frame,"generation")
+    let execution = text(frame,"executionID")
+    let session = text(frame,"sessionID")
+    let call = text(frame,"id")
+    let action = text(frame,"action")
+    let message = text(frame,"messageID")
+    let tool = text(frame,"tool")
+    let input = frame.get_view("input")?
+    if pid == 0 || !identifier(generation) || !identifier(execution) || !identifier(call) ||
+        !identifier(session) || !session.starts_with("ses_") || session.len() <= 4 ||
+        !identifier(message) || !message.starts_with("msg_") || message.len() <= 4 ||
+        scope.session != session || scope.action != action || scope.machine != text(frame,"machine") ||
+        scope.directory != text(frame,"directory") || scope.owner.is_empty() || scope.device.is_empty() ||
+        scope.project.is_empty() || scope.directory.is_empty() || scope.machine.is_empty() ||
+        scope.runtime.is_empty() || !scope.model.is_empty() || !scope.space.is_empty() ||
+        !input.is_object() || (input.get("action") ?? .Str(action.clone())) != .Str(action.clone()) { return .None }
+    let shared = SHARED_PAGES && (input.get("share") ?? .Null).is_object()
+    let expected: Option<ocissuer.Channel> = match action {
+        "wait.start" | "wait.stop" | "wait.list" if tool == "openchamber" && text(input,"action") == action => .None,
+        _ if tool == "openchamber" && read_input(action,input) => .None,
+        "secret.request" if tool == "openchamber_secret" => .Some(.File),
+        "render.page" if tool == "openchamber_render" && shared &&
+            text(input,"action") == action && !text(input,"html").trim().is_empty() &&
+            input.get_view("ui").is_none() && input.get_view("answerLater").is_none() && input.get_view("awaitAnswer").is_none() => .None,
+        "render.page" if tool == "openchamber_render" => {
+            if text(input,"html").trim().is_empty() == text(input,"ui").trim().is_empty() ||
+                input.get_view("share").is_some() || (input.get("answerLater") ?? .Bool(false)) != .Bool(false) {
+                return .None
+            }
+            match input.get("awaitAnswer") ?? .Bool(false) {
+                .Bool(true) => .Some(.Page),
+                .Bool(false) => .Some(.Draw),
+                _ => return .None,
+            }
+        },
+        _ => return .None,
+    }
+    let dispatch = "$execution:$message"
+    let arguments = if ocissuer.agent_read(action) || (SHARED_PAGES && action == "render.page") { std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(input.encode()))) } else { "" }
+    .Some(Pending { expected, arguments, event: Event { pid, generation, execution, session, call, action, message,
+        dispatch, scope: scope.clone(), revision: 0 } })
+}

@@ -1,6 +1,7 @@
 import React from 'react';
 import type { Session } from '@/lib/opencode/model';
 import { useShallow } from 'zustand/react/shallow';
+import { viewedChildIdsOf } from '@/stores/globalSessionStructure';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { getChildLinkVersion, getUnloadedChildIds, subscribeChildLinks } from '@/sync/session-children-window';
 import { directoryCostMembership, withUnloadedChildren } from '@/sync/session-cost-tree';
@@ -76,7 +77,7 @@ export function mergeListedChildSession(live: Session, listed: Session): Session
 export function useSessionsWithListedChildren(sessionId: string | null): Session[] {
   const liveSessions = useAllLiveSessions();
   const listedChildren = useGlobalSessionsStore(useShallow((state) => {
-    const childIds = sessionId ? state.structure.activeChildrenByParentId.get(sessionId) : undefined;
+    const childIds = sessionId ? viewedChildIdsOf(state, sessionId) : undefined;
     if (!childIds) return NO_SESSIONS;
     return childIds.flatMap((id) => {
       const child = state.entityById.get(id);

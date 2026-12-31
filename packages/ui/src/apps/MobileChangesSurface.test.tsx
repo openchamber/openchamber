@@ -123,7 +123,7 @@ test('mobile comparisons drill into files, retry, resume, change source, and yie
   const { createRoot } = await import('react-dom/client');
   const { I18nProvider } = await import('@/lib/i18n');
   const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
-  const { createWebAPIs } = await import('../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../browser/src/api/index');
   const { useGitStore } = await import('@/stores/useGitStore');
   const { getSourceControlAuthKey, useSourceControlAuthStore } = await import('@/stores/useSourceControlAuthStore');
   useSourceControlAuthStore.setState({
@@ -374,7 +374,7 @@ const mountWorkingChanges = async (
   const { createRoot } = await import('react-dom/client');
   const { I18nProvider } = await import('@/lib/i18n');
   const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
-  const { createWebAPIs } = await import('../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../browser/src/api/index');
   const { useGitStore } = await import('@/stores/useGitStore');
   // Change-request diffs exist only for providers the server serves.
   const { useSourceControlProviderRegistry } = await import('@/lib/source-control/providers/registry');
@@ -517,7 +517,7 @@ for (const stage of ['reverts', 'status read'] as const) test(`a server switch d
 for (const losesReply of [false, true]) test(`returning during Revert All leaves the first server usable ${losesReply ? 'after the relay reply is lost' : 'after the replies arrive'}`, async () => {
   const { getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
   const { useGitStore } = await import('@/stores/useGitStore');
-  const { createWebAPIs } = await import('../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../browser/src/api/index');
   const files = Array.from({ length: 8 }, (_, index) => `src/file-${index}.ts`);
   const homeKey = getRuntimeKey();
   const revertOrigins: string[] = [];
@@ -779,7 +779,7 @@ test('mobile changes last turn scope lists the turn diffs, opens one, and shows 
   const { createRoot } = await import('react-dom/client');
   const { I18nProvider } = await import('@/lib/i18n');
   const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
-  const { createWebAPIs } = await import('../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../browser/src/api/index');
   const { useGitStore } = await import('@/stores/useGitStore');
   // Change-request diffs exist only for providers the server serves.
   const { useSourceControlProviderRegistry } = await import('@/lib/source-control/providers/registry');
@@ -970,7 +970,7 @@ test('mobile changes last turn scope paints loading before the turn fetch settle
   const { createRoot } = await import('react-dom/client');
   const { I18nProvider } = await import('@/lib/i18n');
   const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
-  const { createWebAPIs } = await import('../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../browser/src/api/index');
   const { useGitStore } = await import('@/stores/useGitStore');
   // Change-request diffs exist only for providers the server serves.
   const { useSourceControlProviderRegistry } = await import('@/lib/source-control/providers/registry');
@@ -1082,7 +1082,7 @@ test('names the active repository where the repository picker stood when the pro
   const { createRoot } = await import('react-dom/client');
   const { I18nProvider } = await import('@/lib/i18n');
   const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
-  const { createWebAPIs } = await import('../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../browser/src/api/index');
   const { useGitStore } = await import('@/stores/useGitStore');
   // Change-request diffs exist only for providers the server serves.
   const { useSourceControlProviderRegistry } = await import('@/lib/source-control/providers/registry');
@@ -1216,7 +1216,7 @@ const mountMobileChangesOpen = async ({ isGitRepo, discoveryFailed = false }: { 
   const { createRoot } = await import('react-dom/client');
   const { I18nProvider } = await import('@/lib/i18n');
   const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
-  const { createWebAPIs } = await import('../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../browser/src/api/index');
   const { useGitStore } = await import('@/stores/useGitStore');
   const { useUIStore } = await import('@/stores/useUIStore');
   const { MobileChangesPane } = await import('./MobileChangesSurface');
@@ -1335,7 +1335,7 @@ const expectWorkingList = ({ container, opened, filesOpened }: MobileChangesOpen
   expect(filesOpened()).toBe(0);
 };
 
-test('mobile changes shows the working list when the status read fails, the file is outside the session folder or the open is refused', async () => {
+test('mobile changes shows the working list when the status read fails or the open is refused', async () => {
   const harness = await mountMobileChangesOpen({ isGitRepo: true });
   try {
     harness.onStatusRead(async () => { throw new Error('Status failed'); });
@@ -1343,11 +1343,6 @@ test('mobile changes shows the working list when the status read fails, the file
     expectWorkingList(harness);
 
     harness.onStatusRead(null);
-    await harness.render(ideaChip({ path: '/elsewhere/idea.md' }));
-    expectWorkingList(harness);
-    await harness.render(ideaChip({ directory: '/repo/packages/app' }));
-    expectWorkingList(harness);
-
     harness.deleteFile('/repo/notes/gone.md');
     await harness.render(ideaChip({ path: '/repo/notes/gone.md' }));
     expectWorkingList(harness);
@@ -1355,6 +1350,25 @@ test('mobile changes shows the working list when the status read fails, the file
     await harness.render(ideaChip({ path: 'idea.md', directory: '/repo/packages/app' }));
     expect(harness.opened).toEqual([['/repo/packages/app', '/repo/packages/app/idea.md']]);
     expect(harness.filesOpened()).toBe(1);
+  } finally {
+    await harness.finish();
+  }
+}, 30_000);
+
+test('mobile changes opens a file outside the session folder or the project, and says so when it is gone', async () => {
+  const harness = await mountMobileChangesOpen({ isGitRepo: true });
+  try {
+    harness.deleteFile('/elsewhere/gone.md');
+    await harness.render(ideaChip({ path: '/elsewhere/gone.md' }));
+    expectWorkingList(harness);
+
+    await harness.render(ideaChip({ path: '/elsewhere/idea.md' }));
+    expect(harness.opened).toEqual([['/repo', '/elsewhere/idea.md']]);
+    expect(harness.filesOpened()).toBe(1);
+
+    await harness.render(ideaChip({ directory: '/repo/packages/app' }));
+    expect(harness.opened.at(-1)).toEqual(['/repo/packages/app', '/repo/notes/idea.md']);
+    expect(harness.filesOpened()).toBe(2);
   } finally {
     await harness.finish();
   }

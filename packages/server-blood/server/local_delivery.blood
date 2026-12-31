@@ -1,0 +1,670 @@
+namespace server
+
+// Each read belongs to the pinned child. Background work has no browser
+// ticket and never gets the credential that originally submitted a task.
+priv layer TimerGate(config:Access, pages:std.sync.Shared<std.sync.Mutex<Pages>>): DispatchGate
+    needs { std.sys.Fs, std.os.Libc } {
+    fn current() -> bool {
+        schedule_core(config) && config.supervised.is_none() && config.writer_pin.path == "schedule.lock" &&
+            fork_root(config.root) == config.automation_root && work_clean(config.profile.path) &&
+            !pages.with_mutex({ mut p => p.admission.closed })
+    }
+}
+
+priv fn timer_session(config:Access,id:str,action:str = "") -> Option<std.json.Value>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    let (status,row) = timer_lookup(config,id,"",action)
+    if status == 200 { .Some(move row) } else { .None }
+}
+
+// What one read proves: 200 this server may send to the session, 409 it is
+// archived, 404 it does not exist, 403 it is open but not for this server.
+// Zero proves nothing, so the caller must leave the task as it is.
+priv fn timer_lookup(config:Access,id:str,project_root:str = "",action:str = "") -> (u16,std.json.Value)
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    let nothing:std.json.Value = .Null
+    let reply = work_read(config,id,action)
+    if !work_id(id) || !dispatch_allowed(config) { return (0,nothing) }
+    if reply.status == 403 || reply.status == 404 { return (reply.status,nothing) }
+    if reply.status != 200 { return (0,nothing) }
+    let row = std.json.Value.parse(reply.body) ?? return (0,nothing)
+    let time = queue_value(row,"time")
+    if !queue_value(time,"archived").is_null() { return (409,nothing) }
+    if !queue_value(time,"suspended").is_null() { return (0,nothing) }
+    let owner = config.clone()
+    if !project_root.is_empty() { owner.root = project_root.clone() }
+    (if timer_permitted(owner,row,config.root) { 200 } else { 403 },row)
+}
+
+priv fn timer_permitted(config:Access,row:std.json.Value,folder:str = "") -> bool
+    needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    let reader = settings_reader(config)
+    defer { let _ = reader.into_inner() }
+    let stored = permission_stored(config,reader) ?? return false
+    let session = permission_row(row,if folder.is_empty() { config.root.clone() } else { folder.clone() },stored) ?? return false
+    let mode = session.own() ?? .Ask
+    permission_policy(config).limit(mode) == mode
+}
+
+priv fn timer_history(config:Access,session:str,message:str,kind:str,body:std.json.Value) -> bool
+    needs { http.Client,std.sys.Fs,std.os.Libc } {
+    let found = queue_read(config,"/api/session/$session/message/$message") ?? return false
+    timer_same(found,message,kind,body)
+}
+
+priv fn timer_same(found:std.json.Value,message:str,kind:str,body:std.json.Value) -> bool {
+    if field_text(found,"id") != message || field_text(found,"type") != kind ||
+        field_text(found,"text") != field_text(body,"text") { return false }
+    kind == "user" || (queue_value(found,"metadata") == queue_value(body,"metadata") &&
+        field_text(found,"description") == field_text(body,"description"))
+}
+
+priv const LOCAL_WAIT_JOURNAL:str = "local-timer-journal-v1.json"
+
+priv fn local_wake_inbox(config:Access,post:ocwait.Post,private_tree:bool) -> Option<std.json.Value>
+    needs { http.Client,std.sys.Fs,std.os.Libc } {
+    if !private_tree { return queue_read(config,"/api/session/${post.session}/inbox") }
+    let reply = local_pull_request(config,post,"inbox")?
+    if reply.status != 200 { return .None }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .None
+    let folder = field_text(queue_value(doc,"location"),"directory")
+    if !folder.is_empty() && folder != config.root { return .None }
+    try doc.get("data")
+}
+
+// Core moves a pending input from inbox to history. Check in that order.
+// Neither a failed read nor another message with the same ID allows a retry.
+priv fn local_wake_seen(config:Access,post:ocwait.Post,body:std.json.Value,private_tree:bool = false) -> LocalSeen
+    needs { http.Client,std.sys.Fs,std.os.Libc } {
+    let path = "/api/session/${post.session}"
+    if post.local_reservation {
+        let rows = local_wake_inbox(config,post,private_tree) ?? return .Unknown
+        if !rows.is_array() { return .Unknown }
+        for i in 0..rows.len() {
+            let id = field_text(rows.at_view(i) ?? return .Unknown,"id")
+            if id.is_empty() { return .Unknown }
+            if id == post.message { return .Inbox }
+        }
+    }
+    let reply = if private_tree { local_pull_request(config,post,"history") ?? return .Unknown }
+        else { queue_fetch(config,"$path/message/${post.message}",.None) ?? return .Unknown }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .Unknown
+    let directory = field_text(queue_value(doc,"location"),"directory")
+    if !directory.is_empty() && directory != config.root { return .Unknown }
+    if reply.status == 404 && field_text(doc,"_tag") == "MessageNotFoundError" { return .Absent }
+    if reply.status == 200 && timer_same(doc.get("data") ?? doc,post.message,"synthetic",body) { return .Found }
+    .Unknown
+}
+
+priv fn local_wait_journal(dir:std.os.DirFd,project:str) -> Option<ocwait.Journal> needs { std.os.Libc } {
+    let saved = result_raw(dir,LOCAL_WAIT_JOURNAL)?
+    let journal = if saved.is_empty() {
+        let raw = result_raw(dir,"extension-waits.json")?
+        let pulls = result_raw(dir,"pr-watch.json")?
+        ocwait.from_web(project,if raw.is_empty() { .None } else { .Some(move raw) },
+            if pulls.is_empty() { .None } else { .Some(move pulls) })?
+    } else { ocwait.Journal.decode(project,saved)? }
+    // Guest projections require the guest host. Never return a partial list.
+    if journal.guest_waits().is_some() { return .None }
+    .Some(move journal)
+}
+
+priv fn local_wait_current(config:Access,session:str) -> bool
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    let row = timer_session(config,session,"wait.start") ?? return false
+    local_wait_allowed(config,row)
+}
+
+priv fn local_wait_allowed(config:Access,row:std.json.Value) -> bool needs { std.sys.Fs,std.os.Libc } {
+    let member = DispatchSession { row:row.clone(), title:"", parent:"", archived:false, report:.Null }
+    duplex_settings(config).is_some() && local_team_allowed(member,"wait.start")
+}
+
+// Persist the checkout and account identity, never a credential or a grant.
+// Empty without a binding: such a wait follows the current account, as on web.
+priv fn local_pull_owner(stamp:CardStamp) -> str {
+    if stamp.binding.repositoryId.is_empty() { return "" }
+    fetch_digest("${std.json.encode(stamp.binding)}:${stamp.user}")
+}
+
+priv fn local_pull_identity(config:Access,path:str,stamp:CardStamp) -> Option<str>
+    needs { std.sys.Fs,std.os.Libc,ocrepo.Native } {
+    if stamp.binding.directory != config.root { return .None }
+    let owner = local_pull_owner(stamp)
+    if path == config.root { return .Some(owner) }
+    if owner.is_empty() { return local_pull_tree(config,path) }
+    let child = local_pull_access(config,path)?
+    let tree = refs_stamp(repo_bind(child.root)?)
+    if tree.is_empty() { return .None }
+    .Some(fetch_digest("$owner:$tree"))
+}
+
+// A wait without an account still stays with its own linked checkout.
+priv fn local_pull_tree(config:Access,path:str) -> Option<str> needs { std.sys.Fs,std.os.Libc,ocrepo.Native } {
+    if path == config.root { return .Some("") }
+    let tree = refs_stamp(repo_bind(local_pull_access(config,path)?.root)?)
+    if tree.is_empty() { return .None }
+    .Some("tree_${fetch_digest(tree)}")
+}
+
+priv fn local_pull_pinned(item:ocwait.Pending) -> bool {
+    !item.pull_owner.is_empty() && !(item.pull_owner.len() == 48 && item.pull_owner.starts_with("tree_"))
+}
+
+// Imported web watches have no owner.
+priv fn local_pull_home(config:Access,item:ocwait.Pending) -> bool needs { std.sys.Fs,std.os.Libc,ocrepo.Native } {
+    item.pull_owner.is_empty() || local_pull_tree(config,item.directory) == .Some(item.pull_owner.clone())
+}
+
+// The remote whose pull requests the UI reads for a branch: the one bound to
+// this host, else the first remote there, origin before the others.
+priv fn local_pull_remote(config:Access,provider:str,instance:str) -> str
+    needs { std.sys.Fs,std.os.Libc,ocrepo.Native,FetchNative } {
+    let live = sb_read_repository(config) ?? return ""
+    let sources = (card_bound(config) ?? return "").get("providers") ?? .Null
+    let covered = false
+    for i in 0..sources.len() {
+        let source = sources.at(i) ?? return ""
+        if field_text(source,"provider") != provider || field_text(source,"instance") != instance { continue }
+        let state = field_text(source,"readiness")
+        if state != "account-unavailable" { covered = true }
+        let remote = sb_remote(live,field_text(source,"primaryRemote"))
+        if state == "ready" && !remote.is_null() && sb_hash(source,"endpoint") == sb_hash(remote,"fetch") {
+            return local_remote_project(remote,provider,instance)
+        }
+    }
+    if covered { return "" }
+    let origin = local_remote_project(sb_remote(live,"origin"),provider,instance)
+    if !origin.is_empty() { return origin }
+    let remotes = live.get("remotes") ?? return ""
+    for i in 0..remotes.len() {
+        let project = local_remote_project(remotes.at(i) ?? return "",provider,instance)
+        if !project.is_empty() { return project }
+    }
+    ""
+}
+
+priv fn local_remote_project(remote:std.json.Value,provider:str,instance:str) -> str {
+    let input = std.json.object()
+    input.push("provider",.Str(provider.clone()))
+    input.push("instance",.Str(instance.clone()))
+    input.push("primaryRemote",.Str(field_text(remote,"name")))
+    input.push("accountId",.Str("any"))
+    let point = remote.get(if provider == "gitlab" { "push" } else { "fetch" }) ?? return ""
+    let project = (sb_provider(input.finish(),point) ?? return "").get("repository") ?? return ""
+    "${field_text(project,"owner")}/${field_text(project,"name")}"
+}
+
+priv fn local_pull_bound(url:str,stamp:CardStamp) -> bool {
+    let b = stamp.binding
+    let key = ocwait.pull_key(url) ?? return false
+    let path = std.text.ascii_lower_str("${b.owner}/${b.repo}")
+    let host = std.text.ascii_lower_str(b.instance)
+    if b.provider == "github" { return key.starts_with("github:$host/$path/pull/") }
+    b.provider == "gitlab" && key.starts_with("gitlab:$host/$path/-/merge_requests/")
+}
+
+priv fn same_pull(left:str,right:str) -> bool {
+    if left == right { return true }
+    let key = ocwait.pull_key(left) ?? return false
+    ocwait.pull_key(right) == .Some(key)
+}
+
+priv fn local_cleanup_project(path:str,primary:str) -> bool needs { std.sys.Fs,std.os.Libc } {
+    if path == primary { return true }
+    if !inside(path,primary) || directory(path).is_empty() { return false }
+    let cursor = path.clone()
+    while cursor != primary {
+        if !repo_missing("$cursor/.git") { return false }
+        cursor = std.path.parent(cursor) ?? return false
+    }
+    true
+}
+
+priv fn local_cleanup_delay(settings:std.json.Value,repository:str,data:std.json.Value,
+    tree:str,branch:str,primary:str) -> u64 needs { std.sys.Fs,std.os.Libc } {
+    if queue_value(settings,"mergedWorktreeCleanupEnabled") != .Bool(true) ||
+        field_text(data,"state") != "merged" || branch.is_empty() || field_text(data,"head") != branch || repository.is_empty() ||
+        std.text.ascii_lower_str(field_text(data,"headRepository")) !=
+            std.text.ascii_lower_str(repository) { return 0 }
+    let .List(projects) = queue_value(settings,"projects") else { return 0 }
+    let owned = false
+    for i in 0..projects.len() {
+        let path = std.path.normalize(field_text(projects[i],"path"))
+        if inside(path,tree) { return 0 }
+        if !owned && local_cleanup_project(path,primary) { owned = true }
+    }
+    if owned { 180000 } else { 0 }
+}
+
+// Independently verify the checkout, its remote and its branch; a fork can use
+// the same branch name as the repository behind that remote.
+priv fn local_merge_grace(config:Access,folder:str,stamp:CardStamp,data:std.json.Value) -> u64
+    needs { std.sys.Fs,std.os.Libc,ocrepo.Native,FetchNative } {
+    if field_text(data,"state") != "merged" { return 0 }
+    let settings = duplex_settings(config) ?? return 0
+    if queue_value(settings,"mergedWorktreeCleanupEnabled") != .Bool(true) { return 0 }
+    let co = repo_bind(folder) ?? return 0
+    if co.git_dir == co.common_dir || !refs_peer(config,co) { return 0 }
+    let primary = std.path.parent(co.common_dir) ?? return 0
+    let bound = repo_bind(stamp.binding.directory) ?? return 0
+    if bound.common_dir != co.common_dir { return 0 }
+    let tree = provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } { tree_registration(co) } ?? return 0
+    let repository = local_pull_remote(config,stamp.binding.provider,stamp.binding.instance)
+    local_cleanup_delay(settings,repository,data,tree.path,tree.branch,primary)
+}
+
+priv fn local_pull_stamp(config:Access,item:ocwait.Pending) -> Option<CardStamp>
+    needs { ocrepo.Native,FetchNative,std.sys.Fs,std.os.Libc } {
+    let batch = octracked.wait_batch(item.id)?
+    let target = batch.pulls[0]
+    let grant = card_grant(config,CardTarget { provider:batch.provider.clone(),instance:batch.instance.clone(),
+        account:batch.account.clone(),owner:target.owner.clone(),repo:target.repo.clone(),wait:true })?
+    let stamp = card_stamp(grant)
+    if !local_pull_bound(item.id,stamp) { return .None }
+    let same = if local_pull_pinned(item) { local_pull_identity(config,item.directory,stamp)? == item.pull_owner }
+        else { local_pull_home(config,item) }
+    if !same { return .None }
+    .Some(move stamp)
+}
+
+// What must still hold when a wake is sent. A pinned wait needs its account,
+// except to say that the pull could not be read. Without a binding the wake
+// needs none, so signing out can't hold back what was already read.
+priv fn local_pull_permit(config:Access,item:ocwait.Pending) -> Option<CardStamp>
+    needs { ocrepo.Native,FetchNative,std.sys.Fs,std.os.Libc } {
+    let pinned = local_pull_pinned(item)
+    if pinned && !item.unreadable { return local_pull_stamp(config,item) }
+    if !pinned && !local_pull_home(config,item) { return .None }
+    let binding = ScmBinding { provider:"",instance:"",directory:config.root.clone(),repositoryId:"",
+        primaryRemote:"",bindingRevision:0,accountId:"",owner:"",repo:"" }
+    .Some(CardStamp { binding,revision:0,user:0,digest:"" })
+}
+
+priv struct PullDelivery {
+    project: str
+    token: str
+    message: str
+    stamp: CardStamp
+}
+
+priv struct PullChannel {
+    epoch: u64 = 0
+    active: Option<PullDelivery> = .None
+}
+
+priv fn local_pull_begin(mut channel:PullChannel,project:str,post:ocwait.Post,stamp:CardStamp) -> bool {
+    if channel.epoch == 0 || channel.active.is_some() || !post.local_reservation { return false }
+    channel.active = .Some(PullDelivery { project:project.clone(),token:post.token.clone(),
+        message:post.message.clone(),stamp:stamp.clone() })
+    true
+}
+
+priv fn local_pull_consume(mut channel:PullChannel,epoch:u64,project:str,token:str,message:str,stamp:CardStamp) -> bool {
+    let .Some(active) = channel.active else { return false }
+    if channel.epoch != epoch || active.project != project || active.token != token ||
+        active.message != message || active.stamp != stamp { return false }
+    channel.active = .None
+    true
+}
+
+priv fn local_pull_send(child:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,project:str,post:ocwait.Post,
+    stamp:CardStamp,private_tree:bool) -> Option<http.ClientResponse> needs { http.Client,std.sys.Fs,std.os.Libc } {
+    let active = pages.with_mutex { mut p =>
+        p.local_wait_busy && !p.admission.closed && !p.opencode.stopped &&
+            p.opencode.port == child.upstream && p.opencode.auth == child.upstream_auth &&
+            local_pull_begin(mut p.pull_channel,project,post,stamp)
+    }
+    if !active { return .None }
+    defer pages.with_mutex { mut p => p.pull_channel.active = .None }
+    if private_tree { return local_pull_request(child,post,"send") }
+    queue_fetch(child,"/api/session/${post.session}/synthetic",.Some(post.json.clone()))
+}
+
+// A restart can leave an accepted item in Core's inbox without a runner.
+// Wake that exact item, never post it again. Only history settles the journal.
+priv fn local_pull_steer(config:Access,child:Access,project:str,item:ocwait.Pending,post:ocwait.Post,
+    body:std.json.Value,private_tree:bool,dir:std.os.DirFd)
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,ocrepo.Native,FetchNative } {
+    if !post.local_reservation || !safe_id(post.message) || !lead_id(post.session) { return }
+    let rows = local_wake_inbox(child,post,private_tree) ?? return
+    if !rows.is_array() { return }
+    let delivery = for i in 0..rows.len() {
+        let row = rows.at_view(i) ?? return
+        if local_inbox_matches(row,post.session,body) { break field_text(row,"delivery") }
+    } else { return }
+    let active = queue_read(config,"/api/session/active") ?? return
+    if !active.is_object() || active.get_view(post.session).is_some() { return }
+    let stamp = local_pull_permit(config,item) ?? return
+    for mode in workflow_wake_modes(delivery) {
+        let (status,row) = timer_lookup(child,post.session,config.root,"wait.start")
+        if status != 200 || !queue_value(row,"revert").is_null() || !local_wait_allowed(config,row) ||
+            !local_wait_owner(config,dir) || timer_project(config) != .Some(project.clone()) ||
+            local_pull_permit(config,item) != .Some(stamp.clone()) || !dispatch_allowed(config) { return }
+        let req = signed_request(child,"/api/session/${post.session}/inbox/${post.message}",
+            .Some("{\"delivery\":\"$mode\"}"),false,true) ?? return
+        let reply = opencode_execute(req) ?? return
+        if reply.status < 200 || reply.status >= 300 { return }
+    }
+}
+
+// Only an existing local reservation can authorize a first write. Rebuild
+// the expected post from the journal, never from the caller's PR URL.
+priv fn local_pull_reserved(mut journal:ocwait.Journal,project:str,frame:std.json.Value,now:u64) -> Option<ocwait.Pending> {
+    if !answer_unique(frame) || queue_value(frame,"pullAdmission") != .Bool(true) { return .None }
+    let session = field_text(frame,"session")
+    let path = field_text(frame,"directory")
+    let body = frame.get_view("body")?
+    let scope = ocdispatch.Scope { caller:.Human,allowed:true,session:session.clone(),directory:path.clone(),
+        project:project.clone(),now }
+    for item in journal.pending() {
+        if item.source != "pr" || !item.waking || !item.reserved || item.session != session || item.directory != path { continue }
+        let post = journal.tick(scope,item.token,"",true) ?? continue
+        if post.local_reservation && post.message == field_text(body,"id") &&
+            (std.json.Value.parse(post.json) ?? return .None) == body { return .Some(item.clone()) }
+    }
+    .None
+}
+
+// Core is waiting for this decision. Do not query it or acquire the
+// reservation lock held by the sender while it waits for the receipt.
+priv fn local_pull_admit(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,epoch:u64,text:str) -> bool
+    needs { std.sys.Fs,std.os.Libc,std.sys.Clock,occapabilities.Idna,ocrepo.Native,FetchNative } {
+    let frame = std.json.Value.parse(text) ?? return false
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    if !local_wait_owner(config,dir) { return false }
+    let project = timer_project(config) ?? return false
+    let saved = result_raw(dir,LOCAL_WAIT_JOURNAL) ?? return false
+    let journal = ocwait.Journal.decode(project,saved) ?? return false
+    let item = local_pull_reserved(mut journal,project,frame,machine_time()) ?? return false
+    let stamp = local_pull_permit(config,item) ?? return false
+    local_pull_access(config,item.directory).is_some() && local_wait_owner(config,dir) &&
+        result_raw(dir,LOCAL_WAIT_JOURNAL) == .Some(saved) && timer_project(config) == .Some(project.clone()) &&
+        local_pull_permit(config,item) == .Some(stamp.clone()) && duplex_settings(config).is_some() &&
+        pages.with_mutex({ mut p => p.local_wait_busy && !p.admission.closed && !p.opencode.stopped &&
+            p.opencode.port == config.upstream && p.opencode.auth == config.upstream_auth &&
+            local_pull_consume(mut p.pull_channel,epoch,project,item.token,field_text(queue_value(frame,"body"),"id"),stamp) })
+}
+
+// Oldest first: a slow provider must not starve the tail of a long list.
+priv fn local_pull_due(pending:Vec<ocwait.Pending>,root:str,mut retry:Map<str,u64>,now:u64,linked:bool = false) -> str {
+    let next:Map<str,u64> = Map.new()
+    let url = ""
+    let oldest = now
+    for item in pending {
+        if item.source != "pr" || item.waking || (item.directory != root && !linked) { continue }
+        let due = retry.lookup(item.token) ?? 0
+        if due < oldest || (url.is_empty() && due == oldest) {
+            url = item.id.clone()
+            oldest = due
+        }
+        next.insert(item.token.clone(),due)
+    }
+    for item in pending {
+        if next.contains(item.token) && same_pull(item.id,url) { next.insert(item.token.clone(),now + 30000) }
+    }
+    retry = move next
+    url
+}
+
+// Only the forge worker waits for network I/O. Group aliases of a pull, but
+// recheck membership and apply the observation separately for each token.
+priv fn local_pull_pass(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,mut retry:Map<str,u64>,resumed:u64)
+    needs { std.sys.Env,std.sys.Process,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,
+        ocrepo.Native,FetchNative,std.sys.Net,std.sys.Poll,std.sys.Dns,std.sys.TlsRoots } {
+    provide { LivePullForge } { local_pull_poll(config,pages,queue,mut retry,resumed) }
+}
+
+priv fn local_pull_poll(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,mut retry:Map<str,u64>,resumed:u64)
+    needs { PullForge,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,
+        ocrepo.Native,FetchNative } {
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return
+    defer dir.close_quiet()
+    if !local_wait_owner(config,dir) || !dispatch_allowed(config) { return }
+    let project = timer_project(config) ?? return
+    let (seen,first) = local_wait_snapshot(dir,project) ?? return
+    let pending = first.pending()
+    let now = machine_time()
+    // Select before resolving Git so idle ticks never reopen every checkout.
+    let url = local_pull_due(pending,config.root,mut retry,now,config.managed)
+    if url.is_empty() { return }
+    let eligible:Vec<str> = []
+    let readable = false
+    for item in pending {
+        if !retry.contains(item.token) || !same_pull(item.id,url) { continue }
+        if !local_pull_current(config,item.session,item.directory) { continue }
+        if local_pull_stamp(config,item).is_some() { readable = true }
+        eligible.push(item.token.clone())
+    }
+    if eligible.is_empty() || (seen.is_empty() && !local_wait_sessions(config,first,"")) { return }
+    // Without its account a wait gets no answer, only the time that passed.
+    // After 30 minutes it ends and tells the session, as on web.
+    let blind = ocwait.Observation { requested:now,status:503,data:.Null,resumed }
+    let answer:Option<(CardStamp,ocwait.Observation)> = if readable { PullForge.observe(config,url,now) } else { .None }
+    let ready:Vec<ocwait.Pending> = []
+    for item in pending {
+        if eligible.contains(item.token) && local_pull_current(config,item.session,item.directory) { ready.push(item.clone()) }
+    }
+    if ready.is_empty() || !local_wait_lock(pages) { return }
+    defer pages.with_mutex { mut p => p.local_wait_busy = false }
+    if duplex_settings(config).is_none() || !dispatch_allowed(config) || !local_wait_owner(config,dir) ||
+        timer_project(config) != .Some(project.clone()) { return }
+    // Waits can start and stop during the read. Record the result only for
+    // those still waiting, in the journal as it is now.
+    let (original,journal) = local_wait_snapshot(dir,project) ?? return
+    if local_wait_unchecked(original,journal,seen,first) { return }
+    let events:Vec<str> = []
+    let changed = false
+    for item in ready {
+        if !local_pull_waiting(journal,item) { continue }
+        let scope = ocdispatch.Scope { caller:.Human,allowed:true,session:item.session.clone(),
+            directory:item.directory.clone(),project:project.clone(),now:machine_time() }
+        let old = journal.event(scope,true)
+        let read = blind.clone()
+        if answer is .Some(pair) && local_pull_stamp(config,item) == .Some(pair.0.clone()) {
+            read = pair.1.clone()
+            read.resumed = resumed
+            read.grace_ms = local_merge_grace(config,item.directory,pair.0,read.data)
+            // A binding made after the start owns the wait from here on.
+            let owner = local_pull_identity(config,item.directory,pair.0) ?? continue
+            if owner != item.pull_owner { journal.pin_pull(item.token,owner) }
+        }
+        if !journal.observe(scope,item.token,read) { continue }
+        changed = true
+        let event = journal.event(scope,true)
+        if event != old && event.is_some() { events.push(event ?? "") }
+    }
+    if !changed || !dispatch_allowed(config) || !checkpoint(dir,config,LOCAL_WAIT_JOURNAL,original,journal.encode()) { return }
+    queue.with_mutex { mut q => for event in events { q.events.push(event.clone()) } }
+}
+
+priv fn local_wait_pass(config:Access,project:str,pages:std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,ocorchestrator.Native,
+        ocrepo.Native,FetchNative } {
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return
+    defer dir.close_quiet()
+    if !local_wait_owner(config,dir) { return }
+    let original = result_raw(dir,LOCAL_WAIT_JOURNAL) ?? return
+    let journal = local_wait_journal(dir,project) ?? return
+    let before = journal.encode()
+    let receipts = script_receipts(result_raw(dir,SCRIPT_RECEIPTS) ?? "") ?? []
+    let active:Set<str> = Set.new()
+    let pending = journal.pending()
+    for item in pending { if item.source == "script" { let _ = active.insert(item.token.clone()) } }
+    let collect = false
+    for row in receipts {
+        if !active.contains(row.token) && machine_time() >= row.created + 300000 { collect = true }
+    }
+    if collect {
+        if !local_wait_enter(pages) { return }
+        defer pages.with_mutex { mut p => p.local_wait_busy = false }
+        if result_raw(dir,LOCAL_WAIT_JOURNAL) != .Some(original.clone()) { return }
+        script_collect(config,dir,journal,.None)
+    }
+    for item in pending {
+        let pull = item.source == "pr" && item.waking
+        if (!pull && (item.directory != config.root || (item.source != "timer" && item.source != "alarm" && item.source != "script"))) ||
+            item.due > machine_time() { continue }
+        let child = local_pull_access(config,item.directory) ?? continue
+        if original.is_empty() {
+            if !local_wait_sessions(config,journal,item.session,pull) { return }
+        }
+        let scope = ocdispatch.Scope { caller:.Human,allowed:true,session:item.session.clone(),
+            directory:item.directory.clone(),project:project.clone(),now:machine_time() }
+        let private_tree = pull && child.root != config.root && child.session_tree_root == config.automation_root
+        if private_tree { child.watch_owner = item.session.clone() }
+        let (status,row) = timer_lookup(child,item.session,config.root,"wait.start")
+        if pull && status == 409 {
+            // Cleanup archived the session. A later unarchive must not replay
+            // this wake or another watch that belonged to the same session.
+            if !local_wait_enter(pages) { return }
+            defer pages.with_mutex { mut p => p.local_wait_busy = false }
+            let (confirmed,_) = timer_lookup(local_pull_access(config,item.directory) ?? return,item.session,config.root,"wait.start")
+            if confirmed != 409 || duplex_settings(config).is_none() || !dispatch_allowed(config) ||
+                !local_wait_owner(config,dir) || timer_project(config) != .Some(project.clone()) ||
+                (local_wait_journal(dir,project) ?? return).encode() != before { return }
+            if journal.apply(scope,.DeletePulls,.Null,ocwait.Context {}).status != 200 ||
+                !checkpoint(dir,config,LOCAL_WAIT_JOURNAL,original,journal.encode()) { return }
+            if journal.event(scope,true) is .Some(event) { queue.with_mutex { mut q => q.events.push(event.clone()) } }
+            return
+        }
+        if status != 200 || !local_wait_allowed(config,row) { continue }
+        if item.source == "script" {
+            let found = false
+            for row in receipts {
+                if !script_matches(row,item) { continue }
+                if item.waking { found = true; break }
+                let result = script_read(config,row,scope.now) ?? break
+                if !journal.observe(scope,item.token,result) { break }
+                if !local_wait_enter(pages) { return }
+                defer pages.with_mutex { mut p => p.local_wait_busy = false }
+                if dispatch_allowed(config) && local_wait_owner(config,dir) && timer_project(config) == .Some(project.clone()) {
+                    let _ = checkpoint(dir,config,LOCAL_WAIT_JOURNAL,original,journal.encode())
+                }
+                return
+            }
+            if !found { continue }
+        }
+        if item.source == "alarm" && !item.waking {
+            let (members,available) = alarm_observe(config,item.session,journal.alarm_reads(item.token))
+            let previous = journal.event(scope,false)
+            if !journal.alarm(scope,item.token,members,available) {
+                if !local_wait_enter(pages) { return }
+                defer pages.with_mutex { mut p => p.local_wait_busy = false }
+                if dispatch_allowed(config) && local_wait_owner(config,dir) && timer_project(config) == .Some(project.clone()) &&
+                    (local_wait_journal(dir,project) ?? return).encode() == before {
+                    if checkpoint(dir,config,LOCAL_WAIT_JOURNAL,original,journal.encode()) {
+                        let event = journal.event(scope,false)
+                        if event != previous && event.is_some() { queue.with_mutex { mut q => q.events.push(event ?? "") } }
+                    }
+                }
+                return
+            }
+        }
+        // A recovered ID stays bound to its original synthetic message.
+        let stamp:Option<CardStamp> = .None
+        if pull && !item.reserved { stamp = .Some(local_pull_permit(config,item) ?? continue) }
+        let message = if item.reserved { "" } else { "msg_${std.enc.hex_str(std.sys.Random.bytes(16) ?? return)}z" }
+        let post = journal.tick(scope,item.token,message,true) ?? continue
+        let body = std.json.Value.parse(post.json) ?? return
+        let send = !item.reserved
+        let steer = false
+        if item.reserved {
+            match local_wake_seen(child,post,body,private_tree) {
+                .Found => (),
+                .Inbox if pull && post.local_reservation => steer = true,
+                .Absent if post.local_reservation => send = true,
+                _ => continue,
+            }
+        }
+        if !local_wait_enter(pages) { return }
+        defer pages.with_mutex { mut p => p.local_wait_busy = false }
+        if !dispatch_allowed(config) || !local_wait_owner(config,dir) || timer_project(config) != .Some(project.clone()) ||
+            (local_wait_journal(dir,project) ?? return).encode() != before { return }
+        if steer {
+            local_pull_steer(config,child,project,item,post,body,private_tree,dir)
+            continue
+        }
+        let saved = original.clone()
+        if send {
+            if pull && item.reserved { stamp = .Some(local_pull_permit(config,item) ?? continue) }
+            saved = journal.encode()
+            if !checkpoint(dir,config,LOCAL_WAIT_JOURNAL,original,saved) { return }
+            // Only this pass knows the full admission history of a fresh ID.
+            // A recovered reservation may already have lost an acknowledgement.
+            let delivered = false
+            for attempt in 0..3 {
+                if !local_pull_current(config,item.session,item.directory) || !local_wait_owner(config,dir) ||
+                    (pull && local_pull_permit(config,item) != stamp) ||
+                    timer_project(config) != .Some(project.clone()) ||
+                    !dispatch_allowed(config) { return }
+                let reply = if pull { local_pull_send(child,pages,project,post,stamp ?? return,private_tree) }
+                    else { queue_fetch(child,"/api/session/${item.session}/synthetic",.Some(post.json.clone())) }
+                if item.reserved || attempt == 2 || (reply ?? break).status != 409 {
+                    delivered = if private_tree { local_wake_seen(child,post,body,true) is .Found }
+                        else { timer_history(child,item.session,post.message,"synthetic",body) }
+                    break
+                }
+                match local_wake_seen(child,post,body,private_tree) {
+                    .Found => { delivered = true; break },
+                    .Absent => (),
+                    _ => break,
+                }
+                if attempt == 1 {
+                    let replacement = "msg_${std.enc.hex_str(std.sys.Random.bytes(16) ?? return)}z"
+                    post = journal.replace_conflict(scope,post,replacement) ?? return
+                    body = std.json.Value.parse(post.json) ?? return
+                    let next = journal.encode()
+                    if !dispatch_allowed(config) || !checkpoint(dir,config,LOCAL_WAIT_JOURNAL,saved,next) { return }
+                    saved = move next
+                }
+            }
+            // A fresh reservation changed the journal. Reload it before
+            // considering any other token, even on a lost response.
+            if !delivered {
+                if saved != original { return }
+                continue
+            }
+        }
+        if !dispatch_allowed(config) || timer_project(config) != .Some(project.clone()) || !journal.ack(scope,post,200) { return }
+        if checkpoint(dir,config,LOCAL_WAIT_JOURNAL,saved,journal.encode()) {
+            if item.source == "script" { script_collect(config,dir,journal,ocwait.Journal.decode(project,saved)) }
+            if journal.event(scope,pull) is .Some(event) { queue.with_mutex { mut q => q.events.push(event.clone()) } }
+        }
+        return
+    }
+}
+
+// `away` holds the folders that the last pass could not work on. Recurring slots
+// that passed meanwhile are skipped once the folder is back.
+priv fn local_timer_pass(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,boot:u64,mut away:Vec<str>)
+    needs { IndexProcess,std.sys.Process,MoveWriters,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,ocorchestrator.Native,
+        ocrepo.Native,FetchNative } {
+    let scopes = timer_scopes(config)
+    let folders:Vec<str> = [config.root.clone()]
+    for pin in config.timer_roots { folders.push(pin.path.clone()) }
+    for folder in folders {
+        let open = false
+        for scoped in scopes { if scoped.root == folder { open = true } }
+        if !open && !away.contains(folder) { away.push(folder.clone()) }
+    }
+    for scoped in scopes {
+        if queue.with_mutex({ mut q => q.stopped }) { return }
+        let back = away.contains(scoped.root)
+        if !back { away.push(scoped.root.clone()) }
+        let project = timer_project(scoped) ?? continue
+        let done = false
+        provide { TimerGate(scoped,pages) } {
+            // The wait journal belongs to the launch project alone.
+            if scoped.queue_root.is_empty() { local_wait_pass(scoped,project,pages,queue) }
+            done = local_schedule_pass(scoped,project,queue,boot,back)
+        }
+        // A folder stays here until a pass got through it.
+        if done { away.retain { path => path != scoped.root } }
+    }
+}

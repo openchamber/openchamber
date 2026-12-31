@@ -57,7 +57,7 @@ export const AccountSignIn: React.FC<{ reported: { available?: boolean; ended?: 
         </Button>
       )}
       {message && (
-        <p role="alert" className="typography-meta text-center text-destructive">{message}</p>
+        <p role="alert" className="typography-meta text-center text-[var(--error-text)]">{message}</p>
       )}
     </div>
   );

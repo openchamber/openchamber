@@ -1,0 +1,8 @@
+Package {
+    name: "ocgitrange"
+    deps: [Dep { name: "ocdirlock", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["ocrange_*"]
+        common: Link { c_sources: ["native.c"], libs: ["git2"] }
+    }
+}

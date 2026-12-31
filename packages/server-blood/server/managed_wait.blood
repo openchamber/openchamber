@@ -1,0 +1,127 @@
+namespace server
+
+// Only the trusted Account owner can supply a separate, live wait client.
+priv fn wake_client(config:Access) -> Option<str>
+    needs { ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire, ocprincipal.Native,
+        occapabilities.Idna, std.sys.Fs, std.sys.Clock } {
+    let generation = ochandoff.generation()
+    let bearer = ocunlockedsource.wait_owner(generation)?
+    provide { OwnedUnlocked, OwnedAccountSource(config.profile.path), OwnedAccountPolicy(config) } {
+        let owner = oclivemembers.Source.lease()?
+        let principal = provide { oclivemembers.Adapter } { ocprincipal.resolve(config.profile.path,bearer) }?
+        let id = ocpolicy.identity(principal)?
+        if id.device != owner.device || id.owner != owner.account || !id.space.is_empty() ||
+            !ochandoff.live() || generation != ochandoff.generation() { return .None }
+    }
+    .Some(move bearer)
+}
+
+priv fn managed_wait_target(target:ocauthority.Scope) -> bool {
+    target.model.is_empty() && ((target.action == "wait.list" && target.session.is_empty()) ||
+        (target.action == "wait.deliver" && safe_id(target.session) &&
+            target.session.starts_with("ses_") && target.session.len() > 4))
+}
+
+priv fn wake_current(config:Access, mut cursor:PolicyCursor, witness:SessionWitness,
+    unlocked:u64, revision:u64, raw:str) -> bool
+    needs { LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
+        ocsessionmembership.Wire, std.sys.Fs, std.os.Libc } {
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    writer_dir(config,dir) && result_raw(dir,NATIVE_WAITS) == .Some(raw.clone()) &&
+        policy_capture(config,mut cursor,witness.target,witness.binding.generation) == .Some(revision) &&
+        owned_unlocked_revision() == .Some(unlocked) && session_still_current(witness) &&
+        !std.tasks.scope_cancelled() && ochandoff.live()
+}
+
+// One writer section per attempt. A persisted wake is input, never a grant.
+priv fn managed_wait_tick(config:Access, mut host:OwnedHost, now:u64)
+    needs { CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
+        ocsessionmembership.Wire, ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    if !host.active_window.is_empty() || host.policy_cursor.retired || !ochandoff.has_binding() ||
+        !ochandoff.has_managed_host() || !ochandoff.has_unlock() || !ochandoff.has_membership() { return }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return
+    defer dir.close_quiet()
+    if !writer_dir(config,dir) { return }
+    let raw = result_raw(dir,NATIVE_WAITS) ?? return
+    if !answer_unique(std.json.Value.parse(raw) ?? return) { return }
+    let file = std.json.decode<OwnedWaitFile>(raw) ?? return
+    let project = owned_project(config) ?? return
+    let journal = ocwait.Journal.decode(project,file.journal) ?? return
+    for item in journal.pending() {
+        if item.source != "timer" || item.due > now || item.directory != config.root { continue }
+        let bearer = wake_client(config) ?? return
+        let generation = ochandoff.generation()
+        let unlocked = owned_unlocked_revision() ?? return
+        provide { OwnedUnlocked, OwnedAccountSource(config.profile.path), OwnedAccountPolicy(config) } {
+            let principal = provide { oclivemembers.Adapter } { ocprincipal.resolve(config.profile.path,bearer) } ?? return
+            let id = ocpolicy.identity(principal) ?? return
+            let target = ocauthority.Scope { owner:id.owner.clone(),machine:id.machine.clone(),runtime:id.runtime.clone(),
+                device:id.device.clone(),space:id.space.clone(),project:project.clone(),directory:config.root.clone(),
+                session:item.session.clone(),model:"",action:"wait.deliver" }
+            if !waits_bound(file,target) || !managed_wait_target(target) || !id.space.is_empty() { return }
+            let witness = session_witness(target,generation) ?? return
+            let scope = ocdispatch.Scope { caller:.Hub,session:item.session.clone(),project:project.clone(),
+                directory:item.directory.clone(),allowed:true,now }
+            let state = OwnedWait { original:raw.clone(),file:file.clone(),journal:journal.clone() }
+            let next = journal.clone()
+            let message = "msg_${std.enc.hex_str(std.sys.Random.bytes(16) ?? return)}"
+            let post = next.tick(scope,item.token,message) ?? return
+            let held = true
+            defer {
+                if held && !ochandoff.release_policy() { host.policy_cursor.retired = true }
+            }
+            let first = policy_capture(config,mut host.policy_cursor,target,generation) ?? return
+            if !wake_current(config,mut host.policy_cursor,witness,unlocked,first,raw) { return }
+            // Policy watches the journal itself. Close its read transaction
+            // before the writer's compare-and-swap and observe the new revision.
+            if post.message == message {
+                held = false
+                if !ochandoff.release_policy() { host.policy_cursor.retired = true; return }
+                if !waits_save(config,mut state,move next) { host.policy_cursor.retired = true; return }
+                held = true
+            }
+            let revision = policy_capture(config,mut host.policy_cursor,target,generation) ?? return
+            if !wake_current(config,mut host.policy_cursor,witness,unlocked,revision,state.original) { return }
+            let saved = state.journal.clone()
+            let exact = saved.tick(scope,item.token,"") ?? return
+            if exact.session != target.session || exact.message != post.message || exact.json != post.json ||
+                exact.token != item.token || state.original != std.json.encode(state.file) ||
+                state.journal.encode() != state.file.journal { return }
+            let dispatch = std.enc.hex_str(std.sys.Random.bytes(16) ?? return)
+            let row = window_record(target,dispatch,revision)
+            let event = ocwindowissuer.Event { policy:row.policy.clone(),dispatch:dispatch.clone(),origin:.Timer,
+                resource:.Wake { session:exact.session.clone(),token:exact.token.clone(),message:exact.message.clone() } }
+            let pins = config.supervised ?? return
+            let registry = private_directory("${pins.base.path}/runtime")
+            if registry.path.is_empty() { return }
+            if host.window_issuer.is_empty() { host.window_issuer.push(ocissuer.open(registry.path) ?? return) }
+            provide { ocevidencesource.Records([row.clone()]) } {
+                let bound = ocevidencesource.bind(row,event) ?? return
+                provide { issuer_bridge_core(IssuerBridgeBatch { event }), ocevidencesource.Current(.Some([bound])),
+                    ocwindowissuer.Account(config.profile.path,bearer) } {
+                    if host.window_issuer[0].refresh(target) != .Allowed { return }
+                    host.active_window = dispatch.clone()
+                    defer { let _ = window_retire(mut host,target) }
+                    let .Ok(lease) = ocauthority.admit_snapshot(target,host.window_issuer[0].lookup(target)) else { return }
+                    if !ochandoff.release_policy() { host.policy_cursor.retired = true; return }
+                    if !wake_current(config,mut host.policy_cursor,witness,unlocked,revision,state.original) ||
+                        wake_client(config) != .Some(bearer.clone()) ||
+                        ocauthority.current_snapshot(lease,target,host.window_issuer[0].lookup(target)) != .Allowed ||
+                        !wake_current(config,mut host.policy_cursor,witness,unlocked,revision,state.original) { return }
+                    // A prior reservation may already have reached OpenCode.
+                    // Missing history is not permission to send it again.
+                    let status = wake_receive(config,exact,post.message != message)
+                    let done = state.journal.clone()
+                    if !done.ack(scope,exact,status) || wake_client(config) != .Some(bearer.clone()) ||
+                        ocauthority.current_snapshot(lease,target,host.window_issuer[0].lookup(target)) != .Allowed ||
+                        !wake_current(config,mut host.policy_cursor,witness,unlocked,revision,state.original) { return }
+                    held = false
+                    if !ochandoff.release_policy() { host.policy_cursor.retired = true; return }
+                    if !waits_save(config,mut state,move done) { host.policy_cursor.retired = true }
+                }
+            }
+        }
+        return
+    }
+}

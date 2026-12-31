@@ -1,0 +1,98 @@
+namespace server
+
+// Accept the canonical git-submodule layout only. Every stanza must name
+// one committed gitlink, even when the caller edits a different entry.
+priv fn sa_discover(root: str, path: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let dir = "$root/.git"
+    let head = (repo_text("$dir/HEAD") ?? return .None).trim()
+    if !head.starts_with("ref: refs/heads/") || !ocgitnet.valid_id(head[16..]) ||
+        directory("$dir/refs/heads").is_empty() || !repo_missing("$dir/refs/replace") ||
+        !repo_missing("$dir/packed-refs") || !repo_missing("$dir/objects/info/alternates") { return .None }
+    let id = (repo_text("$dir/${head[5..]}") ?? return .None).trim()
+    let modules = ocgit.committed_modules(dir,id) ?? return .None
+    let names = Set.new<str>()
+    let name = ""
+    let selected = ""
+    let phase: u64 = 0
+    for row in modules.manifest.lines() {
+        let line = row.trim()
+        if line.is_empty() { continue }
+        if phase == 0 {
+            if !line.starts_with("[submodule \"") || !line.ends_with("\"]") || line.len() <= 14 { return .None }
+            name = line[12..line.len()-2].clone()
+            if !ocgitnet.valid_id(name) || !modules.links.contains(name) || !names.insert(name.clone()) { return .None }
+            phase = 1
+        } else if phase == 1 {
+            if line != "path = $name" { return .None }
+            phase = 2
+        } else {
+            if !line.starts_with("url = https://") || !fetch_endpoint(line[6..]) { return .None }
+            let url = line[6..].clone()
+            let host = url.split("/").get_cloned(2) ?? return .None
+            if host != std.text.ascii_lower_str(host) || host.contains(":") { return .None }
+            if name == path { selected = url.clone() }
+            phase = 0
+        }
+    }
+    if phase != 0 || names.len() != modules.links.len() || selected.is_empty() { return .None }
+    let child = "$root/$path"
+    if !repo_missing(child) && (directory(child).is_empty() || !repo_missing("$child/.git")) { return .None }
+    .Some(selected)
+}
+
+priv fn sa_auxiliary(g: ScmGrant, row: std.json.Value, body: std.json.Value) -> ScmReply needs { std.sys.Fs, std.os.Libc } {
+    let invalid = scm_error(400,"INVALID_SOURCE_CONTROL_BINDING")
+    let stale = scm_error(409,"SOURCE_CONTROL_BINDING_STALE")
+    let unsupported = scm_error(501,"RUNTIME_UNSUPPORTED")
+    let b = g.binding
+    let operation = field_text(body,"operation")
+    let mode = field_text(body,"transport")
+    let path = field_text(body,"path")
+    let kind = field_text(body,"kind")
+    if field_text(body,"directory") != b.directory || !ocgitnet.valid_id(path) ||
+        (kind != "lfs" && kind != "submodule") { return invalid }
+    let required: Vec<str> = ["expectedRepositoryId","expectedConfigRevision","expectedParentFingerprint",
+        "parentRemote","expectedEndpointFingerprint"]
+    for key in required {
+        let text = field_text(body,key)
+        if text.is_empty() || text.trim() != text { return invalid }
+    }
+    let revision = (body.get("expectedRevision") ?? .Null).as_u64() ?? return invalid
+    if revision == 0 || revision > 9007199254740991 { return invalid }
+    if operation == "configure" {
+        if mode == "system" {
+            if body.len() != 12 || (body.get("unverifiedConfirmed") ?? .Null) != .Bool(true) { return invalid }
+        } else if mode == "anonymous" {
+            if body.len() != 11 { return invalid }
+        } else if mode == "https" || mode == "ssh" { return unsupported }
+        else { return invalid }
+    } else if operation != "remove" || body.len() != 10 { return invalid }
+    if kind != "submodule" { return unsupported }
+    let binding = row.get("binding") ?? return stale
+    let remotes = binding.get("remotes") ?? return stale
+    let parent = remotes.at(0) ?? return stale
+    let point = parent.get("fetch") ?? return stale
+    if revision != b.bindingRevision || field_text(body,"expectedRepositoryId") != b.repositoryId ||
+        field_text(body,"expectedConfigRevision") != field_text(binding,"configRevision") ||
+        field_text(body,"parentRemote") != "origin" || field_text(body,"expectedParentFingerprint") != field_text(point,"fingerprint") ||
+        sa_repository(g,row,false,"").is_none() { return stale }
+    let url = sa_discover(b.directory,path) ?? return stale
+    let digest = fetch_digest(url)
+    if field_text(body,"expectedEndpointFingerprint") != digest { return stale }
+    let selected = "{\"kind\":\"submodule\",\"endpoint\":{\"displayUrl\":${std.json.encode(url)},\"fingerprint\":\"$digest\"},\"mode\":${std.json.encode(mode)},\"readiness\":\"ready\"}"
+    let entries = binding.get("auxiliary") ?? return stale
+    let updated: Vec<str> = []
+    let found = false
+    for i in 0..entries.len() {
+        let item = entries.at(i) ?? return stale
+        if field_text(item,"kind") == kind && fetch_matches(item.get("endpoint") ?? .Null,url,digest) {
+            found = true
+            if operation == "configure" { updated.push(selected.clone()) }
+        } else { updated.push(std.json.encode(item)) }
+    }
+    if !found {
+        if operation == "remove" || entries.len() >= 256 { return stale }
+        updated.push(selected.clone())
+    }
+    sa_repository(g,row,false,"auxiliary","[${std.text.join(updated,",")}]") ?? return stale
+}

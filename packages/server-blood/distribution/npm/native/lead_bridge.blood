@@ -1,0 +1,42 @@
+namespace core
+
+pub fn Call.lead_dict(c: Call, names: [str], values: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    for i in 0..names.len() { c.set(out, names[i], values[i])? }
+    out
+}
+
+pub fn Call.lead_truth(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_truthy(c.env, value)?
+}
+
+pub fn Call.lead_same(c: Call, a: u64, b: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_same(c.env, a, b)?
+}
+
+pub fn Call.lead_invoke(c: Call, deps: u64, name: str, args: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.call(c.get(deps, name)?, c.undefined(), args)?
+}
+
+pub fn Call.lead_sql(c: Call, db: u64, method: str, sql: str, values: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(db, method, [c.string(sql)?, core.napi.js_list(c.env, values)?])?
+}
+
+pub fn Call.lead_json(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(core.napi.js_global(c.env, "JSON")?, "stringify", [value])?
+}
+
+pub fn Call.lead_decode(c: Call, schema: u64, raw: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(schema, "parse", [c.method(core.napi.js_global(c.env, "JSON")?, "parse", [raw])?])?
+}
+
+pub fn Call.lead_await(c: Call, frame: u64, result: u64, ok: str, fail_name: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let promise = c.method(core.napi.js_global(c.env, "Promise")?, "resolve", [result])?
+    let on_error = if fail_name.is_empty() { c.undefined() } else { c.closure(fail_name, frame)? }
+    c.method(promise, "then", [c.closure(ok, frame)?, on_error])?
+}
+
+pub fn Call.lead_error(c: Call, deps: u64, name: str, message: str, status: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_throw(c.env, c.lead_invoke(deps, name, [c.string(message)?, c.number(status)?])?)?
+    c.undefined()
+}

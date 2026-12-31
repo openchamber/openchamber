@@ -1,0 +1,196 @@
+namespace ocsquad
+
+priv fn peer_delivery() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native, Files } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("peers")?
+    defer temp.close_quiet()
+    let dir = temp.join("private")?
+    let owner = Scope { enabled:true, session:"owner", scheduler:false, directory:dir.clone(), pid:1, now:10,
+        nonce:"first", receipt:"", fence:.None, machine:.None, temp:dir.clone() }
+    let scheduler = owner.clone()
+    scheduler.scheduler = true
+    scheduler.machine = .Some(ocplacement.Machine { id:"local", route:"local", identity:"", folders:[],
+        models:["fixture/local"], free:2, online:true, allowed:true, included:true, ready:true, squad:true })
+    let delivery = obj()
+    let worker = owner.clone()
+    let input = json(r#"{"squadId":"squad_first","squad":{"peer":"Build","text":"Need sum"}}"#)
+    {
+        let db = ocorchestrator.open(dir)?
+        defer db.close()
+        let create = json(r#"{"squad":{"goal":"Review","title":"Review","authority":"Choose tools","approvedModels":["fixture/local"]}}"#)
+        assert(apply(db,owner,"squad.create",create)?.status == 200)
+        scheduler.nonce = "first_claim"
+        let first = apply(db,scheduler,"next",obj())?.body
+        worker.session = text(first,"createId")
+        worker.fence = .Some(scheduler.nonce.clone())
+        put(mut first,"session",worker.session)
+        assert(apply(db,scheduler,"session",first)?.body == .Bool(true))
+        assert(apply(db,scheduler,"admitted",first)?.body == .Bool(true))
+        let fact = json(r#"{"squadId":"squad_first","squad":{"team":true,"key":"path","knowledge":["old-location"]}}"#)
+        assert(apply(db,owner,"squad.knowledge",fact)?.status != 200)
+        assert(apply(db,worker,"squad.knowledge",fact)?.status == 200)
+        let update = json(r#"{"squadId":"squad_first","squad":{"summary":"Ready","state":"progress","knowledge":[{"team":true,"key":"path","text":"new-location"}]}}"#)
+        assert(apply(db,worker,"report.send",update)?.status == 200)
+        owner.nonce = "second"
+        assert(apply(db,owner,"squad.create",json(create.encode().replace("Review","Build")))?.status == 200)
+        owner.session = "other"
+        owner.nonce = "outside"
+        assert(apply(db,owner,"squad.create",json(create.encode().replace("Review","Foreign")))?.status == 200)
+        owner.session = "owner"
+        assert(apply(db,worker,"squad.message",json(input.encode().replace("Build","squad_outside")))?.status != 200)
+        assert(apply(db,owner,"squad.message",input)?.status != 200)
+        scheduler.nonce = "second_claim"
+        let second = apply(db,scheduler,"next",obj())?.body
+        put(mut second,"session",text(second,"createId"))
+        assert(apply(db,scheduler,"session",second)?.body == .Bool(true))
+        assert(apply(db,scheduler,"admitted",second)?.body == .Bool(true))
+        let prompt = text(get(task(load(db,"pool_second")?,"coordinator"),"attempt"),"prompt")
+        assert(prompt.contains("new-location") && !prompt.contains("old-location") && !prompt.contains("Foreign"))
+        let sent = apply(db,worker,"squad.message",input)?
+        assert(sent.status == 200 && sent.changes.len() == 2)
+        assert(apply(db,worker,"squad.message",json(input.encode().replace("Build","squad_second")))?.body == sent.body)
+        put(mut second,"kind","message")
+        delivery = apply(db,scheduler,"notice",second)?.body
+        assert(text(delivery,"text").contains("Need sum") && text(delivery,"text").contains("squad_first"))
+        assert(get(apply(db,scheduler,"reconnect",obj())?.body,"notes").len() == 0)
+        let _ = apply(db,scheduler,"shutdown",obj())?
+    }
+    let db = ocorchestrator.open(dir)?
+    defer db.close()
+    scheduler.pid = 2
+    let _ = apply(db,scheduler,"reconnect",obj())?
+    assert(apply(db,scheduler,"notice",delivery)?.body == delivery)
+    assert(apply(db,scheduler,"delivered",delivery)?.body == .Bool(true))
+    assert(apply(db,scheduler,"delivered",delivery)?.body == .Bool(false))
+    assert(apply(db,scheduler,"notice",delivery)?.body.is_null())
+    assert(!flag(get(items(load(db,"pool_second")?,"messages")[0],"peer"),"seen"))
+    let query = json(r#"{"squadId":"squad_second"}"#)
+    let status = apply(db,owner,"squad.status",query)?.body
+    let messages = get(apply(db,owner,"squad.messages",query)?.body,"messages")
+    assert(messages.len() == 1 && get(status,"peerMessages") == messages)
+    assert(!messages.encode().contains("sourceId") && !messages.encode().contains("pending"))
+    owner.pid = scheduler.pid
+    worker.pid = scheduler.pid
+    assert(apply(db,owner,"squad.stop",query)?.status == 200)
+    let request = json(input.encode().replace("Need sum","Need checksum"))
+    let receipt = apply(db,worker,"squad.message",request)?.body
+    assert(receipt.is_str() && receipt.encode().contains("went to the lead"))
+    assert(get(apply(db,scheduler,"reconnect",obj())?.body,"notes").len() == 0)
+    let end = delivery.clone()
+    put(mut end,"boundary",Boundary { fence:"second_claim", session:text(delivery,"sessionId"), idle:true, jobs_clear:true, grace_elapsed:false })
+    put(mut end,"idleId","idle")
+    assert(apply(db,scheduler,"end",end)?.body == .Bool(true))
+    assert(flag(get(items(load(db,"pool_second")?,"messages")[0],"peer"),"seen"))
+    assert(apply(db,worker,"squad.message",request)?.body == receipt)
+    let notes = items(apply(db,scheduler,"reconnect",obj())?.body,"notes")
+    let count: u64 = 0
+    for n in notes { if text(n,"text").contains("Need checksum") { count += 1 } }
+    assert(count == 1)
+    assert(get(apply(db,owner,"squad.messages",query)?.body,"messages") == messages)
+}
+
+priv fn remote_peer_redirect() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native, Files } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("peer-redirect")?
+    defer temp.close_quiet()
+    let dir = temp.join("private")?
+    let db = ocorchestrator.open(dir)?
+    defer db.close()
+    let s = Scope { enabled:true, session:"owner", scheduler:false, directory:dir.clone(), pid:1, now:10,
+        nonce:"from", receipt:"", fence:.None, machine:.Some(ocplacement.Machine { id:"local", route:"local", identity:"", folders:[],
+        models:["fixture/local"], free:2, online:true, allowed:true, included:true, ready:true, squad:true }), temp:dir.clone() }
+    let create = json(r#"{"squad":{"goal":"Review","title":"Review","authority":"Choose tools","approvedModels":["fixture/local"]}}"#)
+    assert(apply(db,s,"squad.create",create)?.status == 200)
+    s.nonce = "to"
+    let remote = json(r#"{"squad":{"goal":"Build","title":"Build","authority":"Choose tools","approvedModels":["fixture/local"],"roles":[{"name":"coordinator","model":"fixture/local","target":{"kind":"node","node":"Builder"}}]}}"#)
+    assert(apply(db,s,"squad.create",remote)?.status == 200)
+    s.scheduler = true
+    s.nonce = "sender"
+    let first = apply(db,s,"next",obj())?.body
+    let worker = s.clone()
+    worker.scheduler = false
+    worker.fence = .Some("sender")
+    worker.session = text(first,"createId")
+    put(mut first,"session",worker.session)
+    assert(apply(db,s,"session",first)?.body == .Bool(true))
+    assert(apply(db,s,"admitted",first)?.body == .Bool(true))
+    s.nonce = "receiver"
+    let second = apply(db,s,"next",obj())?.body
+    put(mut second,"placed",json(r#"{"nodeId":"node1","name":"Builder","directory":"/work"}"#))
+    assert(apply(db,s,"place",second)?.body == .Bool(true))
+    put(mut second,"sessionId","ses_receiver")
+    assert(apply(db,s,"remote",second)?.body == .Bool(true))
+    let input = json(r#"{"squadId":"squad_from","squad":{"peer":"Build","text":"Need checksum"}}"#)
+    assert(apply(db,worker,"squad.message",input)?.status == 428)
+    assert(items(load(db,"pool_from")?,"messages").is_empty())
+    worker.peer_nodes = ["node1"]
+    assert(apply(db,worker,"squad.message",input)?.changes.len() == 2)
+    put(mut second,"kind","message")
+    assert(apply(db,s,"notice",second)?.status == 428)
+    s.outdated_nodes = ["node1"]
+    assert(apply(db,s,"notice",json(second.encode().replace("receiver","stale")))?.changes.is_empty())
+    let redirected = apply(db,s,"notice",second)?
+    assert(redirected.body.is_null() && redirected.changes.len() == 2)
+    assert(apply(db,s,"notice",second)?.changes.is_empty())
+    let receipt = apply(db,worker,"squad.message",input)?.body
+    assert(receipt.is_str() && receipt.encode().contains("Builder"))
+    for id in ["pool_from","pool_to"] {
+        let pool = load(db,id)?
+        assert(num(pool,"messageRevision") == num(pool,"revision"))
+        let m = latest_entry(pool,"messages")
+        assert(get(get(m,"peer"),"leadReceipt") == receipt && !has(get(m,"peer"),"answered"))
+        assert(strings(m,"recipients") == ["lead"] && strings(m,"pending").is_empty())
+    }
+    assert(get(load(db,"pool_from")?,"outbox").len() == 1)
+    worker.peer_nodes = []
+    worker.outdated_nodes = ["node1"]
+    let next = json(input.encode().replace("checksum","binary"))
+    assert(apply(db,worker,"squad.message",next)?.body == receipt)
+    assert(apply(db,worker,"squad.message",next)?.changes.is_empty())
+    let source = load(db,"pool_from")?
+    assert(get(source,"outbox").len() == 2 && text(task(source,"coordinator"),"question").contains("checksum"))
+    assert(text(latest_entry(source,"outbox"),"text").contains("binary"))
+}
+
+test "a remote downgrade redirects both ledgers once and a second request preserves the first question" {
+    provide { std.sys.Host, ocorchestrator.Native, Files } {
+        let result: Option<()> = try remote_peer_redirect()
+        assert(result.is_some())
+    }
+}
+
+test "an undeliverable peer request reaches the lead even after a result or another question" {
+    let s = Scope { enabled:true, session:"owner", scheduler:true, directory:"/work", pid:1, now:10,
+        nonce:"test", receipt:"", fence:.None, machine:.None, temp:"/tmp" }
+    for report in [json(r#"{"result":{"conclusion":"met"}}"#),json(r#"{"question":"Another question"}"#)] {
+        let p = json(r#"{"state":"running","requests":[{"batch":1}],"tasks":[{"key":"coordinator","attempt":{}}]}"#)
+        let t = task(p,"coordinator")
+        put(mut t,"attempt",json("{\"report\":${report.encode()}}"))
+        save_task(mut p,t)
+        route_lead(mut p,"Need the build",s,"")
+        assert(!has(task(p,"coordinator"),"question") && !flag(p,"peerQuestion"))
+        assert(text(latest_entry(p,"outbox"),"text") == "Need the build")
+    }
+}
+
+test "interrupted peer mail survives retry and a later arrival waits for its own pass" {
+    let p = json(r#"{"requests":[],"messages":[{"id":1,"text":"First question","peer":{"incoming":true},"pending":["coordinator"]}]}"#)
+    let t = json(r#"{"key":"coordinator"}"#)
+    assert(correspondence(mut p,t).contains("First question"))
+    assert(!flag(get(items(p,"messages")[0],"peer"),"seen"))
+    finish_peer_mail(mut p,false)
+    assert(correspondence(mut p,t).contains("First question"))
+    append(mut p,"messages",json(r#"{"id":2,"text":"Later question","peer":{"incoming":true},"pending":["coordinator"]}"#))
+    finish_peer_mail(mut p,true)
+    assert(flag(get(items(p,"messages")[0],"peer"),"seen"))
+    assert(!flag(get(items(p,"messages")[1],"peer"),"seen"))
+    let next = correspondence(mut p,t)
+    assert(!next.contains("First question") && next.contains("Later question"))
+    finish_peer_mail(mut p,true)
+    assert(!correspondence(mut p,t).contains("Later question"))
+}
+
+test "a peer retry and database reopen preserve one delivery and only the latest team fact" {
+    provide { std.sys.Host, ocorchestrator.Native, Files } {
+        let result: Option<()> = try peer_delivery()
+        assert(result.is_some())
+    }
+}

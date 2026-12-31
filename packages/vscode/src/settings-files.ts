@@ -1,8 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { SETTINGS_REGISTRY_FIELDS } from './settings-registry-gate';
-import { parseJsonFileText } from '../../web/server/lib/shared/json-values.js';
-import { attachmentSaveModeSchema, legacyAttachmentSaveMode, sanitizeAttachmentSaveMode, toLegacyPastedImageSetting } from '../../web/server/lib/settings/attachment-save-mode.js';
+import { parseJsonFileText } from '../../host-shared/lib/shared/json-values.js';
+import { attachmentSaveModeSchema, legacyAttachmentSaveMode, sanitizeAttachmentSaveMode, toLegacyPastedImageSetting } from '../../host-shared/lib/settings/attachment-save-mode.js';
 
 const PREFERENCES_FILE_NAME = 'preferences.json';
 const PREFERENCES_DOCUMENT_VERSION = 1;
@@ -45,7 +45,6 @@ export const readSettingsFileTextSync = (filePath: string, onSetAside?: (backupN
 };
 
 export const isProfileSettingsKey = (key: string): boolean => getSettingsScope(key) === 'profile';
-export const isDeviceSettingsKey = (key: string): boolean => getSettingsScope(key) === 'device';
 export const isPerSurfaceSettingsKey = (key: string): boolean =>
   Object.prototype.hasOwnProperty.call(SETTINGS_REGISTRY_FIELDS, key) && SETTINGS_REGISTRY_FIELDS[key].perSurface === true;
 

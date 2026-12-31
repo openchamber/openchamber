@@ -1,0 +1,281 @@
+namespace server
+
+// Real admission, SessionWorker and the handlers that store shared state.
+// Sessions and Git answer with fixed receipts: only their status matters here.
+priv layer SharedStateWorker(config: Access): http.WorkerHandler needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if meta.route_id == 851 {
+            let reader = settings_reader(config)
+            defer { let _ = reader.into_inner() }
+            return .Reply(checked_settings(req,config,reader,false,Selection {},false) { => false })
+        }
+        if meta.route_id == 55 || meta.route_id == 56 { return .Reply(local_state(req,config)) }
+        if meta.route_id == 182 {
+            return .Reply(json(200,"{\"sessionId\":\"ses_new\",\"directory\":\"${config.root}\",\"title\":\"Plan\",\"promptDispatched\":true}"))
+        }
+        .Reply(json(200,"{}"))
+    }
+}
+
+priv layer SharedStateApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
+    needs { MoveWriters, ocrepo.Native, http.Client, ImageData, TunnelIO, occapabilities.Idna, ocpairing.Native,
+        std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        let write = http.BodyPlan.Worker { max_bytes: .Some(1048576) }
+        b.add_with_plan(http.Method.Put,"/api/config/settings",851,write)?
+        b.add_with_plan(http.Method.Put,"/api/session-drafts/{id}",55,write)?
+        b.add_with_plan(http.Method.Delete,"/api/session-drafts/{id}",56,.Worker { max_bytes: .Some(0) })?
+        b.add_with_plan(http.Method.Post,"/api/openchamber/control",182,write)?
+    }
+    fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        let verdict = admission(req,config,BrowserSession {})
+        if verdict is .Proceed {
+            pages.with_mutex { mut p => p.calls.insert(meta.conn_id.slot,CallTicket { id: meta.request_id, browser: 0, until: 0 }) }
+        }
+        verdict
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        provide { NoGuestWait, SharedStateWorker(config) } {
+            provide { SessionWorker(pages,config) } { http.WorkerHandler.handle(meta,mut req,body) }
+        }
+    }
+}
+
+priv fn told_kinds(frames: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for frame in frames { out.push(field_text(std.json.Value.parse(frame) ?? .Null,"type")) }
+    out
+}
+
+test "a saved change reaches every live window once and a refused client announces nothing" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocrepo.Native, ImageData, TunnelIO, MoveWriters,
+        http.Client.Stub(http.ClientStubConfig { routes: [] }), http.SseHub.Memory(http.SseHubConfig {}) } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let temp = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("shared")? }
+        defer temp.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(temp.path())?}"
+        std.sys.Fs.rename(temp.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,temp.path()) }
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+        let folder = std.r#test.TempDir.with_prefix("shared-project")?
+        defer folder.close_quiet()
+        let root = std.sys.Fs.resolve(folder.path())?
+        let config = Access { root: root.clone(), port: 4321, token: "owner", upstream: 1, upstream_auth: "Basic fixture", managed: true,
+            profile: profile(path,root), options: octrust.Options { home: path.clone(), global_dirs: [] }, policy: .Some(occapabilities.PolicyEnv.capture()) }
+        let pages = std.sync.Shared.new_mutex(pages_new(root))
+        defer pages.release_mutex()
+        provide { SharedStateApp(config,pages) } {
+            let app = http.TestServer.new()?
+            let draft = r#"{"directory":"/one","projectId":"p","text":"later"}"#
+            let create = r#"{"action":"session.create","input":{"prompt":"go"}}"#
+            let calls: Vec<http.TestReq> = [
+                http.TestReq.put("/api/config/settings?surface=web&client=writer").body_json(r#"{"themeId":"fixture"}"#),
+                http.TestReq.put("/api/session-drafts/one").body_json(draft),
+                http.TestReq.delete("/api/session-drafts/one"),
+                http.TestReq.post("/api/openchamber/control").body_json(create),
+            ]
+            for req in calls {
+                assert app.call(req.clone().host("localhost:4321")).status == 401
+                assert app.call(req.clone().host("localhost:4321").bearer("someone")).status == 401
+            }
+            assert pages.with_mutex({ mut p => p.routing_events.is_empty() })
+            let refused = ""
+            for req in calls {
+                let reply = app.call(req.clone().host("localhost:4321").bearer("owner"))
+                if reply.status != 200 { refused.push("${reply.status} ${std.text.from_utf8_slice(reply.body)?}\n") }
+            }
+            assert refused == ""
+            // Nothing was left to delete.
+            let again = app.call(http.TestReq.delete("/api/session-drafts/one").host("localhost:4321").bearer("owner"))
+            assert again.status == 200
+        }
+        pages.with_mutex { mut p =>
+            // A window, a paired device, an expired sign-in and a replaced connection.
+            p.calls = Map.new()
+            for id in 1..=4 {
+                let conn = http.ConnId { slot: id.to_u32(), gen: 1 }
+                p.browser_commands.beats.insert(id,ControlBeat { opened: 0, conn, due: std.u64.MAX, interval: 1000, context_revision: 0 })
+                p.calls.insert(conn.slot,CallTicket { id: if id == 4 { 9 } else { id }, browser: 0, until: if id == 3 { 1 } else { 0 } })
+            }
+            let notices: Vec<str> = []
+            page_notices(mut p,mut notices)
+            control_tick(mut p,notices,[],root)
+        }
+        let sent = http.SseHub.drain_pending()
+        for slot in [1u32,2] {
+            let frames: Vec<str> = []
+            for item in sent { if item.conn.slot == slot { frames.push(item.frame.data.clone()) } }
+            assert told_kinds(frames) == ["openchamber:settings-changed","openchamber:session-drafts-changed",
+                "openchamber:session-drafts-changed","openchamber:session-created"]
+            assert frames[0].contains("\"changedKeys\":[\"themeId\"]") && frames[0].contains("\"client\":\"writer\"")
+            assert frames[3].contains("\"sessionId\":\"ses_new\"") && frames[3].contains("\"directory\":\"$root\"") &&
+                frames[3].contains("\"promptDispatched\":true")
+        }
+        assert sent.len() == 8
+    }
+}
+
+test "an agent's new session is announced here only when this machine made it" {
+    provide { std.sys.Host, std.os.Libc } {
+        let pages = std.sync.Shared.new_mutex(pages_new("/none"))
+        defer pages.release_mutex()
+        let config = Access { root: "/none", port: 1, token: "owner", upstream: 0 }
+        let data = std.json.Value.parse(r#"{"sessionId":"ses_a","directory":"/none"}"#)?
+        let call = occaller.Call { caller: .Agent, action: "session.create", directory: "/none", input: std.json.Value.parse(r#"{"prompt":"go"}"#)? }
+        agent_notices(config,pages,call,occaller.finish(call,.Success(data.clone())))
+        assert told_kinds(pages.with_mutex { mut p => std.mem.take(mut p.routing_events) }) == ["openchamber:session-created"]
+        let away = call.clone()
+        away.input = std.json.Value.parse(r#"{"prompt":"go","target":{"kind":"node","node":"laptop"}}"#)?
+        agent_notices(config,pages,away,occaller.finish(away,.Success(data)))
+        // A session whose prompt failed answers with an error.
+        agent_notices(config,pages,call,occaller.finish(call,.Error(occaller.Failure { status: 502, message: "no", partial_action: "session-created",
+            session: "ses_a", directory: "/none" })))
+        assert pages.with_mutex({ mut p => p.routing_events.is_empty() })
+    }
+}
+
+test "a worktree made in a terminal is announced on the next read, one made here at once" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("trees")?
+        defer temp.close_quiet()
+        let base = std.sys.Fs.resolve(temp.path())?
+        let root = "$base/app"
+        std.sys.Fs.make_dir_all("$root/.git")?
+        std.sys.Fs.make_dir_all("$root/src")?
+        let pages = std.sync.Shared.new_mutex(pages_new(root))
+        defer pages.release_mutex()
+        let config = Access { root: root.clone(), port: 1, token: "owner", upstream: 0 }
+        tree_notice(config,pages,"",false)
+        tree_notice(config,pages,root,false)
+        assert pages.with_mutex({ mut p => p.routing_events.is_empty() })
+        let admin = "$root/.git/worktrees/tree"
+        std.sys.Fs.make_dir_all(admin)?
+        std.sys.Fs.make_dir_all("$base/tree")?
+        std.sys.write_text("$admin/HEAD","ref: refs/heads/tree\n")?
+        std.sys.write_text("$admin/commondir","../..\n")?
+        std.sys.write_text("$base/tree/.git","gitdir: $admin\n")?
+        // The linked checkout and a subfolder belong to the same repository.
+        tree_notice(config,pages,"$base/tree",false)
+        tree_notice(config,pages,"$root/src",false)
+        let told = pages.with_mutex { mut p => std.mem.take(mut p.routing_events) }
+        assert told_kinds(told) == ["openchamber:worktree-changed"]
+        assert told[0].contains("\"directories\":[\"$root\",\"$base/tree\"]")
+        std.sys.write_text("$admin/HEAD","ref: refs/heads/other\n")?
+        tree_notice(config,pages,root,false)
+        tree_notice(config,pages,root,true)
+        tree_notice(config,pages,root,false)
+        tree_notice(config,pages,"$base",true)
+        assert pages.with_mutex({ mut p => p.routing_events.len() }) == 2
+    }
+}
+
+test "settings written elsewhere are announced once and a request's own save is not repeated" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let temp = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("settings")? }
+        defer temp.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(temp.path())?}"
+        std.sys.Fs.rename(temp.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,temp.path()) }
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+        let folder = std.r#test.TempDir.with_prefix("settings-project")?
+        defer folder.close_quiet()
+        let root = std.sys.Fs.resolve(folder.path())?
+        let config = Access { root: root.clone(), port: 1, token: "owner", upstream: 0, profile: profile(path,root) }
+        assert valid_profile(config)
+        let pages = std.sync.Shared.new_mutex(pages_new(root))
+        defer pages.release_mutex()
+        let watch = SettingsWatch {}
+        std.sys.write_text("$path/settings.json",r#"{"projects":[]}"#)?
+        for _ in 0..3 { settings_look(mut watch,config,pages) }
+        assert pages.with_mutex({ mut p => p.routing_events.is_empty() })
+        std.sys.write_text("$path/settings.json",r#"{"projects":[{"id":"a"}]}"#)?
+        std.sys.write_text("$path/preferences.json",r#"{"version":1,"fields":{"themeId":{"value":"dark"}}}"#)?
+        for _ in 0..3 { settings_look(mut watch,config,pages) }
+        let told = pages.with_mutex { mut p => std.mem.take(mut p.routing_events) }
+        assert told == [r#"{"type":"openchamber:settings-changed","properties":{"source":"settings","changedKeys":["projects"]}}"#,
+            r#"{"type":"openchamber:settings-changed","properties":{"source":"preferences","changedKeys":["themeId"]}}"#]
+        std.sys.write_text("$path/preferences.json",r#"{"version":1,"fields":{"themeId":{"value":"light mode"}}}"#)?
+        // The look can fall between the write and the request's own notice.
+        settings_look(mut watch,config,pages)
+        pages.with_mutex { mut p => p.shared_events.settings_told += 1 }
+        for _ in 0..3 { settings_look(mut watch,config,pages) }
+        assert pages.with_mutex({ mut p => p.routing_events.is_empty() })
+    }
+}
+
+test "windows read the statuses again once the server has them after a reconnect" {
+    provide { std.sys.Host } {
+        let pages = pages_new("/p")
+        assert pages.buffers.begin(RECOVERY_ID,ocproxy.Projection { path: "/api/session/active" })
+        let read = pages.activity.begin()
+        let body = std.bytes.of_str(r#"{"data":{"ses_a":{"type":"running"}}}"#)
+        let (more,early) = refresh_feed(mut pages,read,body.view_of()[0..9],false,1000000)
+        assert more && !early && pages.routing_events.is_empty()
+        let (_,done) = refresh_feed(mut pages,read,body.view_of()[9..body.len()],true,1000000)
+        assert done && told_kinds(pages.routing_events) == ["openchamber:session-statuses-ready"]
+    }
+}
+
+test "every window hears a retry and its end, a closed project's retry stays out" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc } {
+        move_bench() { bench =>
+            let config = bench.config.clone()
+            let core = http.ClientReactorCore.open(http.ClientReactorConfig.default())?
+            let events = new_events(move core,"retry-test",config.root)
+            defer close_events(move events)
+            let pages = std.sync.Shared.new_mutex(pages_new(config.root))
+            defer pages.release_mutex()
+            let todos = std.sync.Shared.new_mutex(todos_init(config))
+            defer todos.release_mutex()
+            let queue = std.sync.Shared.new_mutex(queue_init(config))
+            defer queue.release_mutex()
+            let links = std.sync.Shared.new_mutex(children_init(config))
+            defer links.release_mutex()
+            let now = 4 * PROJECT_LOOK
+            let roots = event_roots(config,pages,now) ?? []
+            assert roots == project_roots(config)
+            events.hub.folders(roots)
+            events.gate.folders(roots)
+            let closed = "${bench.parent}/closed"
+            pages.with_mutex { mut p =>
+                p.activity.folders(roots)
+                chat_learn(mut p.places,"ses_open",config.root,"")
+                chat_learn(mut p.places,"ses_shut",closed,"")
+            }
+            // The owner, a listener of the launch folder and a device that is revoked.
+            for (browser,folder) in [(1u64,""),(2,config.root.clone()),(4,"")] {
+                let fd = std.sys.Fs.open("/dev/null",.Read)?
+                events.sockets.push_linear(Peer { fd, client: 0, rx: std.bytes.Bytes.new(), browser, folder: folder.clone(), ready: true })
+            }
+            revoke_browser(mut events,4)
+            let blocks: Vec<str> = []
+            for (id,folder) in [("ses_open",config.root.clone()),("ses_shut",closed.clone())] {
+                let place = "\"location\":{\"directory\":\"$folder\"}"
+                blocks.push("data: {\"id\":\"evt_a$id\",\"created\":5,\"type\":\"session.execution.started\",$place,\"data\":{\"sessionID\":\"$id\"}}")
+                blocks.push("data: {\"id\":\"evt_b$id\",\"type\":\"session.retry.scheduled\",$place,\"data\":{\"sessionID\":\"$id\",\"assistantMessageID\":\"msg_1\",\"attempt\":2,\"at\":9000,\"error\":{\"message\":\"Overloaded\"}}}")
+                blocks.push("data: {\"id\":\"evt_c$id\",\"type\":\"session.step.started\",$place,\"data\":{\"sessionID\":\"$id\",\"assistantMessageID\":\"msg_2\"}}")
+                blocks.push("data: {\"id\":\"evt_d$id\",\"type\":\"session.execution.succeeded\",$place,\"data\":{\"sessionID\":\"$id\"}}")
+            }
+            events_late(mut events,blocks,config,pages,todos,queue,links,now + 1)
+            let owner = ""
+            for peer in events.sockets {
+                let raw = std.text.from_utf8_lossy(peer.tx.view_of())
+                if peer.browser == 1 { owner = raw } else { assert !raw.contains("openchamber:session-status") }
+            }
+            let parts = owner.split("openchamber:session-status")
+            // Started and finished turns are already in OpenCode's own events.
+            assert parts.len() == 3 && !owner.contains("ses_shut")
+            assert parts[1].contains("\"sessionID\":\"ses_open\",\"status\":\"retry\"") && parts[1].contains("\"turnStartedAt\":5") &&
+                parts[1].contains("\"metadata\":{\"attempt\":2,\"message\":\"Overloaded\",\"next\":9000}")
+            assert parts[2].contains("\"sessionID\":\"ses_open\",\"status\":\"busy\"")
+        }?
+    }
+}

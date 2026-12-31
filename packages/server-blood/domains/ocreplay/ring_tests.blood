@@ -1,0 +1,84 @@
+namespace ocreplay
+
+test "wrap and drain preserve owner and sequence gaps" {
+    let ring = Ring.new(513, std.u64.MAX)
+    let lost: Vec<u64> = []
+    for i in 1..=2048 {
+        let frame = Frame {
+            event_id: "oc-$i",
+            serialized_frame: "ї🔥",
+            sequence: i * 3,
+            owner: .Some("node:$i"),
+        }
+        ring.push(move frame) { old => lost.push(old.sequence) }
+    }
+    assert ring.len() == 513
+    assert ring.bytes() == 513 * 6
+    assert lost.len() == 1535
+    for i in 0..lost.len() { assert lost[i] == (i + 1) * 3 }
+    for i in 0..ring.len() {
+        let .Some(f) = ring.get(i) else { assert false; return }
+        assert f.event_id == "oc-${1536 + i}"
+        assert f.owner == .Some("node:${1536 + i}")
+    }
+    ring.clear()
+    assert ring.bytes() == 0
+    assert ring.get(0) is .None
+}
+
+test "empty frame fits a zero byte budget" {
+    let ring = Ring.new(std.u64.MAX, 0)
+    let frame = Frame { event_id: "id", serialized_frame: "", sequence: 17 }
+    ring.push(move frame) { _ => assert false }
+    assert ring.len() == 1
+}
+
+test "overflow reports every lost frame in order, including an oversized push" {
+    let payloads = ["", "a", "ї", "abc", "🔥"]
+    // Every five-step sequence of clear, 1, 2, 3 or 4 byte pushes.
+    for trace in 0..3125 {
+        let ring = Ring.new(2, 3)
+        let digits = trace
+        let expected: Vec<u64> = []
+        let sizes: Vec<u64> = []
+        for step in 0..5 {
+            let size = digits % 5
+            digits /= 5
+            sizes.push(size)
+            if size == 0 {
+                ring.clear()
+                expected.clear()
+            } else {
+                expected.push(step)
+                let lost: Vec<u64> = []
+                ring.push(Frame {
+                    event_id: "$step", serialized_frame: payloads[size].clone(), sequence: step,
+                }) { old => lost.push(old.sequence) }
+                // Select the longest fitting suffix independently of the eviction loop.
+                let keep: u64 = if size > 3 { 0 }
+                    else if expected.len() > 1 && sizes[expected[expected.len() - 2]] + size <= 3 { 2 }
+                    else { 1 }
+                let split = expected.len() - keep
+                assert lost == expected.slice(0, split)
+                expected = expected.slice(split, expected.len())
+            }
+            assert ring.len() == expected.len()
+            let bytes: u64 = 0
+            for i in 0..expected.len() {
+                let .Some(frame) = ring.get(i) else { assert false; return }
+                assert frame.sequence == expected[i]
+                bytes += sizes[expected[i]]
+            }
+            assert ring.bytes() == bytes
+        }
+    }
+}
+
+test "a zero limit rejects a frame even in an empty ring" {
+    let rings = [Ring.new(0, 3), Ring.new(2, 0)]
+    for ring in mut rings {
+        let rejected = false
+        ring.push(Frame { event_id: "id", serialized_frame: "a", sequence: 1 }) { _ => rejected = true }
+        assert rejected && ring.len() == 0
+    }
+}

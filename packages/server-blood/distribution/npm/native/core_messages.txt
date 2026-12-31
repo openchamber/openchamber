@@ -1,0 +1,4 @@
+core.assistRecords core_assist_records call
+core.assistTurns core_assist_turns call
+core.newestContent core_newest_content call
+core.excerpt core_excerpt call

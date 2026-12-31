@@ -1,0 +1,50 @@
+namespace occomposer
+
+// The machine settings client owns only the selection. Never expose the
+// rest of the user document or silently discard future provider options.
+pub fn websearch(raw: str, body: Option<std.json.Value>, mut replacement: Option<str>) -> Reply {
+    replacement = .None
+    machine_search(raw,body,mut replacement) catch {
+        Error { status, .. } => Reply { status, json: r#"{"error":"Cannot read or update web search settings"}"# },
+    }
+}
+
+priv fn machine_search(raw: str, body: Option<std.json.Value>, mut replacement: Option<str>) -> Reply fails { Error } {
+    let doc = jsonc(raw)?
+    let old = field(doc.root, "websearch")
+    let position: Option<u64> = if doc.tokens.is_empty() { .None } else { locate(doc, 0, "websearch")? }
+    let .Some(input) = body else {
+        let provider = field(old, "provider")
+        let selection = if old == .Bool(false) { "false" } else if provider.is_str() { provider.encode() } else { "null" }
+        return Reply { json: "{\"projectPath\":null,\"selection\":$selection}" }
+    }
+    if !input.is_object() || input.len() != 1 || input.get_view("selection").is_none() { fail Error { status: 400 } }
+    let value = field(input, "selection")
+    let provider = trim(value.as_str() ?? "")
+    if !value.is_null() && value != .Bool(false) && provider.is_empty() { fail Error { status: 400 } }
+    if !old.is_object() && !old.is_null() && old != .Bool(false) { fail Error { status: 409 } }
+    if old.is_object() && provider.is_empty() {
+        for key in keys_of(old) {
+            if key != "provider" { fail Error { status: 409 } }
+        }
+    }
+    let desired = if provider.is_empty() { value.clone() } else { put(old, "provider", .Str(provider.clone())) }
+    if (desired.is_null() && position.is_none()) || (!provider.is_empty() && text(old,"provider") == provider) ||
+        (desired == .Bool(false) && old == desired) {
+        return Reply { json: r#"{"success":true,"changed":false}"# }
+    }
+    let next = if doc.tokens.is_empty() {
+        jsonc("$raw\n{\"websearch\":${desired.encode()}}\n")?
+    } else if old.is_object() && desired.is_object() {
+        let idx = position ?? fail Error {}
+        edit(doc, idx + 2, "provider", .Str(provider.clone()))?
+    } else {
+        edit(doc, 0, "websearch", desired)?
+    }
+    if provider.is_empty() {
+        if field(next.root,"websearch") != desired { fail Error {} }
+    } else if text(field(next.root,"websearch"),"provider") != provider { fail Error {} }
+    if next.raw.len() > 5000000 { fail Error { status: 413 } }
+    replacement = .Some(next.raw)
+    Reply { json: r#"{"success":true,"changed":true}"# }
+}

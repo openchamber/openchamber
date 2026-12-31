@@ -1,0 +1,99 @@
+namespace core
+
+priv fn usage_place(c: Call, state: u64, session: u64, project: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let owners = c.get(state, "owners")?
+    let id = c.text(c.get(session, "id")?)?
+    let prev = c.get(owners, id)?
+    if core.napi.js_same(c.env, prev, project)? { return }
+    if core.napi.js_truthy(c.env, prev)? {
+        let item = c.object()?
+        c.set(item, "session", session)?
+        c.set(item, "from", prev)?
+        c.set(item, "to", project)?
+        let _ = c.method(c.get(state, "moves")?, "push", [item])?
+        return
+    }
+    c.set(owners, id, project)?
+    let cursor = usage_field(c, c.get(c.arg(0), c.text(project)?)?, "cursor")?
+    if !usage_none(c, cursor)? && usage_n(c, c.get(session, "time")?, "created")? < core.napi.js_f64(c.env, cursor)? {
+        let bounds = c.object()?
+        c.set(bounds, "from", cursor)?
+        c.set(c.get(state, "bounds")?, id, bounds)?
+    }
+}
+
+priv fn usage_seen(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(1)
+    let owners = c.get(state, "owners")?
+    let sessions: Map<str, u64> = Map.new()
+    let locations: Map<str, u64> = Map.new()
+    for pair in usage_items(c, c.arg(2))? {
+        let project = core.napi.js_at(c.env, pair, 0)?
+        for session in usage_items(c, core.napi.js_at(c.env, pair, 1)?)? {
+            let id = c.text(c.get(session, "id")?)?
+            if locations.lookup(id) is .Some(list) {
+                if !core.napi.js_truthy(c.env, c.method(list, "includes", [project])?)? { let _ = c.method(list, "push", [project])? }
+            } else {
+                sessions.insert(id.clone(), session)
+                locations.insert(id, core.napi.js_list(c.env, [project])?)
+            }
+        }
+    }
+    let unclear: Vec<u64> = []
+    for id in sessions.keys_view() {
+        let list = locations.lookup(id) ?? c.undefined()
+        let first = core.napi.js_at(c.env, list, 0)?
+        if core.napi.js_len(c.env, list)? == 1 && core.napi.js_truthy(c.env, first)? {
+            usage_place(c, state, sessions.lookup(id) ?? c.undefined(), first)?
+        } else {
+            unclear.push(core.napi.js_list(c.env, [c.string(id)?, list])?)
+        }
+    }
+    for id in usage_keys(c, owners)? {
+        if sessions.contains(id) { continue }
+        let owner = c.get(owners, id)?
+        if core.napi.js_truthy(c.env, c.method(c.arg(3), "has", [owner])?)? || !core.napi.js_truthy(c.env, c.method(c.arg(4), "has", [owner])?)? {
+            unclear.push(core.napi.js_list(c.env, [c.string(id)?, core.napi.js_list(c.env, [])?])?)
+        }
+    }
+    core.napi.js_list(c.env, unclear)?
+}
+
+priv fn usage_resolve(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(1)
+    let owners = c.get(state, "owners")?
+    let id = c.text(c.arg(2))?
+    let session = c.arg(4)
+    if core.napi.js_type(c.env, session)? is .Null {
+        usage_delete(c, owners, id)?
+    } else if !usage_none(c, session)? && core.napi.js_truthy(c.env, c.method(c.arg(5), "has", [c.get(session, "projectID")?])?)? {
+        usage_place(c, state, session, c.get(session, "projectID")?)?
+    } else {
+        let blocked = c.get(state, "blocked")?
+        let owner = c.get(owners, id)?
+        if core.napi.js_truthy(c.env, owner)? { let _ = c.method(blocked, "add", [owner])? }
+        for project in usage_items(c, c.arg(3))? { let _ = c.method(blocked, "add", [project])? }
+    }
+    c.undefined()
+}
+
+priv fn usage_prune(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(1)
+    let ranges = c.get(state, "bounds")?
+    for id in usage_keys(c, ranges)? {
+        let owner = c.get(c.get(state, "owners")?, id)?
+        if !core.napi.js_truthy(c.env, owner)? { usage_delete(c, ranges, id)?
+            continue }
+        let bounds = c.get(ranges, id)?
+        let through = c.get(bounds, "through")?
+        let read = usage_field(c, c.get(c.arg(0), c.text(owner)?)?, "read")?
+        if usage_none(c, through)? || usage_none(c, read)? || usage_n(c, read, "to")? < core.napi.js_f64(c.env, through)? { continue }
+        let from = c.get(bounds, "from")?
+        if usage_none(c, from)? { usage_delete(c, ranges, id)? } else {
+            let next = c.object()?
+            c.set(next, "from", from)?
+            c.set(ranges, id, next)?
+        }
+    }
+    state
+}

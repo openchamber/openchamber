@@ -1,0 +1,127 @@
+namespace occhatassets
+
+test "Markdown grants require complete image syntax outside code" {
+    let lines: Vec<str> = []
+    collect_lines(mut lines, r#"![ref][A   B] ![x](a(b).png "title") ![](<a b.png>) ![](bad.png "title" \![x](escaped.png)"#)
+    collect_lines(mut lines, "[a b]: <ref%20file.png>\n`![](private.png)`\n~~~\n![](hidden.png)\n~~~")
+    let paths: Set<str> = Set.new()
+    markdown_sources(lines, mut paths)
+    assert(paths.len() == 3 && paths.contains("ref file.png") && paths.contains("a(b).png") && paths.contains("a b.png"))
+    assert(decoded("a%oops.png") == "a%oops.png")
+    assert(component("/т е") == "%2F%D1%82%20%D0%B5")
+}
+
+test "page budget follows unique page order even when only the last image was requested" {
+    let checked = fit(r#""/a.png" "/a.png" url(/b.png) '/c.png' "/tiny.png" "/gone.png""#) { source =>
+        if source == "/gone.png" { return Inspection { status: "missing" } }
+        Inspection { status: "ready", size: if source == "/tiny.png" { 6 } else { 9437184 } }
+    }
+    assert(checked.len() == 5)
+    assert((checked.get("/b.png") ?? Inspection {}).status == "ready")
+    assert((checked.get("/c.png") ?? Inspection {}).status == "too-heavy")
+    assert((checked.get("/tiny.png") ?? Inspection {}).status == "too-heavy")
+    assert((checked.get("/gone.png") ?? Inspection {}).status == "missing")
+}
+
+test "completed exact saved paths and nested tool records are independent of script success" {
+    let saved = parse(r#"{"type":"synthetic","metadata":{"source":"generate_image","state":"completed"},"text":"Saved 2 of 3 images: /a%20.png, /b.png (model); stopped at 3"}"#)
+    let list = references(saved, "")
+    assert(list.valid && list.saved.len() == 2 && list.saved.contains("/a%20.png") && !list.saved.contains("/a .png"))
+    assert(!references(saved, "other").valid)
+    let msg = parse(r#"{"type":"assistant","content":[{"type":"tool","name":"execute","state":{"status":"failed","metadata":{"toolCalls":[{"tool":"openchamber_image","status":"completed","metadata":{"openchamberCallID":"i","openchamber":{"ok":true,"action":"image.generate","images":[{"path":"/a.png"}]}}},{"tool":"openchamber_render","input":{"action":"{\"html\":\"url(/b.png)\"}"},"metadata":{"openchamberCallID":"r"}}]}}}]}"#)
+    let refs = references(msg, "")
+    assert(refs.generated.len() == 1 && refs.generated.contains("/a.png"))
+    assert(refs.pages.contains("r") && refs.markdown.contains("/b.png"))
+    let screenshot = parse(r#"{"type":"assistant","content":[{"type":"tool","name":"openchamber_web","state":{"status":"completed","content":[{"type":"text","text":"{\"ok\":true,\"action\":\"browser.capture\",\"data\":{\"path\":\"shot.png\"}}"}]}}]}"#)
+    assert(references(screenshot, "").generated.contains("shot.png"))
+}
+
+priv fn check_raw(grants: Grants, token: str, path: str, now: u64) -> bool needs { std.os.Libc } {
+    let fd = open_raw(grants, token, path, now) ?? return false
+    std.os.close_quiet(move fd)
+    true
+}
+
+priv fn batch(root: str) needs { std.sys.Fs, std.os.Libc, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    std.sys.Fs.make_dir_all("$root/project")?
+    std.sys.write_text("$root/project/a b.png", "GIF89a")?
+    std.sys.write_text("$root/out.png", "GIF87a")?
+    std.sys.write_text("$root/project/fake.png", "text")?
+    std.sys.write_text("$root/project/movie.mov", "0000ftyp")?
+    std.os.symlink("../out.png", "$root/project/link.png")?
+    let body = r#"{"directory":"fixture","messageId":"m","sources":["a%20b.png","a%20b.png","../out.png","link.png","gone.png","fake.png","never.png","movie.mov"]}"#
+    let msg = r#"{"data":{"type":"assistant","id":"m","text":"![](<a b.png>) ![](../out.png) ![](link.png) ![](gone.png) ![](fake.png) ![](movie.mov)"}}"#
+    let grants = Grants {}
+    let response = post("s", body, { dir =>
+        assert(dir == "fixture")
+        Directory { path: "$root/project" }
+    }, { lookup =>
+        assert(lookup.target.starts_with("/api/session/s/message/m?directory="))
+        assert(lookup.directory_header == component("$root/project") && lookup.timeout_ms == 10000)
+        occaller.Reply { status: 200, body: msg.clone() }
+    }, mut grants, 55)
+    let rows = field(parse(response.body), "results")
+    assert(response.status == 200 && rows.len() == 7)
+    let expected = ["ready", "ready", "error", "missing", "error", "error", "ready"]
+    for i in 0..expected.len() { assert(text(rows.at(i) ?? .Null, "status") == expected[i]) }
+    assert(field(rows.at(0) ?? .Null, "outsideFileGrant").is_null())
+    let outside = rows.at(1) ?? .Null
+    let token = text(outside, "outsideFileGrant")
+    let path = text(outside, "path")
+    assert(path == "$root/out.png" && token.len() == 36)
+    assert(check_raw(grants, token, path, 600054))
+    assert(!check_raw(grants, token, path, 600055))
+    assert(!check_raw(grants, token, "$root/project/a b.png", 56))
+    assert(!check_raw(grants, "invalid", path, 56))
+}
+
+priv fn viewer(root: str) needs { std.os.Libc } {
+    let call = occaller.Call { caller: .Cli("test"), action: "file.open", session: "s",
+        directory: "$root/project", input: parse(r#"{"path":"../out.png","sessionId":"forged"}"#) }
+    let reply = control(call, true, { raw =>
+        let event = parse(raw)
+        let props = field(event, "properties")
+        assert(text(event, "type") == "openchamber:file-open-request")
+        assert(text(props, "path") == "$root/out.png" && text(props, "sessionId") == "s" && text(props, "directory") == "$root/project")
+        2
+    }) ?? occaller.Reply { status: 0, body: "" }
+    assert(reply.status == 200 && (field(parse(reply.body), "size").as_u64() ?? 0) == 6)
+    let offline = control(call, true, { _ => 0 }) ?? occaller.Reply { status: 0, body: "" }
+    assert(offline.status == 503)
+    let access = occaller.Access { same_machine: true, child_token: "fixture", authorization: "Bearer fixture",
+        authority: .Plugin(occaller.Invocation { session: "s", message: "m", call_id: "c", directory: "$root/project", tool: "openchamber" }) }
+    let payload = r#"{"tool":"openchamber","sessionID":"s","messageID":"m","callID":"c","input":{"action":"file.open","path":"a b.png"}}"#
+    let .Ok(agent) = occaller.admit(.Agent, access, payload) else { assert(false); return }
+    let opened = control(agent, true, { raw =>
+        assert(text(field(parse(raw), "properties"), "sessionId") == "s")
+        1
+    }) ?? occaller.Reply { status: 0, body: "" }
+    assert(opened.status == 200 && (field(parse(opened.body), "ok").as_bool() ?? false))
+    let disconnected = control(agent, true, { _ => 0 }) ?? occaller.Reply { status: 0, body: "" }
+    assert(disconnected.status == 200 && !(field(parse(disconnected.body), "ok").as_bool() ?? true))
+    let statuses: Vec<u16> = [404, 400, 400]
+    let paths = ["missing", ".", ""]
+    for i in 0..paths.len() {
+        let input = std.json.object()
+        input.push("path", .Str(paths[i].clone()))
+        call.input = input.finish()
+        let error = control(call, true, { _ => 1 }) ?? occaller.Reply { status: 0, body: "" }
+        assert(error.status == statuses[i])
+    }
+}
+
+priv fn fixture() needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.os.Libc }
+    fails { std.sys.IoError, std.os.Errno } {
+    let temp = std.r#test.TempDir.with_prefix("chat-assets")?
+    defer temp.close_quiet()
+    let root = temp.join("fixture")?
+    batch(root)?
+    viewer(root)
+}
+
+test "session preparation, raw capability expiry and file-open delivery" {
+    provide { std.sys.Host, std.os.Libc } {
+        let result: Option<()> = try fixture()
+        assert(result.is_some())
+    }
+}

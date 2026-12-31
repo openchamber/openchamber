@@ -212,6 +212,43 @@ describe("v2 status and cancellation HTTP boundary", () => {
     }
   })
 
+  test("a File reaches fetch unbuffered with its folder, signal and progress, and keeps a proxy 413 distinct", async () => {
+    const xhr = Object.getOwnPropertyDescriptor(globalThis, "XMLHttpRequest")
+    Object.defineProperty(globalThis, "XMLHttpRequest", { configurable: true, value: undefined })
+    const file = new File(["binary"], "test #1.mp4", { type: "video/mp4" })
+    const controller = new AbortController()
+    const progress: number[][] = []
+    const writes: RequestInit[] = []
+    const targets: URL[] = []
+    const fetch = spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString())
+      if (url.pathname === "/api/info") return Response.json({ version: "2.6.6", pid: 1, urls: [], paths: { tmp: "/oc-tmp" } })
+      targets.push(url)
+      writes.push(init ?? {})
+      if (writes.length === 2) return new Response("too big", { status: 413 })
+      return Response.json({ location: { directory: "/répo" }, data: { path: url.searchParams.get("path") } })
+    })
+    try {
+      const results = await opencodeClient.writeOpenCodeTempFiles("/répo", [
+        { filename: file.name, bytes: file }, { filename: "two", bytes: new Blob(["2"]) },
+      ], { signal: controller.signal, onProgress: (loaded, size) => progress.push([loaded, size]) })
+      expect(writes[0].body).toBe(file)
+      expect(writes[0].method).toBe("POST")
+      expect(writes[0].signal).toBe(controller.signal)
+      expect(new Headers(writes[0].headers).get("content-type")).toBe("application/octet-stream")
+      expect(new Headers(writes[0].headers).get("x-opencode-directory")).toBe(encodeURIComponent("/répo"))
+      expect(targets[0].pathname).toBe("/api/experimental/fs/write")
+      expect(targets[0].searchParams.get("path")?.endsWith("/test #1.mp4")).toBe(true)
+      expect(results[0]).toEqual({ filename: file.name, path: targets[0].searchParams.get("path") })
+      expect(results[1]).toMatchObject({ filename: "two", error: { status: 413 } })
+      expect(progress).toEqual([[0, 6], [6, 6], [0, 1]])
+    } finally {
+      if (xhr) Object.defineProperty(globalThis, "XMLHttpRequest", xhr)
+      else Reflect.deleteProperty(globalThis, "XMLHttpRequest")
+      fetch.mockRestore()
+    }
+  })
+
   // #7163: a runtime switch while a batch is reading or writing must not send
   // the rest of the first draft's files anywhere, even after switching back.
   test("switching away and back during a batch stops it before the next write", async () => {

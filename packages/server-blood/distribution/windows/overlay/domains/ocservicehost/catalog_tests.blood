@@ -1,0 +1,12 @@
+namespace ocservicehost
+
+test "only a direct absolute path is canonical" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/profile/ext")?
+        assert canonical("/profile") && canonical("/profile/ext")
+        for path in ["", "/", "profile", "/profile/", "//profile", "/profile/../profile", "/profile\0", "C:/profile", "C:\\profile"] {
+            assert !canonical(path)
+        }
+    }
+}

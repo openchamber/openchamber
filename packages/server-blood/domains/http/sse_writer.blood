@@ -1,0 +1,159 @@
+/// sse_writer: Server-Sent Events (WHATWG §9.2.6) and Datastar `datastar-patch-elements` frames
+/// written into a connection's send `Bytes`; `sse.blood` is the client that reads them.
+///
+/// A frame never carries a raw line break in a value: `data` writes one `data:` line per line of
+/// its text, `event` and `id` write a break as a space, so no value can start a field of its own.
+namespace http
+
+/// Zero-overhead linear token proving the SSE response head has been written into `tx`.
+///
+/// Open one with [[SseWriter.begin]], [[SseWriter.from_response]], or [[ResponseWriter.sse]], write
+/// frames with [[SseWriter.event]], [[SseWriter.send]], [[SseWriter.patch_elements]], or
+/// [[SseWriter.keepalive]], and consume it with [[SseWriter.finish]].
+pub linear struct http.SseWriter { priv _sealed: u8 = 0u8 }
+
+/// Transitions `response` into an open Server-Sent Events stream, stripping any prior framing or
+/// conflicting SSE control headers (`Content-Length`, `Transfer-Encoding`, `Content-Type`,
+/// `Cache-Control`, `X-Accel-Buffering`, `Connection`), writing the four SSE headers, and ending
+/// the header block with the blank line.
+pub fn SseWriter.from_response(mut tx: std.bytes.Bytes, move response: ResponseWriter) -> SseWriter {
+    let start: u64 = response.start
+    clear_framing(mut tx, start)
+    drop_headers_ci(mut tx, start, "content-type")
+    drop_headers_ci(mut tx, start, "cache-control")
+    drop_headers_ci(mut tx, start, "x-accel-buffering")
+    drop_headers_ci(mut tx, start, "connection")
+    http.push_header_lines(
+        mut tx,
+        response,
+        "Content-Type: text/event-stream\r\nCache-Control: no-cache\r\nX-Accel-Buffering: no\r\nConnection: close\r\n",
+    )
+    http.finish_headers(mut tx, move response)
+    http.SseWriter {}
+}
+
+/// Starts a `status` response (with optional `date` line) and writes the SSE headers. Delegates to
+/// [[SseWriter.from_response]].
+pub fn SseWriter.begin(mut tx: std.bytes.Bytes, status: u16, date: [u8]) -> SseWriter {
+    let response: ResponseWriter = http.begin_response(mut tx, status, date)
+    SseWriter.from_response(mut tx, move response)
+}
+
+/// Writes one event frame with optional `event` and `id` and `data` line by line. Delegates to
+/// [[sse_event]].
+@inline
+pub fn SseWriter.event(w: SseWriter, mut tx: std.bytes.Bytes, event: str, id: str, data: str) {
+    let _ = w._sealed
+    http.sse_event(mut tx, event, id, data)
+}
+
+/// Writes a data-only event frame (no `event` or `id` field). Delegates to [[sse_event]].
+@inline
+pub fn SseWriter.send(w: SseWriter, mut tx: std.bytes.Bytes, data: str) {
+    let _ = w._sealed
+    http.sse_event(mut tx, "", "", data)
+}
+
+/// Writes a `datastar-patch-elements` event carrying `markup`. Delegates to
+/// [[sse_patch_elements]].
+@inline
+pub fn SseWriter.patch_elements(w: SseWriter, mut tx: std.bytes.Bytes, markup: html.Html) {
+    let _ = w._sealed
+    http.sse_patch_elements(mut tx, markup)
+}
+
+/// Writes a `: keepalive` comment frame. Delegates to [[sse_keepalive]].
+@inline
+pub fn SseWriter.keepalive(w: SseWriter, mut tx: std.bytes.Bytes) {
+    let _ = w._sealed
+    http.sse_keepalive(mut tx)
+}
+
+/// Consumes `w`, closing the linear SSE stream token.
+@inline
+pub fn SseWriter.finish(move w: SseWriter) {
+    let http.SseWriter { .. } = move w
+}
+
+/// Writes the head of an event stream as `status` (`200`) with the headers that keep a proxy from
+/// buffering it, and `Connection: close`: an event stream never carries a second request, so the
+/// connection ends when the stream does. There is no `Content-Length`.
+pub fn http.begin_event_stream(mut tx: std.bytes.Bytes, status: u16, date: [u8]) {
+    SseWriter.begin(mut tx, status, date).finish()
+}
+
+/// Writes one event: `event` and `id` when given, `data` line by line, then the blank line.
+pub fn http.sse_event(mut out: std.bytes.Bytes, event: str, id: str, data: str) {
+    if event.len > 0 {
+        write_sse_field(mut out, "event", event)
+    }
+    if id.len > 0 {
+        write_sse_field(mut out, "id", id)
+    }
+    sse_data(mut out, "", data)
+    out.push_byte(10)
+}
+
+/// Writes a `datastar-patch-elements` event carrying `markup` as its `elements` payload,
+/// without re-escaping it. Every line is keyed so HTML text cannot be interpreted as a
+/// `selector` or `mode` directive.
+pub fn http.sse_patch_elements(mut out: std.bytes.Bytes, markup: html.Html) {
+    write_sse_field(mut out, "event", "datastar-patch-elements")
+    sse_data(mut out, "elements ", markup.as_str())
+    out.push_byte(10)
+}
+
+/// Writes `: keepalive`, a comment no client dispatches: the beat that keeps a proxy's idle
+/// timeout (Cloudflare's 125 s) from dropping a quiet stream.
+pub fn http.sse_keepalive(mut out: std.bytes.Bytes) {
+    out.push_str(": keepalive\n\n")
+}
+
+/// Writes `name: value` and its line break, a CR or LF in `value` written as a space.
+priv fn write_sse_field(mut out: std.bytes.Bytes, name: str, value: str) {
+    out.push_str(name)
+    out.push_str(": ")
+    let at: u64 = 0
+    loop {
+        let hit: u64 = sse_break_at(value, at)
+        if at < hit {
+            out.push_str(value[at..hit])
+        }
+        if hit >= value.len {
+            break
+        }
+        out.push_byte(32)
+        at = hit + 1
+        continue
+    }
+    out.push_byte(10)
+}
+
+/// Writes `data:` lines carrying `text`, `prefix` opening every one of them: one line per line of
+/// `text` as a client reads them (CRLF, CR and LF each end one), so a line break in text can never
+/// write a field of its own, and a directive a value holds (`selector`, `mode`) can never lose its
+/// `elements` key and read as a frame instruction of its own.
+priv fn sse_data(mut out: std.bytes.Bytes, prefix: str, text: str) {
+    let at: u64 = 0
+    loop {
+        out.push_str("data: ")
+        out.push_str(prefix)
+        let hit: u64 = sse_break_at(text, at)
+        if at < hit {
+            out.push_str(text[at..hit])
+        }
+        out.push_byte(10)
+        if hit >= text.len {
+            break
+        }
+        at = if text.byte(hit) == 13 && hit + 1 < text.len && text.byte(hit + 1) == 10 { hit + 2 } else { hit + 1 }
+        continue
+    }
+}
+
+/// The offset of the first CR or LF in `s` at or after `from`, or `s.len`: the bytes that end a
+/// line of a frame, so every value writer stops at them.
+priv fn sse_break_at(s: str, from: u64) -> u64 requires from <= s.len {
+    let sb: [u8] = s
+    std.bytes.find_byte2(sb, from, sb.len, 10u8, 13u8)
+}

@@ -1,0 +1,167 @@
+namespace core
+
+// Public source fragments consumed by the OpenCode plugin host.
+pub fn core_plugin_text(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    match c.text(c.arg(0))? {
+        "ANSWER_FETCH_TIMEOUT" => c.string(r#"
+            ...(waiting ? { timeout: false } : {}),"#)?,
+        "ANSWER_METADATA" => c.string(r#", ...(result.ok === true && result.data && typeof result.data.answer === "object" && result.data.answer !== null ? { answer: result.data.answer } : {})"#)?,
+        "ANSWER_WAIT_RELEASE" => c.string(r#" finally {
+          releaseWait()
+        }"#)?,
+        "answerClosedInChat" => {
+            let value = c.method(core.napi.js_global(c.env, "JSON")?, "stringify", [c.arg(1)])?
+            c.method(c.string(r#"
+          if (chatController.signal.aborted && !context.signal?.aborted) {
+            const answer = { answered: false, reason: "chat" }
+            const payload = { schemaVersion: 1, ok: true, action: args.action, data: { answer, note: "#)?, "concat", [value, c.string(r#" } }
+            await progress({ ok: true })
+            return { content: JSON.stringify(payload), metadata: { openchamber: { schemaVersion: 1, action: args.action, description: title, ok: true, answer } } }
+          }"#)?])?
+        },
+        "answerConnectionLost" => {
+            let value = c.method(core.napi.js_global(c.env, "JSON")?, "stringify", [c.arg(1)])?
+            c.method(c.string(r#"
+          if (waiting) {
+            return failure({ schemaVersion: 1, ok: false, action: args.action, error: { message: "#)?, "concat", [value, c.string(r#", kind: "runtime" } })
+          }"#)?])?
+        },
+        "answerWaitSetup" => {
+            let value = c.arg(1)
+            c.method(c.string(r#"        const chatController = new AbortController()
+        const waiting = "#)?, "concat", [value, c.string(r#"
+        if (waiting) {
+          const set = pagesWaitingForChat.get(context.sessionID) ?? new Set()
+          set.add(chatController)
+          pagesWaitingForChat.set(context.sessionID, set)
+        }
+        const releaseWait = () => {
+          const set = pagesWaitingForChat.get(context.sessionID)
+          if (!set) return
+          set.delete(chatController)
+          if (set.size === 0) pagesWaitingForChat.delete(context.sessionID)
+        }
+        const waitSignal = AbortSignal.any([context.signal, chatController.signal].filter(Boolean))
+"#)?])?
+        },
+        "INTERIM_NOTE_ENTRY" => c.string(r#"    if (globalThis[Symbol.for("openchamber.subagent.interim")]) tools.add({
+      name: "openchamber_interim",
+      description: "Call this last in a turn you end only to wait for a background command or subagent you started, with nothing yet for your parent agent to act on. It then reads your note together with your next answer instead of being woken for it now. A turn that ends with a question or with your result goes without this call and reaches your parent at once, also while a server or command you leave running goes on.",
+      options: { codemode: false },
+      input: { type: "object", properties: {}, additionalProperties: true },
+      async execute(_input, context) {
+        globalThis[Symbol.for("openchamber.subagent.interim")].add(context.sessionID)
+        return { content: "Marked as an interim note. End your turn now; what you wait for wakes you." }
+      },
+    })
+"#)?,
+        "INTERIM_NOTE_HOOK" => c.string(r#"
+    const interimNotes = globalThis[Symbol.for("openchamber.subagent.interim")]
+    if (interimNotes) {
+      const readSession = async (sessionID) => {
+        const session = await ctx.session.get({ sessionID }).catch(() => null)
+        return session?.data ?? session
+      }
+      const reportsToAgentWorker = async (sessionID) => {
+        const parentID = (await readSession(sessionID))?.parentID
+        const parent = parentID ? await readSession(parentID) : null
+        return Boolean(parent) && !parent.parentID && parent.metadata?.openchamber?.kind === "operator-child"
+      }
+      const offerInterimNote = async (draft) => {
+        if (!draft.tools || !Object.hasOwn(draft.tools, "openchamber_interim")) return
+        if (!await reportsToAgentWorker(draft.sessionID)) delete draft.tools["openchamber_interim"]
+      }
+      for (const name of ["context","compaction","generate"]) await ctx.session.hook(name, offerInterimNote)
+      await ctx.session.hook("prompt", (event) => { interimNotes.delete(event.sessionID) })
+      if (ctx.tool.hook) {
+        await ctx.tool.hook("execute.before", (event) => {
+          if (event.tool !== "openchamber_interim") interimNotes.delete(event.sessionID)
+        })
+        await ctx.tool.hook("execute.after", async (event) => {
+          if (event.tool !== "shell" || event.codemode || event.result?.metadata?.status !== "running") return
+          if (!await reportsToAgentWorker(event.sessionID)) return
+          const content = event.result.content ?? []
+          event.result = { ...event.result, content: [...(Array.isArray(content) ? content : [{ type: "text", text: content }]), { type: "text", text: "If you now end your turn only to wait for this command, call openchamber_interim first. A question or your result needs no such call." }] }
+        })
+      }
+    }"#)?,
+        "KNOWLEDGE_TOOL_DESCRIPTION" => c.string(r#"The project's Notes, Todos and Plans, shown in OpenChamber's Project knowledge panel and shared by its sessions. One action per call; list returns everything unless kind, planId or ready narrows it; pass kind todo, note or plan when you need only those. Notes: short facts the user wants at hand; your own learnings go to the project's agent docs or memory. Todos: the user's backlog; add one when asked or when you stop with work left, never for the steps of your current task. A note or todo may belong to a plan (planId), and a todo may depend on other todos of that plan (dependsOn); list with ready for the todos that can start. Plans: markdown files. list gives their paths; read and edit them with your file tools, save creates or replaces one whole. A new plan the user asks to save goes through save, in Plan mode too: the panel does not show a file written elsewhere, such as in ~/.opencode/plan. Write one there only when the user asks for a file. A plan starts with a # title, then a ## Steps heading with one - [ ] item per coarse step, then the detail. A plan written for the user: save, show, wait for their comments; they send it to a session. Implementing one: tick each step (- [x]) as you finish it and change nothing else unless asked; never drop a constraint. Replacing a note or plan: pass expected. If the save fails on it, refresh and retry the save with the same id."#)?,
+        "PLAN_SAVE_NOTE_HELPER" => c.string(r#"const notePlanSaves = (draft) => {
+  draft.messages = draft.messages.flatMap((message) => {
+    const part = message.role === "user" && message.content.length === 1 ? message.content[0] : undefined
+    if (part?.type !== "text" || !/^<system-(update|reminder)>\nYou are in Plan mode\./.test(part.text)) return [message]
+    return [message, { role: "user", content: [{ type: "text", text: "<system-update>\nIn Plan mode, a plan the user asks to save goes to Project knowledge: call knowledge.save with kind plan through the openchamber_knowledge tool, which Plan mode allows. Write a plan file in the Plan mode folder only when the user asks for a file; that request does not go to Project knowledge.\n</system-update>" }] }]
+  })
+}
+"#)?,
+        "RENDER_PAGE_UI_DESCRIPTION" => c.string(r#"Instead of html: one complete openui-lang program, the language of UI blocks, without the fence. Prefer it to html for a question: Choice and Input fields, drawn with the chat's own controls. Syntax: one statement per line, name = Component(args); first line root = Stack([...]). Args are positional only in signature order; name: value is not supported, so write Choice("id", ["A", "B"], "Pick one"), never Choice(..., label="..."). Strings "..." with \" for a " inside, arrays [...], objects {key: value}. Every name must be reachable from root. With awaitAnswer the call returns summary (the button and the values in words) and data: { button, value, values, notes, note }: the pressed button's label and value, each field's value under its name, the notes the user wrote on single Choices under their names, and the note on the whole form. Every one is optional: the user can answer with a note and no button or option."#)?,
+        "REPORT_RENDER_ACCEPTED" => c.string(r#"
+          const accepted = response.headers.get("x-openchamber-render-accepted") === "1" ? { accepted: true } : {}
+          if (accepted.accepted) await progress(accepted)"#)?,
+        "shareFoldBlock" => {
+            if missing_value(c, c.arg(1))? { return c.string("")? }
+            let value = c.method(core.napi.js_global(c.env, "JSON")?, "stringify", [c.arg(1)])?
+            c.method(c.string(r#"        if ((args.share === undefined || args.share === null) && args.recipients !== undefined) {
+          const share = {}
+          for (const field of "#)?, "concat", [value, c.string(r#") {
+            if (Object.hasOwn(args, field)) {
+              share[field] = args[field]
+              delete args[field]
+            }
+          }
+          args.share = share
+        }
+"#)?])?
+        },
+        "LEAD_COMPACTION_HOOK" => c.string(r#"
+    await ctx.session.hook("compaction", async (draft) => {
+      if (draft.result) return
+      const connection = resolveConnection()
+      if (!connection || (connection.tools && !connection.tools.control)) return
+      try {
+        const response = await fetch(connection.url + "/lead-compaction", {
+          method: "POST",
+          headers: { authorization: "Bearer " + connection.token, "content-type": "application/json" },
+          body: JSON.stringify({ sessionID: draft.sessionID }),
+          signal: AbortSignal.timeout(10000),
+        })
+        const body = await response.json().catch(() => null)
+        if (response.ok && typeof body?.summary === "string" && body.summary) draft.result = { summary: body.summary }
+      } catch {}
+    })"#)?,
+        "refusalThrownInScript" => c.string(r#"        const refusedInScript = (payload) => {
+          if (context.codemode !== true || payload.ok !== false) return null
+          throw Object.assign(new Error(payload.action + " was refused: " + (payload.error?.message ?? "unknown error")), { refusedInScript: true })
+        }
+"#)?,
+        "BRIDGE_CONNECTION_PLUGIN_HELPERS" => c.string(r#"
+// A null reason with no connection is the deliberate dormancy: a managed OpenCode
+// already has OpenChamber's own plugins, and both must not register the same tools.
+const readBridge = () => {
+  if (process.env.OPENCHAMBER_AGENT_TOOL_URL) return { connection: null, reason: null }
+  const dormant = (reason) => ({ connection: null, reason })
+  try {
+    const raw = fs.readFileSync(BRIDGE_FILE_PATH, "utf8")
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== "object") return dormant("the bridge file holds no object")
+    if (typeof parsed.url !== "string" || !URL.canParse(parsed.url)) return dormant("the bridge file names no url")
+    if (typeof parsed.token !== "string" || !parsed.token) return dormant("the bridge file names no token")
+    if (!isPidAlive(parsed.pid)) return dormant("the bridge file names a dead pid (" + parsed.pid + ")")
+    if (parsed.pid + ":" + parsed.instance === reusedOwner) return dormant("the pid in the bridge file (" + parsed.pid + ") now belongs to another process")
+    if (!parsed.tools || typeof parsed.tools !== "object") return dormant("the bridge file names no tools")
+    exemptCallbackFromProxy(parsed.url)
+    return { connection: parsed, reason: null }
+  } catch (error) {
+    return dormant(error?.code === "ENOENT" ? "there is no bridge file" : "the bridge file could not be read")
+  }
+}
+
+const resolveConnection = () => readBridge().connection
+
+const warnDormant = (when, reason) => {
+  if (reason) console.warn("[openchamber] plugin dormant " + when + ": " + reason + "; its tools are not registered while no running OpenChamber owns the bridge file")
+}
+"#)?,
+        _ => c.undefined(),
+    }
+}

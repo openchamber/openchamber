@@ -1,0 +1,162 @@
+namespace ocbrowser
+
+pub service Url {
+    fn canonical_http(value: str) -> Result<str, str>;
+}
+
+priv fn units(value: str) -> u64 {
+    let n: u64 = 0
+    for c in value.chars() {
+        n += 1
+        if c > 65535 { n += 1 }
+    }
+    n
+}
+
+priv fn put(mut obj: std.json.ObjectBuilder, key: str, value: str) {
+    if !value.is_empty() { obj.push(key,.Str(value.clone())) }
+}
+
+priv fn target(mut obj: std.json.ObjectBuilder, command: Command, required: bool, allow_text: bool, destination: bool) -> str {
+    let key = if destination { "to" } else { "ref" }
+    let selector = if destination { "toSelector" } else { "selector" }
+    let id = text(command.input,key)
+    let css = text(command.input,selector)
+    let label = if allow_text { text(command.input,"text") } else { "" }
+    if !id.is_empty() {
+        let valid = id.starts_with("e") && id.len() >= 2 && id.len() <= 7
+        for i in 1..id.len() {
+            if id.byte(i) < 48 || id.byte(i) > 57 { valid = false }
+        }
+        if !valid { return "$key must be a ref from browser.snapshot, such as e12" }
+    }
+    if required && id.is_empty() && css.is_empty() && label.is_empty() {
+        if allow_text { return "${command.action} requires ref, selector or text" }
+        return "${command.action} requires $key or $selector"
+    }
+    put(mut obj,key,id)
+    put(mut obj,selector,css)
+    put(mut obj,"text",label)
+    ""
+}
+
+priv fn milliseconds(v: std.json.Value) -> Option<u64> {
+    if v is .Null { return .Some(0) }
+    if v is .Bool(flag) { return .Some(if flag { 1 } else { 0 }) }
+    let n = v.as_f64() ?? -1.0
+    if v is .Str(s) {
+        if s.trim().is_empty() { return .Some(0) }
+        n = std.num.parse_f64(s.trim()) ?? -1.0
+    }
+    if !(n >= 0.0 && n - n == 0.0) { return .None }
+    if n >= 15000.0 { return .Some(15000) }
+    .Some((n + 0.5).to_u64())
+}
+
+priv fn number(n: u64) -> std.json.Value { std.json.Value.parse("$n") ?? .Null }
+
+priv fn parameters(mut b: Broker, c: Command, now: u64) -> Result<std.json.Value, Outcome> needs { Files, Url } {
+    let a = c.action.clone()
+    let v = c.input.clone()
+    let p = std.json.object()
+    let tab = text(v,"tabId")
+    if units(tab) > 128 { return .Err(bad("tabId must be an id from browser.snapshot tabs")) }
+    put(mut p,"tabId",tab)
+    if a == "browser.resize" || a == "browser.open" {
+        let size = text(v,"viewport")
+        if size.is_empty() && a == "browser.resize" { return .Err(bad("viewport is required for browser.resize")) }
+        if !size.is_empty() && size != "desktop" && size != "mobile" && size != "tablet" && size != "fill" {
+            return .Err(bad("viewport must be mobile, tablet, desktop, or fill"))
+        }
+        put(mut p,"viewport",size)
+        if a == "browser.open" {
+            let url = text(v,"url")
+            if url.is_empty() { return .Err(bad("url is required for browser.open")) }
+            match Url.canonical_http(url) {
+                .Ok(address) => {
+                    if !address.starts_with("http://") && !address.starts_with("https://") {
+                        return .Err(bad("url must use http or https"))
+                    }
+                    put(mut p,"url",address)
+                },
+                .Err(reason) => { return .Err(bad(reason)) },
+            }
+        }
+    }
+    if a != "browser.dialog" && v.get_view("dialog").is_some() {
+        let dialog = raw(v,"dialog")
+        if dialog != "accept" && dialog != "dismiss" { return .Err(bad("dialog must be accept or dismiss")) }
+        put(mut p,"dialog",dialog)
+    }
+    let direction = text(v,"direction")
+    let wait_text = text(v,"text")
+    let pointer = a == "browser.click" || a == "browser.hover"
+    if a == "browser.press" {
+        let key = text(v,"key")
+        if key.is_empty() || units(key) > 40 { return .Err(bad("key is required, such as Enter, Escape, Tab or Meta+a")) }
+        put(mut p,"key",key)
+    }
+    if pointer || a == "browser.inspect" || a == "browser.type" || a == "browser.select" || a == "browser.drag"
+        || a == "browser.scroll" || a == "browser.press" || a == "browser.upload" || (a == "browser.wait" && wait_text.is_empty()) {
+        let required = a != "browser.press" && (a != "browser.scroll" || direction.is_empty())
+        let problem = target(mut p,c,required,pointer,false)
+        if !problem.is_empty() { return .Err(bad(problem)) }
+    }
+    match a {
+        "browser.snapshot" => put(mut p,"selector",text(v,"selector")),
+        "browser.capture" => put(mut p,"label",text(v,"label")),
+        "browser.drag" => {
+            let problem = target(mut p,c,true,false,true)
+            if !problem.is_empty() { return .Err(bad(problem)) }
+        },
+        "browser.type" => {
+            let .Str(value) = field(v,"value") else { return .Err(bad("value is required for browser.type")) }
+            p.push("value",.Str(value))
+            p.push("submit",.Bool(field(v,"submit").as_bool() == .Some(true)))
+        },
+        "browser.select" => {
+            let label = field(v,"label") is .Str(_)
+            if label == (field(v,"value") is .Str(_)) { return .Err(bad("browser.select requires exactly one of label or value")) }
+            let key = if label { "label" } else { "value" }
+            p.push(key,field(v,key))
+        },
+        "browser.dialog" => {
+            if field(v,"accept").as_bool().is_none() || (v.get_view("value").is_some() && !(field(v,"value") is .Str(_))) {
+                return .Err(bad("accept is required for browser.dialog: true to accept, false to dismiss"))
+            }
+            p.push("accept",field(v,"accept"))
+            if v.get_view("value").is_some() { p.push("value",field(v,"value")) }
+        },
+        "browser.scroll" => {
+            if !direction.is_empty() && direction != "up" && direction != "down" && direction != "top" && direction != "bottom" {
+                return .Err(bad("direction must be up, down, top, or bottom"))
+            }
+            put(mut p,"direction",direction)
+        },
+        "browser.wait" => {
+            put(mut p,"text",wait_text)
+            if field(v,"gone").as_bool() == .Some(true) { p.push("gone",.Bool(true)) }
+            if v.get_view("timeoutMs").is_some() {
+                let .Some(ms) = milliseconds(field(v,"timeoutMs")) else { return .Err(bad("timeoutMs must be a number of milliseconds")) }
+                p.push("timeoutMs",number(ms))
+            }
+        },
+        "browser.upload" => {
+            match upload(mut b,c,now) {
+                .Ok(ticket) => p.push("upload",ticket),
+                .Err(problem) => { return .Err(problem) },
+            }
+        },
+        "browser.open" => {},
+        "browser.resize" => {},
+        "browser.click" => {},
+        "browser.hover" => {},
+        "browser.inspect" => {},
+        "browser.press" => {},
+        "browser.back" => {},
+        "browser.forward" => {},
+        "browser.close" => {},
+        _ => { return .Err(bad("Unknown browser action")) },
+    }
+    .Ok(p.finish())
+}

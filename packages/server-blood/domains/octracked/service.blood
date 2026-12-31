@@ -1,0 +1,176 @@
+namespace octracked
+
+priv struct Entry {
+    item: Item,
+    state: std.json.Value = .Null,
+    fetched: u64 = 0,
+    checked: u64 = 0,
+    requested: u64 = 0,
+    force: bool = false,
+}
+
+priv struct Connection {
+    visible: bool,
+    keys: Vec<str>,
+}
+
+@derive(Copy)
+priv struct Retry { until: u64, delay: u64 }
+
+pub struct Service {
+    entries: Map<str,Entry> = Map.new(),
+    clients: Map<str,Connection> = Map.new(),
+    waits: Map<str,str> = Map.new(),
+    retries: Map<str,Retry> = Map.new(),
+    turn: u64 = 0,
+    persist: u64 = 0,
+}
+
+pub struct Event { pub connection: str, pub data: str }
+
+priv fn interval(e: Entry) -> u64 {
+    if e.state.is_null() { return 60000 }
+    if e.item.kind == "work-item" {
+        let category = text(e.state.get("state") ?? .Null,"category")
+        return if category == "done" || category == "canceled" { 300000 } else { 120000 }
+    }
+    if e.item.kind != "pull" { return 300000 }
+    match text(e.state,"state") {
+        "merged" => std.u64.MAX,
+        "closed" => 300000,
+        _ => if text(e.state.get("checks") ?? .Null,"state") == "pending" { 30000 } else { 60000 },
+    }
+}
+
+priv fn public_state(e: Entry) -> str {
+    "{\"key\":${std.json.encode(e.item.key)},\"item\":${e.item.value.encode()},\"state\":${e.state.encode()},\"fetchedAt\":${e.fetched}}"
+}
+
+priv fn watched(s: Service, hidden: bool) -> Set<str> {
+    let keys: Set<str> = Set.new()
+    s.clients.for_each { _, c =>
+        if hidden || c.visible { for key in c.keys { let _ = keys.insert(key.clone()) } }
+    }
+    s.waits.for_each { _, key => let _ = keys.insert(key.clone()) }
+    move keys
+}
+
+priv fn trim(mut s: Service) {
+    if s.entries.len() <= 500 { return }
+    let keep = watched(s,true)
+    let idle: Vec<str> = []
+    for key in s.entries.keys_view() { if !keep.contains(key) { idle.push(key.clone()) } }
+    idle.sort_by { a,b =>
+        let l = if s.entries.get_view(a) is .Some(e) { e.fetched } else { 0 }
+        let r = if s.entries.get_view(b) is .Some(e) { e.fetched } else { 0 }
+        if l < r { .Less } else if l > r { .Greater } else { .Equal }
+    }
+    for key in idle {
+        if s.entries.len() <= 500 { break }
+        let _ = s.entries.remove(key)
+    }
+}
+
+pub fn Service.disconnect(mut s: Service, id: str) { let _ = s.clients.remove(id) }
+
+// Keep interests across account switches but discard every previous receipt.
+pub fn Service.invalidate(mut s: Service) {
+    s.retries = Map.new()
+    s.persist = 0
+    let keys = watched(s,true)
+    for key in keys.items_view() {
+        let .Some(e) = s.entries.remove(key) else { continue }
+        s.entries.insert(key.clone(),Entry { item: e.item.clone() })
+    }
+    let stale: Vec<str> = []
+    for key in s.entries.keys_view() { if !keys.contains(key) { stale.push(key.clone()) } }
+    for key in stale { let _ = s.entries.remove(key) }
+}
+pub fn Service.connections(s: Service) -> Vec<str> {
+    let ids: Vec<str> = []
+    for id in s.clients.keys_view() { ids.push(id.clone()) }
+    move ids
+}
+
+priv fn mark(mut s: Service, key: str, returned: bool, now: u64) {
+    let .Some(e) = s.entries.remove(key) else { return }
+    if !returned || (now > e.checked && now - e.checked > 15000 && interval(e) != std.u64.MAX) { e.force = true }
+    s.entries.insert(key.clone(),move e)
+}
+
+priv fn error(message: str) -> ocdispatch.Reply {
+    ocdispatch.Reply { status: 400, json: "{\"error\":${std.json.encode(message)}}" }
+}
+
+pub fn Service.post(mut s: Service, path: str, body: std.json.Value, opened: bool, now: u64) -> ocdispatch.Reply {
+    let id = text(body,"connectionId")
+    let visible = body.get("visible") ?? .Null
+    let ok = ocdispatch.Reply { status: 200, json: r#"{"ok":true}"# }
+    if path == "/api/tracked-items/presence" {
+        if id == "" || !(visible is .Bool(_)) { return error("connectionId and visible are required") }
+        if s.clients.remove(id) is .Some(c) {
+            if !c.visible && visible == .Bool(true) {
+                for key in c.keys { mark(mut s,key,true,now) }
+            }
+            c.visible = visible == .Bool(true)
+            s.clients.insert(id.clone(),move c)
+        }
+        return move ok
+    }
+    let interest = path == "/api/tracked-items/interest"
+    if !interest && path != "/api/tracked-items/refresh" { return ocdispatch.Reply { status: 404, json: "{}" } }
+    let invalid = if interest { "connectionId and at most 300 items are required" } else { "at most 300 items are required" }
+    let .List(rows) = body.get("items") ?? .Null else { return error(invalid) }
+    if rows.len() > 300 || (interest && id == "") { return error(invalid) }
+    if interest && !opened {
+        return ocdispatch.Reply { status: 409, json: r#"{"error":"The event stream connection is not open","code":"unknown-connection"}"# }
+    }
+    let items: Map<str,Item> = Map.new()
+    for i in 0..rows.len() {
+        if parse(rows[i]) is .Some(item) { items.insert(item.key.clone(),move item) }
+    }
+    let keys: Vec<str> = []
+    let known: Vec<str> = []
+    for key in items.keys_view() {
+        if !interest {
+            mark(mut s,key,false,now)
+            continue
+        }
+        keys.push(key.clone())
+        if s.entries.get_view(key) is .Some(e) {
+            if e.fetched > 0 { known.push(public_state(e)) }
+        } else if items.lookup(key) is .Some(item) { s.entries.insert(key.clone(),Entry { item }) }
+    }
+    if !interest { return move ok }
+    s.clients.insert(id.clone(),Connection { visible: visible != .Bool(false), keys })
+    trim(mut s)
+    ocdispatch.Reply { status: 200, json: "{\"states\":[${std.text.join(known,",")}]}" }
+}
+
+pub fn Service.restore(mut s: Service, raw: str, now: u64, work_only: bool = false) {
+    let doc = std.json.Value.parse(raw) ?? return
+    if number(doc,"version") != 1 { return }
+    let .List(rows) = doc.get("items") ?? .Null else { return }
+    for i in 0..rows.len() {
+        let fetched = number(rows[i],"fetchedAt")
+        if fetched == 0 || fetched > now || now - fetched >= 43200000 { continue }
+        let .Some(item) = parse(rows[i].get("item") ?? .Null) else { continue }
+        if (work_only && item.kind != "work-item") || s.entries.contains(item.key) { continue }
+        let state = rows[i].get("state") ?? .Null
+        if !state.is_object() { state = .Null }
+        s.entries.insert(item.key.clone(),Entry { item, fetched, state })
+    }
+    trim(mut s)
+}
+
+pub fn Service.snapshot(s: Service, now: u64, work_only: bool = false) -> Option<str> {
+    if s.persist == 0 || now < s.persist { return .None }
+    let rows: Vec<str> = []
+    s.entries.for_each { _, e =>
+        if (!work_only || e.item.kind == "work-item") && e.fetched > 0 && e.fetched <= now && now - e.fetched < 43200000 { rows.push(public_state(e)) }
+    }
+    .Some("{\"version\":1,\"items\":[${std.text.join(rows,",")}]}")
+}
+
+pub fn Service.saved(mut s: Service, now: u64, success: bool) { s.persist = if success { 0 } else { now + 2000 } }
+pub fn Service.turn_finished(mut s: Service, now: u64) { if s.turn == 0 { s.turn = now + 3000 } }

@@ -1,0 +1,309 @@
+namespace core
+
+priv fn fgx_bad(c: Call) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string("Invalid references cursor")?])?
+    c.set(error, "status", c.number(400.0)?)?
+    c.set(error, "code", c.string("INVALID_REFERENCES_CURSOR")?)?
+    core.napi.js_throw(c.env, error)?
+}
+
+priv fn fgx_number(c: Call, value: u64, key: str) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_f64(c.env, c.get(value, key)?)?
+}
+
+priv fn fgx_valid_position(c: Call, pos: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !fgm_shape(c, pos, ["page", "index", "done", "repo", "status", "last"], [])? ||
+        !fgm_safe(c, c.get(pos, "page")?, 1.0)? || !fgm_safe(c, c.get(pos, "index")?, 0.0)? ||
+        !(core.napi.js_type(c.env, c.get(pos, "done")?)? is .Bool) { return false }
+    let repo = c.get(pos, "repo")?
+    if git_present(c, repo)? {
+        if !fgm_shape(c, repo, ["owner", "repo", "url"], [])? { return false }
+        for key in ["owner", "repo", "url"] { if !fgx_string(c, c.get(repo, key)?)? { return false } }
+    }
+    let status = c.get(pos, "status")?
+    if git_present(c, status)? {
+        match forge_text(c, status)? {
+            "no-repo" | "disconnected" | "invalid-context" | "error" => (),
+            _ => return false,
+        }
+    }
+    let last = c.get(pos, "last")?
+    !git_present(c, last)? || (fgm_shape(c, last, ["page", "number", "order"], [])? &&
+        fgm_safe(c, c.get(last, "page")?, 1.0)? && fgm_safe(c, c.get(last, "number")?, -9007199254740991.0)? &&
+        core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [c.get(last, "order")?])?)?)
+}
+
+priv fn fgx_scope(c: Call, input: u64, frame: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows: Vec<u64> = []
+    for context in fg_items(c, c.get(input, "contexts")?)? {
+        let fields: Vec<u64> = []
+        for key in ["directory", "repositoryId", "instance", "accountId", "bindingRevision", "primaryRemote"] {
+            fields.push(c.get(context, key)?)
+        }
+        rows.push(core.napi.js_list(c.env, fields)?)
+    }
+    let data = fg_copy(c, frame)?
+    c.set(data, "contexts", core.napi.js_list(c.env, rows)?)?
+    c.call(c.arg(2), c.undefined(), [c.method(core.napi.js_global(c.env, "JSON")?, "stringify", [data])?])?
+}
+
+pub fn fgx_start(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let frame = c.object()?
+    c.set(frame, "providerId", c.arg(1))?
+    c.set(frame, "kind", c.get(input, "kind")?)?
+    for key in ["state", "people"] {
+        let value = c.get(input, key)?
+        c.set(frame, key, if git_present(c, value)? { value } else { c.string(if key == "state" { "open" } else { "any" })? })?
+    }
+    c.set(frame, "query", c.string(forge_word(c, input, "query")?.trim())?)?
+    let discussion = forge_word(c, input, "kind")? == "discussion"
+    let scope = fgx_scope(c, input, frame)?
+    c.set(frame, "scope", scope)?
+    let cursor = c.get(input, "cursor")?
+    let contexts = c.get(input, "contexts")?
+    let positions = c.null()
+    if core.napi.js_truthy(c.env, cursor)? {
+        if discussion || !git_present(c, forge_match(c, cursor, "^[A-Za-z0-9_-]+$")?)? { fgx_bad(c)? }
+        let data = c.call(c.arg(3), c.undefined(), [cursor])?
+        if !fgm_shape(c, data, ["version", "scope", "lists"], [])? ||
+            !core.napi.js_same(c.env, c.get(data, "version")?, c.number(1.0)?)? ||
+            !core.napi.js_same(c.env, scope, c.get(data, "scope")?)? { fgx_bad(c)? }
+        positions = c.get(data, "lists")?
+        if !core.napi.js_is_array(c.env, positions)? || core.napi.js_len(c.env, positions)? > 100 ||
+            core.napi.js_len(c.env, positions)? != core.napi.js_len(c.env, contexts)? { fgx_bad(c)? }
+    }
+    let lists: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, contexts)? {
+        let context = core.napi.js_at(c.env, contexts, i)?
+        let row = fg_pick(c, context, ["directory"])?
+        c.set(row, "context", context)?
+        let page: f64 = 1.0
+        let index: f64 = 0.0
+        let done = discussion
+        let repo = c.null()
+        let status = c.null()
+        let last = c.null()
+        if git_present(c, positions)? {
+            let pos = core.napi.js_at(c.env, positions, i)?
+            if !fgx_valid_position(c, pos)? { fgx_bad(c)? }
+            last = c.get(pos, "last")?
+            page = fgx_number(c, pos, "page")?
+            if git_present(c, last)? {
+                let anchor = fgx_number(c, last, "page")?
+                page = if anchor > page - 1.0 { anchor } else { page - 1.0 }
+            } else { index = fgx_number(c, pos, "index")? }
+            done = fg_yes(c, pos, "done")?
+            repo = c.get(pos, "repo")?
+            status = c.get(pos, "status")?
+        }
+        c.set(row, "page", c.number(page)?)?
+        c.set(row, "index", c.number(index)?)?
+        c.set(row, "done", c.boolean(done))?
+        c.set(row, "repo", repo)?
+        c.set(row, "status", status)?
+        c.set(row, "last", last)?
+        c.set(row, "resume", last)?
+        c.set(row, "reads", c.number(0.0)?)?
+        lists.push(row)
+    }
+    c.set(frame, "lists", core.napi.js_list(c.env, lists)?)?
+    c.set(frame, "picked", core.napi.js_list(c.env, [])?)?
+    frame
+}
+
+priv fn fgx_order(c: Call, raw: u64, order: str) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let time = c.method(core.napi.js_global(c.env, "Date")?, "parse", [c.get(raw, if order == "updated" { "updated_at" } else { "created_at" })?])?
+    if core.napi.js_truthy(c.env, time)? { core.napi.js_f64(c.env, time)? } else { 0.0 }
+}
+
+priv fn fgx_load(c: Call, row: u64, page: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let resume = c.get(row, "resume")?
+    let anchor = git_present(c, resume)?
+    let entries: Vec<u64> = []
+    let next: f64 = -1.0
+    let found = false
+    for entry in fg_items(c, c.get(page, "entries")?)? {
+        let item = c.get(entry, "raw")?
+        if !fg_yes(c, entry, "keep")? || !fgx_valid_item(c, item)? {
+            entries.push(c.null())
+            continue
+        }
+        if anchor && !found {
+            let order = fgx_order(c, item, forge_word(c, page, "order")?)?
+            let number = fgx_number(c, item, "number")?
+            let date = fgx_number(c, resume, "order")?
+            let id = fgx_number(c, resume, "number")?
+            if order == date && id == number {
+                next = entries.len().to_f64() + 1.0
+                found = true
+            } else if next < 0.0 && (order < date || (order == date && number < id)) { next = entries.len().to_f64() }
+        }
+        entries.push(item)
+    }
+    if anchor {
+        c.set(row, "index", c.number(if next < 0.0 { entries.len().to_f64() } else { next })?)?
+        c.set(row, "resume", c.null())?
+    }
+    c.set(row, "loaded", page)?
+    c.set(row, "entries", core.napi.js_list(c.env, entries)?)?
+    if !git_present(c, c.get(row, "repo")?)? {
+        let source = c.get(page, "repo")?
+        let repo = fg_pick(c, source, ["owner"])?
+        c.set(repo, "repo", c.get(source, "name")?)?
+        c.set(repo, "url", c.get(source, "url")?)?
+        c.set(row, "repo", repo)?
+    }
+}
+
+priv fn fgx_settle(c: Call, row: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let page = c.get(row, "loaded")?
+    if !git_present(c, page)? { return false }
+    let index = fgx_number(c, row, "index")?
+    let entries = c.get(row, "entries")?
+    let count = fgs_length(c, entries)?
+    while index < count {
+        let item = c.get(entries, fg_string(c, c.number(index)?)?)?
+        if git_present(c, item)? {
+            c.set(row, "index", c.number(index)?)?
+            c.set(row, "head", item)?
+            return true
+        }
+        index += 1.0
+    }
+    c.set(row, "index", c.number(index)?)?
+    if !fg_yes(c, page, "hasMore")? || count == 0.0 {
+        c.set(row, "done", c.boolean(true))?
+        return true
+    }
+    c.set(row, "page", c.number(fgx_number(c, row, "page")? + 1.0)?)?
+    c.set(row, "index", c.number(0.0)?)?
+    c.set(row, "loaded", c.null())?
+    false
+}
+
+pub fn fgx_page(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.arg(0)
+    let row = c.arg(1)
+    if git_present(c, c.arg(2))? { fgx_load(c, row, c.arg(2))? }
+    if fgx_settle(c, row)? { return c.null() }
+    let count = fgx_number(c, row, "reads")?
+    if count >= 4.0 { return c.boolean(false) }
+    c.set(row, "reads", c.number(count + 1.0)?)?
+    let trusted = c.get(row, "trusted")?
+    let options = fg_pick(c, frame, ["kind", "state", "people", "query"])?
+    c.set(options, "page", c.get(row, "page")?)?
+    c.set(options, "remote", c.get(trusted, "primaryRemote")?)?
+    let fields: Vec<u64> = [c.get(frame, "providerId")?, c.get(trusted, "instance")?, c.get(trusted, "accountId")?, c.get(row, "directory")?]
+    for key in ["repositoryId", "bindingRevision", "primaryRemote"] { fields.push(c.get(trusted, key)?) }
+    for key in ["kind", "state", "people", "query", "page"] { fields.push(c.get(options, key)?) }
+    let result = c.object()?
+    c.set(result, "key", c.method(core.napi.js_global(c.env, "JSON")?, "stringify", [core.napi.js_list(c.env, fields)?])?)?
+    c.set(result, "options", options)?
+    result
+}
+
+priv fn fgx_before(c: Call, left: u64, right: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let a = c.get(left, "head")?
+    let b = c.get(right, "head")?
+    let order = forge_word(c, c.get(left, "loaded")?, "order")?
+    let difference = fgx_order(c, a, order)? - fgx_order(c, b, order)?
+    if difference != 0.0 { return difference > 0.0 }
+    let delta = fgx_number(c, a, "number")? - fgx_number(c, b, "number")?
+    if delta != 0.0 { return delta > 0.0 }
+    forge_word(c, left, "directory")? < forge_word(c, right, "directory")?
+}
+
+pub fn fgx_next(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.arg(0)
+    let picked = c.get(frame, "picked")?
+    while core.napi.js_len(c.env, picked)? < 30 {
+        let waiting: Vec<u64> = []
+        let best = c.null()
+        for row in fg_items(c, c.get(frame, "lists")?)? {
+            if fg_yes(c, row, "done")? || !git_present(c, c.get(row, "service")?)? { continue }
+            if !git_present(c, c.get(row, "head")?)? { waiting.push(row) }
+            else if !git_present(c, best)? || fgx_before(c, row, best)? { best = row }
+        }
+        if !waiting.is_empty() { return core.napi.js_list(c.env, waiting)? }
+        if !git_present(c, best)? { break }
+        let item = c.get(best, "head")?
+        let page = c.get(best, "loaded")?
+        let selection = c.object()?
+        c.set(selection, "list", best)?
+        c.set(selection, "raw", item)?
+        c.set(selection, "page", page)?
+        c.set(selection, "number", c.get(item, "number")?)?
+        let _ = c.method(picked, "push", [selection])?
+        let last = fg_pick(c, best, ["page"])?
+        c.set(last, "number", c.get(item, "number")?)?
+        c.set(last, "order", c.number(fgx_order(c, item, forge_word(c, page, "order")?)?)?)?
+        c.set(best, "last", last)?
+        c.set(best, "head", c.null())?
+        c.set(best, "index", c.number(fgx_number(c, best, "index")? + 1.0)?)?
+        let _ = fgx_settle(c, best)?
+    }
+    c.null()
+}
+
+pub fn fgx_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.arg(0)
+    if git_present(c, c.get(row, "status")?)? { return c.null() }
+    let failure = c.arg(1)
+    let code = forge_word(c, failure, "code")?
+    let status = "error"
+    if core.napi.js_truthy(c.env, c.get(failure, "sourceControlAccountUnavailable")?)? ||
+        core.napi.js_same(c.env, c.get(failure, "upstreamStatus")?, c.number(401.0)?)? { status = "disconnected" }
+    else if code == "GITEA_NO_REPOSITORY" { status = "no-repo" }
+    else if code.starts_with("SOURCE_CONTROL_BINDING_") || code.starts_with("SOURCE_CONTROL_LOCK_") ||
+        code == "INVALID_SOURCE_CONTROL_READ_CONTEXT" || code == "INVALID_SOURCE_CONTROL_BINDING" { status = "invalid-context" }
+    c.set(row, "done", c.boolean(true))?
+    c.set(row, "status", c.string(status)?)?
+    c.string(status)?
+}
+
+pub fn fgx_finish(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.arg(0)
+    let lists = fg_items(c, c.get(frame, "lists")?)?
+    let more = false
+    let positions: Vec<u64> = []
+    let folders = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    for row in lists {
+        let dir = c.get(row, "directory")?
+        if !core.napi.js_is_true(c.env, c.method(folders, "has", [dir])?)? {
+            let _ = c.method(folders, "set", [dir, row])?
+        }
+        if !fg_yes(c, row, "done")? { more = true }
+        positions.push(fg_pick(c, row, ["page", "index", "done", "repo", "status", "last"])?)
+    }
+    let cursor = c.null()
+    if more {
+        let data = c.object()?
+        c.set(data, "version", c.number(1.0)?)?
+        c.set(data, "scope", c.get(frame, "scope")?)?
+        c.set(data, "lists", core.napi.js_list(c.env, positions)?)?
+        let json = c.method(core.napi.js_global(c.env, "JSON")?, "stringify", [data])?
+        cursor = c.method(c.method(core.napi.js_global(c.env, "Buffer")?, "from", [json])?, "toString", [c.string("base64url")?])?
+    }
+    let repos: Vec<u64> = []
+    for dir in fg_items(c, c.arg(1))? {
+        let row = c.method(folders, "get", [dir])?
+        let repo = forge_field(c, row, "repo")?
+        let status = forge_word(c, row, "status")?
+        if status.is_empty() {
+            status = if !git_present(c, row)? { "error" } else if git_present(c, repo)? { "included" } else { "no-repo" }
+        }
+        let summary = c.object()?
+        c.set(summary, "directory", dir)?
+        c.set(summary, "status", c.string(status)?)?
+        if status == "included" { c.set(summary, "repo", repo)? }
+        repos.push(summary)
+    }
+    let out = c.object()?
+    c.set(out, "items", c.arg(2))?
+    c.set(out, "cursor", cursor)?
+    c.set(out, "hasMore", c.boolean(more))?
+    c.set(out, "total", c.get(c.arg(2), "length")?)?
+    c.set(out, "repositories", core.napi.js_list(c.env, repos)?)?
+    out
+}

@@ -1,0 +1,250 @@
+namespace server
+
+priv fn assist_excerpt(text: str, limit: u64) -> str {
+    let length = action_units(text)
+    if length <= limit { return text.clone() }
+    let marker = "\n[Content omitted]\n"
+    if limit <= marker.len() { return model_prefix(text, limit) }
+    let tail = (limit - marker.len()) / 2
+    let head = model_prefix(text, limit - marker.len() - tail)
+    let start = model_prefix(text, length - tail).len()
+    "$head$marker${text[start..text.len()]}"
+}
+
+priv fn assist_system(recap: bool, suggestion: bool) -> str {
+    let names: Vec<str> = []
+    if suggestion { names.push("\"quote\" (string), \"replies\" (array of strings)") }
+    if recap { names.push("\"recap\" (string)") }
+    let lines: Vec<str> = ["Return exactly one JSON object with these fields: ${std.text.join(names, ", ")}."]
+    if recap {
+        lines.push("recap: WRITE ONE SHORT SENTENCE of at most 20 words. State the single most important result or finding. Skip the backstory, steps, and secondary details.")
+        lines.push("Write the recap for the person using the app, not for someone reviewing its code. Name the feature and the concrete difference the user will notice. Replace generic \"implemented and tested\" summaries with what now works differently or what was learned. File paths, internal module names, test counts, and lists of checks belong in the recap only when they are the subject of the user's request. Preserve a specific finding or limitation when it changes the meaning of the result.")
+        lines.push("For a closing exchange such as a commit, push, acknowledgment, or thank-you, summarize the substantive work from the preceding answers. Commit bookkeeping, authorship, branch names, and hashes are secondary and usually omitted. A recap saying only that optimizations or changes were committed does not serve this purpose.")
+        lines.push("Use the latest state of that work. Distinguish recommendations from actions already performed, and implementations from verified deployments. Retain the reported conclusion without recalculating detailed lists. Earlier unrelated topics are not part of the recap.")
+    }
+    if suggestion {
+        lines.push("quote and replies become one-click answers under the latest assistant response. First decide whether that response leaves something for the user to answer: a question, a choice between options, a request for approval, or an offer to do more, such as \"I can commit and push this if you want\". Judge the meaning, not the punctuation: an offer needs no question mark.")
+        lines.push("These do not count: a question the response answers itself, a question it only quotes or reports, a question inside a draft, code or other text prepared for someone else, a greeting such as \"how can I help?\", a courtesy closing such as \"let me know if you have questions\", a note that work is finished, and the agent saying what it will do next by itself or what it is waiting for from tests, builds or other agents. In those cases return \"\" and [].")
+        lines.push("quote: copy the one sentence that asks or offers, character for character from the latest response, with its Markdown and punctuation. Never translate, shorten, join or correct it. If the options are a list, quote the sentence that introduces the choice. If several things are asked, quote the one the replies answer, preferring the decision that blocks the work. Return \"\" when nothing is asked or offered.")
+        lines.push("replies: up to three messages the user can send unchanged, written in the user's voice to the agent. Each names its decision so it makes sense on its own, in one short sentence, ideally under 70 characters. A bare \"Yes\" or \"Option A\" is not enough.")
+        lines.push("For a choice, give one reply per option the response offers, the recommended one first. For a yes or no decision, give the approval and, when it is a real alternative, the refusal or the other path the response names. For a simple offer, one accepting reply is enough. Replies must differ in what the agent would do next, never only in wording. Do not invent a compromise, a different order of work or a request for more detail to fill the list: one good reply is better than two with a made-up one, and a third belongs only to a third option the response itself names.")
+        lines.push("When the response asks for several separate decisions, a reply that settles one leaves the rest open. If it recommends an answer to each, the first reply accepts all of its recommendations together, naming them briefly.")
+        lines.push("Use only options and facts present in the conversation. Never add a commit, push, merge, release, deletion, payment or message to other people that the response did not itself offer.")
+        lines.push("Return [] for replies, and still return quote, when only the user knows the answer: a name, a value, a file, what they saw on their screen, or an open \"what do you think?\".")
+        lines.push("When nothing is asked or offered but work the user requested is unfinished, quote is \"\" and replies holds one message that continues exactly that work. Finished work, an explanation that was asked for, a plan nobody asked to execute and a caveat about something untested are not unfinished work: return [].")
+    }
+    lines.push("Each turn ends with the session record of what actually ran, outputs omitted. When a response says it could not summarize or confirm the work, take what was done from that record and leave the missing summary or confirmation out. Never call recorded work missing, undone or unconfirmed, and never present a failed, stopped or unfinished step as successful. Without a record, claim no work beyond what the response reports.")
+    if suggestion { lines.push("No reply asks to repeat recorded work that succeeded.") }
+    lines.push("Language: every requested field except quote follows the latest user-authored communication, including the user's comments on quotes. Ignore the language of the quoted material, code, logs, assistant responses, and these instructions. For a language-neutral acknowledgment use recent user-authored communication. Keep technical names unchanged where useful.")
+    if recap && suggestion { lines.push("Keep recap and replies independent: recap may carry earlier substantive work forward, while replies answer only the latest response.") }
+    std.text.join(lines, "\n")
+}
+
+priv struct AssistPrompt {
+    priv text: str
+    priv language: str
+}
+
+priv fn assist_render(turn: AssistTurn, number: u64, user: str, answer: str, activity: str) -> str {
+    let suffix = if turn.complete { "" } else { " (interrupted before a final response)" }
+    let label = if turn.complete { "Assistant final response:" } else { "Assistant progress before interruption:" }
+    "Turn $number$suffix\nUser message with attached context:\n$user\n$label\n$answer\nWhat actually ran in this turn, from the session record:\n$activity"
+}
+
+priv fn assist_activity(turn: AssistTurn) -> str {
+    if turn.tools.is_empty() { return "none" }
+    let labels: Vec<str> = []
+    for i in 0..std.num.min(turn.tools.len(), 10) { labels.push(turn.tools[turn.tools.len() - 1 - i].clone()) }
+    "Tools: ${std.text.join(labels, "; ")}"
+}
+
+priv fn assist_prompt(ctx: AssistContext, recap: bool, suggestion: bool, budget: u64) -> Option<AssistPrompt> {
+    if budget < 1000 || ctx.turns.is_empty() { return .None }
+    let comments: Vec<str> = []
+    for turn in ctx.turns { if !turn.authored.is_empty() { comments.push(turn.authored.clone()) } }
+    let language = assist_excerpt(std.text.join(comments, "\n"), std.num.min(3600, budget / 5))
+    let header = "Recent conversation turns, oldest first. Older turns may be omitted.\n\n"
+    let requested: Vec<str> = []
+    if recap { requested.push("a reminder of the recent substantive work in recap") }
+    if suggestion { requested.push("what the latest response asks or offers in quote, with the ready answers in replies") }
+    let footer = "\n\n--- End of conversation evidence ---\n\nRecent user-authored communication, excluding attached quotes, oldest first:\n\n$language\n\nReturn ${std.text.join(requested, ", and ")}."
+    let available = budget - header.len() - action_units(footer)
+    for start in 0..ctx.turns.len() {
+        let kept: Vec<str> = []
+        for i in start..ctx.turns.len() {
+            let turn = ctx.turns.get_view(i)?
+            let text = ctx.history.turns.get_view(i)?
+            kept.push(assist_render(turn, i - start + 1, text.user, text.assistant, assist_activity(turn)))
+        }
+        let body = std.text.join(kept, "\n\n---\n\n")
+        if action_units(body) <= available { return .Some(AssistPrompt { text: "$header$body$footer", language }) }
+    }
+    let last = ctx.turns.len() - 1
+    let turn = ctx.turns.get_view(last)?
+    let text = ctx.history.turns.get_view(last)?
+    let clipped = assist_clip(turn, text, available)?
+    .Some(AssistPrompt { text: "$header$clipped$footer", language })
+}
+
+priv fn assist_clip(turn: AssistTurn, text: ocproxy.HistoryTurn, available: u64) -> Option<str> {
+    let activity = assist_excerpt(assist_activity(turn), available / 4)
+    let base = action_units(assist_render(turn, 1, "", "", activity))
+    if base + 128 > available { return .None }
+    let space = available - base
+    let answer_length = action_units(text.assistant)
+    let spare = if answer_length >= space { 0 } else { space - answer_length }
+    let user = std.num.min(action_units(text.user), std.num.max(space / 3, spare))
+    let question = assist_excerpt(text.user, user)
+    let answer = assist_excerpt(text.assistant, space - user)
+    .Some(assist_render(turn, 1, question, answer, activity))
+}
+
+priv fn assist_json(raw: str) -> Option<std.json.Value> {
+    let chunks = raw.split("```")
+    let text = if chunks.len() >= 3 { chunks[1].trim() } else { raw.trim() }
+    let start = text.find("{") ?? return .None
+    let quoted = false
+    let escaped = false
+    let depth: u64 = 0
+    for i in start..text.len() {
+        let c = text.byte(i)
+        if escaped { escaped = false; continue }
+        if quoted && c == 92 { escaped = true; continue }
+        if c == 34 { quoted = !quoted; continue }
+        if quoted { continue }
+        if c == 123 { depth += 1 }
+        if c == 125 {
+            depth -= 1
+            if depth == 0 { return try std.json.Value.parse(text[start..i + 1]) }
+        }
+    }
+    .None
+}
+
+priv fn assist_script(text: str, cyrillic: bool) -> bool {
+    for c in text.chars() {
+        if cyrillic {
+            if c >= 1024 && c <= 1279 { return true }
+        } else if (c >= 12352 && c <= 12543) || (c >= 19968 && c <= 40959) || (c >= 44032 && c <= 55215) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn assist_matches(text: str, language: str) -> bool {
+    if !language.is_empty() {
+        for script in [true, false] {
+            if assist_script(text, script) && !assist_script(language, script) { return false }
+        }
+    }
+    true
+}
+
+priv struct AssistReplies {
+    priv replies: Vec<str> = []
+    priv quote: str = ""
+    priv asked: bool = false
+}
+
+priv fn assist_flat(text: str, spoken: bool) -> str {
+    let out = ""
+    let space = false
+    for c in text.chars() {
+        if spoken && (c == 42 || c == 95 || c == 96 || c == 126) { continue }
+        if plain_space(c) { space = !out.is_empty(); continue }
+        if space { out.push(" "); space = false }
+        std.text.push_char(mut out, c)
+    }
+    out
+}
+
+priv fn assist_prose(text: str) -> str {
+    let out = ""
+    let fence: Option<(u8,u64)> = .None
+    for line in text.replace("\r","\n").replace(" ","\n").replace(" ","\n").split("\n") {
+        let start = plain_blanks(line, 0)
+        let marker = plain_fence(line, start)
+        if fence is .Some((kind, size)) {
+            if marker == .Some((kind, size)) && plain_blanks(line, start + size) == line.len() { fence = .None }
+        } else if marker.is_some() {
+            fence = marker
+        } else {
+            out.push(line)
+            out.push("\n")
+        }
+    }
+    assist_flat(out, true)
+}
+
+priv fn assist_replies(raw: std.json.Value, answer: str, language: str) -> AssistReplies {
+    let quote = plain_trim(field_text(raw, "quote"))
+    let question = assist_flat(quote, true)
+    let result = AssistReplies { asked: !question.is_empty() }
+    if result.asked {
+        if assist_prose(answer).contains(question) {
+            if action_units(quote) <= 600 { result.quote = quote.clone() }
+        } else if assist_flat(answer, true).contains(question) { return AssistReplies {} }
+    }
+    let limit: u64 = if quote.is_empty() { 1 } else { 3 }
+    let seen: Vec<str> = []
+    let listed = context_field(raw, "replies")
+    if listed.is_array() {
+        for i in 0..listed.len() {
+            let .Some(item) = listed.at_view(i) else { continue }
+            let .Some(text) = item.as_str() else { continue }
+            let reply = assist_flat(text, false)
+            if reply.is_empty() || reply.starts_with("/") || action_units(reply) > 500 || seen.contains(reply) { continue }
+            seen.push(reply.clone())
+            if assist_matches(reply, language) { result.replies.push(reply) }
+            if seen.len() == limit { break }
+        }
+    }
+    result
+}
+
+priv struct AssistResult {
+    priv recap: str
+    priv answer: AssistReplies
+}
+
+priv fn assist_generate(config: Access, settings: std.json.Value, ctx: AssistContext, recap: bool, suggestion: bool)
+    -> Option<AssistResult> needs { http.Client, DispatchGate, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !dispatch_allowed(config) { return .None }
+    let input = std.json.object()
+    input.push("preferredProviderID", .Str(ctx.history.provider.clone()))
+    input.push("preferredModelID", .Str(ctx.history.model.clone()))
+    input.push("directory", .Str(config.root.clone()))
+    let options = input.finish()
+    let (status, desc) = model_describe(config, settings, options)
+    if status != 200 || !desc.is_object() || !dispatch_allowed(config) { return .None }
+    if context_field(desc, "localEndpoint") == .Bool(true) && field_text(desc, "providerID") == ctx.history.provider &&
+        field_text(desc, "modelID") == ctx.history.model { return .None }
+    let system = assist_system(recap, suggestion)
+    let capacity = context_field(desc, "inputCharBudget").as_u64()?
+    let overhead = action_units(system) + 512
+    if capacity <= overhead { return .None }
+    let cap = context_field(desc, "inputTokenCap").as_u64() ?? 0
+    let budget = std.num.min(capacity - overhead, 32000)
+    let prompt = assist_prompt(ctx, recap, suggestion, budget)?
+    loop {
+        let fit = model_fitting(prompt.text, system, budget, cap)
+        if fit >= action_units(prompt.text) { break }
+        if fit >= budget { return .None }
+        budget = fit
+        prompt = assist_prompt(ctx, recap, suggestion, budget)?
+    }
+    let request = service_replace(options, "prompt", .Some(.Str(prompt.text.clone())))
+    request = service_replace(request, "system", .Some(.Str(system)))
+    request = service_replace(request, "onOverflow", .Some(.Str("error")))
+    request = service_replace(request, "timeoutMs", .Some(std.json.Value.from_u64(120000)))
+    if !dispatch_allowed(config) { return .None }
+    let (code, response) = model_generate(config, settings, request)
+    if code != 200 || !dispatch_allowed(config) { return .None }
+    let raw = assist_json(field_text(response, "text"))?
+    let a = if recap { model_prefix(plain_trim(field_text(raw, "recap")), 320) } else { "" }
+    if !assist_matches(a, prompt.language) { a = "" }
+    let answer = if suggestion { assist_replies(raw, ctx.history.turns[ctx.history.turns.len() - 1].assistant, prompt.language) } else { AssistReplies {} }
+    if a.is_empty() && answer.quote.is_empty() && answer.replies.is_empty() { return .None }
+    .Some(AssistResult { recap: a, answer })
+}

@@ -1,0 +1,45 @@
+namespace server
+
+// A webhook run that asked for read-only agents, or got them from the
+// administrator's policy. None means the limit could not be read, and then no
+// agent may start.
+priv fn workflow_read_only(config:Access,scope:ocflow.Scope) -> Option<bool> needs { std.os.Libc } {
+    if scope.session != "" { return .Some(false) }
+    queue_value(event_continuation(config,scope.fresh)?,"read_only").as_bool()
+}
+
+// Session rules come after the agent's own and the last match wins. Keep the
+// agent's own limits on the three tools, and deny whatever it would ask about,
+// since nobody answers a permission question in a triggered run.
+priv fn read_only_rules(agent:std.json.Value,answer:bool) -> Option<std.json.Value> {
+    let tools = ["read","grep","glob"]
+    let rules:Vec<std.json.Value> = [squad_rule("*","deny")]
+    for tool in tools { rules.push(squad_rule(tool,"allow")) }
+    let limits = agent.get("permissions") ?? return .None
+    if !limits.is_array() { return .None }
+    for i in 0..limits.len() {
+        let rule = limits.at(i) ?? return .None
+        for tool in tools {
+            if !ocplugins.matches(tool,field_text(rule,"action")) { continue }
+            let effect = if field_text(rule,"effect") == "allow" { "allow" } else { "deny" }
+            rules.push(squad_rule(tool,effect,field_text(rule,"resource")))
+        }
+    }
+    if answer { rules.push(squad_rule("openchamber_workflow_answer","allow")) }
+    .Some(queue_list(rules))
+}
+
+// Without a name OpenCode uses the agent it lists first.
+priv fn workflow_read_rules(config:Access,agent:str,answer:bool) -> Option<std.json.Value>
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc } {
+    let rows = queue_value(dispatch_get(config,"/api/agent")?,"data")
+    if agent == "" { return read_only_rules(rows.at(0) ?? return .None,answer) }
+    let .Ok(row) = selection_entry(rows,agent) else { return .None }
+    read_only_rules(row,answer)
+}
+
+priv fn workflow_permissions(config:Access,scope:ocflow.Scope,item:std.json.Value,agent:str,rules:std.json.Value)
+    -> Option<std.json.Value> needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc } {
+    if !workflow_read_only(config,scope)? { return .Some(rules.clone()) }
+    workflow_read_rules(config,agent,field_text(item,"schema") != "")
+}

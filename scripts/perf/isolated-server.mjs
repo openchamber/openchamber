@@ -18,11 +18,12 @@
  */
 
 import { execFileSync, spawn } from "node:child_process"
+import { randomBytes } from "node:crypto"
 import { cpSync, createWriteStream, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { connect } from "node:net"
 import { platform } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
-import { fileURLToPath, pathToFileURL } from "node:url"
+import { fileURLToPath } from "node:url"
 import process from "node:process"
 
 import { wait } from "./cdp.mjs"
@@ -31,6 +32,71 @@ import { acquireMacHeavyJob } from "../lib/mac-check-coordination.mjs"
 import { AGENT_READ_FILES, agentReadFileContent, fixtureProviderConfig } from "./fixture-provider.mjs"
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..")
+export const bloodRoot = process.env.OPENCHAMBER_HMR_BLOOD || process.env.OPENCHAMBER_DESKTOP_BLOOD_ROOT
+export function bloodExecutable(name, root = bloodRoot) {
+  if (!root) throw new Error("Set OPENCHAMBER_HMR_BLOOD to the absolute path of an unpacked Blood package")
+  const file = join(root, "bin", process.platform === "win32" ? `${name}.exe` : name)
+  if (resolve(file) !== file || !existsSync(file)) throw new Error(`Missing Blood executable: ${file}`)
+  return file
+}
+
+// Use the UI session API. A managed server serving a UI does not grant
+// the CLI's disposable session-work permissions.
+export function profileSessions(port, directory) {
+  if (!/^\d+$/.test(String(port)) || Number(port) < 1 || Number(port) > 65535) throw new Error("Invalid profile port")
+  const origin = `http://127.0.0.1:${port}`
+  const headers = { origin, "sec-fetch-site": "same-origin", "content-type": "application/json" }
+  const signIn = async () => {
+    const response = await fetch(`${origin}/auth/session`, { headers, redirect: "error", signal: AbortSignal.timeout(30000) })
+    const cookie = response.headers.getSetCookie().find(line => line.startsWith(`oc_local_${port}=`))
+    if (!response.ok || !cookie) throw new Error(`Expected a local profile server on port ${port}, got ${response.status}`)
+    headers.cookie = cookie.split(";")[0]
+  }
+  let login
+  const request = async (path, body, signal = AbortSignal.timeout(30000), retry = true) => {
+    await (login ??= signIn())
+    const response = await fetch(`${origin}/api/${path}`, {
+      signal, redirect: "error", headers,
+      method: body === undefined ? "GET" : "POST",
+      body: JSON.stringify(body),
+    })
+    if (response.status === 401 && retry) {
+      await response.body?.cancel()
+      login = signIn()
+      return request(path, body, signal, false)
+    }
+    if (!response.ok) throw Object.assign(new Error(`${path} answered ${response.status}`), { status: response.status })
+    if (response.status !== 204) return response.json()
+  }
+  const messages = async (id, signal) => (await request(`session/${encodeURIComponent(id)}/message?limit=200`, undefined, signal)).data
+  const busy = async (id, signal) => Boolean((await request("session/active", undefined, signal)).data[id])
+  return {
+    request, messages, busy,
+    async create(title) {
+      return (await request("session", { title, location: { directory } })).data.id
+    },
+    async send(id, text, { model, agent, waitForReply = false, timeout = 120 } = {}) {
+      const signal = AbortSignal.timeout(timeout * 1000)
+      const path = `session/${encodeURIComponent(id)}`
+      if (model) {
+        const [providerID, ...parts] = model.split("/")
+        const [name, variant] = parts.join("/").split("#")
+        if (!providerID || !name) throw new Error(`Invalid profile model ${model}`)
+        await request(`${path}/model`, { model: { providerID, id: name, variant } }, signal)
+      }
+      if (agent) await request(`${path}/agent`, { agent }, signal)
+      const receipt = (await request(`${path}/prompt`, { text }, signal)).data.id
+      if (!receipt) throw new Error("No prompt id returned")
+      if (!waitForReply) return receipt
+      while (true) {
+        const history = await messages(id, signal)
+        const at = history.findIndex(message => message.id === receipt)
+        if (at > 0 && history.slice(0, at).some(message => message.type === "assistant") && !await busy(id, signal)) return receipt
+        await wait(250)
+      }
+    },
+  }
+}
 const FIXTURE_SCRIPT = join(REPO_ROOT, "scripts/perf/fixture-provider.mjs")
 
 const HELP = `Usage: bun run profile:serve -- [options]
@@ -40,11 +106,11 @@ keeps them running until Ctrl-C, which stops both. Point the profile:*
 commands at the printed URL with --dir <root>/project.
 
 Options:
-  --repo <checkout>        Checkout whose server and CLI run (default: this one)
-  --dist <directory>       Built UI to serve (default: <repo>/packages/web/dist;
+  --repo <checkout>        Checkout whose UI runs (default: this one)
+  --dist <directory>       Built UI to serve (default: <repo>/dist;
                            the diagnostic build is <repo>/tmp/web-dist-diag)
   --root <directory>       State, project and seed directories
-                           (default: tmp/perf-serve)
+                           (default: .tmp/perf-serve)
   --fresh                  Restore state from <root>/seed before starting, or
                            start empty when there is no seed
   --port <port>            Server port (default: 4799)
@@ -247,26 +313,34 @@ export const snapshotState = (state, seed) => {
 }
 
 /**
- * Starts `node <repo>/packages/web/bin/cli.js serve` on `dist` with an
+ * Starts the packaged server on `dist` with an
  * isolated home under `state`. With `project` null it is a first run: no
  * project directory, no settings written, the server started from the empty
  * home, so it starts as a brand-new install does. Resolves once it answers HTTP, with the served
  * main chunk checked against the build's index.html. `env` adds variables to
  * the server's (and so OpenCode's) environment.
  */
-export const startIsolatedServer = async ({ repo, dist, state, project, port, fixturePort, opencodeBinary = defaultOpencodeBinary(), logFile, env: extraEnv = {}, launch = spawn }) => {
+export const startIsolatedServer = async ({ dist, state, project, port, fixturePort, opencodeBinary = defaultOpencodeBinary(), logFile, env: extraEnv = {}, launch = spawn }) => {
+  const executable = bloodExecutable("openchamber-server")
   if (await portInUse(port)) throw new Error(`Port ${port} is already in use; stop that server or pass another port.`)
   const built = builtMainChunk(dist)
   if (!built) throw new Error(`${dist}/index.html has no main chunk; build it first.`)
+  assertStateResettable(state)
+  for (const entry of [...STATE_OWNED_ENTRIES, "home/.config", "home/.config/opencode", "home/.config/opencode/opencode.json"]) {
+    if (lstatOrNull(join(state, entry))?.isSymbolicLink()) throw new Error(`Refusing linked profile path: ${entry}`)
+  }
   const createsState = STATE_OWNED_ENTRIES.every((entry) => !existsSync(join(state, entry)))
-  mkdirSync(join(state, "home"), { recursive: true })
-  mkdirSync(join(state, "oc-data"), { recursive: true })
+  mkdirSync(join(state, "home"), { recursive: true, mode: 0o700 })
+  mkdirSync(join(state, "oc-data"), { recursive: true, mode: 0o700 })
   if (createsState) markStateOwned(state)
   if (project) {
     ensureProject(project)
     writeSettings(state, project)
   }
   const config = { ...fixtureProviderConfig(fixturePort), model: "perf/stream-300cps", small_model: "perf/stream-1200cps", autoupdate: false, share: "disabled" }
+  const configRoot = join(state, "home/.config/opencode")
+  mkdirSync(configRoot, { recursive: true, mode: 0o700 })
+  writeFileSync(join(configRoot, "opencode.json"), JSON.stringify(config), { mode: 0o600 })
   const env = {
     HOME: join(state, "home"),
     USER: process.env.USER ?? "",
@@ -276,14 +350,16 @@ export const startIsolatedServer = async ({ repo, dist, state, project, port, fi
     LANG: process.env.LANG ?? "en_US.UTF-8",
     OPENCHAMBER_DATA_DIR: join(state, "oc-data"),
     OPENCHAMBER_SKIP_ONBOARDING: "1",
-    OPENCHAMBER_DIST_DIR: dist,
-    OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
+    OPENCHAMBER_LOCAL_PERSISTENT: "1",
+    OPENCHAMBER_LOCAL_DIRECTORY: project ?? join(state, "home"),
+    OPENCHAMBER_LOCAL_CLI_UI: "1",
+    OPENCHAMBER_LOCAL_TOKEN: randomBytes(32).toString("hex"),
+    OPENCHAMBER_LOCAL_DIST: dist,
+    OPENCODE_DISABLE_MODELS_FETCH: "1",
     ...extraEnv,
   }
   if (opencodeBinary) env.OPENCODE_BINARY = opencodeBinary
-  const sourceResolver = join(repo, "packages/web/scripts/register-server-sources.mjs")
-  const preload = existsSync(sourceResolver) ? ["--import", pathToFileURL(sourceResolver).href] : []
-  const child = launch(process.execPath, [...preload, join(repo, "packages/web/bin/cli.js"), "serve", "--port", String(port), "--foreground"], {
+  const child = launch(executable, ["--port", String(port)], {
     cwd: project ?? join(state, "home"),
     env,
     // Its own process group, so stopping it stops the OpenCode it manages.
@@ -318,7 +394,7 @@ export const startIsolatedServer = async ({ repo, dist, state, project, port, fi
 }
 
 const parseArgs = (argv) => {
-  const options = { repo: REPO_ROOT, dist: null, root: join(REPO_ROOT, "tmp/perf-serve"), fresh: false, port: 4799, fixturePort: 4798, opencodeBinary: defaultOpencodeBinary() }
+  const options = { repo: REPO_ROOT, dist: null, root: join(REPO_ROOT, ".tmp/perf-serve"), fresh: false, port: 4799, fixturePort: 4798, opencodeBinary: defaultOpencodeBinary() }
   for (let index = 0; index < argv.length; index += 1) {
     const value = argv[index]
     if (value === "--help") { console.log(HELP); process.exit(0) }
@@ -331,7 +407,7 @@ const parseArgs = (argv) => {
     else if (value === "--opencode-binary") options.opencodeBinary = resolve(argv[++index])
     else throw new Error(`Unknown option: ${value}`)
   }
-  options.dist = options.dist ?? join(options.repo, "packages/web/dist")
+  options.dist = options.dist ?? join(options.repo, "dist")
   return options
 }
 
@@ -342,7 +418,7 @@ const main = async () => {
   const state = join(options.root, "state")
   // The fixture log is opened before startServer creates anything under the
   // root, so a first run on a new --root needs the directory made here.
-  mkdirSync(options.root, { recursive: true })
+  mkdirSync(options.root, { recursive: true, mode: 0o700 })
   if (options.fresh) restoreState(state, join(options.root, "seed"))
   const fixture = await startFixture({ port: options.fixturePort, logFile: join(options.root, "fixture.log"), launch: spawnProfileProcess })
   let server

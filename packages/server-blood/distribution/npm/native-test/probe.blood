@@ -1,0 +1,24 @@
+namespace core
+
+pub fn probe_bind(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.closure("probe.invoke", c.arg(0))?
+}
+
+// The native frame ends before Promise settlement. Only the V8-owned
+// continuation can keep the receiver alive across the asynchronous gap.
+pub fn probe_resume(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let resume = c.closure("probe.invoke", c.receiver())?
+    c.method(c.arg(0), "then", [resume])?
+}
+
+pub fn probe_invoke(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.args.is_empty() { core.napi.js_raise(c.env, "TypeError", "Missing callback")? }
+    c.call(c.arg(0), c.receiver(), c.args.view_of()[1..c.args.len()])?
+}
+
+pub fn probe_pipe(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let streams = core.napi.js_builtin(c.env, "node:stream/promises")?
+    let options = c.object()?
+    c.set(options, "signal", c.arg(2))?
+    c.method(streams, "pipeline", [c.arg(0), c.arg(1), options])?
+}

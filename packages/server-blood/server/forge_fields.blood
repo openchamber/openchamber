@@ -1,0 +1,167 @@
+namespace server
+
+priv fn fw_numeric_id(name: str) -> bool {
+    for c in name.chars() { if c < 48 || c > 57 { return false } }
+    !name.is_empty()
+}
+
+priv fn fw_fields_plan(route: u32, doc: std.json.Value, b: ScmBinding) -> Option<ForgePlan> {
+    if doc.len() != 10 { return .None }
+    let target = doc.get("target") ?? return .None
+    let number = gl_id(target,"number")
+    let pull = route == 2549 || route == 2551 || route == 2553
+    let path = "/issues/$number"
+    let body = ""
+    if route == 2549 || route == 2550 {
+        let state = field_text(doc,"state")
+        if state != "open" && state != "closed" { return .None }
+        let payload = std.json.object()
+        payload.push("state",.Str(state))
+        body = std.json.encode(payload.finish())
+    } else {
+        let field = match route {
+            2551 => "labels",
+            2552 => "labels",
+            2553 => "reviewers",
+            2554 => "assignees",
+            _ => return .None,
+        }
+        let names = hub_names(doc.get(field) ?? .Null,field,if field == "labels" { 100 } else { 50 }) ?? return .None
+        if field == "reviewers" {
+            for name in names { if !fw_numeric_id(name) { return .None } }
+            path = "/pulls/$number/requested_reviewers"
+        }
+        if field == "labels" { path.push("/labels") }
+        body = std.json.encode(names)
+    }
+    .Some(ForgePlan { route, number, pull, head: field_text(target,"head"), base: field_text(target,"base"),
+        sha: field_text(target,"headSha"), path, body })
+}
+
+priv fn fw_label_ids(labels: std.json.Value, names: Vec<str>) -> Option<Vec<u64>> {
+    let ids: Vec<u64> = []
+    for name in names {
+        let id: u64 = 0
+        for i in 0..labels.len() {
+            let label = labels.at(i) ?? return .None
+            if field_text(label,"name") == name && gl_id(label,"id") != 0 {
+                id = gl_id(label,"id")
+                break
+            }
+        }
+        if id == 0 { return .None }
+        ids.push(id)
+    }
+    .Some(move ids)
+}
+
+priv fn fw_learn_users(users: std.json.Value, mut known: Map<str,str>) -> Vec<str> {
+    let logins: Vec<str> = []
+    if !users.is_array() { return logins }
+    for i in 0..users.len() {
+        let user = users.at(i) ?? .Null
+        let id = gl_id(user,"id")
+        let login = field_text(user,"login")
+        if id == 0 || login.is_empty() { continue }
+        known.insert("$id",login.clone())
+        logins.push(login.clone())
+    }
+    logins
+}
+
+priv fn fw_reviewed(reviews: std.json.Value, remove: Vec<str>) -> bool {
+    for i in 0..reviews.len() {
+        let review = reviews.at(i) ?? .Null
+        let state = field_text(review,"state")
+        if state != "APPROVED" && state != "REQUEST_CHANGES" && state != "COMMENT" { continue }
+        if ((review.get("dismissed") ?? .Null).as_bool() ?? false) { continue }
+        if remove.contains(field_text(review.get("user") ?? .Null,"login")) { return true }
+    }
+    false
+}
+
+priv fn fw_people_body(field: str, logins: Vec<str>) -> str {
+    let payload = std.json.object()
+    payload.push(field,hub_strings(logins))
+    std.json.encode(payload.finish())
+}
+
+priv fn fw_fields_run(plan: ForgePlan, g: ScmGrant, project: std.json.Value, current: std.json.Value,
+    outcome: ForgeOutcome, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut tx: ForgeTx) -> ScmReply
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let failed = scm_error(502,"MALFORMED_PROVIDER_RESPONSE")
+    let missing = scm_error(422,"SOURCE_CONTROL_MUTATION_FAILED")
+    let unknown = scm_error(409,"SOURCE_CONTROL_MUTATION_OUTCOME_UNKNOWN")
+    let path = "/repos/${g.binding.owner}/${g.binding.repo}${plan.path}"
+    let empty = std.json.object().finish()
+    if plan.route == 2549 || plan.route == 2550 {
+        let data = std.json.Value.parse(plan.body) ?? return failed
+        let reply = fw_send(http.Method.Patch,path,plan.body,g,dir,config,meta,pages,mut tx) ?? return fw_error(tx)
+        if gl_id(reply,"number") != plan.number || field_text(reply,"state") != field_text(data,"state") { return unknown }
+        return fw_done(g,plan,outcome,data)
+    }
+    let names = std.json.decode<Vec<str>>(plan.body) ?? return failed
+    if plan.route == 2551 || plan.route == 2552 {
+        let ids: Vec<u64> = []
+        if !names.is_empty() {
+            let labels = fr_collect(g,"/labels",dir,config,meta,pages) ?? return failed
+            ids = fw_label_ids(labels,names) ?? return missing
+        }
+        let body = "{\"labels\":${std.json.encode(ids)}}"
+        let reply = fw_send(http.Method.Put,path,body,g,dir,config,meta,pages,mut tx) ?? return fw_error(tx)
+        if !reply.is_array() { return unknown }
+        return fw_done(g,plan,outcome,empty)
+    }
+    let reviewers = plan.route == 2553
+    let field = if reviewers { "requested_reviewers" } else { "assignees" }
+    let known = Map.new<str,str>()
+    let existing = fw_learn_users(current.get(field) ?? .Null,mut known)
+    let lookup = reviewers
+    for name in names { if fw_numeric_id(name) && !known.contains(name) { lookup = true } }
+    if lookup {
+        let users = if reviewers {
+            fr_collect(g,"/collaborators",dir,config,meta,pages) ?? return failed
+        } else {
+            fr_get(g,"/assignees",dir,config,meta,pages) ?? return failed
+        }
+        if !users.is_array() { return failed }
+        let _ = fw_learn_users(users,mut known)
+    }
+    let wanted: Vec<str> = []
+    for name in names {
+        if fw_numeric_id(name) { wanted.push(known.get(name) ?? return missing) }
+        else { wanted.push(name.clone()) }
+    }
+    if !reviewers {
+        let body = fw_people_body("assignees",wanted)
+        let reply = fw_send(http.Method.Patch,path,body,g,dir,config,meta,pages,mut tx) ?? return fw_error(tx)
+        if fw_target(plan,g,reply,outcome.digest).is_none() { return unknown }
+        let users = reply.get("assignees") ?? .Null
+        if !users.is_null() && !users.is_array() { return unknown }
+        let actual: Vec<str> = []
+        for i in 0..users.len() { actual.push(field_text(users.at(i) ?? .Null,"login")) }
+        actual.sort()
+        wanted.sort()
+        if actual.len() != wanted.len() { return unknown }
+        for i in 0..actual.len() { if actual[i] != wanted[i] { return unknown } }
+        return fw_done(g,plan,outcome,empty)
+    }
+    let add: Vec<str> = []
+    let remove: Vec<str> = []
+    for login in wanted { if !existing.contains(login) { add.push(login.clone()) } }
+    for login in existing { if !wanted.contains(login) { remove.push(login.clone()) } }
+    if !remove.is_empty() {
+        let reviews = fr_collect(g,"/pulls/${plan.number}/reviews",dir,config,meta,pages) ?? return failed
+        if fw_reviewed(reviews,remove) { return scm_error(400,"GITEA_REVIEWER_HAS_REVIEWED") }
+    }
+    // Both writes share one reservation. A failed removal after a successful
+    // addition must leave the key uncertain, even for an explicit rejection.
+    if !add.is_empty() {
+        let _ = fw_send(http.Method.Post,path,fw_people_body("reviewers",add),g,dir,config,meta,pages,mut tx) ?? return fw_error(tx)
+    }
+    if !remove.is_empty() {
+        let _ = fw_send(http.Method.Delete,path,fw_people_body("reviewers",remove),g,dir,config,meta,pages,mut tx) ?? return fw_error(tx)
+    }
+    fw_done(g,plan,outcome,empty)
+}

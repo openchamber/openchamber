@@ -1,0 +1,91 @@
+namespace ocfiles
+
+priv fn sent(root: Root, path: str, text: str, replace: bool) -> str needs { std.os.Libc } fails { UploadError } {
+    let u = Upload.begin(root, path, replace, "n1")?
+    // Written in pieces, as a socket delivers them.
+    for i in 0..text.len() {
+        u.write(std.bytes.of_str(text)[i..i + 1]) catch { error => { Upload.discard(move u); fail error } }
+    }
+    Upload.finish(move u)?
+}
+
+priv fn names(path: str) -> str needs { std.os.Libc } fails { std.os.Errno } {
+    let dir = std.os.DirFd.open_dir(path)?
+    defer dir.close_quiet()
+    let out: Vec<str> = []
+    for entry in dir.list_dir()? { out.push(entry.name.clone()) }
+    out.sort()
+    std.text.join(out, " ")
+}
+
+priv fn upload_cases(base: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno, Error, UploadError } {
+    let root = "$base/project"
+    std.sys.Fs.make_dir_all("$root/src")?
+    std.sys.Fs.make_dir_all("${root}2")?
+    std.sys.write_text("${root}2/secret", "outside")?
+    std.sys.write_text("$root/src/old", "old")?
+    std.os.symlink("${root}2", "$root/out")?
+    std.os.symlink("${root}2/secret", "$root/leak")?
+    std.os.symlink("src/old", "$root/alias")?
+    std.os.symlink("nowhere", "$root/dangling")?
+    let pinned = Root.pin(root) ?? fail Error.Missing
+
+    assert(sent(pinned, "$root/src/тест.bin", "abc", false)? == "$root/src/тест.bin")
+    assert(read(root, "src/тест.bin", 9)? == std.bytes.of_str("abc"))
+    assert(sent(pinned, "$root/src/empty", "", false)? == "$root/src/empty")
+    assert(names("$root/src")? == "empty old тест.bin")
+
+    // A taken name stays until replacing it was asked for.
+    assert((try sent(pinned, "$root/src/old", "new", false)) is .Err(.Exists))
+    assert(read(root, "src/old", 9)? == std.bytes.of_str("old"))
+    let _ = sent(pinned, "$root/alias", "through link", true)?
+    assert(read(root, "src/old", 20)? == std.bytes.of_str("through link"))
+    assert(std.sys.stat_meta(std.os.lstat("$root/alias")?).kind is .Symlink)
+    assert((try sent(pinned, "$root/dangling", "x", false)) is .Err(.Exists))
+    let _ = sent(pinned, "$root/dangling", "x", true)?
+    assert(std.sys.stat_meta(std.os.lstat("$root/dangling")?).kind is .File)
+
+    assert((try sent(pinned, "$root/src", "x", true)) is .Err(.Folder))
+    assert((try sent(pinned, "$root/src/old/x", "x", true)) is .Err(.Folder))
+    assert((try sent(pinned, "$root/none/x", "x", true)) is .Err(.Missing))
+    assert((try sent(pinned, root, "x", true)) is .Err(.Denied))
+    assert((try sent(pinned, "$root/out/x", "x", true)) is .Err(.Denied))
+    assert((try sent(pinned, "$root/leak", "x", true)) is .Err(.Denied))
+    assert((try sent(pinned, "$root/../project2/x", "x", true)) is .Err(.Outside))
+    assert((try sent(pinned, "src/x", "x", true)) is .Err(.Outside))
+    assert(names("${root}2")? == "secret")
+    assert((std.sys.Fs.read_text("${root}2/secret") ?? "") == "outside")
+
+    // The name is taken while the bytes arrive.
+    let late = Upload.begin(pinned, "$root/src/late", false, "n2")?
+    std.sys.write_text("$root/src/late", "first") ?? ()
+    assert((try Upload.finish(move late)) is .Err(.Exists))
+    assert(read(root, "src/late", 9)? == std.bytes.of_str("first"))
+
+    // The folder moves away while the bytes arrive.
+    std.sys.Fs.make_dir_all("$root/moving")?
+    let moving = Upload.begin(pinned, "$root/moving/x", false, "n3")?
+    std.os.rename("$root/moving", "$root/moved") ?? ()
+    assert((try Upload.finish(move moving)) is .Err(.Missing))
+    std.sys.Fs.make_dir_all("$root/moving")?
+    assert(names("$root/moved")? == "" && names("$root/moving")? == "")
+
+    let stopped = Upload.begin(pinned, "$root/src/stopped", false, "n4")?
+    stopped.write(std.bytes.of_str("half")) ?? ()
+    Upload.discard(move stopped)
+    assert(names("$root/src")? == "empty late old тест.bin")
+
+    std.os.rename(root, "$base/away")?
+    std.sys.Fs.make_dir_all("$root/src")?
+    assert((try sent(pinned, "$root/src/x", "x", true)) is .Err(.RootChanged))
+    assert(names("$root/src")? == "")
+}
+
+test "an upload lands whole under its own name or not at all" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("oc-upload-")?
+        defer temp.close_quiet()
+        let base = temp.join("base")?
+        upload_cases(base)?
+    }
+}

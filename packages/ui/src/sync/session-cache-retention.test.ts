@@ -172,6 +172,26 @@ describe("session cache retention", () => {
     })
   }
 
+  test("a session removed from the store stops the idle timer", async () => {
+    const env = setup("desktop", transcript, IDLE_TTL_MS)
+    await env.select("a")
+    env.leave()
+    await flush()
+    env.childStores.getChild("/repo")?.setState({ message: {} })
+    await flush()
+    const realSetTimeout = globalThis.setTimeout
+    let armed = 0
+    const counting = Object.assign((...args: Parameters<typeof setTimeout>) => {
+      armed += 1
+      return realSetTimeout(...args)
+    }, realSetTimeout)
+    globalThis.setTimeout = counting
+    cleanups.push(() => { globalThis.setTimeout = realSetTimeout })
+    await new Promise((resolve) => realSetTimeout(resolve, IDLE_TTL_MS * 3))
+    expect(armed).toBe(0)
+    expect(env.releases).toEqual([])
+  })
+
   test("busy and blocking background sessions outlive the idle grace until they settle", async () => {
     const env = setup("desktop", transcript, IDLE_TTL_MS)
     await env.select("a")

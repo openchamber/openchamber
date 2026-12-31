@@ -1,0 +1,206 @@
+namespace server
+
+// The live admission and handlers. Only OpenCode and the dev server are stand-ins.
+priv layer SystemApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
+    needs { AccountGate, PreviewIO, TunnelIO, http.Client, ocuisecret.Native, occapabilities.Idna, ocpairing.Native, std.sys.Net, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let sessions: std.sync.Mutex<BrowserSession> = browser_sessions(false)
+    let settings: std.sync.Mutex<ocsettings.Reader> = settings_reader(config)
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { system_routes(mut b)? }
+    fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        sessions.with { mut current =>
+            if request_headers(req) is .Some(fields) { restore_device(fields, config, mut current) }
+            // Keys an extension's frame and a page can hold, issued as url_issue does.
+            for (key, scope) in [("oc_url_guest", ocaccess.Scope.Guest("panel")), ("oc_url_page", ocaccess.Scope.General)] {
+                let now = std.sys.Clock.now() / 1000000
+                let grant = ocaccess.issue(ocaccess.Session { principal: .Local, expires_ms: .Some(now + 60000) },
+                    ocaccess.Context { now_ms: now, relay: false, live: .Local }, scope) ?? return .Reply(problem(500, "no key"))
+                current.url_keys.insert(url_print(key), UrlKey { grant, browser: 0 })
+            }
+            current.keyed = url_pass(req, config, mut current)
+            let verdict = admission(req, config, current)
+            current.keyed = .None
+            move verdict
+        }
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        match meta.route_id {
+            2620 => sessions.with { mut current => http.Outcome.Reply(system_info(req, config, pages, mut current)) },
+            2621 => .Reply(system_free_port()),
+            2622 => .Reply(system_probe(req)),
+            2624 => {
+                pages.with_mutex { mut p => p.calls.insert(meta.conn_id.slot, CallTicket { id: meta.request_id, browser: 0, until: 0 }) }
+                settings.with { mut state => http.Outcome.Reply(directory_open(req, meta, config, pages, mut state)) }
+            },
+            _ => match heap_dump(req, config) {
+                .Pipe { upstream, .. } => {
+                    let reply = opencode_execute(upstream) ?? return .Reply(problem(502, "OpenCode unavailable"))
+                    upstream_response(move reply)
+                },
+                other => move other,
+            },
+        }
+    }
+}
+
+priv fn system_ask(path: str, auth: str) -> http.TestReq {
+    let req = if path == "/api/system/info" || path == "/api/system/free-port" { http.TestReq.get(path) }
+        else { http.TestReq.post(path).body_json(r#"{"url":"http://localhost:5173/"}"#) }
+    if auth.is_empty() { req.host("localhost:4321") } else { req.host("localhost:4321").bearer(auth) }
+}
+
+test "system routes refuse a guest and serve the owner, a paired device and a paired computer" {
+    if !(std.os.target() is .Linux) { return }
+    provide { AccountGate, PreviewIO, TunnelIO, std.sys.Host, std.os.Libc, ocuisecret.Native, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("system")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let private = std.os.DirFd.open_dir(path)?
+        defer private.close_quiet()
+        std.os.fchmod(private.raw_fd(),0o700)?
+        let folder = std.r#test.TempDir.with_prefix("system-project")?
+        defer folder.close_quiet()
+        let root = std.sys.Fs.resolve(folder.path())?
+        let config = Access { root: root.clone(), port: 4321, version: "1.2.3", started: "today", token: "owner", upstream: 4099, upstream_auth: "Basic core",
+            managed: true, server_id: "server-peer-b-identity", profile: profile(path,root), policy: .Some(occapabilities.PolicyEnv.capture()) }
+        let .Some(store) = device_store(config) else { assert false; return }
+        let machine = store.issue(ocpairing.Options { uses_relay: true })?
+        let hub = store.redeem(ocpairing.Redemption { pairingId: machine.id.clone(), secret: machine.secret.clone(),
+            clientKind: "hub", hubServerId: "server-hub-a-identity" })?.clientToken.clone()
+        let invite = store.issue(ocpairing.Options { kinds: ["mobile"] })?
+        let phone = store.redeem(ocpairing.Redemption { pairingId: invite.id.clone(), secret: invite.secret.clone(), clientKind: "mobile" })?.clientToken.clone()
+        http.ClientStubCtrl.on_get("/", 302, "")
+        http.ClientStubCtrl.on_post("/api/debug/heap-dump", 200, r#"{"path":"/logs/heap.heapsnapshot"}"#)
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        provide { SystemApp(config,pages) } {
+            let app = http.TestServer.new()?
+            let paths = ["/api/system/free-port","/api/system/probe-url","/api/debug/heap-dump"]
+            for path in paths {
+                for auth in ["","oc_client_unknown"] {
+                    let answer = app.call(system_ask(path,auth))
+                    assert answer.status == 401
+                    assert std.text.from_utf8_slice(answer.body)? == r#"{"error":"UI authentication required","locked":true}"#
+                }
+            }
+            assert http.ClientStubCtrl.request_count() == 0
+            for auth in ["","oc_client_unknown"] {
+                let guest = app.call(system_ask("/api/system/info",auth))
+                let seen = std.json.Value.parse_bytes(guest.body)?
+                assert guest.status == 200 && field_text(seen,"openchamberVersion") == "1.2.3" && field_text(seen,"runtime") == "web"
+                assert ((seen.get("pid") ?? .Null).as_u64() ?? 0) > 1 && field_text(seen,"startedAt") == "today"
+                assert seen.get_view("port").is_none() && seen.get_view("tunnelUrl").is_none()
+            }
+            for auth in ["owner",phone,hub.clone()] {
+                let info = std.json.Value.parse_bytes(app.call(system_ask("/api/system/info",auth)).body)?
+                assert ((info.get("port") ?? .Null).as_u64() ?? 0) == 4321
+                assert info.get_view("tunnelUrl").is_some()
+                let free = std.json.Value.parse_bytes(app.call(system_ask("/api/system/free-port",auth)).body)?
+                assert ((free.get("port") ?? .Null).as_u64() ?? 0) > 1023
+                // A redirect is the answer. Its target is not contacted.
+                http.ClientStubCtrl.clear_requests()
+                let probe = app.call(system_ask("/api/system/probe-url",auth))
+                assert probe.status == 200 && std.text.from_utf8_slice(probe.body)? == r#"{"ok":true,"status":302}"#
+                assert http.ClientStubCtrl.request_count() == 1 && http.ClientStubCtrl.open_body_count() == 0
+                http.ClientStubCtrl.clear_requests()
+                let dump = app.call(system_ask("/api/debug/heap-dump",auth))
+                assert dump.status == 200 && std.text.from_utf8_slice(dump.body)? == r#"{"path":"/logs/heap.heapsnapshot"}"#
+                let sent = http.ClientStubCtrl.requests()
+                assert sent.len() == 1 && sent[0].url == "http://127.0.0.1:4099/api/debug/heap-dump"
+                assert sent[0].headers.get("authorization") == .Some("Basic core") && sent[0].headers.get("x-opencode-directory").is_none()
+            }
+            http.ClientStubCtrl.clear_requests()
+            for url in ["http://example.com/","http://10.0.0.1/","file:///etc/passwd","http://localhost.example.com/",""] {
+                let answer = app.call(http.TestReq.post("/api/system/probe-url").host("localhost:4321").bearer("owner").body_json("{\"url\":${std.json.encode(url)}}"))
+                assert answer.status == 400 && std.text.from_utf8_slice(answer.body)? == r#"{"ok":false,"error":"Invalid loopback URL"}"#
+            }
+            assert http.ClientStubCtrl.request_count() == 0
+            assert store.revoke(store.authenticate(hub,false)?.client_id)?
+            for path in paths { assert app.call(system_ask(path,hub)).status == 401 }
+        }
+    }
+}
+
+test "the owner, a paired device and a paired computer open a folder, an extension and an agent do not" {
+    if !(std.os.target() is .Linux) { return }
+    provide { AccountGate, PreviewIO, TunnelIO, std.sys.Host, std.os.Libc, ocuisecret.Native, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("directory")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let private = std.os.DirFd.open_dir(path)?
+        defer private.close_quiet()
+        std.os.fchmod(private.raw_fd(),0o700)?
+        let folder = std.r#test.TempDir.with_prefix("directory-projects")?
+        defer folder.close_quiet()
+        let base = std.sys.Fs.resolve(folder.path())?
+        let root = "$base/launch"
+        std.sys.Fs.create_dir(root)?
+        let agent = "agent-tool-token-agent-tool-token-agent"
+        let config = Access { root: root.clone(), port: 4321, token: "owner", upstream: 0, limit_token: agent.clone(), shell_token: agent.clone(),
+            managed: true, server_id: "server-peer-b-identity", profile: profile(path,root), policy: .Some(occapabilities.PolicyEnv.capture()) }
+        let .Some(store) = device_store(config) else { assert false; return }
+        let machine = store.issue(ocpairing.Options { uses_relay: true })?
+        let hub = store.redeem(ocpairing.Redemption { pairingId: machine.id.clone(), secret: machine.secret.clone(),
+            clientKind: "hub", hubServerId: "server-hub-a-identity" })?.clientToken.clone()
+        let invite = store.issue(ocpairing.Options { kinds: ["mobile"] })?
+        let phone = store.redeem(ocpairing.Redemption { pairingId: invite.id.clone(), secret: invite.secret.clone(), clientKind: "mobile" })?.clientToken.clone()
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        provide { SystemApp(config,pages) } {
+            let app = http.TestServer.new()?
+            let ask = "/api/openchamber/directory"
+            for (query,auth) in [("",""),("",agent.clone()),("","oc_client_unknown"),("?oc_url_token=oc_url_guest",""),("?oc_url_token=oc_url_page","")] {
+                let req = http.TestReq.post("$ask$query").host("localhost:4321").body_json("{\"path\":${std.json.encode("$base/never")},\"create\":true}")
+                assert app.call(if auth.is_empty() { req } else { req.bearer(auth) }).status == 401
+            }
+            assert !std.sys.Fs.exists("$base/never")?
+            for (name,auth) in [("owner","owner"),("phone",phone),("hub",hub.clone())] {
+                let place = "$base/$name/new"
+                assert !project_confirmed(config,place)
+                let body = "{\"path\":${std.json.encode(place)}"
+                let missing = app.call(http.TestReq.post(ask).host("localhost:4321").bearer(auth).body_json("$body}"))
+                assert missing.status == 400 && !std.sys.Fs.exists("$base/$name")?
+                let made = app.call(http.TestReq.post(ask).host("localhost:4321").bearer(auth).body_json("$body,\"create\":true}"))
+                let reply = std.json.Value.parse_bytes(made.body)?
+                if made.status != 200 { dbg(std.text.from_utf8_slice(made.body)?.clone()) }
+                assert made.status == 200 && field_text(reply,"path") == place
+                assert field_text(reply.get("settings") ?? .Null,"activeProjectId") == ocknowledge.project_id(place)
+                assert project_confirmed(config,place)
+            }
+            // The profile holds keys, so nothing is made or confirmed inside it.
+            for (place,status) in [("$path/made/here",403u16),("/nodes/abcdef012345/work",400),("/spaces/one/work",400)] {
+                let answer = app.call(http.TestReq.post(ask).host("localhost:4321").bearer(hub).body_json("{\"path\":${std.json.encode(place)},\"create\":true}"))
+                assert answer.status == status && !project_confirmed(config,place)
+            }
+            assert !std.sys.Fs.exists("$path/made")?
+            assert store.revoke(store.authenticate(hub,false)?.client_id)?
+            assert app.call(http.TestReq.post(ask).host("localhost:4321").bearer(hub).body_json("{\"path\":${std.json.encode("$base/late")},\"create\":true}")).status == 401
+            assert !std.sys.Fs.exists("$base/late")?
+        }
+    }
+}
+
+test "a probe address is read as a browser reads it and rebuilt from its checked parts" {
+    for (raw,url) in [("http://localhost:5173","http://localhost:5173/"), (" HTTP://LocalHost:5173/a b?x=1#y ","http://localhost:5173/a%20b?x=1"),
+        ("https://127.0.0.1","https://127.0.0.1:443/"), ("http://127.1:80/","http://127.0.0.1:80/"), ("http://0x7f000001:3000","http://127.0.0.1:3000/"),
+        ("http:\\\\localhost\\a?b\\c","http://localhost:80/a?b\\c"), ("http://0.0.0.0:8080?q","http://0.0.0.0:8080/?q"), ("http://0:8080/","http://0.0.0.0:8080/"),
+        ("http://[::1]:3000/","http://[::1]:3000/"), ("http://localhost\\@example.com:1x/","http://localhost:80/@example.com:1x/"), ("http://[0:0:0:0:0:0:0:1]:3000/","http://[::1]:3000/"), ("http://127.0.0.1.:3000/","http://127.0.0.1:3000/")] {
+        let found = probe_target(raw) ?? fail std.NotFound {}
+        assert found.url == url && !found.credentials && !found.blocked
+    }
+    for raw in ["localhost:5173","//localhost","ftp://localhost","http://","http://127.0.0.2/","http://localhost.","http://localhost@example.com/",
+        "http://[::1","http://[::ffff:127.0.0.1]/","http://[::2]/","http://localhost:70000","http://localhost:1a",
+        "http://169.254.169.254/latest","http://256.0.0.1","http://1.2.3.4.5/"] {
+        if probe_target(raw) is .Some(found) { dbg(found.url.clone()); assert false }
+    }
+    assert (probe_target("http://me:secret@localhost:3000/") ?? fail std.NotFound {}).credentials
+    assert (probe_target("http://example.com@localhost:3000/") ?? fail std.NotFound {}).url == "http://localhost:3000/"
+    for port in [22u64,6000,6667] { assert (probe_target("http://localhost:$port/") ?? fail std.NotFound {}).blocked }
+}

@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 
 import type { ClipboardAPI } from '@/lib/api/types';
 import { I18nProvider } from '@/lib/i18n';
+import { useUIStore } from '@/stores/useUIStore';
 import { useTerminalStore, type TerminalChunk } from '@/stores/useTerminalStore';
 
 import type { TerminalController, TerminalSurface, TerminalSurfaceFactory } from './TerminalViewport';
@@ -87,9 +88,7 @@ const theme = {
   background: '#000000',
   foreground: '#ffffff',
   cursor: '#ffffff',
-  cursorAccent: '#000000',
   selectionBackground: '#334155',
-  selectionForeground: '#ffffff',
   black: '#111111',
   red: '#ff0000',
   green: '#00ff00',
@@ -191,6 +190,7 @@ describe('TerminalViewport integration', () => {
       KeyboardEvent: windowInstance.KeyboardEvent,
       DOMRect: windowInstance.DOMRect,
       getComputedStyle: windowInstance.getComputedStyle.bind(windowInstance),
+      MutationObserver: windowInstance.MutationObserver,
       requestAnimationFrame: (callback: FrameRequestCallback) => {
         callback(0);
         return 1;
@@ -404,6 +404,26 @@ describe('TerminalViewport integration', () => {
     expect(terminalEvents.filter((event) => event.type === 'paste')).toHaveLength(0);
     expect(toast.getHistory().some((entry) => 'title' in entry
       && entry.title === 'Could not read the clipboard. Use the paste keyboard shortcut.')).toBe(true);
+  });
+
+  test('leaves the cursor in the message box when a chat switch brought the terminal, and takes it otherwise', async () => {
+    const box = document.createElement('div');
+    box.dataset.chatInput = 'true';
+    const editor = box.appendChild(document.createElement('textarea'));
+    document.body.appendChild(box);
+    editor.focus();
+    try {
+      useUIStore.setState({ sharedPanelsFollowedChat: true });
+      await renderViewport(root, [], true, 'session-1');
+      await flushSurfaceLoad();
+      expect(focusCount).toBe(0);
+      useUIStore.setState({ sharedPanelsFollowedChat: false });
+      await renderViewport(root, [], true, 'session-2');
+      expect(focusCount).toBeGreaterThan(0);
+    } finally {
+      useUIStore.setState({ sharedPanelsFollowedChat: false });
+      box.remove();
+    }
   });
 
   test('a tap opens the link under it and otherwise focuses the terminal', async () => {

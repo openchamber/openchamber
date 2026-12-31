@@ -1,0 +1,191 @@
+namespace server
+
+// Policy must finish these requests before a login or proxy worker runs.
+priv layer AccountAdmission(config:Access): http.Exchange
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocpairing.Native } {
+    fn routes(mut b:http.RouterBuilder) fails { http.RouteConflict } {
+        native_account_routes(mut b)?
+        image_sync_routes(mut b)?
+    }
+    fn check_head(_meta:http.RequestMeta,req:http.Request) -> http.ExchangeHeadVerdict {
+        let session = BrowserSession { active:[
+            BrowserGrant { id:1,cookie:"owner=session",until:std.u64.MAX },
+            BrowserGrant { id:2,cookie:"",until:std.u64.MAX,client:"guest",key:std.enc.hex_32(std.crypto.sha256("Bearer device")) },
+        ] }
+        admission(req,config,session)
+    }
+    fn handle(_meta:http.RequestMeta,mut _req:http.Request,_body:http.CompletedBody) -> http.Outcome {
+        .Reply(http.Response.status(204))
+    }
+}
+
+priv fn policy_response(app:http.TestServer,req:http.TestReq,status:u16,body:str,cache:Vec<str>)
+    needs { http.Exchange, std.test.Asserts } {
+    let response = app.call(req.clone().host("localhost:4321").bearer("owner"))
+    assert response.error.is_none() && response.status == status
+    assert std.text.from_utf8_lossy(response.body) == body
+    assert response.headers_all("cache-control") == cache
+}
+
+test "Account admission stops sign-in and status before outbound dispatch" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ImageData } {
+        let config = Access { root:"/root",port:4321,token:"owner",upstream:0,image:read_image(),
+            policy:.Some(occapabilities.PolicyEnv.capture()) }
+        let base = "/api/openchamber-account"
+        let blocked = r#"{"error":"Accounts are not available on this server","code":"not_launched"}"#
+        let unavailable = r#"{"available":false,"reason":"enterprise_mode"}"#
+        let denied = r#"{"error":"Enterprise mode turns OpenChamber accounts off on this server.","code":"enterprise_mode"}"#
+        let status = http.TestReq.get("$base/status?limit=1")
+        let login = http.TestReq.post("$base/sign-in").body_json("{}")
+        let sync = http.TestReq.get("$base/sync/status")
+        provide { AccountAdmission(config) } {
+            let app = http.TestServer.new()?
+            policy_response(app,status,404,blocked,["no-store"])
+            policy_response(app,login,404,blocked,["no-store"])
+            policy_response(app,sync,404,blocked,["no-store"])
+        }
+        provide { AccountAdmission(Access { image:Image { dev_sync:true }, ..config.clone() }) } {
+            let app = http.TestServer.new()?
+            policy_response(app,login,404,blocked,["no-store"])
+            policy_response(app,sync,204,"",[])
+        }
+        let loopback = Image { api:"http://127.0.0.1:28705",relay:"https://relay.test" }
+        provide { AccountAdmission(Access { image:loopback.clone(), ..config.clone() }) } {
+            let app = http.TestServer.new()?
+            policy_response(app,login,204,"",[])
+            for action in ["setup","new-kit"] {
+                policy_response(app,http.TestReq.post("$base/accounts/example/keys/$action").body_json("{}"),204,"",[])
+            }
+        }
+        let vars = std.sys.EnvMap.empty().set("OPENCHAMBER_ENTERPRISE_MODE","1")?
+        let policy = provide { std.sys.Env.Fixed(move vars) } { occapabilities.PolicyEnv.capture() }
+        provide { AccountAdmission(Access { image:loopback,policy:.Some(policy), ..config.clone() }) } {
+            let app = http.TestServer.new()?
+            policy_response(app,status,200,unavailable,["no-store"])
+            policy_response(app,http.TestReq.post("$base/refresh").body_json("{}"),200,unavailable,["no-store"])
+            policy_response(app,login,403,denied,[])
+            policy_response(app,http.TestReq.delete("$base/sign-in"),200,unavailable,[])
+        }
+    }
+}
+
+test "Account and Sync accept only the same-origin owner session or owner token" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ImageData } {
+        let config = Access { root:"/root",port:4321,token:"owner",upstream:0,web_session:true,
+            image:Image { api:"http://127.0.0.1:28705",relay:"https://relay.test" },
+            policy:.Some(occapabilities.PolicyEnv.capture()) }
+        let base = "/api/openchamber-account"
+        provide { AccountAdmission(config) } {
+            let app = http.TestServer.new()?
+            for req in [http.TestReq.get("$base/status"),http.TestReq.get("$base/sync/status"),
+                http.TestReq.post("$base/accounts/example/keys/new-kit").body_json("{}"),
+                http.TestReq.post("$base/sync/now").body_json("{}")] {
+                let local_req = req.clone().host("localhost:4321")
+                assert app.call(local_req.clone()).status == 401
+                assert app.call(local_req.clone().bearer("device")).status == 401
+                assert app.call(local_req.clone().bearer("owner")).status == 204
+                let browser = local_req.clone().header("sec-fetch-site","same-origin")
+                assert app.call(browser.clone().header("cookie","owner=expired")).status == 401
+                assert app.call(browser.clone().header("cookie","owner=session")).status == 204
+                assert app.call(browser.clone().header("cookie","owner=session").bearer("owner")).status == 400
+                assert app.call(local_req.clone().header("cookie","owner=session").header("sec-fetch-site","cross-site")).status == 403
+            }
+        }
+    }
+}
+
+test "account notifications reach only the live owner stream" {
+    provide { std.sys.Host } {
+        provide { http.SseHub.Memory(http.SseHubConfig {}) } {
+            let pages = pages_new()
+            for id in 1..=3 {
+                let conn = http.ConnId { slot:id.to_u32(), gen:1 }
+                pages.browser_commands.beats.insert(id,ControlBeat { opened:0,conn,due:std.u64.MAX,
+                    interval:1000,context_revision:0,account_owner:id != 2 })
+                pages.calls.insert(conn.slot,CallTicket { id,browser:id,until:0 })
+            }
+            assert queue_window_event(mut pages,"account",true)
+            pages.calls.insert(3,CallTicket { id:4,browser:4,until:0 })
+            control_tick(mut pages,[],[],"/root")
+            let batch = http.SseHub.drain_pending()
+            assert batch.len() == 1 && batch[0].conn.slot == 1 && batch[0].frame.data == "account"
+            assert pages.routing_events.is_empty()
+        }
+    }
+}
+
+test "local sync opens only its own routes while accounts are off" {
+    for path in ["/api/openchamber-account/sync/status", "/api/openchamber-account/sign-ins"] {
+        assert account_off(path,false,false)
+        assert !account_off(path,false,true)
+    }
+    for path in ["/API/OpenChamber-Account/keys", "/api/openchamber-account/syncing",
+        "/api/openchamber/nodes/local/account/claim", "/api/client-auth/account-grant"] {
+        assert account_off(path,false,true)
+        assert !account_off(path,true,false)
+    }
+    assert !account_off("/api/openchamber/nodes/local/accounting",false,false)
+    assert !account_off("/api/openchamber/received-pages",false,false)
+}
+
+test "offline status keeps the machine visible only for its API and omits private fields" {
+    let raw = r#"{"version":1,"accounts":[{"accountId":"owner","deviceId":"private-device",
+        "apiUrl":"https://api.invalid","siteUrl":"https://site.invalid","token":"oc_app_private",
+        "signedInAt":1,"checkedAt":2,"profile":{"id":"owner","email":"a@example.invalid"},
+        "avatar":null,"installId":null,"machine":{"instanceId":"machine-7","lastHeartbeatAt":2,
+        "accessEpoch":1,"liveDeviceIds":["private-device"],"relayClaim":"none","relayServerId":null,
+        "pushDevicesVersion":null}}],"pendingRevocations":[]}"#
+    let status = ocaccountsource.public_status(raw,"https://api.invalid",false) ?? ""
+    assert status.contains("machine-7") && status.contains("a@example.invalid") && !status.contains("private")
+    let other = ocaccountsource.public_status(raw,"https://else.invalid",false) ?? ""
+    assert !other.is_empty() && !other.contains("a@example.invalid") && !other.contains("machine-7")
+    assert ocaccountsource.public_status(raw,"https://api.invalid",true).is_none()
+}
+
+test "offline sync keeps local choices but cannot apply a round or inherit another device's board" {
+    let doc = std.json.Value.parse(r#"{"lease":{"active":false,"epoch":1,"allowed":true,"secrets":false},
+        "kinds":{"plans":false,"tasks":true}}"#) ?? .Null
+    let .Some(viewed) = sync_view(doc,"/profile",true) else { assert false; return }
+    let update = std.json.Value.parse(r#"{"tasks":false,"skills":true}"#) ?? .Null
+    let .Ok(.Preferences(kinds)) = sync_edit(381,update,viewed) else { assert false; return }
+    assert !queue_flag(kinds,"tasks") && queue_flag(kinds,"skills")
+    assert queue_value(kinds,"plans").as_bool() == .Some(false)
+    assert sync_edit(377,update,viewed).is_err()
+    let replaced = std.json.Value.parse(r#"{"account":"owner","lease":{"active":true,"device":"new",
+        "account":"owner","incarnation":"a","epoch":2,"allowed":true,"secrets":false},
+        "engine":{"deviceId":"old","incarnation":"a"},"kinds":{}}"#) ?? .Null
+    assert sync_view(replaced,"/profile",false).is_none()
+}
+
+test "a plan edited after comparison survives a stale merge, and a fresh merge consumes the conflict" {
+    provide { SyncIO } {
+        let doc = std.json.Value.parse(r#"{"local":{"plans":{"p":{"body":"Yw=="}}},"remote":{"plans":{"p":{"body":"Yg=="}}},
+            "digests":{"plans":{"p":"current"}},"conflicts":{"plans":{"p":{"token":"current",
+            "base":null,"local":{"body":"YQ=="},"remote":{"body":"Yg=="}}}}}"#) ?? .Null
+        let viewed = SyncView { epoch:1, identity:.None, allowed:true, secrets:false, kinds:sync_empty(), board:sync_empty() }
+        let .Some(shown) = sync_shown(doc,"plans","p") else { assert false; return }
+        assert !shown.revision.is_empty()
+        let edit = SyncEdit.Plan { key:"p", token:"current", revision:shown.revision, text:"merged" }
+        let prior = doc.clone()
+        assert sync_update(mut doc,viewed,edit,10) is .Changed
+        assert doc == prior
+        sync_put(mut doc,"local","plans",sync_set(sync_empty(),"p",shown.local))
+        assert sync_update(mut doc,viewed,edit,11) is .Saved
+        assert field_text(sync_get(sync_space(doc,"local","plans"),"p"),"body") == "bWVyZ2Vk"
+        assert sync_update(mut doc,viewed,edit,12) is .Gone
+    }
+}
+
+test "account inbox expires at its deadline and exposes answer data only in detail" {
+    let row = std.json.Value.parse(r#"{"via":"account","status":"open","expiresAt":100,
+        "account":{"senderLabel":"Ada","contact":"friend","device":"private"},
+        "answer":{"summary":"ready","data":"detail"},"secrets":{"key":"private"}}"#) ?? .Null
+    let brief = inbox_view(row,true,99)
+    assert field_text(brief,"status") == "open" && queue_flag(brief,"opened")
+    assert field_text(queue_value(brief,"sender"),"label") == "Ada"
+    assert !std.json.encode(brief).contains("detail")
+    let detail = inbox_view(row,false,100)
+    assert field_text(detail,"status") == "expired"
+    assert field_text(queue_value(detail,"answer"),"data") == "detail"
+    assert !std.json.encode(detail).contains("private")
+}

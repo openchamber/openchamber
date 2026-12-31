@@ -1,0 +1,155 @@
+namespace server
+
+priv fn fr_identity(g: ScmGrant) -> std.json.ObjectBuilder {
+    let obj = std.json.object()
+    obj.push("provider",.Str(g.binding.provider.clone()))
+    obj.push("instance",.Str(g.binding.instance.clone()))
+    obj
+}
+
+priv fn fr_project(g: ScmGrant, raw: std.json.Value) -> Option<std.json.Value> {
+    let b = g.binding
+    if gl_id(raw,"id") != g.projectId || !up_on(field_text(raw,"html_url"),b.instance,
+        std.text.ascii_lower_str("${b.owner}/${b.repo}")) { return .None }
+    let _ = up_gitea_project(b,raw)?
+    let obj = fr_identity(g)
+    obj.push("id",.Str("${g.projectId}"))
+    obj.push("owner",.Str(b.owner.clone()))
+    obj.push("name",.Str(b.repo.clone()))
+    obj.push("remoteName",.Str(b.primaryRemote.clone()))
+    gl_copy(mut obj,raw,"html_url","url")
+    gl_copy(mut obj,raw,"clone_url","cloneUrl")
+    gl_copy(mut obj,raw,"default_branch","defaultBranch")
+    .Some(obj.finish())
+}
+
+priv fn fr_user(g: ScmGrant, row: std.json.Value, candidate: bool = false) -> Option<std.json.Value> {
+    let id = (row.get("id") ?? .Null).as_u64()?
+    if id > 9007199254740991 || field_text(row,"login").is_empty() { return .None }
+    let obj = if candidate { std.json.object() } else { fr_identity(g) }
+    obj.push("id",.Str("$id"))
+    gl_copy(mut obj,row,"login",if candidate { "login" } else { "username" })
+    gl_copy(mut obj,row,"avatar_url","avatarUrl")
+    if !candidate {
+        gl_copy(mut obj,row,"full_name","name")
+        gl_copy(mut obj,row,"email","email")
+    }
+    .Some(obj.finish())
+}
+
+priv fn fr_mine(g: ScmGrant, row: std.json.Value) -> bool {
+    let id = gl_id(row,"id")
+    g.providerUserId == "${g.binding.instance}#$id"
+}
+
+priv fn fr_people(g: ScmGrant, rows: std.json.Value, candidate: bool = false) -> std.json.Value {
+    let items: buf<std.json.Value> = std.buf.new()
+    for i in 0..rows.len() {
+        if fr_user(g,rows.at(i) ?? .Null,candidate) is .Some(user) { items.push(user) }
+    }
+    .List { items }
+}
+
+priv fn fr_labels(rows: std.json.Value) -> std.json.Value {
+    let items: buf<std.json.Value> = std.buf.new()
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        if field_text(row,"name").is_empty() { continue }
+        let obj = std.json.object()
+        gl_copy(mut obj,row,"name","name")
+        let color = field_text(row,"color")
+        if color.starts_with("#") { color = color[1..].clone() }
+        if !color.is_empty() { obj.push("color",.Str(color)) }
+        items.push(obj.finish())
+    }
+    .List { items }
+}
+
+priv fn fr_repo_id(branch: std.json.Value) -> u64 {
+    let id = gl_id(branch,"repo_id")
+    if id > 0 { id } else { gl_id(branch.get("repo") ?? .Null,"id") }
+}
+
+priv fn fr_item(g: ScmGrant, project: std.json.Value, row: std.json.Value, pull: bool) -> Option<std.json.ObjectBuilder> {
+    let n = gl_id(row,"number")
+    let title = field_text(row,"title")
+    let state = field_text(row,"state")
+    let kind = if pull { "pulls" } else { "issues" }
+    let url = field_text(row,"html_url")
+    let b = g.binding
+    let repo = row.get("repository") ?? .Null
+    if n == 0 || title.is_empty() || (state != "open" && state != "closed") ||
+        (!repo.is_null() && gl_id(repo,"id") != g.projectId) ||
+        !up_on(url,b.instance,std.text.ascii_lower_str("${b.owner}/${b.repo}/$kind/$n")) { return .None }
+    let obj = fr_identity(g)
+    obj.push("id",.Str("${g.projectId}#$n"))
+    obj.push("number",std.json.Value.from_u64(n))
+    obj.push("project",project)
+    obj.push("title",.Str(title.clone()))
+    obj.push("url",.Str(url))
+    if (row.get("body") ?? .Null).as_str() is .Some(body) { obj.push("body",.Str(body)) }
+    if fr_user(g,row.get("user") ?? .Null) is .Some(user) { obj.push("author",user) }
+    obj.push("labels",fr_labels(row.get("labels") ?? .Null))
+    gl_copy(mut obj,row,"created_at","createdAt")
+    gl_copy(mut obj,row,"updated_at","updatedAt")
+    if !pull {
+        if !(row.get("pull_request") ?? .Null).is_null() { return .None }
+        if row.get_view("assignees") is .Some(users) {
+            if users.is_array() || users.is_null() { obj.push("assignees",fr_people(g,users)) }
+        }
+    } else {
+        let base = row.get("base") ?? return .None
+        let head = row.get("head") ?? return .None
+        if fr_repo_id(base) != g.projectId || field_text(head,"ref").is_empty() || field_text(base,"ref").is_empty() { return .None }
+        if (row.get("merged") ?? .Null) == .Bool(true) { state = "merged" }
+        let lower = std.text.ascii_lower_str(title.trim())
+        obj.push("draft",.Bool((row.get("draft") ?? .Null) == .Bool(true) || lower.starts_with("wip:") || lower.starts_with("[wip]")))
+        gl_copy(mut obj,base,"ref","base")
+        gl_copy(mut obj,head,"ref","head")
+        gl_copy(mut obj,head,"sha","headSha")
+        if fr_repo_id(head) == g.projectId {
+            let branch = field_text(head,"ref")
+            obj.push("headLabel",.Str("${b.owner}:$branch"))
+        }
+        if state == "open" {
+            if (row.get("mergeable") ?? .Null).as_bool() is .Some(ok) {
+                obj.push("mergeable",.Bool(ok))
+                obj.push("mergeableState",.Str(if ok { "clean" } else { "dirty" }))
+            }
+        }
+    }
+    obj.push("state",.Str(state))
+    .Some(move obj)
+}
+
+priv fn fr_comment(g: ScmGrant, row: std.json.Value, url: str, review: bool, inline: bool) -> Option<std.json.Value> {
+    let id = gl_id(row,"id")
+    if id == 0 { return .None }
+    let obj = fr_identity(g)
+    let user = row.get("user") ?? .Null
+    let mine = !review && !inline && fr_mine(g,user)
+    obj.push("id",.Str(if review { "review-$id" } else { "$id" }))
+    obj.push("body",.Str((row.get("body") ?? .Null).as_str()?))
+    let link = field_text(row,"html_url")
+    obj.push("url",.Str(if link.starts_with("$url#") { link } else { url.clone() }))
+    obj.push("canUpdate",.Bool(mine))
+    obj.push("canDelete",.Bool(mine))
+    if fr_user(g,user) is .Some(author) { obj.push("author",author) }
+    gl_copy(mut obj,row,if review { "submitted_at" } else { "created_at" },"createdAt")
+    gl_copy(mut obj,row,"updated_at","updatedAt")
+    if inline {
+        if field_text(row,"path").is_empty() { return .None }
+        gl_copy(mut obj,row,"path","path")
+        let line = gl_id(row,"position")
+        if line == 0 { line = gl_id(row,"original_position") }
+        if line > 0 { obj.push("line",std.json.Value.from_u64(line)) }
+    }
+    .Some(obj.finish())
+}
+
+priv fn fr_comments(g: ScmGrant, rows: std.json.Value, url: str) -> Option<std.json.Value> {
+    if !rows.is_array() { return .None }
+    let items: buf<std.json.Value> = std.buf.new()
+    for i in 0..rows.len() { items.push(fr_comment(g,rows.at(i) ?? return .None,url,false,false)?) }
+    .Some(.List { items })
+}

@@ -1,0 +1,2 @@
+core.actionPlatform core_action_platform call
+core.actionAllowed core_action_allowed call

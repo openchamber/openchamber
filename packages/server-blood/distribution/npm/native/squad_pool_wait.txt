@@ -1,0 +1,7 @@
+squadPool.parked squad_parked call
+squadPool.working squad_working call
+squadPool.needs squad_needs call
+squadPool.parkedLines squad_parked_lines call
+squadPool.allParked squad_all_parked call
+squadPool.observeMember squad_observe call
+squadPool.memberResult squad_member_result call

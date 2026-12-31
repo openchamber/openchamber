@@ -1,0 +1,367 @@
+/// Uniform must-consume bidirectional byte stream for upgraded or hijacked server connections
+/// (HTTP/1.1 `101 Switching Protocols`, raw `CONNECT`, and TLS-wrapped connections).
+///
+/// Wraps either a non-blocking cleartext `std.os.Fd` (typically converted from [[DetachedConn]]) or
+/// an established [[tls.io.Stream]] alongside any unread trailing bytes already received by the
+/// reactor after the upgrade request head (for example, pipelined WebSocket frame bytes). Reads
+/// drain buffered bytes first and release the buffer once empty; TLS reads that decrypt more bytes
+/// than `max_bytes` retain the excess in `buffered` for subsequent reads so `max_bytes` is strictly
+/// honored without dropping bytes.
+///
+/// `Duplex` is `linear` and follows [[tls.io.Stream]]'s move-and-return convention so ownership is
+/// never lost on partial I/O, `Blocked`, or protocol failure. Consume a finished stream with
+/// [[Duplex.close]], [[Duplex.shutdown_write]], or [[Duplex.into_fd]].
+///
+/// Covers [[DuplexError]], [[DuplexFlow]], [[DuplexFlush]], [[DuplexShutdown]],
+/// [[DuplexShutdown.close]], [[Duplex]], [[Duplex.from_detached]], [[Duplex.from_fd]],
+/// [[Duplex.from_tls]], [[Duplex.id]], [[Duplex.is_tls]], [[Duplex.alpn]], [[Duplex.fd]],
+/// [[Duplex.wants_write]], [[Duplex.needs_recv]], [[Duplex.buffered_view]], [[Duplex.buffered_len]], [[Duplex.read]],
+/// [[Duplex.write]], [[Duplex.flush]], [[Duplex.shutdown_write]], [[Duplex.into_fd]],
+/// [[Duplex.close]].
+namespace http
+
+/// Transport or TLS error reported by a [[Duplex]] operation.
+@derive(std.Eq, std.Show)
+pub enum DuplexError {
+    /// Underlying socket I/O error.
+    Io { error: std.sys.IoError },
+    /// Underlying TLS 1.3 protocol or record I/O error.
+    Tls { error: tls.Error },
+}
+
+/// Non-blocking result of a single [[Duplex.read]] or [[Duplex.write]] call.
+@derive(std.Eq, std.Show)
+pub enum DuplexFlow {
+    /// Transferred `n` bytes (or `0` when called with a zero-length read/write).
+    Moved { n: u64 },
+    /// Socket would block (`EAGAIN`/`EINTR`); wait for poll readiness and retry.
+    Blocked,
+    /// Peer reached clean EOF (or returned `0` bytes on a non-empty write).
+    Ended,
+    /// Fatal socket or TLS error.
+    Failed { error: DuplexError },
+}
+
+/// Non-blocking result of [[Duplex.flush]].
+@derive(std.Eq, std.Show)
+pub enum DuplexFlush {
+    /// All queued ciphertext (or cleartext) bytes have been written to the socket.
+    Done,
+    /// Ciphertext remains queued; wait for `.Writable` readiness and call [[Duplex.flush]] again.
+    Pending,
+    /// Fatal TLS error while flushing queued bytes.
+    Failed { error: tls.Error },
+}
+
+/// Must-consume outcome of initiating a write-side half-close via [[Duplex.shutdown_write]].
+pub linear enum DuplexShutdown {
+    /// Cleartext write side is shut down; keep reading from `duplex` until peer EOF, then close it.
+    Plain { duplex: Duplex },
+    /// TLS `close_notify` alert was fully sent and the underlying TLS socket has been closed.
+    TlsDone,
+    /// TLS `close_notify` alert is queued; finish or close `closing` via `tls.io.Closing`.
+    TlsPending { closing: tls.io.Closing },
+    /// Cleartext `shutdown_write` failed; `duplex` remains open and must still be closed.
+    PlainFailed { duplex: Duplex, error: std.sys.IoError },
+    /// TLS `close_notify` failed and the underlying TLS socket has been closed.
+    TlsFailed { error: tls.Error },
+}
+
+/// Best-effort cleanup for any [[DuplexShutdown]] outcome.
+pub fn DuplexShutdown.close(move s: DuplexShutdown) needs { std.sys.Net } {
+    match move s {
+        DuplexShutdown.Plain { duplex } => duplex.close(),
+        DuplexShutdown.TlsDone => (),
+        DuplexShutdown.TlsPending { closing } => closing.close(),
+        DuplexShutdown.PlainFailed { duplex, error: _ } => duplex.close(),
+        DuplexShutdown.TlsFailed { error: _ } => (),
+    }
+}
+
+priv enum DuplexChannel {
+    Plain { fd: std.os.Fd },
+    Tls { stream: tls.io.Stream },
+}
+
+/// Must-consume bidirectional stream over a cleartext socket or TLS 1.3 [[tls.io.Stream]] plus any
+/// preserved unread leading bytes.
+pub linear struct Duplex {
+    priv id: ConnId,
+    priv channel: DuplexChannel,
+    priv buffered: std.bytes.Bytes,
+    priv at: u64,
+}
+
+/// Wraps a detached [[SocketTransport]] connection and its preserved unread trailing bytes.
+///
+/// The caller must ensure `d` originated from [[SocketTransport]] (matching [[DetachedConn.into_fd]]);
+/// custom [[Transport]] integrations should unpack `d` via [[DetachedConn.into_raw]] instead.
+pub fn Duplex.from_detached(move d: DetachedConn) -> Duplex {
+    let id: ConnId = d.id()
+    let (fd, buffered): (std.os.Fd, std.bytes.Bytes) = DetachedConn.into_fd(move d)
+    Duplex.from_fd(id, move fd, move buffered)
+}
+
+/// Wraps an owned cleartext socket `fd` (tagged with `id`) and any already-buffered unread bytes.
+pub fn Duplex.from_fd(id: ConnId, move fd: std.os.Fd, move buffered: std.bytes.Bytes) -> Duplex {
+    Duplex { id, channel: DuplexChannel.Plain { fd }, buffered, at: 0u64 }
+}
+
+/// Wraps an established TLS 1.3 `stream` (tagged with `id`) and any already-buffered plaintext bytes.
+pub fn Duplex.from_tls(id: ConnId, move stream: tls.io.Stream, move buffered: std.bytes.Bytes) -> Duplex {
+    Duplex { id, channel: DuplexChannel.Tls { stream }, buffered, at: 0u64 }
+}
+
+/// Connection identifier associated with `d`.
+pub fn Duplex.id(d: Duplex) -> ConnId { d.id }
+
+/// `true` when `d` is backed by TLS 1.3 rather than a cleartext socket.
+pub fn Duplex.is_tls(d: Duplex) -> bool { d.channel is DuplexChannel.Tls { .. } }
+
+/// Negotiated ALPN protocol for a TLS-backed stream, or `None` for cleartext or when omitted.
+pub fn Duplex.alpn(d: Duplex) -> Option<str> {
+    match d.channel {
+        DuplexChannel.Plain { .. } => Option.None,
+        DuplexChannel.Tls { stream } => stream.alpn(),
+    }
+}
+
+/// Non-owning raw descriptor number of `d` (for registering on a `Poller` while `d` stays alive).
+/// Matches [[DetachedConn.fd]].
+pub fn Duplex.fd(d: Duplex) -> i32 {
+    match d.channel {
+        DuplexChannel.Plain { fd } => fd.borrow().raw_fd(),
+        DuplexChannel.Tls { stream } => stream.borrow_fd().raw_fd(),
+    }
+}
+
+/// `true` when `d` has unsent TLS ciphertext queued and should be watched for `.Writable` readiness.
+/// Always `false` for cleartext streams. Callers should re-check `wants_write` after [[Duplex.read]]
+/// as well, since a TLS 1.3 `KeyUpdate` can queue outbound ciphertext during a read.
+pub fn Duplex.wants_write(d: Duplex) -> bool {
+    match d.channel {
+        DuplexChannel.Plain { .. } => false,
+        DuplexChannel.Tls { stream } => stream.wants_write(),
+    }
+}
+
+/// `true` when `d` has no unread buffered plaintext and (for TLS) no complete coalesced ciphertext
+/// record waiting inside [[tls.io.Stream]], so the caller may park waiting for `.Readable` readiness.
+pub fn Duplex.needs_recv(d: Duplex) -> bool {
+    if d.at < d.buffered.len() {
+        return false
+    }
+    match d.channel {
+        DuplexChannel.Plain { .. } => true,
+        DuplexChannel.Tls { stream } => stream.needs_recv(),
+    }
+}
+
+/// Borrows unread bytes currently buffered ahead of the underlying socket or TLS stream.
+pub fn Duplex.buffered_view(d: Duplex) -> [u8] from { d } {
+    if d.at >= d.buffered.len() {
+        return ""
+    }
+    d.buffered.view_range(d.at, d.buffered.len())
+}
+
+/// Number of unread bytes currently buffered ahead of the underlying socket or TLS stream.
+pub fn Duplex.buffered_len(d: Duplex) -> u64 {
+    if d.at >= d.buffered.len() { 0u64 } else { d.buffered.len() - d.at }
+}
+
+priv fn duplex_take_buffered(move buffered: std.bytes.Bytes, at: u64, mut into: std.bytes.Bytes, max_bytes: u64, wipe: bool) -> (std.bytes.Bytes, u64, u64) {
+    let avail: u64 = buffered.len() - at
+    let take: u64 = if avail < max_bytes { avail } else { max_bytes }
+    into.push_bytes(buffered.view_range(at, at + take))
+    let next_at: u64 = at + take
+    if next_at >= buffered.len() {
+        if wipe { buffered.zeroize() }
+        (std.bytes.Bytes.new(), 0u64, take)
+    } else {
+        (move buffered, next_at, take)
+    }
+}
+
+priv fn duplex_trim_buffered(move buffered: std.bytes.Bytes, at: u64, wipe: bool) -> std.bytes.Bytes {
+    if at == 0u64 {
+        return move buffered
+    }
+    if at >= buffered.len() {
+        if wipe { buffered.zeroize() }
+        return std.bytes.Bytes.new()
+    }
+    if wipe {
+        consume_zeroize(mut buffered, at)
+    } else {
+        buffered.consume(at)
+    }
+    move buffered
+}
+
+priv fn duplex_map_tls_flow(move flow: tls.io.Flow) -> DuplexFlow {
+    match flow {
+        tls.io.Flow.Moved { n } => DuplexFlow.Moved { n },
+        tls.io.Flow.Blocked => DuplexFlow.Blocked,
+        tls.io.Flow.Ended => DuplexFlow.Ended,
+        tls.io.Flow.Failed { error } => DuplexFlow.Failed { error: DuplexError.Tls { error } },
+    }
+}
+
+/// Appends up to `max_bytes` unread bytes from `d` into `into` without blocking.
+///
+/// Drains preserved leading bytes first without performing a syscall. When `max_bytes == 0`,
+/// returns `DuplexFlow.Moved { n: 0 }` immediately. Because excess decrypted TLS plaintext and
+/// coalesced TLS records inside [[tls.io.Stream]] are invisible to OS poll readiness, loop until
+/// `DuplexFlow.Blocked` (or until [[Duplex.needs_recv]] returns `true`) before parking on
+/// `.Readable`, and re-check [[Duplex.wants_write]] afterward.
+pub fn Duplex.read(move d: Duplex, mut into: std.bytes.Bytes, max_bytes: u64) -> (Duplex, DuplexFlow) needs { std.sys.Net } {
+    if max_bytes == 0u64 {
+        return (move d, DuplexFlow.Moved { n: 0u64 })
+    }
+    let Duplex { id, channel, buffered, at } = move d
+    let is_tls: bool = channel is DuplexChannel.Tls { .. }
+    if at < buffered.len() {
+        let (next_buf, next_at, take) = duplex_take_buffered(move buffered, at, mut into, max_bytes, is_tls)
+        return (Duplex { id, channel, buffered: move next_buf, at: next_at }, DuplexFlow.Moved { n: take })
+    }
+    buffered = std.bytes.Bytes.new()
+    match move channel {
+        DuplexChannel.Plain { fd } => {
+            let flow: DuplexFlow = try {
+                let n: u64 = std.sys.Net.recv_upto(fd, mut into, max_bytes)?
+                if n == 0u64 { DuplexFlow.Ended } else { DuplexFlow.Moved { n } }
+            } catch {
+                err => if socket_is_retryable(err) { DuplexFlow.Blocked } else { DuplexFlow.Failed { error: DuplexError.Io { error: err } } },
+            }
+            (Duplex { id, channel: DuplexChannel.Plain { fd }, buffered, at: 0u64 }, move flow)
+        },
+        DuplexChannel.Tls { stream } => {
+            let (next_stream, tflow): (tls.io.Stream, tls.io.Flow) = stream.read(mut buffered)
+            match tflow {
+                tls.io.Flow.Moved { n: _ } => {
+                    if buffered.len() == 0u64 {
+                        (Duplex { id, channel: DuplexChannel.Tls { stream: move next_stream }, buffered, at: 0u64 }, DuplexFlow.Moved { n: 0u64 })
+                    } else {
+                        let (next_buf, next_at, take) = duplex_take_buffered(move buffered, 0u64, mut into, max_bytes, true)
+                        (Duplex { id, channel: DuplexChannel.Tls { stream: move next_stream }, buffered: move next_buf, at: next_at }, DuplexFlow.Moved { n: take })
+                    }
+                },
+                other => {
+                    let flow: DuplexFlow = duplex_map_tls_flow(move other)
+                    (Duplex { id, channel: DuplexChannel.Tls { stream: move next_stream }, buffered, at: 0u64 }, move flow)
+                },
+            }
+        },
+    }
+}
+
+/// Attempts one non-blocking write of `data` to `d`.
+///
+/// For TLS streams, `data` is encrypted and flushed opportunistically; check [[Duplex.wants_write]]
+/// and call [[Duplex.flush]] when `.Writable` if ciphertext remains queued.
+pub fn Duplex.write(move d: Duplex, data: [u8]) -> (Duplex, DuplexFlow) needs { std.sys.Net } {
+    if data.len == 0u64 {
+        return (move d, DuplexFlow.Moved { n: 0u64 })
+    }
+    let Duplex { id, channel, buffered, at } = move d
+    match move channel {
+        DuplexChannel.Plain { fd } => {
+            let flow: DuplexFlow = try {
+                let n: u64 = std.sys.Net.send_vectored2(fd, data, "")?
+                if n == 0u64 { DuplexFlow.Ended } else { DuplexFlow.Moved { n } }
+            } catch {
+                err => if socket_is_retryable(err) { DuplexFlow.Blocked } else { DuplexFlow.Failed { error: DuplexError.Io { error: err } } },
+            }
+            (Duplex { id, channel: DuplexChannel.Plain { fd }, buffered, at }, move flow)
+        },
+        DuplexChannel.Tls { stream } => {
+            let (next_stream, tflow): (tls.io.Stream, tls.io.Flow) = stream.write(data)
+            let flow: DuplexFlow = duplex_map_tls_flow(move tflow)
+            (Duplex { id, channel: DuplexChannel.Tls { stream: move next_stream }, buffered, at }, move flow)
+        },
+    }
+}
+
+/// Flushes any queued outbound TLS ciphertext on `d`. Always returns [[DuplexFlush.Done]] for
+/// cleartext streams.
+pub fn Duplex.flush(move d: Duplex) -> (Duplex, DuplexFlush) needs { std.sys.Net } {
+    let Duplex { id, channel, buffered, at } = move d
+    match move channel {
+        DuplexChannel.Plain { fd } => {
+            (Duplex { id, channel: DuplexChannel.Plain { fd }, buffered, at }, DuplexFlush.Done)
+        },
+        DuplexChannel.Tls { stream } => {
+            let res: DuplexFlush = match stream.flush() {
+                tls.io.Flush.Done => DuplexFlush.Done,
+                tls.io.Flush.Pending => DuplexFlush.Pending,
+                tls.io.Flush.Failed { error } => DuplexFlush.Failed { error },
+            }
+            (Duplex { id, channel: DuplexChannel.Tls { stream: move stream }, buffered, at }, move res)
+        },
+    }
+}
+
+/// Initiates graceful shutdown on `d`.
+///
+/// **Transport asymmetry:** for cleartext streams this is a write-side half-close — it calls
+/// `std.sys.Net.shutdown_write` and returns `d` inside [[DuplexShutdown.Plain]] (or
+/// [[DuplexShutdown.PlainFailed]] on error) so the caller can keep reading until peer EOF and then
+/// close it. For TLS streams it delegates to [[tls.io.Stream.shutdown_write]], which sends a
+/// `close_notify` alert, zeroizes and discards any unread buffered plaintext (drain with
+/// [[Duplex.read]] first if needed), and closes the entire underlying socket on `TlsDone` /
+/// `TlsFailed` (or yields `TlsPending { closing }` to finish flushing `close_notify`).
+pub fn Duplex.shutdown_write(move d: Duplex) -> DuplexShutdown needs { std.sys.Net } {
+    let Duplex { id, channel, buffered, at } = move d
+    match move channel {
+        DuplexChannel.Plain { fd } => {
+            let err_opt: Option<std.sys.IoError> = try {
+                std.sys.Net.shutdown_write(fd)?
+                Option.None
+            } catch {
+                err => Option.Some(err),
+            }
+            let duplex: Duplex = Duplex { id, channel: DuplexChannel.Plain { fd }, buffered, at }
+            match err_opt {
+                Option.None => DuplexShutdown.Plain { duplex },
+                Option.Some(error) => DuplexShutdown.PlainFailed { duplex, error },
+            }
+        },
+        DuplexChannel.Tls { stream } => {
+            buffered.zeroize()
+            match stream.shutdown_write() {
+                tls.io.Shutdown.Done => DuplexShutdown.TlsDone,
+                tls.io.Shutdown.Pending { closing } => DuplexShutdown.TlsPending { closing },
+                tls.io.Shutdown.Failed { error } => DuplexShutdown.TlsFailed { error },
+            }
+        },
+    }
+}
+
+/// Unpacks `d` into its underlying OS socket descriptor and any remaining unread buffered bytes.
+///
+/// For TLS-backed streams, this discards TLS session state without sending `close_notify`
+/// (matching [[tls.io.Stream.into_fd]]); prefer [[Duplex.shutdown_write]] or [[Duplex.close]] for
+/// normal teardown.
+pub fn Duplex.into_fd(move d: Duplex) -> (std.os.Fd, std.bytes.Bytes) {
+    let Duplex { id: _, channel, buffered, at } = move d
+    let is_tls: bool = channel is DuplexChannel.Tls { .. }
+    let rem: std.bytes.Bytes = duplex_trim_buffered(move buffered, at, is_tls)
+    match move channel {
+        DuplexChannel.Plain { fd } => (move fd, move rem),
+        DuplexChannel.Tls { stream } => (stream.into_fd(), move rem),
+    }
+}
+
+/// Closes `d`'s underlying socket or TLS stream (infallible, suitable for `defer`; zeroizes any
+/// unread buffered TLS plaintext).
+pub fn Duplex.close(move d: Duplex) needs { std.sys.Net } {
+    let Duplex { id: _, channel, buffered, at: _ } = move d
+    match move channel {
+        DuplexChannel.Plain { fd } => std.sys.Net.close_quiet(move fd),
+        DuplexChannel.Tls { stream } => {
+            buffered.zeroize()
+            stream.close()
+        },
+    }
+}

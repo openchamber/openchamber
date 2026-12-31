@@ -1,0 +1,132 @@
+namespace core
+
+priv fn profile_pick(c: Call, source: u64, keys: [str]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    for key in keys { c.set(result, key, c.get(source, key)?)? }
+    result
+}
+
+priv fn profile_same(c: Call, a: u64, b: u64, key: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_same(c.env, c.get(a, key)?, c.get(b, key)?)?
+}
+
+priv fn profile_public(c: Call, row: u64, owner: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let profile = c.get(row, "profile")?
+    let out = c.object()?
+    c.set(out, "id", c.get(row, "accountId")?)?
+    for key in ["email", "firstName", "lastName"] { c.set(out, key, c.get(profile, key)?)? }
+    c.set(out, "hasAvatar", c.boolean(!core.napi.js_same(c.env, c.get(row, "avatar")?, c.null())?))?
+    let org = event_field(c, c.get(profile, "managed")?, "orgName")?
+    c.set(out, "managedBy", if core.napi.js_truthy(c.env, org)? { org } else { c.null() })?
+    for key in ["siteUrl", "signedInAt", "checkedAt"] { c.set(out, key, c.get(row, key)?)? }
+    c.set(out, "owner", c.boolean(core.napi.js_same(c.env, owner, c.get(row, "token")?)?))?
+    out
+}
+
+pub fn core_profiles(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entries = c.arg(0)
+    let mode = c.text(c.arg(2))?
+    let rows = Vec.new<u64>()
+    for i in 0..core.napi.js_len(c.env, entries)?.to_u64() {
+        let row = core.napi.js_at(c.env, entries, i.to_u32())?
+        if !core.napi.js_same(c.env, c.get(row, "apiUrl")?, c.arg(1))? { continue }
+        if mode == "secondary" && core.napi.js_same(c.env, c.get(row, "token")?, c.arg(3))? { continue }
+        if mode == "one" {
+            if core.napi.js_same(c.env, c.get(row, "accountId")?, c.arg(3))? { return row }
+            continue
+        }
+        let value = match mode {
+            "credentials" => profile_pick(c, row, ["accountId", "apiUrl", "token", "deviceId"])?,
+            "public" => profile_public(c, row, c.arg(3))?,
+            _ => row,
+        }
+        rows.push(value)
+    }
+    if mode == "one" { return c.null() }
+    core.napi.js_list(c.env, rows)?
+}
+
+// Profile replacement and revocation are one storage update. A re-login
+// keeps its original owner priority even when the device token changes.
+pub fn core_change_profile(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let file = c.arg(0)
+    let mode = c.text(c.arg(1))?
+    let entry = c.arg(2)
+    let entries = c.get(file, "accounts")?
+    let pending = c.get(file, "pendingRevocations")?
+    let items = Vec.new<u64>()
+    let queue = Vec.new<u64>()
+    let revoked = if mode == "revoke" || mode == "out" { c.get(entry, "token")? } else { c.undefined() }
+    for i in 0..core.napi.js_len(c.env, entries)?.to_u64() {
+        let row = core.napi.js_at(c.env, entries, i.to_u32())?
+        if mode == "gone" && profile_same(c, row, entry, "token")? { continue }
+        if (mode == "in" || mode == "out") && profile_same(c, row, entry, "apiUrl")? && profile_same(c, row, entry, "accountId")? {
+            if mode == "in" && missing_value(c, revoked)? {
+                revoked = c.get(row, "token")?
+                c.set(entry, "signedInAt", c.get(row, "signedInAt")?)?
+            }
+            continue
+        }
+        items.push(row)
+    }
+    if mode == "in" { items.push(entry) }
+    for i in 0..core.napi.js_len(c.env, pending)?.to_u64() {
+        let row = core.napi.js_at(c.env, pending, i.to_u32())?
+        if core.napi.js_same(c.env, c.get(row, "token")?, revoked)? { continue }
+        queue.push(row)
+    }
+    if !missing_value(c, revoked)? {
+        let request = c.object()?
+        c.set(request, "apiUrl", c.get(entry, "apiUrl")?)?
+        c.set(request, "token", revoked)?
+        c.set(request, "since", c.call(c.arg(3), c.undefined(), [])?)?
+        queue.push(request)
+    }
+    let out = c.method(core.napi.js_global(c.env, "Object")?, "assign", [c.object()?, file])?
+    if mode != "revoke" { c.set(out, "accounts", core.napi.js_list(c.env, items)?)? }
+    if !missing_value(c, revoked)? { c.set(out, "pendingRevocations", core.napi.js_list(c.env, queue)?)? }
+    out
+}
+
+pub fn core_poll_state(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let status = c.text(c.arg(0))?
+    let current = core.napi.js_is_true(c.env, c.arg(1))?
+    let action = if !current {
+        if status == "approved" { "abandon" } else { "ignore" }
+    } else {
+        match status {
+            "approved" => "accept",
+            "denied" => "denied",
+            "expired" => "expired",
+            "pending" => "retry",
+            "unreachable" => "retry",
+            "slow_down" => "backoff",
+            _ => "failed",
+        }
+    }
+    c.string(action)?
+}
+
+pub fn core_sign_in(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let start = c.arg(0)
+    let out = profile_pick(c, start, ["userCode", "verificationUri"])?
+    c.set(out, "verificationUriComplete", machine_value(c, start, "verificationUriComplete", c.null())?)?
+    let expires = core.napi.js_f64(c.env, c.arg(1))? + core.napi.js_f64(c.env, c.get(start, "expiresIn")?)? * 1000.0
+    c.set(out, "expiresAt", c.number(expires)?)?
+    c.set(out, "state", c.string("waiting")?)?
+    let result = c.object()?
+    let interval = core.napi.js_f64(c.env, c.get(start, "interval")?)?
+    c.set(result, "interval", c.number(std.num.max(interval, 5.0) * 1000.0)?)?
+    c.set(result, "public", out)?
+    result
+}
+
+pub fn core_active_api(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let blocked = c.call(c.arg(0), c.undefined(), [])?
+    if core.napi.js_truthy(c.env, blocked)? { return api_status(c, "enterprise_mode")? }
+    let url = c.call(c.arg(1), c.undefined(), [])?
+    if !core.napi.js_truthy(c.env, url)? { return api_status(c, "not_launched")? }
+    let result = api_status(c, "active")?
+    c.set(result, "apiUrl", url)?
+    result
+}

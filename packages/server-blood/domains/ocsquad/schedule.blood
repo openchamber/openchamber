@@ -1,0 +1,75 @@
+namespace ocsquad
+
+@derive(std.Json)
+pub struct Candidate {
+    pub queued: u64
+    pub resources: Vec<str>
+}
+
+// Recompute role/dependency eligibility under the lock after each claim.
+// The first candidate in row/task order wins ties.
+pub fn choose(candidates: Vec<Candidate>, held: Vec<str>) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in 0..candidates.len() {
+        if best is .Some(j) {
+            if candidates[j].queued <= candidates[i].queued { continue }
+        }
+        let free = for resource in candidates[i].resources {
+            if held.contains(resource) { break false }
+        } else { true }
+        if free { best = .Some(i) }
+    }
+    best
+}
+
+@derive(std.Json)
+pub struct Boundary {
+    pub fence: str
+    pub session: str
+    pub idle: bool
+    pub jobs_clear: bool
+    pub grace_elapsed: bool
+}
+
+@derive(std.Json)
+pub struct Claim {
+    pub fence: str
+    pub session: str
+    pub stopping: bool
+    pub reported: bool
+}
+
+pub fn release(boundary: Boundary, claim: Claim) -> bool {
+    claim.fence != "" && boundary.fence == claim.fence && boundary.session == claim.session &&
+        boundary.idle && (claim.reported && !claim.stopping || boundary.jobs_clear && (claim.stopping || boundary.grace_elapsed))
+}
+
+// Local selection only. This returns no authority to send prompts.
+pub fn local(scope: ocplacement.Scope, request: ocplacement.Request, machine: ocplacement.Machine) -> bool {
+    if machine.id != "local" || !request.run.starts_with("pool_") { return false }
+    let .Ok(decision) = ocplacement.begin(.None, scope, request, [machine.clone()]) else { return false }
+    let .Start(ticket) = decision.step else { return false }
+    ocplacement.permits(decision.checkpoint, scope, ticket, machine)
+}
+
+test "reservations and age both govern claim order" {
+    let work: Vec<Candidate> = [Candidate { queued: 1, resources: ["disk","build"] }, Candidate { queued: 3, resources: [] }, Candidate { queued: 2, resources: ["disk"] }]
+    assert(choose(work, ["build"]) is .Some(2))
+    assert(choose(work, []) is .Some(0))
+}
+
+test "a final report releases a live watcher only at the matching idle, never while stopping" {
+    let turn = Boundary { session: "one", fence: "current", idle: true, jobs_clear: false, grace_elapsed: true }
+    let claim = Claim { fence: "current", session: "one", stopping: false, reported: true }
+    assert(release(turn, claim))
+    claim.stopping = true
+    assert(!release(turn, claim))
+    claim.stopping = false
+    turn.idle = false
+    assert(!release(turn, claim))
+    turn.idle = true
+    turn.jobs_clear = true
+    assert(release(turn, claim))
+    turn.fence = "old"
+    assert(!release(turn, claim))
+}

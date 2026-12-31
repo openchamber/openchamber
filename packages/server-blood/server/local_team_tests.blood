@@ -1,0 +1,76 @@
+namespace server
+
+test "a lead can discover its absent Markdown file and read the edited brief" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("lead-file")?
+        defer temp.close_quiet()
+        let dir = temp.join("private")?
+        let first = local_brief(dir,"ses_owner")
+        assert(first.status == 200 && queue_value(first.body,"body").is_null())
+        std.sys.Fs.make_dir_all(std.path.join(dir,"leads"))?
+        std.sys.write_text(field_text(first.body,"file"),"Check the release")?
+        let current = local_brief(dir,"ses_owner")
+        assert(field_text(current.body,"body") == "Check the release")
+        assert(local_brief(dir,"ses_../other").status == 403)
+    }
+}
+
+priv fn assignment_commit() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("lead-assignment")?
+    defer temp.close_quiet()
+    let db = ocorchestrator.open(temp.join("private")?)?
+    defer db.close()
+    let first = ocwatch.wake_choice(.Bool(true)) ?? fail .Invalid
+    let conflict = std.json.Value.parse(r#"{"group":"review","total":3}"#) ?? fail .Invalid
+    db.transaction { tx => try local_assignment(tx,"ses_owner","ses_one","msg_one",100,first) }?
+    let after = ocwatch.cursor(db,"ses_owner")?
+    db.transaction { tx => try local_assignment(tx,"ses_owner","ses_muted","msg_two",101,.Bool(false),.Some(after)) }?
+    assert(!ocwatch.validate_group(db,"ses_owner",conflict)?.is_empty())
+    let saved: Option<()> = try db.transaction { tx => try local_assignment(tx,"ses_owner","ses_bad","msg_three",102,conflict) }
+    assert saved.is_none()
+    let enabled = ocwatch.enabled_wakes(db,"ses_owner")?
+    assert enabled.len() == 1 && enabled.contains("ses_one")
+    assert db.all("SELECT member FROM lead_assignments",[])?.len() == 2
+    let scope = oclead.Scope { caller:"session", session:"ses_owner", authorized:true, now:102 }
+    let roster = std.json.Value.parse(r#"{"owner":"ses_owner","workers":[{"id":"ses_owner"},{"id":"ses_muted","kind":"operator-child","parentID":"ses_owner","known":true}],"waits":[],"squads":[],"complete":true,"snapshot":true}"#) ?? fail .Invalid
+    let empty = std.json.Value.parse("[]") ?? fail .Invalid
+    let item = squad_fields([("item",.Str("ses_muted"))])
+    let board = oclead.board(db,scope,"/project",item,roster,empty,.Null,true)?
+    assert(board.status == 200 && board.body.encode().contains("ses_muted"))
+}
+
+test "a rejected wake group rolls back only its assignment and a muted assignment stays on the board" {
+    provide { std.sys.Host, ocorchestrator.Native } {
+        let result: Option<()> = try assignment_commit()
+        assert result.is_some()
+    }
+}
+
+test "team totals include reasoning and cache while distinguishing absent usage from zero" {
+    let usage = std.json.Value.parse(r#"{"input":5,"output":6,"reasoning":7,"cache":{"read":8,"write":9}}"#) ?? .Null
+    assert(team_tokens(usage).as_u64() == .Some(35))
+    assert(team_tokens(.Null).is_null())
+    let zero = std.json.Value.parse(r#"{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}}"#) ?? .Null
+    assert(team_tokens(zero).as_u64() == .Some(0))
+}
+
+test "only a current operator child with its own report grant can report" {
+    let child = DispatchSession { row:std.json.Value.parse(r#"{"permissions":[{"action":"openchamber_report","resource":"*","effect":"allow"}]}"#) ?? .Null,
+        parent:"ses_owner",title:"",archived:false,report:.Null }
+    assert(local_team_allowed(child,"report.send"))
+    assert(!local_team_allowed(child,"lead.publish"))
+    child.parent = ""
+    assert(!local_team_allowed(child,"report.send"))
+    child.parent = "ses_owner"
+    child.archived = true
+    assert(!local_team_allowed(child,"report.send"))
+    child.archived = false
+    for raw in [
+        r#"{"permissions":[{"action":"*","resource":"*","effect":"allow"}]}"#,
+        r#"{"permissions":[{"action":"openchamber_report","resource":"*","effect":"allow"},{"action":"*","resource":"*","effect":"deny"}]}"#,
+        r#"{"metadata":{"openchamber":{"poolId":"pool_one"}},"permissions":[{"action":"openchamber_report","resource":"*","effect":"allow"}]}"#,
+    ] {
+        child.row = std.json.Value.parse(raw) ?? .Null
+        assert(!local_team_allowed(child,"report.send"))
+    }
+}

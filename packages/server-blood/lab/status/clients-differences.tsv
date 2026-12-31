@@ -1,0 +1,402 @@
+path	place	reason	kind
+packages/electron/DOCUMENTATION.md	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/README.md	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/blood-platform.mjs	whole file	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/desktop-machines.mjs	see reason	serverIdOf feeds the SSH login check; host-shared path	protection
+packages/electron/desktop-machines.test.mjs	see reason	covers a changed SSH address	protection
+packages/electron/dev-data-dir.mjs	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/electron/early-startup.mjs	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/electron/entry.mjs	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/electron/local-file-commands.mjs	see reason	local file commands only from a window on the local server	protection
+packages/electron/local-file-commands.test.mjs	see reason	covers that refusal	protection
+packages/electron/local-server-config.mjs	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/electron/login-shell-environment.mjs	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/electron/main.mjs	blood start, voice settings, saved login guard, local file commands, import paths	starts and stops the Blood server, saves its speech model; the rest keeps saved logins on their own machine	blood, protection
+packages/electron/opencode-server/DOCUMENTATION.md	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/opencode-server/plugin-secrets.mjs	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/electron/opencode-server/serve.mjs	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/electron/package.json	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/remote-hosts-policy.mjs	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/electron/saved-login-guard.mjs	see reason	saved login goes only to the machine it was saved for	protection
+packages/electron/saved-login-guard.test.mjs	see reason	covers the guard	protection
+packages/electron/scripts/DOCUMENTATION.md	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/scripts/after-pack.cjs	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/scripts/blood-resources.mjs	whole file	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/scripts/build-mac-vibrancy.cjs	compiler path	Nix build passes its own compiler; outside Nix equal to main	decision
+packages/electron/scripts/build-notifier.mjs	compiler path	Nix build passes its own compiler; outside Nix equal to main	decision
+packages/electron/scripts/build-web-assets.mjs	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/scripts/bundle-main.mjs	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/scripts/bundle-opencode-server.mjs	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/scripts/conpty.test.mjs	whole file	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/scripts/electron-dev.mjs	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/electron/scripts/link-web.mjs	whole file	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/scripts/local-mac-signing.mjs	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/scripts/opencode-session-plugins.mjs	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/scripts/package-blood.mjs	whole file	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/scripts/packaged-app-contents.cjs	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/scripts/packaged-app-contents.test.cjs	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/scripts/prepare-opencode-server.mjs	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/scripts/prepare-ripgrep.mjs	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/scripts/smoke-models.sha256	whole file	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/scripts/smoke-packaged-blood.mjs	whole file	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/scripts/speech-native-packages.cjs	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/scripts/target-architecture.test.mjs	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/scripts/verify-linux-appimage.mjs	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/scripts/verify-opencode-server.mjs	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/scripts/web-asar.json	whole file	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/scripts/windows-executable.mjs	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/scripts/windows-signpath.mjs	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/selection-clipboard.test.mjs	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/electron/server-service/DOCUMENTATION.md	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/server-service/agent.mjs	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/electron/server-service/background.mjs	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/electron/server-service/blood-check.mjs	whole file	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/server-service/blood-idle-check.mjs	whole file	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/server-service/blood.mjs	whole file	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/server-service/blood.test.mjs	whole file	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/server-service/client.mjs	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/server-service/control-server.mjs	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/server-service/desktop.mjs	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/server-service/detached-update.mjs	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/electron/server-service/launch.mjs	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/server-service/login-agent.mjs	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/server-service/login-agent.test.mjs	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/server-service/protocol.mjs	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/server-service/service.mjs	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/settings-writer.mjs	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/electron/ssh-connect-attempts.mjs	see reason	loginSender confirms the server name before a login	protection
+packages/electron/ssh-manager.mjs	see reason	an SSH password or token is not sent when another server answers at the saved address	protection
+packages/electron/ssh-manager.test.mjs	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/electron/ssh-saved-login.test.mjs	see reason	covers the SSH login check	protection
+packages/electron/startup-login-target.test.mjs	see reason	covers the start-up login target	protection
+packages/electron/startup-paired-host.test.mjs	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/electron/startup-single-flight.test.mjs	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/electron/startup-ssh.test.mjs	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/electron/tsconfig.json	Blood branch	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/voice-selection.mjs	whole file	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/electron/voice-selection.test.mjs	whole file	builds, packages, starts or checks the Blood server inside the desktop app	blood
+packages/mobile/DOCUMENTATION.md	ownership and asset invariants	without packages/web the app takes the Blood UI export, and both native copies are checked against it	blood
+packages/mobile/HANDOFF.md	build chain and commands	same: build:blood:ui replaces the packages/web build	blood
+packages/mobile/README.md	build and sync commands	same: --blood-ui and the asset check	blood
+packages/mobile/package.json	build, sync and sync:assets scripts	main builds ../web, which our tree does not have	blood
+packages/mobile/scripts/check-blood-assets.mjs	whole file	proves both native copies equal the Blood UI export	blood
+packages/mobile/scripts/prepare-web-assets.mjs	source folder, completeness check, --sync	reads the root dist and refuses an incomplete export before replacing the last usable assets	blood
+packages/ui/browser/DOCUMENTATION.md	whole file	explains why the browser build keeps its own endpoint and binding rules without the web server	blood
+packages/ui/browser/src/DOCUMENTATION.md	file path	packages/web does not exist in the Blood tree; this folder is its new place	blood
+packages/ui/browser/src/api/DOCUMENTATION.md	file paths; section on the page's own binding reader	packages/web does not exist in the Blood tree; the binding contract is read here instead of from the web server	blood
+packages/ui/browser/src/api/files.test.ts	case for nested chat folders	covers options.directory of listDirectory	decision
+packages/ui/browser/src/api/files.ts	listDirectory, writeFile: options.directory	a pinned chat reads and writes files by its own folder	decision
+packages/ui/browser/src/api/repository-remote.ts	imports	main imports the binding contract from packages/web/server; here './source-control-binding'	blood
+packages/ui/browser/src/api/source-control-binding.ts	whole file	binding contract main imports from packages/web/server; also used by the Blood npm bridge	blood
+packages/ui/browser/src/api/source-control-origin.ts	imports and LOOPBACK_HOSTS	main imports the host rules from packages/web/server; the UI already has the same private network rule	blood
+packages/ui/browser/src/api/source-control.ts	imports	main imports the binding contract from packages/web/server; here './source-control-binding'	blood
+packages/ui/browser/src/runtimeConfig.auth-isolation.test.ts	file paths	packages/web does not exist in the Blood tree	blood
+packages/ui/browser/src/runtimeConfig.detached-panel.test.mjs	file paths	packages/web does not exist in the Blood tree	blood
+packages/ui/browser/vite-account-endpoint.ts	whole file	account address rules main imports from packages/web/server; also used by the Blood npm bridge	blood
+packages/ui/browser/vite-share-document.ts	import path	packages/web does not exist in the Blood tree	blood
+packages/ui/browser/vite.config.ts	pageOrigin, apiOrigin, OPENCHAMBER_DEV_PROXY_ORIGINS	the Blood server refuses a dev page whose Origin differs from its own; only listed origins are rewritten	blood
+packages/ui/browser/vite.config.ts	paths, account endpoint import	packages/web does not exist in the Blood tree; one folder deeper	blood
+packages/ui/browser/vite.diag.config.ts	outDir path	packages/web does not exist in the Blood tree; one folder deeper	blood
+packages/ui/package.json	devDependencies: @babel/core, @rolldown/plugin-babel, babel-plugin-react-compiler, vite-plugin-pwa, vitest, workbox-window	the browser build and its tests live here instead of packages/web, same versions as main has there	blood
+packages/ui/src/apps/ElectronMiniChatApp.abort.test.tsx	import of createWebAPIs	main imports packages/web/src/api, which our tree keeps in packages/ui/browser/src/api	blood
+packages/ui/src/apps/ElectronMiniChatApp.trackers.test.tsx	import of createWebAPIs	main imports packages/web/src/api, which our tree keeps in packages/ui/browser/src/api	blood
+packages/ui/src/apps/MobileChangesSurface.commentLocation.test.tsx	import of createWebAPIs	main imports packages/web/src/api, which our tree keeps in packages/ui/browser/src/api	blood
+packages/ui/src/apps/MobileChangesSurface.repositories.test.tsx	import of createWebAPIs	main imports packages/web/src/api, which our tree keeps in packages/ui/browser/src/api	blood
+packages/ui/src/apps/MobileChangesSurface.test.tsx	import of createWebAPIs	main imports packages/web/src/api, which our tree keeps in packages/ui/browser/src/api	blood
+packages/ui/src/apps/MobileFilesSurface.rowMenu.test.tsx	import of createWebAPIs	main imports packages/web/src/api, which our tree keeps in packages/ui/browser/src/api	blood
+packages/ui/src/apps/deepLinkNavigation.push.test.tsx	whole file	test of that notification tap, cold and warm	decision
+packages/ui/src/apps/deepLinkNavigation.ts	onArrive in NavigationIntent, openSession and the push tap listener	a tapped notification brings the chat to the front once it is selected; main leaves an open list or sheet over it	decision
+packages/ui/src/apps/runtimeEndpointReset.mobileLaunch.test.ts	"a folder saved again just before connecting" and its fetch bridge import	test of the lib/persistence.ts protection: a phone without a chosen server writes no settings to the next one	protection
+packages/ui/src/apps/sideRelay.test.ts	test 'the server takes one relayed answer' and its imports left out	it runs main's JavaScript server, which our tree does not have; Blood answers there (domains/ocanswers/cards.blood)	blood
+packages/ui/src/components/auth/SessionAuthGate.behavior.test.tsx	login guard	the saved login goes only to the machine it was saved for: the server name is confirmed first	protection
+packages/ui/src/components/auth/SessionAuthGate.tsx	login guard	the saved login goes only to the machine it was saved for: the server name is confirmed first	protection
+packages/ui/src/components/auth/desktopClientToken.test.ts	login guard	the saved login goes only to the machine it was saved for: the server name is confirmed first	protection
+packages/ui/src/components/auth/desktopClientToken.ts	login guard	the saved login goes only to the machine it was saved for: the server name is confirmed first	protection
+packages/ui/src/components/chat/ChatContainer.pendingDelete.test.tsx	createWebAPIs import path	packages/web does not exist with the Blood backend; the browser API lives in packages/ui/browser/src/api	blood
+packages/ui/src/components/chat/FileMentionAutocomplete.test.tsx	createWebAPIs import path	packages/web does not exist with the Blood backend; the browser API lives in packages/ui/browser/src/api	blood
+packages/ui/src/components/chat/MarkdownRendererImpl.test.ts	createWebAPIs import path	packages/web does not exist with the Blood backend; the browser API lives in packages/ui/browser/src/api	blood
+packages/ui/src/components/chat/__tests__/issue-3036-stale-model.test.ts	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/chat/btw/BtwPanel.forms.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/chat/btw/BtwPanel.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/chat/column/LeadDigestParts.test.tsx	createWebAPIs import path	packages/web does not exist with the Blood backend; the browser API lives in packages/ui/browser/src/api	blood
+packages/ui/src/components/chat/column/SquadPages.test.tsx	createWebAPIs import path	packages/web does not exist with the Blood backend; the browser API lives in packages/ui/browser/src/api	blood
+packages/ui/src/components/chat/column/useOverview.test.tsx	createWebAPIs import path	packages/web does not exist with the Blood backend; the browser API lives in packages/ui/browser/src/api	blood
+packages/ui/src/components/chat/composer/DOCUMENTATION.md	phone footer wrapping and how to check narrow windows	describes the kept ComposerFooter.tsx fix	decision
+packages/ui/src/components/chat/composer/input/useComposerLanguage.trackerDisconnect.test.tsx	createWebAPIs import path	packages/web does not exist with the Blood backend; the browser API lives in packages/ui/browser/src/api	blood
+packages/ui/src/components/chat/composer/state/__tests__/useDraftTarget.machineBranch.test.tsx	createWebAPIs import path	packages/web does not exist with the Blood backend; the browser API lives in packages/ui/browser/src/api	blood
+packages/ui/src/components/chat/composer/state/__tests__/useDraftTarget.pinnedDirectory.test.tsx	createWebAPIs import path	packages/web does not exist with the Blood backend; the browser API lives in packages/ui/browser/src/api	blood
+packages/ui/src/components/chat/composer/state/__tests__/useDraftTarget.refresh.test.tsx	createWebAPIs import path	packages/web does not exist with the Blood backend; the browser API lives in packages/ui/browser/src/api	blood
+packages/ui/src/components/chat/composer/state/__tests__/useDraftTarget.worktreeBootstrap.test.tsx	createWebAPIs import path	packages/web does not exist with the Blood backend; the browser API lives in packages/ui/browser/src/api	blood
+packages/ui/src/components/chat/composer/ui/ComposerFooter.tsx	phone footer row, both groups and the end buttons (5 class strings)	Mobile's assigned fix: on main the goal button and the microphone overlap by 4-12 px at 228-248 px width; the groups wrap instead	decision
+packages/ui/src/components/chat/engine/native/markdown/nativeMarkdown.parity.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/chat/message/parts/ProgressiveGroup.tsx	StaticToolRowInner currentDirectory	a pinned chat resolves its file rows in its own folder, not in the folder of the open chat	decision
+packages/ui/src/components/chat/message/parts/pinnedToolFile.test.ts	whole file	covers the two places above	decision
+packages/ui/src/components/chat/message/parts/staticToolDetails.ts	openStaticToolFile: visible panel, targetDirectory, machine check	a pinned chat opens its file in the visible panel and reads it from that chat's folder	decision
+packages/ui/src/components/chat/uiBlocks/guidance.test.ts	server copy test	compares the catalog with the generated Blood file, which cannot be imported	blood
+packages/ui/src/components/chat/uiBlocks/guidanceModule.ts	UI_BLOCKS_GUIDANCE_PATH, renderUiBlocksGuidanceModule	the server copy of the guidance is a Blood source file, not a TypeScript module	blood
+packages/ui/src/components/chat/work-status/WorkStatusContextSection.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/chat/work-status/WorkStatusUsageSection.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/comments/useOpenCommentSource.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/desktop/DesktopHostSwitcher.test.tsx	login guard	the saved login goes only to the machine it was saved for: the server name is confirmed first	protection
+packages/ui/src/components/desktop/DesktopHostSwitcher.tsx	login guard	the saved login goes only to the machine it was saved for: the server name is confirmed first	protection
+packages/ui/src/components/layout/ContextPanelRail.changes.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/layout/ContextSurfacePanes.tsx	contentDirectory	a file opened from a pinned chat is shown under that chat's folder (targetDirectory), not the current one	decision
+packages/ui/src/components/layout/ContextWindowLayout.palettes.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/layout/SidebarFilesTree.menu.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/layout/SidebarFilesTree.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/layout/WindowHeaderHeight.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/layout/__tests__/closedPanelBrowserPage.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/layout/__tests__/closedSideChat.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/layout/__tests__/contextPanelEscapeClosesTerminal.test.ts	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/layout/__tests__/contextPanelTerminalTarget.test.ts	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/layout/__tests__/fileTabRevealMenu.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/layout/__tests__/keptFileEditors.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/layout/sidebarFilesTree/useFileTreeListing.test.tsx	workspaces in the fixture and the chat tree test	covers the directory option of useFileTreeListing.ts	blood
+packages/ui/src/components/layout/sidebarFilesTree/useFileTreeListing.ts	listDirectory directory option	the request names the tree's own root; Blood binds a file request to the folder in x-opencode-directory	blood
+packages/ui/src/components/overview/OverviewAnswer.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/overview/OverviewView.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/references/DOCUMENTATION.md	path of repository-references.ts	the file lives in packages/ui/browser in the Blood tree	blood
+packages/ui/src/components/references/ReferenceBrowser.filterMemory.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/references/ReferenceBrowser.labelRequests.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/references/ReferenceBrowser.labels.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/references/ReferenceBrowser.listing.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/references/ReferenceBrowser.trackerFilters.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/references/ReferencePreview.changes.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/references/ReferencePreview.comment.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/references/ReferencePreview.display.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/references/ReferencePreview.edit.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/references/ReferencePreview.references.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/references/ReferencePreview.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/references/ReferencePreview.trackerFields.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/references/ReferencePreview.trackerReply.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/references/ReferenceReviews.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/references/referenceSources.linkedContext.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/references/referenceSources.postRefresh.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/review/useChangeRequestReview.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/sections/git-identities/GitIdentityEditorDialog.test.tsx	import of createWebAPIs (line 76)	main imports packages/web/src/api, which our tree keeps in packages/ui/browser/src/api	blood
+packages/ui/src/components/sections/openchamber/LocalSttFields.tsx	nativeModels, offline, needsSelection	Blood serves its own speech models (server/dictation.blood, catalog.blood) with other ids and an offline flag; main's list would show models it cannot run	blood
+packages/ui/src/components/sections/openchamber/VoiceModelList.tsx	offline, importable, externallyManaged	Bundled Blood models cannot be downloaded or deleted, and a model that is not installed cannot be chosen	blood
+packages/ui/src/components/sections/openchamber/VoiceSettings.test.tsx	test: selecting installed Whisper; location global	Protects the choice of a Blood speech model and its restore	blood
+packages/ui/src/components/sections/remote-instances/ConnectComputerDialog.test.tsx	includeRelay: false expectation	Protects the line above	blood
+packages/ui/src/components/sections/remote-instances/ConnectComputerDialog.tsx	pairingTransportFor fallback and AddDeviceFallbackOption	The relay fallback is neither offered nor requested where the server reports the relay unavailable (Blood reports relay.is_some(), pairing.blood:186)	blood
+packages/ui/src/components/sections/remote-instances/RelayConflictNotice.tsx	separate(), isCurrent	A relay identity reset confirmed for one server is not sent to the server the window switched to	protection
+packages/ui/src/components/sections/remote-instances/RemoteInstancesPage.test.tsx	test: names one server and a relay to another	Protects the refusal above; fails when it is removed	protection
+packages/ui/src/components/sections/remote-instances/RemoteInstancesPage.tsx	importDirectConnectLink, before the confirmation	A link whose serverId differs from its relay candidate's is refused before the pairing secret is sent; main tries both	protection
+packages/ui/src/components/sections/remote-instances/RemoteInstancesPage.tsx	importDirectConnectLink, isCurrent	A window switched to another server during the question or the pairing does not continue it; main continues	protection
+packages/ui/src/components/sections/remote-instances/RemoteInstancesPage.tsx	key on RelayConflictNotice	The notice and its open question belong to one server and do not survive a switch	protection
+packages/ui/src/components/sections/remote-instances/RemoteInstancesPage.tsx	redeemedFrom, relay branch	A relay answer is also checked against the server the link names, and that server's id is saved with the relay host; main checks only direct answers	protection
+packages/ui/src/components/sections/remote-instances/RemoteInstancesPage.tsx	resolveTransportOptions fallback, relayAvailable: false	When the server did not say the relay is allowed, relay invites are not offered; main assumes allowed	protection
+packages/ui/src/components/session/ScheduledTaskEditorDialog.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/session/ScheduledTasksDialog.tsx	requestRun, send-again confirm (dismiss), waiting and settled toasts	local_schedule.blood answers 409 uncertain with a token, waitsForInbox, waiting and settled, which main's server never sends	blood
+packages/ui/src/components/session/ScheduledTasksRunNow.test.tsx	whole file	covers the run-now answers of local_schedule.blood	blood
+packages/ui/src/components/session/sidebar/list/SidebarTerminalActivity.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/session/sidebar/list/machineChats.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/sourceBoard/SourceBoardAssignees.test.tsx	import of createWebAPIs	main imports packages/web/src/api, which our tree keeps in packages/ui/browser/src/api	blood
+packages/ui/src/components/sourceBoard/SourceBoardBranchActions.test.tsx	import of createWebAPIs	main imports packages/web/src/api, which our tree keeps in packages/ui/browser/src/api	blood
+packages/ui/src/components/sourceBoard/SourceBoardChecksDialog.test.tsx	import of createWebAPIs	main imports packages/web/src/api, which our tree keeps in packages/ui/browser/src/api	blood
+packages/ui/src/components/sourceBoard/SourceBoardDraftMenu.test.tsx	import of createWebAPIs	main imports packages/web/src/api, which our tree keeps in packages/ui/browser/src/api	blood
+packages/ui/src/components/sourceBoard/SourceBoardPickers.test.tsx	import of createWebAPIs	main imports packages/web/src/api, which our tree keeps in packages/ui/browser/src/api	blood
+packages/ui/src/components/sourceBoard/SourceBoardReview.test.tsx	import of createWebAPIs	main imports packages/web/src/api, which our tree keeps in packages/ui/browser/src/api	blood
+packages/ui/src/components/sourceBoard/SourceBoardReviewerPicker.test.tsx	import of createWebAPIs	main imports packages/web/src/api, which our tree keeps in packages/ui/browser/src/api	blood
+packages/ui/src/components/sourceBoard/SourceBoardTrackerStatus.characterization.test.tsx	import of createWebAPIs	main imports packages/web/src/api, which our tree keeps in packages/ui/browser/src/api	blood
+packages/ui/src/components/sourceBoard/SourceBoardTrackerStatus.site.test.tsx	import of createWebAPIs	main imports packages/web/src/api, which our tree keeps in packages/ui/browser/src/api	blood
+packages/ui/src/components/sourceBoard/SourceBoardView.trackerSite.test.tsx	import of createWebAPIs	main imports packages/web/src/api, which our tree keeps in packages/ui/browser/src/api	blood
+packages/ui/src/components/sourceBoard/boardRepository.hooks.test.tsx	import of createWebAPIs	main imports packages/web/src/api, which our tree keeps in packages/ui/browser/src/api	blood
+packages/ui/src/components/sourceBoard/openTrackerItem.test.ts	import of createWebAPIs	main imports packages/web/src/api, which our tree keeps in packages/ui/browser/src/api	blood
+packages/ui/src/components/sourceBoard/threadActions.test.tsx	import of createWebAPIs	main imports packages/web/src/api, which our tree keeps in packages/ui/browser/src/api	blood
+packages/ui/src/components/ui/CommandPalette.admission.test.tsx	import of createWebAPIs	main imports packages/web/src/api, which our tree keeps in packages/ui/browser/src/api	blood
+packages/ui/src/components/ui/CommandPalette.extensions.test.tsx	import of createWebAPIs	main imports packages/web/src/api, which our tree keeps in packages/ui/browser/src/api	blood
+packages/ui/src/components/ui/CommandPalette.panelWindow.test.tsx	import of createWebAPIs	main imports packages/web/src/api, which our tree keeps in packages/ui/browser/src/api	blood
+packages/ui/src/components/ui/FileContentSearchPalette.test.tsx	import of createWebAPIs	main imports packages/web/src/api, which our tree keeps in packages/ui/browser/src/api	blood
+packages/ui/src/components/ui/confirm-dialog.tsx	dismiss returned by useConfirmDialog	session/ScheduledTasksDialog.tsx closes the send-again question when the Blood schedule answer changes	blood
+packages/ui/src/components/views/DiffView.branchBase.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/views/DiffView.hunks.fixture.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/views/DiffView.keptFile.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/views/DiffView.prDiff.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/views/FilesView.menu.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/views/MultiFileDiffEntry.vitest.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/views/NestedRepositoryDepth.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/views/PlanView.vitest.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/views/diffView/MultiFileDiffEntry.largeFull.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/views/files/view/unsavedText.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/views/files/view/unsavedText.test.tsx	pinned file test and Harness directory	covers the directory option of useFileSaving.ts	blood
+packages/ui/src/components/views/files/view/useFileDirectory.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/views/files/view/useFileDirectory.tsx	listDirectory directory option	the request names the tree's own root; Blood binds a file request to the folder in x-opencode-directory	blood
+packages/ui/src/components/views/files/view/useFileOperations.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/views/files/view/useFilePreviewModes.tsx	diagram save, writeFile directory option	file_write.blood answers 403 when the header folder is not the pinned root	blood
+packages/ui/src/components/views/files/view/useFileSaving.tsx	writeFile directory option and directory kept with a draft	file_write.blood answers 403 when the header folder is not the pinned root; a draft saved from another panel keeps its own folder	blood
+packages/ui/src/components/views/git/ChangeRequestDiffUnavailable.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/views/git/GitView.commentLocation.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/views/git/GitView.repositories.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/views/git/PullRequestComparisonSelector.filter.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/views/git/PullRequestComparisonSelector.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/views/git/StashesDialog.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/views/git/UnifiedReviewScopeView.stepping.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/views/git/UnifiedWorkingChangesBody.repositories.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/views/git/UnifiedWorkingChangesBody.rows.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/views/walkthrough/WalkthroughView.prDiff.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/components/views/walkthrough/WalkthroughView.repositories.test.tsx	createWebAPIs import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/hooks/useCommitComparison.test.tsx	browser API import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/hooks/useFileReveal.test.tsx	browser API import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/hooks/useLocalSttModels.ts	offline, importable	the Blood server lists offline speech models with these fields (dictation.blood)	blood
+packages/ui/src/hooks/useNestedGitDirectory.test.tsx	browser API import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/hooks/useOwnServerActionDiscovery.test.tsx	browser API import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/hooks/usePaletteShortcuts.test.tsx	browser API import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/hooks/useProjectRepositories.test.tsx	browser API import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/hooks/useWebNotificationStream.test.tsx	browser API import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/lib/DOCUMENTATION.md	file path; two rules on notes/plans and scheduled runs	documents projectContextApi and scheduledTasksApi with the Blood server	blood
+packages/ui/src/lib/api/files-api.ts	directory in list and write options	pinned chat files	decision
+packages/ui/src/lib/browser/sandboxStorage.test.ts	whole test	main tests the web server's preview bridge, which the Blood tree lacks; this checks the script itself	blood
+packages/ui/src/lib/desktopHostActions.ts	login guard	the saved login goes only to the machine it was saved for: the server name is confirmed first	protection
+packages/ui/src/lib/desktopHosts.test.ts	contradictory link case	covers the refusal above	protection
+packages/ui/src/lib/desktopHosts.ts	importDesktopHostPairing: namedServerId	a link that names one server but carries a relay of another is refused before any request	protection
+packages/ui/src/lib/desktopHosts.ts	readRedeemed over relay	a token whose answer names another server than the relay is not saved	protection
+packages/ui/src/lib/desktopHosts.ts	upsertRedeemedHost: nodeId	a machine that turned out to be another server does not keep the old machine link	protection
+packages/ui/src/lib/desktopRelayRestore.ts	login guard	the saved login goes only to the machine it was saved for: the server name is confirmed first	protection
+packages/ui/src/lib/fileDrafts.ts	FileDraft.directory	an unsaved edit of a pinned chat file is saved by that chat's folder	decision
+packages/ui/src/lib/gitApiHttp.test.ts	browser API import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/lib/i18n/messages/ar.ts	8 keys sessions.scheduledTasks.dialog: confirm.sendAgainTitle, confirm.sendAgainMessage, actions.sendAgain, toast.sendAgainChanged, toast.sendAgainSettled, toast.waitingInSession, toast.waitingInSessionChanged, toast.queuedBehindMessages	Blood server answers "run now" with uncertain, settled, waiting and waitsForInbox (server/local_schedule.blood 301, 345, 385, 567); main has no such answers or texts. Used by session/ScheduledTasksDialog.tsx	blood
+packages/ui/src/lib/i18n/messages/de.ts	8 keys sessions.scheduledTasks.dialog: confirm.sendAgainTitle, confirm.sendAgainMessage, actions.sendAgain, toast.sendAgainChanged, toast.sendAgainSettled, toast.waitingInSession, toast.waitingInSessionChanged, toast.queuedBehindMessages	Blood server answers "run now" with uncertain, settled, waiting and waitsForInbox (server/local_schedule.blood 301, 345, 385, 567); main has no such answers or texts. Used by session/ScheduledTasksDialog.tsx	blood
+packages/ui/src/lib/i18n/messages/en.ts	8 keys sessions.scheduledTasks.dialog: confirm.sendAgainTitle, confirm.sendAgainMessage, actions.sendAgain, toast.sendAgainChanged, toast.sendAgainSettled, toast.waitingInSession, toast.waitingInSessionChanged, toast.queuedBehindMessages	Blood server answers "run now" with uncertain, settled, waiting and waitsForInbox (server/local_schedule.blood 301, 345, 385, 567); main has no such answers or texts. Used by session/ScheduledTasksDialog.tsx	blood
+packages/ui/src/lib/i18n/messages/es.ts	8 keys sessions.scheduledTasks.dialog: confirm.sendAgainTitle, confirm.sendAgainMessage, actions.sendAgain, toast.sendAgainChanged, toast.sendAgainSettled, toast.waitingInSession, toast.waitingInSessionChanged, toast.queuedBehindMessages	Blood server answers "run now" with uncertain, settled, waiting and waitsForInbox (server/local_schedule.blood 301, 345, 385, 567); main has no such answers or texts. Used by session/ScheduledTasksDialog.tsx	blood
+packages/ui/src/lib/i18n/messages/fr.ts	8 keys sessions.scheduledTasks.dialog: confirm.sendAgainTitle, confirm.sendAgainMessage, actions.sendAgain, toast.sendAgainChanged, toast.sendAgainSettled, toast.waitingInSession, toast.waitingInSessionChanged, toast.queuedBehindMessages	Blood server answers "run now" with uncertain, settled, waiting and waitsForInbox (server/local_schedule.blood 301, 345, 385, 567); main has no such answers or texts. Used by session/ScheduledTasksDialog.tsx	blood
+packages/ui/src/lib/i18n/messages/gl.ts	8 keys sessions.scheduledTasks.dialog: confirm.sendAgainTitle, confirm.sendAgainMessage, actions.sendAgain, toast.sendAgainChanged, toast.sendAgainSettled, toast.waitingInSession, toast.waitingInSessionChanged, toast.queuedBehindMessages	Blood server answers "run now" with uncertain, settled, waiting and waitsForInbox (server/local_schedule.blood 301, 345, 385, 567); main has no such answers or texts. Used by session/ScheduledTasksDialog.tsx	blood
+packages/ui/src/lib/i18n/messages/he.ts	8 keys sessions.scheduledTasks.dialog: confirm.sendAgainTitle, confirm.sendAgainMessage, actions.sendAgain, toast.sendAgainChanged, toast.sendAgainSettled, toast.waitingInSession, toast.waitingInSessionChanged, toast.queuedBehindMessages	Blood server answers "run now" with uncertain, settled, waiting and waitsForInbox (server/local_schedule.blood 301, 345, 385, 567); main has no such answers or texts. Used by session/ScheduledTasksDialog.tsx	blood
+packages/ui/src/lib/i18n/messages/it.ts	8 keys sessions.scheduledTasks.dialog: confirm.sendAgainTitle, confirm.sendAgainMessage, actions.sendAgain, toast.sendAgainChanged, toast.sendAgainSettled, toast.waitingInSession, toast.waitingInSessionChanged, toast.queuedBehindMessages	Blood server answers "run now" with uncertain, settled, waiting and waitsForInbox (server/local_schedule.blood 301, 345, 385, 567); main has no such answers or texts. Used by session/ScheduledTasksDialog.tsx	blood
+packages/ui/src/lib/i18n/messages/ja.ts	8 keys sessions.scheduledTasks.dialog: confirm.sendAgainTitle, confirm.sendAgainMessage, actions.sendAgain, toast.sendAgainChanged, toast.sendAgainSettled, toast.waitingInSession, toast.waitingInSessionChanged, toast.queuedBehindMessages	Blood server answers "run now" with uncertain, settled, waiting and waitsForInbox (server/local_schedule.blood 301, 345, 385, 567); main has no such answers or texts. Used by session/ScheduledTasksDialog.tsx	blood
+packages/ui/src/lib/i18n/messages/ko.ts	8 keys sessions.scheduledTasks.dialog: confirm.sendAgainTitle, confirm.sendAgainMessage, actions.sendAgain, toast.sendAgainChanged, toast.sendAgainSettled, toast.waitingInSession, toast.waitingInSessionChanged, toast.queuedBehindMessages	Blood server answers "run now" with uncertain, settled, waiting and waitsForInbox (server/local_schedule.blood 301, 345, 385, 567); main has no such answers or texts. Used by session/ScheduledTasksDialog.tsx	blood
+packages/ui/src/lib/i18n/messages/nl.ts	8 keys sessions.scheduledTasks.dialog: confirm.sendAgainTitle, confirm.sendAgainMessage, actions.sendAgain, toast.sendAgainChanged, toast.sendAgainSettled, toast.waitingInSession, toast.waitingInSessionChanged, toast.queuedBehindMessages	Blood server answers "run now" with uncertain, settled, waiting and waitsForInbox (server/local_schedule.blood 301, 345, 385, 567); main has no such answers or texts. Used by session/ScheduledTasksDialog.tsx	blood
+packages/ui/src/lib/i18n/messages/pl.ts	8 keys sessions.scheduledTasks.dialog: confirm.sendAgainTitle, confirm.sendAgainMessage, actions.sendAgain, toast.sendAgainChanged, toast.sendAgainSettled, toast.waitingInSession, toast.waitingInSessionChanged, toast.queuedBehindMessages	Blood server answers "run now" with uncertain, settled, waiting and waitsForInbox (server/local_schedule.blood 301, 345, 385, 567); main has no such answers or texts. Used by session/ScheduledTasksDialog.tsx	blood
+packages/ui/src/lib/i18n/messages/pt-BR.ts	8 keys sessions.scheduledTasks.dialog: confirm.sendAgainTitle, confirm.sendAgainMessage, actions.sendAgain, toast.sendAgainChanged, toast.sendAgainSettled, toast.waitingInSession, toast.waitingInSessionChanged, toast.queuedBehindMessages	Blood server answers "run now" with uncertain, settled, waiting and waitsForInbox (server/local_schedule.blood 301, 345, 385, 567); main has no such answers or texts. Used by session/ScheduledTasksDialog.tsx	blood
+packages/ui/src/lib/i18n/messages/scheduled-tasks.i18n.test.ts	one test and the it, gl imports it needs	The key gate checks presence only; this catches an English stand-in or a lost placeholder in those 8 texts	blood
+packages/ui/src/lib/i18n/messages/tr.ts	8 keys sessions.scheduledTasks.dialog: confirm.sendAgainTitle, confirm.sendAgainMessage, actions.sendAgain, toast.sendAgainChanged, toast.sendAgainSettled, toast.waitingInSession, toast.waitingInSessionChanged, toast.queuedBehindMessages	Blood server answers "run now" with uncertain, settled, waiting and waitsForInbox (server/local_schedule.blood 301, 345, 385, 567); main has no such answers or texts. Used by session/ScheduledTasksDialog.tsx	blood
+packages/ui/src/lib/i18n/messages/uk.ts	8 keys sessions.scheduledTasks.dialog: confirm.sendAgainTitle, confirm.sendAgainMessage, actions.sendAgain, toast.sendAgainChanged, toast.sendAgainSettled, toast.waitingInSession, toast.waitingInSessionChanged, toast.queuedBehindMessages	Blood server answers "run now" with uncertain, settled, waiting and waitsForInbox (server/local_schedule.blood 301, 345, 385, 567); main has no such answers or texts. Used by session/ScheduledTasksDialog.tsx	blood
+packages/ui/src/lib/i18n/messages/workflows.i18n.ts	17 lines settings.openchamber.tools.field.leadCompactionSummary, one per language	Whole file equals main 250b95c887, newer than ee5b826bb2: the text describes the server behaviour delivered by lead-context28 and ships in the same slice	decision
+packages/ui/src/lib/i18n/messages/zh-CN.ts	8 keys sessions.scheduledTasks.dialog: confirm.sendAgainTitle, confirm.sendAgainMessage, actions.sendAgain, toast.sendAgainChanged, toast.sendAgainSettled, toast.waitingInSession, toast.waitingInSessionChanged, toast.queuedBehindMessages	Blood server answers "run now" with uncertain, settled, waiting and waitsForInbox (server/local_schedule.blood 301, 345, 385, 567); main has no such answers or texts. Used by session/ScheduledTasksDialog.tsx	blood
+packages/ui/src/lib/i18n/messages/zh-TW.ts	8 keys sessions.scheduledTasks.dialog: confirm.sendAgainTitle, confirm.sendAgainMessage, actions.sendAgain, toast.sendAgainChanged, toast.sendAgainSettled, toast.waitingInSession, toast.waitingInSessionChanged, toast.queuedBehindMessages	Blood server answers "run now" with uncertain, settled, waiting and waitsForInbox (server/local_schedule.blood 301, 345, 385, 567); main has no such answers or texts. Used by session/ScheduledTasksDialog.tsx	blood
+packages/ui/src/lib/locations/DOCUMENTATION.md	file path	packages/web does not exist in the Blood tree	blood
+packages/ui/src/lib/openchamberEvents.ts	login guard	the saved login goes only to the machine it was saved for: the server name is confirmed first	protection
+packages/ui/src/lib/persistence.ts	hasNoServerToSaveTo	a phone without a chosen server saves no settings, otherwise they reach the next server	protection
+packages/ui/src/lib/persistence.ts	updateDesktopSettings: desktop_voice_selection	the packaged desktop app changes the Blood server's speech model through its shell command (electron/main.mjs)	blood
+packages/ui/src/lib/projectContextApi.test.ts	whole file	covers the answer without a list	blood
+packages/ui/src/lib/projectContextApi.ts	createdContext, null context after create	the Blood server confirms a created note, plan or todo even when it can no longer read the whole list	blood
+packages/ui/src/lib/relay/runtime-socket.ts	login guard	the saved login goes only to the machine it was saved for: the server name is confirmed first	protection
+packages/ui/src/lib/relay/tunnel-client.ts	import instead of the same four local helpers	one definition with the Blood npm bridge	blood
+packages/ui/src/lib/relay/tunnelSocket.ts	whole file	four small helpers the Blood npm bridge imports (server-blood/distribution/npm/subpaths/lib/relay/tunnel-streams.ts)	blood
+packages/ui/src/lib/runtime-auth.ts	login guard	the saved login goes only to the machine it was saved for: the server name is confirmed first	protection
+packages/ui/src/lib/runtime-fetch.ts	login guard	the saved login goes only to the machine it was saved for: the server name is confirmed first	protection
+packages/ui/src/lib/runtime-server-identity.test.ts	login guard	the saved login goes only to the machine it was saved for: the server name is confirmed first	protection
+packages/ui/src/lib/runtime-server-identity.ts	login guard	the saved login goes only to the machine it was saved for: the server name is confirmed first	protection
+packages/ui/src/lib/runtime-switch.ts	login guard	the saved login goes only to the machine it was saved for: the server name is confirmed first	protection
+packages/ui/src/lib/savedHostProbe.test.ts	login guard	the saved login goes only to the machine it was saved for: the server name is confirmed first	protection
+packages/ui/src/lib/savedHostProbe.ts	login guard	the saved login goes only to the machine it was saved for: the server name is confirmed first	protection
+packages/ui/src/lib/scheduledTasksApi.test.ts	runScheduledTaskNow cases	covers those answers	blood
+packages/ui/src/lib/scheduledTasksApi.ts	confirmUncertain, Uncertain/Settled/Waiting errors, waitsForInbox	the Blood server answers 409 with these fields and sends again only with its token (local_schedule.blood)	blood
+packages/ui/src/lib/sessionForkInheritance.test.ts	fork fixture	covers the two removed fields	blood
+packages/ui/src/lib/sessionForkInheritance.ts	authority, remoteOwner removed	a fork must not inherit the owner on another machine the Blood server wrote (agent_return.blood)	blood
+packages/ui/src/lib/settings/registry-snapshot.ts	path of the web server snapshot	packages/web does not exist in the Blood tree, so its copy is written only where the package exists	blood
+packages/ui/src/lib/source-control/DOCUMENTATION.md	file path	packages/web does not exist in the Blood tree	blood
+packages/ui/src/lib/source-control/providers/zeroCodeProvider.test.tsx	browser API import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/lib/theme/DOCUMENTATION.md	owner of .octheme packages and picture metadata	the Blood host handles packages (domains/octhemes)	blood
+packages/ui/src/lib/trackers/DOCUMENTATION.md	file path	packages/web does not exist in the Blood tree	blood
+packages/ui/src/lib/unbridged-fetch.ts	login guard	the saved login goes only to the machine it was saved for: the server name is confirmed first	protection
+packages/ui/src/share-document/DOCUMENTATION.md	file path	packages/web does not exist in the Blood tree	blood
+packages/ui/src/stores/DOCUMENTATION.md	paragraph on the interrupted enqueue	documents that retry	protection
+packages/ui/src/stores/config/metadata.test.ts	server module import path	packages/web does not exist in the Blood tree; the same module is in packages/host-shared	blood
+packages/ui/src/stores/messageQueueStore.server.test.ts	three lost reply cases	covers that retry	protection
+packages/ui/src/stores/messageQueueStore.ts	enqueue retry with the same key and check by key	a message the server already took is not restored into the draft and sent twice after a lost reply	protection
+packages/ui/src/stores/session-project-registration.test.js	file missing	tests the web server's settings runtime; it moved to packages/web/test	blood
+packages/ui/src/stores/ui/DOCUMENTATION.md	paragraph on pinned chat files	documents targetDirectory	decision
+packages/ui/src/stores/ui/contextTabActions.ts	openFileTab, openContextFile, openContextFileAtLine, closing a file tab	pinned chat files; closing keeps the file open while another panel shows it for the same folder	decision
+packages/ui/src/stores/ui/contextTabs.ts	file tabs keep targetDirectory	pinned chat files	decision
+packages/ui/src/stores/ui/types.ts	openContextFile, openContextFileAtLine: targetDirectory	pinned chat files	decision
+packages/ui/src/stores/useMcpConfigStore.test.ts	setEnabled	OpenCode 2.7.0 keeps an MCP server disconnected after a quick off and on; our client connects it again	decision
+packages/ui/src/stores/useMcpStore.test.ts	setEnabled	OpenCode 2.7.0 keeps an MCP server disconnected after a quick off and on; our client connects it again	decision
+packages/ui/src/stores/useMcpStore.ts	setEnabled	OpenCode 2.7.0 keeps an MCP server disconnected after a quick off and on; our client connects it again	decision
+packages/ui/src/stores/useMcpSwitchModeStore.test.ts	setEnabled	OpenCode 2.7.0 keeps an MCP server disconnected after a quick off and on; our client connects it again	decision
+packages/ui/src/stores/useProjectContextStore.test.ts	two cases on that answer	covers the store side	blood
+packages/ui/src/stores/useProjectContextStore.ts	createNote, createPlan with null context	same answer: keep the shown list, add the new entry, read again	blood
+packages/ui/src/stores/useSourceControlAuthStore.test.ts	browser API import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/src/stores/useUIStore.contextPanel.test.ts	pinned chat file case	covers targetDirectory on open and close	decision
+packages/ui/src/sync/draft-first-send.test.ts	one test	a failed first message must not touch the next server; code equals main	protection
+packages/ui/src/sync/event-pipeline.ts	login guard	the saved login goes only to the machine it was saved for: the server name is confirmed first	protection
+packages/ui/src/sync/extension-waits.test.ts	one test	the Blood server answers null while a machine list is unknown; code equals main	blood
+packages/ui/src/sync/session-actions.test.ts	server module import path	packages/web does not exist in the Blood tree; the same module is in packages/host-shared	blood
+packages/ui/src/test/localeSlices.ts	file path	packages/web does not exist in the Blood tree	blood
+packages/ui/src/test/loopbackServer.fixture.ts	whole file	local server for the scheduled task tests above	blood
+packages/ui/src/test/relay-fixture.d.ts	whole file	types of the relay test fixture; packages/web has no type-checked project in the Blood tree	blood
+packages/ui/tests/chat-history-scroll.browser.mjs	browser API import path	packages/web does not exist in the Blood tree; its browser API lives in packages/ui/browser	blood
+packages/ui/tsconfig.blood-test.json	whole file	test type-check for the Blood tree without files that need the web server	blood
+packages/ui/tsconfig.browser.json	whole file	type-checks browser/, which main checks in packages/web	blood
+packages/vscode/package.json	build scripts, host-shared dependency	host-shared replaces packages/web/server; promiseResolvers for older VS Code	blood
+packages/vscode/src/bridge-behavior-settings.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/bridge-capability-runtime.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/bridge-config-runtime.test.js	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/bridge-config-runtime.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/bridge-experimental-flag-runtime.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/bridge-fs-helpers-runtime.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/bridge-fs-runtime.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/bridge-fs-search.test.js	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/bridge-git-process-runtime.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/bridge-git-runtime.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/bridge-git-special-runtime.test.js	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/bridge-git-special-runtime.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/bridge-localfs-proxy-runtime.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/bridge-mcp-trust-runtime.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/bridge-proxy-runtime.test.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/bridge-proxy-runtime.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/bridge-settings-runtime.test.js	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/bridge-settings-runtime.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/bridge-skill-deletion.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/bridge-small-model-runtime.test.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/bridge-small-model-runtime.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/bridge-system-runtime.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/claudeLogin.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/extension.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/gitFileCommands.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/gitHunkTarget.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/gitPathDiff.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/gitService.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/gitService.worktree-bootstrap.test.js	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/gitService.worktree-remove.test.js	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/gitWorktreeRows.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/injected-env.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/machine-settings.test.js	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/magic-prompts.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/managed-opencode-process.test.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/managed-opencode-process.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/model-discovery.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/opencode-config-v2.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/opencode-ready.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/opencode-restart.integration.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/opencode-upgrade-runtime.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/opencode.ts	helper commands	the UI password and tokens do not reach helper OpenCode runs; main passes them	protection
+packages/vscode/src/opencodeAuth.test.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/opencodeAuth.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/opencodeCliSettings.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/opencodeCommands.test.ts	whole file	covers that environment	protection
+packages/vscode/src/opencodeCommands.ts	whole file	the clean environment for helper OpenCode runs	protection
+packages/vscode/src/opencodeConfig.providers.test.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/opencodeConfig.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/opencodeProcessRegistry.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/opencodeStatusProbes.test.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/opencodeStatusProbes.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/opencodeTrust.test.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/opencodeTrust.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/owned-process.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/plugin-switches.test.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/plugin-switches.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/promiseResolvers.ts	whole file	Promise.withResolvers is missing in Node 20 of older supported VS Code versions	decision
+packages/vscode/src/providerRenewBridge.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/quotaProviders.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/scmCommitMessage.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/settings-files.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/sharedOpenCodeService.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/skills-list-response.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/skillsCatalog.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/src/usageLimitResets.ts	import paths	packages/web/server does not exist in the Blood tree; the same modules are in packages/host-shared	blood
+packages/vscode/vite.config.ts	import path	packages/web does not exist in the Blood tree	blood
+packages/vscode/webview/main.tsx	first import	loads promiseCompatibility	decision
+packages/vscode/webview/promiseCompatibility.ts	whole file	same for the webview	decision
+packages/ui/src/components/session/useScheduledTaskRunRequest.ts	whole file	the send-again question of the Blood schedule answers, kept apart so ScheduledTasksDialog.tsx stays under 800 lines	blood
+packages/ui/src/lib/trackers/descriptor.ts	TRACKER_URL_PATTERNS_MAX	not exported: only a test of the main web server imports it	blood

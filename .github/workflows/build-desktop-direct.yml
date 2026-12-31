@@ -1,0 +1,205 @@
+name: Build desktop distributions
+on:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
+      repository:
+        type: string
+      runtime:
+        type: string
+      version:
+        type: string
+      ui_id:
+        type: string
+      web_digest:
+        type: string
+      mac:
+        type: boolean
+      intel:
+        type: boolean
+        default: true
+      windows:
+        type: boolean
+      dry_run:
+        type: boolean
+      release_checks:
+        description: Require native Windows CLI, Core and transport checks for release candidates
+        type: boolean
+    secrets:
+      APPLE_CERTIFICATE:
+        required: false
+      APPLE_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_TEAM_ID:
+        required: false
+    outputs:
+      darwin_x64:
+        value: ${{ jobs.mac-intel.outputs.receipt }}
+      darwin_arm64:
+        value: ${{ jobs.mac.outputs.receipt }}
+      win32_x64:
+        value: ${{ jobs.windows.outputs.receipt }}
+      win32_arm64:
+        value: ${{ jobs.windows-arm.outputs.receipt }}
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.select.outputs.sha }}
+      blood: ${{ steps.select.outputs.blood }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.repository || github.repository }}
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - id: select
+        env:
+          RUNTIME: ${{ inputs.runtime || vars.OPENCHAMBER_DESKTOP_RUNTIME }}
+          REPOSITORY: ${{ inputs.repository || github.repository }}
+          SIGN: ${{ inputs.mac && !inputs.dry_run }}
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if [[ "$RUNTIME" == blood || ! -f packages/web/package.json ]]; then
+            if [[ "$SIGN" == true ]]; then test "$REPOSITORY" = "$GITHUB_REPOSITORY"; fi
+            echo 'blood=true' >> "$GITHUB_OUTPUT"
+          fi
+
+  mac:
+    needs: source
+    if: inputs.mac && needs.source.outputs.blood == 'true'
+    runs-on: macos-26
+    env:
+      TARGET: darwin-arm64
+    outputs: &outputs
+      receipt: ${{ steps.upload.outputs.artifact-id }}:${{ steps.build.outputs.sha256 }}
+    steps: &steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.repository || github.repository }}
+          ref: ${{ needs.source.outputs.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/build-desktop-direct
+        env:
+          OPENCHAMBER_RUNTIME: blood
+          SDK_PINS: ${{ vars.OPENCHAMBER_DESKTOP_SDK }}
+          VERSION: ${{ inputs.version }}
+        with:
+          ui_id: ${{ inputs.ui_id }}
+          web_digest: ${{ inputs.web_digest }}
+      - name: Install Developer ID for direct binaries
+        if: runner.os == 'macOS' && !inputs.dry_run
+        env:
+          CERT: ${{ secrets.APPLE_CERTIFICATE }}
+          PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keychain="$RUNNER_TEMP/direct.keychain-db"
+          key=$(openssl rand -base64 32)
+          security create-keychain -p "$key" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$key" "$keychain"
+          trap 'rm -f "$RUNNER_TEMP/direct.p12"' EXIT
+          printf '%s' "$CERT" | base64 --decode > "$RUNNER_TEMP/direct.p12"
+          security import "$RUNNER_TEMP/direct.p12" -P "$PASSWORD" -T /usr/bin/codesign -k "$keychain"
+          security list-keychains -d user -s "$keychain"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$key" "$keychain"
+      - id: build
+        name: Compile and verify direct
+        env:
+          OPENCHAMBER_RUNTIME: blood
+          OC_WINDOWS_CLI_SMOKE: ${{ (inputs.release_checks || inputs.version == '') && '1' || '0' }}
+          RELEASE_CHECKS: ${{ inputs.release_checks }}
+          OC_MAC_DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+          OC_MAC_TEAM_ID: ${{ runner.os == 'macOS' && !inputs.dry_run && secrets.APPLE_TEAM_ID || '' }}
+        run: bash .github/actions/build-desktop-direct/build.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: npm-direct-${{ env.TARGET }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/desktop-input
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+      - if: always() && runner.os == 'macOS' && !inputs.dry_run
+        run: security delete-keychain "$RUNNER_TEMP/direct.keychain-db"
+
+  mac-intel:
+    needs: source
+    if: inputs.mac && inputs.intel && needs.source.outputs.blood == 'true'
+    runs-on: macos-26
+    env:
+      TARGET: darwin-x64
+    outputs: *outputs
+    steps: *steps
+
+  windows:
+    needs: source
+    if: inputs.windows && needs.source.outputs.blood == 'true'
+    runs-on: ubuntu-24.04
+    env:
+      TARGET: win32-x64
+    outputs: *outputs
+    steps: *steps
+
+  windows-arm:
+    needs: source
+    if: inputs.windows && needs.source.outputs.blood == 'true'
+    runs-on: ubuntu-24.04
+    env:
+      TARGET: win32-arm64
+    outputs: *outputs
+    steps: *steps
+
+  windows-release:
+    if: inputs.release_checks && inputs.windows
+    needs: [source, windows, windows-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025
+            producer: windows
+          - arch: arm64
+            runner: windows-11-arm
+            producer: windows-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+          architecture: ${{ matrix.arch }}
+      - if: inputs.version != ''
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          OPENCHAMBER_RUNTIME: blood
+        run: bash scripts/set-artifact-version.sh "$VERSION" desktop
+      - uses: ./.github/actions/restore-desktop-direct
+        with:
+          arch: ${{ matrix.arch }}
+          receipt: ${{ needs[matrix.producer].outputs.receipt }}
+      - name: Check the installed profile, Core and process shutdown
+        run: node packages/server-blood/distribution/windows/check-profile.mjs $env:OPENCHAMBER_DESKTOP_BLOOD_ROOT '${{ matrix.arch }}'
+      - name: Check the native CLI and embedded API
+        run: node packages/server-blood/distribution/windows/check-cli.mjs $env:OPENCHAMBER_DESKTOP_BLOOD_ROOT
+      - name: Check the server's transport imports
+        run: |
+          node scripts/check-windows-release.mjs "$env:RUNNER_TEMP/desktop-direct/input/server.imports"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (!(Test-Path "$env:RUNNER_TEMP/desktop-direct/input/previous.tgz" -PathType Leaf)) {
+            throw 'The Windows SDK must include previous.tgz for the cross-version rollback check'
+          }

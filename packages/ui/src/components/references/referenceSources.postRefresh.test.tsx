@@ -118,7 +118,7 @@ describe('a tracker comment and the detail read it starts', () => {
             import('./TrackerReply'),
             import('@/lib/i18n'),
             import('@/contexts/runtimeAPIContext'),
-            import('../../../../web/src/api'),
+            import('../../../browser/src/api'),
         ]);
         const apis = createWebAPIs();
         const target = item([], 'issue-post-refresh');
@@ -169,7 +169,7 @@ test('a disconnect during a refresh retires both the shown detail and the refres
         import('./referenceSources'),
         import('@/stores/useTrackerAuthStore'),
         import('@/contexts/runtimeAPIContext'),
-        import('../../../../web/src/api'),
+        import('../../../browser/src/api'),
     ]);
     const account = { id: 'ws-1', name: 'Acme', current: true };
     const connect = () => useTrackerAuthStore.getState().setStatus('linear', { connected: true, account, accounts: [account] });

@@ -1,0 +1,29 @@
+namespace core
+
+pub fn account_stream_step(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let types = c.arg(0)
+    let frame = c.arg(1)
+    let socket = core.napi.js_is_true(c.env, c.arg(2))?
+    let open = core.napi.js_is_true(c.env, c.arg(3))?
+    if core.napi.js_same(c.env, frame, c.get(types, "StreamAbort")?)? { return c.string("abort")? }
+    if socket {
+        if !open && core.napi.js_same(c.env, frame, c.get(types, "WsOpened")?)? { return c.string("open")? }
+        if core.napi.js_same(c.env, frame, c.get(types, "WsClose")?)? { return c.string("close")? }
+        if core.napi.js_same(c.env, frame, c.get(types, "WsText")?)? { return c.string("text")? }
+        if core.napi.js_same(c.env, frame, c.get(types, "WsBinary")?)? { return c.string("binary")? }
+    } else {
+        if !open && core.napi.js_same(c.env, frame, c.get(types, "HttpResponse")?)? { return c.string("head")? }
+        if open && core.napi.js_same(c.env, frame, c.get(types, "HttpBody")?)? { return c.string("body")? }
+        if core.napi.js_same(c.env, frame, c.get(types, "StreamEnd")?)? {
+            return c.string(if open { "end" } else { "premature" })?
+        }
+    }
+    c.null()
+}
+
+pub fn account_stream_response(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let status = transfer_number(c, c.arg(0), "status")?
+    if status == 204.0 || status == 205.0 || status == 304.0 { return c.null() }
+    let encoding = c.get(c.get(c.arg(0), "headers")?, "x-openchamber-tunnel-content-encoding")?
+    c.string(if core.napi.js_is(c.env, encoding, "gzip")? { "gzip" } else { "plain" })?
+}

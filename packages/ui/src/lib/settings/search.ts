@@ -28,6 +28,7 @@ import { DESKTOP_APP_SEARCH_ITEMS } from './search-desktop-app';
 import { REMOTE_MACHINE_SEARCH_ITEMS } from './search-remote-machines';
 import { NOTIFICATION_SEARCH_ITEMS } from './search-notifications';
 import { PANEL_SIDES_SEARCH_ITEMS } from './search-panel-sides';
+import { GIT_SEARCH_ITEMS } from './search-git';
 import { APPEARANCE_SPACING_SEARCH_ITEMS, LOCALE_SEARCH_ITEMS } from './search-appearance';
 import { TOUR_SEARCH_ITEM } from './search-tour';
 
@@ -745,31 +746,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['category', 'categories', 'task type', 'routing'],
     isAvailable: (ctx) => !ctx.isVSCode && ctx.routingAvailable && !ctx.jevBlockedByEnterprise,
   },
-  {
-    id: 'git.identities',
-    page: 'git',
-    titleKey: 'settings.gitIdentities.page.section.title',
-    descriptionKey: 'settings.gitIdentities.page.empty.description',
-    keywords: ['identity', 'profile', 'author', 'email', 'credentials', 'account', 'transport', 'ssh', 'ssh key', 'signing', 'commit signing', 'ssh signing', 'gpg'],
-  },
-  {
-    id: 'git.changes-view',
-    page: 'git',
-    titleKey: 'settings.openchamber.git.changesViewTitle',
-    keywords: ['changes', 'flat list', 'tree view'],
-  },
-  {
-    id: 'git.gitmoji',
-    page: 'git',
-    titleKey: 'settings.openchamber.git.enableGitmoji',
-    keywords: ['commit', 'emoji'],
-  },
-  {
-    id: 'git.gitignored-files',
-    page: 'git',
-    titleKey: 'settings.openchamber.git.showGitignored',
-    keywords: ['ignored', 'files', 'gitignore'],
-  },
+  ...GIT_SEARCH_ITEMS,
   {
     id: 'usage.work-status-panel',
     page: 'usage',
@@ -858,7 +835,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     page: 'projects',
     titleKey: 'settings.projects.environment.title',
     descriptionKey: 'settings.projects.environment.info',
-    keywords: ['environment', 'env', 'variables', 'direnv', 'devenv', 'nix', 'envrc', 'path', 'terminal', 'git hooks', 'agent', 'shell', 'bash'],
+    keywords: ['environment', 'env', 'variables', 'direnv', 'devenv', 'nix', 'envrc', 'path', 'terminal', 'git hooks', 'agent', 'shell', 'bash', 'secret', 'saved secrets', 'api key', 'token'],
     isAvailable: (ctx) => !ctx.isVSCode,
   },
   ...PROJECT_DATA_SEARCH_ITEMS,

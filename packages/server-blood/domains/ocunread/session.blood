@@ -1,0 +1,117 @@
+namespace ocunread
+
+priv fn replace(obj: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    let found = false
+    if obj is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys.get(i) == key {
+                if !found { out.push(key, value) }
+                found = true
+            } else { out.push(keys.get(i), values.get(i)) }
+        }
+    }
+    if !found { out.push(key, value) }
+    out.finish()
+}
+
+/// Apply only to an individual response record after archive and metadata.
+pub fn overlay(session: std.json.Value, since: Option<u64>) -> std.json.Value {
+    let .Some(limit) = since else { return session.clone() }
+    let .Some(time) = session.get_view("time") else { return session.clone() }
+    let .Some(idle) = time.get_view("idle") else { return session.clone() }
+    let .Some(n) = idle.as_f64() else { return session.clone() }
+    if n > limit.to_f64() { return session.clone() }
+    if time.get_view("viewed") is .Some(viewed) {
+        let .Some(previous) = viewed.as_f64() else { return session.clone() }
+        if previous >= n { return session.clone() }
+    }
+    replace(session, "time", replace(time, "viewed", idle))
+}
+
+pub struct State {
+    pub id: str,
+    pub marked: bool,
+    pub unseen: Option<u64>,
+    pub failed_unseen: bool,
+}
+
+pub fn State.unread(s: State) -> bool {
+    s.marked || s.unseen.is_some()
+}
+
+priv fn marked(session: std.json.Value) -> bool {
+    let .Some(metadata) = session.get_view("metadata") else { return false }
+    let .Some(namespace_value) = metadata.get_view("openchamber") else { return false }
+    let .Some(mark) = namespace_value.get_view("markedUnread") else { return false }
+    let .Some(at) = mark.get_view("at") else { return false }
+    at.as_f64().is_some()
+}
+
+/// Read the projected record. Deleted, archived and child records cannot be marked.
+pub fn inspect(session: std.json.Value) -> Option<State> {
+    let .Some(id) = session.get_view("id") else { return .None }
+    let .Some(name) = id.as_str() else { return .None }
+    if name.is_empty() { return .None }
+    if session.get_view("parentID") is .Some(parent) && (parent.as_str() ?? "") != "" { return .None }
+    let .Some(time) = session.get_view("time") else { return .None }
+    if !time.is_object() || time.get_view("archived").is_some() { return .None }
+    let unseen: Option<u64> = .None
+    if time.get_view("idle") is .Some(idle) {
+        unseen = timestamp(idle.as_f64() ?? -1.0)
+        if time.get_view("viewed") is .Some(viewed) {
+            let .Some(previous) = viewed.as_f64() else { return .None }
+            if previous >= (idle.as_f64() ?? -1.0) { unseen = .None }
+        }
+    }
+    let failed = (session.get("outcome") ?? .Null).as_str() == .Some("failed")
+    .Some(State { id: name, marked: marked(session), unseen, failed_unseen: failed && unseen.is_some() })
+}
+
+@derive(Eq, Copy)
+pub enum Action { ExplicitRead, Visit { kept: bool }, MarkUnread(u64) }
+
+@derive(Eq, Copy)
+pub enum Mark { Keep, Clear, Set(u64) }
+
+pub struct Plan {
+    pub id: str,
+    pub view_idle: Option<u64>,
+    pub mark: Mark,
+}
+
+/// Pending is the caller's in-flight watermark for this exact runtime and ID.
+pub fn State.plan(s: State, action: Action, pending: Option<u64>) -> Plan {
+    let plan = Plan { id: s.id.clone(), view_idle: .None, mark: .Keep }
+    if action is .MarkUnread(at) {
+        if !s.marked { plan.mark = .Set(at) }
+        return plan
+    }
+    if s.unseen != pending { plan.view_idle = s.unseen }
+    if s.marked && action != (.Visit { kept: true }) { plan.mark = .Clear }
+    plan
+}
+
+pub enum Event {
+    Viewed { id: str, idle: u64 },
+    Deleted(str),
+}
+
+/// Reconcile a confirmed event against the caller's current record. Never
+/// create a record from a view, even when it arrives after a deletion.
+pub fn apply(session: std.json.Value, event: Event) -> std.json.Value {
+    let .Some(raw) = session.get_view("id") else { return session.clone() }
+    let .Some(current) = raw.as_str() else { return session.clone() }
+    match event {
+        .Deleted(id) => if current == id { .Null } else { session.clone() },
+        .Viewed { id, idle } => {
+            if current != id || idle > 9007199254740991 { return session.clone() }
+            let .Some(time) = session.get_view("time") else { return session.clone() }
+            if !time.is_object() { return session.clone() }
+            if time.get_view("viewed") is .Some(previous) {
+                if (previous.as_f64() ?? idle.to_f64()) >= idle.to_f64() { return session.clone() }
+            }
+            replace(session, "time", replace(time, "viewed", std.json.Value.parse("$idle") ?? .Null))
+        },
+    }
+}

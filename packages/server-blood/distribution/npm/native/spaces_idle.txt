@@ -1,0 +1,3 @@
+spaces.activity spaces_activity call
+spaces.idle spaces_idle call
+spaces.sessionRequest spaces_session_request call

@@ -1,0 +1,126 @@
+namespace core
+
+pub fn gh_bypass(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let args = [c.get(c.arg(0), "ELIGIBILITY_QUERY")?, c.arg(2)]
+    let frame = core.napi.js_list(c.env, c.args)?
+    gh_await(c, try c.method(c.arg(1), "graphql", args), frame, "github.eligibility", "")?
+}
+
+pub fn gh_eligibility(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let protocol = gh_saved(c, 0)?
+    let data = c.method(c.get(protocol, "eligible")?, "parse", [c.arg(0)])?
+    let pull = gh_path(c, data, ["repository", "pullRequest"])?
+    if gh_missing(c, pull)? || !gh_truth(c, c.get(pull, "viewerCanMergeAsAdmin")?)? || !core.napi.js_is(c.env, c.get(pull, "state")?, "OPEN")? || gh_truth(c, c.get(pull, "isDraft")?)? || gh_truth(c, c.get(pull, "isInMergeQueue")?)? || !core.napi.js_is(c.env, c.get(pull, "mergeable")?, "MERGEABLE")? { return c.null() }
+    let status = c.text(c.get(pull, "mergeStateStatus")?)?
+    let blocked = status == "BLOCKED" || status == "BEHIND"
+    if !blocked && (gh_missing(c, c.get(pull, "mergeQueue")?)? || (status != "UNSTABLE" && status != "HAS_HOOKS" && status != "CLEAN")) { return c.null() }
+    c.set(c.receiver(), "pull", pull)?
+    if !blocked { return gh_bypass_fallback(c)? }
+    let args = [c.get(protocol, "HOLDS_QUERY")?, gh_saved(c, 2)?]
+    let client = gh_saved(c, 1)?
+    gh_await(c, try c.method(client, "graphql", args), c.receiver(), "github.holds", "github.holdsFallback")?
+}
+
+priv fn gh_hold(c: Call, kind: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "kind", c.string(kind)?)?
+    out
+}
+
+priv fn gh_bypass_result(c: Call, move holds: Vec<u64>) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pull = c.get(c.receiver(), "pull")?
+    let status = c.text(c.get(pull, "mergeStateStatus")?)?
+    if status == "BEHIND" { holds.push(gh_hold(c, "behind")?) }
+    if status == "BLOCKED" && holds.is_empty() { holds.push(gh_hold(c, "unknown")?) }
+    if !gh_missing(c, c.get(pull, "mergeQueue")?)? { holds.push(gh_hold(c, "queue")?) }
+    let out = c.object()?
+    c.set(out, "headSha", c.get(pull, "headRefOid")?)?
+    c.set(out, "holds", core.napi.js_list(c.env, holds)?)?
+    out
+}
+
+pub fn gh_bypass_fallback(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_bypass_result(c, [])? }
+
+priv fn gh_review_hold(c: Call, pull: u64, needed: f64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let decision = c.get(pull, "reviewDecision")?
+    if core.napi.js_is(c.env, decision, "CHANGES_REQUESTED")? { return "changes_requested" }
+    if core.napi.js_is(c.env, decision, "REVIEW_REQUIRED")? { return "review" }
+    if !gh_missing(c, decision)? || needed == 0.0 { return "" }
+    let approved: u64 = 0
+    for review in gh_values(c, gh_path(c, pull, ["latestOpinionatedReviews", "nodes"])?)? {
+        let state = c.get(review, "state")?
+        if core.napi.js_is(c.env, state, "CHANGES_REQUESTED")? { return "changes_requested" }
+        if core.napi.js_is(c.env, state, "APPROVED")? { approved += 1 }
+    }
+    if approved.to_f64() < needed { "review" } else { "" }
+}
+
+priv fn gh_check_hold(c: Call, pull: u64, required: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let contexts = gh_path(c, pull, ["headCommit", "nodes", "0", "commit", "statusCheckRollup", "contexts"])?
+    let reported: Vec<u64> = []
+    let present = Set.new<str>()
+    for node in gh_values(c, gh_field(c, contexts, "nodes")?)? {
+        if gh_truth(c, c.get(node, "isRequired")?)? { reported.push(node) }
+        let check = core.napi.js_is(c.env, c.get(node, "__typename")?, "CheckRun")?
+        let _ = present.insert(c.text(c.get(node, if check { "name" } else { "context" })?)?)
+    }
+    let names = c.method(gh_saved(c, 0)?, "unpassedCheckNames", [core.napi.js_list(c.env, reported)?])?
+    if !gh_truth(c, gh_path(c, contexts, ["pageInfo", "hasNextPage"])?)? {
+        for name in required {
+            if present.insert(c.text(name)?) { let _ = c.method(names, "push", [name])? }
+        }
+    }
+    if core.napi.js_len(c.env, names)? == 0 { return c.null() }
+    let out = gh_hold(c, "checks")?
+    c.set(out, "names", names)?
+    out
+}
+
+priv fn gh_approvals(c: Call, rule: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let count = gh_field(c, rule, "requiredApprovingReviewCount")?
+    if gh_missing(c, count)? { return 0.0 }
+    core.napi.js_f64(c.env, count)?
+}
+
+pub fn gh_holds(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parsed = gh_parsed(c, c.get(gh_saved(c, 0)?, "rules")?, c.arg(0))?
+    if gh_missing(c, parsed)? { return gh_bypass_fallback(c)? }
+    let pull = gh_path(c, parsed, ["repository", "pullRequest"])?
+    let base = c.get(pull, "baseRef")?
+    let classic = gh_field(c, base, "refUpdateRule")?
+    let approvals = gh_approvals(c, classic)?
+    let resolve = gh_truth(c, gh_field(c, classic, "requiresConversationResolution")?)?
+    let required: Vec<u64> = []
+    for name in gh_values(c, gh_field(c, classic, "requiredStatusCheckContexts")?)? { if !gh_missing(c, name)? { required.push(name) } }
+    for entry in gh_values(c, gh_path(c, base, ["rules", "nodes"])?)? {
+        let rule = c.get(entry, "parameters")?
+        if gh_missing(c, rule)? { continue }
+        let n = gh_approvals(c, rule)?
+        if n > approvals { approvals = n }
+        if gh_truth(c, c.get(rule, "requiredReviewThreadResolution")?)? { resolve = true }
+        for check in gh_values(c, c.get(rule, "requiredStatusChecks")?)? { required.push(c.get(check, "context")?) }
+    }
+    let holds: Vec<u64> = []
+    let review = gh_review_hold(c, pull, approvals)?
+    if !review.is_empty() { holds.push(gh_hold(c, review)?) }
+    let checks = gh_check_hold(c, pull, required)?
+    if !gh_missing(c, checks)? { holds.push(checks) }
+    if resolve {
+        for thread in gh_values(c, gh_path(c, pull, ["reviewThreads", "nodes"])?)? {
+            if !gh_truth(c, c.get(thread, "isResolved")?)? {
+                holds.push(gh_hold(c, "conversations")?)
+                break
+            }
+        }
+    }
+    gh_bypass_result(c, move holds)?
+}
+
+pub fn gh_combine_side_reads(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let stack = gh_path(c, c.arg(0), ["0", "value"])?
+    let bypass = gh_path(c, c.arg(0), ["1", "value"])?
+    let out = c.object()?
+    if gh_defined(c, stack)? { c.set(out, "stack", stack)? }
+    if gh_truth(c, bypass)? { c.set(out, "mergeBypass", bypass)? }
+    out
+}

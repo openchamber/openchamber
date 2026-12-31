@@ -1,0 +1,152 @@
+namespace core
+
+priv fn layer_denial(c: Call, resource: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rule = c.object()?
+    c.set(rule, "action", c.string("integration.use")?)?
+    c.set(rule, "resource", resource)?
+    c.set(rule, "effect", c.string("deny")?)?
+    rule
+}
+
+priv fn layer_error(c: Call, error: u64, plugin: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let issue = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.get(error, "message")?])?
+    c.set(issue, "code", if plugin { c.string("CONFIG_INVALID")? } else { c.get(error, "code")? })?
+    core.napi.js_throw(c.env, issue)?
+    c.undefined()
+}
+
+pub fn core_plugin_layers(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let sources = folder_rows(c, c.arg(0))?
+    let mode = c.text(c.arg(1))?
+    for source in sources {
+        let error = c.get(source, "error")?
+        if !missing_value(c, error)? {
+            if mode != "set" { return mcp_refuse(c, c.text(c.get(error, "message")?)?)? }
+            return layer_error(c, error, true)?
+        }
+    }
+    let names = core.napi.js_list(c.env, [])?
+    let denials = Vec.new<u64>()
+    let changed = false
+    for source in sources {
+        let config = c.get(source, "config")?
+        let rules = c.get(config, "policies")?
+        if !core.napi.js_is_array(c.env, rules)? { continue }
+        let kept = Vec.new<u64>()
+        let removed = false
+        for rule in folder_rows(c, rules)? {
+            let resource = event_field(c, rule, "resource")?
+            let name = c.text(goal_string(c, resource)?)?
+            if name.starts_with("plugin:") && name.len() > 7 && core.napi.js_is(c.env, c.get(rule, "action")?, "integration.use")? && core.napi.js_is(c.env, c.get(rule, "effect")?, "deny")? {
+                if !lead_contains(c, names, resource)? {
+                    let _ = c.method(names, "push", [resource])?
+                    if mode == "denials" { denials.push(layer_denial(c, resource)?) }
+                }
+                if mode == "set" && core.napi.js_same(c.env, resource, c.arg(2))? {
+                    if !core.napi.js_truthy(c.env, c.arg(3))? { return c.boolean(false) }
+                    removed = true
+                    continue
+                }
+            }
+            kept.push(rule)
+        }
+        if removed {
+            if kept.len() == 0 { input_drop(c, config, "policies")? }
+            else { c.set(config, "policies", core.napi.js_list(c.env, kept)?)? }
+            let _ = c.call(c.arg(4), c.undefined(), [config, c.get(source, "path")?])?
+            changed = true
+        }
+    }
+    if mode == "read" { return names }
+    if mode == "denials" { return core.napi.js_list(c.env, denials)? }
+    if !core.napi.js_truthy(c.env, c.arg(3))? && sources.len() > 0 {
+        let first = sources[0]
+        let config = c.get(first, "config")?
+        let previous = c.get(config, "policies")?
+        let rules = if core.napi.js_is_array(c.env, previous)? { c.method(previous, "slice", [])? } else { core.napi.js_list(c.env, [])? }
+        let _ = c.method(rules, "push", [layer_denial(c, c.arg(2))?])?
+        c.set(config, "policies", rules)?
+        let _ = c.call(c.arg(4), c.undefined(), [config, c.get(first, "path")?])?
+        changed = true
+    }
+    c.boolean(changed)
+}
+
+pub fn core_skill_switch(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let api = c.arg(1)
+    let dir = c.get(input, "directory")?
+    let layers = c.method(api, "readConfigLayers", [dir])?
+    let changed = core.napi.js_list(c.env, [])?
+    let id = c.get(input, "id")?
+    if !work_on(c, input, "enabled")? {
+        let scope = if core.napi.js_is(c.env, c.get(input, "scope")?, "project")? { "project" } else { "user" }
+        let target = c.method(api, "getJsonWriteTarget", [layers, c.string(scope)?])?
+        let config = c.get(target, "config")?
+        if core.napi.js_truthy(c.env, c.method(api, "writeSkillDisabled", [config, id, c.boolean(true)])?)? {
+            let file = c.get(target, "path")?
+            let _ = c.method(api, "writeConfig", [config, file])?
+            let _ = c.method(changed, "push", [file])?
+        }
+    } else {
+        let paths = c.get(layers, "paths")?
+        let files = core.napi.js_list(c.env, [c.get(paths, "customPath")?, c.get(paths, "userPath")?, c.get(paths, "userOverridePath")?])?
+        let all = c.method(files, "concat", [c.method(api, "getFolderConfigPaths", [dir])?])?
+        let visited = core.napi.js_list(c.env, [])?
+        for file in folder_rows(c, all)? {
+            if !event_text(c, file)? || lead_contains(c, visited, file)? { continue }
+            let _ = c.method(visited, "push", [file])?
+            let config = c.method(api, "read", [file])?
+            if missing_value(c, config)? { continue }
+            if core.napi.js_truthy(c.env, c.method(api, "writeSkillDisabled", [config, id, c.boolean(false)])?)? {
+                let _ = c.method(api, "writeConfig", [config, file])?
+                let _ = c.method(changed, "push", [file])?
+            }
+        }
+    }
+    changed
+}
+
+pub fn core_mcp_layer(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let reversed = c.method(c.arg(0), "toReversed", [])?
+    for source in folder_rows(c, reversed)? {
+        let error = c.get(source, "error")?
+        if !missing_value(c, error)? {
+            if work_on(c, source, "required")? { return layer_error(c, error, false)? }
+            continue
+        }
+        let entries = c.call(c.arg(2), c.undefined(), [c.get(source, "config")?])?
+        let entry = c.method(entries, "get", [c.arg(1)])?
+        if missing_value(c, entry)? { continue }
+        let result = delta_copy(c, source)?
+        let entity = c.call(c.arg(3), c.undefined(), [c.get(entry, "value")?])?
+        let row = c.object()?
+        c.set(row, "name", c.arg(1))?
+        let _ = folder_object(c, "assign", [row, entity])?
+        c.set(row, "scope", c.string(if work_on(c, source, "required")? { "user" } else { "project" })?)?
+        c.set(row, "sectionKey", c.get(entry, "key")?)?
+        c.set(row, "legacy", c.get(entry, "legacy")?)?
+        c.set(result, "entry", row)?
+        c.set(result, "existing", entity)?
+        return result
+    }
+    c.null()
+}
+
+pub fn core_catalog_source(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.arg(0)
+    let url = c.method(core.napi.js_global(c.env, "URL")?, "parse", [raw])?
+    let value = raw
+    if missing_value(c, url)? {
+        if c.text(raw)?.contains("://") { value = c.string("")? }
+    } else if event_text(c, c.get(url, "username")?)? || event_text(c, c.get(url, "password")?)? {
+        c.set(url, "username", c.string("")?)?
+        c.set(url, "password", c.string("")?)?
+        value = c.get(url, "href")?
+    }
+    if core.napi.js_type(c.env, c.arg(1))? is .Text {
+        if core.napi.js_same(c.env, c.arg(1), value)? { return raw }
+        return c.arg(1)
+    }
+    value
+}

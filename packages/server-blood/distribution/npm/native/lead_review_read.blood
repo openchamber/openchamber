@@ -1,0 +1,58 @@
+namespace core
+
+pub fn lead_evidence(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let item = c.arg(0)
+    let state = c.get(item, "state")?
+    if c.text(c.get(item, "source")?)? == "session" && c.lead_truth(c.method(c.arg(1), "includes", [state])?)? {
+        let prefix = c.string("Status: ${c.text(state)?}\n")?
+        let text = c.get(item, "text")?
+        if c.lead_truth(c.method(text, "startsWith", [prefix])?)? {
+            c.set(item, "text", c.method(text, "slice", [c.get(prefix, "length")?])?)?
+        }
+    }
+    item
+}
+
+priv fn lead_source(c: Call, db: u64, snapshots: u64, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let snapshot = c.method(snapshots, "get", [id])?
+    if c.lead_truth(snapshot)? { return c.lead_dict(["kind", "text"], [c.get(snapshot, "kind")?, c.get(snapshot, "text")?])? }
+    let name = c.text(id)?
+    let key = if name.starts_with("squad:squad_") { c.string("pool:pool_${name[12..]}")? }
+        else if name.starts_with("squad:") { c.string("pool:${name[6..]}")? } else { id }
+    let fact = c.lead_sql(db, "get", "SELECT body FROM lead_facts WHERE owner=? AND id=?", [c.arg(2), key])?
+    if c.lead_truth(fact)? {
+        let item = c.lead_decode(c.get(c.arg(0), "evidenceSchema")?, c.get(fact, "body")?)?
+        let kind = c.get(item, "source")?
+        if c.text(kind)? == "pool" { kind = c.string("squad")? }
+        let text = c.method(c.get(item, "text")?, "slice", [c.number(0.0)?, c.number(320.0)?])?
+        return c.lead_dict(["kind", "text", "title", "sessionId", "nodeId"], [kind, text, c.get(item, "title")?, c.get(item, "sessionId")?, c.get(item, "machineId")?])?
+    }
+    let decision = c.lead_sql(db, "get", r"SELECT json_extract(body,'$.decision') AS text FROM lead_decisions WHERE owner=? AND id=?", [c.arg(2), id])?
+    if c.lead_truth(decision)? {
+        let text = c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [c.get(decision, "text")?])?
+        return c.lead_dict(["kind", "text"], [c.string("decision")?, c.method(text, "slice", [c.number(0.0)?, c.number(320.0)?])?])?
+    }
+    c.lead_dict(["kind"], [c.string("missing")?])?
+}
+
+pub fn lead_read_review(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let db = c.method(c.arg(1), "database", [])?
+    let row = c.lead_sql(db, "get", "SELECT * FROM lead_reviews WHERE owner=? ORDER BY at DESC,rowid DESC LIMIT 1", [c.arg(2)])?
+    if !c.lead_truth(row)? { return c.null() }
+    let stored = c.method(c.get(c.arg(0), "stored")?, "parse", [row])?
+    let snapshots = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    for item in folder_rows(c, c.lead_decode(c.get(c.arg(0), "sources")?, c.get(stored, "evidence")?)?)? {
+        let _ = c.method(snapshots, "set", [c.get(item, "id")?, item])?
+    }
+    let review = c.lead_decode(c.get(c.arg(0), "reviewResult")?, c.get(stored, "body")?)?
+    let rows = Vec.new<u64>()
+    for rec in folder_rows(c, c.get(review, "recommendations")?)? {
+        let sources = Vec.new<u64>()
+        let seen = Set.new<str>()
+        for id in folder_rows(c, c.get(rec, "evidenceIds")?)? {
+            if seen.insert(c.text(id)?) { sources.push(lead_source(c, db, snapshots, id)?) }
+        }
+        rows.push(c.lead_dict(["action", "reason", "check", "sources"], [c.get(rec, "action")?, c.get(rec, "reason")?, c.get(rec, "check")?, core.napi.js_list(c.env, sources)?])?)
+    }
+    c.lead_dict(["at", "model", "variant", "recommendations"], [c.get(stored, "at")?, c.get(stored, "model")?, c.get(stored, "variant")?, core.napi.js_list(c.env, rows)?])?
+}

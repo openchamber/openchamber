@@ -1,0 +1,100 @@
+namespace core
+
+priv fn board_running(c: Call, item: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !pool_is(c, item, "kind", "session")? || core.napi.js_is(c.env, pref_get(c, c.get(item, "cause")?, "code")?, "notStarted")? { return false }
+    for state in ["working", "planned", "ready", "needs decision"] {
+        if pool_is(c, item, "state", state)? { return true }
+    }
+    false
+}
+
+priv fn board_item_key(c: Call, item: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.get(item, "id")?
+    let machine = c.get(item, "machineId")?
+    if core.napi.js_truthy(c.env, machine)? { return c.method(machine, "concat", [c.string(":")?, id])? }
+    id
+}
+
+pub fn board_target(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let items = c.arg(0)
+    for i in 0..other_length(c, items)? {
+        let item = core.napi.js_at(c.env, items, i.to_u32())?
+        if !board_running(c, item)? { continue }
+        let id = board_item_key(c, item)?
+        if core.napi.js_same(c.env, c.get(item, "id")?, c.arg(1))? || core.napi.js_same(c.env, id, c.arg(1))? { return id }
+    }
+    c.undefined()
+}
+
+pub fn board_batches(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let squads = c.arg(0)
+    let batches = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    for i in 0..other_length(c, squads)? {
+        let pool = c.get(core.napi.js_at(c.env, squads, i.to_u32())?, "pool")?
+        let requests = c.get(pool, "requests")?
+        let unit = core.napi.js_truthy(c.env, requests)?
+        if unit && pool_is(c, pool, "state", "stopped")? { continue }
+        let rows = if unit { requests } else { c.get(pool, "tasks")? }
+        let name = c.call(c.arg(1), c.undefined(), [c.get(pool, "poolId")?])?
+        for j in 0..other_length(c, rows)? {
+            let row = core.napi.js_at(c.env, rows, j.to_u32())?
+            let batch = c.get(row, "batch")?
+            if unit && core.napi.js_truthy(c.env, c.get(row, "result")?)? { continue }
+            if !unit && (!core.napi.js_truthy(c.env, batch)? || core.napi.js_truthy(c.env, c.get(row, "firstEnding")?)?) { continue }
+            let id = c.method(name, "concat", [c.string("#")?, batch])?
+            if !unit && track_has(c, batches, id)? { continue }
+            let text = if unit { c.get(row, "outcome")? } else {
+                report_replace(c, dispatch_default(c, c.get(pool, "title")?, c.get(pool, "goal")?)?, r"\s+", "g", " ")?
+            }
+            let _ = c.method(batches, "set", [id, c.method(text, "slice", [c.number(0.0)?, c.number(80.0)?])?])?
+        }
+    }
+    batches
+}
+
+priv fn board_wake_label(c: Call, requests: u64, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for i in 0..other_length(c, requests)? {
+        let row = core.napi.js_at(c.env, requests, i.to_u32())?
+        if !dispatch_flag(c, row, "done")? && !dispatch_flag(c, row, "muted")? && core.napi.js_same(c.env, c.get(row, "item")?, id)? {
+            return c.string("finish wake: on")?
+        }
+    }
+    c.string("finish wake: off")?
+}
+
+pub fn board_wakes(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let items = c.arg(0)
+    let requests = c.get(c.arg(1), "requests")?
+    let squads: Vec<u64> = []
+    for i in 0..other_length(c, items)? {
+        let item = core.napi.js_at(c.env, items, i.to_u32())?
+        if pool_is(c, item, "kind", "squad")? { squads.push(item) }
+        if board_running(c, item)? { c.set(item, "wake", board_wake_label(c, requests, board_item_key(c, item)?)?)? }
+    }
+    let lines: Vec<u64> = []
+    let active = track_array(c, c.arg(2))?
+    for i in 0..other_length(c, active)? {
+        let pair = core.napi.js_at(c.env, active, i.to_u32())?
+        let id = core.napi.js_at(c.env, pair, 0)?
+        let label = board_wake_label(c, requests, id)?
+        let found = false
+        for row in squads {
+            let name = c.get(row, "id")?
+            if !core.napi.js_is_true(c.env, c.method(id, "startsWith", [c.method(name, "concat", [c.string("#")?])?])?)? { continue }
+            found = true
+            let suffix = c.method(id, "slice", [c.get(name, "length")?])?
+            let part = c.method(suffix, "concat", [c.string(" ")?, label])?
+            let previous = c.get(row, "wake")?
+            if !core.napi.js_truthy(c.env, previous)? { c.set(row, "wake", part)? }
+            else if other_length(c, previous)? < 260 { c.set(row, "wake", c.method(previous, "concat", [c.string(", ")?, part])?)? }
+            else if !core.napi.js_is_true(c.env, c.method(previous, "endsWith", [c.string("…")?])?)? {
+                c.set(row, "wake", c.method(previous, "concat", [c.string(", …")?])?)?
+            }
+            break
+        }
+        if !found {
+            lines.push(c.method(c.string("Squad ")?, "concat", [id, c.string(" \"")?, core.napi.js_at(c.env, pair, 1)?, c.string("\" ")?, label])?)
+        }
+    }
+    core.napi.js_list(c.env, lines)?
+}

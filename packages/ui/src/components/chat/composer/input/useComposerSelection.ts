@@ -10,7 +10,8 @@ import { useSelectionStore } from '@/sync/selection-store';
 import { useSessionSelector } from '@/sync/sync-context';
 import { btwModelAvailability, resolveBtwSelection } from '@/stores/useBtwStore';
 import { usePinnedComposerSelection } from '../../pinnedComposerSelection';
-import { findCatalogModel, type Session } from '@/lib/opencode/model';
+import { findCatalogModel } from '@/lib/opencode/model';
+import { selectRecordedAgent } from '@/lib/sessionIdentity';
 import { selectAutoReady, useRoutingStore } from '@/stores/useRoutingStore';
 import { providersOfSpaceOffer, spaceOfferAllows, useSpaceModelOffer } from '@/lib/spaces/space-model-offer';
 import { useComposerFollowsSpace } from '@/lib/spaces/useComposerFollowsSpace';
@@ -19,7 +20,6 @@ import { useKeybinds } from '@/hooks/useKeybind';
 import { getNextFavoriteModel } from '@/lib/modelRefs';
 import { modelVariantNames, nextThinkingVariant } from '@/lib/modelVariants';
 
-const selectRecordedAgent = (session: Session | undefined) => session?.agent?.trim() || undefined;
 
 type Dependencies = {
     column: Pick<ReturnType<typeof useComposerColumn>, 'columnPinned' | 'chatColumnSession'>;
@@ -119,6 +119,12 @@ export function useComposerSelection({
         composerVariant: btwComposerVariant,
     }), [agents, autoReady, btwAgentSelection, btwComposerVariant, btwModelSelection, btwSavedVariant, currentModelId, currentProviderId, spaceOffer, usableProviders]);
 
+    const btwModel = isBtwActive ? effectiveBtwSelection.model : null;
+    const btwModelMetadata = React.useMemo(
+        () => btwModel ? resolveModelMetadata(modelsMetadata, providerCatalog, btwModel.providerId, btwModel.modelId) : undefined,
+        [btwModel, modelsMetadata, providerCatalog],
+    );
+
     const promptSessionId = isBtwActive ? btwSessionId : currentSessionId;
     const promptDirectory = (isBtwActive ? btwDirectory : null) ?? currentSessionDirectoryForSync ?? currentDirectory;
     const recordedAgent = useSessionSelector(promptSessionId, promptSessionId ? promptDirectory ?? undefined : undefined, selectRecordedAgent);
@@ -213,7 +219,7 @@ export function useComposerSelection({
 
     return {
         currentProviderId, currentModelId, currentModelMetadata, agents, mailboxTarget, shownSessionId,
-        currentAgentName, currentVariant, effectiveBtwSelection, configCatalogLoaded, setAgent,
+        currentAgentName, currentVariant, effectiveBtwSelection, btwModelMetadata, configCatalogLoaded, setAgent,
         btwModelSelectorOpen, setBtwModelSelectorOpen, pinnedComposerSelection,
         agentStatus: { promptAgent, recordedAgent, pickedAgent, reconcilingAgent, routedByAuto, catalog: agentStatusCatalog },
     };

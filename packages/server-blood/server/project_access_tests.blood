@@ -1,0 +1,404 @@
+namespace server
+
+priv fn placed(rows: Vec<(str, ChatPlace)>) -> ChatPlaces {
+    let places = ChatPlaces { roots: ["/a", "/b"] }
+    for (id, place) in rows { places.known.insert(id.clone(), place.clone()) }
+    places
+}
+
+test "a chat belongs to the open folder that holds it, its worktree or its deleted worktree" {
+    let places = placed([
+        ("ses_a", ChatPlace { directory: "/a" }),
+        ("ses_deep", ChatPlace { directory: "/b/c/d" }),
+        ("ses_near", ChatPlace { directory: "/bc" }),
+        ("ses_tree", ChatPlace { directory: "/trees/one", primary: "/b" }),
+        ("ses_gone", ChatPlace { directory: "/trees/two", project: "p", gone: true }),
+        ("ses_clone", ChatPlace { directory: "/clone", project: "p" }),
+        ("ses_space", ChatPlace { directory: "/spaces/x/app" }),
+    ])
+    places.projects.insert("p", "/b")
+    places.absent.insert("ses_none", 10)
+    let config = Access { port: 0, token: "", root: "/a", upstream: 0 }
+    let both: Vec<str> = ["/a", "/b"]
+    assert chat_home(places, config, both, "ses_a", 0) == .In("/a")
+    for id in ["ses_deep", "ses_tree", "ses_gone"] {
+        assert chat_home(places, config, both, id, 0) == .In("/b")
+        assert chat_home(places, config, ["/a"], id, 0) == .Foreign
+    }
+    for id in ["ses_near", "ses_clone", "ses_space"] { assert chat_home(places, config, both, id, 0) == .Foreign }
+    assert chat_home(places, config, both, "ses_none", 9) == .Absent
+    assert chat_home(places, config, both, "ses_none", 10) == .Unknown
+    config.local_spaces = true
+    assert chat_home(places, config, both, "ses_space", 0) == .In("/a")
+}
+
+test "a pending MOVE read waits for Core and matches the exact checkout and project" {
+    let tree = "/profile/worktrees/key/reader"
+    let config = Access { port: 0, token: "", root: "/a", upstream: 0, profile: Profile { path: "/profile" } }
+    let places = placed([])
+    assert chat_home(places, config, places.roots, "ses_reader", 0, tree) == .Unknown
+    places.absent.insert("ses_reader", 10)
+    assert chat_home(places, config, places.roots, "ses_reader", 0, tree) == .Foreign
+    places.known.insert("ses_reader", ChatPlace { directory: tree.clone(), primary: "/b" })
+    assert chat_home(places, config, places.roots, "ses_reader", 0, tree) == .Foreign
+    places.known.insert("ses_reader", ChatPlace { directory: tree.clone(), primary: "/a" })
+    assert chat_home(places, config, places.roots, "ses_reader", 0, tree) == .In(tree.clone())
+    assert chat_home(places, config, places.roots, "ses_reader", 0, "${tree}2") == .Foreign
+    assert chat_home(places, config, places.roots, "ses_reader", 0) == .In("/a")
+}
+
+test "a confirmed folder gets only the routes that keep nothing of the launch folder" {
+    for id in [2u32, 19, 20, 21, 22, 25, 26, 28, 38, 15, 18, 80, 287, 2041] { assert project_route(id) }
+    assert !project_route(41)
+    for id in [110u32, 111, 112, 113, 114, 115, 116, 117, 130] { assert project_route(id) }
+    for id in [5u32, 6, 7, 8, 9, 11, 12, 840, 841, 842] { assert project_route(id) }
+    for id in [14u32, 147, 172, 288, 307, 851, 1700, 1705] { assert !project_route(id) }
+}
+
+priv layer ProjectRequest(config: Access): http.App needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/api/fs/list", 15)?
+        b.add(http.Method.Get, "/api/fs/read", 17)?
+        b.add(http.Method.Post, "/api/fs/write", 1700)?
+        b.add(http.Method.Post, "/api/git/stage", 235)?
+        b.add(http.Method.Get, "/api/git/status", 4)?
+        b.add(http.Method.Get, "/api/git/branches", 13)?
+        b.add(http.Method.Get, "/api/small-model", 881)?
+        b.add(http.Method.Get, "/api/plugin", 2211)?
+        b.add(http.Method.Get, "/api/integration", 2212)?
+        b.add(http.Method.Get, "/api/websearch/provider", 2214)?
+        b.add(http.Method.Get, "/api/provider/disabled", 2213)?
+        b.add(http.Method.Post, "/api/git/project-worktrees", 147)?
+        b.add(http.Method.Post, "/api/git/projects", 26)?
+        b.add(http.Method.Get, "/api/config/plugins", 1630)?
+        b.add(http.Method.Get, "/api/config/skills/catalog", 1670)?
+        b.add(http.Method.Get, "/api/config/agents/{name}", 230)?
+        b.add(http.Method.Get, "/api/config/external-opencode-plugin", 1723)?
+        b.add(http.Method.Get, "/api/config/command-configs", 154)?
+        b.add(http.Method.Get, "/api/config/commands/{name}/config", 155)?
+        b.add(http.Method.Post, "/api/config/commands/{name}", 156)?
+        b.add(http.Method.Get, "/api/message-queue", 110)?
+        b.add(http.Method.Get, "/api/terminal/sessions", 5)?
+        b.add(http.Method.Post, "/api/terminal/create", 6)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let scope = chat_scope(req, config, pages)
+        if scope.refused is .Some(answer) { return answer }
+        if req.route_id == 17 { return files(req, scope.config) }
+        http.Response.text(200, scope.config.root)
+    }
+}
+
+priv fn project_requests(config: Access, parent: str) needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.test.Asserts } {
+    provide { ProjectRequest(config) } {
+        let raw = std.bytes.Bytes.new()
+        raw.push_str("GET /api/fs/read?path=marker HTTP/1.1\r\nHost: localhost\r\nx-opencode-directory: $parent/caf")
+        raw.push_byte(233)
+        raw.push_str("%2F\r\n\r\n")
+        let files = http.call_raw(raw.view_of(), http.Config {})
+        assert files.status == 200 && std.text.from_utf8_lossy(files.body) == "second"
+        let first = http.call_req(http.TestReq.get("/api/fs/read?path=marker&directory=${config.root}"))
+        assert first.status == 200 && std.text.from_utf8_lossy(first.body) == "first"
+        let status = http.call_req(http.TestReq.get("/api/git/status?directory=$parent%2Fcaf%C3%A9%252F"))
+        assert status.status == 200 && std.text.from_utf8_lossy(status.body) == "$parent/café%2F"
+        for path in ["/api/git/branches", "/api/small-model", "/api/config/command-configs", "/api/config/commands/review/config",
+            "/api/config/plugins", "/api/config/skills/catalog", "/api/config/agents/build", "/api/config/external-opencode-plugin"] {
+            let result = http.call_req(http.TestReq.get("$path?directory=$parent%2Fcaf%C3%A9%252F"))
+            assert result.status == 200 && std.text.from_utf8_lossy(result.body) == "$parent/café%2F"
+        }
+        let trees = http.call_req(http.TestReq.post("/api/git/project-worktrees?directory=$parent%2Fcaf%C3%A9%252F"))
+        assert trees.status == 200 && std.text.from_utf8_lossy(trees.body) == "$parent/café%2F"
+        let queue = http.call_req(http.TestReq.get("/api/message-queue?directory=$parent%2Fcaf%C3%A9%252F"))
+        assert queue.status == 200 && std.text.from_utf8_lossy(queue.body) == "$parent/café%2F"
+        let terminal = http.call_req(http.TestReq.post("/api/terminal/create").header("x-opencode-directory", "$parent/caf%C3%A9%252F").header("x-opencode-directory-encoding", "uri"))
+        assert terminal.status == 200 && std.text.from_utf8_lossy(terminal.body) == "$parent/café%2F"
+        for path in ["/api/fs/write", "/api/git/stage"] {
+            let denied = http.call_req(http.TestReq.post("$path?directory=$parent%2Fcaf%C3%A9%252F"))
+            assert denied.status == 403 && std.text.from_utf8_lossy(denied.body).contains("project_route_unavailable")
+        }
+    }
+}
+
+test "a browser directory and its encoded query choose the same confirmed folder after restart" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
+        provide { std.sys.Env.Fixed(move env) } {
+            let home = std.r#test.TempDir.with_prefix("oc-profile-routing")?
+            defer home.close_quiet()
+            let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+            std.sys.Fs.rename(home.path(), path)?
+            defer { let _ = try std.sys.Fs.rename(path, home.path()) }
+            let projects = std.r#test.TempDir.with_prefix("oc-projects")?
+            defer projects.close_quiet()
+            let root = projects.join("a")?
+            let second = projects.join("café%2F")?
+            std.sys.Fs.make_dir_all(root)?
+            std.sys.Fs.make_dir_all(second)?
+            std.sys.write_text("$root/marker", "first")?
+            std.sys.write_text("$second/marker", "second")?
+            let dir = std.os.DirFd.open_dir(path)?
+            defer dir.close_quiet()
+            std.os.fchmod(dir.raw_fd(), 0o700)?
+            let .Some(owner) = folder_pin(path) else { assert false; return }
+            let .Some(pin) = folder_pin(second) else { assert false; return }
+            assert project_save(dir, std.json.encode(ProjectGrants { profile: owner, projects: [pin] }))
+            for _ in 0..2 {
+                let config = Access { port: 0, token: "", root: root.clone(), upstream: 0, profile: profile(path, root) }
+                assert project_paths(config) == [second.clone()]
+                project_requests(config, projects.path())
+            }
+            assert project_save(dir, std.json.encode(ProjectGrants {}))
+            let config = Access { port: 0, token: "", root: root.clone(), upstream: 0, profile: profile(path, root) }
+            config.managed = true
+            config.options = octrust.Options { home: projects.path().clone(), global_dirs: [] }
+            let defaults = std.json.Value.parse_bytes(file_home(config).body.as_bytes())?
+            let listed = project_rows(.Null, root, chats_root(config)).at(0) ?? .Null
+            assert field_text(defaults,"chatsRoot") == field_text(listed,"path")
+            assert field_text(defaults,"canonicalChatsRoot") == "$path/chats"
+            let day = "$path/chats/2026-12-30"
+            let leaf = "$day/session-first"
+            assert managed_chat_create(config, leaf)
+            assert managed_chat_create(config, "$day/session-second")
+            assert project_for_folder(config, leaf).root == leaf
+            assert valid_profile(project_for_folder(config, leaf))
+            assert project_paths(config).is_empty()
+            std.os.symlink(second, "$day/session-link")?
+            std.os.symlink(second, "$path/chats/2026-12-31")?
+            let rows = "{\"data\":[{\"id\":\"ses_chat\",\"location\":{\"directory\":\"$leaf\"}},{\"id\":\"ses_project\",\"location\":{\"directory\":\"$root\"}},{\"id\":\"ses_link\",\"location\":{\"directory\":\"$day/session-link\"}}],\"cursor\":{}}"
+            let places = ChatPlaces {}
+            let list = ChatList { root: "$path/chats" }
+            let .Done(filtered) = chat_page(mut places, mut list, config, [root.clone()], rows, 0) else { assert false; return }
+            assert filtered.contains("ses_chat") && !filtered.contains("ses_project") && !filtered.contains("ses_link")
+            assert managed_chat_create(config, "$path/chats")
+            assert project_for_folder(config, "$path/chats").root == root
+            for other in [path.clone(), day.clone(), "$day/session-link", "$day/session-first/nested",
+                "$day/../session-other", "$path/chats/2026-12-31/session-next", "$path/chats-other/2026-12-30/session-lookalike"] {
+                assert !managed_chat_create(config, other)
+                assert project_for_folder(config, other).root == root
+            }
+            assert !std.sys.Fs.exists("$second/session-next")?
+            provide { ProjectRequest(config) } {
+                std.sys.write_text("$leaf/marker", "default")?
+                let opened = http.call_req(http.TestReq.get("/api/fs/read?path=marker&directory=$leaf"))
+                assert opened.status == 200 && std.text.from_utf8_lossy(opened.body) == "default"
+                assert http.call_req(http.TestReq.get("/api/fs/list?directory=${projects.path()}%2Fcaf%C3%A9%252F")).status == 403
+                for route in ["/api/git/status", "/api/config/plugins", "/api/plugin"] {
+                    let reply = http.call_req(http.TestReq.get("$route?directory=$path/chats"))
+                    assert reply.status == 200 && std.text.from_utf8_lossy(reply.body) == "$path/chats"
+                }
+                assert http.call_req(http.TestReq.post("/api/git/projects?directory=$path/chats")).status == 200
+                for route in ["/api/config/command-configs", "/api/config/commands/review/config"] {
+                    for folder in ["$path/chats", leaf.clone()] {
+                        let reply = http.call_req(http.TestReq.get("$route?directory=$folder").header("x-opencode-directory", folder))
+                        assert reply.status == 200 && std.text.from_utf8_lossy(reply.body) == folder
+                        assert http.call_req(http.TestReq.get("$route?directory=$folder")).status == 200
+                    }
+                    assert http.call_req(http.TestReq.get(route).header("x-opencode-directory", second)).status == 403
+                }
+                assert http.call_req(http.TestReq.post("/api/config/commands/review").header("x-opencode-directory", leaf)).status == 403
+                assert http.call_req(http.TestReq.get("/api/git/status?directory=$day")).status == 403
+                assert http.call_req(http.TestReq.get("/api/git/status?directory=$day/session-link")).status == 403
+                assert http.call_req(http.TestReq.get("/api/fs/list?directory=$path/chats")).status == 403
+                assert http.call_req(http.TestReq.post("/api/git/stage?directory=$path/chats")).status == 403
+            }
+            let relocated = projects.join("conversation-store")?
+            let custom = std.sys.EnvMap.empty().set("OPENCHAMBER_CHATS_DIR", "  $relocated/./  ")?
+            provide { std.sys.Env.Fixed(move custom) } { config.chats_root = configured_chats() }
+            assert chats_root(config) == relocated
+            let destination = project_rows(.Null, root, chats_root(config)).at(0) ?? .Null
+            let locations = std.json.Value.parse_bytes(file_home(config).body.as_bytes())?
+            assert field_text(locations,"chatsRoot") == field_text(destination,"path")
+            assert field_text(locations,"canonicalChatsRoot") == relocated
+            let target = "${field_text(destination, "path")}/2026-12-30/session-moved"
+            assert managed_chat_create(config, target)
+            assert !managed_chat_open(config, leaf)
+            assert knowledge_root(project_for_folder(config, target)) == relocated
+            std.sys.write_text("$target/marker", "moved")?
+            provide { ProjectRequest(config) } {
+                let opened = http.call_req(http.TestReq.get("/api/fs/read?path=marker&directory=$target"))
+                assert opened.status == 200 && std.text.from_utf8_lossy(opened.body) == "moved"
+                assert http.call_req(http.TestReq.get("/api/fs/read?path=marker&directory=$leaf")).status == 403
+            }
+            chat_learn(mut places, "ses_moved", target, "")
+            assert chat_home(places, config, [root.clone()], "ses_moved", 0) == .In(target.clone())
+            config.satellite = "peer"
+            assert !managed_chat_open(config, target)
+            config.satellite = ""
+            std.os.symlink(second, "$relocated/link")?
+            config.chats_root = "$relocated/link/hidden"
+            assert !managed_chat_create(config, config.chats_root)
+            assert !std.sys.Fs.exists("$second/hidden")?
+        }
+    }
+}
+
+test "a moved chat reads its search and integration catalogs, other folders do not" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, ocrepo.Native } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
+        provide { std.sys.Env.Fixed(move env) } {
+            let home = std.r#test.TempDir.with_prefix("oc-profile-catalogs")?
+            defer home.close_quiet()
+            let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+            std.sys.Fs.rename(home.path(), path)?
+            defer { let _ = try std.sys.Fs.rename(path, home.path()) }
+            let dir = std.os.DirFd.open_dir(path)?
+            defer dir.close_quiet()
+            std.os.fchmod(dir.raw_fd(), 0o700)?
+            let checkout = std.r#test.TempDir.with_prefix("oc-catalogs")?
+            defer checkout.close_quiet()
+            let root = std.sys.Fs.resolve(checkout.path())?
+            let cmd = std.sys.command("/bin/sh")
+            cmd.cwd = root.clone()
+            cmd.env = .Some(["PATH=/usr/bin:/bin", "HOME=$path", "GIT_CONFIG_NOSYSTEM=1",
+                "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.invalid", "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.invalid"])
+            cmd.args = ["-ec", "umask 077; git init -q -b main; git commit -q --allow-empty -m fixture; mkdir \"$path/worktrees\""]
+            let _ = std.sys.Process.run(cmd)?
+            let config = Access { port: 0, token: "", root: root.clone(), upstream: 0, managed: true, git_writes: true, profile: profile(path, root) }
+            config.git_origin = repo_bind(root)
+            let .Some(origin) = config.git_origin else { assert false; return }
+            let .Some(tree) = tree_identity(config, origin) else { assert false; return }
+            let target = "${tree.root}/reader"
+            let plain = "${tree.root}/stranger"
+            cmd.args = ["-ec", "umask 077; git worktree add -q -b reader \"$target\"; git worktree add -q -b stranger \"$plain\""]
+            let _ = std.sys.Process.run(cmd)?
+            let .Some(linked) = repo_bind(target) else { assert false; return }
+            let admin = linked.git_dir
+            let head = std.sys.Fs.read_text("$root/.git/refs/heads/main")?.trim()
+            let claim = std.enc.hex_32(std.crypto.sha256("claim"))
+            std.sys.write_text(tree.journal,
+                "{\"owner\":\"${tree.owner}\",\"common\":\"${origin.common_dir}\",\"entries\":[{\"path\":\"$target\",\"status\":\"ready\",\"admin\":\"$admin\",\"head\":\"$head\"}]}")?
+            std.sys.write_text(tree_marker(tree, target), "${tree.owner}:${refs_stamp(linked)}")?
+            std.sys.write_text("${tree.journal}.move-ses_reader",
+                "{\"phase\":\"done\",\"claim\":\"$claim\",\"request\":{\"owner\":\"${tree.owner}\",\"common\":\"${origin.common_dir}\",\"session\":\"ses_reader\"},\"source\":\"$root\",\"target\":\"$target\",\"directory\":\"$target\",\"target_admin\":\"$admin\",\"head\":\"$head\"}")?
+            let seal = "{\"claim\":\"$claim\",\"admin\":\"$admin\",\"head\":\"$head\"}"
+            std.sys.write_text("$admin/openchamber-move", seal)?
+            provide { ProjectRequest(config) } {
+                for route in ["/api/plugin", "/api/integration", "/api/websearch/provider"] {
+                    let moved = http.call_req(http.TestReq.get(route).header("x-opencode-directory", target))
+                    if moved.status != 200 { std.test.fail_msg("$route ${moved.status}") }
+                    assert std.text.from_utf8_lossy(moved.body) == target
+                    for folder in [plain.clone(), "$target/sub", "${tree.root}/ghost", path.clone(), "/unconfirmed"] {
+                        assert http.call_req(http.TestReq.get(route).header("x-opencode-directory", folder)).status == 403
+                    }
+                    std.sys.write_text("$admin/openchamber-move", seal.replace(claim, "forged"))?
+                    assert http.call_req(http.TestReq.get(route).header("x-opencode-directory", target)).status == 403
+                    std.sys.write_text("$admin/openchamber-move", seal)?
+                }
+                assert http.call_req(http.TestReq.get("/api/provider/disabled").header("x-opencode-directory", target)).status == 403
+            }
+        }
+    }
+}
+
+test "a closed project never falls back to the launch folder" {
+    provide { std.sys.Host, std.os.Libc, ProjectRequest(Access { port: 0, token: "", root: "/a", upstream: 0 }) } {
+        assert http.call_req(http.TestReq.post("/api/terminal/create").header("x-opencode-directory", "/unconfirmed")).status == 403
+        for path in ["/api/fs/list", "/api/git/status", "/api/message-queue", "/api/terminal/sessions"] {
+            assert http.call_req(http.TestReq.get("$path?directory=%2Fcaf%C3%A9%252F")).status == 403
+            assert http.call_req(http.TestReq.get(path).header("x-opencode-directory", "%2Fcaf%C3%A9%252F")).status == 403
+            assert http.call_req(http.TestReq.get("$path?directory=%2Fa")).status == 200
+        }
+    }
+}
+
+priv fn page(ids: Vec<str>, next: str) -> str {
+    let rows: Vec<str> = []
+    for id in ids { rows.push("{\"id\":\"$id\",\"location\":{\"directory\":\"/${id[4..5]}\"}}") }
+    let marks = if next.is_empty() { "{}" } else { "{\"previous\":\"p$next\",\"next\":\"$next\"}" }
+    "{\"data\":[${std.text.join(rows, ",")}],\"cursor\":$marks,\"x\":1}"
+}
+
+priv fn turn(mut places: ChatPlaces, mut list: ChatList, raw: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    let config = Access { port: 0, token: "", root: "/a", upstream: 0 }
+    match chat_page(mut places, mut list, config, ["/a", "/b"], raw, 0) {
+        .Done(out) => out,
+        .More(query) => query,
+        .Later => "later",
+        .Failed => "failed",
+    }
+}
+
+test "the running chats wait for a folder that is not known, and leave out closed ones" {
+    provide { std.sys.Host, std.os.Libc } {
+        let places = placed([("ses_a", ChatPlace { directory: "/a" }), ("ses_z", ChatPlace { directory: "/z" })])
+        let config = Access { port: 0, token: "", root: "/a", upstream: 0 }
+        let raw = "{\"data\":{\"ses_a\":1,\"ses_z\":2,\"ses_new\":3}}"
+        assert chat_rows(mut places, config, ["/a"], "", raw, 0) is .Later
+        assert places.wanted.contains("ses_new")
+        places.known.insert("ses_new", ChatPlace { directory: "/a" })
+        assert chat_rows(mut places, config, ["/a"], "", raw, 0) is .Done(out) && out == "{\"data\":{\"ses_a\":1,\"ses_new\":3}}"
+    }
+}
+
+test "a list is read on until it is as long as asked, with the cursor right after its last row" {
+    provide { std.sys.Host, std.os.Libc } {
+        let places = ChatPlaces {}
+        let whole = page(["ses_a1", "ses_b1"], "n1")
+        assert turn(mut places, mut ChatList { wanted: 2, query: "search=x" }, whole) == whole
+        let list = ChatList { wanted: 3, query: "search=x" }
+        assert turn(mut places, mut list, page(["ses_a1", "ses_z1", "ses_z2"], "n/1")) == "search=x&limit=500&cursor=n%2F1"
+        // Room for two, the second one is the third row.
+        let long = page(["ses_b2", "ses_z3", "ses_a3", "ses_z4", "ses_a4"], "n2")
+        assert turn(mut places, mut list, long) == "search=x&limit=3&cursor=n%2F1"
+        assert turn(mut places, mut list, page(["ses_b2", "ses_z3", "ses_a3"], "n3")) ==
+            "{\"data\":[{\"id\":\"ses_a1\",\"location\":{\"directory\":\"/a\"}},{\"id\":\"ses_b2\",\"location\":{\"directory\":\"/b\"}},{\"id\":\"ses_a3\",\"location\":{\"directory\":\"/a\"}}],\"cursor\":{\"previous\":\"pn/1\",\"next\":\"n3\"},\"x\":1}"
+        let none = ChatList { wanted: 5, root: "/a" }
+        assert turn(mut places, mut none, page(["ses_b1", "ses_z1"], "n1")) == "limit=500&cursor=n1"
+        assert turn(mut places, mut none, page([], "")) == "{\"data\":[],\"cursor\":{\"previous\":\"pn1\"},\"x\":1}"
+        let back = ChatList { wanted: 2, back: true }
+        assert turn(mut places, mut back, page(["ses_z1", "ses_a1"], "n1")) == "limit=500&cursor=pn1"
+        assert turn(mut places, mut back, page(["ses_a5", "ses_a6", "ses_z2"], "n2")) == "limit=2&cursor=pn1"
+        assert turn(mut places, mut back, page(["ses_a6", "ses_z2"], "n3")) ==
+            "{\"data\":[{\"id\":\"ses_a6\",\"location\":{\"directory\":\"/a\"}},{\"id\":\"ses_a1\",\"location\":{\"directory\":\"/a\"}}],\"cursor\":{\"next\":\"n1\",\"previous\":\"pn3\"},\"x\":1}"
+        let round = ChatList { wanted: 5 }
+        assert turn(mut places, mut round, page(["ses_z1"], "n1")) == "limit=500&cursor=n1"
+        assert turn(mut places, mut round, page(["ses_z1"], "n1")) == "failed"
+    }
+}
+
+test "a deleted chat that was never placed is announced, one of a closed folder is not" {
+    provide { std.sys.Host, std.os.Libc } {
+        let places = placed([("ses_z", ChatPlace { directory: "/z" })])
+        let config = Access { port: 0, token: "", root: "/a", upstream: 0 }
+        let held: Vec<(str, str)> = []
+        let gone = "data: {\"type\":\"session.deleted\",\"data\":{\"sessionID\":\"NAME\"}}\n\n"
+        assert event_pass(mut places, mut held, config, gone.replace("NAME", "ses_new"), 0) == .Now
+        assert event_pass(mut places, mut held, config, gone.replace("NAME", "ses_z"), 0) == .Never
+        let more = "data: {\"type\":\"session.deleted\",\"data\":{\"sessionID\":\"ses_new\",\"title\":\"x\"}}\n\n"
+        assert event_pass(mut places, mut held, config, more, 0) == .Later
+        // It keeps its place behind an event that waits, which is dropped.
+        assert event_pass(mut places, mut held, config, gone.replace("NAME", "ses_new"), 0) == .Later
+        places.absent.insert("ses_new", 10)
+        assert event_released(mut places, mut held, config, 5) == [gone.replace("NAME", "ses_new")]
+    }
+}
+
+test "a waiting event asks for its folder again, with longer pauses while OpenCode fails" {
+    provide { std.sys.Host, std.os.Libc } {
+        let places = placed([])
+        let config = Access { port: 0, token: "", root: "/a", upstream: 0 }
+        let held: Vec<(str, str)> = []
+        let event = "data: {\"type\":\"x\",\"data\":{\"sessionID\":\"ses_new\"}}\n\n"
+        assert event_pass(mut places, mut held, config, event, 0) == .Later && places.wanted.contains("ses_new")
+        let now: u64 = 0
+        for pause in [250u64, 500, 1000, 2000, 4000, 4000] {
+            // As chat_ask does after a question that failed.
+            let _ = places.wanted.remove("ses_new")
+            chat_failed(mut places, "ses_new", now)
+            now += pause * 1000000
+            assert event_released(mut places, mut held, config, now - 1).is_empty() && !places.wanted.contains("ses_new")
+            // One more event of the chat does not ask sooner.
+            assert event_pass(mut places, mut held, config, event, now - 1) == .Later && !places.wanted.contains("ses_new")
+            assert event_released(mut places, mut held, config, now).is_empty() && places.wanted.contains("ses_new")
+        }
+        assert held.len() == 7
+        chat_learn(mut places, "ses_new", "/a", "")
+        assert event_released(mut places, mut held, config, now).len() == 7 && held.is_empty() && places.wanted.is_empty()
+    }
+}

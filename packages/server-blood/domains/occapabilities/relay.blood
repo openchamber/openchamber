@@ -1,0 +1,156 @@
+namespace occapabilities
+
+// Each conversion owns its ICU handle and writes only the caller's buffer.
+pub shareable extern service Idna {
+    fn ascii(input: [u8], mut out: [u8]) -> i32 = "occap_ascii"
+}
+
+/// The name a URL would show, or "" when it has none.
+pub fn ascii_domain(name: str) -> str needs { Idna } {
+    let out = std.bytes.Bytes.zeroed(256)
+    let n = Idna.ascii(name, mut out.slice_mut(0, 256))
+    if n <= 0 { return "" }
+    let len = n.to_u64()
+    if len > 256 {
+        out = std.bytes.Bytes.zeroed(len)
+        if Idna.ascii(name, mut out.slice_mut(0, len)) != n { return "" }
+    }
+    std.text.from_utf8_slice(out.view_of()[0..len]) ?? ""
+}
+
+priv fn digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for c in s.chars() { if c < '0' || c > '9' { return false } }
+    true
+}
+
+// Special URL hosts ending in a number must parse as IPv4, including
+// abbreviated, octal and hexadecimal forms.
+priv fn address_part(s: str) -> Option<u64> {
+    if s.is_empty() { return .None }
+    let hex = s.starts_with("0x")
+    let base: u64 = if hex { 16 } else if s.starts_with("0") && s.len() > 1 { 8 } else { 10 }
+    let start: u64 = if hex { 2 } else { 0 }
+    let value: u64 = 0
+    for i in start..s.len() {
+        let c = s.byte(i)
+        let d = if c >= '0' && c <= '9' { c.to_u64() - 48 }
+            else if c >= 'a' && c <= 'f' { c.to_u64() - 87 } else { return .None }
+        if d >= base { return .None }
+        if value <= 4294967295 { value = value * base + d }
+    }
+    .Some(value)
+}
+
+priv fn valid_host(raw: str) -> bool needs { Idna } {
+    let decoded = ""
+    std.enc.push_percent_decode(mut decoded, raw) catch { std.Malformed { .. } => return false }
+    let host = ascii_domain(decoded)
+    if host.is_empty() { return false }
+    for c in host.chars() {
+        if c <= 32 || c >= 127 || c == '#' || c == '%' || c == '/' || c == ':' || c == '<' ||
+            c == '>' || c == '?' || c == '@' || c == '[' || c == '\\' || c == ']' || c == '^' || c == '|' { return false }
+    }
+    let lower = std.text.ascii_lower_str(host)
+    let name = if lower.ends_with(".") { lower[0..lower.len() - 1].clone() } else { lower.clone() }
+    let parts = name.split(".")
+    let last = parts[parts.len() - 1]
+    if !digits(last) && address_part(last).is_none() { return true }
+    if parts.len() > 4 { return false }
+    let limit: u64 = 4294967296
+    for i in 0..parts.len() {
+        let n = address_part(parts[i]) ?? return false
+        if i + 1 == parts.len() { return n < limit }
+        if n > 255 { return false }
+        limit = limit / 256
+    }
+    false
+}
+
+priv fn relay_valid(raw: str) -> bool needs { Idna } {
+    let url = raw.replace("\t", "").replace("\r", "").replace("\n", "").replace("\\", "/")
+    let colon = url.find(":") ?? return false
+    let scheme = std.text.ascii_lower_str(url[0..colon].clone())
+    if scheme != "ws" && scheme != "wss" { return false }
+    let start = colon + 1
+    while start < url.len() && url.byte(start) == '/' { start += 1 }
+    let end = start
+    while end < url.len() {
+        let c = url.byte(end)
+        if c == '/' || c == '?' || c == '#' { break }
+        if c == '@' { start = end + 1 }
+        end += 1
+    }
+    if start == end { return false }
+    let authority = url[start..end].clone()
+    let port = ""
+    if authority.starts_with("[") {
+        let close = authority.find("]") ?? return false
+        if !(try std.sys.Ipv6Addr.parse_bytes(authority[1..close].clone())).is_ok() { return false }
+        if close + 1 == authority.len() { return true }
+        if authority.byte(close + 1) != ':' { return false }
+        port = authority[close + 2..authority.len()].clone()
+    } else {
+        let pieces = authority.split(":")
+        if pieces.len() > 2 || !valid_host(pieces[0]) { return false }
+        if pieces.len() == 2 { port = pieces[1].clone() }
+    }
+    port.is_empty() || (digits(port) && (std.num.parse_u64(port) ?? 65536) <= 65535)
+}
+
+// The administrator's relay. The address may carry a credential, so it stays
+// outside Policy like the classifier pin. Only an owner may read it.
+pub struct RelayPolicy {
+    pub enterprise: bool
+    pub url: Option<str> = .None
+}
+
+/// The environment's relay, captured once from the host at start.
+pub fn relay_pin() -> str needs { std.sys.Env } { trim(std.sys.Env.var("OPENCHAMBER_RELAY_URL") ?? "") }
+
+/// A usable WebSocket address without surrounding space.
+pub fn relay_address(raw: str) -> Option<str> needs { Idna } {
+    let url = trim(raw)
+    if !relay_valid(url) { return .None }
+    .Some(move url)
+}
+
+priv fn relay_policy(path: str, env: PolicyEnv, local: str) -> RelayPolicy needs { std.sys.Fs, Idna } {
+    // A broken file keeps the mode on and pins nothing.
+    let closed = RelayPolicy { enterprise: true }
+    let raw = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => "{}",
+        std.sys.IoError { kind: .NotDir, .. } => "{}",
+        std.sys.IoError { .. } => return closed,
+        std.Malformed { .. } => return closed,
+    }
+    relay_from_text(raw,env,local)
+}
+
+priv fn relay_from_text(raw: str, env: PolicyEnv, local: str) -> RelayPolicy needs { Idna } {
+    let closed = RelayPolicy { enterprise: true }
+    let s = if raw.starts_with("\u{feff}") { raw[3..raw.len()].clone() } else { raw.clone() }
+    let value = std.json.Value.parse(s) ?? return closed
+    let policy = resolve(value, env) ?? return closed
+    // An unusable address in the file does not fall back to the environment.
+    let own = optional(value, "relayUrl") ?? .None
+    let url = own ?? (if policy.source == .Some("policy-file") { "" } else { local.clone() })
+    RelayPolicy { enterprise: policy.enterpriseMode, url: relay_address(url) }
+}
+
+// Use the same administrator-only Windows file as the rest of the policy.
+// The sender checks its revision again after encryption, just before POST.
+pub fn windows_publication(env: PolicyEnv, local: str) -> (str, RelayPolicy) needs { Idna } {
+    match windows_file().1 {
+        .Absent => ("absent", relay_from_text("{}",env,local)),
+        .Broken(_) => ("", RelayPolicy { enterprise: true }),
+        .Text(raw) => (std.enc.base64_str(std.crypto.sha256(raw),.UrlNoPad),relay_from_text(raw,env,local)),
+    }
+}
+
+/// Mode and relay from one read of the administrator's file.
+pub fn PolicyEnv.relay(env: PolicyEnv, local: str) -> RelayPolicy needs { std.sys.Fs, Idna } {
+    if std.os.target() is .Linux { return relay_policy("/etc/openchamber/policy.json", env, local) }
+    if std.os.target() is .MacOs { return relay_policy("/Library/Application Support/OpenChamber/policy.json", env, local) }
+    RelayPolicy { enterprise: true }
+}

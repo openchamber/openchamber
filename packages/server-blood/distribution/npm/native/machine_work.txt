@@ -1,0 +1,13 @@
+machineWork.movedBranches mw_moved_branches call
+machineWork.branchRefs mw_branch_refs call
+machineWork.refClash mw_ref_clash call
+machineWork.fetchFailure mw_fetch_failure call
+machineWork.carryRefusal mw_carry_refusal call
+machineWork.changedPaths mw_changed_paths call
+machineWork.branchTip mw_branch_tip call
+machineWork.rollbackState mw_rollback_state call
+machineWork.carryNames mw_carry_names call
+machineWork.repoName mw_repo_name call
+machineWork.repoHost mw_repo_host text
+machineWork.cloneRequest mw_clone_request call
+machineWork.capabilities mw_capabilities call

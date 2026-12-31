@@ -1,0 +1,8 @@
+Package {
+    name: "octerminal"
+    ffi: Ffi {
+        symbols: ["octerminal_*"]
+        common: Link { c_sources: ["process_table.c"] }
+    }
+    deps: [Dep { name: "pty", source: .Blood, allow_ffi: true }]
+}

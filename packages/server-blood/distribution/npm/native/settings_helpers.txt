@@ -1,0 +1,8 @@
+settings.registryKeys settings_registry_keys call
+settings.helpers settings_helpers call
+settings.pwaName settings_pwa_name call 1
+settings.pwaOrientation settings_pwa_orientation call 1
+settings.keyboardMode settings_keyboard_mode call 1
+settings.sanitize settings_sanitize call 1
+settings.merge settings_merge call 3
+settings.response settings_response call 1

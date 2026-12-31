@@ -1,0 +1,80 @@
+namespace ocflow
+
+test "a reserved event resumes the same question and agent without a parent report" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocflow-event-pause")?
+        defer tmp.close_quiet()
+        let profile = tmp.join("profile")?
+        std.sys.Fs.create_dir_mode(profile,0o700)?
+        let source = "step('start',()=>1);await ask('Ready?');return agent('Check',{model:'fixture/local',schema:{type:'string'}})"
+        let c = ClockRun { directory:"/project",name:"build",source:source.clone(),description:"Build",
+            fingerprint:std.enc.hex_32(std.crypto.sha256(source)),due:0,now:100,phases:[],
+            rule:std.json.Value.parse(r#"{"event":"ci/build","args":{}}"#)? }
+        let payload = std.json.Value.parse(r#"{"kind":"event","source":"ci/build","args":{},"description":"Done"}"#)?
+        let id = event_id(c.directory,c.name,c.index,"first")
+        let start = event_run(profile,c,"first",payload,Frame {})
+        let parked = Frame { request:start.vm.clone(),response:r#"{"kind":"park","snapshot":"image","changes":[{"type":"step","step":{"key":"start"}}],"calls":[{"op":"ask","call":"RUN:1","payload":{"question":"Ready?","occurrence":1}}]}"#.replace("RUN",id) }
+        assert event_run(profile,c,"first",payload,parked).status == 200
+        let dir = "$profile/workflow-runs-native"
+        let waiting = load(dir,id) ?? fail std.NotFound {}
+        assert waiting.state == "waiting" && waiting.items.len() == 1
+        assert event_run(profile,c,"first",payload,Frame {}).status == 409
+        let input = std.json.Value.parse("{\"runId\":\"$id\",\"key\":\"${waiting.items[0].key}\",\"note\":\"yes\"}")?
+        let scope = Scope { caller:"ui",session:"",directory:c.directory.clone(),allowed:true,enabled:true,
+            policy:true,auto:"never",lead:false,worker:false,now:120,fresh:id.clone(),message:"",
+            saved_name:c.name.clone(),source:source.clone(),catalog:"",approvals:[ocplacement.Approval { model:"fixture/local",target:"local" }],
+            machines:[ocplacement.Machine { id:"local",route:"local",identity:"",folders:[],models:["fixture/local"],
+                free:1,online:true,allowed:true,included:true,ready:true,squad:false }] }
+        assert complete(profile,scope,"answer",input,Frame {},true).status == 403
+        scope.trusted = true
+        let request = complete(profile,scope,"answer",input,Frame {},true)
+        assert text(std.json.Value.parse(request.vm)?,"snapshot") == "image"
+        let next = Frame { request:request.vm.clone(),response:r#"{"kind":"park","snapshot":"second","changes":[],"calls":[{"op":"agent","call":"RUN:2","payload":{"prompt":"Check","occurrence":1,"options":{"model":"fixture/local","schema":{"type":"string"}}}}]}"#.replace("RUN",id) }
+        scope.enabled = false
+        assert complete(profile,scope,"answer",input,next,true).status == 403
+        scope.enabled = true
+        assert complete(profile,scope,"answer",input,next,true).status == 200
+        assert complete(profile,scope,"answer",input,next,true).status == 409
+        scope.caller = "host"
+        let first = std.json.Value.parse(apply(profile,scope,"tick",input).body)?
+        assert text(first,"type") == "start"
+        let resumed = std.json.Value.parse(apply(profile,scope,"tick",input).body)?
+        assert text(resumed,"type") == "reconcile" && field(first,"ticket") == field(resumed,"ticket")
+        let request_id = text(field(field(first,"ticket"),"request"),"request_id")
+        let receipt = std.json.Value.parse("{\"runId\":\"$id\",\"requestId\":\"$request_id\",\"sessionId\":\"ses_child\",\"baseline\":\"\"}")?
+        scope.fresh = "wf_other"
+        assert apply(profile,scope,"accepted",receipt).status == 403
+        scope.fresh = id.clone()
+        assert apply(profile,scope,"accepted",receipt).status == 200
+        assert text(std.json.Value.parse(apply(profile,scope,"tick",input).body)?,"type") == "attach"
+        let worker = scope.clone()
+        worker.caller = "session"
+        worker.worker = true
+        worker.session = "ses_child"
+        worker.worker_owner = "wf_other"
+        let answer = std.json.Value.parse(r#"{"answer":{"value":"ok"}}"#)?
+        assert apply(profile,worker,"workflow.answer",answer).status == 403
+        worker.worker_owner = id.clone()
+        worker.trusted = false
+        assert apply(profile,worker,"workflow.answer",answer).status == 403
+        worker.trusted = true
+        worker.session = "ses_other"
+        assert apply(profile,worker,"workflow.answer",answer).status == 403
+        worker.session = "ses_child"
+        assert apply(profile,worker,"workflow.answer",answer).status == 200
+        assert apply(profile,worker,"workflow.answer",std.json.Value.parse(r#"{"answer":{"value":"different"}}"#)?).status == 409
+        let idle = std.json.Value.parse(r#"{"runId":"RUN","requestId":"REQUEST","sessionId":"ses_child","idle":true,"complete":true,"records":[{"type":"idle","id":"idle1","outcome":"succeeded"},{"type":"assistant","content":[{"type":"text","text":"ok"}]}]}"#.replace("REQUEST",request_id).replace("RUN",id))?
+        assert apply(profile,scope,"idle",idle).status == 200
+        assert apply(profile,scope,"idle",idle).status == 409
+        let final = apply(profile,scope,"tick",input)
+        let vm = std.json.Value.parse(final.vm)?
+        assert text(vm,"snapshot") == "second" && field(vm,"answers").len() == 2 && field(vm,"steps").len() == 1
+        assert text(field(vm,"answers").at(1)?,"value") == "ok"
+        let done = Frame { request:final.vm.clone(),response:r#"{"kind":"done","changes":[],"value":"ok"}"# }
+        assert complete(profile,scope,"tick",input,done).status == 200
+        assert complete(profile,scope,"tick",input,done).status == 409
+        let ended = load(dir,id) ?? fail std.NotFound {}
+        assert ended.state == "completed" && ended.steps.len() == 1 && ended.count == 1
+        assert report(ended).is_none() && event_run(profile,c,"first",payload,Frame {}).status == 409
+    }
+}

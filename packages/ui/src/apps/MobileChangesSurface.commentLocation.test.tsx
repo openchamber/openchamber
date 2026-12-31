@@ -122,7 +122,7 @@ test("the phone's composer label opens the comparison a comment was written on, 
   const { createRoot } = await import('react-dom/client');
   const { I18nProvider } = await import('@/lib/i18n');
   const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
-  const { createWebAPIs } = await import('../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../browser/src/api/index');
   const { getRuntimeKey } = await import('@/lib/runtime-switch');
   const { useGitStore } = await import('@/stores/useGitStore');
   const { getSourceControlAuthKey, useSourceControlAuthStore } = await import('@/stores/useSourceControlAuthStore');
@@ -175,7 +175,9 @@ test("the phone's composer label opens the comparison a comment was written on, 
   const root = createRoot(container);
   const frame = () => act(async () => { await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))); });
   const until = async (reached: () => boolean) => {
-    for (let round = 0; round < 200 && !reached(); round += 1) await frame();
+    // By time: the diff viewer loads lazily and can outlast a fixed number of frames.
+    const deadline = performance.now() + 10_000;
+    while (!reached() && performance.now() < deadline) await frame();
   };
   try {
     await act(async () => {

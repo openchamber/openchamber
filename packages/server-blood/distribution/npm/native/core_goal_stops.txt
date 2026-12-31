@@ -1,0 +1,3 @@
+core.goalSignal core_goal_signal call
+core.goalInterrupt core_goal_interrupt call
+core.goalReservation core_goal_reservation call

@@ -1,0 +1,38 @@
+namespace server
+
+test "dictation acknowledges contiguous audio once and drops a cancelled decode" {
+    let .Some(session) = asr_open(UK_ASR,"uk",16000,1,7,16000) else { assert false; return }
+    let stream = Dictation { id:"d", browser:1, client:2, expires:100, session }
+    assert voice_append(mut stream,1,"AgA=")
+    assert stream.ack == -1
+    assert voice_append(mut stream,0,"AQA=")
+    assert voice_append(mut stream,1,"AgA=")
+    assert !voice_append(mut stream,2,"AQ==")
+    assert stream.ack == 1 && stream.bytes == 4
+    let .Decode(segment) = asr_commit(mut stream.session,0) else { assert false; return }
+    assert segment.pcm == [1,0,2,0]
+    assert !asr_complete(mut stream.session,8,segment.segment)
+    asr_cancel(mut stream.session)
+    assert !asr_complete(mut stream.session,segment.generation,segment.segment)
+}
+
+test "a reconnect takes over dictation only for the same browser and cancel releases the stream" {
+    provide { std.sys.Host, AsrCancellation } {
+        let host = VoiceHost {}
+        let fd = std.sys.Fs.open("/dev/null",.Read)?
+        let peer = Peer { fd, client:1, browser:1, rx:std.bytes.Bytes.new() }
+        let start = r#"{"type":"start","dictationId":"d","format":"audio/pcm;rate=16000;bits=16","options":{"provider":"local","localModel":"parakeet-uk-v3-int8"}}"#
+        let cancel = r#"{"type":"cancel","dictationId":"d"}"#
+        voice_frame(mut host,mut peer,start,1)
+        peer.client = 2
+        voice_frame(mut host,mut peer,start,2)
+        assert host.streams.len() == 1 && host.streams[0].client == 2
+        peer.browser = 2
+        voice_frame(mut host,mut peer,cancel,3)
+        assert host.streams.len() == 1
+        peer.browser = 1
+        voice_frame(mut host,mut peer,cancel,4)
+        assert host.streams.is_empty()
+        std.sys.Fs.close(move peer.fd)?
+    }
+}

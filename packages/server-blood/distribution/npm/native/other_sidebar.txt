@@ -1,0 +1,4 @@
+sidebar.list sidebar_list call
+sidebar.keep sidebar_keep call
+preferences.hidden preferences_hidden call
+preferences.providers preferences_providers call

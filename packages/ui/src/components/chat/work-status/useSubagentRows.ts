@@ -3,10 +3,7 @@ import React from 'react';
 import type { IconName } from '@/components/icon/icons';
 import type { I18nKey } from '@/lib/i18n';
 import type { Session } from '@/lib/opencode/model';
-import { getProviderModelDisplayName } from '@/lib/modelDisplay';
-import { shownEffortLabel } from '@/components/chat/mobileControlsUtils';
-import { modelVariantNames } from '@/lib/modelVariants';
-import { findCatalogModel } from '@/lib/opencode/model';
+import { readLastAssistantIdentity, resolveSessionIdentity, type SessionIdentityFallback } from '@/lib/sessionIdentity';
 import type { SubagentRun } from '@/lib/opencode/subagent-run';
 import { useSubagentReports } from './useSubagentReports';
 import { upstreamKeyOf } from '@/lib/locations/location';
@@ -36,7 +33,6 @@ export type SubagentRow = {
   done: boolean;
   finished: boolean;
   detached: boolean;
-  identity: string;
   agent: string | undefined;
   modelName: string | undefined;
   effort: string | null;
@@ -66,20 +62,6 @@ export const subagentRowLook = (row: SubagentRow): SubagentRowLook => {
   return { icon: 'time', color: undefined, labelKey: null };
 };
 
-type IdentityFallback = { agent?: string; providerID?: string; modelID?: string; variant?: string };
-
-const readLastAssistantIdentity = (messages: State['message'][string] | undefined): IdentityFallback | null => {
-  if (!messages || messages.length === 0) return null;
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (message?.role !== 'assistant') continue;
-    const providerID = message.providerID && message.modelID ? message.providerID : undefined;
-    const modelID = providerID ? message.modelID : undefined;
-    if (message.agent || modelID) return { agent: message.agent || undefined, providerID, modelID, variant: modelID ? message.variant || undefined : undefined };
-  }
-  return null;
-};
-
 export const useSubagentRows = (sessionId: string | null, directory: string | null): SubagentRow[] => {
   const childStores = useChildStoreManager();
   const providers = useConfigStore((state) => state.providers);
@@ -101,8 +83,8 @@ export const useSubagentRows = (sessionId: string | null, directory: string | nu
 
   const { perChildCost } = useSubagentCostRollup(sessionId);
 
-  const permissions = useDirectorySync(React.useCallback((state: State) => state.permission, []));
-  const forms = useDirectorySync(React.useCallback((state: State) => state.form, []));
+  const permissions = useDirectorySync(React.useCallback((state: State) => state.permission, []), directory ?? undefined);
+  const forms = useDirectorySync(React.useCallback((state: State) => state.form, []), directory ?? undefined);
   const statusReady = useDirectorySync(
     React.useCallback((state: State) => state.sessionStatusReady, []),
     directory ?? undefined,
@@ -156,7 +138,7 @@ export const useSubagentRows = (sessionId: string | null, directory: string | nu
 
   return React.useMemo(() => {
     if (children.length === 0) return [];
-    const fallbackById = new Map<string, IdentityFallback>();
+    const fallbackById = new Map<string, SessionIdentityFallback>();
     if (messageFallbackSignature) {
       for (const line of messageFallbackSignature.split('\n')) {
         const [id, agent, providerID, modelID, variant] = line.split('\t');
@@ -190,13 +172,7 @@ export const useSubagentRows = (sessionId: string | null, directory: string | nu
       const finished = !blocked && !asked && (done || failed);
       const rank = blocked || asked ? 0 : busy ? 1 : finished ? 3 : 2;
       const fallback = fallbackById.get(child.id);
-      const effectiveAgent = child.agent || fallback?.agent;
-      const effectiveProviderId = child.model?.providerID || fallback?.providerID;
-      const effectiveModelId = child.model?.id || fallback?.modelID;
-      const provider = providers.find((entry) => entry.id === effectiveProviderId);
-      const modelName = getProviderModelDisplayName(provider, effectiveModelId) || undefined;
-      const hasLevels = Boolean(effectiveModelId) && modelVariantNames(findCatalogModel(provider?.models, effectiveModelId ?? '')).length > 0;
-      const effort = modelName && hasLevels ? shownEffortLabel(child.model?.id ? child.model.variant : fallback?.variant) : null;
+      const resolved = resolveSessionIdentity({ session: child, providers, fallback });
       const run = reports.get(child.id) ?? null;
       const row: SubagentRow = {
         child,
@@ -208,10 +184,9 @@ export const useSubagentRows = (sessionId: string | null, directory: string | nu
         done,
         finished,
         detached: !isSessionDirectoryAdmitted(resolveGlobalSessionDirectory(child), projects, worktrees),
-        identity: [effectiveAgent, [modelName, effort].filter(Boolean).join(' / ')].filter(Boolean).join(' · '),
-        agent: effectiveAgent,
-        modelName,
-        effort,
+        agent: resolved.agent,
+        modelName: resolved.modelName,
+        effort: resolved.effort,
         cost: perChildCost.get(child.id) ?? 0,
         tokens: sessionTokenTotal(child),
         run,

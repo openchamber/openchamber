@@ -1,0 +1,125 @@
+namespace server
+
+test "a PR wait follows its registered checkout but rejects a moved session, unrelated repository or replaced checkout" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host,std.os.Libc,ocrepo.Native,occapabilities.Idna,HandlerTicket } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(env.clone()) } { std.r#test.TempDir.with_prefix("wait-profile")? }
+        defer home.close_quiet()
+        let repo = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("wait-project")? }
+        defer repo.close_quiet()
+        let base = std.sys.Fs.resolve(repo.path())?
+        let root = "$base/project"
+        let tree = "$base/linked"
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        let key = std.enc.hex_32(std.crypto.sha256("$root/.git"))
+        let managed = "$path/worktrees/$key/review"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+        let cmd = std.sys.command("/bin/sh")
+        cmd.cwd = base.clone()
+        cmd.env = .Some(["PATH=/usr/bin:/bin","HOME=$path","TREE=$managed","GIT_CONFIG_NOSYSTEM=1","GIT_ALLOW_PROTOCOL=file",
+            "GIT_AUTHOR_NAME=Test","GIT_AUTHOR_EMAIL=test@example.invalid","GIT_COMMITTER_NAME=Test","GIT_COMMITTER_EMAIL=test@example.invalid"])
+        cmd.args = ["-ec",r#"umask 077
+for repo in project foreign; do
+    git init -q -b main "$repo"
+    git -C "$repo" commit --allow-empty -qm initial
+    git -C "$repo" worktree add -q -b topic "../$repo-topic"
+done
+git -C project worktree add -q -b fix ../linked
+git -C project worktree add -q -b review "$TREE""#]
+        let _ = std.sys.Process.run(cmd)?
+        let config = Access { root:root.clone(),port:4321,token:"",upstream:1,upstream_auth:"Basic fixture",managed:true,
+            profile:profile(path,root),automation_root:fork_root(root),options:octrust.Options { home:path.clone(),global_dirs:[] },
+            policy:.Some(occapabilities.PolicyEnv.capture()) }
+        let pin = fork_root(tree)
+        assert local_pull_access(config,tree).is_some()
+        assert local_pull_access(config,"$base/foreign-topic").is_none()
+        let wrong = config.clone()
+        wrong.automation_root = pin.clone()
+        assert local_pull_access(wrong,tree).is_none()
+        let row = r#"{"data":{"id":"ses_wait","time":{},"location":{"directory":"TREE"},"directory":"TREE"}}"#.replace("TREE",tree)
+        let scope = ocdispatch.Scope { caller:.Plugin,session:"ses_wait",directory:tree.clone(),project:"repo",allowed:true,now:10 }
+        let journal = ocwait.Journal.new("repo")
+        let input = std.json.Value.parse(r#"{"source":"pr","args":"{\"url\":\"https://github.com/acme/app/pull/42\"}"}"#)?
+        assert journal.apply(scope,.Start,input,ocwait.Context { token:"first",provider:true }).status == 200
+        let .Some(saved) = ocwait.Journal.decode("repo",journal.encode()) else { assert false; return }
+        let timer = ocwait.Journal.new("repo")
+        let alarm = std.json.Value.parse(r#"{"source":"timer","args":{"minutes":1,"note":"check"}}"#)?
+        assert timer.apply(scope,.Start,alarm,ocwait.Context { token:"timer" }).status == 200
+        for body in [row.clone(),row.replace("ses_wait","ses_other"),row.replace(tree,"$base/project-topic"),
+            row.replace("\"directory\":\"$tree\"}}","\"directory\":\"$root\"}}")] {
+            let core = http.ClientStubConfig { routes:[http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_wait" },200,body)] }
+            provide { http.Client.Stub(move core) } {
+                assert local_pull_caller(config,"ses_wait",pin).is_some() == (body == row)
+                assert local_pull_current(config,"ses_wait",tree) == (body == row)
+                assert local_wait_sessions(config,saved,"") == (body == row)
+                assert local_wait_sessions(config,saved,"ses_wait",true) == (body == row)
+                assert !local_wait_sessions(config,saved,"ses_wait")
+                assert !local_wait_sessions(config,timer,"")
+            }
+        }
+        let .Some(child) = local_pull_access(config,managed) else { assert false; return }
+        let scheduled = row.replace("\"time\":{}",r#""time":{},"metadata":{"openchamber":{"kind":"scheduled"}}"#)
+        let owner = config.clone()
+        owner.token = "fixture"
+        // A linked PR checkout alone is not a Schedule grant for workflows.
+        assert workflow_checkout(owner,"ses_0123456789abcdef0123456789abcdef",managed).is_none()
+        std.sys.write_text("$path/settings.json",r#"{"agentWorkflowToolEnabled":true}"#)?
+        for body in [scheduled.clone(),scheduled.replace("scheduled","review"),
+            scheduled.replace("\"scheduled\"","\"scheduled\",\"parentID\":\"ses_other\""),
+            scheduled.replace("\"scheduled\"","\"scheduled\",\"remoteOwner\":\"other\""),
+            scheduled.replace("\"time\":{}","\"time\":{\"archived\":1}"),
+            scheduled.replace("\"time\":{}","\"time\":{\"suspended\":1}"),
+            scheduled.replace("\"time\":{}",r#""time":{},"permissions":[{"action":"*","resource":"*","effect":"deny"}]"#)] {
+            let core = http.ClientStubConfig { routes:[
+                http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_wait" },200,body.replace(tree,root))] }
+            provide { http.Client.Stub(move core) } {
+                assert dispatch_session(owner,"ses_wait").is_none()
+                assert dispatch_session(owner,"ses_wait","session.send").is_none()
+                assert timer_session(owner,"ses_wait").is_none()
+                assert workflow_current(owner,"ses_wait") == (body == scheduled)
+                assert local_wait_current(owner,"ses_wait") == (body == scheduled)
+                if body == scheduled {
+                    std.sys.write_text("$path/settings.json",r#"{"agentControlToolEnabled":false,"agentWorkflowToolEnabled":false}"#)?
+                    assert !workflow_current(owner,"ses_wait")
+                    assert !local_wait_current(owner,"ses_wait")
+                    std.sys.write_text("$path/settings.json",r#"{"agentWorkflowToolEnabled":true}"#)?
+                }
+            }
+        }
+        let core = http.ClientStubConfig { routes:[
+            http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_wait" },200,scheduled.replace(tree,managed)),
+            http.StubRoute.text(.Post,.Exact { path:"/api/session/ses_wait/synthetic" },200,"{}"),
+            http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_wait/inbox" },200,r#"{"data":[]}"#),
+            http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_wait/message/msg_test" },200,
+                r#"{"data":{"type":"synthetic","id":"msg_test","text":"merged"}}"#)
+        ] }
+        provide { http.Client.Stub(move core) } {
+            let post = ocwait.Post { session:"ses_wait",token:"first",message:"msg_test",json:r#"{"text":"merged"}"#,local_reservation:true }
+            assert local_pull_caller(config,"ses_wait",fork_root(managed)).is_some()
+            assert local_pull_current(config,"ses_wait",managed)
+            assert local_pull_request(child,post,"send").is_none()
+            child.watch_owner = post.session.clone()
+            assert local_pull_request(child,post,"send").is_some()
+            assert local_wake_seen(child,post,std.json.Value.parse(post.json)?,true) is .Found
+            std.sys.Fs.rename(managed,"$managed.old")?
+            assert local_pull_request(child,post,"send").is_none()
+        }
+        let binding = ScmBinding { provider:"github",instance:"github.com",directory:root.clone(),repositoryId:"repo_first",
+            primaryRemote:"origin",bindingRevision:1,accountId:"account_a",owner:"acme",repo:"app" }
+        let stamp = CardStamp { binding,revision:1,user:42,digest:"first" }
+        let owner = local_pull_identity(config,tree,stamp)
+        assert owner.is_some() && owner != local_pull_identity(config,"$base/project-topic",stamp)
+        std.sys.Fs.rename(tree,"$tree.original")?
+        std.sys.Fs.make_dir_all(tree)?
+        std.sys.write_text("$tree/.git",std.sys.Fs.read_text("$tree.original/.git")?)?
+        assert owner != local_pull_identity(config,tree,stamp)
+        std.sys.write_text("$tree/.git",std.sys.Fs.read_text("$base/project-topic/.git")?)?
+        assert local_pull_access(config,tree).is_none()
+    }
+}

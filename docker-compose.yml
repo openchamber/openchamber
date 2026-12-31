@@ -1,14 +1,13 @@
 services:
   openchamber:
-    image: ghcr.io/openchamber/openchamber:latest
-    # To build from this checkout instead of pulling the release image,
-    # uncomment build and run: docker compose up -d --build
-    # build:
-    #   context: .
-    #   dockerfile: Dockerfile
+    # For the local Linux archive, build as shown in Dockerfile. As UID 1000:
+    #   mkdir -p -m 700 data/openchamber data/opencode/{share,state,config} data/ssh workspaces
+    #   OPENCHAMBER_IMAGE=openchamber:blood docker compose up -d --pull never
+    image: ${OPENCHAMBER_IMAGE:-ghcr.io/openchamber/openchamber:latest}
     container_name: openchamber
+    init: true
     ports:
-      - "3000:3000"
+      - "${OPENCHAMBER_PORT:-3000}:${OPENCHAMBER_PORT:-3000}"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -34,19 +33,27 @@ services:
       # Set this before starting, for example:
       #   OPENCHAMBER_UI_PASSWORD="$(openssl rand -base64 24)" docker compose up -d
       OPENCHAMBER_UI_PASSWORD: ${OPENCHAMBER_UI_PASSWORD:?Set OPENCHAMBER_UI_PASSWORD before exposing OpenChamber through Docker}
-      # OPENCHAMBER_PORT: 3100  # If set, also change the container side of the ports mapping above.
+      OPENCHAMBER_PORT: ${OPENCHAMBER_PORT:-3000}
       # For the mount above, remove the required variable line and uncomment
       # this one. The file wins over OPENCHAMBER_UI_PASSWORD, which is preferred
       # over the legacy UI_PASSWORD alias. A blank or unreadable file stops startup.
       # OPENCHAMBER_UI_PASSWORD_FILE: /run/secrets/openchamber_ui_password
-    # OPENCHAMBER_HOST: 0.0.0.0  # Bind address (default in Docker entrypoint: 0.0.0.0)
-    # OPENCHAMBER_TUNNEL_PROVIDER: cloudflare
-    # OPENCHAMBER_TUNNEL_MODE: quick  # quick | managed-remote | managed-local
-    # OPENCHAMBER_TUNNEL_HOSTNAME: app.example.com  # required for managed-remote
-    # OPENCHAMBER_TUNNEL_TOKEN: your_cloudflare_token  # required for managed-remote
-    # OPENCHAMBER_TUNNEL_CONFIG: /home/openchamber/.cloudflared/config.yml  # optional for managed-local
-    # OPENCODE_HOST: http://172.17.0.1:4096 # Connect to external OpenCode server
-    # OPENCODE_SKIP_START: true # skip start opencode
-    # OPENCHAMBER_OPENCODE_HOSTNAME: 0.0.0.0 # Bind OpenCode to all interfaces
+      OPENCHAMBER_HOST: ${OPENCHAMBER_HOST:-0.0.0.0}
+      # Managed Core only. Set 0.0.0.0 to listen on all container interfaces.
+      OPENCHAMBER_OPENCODE_HOSTNAME: ${OPENCHAMBER_OPENCODE_HOSTNAME:-127.0.0.1}
+      OPENCHAMBER_ENTERPRISE_MODE: ${OPENCHAMBER_ENTERPRISE_MODE:-}
+      OPENCHAMBER_ALLOW_NETWORK_ACCESS: ${OPENCHAMBER_ALLOW_NETWORK_ACCESS:-}
+      # Set the provider to cloudflare and choose quick, managed-remote or managed-local.
+      OPENCHAMBER_TUNNEL_PROVIDER: ${OPENCHAMBER_TUNNEL_PROVIDER:-}
+      OPENCHAMBER_TUNNEL_MODE: ${OPENCHAMBER_TUNNEL_MODE:-}
+      OPENCHAMBER_TUNNEL_HOSTNAME: ${OPENCHAMBER_TUNNEL_HOSTNAME:-}
+      OPENCHAMBER_TUNNEL_TOKEN: ${OPENCHAMBER_TUNNEL_TOKEN:-}
+      OPENCHAMBER_TUNNEL_CONFIG: ${OPENCHAMBER_TUNNEL_CONFIG:-}
+      # Example: OPENCODE_HOST=http://host.docker.internal:4096 OPENCODE_SKIP_START=true
+      OPENCODE_HOST: ${OPENCODE_HOST:-}
+      OPENCODE_SKIP_START: ${OPENCODE_SKIP_START:-false}
+      OPENCODE_PORT: ${OPENCODE_PORT:-}
+      # A local OpenCode session may already have its own OPENCODE_PASSWORD.
+      OPENCODE_PASSWORD: ${OPENCHAMBER_DOCKER_OPENCODE_PASSWORD:-}
     # Compose inherits the image healthcheck. An unhealthy status alone does not trigger a restart.
     restart: unless-stopped

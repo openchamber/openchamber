@@ -1,0 +1,97 @@
+namespace octrust
+
+@derive(Copy)
+priv struct Invalid {}
+
+priv fn digest(s: str) -> str {
+    std.enc.hex_32(std.crypto.sha256(s))
+}
+
+priv fn absolute(base: str, child: str) -> str {
+    if std.os.target() is .Windows { return windows_join(base, child) }
+    if std.path.is_abs(child) { return std.path.normalize(child) }
+    std.path.normalize(std.path.join(base, child))
+}
+
+priv fn parent(path: str) -> str {
+    if std.os.target() is .Windows { return windows_parent(path) }
+    std.path.parent(path) ?? "/"
+}
+
+priv fn real(path: str) -> str needs { std.sys.Fs } fails { Invalid } {
+    // Fs.resolve permits a missing suffix. A missing target cannot certify
+    // a checkout, linked directory or shared source.
+    let result = ocdirlock.wire(std.path.resolve(path) catch { std.sys.IoError { .. } => fail Invalid {} })
+    if kind(result, false)?.is_none() { fail Invalid {} }
+    result
+}
+
+// A link that leads back to itself is a refusal, unless loops asks to see nothing there.
+priv fn kind(path: str, follow: bool = true, loops: bool = false) -> Option<std.sys.FileKind> needs { std.sys.Fs } fails { Invalid } {
+    // Every path passes here before it is read, listed or hashed.
+    if std.os.target() is .Windows {
+        if !ocdirlock.absolute(path) { fail Invalid {} }
+    }
+    try {
+        let st = if follow { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))? } else { std.sys.Fs.lstat(path)? }
+        .Some(st.kind)
+    } catch {
+        std.sys.IoError { kind: .NotFound, .. } => .None,
+        std.sys.IoError { kind: .NotDir, .. } => .None,
+        std.sys.IoError { kind: .Other { code }, .. } => if loops && code == std.os.ELOOP { .None } else { fail Invalid {} },
+        std.sys.IoError { .. } => fail Invalid {},
+    }
+}
+
+priv fn bytes(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { Invalid } {
+    std.sys.Fs.read_regular_bounded(path, 67108864) catch { std.sys.IoError { .. } => fail Invalid {} }
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } fails { Invalid } {
+    let b = bytes(path)?
+    b.to_str() catch { std.Malformed { .. } => fail Invalid {} }
+}
+
+priv fn names(path: str) -> Vec<str> needs { std.sys.Fs } fails { Invalid } {
+    let result: Vec<str> = []
+    let entries = std.sys.Fs.list(path) catch { std.sys.IoError { .. } => fail Invalid {} }
+    for entry in entries { result.push(entry.name.clone()) }
+    result.sort()
+    result
+}
+
+priv struct Repository {
+    pub key: str
+    pub root: str = ""
+    pub primary: str = ""
+}
+
+priv fn repository(directory: str) -> Repository needs { std.sys.Fs } fails { Invalid } {
+    let level = directory.clone()
+    loop {
+        let git = std.path.join(level, ".git")
+        let marker = kind(git, false)?
+        if marker is .Some(.Dir) {
+            return Repository { key: real(git)?, root: level.clone(), primary: level.clone() }
+        }
+        if marker is .Some(.File) {
+            let pointer = read(git)?.trim()
+            if !pointer.starts_with("gitdir: ") || pointer.contains("\n") { fail Invalid {} }
+            let target = absolute(level, pointer[8..pointer.len()].trim())
+            let metadata = real(target)?
+            let common = std.path.join(metadata, "commondir")
+            if kind(common)?.is_none() { return Repository { key: metadata } }
+            let key = real(absolute(metadata, read(common)?.trim()))?
+            if key.ends_with("/.git") && parent(metadata) == std.path.join(key, "worktrees")
+                && absolute(metadata, read(std.path.join(metadata, "gitdir"))?.trim()) == git {
+                return Repository { key: key.clone(), root: level, primary: parent(key) }
+            }
+            return Repository { key }
+        }
+        if marker.is_some() { fail Invalid {} }
+        let next = parent(level)
+        if next == level { break }
+        level = move next
+    }
+    Repository { key: directory.clone() }
+}

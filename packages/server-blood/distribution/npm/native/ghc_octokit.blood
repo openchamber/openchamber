@@ -1,0 +1,150 @@
+namespace core
+
+// Keep the resolution and its captured values on the V8 heap across awaits.
+priv fn gc_wait(c: Call, f: u64, step: str, method: str, args: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.set(f, "step", c.string(step)?)?
+    gh_await(c, try c.method(c.get(f, "api")?, method, args), f, "ghc.resume", "")?
+}
+
+priv fn gc_resolve_account(c: Call, f: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let match_id = c.method(c.get(c.get(f, "api")?, "cliId")?, "exec", [c.get(f, "id")?])?
+    if gh_missing(c, match_id)? { return c.null() }
+    let host = c.method(core.napi.js_at(c.env, match_id, 1)?, "toLowerCase", [])?
+    c.set(f, "host", host)?
+    if core.napi.js_is(c.env, host, "github.com")? { return gc_cli_lookup(c, f, host)? }
+    gc_wait(c, f, "cliTrust", "isTrustedGitHubHostOrStored", [host])?
+}
+
+priv fn gc_cli_lookup(c: Call, f: u64, host: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gc_is(c, f, "mode", "cli")? { return gc_wait(c, f, "enabled", "isGhCliDisabledForHost", [host])? }
+    gc_wait(c, f, "active", "isGhCliActiveForHost", [host])?
+}
+
+pub fn ghc_resolve(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let f = c.object()?
+    c.set(f, "api", c.arg(0))?
+    c.set(f, "mode", c.arg(1))?
+    c.set(f, "id", c.arg(2))?
+    c.set(f, "options", c.arg(3))?
+    let mode = c.text(c.arg(1))?
+    if mode == "account" { return gc_wait(c, f, "account", "getGitHubAuthByAccountId", [c.arg(2), c.undefined()])? }
+    if mode == "cli" { return gc_resolve_account(c, f)? }
+    let host = gc_norm(c, c.arg(2))?
+    let key = c.string(host)?
+    c.set(f, "host", key)?
+    if !host.is_empty() && host != "github.com" { return gc_wait(c, f, "hostTrust", "isTrustedGitHubHostOrStored", [key])? }
+    if mode == "host" { return c.null() }
+    gc_wait(c, f, "stored", "getGitHubAuth", [key])?
+}
+
+priv fn gc_client(c: Call, f: u64, token: u64, account: u64, saved: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.get(f, "api")?
+    let host = c.get(f, "host")?
+    let id = if gh_missing(c, account)? { c.string("")? } else { account }
+    let client = c.method(api, "createOctokit", [token, id, host])?
+    if gc_is(c, f, "mode", "default")? { return client }
+    c.method(api, "attach", [client, host, account, c.boolean(saved), c.get(f, "options")?])?
+    client
+}
+
+priv fn gc_selected(c: Call, f: u64, token: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let stored = c.get(f, "stored")?
+    let saved = gh_field(c, stored, "accessToken")?
+    if gc_truth(c, token)? {
+        if gc_is(c, f, "mode", "host")? { return gc_client(c, f, token, c.null(), false)? }
+        if !core.napi.js_same(c.env, token, saved)? { return gc_client(c, f, token, c.string("")?, false)? }
+    }
+    if !gc_truth(c, saved)? { return c.null() }
+    gc_client(c, f, saved, c.get(stored, "accountId")?, true)?
+}
+
+priv fn gc_account_result(c: Call, f: u64, value: u64, saved: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.get(f, "id")?
+    let result = c.object()?
+    let cli = gc_is(c, f, "mode", "cli")?
+    if cli { c.set(result, "credentialId", id)? }
+    c.set(result, "accountId", id)?
+    let token = value
+    if saved {
+        token = c.get(value, "accessToken")?
+        c.set(f, "host", c.get(value, "host")?)?
+        gc_copy(c, result, value, ["credentialRevision", "providerUserId", "source", "user"])?
+    } else {
+        let login = c.get(f, "login")?
+        c.set(result, "credentialRevision", c.number(1.0)?)?
+        c.set(result, "providerUserId", c.string("${c.text(c.get(f, "host")?)?}#${gh_string(c, c.get(login, "id")?)?}")?)?
+        c.set(result, "source", c.string("cli")?)?
+        c.set(result, "user", c.get(login, "profile")?)?
+    }
+    if cli {
+        c.set(result, "accessToken", token)?
+        c.set(result, "status", c.string("valid")?)?
+    } else { c.set(result, "octokit", gc_client(c, f, token, id, saved)?)? }
+    result
+}
+
+pub fn ghc_resume(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let f = c.receiver()
+    let step = c.text(c.get(f, "step")?)?
+    let value = c.arg(0)
+    let ok = gc_truth(c, value)?
+    let host = c.get(f, "host")?
+    if step == "account" {
+        if ok { return gc_account_result(c, f, value, true)? }
+        return gc_resolve_account(c, f)?
+    }
+    if step == "cliTrust" || step == "hostTrust" {
+        if !ok { return c.null() }
+        if step == "cliTrust" { return gc_cli_lookup(c, f, host)? }
+        return gc_wait(c, f, "stored", "getGitHubAuth", [host])?
+    }
+    if step == "stored" {
+        c.set(f, "stored", value)?
+        return gc_wait(c, f, "selected", "isGhCliActiveForHost", [host])?
+    }
+    if step == "selected" {
+        if !ok { return gc_selected(c, f, c.null())? }
+        return gc_wait(c, f, "selector", "getGhCliLoginForHost", [host])?
+    }
+    if step == "selector" {
+        c.set(f, "selector", value)?
+        return gc_wait(c, f, "disabled", "isGhCliDisabledForHost", [host])?
+    }
+    if step == "disabled" {
+        if ok { return gc_selected(c, f, c.null())? }
+        return gc_wait(c, f, "token", "getGhCliToken", [host, c.get(f, "selector")?])?
+    }
+    if step == "token" { return gc_selected(c, f, value)? }
+    if step == "enabled" {
+        if ok { return c.null() }
+        return gc_wait(c, f, "checkActive", "isGhCliActiveForHost", [host])?
+    }
+    if step == "active" {
+        if !ok { return c.null() }
+        return gc_wait(c, f, "checkDisabled", "isGhCliDisabledForHost", [host])?
+    }
+    if step == "checkActive" || step == "checkDisabled" {
+        if ok != (step == "checkActive") { return c.null() }
+        let revision = c.get(f, "options")?
+        if step == "checkActive" && !(core.napi.js_type(c.env, revision)? is .Undefined) && !core.napi.js_same(c.env, revision, c.number(1.0)?)? { return c.null() }
+        return gc_wait(c, f, "login", "findGhCliLogin", [host, c.get(f, "id")?, c.get(f, "api")?])?
+    }
+    if !ok { return c.null() }
+    if step == "login" {
+        c.set(f, "login", value)?
+        return gc_wait(c, f, "cliToken", "getGhCliLoginToken", [host, value])?
+    }
+    gc_account_result(c, f, value, false)?
+}
+
+pub fn ghc_cache(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let cache = c.arg(0)
+    let key = c.arg(1)
+    c.method(cache, "delete", [key])?
+    c.method(cache, "set", [key, c.arg(2)])?
+    if core.napi.js_f64(c.env, c.get(cache, "size")?)? > 300.0 {
+        let first = c.method(c.method(cache, "keys", [])?, "next", [])?
+        c.method(cache, "delete", [c.get(first, "value")?])?
+    }
+    c.undefined()
+}

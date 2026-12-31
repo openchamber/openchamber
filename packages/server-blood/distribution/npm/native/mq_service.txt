@@ -1,0 +1,7 @@
+mqSchedule.projectOf mq_project_of call
+mqSchedule.namedModel mq_named_model call
+mqSchedule.knownModel mq_known_model call
+mqSchedule.saveGuard mq_save_guard call
+mqSchedule.taskChange mq_task_change call
+mqSchedule.runResponse mq_run_response call
+mqSchedule.heartbeat mq_heartbeat call

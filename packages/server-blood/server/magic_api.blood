@@ -1,0 +1,182 @@
+namespace server
+
+priv fn magic_route(id: u32) -> bool { id >= 821 && id <= 824 }
+
+priv fn magic_error(status: u16, code: str, reason: str) -> http.Response {
+    let out = std.json.object()
+    out.push("error", .Str(reason.clone()))
+    out.push("code", .Str(code.clone()))
+    json(status, std.json.encode(out.finish()))
+}
+
+priv fn magic_inside(root: str, path: str) -> bool {
+    path == root || path.starts_with("$root/")
+}
+
+priv fn magic_canonical(path: str) -> str needs { std.sys.Fs } {
+    let resolved = ocdirlock.normalized(path)
+    let root = ocdirlock.top(resolved)
+    let existing = resolved.clone()
+    while !existing.is_empty() {
+        let real = resolved_path(existing)
+        if !real.is_empty() {
+            if existing == root { return resolved }
+            return ocdirlock.normalized("$real${resolved[existing.len()..resolved.len()]}")
+        }
+        let parent = std.path.parent(existing) ?? return resolved
+        // std gives "C:" for a name directly below C:/.
+        if parent.len() < root.len() { parent = root.clone() }
+        if parent == existing { break }
+        existing = move parent
+    }
+    resolved
+}
+
+priv fn magic_owner(config: Access, projects: Vec<ocmagic.Project>, directory: str) -> ocmagic.Project
+    needs { std.sys.Fs, std.sys.Env } {
+    if directory.contains("\0") { return ocmagic.Project {} }
+    let root = config.root
+    let target = magic_canonical(directory)
+    let checkout = root.clone()
+    let primary = root.clone()
+    if !magic_inside(root, target) || (std.sys.Fs.exists("$root/.git/worktrees") ?? false) {
+        if (try ocworktrees.registry(root)) is .Ok(list) {
+            for row in list.rows {
+                if row.path == root || !magic_inside(row.path, target) { continue }
+                if !magic_inside(checkout, target) || row.path.len() > checkout.len() { checkout = row.path.clone() }
+            }
+        }
+        if checkout != root { primary = ocworktrees.primary_root(root, root) ?? root.clone() }
+    }
+    ocmagic.owner(projects, target, checkout, primary)
+}
+
+priv fn magic_project(config: Access, selected: ocmagic.Selector, mut reader: ocsettings.Reader)
+    -> Result<ocmagic.Project,http.Response> needs { std.sys.Fs, std.os.Libc, std.sys.Env } {
+    if selected.directory.is_empty() && selected.project.is_empty() { return .Ok(ocmagic.Project {}) }
+    let snapshot = reader.read(ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() })
+    if snapshot.settings == .Unavailable || snapshot.preferences == .Unavailable ||
+        snapshot.settings == .Invalid || snapshot.preferences == .Invalid {
+        return .Err(problem(503, "Settings unavailable"))
+    }
+    let doc = std.json.Value.parse(snapshot.json) ?? return .Err(problem(503, "Settings unavailable"))
+    let rows = doc.get("projects") ?? .Null
+    let projects: Vec<ocmagic.Project> = []
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { continue }
+        let id = field_text(row, "id")
+        let path = field_text(row, "path")
+        if id.is_empty() || !ocdirlock.rooted(path) || path.contains("\0") { continue }
+        let canonical = magic_canonical(path)
+        if !magic_inside(config.root, canonical) { continue }
+        if id == selected.project { return .Ok(ocmagic.Project { id, path: canonical }) }
+        projects.push(ocmagic.Project { id, path: canonical })
+    }
+    if !selected.project.is_empty() { return .Err(magic_error(404, "project_not_found", "Project not found")) }
+    .Ok(magic_owner(config, projects, selected.directory))
+}
+
+priv fn magic_state(file: Option<AgentFile>, project: bool) -> ocmagic.Scope {
+    let .Some(source) = file else {
+        if project { return ocmagic.Scope { code: "project_config_invalid", reason: "Cannot read project configuration" } }
+        return ocmagic.Scope { code: "global_prompts_unreadable", reason: "Failed to read magic prompts" }
+    }
+    if project { return ocmagic.project_state(source.raw) }
+    ocmagic.global_state(source.raw)
+}
+
+priv fn magic_change(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    project: ocmagic.Project, local: bool, path: str, id: Option<str>, text: Option<str>) -> Option<http.Response>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let reason = ocmagic.validation_error(id, text)
+    if !reason.is_empty() { return .Some(magic_error(400, "invalid_prompt", reason)) }
+    if local {
+        if !ocmagic.project_id_allowed(project.id) {
+            return .Some(magic_error(409, "project_id_unsupported", "This project id cannot hold project prompts"))
+        }
+        if directory(project.path).is_empty() {
+            return .Some(magic_error(409, "project_checkout_missing", "Project checkout not found"))
+        }
+    }
+    let file = agent_file(path)
+    let current = magic_state(file, local)
+    if !current.reason.is_empty() {
+        if current.code == "project_config_invalid" {
+            return .Some(magic_error(409, current.code, "${ocmagic.PROJECT_FILE} is invalid: ${current.reason}"))
+        }
+        return .Some(magic_error(409, current.code, current.reason))
+    }
+    let .Some(before) = file else { return .Some(problem(500, "Failed to read magic prompts")) }
+    let .Some(next) = ocmagic.edit(current, local, id, text) else { return .None }
+    let after: Option<str> = .None
+    if !next.is_null() {
+        let raw = std.json.format_pretty(std.json.encode(next)) ?? return .Some(problem(500, "Failed to encode magic prompts"))
+        if local { raw.push("\n") }
+        if raw.len() > 16777216 { return .Some(problem(413, "Magic prompts file is too large")) }
+        after = .Some(move raw)
+    }
+    if (before.raw.is_some() && (before.mode & 0o200) == 0) ||
+        !agent_publish(config, meta, pages, AgentEdit { before, after }, .None) {
+        return .Some(problem(500, "Failed to save magic prompts"))
+    }
+    .None
+}
+
+priv fn magic_request(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut reader: ocsettings.Reader) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Env } {
+    if !call_live(pages, meta) { return problem(401, "Authentication required") }
+    if !valid_profile(config) { return problem(503, "Private profile unavailable") }
+    if refusal(config, config.root, false) is .Some(answer) { return answer }
+    let mutation = req.method() != .Get
+    let body = std.json.Value.Null
+    if mutation && req.body_bytes().len > 0 {
+        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return problem(415, "Expected application/json")
+        }
+        body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+    }
+    let text: Option<str> = .None
+    if req.method() == .Put {
+        text = (body.get("text") ?? .Null).as_str()
+        if text.is_none() { return magic_error(400, "invalid_prompt", "text is required") }
+    }
+    let query = std.text.from_utf8_slice(req.query()) ?? return problem(400, "Invalid query")
+    let pairs = request_query(query) ?? return problem(400, "Invalid query")
+    let selected = match ocmagic.select_scope(pairs, mutation, body) {
+        .Ok(value) => move value,
+        .Err(reason) => return magic_error(400, "invalid_selector", reason),
+    }
+    let project = match magic_project(config, selected, mut reader) {
+        .Ok(value) => move value,
+        .Err(answer) => return move answer,
+    }
+    let global_path = "${config.profile.path}/magic-prompts.json"
+    let project_path = "${project.path}/${ocmagic.PROJECT_FILE}"
+    if !project.id.is_empty() && !directory(project.path).is_empty() {
+        if refusal(config, project.path, false) is .Some(answer) { return answer }
+    }
+    if mutation {
+        let id: Option<str> = .None
+        if meta.route_id != 824 {
+            let decoded = ""
+            std.enc.push_percent_decode(mut decoded, req.param(0) ?? "") ?? return magic_error(400, "invalid_prompt", "Invalid prompt id")
+            id = .Some(ocmagic.trim(decoded))
+        }
+        let path = if selected.local { project_path.clone() } else { global_path.clone() }
+        if magic_change(config, meta, pages, project, selected.local, path, id, text) is .Some(answer) { return answer }
+    }
+    if !valid_profile(config) { return problem(503, "Private profile unavailable") }
+    let global = magic_state(agent_file(global_path), false)
+    let local = ocmagic.Scope {}
+    if !project.id.is_empty() {
+        local = magic_state(agent_file(project_path), true)
+    }
+    if !selected.project.is_empty() { return json(200, ocmagic.scoped(project, global, local)) }
+    if !global.reason.is_empty() { return magic_error(409, global.code, global.reason) }
+    if !local.reason.is_empty() {
+        return magic_error(409, "project_prompts_invalid", "Magic prompts in $project_path cannot be read: ${local.reason}")
+    }
+    let overrides = if selected.directory.is_empty() { global.overrides.clone() } else { ocmagic.effective(global, local) }
+    json(200, "{\"version\":1,\"overrides\":${std.json.encode(overrides)}}")
+}

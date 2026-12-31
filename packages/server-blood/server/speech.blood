@@ -1,0 +1,255 @@
+namespace server
+
+// Only the stage can choose the bundle. No request path reaches an SDK.
+
+@derive(Copy)
+priv struct SpeechLease {
+    serial: u64 = 0,
+    current: u64 = 0,
+    request: u64 = 0,
+    browser: u64 = 0,
+    busy: bool = false,
+}
+
+priv const KOKORO: str = "kokoro-v1_0"
+
+// One row per voice bank. The order decides which bank reads a language the
+// chosen one cannot. Every bank but Kokoro runs its own engine through
+// voice_speak_http. An absent bank stays listed: text in its language asks for
+// that voice, and text no bank can read (Hebrew, Thai) keeps the chosen one.
+priv struct SpeechBank {
+    id: str,
+    languages: str,
+    speakers: i64,
+    installed: bool = false,
+}
+
+// The speaker exists in that bank. The language is empty unless it was detected.
+priv struct SpeechPick {
+    model: str,
+    speaker: Option<i64>,
+    language: str,
+    installed: bool,
+}
+
+priv fn speech_banks() -> Vec<SpeechBank> { [
+    SpeechBank { id: KOKORO, languages: "en es fr hi it ja pt zh", speakers: 54 },
+    SpeechBank { id: "supertonic-3", languages: "en ko ja ar bg cs da de el es et fi fr hi hr hu id it lt lv nl pl pt ro ru sk sl sv tr uk vi", speakers: 10 },
+    SpeechBank { id: "qwen3-tts-0.6b", languages: "en de fr es it pt ru ja ko zh", speakers: 9 },
+    SpeechBank { id: HOLOS, languages: "uk", speakers: 3 },
+] }
+
+priv fn speech_installed(config: Access, id: str) -> bool needs { std.sys.Fs } {
+    voice_installed(config, id)
+}
+
+priv fn speech_reads(bank: SpeechBank, language: str) -> bool { bank.languages.split(" ").contains(language) }
+
+// Kokoro's speakers each have one language. Other banks read all of theirs.
+priv fn speech_fits(bank: SpeechBank, speaker: i64, language: str) -> bool {
+    bank.id != KOKORO || kokoro_language(kokoro_speaker(.Some(speaker))).split("-")[0] == language
+}
+
+priv fn speech_speaker(bank: SpeechBank, language: str) -> i64 {
+    if bank.id != KOKORO { return 0 }
+    let first: Vec<(str, i64)> = [("es", 28), ("fr", 30), ("hi", 31), ("it", 35), ("ja", 37), ("pt", 42), ("zh", 47)]
+    for (name, speaker) in first {
+        if name == language { return speaker }
+    }
+    3
+}
+
+// The first entry for the language is the user's choice in Voice settings.
+priv fn speech_choice(input: std.json.Value, banks: Vec<SpeechBank>, language: str) -> Option<SpeechPick> {
+    let choices = input.get("languageVoices") ?? return .None
+    if !choices.is_array() || choices.len() > 100 { return .None }
+    for i in 0..choices.len() {
+        let .Some(choice) = choices.at_view(i) else { break }
+        if field_text(choice, "language") != language { continue }
+        let speaker = (choice.get("speakerId") ?? .Null).as_i64() ?? return .None
+        for bank in banks {
+            if bank.id == field_text(choice, "model") && (bank.installed || bank.id == KOKORO) && speech_reads(bank, language) &&
+                speaker >= 0 && speaker < bank.speakers && speech_fits(bank, speaker, language) {
+                return .Some(SpeechPick { model: bank.id.clone(), speaker: .Some(speaker), language: language.clone(), installed: bank.installed })
+            }
+        }
+        break
+    }
+    .None
+}
+
+// An empty language reads with the requested voice. Otherwise the voice
+// follows the text, as synthesizeSpeech does in web/server/lib/dictation. A
+// voice that is not installed is still the answer: no other takes its place.
+priv fn speech_pick(input: std.json.Value, banks: Vec<SpeechBank>, language: str) -> SpeechPick {
+    let auto = !language.is_empty()
+    if auto { if speech_choice(input, banks, language) is .Some(pick) { return pick } }
+    let model = field_text(input, "model")
+    let best: u64 = 0
+    for i in 0..banks.len() { if banks[i].id == model { best = i } }
+    let speaker = (input.get("speakerId") ?? .Null).as_i64() ?? speech_speaker(banks[best], "")
+    if auto {
+        let found = if speech_reads(banks[best], language) { best } else { banks.len() }
+        for i in 0..banks.len() {
+            if speech_reads(banks[i], language) && (found == banks.len() || (language == "uk" && found != best && banks[i].id == HOLOS)) { found = i }
+        }
+        if found < banks.len() && (found != best || !speech_fits(banks[found], speaker, language)) {
+            best = found
+            speaker = speech_speaker(banks[best], language)
+        }
+    }
+    SpeechPick { model: banks[best].id.clone(), speaker: .Some(speaker), language: language.clone(), installed: banks[best].installed }
+}
+
+// Keep busy set until the worker has returned from generate and destroyed
+// the audio and engine. Only the atomic cancellation hook may run concurrently.
+priv fn speech_cancel(mut p: Pages) needs { SherpaCancellation } {
+    let generation = p.speech.current
+    if generation == 0 { return }
+    p.speech.current = 0
+    SherpaCancellation.cancel(generation)
+}
+
+priv fn speak_http(config: Access, req: http.Request, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { VoiceProcs, std.sys.Fs, std.sys.Clock, std.sys.Process, Sherpa, KokoroPcm } {
+    let models = "${config.profile.path}/speech-models"
+    let input = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+    let text = kokoro_trim(field_text(input, "text"))
+    if text.is_empty() { return problem(400, "Text is required") }
+    let auto = field_text(input,"language") == "auto"
+    let sample = field_text(input,"languageSample")
+    let detected = if auto { say_language(model_prefix(if sample.is_empty() { text.clone() } else { sample },4000)) } else { "" }
+    let banks = speech_banks()
+    for bank in mut banks { bank.installed = speech_installed(config, bank.id) }
+    let pick = speech_pick(input, banks, detected)
+    if text.contains("\0") { return problem(400, "Invalid speech text") }
+    if !pick.installed { return voice_missing(config, pick.model, pages) }
+    let speed = (input.get("speed") ?? .Null).as_f64() ?? 1.0
+    let pitch = (input.get("pitch") ?? .Null).as_f64() ?? 1.0
+    if pick.model != KOKORO {
+        let .Some(launch) = voice_launch(config, pick.model) else { return problem(503, "Speech worker unavailable") }
+        let found = if auto { detected } else { say_language(model_prefix(if sample.is_empty() { text.clone() } else { sample },4000)) }
+        return voice_speak_http(launch, text, pick.speaker ?? 0, found, pick.language, speed, pitch, pages, meta)
+    }
+    if text.len() > 4096 { return problem(400, "Invalid speech text") }
+    let id = pages.with_mutex { mut p =>
+        let .Some(ticket) = p.calls.lookup(meta.conn_id.slot) else { return 0 }
+        if p.admission.closed || ticket.id != meta.request_id || p.speech.busy ||
+            (ticket.until != 0 && ticket.until <= std.sys.Clock.now()) { return 0 }
+        p.speech.serial += 1
+        let generation = p.speech.serial
+        if Sherpa.begin(generation) == 0 { return 0 }
+        p.speech.current = generation
+        p.speech.busy = true
+        p.speech.request = ticket.id
+        p.speech.browser = ticket.browser
+        generation
+    }
+    if id == 0 { return problem(503, "Speech worker unavailable") }
+    defer {
+        pages.with_mutex { mut p =>
+            p.speech.current = 0
+            Sherpa.end(id)
+            p.speech.busy = false
+        }
+    }
+    let job = KokoroRequest {
+        generation: id, text,
+        speaker: pick.speaker, speed, pitch,
+    }
+    let result = provide { NativeKokoro(models) } { kokoro_synthesize(job) }
+    if !pages.with_mutex({ mut p => p.speech.current == id }) || !call_live(pages, meta) {
+        return problem(401, "Authentication required")
+    }
+    let .Wav(wav) = move result else { return problem(503, "Failed to synthesize speech") }
+    if wav.len() > 31 * 1048576 { return problem(503, "Speech response too large") }
+    let selected = pick.model
+    let language = if auto { "X-Speech-Language: ${pick.language}\r\n" } else { "" }
+    http.Response { status: 200, content_type: "audio/wav",
+        headers: "Cache-Control: no-store\r\nX-Speech-Model: $selected\r\n$language", body: .Bytes(move wav) }
+}
+
+priv fn invalidate_asr(mut s: Dictation) needs { AsrCancellation } {
+    let id = s.session.generation
+    asr_cancel(mut s.session)
+    s.decode = .None
+    s.pending = Map.new()
+    if id != 0 { AsrCancellation.cancel(id) }
+}
+
+priv fn voice_stop(mut h: VoiceHost) needs { AsrCancellation } {
+    h.stopped = true
+    for s in mut h.streams { invalidate_asr(mut s) }
+    h.streams = []
+}
+
+priv struct DecodeJob {
+    segment: AsrSegment,
+    model: str,
+    language: str,
+}
+
+priv fn take_decode(mut h: VoiceHost) -> Option<DecodeJob> needs { Transcribe } {
+    for s in mut h.streams {
+        let pending = std.mem.replace(mut s.decode, .None)
+        let .Some(segment) = move pending else { continue }
+        if Transcribe.begin(segment.generation) == 0 { s.failed = true; continue }
+        h.decoding = true
+        return .Some(DecodeJob { segment: move segment, model:s.session.model.clone(), language:s.session.language.clone() })
+    }
+    .None
+}
+
+priv fn decode_loop(models: str, host: std.sync.Shared<std.sync.Mutex<VoiceHost>>, bells: std.sync.Shared<Bells>) needs { Transcribe, std.sys.Clock, std.sys.Fs } {
+    while !host.with_mutex({ mut h => h.stopped }) {
+        let pending = host.with_mutex { mut h => take_decode(mut h) }
+        let .Some(job) = move pending else {
+            bells_rest(bells,.Voice,!host.with_mutex({ mut h => voice_calls(h) }),10000000)
+            continue
+        }
+        let result = if recognition_file(models, job.model) is .Some(path) {
+            recognize(job.segment, path, job.language)
+        } else { Recognition.Unavailable }
+        Transcribe.end()
+        host.with_mutex { mut h =>
+            h.decoding = false
+            for s in mut h.streams {
+                if !asr_complete(mut s.session, job.segment.generation, job.segment.segment) { continue }
+                if result is .Text(text) {
+                    s.text = text.clone()
+                    s.ready = true
+                } else { s.failed = true }
+                break
+            }
+        }
+    }
+}
+
+priv fn voice_complete(mut h: VoiceHost, mut list: Vec<Peer>, now: u64) {
+    for s in mut h.streams {
+        if s.finished || s.expires <= now || (!s.ready && !s.failed) { continue }
+        for peer in mut list {
+            if peer.client != s.client { continue }
+            if s.failed { voice_error(mut peer, std.json.encode(s.id), "Transcription failed") }
+            else { voice_final(mut peer, std.json.encode(s.id), s.text) }
+        }
+        s.finished = true
+        s.client = 0
+        s.expires = if s.failed { 0 } else { now + 30000000000 }
+    }
+}
+
+priv fn voice_append(mut s: Dictation, seq: i64, audio: str) -> bool {
+    if seq <= s.ack || s.pending.contains(seq) { return true }
+    if seq > s.ack + 256 || s.session.pending.is_some() { return false }
+    let pcm = std.enc.base64_decode_vec(audio, .Standard) ?? return false
+    if pcm.is_empty() || pcm.len() % 2 != 0 || pcm.len() > 800000 - s.bytes { return false }
+    s.bytes += pcm.len()
+    s.pending.insert(seq, move pcm)
+    loop {
+        let .Some(chunk) = s.pending.remove(s.ack + 1) else { break }
+        if !asr_append(mut s.session, (s.ack + 1).to_u64(), chunk) { return false }
+        s.ack += 1
+    }
+    true
+}

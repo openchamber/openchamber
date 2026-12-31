@@ -1,0 +1,54 @@
+namespace server
+
+// On Windows a link, a tool or a picker may name the open folder as c:\dir\name.
+// These helpers give a folder named in a request the spelling config.root has,
+// before a handler compares them. Every other value stays as sent, and nothing
+// changes outside Windows. Stored records and OpenCode answers don't pass here.
+priv fn request_path_field(key: str) -> bool {
+    key is "directory" | "location[directory]" | "cwd" | "contextDirectory" | "projectDirectory" |
+        "scriptDirectory" | "sessionDirectory" | "worktreeRoot"
+}
+
+// Some handlers trim the value and some refuse the spaces, so they stay.
+priv fn request_path(value: str) -> str {
+    let text = value.trim()
+    if text.is_empty() { return value.clone() }
+    value.replace(text, ocdirlock.wire(text))
+}
+
+priv fn request_query(raw: str) -> Vec<(str, str)> fails { http.QueryError } {
+    let pairs = http.parse_query_pairs(raw)?
+    if !(std.os.target() is .Windows) { return pairs }
+    let result: Vec<(str, str)> = []
+    for (key, value) in pairs {
+        result.push((key.clone(), if request_path_field(key) { request_path(value) } else { value.clone() }))
+    }
+    result
+}
+
+// Only top-level members. Repeated keys stay, so the uniqueness checks still see them.
+priv fn request_body(move body: std.json.Value) -> std.json.Value {
+    if !(std.os.target() is .Windows) { return body }
+    let .Object { keys, values } = body else { return body }
+    let result = std.json.object()
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        if values.get(i).as_str() is .Some(text) && request_path_field(key) { result.push(key, .Str(request_path(text))) }
+        else { result.push(key, values.get(i)) }
+    }
+    result.finish()
+}
+
+priv fn request_call(call: occaller.Call) -> occaller.Call {
+    let result = call.clone()
+    result.directory = request_path(call.directory)
+    result.input = request_body(call.input.clone())
+    result
+}
+
+// A present header must name the open folder. An absent one is the caller's choice.
+priv fn request_header(req: http.Request, config: Access) -> bool {
+    let header = req.header("x-opencode-directory") ?? return true
+    if std.os.target() is .Windows { return ocproxy.matches_directory(config.root, header) }
+    header == encoded_root(config)
+}

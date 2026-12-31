@@ -1,0 +1,107 @@
+namespace ocschedule
+
+priv fn epoch(utc: str) -> u64 {
+    let stamp = std.time.parse_rfc3339("${utc}:00Z") ?? return 0
+    stamp.ns.to_u64() / 1000000
+}
+
+test "Kyiv cron follows weekday names and both clock changes" {
+    for (rule,from,to) in [
+        ("0 9 * * MON-FRI","2026-09-18T07:00","2026-09-21T06:00"),
+        ("0 9 * * *","2026-03-28T08:00","2026-03-29T06:00"),
+        ("0 9 * * *","2026-10-24T08:00","2026-10-25T07:00"),
+        ("30 3 * * *","2026-03-29T00:00","2026-03-29T01:30"),
+        ("0 0 L FEB *","2026-02-01T00:00","2026-02-27T22:00"),
+    ] {
+        let task = std.json.Value.parse("{\"kind\":\"cron\",\"cron\":\"$rule\",\"timezone\":\"Europe/Kyiv\"}")?
+        assert planned(task,epoch(from)) == .Some(epoch(to))
+    }
+}
+
+test "weekly local midnight, daily fold and one-time gap keep their civil dates" {
+    let weekly = std.json.Value.parse(r#"{"kind":"weekly","weekdays":[1],"times":["00:10"],"timezone":"Asia/Kathmandu"}"#)?
+    assert planned(weekly,epoch("2026-09-20T18:20")) == .Some(epoch("2026-09-20T18:25"))
+    let fold = std.json.Value.parse(r#"{"kind":"daily","times":["03:30"],"timezone":"Europe/Kyiv"}"#)?
+    assert planned(fold,epoch("2026-10-24T23:00")) == .Some(epoch("2026-10-25T00:30"))
+    assert planned(fold,epoch("2026-10-25T00:30")) == .Some(epoch("2026-10-26T01:30"))
+    assert planned(fold,epoch("2026-10-25T01:00")) == .Some(epoch("2026-10-25T01:30"))
+    let once = std.json.Value.parse(r#"{"kind":"once","date":"2026-03-29","time":"03:30","timezone":"Europe/Kyiv"}"#)?
+    let due = epoch("2026-03-29T01:30")
+    assert planned(once,due-5001) == .Some(due)
+    assert planned(once,due-5000) == .Some(0)
+    assert next(once,due-1) == .Some(due)
+}
+
+test "civil slack skips only imminent new runs and never delays cron" {
+    let due = epoch("2026-02-28T00:00")
+    let daily = std.json.Value.parse(r#"{"kind":"daily","times":["01:30","00:00"],"timezone":"UTC"}"#)?
+    assert planned(daily,due-5000) == .Some(due+5400000)
+    let cron = std.json.Value.parse(r#"{"kind":"cron","cron":"0 0 L * *","timezone":"UTC"}"#)?
+    assert planned(cron,due-1) == .Some(due)
+    let invalid = std.json.Value.parse(r#"{"kind":"daily","time":"09:00","timezone":"../UTC"}"#)?
+    assert planned(invalid,due).is_none()
+}
+
+test "a Kyiv alarm missed at restart advances by a local day and claims only once" {
+    let p = fixture()
+    let s = caller()
+    let ctx = context()
+    ctx.timezone = "Europe/Kyiv"
+    s.access.now = epoch("2026-03-28T06:00")
+    let input = std.json.Value.parse(r#"{"name":"digest","targetSessionId":"ses_one","daily":"09:00","prompt":"hello"}"#)?
+    assert p.apply(s,ctx,"schedule.create","",input).reply.status == 200
+    let old = epoch("2026-03-28T07:00")
+    assert p.stored_slot("t") == old
+    s.access.now = old + 5000
+    let .Ok(alarms) = p.alarms_ahead(s,ctx,s.access.now) else { assert(false); return }
+    let due = epoch("2026-03-29T06:00")
+    assert alarms.len() == 1 && alarms[0].due == due
+    assert p.skip_missed(s,ctx,"t") && p.stored_slot("t") == due
+    s.access.now = due
+    assert p.tick(s,ctx,alarms[0]).effect is .Run { .. }
+    p.config = std.json.Value.parse(p.config.encode())?
+    assert p.tick(s,ctx,alarms[0]).reply.status == 409
+}
+
+test "a shifted Kyiv cron minute stays valid when the clock wakes after the gap" {
+    let p = fixture()
+    let s = caller()
+    let ctx = context()
+    s.access.now = epoch("2026-03-29T00:00")
+    let input = std.json.Value.parse(r#"{"name":"digest","targetSessionId":"ses_one","cron":"30 3 * * *","timezone":"Europe/Kyiv","prompt":"hello"}"#)?
+    assert p.apply(s,ctx,"schedule.create","",input).reply.status == 200
+    let .Ok(alarms) = p.alarms_ahead(s,ctx,s.access.now) else { assert(false); return }
+    s.access.now = epoch("2026-03-29T01:30")
+    assert alarms.len() == 1 && alarms[0].due == s.access.now
+    assert p.tick(s,ctx,alarms[0]).effect is .Run { .. }
+    assert p.stored_slot("t") == epoch("2026-03-30T00:30")
+}
+
+test "restart skips a second missed cron slot even inside the grace period" {
+    let (p,s,ctx,first) = scheduled(true)
+    let boot = first[0].due + 600001
+    s.access.now = boot + 100
+    let .Ok(next_alarms) = p.alarms_ahead(s,ctx,boot) else { assert(false); return }
+    assert next_alarms.len() == 1 && next_alarms[0].due == first[0].due + 1200000
+    s.access.now = first[0].due + 5000
+    ctx.known = s.access.now
+    let .Ok(at_limit) = p.alarms_ahead(s,ctx,first[0].due-1) else { assert(false); return }
+    assert at_limit.len() == 1 && at_limit[0].due == first[0].due + 600000
+}
+
+test "a civil run inside slack survives refresh but not a clock rollback after claim" {
+    let p = fixture()
+    let s = caller()
+    let ctx = context()
+    let due = epoch("2026-10-25T07:00")
+    s.access.now = due - 3000
+    let input = std.json.Value.parse(r#"{"name":"digest","targetSessionId":"ses_one","daily":"09:00","timezone":"Europe/Kyiv","prompt":"hello"}"#)?
+    assert p.apply(s,ctx,"schedule.create","",input).reply.status == 200
+    let .Ok(alarms) = p.alarms(s,ctx,s.access.now) else { assert(false); return }
+    assert alarms.len() == 1 && alarms[0].due == due
+    s.access.now = due
+    assert p.tick(s,ctx,alarms[0]).effect is .Run { .. }
+    s.access.now = due - 1000
+    assert p.apply(s,ctx,"list","",.Null).reply.status == 200
+    assert p.stored_slot("t") == due + 86400000
+}

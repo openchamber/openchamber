@@ -1,0 +1,255 @@
+namespace server
+
+priv fn tracking_branch(ref: str) -> bool {
+    if !ref.starts_with("refs/heads/") || ref.len() <= 11 || ref.len() > 900 ||
+        ref.contains("..") || ref.contains("//") || ref.ends_with("/") { return false }
+    for part in ref[11..].clone().split("/") {
+        if !ocgitnet.valid_id(part.replace(".","_")) || part.starts_with(".") || part.ends_with(".") ||
+            part.ends_with(".lock") || part.starts_with("-") { return false }
+    }
+    true
+}
+
+// fetch_config has already excluded includes, escapes and unknown keys.
+// Only rewrite the exact current branch, retaining all other sections.
+priv fn tracking_config(raw: str, t: ocgitnet.Target) -> Option<str> {
+    if !t.upstream || t.operation != "push" || (t.mode != "system" && t.mode != "managed") || !t.lease.is_empty() ||
+        t.source != t.destination || !tracking_branch(t.source) { return .None }
+    let urls = transport_displays(transport_urls(sb_uninstall(raw)?)?)?
+    if urls.lookup(t.remote) != .Some(t.display.clone()) { return .None }
+    let header = "[branch \"${t.source[11..]}\"]"
+    let selected = false
+    let found = false
+    let next = ""
+    for row in raw.lines() {
+        let line = row.trim()
+        if line.starts_with("[") {
+            selected = line == header
+            if selected {
+                if found { return .None }
+                found = true
+            }
+        }
+        if !selected { next.push("$row\n") }
+    }
+    next.push("$header\n\tremote = ${t.remote}\n\tmerge = ${t.destination}\n")
+    if next.len() > 1048576 || std.text.ascii_lower_str(next).contains("include") ||
+        transport_displays(transport_urls(sb_uninstall(next)?)?)? != urls { return .None }
+    .Some(next)
+}
+
+// Only drop the exact remote and tracking pairs that name it. Reject
+// ambiguous branch sections instead of guessing their effective values.
+priv fn remove_config(raw: str, t: ocgitnet.Target, args: Vec<str>) -> Option<str> {
+    if args != ["remote","remove","--",t.remote.clone()] || t.remote == "origin" ||
+        t.mode != "system" || !t.lease.is_empty() || t.operation != "fetch" || t.upstream ||
+        !tracking_branch(t.source) { return .None }
+    let urls = fetch_config(raw) ?? return .None
+    if urls.lookup(t.remote) != .Some(t.display.clone()) { return .None }
+    let branches = Set.new<str>()
+    let tracked = Set.new<str>()
+    let section = ""
+    let seen = false
+    for row in raw.lines() {
+        let line = row.trim()
+        if line.starts_with("[") {
+            section = line.clone()
+            seen = false
+            if line.starts_with("[branch \"") && (line.len() <= 11 ||
+                !tracking_branch("refs/heads/${line[9..line.len()-2]}") || !branches.insert(line.clone())) { return .None }
+        } else if line.starts_with("remote = ") {
+            if seen { return .None }
+            seen = true
+            if line == "remote = ${t.remote}" { let _ = tracked.insert(section.clone()) }
+        } else if line.starts_with("merge = ") && !tracking_branch(line[8..]) { return .None }
+    }
+    let next = ""
+    let rows = raw.split("\n")
+    for i in 0..rows.len() {
+        let line = rows[i].trim()
+        if line.starts_with("[") { section = line.clone() }
+        if section == "[remote \"${t.remote}\"]" || (tracked.contains(section) && !line.is_empty()) { continue }
+        next.push(rows[i])
+        if i+1 < rows.len() { next.push("\n") }
+    }
+    let remaining = fetch_config(next) ?? return .None
+    let _ = urls.remove(t.remote)
+    if remaining != urls { return .None }
+    .Some(next)
+}
+
+priv fn tracking_commit(binding: GitNetBinding, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, remove: Vec<str> = []) -> Option<str>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, GitNetHost } {
+    let path = binding.authority.checkout.common_dir
+    let raw = repo_text("$path/config") ?? return .None
+    let proposal = if remove.is_empty() { tracking_config(raw,binding.authority.target) }
+        else { remove_config(raw,binding.authority.target,remove) }
+    let next = proposal ?? return .None
+    commit_git_config(config,path,raw,next,!remove.is_empty()) { removing =>
+        if removing && GitNetHost.local(binding,remove).is_none() { return false }
+        git_net_live(binding,config,meta,pages)
+    }
+}
+
+priv fn commit_git_config(config: Access, path: str, raw: str, next: str, removing: bool, live: (bool) -> bool)
+    -> Option<str> needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
+    let dir = std.os.DirFd.open_dir(path) ?? return .None
+    defer dir.close_quiet()
+    // Without file numbers the lock could not be told from another writer's.
+    if !ocdirlock.numbered(dir.borrow().fstat() ?? return .None) { return .None }
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let output = dir.open_at_bytes(std.bytes.of_str("config.lock"),flags,0o600) ?? return .None
+    defer std.os.close_quiet(move output)
+    let ours = output.fstat() ?? return .None
+    let inode = std.sys.stat_ino(ours)
+    let committed = false
+    defer {
+        if !committed {
+            let current: Option<std.sys.CStat> = try dir.fstatat("config.lock",std.os.AT_SYMLINK_NOFOLLOW)
+            if current is .Some(row) {
+                if ocdirlock.same(row,ours) { dir.unlink_at("config.lock",0) ?? () }
+            }
+        }
+    }
+    if !ocdirlock.numbered(ours) { return .None }
+    if repo_text("$path/config") != .Some(raw.clone()) { return .None }
+    std.os.write_all(output,next) ?? return .None
+    std.os.sync(output) ?? return .None
+    let lock = dir.fstatat("config.lock",std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
+    let original = dir.fstatat("config",std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
+    if std.sys.stat_ino(lock) != inode || std.sys.stat_nlink(lock) != 1 || std.sys.stat_nlink(original) != 1 ||
+        (std.sys.stat_mode(original) & 0o200) == 0 ||
+        !live(false) || repo_text("$path/config") != .Some(raw.clone()) ||
+        repo_text("$path/config.lock") != .Some(next.clone()) { return .None }
+    if removing {
+        if !live(true) ||
+            repo_text("$path/config") != .Some(raw.clone()) || repo_text("$path/config.lock") != .Some(next.clone()) ||
+            std.sys.stat_ino(dir.fstatat("config.lock",std.os.AT_SYMLINK_NOFOLLOW) ?? return .None) != inode { return .None }
+    }
+    ocdirlock.rename_at(dir, "config.lock", dir, "config") ?? return .None
+    committed = true
+    dir.sync() ?? return .None
+    let pin = git_grant_pin(config)
+    let written = std.os.lstat("$path/config") ?? return .None
+    if pin.is_empty() || std.sys.stat_ino(written) != inode || std.sys.stat_dev(written) != std.sys.stat_dev(ours) ||
+        repo_bind(config.root) != config.git_origin || repo_text("$path/config") != .Some(next.clone()) ||
+        !pin.ends_with(":${std.sys.stat_dev(ours)}:$inode:${std.enc.hex_32(std.crypto.sha256(next))}") { return .None }
+    .Some(pin)
+}
+
+// Project only a direction and branch on the freshly resolved remote.
+// Neither the endpoint nor a publication OID is taken from the request.
+priv fn action_binding(base: GitNetBinding, operation: str, scope: str, source: str, destination: str, upstream: bool)
+    -> Option<GitNetBinding> needs { FetchNative } {
+    let b = base.clone()
+    let current = base.authority.target.source
+    if upstream {
+        if operation != "push" || destination != current || base.authority.target.mode == "anonymous" ||
+            !tracking_branch(current) { return .None }
+        b.authority.target.upstream = true
+    }
+    if operation == "fetch" {
+        if scope == "remote" {
+            b.authority.target.scope = "remote"
+            // fetch_config only grants the selected remote's direct mapping.
+            b.authority.target.force = true
+            b.authority.target.source = ""
+            b.authority.target.destination = ""
+        }
+        return .Some(b)
+    }
+    if operation != "pull" && operation != "push" && operation != "delete-remote-branch" { return .None }
+    b.authority.target.operation = operation.clone()
+    b.authority.target.scope = ""
+    b.authority.target.destination = current.clone()
+    if operation == "pull" && source != current {
+        if destination != current || !tracking_branch(source) { return .None }
+        b.authority.target.source = source.clone()
+    }
+    if operation == "push" && destination != current && !destination.starts_with("refs/for/") {
+        if source != current || !tracking_branch(destination) { return .None }
+        b.authority.target.destination = destination.clone()
+    }
+    if operation == "push" && destination.starts_with("refs/for/") {
+        if !base.authority.review_remote || upstream || !tracking_branch(source) { return .None }
+        b.authority.target.source = source.clone()
+        b.authority.target.destination = destination.clone()
+    }
+    if operation == "delete-remote-branch" {
+        if destination == current || !destination.starts_with("refs/heads/") || destination.len() > 900 { return .None }
+        // Protect the current branch as well as the actual remote HEAD.
+        // The latter must be proven by live discovery before receive-pack.
+        b.authority.default_branch = current.clone()
+        b.authority.target.destination = destination.clone()
+        b.authority.target.source = ""
+    }
+    provide { std.mem.Arena } {
+        let root = std.ffi.CStr.from_str(base.authority.checkout.root) ?? return .None
+        let name = if operation == "delete-remote-branch" { "refs/remotes/${b.authority.target.remote}/${destination[11..]}" }
+            else if operation == "pull" { current.clone() } else { b.authority.target.source.clone() }
+        let branch = std.ffi.CStr.from_str(name) ?? return .None
+        let data = std.bytes.Bytes.zeroed(40)
+        if FetchNative.tip(root,branch,mut data.slice_mut(0,40)) != 1 { return .None }
+        let oid = data.to_str() ?? return .None
+        if operation == "push" { b.authority.source_oid = oid } else { b.authority.expected_oid = oid }
+    }
+    .Some(b)
+}
+
+priv fn action_result(rc: i64) -> ocgitnet.Outcome {
+    match rc {
+        0 => .Applied, -2 => .Cancelled, -3 => .Rejected, -4 => .NonFastForward,
+        -5 => .Lost, -6 => .Partial, -7 => .RebaseAborted, _ => .Failed
+    }
+}
+
+priv fn action_apply(binding: GitNetBinding, name: str, value: str) -> ocgitnet.Outcome needs { FetchNative, std.sys.Clock } {
+    provide { std.mem.Arena } {
+        let id = std.ffi.CStr.from_str(binding.operation_id) ?? return .Partial
+        let ref = std.ffi.CStr.from_str(name) ?? return .Partial
+        let oid = std.ffi.CStr.from_str(value) ?? return .Partial
+        FetchNative.apply_ref(id,ref,oid)
+        return action_result(git_wait())
+    }
+}
+
+priv fn action_transfer(binding: GitNetBinding, args: Vec<str>, auth: GitTransportAuth, live: () -> bool)
+    -> ocgitnet.Outcome needs { FetchNative, std.sys.Clock } {
+    let a = binding.authority
+    let t = a.target
+    let spec = match t.operation {
+        "pull" => "${t.source}:refs/openchamber/network/${binding.operation_id}",
+        "fetch" => "+refs/heads/*:refs/remotes/${t.remote}/*",
+        "push" | "delete-remote-branch" => "${a.source_oid}:${t.destination}",
+        _ => return .Failed
+    }
+    if args.len() < 2 || args[args.len()-2] != a.endpoint ||
+        !ocgitnet.valid_id(t.remote) || t.force != (t.operation == "fetch") || !t.lease.is_empty() { return .Failed }
+    let command = args[args.len()-1]
+    let destination = t.destination.clone()
+    if t.operation == "pull" { destination = "${t.source}:${t.destination}" }
+    if command != spec {
+        if t.operation != "push" || !a.review_remote || !destination.starts_with("refs/for/") ||
+            !command.starts_with("$spec%") { return .Failed }
+        destination.push(command[spec.len()..])
+    }
+    provide { std.mem.Arena } {
+        let root = std.ffi.CStr.from_str(a.checkout.root) ?? return .Failed
+        let url = std.ffi.CStr.from_str(a.endpoint) ?? return .Failed
+        let id = std.ffi.CStr.from_str(binding.operation_id) ?? return .Failed
+        let kind = std.ffi.CStr.from_str(t.operation) ?? return .Failed
+        let branch = std.ffi.CStr.from_str(destination) ?? return .Failed
+        let oid = std.ffi.CStr.from_str(if t.operation == "push" { a.source_oid.clone() } else { a.expected_oid.clone() }) ?? return .Failed
+        let remote = std.ffi.CStr.from_str(t.remote) ?? return .Failed
+        let approved = std.ffi.CStr.from_str(auth.endpoint) ?? return .Failed
+        let user = std.ffi.CStr.from_str(auth.user) ?? return .Failed
+        let secret = std.ffi.CStr.from_str(auth.secret) ?? return .Failed
+        FetchNative.prepare(root,url,id,kind,remote,branch,oid,approved,user,secret)
+        let rc = git_wait()
+        if rc != 0 { return action_result(rc) }
+        let allow: i32 = if live() { 1 } else { 0 }
+        FetchNative.publish(id,allow)
+        return action_result(git_wait())
+    }
+}

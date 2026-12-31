@@ -1,0 +1,317 @@
+namespace ocrepo
+
+pub shareable extern service Native {
+    fn alloc() -> std.ffi.MutPtr<u8> = "ocrepo_new"
+    fn valid(r: std.ffi.MutPtr<u8>) -> i32 = "ocrepo_valid"
+    fn free(r: std.ffi.MutPtr<u8>) = "ocrepo_free"
+    fn read(r: std.ffi.MutPtr<u8>, field: i32, mut data: [u8]) -> u64 = "ocrepo_read"
+    fn open(r: std.ffi.MutPtr<u8>, root: std.ffi.CStr) -> i32 = "ocrepo_open"
+    fn head(r: std.ffi.MutPtr<u8>) -> i32 = "ocrepo_head"
+    fn project_file(r: std.ffi.MutPtr<u8>, shallow: i32) -> i32 = "ocrepo_project_file"
+    fn project_tips(r: std.ffi.MutPtr<u8>) -> i32 = "ocrepo_project_tips"
+    fn project_parents(r: std.ffi.MutPtr<u8>, hex: std.ffi.CStr) -> i32 = "ocrepo_project_parents"
+    fn identity(r: std.ffi.MutPtr<u8>, config: std.ffi.CStr) -> i32 = "ocrepo_identity"
+    fn set(r: std.ffi.MutPtr<u8>, root: std.ffi.CStr, name: std.ffi.CStr, email: std.ffi.CStr, key: std.ffi.CStr) -> i32 = "ocrepo_set"
+    fn load(r: std.ffi.MutPtr<u8>, dir: std.ffi.CStr) -> i32 = "ocrepo_load"
+    fn save(r: std.ffi.MutPtr<u8>, data: std.ffi.CStr) -> i32 = "ocrepo_save"
+    fn naming(r: std.ffi.MutPtr<u8>) -> i32 = "ocrepo_naming"
+    fn name_valid(name: std.ffi.CStr) -> i32 = "ocrepo_name_valid"
+    fn tree_use(root: std.ffi.CStr) -> i32 = "ocrepo_tree_use"
+    fn branch_drop(r: std.ffi.MutPtr<u8>, name: std.ffi.CStr, hex: std.ffi.CStr) -> i32 = "ocrepo_branch_drop"
+    fn name_commit(r: std.ffi.MutPtr<u8>, root: std.ffi.CStr, name: std.ffi.CStr, title: std.ffi.CStr) -> i32 = "ocrepo_name_commit"
+}
+
+@derive(Eq)
+pub struct Naming {
+    pub branch: str
+    pub head: str
+    pub description: str
+    pub agent: str
+    pub prefix: str
+    pub generated: bool
+}
+
+priv fn naming_snapshot(r: std.ffi.MutPtr<u8>, co: Checkout) -> Naming needs { Native, std.mem.Arena } fails { Failure } {
+    if inspect(r,co.root)? != co || Native.naming(r) != 1 { fail Failure {} }
+    Naming { branch: read(r,3)?, head: read(r,4)?, description: read(r,5)?, agent: read(r,6)?,
+        prefix: read(r,7)?, generated: read(r,8)? == "1" }
+}
+
+pub fn naming(co: Checkout) -> Option<Naming> needs { Native } {
+    provide { std.mem.Arena } {
+        let r = handle() ?? return .None
+        defer Native.free(r)
+        try naming_snapshot(r,co)
+    }
+}
+
+pub fn valid_name(name: str) -> bool needs { Native } {
+    provide { std.mem.Arena } { Native.name_valid(c(name) ?? return false) == 1 }
+}
+
+pub fn commit_name(co: Checkout, before: Naming, name: str, title: str) -> i32 needs { Native } {
+    provide { std.mem.Arena } {
+        let r = handle() ?? return 409
+        defer Native.free(r)
+        if (naming_snapshot(r,co) ?? return 409) != before { return 409 }
+        Native.name_commit(r,c(co.root) ?? return 409,c(name) ?? return 400,c(title) ?? return 400)
+    }
+}
+
+// True also when the processes cannot be listed.
+pub fn occupied(root: str) -> bool needs { Native } {
+    provide { std.mem.Arena } { Native.tree_use(c(root) ?? return true) != 0 }
+}
+
+// Runs no hooks. The branch and its settings stay if it moved from head.
+pub fn drop_branch(co: Checkout, name: str, head: str) -> bool needs { Native } {
+    provide { std.mem.Arena } {
+        let r = handle() ?? return false
+        defer Native.free(r)
+        if (inspect(r,co.root) ?? return false) != co { return false }
+        Native.branch_drop(r,c(name) ?? return false,c(head) ?? return false) == 1
+    }
+}
+
+@derive(Eq)
+pub struct Checkout {
+    pub root: str
+    pub git_dir: str
+    pub common_dir: str
+    stamp: str
+}
+
+pub struct Context {
+    pub data_dir: str
+    pub legacy_dir: str = ""
+    pub global_config: str
+    pub worktree_root: str
+    pub directory: str
+    pub checkout: Option<Checkout>
+}
+
+pub enum Operation {
+    List, Create(str), Update(str, str), Delete(str), Global, Current, HasLocal, Set(str), Validate(str), Canonicalize
+}
+
+@derive(std.Json)
+pub struct Reply {
+    pub status: u16
+    pub body: str
+}
+
+@derive(Copy)
+priv struct Failure {}
+
+priv fn c(value: str) -> std.ffi.CStr needs { std.mem.Arena } fails { Failure } {
+    std.ffi.CStr.from_str(value) catch { std.Malformed { .. } => { fail Failure {} } }
+}
+
+priv fn handle() -> std.ffi.MutPtr<u8> needs { Native } fails { Failure } {
+    let r = Native.alloc()
+    if Native.valid(r) == 0 { fail Failure {} }
+    r
+}
+
+priv fn read(r: std.ffi.MutPtr<u8>, field: i32) -> str needs { Native } fails { Failure } {
+    let empty = std.bytes.Bytes.new()
+    let n = Native.read(r, field, mut empty.slice_mut(0, 0))
+    let out = std.bytes.Bytes.zeroed(n)
+    if Native.read(r, field, mut out.slice_mut(0, n)) != n { fail Failure {} }
+    out.to_str() catch { std.Malformed { .. } => { fail Failure {} } }
+}
+
+priv fn inspect(r: std.ffi.MutPtr<u8>, root: str) -> Checkout needs { Native, std.mem.Arena } fails { Failure } {
+    if Native.open(r, c(root)?) == 0 { fail Failure {} }
+    Checkout { root: root.clone(), git_dir: read(r, 0)?, common_dir: read(r, 1)?, stamp: read(r, 2)? }
+}
+
+pub fn bind(root: str) -> Option<Checkout> needs { Native } {
+    provide { std.mem.Arena } {
+        let r = handle() ?? { return .None }
+        defer Native.free(r)
+        .Some(inspect(r, root) ?? { return .None })
+    }
+}
+
+pub fn current(checkout: Checkout) -> bool needs { Native } {
+    bind(checkout.root) == .Some(checkout.clone())
+}
+
+priv fn parents(r: std.ffi.MutPtr<u8>, hex: str) -> str needs { Native } fails { Failure } {
+    provide { std.mem.Arena } {
+        if Native.project_parents(r, c(hex)?) == 0 { fail Failure {} }
+        read(r, 8)?
+    }
+}
+
+priv fn roots(r: std.ffi.MutPtr<u8>) -> str needs { Native } fails { Failure } {
+    if Native.project_file(r, 1) == 0 { fail Failure {} }
+    let shallow = Set.new<str>()
+    for line in read(r, 8)?.lines() {
+        if line.len() != 40 { fail Failure {} }
+        for ch in line.chars() {
+            if !(ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'f') { fail Failure {} }
+        }
+        let _ = shallow.insert(line.clone())
+    }
+    if Native.project_tips(r) == 0 { fail Failure {} }
+    let pending = read(r, 8)?.lines()
+    let visited = Set.new<str>()
+    let best = ""
+    while !pending.is_empty() {
+        let id = pending.pop() ?? { fail Failure {} }
+        if !visited.insert(id.clone()) { continue }
+        let previous = parents(r, id)?
+        if previous.is_empty() || shallow.contains(id) {
+            if best.is_empty() || id < best { best = id.clone() }
+        } else {
+            for parent in previous.lines() { pending.push(parent.clone()) }
+        }
+    }
+    if best.is_empty() { fail Failure {} }
+    best
+}
+
+pub fn project_id(checkout: Checkout) -> Option<str> needs { Native } {
+    provide { std.mem.Arena } {
+        let r = handle() ?? { return .None }
+        defer Native.free(r)
+        let actual = inspect(r, checkout.root) ?? { return .None }
+        if actual != checkout || Native.project_file(r, 0) == 0 { return .None }
+        let id = ocknowledge.clean(read(r, 8) ?? { return .None })
+        if id.is_empty() { return .Some(roots(r) ?? { return .None }) }
+        if id == "." || id == ".." || id.contains("/") || id.contains("\\") { return .None }
+        .Some(id)
+    }
+}
+
+priv fn ok(body: str) -> Reply { Reply { status: 200, body: body.clone() } }
+
+priv fn error(status: u16, message: str) -> Reply {
+    Reply { status: status, body: "{\"error\":${std.json.encode(message)}}" }
+}
+
+priv fn nullable(text: str) -> std.json.Value {
+    if text.is_empty() { .Null } else { .Str(text.clone()) }
+}
+
+priv fn summary(r: std.ffi.MutPtr<u8>) -> std.json.Value needs { Native } fails { Failure } {
+    let out = std.json.object()
+    out.push("userName", nullable(read(r, 5)?))
+    out.push("userEmail", nullable(read(r, 6)?))
+    out.finish()
+}
+
+priv fn canonical(context: Context, r: std.ffi.MutPtr<u8>, repo: bool) -> Reply needs { Native } fails { Failure } {
+    let out = std.json.object()
+    let kind = if repo { Native.head(r) } else { 2 }
+    if kind == 0 { fail Failure {} }
+    out.push("worktreeRoot", if repo { nullable(context.worktree_root) } else { .Null })
+    out.push("cwd", if repo { nullable(context.directory) } else { .Null })
+    out.push("branch", nullable(read(r, 3)?))
+    out.push("headState", .Str(if kind == 1 { "branch" } else { "detached" }))
+    out.push("worktreeStatus", .Str(if !repo { "not-a-repo" } else if context.worktree_root.is_empty() { "invalid" } else { "ready" }))
+    out.push("legacy", .Bool(false))
+    out.push("degraded", .Bool(false))
+    out.push("attentionReason", nullable(read(r, 4)?))
+    ok(out.finish().encode())
+}
+
+priv fn validation(directory: str, root: str, repo: bool) -> Reply {
+    if root.is_empty() { return error(400, "worktreeRoot is required") }
+    let out = std.json.object()
+    out.push("valid", .Bool(repo))
+    out.push("insideWorktreeRoot", .Bool(repo && (directory == root || directory.starts_with("$root/"))))
+    out.push("resolvedWorktreeRoot", if repo { nullable(root) } else { .Null })
+    out.push("resolvedCwd", if repo { nullable(directory) } else { .Null })
+    ok(out.finish().encode())
+}
+
+priv fn set_identity(context: Context, r: std.ffi.MutPtr<u8>, checkout: Checkout, body: str) -> Reply needs { Native, std.mem.Arena } fails { Failure } {
+    let data: std.json.Value = std.json.decode(body) ?? .Null
+    let id = ocknowledge.clean(text(data, "profileId"))
+    if data.len() != 1 || id.is_empty() { return error(400, "profileId is required") }
+    let selected: std.json.Value = .Null
+    let name = ""
+    let email = ""
+    let key = ""
+    if id == "global" {
+        if context.global_config.is_empty() || Native.identity(r, c(context.global_config)?) == 0 { fail Failure {} }
+        let global = summary(r)?
+        if !text(global, "userName").is_empty() && !text(global, "userEmail").is_empty() {
+            let profile = std.json.object()
+            profile.push("id", .Str("global"))
+            profile.push("userName", .Str(text(global, "userName")))
+            profile.push("userEmail", .Str(text(global, "userEmail")))
+            selected = project(profile.finish(), false, false)?
+        }
+    } else {
+        for item in load(context, r)? {
+            if text(item, "id") == id { selected = project(item, false, false)? }
+        }
+        if selected.is_null() { return error(404, "Profile not found") }
+        name = text(selected, "userName")
+        email = text(selected, "userEmail")
+        if field(selected, "signCommits").as_bool() == .Some(true) { key = ocknowledge.clean(text(selected, "signingKey")) }
+    }
+    if Native.set(r, c(checkout.root)?, c(name)?, c(email)?, c(key)?) == 0 { fail Failure {} }
+    ok("{\"success\":true,\"profile\":${selected.encode()}}")
+}
+
+priv fn dispatch(context: Context, op: Operation) -> Reply needs { Native, std.mem.Arena } fails { Failure } {
+    let r = handle()?
+    defer Native.free(r)
+    match op {
+        .List => { return profiles(context, r, op)? }
+        .Create(_) => { return profiles(context, r, op)? }
+        .Update(_, _) => { return profiles(context, r, op)? }
+        .Delete(_) => { return profiles(context, r, op)? }
+        .Global => {
+            if context.global_config.is_empty() || Native.identity(r, c(context.global_config)?) == 0 { fail Failure {} }
+            return ok(summary(r)?.encode())
+        }
+        _ => {}
+    }
+    if context.directory.is_empty() {
+        if op is .Validate(_) || op is .Canonicalize { return error(400, "directory is required") }
+        return error(400, "directory parameter is required")
+    }
+    if context.checkout is .Some(checkout) {
+        if context.directory != checkout.root && !context.directory.starts_with("${checkout.root}/") { return error(403, "Directory is outside checkout") }
+        let actual = inspect(r, checkout.root) ?? { return error(409, "Checkout changed") }
+        if actual != checkout { return error(409, "Checkout changed") }
+    }
+    if op is .Canonicalize { return canonical(context, r, context.checkout.is_some())? }
+    if op is .Validate(root) { return validation(context.directory, root, context.checkout.is_some()) }
+    let .Some(checkout) = context.checkout else { return error(409, "Checkout unavailable") }
+    if op is .Set(body) { return set_identity(context, r, checkout, body)? }
+    if op is .Current {
+        if context.global_config.is_empty() || Native.identity(r, c(context.global_config)?) == 0 { fail Failure {} }
+    }
+    if Native.identity(r, c("")?) == 0 { fail Failure {} }
+    if op is .HasLocal {
+        let found = !ocknowledge.clean(read(r, 5)?).is_empty() && !ocknowledge.clean(read(r, 6)?).is_empty()
+        return ok("{\"hasLocalIdentity\":$found}")
+    }
+    ok(summary(r)?.encode())
+}
+
+pub fn apply(context: Context, op: Operation) -> Reply needs { Native } {
+    provide { std.mem.Arena } {
+        dispatch(context, op) catch {
+            Failure {} => match op {
+                .List => error(500, "Failed to list git identity profiles")
+                .Create(_) => error(400, "Failed to create git identity profile")
+                .Update(_, _) => error(400, "Failed to update git identity profile")
+                .Delete(_) => error(400, "Failed to delete git identity profile")
+                .Global => error(500, "Failed to get global git identity")
+                .Current => error(500, "Failed to get current git identity")
+                .HasLocal => error(500, "Failed to check local git identity")
+                .Set(_) => error(500, "Failed to set git identity")
+                .Validate(_) => error(500, "Failed to validate worktree directory")
+                .Canonicalize => error(500, "Failed to canonicalize worktree state")
+            }
+        }
+    }
+}

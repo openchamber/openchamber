@@ -1,0 +1,52 @@
+namespace ocdesk
+
+@derive(Copy)
+pub struct Readiness {
+    priv generation: u64 = 0
+    priv reading: bool = false
+    priv ready: bool = false
+    priv retry: Option<u64> = .None
+    priv failures: u64 = 0
+}
+
+pub fn Readiness.new() -> Readiness { Readiness {} }
+
+pub fn Readiness.disconnect(mut state: Readiness) {
+    state.ready = false
+    state.reading = false
+    state.retry = .None
+    state.failures = 0
+}
+
+pub fn Readiness.is_ready(state: Readiness) -> bool { state.ready }
+
+pub fn Readiness.wake_at(state: Readiness) -> Option<u64> { state.retry }
+
+pub fn Readiness.begin(mut state: Readiness, now: u64, force: bool) -> Option<u64> {
+    if state.reading { return .None }
+    if !force {
+        if state.ready { return .None }
+        if state.retry is .Some(due) {
+            if due > now { return .None }
+        }
+    }
+    state.generation += 1
+    state.ready = false
+    state.reading = true
+    state.retry = .None
+    .Some(state.generation)
+}
+
+pub fn Readiness.finish(mut state: Readiness, ticket: u64, success: bool, now: u64) -> bool {
+    if !state.reading || ticket != state.generation { return false }
+    state.reading = false
+    if success {
+        state.failures = 0
+        state.ready = true
+        return true
+    }
+    let delays: Vec<u64> = [1000, 2000, 5000, 10000, 30000]
+    state.retry = .Some(now + delays[state.failures])
+    state.failures = std.num.min(4, state.failures + 1)
+    false
+}

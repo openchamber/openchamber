@@ -1,0 +1,551 @@
+namespace server
+
+priv struct ServiceOwner {
+    priv notices: Vec<ActionNotice> = [],
+    priv accounts: AccountFlows = AccountFlows {},
+    priv busy: Set<str> = Set.new(),
+    priv children: Map<str,ServiceChild> = Map.new(),
+}
+
+priv struct ServiceChild {
+    runtime: ocguestservice.Runtime,
+    revision: u64,
+    epoch: u64 = 0,
+    instance: u64 = 0,
+    failure: u64 = 0,
+}
+
+@derive(std.Json)
+priv struct ServiceLease {
+    id: str, revision: u64, instance: u64, port: u16, token: str,
+}
+
+// The launcher owns the approved SDK process and assigns a new instance
+// after every exit. Catalog access is local and never starts a process.
+priv shareable service ServiceHost {
+    fn catalog(profile: str, root: str) -> Option<Vec<ServiceSnapshot>>;
+    fn plugin(id: str) -> Option<str>;
+    fn socket(profile: str, cmd: ocguestservice.Command) -> Option<std.json.Value>;
+    fn lease(profile: str, id: str, revision: u64, start: bool) -> Option<ServiceLease>;
+}
+
+priv layer ClosedServiceHost: ServiceHost {
+    fn catalog(_profile: str, _root: str) -> Option<Vec<ServiceSnapshot>> { .None }
+    fn plugin(_id: str) -> Option<str> { .None }
+    fn socket(_profile: str, _cmd: ocguestservice.Command) -> Option<std.json.Value> { .None }
+    fn lease(_profile: str, _id: str, _revision: u64, _start: bool) -> Option<ServiceLease> { .None }
+}
+
+@derive(std.Json)
+priv struct ServiceSnapshot {
+    priv guest: ocguest.Guest,
+    priv revision: u64,
+    priv name: str,
+    priv enabled: bool,
+    priv auth: str,
+    priv service: bool,
+    priv portable: bool,
+    priv settings: Vec<ocguestservice.Setting>,
+    priv plugin: bool,
+    priv mentions: bool,
+    priv marks: bool,
+    priv sockets: Vec<str>,
+    priv notifier: bool,
+    priv fields: Vec<ocguestservice.Field>,
+    priv bearer_origin: str,
+    priv account_ca: str = "",
+    priv inline_widgets: str = "",
+    priv endpoint: std.json.Value = .Null,
+    priv descriptor: std.json.Value,
+}
+
+priv fn service_route(id: u32) -> bool { id >= 360 && id <= 384 }
+
+priv fn service_op(id: u32) -> Option<ocguestservice.Op> {
+    let ops: Vec<ocguestservice.Op> = [
+        .Disconnect, .Marks, .Callback, .AuthStatus, .Options, .Failure, .Status, .Patch,
+        .Files, .Generate, .Resolve, .Notify, .Start, .GlobalConfig, .Request, .Service,
+        .Transfer, .Search, .Client, .SaveOptions, .Sockets, .Settings, .Token,
+        .Service, .Service,
+    ]
+    if !service_route(id) { return .None }
+    ops.get_cloned((id - 360).to_u64())
+}
+
+priv fn service_guard(meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> Option<http.Response> needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    if meta.cancelled || !call_live(pages, meta) { return .Some(problem(401, "Authentication required")) }
+    if !valid_profile(config) { return .Some(problem(503, "Profile unavailable")) }
+    if !guest_policy(config) { return .Some(problem(403,"Guest policy unavailable")) }
+    .None
+}
+
+priv fn service_unavailable() -> http.Response { problem(503, "Extension host unavailable") }
+
+priv fn service_installed(row: ServiceSnapshot) -> Option<ocguestservice.Installed> {
+    if row.revision == 0 { return .None }
+    let auth: ocguestservice.Auth = match row.auth {
+        "oauth" => .OAuth, "token" => .Token, "host" => .Host, "absent" => .Absent,
+        _ => return .None,
+    }
+    .Some(ocguestservice.Installed {
+        guest: row.guest.clone(), revision: row.revision, name: row.name.clone(), enabled: row.enabled, auth,
+        service: row.service, portable_allowed: row.portable, settings: row.settings.clone(), plugin: row.plugin,
+        mentions: row.mentions, marks: row.marks, sockets: row.sockets.clone(), notifier: row.notifier,
+    })
+}
+
+priv fn service_request(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, guests: std.sync.Mutex<GuestOwner>, owner: std.sync.Mutex<ServiceOwner>)
+    -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, ServiceHost, occapabilities.Idna, ActionWire } {
+    let .Some(op) = service_op(meta.route_id) else { return problem(404, "Not found") }
+    let widget = meta.route_id == 383 || meta.route_id == 384
+    let action = meta.route_id == 384
+    let callback = AccountCallback {}
+    let host = req.header("host") ?? ""
+    let locale = ""
+    let params = parameters(req) ?? return problem(400, "Invalid query")
+    for (name, value) in params {
+        if op is .Callback {
+            if name == "state" { callback.state = value.clone() }
+            else if name == "code" { callback.code = value.clone() }
+            else if name == "error" { callback.failed = !value.trim().is_empty() }
+            else if name != "error_description" { return account_page(400) }
+            continue
+        }
+        if name == "locale" && (op is .Service || op is .Transfer) {
+            if value.is_empty() || value.len() > 35 { return problem(400,"Invalid locale") }
+            for c in value.chars() {
+                if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+                    return problem(400,"Invalid locale")
+                }
+            }
+            locale = value.clone()
+            continue
+        }
+        if name != "directory" && name != "location[directory]" { return problem(400, "Invalid query") }
+        if value != config.root { return problem(403, "Directory not authorized") }
+    }
+    let id = req.param(0) ?? ""
+    if !(op is .Marks || op is .Search) {
+        if id.is_empty() || id.len() > 128 { return problem(404, "Not found") }
+        for c in id.chars() {
+            if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') { return problem(404, "Not found") }
+        }
+    }
+    let media = (req.header("content-type") ?? "").split(";")[0].trim()
+    let input = ocguestservice.Input {}
+    if op is .Transfer {
+        input.octets = media.eq_ignore_ascii_case("application/octet-stream")
+        let frame = std.bytes.Bytes.new()
+        frame.push_bytes(req.body_bytes())
+        input.frame = std.bytes.Bytes.into_vec(move frame)
+    } else if !req.body_bytes().is_empty() {
+        if !media.eq_ignore_ascii_case("application/json") { return problem(415, "Expected application/json") }
+        let _ = std.json.Doc.parse_bytes_with(req.body_bytes(), std.json.ParseOptions { max_depth: 64, surrogates: .Reject }) ?? return problem(400,"Invalid JSON")
+        let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+        input.body = if widget { body } else { request_body(move body) }
+        if !answer_unique(input.body) { return problem(400, "Invalid JSON") }
+        if input.body.get_view("directory").is_some() && field_text(input.body, "directory") != config.root {
+            return problem(403, "Directory not authorized")
+        }
+    }
+    if service_guard(meta, config, pages) is .Some(denied) { return denied }
+    let (generation, catalog) = guests.with { mut g => (guest_epoch(g,id), ServiceHost.catalog(config.profile.path, config.root)) }
+    let .Some(rows) = catalog else { return service_unavailable() }
+    let current: Option<ocguestservice.Installed> = .None
+    let selected: Option<ServiceSnapshot> = .None
+    for row in rows {
+        let .Some(record) = service_installed(row) else { return service_unavailable() }
+        record.notifier = config.action_provider
+        if op is .Marks || op is .Search {
+            continue
+        } else if row.guest.id == id {
+            if current.is_some() { return service_unavailable() }
+            current = .Some(move record)
+            selected = .Some(row.clone())
+        }
+    }
+    let caller: ocguestservice.Caller = if op is .Callback { .Callback } else { .Ui }
+    if widget {
+        if !widget_request_valid(input.body,action) { return problem(400,"BAD_REQUEST") }
+        let .Some(record) = selected else { return problem(404,"NOT_FOUND") }
+        input.body = widget_target(record,input.body,action) ?? return problem(404,"NOT_FOUND")
+    }
+    let cmd = match ocguestservice.plan(caller, op, id, current, input) {
+        .Ok(command) => command, .Err(err) => {
+            if widget { return problem(404,"NOT_FOUND") }
+            if op is .Callback { return account_page(err.status) }
+            return json(err.status, move err.body)
+        },
+    }
+    if op is .Search || op is .Marks {
+        return action_list(config,meta,pages,guests,owner,rows,cmd,input)
+    }
+    let .Some(row) = selected else { return service_unavailable() }
+    if op is .AuthStatus || op is .Request {
+        let valid = guests.with { mut g =>
+            if guest_epoch(g,id) != generation || !service_current(config,cmd.permit) { return false }
+            let .Some(entry) = account_entry(config,id) else { return true }
+            field_text(entry,"accessToken").is_empty() || account_matches(entry.get("target") ?? .Null,row) ||
+                action_save(config,id,entry,.None)
+        }
+        if !valid { return problem(409,"Extension changed") }
+    }
+    let redirect = if row.auth == "oauth" { "http://$host/api/guests/$id/oauth/callback" } else { "" }
+    if op is .Callback || op is .Start {
+        if row.auth != "oauth" { return problem(400,"NO_INTEGRATION") }
+        if !row.enabled || !row.guest.granted.contains("network") || row.guest.blocked.contains("network") {
+            return problem(403,"NOT_GRANTED")
+        }
+        return account_flow(config,meta,pages,guests,owner,generation,row,cmd,callback,redirect)
+    }
+    if op is .Transfer || op is .Service || op is .Status || op is .Failure || op is .Resolve {
+        if widget {
+            let .Some(proxy) = cmd.proxy else { return service_unavailable() }
+            proxy.limit = if action { 16000 } else { 64000 }
+            if !action { proxy.timeout_ms = 5000 }
+            cmd.proxy = .Some(move proxy)
+        }
+        let reply = action_call(config,meta,pages,guests,owner,generation,row,cmd,input,locale)
+        if widget { return widget_response(reply,action) }
+        if op is .Resolve { return action_resolve(reply) }
+        return reply
+    }
+    if op is .Request {
+        return action_request(config,row,cmd,guests,generation) { =>
+            action_current(config,meta,pages,guests,generation,cmd.permit)
+        }
+    }
+    guests.with { mut g =>
+        if guest_epoch(g,id) != generation || !service_current(config, cmd.permit) { return problem(409, "Extension changed") }
+        if service_guard(meta, config, pages) is .Some(denied) { return denied }
+        if op is .Files { return service_files(config, meta, pages, cmd, input.body) }
+        if op is .Sockets {
+            let revision = g.scoped.lookup(id) ?? 0
+            if revision == std.u64.MAX { return service_unavailable() }
+            let .Some(descriptor) = ServiceHost.socket(config.profile.path,cmd) else { return service_unavailable() }
+            g.scoped.insert(id.clone(),revision + 1)
+            pages.with_mutex { mut p => p.guests_changed = true }
+            return json(200,"{\"guest\":${descriptor.encode()}}")
+        }
+        if op is .Generate || op is .Notify {
+            return action_emit(config,owner,row,op,input.body)
+        }
+        if op is .Options || op is .SaveOptions || op is .GlobalConfig {
+            return action_plugin(config,meta,pages,row,op,input.body)
+        }
+        if op is .AuthStatus || op is .Token || op is .Settings || op is .Patch || op is .Disconnect || op is .Client {
+            if op is .Disconnect || op is .Client {
+                owner.with { mut o => account_cancel(mut o.accounts,id) }
+            }
+            return service_auth(config, row, cmd, input.body,redirect)
+        }
+        service_unavailable()
+    }
+}
+
+priv fn action_current(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    guests: std.sync.Mutex<GuestOwner>, generation: (u64,u64), permit: ocguestservice.Permit)
+    -> bool needs { ServiceHost, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    let active = guests.with { mut g => guest_epoch(g,permit.id) == generation && service_current(config,permit) }
+    active && service_guard(meta,config,pages).is_none()
+}
+
+priv fn service_current(config: Access, permit: ocguestservice.Permit) -> bool needs { ServiceHost } {
+    let .Some(rows) = ServiceHost.catalog(config.profile.path, config.root) else { return false }
+    for row in rows {
+        if row.guest.id == permit.id { return row.revision == permit.revision }
+    }
+    false
+}
+
+priv fn service_replace(doc: std.json.Value, key: str, move value: Option<std.json.Value>) -> std.json.Value {
+    let result = std.json.object()
+    if doc is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys.get(i) != key { result.push(keys.get(i), values.get(i)) }
+        }
+    }
+    if value is .Some(v) { result.push(key, v) }
+    result.finish()
+}
+
+priv fn service_auth(config: Access, row: ServiceSnapshot, cmd: ocguestservice.Command, body: std.json.Value, uri: str)
+    -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let name = "guest-auth.json"
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return service_unavailable()
+    defer dir.close_quiet()
+    let raw = result_raw(dir, name) ?? return service_unavailable()
+    let doc = std.json.Value.parse(if raw.is_empty() { "{\"guests\":{}}" } else { raw.clone() }) ?? return service_unavailable()
+    let all = doc.get("guests") ?? return service_unavailable()
+    if !all.is_object() || !answer_unique(doc) { return service_unavailable() }
+    let id = cmd.permit.id
+    let op = cmd.permit.op
+    let empty = std.json.object().finish()
+    let entry = all.get(id) ?? empty.clone()
+    if !entry.is_object() { return service_unavailable() }
+    if !(op is .Disconnect) && (row.auth == "host" ||
+        (row.auth != "absent" && row.bearer_origin.is_empty())) { return service_unavailable() }
+    let settings = ocguestservice.Settings { id: id.clone(), fields: row.fields.clone(), values: entry.get("settings") ?? empty.clone() }
+    let extension = entry.get("extensionSettings") ?? empty.clone()
+    if !extension.is_object() || !settings.values.is_object() { return service_unavailable() }
+    if op is .Disconnect || op is .Token || op is .Callback {
+        for key in ["accessToken","refreshToken","target","tokenType","expiresAt","account","authorizedAt"] {
+            entry = service_replace(entry, key, .None)
+        }
+    }
+    if op is .Callback {
+        entry = account_tokens(row,entry,body) ?? return account_page(400)
+        entry = service_replace(entry,"account",.Some(.Str(field_text(body,"account"))))
+    } else if op is .Client {
+        let client = field_text(body,"clientId").trim()
+        let secret = field_text(body,"clientSecret").trim()
+        if !secret.is_empty() {
+            entry = service_replace(entry,"clientSecret",.Some(.Str(secret.clone())))
+        } else if client != field_text(entry,"clientId") || !account_matches(entry.get("clientTarget") ?? .Null,row) {
+            entry = service_replace(entry,"clientSecret",.None)
+        }
+        entry = service_replace(entry,"clientId",.Some(.Str(client.clone())))
+        entry = service_replace(entry,"clientTarget",.Some(account_target(row.bearer_origin,row.auth,row.endpoint)))
+    } else if op is .Token {
+        // Only a pasted bearer without account probing is locally resolvable.
+        if row.bearer_origin.is_empty() { return service_unavailable() }
+        let target = service_replace(empty, "apiOrigin", .Some(.Str(row.bearer_origin.clone())))
+        entry = service_replace(entry, "target", .Some(move target))
+        entry = service_replace(entry, "accessToken", .Some(.Str(field_text(body, "token").trim())))
+        entry = service_replace(entry, "tokenType", .Some(.Str("bearer")))
+        entry = service_replace(entry, "account", .Some(.Str("")))
+        entry = service_replace(entry, "refreshToken", .Some(.Null))
+        entry = service_replace(entry, "expiresAt", .Some(.Null))
+        entry = service_replace(entry, "authorizedAt", .Some(std.json.Value.parse("${machine_time()}") ?? return service_unavailable()))
+    } else if op is .Settings {
+        settings.values = settings.update(cmd, body) ?? return problem(400, "invalid-settings")
+        entry = service_replace(entry, "settings", .Some(settings.values.clone()))
+    } else if op is .Patch {
+        let change = service_replace(body, "id", .None)
+        extension = service_replace(extension, field_text(body,"id"), .Some(move change))
+        entry = service_replace(entry, "extensionSettings", .Some(extension.clone()))
+    }
+    let visible = settings.public_values()
+    for f in row.settings {
+        let .Some(saved) = extension.get_view(f.id) else { continue }
+        let private = (saved.get("secret") ?? .Null).as_bool() ?? return service_unavailable()
+        if private || f.secret {
+            if !field_text(saved,"value").is_empty() { visible.secretsSet.push(f.id.clone()) }
+        } else { visible.settings = service_replace(visible.settings, f.id, try saved.get("value")) }
+    }
+    if !(op is .AuthStatus) {
+        let keep: Option<std.json.Value> = if entry.len() == 0 { .None } else { .Some(entry.clone()) }
+        let guests = service_replace(all, id, keep)
+        let next = service_replace(doc, "guests", .Some(move guests))
+        if !checkpoint(dir, config, name, raw, std.json.encode(next)) { return service_unavailable() }
+    }
+    if op is .Callback { return account_page(200) }
+    let connected = account_matches(entry.get("target") ?? .Null,row) && !field_text(entry,"accessToken").is_empty()
+    let client = row.auth == "oauth" && account_matches(entry.get("clientTarget") ?? .Null,row) && !field_text(entry,"clientId").is_empty()
+    let redirect = if op is .AuthStatus { ",\"redirectUri\":${std.json.encode(uri)}" } else { "" }
+    let account = if connected { field_text(entry,"account") } else { "" }
+    json(200, "{\"connected\":$connected,\"account\":${std.json.encode(account)},\"hasClient\":$client,\"settings\":${std.json.encode(visible.settings)},\"secretsSet\":${std.json.encode(visible.secretsSet)}$redirect}")
+}
+
+priv fn action_call(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    guests: std.sync.Mutex<GuestOwner>, owner: std.sync.Mutex<ServiceOwner>, generation: (u64,u64),
+    row: ServiceSnapshot, cmd: ocguestservice.Command, input: ocguestservice.Input, locale: str)
+    -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, ServiceHost, occapabilities.Idna } {
+    let id = row.guest.id
+    if !owner.with({ mut o => o.busy.insert(id.clone()) }) { return problem(409,"Service busy") }
+    defer { owner.with { mut o => let _ = o.busy.remove(id) } }
+    let child = owner.with { mut o => o.children.remove(id) } ?? ServiceChild {
+        runtime: ocguestservice.Runtime.new(id, row.revision), revision: row.revision,
+    }
+    if child.revision != row.revision {
+        let _ = child.runtime.unload()
+        child = ServiceChild { runtime: ocguestservice.Runtime.new(id, row.revision), revision: row.revision }
+    }
+    let reply = service_proxy(config, meta, pages, guests, generation, mut child, cmd, input, locale)
+    owner.with { mut o => o.children.insert(id.clone(), child.clone()) }
+    return reply
+}
+
+priv fn service_files(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    cmd: ocguestservice.Command, body: std.json.Value) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let bad = problem(400, "BAD_PATH")
+    if cmd.path.starts_with("/") || cmd.path.starts_with("~") { return bad }
+    let path = std.path.normalize(std.path.join(config.root,cmd.path))
+    if (path != config.root && !path.starts_with("${config.root}/")) || !agent_parent(path) { return bad }
+    let action = field_text(body,"op")
+    if action == "stat" || action == "list" {
+        let st = std.os.lstat(path) catch {
+            std.os.Errno { code } => {
+                if code == std.os.ENOENT && action == "stat" { return json(200, "{\"ok\":true,\"result\":{\"kind\":\"missing\",\"size\":0,\"mtime\":0}}") }
+                return bad
+            },
+        }
+        let info = std.sys.stat_meta(st)
+        if (info.kind != .Dir && info.kind != .File) || !agent_stored(path) { return bad }
+        if action == "stat" {
+            let time = std.sys.stat_mtime(st)
+            let ms = time.sec * 1000 + time.nsec / 1000000
+            let kind = if info.kind == .Dir { "directory" } else { "file" }
+            return json(200, "{\"ok\":true,\"result\":{\"kind\":\"$kind\",\"size\":${info.len},\"mtime\":$ms}}")
+        }
+        let files = std.sys.Fs.list(path) ?? return bad
+        let names: Vec<str> = []
+        for f in files { names.push(f.name.clone()) }
+        names.sort()
+        let entries: Vec<str> = []
+        for name in names {
+            if entries.len() == 2000 { break }
+            let kind = std.sys.stat_meta(std.os.lstat(std.path.join(path,name)) ?? return bad).kind
+            let value = if kind == .Dir { "directory" } else if kind == .File { "file" } else { "other" }
+            entries.push("{\"name\":${std.json.encode(name)},\"kind\":\"$value\"}")
+        }
+        return json(200, "{\"ok\":true,\"result\":{\"entries\":[${std.text.join(entries,",")}]}}")
+    }
+    let before = agent_file(path) ?? return bad
+    if action == "read" {
+        let .Some(text) = before.raw else { return json(404, "{\"error\":\"NOT_FOUND\",\"message\":\"No file at that path.\"}") }
+        if text.len() > 2000000 { return json(400, "{\"error\":\"FILE_TOO_LARGE\",\"message\":\"File is over 2000000 characters.\"}") }
+        return json(200, "{\"ok\":true,\"result\":{\"content\":${std.json.encode(text)}}}")
+    }
+    if action != "write" { return bad }
+    let edit = AgentEdit { before, after: .Some(field_text(body,"content")) }
+    if !agent_publish(config, meta, pages, edit, .None) { return service_unavailable() }
+    json(200, "{\"ok\":true,\"result\":{\"written\":true}}")
+}
+
+priv fn service_send(lease: ServiceLease, proxy: ocguestservice.Proxy, input: ocguestservice.Input)
+    -> Option<http.ClientRequest> {
+    let method: http.Method = match proxy.method {
+        "GET" => .Get, "POST" => .Post, "PUT" => .Put, "DELETE" => .Delete, "PATCH" => .Patch, _ => return .None,
+    }
+    if proxy.path.starts_with("//") || proxy.path.contains("\n") || proxy.path.contains("\r") ||
+        proxy.path.contains("\t") || proxy.path.contains("#") { return .None }
+    // This local SDK projection has no surface viewer identity. Never forward a caller-supplied identity.
+    let url = "http://127.0.0.1:${lease.port}${proxy.path}"
+    if proxy.query is .Object { keys, .. } {
+        if url.contains("?") { return .None }
+        for i in 0..keys.len() {
+            url.push(if i == 0 { "?" } else { "&" })
+            std.enc.push_percent(mut url, keys.get(i), .Component)
+            url.push("=")
+            std.enc.push_percent(mut url, field_text(proxy.query,keys.get(i)), .Component)
+        }
+    }
+    let request = http.ClientRequest.new(method,url).with_bearer(lease.token) ?? return .None
+    request = request.with_header("accept", if proxy.limit == 67108864 { "*/*" } else { "application/json" }) ?? return .None
+    if proxy.binary { request = request.with_bytes_body(input.frame.slice(proxy.offset,input.frame.len())) }
+    else if method != .Get && proxy.body is .Some(data) { request = request.with_json_body(data) }
+    .Some(request.with_timeout(http.ClientTimeout { total_ms: proxy.timeout_ms, headers_ms: proxy.timeout_ms, idle_ms: proxy.timeout_ms })
+        .with_max_response_bytes(proxy.limit + 65536))
+}
+
+priv fn service_proxy(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    guests: std.sync.Mutex<GuestOwner>, generation: (u64,u64), mut child: ServiceChild, cmd: ocguestservice.Command,
+    input: ocguestservice.Input, locale: str) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, ServiceHost, occapabilities.Idna } {
+    let p = cmd.permit
+    if p.op is .Status {
+        if child.runtime.status() is .Ready {
+            let current = ServiceHost.lease(config.profile.path,p.id,p.revision,false)
+            if !(current is .Some(live) && live.instance == child.instance && live.revision == p.revision && live.id == p.id) {
+                let _ = child.runtime.exited(child.epoch)
+            }
+        }
+        let status = match child.runtime.status() {
+            .Stopped => "stopped", .Starting => "starting", .Ready => "ready", .Failed => "failed",
+        }
+        return json(200, "{\"status\":\"$status\"}")
+    }
+    if p.op is .Failure {
+        if child.failure != 0 { return json(200, "{\"failure\":{\"at\":${child.failure},\"output\":\"\"}}") }
+        return json(200, "{\"failure\":null}")
+    }
+    let .Some(proxy) = cmd.proxy else { return service_unavailable() }
+    let cancelled = problem(409, "Extension changed")
+    let failed = json(502,"{\"error\":\"SERVICE_FAILED\",\"message\":\"The extension's service failed to start.\"}")
+    if !service_current(config,p) || service_guard(meta,config,pages).is_some() { return cancelled }
+    let binding = ServiceHost.lease(config.profile.path,p.id,p.revision,true)
+    let instance = if binding is .Some(handle) { handle.instance } else { 0 }
+    if child.instance != instance { let _ = child.runtime.exited(child.epoch) }
+    child.epoch = match child.runtime.begin(p, std.sys.Clock.now() / 1000000, false) {
+        .Spawn(n) | .Send(n) => n, _ => return service_unavailable(),
+    }
+    let .Some(lease) = binding else {
+        let _ = child.runtime.failed(child.epoch, std.sys.Clock.now() / 1000000)
+        child.failure = machine_time()
+        return failed
+    }
+    if lease.id != p.id || lease.revision != p.revision || lease.port == 0 || lease.token.is_empty() || instance == 0 {
+        let _ = child.runtime.failed(child.epoch, std.sys.Clock.now() / 1000000)
+        return service_unavailable()
+    }
+    child.instance = instance
+    child.failure = 0
+    if child.runtime.status() is .Starting && !child.runtime.ready(child.epoch) { return failed }
+    let .Some(stream) = child.runtime.open(cmd, child.epoch) else { return service_unavailable() }
+    let .Some(send) = service_send(lease, proxy, input) else { return problem(400,"invalid-request") }
+    if !locale.is_empty() { send = send.with_header("x-openchamber-locale",locale) ?? return problem(400,"Invalid locale") }
+    let cfg = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
+    let prep = cfg.prepare_request(send, .None, ["127.0.0.1"]) ?? return service_unavailable()
+    let core = http.ClientReactorCore.open(cfg) ?? { prep.zeroize(); return service_unavailable() }
+    let handles = Vec.new_linear<http.BodyHandle>()
+    defer {
+        handles.drain_with { move body => let _ = core.submit_close(move body, true, std.sys.Clock.now()) }
+        core.shutdown()
+    }
+    let bytes = std.bytes.Bytes.new()
+    let ok = true
+    let done = false
+    let current = guests.with { mut g => guest_epoch(g,p.id) == generation && service_current(config,p) }
+    if !current || service_guard(meta,config,pages).is_some() { prep.zeroize(); return cancelled }
+    let _ = core.submit_open(move prep, std.sys.Clock.now())
+    let status: u16 = 0
+    let rejection: Option<ocguest.Reply> = .None
+    while ok {
+        let live = guests.with { mut g => guest_epoch(g,p.id) == generation && service_current(config,p) }
+        if !live || service_guard(meta,config,pages).is_some() {
+            stream.cancel()
+            return cancelled
+        }
+        if done { break }
+        let _ = core.poll_once(.Some(20000000)) ?? return service_unavailable()
+        let events = core.take_events()
+        events.drain_with { move event =>
+            match move event {
+                .Opened { response, .. } => {
+                    let (code, _, body) = response.into_parts()
+                    status = code
+                    ok = core.submit_read(body, 65536, std.sys.Clock.now()).is_ok()
+                    handles.push_linear(move body)
+                }
+                .ReadDone { chunk, .. } => {
+                    rejection = stream.accept(child.runtime,chunk.data.len())
+                    if rejection.is_some() { ok = false }
+                    else { bytes.push_bytes(chunk.data) }
+                    done = chunk.done
+                    if ok && !done {
+                        for body in handles { ok = core.submit_read(body, 65536, std.sys.Clock.now()).is_ok() }
+                    }
+                }
+                .Closed { .. } | .OpenFailed { .. } | .ReadFailed { .. } => ok = false,
+            }
+        }
+    }
+    // Retirement can close the socket inside poll_once. A terminal read
+    // failure must not mask a revocation or publish a stale failure record.
+    let active = guests.with { mut g => guest_epoch(g,p.id) == generation && service_current(config,p) }
+    if !active || service_guard(meta,config,pages).is_some() { return cancelled }
+    if rejection is .Some(err) { return json(err.status, move err.body) }
+    if !ok {
+        let _ = child.runtime.failed(child.epoch,std.sys.Clock.now() / 1000000)
+        child.failure = machine_time()
+        return problem(502,"REQUEST_FAILED")
+    }
+    match stream.finish(child.runtime,status,std.bytes.Bytes.into_vec(move bytes)) {
+        .Err(err) => json(err.status, move err.body),
+        .Ok(data) => http.Response { status: 200, content_type: if p.op is .Transfer { "application/octet-stream" } else { "application/json" },
+            headers: "Cache-Control: no-store\r\n", body: .Bytes(move data) },
+    }
+}

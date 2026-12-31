@@ -1,0 +1,42 @@
+namespace ocfiles
+
+priv fn odd_name(path: str) needs { std.os.Libc } fails { std.os.Errno } {
+    let dir = std.os.DirFd.open_dir(path)?
+    defer std.os.DirFd.close_quiet(move dir)
+    let name: Vec<u8> = [255, 254]
+    dir.mkdir_at_bytes(name, 448)?
+}
+
+priv fn check_restore(root: str) needs { std.os.Libc } {
+    for path in ["file", "hollow", "none", "none/deep", "file/below", "alias", "loop"] {
+        assert restore_state(root, "$root/$path") == .Clear
+    }
+    // The odd folder looks empty in a listing.
+    for path in ["full", "odd", "alias/new", "out/new"] { assert restore_state(root, "$root/$path") == .Collision }
+    assert restore_state(root, "$root/loop/new") == .Unknown
+}
+
+priv fn restore_fixture() needs { std.sys.Fs, std.sys.Env, std.os.Libc }
+    fails { std.sys.IoError, std.os.Errno }
+{
+    let temp = std.r#test.TempDir.with_prefix("ocrestore")?
+    defer temp.close_quiet()
+    let root = temp.join("work")?
+    for sub in ["full", "hollow", "odd"] { std.sys.Fs.make_dir_all("$root/$sub")? }
+    std.sys.write_text("$root/full/data", "x")?
+    std.sys.write_text("$root/file", "x")?
+    std.os.symlink("full", "$root/alias")?
+    std.os.symlink("..", "$root/out")?
+    std.os.symlink("loop", "$root/loop")?
+    odd_name("$root/odd")?
+    check_restore(root)
+}
+
+test "a restore reports folders with contents and links in the way" {
+    provide { std.sys.Host, std.os.Libc } {
+        let done: Option<()> = try restore_fixture()
+        assert done.is_some()
+    }
+    assert restore_key("/A/Їжак") == .Some("/a/їжак")
+    assert restore_key("/e\u{308}").is_none()
+}

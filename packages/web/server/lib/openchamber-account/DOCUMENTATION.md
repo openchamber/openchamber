@@ -31,8 +31,8 @@ grant redeem route belong to `client-auth`; push sealing and sending belong to
 - `endpoint.ts` decides whether accounts exist: `OPENCHAMBER_ACCOUNT_API_URL`
   names an API, else `ACCOUNTS_LAUNCHED` decides, and it is `false`. With no
   API the status is `not_launched`, every action answers 404, and no timer
-  touches the network. The phone app reads the same function at build time
-  (`vite.config.ts`), and a link can set it on the device
+  touches the network. The phone app reads the same rules at build time
+  (`vite-account-endpoint.ts`, kept equal by its test), and a link can set it on the device
   (`packages/ui/src/lib/account/DOCUMENTATION.md`).
 - `OPENCHAMBER_ACCOUNT_RELAY_URL` configures the HTTPS relay for pages for
   the resolved account API. Only the production API has a default relay.

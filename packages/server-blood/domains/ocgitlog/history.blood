@@ -1,0 +1,172 @@
+namespace ocgitlog
+
+@derive(std.Json)
+pub struct Options {
+    pub maxCount: i64 = 50
+    pub from: str = ""
+    pub to: str = ""
+    pub file: str = ""
+    pub all: bool = false
+    pub directory: str = ""
+}
+
+@derive(std.Json)
+pub struct Commit {
+    pub hash: str
+    pub date: str
+    pub message: str
+    pub refs: str
+    pub body: str
+    pub author_name: str
+    pub author_email: str
+    pub filesChanged: u64 = 0
+    pub insertions: u64 = 0
+    pub deletions: u64 = 0
+    pub parents: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct Log {
+    pub all: Vec<Commit> = []
+    pub latest: Option<Commit> = .None
+    pub total: u64 = 0
+}
+
+priv fn decorate(name: str, head: str) -> str {
+    if name.starts_with("refs/heads/") {
+        let branch = name[11..name.len()].clone()
+        return if name == head { "HEAD -> $branch" } else { branch.clone() }
+    }
+    if name.starts_with("refs/tags/") { return "tag: ${name[10..name.len()]}" }
+    if name.starts_with("refs/remotes/") { return name[13..name.len()].clone() }
+    if name == "refs/stash" { return "refs/stash" }
+    ""
+}
+
+priv struct Tip {
+    hash: str
+    time: i64
+    index: u64
+}
+
+priv fn references(reader: std.ffi.MutPtr<u8>, head: str, all: bool) -> Map<str, str> needs { Native } fails { Error } {
+    let labels = Map.new<str, str>()
+    let tips: Vec<Tip> = []
+    while success(Native.next_ref(reader))? {
+        let hash = text(reader, 0)?
+        let name = text(reader, 2)?
+        if all { tips.push(Tip { hash: hash.clone(), time: Native.ref_time(reader), index: tips.len() }) }
+        let label = decorate(name, head)
+        if label.is_empty() { continue }
+        let previous = labels.remove(hash) ?? ""
+        if previous.is_empty() {
+            labels.insert(hash.clone(), label.clone())
+        } else if previous.starts_with("HEAD -> ") {
+            let parts = previous.split(", ")
+            let extra = if parts.len() > 1 { ", ${std.text.join(parts.slice(1, parts.len()), ", ")}" } else { "" }
+            labels.insert(hash.clone(), "${parts[0]}, $label$extra")
+        } else {
+            labels.insert(hash.clone(), "$label, $previous")
+        }
+    }
+    if all {
+        let first = true
+        while success(Native.next_head(reader, flag(first)))? {
+            tips.push(Tip { hash: text(reader, 0)?, time: Native.ref_time(reader), index: tips.len() })
+            first = false
+        }
+        // libgit2 uses a stack for topo traversal. Sort only starting tips;
+        // sorting every parent by time interleaves independent merge lanes.
+        tips.sort_by { a, b => if a.time == b.time { b.index.cmp(a.index) } else { a.time.cmp(b.time) } }
+        for tip in tips {
+            if !push(reader, tip.hash, false)? { fail .Read }
+        }
+    }
+    labels
+}
+
+priv fn start(reader: std.ffi.MutPtr<u8>, options: Options, head: str) -> bool needs { Native } fails { Error } {
+    if options.all { return true }
+    if options.to.is_empty() {
+        if head.is_empty() { return false }
+        if !push(reader, "HEAD", false)? { fail .Read }
+    } else if !push(reader, options.to, false)? {
+        fail .RevisionNotFound(options.to.clone())
+    }
+    let base = options.from.trim()
+    if base.is_empty() && options.file.is_empty() && !options.to.is_empty() && !options.to.split("/").contains("..") {
+        provide { std.mem.Arena } {
+            if Native.present(reader, cstr(options.to)?, 1) != 0 { fail .Read }
+        }
+    }
+    if !base.is_empty() && !push(reader, base, true)? && !push(reader, "refs/remotes/origin/$base", true)? { fail .Read }
+    true
+}
+
+// %b retains the trailing newline that git_commit_body strips.
+priv fn body(message: str) -> str {
+    let subject = false
+    let separated = false
+    let start: u64 = 0
+    while start < message.len() {
+        let end = message.find_from("\n", start) ?? message.len()
+        if message[start..end].trim().is_empty() {
+            separated = subject
+        } else if separated {
+            return message[start..message.len()].clone()
+        } else {
+            subject = true
+        }
+        start = end + 1
+    }
+    ""
+}
+
+priv fn entry(reader: std.ffi.MutPtr<u8>, labels: Map<str, str>, head: str, all: bool) -> Commit needs { Native } fails { Error } {
+    let hash = text(reader, 0)?
+    let refs = labels.lookup(hash) ?? ""
+    if head == "HEAD" && text(reader, 13)? == hash {
+        refs = if refs.is_empty() { "HEAD" } else { "HEAD, $refs" }
+    }
+    let result = Commit {
+        hash: hash.clone(), refs: refs.clone(), date: text(reader, 5)?, message: text(reader, 6)?,
+        author_name: text(reader, 3)?, author_email: text(reader, 4)?,
+        body: if all { "" } else { body(text(reader, 7)?) },
+    }
+    while Native.parent(reader, result.parents.len()) == 1 { result.parents.push(text(reader, 0)?) }
+    result
+}
+
+pub fn log(root: str, options: Options) -> Log needs { Native } fails { Error } {
+    let reader = open_reader(root, options.all)?
+    defer Native.close(reader)
+    let file = filter_path(reader, root, options)?
+    let head = text(reader, 1)?
+    let page = Log {}
+    if !start(reader, options, head)? { return page }
+    let refs = references(reader, head, options.all)?
+    let count = if options.maxCount == 0 { 50 } else { options.maxCount }
+    while (count < 0 || page.total < count.to_u64()) && success(Native.next(reader, flag(options.all)))? {
+        let row = entry(reader, refs, head, options.all)?
+        // git log suppresses merge diffs. The detail routes explicitly compare
+        // the first parent, so they must still request a diff for these commits.
+        if row.parents.len() < 2 {
+            let changes = changes_for(reader, file)?
+            for change in changes.files {
+                if !file.is_empty() && change.path != file { continue }
+                row.filesChanged += 1
+                row.insertions += change.insertions
+                row.deletions += change.deletions
+                if !file.is_empty() && change.previousPath is .Some(previous) {
+                    file = previous.clone()
+                    break
+                }
+            }
+        }
+        if !file.is_empty() && row.filesChanged == 0 { continue }
+        if page.total == 0 { page.latest = .Some(row.clone()) }
+        page.all.push(move row)
+        page.total += 1
+    }
+    page
+}

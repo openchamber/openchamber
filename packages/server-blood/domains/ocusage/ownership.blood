@@ -1,0 +1,178 @@
+namespace ocusage
+
+priv struct Move {
+    session: Session, source: str, destination: str,
+}
+
+// A page is provisional until the last cursor answers. A partial list
+// cannot establish that a session left this project.
+priv struct Transfer {
+    page: Vec<Session> = [],
+    listed: Map<str, i64> = Map.new(),
+    known: Set<str> = Set.new(),
+    found: Map<str, Session> = Map.new(),
+    unclear: Map<str, Vec<str>> = Map.new(),
+    pending: Vec<str> = [],
+    resolving: str = "",
+    moves: Vec<Move> = [],
+    moving: Set<str> = Set.new(),
+    blocked: Set<str> = Set.new(),
+    applied: bool = false,
+    timed_out: bool = false,
+    entries: Vec<Charge> = [],
+}
+
+priv fn listed(mut r: Runtime) {
+    let earliest = r.started
+    for session in r.transfer.page {
+        earliest = std.num.min(earliest, session.time.created)
+        if r.transfer.found.get_view(session.id) is .Some(previous) {
+            if previous.projectID != r.id {
+                let ids: Vec<str> = r.transfer.unclear.get(session.id) ?? [previous.projectID.clone()]
+                if !ids.contains(r.id) { ids.push(r.id.clone()) }
+                r.transfer.unclear.insert(session.id.clone(), move ids)
+            }
+        } else {
+            let item = session.clone()
+            item.projectID = r.id.clone()
+            r.transfer.found.insert(session.id.clone(), move item)
+        }
+    }
+    r.transfer.listed.insert(r.id.clone(), earliest)
+}
+
+priv fn place(mut history: History, mut moves: Vec<Move>, mut moving: Set<str>, session: Session) {
+    if history.sessionProjects.lookup(session.id) is .Some(old) {
+        if old != session.projectID {
+            let _ = moving.insert(old.clone())
+            let _ = moving.insert(session.projectID.clone())
+            moves.push(Move { session: session.clone(), source: old.clone(), destination: session.projectID.clone() })
+        }
+        return
+    }
+    history.sessionProjects.insert(session.id.clone(), session.projectID.clone())
+    if history.projects.get_view(session.projectID) is .Some(state) && state.cursor.value is .Some(cursor) &&
+        cursor > session.time.created.to_f64() && cursor <= 253402300799999.0 {
+        history.sessionBounds.insert(session.id.clone(), Bounds { from: .Some(cursor.to_i64()) })
+    }
+}
+
+priv fn resolve_owners(mut r: Runtime, now: i64) -> Step needs { Native } fails { Failure } {
+    for project in r.projects { let _ = r.transfer.known.insert(project.id.clone()) }
+    for id in r.history.sessionProjects.keys_view() {
+        let .Some(owner) = r.history.sessionProjects.get_view(id) else { continue }
+        if !r.transfer.found.contains(id) && (r.transfer.listed.contains(owner) || !r.transfer.known.contains(owner)) {
+            r.transfer.unclear.insert(id.clone(), [])
+        }
+    }
+    for item in r.transfer.found.values_view() {
+        if r.transfer.unclear.contains(item.id) { continue }
+        if !r.history.sessionProjects.contains(item.id) { r.dirty = true }
+        place(mut r.history, mut r.transfer.moves, mut r.transfer.moving, item)
+    }
+    for id in r.transfer.unclear.keys_view() { r.transfer.pending.push(id.clone()) }
+    r.discovery_end = now + DISCOVERY_MS.to_i64()
+    next_owner(mut r, now)?
+}
+
+priv fn next_owner(mut r: Runtime, now: i64) -> Step needs { Native } fails { Failure } {
+    if !r.transfer.pending.is_empty() {
+        if now >= r.discovery_end { return failed(mut r, "Usage ownership request timed out") }
+        let id = r.transfer.pending.pop() ?? fail .Invalid
+        r.transfer.resolving = id.clone()
+        let remaining = std.num.min(DISCOVERY_MS, (r.discovery_end - now).to_u64())
+        return fetch(mut r, .Owner, .Owner(move id), remaining)
+    }
+    let clear: Vec<str> = []
+    for id in r.history.sessionBounds.keys_view() {
+        let .Some(owner) = r.history.sessionProjects.get_view(id) else { clear.push(id.clone()); continue }
+        if r.history.sessionBounds.get_view(id) is .Some(limit) && limit.through is .Some(end) &&
+            r.history.projects.get_view(owner) is .Some(state) && state.read is .Some(last) && last.to >= end {
+            clear.push(id.clone())
+        }
+    }
+    for id in clear {
+        let previous = r.history.sessionBounds.remove(id)
+        if r.history.sessionProjects.contains(id) && previous is .Some(b) && b.from.is_some() {
+            r.history.sessionBounds.insert(id.clone(), Bounds { from: b.from })
+        }
+        r.dirty = true
+    }
+    r.index = 0
+    next_project(mut r, now)?
+}
+
+priv fn block_ambiguous(mut r: Runtime) {
+    let id = r.transfer.resolving.clone()
+    if r.history.sessionProjects.lookup(id) is .Some(owner) { let _ = r.transfer.blocked.insert(owner.clone()) }
+    if r.transfer.unclear.lookup(id) is .Some(ids) {
+        for project in ids { let _ = r.transfer.blocked.insert(project.clone()) }
+    }
+}
+
+priv fn resolved(mut r: Runtime, text: str, now: i64) -> Step needs { Native } fails { Failure } {
+    let item = std.json.decode<Session>(text) ?? fail .Invalid
+    if item.id != r.transfer.resolving || item.projectID.is_empty() { fail .Invalid }
+    if r.transfer.known.contains(item.projectID) {
+        if !r.history.sessionProjects.contains(item.id) { r.dirty = true }
+        place(mut r.history, mut r.transfer.moves, mut r.transfer.moving, item)
+    } else { block_ambiguous(mut r) }
+    next_owner(mut r, now)?
+}
+
+priv fn block_move(mut r: Runtime, message: str) {
+    let item = r.transfer.moves[r.index - 1].clone()
+    let _ = r.transfer.blocked.insert(item.source.clone())
+    let _ = r.transfer.blocked.insert(item.destination.clone())
+    let name = if r.history.projects.get_view(item.destination) is .Some(p) { p.canonical.clone() } else { item.destination.clone() }
+    r.failure = .Some("$name: $message")
+}
+
+priv fn next_move(mut r: Runtime, now: i64) -> Step needs { Native } fails { Failure } {
+    // Persist both the totals and the new owner at the same checkpoint.
+    checkpoint(mut r, now, false)?
+    while r.index < r.transfer.moves.len() {
+        r.index += 1
+        let id = r.transfer.moves[r.index - 1].session.id.clone()
+        if r.transfer.timed_out || (r.delayed.get(id) ?? 0) > r.started {
+            block_move(mut r, "a moved session is still to be read")
+            continue
+        }
+        r.transfer.entries.clear()
+        r.seen = Set.new()
+        r.discovery_end = now + 240000
+        return fetch(mut r, .Messages, .Messages { session: move id, cursor: "" }, 240000)
+    }
+    r.index = 0
+    r.transfer.applied = true
+    checkpoint(mut r, now, true)?
+    next_project(mut r, now)?
+}
+
+priv fn transfer_failed(mut r: Runtime, message: str, timeout: bool, missing: bool, now: i64) -> Step
+    needs { Native } fails { Failure } {
+    if r.stage == .Owner {
+        if timeout { return failed(mut r, message) }
+        if missing {
+            let _ = r.history.sessionProjects.remove(r.transfer.resolving)
+            r.dirty = true
+        } else {
+            block_ambiguous(mut r)
+            r.failure = .Some("moved sessions: $message")
+        }
+        return next_owner(mut r, now)?
+    }
+    let id = r.transfer.moves[r.index - 1].session.id.clone()
+    if missing {
+        let _ = r.history.sessionProjects.remove(id)
+        let _ = r.history.sessionBounds.remove(id)
+        r.dirty = true
+    } else {
+        block_move(mut r, message)
+        if timeout {
+            r.transfer.timed_out = true
+            r.delayed.insert(move id, r.started + 3600000)
+        }
+    }
+    next_move(mut r, now)?
+}

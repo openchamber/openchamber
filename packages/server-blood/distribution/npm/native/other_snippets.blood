@@ -1,0 +1,104 @@
+namespace core
+
+priv fn snippet_valid(c: Call, name: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_type(c.env, name)? == .Text && origin_test(c, c.text(name)?, r"^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$")?
+}
+
+pub fn snippets_name(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(snippet_valid(c, c.arg(0))?)
+}
+
+pub fn snippets_register(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let registry = c.arg(0)
+    let names = c.arg(1)
+    let item = c.arg(2)
+    let key = c.method(c.get(item, "name")?, "toLowerCase", [])?
+    let previous = c.method(registry, "get", [key])?
+    if core.napi.js_is_true(c.env, c.method(names, "has", [key])?)? {
+        let aliases = c.get(previous, "aliases")?
+        for i in 0..other_length(c, aliases)? {
+            let alias = c.method(core.napi.js_at(c.env, aliases, i.to_u32())?, "toLowerCase", [])?
+            if core.napi.js_is_true(c.env, c.method(names, "has", [alias])?)? { continue }
+            if core.napi.js_same(c.env, previous, c.method(registry, "get", [alias])?)? {
+                let _ = c.method(registry, "delete", [alias])?
+            }
+        }
+    }
+    let _ = c.method(names, "add", [key])?
+    let _ = c.method(registry, "set", [key, item])?
+    let aliases = c.get(item, "aliases")?
+    for i in 0..other_length(c, aliases)? {
+        let name = core.napi.js_at(c.env, aliases, i.to_u32())?
+        if !snippet_valid(c, name)? { continue }
+        let alias = c.method(name, "toLowerCase", [])?
+        if !core.napi.js_is_true(c.env, c.method(names, "has", [alias])?)? {
+            let _ = c.method(registry, "set", [alias, item])?
+        }
+    }
+    c.undefined()
+}
+
+priv fn snippet_regex(c: Call, pattern: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string(pattern)?, c.string("gi")?])?
+}
+
+priv fn snippet_text(c: Call, input: u64, blocks: bool, counts: u64, before: u64, after: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = input
+    if blocks {
+        for tag in ["prepend", "append"] {
+            let pattern = snippet_regex(c, "<$tag>([\\s\\S]*?)(?:</$tag>|$)")?
+            let output = if tag == "prepend" { before } else { after }
+            loop {
+                let hit = c.method(pattern, "exec", [text])?
+                if !core.napi.js_truthy(c.env, hit)? { break }
+                let part = c.method(core.napi.js_at(c.env, hit, 1)?, "trim", [])?
+                if core.napi.js_truthy(c.env, part)? {
+                    let expanded = snippet_text(c, part, false, counts, before, after)?
+                    let _ = c.method(output, "push", [expanded])?
+                }
+            }
+            text = c.method(text, "replace", [pattern, c.string("")?])?
+        }
+        text = c.method(report_replace(c, text, r"<inject>[\s\S]*?(?:</inject>|$)", "gi", "")?, "trim", [])?
+    }
+    let regex = snippet_regex(c, "#([a-z0-9_-]+)")?
+    loop {
+        let parts: Vec<u64> = []
+        let start = c.number(0.0)?
+        let limited = false
+        loop {
+            let hit = c.method(regex, "exec", [text])?
+            if !core.napi.js_truthy(c.env, hit)? { break }
+            let end = c.get(regex, "lastIndex")?
+            let name = c.method(core.napi.js_at(c.env, hit, 1)?, "toLowerCase", [])?
+            if core.napi.js_is(c.env, name, "skill")? && core.napi.js_is(c.env, c.method(text, "charAt", [end])?, "(")? { continue }
+            let item = c.method(c.arg(0), "get", [name])?
+            if !core.napi.js_truthy(c.env, item)? { continue }
+            let key = c.method(c.get(item, "name")?, "toLowerCase", [])?
+            let previous = c.method(counts, "get", [key])?
+            let count = if core.napi.js_truthy(c.env, previous)? { core.napi.js_f64(c.env, previous)? } else { 0.0 }
+            if count >= 15.0 { limited = true; continue }
+            let _ = c.method(counts, "set", [key, c.number(count + 1.0)?])?
+            parts.push(c.method(text, "slice", [start, c.get(hit, "index")?])?)
+            parts.push(snippet_text(c, c.get(item, "content")?, true, counts, before, after)?)
+            start = end
+        }
+        if parts.is_empty() { break }
+        parts.push(c.method(text, "slice", [start])?)
+        let next = c.method(core.napi.js_list(c.env, parts)?, "join", [c.string("")?])?
+        if core.napi.js_same(c.env, text, next)? { break }
+        text = next
+        if limited { break }
+    }
+    text
+}
+
+pub fn snippets_expand(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let before = core.napi.js_list(c.env, [])?
+    let after = core.napi.js_list(c.env, [])?
+    let counts = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    let text = snippet_text(c, c.arg(1), core.napi.js_is_true(c.env, c.arg(2))?, counts, before, after)?
+    let parts = c.method(before, "concat", [c.method(text, "trim", [])?, after])?
+    let result = c.method(parts, "filter", [core.napi.js_global(c.env, "Boolean")?])?
+    c.method(result, "join", [c.string("\n\n")?])?
+}

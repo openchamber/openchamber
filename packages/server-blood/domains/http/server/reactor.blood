@@ -1,0 +1,1319 @@
+/// reactor: one thread serving many connections. Each accepted descriptor gets a slot in a dense
+/// slab and is registered under that slot's token, so a ready event names its connection with no
+/// lookup; a turn touches only the descriptors the queue reported and the deadlines that came due.
+/// Deadlines are one [[TimerWheel]] over each connection's `Phase.deadline`, and
+/// `Reactor.wait` sleeps exactly until the earliest (a drain's deadline is one of them). The
+/// kernel sits behind `std.sys.Poll`
+/// (`Poll.Test` in a test) and `Transport`; what a connection does with its bytes is `h1/conn.blood`'s.
+///
+/// Covers [[Transport]], [[SocketTransport]], [[Reactor]], [[Reactor.open]], [[Reactor.wait]],
+/// [[Reactor.wait_until]], [[Reactor.begin_drain]], [[Reactor.id]], [[TickAction]],
+/// [[Reactor.dispatch_with]].
+namespace http
+
+/// A server's non-blocking sockets: what `Reactor` asks of the kernel besides readiness. Nothing
+/// here turns a real failure into a clean EOF: `Flow.Ended` is a read of 0, `Flow.Failed` is not.
+pub trait Transport {
+    /// The next connection waiting on the listener, or why there is none.
+    fn accept(mut t: Self) -> Accepted
+    /// One read onto the end of `rx`.
+    fn read(mut t: Self, fd: i32, mut rx: std.bytes.Bytes) -> Flow
+    /// One write of `tx[from..]`: how many bytes the socket took.
+    fn write(mut t: Self, fd: i32, tx: std.bytes.Bytes, from: u64) -> Flow
+    /// Ends our side once the last response is out, so the peer reads to its end.
+    fn shutdown_write(mut t: Self, fd: i32)
+    fn close(mut t: Self, fd: i32)
+}
+
+/// The machine's sockets, accepted from `listener` through `std.sys.Net`.
+/// Exposes inherent methods and pairs with the `Reactor.*_sockets` entry points so `Transport`
+/// remains strictly pure.
+@derive(Copy)
+pub struct SocketTransport {
+    pub listener: i32,
+}
+
+/// The `errno` behind an `std.sys.Net` failure: `io_of` keeps every code it has no kind for.
+pub fn errno_of(err: std.sys.IoError) -> i32 {
+    match err.kind {
+        std.sys.IoKind.Other { code } => code,
+        std.sys.IoKind.WouldBlock => std.os.EAGAIN,
+        std.sys.IoKind.Invalid => std.os.EINVAL,
+        _ => std.os.EIO,
+    }
+}
+
+/// Registers descriptor number `raw` as the reactor's listener (`LISTENER`, `Interest.of(.Readable)`) while
+/// keeping `tmp.borrow()` strictly inside `tmp`'s lexical scope (never returning an unanchored
+/// `BorrowedFd`). The caller owns `raw` and closes it.
+priv fn register_listener(mut poll: std.sys.Poller, raw: i32) needs { std.sys.Poll } fails { std.sys.IoError } {
+    let tmp: std.os.Fd = std.os.from_raw(raw)
+    defer { let _ = std.os.into_raw(move tmp); }
+    std.sys.Poll.register_fd(mut poll, tmp.borrow(), std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable))?
+}
+
+/// Deregisters descriptor number `raw` from `poll`, keeping `tmp.borrow()` strictly lexical.
+priv fn deregister_listener(mut poll: std.sys.Poller, raw: i32) needs { std.sys.Poll } fails { std.sys.IoError } {
+    let tmp: std.os.Fd = std.os.from_raw(raw)
+    defer { let _ = std.os.into_raw(move tmp); }
+    std.sys.Poll.deregister_fd(mut poll, tmp.borrow())?
+}
+
+/// The next connection on `listener`, switched to non-blocking; `EAGAIN` when none waits. The
+/// accepted socket changes hands as a descriptor number (the [[Transport]] contract), so ownership
+/// passes through [[std.os.into_raw]] exactly once, here.
+priv fn accept_nonblocking(listener: i32) -> i32 needs { std.sys.Net } fails { std.os.Errno } {
+    let l: std.os.Fd = std.os.from_raw(listener)
+    defer { let _ = std.os.into_raw(move l); }
+    let fd: std.os.Fd = try { std.sys.Net.accept_nonblocking(l)? } catch { err => fail std.os.Errno { code: errno_of(err) } }
+    std.os.into_raw(move fd)
+}
+
+/// What one socket call moved: bytes, nothing yet, the peer's clean end (a read of 0), or a failure.
+@derive(std.Eq, Copy)
+pub enum Flow { Moved { n: u64 }, Blocked, Ended, Failed }
+
+/// n bytes moved, or the peer's clean end when the call moved nothing.
+priv fn moved(n: u64) -> Flow { if n == 0u64 { Flow.Ended } else { Flow.Moved { n } } }
+
+/// A read or write errno: a signal or an empty socket moved nothing; any other is the descriptor's.
+priv fn socket_flow(code: i32) -> Flow {
+    if code == std.os.EAGAIN || code == std.os.EINTR { Flow.Blocked } else { Flow.Failed }
+}
+
+/// One accept answer: a connection, nothing waiting, a dead handshake (the peer reset or aborted it
+/// before it was taken), a starved kernel, a failure.
+@derive(std.Eq, Copy)
+pub enum Accepted { Conn { fd: i32 }, Empty, Retry, Starved, Failed { code: i32 } }
+
+/// `accept(2)`'s errno as an answer.
+///
+/// Only listener-is-gone or unsupported errors (`EBADF`, `ENOTSOCK`, `ENOSYS`) are `Failed`
+/// (Winsock `WSAEBADF`/`WSAENOTSOCK` are already normalized by `std.sys.wsa_err_to_errno`).
+/// `EINVAL` stays `Retry` because `std.sys.Net.accept_nonblocking` applies
+/// `std.os.stream_options` after `accept(2)`, which returns `EINVAL` on macOS when a peer resets
+/// mid-accept. Any other errno (such as `accept(2)`'s pending per-connection network errors or
+/// `EPERM`, which `errno_of` folds to `EIO`) falls through to `Retry` under [[ACCEPT_RETRIES]] so
+/// one bad peer or unclassified error does not exit the serve loop.
+priv fn accept_answer(code: i32) -> Accepted {
+    if code == std.os.EAGAIN { Accepted.Empty }
+    else if code == std.os.EMFILE || code == std.os.ENFILE || code == std.os.ENOBUFS || code == std.os.ENOMEM { Accepted.Starved }
+    else if code == std.os.EBADF || code == std.os.ENOTSOCK || code == std.os.ENOSYS { Accepted.Failed { code } }
+    else { Accepted.Retry }
+}
+
+/// How many retryable accept errors in a row one `accept` steps over before it answers `Starved`,
+/// so a listener that keeps answering an unclassified errno or `EINVAL` pauses for
+/// [[ACCEPT_BACKOFF_MS]] instead of busy-spinning on a level-triggered queue.
+priv const ACCEPT_RETRIES: u64 = 64
+
+/// Advances one accept retry iteration, mapping `errno` through [[accept_answer]] and
+/// returning `.Some(Accepted.Starved)` when `got` is retryable and `left == 0`, or `.None` to keep looping.
+priv fn accept_retry_step(got: Result<i32, std.os.Errno>, left: u64) -> Option<Accepted> {
+    let res: Accepted = match got {
+        .Ok(fd) => Accepted.Conn { fd },
+        .Err(std.os.Errno { code }) => accept_answer(code),
+    }
+    if !(res is Accepted.Retry) { Option.Some(res) }
+    else if left == 0u64 { Option.Some(Accepted.Starved) }
+    else { Option.None }
+}
+
+/// How many connections one turn takes from the listener. A connect flood, or a storm of refused
+/// or over-cap accepts, spends a turn's budget and leaves the rest of the backlog to the next one,
+/// so the ready connections, due timers and drain check of this turn still run. The listener is
+/// level-triggered, so a backlog left over reports ready again.
+priv const ACCEPT_BUDGET: u64 = 1024
+
+priv fn SocketTransport.accept(t: SocketTransport) -> Accepted needs { std.sys.Net } {
+    loop (left: u64 = ACCEPT_RETRIES) {
+        let got = accept_retry_step(try accept_nonblocking(t.listener), left)
+        if got is .Some(res) { break res }
+        continue(left - 1u64)
+    }
+}
+
+/// One non-blocking read onto the end of `rx`. Descriptors arrive as numbers and stay the
+/// reactor's, so each call lends the number back to `std.sys.Net` for one operation without closing it.
+pub fn SocketTransport.read(t: SocketTransport, fd: i32, mut rx: std.bytes.Bytes) -> Flow needs { std.sys.Net } {
+    SocketTransport.read_spare(t, fd, mut rx, SERVE_READ)
+}
+
+priv fn SocketTransport.read_spare(t: SocketTransport, fd: i32, mut rx: std.bytes.Bytes, spare: u64) -> Flow needs { std.sys.Net } {
+    let _ = t
+    let f: std.os.Fd = std.os.from_raw(fd)
+    defer { let _ = std.os.into_raw(move f) }
+    try { moved(std.sys.Net.recv_upto(f, mut rx, spare)?) } catch { err => socket_flow(errno_of(err)) }
+}
+
+/// One non-blocking write of `tx[from..]`.
+pub fn SocketTransport.write(t: SocketTransport, fd: i32, tx: std.bytes.Bytes, from: u64) -> Flow needs { std.sys.Net } {
+    let _ = t
+    let f: std.os.Fd = std.os.from_raw(fd)
+    defer { let _ = std.os.into_raw(move f) }
+    try { moved(std.sys.Net.send_from(f, tx, from)?) } catch { err => socket_flow(errno_of(err)) }
+}
+
+/// Shuts our side of the socket, so a peer reads the last response and then a clean EOF.
+pub fn SocketTransport.shutdown_write(t: SocketTransport, fd: i32) needs { std.sys.Net } {
+    let _ = t
+    let f: std.os.Fd = std.os.from_raw(fd)
+    defer { let _ = std.os.into_raw(move f) }
+    std.sys.Net.shutdown_write(f) ?? ()
+}
+
+/// Closes an accepted socket descriptor owned by the reactor.
+pub fn SocketTransport.close(t: SocketTransport, fd: i32) needs { std.sys.Net } {
+    let _ = t
+    std.sys.Net.close(move std.os.from_raw(fd)) ?? ()
+}
+
+/// Zero-sized pure `Transport` placeholder used when `LiveSocketTransport` serves `SocketTransportOps`.
+@derive(Copy)
+priv struct NoTransport {}
+
+impl Transport for NoTransport {
+    fn accept(mut _t: Self) -> Accepted { Accepted.Empty }
+    fn read(mut _t: Self, _fd: i32, mut _rx: std.bytes.Bytes) -> Flow { Flow.Failed }
+    fn write(mut _t: Self, _fd: i32, _tx: std.bytes.Bytes, _from: u64) -> Flow { Flow.Failed }
+    fn shutdown_write(mut _t: Self, _fd: i32) { () }
+    fn close(mut _t: Self, _fd: i32) { () }
+}
+
+/// Package-private socket override so one reactor kernel serves both pure `Transport` callers
+/// (via `NoSocketTransport`, keeping them free of `std.sys.Net`) and `SocketTransport` callers
+/// (via `LiveSocketTransport`).
+priv service SocketTransportOps {
+    fn accept() -> Option<Accepted>
+    fn read(fd: i32, mut rx: std.bytes.Bytes, spare: u64) -> Option<Flow>
+    fn write(fd: i32, tx: std.bytes.Bytes, from: u64) -> Option<Flow>
+    fn shutdown_write(fd: i32) -> bool
+    fn close(fd: i32) -> bool
+    fn is_live() -> bool
+    fn interest(_fd: i32, base: std.sys.Interest) -> std.sys.Interest { base }
+    fn flush_pending(_fd: i32) -> Flow { Flow.Moved { n: 0u64 } }
+    fn has_buffered_read(_fd: i32) -> bool { false }
+    fn deadline(_fd: i32) -> Option<u64> { Option.None }
+    fn set_now(_ms: u64) {}
+}
+
+priv layer LiveSocketTransport(t: SocketTransport): SocketTransportOps needs { std.sys.Net } {
+    fn accept() -> Option<Accepted> { .Some(t.accept()) }
+    fn read(fd: i32, mut rx: std.bytes.Bytes, spare: u64) -> Option<Flow> { .Some(SocketTransport.read_spare(t, fd, mut rx, spare)) }
+    fn write(fd: i32, tx: std.bytes.Bytes, from: u64) -> Option<Flow> { .Some(t.write(fd, tx, from)) }
+    fn shutdown_write(fd: i32) -> bool { t.shutdown_write(fd); true }
+    fn close(fd: i32) -> bool { t.close(fd); true }
+    fn is_live() -> bool { true }
+}
+
+priv layer NoSocketTransport: SocketTransportOps {
+    fn accept() -> Option<Accepted> { .None }
+    fn read(_fd: i32, mut _rx: std.bytes.Bytes, _spare: u64) -> Option<Flow> { .None }
+    fn write(_fd: i32, _tx: std.bytes.Bytes, _from: u64) -> Option<Flow> { .None }
+    fn shutdown_write(_fd: i32) -> bool { false }
+    fn close(_fd: i32) -> bool { false }
+    fn is_live() -> bool { false }
+}
+
+priv fn transport_accept<T: Transport>(mut t: T) -> Accepted needs { SocketTransportOps } {
+    if SocketTransportOps.accept() is .Some(got) { got } else { Transport.accept(mut t) }
+}
+
+priv fn transport_read_spare<T: Transport>(mut t: T, fd: i32, mut rx: std.bytes.Bytes, spare: u64) -> Flow needs { SocketTransportOps } {
+    if SocketTransportOps.read(fd, mut rx, spare) is .Some(flow) { flow } else { Transport.read(mut t, fd, mut rx) }
+}
+
+/// Reads into `c.rx` without letting an already-allocated flagged buffer grow via
+/// `Bytes.reserve` / `realloc` without zeroizing.
+/// When `wipe` is true and no live `SocketTransportOps` layer handles the read, the read goes
+/// through a fresh deferred-zeroized scratch buffer; `discard` suppresses copying that scratch
+/// into `c.rx` on this fallback path only. The `!wipe` path and live `SocketTransportOps` reads
+/// still read directly into `c.rx`, so callers must still wipe/clear `c.rx` on those paths.
+priv fn transport_read_wipe_aware<T: Transport>(
+    mut t: T,
+    fd: i32,
+    mut c: Conn,
+    spare: u64,
+    wipe: bool,
+    discard: bool,
+) -> Flow needs { SocketTransportOps } {
+    if !wipe {
+        return transport_read_spare(mut t, fd, mut c.rx, spare)
+    }
+    if SocketTransportOps.is_live() {
+        conn_reserve_rx_wipe(mut c, spare)
+        if SocketTransportOps.read(fd, mut c.rx, spare) is .Some(flow) {
+            return flow
+        }
+    }
+    let scratch: std.bytes.Bytes = std.bytes.Bytes.new()
+    defer { if scratch.cap() > 0u64 { scratch.zeroize() } }
+    let flow: Flow = Transport.read(mut t, fd, mut scratch)
+    if !discard && flow is Flow.Moved { .. } && scratch.len() > 0u64 {
+        if c.rx.cap() == 0u64 && c.rx.len() == 0u64 {
+            c.rx = std.mem.replace<std.bytes.Bytes>(mut scratch, std.bytes.Bytes.new())
+        } else {
+            conn_reserve_rx_wipe(mut c, scratch.len())
+            c.rx.push_bytes(scratch.view_of())
+        }
+    }
+    flow
+}
+
+priv fn transport_write<T: Transport>(mut t: T, fd: i32, tx: std.bytes.Bytes, from: u64) -> Flow needs { SocketTransportOps } {
+    if SocketTransportOps.write(fd, tx, from) is .Some(flow) { flow } else { Transport.write(mut t, fd, tx, from) }
+}
+
+priv fn transport_shutdown_write<T: Transport>(mut t: T, fd: i32) needs { SocketTransportOps } {
+    if !SocketTransportOps.shutdown_write(fd) { Transport.shutdown_write(mut t, fd) }
+}
+
+priv fn transport_close<T: Transport>(mut t: T, fd: i32) needs { SocketTransportOps } {
+    if !SocketTransportOps.close(fd) { Transport.close(mut t, fd) }
+}
+
+/// Whether a reactor slab slot holds a live descriptor or sits on the free list.
+@derive(std.Eq, std.Show, Copy)
+priv enum SlotState {
+    Free,
+    Open { fd: i32 },
+}
+
+/// One served connection and its descriptor.
+priv struct ConnSlot {
+    priv state: SlotState,
+    priv conn: Conn,
+}
+
+/// The token the listener is registered under; connection slots carry `(gen << 32) | slot` with
+/// non-zero 31-bit `gen` (`1..=0x7fff_ffff`), so they never collide with `LISTENER`, `SIGNAL_TOKEN`
+/// or `std.sys.WAKE_TOKEN`.
+priv const LISTENER: u64 = 0
+
+/// The token a caller's signal descriptor is watched under: `u64.MAX - 1`, the one token below
+/// `std.sys.WAKE_TOKEN`, so a wake, a signal, the listener and every slot stay apart.
+priv const SIGNAL_TOKEN: u64 = 18446744073709551614u64
+
+/// High bit tagging outbound [[PipeLane]] descriptors sharing this reactor's [[std.sys.Poller]].
+/// Ingress slots carry 31-bit `gen` (bit 63 clear); egress slots wrap `gen` in `1..=0x7fff_fffd`
+/// so they never collide with `TIMER_TOKEN_TAG`, `SIGNAL_TOKEN`, or `std.sys.WAKE_TOKEN`.
+priv const EGRESS_TOKEN_BIT: u64 = 9223372036854775808u64
+
+/// Where a reactor is: taking new connections, or serving only the ones it already holds until
+/// `until_ms`.
+@derive(std.Eq, std.Show, Copy)
+priv enum ReactorPhase {
+    Serving
+    Draining { until_ms: u64 }
+}
+
+/// What a tick (or a signal) tells the server: keep serving, or start draining.
+@derive(std.Eq, std.Show, Copy)
+pub enum TickAction { Continue, Stop }
+
+/// Many connections on one readiness queue. An idle connection costs its `ConnSlot` and 17 bytes
+/// of timer (no buffer until its first read, and none again once it has answered everything), and
+/// nothing per turn.
+pub struct Reactor {
+    priv cfg: Config,
+    priv poll: std.sys.Poller,
+    /// The caller's listening socket descriptor number, used for registration only (never closed here).
+    priv listener: i32,
+    priv slots: Vec<ConnSlot>,
+    /// Free slots, reused before the slab grows.
+    priv free: Vec<u32>,
+    /// Slots closed this turn, freed after it so a later event in the batch never reaches a
+    /// connection accepted into the slot meanwhile.
+    priv closed: Vec<u32>,
+    priv timers: TimerWheel,
+    priv ready: Vec<std.sys.PollEvent>,
+    /// Synthetic readable events queued when a layered transport (such as TLS) retains buffered
+    /// plaintext or coalesced records after a turn; merged into `ready` after a zero-timeout poll.
+    priv requeue: Vec<std.sys.PollEvent> = Vec.new(),
+    /// Set when an async `Outcome.Pull` hit its per-turn step cap while drained so the next
+    /// `wait_until` polls with timeout `0` (including manual `Reactor.dispatch_exchange*` loops).
+    priv pending_work: bool = false,
+    /// Connections open now; an accept past `max_conns` is closed at once.
+    priv open: u64,
+    priv max_conns: u64,
+    /// When the listener may be watched again after the kernel refused a descriptor, or `None`.
+    priv accept_paused: Option<u64>,
+    /// Whether the listener is currently registered in `poll`.
+    priv listen_armed: bool,
+    /// Connections closed after a real socket failure, never a clean peer EOF.
+    priv failed: u64,
+    /// Bounded pool of reusable `<= SERVE_READ` receive buffers across keep-alive turns (`0` malloc/free).
+    priv rx_pool: Vec<std.bytes.Bytes>,
+    /// A single scratch buffer per worker, loaned out for coalescing a
+    /// pipeline. A short write leaves it with the socket that still owns it.
+    priv tx_spare: std.bytes.Bytes,
+    /// Serving new connections, or draining the ones open until `until_ms`.
+    priv phase: ReactorPhase = ReactorPhase.Serving,
+    /// Per-slot 31-bit generation counter (`1..=0x7fff_ffff`), kept outside `ConnSlot` so
+    /// `ConnSlot` remains 136 bytes. Incremented on every close and upgrade detach.
+    priv gens: Vec<u32> = Vec.new(),
+    /// Per-slot mode (`KIND_HTTP`, `KIND_SSE`, `KIND_DETACH`), parallel to `slots`.
+    priv slot_kind: Vec<u8> = Vec.new(),
+    /// Last interest registered with `poll` for each slot (`Interest.empty()` when closed/detached).
+    priv watched: Vec<std.sys.Interest> = Vec.new(),
+    /// Sparse per-slot state for live SSE streams; stays empty when no streams are open.
+    priv sse: Map<u64, SseSlot> = Map.new<u64, SseSlot>(),
+    /// Closed SSE stream notifications not yet drained by `dispatch_stream` or `take_closed_streams`.
+    priv closed_streams: Vec<ClosedStream> = Vec.new(),
+    /// Upgraded connections whose `101` response finished flushing, awaiting hand-off.
+    priv detached: Vec<DetachedSlot> = Vec.new(),
+    /// Consecutive timed listener re-arm failures; reset once armed, paused, at cap, or draining.
+    priv rearm_failures: u64 = 0,
+    /// Earliest millisecond to retry re-arming a `queue_at_cap` listener after a failed attempt.
+    priv rearm_retry_at: Option<u64> = Option.None,
+    /// Non-zero process-unique reactor identifier (used by [[SseHub]] single-reactor ownership checks).
+    priv id: u64 = 0u64,
+}
+
+/// Max `<= SERVE_READ` buffers retained per `Reactor` (`64 * 4 KiB = 256 KiB` ceiling per shard).
+priv const RX_POOL_CAP: u64 = 64
+
+priv fn take_buffer(mut rx: std.bytes.Bytes) -> std.bytes.Bytes {
+    let out: std.bytes.Bytes = move rx
+    rx = std.bytes.Bytes.new()
+    out.clear()
+    out
+}
+
+/// Wipes a `STATE_WIPE_RX` slot's drained receive buffer before it can be pooled or dropped,
+/// without touching live unread (`owed()`) bytes. Clears `STATE_WIPE_RX` once wiped on a
+/// `KIND_HTTP` slot; `KIND_SSE` retains it for subsequent discarded reads until close.
+priv fn reactor_zeroize_drained_rx(mut r: Reactor, slot: u64) {
+    if wants_wipe_rx(r.slots[slot].conn) && !r.slots[slot].conn.owed() {
+        conn_zeroize_rx(mut r.slots[slot].conn)
+        r.slots[slot].conn.at = 0
+        if r.slot_kind[slot] == KIND_HTTP {
+            clear_wipe_rx(mut r.slots[slot].conn)
+        }
+    }
+}
+
+/// Returns a drained `rx` above `IDLE_CAP` to `r.rx_pool` when `<= SERVE_READ` and room remains,
+/// or drops it (avoiding retaining oversized or excess pooled slabs).
+priv fn recycle_rx_if_drained(mut r: Reactor, slot: u64) {
+    reactor_zeroize_drained_rx(mut r, slot)
+    if r.slots[slot].conn.at == 0 && r.slots[slot].conn.rx.len() == 0 {
+        let cap: u64 = r.slots[slot].conn.rx.cap()
+        if cap > IDLE_CAP {
+            if cap <= SERVE_READ && r.rx_pool.len() < RX_POOL_CAP {
+                let buf: std.bytes.Bytes = take_buffer(mut r.slots[slot].conn.rx)
+                r.rx_pool.push(move buf)
+            } else {
+                r.slots[slot].conn.rx = std.bytes.Bytes.new()
+            }
+        }
+    }
+}
+
+priv fn recycle_rx_on_close(mut r: Reactor, slot: u64) {
+    if wants_wipe_rx(r.slots[slot].conn) { conn_zeroize_rx(mut r.slots[slot].conn) }
+    let cap: u64 = r.slots[slot].conn.rx.cap()
+    if cap > IDLE_CAP && cap <= SERVE_READ && r.rx_pool.len() < RX_POOL_CAP {
+        let buf: std.bytes.Bytes = take_buffer(mut r.slots[slot].conn.rx)
+        r.rx_pool.push(move buf)
+    }
+}
+
+/// Number of `<= SERVE_READ` receive buffers currently cached in `r`'s pool.
+pub fn Reactor.pooled_rx_buffers(r: Reactor) -> u64 {
+    r.rx_pool.len()
+}
+
+/// A reactor over `listener` (already listening and non-blocking). A queue that cannot watch the
+/// listener is closed before the error is passed on.
+pub fn Reactor.open(config: Config, listener: i32, max_conns: u64) -> Reactor needs { std.sys.Poll } fails { std.sys.IoError } {
+    let poll: std.sys.Poller = std.sys.Poll.open()?
+    open_reactor_with_poller(config, listener, max_conns, move poll)?
+}
+
+/// Result of probing the active [[std.sys.Poll]] layer before entering `io_uring`.
+priv enum PollProbe {
+    System
+    Custom(std.sys.Poller)
+}
+
+/// Opens one [[std.sys.Poller]] to check whether the active [[std.sys.Poll]] layer is kernel-backed.
+/// Closes a system queue immediately; returns a non-system queue so callers adopt it via
+/// [[open_reactor_with_poller]] without opening a mock queue twice.
+priv fn probe_poll() -> PollProbe needs { std.sys.Poll } fails { std.sys.IoError } {
+    let probe = std.sys.Poll.open()?
+    if probe.is_system() {
+        std.sys.Poll.close(mut probe)?
+        .System
+    } else {
+        .Custom(move probe)
+    }
+}
+
+/// Allocates a process-unique, non-zero reactor id shared by `Poll` and `io_uring` reactors.
+priv fn next_reactor_id() -> u64 {
+    let raw_id = std.sync.next_unique_id()
+    if raw_id == 0u64 { std.sync.next_unique_id() } else { raw_id }
+}
+
+/// Like [[Reactor.open]], adopting an already-opened `poll` queue and closing it if registering
+/// `listener` fails (so probing the active [[std.sys.Poll]] layer never opens a mock queue twice).
+priv fn open_reactor_with_poller(cfg: Config, listener: i32, max_conns: u64, move poll: std.sys.Poller) -> Reactor needs { std.sys.Poll } fails { std.sys.IoError } {
+    try { register_listener(mut poll, listener)? }
+        catch { err => { std.sys.Poll.close(mut poll) ?? (); fail err } }
+    let id = next_reactor_id()
+    Reactor { cfg, poll, listener, slots: Vec.new(), free: Vec.new(), closed: Vec.new(), timers: TimerWheel.new(), ready: Vec.with_capacity(std.sys.POLL_BATCH), open: 0, max_conns, accept_paused: Option.None, listen_armed: true, failed: 0, rx_pool: Vec.with_capacity(16), tx_spare: std.bytes.Bytes.new(), id }
+}
+
+/// How long a listener the kernel refused a descriptor for stays out of the queue.
+priv const ACCEPT_BACKOFF_MS: u64 = 100
+
+/// Consecutive timed transient failures allowed while re-arming the listener before
+/// [[Reactor.wait_until]] propagates the error instead of waiting indefinitely with no listener.
+priv const MAX_REARM_RETRIES: u64 = 8
+
+@inline priv fn sat_add_ms(a: u64, b: u64) -> u64 { std.u64.saturating_add(a, b) }
+
+/// Whether a failed listener `Poll.register` is a transient resource or signal error worth retrying
+/// after [[ACCEPT_BACKOFF_MS]]. Permanent errors such as `EBADF` and `EINVAL` fail immediately.
+priv fn is_transient_rearm_error(err: std.sys.IoError) -> bool {
+    let code: i32 = errno_of(err)
+    code == std.os.ENOMEM || code == std.os.ENOSPC || code == std.os.ENOBUFS ||
+        code == std.os.EMFILE || code == std.os.ENFILE || code == std.os.EAGAIN ||
+        code == std.os.EINTR
+}
+
+/// Closes every open connection slot (never the caller's listener) and the readiness queue.
+/// Active SSE streams are recorded in `closed_streams` with [[StreamCloseReason.Shutdown]] so
+/// callers can drain them via [[Reactor.take_closed_streams]]. Pending detached upgrade descriptors
+/// not yet drained via [[Reactor.take_detached]] or delivered to `on_upgrade_detach` are closed and
+/// discarded; descriptors already handed off are no longer owned here and are never touched.
+pub fn Reactor.close<T: Transport>(mut r: Reactor, mut t: T) needs { std.sys.Poll } {
+    provide { NoSocketTransport } { close_core(mut r, mut t) }
+}
+
+/// Like [[Reactor.close]], closing accepted descriptors through [[SocketTransport]].
+pub fn Reactor.close_sockets(mut r: Reactor, t: SocketTransport) needs { std.sys.Net, std.sys.Poll } {
+    let none: NoTransport = NoTransport {}
+    provide { LiveSocketTransport(t) } { close_core(mut r, mut none) }
+}
+
+priv fn close_core<T: Transport>(mut r: Reactor, mut t: T) needs { std.sys.Poll, SocketTransportOps } {
+    for slot in 0..r.slots.len() {
+        match r.slots[slot].state {
+            SlotState.Open { fd: _ } => release_with_reason(mut r, mut t, slot, StreamCloseReason.Shutdown),
+            SlotState.Free => (),
+        }
+    }
+    drain_closed(mut r)
+    for i in 0..r.detached.len() {
+        transport_close(mut t, r.detached[i].fd)
+    }
+    r.detached.clear()
+    r.sse.clear()
+    r.rx_pool.clear()
+    r.tx_spare = std.bytes.Bytes.new()
+    std.sys.Poll.close(mut r.poll) ?? ()
+}
+
+@derive(Copy)
+priv enum RearmBackoff { AcceptPause, CapRetry }
+
+/// Deregisters the listener when armed, clearing `listen_armed` only when deregistration succeeds.
+priv fn disarm_listener(mut r: Reactor) needs { std.sys.Poll } {
+    if !r.listen_armed { return }
+    let ok: bool = try { deregister_listener(mut r.poll, r.listener)?; true }
+        catch { std.sys.IoError { .. } => false }
+    if ok { r.listen_armed = false }
+}
+
+/// Clears the stored listener descriptor before its owner closes it during drain.
+priv fn Reactor.detach_listener(mut r: Reactor) {
+    // Prevent a later deregister retry from targeting a reused descriptor number.
+    r.listen_armed = false
+    r.listener = -1
+}
+
+/// Closes `listener` if still held, consuming the linear `Option<std.os.Fd>` wrapper.
+priv fn drop_owned_listener(move listener: Option<std.os.Fd>) needs { std.sys.Net } {
+    match move listener {
+        .Some(fd) => std.sys.Net.close_quiet(move fd),
+        .None => (),
+    }
+}
+
+/// Closes `listener` in place if still held, leaving `.None` for teardown.
+priv fn close_owned_listener(mut listener: Option<std.os.Fd>) needs { std.sys.Net } {
+    let taken = std.mem.replace(mut listener, .None)
+    drop_owned_listener(move taken)
+}
+
+/// Detaches and closes an owned listener once `r` has disarmed it for drain.
+priv fn close_reactor_listener(
+    mut r: Reactor,
+    mut listener: Option<std.os.Fd>,
+) needs { std.sys.Net } {
+    // Keep the descriptor open while still armed so finish_turn can retry deregistration
+    // instead of stranding a level-triggered watch on a shared OFD or virtual poller.
+    if r.is_draining() && !r.listen_armed && listener is .Some {
+        r.detach_listener()
+        close_owned_listener(mut listener)
+    }
+}
+
+/// Attempts one listener registration with bounded backoff on transient failures.
+/// Clears retry tracking on success; on failure stores `ACCEPT_BACKOFF_MS` in `backoff` and fails
+/// immediately on permanent errors or once `MAX_REARM_RETRIES` consecutive transient failures occur.
+priv fn try_rearm_listener(mut r: Reactor, now_ms: u64, backoff: RearmBackoff) needs { std.sys.Poll } fails { std.sys.IoError } {
+    let armed: bool = try {
+        register_listener(mut r.poll, r.listener)?
+        true
+    } catch {
+        err => {
+            let until: Option<u64> = Option.Some { value: sat_add_ms(now_ms, ACCEPT_BACKOFF_MS) }
+            match backoff {
+                RearmBackoff.AcceptPause => r.accept_paused = until,
+                RearmBackoff.CapRetry => r.rearm_retry_at = until,
+            }
+            if !is_transient_rearm_error(err) {
+                r.rearm_failures = MAX_REARM_RETRIES
+                fail err
+            }
+            if r.rearm_failures < MAX_REARM_RETRIES {
+                r.rearm_failures = r.rearm_failures + 1
+            }
+            if r.rearm_failures >= MAX_REARM_RETRIES {
+                fail err
+            }
+            false
+        }
+    }
+    if armed {
+        r.listen_armed = true
+        r.rearm_failures = 0
+        r.rearm_retry_at = Option.None
+    }
+}
+
+/// Stops watching a listener the kernel cannot accept from, so a level-triggered queue cannot
+/// report it ready every turn; `wait` re-arms it once the backoff passes.
+priv fn pause_accepts(mut r: Reactor, now_ms: u64) needs { std.sys.Poll } {
+    r.accept_paused = Option.Some { value: sat_add_ms(now_ms, ACCEPT_BACKOFF_MS) }
+    r.rearm_failures = 0
+    r.rearm_retry_at = Option.None
+    disarm_listener(mut r)
+}
+
+/// Keeps the listener watched exactly while there is room below `max_conns`; a drain drops it
+/// for good, so nothing re-arms it behind `begin_drain`'s back. While a timed re-arm backoff is
+/// active, retries wait for [[ensure_cap_listener]] instead of hammering `Poll.register` on each
+/// connection close.
+priv fn sync_cap_listener(mut r: Reactor) needs { std.sys.Poll } {
+    if r.phase is ReactorPhase.Draining { return }
+    if !r.cfg.queue_at_cap || r.accept_paused is .Some(_) { return }
+    if r.open >= r.max_conns {
+        r.rearm_failures = 0
+        r.rearm_retry_at = Option.None
+        disarm_listener(mut r)
+    } else if !r.listen_armed && r.rearm_retry_at is .None {
+        let ok: bool = try { register_listener(mut r.poll, r.listener)?; true }
+            catch { std.sys.IoError { .. } => false }
+        if ok {
+            r.listen_armed = true
+            r.rearm_failures = 0
+        }
+    }
+}
+
+/// Drives `queue_at_cap` listener registration before sleeping. Transient failures back off by
+/// [[ACCEPT_BACKOFF_MS]] without burning budget on early wakeups; permanent errors and
+/// [[MAX_REARM_RETRIES]] consecutive transient failures propagate while keeping a retry deadline.
+priv fn ensure_cap_listener(mut r: Reactor, now_ms: u64) needs { std.sys.Poll } fails { std.sys.IoError } {
+    if !r.cfg.queue_at_cap || r.accept_paused is .Some(_) { return }
+    if r.open >= r.max_conns {
+        sync_cap_listener(mut r)
+        return
+    }
+    if r.listen_armed {
+        r.rearm_failures = 0
+        r.rearm_retry_at = Option.None
+        return
+    }
+    if r.rearm_retry_at is .Some(until) {
+        if now_ms < until { return }
+    }
+    r.rearm_retry_at = Option.None
+    try_rearm_listener(mut r, now_ms, RearmBackoff.CapRetry)?
+}
+
+/// Waits until a descriptor is ready or the earliest deadline passes, `max_wait_ms` sooner when
+/// given. Serving, the earliest deadline is a phase's, a paused listener's backoff or the cap
+/// check, and the listener is kept armed; draining, it is the drain deadline and the listener is
+/// never re-armed, so no connection joins a drain.
+priv fn requeue_slot_read(mut r: Reactor, slot: u64) {
+    let tok: std.sys.Token = slot_token(slot, r.gens[slot])
+    for ev in r.requeue {
+        if ev.token.raw == tok.raw { return }
+    }
+    r.requeue.push(std.sys.PollEvent {
+        token: tok,
+        readable: true,
+        writable: false,
+        hangup: false,
+        error: false,
+    })
+}
+
+pub fn Reactor.wait_until(mut r: Reactor, now_ms: u64, max_wait_ms: Option<u64>) needs { std.sys.Poll } fails { std.sys.IoError } {
+    let next: Option<u64> = if r.phase is ReactorPhase.Draining { until_ms } {
+        match r.timers.next_cached() {
+            .Some(at) => Option.Some { value: if until_ms < at { until_ms } else { at } },
+            .None => Option.Some(until_ms),
+        }
+    } else {
+        if r.accept_paused is .Some(until) && now_ms >= until {
+            r.accept_paused = Option.None
+            if !r.listen_armed && (!r.cfg.queue_at_cap || r.open < r.max_conns) {
+                try_rearm_listener(mut r, now_ms, RearmBackoff.AcceptPause)?
+            }
+        }
+        ensure_cap_listener(mut r, now_ms)?
+        let wait: Option<u64> = r.timers.next_cached()
+        let rearm_at: Option<u64> = if r.accept_paused is .Some(_) {
+            r.accept_paused
+        } else {
+            r.rearm_retry_at
+        }
+        if rearm_at is .Some(until) {
+            match wait {
+                .Some(at) => Option.Some { value: if at < until { at } else { until } },
+                .None => Option.Some(until),
+            }
+        } else {
+            wait
+        }
+    }
+    if max_wait_ms is .Some(cap_ms) {
+        let cap_at: u64 = sat_add_ms(now_ms, cap_ms)
+        next = match next {
+            .Some(at) => Option.Some { value: if cap_at < at { cap_at } else { at } },
+            .None => Option.Some(cap_at),
+        }
+    }
+    let has_immediate: bool = r.requeue.len() > 0u64 || r.pending_work
+    let timeout: Option<u64> = if has_immediate {
+        Option.Some { value: 0u64 }
+    } else if next is .Some(value) {
+        Option.Some { value: read_deadline(0, if value > now_ms { value - now_ms } else { 0 }) }
+    } else {
+        Option.None
+    }
+    let _ = std.sys.Poll.wait(mut r.poll, mut r.ready, timeout)?
+    r.pending_work = false
+    if r.requeue.len() > 0u64 {
+        for qev in r.requeue {
+            let found: bool = false
+            for i in 0u64..r.ready.len() {
+                if r.ready[i].token.raw == qev.token.raw {
+                    if qev.readable {
+                        r.ready[i].readable = true
+                    }
+                    found = true
+                    break
+                }
+            }
+            if !found {
+                r.ready.push(qev)
+            }
+        }
+        r.requeue.clear()
+    }
+}
+
+/// Waits until a descriptor is ready or the earliest deadline passes; a paused listener's backoff is one.
+pub fn Reactor.wait(mut r: Reactor, now_ms: u64) needs { std.sys.Poll } fails { std.sys.IoError } {
+    r.wait_until(now_ms, Option.None)?
+}
+
+/// Like [[Reactor.wait]], bounding each sleep to at most `max_wait_ms` when `max_wait_ms > 0`
+/// (so stoppable multi-shard servers wake promptly on an atomic stop signal).
+pub fn Reactor.wait_capped(mut r: Reactor, now_ms: u64, max_wait_ms: u64) needs { std.sys.Poll } fails { std.sys.IoError } {
+    let cap: Option<u64> = if max_wait_ms == 0 { Option.None } else { Option.Some(max_wait_ms) }
+    r.wait_until(now_ms, cap)?
+}
+
+/// Starts a drain from `now_ms` that is over `drain_ms` later: the listener stops being watched,
+/// each idle keep-alive connection (at least one answered request, nothing buffered) is released
+/// at once, and each writing one is told to close once its answers are out. A newly accepted
+/// connection with no answered request stays open up to `drain_ms` (and its own `idle_ms` or TLS
+/// handshake deadline) for its first request, answered with `Connection: close`; `drain_ms == 0`
+/// closes all connections at once. Asking twice keeps the deadline of the first ask.
+pub fn Reactor.begin_drain<T: Transport>(mut r: Reactor, mut t: T, now_ms: u64, drain_ms: u64) needs { std.sys.Poll } {
+    provide { NoSocketTransport } { begin_drain_core(mut r, mut t, now_ms, drain_ms) }
+}
+
+/// Like [[Reactor.begin_drain]], releasing idle connections through [[SocketTransport]].
+pub fn Reactor.begin_drain_sockets(mut r: Reactor, t: SocketTransport, now_ms: u64, drain_ms: u64) needs { std.sys.Net, std.sys.Poll } {
+    let none: NoTransport = NoTransport {}
+    provide { LiveSocketTransport(t) } { begin_drain_core(mut r, mut none, now_ms, drain_ms) }
+}
+
+priv fn begin_drain_core<T: Transport>(mut r: Reactor, mut t: T, now_ms: u64, drain_ms: u64) needs { std.sys.Poll, SocketTransportOps } {
+    if r.phase is ReactorPhase.Draining { return }
+    r.phase = ReactorPhase.Draining { until_ms: sat_add_ms(now_ms, drain_ms) }
+    r.accept_paused = Option.None
+    r.rearm_failures = 0
+    r.rearm_retry_at = Option.None
+    disarm_listener(mut r)
+    for s in 0..r.slots.len() {
+        match r.slots[s].state {
+            SlotState.Free => (),
+            SlotState.Open { fd } => {
+                let kind: u8 = r.slot_kind[s]
+                let tls_empty: bool = !SocketTransportOps.interest(fd, std.sys.Interest.empty()).contains(.Writable)
+                if kind == KIND_SSE {
+                    let queue: StreamQueue = if r.slots[s].conn.tx.len() <= r.slots[s].conn.sent && tls_empty { .Empty } else { .Pending }
+                    let deadline: DrainDeadline = if drain_ms == 0 { .Expired } else { .Active }
+                    if stream_drain_close_reason(get_sse_slot(r, s), queue, deadline) is .Some(reason) {
+                        release_with_reason(mut r, mut t, s, reason)
+                    }
+                } else if kind == KIND_DETACH {
+                    if drain_ms == 0 {
+                        release(mut r, mut t, s)
+                    }
+                } else if drain_ms == 0 || (tls_empty && (is_idle_keepalive(r.slots[s].conn) || r.slots[s].conn.phase() is Phase.Upgraded)) {
+                    release(mut r, mut t, s)
+                } else {
+                    r.slots[s].conn.close_after_write()
+                }
+            }
+        }
+    }
+    drain_closed(mut r)
+}
+
+/// Whether a drain is under way.
+pub fn Reactor.is_draining(r: Reactor) -> bool { r.phase is ReactorPhase.Draining }
+
+/// Returns this reactor's non-zero process-unique identifier (for example to call
+/// [[SseHub.release_reactor]] after driving a manual [[Reactor]] with [[flush_sse_hub]] or
+/// [[Reactor.dispatch_exchange]]).
+@inline
+pub fn Reactor.id(r: Reactor) -> u64 { r.id }
+
+/// Whether a drain is under way and has nothing left to serve.
+pub fn Reactor.is_drained(r: Reactor) -> bool { r.phase is ReactorPhase.Draining && r.open == 0 }
+
+/// Whether a server takes another turn on `r`. It stops once its drain has ended or the task scope it runs
+/// in is cancelled; closing `r` then ends the connections still open.
+priv fn keeps_serving(r: Reactor) -> bool { !r.is_drained() && !std.tasks.scope_cancelled() }
+
+/// An owned handle that ends this reactor's wait from another thread, tagged `std.sys.WAKE_TOKEN`.
+pub fn Reactor.waker(mut r: Reactor) -> std.sys.Waker fails { std.sys.IoError } {
+    r.poll.waker(std.sys.WAKE_TOKEN)?
+}
+
+/// Watches `fd` (a tracked `BorrowedFd` from `Signals.poll_fd`) under [[SIGNAL_TOKEN]], so a
+/// signal ends a wait the way a ready connection would; `dispatch` answers it with nothing to do.
+pub fn Reactor.watch_signal_fd(mut r: Reactor, fd: std.os.BorrowedFd) needs { std.sys.Poll } fails { std.sys.IoError } {
+    std.sys.Poll.register_fd(mut r.poll, fd, std.sys.Token { raw: SIGNAL_TOKEN }, std.sys.Interest.of(.Readable))?
+}
+
+/// Stops watching a signal descriptor (a descriptor already dropped from the queue is not a failure).
+pub fn Reactor.unwatch_signal_fd(mut r: Reactor, fd: std.os.BorrowedFd) needs { std.sys.Poll } {
+    std.sys.Poll.deregister_fd(mut r.poll, fd) ?? ()
+}
+
+/// Whether `c` has answered at least one request and waits in `Reading` with nothing buffered, so
+/// a drain can release it at once. A newly accepted connection with no answered request stays open
+/// up to `drain_ms` (and its own `idle_ms` or TLS handshake deadline) for its first request,
+/// answered with `Connection: close`, while `drain_ms == 0` closes it immediately.
+priv fn is_idle_keepalive(c: Conn) -> bool {
+    c.req_state.count > 0 && c.phase() is .Reading && c.rx.len() == c.at
+}
+
+/// The one dispatch loop under [[Reactor.dispatch_with]] and
+/// [[Reactor.dispatch_stream]]: accept on the listener, service ready connections (rejecting
+/// stale generational tokens, calling `on_bytes` with the slot's [[ConnId]] and whether a drain
+/// is under way), flush pipelined answers, then run due timers.
+priv fn dispatch_core<T: Transport>(mut r: Reactor, mut t: T, now: Now, on_bytes: |mut Conn, ConnId, bool| -> DriveResult) needs { std.sys.Poll, SocketTransportOps, ConnHandlerOps } fails { std.sys.IoError } {
+    let cfg: Config = r.cfg
+    defer drain_closed(mut r)
+    for i in 0..r.ready.len() {
+        let ev: std.sys.PollEvent = r.ready[i]
+        if ev.token.raw == LISTENER {
+            if !(r.phase is ReactorPhase.Draining) { accept_all(mut r, mut t, now.ms)? }
+            continue
+        }
+        if ev.token.raw == SIGNAL_TOKEN || ev.token.raw == std.sys.WAKE_TOKEN.raw || (ev.token.raw & EGRESS_TOKEN_BIT) != 0u64 { continue }
+        let slot: u64 = slot_of_token(ev.token.raw)
+        let gen: u32 = gen_of_token(ev.token.raw)
+        if slot >= r.slots.len() || !(r.slots[slot].state is SlotState.Open { .. }) || r.gens[slot] != gen {
+            continue
+        }
+        let kind: u8 = r.slot_kind[slot]
+        if kind == KIND_SSE {
+            sse_on_event(mut r, mut t, slot, ev, now.ms)
+            continue
+        }
+        if kind == KIND_DETACH {
+            detach_on_event(mut r, mut t, slot, ev, now.ms)
+            continue
+        }
+        let id: ConnId = ConnId { slot: slot.to_u32(), gen }
+        let closed_hup: bool = ev.hangup && !ev.readable && r.slots[slot].conn.phase() is Phase.Closing { .. }
+        if ready_before(mut r, mut t, slot, ev.error || closed_hup, now) is .Some((before, got)) {
+            let draining: bool = r.phase is ReactorPhase.Draining
+            if got {
+                let outcome: DriveResult = if ConnHandlerOps.is_active() {
+                    received_handler_service_core(mut r.slots[slot].conn, cfg, now, draining)
+                    DriveResult.None
+                } else {
+                    on_bytes(mut r.slots[slot].conn, id, draining)
+                }
+                recycle_rx_if_drained(mut r, slot)
+                apply_drive_result(mut r, slot, outcome, now.ms)
+            }
+            if draining && r.slot_kind[slot] == KIND_HTTP { r.slots[slot].conn.close_after_write() }
+            while flush_owed(mut r, mut t, slot, ev.hangup, now.ms) {
+                let outcome2: DriveResult = if ConnHandlerOps.is_active() {
+                    received_handler_service_core(mut r.slots[slot].conn, cfg, now, draining)
+                    DriveResult.None
+                } else {
+                    on_bytes(mut r.slots[slot].conn, id, draining)
+                }
+                recycle_rx_if_drained(mut r, slot)
+                apply_drive_result(mut r, slot, outcome2, now.ms)
+                if draining && r.slot_kind[slot] == KIND_HTTP { r.slots[slot].conn.close_after_write() }
+                if r.slots[slot].conn.tx.len() == 0 { break }
+            }
+            settle(mut r, mut t, slot, before)
+        }
+    }
+    finish_turn(mut r, mut t, now)
+}
+
+priv fn dispatch_with_core<T: Transport, H: Handler + ?Discard>(mut r: Reactor, mut t: T, mut h: H, now: Now) needs { std.sys.Poll, SocketTransportOps, ConnHandlerOps } fails { std.sys.IoError } {
+    let cfg: Config = r.cfg
+    dispatch_core(mut r, mut t, now,
+        |mut c: Conn, _id: ConnId, draining: bool| -> DriveResult {
+            if draining {
+                received_with_closing(mut c, mut h, cfg, now)
+            } else {
+                received_with(mut c, mut h, cfg, now)
+            }
+            DriveResult.None
+        })?
+}
+
+priv fn dispatch_handler_core<T: Transport>(mut r: Reactor, mut t: T, now: Now) needs { std.sys.Poll, SocketTransportOps, ConnHandlerOps } fails { std.sys.IoError } {
+    dispatch_core(mut r, mut t, now,
+        |mut _c: Conn, _id: ConnId, _draining: bool| -> DriveResult { DriveResult.None })?
+}
+
+/// Handles what the last `wait` reported, then every deadline due by `now`, driving a low-level
+/// [[Handler]]: accepts on the listener, reads and writes on each ready connection, and `tick`s
+/// each expired phase.
+pub fn Reactor.dispatch_with<T: Transport, H: Handler + ?Discard>(mut r: Reactor, mut t: T, mut h: H, now: Now) needs { std.sys.Poll } fails { std.sys.IoError } {
+    provide { NoSocketTransport, NoConnHandlerOps } { dispatch_with_core(mut r, mut t, mut h, now)? }
+}
+
+/// Like [[Reactor.dispatch_with]], using [[SocketTransport]].
+pub fn Reactor.dispatch_with_sockets<H: Handler + ?Discard>(mut r: Reactor, t: SocketTransport, mut h: H, now: Now) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let none: NoTransport = NoTransport {}
+    provide { LiveSocketTransport(t), NoConnHandlerOps } { dispatch_with_core(mut r, mut none, mut h, now)? }
+}
+
+priv fn finish_turn<T: Transport>(mut r: Reactor, mut t: T, now: Now) needs { std.sys.Poll, SocketTransportOps } {
+    let cfg: Config = r.cfg
+    while r.timers.pop_due(now.ms) is .Some(slot) {
+        if slot >= r.slots.len() || !(r.slots[slot].state is SlotState.Open { .. }) { continue }
+        let kind: u8 = r.slot_kind[slot]
+        if kind == KIND_SSE {
+            sse_on_timer(mut r, mut t, slot, now.ms)
+            continue
+        }
+        if kind == KIND_DETACH {
+            release(mut r, mut t, slot)
+            continue
+        }
+        if r.slots[slot].state is SlotState.Open { fd } {
+            if SocketTransportOps.deadline(fd) is .Some(due) && due <= now.ms {
+                r.failed = r.failed + 1
+                release(mut r, mut t, slot)
+                continue
+            }
+            if http_tls_write_deadline(r.slots[slot].conn.phase(), fd) is .Some(wdl) {
+                r.timers.set(slot, Option.Some(wdl))
+                continue
+            }
+        }
+        let before: Phase = r.slots[slot].conn.phase()
+        tick(mut r.slots[slot].conn, cfg, now)
+        settle(mut r, mut t, slot, before)
+    }
+    if r.phase is ReactorPhase.Draining { until_ms } {
+        // Both dispatch_core and app_service.dispatch_service_core end here; retry once if a
+        // LISTENER event fires after an earlier deregister failure left the listener armed.
+        if r.listen_armed {
+            for i in 0..r.ready.len() {
+                if r.ready[i].token.raw == LISTENER {
+                    disarm_listener(mut r)
+                    break
+                }
+            }
+        }
+        let expired: bool = now.ms >= until_ms
+        for s in 0..r.slots.len() {
+            match r.slots[s].state {
+                SlotState.Open { fd } => {
+                    let kind: u8 = r.slot_kind[s]
+                    if kind == KIND_SSE {
+                        let tx_empty = r.slots[s].conn.tx.len() <= r.slots[s].conn.sent
+                            && !SocketTransportOps.interest(fd, std.sys.Interest.empty()).contains(.Writable)
+                        let queue: StreamQueue = if tx_empty { .Empty } else { .Pending }
+                        let deadline: DrainDeadline = if expired { .Expired } else { .Active }
+                        if stream_drain_close_reason(get_sse_slot(r, s), queue, deadline) is .Some(reason) {
+                            release_with_reason(mut r, mut t, s, reason)
+                        }
+                    } else if kind == KIND_DETACH {
+                        if expired {
+                            release(mut r, mut t, s)
+                        }
+                    } else if expired || (!SocketTransportOps.interest(fd, std.sys.Interest.empty()).contains(.Writable) && (is_idle_keepalive(r.slots[s].conn) || r.slots[s].conn.phase() is Phase.Upgraded)) {
+                        release(mut r, mut t, s)
+                    }
+                }
+                SlotState.Free => (),
+            }
+        }
+    }
+    drain_closed(mut r)
+}
+
+priv fn drain_closed(mut r: Reactor) {
+    for s in r.closed { r.free.push(s) }
+    r.closed.clear()
+}
+
+/// Accepts waiting connections into slots, at most [[ACCEPT_BUDGET]] of them in one turn: a flood
+/// spends the budget and leaves the rest of the backlog to the next turn, whose level-triggered
+/// listener reports it again. One the queue will not watch is closed and its slot stays free, so a
+/// failed registration costs neither a descriptor nor a slot. A kernel out of descriptors pauses
+/// the listener instead of asking a level-triggered queue again at once.
+priv fn accept_all<T: Transport>(mut r: Reactor, mut t: T, now_ms: u64) needs { std.sys.Poll, SocketTransportOps } fails { std.sys.IoError } {
+    let cfg: Config = r.cfg
+    for _i in 0..ACCEPT_BUDGET {
+        if cfg.queue_at_cap && r.open >= r.max_conns {
+            sync_cap_listener(mut r)
+            break
+        }
+        match transport_accept(mut t) {
+            Accepted.Conn { fd } => {
+                if r.open >= r.max_conns {
+                    transport_close(mut t, fd)
+                    continue
+                }
+                let slot: u64 = if r.free.len() > 0 { r.free[r.free.len() - 1].to_u64() } else { r.slots.len() }
+                let gen: u32 = if slot < r.gens.len() { r.gens[slot] } else { 1u32 }
+                let init_bits: std.sys.Interest = SocketTransportOps.interest(fd, std.sys.Interest.of(.Readable))
+                let watched: bool = try { std.sys.Poll.register(mut r.poll, fd, slot_token(slot, gen), init_bits)?; true }
+                    catch { std.sys.IoError { kind: _, path: _ } => false }
+                if !watched {
+                    transport_close(mut t, fd)
+                    continue
+                }
+                let accepted_conn: Conn = Conn.open(cfg, now_ms)
+                accepted_conn.state.flags = accepted_conn.state.flags | STATE_POOL_RX
+                if slot == r.slots.len() {
+                    r.slots.push(ConnSlot { state: SlotState.Open { fd }, conn: move accepted_conn })
+                    r.gens.push(1u32)
+                    r.slot_kind.push(KIND_HTTP)
+                    r.watched.push(init_bits)
+                } else {
+                    r.free.truncate(r.free.len() - 1)
+                    r.slots[slot] = ConnSlot { state: SlotState.Open { fd }, conn: move accepted_conn }
+                    r.slot_kind[slot] = KIND_HTTP
+                    r.watched[slot] = init_bits
+                }
+                r.timers.set(slot, min_opt_u64(r.slots[slot].conn.phase().deadline(), SocketTransportOps.deadline(fd)))
+                r.open = r.open + 1
+            }
+            Accepted.Empty => break,
+            Accepted.Retry => continue,
+            Accepted.Starved => { pause_accepts(mut r, now_ms); break }
+            Accepted.Failed { code } => fail std.sys.io_of(code, "listener"),
+        }
+    }
+}
+
+priv fn ready_before<T: Transport>(mut r: Reactor, mut t: T, slot: u64, failed: bool, now: Now) -> Option<(Phase, bool)> needs { SocketTransportOps } {
+    if slot >= r.slots.len() { return .None }
+    let fd: i32 = match r.slots[slot].state {
+        SlotState.Open { fd } => fd,
+        SlotState.Free => return .None,
+    }
+    let before: Phase = r.slots[slot].conn.phase()
+    let got: bool = false
+    let skip_read: bool = false
+    let resumed: bool = take_resumed(mut r.slots[slot].conn)
+    let tls_due: Option<u64> = SocketTransportOps.deadline(fd)
+    let tls_wdl: Option<u64> = http_tls_write_deadline(before, fd)
+    if failed || before is Phase.Upgraded {
+        r.slots[slot].conn.hung_up()
+        skip_read = true
+    } else if tls_due is .Some(due) && due <= now.ms {
+        r.failed = r.failed + 1
+        r.slots[slot].conn.hung_up()
+        skip_read = true
+    } else if !resumed && tls_wdl is .None && before.deadline() is .Some(due) && due <= now.ms {
+        tick(mut r.slots[slot].conn, r.cfg, now)
+        skip_read = true
+    } else if SocketTransportOps.interest(fd, std.sys.Interest.empty()).contains(.Writable) && interest(r.slots[slot].conn) != Interest.Write {
+        match SocketTransportOps.flush_pending(fd) {
+            Flow.Failed => { r.failed = r.failed + 1; r.slots[slot].conn.hung_up(); skip_read = true },
+            Flow.Ended => { r.slots[slot].conn.hung_up(); skip_read = true },
+            Flow.Blocked | Flow.Moved { .. } => {
+                if before is Phase.Closing { .. } { skip_read = true }
+            },
+        }
+    }
+    if resumed && interest(r.slots[slot].conn) == Interest.Read {
+        // Bytes kept behind a worker's reply run first. The socket is read once they are answered.
+        got = true
+    } else if !skip_read && interest(r.slots[slot].conn) == Interest.Read {
+        if r.slots[slot].conn.rx.cap() == 0 && r.rx_pool.len() > 0 {
+            if (try r.rx_pool.pop()).ok() is .Some(pooled) {
+                r.slots[slot].conn.rx = move pooled
+            }
+        }
+        if has_body_len_hint(r.slots[slot].conn) && SocketTransportOps.is_live() {
+            // Only batch bounded live-socket reads so `RX_BODY_READ_MAX` is strictly enforced per
+            // turn; level-triggered polling ensures a budget break re-fires on the next wait.
+            let budget: u64 = RX_BODY_READ_MAX
+            loop {
+                if !has_body_len_hint(r.slots[slot].conn) || budget == 0 { break }
+                let spare: u64 = std.num.min<u64>(prepare_rx_for_body(mut r.slots[slot].conn, r.cfg), budget)
+                if spare == 0 { break }
+                let wipe: bool = wants_wipe_rx(r.slots[slot].conn)
+                match transport_read_wipe_aware(mut t, fd, mut r.slots[slot].conn, spare, wipe, false) {
+                    Flow.Moved { n } => {
+                        got = true
+                        if n == 0 || n < spare || n >= budget { break }
+                        budget = budget - n
+                        if rx_body_bounds(r.slots[slot].conn, r.cfg) is .None { break }
+                    },
+                    Flow.Ended => { r.slots[slot].conn.hung_up(); got = false; break },
+                    Flow.Blocked => break,
+                    Flow.Failed => { r.failed = r.failed + 1; r.slots[slot].conn.hung_up(); got = false; break },
+                }
+            }
+        } else {
+            let spare: u64 = if has_body_len_hint(r.slots[slot].conn) {
+                prepare_rx_for_body(mut r.slots[slot].conn, r.cfg)
+            } else {
+                SERVE_READ
+            }
+            let wipe: bool = wants_wipe_rx(r.slots[slot].conn)
+            match transport_read_wipe_aware(mut t, fd, mut r.slots[slot].conn, spare, wipe, false) {
+                Flow.Moved { n: _ } => got = true,
+                Flow.Ended => r.slots[slot].conn.hung_up(),
+                Flow.Blocked => (),
+                Flow.Failed => { r.failed = r.failed + 1; r.slots[slot].conn.hung_up() },
+            }
+        }
+    }
+    if got && before is .Reading { .. } && r.tx_spare.cap() > r.slots[slot].conn.tx.cap() {
+        r.slots[slot].conn.tx = take_buffer(mut r.tx_spare)
+    }
+    .Some((before, got))
+}
+
+priv fn flush_owed<T: Transport>(mut r: Reactor, mut t: T, slot: u64, hangup: bool, now_ms: u64) -> bool needs { std.sys.Poll, SocketTransportOps } {
+    let cfg: Config = r.cfg
+    let fd: i32 = match r.slots[slot].state {
+        SlotState.Open { fd } => fd,
+        SlotState.Free => return false,
+    }
+    let kind: u8 = r.slot_kind[slot]
+    if kind == KIND_SSE {
+        if drain_expired(r, now_ms) {
+            release_with_reason(mut r, mut t, slot, StreamCloseReason.Shutdown)
+        } else {
+            let _ = sse_flush_slot(mut r, mut t, slot, now_ms, true)
+        }
+        return false
+    }
+    if kind == KIND_DETACH {
+        if hangup || drain_expired(r, now_ms) {
+            release(mut r, mut t, slot)
+        } else {
+            detach_flush_and_sync(mut r, mut t, slot, now_ms)
+        }
+        return false
+    }
+    let phase: Phase = r.slots[slot].conn.phase()
+    // `KIND_HTTP` slots have no protocol consumer or detach owner for `Phase.Upgraded`.
+    if phase is .Upgraded {
+        release(mut r, mut t, slot)
+        return false
+    }
+    if phase is .Body { .. } {
+        if flush(mut r.slots[slot].conn, mut t, fd, cfg, now_ms, mut r.tx_spare) { r.failed = r.failed + 1 }
+        recycle_rx_if_drained(mut r, slot)
+        return false
+    }
+    if !(phase is .Writing { .. }) {
+        save_batch(mut r.slots[slot].conn.tx, mut r.tx_spare)
+        recycle_rx_if_drained(mut r, slot)
+        return false
+    }
+    if flush(mut r.slots[slot].conn, mut t, fd, cfg, now_ms, mut r.tx_spare) { r.failed = r.failed + 1 }
+    recycle_rx_if_drained(mut r, slot)
+    r.slots[slot].conn.phase() is Phase.Reading { until_ms: _ } && r.slots[slot].conn.owed()
+}
+
+/// Largest `tx` allocation kept in `Reactor.tx_spare` across flushes and slot releases.
+priv const TX_SPARE_MAX: u64 = 16_384;
+
+priv fn offer_tx_spare(mut tx: std.bytes.Bytes, mut spare: std.bytes.Bytes) {
+    if tx.cap() > IDLE_CAP && tx.cap() <= TX_SPARE_MAX && tx.cap() > spare.cap() {
+        spare = take_buffer(mut tx)
+    }
+}
+
+priv fn save_batch(mut tx: std.bytes.Bytes, mut spare: std.bytes.Bytes) {
+    if tx.len() == 0 { offer_tx_spare(mut tx, mut spare) }
+}
+
+/// Writes what c has to send until the socket is full or the answers are out; true on failure.
+priv fn flush<T: Transport>(mut c: Conn, mut t: T, fd: i32, cfg: Config, now_ms: u64, mut spare: std.bytes.Bytes) -> bool needs { SocketTransportOps } {
+    loop {
+        if interest(c) != Interest.Write { break false }
+        match transport_write(mut t, fd, c.tx, c.sent) {
+            Flow.Moved { n } => {
+                if record_write(mut c, n, cfg, now_ms) {
+                    save_batch(mut c.tx, mut spare)
+                    release_drained(mut c)
+                    break false
+                }
+                continue
+            }
+            Flow.Blocked => break false,
+            Flow.Ended => { c.hung_up(); break false }
+            Flow.Failed => { c.hung_up(); break true }
+        }
+    }
+}
+
+/// Updates `slot`'s poll registration when `bits` differs from the last registered mask. A
+/// connection the queue will not re-register is closed and freed like any other, returning `false`.
+/// No queue accepts an empty mask, so a slot that waits for nothing leaves the queue until a later
+/// call registers it again.
+priv fn sync_watch_with_reason<T: Transport>(mut r: Reactor, mut t: T, slot: u64, fd: i32, bits: std.sys.Interest, reason: StreamCloseReason) -> bool needs { std.sys.Poll, SocketTransportOps } {
+    let eff: std.sys.Interest = SocketTransportOps.interest(fd, bits)
+    if r.watched[slot] == eff { return true }
+    let tok: std.sys.Token = slot_token(slot, r.gens[slot])
+    let ok: bool = try {
+        if eff.is_empty() {
+            std.sys.Poll.deregister(mut r.poll, fd)?
+        } else if r.watched[slot].is_empty() {
+            std.sys.Poll.register(mut r.poll, fd, tok, eff)?
+        } else {
+            std.sys.Poll.modify(mut r.poll, fd, tok, eff)?
+        }
+        true
+    } catch { std.sys.IoError { kind: _, path: _ } => false }
+    if !ok {
+        release_with_reason(mut r, mut t, slot, reason)
+        return false
+    }
+    r.watched[slot] = eff
+    true
+}
+
+/// Returns the active layered-transport write deadline when a connection is in `Reading` or
+/// `Closing` while outbound TLS ciphertext (or `close_notify`) is still buffered in the transport,
+/// so `linger_ms` (including `0`) and `idle_ms` do not truncate backpressured writes before `write_ms`.
+priv fn http_tls_write_deadline(phase: Phase, fd: i32) -> Option<u64> needs { SocketTransportOps } {
+    if !(phase is Phase.Reading { .. } || phase is Phase.Closing { .. }) {
+        return Option.None
+    }
+    if !SocketTransportOps.interest(fd, std.sys.Interest.empty()).contains(.Writable) {
+        return Option.None
+    }
+    SocketTransportOps.deadline(fd)
+}
+
+/// After `slot`'s connection moved on from `before`: shuts our side as it starts closing, frees it
+/// once closed, else re-registers what it waits for (only when that changed) and re-times it. A
+/// connection the queue will not re-register is closed and freed like any other, never left
+/// holding its descriptor and slot with no event that could reach it.
+priv fn settle<T: Transport>(mut r: Reactor, mut t: T, slot: u64, before: Phase) needs { std.sys.Poll, SocketTransportOps } {
+    let fd: i32 = match r.slots[slot].state {
+        SlotState.Open { fd } => fd,
+        SlotState.Free => return,
+    }
+    if r.slot_kind[slot] != KIND_HTTP { return }
+    let phase: Phase = r.slots[slot].conn.phase()
+    if phase is Phase.Closed || phase is Phase.Upgraded {
+        release(mut r, mut t, slot)
+        return
+    }
+    recycle_rx_if_drained(mut r, slot)
+    if phase is Phase.Closing { until_ms: _ } && !(before is Phase.Closing { until_ms: _ }) {
+        transport_shutdown_write(mut t, fd)
+    }
+    let bits: std.sys.Interest = if interest(r.slots[slot].conn) == Interest.Write { std.sys.Interest.of(.Writable) } else { std.sys.Interest.of(.Readable) }
+    if !sync_watch_with_reason(mut r, mut t, slot, fd, bits, StreamCloseReason.Shutdown) { return }
+    if bits == std.sys.Interest.of(.Readable) && SocketTransportOps.has_buffered_read(fd) {
+        requeue_slot_read(mut r, slot)
+    }
+    let dl: Option<u64> = match http_tls_write_deadline(phase, fd) {
+        .Some(wdl) => Option.Some(wdl),
+        .None => min_opt_u64(phase.deadline(), SocketTransportOps.deadline(fd)),
+    }
+    r.timers.set(slot, dl)
+}
+
+/// Closes `slot`'s descriptor and frees the slot once this turn ends.
+priv fn release<T: Transport>(mut r: Reactor, mut t: T, slot: u64) needs { std.sys.Poll, SocketTransportOps } {
+    release_with_reason(mut r, mut t, slot, StreamCloseReason.Shutdown)
+}
+
+/// Like [[release]], recording a [[ClosedStream]] notification with `reason` when `slot` holds a
+/// live SSE stream.
+priv fn release_with_reason<T: Transport>(mut r: Reactor, mut t: T, slot: u64, reason: StreamCloseReason) needs { std.sys.Poll, SocketTransportOps } {
+    let cfg: Config = r.cfg
+    let fd: i32 = match r.slots[slot].state {
+        SlotState.Open { fd } => fd,
+        SlotState.Free => return,
+    }
+    let clean_sse: bool = false
+    if r.slot_kind[slot] == KIND_SSE {
+        let id: ConnId = ConnId { slot: slot.to_u32(), gen: r.gens[slot] }
+        r.closed_streams.push(ClosedStream { id, reason })
+        if get_sse_slot(r, slot) is .Some(ss) {
+            if ss.pause_reads { mark_wipe_rx(mut r.slots[slot].conn) }
+            if reason is .Closed && !(ss.finish is .Open) {
+                clean_sse = true
+            }
+        }
+        let _ = r.sse.remove(slot)
+    }
+    if clean_sse {
+        transport_shutdown_write(mut t, fd)
+    }
+    std.sys.Poll.deregister(mut r.poll, fd) ?? ()
+    transport_close(mut t, fd)
+    r.timers.set(slot, Option.None)
+    recycle_rx_on_close(mut r, slot)
+    offer_tx_spare(mut r.slots[slot].conn.tx, mut r.tx_spare)
+    r.slots[slot] = ConnSlot { state: SlotState.Free, conn: Conn.open(cfg, 0) }
+    r.slot_kind[slot] = KIND_HTTP
+    r.watched[slot] = std.sys.Interest.empty()
+    r.gens[slot] = next_gen(r.gens[slot])
+    r.closed.push(slot.to_u32())
+    r.open = r.open - 1
+    sync_cap_listener(mut r)
+}

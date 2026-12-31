@@ -1,0 +1,188 @@
+namespace core
+
+// Order breaks ties, as in web/server/lib/tts/language-detect.ts.
+priv fn speech_words(cyrillic: bool) -> Vec<(str, str)> {
+    if cyrillic { return [
+        ("uk", "і та що це не як для він вона але або також тільки вже якщо його цей ця бути коли"),
+        ("ru", "и что это не как для он она но или также только уже если его этот эта быть когда чтобы"),
+        ("bg", "това има или съм да на че със за от файла какво може вече ако е"),
+    ] }
+    [
+        ("en", "the and is to of that you with for this are it not have can will your from which when"),
+        ("de", "und der die das ist nicht mit ein eine auch sich auf für wird werden oder aber wenn sind kann"),
+        ("fr", "le la les et est une des pour que qui dans pas vous sur avec sont nous cette mais plus"),
+        ("es", "el la los las que es una por para con del como pero más este esta son tiene puede también"),
+        ("it", "il la che di è una per non con del della come sono anche questo questa gli nel più essere"),
+        ("pt", "o a os as que é uma para com não do da como mas também este esta são você pode"),
+        ("pl", "i nie jest się na to że jak ale dla oraz przez czy tym jego można jeśli tego które także"),
+        ("nl", "de het een en van is niet dat met voor ook zijn maar als wordt deze kan naar bij dan"),
+        ("cs", "a je se na to že jak ale pro nebo jsou může také tento když jeho které být aby ještě"),
+        ("tr", "ve bir bu için ile de da ama gibi daha var olarak çok ne her kadar sonra değil olan ise"),
+        ("sv", "och att det är en som för inte med till den kan har ett men också eller från när vara jag ska"),
+        ("da", "jeg og ikke har det skal er til med filen kan den du som en"),
+        ("et", "on kas ja see kui ei mis ma sa selle või saab faili nüüd"),
+        ("fi", "on ja ei tai että se voit tämä nyt tiedoston myös jos olen kun"),
+        ("hr", "je da sam li što koji za datoteku ako kako nije želiš mogu ovo"),
+        ("hu", "az hogy és nem egy meg ezt fájlt már kell problémát megnyissam"),
+        ("id", "yang dan di ini untuk tidak dengan saya anda sudah bisa ada akan apakah"),
+        ("lt", "ir kad ar yra tai jau dabar jei galiu kaip failą galite su bet"),
+        ("lv", "un vai ir ka tas šo failu jau var lai ar tagad es jūs"),
+        ("ro", "și este să în pentru am cu care nu mai acest fișierul acum poți"),
+        ("sk", "sa som sú ako pre ale tento nie alebo ak môžem súbor teraz už"),
+        ("sl", "je sem ali naj za datoteko lahko zdaj ki da če pri tudi"),
+        ("vi", "tôi và của đã là có không để bạn này trong cho được"),
+    ]
+}
+
+priv fn speech_marker(source: str, lower: str) -> str {
+    for (language, chars) in [
+        ("vi", "ạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹơư"),
+        ("ro", "șț"), ("hu", "őű"), ("lv", "ģķļņ"), ("lt", "ėįų"), ("sk", "ľĺŕ"),
+        ("da", "æø"), ("pl", "łęąńśźż"), ("cs", "řěůťďň"), ("tr", "ğışİ"),
+        ("pt", "ãõ"), ("es", "ñ¿¡"), ("de", "ß"), ("fr", "œ"), ("sv", "å"),
+    ] {
+        let exact = language == "tr" || language == "es" || language == "de"
+        for c in chars.chars() {
+            let s = ""
+            std.text.push_char(mut s, c)
+            if (exact && source.contains(s)) || (!exact && lower.contains(s)) { return language.clone() }
+        }
+    }
+    ""
+}
+
+priv fn speech_detection(c: Call, language: str, script: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    c.set(result, "language", c.string(language)?)?
+    c.set(result, "script", c.string(script)?)?
+    result
+}
+
+priv fn speech_language(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let source = c.text(c.arg(0))?
+    let words = c.text(c.arg(1))?.split(" ")
+    let scripts: Vec<str> = ["hangul", "kana", "han", "cyrillic", "greek", "arabic", "hebrew", "thai", "devanagari", "latin"]
+    let counts: Vec<u64> = [0,0,0,0,0,0,0,0,0,0]
+    let letters: u64 = 0
+    let technical: u64 = 0
+    let run: u64 = 0
+    let capitals: u64 = 0
+    let camel = false
+    let last_lower = false
+    let uk: u64 = 0
+    let ru: u64 = 0
+    let russian_only = false
+    let lower = ""
+    for c in "$source ".chars() {
+        let ascii = c >= 65 && c <= 90 || c >= 97 && c <= 122
+        if ascii {
+            run += 1
+            if c <= 90 { capitals += 1; camel = camel || last_lower }
+            last_lower = c >= 97
+        } else {
+            if camel || (run >= 2 && capitals == run) { technical += run }
+            run = 0
+            capitals = 0
+            camel = false
+            last_lower = false
+        }
+        let i: u64 = if c >= 0xac00 && c <= 0xd7af || c >= 0x1100 && c <= 0x11ff || c >= 0x3130 && c <= 0x318f { 0 }
+            else if c >= 0x3040 && c <= 0x30ff { 1 }
+            else if c >= 0x4e00 && c <= 0x9fff || c >= 0x3400 && c <= 0x4dbf { 2 }
+            else if c >= 0x400 && c <= 0x4ff { 3 }
+            else if c >= 0x370 && c <= 0x3ff { 4 }
+            else if c >= 0x600 && c <= 0x6ff { 5 }
+            else if c >= 0x590 && c <= 0x5ff { 6 }
+            else if c >= 0xe00 && c <= 0xe7f { 7 }
+            else if c >= 0x900 && c <= 0x97f { 8 }
+            else if ascii || c >= 0xc0 && c <= 0x24f { 9 } else { 10 }
+        if i < 10 { counts[i] += 1; letters += 1 }
+        let ch = std.text.lower_char(c)
+        if ch == 0x456 || ch == 0x457 || ch == 0x454 || ch == 0x491 { uk += 1 }
+        if ch == 0x44b || ch == 0x44d || ch == 0x451 { russian_only = true; ru += 1 }
+        if ch == 0x44a { ru += 1 }
+        std.text.push_char(mut lower, ch)
+    }
+    if letters == 0 { return speech_detection(c, "en", "latin")? }
+    let prose = letters - technical
+    if counts[1] > 0 && (counts[1] + counts[2]) * 10 >= prose * 3 { return speech_detection(c, "ja", "kana")? }
+    if counts[2] > 0 && counts[2] * 10 >= prose * 3 { return speech_detection(c, "zh", "han")? }
+    let script: u64 = 0
+    for j in 1..10 { if counts[j] > counts[script] { script = j } }
+    let languages: Vec<str> = ["ko", "", "", "", "el", "ar", "he", "th", "hi", ""]
+    if !languages[script].is_empty() { return speech_detection(c, languages[script], scripts[script])? }
+    let lists = speech_words(script == 3)
+    let hits: Map<str, u64> = Map.new()
+    for (_, list) in lists { for word in list.split(" ") { hits.insert(word.clone(), 0) } }
+    let bg = false
+    let hints: Vec<str> = ["това","съм","че","от","какво","може","вече","ако","е","отворя"]
+    let mixed: u64 = 0
+    for word in words {
+        if hits.lookup(word) is .Some(n) { hits.insert(word.clone(), n + 1) }
+        if script == 3 {
+            if word.contains("ъ") || hints.contains(word) { bg = true }
+        } else if uk > 0 && mixed < 2 {
+            for c in word.chars() {
+                if c >= 0x430 && c <= 0x44f || c == 0x456 || c == 0x457 || c == 0x454 || c == 0x491 { mixed += 1; break }
+            }
+        }
+    }
+    let scores: Map<str, u64> = Map.new()
+    let best = "en"
+    let top: u64 = 0
+    for (language, list) in lists {
+        let score: u64 = 0
+        for word in list.split(" ") { score += hits.lookup(word) ?? 0 }
+        scores.insert(language.clone(), score)
+        if score > top { top = score; best = language.clone() }
+    }
+    if script == 3 {
+        if uk == 0 && !russian_only && bg && best == "bg" && top >= 2 { return speech_detection(c, "bg", "cyrillic")? }
+        if uk != ru { return speech_detection(c, if uk > ru { "uk" } else { "ru" }, "cyrillic")? }
+        let a = scores.lookup("uk") ?? 0
+        let b = scores.lookup("ru") ?? 0
+        if b > a || b == a && ru > 0 { return speech_detection(c, "ru", "cyrillic")? }
+        return speech_detection(c, "uk", "cyrillic")?
+    }
+    let marked = speech_marker(source, lower)
+    if marked.is_empty() && top == 0 && mixed >= 2 { return speech_detection(c, "uk", "cyrillic")? }
+    if !marked.is_empty() && (scores.lookup(marked) ?? 0) * 2 >= top { best = marked.clone() }
+    let result = speech_detection(c, best, scripts[script])?
+    let evidence = c.object()?
+    c.set(evidence, "words", c.number(if words.len() == 1 && words[0].is_empty() { 0.0 } else { words.len().to_f64() })?)?
+    c.set(evidence, "matches", c.number((scores.lookup(best) ?? 0).to_f64())?)?
+    c.set(evidence, "marked", c.boolean(best == marked))?
+    c.set(result, "latinEvidence", evidence)?
+    result
+}
+
+priv fn speech_voice(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let language = c.text(c.arg(0))?
+    let voices = c.arg(1)
+    let prefixes: Vec<str> = []
+    for prefix in "en_US en_GB uk_UA ru_RU de_DE fr_FR fr_CA es_ES es_MX it_IT pt_BR pt_PT pl_PL nl_NL nl_BE cs_CZ tr_TR sv_SE zh_CN zh_TW zh_HK ja_JP ko_KR el_GR ar_001 ar_SA he_IL th_TH hi_IN".split(" ") {
+        if prefix.starts_with("${language}_") { prefixes.push(prefix.clone()) }
+    }
+    prefixes.push(language.clone())
+    let length = core.napi.js_f64(c.env, c.get(voices, "length")?)?.to_u64()
+    for prefix in prefixes {
+        let first: Option<u64> = .None
+        for i in 0..length {
+            let voice = c.get(voices, "$i")?
+            let locale = c.text(c.get(voice, "locale")?)?
+            if locale != prefix && !locale.starts_with("${prefix}_") { continue }
+            let name = c.get(voice, "name")?
+            if first.is_none() { first = .Some(name) }
+            let lower = c.text(c.method(name, "toLowerCase", [])?)?
+            if lower.contains("(enhanced)") || lower.contains("(premium)") { return name }
+        }
+        if first is .Some(name) { return name }
+    }
+    c.null()
+}
+
+priv fn speech_locale(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, c.arg(0))? { return c.null() }
+    let language = c.text(c.arg(0))?.replace("-", "_").split("_")
+    c.method(c.string(language[0])?, "toLowerCase", [])?
+}

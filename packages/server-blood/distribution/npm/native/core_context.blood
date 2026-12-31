@@ -1,0 +1,96 @@
+namespace core
+
+pub fn core_call_context(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let action = c.text(c.arg(0))?
+    let payload = c.arg(1)
+    let session = c.arg(2)
+    let out = delta_copy(c, c.arg(3))?
+    let call_id = c.get(payload, "callID")?
+    let message = c.get(payload, "messageID")?
+    if core.napi.js_truthy(c.env, session)? { c.set(out, "contextSessionId", session)? }
+    if nonempty(c, call_id)? { c.set(out, "contextCallId", c.method(call_id, "trim", [])?)? }
+    let publish = action == "lead.publish" || action == "lead.digest" || (action == "report.send" && core.napi.js_truthy(c.env, c.get(payload, "poolFence")?)?)
+    if publish && core.napi.js_truthy(c.env, session)? && nonempty(c, message)? {
+        c.set(out, "contextMessageId", c.method(message, "trim", [])?)?
+    }
+    if action == "secret.run" && core.napi.js_is(c.env, c.get(payload, "tool")?, "openchamber_secret")? {
+        c.set(out, "secretRunAuthorized", c.boolean(true))?
+    }
+    out
+}
+
+priv fn normalized_address(c: Call, value: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if missing_value(c, value)? { return "" }
+    let text = c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [value])?
+    let address = c.text(c.method(c.method(text, "trim", [])?, "toLowerCase", [])?)?
+    if address.starts_with("::ffff:") { return address[7..address.len()].clone() }
+    address
+}
+
+pub fn core_callback_address(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let check = core.napi.js_is_true(c.env, c.arg(1))?
+    let candidate = if check { normalized_address(c, c.arg(2))? } else { "" }
+    if candidate == "127.0.0.1" || candidate == "::1" { return c.boolean(true) }
+    let host = normalized_address(c, c.call(c.arg(0), c.undefined(), [])?)?
+    let wildcard = host == "" || host == "0.0.0.0" || host == "::"
+    if check { return c.boolean(!wildcard && candidate == host) }
+    if wildcard { return c.string("127.0.0.1")? }
+    if host.contains(":") { return c.string("[$host]")? }
+    c.string(host)?
+}
+
+pub fn core_brief_fill(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let count: u64 = 0
+    for _ch in c.text(c.arg(0))?.chars() { count += 1 }
+    let over = if count > 12000 { count - 12000 } else { 0 }
+    let out = c.object()?
+    c.set(out, "length", c.number(count.to_f64())?)?
+    c.set(out, "limit", c.number(12000.0)?)?
+    c.set(out, "excess", c.number(over.to_f64())?)?
+    if over > 0 {
+        c.set(out, "warning", c.string("Brief: $count characters, $over over the recommended 12000. Keep work status on lead.board.")?)?
+    }
+    out
+}
+
+pub fn core_brief_direction(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let marker = c.string("<!-- lead strands: set and closed with lead.brief strands -->")?
+    let file = c.arg(0)
+    if !core.napi.js_is_true(c.env, c.method(file, "includes", [marker])?)? { return file }
+    let rows = c.method(file, "split", [c.arg(1)])?
+    let kept = Vec.new<u64>()
+    let legacy = false
+    let status = false
+    for i in 0..core.napi.js_len(c.env, rows)?.to_u64() {
+        let line = core.napi.js_at(c.env, rows, i.to_u32())?
+        let text = c.method(line, "trim", [])?
+        if core.napi.js_same(c.env, text, marker)? {
+            legacy = true
+            continue
+        }
+        if legacy {
+            if core.napi.js_is(c.env, text, "## Strands")? { continue }
+            if visible_test(c, "heading", line)? {
+                status = visible_test(c, "status", c.method(line, "trimEnd", [])?)?
+                if !status { legacy = false }
+            }
+            if status { continue }
+        }
+        kept.push(line)
+    }
+    c.method(core.napi.js_list(c.env, kept)?, "join", [c.string("\n")?])?
+}
+
+pub fn core_unread(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let session = c.arg(0)
+    let times = c.arg(2)
+    if missing_value(c, times)? { return session }
+    let idle = delta_count(c, times, "idle")?
+    if idle > core.napi.js_f64(c.env, c.arg(1))? { return session }
+    if !missing_value(c, c.get(times, "viewed")?)? && delta_count(c, times, "viewed")? >= idle { return session }
+    let out = delta_copy(c, session)?
+    let time = delta_copy(c, c.get(session, "time")?)?
+    c.set(time, "viewed", c.get(times, "idle")?)?
+    c.set(out, "time", time)?
+    out
+}

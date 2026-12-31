@@ -1,0 +1,17 @@
+namespace core
+
+pub fn guest_project_relative(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let path = c.arg(0)
+    if remote_test(c, path, r"^/|[:\\\x00-\x1f]")? { return c.null() }
+    let parts = c.method(path, "split", [c.string("/")?])?
+    let unsafe_part = wf_pattern(c, r"^(?:\.git|git~1)$|[. ]$", "i")?
+    let kept: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, parts)?.to_u64() {
+        let part = core.napi.js_at(c.env, parts, i.to_u32())?
+        if core.napi.js_is(c.env, part, "")? || core.napi.js_is(c.env, part, ".")? { continue }
+        if core.napi.js_is_true(c.env, c.method(unsafe_part, "test", [part])?)? { return c.null() }
+        kept.push(part)
+    }
+    if kept.len() == 0 { return c.null() }
+    c.method(core.napi.js_list(c.env, kept)?, "join", [c.string("/")?])?
+}

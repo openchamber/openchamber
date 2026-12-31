@@ -1,0 +1,102 @@
+namespace server
+
+priv fn guest_flow_access(id: str, storage: str, snap: GuestSnapshot) -> Option<http.Response> {
+    let current: Option<ocextworkflow.Installation> = .None
+    if snap.guest is .Some(g) {
+        current = .Some(ocextworkflow.Installation { id: g.id.clone(), storage: g.storage.clone(),
+            enabled: snap.storage_enabled, requested: g.requested.clone(), granted: g.granted.clone(),
+            blocked: g.blocked.clone(), waits: [] })
+    }
+    let reply = ocextworkflow.authorize(true,id,storage,current)
+    if reply.status != 200 { return .Some(json(reply.status,reply.body.clone())) }
+    .None
+}
+
+priv fn guest_flow_remote(path: str) -> bool {
+    let normalized = path.replace("\\","/")
+    normalized == "/nodes" || normalized.starts_with("/nodes/")
+}
+
+priv fn guest_flow_id(body: std.json.Value, key: str) -> Option<str> {
+    let value = field_text(body,key).trim()
+    if value.is_empty() || action_units(value) > 1024 { return .None }
+    .Some(move value)
+}
+
+priv fn guest_workflows(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, guests: std.sync.Mutex<GuestOwner>) -> http.Response
+    needs { GuestHost, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, http.Client } {
+    let bad = json(400,r#"{"error":"HOST_REJECTED","message":"Invalid workflow read."}"#)
+    let failure = json(503,r#"{"error":"HOST_UNAVAILABLE","message":"Could not read workflow runs."}"#)
+    let denied = json(403,r#"{"error":"NOT_GRANTED","message":"This extension is not allowed to read workflow runs."}"#)
+    let id = req.param(0) ?? ""
+    let pairs = parameters(req) ?? return bad
+    for (name,value) in pairs {
+        if name != "directory" && name != "location[directory]" { return bad }
+        if value != config.root { return denied }
+    }
+    let _ = std.json.Doc.parse_bytes_with(req.body_bytes(),std.json.ParseOptions { max_depth: 64, surrogates: .Reject }) ?? return bad
+    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return bad
+    if !body.is_object() || !answer_unique(body) { return bad }
+    let storage = guest_flow_id(body,"storageId") ?? return bad
+    let session = guest_flow_id(body,"sessionId") ?? return bad
+    let op = field_text(body,"operation")
+    let opening = op == "open"
+    let frame = field_text(body,"frameDirectory")
+    let visible = field_text(body,"visibleDirectory")
+    let run = ""
+    let offset: u64 = 0
+    if opening {
+        run = guest_flow_id(body,"runId") ?? return bad
+        if frame.is_empty() || visible.is_empty() { return bad }
+    } else if op == "list" {
+        if body.get_view("runsOffset") is .Some(n) {
+            offset = n.as_u64() ?? return bad
+            if offset > 9007199254740991 { return bad }
+        }
+    } else { return bad }
+    if !call_live(pages,meta) || !guest_owner_current(config) { return denied }
+    let profile = config.profile.path
+    let snap = guests.with { mut _owner => GuestHost.snapshot(profile,id) } ?? return failure
+    if snap.revision.is_empty() { return failure }
+    if guest_flow_access(id,storage,snap) is .Some(error) { return error }
+    let enabled = automation_live(config,pages,meta)
+    let state = ocextworkflow.Session { enabled, opening, found: true, paired: guest_flow_remote(config.root) }
+    let initial = ocextworkflow.session(session,state)
+    if !enabled || initial.status != 200 { return json(initial.status,initial.body.clone()) }
+    if !automation_visible(config,pages,meta,session,false) {
+        state.found = false
+        let missing = ocextworkflow.session(session,state)
+        return json(missing.status,missing.body.clone())
+    }
+    if opening && (guest_flow_remote(frame) || guest_flow_remote(visible)) {
+        state.paired = true
+        let remote = ocextworkflow.session(session,state)
+        return json(remote.status,remote.body.clone())
+    }
+    let pinned = ocdirlock.pin(profile) ?? return failure
+    let held = ocdirlock.hold(move pinned,false) ?? return failure
+    defer held.close_quiet()
+    let st = held.dir.borrow().fstat() ?? return failure
+    if std.sys.stat_dev(st) != config.profile.dev || std.sys.stat_ino(st) != config.profile.inode { return failure }
+    let journal = "$profile/workflow-runs-native"
+    if !local_absent(journal) && private_directory(journal).path.is_empty() { return failure }
+    let query = ocflow.GuestQuery { directory: config.root.clone(), session: session.clone(), run, offset }
+    let result = ocflow.guest_history(profile,query) ?? return failure
+    if result.is_empty() {
+        return json(404,r#"{"error":"NOT_FOUND","message":"That workflow run is not in this session."}"#)
+    }
+    if opening {
+        let match_project = ocextworkflow.projects([config.root.clone(),config.root.clone(),frame,visible])
+        if match_project.status != 200 { return json(match_project.status,match_project.body.clone()) }
+    }
+    if !automation_visible(config,pages,meta,session,false) { return denied }
+    // Let revocation commit while Core answers. Serialize only publication
+    // with changes to the installation and reject revoke/regrant races.
+    guests.with { mut _owner =>
+        let current = GuestHost.snapshot(profile,id) ?? return failure
+        if guest_flow_access(id,storage,current) is .Some(error) { return error }
+        if current.revision != snap.revision || !guest_policy(config) || !automation_live(config,pages,meta) { return denied }
+        json(200,move result)
+    }
+}

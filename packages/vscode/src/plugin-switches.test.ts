@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { pluginPolicyResource, pluginSwitchState } from '../../web/server/lib/opencode/plugin-switches.js';
+import { pluginPolicyResource, pluginSwitchState } from '../../host-shared/lib/opencode/plugin-switches.js';
 import { applyPluginSwitchPolicies, readPluginSwitches, setPluginSwitch } from './plugin-switches';
 
 const directories: string[] = [];

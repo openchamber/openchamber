@@ -1,0 +1,60 @@
+namespace ocdirlock
+
+priv fn rewritten(raw: str) -> str {
+    let body = windows_reply(std.bytes.of_str(raw)) ?? return raw.clone()
+    body.to_str() ?? ""
+}
+
+priv fn reply_field(value: std.json.Value, path: [str]) -> str {
+    let at = value.clone()
+    for name in path { at = at.get(name) ?? .Null }
+    at.as_str() ?? ""
+}
+
+test "an OpenCode session on Windows belongs to its open folder only" {
+    let root = "C:/dir/name"
+    let own: Vec<str> = ["C:\\dir\\name", "c:\\dir\\name", "C:/dir/name"]
+    let other: Vec<str> = ["C:\\dir\\other", "C:\\dir\\name2", "C:\\dir\\name\\sub", "C:\\dir", "D:\\dir\\name", "C:\\dir\\x\\..\\name",
+        "\\\\srv\\dir\\name", "\\\\?\\C:\\dir\\name", "\\dir\\name", "dir\\name", "/dir/name", ""]
+    for (paths, expected) in [(own, true), (other, false)] {
+        for path in paths {
+            let text = std.json.encode(path)
+            let one = std.json.Value.parse(rewritten("{\"data\":{\"id\":\"ses_1\",\"directory\":$text,\"location\":{\"directory\":$text}}}"))?
+            assert (reply_field(one, ["data", "directory"]) == root) == expected
+            assert (reply_field(one, ["data", "location", "directory"]) == root) == expected
+            let list = std.json.Value.parse(rewritten("{\"data\":[{\"location\":{\"directory\":\"D:\\\\x\"}},{\"location\":{\"directory\":$text}}]}"))?
+            let row = (list.get("data") ?? .Null).at(1) ?? .Null
+            assert (reply_field(row, ["location", "directory"]) == root) == expected
+        }
+    }
+}
+
+test "event blocks and plugin frames get the same folder" {
+    let event = "id: 4\nevent: message\ndata: {\"type\":\"session.moved\",\"location\":{\"directory\":\"C:\\\\dir\\\\name\"},\"data\":{\"sessionID\":\"ses_1\",\"location\":{\"directory\":\"c:\\\\dir\\\\b\"}}}"
+    assert rewritten(event) == "id: 4\nevent: message\ndata: {\"type\":\"session.moved\",\"location\":{\"directory\":\"C:/dir/name\"},\"data\":{\"sessionID\":\"ses_1\",\"location\":{\"directory\":\"C:/dir/b\"}}}"
+    let frame = "{\"kind\":\"Dispatch\",\"frame\":{\"directory\":\"C:\\\\dir\\\\name\",\"input\":{\"directory\":\"C:\\\\dir\\\\name\"}}}"
+    assert rewritten(frame) == "{\"kind\":\"Dispatch\",\"frame\":{\"directory\":\"C:/dir/name\",\"input\":{\"directory\":\"C:\\\\dir\\\\name\"}}}"
+    assert rewritten("{\"directory\":\"C:\\\\dir\\\\name\"}") == "{\"directory\":\"C:/dir/name\"}"
+}
+
+test "only folders change in an OpenCode answer" {
+    let same: Vec<str> = [
+        "", "{}", "[]", "null", "data: x", "\"C:\\\\a\"", "{\"data\":[]}",
+        "{\"data\":[{\"content\":[{\"state\":{\"input\":{\"directory\":\"C:\\\\a\"}}}]}]}",
+        "{\"data\":{\"metadata\":{\"directory\":\"C:\\\\a\"},\"title\":\"\\\"directory\\\":\\\"C:\\\\\\\\a\\\"\"}}",
+        "{\"data\":{\"path\":\"C:\\\\a\",\"directory\":[\"C:\\\\a\"]}}",
+        "{\"directory\":7,\"n\":1.50}", "{\"directory\":\"\\\\\\\\srv\\\\a\"}",
+        // Broken text stays broken for the parser that follows.
+        "{\"directory\":\"C:\\\\a\"}}", "{\"directory\":\"C:\\\\a", "{\"directory\":\"C:\\\\a\\", "}{\"directory\":\"C:\\\\a\"",
+    ]
+    for raw in same { assert rewritten(raw) == raw }
+    let raw = "{\"n\":1.50, \"directory\" : \"c:\\\\\\u0457\\\\a\" ,\"big\":12345678901234567890,\"directory\":\"C:\\\\b\",\"e\":[1,{\"directory\":\"C:\\\\c\"}],\"data\":[[{\"directory\":\"C:\\\\d\"}]]}"
+    assert rewritten(raw) == "{\"n\":1.50, \"directory\" : \"C:/\u{457}/a\" ,\"big\":12345678901234567890,\"directory\":\"C:/b\",\"e\":[1,{\"directory\":\"C:\\\\c\"}],\"data\":[[{\"directory\":\"C:/d\"}]]}"
+}
+
+test "OpenCode answers stay as received outside Windows" {
+    if std.os.target() is .Windows { return }
+    for raw in ["{\"directory\":\"C:\\\\a\"}", "{\"data\":{\"location\":{\"directory\":\"/a\\\\b\"}}}", ""] {
+        assert reply(std.bytes.of_str(raw)).is_none()
+    }
+}

@@ -1,0 +1,178 @@
+namespace server
+
+priv fn team_session(host: SquadHost) -> oclead.Reply needs { LeadAux } {
+    control_session(host,true)
+}
+
+priv fn control_session(host: SquadHost, lead_only: bool) -> oclead.Reply needs { LeadAux } {
+    let reply = LeadAux.request(oclead.Request { op: "session", session: host.owner.clone() })
+    if reply.status == 404 { return lead_error(404) }
+    if reply.status != 200 { return lead_error(503) }
+    let row = reply.body.clone()
+    let metadata = row.get("metadata") ?? .Null
+    let meta = metadata.get("openchamber") ?? .Null
+    // LeadAux can supply normalized fields or the live session envelope.
+    // A non-null timestamp always wins over a stale archived:false.
+    if row.get_view("time") is .Some(time) {
+        if !time.is_object() || !(time.get("archived") ?? .Null).is_null() { return lead_error(403) }
+    }
+    if row.get_view("location") is .Some(location) {
+        if field_text(location,"directory") != host.config.root { return lead_error(403) }
+    }
+    if (metadata.get("hidden") ?? .Bool(false)) != .Bool(false) ||
+        !(meta.get("remoteOwner") ?? .Null).is_null() || !(meta.get("kind") ?? .Null).is_null() { return lead_error(403) }
+    if field_text(row, "id") != host.owner || field_text(row, "directory") != host.config.root ||
+        !field_text(row, "parentID").is_empty() || !field_text(meta, "parentID").is_empty() ||
+        (row.get("archived") ?? .Bool(false)) != .Bool(false) { return lead_error(403) }
+    let lead = meta.get("lead") ?? .Null
+    if !lead_only && lead.is_null() { return reply }
+    let mark = lead.get("at") ?? .Null
+    if mark.as_f64().is_none() { return lead_error(409) }
+    reply
+}
+
+priv fn team_read(conn: ocorchestrator.Db, scope: ocsquad.Scope, input: std.json.Value, page: bool)
+    -> octeam.Reply needs { ocorchestrator.Native, ocsquad.Files } fails { ocorchestrator.Error } {
+    let id = field_text(input, "poolId")
+    if !team_owned(conn,scope,id)? { return octeam.Reply { status: 404, json: std.json.encode("Squad not found for this lead") } }
+    let user = octeam.Scope { authorized: true, caller: "user", session: scope.session.clone(),
+        found: true, lead: true, cancelled: false }
+    if !page { return octeam.details(conn, user, input)? }
+    let after = (input.get("after") ?? .Null).as_u64() ?? fail .Invalid
+    let limit = (input.get("limit") ?? .Null).as_u64() ?? fail .Invalid
+    octeam.page(conn, user, id, field_text(input, "worker"), after, limit)?
+}
+
+priv fn team_owned(conn: ocorchestrator.Db, scope: ocsquad.Scope, id: str) -> bool
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let found = conn.all("SELECT body FROM pools WHERE owner=? AND id=?",[.Text(scope.session.clone()),.Text(id.clone())])?
+    if found.is_empty() { return false }
+    let .Text(raw) = found[0][0] else { return false }
+    let .Some(pool) = ocsquad.decode_pool(id,scope.session,raw) else { return false }
+    field_text(pool,"directory") == scope.directory
+}
+
+priv fn team_user(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host>>, input: std.json.Value, page: bool) -> str
+    needs { DispatchGate, LeadAux, std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc, ocorchestrator.Native, ocsquad.Files } {
+    let denied = r#"{"status":403}"#
+    let failed = r#"{"status":503}"#
+    let invalid = r#"{"status":400}"#
+    if !squad_current(host) || field_text(input, "sessionId") != host.owner { return denied }
+    if !page && field_text(input, "action") != "lead.poolDetails" { return denied }
+    if field_text(input, "poolId").is_empty() { return invalid }
+    if page && (input.len() != 5 || (input.get("after") ?? .Null).as_u64().is_none() ||
+        (input.get("limit") ?? .Null).as_u64().is_none()) { return invalid }
+    let before = team_session(host)
+    if before.status != 200 { return "{\"status\":${before.status}}" }
+    let .Some(scope) = squad_scope(host, false) else { return failed }
+    scope.session = host.owner.clone()
+    if !squad_current(host) { return denied }
+    let reply: octeam.Reply = db.with { mut slots =>
+        let unavailable = octeam.Reply { status: 503, json: "null" }
+        if slots.is_empty() { return unavailable }
+        let result = slots[0].access(.Squad, .Existing) { conn =>
+            try team_read(conn, scope, input, page)
+        } ?? return unavailable
+        result ?? octeam.Reply { status: 404, json: std.json.encode("Squad not found for this lead") }
+    }
+    if !squad_current(host) { return denied }
+    let after = team_session(host)
+    if !squad_current(host) || after.status != 200 || after.body != before.body { return denied }
+    if reply.status == 200 {
+        let owned = db.with { mut slots =>
+            if slots.is_empty() { return false }
+            let result = slots[0].access(.Squad, .Existing) { conn =>
+                try team_owned(conn,scope,field_text(input,"poolId"))
+            } ?? return false
+            result ?? false
+        }
+        if !owned { return denied }
+    }
+    // A 240-unit UTF-16 preview may end with an escaped high surrogate.
+    "{\"status\":${reply.status},\"body\":${reply.json}}"
+}
+
+priv fn team_roster(host: SquadHost, raw: std.json.Value, squads: Vec<std.json.Value>) -> Option<std.json.Value> {
+    let workers = raw.get("workers") ?? .Null
+    let waits = raw.get("waits") ?? .Null
+    if field_text(raw, "owner") != host.owner || !workers.is_array() || !waits.is_array() { return .None }
+    let rows: Vec<std.json.Value> = []
+    let seen: Vec<str> = []
+    // Filter before Lead computes aggregate spend across the inventory.
+    let pending: Vec<std.json.Value> = []
+    for i in 0..workers.len() {
+        let worker = workers.at(i) ?? return .None
+        let id = field_text(worker, "id")
+        if !lead_id(id) || !field_text(worker, "machine").is_empty() { continue }
+        let archived = worker.get("archived") ?? .Null
+        if !archived.is_null() && archived != .Bool(false) &&
+            (id == host.owner || (archived != .Bool(true) && archived.as_u64().is_none())) { return .None }
+        if id != host.owner && field_text(worker, "parentID") != host.owner {
+            pending.push(worker)
+            continue
+        }
+        if seen.contains(id) { return .None }
+        seen.push(id)
+        rows.push(worker)
+    }
+    if !seen.contains(host.owner) { return .None }
+    // Archived and workflow branches still spent tokens. Only the member
+    // projection filters them out. Every branch must trace back to this owner.
+    let index: u64 = 0
+    while index < seen.len() {
+        let parent = seen[index].clone()
+        index += 1
+        if parent == host.owner { continue }
+        for child in pending {
+            if field_text(child, "parentID") != parent { continue }
+            let id = field_text(child, "id")
+            if seen.contains(id) { return .None }
+            seen.push(id)
+            rows.push(child.clone())
+        }
+    }
+    let out = std.json.object()
+    out.push("owner", .Str(host.owner.clone()))
+    out.push("workers", std.json.Value.parse(std.json.encode(rows)) ?? return .None)
+    out.push("squads", std.json.Value.parse(std.json.encode(squads)) ?? return .None)
+    for key in ["complete", "snapshot", "waits"] { out.push(key, raw.get(key) ?? .Null) }
+    .Some(out.finish())
+}
+
+priv fn team_overview(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host>>, scope: ocsquad.Scope)
+    -> ocsquad.Response needs { LeadAux, std.sys.Fs, std.os.Libc, ocorchestrator.Native, ocsquad.Files } {
+    let failed = squad_error(503, "Team unavailable")
+    let denied = squad_error(403, "Team access denied")
+    if scope.session != host.owner || scope.fence.is_some() { return denied }
+    let before = team_session(host)
+    if before.status != 200 { return squad_error(before.status, "Lead unavailable") }
+    let roster = LeadAux.request(oclead.Request { op: "roster", session: host.owner.clone() })
+    if roster.status != 200 { return failed }
+    let list = squad_apply(host, db, scope, "squad.list", .Null)
+    if list.status != 200 || !list.body.is_array() { return failed }
+    let squads: Vec<std.json.Value> = []
+    for i in 0..list.body.len() {
+        let row = list.body.at(i) ?? return failed
+        if "done stopped".split(" ").contains(field_text(row, "state")) { continue }
+        let query = std.json.object()
+        query.push("squadId", row.get("squadId") ?? return failed)
+        let status = squad_apply(host, db, scope, "squad.status", query.finish())
+        if status.status != 200 { return failed }
+        squads.push(status.body.clone())
+    }
+    let .Some(snapshot) = team_roster(host, roster.body, squads) else { return failed }
+    let lead = oclead.Scope { caller: "session", authorized: true, session: host.owner.clone(), now: scope.now }
+    let result = db.with { mut slots =>
+        if slots.is_empty() { return failed }
+        let value = slots[0].access(.Lead, .Existing) { conn =>
+            try oclead.read(conn, lead, "lead.team", std.json.object().finish(), before, snapshot)
+        } ?? return failed
+        let .Some(reply) = value else { return failed }
+        ocsquad.Response { status: reply.status, body: reply.body.clone(), changes: [] }
+    }
+    let after = team_session(host)
+    if after.status != 200 || after.body != before.body { return denied }
+    let current = squad_apply(host, db, scope, "squad.list", .Null)
+    if current.status != 200 || current.body != list.body { return denied }
+    result
+}

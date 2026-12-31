@@ -4,7 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const { readAsarFiles, findPackagedAppContentProblems, notifierPath } = require('./packaged-app-contents.cjs');
-const { verifyBinding } = require('../../web/server/lib/terminal/conpty/loader.cjs');
+const { verifyBinding } = require('../../host-shared/lib/terminal/conpty/loader.cjs');
 
 const web = 'node_modules/@openchamber/web';
 const helpers = [
@@ -19,7 +19,7 @@ const helpers = [
 ];
 
 const completeApp = (target = { platform: process.platform, arch: process.arch }) => [
-  ...['dist-bundle/entry.mjs', 'dist-bundle/main.mjs', 'dist-bundle/early-startup.mjs', 'dist-bundle/service.mjs', 'dist-bundle/agent.mjs', 'dist-bundle/server-build.json', 'preload.cjs', 'browser-panel-preload.cjs', 'package.json'],
+  ...['dist-bundle/entry.mjs', 'dist-bundle/main.mjs', 'dist-bundle/early-startup.mjs', 'dist-bundle/linux-window-blur-start.mjs', 'dist-bundle/service.mjs', 'dist-bundle/agent.mjs', 'dist-bundle/server-build.json', 'preload.cjs', 'browser-panel-preload.cjs', 'package.json'],
   `${web}/package.json`,
   `${web}/build/server/index.js`,
   `${web}/build/server/index.js.map`,
@@ -65,14 +65,14 @@ test('Windows packages require the patched ConPTY binding and reject stock copie
 
 test('ConPTY rejects stock binaries, swapped architectures and other node-pty versions', async () => {
   const { readPeArchitecture } = await import('./windows-executable.mjs');
-  const version = require('../../web/package.json').dependencies['node-pty'];
+  const version = require('../../../package.json').dependencies['node-pty'];
   for (const arch of ['x64', 'arm64']) {
-    const file = path.resolve(__dirname, `../../web/server/lib/terminal/conpty/win32-${arch}/conpty.node`);
+    const file = path.resolve(__dirname, `../../host-shared/lib/terminal/conpty/win32-${arch}/conpty.node`);
     assert.equal(readPeArchitecture(file), arch);
     verifyBinding(file, arch, version);
     assert.throws(() => verifyBinding(file, arch === 'x64' ? 'arm64' : 'x64', version), /Invalid/);
     assert.throws(() => verifyBinding(file, arch, '1.2.0-beta.18'), /Unsupported/);
-    const stock = require.resolve(`node-pty/prebuilds/win32-${arch}/conpty.node`, { paths: [path.resolve(__dirname, '../../web')] });
+    const stock = require.resolve(`node-pty/prebuilds/win32-${arch}/conpty.node`);
     assert.throws(() => verifyBinding(stock, arch, version), /Invalid/);
   }
 });

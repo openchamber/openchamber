@@ -1,0 +1,236 @@
+namespace server
+
+priv fn change_title(title: str, draft: bool) -> str {
+    let trimmed = scm_key(title)
+    for prefix in ["Draft:","[Draft]","(Draft)"] {
+        let n = prefix.len()
+        if trimmed.len() >= n && trimmed.is_char_boundary(n) && trimmed[0..n].eq_ignore_ascii_case(prefix) {
+            if draft { return title.clone() }
+            return scm_key(trimmed[n..])
+        }
+    }
+    if draft { "Draft: $title" } else { title.clone() }
+}
+
+priv fn change_mr(g: ScmGrant, project: std.json.Value, row: std.json.Value, t: std.json.Value, base: str) -> Option<std.json.Value> {
+    let item = gl_item(g,project,row,true)?
+    if field_text(item,"head") != field_text(t,"head") || field_text(item,"base") != base { return .None }
+    if gl_id(t,"number") > 0 && (gl_id(item,"number") != gl_id(t,"number") || field_text(item,"headSha") != field_text(t,"headSha")) { return .None }
+    .Some(move item)
+}
+
+priv fn change_thread(mut run: ChangeRun, path: str, route: str, doc: std.json.Value) -> Option<bool> needs { ChangePeer } {
+    let thread = field_text(doc,"threadId")
+    let endpoint = "$path/discussions"
+    if route == "pr/thread/resolve" {
+        let resolved = change_field(doc,"resolved").as_bool()?
+        let answer = change_call(mut run,"PUT","$endpoint/$thread?resolved=$resolved",std.json.object().finish(),true)?
+        let notes = change_field(answer,"notes")
+        if field_text(answer,"id") != thread || !notes.is_array() { return .None }
+        let count: u64 = 0
+        let all = true
+        for i in 0..notes.len() {
+            let note = notes.at(i) ?? return .None
+            if change_field(note,"resolvable") == .Bool(true) {
+                count += 1
+                if !change_field(note,"resolved").as_bool()? { all = false }
+            }
+        }
+        return .Some(count > 0 && all == resolved)
+    }
+    let body = std.json.object()
+    body.push("body",change_field(doc,"body"))
+    if route == "pr/thread/start" {
+        let answer = change_call(mut run,"POST",endpoint,body.finish(),true)?
+        return .Some(!field_text(answer,"id").is_empty())
+    }
+    let answer = change_call(mut run,"POST","$endpoint/$thread/notes",body.finish(),true)?
+    .Some(gl_id(answer,"id") > 0)
+}
+
+priv fn change_position(diffs: std.json.Value, refs: std.json.Value, path: str, sha: str) -> Option<std.json.Value> {
+    if !diffs.is_array() || field_text(refs,"head_sha") != sha { return .None }
+    for i in 0..diffs.len() {
+        let diff = diffs.at(i) ?? return .None
+        if field_text(diff,"old_path") != path && field_text(diff,"new_path") != path { continue }
+        let obj = std.json.object()
+        for key in ["base_sha","start_sha","head_sha"] {
+            if !change_sha(field_text(refs,key)) { return .None }
+            obj.push(key,change_field(refs,key))
+        }
+        for key in ["old_path","new_path"] {
+            if field_text(diff,key).is_empty() { return .None }
+            obj.push(key,change_field(diff,key))
+        }
+        obj.push("position_type",.Str("file"))
+        return .Some(obj.finish())
+    }
+    .None
+}
+
+priv fn gl_request_changes(mut run: ChangeRun, target: std.json.Value) -> Option<bool> needs { ChangePeer } {
+    let project = change_field(target,"project")
+    let iid = "${gl_id(target,"number")}"
+    let vars = std.json.object()
+    vars.push("path",.Str("${field_text(project,"owner")}/${field_text(project,"name")}"))
+    vars.push("iid",.Str(iid.clone()))
+    let packet = std.json.object()
+    packet.push("query",.Str(r#"mutation($path: ID!, $iid: String!) { mergeRequestRequestChanges(input: {projectPath: $path, iid: $iid}) { mergeRequest { iid } errors } }"#))
+    packet.push("variables",vars.finish())
+    let response = change_call(mut run,"POST","/api/graphql",packet.finish(),true)?
+    let result = change_field(change_field(response,"data"),"mergeRequestRequestChanges")
+    for errors in [change_field(response,"errors"),change_field(result,"errors")] {
+        if errors.is_null() { continue }
+        if !errors.is_array() { return .None }
+        if errors.len() > 0 {
+            run.refused = 422
+            return .None
+        }
+    }
+    .Some(field_text(change_field(result,"mergeRequest"),"iid") == iid)
+}
+
+priv fn change_review(mut run: ChangeRun, path: str, route: str, doc: std.json.Value,
+    current: std.json.Value, sha: str) -> Option<bool> needs { ChangePeer } {
+    let empty = std.json.object().finish()
+    if route == "pr/review/dismiss" {
+        let _ = change_call(mut run,"POST","$path/unapprove",empty,true)?
+        let check = change_read(mut run,"$path/approvals")?
+        return .Some(change_field(check,"user_has_approved") == .Bool(false))
+    }
+    let endpoint = "$path/draft_notes"
+    let id = field_text(doc,"commentId")
+    if route == "pr/review/comment/delete" {
+        return .Some(change_call(mut run,"DELETE","$endpoint/$id",.Null,true)?.is_null())
+    }
+    if route == "pr/review/comment" || route == "pr/review/comment/update" {
+        let body = std.json.object()
+        if id.is_empty() {
+            let diff = change_read(mut run,"$path/diffs")?
+            body.push("position",change_position(diff,change_field(current,"diff_refs"),field_text(doc,"path"),sha)?)
+        } else { endpoint.push("/$id") }
+        body.push("note",change_field(doc,"body"))
+        let result = change_call(mut run,"POST",endpoint,body.finish(),true)?
+        let saved = gl_id(result,"id")
+        return .Some(saved > 0 && (id.is_empty() || "$saved" == id))
+    }
+    let drafts = change_read(mut run,endpoint)?
+    if !drafts.is_array() || drafts.len() > 32 { return .None }
+    let ids: Vec<u64> = []
+    for i in 0..drafts.len() {
+        let note = drafts.at(i) ?? return .None
+        let number = gl_id(note,"id")
+        if number == 0 || ids.contains(number) || change_field(note,"note").as_str().is_none() { return .None }
+        ids.push(number)
+    }
+    if route == "pr/review/discard" {
+        for number in ids {
+            if !change_call(mut run,"DELETE","$endpoint/$number",.Null,true)?.is_null() { return .None }
+        }
+        return .Some(true)
+    }
+    let approve = field_text(doc,"verdict") == "approve"
+    let changes = field_text(doc,"verdict") == "request-changes"
+    let comment = doc.get_view("body").is_some()
+    if !ids.is_empty() {
+        let _ = change_call(mut run,"POST","$endpoint/bulk_publish",empty,true)?
+    } else if !approve && !changes && !comment { return .None }
+    if approve {
+        let payload = std.json.object()
+        payload.push("sha",.Str(sha.clone()))
+        let result = change_call(mut run,"POST","$path/approve",payload.finish(),true)?
+        if !result.is_object() { return .None }
+    } else if changes {
+        if !gl_request_changes(mut run,change_field(doc,"target"))? { return .None }
+    }
+    if comment {
+        let body = std.json.object()
+        body.push("body",change_field(doc,"body"))
+        let result = change_call(mut run,"POST","$path/notes",body.finish(),true) ?? .Null
+        if gl_id(result,"id") == 0 {
+            if !changes && !approve && ids.is_empty() { return .None }
+            run.note_failed = true
+        }
+    }
+    .Some(true)
+}
+
+priv fn change_gitlab(mut run: ChangeRun, g: ScmGrant, route: str, doc: std.json.Value) -> Option<bool> needs { ChangePeer } {
+    let b = g.binding
+    // Project parts have already passed scm_project_part (ASCII unreserved).
+    let encoded = "${b.owner}/${b.repo}".replace("/","%2F")
+    let info = change_read(mut run,encoded)?
+    let project = gl_project(g,info)?
+    let target = g.clone()
+    let t = change_field(doc,"target")
+    let number = gl_id(t,"number")
+    let base = field_text(t,"base")
+    let sha = field_text(t,"headSha")
+    let path = "${g.projectId}/merge_requests"
+    let method = "PUT"
+    let body = std.json.object()
+    let creating = route == "pr/create"
+    let next_base = base.clone()
+    if creating {
+        let expected = change_field(t,"project")
+        if field_text(expected,"owner") != b.owner || field_text(expected,"name") != b.repo {
+            let id = gl_id(change_field(info,"forked_from_project"),"id")
+            if id == 0 || id == g.projectId { return .None }
+            let parent = change_read(mut run,"$id")?
+            target = pr_create_target(g,expected,parent,id)?
+            project = gl_project(target,parent)?
+            run.parent_id = id
+        }
+        method = "POST"
+        body.push("source_branch",change_field(t,"head"))
+        body.push("target_branch",.Str(base.clone()))
+    } else {
+        path.push("/$number")
+        let current = change_read(mut run,path)?
+        let _ = change_mr(g,project,current,t,base)?
+        if route.starts_with("pr/thread/") { return change_thread(mut run,path,route,doc) }
+        if route.starts_with("pr/review") {
+            if route == "pr/review/comment" {
+                let latest = change_read(mut run,path)?
+                let _ = change_mr(g,project,latest,t,base)?
+                return change_review(mut run,path,route,doc,latest,sha)
+            }
+            return change_review(mut run,path,route,doc,current,sha)
+        }
+        if route == "pr/ready" || route == "pr/draft" {
+            let latest = change_mr(g,project,change_read(mut run,path)?,t,base)?
+            let draft = route == "pr/draft"
+            if change_field(latest,"draft") == .Bool(draft) { return .Some(true) }
+            let title = change_title(field_text(latest,"title"),draft)
+            if title.is_empty() { return .None }
+            body.push("title",.Str(title))
+        } else if route == "pr/merge" {
+            path.push("/merge")
+            body.push("squash",.Bool(field_text(doc,"method") == "squash"))
+            body.push("sha",.Str(sha.clone()))
+        } else if route == "pr/rebase" {
+            let reply = change_call(mut run,"PUT","$path/rebase",body.finish(),true)?
+            return .Some(change_field(reply,"rebase_in_progress") == .Bool(true))
+        } else if route == "pr/base" {
+            next_base = scm_key(field_text(doc,"base"))
+            body.push("target_branch",.Str(next_base.clone()))
+        } else if route != "pr/update" { return .None }
+    }
+    if creating || route == "pr/update" {
+        let title = scm_key(field_text(doc,"title"))
+        if creating && change_field(doc,"draft") == .Bool(true) { title = change_title(title,true) }
+        body.push("title",.Str(title))
+        if doc.get_view("body").is_some() { body.push("description",change_field(doc,"body")) }
+        if creating { body.push("target_project_id",.Str("${target.projectId}")) }
+    }
+    let result = change_call(mut run,method,path,body.finish(),true)?
+    if run.parent_id != 0 {
+        if gl_id(result,"source_project_id") != g.projectId { return .None }
+        let item = gl_item(target,project,result,true,.Null,true)?
+        return .Some(field_text(item,"head") == field_text(t,"head") && field_text(item,"base") == base)
+    }
+    let saved = change_mr(g,project,result,t,next_base)?
+    if route == "pr/merge" { return .Some(field_text(saved,"state") == "merged") }
+    if route == "pr/ready" || route == "pr/draft" { return .Some(change_field(saved,"draft") == .Bool(route == "pr/draft")) }
+    .Some(true)
+}

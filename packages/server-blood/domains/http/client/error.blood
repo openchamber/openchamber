@@ -1,0 +1,273 @@
+/// Pure split HTTP client error types: `ClientError.Request` represents failures before a
+/// response is accepted (no synthetic `status: 0`), while `ClientError.Response` keeps the
+/// HTTP status, headers, and buffered body for inspection without leaking them in `Show`.
+namespace http
+
+/// Which phase of a request expired when a timeout fired.
+@derive(std.Eq, std.Show, Copy)
+pub enum TimeoutPhase {
+    Connect,
+    Header,
+    Idle,
+    Total,
+}
+
+/// Transport-independent TLS failure category (keeps `ClientError` decoupled from `pkg/tls`).
+@derive(std.Eq, std.Show, Copy)
+pub enum TlsErrorKind {
+    Disabled,
+    Handshake,
+    BadCert,
+    UnknownCa,
+    HostnameMismatch,
+    Expired,
+    Protocol,
+    Closed,
+}
+
+/// Request-side and transport-side client failures.
+@derive(std.Eq, std.Show)
+pub enum RequestError {
+    InvalidUrl { detail: str },
+    InvalidHeader { err: InvalidHeader },
+    Insecure,
+    Downgrade { target: str },
+    BadRedirect { detail: str },
+    TooManyRedirects { max: u8 },
+    Connect { detail: str },
+    Dns { host: str, detail: str },
+    Tls { kind: TlsErrorKind, detail: str },
+    Timeout { phase: TimeoutPhase },
+    Cancelled,
+    Transport { detail: str },
+    BodyRead { detail: str },
+}
+
+/// Response-side client failures after a response status and head were received.
+@derive(std.Eq, std.Show)
+pub enum ResponseError {
+    Status,
+    BodyTooLarge { seen: u64, max: u64 },
+    Decode { detail: str },
+    Malformed { detail: str },
+}
+
+/// Split HTTP client failure carrying the request `method` and `url`.
+@derive(std.Eq)
+pub enum ClientError {
+    Request {
+        method: Method,
+        url: str,
+        kind: RequestError,
+    },
+    Response {
+        method: Method,
+        url: str,
+        status: u16,
+        headers: ClientHeaders,
+        body: Vec<u8>,
+        kind: ResponseError,
+    },
+}
+
+/// Whether repeating a request with `m` has the same intended effect as sending it once
+/// (RFC 9110 §9.2.2; `QUERY` per draft-ietf-httpbis-safe-method-w-body). `POST`, `PATCH`, and
+/// `CONNECT` are not idempotent.
+pub fn Method.is_idempotent(m: Method) -> bool {
+    match m {
+        Method.Get | Method.Head | Method.Put | Method.Delete | Method.Options | Method.Trace | Method.Query => true,
+        Method.Post | Method.Patch | Method.Connect => false,
+    }
+}
+
+/// Shared classifier backing `ClientError.is_retryable`, `is_retryable_error`, and
+/// `client_execute_with_retry_until`.
+///
+/// When `allow_non_idempotent` is `false`, in-flight `Request` failures (`Transport`,
+/// `BodyRead`, and `Header`/`Idle`/`Total` timeouts) require `method.is_idempotent()`.
+/// When `true` (used when `RetryConfig.retry_non_idempotent` is enabled), those transient
+/// in-flight failures are also retryable for non-idempotent methods while permanent variants
+/// (`InvalidUrl`, `Tls`, `Cancelled`, `Decode`, etc.) stay non-retryable.
+priv fn client_error_is_retryable(err: ClientError, allow_non_idempotent: bool) -> bool {
+    match err {
+        ClientError.Request { method, kind, .. } => match kind {
+            RequestError.Connect { .. } | RequestError.Dns { .. } => true,
+            RequestError.Timeout { phase } => match phase {
+                TimeoutPhase.Connect => true,
+                TimeoutPhase.Header | TimeoutPhase.Idle | TimeoutPhase.Total =>
+                    allow_non_idempotent || method.is_idempotent(),
+            },
+            RequestError.Transport { .. } | RequestError.BodyRead { .. } =>
+                allow_non_idempotent || method.is_idempotent(),
+            RequestError.InvalidUrl { .. }
+                | RequestError.InvalidHeader { .. }
+                | RequestError.Insecure
+                | RequestError.Downgrade { .. }
+                | RequestError.BadRedirect { .. }
+                | RequestError.TooManyRedirects { .. }
+                | RequestError.Tls { .. }
+                | RequestError.Cancelled => false,
+        },
+        ClientError.Response { status, kind, .. } => match kind {
+            ResponseError.Status => is_retryable_status(status),
+            ResponseError.BodyTooLarge { .. }
+                | ResponseError.Decode { .. }
+                | ResponseError.Malformed { .. } => false,
+        },
+    }
+}
+
+/// Whether `err` is safe to retry for its recorded `method` (canonical classifier;
+/// `is_retryable_error` delegates directly here).
+///
+/// - Pre-wire failures (`Connect`, `Dns`, and `Timeout` in `TimeoutPhase.Connect`) are
+///   retryable for every method because no request bytes were sent.
+/// - In-flight failures (`Transport`, `BodyRead`, and `Header`/`Idle`/`Total` timeouts) are
+///   retryable only when `method.is_idempotent()` holds (`GET`, `HEAD`, `PUT`, `DELETE`,
+///   `OPTIONS`, `TRACE`).
+/// - `ResponseError.Status` delegates directly to `is_retryable_status(status)` (`408`,
+///   `425`, `429`, `500`, `502`, `503`, `504`) without filtering by `method`; callers
+///   sending non-idempotent requests without idempotency keys should gate retries on
+///   `method.is_idempotent()` (as `execute_with_retry` does by default).
+/// - All other `RequestError` and `ResponseError` variants are never retryable.
+pub fn ClientError.is_retryable(err: ClientError) -> bool {
+    client_error_is_retryable(err, false)
+}
+
+/// The HTTP status code for a `Response` error, or `None` for a `Request` error.
+pub fn ClientError.status(err: ClientError) -> Option<u16> {
+    match err {
+        ClientError.Request { .. } => Option.None,
+        ClientError.Response { status, .. } => Option.Some(status),
+    }
+}
+
+priv fn client_timeout_phase_name(phase: TimeoutPhase) -> str {
+    match phase {
+        TimeoutPhase.Connect => "connect",
+        TimeoutPhase.Header => "headers",
+        TimeoutPhase.Idle => "idle",
+        TimeoutPhase.Total => "total",
+    }
+}
+
+priv fn client_tls_kind_name(kind: TlsErrorKind) -> str {
+    match kind {
+        TlsErrorKind.Disabled => "disabled",
+        TlsErrorKind.Handshake => "handshake",
+        TlsErrorKind.BadCert => "bad certificate",
+        TlsErrorKind.UnknownCa => "unknown CA",
+        TlsErrorKind.HostnameMismatch => "hostname mismatch",
+        TlsErrorKind.Expired => "expired certificate",
+        TlsErrorKind.Protocol => "protocol",
+        TlsErrorKind.Closed => "closed",
+    }
+}
+
+priv fn client_invalid_header_show(err: InvalidHeader, mut s: str) {
+    match err {
+        InvalidHeader.EmptyName => s.push("empty header name"),
+        InvalidHeader.BadNameByte { name, at, byte } => {
+            s.push("invalid byte ")
+            s.push_u64(byte.to_u64())
+            s.push(" in header name ")
+            s.push(name)
+            s.push(" at ")
+            s.push_u64(at)
+        },
+        InvalidHeader.BadValueByte { name, at, byte } => {
+            s.push("invalid byte ")
+            s.push_u64(byte.to_u64())
+            s.push(" in header ")
+            s.push(name)
+            s.push(" at ")
+            s.push_u64(at)
+        },
+        InvalidHeader.EmptyBearerToken => s.push("empty bearer token"),
+    }
+}
+
+priv fn client_request_error_show(kind: RequestError, mut s: str) {
+    match kind {
+        RequestError.InvalidUrl { detail } => { s.push("invalid url: "); s.push(detail) },
+        RequestError.InvalidHeader { err } => { s.push("invalid header: "); client_invalid_header_show(err, mut s) },
+        RequestError.Insecure => s.push("http is not allowed"),
+        RequestError.Downgrade { target } => { s.push("https redirect to http: "); s.push(target) },
+        RequestError.BadRedirect { detail } => { s.push("bad redirect: "); s.push(detail) },
+        RequestError.TooManyRedirects { max } => {
+            s.push("more than ")
+            s.push_u64(max.to_u64())
+            s.push(" redirects")
+        },
+        RequestError.Connect { detail } => { s.push("connect: "); s.push(detail) },
+        RequestError.Dns { host, detail } => {
+            s.push("dns ")
+            s.push(host)
+            s.push(": ")
+            s.push(detail)
+        },
+        RequestError.Tls { kind: tls_kind, detail } => {
+            s.push("tls ")
+            s.push(client_tls_kind_name(tls_kind))
+            s.push(": ")
+            s.push(detail)
+        },
+        RequestError.Timeout { phase } => {
+            s.push("timed out during ")
+            s.push(client_timeout_phase_name(phase))
+        },
+        RequestError.Cancelled => s.push("cancelled"),
+        RequestError.Transport { detail } => { s.push("transport: "); s.push(detail) },
+        RequestError.BodyRead { detail } => { s.push("body read: "); s.push(detail) },
+    }
+}
+
+priv fn client_error_show(err: ClientError, mut s: str) {
+    match err {
+        ClientError.Request { method, url, kind } => {
+            s.push(http.method_name(method))
+            s.push(" ")
+            s.push(url)
+            s.push(": ")
+            client_request_error_show(kind, mut s)
+        },
+        ClientError.Response { method, url, status, kind, .. } => {
+            s.push(http.method_name(method))
+            s.push(" ")
+            s.push(url)
+            s.push(": HTTP ")
+            s.push_u64(status.to_u64())
+            match kind {
+                ResponseError.Status => {
+                    let reason: str = http.reason(status)
+                    if reason.len() > 0 {
+                        s.push(" ")
+                        s.push(reason)
+                    }
+                },
+                ResponseError.BodyTooLarge { seen, max } => {
+                    s.push(": body of ")
+                    s.push_u64(seen)
+                    s.push(" bytes over ")
+                    s.push_u64(max)
+                },
+                ResponseError.Decode { detail } => { s.push(": decode: "); s.push(detail) },
+                ResponseError.Malformed { detail } => { s.push(": malformed: "); s.push(detail) },
+            }
+        },
+    }
+}
+
+/// One-line human-readable description of `err`. Omits response headers and body bytes so
+/// credentials and large payloads are never printed implicitly.
+pub fn ClientError.describe(err: ClientError) -> str {
+    let out: str = ""
+    client_error_show(err, mut out)
+    out
+}
+
+impl std.Show for ClientError {
+    fn show(x: Self, mut s: str) {
+        client_error_show(x, mut s)
+    }
+}

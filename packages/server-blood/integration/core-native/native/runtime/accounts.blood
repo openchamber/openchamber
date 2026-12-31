@@ -1,0 +1,84 @@
+namespace core.runtime
+
+priv const PROVIDERS: [str; 4] = ["chatgpt", "openai", "opencode", "xai"]
+
+// A tagged SQL template, with the credential value column in every gap.
+priv fn column(env: u64, me: u64, value: u64, parts: [str]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let texts: Vec<u64> = []
+    for part in parts { texts.push(core.napi.js_text(env, part)?) }
+    let args: Vec<u64> = [core.napi.js_list(env, texts)?]
+    for _ in 1..parts.len() { args.push(value) }
+    core.napi.js_call(env, core.napi.js_undefined(env), core.napi.js_get(env, me, "sql")?, args)?
+}
+
+// A single snapshot includes inactive rows. Select public scalars only.
+// Never materialize Credential.Info, labels or arbitrary metadata.
+priv fn select(env: u64, me: u64) -> u64 needs { core.napi.Napi, Host, Callbacks } fails { core.napi.Thrown } {
+    if !reading(raw_of(env, me)?) { return empty(env, me)? }
+    let table = core.napi.js_get(env, me, "table")?
+    let value = core.napi.js_get(env, table, "value")?
+    let fields = core.napi.js_object(env)?
+    core.napi.js_set(env, fields, "provider", core.napi.js_get(env, table, "integration_id")?)?
+    core.napi.js_set(env, fields, "kind", column(env, me, value, [
+        "case when json_type(", ", '$$.type') = 'text' then json_extract(", ", '$$.type') end"])?)?
+    core.napi.js_set(env, fields, "methodID", column(env, me, value, [
+        "case when json_extract(", ", '$$.type') = 'oauth' and json_type(",
+        ", '$$.methodID') = 'text' then json_extract(", ", '$$.methodID') end"])?)?
+    core.napi.js_set(env, fields, "accountID", column(env, me, value, [
+        "case when json_extract(", ", '$$.type') = 'oauth' then case when json_type(",
+        ", '$$.metadata.accountID') = 'text' then json_extract(",
+        ", '$$.metadata.accountID') when json_type(",
+        ", '$$.metadata.accountID') is null and json_type(",
+        ", '$$.metadata.orgID') = 'text' then json_extract(", ", '$$.metadata.orgID') end end"])?)?
+    let query = core.napi.js_method(env, core.napi.js_get(env, me, "db")?, "select", [fields])?
+    let source = core.napi.js_method(env, query, "from", [table])?
+    let ordered = core.napi.js_method(env, source, "orderBy", [core.napi.js_get(env, table, "id")?])?
+    let rows = core.napi.js_method(env, ordered, "all", [])?
+    fx(env, me, "flatMap", [rows, later(env, me, "rows")?])?
+}
+
+priv fn listed(name: str) -> bool {
+    for provider in PROVIDERS { if provider == name { return true } }
+    false
+}
+
+// A string of 1 to `limit` UTF-16 units without lone surrogates.
+priv fn valid(env: u64, value: u64, limit: f64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(env, value)? != .Text { return false }
+    let n = core.napi.js_f64(env, core.napi.js_get(env, value, "length")?)?
+    n > 0.0 && n <= limit && core.napi.js_is_true(env, core.napi.js_method(env, value, "isWellFormed", [])?)?
+}
+
+// Any row this version does not understand withholds the whole answer.
+priv fn rows(env: u64, me: u64, found: u64) -> u64 needs { core.napi.Napi, Host } fails { core.napi.Thrown } {
+    let raw = raw_of(env, me)?
+    if !reading(raw) { return empty(env, me)? }
+    let data: Vec<u64> = []
+    let seen: Set<str> = Set.new()
+    for i in 0..core.napi.js_len(env, found)? {
+        let row = core.napi.js_at(env, found, i)?
+        let provider = core.napi.js_get(env, row, "provider")?
+        let tag = core.napi.js_get(env, row, "kind")?
+        if !core.napi.js_truthy(env, provider)? || core.napi.js_type(env, tag)? != .Text { return empty(env, me)? }
+        let kind = core.napi.js_str(env, tag)?
+        if kind != "oauth" && kind != "key" && kind != "external" { return empty(env, me)? }
+        let name = core.napi.js_str(env, provider)?
+        if kind != "oauth" || !listed(name) { continue }
+        let account = core.napi.js_get(env, row, "accountID")?
+        let method = core.napi.js_get(env, row, "methodID")?
+        if !valid(env, account, 512.0)? || !valid(env, method, 128.0)? { return empty(env, me)? }
+        let form = core.napi.js_method(env, account, "normalize", [core.napi.js_text(env, "NFC")?])?
+        if !seen.insert("$name/${core.napi.js_str(env, form)?}") { return empty(env, me)? }
+        let item = core.napi.js_object(env)?
+        core.napi.js_set(env, item, "provider", provider)?
+        core.napi.js_set(env, item, "accountID", account)?
+        core.napi.js_set(env, item, "methodID", method)?
+        data.push(item)
+    }
+    let dto = core.napi.js_object(env)?
+    core.napi.js_set(env, dto, "scope", core.napi.js_text(env, "opencode")?)?
+    core.napi.js_set(env, dto, "complete", core.napi.js_bool(env, true))?
+    core.napi.js_set(env, dto, "data", core.napi.js_list(env, data)?)?
+    if !reading(raw) { return empty(env, me)? }
+    fx(env, me, "succeed", [dto])?
+}

@@ -1,0 +1,71 @@
+namespace ocproxy
+
+// Match session-assist/context.ts before ocrouting applies its shorter excerpts.
+priv fn boundary(s: str, limit: u64) -> u64 {
+    let size: u64 = 0
+    let offset: u64 = 0
+    for c in s.chars() {
+        size += if c > 65535 { 2 } else { 1 }
+        if size > limit { break }
+        offset += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    offset
+}
+
+priv fn excerpt(s: str, limit: u64) -> str {
+    let n = units(s)
+    if n <= limit { return s.clone() }
+    let marker = "\n[Content omitted]\n"
+    let tail = (limit - marker.len()) / 2
+    let head = limit - marker.len() - tail
+    "${s[0..boundary(s, head)]}$marker${s[boundary(s, n - tail)..s.len()]}"
+}
+
+priv fn attachment_field(obj: std.json.Value, keys: Vec<str>) -> Option<str> {
+    for key in keys {
+        if obj.get_view(key) is .Some(value) && !value.is_null() {
+            return .Some(value.as_str()?.trim())
+        }
+    }
+    .Some("")
+}
+
+priv fn attached_text(msg: std.json.Value, meta: std.json.Value) -> Option<str> {
+    let context = meta.get("openchamberContext") ?? .Null
+    let kind = text(context, "kind")
+    let key = match kind {
+        "code-comment" => "code",
+        "file-quote" => "quote",
+        "chat-quote" => "quote",
+        "browser-annotation" => "prompt",
+        "pr-comment" => "body",
+        "pr-check" => "output",
+        "terminal" => "output",
+        _ => "",
+    }
+    if !key.is_empty() {
+        let source = excerpt(attachment_field(context, [key])?, 4000)
+        let comment = excerpt(attachment_field(context, ["text"])?, 8000)
+        let label = excerpt(attachment_field(context, ["fileLabel", "label", "pageUrl", "terminalLabel"])?, 300)
+        let lines = ""
+        if (context.get("startLine") ?? .Null).as_i64() is .Some(start) {
+            let end = (context.get("endLine") ?? .Null).as_i64() ?? start
+            lines = ", lines $start-$end"
+        }
+        let suffix = if label.is_empty() { "" } else { " ($label$lines)" }
+        let quote = source.replace("\n", "\n> ")
+        return .Some("Attached $kind$suffix:\n> $quote\n\nUser comment:\n$comment")
+    }
+    let links: Vec<str> = ["repository-issue", "repository-discussion", "change-request", "tracker-item",
+        "github-issue", "github-pr", "linear-issue"]
+    if links.contains(kind) {
+        return .Some(excerpt(text(msg, "text"), 8000))
+    }
+    if meta.get_view("opencodeComment") is .Some(comment) && !comment.is_null() {
+        let authored = excerpt(comment.get_view("comment")?.as_str()?.trim(), 8000)
+        let source = excerpt(attachment_field(comment, ["preview"])?, 4000)
+        let label = excerpt(attachment_field(comment, ["path"])?, 300)
+        return .Some("Attached file context ($label):\n$source\n\nUser comment:\n$authored")
+    }
+    .Some(text(msg, "text"))
+}

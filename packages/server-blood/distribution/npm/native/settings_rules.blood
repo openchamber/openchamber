@@ -1,0 +1,192 @@
+namespace core
+
+priv fn settings_window(c: Call, s: SettingsEdit) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    settings_flags(c, s, ["desktopLanAccessEnabled", "desktopKeepAwakeEnabled", "desktopMinimizeToTrayEnabled"])?
+    settings_exact(c, s, "desktopUpdateChannel", ["stable", "canary"])?
+    settings_exact(c, s, "serverUpdateChannel", ["stable", "canary"])?
+    settings_flags(c, s, ["desktopMacMenuBarEnabled", "desktopLinuxNativeFrame"])?
+    let side = settings_trim(c, settings_read(c, s, "desktopWindowControlsPosition")?)?
+    if settings_one_of(c, side, ["auto", "right"])? { c.set(s.out, "desktopWindowControlsPosition", c.string("right")?)? }
+    else if c.cis(side, "left")? { c.set(s.out, "desktopWindowControlsPosition", side)? }
+    settings_mode(c, s, "desktopWindowControlsStyle", ["classic", "traffic-lights"])?
+}
+
+priv fn settings_appearance(c: Call, s: SettingsEdit) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    settings_filled(c, s, ["themeId"])?
+    settings_exact(c, s, "themeVariant", ["light", "dark"])?
+    for (key, check) in [("inputHistoryScope", "isInputHistoryScope"), ("inputHistoryLimit", "isInputHistoryLimit")] {
+        let value = settings_read(c, s, key)?
+        if c.ct(c.method(s.api, check, [value])?)? { c.set(s.out, key, value)? }
+    }
+    settings_exact(c, s, "locale", ["en", "de", "fr", "nl", "zh-CN", "zh-TW", "uk", "es", "pt-BR", "ko", "pl", "ja", "tr", "ar", "he", "it", "gl"])?
+    settings_flags(c, s, ["useSystemTheme"])?
+    settings_filled(c, s, ["lightThemeId", "darkThemeId"])?
+}
+
+priv fn settings_sidebar(c: Call, s: SettingsEdit) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    settings_exact(c, s, "sidebarProjectDisplayMode", ["all", "single"])?
+    settings_exact(c, s, "sidebarViewMode", ["projects", "timeline"])?
+    settings_exact(c, s, "sidebarListSessionGrouping", ["project", "time"])?
+    settings_exact(c, s, "sidebarGrouping", ["project", "time"])?
+    settings_flags(c, s, ["sidebarKeepWorkInPlace", "sidebarKeepPinnedInPlace", "sidebarSplitByComputer"])?
+    settings_rounded(c, s, "sidebarSessionBatchSize", 3.0, 50.0)?
+    settings_exact(c, s, "sidebarProjectSortOrder", ["manual", "a-z", "z-a", "date-added", "recent"])?
+    settings_flags(c, s, ["sidebarShowChatsSection", "sidebarShowWorkSection", "sidebarShowPinnedSection", "sidebarDetailedZoneRows",
+        "sidebarShowSubagentSessions", "sidebarShowOtherMachines", "sidebarGroupWorktreeSessions", "sidebarWorktreeNameByBranch"])?
+    settings_owner(c, s, "sanitizeSidebarSettings")?
+}
+
+priv fn settings_workspace(c: Call, s: SettingsEdit) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    settings_directories(c, s)?
+    settings_owner(c, s, "sanitizeOutboundProxySettings")?
+    settings_flags(c, s, ["workStatusPanelEnabled"])?
+    settings_uniques(c, s, "workStatusHiddenSections")?
+    settings_flags(c, s, ["workStatusHiddenSectionsExplicit", "workStatusSectionOrderExplicit"])?
+    settings_uniques(c, s, "workStatusSectionOrder")?
+    settings_window(c, s)?
+    settings_permissions(c, s)?
+    settings_flags(c, s, ["messageSearchEnabled"])?
+    let password = settings_read(c, s, "desktopUiPassword")?
+    if settings_text(c, password)? { c.set(s.out, "desktopUiPassword", settings_trim(c, password)?)? }
+    let projects = settings_read(c, s, "projects")?
+    if core.napi.js_is_array(c.env, projects)? { settings_decided(c, s, "projects", "sanitizeProjects", 0.0)? }
+    settings_filled(c, s, ["activeProjectId"])?
+    settings_sidebar(c, s)?
+    settings_lists(c, s, ["securityScopedBookmarks"])?
+    settings_pinned(c, s)?
+    settings_starters(c, s)?
+    settings_flags(c, s, ["draftStartersVisible", "draftStartersCraftGoalAdded", "draftStartersScheduleTaskAdded"])?
+    settings_owner(c, s, "sanitizeSelectionQuickReplies")?
+}
+
+priv fn settings_editor(c: Call, s: SettingsEdit) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    settings_filled(c, s, ["uiFont", "monoFont"])?
+    settings_cut(c, s, "customUiFont", 100.0)?
+    settings_cut(c, s, "customMonoFont", 100.0)?
+    settings_exact(c, s, "uiFontWeight", ["regular", "balanced", "strong"])?
+    settings_trimmed(c, s, ["githubClientId", "githubScopes", "gitlabClientId"])?
+    settings_flags(c, s, ["showReasoningTraces", "expandReasoningWhileStreaming", "codeBlockLineWrap", "tableCellWrap"])?
+    settings_cut(c, s, "selectionApprovalText", 1000.0)?
+    settings_flags(c, s, ["copyMessagesAsPlainText", "autoSaveEnabled", "fileEditorWrapLines", "confirmFileTreeMove",
+        "layoutAnimations", "openLinksInBrowserPanel", "agentBrowserSharesLogins"])?
+    settings_whole(c, s, "liveBrowserTabLimit", 1.0, 20.0)?
+    settings_flags(c, s, ["openTrackerLinksOnBoard"])?
+    settings_exact(c, s, "fileTreeSide", ["left", "right"])?
+    settings_flags(c, s, ["allowPromptingSubagentSessions"])?
+    settings_assign(c, s, "sanitizeAttachmentSaveMode")?
+    settings_flags(c, s, ["sessionTabsEnabled", "sessionTabsPerWorkspace", "terminalCloseOnExit", "terminalOpenOnProjectAction"])?
+    settings_assign(c, s, "sanitizeChatEnumSettings")?
+    settings_cut(c, s, "fileEditorVimMappings", 10000.0)?
+    settings_lists(c, s, ["providerOrder"])?
+}
+
+priv fn settings_sessions(c: Call, s: SettingsEdit) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    settings_flags(c, s, ["sessionRecapEnabled", "sessionSuggestionEnabled"])?
+    settings_assign(c, s, "sanitizeSessionWorkSettings")?
+    settings_flags(c, s, ["sessionReviewOfferEnabled"])?
+    settings_owner(c, s, "sanitizeSessionLimitSettings")?
+    settings_flags(c, s, ["collapsibleThinkingBlocks", "showTextJustificationActivity", "showDeletionDialog", "nativeNotificationsEnabled"])?
+    settings_mode(c, s, "notificationMode", ["always", "hidden-only"])?
+    settings_flags(c, s, ["notifyOnSubtasks", "notifyOnCompletion", "notifyOnPullRequests", "notifyOnSubagentErrors", "notifyOnWorkDone",
+        "notifyOnWaitingOnYou", "suppressMobilePushWhileDesktopActive", "notifyOnError", "notifyOnQuestion"])?
+    let templates = settings_read(c, s, "notificationTemplates")?
+    if settings_fields(c, templates)? { c.set(s.out, "notificationTemplates", templates)? }
+    settings_flags(c, s, ["summarizeLastMessage"])?
+    settings_rounded(c, s, "summaryThreshold", 0.0, std.f64.MAX)?
+    settings_rounded(c, s, "summaryLength", 10.0, std.f64.MAX)?
+    settings_rounded(c, s, "maxLastMessageLength", 10.0, std.f64.MAX)?
+    settings_assign(c, s, "sanitizeUsageDisplaySettings")?
+    settings_lists(c, s, ["usageDropdownProviders"])?
+    settings_flags(c, s, ["autoDeleteEnabled"])?
+    settings_rounded(c, s, "autoDeleteAfterDays", 1.0, 365.0)?
+    settings_exact(c, s, "sessionRetentionAction", ["archive", "delete"])?
+    settings_flags(c, s, ["sessionRetentionOnlyArchived", "sessionRetentionIncludeInWork", "mergedWorktreeCleanupEnabled", "worktreeArchiveOnDoneEnabled"])?
+}
+
+priv fn settings_agents(c: Call, s: SettingsEdit) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    settings_models(c, s)?
+    settings_lists(c, s, ["accountSwitchProviders"])?
+    settings_clearable(c, s, ["defaultGitIdentityId"])?
+    settings_follow_up(c, s)?
+    settings_flags(c, s, ["autoCreateWorktree", "gitmojiEnabled", "defaultFileViewerPreview"])?
+    settings_clearable(c, s, ["zenModel"])?
+    settings_app_window(c, s)?
+    settings_flags(c, s, ["inputSpellcheckEnabled", "enterToSend", "enterToSendConfigured", "mobileReturnKeySends",
+        "showOpenCodeUpdateNotifications", "keepModelOnAgentSwitch", "snippetPickerEnabled", "useGlobalOpenCodeService",
+        "agentWebToolEnabled", "autoIncludesLocal", "diffWrapLines", "diffHideWhitespace", "referencePreviewNewestFirst",
+        "referencePreviewCollapseDescription", "showToolFileIcons", "showTurnChangedFiles", "keepStepNotes", "expandAllSteps", "mcpSwitchRuntimeOnly"])?
+    settings_trimmed(c, s, ["browserProvider"])?
+    settings_flags(c, s, ["agentControlToolEnabled", "agentScheduleToolEnabled", "agentMemoryToolEnabled", "agentMemoryDreamingEnabled",
+        "agentKnowledgeToolEnabled", "agentWorkflowToolEnabled", "agentWorkflowAutoApprove", "agentWorkflowAutoApproveLeads",
+        "agentNotifyToolEnabled", "agentRenderToolEnabled", "agentImageToolEnabled", "agentSecretToolEnabled", "agentUsageToolEnabled",
+        "agentTerminalToolEnabled", "agentActionsToolEnabled", "leadsAutoCompact", "leadModelApprovalEnabled", "fileEditorLineBlame"])?
+    settings_agent_models(c, s)?
+    settings_spaces(c, s)?
+    let version = settings_read(c, s, "openCodeUpdateToastDismissedVersion")?
+    if settings_text(c, version)? {
+        c.set(s.out, "openCodeUpdateToastDismissedVersion", c.method(settings_trim(c, version)?, "slice", [c.number(0.0)?, c.number(128.0)?])?)?
+    }
+}
+
+priv fn settings_chat(c: Call, s: SettingsEdit) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    settings_mode(c, s, "timeFormatPreference", ["auto", "12h", "24h"])?
+    settings_mode(c, s, "weekStartPreference", ["auto", "sunday", "monday"])?
+    settings_mode(c, s, "chatRenderMode", ["sorted", "live"])?
+    settings_mode(c, s, "messageStreamTransport", ["auto", "ws", "sse"])?
+    settings_owner(c, s, "sanitizeChatActivitySettings")?
+    settings_mode(c, s, "mermaidRenderingMode", ["svg", "ascii"])?
+    settings_mode(c, s, "userMessageRenderingMode", ["markdown", "plain"])?
+    settings_flags(c, s, ["collapsibleUserMessages", "stickyUserHeader", "promptNavigatorEnabled"])?
+    settings_exact(c, s, "chatWidth", ["default", "wider", "full"])?
+    settings_flags(c, s, ["wideChatLayoutEnabled", "showSplitAssistantMessageActions"])?
+    settings_assign(c, s, "sanitizeTypographySettings")?
+    settings_terminal(c, s)?
+    settings_rounded(c, s, "padding", 50.0, 200.0)?
+    settings_rounded(c, s, "cornerRadius", 0.0, 32.0)?
+    settings_rounded(c, s, "inputBarOffset", 0.0, 100.0)?
+    settings_shortcuts(c, s)?
+}
+
+priv fn settings_catalogs(c: Call, s: SettingsEdit) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    settings_decided(c, s, "favoriteModels", "sanitizeModelRefs", 64.0)?
+    settings_decided(c, s, "recentModels", "sanitizeModelRefs", 16.0)?
+    settings_decided(c, s, "hiddenModels", "sanitizeModelRefs", 1024.0)?
+    settings_lists(c, s, ["collapsedModelProviders"])?
+    settings_decided(c, s, "customProviderIcons", "sanitizeCustomProviderIcons", 0.0)?
+    settings_decided(c, s, "customProviderLogos", "sanitizeCustomProviderLogos", 0.0)?
+    settings_lists(c, s, ["recentAgents", "favoriteAgents"])?
+    settings_efforts(c, s, "recentEfforts", true, 128)?
+    settings_efforts(c, s, "lastUsedEfforts", false, 512)?
+    settings_mode(c, s, "diffLayoutPreference", ["dynamic", "inline", "side-by-side"])?
+    settings_assign(c, s, "sanitizeChangesViewSettings")?
+    settings_mode(c, s, "toolJsonViewMode", ["summary", "formatted", "raw"])?
+    settings_flags(c, s, ["directoryShowHidden", "filesViewShowGitignored"])?
+    settings_trimmed(c, s, ["openInAppId"])?
+    settings_decided(c, s, "skillCatalogs", "sanitizeSkillCatalogs", 0.0)?
+    settings_usage_lists(c, s)?
+    settings_usage_groups(c, s)?
+    settings_flags(c, s, ["reportUsage"])?
+    settings_short(c, s, "globalBehaviorPrompt", 1048576)?
+    settings_flags(c, s, ["responseStyleEnabled"])?
+    settings_exact(c, s, "responseStylePreset", ["concise", "detailed", "mentor", "pushback", "noFiller", "matchEnergy", "warmPeer", "custom"])?
+    settings_short(c, s, "responseStyleCustomInstructions", 50000)?
+    settings_owner(c, s, "sanitizeDictationSettings")?
+}
+
+pub fn settings_clean(c: Call, input: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !settings_fields(c, input)? { return c.object()? }
+    let s = settings_edit(c, input)?
+    settings_appearance(c, s)?
+    settings_workspace(c, s)?
+    settings_editor(c, s)?
+    settings_sessions(c, s)?
+    settings_tunnel(c, s)?
+    settings_agents(c, s)?
+    settings_chat(c, s)?
+    settings_catalogs(c, s)?
+    let saved = c.get(s.api, "saved")?
+    for key in c.cfg_keys(s.out)? {
+        if !core.napi.js_is_true(c.env, c.method(saved, "has", [key])?)? { c.cdelete(s.out, c.text(key)?)? }
+    }
+    s.out
+}

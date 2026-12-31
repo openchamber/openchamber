@@ -1,0 +1,53 @@
+namespace core
+
+priv fn guest_contains_all(c: Call, granted: u64, wanted: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for i in 0..core.napi.js_len(c.env, wanted)?.to_u64() {
+        let value = core.napi.js_at(c.env, wanted, i.to_u32())?
+        if !core.napi.js_is_true(c.env, c.method(granted, "includes", [value])?)? { return false }
+    }
+    true
+}
+
+pub fn guest_approval_status(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let granted = c.arg(0)
+    let blocked = c.arg(1)
+    if core.napi.js_truthy(c.env, blocked)? {
+        for i in 0..core.napi.js_len(c.env, blocked)?.to_u64() {
+            let value = core.napi.js_at(c.env, blocked, i.to_u32())?
+            if core.napi.js_is_true(c.env, c.method(granted, "includes", [value])?)? { return c.number(403.0)? }
+        }
+    }
+    let wanted = c.arg(2)
+    let count = core.napi.js_len(c.env, granted)?
+    if count > 0 && (count != core.napi.js_len(c.env, wanted)? || !guest_contains_all(c, granted, wanted)?) {
+        return c.number(400.0)?
+    }
+    if core.napi.js_is_true(c.env, c.method(granted, "includes", [c.string("urlSchemes")?])?)? {
+        let shown = c.arg(3)
+        let current = c.arg(4)
+        if !core.napi.js_truthy(c.env, shown)? || core.napi.js_len(c.env, shown)? != core.napi.js_len(c.env, current)? {
+            return c.number(409.0)?
+        }
+        for i in 0..core.napi.js_len(c.env, shown)?.to_u64() {
+            if !core.napi.js_same(c.env, core.napi.js_at(c.env, shown, i.to_u32())?, core.napi.js_at(c.env, current, i.to_u32())?)? {
+                return c.number(409.0)?
+            }
+        }
+    }
+    c.number(200.0)?
+}
+
+pub fn guest_plugin_status(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let guest = c.arg(0)
+    let plugin = c.string("opencodePlugin")?
+    let blocked = c.get(guest, "enterpriseBlocked")?
+    if core.napi.js_truthy(c.env, blocked)? && core.napi.js_is_true(c.env, c.method(blocked, "includes", [plugin])?)? {
+        return c.number(403.0)?
+    }
+    let granted = c.get(guest, "capabilityGrants")?
+    if core.napi.js_same(c.env, c.get(guest, "enabled")?, c.boolean(false))? ||
+        !guest_contains_all(c, granted, c.arg(1))? || !core.napi.js_is_true(c.env, c.method(granted, "includes", [plugin])?)? {
+        return c.number(409.0)?
+    }
+    c.number(200.0)?
+}

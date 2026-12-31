@@ -1,0 +1,3 @@
+spaces.scriptMeta script_meta call
+spaces.scriptPhases script_phases call
+spaces.scriptStart script_start call

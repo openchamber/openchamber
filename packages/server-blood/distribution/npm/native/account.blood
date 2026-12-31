@@ -1,0 +1,155 @@
+namespace core
+
+priv fn html_escape(value: str) -> str {
+    value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
+}
+
+pub fn account_oauth_page(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let title = html_escape(c.text(c.arg(0))?)
+    let message = html_escape(c.text(c.arg(1))?)
+    let html = c.text(c.arg(2))?
+    let css = c.text(c.arg(3))?
+    let page = "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>$title — OpenChamber</title>\n<style>\n"
+    page.push("  :root { color-scheme: light dark; }\n  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;\n")
+    page.push("         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;\n         background: Canvas; color: CanvasText; }\n")
+    page.push("  main { max-width: 34rem; padding: 2.5rem 2rem; text-align: center; }\n  h1 { font-size: 1.25rem; margin: 0 0 0.75rem; }\n")
+    page.push("  p { margin: 0; line-height: 1.5; opacity: 0.85; }\n$css</style>\n</head>\n<body>\n<main>\n<h1>$title</h1>\n<p>$message</p>\n$html</main>\n</body>\n</html>")
+    c.string(page)?
+}
+
+priv fn account_missing(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_type(c.env, value)? is .Undefined
+}
+
+pub fn account_push_deadline(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deadline = c.get(c.arg(0), "deadlineAt")?
+    if account_missing(c, deadline)? { return c.boolean(true) }
+    let now = if account_missing(c, c.arg(1))? {
+        c.method(core.napi.js_global(c.env, "Date")?, "now", [])?
+    } else {
+        c.call(c.arg(1), c.undefined(), [])?
+    }
+    c.boolean(core.napi.js_f64(c.env, now)? <= core.napi.js_f64(c.env, deadline)?)
+}
+
+priv fn account_kind(c: Call, kind: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is(c.env, c.arg(0), kind)?
+}
+
+pub fn account_machine_kind(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(account_kind(c, "hub")? || account_kind(c, "desktop")?)
+}
+
+pub fn account_device_kind(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(account_kind(c, "mobile")? || account_kind(c, "browser")? || account_kind(c, "desktop")?)
+}
+
+pub fn account_refuses_client(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_truthy(c.env, account_machine_kind(c)?)? {
+        if core.napi.js_truthy(c.env, c.call(c.arg(1), c.undefined(), [])?)? { return c.boolean(true) }
+    }
+    if core.napi.js_truthy(c.env, account_device_kind(c)?)? {
+        return c.call(c.arg(2), c.undefined(), [])?
+    }
+    c.boolean(false)
+}
+
+// Keep the caller's local calendar, including DST on the next midnight.
+pub fn account_working_deadline(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let date = core.napi.js_global(c.env, "Date")?
+    let cursor = core.napi.js_f64(c.env, c.arg(0))?
+    let remaining: f64 = 172800000.0
+    while remaining > 0.0 {
+        let local = core.napi.js_new(c.env, date, [c.number(cursor)?])?
+        let day = core.napi.js_f64(c.env, c.method(local, "getDay", [])?)?
+        let zero = c.number(0.0)?
+        let end = core.napi.js_f64(c.env, c.method(local, "setHours", [c.number(24.0)?, zero, zero, zero])?)?
+        if !(end > cursor) { return c.number(end)? }
+        if day == 0.0 || day == 6.0 {
+            cursor = end
+        } else {
+            let step = std.num.min(remaining, end - cursor)
+            cursor += step
+            remaining -= step
+        }
+    }
+    c.number(cursor)?
+}
+
+pub fn account_share_deadline(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let longest = account_working_deadline(c)?
+    if account_missing(c, c.arg(1))? { return longest }
+    let math = core.napi.js_global(c.env, "Math")?
+    let millis = core.napi.js_f64(c.env, c.arg(1))? * 3600000.0
+    let delta = c.method(math, "round", [c.number(millis)?])?
+    let end = core.napi.js_f64(c.env, c.arg(0))? + core.napi.js_f64(c.env, delta)?
+    c.method(math, "min", [longest, c.number(end)?])?
+}
+
+priv fn relay_ipv4(host: str) -> Option<u64> {
+    let fields = host.split(".")
+    if fields.len() != 4 { return .None }
+    let value: u64 = 0
+    for field in fields {
+        let octet = std.num.parse_u64(field) ?? 256
+        if octet > 255 || "$octet" != field { return .None }
+        value = value * 256 + octet
+    }
+    .Some(value)
+}
+
+priv fn relay_target(host: str, pattern: str) -> bool {
+    if host == pattern || pattern == "*" { return true }
+    if pattern.starts_with(".") { return host.ends_with(pattern) || ".$host" == pattern }
+    if pattern.starts_with("*.") { return host.ends_with(pattern[1..pattern.len()]) }
+    let .Some(ip) = relay_ipv4(host) else { return false }
+    let range = pattern.split("-")
+    if range.len() < 2 { return false }
+    let .Some(low) = relay_ipv4(range[0].trim()) else { return false }
+    let .Some(high) = relay_ipv4(range[1].trim()) else { return false }
+    ip >= low && ip <= high
+}
+
+pub fn account_proxy_bypass(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let host = c.text(c.arg(0))?
+    if host == "localhost" || host == "::1" || (host.starts_with("127.") && relay_ipv4(host).is_some()) {
+        return c.boolean(true)
+    }
+    let port = c.text(c.arg(1))?
+    let entries = c.arg(2)
+    for i in 0..core.napi.js_len(c.env, entries)?.to_u64() {
+        let entry = core.napi.js_at(c.env, entries, i.to_u32())?
+        let wanted = c.text(c.get(entry, "port")?)?
+        if !wanted.is_empty() && wanted != port { continue }
+        if relay_target(host, c.text(c.get(entry, "host")?)?) { return c.boolean(true) }
+    }
+    c.boolean(false)
+}
+
+pub fn account_connection_keys(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_truthy(c.env, c.arg(0))? { return core.napi.js_list(c.env, [c.arg(0)])? }
+    let account = c.arg(1)
+    if account_missing(c, account)? { return core.napi.js_list(c.env, [])? }
+    let id = c.text(c.get(account, "accountId")?)?
+    let epoch = c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [c.get(account, "accessEpoch")?])?
+    let key = c.string("account:$id:${c.text(epoch)?}")?
+    let browser = c.get(account, "browserDeviceId")?
+    if !core.napi.js_truthy(c.env, browser)? { return core.napi.js_list(c.env, [key])? }
+    core.napi.js_list(c.env, [key, c.string("browser:$id:${c.text(browser)?}")?])?
+}
+
+pub fn account_close_connection(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let key = c.text(c.arg(0))?
+    let id = c.text(c.arg(1))?
+    if account_missing(c, c.arg(3))? {
+        let prefix = "account:$id:"
+        if !key.starts_with(prefix) { return c.boolean(false) }
+        let suffix = c.string(key[prefix.len()..key.len()].clone())?
+        let epoch = c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [suffix])?
+        return c.boolean(core.napi.js_f64(c.env, epoch)? < core.napi.js_f64(c.env, c.arg(2))?)
+    }
+    let prefix = "browser:$id:"
+    if !key.starts_with(prefix) { return c.boolean(false) }
+    let current = c.method(c.arg(3), "has", [c.string(key[prefix.len()..key.len()].clone())?])?
+    c.boolean(!core.napi.js_truthy(c.env, current)?)
+}

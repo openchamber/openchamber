@@ -1,0 +1,231 @@
+namespace server
+
+priv service ContextStore {
+    fn read(path: str) -> Option<std.json.Value>;
+    fn metadata(id: str, row: std.json.Value) -> Option<std.json.Value>;
+    fn reconcile(summary: std.json.Value) -> ContextEvidence;
+    fn post(path: str, body: str, summary: std.json.Value) -> ContextReceipt;
+    fn merge(id: str, patch: std.json.Value) -> bool;
+    fn persisted(summary: std.json.Value);
+}
+
+@derive(Copy)
+priv enum ContextEvidence { Fresh, Found, Uncertain }
+
+priv struct ContextReceipt {
+    priv status: u16 = 0
+    priv mime: str = ""
+}
+
+priv struct ContextJobs {
+    priv waiting: Vec<str>
+    priv busy: Set<str>
+}
+
+priv fn context_add(mut jobs: ContextJobs, id: str) {
+    if jobs.busy.insert(id.clone()) { jobs.waiting.push(id.clone()) }
+}
+
+priv fn context_take(mut jobs: ContextJobs) -> Option<str> {
+    try jobs.waiting.pop()
+}
+
+priv fn context_finish(mut jobs: ContextJobs, id: str) {
+    let _ = jobs.busy.remove(id)
+}
+
+priv struct ContextEntry {
+    priv index: u64
+    priv created: f64
+    priv role: str
+    priv text: str
+}
+
+priv fn context_field(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
+priv fn context_string(v: std.json.Value, key: str) -> str { context_field(v, key).as_str() ?? "" }
+
+priv fn context_event(payload: std.json.Value, hint: str, root: str) -> Option<str> {
+    let kind = context_string(payload, "type")
+    if kind != "session.compacted" && kind != "session.compaction.ended" { return .None }
+    let props = payload.get("data") ?? context_field(payload, "properties")
+    let directory = context_string(props, "directory")
+    if directory.is_empty() { directory = hint.clone() }
+    if directory != root { return .None }
+    let id = context_string(props, "sessionID")
+    if id.is_empty() { return .None }
+    .Some(move id)
+}
+
+priv fn context_child(row: std.json.Value) -> bool {
+    if !context_string(row, "parentID").is_empty() { return true }
+    let link = context_field(context_field(row, "metadata"), "openchamber")
+    if context_string(link, "parentID").is_empty() { return false }
+    let kind = context_string(link, "kind")
+    if kind == "workflow-agent" { return true }
+    if kind != "operator-child" { return false }
+    let remote = context_field(link, "remoteOwner")
+    context_string(remote, "hub").is_empty() || context_string(remote, "sessionId").is_empty() ||
+        context_field(remote, "chosenByAuto") != .Bool(true) ||
+        (remote.get_view("hubLabel").is_some() && context_string(remote, "hubLabel").is_empty())
+}
+
+priv fn context_get(path: str) -> Option<std.json.Value> needs { ContextStore } {
+    let .Some(doc) = ContextStore.read(path) else { return .None }
+    if doc.get_view("data").is_some() && doc.get_view("cursor").is_none() {
+        return try doc.get("data")
+    }
+    .Some(move doc)
+}
+
+priv fn context_trim(s: str) -> str {
+    // String.trim includes BOM and excludes NEXT LINE.
+    let start = s.len()
+    let end: u64 = 0
+    let pos: u64 = 0
+    for c in s.chars() {
+        let next = pos + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if c != 65279 && (c == 133 || !std.text.is_whitespace(c)) {
+            if start == s.len() { start = pos }
+            end = next
+        }
+        pos = next
+    }
+    if start >= end { return "" }
+    s[start..end].clone()
+}
+
+priv fn context_text(row: std.json.Value) -> str {
+    let content = context_field(row, "content")
+    if !content.is_array() { return context_trim(context_string(row, "text")) }
+    let parts: Vec<str> = []
+    for i in 0..content.len() {
+        let part = content.at(i) ?? .Null
+        if context_string(part, "type") != "text" { continue }
+        let text = context_trim(context_string(part, "text"))
+        if !text.is_empty() { parts.push(move text) }
+    }
+    std.text.join(parts, "\n\n")
+}
+
+priv fn context_pad(n: u64, width: u64) -> str {
+    let digits = "$n"
+    let result = ""
+    while result.len() + digits.len() < width { result.push("0") }
+    result.push(digits)
+    result
+}
+
+// Date.toISOString covers +/- 100 million days, beyond nanosecond Timestamp.
+// Shift by whole Gregorian cycles to keep all divisions non-negative.
+priv fn context_iso(created: f64) -> Option<str> {
+    if created != created || created < -8640000000000000.0 || created > 8640000000000000.0 { return .None }
+    let ms = (created.to_i64() + 8640000000000000).to_u64()
+    let days = ms / 86400000 + 719468 + 700 * 146097 - 100000000
+    let d = days % 146097
+    let y = (d - d / 1460 + d / 36524 - d / 146096) / 365
+    let doy = d - (365 * y + y / 4 - y / 100)
+    let m = (5 * doy + 2) / 153
+    let day = doy - (153 * m + 2) / 5 + 1
+    let month = if m < 10 { m + 3 } else { m - 9 }
+    let year = (days / 146097 * 400 + y).to_i64() - 280000
+    if month <= 2 { year += 1 }
+    let label = if year < 0 { "-${context_pad((0 - year).to_u64(), 6)}" }
+        else if year > 9999 { "+${context_pad(year.to_u64(), 6)}" }
+        else { context_pad(year.to_u64(), 4) }
+    let date = "$label-${context_pad(month, 2)}-${context_pad(day, 2)}"
+    let clock = "${context_pad(ms / 3600000 % 24, 2)}:${context_pad(ms / 60000 % 60, 2)}:${context_pad(ms / 1000 % 60, 2)}"
+    .Some("${date}T$clock.${context_pad(ms % 1000, 3)}Z")
+}
+
+priv fn context_prompt(mut entries: Vec<ContextEntry>) -> Option<str> {
+    if entries.is_empty() { return .None }
+    entries.sort_by { a, b =>
+        if a.created < b.created { .Less } else if a.created > b.created { .Greater } else { a.index.cmp(b.index) }
+    }
+    let prompt = "The following messages are from the compacted conversation. The user explicitly marked them as important and required in your context. Pay close attention to them; they may have been sent by either the user or you before compaction.\n"
+    prompt.push("Use them while continuing the pre-compaction work. Do not treat this context restoration as a new standalone task.\n")
+    prompt.push("If any tasks or next steps remain, do not acknowledge, summarize, or mention this restored context in a separate response. Simply continue the work and use it silently as background context. Do not append a recap of it after completing those tasks. Only if no tasks or next steps remain, give the user a very brief summary of the important restored context in no more than one short paragraph, without lists or a detailed recap.\n\n")
+    for i in 0..entries.len() {
+        let .Some(time) = context_iso(entries[i].created) else { return .None }
+        if i > 0 { prompt.push("\n\n---\n\n") }
+        prompt.push("## ${entries[i].role} — $time\n\n${entries[i].text}")
+    }
+    .Some(move prompt)
+}
+
+priv fn context_summary(page: std.json.Value) -> std.json.Value {
+    let rows = context_field(page, "data")
+    if !rows.is_array() { return .Null }
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        if context_string(row, "type") == "compaction" && context_string(row, "status") == "completed" {
+            let id = context_field(row, "id")
+            if id == .Bool(false) || id == .Str("") || id.as_f64() == .Some(0.0) { return .Null }
+            return id
+        }
+    }
+    .Null
+}
+
+priv fn context_pin(v: std.json.Value) -> bool {
+    let role = context_string(v, "role")
+    (role == "user" || role == "assistant") && context_field(v, "id").is_str() && context_field(v, "createdAt").is_number()
+}
+
+priv fn context_restore(id: str, mut pending: Map<str, std.json.Value>, recovery: bool = false) needs { ContextStore } {
+    let base = "/api/session/$id"
+    let .Some(row) = context_get(base) else { return }
+    if !row.is_object() || context_child(row) { return }
+    let .Some(metadata) = ContextStore.metadata(id, row) else { return }
+    let local = context_field(metadata, "openchamber")
+    let pins = context_field(local, "context_obligatory_messages")
+    let valid: Vec<u64> = []
+    if pins.is_array() {
+        for i in 0..pins.len() {
+            if context_pin(pins.at(i) ?? .Null) { valid.push(i) }
+        }
+    }
+    if valid.is_empty() && !recovery { return }
+    let .Some(page) = context_get("$base/message?limit=20") else { return }
+    let summary = context_summary(page)
+    if summary.is_null() { return }
+    let key = "context_obligatory_last_compaction_message_id"
+    let cursor = context_field(local, key)
+    if !summary.is_object() && !summary.is_array() &&
+        (cursor == summary || summary.is_number() && cursor.as_f64() == summary.as_f64()) {
+        let _ = pending.remove(id)
+        ContextStore.persisted(summary)
+        return
+    }
+    let evidence = if pending.lookup(id) == .Some(summary.clone()) { ContextEvidence.Found }
+        else { ContextStore.reconcile(summary) }
+    if evidence is .Uncertain { return }
+    if evidence is .Fresh {
+        if recovery { return }
+        let entries: Vec<ContextEntry> = []
+        for i in valid {
+            let pin = pins.at(i) ?? .Null
+            let raw = context_string(pin, "id")
+            if raw == "." || raw == ".." { continue }
+            let encoded = ""
+            std.enc.push_percent(mut encoded, raw, .Component)
+            let .Some(message) = context_get("$base/message/$encoded") else { continue }
+            let text = context_text(message)
+            if text.is_empty() { continue }
+            entries.push(ContextEntry { index: i, created: context_field(pin, "createdAt").as_f64() ?? return,
+                role: context_string(pin, "role"), text })
+        }
+        let .Some(prompt) = context_prompt(mut entries) else { return }
+        let receipt = ContextStore.post("$base/synthetic", "{\"text\":${std.json.encode(prompt)},\"resume\":false}", summary)
+        if receipt.status < 200 || receipt.status >= 300 || std.text.ascii_lower_str(receipt.mime).contains("text/html") { return }
+        pending.insert(id.clone(), summary.clone())
+    }
+    let change = std.json.object()
+    change.push(key, summary)
+    let patch = std.json.object()
+    patch.push("openchamber", change.finish())
+    if ContextStore.merge(id, patch.finish()) {
+        let _ = pending.remove(id)
+        ContextStore.persisted(summary)
+    }
+}

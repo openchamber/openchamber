@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "files": [],
+  "references": [
+    { "path": "./packages/ui/tsconfig.build.json" },
+    { "path": "./packages/ui/tsconfig.blood-test.json" },
+    { "path": "./packages/ui/tsconfig.browser.json" },
+    { "path": "./packages/electron/tsconfig.json" },
+    { "path": "./packages/sdk/tsconfig.json" },
+    { "path": "./packages/account-core/tsconfig.json" },
+    { "path": "./packages/vscode/tsconfig.json" },
+    { "path": "./packages/vscode/tsconfig.webview.json" }
+  ]
+}

@@ -49,7 +49,7 @@ export const revealStage = (stage: HTMLElement | null, purpose: 'capture' | 'inp
   const previousStyle = stage.style.cssText;
   Object.assign(stage.style, {
     position: 'fixed',
-    top: `${rect.top}px`,
+    top: `${Math.max(0, Math.min(rect.top, window.innerHeight - rect.height))}px`,
     left: `${Math.max(0, Math.min(rect.left, window.innerWidth - rect.width))}px`,
     width: `${rect.width}px`,
     height: `${rect.height}px`,

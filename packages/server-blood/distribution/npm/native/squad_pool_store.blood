@@ -1,0 +1,21 @@
+namespace core
+
+pub fn squad_queue_rows(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows: Vec<u64> = []
+    let managed = squad_truth(c, c.arg(2))?
+    for row in squad_rows(c, c.arg(0))? {
+        if managed && pool_is(c, row, "key", "coordinator")? { continue }
+        let reasons = c.get(row, "reasons")?
+        if squad_truth(c, reasons)? {
+            for resource in squad_rows(c, c.get(row, "required")?)? {
+                let held = c.method(c.arg(1), "get", [resource])?
+                if squad_truth(c, held)? { squad_add(c, reasons, held)? }
+            }
+        }
+        squad_clear(c, row, ["required", "reasons"])?
+        c.set(row, "title", squad_title(c, row, false)?)?
+        c.set(row, "reasons", reasons)?
+        rows.push(row)
+    }
+    core.napi.js_list(c.env, rows)?
+}

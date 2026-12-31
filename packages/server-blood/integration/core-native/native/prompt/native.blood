@@ -1,0 +1,71 @@
+namespace core.prompt
+
+priv const COMMAND_LIMIT: u64 = 1048576
+
+// Only the paired runtime can run Session.Service effects. The registration
+// adapter chooses every operation, validates its result and owns the ledger.
+priv fn exchange_native(env: u64, host: u64, fd: i32, request: u64, receipts: bool) -> u64
+    needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let state = child(env, host)?
+    core.napi.js_set(env, state, "fd", core.napi.js_number(env, fd.to_f64())?)?
+    core.napi.js_set(env, state, "request", request)?
+    core.napi.js_set(env, state, "receipts", core.napi.js_bool(env, receipts))?
+    // Drop an unconsumed continuation on Core failure or scope cancellation.
+    effect(env, host, "ensuring", [suspend(env, host, "native.start", state)?, sync(env, host, "native.drop", state)?])?
+}
+
+priv fn native_run(env: u64, step: str, state: u64, value: u64) -> u64
+    needs { core.napi.Napi, Callbacks, Values, Registration } fails { core.napi.Thrown } {
+    let host = core.napi.js_get(env, state, "host")?
+    let fd = core.napi.js_f64(env, core.napi.js_get(env, state, "fd")?)?.to_i32()
+    match step {
+        "native.start" => {
+            let first = core.napi.js_object(env)?
+            copy(env, host, "launch", first, "launch")?
+            copy(env, state, "request", first, "request")?
+            copy(env, state, "receipts", first, "receipts")?
+            native_step(env, host, state, fd, 1, first)?
+        },
+        "native.next" => native_step(env, host, state, fd, 0, value)?,
+        "native.active" => {
+            if !is_set(env, value)? { return native_refused(env, host, fd)? }
+            let busy = core.napi.js_method(env, value, "has", [core.napi.js_get(env, state, "args")?])?
+            native_step(env, host, state, fd, 0, busy)?
+        },
+        "native.drop" => {
+            let none = std.bytes.Bytes.zeroed(1)
+            let _ = Registration.step(fd, 0, [], mut none.slice_mut(0, 0))
+            core.napi.js_undefined(env)
+        },
+        _ => unknown(env, step)?,
+    }
+}
+
+// Only delivery has a numeric refusal. The prompt channel answers null.
+priv fn native_refused(env: u64, host: u64, fd: i32) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = core.wire.delivery_result(fd, 0)
+    let value = if result < 0 { core.napi.js_null(env) } else { core.napi.js_number(env, result.to_f64())? }
+    succeed(env, host, value)?
+}
+
+priv fn native_step(env: u64, host: u64, state: u64, fd: i32, start: i32, value: u64) -> u64
+    needs { core.napi.Napi, Callbacks, Registration } fails { core.napi.Thrown } {
+    let input = if absent(env, value)? { "null" } else { stringify(env, value)? }
+    let out = std.bytes.Bytes.zeroed(COMMAND_LIMIT)
+    let size = Registration.step(fd, start, std.bytes.of_str(input), mut out.slice_mut(0, COMMAND_LIMIT))
+    if size <= 0 { return native_refused(env, host, fd)? }
+    let command = parse(env, std.text.from_utf8_lossy(out.view_of()[0..size.to_u64()]))?
+    if core.napi.js_own(env, command, "result")? { return succeed(env, host, core.napi.js_get(env, command, "result")?)? }
+    let method = core.napi.js_str(env, core.napi.js_get(env, command, "method")?)?
+    let args = core.napi.js_get(env, command, "args")?
+    let sessions = core.napi.js_get(env, host, "sessions")?
+    match method {
+        "active" => {
+            core.napi.js_set(env, state, "args", args)?
+            then(env, host, core.napi.js_get(env, sessions, "active")?, "native.active", state)?
+        },
+        "get" | "inbox" | "message" | "messages" | "synthetic" | "prompt" =>
+            then(env, host, core.napi.js_method(env, sessions, method, [args])?, "native.next", state)?,
+        _ => native_refused(env, host, fd)?,
+    }
+}

@@ -119,7 +119,7 @@ export const createAgentActions: UIStoreSlice<
     if (value) return;
     for (const [directory, panel] of Object.entries(get().contextPanelByDirectory)) {
       const workflowTabIds = panel.tabs.filter((tab) => tab.mode === 'workflows').map((tab) => tab.id);
-      if (workflowTabIds.length > 0) get().closeContextPanelTabs(directory, workflowTabIds);
+      if (workflowTabIds.length > 0) get().closeContextPanelTabs(directory, workflowTabIds, { onlyHere: true });
     }
   },
 

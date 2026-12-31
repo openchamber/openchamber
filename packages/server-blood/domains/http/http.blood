@@ -1,0 +1,1721 @@
+/// http: HTTP/1.1 requests parsed in place from a connection's receive bytes, and
+/// responses assembled in place into its send `Bytes`. Nothing
+/// here touches a socket, so every byte sequence a peer can send is testable as plain data.
+/// Every `Span` is an offset into the receive bytes the request was parsed from.
+namespace http;
+
+
+/// The longest request head accepted, request line through the blank line; `414` for an oversized target, otherwise `431`.
+pub const http.MAX_HEAD: u64 = 8192;
+
+/// The most header lines accepted in one request; more is `431`.
+pub const http.MAX_HEADERS: u64 = 32;
+
+/// Per-connection parser and body limits. The defaults match [[MAX_HEAD]],
+/// [[MAX_HEADERS]] and [[Config.max_body]]; raise them with
+/// [[Conn.with_limits]] for an edge that accepts large headers or uploads.
+/// A `max_body` of `0` leaves the connection's `Config.max_body` in charge (standalone
+/// [[next_request_with_limits]] has no `Config` and enforces `max_body` literally, including `0`).
+@derive(std.Eq, std.Show, Copy)
+pub struct http.ConnLimits {
+    pub max_head: u64 = http.MAX_HEAD,
+    pub max_headers: u64 = http.MAX_HEADERS,
+    pub max_body: u64 = 0,
+}
+
+/// A request method. Any other method is rejected with `501`.
+@derive(std.Eq, std.Show, std.Name, std.Variants, Copy)
+pub enum http.Method {
+    @std.Name(text: "GET")
+    Get,
+    @std.Name(text: "HEAD")
+    Head,
+    @std.Name(text: "POST")
+    Post,
+    @std.Name(text: "PUT")
+    Put,
+    @std.Name(text: "DELETE")
+    Delete,
+    @std.Name(text: "PATCH")
+    Patch,
+    @std.Name(text: "OPTIONS")
+    Options,
+    @std.Name(text: "CONNECT")
+    Connect,
+    @std.Name(text: "TRACE")
+    Trace,
+    @std.Name(text: "QUERY")
+    Query,
+}
+
+/// The case-sensitive spelling sent on the wire.
+@inline
+pub fn http.method_name(m: http.Method) -> str {
+    m.name()
+}
+
+/// Why a request was refused: `status` is the response to send before closing the connection
+/// (`400` malformed or ambiguous framing, `413` body over the limit, `414` target too long, `431` fields too large,
+/// `417` unknown expectation, `501` unknown method or unsupported transfer coding, `505` not
+/// HTTP/1.x), and `at` the offset of the first byte at fault.
+@derive(std.Eq, std.Show, Copy)
+pub struct http.Rejected {
+    pub status: u16,
+    pub at: u64,
+}
+
+/// A parsed request head. `target` is the request target as sent (`/api/todos?x=1`),
+/// `path_len` how much of it comes before any `?query` (`10` there), `minor`
+/// the `1` of `HTTP/1.1`, and `headers` the header lines between the request line and the
+/// blank line. `Content-Length` and `Connection` are read during the same pass: `keep_alive`
+/// is HTTP/1.1's default unless `Connection: close`, or HTTP/1.0's only with
+/// `Connection: keep-alive`. `chunked` is `Transfer-Encoding: chunked`, a body this parser leaves
+/// undecoded: a server either decodes it itself or refuses the request.
+/// Bitmask flags recorded in `RequestHead.header_mask` during `walk_head` so static/conditional
+/// handlers can skip absent headers in `O(1)` without re-scanning `head.headers`. A synthetic
+/// `RequestHead` defaults to `0xff` so callers fall back to scanning `head.headers`.
+pub const http.HDR_RANGE: u8 = 1;
+pub const http.HDR_IF_RANGE: u8 = 2;
+pub const http.HDR_ACCEPT_ENCODING: u8 = 4;
+pub const http.HDR_IF_NONE_MATCH: u8 = 8;
+pub const http.HDR_IF_MODIFIED_SINCE: u8 = 16;
+pub const http.HDR_ALL: u8 = 0xff;
+
+@derive(std.Eq, std.Show, Copy)
+pub struct http.RequestHead {
+    pub method: http.Method,
+    pub target: std.bytes.Span,
+    pub path_len: u32,
+    pub minor: u8,
+    pub headers: std.bytes.Span,
+    pub header_count: u32,
+    pub content_length: u64,
+    pub chunked: bool,
+    pub keep_alive: bool,
+    pub expect_continue: bool = false,
+    pub header_mask: u8 = 0xff,
+    pub authority: std.bytes.Span = std.bytes.Span { off: 0, len: 0 },
+    /// True for an HTTP/1.1 request carrying a valid `Upgrade` header and an
+    /// `upgrade` token in `Connection`, without a `close` token.
+    pub upgrade: bool = false,
+}
+
+/// One request. `body` is contiguous, dechunked in-place by Conn. Raw
+/// trailer fields are exposed separately and never override the header section.
+@derive(std.Eq, std.Show, Copy)
+pub struct http.WireRequest {
+    pub head: http.RequestHead,
+    pub body: std.bytes.Span,
+    pub trailers: std.bytes.Span = std.bytes.Span { off: 0, len: 0 },
+}
+
+/// Includes transfer framing: the byte after this request starts the next one.
+pub fn WireRequest.wire_len(req: WireRequest) -> u64 {
+    if req.head.chunked { req.trailers.off.to_u64() + req.trailers.len.to_u64() + 2 }
+    else { req.body.off.to_u64() + req.body.len.to_u64() }
+}
+
+/// Whether `head` asks to switch protocols: HTTP/1.1 with an `upgrade`
+/// token in `Connection`, no `close` token, and a valid `Upgrade` field.
+pub fn RequestHead.is_upgrade(head: http.RequestHead) -> bool {
+    head.minor >= 1 && head.keep_alive && head.upgrade
+}
+
+/// The `Upgrade` field value of an upgrade request (`"websocket"`), or `None`
+/// when the request is not an HTTP/1.1 upgrade request.
+pub fn RequestHead.upgrade_protocol(head: http.RequestHead, rx: [u8]) -> Option<str> {
+    if !head.is_upgrade() { return Option.None }
+    let span: std.bytes.Span = try { http.header(rx, head, "Upgrade")? } catch { std.NotFound {} => return Option.None }
+    let off: u64 = span.off.to_u64()
+    let end: u64 = off + span.len.to_u64()
+    if off >= end || end > rx.len { return Option.None }
+    let value: str = try { http.text(rx, off, end)? } catch { std.Malformed { at: _ } => return Option.None }
+    let comma: u64 = std.text.find_byte_in(value, 0, value.len, 44)
+    let first: str = if comma < value.len { value[0..comma].trim() } else { value.trim() }
+    if first.len == 0 { Option.None } else { Option.Some { value: first } }
+}
+
+/// Whether `head` is an HTTP/1.1 upgrade request with a non-empty `Upgrade` field.
+pub fn http.is_upgrade_request(rx: [u8], head: http.RequestHead) -> bool {
+    head.upgrade_protocol(rx) is Option.Some { .. }
+}
+
+/// 128-bit ASCII bitmask for HTTP `tchar` (RFC 9110 §5.6.2): `0..63` and `64..127`.
+priv const TCHAR_LO: u64 = 0x03ff_6cfa_0000_0000
+priv const TCHAR_HI: u64 = 0x57ff_ffff_c7ff_fffe
+
+/// 16-entry nibble allow-tables for [[std.bytes.find_stop_nibble_not]] (paired with `TCHAR_HIGH`,
+/// which holds bit `h` for high nibbles `0x2..=0x7`): HTTP `tchar`, raw URI path/query octets
+/// (visible ASCII except `%`, `"`, `#`, `<`, `>`, `[`, `\`, `]`, `^`, backtick, `{`, `|`, `}`),
+/// and visible ASCII request-target octets (`0x21..=0x7e`).
+priv const TCHAR_LOW: [u8; 16] = [0xe8, 0xfc, 0xf8, 0xfc, 0xfc, 0xfc, 0xfc, 0xfc, 0xf8, 0xf8, 0xf4, 0x54, 0xd0, 0x54, 0xf4, 0x70]
+priv const URI_LOW: [u8; 16] = [0xb8, 0xfc, 0xf8, 0xf8, 0xfc, 0xf8, 0xfc, 0xfc, 0xfc, 0xfc, 0xfc, 0x5c, 0x54, 0x5c, 0xd4, 0x7c]
+priv const TARGET_LOW: [u8; 16] = [0xf8, 0xfc, 0xfc, 0xfc, 0xfc, 0xfc, 0xfc, 0xfc, 0xfc, 0xfc, 0xfc, 0xfc, 0xfc, 0xfc, 0xfc, 0x7c]
+priv const TCHAR_HIGH: [u8; 16] = [0x00, 0x00, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+
+/// 16-entry nibble allow-table for RFC 3986 `reg-name` bytes excluding `%` (paired with `TCHAR_HIGH`).
+/// `,` is intentionally excluded across HTTP/1.1, HTTP/2, and HTTP/3 (diverging from RFC 3986
+/// `sub-delims`) to avoid ambiguity with comma-joined `Host` headers.
+priv const REG_NAME_LOW: [u8; 16] = [0xa8, 0xfc, 0xf8, 0xf8, 0xfc, 0xf8, 0xfc, 0xfc, 0xfc, 0xfc, 0xf4, 0x5c, 0x50, 0x5c, 0xd4, 0x70]
+/// Pre-expanded 32-byte nibble LUTs avoiding runtime `repeat_lut16_to_32` calls in SIMD loops.
+priv const TCHAR_LOW32: [u8; 32] = std.bytes.repeat_lut16_to_32(TCHAR_LOW)
+priv const TCHAR_HIGH32: [u8; 32] = std.bytes.repeat_lut16_to_32(TCHAR_HIGH)
+priv const URI_LOW32: [u8; 32] = std.bytes.repeat_lut16_to_32(URI_LOW)
+priv const TARGET_LOW32: [u8; 32] = std.bytes.repeat_lut16_to_32(TARGET_LOW)
+priv const REG_NAME_LOW32: [u8; 32] = std.bytes.repeat_lut16_to_32(REG_NAME_LOW)
+
+/// Whether `b` is an HTTP token character (`tchar`, RFC 9110 §5.6.2).
+@inline(always)
+pub fn http.is_tchar(b: u8) -> bool {
+    if b < 64u8 {
+        ((TCHAR_LO >> b.to_u64()) & 1u64) != 0u64
+    } else if b < 128u8 {
+        ((TCHAR_HI >> (b - 64u8).to_u64()) & 1u64) != 0u64
+    } else {
+        false
+    }
+}
+
+/// Whether `b` is HTTP optional whitespace (`SP` or `HTAB`).
+@inline(always)
+pub fn http.is_ows(b: u8) -> bool {
+    b == ' ' || b == '\t'
+}
+
+/// Whether `b` is allowed inside an HTTP header field value (RFC 9110 §5.5).
+@inline(always)
+pub fn http.is_field_byte(b: u8) -> bool {
+    b == '\t' || (b >= ' ' && b != 127)
+}
+
+/// Inline SIMD scanner for `needle` in `d[from..to]`. Caller guarantees `from <= to <= d.len`.
+@inline(always)
+@overflow(wrap)
+priv fn scan_byte_inner(d: [u8], from: u64, to: u64, needle: u8) -> u64 {
+    let at: u64 = from
+    while to - at >= 32u64 {
+        let m: u32 = (std.simd.u8x32.load(d, at) == needle).bitmask()
+        if m != 0u32 { return at + m.trailing_zeros().to_u64() }
+        at += 32u64
+    }
+    if to - at >= 16u64 {
+        let m: u32 = (std.simd.u8x16.load(d, at) == needle).bitmask() & 0xffffu32
+        if m != 0u32 { return at + m.trailing_zeros().to_u64() }
+        at += 16u64
+    }
+    if at < to && to - from >= 16u64 {
+        let tail: u64 = to - 16u64
+        let m: u32 = ((std.simd.u8x16.load(d, tail) == needle).bitmask() & 0xffffu32) >> (at - tail).to_u32()
+        if m != 0u32 { return at + m.trailing_zeros().to_u64() }
+        return to
+    }
+    if at < to && to - from < 16u64 && to - from >= 4u64 && d.len >= 16u64 {
+        let base: u64 = if d.len - from >= 16u64 { from } else { d.len - 16u64 }
+        let len: u32 = (to - from).to_u32()
+        let m: u32 = (((std.simd.u8x16.load(d, base) == needle).bitmask() & 0xffffu32) >> (from - base).to_u32())
+            & ((1u32 << len) - 1u32)
+        if m != 0u32 { return from + m.trailing_zeros().to_u64() }
+        return to
+    }
+    while at < to {
+        if d[at] == needle { return at }
+        at += 1u64
+    }
+    to
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn bad_field_mask32(v: simd<u8, 32>) -> u32 {
+    (((v < 32u8) & (v != 9u8)) | (v == 127u8)).bitmask()
+}
+
+/// Inline SIMD scanner for the first byte disallowed in an HTTP field value
+/// (`(b < 0x20 && b != 0x09) || b == 0x7f`). Caller guarantees `from <= to <= d.len`.
+@inline(always)
+@overflow(wrap)
+priv fn scan_field_value_inner(d: [u8], from: u64, to: u64) -> u64 {
+    let at: u64 = from
+    while to - at >= 32u64 {
+        let v: simd<u8, 32> = std.simd.u8x32.load(d, at)
+        let m: u32 = bad_field_mask32(v)
+        if m != 0u32 { return at + m.trailing_zeros().to_u64() }
+        at += 32u64
+    }
+    if to - at >= 16u64 {
+        let v: simd<u8, 16> = std.simd.u8x16.load(d, at)
+        let m: u32 = (((v < 32u8) & (v != 9u8)) | (v == 127u8)).bitmask() & 0xffffu32
+        if m != 0u32 { return at + m.trailing_zeros().to_u64() }
+        at += 16u64
+    }
+    if at < to && to - from >= 16u64 {
+        let tail: u64 = to - 16u64
+        let v: simd<u8, 16> = std.simd.u8x16.load(d, tail)
+        let m: u32 = ((((v < 32u8) & (v != 9u8)) | (v == 127u8)).bitmask() & 0xffffu32) >> (at - tail).to_u32()
+        if m != 0u32 { return at + m.trailing_zeros().to_u64() }
+        return to
+    }
+    if at < to && to - from < 16u64 && to - from >= 4u64 && d.len >= 16u64 {
+        let base: u64 = if d.len - from >= 16u64 { from } else { d.len - 16u64 }
+        let len: u32 = (to - from).to_u32()
+        let v: simd<u8, 16> = std.simd.u8x16.load(d, base)
+        let raw: u32 = (((v < 32u8) & (v != 9u8)) | (v == 127u8)).bitmask() & 0xffffu32
+        let m: u32 = (raw >> (from - base).to_u32()) & ((1u32 << len) - 1u32)
+        if m != 0u32 { return from + m.trailing_zeros().to_u64() }
+        return to
+    }
+    while at < to {
+        let b: u8 = d[at]
+        if (b < 32u8 && b != 9u8) || b == 127u8 { return at }
+        at += 1u64
+    }
+    to
+}
+
+/// Inline SIMD allow-list nibble scanner using pre-expanded 32-byte LUTs. Caller guarantees `from <= to <= d.len`.
+@inline(always)
+@overflow(wrap)
+priv fn scan_nibble_not_32(d: [u8], from: u64, to: u64, lo32_a: [u8; 32], hi32_a: [u8; 32], lo: [u8; 16], hi: [u8; 16]) -> u64 {
+    let at: u64 = from
+    if to - at >= 32u64 {
+        let lo32: simd<u8, 32> = std.simd.u8x32.from_array(lo32_a)
+        let hi32: simd<u8, 32> = std.simd.u8x32.from_array(hi32_a)
+        let nib32: simd<u8, 32> = std.simd.u8x32.splat(15u8)
+        while to - at >= 32u64 {
+            let v: simd<u8, 32> = std.simd.u8x32.load(d, at)
+            let hit: simd<u8, 32> = std.simd.u8x32.swizzle(lo32, v & nib32)
+                & std.simd.u8x32.swizzle(hi32, v >> std.simd.u8x32.splat(4u8))
+            let m: u32 = (hit == 0u8).bitmask()
+            if m != 0u32 { return at + m.trailing_zeros().to_u64() }
+            at += 32u64
+        }
+    }
+    if to - from >= 16u64 && at < to {
+        let lo16: simd<u8, 16> = std.simd.u8x16.from_array(lo)
+        let hi16: simd<u8, 16> = std.simd.u8x16.from_array(hi)
+        let nib16: simd<u8, 16> = std.simd.u8x16.splat(15u8)
+        if to - at >= 16u64 {
+            let v: simd<u8, 16> = std.simd.u8x16.load(d, at)
+            let hit: simd<u8, 16> = std.simd.u8x16.swizzle(lo16, v & nib16)
+                & std.simd.u8x16.swizzle(hi16, v >> std.simd.u8x16.splat(4u8))
+            let m: u32 = (hit == 0u8).bitmask() & 0xffffu32
+            if m != 0u32 { return at + m.trailing_zeros().to_u64() }
+            at += 16u64
+        }
+        if at < to {
+            let tail: u64 = to - 16u64
+            let v: simd<u8, 16> = std.simd.u8x16.load(d, tail)
+            let hit: simd<u8, 16> = std.simd.u8x16.swizzle(lo16, v & nib16)
+                & std.simd.u8x16.swizzle(hi16, v >> std.simd.u8x16.splat(4u8))
+            let m: u32 = ((hit == 0u8).bitmask() & 0xffffu32) >> (at - tail).to_u32()
+            if m != 0u32 { return at + m.trailing_zeros().to_u64() }
+        }
+        return to
+    }
+    if at < to && to - from < 16u64 && to - from >= 4u64 && d.len >= 16u64 {
+        let base: u64 = if d.len - from >= 16u64 { from } else { d.len - 16u64 }
+        let len: u32 = (to - from).to_u32()
+        let lo16: simd<u8, 16> = std.simd.u8x16.from_array(lo)
+        let hi16: simd<u8, 16> = std.simd.u8x16.from_array(hi)
+        let nib16: simd<u8, 16> = std.simd.u8x16.splat(15u8)
+        let v: simd<u8, 16> = std.simd.u8x16.load(d, base)
+        let hit: simd<u8, 16> = std.simd.u8x16.swizzle(lo16, v & nib16)
+            & std.simd.u8x16.swizzle(hi16, v >> std.simd.u8x16.splat(4u8))
+        let raw: u32 = (hit == 0u8).bitmask() & 0xffffu32
+        let m: u32 = (raw >> (from - base).to_u32()) & ((1u32 << len) - 1u32)
+        if m != 0u32 { return from + m.trailing_zeros().to_u64() }
+        return to
+    }
+    while at < to {
+        let c: u8 = d[at]
+        if (lo[(c & 15u8).to_u64()] & hi[(c >> 4u8).to_u64()]) == 0u8 { return at }
+        at += 1u64
+    }
+    to
+}
+
+/// Exact ASCII case-insensitive equality for `rx[pos..pos + name.len()]` against `name`.
+@inline(always)
+@overflow(wrap)
+priv fn eq_ci_at(rx: [u8], pos: u64, name: [u8]) -> bool {
+    let n: u64 = name.len()
+    let i: u64 = 0u64
+    while i < n {
+        let a: u8 = rx[pos + i]
+        let b: u8 = name[i]
+        if a != b {
+            let la: u8 = a | 0x20u8
+            if la < 97u8 || la > 122u8 || la != (b | 0x20u8) { return false }
+        }
+        i += 1u64
+    }
+    true
+}
+
+/// The index of the first `:` in `s[from..to]`, or `min(to, s.len)` when no colon appears: a header
+/// name ends there, and everything after it is the value.
+@inline
+pub fn http.colon_in(s: str, from: u64, to: u64) -> u64 {
+    let lim: u64 = if to <= s.len { to } else { s.len }
+    if from >= lim { return lim }
+    let hit: u64 = std.text.find_byte_in(s, from, lim, 58)
+    if hit < lim { hit } else { lim }
+}
+
+/// The offset of the first `\r\n` in `s[at..limit]`, or `limit`: where the line at `at` ends.
+/// One scan for an answer's headers, a request's head and a reply's head; a caller reading into a
+/// bounded slice passes its bound, the rest pass `s.len`.
+@inline
+pub fn http.line_end_of(s: [u8], at: u64, limit: u64) -> u64 requires limit <= s.len {
+    if limit < 2 { return limit }
+    let lim: u64 = limit - 1
+    loop (i: u64 = at) {
+        if i >= lim { break limit }
+        let cr: u64 = std.bytes.find_byte(s, i, lim, 13)
+        if cr >= lim { break limit }
+        if s[cr + 1] == 10 { break cr }
+        continue(cr + 1)
+    }
+}
+
+/// Whether `line` is one whole header line: a token name, a colon, a value with no CR, LF or other
+/// control byte, then CRLF. Everything after the first colon is the value, so a value carrying a
+/// line break is refused rather than read as a second line. The one rule an answer's headers and a
+/// request's are both held to.
+priv fn http.header_line_ok(line: str) -> bool {
+    if line.len < 3 || line.byte(line.len - 1) != 10 || line.byte(line.len - 2) != 13 { return false }
+    let end: u64 = line.len - 2
+    let colon: u64 = http.token_end(line, 0, end)
+    if colon == 0 || colon >= end || line.byte(colon) != 58 { return false }
+    http.field_value_end(line, colon + 1, end) == end
+}
+
+/// The offset of the first byte of `rx[from..to]` outside visible ASCII (`0x21..=0x7e`), or `to`.
+/// `query` becomes the offset of the first `?` before that byte, or the returned offset when
+/// there is none.
+priv fn target_end(rx: [u8], from: u64, to: u64, mut query: u64) -> u64 requires from <= to && to <= rx.len ensures { r => r >= from && r <= to } {
+    let end = first_stopped_at(rx, to, from, .Target)
+    query = std.bytes.find_byte(rx, from, end, 63u8)
+    end
+}
+
+/// The byte class that ends a scan `first_stopped_at` runs: a byte outside the visible ASCII a
+/// request target holds, or a byte a raw URI path or query may not hold.
+@derive(Copy)
+priv enum ScanStop {
+    Target,
+    Uri,
+}
+
+/// The offset of the first `kind` byte of `d` at or after `from`, or `n`, using the shared SIMD
+/// nibble-table scanners in `std.bytes`.
+@inline(always)
+priv fn first_stopped_at(d: [u8], n: u64, from: u64, kind: ScanStop) -> u64 requires from <= n && n <= d.len() {
+    match kind {
+        .Target => scan_nibble_not_32(d, from, n, TARGET_LOW32, TCHAR_HIGH32, TARGET_LOW, TCHAR_HIGH),
+        .Uri => scan_nibble_not_32(d, from, n, URI_LOW32, TCHAR_HIGH32, URI_LOW, TCHAR_HIGH),
+    }
+}
+
+/// The offset of the first byte of `rx[from..to]` that may not appear in an HTTP field value
+/// (`http.is_field_byte`), or `to`.
+@inline
+pub fn http.field_value_end(rx: [u8], from: u64, to: u64) -> u64 requires from <= to && to <= rx.len ensures { r => r >= from && r <= to } {
+    scan_field_value_inner(rx, from, to)
+}
+
+/// Checks that `rx[from..to]` holds only valid HTTP field-value bytes.
+@cold
+priv fn check_field_value(rx: [u8], from: u64, to: u64) fails { http.Rejected } requires from <= to && to <= rx.len {
+    let end: u64 = scan_field_value_inner(rx, from, to)
+    if end < to {
+        fail http.Rejected { status: 400, at: end }
+    }
+}
+
+/// The offset of the first byte of `rx[from..to]` that is not an HTTP `tchar`, or `to`.
+@inline
+pub fn http.token_end(rx: [u8], from: u64, to: u64) -> u64 requires from <= to && to <= rx.len ensures { r => r >= from && r <= to } {
+    scan_nibble_not_32(rx, from, to, TCHAR_LOW32, TCHAR_HIGH32, TCHAR_LOW, TCHAR_HIGH)
+}
+
+/// Checks that `rx[from..to]` is a non-empty HTTP `tchar` token (no spaces before `:`).
+@cold
+priv fn check_header_name(rx: [u8], from: u64, to: u64) fails { http.Rejected } requires from <= to && to <= rx.len {
+    if from == to {
+        fail http.Rejected { status: 400, at: from }
+    }
+    let end: u64 = http.token_end(rx, from, to)
+    if end < to {
+        fail http.Rejected { status: 400, at: end }
+    }
+}
+
+/// The `Content-Length` value `rx[from..to]`: one or more digits and nothing else (no sign, no
+/// space), fitting in a `u64` (RFC 9110 §8.6). The one reader of that field: the request parser
+/// and `http.parse_reply` both call it, so a server and a client built here frame the same
+/// message the same way. `Malformed` names the first byte that is not a digit (`from` when the
+/// value is empty).
+pub fn http.content_length(rx: [u8], from: u64, to: u64) -> u64 fails { std.Malformed, std.Overflow } requires from <= to && to <= rx.len {
+    if parse_cl_fast(rx, from, to) is .Some(v) { return v }
+    let at: u64 = from
+    let n: u64 = std.bytes.parse_u64(rx[0..to], 10, mut at)?
+    if at < to {
+        fail std.Malformed { at }
+    }
+    n
+}
+
+/// Trims leading and trailing optional whitespace (`is_ows`) from `rx[from..to]`.
+@inline(always)
+@overflow(wrap)
+priv fn trim_ows(rx: [u8], from: u64, to: u64, mut v0: u64, mut v1: u64) requires from <= to && to <= rx.len {
+    v0 = loop (j: u64 = from) { if j < to && http.is_ows(rx[j]) { continue(j + 1u64) } else { break j } }
+    v1 = loop (j: u64 = to) { if j > v0 && http.is_ows(rx[j - 1u64]) { continue(j - 1u64) } else { break j } }
+}
+
+/// Flags observed across comma-separated `Connection` header token lists (RFC 9110 §7.6.1).
+@derive(Copy)
+priv struct ConnTokens { priv close: bool, priv keep_alive: bool, priv upgrade: bool }
+
+/// What a `Connection` scan does with a token naming `Host`, `Content-Length` or
+/// `Transfer-Encoding`. Removing a named framing field before forwarding would change where the
+/// message ends, so requests and raw forwarding use `Refuse`. `Allow` is for a client that frames
+/// the body from the real fields. [[Outcome.Pipe]] reads replies through that client, then drops the
+/// hop-by-hop and framing fields and frames the body again.
+@derive(Copy)
+priv enum FramingNames { Refuse, Allow }
+
+/// Scans comma-separated `Connection` tokens in `rx[from..to]` into `tokens`, returning the
+/// offset of the first non-`tchar` byte inside a token, the first token naming a framing field, or
+/// `to` when every token is valid. Every token is scanned even after an invalid one so callers
+/// reading already-parsed headers still observe a later `close` or `upgrade`.
+@inline
+priv fn scan_connection_tokens(rx: [u8], from: u64, to: u64, mut tokens: ConnTokens) -> u64
+    requires from <= to && to <= rx.len()
+    ensures { r => r >= from && r <= to } {
+    scan_connection_list(rx, from, to, .Refuse, mut tokens)
+}
+
+/// [[scan_connection_tokens]] under an explicit [[FramingNames]] policy.
+@overflow(wrap)
+priv fn scan_connection_list(rx: [u8], from: u64, to: u64, framing: FramingNames, mut tokens: ConnTokens) -> u64
+    requires from <= to && to <= rx.len()
+    ensures { r => r >= from && r <= to } {
+    let bad: u64 = to
+    let pos: u64 = from
+    while pos < to {
+        let comma: u64 = scan_byte_inner(rx, pos, to, 44u8)
+        let t0: u64 = pos
+        while t0 < comma && http.is_ows(rx[t0]) { t0 += 1u64 }
+        let t1: u64 = comma
+        while t1 > t0 && http.is_ows(rx[t1 - 1u64]) { t1 -= 1u64 }
+        let len: u64 = t1 - t0
+        if is_conn_keep_alive(rx, t0, len) {
+            tokens.keep_alive = true
+        } else if is_conn_close(rx, t0, len) {
+            tokens.close = true
+        } else if len == 7u64 && (std.bytes.load_u32_le(rx, t0) | 0x2020_2020u32) == 0x7267_7075u32
+            && (std.bytes.load_u16_le(rx, t0 + 4u64) | 0x2020u16) == 0x6461u16
+            && (rx[t0 + 6u64] | 0x20u8) == 101u8 {
+            tokens.upgrade = true
+        } else {
+            if bad == to {
+                let te: u64 = scan_nibble_not_32(rx, t0, t1, TCHAR_LOW32, TCHAR_HIGH32, TCHAR_LOW, TCHAR_HIGH)
+                if te < t1 {
+                    bad = te
+                } else if framing is .Refuse && ((len == 4 && is_hdr_host(rx, t0))
+                    || (len == 14u64 && is_hdr_content_length(rx, t0))
+                    || (len == 17u64 && (std.bytes.load_u64_le(rx, t0) | 0x2020_2020_2020_2020u64) == 0x7265_6673_6e61_7274u64
+                        && (std.bytes.load_u64_le(rx, t0 + 8u64) | 0x2020_2020_2020_2000u64) == 0x6e69_646f_636e_652du64
+                        && (rx[t0 + 16] | 0x20) == 103)) {
+                    bad = t0
+                }
+            }
+        }
+        if comma >= to { break }
+        pos = comma + 1u64
+    }
+    bad
+}
+
+priv fn connection_value_ok(rx: [u8], from: u64, to: u64) -> bool {
+    let tokens = ConnTokens { close: false, keep_alive: false, upgrade: false }
+    scan_connection_tokens(rx, from, to, mut tokens) == to
+}
+
+/// Direct word-compare parser for the ten known HTTP/1.1 methods plus trailing space.
+/// Avoids constructing temporary `str` literals or dropping them per candidate.
+@inline(always)
+priv fn parse_method_fast(rx: [u8], line_end: u64, mut after_method: u64) -> Option<http.Method> {
+    if line_end >= 4u64 {
+        let w: u32 = std.bytes.load_u32_le(rx, 0u64)
+        if w == 0x2054_4547u32 { after_method = 4u64; return .Some(.Get) }
+        if w == 0x5453_4f50u32 && line_end > 4u64 && rx[4u64] == 32u8 { after_method = 5u64; return .Some(.Post) }
+        if w == 0x2054_5550u32 { after_method = 4u64; return .Some(.Put) }
+        if w == 0x4441_4548u32 && line_end > 4u64 && rx[4u64] == 32u8 { after_method = 5u64; return .Some(.Head) }
+        if w == 0x454c_4544u32 && line_end > 6u64 && std.bytes.load_u32_le(rx, 3u64) == 0x2045_5445u32 { after_method = 7u64; return .Some(.Delete) }
+        if w == 0x4354_4150u32 && line_end > 5u64 && std.bytes.load_u16_le(rx, 4u64) == 0x2048u16 { after_method = 6u64; return .Some(.Patch) }
+        if w == 0x4954_504fu32 && line_end > 7u64 && std.bytes.load_u32_le(rx, 4u64) == 0x2053_4e4fu32 { after_method = 8u64; return .Some(.Options) }
+        if w == 0x4e4e_4f43u32 && line_end > 7u64 && std.bytes.load_u32_le(rx, 4u64) == 0x2054_4345u32 { after_method = 8u64; return .Some(.Connect) }
+        if w == 0x4341_5254u32 && line_end > 5u64 && std.bytes.load_u16_le(rx, 4u64) == 0x2045u16 { after_method = 6u64; return .Some(.Trace) }
+        if w == 0x5245_5551u32 && line_end > 5u64 && std.bytes.load_u16_le(rx, 4u64) == 0x2059u16 { after_method = 6u64; return .Some(.Query) }
+    }
+    .None
+}
+
+@cold
+priv fn parse_method_reject(rx: [u8], line_end: u64) -> http.Method fails { http.Rejected } {
+    let sp: u64 = scan_byte_inner(rx, 0u64, line_end, 32u8)
+    if sp == 0u64 || sp == line_end {
+        fail http.Rejected { status: 400, at: 0 }
+    }
+    let bad: u64 = scan_nibble_not_32(rx, 0u64, sp, TCHAR_LOW32, TCHAR_HIGH32, TCHAR_LOW, TCHAR_HIGH)
+    if bad < sp {
+        fail http.Rejected { status: 400, at: bad }
+    }
+    fail http.Rejected { status: 501, at: 0 }
+}
+
+/// Parses the HTTP method at the start of `rx[0..line_end]` and sets `after_method` past its `' '`.
+@inline
+pub fn http.parse_method(rx: [u8], line_end: u64, mut after_method: u64) -> http.Method fails { http.Rejected } requires line_end <= rx.len {
+    if parse_method_fast(rx, line_end, mut after_method) is .Some(m) {
+        return m
+    }
+    parse_method_reject(rx, line_end)?
+}
+
+/// The offset just past the `\r\n\r\n` that ends the request head at the start of `rx`, or
+/// `NotFound` when it hasn't arrived yet. Scanning resumes at `last_scan` and leaves it where
+/// the next call should resume, so bytes arriving a few at a time are scanned once each.
+@overflow(wrap)
+pub fn http.scan_head(rx: [u8], mut last_scan: u64) -> u64 fails { std.NotFound } ensures { r => r <= rx.len } {
+    let n: u64 = rx.len
+    if n < 4u64 {
+        last_scan = 0u64
+        fail std.NotFound {}
+    }
+    let lim: u64 = n - 3u64
+    let pos: u64 = if last_scan <= n { last_scan } else { 0u64 }
+    while pos < lim {
+        let cr: u64 = scan_byte_inner(rx, pos, lim, 13u8)
+        if cr >= lim { break }
+        if std.bytes.load_u32_le(rx, cr) == 0x0a0d_0a0du32 {
+            last_scan = cr
+            return cr + 4u64
+        }
+        pos = cr + 1u64
+    }
+    last_scan = lim
+    fail std.NotFound {}
+}
+
+/// At `if std.bytes.find_byte(rx, sp, line_end, 32) == line_end {`: A byte that may not be in a
+/// target, before the space that ends it (if any).
+@cold
+priv fn parse_request_line(rx: [u8], line_end: u64, mut target_off: u64, mut target_len: u64, mut path_len: u64, mut minor: u8) -> http.Method fails { http.Rejected } requires line_end <= rx.len {
+    let after_method: u64 = 0
+    let method: http.Method = http.parse_method(rx, line_end, mut after_method)?
+    if after_method > line_end {
+        fail http.Rejected { status: 400, at: 0 }
+    }
+    let query: u64 = 0
+    let sp: u64 = target_end(rx, after_method, line_end, mut query)
+    if sp < line_end && rx[sp] != 32 {
+        if std.bytes.find_byte(rx, sp, line_end, 32) == line_end {
+            fail http.Rejected { status: 400, at: line_end }
+        }
+        fail http.Rejected { status: 400, at: sp }
+    }
+    if sp == after_method || sp == line_end {
+        fail http.Rejected { status: 400, at: sp }
+    }
+    let vpos: u64 = sp + 1
+    if line_end < 8 || vpos != line_end - 8 {
+        fail http.Rejected { status: 400, at: vpos }
+    }
+    if std.bytes.load_u32_le(rx, vpos) != 0x5054_5448 || rx[vpos + 4] != 47 || !std.text.is_ascii_digit(rx[vpos + 5]) || rx[vpos + 6] != 46 || !std.text.is_ascii_digit(rx[vpos + 7]) {
+        fail http.Rejected { status: 400, at: vpos }
+    }
+    if rx[vpos + 5] != 49 {
+        fail http.Rejected { status: 505, at: vpos }
+    }
+    target_off = after_method
+    target_len = sp - after_method
+    path_len = query - after_method
+    minor = rx[vpos + 7] - 48
+    method
+}
+
+/// The request line of `rx[0..limit]` in one pass when it is the common shape, a known method,
+/// a target, ` HTTP/1.` and a digit, then CRLF: returns the offset of its `\r` and sets the
+/// outputs as `parse_request_line` would. Returns `0` for any other line, which then takes the
+/// separate scans that report its error. No byte before that `\r` can be one (the method is a
+/// literal and target bytes are visible ASCII), so it is the line's first, as `find_byte` finds.
+@inline(always)
+@overflow(wrap)
+priv fn quick_request_line(rx: [u8], limit: u64, mut method: http.Method, mut target_off: u64, mut target_len: u64, mut path_len: u64, mut minor: u8, mut origin_ok: bool) -> u64 requires limit <= rx.len {
+    let after: u64 = 0u64
+    let .Some(m) = parse_method_fast(rx, limit, mut after) else { return 0u64 }
+    if after >= limit { return 0u64 }
+    method = m
+    let sp: u64 = 0u64
+    let query: u64 = 0u64
+    if rx[after] == 47u8 {
+        if after + 1u64 < limit && rx[after + 1u64] == 32u8 {
+            sp = after + 1u64
+            query = sp
+            origin_ok = true
+        } else {
+            let qhit_win: bool = false
+            let qm: u32 = 0u32
+            if limit - (after + 1u64) >= 32u64 {
+                let qv: simd<u8, 32> = std.simd.u8x32.load(rx, after + 1u64)
+                let qlo: simd<u8, 32> = std.simd.u8x32.from_array(URI_LOW32)
+                let qhi: simd<u8, 32> = std.simd.u8x32.from_array(TCHAR_HIGH32)
+                let qhit: simd<u8, 32> = std.simd.u8x32.swizzle(qlo, qv & std.simd.u8x32.splat(15u8))
+                    & std.simd.u8x32.swizzle(qhi, qv >> std.simd.u8x32.splat(4u8))
+                let um: u32 = (qhit == 0u8).bitmask()
+                if um != 0u32 {
+                    let tz: u32 = um.trailing_zeros()
+                    sp = after + 1u64 + tz.to_u64()
+                    qm = (qv == 63u8).bitmask() & ((1u32 << tz) - 1u32)
+                    qhit_win = true
+                } else {
+                    sp = scan_nibble_not_32(rx, after + 33u64, limit, URI_LOW32, TCHAR_HIGH32, URI_LOW, TCHAR_HIGH)
+                }
+            } else {
+                sp = scan_nibble_not_32(rx, after + 1u64, limit, URI_LOW32, TCHAR_HIGH32, URI_LOW, TCHAR_HIGH)
+            }
+            if sp < limit && rx[sp] == 32u8 {
+                query = if qhit_win {
+                    if qm != 0u32 { after + 1u64 + qm.trailing_zeros().to_u64() } else { sp }
+                } else {
+                    scan_byte_inner(rx, after + 1u64, sp, 63u8)
+                }
+                origin_ok = true
+            } else {
+                sp = scan_nibble_not_32(rx, after, limit, TARGET_LOW32, TCHAR_HIGH32, TARGET_LOW, TCHAR_HIGH)
+                query = scan_byte_inner(rx, after, sp, 63u8)
+                origin_ok = false
+            }
+        }
+    } else {
+        sp = scan_nibble_not_32(rx, after, limit, TARGET_LOW32, TCHAR_HIGH32, TARGET_LOW, TCHAR_HIGH)
+        query = scan_byte_inner(rx, after, sp, 63u8)
+        origin_ok = false
+    }
+    if sp == after || limit - sp <= 10u64 || rx[sp] != 32u8 {
+        return 0u64
+    }
+    let mb: u8 = rx[sp + 8u64]
+    if (std.bytes.load_u64_le(rx, sp + 1u64) & 0x00ff_ffff_ffff_ffffu64) != HTTP1_PREFIX_LE
+        || mb < 48u8 || mb > 57u8 || rx[sp + 9u64] != 13u8 || rx[sp + 10u64] != 10u8 {
+        return 0u64
+    }
+    target_off = after
+    target_len = sp - after
+    path_len = query - after
+    minor = mb - 48u8
+    sp + 9u64
+}
+
+/// Little-endian ASCII prefix words for hot-path request-line and header checks.
+priv const HTTP1_PREFIX_LE: u64 = 0x002e_312f_5054_5448
+priv const ASCII_LOWER_8: u64 = 0x2020_2020_2020_2020
+priv const HDR_CONTENT_: u64 = 0x2d74_6e65_746e_6f63
+priv const HDR_CONNECTI: u64 = 0x6974_6365_6e6e_6f63
+priv const HDR_HOST_LE: u32 = 0x7473_6f68
+/// Bitmask of special request-header name lengths: 4, 5, 6, 7, 8, 10, 13, 14, 15, 17.
+priv const SPECIAL_HDR_LEN_MASK: u64 = 0x2_e5f0u64
+/// Lowercased first byte for special request-header lengths `0..=17` (`0` = none; length 17 also matches `'i'`).
+priv const SPECIAL_HDR_FIRST: [u8; 18] = [0, 0, 0, 0, 104, 114, 101, 117, 105, 0, 99, 0, 0, 105, 99, 97, 0, 116]
+
+@inline(always)
+@overflow(wrap)
+priv fn is_hdr_host(rx: [u8], pos: u64) -> bool requires rx.len >= 4u64 && pos <= rx.len - 4u64 {
+    (std.bytes.load_u32_le(rx, pos) | 0x2020_2020u32) == HDR_HOST_LE
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn is_hdr_connection(rx: [u8], pos: u64) -> bool requires rx.len >= 10u64 && pos <= rx.len - 10u64 {
+    (std.bytes.load_u64_le(rx, pos) | ASCII_LOWER_8) == HDR_CONNECTI
+        && (std.bytes.load_u16_le(rx, pos + 8u64) | 0x2020u16) == 0x6e6fu16
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn is_hdr_content_length(rx: [u8], pos: u64) -> bool requires rx.len >= 14u64 && pos <= rx.len - 14u64 {
+    (std.bytes.load_u64_le(rx, pos) | 0x0020_2020_2020_2020u64) == HDR_CONTENT_
+        && (std.bytes.load_u32_le(rx, pos + 8u64) | 0x2020_2020u32) == 0x676e_656cu32
+        && (std.bytes.load_u16_le(rx, pos + 12u64) | 0x2020u16) == 0x6874u16
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn is_hdr_accept_encoding(rx: [u8], pos: u64) -> bool requires rx.len >= 15u64 && pos <= rx.len - 15u64 {
+    (std.bytes.load_u64_le(rx, pos) | 0x2000_2020_2020_2020u64) == 0x652d_7470_6563_6361u64
+        && (std.bytes.load_u32_le(rx, pos + 8u64) | 0x2020_2020u32) == 0x646f_636eu32
+        && (std.bytes.load_u16_le(rx, pos + 12u64) | 0x2020u16) == 0x6e69u16
+        && (rx[pos + 14u64] | 0x20u8) == 103u8
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn is_conn_keep_alive(rx: [u8], v0: u64, vlen: u64) -> bool requires vlen <= rx.len && v0 <= rx.len - vlen {
+    vlen == 10u64
+        && (std.bytes.load_u64_le(rx, v0) | 0x2020_2000_2020_2020u64) == 0x696c_612d_7065_656bu64
+        && (std.bytes.load_u16_le(rx, v0 + 8u64) | 0x2020u16) == 0x6576u16
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn is_conn_close(rx: [u8], v0: u64, vlen: u64) -> bool requires vlen <= rx.len && v0 <= rx.len - vlen {
+    vlen == 5u64
+        && (std.bytes.load_u32_le(rx, v0) | 0x2020_2020u32) == 0x736f_6c63u32
+        && (rx[v0 + 4u64] | 0x20u8) == 101u8
+}
+
+/// Mutual-exclusion framing seen so far: `Content-Length` and `Transfer-Encoding: chunked` cannot coexist.
+@derive(Copy)
+priv enum HeadFraming { None, Length { len: u64 }, Chunked }
+
+/// What one head's special headers said, filled in as each is met.
+@derive(Copy)
+priv struct HeadNotes {
+    priv framing: HeadFraming,
+    priv conn: ConnTokens,
+    priv host: bool,
+    priv expect_continue: bool = false,
+    priv mask: u8 = 0,
+    priv unsupported_coding: Option<u64> = .None,
+    priv upgrade_header: bool = false,
+}
+
+/// One RFC 9110 §7.8 upgrade protocol: `protocol-name ["/" protocol-version]`, both tokens.
+priv fn upgrade_protocol_ok(s: [u8], from: u64, to: u64) -> bool requires from <= to && to <= s.len() {
+    if from >= to { return false }
+    let slash: u64 = std.bytes.find_byte(s, from, to, 47)
+    let name_end: u64 = if slash < to { slash } else { to }
+    if name_end == from || http.token_end(s, from, name_end) != name_end { return false }
+    if slash >= to { return true }
+    let version: u64 = slash + 1
+    version < to && http.token_end(s, version, to) == to
+}
+
+/// RFC 9110 §7.8 `Upgrade = 1#protocol`, each `protocol-name ["/" protocol-version]` a token.
+@cold
+priv fn upgrade_value_ok(rx: [u8], from: u64, to: u64) -> bool requires from <= to && to <= rx.len {
+    if from >= to { return false }
+    loop (at: u64 = from) {
+        let comma: u64 = std.bytes.find_byte(rx, at, to, 44)
+        let a: u64 = 0; let b: u64 = 0
+        trim_ows(rx, at, comma, mut a, mut b)
+        if !upgrade_protocol_ok(rx, a, b) { return false }
+        if comma >= to { break true }
+        continue(comma + 1)
+    }
+}
+
+/// Strict dotted-quad IPv4 check (no leading zeros), zero allocation.
+@inline
+priv fn http_ipv4_ok(s: [u8], from: u64, to: u64) -> bool requires from <= to && to <= s.len {
+    (try std.sys.Ipv4Addr.parse_bytes(s[from..to])) is .Ok { .. }
+}
+
+/// Strict RFC 4291 IPv6 literal check over `s[from..to]` (contents inside `[...]`), zero allocation.
+@cold
+priv fn ipv6_literal_ok(s: [u8], from: u64, to: u64) -> bool requires from <= to && to <= s.len {
+    (try std.sys.Ipv6Addr.parse_bytes(s[from..to])) is .Ok { .. }
+}
+
+/// Returns `to` if `s[from..to]` is a valid RFC 3986 `reg-name` (unreserved / pct-encoded /
+/// sub-delims, excluding `,`), or the index of the first invalid byte.
+@inline(always)
+@overflow(wrap)
+priv fn reg_name_bad_at(s: [u8], from: u64, to: u64) -> u64 requires from <= to && to <= s.len {
+    let j: u64 = from
+    while j < to {
+        j = scan_nibble_not_32(s, j, to, REG_NAME_LOW32, TCHAR_HIGH32, REG_NAME_LOW, TCHAR_HIGH)
+        if j >= to { return to }
+        if s[j] != 37u8 { return j }
+        if to - j < 3u64 || std.enc.HEX_VALUES[s[j + 1u64].to_u64()] >= 16u8 || std.enc.HEX_VALUES[s[j + 2u64].to_u64()] >= 16u8 {
+            return j
+        }
+        j += 3u64
+    }
+    to
+}
+
+/// Validates a non-empty HTTP `Host` value as `uri-host [ ":" port ]` (RFC 9110 §7.2): a
+/// strict RFC 4291 bracketed IPv6 literal or an RFC 3986 `reg-name` (excluding `,`), optionally
+/// followed by `:port` in `1..=65535`.
+@cold
+priv fn check_host_slow(rx: [u8], v0: u64, v1: u64) fails { http.Rejected } requires v0 <= v1 && v1 <= rx.len {
+    // RFC 9112 §3.2: Host carries the request's authority, so an empty value routes nowhere.
+    if v0 == v1 { fail http.Rejected { status: 400, at: v0 } }
+    let after_host: u64 = if rx[v0] == 91 {
+        let close: u64 = std.bytes.find_byte(rx, v0 + 1, v1, 93)
+        if close >= v1 { fail http.Rejected { status: 400, at: v0 } }
+        if !ipv6_literal_ok(rx, v0 + 1, close) { fail http.Rejected { status: 400, at: v0 + 1 } }
+        close + 1
+    } else {
+        let host_end: u64 = scan_byte_inner(rx, v0, v1, 58u8)
+        if host_end == v0 { fail http.Rejected { status: 400, at: v0 } }
+        let bad: u64 = reg_name_bad_at(rx, v0, host_end)
+        if bad < host_end { fail http.Rejected { status: 400, at: bad } }
+        host_end
+    }
+    if after_host < v1 {
+        if rx[after_host] != 58 { fail http.Rejected { status: 400, at: after_host } }
+        let p0: u64 = after_host + 1
+        if p0 == v1 { fail http.Rejected { status: 400, at: after_host } }
+        let port: u64 = loop (j: u64 = p0, acc: u64 = 0) {
+            if j >= v1 { break acc }
+            let b: u8 = rx[j]
+            if !std.text.is_ascii_digit(b) { fail http.Rejected { status: 400, at: j } }
+            let next: u64 = acc * 10 + (b - 48).to_u64()
+            if next > 65535 { fail http.Rejected { status: 400, at: j } }
+            continue(j + 1, next)
+        }
+        if port == 0 { fail http.Rejected { status: 400, at: p0 } }
+    }
+}
+
+/// Validates a non-empty `Host` `reg-name` inline via [[reg_name_bad_at]] (valid `%HH` stays
+/// inline; `:`, `[`, `%`, and `,` are absent from `REG_NAME_LOW`, so empty values, bracketed
+/// IPv6 literals, `:port`, malformed `%`, `,`, and other invalid bytes fall through to
+/// [[check_host_slow]]).
+@inline(always)
+priv fn check_host_value(rx: [u8], v0: u64, v1: u64) fails { http.Rejected } requires v0 <= v1 && v1 <= rx.len {
+    if v0 < v1 && reg_name_bad_at(rx, v0, v1) >= v1 { return }
+    check_host_slow(rx, v0, v1)?
+}
+
+/// Returns `true` if `value` is a valid non-empty HTTP `Host` / authority value
+/// (`uri-host [ ":" port ]`, RFC 9110 §7.2): a strict RFC 4291 bracketed IPv6 literal or
+/// RFC 3986 `reg-name` (excluding `,`), optionally followed by `:port` in `1..=65535`.
+@inline
+pub fn http.is_valid_host(value: [u8]) -> bool {
+    (try check_host_value(value, 0u64, value.len())) is .Ok { .. }
+}
+
+/// Returns `true` if `value` is a valid RFC 3986 §3.2.1 `userinfo`
+/// (`*(unreserved / pct-encoded / sub-delims / ":")`, excluding `,` to match [[is_valid_host]]).
+pub fn http.is_valid_userinfo(value: [u8]) -> bool {
+    let n: u64 = value.len()
+    let at: u64 = 0u64
+    while at < n {
+        let bad: u64 = reg_name_bad_at(value, at, n)
+        if bad >= n { return true }
+        if value[bad] != 58u8 { return false }
+        at = bad + 1u64
+    }
+    true
+}
+
+/// RFC 3986 §§3.3–3.4: pchar plus '/' and '?'. Leave escapes encoded: splitting
+/// after decoding would turn a data octet into a new path or query delimiter.
+priv fn uri_bytes_ok(s: [u8], from: u64, to: u64) -> bool {
+    let at = from
+    loop {
+        at = first_stopped_at(s, to, at, .Uri)
+        if at >= to { return true }
+        if s[at] != '%' { return false }
+        if to - at < 3 || std.enc.HEX_VALUES[s[at + 1].to_u64()] >= 16
+            || std.enc.HEX_VALUES[s[at + 2].to_u64()] >= 16 { return false }
+        at += 3
+    }
+}
+
+/// Like `uri_bytes_ok` for query bytes from the first `?` onward: also permits unencoded
+/// `[` and `]` (matching WHATWG, Bun, Node, Go, and nginx), while still rejecting controls,
+/// spaces, `#`, `"`, `<`, `>`, `\`, backtick, `{`, `}`, `|`, `^`, non-ASCII, and bad `%` escapes.
+priv fn query_bytes_ok(s: [u8], from: u64, to: u64) -> bool {
+    let at: u64 = from
+    loop {
+        at = first_stopped_at(s, to, at, .Uri)
+        if at >= to { return true }
+        let b: u8 = s[at]
+        if b == '[' || b == ']' {
+            at += 1
+        } else if b == '%' {
+            if to - at < 3 || std.enc.HEX_VALUES[s[at + 1].to_u64()] >= 16
+                || std.enc.HEX_VALUES[s[at + 2].to_u64()] >= 16 { return false }
+            at += 3
+        } else {
+            return false
+        }
+    }
+}
+
+/// Validates a request target or target suffix in `s[from..to]`: strict RFC 3986
+/// (`uri_bytes_ok`) before the first `?`, and `query_bytes_ok` from the first `?` to `to`.
+priv fn target_bytes_ok(s: [u8], from: u64, to: u64) -> bool {
+    let q: u64 = std.bytes.find_byte(s, from, to, '?')
+    if q >= to { return uri_bytes_ok(s, from, to) }
+    uri_bytes_ok(s, from, q) && query_bytes_ok(s, q, to)
+}
+
+priv fn has_authority_port(rx: [u8], at: u64, end: u64) -> bool requires at <= end && end <= rx.len {
+    if at >= end { return false }
+    if rx[at] == 91u8 {
+        let close: u64 = std.bytes.find_byte(rx, at + 1u64, end, 93u8)
+        close + 1u64 < end && rx[close + 1u64] == 58u8
+    } else {
+        std.bytes.find_byte(rx, at, end, 58u8) < end
+    }
+}
+
+/// The wire target stays intact for logging. In absolute-form the target authority,
+/// never a second value from Host, supplies both virtual-host selection and routing.
+priv fn target_authority(rx: [u8], method: Method, at: u64, path_end: u64, end: u64) -> std.bytes.Span fails { Rejected } {
+    if method is .Connect {
+        // RFC 9112 §3.2.3: CONNECT accepts authority-form (host:port) only.
+        if path_end != end || !has_authority_port(rx, at, end) {
+            fail Rejected { status: 400, at }
+        }
+        check_host_slow(rx, at, end)?
+        return std.bytes.Span { off: at.to_u32(), len: (end - at).to_u32() }
+    }
+    let none = std.bytes.Span { off: 0, len: 0 }
+    if rx[at] == '/' {
+        if !target_bytes_ok(rx, at + 1, end) { fail Rejected { status: 400, at } }
+        return none
+    }
+    if method is .Options && end == at + 1 && rx[at] == '*' { return none }
+    let start: u64 = if path_end >= at + 7 && std.bytes.eq_ignore_ascii_case(rx, at, at + 7, "http://") {
+        at + 7
+    } else if path_end >= at + 8 && std.bytes.eq_ignore_ascii_case(rx, at, at + 8, "https://") {
+        at + 8
+    } else { fail Rejected { status: 400, at } }
+    let slash = std.bytes.find_byte(rx, start, path_end, '/')
+    check_host_value(rx, start, slash)?
+    if !target_bytes_ok(rx, slash, end) { fail Rejected { status: 400, at: slash } }
+    std.bytes.Span { off: start.to_u32(), len: (slash - start).to_u32() }
+}
+
+priv fn path_start(head: RequestHead) -> u64 {
+    if head.authority.len == 0 { head.target.off.to_u64() }
+    else { head.authority.off.to_u64() + head.authority.len.to_u64() }
+}
+
+@cold
+priv fn note_transfer_encoding_multi(rx: [u8], pos: u64, v0: u64, v1: u64, mut notes: HeadNotes) fails { http.Rejected } {
+    let last: u64 = v0
+    while last < v1 {
+        let comma: u64 = scan_byte_inner(rx, last, v1, 44u8)
+        let a: u64 = 0u64
+        let b: u64 = 0u64
+        trim_ows(rx, last, comma, mut a, mut b)
+        if a == b || scan_nibble_not_32(rx, a, b, TCHAR_LOW32, TCHAR_HIGH32, TCHAR_LOW, TCHAR_HIGH) != b { fail Rejected { status: 400, at: a } }
+        if b - a == 7u64 && (std.bytes.load_u32_le(rx, a) | 0x2020_2020u32) == 0x6e75_6863u32
+            && (std.bytes.load_u16_le(rx, a + 4u64) | 0x2020u16) == 0x656bu16
+            && (rx[a + 6u64] | 0x20u8) == 100u8 {
+            if comma == v1 {
+                notes.framing = .Chunked
+                notes.unsupported_coding = .Some(pos)
+                return
+            }
+            fail Rejected { status: 400, at: a }
+        }
+        last = comma + 1u64
+    }
+    fail Rejected { status: 400, at: v0 }
+}
+
+@cold
+priv fn note_connection_slow(rx: [u8], v0: u64, v1: u64, mut notes: HeadNotes) fails { http.Rejected } requires v0 <= v1 && v1 <= rx.len {
+    let bad: u64 = scan_connection_tokens(rx, v0, v1, mut notes.conn)
+    if bad < v1 { fail http.Rejected { status: 400, at: bad } }
+}
+
+@cold
+priv fn note_content_length_slow(rx: [u8], pos: u64, v0: u64, v1: u64, mut notes: HeadNotes) fails { http.Rejected } requires v0 <= v1 && v1 <= rx.len {
+    let parsed_cl: u64 = try { http.content_length(rx, v0, v1)? } catch {
+        std.Malformed { at } => fail http.Rejected { status: 400, at },
+        std.Overflow {} => fail http.Rejected { status: 400, at: v0 },
+    }
+    match notes.framing {
+        HeadFraming.Chunked => fail http.Rejected { status: 400, at: pos },
+        HeadFraming.Length { len: seen } => if seen != parsed_cl { fail http.Rejected { status: 400, at: v0 } },
+        HeadFraming.None => notes.framing = HeadFraming.Length { len: parsed_cl },
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn parse_cl_fast(rx: [u8], v0: u64, v1: u64) -> Option<u64> {
+    let len: u64 = v1 - v0
+    if len == 0u64 || len > 18u64 { return .None }
+    let acc: u64 = 0u64
+    let i: u64 = v0
+    while i < v1 {
+        let d: u8 = rx[i] - 48u8
+        if d > 9u8 { return .None }
+        acc = acc * 10u64 + d.to_u64()
+        i += 1u64
+    }
+    .Some(acc)
+}
+
+/// Handles rare special request headers outside `walk_head`'s inline `Host` /
+/// `Connection` / `Content-Length` / `Accept-Encoding` dispatch.
+@cold
+priv fn note_special_header(rx: [u8], pos: u64, colon: u64, raw0: u64, raw1: u64, minor: u8, mut notes: HeadNotes) fails { http.Rejected } requires pos <= colon && colon <= rx.len && raw0 <= raw1 && raw1 <= rx.len {
+    match colon - pos {
+        5 => {
+            if (std.bytes.load_u32_le(rx, pos) | 0x2020_2020u32) == 0x676e_6172u32 && (rx[pos + 4u64] | 0x20u8) == 101u8 {
+                notes.mask = notes.mask | http.HDR_RANGE
+            }
+        },
+        6 => {
+            if minor >= 1u8 && (std.bytes.load_u32_le(rx, pos) | 0x2020_2020u32) == 0x6570_7865u32
+                && (std.bytes.load_u16_le(rx, pos + 4u64) | 0x2020u16) == 0x7463u16 {
+                let v0: u64 = 0u64
+                let v1: u64 = 0u64
+                trim_ows(rx, raw0, raw1, mut v0, mut v1)
+                if v1 - v0 != 12u64
+                    || (std.bytes.load_u64_le(rx, v0) | 0x2020_2020_0000_0000u64) != 0x746e_6f63_2d30_3031u64
+                    || (std.bytes.load_u32_le(rx, v0 + 8u64) | 0x2020_2020u32) != 0x6575_6e69u32 {
+                    fail Rejected { status: 417, at: v0 }
+                }
+                notes.expect_continue = true
+            }
+        },
+        7 => {
+            if (std.bytes.load_u32_le(rx, pos) | 0x2020_2020u32) == 0x7267_7075u32
+                && (std.bytes.load_u16_le(rx, pos + 4u64) | 0x2020u16) == 0x6461u16
+                && (rx[pos + 6u64] | 0x20u8) == 101u8 {
+                let v0: u64 = 0u64
+                let v1: u64 = 0u64
+                trim_ows(rx, raw0, raw1, mut v0, mut v1)
+                if !upgrade_value_ok(rx, v0, v1) { fail http.Rejected { status: 400, at: v0 } }
+                notes.upgrade_header = true
+            }
+        },
+        8 => {
+            if (std.bytes.load_u64_le(rx, pos) | 0x2020_2020_2000_2020u64) == 0x6567_6e61_722d_6669u64 {
+                notes.mask = notes.mask | http.HDR_IF_RANGE
+            }
+        },
+        13 => {
+            if (std.bytes.load_u64_le(rx, pos) | 0x0020_2020_2000_2020u64) == 0x2d65_6e6f_6e2d_6669u64
+                && (std.bytes.load_u32_le(rx, pos + 8u64) | 0x2020_2020u32) == 0x6374_616du32
+                && (rx[pos + 12u64] | 0x20u8) == 104u8 {
+                notes.mask = notes.mask | http.HDR_IF_NONE_MATCH
+            }
+        },
+        17 => {
+            if (std.bytes.load_u64_le(rx, pos) | 0x2020_2020_2020_2020u64) == 0x7265_6673_6e61_7274u64
+                && (std.bytes.load_u64_le(rx, pos + 8u64) | 0x2020_2020_2020_2000u64) == 0x6e69_646f_636e_652du64
+                && (rx[pos + 16u64] | 0x20u8) == 103u8 {
+                if minor == 0u8 || !(notes.framing is HeadFraming.None) { fail http.Rejected { status: 400, at: pos } }
+                let v0: u64 = 0u64
+                let v1: u64 = 0u64
+                trim_ows(rx, raw0, raw1, mut v0, mut v1)
+                if v0 == v1 { fail http.Rejected { status: 400, at: pos } }
+                if v1 - v0 != 7u64
+                    || (std.bytes.load_u32_le(rx, v0) | 0x2020_2020u32) != 0x6e75_6863u32
+                    || (std.bytes.load_u16_le(rx, v0 + 4u64) | 0x2020u16) != 0x656bu16
+                    || (rx[v0 + 6u64] | 0x20u8) != 100u8 {
+                    note_transfer_encoding_multi(rx, pos, v0, v1, mut notes)?
+                    return
+                }
+                notes.framing = HeadFraming.Chunked
+            } else if (std.bytes.load_u64_le(rx, pos) | 0x2020_2020_2000_2020u64) == 0x6669_646f_6d2d_6669u64
+                && (std.bytes.load_u64_le(rx, pos + 8u64) | 0x2020_2020_0020_2020u64) == 0x636e_6973_2d64_6569u64
+                && (rx[pos + 16u64] | 0x20u8) == 101u8 {
+                notes.mask = notes.mask | http.HDR_IF_MODIFIED_SINCE
+            }
+        },
+        _ => (),
+    }
+}
+
+/// Report the limit at the same byte whether the head arrived whole or in pieces.
+/// A method followed by a target still running at the cap leaves no room for a version.
+@cold
+priv fn head_limit(rx: [u8]) -> u16 {
+    let start: u64 = 0
+    let _ = parse_method(rx, rx.len, mut start) ?? return 431
+    if first_stopped_at(rx, rx.len, start, .Target) == rx.len { 414 } else { 431 }
+}
+
+/// Caps `limits.max_head` to `u32.MAX` so every offset inside a parsed head fits in a `Span`.
+@inline
+priv fn clamped_max_head(limits: http.ConnLimits) -> u64 {
+    std.num.min<u64>(limits.max_head, 0xffff_ffff)
+}
+
+/// Bounds a head scan slice length to `min(rx_len, max_head)`.
+@inline
+priv fn head_scan_cap(rx_len: u64, max_head: u64) -> u64 {
+    if rx_len > max_head { max_head } else { rx_len }
+}
+
+/// Parses the complete head `rx[0..end]` (`end` from `scan_head`): the method by one 4-byte
+/// compare, then the target, version and header lines by 8-byte scans. Rejects malformed
+/// lines, a head past `limits.max_head` (default `MAX_HEAD`, clamped to `u32.MAX`; `414` when
+/// the request target overflows, `431` otherwise), more than `limits.max_headers` header lines
+/// (`431`, default `MAX_HEADERS`),
+/// and ambiguous framing (RFC 9112 §6.3: two differing `Content-Length`s, or
+/// `Transfer-Encoding` beside a length or naming any coding other than `chunked`).
+/// `limits` defaults to `http.ConnLimits {}`.
+pub fn http.parse_head(rx: [u8], end: u64, limits: http.ConnLimits = http.ConnLimits {}) -> http.RequestHead fails { http.Rejected } requires end <= rx.len {
+    let max_head: u64 = clamped_max_head(limits)
+    if end > max_head {
+        fail Rejected { status: head_limit(rx[0..max_head]), at: max_head }
+    }
+    if end < 4 || std.bytes.load_u32_le(rx, end - 4) != 0x0a0d_0a0d {
+        fail http.Rejected { status: 400, at: 0 }
+    }
+    let walked: u64 = 0
+    try {
+        let head = walk_head(rx, end - 2, mut walked, limits.max_headers)?
+        if walked != end { fail Rejected { status: 400, at: walked } }
+        head
+    } catch {
+        std.NotFound {} => fail http.Rejected { status: 400, at: 0 },
+        http.Rejected { status, at } => fail http.Rejected { status, at },
+    }
+}
+
+/// Fallback header-line scanner for lines whose name or terminating `\r` extends past the
+/// 32-byte window in [[walk_head]], or heads shorter than 32 bytes.
+@cold
+@overflow(wrap)
+priv fn scan_header_line_slow(rx: [u8], pos: u64, limit: u64) -> (u64, u64) requires limit <= rx.len {
+    if pos >= limit { return (limit, limit) }
+    let name_end: u64 = scan_nibble_not_32(rx, pos, limit, TCHAR_LOW32, TCHAR_HIGH32, TCHAR_LOW, TCHAR_HIGH)
+    if name_end > pos && name_end < limit && rx[name_end] == 58u8 {
+        (name_end, scan_field_value_inner(rx, name_end + 1u64, limit))
+    } else {
+        (name_end, limit)
+    }
+}
+
+/// Parses the head at the start of `rx` line by line, looking for each line's `\r` before
+/// `limit`, until the blank line, and sets `end` past it. With `limit` at the blank line's
+/// `\r` (`parse_head`, after `scan_head`) this is the whole check. With `limit` at `rx.len`
+/// (`one_pass_head`) it finds the end on the way, so a request is scanned once instead of by
+/// `scan_head` and then again; there a failure does not say whether the head hasn't all
+/// arrived or is malformed, and `scan_head` and `parse_head` tell the cases apart. On success the two
+/// agree: every line before the blank one holds exactly one `\r`, at its end, so the first
+/// `\r\n\r\n` is the one ending the blank line.
+///
+/// At `let name_end: u64 = http.token_end(rx, pos, limit);`: One pass: a token, `:`, field-value
+/// bytes, then CRLF. Anything else takes the separate scans below, which find the error to report.
+@cold
+priv fn walk_head_slow_line(rx: [u8], pos: u64, limit: u64) -> u64 fails { http.Rejected } {
+    // `walk_head` only enters here when one of the name/colon/field-value/CRLF checks above failed.
+    let cr: u64 = scan_byte_inner(rx, pos, limit, 13u8)
+    if cr + 1u64 >= limit || rx[cr + 1u64] != 10u8 {
+        fail http.Rejected { status: 400, at: cr }
+    }
+    let colon: u64 = scan_byte_inner(rx, pos, cr, 58u8)
+    if colon == cr {
+        fail http.Rejected { status: 400, at: pos }
+    }
+    check_header_name(rx, pos, colon)?
+    // `is_ows` admits only SP and HTAB, both valid field-value bytes, so no OWS trim is needed.
+    check_field_value(rx, colon + 1u64, cr)?
+    fail http.Rejected { status: 400, at: pos }
+}
+
+@overflow(wrap)
+priv fn walk_head(rx: [u8], limit: u64, mut end: u64, max_headers: u64) -> http.RequestHead fails { std.NotFound, http.Rejected } requires limit <= rx.len {
+    let target_off: u64 = 0u64
+    let target_len: u64 = 0u64
+    let path_len: u64 = 0u64
+    let minor: u8 = 0u8
+    let origin_ok: bool = false
+    let method: http.Method = http.Method.Get
+    let quick: u64 = quick_request_line(rx, limit, mut method, mut target_off, mut target_len, mut path_len, mut minor, mut origin_ok)
+    let line_end: u64 = if quick > 0u64 {
+        quick
+    } else {
+        let cr: u64 = scan_byte_inner(rx, 0u64, limit, 13u8)
+        if cr + 1u64 >= limit || rx[cr + 1u64] != 10u8 {
+            fail http.Rejected { status: 400, at: cr }
+        }
+        method = parse_request_line(rx, cr, mut target_off, mut target_len, mut path_len, mut minor)?
+        cr
+    }
+    let authority: std.bytes.Span = if origin_ok && !(method is .Connect) {
+        std.bytes.Span { off: 0, len: 0 }
+    } else {
+        target_authority(rx, method, target_off, target_off + path_len, target_off + target_len)?
+    }
+    let notes: HeadNotes = HeadNotes { framing: HeadFraming.None, conn: ConnTokens { close: false, keep_alive: false, upgrade: false }, host: false }
+    let pos: u64 = line_end + 2u64
+    let n: u32 = 0u32
+    let rx_len: u64 = rx.len
+    let tlo32: simd<u8, 32> = std.simd.u8x32.from_array(TCHAR_LOW32)
+    let thi32: simd<u8, 32> = std.simd.u8x32.from_array(TCHAR_HIGH32)
+    let nib32: simd<u8, 32> = std.simd.u8x32.splat(15u8)
+    let sh4: simd<u8, 32> = std.simd.u8x32.splat(4u8)
+    let rlo32: simd<u8, 32> = std.simd.u8x32.from_array(REG_NAME_LOW32)
+    let count: u32 = loop {
+        if rx_len - pos < 2u64 {
+            fail std.NotFound {}
+        }
+        if rx[pos] == 13u8 && rx[pos + 1u64] == 10u8 {
+            end = pos + 2u64
+            break n
+        }
+        if n.to_u64() >= max_headers {
+            fail http.Rejected { status: 431, at: pos }
+        }
+        let name_end: u64 = limit
+        let line_cr: u64 = limit
+        let win_ok: bool = false
+        let win_base: u64 = 0u64
+        let win_lo_idx: simd<u8, 32> = std.simd.u8x32.splat(0u8)
+        let win_hi: simd<u8, 32> = std.simd.u8x32.splat(0u8)
+        if pos < limit && limit >= 32u64 {
+            let base: u64 = if limit - pos >= 32u64 { pos } else { limit - 32u64 }
+            let sh: u32 = (pos - base).to_u32()
+            let v: simd<u8, 32> = std.simd.u8x32.load(rx, base)
+            let lo_idx: simd<u8, 32> = v & nib32
+            let hi_nib: simd<u8, 32> = std.simd.u8x32.swizzle(thi32, v >> sh4)
+            let nm: u32 = ((std.simd.u8x32.swizzle(tlo32, lo_idx) & hi_nib) == 0u8).bitmask() >> sh
+            let cm: u32 = bad_field_mask32(v) >> sh
+            if nm != 0u32 && cm != 0u32 {
+                // Every byte with `bad_field_mask32` set is already outside `TCHAR_LOW & TCHAR_HIGH`
+                // (bytes `< 32` have `TCHAR_HIGH == 0` and `0x7f` has `TCHAR_LOW[15] & TCHAR_HIGH[7] == 0`),
+                // so when `rx[name_end] == ':'`, `line_cr` must strictly follow `name_end`.
+                name_end = pos + nm.trailing_zeros().to_u64()
+                line_cr = pos + cm.trailing_zeros().to_u64()
+                win_ok = true
+                win_base = base
+                win_lo_idx = lo_idx
+                win_hi = hi_nib
+            } else {
+                let (ne, lcr) = scan_header_line_slow(rx, pos, limit)
+                name_end = ne
+                line_cr = lcr
+            }
+        } else {
+            let (ne, lcr) = scan_header_line_slow(rx, pos, limit)
+            name_end = ne
+            line_cr = lcr
+        }
+        let cr: u64 = if name_end > pos && name_end < limit && rx[name_end] == 58u8 && line_cr + 1u64 < limit && rx[line_cr] == 13u8 && rx[line_cr + 1u64] == 10u8 {
+            let nlen: u64 = name_end - pos
+            if nlen <= 17u64 && ((SPECIAL_HDR_LEN_MASK >> nlen) & 1u64) != 0u64 {
+                let fch: u8 = rx[pos] | 0x20u8
+                if fch == SPECIAL_HDR_FIRST[nlen] || (nlen == 17u64 && fch == 105u8) {
+                    if nlen == 4u64 {
+                        if is_hdr_host(rx, pos) {
+                            if notes.host { fail http.Rejected { status: 400, at: pos } }
+                            let v0: u64 = 0u64
+                            let v1: u64 = 0u64
+                            trim_ows(rx, name_end + 1u64, line_cr, mut v0, mut v1)
+                            if win_ok && v0 < v1 {
+                                // `win_ok` implies `win_base + 5 <= pos + 5 <= v0 < v1 <= line_cr <= win_base + 31`,
+                                // so `5 <= rsh <= 30` and `1 <= rlen <= 26 < 32`, and `REG_NAME_LOW` excludes
+                                // `:`, `[`, `%`, and `,`, so ports, IPv6, percent-escapes, comma-joined
+                                // values, and invalid bytes fall through to `check_host_slow`.
+                                let rhit: simd<u8, 32> = std.simd.u8x32.swizzle(rlo32, win_lo_idx) & win_hi
+                                let rsh: u32 = (v0 - win_base).to_u32()
+                                let rlen: u32 = (v1 - v0).to_u32()
+                                let rm: u32 = ((rhit == 0u8).bitmask() >> rsh) & ((1u32 << rlen) - 1u32)
+                                if rm != 0u32 { check_host_slow(rx, v0, v1)? }
+                            } else {
+                                check_host_value(rx, v0, v1)?
+                            }
+                            notes.host = true
+                        }
+                    } else if nlen == 10u64 {
+                        if is_hdr_connection(rx, pos) {
+                            let v0: u64 = 0u64
+                            let v1: u64 = 0u64
+                            trim_ows(rx, name_end + 1u64, line_cr, mut v0, mut v1)
+                            let vlen: u64 = v1 - v0
+                            if is_conn_keep_alive(rx, v0, vlen) {
+                                notes.conn.keep_alive = true
+                            } else if is_conn_close(rx, v0, vlen) {
+                                notes.conn.close = true
+                            } else {
+                                note_connection_slow(rx, v0, v1, mut notes)?
+                            }
+                        }
+                    } else if nlen == 15u64 {
+                        if is_hdr_accept_encoding(rx, pos) {
+                            notes.mask = notes.mask | http.HDR_ACCEPT_ENCODING
+                        }
+                    } else if nlen == 14u64 {
+                        if is_hdr_content_length(rx, pos) {
+                            let v0: u64 = 0u64
+                            let v1: u64 = 0u64
+                            trim_ows(rx, name_end + 1u64, line_cr, mut v0, mut v1)
+                            if notes.framing is HeadFraming.None && parse_cl_fast(rx, v0, v1) is .Some(v) {
+                                notes.framing = HeadFraming.Length { len: v }
+                            } else {
+                                note_content_length_slow(rx, pos, v0, v1, mut notes)?
+                            }
+                        }
+                    } else {
+                        note_special_header(rx, pos, name_end, name_end + 1u64, line_cr, minor, mut notes)?
+                    }
+                }
+            }
+            line_cr
+        } else {
+            walk_head_slow_line(rx, pos, limit)?
+        }
+        pos = cr + 2u64
+        n += 1u32
+    }
+    let keep_alive: bool = if notes.conn.close {
+        false
+    } else if minor >= 1 {
+        true
+    } else {
+        notes.conn.keep_alive
+    }
+    // RFC 9112 §3.2: an HTTP/1.1 request without a Host has no authority to route to.
+    if minor >= 1 && !notes.host { fail http.Rejected { status: 400, at: 0 } }
+    let length: u64 = if notes.framing is HeadFraming.Length { len } { len } else { 0 }
+    let chunked: bool = notes.framing is HeadFraming.Chunked
+    // RFC 9110 §9.3.8: a TRACE request MUST NOT send content.
+    if method is .Trace && (length > 0u64 || chunked || notes.unsupported_coding is .Some { .. }) {
+        fail http.Rejected { status: 400, at: 0 }
+    }
+    if notes.unsupported_coding is .Some(at) { fail Rejected { status: 501, at } }
+    http.RequestHead {
+        method,
+        target: std.bytes.Span {
+            off: target_off.to_u32(),
+            len: target_len.to_u32(),
+        },
+        path_len: path_len.to_u32(),
+        minor,
+        headers: std.bytes.Span {
+            off: (line_end + 2).to_u32(),
+            len: (end - 2 - (line_end + 2)).to_u32(),
+        },
+        header_count: count,
+        content_length: length,
+        chunked,
+        keep_alive,
+        expect_continue: notes.expect_continue,
+        header_mask: notes.mask,
+        authority,
+        upgrade: minor >= 1 && !notes.conn.close && notes.conn.upgrade && notes.upgrade_header,
+    }
+}
+
+/// What the bytes at the front of a connection's receive buffer are.
+@derive(std.Eq, std.Show, Copy)
+pub enum http.Parsed {
+    /// A whole request: its head and its body have both arrived.
+    Whole { req: http.WireRequest },
+    /// Part of a request, or nothing: more bytes are needed.
+    More,
+    /// Not a request this server takes: `status` is the response to send before closing the
+    /// connection, `at` the offset of the first byte at fault (`http.Rejected`).
+    Refused { status: u16, at: u64 },
+}
+
+/// What the head at the front of the bytes is: whole and ending just before `end`, not all
+/// here yet, or refused.
+@derive(Copy)
+pub enum http.HeadStep {
+    Whole { head: http.RequestHead, end: u64 },
+    More,
+    Refused { status: u16, at: u64 },
+}
+
+/// Parses the request head at the start of `rx` without waiting for its body (`last_scan`
+/// resumes scanning across reads and stops at `end - 4` once the head is whole). `limits`
+/// defaults to `http.ConnLimits {}`, bounding the head to `max_head` bytes and `max_headers`
+/// lines.
+pub fn http.next_head(rx: [u8], mut last_scan: u64, limits: http.ConnLimits = http.ConnLimits {}) -> http.HeadStep {
+    let max_head: u64 = clamped_max_head(limits)
+    if last_scan == 0u64 {
+        let end: u64 = 0u64
+        let cap: u64 = head_scan_cap(rx.len, max_head)
+        let ok: bool = try {
+            let head: http.RequestHead = walk_head(rx[0..cap], cap, mut end, limits.max_headers)?
+            last_scan = end - 4u64
+            return HeadStep.Whole { head, end }
+        } catch {
+            std.NotFound {} => false,
+            http.Rejected { .. } => false,
+        }
+        if ok { return HeadStep.More }
+    }
+    let normalized = http.ConnLimits {
+        max_head,
+        max_headers: limits.max_headers,
+        max_body: limits.max_body,
+    }
+    let step: HeadStep = scanned_head(rx, mut last_scan, normalized)
+    if step is HeadStep.Whole { head: _, end } { last_scan = end - 4u64 }
+    step
+}
+
+/// The request at the start of `rx`: `Whole` once its head and body have both arrived, `More`
+/// until then (keep `last_scan` between calls, and reset it to `0` after consuming a request).
+/// A head past `MAX_HEAD` or a body past `max_body` is `Refused` as soon as it is known,
+/// without waiting for the rest; a chunked body has no length here, so it is refused (501).
+pub fn http.next_request(rx: [u8], mut last_scan: u64, max_body: u64) -> http.Parsed {
+    http.next_request_with_limits(rx, mut last_scan, http.ConnLimits { max_body })
+}
+
+/// [[next_request]] under caller head and body limits. Because there is no surrounding
+/// [[Config]], `limits.max_body` is enforced as the exact byte cap (including `0`, which refuses
+/// any non-empty body with `413`).
+pub fn http.next_request_with_limits(rx: [u8], mut last_scan: u64, limits: http.ConnLimits) -> http.Parsed {
+    match http.next_head(rx, mut last_scan, limits) {
+        HeadStep.More => http.Parsed.More,
+        HeadStep.Refused { status, at } => http.Parsed.Refused { status, at },
+        HeadStep.Whole { head, end } => {
+            if head.chunked {
+                http.Parsed.Refused { status: 501, at: end }
+            } else if head.content_length > limits.max_body || head.content_length > 0xffff_ffff - end {
+                http.Parsed.Refused { status: 413, at: end }
+            } else if rx.len - end < head.content_length {
+                http.Parsed.More
+            } else {
+                http.Parsed.Whole { req: http.WireRequest { head, body: std.bytes.Span { off: end.to_u32(), len: head.content_length.to_u32() } } }
+            }
+        }
+    }
+}
+
+/// The head by one pass over `rx` (`walk_head` with its limit at `rx.len`), or `None` when that
+/// pass cannot settle it: there `walk_head` cannot tell a line that has not all arrived from a
+/// malformed one, and it does not stop at `MAX_HEAD`. `scanned_head` tells those apart.
+/// On an incomplete head check only the new bytes (plus the scanner's
+/// three-byte overlap). A trailing CR may be the first half of CRLF.
+@cold
+@overflow(wrap)
+priv fn broken_line(rx: [u8], start: u64) -> Option<u64> {
+    let n: u64 = rx.len()
+    let i: u64 = start
+    while i < n {
+        i = scan_field_value_inner(rx, i, n)
+        if i >= n { return .None }
+        let b: u8 = rx[i]
+        if b == 13u8 {
+            if i + 1u64 < n && rx[i + 1u64] != 10u8 { return .Some(i) }
+        } else if b == 10u8 {
+            if i == 0u64 || rx[i - 1u64] != 13u8 { return .Some(i) }
+        } else {
+            return .Some(i)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+@cold
+priv fn scanned_head(rx: [u8], mut last_scan: u64, limits: http.ConnLimits) -> HeadStep {
+    let start: u64 = if last_scan > rx.len() { 0 } else { last_scan }
+    let max_head: u64 = clamped_max_head(limits)
+    let cap: u64 = head_scan_cap(rx.len, max_head)
+    try {
+        let end: u64 = http.scan_head(rx[0..cap], mut last_scan)?
+        HeadStep.Whole { head: http.parse_head(rx, end, limits)?, end }
+    } catch {
+        std.NotFound {} => if rx.len >= max_head { .Refused { status: head_limit(rx[0..max_head]), at: max_head } }
+            else if broken_line(rx, start) is .Some(at) { .Refused { status: 400, at } }
+            else { .More },
+        http.Rejected { status, at } => HeadStep.Refused { status, at },
+    }
+}
+
+/// The request target as text. The parser only accepts visible ASCII there, so this never fails
+/// for a head it built.
+pub fn http.target(rx: [u8], head: http.RequestHead) -> str {
+    let off: u64 = head.target.off.to_u64()
+    head_text(rx, off, off + head.target.len.to_u64())
+}
+
+/// The request target without its `?query`, borrowed straight from `rx` with zero allocation.
+@budget(max_heap_allocs: 0)
+pub fn http.path_bytes(rx: [u8], head: http.RequestHead) -> [u8] from { rx } {
+    let off: u64 = head.target.off.to_u64()
+    let start: u64 = path_start(head)
+    let end: u64 = off + head.path_len.to_u64()
+    if start == end && head.authority.len != 0 {
+        b"/"
+    } else if start <= end && end <= rx.len {
+        rx[start..end]
+    } else {
+        b""
+    }
+}
+
+/// The request target without its `?query`, as text.
+pub fn http.path(rx: [u8], head: http.RequestHead) -> str {
+    let off: u64 = head.target.off.to_u64()
+    let start = path_start(head)
+    let end = off + head.path_len.to_u64()
+    if start == end && head.authority.len != 0 { "/" } else { head_text(rx, start, end) }
+}
+
+/// The request target's `?query` as text (`""` when it has none): what a route reads its query
+/// parameters from.
+pub fn http.query_text(rx: [u8], head: http.RequestHead) -> str {
+    let off: u64 = head.target.off.to_u64()
+    let path_end: u64 = off + head.path_len.to_u64()
+    let end: u64 = off + head.target.len.to_u64()
+    if path_end < end {
+        head_text(rx, path_end + 1, end)
+    } else {
+        ""
+    }
+}
+
+/// `rx[off..end]` as one owned copy of text: `std.bytes.to_str` validates it once, so a
+/// UTF-8 scalar stays whole, and bytes that are not UTF-8 fail `Malformed` at the first bad byte.
+/// (It used to re-encode each byte as a Latin-1 scalar — `é`'s two bytes became two scalars, one
+/// heap allocation per byte — and its ASCII branch swallowed a validation failure as `""`.)
+pub fn http.text(rx: [u8], off: u64, end: u64) -> str fails { std.Malformed } {
+    if off > end || end > rx.len { fail std.Malformed { at: off } }
+    std.bytes.to_str(rx[off..end])?
+}
+
+/// `http.text` for a request head's own bytes. The parser accepts only visible ASCII in a target,
+/// so a head it built always validates; a head built by hand whose bytes are not text has no
+/// target to route, and `""` is the value that matches no route and names no query (the refusal a
+/// route table gives), never a Latin-1 rewrite of what the peer sent.
+priv fn head_text(rx: [u8], off: u64, end: u64) -> str {
+    http.text(rx, off, end) ?? ""
+}
+
+/// The value of the first header named `name` (compared ignoring ASCII case), without the
+/// spaces around it, or `NotFound`.
+pub fn http.header(rx: [u8], head: http.RequestHead, name: str) -> std.bytes.Span fails { std.NotFound } {
+    if head.authority.len != 0 && name.eq_ignore_ascii_case("host") {
+        let off: u64 = head.authority.off.to_u64()
+        let len: u64 = head.authority.len.to_u64()
+        if off > rx.len || len > rx.len - off {
+            fail std.NotFound {}
+        }
+        return head.authority
+    }
+    http.header_in(rx, head.headers, name)?
+}
+
+/// Verifies a candidate line start `pos` where `rx[pos + nb.len()] == ':'` and the coarse first/last
+/// folded-byte checks already succeeded, returning its OWS-trimmed value span on an exact ASCII
+/// case-insensitive match. Kept out of line so the SIMD candidate scan stays free of register spills.
+@overflow(wrap)
+priv fn header_value_at(rx: [u8], pos: u64, end: u64, nb: [u8]) -> Option<std.bytes.Span> requires end <= rx.len {
+    let nlen: u64 = nb.len()
+    let colon: u64 = pos + nlen
+    if colon >= end || scan_byte_inner(nb, 0, nlen, 58) < nlen || !eq_ci_at(rx, pos, nb) {
+        return .None
+    }
+    let cr: u64 = scan_byte_inner(rx, pos, end, 13u8)
+    if cr + 1u64 >= end || rx[cr + 1u64] != 10u8 {
+        cr = line_end_of(rx, pos, end)
+    }
+    if colon >= cr {
+        return .None
+    }
+    let v0: u64 = 0
+    let v1: u64 = 0
+    trim_ows(rx, colon + 1, cr, mut v0, mut v1)
+    .Some(std.bytes.Span {
+        off: v0.to_u32(),
+        len: (v1 - v0).to_u32(),
+    })
+}
+
+/// Scans `lf_s` (`rx[at - 1..lim - 1]`) and `col_s` (`rx[at + nlen..end]`) in parallel 64-byte SIMD
+/// steps for the first offset `i >= from` with `lf_s[i] == LF` and `col_s[i] == ':'`, or `n`.
+@inline(always)
+@overflow(wrap)
+priv fn scan_header_pair(lf_s: [u8], col_s: [u8], n: u64, from: u64) -> u64 {
+    let i: u64 = from
+    let lf: u8 = 10
+    let col: u8 = 58
+    if lf_s.len == n && col_s.len == n {
+        if n >= 64 {
+            let lim64: u64 = n - 64
+            while i <= lim64 {
+                let h0 = (std.simd.u8x32.load(lf_s, i) == lf) & (std.simd.u8x32.load(col_s, i) == col)
+                let h1 = (std.simd.u8x32.load(lf_s, i + 32) == lf) & (std.simd.u8x32.load(col_s, i + 32) == col)
+                if (h0 | h1).any() {
+                    let m0: u32 = h0.bitmask()
+                    if m0 != 0 { return i + m0.trailing_zeros().to_u64() }
+                    return i + 32 + h1.bitmask().trailing_zeros().to_u64()
+                }
+                i += 64
+            }
+        }
+        if n - i >= 32 {
+            let m: u32 = ((std.simd.u8x32.load(lf_s, i) == lf) & (std.simd.u8x32.load(col_s, i) == col)).bitmask()
+            if m != 0 { return i + m.trailing_zeros().to_u64() }
+            i += 32
+        }
+        if n - i >= 16 {
+            let m: u32 = ((std.simd.u8x16.load(lf_s, i) == lf) & (std.simd.u8x16.load(col_s, i) == col)).bitmask() & 0xffff
+            if m != 0 { return i + m.trailing_zeros().to_u64() }
+            i += 16
+        }
+        if i < n && n >= 16 {
+            let tail: u64 = n - 16
+            let m: u32 = (((std.simd.u8x16.load(lf_s, tail) == lf) & (std.simd.u8x16.load(col_s, tail) == col)).bitmask() & 0xffff) >> (i - tail).to_u32()
+            if m != 0 { return i + m.trailing_zeros().to_u64() }
+            return n
+        }
+        while i < n {
+            if lf_s[i] == lf && col_s[i] == col { return i }
+            i += 1
+        }
+    }
+    n
+}
+
+/// The value of the first header named `name` among the header lines `lines` of `rx` (each
+/// ending in CRLF), as `http.header` gives it: the one header lookup, for a request's head and
+/// a reply's alike.
+@overflow(wrap)
+pub fn http.header_in(rx: [u8], lines: std.bytes.Span, name: str) -> std.bytes.Span fails { std.NotFound } {
+    let start: u64 = lines.off.to_u64()
+    let end: u64 = start + lines.len.to_u64()
+    let nlen: u64 = name.len
+    if end > rx.len || nlen == 0 || end - start <= nlen {
+        fail std.NotFound {}
+    }
+    let nb: [u8] = name
+    let c0: u8 = nb[0] | 0x20
+    let clast: u8 = nb[nlen - 1] | 0x20
+    if rx[start + nlen] == 58 && (rx[start + nlen - 1] | 0x20) == clast && (rx[start] | 0x20) == c0 {
+        if header_value_at(rx, start, end, nb) is .Some(span) {
+            return span
+        }
+    }
+    let at: u64 = start + 2
+    let lim: u64 = end - nlen
+    if at >= lim {
+        fail std.NotFound {}
+    }
+    // Every subsequent line starts right after CRLF (`\r != \n`, so delimiters never overlap).
+    // Filter for `LF` at `pos - 1` and `:` at `pos + nlen` before checking `CR` and folding `name`.
+    let n: u64 = lim - at
+    let lf_s: [u8] = rx[at - 1..lim - 1]
+    let col_s: [u8] = rx[at + nlen..end]
+    let off: u64 = 0
+    while off < n {
+        let hit: u64 = scan_header_pair(lf_s, col_s, n, off)
+        if hit >= n { break }
+        let pos: u64 = at + hit
+        if rx[pos - 2] == 13 && (rx[pos + nlen - 1] | 0x20) == clast && (rx[pos] | 0x20) == c0 {
+            if header_value_at(rx, pos, end, nb) is .Some(span) {
+                return span
+            }
+        }
+        off = hit + 1
+    }
+    fail std.NotFound {}
+}

@@ -1,0 +1,370 @@
+namespace core
+
+priv fn gh_response(c: Call, status: u64, body: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.get(body, "error")?])?
+    let response = c.object()?
+    c.set(response, "status", status)?
+    c.set(response, "body", body)?
+    c.set(error, "sourceControlResponse", response)?
+    error
+}
+
+priv fn gh_response_text(c: Call, status: f64, message: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let body = c.object()?
+    c.set(body, "error", c.string(message)?)?
+    gh_response(c, c.number(status)?, body)?
+}
+
+priv fn gh_not_project(c: Call) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_throw(c.env, gh_response_text(c, 400.0, "Repository is not part of this project")?)?
+}
+
+pub fn gh_response_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_response(c, c.arg(0), c.arg(1))? }
+pub fn gh_refusal_message(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let msg = gh_path(c, c.arg(0), ["response", "data", "message"])?
+    if gh_str(c, msg)? && gh_truth(c, c.method(msg, "trim", [])?)? { return msg }
+    gh_field(c, c.arg(0), "message")?
+}
+
+priv fn gh_answer(c: Call, error: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_truth(c, gh_field(c, error, "sourceControlResponse")?)? || gh_truth(c, gh_field(c, error, "sourceControlAccountUnavailable")?)?
+}
+
+pub fn gh_is_answer(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.boolean(gh_answer(c, c.arg(0))?) }
+pub fn gh_pause_answer(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_response_text(c, 503.0, "GitHub rate limited")? }
+
+priv fn gh_status_is(c: Call, error: u64, n: f64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let status = gh_field(c, error, "status")?
+    if gh_missing(c, status)? { status = gh_path(c, error, ["response", "status"])? }
+    core.napi.js_same(c.env, status, c.number(n)?)?
+}
+
+priv fn gh_connected(c: Call, flag: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "connected", c.boolean(flag))?
+    out
+}
+
+priv fn gh_req(c: Call, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.get(c.receiver(), key)? }
+priv fn gh_input(c: Call, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_path(c, c.receiver(), ["input", key.clone()])? }
+priv fn gh_put(c: Call, key: str, value: u64) needs { core.napi.Napi } fails { core.napi.Thrown } { c.set(c.receiver(), key, value)? }
+priv fn gh_op(c: Call) -> str needs { core.napi.Napi } fails { core.napi.Thrown } { c.text(gh_req(c, "op")?)? }
+priv fn gh_dep(c: Call, key: str, args: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.method(gh_req(c, "deps")?, key, args)? }
+priv fn gh_invoke(c: Call, key: str, args: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.call(c.get(gh_req(c, "options")?, key)?, c.undefined(), args)? }
+priv fn gh_next(c: Call, value: u64, next: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.method(gh_resolved(c, value)?, "then", [c.closure("github.$next", c.receiver())?])? }
+priv fn gh_catch(c: Call, promise: u64, handler: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.method(promise, "catch", [c.closure("github.$handler", c.receiver())?])? }
+priv fn gh_route(c: Call, repo: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    gh_copy(c, out, repo, ["owner", "repo"])?
+    out
+}
+priv fn gh_rest(c: Call, service: str, method: str, query: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(gh_path(c, c.receiver(), ["octokit", "rest", service.clone()])?, method, [query])?
+}
+priv fn gh_array_empty(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { core.napi.js_list(c.env, [])? }
+priv fn gh_push(c: Call, rows: u64, value: u64) needs { core.napi.Napi } fails { core.napi.Thrown } { let _ = c.method(rows, "push", [value])? }
+priv fn gh_json(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.method(core.napi.js_global(c.env, "JSON")?, "stringify", [value])? }
+priv fn gh_not_found(c: Call, key: str, fields: [str]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "identity", gh_req(c, "identity")?)?
+    c.set(out, "project", c.null())?
+    c.set(out, key, c.null())?
+    for name in fields { c.set(out, name, gh_array_empty(c)?)? }
+    out
+}
+priv fn gh_repo_id(c: Call, repo: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } { "${c.text(c.get(repo, "owner")?)?}/${c.text(c.get(repo, "repo")?)?}" }
+priv fn gh_strict(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "strictErrors", c.boolean(true))?
+    out
+}
+
+pub fn gh_resources(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = c.arg(0)
+    let options = gh_identity(c, c.arg(1))?
+    let state = c.object()?
+    c.set(state, "options", options)?
+    c.set(state, "deps", deps)?
+    c.set(state, "cache", c.method(deps, "createContextCache", [])?)?
+    c.set(state, "logins", gh_map_new(c)?)?
+    c.set(state, "refusals", gh_map_new(c)?)?
+    let pause = c.method(deps, "createHostPause", [c.get(options, "load")?, c.closure("github.isAnswer", state)?, c.closure("github.pauseAnswer", state)?])?
+    c.set(state, "pause", pause)?
+    let api = c.object()?
+    c.set(api, "invalidateContexts", c.closure("github.invalidateContexts", state)?)?
+    for name in ["changeRequestStatus", "listChangeRequests", "changeRequestContext", "listIssues", "getIssue", "issueComments", "projectUpstream", "projectBranches", "listLabels", "listReviewerCandidates", "references", "referencesAcross", "referenceDetail", "reviewState", "referenceStatuses", "readChangeRequestHead", "resolveChangeRequestSource"] {
+        let method = gh_identity(c, state)?
+        c.set(method, "op", c.string(name)?)?
+        c.set(api, name, c.closure("github.resource", method)?)?
+    }
+    core.napi.js_freeze(c.env, api)?
+}
+
+pub fn gh_invalidate_contexts(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.method(gh_req(c, "cache")?, "invalidate", [c.arg(0)])? }
+
+pub fn gh_resource(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = gh_identity(c, c.receiver())?
+    let input = c.arg(0)
+    let op = gh_op(c)?
+    c.set(frame, "input", input)?
+    let action = c.closure("github.resourceStart", frame)?
+    if op == "references" || op == "referenceDetail" || op == "reviewState" || op == "referenceStatuses" {
+        let host = gh_path(c, input, [if op == "referenceStatuses" { "context" } else { "session" }, "instance"])?
+        if op == "referenceDetail" {
+            let requested = gh_clean(c, c.get(input, "host")?)?
+            if !requested.is_empty() { host = c.string(requested)? }
+        }
+        let pause = c.get(frame, "pause")?
+        return gh_await(c, try c.call(pause, c.undefined(), [host, action]), frame, "", "github.pickerError")?
+    }
+    c.call(action, c.undefined(), [])?
+}
+
+pub fn gh_picker_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = c.arg(0)
+    if !gh_answer(c, error)? && gh_status_is(c, error, 401.0)? && !gh_truth(c, gh_path(c, error, ["sourceControlIdentity", "accountId"])?)? { return gh_connected(c, false)? }
+    core.napi.js_throw(c.env, error)?
+    c.undefined()
+}
+
+priv fn gh_set_account(c: Call) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let session = gh_input(c, "session")?
+    let account = gh_invoke(c, "accountOf", [session])?
+    gh_put(c, "octokit", c.get(account, "octokit")?)?
+    gh_put(c, "user", c.get(account, "user")?)?
+    let identity = c.object()?
+    c.set(identity, "provider", c.string("github")?)?
+    c.set(identity, "instance", c.get(session, "instance")?)?
+    gh_put(c, "identity", identity)?
+}
+
+pub fn gh_resource_start(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let op = gh_op(c)?
+    let context = gh_input(c, "context")?
+    let source = op == "resolveChangeRequestSource"
+    gh_put(c, "directory", if source { c.get(context, "directory")? } else { gh_input(c, "directory")? })?
+    gh_put(c, "remote", if source { c.get(context, "primaryRemote")? } else { gh_input(c, "remote")? })?
+    let project = gh_input(c, "project")?
+    let requested = c.null()
+    if gh_truth(c, project)? && op != "readChangeRequestHead" {
+        requested = c.object()?
+        c.set(requested, "owner", c.get(project, "owner")?)?
+        c.set(requested, "repo", c.get(project, "name")?)?
+    }
+    gh_put(c, "requested", requested)?
+    if op != "referenceStatuses" && op != "referencesAcross" && op != "referenceDetail" { gh_set_account(c)? }
+    if op == "referencesAcross" || op == "referenceDetail" || op == "references" || op == "referenceStatuses" || op == "changeRequestStatus" {
+        return gh_next(c, gh_invoke(c, "load", [])?, "resourceLoaded")?
+    }
+    if op == "changeRequestContext" {
+        let cached = gh_context_start(c)?
+        if gh_truth(c, cached)? { return cached }
+    }
+    gh_bind_repo(c)?
+}
+
+priv fn gh_bind_repo(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let op = gh_op(c)?
+    let linked = op == "changeRequestContext" || op == "getIssue" || op == "issueComments" || op == "referenceDetail"
+    if linked && gh_truth(c, gh_field(c, gh_input(c, "context")?, "linked")?)? && gh_truth(c, gh_req(c, "requested")?)? { return gh_resource_target(c, gh_req(c, "requested")?)? }
+    gh_next(c, gh_invoke(c, "resolveRepo", [gh_req(c, "directory")?, gh_req(c, "remote")?])?, "resourceRepo")?
+}
+
+pub fn gh_resource_repo(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let repo = c.get(c.arg(0), "repo")?
+    if !gh_truth(c, repo)? { gh_ordinary_error(c, "Unable to resolve GitHub repo from git remote \"${gh_string(c, gh_req(c, "remote")?)?}\"")? }
+    gh_put(c, "repo", repo)?
+    gh_next(c, gh_resource_network(c)?, "resourceNetwork")?
+}
+
+pub fn gh_resource_network(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_invoke(c, "resolveNetwork", [gh_req(c, "octokit")?, gh_req(c, "directory")?, gh_req(c, "remote")?, gh_strict(c)?])? }
+
+priv fn gh_repos(c: Call, network: u64, repo: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_missing(c, network)? { return network }
+    let origin = gh_identity(c, repo)?
+    c.set(origin, "source", c.string("origin")?)?
+    core.napi.js_list(c.env, [origin])?
+}
+
+pub fn gh_resource_network_done(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let op = gh_op(c)?
+    let repo = gh_req(c, "repo")?
+    let primary = op != "listIssues" && op != "projectUpstream"
+    let network = gh_dep(c, "requireGitHubRepoNetwork", [c.arg(0), if primary { repo } else { c.undefined() }])?
+    if op == "listIssues" || op == "listChangeRequests" || op == "projectUpstream" {
+        gh_put(c, "repos", gh_repos(c, network, repo)?)?
+        if op == "projectUpstream" { return gh_upstream_start(c)? }
+        return gh_list_start(c)?
+    }
+    gh_resource_target(c, gh_dep(c, "selectRequestedRepository", [repo, network, gh_req(c, "requested")?])?)?
+}
+
+priv fn gh_resource_target(c: Call, repo: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let op = gh_op(c)?
+    if op == "resolveChangeRequestSource" && (gh_missing(c, repo)? || !core.napi.js_is(c.env, c.get(gh_input(c, "project")?, "id")?, gh_repo_id(c, repo)?)?) {
+        gh_source_failure(c, "Change request project does not match the bound fork network", "STALE", 409.0)?
+    }
+    if gh_missing(c, repo)? {
+        if op == "changeRequestContext" { return gh_not_found(c, "changeRequest", ["issueComments", "reviewComments", "files"])? }
+        if op == "getIssue" { return c.null() }
+        if op == "issueComments" || op == "projectBranches" { return gh_array_empty(c)? }
+        gh_not_project(c)?
+    }
+    gh_put(c, "repo", repo)?
+    let query = gh_route(c, repo)?
+    if op == "listReviewerCandidates" { return gh_dep(c, "readAssignablePeople", [gh_req(c, "octokit")?, repo, c.boolean(core.napi.js_is(c.env, gh_input(c, "role")?, "assignee")?)])? }
+    if op == "reviewState" || op == "referenceDetail" {
+        c.set(query, "octokit", gh_req(c, "octokit")?)?
+        c.set(query, "number", gh_input(c, "number")?)?
+        if op == "reviewState" { return gh_dep(c, "fetchReviewState", [query])? }
+        let discussion = core.napi.js_is(c.env, gh_input(c, "kind")?, "discussion")?
+        if !discussion { c.set(query, "includeReferences", c.boolean(core.napi.js_is_true(c.env, gh_input(c, "includeReferences")?)?))? }
+        return gh_next(c, gh_dep(c, if discussion { "fetchDiscussionDetail" } else { "fetchReferenceDetail" }, [query])?, "connectedDetail")?
+    }
+    if op == "projectBranches" {
+        gh_put(c, "branches", gh_array_empty(c)?)?
+        return gh_branches_page(c, 1.0)?
+    }
+    if op == "listLabels" || op == "issueComments" || op == "getIssue" {
+        if op != "listLabels" { c.set(query, "issue_number", gh_input(c, "number")?)? }
+        if op != "getIssue" { c.set(query, "per_page", c.number(100.0)?)? }
+        let method = if op == "getIssue" { "get" } else if op == "listLabels" { "listLabelsForRepo" } else { "listComments" }
+        return gh_next(c, gh_rest(c, "issues", method, query)?, "issueRead")?
+    }
+    c.set(query, "pull_number", gh_input(c, "number")?)?
+    if op == "changeRequestContext" { gh_put(c, "project", gh_dep(c, "mapProject", [repo, gh_req(c, "identity")?])?)? }
+    gh_await(c, try gh_rest(c, "pulls", "get", query), c.receiver(), "github.headRead", if op == "readChangeRequestHead" { "github.headError" } else { "" })?
+}
+
+pub fn gh_connected_detail(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = gh_connected(c, true)?
+    c.set(out, "detail", c.arg(0))?
+    out
+}
+
+priv fn gh_branches_page(c: Call, page: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let query = gh_route(c, gh_req(c, "repo")?)?
+    c.set(query, "per_page", c.number(100.0)?)?
+    c.set(query, "page", c.number(page)?)?
+    gh_put(c, "page", c.number(page)?)?
+    gh_next(c, gh_rest(c, "repos", "listBranches", query)?, "branchesRead")?
+}
+
+pub fn gh_branches_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = gh_field(c, c.arg(0), "data")?
+    if !gh_array(c, rows)? { gh_invalid(c, "GitHub returned an invalid branch list")? }
+    let result = gh_req(c, "branches")?
+    for row in gh_values(c, rows)? {
+        let name = gh_field(c, row, "name")?
+        if !gh_plain(c, row)? || !gh_str(c, name)? || !gh_truth(c, c.method(name, "trim", [])?)? { gh_invalid(c, "GitHub returned an invalid branch")? }
+        gh_push(c, result, name)?
+    }
+    if core.napi.js_len(c.env, rows)? < 100 { return result }
+    gh_branches_page(c, core.napi.js_f64(c.env, gh_req(c, "page")?)? + 1.0)?
+}
+
+priv fn gh_refs_or_result(c: Call, out: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_put(c, "out", out)?
+    if !gh_truth(c, gh_input(c, "includeReferences")?)? { return gh_with_refs(c, c.undefined())? }
+    let repo = gh_req(c, "repo")?
+    let args = [gh_req(c, "octokit")?, c.get(repo, "owner")?, c.get(repo, "repo")?, gh_input(c, "number")?]
+    gh_next(c, gh_dep(c, "referencesField", args)?, "withRefs")?
+}
+
+pub fn gh_with_refs_done(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_with_refs(c, c.arg(0))? }
+priv fn gh_with_refs(c: Call, refs: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = gh_merge_into(c, gh_req(c, "out")?, refs)?
+    if gh_op(c)? == "changeRequestContext" { let _ = c.method(gh_req(c, "cache")?, "store", [gh_req(c, "key")?, gh_req(c, "scope")?, out, gh_input(c, "includeCIDetails")?, gh_req(c, "epoch")?])? }
+    out
+}
+
+pub fn gh_issue_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let op = gh_op(c)?
+    let data = gh_field(c, c.arg(0), "data")?
+    let identity = gh_req(c, "identity")?
+    if op == "getIssue" {
+        let issue = gh_dep(c, "requireGitHubIssue", [data, c.string("GitHub returned an invalid issue")?])?
+        if gh_truth(c, c.get(issue, "pull_request")?)? { core.napi.js_throw(c.env, gh_response_text(c, 400.0, "Not a GitHub issue")?)? }
+        let project = gh_dep(c, "mapProject", [gh_req(c, "repo")?, identity])?
+        return gh_refs_or_result(c, gh_dep(c, "mapIssue", [issue, project, identity])?)?
+    }
+    let labels = op == "listLabels"
+    if !gh_array(c, data)? { gh_invalid(c, if labels { "GitHub returned an invalid label list" } else { "GitHub returned an invalid issue comment list" })? }
+    let rows: Vec<u64> = []
+    for entry in gh_values(c, data)? {
+        if labels {
+            let name = gh_field(c, entry, "name")?
+            if !gh_str(c, name)? || !gh_truth(c, name)? { continue }
+            let row = c.object()?
+            c.set(row, "name", name)?
+            let color = c.get(entry, "color")?
+            if gh_str(c, color)? && gh_truth(c, color)? { c.set(row, "color", color)? }
+            rows.push(row)
+        } else {
+            let value = gh_dep(c, "requireGitHubComment", [entry, c.string("GitHub returned an invalid issue comment")?])?
+            rows.push(gh_dep(c, "mapComment", [value, identity])?)
+        }
+    }
+    core.napi.js_list(c.env, rows)?
+}
+
+priv fn gh_source_failure(c: Call, message: str, suffix: str, status: f64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_throw(c.env, gh_error(c, c.string(message)?, c.string("SOURCE_CONTROL_CHANGE_REQUEST_$suffix")?, c.number(status)?)?)?
+}
+
+pub fn gh_head_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gh_has_status(c, c.arg(0), 404.0)? {
+        gh_source_failure(c, "Pull request #${gh_string(c, gh_input(c, "number")?)?} was not found in ${gh_repo_id(c, gh_req(c, "repo")?)?}", "NOT_FOUND", 404.0)?
+    }
+    core.napi.js_throw(c.env, c.arg(0))?
+    c.undefined()
+}
+
+priv fn gh_project_name(c: Call, owner: u64, name: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let project = c.object()?
+    c.set(project, "id", c.string("${c.text(owner)?}/${c.text(name)?}")?)?
+    c.set(project, "owner", owner)?
+    c.set(project, "name", name)?
+    project
+}
+
+pub fn gh_head_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let payload = gh_dep(c, "requireGitHubPullRequest", [gh_field(c, c.arg(0), "data")?, c.string("GitHub returned an invalid pull request")?])?
+    if gh_op(c)? == "changeRequestContext" { return gh_read_parts(c, payload)? }
+    let target = gh_req(c, "repo")?
+    let project = gh_project_name(c, c.get(target, "owner")?, c.get(target, "repo")?)?
+    let head = c.get(payload, "head")?
+    let repo = gh_field(c, head, "repo")?
+    let hash = gh_field(c, head, "sha")?
+    let sha = if gh_str(c, hash)? { gh_lower(c, hash)? } else { "" }
+    let owner = gh_path(c, repo, ["owner", "login"])?
+    let branch = gh_field(c, head, "ref")?
+    let out = c.object()?
+    if gh_op(c)? == "readChangeRequestHead" {
+        if !gh_truth(c, repo)? { gh_source_failure(c, "Pull request #${gh_string(c, gh_input(c, "number")?)?} has no branch to check out: its fork was deleted", "HEAD_GONE", 409.0)? }
+        if gh_missing(c, gh_match(c, c.string(sha)?, "^[0-9a-f]{40}$")?)? { gh_invalid(c, "GitHub returned an invalid pull request head")? }
+        c.set(out, "project", project)?
+        c.set(out, "headSha", c.string(sha)?)?
+        c.set(out, "headBranch", branch)?
+        c.set(out, "headOwner", owner)?
+        return out
+    }
+    let name = gh_field(c, repo, "name")?
+    let endpoint = gh_field(c, repo, "clone_url")?
+    if sha != gh_lower(c, gh_input(c, "expectedHeadSha")?)? || !gh_truth(c, owner)? || !gh_truth(c, name)? || !gh_truth(c, branch)? || !gh_truth(c, endpoint)? { gh_source_failure(c, "Change request head changed", "STALE", 409.0)? }
+    let parsed = core.napi.js_new(c.env, core.napi.js_global(c.env, "URL")?, [endpoint])?
+    let source = gh_project_name(c, owner, name)?
+    let path = c.text(c.get(parsed, "pathname")?)?
+    if path.ends_with(".git") { path = path[0..path.len() - 4].clone() }
+    if !core.napi.js_is(c.env, c.get(parsed, "protocol")?, "https:")? || path != "/${c.text(c.get(source, "id")?)?}" { gh_invalid(c, "GitHub returned an invalid head repository endpoint")? }
+    c.set(out, "context", gh_input(c, "context")?)?
+    c.set(out, "sourceProject", source)?
+    c.set(out, "targetProject", project)?
+    let same = gh_lower(c, c.get(source, "id")?)? == gh_lower(c, c.get(project, "id")?)?
+    c.set(out, "classification", c.string(if same { "same-repository" } else { "contributor-fork" })?)?
+    c.set(out, "headSha", c.string(sha)?)?
+    c.set(out, "headRef", c.string("refs/heads/${c.text(branch)?}")?)?
+    c.set(out, "endpoint", endpoint)?
+    c.set(out, "requestedRemoteName", gh_input(c, "requestedRemoteName")?)?
+    core.napi.js_freeze(c.env, out)?
+}

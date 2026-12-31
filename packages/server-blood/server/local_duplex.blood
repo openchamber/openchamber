@@ -1,0 +1,400 @@
+namespace server
+
+priv shareable extern service DuplexIO {
+    fn bundled(binary:[u8]) -> u64 = "occore_tool_bundled"
+    fn open(name:[u8],mut address:[u8]) -> u64 = "occore_tool_open"
+    fn attach(pid:u64) -> u64 = "occore_tool_attach"
+    fn close(epoch:u64) = "occore_tool_close"
+    fn current(epoch:u64) -> u64 = "occore_tool_current"
+    fn read(epoch:u64,mut out:[u8]) -> u64 = "occore_tool_read"
+    fn send(epoch:u64,line:[u8]) -> u64 = "occore_tool_write"
+}
+
+priv fn duplex_prepare(mut plugin:ocprocess.RetryPlugin) -> bool needs { DuplexIO,std.sys.Random } {
+    if plugin.preload.is_empty() { return true }
+    let name = std.enc.hex_str(std.sys.Random.bytes(32) ?? return false)
+    let address = std.bytes.Bytes.zeroed(104)
+    let size = DuplexIO.open(std.bytes.of_str(name),mut address.slice_mut(0,104))
+    if size == 0 { return false }
+    let channel = std.text.from_utf8_slice(address.view_of()[0..size]) ?? { DuplexIO.close(0); return false }
+    plugin.preload = "const channel = ${std.json.encode(channel)}\n${plugin.preload}"
+    true
+}
+
+priv const TOOL_CHANNEL: str = "openchamber-tools.json"
+
+@derive(std.Json)
+priv struct ToolChannel { pid: u64, name: str, key: str }
+
+// Written by the preload of exactly this Core. Absent once it ran foreign code.
+priv fn tool_channel(home: str, pid: u64) -> Option<ToolChannel> needs { std.sys.Fs, std.os.Libc } {
+    let st = std.os.lstat("$home/$TOOL_CHANNEL") ?? return .None
+    // Windows modes, owners and link counts are synthetic. The profile is private there.
+    if std.sys.stat_meta(st).kind != .File || (!(std.os.target() is .Windows) && (std.sys.stat_nlink(st) != 1 ||
+        std.os.current_euid() != .Some(std.sys.stat_uid(st)) || (std.sys.stat_mode(st) & 0o7777) != 0o600)) { return .None }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$home/$TOOL_CHANNEL", 1024) ?? return .None
+    let saved: ToolChannel = std.json.decode(raw.to_str() ?? return .None) ?? return .None
+    if saved.pid != pid || !opencode_key(saved.name, 64) || !opencode_key(saved.key, 64) { return .None }
+    .Some(saved)
+}
+
+// Listens again where the Core of a killed server looks for it. False when somebody else took the name.
+priv fn duplex_resume(home: str, pid: u64) -> bool needs { DuplexIO, std.sys.Fs, std.os.Libc } {
+    let .Some(saved) = tool_channel(home, pid) else { return true }
+    let address = std.bytes.Bytes.zeroed(104)
+    DuplexIO.open(std.bytes.of_str(saved.name), mut address.slice_mut(0, 104)) != 0
+}
+
+// Only a server that can read the private profile knows the key. Empty for any other frame.
+priv fn duplex_hello(home: str, pid: u64, text: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    let doc = std.json.Value.parse(text) ?? return ""
+    let hello = field_text(doc, "hello")
+    if doc.len() != 1 || !opencode_key(hello, 64) { return "" }
+    let .Some(saved) = tool_channel(home, pid) else { return "" }
+    let mac = std.bytes.Bytes.zeroed(32)
+    std.crypto.hmac_sha256_into(std.bytes.of_str(saved.key), std.bytes.of_str(hello), mut mac.slice_mut(0, 32))
+    "{\"hello\":\"${std.enc.hex_str(mac.view_of())}\"}"
+}
+
+priv fn duplex_settings(config:Access, render:bool = false, workflow:bool = false, panel:bool = false, secret:bool = false) -> Option<std.json.Value> needs { std.os.Libc,std.sys.Fs } {
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+    defer dir.close_quiet()
+    if !valid_profile_dir(config,dir) { return .None }
+    let raw = result_raw(dir,"settings.json")?
+    let doc = std.json.Value.parse(if raw.is_empty() { "{}" } else { raw.clone() }) ?? return .None
+    if !doc.is_object() || !answer_unique(doc) ||
+        (doc.get(if secret { "agentSecretToolEnabled" } else if panel { "agentTerminalToolEnabled" } else if workflow { "agentWorkflowToolEnabled" } else if render { "agentRenderToolEnabled" } else { "agentControlToolEnabled" }) ?? .Bool(!workflow && !panel)) != .Bool(true) { return .None }
+    .Some(move doc)
+}
+
+// The call still comes from exactly the Core this server started or took over.
+priv fn duplex_alive(config:Access, source:ocinvocation.Child, child:ocinvocation.Child, children:std.sync.Mutex<Vec<ocprocess.Child>>) -> bool needs { DuplexIO, std.os.Libc } {
+    child.generation == source.generation && child.pid == source.pid && child.owner == source.owner &&
+        children.with({ mut group => group.len() == 1 && group[0].pid() == child.pid &&
+            group[0].port() == config.upstream && opencode_auth(group[0]) == config.upstream_auth &&
+            (group[0].running() ?? false) && DuplexIO.attach(child.pid.to_u64()) == child.generation })
+}
+
+priv fn duplex_cancelled(source:ocinvocation.Child, frame:ocinvocation.Execution, execution:ocinvocation.Execution) -> bool needs { DuplexIO } {
+    std.tasks.scope_cancelled() || DuplexIO.current(source.generation) == 0 ||
+        execution.session != frame.session || execution.message != frame.message || execution.call_id != frame.call_id ||
+        execution.tool != frame.tool || execution.input != frame.input || execution.pool_fence != frame.pool_fence
+}
+
+priv layer LocalExecution(config:Access, source:ocinvocation.Child, frame:ocinvocation.Execution,
+    children:std.sync.Mutex<Vec<ocprocess.Child>>, transfer:std.sync.Mutex<Option<AgentTransfer>>): ExecuteSource
+    needs { DuplexIO,std.os.Libc,std.sys.Fs,http.Client,occapabilities.Idna,ocrepo.Native,FetchNative,IndexProcess } {
+    fn trusted_and_alive(child:ocinvocation.Child) -> bool { duplex_alive(config,source,child,children) }
+    fn cancelled(execution:ocinvocation.Execution) -> bool { duplex_cancelled(source,frame,execution) }
+    fn scope_of(session:str) -> Option<ocinvocation.Scope> {
+        if !lead_id(session) || session != frame.session || !session_tree_profile(config) { return .None }
+        if frame.pool_fence.is_empty() && local_pull_start(frame.tool,frame.input) {
+            let caller = local_pull_caller(config,session,config.session_work_root)?
+            let active = queue_read(config,"/api/session/active",3000)?
+            if !local_team_allowed(caller,"wait.start") || !(active.get(session) ?? .Null).is_object() ||
+                DuplexIO.current(source.generation) == 0 { return .None }
+            return .Some(ocinvocation.Scope { owner:source.owner.clone(),session:session.clone(),directory:config.root.clone() })
+        }
+        let proof = transfer.with { mut item => item.clone() }
+        let current: Option<std.json.Value> = if proof.is_none() || (proof is .Some(other) && other.session != session) {
+            queue_target(config,session,3000)
+        } else { .None }
+        if proof.is_none() && current.is_none() {
+            proof = provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } { agent_owner_transfer(config,frame) }
+            if proof.is_none() { return .None }
+            transfer.with { mut item => item = proof.clone() }
+        }
+        if proof is .Some(saved) && saved.session == session {
+            let confirmed = provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } { agent_transfer_allowed(config,saved,frame) }
+            if !confirmed || DuplexIO.current(source.generation) == 0 { return .None }
+            return .Some(ocinvocation.Scope { owner:source.owner.clone(),session:session.clone(),directory:config.root.clone() })
+        }
+        let row = current?
+        if workflow_tree(config) && frame.tool == "openchamber_workflow" {
+            if field_text(frame.input,"action") != "workflow.run" || !frame.pool_fence.is_empty() ||
+                field_text(squad_link(row),"kind") != "scheduled" || !workflow_enabled(config,session) ||
+                !loop_permitted(config,row) { return .None }
+        } else if !timer_permitted(config,row) { return .None }
+        let active = queue_read(config,"/api/session/active",3000)?
+        if !(active.get(session) ?? .Null).is_object() || DuplexIO.current(source.generation) == 0 { return .None }
+        if !frame.pool_fence.is_empty() {
+            return squad_execution(source,frame,row,config.root)
+        }
+        if frame.tool == "openchamber_workflow_answer" {
+            let parent = field_text(squad_link(row),"parentID")
+            if machine_answer_allowed(config,row) {
+                return .Some(ocinvocation.Scope { owner:source.owner.clone(),session:session.clone(),directory:config.root.clone() })
+            }
+            if !workflow_worker(row,parent) ||
+                field_text(queue_value(row,"location"),"directory") != config.root { return .None }
+            if field_text(squad_link(row),"parentKind") == "run" {
+                if !event_answer_current(config,parent,session,row) { return .None }
+            } else if !lead_id(parent) { return .None }
+            return .Some(ocinvocation.Scope { owner:source.owner.clone(),session:session.clone(),directory:config.root.clone() })
+        }
+        let doc = std.json.object()
+        doc.push("data",row)
+        let action = field_text(frame.input,"action")
+        let caller = dispatch_row(config,session,doc.finish(),action)?
+        if !local_team_allowed(caller,action) { return .None }
+        .Some(ocinvocation.Scope { owner:source.owner.clone(),session:session.clone(),directory:config.root.clone() })
+    }
+    fn settings() -> Option<std.json.Value> {
+        let project = if frame.tool == "openchamber_workflow" { workflow_project(config) } else { config.clone() }
+        duplex_settings(project,frame.tool == "openchamber_render",frame.tool.starts_with("openchamber_workflow"),frame.tool == "openchamber_terminal")
+    }
+}
+
+priv fn duplex_frame(line:str) -> Option<ocinvocation.Execution> {
+    let doc = std.json.Value.parse(line) ?? return .None
+    if !answer_unique(doc) || doc.len() != 5 { return .None }
+    let input = doc.get("input") ?? return .None
+    let tool = field_text(doc,"tool")
+    let action = field_text(input,"action")
+    if tool == "openchamber_workflow" || tool == "openchamber_workflow_answer" {
+        if !action.starts_with("workflow.") || tool != team_tool(action) { return .None }
+    } else if tool == "openchamber_render" {
+        if action != "render.page" { return .None }
+    } else if tool == "openchamber_report" {
+        if action != "report.send" { return .None }
+    } else if tool == "openchamber_usage" {
+        if action != "usage.read" { return .None }
+    } else if tool == "openchamber_secret" {
+        if tool != team_tool(action) { return .None }
+    } else if tool == "openchamber_terminal" {
+        if action != "terminal.list" && action != "terminal.read" { return .None }
+    } else if tool == "openchamber_schedule" {
+        if !timer_edit(action) && action != "schedule.list" && action != "schedule.run" { return .None }
+    } else if tool != "openchamber" || !occaller.control_actions().contains(action) {
+        return .None
+    }
+    .Some(ocinvocation.Execution { session:field_text(doc,"sessionID"),message:field_text(doc,"messageID"),
+        call_id:field_text(doc,"id"),tool,input })
+}
+
+priv fn duplex_dispatch(config:Access, child:ocinvocation.Child, frame:ocinvocation.Execution,
+    registry:std.sync.Shared<std.sync.Mutex<Executions>>, pages:std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,quota:std.sync.Mutex<ocquota.Registry>,answers:std.sync.Mutex<AnswerOwner>,
+    transfer:std.sync.Mutex<Option<AgentTransfer>>,children:std.sync.Mutex<Vec<ocprocess.Child>>,reg:octerminal.Registry) -> str
+    needs { std.sys.Env, LaunchImage, GuestWait, ocpairing.Native, IndexProcess, std.sys.Process, ocrepo.Native, FetchNative, DuplexIO, AutomationVM, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna,
+        DesktopChannel, PushDisk, ocsatellite.Native, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    let scoped = config.clone()
+    let workflow = frame.tool == "openchamber_workflow" && field_text(frame.input,"action") == "workflow.run"
+    if frame.pool_fence.is_empty() && (workflow || local_pull_start(frame.tool,frame.input)) && lead_id(frame.session) {
+        let trusted = provide { LocalExecution(config,child,frame,children,transfer) } {
+            ExecuteSource.trusted_and_alive(child) && !ExecuteSource.cancelled(frame) && session_tree_profile(config)
+        }
+        let row = if trusted { move_read(config,"/${frame.session}") ?? .Null } else { std.json.Value.Null }
+        let path = field_text(queue_value(row,"location"),"directory")
+        if workflow {
+            if path != config.root && field_text(row,"id") == frame.session && field_text(squad_link(row),"kind") == "scheduled" &&
+                workflow_checkout(config,frame.session,path) is .Some(tree) { scoped = tree.clone() }
+        } else {
+            scoped.session_work_root = Profile {}
+            if field_text(row,"id") == frame.session && (row.get("directory") ?? .Str(path.clone())) == .Str(path.clone()) &&
+            local_pull_access(config,path).is_some() { scoped.session_work_root = fork_root(path) }
+        }
+    }
+    provide { LocalExecution(scoped,child,frame,children,transfer) } {
+        duplex_invoke(scoped,child,frame,registry,pages,queue,quota,answers,transfer,reg)
+    }
+}
+
+// Empty when the Core behind this call is no longer the attached one.
+priv fn duplex_token(registry:std.sync.Shared<std.sync.Mutex<Executions>>, child:ocinvocation.Child) -> str needs { ExecuteSource,std.sys.Random } {
+    registry.with_mutex { mut state =>
+        if state.active.is_none() {
+            let fresh = std.enc.hex_str(std.sys.Random.bytes(32) ?? return "")
+            if !attach_source(mut state,child,fresh) { return "" }
+        }
+        state.token.clone()
+    }
+}
+
+priv fn duplex_invoke(config:Access, child:ocinvocation.Child, frame:ocinvocation.Execution,
+    registry:std.sync.Shared<std.sync.Mutex<Executions>>, pages:std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,quota:std.sync.Mutex<ocquota.Registry>,answers:std.sync.Mutex<AnswerOwner>,
+    transfer:std.sync.Mutex<Option<AgentTransfer>>,reg:octerminal.Registry) -> str
+    needs { std.sys.Env, LaunchImage, GuestWait, ocpairing.Native, IndexProcess, std.sys.Process, ocrepo.Native, FetchNative, ExecuteSource, AutomationVM, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna,
+        DesktopChannel, PushDisk, ocsatellite.Native, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    let denied = r#"{"schemaVersion":1,"ok":false,"error":{"message":"This session cannot perform this action."}}"#
+    let token = duplex_token(registry,child)
+    if token.is_empty() { return denied }
+    let result = bound_execution(config,registry,child,frame,"Bearer $token") { accepted =>
+        provide { AgentGate(registry,child,frame,accepted.ticket,config.root,frame.tool == "openchamber_render") } {
+            if !dispatch_allowed(config) { return .Err(.Denied) }
+            let reply = if accepted.call.action.starts_with("workflow.") {
+                local_workflow(config,accepted.call,pages)
+            } else if accepted.call.action == "render.page" {
+                local_render(config,accepted.call,pages,answers)
+            } else if local_squad_action(accepted.call.action) || !frame.pool_fence.is_empty() {
+                local_squad_call(config,accepted.call,frame.pool_fence,queue)
+            } else if frame.tool == "openchamber_terminal" {
+                local_terminal(config,accepted.call,reg)
+            } else { local_team_action(config,accepted.call,pages,queue,quota,transfer) }
+            if !dispatch_allowed(config) {
+                if accepted.call.action == "render.page" {
+                    let ticket = field_text(std.json.Value.parse(reply.body) ?? .Null,"page")
+                    if !ticket.is_empty() {
+                        answers.with { mut owner =>
+                            let _ = local_page_read(config,mut owner,"{\"page\":${std.json.encode(ticket)},\"cancel\":true}",pages)
+                        }
+                    }
+                }
+                return .Err(.Denied)
+            }
+            agent_notices(config,pages,accepted.call,reply)
+            .Ok(move reply)
+        }
+    }
+    match result {
+        .Ok(reply) => reply.body.clone(),
+        .Err(.Refused(reply)) => reply.body.clone(),
+        .Err(.Denied) => denied,
+    }
+}
+
+priv fn duplex_reply(epoch:u64,reply:str) -> bool needs { DuplexIO,std.sys.Clock } {
+    if reply.is_empty() || reply.len() >= 1048576 { return false }
+    let bytes = std.bytes.of_str("$reply\n")
+    let start = std.sys.Clock.now()
+    let sent:u64 = 0
+    while sent < bytes.len() {
+        let n = DuplexIO.send(epoch,bytes.view_of()[sent..bytes.len()])
+        if n == 0 || std.sys.Clock.now() - start > 3000000000 { return false }
+        if n == 1 { std.sys.Clock.sleep(std.time.Duration { ns:1000000 }) }
+        sent += n - 1
+    }
+    true
+}
+
+priv fn duplex_serve(config:Access,children:std.sync.Mutex<Vec<ocprocess.Child>>,pages:std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,quota:std.sync.Mutex<ocquota.Registry>,answers:std.sync.Mutex<AnswerOwner>,reg:octerminal.Registry,
+    jobs:std.sync.Channel<SecretJob>,runs:std.sync.Mutex<SecretRuns>)
+    needs { std.sys.Env, LaunchImage,GuestWait,ocpairing.Native,IndexProcess,std.sys.Process,ocrepo.Native,FetchNative,DuplexIO,AutomationVM,ModelCollation,MoveWriters,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,
+        DesktopChannel,PushDisk,ocsatellite.Native,ocorchestrator.Native,ocsquad.Files,std.sys.Net,std.sys.Poll,std.sys.Dns,std.sys.TlsRoots } {
+    if !config.managed || !managed_tool_host(config) { return }
+    defer pages.with_mutex { mut p => p.pull_channel = PullChannel {} }
+    let registry = std.sync.Shared.new_mutex(executions_new())
+    defer registry.release_mutex()
+    defer registry.with_mutex { mut state => retire_active(mut state) }
+    let buffer = std.bytes.Bytes.zeroed(16384)
+    let line = std.bytes.Bytes.new()
+    let prior:u64 = 0
+    let greeted = false
+    loop {
+        let (stopped,port,auth) = pages.with_mutex { mut p => (p.opencode.stopped,p.opencode.port,p.opencode.auth.clone()) }
+        if stopped { return }
+        let pid = children.with { mut group => if group.len() == 1 && group[0].port() == port { group[0].pid() } else { 0 } }
+        let epoch = if pid > 0 { DuplexIO.attach(pid.to_u64()) } else { 0 }
+        if prior != epoch {
+            pages.with_mutex { mut p => p.render_port = 0; p.secret_port = 0; p.pull_channel = PullChannel {} }
+            answers.with { mut owner =>
+                if !owner.runtimes.is_empty() {
+                    for page in owner.pending {
+                        owner.runtimes[0].cancel(page.key)
+                        local_page_settled(pages,page)
+                    }
+                }
+                owner.pending.clear()
+                secret_retire(mut owner.secrets,pages,runs)
+            }
+            registry.with_mutex { mut state => retire_active(mut state) }
+            line.clear()
+            greeted = false
+            prior = epoch
+        }
+        secret_tidy(config,answers,runs)
+        if epoch == 0 { std.sys.Clock.sleep(std.time.Duration { ns:100000000 }); continue }
+        let n = DuplexIO.read(epoch,mut buffer.slice_mut(0,16384))
+        if n == 0 {
+            pages.with_mutex { mut p => p.pull_channel = PullChannel {} }
+            continue
+        }
+        if n == 1 { continue }
+        let part = buffer.view_of()[0..n-1]
+        let from:u64 = if line.is_empty() && part[0] == '!' { 1 } else { 0 }
+        if from == part.len() { continue }
+        line.push_bytes(part[from..part.len()])
+        if line.len() > 1048576 { DuplexIO.close(epoch); continue }
+        let raw = line.view_of()
+        let cancelled = raw[raw.len()-1] == '!'
+        let end = if cancelled { raw.len()-1 } else { raw.len() }
+        if end == 0 || raw[end-1] != '\n' { continue }
+        let text = std.text.from_utf8_slice(raw[0..end-1]) ?? ""
+        line.clear()
+        // Foreign code in Core cannot open with a greeting, because retiring removed the key.
+        if !greeted {
+            greeted = duplex_reply(epoch,duplex_hello("${config.profile.path}/opencode",pid.to_u64(),text))
+            if !greeted { DuplexIO.close(epoch) }
+            continue
+        }
+        if text == r#"{"workflowAvailable":true}"# {
+            let enabled = automation_owner(config) && automation_enabled(config)
+            let secret = secret_tool(config)
+            pages.with_mutex { mut p => p.secret_port = if secret { port } else { 0 } }
+            if !duplex_reply(epoch,"{\"enabled\":$enabled,\"secret\":$secret}") { DuplexIO.close(epoch) }
+            continue
+        }
+        if text == r#"{"renderReady":true}"# {
+            if answers.with({ mut owner => owner.writer.is_some() }) {
+                pages.with_mutex { mut p => p.render_port = port }
+            }
+            if !duplex_reply(epoch,"{}") { DuplexIO.close(epoch) }
+            continue
+        }
+        if text == r#"{"pullAdmissionReady":true}"# {
+            let ready = !cancelled && DuplexIO.current(epoch) != 0 && pages.with_mutex({ mut p =>
+                if p.admission.closed || p.opencode.stopped || p.opencode.port != port || p.opencode.auth != auth { return false }
+                p.pull_channel.epoch = epoch
+                true
+            })
+            if !duplex_reply(epoch,"{\"ready\":$ready}") { DuplexIO.close(epoch) }
+            continue
+        }
+        if text.starts_with("{\"pullAdmission\":") {
+            let current = config.clone()
+            current.upstream = port
+            current.upstream_auth = auth
+            let allowed = !cancelled && local_pull_admit(current,pages,epoch,text) && DuplexIO.current(epoch) != 0
+            if !duplex_reply(epoch,"{\"allowed\":$allowed}") { DuplexIO.close(epoch) }
+            continue
+        }
+        if text.starts_with("{\"leadCompaction\":") {
+            let current = config.clone()
+            current.upstream = port
+            current.upstream_auth = auth
+            // A hook that gave up already left the summary to the model.
+            let reply = if cancelled { r#"{"summary":null}"# } else { lead_sleep_frame(current,pages,text) }
+            if !duplex_reply(epoch,reply) { DuplexIO.close(epoch) }
+            continue
+        }
+        if text.starts_with("{\"page\":") {
+            let reply = answers.with { mut owner => local_page_read(config,mut owner,text,pages) }
+            if !duplex_reply(epoch,reply) { DuplexIO.close(epoch) }
+            continue
+        }
+        if text.starts_with("{\"secret\":") {
+            if !duplex_reply(epoch,secret_frame(config,text,pages,answers,jobs,runs)) { DuplexIO.close(epoch) }
+            continue
+        }
+        let .Some(frame) = duplex_frame(text) else { DuplexIO.close(epoch); continue }
+        let child = ocinvocation.Child { pid,generation:epoch,owner:config.profile.path.clone() }
+        let current = config.clone()
+        current.upstream = port
+        current.upstream_auth = auth
+        if lead_id(frame.session) && (frame.tool == "openchamber_report" || local_squad_action(field_text(frame.input,"action"))) {
+            let row = queue_target(current,frame.session,3000) ?? .Null
+            frame.pool_fence = field_text(squad_link(row),"poolFence")
+        }
+        let reply = if cancelled { r#"{"ok":false}"# } else if frame.tool == "openchamber_secret" {
+            secret_open(current,child,frame,registry,pages,answers,children,jobs,runs)
+        } else {
+            let empty: Option<AgentTransfer> = .None
+            let transfer = std.sync.Mutex.new(empty)
+            defer { let _ = transfer.into_inner() }
+            duplex_dispatch(current,child,frame,registry,pages,queue,quota,answers,transfer,children,reg)
+        }
+        if !duplex_reply(epoch,reply) { DuplexIO.close(epoch) }
+    }
+}

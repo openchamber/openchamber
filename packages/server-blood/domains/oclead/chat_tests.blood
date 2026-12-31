@@ -1,0 +1,109 @@
+namespace oclead
+
+priv fn publication_run() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("publish")?
+    defer temp.close_quiet()
+    let dir = temp.join("private")?
+    let scope = Scope { authorized: true,caller: "session",session: "ses_lead",anchor: "msg_step",now: 123 }
+    let session = parsed(r#"{"id":"ses_lead","metadata":{"openchamber":{"lead":{"at":99},"leadPublished":{"prior":true}}}}"#)
+    let page = r#"{"data":[{"type":"assistant","id":"msg_step","agent":"build","model":{"providerID":"test","id":"model"}},{"type":"synthetic","id":"wake","time":{"created":80}}]}"#
+    let input = parsed(r#"{"text":"**first**"}"#)
+    stage_offline(dir,scope,session,page,input)?
+    let reopened = ocorchestrator.open(dir)?
+    defer reopened.close()
+    verify_replay(reopened,dir,scope,session,page)?
+}
+
+priv fn stage_offline(dir: str, scope: Scope, session: std.json.Value, page: str, input: std.json.Value)
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let db = ocorchestrator.open(dir)?
+    defer db.close()
+    let direct = apply(db,scope,"lead.publish",input) { req =>
+        if req.op == "session" { return ok(session) }
+        if req.op == "messages" { return ok(parsed(page.replace("synthetic","user"))) }
+        error(500,"unexpected")
+    }?
+    assert(direct.status == 200 && field(direct.body,"published").as_bool() == .Some(false))
+    for i in 0..2 {
+        let result = apply(db,scope,"lead.publish",input) { req =>
+            if req.op == "session" { return ok(session) }
+            if req.op == "messages" { return ok(parsed(page)) }
+            if req.op == "queued" { return ok(parsed(r#"[{"id":"q","text":"update","createdAt":81},{"id":"old","createdAt":1},{"id":"c","action":"compact","createdAt":81},{"id":"s","scheduledTask":{},"createdAt":82}]"#)) }
+            if req.op == "inbox" { return ok(parsed(r#"[{"type":"user","id":"u","payload":{"text":"hello"},"time":{"created":90}}]"#)) }
+            error(503,"offline")
+        }?
+        assert(result.status == 200)
+        if i == 0 { assert(field(result.body,"messages").len() == 2 && pending(db,scope.session)?.is_empty()) }
+        else { assert(flag(result.body,"pending") && text(result.body,"messageId") == "msg_step_published_00000000") }
+    }
+}
+
+priv fn verify_replay(reopened: ocorchestrator.Db, dir: str, scope: Scope, session: std.json.Value, page: str)
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let announces: Vec<str> = []
+    for _ in 0..2 {
+        let result = reconcile(reopened,scope.session) { req =>
+            if req.op == "session" { return ok(session) }
+            if req.op == "metadata" {
+                let patch = field(req.data,"openchamber")
+                assert(flag(field(patch,"leadPublished"),"msg_step_published_00000000"))
+                assert(text(field(field(patch,"leadReplies"),"msg_step_published_00000000"),"text") == "**first**")
+                return ok(.Null)
+            }
+            if req.op == "published" { announces.push(text(req.data,"id")); return ok(.Null) }
+            error(500,"unexpected")
+        }?
+        assert(result.status == 200)
+    }
+    assert(announces.len() == 1 && owners(reopened)?.is_empty())
+    let second = apply(reopened,scope,"lead.publish",parsed(r#"{"text":"second"}"#)) { req =>
+        if req.op == "session" { return ok(session) }
+        if req.op == "messages" { return ok(parsed(page)) }
+        if req.op == "inbox" || req.op == "queued" { return ok(parsed("[]")) }
+        ok(.Null)
+    }?
+    assert(flag(second.body,"published") && text(second.body,"messageId") == "msg_step_published_00000001")
+    let exists = ocorchestrator.inspect(dir) { conn => try chat_exists(conn,scope.session) }?
+    assert(exists == .Some(true) && !chat_exists(reopened,"ses_other")?)
+    let desc = chat_page(reopened,scope.session,page,"desc","")?
+    assert(ids(rows(field(parsed(desc),"data"))) == ["msg_step_published_00000001","msg_step_published_00000000","msg_step","wake"])
+    let asc = chat_page(reopened,scope.session,page,"desc",std.enc.base64_str(r#"{"order":"asc"}"#,.UrlNoPad))?
+    assert(ids(rows(field(parsed(asc),"data"))) == ["msg_step","msg_step_published_00000000","msg_step_published_00000001","wake"])
+    assert(chat_page(reopened,scope.session,asc,"asc","")? == asc)
+    let no_text = apply(reopened,scope,"lead.publish",parsed("{}")) { req =>
+        if req.op == "session" { return ok(session) }
+        if req.op == "messages" { return ok(parsed(page)) }
+        ok(parsed("[]"))
+    }?
+    assert(flag(no_text.body,"pending"))
+    let active = reconcile(reopened,scope.session) { req =>
+        if req.op == "messages" { return ok(parsed(page)) }
+        error(500,"unexpected")
+    }?
+    assert(active.status == 200 && owners(reopened)? == [scope.session.clone()])
+    let ended = parsed(r#"{"cursor":{"next":"older"},"data":[{"id":"idle","type":"idle","outcome":"failed"},{"type":"user","id":"later"},{"type":"assistant","id":"answer","finish":"stop","time":{"completed":100},"content":[{"type":"text","text":"done"}]}]}"#)
+    let marked_final = false
+    let done = reconcile(reopened,scope.session) { req =>
+        if req.op == "messages" {
+            if text(req.data,"cursor") == "older" { return ok(parsed(page)) }
+            return ok(ended)
+        }
+        if req.op == "session" { return ok(session) }
+        if req.op == "metadata" { marked_final = flag(field(field(req.data,"openchamber"),"leadPublished"),"answer") }
+        ok(.Null)
+    }?
+    assert(done.status == 200 && marked_final && owners(reopened)?.is_empty())
+    stage(reopened,Ticket { owner: scope.session.clone(),anchor: "reply:msg_step_published_00000000",mark: 98.0 })?
+    let changed = reconcile(reopened,scope.session) { req =>
+        if req.op == "session" { return ok(session) }
+        error(500,"Do not replay after reassignment")
+    }?
+    assert(changed.status == 200 && owners(reopened)?.is_empty())
+}
+
+test "lead publication survives restart, preserves independent replies and publishes the immediate final once" {
+    provide { std.sys.Host, ocorchestrator.Native } {
+        let result: Option<()> = try publication_run()
+        assert(result.is_some())
+    }
+}

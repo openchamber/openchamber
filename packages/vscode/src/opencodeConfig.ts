@@ -1,6 +1,7 @@
+import { BUILT_IN_SKILL_LOCATION, type DiscoveredSkill } from './discovered-skills';
 import { OPENCODE_CONFIG_DIR } from './opencodeConfigPaths';
-import { defaultSkillDeletionDirectory, selectedSkillDirectory } from '../../web/server/lib/opencode/skill-deletion.js';
-import { readSkillInstallationId } from '../../web/server/lib/skills-catalog/installed-skill-files.js';
+import { defaultSkillDeletionDirectory, selectedSkillDirectory } from '../../host-shared/lib/opencode/skill-deletion.js';
+import { readSkillInstallationId } from '../../host-shared/lib/skills-catalog/installed-skill-files.js';
 import { assertSkillSupportingFilePath, deleteSkillSupportingFile, writeSkillSupportingFile } from './skill-supporting-files';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,9 +21,9 @@ import {
   type JSONPath,
   type ParseError,
 } from 'jsonc-parser';
-import { resolveNpmRegistryRequest } from '../../web/server/lib/npm/npm-registry-config.js';
-import { writeFileAtomic } from '../../web/server/lib/opencode/atomic-write.js';
-import { declaredAgentName, fileDefinesAgent, findAgentFile, listAgentFiles } from '../../web/server/lib/opencode/agent-files.js';
+import { resolveNpmRegistryRequest } from '../../host-shared/lib/npm/npm-registry-config.js';
+import { writeFileAtomic } from '../../host-shared/lib/opencode/atomic-write.js';
+import { declaredAgentName, fileDefinesAgent, findAgentFile, listAgentFiles } from '../../host-shared/lib/opencode/agent-files.js';
 import {
   NO_OVERRIDE_REVISION,
   builtInModeUnderOverride,
@@ -32,18 +33,19 @@ import {
   planAgentWrite,
   removedOverride,
   takeAgentWriteGuard,
-} from '../../web/server/lib/opencode/agent-override.js';
-import { toLoadablePluginSpec } from '../../web/server/lib/opencode/loadable-plugin-spec.js';
-import { isGitSpec, isPluginControlSpec } from '../../web/server/lib/opencode/plugin-spec.js';
-import { mergeCustomProviderConfig, validateCustomProviderConfig } from '../../web/server/lib/opencode/providers.js';
-import { canonicalPluginPath, isExistingPluginFileName, pluginDirEntryKind, resolveLocalPluginPath } from '../../web/server/lib/opencode/plugin-paths.js';
+} from '../../host-shared/lib/opencode/agent-override.js';
+import { toLoadablePluginSpec } from '../../host-shared/lib/opencode/loadable-plugin-spec.js';
+import { isPluginControlSpec, parsedKindForSpec, parsePathSpec } from '../../host-shared/lib/opencode/plugin-spec.js';
+import { mergeCustomProviderConfig, validateCustomProviderConfig } from '../../host-shared/lib/opencode/providers.js';
+import { canonicalPluginPath, isExistingPluginFileName, pluginDirEntryKind, resolveLocalPluginPath } from '../../host-shared/lib/opencode/plugin-paths.js';
 import {
   isPluginDenialOverridden,
   pluginPolicyResource,
   pluginSwitchState,
   type PluginSwitchState,
-} from '../../web/server/lib/opencode/plugin-switches.js';
+} from '../../host-shared/lib/opencode/plugin-switches.js';
 import { readPluginSwitches, setPluginSwitch } from './plugin-switches';
+import { isPathInside } from './pathUtils';
 import {
   toAgentEntity,
   fromAgentEntity,
@@ -60,7 +62,6 @@ import {
   readSectionEntry,
   writeSectionEntry,
   deleteSectionEntry,
-  readMcpEntry,
   readMcpEntries,
   readLayeredMcpEntries,
   writeMcpEntry,
@@ -84,6 +85,7 @@ import {
   type SectionKind,
   type WebSearchSelection,
 } from './opencode-config-v2';
+import { writeVideoModel } from '../../host-shared/lib/opencode/video-model-config.js';
 
 const AGENT_DIR = path.join(OPENCODE_CONFIG_DIR, 'agents');
 const COMMAND_DIR = path.join(OPENCODE_CONFIG_DIR, 'commands');
@@ -202,43 +204,40 @@ type AgentLookupCache = {
 
 const AGENT_LOOKUP_CACHE_TTL_MS = 1000;
 
-const createAgentLookupCache = (): AgentLookupCache => ({
+const agentLookupCache: AgentLookupCache = {
   userAgentIndexByName: new Map<string, string>(),
   userAgentIndexReady: false,
   userAgentIndexBuiltAt: 0,
-});
-
-const globalAgentLookupCache = createAgentLookupCache();
-
-const resetAgentLookupCache = (cache: AgentLookupCache): void => {
-  cache.userAgentIndexByName.clear();
-  cache.userAgentIndexReady = false;
-  cache.userAgentIndexBuiltAt = 0;
 };
 
-const buildUserAgentIndex = (cache: AgentLookupCache): void => {
-  if (cache.userAgentIndexReady && Date.now() - cache.userAgentIndexBuiltAt < AGENT_LOOKUP_CACHE_TTL_MS) {
+const resetAgentLookupCache = (): void => {
+  agentLookupCache.userAgentIndexByName.clear();
+  agentLookupCache.userAgentIndexReady = false;
+  agentLookupCache.userAgentIndexBuiltAt = 0;
+};
+
+const buildUserAgentIndex = (): void => {
+  if (agentLookupCache.userAgentIndexReady && Date.now() - agentLookupCache.userAgentIndexBuiltAt < AGENT_LOOKUP_CACHE_TTL_MS) {
     return;
   }
 
-  cache.userAgentIndexByName.clear();
-  cache.userAgentIndexReady = true;
-  cache.userAgentIndexBuiltAt = Date.now();
+  agentLookupCache.userAgentIndexByName.clear();
+  agentLookupCache.userAgentIndexReady = true;
+  agentLookupCache.userAgentIndexBuiltAt = Date.now();
 
   for (const file of USER_AGENT_DIRS.flatMap((dir) => listAgentFiles(dir))) {
-    if (!cache.userAgentIndexByName.has(file.id)) cache.userAgentIndexByName.set(file.id, file.path);
+    if (!agentLookupCache.userAgentIndexByName.has(file.id)) agentLookupCache.userAgentIndexByName.set(file.id, file.path);
   }
 };
 
-const getUserAgentPath = (agentName: string, lookupCache: AgentLookupCache = globalAgentLookupCache): string => {
-  buildUserAgentIndex(lookupCache);
-  return lookupCache.userAgentIndexByName.get(agentName) ?? path.join(AGENT_DIR, `${agentName}.md`);
+const getUserAgentPath = (agentName: string): string => {
+  buildUserAgentIndex();
+  return agentLookupCache.userAgentIndexByName.get(agentName) ?? path.join(AGENT_DIR, `${agentName}.md`);
 };
 
 const getAgentScope = (
   agentName: string,
   workingDirectory?: string,
-  lookupCache: AgentLookupCache = globalAgentLookupCache
 ): { scope: AgentScope | null; path: string | null } => {
   if (workingDirectory) {
     const projectPath = getProjectAgentPath(workingDirectory, agentName);
@@ -247,7 +246,7 @@ const getAgentScope = (
     }
   }
   
-  const userPath = getUserAgentPath(agentName, lookupCache);
+  const userPath = getUserAgentPath(agentName);
   if (fileDefinesAgent(userPath, agentName)) {
     return { scope: AGENT_SCOPE.USER, path: userPath };
   }
@@ -255,30 +254,7 @@ const getAgentScope = (
   return { scope: null, path: null };
 };
 
-const getAgentWritePath = (
-  agentName: string,
-  workingDirectory?: string,
-  requestedScope?: AgentScope,
-  lookupCache: AgentLookupCache = globalAgentLookupCache
-): { scope: AgentScope; path: string } => {
-  const existing = getAgentScope(agentName, workingDirectory, lookupCache);
-  if (existing.path) {
-    return { scope: existing.scope!, path: existing.path };
-  }
-  
-  const scope = requestedScope || AGENT_SCOPE.USER;
-  if (scope === AGENT_SCOPE.PROJECT && workingDirectory) {
-    return { 
-      scope: AGENT_SCOPE.PROJECT, 
-      path: getProjectAgentPath(workingDirectory, agentName) 
-    };
-  }
-  
-  return { 
-    scope: AGENT_SCOPE.USER, 
-    path: getUserAgentPath(agentName, lookupCache) 
-  };
-};
+
 
 
 const ensureProjectCommandDir = (workingDirectory: string): string => {
@@ -326,25 +302,7 @@ const getCommandScope = (commandName: string, workingDirectory?: string): { scop
   return { scope: null, path: null };
 };
 
-const getCommandWritePath = (commandName: string, workingDirectory?: string, requestedScope?: CommandScope): { scope: CommandScope; path: string } => {
-  const existing = getCommandScope(commandName, workingDirectory);
-  if (existing.path) {
-    return { scope: existing.scope!, path: existing.path };
-  }
-  
-  const scope = requestedScope || COMMAND_SCOPE.USER;
-  if (scope === COMMAND_SCOPE.PROJECT && workingDirectory) {
-    return { 
-      scope: COMMAND_SCOPE.PROJECT, 
-      path: getProjectCommandPath(workingDirectory, commandName) 
-    };
-  }
-  
-  return { 
-    scope: COMMAND_SCOPE.USER, 
-    path: getUserCommandPath(commandName) 
-  };
-};
+
 
 
 const getProjectSnippetDirs = (workingDirectory?: string): Array<{ dir: string; source: SnippetScope }> => {
@@ -1231,26 +1189,6 @@ const serializePluginEntry = (entry: { spec?: unknown; options?: unknown }): str
   return serialized;
 };
 
-const isPluginPathSpec = (spec: string): boolean =>
-  spec.startsWith('/') || spec.startsWith('./') || spec.startsWith('../') || spec.startsWith('~') || path.win32.isAbsolute(spec);
-
-const pluginParsedKind = (spec: string): PluginParsedKind => {
-  if (isPluginControlSpec(spec)) return 'control';
-  if (isPluginPathSpec(spec)) return 'path';
-  if (isGitSpec(spec)) return 'git';
-  return 'npm';
-};
-
-const parsePluginPathSpec = (spec: string, workingDirectory?: string | null): { absolutePath: string } => {
-  if (spec === '~') return { absolutePath: path.resolve(os.homedir()) };
-  if (spec.startsWith('~/')) return { absolutePath: path.resolve(os.homedir(), spec.slice(2)) };
-  if (spec.startsWith('./') || spec.startsWith('../')) {
-    return { absolutePath: path.resolve(workingDirectory || os.homedir(), spec) };
-  }
-  if (path.win32.isAbsolute(spec)) return { absolutePath: spec };
-  return { absolutePath: path.resolve(spec) };
-};
-
 const parsePluginNpmSpec = (spec: string): { name: string; version: string | null } | { malformed: true } => {
   if (spec.startsWith('@')) {
     const slashIdx = spec.indexOf('/');
@@ -1276,21 +1214,6 @@ const isExactPluginSemver = (version: string): boolean => /^\d+\.\d+\.\d+([-+][\
 
 const getActiveCustomConfigPath = (): string | null =>
   process.env.OPENCODE_CONFIG ? path.resolve(process.env.OPENCODE_CONFIG) : null;
-
-const getActiveUserConfigPaths = (): string[] => [
-  path.join(OPENCODE_CONFIG_DIR, 'opencode.json'),
-  path.join(OPENCODE_CONFIG_DIR, 'opencode.jsonc'),
-];
-
-const getActivePrimaryUserConfigPath = (): string => {
-  const [defaultPath, ...fallbackPaths] = getActiveUserConfigPaths();
-  for (const userPath of [defaultPath, ...fallbackPaths]) {
-    if (fs.existsSync(userPath)) {
-      return userPath;
-    }
-  }
-  return defaultPath;
-};
 
 const ensureProjectPluginConfigPath = (workingDirectory?: string | null): string => {
   if (!workingDirectory) throw codedError('Project plugin scope requires working directory', 'INVALID_SCOPE');
@@ -1406,7 +1329,7 @@ export const listPluginEntries = (workingDirectory?: string, switchDirectory?: s
         spec: item.entry.package,
         scope: source.scope,
         kind: 'config',
-        parsedKind: pluginParsedKind(item.entry.package),
+        parsedKind: parsedKindForSpec(item.entry.package),
         sourcePath: source.path,
         resolvedPath: resolveLocalPluginPath(item.entry.package, source.path),
       };
@@ -1434,7 +1357,7 @@ export const createPluginEntry = (entry: { spec?: unknown; options?: unknown; sc
   }
   const targetPath = scope === 'project'
     ? ensureProjectPluginConfigPath(workingDirectory)
-    : getActiveCustomConfigPath() ?? getActivePrimaryUserConfigPath();
+    : getActiveCustomConfigPath() ?? getPrimaryUserConfigPath(getConfigPaths().userPaths);
   const config = fs.existsSync(targetPath) ? readConfigFile(targetPath) : {};
   const plugin = readPluginArray(config);
   writeConfig(writePluginArray(config, [...plugin, serializePluginEntry({ spec, options: entry.options })]), targetPath);
@@ -1646,7 +1569,7 @@ export const queryPluginRegistry = async (
   const npmJobs = new Map<string, string[]>();
   const malformedSpecs = new Set<string>();
   for (const spec of uniqueSpecs) {
-    if (pluginParsedKind(spec) !== 'npm') continue;
+    if (parsedKindForSpec(spec) !== 'npm') continue;
     const parsed = parsePluginNpmSpec(spec);
     if ('malformed' in parsed) {
       malformedSpecs.add(spec);
@@ -1667,15 +1590,15 @@ export const queryPluginRegistry = async (
       continue;
     }
 
-    if (pluginParsedKind(spec) === 'control') continue;
+    if (parsedKindForSpec(spec) === 'control') continue;
 
-    if (pluginParsedKind(spec) === 'git') {
+    if (parsedKindForSpec(spec) === 'git') {
       results.push({ kind: 'git-ok', spec });
       continue;
     }
 
-    if (isPluginPathSpec(spec)) {
-      const { absolutePath } = parsePluginPathSpec(spec, opts.workingDirectory || os.homedir());
+    if (parsedKindForSpec(spec) === 'path') {
+      const { absolutePath } = parsePathSpec(spec, { homedir: os.homedir(), cwd: opts.workingDirectory || os.homedir() });
       try {
         fs.statSync(absolutePath);
       } catch {
@@ -1904,19 +1827,14 @@ const throwIfLayerError = (
   throw codedError(failed.message, failed.code);
 };
 
-type EntitySectionKind = SectionKind | 'mcp';
-
-const lookupSectionEntry = (config: unknown, sectionKind: EntitySectionKind, entryName: string) =>
-  sectionKind === 'mcp' ? readMcpEntry(config, entryName) : readSectionEntry(config, sectionKind, entryName);
-
 const getJsonEntrySource = (
   layers: ReturnType<typeof readConfigLayers>,
-  sectionKind: EntitySectionKind,
+  sectionKind: SectionKind,
   entryName: string
 ) => {
   const { userConfig, projectConfig, customConfig, paths } = layers;
   const found = (config: unknown, filePath: string) => {
-    const entry = lookupSectionEntry(config, sectionKind, entryName);
+    const entry = readSectionEntry(config, sectionKind, entryName);
     if (entry.value === undefined) return null;
     return {
       section: entry.value,
@@ -1969,29 +1887,17 @@ export const getJsonWriteTarget = (
   return { config: userConfig, path: paths.userPath };
 };
 
-export const setWebSearchSelection = (selection: WebSearchSelection): { changed: boolean } => {
-  const layers = readConfigLayers();
-  const target = getJsonWriteTarget(layers, AGENT_SCOPE.USER);
-  const changed = writeWebSearchSelection(target.config, selection);
+const updateGlobalBehavior = (write: (config: Parameters<typeof writeVideoModel>[0]) => boolean) => {
+  const target = getJsonWriteTarget(readConfigLayers(), AGENT_SCOPE.USER);
+  const changed = write(target.config);
   if (changed) writeConfig(target.config, target.path);
   return { changed };
 };
 
-export const setWarmingEnabled = (enabled: boolean): { changed: boolean } => {
-  const layers = readConfigLayers();
-  const target = getJsonWriteTarget(layers, AGENT_SCOPE.USER);
-  const changed = writeWarmingEnabled(target.config, enabled);
-  if (changed) writeConfig(target.config, target.path);
-  return { changed };
-};
-
-export const setCompactionSettings = (update: CompactionUpdate) => {
-  const layers = readConfigLayers();
-  const target = getJsonWriteTarget(layers, AGENT_SCOPE.USER);
-  const changed = writeCompactionSettings(target.config, update);
-  if (changed) writeConfig(target.config, target.path);
-  return { changed };
-};
+export const setWebSearchSelection = (selection: WebSearchSelection) => updateGlobalBehavior(config => writeWebSearchSelection(config, selection));
+export const setWarmingEnabled = (enabled: boolean) => updateGlobalBehavior(config => writeWarmingEnabled(config, enabled));
+export const setVideoModel = (model: string | null) => updateGlobalBehavior(config => writeVideoModel(config, model));
+export const setCompactionSettings = (update: CompactionUpdate) => updateGlobalBehavior(config => writeCompactionSettings(config, update));
 
 const readConfigFileForSkillSwitch = (filePath: string) => {
   try {
@@ -2057,6 +1963,7 @@ export const getAgentPermissions = (agentName: string, workingDirectory?: string
   const layers = readConfigLayers(workingDirectory);
   const globalRules = [
     ...readGlobalPermissionRules(layers.userConfig),
+    ...readGlobalPermissionRules(layers.userOverrideConfig),
     ...readGlobalPermissionRules(layers.projectConfig),
     ...readGlobalPermissionRules(layers.customConfig),
   ];
@@ -2214,7 +2121,7 @@ const writeAgentMd = (targetPath: string, entity: AgentEntity): void => {
 
 export const createAgent = (agentName: string, config: Record<string, unknown>, workingDirectory?: string, scope?: AgentScope) => {
   ensureDirs();
-  resetAgentLookupCache(globalAgentLookupCache);
+  resetAgentLookupCache();
 
   const projectPath = workingDirectory ? getProjectAgentPath(workingDirectory, agentName) : null;
   const userPath = getUserAgentPath(agentName);
@@ -2245,7 +2152,7 @@ export const createAgent = (agentName: string, config: Record<string, unknown>, 
   const { scope: _ignoredScope, ...body } = config;
   void _ignoredScope;
   writeAgentMd(targetPath, toAgentEntity(body));
-  resetAgentLookupCache(globalAgentLookupCache);
+  resetAgentLookupCache();
   return { scope: targetScope, path: targetPath };
 };
 
@@ -2311,7 +2218,7 @@ const applyAgentUpdates = (entity: AgentEntity, updates: Record<string, unknown>
 
 export const updateAgent = (agentName: string, updates: Record<string, unknown>, workingDirectory?: string) => {
   ensureDirs();
-  resetAgentLookupCache(globalAgentLookupCache);
+  resetAgentLookupCache();
 
   const guard = takeAgentWriteGuard(updates);
   const current = getAgentConfig(agentName, workingDirectory);
@@ -2325,11 +2232,11 @@ export const updateAgent = (agentName: string, updates: Record<string, unknown>,
   if (current.source === 'md' && current.path) {
     if (plan === 'remove') {
       fs.unlinkSync(current.path);
-      resetAgentLookupCache(globalAgentLookupCache);
+      resetAgentLookupCache();
       return removedOverride;
     }
     writeAgentMd(current.path, entity);
-    resetAgentLookupCache(globalAgentLookupCache);
+    resetAgentLookupCache();
     return { source: 'md' as const, scope: current.scope, path: current.path, ...written() };
   }
 
@@ -2364,24 +2271,24 @@ export const updateAgent = (agentName: string, updates: Record<string, unknown>,
 
   if (Object.keys(entity).length === 0) return removedOverride;
 
-  const { scope, path: targetPath } = getAgentWritePath(agentName, workingDirectory, AGENT_SCOPE.USER);
+  const targetPath = getUserAgentPath(agentName);
   if (fs.existsSync(targetPath)) {
     throw new Error(`${targetPath} defines another agent: ${declaredAgentName(targetPath)}`);
   }
   writeAgentMd(targetPath, entity);
-  resetAgentLookupCache(globalAgentLookupCache);
-  return { source: 'md' as const, scope, path: targetPath, ...written() };
+  resetAgentLookupCache();
+  return { source: 'md' as const, scope: AGENT_SCOPE.USER, path: targetPath, ...written() };
 };
 
 export const deleteAgent = (agentName: string, workingDirectory?: string, scope?: AgentScope) => {
-  resetAgentLookupCache(globalAgentLookupCache);
+  resetAgentLookupCache();
   const requestedScope = scope === AGENT_SCOPE.PROJECT || scope === AGENT_SCOPE.USER ? scope : null;
 
   if ((!requestedScope || requestedScope === AGENT_SCOPE.PROJECT) && workingDirectory) {
     const projectPath = getProjectAgentPath(workingDirectory, agentName);
     if (fileDefinesAgent(projectPath, agentName)) {
       fs.unlinkSync(projectPath);
-      resetAgentLookupCache(globalAgentLookupCache);
+      resetAgentLookupCache();
       return;
     }
   }
@@ -2390,7 +2297,7 @@ export const deleteAgent = (agentName: string, workingDirectory?: string, scope?
     const userPath = getUserAgentPath(agentName);
     if (fileDefinesAgent(userPath, agentName)) {
       fs.unlinkSync(userPath);
-      resetAgentLookupCache(globalAgentLookupCache);
+      resetAgentLookupCache();
       return;
     }
   }
@@ -2592,9 +2499,9 @@ export const updateCommand = (commandName: string, updates: Record<string, unkno
     return { source: 'json' as const, scope: current.scope, path: targetPath };
   }
 
-  const { scope, path: targetPath } = getCommandWritePath(commandName, workingDirectory, COMMAND_SCOPE.USER);
+  const targetPath = getUserCommandPath(commandName);
   writeCommandMd(targetPath, entity);
-  return { source: 'md' as const, scope, path: targetPath };
+  return { source: 'md' as const, scope: COMMAND_SCOPE.USER, path: targetPath };
 };
 
 
@@ -2851,43 +2758,6 @@ export type SkillConfigSources = {
   projectMd?: { exists: boolean; path: string | null };
   claudeMd?: { exists: boolean; path: string | null };
   userMd?: { exists: boolean; path: string | null };
-};
-
-export type DiscoveredSkill = {
-  id?: string;
-  name: string;
-  path: string;
-  scope: SkillScope;
-  source: SkillSource;
-  description?: string;
-  content?: string;
-};
-
-export const BUILT_IN_SKILL_LOCATION = '<built-in>';
-
-export const mergeDiscoveredSkills = (
-  primarySkills: DiscoveredSkill[] = [],
-  fallbackSkills: DiscoveredSkill[] = []
-): DiscoveredSkill[] => {
-  const merged: DiscoveredSkill[] = [];
-  const seenNames = new Set<string>();
-
-  const appendSkill = (skill: DiscoveredSkill | null | undefined) => {
-    if (!skill) {
-      return;
-    }
-    const name = typeof skill?.name === 'string' ? skill.name.trim() : '';
-    if (!name || seenNames.has(name)) {
-      return;
-    }
-    seenNames.add(name);
-    merged.push(skill);
-  };
-
-  for (const skill of primarySkills || []) appendSkill(skill);
-  for (const skill of fallbackSkills || []) appendSkill(skill);
-
-  return merged;
 };
 
 const addSkillFromMdFile = (
@@ -3160,15 +3030,6 @@ export const getSkillSources = (
   discoveredSkill?: DiscoveredSkill | null
 ): SkillConfigSources => {
   ensureSkillDirs();
-  const isReadableFile = (filePath: string | null): boolean => {
-    if (!filePath) return false;
-    try {
-      return fs.statSync(filePath).isFile();
-    } catch {
-      return false;
-    }
-  };
-  
   const projectPath = workingDirectory ? getProjectSkillPath(workingDirectory, skillName) : null;
   const projectExists = projectPath ? fs.existsSync(projectPath) : false;
   const projectDir = projectExists && workingDirectory ? getProjectSkillDir(workingDirectory, skillName) : null;
@@ -3195,7 +3056,7 @@ export const getSkillSources = (
   if (isBuiltInDiscovered) {
     mdScope = matchedDiscovered?.scope || SKILL_SCOPE.USER;
     mdSource = matchedDiscovered?.source || 'opencode';
-  } else if (discoveredPath && isReadableFile(discoveredPath)) {
+  } else if (discoveredPath && isFile(discoveredPath)) {
     mdPath = discoveredPath;
     mdScope = matchedDiscovered?.scope || null;
     mdSource = matchedDiscovered?.source || null;
@@ -3412,13 +3273,6 @@ export const deleteSkill = (
   if (installationId && !installationId.startsWith('root:') && installationId !== id) throw new Error('The installed skill changed. Refresh the catalog.');
   fs.rmSync(directory, { recursive: true });
   return id;
-};
-
-const isPathInside = (candidatePath: string, parentPath: string): boolean => {
-  const resolvedCandidate = path.resolve(candidatePath);
-  const resolvedParent = path.resolve(parentPath);
-  return resolvedCandidate === resolvedParent
-    || resolvedCandidate.startsWith(`${resolvedParent}${path.sep}`);
 };
 
 const getManagedSkillRoots = (workingDirectory?: string): string[] => {

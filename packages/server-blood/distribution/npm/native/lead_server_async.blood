@@ -1,0 +1,134 @@
+namespace core
+
+priv fn server_frame(c: Call, state: u64, name: str, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_dict(["state", "name", "id", "flow"], [state, c.string(name)?, id, c.string("lead.server.step")?])?
+}
+
+priv fn server_metadata(c: Call, state: u64, id: u64, directory: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_invoke(state, "readSessionMetadata", [id, c.lead_dict(["directory"], [directory])?])?
+}
+
+priv fn server_list(c: Call, state: u64, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_invoke(state, "executeControl", [c.string("session.list")?, c.lead_dict(["mine"], [c.boolean(true)])?, c.undefined(), c.lead_dict(["contextSessionId"], [id])?])?
+}
+
+priv fn server_session(c: Call, state: u64, directory: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.get(server_client(c, state, directory)?, "session")?
+}
+
+priv fn server_signal(c: Call, signal: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let bounded = if c.lead_truth(signal)? { sleep_signal(c, signal, chat_signal(c)?)? } else { chat_signal(c)? }
+    c.lead_dict(["signal"], [bounded])?
+}
+
+priv fn server_reply(c: Call, state: u64, owner: u64, directory: u64, id: u64, signal: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let cached = c.method(c.get(state, "chatReplies")?, "get", [owner, id])?
+    if !missing_value(c, cached)? { return cached }
+    let params = c.lead_dict(["sessionID", "messageID"], [owner, id])?
+    c.method(c.get(server_session(c, state, directory)?, "message")?, "get", [params, server_signal(c, signal)?])?
+}
+
+pub fn lead_server_async(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.get(c.receiver(), "state")?
+    let name = c.lead_str(c.receiver(), "name")?
+    let id = c.arg(0)
+    let b = c.arg(1)
+    let d = c.arg(2)
+    let frame = server_frame(c, state, name, id)?
+    let api = c.get(state, "api")?
+    let briefs = c.get(state, "briefs")?
+    c.set(frame, "b", b)?
+    c.set(frame, "d", d)?
+    match name {
+        "readRuns" => return core.napi.js_list(c.env, [])?,
+        "isLead" => {
+            if server_eligible(c, state, id)? { return c.boolean(true) }
+            return lead_next(c, frame, c.lead_invoke(state, "ready", [])?, "ready", "")?
+        },
+        "readReply" => return server_reply(c, state, id, b, d, c.arg(3))?,
+        "readUserLanguage" => return c.lead_invoke(api, "userLanguage", [server_client(c, state, b)?, id, d])?,
+        "live" => {
+            let session = server_session(c, state, c.string("")?)?
+            return lead_next(c, frame, c.method(session, "active", [server_signal(c, c.undefined())?])?, "live", "")?
+        },
+        "listChildren" => return lead_next(c, frame, server_list(c, state, id)?, "children", "")?,
+        "clearInherited" => return lead_next(c, frame, server_metadata(c, state, b, d)?, "inherited", "")?,
+        "inboxEmpty" | "answerAdmitted" => {
+            let session = server_session(c, state, b)?
+            c.set(frame, "session", session)?
+            let options = if name == "inboxEmpty" { c.lead_dict(["signal"], [d])? } else { server_signal(c, c.arg(3))? }
+            c.set(frame, "options", options)?
+            let query = c.lead_dict(["sessionID"], [id])?
+            let inbox = c.method(c.get(session, "inbox")?, "list", [query, options])?
+            return lead_next(c, frame, inbox, "inbox", "")?
+        },
+        "readBriefForEntry" => return lead_next(c, frame, server_watch(c, state)?, "briefEntry", "")?,
+        "readTeamRules" => return lead_next(c, frame, c.method(briefs, "readTeamRules", [id])?, "teamRules", "")?,
+        "remoteRuleRecipients" => return lead_next(c, frame, c.method(c.get(state, "directions")?, "loadRemote", [])?, "recipients", "")?,
+        "startsWorkflowWithoutApproval" => return lead_next(c, frame, c.lead_invoke(state, "readWorkflowSettings", [])?, "approval", "")?,
+        "alarm" => return c.lead_invoke(state, "ownerTeam", [id, c.boolean(true)])?,
+        "ownerTeam" => return lead_next(c, frame, c.lead_invoke(state, "isLead", [id])?, "owner", "")?,
+        "file" | "getSession" | "refreshBriefEntry" | "readLastReply" => return lead_next(c, frame, c.lead_invoke(state, "resolveSessionDirectory", [id])?, "directory", "")?,
+        "selection" | "notify" => {
+            let directory = server_directory(c, state, id)?
+            if name == "notify" {
+                if !c.lead_truth(directory)? || c.lead_flag(server_indexed(c, state, id)?, "archived")? { core.napi.js_raise(c.env, "Error", "Lead unavailable")? }
+                let meta = c.lead_dict(["source", "reviewId"], [c.string("openchamber-strategy")?, c.arg(3)])?
+                let text = c.string("Suggestions about the method. They are optional experiments, not instructions, approvals or obligations. Use one only if it helps the original goal. No report or reply is expected.\n${c.text(d)?}")?
+                let params = c.lead_dict(["sessionID", "id", "delivery", "resume", "metadata", "text"], [id, b, c.string("queue")?, c.boolean(true), meta, text])?
+                let timeout = c.method(core.napi.js_global(c.env, "AbortSignal")?, "timeout", [c.number(15000.0)?])?
+                let options = c.lead_dict(["signal"], [sleep_signal(c, c.arg(4), timeout)?])?
+                return lead_next(c, frame, c.method(server_session(c, state, directory)?, "synthetic", [params, options])?, "ignore", "")?
+            }
+            if !c.lead_truth(directory)? { return c.null() }
+            c.set(frame, "directory", directory)?
+            let session = c.method(server_session(c, state, directory)?, "get", [c.lead_dict(["sessionID"], [id])?, server_signal(c, b)?])?
+            return lead_next(c, frame, session, "selection", "")?
+        },
+        "saveRecap" => {
+            let save = c.lead_invoke(state, "updateMetadata", [id, lead_step(c, frame, "decide")?, b])?
+            return lead_next(c, frame, save, "synced", "")?
+        },
+        "compaction" => {
+            if !c.lead_truth(c.lead_invoke(state, "authorize", [id])?)? {
+                let response = c.method(b, "status", [c.number(401.0)?])?
+                return c.method(response, "json", [c.lead_dict(["error"], [c.string("Unauthorized")?])?])?
+            }
+            let owner = c.lead_invoke(api, "asNonEmptyString", [event_field(c, c.get(id, "body")?, "sessionID")?])?
+            if !c.lead_truth(owner)? { return c.method(b, "json", [c.lead_dict(["summary"], [c.null()])?])? }
+            c.set(frame, "id", owner)?
+            let refresh = c.lead_invoke(state, "refreshBriefEntry", [owner])?
+            return lead_next(c, frame, refresh, "refreshed", "refreshFailed")?
+        },
+        "recoverActivity" | "recoverAnswers" | "recoverRecaps" => return server_recovery_start(c, state, frame, name)?,
+        _ => return server_project_start(c, state, frame, name)?,
+    }
+}
+
+priv fn server_inbox(c: Call, frame: u64, state: u64, id: u64, value: u64, phase: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.get(state, "api")?
+    if lead_kind(c, frame, "name", "inboxEmpty")? { return c.boolean(activity_size(c, value)? == 0) }
+    let options = c.get(frame, "options")?
+    let message = c.get(frame, "d")?
+    if phase == "messageFailed" {
+        if lead_kind(c, value, "_tag", "MessageNotFoundError")? { return c.boolean(false) }
+        core.napi.js_throw(c.env, value)?
+    }
+    let _ = c.method(c.get(options, "signal")?, "throwIfAborted", [])?
+    let journal = c.get(state, "journal")?
+    if phase == "delivered" {
+        let parsed = c.get(c.method(c.get(api, "delivered")?, "safeParse", [value])?, "data")?
+        if !c.lead_same(event_field(c, parsed, "id")?, message)? { return c.boolean(false) }
+        return c.method(journal, "matches", [id, message, c.get(c.get(parsed, "metadata")?, "openchamberLeadAnswer")?])?
+    }
+    for item in folder_rows(c, value)? {
+        if !c.lead_same(c.get(item, "id")?, message)? { continue }
+        let parsed = c.get(c.method(c.get(api, "queued")?, "safeParse", [item])?, "data")?
+        if !c.lead_truth(parsed)? { return c.boolean(false) }
+        let reply = c.get(c.get(c.get(parsed, "payload")?, "metadata")?, "openchamberLeadAnswer")?
+        return c.method(journal, "matches", [id, message, reply])?
+    }
+    let query = c.lead_dict(["sessionID", "messageID"], [id, message])?
+    let read = c.method(c.get(c.get(frame, "session")?, "message")?, "get", [query, options])?
+    lead_next(c, frame, read, "delivered", "messageFailed")?
+}

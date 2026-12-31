@@ -1,0 +1,438 @@
+namespace core
+
+// Reading a document checks its keys one at a time, so skip rules for absent
+// fields before crossing into Node. The rule order is the saved key order.
+struct SettingsEdit {
+    api: u64,
+    input: u64,
+    out: u64,
+    names: Set<str>,
+}
+
+priv fn settings_edit(c: Call, input: u64) -> SettingsEdit needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let names = Set.new<str>()
+    for name in c.cfg_keys(input)? { let _ = names.insert(c.text(name)?) }
+    SettingsEdit { api: c.receiver(), input, out: c.object()?, names: move names }
+}
+
+priv fn settings_read(c: Call, s: SettingsEdit, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if s.names.contains(key) { c.get(s.input, key)? } else { c.undefined() }
+}
+
+priv fn settings_flags(c: Call, s: SettingsEdit, keys: [str]) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in keys {
+        if !s.names.contains(key) { continue }
+        let value = c.get(s.input, key)?
+        if core.napi.js_type(c.env, value)? == .Bool { c.set(s.out, key, value)? }
+    }
+}
+
+priv fn settings_filled(c: Call, s: SettingsEdit, keys: [str]) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in keys {
+        if !s.names.contains(key) { continue }
+        let value = c.get(s.input, key)?
+        if settings_text(c, value)? && c.ct(value)? { c.set(s.out, key, value)? }
+    }
+}
+
+priv fn settings_trimmed(c: Call, s: SettingsEdit, keys: [str]) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in keys {
+        if !s.names.contains(key) { continue }
+        let value = settings_trim(c, c.get(s.input, key)?)?
+        if c.ct(value)? { c.set(s.out, key, value)? }
+    }
+}
+
+// A blank value clears the setting.
+priv fn settings_clearable(c: Call, s: SettingsEdit, keys: [str]) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in keys {
+        if !s.names.contains(key) || !settings_text(c, c.get(s.input, key)?)? { continue }
+        let value = settings_trim(c, c.get(s.input, key)?)?
+        c.set(s.out, key, if c.ct(value)? { value } else { c.undefined() })?
+    }
+}
+
+priv fn settings_variant(c: Call, s: SettingsEdit, key: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !c.cgiven(settings_read(c, s, key)?)? { return }
+    let value = settings_trim(c, c.get(s.input, key)?)?
+    c.set(s.out, key, if c.ct(value)? { value } else { c.undefined() })?
+}
+
+priv fn settings_exact(c: Call, s: SettingsEdit, key: str, choices: [str]) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !s.names.contains(key) { return }
+    let value = c.get(s.input, key)?
+    if settings_one_of(c, value, choices)? { c.set(s.out, key, value)? }
+}
+
+priv fn settings_mode(c: Call, s: SettingsEdit, key: str, choices: [str]) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !s.names.contains(key) { return }
+    let value = settings_trim(c, c.get(s.input, key)?)?
+    if settings_one_of(c, value, choices)? { c.set(s.out, key, value)? }
+}
+
+priv fn settings_rounded(c: Call, s: SettingsEdit, key: str, low: f64, high: f64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = settings_read(c, s, key)?
+    if settings_finite(c, value)? { c.set(s.out, key, settings_round(c, value, low, high)?)? }
+}
+
+priv fn settings_whole(c: Call, s: SettingsEdit, key: str, low: f64, high: f64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = settings_read(c, s, key)?
+    if !core.napi.js_is_true(c.env, c.method(c.cg("Number")?, "isInteger", [value])?)? { return }
+    let n = core.napi.js_f64(c.env, value)?
+    if n >= low && n <= high { c.set(s.out, key, value)? }
+}
+
+priv fn settings_cut(c: Call, s: SettingsEdit, key: str, size: f64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = settings_read(c, s, key)?
+    if settings_text(c, value)? { c.set(s.out, key, c.method(value, "slice", [c.number(0.0)?, c.number(size)?])?)? }
+}
+
+priv fn settings_short(c: Call, s: SettingsEdit, key: str, size: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = settings_read(c, s, key)?
+    if settings_text(c, value)? && c.clen(value)? <= size { c.set(s.out, key, value)? }
+}
+
+priv fn settings_lists(c: Call, s: SettingsEdit, keys: [str]) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in keys {
+        let value = settings_read(c, s, key)?
+        if core.napi.js_is_array(c.env, value)? { c.set(s.out, key, c.method(s.api, "normalizeStringArray", [value])?)? }
+    }
+}
+
+priv fn settings_uniques(c: Call, s: SettingsEdit, key: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = settings_read(c, s, key)?
+    if core.napi.js_is_array(c.env, value)? { c.set(s.out, key, settings_unique(c, c.citems(value)?)?)? }
+}
+
+// Rules other modules own, such as the outbound proxy, write into the result.
+priv fn settings_owner(c: Call, s: SettingsEdit, name: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(s.api, name, [s.input, s.out])?
+}
+
+priv fn settings_assign(c: Call, s: SettingsEdit, name: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.cfg_merge(s.out, c.method(s.api, name, [s.input])?)?
+}
+
+// The value, or undefined, decided by a dependency.
+priv fn settings_decided(c: Call, s: SettingsEdit, key: str, name: str, limit: f64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let args: Vec<u64> = [settings_read(c, s, key)?]
+    if limit > 0.0 { args.push(c.number(limit)?) }
+    let value = c.method(s.api, name, args)?
+    if c.ct(value)? { c.set(s.out, key, value)? }
+}
+
+priv fn settings_directories(c: Call, s: SettingsEdit) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in ["lastDirectory", "homeDirectory"] {
+        let value = settings_read(c, s, key)?
+        if !settings_text(c, value)? { continue }
+        if !c.ct(value)? {
+            if key == "lastDirectory" { c.set(s.out, key, value)? }
+            continue
+        }
+        let path = c.method(s.api, "normalizePathForPersistence", [value])?
+        if c.ct(path)? { c.set(s.out, key, path)? }
+    }
+    let binary = settings_read(c, s, "opencodeBinary")?
+    if settings_text(c, binary)? {
+        c.set(s.out, "opencodeBinary", c.method(c.method(s.api, "normalizeDirectoryPath", [binary])?, "trim", [])?)?
+    }
+}
+
+priv fn settings_permissions(c: Call, s: SettingsEdit) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = settings_read(c, s, "permissionAutoAccept")?
+    if pref_record(c, value)? {
+        let sessions = c.object()?
+        let source = c.get(value, "sessions")?
+        if pref_record(c, source)? {
+            for id in c.cfg_keys(source)? {
+                let mode = settings_at(c, source, id)?
+                let known = core.napi.js_type(c.env, mode)? == .Bool || c.ct(c.method(s.api, "isPermissionMode", [mode])?)?
+                if c.ct(id)? && known { settings_put(c, sessions, id, mode)? }
+            }
+        }
+        let revision = c.get(value, "revision")?
+        let safe = core.napi.js_is_true(c.env, c.method(c.cg("Number")?, "isSafeInteger", [revision])?)?
+            && core.napi.js_f64(c.env, revision)? >= 0.0
+        let kept = if safe { revision } else { c.number(0.0)? }
+        c.set(s.out, "permissionAutoAccept", c.co(["sessions", "revision"], [sessions, kept])?)?
+    }
+    let mode = settings_read(c, s, "permissionDefaultMode")?
+    if c.ct(c.method(s.api, "isPermissionMode", [mode])?)? { c.set(s.out, "permissionDefaultMode", mode)? }
+}
+
+priv fn settings_pinned(c: Call, s: SettingsEdit) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = settings_read(c, s, "pinnedDirectories")?
+    if !core.napi.js_is_array(c.env, value)? { return }
+    let paths: Vec<u64> = []
+    for entry in c.citems(value)? {
+        if !settings_text(c, entry)? { continue }
+        let path = c.method(s.api, "normalizePathForPersistence", [entry])?
+        if c.ct(path)? { paths.push(path) }
+    }
+    c.set(s.out, "pinnedDirectories", c.method(s.api, "normalizeStringArray", [core.napi.js_list(c.env, paths)?])?)?
+}
+
+priv fn settings_starters(c: Call, s: SettingsEdit) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = settings_read(c, s, "draftStarters")?
+    if !core.napi.js_is_array(c.env, value)? { return }
+    let seen = settings_set(c)?
+    let out: Vec<u64> = []
+    for entry in c.citems(value)? {
+        if !settings_fields(c, entry)? { continue }
+        let kind = c.get(entry, "type")?
+        let name = settings_trim(c, c.get(entry, "name")?)?
+        if !settings_one_of(c, kind, ["command", "skill"])? || !c.ct(name)? { continue }
+        if settings_seen(c, seen, c.method(kind, "concat", [c.string(":")?, name])?)? { continue }
+        out.push(c.co(["type", "name"], [kind, name])?)
+    }
+    c.set(s.out, "draftStarters", core.napi.js_list(c.env, out)?)?
+}
+
+priv fn settings_shortcuts(c: Call, s: SettingsEdit) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = settings_read(c, s, "shortcutOverrides")?
+    if !pref_record(c, value)? { return }
+    let out = c.object()?
+    let span = [c.number(0.0)?, c.number(128.0)?]
+    for key in c.cfg_keys(value)? {
+        let name = c.method(key, "trim", [])?
+        let combo = settings_trim(c, settings_at(c, value, key)?)?
+        if c.ct(name)? && c.ct(combo)? { settings_put(c, out, c.method(name, "slice", span)?, c.method(combo, "slice", span)?)? }
+    }
+    c.set(s.out, "shortcutOverrides", out)?
+}
+
+priv fn settings_variants(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let seen = settings_set(c)?
+    let out: Vec<u64> = []
+    for entry in c.citems(value)? {
+        let variant = settings_trim(c, entry)?
+        if !c.ct(variant)? || settings_seen(c, seen, variant)? { continue }
+        out.push(variant)
+        if out.len() == 5 { break }
+    }
+    if out.len() == 0 { c.undefined() } else { core.napi.js_list(c.env, out)? }
+}
+
+priv fn settings_effort(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? == .Null { return value }
+    let effort = settings_trim(c, value)?
+    if c.ct(effort)? { effort } else { c.undefined() }
+}
+
+priv fn settings_efforts(c: Call, s: SettingsEdit, key: str, recent: bool, limit: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = settings_read(c, s, key)?
+    if !pref_record(c, value)? { return }
+    let keys = c.cfg_keys(value)?
+    let seen = settings_set(c)?
+    let out = c.object()?
+    let count: u64 = 0
+    for raw in keys {
+        let name = c.method(raw, "trim", [])?
+        if !c.ct(name)? || core.napi.js_is_true(c.env, c.method(seen, "has", [name])?)? { continue }
+        let entry = settings_at(c, value, raw)?
+        let kept = if recent { settings_variants(c, entry)? } else { settings_effort(c, entry)? }
+        if !c.cgiven(kept)? { continue }
+        let _ = c.method(seen, "add", [name])?
+        settings_put(c, out, name, kept)?
+        count += 1
+        if count == limit { break }
+    }
+    if count > 0 || keys.len() == 0 { c.set(s.out, key, out)? }
+}
+
+priv fn settings_usage_lists(c: Call, s: SettingsEdit) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in ["usageSelectedModels", "usageCollapsedFamilies", "usageExpandedFamilies"] {
+        let value = settings_read(c, s, key)?
+        if !pref_record(c, value)? { continue }
+        let providers = c.cfg_keys(value)?
+        let out = c.object()?
+        let valid = providers.len() == 0
+        for provider in providers {
+            let list = settings_at(c, value, provider)?
+            if !core.napi.js_is_array(c.env, list)? { continue }
+            let entries: Vec<u64> = []
+            for entry in c.citems(list)? { if settings_text(c, entry)? && c.ct(entry)? { entries.push(entry) } }
+            if entries.len() > 0 { settings_put(c, out, provider, core.napi.js_list(c.env, entries)?)? }
+            valid = valid || entries.len() > 0 || c.clen(list)? == 0
+        }
+        if valid { c.set(s.out, key, out)? }
+    }
+}
+
+priv fn settings_empty(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    pref_record(c, value)? && c.cfg_keys(value)?.len() == 0
+}
+
+priv fn settings_custom_groups(c: Call, value: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out: Vec<u64> = []
+    let zero = c.number(0.0)?
+    for entry in c.citems(value)? {
+        if !c.ct(entry)? { continue }
+        let id = c.get(entry, "id")?
+        let label = c.get(entry, "label")?
+        if !settings_text(c, id)? || !settings_text(c, label)? { continue }
+        let models: Vec<u64> = []
+        for model in c.citems(c.get(entry, "models")?)? {
+            if models.len() < 500 && settings_text(c, model)? { models.push(model) }
+        }
+        let order = c.get(entry, "order")?
+        if core.napi.js_type(c.env, order)? != .Number { order = zero }
+        out.push(c.co(["id", "label", "models", "order"], [c.method(id, "slice", [zero, c.number(64.0)?])?,
+            c.method(label, "slice", [zero, c.number(128.0)?])?, core.napi.js_list(c.env, models)?, order])?)
+    }
+    out
+}
+
+priv fn settings_text_map(c: Call, value: u64, cut: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    if !settings_fields(c, value)? { return out }
+    for key in c.cfg_keys(value)? {
+        let text = settings_at(c, value, key)?
+        if !settings_text(c, text)? { continue }
+        settings_put(c, out, key, if cut { c.method(text, "slice", [c.number(0.0)?, c.number(128.0)?])? } else { text })?
+    }
+    out
+}
+
+priv fn settings_usage_groups(c: Call, s: SettingsEdit) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = settings_read(c, s, "usageModelGroups")?
+    if !pref_record(c, value)? { return }
+    let providers = c.cfg_keys(value)?
+    let out = c.object()?
+    let valid = providers.len() == 0
+    for provider in providers {
+        let config = settings_at(c, value, provider)?
+        if ctl_nil(c, config)? {
+            core.napi.js_raise(c.env, "TypeError", "Cannot read properties of ${c.cs(config)?} (reading 'customGroups')")?
+        }
+        let groups = c.get(config, "customGroups")?
+        let models = c.get(config, "modelAssignments")?
+        let labels = c.get(config, "renamedGroups")?
+        if pref_record(c, config)? {
+            valid = valid || settings_empty(c, config)? || settings_empty(c, models)? || settings_empty(c, labels)?
+                || (core.napi.js_is_array(c.env, groups)? && c.clen(groups)? == 0)
+        }
+        let kept = c.object()?
+        let custom = settings_custom_groups(c, groups)?
+        if custom.len() > 0 { c.set(kept, "customGroups", core.napi.js_list(c.env, custom)?)? }
+        let assigned = settings_text_map(c, models, false)?
+        if !settings_empty(c, assigned)? { c.set(kept, "modelAssignments", assigned)? }
+        let renamed = settings_text_map(c, labels, true)?
+        if !settings_empty(c, renamed)? { c.set(kept, "renamedGroups", renamed)? }
+        if settings_empty(c, kept)? { continue }
+        settings_put(c, out, provider, kept)?
+        valid = true
+    }
+    if valid { c.set(s.out, "usageModelGroups", out)? }
+}
+
+priv fn settings_tunnel(c: Call, s: SettingsEdit) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let bootstrap = settings_read(c, s, "tunnelBootstrapTtlMs")?
+    if core.napi.js_type(c.env, bootstrap)? == .Null { c.set(s.out, "tunnelBootstrapTtlMs", bootstrap)? }
+    else if settings_finite(c, bootstrap)? {
+        c.set(s.out, "tunnelBootstrapTtlMs", c.method(s.api, "normalizeTunnelBootstrapTtlMs", [bootstrap])?)?
+    }
+    let session = settings_read(c, s, "tunnelSessionTtlMs")?
+    if settings_finite(c, session)? { c.set(s.out, "tunnelSessionTtlMs", c.method(s.api, "normalizeTunnelSessionTtlMs", [session])?)? }
+    let provider = settings_read(c, s, "tunnelProvider")?
+    if settings_text(c, provider)? {
+        let known = c.method(s.api, "normalizeTunnelProvider", [provider])?
+        if c.ct(known)? { c.set(s.out, "tunnelProvider", known)? }
+    }
+    let mode = settings_read(c, s, "tunnelMode")?
+    if settings_text(c, mode)? { c.set(s.out, "tunnelMode", c.method(s.api, "normalizeTunnelMode", [mode])?)? }
+    settings_whole(c, s, "tunnelHttpsPort", 1.0, 65535.0)?
+    let config = settings_read(c, s, "managedLocalTunnelConfigPath")?
+    if core.napi.js_type(c.env, config)? == .Null { c.set(s.out, "managedLocalTunnelConfigPath", config)? }
+    else if settings_text(c, config)? {
+        let path = settings_trim(c, config)?
+        c.set(s.out, "managedLocalTunnelConfigPath", if c.ct(path)? { c.method(s.api, "normalizeOptionalPath", [path])? } else { c.null() })?
+    }
+    let host = settings_read(c, s, "managedRemoteTunnelHostname")?
+    if settings_text(c, host)? {
+        c.set(s.out, "managedRemoteTunnelHostname", c.method(s.api, "normalizeManagedRemoteTunnelHostname", [host])?)?
+    }
+    let token = settings_read(c, s, "managedRemoteTunnelToken")?
+    if core.napi.js_type(c.env, token)? == .Null { c.set(s.out, "managedRemoteTunnelToken", token)? }
+    else if settings_text(c, token)? { c.set(s.out, "managedRemoteTunnelToken", c.method(token, "trim", [])?)? }
+    settings_decided(c, s, "managedRemoteTunnelPresets", "normalizeManagedRemoteTunnelPresets", 0.0)?
+    settings_decided(c, s, "managedRemoteTunnelPresetTokens", "normalizeManagedRemoteTunnelPresetTokens", 0.0)?
+    settings_clearable(c, s, ["managedRemoteTunnelSelectedPresetId"])?
+}
+
+priv fn settings_model_name(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.method(c.cre("^[^/\\s]+/\\S+$", "")?, "test", [value])?)?
+}
+
+priv fn settings_models(c: Call, s: SettingsEdit) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    settings_clearable(c, s, ["defaultModel"])?
+    let last = settings_trim(c, settings_read(c, s, "lastSelectedModel")?)?
+    if c.ct(last)? && c.clen(last)? <= 512 { c.set(s.out, "lastSelectedModel", last)? }
+    settings_clearable(c, s, ["defaultVariant", "defaultAgent"])?
+    settings_flags(c, s, ["smallModelUseDefault"])?
+    settings_clearable(c, s, ["smallModelOverride"])?
+    settings_variant(c, s, "smallModelVariant")?
+    settings_clearable(c, s, ["walkthroughModelOverride"])?
+    settings_variant(c, s, "walkthroughModelVariant")?
+    settings_clearable(c, s, ["titleModelOverride", "titleModelVariant", "fallbackModel", "fallbackVariant",
+        "chatsDefaultModel", "chatsDefaultVariant", "chatsDefaultAgent"])?
+}
+
+priv fn settings_follow_up(c: Call, s: SettingsEdit) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = settings_read(c, s, "followUpBehavior")?
+    let legacy = settings_read(c, s, "queueModeEnabled")?
+    let steer = settings_one_of(c, value, ["immediate", "steer"])?
+    if !settings_text(c, value)? {
+        if core.napi.js_type(c.env, legacy)? != .Bool { return }
+        steer = !c.ct(legacy)?
+    }
+    c.set(s.out, "followUpBehavior", c.string(if steer { "steer" } else { "queue" })?)?
+}
+
+priv fn settings_app_window(c: Call, s: SettingsEdit) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = settings_read(c, s, "pwaAppName")?
+    if settings_text(c, name)? { c.set(s.out, "pwaAppName", settings_name(c, name, c.string("")?)?)? }
+    let turn = settings_read(c, s, "pwaOrientation")?
+    if settings_text(c, turn)? {
+        c.set(s.out, "pwaOrientation", settings_choice(c, turn, ["system", "portrait", "landscape"], c.string("system")?)?)?
+    }
+    settings_mode(c, s, "mobileKeyboardMode", ["native", "resize-content"])?
+}
+
+priv fn settings_agent_models(c: Call, s: SettingsEdit) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let dreaming = settings_read(c, s, "agentMemoryDreamingModel")?
+    if settings_text(c, dreaming)? {
+        let model = settings_trim(c, dreaming)?
+        if !c.ct(model)? || settings_model_name(c, model)? { c.set(s.out, "agentMemoryDreamingModel", model)? }
+    }
+    let variant = settings_read(c, s, "agentMemoryDreamingVariant")?
+    if settings_text(c, variant)? { c.set(s.out, "agentMemoryDreamingVariant", settings_trim(c, variant)?)? }
+    let image = settings_trim(c, settings_read(c, s, "agentImageModel")?)?
+    if c.ct(image)? && settings_model_name(c, image)? { c.set(s.out, "agentImageModel", image)? }
+}
+
+priv fn settings_spaces(c: Call, s: SettingsEdit) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    settings_flags(c, s, ["isolatedSpacesEnabled"])?
+    settings_assign(c, s, "sanitizeMachineSettings")?
+    let idle = settings_read(c, s, "isolatedSpacesIdleStop")?
+    if c.ct(c.method(s.api, "isIdleStop", [idle])?)? { c.set(s.out, "isolatedSpacesIdleStop", c.ccopy(idle)?)? }
+    let host = c.method(s.api, "readSshHost", [settings_read(c, s, "isolatedSpacesSshHost")?])?
+    if c.cgiven(host)? { c.set(s.out, "isolatedSpacesSshHost", host)? }
+}
+
+priv fn settings_shells() -> Vec<str> {
+    ["auto", "bash", "zsh", "sh", "fish", "pwsh", "powershell", "cmd", "dash", "ksh", "nu"]
+}
+
+priv fn settings_terminal(c: Call, s: SettingsEdit) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let shell = c.method(settings_trim(c, settings_read(c, s, "terminalShell")?)?, "toLowerCase", [])?
+    if settings_one_of(c, shell, settings_shells())? { c.set(s.out, "terminalShell", shell)? }
+    let login = settings_read(c, s, "terminalLoginShells")?
+    if !core.napi.js_is_array(c.env, login)? { return }
+    let shells: Vec<u64> = []
+    for entry in c.citems(login)? {
+        let name = c.method(settings_trim(c, entry)?, "toLowerCase", [])?
+        if settings_one_of(c, name, settings_shells())? { shells.push(name) }
+    }
+    c.set(s.out, "terminalLoginShells", settings_unique(c, shells)?)?
+}

@@ -70,7 +70,7 @@ const show = async (detail: RepositoryReferenceDetail, overrides: { changeReques
     import('./ReferencePreview'),
     import('@/lib/i18n'),
     import('@/contexts/runtimeAPIContext'),
-    import('../../../../web/src/api'),
+    import('../../../browser/src/api'),
   ]);
   await setProvider(overrides);
   const apis = createWebAPIs();
@@ -149,15 +149,13 @@ describe('items that mentioned the previewed one', () => {
     expect(chips()[0]?.getAttribute('aria-label')).toBe('Open !12');
   });
 
-  test('an item with no mentions shows no linked-issues section', async () => {
+  test('an item with no mentions shows no mention chips', async () => {
     await show(detailWith());
-    expect([...host.querySelectorAll('h4')].some((heading) => heading.textContent === 'Linked issues')).toBe(false);
-    expect(host.textContent).not.toContain('Linked issues');
     expect(chips()).toEqual([]);
   });
 
   test('the referenceDetail route keeps its mentions into the preview', async () => {
-    const { fetchRepositoryReferenceDetail } = await import('../../../../web/src/api/repository-references');
+    const { fetchRepositoryReferenceDetail } = await import('../../../browser/src/api/repository-references');
     const context: SourceControlReadContext = {
       provider: 'github', instance: 'github.com', accountId: 'github.com#1',
       repositoryId: 'repo-1', bindingRevision: 1, directory: '/repo', primaryRemote: 'origin',

@@ -1,0 +1,151 @@
+namespace ocsatellite
+
+priv fn trimmed(s: str) -> str {
+    let start = s.len()
+    let end: u64 = 0
+    let at: u64 = 0
+    for c in s.chars() {
+        let next = at + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if c != 0xfeff && (c == 0x85 || !std.text.is_whitespace(c)) {
+            if start == s.len() { start = at }
+            end = next
+        }
+        at = next
+    }
+    if start >= end { return "" }
+    s[start..end].clone()
+}
+
+priv fn network_host(host: str) -> str needs { Native } fails { Error } {
+    let name = if host.ends_with(".") { host[0..host.len() - 1].clone() } else { host.clone() }
+    let parts = name.split(".")
+    let last = parts[parts.len() - 1]
+    if last.is_empty() { return host.clone() }
+    let hex = last.starts_with("0x")
+    let start: u64 = if hex { 2 } else { 0 }
+    for i in start..last.len() {
+        let c = last.byte(i)
+        if (c < '0' || c > '9') && !(hex && c >= 'a' && c <= 'f') { return host.clone() }
+    }
+    ip_address(name)?
+}
+
+// WHATWG resolves dot segments before decodeURIComponent turns %2F into '/'.
+priv fn decoded_path(raw: str) -> str fails { Error } {
+    let segments: Vec<str> = []
+    for part in raw.split("/") {
+        let decoded = ""
+        std.enc.push_percent_decode(mut decoded, part) catch { std.Malformed { .. } => fail .InvalidUrl }
+        if decoded == "." { continue }
+        if decoded == ".." {
+            let _ = segments.pop() ?? ""
+            continue
+        }
+        segments.push(move decoded)
+    }
+    std.text.join(segments, "/")
+}
+
+priv fn units(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() { n += if c > 65535 { 2 } else { 1 } }
+    n
+}
+
+priv fn letter(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+priv fn word(c: u8) -> bool {
+    letter(c) || (c >= '0' && c <= '9') || c == '_'
+}
+
+priv fn valid_name(s: str, user: bool) -> bool {
+    if s.is_empty() || !word(s.byte(0)) { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if (!user && c == '_') || (!word(c) && c != '.' && c != '-') { return false }
+    }
+    true
+}
+
+/// A normalized path inside a repository, or nothing for its root.
+pub fn prefix_ok(prefix: str) -> bool {
+    if prefix.is_empty() { return true }
+    if units(prefix) > 1000 || prefix.contains(":") || prefix.contains("\\") { return false }
+    for c in prefix.chars() { if c < 32 { return false } }
+    for part in prefix.split("/") {
+        let lower = std.text.ascii_lower_str(part)
+        if part.is_empty() || part.ends_with(".") || part.ends_with(" ") || lower == ".git" || lower == "git~1" { return false }
+    }
+    true
+}
+
+priv fn clean(path: str) -> str {
+    let i: u64 = 0
+    let end = path.len()
+    while i < end && path.byte(i) == '/' { i += 1 }
+    while end > i && path.byte(end - 1) == '/' { end -= 1 }
+    if std.text.ascii_lower_str(path[i..end].clone()).ends_with(".git") {
+        end -= 4
+        while end > i && path.byte(end - 1) == '/' { end -= 1 }
+    }
+    path[i..end].clone()
+}
+
+pub fn identity_of(address: str) -> str needs { Native } fails { Error } {
+    let url = trimmed(address)
+    if units(url) > 2000 || url.contains("?") || url.contains("#") || url.contains("\\") { fail .InvalidUrl }
+    for c in url.chars() {
+        if c <= 32 || c == 127 || c == 0xfeff || std.text.is_whitespace(c) { fail .InvalidUrl }
+    }
+    let sep = url.find("://") ?? url.len()
+    let scp = sep == url.len()
+    let scheme = if scp { "ssh" } else { std.text.ascii_lower_str(url[0..sep].clone()) }
+    if scheme != "ssh" && scheme != "http" && scheme != "https" { fail .InvalidUrl }
+    let start = if scp { 0 } else { sep + 3 }
+    let split = url.find_from(if scp { ":" } else { "/" }, start) ?? url.len()
+    if split + 1 >= url.len() { fail .InvalidUrl }
+    let authority = url[start..split].clone().split("@")
+    if authority.len() > 2 || (authority.len() == 2 && (scheme != "ssh" || !valid_name(authority[0], true))) { fail .InvalidUrl }
+    let server = std.text.ascii_lower_str(authority[authority.len() - 1])
+    let ipv6 = server.starts_with("[")
+    let end = if ipv6 { (server.find("]") ?? server.len()) + 1 } else { server.find(":") ?? server.len() }
+    if end > server.len() { fail .InvalidUrl }
+    let host = server[0..end].clone()
+    if ipv6 {
+        if end < 4 || !host.contains(":") { fail .InvalidUrl }
+        let ip = ip_address(host[1..end - 1].clone())?
+        host = "[$ip]"
+    } else {
+        if !valid_name(host, false) || (scp && end == 1 && letter(host.byte(0))) { fail .InvalidUrl }
+        if scheme != "ssh" { host = network_host(host)? }
+    }
+    let port = ""
+    if end < server.len() {
+        if server.byte(end) != ':' || end + 1 == server.len() { fail .InvalidUrl }
+        let digits = server[end + 1..server.len()].clone()
+        for c in digits.chars() { if c < 48 || c > 57 { fail .InvalidUrl } }
+        let number = std.num.parse_u64(digits) ?? 65536
+        if number > 65535 { fail .InvalidUrl }
+        if !((scheme == "http" && number == 80) || (scheme == "https" && number == 443) || (scheme == "ssh" && number == 22)) {
+            port = ":$number"
+        }
+    }
+    let raw = url[split + 1..url.len()].clone()
+    let path = raw.clone()
+    if scp {
+        if raw.starts_with(":") || raw.starts_with("//") || raw.starts_with("/:") { fail .InvalidUrl }
+    } else {
+        path = decoded_path(raw)?
+    }
+    let name = clean(path.replace("\\", "/"))
+    if name.is_empty() || name.contains("?") || name.contains("#") { fail .InvalidUrl }
+    for c in name.chars() { if c < 32 || c == 127 { fail .InvalidUrl } }
+    if host == "github.com" || host == "gitlab.com" || host == "bitbucket.org" || host == "codeberg.org" {
+        name = std.text.lower(name)
+    }
+    let identity = "$host$port/$name"
+    if units(identity) > 500 { fail .InvalidUrl }
+    identity
+}

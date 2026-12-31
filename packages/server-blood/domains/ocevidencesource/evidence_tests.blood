@@ -1,0 +1,23 @@
+namespace ocevidencesource
+
+test "a repeated dispatch cannot reuse an old revision or ambiguous evidence" {
+    let target = ocauthority.Scope { owner: "owner", machine: "local", runtime: "runtime",
+        project: "project", directory: "/one", session: "one", action: "wait.start",
+        model: "", device: "device", space: "" }
+    let policy = ocpolicy.Evidence { scope: target.clone(), settings: .Allowed, trust: .Allowed,
+        membership: .Allowed, isolation: .Allowed }
+    let first = Record { policy: policy.clone(), dispatch: "call", revision: 1 }
+    let event = ocwindowissuer.Event { policy, dispatch: "call",
+        origin: .Plugin { session: "one", call: "call", execution: "active", action: "wait.start", pid: 1, generation: "g1" },
+        resource: .Invocation { session: "one", call: "call", execution: "active" } }
+    provide { Records([first.clone()]) } { assert bind(first, event).is_some() }
+    let next = first.clone()
+    next.revision = 2
+    provide { Records([next.clone()]) } {
+        assert bind(first, event).is_none()
+        assert bind(next, event).is_some()
+    }
+    provide { Records([first.clone(), next.clone()]) } { assert read(target).is_none() }
+    next.policy.membership = .Unknown
+    provide { Records([next]) } { assert read(target).is_none() }
+}

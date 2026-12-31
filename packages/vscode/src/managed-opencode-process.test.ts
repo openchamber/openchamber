@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawnManagedOpenCodeProcess } from './managed-opencode-process';
 import { createManagedProcessRegistry } from './opencodeProcessRegistry';
-import { linuxManagedProcessRecovery } from '../../web/server/lib/opencode/linux-managed-process.js';
+import { linuxManagedProcessRecovery } from '../../host-shared/lib/opencode/linux-managed-process.js';
 
 const alive = (pid: number) => {
   if (process.platform === 'linux' && linuxManagedProcessRecovery.readIdentity(pid)?.exited) return false;

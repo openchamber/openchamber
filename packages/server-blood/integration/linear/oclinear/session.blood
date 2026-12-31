@@ -1,0 +1,119 @@
+namespace oclinear
+
+pub const SESSION_LIMIT: u64 = 500
+
+priv fn skipped(reason: str) -> Reply {
+    Reply { body: "{\"connected\":true,\"posted\":false,\"skipped\":${std.json.encode(reason)}}" }
+}
+priv fn remember(mut s: State, id: str, record: std.json.Value) {
+    let next = put(s.records,id,record)
+    let keys = keys_of(next)
+    let start = if keys.len() > SESSION_LIMIT { keys.len() - SESSION_LIMIT } else { 0 }
+    let out = std.json.object()
+    for i in start..keys.len() { out.push(keys[i],field(next,keys[i])) }
+    s.records = out.finish()
+    s.records_changed = true
+}
+
+priv fn started_origin(s: State, client: str) -> str {
+    let .Some(tunnel) = s.tunnel else { return "" }
+    let private_origin = if tunnel.provider == "tailscale" && tunnel.mode == "serve" {
+        octrackers.read_session_origin(tunnel.url)
+    } else { "" }
+    for candidate in [client.clone(),text(s.env,"OPENCHAMBER_PUBLIC_ORIGIN"),tunnel.url.clone(),text(s.settings,"publicOrigin")] {
+        let origin = octrackers.read_session_origin(candidate)
+        if origin != private_origin && octrackers.is_public_session_origin(origin) { return origin }
+    }
+    ""
+}
+
+priv fn post(mut s: State, input: std.json.Value, generic: bool, send: Request -> Response) -> Reply fails { Failure } {
+    let kind = text(input,"kind")
+    let session = text(input,"sessionId")
+    if session == "" || (kind != "started" && kind != "completed" && kind != "failure") {
+        fail .Invalid("kind and sessionId are required")
+    }
+    if s.active == "" { fail .Offline }
+    if !flag(s.settings,"linearSessionComments") { return skipped("disabled") }
+    if s.malformed_records { fail .Remote("Linear session status file is malformed") }
+    let existing = field(s.records,session)
+    if text(existing,"issueIdentifier") == "" { existing = .Null }
+    if flag(existing,kind) { return skipped("already-posted") }
+    if kind != "started" && !flag(existing,"started") { return skipped("not-started") }
+    let issue_id = fallback(text(input,if generic { "identifier" } else { "issueIdentifier" }),text(existing,"issueIdentifier"))
+    if issue_id == "" { fail .Invalid("issueIdentifier is required") }
+    let origin = if kind == "started" { started_origin(s,text(input,"sessionOrigin")) }
+        else { fallback(octrackers.read_session_origin(text(input,"sessionOrigin")),octrackers.read_session_origin(text(existing,"sessionOrigin"))) }
+    if !octrackers.is_public_session_origin(origin) { return skipped("origin-not-public") }
+    let url = octrackers.session_open_url(session,origin)
+    let body = octrackers.session_status_comment(kind,url)
+    let workspace = fallback(text(existing,"organizationId"),s.active)
+    let raw = fetch(mut s,workspace,fallback(reference(issue_id),issue_id),send)?
+    let row = related(raw,false)
+    if row.is_null() { return skipped("issue-not-found") }
+    let query = r"mutation CommentCreate($input: CommentCreateInput!) { commentCreate(input: $input) { success comment { id } } }"
+    let variables = one("input",put(one("issueId",field(row,"id")),"body",.Str(body)))
+    let data = request(mut s,workspace,query,variables,send)?
+    let comment_id = text(field(field(data,"commentCreate"),"comment"),"id")
+    if comment_id == "" { return skipped("issue-not-found") }
+    let record = std.json.object()
+    record.push("issueIdentifier",.Str(issue_id))
+    record.push("sessionOrigin",.Str(origin))
+    record.push("organizationId",.Str(workspace))
+    for k in ["started","completed","failure"] { record.push(k,.Bool(kind == k || flag(existing,k))) }
+    remember(mut s,session,record.finish())
+    Reply { body: "{\"connected\":true,\"posted\":true,\"commentId\":${std.json.encode(comment_id)}}" }
+}
+
+pub fn event(mut s: State, payload: str, send: Request -> Response) -> Option<Reply> {
+    if s.stopped { return .None }
+    let .Some(input) = status_input(parse(payload)) else { return .None }
+    .Some(tracker(mut s,"sessionStatus.post",input,send))
+}
+
+priv fn status_input(doc: std.json.Value) -> Option<str> {
+    let event_type = text(doc,"type")
+    if event_type != "session.error" && event_type != "session.status" { return .None }
+    let props = field(doc,"properties")
+    let info = field(props,"info")
+    let id = fallback(text(info,"sessionID"),text(info,"sessionId"))
+    id = fallback(id,fallback(text(props,"sessionID"),fallback(text(props,"sessionId"),text(props,"session"))))
+    if id == "" { return .None }
+    let kind = match event_type {
+        "session.error" => {
+            if text(field(props,"error"),"name") == "MessageAbortedError" { return .None }
+            "failure"
+        },
+        "session.status" => {
+            if fallback(text(field(props,"status"),"type"),text(info,"type")) != "idle" { return .None }
+            "completed"
+        },
+        _ => { return .None },
+    }
+    let input = put(one("sessionId",.Str(id)),"kind",.Str(kind))
+    .Some(input.encode())
+}
+
+// Core translates a failed execution into idle followed by session.error.
+// Keep only the comment kind and session ID in the host queue.
+pub fn live_inputs(doc: std.json.Value) -> Vec<str> {
+    let .Some(data) = doc.get_view("data") else {
+        if status_input(doc) is .Some(input) { return [input] }
+        return []
+    }
+    let kind = text(doc,"type")
+    match kind {
+        "session.execution.succeeded" | "session.idle" | "session.execution.failed" => {},
+        "session.execution.interrupted" => { if text(data,"reason") == "shutdown" { return [] } },
+        "session.status" => { if text(field(data,"status"),"type") != "idle" { return [] } },
+        _ => { return [] },
+    }
+    let id = text(data,"sessionID")
+    if id.is_empty() { return [] }
+    let session = one("sessionId",.Str(id))
+    let inputs: Vec<str> = [put(session,"kind",.Str("completed")).encode()]
+    if kind == "session.execution.failed" && text(field(data,"error"),"type") != "MessageAbortedError" {
+        inputs.push(put(session,"kind",.Str("failure")).encode())
+    }
+    move inputs
+}

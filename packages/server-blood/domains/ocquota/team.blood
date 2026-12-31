@@ -1,0 +1,127 @@
+namespace ocquota
+
+/// The one team project whose plan a Zhipu key may read.
+@derive(Eq)
+pub struct TeamScope {
+    pub organization: str,
+    pub project: str,
+}
+
+pub enum Team { Unknown, Nobody, Scope(TeamScope) }
+
+// One key only, by its digest. `scope` is None when the key has no team project.
+priv struct TeamMemo {
+    priv key: str,
+    priv scope: Option<TeamScope>,
+    priv until: u64,
+}
+
+// Where the word ends if it stands at `from`, or 0. ASCII letters match in either case.
+priv fn word_end(chars: Vec<std.text.Char>, from: u64, word: str) -> u64 {
+    let i = from
+    for c in word.chars() {
+        if i >= chars.len() { return 0 }
+        let upper = chars[i] >= 65 && chars[i] <= 90
+        if chars[i] != c && !(upper && chars[i] + 32 == c) { return 0 }
+        i += 1
+    }
+    i
+}
+
+priv fn spaces_end(chars: Vec<std.text.Char>, from: u64) -> u64 {
+    let i = from
+    while i < chars.len() && std.text.is_whitespace(chars[i]) { i += 1 }
+    i
+}
+
+// Web's /不存在\s*coding\s*plan|no\s+coding\s+plan/i
+priv fn plan_missing(message: str) -> bool {
+    let chars: Vec<std.text.Char> = []
+    for c in message.chars() { chars.push(c) }
+    for start in 0..chars.len() {
+        for (word, gap) in [("不存在", 0u64), ("no", 1u64)] {
+            let first = word_end(chars, start, word)
+            if first == 0 { continue }
+            let next = spaces_end(chars, first)
+            if next < first + gap { continue }
+            let second = word_end(chars, next, "coding")
+            if second == 0 { continue }
+            let last = spaces_end(chars, second)
+            if last >= second + gap && word_end(chars, last, "plan") != 0 { return true }
+        }
+    }
+    false
+}
+
+/// Whether Zhipu refused the personal plan because the key has none. Any other
+/// failure stays an answer of its own and starts no search.
+pub fn team_wanted(personal: Read) -> bool {
+    let doc = opened([personal.clone()], 0, Speech {}).ok() ?? return false
+    pick(doc, "code").as_f64() == .Some(500.0) && plan_missing(text(doc, "msg"))
+}
+
+// Team answers must state their success. The personal query alone may omit it.
+priv fn team_data(read: Read) -> Option<std.json.Value> {
+    let doc = opened([read.clone()], 0, Speech {}).ok()?
+    if pick(doc, "code").as_f64() != .Some(200.0) || pick(doc, "success") == .Bool(false) { return .None }
+    .Some(pick(doc, "data"))
+}
+
+/// Every team project of the key. A list malformed anywhere proves no count, so it is None.
+pub fn team_scopes(read: Read) -> Option<Vec<TeamScope>> {
+    let organizations = pick(team_data(read)?, "organizations")
+    if !organizations.is_array() { return .None }
+    let found: Vec<TeamScope> = []
+    for i in 0..organizations.len() {
+        let owner = organizations.at_view(i)?
+        let projects = pick(owner, "projects")
+        if !projects.is_array() { return .None }
+        for j in 0..projects.len() {
+            let project = projects.at_view(j)?
+            if pick(project, "projectType").as_f64()? != 2.0 { continue }
+            let scope = TeamScope { organization: text(owner, "organizationId").trim(), project: text(project, "projectId").trim() }
+            if scope.organization.is_empty() || scope.project.is_empty() { return .None }
+            found.push(scope)
+        }
+    }
+    .Some(found)
+}
+
+/// The team plan. A blank amount would count as 0, and without a percentage
+/// there is nothing to show, so neither is a success.
+pub fn team_usage(read: Read, at: At) -> Option<Sample> {
+    let data = team_data(read)?
+    let limits = pick(data, "limits")
+    if !limits.is_array() { return .None }
+    for i in 0..limits.len() {
+        let limit = limits.at_view(i)?
+        for field in ["percentage", "currentValue", "usage"] {
+            let amount = pick(limit, field)
+            if amount.is_str() && (amount.as_str() ?? "").trim().is_empty() { return .None }
+        }
+    }
+    let rows = plan_rows(limits, .Null, at, true)
+    let known = false
+    for row in rows {
+        if row.window.used is .Some(used) && used.is_finite() { known = true }
+    }
+    if !known { return .None }
+    sampled(rows, at, text(data, "level").trim()).ok()
+}
+
+/// What is remembered for the key with this digest. Another key forgets it.
+pub fn Registry.team(mut r: Registry, key: str, now: u64) -> Team {
+    let .Some(memo) = r.team_memo else { return .Unknown }
+    if memo.key != key || now >= memo.until {
+        r.team_memo = .None
+        return .Unknown
+    }
+    if memo.scope is .Some(scope) { .Scope(scope.clone()) } else { .Nobody }
+}
+
+/// Remembers a project for 30 minutes from its discovery and a verified
+/// absence for 15. Use extends neither, so a second project is noticed.
+pub fn Registry.keep_team(mut r: Registry, key: str, scope: Option<TeamScope>, found: u64) {
+    let life: u64 = if scope.is_some() { 1800000 } else { 900000 }
+    r.team_memo = .Some(TeamMemo { key: key.clone(), scope: scope.clone(), until: found + life })
+}

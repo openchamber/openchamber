@@ -1,0 +1,187 @@
+namespace ocschedule
+
+pub fn summary(owner: str, projects: Vec<Project>, counts: bool, running: u64, queued: u64) -> ocdispatch.Reply {
+    let enabled: u64 = 0
+    let object = std.json.Value.parse("{}") ?? .Null
+    for p in projects {
+        if owner.is_empty() || p.owner != owner || p.id.is_empty() || !readable(p) { continue }
+        let list = tasks(p)
+        put(mut object,p.id,.from_u64(list.len()))
+        for task in list { if yes(task,"enabled") { enabled += 1 } }
+    }
+    if counts { return result(200,"{\"counts\":${object.encode()}}").reply }
+    result(200,"{\"hasEnabledScheduledTasks\":${enabled>0},\"hasRunningScheduledTasks\":${running>0},\"enabledScheduledTasksCount\":$enabled,\"runningScheduledTasksCount\":$running,\"queuedScheduledTasksCount\":$queued}").reply
+}
+
+priv fn eligible(ctx: Context, input: std.json.Value) -> Step {
+    let candidates = get(input,"candidates")
+    if !candidates.is_array() || candidates.len() > 500 { return error(400,"candidates must be an array of at most 500 entries") }
+    let values: Vec<str> = []
+    for t in rows(candidates) {
+        let id = text(t,"sessionId")
+        let dir = text(t,"directory")
+        if dir.is_empty() || id.is_empty() || !ctx.directories.contains(dir) { continue }
+        let archived = false
+        for target in ctx.targets { if target.id == id && target.archived { archived = true } }
+        if !archived { values.push("{\"sessionId\":${std.json.encode(id)},\"directory\":${std.json.encode(dir)}}") }
+    }
+    result(200,"{\"eligible\":[${std.text.join(values,",")}]}")
+}
+
+priv fn target_of(p: Project, ctx: Context, id: str) -> Result<str,Step> {
+    if id.is_empty() { return .Ok(p.directory.clone()) }
+    for target in ctx.targets {
+        if target.id != id { continue }
+        if target.archived { return .Err(error(409,"Scheduled target is archived")) }
+        if target.directory.is_empty() { return .Err(error(409,"Scheduled target has no directory")) }
+        if target.project != p.id { return .Err(error(409,"Scheduled target belongs to another project")) }
+        if !ctx.directories.contains(target.directory) { return .Err(error(409,"Scheduled target is outside the task project")) }
+        return .Ok(target.directory.clone())
+    }
+    .Err(error(404,"Scheduled target not found"))
+}
+
+pub fn Project.apply(mut p: Project, s: Scope, ctx: Context, op: str, id: str, input: std.json.Value) -> Step {
+    if !p.authorized(s) { return error(403,"Forbidden") }
+    if !readable(p) { return error(500,"Failed to load scheduled tasks") }
+    let control = op.starts_with("schedule.")
+    if !control && s.access.caller != .Human { return error(403,"Forbidden") }
+    if control {
+        let requested = text(input,"projectId")
+        let dir = text(input,"directory")
+        if !requested.is_empty() && !dir.is_empty() { return error(400,"Provide only one of projectId or directory") }
+        if !requested.is_empty() && requested != p.id || !dir.is_empty() && !ctx.directories.contains(dir) { return error(404,"Project not found") }
+        if !text(input,"taskId").is_empty() && text(input,"taskId") != id { return error(400,"Task identity mismatch") }
+    }
+    if op == "eligible" { return eligible(ctx,input) }
+    if op == "schedule.status" || op == "status" {
+        if !ctx.scheduler.is_object() { return error(503,"Scheduler unavailable") }
+        return result(200,ctx.scheduler.encode())
+    }
+    let draft = p.clone()
+    for task in tasks(p) {
+        if next(get(task,"schedule"),s.access.now).is_none() { return error(503,"Unsupported stored schedule") }
+    }
+    if !reconcile(mut draft,ctx,s.access.now) { return error(409,"Loop changed") }
+    let step = edit(mut draft,s,ctx,op,id,input)
+    if step.reply.status < 400 || !step.events.is_empty() { p = draft }
+    step
+}
+
+priv fn edit(mut p: Project, s: Scope, ctx: Context, op: str, id: str, input: std.json.Value) -> Step {
+    let list = tasks(p)
+    if op == "list" { return result(200,"{\"tasks\":${std.json.encode(visible(p,ctx))}}") }
+    if s.access.caller == .Hub {
+        let task = list.get(find(list,id)) ?? .Null
+        if !task.is_null() && !belongs(task,ctx) { return error(409,"This task belongs to another machine") }
+        let target = if input.get_view("targetSessionId").is_some() { text(input,"targetSessionId") } else { text(task,"targetSessionId") }
+        if target_of(p,ctx,target) is .Err(reason) { return reason }
+        if op == "schedule.list" && !id.is_empty() {
+            if task.is_null() { return error(404,"Scheduled task not found: $id") }
+            return result(200,"{\"projectId\":${std.json.encode(p.id)},\"taskId\":${std.json.encode(id)}}")
+        }
+    }
+    if op == "schedule.list" {
+        if !ctx.scheduler.is_object() { return error(503,"Scheduler unavailable") }
+        return result(200,"{\"scheduler\":${ctx.scheduler.encode()},\"tasks\":${std.json.encode(visible(p,ctx))}}")
+    }
+    let put_task = op == "put"
+    let create = op == "schedule.create"
+    let data = if put_task { get(input,"task") } else { input.clone() }
+    if put_task && !data.is_object() { return error(400,"task payload is required") }
+    let proposed = if put_task { text(data,"id") } else if create { "" } else { id.clone() }
+    let fresh = proposed.is_empty() && (put_task || create)
+    let key = if fresh { ctx.fresh_id.clone() } else { proposed.clone() }
+    if key.is_empty() { return error(400,"taskId is required") }
+    let i = find(list,key)
+    let old = list.get(i) ?? .Null
+    let absent = old.is_null()
+    if fresh && !absent { return error(409,"Duplicate task id") }
+    if !absent && !editable(old,ctx) { return error(409,"This task belongs to another machine") }
+    if op == "run" || op == "schedule.run" {
+        if absent { return error(404,"Task not found or disabled") }
+        return admit(mut p,s,ctx,old,.None)
+    }
+    if op == "schedule.toggle" && !get(input,"disabled").is_bool() { return error(400,"disabled is required for schedule.toggle") }
+    if op == "loop.patch" && !get(input,"enabled").is_bool() { return error(400,"enabled must be a boolean") }
+    if absent && !put_task && !create {
+        if op == "schedule.update" { return error(404,"Scheduled task not found: $key") }
+        return error(404,"Task not found")
+    }
+    let loop_path = text(old,"loopFile")
+    if op == "loop.patch" || op == "loop.delete" || (op == "schedule.toggle" && !loop_path.is_empty()) {
+        return change_loop(mut p,s,ctx,op,old,if op == "schedule.toggle" { !yes(input,"disabled") } else { yes(input,"enabled") })
+    }
+    let identity = ocqueue.Task { project: p.id.clone(), id: key.clone() }
+    let claim = get(get(p.config,"nativeScheduleClaims"),key)
+    // This run has its own copy of the task and goes on, as on web.
+    let own = !own_task(claim).is_null()
+    let waiting = !claim.is_null() && text(get(old,"state"),"lastStatus") == "queued"
+    if op == "delete" || op == "schedule.delete" {
+        if !loop_path.is_empty() { return error(400,"Loop task is managed by its .agents/loops markdown file; delete the file to remove the task") }
+        let keep = list.filter { task => text(task,"id") != key }
+        store(mut p,keep)
+        if !own { forget(mut p,key) }
+        let mark = if op == "delete" { "" } else { "\"deleted\":true," }
+        let out = result(200,"{${mark}\"tasks\":${std.json.encode(keep)}}")
+        if waiting {
+            let notice: std.json.Value = .Null
+            put(mut notice,"lastStatus",.Str("cancelled"))
+            out.events.push(event(identity,notice,s.access.now))
+        }
+        out.effect = .Cancel(identity)
+        return out
+    }
+    if !(create || put_task || op == "schedule.update" || op == "schedule.toggle") { return error(400,"Invalid action") }
+    if !loop_path.is_empty() { return error(409,"This task comes from $loop_path; change that file instead") }
+    if put_task && !text(data,"loopFile").is_empty() { return error(400,"Loop file must be discovered") }
+    let input_task = data.clone()
+    if op == "schedule.toggle" {
+        input_task = old.clone()
+        put(mut input_task,"enabled",.Bool(!yes(input,"disabled")))
+    }
+    let task = match definition(old,key,input_task,!put_task && op != "schedule.toggle",ctx.timezone,s.access.now) {
+        .Ok(value) => value,
+        .Err(reason) => return error(400,reason),
+    }
+    let target = text(task,"targetSessionId")
+    let changed = text(old,"targetSessionId") != target
+    let cancel = !own && !text(old,"targetSessionId").is_empty() && (changed || yes(old,"enabled") && !yes(task,"enabled"))
+    if cancel && waiting {
+        let state = get(task,"state")
+        put(mut state,"lastStatus",.Str("cancelled"))
+        put(mut state,"lastError",.Null)
+        put(mut task,"state",state)
+        // As on web, cancelling the only occurrence of a one-time task ends it.
+        let schedule = get(task,"schedule")
+        let used = if num(claim,"due") > 0 { num(claim,"due") } else { num(state,"lastScheduledFor") }
+        if text(schedule,"kind") == "once" && used > 0 && (next(schedule,0) ?? 0) == used {
+            put(mut task,"enabled",.Bool(false))
+        }
+    } else if waiting {
+        // The run stays queued also when the edit drops a saved slot.
+        let state = get(task,"state")
+        put(mut state,"lastStatus",.Str("queued"))
+        put(mut task,"state",state)
+    }
+    take_over(mut task,old,ctx)
+    if !target.is_empty() && (changed || yes(task,"enabled")) {
+        if target_of(p,ctx,target) is .Err(reason) { return reason }
+    }
+    if absent { list.push(task) } else { list[i] = task }
+    store(mut p,list)
+    if !reconcile(mut p,ctx,s.access.now) { return error(409,"Loop changed") }
+    let final_rows = tasks(p)
+    let saved = final_rows.get(find(final_rows,key)) ?? .Null
+    let extra = if put_task { "\"tasks\":${std.json.encode(final_rows)},\"created\":$absent" }
+        else if create { "\"created\":true" }
+        else if op == "schedule.toggle" { "\"enabled\":${yes(saved,"enabled")}" }
+        else { "\"updated\":true" }
+    let out = result(200,"{\"task\":${saved.encode()},$extra}")
+    if cancel {
+        forget(mut p,key)
+        if waiting { out.events.push(event(identity,get(saved,"state"),s.access.now)) }
+        out.effect = .Cancel(identity)
+    }
+    out
+}

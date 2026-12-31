@@ -1,0 +1,159 @@
+namespace wfhost
+
+// The compatibility VM may reject part of a wide batch at its pending
+// promise limit. Never dispatch those extra calls. For direct argument
+// references, choose the engine before the first instruction.
+priv fn wide_source(value: std.json.Value, path: std.json.Value, at: u64) -> bool {
+    if at == path.len() { return value.is_array() && value.len() > 1024 }
+    let key = (path.at(at) ?? return false).as_str() ?? return false
+    if value.is_array() {
+        let index = std.num.parse_u64(key) ?? return false
+        if "$index" != key { return false }
+        return wide_source(value.at(index) ?? return false,path,at+1)
+    }
+    let .Some(child) = value.get_view(key) else { return false }
+    wide_source(child,path,at+1)
+}
+
+priv fn oversized_batch(native: std.json.Value, request: std.json.Value) -> bool {
+    let .Some(body) = native.get_view("body") else { return false }
+    let .Some(args) = request.get_view("args") else { return false }
+    let paths = field(native,"mapPaths")
+    for i in 0..paths.len() {
+        if wide_source(args,paths.at(i) ?? return true,0) { return true }
+    }
+    for i in 0..body.len() {
+        let item = body.at(i) ?? continue
+        if text(item,"op") != "parallel" && text(item,"op") != "pipeline" { continue }
+        let source = field(item,"source")
+        if text(source,"name") == "args" && wide_source(args,field(source,"path"),0) { return true }
+    }
+    false
+}
+
+// Keep the input order even when the owner delivers one answer at a time.
+// Exactly one field is nonempty. JSON null is a completed value ("null").
+@derive(std.Json)
+priv struct BatchSlot {
+    request: str = ""
+    result: str = ""
+    failure: str = ""
+}
+
+priv fn rejected_task(reason: str) -> BatchSlot fails { Failure } {
+    // Fatal configuration errors and VM limits abort the whole slice.
+    if error_kind(reason) == "" { fail .Reject(reason.clone()) }
+    BatchSlot { failure:reason.clone() }
+}
+
+priv fn task_request(mut state: Continuation, task: std.json.Value, id: str, mut remaining: u64) -> BatchSlot needs { Nesting, std.sys.Clock } fails { Failure } {
+    let args = field(task,"args")
+    let first = if args.len() > 0 { expr(args.at(0) ?? fail .Channel,state,mut remaining)? } else { "" }
+    let second = if args.len() > 1 { expr(args.at(1) ?? fail .Channel,state,mut remaining)? } else { "" }
+    let request = durable_call(mut state,id,task,first,second)?
+    BatchSlot { request:move request }
+}
+
+priv fn batch_source(node: std.json.Value, state: Continuation, mut remaining: u64) -> std.json.Value needs { Nesting, std.sys.Clock } fails { Failure } {
+    let raw = expr(node,state,mut remaining)?
+    array_receiver(node,raw)?
+}
+
+priv fn array_receiver(node: std.json.Value, raw: str) -> std.json.Value fails { Failure } {
+    if raw == "" || raw == "null" {
+        fail .Reject("TypeError: Cannot read properties of ${as_js(raw)?} (reading 'map').")
+    }
+    let source = std.json.Value.parse(raw) ?? std.json.Value.Null
+    if !source.is_array() && text(node,"kind") != "ref" { fail not_callable(node,"map") }
+    if !source.is_array() {
+        fail .Reject("TypeError: ${callee_name(node,"map")?} is not a function.")
+    }
+    move source
+}
+
+priv fn begin_batch(mut state: Continuation, item: std.json.Value, id: str, mut remaining: u64) -> Vec<BatchSlot> needs { Nesting, std.sys.Clock } fails { Failure } {
+    let tasks = field(item,"args")
+    let mapped = has(item,"source")
+    let source = if mapped { batch_source(field(item,"source"),state,mut remaining)? } else { std.json.Value.Null }
+    let count = if mapped { source.len() } else { tasks.len() }
+    if count > 4096 { fail .Reject("RangeError: parallel() takes at most 4096 tasks") }
+    if count > 1024 { fail .Reject("Workflow parallel task budget exceeded") }
+    let param = text(item,"param")
+    let index = text(item,"index")
+    // The guest unpacks every row while map() builds the tasks, so a bad row
+    // fails the whole call before the first request exists.
+    if has(item,"parts") {
+        for i in 0..count {
+            state.locals.insert(param.clone(),element(source.at(i) ?? fail .Channel))
+            bind_item_parts(mut state,item,mut remaining)?
+        }
+    }
+    let slots: Vec<BatchSlot> = []
+    for i in 0..count {
+        if mapped {
+            state.locals.insert(param.clone(),element(source.at(i) ?? fail .Channel))
+            if index != "" { state.locals.insert(index.clone(),"$i") }
+            bind_item_parts(mut state,item,mut remaining)?
+        }
+        let task = tasks.at(if mapped { 0 } else { i }) ?? fail .Channel
+        let row = task_request(mut state,task,id,mut remaining) catch {
+            Failure.Channel => fail .Channel,
+            Failure.Reject(reason) => { check_detail(state,reason)?; rejected_task(reason)? },
+        }
+        slots.push(move row)
+    }
+    if mapped {
+        let _ = state.locals.remove(param)
+        if index != "" { let _ = state.locals.remove(index) }
+        drop_item_parts(mut state,item)
+    }
+    move slots
+}
+
+priv fn answer_task(request: str, answers: Map<str,str>) -> BatchSlot fails { Failure } {
+    let row = std.json.Value.parse(request) ?? fail .Channel
+    let answer = answers.get(text(row,"call")) ?? return BatchSlot { request:request.clone() }
+    let value = durable_result(text(row,"op"),answer) catch {
+        Failure.Channel => fail .Channel,
+        Failure.Reject(reason) => return rejected_task(reason)?,
+    }
+    BatchSlot { result:move value }
+}
+
+priv fn parallel_batch(mut state: Continuation, item: std.json.Value, id: str, answers: Map<str,str>,
+    mut changes: Vec<str>, mut remaining: u64) -> str needs { Nesting, std.sys.Clock } fails { Failure } {
+    let slots = if state.pending == "" { begin_batch(mut state,item,id,mut remaining)? }
+        else { std.json.decode<Vec<BatchSlot>>(state.pending) ?? fail .Channel }
+    let calls: Vec<str> = []
+    for row in mut slots {
+        if row.request == "" { continue }
+        let settled = answer_task(row.request,answers)?
+        if settled.request != "" { calls.push(settled.request.clone()) }
+        row = move settled
+    }
+    if !calls.is_empty() {
+        state.pending = std.json.encode(slots)
+        return list(calls)
+    }
+    state.pending = ""
+    join_tasks(mut state,slots,mut changes)
+}
+
+// What the program gets from a settled lane. pipeline() ends with null for undefined.
+priv fn joined(row: BatchSlot) -> str needs { Nesting } {
+    if row.failure != "" || row.result == "" { "null" } else { nested(row.result) }
+}
+
+priv fn join_tasks(mut state: Continuation, slots: Vec<BatchSlot>, mut changes: Vec<str>) -> str needs { Nesting } {
+    // Promise.allSettled logs rejected tasks only after the join.
+    let values: Vec<str> = []
+    for row in slots {
+        if row.failure != "" {
+            let message = truncate("A task in parallel() failed: ${error_message(row.failure)}")
+            state.seq += 1
+            changes.push("{\"type\":\"log\",\"message\":${q(message)}}")
+            values.push("null")
+        } else { values.push(joined(row)) }
+    }
+    list(values)
+}

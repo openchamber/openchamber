@@ -1,0 +1,70 @@
+namespace server
+
+test "only negotiated readers hear about an unavailable upstream at their own cadence" {
+    provide { std.sys.Host } {
+        let fd = std.sys.Fs.open("/dev/null",.Read)?
+        let peer = Peer { fd, client:0, rx:std.bytes.Bytes.new(), interval: heartbeat_interval("60000"), beat: 1 }
+        assert heartbeat_interval("invalid") == 15000000000 && heartbeat_interval("1") == 15000000000
+        assert heartbeat_interval("21000") == 21000000000
+        event_heartbeat(mut peer, 1, false)
+        assert peer.tx.is_empty()
+        peer.aware = true
+        event_heartbeat(mut peer, 30000000000, false)
+        assert peer.tx.is_empty()
+        event_heartbeat(mut peer, 30000000001, false)
+        match http.ws_decode_frame(peer.tx.view_of(), 1024) {
+            .Frame { frame, .. } => assert (std.text.from_utf8_slice(frame.payload) ?? "") == r#"{"type":"upstream-unavailable"}"#,
+            _ => assert false,
+        }
+        peer.tx.clear()
+        event_heartbeat(mut peer, 60000000001, true)
+        match http.ws_decode_frame(peer.tx.view_of(), 1024) {
+            .Frame { frame, .. } => assert (std.text.from_utf8_slice(frame.payload) ?? "").contains("openchamber:heartbeat"),
+            _ => assert false,
+        }
+        std.sys.Fs.close(move peer.fd)?
+    }
+}
+
+test "slow readers get one warning per backlog and close 1013; sent bytes are not pending" {
+    provide { std.sys.Host } {
+        let fd = std.sys.Fs.open("/dev/null",.Read)?
+        let peer = Peer { fd, client:0, rx:std.bytes.Bytes.new(), tx:std.bytes.Bytes.zeroed(16777216), sent:4194304 }
+        queue(mut peer, "a")
+        let start = peer.tx.len() - peer.sent
+        assert peer.warned && !peer.closing
+        match http.ws_decode_frame(peer.tx.view_range(peer.sent + 12582915, peer.tx.len()), 1024) {
+            .Frame { frame, .. } => assert (std.text.from_utf8_slice(frame.payload) ?? "").contains("backpressure"),
+            _ => assert false,
+        }
+        queue(mut peer, "b")
+        assert peer.tx.len() - peer.sent == start + 3
+        peer.sent = peer.tx.len()
+        queue(mut peer, "c")
+        assert !peer.warned && peer.tx.len() == 3
+        peer.tx = std.bytes.Bytes.zeroed(16777216)
+        queue(mut peer, "d")
+        assert peer.closing
+        match http.ws_decode_frame(peer.tx.view_range(16777216, peer.tx.len()), 1024) {
+            .Frame { frame, .. } => assert frame.opcode == 8 && frame.payload[0] == 3 && frame.payload[1] == 245,
+            _ => assert false,
+        }
+        std.sys.Fs.close(move peer.fd)?
+    }
+}
+
+test "the feed waits longer after each failure, up to five seconds" {
+    let pauses: Vec<u64> = []
+    for failures in 1..9 { pauses.push(feed_pause(failures) / 1000000) }
+    assert pauses == [250, 500, 1000, 2000, 4000, 5000, 5000, 5000]
+    assert feed_pause(std.u64.MAX) == 5000000000
+}
+
+test "an event after the greeting shows that the stream works" {
+    assert feed_working("data: {\"id\":\"evt_1\",\"type\":\"session.idle\",\"data\":{}}")
+    assert feed_working("id: 1\ndata: {\"payload\":\ndata: {\"type\":\"session.idle\"}}")
+    assert !feed_working("data: {\"id\":\"evt_0\",\"type\":\"server.connected\",\"data\":{}}")
+    assert !feed_working("data: {\"payload\":{\"type\":\"server.connected\"}}")
+    assert !feed_working(": alive")
+    assert !feed_working("data: {\"type\":")
+}

@@ -7,7 +7,6 @@ import {
     rememberSavedFilter,
     rememberTrackerScope,
     trackerFilterAccountKey,
-    trackerFilterProviderKey,
     withoutMissingSavedFilter,
 } from './trackerFilterMemory';
 
@@ -15,10 +14,10 @@ const SAVED = [{ id: 'f-1', name: 'My queue' }];
 
 describe('remembered tracker filter', () => {
     test('keeps Status, People and Priority per tracker, shared across runtimes and accounts', () => {
-        rememberTrackerScope(trackerFilterProviderKey('ext-jira'), { ...DEFAULT_TRACKER_FILTER, state: 'done', people: 'created', priority: 'high' });
+        rememberTrackerScope('ext-jira', { ...DEFAULT_TRACKER_FILTER, state: 'done', people: 'created', priority: 'high' });
 
-        expect(rememberedTrackerScope(trackerFilterProviderKey('ext-jira'))).toEqual({ state: 'done', people: 'created', priority: 'high' });
-        expect(rememberedTrackerScope(trackerFilterProviderKey('ext-never-chosen'))).toBeUndefined();
+        expect(rememberedTrackerScope('ext-jira')).toEqual({ state: 'done', people: 'created', priority: 'high' });
+        expect(rememberedTrackerScope('ext-never-chosen')).toBeUndefined();
     });
 
     test('belongs the saved-filter choice to one runtime, tracker and signed-in account', () => {

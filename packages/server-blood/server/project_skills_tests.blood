@@ -1,0 +1,30 @@
+namespace server
+
+test "a revoked skill rename restores both the directory and its original instructions" {
+    provide { std.sys.Host, std.os.Libc, ocskills.Names } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-skills")?
+        defer tmp.close_quiet()
+        let folder = "${tmp.path()}/old"
+        std.sys.Fs.make_dir_all(folder)?
+        let source = "---\nname: \"old\"\n---\nOriginal"
+        std.sys.write_text("$folder/SKILL.md",source)?
+        std.sys.write_text("$folder/guide.txt","guide")?
+        let parent = std.os.DirFd.open_dir(tmp.path()) ?? { assert false; return }
+        defer parent.close_quiet()
+        let dir = parent.open_dir_at_nofollow("old") ?? { assert false; return }
+        defer dir.close_quiet()
+        let pin = private_directory(folder)
+        for revoke in [true,false] {
+            let .Some(before) = agent_file("$folder/SKILL.md") else { assert false; return }
+            let edit = AgentEdit { before, after:.Some(source.replace("Original","Edited")) }
+            let renamed = project_skill_rename(parent,dir,pin,"old","new",edit) { => !revoke || private_directory(folder) == pin }
+            assert renamed != revoke
+            if revoke {
+                assert agent_absent(parent,"new") && std.sys.Fs.read_text("$folder/SKILL.md")? == source
+            }
+        }
+        assert agent_absent(parent,"old")
+        assert std.sys.Fs.read_text("${tmp.path()}/new/SKILL.md")? == "---\nname: \"new\"\n---\nEdited"
+        assert std.sys.Fs.read_text("${tmp.path()}/new/guide.txt")? == "guide"
+    }
+}

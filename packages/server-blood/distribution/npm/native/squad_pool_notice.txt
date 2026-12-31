@@ -1,0 +1,5 @@
+squadPool.notice squad_delivery call
+squadPool.noticeCurrent squad_notice_current call
+squadPool.noticeDone squad_notice_done call
+squadPool.notices squad_notices call
+squadPool.redirectPending squad_redirect_pending call

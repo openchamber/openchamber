@@ -1,0 +1,88 @@
+namespace ocwatch
+
+priv fn change(db: ocorchestrator.Db, ctx: Context, id: str, cfg: std.json.Value, initial: std.json.Value, all: bool = false) -> Reply needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let subs = list(db,ctx.owner)?
+    let every = !cfg.is_null() && text(cfg,"mode") != "quota" && field(cfg,"childIds").is_null()
+    if !cfg.is_null() && id == "lead-default" && !every {
+        return bad(400,"lead-default covers every session. Leave watchId out to watch a group or usage.")
+    }
+    if cfg.is_null() && id == "" && !all && subs.len() > 1 {
+        let ids: Vec<str> = []
+        for sub in subs { ids.push(sub.id.clone()) }
+        return bad(400,"Choose watchId: ${std.text.join(ids,", ")} or pass all:true")
+    }
+    let removed: Vec<str> = []
+    for sub in subs {
+        if sub.id == id || (cfg.is_null() && id == "") || (every && sub.id == "lead-default") { removed.push(sub.id.clone()) }
+    }
+    if !cfg.is_null() && subs.len() - removed.len() >= 64 { return bad(409,"Stop a watch first. This session has 64 subscriptions.") }
+    let index: u64 = 0
+    for sub in subs {
+        if !removed.contains(sub.id) { continue }
+        if mode_of(sub) == "batch" { enqueue(db,ctx,sub.id,mut index,.Null,false,"")? }
+        db.run("DELETE FROM watch_subscriptions WHERE owner=? AND id=?",[.Text(ctx.owner.clone()),.Text(sub.id.clone())])?
+    }
+    if cfg.is_null() { return Reply { status: 200, json: "{\"stopped\":${std.json.encode(removed)}}" } }
+    let children = field(cfg,"childIds")
+    if text(cfg,"mode") == "immediate" && !children.is_null() {
+        for sub in subs {
+            if mode_of(sub) != "batch" || removed.contains(sub.id) { continue }
+            enqueue(db,ctx,sub.id,mut index,children,false,"")?
+            if db.all("SELECT 1 FROM watch_events WHERE owner=? AND watch=? AND pending=1 LIMIT 1",[.Text(ctx.owner.clone()),.Text(sub.id.clone())])?.is_empty() {
+                let current = sub.clone()
+                current.due = .Null
+                save(current,db)?
+            }
+        }
+    }
+    let watch = if id == "" { "watch_${ctx.nonce}" } else { id.clone() }
+    let next = Sub { owner: ctx.owner.clone(), id: move watch, revision: ctx.nonce.clone(), cfg: cfg.clone(), sample: initial.clone() }
+    if mode_of(next) == "quota" { next.due = next_stamp(next,ctx.now) }
+    save(next,db)?
+    ok(project(next,false))
+}
+
+priv fn retire_batches(db: ocorchestrator.Db, owner: str) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let args: Vec<ocorchestrator.Value> = [.Text(owner.clone())]
+    db.run("DELETE FROM watch_subscriptions WHERE owner=? AND payload->>'$.config.mode'!='quota'",args)?
+    db.run("DELETE FROM watch_deliveries WHERE owner=? AND payload->>'$.metadata.kind' IN ('batch','overview')",args)?
+    db.run("UPDATE watch_events SET pending=0 WHERE owner=? AND pending=1",args)?
+}
+
+pub fn apply(db: ocorchestrator.Db, ctx: Context, op: Op, input: std.json.Value) -> Reply needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if ctx.owner == "" { return bad(400,"Missing session id") }
+    if ctx.now > 9007199168340991 { fail .Invalid }
+    if ctx.lead == .Some(true) && !(op is .Http) {
+        let _ = db.transaction { tx => try retire_batches(tx,ctx.owner) }?
+    }
+    if op is .List { return Reply { status: 200, json: "{\"subscriptions\":${subscriptions(db,ctx.owner)?}}" } }
+    if !input.is_object() { return bad(400,"Invalid watch parameters") }
+    let id = trimmed(text(input,"watchId"))
+    let issues: Vec<std.json.Value> = []
+    if op is .Read || op is .Http { return page(db,ctx.owner,input,id,op is .Http)? }
+    let asked = input.clone()
+    if op is .Start {
+        match sole_window(start_input(input),ctx.usage) {
+            .Ok(value) => { asked = move value },
+            .Err(reply) => { return move reply },
+        }
+    }
+    if input.get_view("watchId").is_some() { string_errors(input,"watchId",100,mut issues) }
+    if !issues.is_empty() { return refused(issues) }
+    let cfg: std.json.Value = .Null
+    let initial: std.json.Value = .Null
+    if op is .Start {
+        cfg = config(asked,false) ?? return config_error(asked)
+        if ctx.lead == .Some(true) && text(cfg,"mode") != "quota" {
+            return bad(400,"Leads wake once per assignment. Use lead.wake to change it or wait.start for an alarm.")
+        }
+        if text(cfg,"mode") == "quota" {
+            match sample(cfg,ctx.usage) {
+                .Ok(value) => { initial = move value },
+                .Err(reply) => { return move reply },
+            }
+        }
+        if !(ctx.state is .Active) { return bad(409,"Watch needs an active session") }
+    }
+    db.transaction { tx => try change(tx,ctx,id,cfg,initial,flag(input,"all")) }?
+}

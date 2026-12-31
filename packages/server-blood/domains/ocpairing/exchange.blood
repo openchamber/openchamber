@@ -1,0 +1,60 @@
+namespace ocpairing
+
+// The parent and child are read under one lock. A stale desktop login,
+// another pairing or a missing issuer cannot authorize the hub.
+priv fn issuer_valid(store: Store, rows: Vec<Map<str, std.json.Value>>, row: Map<str, std.json.Value>, at: i64) -> bool {
+    if absent(row, "issuedBy") { return true }
+    if !store.hubs_allowed || !is_hub(row) || text(row, "authMethod") != "pairing" ||
+        !flag(row, "localOnly") || flag(row, "usesRelay") || !canonical_client_id(text(row, "issuedBy")) { return false }
+    for parent in rows {
+        if text(parent, "id") != text(row, "issuedBy") { continue }
+        return desktop_parent(parent, at) && text(parent, "hubExchangeKey") == text(row, "dedupeKey") &&
+            text(parent, "pairingId") == text(row, "pairingId") && text(parent, "hubExchangeClient") == text(row, "id")
+    }
+    false
+}
+
+priv fn desktop_parent(row: Map<str, std.json.Value>, at: i64) -> bool {
+    text(row, "clientKind") == "desktop" && text(row, "authMethod") == "pairing" &&
+        !text(row, "pairingId").is_empty() && !text(row, "tokenHash").is_empty() &&
+        flag(row, "localOnly") && !flag(row, "usesRelay") && absent(row, "issuedBy") &&
+        absent(row, "accountId") && absent(row, "revokedAt") && !flag(row, "denyHubAccess") &&
+        !flag(row, "denyAccountAccess") && (absent(row, "expiresAt") || timestamp(text(row, "expiresAt")) > at)
+}
+
+/// One local desktop and one hub per explicit dual-kind invitation.
+pub fn Store.exchange(store: Store, token: str, server: str, name: str) -> Grant
+    needs { std.os.Libc, Native, std.sys.Clock } fails { Error, std.os.Errno } {
+    if !store.hubs_allowed || store.refuses("desktop") || !valid_id(store.server_id) ||
+        !valid_id(server) || server == store.server_id { fail .Policy }
+    if !token.starts_with("oc_client_") || token.len() != 53 { fail .Unauthorized }
+    let dir = locked(store.profile)?
+    defer dir.close_quiet()
+    let rows = load(dir, CLIENTS)?
+    let hash = digest(token)?
+    let at = now()
+    if at <= 0 { fail .Io }
+    let key = "hub:$server"
+    for row in rows {
+        if !matches(text(row, "tokenHash"), hash) { continue }
+        if !desktop_parent(row, at) || !canonical_client_id(text(row, "id")) ||
+            timestamp(text(row, "hubExchangeUntil")) <= at || !absent(row, "hubExchangeKey") { fail .Unauthorized }
+        for held in rows {
+            if text(held, "dedupeKey") == key { fail .Policy }
+        }
+        let client = client_row(row, if name.trim().is_empty() { "Remote computer" } else { label(name) },
+            "hub", "pairing", Redemption { pairingId: "", secret: "" }, false, at)
+        client.insert("pairingId", .Str(text(row, "pairingId")))
+        client.insert("issuedBy", .Str(text(row, "id")))
+        client.insert("expiresAt", row.get("expiresAt") ?? .Null)
+        let state = Admitted { kept: rows.clone() }
+        for parent in mut state.kept {
+            if text(parent, "id") != text(row, "id") { continue }
+            parent.insert("hubExchangeKey", .Str(key.clone()))
+            parent.insert("hubExchangeClient", .Str(text(client, "id")))
+        }
+        let issued = publish(dir, client, key, move state)?
+        return Grant { client: view_new(client, key), clientToken: issued.0, fingerprint: "", replacedClientIds: issued.1 }
+    }
+    fail .Unauthorized
+}

@@ -1,0 +1,337 @@
+namespace server
+
+// Sign-in to this server through the OpenChamber account that owns it. The
+// callback opens nothing by itself: it starts a browser step, and only a
+// browser that proves a live device key gets a session there.
+priv const ACCOUNT_START: u32 = 2637
+priv const ACCOUNT_CALLBACK: u32 = 2638
+priv const ACCOUNT_CALLBACK_PATH: str = "/auth/account/callback"
+priv const ACCOUNT_LOGIN_NS: u64 = 600000000000
+priv const ACCOUNT_LOGIN_MAX: u64 = 64
+
+// The state and the verifier never reach the browser. Its cookie holds the id.
+priv struct AccountTransaction {
+    id: str,
+    state: str,
+    verifier: str,
+    return_path: str,
+    keys: Vec<str>,
+    until: u64,
+}
+
+priv struct AccountLoginState {
+    transactions: Vec<AccountTransaction> = [],
+    steps: BrowserSteps = BrowserSteps {},
+}
+
+priv struct BrowserStepStart {
+    claim: ocuisecret.Claim,
+    tunnel: bool,
+    return_path: str,
+    origin: str,
+    instance: str,
+    api: str,
+    device: BrowserDevice,
+}
+
+priv fn account_page_route(id: u32) -> bool { id >= 2631 && id <= ACCOUNT_CALLBACK }
+
+priv fn account_login_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
+    b.add_with_plan(http.Method.Get, "/auth/account/start", 2637, read)?
+    b.add_with_plan(http.Method.Get, "/auth/account/callback", 2638, read)?
+}
+
+// How this browser reached the server.
+priv struct AccountVisit {
+    origin: str,
+    tunnel: bool,
+    secure: bool,
+}
+
+priv fn account_visit(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<AccountVisit>
+    needs { TunnelIO, occapabilities.Idna, std.sys.Fs } {
+    let fields = request_headers(req)?
+    let path = std.text.from_utf8_slice(req.path()) ?? return .None
+    let host = fields.get("host")?
+    if fields.get("authorization").is_some() || fields.get_all("cookie").len() > 1 { return .None }
+    if local(fields,config,req.route_id,path) {
+        if fields.get("x-forwarded-host").is_some() { return .Some(AccountVisit { origin: config.proxy_origin.clone(), tunnel: false, secure: true }) }
+        return .Some(AccountVisit { origin: "http://$host", tunnel: false, secure: false })
+    }
+    // The same head as remote_head, which serves the rest of the tunnel host.
+    for key in ["host","origin","sec-fetch-site"] { if fields.get_all(key).len() > 1 { return .None } }
+    for header in fields.entries() {
+        let key = std.text.ascii_lower_str(header.name)
+        if key == "forwarded" || key.starts_with("x-forwarded-") || key.starts_with("x-openchamber-") || key.starts_with("x-opencode-") ||
+            key == "x-real-ip" || key == "cf-connecting-ip" || key == "true-client-ip" { return .None }
+    }
+    let origin = "https://$host"
+    let site = fields.get("sec-fetch-site") ?? "none"
+    let back = req.route_id == ACCOUNT_CALLBACK && fields.get("sec-fetch-mode") == .Some("navigate") && fields.get("sec-fetch-dest") == .Some("document")
+    if (fields.get("origin") ?? origin) != origin || (site != "none" && site != "same-origin" && !back) { return .None }
+    if tunnel_enterprise(config) || TunnelIO.running() != 1 { return .None }
+    let active = pages.with_mutex { mut p => if p.tunnel is .Some(owner) { owner.url == origin } else { false } }
+    if active { .Some(AccountVisit { origin, tunnel: true, secure: true }) } else { .None }
+}
+
+priv fn account_page_head(meta: http.RequestMeta, req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> http.ExchangeHeadVerdict needs { TunnelIO, occapabilities.Idna, std.sys.Fs } {
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    if disabled_account(path,config) is .Some(answer) { return .Reply(answer) }
+    if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() { return .Reply(problem(404,"Not found")) }
+    // The start itself says that the address of this page is not advertised.
+    if meta.route_id != ACCOUNT_START && account_visit(req,config,pages).is_none() { return .Reply(problem(403,"Cross-origin request denied")) }
+    let open = pages.with_mutex { mut p =>
+        if p.admission.closed { return false }
+        p.calls.insert(meta.conn_id.slot,CallTicket { id: meta.request_id, browser: 0, until: 0 })
+        true
+    }
+    if open { .Proceed } else { .Reply(problem(503,"Server stopping")) }
+}
+
+// ---- Where the browser returns ----
+
+priv fn account_hex(byte: u8) -> str { std.text.ascii_upper_str(std.enc.hex_str([byte])) }
+
+// Header text for a path the page named. Nothing is decoded.
+priv fn account_text(value: str) -> str {
+    let out = ""
+    for i in 0..value.len() {
+        let byte = value.byte(i)
+        if byte <= 32 || byte >= 127 || byte == 34 || byte == 60 || byte == 62 || byte == 96 { out.push("%${account_hex(byte)}") }
+        else { out.push(value[i..i + 1]) }
+    }
+    move out
+}
+
+priv fn account_without(query: str, names: Vec<str>) -> str {
+    let kept = query.split("&").filter { part =>
+        let pairs = http.parse_query_pairs(part) ?? []
+        for (name,_) in pairs { if names.contains(name) { return false } }
+        !part.is_empty()
+    }
+    std.text.join(kept,"&")
+}
+
+// Only a path of this server, never /auth/ and never another host, under any
+// spelling a browser resolves.
+priv fn safe_return(raw: str) -> str {
+    if raw.is_empty() || raw.len() > 2048 || !raw.starts_with("/") || raw.starts_with("//") || raw.starts_with("/\\") { return "/" }
+    for i in 0..raw.len() { if raw.byte(i) < 32 || raw.byte(i) == 127 { return "/" } }
+    let hash = ""
+    let rest = raw.clone()
+    if (try rest.find("#")) is .Ok(at) { hash = rest[at..rest.len()].clone(); rest = rest[0..at].clone() }
+    let query = ""
+    if (try rest.find("?")) is .Ok(at) { query = rest[at + 1..rest.len()].clone(); rest = rest[0..at].clone() }
+    let parts: Vec<str> = []
+    let named = rest.replace("\\","/").split("/")
+    for i in 1..named.len() {
+        let part = named[i].clone()
+        let plain = std.text.ascii_lower_str(part).replace("%2e",".")
+        let last = i + 1 == named.len()
+        if plain == ".." { let _ = parts.pop() ?? "" } else if plain != "." { parts.push(part); continue }
+        if last { parts.push("") }
+    }
+    let path = "/${std.text.join(parts,"/")}"
+    if path.starts_with("//") || std.text.ascii_lower_str(path).starts_with("/auth/") { return "/" }
+    let kept = account_without(query,["account_login_error","account_login"])
+    let search = if kept.is_empty() { "" } else { "?$kept" }
+    account_text("$path$search$hash")
+}
+
+priv fn account_return(path: str, name: str, value: str) -> str {
+    let hash = ""
+    let rest = path.clone()
+    if (try rest.find("#")) is .Ok(at) { hash = rest[at..rest.len()].clone(); rest = rest[0..at].clone() }
+    let query = ""
+    if (try rest.find("?")) is .Ok(at) { query = rest[at + 1..rest.len()].clone(); rest = rest[0..at].clone() }
+    let kept = account_without(query,[name.clone()])
+    let lead = if kept.is_empty() { "" } else { "$kept&" }
+    "$rest?$lead$name=$value$hash"
+}
+
+// ---- Addresses the account service may send a browser back to ----
+
+priv fn origin_of(raw: str) -> str {
+    let value = raw.trim()
+    let url = http.parse_url(value) ?? return ""
+    let secure = std.text.ascii_lower_str(value).starts_with("https://")
+    if !secure && !std.text.ascii_lower_str(value).starts_with("http://") { return "" }
+    let port = if url.port == (if secure { 443 } else { 80 }) { "" } else { ":${url.port}" }
+    "${if secure { "https" } else { "http" }}://${std.text.ascii_lower_str(url.host)}$port"
+}
+
+priv fn lan_origins(config: Access) -> Vec<str> needs { AccountGate } {
+    let network = config.desktop_lan || config.foreground_host == "0.0.0.0" || config.embedded_network
+    let one = config.foreground_host.clone()
+    let data = account_ask("addresses",[])
+    let set = origin_of(field_text(data,"url"))
+    if !set.is_empty() { return [set] }
+    if !network { return if one.is_empty() || one == "127.0.0.1" { [] } else { ["http://$one:${config.port}"] } }
+    let found: Vec<str> = []
+    let rows = sync_get(data,"addresses")
+    for i in 0..(if rows.is_array() { rows.len() } else { 0 }) {
+        let address = (rows.at(i) ?? .Null).as_str() ?? continue
+        found.push("http://$address:${config.port}")
+    }
+    move found
+}
+
+priv fn account_origins(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, lan: Vec<str>) -> Vec<str>
+    needs { std.sys.Fs, std.os.Libc } {
+    let named: Vec<str> = [field_text(account_settings(config) ?? .Null,"publicOrigin"),
+        pages.with_mutex { mut p => if p.tunnel is .Some(owner) { owner.url.clone() } else { "" } },
+        "http://localhost:${config.port}","http://127.0.0.1:${config.port}"]
+    for value in lan { named.push(value.clone()) }
+    let found: Vec<str> = []
+    for value in named {
+        let origin = origin_of(value)
+        if !origin.is_empty() && !found.contains(origin) { found.push(origin) }
+    }
+    move found
+}
+
+// The heartbeat carries these. A change asks for the next one at once.
+priv fn account_advertise(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { AccountGate, std.sys.Fs, std.os.Libc } {
+    let lan = lan_origins(config)
+    let callbacks: Vec<str> = []
+    for origin in account_origins(config,pages,lan) { if callbacks.len() < 8 { callbacks.push("$origin$ACCOUNT_CALLBACK_PATH") } }
+    let input = std.json.object()
+    input.push("op",.Str("callbacks"))
+    input.push("callbacks",std.json.Value.parse(std.json.encode(callbacks)) ?? .Null)
+    input.push("lan",.Str(if lan.is_empty() { "" } else { lan[0].clone() }))
+    let _ = account_gate(input.finish())
+}
+
+// ---- Start and callback ----
+
+priv fn account_cookie(value: str, seconds: u64, secure: bool) -> str {
+    "oc_account_login=$value; Path=/auth/account; HttpOnly; SameSite=Lax; Max-Age=$seconds${if secure { "; Secure" } else { "" }}"
+}
+
+priv fn account_redirect(location: str, cookie: str) -> http.Response {
+    http.Response.text(302,"Found").with_header("Location",location).with_header("Cache-Control","no-store")
+        .with_header("Referrer-Policy","no-referrer").with_added_header("Set-Cookie",cookie)
+}
+
+priv fn account_random(size: u64) -> Option<str> needs { std.sys.Random } {
+    let bytes = std.sys.Random.bytes(size) ?? return .None
+    .Some(std.enc.base64_str(bytes,.UrlNoPad))
+}
+
+priv fn account_keep(mut state: AccountLoginState, move next: AccountTransaction, now: u64) {
+    let kept = state.transactions.filter { item => now < item.until }
+    let first = if kept.len() >= ACCOUNT_LOGIN_MAX { kept.len() + 1 - ACCOUNT_LOGIN_MAX } else { 0 }
+    let rows = kept.slice(first,kept.len())
+    rows.push(move next)
+    state.transactions = move rows
+}
+
+// One use: it is gone whether the callback succeeds or not.
+priv fn account_take(mut state: AccountLoginState, id: str, now: u64) -> Option<AccountTransaction> {
+    if id.is_empty() { return .None }
+    let found: Option<AccountTransaction> = .None
+    let rest: Vec<AccountTransaction> = []
+    for item in state.transactions {
+        if std.crypto.ct_eq(item.id,id) { found = .Some(item.clone()) } else { rest.push(item.clone()) }
+    }
+    state.transactions = move rest
+    let item = found?
+    if now < item.until { .Some(item) } else { .None }
+}
+
+priv fn account_login_start(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { AccountGate, TunnelIO, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    let target = account_login_target(config) ?? return json(404,r#"{"error":"account_login_unavailable"}"#).with_header("Cache-Control","no-store")
+    let foreign = json(400,r#"{"error":"account_login_origin_not_advertised"}"#).with_header("Cache-Control","no-store")
+    let visit = account_visit(req,config,pages) ?? return foreign
+    if !account_origins(config,pages,lan_origins(config)).contains(visit.origin) { return foreign }
+    let failed = problem(503,"Sign-in unavailable")
+    let (id,state,verifier) = (account_random(24) ?? return failed,account_random(24) ?? return failed,account_random(32) ?? return failed)
+    let back = ""
+    let keys: Vec<str> = []
+    for (name,value) in parameters(req) ?? [] {
+        if name == "return" { back = value.clone() }
+        if name != "browser" || value.len() > 256 { continue }
+        for key in value.split(",") { if keys.len() < 4 && key.len() == 43 && safe_id(key) { keys.push(key.clone()) } }
+    }
+    let now = std.sys.Clock.now()
+    let next = AccountTransaction { id: id.clone(), state: state.clone(), verifier: verifier.clone(), return_path: safe_return(back), keys, until: now + ACCOUNT_LOGIN_NS }
+    pages.with_mutex { mut p => account_keep(mut p.account_login,move next,now) }
+    let query = ""
+    for (name,value) in [("instance",target.instance.clone()),("redirect_uri","${visit.origin}$ACCOUNT_CALLBACK_PATH"),("state",state),
+        ("code_challenge",std.enc.base64_str(std.crypto.sha256(verifier),.UrlNoPad))] {
+        query.push(if query.is_empty() { "?" } else { "&" })
+        query.push("$name=")
+        std.url.encode_component(mut query,value)
+    }
+    account_redirect("${target.api}/v1/auth/instance-login$query",account_cookie(id,600,visit.secure))
+}
+
+// The name the account's device list shows for this browser.
+priv fn browser_named(agent: str) -> (str,str) {
+    let browser = "Browser"
+    for (mark,name) in [("Edg/","Edge"),("Firefox/","Firefox"),("Chrome/","Chrome"),("Safari/","Safari")] {
+        if agent.contains(mark) { browser = name.clone(); break }
+    }
+    for (mark,name,platform) in [("iPhone","iOS","ios"),("iPad","iOS","ios"),("Android","Android","android"),
+        ("Mac OS X","macOS","macos"),("Windows","Windows","windows"),("Linux","Linux","linux")] {
+        if agent.contains(mark) { return ("$browser on $name",platform.clone()) }
+    }
+    (browser,"web")
+}
+
+priv fn account_login_ended(back: str, code: str, cookie: str) -> http.Response {
+    account_redirect(account_return(back,"account_login_error",code),cookie)
+}
+
+priv fn account_login_callback(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { AccountGate, TunnelIO, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    let visit = account_visit(req,config,pages) ?? return problem(403,"Cross-origin request denied")
+    let cleared = account_cookie("",0,visit.secure)
+    let id = ""
+    for raw in (req.header("cookie") ?? "").split(";") {
+        let pair = raw.trim()
+        if id.is_empty() && pair.starts_with("oc_account_login=") { id = pair[17..pair.len()].clone() }
+    }
+    let taken = pages.with_mutex { mut p => account_take(mut p.account_login,id,std.sys.Clock.now()) }
+    let .Some(open) = taken else { return account_redirect(account_return("/","account_login_error","expired"),cleared) }
+    let state = ""
+    let code = ""
+    for (name,value) in parameters(req) ?? [] {
+        if value.len() > 2048 { continue }
+        if name == "state" { state = value.clone() }
+        if name == "code" { code = value.clone() }
+    }
+    if !std.crypto.ct_eq(state,open.state) { return account_login_ended(open.return_path,"expired",cleared) }
+    if code.is_empty() { return account_login_ended(open.return_path,"cancelled",cleared) }
+    let target = account_login_target(config) ?? return account_login_ended(open.return_path,"unavailable",cleared)
+    let known = browser_device_find(config,target.account,target.api,open.keys)
+    let (name,platform) = if known.is_some() { ("","") } else { browser_named(req.header("user-agent") ?? "") }
+    let redeemed = account_ask("redeem",[("account",target.account.clone()),("code",code),("verifier",open.verifier.clone()),("name",name),("platform",platform)])
+    let status = field_text(redeemed,"status")
+    if status != "ok" && status != "rejected" { return account_login_ended(open.return_path,"unavailable",cleared) }
+    if status == "rejected" || field_text(redeemed,"account") != target.account { return account_login_ended(open.return_path,"rejected",cleared) }
+    if field_text(redeemed,"access") != "owner" { return account_login_ended(open.return_path,"not_owner",cleared) }
+    // Without a password the page on this computer is already open.
+    if !visit.tunnel && config.ui_password.is_empty() { return account_redirect(open.return_path,cleared) }
+    let created = sync_get(redeemed,"device")
+    let device = known ?? BrowserDevice { id: field_text(created,"id"), token: field_text(created,"token"), key_id: "" }
+    let epoch = sync_get(redeemed,"epoch").as_u64() ?? return account_login_ended(open.return_path,"rejected",cleared)
+    if device.id.is_empty() || device.token.is_empty() || native_account_blocked(config) { return account_login_ended(open.return_path,"unavailable",cleared) }
+    let step = BrowserStepStart { claim: ocuisecret.Claim { account: target.account.clone(), epoch, browser: device.id.clone() },
+        tunnel: visit.tunnel, return_path: open.return_path.clone(), origin: visit.origin.clone(), instance: target.instance.clone(),
+        api: target.api.clone(), device }
+    let opened = pages.with_mutex { mut p => browser_step_open(mut p.account_login.steps,step,visit.secure) }
+    let .Some(cookie) = opened else { return account_login_ended(open.return_path,"unavailable",cleared) }
+    account_redirect(account_return(open.return_path,"account_login","browser"),cleared).with_added_header("Set-Cookie",cookie)
+}
+
+priv fn account_login_page(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { ocpasskey.Native, AccountGate, TunnelIO, ocuisecret.Native, occapabilities.Idna, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    if meta.route_id == ACCOUNT_START { return account_login_start(req,config,pages) }
+    if meta.route_id == ACCOUNT_CALLBACK { return account_login_callback(req,config,pages) }
+    browser_step_page(req,meta,config,pages)
+}

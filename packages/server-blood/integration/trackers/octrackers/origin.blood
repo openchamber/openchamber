@@ -1,0 +1,131 @@
+namespace octrackers
+
+// JS trim excludes NEL and includes the byte order mark.
+priv fn trim(s: str) -> str {
+    let start = s.len()
+    let end: u64 = 0
+    let pos: u64 = 0
+    for c in s.chars() {
+        pos += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+        if c != 65279 && (c == 133 || !std.text.is_whitespace(c)) {
+            end = pos
+            if start == s.len() { start = s.floor_char_boundary(pos - 1) }
+        }
+    }
+    if start >= end { return "" }
+    s[start..end].clone()
+}
+
+// Normalize short, octal and hex IPv4 forms before classifying a session link.
+priv fn host_name(host: str) -> str {
+    if host.starts_with("[") && host.ends_with("]") {
+        let ip = std.sys.Ipv6Addr.parse(host[1..host.len() - 1]) ?? return ""
+        return "[${ip.text()}]"
+    }
+    for c in host.chars() {
+        if !(c >= 97 && c <= 122) && !(c >= 48 && c <= 57) && c != 45 && c != 46 && c != 95 { return "" }
+    }
+    let name = if host.ends_with(".") { host[0..host.len() - 1].clone() } else { host.clone() }
+    if name.is_empty() { return "" }
+    let parts = name.split(".")
+    let last = parts[parts.len() - 1].clone()
+    let hex = last.starts_with("0x")
+    for c in last.chars() {
+        if !hex && (c < 48 || c > 57) { return host.clone() }
+    }
+    if parts.len() > 4 { return "" }
+    let ip: u64 = 0
+    for i in 0..parts.len() {
+        let part = parts[i].clone()
+        if part.is_empty() { return "" }
+        let n = if part.starts_with("0x") { std.num.parse_u64_radix(part[2..part.len()], 16) ?? return "" }
+            else if part.len() > 1 && part.starts_with("0") { std.num.parse_u64_radix(part, 8) ?? return "" }
+            else { std.num.parse_u64(part) ?? return "" }
+        if i + 1 == parts.len() {
+            let factor: u64 = 256
+            for _ in parts.len()..4 { factor *= 256 }
+            if n >= factor { return "" }
+            ip = ip * factor + n
+        } else {
+            if n > 255 { return "" }
+            ip = ip * 256 + n
+        }
+    }
+    "${ip / 16777216}.${ip / 65536 % 256}.${ip / 256 % 256}.${ip % 256}"
+}
+
+pub fn read_session_origin(value: str) -> str {
+    let s = std.text.ascii_lower_str(trim(value))
+    let tls = s.starts_with("https://")
+    if !tls && !s.starts_with("http://") { return "" }
+    let start: u64 = if tls { 8 } else { 7 }
+    let end = if s.ends_with("/") { s.len() - 1 } else { s.len() }
+    if end <= start { return "" }
+    let authority = s[start..end].clone()
+    let cut = if authority.starts_with("[") {
+        let close = authority.find("]") ?? return ""
+        if close + 1 < authority.len() && authority.byte(close + 1) != 58 { return "" }
+        close + 1
+    } else { authority.find(":") ?? authority.len() }
+    let host = host_name(authority[0..cut].clone())
+    if host.is_empty() { return "" }
+    let origin = "${s[0..start]}$host"
+    if cut + 1 < authority.len() {
+        let digits = authority[cut + 1..authority.len()].clone()
+        for c in digits.chars() { if c < 48 || c > 57 { return "" } }
+        let port = std.num.parse_u64(digits) ?? return ""
+        if port > 65535 { return "" }
+        if port != (if tls { 443 } else { 80 }) { origin.push(":$port") }
+    }
+    origin
+}
+
+pub fn is_public_session_origin(value: str) -> bool {
+    let origin = read_session_origin(value)
+    if origin.is_empty() { return false }
+    let authority = origin.split("://")[1].clone()
+    if authority.starts_with("[") {
+        let host = authority.split("]")[0].clone()
+        return host != "[::1" && host != "[::" && !host.starts_with("[fc") && !host.starts_with("[fd") &&
+            !host.starts_with("[fe8") && !host.starts_with("[fe9") && !host.starts_with("[fea") && !host.starts_with("[feb")
+    }
+    let host = authority.split(":")[0].clone()
+    if !host.contains(".") { return false }
+    for suffix in [".local", ".localhost", ".internal", ".lan", ".home.arpa"] {
+        if host.ends_with(suffix) { return false }
+    }
+    let parts = host.split(".")
+    if parts.len() != 4 { return true }
+    for part in parts { if (std.num.parse_u64(part) ?? 256) > 255 { return true } }
+    let a = std.num.parse_u64(parts[0]) ?? 0
+    let b = std.num.parse_u64(parts[1]) ?? 0
+    !(a == 0 || a == 10 || a == 127 || (a == 169 && b == 254) || (a == 172 && b >= 16 && b <= 31) ||
+        (a == 192 && b == 168) || (a == 100 && b >= 64 && b <= 127))
+}
+
+pub fn session_open_url(session_id: str, origin: str) -> str {
+    let base = read_session_origin(origin)
+    if base.is_empty() { return "" }
+    let out = "$base/?session="
+    let digits = "0123456789ABCDEF"
+    for byte in std.bytes.of_str(trim(session_id)) {
+        let n = byte.to_u64()
+        if (n >= 97 && n <= 122) || (n >= 65 && n <= 90) || (n >= 48 && n <= 57) ||
+            n == 33 || n == 39 || n == 40 || n == 41 || n == 42 || n == 45 || n == 46 || n == 95 || n == 126 {
+            out.push(std.text.from_utf8([byte]) ?? "")
+        } else {
+            let hi = n / 16
+            let lo = n % 16
+            out.push("%${digits[hi..hi + 1]}${digits[lo..lo + 1]}")
+        }
+    }
+    out
+}
+
+pub fn session_status_comment(kind: str, session_url: str) -> str {
+    let word = if kind == "started" || kind == "completed" { kind.clone() } else { "failed" }
+    let label = "OpenChamber session $word"
+    let url = trim(session_url)
+    if url.is_empty() { return label }
+    "[$label]($url)"
+}

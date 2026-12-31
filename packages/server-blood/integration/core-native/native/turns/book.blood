@@ -1,0 +1,79 @@
+namespace core.turns
+
+// One live step per session. A step links the user message that started it
+// to the assistant message the runner allocated, until the step closes.
+pub struct Step {
+    id: u64
+    user: str
+    assistant: str
+    invalid: bool
+}
+
+pub struct Book {
+    activity: Activity
+    active: Map<str, Step>
+    seen: Set<str>
+    next: u64
+}
+
+priv const SEEN_LIMIT: u64 = 65536
+
+pub fn book_new() -> Book {
+    Book { activity: Activity { revision: 0, pending: Map.new(), lost: false }, active: Map.new(), seen: Set.new(), next: 0 }
+}
+
+// Same as /^msg_[A-Za-z0-9_-]+$/.
+priv fn message_id(value: str) -> bool {
+    valid_id(value, "msg_")
+}
+
+priv fn valid_id(value: str, prefix: str) -> bool {
+    if value.len() < 5 || !value.starts_with(prefix) { return false }
+    for i in 4..value.len() {
+        let c = value.byte(i)
+        if !(c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c == '_' || c == '-') {
+            return false
+        }
+    }
+    true
+}
+
+/// A second step in a live session invalidates both. Pass an empty `user`
+/// when the runner has no single verified author.
+pub fn step_begin(mut book: Book, session: str, user: str) -> u64 {
+    let overlap = book.active.contains(session)
+    book.next += 1
+    let step = Step { id: book.next, user: user.clone(), assistant: "", invalid: overlap || !message_id(user) }
+    book.active.insert(session.clone(), move step)
+    book.next
+}
+
+// A replaced or closed step is no longer in the book, so nothing can read it.
+priv fn step_live(book: Book, session: str, id: u64) -> Option<Step> {
+    let step = book.active.lookup(session)
+    if step is .Some(s) && s.id == id { return .Some(s.clone()) }
+    .None
+}
+
+pub fn step_link(mut book: Book, session: str, id: u64, assistant: str) {
+    let .Some(step) = step_live(book, session, id) else { return }
+    if !step.assistant.is_empty() || !message_id(assistant) || step.user == assistant ||
+        book.seen.contains(assistant) || book.seen.len() >= SEEN_LIMIT {
+        step.invalid = true
+    } else {
+        let _ = book.seen.insert(assistant.clone())
+        step.assistant = assistant.clone()
+    }
+    book.active.insert(session.clone(), move step)
+}
+
+pub fn step_close(mut book: Book, session: str, id: u64) {
+    if step_live(book, session, id) is .Some(_) { let _ = book.active.remove(session) }
+}
+
+/// The verified author of a live assistant message.
+pub fn author(book: Book, session: str, assistant: str) -> Option<str> {
+    let .Some(step) = book.active.lookup(session) else { return .None }
+    if step.invalid || step.assistant.is_empty() || step.assistant != assistant { return .None }
+    .Some(step.user.clone())
+}

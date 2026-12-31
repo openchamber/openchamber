@@ -1,0 +1,86 @@
+namespace core
+
+priv fn synthetic_conflict(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    match core.napi.js_type(c.env, value)? {
+        .Object | .Function => {},
+        _ => return false,
+    }
+    let status = c.number(409.0)?
+    core.napi.js_same(c.env, c.get(value, "status")?, status)? ||
+        core.napi.js_same(c.env, c.get(value, "statusCode")?, status)? || core.napi.js_is(c.env, c.get(value, "_tag")?, "ConflictError")?
+}
+
+pub fn core_conflict(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(synthetic_conflict(c, c.arg(0))?)
+}
+
+pub fn core_conflict_warning(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let event = c.arg(2)
+    let stage = c.text(c.get(event, "stage")?)?
+    let scope = c.text(c.arg(0))?
+    let id = c.text(c.get(c.arg(1), "sessionID")?)?
+    let entity = c.get(c.arg(1), "entityId")?
+    let details = ""
+    if event_text(c, entity)? { let name = c.text(entity)?; details = "entityId=${name} " }
+    details = "${details}sessionID=${id}"
+    if stage == "rotate" {
+        let previous = c.text(c.get(event, "previousMessageId")?)?
+        details = "${details} previousMessageID=${previous}"
+    }
+    let message = c.text(c.get(event, "messageId")?)?
+    let date = core.napi.js_new(c.env, core.napi.js_global(c.env, "Date")?, [c.get(event, "at")?])?
+    let timestamp = c.text(c.method(date, "toISOString", [])?)?
+    let reason = match stage {
+        "reconcile" => "hit HTTP 409; retrying same message ID to reconcile",
+        "reconciled" => "reconciled after HTTP 409",
+        "rotate" => "confirmed HTTP 409 ID conflict; rotating message ID",
+        _ => if work_on(c, event, "rotated")? { "remained in HTTP 409 conflict after ID rotation" } else { "remained in HTTP 409 conflict" },
+    }
+    c.string("[${scope}] synthetic delivery ${reason} (${details} messageID=${message} status=409 at=${timestamp})")?
+}
+
+priv fn conflict_notify(c: Call, stage: str, id: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let options = c.arg(0)
+    let callback = c.get(options, "onConflict")?
+    if missing_value(c, callback)? { return }
+    let event = c.object()?
+    c.set(event, "stage", c.string(stage)?)?
+    if stage == "rotate" { c.set(event, "previousMessageId", c.arg(1))? }
+    c.set(event, "messageId", id)?
+    if stage == "unresolved" { c.set(event, "rotated", c.boolean(core.napi.js_is(c.env, c.arg(2), "rotated")?))? }
+    c.set(event, "at", c.call(c.get(options, "now")?, c.undefined(), [])?)?
+    let _ = c.call(callback, c.undefined(), [event])?
+}
+
+pub fn core_conflict_next(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.arg(1)
+    let phase = c.text(c.arg(2))?
+    let mode = c.text(c.arg(3))?
+    let value = c.arg(4)
+    if mode == "sent" {
+        if core.napi.js_same(c.env, value, c.boolean(false))? { return c.string("aborted")? }
+        if phase == "first" { return c.string("delivered")? }
+        if phase == "rotated" { return c.string("recovered")? }
+        conflict_notify(c, "reconciled", id)?
+        return c.string("reconciled")?
+    }
+    let current = c.get(c.arg(0), "isCurrent")?
+    if mode == "replacement" {
+        if !event_text(c, value)? || (!missing_value(c, current)? && !core.napi.js_truthy(c.env, c.call(current, c.undefined(), [])?)?) {
+            return c.string("aborted")?
+        }
+        conflict_notify(c, "rotate", value)?
+        return c.string("rotated")?
+    }
+    if !synthetic_conflict(c, value)? { return c.string("throw")? }
+    if phase != "rotated" {
+        if !missing_value(c, current)? && !core.napi.js_truthy(c.env, c.call(current, c.undefined(), [])?)? { return c.string("aborted")? }
+        if phase == "first" {
+            conflict_notify(c, "reconcile", id)?
+            return c.string("retry")?
+        }
+        if !missing_value(c, c.get(c.arg(0), "rotateId")?)? { return c.string("rotate")? }
+    }
+    conflict_notify(c, "unresolved", id)?
+    c.string("throw")?
+}

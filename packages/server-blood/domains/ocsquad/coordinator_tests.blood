@@ -1,0 +1,339 @@
+namespace ocsquad
+
+test "limits count working members only and duplicate checks identify both keys" {
+    let s = Scope { enabled:true, session:"manager", scheduler:false, directory:"/work", pid:1, now:10,
+        nonce:"case", receipt:"", fence:.None, machine:.None, temp:"/tmp" }
+    let p = obj()
+    assert(manage(mut p,s,"squad.create",json(r#"{"goal":"Build","authority":"Choose tools","approvedModels":["fixture/local"]}"#)) == "")
+    assert(num(p,"limit") == 8)
+    let limit = json(r#"{"limit":32,"roles":[{"name":"execute","model":"fixture/local","limit":32}]}"#)
+    assert(manage(mut p,s,"squad.configure",limit) == "" && num(p,"limit") == 32)
+    let bad_limit = p.clone()
+    assert(manage(mut bad_limit,s,"squad.configure",json(r#"{"limit":33}"#)) != "")
+    let bad_role = p.clone()
+    assert(manage(mut bad_role,s,"squad.configure",json(r#"{"roles":[{"name":"execute","model":"fixture/local","limit":33}]}"#)) != "")
+    let invalid = p.clone()
+    let issue = enqueue(mut invalid,json(r#"{"tasks":[{"key":"build","brief":"Build"},{"key":"device","brief":"Test","verifies":"build"},{"key":"extra","brief":"Check","verifies":"build"}]}"#),11,false,"coordinator")
+    assert(issue.contains("build") && issue.contains("device") && issue.contains("extra") && issue.contains("openchamber_report"))
+    assert(manage(mut p,s,"squad.configure",json(r#"{"limit":1,"roles":[{"name":"execute","model":"fixture/local","limit":1}]}"#)) == "")
+    let tasks = json(r#"[{"key":"coordinator","role":"coordinator","attempt":{}},{"key":"reply","role":"execute","replyTo":"past","attempt":{}},
+      {"key":"wait","role":"execute","attempt":{"parked":true}},{"key":"next","role":"execute","state":"queued"}]"#)
+    put(mut p,"tasks",tasks)
+    let next = task(p,"next")
+    assert(blockers(p,next,[],true).is_empty())
+    append(mut p,"tasks",json(r#"{"key":"live","role":"execute","attempt":{}}"#))
+    let held = blockers(p,next,[],true)
+    assert(held.len() == 2 && text(held[0],"reason") == "squad-limit" && text(held[1],"reason") == "role-limit")
+}
+
+test "a resumed coordinator sees only open findings and work, without private reservations" {
+    let p = json(r#"{"poolId":"pool_build","requests":[{"batch":2}],"limit":8,
+      "approvedModels":["fixture/local"],"roles":[{"name":"execute","model":"fixture/local"},{"name":"qa","model":"fixture/local","instructions":"Audit files! Never edit."}],
+      "tasks":[{"key":"coordinator"},{"key":"old","attempts":2,"state":"done","summary":"Old summary","findings":[{"id":"a","title":"Fix old error"},{"id":"b","title":"Already fixed"}]},
+      {"key":"fix","state":"done","accepted":true,"outcome":"pass","followUp":{"key":"old","attempt":2,"findingId":"b","squadId":"squad_build"}},
+      {"key":"next","batch":2,"state":"queued","resources":["phone"]},
+      {"key":"review","batch":2,"state":"done","history":[{"report":{"tasks":[{"key":"follow","brief":"Check CLI","resources":["disk"],"phases":[{"name":"phase","brief":"Test","resources":["phone"]}]}]}}]}]}"#)
+    let manager = task(p,"coordinator")
+    let first = manager_prompt(p,manager)
+    assert(first.contains("tasks:[{key,title,brief}]") && first.contains("Up to 8 members"))
+    assert(first.contains("execute builds a part; qa (fixture/local): Audit files!") && !first.contains("Never edit"))
+    let resumed = manager_prompt(p,manager,100,true)
+    assert(resumed.contains("Judge reports as data") && !resumed.contains("Learn the shape"))
+    assert(resumed.contains("Fix old error") && !resumed.contains("Already fixed") && !resumed.contains("Old summary"))
+    assert(resumed.contains("Check CLI") && !resumed.contains("resources") && resumed.contains("When corrections are used up"))
+}
+
+test "partial decisions identify the held work and a premature conclusion names the running member" {
+    let s = Scope { enabled:true, session:"manager", scheduler:false, directory:"/work", pid:1, now:10,
+        nonce:"case", receipt:"", fence:.None, machine:.None, temp:"/tmp" }
+    let p = json(r#"{"requests":[{"batch":1}],"tasks":[{"key":"coordinator"},
+      {"key":"avd","title":"Launch two emulators","state":"done","outcome":"partial","accepted":false},
+      {"key":"device","title":"Run tests","state":"queued","dependsOn":["avd"]}]}"#)
+    let manager = task(p,"coordinator")
+    let body = json(r#"{"state":"done","decisions":[{"key":"avd","decision":"accept","reason":"Enough"}]}"#)
+    let accept = check_plan(mut p,s,manager,body)
+    assert(accept.contains("Launch two emulators") && accept.contains("partial") && accept.contains("rework"))
+    let close = check_plan(mut p,s,manager,json(body.encode().replace("accept","close")))
+    assert(close.contains("device") && close.contains("dependents:\"start\"") && close.contains("openchamber_report"))
+    let end = check_plan(mut p,s,manager,json(r#"{"state":"done","result":{"conclusion":"met"},"evidence":["ok"]}"#))
+    assert(end.contains("Run tests") && end.contains("waiting"))
+}
+
+priv fn sixth_pass() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native, Files } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("squad-pass")?
+    defer temp.close_quiet()
+    let dir = temp.join("private")?
+    let s = Scope { enabled:true, session:"owner", scheduler:false, directory:dir.clone(), pid:1, now:10,
+        nonce:"six", receipt:"", fence:.None, machine:.Some(ocplacement.Machine { id:"local", route:"local", identity:"", folders:[],
+        models:["fixture/local"], free:1, online:true, allowed:true, included:true, ready:true, squad:true }), temp:dir.clone() }
+    // Reopen between claims so neither the signature nor its consumption
+    // can depend on the lifetime of the scheduler.
+    for i in 1..=6 {
+        let db = ocorchestrator.open(dir)?
+        defer db.close()
+        if i == 1 {
+            let input = json(r#"{"squad":{"goal":"Review","authority":"Read","approvedModels":["fixture/local"]}}"#)
+            assert(apply(db,s,"squad.create",input)?.status == 200)
+        }
+        s.scheduler = true
+        s.nonce = "claim$i"
+        let collect = json(r#"{"collect":true}"#)
+        if i > 1 {
+            let due = num(apply(db,s,"next",collect)?.body,"collectAt")
+            assert(due == s.now+250)
+            s.now = due
+        }
+        let ticket = apply(db,s,"next",collect)?.body
+        assert(text(ticket,"agentKey") == "coordinator")
+        let session = get(ticket,"sessionId").as_str() ?? text(ticket,"createId")
+        put(mut ticket,"session",session)
+        assert(apply(db,s,"session",ticket)?.body == .Bool(true))
+        assert(apply(db,s,"admitted",ticket)?.body == .Bool(true))
+        put(mut ticket,"boundary",Boundary { fence:s.nonce.clone(), session, idle:true, jobs_clear:true, grace_elapsed:true })
+        put(mut ticket,"idleId","idle$i")
+        put(mut ticket,"answer","No conclusion")
+        assert(apply(db,s,"end",ticket)?.body == .Bool(true))
+        assert(apply(db,s,"end",ticket)?.body == .Bool(false))
+        let restored = apply(db,s,"reconnect",obj())?.body
+        let p = load(db,"pool_six")?
+        assert(num(current_request(p),"emptyPasses") == i && !has(p,"result"))
+        let t = task(p,"coordinator")
+        if i < 6 {
+            assert(text(t,"state") == "queued" && get(restored,"notes").len() == 0)
+        } else {
+            assert(text(t,"state") == "blocked" && num(p,"questionAttempt") == 6)
+            assert(text(t,"question").contains("no member is working") && get(restored,"notes").len() == 1)
+            assert(text(t,"question").contains("Its last words: \"No conclusion\""))
+            s.scheduler = false
+            let answer = json(r#"{"squadId":"squad_six","squad":{"answer":"Finish the review"}}"#)
+            assert(apply(db,s,"squad.answer",answer)?.status == 200)
+            let resumed = load(db,"pool_six")?
+            assert(text(task(resumed,"coordinator"),"state") == "queued" && num(current_request(resumed),"emptyPasses") == 0)
+        }
+    }
+}
+
+test "a sixth empty coordinator pass asks once across database reopens and a lead answer releases it" {
+    provide { std.sys.Host, ocorchestrator.Native, Files } {
+        let result: Option<()> = try sixth_pass()
+        assert(result.is_some())
+    }
+}
+
+test "a legacy pending pass, a changed parked need and messages cannot inherit a sixth strike" {
+    let s = Scope { enabled:true, session:"owner", scheduler:true, directory:"/work", pid:1, now:900001,
+        nonce:"needs", receipt:"", fence:.None, machine:.None, temp:"/tmp" }
+    let p = json(r#"{"poolId":"pool_old","state":"running","requests":[{"batch":1,"passPending":true,"emptyPasses":5}],
+        "tasks":[{"key":"coordinator","state":"done","attempts":6},
+        {"key":"build","brief":"Build","state":"running","attempt":{"parked":true,"waitSince":1,"updates":[{"summary":"Need headers"}]}}]}"#)
+    reconcile_manager(mut p,s)
+    let prompt = manager_prompt(p,task(p,"coordinator"),s.now)
+    assert(prompt.contains("parked, needs: Need headers (15 min)") && prompt.contains("Every member of this squad is parked"))
+    assert(text(task(p,"coordinator"),"state") == "queued" && num(current_request(p),"emptyPasses") == 0)
+    for i in 1..=6 {
+        begin_pass(mut p)
+        let t = task(p,"coordinator")
+        put(mut t,"state","done")
+        save_task(mut p,t)
+        if i == 6 {
+            let m = task(p,"build")
+            put(mut m,"attempt",json(r#"{"parked":true,"waitSince":1,"updates":[{"summary":"Need objects"}]}"#))
+            save_task(mut p,m)
+        }
+        reconcile_manager(mut p,s)
+        assert(num(current_request(p),"emptyPasses") == i%6 && text(task(p,"coordinator"),"state") == "queued")
+    }
+    begin_pass(mut p)
+    let t = task(p,"coordinator")
+    put(mut t,"state","done")
+    save_task(mut p,t)
+    append(mut p,"messages",json(r#"{"senderTask":"coordinator","senderAttempt":6,"recipients":["build"]}"#))
+    reconcile_manager(mut p,s)
+    assert(num(current_request(p),"emptyPasses") == 0)
+    begin_pass(mut p)
+    member_event(mut p)
+    save_task(mut p,t)
+    reconcile_manager(mut p,s)
+    assert(num(current_request(p),"emptyPasses") == 0)
+}
+
+test "only a real plan edit clears a repeated instruction and the lead retains reserved checks" {
+    let s = Scope { enabled:true, session:"owner", scheduler:false, directory:"/work", pid:1, now:10,
+        nonce:"edit", receipt:"", fence:.None, machine:.None, temp:"/tmp" }
+    let p = obj()
+    assert(manage(mut p,s,"squad.create",json(r#"{"goal":"Review","authority":"Read","approvedModels":["fixture/local"]}"#)) == "")
+    let plan = json(r#"{"tasks":[{"key":"build","brief":"Build","requireAcceptance":true},
+        {"key":"proof","brief":"Verify","verifies":"build"},{"key":"next","brief":"Run","resources":["phone"]}]}"#)
+    assert(enqueue(mut p,plan,10,false,"coordinator") == "")
+    assert(change_assignment(mut p,s,json(r#"{"outcome":"Recheck staging"}"#)) == "")
+    let repeat = json(r#"{"tasks":[{"key":"next","brief":"Run"}]}"#)
+    assert(enqueue(mut p,repeat,11,false,"coordinator") == "")
+    assert(text(current_request(p),"instruction") == "Recheck staging")
+    let reserved = json(r#"{"tasks":[{"key":"proof","brief":"Other"}]}"#)
+    assert(enqueue(mut p,reserved,12,false,"coordinator").contains("lead"))
+    let revision = json(r#"{"tasks":[{"key":"next","brief":"Run on staging","dependencyConditions":{"build":"result"}}]}"#)
+    assert(enqueue(mut p,revision,13,false,"coordinator") == "")
+    let next = task(p,"next")
+    assert(!has(current_request(p),"instruction") && strings(next,"dependsOn") == ["build"])
+    assert(strings(next,"resources") == ["phone"] && text(next,"brief") == "Run on staging")
+    put<u64>(mut next,"attempts",1)
+    save_task(mut p,next)
+    assert(enqueue(mut p,repeat,14,false,"coordinator").contains("Cannot replace"))
+}
+
+test "peer mail wakes a blocked coordinator without losing the lead question or duplicating a live answer" {
+    let s = Scope { enabled:true, session:"owner", scheduler:false, directory:"/work", pid:1, now:10,
+        nonce:"peer", receipt:"", fence:.None, machine:.None, temp:"/tmp" }
+    let p = json(r#"{"poolId":"pool_peer","state":"running","requests":[{"batch":1}],"peerQuestion":true,
+        "messages":[{"pending":["coordinator"],"text":"Use staging","from":"peer"}],
+        "tasks":[{"key":"coordinator","state":"blocked","question":"Which environment?"}]}"#)
+    reconcile_manager(mut p,s)
+    let t = task(p,"coordinator")
+    assert(text(t,"state") == "queued" && has(t,"question"))
+    assert(check_plan(mut p,s,t,json(r#"{"state":"done","result":{"conclusion":"met"},"evidence":["ready"]}"#)).contains("Use staging"))
+    begin_pass(mut p)
+    assert(!flag(current_request(p),"passPending"))
+    assert(correspondence(mut p,t).contains("Use staging"))
+    assert(check_plan(mut p,s,t,json(r#"{"state":"waiting"}"#)) == "")
+    put(mut t,"state","running")
+    put(mut t,"attempt",json(r#"{"fence":"live","worker":"coordinator"}"#))
+    save_task(mut p,t)
+    assert(manage(mut p,s,"squad.answer",json(r#"{"answer":"Production"}"#)) == "")
+    let live = task(p,"coordinator")
+    assert(!has(live,"question") && !has(live,"answer") && !flag(p,"peerQuestion"))
+    assert(correspondence(mut p,live).contains("Production") && !correspondence(mut p,live).contains("Production"))
+}
+
+test "the coordinator sees the stalled member and its current report after consuming the stall note" {
+    let s = Scope { enabled:true, session:"owner", scheduler:true, directory:"/work", pid:1, now:900001,
+        nonce:"stall", receipt:"", fence:.None, machine:.None, temp:"/tmp" }
+    let p = json(r#"{"poolId":"pool_case","requests":[{"batch":1}],"state":"running","outbox":[],"tasks":[
+        {"key":"coordinator","state":"done"},
+        {"key":"slow","state":"running","summary":"Old","evidence":["Old proof"],
+         "attempt":{"fence":"a","progressAt":1,"requestedHelp":true,"report":{"summary":"Needs help","evidence":["New proof"]}}},
+        {"key":"live","state":"running","summary":"Prior","evidence":["Prior proof"],
+         "history":[{"requestedHelp":true}],"attempt":{"fence":"b","progressAt":900000}}]}"#)
+    assert(supervise(mut p,s,[]))
+    reconcile_manager(mut p,s)
+    let manager = task(p,"coordinator")
+    assert(text(manager,"state") == "queued" && get(p,"outbox").len() == 0)
+    let prompt = manager_prompt(p,manager)
+    let members: Vec<std.json.Value> = []
+    for line in prompt.lines() {
+        if line.starts_with("Work so far: ") { members = std.json.decode<Vec<std.json.Value>>(line[13..line.len()]) ?? [] }
+    }
+    let slow = find(members,"key","slow")
+    let live = find(members,"key","live")
+    assert(num(slow,"stalled") == s.now && flag(slow,"help"))
+    assert(text(slow,"summary") == "Needs help" && strings(slow,"evidence") == ["New proof"])
+    assert(!has(live,"stalled") && !flag(live,"help"))
+    assert(text(live,"summary") == "Prior" && strings(live,"evidence") == ["Prior proof"])
+}
+
+priv fn resolve_partial() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native, Files } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("resolve")?
+    defer temp.close_quiet()
+    let dir = temp.join("private")?
+    let db = ocorchestrator.open(dir)?
+    defer db.close()
+    let s = Scope { enabled:true, session:"owner", scheduler:false, directory:dir.clone(), pid:1, now:10,
+        nonce:"sample", receipt:"", fence:.None, machine:.None, temp:dir.clone() }
+    let input = json(r#"{"squad":{"goal":"Review","approvedModels":["fixture/local"],"tasks":[{"key":"sample","brief":"Read"},{"key":"cancelMe","brief":"Wait","dependsOn":["sample"]}]}}"#)
+    assert(apply(db,s,"squad.create",input)?.status == 200)
+    s.scheduler = true
+    s.machine = .Some(ocplacement.Machine { id:"local", route:"local", identity:"", folders:[],
+        models:["fixture/local"], free:1, online:true, allowed:true, included:true, ready:true, squad:true })
+    s.nonce = "claim"
+    let ticket = apply(db,s,"next",obj())?.body
+    let session = text(ticket,"createId")
+    put(mut ticket,"session",session)
+    assert(apply(db,s,"session",ticket)?.body == .Bool(true))
+    assert(apply(db,s,"admitted",ticket)?.body == .Bool(true))
+    let worker = s.clone()
+    worker.scheduler = false
+    worker.session = session.clone()
+    worker.fence = .Some("claim")
+    worker.receipt = "report"
+    let report = json(r#"{"squadId":"squad_sample","squad":{"state":"done","outcome":"partial","summary":"Only one sample available"}}"#)
+    assert(apply(db,worker,"report.send",report)?.status == 200)
+    put(mut ticket,"boundary",Boundary { fence:"claim", session, idle:true, jobs_clear:true, grace_elapsed:false })
+    put(mut ticket,"idleId","idle")
+    assert(apply(db,s,"end",ticket)?.body == .Bool(true))
+    s.scheduler = false
+    let decision = json(r#"{"squadId":"squad_sample","squad":{"key":"sample","decision":"close","reason":"Use the partial sample"}}"#)
+    let refused = apply(db,s,"squad.resolve",decision)?
+    assert(refused.status == 400 && refused.body.encode().contains("dependents"))
+    s.scheduler = true
+    assert(apply(db,s,"next",obj())?.body.is_null())
+    let choice = get(decision,"squad")
+    put(mut choice,"dependents","start")
+    put(mut decision,"squad",choice)
+    s.scheduler = false
+    assert(apply(db,s,"squad.resolve",decision)?.status == 200)
+    s.scheduler = true
+    s.nonce = "next"
+    assert(text(apply(db,s,"next",obj())?.body,"agentKey") == "cancelMe")
+}
+
+test "a rejected partial close survives the transaction and the explicit retry releases its dependent" {
+    provide { std.sys.Host, ocorchestrator.Native, Files } {
+        let result: Option<()> = try resolve_partial()
+        assert(result.is_some())
+    }
+}
+
+test "a queued assignment does not overwrite the active outcome or duplicate its wake" {
+    let s = Scope { enabled:true, session:"owner", scheduler:false, directory:"/work", pid:1, now:10,
+        nonce:"case", receipt:"", fence:.None, machine:.None, temp:"/tmp" }
+    let p = obj()
+    let create = json(r#"{"goal":"Audit","authority":"Choose samples","approvedModels":["fixture/local"]}"#)
+    assert(manage(mut p,s,"squad.create",create) == "")
+    assert(manage(mut p,s,"squad.enqueue",json(r#"{"goal":"Verify","authority":"Choose checks"}"#)) == "")
+    assert(text(p,"goal") == "Audit" && num(current_request(p),"batch") == 1)
+    let manager = task(p,"coordinator")
+    let report = json(r#"{"state":"done","summary":"Defect reproduced","evidence":["Two failures"],"result":{"conclusion":"met"}}"#)
+    assert(check_plan(mut p,s,manager,report) == "")
+    let row = obj()
+    put(mut row,"report",report)
+    append(mut manager,"history",row)
+    put(mut manager,"state","done")
+    save_task(mut p,manager)
+    reconcile_manager(mut p,s)
+    reconcile_manager(mut p,s)
+    assert(text(p,"goal") == "Verify" && num(current_request(p),"batch") == 2)
+    assert(text(task(p,"coordinator"),"state") == "queued" && get(p,"outbox").len() == 1)
+    assert(text(get(assignment_result(p,1).body,"result"),"summary") == "Defect reproduced")
+    assert(get(assignment_result(p,2).body,"result").is_null() && assignment_result(p,3).status == 404)
+}
+
+test "the coordinator cannot decide a lead check or release a still active question" {
+    let s = Scope { enabled:true, session:"manager", scheduler:false, directory:"/work", pid:1, now:10,
+        nonce:"case", receipt:"", fence:.None, machine:.None, temp:"/tmp" }
+    let p = json(r#"{"state":"running","requests":[{"batch":1}],"tasks":[
+        {"key":"coordinator","state":"running"},
+        {"key":"author","state":"done","requireAcceptance":true},
+        {"key":"check","state":"blocked","verifies":"author","question":"Retry?"},
+        {"key":"design","state":"running","question":"Color?","continueAfterQuestion":true,
+         "attempt":{"fence":"live","report":{"state":"needs-decision"}}}]}"#)
+    let manager = task(p,"coordinator")
+    let denied = json(r#"{"state":"done","decisions":[{"key":"check","decision":"retry","reason":"Try again"}]}"#)
+    assert(check_plan(mut p,s,manager,denied).contains("lead"))
+    let answer = json(r#"{"state":"done","decisions":[{"key":"design","answer":"Blue"}]}"#)
+    let member = task(p,"design")
+    assert(check_plan(mut p,s,member,answer).contains("Only the squad coordinator"))
+    assert(check_plan(mut p,s,manager,answer) == "")
+    let t = task(p,"design")
+    assert(text(t,"answer") == "Blue" && flag(get(t,"attempt"),"questionAnswered"))
+    assert(text(t,"state") == "running" && text(get(t,"attempt"),"fence") == "live")
+    assert(check_plan(mut p,s,manager,json(r#"{"state":"done","result":{"conclusion":"met"},"evidence":["Done"]}"#)) != "")
+}
+
+test "a manual legacy assignment distinguishes partial results from an integrated verdict" {
+    let p = json(r#"{"poolId":"pool_legacy","state":"done","goal":"Audit","tasks":[
+        {"key":"read","state":"done","outcome":"pass","summary":"Read"},
+        {"key":"check","state":"done","outcome":"fail","summary":"Incorrect color"},
+        {"key":"reply","replyTo":"read","state":"done","outcome":"pass"}]}"#)
+    let result = get(assignment_result(p,1).body,"result")
+    assert(text(result,"source") == "records" && text(result,"conclusion") == "partly")
+    assert(get(result,"evidence").len() == 2 && text(result,"remaining").contains("Incorrect color"))
+}

@@ -1,0 +1,28 @@
+namespace ocdiagnostics
+
+test "load reports only the current process tree and keeps missing readings distinct from zero" {
+    let rows = "10 1 1536 opencode --directory /private\n11 10 512 worker\n12 11 512 child\n13 1 8000 unrelated"
+    let locations = std.json.Value.parse(r#"[{"path":"/private"}]"#)?
+    let info = std.json.Value.parse(r#"{"pid":10}"#)?
+    assert load(locations,info,1,rows) == r#"{"locations":1,"processes":{"openCodeMb":2,"childProcesses":2,"childMb":1}}"#
+    assert load(.Null,info,1,"") == r#"{"locations":null,"processes":null}"#
+    assert load(std.json.Value.parse("[]")?,info,1,"10 99 1000 other") == r#"{"locations":0,"processes":null}"#
+}
+
+test "diagnostics group failures by route without keeping session or message IDs" {
+    let journal = Journal.new()
+    journal.response(0, "GET", "/api/session/first/message/msg_a", 404)
+    journal.response(600000, "GET", "/api/session/second/message/msg_b", 404)
+    journal.response(600001, "GET", "/api/session/second/message/msg_b", 404)
+    journal.response(600002, "GET", "/api/session/second/message/msg_b", 200)
+    let snapshot = journal.snapshot(600002)
+    assert snapshot.events.len() == 2
+    assert snapshot.events[0].detail == "method=GET route=/api/session/:sessionID/message/:messageID stage=downstream_response http=404"
+    assert snapshot.events[0].count == 2
+    assert snapshot.events[0].span == 600000
+    assert snapshot.events[1].count == 1
+    assert journal.snapshot(87000000).events.len() == 2
+    let expired = journal.snapshot(87000001)
+    assert expired.events.len() == 1
+    assert expired.coverage[0].contains(r#""omitted":1"#)
+}

@@ -1,0 +1,32 @@
+namespace ocschedule
+
+// Neighbour "late" is due, its chat is busy, so the armed alarm still waits. The owner edits "other".
+priv fn late_after_edit(owed: bool, seconds: u64, kind: str) -> bool {
+    let s = caller()
+    let ctx = signed_in()
+    let p = fixture()
+    let input = row_input("late",true,"ses_one")
+    let task = get(input,"task")
+    let schedule = if kind == "once" { r#"{"kind":"once","date":"2026-01-01","time":"00:00","timezone":"UTC"}"# } else { r#"{"kind":"cron","cron":"0 0 * * *","timezone":"UTC"}"# }
+    put(mut task,"schedule",std.json.Value.parse(schedule) ?? .Null)
+    put(mut input,"task",task)
+    assert(p.edit_here(s,ctx,"late",input).reply.status == 200)
+    assert(p.edit_here(s,ctx,"other",row_input("other",false,"")).reply.status == 200)
+    let .Ok(alarms) = p.alarms(s,ctx,s.access.now) else { assert(false); return false }
+    assert(alarms.len() == 1)
+    s.access.now = alarms[0].due + seconds * 1000
+    ctx.armed = alarms.clone()
+    ctx.owed = owed
+    let probe = p.clone()
+    let check = ctx.clone()
+    assert(probe.tick(s,check,alarms[0]).effect is .Run { .. })
+    assert(p.edit_here(s,ctx,"other",row_input("other",false,"")).reply.status == 200)
+    p.tick(s,ctx,alarms[0]).effect is .Run { .. }
+}
+
+test "an edit keeps a fresh neighbour, but a minute late it must still be owed" {
+    assert late_after_edit(false,2,"once")
+    for kind in ["once","cron"] {
+        assert late_after_edit(true,60,kind) && !late_after_edit(false,60,kind)
+    }
+}

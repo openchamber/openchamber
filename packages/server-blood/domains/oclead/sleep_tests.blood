@@ -1,0 +1,50 @@
+namespace oclead
+
+test "the entry carries the brief without old work notes and a brief without a goal gives no note" {
+    let old = "# Goal\nShip it\n$LEGACY_NOTES\n## Strands\n### relay-fix\nStuck\n## Rules\nAsk first"
+    let entry = brief_entry("/p/leads/ses_a.md",old)
+    assert(entry.contains("/p/leads/ses_a.team.md") && entry.contains("older work notes omitted"))
+    assert(entry.ends_with("Current brief:\n# Goal\nShip it\n## Rules\nAsk first"))
+    assert(has_direction(old) && !has_direction(" \n") && !has_direction("$LEGACY_NOTES\n### relay-fix\nStuck"))
+    assert(brief_entry("/p/leads/ses_a.md","").ends_with("No brief yet."))
+    assert(brief_entry("/p/leads/ses_a.md","é".repeat(12001)).contains("12001 characters, 1 over"))
+}
+
+test "an old digest keeps its open cards by the ID they were answered under" {
+    let id = legacy_id("Keep it?")
+    let lead = parsed("{\"digest\":{\"needsYou\":[\"Keep it?\",\"Ship it?\"],\"suggestions\":[\"Test phones\"],\"updatedAt\":7},\"answered\":[\"$id@7\"]}")
+    let kept = sleep_digest(lead)
+    assert(rows(field(kept,"questions")).len() == 1 && text(rows(field(kept,"questions"))[0],"title") == "Ship it?")
+    assert(strings(field(kept,"suggestions")) == ["Test phones"] && sleep_digest(.Null).is_null())
+}
+
+priv fn refreshed(body: str) -> (std.json.Value, std.json.Value, bool) needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("lead-sleep")?
+    defer temp.close_quiet()
+    let db = ocorchestrator.open(temp.join("private")?)?
+    defer db.close()
+    let entry: std.json.Value = .Null
+    let consumed = false
+    let scope = Scope { authorized: true, caller: "callback", session: "", now: 101 }
+    let reply = apply(db,scope,"lead-compaction",parsed(r#"{"sessionID":"ses_a"}"#)) { req =>
+        if req.op == "session" { return ok(parsed(r#"{"id":"ses_a","metadata":{"openchamber":{"lead":{"at":1}}}}"#)) }
+        if req.op == "brief" { return ok(parsed("{\"file\":\"/x.md\",\"body\":$body}")) }
+        if req.op == "sleep" { return ok(parsed(r#"{"sessionID":"ses_a","at":100,"inputID":"m","running":"m"}"#)) }
+        if req.op == "entry" { entry = req.data.clone() }
+        if req.op == "consumeSleep" { consumed = true }
+        ok(if req.op == "children" { parsed("[]") } else { .Null })
+    }?
+    (field(reply.body,"summary"),entry,consumed)
+}
+
+test "a lead without a written brief keeps the model's summary" {
+    provide { std.sys.Host, ocorchestrator.Native } {
+        for body in ["null","\"\"","\" \\n\""] {
+            let (summary,entry,consumed) = refreshed(body)?
+            assert(summary.is_null() && consumed && text(entry,"brief").ends_with("No brief yet."))
+        }
+        let (summary,entry,_) = refreshed("\"# Goal\"")?
+        assert((summary.as_str() ?? "").starts_with("This lead slept") && text(entry,"brief").ends_with("Current brief:\n# Goal"))
+        assert(field(entry,"decisions") == .Str(""))
+    }
+}

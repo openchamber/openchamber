@@ -1,0 +1,98 @@
+namespace core
+
+pub fn core_goal_verdict(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let scores = c.arg(0)
+    if core.napi.js_f64(c.env, c.get(scores, "needs_user")?)? >= 0.5 { return c.string("blocked")? }
+    if core.napi.js_f64(c.env, c.get(scores, "all_done")?)? >= 0.5 && core.napi.js_f64(c.env, c.get(scores, "remaining")?)? < 0.5 { return c.string("complete")? }
+    c.string("continue")?
+}
+
+pub fn core_goal_excerpt(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = c.arg(0)
+    let marker = c.arg(1)
+    let answer = missing_value(c, marker)?
+    let limit = if answer { 10000.0 } else { core.napi.js_f64(c.env, c.arg(2))? }
+    if summary_length(c.text(text)?) <= limit { return text }
+    let half = if answer { 2000.0 } else { ((limit - summary_length(c.text(marker)?)) / 2.0).to_u64().to_f64() }
+    let left = c.method(text, "slice", [c.number(0.0)?, c.number(half)?])?
+    let right = c.method(text, "slice", [c.number(if answer { -8000.0 } else { -half })?])?
+    if !answer { return c.method(left, "concat", [marker, right])? }
+    c.method(c.method(left, "trimEnd", [])?, "concat", [c.string("\n[…]\n")?, c.method(right, "trimStart", [])?])?
+}
+
+priv fn goal_string(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? is .Text { return value }
+    c.string("")?
+}
+
+pub fn core_goal_event(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mode = c.text(c.arg(0))?
+    let payload = c.arg(1)
+    if mode == "isArchived" { return c.boolean(core.napi.js_truthy(c.env, event_field(c, event_field(c, payload, "time")?, "archived")?)?) }
+    if !core.napi.js_is(c.env, event_field(c, payload, "type")?, mode)? {
+        if mode == "session.archived" { return c.string("")? }
+        return c.null()
+    }
+    let props = c.get(payload, "properties")?
+    let info = event_field(c, props, "info")?
+    let id = event_field(c, props, "sessionID")?
+    let out = c.object()?
+    match mode {
+        "session.archived" => return goal_string(c, id)?,
+        "session.updated" => {
+            let session = event_field(c, info, "id")?
+            if !event_text(c, session)? { return c.null() }
+            c.set(out, "sessionId", session)?
+            for key in ["directory", "parentID"] { c.set(out, key, goal_string(c, c.get(info, key)?)?)? }
+        },
+        "session.idle" => {
+            if !event_text(c, id)? || !work_on(c, props, "aborted")? { return c.null() }
+            c.set(out, "sessionId", id)?
+        },
+        _ => {
+            let status = c.call(c.arg(2), c.undefined(), [payload])?
+            if missing_value(c, status)? { return c.null() }
+            out = draft_pick(c, status, ["sessionId", "type"])?
+            let directory = event_field(c, props, "directory")?
+            if !event_text(c, directory)? { directory = goal_string(c, event_field(c, info, "directory")?)? }
+            c.set(out, "directory", directory)?
+        },
+    }
+    out
+}
+
+pub fn core_goal_resume(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let methods = c.arg(0)
+    for row in folder_rows(c, c.arg(1))? {
+        if core.napi.js_truthy(c.env, c.get(c.arg(2), "aborted")?)? || !core.napi.js_truthy(c.env, c.call(c.get(methods, "canRun")?, c.undefined(), [])?)? { break }
+        let id = event_field(c, row, "id")?
+        if !event_text(c, id)? || core.napi.js_truthy(c.env, c.call(c.get(methods, "isTracked")?, c.undefined(), [id])?)? { continue }
+        if !core.napi.js_truthy(c.env, c.call(c.get(methods, "isActiveGoal")?, c.undefined(), [row])?)? { continue }
+        let directory = goal_string(c, event_field(c, c.get(row, "location")?, "directory")?)?
+        let _ = c.call(c.get(methods, "arm")?, c.undefined(), [id, directory])?
+    }
+    c.undefined()
+}
+
+pub fn core_goal_new(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let goal = c.object()?
+    let now = c.arg(0)
+    let file = core.napi.js_is_true(c.env, c.arg(3))?
+    c.set(goal, "id", c.arg(1))?
+    c.set(goal, "objective", if file { c.string("")? } else { c.arg(2) })?
+    c.set(goal, "objectiveFile", c.boolean(file))?
+    c.set(goal, "status", c.string("active")?)?
+    c.set(goal, "tokenBudget", if core.napi.js_truthy(c.env, c.arg(4))? { c.arg(4) } else { c.null() })?
+    for key in ["tokensUsed", "turnsUsed", "blockedStreak"] { c.set(goal, key, c.number(0.0)?)? }
+    for key in ["note", "statusReason", "lastAccountedMessageID"] { c.set(goal, key, c.string("")?)? }
+    c.set(goal, "createdAt", now)?
+    c.set(goal, "updatedAt", now)?
+    goal
+}
+
+pub fn core_goal_budget(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let limit = c.get(c.arg(0), "tokenBudget")?
+    if missing_value(c, limit)? { return c.null() }
+    let remaining = core.napi.js_f64(c.env, limit)? - delta_count(c, c.arg(0), "tokensUsed")?
+    c.number(if remaining > 0.0 { remaining } else { 0.0 })?
+}

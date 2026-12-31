@@ -1,0 +1,251 @@
+namespace server
+
+priv fn gr_votes(doc: std.json.Value) -> bool {
+    let .Object { keys, values } = doc else { return false }
+    if keys.len() > 16 { return false }
+    for i in 0..keys.len() {
+        let label = keys.get(i)
+        if label.len() > 64 || !scm_project_part(label) || label.contains(".") ||
+            label.starts_with("-") || label.starts_with("_") { return false }
+        let vote = values.get(i).as_i64() ?? return false
+        if vote < -10 || vote > 10 { return false }
+    }
+    true
+}
+
+priv fn gr_plan(route: u32, doc: std.json.Value, target: std.json.Value) -> Option<ForgePlan> {
+    let number = gl_id(target,"number")
+    let sha = field_text(target,"headSha")
+    if (!sha.is_empty() || route == 2532 || route == 2533 || route == 2542 || route == 2555) &&
+        (sha.len() != 40 || !hub_sha(sha)) { return .None }
+    let payload = std.json.object()
+    let path = ""
+    let count: u64 = 9
+    match route {
+        2532 => {
+            let votes = doc.get("votes") ?? std.json.object().finish()
+            if !gr_votes(votes) { return .None }
+            if hub_given(doc,"votes") { count += 1 }
+            let publish = (doc.get("publishDrafts") ?? .Bool(false)).as_bool()?
+            if hub_given(doc,"publishDrafts") { count += 1 }
+            if hub_given(doc,"body") {
+                payload.push("message",.Str(fw_text(doc,"body",true)?))
+                count += 1
+            } else if votes.len() == 0 && !publish { return .None }
+            payload.push("labels",votes)
+            payload.push("drafts",.Str("PUBLISH_ALL_REVISIONS"))
+            path = "/revisions/$sha/review"
+        },
+        2533 => {
+            if field_text(doc,"method") != "submit" { return .None }
+            count += 1
+            path = "/submit"
+        },
+        2538 => path = "/ready",
+        2539 => path = "/wip",
+        2542 => {
+            let file = fw_text(doc,"path",true)?
+            let side = field_text(doc,"side")
+            if gl_units(file) > 4096 || (side != "old" && side != "new") { return .None }
+            payload.push("path",.Str(file))
+            payload.push("message",.Str(fw_text(doc,"body",true)?))
+            if side == "old" { payload.push("side",.Str("PARENT")) }
+            count += 3
+            if hub_given(doc,"line") {
+                let line = gl_id(doc,"line")
+                if line == 0 { return .None }
+                payload.push("line",std.json.Value.from_u64(line))
+                count += 1
+                if hub_given(doc,"startLine") {
+                    let start = gl_id(doc,"startLine")
+                    if start == 0 || start >= line { return .None }
+                    let range = std.json.object()
+                    range.push("start_line",std.json.Value.from_u64(start))
+                    range.push("end_line",std.json.Value.from_u64(line+1))
+                    range.push("start_character",std.json.Value.from_u64(0))
+                    range.push("end_character",std.json.Value.from_u64(0))
+                    payload.push("range",range.finish())
+                    count += 1
+                }
+            }
+            path = "/revisions/$sha/drafts"
+        },
+        2543 | 2544 => {
+            path = fw_text(doc,"commentId",true)?
+            count += 1
+            if route == 2543 {
+                payload.push("message",.Str(fw_text(doc,"body",true)?))
+                count += 1
+            }
+        },
+        2545 => {},
+        2546 | 2555 => {
+            payload.push("message",.Str(fw_text(doc,"body",true)?))
+            count += 1
+            path = "/revisions/current/review"
+            if route == 2555 {
+                path = fw_text(doc,"threadId",true)?
+                count += 1
+            }
+        },
+        2549 => {
+            path = match field_text(doc,"state") { "open" => "/restore", "closed" => "/abandon", _ => return .None }
+            count += 1
+        },
+        2553 => {
+            payload.push("ids",hub_strings(gl_names(change_field(doc,"reviewers"),false)?))
+            count += 1
+        },
+        _ => return .None,
+    }
+    if doc.len() != count { return .None }
+    .Some(ForgePlan { route, number, pull: true, head: field_text(target,"head"), base: field_text(target,"base"),
+        sha, path, body: payload.finish().encode() })
+}
+
+priv fn gr_target(plan: ForgePlan, item: std.json.Value, digest: str) -> Option<ForgeOutcome> {
+    let sha = field_text(item,"headSha")
+    let base = field_text(item,"base")
+    let head = field_text(item,"head")
+    if gl_id(item,"number") != plan.number || sha.is_empty() || head.is_empty() || base.is_empty() ||
+        (!plan.sha.is_empty() && plan.sha != sha) || (!plan.head.is_empty() && plan.head != head) ||
+        (!plan.base.is_empty() && plan.base != base) { return .None }
+    .Some(ForgeOutcome { digest: digest.clone(), head, base, sha, merged: false })
+}
+
+priv struct GrPost {
+    method: http.Method = .Post
+    path: str
+    body: str = "{}"
+}
+
+priv fn gr_draft_edits(plan: ForgePlan, drafts: std.json.Value) -> Option<Vec<GrPost>> {
+    let .Object { values, .. } = drafts else { return .None }
+    let calls: Vec<GrPost> = []
+    for i in 0..values.len() {
+        let notes = values.get(i)
+        if !notes.is_array() { return .None }
+        for j in 0..notes.len() {
+            let note = notes.at(j) ?? return .None
+            let id = field_text(note,"id")
+            if plan.route != 2545 && plan.path != id { continue }
+            let patch = gl_id(note,"patch_set")
+            if id.is_empty() || id == "." || id == ".." || patch == 0 { return .None }
+            let edit = plan.route == 2543
+            calls.push(GrPost { method: if edit { .Put } else { .Delete },
+                path: "/revisions/$patch/drafts/${gr_encoded(id)}", body: if edit { plan.body.clone() } else { "" } })
+        }
+    }
+    if plan.route != 2545 && calls.len() != 1 { return .None }
+    .Some(calls)
+}
+
+priv fn gr_reviewers(raw: std.json.Value, data: std.json.Value) -> Option<Vec<GrPost>> {
+    let wanted = gl_names(change_field(data,"ids"),false)?
+    let present: Vec<str> = []
+    let rows = change_field(change_field(raw,"reviewers"),"REVIEWER")
+    for i in 0..rows.len() {
+        let id = gl_id(rows.at(i) ?? return .None,"_account_id")
+        if id == 0 { return .None }
+        present.push("$id")
+    }
+    let calls: Vec<GrPost> = []
+    for id in wanted {
+        if !present.contains(id) { calls.push(GrPost { path: "/reviewers", body: "{\"reviewer\":\"$id\"}" }) }
+    }
+    for id in present {
+        if !wanted.contains(id) { calls.push(GrPost { path: "/reviewers/$id/delete" }) }
+    }
+    .Some(calls)
+}
+
+priv fn gr_recover(plan: ForgePlan, g: ScmGrant, digest: str, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<ScmReply>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    match plan.route {
+        2533 | 2538 | 2539 | 2549 | 2553 => {},
+        _ => return .None,
+    }
+    let root = "/changes/${gr_encoded(gr_project(g.binding))}~${plan.number}"
+    let raw = gr_get(g,"$root?o=CURRENT_REVISION&o=DETAILED_LABELS&o=DETAILED_ACCOUNTS",dir,config,meta,pages)?
+    let item = gr_change(g,raw)?
+    let outcome = gr_target(plan,item,digest)?
+    let result = std.json.object()
+    let state = field_text(item,"state")
+    let draft = change_field(item,"draft") == .Bool(true)
+    if plan.route == 2553 {
+        let data = std.json.Value.parse(plan.body) ?? return .None
+        if !gr_reviewers(raw,data)?.is_empty() { return .None }
+    } else if plan.route == 2549 {
+        let wanted = if plan.path == "/abandon" { "closed" } else { "open" }
+        if state != wanted { return .Some(scm_error(409,"SOURCE_CONTROL_MUTATION_NOT_APPLIED")) }
+        result.push("state",.Str(state))
+    } else {
+        if (plan.route == 2533 && state != "merged") || (plan.route == 2538 && draft) || (plan.route == 2539 && !draft) {
+            return .Some(scm_error(409,"SOURCE_CONTROL_MUTATION_NOT_APPLIED"))
+        }
+        let key = if plan.route == 2533 { "merged" } else if plan.route == 2538 { "ready" } else { "draft" }
+        result.push(key,.Bool(true))
+    }
+    .Some(fw_receipt(g,plan,outcome,true,result.finish()))
+}
+
+priv fn gr_run(plan: ForgePlan, g: ScmGrant, digest: str, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut tx: ForgeTx) -> ScmReply
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let failed = scm_error(502,"MALFORMED_PROVIDER_RESPONSE")
+    let invalid = scm_error(409,"SOURCE_CONTROL_MUTATION_TARGET_INVALID")
+    let mismatch = scm_error(409,"SOURCE_CONTROL_MUTATION_TARGET_MISMATCH")
+    let root = "/changes/${gr_encoded(gr_project(g.binding))}~${plan.number}"
+    let raw = gr_get(g,"$root?o=CURRENT_REVISION&o=LABELS&o=DETAILED_ACCOUNTS",dir,config,meta,pages) ?? return failed
+    let item = gr_change(g,raw) ?? return invalid
+    let outcome = gr_target(plan,item,digest) ?? return mismatch
+    let route = plan.route
+    let data = std.json.Value.parse(plan.body) ?? return invalid
+    let result = std.json.object()
+    let calls: Vec<GrPost> = []
+    if route >= 2543 && route <= 2545 {
+        let drafts = gr_get(g,"$root/drafts",dir,config,meta,pages) ?? return failed
+        calls = gr_draft_edits(plan,drafts) ?? return invalid
+    } else if route == 2553 {
+        calls = gr_reviewers(raw,data) ?? return invalid
+    } else if route == 2555 {
+        let comments = gr_get(g,"$root/comments",dir,config,meta,pages) ?? return failed
+        calls.push(gr_reply(plan,gl_id(item,"revisionNumber"),comments) ?? return invalid)
+    } else {
+        if route == 2532 {
+            let commented = hub_given(data,"message")
+            if !commented && change_field(data,"labels").len() == 0 {
+                let drafts = gr_get(g,"$root/drafts",dir,config,meta,pages) ?? return failed
+                if (gr_notes(drafts) ?? return failed).is_empty() { return scm_error(422,"SOURCE_CONTROL_MUTATION_NOT_APPLIED") }
+            }
+            result.push("commented",.Bool(commented))
+        }
+        if route == 2538 || route == 2539 {
+            result.push(if route == 2538 { "ready" } else { "draft" },.Bool(true))
+            if (change_field(item,"draft") == .Bool(true)) == (route == 2539) {
+                return fw_done(g,plan,outcome,result.finish())
+            }
+        }
+        calls.push(GrPost { method: if route == 2542 { .Put } else { .Post }, path: plan.path.clone(), body: plan.body.clone() })
+    }
+    for call in calls {
+        let answer = fw_send(call.method,"$root${call.path}",call.body,g,dir,config,meta,pages,mut tx) ?? return fw_error(tx)
+        if !field_text(answer,"error").is_empty() {
+            if tx.sent == 1 { tx.refused = 400 }
+            return fw_error(tx)
+        }
+        if route == 2532 || route == 2546 || route == 2555 {
+            if !answer.is_object() { return failed }
+        } else if route == 2533 {
+            if !answer.is_object() { return failed }
+            result.push("merged",.Bool(field_text(answer,"status") == "MERGED"))
+        } else if route == 2542 && field_text(answer,"id").is_empty() { return failed }
+        else if route == 2549 {
+            let closed = plan.path == "/abandon"
+            if field_text(answer,"status") != (if closed { "ABANDONED" } else { "NEW" }) { return failed }
+            result.push("state",.Str(if closed { "closed" } else { "open" }))
+        }
+    }
+    fw_done(g,plan,outcome,result.finish())
+}

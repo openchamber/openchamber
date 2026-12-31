@@ -73,7 +73,7 @@ const clickSave = async () => {
 
 const renderEditor = async () => {
   const { createRoot } = await import('react-dom/client');
-  const { createWebAPIs } = await import('../../../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../../../browser/src/api/index');
   const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
   const { I18nProvider } = await import('@/lib/i18n');
   const { GitIdentityEditorDialog } = await import('./GitIdentityEditorDialog');

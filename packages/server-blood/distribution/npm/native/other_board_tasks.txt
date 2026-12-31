@@ -1,0 +1,3 @@
+board.tasks board_tasks call
+board.squadDetail board_squad_detail call
+board.followUps board_follow_ups call

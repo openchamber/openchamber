@@ -1,0 +1,387 @@
+namespace server
+
+priv fn held_writes(config: Access, held: u64) -> std.sync.Mutex<FileWrites> needs { std.os.Libc } {
+    let writes = file_writes(config)
+    writes.with { mut state => state.next = held }
+    writes
+}
+
+// Real HTTP bytes through the real admission and handler. Only the reactor
+// and its worker lane are absent.
+priv layer FileApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, held: u64): http.App
+    needs { FileClone, FetchNative, std.sys.Random, std.sys.Process, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let writes: std.sync.Mutex<FileWrites> = held_writes(config, held)
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Post, "/api/fs/write", 1700)?
+        b.add(http.Method.Post, "/api/fs/create", 1701)?
+        b.add(http.Method.Post, "/api/fs/mkdir", 1702)?
+        b.add(http.Method.Post, "/api/fs/rename", 1703)?
+        b.add(http.Method.Post, "/api/fs/delete", 1704)?
+        b.add(http.Method.Post, "/api/fs/clone", 1709)?
+        // Lets the ticket that holds the queue finish.
+        b.add(http.Method.Post, "/release", 1)?
+        b.add(http.Method.Post, "/queued", 2)?
+    }
+    fn handle(mut req: http.Request) -> http.Response {
+        if req.route_id == 1 {
+            writes.with { mut state => state.serving = held }
+            return http.Response.text(200, "released")
+        }
+        if req.route_id == 2 {
+            let queued = writes.with { mut state => state.next - state.serving }
+            return http.Response.text(200, "$queued")
+        }
+        match admission(req, config, BrowserSession {}) {
+            .Proceed => provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } {
+                file_mutation(req, http.RequestMeta { request_id: 7, conn_id: http.ConnId { slot: 1, gen: 1 } }, config, "/home", pages, writes)
+            },
+            .Reply(answer) => answer,
+            _ => problem(500, "Unexpected verdict"),
+        }
+    }
+}
+
+priv const TEST_TOKEN: str = "synthetic-local-token-for-file-tests"
+
+priv fn post(action: str, body: str) -> http.TestReq {
+    http.TestReq.post("/api/fs/$action").host("localhost:4321").bearer(TEST_TOKEN).body_json(body)
+}
+
+priv fn sent(req: http.TestReq, status: u16, part: str) needs { http.App, std.test.Asserts } {
+    let res = http.call_req(req)
+    let text = std.text.from_utf8_lossy(res.body)
+    if res.status != status || !text.contains(part) { std.test.fail_msg("expected $status $part, got ${res.status} $text") }
+}
+
+priv fn file_fixture(name: str) -> Access needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let root = "/tmp/opencode/$name"
+    let home = "/tmp/opencode/oc-profile-$name"
+    std.sys.Fs.make_dir_all(root)?
+    std.sys.Fs.make_dir_all(home)?
+    let dir = std.os.DirFd.open_dir(home)?
+    defer dir.close_quiet()
+    std.os.fchmod(dir.raw_fd(), 0o700)?
+    Access { port: 4321, token: TEST_TOKEN, root, upstream: 0, profile: profile(home, root) }
+}
+
+priv fn live(pages: std.sync.Shared<std.sync.Mutex<Pages>>) {
+    pages.with_mutex { mut p => p.calls.insert(1, CallTicket { id: 7, browser: 0, until: 0, writing: true }) }
+}
+
+test "file routes save, create and refuse like the web server" {
+    provide { FileClone, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        let config = file_fixture("fs-routes")?
+        let root = config.root.clone()
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        live(pages)
+        provide { FileApp(config, pages, 0) } {
+            sent(post("write", "{\"path\":\"$root/docs/a.txt\",\"content\":\"one\"}"), 200, "{\"success\":true,\"path\":\"$root/docs/a.txt\"}")
+            assert std.sys.Fs.read_text("$root/docs/a.txt")? == "one"
+            sent(post("write", "{\"path\":\"$root/docs/a.txt\",\"content\":\"\"}"), 200, "\"success\":true")
+            assert std.sys.Fs.read_text("$root/docs/a.txt")? == ""
+            sent(post("create", "{\"path\":\"$root/docs/a.txt\"}"), 409, "already-exists")
+            sent(post("create", "{\"path\":\"$root/new.ts\"}"), 200, "$root/new.ts")
+            sent(post("mkdir", "{\"path\":\"$root/x/y\"}"), 200, "$root/x/y")
+            sent(post("mkdir", "{\"path\":\"$root/z\",\"allowOutsideWorkspace\":true}"), 403, "requires a grant")
+            sent(post("write", "{\"path\":\"$root/x\",\"content\":\"\"}"), 500, "\"EISDIR: illegal operation on a directory, open '$root/x'\"")
+            std.os.symlink("x/y", "$root/folder-link")?
+            sent(post("write", "{\"path\":\"$root/folder-link\",\"content\":\"\"}"), 500, "\"EISDIR: illegal operation on a directory, open '$root/x/y'\"")
+            sent(post("write", "{\"path\":\"$root\",\"content\":\"\"}"), 500, "\"EISDIR: illegal operation on a directory, open '$root'\"")
+            sent(post("write", "{\"path\":\"$root/b\"}"), 400, "Content is required")
+            sent(post("write", "{\"content\":\"b\"}"), 400, "Path is required")
+            sent(post("write", "{\"path\":\"/tmp/opencode/elsewhere\",\"content\":\"b\"}"), 400, "outside of active workspace")
+            sent(post("write", "[]"), 400, "Invalid JSON")
+            std.os.symlink("/tmp/opencode", "$root/out")?
+            sent(post("write", "{\"path\":\"$root/out/elsewhere\",\"content\":\"b\"}"), 403, "Access denied")
+            let old: Vec<u8> = [67, 233, 10]
+            std.sys.Fs.write("$root/legacy", old)?
+            sent(post("write", "{\"path\":\"$root/legacy\",\"content\":\"\u{1f600}\"}"), 422, "\"reason\":\"unencodable\",\"encoding\":\"windows-1252\",\"character\":\"\u{1f600}\"")
+            sent(post("write", "{\"path\":\"$root/legacy\",\"content\":\"b\",\"encoding\":\"utf-8\"}"), 409, "encoding-changed")
+            assert !std.sys.Fs.exists("/tmp/opencode/elsewhere")?
+        }
+    }
+}
+
+test "file routes need the owner, a live request, the profile and the pinned root" {
+    provide { FileClone, std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        let config = file_fixture("fs-guards")?
+        let root = config.root.clone()
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let body = "{\"path\":\"$root/a\"}"
+        provide { FileApp(config, pages, 0) } {
+            sent(http.TestReq.post("/api/fs/create").host("localhost:4321").body_json(body), 401, "Authentication required")
+            sent(http.TestReq.post("/api/fs/create").host("localhost:4321").bearer("wrong").body_json(body), 401, "Authentication required")
+            sent(http.TestReq.post("/api/fs/create").host("localhost:4321").bearer(TEST_TOKEN).header("content-type", "text/plain").body_text(body), 415, "application/json")
+            sent(post("create", body).header("origin", "http://evil.test"), 403, "Cross-origin")
+            sent(post("create", body).header("x-opencode-directory", "/tmp/opencode"), 403, "Directory not authorized")
+            sent(post("create", body), 401, "Authentication required")
+            live(pages)
+            std.sys.Fs.rename(config.profile.path, "${config.profile.path}-gone")?
+            sent(post("create", body), 403, "Profile unavailable")
+            std.sys.Fs.rename("${config.profile.path}-gone", config.profile.path)?
+            std.sys.Fs.rename(root, "$root-old")?
+            std.sys.Fs.make_dir_all(root)?
+            sent(post("create", body), 403, "Directory not authorized")
+            assert std.sys.Fs.list(root)?.is_empty()
+            std.sys.Fs.rename(root, "$root-new")?
+            std.sys.Fs.rename("$root-old", root)?
+            sent(post("create", body).header("x-opencode-directory", root), 200, "\"success\":true")
+        }
+        // The launch modes that serve another owner's work keep no file writes.
+        provide { FileApp(Access { satellite: "https://hub.test", ..config.clone() }, pages, 0) } {
+            sent(post("create", body), 404, "Not found")
+        }
+        provide { FileApp(Access { move_session: "ses_x", ..config.clone() }, pages, 0) } {
+            sent(post("create", body), 403, "Exclusive move launcher")
+        }
+    }
+}
+
+priv fn await_queue(expected: u64) -> bool needs { http.App, std.sys.Clock } {
+    let deadline = std.sys.Clock.now() + 5000000000
+    while std.sys.Clock.now() < deadline {
+        let res = http.call_req(http.TestReq.post("/queued").host("localhost:4321"))
+        if res.status == 200 && std.text.from_utf8_lossy(res.body) == "$expected" { return true }
+    }
+    false
+}
+
+test "saves run in arrival order" {
+    provide { FileClone, std.sys.Host, std.tasks.PoolTasks, std.os.Libc, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        let config = file_fixture("fs-order")?
+        let file = "${config.root}/a"
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        live(pages)
+        provide { FileApp(config, pages, 1) } {
+            scope {
+                let first = fork { sent(post("write", "{\"path\":\"$file\",\"content\":\"first\"}"), 200, "success") }
+                // The held ticket counts as one. Release even on timeout so both workers can exit.
+                let first_queued = await_queue(2)
+                let second = fork { sent(post("write", "{\"path\":\"$file\",\"content\":\"second\"}"), 200, "success") }
+                let both_queued = await_queue(3)
+                let waiting = !(std.sys.Fs.exists(file) ?? true)
+                sent(http.TestReq.post("/release").host("localhost:4321"), 200, "released")
+                std.tasks.Task.join_ok<()>(move first)
+                std.tasks.Task.join_ok<()>(move second)
+                assert first_queued
+                assert both_queued
+                assert waiting
+            }
+        }
+        assert std.sys.Fs.read_text(file)? == "second"
+    }
+}
+
+// The same steps as the server: scope, admission, dispatch, then the handler.
+priv layer CheckoutApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.App
+    needs { FileClone, FetchNative, std.sys.Random, std.sys.Process, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let writes: std.sync.Mutex<FileWrites> = file_writes(config)
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/api/fs/stat", 16)?
+        b.add(http.Method.Get, "/api/fs/read", 17)?
+        b.add(http.Method.Get, "/api/fs/raw", 18)?
+        b.add(http.Method.Post, "/api/fs/write", 1700)?
+        b.add(http.Method.Post, "/api/fs/create", 1701)?
+        b.add(http.Method.Post, "/api/fs/mkdir", 1702)?
+        b.add(http.Method.Post, "/api/fs/rename", 1703)?
+        b.add(http.Method.Post, "/api/fs/delete", 1704)?
+        b.add(http.Method.Post, "/api/fs/clone", 1709)?
+    }
+    fn handle(mut req: http.Request) -> http.Response {
+        let access = project_access(req, config)
+        // The handler must refuse a hub without the help of admission.
+        if req.header("x-test-admitted").is_none() {
+            let session = BrowserSession {}
+            restore_device(request_headers(req) ?? return problem(400, "Invalid headers"), config, mut session)
+            match admission(req, access, session) {
+                .Proceed => {},
+                .Reply(answer) => return answer,
+                _ => return problem(500, "Unexpected verdict"),
+            }
+        }
+        if project_refused(req, config, access) is .Some(answer) { return answer }
+        let scope = chat_scope(req, config, pages)
+        if scope.refused is .Some(answer) { return answer }
+        if req.route_id == 16 || req.route_id == 17 { return files(req, scope.config) }
+        if req.route_id == 18 {
+            let meta = http.RequestMeta { request_id: 7, conn_id: http.ConnId { slot: 1, gen: 1 } }
+            let answer = chat_raw(req, meta, scope.config, pages)
+            pages.with_mutex { mut p => chat_close(mut p, 7) }
+            return match move answer { .Reply(reply) => reply, _ => http.Response.text(200, "streamed") }
+        }
+        // Another folder takes the place of an admitted one while the save waits.
+        if req.header("x-test-replace").is_some() {
+            let gone = "${scope.config.root}-gone"
+            std.sys.Fs.rename(scope.config.root, gone) ?? return problem(500, "rename")
+            std.sys.Fs.make_dir_all(scope.config.root) ?? return problem(500, "mkdir")
+            std.sys.write_text("${scope.config.root}/.git", std.sys.Fs.read_text("$gone/.git") ?? "") ?? return problem(500, "copy")
+        }
+        provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } {
+            file_mutation(req, http.RequestMeta { request_id: 7, conn_id: http.ConnId { slot: 1, gen: 1 } }, scope.config, "/home", pages, writes)
+        }
+    }
+}
+
+priv fn save_in(folder: str, path: str) -> http.TestReq {
+    post("write", "{\"path\":\"$path\",\"content\":\"saved\"}").header("x-opencode-directory", folder)
+}
+
+priv fn paired(folder: str, key: str) -> http.TestReq {
+    http.TestReq.post("/api/fs/write").host("localhost:4321").bearer(key).header("x-opencode-directory", folder)
+        .body_json("{\"path\":\"$folder/docs/a.txt\",\"content\":\"hub\"}")
+}
+
+priv fn read_in(folder: str, action: str, path: str) -> http.TestReq {
+    http.TestReq.get("/api/fs/$action?path=$path").host("localhost:4321").bearer(TEST_TOKEN).header("x-opencode-directory", folder)
+}
+
+// A project with a worktree made by MOVE, an ordinary one and one nobody registered.
+priv struct CheckoutCase {
+    config: Access,
+    tree: TreeScope,
+    moved: str,
+    plain: str,
+    stranger: str,
+    foreign: str,
+    admin: str,
+    journal: str,
+    claim: str,
+    done: str,
+    seal: str,
+}
+
+priv fn checkout_case(name: str) -> CheckoutCase
+    needs { ocrepo.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Process }
+    fails { std.sys.IoError, std.os.Errno, std.sys.Nonzero, std.Malformed, std.NotFound } {
+    let config = file_fixture(name)?
+    let root = config.root.clone()
+    let path = config.profile.path.clone()
+    let cmd = std.sys.command("/bin/sh")
+    cmd.cwd = root.clone()
+    cmd.env = .Some(["PATH=/usr/bin:/bin", "HOME=$path", "GIT_CONFIG_NOSYSTEM=1",
+        "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.invalid", "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.invalid"])
+    cmd.args = ["-ec", "umask 077; git init -q -b main; git commit -q --allow-empty -m fixture; mkdir \"$path/worktrees\""]
+    let _ = std.sys.Process.run(cmd)?
+    config.managed = true
+    config.git_writes = true
+    config.git_origin = repo_bind(root)
+    let .Some(origin) = config.git_origin else { fail std.NotFound {} }
+    let .Some(tree) = tree_identity(config, origin) else { fail std.NotFound {} }
+    let moved = "${tree.root}/moved"
+    let plain = "${tree.root}/plain"
+    let stranger = "${tree.root}/stranger"
+    let foreign = "/tmp/opencode/$name-foreign"
+    std.sys.Fs.make_dir_all(foreign)?
+    cmd.args = ["-ec", "umask 077; for name in moved plain stranger; do git worktree add -q -b $$name \"${tree.root}/$$name\"; done"]
+    let _ = std.sys.Process.run(cmd)?
+    let head = std.sys.Fs.read_text("$root/.git/refs/heads/main")?.trim()
+    let rows: Vec<str> = []
+    for folder in [moved.clone(), plain.clone()] {
+        let .Some(linked) = repo_bind(folder) else { fail std.NotFound {} }
+        rows.push("{\"path\":\"$folder\",\"status\":\"ready\",\"admin\":\"${linked.git_dir}\",\"head\":\"$head\"}")
+        std.sys.write_text(tree_marker(tree, folder), "${tree.owner}:${refs_stamp(linked)}")?
+    }
+    std.sys.write_text(tree.journal, "{\"owner\":\"${tree.owner}\",\"common\":\"${origin.common_dir}\",\"entries\":[${std.text.join(rows, ",")}]}")?
+    let admin = "${origin.common_dir}/worktrees/moved"
+    let claim = std.enc.hex_32(std.crypto.sha256("claim"))
+    let journal = "${tree.journal}.move-ses_moved"
+    let done = "{\"phase\":\"done\",\"claim\":\"$claim\",\"request\":{\"owner\":\"${tree.owner}\",\"common\":\"${origin.common_dir}\",\"session\":\"ses_moved\"},\"source\":\"$root\",\"target\":\"$moved\",\"directory\":\"$moved\",\"target_admin\":\"$admin\",\"head\":\"$head\"}"
+    std.sys.write_text(journal, done)?
+    let seal = "{\"claim\":\"$claim\",\"admin\":\"$admin\",\"head\":\"$head\"}"
+    std.sys.write_text("$admin/openchamber-move", seal)?
+    CheckoutCase { config, tree: tree.clone(), moved, plain, stranger, foreign, admin, journal, claim, done, seal }
+}
+
+test "a save reaches a worktree of the project, moved or ordinary, and no other folder" {
+    if !(std.os.target() is .Linux) { return }
+    provide { FileClone, std.sys.Host, std.os.Libc, ocrepo.Native, occapabilities.Idna, ocpairing.Native, FetchNative, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        let case = checkout_case("fs-checkouts")?
+        let CheckoutCase { config, tree, moved, plain, stranger, foreign, admin, journal, claim, done, seal } = case
+        let root = config.root.clone()
+        let path = config.profile.path.clone()
+        config.server_id = "server-peer-b-identity"
+        config.policy = .Some(occapabilities.PolicyEnv.capture())
+        let store = store_for(config)
+        let invite = store.issue(ocpairing.Options {})?
+        let grant = store.redeem(ocpairing.Redemption { pairingId: invite.id.clone(), secret: invite.secret.clone(),
+            clientKind: "hub", hubServerId: "server-hub-a-identity" })?
+        let hub = grant.clientToken.clone()
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        live(pages)
+        provide { CheckoutApp(config, pages) } {
+            for folder in [moved.clone(), plain.clone(), root.clone()] {
+                sent(save_in(folder, "$folder/docs/a.txt"), 200, "$folder/docs/a.txt")
+                assert std.sys.Fs.read_text("$folder/docs/a.txt")? == "saved"
+                for (action, part) in [("read", "saved"), ("stat", "\"size\":5"), ("raw", "saved")] {
+                    sent(read_in(folder, action, "$folder/docs/a.txt"), 200, part)
+                }
+            }
+            for action in ["read", "stat", "raw"] {
+                assert http.call_req(read_in(stranger, action, "$stranger/.git")).status == 403
+                assert http.call_req(read_in(plain, action, "$moved/docs/a.txt")).status >= 400
+            }
+            // A paired machine saves in the launch folder alone, and nowhere once it is revoked.
+            sent(paired(root, hub), 200, "success")
+            assert std.sys.Fs.read_text("$root/docs/a.txt")? == "hub"
+            for folder in [moved.clone(), plain.clone()] {
+                sent(paired(folder, hub), 403, "error")
+                sent(paired(folder, hub).header("x-test-admitted", "1"), 401, "Authentication required")
+                assert std.sys.Fs.read_text("$folder/docs/a.txt")? == "saved"
+            }
+            assert store.revoke(store.authenticate(hub, false)?.client_id)?
+            for folder in [root.clone(), plain.clone()] {
+                let answer = http.call_req(paired(folder, hub))
+                assert answer.status == 401 || answer.status == 403
+            }
+            assert std.sys.Fs.read_text("$root/docs/a.txt")? == "hub"
+            // Folders the project does not own.
+            for folder in [stranger.clone(), foreign.clone(), "$plain/docs", "${tree.root}/ghost", tree.root.clone(), path] {
+                sent(save_in(folder, "$folder/no"), 403, "Directory not authorized")
+                assert !(std.sys.Fs.exists("$folder/no") ?? true)
+            }
+            // A folder that is allowed does not lend its access to another one.
+            for (folder, target) in [(plain.clone(), moved.clone()), (plain.clone(), root.clone()), (moved.clone(), foreign.clone()),
+                (plain.clone(), "$plain/../moved"), (root.clone(), plain.clone())] {
+                sent(save_in(folder, "$target/no"), 400, "outside of active workspace")
+                assert !std.sys.Fs.exists("$target/no")?
+            }
+            std.os.symlink(foreign, "$plain/out")?
+            std.os.symlink("$foreign/no", "$plain/leaf")?
+            for name in ["out/no", "leaf"] { sent(save_in(plain, "$plain/$name"), 403, "Access denied") }
+            assert !std.sys.Fs.exists("$foreign/no")?
+            // Nobody signed in, a wrong key and the key of a revoked machine.
+            let body = "{\"path\":\"$plain/no\",\"content\":\"b\"}"
+            for key in ["", "wrong", "oc_client_revoked"] {
+                let req = http.TestReq.post("/api/fs/write").host("localhost:4321").header("x-opencode-directory", plain).body_json(body)
+                if !key.is_empty() { req = req.bearer(key) }
+                let answer = http.call_req(req)
+                assert answer.status == 401 || answer.status == 403
+            }
+            assert !std.sys.Fs.exists("$plain/no")?
+            // A MOVE that has not finished.
+            for text in [done.replace("\"done\"", "\"target\""), done.replace(claim, "forged"), "{"] {
+                std.sys.write_text(journal, text)?
+                sent(save_in(moved, "$moved/no"), 403, "Directory not authorized")
+            }
+            std.sys.write_text(journal, done)?
+            std.sys.write_text("$journal.pending", done)?
+            sent(save_in(moved, "$moved/no"), 403, "Directory not authorized")
+            std.sys.Fs.remove("$journal.pending")?
+            std.sys.Fs.remove("$admin/openchamber-move")?
+            sent(save_in(moved, "$moved/no"), 403, "Directory not authorized")
+            std.sys.write_text("$admin/openchamber-move", seal)?
+            let next = "${tree.journal}.move-ses_next.pending"
+            std.sys.write_text(next, done.replace(moved, plain))?
+            sent(save_in(plain, "$plain/no"), 403, "Directory not authorized")
+            std.sys.Fs.remove(next)?
+            assert !std.sys.Fs.exists("$moved/no")? && !std.sys.Fs.exists("$plain/no")?
+            sent(save_in(moved, "$moved/docs/a.txt"), 200, "success")
+            sent(save_in(plain, "$plain/no").header("x-test-replace", "1"), 403, "")
+            assert !std.sys.Fs.exists("$plain/no")?
+        }
+    }
+}

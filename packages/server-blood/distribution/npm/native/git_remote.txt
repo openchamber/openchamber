@@ -1,0 +1,7 @@
+git.remoteDefaults git_remote_defaults call
+git.branchList git_branch_list call
+git.fetchPlan git_fetch_plan call
+git.fetchResult git_fetch_result call
+git.authority git_authority call
+git.authorityKey git_authority_key call
+git.staleHydration git_stale_hydration call

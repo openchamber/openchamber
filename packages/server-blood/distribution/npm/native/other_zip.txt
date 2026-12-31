@@ -1,0 +1,3 @@
+theme.directory theme_zip_directory call
+theme.extract theme_zip_extract call
+theme.store theme_zip_store call

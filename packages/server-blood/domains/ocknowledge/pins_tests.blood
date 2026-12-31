@@ -1,0 +1,105 @@
+namespace ocknowledge
+
+priv fn fixture(session: str) -> Scope {
+    Scope { runtime: "local", project: "project", directory: "/work", session: session.clone() }
+}
+
+priv fn state(json: str) -> Metadata {
+    .Read { scope: fixture("s"), json: json.clone() }
+}
+
+priv fn panel() -> Project {
+    Project {
+        scope: fixture("s")
+        global_count: .Some(3)
+        context: .Some(Context {
+            notes: [
+                Note { id: "n2", body: "second" },
+                Note { id: "n1", body: "first", origin: .Some(Origin { session: "s", message: .Some("msg") }) },
+                Note { id: "n3", body: "not pinned" },
+            ]
+            plans: [Plan { id: "p", title: "title" }]
+            shared_plans_error: true
+        })
+    }
+}
+
+priv fn lifecycle() fails { PinError } {
+    let s = fixture("s")
+    let before = r#"{"foreign":9007199254740993, "openchamber":{"goal":"keep\ud800","project_context_pins":{"extra":true,"notes":[" n1 ","n1",false,""],"plans":["unknown","p"]}}}"#
+    let request = pin(r#"{"sessionId":"\ufeff s ","directory":" /work\u00a0","kind":"note","id":" n2 ","pinned":true}"#)?
+    let update = prepare(s, request, state(before))?
+    assert(update.patch == r#"{"openchamber":{"project_context_pins":{"notes":["n1","n2"],"plans":["unknown","p"]}}}"#)
+    assert(update.metadata.contains(r#""foreign":9007199254740993"#))
+    assert(update.metadata.contains(r#""goal":"keep\ud800""#))
+    assert(update.metadata.contains(r#""extra":true"#))
+    assert(update.finish(s, .Success).json == r#"{"pins":{"notes":["n1","n2"],"plans":["unknown","p"]}}"#)
+    assert(update.finish(s, .Success).status == 500)
+    let reloaded = state(update.metadata)
+    assert(needs_context(s, reloaded)?)
+    let result = summary(s, reloaded, panel())
+    assert(result.json == r#"{"notes":[{"id":"n2","body":"second","origin":null},{"id":"n1","body":"first","origin":{"sessionId":"s","messageId":"msg"}}],"plans":[{"id":"p","title":"title"}],"memory":{"global":3,"project":0},"unreadablePlans":["unknown"]}"#)
+    let other = fixture("t")
+    assert(summary(other, reloaded, Project { scope: other.clone() }).status == 500)
+    assert(summary(other, .Missing, Project { scope: other.clone() }).status == 200)
+    assert((try prepare(other, request, reloaded)) is .Err(.WrongScope))
+    let unpin = pin(r#"{"sessionId":"s","directory":"/work","kind":"note","id":"n1","pinned":false}"#)?
+    let failed = prepare(s, unpin, reloaded)?
+    assert(failed.finish(s, .Failed(.Some("store down"))).json == r#"{"error":"store down"}"#)
+    assert(summary(s, reloaded, panel()).json == result.json)
+    let retry = prepare(s, unpin, reloaded)?
+    assert(retry.finish(s, .Success).json == r#"{"pins":{"notes":["n2"],"plans":["unknown","p"]}}"#)
+    assert(!summary(s, state(retry.metadata), panel()).json.contains("first"))
+}
+
+test "session metadata merge, reload, partial project read, isolation and failed unpin" {
+    assert((try lifecycle()).is_ok())
+}
+
+priv fn machine() fails { PinError } {
+    let s = fixture("s")
+    let project = Project { scope: s.clone() }
+    let request = pin(r#"{"sessionId":"s","directory":"/work","kind":"note","id":"n","pinned":true,"copy":{"body":"hub\ud800","title":"","other":1}}"#)?
+    let saved = prepare(s, request, state(r#"{"openchamber":{"project_context_pins":{"notes":["n"]}}}"#))?
+    assert(saved.finish(s, .Success).json == r#"{"pins":{"notes":["n"],"plans":[]}}"#)
+    let reloaded = state(saved.metadata)
+    assert(!needs_context(s, reloaded)?)
+    assert(summary(s, reloaded, project).json == r#"{"notes":[{"id":"n","body":"hub\ud800"}],"plans":[],"memory":{"global":0,"project":0}}"#)
+    let plan = pin(r#"{"sessionId":"s","directory":"/work","kind":"plan","id":"n","pinned":true,"copy":{"body":"private","title":"Plan"}}"#)?
+    let both = prepare(s, plan, reloaded)?
+    assert(both.finish(s, .Success).json == r#"{"pins":{"notes":["n"],"plans":["n"]}}"#)
+    let remove = pin(r#"{"sessionId":"s","directory":"/work","kind":"note","id":"n","pinned":false}"#)?
+    let one = prepare(s, remove, state(both.metadata))?
+    assert(one.finish(s, .Success).status == 200)
+    assert(summary(s, state(one.metadata), project).json == r#"{"notes":[],"plans":[{"id":"n","title":"Plan"}],"memory":{"global":0,"project":0}}"#)
+    let drop = pin(r#"{"sessionId":"s","directory":"/work","kind":"plan","id":"n","pinned":false}"#)?
+    let empty = prepare(s, drop, state(one.metadata))?
+    assert(empty.patch.contains(r#""copies":[]"#))
+}
+
+test "copies survive reload without project access and remove by kind and id" {
+    assert((try machine()).is_ok())
+}
+
+priv fn errors() fails { PinError } {
+    let s = fixture("s")
+    assert((try pin("[]")) is .Err(.NotObject))
+    assert((try pin(r#"{"sessionId":"s","directory":"/work","kind":"note","id":"n","pinned":"true"}"#)) is .Err(.Required))
+    assert((try pin(r#"{"sessionId":"s","directory":"/work","kind":"note","id":"n","pinned":false,"copy":null}"#)) is .Err(.InvalidCopy))
+    let request = pin(r#"{"sessionId":"s","directory":"/work","kind":"note","id":"constructor","pinned":true}"#)?
+    assert((try prepare(s, request, .Missing)) is .Err(.Store(_)))
+    assert((try prepare(s, request, .Failed(.None))) is .Err(.Store(_)))
+    assert(summary(s, .Failed(.None), panel()).status == 500)
+    assert(summary(s, state("{}"), panel()).json == r#"{"notes":[],"plans":[],"memory":{"global":3,"project":0}}"#)
+    let bad = Project { scope: s.clone() }
+    let data = state(r#"{"openchamber":{"project_context_pins":{"plans":["missing"]}}}"#)
+    assert(summary(s, data, bad).status == 500)
+    bad.scope.project = "foreign"
+    assert(summary(s, state("{}"), bad).status == 500)
+    let pending = prepare(s, request, state("{}"))?
+    assert(pending.finish(fixture("t"), .Success).status == 500)
+}
+
+test "validation, storage errors, missing context and wrong owner do not report success" {
+    assert((try errors()).is_ok())
+}

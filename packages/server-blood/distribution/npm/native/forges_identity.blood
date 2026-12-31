@@ -1,0 +1,38 @@
+namespace core
+
+pub fn fg_identity(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let hooks = c.arg(4)
+    let rows: Vec<u64> = []
+    let changes: Vec<u64> = []
+    let remotes = c.method(c.method(c.arg(0), "slice", [])?, "sort", [c.get(hooks, "order")?])?
+    for remote in fg_items(c, remotes)? {
+        let fetch = fg_fallback(c, remote, "fetchUrl", c.string("")?)?
+        let push = fg_fallback(c, remote, "pushUrl", fetch)?
+        if core.napi.js_is_true(c.env, c.method(hooks, "disk", [fetch])?)? ||
+            core.napi.js_is_true(c.env, c.method(hooks, "disk", [push])?)? { continue }
+        let row = c.object()?
+        let change = c.object()?
+        for item in [row, change] { c.set(item, "name", c.get(remote, "name")?)? }
+        for key in ["fetch", "push"] {
+            let url = if key == "fetch" { fetch } else { push }
+            let hash = c.method(hooks, "hash", [url])?
+            c.set(change, key, hash)?
+            let endpoint = c.object()?
+            c.set(endpoint, "displayUrl", c.method(hooks, "redact", [url])?)?
+            c.set(endpoint, "fingerprint", hash)?
+            if core.napi.js_is_true(c.env, c.arg(5))? { c.set(endpoint, "rawUrl", url)? }
+            c.set(row, key, endpoint)?
+        }
+        rows.push(row)
+        changes.push(change)
+    }
+    let config = c.method(hooks, "revision", [c.arg(1), core.napi.js_list(c.env, changes)?])?
+    let identity = c.object()?
+    c.set(identity, "supported", c.boolean(true))?
+    c.set(identity, "repositoryId", c.arg(1))?
+    c.set(identity, "configRevision", config)?
+    c.set(identity, "bare", c.arg(2))?
+    c.set(identity, "remotes", core.napi.js_list(c.env, rows)?)?
+    fg_if(c, identity, "transportRevision", c.arg(3))?
+    identity
+}

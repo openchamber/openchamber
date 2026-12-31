@@ -1,0 +1,71 @@
+namespace core
+
+pub fn pool_claim(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let route = c.arg(0)
+    if !core.napi.js_truthy(c.env, route)? || !core.napi.js_same(c.env, c.get(route, "hub")?, c.arg(1))? { return c.boolean(false) }
+    for key in ["runId", "agentKey", "directory", "requestId"] {
+        let field = if key == "requestId" { "fence" } else { key }
+        if !core.napi.js_same(c.env, c.get(route, key)?, c.get(c.arg(2), field)?)? { return c.boolean(false) }
+    }
+    c.boolean(true)
+}
+
+pub fn pool_notice(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.arg(0)
+    let meta = c.object()?
+    let kind = c.get(row, "kind")?
+    c.set(meta, "source", c.string("openchamber-pool")?)?
+    c.set(meta, "poolId", c.get(row, "runId")?)?
+    c.set(meta, "kind", kind)?
+    let body = c.object()?
+    for key in ["id", "text"] { c.set(body, key, c.get(row, key)?)? }
+    c.set(body, "description", c.string("Squad")?)?
+    c.set(body, "metadata", meta)?
+    c.set(body, "delivery", c.string("steer")?)?
+    c.set(body, "resume", c.boolean(core.napi.js_is(c.env, kind, "message")?))?
+    body
+}
+
+pub fn pool_parts(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let page = c.arg(0)
+    let body = watch_quote(c, page)?
+    let size = other_length(c, body)?
+    let rows: Vec<u64> = []
+    if size <= 120000 || core.napi.js_is(c.env, c.arg(1), "squad.knowledge")? || size > 30720000 {
+        let row = c.object()?
+        if size > 30720000 && !core.napi.js_is(c.env, c.arg(1), "squad.knowledge")? {
+            c.set(row, "page", c.null())?
+            c.set(row, "error", c.string("Squad response too large. Request fewer tasks.")?)?
+        } else {
+            c.set(row, "page", page)?
+            c.set(row, "error", c.arg(2))?
+        }
+        rows.push(row)
+    } else {
+        let offset: u64 = 0
+        while offset < size {
+            let part = c.object()?
+            let row = c.object()?
+            let end = offset + 120000
+            c.set(part, "index", c.number((offset / 120000).to_f64())?)?
+            c.set(part, "text", c.method(body, "slice", [c.number(offset.to_f64())?, c.number(end.to_f64())?])?)?
+            c.set(part, "last", c.boolean(end >= size))?
+            c.set(row, "page", c.null())?
+            c.set(row, "chunk", part)?
+            rows.push(row)
+            offset = end
+        }
+    }
+    core.napi.js_list(c.env, rows)?
+}
+
+pub fn pool_append(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let chunks = c.arg(0)
+    let part = c.arg(1)
+    let index = core.napi.js_f64(c.env, c.get(part, "index")?)?
+    if index == 0.0 { c.set(chunks, "length", c.number(0.0)?)? }
+    if index >= 256.0 || index != other_length(c, chunks)?.to_f64() { return c.null() }
+    let _ = c.method(chunks, "push", [c.get(part, "text")?])?
+    if !dispatch_flag(c, part, "last")? { return c.undefined() }
+    c.method(chunks, "join", [c.string("")?])?
+}

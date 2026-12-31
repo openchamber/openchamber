@@ -1,0 +1,113 @@
+namespace core
+
+pub fn md_preferences(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    for key in ["defaultModel", "defaultVariant", "defaultAgent"] {
+        c.set(out, key, md_apply(c, c.arg(1), [md_get(c, c.arg(0), key)?])?)?
+    }
+    for key in ["favoriteModels", "recentModels"] {
+        c.set(out, key, c.method(c.arg(2), "parse", [md_get(c, c.arg(0), key)?])?)?
+    }
+    out
+}
+priv struct MdMatch {
+    priv row: u64,
+    priv provider: u64,
+    priv key: str,
+    priv family: str,
+    priv released: f64,
+    priv rank: u64,
+}
+priv fn md_lower(c: Call, v: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = md_apply(c, md_global(c, "Object")?, [v])?
+    c.method(value, "toLowerCase", [])?
+}
+priv fn md_page(c: Call, key: str, fallback: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let v = c.get(c.arg(0), key)?
+    if md_yes(c, c.method(md_global(c, "Number")?, "isSafeInteger", [v])?)? && core.napi.js_f64(c.env, v)? > 0.0 { return core.napi.js_f64(c.env, v)?.to_u64() }
+    fallback
+}
+pub fn md_search(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ranks = Map.new<str, u64>()
+    let string = md_global(c, "String")?
+    for field in ["recentModels", "favoriteModels", "hiddenModels"] {
+        let rank: u64 = if field == "recentModels" { 1 } else if field == "favoriteModels" { 2 } else { 3 }
+        for item in md_rows(c, md_get(c, c.arg(1), field)?)? {
+            let provider = c.text(md_apply(c, string, [md_get(c, item, "providerID")?])?)?
+            let id = c.text(md_apply(c, string, [md_get(c, item, "modelID")?])?)?
+            ranks.insert("$provider/$id", rank)
+        }
+    }
+    let providers = Map.new<str, u64>()
+    for provider in md_rows(c, c.arg(3))? { providers.insert(c.text(c.get(provider, "id")?)?, c.get(provider, "name")?) }
+    let filter = md_apply(c, c.arg(4), [c.get(c.arg(0), "provider")?])?
+    let selected = if md_yes(c, filter)? { c.text(md_lower(c, filter)?)? } else { "" }
+    let query = md_apply(c, c.arg(4), [c.get(c.arg(0), "query")?])?
+    let terms = Vec.new<str>()
+    if md_yes(c, query)? {
+        let value = md_apply(c, md_global(c, "Object")?, [md_lower(c, query)?])?
+        for term in md_rows(c, c.method(value, "split", [c.arg(6)])?)? { terms.push(c.text(term)?) }
+    }
+    let matches = Vec.new<MdMatch>()
+    let newest = Map.new<str, f64>()
+    let all = core.napi.js_is_true(c.env, c.get(c.arg(0), "all")?)?
+    for row in md_rows(c, c.arg(2))? {
+        let provider = c.get(row, "providerID")?
+        let pid = c.text(provider)?
+        let label = providers.lookup(pid) ?? provider
+        let key = "$pid/${c.text(c.get(row, "id")?)?}"
+        let rank = ranks.lookup(key) ?? 0
+        if rank == 3 { continue }
+        if !selected.is_empty() && c.text(md_lower(c, provider)?)? != selected && c.text(md_lower(c, label)?)? != selected { continue }
+        if !terms.is_empty() {
+            let name = c.text(c.get(row, "name")?)?
+            let text = c.text(md_lower(c, c.string("$key $name")?)?)?
+            let ok = true
+            for term in terms { if !text.contains(term) { ok = false } }
+            if !ok { continue }
+        }
+        let released = core.napi.js_f64(c.env, c.get(c.get(row, "time")?, "released")?)?
+        let group = c.get(row, "family")?
+        let family = if !all && rank == 0 && md_yes(c, group)? { "$pid/${c.text(group)?}" } else { "" }
+        if !family.is_empty() { newest.insert(family.clone(), std.num.max(newest.lookup(family) ?? 0.0, released)) }
+        matches.push(MdMatch { row, provider, key, family, released, rank })
+    }
+    matches.sort_by { a, b =>
+        let order = if a.rank == b.rank { core.napi.js_f64(c.env, md_apply(c, c.arg(5), [a.provider, b.provider])?)? } else { 0.0 }
+        if a.rank > b.rank || order < 0.0 { .Less }
+        else if a.rank < b.rank || order > 0.0 { .Greater }
+        else if a.released > b.released { .Less }
+        else if a.released < b.released { .Greater }
+        else { .Equal }
+    }?
+    let offset = md_page(c, "offset", 0)?
+    let end = offset + std.num.min(md_page(c, "limit", 10)?, 100)
+    let total: u64 = 0
+    let page = Vec.new<u64>()
+    for item in matches {
+        if !item.family.is_empty() && item.released < (newest.lookup(item.family) ?? 0.0) { continue }
+        total += 1
+        if total <= offset || total > end { continue }
+        let obj = c.object()?
+        c.set(obj, "id", c.string(item.key)?)?
+        c.set(obj, "name", c.get(item.row, "name")?)?
+        c.set(obj, "provider", providers.lookup(c.text(item.provider)?) ?? item.provider)?
+        let preference = if item.rank == 2 { c.string("favorite")? } else if item.rank == 1 { c.string("recent")? } else { c.undefined() }
+        c.set(obj, "preference", preference)?
+        c.set(obj, "released", c.number(item.released)?)?
+        let variants = Vec.new<u64>()
+        for variant in md_rows(c, c.get(item.row, "variants")?)? { variants.push(c.get(variant, "id")?) }
+        c.set(obj, "variants", core.napi.js_list(c.env, variants)?)?
+        for key in ["cost", "status"] { c.set(obj, key, c.get(item.row, key)?)? }
+        page.push(obj)
+    }
+    let out = c.object()?
+    c.set(out, "models", core.napi.js_list(c.env, page)?)?
+    c.set(out, "total", c.number(total.to_f64())?)?
+    c.set(out, "next", if end < total { c.number(end.to_f64())? } else { c.null() })?
+    out
+}
+
+pub fn md_read_catalog(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    md_apply(c, c.arg(1), [c.arg(0)])?
+}

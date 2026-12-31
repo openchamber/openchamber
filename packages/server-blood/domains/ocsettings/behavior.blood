@@ -1,0 +1,29 @@
+namespace ocsettings
+
+priv const BEHAVIOR: str = "globalBehaviorPrompt responseStyleEnabled responseStylePreset responseStyleCustomInstructions"
+
+/// The four Behavior fields of a display snapshot. Absent fields stay absent.
+pub fn behavior_view(snapshot: str) -> Option<str> {
+    let doc = std.json.Value.parse(snapshot) ?? return .None
+    if !doc.is_object() { return .None }
+    let out = std.json.object()
+    for key in BEHAVIOR.split(" ") {
+        if doc.get_view(key) is .Some(value) { out.push(key, value.to_owned()) }
+    }
+    .Some(out.finish().encode())
+}
+
+/// Unknown fields and wrong types refuse the whole update. Like web, a value
+/// of the right type that the registry rejects is left out and not saved.
+pub fn behavior_update(body: std.json.Value) -> Option<std.json.Value> {
+    if !unique_fields(body) { return .None }
+    let known = BEHAVIOR.split(" ")
+    let out = std.json.object()
+    for key in keys_of(body) {
+        let value = field(body, key)
+        let typed = if key == "responseStyleEnabled" { value.is_bool() } else { value.is_str() }
+        if !known.contains(key) || !typed { return .None }
+        if valid(key, value) { out.push(key, value) }
+    }
+    .Some(out.finish())
+}

@@ -23,7 +23,7 @@ and session-status implementations have `.ts` source files.
 - `packages/web/server/lib/linear/mapping.js`: persist default and per-team OpenChamber project paths. Separate from the auth file so disconnect does not wipe maps.
 - `packages/web/server/lib/linear/status.js`: persist per-session started/completed/failure flags and post the matching Linear comment with an open-session URL. Posts nothing unless the user opted in and the session origin is public; `isPublicSessionOrigin` rejects loopback, private LAN, carrier-grade NAT, link-local and single-label hosts. The dedupe file keeps the newest 500 sessions.
 - `packages/web/server/lib/linear/status-runtime.ts`: on the OpenCode event hub, first `session.status` idle after started posts completed once; `session.error` (except abort) posts failure once.
-- `packages/web/src/api/trackers.ts`: the web client for `/api/tracker/:provider/*` (`RuntimeAPIs.trackers`). Electron and hosted/Capacitor mobile reuse it; VS Code omits it. A server that predates `/api/tracker` answers 404 on `providers`; the adapter then serves Linear's built-in descriptor and reads every call through these legacy routes, mapped to the neutral shapes (`trackers-legacy-linear.ts`).
+- `packages/ui/browser/src/api/trackers.ts`: the web client for `/api/tracker/:provider/*` (`RuntimeAPIs.trackers`). Electron and hosted/Capacitor mobile reuse it; VS Code omits it. A server that predates `/api/tracker` answers 404 on `providers`; the adapter then serves Linear's built-in descriptor and reads every call through these legacy routes, mapped to the neutral shapes (`trackers-legacy-linear.ts`).
 
 ## Public routes
 
@@ -56,7 +56,7 @@ Disconnected list/get/states/update/mapping/session-status return `{ connected: 
 - A state type `duplicate` maps to the `canceled` category. Some workspaces report it as its own type, and every category-based surface (badge, cadence, progress) treats it as canceled.
 - Related-issue fields (parent, sub-issue) leave labels out. Every field and connection multiplies a query's cost against Linear's 10,000-point limit, and a related issue's row and preview header do not show labels.
 - Linked-issue summaries ask at most 50 identifiers per request. The sidebar shows a handful and Linear rates by query complexity.
-- A person's shown name is Linear's `name`, the full name Linear's own UI shows, and `displayName` only when `name` is empty. `displayName` is the short handle (`tenshidex` for "Bohdan Kostiuk"), and teammates do not recognise each other by it. The legacy client mapping in `packages/web/src/api/trackers-legacy-linear.ts` follows the same order.
+- A person's shown name is Linear's `name`, the full name Linear's own UI shows, and `displayName` only when `name` is empty. `displayName` is the short handle (`tenshidex` for "Bohdan Kostiuk"), and teammates do not recognise each other by it. The legacy client mapping in `packages/ui/browser/src/api/trackers-legacy-linear.ts` follows the same order.
 - `hostAccess` serves a host-Linear SDK guest through the guest proxy, which keeps the token on `apiOrigin`; no method here returns it to a client.
 
 ## Auth storage and config

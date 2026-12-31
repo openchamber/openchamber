@@ -1,0 +1,259 @@
+namespace core
+
+pub fn ctl_null(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if ctl_nil(c, value)? { c.null() } else { value }
+}
+
+pub fn ctl_test(c: Call, pattern: str, flags: str, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.ct(c.method(c.cre(pattern, flags)?, "test", [value])?)?
+}
+
+pub fn ctl_push(c: Call, list: u64, value: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(list, "push", [value])?
+}
+
+pub fn ctl_is_text(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_type(c.env, value)? is .Text
+}
+
+priv fn ctl_from_user(c: Call, record: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let metadata = c.copt(record, "metadata")?
+    if !c.cis(c.copt(record, "type")?, "synthetic")? || !ctl_record(c, metadata)? { return false }
+    for key in ["openchamberContext", "openchamberLeadAnswer", "openchamberUiBlockAnswer"] {
+        if core.napi.js_own(c.env, metadata, key)? { return true }
+    }
+    c.cs(c.get(metadata, "source")?)? == "openchamber-page-answer"
+}
+
+priv fn ctl_message_text(c: Call, record: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = c.get(record, "type")?
+    if c.cis(kind, "user")? || c.cis(kind, "synthetic")? { return ctl_blank(c, record, "text")? }
+    let parts = core.napi.js_list(c.env, [])?
+    for item in c.citems(c.get(record, "content")?)? {
+        let text = c.copt(item, "text")?
+        if c.cis(c.copt(item, "type")?, "text")? && ctl_is_text(c, text)? { ctl_push(c, parts, text)? }
+    }
+    c.method(c.method(parts, "join", [c.string("")?])?, "trim", [])?
+}
+
+priv fn ctl_finite(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.ct(c.method(c.cg("Number")?, "isFinite", [value])?)? { value } else { c.null() }
+}
+
+priv fn ctl_when(c: Call, message: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let at = c.get(message, "createdAt")?
+    if ctl_nil(c, at)? { 0.0 } else { core.napi.js_f64(c.env, at)? }
+}
+
+pub fn ctl_text_order(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let gap = ctl_when(c, c.arg(0))? - ctl_when(c, c.arg(1))?
+    if gap != 0.0 { return c.number(gap)? }
+    let left = c.text(c.get(c.arg(0), "id")?)?
+    let right = c.text(c.get(c.arg(1), "id")?)?
+    c.number(if left < right { -1.0 } else if left > right { 1.0 } else { 0.0 })?
+}
+
+pub fn ctl_texts(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let role = c.arg(1)
+    let any = !c.cgiven(role)? || c.cis(role, "all")?
+    let out = core.napi.js_list(c.env, [])?
+    for record in c.citems(c.arg(0))? {
+        let attached = ctl_from_user(c, record)?
+        let kind = if attached { c.string("user")? } else { c.copt(record, "type")? }
+        if !c.cis(kind, "user")? && !c.cis(kind, "assistant")? { continue }
+        if !any && !core.napi.js_same(c.env, role, kind)? { continue }
+        let text = ctl_message_text(c, record)?
+        if !c.ct(text)? { continue }
+        let model = c.get(record, "model")?
+        let provider = c.cfield(model, "providerID")?
+        let id = c.cfield(model, "id")?
+        let named = if c.ct(provider)? && c.ct(id)? { c.string("${c.text(provider)?}/${c.text(id)?}")? } else { c.null() }
+        let time = c.get(record, "time")?
+        let message = c.co(["id", "role", "createdAt", "completedAt", "model", "text"], [
+            ctl_blank(c, record, "id")?, kind, ctl_finite(c, c.copt(time, "created")?)?, ctl_finite(c, c.copt(time, "completed")?)?, named, text,
+        ])?
+        if attached { c.set(message, "attached", c.boolean(true))? }
+        ctl_push(c, out, message)?
+    }
+    c.method(out, "sort", [c.closure("control.textOrder", c.undefined())?])?
+}
+
+pub fn ctl_listed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let record = c.arg(0)
+    let work = c.arg(3)
+    let time = c.get(record, "time")?
+    let directory = c.cfield(c.get(record, "location")?, "directory")?
+    if !c.ct(directory)? { directory = c.cfield(record, "directory")? }
+    let keys = ["id", "title", "directory", "updated", "archived", "parentID", "agent", "model", "outcome"]
+    let values = [
+        c.get(record, "id")?, c.cfield(record, "title")?, directory, c.copt(time, "updated")?, c.copt(time, "archived")?,
+        c.arg(2), c.cfield(record, "agent")?, c.get(record, "model")?, c.get(record, "outcome")?,
+    ]
+    let out = c.object()?
+    for i in 0..keys.len() {
+        if !ctl_nil(c, values[i])? { c.set(out, keys[i], values[i])? }
+    }
+    if c.ct(c.arg(1))? { c.set(out, "lead", c.boolean(true))? }
+    if c.ct(work)? {
+        let pinned = c.get(work, "pinnedInWork")?
+        let membership = c.get(work, "membership")?
+        c.set(out, "inWork", c.method(membership, "isInWork", [record, pinned])?)?
+        let hint = c.get(work, "doneHint")?
+        c.set(out, "doneSuggested", if c.ct(hint)? { c.method(membership, "isDoneSuggested", [record, pinned])? } else { hint })?
+    }
+    out
+}
+
+pub fn ctl_positive(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if ctl_nil(c, c.arg(1))? { return c.arg(2) }
+    let number = c.call(c.cg("Number")?, c.undefined(), [c.arg(1)])?
+    if !c.ct(c.method(c.cg("Number")?, "isSafeInteger", [number])?)? || core.napi.js_f64(c.env, number)? < 1.0 {
+        return c.cerr(c.arg(0), 400.0, "${c.text(c.arg(3))?} must be a positive integer")?
+    }
+    number
+}
+
+pub fn ctl_list_plan(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(1)
+    let caller = c.arg(2)
+    let plan = c.object()?
+    for key in ["inWork", "busy", "peers", "mine", "leads", "all", "children"] { c.set(plan, key, c.boolean(c.cflag(input, key)?))? }
+    let mine = c.cflag(plan, "mine")?
+    let peers = c.cflag(plan, "peers")?
+    if mine && peers { return c.cerr(c.arg(0), 400.0, "Use mine or peers, not both")? }
+    if mine && !c.ct(caller)? { return c.cerr(c.arg(0), 400.0, "mine lists the sessions the calling session created, so it needs a calling session")? }
+    if peers && !c.ct(caller)? { return c.cerr(c.arg(0), 400.0, "peers lists the other sessions of the agent that runs the calling session, so it needs a calling session")? }
+    let busy = c.cflag(plan, "busy")?
+    let terms: Vec<u64> = []
+    for term in c.citems(c.method(c.method(ctl_blank(c, input, "query")?, "toLowerCase", [])?, "split", [c.cre(r"\s+", "")?])?)? {
+        if c.ct(term)? { terms.push(term) }
+    }
+    let scoped = c.ct(c.cfield(input, "projectId")?)? || c.ct(c.cfield(input, "directory")?)?
+    let after = c.cfield(input, "cursor")?
+    c.set(plan, "wide", c.boolean(mine || peers || busy || c.cflag(plan, "inWork")? || c.cflag(plan, "leads")? || !terms.is_empty()))?
+    c.set(plan, "terms", core.napi.js_list(c.env, terms)?)?
+    c.set(plan, "everywhere", c.boolean(c.cflag(input, "allProjects")? && !scoped))?
+    c.set(plan, "withStatus", c.boolean(busy || mine || peers || c.cflag(input, "withStatus")?))?
+    c.set(plan, "after", after)?
+    c.set(plan, "reached", c.boolean(!c.ct(after)?))?
+    c.set(plan, "running", c.number(0.0)?)?
+    c.set(plan, "seen", core.napi.js_new(c.env, c.cg("Set")?, [])?)?
+    c.set(plan, "caller", caller)?
+    plan
+}
+
+// Counts running sessions even when later filters drop them, so a busy search can stop early.
+pub fn ctl_list_pick(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let plan = c.arg(0)
+    let record = c.arg(1)
+    let facts = c.arg(2)
+    let no = c.boolean(false)
+    let id = c.cfield(record, "id")?
+    if !c.cflag(plan, "reached")? {
+        c.set(plan, "reached", c.boolean(core.napi.js_same(c.env, id, c.get(plan, "after")?)?))?
+        return no
+    }
+    if c.cflag(plan, "mine")? || c.cflag(plan, "peers")? {
+        let own = c.cflag(facts, "child")? && core.napi.js_same(c.env, c.get(facts, "parent")?, c.get(plan, "owner")?)?
+        if !own || (c.cflag(plan, "peers")? && core.napi.js_same(c.env, id, c.get(plan, "caller")?)?) { return no }
+    } else if !c.cflag(plan, "children")? && !ctl_nil(c, c.get(facts, "parent")?)? { return no }
+    let running = false
+    if c.ct(id)? {
+        let seen = c.get(plan, "seen")?
+        if c.ct(c.method(seen, "has", [id])?)? { return no }
+        let _ = c.method(seen, "add", [id])?
+        running = c.ct(c.copt(c.arg(3), c.text(id)?)?)?
+    }
+    if running { c.set(plan, "running", c.number(core.napi.js_f64(c.env, c.get(plan, "running")?)? + 1.0)?)? }
+    if !c.cflag(plan, "all")? && c.ct(c.copt(c.copt(record, "time")?, "archived")?)? { return no }
+    if c.cflag(plan, "busy")? && !running { return no }
+    if c.cflag(plan, "leads")? && !c.cflag(facts, "lead")? { return no }
+    let title = c.method(ctl_blank(c, record, "title")?, "toLowerCase", [])?
+    for term in c.citems(c.get(plan, "terms")?)? {
+        if !c.ct(c.method(title, "includes", [term])?)? { return no }
+    }
+    c.boolean(true)
+}
+
+pub fn ctl_list_page(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(2)
+    if !c.cflag(c.arg(1), "reached")? { return c.cerr(c.arg(0), 400.0, "The session cursor is no longer available. Start again without cursor.")? }
+    let limit = core.napi.js_f64(c.env, c.arg(3))?
+    if c.clen(rows)?.to_f64() <= limit { return c.null() }
+    let _ = c.method(rows, "pop", [])?
+    c.copt(c.method(rows, "at", [c.number(-1.0)?])?, "id")?
+}
+
+pub fn ctl_own_session(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let owner = c.arg(3)
+    let id = c.cfield(c.arg(2), "sessionId")?
+    if !c.ct(owner)? { return c.cerr(c.arg(0), 400.0, "${c.text(c.arg(1))?} needs a calling session")? }
+    if !c.ct(id)? { return c.cerr(c.arg(0), 400.0, "sessionId is required")? }
+    if c.args.len() > 4 && !core.napi.js_same(c.env, c.arg(4), owner)? {
+        return c.cerr(c.arg(0), 403.0, "${c.text(id)?} is not a session you created with ownWork")?
+    }
+    id
+}
+
+pub fn ctl_report_refusal(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let again = "Fix it and call ${c.text(c.arg(1))?} again."
+    let data = c.arg(2)
+    if !c.ct(data)? {
+        let rules: Vec<str> = []
+        for field in c.citems(c.arg(3))? {
+            let rule = match c.text(field)? {
+                "state" => "state is required: one of done, waiting, needs-decision, failed",
+                "summary" => "summary is required: the result or where things stand, in plain words",
+                "waitingFor" => "waitingFor is what will wake this session",
+                "waitingOn" => "waitingOn is a list of the ids of what will wake this session",
+                "minutes" => "minutes is how long the wait should take, a whole number from 1 to 1440",
+                "question" => "question is the decision you need, in plain text",
+                _ => "waitOver is true or false: whether what you reported waiting for before has come or is no longer needed",
+            }
+            rules.push(rule.clone())
+        }
+        let list = if rules.is_empty() { "The report could not be read" } else { std.text.join(rules, "; ") }
+        return c.cerr(c.arg(0), 400.0, "$list. $again")?
+    }
+    let state = c.get(data, "state")?
+    if c.cis(state, "waiting")? && !c.cgiven(c.get(data, "waitingFor")?)? {
+        return c.cerr(c.arg(0), 400.0, "waiting needs waitingFor, what will wake this session. $again")?
+    }
+    if c.cis(state, "needs-decision")? && !c.cgiven(c.get(data, "question")?)? {
+        return c.cerr(c.arg(0), 400.0, "needs-decision needs question: the decision you need, in plain text. $again")?
+    }
+    data
+}
+
+pub fn ctl_report_patch(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = c.arg(0)
+    let state = c.get(data, "state")?
+    let waiting = c.cis(state, "waiting")?
+    let none = c.null()
+    let last = c.arg(3)
+    let idle = if !c.cgiven(last)? { none } else if ctl_nil(c, last)? { c.string("")? } else { last }
+    let report = c.co(["state", "summary", "waitingFor", "waitingOn", "minutes", "question", "at", "afterIdleId", "episode"], [
+        state, c.get(data, "summary")?,
+        if waiting { ctl_null(c, c.get(data, "waitingFor")?)? } else { none },
+        c.arg(1),
+        if waiting { ctl_null(c, c.get(data, "minutes")?)? } else { none },
+        if c.cis(state, "needs-decision")? { ctl_null(c, c.get(data, "question")?)? } else { none },
+        c.arg(2), idle, c.arg(4),
+    ])?
+    c.co(["openchamber"], [c.co(["report"], [report])?])?
+}
+
+pub fn ctl_report_reply(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let bound = c.arg(1)
+    let out = c.co(["accepted", "state"], [c.boolean(true), c.arg(0)])?
+    let note = "Accepted. End your turn now."
+    if c.ct(bound)? {
+        note = "No running work found. You will get one check-in if nothing wakes you. End your turn now."
+        if c.clen(bound)? > 0 {
+            c.set(out, "waitingOn", bound)?
+            note = "Accepted. You are woken when one of these ends or is gone. End your turn now."
+        }
+    }
+    c.set(out, "note", c.string(note)?)?
+    out
+}

@@ -1,0 +1,331 @@
+namespace core
+
+priv fn lab_choose(c: Call, raw: u64, first: str, second: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.get(raw, first)?
+    if core.napi.js_truthy(c.env, value)? { value } else { c.get(raw, second)? }
+}
+
+priv fn lab_user_value(c: Call, raw: u64, identity: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !fg_plain(c, raw)? { return c.null() }
+    let user = fg_account(c, raw, identity, true)?
+    if !git_present(c, user)? { return user }
+    let email = lab_choose(c, raw, "public_email", "email")?
+    if !forge_text(c, email)?.is_empty() { c.set(user, "email", email)? }
+    else if core.napi.js_truthy(c.env, c.get(raw, "public_email")?)? {
+        let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "deleteProperty", [user, c.string("email")?])?
+    }
+    user
+}
+
+pub fn lab_map_user(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { lab_user_value(c, c.arg(0), c.arg(1))? }
+
+priv fn lab_url_upgrade(c: Call, url: u64, origin: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !(core.napi.js_type(c.env, url)? is .Text) { return c.null() }
+    let ctor = core.napi.js_global(c.env, "URL")?
+    let link = c.method(ctor, "parse", [url])?
+    if forge_word(c, link, "protocol")? != "http:" { return url }
+    let host = core.napi.js_new(c.env, ctor, [c.method(c.arg(3), "normalize", [origin])?])?
+    if forge_word(c, host, "protocol")? != "https:" || forge_word(c, host, "host")? != forge_word(c, link, "host")? { return url }
+    c.set(link, "protocol", c.string("https:")?)?
+    c.get(link, "href")?
+}
+
+pub fn lab_map_project(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.arg(0)
+    let id = fg_unsigned(c, raw, "id")?
+    if !git_present(c, id)? || forge_word(c, raw, "web_url")?.is_empty() { return c.null() }
+    let parts: Vec<str> = []
+    for segment in forge_word(c, raw, "path_with_namespace")?.split("/") {
+        if !segment.is_empty() { parts.push(segment.clone()) }
+    }
+    if parts.len() < 2 { return c.null() }
+    let expected = c.method(c.string(std.text.join(parts, "/"))?, "toLowerCase", [])?
+    let origin = c.get(c.arg(1), "instance")?
+    let url = lab_url_upgrade(c, c.get(raw, "web_url")?, origin)?
+    let clone = lab_url_upgrade(c, c.get(raw, "http_url_to_repo")?, origin)?
+    let ssh = c.get(raw, "ssh_url_to_repo")?
+    for key in ["web_url", "http_url_to_repo", "ssh_url_to_repo"] {
+        if !git_present(c, c.get(raw, key)?)? { continue }
+        let path = if key == "ssh_url_to_repo" {
+            c.method(c.arg(3), "ssh", [c.string(forge_text(c, ssh)?)?])?
+        } else {
+            let link = if key == "web_url" { url } else { clone }
+            forge_field(c, c.method(c.arg(3), "parse", [link, origin])?, "projectPath")?
+        }
+        if !git_present(c, path)? || !core.napi.js_same(c.env, expected, c.method(path, "toLowerCase", [])?)? { return c.null() }
+    }
+    let out = fg_copy(c, c.arg(1))?
+    c.set(out, "id", c.string(fg_string(c, id)?)?)?
+    c.set(out, "owner", c.string(std.text.join(parts.slice(0, parts.len() - 1), "/"))?)?
+    c.set(out, "name", c.string(parts.get_cloned(parts.len() - 1) ?? "")?)?
+    c.set(out, "url", url)?
+    fg_if(c, out, "cloneUrl", clone)?
+    forge_optional(c, out, "sshUrl", raw, "ssh_url_to_repo")?
+    forge_optional(c, out, "defaultBranch", raw, "default_branch")?
+    if !(core.napi.js_type(c.env, c.arg(2))? is .Undefined) { c.set(out, "remoteName", c.arg(2))? }
+    out
+}
+
+priv fn lab_labels(c: Call, raw: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let labels: Vec<u64> = []
+    for item in fg_items(c, raw)? {
+        let name = if fg_plain(c, item)? { c.get(item, "name")? } else { item }
+        if forge_text(c, name)?.is_empty() { continue }
+        let label = c.object()?
+        c.set(label, "name", name)?
+        if !forge_word(c, item, "color")?.is_empty() {
+            c.set(label, "color", git_replace(c, c.get(item, "color")?, "^#", "", c.string("")?)?)?
+        }
+        labels.push(label)
+    }
+    core.napi.js_list(c.env, labels)?
+}
+
+pub fn lab_map_item(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.arg(0)
+    let number = fg_unsigned(c, raw, "iid")?
+    if !git_present(c, number)? || forge_word(c, raw, "title")?.is_empty() || forge_word(c, raw, "web_url")?.is_empty() { return c.null() }
+    let mr = core.napi.js_is_true(c.env, c.arg(3))?
+    let state = match forge_word(c, raw, "state")? {
+        "opened" | "open" | "locked" => "open", "merged" => "merged", "closed" => "closed", _ => "",
+    }
+    let kind = forge_word(c, raw, "issue_type")?
+    if state.is_empty() || (!mr && (state == "merged" || kind == "incident" || kind == "test_case")) { return c.null() }
+    let out = fg_copy(c, c.arg(1))?
+    let id = fg_string(c, c.get(c.arg(2), "id")?)?
+    c.set(out, "id", c.string("$id#${fg_string(c, number)?}")?)?
+    c.set(out, "number", number)?
+    c.set(out, "project", c.arg(2))?
+    c.set(out, "title", c.get(raw, "title")?)?
+    c.set(out, "url", c.get(raw, "web_url")?)?
+    c.set(out, "state", c.string(state)?)?
+    if mr {
+        if forge_word(c, raw, "source_branch")?.is_empty() || forge_word(c, raw, "target_branch")?.is_empty() { return c.null() }
+        c.set(out, "draft", c.boolean(fg_yes(c, raw, "draft")? || fg_yes(c, raw, "work_in_progress")?))?
+        c.set(out, "base", c.get(raw, "target_branch")?)?
+        c.set(out, "head", c.get(raw, "source_branch")?)?
+    }
+    let body = c.get(raw, "description")?
+    if core.napi.js_type(c.env, body)? is .Text { c.set(out, "body", body)? }
+    if mr {
+        let sha = fg_fallback(c, raw, "sha", fg_fallback(c, c.get(raw, "diff_refs")?, "head_sha", c.null())?)?
+        fg_if(c, out, "headSha", sha)?
+    }
+    fg_if(c, out, "author", lab_user_value(c, c.get(raw, "author")?, c.arg(1))?)?
+    if mr {
+        fg_dates(c, out, raw)?
+        forge_optional(c, out, "headLabel", c.get(raw, "references")?, "full")?
+    } else if core.napi.js_is_array(c.env, c.get(raw, "assignees")?)? {
+        let people: Vec<u64> = []
+        for person in fg_items(c, c.get(raw, "assignees")?)? {
+            let user = lab_user_value(c, person, c.arg(1))?
+            if git_present(c, user)? { people.push(user) }
+        }
+        c.set(out, "assignees", core.napi.js_list(c.env, people)?)?
+    }
+    c.set(out, "labels", lab_labels(c, c.get(raw, "labels")?)?)?
+    if !mr { fg_dates(c, out, raw)? }
+    else {
+        let merge = forge_text(c, lab_choose(c, raw, "detailed_merge_status", "merge_status")?)?
+        if !merge.is_empty() {
+            c.set(out, "mergeableState", c.string(merge)?)?
+            c.set(out, "mergeable", c.boolean(merge == "mergeable" || merge == "can_be_merged"))?
+        }
+    }
+    out
+}
+
+pub fn lab_map_note(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.arg(0)
+    let verdict = core.napi.js_is_true(c.env, c.arg(3))?
+    if !fg_plain(c, raw)? || fg_yes(c, raw, "system")? != verdict { return c.null() }
+    let body = c.get(raw, "body")?
+    if !(core.napi.js_type(c.env, body)? is .Text) { return c.null() }
+    let url = fg_fallback(c, raw, "web_url", c.arg(2))?
+    let author = lab_user_value(c, c.get(raw, "author")?, c.arg(1))?
+    if verdict {
+        let state = match c.text(c.method(body, "toLowerCase", [])?)?.trim() {
+            "approved this merge request" => "approved", "requested changes" => "changes_requested", _ => "",
+        }
+        if state.is_empty() { return c.null() }
+        let row = c.object()?
+        c.set(row, "state", c.string(state)?)?
+        c.set(row, "url", url)?
+        c.set(row, "createdAt", fg_fallback(c, raw, "created_at", c.null())?)?
+        fg_if(c, row, "author", author)?
+        return row
+    }
+    let id = fg_unsigned(c, raw, "id")?
+    if !git_present(c, id)? { return c.null() }
+    let out = fg_copy(c, c.arg(1))?
+    c.set(out, "id", c.string(fg_string(c, id)?)?)?
+    c.set(out, "url", url)?
+    c.set(out, "body", body)?
+    fg_if(c, out, "author", author)?
+    fg_dates(c, out, raw)?
+    let thread = c.get(raw, "discussionThread")?
+    if !forge_word(c, thread, "id")?.is_empty() {
+        let info = c.object()?
+        c.set(info, "id", c.get(thread, "id")?)?
+        for key in ["resolved", "resolvable", "first"] { c.set(info, key, c.boolean(fg_yes(c, thread, key)?))? }
+        if fg_yes(c, thread, "outdated")? { c.set(info, "outdated", c.boolean(true))? }
+        for key in ["canResolve", "canReply"] {
+            let flag = c.get(thread, key)?
+            if core.napi.js_type(c.env, flag)? is .Bool { c.set(info, key, flag)? }
+        }
+        c.set(out, "thread", info)?
+    }
+    let pos = c.get(raw, "position")?
+    if fg_plain(c, pos)? {
+        let path = lab_choose(c, pos, "new_path", "old_path")?
+        if !forge_text(c, path)?.is_empty() {
+            c.set(out, "path", path)?
+            let line = fg_unsigned(c, pos, "new_line")?
+            if !git_present(c, line)? { line = fg_unsigned(c, pos, "old_line")? }
+            if git_present(c, line)? { c.set(out, "line", line)? }
+        }
+    }
+    out
+}
+
+pub fn lab_map_commit(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.arg(0)
+    if forge_word(c, raw, "id")?.is_empty() { return c.null() }
+    let out = c.object()?
+    c.set(out, "sha", c.get(raw, "id")?)?
+    c.set(out, "headline", c.string(forge_word(c, raw, "title")?)?)?
+    c.set(out, "authorName", fg_fallback(c, raw, "author_name", c.null())?)?
+    c.set(out, "committedAt", fg_fallback(c, raw, "committed_date", fg_fallback(c, raw, "created_at", c.null())?)?)?
+    c.set(out, "url", fg_fallback(c, raw, "web_url", c.null())?)?
+    out
+}
+
+pub fn lab_map_diff(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.arg(0)
+    if forge_word(c, raw, "new_path")?.is_empty() && forge_word(c, raw, "old_path")?.is_empty() { return c.null() }
+    let out = c.object()?
+    c.set(out, "path", lab_choose(c, raw, "new_path", "old_path")?)?
+    let status = if core.napi.js_truthy(c.env, c.get(raw, "new_file")?)? { "added" }
+        else if core.napi.js_truthy(c.env, c.get(raw, "deleted_file")?)? { "removed" }
+        else if core.napi.js_truthy(c.env, c.get(raw, "renamed_file")?)? { "renamed" } else { "modified" }
+    c.set(out, "status", c.string(status)?)?
+    let diff = c.get(raw, "diff")?
+    if core.napi.js_type(c.env, diff)? is .Text {
+        let added: f64 = 0.0
+        let removed: f64 = 0.0
+        for line in c.text(diff)?.split("\n") {
+            if line.starts_with("+") { added += 1.0 }
+            else if line.starts_with("-") { removed += 1.0 }
+        }
+        c.set(out, "patch", diff)?
+        c.set(out, "additions", c.number(added)?)?
+        c.set(out, "deletions", c.number(removed)?)?
+    }
+    out
+}
+
+priv fn lab_job_state(status: str) -> str {
+    match status {
+        "success" | "skipped" => "success",
+        "failed" | "canceled" => "failure",
+        "created" | "waiting_for_resource" | "preparing" | "pending" | "running" | "manual" | "scheduled" => "pending",
+        _ => "unknown",
+    }
+}
+
+pub fn lab_map_ci(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pipeline = c.arg(0)
+    let pipeline_id = fg_unsigned(c, pipeline, "id")?
+    if !git_present(c, pipeline_id)? { return c.null() }
+    let runs: Vec<u64> = []
+    let success: u64 = 0
+    let failure: u64 = 0
+    let pending: u64 = 0
+    for job in fg_items(c, c.arg(1))? {
+        if !fg_plain(c, job)? { continue }
+        let status = forge_word(c, job, "status")?
+        let state = lab_job_state(status)
+        if state == "success" || ((state == "failure" || status == "manual") && fg_yes(c, job, "allow_failure")?) { success += 1 }
+        else if state == "failure" { failure += 1 }
+        else if state == "pending" { pending += 1 }
+        let run = fg_copy(c, c.arg(2))?
+        let id = c.get(job, "id")?
+        let name = c.get(job, "name")?
+        if !git_present(c, id)? {
+            let label = if git_present(c, name)? { fg_string(c, name)? } else { "job" }
+            id = c.string("${fg_string(c, pipeline_id)?}:$label")?
+        }
+        c.set(run, "id", c.string(fg_string(c, id)?)?)?
+        c.set(run, "name", fg_fallback(c, job, "name", c.string("CI job")?)?)?
+        let finished = state == "failure" || state == "success"
+        let mode = if finished { "completed" } else if status == "running" { "in_progress" }
+            else if status == "manual" { "manual" } else if state == "pending" { "queued" } else { "" }
+        c.set(run, "status", if mode.is_empty() { c.undefined() } else { c.string(mode)? })?
+        c.set(run, "conclusion", if finished { c.string(state)? } else { c.null() })?
+        forge_optional(c, run, "detailsUrl", job, "web_url")?
+        forge_optional(c, run, "startedAt", job, "started_at")?
+        forge_optional(c, run, "completedAt", job, "finished_at")?
+        runs.push(run)
+    }
+    let summary = fg_checks(c, runs.len(), success, failure, pending)?
+    let state = lab_job_state(forge_word(c, pipeline, "status")?)
+    if state == "failure" || (state == "pending" && failure == 0) || (state == "success" && failure == 0 && pending == 0) {
+        c.set(summary, "state", c.string(state)?)?
+    }
+    forge_optional(c, summary, "startedAt", pipeline, "started_at")?
+    let out = c.object()?
+    c.set(out, "summary", summary)?
+    c.set(out, "runs", core.napi.js_list(c.env, runs)?)?
+    out
+}
+
+pub fn lab_map_stats(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let stats = c.arg(0)
+    for field in ["body", "data", "project", "mergeRequest", "diffStats"] {
+        stats = forge_field(c, stats, field)?
+    }
+    if !core.napi.js_is_array(c.env, stats)? { return c.null() }
+    let out = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    for row in fg_items(c, stats)? {
+        if !fg_plain(c, row)? || !(core.napi.js_type(c.env, c.get(row, "path")?)? is .Text) { return c.null() }
+        let diff = c.object()?
+        for field in ["additions", "deletions"] {
+            let count = c.get(row, field)?
+            if !forge_integer(c, count)? { return c.null() }
+            c.set(diff, field, count)?
+        }
+        let _ = c.method(out, "set", [c.get(row, "path")?, diff])?
+    }
+    out
+}
+
+pub fn lab_map_reviewers(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_is_array(c.env, c.arg(0))? { return c.undefined() }
+    let states = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    let fallback = false
+    for list in [c.arg(0), forge_field(c, forge_field(c, c.arg(1), "approvals")?, "approved_by")?] {
+        for row in fg_items(c, list)? {
+            let state = if fallback { "approved" } else {
+                match forge_word(c, row, "state")? {
+                    "unreviewed" | "review_started" | "unapproved" => "pending",
+                    "approved" => "approved", "reviewed" => "commented", "requested_changes" => "changes_requested", _ => "",
+                }
+            }
+            if state.is_empty() { continue }
+            let user = lab_user_value(c, if fallback { row } else { c.get(row, "user")? }, c.arg(2))?
+            if !git_present(c, user)? { continue }
+            let id = c.get(user, "id")?
+            if !fallback && core.napi.js_is_true(c.env, c.method(states, "has", [id])?)? { continue }
+            let result = c.object()?
+            c.set(result, "user", user)?
+            c.set(result, "state", c.string(state)?)?
+            let _ = c.method(states, "set", [id, result])?
+        }
+        if core.napi.js_truthy(c.env, c.get(states, "size")?)? {
+            return c.method(core.napi.js_global(c.env, "Array")?, "from", [c.method(states, "values", [])?])?
+        }
+        fallback = true
+    }
+    if core.napi.js_len(c.env, c.arg(0))? > 0 { return c.undefined() }
+    core.napi.js_list(c.env, [])?
+}

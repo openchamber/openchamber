@@ -1,0 +1,132 @@
+namespace ocprojectstore
+
+priv fn change_loop(src: Source, base: Snapshot, file: ocschedule.Loop, replacement: Option<str>,
+    store: std.os.DirFd, config: str, next: str, now: u64) -> ocdispatch.Reply needs { std.sys.Fs, std.os.Libc, ImportGuard } {
+    let folder = std.path.parent(file.path) ?? return reply(409)
+    let name = file.path[folder.len()+1..file.path.len()].clone()
+    let dir = loop_folder(src,folder) ?? return reply(409)
+    defer dir.close_quiet()
+    let lock_name = "$name.lock"
+    let lock = acquire(dir,lock_name,now) ?? return reply(409)
+    defer release(dir,lock_name,move lock)
+    return_saves(dir,folder,name)
+    let fresh = snapshot(src,base.project) ?? return reply(409)
+    if fresh.pins != base.pins || fresh.raw != base.raw || fresh.store != base.store ||
+        read(dir,name,MAX_MARKDOWN) != .Some(file.markdown.clone()) { return reply(409) }
+    if replacement is .Some(body) {
+        if body.len() > MAX_MARKDOWN { return reply(503) }
+        if body == file.markdown { return reply(if replace_checked(store,src.projects,config,base.raw,next) { 200 } else { 500 }) }
+    }
+    // Reserve the rollback bytes before changing either file. A full config
+    // volume must not prevent restoring the definition under both locks.
+    let (pid,nonce) = std.sys.Fs.temp_seed(name)
+    let backup = ".schedule-$pid-$nonce.rollback"
+    let fd = exclusive(dir,backup) ?? return reply(500)
+    let retain = false
+    defer {
+        if retain { std.os.close_quiet(move fd) } else { release(dir,backup,move fd) }
+    }
+    std.os.write_all(fd,file.markdown) ?? return reply(500)
+    std.os.sync(fd) ?? return reply(500)
+    dir.sync() ?? return reply(500)
+    if !ImportGuard.current() || !same(dir,lock_name,lock) || !same(dir,backup,fd) ||
+        read(dir,name,MAX_MARKDOWN) != .Some(file.markdown.clone()) { return reply(409) }
+    let changed = false
+    if replacement is .Some(body) {
+        changed = replace_file(dir,folder,name,file.markdown,body)
+    } else {
+        dir.unlink_at(name,0) ?? return reply(500)
+        changed = (try dir.sync()).is_ok()
+    }
+    if changed && replace_checked(store,src.projects,config,base.raw,next) { return reply(200) }
+    // A rename may have succeeded before fsync failed. Keep the new pair
+    // in that case. Never roll back over an unrelated concurrent edit.
+    let current = read(dir,name,MAX_MARKDOWN)
+    if current == .Some(file.markdown.clone()) { return reply(500) }
+    retain = true
+    let raw = read(store,config,MAX_CONFIG) ?? return reply(500)
+    if current != .Some(replacement.clone() ?? "") { return reply(500) }
+    if raw == next {
+        retain = false
+        return reply(500)
+    }
+    if raw != base.raw || !same(dir,backup,fd) || read(dir,backup,MAX_MARKDOWN) != .Some(file.markdown.clone()) {
+        return reply(500)
+    }
+    ocdirlock.rename_at(dir,backup,dir,name) ?? return reply(500)
+    dir.sync() ?? return reply(500)
+    reply(500)
+}
+
+pub fn commit(src: Source, s: ocschedule.Scope, base: Snapshot, candidate: ocschedule.Project,
+    effect: ocschedule.Effect) -> ocdispatch.Reply needs { std.sys.Fs, std.os.Libc } {
+    if !valid(src,s) || !base.project.authorized(s) || !candidate.authorized(s) || src.id != candidate.id { return reply(403) }
+    if effect is .Write { .. } && s.access.caller != .Human { return reply(403) }
+    let dir = ocdirlock.descend(ocdirlock.own(src.projects) ?? return reply(409)) ?? return reply(409)
+    defer dir.close_quiet()
+    if pin(dir) != .Some(base.store.clone()) { return reply(409) }
+    let config = filename(src.id)
+    let lock_name = "$config.lock"
+    let lock = acquire(dir,lock_name,s.access.now) ?? return reply(409)
+    defer release(dir,lock_name,move lock)
+    let held = inode(dir,lock_name) ?? return reply(409)
+    if !same(dir,lock_name,lock) { return reply(409) }
+    provide { HeldLock(src.projects,lock_name,held) } { commit_locked(src,s,base,candidate,effect,dir,config) }
+}
+
+priv fn commit_locked(src: Source, s: ocschedule.Scope, base: Snapshot, candidate: ocschedule.Project,
+    effect: ocschedule.Effect, dir: std.os.DirFd, config: str) -> ocdispatch.Reply needs { std.sys.Fs, std.os.Libc, ImportGuard } {
+    // A returned save differs from the base, so the caller reloads.
+    return_saves(dir,src.projects,config)
+    let current = snapshot(src,base.project) ?? return reply(409)
+    if current.raw != base.raw || current.store != base.store || current.pins != base.pins { return reply(409) }
+    let ctx = context(src,current.loops)
+    if !unique(candidate.config) || !candidate.supported(ctx) || !current.project.storage_change(candidate,effect,ctx) { return reply(503) }
+    let next = candidate.config.encode()
+    if next.len() > MAX_CONFIG { return reply(503) }
+    if effect is .Write { file, replacement } {
+        return change_loop(src,current,file,replacement,dir,config,next,s.access.now)
+    }
+    if candidate.config == current.project.config { return reply(200) }
+    if !replace_checked(dir,src.projects,config,current.raw,next) { return reply(500) }
+    reply(200)
+}
+
+/// True while a writer holds this project or left its lock behind. After a
+/// crash the project can still show a version the writer was taking back.
+pub fn locked(src: Source) -> bool needs { std.os.Libc } {
+    let dir = ocdirlock.descend(src.projects) ?? return false
+    defer dir.close_quiet()
+    !absent(dir,"${filename(src.id)}.lock")
+}
+
+/// Changes with every save of this project, also one by another program. Empty
+/// while the file is missing.
+pub fn stamp(src: Source) -> str needs { std.os.Libc } {
+    let dir = ocdirlock.descend(src.projects) ?? return ""
+    defer dir.close_quiet()
+    let st = dir.fstatat(filename(src.id),std.os.AT_SYMLINK_NOFOLLOW) ?? return ""
+    let time = std.sys.stat_mtime(st)
+    "${std.sys.stat_dev(st)}:${std.sys.stat_ino(st)}:${std.sys.stat_meta(st).len}:${time.sec}:${time.nsec}"
+}
+
+/// Finish what an ordinary writer that exited left behind. False means that
+/// the lock has a live owner or one that cannot be read.
+pub fn finish_left(src: Source, s: ocschedule.Scope) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let p = ocschedule.Project { owner: s.owner.clone(), id: src.id.clone(), directory: s.access.directory.clone(), config: .Null }
+    if !valid(src,s) || !p.authorized(s) { return false }
+    let dir = ocdirlock.descend(src.projects) ?? return false
+    defer dir.close_quiet()
+    let config = filename(src.id)
+    let lock_name = "$config.lock"
+    if pin(dir).is_none() { return false }
+    let lock = acquire(dir,lock_name,s.access.now) ?? return false
+    return_saves(dir,src.projects,config)
+    release(dir,lock_name,move lock)
+    true
+}
+
+/// A draft of this store in the project folder that no writer needs.
+pub fn leftover(name: str) -> bool {
+    name.starts_with(".schedule-") && (name.ends_with(".tmp") || name.ends_with(".lock") || name.ends_with(".dead"))
+}

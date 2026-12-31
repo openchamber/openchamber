@@ -1,0 +1,336 @@
+namespace server
+
+@derive(Copy)
+priv struct WalkWait {
+    pub id: u64
+    pub conn: http.ConnId
+    pub request: u64
+    pub parked: bool = false
+}
+priv struct WalkJoins {
+    pub waiting: Map<u64,WalkWait> = Map.new()
+    pub results: Map<u64,ocwalkthrough.Reply> = Map.new()
+}
+// A project other than the launch folder runs with its own grants and model.
+priv struct WalkJob { pub ticket: ocwalkthrough.Ticket, pub config: Access }
+priv struct WalkOwner {
+    pub engine: ocwalkthrough.Engine
+    pub queued: Map<u64,WalkJob> = Map.new()
+    pub stopped: bool = false
+}
+
+priv fn walk_owner(config: Access) -> std.sync.Mutex<WalkOwner> {
+    std.sync.Mutex.new(WalkOwner { engine: ocwalkthrough.Engine.new(config.profile.path) })
+}
+
+priv fn walk_reply(r: ocwalkthrough.Reply) -> http.Response {
+    if r.mime == "text/plain" {
+        return http.Response { status: r.status, content_type: "text/plain; charset=utf-8",
+            headers: "Cache-Control: no-store\r\n", body: .Text(r.body.clone()) }
+    }
+    json(r.status,r.body.clone())
+}
+
+priv fn walk_invalid() -> ocwalkthrough.Reply {
+    ocwalkthrough.Reply { status: 502, body: r#"{"error":"Could not read the current diff"}"# }
+}
+
+priv fn walk_field(v: std.json.Value, key: str) -> str { (v.get(key) ?? .Null).as_str() ?? "" }
+
+// Git prints a combined diff or a bare notice for these, never a patch with hunks.
+priv fn walk_unmerged(index: str, work: str) -> bool {
+    index == "U" || work == "U" || (index == work && (index == "A" || index == "D"))
+}
+
+// Keep untracked files separate: the web source joins those patches with one
+// additional newline. That newline participates in the preceding hunk's ID.
+priv fn walk_files(root: str, staged: bool, untracked: bool) -> Result<Vec<str>,ocwalkthrough.Reply>
+    needs { std.sys.Fs, std.sys.Env, ocgitdiff.Native } {
+    let status = ocgit.status(root,true)
+    if status.code != 200 { return .Err(ocwalkthrough.Reply { status: status.code.to_u16(), body: status.body.clone() }) }
+    let v = std.json.Value.parse(status.body) ?? return .Err(walk_invalid())
+    let .List { items } = v.get("files") ?? .Null else { return .Err(walk_invalid()) }
+    let result: Vec<str> = []
+    let size: u64 = 0
+    for i in 0..items.len() {
+        let entry = items[i]
+        let index = walk_field(entry,"index")
+        let work = walk_field(entry,"working_dir")
+        let flag = if staged { index } else { work }
+        if flag.trim() == "" || (flag == "?") != untracked || walk_unmerged(index,work) { continue }
+        let path = walk_field(entry,"path")
+        // A repository inside this one is listed as a folder and has no patch.
+        if path.ends_with("/") { continue }
+        let previous = if staged { walk_field(entry,"previousPath") } else { "" }
+        let diff = ocgitdiff.diff(root,root,ocgitdiff.Query { path, previous, staged })
+        // An untracked file can vanish or be unreadable. The rest still counts.
+        if untracked && diff.code != 200 && diff.code != 413 { continue }
+        if diff.code != 200 { return .Err(ocwalkthrough.Reply { status: diff.code.to_u16(), body: diff.body.clone() }) }
+        let doc = std.json.Value.parse(diff.body) ?? return .Err(walk_invalid())
+        let patch = (doc.get("diff") ?? .Null).as_str() ?? return .Err(walk_invalid())
+        size += patch.len()
+        if size > 16777216 { return .Err(ocwalkthrough.Reply { status: 413, body: r#"{"error":"Diff too large"}"# }) }
+        result.push(move patch)
+    }
+    .Ok(move result)
+}
+
+priv layer WalkReader: ocwalkthrough.Reader needs { std.sys.Fs, std.sys.Env, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native } {
+    fn patch(directory: str, op: ocwalkthrough.Read) -> Result<str,ocwalkthrough.Reply> {
+        if op is .Staged || op is .Working {
+            return match walk_files(directory,op is .Staged,false) {
+                .Ok(patches) => .Ok(std.text.join(patches,"")),
+                .Err(r) => .Err(r.clone()),
+            }
+        }
+        if op is .Commit(hash) {
+            let options = ocgitlog.DiffOptions {}
+            let result = ocgitlog.commit_diff(directory,hash,options) catch {
+                _ => return .Err(walk_response(gitlog_failure(directory,92,hash,ocgitlog.Options {},options))),
+            }
+            return .Ok(result.diff.clone())
+        }
+        if op is .Range(base,head,worktree) {
+            let query = ocgitrange.Query { base: base.clone(), head: head.clone(), worktree }
+            let body = ocgitrange.range_diff(directory,query) catch {
+                e => return .Err(walk_response(git_range_failure(83,e,query))),
+            }
+            let doc = std.json.Value.parse(body) ?? return .Err(walk_invalid())
+            return .Ok(walk_field(doc,"diff"))
+        }
+        .Err(walk_failed(500,"Pull request diffs are unavailable"))
+    }
+    fn untracked(directory: str) -> Result<Vec<str>,ocwalkthrough.Reply> {
+        walk_files(directory,false,true)
+    }
+    fn file(_directory: str, _request: str) -> Result<std.json.Value,ocwalkthrough.Reply> {
+        .Err(walk_failed(500,"Pull request files are unavailable"))
+    }
+}
+
+priv fn walk_input(req: http.Request) -> Option<std.json.Value> {
+    if req.method() == http.Method.Post {
+        let kind = (req.header("content-type") ?? "").split(";")
+        if !kind[0].trim().eq_ignore_ascii_case("application/json") { return .Some(.Null) }
+        let body = std.text.from_utf8_slice(req.body_bytes()) ?? return .None
+        return .Some(request_body(std.json.Value.parse(body) ?? return .None))
+    }
+    let pairs = parameters(req) ?? return .None
+    let w = std.json.Writer.new()
+    w.begin_object()
+    for (name,value) in pairs { w.field_str(name,value) }
+    w.end_object()
+    .Some(std.json.Value.parse(std.json.Writer.finish(move w)) ?? return .None)
+}
+
+priv fn walk_begin(mut owner: WalkOwner, auth: ocwalkthrough.Authority, method: str, path: str, input: std.json.Value,
+    meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    pending: std.sync.Channel<u64>) -> ocwalkthrough.Step needs { std.sys.Fs } {
+    let step = owner.engine.begin(auth,method,path,input)
+    let id = match step {
+        .Join(n) => n,
+        .Collect(t) => if t.operation == "generate" { t.id } else { 0u64 },
+        .Cancel(n,r) => {
+            if owner.queued.remove(n).is_some() {
+                let _ = owner.engine.abort_settled(n)
+                pages.with_mutex { mut p => walk_publish(mut p.walk_joins,n,walk_cancelled()) }
+                return .Done(r.clone())
+            }
+            0u64
+        },
+        _ => 0u64,
+    }
+    if id == 0 { return move step }
+    let busy = ocwalkthrough.Reply { status: 503, body: r#"{"error":"Walkthrough unavailable"}"# }
+    // Register before releasing the generation lock so completion cannot race admission.
+    let accepted = pages.with_mutex { mut p =>
+        let .Some(ticket) = p.calls.lookup(meta.conn_id.slot) else { return false }
+        if p.admission.closed || ticket.id != meta.request_id || p.walk_joins.waiting.len() >= 16 { return false }
+        p.walk_joins.waiting.insert(meta.conn_id.raw(),WalkWait { id, conn: meta.conn_id, request: meta.request_id })
+        true
+    }
+    if step is .Collect(t) {
+        if accepted && !owner.stopped && owner.queued.len() < 2 {
+            owner.queued.insert(id,WalkJob { ticket: t.clone(), config: config.clone() })
+            // The channel holds wakeups only. If full, both queue slots already
+            // have a wakeup, including any left behind by a cancelled ticket.
+            let _ = pending.try_send(id)
+            return .Join(id)
+        }
+        if accepted {
+            pages.with_mutex { mut p => let _ = p.walk_joins.waiting.remove(meta.conn_id.raw()) }
+        }
+        return owner.engine.collected(t.clone(),ocwalkthrough.Collected { failure: .Some(move busy) })
+    }
+    if !accepted { return .Done(move busy) }
+    move step
+}
+
+priv fn walk_publish(mut joins: WalkJoins, id: u64, result: ocwalkthrough.Reply) {
+    for key in joins.waiting.keys_view() {
+        let .Some(w) = joins.waiting.get_view(key) else { continue }
+        if w.id == id {
+            joins.results.insert(id,result.clone())
+            return
+        }
+    }
+}
+
+priv struct WalkReady { pub conn: http.ConnId, pub reply: ocwalkthrough.Reply }
+
+priv fn walk_drain(mut p: Pages, now: u64, limit: u64) -> Vec<WalkReady> {
+    let ready: Vec<WalkReady> = []
+    let remove: Vec<u64> = []
+    let retained: Set<u64> = Set.new()
+    for key in p.walk_joins.waiting.keys_view() {
+        let .Some(w) = p.walk_joins.waiting.get_view(key) else { continue }
+        let .Some(ticket) = p.calls.lookup(w.conn.slot) else { remove.push(key); continue }
+        if ticket.id != w.request { remove.push(key); continue }
+        let expired = p.admission.closed || (ticket.until != 0 && now >= ticket.until)
+        if !w.parked || (!expired && !p.walk_joins.results.contains(w.id)) {
+            let _ = retained.insert(w.id)
+            continue
+        }
+        remove.push(key)
+        let reply = if expired {
+            ocwalkthrough.Reply { status: 401, body: r#"{"error":"Authentication required"}"# }
+        } else {
+            let .Some(r) = p.walk_joins.results.get_view(w.id) else { continue }
+            if r.body.len() > limit { walk_invalid() }
+            else { ocwalkthrough.Reply { status: r.status, mime: r.mime.clone(), body: r.body.clone() } }
+        }
+        ready.push(WalkReady { conn: w.conn, reply })
+    }
+    for key in remove { let _ = p.walk_joins.waiting.remove(key) }
+    let done: Vec<u64> = []
+    for id in p.walk_joins.results.keys_view() { if !retained.contains(id) { done.push(id) } }
+    for id in done { let _ = p.walk_joins.results.remove(id) }
+    move ready
+}
+
+// The worker returns an internal acknowledgement for both the original and
+// its joins. Generation completion wakes the reactor independently of traffic.
+priv layer WalkLane(pages: std.sync.Shared<std.sync.Mutex<Pages>>, signal: std.sync.Mutex<http.OffloadWake>): http.WorkerLane
+    needs { http.WorkerLane, std.sys.Clock } {
+    fn is_active() -> bool { http.WorkerLane.is_active() }
+    fn is_closed() -> bool { http.WorkerLane.is_closed() }
+    fn max_response_bytes() -> u64 { http.WorkerLane.max_response_bytes() }
+    fn claim_reactor(id: u64, move wake: http.OffloadWake) -> bool {
+        if !http.WorkerLane.claim_reactor(id,wake.share()) {
+            wake.release()
+            return false
+        }
+        let old = signal.with { mut slot => std.mem.replace(mut slot,move wake) }
+        old.release()
+        true
+    }
+    fn release_reactor(id: u64) {
+        let old = signal.with { mut slot => std.mem.replace(mut slot,http.OffloadWake.none()) }
+        old.release()
+        pages.with_mutex { mut p => p.walk_joins = WalkJoins {} }
+        http.WorkerLane.release_reactor(id)
+    }
+    fn try_submit(id: u64, conn: http.ConnId, meta: http.RequestMeta, move req: http.Request, move body: http.CompletedBody)
+        -> Result<(), (http.Overloaded, http.Request)> {
+        http.WorkerLane.try_submit(id,conn,meta,move req,move body)
+    }
+    fn in_flight() -> u64 {
+        http.WorkerLane.in_flight() + pages.with_mutex { mut p => p.walk_joins.waiting.len() }
+    }
+    fn drain_into(id: u64, mut out: Vec<http.OffloadResult<http.Outcome>>) -> u64 {
+        let before = out.len()
+        let results: Vec<http.OffloadResult<http.Outcome>> = []
+        let _ = http.WorkerLane.drain_into(id,mut results)
+        for item in move results {
+            let key = item.conn.raw()
+            let parked = pages.with_mutex { mut p =>
+                let .Some(w) = p.walk_joins.waiting.remove(key) else { return false }
+                w.parked = true
+                p.walk_joins.waiting.insert(key,w)
+                true
+            }
+            if !parked { out.push(move item) }
+        }
+        let limit = http.WorkerLane.max_response_bytes()
+        let ready = pages.with_mutex { mut p =>
+            if p.walk_joins.waiting.is_empty() { return [] }
+            walk_drain(mut p,std.sys.Clock.now(),limit)
+        }
+        for r in ready { out.push(http.OffloadResult { conn: r.conn, value: .Reply(walk_reply(r.reply)) }) }
+        out.len() - before
+    }
+}
+
+priv fn walk_cancelled() -> ocwalkthrough.Reply {
+    ocwalkthrough.Reply { status: 499, body: r#"{"error":"Generation cancelled"}"# }
+}
+
+priv fn walk_take(mut owner: WalkOwner) -> Option<WalkJob> {
+    if owner.stopped { return .None }
+    let first = 0u64
+    for id in owner.queued.keys_view() {
+        if first == 0 || id < first { first = id }
+    }
+    owner.queued.remove(first)
+}
+
+priv fn walk_loop(_config: Access, home: str, walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channel<u64>,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, signal: std.sync.Mutex<http.OffloadWake>)
+    needs { std.sys.Fs, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, std.sys.Clock, http.Client, std.os.Libc, std.tasks.Tasks } {
+    let env = std.sys.EnvMap.empty().set("HOME", home) ?? std.sys.EnvMap.empty()
+    provide { std.sys.Env.Fixed(move env) } {
+        while true {
+            let _ = try { pending.recv()? } catch { std.sync.ChannelClosed { .. } => return }
+            let .Some(job) = walks.with({ mut owner => walk_take(mut owner) }) else { continue }
+            let result = walk_run(job.config,job.ticket,walks)
+            pages.with_mutex { mut p => walk_publish(mut p.walk_joins,job.ticket.id,result) }
+            let wake = signal.with { mut slot => slot.share() }
+            wake.signal()
+            wake.release()
+        }
+    }
+}
+
+priv fn walk_run(config: Access, t: ocwalkthrough.Ticket, walks: std.sync.Mutex<WalkOwner>) -> ocwalkthrough.Reply
+    needs { std.sys.Fs, std.sys.Env, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, std.sys.Clock, http.Client, std.os.Libc, std.tasks.Tasks } {
+    let data = walk_description(config,t)
+    provide { WalkReader } { ocwalkthrough.collect_diff(t,mut data) }
+    let step = walks.with { mut owner => owner.engine.collected(t.clone(),data) }
+    while true {
+        match step {
+            .Ask(a) => {
+                let answer = walk_ask(config,a,walks)
+                step = walks.with { mut owner => owner.engine.answered(a.clone(),answer) }
+            },
+            .Assemble(a,body) => {
+                let now = context_iso(machine_time().to_f64()) ?? ""
+                step = walks.with { mut owner => owner.engine.assemble(a,body,now) }
+            },
+            .Done(r) => return r.clone(),
+            .Discard => return walk_cancelled(),
+            _ => return walk_invalid(),
+        }
+    }
+    walk_invalid()
+}
+
+priv fn walk_http(req: http.Request, meta: http.RequestMeta, config: Access, walks: std.sync.Mutex<WalkOwner>,
+    pending: std.sync.Channel<u64>, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc, std.tasks.Tasks, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, http.Client } {
+    let path = std.text.from_utf8_slice(req.path()) ?? return problem(400,"Invalid path")
+    let method = if req.method() == http.Method.Post { "POST" } else { "GET" }
+    if !ocwalkthrough.handles(method,path) { return problem(404,"Not found") }
+    let input = walk_input(req) ?? return problem(400,"Invalid request")
+    let auth = walk_authority(config)
+    let step = walks.with { mut owner => walk_begin(mut owner,auth,method,path,input,meta,config,pages,pending) }
+    if step is .Done(r) { return walk_reply(r) }
+    if step is .Cancel(id,r) {
+        // The worker notices on its own. Everyone waiting hears now.
+        let _ = walks.with { mut owner => owner.engine.abort_settled(id) }
+        pages.with_mutex { mut p => walk_publish(mut p.walk_joins,id,walk_cancelled()) }
+        return walk_reply(r)
+    }
+    if step is .Join(_) { return http.Response.status(202) }
+    let .Collect(t) = step else { return problem(500,"Unexpected walkthrough state") }
+    walk_reply(walk_run(config,t,walks))
+}

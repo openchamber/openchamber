@@ -1,0 +1,236 @@
+namespace server
+
+// Fs.resolve follows links but keeps the given spelling. Windows writes its
+// separators back as "/" so an admitted path compares equal to itself.
+priv fn resolved_path(path: str) -> str needs { std.sys.Fs } {
+    let resolved = std.sys.Fs.resolve(path) ?? ""
+    if std.os.target() is .Windows { return resolved.replace("\\", "/") }
+    resolved
+}
+
+priv fn directory(path: str) -> str needs { std.sys.Fs } {
+    if !ocdirlock.rooted(path) || path.contains("\0") { return "" }
+    if std.os.target() is .Windows {
+        if !ocdirlock.absolute(path) || path.len() == 3 { return "" }
+    }
+    let resolved = resolved_path(path)
+    if resolved != path || resolved == "/" { return "" }
+    let stat = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return "" }
+    if stat.kind == std.sys.FileKind.Dir { resolved } else { "" }
+}
+
+// A path from the launcher. Windows spells it many ways and stores it once.
+// A path that cannot be resolved stays as given, and later checks refuse it.
+priv fn path_env(name: str) -> Option<str> needs { std.sys.Env } {
+    let value = std.sys.Env.var(name)?
+    .Some(ocdirlock.admitted(value))
+}
+
+priv fn host_environment() -> Vec<occapabilities.Variable> needs { std.sys.Env } {
+    let out: Vec<occapabilities.Variable> = []
+    for (name, value) in octerminal.host_env() { occapabilities.put(mut out, name, value) }
+    out
+}
+
+// A loopback proxy must overwrite both forwarded headers and preserve Origin.
+priv fn browser_proxy() -> str needs { std.sys.Env } {
+    if (std.sys.Env.var("OPENCHAMBER_FOREGROUND_BIND") ?? "127.0.0.1") != "127.0.0.1" ||
+        std.sys.Env.var("OPENCHAMBER_DOCKER_BIND") == .Some("1") ||
+        std.sys.Env.var("OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE") == .Some("true") { return "" }
+    let raw = (std.sys.Env.var("OPENCHAMBER_PUBLIC_ORIGIN") ?? "").trim()
+    if !raw.starts_with("https://") { return "" }
+    let parsed = http.parse_url(raw) ?? return ""
+    if parsed.target != "/" || parsed.port == 0 || parsed.host.is_empty() { return "" }
+    for c in parsed.host.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '.') { return "" }
+    }
+    let origin = candidate_url(raw) ?? return ""
+    let lower = std.text.ascii_lower_str(raw)
+    if lower == origin || lower == "$origin/" { origin } else { "" }
+}
+
+// The scheduler can prepare its own checkouts. An explicit setting,
+// including an empty one, leaves that decision to the launcher's Git grant.
+priv fn schedule_origin(config:Access) -> Option<ocrepo.Checkout>
+    needs { std.sys.Env,std.sys.Fs,std.os.Libc,ocrepo.Native } {
+    if std.sys.Env.var("OPENCHAMBER_LOCAL_GIT_WRITES").is_some() || !schedule_core(config) ||
+        config.supervised.is_some() || config.place_enabled ||
+        !config.satellite.is_empty() || !config.move_session.is_empty() || !config.queue_root.is_empty() ||
+        config.writer_pin.path != "schedule.lock" || config.automation_root.path.is_empty() ||
+        config.automation_root != fork_root(config.root) || !valid_profile(config) { return .None }
+    repo_bind(config.root)
+}
+
+// Web lets a signed-in owner change Git, so an installed launch needs no
+// setting. A launcher that names one decides itself: empty or 0 refuses.
+priv fn git_opened(installed: bool) -> bool needs { std.sys.Env } {
+    if std.sys.Env.var("OPENCHAMBER_LOCAL_SPACES") == .Some("docker-place") { return false }
+    if std.sys.Env.var("OPENCHAMBER_LOCAL_GIT_WRITES") is .Some(value) { return value == "1" }
+    installed && std.sys.Env.var("OPENCHAMBER_HANDOFF").is_none() && std.sys.Env.var("OPENCHAMBER_SPACE_PROJECT").is_none() &&
+        (std.sys.Env.var("OPENCHAMBER_LOCAL_SATELLITE_URL") ?? "").is_empty() &&
+        (std.sys.Env.var("OPENCHAMBER_LOCAL_OWNER_MOVE") ?? "").is_empty()
+}
+
+priv fn access(port: u16, durable: Durable) -> Access needs { occapabilities.Idna, std.sys.Env, std.sys.Fs, std.os.Libc } {
+    let token = std.sys.Env.var("OPENCHAMBER_LOCAL_TOKEN") ?? ""
+    let raw = std.sys.Env.var("OPENCHAMBER_LOCAL_OPENCODE_PORT") ?? ""
+    let n = std.num.parse_u64(raw) ?? 0
+    let auth = std.sys.Env.var("OPENCHAMBER_LOCAL_OPENCODE_AUTHORIZATION") ?? ""
+    let root = directory(path_env("OPENCHAMBER_LOCAL_DIRECTORY") ?? "")
+    let kept = !durable.profile.path.is_empty()
+    let temporary = if durable_requested() { durable.profile.clone() } else { profile(path_env("OPENCHAMBER_LOCAL_PROFILE") ?? "", root) }
+    let dist = directory(path_env("OPENCHAMBER_LOCAL_DIST") ?? "")
+    let classifier = std.num.parse_u64(std.sys.Env.var("OPENCHAMBER_LOCAL_CLASSIFIER_PORT") ?? "") ?? 0
+    let binary = path_env("OPENCHAMBER_LOCAL_OPENCODE_BINARY") ?? ""
+    let managed = !binary.is_empty()
+    let options = if kept {
+        octrust.Options { home: durable.home.clone(), global_dirs: ["${durable.config}/opencode", machine_config()] }
+    } else { trust_options(root, temporary.path, managed) }
+    let password = std.sys.Env.var("OPENCHAMBER_LOCAL_UI_PASSWORD") ?? ""
+    let desktop = std.sys.Env.var("OPENCHAMBER_HANDOFF").is_none() && token.starts_with("oc_client_desktop_") && !dist.is_empty()
+    let direct = kept && std.sys.Env.var("OPENCHAMBER_LOCAL_CLI_UI") == .Some("1") &&
+        !dist.is_empty() && token.len() >= 32 && !token.starts_with("oc_client_desktop_")
+    Access {
+        desktop_dev: std.sys.Env.var("OPENCHAMBER_ELECTRON_DEV") == .Some("1") && std.sys.Env.var("OPENCHAMBER_HANDOFF").is_none(),
+        desktop_embedded: desktop,
+        desktop_lan: desktop && kept && std.sys.Env.var("OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE") == .Some("true"),
+        desktop_lan_blocked: std.sys.Env.var("OPENCHAMBER_DESKTOP_LAN_ACCESS_BLOCKED_REASON") ?? "",
+        overview: ocsettings.overview_enabled(std.sys.Env.var("OPENCHAMBER_OVERVIEW_ENABLED") ?? ""),
+        desktop_voice: std.sys.Env.var("OPENCHAMBER_LOCAL_DESKTOP_VOICE") == .Some("embedded") &&
+            std.sys.Env.var("OPENCHAMBER_HANDOFF").is_none() && token.starts_with("oc_client_desktop_") && !dist.is_empty(),
+        speech: speech_env(std.sys.Env.var("OPENCHAMBER_HANDOFF").is_none() && token.starts_with("oc_client_desktop_") && !dist.is_empty()),
+        local_spaces: std.sys.Env.var("OPENCHAMBER_LOCAL_SPACES") == .Some("no-places") || std.sys.Env.var("OPENCHAMBER_LOCAL_SPACES") == .Some("docker-place"),
+        place_enabled: std.sys.Env.var("OPENCHAMBER_LOCAL_SPACES") == .Some("docker-place"),
+        inside: space_inside(),
+        native_voice: std.sys.Env.var("OPENCHAMBER_LOCAL_DICTATION") == .Some("native"),
+        api_only: headless_flag(std.sys.Env.var("OPENCHAMBER_API_ONLY") ?? ""),
+        durable: durable.clone(),
+        opencode_env: durable_environment(durable),
+        git_store: kept || path_env("OPENCHAMBER_DATA_DIR") == .Some(temporary.path.clone()),
+        git_live: git_grant(root, temporary.path),
+        scm_identity: if std.sys.Env.var("OPENCHAMBER_LOCAL_SCM_FIXTURE") == .Some("web-pat") {
+            std.sys.Env.var("OPENCHAMBER_LOCAL_SCM_ORIGIN") ?? ""
+        } else { "" },
+        scm_fixture: std.sys.Env.var("OPENCHAMBER_LOCAL_SCM_FIXTURE") == .Some("single-pat"),
+        github_client: (std.sys.Env.var("OPENCHAMBER_GITHUB_CLIENT_ID") ?? "").trim(),
+        github_scopes: (std.sys.Env.var("OPENCHAMBER_GITHUB_SCOPES") ?? "").trim(),
+        gitlab_client: (std.sys.Env.var("OPENCHAMBER_GITLAB_CLIENT_ID") ?? "").trim(),
+        place_writes: std.sys.Env.var("OPENCHAMBER_LOCAL_GIT_WRITES") == .Some("1") && path_env("OPENCHAMBER_SPACE_PROJECT") == .Some(root.clone()),
+        git_writes: git_opened(direct || (desktop && kept)),
+        policy: .Some(occapabilities.PolicyEnv.capture()),
+        shell_env: host_environment(),
+        helper_env: helper_capture(),
+        window_env: reveal_capture(),
+        classifier_pin: occapabilities.ClassifierPin.capture(),
+        relay_pin: occapabilities.relay_pin(),
+        vapid_subject: push_subject(),
+        version: std.sys.Env.var("OPENCHAMBER_VERSION") ?? "0.0.0-dev",
+        runtime: std.sys.Env.var("OPENCHAMBER_RUNTIME") ?? (if desktop { "desktop" } else { "web" }),
+        password_configured: !password.is_empty(),
+        proxy_origin: browser_proxy(),
+        cli_ui: direct,
+        open_ui: direct && password.is_empty(),
+        web_session: (direct || !password.is_empty()) && std.sys.Env.var("OPENCHAMBER_HANDOFF").is_none() &&
+            std.sys.Env.var("OPENCHAMBER_LOCAL_BROWSER_SESSION") != .Some("local"),
+        ui_password: if direct || ((password.len() >= 32 || (desktop && kept)) && !dist.is_empty() && token.len() >= 32) { password } else { "" },
+        jwt_override: !(std.sys.Env.var("OPENCODE_JWT_SECRET") ?? "").is_empty(),
+        relay_ms: relay_timeout(std.sys.Env.var("OPENCHAMBER_PROXY_TIMEOUT_MS") ?? ""),
+        session_ms: session_ttl("OPENCHAMBER_UI_SESSION_TTL_HOURS", 3600000, 43200000),
+        trusted_ms: session_ttl("OPENCHAMBER_UI_TRUSTED_SESSION_TTL_DAYS", 86400000, 604800000),
+        server_id: std.sys.Env.var("OPENCHAMBER_LOCAL_SERVER_ID") ?? "",
+        port,
+        options,
+        dist: if !root.is_empty() && separate(dist, root) && separate(dist, temporary.path) &&
+            (if kept { durable_dist(dist) } else { dist.starts_with(temporary_prefix()) }) { dist } else { "" },
+        classifier: if classifier <= 65535 && classifier != n && classifier != port.to_u64() { classifier.to_u16() } else { 0 },
+        limit_token: std.sys.Env.var("OPENCHAMBER_AGENT_TOOL_TOKEN") ?? "",
+        token: if token.len() >= 32 { token } else { "" },
+        root,
+        profile: temporary,
+        chats_root: configured_chats(),
+        upstream: if (std.sys.Env.var("OPENCHAMBER_LOCAL_DISPOSABLE_OPENCODE") ?? "") == "1" &&
+            auth.starts_with("Basic ") && auth.trim().len() > 6 && n <= 65535 && n != port.to_u64() { n.to_u16() } else { 0 },
+        upstream_auth: auth,
+        opencode_binary: binary,
+    }
+}
+
+priv fn request_headers(req: http.Request) -> Option<http.ClientHeaders> {
+    let span = req.head.headers
+    let start = span.off.to_u64()
+    let end = start + span.len.to_u64()
+    let text = ""
+    // Fetch sends a ByteString. Interpret only the directory field as Latin-1;
+    // credentials and every other field retain the normal strict UTF-8 parser.
+    let directory: Option<std.bytes.Span> = try http.header(req.rx.view_of(), req.head, "x-opencode-directory")
+    if directory is .Some(value) {
+        let at = value.off.to_u64()
+        let after = at + value.len.to_u64()
+        if at < start || after > end { return .None }
+        text = std.text.from_utf8_slice(req.rx.view_range(start, at)) ?? return .None
+        for byte in req.rx.view_range(at, after) { std.text.push_char(mut text, std.text.Char(byte.to_u32())) }
+        text.push(std.text.from_utf8_slice(req.rx.view_range(after, end)) ?? return .None)
+    } else { text = std.text.from_utf8_slice(req.rx.view_range(start, end)) ?? return .None }
+    let parsed: Option<http.ClientHeaders> = try http.from_fetch_headers(text)
+    let .Some(fields) = parsed else { return .None }
+    if fields.len() != req.head.header_count.to_u64() { return .None }
+    // A desktop saves headers for the gateway in front of its machine, and a
+    // gateway cookie names nobody here. This server's own cookies stay, so a
+    // request with two of our logins is still refused as ambiguous.
+    if (fields.get("authorization") ?? "").starts_with("Bearer oc_client_") && fields.get_all("cookie").len() == 1 &&
+        !own_cookie(fields.get("cookie") ?? "") { let _ = fields.remove("cookie") }
+    .Some(move fields)
+}
+
+priv fn own_cookie(header: str) -> bool {
+    for pair in header.split(";") {
+        let name = pair.trim()
+        if name.starts_with("oc_ui_session") || name.starts_with("oc_local_") || name.starts_with("oc_tunnel_session") { return true }
+    }
+    false
+}
+
+priv fn directory_present(req: http.Request) -> bool {
+    let value: Option<std.bytes.Span> = try http.header(req.rx.view_of(), req.head, "x-opencode-directory")
+    value.is_some()
+}
+
+priv fn encoded_absolute(header: str) -> bool {
+    if std.os.target() is .Windows {
+        return (header.find("%3A%2F") ?? 0) == 1 || (header.find("%3A%5C") ?? 0) == 1 || header.starts_with("%5C%5C") || header.starts_with("%2F%2F")
+    }
+    header.starts_with("%2F")
+}
+
+priv fn desktop_request(route: u32) -> bool {
+    if route == 1740 || route == 1797 { return true }
+    if route == 831 || route == 832 { return true }
+    route == 1 || route == 3 || route == 14 || (SETTINGS_SAVE && route == 851) || route == 48 || route == 149 || local_timer_route(route) || (route >= 441 && route <= 447) || voice_download_route(route)
+}
+
+priv fn desktop_method(route: u32) -> str {
+    if route == 1995 { return "POST" }
+    if route == 913 || route == 914 || route == 2603 { return "DELETE" }
+    if route == 2602 || route == 908 || (route >= 910 && route <= 912) { return "POST" }
+    "GET"
+}
+
+priv fn desktop_preflight(route: u32) -> bool {
+    if route == 1994 || route == 1995 { return true }
+    if route == 833 { return true }
+    route == 2602 || route == 2603 || route >= 901 && route <= 914
+}
+
+priv fn authorized(fields: http.ClientHeaders, token: str) -> bool {
+    if token.is_empty() { return false }
+    let header = fields.get("authorization") ?? ""
+    std.crypto.ct_eq(header, "Bearer $token")
+}
+
+priv fn json(code: u16, move body: str) -> http.Response {
+    http.Response { status: code, content_type: "application/json; charset=utf-8", headers: "Cache-Control: no-store\r\n", body: .Text(move body) }
+}
+
+priv fn problem(code: u16, message: str) -> http.Response {
+    http.Response.json(code, Failure { error: message.clone() })
+}

@@ -1,0 +1,441 @@
+namespace server
+
+// Core enforces agent and project rules before the registered tool runs.
+// The session itself must still own its role, including the report grant.
+priv fn local_team_allowed(session: DispatchSession, action: str) -> bool {
+    let row = session.row
+    let oc = queue_value(queue_value(row,"metadata"),"openchamber")
+    if session.archived || !queue_value(queue_value(row,"time"),"suspended").is_null() ||
+        field_text(row,"agent") == "openchamber-private-review" { return false }
+    for key in ["poolId","poolFence","roundId","movedTo","reviewFlow"] {
+        if !queue_value(oc,key).is_null() { return false }
+    }
+    let report = action == "report.send"
+    if report && session.parent.is_empty() { return false }
+    if action.starts_with("lead.") && action != "lead.board" && (!session.parent.is_empty() ||
+        queue_value(queue_value(oc,"lead"),"at").as_f64().is_none()) { return false }
+    let tool = team_tool(action)
+    let rules = queue_value(row,"permissions")
+    if !rules.is_null() && !rules.is_array() { return false }
+    let granted = !report
+    for i in 0..rules.len() {
+        let .Some(rule) = rules.at_view(i) else { return false }
+        let name = field_text(rule,"action")
+        if name != tool && name != "*" { continue }
+        if field_text(rule,"resource") != "*" { continue }
+        granted = field_text(rule,"effect") == "allow" && (!report || name == tool)
+    }
+    granted
+}
+
+priv fn team_tokens(tokens: std.json.Value) -> std.json.Value {
+    if !tokens.is_object() { return .Null }
+    let cache = queue_value(tokens,"cache")
+    let total: u64 = 0
+    for key in ["input","output","reasoning","read","write"] {
+        let value = if key == "read" || key == "write" { queue_value(cache,key) } else { queue_value(tokens,key) }
+        let count = value.as_u64() ?? return .Null
+        if count > 9007199254740991 - total { return .Null }
+        total += count
+    }
+    std.json.Value.from_u64(total)
+}
+
+// Only /active establishes current work. The busy timestamp on a stored
+// session can survive a restart and supplies a start time only.
+priv fn local_team_roster(config: Access, journal: ocdispatch.Journal) -> Option<std.json.Value>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let active = dispatch_active(config)?
+    let bytes: u64 = 0
+    let held = call_waiting(config,active,"",mut bytes)?
+    let workers: Vec<std.json.Value> = []
+    let children: Set<str> = Set.new()
+    let owner = config.watch_owner.clone()
+    let ids = session_inventory(config) { row =>
+        let id = field_text(row,"id")
+        let metadata = queue_value(row,"metadata")
+        let oc = queue_value(metadata,"openchamber")
+        let parent = field_text(oc,"parentID")
+        if id != owner && parent.is_empty() { return }
+        if field_text(queue_value(row,"location"),"directory") != config.root ||
+            !queue_value(row,"parentID").is_null() || !queue_value(oc,"remoteOwner").is_null() ||
+            queue_flag(metadata,"hidden") { return }
+        let time = queue_value(row,"time")
+        let archived = !queue_value(time,"archived").is_null()
+        if !archived && parent == owner && field_text(oc,"kind") == "operator-child" {
+            let _ = children.insert(id.clone())
+        }
+        let worker = std.json.object()
+        worker.push("id",.Str(id.clone()))
+        worker.push("parentID",queue_value(oc,"parentID"))
+        worker.push("kind",queue_value(oc,"kind"))
+        worker.push("report",queue_value(oc,"report"))
+        worker.push("archived",.Bool(archived))
+        worker.push("title",queue_value(row,"title"))
+        worker.push("model",queue_value(queue_value(row,"model"),"id"))
+        worker.push("cost",queue_value(row,"cost"))
+        worker.push("tokens",team_tokens(queue_value(row,"tokens")))
+        worker.push("idle",queue_value(time,"idle"))
+        worker.push("known",.Bool(true))
+        worker.push("held",.Bool(held.get_view(id).is_some()))
+        if !archived && active.get_view(id).is_some() { worker.push("live",queue_value(time,"busy")) }
+        workers.push(worker.finish())
+    }?
+    if !ids.contains(owner) || dispatch_active(config)? != active { return .None }
+    for row in return_roster(config,owner) { workers.push(row.clone()) }
+    let standing = journal.standing(owner,children)?
+    let out = std.json.object()
+    out.push("owner",.Str(owner))
+    out.push("workers",queue_list(workers))
+    out.push("waits",queue_value(standing,"waits"))
+    out.push("complete",.Bool(true))
+    out.push("snapshot",.Bool(true))
+    .Some(out.finish())
+}
+
+priv fn local_reply_events(config: Access, message: std.json.Value) -> Vec<str> {
+    let id = field_text(message,"id")
+    let at = queue_value(queue_value(message,"time"),"created")
+    let content = queue_value(message,"content")
+    let text = queue_value(content.at(0) ?? .Null,"text")
+    if !safe_id(id) || !text.is_str() || at.as_u64().is_none() { return [] }
+    let frames: Vec<str> = []
+    for phase in ["start","text","end"] {
+        let frame = std.json.object()
+        frame.push("created",at)
+        frame.push("id",.Str("evt_${id}_$phase"))
+        let location = std.json.object()
+        location.push("directory",.Str(config.root.clone()))
+        frame.push("location",location.finish())
+        let data = std.json.object()
+        data.push("sessionID",.Str(config.watch_owner.clone()))
+        data.push("assistantMessageID",.Str(id.clone()))
+        if phase == "start" {
+            frame.push("type",.Str("session.step.started"))
+            data.push("agent",queue_value(message,"agent"))
+            data.push("model",queue_value(message,"model"))
+            data.push("started",at)
+        } else if phase == "text" {
+            frame.push("type",.Str("session.text.ended"))
+            data.push("ordinal",std.json.Value.from_u64(0))
+            data.push("text",text)
+        } else {
+            frame.push("type",.Str("session.step.ended"))
+            data.push("finish",.Str("stop"))
+        }
+        frame.push("data",data.finish())
+        frames.push(frame.finish().encode())
+    }
+    frames
+}
+
+priv fn local_team_queue(mut q: QueueOwner, config: Access, req: oclead.Request) -> oclead.Reply
+    needs { std.sys.Fs, std.os.Libc } {
+    if !queue_ready(q,config) { return lead_error(503) }
+    if req.op == "queued" { return lead_ok(queue_public_items(q,req.session)) }
+    if req.op == "event" { q.events.push(req.data.encode()) }
+    else if req.op == "published" {
+        for event in local_reply_events(config,req.data) { q.events.push(event.clone()) }
+    } else { return lead_error(403) }
+    lead_ok(.Null)
+}
+
+priv fn local_brief(root: str, id: str) -> oclead.Reply needs { std.os.Libc } {
+    if !lead_id(id) { return lead_error(403) }
+    let path = std.path.join(root,"leads")
+    let file = std.path.join(path,"$id.md")
+    let missing = lead_ok(squad_fields([("file",.Str(file.clone())),("body",.Null)]))
+    let dir = ocdirlock.pin(path) catch {
+        std.os.Errno { code } => return if code == std.os.ENOENT { missing } else { lead_error(503) },
+    }
+    defer dir.close_quiet()
+    let flags = std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let fd = dir.open_at_bytes(std.bytes.of_str("$id.md"),flags,0) catch {
+        std.os.Errno { code } => return if code == std.os.ENOENT { missing } else { lead_error(503) },
+    }
+    defer std.os.close_quiet(move fd)
+    let st = fd.fstat() ?? return lead_error(503)
+    let info = std.sys.stat_meta(st)
+    if info.kind != .File || info.len > 1048576 || std.sys.stat_nlink(st) != 1 { return lead_error(503) }
+    let bytes = std.bytes.Bytes.zeroed(info.len+1)
+    let n: u64 = 0
+    while n <= info.len {
+        let got = fd.read(mut bytes.slice_mut(n,info.len+1)) ?? return lead_error(503)
+        if got == 0 { break }
+        n += got
+    }
+    if n != info.len { return lead_error(503) }
+    let body = std.text.from_utf8_slice(bytes.view_of()[0..n]) ?? return lead_error(503)
+    lead_ok(squad_fields([("file",.Str(file)),("body",.Str(body))]))
+}
+
+priv layer LocalLead(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>): LeadAux
+    needs { std.sys.Fs, std.os.Libc } {
+    fn request(req: oclead.Request) -> oclead.Reply {
+        if req.session != config.watch_owner { return lead_error(403) }
+        if req.op == "brief" { return local_brief(config.profile.path,req.session) }
+        queue.with_mutex { mut q => local_team_queue(mut q,config,req) }
+    }
+}
+
+// Entry point for the managed child only, inside dispatch_bound and AgentGate.
+priv fn local_team_action(config: Access, call: occaller.Call, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, quota:std.sync.Mutex<ocquota.Registry>,
+    transfer:std.sync.Mutex<Option<AgentTransfer>>) -> occaller.Reply
+    needs { DesktopChannel, PushDisk, ocsatellite.Native, GuestWait, ocpairing.Native, IndexProcess, std.sys.Env, std.sys.Process, ocrepo.Native, FetchNative, DispatchGate, ModelCollation, MoveWriters, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, ocorchestrator.Native, ocsquad.Files, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    let denied = occaller.finish(call,.Error(occaller.Failure { status:403,message:"This session cannot perform this action." }))
+    let report = call.action == "report.send"
+    if !config.managed || config.supervised.is_some() || !config.satellite.is_empty() || !config.move_session.is_empty() ||
+        !(call.caller is .Agent) || call.directory != config.root || !lead_id(call.session) ||
+        !call.squad.is_empty() || call.tool != team_tool(call.action) ||
+        field_text(call.input,"action") != call.action ||
+        pages.with_mutex({ mut p => p.admission.closed }) { return denied }
+    let pull = local_pull_start(call.tool,call.input)
+    let member = if pull { local_pull_caller(config,call.session,config.session_work_root) }
+        else if call.action == "wait.start" { dispatch_session(config,call.session,call.action) }
+        else { agent_action_session(config,call,call.session,transfer) }
+    let .Some(session) = member else { return denied }
+    if !local_team_allowed(session,call.action) || !dispatch_allowed(config) { return denied }
+    match occaller.target(call.input) {
+        .Err(reason) => return occaller.finish(call,.Error(occaller.Failure { status:400,message:reason.clone() })),
+        .Ok(.Omitted) => {},
+        .Ok(place) => {
+            if !AGENT_TARGETS.split(" ").contains(call.action) {
+                return occaller.finish(call,.Error(occaller.Failure { status:400,message:"${call.action} does not take target" }))
+            }
+            // The scheduler also locates a task by its ID on other machines.
+            if call.tool != "openchamber_schedule" {
+                if place is .Node(node) { return agent_machine_finish(call,agent_machine_action(config,call,node)) }
+                let here = call.clone()
+                here.input = agent_without(call.input,"target")
+                return agent_local_reply(call,local_team_action(config,here,pages,queue,quota,transfer))
+            }
+        },
+    }
+    if call.action == "session.list" {
+        return dispatch_finish(call,return_sessions(config,call,"") { next =>
+            return_unwrap(local_handlers(config,next,pages,queue,session,transfer))
+        })
+    }
+    if local_handler(call.action) { return local_handlers(config,call,pages,queue,session,transfer) }
+    let lead = session.parent.is_empty() && queue_value(queue_value(squad_link(session.row),"lead"),"at").as_f64().is_some()
+    let wake = std.json.Value.Null
+    let after: Option<u64> = .None
+    if lead && (call.action == "session.create" || call.action == "session.send" || call.action == "session.fork") {
+        let asked = call.input.get("wakeOnDone") ?? call.input.get("returnResult") ?? .Bool(true)
+        wake = if asked == .Bool(false) { .Bool(false) }
+            else { ocwatch.wake_choice(asked) ?? return dispatch_finish(call,dispatch_failure(400,"Invalid wakeOnDone")) }
+        let unavailable = dispatch_finish(call,dispatch_failure(503,"Team alarms are unavailable."))
+        let db = ocorchestrator.open(config.profile.path) ?? return unavailable
+        defer db.close()
+        let issue = ocwatch.validate_group(db,call.session,wake) ?? return unavailable
+        if !issue.is_empty() { return dispatch_finish(call,dispatch_failure(400,issue)) }
+        after = .Some(ocwatch.cursor(db,call.session) ?? return unavailable)
+    }
+    if call.action == "file.open" { return local_viewer(config,call,pages) }
+    if call.action.starts_with("folder.") || call.action == "session.track" || call.action == "session.markDone" {
+        return local_sidebar(config,call,pages,queue)
+    }
+    if call.action == "projects.list" || call.action == "models.list" || call.action == "models.search" {
+        let reader = ocsettings.Reader.new(config.profile.path)
+        let snapshot = reader.read(ocsettings.Options { home:config.profile.path.clone(),cwd:config.root.clone() })
+        let unavailable = dispatch_finish(call,dispatch_failure(503,"Settings unavailable"))
+        if snapshot.settings == .Unavailable || snapshot.preferences == .Unavailable ||
+            snapshot.settings == .Invalid || snapshot.preferences == .Invalid { return unavailable }
+        let doc = std.json.Value.parse(snapshot.json) ?? return unavailable
+        if call.action == "models.list" { return occaller.finish(call,.Success(model_preferences(doc))) }
+        if call.action == "models.search" {
+            let directory = field_text(call.input,"directory").trim()
+            if !directory.is_empty() && directory != config.root { return denied }
+            return local_catalog(config,call,doc)
+        }
+        let result = std.json.object()
+        result.push("projects",call_projects(doc,config.root))
+        return occaller.finish(call,.Success(result.finish()))
+    }
+    if call.action == "session.status" || call.action == "session.messages" || call.action == "session.fork" {
+        let input = call.input
+        let project = timer_project(config) ?? return denied
+        let directory = if call.action == "session.messages" { field_text(queue_value(session.row,"location"),"directory") } else { config.root.clone() }
+        if (input.get("directory") ?? .Str(directory.clone())) != .Str(directory.clone()) ||
+            (input.get("projectId") ?? .Str(project.clone())) != .Str(project.clone()) ||
+            (input.get_view("directory").is_some() && input.get_view("projectId").is_some()) { return denied }
+        let id = field_text(input,"sessionId").trim()
+        if id.is_empty() { return dispatch_finish(call,dispatch_failure(400,"sessionId is required")) }
+        if pages.with_mutex({ mut p => p.buffers.hidden_ids().contains(id) }) { return denied }
+        if call.action != "session.fork" { return local_agent_history(config,call,pages,id,directory) }
+        let scoped = config.clone()
+        scoped.fork_root = config.automation_root.clone()
+        scoped.session_work_root = config.automation_root.clone()
+        let sent = machine_time()
+        let result = dispatch_local(scoped,call,false,.Null,"",lead)
+        if result.status == 200 { queue.with_mutex { mut q => q.team_due = 0 } }
+        if lead && result.status == 200 {
+            return local_assignment_reply(config,call,result,sent,wake,after)
+        }
+        return dispatch_finish(call,result)
+    }
+    if call.action == "usage.read" {
+        return dispatch_finish(call,local_usage(config,quota,field_text(call.input,"providerId").trim()))
+    }
+    if call.action.starts_with("wait.") || call.action.starts_with("watch.") || call.tool == "openchamber_schedule" {
+        let scoped = config.clone()
+        scoped.watch_owner = call.session.clone()
+        if !pull { scoped.session_work_root = config.automation_root.clone() }
+        scoped.lead_private = true
+        let usage = std.json.Value.Null
+        if call.action == "watch.start" && field_text(ocwatch.start_input(call.input),"mode") == "quota" {
+            if !session.parent.is_empty() { return denied }
+            usage = local_answer(scoped,quota,field_text(call.input,"providerId").trim())
+        }
+        let result = local_agent_timer(scoped,call,pages,queue,usage)
+        if !dispatch_allowed(scoped) { return denied }
+        return dispatch_finish(call,result)
+    }
+    if report || call.action == "session.create" || call.action == "session.send" {
+        let sent = machine_time()
+        let result = dispatch_local(config,call,false,.Null,"",lead)
+        if result.status == 200 { queue.with_mutex { mut q => q.team_due = 0 } }
+        if !dispatch_allowed(config) { return denied }
+        if !report && result.status == 200 { return local_assignment_reply(config,call,result,sent,wake,after) }
+        return dispatch_finish(call,result)
+    }
+    if !"lead.brief lead.decisions lead.digest lead.team lead.publish lead.board lead.wake".split(" ").contains(call.action) { return denied }
+    let scoped = config.clone()
+    scoped.watch_owner = call.session.clone()
+    scoped.lead_private = true
+    provide { LocalLead(scoped,queue) } {
+        let db = orchestrator(scoped)
+        let timer = std.sync.Mutex.new(WatchTimer {})
+        defer {
+            orchestrator_stop(move db,timer)
+            let _ = timer.into_inner()
+        }
+        let result = lead_run(scoped,db,"session",call.action,call.input,call.message)
+        if call.action == "lead.publish" { queue.with_mutex { mut q => q.team_due = 0 } }
+        if !dispatch_allowed(scoped) { return denied }
+        if result.status == 200 { return occaller.finish(call,.Success(result.body.clone())) }
+        occaller.finish(call,.Error(occaller.Failure { status:result.status,message:result.body.as_str() ?? "Lead unavailable" }))
+    }
+}
+
+priv fn local_assignment_reply(config: Access, call: occaller.Call, result: ocdispatch.Reply, sent: u64, wake: std.json.Value, after: Option<u64>)
+    -> occaller.Reply needs { ocorchestrator.Native } {
+    let receipt = std.json.Value.parse(result.json) ?? .Null
+    let assignment = field_text(receipt,"assignmentId")
+    if assignment.is_empty() { return dispatch_finish(call,result) }
+    let child = field_text(receipt,"sessionId")
+    let pending = field_text(queue_value(receipt,"resultDelivery"),"status") == "pending"
+    // Core already accepted the prompt. A journal failure must not invite a second send.
+    let failure = dispatch_finish(call,dispatch_failure(503,"Prompt accepted by $child but its assignment was not saved. Do not retry."))
+    if !lead_id(child) || !assignment.starts_with("msg_") { return failure }
+    let db = ocorchestrator.open(config.profile.path) ?? return failure
+    defer db.close()
+    let choice: std.json.Value = if pending { wake.clone() } else { .Null }
+    db.transaction { tx => try local_assignment(tx,call.session,child,assignment,sent,choice,after) } ?? return failure
+    if pending && !choice.is_null() {
+        let message = if choice == .Bool(false) { "Completion wake off." } else { "Completion wakes you once." }
+        let note = "Read reports on lead.board. $message Questions, missing results and the last work stopping wake you automatically."
+        let patch = squad_fields([("resultDelivery",squad_fields([("note",.Str(note))]))])
+        return occaller.finish(call,.Success(lead_merge(receipt,patch)))
+    }
+    dispatch_finish(call,result)
+}
+
+priv fn local_assignment(db: ocorchestrator.Db, owner: str, child: str, id: str, sent: u64, choice: std.json.Value, after: Option<u64> = .None)
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    db.run("INSERT OR IGNORE INTO lead_assignments(owner,id,member,sent) VALUES(?,?,?,?)",
+        [.Text(owner.clone()),.Text(id.clone()),.Text(child.clone()),.Integer(sent.to_i64())])?
+    if !choice.is_null() {
+        let issue = ocwatch.started(db,owner,"",[ocwatch.Assignment { key:child.clone(),choice:choice.clone() }],id,after)?
+        if !issue.is_empty() { fail .Invalid }
+    }
+}
+
+priv fn local_team_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, ocsquad.Files, occapabilities.Idna } {
+    if !config.managed || config.supervised.is_some() || !config.satellite.is_empty() || !config.move_session.is_empty() { return }
+    // Completion events request a fresh probe. Recover a missed event on
+    // reconnect without reading every idle follower's history every second.
+    let now = machine_time()
+    if !queue.with_mutex({ mut q =>
+        if q.team_due > now { return false }
+        q.team_due = now + 15000
+        true
+    }) { return }
+    let checkpoint = "${config.profile.path}/${project_state(config,config.root,RESULTS)}"
+    let receipts = "${config.profile.path}/${project_state(config,config.root,RECEIPTS)}"
+    let pending = (std.sys.Fs.exists(checkpoint) ?? return) || (std.sys.Fs.exists(receipts) ?? return)
+    if !pending && !(std.sys.Fs.exists("${config.profile.path}/openchamber.sqlite") ?? return) { return }
+    provide { TimerGate(config,pages) } {
+        if !dispatch_allowed(config) || duplex_settings(config).is_none() { return }
+        let db = orchestrator(config)
+        let timer = std.sync.Mutex.new(WatchTimer {})
+        defer {
+            orchestrator_stop(move db,timer)
+            let _ = timer.into_inner()
+        }
+        let owners: Vec<str> = db.with { mut slots =>
+            if slots.is_empty() { return [] }
+            let found = slots[0].access(.Lead,.Existing) { conn => try oclead.owners(conn) } ?? return []
+            found ?? []
+        }
+        for owner in owners {
+            if !local_team_current(config,owner) {
+                // A restored lead must not hear about cards from before its archive.
+                if dispatch_session(config,owner) is .Some(session) && session.archived {
+                    let _ = db.with { mut slots => slots[0].access(.Lead,.Existing) { conn => try oclead.forget_cards(conn,owner) } ?? .None }
+                }
+                continue
+            }
+            let scoped = config.clone()
+            scoped.watch_owner = owner.clone()
+            scoped.lead_private = true
+            provide { LocalLead(scoped,queue) } {
+                let _ = lead_run(scoped,db,"runtime","reconcile",.Null,"")
+            }
+        }
+        let parents: Set<str> = Set.new()
+        if pending {
+            // Workflow and team passes wake on the same tick. A single
+            // nonblocking probe can lose every 15 s recovery pass to workflow.
+            let lock = work_owner(config,50000000) ?? return
+            if !lock.receipts.is_empty() && dispatch_allowed(config) { let _ = save_results(mut lock,config) }
+            for entry in lock.file.journal.pending() { let _ = parents.insert(entry.parent.clone()) }
+            release_results(move lock)
+        }
+        // A batch survives the SEND cursor that admitted it, including
+        // after restart or when watch.stop released the last subscription.
+        let recipients: Vec<str> = db.with { mut slots =>
+            if slots.is_empty() { return [] }
+            let found = slots[0].access(.Watch,.Existing) { conn => try ocwatch.recipients(conn) } ?? return []
+            found ?? []
+        }
+        for id in recipients { let _ = parents.insert(id.clone()) }
+        local_team_replay(config,pages,move parents,db,timer)
+    }
+}
+
+priv fn local_team_current(config:Access, owner:str) -> bool
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    let .Some(session) = dispatch_session(config,owner) else { return false }
+    duplex_settings(config).is_some() && local_team_allowed(session,"session.create") && timer_permitted(config,session.row)
+}
+
+priv fn local_team_replay(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, move parents: Set<str>, db: std.sync.Mutex<Vec<ocorchestrator.Host>>,
+    timer: std.sync.Mutex<WatchTimer>)
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, occapabilities.Idna } {
+    provide { WatchDatabase(db,timer) } {
+        for due in WatchStore.due(machine_time()) ?? [] {
+            if due.provider.is_empty() { let _ = parents.insert(due.owner.clone()) }
+        }
+        for parent in parents.items_view() {
+            if !local_team_current(config,parent) { continue }
+            let scoped = config.clone()
+            scoped.watch_owner = parent.clone()
+            scoped.lead_private = true
+            let _ = watch_replay(scoped,pages.with_mutex({ mut p => p.heard.clone() }))
+        }
+    }
+}

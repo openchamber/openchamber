@@ -1,3 +1,5 @@
+import { nodeIdOfLocation } from '@/lib/locations/location';
+import { MachineIcon } from '@/components/icon/MachineIcon';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { SessionActivityDuration } from '@/components/session/SessionActivityDuration';
@@ -17,6 +19,7 @@ import { useShowsOpenHiddenSession } from '@/components/session/sidebar/sessions
 import { TimelineProjectName } from '@/components/session/sidebar/sessions/SessionTimelineRowBody';
 import { useZoneProjectNames } from '@/components/session/sidebar/sessions/useZoneProjectNames';
 import { useSessionRefLines } from '@/components/session/sidebar/sessions/useSessionRefLines';
+import { useTimelineRowProject } from '@/components/session/sidebar/sessions/useTimelineRowProject';
 import { useSessionRowGuestMarks } from '@/components/session/sidebar/sessions/useRowGuestMarks';
 import { normalizePath } from '@/lib/pathNormalization';
 import { MobileGuestMarks } from './MobileGuestMarks';
@@ -36,6 +39,7 @@ import type { Session } from '@/lib/opencode/model';
 import { handSessionToLead, setSessionLead } from '@/sync/session-lead';
 import { useProjectLeads } from '@/components/session/sidebar/sessions/useProjectLeads';
 import { takeOverSession } from '@/sync/session-take-over';
+import { getBtwSessionID } from '@/lib/sessionBtwMetadata';
 import { getSessionGoal } from '@/lib/sessionGoalMetadata';
 import { collectSessionWorkInWork } from '@/components/session/sidebar/works/sidebarWorks';
 import { cn } from '@/lib/utils';
@@ -44,7 +48,7 @@ import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useSessionPinnedStore } from '@/stores/useSessionPinnedStore';
 import { isChatCoveredByPage, useUIStore } from '@/stores/useUIStore';
-import { useSessionTurnActivity } from '@/sync/global-session-status';
+import { useSessionTurnActivityDetails } from '@/sync/global-session-status';
 import { findBlockingRequestTarget, openBlockingRequestTarget } from '@/sync/sync-context';
 import type { BlockingRequestKind } from '@/sync/session-request-hooks';
 import { useHasSessionTurnDuration } from '@/sync/session-turn-duration';
@@ -66,7 +70,6 @@ import { useMobileRowSwipe, useMobileSidebarActions, useMobileSidebarRowsStore }
 import { MobileRowMenu } from './MobileRowMenu';
 import { copySessionLink } from '@/lib/sessionClipboard';
 import { MOBILE_ACTIVE_ROW_CLASS, MobileRowChevron, MobileSlotChevron, MobileSlotMark, MobileTwoLineLayout } from './mobileRowParts';
-import { rowPlaceIcon } from '@/components/session/sidebar/sessions/rowPlace';
 
 type SessionRowModel = Extract<SessionSidebarRow, { kind: 'session' }>;
 
@@ -104,10 +107,11 @@ export const MobileSessionRow: React.FC<{
   const active = isCurrent && !chatCovered;
   const isUnread = useSessionUnread(session.id);
   const markedUnread = useSessionMarkedUnread(session.id);
-  const turnActivity = useSessionTurnActivity(session.id);
+  const { activity: turnActivity, sourceSessionId } = useSessionTurnActivityDetails(session.id, getBtwSessionID(session));
   const isStreaming = turnActivity !== null;
+  const activitySessionId = sourceSessionId ?? session.id;
   const showUnread = !isStreaming && isUnread && (!active || markedUnread);
-  const hasActivityDuration = useHasSessionTurnDuration(session.id, isStreaming);
+  const hasActivityDuration = useHasSessionTurnDuration(activitySessionId, isStreaming);
   const showActivityDuration = (isStreaming || showUnread) && hasActivityDuration;
   const hasChildren = row.expanded !== undefined;
   const expanded = row.expanded === true;
@@ -132,10 +136,7 @@ export const MobileSessionRow: React.FC<{
   const inPinnedZone = isPinnedZoneRowKey(row.key);
   const showDoneHint = sessionDoneHintEnabled && Boolean(work?.inWork) && !isStreaming && isDoneSuggested(session);
   const detailed = row.detailed === true || isMultiLineTimelineContext(row.renderContext);
-  const project = useProjectsStore(React.useCallback(
-    (state) => (detailed && row.renderContext === 'timeline-mixed' && row.projectId ? state.projects.find((entry) => entry.id === row.projectId) ?? null : null),
-    [detailed, row.projectId, row.renderContext],
-  ));
+  const project = useTimelineRowProject(detailed && row.renderContext === 'timeline-mixed', row.projectId, row.secondaryMeta);
   const projectNamed = useZoneProjectNames();
   const place = row.secondaryMeta?.place ?? null;
   const machineName = place === 'machine' ? row.secondaryMeta?.machineName ?? null : null;
@@ -159,7 +160,7 @@ export const MobileSessionRow: React.FC<{
   ) : null);
   const underMachine = React.useContext(UnderMachineContext);
   const machineMark = place === 'machine' && !underMachine
-    ? <Icon name="server" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden={false} role="img" aria-label={machineName ? t('sessions.sidebar.group.machineNamed', { machine: machineName }) : t('sessions.sidebar.group.machine')} />
+    ? <MachineIcon nodeId={nodeIdOfLocation(session.directory)} className="size-3.5 shrink-0 text-muted-foreground" aria-hidden={false} role="img" aria-label={machineName ? t('sessions.sidebar.group.machineNamed', { machine: machineName }) : t('sessions.sidebar.group.machine')} />
     : null;
   const projectRoot = useProjectsStore(React.useCallback(
     (state) => (row.projectId ? state.projects.find((entry) => entry.id === row.projectId)?.path ?? null : null),
@@ -223,7 +224,7 @@ export const MobileSessionRow: React.FC<{
     ? <Icon name="loader-4" className="size-3 shrink-0 animate-spin text-status-info" aria-label={t('sessions.aiRename.generating')} />
     : (isStreaming || isFailed || showUnread) && !waitingOnUser ? <SessionActivityIndicator state={turnActivity ?? (isFailed ? 'failed' : 'unread')} /> : null;
   const timeSlot = showActivityDuration && !waitingOnUser
-    ? <SessionActivityDuration sessionId={session.id} running={isStreaming} className="shrink-0 typography-micro" />
+    ? <SessionActivityDuration sessionId={activitySessionId} running={isStreaming} className="shrink-0 typography-micro" />
     : null;
   const folderGoneLabel = useFolderGoneLabel(row.archived ? null : session.directory);
   const pinMarker = <>
@@ -284,7 +285,7 @@ export const MobileSessionRow: React.FC<{
           {lead}
           {branch ? <>
             {place === 'space'
-              ? <Icon name={rowPlaceIcon(place)} className="size-3.5 shrink-0" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.space')} />
+              ? <Icon name="instance" className="size-3.5 shrink-0" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.space')} />
               : <Icon name="git-branch" className="size-3.5 shrink-0" />}
             <span className="block min-w-0 truncate typography-micro">{branch}</span>
           </> : null}
@@ -302,7 +303,7 @@ export const MobileSessionRow: React.FC<{
     );
   } else {
     const placeMark = machineMark ?? (place === 'space'
-      ? <Icon name={rowPlaceIcon(place)} className="size-3.5 shrink-0 text-muted-foreground" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.space')} />
+      ? <Icon name="instance" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.space')} />
       : null);
     const leadingMarks = [
       leadAvatar ? <LeadAvatarIcon key="lead" sessionId={session.id} avatar={leadAvatar} className="size-3.5 shrink-0" role="img" aria-hidden={false} aria-label={t('sessions.sidebar.session.leadMark')} /> : null,

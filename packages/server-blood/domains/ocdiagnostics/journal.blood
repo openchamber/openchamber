@@ -1,0 +1,111 @@
+namespace ocdiagnostics
+
+priv fn q(s: str) -> str { std.json.encode(s) }
+
+pub fn route(path: str) -> str {
+    if !path.starts_with("/api/") { return "/other" }
+    if "/api/info /api/provider /api/session /api/session/active /api/event /api/global/event /api/config /api/config/providers /api/project /api/agent /api/model".split(" ").contains(path) {
+        return path.clone()
+    }
+    let parts = path.split("/")
+    if parts.len() >= 4 && !parts[3].is_empty() {
+        if parts[2] == "provider" && parts.len() == 4 { return "/api/provider/:providerID" }
+        if parts[2] == "session" {
+            if parts.len() == 4 { return "/api/session/:sessionID" }
+            if parts.len() == 5 && "message prompt command interrupt fork form permission".split(" ").contains(parts[4]) {
+                return "/api/session/:sessionID/${parts[4]}"
+            }
+            if parts.len() == 6 && parts[4] == "message" && !parts[5].is_empty() {
+                return "/api/session/:sessionID/message/:messageID"
+            }
+        }
+    }
+    "/api/other"
+}
+
+priv fn http_method(method: str) -> bool {
+    "GET POST PUT PATCH DELETE HEAD OPTIONS".split(" ").contains(method)
+}
+
+priv fn failure_class(value: str) -> bool {
+    "timeout connection_refused connection_reset invalid_response error".split(" ").contains(value)
+}
+
+priv struct Event {
+    priv at: u64,
+    priv source: str,
+    priv action: str,
+    priv detail: str = "",
+    priv count: u64 = 1,
+    priv span: u64 = 0,
+    priv position: u64 = 0,
+}
+
+priv fn event_json(e: Event) -> str {
+    let detail = e.detail.clone()
+    if e.count > 1 { detail.push(" count=${e.count} spanMs=${e.span}") }
+    let extra = if detail.is_empty() { "" } else { ",\"detail\":${q(detail)}" }
+    "{\"at\":${e.at},\"source\":${q(e.source)},\"action\":${q(e.action)}$extra}"
+}
+
+pub struct Journal {
+    priv entries: Vec<Event> = [],
+    priv head: u64 = 0,
+    priv omitted: u64 = 0,
+}
+
+pub fn Journal.new() -> Journal { Journal {} }
+
+priv fn prune(mut j: Journal, now: u64) {
+    while j.head < j.entries.len() {
+        let received = j.entries[j.head].at + j.entries[j.head].span
+        if now <= received || now - received <= 86400000 { break }
+        j.head += 1
+        j.omitted += 1
+    }
+    if j.head >= 4000 || j.head == j.entries.len() {
+        j.entries = j.entries.slice(j.head,j.entries.len())
+        j.head = 0
+    }
+}
+
+priv fn Journal.append(mut j: Journal, now: u64, action: str, detail: str) {
+    prune(mut j,now)
+    if j.entries.len() - j.head == 4000 {
+        j.head += 1
+        j.omitted += 1
+    }
+    j.entries.push(Event { at: now, source: "server journal", action: action.clone(), detail: detail.clone() })
+}
+
+pub fn Journal.record(mut j: Journal, now: u64, action: str, attempt: u64, class_name: str) {
+    match action {
+        "managed launch" | "managed ready" | "managed startup failed" | "managed process exited" |
+        "managed restart started" | "managed restart ready" | "managed restart failed" |
+        "external connected" | "external unavailable" | "health failed" | "health recovered" |
+        "bootstrap failed" | "bootstrap ready" => (),
+        _ => return,
+    }
+    let details: Vec<str> = []
+    if attempt >= 1 && attempt <= 100 { details.push("attempt=$attempt") }
+    if failure_class(class_name) { details.push("class=$class_name") }
+    j.append(now,action,std.text.join(details," "))
+}
+
+pub fn Journal.response(mut j: Journal, now: u64, method: str, pathname: str, status: u64) {
+    if !http_method(method) || status < 400 || status > 599 { return }
+    let detail = "method=$method route=${route(pathname)} stage=downstream_response http=$status"
+    prune(mut j,now)
+    if j.entries.len() > j.head {
+        let i = j.entries.len() - 1
+        let last = j.entries[i].clone()
+        if last.action == "http response completed" && last.detail == detail && last.count < 4000 &&
+            now >= last.at + last.span && now - last.at <= 600000 {
+            last.count += 1
+            last.span = now - last.at
+            let _ = j.entries.replace(i,move last) ?? return
+            return
+        }
+    }
+    j.append(now,"http response completed",detail)
+}

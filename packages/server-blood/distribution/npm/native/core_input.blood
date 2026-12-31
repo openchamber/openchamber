@@ -1,0 +1,247 @@
+namespace core
+
+priv fn input_has(c: Call, obj: u64, key: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_type(c.env, c.get(obj, key)?)? != .Undefined
+}
+
+priv fn input_drop(c: Call, obj: u64, key: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    folder_drop(c, obj, c.string(key)?)?
+}
+
+priv fn input_move(c: Call, src: u64, dst: u64, from: str, to: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if input_has(c, src, from)? && !input_has(c, dst, to)? {
+        c.set(dst, to, c.get(src, from)?)?
+        input_drop(c, src, from)?
+    }
+}
+
+priv fn input_read(c: Call, src: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.get(src, key)?
+    if core.napi.js_type(c.env, value)? != .Text { return value }
+    c.call(c.arg(3), c.undefined(), [value])?
+}
+
+priv fn input_task(c: Call, task: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let acceptance = c.get(task, "acceptance")?
+    if core.napi.js_is_array(c.env, acceptance)? {
+        let strings = for item in folder_rows(c, acceptance)? {
+            if core.napi.js_type(c.env, item)? != .Text { break false }
+        } else { true }
+        if strings { c.set(task, "acceptance", c.method(acceptance, "join", [c.string("\n")?])?)? }
+    }
+    let deps = c.get(task, "dependsOn")?
+    if core.napi.js_type(c.env, deps)? is .Text { c.set(task, "dependsOn", core.napi.js_list(c.env, [deps])?)? }
+}
+
+priv fn input_rows(c: Call, src: u64, key: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let list = input_read(c, src, key)?
+    if !core.napi.js_is_array(c.env, list)? { return }
+    c.set(src, key, list)?
+    for row in folder_rows(c, list)? {
+        if !core_record(c, row)? { continue }
+        match key {
+            "tasks" => input_task(c, row)?,
+            "questions" => {
+                input_move(c, row, row, "closed", "close")?
+                input_drop(c, row, "directionId")?
+                input_rows(c, row, "options")?
+                if !input_has(c, row, "options")? { input_drop(c, row, "options")? }
+            },
+            "options" => {
+                input_move(c, row, row, "description", "effect")?
+                if work_on(c, row, "recommended")? && missing_value(c, c.get(src, "recommended")?)? { c.set(src, "recommended", c.get(row, "label")?)? }
+                input_drop(c, row, "recommended")?
+            },
+            _ => {},
+        }
+    }
+}
+
+priv fn input_squad_message(c: Call, fields: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in ["message", "body"] { input_move(c, fields, fields, key, "text")? }
+    input_move(c, fields, fields, "key", "task")?
+    let address = c.object()?
+    for key in ["task", "tasks", "agent", "role", "group"] { input_move(c, fields, address, key, key)? }
+    let to = c.get(fields, "to")?
+    if !input_has(c, fields, "to")? && folder_keys(c, address)?.len() > 0 { c.set(fields, "to", address)? }
+    let list = core.napi.js_is_array(c.env, to)?
+    if list || core.napi.js_type(c.env, to)? == .Text {
+        let target = c.object()?
+        c.set(target, if list { "tasks" } else { "task" }, to)?
+        c.set(fields, "to", target)?
+    }
+}
+
+priv fn input_routing(key: str) -> bool {
+    match key {
+        "action" | "squadId" | "squad" | "directory" | "projectId" | "sessionId" | "wakeOnDone" => true,
+        _ => false,
+    }
+}
+
+priv fn input_squad(c: Call, action: str, obj: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let nested = input_read(c, obj, "squad")?
+    if core.napi.js_type(c.env, nested)? != .Undefined && !core_record(c, nested)? { return }
+    input_drop(c, obj, "directionId")?
+    let fields = c.object()?
+    for name in folder_keys(c, obj)? {
+        let key = c.text(name)?
+        if !input_routing(key) { input_move(c, obj, fields, key, key)? }
+    }
+    let _ = folder_object(c, "assign", [fields, nested])?
+    if action != "squad.message" { input_move(c, fields, fields, "task", if action == "squad.enqueue" { "tasks" } else { "key" })? }
+    let tasks = c.get(fields, "tasks")?
+    if core_record(c, tasks)? { c.set(fields, "tasks", core.napi.js_list(c.env, [tasks])?)? }
+    if (action == "squad.enqueue" || action == "squad.configure") && !input_has(c, fields, "tasks")? && input_has(c, fields, "key")? {
+        let task = c.object()?
+        for key in ["key", "brief", "outcome", "authority", "title", "role", "worker", "dependsOn", "dependencyConditions", "resources", "phases", "acceptance", "requireAcceptance", "verifies", "maxRework", "followUp"] {
+            input_move(c, fields, task, key, key)?
+        }
+        c.set(fields, "tasks", core.napi.js_list(c.env, [task])?)?
+    }
+    if action == "squad.message" { input_squad_message(c, fields)? }
+    else { input_rows(c, fields, "tasks")? }
+    if action == "squad.knowledge" {
+        for key in ["text", "fact", "facts", "note"] { input_move(c, fields, fields, key, "knowledge")? }
+        let value = c.get(fields, "knowledge")?
+        if core.napi.js_type(c.env, value)? is .Text { c.set(fields, "knowledge", core.napi.js_list(c.env, [value])?)? }
+    }
+    if action == "squad.answer" && !input_has(c, fields, "decision")? { input_move(c, fields, fields, "text", "answer")? }
+    if action == "squad.accept" && missing_value(c, c.get(fields, "reason")?)? { c.set(fields, "reason", c.string("Accepted by the owner")?)? }
+    if action == "squad.knowledge" || action == "squad.messages" || action == "squad.result" {
+        let n = c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [c.get(fields, "limit")?])?
+        let maximum: f64 = if action == "squad.result" { 200.0 } else { 50.0 }
+        if core.napi.js_f64(c.env, n)? > maximum { c.set(fields, "limit", c.number(maximum)?)? }
+    }
+    if action == "squad.message" && core.napi.js_type(c.env, c.get(fields, "squadId")?)? == .Text {
+        input_move(c, fields, obj, "squadId", "squadId")?
+    }
+    if (action == "squad.status" || action == "squad.result") && folder_keys(c, fields)?.len() == 0 && c.text(goal_string(c, c.get(obj, "squadId")?)?)?.starts_with("squad_") {
+        c.set(fields, "view", c.string("unit")?)?
+    }
+    if folder_keys(c, fields)?.len() > 0 { c.set(obj, "squad", fields)? }
+}
+
+priv fn input_board(c: Call, obj: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in ["items", "ids"] { input_move(c, obj, obj, key, "judged")? }
+    let judged = input_read(c, obj, "judged")?
+    if core.napi.js_type(c.env, judged)? is .Undefined {
+        for key in ["id", "itemId", "sessionId", "squadId", "runId"] {
+            if core.napi.js_type(c.env, c.get(obj, key)?)? is .Text { input_move(c, obj, obj, key, "item")?; break }
+        }
+    } else {
+        if core.napi.js_type(c.env, judged)? is .Text { judged = c.call(c.arg(4), c.undefined(), [judged])? }
+        c.set(obj, "judged", judged)?
+    }
+    let item = c.get(obj, "item")?
+    if core.napi.js_is_array(c.env, item)? && activity_size(c, item)? == 1 { c.set(obj, "item", core.napi.js_at(c.env, item, 0)?)? }
+}
+
+priv fn input_wait(c: Call, obj: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    input_move(c, obj, obj, "kind", "source")?
+    let args = input_read(c, obj, "args")?
+    if core.napi.js_type(c.env, args)? != .Undefined && !core_record(c, args)? { return }
+    let source = c.text(goal_string(c, c.get(obj, "source")?)?)?
+    let external = source.contains("/")
+    if external {
+        input_drop(c, obj, "label")?
+        input_drop(c, obj, "note")?
+    } else { input_move(c, obj, obj, "label", "note")? }
+    let merged = c.object()?
+    for key in ["minutes", "hours", "code", "note", "url"] {
+        if source != "pr" || key != "url" { input_move(c, obj, merged, key, key)? }
+    }
+    let _ = folder_object(c, "assign", [merged, args])?
+    if !external {
+        input_move(c, merged, merged, "label", "note")?
+        if input_has(c, obj, "when")? {
+            if missing_value(c, c.get(merged, "when")?)? { c.set(merged, "when", c.get(obj, "when")?)? }
+            input_drop(c, obj, "when")?
+        }
+        if input_has(c, merged, "when")? && missing_value(c, c.get(obj, "source")?)? {
+            source = "alarm"
+            c.set(obj, "source", c.string(source)?)?
+        }
+        if source != "timer" && source != "alarm" { input_drop(c, merged, "note")? }
+    }
+    if folder_keys(c, merged)?.len() > 0 { c.set(obj, "args", merged)? }
+}
+
+pub fn core_accept_input(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let action = c.text(c.arg(0))?
+    let obj = c.arg(1)
+    match action {
+        "lead.board" => input_board(c, obj)?,
+        "lead.brief" | "lead.decisions" | "lead.digest" => {
+            if action == "lead.digest" {
+                let tracks = input_read(c, obj, "tracks")?
+                if core.napi.js_is_array(c.env, tracks)? {
+                    let empty = true
+                    for track in folder_rows(c, tracks)? {
+                        if !core_record(c, track)? { empty = false; break }
+                        for key in folder_keys(c, track)? {
+                            if !core.napi.js_is(c.env, key, "id")? && !core.napi.js_is(c.env, key, "directionId")? { empty = false }
+                        }
+                    }
+                    if empty { input_drop(c, obj, "tracks")? }
+                }
+                input_rows(c, obj, "questions")?
+            }
+            for key in ["directionId", "sessionId", "projectId", "directory"] { input_drop(c, obj, key)? }
+        },
+        "terminal.read" => input_move(c, obj, obj, "terminalId", "sessionId")?,
+        "session.list" => input_move(c, obj, obj, "own", "mine")?,
+        "wait.start" => input_wait(c, obj)?,
+        "work.name" => input_move(c, obj, obj, "name", "title")?,
+        "watch.start" | "usage.read" => {
+            input_move(c, obj, obj, "provider", "providerId")?
+            if action == "usage.read" {
+                match c.text(goal_string(c, c.get(obj, "providerId")?)?)? {
+                    "claude-agent" | "anthropic" => c.set(obj, "providerId", c.string("claude")?)?,
+                    "openai" => c.set(obj, "providerId", c.string("codex")?)?,
+                    _ => {},
+                }
+            }
+        },
+        "session.messages" => {
+            let last = c.get(obj, "last")?
+            if core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isInteger", [last])?)? {
+                if missing_value(c, c.get(obj, "limit")?)? { c.set(obj, "limit", last)? }
+                input_drop(c, obj, "last")?
+            }
+            if input_has(c, obj, "limit")? {
+                if work_on(c, obj, "last")? { input_drop(c, obj, "last")? }
+                if work_on(c, obj, "lastAssistant")? {
+                    input_drop(c, obj, "limit")?
+                }
+            }
+        },
+        "session.create" | "session.send" | "session.fork" => {
+            input_drop(c, obj, "directionId")?
+            let parts = folder_rows(c, c.method(goal_string(c, c.get(obj, "model")?)?, "split", [c.string("#")?])?)?
+            if parts.len() == 2 && event_text(c, parts[0])? && event_text(c, parts[1])? {
+                c.set(obj, "model", parts[0])?
+                if missing_value(c, c.get(obj, "variant")?)? { c.set(obj, "variant", parts[1])? }
+            }
+        },
+        "memory.save" | "memory.read" | "memory.list" | "memory.delete" => {
+            input_move(c, obj, obj, "content", "body")?
+            input_move(c, obj, obj, "id", "memoryId")?
+            if core.napi.js_is(c.env, c.get(obj, "scope")?, "user")? { c.set(obj, "scope", c.string("global")?)? }
+            let kind = c.text(goal_string(c, c.get(obj, "type")?)?)?
+            if kind == "user" || kind == "feedback" { c.set(obj, "type", c.string("preference")?)? }
+        },
+        "squad.status" => {
+            if !input_has(c, obj, "all")? {
+                for key in folder_keys(c, obj)? { if !input_routing(c.text(key)?) { return c.arg(2) } }
+            }
+            input_squad(c, action, obj)?
+        },
+        "squad.list" | "squad.pause" | "squad.resume" | "squad.stop" | "squad.close" => return c.arg(2),
+        _ => {
+            if !action.starts_with("squad.") { return c.arg(2) }
+            input_squad(c, action, obj)?
+        },
+    }
+    obj
+}

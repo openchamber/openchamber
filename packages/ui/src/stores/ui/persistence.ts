@@ -15,6 +15,7 @@ import {
   DEFAULT_CONTEXT_EDITOR_TREE_WIDTH,
 } from './preferences';
 import { withoutForeignComparisons, sanitizeContextPanelByDirectory } from './contextPanelState';
+import { sharedContextPanelsSchema } from './sharedPanels';
 import type { LegacyZoneSizes, UIStore } from './types';
 import { resetLocalChangesView } from './changesViewMode';
 import { parseAttachmentSaveMode } from '@/lib/settings/attachmentSaveMode';
@@ -42,12 +43,16 @@ const skippingAdoptions = <S>(storage: DeferredPersistStorage<S> | undefined): D
 
 const uiStorePersistOptions = {
   name: 'ui-store',
-  version: 35,
+  version: 36,
   migrate: (persistedState, version) => {
     if (!persistedState || typeof persistedState !== 'object') {
       return persistedState;
     }
     const state = persistedState as Record<string, unknown>;
+    if (version < 36 && typeof state.terminalFontSize === 'number') {
+      state.terminalFontSize = Math.min(32, state.terminalFontSize);
+    }
+
     if (version < 35) Object.assign(state, resetLocalChangesView(state));
 
     if (version < 34) {
@@ -310,6 +315,7 @@ const uiStorePersistOptions = {
     }
 
     state.contextSurfaceZones = zonePlacementSchema.parse(state.contextSurfaceZones);
+    state.sharedContextPanels = sharedContextPanelsSchema.parse(state.sharedContextPanels ?? null);
 
     return state;
   },
@@ -317,6 +323,7 @@ const uiStorePersistOptions = {
     theme: state.theme,
     isSidebarOpen: state.isSidebarOpen || state.sidebarFoldedForExpandedZone,
     sidebarFoldedForExpandedZone: false,
+    sidebarFoldedForSide: state.sidebarFoldedForSide,
     sidebarWidth: state.sidebarWidth,
     contextPanelByDirectory: withoutForeignComparisons(state.contextPanelByDirectory),
     contextRailOrder: state.contextRailOrder,
@@ -325,6 +332,7 @@ const uiStorePersistOptions = {
     mobileWorkspaceHiddenTabs: state.mobileWorkspaceHiddenTabs,
     mobileWorkStatusHiddenSections: state.mobileWorkStatusHiddenSections,
     contextSurfaceZones: state.contextSurfaceZones,
+    sharedContextPanels: state.sharedContextPanels,
     contextEditorTreeVisible: state.contextEditorTreeVisible,
     fileTreeSide: state.fileTreeSide,
     contextEditorVisible: state.contextEditorVisible,
@@ -368,6 +376,7 @@ const uiStorePersistOptions = {
     autoDeleteEnabled: state.autoDeleteEnabled,
     autoSaveEnabled: state.autoSaveEnabled,
     fileEditorWrapLines: state.fileEditorWrapLines,
+    fileEditorLineBlame: state.fileEditorLineBlame,
     confirmFileTreeMove: state.confirmFileTreeMove,
     layoutAnimations: state.layoutAnimations,
     sidebarEdgePeekEnabled: state.sidebarEdgePeekEnabled,

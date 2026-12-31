@@ -1,0 +1,50 @@
+namespace oclead
+
+test "brief reads count code points and expose the path without returning the document" {
+    let scope = Scope { caller:"session", session:"ses_owner", authorized:true, now:100 }
+    let result = brief(scope,parsed("{}")) { _ => ok(parsed(r#"{"file":"/leads/ses_owner.md","body":"📌a"}"#)) }
+    assert(result.status == 200 && field(result.body,"length") == number(2))
+    assert(field(result.body,"excess") == number(0) && !has(result.body,"brief"))
+    assert(text(result.body,"file") == "/leads/ses_owner.md")
+}
+
+test "a generated fact and choice keep separate revisions across id collisions and retries" {
+    let fact = parsed(r#"{"title":"Destination","about":"Choose the folder where the exported report will be saved.","question":"Which path?"}"#)
+    let choice = put(put(fact,"question",.Str("Which format?")),"options",parsed(r#"[{"label":"CSV","recommended":true},"PDF"]"#))
+    let batch = changes(parsed("[${fact.encode()},${choice.encode()}]"),true)
+    assert(batch.status == 200)
+    let updates = rows(batch.body)
+    let id = text(updates[0],"id")
+    assert(id == "q-bf6222fb5d514e867cc0" && field(updates[0],"options").len() == 0)
+    assert(text(updates[1],"recommended") == "CSV" && text(updates[1],"id") != id)
+    let other = put(put(fact,"id",.Str(id.clone())),"title",.Str("Other"))
+    let initial = changes(parsed("[${other.encode()}]"),true)
+    let first = revise([],rows(initial.body),true,1,[])
+    let saved = revise(rows(first.body),updates,true,2,[])
+    let cards = rows(saved.body)
+    assert(cards.len() == 3 && text(cards[0],"title") == "Other")
+    assert(text(cards[1],"id") == "$id-1" && !has(cards[1],"generated"))
+    let retried = revise(cards,updates,true,3,[])
+    assert(retried.body == saved.body)
+    let one = put(fact,"options",parsed(r#"["one"]"#))
+    assert(changes(parsed("[${one.encode()}]"),true).status == 400)
+    assert(changes(parsed(r#"[{"close":true}]"#),true).status == 400)
+}
+
+test "options written as JSON text are kept, and a wrong shape gets the shape of the list" {
+    let card = parsed(r#"{"id":"a","title":"Format","about":"Choose the format in which the exported report will be saved.","question":"Which format?"}"#)
+    let given = put(card,"options",.Str(r#"[{"label":"CSV","description":"Opens in a table"},{"label":"PDF","recommended":true}]"#))
+    let saved = changes(parsed("[${given.encode()}]"),true)
+    assert(saved.status == 200)
+    let first = rows(saved.body)[0]
+    assert(field(first,"options") == parsed(r#"[{"label":"CSV","effect":"Opens in a table"},{"label":"PDF"}]"#) && text(first,"recommended") == "PDF")
+    let shape = "questions is a list of { id, title, about, question, options: [{ label, effect }], recommended, sessionId } or { id, close: true }. Nothing was saved."
+    for options in [r#""oops""#,"5","{}","[5,\"A\"]",r#"[{"description":"d"},"B"]"#,r#"[{"label":"A","foo":1},"B"]"#] {
+        let refused = changes(parsed("[${put(card,"options",parsed(options)).encode()}]"),true)
+        assert(refused.status == 400 && refused.body == .Str(shape.clone()))
+    }
+    for list in [r#""hello""#,r#"["hello"]"#,"[5]","[null]"] {
+        let refused = changes(parsed(list),true)
+        assert(refused.status == 400 && refused.body == .Str(shape.clone()))
+    }
+}

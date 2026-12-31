@@ -1,0 +1,192 @@
+namespace server
+
+// Only the installer can supply the loopback port and trust anchor.
+@derive(std.Json)
+priv struct LocalAccount {
+    kind: str = "", port: u16 = 0, ca: str = "", integration: std.json.Value = .Null,
+}
+
+priv fn account_origin(a: LocalAccount) -> str {
+    if a.kind.is_empty() { "" } else { field_text(a.integration.get(a.kind) ?? .Null,"apiOrigin") }
+}
+
+priv fn dynamic_account(integration: std.json.Value) -> Option<LocalAccount> {
+    let kind = if integration.get_view("oauth").is_some() { "oauth" } else { "token" }
+    let a = LocalAccount { kind, integration: integration.clone() }
+    if !account_endpoints(a) { return .None }
+    .Some(move a)
+}
+
+priv fn account_endpoints(a: LocalAccount) -> bool {
+    let endpoint = a.integration.get(a.kind) ?? return false
+    let origin = account_origin(a)
+    if !origin.starts_with("https://") || origin[8..].contains("/") || origin.contains("?") { return false }
+    let urls: Vec<str> = [origin.clone()]
+    if a.kind == "oauth" {
+        urls.push(field_text(endpoint,"authorizeUrl"))
+        urls.push(field_text(endpoint,"tokenUrl"))
+        let scopes = endpoint.get("scopes") ?? .Null
+        if !scopes.is_null() {
+            let list = std.json.decode<Vec<str>>(scopes.encode()) ?? return false
+            for scope in list { if scope.trim().is_empty() { return false } }
+        }
+        let fields: u64 = if scopes.is_null() { 3 } else { 4 }
+        if endpoint.get_view("account") is .Some(account) {
+            let path = field_text(account,"path")
+            let name = field_text(account,"name")
+            if account.len() != 2 || !path.starts_with("/") || path.starts_with("//") || path.contains("\\") || path.contains("://") ||
+                path.contains("#") || name.is_empty() { return false }
+            for segment in path.split("/") { if segment == "." || segment == ".." { return false } }
+            for c in path.chars() { if c <= 32 || c == 127 { return false } }
+            for part in name.split(".") {
+                if part.is_empty() { return false }
+                for i in 0..part.len() {
+                    let c = part.byte(i)
+                    if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || i != 0 && (c == '_' || c >= '0' && c <= '9')) { return false }
+                }
+            }
+            fields += 1
+        }
+        if endpoint.len() != fields { return false }
+    } else if a.kind != "token" || endpoint.len() != 2 || field_text(endpoint,"scheme") != "bearer" { return false }
+    for url in urls {
+        if !url.starts_with("https://") || url.contains("#") || url.contains("\\") || url.contains("@") { return false }
+        let parsed = http.parse_url(url) ?? return false
+        if parsed.host.is_empty() { return false }
+        if a.port != 0 && url != origin && !url.starts_with("$origin/") { return false }
+    }
+    true
+}
+
+priv fn account_target(origin: str, kind: str, endpoint: std.json.Value) -> std.json.Value {
+    let target = std.json.object()
+    target.push("apiOrigin",.Str(origin.clone()))
+    if kind == "oauth" {
+        target.push("authorizeUrl",.Str(field_text(endpoint,"authorizeUrl")))
+        target.push("tokenUrl",.Str(field_text(endpoint,"tokenUrl")))
+    }
+    target.finish()
+}
+
+priv fn account_matches(target: std.json.Value, row: ServiceSnapshot) -> bool {
+    let origin = row.bearer_origin
+    if origin.is_empty() || field_text(target,"apiOrigin") != origin { return false }
+    if row.auth == "token" { return target.len() == 1 }
+    row.auth == "oauth" && target.len() == 3 && field_text(target,"authorizeUrl") == field_text(row.endpoint,"authorizeUrl") &&
+        field_text(target,"tokenUrl") == field_text(row.endpoint,"tokenUrl")
+}
+
+priv fn account_fields(a: LocalAccount) -> Option<Vec<ocguestservice.Field>> {
+    let fields: Vec<ocguestservice.Field> = []
+    let seen = Set.new<str>()
+    let .Some(list) = a.integration.get_view("settings") else { return .Some([]) }
+    let rows = std.json.decode<Vec<std.json.Value>>(list.encode()) ?? return .None
+    if rows.len() > 64 { return .None }
+    for field in rows {
+        let id = field_text(field,"id")
+        let secret = field.get_view("secret").is_some()
+        if id.is_empty() || id.len() > 64 || id.byte(0) < 'a' || id.byte(0) > 'z' || !seen.insert(id.clone()) ||
+            id == "constructor" || id == "prototype" || field_text(field,"label").trim().is_empty() { return .None }
+        for c in id.chars() {
+            if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') { return .None }
+        }
+        if secret && (field.get("secret") ?? .Null).as_bool() != .Some(true) { return .None }
+        if field.len() != (if secret { 3 } else { 2 }) { return .None }
+        fields.push(ocguestservice.Field { id, secret })
+    }
+    .Some(move fields)
+}
+
+priv fn account_valid(pin: LocalPin, contrib: std.json.Value) -> bool {
+    let a = pin.account
+    let spec = a.integration
+    if !account_endpoints(a) || a.ca.len() > 8192 ||
+        !unique(spec.encode()) || (contrib.get("integration") ?? .Null).encode() != spec.encode() ||
+        field_text(spec,"name").trim().is_empty() || field_text(spec,"description").trim().is_empty() ||
+        spec.len() != (if spec.get_view("settings").is_some() { 4 } else { 3 }) { return false }
+    if a.port != 0 || !a.ca.is_empty() {
+        if a.port < 1024 || account_origin(a) != "https://localhost:${a.port}" { return false }
+        let roots = tls.TrustStore.from_pem(a.ca) ?? return false
+        if roots.len() != 1 || roots.skipped() != 0 { return false }
+    }
+    let .Some(fields) = account_fields(a) else { return false }
+    for section in pin.settings {
+        for f in section.fields {
+            for other in fields { if other.id == f.id { return false } }
+        }
+    }
+    true
+}
+
+priv fn account_entry(config: Access, id: str) -> Option<std.json.Value> needs { std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) { return .None }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+    defer dir.close_quiet()
+    let raw = result_raw(dir,"guest-auth.json")?
+    let doc = std.json.Value.parse(raw) ?? return .None
+    if !answer_unique(doc) { return .None }
+    let all = doc.get("guests") ?? return .None
+    try all.get(id)
+}
+
+priv fn account_close(move handles: Vec<http.BodyHandle>, mut core: http.ClientReactorCore) needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random } {
+    handles.drain_with { move body => let _ = core.submit_close(move body,true,std.sys.Clock.now()) }
+}
+
+// Only an installer-signed loopback endpoint can use private IPs or a supplied CA.
+// The reactor validates the resolved addresses and connects to those exact IPs.
+priv fn account_send(row: ServiceSnapshot, move request: http.ClientRequest, live: () -> bool)
+    -> Option<(u16,str)> needs { std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    if !request.url.starts_with("https://") || (!request.url.starts_with("${row.bearer_origin}/") &&
+        (row.auth != "oauth" || request.url != oauth_target(row).token)) ||
+        !row.enabled || !row.guest.granted.contains("network") || row.guest.blocked.contains("network") || !live() { return .None }
+    let local = !row.account_ca.is_empty()
+    let parsed = http.parse_url(request.url) ?? return .None
+    let roots = if local {
+        if parsed.host != "localhost" || !request.url.starts_with("${row.bearer_origin}/") { return .None }
+        let store = tls.TrustStore.from_pem(row.account_ca) ?? return .None
+        if store.len() != 1 || store.skipped() != 0 { return .None }
+        move store
+    } else { tls.TrustStore.system() ?? return .None }
+    let addresses: Vec<str> = if local { ["127.0.0.1"] } else { std.sys.Dns.resolve(parsed.host) ?? return .None }
+    let cfg = http.ClientReactorConfig.default().with_allow_private_ips(local).with_max_stream_body_bytes(.Some(65536))
+    let send = request.with_timeout(http.ClientTimeout { total_ms: 10000, headers_ms: 10000, idle_ms: 10000 })
+    let prep = cfg.prepare_request(move send,.Some(move roots),addresses) ?? return .None
+    let core = http.ClientReactorCore.open(cfg) ?? { prep.zeroize(); return .None }
+    let handles = Vec.new_linear<http.BodyHandle>()
+    defer {
+        account_close(move handles,mut core)
+        core.shutdown()
+    }
+    if !live() { prep.zeroize(); return .None }
+    let _ = core.submit_open(move prep,std.sys.Clock.now())
+    let bytes = std.bytes.Bytes.new()
+    let status: u16 = 0
+    let done = false
+    let ok = true
+    while ok && !done {
+        if !live() { return .None }
+        let _ = core.poll_once(.Some(20000000)) ?? return .None
+        let events = core.take_events()
+        events.drain_with { move event =>
+            match move event {
+                .Opened { response, .. } => {
+                    let (code, _, body) = response.into_parts()
+                    status = code
+                    ok = core.submit_read(body,65536,std.sys.Clock.now()).is_ok()
+                    handles.push_linear(move body)
+                }
+                .ReadDone { chunk, .. } => {
+                    bytes.push_bytes(chunk.data)
+                    done = chunk.done
+                    if !done {
+                        for body in handles { ok = core.submit_read(body,65536,std.sys.Clock.now()).is_ok() }
+                    }
+                }
+                .Closed { .. } | .OpenFailed { .. } | .ReadFailed { .. } => ok = false,
+            }
+        }
+    }
+    if !ok || !live() { return .None }
+    .Some((status,bytes.to_str() ?? return .None))
+}

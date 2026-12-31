@@ -1,0 +1,38 @@
+namespace core
+
+pub fn core_connect_host(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let url = core.napi.js_is_true(c.env, c.arg(1))?
+    let raw = if url { server_text(c, c.arg(0))? } else { goal_string(c, c.arg(0))? }
+    let host = c.text(raw)?
+    if host == "" || host == "0.0.0.0" || host == "::" || host == "[::]" { return c.string("127.0.0.1")? }
+    if url && host.contains(":") && !(host.starts_with("[") && host.ends_with("]")) { return c.string("[$host]")? }
+    raw
+}
+
+pub fn core_api_prefix(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = goal_string(c, c.arg(0))?
+    if c.text(raw)?.contains("://") {
+        let url = c.method(core.napi.js_global(c.env, "URL")?, "parse", [raw])?
+        if missing_value(c, url)? { return c.string("")? }
+        raw = c.get(url, "pathname")?
+        if c.text(raw)?.contains("://") { return c.string("")? }
+    }
+    let prefix = c.text(server_text(c, raw)?)?
+    if prefix == "" || prefix == "/" { return c.string("")? }
+    let path = if prefix.starts_with("/") { prefix } else { "/$prefix" }
+    if path.ends_with("/") { return c.string(path[0..path.len() - 1].clone())? }
+    c.string(path)?
+}
+
+pub fn core_child_exited(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let child = c.arg(0)
+    c.boolean(missing_value(c, child)? || !missing_value(c, c.get(child, "exitCode")?)? || !missing_value(c, c.get(child, "signalCode")?)?)
+}
+
+pub fn core_termination(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_truthy(c.env, c.arg(1))? { return c.string("lease")? }
+    let windows = core.napi.js_is(c.env, c.arg(3), "win32")?
+    if !core.napi.js_truthy(c.env, c.get(c.arg(0), "pid")?)? || (windows && core.napi.js_is_true(c.env, core_child_exited(c)?)?) { return c.string("wait")? }
+    if windows { return c.string("stdin")? }
+    c.string(if core.napi.js_truthy(c.env, c.arg(2))? { "direct" } else { "group" })?
+}

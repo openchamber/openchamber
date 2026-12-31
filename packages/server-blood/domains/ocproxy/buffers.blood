@@ -1,0 +1,138 @@
+namespace ocproxy
+
+// Bound both slow upstreams and slow readers. The live pipe owns the sockets.
+priv const MAX_INPUT: u64 = 16 * 1024 * 1024
+priv const MAX_OUTPUT: u64 = 32 * 1024 * 1024
+priv const MAX_BUFFERED: u64 = 64 * 1024 * 1024
+priv const MAX_READS: u64 = 64
+priv const PIECE_SIZE: u64 = 16384
+
+@derive(Copy, Eq)
+pub enum Progress { More, Ready, Abort }
+
+pub struct Piece {
+    pub bytes: Vec<u8>,
+    pub done: bool,
+}
+
+priv struct Input {
+    priv request: Projection,
+    priv body: std.bytes.Bytes,
+}
+
+priv struct Output {
+    priv bytes: Vec<u8>,
+    priv offset: u64 = 0,
+}
+
+/// Scope to a single live upstream. Keys include the connection generation.
+pub struct Buffers {
+    priv state: State,
+    priv inputs: Map<u64, Input>,
+    priv outputs: Map<u64, Output>,
+    priv buffered: u64 = 0,
+}
+
+pub fn Buffers.new() -> Buffers {
+    Buffers { state: State.new(), inputs: Map.new(), outputs: Map.new() }
+}
+
+/// Record a hidden child for the lifetime of this upstream's registry.
+pub fn Buffers.hide(mut b: Buffers, id: str) {
+    remember_hidden(mut b.state, id.clone())
+}
+
+/// Snapshot of hidden IDs learned from session lists and child events.
+pub fn Buffers.hidden_ids(b: Buffers) -> Vec<str> {
+    let ids: Vec<str> = Vec.with_capacity(b.state.hidden.len())
+    for id in b.state.hidden.items_view() { ids.push(id.clone()) }
+    ids
+}
+
+pub fn Buffers.has(b: Buffers, id: u64) -> bool {
+    b.inputs.contains(id) || b.outputs.contains(id)
+}
+
+pub fn Buffers.begin(mut b: Buffers, id: u64, move request: Projection) -> bool {
+    if b.has(id) || b.inputs.len() + b.outputs.len() >= MAX_READS { return false }
+    b.inputs.insert(id, Input { request, body: std.bytes.Bytes.new() })
+    true
+}
+
+pub fn Buffers.cancel(mut b: Buffers, id: u64) {
+    if b.inputs.remove(id) is .Some(input) {
+        b.buffered -= input.body.len()
+        input.body.zeroize()
+    }
+    if b.outputs.remove(id) is .Some(output) {
+        b.buffered -= output.bytes.len()
+        std.crypto.Wipe.wipe_in_place(mut output.bytes)
+    }
+}
+
+pub fn Buffers.ready(b: Buffers, id: u64) -> bool {
+    b.outputs.contains(id)
+}
+
+/// Hold response headers until Ready. A late chunk cannot reopen a cancelled read.
+pub fn Buffers.feed(mut b: Buffers, id: u64, chunk: [u8], done: bool) -> Progress needs { std.sys.Fs } {
+    let .Some(input) = b.inputs.remove(id) else {
+        b.cancel(id)
+        return .Abort
+    }
+    let prior = input.body.len()
+    if chunk.len > MAX_INPUT - prior || chunk.len > MAX_BUFFERED - b.buffered {
+        b.buffered -= prior
+        input.body.zeroize()
+        return .Abort
+    }
+    input.body.push_bytes(chunk)
+    if !done {
+        b.buffered += chunk.len
+        b.inputs.insert(id, move input)
+        return .More
+    }
+    b.buffered -= prior
+    let raw = input.body.into_str() catch { std.Malformed { .. } => return .Abort }
+    let .Some(result) = project(mut b.state, input.request, raw) else { return .Abort }
+    if !b.publish(id, result) { return .Abort }
+    .Ready
+}
+
+priv fn Buffers.publish(mut b: Buffers, id: u64, result: str) -> bool {
+    if result.len() > MAX_OUTPUT || result.len() > MAX_BUFFERED - b.buffered { return false }
+    b.buffered += result.len()
+    b.outputs.insert(id, Output { bytes: std.bytes.of_str(result) })
+    true
+}
+
+/// Apply local policy before the response head is committed. A failed transform
+/// must not leave the unfiltered response available to the next refill.
+pub fn Buffers.transform(mut b: Buffers, id: u64, apply: (str) -> Option<str>) -> bool {
+    let .Some(output) = b.outputs.remove(id) else {
+        b.cancel(id)
+        return false
+    }
+    b.buffered -= output.bytes.len()
+    defer std.crypto.Wipe.wipe_in_place(mut output.bytes)
+    if output.offset != 0 { return false }
+    let raw = std.text.from_utf8_slice(output.bytes) catch { std.Malformed { .. } => return false }
+    let .Some(result) = apply(raw) else { return false }
+    b.publish(id, result)
+}
+
+/// Call once per downstream refill, so a large page never overflows the pipe queue.
+pub fn Buffers.take(mut b: Buffers, id: u64) -> Option<Piece> {
+    let .Some(output) = b.outputs.remove(id) else { return .None }
+    let end = std.num.min(output.offset + PIECE_SIZE, output.bytes.len())
+    let done = end == output.bytes.len()
+    let bytes = output.bytes.slice(output.offset, end)
+    if done {
+        b.buffered -= output.bytes.len()
+        std.crypto.Wipe.wipe_in_place(mut output.bytes)
+    } else {
+        output.offset = end
+        b.outputs.insert(id, move output)
+    }
+    .Some(Piece { bytes, done })
+}

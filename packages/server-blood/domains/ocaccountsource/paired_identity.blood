@@ -1,0 +1,41 @@
+namespace ocaccountsource
+
+// Only the trusted writer that observed the unlock may produce this value.
+// Digests cover the exact private store bytes belonging to that observation.
+@derive(std.Json)
+pub struct Unlocked {
+    pub account: str,
+    pub api: str,
+    pub generation: str,
+    pub launch_instance: str,
+    pub account_instance: str,
+    pub access_epoch: u64,
+    pub accounts_sha256: str,
+    pub keys_sha256: str,
+    pub incarnation: str,
+    pub seq: u64,
+    pub keys: oclivemembers.Members,
+}
+
+@derive(std.Json)
+priv struct Organization {
+    orgName: str,
+}
+
+@derive(std.Json)
+priv struct Profile {
+    firstName: Option<str> = .None,
+    lastName: Option<str> = .None,
+    managed: Option<Organization> = .None,
+    id: str,
+    email: str,
+}
+
+priv fn verify_identity(entry: Entry, bound: oclivemembers.Binding, epoch: u64) -> Option<()> needs { Runtime, ocruntimebinding.Wire } {
+    let proof = Runtime.members(entry.accountId)?
+    if proof.generation != bound.generation || !ocruntimebinding.matches(proof.launch_instance, bound.generation)
+        || proof.account_instance.is_empty() || proof.account_instance != entry.machine.instanceId?
+        || proof.account != entry.accountId || proof.keys.device != entry.deviceId
+        || proof.api != Runtime.active_api()? || proof.access_epoch != epoch { return .None }
+    .Some(())
+}

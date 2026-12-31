@@ -1,0 +1,171 @@
+namespace ocpermissions
+
+@derive(Copy, std.Eq)
+pub enum Mode { Ask, Safety, Auto }
+
+pub fn Mode.parse(value: str) -> Option<Mode> {
+    match value {
+        "ask" => .Some(.Ask),
+        "safety" => .Some(.Safety),
+        "auto" => .Some(.Auto),
+        _ => .None,
+    }
+}
+
+pub fn Mode.name(mode: Mode) -> str {
+    match mode { .Ask => "ask", .Safety => "safety", .Auto => "auto" }
+}
+
+priv fn decode(value: std.json.Value, enabled: Mode) -> Option<Mode> {
+    if value.as_bool() is .Some(on) { return .Some(if on { enabled } else { .Ask }) }
+    Mode.parse(value.as_str() ?? "")
+}
+
+priv fn field(value: std.json.Value, key: str) -> std.json.Value {
+    value.get(key) ?? .Null
+}
+
+pub fn metadata_mode(metadata: std.json.Value) -> Option<Mode> {
+    Mode.parse(field(field(metadata, "permissions"), "mode").as_str() ?? "")
+}
+
+@derive(Copy)
+pub struct Policy {
+    priv safety: bool,
+    priv auto: bool,
+    priv forced: Option<Mode>,
+}
+
+pub fn Policy.new(allowed: Option<Vec<str>>, forced: Option<str>) -> Policy {
+    let safety = true
+    let auto = true
+    if allowed is .Some(values) {
+        for value in values {
+            if Mode.parse(value).is_none() { return Policy.closed() }
+        }
+        safety = values.contains("safety")
+        auto = values.contains("auto")
+    }
+    let p = Policy { safety, auto, forced: .None }
+    if forced is .Some(value) {
+        let .Some(mode) = Mode.parse(value) else { return Policy.closed() }
+        if p.limit(mode) != mode { return Policy.closed() }
+        p.forced = .Some(mode)
+    }
+    p
+}
+
+pub fn Policy.closed() -> Policy {
+    Policy { safety: false, auto: false, forced: .Some(.Ask) }
+}
+
+pub fn Policy.limit(p: Policy, mode: Mode) -> Mode {
+    if (mode == .Safety && !p.safety) || (mode == .Auto && !p.auto) { return .Ask }
+    mode
+}
+
+pub struct Session {
+    pub id: str,
+    pub directory: str,
+    pub parent: str = "",
+    pub linked: bool = false,
+    pub mode: Option<Mode> = .None,
+    pub stored: Option<Mode> = .None,
+}
+
+pub fn Session.own(row: Session) -> Option<Mode> {
+    if row.mode.is_some() { return row.mode }
+    row.stored
+}
+
+// Each read must identify exactly one record, even on a partial lineage load.
+priv fn lookup(rows: Vec<Session>, directory: str, id: str) -> Option<Session> {
+    if directory.is_empty() || id.is_empty() { return .None }
+    let pos = rows.len()
+    for i in 0..rows.len() {
+        if rows[i].id == id {
+            if pos != rows.len() || rows[i].directory != directory { return .None }
+            pos = i
+        }
+    }
+    rows.get_cloned(pos)
+}
+
+priv fn nearest(rows: Vec<Session>, directory: str, id: str) -> Option<Session> {
+    let current = id.clone()
+    for _ in 0..32 {
+        let .Some(row) = lookup(rows, directory, current) else { return .None }
+        if row.own().is_some() { return .Some(row) }
+        current = row.parent.clone()
+    }
+    .None
+}
+
+pub fn effective(rows: Vec<Session>, directory: str, id: str, policy: Policy) -> Mode {
+    let .Some(row) = nearest(rows, directory, id) else { return .Ask }
+    policy.limit(row.own() ?? .Ask)
+}
+
+pub struct Change {
+    pub id: str,
+    pub directory: str,
+    pub patch: Option<str>,
+    pub migrate: bool = false,
+}
+
+priv fn plan(row: Session, mode: Option<Mode>, migrate: bool) -> Change {
+    let patch: Option<str> = .None
+    if migrate || row.own() != mode {
+        let value = if mode is .Some(m) { "{\"mode\":\"${m.name()}\"}" } else { "null" }
+        patch = .Some("{\"permissions\":$value}")
+    }
+    Change { id: row.id.clone(), directory: row.directory.clone(), patch, migrate }
+}
+
+// Only translated live payloads enter this path. A permission.asked is never
+// a reason to run an action or to change its session's mode.
+pub fn Runtime.background(rt: Runtime, stream: Stream, directory: str, payload: std.json.Value,
+    rows: Vec<Session>, policy: Policy, default_mode: Mode) -> Option<Change> {
+    if stream != rt.stream() { return .None }
+    let kind = field(payload, "type").as_str() ?? ""
+    let props = field(payload, "properties")
+    let info = field(props, "info")
+    let id = field(props, "sessionID").as_str() ?? ""
+    if kind == "session.created" {
+        let created = field(info, "id").as_str() ?? ""
+        if !id.is_empty() && id != created { return .None }
+        let .Some(row) = lookup(rows, directory, created) else { return .None }
+        let parent = field(info, "parentID")
+        if !parent.is_null() && !parent.is_str() { return .None }
+        let source = parent.as_str() ?? ""
+        if !source.is_empty() {
+            if source == created || row.linked || row.parent != source { return .None }
+            // The creation event can predate a mode change. Only live records
+            // determine whether the child still carries its parent's mode.
+            if metadata_mode(field(info, "metadata")).is_none() { return .None }
+            let .Some(original) = lookup(rows, directory, source) else { return .None }
+            if row.mode.is_none() || original.mode != row.mode { return .None }
+            return .Some(plan(row, .None, false))
+        }
+        // A metadata-only link is still a top-level OpenCode session.
+        // Never mistake an incomplete child event for a new root.
+        if !row.parent.is_empty() && !row.linked { return .None }
+        let mode = policy.limit(policy.forced ?? default_mode)
+        if mode == .Ask || row.own().is_some() { return .None }
+        return .Some(plan(row, .Some(mode), false))
+    }
+    if kind == "session.forked" {
+        let source = field(props, "parentID").as_str() ?? ""
+        let .Some(row) = lookup(rows, directory, id) else { return .None }
+        if id == source || row.own().is_some() { return .None }
+        let .Some(owner) = nearest(rows, directory, source) else { return .None }
+        return .Some(plan(row, owner.own(), false))
+    }
+    let status = field(field(props, "status"), "type").as_str() ?? ""
+    if (kind == "session.status" && (status == "busy" || status == "retry")) ||
+        (kind == "message.updated" && field(info, "role").as_str() == .Some("user")) {
+        let .Some(owner) = nearest(rows, directory, id) else { return .None }
+        if owner.stored.is_some() { return .Some(plan(owner, owner.own(), true)) }
+    }
+    .None
+}

@@ -1,0 +1,90 @@
+namespace core
+
+priv fn paths_translate(c: Call, raw: u64) -> Option<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, raw)? != .Text { return .Some(raw) }
+    let path = paths_slashes(c, raw)?
+    let parsed = paths_parse(c, path)?
+    if core.napi.js_truthy(c.env, parsed)? {
+        if !core.napi.js_same(c.env, c.get(parsed, "nodeId")?, c.arg(0))? { return .None }
+        return .Some(c.get(parsed, "path")?)
+    }
+    if paths_under(c, path, "/nodes")? || paths_under(c, path, "/spaces")? { return .None }
+    .Some(raw)
+}
+
+priv fn paths_result(c: Call, key: str, result: Option<u64>) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    if result is .Some(value) {
+        c.set(out, "ok", c.boolean(true))?
+        c.set(out, key, value)?
+    } else { c.set(out, "ok", c.boolean(false))? }
+    out
+}
+
+pub fn paths_machine(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    paths_result(c, "value", paths_translate(c, c.arg(1))?)?
+}
+
+priv fn paths_array(c: Call, values: u64) -> Option<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, values)?.to_u64() {
+        let .Some(item) = paths_translate(c, core.napi.js_at(c.env, values, i.to_u32())?)? else { return .None }
+        out.push(item)
+    }
+    .Some(core.napi.js_list(c.env, out)?)
+}
+
+pub fn paths_query(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let params = c.arg(1)
+    let fields = c.arg(2)
+    for i in 0..core.napi.js_len(c.env, fields)?.to_u64() {
+        let key = core.napi.js_at(c.env, fields, i.to_u32())?
+        let values = c.method(params, "getAll", [key])?
+        let size = core.napi.js_len(c.env, values)?.to_u64()
+        if size == 0 { continue }
+        let .Some(list) = paths_array(c, values)? else { return c.boolean(false) }
+        let _ = c.method(params, "delete", [key])?
+        for j in 0..size {
+            let _ = c.method(params, "append", [key, core.napi.js_at(c.env, list, j.to_u32())?])?
+        }
+    }
+    c.boolean(true)
+}
+
+priv fn paths_field(c: Call, body: u64, field: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let keys = c.method(field, "split", [c.string(".")?])?
+    let count = core.napi.js_len(c.env, keys)?.to_u64()
+    let holder = body
+    for i in 0..count {
+        let key = c.text(core.napi.js_at(c.env, keys, i.to_u32())?)?
+        if !paths_has(c, holder, key)? { return true }
+        let value = c.get(holder, key)?
+        if i + 1 < count {
+            if !projected_object(c, value)? { return true }
+            holder = value
+            continue
+        }
+        let translated = if core.napi.js_is_array(c.env, value)? {
+            paths_array(c, value)?
+        } else if core.napi.js_type(c.env, value)? == .Text { paths_translate(c, value)? }
+        else { return true }
+        let .Some(next) = translated else { return false }
+        c.set(holder, key, next)?
+    }
+    true
+}
+
+pub fn paths_body(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(2)
+    if !projected_object(c, input)? { return paths_result(c, "body", .Some(input))? }
+    let json = core.napi.js_global(c.env, "JSON")?
+    let copy = c.method(json, "parse", [c.method(json, "stringify", [input])?])?
+    if !projected_object(c, copy)? { return paths_result(c, "body", .Some(input))? }
+    let fields = c.get(c.arg(1), "fields")?
+    for i in 0..core.napi.js_len(c.env, fields)?.to_u64() {
+        if !paths_field(c, copy, core.napi.js_at(c.env, fields, i.to_u32())?)? {
+            return paths_result(c, "body", .None)?
+        }
+    }
+    paths_result(c, "body", .Some(copy))?
+}

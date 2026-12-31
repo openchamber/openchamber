@@ -1,0 +1,76 @@
+namespace core
+
+pub fn pools_issues(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.arg(0)
+    let state = c.get(row, "state")?
+    let tasks = c.get(row, "tasks")?
+    let populated = core.napi.js_truthy(c.env, tasks)? && other_length(c, tasks)? > 0
+    let issues: Vec<u64> = []
+    let verdict = dispatch_flag(c, row, "outcome")?
+    let question = dispatch_flag(c, row, "question")?
+    if dispatch_flag(c, row, "help")? && (!core.napi.js_is(c.env, state, "needs-decision")? || question || dispatch_flag(c, row, "target")? || populated || verdict) {
+        issues.push(c.string("Request help with state needs-decision, summary and help:{task,title,reason}. Only the owner can assign the helper.")?)
+    }
+    let waiting = core.napi.js_is(c.env, state, "waiting")?
+    if waiting || core.napi.js_is(c.env, state, "progress")? {
+        let extra: Vec<u64> = []
+        for key in pref_keys(c, row)? {
+            if key == "state" || key == "summary" || key == "evidence" || key == "knowledge" || key == "findings" || key == "artifacts" { continue }
+            if key == "waitingFor" || key == "minutes" || key == "waitOver" || (waiting && key == "waitingOn") { continue }
+            let value = c.get(row, key)?
+            if core.napi.js_is_array(c.env, value)? && other_length(c, value)? == 0 { continue }
+            extra.push(c.string(key)?)
+        }
+        if extra.len() > 0 {
+            let common = "state, summary, evidence, knowledge, findings, artifacts, waitingFor, minutes, waitOver"
+            let allowed = if waiting { "${common}, waitingOn" } else { common.clone() }
+            let names = c.method(core.napi.js_list(c.env, extra)?, "join", [c.string(", ")?])?
+            issues.push(c.method(c.string("A ")?, "concat", [state, c.string(" update accepts only ${allowed}. Remove ")?, names, c.string(".")?])?)
+        }
+    }
+    if core.napi.js_is(c.env, state, "failed")? && (verdict || question || populated) {
+        issues.push(c.string("Use failed for a technical failure with a summary and evidence. Report an audit verdict with state done.")?)
+    }
+    core.napi.js_list(c.env, issues)?
+}
+
+pub fn pools_facts(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let latest = core.napi.js_type(c.env, c.arg(2))? == .Undefined
+    let limit = if latest { 20.0 } else { core.napi.js_f64(c.env, c.arg(2))? }
+    let remaining = if latest { 5000.0 } else { 64000.0 }
+    let newest = 0.0
+    let after = c.arg(3)
+    let selected: Vec<u64> = []
+    let count = other_length(c, rows)?
+    for i in 0..count {
+        if selected.len().to_f64() == limit { break }
+        let entry = c.call(c.arg(1), c.undefined(), [core.napi.js_at(c.env, rows, i.to_u32())?])?
+        let id = c.get(entry, "id")?
+        let text = c.get(entry, "text")?
+        if latest && other_length(c, text)? > 800 {
+            let head = c.method(text, "slice", [c.number(0.0)?, c.number(800.0)?])?
+            c.set(entry, "text", c.method(head, "concat", [c.string("… (whole text: squad.knowledge after:")?,
+                c.number(core.napi.js_f64(c.env, id)? - 1.0)?, c.string(", limit:1)")?])?)?
+        }
+        if i == 0 { newest = core.napi.js_f64(c.env, id)? }
+        let encoded = c.method(core.napi.js_global(c.env, "JSON")?, "stringify", [entry])?
+        remaining -= other_length(c, encoded)?.to_f64() + 1.0
+        if remaining < 0.0 && (latest || i > 0) { break }
+        after = id
+        selected.push(entry)
+    }
+    let result = c.object()?
+    let size = selected.len().to_f64()
+    let facts = core.napi.js_list(c.env, selected)?
+    if latest {
+        c.set(result, "facts", c.method(facts, "reverse", [])?)?
+        c.set(result, "newest", c.number(newest)?)?
+        c.set(result, "omitted", c.number(newest - size)?)?
+    } else {
+        c.set(result, "facts", facts)?
+        c.set(result, "after", after)?
+        c.set(result, "hasMore", c.boolean(size < count.to_f64()))?
+    }
+    result
+}

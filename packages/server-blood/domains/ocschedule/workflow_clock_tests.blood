@@ -1,0 +1,40 @@
+namespace ocschedule
+
+test "workflow cron matches web at the gap and both sides of the fold" {
+    provide { std.sys.Host } {
+        let cases: Vec<(str,str,u64,u64,u64)> = [
+            ("America/New_York","30 2 * * *",1772946000000,1772955000000,1773037800000),
+            ("America/New_York","30 1 * * *",1793505600000,1793511000000,1793601000000),
+            ("America/New_York","30 1 * * *",1793512800000,1793514600000,1793601000000),
+            ("Europe/Kyiv","30 3 * * *",1774742400000,1774747800000,1774830600000),
+            ("Asia/Kathmandu","0 9 * * *",1796256000000,1796267700000,1796354100000),
+        ]
+        for (zone,rule,from,first,second) in cases {
+            let clock = WorkflowClock.arm(rule,zone,from) ?? fail std.NotFound {}
+            assert clock.due == first
+            assert clock.poll(first,true) == .Some(first)
+            assert clock.due == second
+        }
+        assert WorkflowClock.arm("* * * * *","../UTC",1796256000000).is_none()
+    }
+}
+
+test "workflow sleep retains due; restart and disconnected callbacks do not replay" {
+    provide { std.sys.Host } {
+        provide { std.sys.Clock.Test } {
+            std.sys.Clock.Test.set_step(std.time.nanos(0))
+            let base: u64 = 1796256000000
+            let clock = WorkflowClock.arm("* * * * *","UTC",base) ?? fail std.NotFound {}
+            std.sys.Clock.Test.advance(std.time.nanos(125000000000))
+            let awake = base + std.sys.Clock.now() / 1000000
+            assert clock.poll(awake,true) == .Some(base+60000)
+            assert clock.poll(awake,true) == .Some(base+120000)
+            assert clock.poll(awake,true).is_none()
+            let restarted = WorkflowClock.arm("* * * * *","UTC",awake) ?? fail std.NotFound {}
+            assert restarted.poll(awake,true).is_none()
+            assert restarted.poll(base+180000,false).is_none()
+            assert restarted.poll(base+180001,true).is_none()
+            assert restarted.poll(base+240000,true) == .Some(base+240000)
+        }
+    }
+}

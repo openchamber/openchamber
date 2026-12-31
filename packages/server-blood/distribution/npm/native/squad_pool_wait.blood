@@ -1,0 +1,111 @@
+namespace core
+
+priv fn squad_waiting(c: Call, claim: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    dispatch_flag(c, claim, "parked")? && !dispatch_flag(c, claim, "report")?
+}
+
+pub fn squad_parked(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parked = pref_get(c, c.arg(0), "parked")?
+    if core.napi.js_truthy(c.env, parked)? { c.boolean(!dispatch_flag(c, c.arg(0), "report")?) } else { parked }
+}
+
+pub fn squad_working(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_work_state(c, c.arg(0))?
+}
+
+priv fn squad_work_state(c: Call, task: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let attempt = c.get(task, "attempt")?
+    let admitted = pref_get(c, attempt, "admitted")?
+    if !core.napi.js_truthy(c.env, admitted)? { return admitted }
+    if dispatch_flag(c, attempt, "delivered")? || dispatch_flag(c, attempt, "providerStall")? || squad_waiting(c, attempt)? { return c.boolean(false) }
+    if core.napi.js_type(c.env, c.get(attempt, "idleSince")?)? == .Undefined { return c.boolean(true) }
+    c.get(attempt, "jobRunning")?
+}
+
+priv fn squad_update(c: Call, claim: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    pool_last(c, pref_get(c, claim, "updates")?)?
+}
+
+priv fn squad_age(c: Call, now: u64, since: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, now)? == .Undefined { return squad_string(c, since)? }
+    let minutes = (core.napi.js_f64(c.env, now)? - core.napi.js_f64(c.env, since)?) / 60000.0
+    let rounded = c.method(core.napi.js_global(c.env, "Math")?, "floor", [c.number(minutes)?])?
+    "${squad_string(c, rounded)?} min"
+}
+
+pub fn squad_needs(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_wait_note(c, c.arg(0), c.arg(1))?
+}
+
+priv fn squad_wait_note(c: Call, claim: u64, now: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !squad_waiting(c, claim)? { return c.undefined() }
+    let since = dispatch_default(c, c.get(claim, "waitSince")?, now)?
+    let summary = squad_read(c, squad_update(c, claim)?, "summary")?
+    c.string("parked, needs: $summary (${squad_age(c, now, since)?})")?
+}
+
+pub fn squad_parked_lines(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_wait_lines(c, c.arg(0), c.arg(1))?
+}
+
+priv fn squad_wait_lines(c: Call, tasks: u64, now: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let lines: Vec<str> = []
+    for task in squad_rows(c, tasks)? {
+        let claim = c.get(task, "attempt")?
+        let since = dispatch_default(c, pref_get(c, claim, "waitSince")?, c.number(0.0)?)?
+        let name = squad_string(c, dispatch_default(c, c.get(task, "title")?, c.get(task, "brief")?)?)?
+        let summary = squad_read(c, squad_update(c, claim)?, "summary")?
+        lines.push("\"$name\" (${squad_read(c, task, "key")?}), ${squad_age(c, now, since)?}: $summary")
+    }
+    c.string(std.text.join(lines, "\n"))?
+}
+
+pub fn squad_all_parked(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_parked_group(c, c.arg(0))?
+}
+
+priv fn squad_parked_group(c: Call, tasks: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let open: Vec<u64> = []
+    for task in squad_rows(c, tasks)? {
+        if dispatch_flag(c, task, "attempt")? || pool_is(c, task, "state", "queued")? || pool_is(c, task, "state", "blocked")? || dispatch_flag(c, task, "question")? {
+            if !squad_waiting(c, c.get(task, "attempt")?)? { return core.napi.js_list(c.env, [])? }
+            open.push(task)
+        }
+    }
+    core.napi.js_list(c.env, open)?
+}
+
+pub fn squad_observe(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let claim = c.arg(0)
+    for key in ["report", "delivered", "resolution"] { if dispatch_flag(c, claim, key)? { return c.boolean(false) } }
+    if core.napi.js_is(c.env, c.arg(1), "active")? {
+        let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "deleteProperty", [claim, c.string("idleSince")?])?
+    } else {
+        let kind = core.napi.js_type(c.env, c.get(claim, "idleSince")?)?
+        if kind == .Undefined || kind == .Null { c.set(claim, "idleSince", c.method(core.napi.js_global(c.env, "Date")?, "now", [])?)? }
+    }
+    c.set(claim, "jobRunning", c.boolean(core.napi.js_is(c.env, c.arg(1), "job")?))?
+    c.boolean(true)
+}
+
+pub fn squad_member_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_wait_result(c, c.arg(0), c.arg(1))?
+}
+
+priv fn squad_wait_result(c: Call, pool: u64, attempt: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !squad_waiting(c, attempt)? { return c.undefined() }
+    let keys = pref_get(c, squad_update(c, attempt)?, "waitingOn")?
+    if !core.napi.js_truthy(c.env, keys)? { return c.undefined() }
+    for task in squad_rows(c, c.get(pool, "tasks")?)? {
+        if !squad_done(c, task)? || !core.napi.js_is_true(c.env, c.method(keys, "includes", [c.get(task, "key")?])?)? { continue }
+        let result = pool_fields(c, task, ["key", "title", "state", "outcome"])?
+        c.set(result, "summary", dispatch_default(c, c.get(task, "summary")?, c.get(task, "reason")?)?)?
+        let full = c.method(core.napi.js_global(c.env, "Object")?, "assign", [c.object()?, result])?
+        for field in ["evidence", "findings", "artifacts"] { c.set(full, field, c.get(task, field)?)? }
+        let json = core.napi.js_global(c.env, "JSON")?
+        let text = c.method(json, "stringify", [full])?
+        if core.napi.js_f64(c.env, c.get(text, "length")?)? <= 64000.0 { return text }
+        return c.method(json, "stringify", [result])?
+    }
+    c.undefined()
+}

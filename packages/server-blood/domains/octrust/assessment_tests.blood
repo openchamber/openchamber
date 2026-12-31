@@ -1,0 +1,97 @@
+namespace octrust
+
+test "comments cannot hide a launch or split a quoted URL" {
+    let doc = jsonc(r#"{"url":"https://example.invalid//",/*a*/"shell":"/bin/demo",}"#)?
+    assert string(doc, "url") == "https://example.invalid//"
+    assert string(doc, "shell") == "/bin/demo"
+    assert (try jsonc("{/*")).is_err()
+    assert (try jsonc("{,}")).is_err()
+}
+
+test "access.untrusted-root must refuse before forwarding the session POST" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/allowed")?
+        std.sys.Fs.make_dir_all("/home")?
+        let options = Options { home: "/home", global_dirs: [] }
+        let .Some(clean) = assess("/allowed", options) else { assert false; return }
+        assert clean.scan.opening.is_none()
+        std.sys.write_text("/allowed/opencode.json", r#"{"plugins":["./untrusted-plugin"]}"#)?
+        let .Some(report) = assess("/allowed", options) else { assert false; return }
+        let key = "c03481369ee8d850b4c4ebe766afb7782518d4b82f9b36bd2b89bc4b6306ebe5"
+        assert report.scan.opening == .Some(key.clone())
+        let empty = ocprojects.Approvals { repository: "/allowed", fingerprints: [] }
+        assert !ocprojects.evaluate(report.scan.location, .Some(report.scan.clone()), empty, []).opening
+        let .Some(grant) = ocprojects.approve(report.scan, .Some(key.clone()), false, empty, []) else { assert false; return }
+        std.sys.write_text("/allowed/untrusted-plugin", "inert")?
+        let .Some(changed) = assess("/allowed", options) else { assert false; return }
+        assert !ocprojects.evaluate(changed.scan.location, .Some(changed.scan.clone()), grant, []).opening
+        assert ocprojects.approve(changed.scan, .Some(key.clone()), false, grant, []).is_none()
+    }
+}
+
+test "approval binds the argument boundaries but ignores native timeout" {
+    let a = jsonc(r#"{"command":["inert","a b"],"disabled":true}"#)?
+    let b = jsonc(r#"{"command":["inert","a","b"]}"#)?
+    let c = jsonc(r#"{"timeout":99,"command":["inert","a b"]}"#)?
+    assert command(a)? == command(b)?
+    assert launch_hash(a, "disabled") != launch_hash(b, "disabled")
+    assert launch_hash(a, "disabled") == launch_hash(c, "disabled")
+}
+
+test "a blank user config holds no rules and a blank or marked project config needs an answer" {
+    assert jsonc("")?.is_null()
+    assert jsonc(" // { later }\n/* */ ")?.is_null()
+    assert field(jsonc("\u{feff}{\"a\":1}")?, "a").as_u64() == .Some(1)
+    assert (try jsonc("/*")).is_err()
+    assert (try jsonc("[]")).is_err()
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/allowed")?
+        std.sys.Fs.make_dir_all("/home/config")?
+        let options = Options { home: "/home", global_dirs: ["/home/config"] }
+        for text in ["", "\n", "// later", "\u{feff}{}"] {
+            std.sys.write_text("/home/config/opencode.json", text)?
+            let .Some(clean) = assess("/allowed", options) else { assert false; return }
+            assert clean.scan.opening.is_none()
+        }
+        // Rules behind a byte order mark still count.
+        std.sys.write_text("/home/config/opencode.json", "\u{feff}{\"permission\":{\"bash\":\"ask\"}}")?
+        std.sys.write_text("/allowed/opencode.json", r#"{"permission":{"bash":"allow"}}"#)?
+        let .Some(loose) = assess("/allowed", options) else { assert false; return }
+        assert loose.items.len() == 1 && loose.items[0].kind == "permission"
+        for text in ["", "// later", "\u{feff}{}"] {
+            std.sys.write_text("/allowed/opencode.json", text)?
+            let .Some(asked) = assess("/allowed", options) else { assert false; return }
+            assert asked.items.len() == 1 && asked.items[0].kind == "config"
+            assert asked.scan.opening.is_some()
+        }
+    }
+}
+
+priv fn broken_links(home: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let config = "$home/config"
+    let project = "$home/project"
+    std.sys.Fs.make_dir_all("$config/agents")?
+    std.sys.Fs.make_dir_all("$project/.opencode/agents")?
+    let options = Options { home: home.clone(), global_dirs: [config.clone()] }
+    for dir in [config.clone(), project.clone()] {
+        let folder = if dir == config { "$dir/agents" } else { "$dir/.opencode/agents" }
+        std.sys.Fs.symlink("self.md", "$folder/self.md")?
+        std.sys.Fs.symlink("b", "$folder/a")?
+        std.sys.Fs.symlink("a", "$folder/b")?
+        std.sys.Fs.symlink("none.json", "$dir/opencode.json")?
+        assert assess(project, options).is_some()
+        std.sys.Fs.remove("$dir/opencode.json")?
+        for target in ["$home/none.json", ".git/none.json", "${dir}2/none.json", "opencode.json"] {
+            std.sys.Fs.symlink(target, "$dir/opencode.json")?
+            assert assess(project, options).is_none()
+            std.sys.Fs.remove("$dir/opencode.json")?
+        }
+    }
+    let named = Options { home: home.clone(), global_dirs: [config.clone()], config_path: "$config/own.json" }
+    std.sys.Fs.symlink("none.json", "$config/own.json")?
+    assert assess(project, named).is_none()
+}
+
+test "links to themselves and configs linked to nothing hold no rules inside their folder" {
+    provide { std.sys.MemFs } { broken_links("/home")? }
+}

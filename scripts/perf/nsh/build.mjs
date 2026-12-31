@@ -15,13 +15,13 @@ const stores = {
 }
 
 export async function build(root) {
-  const web = join(repo, 'packages/web')
-  const require = createRequire(join(web, 'package.json'))
+  const browser = join(repo, 'packages/ui/browser')
+  const require = createRequire(join(browser, '../package.json'))
   const vite = await import(pathToFileURL(require.resolve('vite')))
   const outDir = join(root, 'web-dist')
   const seen = new Set()
   await vite.build({
-    root: web, configFile: join(web, 'vite.config.ts'), logLevel: 'silent', cacheDir: join(root, 'vite'),
+    root: browser, configFile: join(browser, 'vite.config.ts'), logLevel: 'silent', cacheDir: join(root, 'vite'),
     build: { outDir, sourcemap: 'hidden' },
     plugins: [{
       name: 'nsh-local-inspection', enforce: 'pre',

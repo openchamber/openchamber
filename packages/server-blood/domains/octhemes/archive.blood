@@ -1,0 +1,193 @@
+namespace octhemes
+
+@derive(Copy)
+priv struct Entry {
+    offset: u64
+    size: u64
+    compressed: u64
+    method: u64
+    crc: u64
+}
+
+priv struct Archive {
+    end: u64
+    entries: Map<str, Entry>
+}
+
+priv struct File { name: str, data: Vec<u8> }
+
+priv fn le16(b: [u8], i: u64) -> u64 {
+    b[i].to_u64() + b[i + 1].to_u64() * 256
+}
+
+priv fn le32(b: [u8], i: u64) -> u64 {
+    le16(b, i) + le16(b, i + 2) * 65536
+}
+
+priv fn safe_entry(name: str) -> bool {
+    if name.is_empty() || name.contains("\\") || name.contains(":") || name.contains("\0") { return false }
+    let end = if name.ends_with("/") { name.len() - 1 } else { name.len() }
+    if end == 0 { return false }
+    for part in name[0..end].clone().split("/") {
+        if part.is_empty() || part == "." || part == ".." { return false }
+    }
+    true
+}
+
+priv fn archive(b: [u8], limit: u64, count_limit: u64, regular_only: bool = false) -> Archive fails { Error } {
+    if b.len() < 22 { fail .Invalid }
+    let end = b.len() - 22
+    while le32(b, end) != 0x06054b50 || end + 22 + le16(b, end + 20) != b.len() {
+        if end == 0 || b.len() - end >= 65557 { fail .Invalid }
+        end -= 1
+    }
+    let count = le16(b, end + 10)
+    let pos = le32(b, end + 16)
+    if count > count_limit || le32(b, end + 4) != 0 || le16(b, end + 8) != count ||
+        pos + le32(b, end + 12) != end { fail .Invalid }
+    let zip = Archive { end: pos, entries: Map.new() }
+    let total: u64 = 0
+    for _ in 0..count {
+        if pos + 46 > end || le32(b, pos) != 0x02014b50 { fail .Invalid }
+        let length = le16(b, pos + 28)
+        let next = pos + 46 + length + le16(b, pos + 30) + le16(b, pos + 32)
+        let method = le16(b, pos + 10)
+        if regular_only {
+            let kind = le16(b,pos + 40) & 0xf000
+            if kind != 0 && kind != 0x8000 && kind != 0x4000 { fail .Invalid }
+        }
+        if next > end || length > 1024 || le16(b, pos + 8) % 2 != 0 ||
+            (method != 0 && method != 8) { fail .Invalid }
+        let name = std.text.from_utf8_slice(b[pos + 46..pos + 46 + length]) ?? fail .Invalid
+        let size = le32(b, pos + 24)
+        total += size
+        if total > limit || !safe_entry(name) || zip.entries.contains(name) { fail .Invalid }
+        zip.entries.insert(name, Entry { method, size, offset: le32(b, pos + 42),
+            crc: le32(b, pos + 16), compressed: le32(b, pos + 20) })
+        pos = next
+    }
+    if pos != end { fail .Invalid }
+    zip
+}
+
+/// Read fixed members and approved panel assets under the same enclosing
+/// folder. No archive path is passed to the filesystem.
+pub fn fixed_files(b: [u8], names: Vec<str>, limit: u64, include: str -> bool) -> Map<str,Vec<u8>> fails { Error } {
+    if names.is_empty() || names.len() > 32 || limit > 8388608 { fail .Invalid }
+    let zip = archive(b,limit * names.len(),4096,true)?
+    let prefix: Option<str> = .None
+    for path in zip.entries.keys_view() {
+        if path == names[0] || path.ends_with("/${names[0]}") {
+            if prefix.is_some() { fail .Invalid }
+            prefix = .Some(path[0..path.len() - names[0].len()].clone())
+        }
+    }
+    let folder = prefix ?? fail .Invalid
+    let result = Map.new<str,Vec<u8>>()
+    for name in names {
+        if !safe_entry(name) || name.contains("/") { fail .Invalid }
+        result.insert(name.clone(),extract(zip,b,"$folder$name",limit)?)
+    }
+    for path in zip.entries.keys_view() {
+        if !path.starts_with(folder) || path.ends_with("/") { continue }
+        let relative = path[folder.len()..].clone()
+        if names.contains(relative) || !include(relative) { continue }
+        if result.len() >= 1024 { fail .Invalid }
+        result.insert(relative.clone(),extract(zip,b,path,limit)?)
+    }
+    move result
+}
+
+test "fixed members cannot mix two extension roots or skip a corrupt file" {
+    let names: Vec<str> = ["package.json","service.mjs"]
+    let manifest = File { name:"panel/package.json", data:std.bytes.of_str("{}") }
+    let service = File { name:"panel/service.mjs", data:std.bytes.of_str("ready") }
+    let bytes = stored([manifest.clone(),service.clone()])
+    assert fixed_files(bytes,names,8,{ _ => false })?.get("service.mjs")? == std.bytes.of_str("ready")
+    assert (try fixed_files(bytes,names,4,{ _ => false })).is_err()
+    bytes[30 + manifest.name.len()] = 0
+    assert (try fixed_files(bytes,names,8,{ _ => false })).is_err()
+    service.name = "other/service.mjs"
+    assert (try fixed_files(stored([manifest,service]),names,8,{ _ => false })).is_err()
+}
+
+priv fn crc32(b: [u8]) -> u64 {
+    let table: Vec<u64> = []
+    for i in 0..256 {
+        let c = i
+        for _ in 0..8 {
+            c = if c % 2 == 1 { (c >> 1) ^ 0xedb88320 } else { c >> 1 }
+        }
+        table.push(c)
+    }
+    let crc: u64 = 0xffffffff
+    for byte in b { crc = table[(crc ^ byte.to_u64()) & 255] ^ (crc >> 8) }
+    crc ^ 0xffffffff
+}
+
+priv fn extract(zip: Archive, b: [u8], name: str, limit: u64) -> Vec<u8> fails { Error } {
+    let entry = zip.entries.get(name) ?? fail .Invalid
+    let pos = entry.offset
+    if entry.size > limit || pos + 30 > zip.end || le32(b, pos) != 0x04034b50 ||
+        le16(b, pos + 8) != entry.method || le16(b, pos + 6) % 2 != 0 { fail .Invalid }
+    let length = le16(b, pos + 26)
+    let start = pos + 30 + length + le16(b, pos + 28)
+    if start + entry.compressed > zip.end || (std.text.from_utf8_slice(b[pos + 30..pos + 30 + length]) ?? "") != name { fail .Invalid }
+    let data = b[start..start + entry.compressed]
+    let buf = std.bytes.Bytes.new()
+    if entry.method == 0 {
+        if entry.compressed != entry.size || crc32(data) != entry.crc { fail .Invalid }
+        buf.push_bytes(data)
+        return std.bytes.Bytes.into_vec(move buf)
+    }
+    // Both formats use raw DEFLATE. Supply the ZIP directory CRC and size
+    // as a gzip trailer so the bounded decoder checks them before returning.
+    buf.push_bytes([31,139,8,0,0,0,0,0,0,255])
+    buf.push_bytes(data)
+    buf.push_u32_le(entry.crc.to_u32())
+    buf.push_u32_le(entry.size.to_u32())
+    let plain = std.compress.gzip.decompress(buf.view_of(), limit) ?? fail .Invalid
+    if plain.len() != entry.size { fail .Invalid }
+    plain
+}
+
+priv fn stored(files: Vec<File>) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    let central = std.bytes.Bytes.new()
+    for file in files {
+        let offset = out.len()
+        let size = file.data.len().to_u32()
+        let crc = crc32(file.data).to_u32()
+        let fields = std.bytes.Bytes.new()
+        fields.push_u16_le(20)
+        fields.push_u16_le(2048)
+        fields.push_u32_le(0)
+        fields.push_u16_le(0)
+        fields.push_u32_le(crc)
+        fields.push_u32_le(size)
+        fields.push_u32_le(size)
+        fields.push_u16_le(file.name.len().to_u16())
+        fields.push_u16_le(0)
+        out.push_u32_le(0x04034b50)
+        out.push_bytes(fields.view_of())
+        out.push_str(file.name)
+        out.push_bytes(file.data)
+        central.push_u32_le(0x02014b50)
+        central.push_u16_le(20)
+        central.push_bytes(fields.view_of())
+        central.push_u64_le(0)
+        central.push_u16_le(0)
+        central.push_u32_le(offset.to_u32())
+        central.push_str(file.name)
+    }
+    let start = out.len()
+    out.push_bytes(central.view_of())
+    out.push_u32_le(0x06054b50)
+    out.push_u32_le(0)
+    out.push_u16_le(files.len().to_u16())
+    out.push_u16_le(files.len().to_u16())
+    out.push_u32_le(central.len().to_u32())
+    out.push_u32_le(start.to_u32())
+    out.push_u16_le(0)
+    std.bytes.Bytes.into_vec(move out)
+}

@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { execFileSync, spawn as spawnChild } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { createWorkspaceFileNameIndex } from './workspace-file-names.js';
@@ -53,10 +56,72 @@ describe('createWorkspaceFileNameIndex', () => {
     expect(calls).toHaveLength(2);
   });
 
-  it('gives no match for a listing over the size cap or past the deadline', async () => {
+  it('reports a listing over the size cap or past the deadline as failed, not as no match', async () => {
     const big = createWorkspaceFileNameIndex({ spawn: fakeSpawn([listing]).spawn, resolveGitBinary: () => 'git', maxOutputBytes: 8 });
-    expect(await big.find('/repo', 'util.ts')).toEqual([]);
+    expect(await big.find('/repo', 'util.ts')).toBeNull();
     const slow = createWorkspaceFileNameIndex({ spawn: fakeSpawn([null]).spawn, resolveGitBinary: () => 'git', timeoutMs: 10 });
-    expect(await slow.find('/repo', 'util.ts')).toEqual([]);
+    expect(await slow.find('/repo', 'util.ts')).toBeNull();
+  });
+});
+
+describe('findLive, the lookup behind a click', () => {
+  let repo;
+  let listed;
+  let index;
+  const write = async (relative) => {
+    const file = path.join(repo, relative);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, 'x');
+    return file;
+  };
+
+  beforeEach(async () => {
+    repo = await mkdtemp(path.join(tmpdir(), 'oc-live-names-'));
+    execFileSync('git', ['init', '-q', repo]);
+    listed = 0;
+    index = createWorkspaceFileNameIndex({
+      spawn: (...args) => { listed += 1; return spawnChild(...args); },
+      resolveGitBinary: () => 'git',
+    });
+  });
+  afterEach(() => rm(repo, { recursive: true, force: true }));
+
+  it('finds a file created after the listing was cached, while a render lookup keeps the cache', async () => {
+    expect(await index.find(repo, 'new.md')).toEqual([]);
+    const created = await write('docs/new.md');
+    expect(await index.find(repo, 'new.md')).toEqual([]);
+    expect(listed).toBe(1);
+
+    expect(await index.findLive(repo, 'new.md')).toEqual([created]);
+    expect(await index.find(repo, 'new.md')).toEqual([created]);
+    expect(listed).toBe(2);
+  });
+
+  it('lists again when the click joins a listing that started before it', async () => {
+    const { spawn, calls } = fakeSpawn(['', 'package.json\0']);
+    const joined = createWorkspaceFileNameIndex({ spawn, resolveGitBinary: () => 'git' });
+    const rendered = joined.find(process.cwd(), 'package.json');
+    expect(await joined.findLive(process.cwd(), 'package.json')).toEqual([path.join(process.cwd(), 'package.json')]);
+    expect(await rendered).toEqual([]);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('leaves out a tracked file deleted from the working copy', async () => {
+    const gone = await write('a/notes.md');
+    execFileSync('git', ['add', '-A'], { cwd: repo });
+    await rm(gone);
+    expect(await index.find(repo, 'notes.md')).toEqual([gone]);
+    expect(await index.findLive(repo, 'notes.md')).toEqual([]);
+
+    const kept = await write('b/notes.md');
+    expect(await index.findLive(repo, 'notes.md')).toEqual([kept]);
+  });
+
+  it('finds the existing match behind more deleted ones than the match limit', async () => {
+    const deleted = await Promise.all(Array.from({ length: 25 }, (_, at) => write(`a/${String(at).padStart(2, '0')}/same.ts`)));
+    const kept = await write('z/same.ts');
+    execFileSync('git', ['add', '-A'], { cwd: repo });
+    await Promise.all(deleted.map((file) => rm(file)));
+    expect(await index.findLive(repo, 'same.ts')).toEqual([kept]);
   });
 });

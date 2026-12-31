@@ -1,0 +1,39 @@
+namespace core
+
+priv fn account_map_trim(c: Call, map: u64, limit: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let max = core.napi.js_f64(c.env, limit)?
+    while core.napi.js_f64(c.env, c.get(map, "size")?)? > max {
+        let next = c.method(c.method(map, "keys", [])?, "next", [])?
+        if core.napi.js_truthy(c.env, c.get(next, "done")?)? { break }
+        let _ = c.method(map, "delete", [c.get(next, "value")?])?
+    }
+}
+
+pub fn account_replies(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let map = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    let state = c.object()?
+    c.set(state, "map", map)?
+    c.set(state, "limit", c.arg(0))?
+    let api = c.object()?
+    c.set(api, "peek", c.method(c.get(map, "get")?, "bind", [map])?)?
+    c.set(api, "remember", c.closure("account.remember", state)?)?
+    c.set(api, "take", c.closure("account.take", map)?)?
+    c.set(api, "forget", c.closure("account.clearRedeem", map)?)?
+    c.set(api, "forgetAll", c.method(c.get(map, "clear")?, "bind", [map])?)?
+    api
+}
+
+pub fn account_remember(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, c.arg(0))? { return c.undefined() }
+    let map = c.get(c.receiver(), "map")?
+    let _ = c.method(map, "delete", [c.arg(0)])?
+    let _ = c.method(map, "set", [c.arg(0), c.arg(1)])?
+    account_map_trim(c, map, c.get(c.receiver(), "limit")?)?
+    c.undefined()
+}
+
+pub fn account_take(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.method(c.receiver(), "get", [c.arg(0)])?
+    let _ = c.method(c.receiver(), "delete", [c.arg(0)])?
+    value
+}

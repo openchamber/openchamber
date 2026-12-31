@@ -1,0 +1,62 @@
+namespace server
+
+// OpenCode names a retry only on the message. Windows read the start and end of
+// the busy state from its events, but not the attempt and the time of the next one.
+priv fn retry_notice(id: str, status: ocsync.Status, started: Option<u64>, now: u64) -> str {
+    let out = std.json.object()
+    out.push("sessionID",.Str(id.clone()))
+    out.push("status",.Str(match status { .Idle => "idle", .Busy => "busy", .Retrying(_) => "retry" }))
+    out.push("timestamp",std.json.Value.from_u64(now))
+    if started is .Some(at) { out.push("turnStartedAt",std.json.Value.from_u64(at)) }
+    if status is .Retrying(retry) {
+        let row = std.json.object()
+        if retry.attempt is .Some(n) { row.push("attempt",std.json.Value.from_u64(n)) }
+        if retry.message is .Some(text) { row.push("message",.Str(text.clone())) }
+        if retry.next is .Some(n) { row.push("next",std.json.Value.from_u64(n)) }
+        out.push("metadata",row.finish())
+    }
+    "{\"type\":\"openchamber:session-status\",\"properties\":${out.finish().encode()}}"
+}
+
+// Returns what windows should hear after the event itself.
+priv fn observe_event(pages: std.sync.Shared<std.sync.Mutex<Pages>>, payload: std.json.Value) -> Vec<str> needs { std.sys.Clock } {
+    let id = field_text(payload.get("data") ?? .Null,"sessionID")
+    pages.with_mutex { mut p =>
+        lead_sleep_event(mut p.lead_sleep, payload, machine_time())
+        let stream = p.activity.stream()
+        let before = p.activity.status(id)
+        if p.activity.wire(stream, payload, machine_time()) { warming_event(mut p.warming, payload, p.activity) }
+        let after = p.activity.status(id)
+        if before == after || !(before is .Retrying(_) || after is .Retrying(_)) { return [] }
+        [retry_notice(id, after, p.activity.started_at(id), machine_time())]
+    }
+}
+
+// `nodes`: this caller also sees paired machines. `paired`: the caller is a
+// machine itself and gets only the sessions its event stream carries.
+priv fn status_snapshot(mut p: Pages, req: http.Request, config: Access, nodes: bool = false, paired: bool = false) -> http.Response needs { std.sys.Clock } {
+    let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
+    p.activity.cleanup(now)
+    let hidden = p.buffers.hidden_ids()
+    for id in chat_closed(p.places, config) { hidden.push(id.clone()) }
+    if req.route_id == 174 {
+        let .Some(body) = ocsnapshot.render(p.activity, now, hidden) else { return problem(500, "Could not read session activity") }
+        return json(200, move body)
+    }
+    if req.route_id == 59 { return json(200, p.activity.activity_json(now, hidden)) }
+    let pairs = parameters(req) ?? return problem(400, "Invalid query")
+    let query = ocsync.Query { hidden, connected: p.connected }
+    for (name, value) in pairs {
+        if name == "machines" { query.machines = .Some(value.clone()) }
+        if name == "origin" && value == "own" { query.own = true }
+    }
+    if paired {
+        query.own = true
+        if !node_status_scope(mut p, config.root, mut query.hidden) { query.connected = false }
+    }
+    let result = ocsync.Snapshot.new(now, query)
+    // An own session comes last and wins over a machine's with the same ID.
+    if nodes { p.node_events.remotes.for_each { id, remote => result.add(remote.activity, .Some(id.clone())) } }
+    result.add(p.activity, .None)
+    json(200, result.sessions_json())
+}

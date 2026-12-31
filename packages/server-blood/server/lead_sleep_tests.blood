@@ -1,0 +1,236 @@
+namespace server
+
+priv layer SleepOpen: DispatchGate { fn current() -> bool { true } }
+
+// Records what reached OpenCode. The stub answers for it.
+priv layer SleepCore(writes: std.sync.Shared<std.sync.Mutex<Vec<(str, str)>>>): http.Client needs { http.Client } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        if req.method != .Get {
+            let at = req.url.find("/api/") ?? 0
+            let row = (req.url[at..req.url.len()].clone(), match req.body { .Json(raw) => raw.clone(), .Text(raw) => raw.clone(), .Bytes(raw) => std.text.from_utf8_slice(raw) ?? "", .Empty => "" })
+            writes.with_mutex { mut all => all.push(move row) }
+        }
+        http.Client.open(req)?
+    }
+    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } {
+        http.Client.read_body(mut handle, max_bytes)?
+    }
+    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } { http.Client.close_body(move handle)? }
+    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse, http.ClientError>> {
+        http.Client.execute_all(reqs, max_in_flight)
+    }
+}
+
+priv struct SleepWorld {
+    priv time: str = r#"{"created":1,"idle":900,"viewed":950}"#,
+    priv extra: str = "",
+    priv context: str = r#"[{"type":"assistant","id":"msg_a","tokens":{"input":1000,"output":10,"reasoning":0,"cache":{"read":250000,"write":0}},"time":{"created":800,"completed":900}}]"#,
+    priv active: str = "{}",
+    priv inbox: str = "[]",
+    priv list: u16 = 200,
+    priv compact: http.StubReply = .Ok { status: 200, headers: http.ClientHeaders.new(), body: [] },
+}
+
+priv fn sleep_stub(root: str, w: SleepWorld) -> http.ClientStubConfig {
+    let place = "\"location\":{\"directory\":${std.json.encode(root)}}"
+    let digest = r#"{"questions":[{"id":"keep","title":"Keep the old store?","question":"Keep it?","about":"","options":[],"recommended":"Yes","at":5},{"id":"done","title":"Already answered","question":"","about":"","options":[],"at":6}],"suggestions":["Test phones"],"updatedAt":7}"#
+    let lead = "{\"id\":\"ses_lead\",\"title\":\"Lead\",$place,\"model\":{\"id\":\"m\",\"providerID\":\"p\"},\"time\":${w.time}${w.extra},\"metadata\":{\"openchamber\":{\"lead\":{\"at\":1,\"answered\":[\"done@6\"],\"digest\":$digest}}}}"
+    let child = "{\"id\":\"ses_child\",\"title\":\"Build\",$place,\"time\":{\"created\":2},\"metadata\":{\"openchamber\":{\"kind\":\"operator-child\",\"parentID\":\"ses_lead\"}}}"
+    let entries = "/api/experimental/session/ses_lead/instructions/entries"
+    http.ClientStubConfig { routes: [
+        http.StubRoute.text(.Get, .Exact { path: "/api/session" }, w.list, "{\"data\":[$lead,$child]}"),
+        http.StubRoute.text(.Get, .Exact { path: "/api/session?limit=500" }, w.list, "{\"data\":[$lead,$child]}"),
+        http.StubRoute.text(.Get, .Exact { path: "/api/session/ses_lead" }, 200, "{\"data\":$lead}"),
+        http.StubRoute.text(.Get, .Exact { path: "/api/session/ses_lead/context" }, 200, "{\"data\":${w.context}}"),
+        http.StubRoute.text(.Get, .Exact { path: "/api/session/ses_lead/inbox" }, 200, "{\"data\":${w.inbox}}"),
+        http.StubRoute.text(.Get, .Exact { path: "/api/session/active" }, 200, "{\"data\":${w.active}}"),
+        http.StubRoute.text(.Get, .Exact { path: "/api/plugin" }, 200, r#"{"data":[{"id":"x"}]}"#),
+        http.StubRoute.text(.Get, .Exact { path: "/api/model" }, 200, r#"{"data":[{"id":"m","providerID":"p","limit":{"context":1000000}}]}"#),
+        http.StubRoute.text(.Get, .Exact { path: "/api/permission/request" }, 200, r#"{"data":[]}"#),
+        http.StubRoute.text(.Get, .Exact { path: "/api/form" }, 200, r#"{"data":[]}"#),
+        http.StubRoute.text(.Get, .Exact { path: entries.clone() }, 200, r#"{"data":[]}"#),
+        http.StubRoute.text(.Put, .Exact { path: "$entries/openchamber.lead-brief" }, 204, ""),
+        http.StubRoute.text(.Post, .Exact { path: "/api/session/ses_lead/view" }, 204, ""),
+        http.StubRoute.any(.Exact { path: "/api/session/ses_lead/compact" }, w.compact.clone()),
+    ] }
+}
+
+priv fn sleep_ready(base: Access) -> Access needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let hub = base.clone()
+    hub.root = "${temporary_prefix()}lead-sleep-project"
+    std.sys.Fs.make_dir_all(hub.root)?
+    std.sys.Fs.make_dir_all("${hub.profile.path}/leads")?
+    let dir = std.os.DirFd.open_dir("${hub.profile.path}/leads")?
+    defer dir.close_quiet()
+    std.os.fchmod(dir.raw_fd(), 0o700)?
+    std.sys.write_text("${hub.profile.path}/leads/ses_lead.md", "# Goal\nShip the relay")?
+    assert(valid_profile(hub) && dispatch_ready(hub))
+    hub
+}
+
+priv fn dispatch_ready(hub: Access) -> bool needs { std.sys.Fs, std.os.Libc } { refusal(hub, hub.root, false).is_none() }
+
+priv fn sleep_sent(writes: std.sync.Shared<std.sync.Mutex<Vec<(str, str)>>>, path: str) -> Vec<str> {
+    let found: Vec<str> = []
+    writes.with_mutex { mut all => for (at, body) in all { if at.ends_with(path) { found.push(body.clone()) } } }
+    found
+}
+
+// One server start: it connects, restores its timers and looks at what is due.
+priv fn sleep_boot(hub: Access, work: (std.sync.Shared<std.sync.Mutex<Pages>>) -> ())
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    let pages = std.sync.Shared.new_mutex(pages_new(hub.root))
+    defer pages.release_mutex()
+    pages.with_mutex { mut p => p.connected = true; lead_sleep_connected(mut p.lead_sleep) }
+    lead_sleep_pass(hub, pages)
+    work(pages)
+}
+
+test "a sleeping lead is compacted once and its open cards reach the note once, also after a restart in between" {
+    provide { std.sys.Host, std.os.Libc, ocorchestrator.Native, SleepOpen } {
+        return_pair() { base, _node =>
+            let hub = sleep_ready(base)?
+            let none: Vec<(str, str)> = []
+            let writes = std.sync.Shared.new_mutex(move none)
+            defer writes.release_mutex()
+            provide { http.Client.Stub(sleep_stub(hub.root, SleepWorld {})) } { provide { SleepCore(writes) } {
+                sleep_boot(hub) { pages =>
+                    lead_sleep_pass(hub, pages)
+                    assert(pages.with_mutex({ mut p => p.quiet.is_quiet("ses_lead", std.sys.Clock.now() / 1000000) }))
+                }
+            } }
+            let asked = sleep_sent(writes, "/ses_lead/compact")
+            assert(asked.len() == 1)
+            let input = field_text(std.json.Value.parse(asked[0]) ?? .Null, "id")
+            assert(input.starts_with("msg_") && input.len() == 30 && safe_id(input))
+            for (id, expected) in [("msg_users_own", false), (input.clone(), true), (input.clone(), false)] {
+                let world = SleepWorld { context: "[{\"type\":\"compaction\",\"id\":\"$id\",\"status\":\"running\",\"time\":{\"created\":1000}}]", active: r#"{"ses_lead":{}}"# }
+                provide { http.Client.Stub(sleep_stub(hub.root, world)) } { provide { SleepCore(writes) } {
+                    sleep_boot(hub) { pages =>
+                        let note = lead_sleep_note(hub, pages, "ses_lead") ?? ""
+                        assert(!note.is_empty() == expected)
+                        if expected {
+                            assert(note.contains("- keep: Keep the old store? (you recommended: Yes)") && note.contains("- Test phones"))
+                            assert(!note.contains("Already answered") && note.contains("- Build (ses_child): idle"))
+                        }
+                    }
+                } }
+            }
+            assert(sleep_sent(writes, "/ses_lead/compact").len() == 1)
+            let entry = sleep_sent(writes, "/openchamber.lead-brief")
+            assert(entry.len() == 3 && entry[0].contains("Current brief:") && entry[0].contains("Ship the relay"))
+        }?
+    }
+}
+
+test "work, waiting input, an archive, the setting or a small context keep a lead from being compacted" {
+    provide { std.sys.Host, std.os.Libc, ocorchestrator.Native, SleepOpen } {
+        return_pair() { base, _node =>
+            let hub = sleep_ready(base)?
+            let worlds: Vec<SleepWorld> = [
+                SleepWorld { active: r#"{"ses_lead":{}}"# },
+                SleepWorld { inbox: r#"[{"id":"msg_q","type":"synthetic"}]"# },
+                SleepWorld { time: r#"{"created":1,"archived":5}"# },
+                SleepWorld { extra: r#","revert":{"messageID":"msg_1"}"# },
+                SleepWorld { extra: r#","parentID":"ses_parent""# },
+                SleepWorld { context: r#"[{"type":"assistant","tokens":{"input":199999},"time":{"created":1}}]"# },
+                SleepWorld { context: "{}" },
+            ]
+            for world in worlds {
+                let none: Vec<(str, str)> = []
+                let writes = std.sync.Shared.new_mutex(move none)
+                defer writes.release_mutex()
+                provide { http.Client.Stub(sleep_stub(hub.root, world)) } { provide { SleepCore(writes) } {
+                    sleep_boot(hub) { pages => assert(!pages.with_mutex({ mut p => p.quiet.is_quiet("ses_lead", 0) })) }
+                } }
+                assert(sleep_sent(writes, "").is_empty() && sleep_note_read(hub, "ses_lead").is_null())
+            }
+            let settings: Vec<(str, u64)> = [("{\"leadsAutoCompact\":false}", 0), ("{", 0), ("{\"leadsAutoCompact\":true}", 1)]
+            for (raw, expected) in settings {
+                let dir = std.os.DirFd.open_dir(hub.profile.path)?
+                let saved = checkpoint(dir, hub, "settings.json", result_raw(dir, "settings.json") ?? "", raw)
+                dir.close_quiet()
+                assert(saved)
+                let none: Vec<(str, str)> = []
+                let writes = std.sync.Shared.new_mutex(move none)
+                defer writes.release_mutex()
+                provide { http.Client.Stub(sleep_stub(hub.root, SleepWorld {})) } { provide { SleepCore(writes) } { sleep_boot(hub) { _ => () } } }
+                assert(sleep_sent(writes, "/compact").len() == expected)
+            }
+        }?
+    }
+}
+
+test "a refused compaction leaves no note or quiet mark, an unanswered one keeps both" {
+    provide { std.sys.Host, std.os.Libc, ocorchestrator.Native, SleepOpen } {
+        return_pair() { base, _node =>
+            let hub = sleep_ready(base)?
+            let cases: Vec<(http.StubReply, bool)> = [
+                (.Ok { status: 500, headers: http.ClientHeaders.new(), body: [] }, false),
+                (.Err { kind: .Connect { detail: "refused" } }, false),
+                (.Err { kind: .Timeout { phase: .Connect } }, false),
+                (.Err { kind: .Timeout { phase: .Header } }, true),
+            ]
+            for (compact, kept) in cases {
+                let none: Vec<(str, str)> = []
+                let writes = std.sync.Shared.new_mutex(move none)
+                defer writes.release_mutex()
+                provide { http.Client.Stub(sleep_stub(hub.root, SleepWorld { compact: compact.clone() })) } { provide { SleepCore(writes) } {
+                    sleep_boot(hub) { pages =>
+                        assert(pages.with_mutex({ mut p => p.quiet.is_quiet("ses_lead", std.sys.Clock.now() / 1000000) }) == kept)
+                    }
+                } }
+                assert(sleep_sent(writes, "/compact").len() == 1 && sleep_note_read(hub, "ses_lead").is_null() != kept)
+            }
+        }?
+    }
+}
+
+test "a turn moves the timer, an archive keeps it and an unreadable list is asked for again" {
+    provide { std.sys.Host, std.os.Libc, ocorchestrator.Native, SleepOpen } {
+        return_pair() { base, _node =>
+            let hub = sleep_ready(base)?
+            let none: Vec<(str, str)> = []
+            let writes = std.sync.Shared.new_mutex(move none)
+            defer writes.release_mutex()
+            provide { http.Client.Stub(sleep_stub(hub.root, SleepWorld { list: 500 })) } { provide { SleepCore(writes) } {
+                sleep_boot(hub) { pages =>
+                    let now = machine_time()
+                    pages.with_mutex { mut p =>
+                        assert(p.lead_sleep.restore > now && p.lead_sleep.delay == 2000 && p.lead_sleep.timers.len() == 0)
+                        sleep_say(mut p.lead_sleep, "session.execution.started", now)
+                        sleep_say(mut p.lead_sleep, "session.execution.succeeded", now)
+                    }
+                    lead_sleep_pass(hub, pages)
+                    pages.with_mutex { mut p =>
+                        let due = if p.lead_sleep.timers.lookup("ses_lead") is .Some(timer) { timer.due } else { 0 }
+                        assert(due == now + 3630000)
+                        sleep_say(mut p.lead_sleep, "session.archived", now)
+                        assert(p.lead_sleep.timers.len() == 1)
+                        sleep_say(mut p.lead_sleep, "session.execution.succeeded", now)
+                        sleep_say(mut p.lead_sleep, "session.execution.started", now)
+                        assert(p.lead_sleep.timers.len() == 0)
+                    }
+                    lead_sleep_pass(hub, pages)
+                    assert(pages.with_mutex({ mut p => p.lead_sleep.timers.len() == 0 }))
+                    pages.with_mutex { mut p => p.lead_sleep.views.push(("ses_lead", 960)) }
+                    lead_sleep_pass(hub, pages)
+                }
+            } }
+            assert(sleep_sent(writes, "/compact").is_empty() && sleep_sent(writes, "/view") == ["{\"idle\":960}"])
+        }?
+    }
+}
+
+priv fn sleep_say(mut s: LeadSleep, kind: str, now: u64) {
+    lead_sleep_event(mut s, std.json.Value.parse("{\"type\":\"$kind\",\"data\":{\"sessionID\":\"ses_lead\"}}") ?? .Null, now)
+}
+
+test "a sleeping lead waits for its cache and compacts earlier in a small window" {
+    let models = std.json.Value.parse(r#"[{"id":"m","providerID":"p","modelID":"claude-x","limit":{"context":200000,"input":100000}},{"id":"t","providerID":"p","settings":{"cache":{"ttl":"2h"}}}]"#) ?? .Null
+    let known = sleep_model_of("p", "m", models, .Null)
+    assert(known.window == 100000 && sleep_lifetime(.Some(known)) == 300000)
+    assert(sleep_heavy(75000, 100000) && !sleep_heavy(74999, 100000) && sleep_heavy(200000, 0) && !sleep_heavy(199999, 0))
+    assert(sleep_lifetime(.Some(sleep_model_of("p", "t", models, .Null))) == 7200000)
+    assert(sleep_lifetime(.Some(sleep_model_of("claude-agent", "gone", models, .Null))) == 300000 && sleep_lifetime(.None) == 3600000)
+}

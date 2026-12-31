@@ -1,0 +1,106 @@
+state	path	path on main when different
+3 conflicts	packages/host-shared/lib/dev-tunnel/client.ts	packages/web/server/lib/dev-tunnel/client.ts
+missing here	packages/host-shared/lib/git/network-operation-registry.ts	packages/web/server/lib/git/network-operation-registry.ts
+merges cleanly	packages/host-shared/lib/git/worktree-bootstrap-storage.ts	packages/web/server/lib/git/worktree-bootstrap-storage.ts
+missing here	packages/host-shared/lib/node-self/machine-icon.ts	packages/web/server/lib/node-self/machine-icon.ts
+merges cleanly	packages/host-shared/lib/nodes/registry.ts	packages/web/server/lib/nodes/registry.ts
+missing here	packages/host-shared/lib/nodes/transport.ts	packages/web/server/lib/nodes/transport.ts
+missing here	packages/host-shared/lib/nodes/upstream-socket.ts	packages/web/server/lib/nodes/upstream-socket.ts
+5 conflicts	packages/host-shared/lib/opencode/env-runtime.ts	packages/web/server/lib/opencode/env-runtime.ts
+merges cleanly	packages/host-shared/lib/opencode/external-skill-switches.ts	packages/web/server/lib/opencode/external-skill-switches.ts
+4 conflicts	packages/host-shared/lib/quota/providers/zhipuai-windows.ts	packages/web/server/lib/quota/providers/zhipuai-windows.ts
+merges cleanly	packages/web/server/index.js	
+1 conflicts	scripts/lib/bundled-opencode-server.mjs	
+1 conflicts	scripts/dev-web-hmr.mjs	
+merges cleanly	scripts/generate-icon-sprite.mjs	
+merges cleanly	oxlint.anti-slop.config.ts	
+merges cleanly	packages/host-shared/lib/git/service-contracts.ts	packages/web/server/lib/git/service-contracts.ts
+merges cleanly	packages/host-shared/lib/opencode/instance-dir.ts	packages/web/server/lib/opencode/instance-dir.ts
+merges cleanly	packages/host-shared/lib/quota/providers/fields.ts	packages/web/server/lib/quota/providers/fields.ts
+1 conflicts	packages/host-shared/lib/session-lead/DOCUMENTATION.md	packages/web/server/lib/session-lead/DOCUMENTATION.md
+2 conflicts	packages/host-shared/lib/session-lead/lead-policy.ts	packages/web/server/lib/session-lead/lead-policy.ts
+merges cleanly	packages/host-shared/lib/source-control/file-lock.ts	packages/web/server/lib/source-control/file-lock.ts
+1 conflicts	scripts/DOCUMENTATION.md	
+merges cleanly	scripts/anti-slop.mjs	
+missing here	scripts/await-shared-web.test.mjs	
+6 conflicts	scripts/check-changed.mjs	
+merges cleanly	scripts/check-changed.test.mjs	
+merges cleanly	scripts/comments-only.mjs	
+missing here	scripts/dead-code.mjs	
+missing here	scripts/dead-code.test.mjs	
+missing here	scripts/dev-instance.mjs	
+missing here	scripts/dev-instance.test.mjs	
+merges cleanly	scripts/dev-vscode.mjs	
+1 conflicts	scripts/fast-gate.test.mjs	
+merges cleanly	scripts/fast-queue.test.mjs	
+missing here	scripts/generate-blood-highlights.mjs	
+1 conflicts	scripts/generate-file-type-sprite.mjs	
+1 conflicts	scripts/install.sh	
+merges cleanly	scripts/lib/batch-claims.mjs	
+missing here	scripts/lib/bench-instance.mjs	
+1 conflicts	scripts/lib/bundled-opencode-server.test.mjs	
+merges cleanly	scripts/lib/fast-gate.mjs	
+merges cleanly	scripts/lib/fast-queue.mjs	
+missing here	scripts/lib/gate-lint.mjs	
+merges cleanly	scripts/lib/install-electron-script.mjs	
+merges cleanly	scripts/lib/install-electron-script.test.mjs	
+merges cleanly	scripts/lib/mac-check-coordination.mjs	
+merges cleanly	scripts/oc-dev.mjs	
+merges cleanly	scripts/opaque-text-backdrop.test.mjs	
+merges cleanly	scripts/perf/DOCUMENTATION.md	
+missing here	scripts/perf/activity-row.browser.test.mjs	
+merges cleanly	scripts/perf/animation-fixture.html	
+merges cleanly	scripts/perf/cdp.test.mjs	
+missing here	scripts/perf/dist-proxy.mjs	
+merges cleanly	scripts/perf/draft-welcome.browser.test.mjs	
+merges cleanly	scripts/perf/fixture-conversations.mjs	
+merges cleanly	scripts/perf/fixture-provider.mjs	
+merges cleanly	scripts/perf/markdown-table.browser.test.mjs	
+missing here	scripts/perf/motion-probe.mjs	
+missing here	scripts/perf/motion-probe.test.mjs	
+merges cleanly	scripts/perf/seed-session-list.mjs	
+2 conflicts	scripts/perf/session-goal-row.browser.test.mjs	
+missing here	scripts/perf/switch-frames.mjs	
+missing here	scripts/perf/transcript-hover-pause.browser.test.mjs	
+missing here	scripts/pr-checks-workflow.test.mjs	
+missing here	scripts/pr-review.test.mjs	
+merges cleanly	scripts/profile-animation.mjs	
+missing here	scripts/profile-chat-motion.mjs	
+missing here	scripts/profile-load.mjs	
+missing here	scripts/profile-open.mjs	
+merges cleanly	scripts/react-doctor.mjs	
+1 conflicts	scripts/release-workflow.test.mjs	
+merges cleanly	scripts/server-boundary-lint.test.mjs	
+main deleted it, still here	scripts/test-release-build.sh	
+merges cleanly	scripts/verify/DOCUMENTATION.md	
+1 conflicts	scripts/verify/babel-snapshot-worktree.mjs	
+merges cleanly	scripts/verify/babel-snapshot.mjs	
+1 conflicts	scripts/verify/babel-snapshot.test.mjs	
+merges cleanly	scripts/verify/browser.mjs	
+merges cleanly	scripts/verify/browser.test.mjs	
+merges cleanly	scripts/verify/changed.mjs	
+missing here	scripts/verify/durations.json	
+missing here	scripts/verify/durations.mjs	
+missing here	scripts/verify/durations.test.mjs	
+merges cleanly	scripts/verify/lifecycle.test.mjs	
+merges cleanly	scripts/verify/processes.mjs	
+2 conflicts	scripts/verify/processes.test.mjs	
+1 conflicts	scripts/verify/react-babel-worker.mjs	
+merges cleanly	scripts/verify/react-babel-worker.test.mjs	
+merges cleanly	scripts/verify/requests.json	
+merges cleanly	scripts/verify/requests.mjs	
+merges cleanly	scripts/verify/run.mjs	
+merges cleanly	scripts/verify/run.test.mjs	
+merges cleanly	scripts/verify/server-routes.mjs	
+merges cleanly	scripts/verify/slots.mjs	
+6 conflicts	scripts/verify/stand.mjs	
+merges cleanly	scripts/verify/steps.mjs	
+merges cleanly	scripts/verify/vite-stand.mjs	
+2 conflicts	scripts/verify/vocabulary.json	
+3 conflicts	scripts/verify/zones/chat.json	
+merges cleanly	scripts/verify/zones/commands.json	
+5 conflicts	scripts/verify/zones/composer.json	
+merges cleanly	scripts/verify/zones/config.json	
+merges cleanly	scripts/verify/zones/mcp.json	
+merges cleanly	scripts/verify/zones/projects.json	
+missing here	scripts/web-test-names.test.mjs	

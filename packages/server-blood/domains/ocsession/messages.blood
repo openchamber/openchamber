@@ -1,0 +1,145 @@
+namespace ocsession
+
+// JSON escaping can grow the text. Clients read at most 32 MiB.
+priv const MESSAGE_TEXT_LIMIT: u64 = 16777216
+
+// The control service coerces with Number before checking for a safe integer.
+priv fn limit_number(s: str) -> f64 {
+    if s.len() > 2 && s.starts_with("0") {
+        let radix: u8 = match std.text.ascii_lower(s.byte(1)) {
+            120 => 16, 111 => 8, 98 => 2, _ => 0,
+        }
+        if radix != 0 {
+            if std.num.digit_value(s.byte(2)) >= radix { return 0.0 }
+            return (std.num.parse_u64_radix(s[2..s.len()], radix) ?? 0).to_f64()
+        }
+    }
+    std.num.parse_f64(s) ?? 0.0
+}
+
+priv fn count(data: std.json.Value, fallback: u64) -> u64 {
+    let v = field(data, "limit")
+    if v.is_null() { return fallback }
+    if v.as_bool() == .Some(true) { return 1 }
+    while v.is_array() && v.len() == 1 { v = v.at(0) ?? .Null }
+    let n = if v.is_str() { limit_number(trim(v.as_str() ?? "")) } else { v.as_f64() ?? 0.0 }
+    if n >= 1.0 && n <= 9007199254740991.0 && n.to_u64().to_f64() == n { return n.to_u64() }
+    0
+}
+
+priv fn valid_limit(data: std.json.Value) -> bool {
+    let n = count(data, 1)
+    n > 0 && n <= 9007199254740991
+}
+
+priv fn message_limit(data: std.json.Value) -> u64 {
+    if flag(data, "all") { return 0 }
+    if flag(data, "last") || flag(data, "lastAssistant") { return 1 }
+    count(data, 10)
+}
+
+priv fn message_page(move p: Pending, cursor: str) -> Step {
+    let n = message_limit(p.data)
+    let size: u64 = if n == 0 { 200 } else { std.num.clamp(n * 4, 100, 200) }
+    let page = std.json.object()
+    page.push("limit", std.json.Value.from_u64(size))
+    if cursor != "" {
+        p.cursors.push(cursor.clone())
+        page.push("cursor", .Str(cursor.clone()))
+    } else if n != 0 { page.push("order", .Str("desc")) }
+    call(move p, .Messages, page.finish().encode())
+}
+
+priv fn live(snapshot: std.json.Value, id: str) -> std.json.Value {
+    let result = std.json.object()
+    if field(field(snapshot, "active"), id).is_null() { result.push("type", .Str("idle")) }
+    else {
+        let waits = field(field(snapshot, "waiting"), id)
+        if waits.is_array() && waits.len() > 0 {
+            result.push("type", .Str("waiting"))
+            result.push("waitingOn", waits)
+        } else { result.push("type", .Str("busy")) }
+    }
+    result.finish()
+}
+
+priv fn status_reply(move p: Pending, row: std.json.Value) -> Step {
+    if !field(row, "active").is_object() { return error(500, "Invalid session status response") }
+    p.live = live(row, p.input.id)
+    if p.input.op == .Messages { return message_page(move p, "") }
+    let result = std.json.object()
+    result.push("sessionId", .Str(p.input.id.clone()))
+    result.push("directory", .Str(p.input.directory.clone()))
+    result.push("sessionStatus", p.live)
+    done(result.finish().encode())
+}
+
+pub fn message(item: std.json.Value, role: str) -> Option<std.json.Value> {
+    let kind = text(item, "type")
+    let meta = field(item, "metadata")
+    let attached = kind == "synthetic" && (meta.get_view("openchamberContext").is_some() ||
+        meta.get_view("openchamberLeadAnswer").is_some() || meta.get_view("openchamberUiBlockAnswer").is_some() ||
+        text(meta, "source") == "openchamber-page-answer")
+    let author = if attached { "user" } else { kind.clone() }
+    if (author != "user" && author != "assistant") || (role != "all" && role != author) { return .None }
+    let value = ""
+    if author == "user" { value = text(item, "text") }
+    else {
+        let content = field(item, "content")
+        for i in 0..content.len() {
+            let part = content.at(i) ?? .Null
+            if text(part, "type") == "text" { value.push(field(part, "text").as_str() ?? "") }
+        }
+        value = trim(value)
+    }
+    if value == "" { return .None }
+    let result = std.json.object()
+    result.push("id", .Str(text(item, "id")))
+    result.push("role", .Str(author))
+    let time = field(item, "time")
+    for key in ["created", "completed"] {
+        let v = field(time, key)
+        result.push("${key}At", if v.is_number() { v.clone() } else { .Null })
+    }
+    let model = field(item, "model")
+    let provider = text(model, "providerID")
+    let name = text(model, "id")
+    result.push("model", if provider != "" && name != "" { .Str("$provider/$name") } else { .Null })
+    result.push("text", .Str(value))
+    if attached { result.push("attached", .Bool(true)) }
+    .Some(result.finish())
+}
+
+priv fn page_reply(move p: Pending, row: std.json.Value) -> Step {
+    let items = field(row, "data")
+    if !items.is_array() { return error(502, "Invalid messages page") }
+    let n = message_limit(p.data)
+    let role = if flag(p.data, "lastAssistant") { "assistant" } else { text(p.data, "role") }
+    if role == "" { role = "all" }
+    for i in 0..items.len() {
+        if message(items.at(i) ?? .Null, role) is .Some(msg) {
+            p.size += (field(msg, "text").as_str() ?? "").len()
+            if p.size > MESSAGE_TEXT_LIMIT {
+                return error(413, "The session messages are too large to return at once. Request fewer with limit")
+            }
+            p.messages.push(move msg)
+        }
+    }
+    let next = text(field(row, "cursor"), "next")
+    let skip = field(p.data, "offset").as_u64() ?? 0
+    if items.len() > 0 && next != "" && !p.cursors.contains(next) && (n == 0 || p.messages.len() < n + skip) {
+        return message_page(move p, next)
+    }
+    p.messages.sort_by { a, b =>
+        let x = field(a, "createdAt").as_f64() ?? 0.0
+        let y = field(b, "createdAt").as_f64() ?? 0.0
+        if x < y { .Less } else if x > y { .Greater } else { text(a, "id").cmp(text(b, "id")) }
+    }
+    let total = p.messages.len() - std.num.min(skip, p.messages.len())
+    if skip > 0 || (n > 0 && total > n) {
+        p.messages = p.messages.slice(if n > 0 && total > n { total - n } else { 0 }, total)
+    }
+    let id = std.json.encode(p.input.id)
+    let dir = std.json.encode(p.input.directory)
+    done("{\"sessionId\":$id,\"directory\":$dir,\"role\":${std.json.encode(role)},\"sessionStatus\":${p.live.encode()},\"messages\":${std.json.encode(p.messages)}}")
+}

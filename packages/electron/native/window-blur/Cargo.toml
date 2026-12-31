@@ -1,0 +1,18 @@
+[package]
+name = "openchamber-window-blur"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+
+[dependencies]
+libc = "0.2"
+log = "0.4"
+# all-protocols: the proxy hides every global it does not know from the app.
+wl-proxy = { version = "0.1.5", default-features = false, features = ["all-protocols"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"

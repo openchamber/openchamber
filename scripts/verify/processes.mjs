@@ -1,6 +1,6 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import process from "node:process"
 import { fileURLToPath } from "node:url"
@@ -153,15 +153,17 @@ export const stopMonitoredGroup = async () => {
 }
 
 const registryAt = (checkout) => join(checkout, "tmp/verify/owners")
-const temporaryDirectory = (dir, pattern) => {
-  dir = String(dir ?? "")
-  if (!pattern.test(basename(dir))) return false
+const temporaryDirectory = (dir, pattern, extraParent) => {
   try {
-    const parent = pathOf(realpathSync(dirname(dir)))
+    if (!pattern.test(basename(dir))) return false
+    const directory = dirname(dir)
+    if (directory === extraParent) return true
+    const parent = pathOf(realpathSync(directory))
     return parent === pathOf(realpathSync(tmpdir())) || (process.platform === "darwin" && parent === "/private/tmp")
   } catch { return false }
 }
-const validRoot = (root) => temporaryDirectory(root, /^oc-verify-[a-zA-Z0-9]+$/)
+export const bloodStandParent = join(homedir(), ".cache/openchamber/verify-stands")
+const validRoot = (root) => temporaryDirectory(root, /^oc-verify-[a-zA-Z0-9]+$/, bloodStandParent)
 
 /** Ownership is written before readiness, and outlives a removed stand root. */
 export const createStandProcesses = ({ checkout, root }) => {
@@ -179,7 +181,7 @@ export const createStandProcesses = ({ checkout, root }) => {
     detached: true,
     windowsHide: true,
     stdio: ["pipe", "ignore", "ignore"],
-    env: Object.fromEntries(["PATH", "SystemRoot", "ComSpec", "PATHEXT", "TEMP", "TMP", "TMPDIR"].filter((name) => process.env[name] !== undefined).map((name) => [name, process.env[name]])),
+    env: Object.fromEntries(["HOME", "USERPROFILE", "PATH", "SystemRoot", "ComSpec", "PATHEXT", "TEMP", "TMP", "TMPDIR"].filter((name) => process.env[name] !== undefined).map((name) => [name, process.env[name]])),
   })
   guardian.stdin.on("error", () => {})
   const guardianExit = new Promise((done) => guardian.once("exit", done).once("error", done))

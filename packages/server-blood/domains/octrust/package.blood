@@ -1,0 +1,8 @@
+Package {
+    name: "octrust"
+    caps: [.Fs]
+    deps: [Dep { name: "ocdirlock", allow_ffi: true },
+        Dep { name: "ocprojects" }
+        Dep { name: "yaml", source: .Blood }
+    ]
+}

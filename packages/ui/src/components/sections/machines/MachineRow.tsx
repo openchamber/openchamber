@@ -1,12 +1,13 @@
+import { MachineStateLine } from '@/components/machine-work/MachineStateLine';
+import { machineActivity } from '@/hooks/useMachineList';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
-import { SETTINGS_NUMBER_INPUT_CLASS } from '@/components/sections/shared/SettingsSection';
 import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { machineGuestChatPermissions, setMachineGuestChatPermission } from '@/lib/guests/machine-client';
 import { Input } from '@/components/ui/input';
-import { NumberInput } from '@/components/ui/number-input';
 import { toast } from '@/components/ui';
 import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
@@ -15,7 +16,9 @@ import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
 import { locationOf, machinePathOf } from '@/lib/locations/location';
-import { useNodesStore } from '@/lib/locations/nodes-store';
+import { noteMachineIcon, useNodesStore } from '@/lib/locations/nodes-store';
+import { MachineIconPicker } from './MachineIconPicker';
+import { machineGlyphs } from '@/lib/locations/machine-icons';
 import { normalizePath } from '@/lib/pathNormalization';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { matchSidebarHubProject } from '@/components/session/sidebar/list/machineProjects';
@@ -70,10 +73,10 @@ interface MachineRowProps {
 export function MachineRow({ machine, controls = [], listedOnOtherServer, onChange, onSetUpAccount, onPairAgain, accountWindow, accountLink, account, accountPending = false }: MachineRowProps) {
   const { t } = useI18n();
   const { isMobile } = useDeviceInfo();
-  const [dialog, setDialog] = React.useState<'rename' | 'remove' | 'remove-connection' | 'slots' | null>(null);
+  const addressLabelId = React.useId();
+  const [dialog, setDialog] = React.useState<'rename' | 'remove' | 'remove-connection' | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [name, setName] = React.useState('');
-  const [slotCount, setSlotCount] = React.useState(1);
   const menuRead = React.useRef(0);
   const [chatPermissions, setChatPermissions] = React.useState<Awaited<ReturnType<typeof machineGuestChatPermissions>>>({});
   const hub = machine?.linked ? machine : null;
@@ -192,12 +195,6 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
         return (previous) => previous;
       });
     }
-    if (dialog === 'slots' && machine) {
-      void run(async () => {
-        await updateMachine(machine.id, { slots: slotCount });
-        return (previous) => previous && { ...previous, slots: previous.slots && { ...previous.slots, total: slotCount, free: Math.max(0, slotCount - previous.slots.busy) } };
-      });
-    }
     if (dialog === 'rename' && machine && name.trim()) {
       void run(async () => {
         const next = name.trim();
@@ -210,21 +207,29 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
   const visibleLinkedCheckouts = Array.from(checkoutByDirectory).filter(([directory]) => !keptDirectories.has(normalizePath(machinePathOf(directory))));
   const visibleUnlinkedProjects = projects.filter((project) => !linkedProjectPaths.has(normalizePath(project.directory)));
   const hasVisibleProjects = visibleLinkedCheckouts.length > 0 || visibleUnlinkedProjects.length > 0;
-  const slots = online ? hub?.slots : undefined;
   const removing = dialog === 'remove' || dialog === 'remove-connection';
   const dialogTitle = {
     rename: t('settings.machines.rename'),
-    slots: t('settings.machines.slotsEditTitle', { name: displayName }),
     remove: listedOnOtherServer === undefined ? t('settings.machines.removeTitle', { name: displayName }) : t('settings.machines.removeFromTitle', { name: displayName, computer: listedOnOtherServer }),
     'remove-connection': t('settings.machines.window.removeTitle', { name: displayName }),
   };
 
   return (
-    <div className="oc-tile flex min-w-0 flex-col gap-3 rounded-xl p-3.5">
+    <div className="oc-tile flex min-w-0 flex-col gap-3 rounded-[var(--oc-radius-tile)] p-3.5">
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1 space-y-0.5">
           <div className="flex min-h-7 min-w-0 items-center gap-1.5">
-            <Icon name="server" className="size-4 shrink-0 text-muted-foreground" />
+            {hub && online ? (
+              <MachineIconPicker value={node?.icon ?? hub.icon ?? 'server'} disabled={busy} onSelect={icon => void run(async () => {
+                const current = captureRuntimeInstance();
+                await updateMachine(hub.id, { icon });
+                if (current()) noteMachineIcon(hub.id, hub.serverId, icon);
+                return previous => {
+                  if (previous?.serverId !== hub.serverId) return previous;
+                  return { ...previous, icon };
+                };
+              })} />
+            ) : <Icon name={machineGlyphs[node?.icon ?? machine?.icon ?? 'server']} className="size-4 shrink-0 text-muted-foreground" />}
             <span dir="auto" className="truncate typography-ui-label font-medium" title={displayName}>{displayName}</span>
             <span className={cn('size-1.5 shrink-0 rounded-full', reachDot[reach])} title={reachText} role="img" aria-label={reachText} />
             {currentWindow && <span className="shrink-0 typography-micro text-muted-foreground">{t('desktopHostSwitcher.header.current')}</span>}
@@ -276,10 +281,15 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
                 </DropdownMenuSub>
               )
             )}
-            {controls.map((entry) => (
+            {controls.map((entry, index) => (
               <React.Fragment key={entry.address}>
-                {controls.length > 1 && <DropdownMenuLabel dir="ltr" className="truncate typography-micro text-muted-foreground">{entry.address}</DropdownMenuLabel>}
-                <DropdownMenuItem onClick={entry.switchTo}>{t('settings.machines.window.switch')}</DropdownMenuItem>
+                {controls.length > 1 && (
+                  <DropdownMenuLabel id={`${addressLabelId}-${index}`} dir="ltr" className="flex min-w-0 items-center gap-2 typography-micro text-muted-foreground">
+                    <span className="min-w-0 truncate" title={entry.address}>{entry.address}</span>
+                    {entry.isCurrent && <span dir="auto" className="shrink-0 text-foreground">{' '}{t('desktopHostSwitcher.header.current')}</span>}
+                  </DropdownMenuLabel>
+                )}
+                <DropdownMenuItem onClick={entry.switchTo} aria-describedby={controls.length > 1 ? `${addressLabelId}-${index}` : undefined}>{t('settings.machines.window.switch')}</DropdownMenuItem>
                 <DropdownMenuItem onClick={entry.openWindow}>{t('settings.machines.open')}</DropdownMenuItem>
                 {entry.connection && (
                   <DropdownMenuItem onClick={entry.connection.toggle}>
@@ -325,9 +335,6 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
                 </span>
               </DropdownMenuCheckboxItem>
             )}
-            {hub && (
-              <DropdownMenuItem disabled={!online || !hub.slots} onClick={() => { setSlotCount(hub.slots?.total ?? 1); setDialog('slots'); }}>{t('settings.machines.slotsEdit')}</DropdownMenuItem>
-            )}
             {hubId && Object.keys(chatPermissions).length > 0 && (
               <DropdownMenuSub>
                 <DropdownMenuSubTrigger>{t('chat.modelControls.permissions')}</DropdownMenuSubTrigger>
@@ -354,11 +361,11 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
             <MachineAccountMenuItems account={account} />
             <DropdownMenuSeparator />
             {listedOnOtherServer !== undefined && (
-              <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setDialog('remove-connection')}>
+              <DropdownMenuItem variant="destructive" onClick={() => setDialog('remove-connection')}>
                 {t('settings.machines.window.remove')}
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setDialog('remove')}>
+            <DropdownMenuItem variant="destructive" onClick={() => setDialog('remove')}>
               {listedOnOtherServer === undefined ? t('settings.machines.remove') : t('settings.machines.removeFrom', { computer: listedOnOtherServer })}
             </DropdownMenuItem>
           </DropdownMenuContent>
@@ -372,23 +379,23 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
               : t(noticeKey, { name: displayName })}
           </span>
           {notice === 'revoked' && !fromAccount && onPairAgain && (
-            <Button type="button" size="xs" variant="outline" onClick={onPairAgain}>{t('settings.machines.pairAgain')}</Button>
+            <Button type="button" size="sm" variant="outline" onClick={onPairAgain}>{t('settings.machines.pairAgain')}</Button>
           )}
           {(notice === 'offline' || fromAccount) && (
-            <Button type="button" size="xs" variant="outline" disabled={busy} onClick={retry}>
+            <BusyButton type="button" size="sm" variant="outline" busy={busy} onClick={retry}>
               {t(notice === 'offline' ? 'settings.machines.checkAgain' : 'settings.machines.retry')}
-            </Button>
+            </BusyButton>
           )}
         </div>
       )}
-      {slots && <SlotMeter slots={slots} />}
+      <MachineStateLine activity={online ? machineActivity(hub) : undefined} />
       {expandable && hub && hasVisibleProjects && (
         <div className="flex flex-wrap items-center gap-1.5">
           {visibleLinkedCheckouts.map(([directory, project]) => (
             <button
               key={directory}
               type="button"
-              className="oc-tile-inset inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-2 typography-meta text-foreground hover:text-foreground/80"
+              className="oc-tile-inset inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-2 typography-meta text-foreground oc-control-focus outline-none"
               onClick={() => revealMachineCheckout(project, directory)}
             >
               <Icon name="folder" className="size-3.5 shrink-0 text-muted-foreground" />
@@ -415,40 +422,20 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
             <DialogTitle>{dialogTitle[dialog ?? 'rename']}</DialogTitle>
             {dialog === 'remove' && <DialogDescription>{t(primary ? 'settings.machines.removeDescriptionWindow' : 'settings.machines.removeDescription')}</DialogDescription>}
             {dialog === 'remove-connection' && <DialogDescription>{t('settings.machines.window.removeDescription', { name: displayName, computer: listedOnOtherServer ?? '' })}</DialogDescription>}
-            {dialog === 'slots' && <DialogDescription>{t('settings.machines.slotsEditInfo', { name: displayName })}</DialogDescription>}
           </DialogHeader>
           <form className="space-y-4" onSubmit={submit}>
-            {dialog === 'slots' && (
-              <NumberInput value={slotCount} min={1} max={64} disabled={busy} aria-label={t('settings.machines.slots.labelPlain')} className={SETTINGS_NUMBER_INPUT_CLASS} onValueChange={(value) => setSlotCount(Math.round(value))} />
-            )}
             {dialog === 'rename' && (
               <Input value={name} onChange={(event) => setName(event.target.value)} aria-label={t('settings.machines.name')} maxLength={80} required disabled={busy} />
             )}
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setDialog(null)} disabled={busy}>{t('settings.machines.cancel')}</Button>
-              <Button type="submit" variant={removing ? 'destructive' : 'default'} disabled={busy || (dialog === 'rename' && !name.trim())}>
+              <Button type="button" variant="ghost" onClick={() => setDialog(null)} disabled={busy}>{t('settings.machines.cancel')}</Button>
+              <BusyButton type="submit" variant={removing ? 'destructive-confirm' : 'default'} busy={busy} pending={busy} disabled={dialog === 'rename' && !name.trim()}>
                 {t(removing ? 'settings.machines.remove' : 'settings.machines.save')}
-              </Button>
+              </BusyButton>
             </DialogFooter>
           </form>
         </DialogContent>
       </Dialog>
-    </div>
-  );
-}
-
-function SlotMeter({ slots }: { slots: NonNullable<Machine['slots']> }) {
-  const { t } = useI18n();
-  if (slots.busy === 0) {
-    return <div className="typography-meta text-muted-foreground">{t('settings.machines.slots.idle', { total: slots.total })}</div>;
-  }
-  const busyShare = Math.min(1, slots.busy / slots.total);
-  return (
-    <div className="flex items-center gap-2 typography-meta text-muted-foreground">
-      <span className="oc-tile-inset relative h-1.5 w-16 shrink-0 overflow-hidden rounded-full" aria-hidden="true">
-        <span className="absolute inset-y-0 start-0 w-full origin-left rounded-full bg-[var(--status-info)] rtl:origin-right" style={{ transform: `scaleX(${busyShare})` }} />
-      </span>
-      <span className="tabular-nums">{t('settings.machines.slots.running', { busy: slots.busy, total: slots.total })}</span>
     </div>
   );
 }

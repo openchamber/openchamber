@@ -1,0 +1,168 @@
+namespace server
+
+priv struct LfsTransfer {
+    root: str
+    directory: str
+    head: str
+    endpoint: str
+    objects: Vec<str> = []
+}
+
+priv fn checkout_lfs_endpoint(root: str, path: str, remote: str, url: str) -> Option<std.json.Value>
+    needs { std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs } {
+    if path != "." { return sb_nested_lfs(root,path) }
+    let head = checkout_head(root)?
+    lfs_destination(root,head,remote,url,false)
+}
+
+// The isolated checkout config is not evidence that the user's Git can
+// clean hydrated files. Read the effective setting without running a filter.
+priv fn lfs_clean_ready(directory: str, head: str) -> Option<bool>
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.os.Libc } {
+    let git = "/usr/bin/git"
+    let cmd = std.sys.command(git)
+    cmd.cwd = directory.clone()
+    cmd.args = ["config","--no-includes","--get","filter.lfs.clean"]
+    let env: Vec<str> = ["HOME=${std.sys.Env.var("HOME") ?? "/dev/null"}","GIT_CONFIG_NOSYSTEM=1","GIT_NO_LAZY_FETCH=1"]
+    if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(path) { env.push("XDG_CONFIG_HOME=$path") }
+    cmd.env = .Some(env)
+    let filter = sb_run(cmd,true,"",5000000000)?.to_str() ?? return .None
+    if filter.trim() == "git-lfs clean -- %f" { return .Some(true) }
+    // Attribute rules alone do not require a clean filter. Inspect only
+    // committed pointer candidates, never edits or earlier revisions.
+    let matches = sb_command(directory,git,["grep","-l","-z","--no-textconv","-F","-e",
+        "version https://git-lfs.github.com/spec/v1",head.clone(),"--"],true)?
+    for item in matches.split("\0") {
+        if !item.starts_with("$head:") { continue }
+        let size = std.num.parse_u64(sb_command(directory,git,["cat-file","-s",item.clone()])?.trim()) ?? return .None
+        if size > 1024 { continue }
+        let text = sb_command(directory,git,["cat-file","blob",item.clone()])?
+        if !(lfs_pointer(text) ?? "").is_empty() { return .Some(false) }
+    }
+    .Some(true)
+}
+
+priv fn checkout_lfs(config: Access, root: str, path: str, remote: str, url: str, head: str, lease: str = "", operation: str = "") -> str
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, FetchNative } {
+    let directory = if path == "." { root.clone() } else { "$root/$path" }
+    if checkout_head(directory) != .Some(head.clone()) { return "INVALID_REQUEST" }
+    let found = lfs_destination_checked(directory,head,remote,url,false) ?? return "INVALID_REQUEST"
+    let point = found ?? return ""
+    if point.is_null() || url.is_empty() { return "AUTHENTICATION_REQUIRED" }
+    if path != "." && sb_nested_lfs(root,path) != .Some(point.clone()) { return "INVALID_REQUEST" }
+    if !(lfs_clean_ready(directory,head) ?? return "INVALID_REQUEST") { return "GIT_LFS_CLIENT_MISSING" }
+    lfs_transfer(config,LfsTransfer { root: root.clone(), directory, head: head.clone(), endpoint: field_text(point,"displayUrl") },lease,operation)
+}
+
+// Parent Git authority never implies LFS authority, even on the same origin.
+priv fn lfs_auth(config: Access, transfer: LfsTransfer) -> Option<GitTransportAuth>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, FetchNative } {
+    let profile = config.profile.path
+    if !valid_profile(config) || !transfer.endpoint.starts_with("https://") { return .None }
+    let common = sb_command(transfer.root,"/usr/bin/git",["rev-parse","--path-format=absolute","--git-common-dir"])?.trim()
+    let id = contributor_repository(common,profile)?
+    let store = fetch_store("$profile/source-control-bindings.json",2)?
+    let row = (store.get("repositories") ?? return .None).get(id) ?? return .None
+    if !stored_git_record(id,row) { return .None }
+    let binding = row.get("binding") ?? return .None
+    let repo = sb_context(id,repo_text("$common/config")?)?
+    if field_text(binding,"configRevision") != field_text(repo,"configRevision") { return .None }
+    let grants = binding.get("auxiliary") ?? return .None
+    for i in 0..grants.len() {
+        let grant = grants.at(i) ?? return .None
+        if field_text(grant,"kind") != "lfs" || field_text(grant,"readiness") != "ready" ||
+            !fetch_matches(grant.get("endpoint") ?? return .None,transfer.endpoint,fetch_digest(transfer.endpoint)) { continue }
+        let mode = field_text(grant,"mode")
+        if mode == "anonymous" && transfer.objects.is_empty() {
+            return .Some(GitTransportAuth { endpoint: transfer.endpoint.clone() })
+        }
+        if mode == "managed" { return git_https_auth(config,transfer.endpoint,field_text(grant,"credentialId")) }
+    }
+    .None
+}
+
+// Git calls this helper with protocol/host/path on stdin. The command line
+// contains no credential and another URL (including a redirect) gets none.
+priv fn lfs_helper() -> str {
+    r#"credential.helper=!f() { test "$1" = get || exit 0; p= h= a=; while IFS= read -r line && test -n "$line"; do case "$line" in protocol=*) p=${line#*=} ;; host=*) h=${line#*=} ;; path=*) a=${line#*=} ;; esac; done; test "$p://$h/${a%/}" = "$OC_LFS_URL" || exit 1; printf 'username=%s\npassword=%s\n' "$OC_LFS_USER" "$OC_LFS_SECRET"; }; f"#
+}
+
+priv fn lfs_command(stage: str, common: str, transfer: LfsTransfer, args: Vec<str>, auth: GitTransportAuth = GitTransportAuth {}) -> bool
+    needs { std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc } {
+    sb_run(lfs_process(stage,common,transfer,args,auth),false,"",120000000000).is_some()
+}
+
+priv fn lfs_process(stage: str, common: str, transfer: LfsTransfer, args: Vec<str>, auth: GitTransportAuth) -> std.sys.Command
+    needs { std.sys.Env } {
+    let url = transfer.endpoint
+    let cmd = std.sys.command("/usr/bin/git")
+    let path = std.sys.Env.var("PATH") ?? ""
+    let search = if path.is_empty() { "/usr/bin:/bin" } else { "/usr/bin:/bin:$path" }
+    let env: Vec<str> = ["PATH=$search","HOME=$stage","LC_ALL=C","GIT_CONFIG_NOSYSTEM=1","GIT_CONFIG_GLOBAL=/dev/null",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES=$common/objects","GIT_ALLOW_PROTOCOL=https","GIT_NO_LAZY_FETCH=1",
+        "GIT_NO_REPLACE_OBJECTS=1","GIT_TERMINAL_PROMPT=0","GIT_LFS_SKIP_SMUDGE=1","SSH_ASKPASS_REQUIRE=never"]
+    cmd.cwd = stage.clone()
+    cmd.args = ["-c","core.hooksPath=/dev/null","-c","remote.origin.url=$url","-c","lfs.url=$url","-c","lfs.pushurl=$url",
+        "-c","lfs.storage=$common/lfs","-c","lfs.basictransfersonly=true","-c","lfs.locksverify=false","-c","lfs.allowincompletepush=false"]
+    if !auth.secret.is_empty() {
+        env.push("OC_LFS_URL=$url")
+        env.push("OC_LFS_USER=${auth.user}")
+        env.push("OC_LFS_SECRET=${auth.secret}")
+        for arg in ["-c","credential.useHttpPath=true","-c","lfs.$url.access=basic","-c",lfs_helper()] { cmd.args.push(arg.clone()) }
+    }
+    if args[0] == "lfs" && args[1] == "checkout" {
+        cmd.cwd = transfer.directory.clone()
+        env.push("GIT_DIR=$stage/.git")
+        env.push("GIT_WORK_TREE=${transfer.directory}")
+        cmd.args.push("-c")
+        cmd.args.push("filter.lfs.clean=git-lfs clean -- %f")
+    }
+    for arg in args { cmd.args.push(arg.clone()) }
+    cmd.env = .Some(env)
+    cmd
+}
+
+priv fn lfs_transfer(config: Access, transfer: LfsTransfer, lease: str = "", operation: str = "") -> str
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, FetchNative } {
+    let auth = lfs_auth(config,transfer) ?? return "AUTHENTICATION_REQUIRED"
+    let profile = config.profile.path
+    let root = std.os.DirFd.open_dir(profile) ?? return "TRANSPORT_FAILED"
+    defer root.close_quiet()
+    let stage = (sb_command(profile,"/usr/bin/mktemp",["-d","$profile/lfs-XXXXXXXXXX"]) ?? return "TRANSPORT_FAILED").trim()
+    let name = stage.split("/")
+    defer { root.remove_tree_at_bytes(std.bytes.of_str(name[name.len()-1])) ?? () }
+    let common = (sb_command(transfer.directory,"/usr/bin/git",["rev-parse","--path-format=absolute","--git-common-dir"]) ?? return "INVALID_REQUEST").trim()
+    if !common.starts_with("/") || common.contains(":") || (std.sys.Fs.resolve(common) ?? "") != common ||
+        (!repo_missing("$common/lfs") && (std.sys.Fs.resolve("$common/lfs") ?? "") != "$common/lfs") { return "INVALID_REQUEST" }
+    let failed = "TRANSPORT_FAILED"
+    // The transfer process only sees a fresh config and a single pinned ref.
+    // Never run a checkout's hooks, credential helpers or custom LFS agents.
+    if sb_command(stage,"/usr/bin/git",["init","-q","--template="]).is_none() { return failed }
+    if !lfs_command(stage,common,transfer,["lfs","version"]) { return "GIT_LFS_CLIENT_MISSING" }
+    if !lfs_command(stage,common,transfer,["update-ref","HEAD",transfer.head.clone()]) { return failed }
+    if !lfs_current(config,transfer,auth) { return "AUTHENTICATION_REQUIRED" }
+    if !transfer.objects.is_empty() {
+        let args: Vec<str> = ["lfs","push","--object-id","origin"]
+        for oid in transfer.objects { args.push(oid.clone()) }
+        if !lfs_command(stage,common,transfer,args,auth) { return failed }
+    } else {
+        if !lfs_command(stage,common,transfer,["read-tree","HEAD"]) { return failed }
+        let grant = checkout_grant(config,transfer.root,"lfs",transfer.endpoint) ?? return "AUTHENTICATION_REQUIRED"
+        if !lfs_current(config,transfer,auth) { return "AUTHENTICATION_REQUIRED" }
+        let cmd = lfs_process(stage,common,transfer,["lfs","fetch","origin","HEAD"],auth)
+        let code = checkout_download(config,transfer.root,grant,transfer.endpoint,cmd,lease,operation)
+        if !code.is_empty() { return code }
+        if checkout_head(transfer.directory) != .Some(transfer.head.clone()) || !lfs_current(config,transfer,auth) {
+            return "INVALID_REQUEST"
+        }
+        if checkout_stopped(lease) { return "CANCELLED" }
+        if !lfs_command(stage,common,transfer,["lfs","checkout"]) { return failed }
+    }
+    "succeeded"
+}
+
+priv fn lfs_current(config: Access, transfer: LfsTransfer, auth: GitTransportAuth) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.Env, http.Client, FetchNative } {
+    let next = lfs_auth(config,transfer) ?? return false
+    next.endpoint == auth.endpoint && next.user == auth.user && next.secret == auth.secret
+}

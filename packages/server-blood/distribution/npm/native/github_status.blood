@@ -1,0 +1,393 @@
+namespace core
+
+priv fn gh_status_dto(c: Call, target: u64, pr: u64, branch: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "repo", gh_or_null(c, gh_field(c, target, "repo")?)?)?
+    c.set(out, "pr", pr)?
+    c.set(out, "defaultBranch", branch)?
+    c.set(out, "resolvedRemoteName", gh_or_null(c, gh_field(c, target, "remoteName")?)?)?
+    out
+}
+
+priv fn gh_all(c: Call, frame: u64, pending: [u64], next: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let all = c.method(core.napi.js_global(c.env, "Promise")?, "all", [core.napi.js_list(c.env, pending)?])?
+    c.method(all, "then", [c.closure(next, frame)?])?
+}
+
+pub fn gh_resolve_status(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = gh_identity(c, c.arg(0))?
+    let deps = c.get(c.receiver(), "deps")?
+    let empty = gh_status_dto(c, c.null(), c.null(), c.null())?
+    let directory = c.get(frame, "directory")?
+    if !gh_truth(c, directory)? { return empty }
+    c.set(frame, "state", c.receiver())?
+    c.set(frame, "deps", deps)?
+    c.set(frame, "fallback", empty)?
+    gh_await(c, try c.method(deps, "stat", [directory]), frame, "github.statusFolder", "github.fallback")?
+}
+
+pub fn gh_status_folder(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let deps = c.get(frame, "deps")?
+    let pending: Vec<u64> = []
+    for key in ["getTrackingBranch", "getRemotes"] {
+        let request = c.method(deps, key, [c.get(frame, "directory")?])?
+        pending.push(c.method(request, "catch", [c.closure("github.fallback", deps)?])?)
+    }
+    gh_all(c, frame, pending, "github.statusGit")?
+}
+
+priv fn gh_unique_name(c: Call, value: u64, mut names: Vec<u64>, mut seen: Set<str>) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = gh_clean(c, value)?
+    if !name.is_empty() && seen.insert(gh_normal_name(c, value)?) { names.push(c.string(name)?) }
+}
+
+pub fn gh_status_git(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let deps = c.get(frame, "deps")?
+    let tracking = gh_clean(c, c.get(c.arg(0), "0")?)?
+    let parts = gh_match(c, c.string(tracking)?, "^([^/]+)/([\\s\\S]*)$")?
+    let branches: Vec<u64> = []
+    let used = Set.new<str>()
+    gh_unique_name(c, c.get(frame, "branch")?, mut branches, mut used)?
+    gh_unique_name(c, gh_field(c, parts, "2")?, mut branches, mut used)?
+    c.set(frame, "branches", core.napi.js_list(c.env, branches)?)?
+    let names: Vec<u64> = []
+    let seen = Set.new<str>()
+    let explicit = c.get(frame, "remoteName")?
+    let origin = c.string("origin")?
+    if gh_clean(c, explicit)?.is_empty() { explicit = origin }
+    for name in [explicit, gh_field(c, parts, "1")?, origin, c.string("upstream")?] { gh_unique_name(c, name, mut names, mut seen)? }
+    let remotes = c.get(c.arg(0), "1")?
+    if gh_array(c, remotes)? {
+        for remote in gh_values(c, remotes)? { gh_unique_name(c, gh_field(c, remote, "name")?, mut names, mut seen)? }
+    }
+    let pending: Vec<u64> = []
+    for name in names {
+        let resolved = c.method(deps, "resolveGitHubRepoFromDirectory", [c.get(frame, "directory")?, name])?
+        pending.push(c.method(resolved, "catch", [c.closure("github.fallback", deps)?])?)
+    }
+    c.set(frame, "names", core.napi.js_list(c.env, names)?)?
+    gh_all(c, frame, pending, "github.statusRemotes")?
+}
+
+priv fn gh_get_metadata(c: Call, frame: u64, repo: u64, branch: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.get(frame, "state")?
+    let client = c.get(frame, "octokit")?
+    let key = gh_scoped(c, state, client, gh_network_key(c, repo)?)?
+    let job = core.napi.js_list(c.env, [state, key, c.boolean(branch)])?
+    if branch {
+        let cached = gh_get_map(c, state, "defaults", key)?
+        if gh_history_fresh(c, cached, 300000.0)? { return c.get(cached, "value")? }
+    }
+    let cached = gh_get_map(c, state, "metadata", key)?
+    if gh_history_fresh(c, cached, 300000.0)? {
+        let value = c.get(cached, "value")?
+        if !branch { return value }
+        return gh_meta_cache(c, job, value)?
+    }
+    let query = c.object()?
+    gh_copy(c, query, repo, ["owner", "repo"])?
+    let service = gh_path(c, client, ["rest", "repos"])?
+    gh_await(c, try c.method(service, "get", [query]), job, "github.metaDone", "github.metaFailed")?
+}
+
+priv fn gh_meta_cache(c: Call, job: u64, data: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let branch = gh_truth(c, c.get(job, "2")?)?
+    let map = c.get(c.get(job, "0")?, if branch { "defaults" } else { "metadata" })?
+    let value = data
+    if branch {
+        let name = gh_clean(c, gh_field(c, data, "default_branch")?)?
+        value = if name.is_empty() { c.null() } else { c.string(name)? }
+    }
+    let entry = c.object()?
+    c.set(entry, "value", value)?
+    c.set(entry, "fetchedAt", c.number(gh_now(c)?)?)?
+    let _ = c.method(map, "set", [c.get(job, "1")?, entry])?
+    value
+}
+
+pub fn gh_meta_done(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_meta_cache(c, c.receiver(), gh_or_null(c, gh_field(c, c.arg(0), "data")?)?)? }
+
+pub fn gh_meta_failed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = c.get(gh_saved(c, 0)?, "deps")?
+    let _ = c.method(deps, "noteIfGitHubRateLimit", [c.arg(0)])?
+    if gh_truth(c, gh_saved(c, 2)?)? { return c.null() }
+    if gh_has_status(c, c.arg(0), 404.0)? { return gh_meta_cache(c, c.receiver(), c.null())? }
+    if gh_has_status(c, c.arg(0), 403.0)? {
+        let out = c.object()?
+        c.set(out, "refusal", c.arg(0))?
+        return out
+    }
+    core.napi.js_throw(c.env, c.arg(0))?
+    c.undefined()
+}
+
+pub fn gh_status_remotes(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let host = gh_normal_name(c, c.get(frame, "requestHost")?)?
+    if host.is_empty() { host = "github.com" }
+    let remotes = gh_values(c, c.arg(0))?
+    let names = gh_values(c, c.get(frame, "names")?)?
+    let seen = Set.new<str>()
+    let targets: Vec<u64> = []
+    let pending: Vec<u64> = []
+    for i in 0..remotes.len() {
+        let repo = gh_field(c, remotes[i], "repo")?
+        if gh_missing(c, repo)? { continue }
+        let key = gh_network_key(c, repo)?
+        if !key.starts_with("$host::") || !seen.insert(move key) { continue }
+        let target = c.object()?
+        c.set(target, "remoteName", names[i])?
+        c.set(target, "repo", repo)?
+        targets.push(target)
+        pending.push(gh_get_metadata(c, frame, repo, false)?)
+    }
+    c.set(frame, "remotes", core.napi.js_list(c.env, targets)?)?
+    gh_all(c, frame, pending, "github.statusExpand")?
+}
+
+pub fn gh_status_expand(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let metadata = gh_values(c, c.arg(0))?
+    let remotes = gh_values(c, c.get(frame, "remotes")?)?
+    let targets: Vec<u64> = []
+    let seen = Set.new<str>()
+    let refusal = c.null()
+    for i in 0..metadata.len() {
+        let data = metadata[i]
+        if !gh_truth(c, data)? { continue }
+        if gh_truth(c, c.get(data, "refusal")?)? {
+            if gh_missing(c, refusal)? { refusal = c.get(data, "refusal")? }
+            continue
+        }
+        let repo = c.get(remotes[i], "repo")?
+        for field in ["self", "parent", "source"] {
+            let item = c.object()?
+            if field == "self" { item = c.method(c.get(frame, "deps")?, "canonicalRepository", [repo, data])? }
+            else {
+                let other = c.get(data, field)?
+                let owner = gh_path(c, other, ["owner", "login"])?
+                let name = gh_field(c, other, "name")?
+                if !gh_truth(c, owner)? || !gh_truth(c, name)? { continue }
+                c.set(item, "owner", owner)?
+                c.set(item, "repo", name)?
+                c.set(item, "host", gh_or_null(c, c.get(repo, "host")?)?)?
+                let url = c.get(other, "html_url")?
+                c.set(item, "url", if gh_truth(c, url)? { url } else { gh_repo_address(c, item)? })?
+            }
+            let key = gh_network_key(c, item)?
+            if key.is_empty() || !seen.insert(move key) { continue }
+            let target = gh_identity(c, remotes[i])?
+            c.set(target, "repo", item)?
+            targets.push(target)
+        }
+    }
+    if targets.is_empty() {
+        if gh_truth(c, refusal)? { core.napi.js_throw(c.env, refusal)? }
+        return c.get(frame, "fallback")?
+    }
+    let source = c.get(frame, "sourceRemoteName")?
+    let candidates: Vec<u64> = []
+    for name in [source, c.get(targets[0], "remoteName")?] {
+        for target in targets { if core.napi.js_same(c.env, c.get(target, "remoteName")?, name)? { candidates.push(target) } }
+        if !candidates.is_empty() { break }
+    }
+    let coverage = c.object()?
+    c.set(coverage, "authoritative", c.boolean(true))?
+    c.set(frame, "coverage", coverage)?
+    c.set(frame, "sourceCandidates", core.napi.js_list(c.env, candidates)?)?
+    c.set(frame, "targets", core.napi.js_list(c.env, targets)?)?
+    let initial = gh_get_metadata(c, frame, c.get(targets[0], "repo")?, true)?
+    c.method(gh_resolved(c, initial)?, "then", [c.closure("github.statusInitial", frame)?])?
+}
+
+pub fn gh_status_initial(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let first = gh_path(c, frame, ["targets", "0"])?
+    c.set(frame, "fallback", gh_status_dto(c, first, c.null(), c.arg(0))?)?
+    c.set(frame, "remaining", c.method(c.get(frame, "targets")?, "slice", [])?)?
+    gh_next_target(c, frame)?
+}
+
+priv fn gh_next_target(c: Call, frame: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let target = c.method(c.get(frame, "remaining")?, "shift", [])?
+    if gh_missing(c, target)? { return gh_status_search(c, frame)? }
+    c.set(frame, "target", target)?
+    let value = gh_get_metadata(c, frame, c.get(target, "repo")?, true)?
+    c.method(gh_resolved(c, value)?, "then", [c.closure("github.statusDefault", frame)?])?
+}
+
+pub fn gh_status_default(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let target = c.get(frame, "target")?
+    let name = gh_repo_pair(c, c.get(target, "repo")?)?
+    let cross = false
+    let primary = core.napi.js_same(c.env, target, gh_path(c, frame, ["targets", "0"])?)?
+    for source in gh_values(c, c.get(frame, "sourceCandidates")?)? {
+        if core.napi.js_same(c.env, source, target)? { primary = true }
+        if name != gh_repo_pair(c, c.get(source, "repo")?)? { cross = true }
+    }
+    let queries: Vec<u64> = []
+    let branches = gh_values(c, c.get(frame, "branches")?)?
+    for i in 0..branches.len() {
+        let same = core.napi.js_same(c.env, c.arg(0), branches[i])?
+        if same && !cross { continue }
+        let query = c.object()?
+        gh_copy(c, query, frame, ["octokit", "target", "sourceCandidates", "force", "coverage"])?
+        c.set(query, "branch", branches[i])?
+        c.set(query, "includeHistory", c.boolean(primary && i == 0 && !same))?
+        queries.push(query)
+    }
+    c.set(frame, "default", c.arg(0))?
+    c.set(frame, "queries", core.napi.js_list(c.env, queries)?)?
+    gh_next_branch(c, frame)?
+}
+
+priv fn gh_next_branch(c: Call, frame: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let query = c.method(c.get(frame, "queries")?, "shift", [])?
+    if gh_missing(c, query)? { return gh_next_target(c, frame)? }
+    let api = gh_path(c, frame, ["state", "api"])?
+    gh_await(c, try c.method(api, "findBranchPrCandidates", [query]), frame, "github.statusFound", "")?
+}
+
+pub fn gh_status_found(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let open = c.get(c.arg(0), "open")?
+    let historical = c.get(c.arg(0), "historical")?
+    let target = c.get(frame, "target")?
+    let branch = c.get(frame, "default")?
+    if gh_truth(c, open)? { return gh_status_dto(c, target, open, branch)? }
+    if gh_truth(c, historical)? && !gh_truth(c, c.get(frame, "past")?)? { c.set(frame, "past", gh_status_dto(c, target, historical, branch)?)? }
+    gh_next_branch(c, frame)?
+}
+
+priv fn gh_historical_match(c: Call, frame: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let past = c.get(frame, "past")?
+    if gh_missing(c, past)? { return c.get(frame, "fallback")? }
+    let api = gh_path(c, frame, ["state", "api"])?
+    let args = [c.get(frame, "directory")?, c.get(past, "pr")?]
+    gh_await(c, try c.method(api, "isHistoricalPrOfCheckout", args), frame, "github.statusPast", "")?
+}
+
+pub fn gh_status_past(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.get(c.receiver(), if gh_truth(c, c.arg(0))? { "past" } else { "fallback" })? }
+
+priv fn gh_status_search(c: Call, frame: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gh_truth(c, gh_path(c, frame, ["coverage", "authoritative"])?)? { return gh_historical_match(c, frame)? }
+    let keys: Vec<u64> = []
+    let seen = Set.new<str>()
+    for target in gh_values(c, c.get(frame, "targets")?)? {
+        let key = gh_repo_pair(c, c.get(target, "repo")?)?
+        if !key.is_empty() && seen.insert(key.clone()) { keys.push(c.string(key)?) }
+    }
+    let repos = c.method(core.napi.js_list(c.env, keys)?, "sort", [])?
+    let names = c.text(c.method(repos, "join", [c.string(",")?])?)?
+    let host = gh_path(c, frame, ["targets", "0", "repo", "host"])?
+    let domain = gh_normal_name(c, host)?
+    if domain.is_empty() { domain = "github.com" }
+    c.set(frame, "host", host)?
+    c.set(frame, "repoKeys", repos)?
+    let key = gh_scoped(c, c.get(frame, "state")?, c.get(frame, "octokit")?, "$domain::$names")?
+    c.set(frame, "repoKey", key)?
+    gh_next_search(c, frame)?
+}
+
+priv fn gh_next_search(c: Call, frame: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.get(frame, "state")?
+    let key = c.get(frame, "repoKey")?
+    let disabled = gh_get_map(c, state, "disabled", key)?
+    if gh_truth(c, disabled)? && gh_now(c)? - core.napi.js_f64(c.env, disabled)? < 300000.0 { return gh_historical_match(c, frame)? }
+    let branch = c.method(c.get(frame, "branches")?, "shift", [])?
+    if gh_missing(c, branch)? { return gh_historical_match(c, frame)? }
+    let name = c.text(branch)?
+    let miss = c.string("${c.text(key)?}::$name")?
+    let cached = gh_get_map(c, state, "misses", miss)?
+    if gh_truth(c, cached)? && gh_now(c)? - core.napi.js_f64(c.env, cached)? < 600000.0 { return gh_next_search(c, frame)? }
+    c.set(frame, "branch", branch)?
+    let _ = c.method(c.get(state, "searching")?, "set", [frame, miss])?
+    let query = c.object()?
+    c.set(query, "q", c.string("is:pr state:open head:$name")?)?
+    c.set(query, "per_page", c.number(20.0)?)?
+    let service = gh_path(c, frame, ["octokit", "rest", "search"])?
+    gh_await(c, try c.method(service, "issuesAndPullRequests", [query]), frame, "github.statusHits", "github.statusSearchError")?
+}
+
+priv fn gh_search_end(c: Call, frame: u64, miss: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.get(frame, "state")?
+    let key = gh_get_map(c, state, "searching", frame)?
+    if gh_truth(c, key)? && miss { gh_remember(c, c.get(state, "misses")?, key, c.number(gh_now(c)?)?)? }
+    let _ = c.method(c.get(state, "searching")?, "delete", [frame])?
+}
+
+pub fn gh_status_search_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let _ = c.method(c.get(frame, "deps")?, "noteIfGitHubRateLimit", [c.arg(0), c.get(frame, "host")?])?
+    let miss = gh_has_status(c, c.arg(0), 404.0)?
+    gh_search_end(c, frame, miss)?
+    if gh_has_status(c, c.arg(0), 403.0)? {
+        let _ = c.method(gh_path(c, frame, ["state", "disabled"])?, "set", [c.get(frame, "repoKey")?, c.number(gh_now(c)?)?])?
+    } else if !miss { core.napi.js_throw(c.env, c.arg(0))? }
+    gh_next_search(c, frame)?
+}
+
+pub fn gh_status_hits(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let _ = c.method(gh_path(c, frame, ["state", "disabled"])?, "delete", [c.get(frame, "repoKey")?])?
+    let items = gh_path(c, c.arg(0), ["data", "items"])?
+    c.set(frame, "hits", if gh_array(c, items)? { c.method(items, "slice", [])? } else { core.napi.js_list(c.env, [])? })?
+    gh_next_hit(c, frame)?
+}
+
+priv fn gh_next_hit(c: Call, frame: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let hits = c.get(frame, "hits")?
+    while core.napi.js_len(c.env, hits)? > 0 {
+        let hit = c.method(hits, "shift", [])?
+        let url = gh_url(c, gh_field(c, hit, "repository_url")?)?
+        if gh_missing(c, url)? { continue }
+        let path = c.text(c.get(url, "pathname")?)?
+        let names: Vec<str> = []
+        for part in path.split("/") { if !part.is_empty() { names.push(part.clone()) } }
+        let start: u64 = if names.len() >= 2 && names[0] == "api" && names[1] == "v3" { 2 } else { 0 }
+        if names.len() < start + 3 || names[start] != "repos" { continue }
+        let repo = c.object()?
+        c.set(repo, "owner", c.string(names[start + 1])?)?
+        c.set(repo, "repo", c.string(names[start + 2])?)?
+        if !gh_truth(c, c.method(c.get(frame, "repoKeys")?, "includes", [c.string(gh_repo_pair(c, repo)?)?])?)? { continue }
+        c.set(frame, "hit", repo)?
+        let query = gh_identity(c, repo)?
+        c.set(query, "pull_number", c.get(hit, "number")?)?
+        let service = gh_path(c, frame, ["octokit", "rest", "pulls"])?
+        return gh_await(c, try c.method(service, "get", [query]), frame, "github.statusPull", "github.statusPullError")?
+    }
+    gh_search_end(c, frame, true)?
+    gh_next_search(c, frame)?
+}
+
+pub fn gh_status_pull_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_has_status(c, c.arg(0), 403.0)? && !gh_has_status(c, c.arg(0), 404.0)? {
+        gh_search_end(c, c.receiver(), false)?
+        core.napi.js_throw(c.env, c.arg(0))?
+    }
+    gh_next_hit(c, c.receiver())?
+}
+
+pub fn gh_status_pull(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let pr = gh_field(c, c.arg(0), "data")?
+    if !gh_truth(c, pr)? || !core.napi.js_is(c.env, c.get(frame, "branch")?, gh_clean(c, gh_path(c, pr, ["head", "ref"])?)?)? { return gh_next_hit(c, frame)? }
+    gh_search_end(c, frame, false)?
+    let repo = c.get(frame, "hit")?
+    let host = gh_normal_name(c, c.get(frame, "host")?)?
+    c.set(repo, "host", if host.is_empty() { c.null() } else { c.string(host)? })?
+    c.set(repo, "url", gh_repo_address(c, repo)?)?
+    let target = c.object()?
+    c.set(target, "repo", repo)?
+    let result = gh_status_dto(c, target, pr, c.null())?
+    let branch = gh_get_metadata(c, frame, repo, true)?
+    c.method(gh_resolved(c, branch)?, "then", [c.closure("github.statusFallback", result)?])?
+}
+
+pub fn gh_status_fallback(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.set(c.receiver(), "defaultBranch", c.arg(0))?
+    c.receiver()
+}

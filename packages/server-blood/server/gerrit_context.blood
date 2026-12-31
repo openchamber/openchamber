@@ -1,0 +1,226 @@
+namespace server
+
+priv fn gr_label_number(text: str) -> Option<i64> {
+    let value = text.trim()
+    try std.num.parse_i64(if value.starts_with("+") { value[1..].clone() } else { value.clone() })
+}
+
+priv fn gr_labels(g: ScmGrant, raw: std.json.Value) -> std.json.Value {
+    let items: buf<std.json.Value> = std.buf.new()
+    let .Object { keys, values } = change_field(raw,"labels") else { return .List { items } }
+    for i in 0..keys.len() {
+        let name = keys.get(i)
+        let label = values.get(i)
+        let obj = std.json.object()
+        obj.push("name",.Str(name.clone()))
+        obj.push("blocking",.Bool(change_field(label,"blocking") == .Bool(true)))
+        obj.push("defaultValue",label.get("default_value") ?? std.json.Value.from_i64(0))
+        let status = "neutral"
+        for key in ["rejected","approved","disliked","recommended"] {
+            if change_field(label,key).is_object() { status = key.clone(); break }
+        }
+        obj.push("status",.Str(status))
+        let choices: Vec<(i64,str)> = []
+        if change_field(label,"values") is .Object { keys: numbers, values: descriptions } {
+            for j in 0..numbers.len() {
+                let n = gr_label_number(numbers.get(j)) ?? continue
+                choices.push((n,descriptions.get(j).as_str() ?? ""))
+            }
+        }
+        choices.sort_by { a,b => a.0.cmp(b.0) }
+        let options: buf<std.json.Value> = std.buf.new()
+        for (n,text) in choices {
+            let value = std.json.object()
+            value.push("value",std.json.Value.from_i64(n))
+            value.push("description",.Str(text.clone()))
+            options.push(value.finish())
+        }
+        obj.push("values",.List { items: options })
+        let permitted = change_field(change_field(raw,"permitted_labels"),name)
+        let allowed: Vec<i64> = []
+        for j in 0..permitted.len() {
+            let text = (permitted.at(j) ?? .Null).as_str() ?? continue
+            allowed.push(gr_label_number(text) ?? continue)
+        }
+        allowed.sort()
+        obj.push("permitted",std.json.Value.parse(std.json.encode(allowed)) ?? .Null)
+        let votes: buf<std.json.Value> = std.buf.new()
+        let all = change_field(label,"all")
+        for j in 0..all.len() {
+            let vote = all.at(j) ?? continue
+            let n = change_field(vote,"value").as_i64() ?? 0
+            if n == 0 || gl_id(vote,"_account_id") == 0 { continue }
+            let entry = std.json.object()
+            entry.push("user",gr_person(g,vote))
+            entry.push("value",std.json.Value.from_i64(n))
+            votes.push(entry.finish())
+        }
+        obj.push("votes",.List { items: votes })
+        items.push(obj.finish())
+    }
+    .List { items }
+}
+
+priv fn gr_message(g: ScmGrant, raw: std.json.Value, url: str, file: str) -> Option<std.json.Value> {
+    let obj = fr_identity(g)
+    if field_text(raw,"id").is_empty() { return .None }
+    obj.push("id",change_field(raw,"id"))
+    obj.push("body",.Str((change_field(raw,"message")).as_str()?))
+    obj.push("url",.Str(url.clone()))
+    obj.push("canUpdate",.Bool(false))
+    obj.push("canDelete",.Bool(false))
+    let author = gr_person(g,change_field(raw,"author"))
+    if !author.is_null() { obj.push("author",author) }
+    let revision = gl_id(raw,if file.is_empty() { "_revision_number" } else { "patch_set" })
+    if revision > 0 { obj.push("revision",std.json.Value.from_u64(revision)) }
+    let date = gr_time(field_text(raw,if file.is_empty() { "date" } else { "updated" }))
+    if !date.is_null() { obj.push("createdAt",date) }
+    if !file.is_empty() {
+        obj.push("path",.Str(file.clone()))
+        if gl_id(raw,"line") > 0 { obj.push("line",change_field(raw,"line")) }
+    }
+    .Some(obj.finish())
+}
+
+priv fn gr_files(files: std.json.Value, diff: str = "") -> Option<std.json.Value> {
+    let .Object { keys, values } = files else { return .None }
+    let patches = fr_patches(diff)
+    let items: buf<std.json.Value> = std.buf.new()
+    for i in 0..keys.len() {
+        let file = keys.get(i)
+        if file == "/COMMIT_MSG" || file == "/MERGE_LIST" || file == "/PATCHSET_LEVEL" { continue }
+        let row = values.get(i)
+        let obj = std.json.object()
+        obj.push("path",.Str(file.clone()))
+        if patches.lookup(file) is .Some(patch) { obj.push("patch",.Str(patch)) }
+        gl_copy(mut obj,row,"old_path","previousPath")
+        obj.push("status",.Str(match field_text(row,"status") {
+            "A" | "C" => "added", "D" => "removed", "R" => "renamed", _ => "modified",
+        }))
+        let add = gl_id(row,"lines_inserted")
+        let del = gl_id(row,"lines_deleted")
+        obj.push("additions",std.json.Value.from_u64(add))
+        obj.push("deletions",std.json.Value.from_u64(del))
+        obj.push("changes",std.json.Value.from_u64(add+del))
+        items.push(obj.finish())
+    }
+    .Some(.List { items })
+}
+
+priv fn gr_revisions(g: ScmGrant, raw: std.json.Value) -> Option<std.json.Value> {
+    let .Object { keys, values } = change_field(raw,"revisions") else { return .None }
+    let sorted: Vec<(u64,std.json.Value)> = []
+    for i in 0..keys.len() {
+        let sha = keys.get(i)
+        let row = values.get(i)
+        let n = gl_id(row,"_number")
+        if n == 0 || sha.len() != 40 || !hub_sha(sha) { continue }
+        let obj = std.json.object()
+        obj.push("sha",.Str(sha.clone()))
+        obj.push("number",std.json.Value.from_u64(n))
+        obj.push("ref",.Str(gr_ref(gl_id(raw,"_number"),n)))
+        obj.push("createdAt",gr_time(field_text(row,"created")))
+        let uploader = gr_person(g,change_field(row,"uploader"))
+        if !uploader.is_null() { obj.push("uploader",uploader) }
+        sorted.push((n,obj.finish()))
+    }
+    sorted.sort_by { a,b => a.0.cmp(b.0) }
+    let items: buf<std.json.Value> = std.buf.new()
+    for entry in sorted { items.push(entry.1.clone()) }
+    .Some(.List { items })
+}
+
+priv fn gr_context(g: ScmGrant, raw: std.json.Value, item: std.json.Value, comments: std.json.Value,
+    files: std.json.Value, diff: std.json.Value, timeline: bool = false, stack: Option<std.json.Value> = .None) -> Option<ScmReply> {
+    let obj = std.json.object()
+    if stack is .Some(value) { obj.push("stack",value) }
+    obj.push("identity",fr_identity(g).finish())
+    obj.push("project",change_field(item,"project"))
+    obj.push("changeRequest",item)
+    obj.push("diff",diff)
+    obj.push("files",gr_files(files,diff.as_str()?)?)
+    let roster = change_field(change_field(raw,"reviewers"),"REVIEWER")
+    let label = change_field(change_field(raw,"labels"),"Code-Review")
+    if label.is_object() { obj.push("reviewerStates",gr_reviewer_states(g,raw,label,roster)) }
+    if timeline {
+        let reviewers: buf<std.json.Value> = std.buf.new()
+        for i in 0..roster.len() {
+            let user = gr_person(g,roster.at(i) ?? continue)
+            if !user.is_null() { reviewers.push(user) }
+        }
+        obj.push("reviewers",.List { items: reviewers })
+        let commits: buf<std.json.Value> = std.buf.new()
+        let sha = field_text(raw,"current_revision")
+        let commit = change_field(change_field(change_field(raw,"revisions"),sha),"commit")
+        if commit.is_object() {
+            let row = std.json.object()
+            row.push("sha",.Str(sha))
+            row.push("headline",commit.get("subject") ?? change_field(item,"title"))
+            row.push("authorName",change_field(change_field(commit,"author"),"name"))
+            row.push("committedAt",gr_time(field_text(change_field(commit,"committer"),"date")))
+            row.push("url",change_field(item,"url"))
+            commits.push(row.finish())
+        }
+        obj.push("commits",.List { items: commits })
+        obj.push("commitsComplete",.Bool(true))
+    }
+    obj.push("ci",.Null)
+    obj.push("voteLabels",gr_labels(g,raw))
+    obj.push("revisions",gr_revisions(g,raw)?)
+    let requirements: buf<std.json.Value> = std.buf.new()
+    let rows = change_field(raw,"submit_requirements")
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? continue
+        let status = match field_text(row,"status") {
+            "SATISFIED" => "satisfied", "UNSATISFIED" => "unsatisfied", "OVERRIDDEN" => "overridden",
+            "NOT_APPLICABLE" => "not-applicable", "ERROR" | "TIMEOUT" => "error", "FORCED" => "forced", _ => continue,
+        }
+        let req = std.json.object()
+        req.push("name",change_field(row,"name"))
+        req.push("status",.Str(status))
+        gl_copy(mut req,row,"description","description")
+        requirements.push(req.finish())
+    }
+    obj.push("submitRequirements",.List { items: requirements })
+    let messages: buf<std.json.Value> = std.buf.new()
+    let notes: buf<std.json.Value> = std.buf.new()
+    let url = field_text(item,"url")
+    let history = change_field(raw,"messages")
+    for i in 0..history.len() { messages.push(gr_message(g,history.at(i) ?? return .None,url,"")?) }
+    let inline = gr_notes(comments)?
+    for note in inline { notes.push(gr_message(g,note.raw,url,note.file)?) }
+    obj.push("issueComments",.List { items: messages })
+    obj.push("reviewComments",.List { items: notes })
+    .Some(gl_ok(obj.finish()))
+}
+
+priv fn gr_reviewer_states(g: ScmGrant, raw: std.json.Value, label: std.json.Value, roster: std.json.Value) -> std.json.Value {
+    let owner = gl_id(change_field(raw,"owner"),"_account_id")
+    let top: i64 = 0
+    if change_field(label,"values") is .Object { keys } {
+        for i in 0..keys.len() {
+            let n = gr_label_number(keys.get(i)) ?? continue
+            if n > top { top = n }
+        }
+    }
+    if top == 0 { top = 2 }
+    let pending = change_field(raw,"pending_reviewers")
+    if !pending.is_array() { pending = change_field(pending,"REVIEWER") }
+    let items: buf<std.json.Value> = std.buf.new()
+    let seen = Set.new<u64>()
+    for group in [change_field(label,"all"),pending,roster.clone()] {
+        for i in 0..group.len() {
+            let account = group.at(i) ?? continue
+            let id = gl_id(account,"_account_id")
+            if id == 0 || id == owner || !seen.insert(id) { continue }
+            let n = change_field(account,"value").as_i64() ?? 0
+            let state = if n >= top { "approved" } else if n > 0 { "commented" }
+                else if n < 0 { "changes_requested" } else { "pending" }
+            let row = std.json.object()
+            row.push("user",gr_person(g,account))
+            row.push("state",.Str(state))
+            items.push(row.finish())
+        }
+    }
+    .List { items }
+}

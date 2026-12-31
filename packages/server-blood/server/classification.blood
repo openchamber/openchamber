@@ -1,0 +1,195 @@
+namespace server
+
+// 1680 reads /api/config/machine-classification and 1681-1689 change it. The
+// same changes under /api/routing are 1691-1699. GET and PUT /api/routing
+// belong to routing_config.
+priv fn classification_route(id: u32) -> bool { id >= 1680 && id <= 1699 }
+
+priv fn classification_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    let short = http.BodyPlan.Worker { max_bytes: .Some(4096) }
+    let long = http.BodyPlan.Worker { max_bytes: .Some(16384) }
+    b.add_with_plan(http.Method.Get, "/api/config/machine-classification", 1680, .Worker { max_bytes: .Some(0) })?
+    b.add_with_plan(http.Method.Put, "/api/config/machine-classification/token", 1681, long)?
+    b.add_with_plan(http.Method.Delete, "/api/config/machine-classification/token", 1682, short)?
+    b.add_with_plan(http.Method.Put, "/api/config/machine-classification/classifier", 1683, short)?
+    b.add_with_plan(http.Method.Put, "/api/config/machine-classification/classifier/gemini", 1684, long)?
+    b.add_with_plan(http.Method.Delete, "/api/config/machine-classification/classifier/gemini", 1685, short)?
+    b.add_with_plan(http.Method.Put, "/api/config/machine-classification/classifier/gemini/model", 1686, short)?
+    b.add_with_plan(http.Method.Put, "/api/config/machine-classification/classifier/custom", 1687, long)?
+    b.add_with_plan(http.Method.Delete, "/api/config/machine-classification/classifier/custom", 1688, short)?
+    b.add_with_plan(http.Method.Post, "/api/config/machine-classification/classifier/test", 1689, long)?
+    b.add_with_plan(http.Method.Put, "/api/routing/token", 1691, long)?
+    b.add_with_plan(http.Method.Delete, "/api/routing/token", 1692, short)?
+    b.add_with_plan(http.Method.Put, "/api/routing/classifier", 1693, short)?
+    b.add_with_plan(http.Method.Put, "/api/routing/classifier/gemini", 1694, long)?
+    b.add_with_plan(http.Method.Delete, "/api/routing/classifier/gemini", 1695, short)?
+    b.add_with_plan(http.Method.Put, "/api/routing/classifier/gemini/model", 1696, short)?
+    b.add_with_plan(http.Method.Put, "/api/routing/classifier/custom", 1697, long)?
+    b.add_with_plan(http.Method.Delete, "/api/routing/classifier/custom", 1698, short)?
+    b.add_with_plan(http.Method.Post, "/api/routing/classifier/test", 1699, long)?
+}
+
+// These routes take provider keys, so a paired hub is refused here. Letting one
+// in needs its own decision about which routes carry secrets.
+priv fn classification_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
+        return .Reply(problem(404, "Not found"))
+    }
+    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+        return .Reply(problem(400, "Ambiguous credentials"))
+    }
+    if valid { return .Proceed }
+    if hub(req, config).is_some() { return .Reply(problem(403, "Owner access required")) }
+    .Reply(problem(401, "Authentication required"))
+}
+
+priv fn classification_file(config: Access, slot: occlassify.Slot) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let .Some(file) = agent_file("${config.profile.path}/${slot.file()}") else {
+        // A saved choice this server refuses to read may be "off". Taken for no
+        // choice at all, it would send conversation text to the default provider.
+        return if slot == .Source { .Some(r#"{"version":1,"source":"off"}"#) } else { .None }
+    }
+    file.raw
+}
+
+/// The current classifier choice, or none without a private profile or policy.
+/// The result holds keys. Only its json and machine forms may leave.
+priv fn classification_load(config: Access) -> Option<occlassify.State>
+    needs { http.Client, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    if !valid_profile(config) { return .None }
+    let env = config.policy?
+    let policy = env.classifier(config.classifier_pin)
+    let pin: Option<occlassify.Endpoint> = .None
+    if policy.pin is .Some(p) {
+        let set = occlassify.Pin { url: p.url.clone(), model: p.model.clone(), key: p.key.clone(), format: p.format.clone() }
+        pin = set.endpoint()
+    }
+    let files = occlassify.Files {
+        token: classification_file(config, .Token), source: classification_file(config, .Source),
+        endpoint: classification_file(config, .Endpoint), gemini_key: classification_file(config, .GeminiKey),
+        gemini_model: classification_file(config, .GeminiModel),
+    }
+    // OpenCode's own keys, through the credential read the usage page has.
+    // Without OpenCode the sources that need them are unusable.
+    let providers = occlassify.Providers.read(if config.upstream == 0 { .Null } else { quota_entries(config) })
+    .Some(occlassify.State.load(files, providers, pin, policy.enterprise))
+}
+
+/// The nine classifier fields of GET /api/routing, without a key among them.
+priv fn classification_state(config: Access) -> Option<str>
+    needs { http.Client, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    .Some(classification_load(config)?.json())
+}
+
+// Both files of one change appear together or not at all.
+priv fn classification_save(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    plan: Vec<occlassify.Write>) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let edits: Vec<AgentEdit> = []
+    for item in plan {
+        let before = agent_file("${config.profile.path}/${item.slot.file()}") ?? return false
+        if before.raw == item.text { continue }
+        edits.push(AgentEdit { before, after: item.text.clone() })
+    }
+    if edits.is_empty() { return true }
+    if edits.len() == 1 { return agent_publish(config, meta, pages, edits[0], .None) }
+    edits.len() == 2 && agent_publish(config, meta, pages, edits[1], .Some(edits[0].clone()))
+}
+
+// http.DnsLookup that gives up at `deadline`, so a stuck name server costs no more
+// than a stuck classifier.
+priv layer ClassifierLookup(deadline: u64): http.HostLookup needs { occlassify.Resolver, std.sys.Clock } {
+    fn resolve(host: str) -> Vec<str> fails { http.FetchError } {
+        let bare = if host.starts_with("[") && host.ends_with("]") { host[1..host.len() - 1].clone() } else { host.clone() }
+        if http.parse_ip(bare).is_some() { return [bare] }
+        match occlassify.resolve(host, deadline) {
+            .Found(addresses) => addresses,
+            .Unknown => fail http.FetchError.NoAddress { host: host.clone() },
+            .Late => fail http.FetchError.Timeout {},
+        }
+    }
+}
+
+/// One classifier request. `limit_ms` covers all of it, the address lookup too.
+/// A redirect is an answer, never followed: it would carry the key to an address
+/// nobody chose.
+priv fn classification_ask(target: occlassify.Target, question: str, limit_ms: u64) -> occlassify.Outcome
+    needs { std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Clock, std.sys.Random } {
+    let deadline = std.sys.Clock.now() + limit_ms * 1000000
+    let body = target.body(question) ?? return .Network
+    let req = http.ClientRequest.post(target.url).with_json_body(body)
+    if !target.header.is_empty() { req = req.with_header(target.header, target.credential) ?? return .Network }
+    if target.zen { req = req.with_header("x-opencode-client", "openchamber") ?? return .Network }
+    req = req.with_header("accept-encoding", "identity") ?? return .Network
+    // A custom endpoint is often this computer or a plain address on its network.
+    let reply = provide { ClassifierLookup(deadline), http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        http.Client.execute(req.with_max_response_bytes(1048576).with_timeout(http.ClientTimeout {
+            total_ms: limit_ms, connect_ms: limit_ms, headers_ms: limit_ms, idle_ms: limit_ms
+        })) catch {
+            http.ClientError.Request { kind: http.RequestError.Timeout { .. }, .. } => return .Timeout,
+            http.ClientError.Request { .. } | http.ClientError.Response { .. } => return .Network,
+        }
+    }
+    if reply.status < 200 || reply.status >= 300 { return .Http(reply.status) }
+    .Answered(std.text.from_utf8_slice(reply.body) ?? "")
+}
+
+priv fn classification_guard(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<http.Response>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if meta.cancelled || !call_live(pages, meta) { return .Some(problem(401, "Unauthorized")) }
+    if !valid_profile(config) { return .Some(problem(503, "Private profile unavailable")) }
+    refusal(config, config.root, false)
+}
+
+priv fn classification_reply(config: Access, state: occlassify.State) -> http.Response needs { std.sys.Fs, std.os.Libc } {
+    let ready = routing_auto_ready(config, state.auto()) ?? return problem(500, "Invalid routing configuration")
+    json(200, state.machine(ready))
+}
+
+priv fn classification_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    writes: std.sync.Mutex<u64>) -> http.Response
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    if classification_guard(config, meta, pages) is .Some(answer) { return answer }
+    let machine = meta.route_id < 1690
+    // Like the web server's JSON reader: another content type is no body.
+    let body = std.json.Value.Null
+    let typed = (req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json")
+    if typed && req.body_bytes().len > 0 {
+        body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+        if !answer_unique(body) { return problem(400, "Invalid JSON") }
+    }
+    if meta.route_id == 1689 || meta.route_id == 1699 {
+        let state = classification_load(config) ?? return problem(503, "Classifier settings unavailable")
+        let target = state.probe(body, machine) catch { occlassify.Refused { status, message } => return problem(status, message) }
+        let .Some(endpoint) = target else { return json(200, r#"{"ok":false,"reason":"unavailable"}"#) }
+        let started = std.sys.Clock.now()
+        let outcome = classification_ask(endpoint, occlassify.probe_question(), 4000)
+        if classification_guard(config, meta, pages) is .Some(answer) { return answer }
+        return json(200, endpoint.verdict(outcome, (std.sys.Clock.now() - started) / 1000000, machine))
+    }
+    if meta.route_id == 1680 {
+        let state = classification_load(config) ?? return problem(503, "Classifier settings unavailable")
+        return classification_reply(config, state)
+    }
+    let change: occlassify.Change = match meta.route_id % 10 {
+        1 => .SetToken,
+        2 => .ClearToken,
+        3 => .SetSource,
+        4 => .SetGeminiKey,
+        5 => .ClearGeminiKey,
+        6 => .SetGeminiModel,
+        7 => .SetCustom,
+        8 => .ClearCustom,
+        _ => return problem(404, "Not found"),
+    }
+    writes.with { mut _guard =>
+        let before = classification_load(config) ?? return problem(503, "Classifier settings unavailable")
+        let plan = before.plan(change, body) catch { occlassify.Refused { status, message } => return problem(status, message) }
+        if !classification_save(config, meta, pages, plan) { return problem(500, "Classifier settings were not saved") }
+        let state = classification_load(config) ?? return problem(503, "Classifier settings unavailable")
+        // It also tells open windows about the change.
+        let full = routing_publish(config, state.json(), pages)
+        if !machine { return full }
+        classification_reply(config, state)
+    }
+}

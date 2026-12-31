@@ -1,0 +1,127 @@
+namespace core.turns
+
+priv fn capture(env: u64, effect: u64, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = core.napi.js_object(env)?
+    core.napi.js_set(env, out, "effect", effect)?
+    core.napi.js_set(env, out, "value", value)?
+    out
+}
+
+/// An Effect that streams committed Bus events to the supervisor until its
+/// scope closes. `effect` is the `Effect` export Core itself uses.
+///
+/// The stop finalizer is added before the subscription: scopes finalize in
+/// reverse, so the listener is always gone before the stream closes.
+pub fn observe(env: u64, effect: u64, bus: u64, book: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let open = Callbacks.open()
+    let cap = capture(env, effect, bus)?
+    core.napi.js_set(env, cap, "book", book)?
+    let run = core.napi.js_closure(env, open, cap, 0)?
+    core.napi.js_method(env, effect, "suspend", [run])?
+}
+
+priv fn open(env: u64, info: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let args: [u64; 1] = [0]
+    let cap = core.napi.js_enter(env, info, mut args)?
+    let effect = core.napi.js_get(env, cap, "effect")?
+    let (stop, listen) = (Callbacks.stop(), Callbacks.listen())
+    let first = core.napi.js_method(env, effect, "addFinalizer", [core.napi.js_closure(env, stop, cap, 0)?])?
+    core.napi.js_method(env, effect, "flatMap", [first, core.napi.js_closure(env, listen, cap, 0)?])?
+}
+
+// () => Effect.sync(stop)
+priv fn stop(env: u64, info: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let args: [u64; 1] = [0]
+    let cap = core.napi.js_enter(env, info, mut args)?
+    let effect = core.napi.js_get(env, cap, "effect")?
+    let publish = Callbacks.publish()
+    // Without an event the same callback closes the stream.
+    let none = capture(env, effect, core.napi.js_null(env))?
+    core.napi.js_method(env, effect, "sync", [core.napi.js_closure(env, publish, none, 0)?])?
+}
+
+priv fn listen(env: u64, info: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let args: [u64; 1] = [0]
+    let cap = core.napi.js_enter(env, info, mut args)?
+    let effect = core.napi.js_get(env, cap, "effect")?
+    let bus = core.napi.js_get(env, cap, "value")?
+    let (event, retain) = (Callbacks.event(), Callbacks.retain())
+    let subscribed = core.napi.js_method(env, bus, "listen", [core.napi.js_closure(env, event, cap, 1)?])?
+    core.napi.js_method(env, effect, "flatMap", [subscribed, core.napi.js_closure(env, retain, cap, 1)?])?
+}
+
+// event => Effect.sync(() => publish(event))
+priv fn event(env: u64, info: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let args: [u64; 1] = [0]
+    let cap = core.napi.js_enter(env, info, mut args)?
+    let effect = core.napi.js_get(env, cap, "effect")?
+    let publish = Callbacks.publish()
+    let own = capture(env, effect, args[0])?
+    core.napi.js_set(env, own, "book", core.napi.js_get(env, cap, "book")?)?
+    core.napi.js_method(env, effect, "sync", [core.napi.js_closure(env, publish, own, 0)?])?
+}
+
+priv fn publish(env: u64, info: u64) -> u64 needs { core.napi.Napi, core.wire.Channel } fails { core.napi.Thrown } {
+    let args: [u64; 1] = [0]
+    let cap = core.napi.js_enter(env, info, mut args)?
+    let event = core.napi.js_get(env, cap, "value")?
+    if core.napi.js_type(env, event)? == .Null {
+        core.wire.wire_stop()
+    } else {
+        let book = core.napi.js_u64(env, core.napi.js_get(env, cap, "book")?)? ?? 0
+        if book == 0 { core.wire.wire_stop(); return core.napi.js_undefined(env) }
+        observe_activity(env, book, event)
+        core.wire.wire_publish(env, event)
+    }
+    core.napi.js_undefined(env)
+}
+
+// unsubscribe => Effect.addFinalizer(() => unsubscribe)
+priv fn retain(env: u64, info: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let args: [u64; 1] = [0]
+    let cap = core.napi.js_enter(env, info, mut args)?
+    let effect = core.napi.js_get(env, cap, "effect")?
+    let value = Callbacks.value()
+    core.napi.js_method(env, effect, "addFinalizer", [core.napi.js_closure(env, value, capture(env, effect, args[0])?, 0)?])?
+}
+
+priv fn value(env: u64, info: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let args: [u64; 1] = [0]
+    let cap = core.napi.js_enter(env, info, mut args)?
+    core.napi.js_get(env, cap, "value")?
+}
+
+@c_fn("oc_cb_turns_open")
+pub fn cb_open(env: u64, info: u64) -> u64 {
+    provide { core.napi.Napi, Callbacks } { try { open(env, info)? } catch { core.napi.Thrown {} => 0 } }
+}
+
+@c_fn("oc_cb_turns_listen")
+pub fn cb_listen(env: u64, info: u64) -> u64 {
+    provide { core.napi.Napi, Callbacks } { try { listen(env, info)? } catch { core.napi.Thrown {} => 0 } }
+}
+
+@c_fn("oc_cb_turns_stop")
+pub fn cb_stop(env: u64, info: u64) -> u64 {
+    provide { core.napi.Napi, Callbacks } { try { stop(env, info)? } catch { core.napi.Thrown {} => 0 } }
+}
+
+@c_fn("oc_cb_turns_event")
+pub fn cb_event(env: u64, info: u64) -> u64 {
+    provide { core.napi.Napi, Callbacks } { try { event(env, info)? } catch { core.napi.Thrown {} => 0 } }
+}
+
+@c_fn("oc_cb_turns_publish")
+pub fn cb_publish(env: u64, info: u64) -> u64 {
+    provide { core.napi.Napi, core.wire.Channel } { try { publish(env, info)? } catch { core.napi.Thrown {} => 0 } }
+}
+
+@c_fn("oc_cb_turns_retain")
+pub fn cb_retain(env: u64, info: u64) -> u64 {
+    provide { core.napi.Napi, Callbacks } { try { retain(env, info)? } catch { core.napi.Thrown {} => 0 } }
+}
+
+@c_fn("oc_cb_turns_value")
+pub fn cb_value(env: u64, info: u64) -> u64 {
+    provide { core.napi.Napi, Callbacks } { try { value(env, info)? } catch { core.napi.Thrown {} => 0 } }
+}

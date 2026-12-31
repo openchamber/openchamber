@@ -1,0 +1,9 @@
+namespace ocplugins
+
+test "the sealed folder is denied whether or not a plugin is off" {
+    let sealed = r#"{"action":"tool.use","resource":"edit:/p/speech-models","effect":"deny"},{"action":"tool.use","resource":"edit:/p/speech-models/*","effect":"deny"}"#
+    let none = std.json.Value.parse(denial_config([], "/p/speech-models") ?? "")?
+    assert none.encode() == "{\"policies\":[$sealed]}"
+    let one = std.json.Value.parse(denial_config(["plugin:a"], "/p/speech-models") ?? "")?
+    assert one.encode() == "{\"policies\":[{\"action\":\"integration.use\",\"resource\":\"plugin:a\",\"effect\":\"deny\"},$sealed]}"
+}

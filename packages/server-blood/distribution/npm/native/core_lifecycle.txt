@@ -1,0 +1,6 @@
+life.version core_life_version call
+life.failure core_life_failure call
+life.state core_life_state call
+life.gate core_life_gate call
+life.recheck core_life_recheck call
+life.health core_life_health call

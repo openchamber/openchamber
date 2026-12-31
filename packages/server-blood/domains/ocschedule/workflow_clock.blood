@@ -1,0 +1,83 @@
+namespace ocschedule
+
+// Workflow cron is armed from wall time, not from a task's persisted owed
+// slot. Only the running timer remembers an overdue occurrence.
+pub struct WorkflowClock {
+    pub due: u64
+    expression: str
+    transitions: Vec<ZoneChange>
+}
+
+priv struct ZoneChange { at: u64, offset: i64 }
+
+priv fn zone_word(bytes: [u8], at: u64) -> u64 {
+    let value: u64 = 0
+    for i in at..at+4 { value = value * 256 + bytes[i].to_u64() }
+    value
+}
+
+// Read the signed 32-bit TZif compatibility block. Never extrapolate it
+// into the period covered only by the 64-bit table and POSIX footer.
+priv fn workflow_zone(zone: str) -> Option<Vec<ZoneChange>> needs { std.sys.Fs } {
+    let changes: Vec<ZoneChange> = [ZoneChange { at: 0, offset: 0 }]
+    if zone == "UTC" || zone == "Etc/UTC" || zone == "GMT" { return .Some(move changes) }
+    if zone.is_empty() || zone.len() > 128 || zone.starts_with("/") || zone.contains("//") { return .None }
+    for c in zone.chars() {
+        if !(c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 ||
+            c == 95 || c == 45 || c == 43 || c == 47) { return .None }
+    }
+    let raw = std.sys.Fs.read("/usr/share/zoneinfo/$zone") ?? return .None
+    if raw.len() < 44 || raw.len() > 1048576 || zone_word(raw,0) != 0x545a6966 { return .None }
+    let count = zone_word(raw,32)
+    let types = zone_word(raw,36)
+    let table = 44 + count * 5
+    if types == 0 || types > 256 || table + types * 6 > raw.len() { return .None }
+    if count == 0 && (types != 1 || zone_word(raw,table) == 0) { return .None }
+    for i in 0..=count {
+        let index = if i == 0 { 0 } else { raw[44 + count * 4 + i - 1].to_u64() }
+        if index >= types { return .None }
+        let seconds = zone_word(raw,table + index * 6).to_i64()
+        if seconds >= 2147483648 { seconds -= 4294967296 }
+        if seconds < -86400 || seconds > 86400 { return .None }
+        let stamp = if i == 0 { 0 } else { zone_word(raw,44 + (i - 1) * 4) }
+        if stamp >= 2147483648 || stamp == 0 { changes[0].offset = seconds * 1000 }
+        else { changes.push(ZoneChange { at: stamp * 1000, offset: seconds * 1000 }) }
+    }
+    .Some(move changes)
+}
+
+priv fn WorkflowClock.next(clock: WorkflowClock, from: u64) -> Option<u64> {
+    if from < 86400000 || from >= 2147483648000 { return .None }
+    let offset: i64 = 0
+    for change in clock.transitions {
+        if change.at > from { break }
+        offset = change.offset
+    }
+    let civil = cron_next(clock.expression,(from.to_i64() + offset).to_u64())?.to_i64()
+    // At a fold take the first matching local hour. In a gap keep the
+    // previous offset, shifting a missing wall minute forward by the gap.
+    for change in clock.transitions {
+        if change.at <= from { continue }
+        if civil < change.at.to_i64() + offset || civil < change.at.to_i64() + change.offset { break }
+        offset = change.offset
+    }
+    let result = civil - offset
+    if result <= from.to_i64() || result >= 2147483648000 { return .None }
+    .Some(result.to_u64())
+}
+
+pub fn WorkflowClock.arm(expression: str, zone: str, now: u64) -> Option<WorkflowClock> needs { std.sys.Fs } {
+    if expression.split(" ").filter({ part => !part.is_empty() }).len() != 5 { return .None }
+    let clock = WorkflowClock { expression: expression.clone(), transitions: workflow_zone(zone)?, due: 0 }
+    clock.due = clock.next(now)?
+    .Some(move clock)
+}
+
+// One callback per due time, including after sleep. A disconnected
+// callback advances the clock without claiming that occurrence.
+pub fn WorkflowClock.poll(mut clock: WorkflowClock, now: u64, connected: bool) -> Option<u64> {
+    let at = clock.due
+    if at == 0 || now < at { return .None }
+    clock.due = clock.next(at + 1000) ?? 0
+    if connected { .Some(at) } else { .None }
+}

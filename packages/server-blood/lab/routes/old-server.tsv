@@ -1,0 +1,1162 @@
+group	method	path	old source at ee5b826bb2	seen	registered in Blood
+01 sign-in and server frame	POST	/api/auth/reset	packages/web/server/lib/server-frame/core-routes.ts:466	live	yes
+01 sign-in and server frame	POST	/api/client-auth/account-grant/redeem	packages/web/server/lib/client-auth/account-grant-routes.ts:51	code only	yes
+01 sign-in and server frame	DELETE	/api/client-auth/clients	packages/web/server/lib/server-frame/core-routes.ts:514	live	yes
+01 sign-in and server frame	GET	/api/client-auth/clients	packages/web/server/lib/server-frame/core-routes.ts:468	live	yes
+01 sign-in and server frame	POST	/api/client-auth/clients	packages/web/server/lib/server-frame/core-routes.ts:482	live	yes
+01 sign-in and server frame	DELETE	/api/client-auth/clients/{}	packages/web/server/lib/server-frame/core-routes.ts:494	live	yes
+01 sign-in and server frame	PATCH	/api/client-auth/clients/{}	packages/web/server/lib/client-auth/agents-off-route.ts:14	live	yes
+01 sign-in and server frame	POST	/api/client-auth/clients/hub-exchange	packages/web/server/lib/client-auth/hub-exchange-route.ts:16	live	yes
+01 sign-in and server frame	GET	/api/client-auth/connection/candidates	packages/web/server/lib/server-frame/core-routes.ts:557	live	yes
+01 sign-in and server frame	POST	/api/client-auth/pairing/redeem	packages/web/server/lib/client-auth/pairing-redemption-route.ts:40	live	yes
+01 sign-in and server frame	GET	/api/client-auth/pairing/sessions	packages/web/server/lib/server-frame/core-routes.ts:596	live	yes
+01 sign-in and server frame	POST	/api/client-auth/pairing/sessions	packages/web/server/lib/server-frame/core-routes.ts:530	live	yes
+01 sign-in and server frame	DELETE	/api/client-auth/pairing/sessions/{}	packages/web/server/lib/server-frame/core-routes.ts:604	live	yes
+01 sign-in and server frame	GET	/api/client-auth/pairing/transports	packages/web/server/lib/server-frame/core-routes.ts:589	live	yes
+01 sign-in and server frame	POST	/api/config/reload	packages/web/server/lib/server-frame/core-routes.ts:712	live	yes
+01 sign-in and server frame	GET	/api/desktop/work	packages/web/server/lib/desktop-host/work.ts:216	code only	yes
+01 sign-in and server frame	GET	/api/diagnostics/local-files	packages/web/server/lib/server-frame/core-routes.ts:188	live	yes
+01 sign-in and server frame	GET	/api/diagnostics/opencode-load	packages/web/server/lib/server-frame/core-routes.ts:197	live	yes
+01 sign-in and server frame	GET	/api/openchamber/enterprise-policy	packages/web/server/lib/self-update/openchamber-routes.ts:241	live	yes
+01 sign-in and server frame	GET	/api/openchamber/models-metadata	packages/web/server/lib/self-update/openchamber-routes.ts:726	live	yes
+01 sign-in and server frame	PUT	/api/openchamber/node/icon	packages/web/server/lib/node-self/routes.ts:149	live	?
+01 sign-in and server frame	GET	/api/openchamber/node/outbox	packages/web/server/lib/node-self/routes.ts:130	live	?
+01 sign-in and server frame	POST	/api/openchamber/node/outbox/ack	packages/web/server/lib/node-self/routes.ts:140	live	?
+01 sign-in and server frame	GET	/api/openchamber/node/projects	packages/web/server/lib/node-self/routes.ts:117	live	yes
+01 sign-in and server frame	POST	/api/openchamber/node/projects/files	packages/web/server/lib/node-self/satellite-routes.ts:128	live	?
+01 sign-in and server frame	POST	/api/openchamber/node/projects/files/copy	packages/web/server/lib/node-self/satellite-routes.ts:128	live	?
+01 sign-in and server frame	GET	/api/openchamber/node/projects/files/key	packages/web/server/lib/node-self/satellite-routes.ts:93	live	yes
+01 sign-in and server frame	POST	/api/openchamber/node/projects/files/sealed-copy	packages/web/server/lib/node-self/satellite-routes.ts:129	live	yes
+01 sign-in and server frame	PUT	/api/openchamber/node/satellite/projects	packages/web/server/lib/node-self/satellite-routes.ts:79	live	yes
+01 sign-in and server frame	PUT	/api/openchamber/node/slots	packages/web/server/lib/node-self/routes.ts:159	live	yes
+01 sign-in and server frame	GET	/api/openchamber/node/status	packages/web/server/lib/node-self/routes.ts:107	live	yes
+01 sign-in and server frame	POST	/api/openchamber/node/workflow-agent	packages/web/server/lib/node-self/workflow-agents.ts:397	live	?
+01 sign-in and server frame	GET	/api/openchamber/realtime-proxy/sse	packages/web/server/lib/realtime-proxy.ts:212	code only	?
+01 sign-in and server frame	GET	/api/openchamber/release-notes	packages/web/server/lib/self-update/openchamber-routes.ts:343	live	yes
+01 sign-in and server frame	GET	/api/openchamber/space-task-title	packages/web/server/runtime.ts:2477	live	yes
+01 sign-in and server frame	GET	/api/openchamber/tunnel/check	packages/web/server/lib/tunnels/routes.ts:224	live	yes
+01 sign-in and server frame	GET	/api/openchamber/tunnel/doctor	packages/web/server/lib/tunnels/routes.ts:333	live	yes
+01 sign-in and server frame	POST	/api/openchamber/tunnel/doctor	packages/web/server/lib/tunnels/routes.ts:332	live	yes
+01 sign-in and server frame	PUT	/api/openchamber/tunnel/managed-remote-token	packages/web/server/lib/tunnels/routes.ts:434	live	yes
+01 sign-in and server frame	GET	/api/openchamber/tunnel/providers	packages/web/server/lib/tunnels/routes.ts:335	live	yes
+01 sign-in and server frame	POST	/api/openchamber/tunnel/start	packages/web/server/lib/tunnels/routes.ts:459	live	yes
+01 sign-in and server frame	GET	/api/openchamber/tunnel/status	packages/web/server/lib/tunnels/routes.ts:340	live	yes
+01 sign-in and server frame	POST	/api/openchamber/tunnel/stop	packages/web/server/lib/tunnels/routes.ts:616	live	yes
+01 sign-in and server frame	GET	/api/openchamber/update-check	packages/web/server/lib/self-update/openchamber-routes.ts:257	live	yes
+01 sign-in and server frame	POST	/api/openchamber/update-install	packages/web/server/lib/self-update/openchamber-routes.ts:359	live	yes
+01 sign-in and server frame	GET	/api/openchamber/update-shells	packages/web/server/lib/self-update/openchamber-routes.ts:251	live	?
+01 sign-in and server frame	GET	/api/passkeys	packages/web/server/lib/server-frame/core-routes.ts:458	live	yes
+01 sign-in and server frame	DELETE	/api/passkeys/{}	packages/web/server/lib/server-frame/core-routes.ts:459	live	yes
+01 sign-in and server frame	PATCH	/api/passkeys/{}	packages/web/server/lib/server-frame/core-routes.ts:460	live	yes
+01 sign-in and server frame	POST	/api/session	packages/web/server/lib/node-self/satellite-routes.ts:131	live	yes
+01 sign-in and server frame	GET	/api/system/free-port	packages/web/server/lib/server-frame/free-port-route.ts:38	live	yes
+01 sign-in and server frame	GET	/api/system/info	packages/web/server/lib/server-frame/core-routes.ts:252	live	yes
+01 sign-in and server frame	POST	/api/system/probe-url	packages/web/server/lib/server-frame/core-routes.ts:671	live	yes
+01 sign-in and server frame	POST	/api/system/shutdown	packages/web/server/lib/server-frame/core-routes.ts:239	live	?
+01 sign-in and server frame	GET	/api/version	packages/web/server/lib/server-frame/core-routes.ts:209	live	yes
+01 sign-in and server frame	GET	/api/zen/models	packages/web/server/lib/self-update/openchamber-routes.ts:745	live	?
+01 sign-in and server frame	DELETE	/auth/account/browser	packages/web/server/lib/ui-auth/account-browser.ts:271	code only	yes
+01 sign-in and server frame	GET	/auth/account/browser	packages/web/server/lib/ui-auth/account-browser.ts:196	code only	yes
+01 sign-in and server frame	POST	/auth/account/browser/enrolment	packages/web/server/lib/ui-auth/account-browser.ts:214	code only	yes
+01 sign-in and server frame	POST	/auth/account/browser/enrolment/reveal	packages/web/server/lib/ui-auth/account-browser.ts:229	code only	yes
+01 sign-in and server frame	POST	/auth/account/browser/keys	packages/web/server/lib/ui-auth/account-browser.ts:198	code only	yes
+01 sign-in and server frame	POST	/auth/account/browser/prove	packages/web/server/lib/ui-auth/account-browser.ts:236	code only	yes
+01 sign-in and server frame	GET	/auth/account/callback	packages/web/server/lib/ui-auth/account-login.ts:176	code only	yes
+01 sign-in and server frame	GET	/auth/account/start	packages/web/server/lib/ui-auth/account-login.ts:146	code only	yes
+01 sign-in and server frame	POST	/auth/passkey/authenticate/options	packages/web/server/lib/server-frame/core-routes.ts:426	live	yes
+01 sign-in and server frame	POST	/auth/passkey/authenticate/verify	packages/web/server/lib/server-frame/core-routes.ts:434	live	yes
+01 sign-in and server frame	POST	/auth/passkey/register/options	packages/web/server/lib/server-frame/core-routes.ts:456	live	yes
+01 sign-in and server frame	POST	/auth/passkey/register/verify	packages/web/server/lib/server-frame/core-routes.ts:457	live	yes
+01 sign-in and server frame	GET	/auth/passkey/status	packages/web/server/lib/server-frame/core-routes.ts:418	live	yes
+01 sign-in and server frame	GET	/auth/session	packages/web/server/lib/server-frame/core-routes.ts:400	live	yes
+01 sign-in and server frame	POST	/auth/session	packages/web/server/lib/server-frame/core-routes.ts:402	live	yes
+01 sign-in and server frame	POST	/auth/url-token	packages/web/server/lib/server-frame/core-routes.ts:410	live	yes
+01 sign-in and server frame	GET	/connect	packages/web/server/lib/server-frame/core-routes.ts:642	live	yes
+01 sign-in and server frame	GET	/health	packages/web/server/lib/server-frame/health-route.ts:68	live	yes
+01 sign-in and server frame	GET	/robots.txt	packages/web/server/runtime.ts:2295	live	?
+02 settings and appearance	GET	/api/config/machine-classification		live	yes
+02 settings and appearance	PUT	/api/config/machine-classification/classifier		live	yes
+02 settings and appearance	DELETE	/api/config/machine-classification/classifier/custom		live	yes
+02 settings and appearance	PUT	/api/config/machine-classification/classifier/custom		live	yes
+02 settings and appearance	DELETE	/api/config/machine-classification/classifier/gemini		live	yes
+02 settings and appearance	PUT	/api/config/machine-classification/classifier/gemini		live	yes
+02 settings and appearance	PUT	/api/config/machine-classification/classifier/gemini/model		live	yes
+02 settings and appearance	POST	/api/config/machine-classification/classifier/test		live	yes
+02 settings and appearance	DELETE	/api/config/machine-classification/token		live	yes
+02 settings and appearance	PUT	/api/config/machine-classification/token		live	yes
+02 settings and appearance	GET	/api/config/model-visibility	packages/web/server/lib/settings/model-visibility.ts:14	live	yes
+02 settings and appearance	PUT	/api/config/model-visibility	packages/web/server/lib/settings/model-visibility.ts:20	live	yes
+02 settings and appearance	GET	/api/config/provider-account-switch/{}	packages/web/server/lib/settings/provider-account-switch.ts:10	live	yes
+02 settings and appearance	PUT	/api/config/provider-account-switch/{}	packages/web/server/lib/settings/provider-account-switch.ts:18	live	yes
+02 settings and appearance	GET	/api/config/provider-icon/{}	packages/web/server/lib/appearance/provider-icon-routes.ts:12	live	yes
+02 settings and appearance	PUT	/api/config/provider-icon/{}	packages/web/server/lib/appearance/provider-icon-routes.ts:20	live	yes
+02 settings and appearance	GET	/api/config/themes	packages/web/server/lib/appearance/theme-routes.ts:24	live	yes
+02 settings and appearance	POST	/api/config/themes	packages/web/server/lib/appearance/theme-routes.ts:34	live	yes
+02 settings and appearance	DELETE	/api/config/themes/{}	packages/web/server/lib/appearance/theme-routes.ts:141	live	yes
+02 settings and appearance	GET	/api/config/themes/{}/background-image	packages/web/server/lib/appearance/theme-routes.ts:130	live	yes
+02 settings and appearance	GET	/api/config/themes/{}/font/{}	packages/web/server/lib/appearance/theme-routes.ts:132	live	yes
+02 settings and appearance	GET	/api/config/themes/{}/package	packages/web/server/lib/appearance/theme-routes.ts:96	live	yes
+02 settings and appearance	POST	/api/config/themes/catalog/package	packages/web/server/lib/appearance/theme-catalog.ts	live	yes
+02 settings and appearance	POST	/api/config/themes/catalog/search	packages/web/server/lib/appearance/theme-catalog.ts	live	yes
+02 settings and appearance	POST	/api/config/themes/package	packages/web/server/lib/appearance/theme-routes.ts:68	live	yes
+02 settings and appearance	POST	/api/config/themes/package/from-url	packages/web/server/lib/appearance/theme-routes.ts:82	live	yes
+02 settings and appearance	GET	/api/environment	packages/web/server/lib/environment/routes.ts:93	live	yes
+02 settings and appearance	PUT	/api/environment	packages/web/server/lib/environment/routes.ts:101	live	?
+02 settings and appearance	GET	/api/environment/claude-sign-in	packages/web/server/lib/environment/routes.ts:116	live	?
+02 settings and appearance	GET	/api/environment/projects/{}	packages/web/server/lib/environment/routes.ts:127	live	yes
+02 settings and appearance	PUT	/api/environment/projects/{}	packages/web/server/lib/environment/routes.ts:137	live	yes
+02 settings and appearance	POST	/api/environment/projects/{}/reload	packages/web/server/lib/environment/routes.ts:152	live	yes
+02 settings and appearance	DELETE	/api/magic-prompts	packages/web/server/lib/magic-prompts/routes.ts:66	live	yes
+02 settings and appearance	GET	/api/magic-prompts	packages/web/server/lib/magic-prompts/routes.ts:63	live	yes
+02 settings and appearance	DELETE	/api/magic-prompts/{}	packages/web/server/lib/magic-prompts/routes.ts:65	live	yes
+02 settings and appearance	PUT	/api/magic-prompts/{}	packages/web/server/lib/magic-prompts/routes.ts:64	live	yes
+02 settings and appearance	POST	/api/openchamber/agent-shell-environment	packages/web/server/lib/environment/agent-shell.ts:115	live	yes
+02 settings and appearance	DELETE	/api/projects/{}/icon	packages/web/server/lib/appearance/project-icon-routes.ts:365	live	yes
+02 settings and appearance	GET	/api/projects/{}/icon	packages/web/server/lib/appearance/project-icon-routes.ts:256	live	yes
+02 settings and appearance	PUT	/api/projects/{}/icon	packages/web/server/lib/appearance/project-icon-routes.ts:325	live	yes
+02 settings and appearance	POST	/api/projects/{}/icon/discover	packages/web/server/lib/appearance/project-icon-routes.ts:395	live	yes
+02 settings and appearance	DELETE	/api/provider/{}/logo	packages/web/server/lib/appearance/provider-logo-routes.ts:208	live	yes
+02 settings and appearance	GET	/api/provider/{}/logo	packages/web/server/lib/appearance/provider-logo-routes.ts:129	live	yes
+02 settings and appearance	PUT	/api/provider/{}/logo	packages/web/server/lib/appearance/provider-logo-routes.ts:176	live	yes
+02 settings and appearance	GET	/api/routing		live	yes
+02 settings and appearance	PUT	/api/routing		live	yes
+02 settings and appearance	PUT	/api/routing/classifier		live	yes
+02 settings and appearance	DELETE	/api/routing/classifier/custom		live	yes
+02 settings and appearance	PUT	/api/routing/classifier/custom		live	yes
+02 settings and appearance	DELETE	/api/routing/classifier/gemini		live	yes
+02 settings and appearance	PUT	/api/routing/classifier/gemini		live	yes
+02 settings and appearance	PUT	/api/routing/classifier/gemini/model		live	yes
+02 settings and appearance	POST	/api/routing/classifier/test		live	yes
+02 settings and appearance	DELETE	/api/routing/token		live	yes
+02 settings and appearance	PUT	/api/routing/token		live	yes
+02 settings and appearance	GET	/api/session-warming	packages/web/server/lib/session-warming/routes.ts:31	live	yes
+02 settings and appearance	PUT	/api/session-warming/duration	packages/web/server/lib/session-warming/routes.ts:47	live	yes
+02 settings and appearance	PUT	/api/session-warming/mode	packages/web/server/lib/session-warming/routes.ts:33	live	yes
+02 settings and appearance	PUT	/api/session-warming/sessions/{}	packages/web/server/lib/session-warming/routes.ts:62	live	yes
+02 settings and appearance	POST	/api/session/{}/command	packages/web/server/lib/routing/routes.ts:178	live	yes
+02 settings and appearance	POST	/api/session/{}/form/{}/reply	packages/web/server/lib/routing/routes.ts:178	live	yes
+02 settings and appearance	POST	/api/session/{}/model	packages/web/server/lib/routing/routes.ts:167	live	yes
+02 settings and appearance	POST	/api/session/{}/prompt	packages/web/server/lib/routing/routes.ts:178	live	yes
+02 settings and appearance	GET	/api/small-model	packages/web/server/lib/small-model/routes.ts:32	live	yes
+02 settings and appearance	POST	/api/small-model/generate	packages/web/server/lib/small-model/routes.ts:67	live	yes
+02 settings and appearance	GET	/manifest.webmanifest	packages/web/server/lib/appearance/pwa-manifest-routes.ts:220	code only	?
+03 OpenCode configuration and lifecycle	GET	/api/behavior/agents-md	packages/web/server/lib/opencode/routes.ts:615	live	yes
+03 OpenCode configuration and lifecycle	PUT	/api/behavior/agents-md	packages/web/server/lib/opencode/routes.ts:630	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/behavior/settings	packages/web/server/lib/opencode/settings-projections.ts:27	live	yes
+03 OpenCode configuration and lifecycle	PUT	/api/behavior/settings	packages/web/server/lib/opencode/settings-projections.ts:35	live	yes
+03 OpenCode configuration and lifecycle	DELETE	/api/config/agents/{}	packages/web/server/lib/opencode/config-entity-routes.ts:238	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/agents/{}	packages/web/server/lib/opencode/config-entity-routes.ts:129	live	yes
+03 OpenCode configuration and lifecycle	PATCH	/api/config/agents/{}	packages/web/server/lib/opencode/config-entity-routes.ts:208	live	yes
+03 OpenCode configuration and lifecycle	POST	/api/config/agents/{}	packages/web/server/lib/opencode/config-entity-routes.ts:184	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/agents/{}/config	packages/web/server/lib/opencode/config-entity-routes.ts:154	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/agents/{}/permissions	packages/web/server/lib/opencode/config-entity-routes.ts:170	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/command-configs	packages/web/server/lib/opencode/config-entity-routes.ts:384	live	yes
+03 OpenCode configuration and lifecycle	DELETE	/api/config/commands/{}	packages/web/server/lib/opencode/config-entity-routes.ts:464	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/commands/{}	packages/web/server/lib/opencode/config-entity-routes.ts:345	live	yes
+03 OpenCode configuration and lifecycle	PATCH	/api/config/commands/{}	packages/web/server/lib/opencode/config-entity-routes.ts:436	live	yes
+03 OpenCode configuration and lifecycle	POST	/api/config/commands/{}	packages/web/server/lib/opencode/config-entity-routes.ts:412	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/commands/{}/config	packages/web/server/lib/opencode/config-entity-routes.ts:370	live	yes
+03 OpenCode configuration and lifecycle	PUT	/api/config/compaction	packages/web/server/lib/opencode/behavior-config-routes.ts:119	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/disabled-agents	packages/web/server/lib/opencode/config-entity-routes.ts:116	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/external-opencode-plugin	packages/web/server/lib/opencode/external-plugin-bridge.ts:690	live	yes
+03 OpenCode configuration and lifecycle	DELETE	/api/config/external-opencode-plugin/global-config	packages/web/server/lib/opencode/external-plugin-bridge.ts:755	live	?
+03 OpenCode configuration and lifecycle	POST	/api/config/external-opencode-plugin/global-config	packages/web/server/lib/opencode/external-plugin-bridge.ts:721	live	?
+03 OpenCode configuration and lifecycle	GET	/api/config/machine-mcp	packages/web/server/lib/opencode/config-entity-routes.ts:257	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/machine-mcp/{}	packages/web/server/lib/opencode/config-entity-routes.ts:271	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/machine-plugins	packages/web/server/lib/opencode/plugin-routes.ts:165	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/machine-plugins/entry/{}	packages/web/server/lib/opencode/plugin-routes.ts:339	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/machine-plugins/file/{}	packages/web/server/lib/opencode/plugin-routes.ts:463	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/mcp	packages/web/server/lib/opencode/config-entity-routes.ts:257	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/mcp-apps	packages/web/server/lib/opencode/behavior-config-routes.ts	live	yes
+03 OpenCode configuration and lifecycle	PUT	/api/config/mcp-apps	packages/web/server/lib/opencode/behavior-config-routes.ts	live	yes
+03 OpenCode configuration and lifecycle	DELETE	/api/config/mcp/{}	packages/web/server/lib/opencode/config-entity-routes.ts:329	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/mcp/{}	packages/web/server/lib/opencode/config-entity-routes.ts:271	live	yes
+03 OpenCode configuration and lifecycle	PATCH	/api/config/mcp/{}	packages/web/server/lib/opencode/config-entity-routes.ts:307	live	yes
+03 OpenCode configuration and lifecycle	POST	/api/config/mcp/{}	packages/web/server/lib/opencode/config-entity-routes.ts:289	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/opencode-resolution	packages/web/server/lib/opencode/routes.ts:133	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/plugins	packages/web/server/lib/opencode/plugin-routes.ts:165	live	yes
+03 OpenCode configuration and lifecycle	POST	/api/config/plugins/entry	packages/web/server/lib/opencode/plugin-routes.ts:356	live	yes
+03 OpenCode configuration and lifecycle	DELETE	/api/config/plugins/entry/{}	packages/web/server/lib/opencode/plugin-routes.ts:392	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/plugins/entry/{}	packages/web/server/lib/opencode/plugin-routes.ts:339	live	yes
+03 OpenCode configuration and lifecycle	PATCH	/api/config/plugins/entry/{}	packages/web/server/lib/opencode/plugin-routes.ts:374	live	yes
+03 OpenCode configuration and lifecycle	PUT	/api/config/plugins/entry/{}/enabled	packages/web/server/lib/opencode/plugin-routes.ts:406	live	yes
+03 OpenCode configuration and lifecycle	POST	/api/config/plugins/file	packages/web/server/lib/opencode/plugin-routes.ts:480	live	yes
+03 OpenCode configuration and lifecycle	DELETE	/api/config/plugins/file/{}	packages/web/server/lib/opencode/plugin-routes.ts:523	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/plugins/file/{}	packages/web/server/lib/opencode/plugin-routes.ts:463	live	yes
+03 OpenCode configuration and lifecycle	PUT	/api/config/plugins/file/{}	packages/web/server/lib/opencode/plugin-routes.ts:500	live	yes
+03 OpenCode configuration and lifecycle	PUT	/api/config/plugins/file/{}/enabled	packages/web/server/lib/opencode/plugin-routes.ts:433	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/plugins/registry	packages/web/server/lib/opencode/plugin-routes.ts:180	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/settings	packages/web/server/lib/opencode/routes.ts:117	live	yes
+03 OpenCode configuration and lifecycle	PUT	/api/config/settings	packages/web/server/lib/opencode/routes.ts:302	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/skill-mcp	packages/web/server/lib/opencode/behavior-config-routes.ts	live	yes
+03 OpenCode configuration and lifecycle	PUT	/api/config/skill-mcp	packages/web/server/lib/opencode/behavior-config-routes.ts	live	yes
+03 OpenCode configuration and lifecycle	PUT	/api/config/skill-switch	packages/web/server/lib/opencode/skill-routes.ts:276	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/skills	packages/web/server/lib/opencode/skill-routes.ts:255	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/skills-catalog-settings	packages/web/server/lib/opencode/settings-projections.ts:27	live	yes
+03 OpenCode configuration and lifecycle	PUT	/api/config/skills-catalog-settings	packages/web/server/lib/opencode/settings-projections.ts:35	live	yes
+03 OpenCode configuration and lifecycle	DELETE	/api/config/skills/{}	packages/web/server/lib/opencode/skill-routes.ts:768	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/skills/{}	packages/web/server/lib/opencode/skill-routes.ts:582	live	yes
+03 OpenCode configuration and lifecycle	PATCH	/api/config/skills/{}	packages/web/server/lib/opencode/skill-routes.ts:663	live	yes
+03 OpenCode configuration and lifecycle	POST	/api/config/skills/{}	packages/web/server/lib/opencode/skill-routes.ts:640	live	yes
+03 OpenCode configuration and lifecycle	DELETE	/api/config/skills/{}/files/{}	packages/web/server/lib/opencode/skill-routes.ts:733	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/skills/{}/files/{}	packages/web/server/lib/opencode/skill-routes.ts:606	live	yes
+03 OpenCode configuration and lifecycle	PUT	/api/config/skills/{}/files/{}	packages/web/server/lib/opencode/skill-routes.ts:696	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/skills/catalog	packages/web/server/lib/opencode/skill-routes.ts:294	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/skills/catalog/identities	packages/web/server/lib/opencode/catalog-git-identities.ts:17	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/skills/catalog/source	packages/web/server/lib/opencode/skill-routes.ts:342	live	yes
+03 OpenCode configuration and lifecycle	POST	/api/config/skills/install	packages/web/server/lib/opencode/skill-routes.ts:491	live	yes
+03 OpenCode configuration and lifecycle	POST	/api/config/skills/scan	packages/web/server/lib/opencode/skill-routes.ts:452	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/snippets	packages/web/server/lib/opencode/config-entity-routes.ts:482	live	yes
+03 OpenCode configuration and lifecycle	DELETE	/api/config/snippets/{}	packages/web/server/lib/opencode/config-entity-routes.ts:574	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/snippets/{}	packages/web/server/lib/opencode/config-entity-routes.ts:509	live	yes
+03 OpenCode configuration and lifecycle	PATCH	/api/config/snippets/{}	packages/web/server/lib/opencode/config-entity-routes.ts:551	live	yes
+03 OpenCode configuration and lifecycle	POST	/api/config/snippets/{}	packages/web/server/lib/opencode/config-entity-routes.ts:530	live	yes
+03 OpenCode configuration and lifecycle	POST	/api/config/snippets/expand	packages/web/server/lib/opencode/config-entity-routes.ts:495	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/video-model	packages/web/server/lib/opencode/behavior-config-routes.ts:101	live	yes
+03 OpenCode configuration and lifecycle	PUT	/api/config/video-model	packages/web/server/lib/opencode/behavior-config-routes.ts:109	live	yes
+03 OpenCode configuration and lifecycle	PUT	/api/config/warming	packages/web/server/lib/opencode/behavior-config-routes.ts:58	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/config/websearch	packages/web/server/lib/opencode/behavior-config-routes.ts:18	live	yes
+03 OpenCode configuration and lifecycle	PUT	/api/config/websearch	packages/web/server/lib/opencode/behavior-config-routes.ts:39	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/event	packages/web/server/lib/opencode/proxy.ts:1034	live	?
+03 OpenCode configuration and lifecycle	GET	/api/global/event	packages/web/server/lib/opencode/proxy.ts:1029	live	?
+03 OpenCode configuration and lifecycle	POST	/api/integration/{}/connect/oauth	packages/web/server/lib/opencode/machine-oauth.ts:31	live	yes
+03 OpenCode configuration and lifecycle	DELETE	/api/integration/{}/connect/oauth/{}	packages/web/server/lib/opencode/machine-oauth.ts:57	live	yes
+03 OpenCode configuration and lifecycle	POST	/api/integration/{}/connect/oauth/{}/callback	packages/web/server/lib/opencode/machine-oauth.ts:61	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/mcp/oauth/{}/callback	packages/web/server/lib/opencode/mcp-oauth.ts:489	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/model	packages/web/server/lib/opencode/machine-catalog-view.ts:21	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/model/default	packages/web/server/lib/opencode/machine-catalog-view.ts:21	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/openchamber/settings/capability	packages/web/server/lib/opencode/machine-config-view.ts:36	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/openchamber/settings/catalog/model	packages/web/server/lib/opencode/machine-catalog-view.ts:22	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/openchamber/settings/catalog/model/default	packages/web/server/lib/opencode/machine-catalog-view.ts:22	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/openchamber/settings/catalog/provider	packages/web/server/lib/opencode/machine-catalog-view.ts:22	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/openchamber/settings/catalog/provider/{}	packages/web/server/lib/opencode/machine-catalog-view.ts:22	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/openchamber/settings/config-view	packages/web/server/lib/opencode/machine-config-view.ts:51	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/opencode/compatibility	packages/web/server/lib/opencode/routes.ts:144	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/opencode/health	packages/web/server/lib/opencode/routes.ts:265	live	yes
+03 OpenCode configuration and lifecycle	POST	/api/opencode/install-v2	packages/web/server/lib/opencode/routes.ts:150	live	yes
+03 OpenCode configuration and lifecycle	ALL	/api/opencode/trust	packages/web/server/lib/opencode/proxy.ts:425	live	yes
+03 OpenCode configuration and lifecycle	POST	/api/opencode/upgrade	packages/web/server/lib/opencode/routes.ts:169	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/opencode/upgrade-status	packages/web/server/lib/opencode/routes.ts:195	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/opencode/version	packages/web/server/lib/opencode/routes.ts:277	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/provider	packages/web/server/lib/opencode/machine-catalog-view.ts:21	live	yes
+03 OpenCode configuration and lifecycle	PUT	/api/provider	packages/web/server/lib/opencode/routes.ts:416	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/provider/{}	packages/web/server/lib/opencode/machine-catalog-view.ts:21	live	?
+03 OpenCode configuration and lifecycle	DELETE	/api/provider/{}/auth	packages/web/server/lib/opencode/routes.ts:547	live	yes
+03 OpenCode configuration and lifecycle	PUT	/api/provider/{}/disabled	packages/web/server/lib/opencode/routes.ts:342	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/provider/{}/labels/machine	packages/web/server/lib/opencode/machine-provider-setup.ts:17	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/provider/{}/removal-check	packages/web/server/lib/opencode/routes.ts:537	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/provider/{}/source	packages/web/server/lib/opencode/routes.ts:358	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/provider/{}/source/machine	packages/web/server/lib/opencode/routes.ts:358	live	yes
+03 OpenCode configuration and lifecycle	POST	/api/provider/accounts/{}/renew	packages/web/server/lib/opencode/routes.ts:479	live	yes
+03 OpenCode configuration and lifecycle	POST	/api/provider/create/machine	packages/web/server/lib/opencode/machine-provider-setup.ts:58	live	?
+03 OpenCode configuration and lifecycle	GET	/api/provider/disabled	packages/web/server/lib/opencode/routes.ts:333	live	yes
+03 OpenCode configuration and lifecycle	POST	/api/provider/discover-models	packages/web/server/lib/opencode/routes.ts:492	live	?
+03 OpenCode configuration and lifecycle	POST	/api/provider/discover-models/machine	packages/web/server/lib/opencode/machine-provider-setup.ts:45	live	?
+03 OpenCode configuration and lifecycle	POST	/api/provider/edit-connection/machine	packages/web/server/lib/opencode/machine-provider-setup.ts:27	live	?
+03 OpenCode configuration and lifecycle	POST	/api/provider/edit/machine	packages/web/server/lib/opencode/machine-provider-setup.ts:27	live	?
+03 OpenCode configuration and lifecycle	GET	/api/session	packages/web/server/lib/opencode/proxy.ts:956	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/session/{}	packages/web/server/lib/opencode/proxy.ts:984	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/session/{}/message	packages/web/server/lib/opencode/message-routes.ts:38	live	yes
+03 OpenCode configuration and lifecycle	GET	/api/session/{}/message/{}	packages/web/server/lib/opencode/message-routes.ts:30	live	?
+04 Git	POST	/api/git/apply-hunk	packages/web/server/lib/git/routes.ts:1091	live	yes
+04 Git	GET	/api/git/blame	packages/web/server/lib/git/range-routes.ts:127	live	yes
+04 Git	GET	/api/git/branch-base	packages/web/server/lib/git/range-routes.ts:143	live	yes
+04 Git	POST	/api/git/branch-push-status	packages/web/server/lib/git/routes.ts:1329	live	yes
+04 Git	DELETE	/api/git/branches	packages/web/server/lib/git/routes.ts:1368	live	yes
+04 Git	GET	/api/git/branches	packages/web/server/lib/git/routes.ts:1313	live	yes
+04 Git	POST	/api/git/branches	packages/web/server/lib/git/routes.ts:1346	live	yes
+04 Git	PUT	/api/git/branches/rename	packages/web/server/lib/git/routes.ts:1389	live	yes
+04 Git	POST	/api/git/canonicalize-worktree-state	packages/web/server/lib/git/routes.ts:1783	live	yes
+04 Git	POST	/api/git/change-id	packages/web/server/lib/git/routes.ts:1227	live	yes
+04 Git	GET	/api/git/check	packages/web/server/lib/git/routes.ts:600	live	yes
+04 Git	POST	/api/git/checkout	packages/web/server/lib/git/routes.ts:1417	live	yes
+04 Git	POST	/api/git/checkout-commit	packages/web/server/lib/git/routes.ts:1455	live	yes
+04 Git	POST	/api/git/cherry-pick	packages/web/server/lib/git/routes.ts:1456	live	yes
+04 Git	POST	/api/git/commit	packages/web/server/lib/git/index-write-routes.ts:45	live	yes
+04 Git	GET	/api/git/commit-diff	packages/web/server/lib/git/routes.ts:1844	live	yes
+04 Git	GET	/api/git/commit-file-diff	packages/web/server/lib/git/routes.ts:1863	live	yes
+04 Git	GET	/api/git/commit-files	packages/web/server/lib/git/routes.ts:1825	live	yes
+04 Git	POST	/api/git/commit-summaries	packages/web/server/lib/git/routes.ts:900	live	yes
+04 Git	GET	/api/git/conflict-details	packages/web/server/lib/git/routes.ts:1297	live	yes
+04 Git	GET	/api/git/contributor-destinations	packages/web/server/lib/git/routes.ts:368	live	yes
+04 Git	POST	/api/git/contributor-destinations	packages/web/server/lib/git/routes.ts:357	live	yes
+04 Git	GET	/api/git/current-identity	packages/web/server/lib/git/routes.ts:747	live	yes
+04 Git	GET	/api/git/diff	packages/web/server/lib/git/routes.ts:957	live	yes
+04 Git	POST	/api/git/diffs	packages/web/server/lib/git/routes.ts:992	live	yes
+04 Git	POST	/api/git/fetch	packages/web/server/lib/git/routes.ts:1185	live	yes
+04 Git	GET	/api/git/file-diff	packages/web/server/lib/git/routes.ts:1024	live	yes
+04 Git	GET	/api/git/global-identity	packages/web/server/lib/git/routes.ts:589	live	yes
+04 Git	GET	/api/git/has-local-identity	packages/web/server/lib/git/routes.ts:763	live	yes
+04 Git	GET	/api/git/identities	packages/web/server/lib/git/routes.ts:540	live	yes
+04 Git	POST	/api/git/identities	packages/web/server/lib/git/routes.ts:556	live	yes
+04 Git	DELETE	/api/git/identities/{}	packages/web/server/lib/git/routes.ts:578	live	yes
+04 Git	PUT	/api/git/identities/{}	packages/web/server/lib/git/routes.ts:567	live	yes
+04 Git	POST	/api/git/integrate/abort	packages/web/server/lib/git/routes.ts:916	live	yes
+04 Git	POST	/api/git/integrate/cherry-pick-status	packages/web/server/lib/git/routes.ts:916	live	yes
+04 Git	POST	/api/git/integrate/conflict-details	packages/web/server/lib/git/routes.ts:916	live	yes
+04 Git	POST	/api/git/integrate/conflicts	packages/web/server/lib/git/routes.ts:916	live	yes
+04 Git	POST	/api/git/integrate/continue	packages/web/server/lib/git/routes.ts:916	live	yes
+04 Git	POST	/api/git/integrate/plan	packages/web/server/lib/git/routes.ts:916	live	yes
+04 Git	POST	/api/git/integrate/run	packages/web/server/lib/git/routes.ts:916	live	yes
+04 Git	GET	/api/git/log	packages/web/server/lib/git/routes.ts:1798	live	yes
+04 Git	POST	/api/git/managed-ssh-credentials	packages/web/server/lib/git/routes.ts:279	live	yes
+04 Git	POST	/api/git/merge	packages/web/server/lib/git/routes.ts:1276	live	yes
+04 Git	POST	/api/git/merge/abort	packages/web/server/lib/git/routes.ts:1293	live	yes
+04 Git	POST	/api/git/merge/continue	packages/web/server/lib/git/routes.ts:1295	live	yes
+04 Git	POST	/api/git/network-operations	packages/web/server/lib/git/routes.ts:348	live	yes
+04 Git	GET	/api/git/network-operations/{}	packages/web/server/lib/git/routes.ts:517	live	yes
+04 Git	POST	/api/git/network-operations/{}/cancel	packages/web/server/lib/git/routes.ts:528	live	yes
+04 Git	POST	/api/git/network-operations/{}/execute	packages/web/server/lib/git/routes.ts:506	live	yes
+04 Git	GET	/api/git/primary-root	packages/web/server/lib/git/routes.ts:870	live	yes
+04 Git	POST	/api/git/project-worktrees	packages/web/server/lib/git/routes.ts:713	live	yes
+04 Git	POST	/api/git/projects	packages/web/server/lib/git/routes.ts:651	live	yes
+04 Git	POST	/api/git/pull	packages/web/server/lib/git/routes.ts:1118	live	yes
+04 Git	POST	/api/git/push	packages/web/server/lib/git/routes.ts:1119	live	yes
+04 Git	GET	/api/git/range-diff	packages/web/server/lib/git/range-routes.ts:74	live	yes
+04 Git	GET	/api/git/range-file-versions	packages/web/server/lib/git/range-routes.ts:108	live	yes
+04 Git	GET	/api/git/range-files	packages/web/server/lib/git/range-routes.ts:164	live	yes
+04 Git	POST	/api/git/rebase	packages/web/server/lib/git/routes.ts:1243	live	yes
+04 Git	POST	/api/git/rebase/abort	packages/web/server/lib/git/routes.ts:1274	live	yes
+04 Git	POST	/api/git/rebase/continue	packages/web/server/lib/git/routes.ts:1294	live	yes
+04 Git	POST	/api/git/refresh-remote-ref	packages/web/server/lib/git/range-routes.ts:199	live	yes
+04 Git	DELETE	/api/git/remote-branches	packages/web/server/lib/git/routes.ts:1415	live	yes
+04 Git	GET	/api/git/remote-url	packages/web/server/lib/git/routes.ts:729	live	yes
+04 Git	DELETE	/api/git/remotes	packages/web/server/lib/git/routes.ts:1206	live	yes
+04 Git	GET	/api/git/remotes	packages/web/server/lib/git/routes.ts:1187	live	yes
+04 Git	POST	/api/git/repository-credential	packages/web/server/lib/git/repository-credential-runtime.ts:198	live	yes
+04 Git	POST	/api/git/reset-to-commit	packages/web/server/lib/git/routes.ts:1459	live	yes
+04 Git	POST	/api/git/revert	packages/web/server/lib/git/index-write-routes.ts:24	live	yes
+04 Git	POST	/api/git/revert-commit	packages/web/server/lib/git/routes.ts:1457	live	yes
+04 Git	POST	/api/git/set-identity	packages/web/server/lib/git/routes.ts:779	live	yes
+04 Git	POST	/api/git/stage	packages/web/server/lib/git/routes.ts	live	yes
+04 Git	POST	/api/git/stash	packages/web/server/lib/git/routes.ts:1145	live	yes
+04 Git	POST	/api/git/stash/apply	packages/web/server/lib/git/routes.ts	live	yes
+04 Git	POST	/api/git/stash/drop	packages/web/server/lib/git/routes.ts	live	yes
+04 Git	POST	/api/git/stash/pop	packages/web/server/lib/git/routes.ts:1173	live	yes
+04 Git	GET	/api/git/stashes	packages/web/server/lib/git/routes.ts:1121	live	yes
+04 Git	POST	/api/git/stashes/file-counts	packages/web/server/lib/git/routes.ts:1133	live	yes
+04 Git	GET	/api/git/status	packages/web/server/lib/git/routes.ts:833	live	yes
+04 Git	POST	/api/git/status/batch	packages/web/server/lib/git/status-batch.ts:23	live	yes
+04 Git	GET	/api/git/toplevel	packages/web/server/lib/git/routes.ts:885	live	yes
+04 Git	POST	/api/git/unstage	packages/web/server/lib/git/routes.ts	live	yes
+04 Git	POST	/api/git/validate-directory	packages/web/server/lib/git/routes.ts:1765	live	yes
+04 Git	GET	/api/git/worktree-type	packages/web/server/lib/git/routes.ts:1750	live	yes
+04 Git	DELETE	/api/git/worktrees	packages/web/server/lib/git/routes.ts:1620	live	yes
+04 Git	GET	/api/git/worktrees	packages/web/server/lib/git/routes.ts:1481	live	yes
+04 Git	POST	/api/git/worktrees	packages/web/server/lib/git/routes.ts:1562	live	yes
+04 Git	DELETE	/api/git/worktrees/archives	packages/web/server/lib/git/routes.ts:1739	live	yes
+04 Git	GET	/api/git/worktrees/archives	packages/web/server/lib/git/routes.ts:1695	live	yes
+04 Git	POST	/api/git/worktrees/archives	packages/web/server/lib/git/routes.ts:1706	live	yes
+04 Git	POST	/api/git/worktrees/archives/restore	packages/web/server/lib/git/routes.ts:1728	live	yes
+04 Git	GET	/api/git/worktrees/bootstrap-status	packages/web/server/lib/git/routes.ts:1600	live	yes
+04 Git	DELETE	/api/git/worktrees/checked	packages/web/server/lib/git/routes.ts:1620	live	yes
+04 Git	GET	/api/git/worktrees/checkout-trust	packages/web/server/lib/git/routes.ts:449	live	yes
+04 Git	POST	/api/git/worktrees/checkout-trust	packages/web/server/lib/git/routes.ts:474	live	yes
+04 Git	PUT	/api/git/worktrees/pin	packages/web/server/lib/git/routes.ts:1521	live	yes
+04 Git	POST	/api/git/worktrees/preview	packages/web/server/lib/git/routes.ts:1584	live	yes
+04 Git	POST	/api/git/worktrees/snapshot	packages/web/server/lib/git/routes.ts:1670	live	yes
+04 Git	GET	/api/git/worktrees/submodule-work	packages/web/server/lib/git/range-routes.ts:186	live	yes
+04 Git	POST	/api/git/worktrees/teardown	packages/web/server/lib/git/routes.ts:1651	live	yes
+04 Git	PUT	/api/git/worktrees/title	packages/web/server/lib/git/routes.ts:1503	live	yes
+04 Git	POST	/api/git/worktrees/validate	packages/web/server/lib/git/routes.ts:1539	live	yes
+05 files, terminal and preview	POST	/api/browser-control/active	packages/web/server/lib/browser-control/routes.ts:33	live	yes
+05 files, terminal and preview	POST	/api/browser-control/capture-result	packages/web/server/lib/browser-control/routes.ts:95	live	yes
+05 files, terminal and preview	POST	/api/browser-control/claim	packages/web/server/lib/browser-control/routes.ts:47	live	yes
+05 files, terminal and preview	POST	/api/browser-control/result	packages/web/server/lib/browser-control/routes.ts:94	live	yes
+05 files, terminal and preview	GET	/api/browser-control/uploads/{}/{}	packages/web/server/lib/browser-control/uploads.ts:101	live	yes
+05 files, terminal and preview	GET	/api/dev-servers	packages/web/server/lib/dev-servers/routes.ts:171	live	yes
+05 files, terminal and preview	WS	/api/dev-tunnel		socket	yes
+05 files, terminal and preview	POST	/api/fs/clone	packages/web/server/lib/fs/routes.ts:621	live	yes
+05 files, terminal and preview	POST	/api/fs/create	packages/web/server/lib/fs/text-file-routes.ts:95	live	yes
+05 files, terminal and preview	POST	/api/fs/delete	packages/web/server/lib/fs/removal-routes.ts:39	live	yes
+05 files, terminal and preview	GET	/api/fs/directory-stat	packages/web/server/lib/fs/routes.ts:727	live	yes
+05 files, terminal and preview	POST	/api/fs/directory-stats	packages/web/server/lib/fs/routes.ts:869	live	yes
+05 files, terminal and preview	POST	/api/fs/exec	packages/web/server/lib/fs/routes.ts:1383	live	yes
+05 files, terminal and preview	GET	/api/fs/exec/{}	packages/web/server/lib/fs/routes.ts:1423	live	yes
+05 files, terminal and preview	GET	/api/fs/find-by-name	packages/web/server/lib/fs/find-by-name-route.ts:12	live	yes
+05 files, terminal and preview	GET	/api/fs/find-in-files	packages/web/server/lib/fs/routes.ts:829	live	yes
+05 files, terminal and preview	GET	/api/fs/git-dirs	packages/web/server/lib/fs/routes.ts:1526	live	yes
+05 files, terminal and preview	GET	/api/fs/home	packages/web/server/lib/fs/routes.ts:570	live	yes
+05 files, terminal and preview	GET	/api/fs/list	packages/web/server/lib/fs/routes.ts:1437	live	yes
+05 files, terminal and preview	POST	/api/fs/mkdir	packages/web/server/lib/fs/routes.ts:590	live	yes
+05 files, terminal and preview	POST	/api/fs/preview	packages/web/server/lib/fs/routes.ts:1109	live	yes
+05 files, terminal and preview	GET	/api/fs/preview/{}/{}	packages/web/server/lib/fs/routes.ts:1147	live	?
+05 files, terminal and preview	GET	/api/fs/raw	packages/web/server/lib/fs/routes.ts:1059	live	yes
+05 files, terminal and preview	GET	/api/fs/read	packages/web/server/lib/fs/routes.ts:971	live	yes
+05 files, terminal and preview	POST	/api/fs/rename	packages/web/server/lib/fs/routes.ts:1317	live	yes
+05 files, terminal and preview	GET	/api/fs/reveal	packages/web/server/lib/fs/reveal-routes.ts:38	live	yes
+05 files, terminal and preview	POST	/api/fs/reveal	packages/web/server/lib/fs/reveal-routes.ts:52	live	yes
+05 files, terminal and preview	POST	/api/fs/reverted-folders/check-restore	packages/web/server/lib/fs/removal-routes.ts:71	live	yes
+05 files, terminal and preview	POST	/api/fs/reverted-folders/remove	packages/web/server/lib/fs/removal-routes.ts:81	live	?
+05 files, terminal and preview	GET	/api/fs/search	packages/web/server/lib/fs/routes.ts:758	live	yes
+05 files, terminal and preview	GET	/api/fs/stat	packages/web/server/lib/fs/routes.ts:912	live	yes
+05 files, terminal and preview	POST	/api/fs/upload	packages/web/server/lib/fs/routes.ts:1202	live	yes
+05 files, terminal and preview	POST	/api/fs/write	packages/web/server/lib/fs/text-file-routes.ts:60	live	yes
+05 files, terminal and preview	POST	/api/openchamber/sessions/{}/markdown-image-grants	packages/web/server/lib/markdown-image-grants/routes.ts:338	live	yes
+05 files, terminal and preview	DELETE	/api/terminal/{}	packages/web/server/lib/terminal/runtime.ts:906	live	yes
+05 files, terminal and preview	POST	/api/terminal/{}/appearance	packages/web/server/lib/terminal/runtime.ts:841	live	yes
+05 files, terminal and preview	POST	/api/terminal/{}/resize	packages/web/server/lib/terminal/runtime.ts:833	live	yes
+05 files, terminal and preview	POST	/api/terminal/{}/restart	packages/web/server/lib/terminal/runtime.ts:847	live	yes
+05 files, terminal and preview	POST	/api/terminal/create	packages/web/server/lib/terminal/runtime.ts:816	live	yes
+05 files, terminal and preview	POST	/api/terminal/force-kill	packages/web/server/lib/terminal/runtime.ts:907	live	yes
+05 files, terminal and preview	GET	/api/terminal/sessions	packages/web/server/lib/terminal/runtime.ts:798	live	yes
+05 files, terminal and preview	GET	/api/terminal/shells	packages/web/server/lib/terminal/runtime.ts:738	live	yes
+05 files, terminal and preview	POST	/api/terminal/touch	packages/web/server/lib/terminal/runtime.ts:802	live	yes
+05 files, terminal and preview	WS	/api/terminal/ws		socket	yes
+06 sessions, queue and drafts	GET	/api/auto-review	packages/web/server/lib/auto-review/runtime.ts:746	live	yes
+06 sessions, queue and drafts	POST	/api/auto-review/runs	packages/web/server/lib/auto-review/runtime.ts:755	live	yes
+06 sessions, queue and drafts	DELETE	/api/auto-review/runs/{}	packages/web/server/lib/auto-review/runtime.ts:763	live	yes
+06 sessions, queue and drafts	WS	/api/event/ws		socket	yes
+06 sessions, queue and drafts	WS	/api/global/event/ws		socket	yes
+06 sessions, queue and drafts	DELETE	/api/goals/objective/{}	packages/web/server/lib/session-goal/routes.ts:48	live	yes
+06 sessions, queue and drafts	GET	/api/goals/objective/{}	packages/web/server/lib/session-goal/routes.ts:39	live	yes
+06 sessions, queue and drafts	PUT	/api/goals/objective/{}	packages/web/server/lib/session-goal/routes.ts:17	live	yes
+06 sessions, queue and drafts	GET	/api/message-queue	packages/web/server/lib/message-queue/routes.ts:15	live	yes
+06 sessions, queue and drafts	DELETE	/api/message-queue/sessions/{}	packages/web/server/lib/message-queue/routes.ts:51	live	yes
+06 sessions, queue and drafts	DELETE	/api/message-queue/sessions/{}/enqueues/{}	packages/web/server/lib/message-queue/routes.ts:67	live	yes
+06 sessions, queue and drafts	POST	/api/message-queue/sessions/{}/items	packages/web/server/lib/message-queue/routes.ts:24	live	yes
+06 sessions, queue and drafts	DELETE	/api/message-queue/sessions/{}/items/{}	packages/web/server/lib/message-queue/routes.ts:75	live	yes
+06 sessions, queue and drafts	POST	/api/message-queue/sessions/{}/items/{}/take	packages/web/server/lib/message-queue/routes.ts:59	live	yes
+06 sessions, queue and drafts	PUT	/api/message-queue/sessions/{}/order	packages/web/server/lib/message-queue/routes.ts:43	live	yes
+06 sessions, queue and drafts	POST	/api/message-queue/sessions/{}/take	packages/web/server/lib/message-queue/routes.ts:35	live	yes
+06 sessions, queue and drafts	POST	/api/openchamber/agent-tool	packages/web/server/lib/agent-tool/runtime.ts:848	live	yes
+06 sessions, queue and drafts	POST	/api/openchamber/agent-tool/lead-compaction	packages/web/server/lib/session-lead/server.ts:443	live	?
+06 sessions, queue and drafts	POST	/api/openchamber/agent-tool/lead-review	packages/web/server/lib/session-lead/server.ts:437	live	?
+06 sessions, queue and drafts	POST	/api/openchamber/agent-tool/subagent-context	packages/web/server/lib/dispatch-results/subagent-context.ts:25	live	?
+06 sessions, queue and drafts	POST	/api/openchamber/control	packages/web/server/lib/openchamber-control/routes.ts:44	live	yes
+06 sessions, queue and drafts	GET	/api/openchamber/message-search	packages/web/server/lib/message-search/routes.ts:85	live	yes
+06 sessions, queue and drafts	DELETE	/api/openchamber/message-search/index	packages/web/server/lib/message-search/routes.ts:76	live	yes
+06 sessions, queue and drafts	GET	/api/openchamber/message-search/sessions	packages/web/server/lib/message-search/routes.ts:109	live	yes
+06 sessions, queue and drafts	GET	/api/openchamber/message-search/status	packages/web/server/lib/message-search/routes.ts:68	live	yes
+06 sessions, queue and drafts	POST	/api/openchamber/node/agent-action	packages/web/server/lib/openchamber-control/routes.ts:44	live	yes
+06 sessions, queue and drafts	POST	/api/openchamber/permission-evaluate	packages/web/server/lib/permission-auto-accept/hook.ts:180	live	?
+06 sessions, queue and drafts	POST	/api/openchamber/render/answer	packages/web/server/lib/openchamber-control/routes.ts:100	live	yes
+06 sessions, queue and drafts	GET	/api/openchamber/render/later	packages/web/server/lib/openchamber-control/routes.ts:109	live	yes
+06 sessions, queue and drafts	POST	/api/openchamber/secret/answer	packages/web/server/lib/openchamber-control/routes.ts:144	live	yes
+06 sessions, queue and drafts	GET	/api/openchamber/secret/connection	packages/web/server/lib/openchamber-control/routes.ts:142	live	yes
+06 sessions, queue and drafts	GET	/api/openchamber/secret/fields	packages/web/server/lib/openchamber-control/routes.ts:122	live	yes
+06 sessions, queue and drafts	POST	/api/openchamber/secret/forget-saved	packages/web/server/lib/openchamber-control/routes.ts:132	live	yes
+06 sessions, queue and drafts	GET	/api/openchamber/session-index/children	packages/web/server/lib/session-index/routes.ts:21	live	yes
+06 sessions, queue and drafts	POST	/api/openchamber/sessions	packages/web/server/lib/openchamber-sessions/routes.ts:1428	live	yes
+06 sessions, queue and drafts	POST	/api/openchamber/sessions/{}/delete-if-archived	packages/web/server/lib/openchamber-sessions/session-archive.ts:193	live	yes
+06 sessions, queue and drafts	POST	/api/openchamber/sessions/{}/fork	packages/web/server/lib/openchamber-sessions/routes.ts:1508	live	yes
+06 sessions, queue and drafts	POST	/api/openchamber/sessions/{}/links	packages/web/server/lib/openchamber-sessions/routes.ts:1484	live	yes
+06 sessions, queue and drafts	GET	/api/openchamber/sessions/{}/metadata	packages/web/server/lib/openchamber-sessions/routes.ts:1449	live	yes
+06 sessions, queue and drafts	POST	/api/openchamber/sessions/{}/metadata	packages/web/server/lib/openchamber-sessions/routes.ts:1461	live	yes
+06 sessions, queue and drafts	POST	/api/openchamber/sessions/{}/metadata/compare-and-set	packages/web/server/lib/openchamber-sessions/session-metadata-route.ts:44	live	yes
+06 sessions, queue and drafts	POST	/api/openchamber/sessions/{}/send	packages/web/server/lib/openchamber-sessions/routes.ts:1496	live	yes
+06 sessions, queue and drafts	POST	/api/openchamber/sessions/archive	packages/web/server/lib/openchamber-sessions/routes.ts:1440	live	yes
+06 sessions, queue and drafts	POST	/api/openchamber/sessions/unarchive	packages/web/server/lib/openchamber-sessions/routes.ts:1475	live	yes
+06 sessions, queue and drafts	GET	/api/permission-auto-accept	packages/web/server/lib/permission-auto-accept/legacy-clients.ts:123	live	yes
+06 sessions, queue and drafts	PUT	/api/permission-auto-accept/sessions/{}	packages/web/server/lib/permission-auto-accept/legacy-clients.ts:134	live	yes
+06 sessions, queue and drafts	GET	/api/session-drafts	packages/web/server/lib/session-drafts/routes.ts:370	live	yes
+06 sessions, queue and drafts	DELETE	/api/session-drafts/{}	packages/web/server/lib/session-drafts/routes.ts:453	live	yes
+06 sessions, queue and drafts	PUT	/api/session-drafts/{}	packages/web/server/lib/session-drafts/routes.ts:380	live	yes
+06 sessions, queue and drafts	GET	/api/session-drafts/{}/attachments/{}	packages/web/server/lib/session-drafts/routes.ts:472	live	yes
+06 sessions, queue and drafts	GET	/api/session-folders	packages/web/server/lib/session-folders/routes.ts:19	live	yes
+06 sessions, queue and drafts	PATCH	/api/session-folders	packages/web/server/lib/session-folders/routes.ts:59	live	yes
+06 sessions, queue and drafts	POST	/api/session-folders	packages/web/server/lib/session-folders/routes.ts:31	live	yes
+06 sessions, queue and drafts	POST	/api/session-knowledge/pin	packages/web/server/lib/session-knowledge/routes.ts:65	live	yes
+06 sessions, queue and drafts	GET	/api/session-knowledge/summary	packages/web/server/lib/session-knowledge/routes.ts:50	live	yes
+06 sessions, queue and drafts	POST	/api/session-knowledge/sync	packages/web/server/lib/session-knowledge/routes.ts:30	live	yes
+06 sessions, queue and drafts	GET	/api/session-todos/{}	packages/web/server/lib/session-todos/routes.ts:24	live	yes
+06 sessions, queue and drafts	POST	/api/session/{}/agent	packages/web/server/lib/session-knowledge/routes.ts:42	live	yes
+06 sessions, queue and drafts	POST	/api/session/{}/compact	packages/web/server/lib/event-stream/quiet-compaction.ts:157	live	yes
+06 sessions, queue and drafts	GET	/api/session/active	packages/web/server/lib/event-stream/quiet-compaction.ts:169	live	yes
+07 projects, knowledge and walkthrough	GET	/api/agent-memory	packages/web/server/lib/agent-memory/routes.ts:66	live	yes
+07 projects, knowledge and walkthrough	DELETE	/api/agent-memory/{}	packages/web/server/lib/agent-memory/routes.ts:146	live	yes
+07 projects, knowledge and walkthrough	PATCH	/api/agent-memory/{}	packages/web/server/lib/agent-memory/routes.ts:111	live	yes
+07 projects, knowledge and walkthrough	GET	/api/agent-memory/all	packages/web/server/lib/agent-memory/routes.ts:78	live	yes
+07 projects, knowledge and walkthrough	POST	/api/agent-memory/dream/undo	packages/web/server/lib/agent-memory/routes.ts:95	live	yes
+07 projects, knowledge and walkthrough	POST	/api/openchamber/directory	packages/web/server/lib/projects/routes.ts:40	live	yes
+07 projects, knowledge and walkthrough	GET	/api/openchamber/received-pages	packages/web/server/lib/share-pages/routes.ts:53	live	yes
+07 projects, knowledge and walkthrough	POST	/api/openchamber/received-pages	packages/web/server/lib/share-pages/routes.ts:54	live	yes
+07 projects, knowledge and walkthrough	GET	/api/openchamber/received-pages/{}	packages/web/server/lib/share-pages/routes.ts:55	live	?
+07 projects, knowledge and walkthrough	POST	/api/openchamber/received-pages/{}/answer	packages/web/server/lib/share-pages/routes.ts:64	live	?
+07 projects, knowledge and walkthrough	POST	/api/openchamber/received-pages/{}/archive	packages/web/server/lib/share-pages/routes.ts:56	live	?
+07 projects, knowledge and walkthrough	GET	/api/openchamber/received-pages/{}/document	packages/web/server/lib/share-pages/routes.ts:63	live	?
+07 projects, knowledge and walkthrough	POST	/api/openchamber/received-pages/{}/open	packages/web/server/lib/share-pages/routes.ts:60	live	?
+07 projects, knowledge and walkthrough	POST	/api/openchamber/received-pages/{}/status	packages/web/server/lib/share-pages/routes.ts:59	live	?
+07 projects, knowledge and walkthrough	GET	/api/openchamber/received-pages/config	packages/web/server/lib/share-pages/routes.ts:52	live	?
+07 projects, knowledge and walkthrough	GET	/api/openchamber/sessions/{}/share-pages/{}	packages/web/server/lib/share-pages/routes.ts:77	live	?
+07 projects, knowledge and walkthrough	POST	/api/openchamber/sessions/{}/share-pages/{}/archive	packages/web/server/lib/share-pages/routes.ts:78	live	?
+07 projects, knowledge and walkthrough	POST	/api/openchamber/sessions/{}/share-pages/{}/document	packages/web/server/lib/share-pages/routes.ts:82	live	?
+07 projects, knowledge and walkthrough	GET	/api/openchamber/sessions/{}/share-pages/{}/preview	packages/web/server/lib/share-pages/routes.ts:110	live	?
+07 projects, knowledge and walkthrough	POST	/api/openchamber/sessions/{}/share-pages/{}/recipients/{}/cancel	packages/web/server/lib/share-pages/routes.ts:90	live	?
+07 projects, knowledge and walkthrough	POST	/api/openchamber/sessions/{}/share-pages/{}/recipients/{}/contact	packages/web/server/lib/share-pages/routes.ts:102	live	?
+07 projects, knowledge and walkthrough	POST	/api/openchamber/sessions/{}/share-pages/{}/recipients/{}/dismiss	packages/web/server/lib/share-pages/routes.ts:94	live	?
+07 projects, knowledge and walkthrough	POST	/api/openchamber/sessions/{}/share-pages/{}/recipients/{}/resend	packages/web/server/lib/share-pages/routes.ts:98	live	?
+07 projects, knowledge and walkthrough	POST	/api/openchamber/sessions/{}/share-pages/{}/send	packages/web/server/lib/share-pages/routes.ts:106	live	?
+07 projects, knowledge and walkthrough	GET	/api/openchamber/share-pages/sent	packages/web/server/lib/share-pages/routes.ts:75	live	?
+07 projects, knowledge and walkthrough	GET	/api/openchamber/share-pages/waiting	packages/web/server/lib/share-pages/routes.ts:74	live	?
+07 projects, knowledge and walkthrough	POST	/api/openchamber/share-pages/walkthrough	packages/web/server/lib/share-pages/routes.ts:71	live	yes
+07 projects, knowledge and walkthrough	GET	/api/project-context/{}	packages/web/server/lib/project-context/routes.ts:71	live	yes
+07 projects, knowledge and walkthrough	POST	/api/project-context/{}/notes	packages/web/server/lib/project-context/routes.ts:152	live	yes
+07 projects, knowledge and walkthrough	DELETE	/api/project-context/{}/notes/{}	packages/web/server/lib/project-context/routes.ts:206	live	yes
+07 projects, knowledge and walkthrough	PATCH	/api/project-context/{}/notes/{}	packages/web/server/lib/project-context/routes.ts:180	live	yes
+07 projects, knowledge and walkthrough	POST	/api/project-context/{}/plans	packages/web/server/lib/project-context/routes.ts:278	live	yes
+07 projects, knowledge and walkthrough	DELETE	/api/project-context/{}/plans/{}	packages/web/server/lib/project-context/routes.ts:334	live	yes
+07 projects, knowledge and walkthrough	GET	/api/project-context/{}/plans/{}	packages/web/server/lib/project-context/routes.ts:242	live	yes
+07 projects, knowledge and walkthrough	PATCH	/api/project-context/{}/plans/{}	packages/web/server/lib/project-context/routes.ts:221	live	yes
+07 projects, knowledge and walkthrough	PUT	/api/project-context/{}/plans/{}	packages/web/server/lib/project-context/routes.ts:254	live	yes
+07 projects, knowledge and walkthrough	PUT	/api/project-context/{}/plans/{}/session	packages/web/server/lib/project-context/routes.ts:301	live	yes
+07 projects, knowledge and walkthrough	POST	/api/project-context/{}/plans/{}/share	packages/web/server/lib/project-context/routes.ts:321	live	yes
+07 projects, knowledge and walkthrough	POST	/api/project-context/{}/plans/{}/unshare	packages/web/server/lib/project-context/routes.ts:321	live	yes
+07 projects, knowledge and walkthrough	POST	/api/project-context/{}/todos	packages/web/server/lib/project-context/routes.ts:98	live	yes
+07 projects, knowledge and walkthrough	PUT	/api/project-context/{}/todos	packages/web/server/lib/project-context/routes.ts:79	live	yes
+07 projects, knowledge and walkthrough	DELETE	/api/project-context/{}/todos/{}	packages/web/server/lib/project-context/routes.ts:144	live	yes
+07 projects, knowledge and walkthrough	PATCH	/api/project-context/{}/todos/{}	packages/web/server/lib/project-context/routes.ts:121	live	yes
+07 projects, knowledge and walkthrough	GET	/api/projects/{}/config	packages/web/server/lib/projects/routes.ts:98	live	yes
+07 projects, knowledge and walkthrough	PUT	/api/projects/{}/config	packages/web/server/lib/projects/routes.ts:117	live	yes
+07 projects, knowledge and walkthrough	PUT	/api/projects/{}/config/shared	packages/web/server/lib/projects/routes.ts:106	live	yes
+07 projects, knowledge and walkthrough	GET	/api/projects/{}/identity	packages/web/server/lib/project-identity/routes.ts:7	live	yes
+07 projects, knowledge and walkthrough	POST	/api/projects/session-directory	packages/web/server/lib/projects/session-directory.ts:45	live	yes
+07 projects, knowledge and walkthrough	POST	/api/tracked-items/interest	packages/web/server/lib/tracked-items/routes.ts:23	live	yes
+07 projects, knowledge and walkthrough	POST	/api/tracked-items/presence	packages/web/server/lib/tracked-items/routes.ts:39	live	yes
+07 projects, knowledge and walkthrough	POST	/api/tracked-items/refresh	packages/web/server/lib/tracked-items/routes.ts:49	live	yes
+07 projects, knowledge and walkthrough	GET	/api/walkthrough	packages/web/server/lib/walkthrough/routes.ts:181	live	yes
+07 projects, knowledge and walkthrough	POST	/api/walkthrough/cancel	packages/web/server/lib/walkthrough/routes.ts:304	live	yes
+07 projects, knowledge and walkthrough	POST	/api/walkthrough/generate	packages/web/server/lib/walkthrough/routes.ts:255	live	yes
+07 projects, knowledge and walkthrough	GET	/api/walkthrough/pr-diff	packages/web/server/lib/walkthrough/routes.ts:209	live	yes
+07 projects, knowledge and walkthrough	GET	/api/walkthrough/pr-file	packages/web/server/lib/walkthrough/routes.ts:229	live	yes
+07 projects, knowledge and walkthrough	GET	/api/walkthrough/progress	packages/web/server/lib/walkthrough/routes.ts:285	live	yes
+08 source control and trackers	DELETE	/api/github/auth		live	?
+08 source control and trackers	GET	/api/github/auth/accounts		live	?
+08 source control and trackers	POST	/api/github/auth/activate		live	?
+08 source control and trackers	POST	/api/github/auth/cli		live	?
+08 source control and trackers	POST	/api/github/auth/complete		live	?
+08 source control and trackers	POST	/api/github/auth/gh-cli		live	?
+08 source control and trackers	POST	/api/github/auth/ssh-url		live	?
+08 source control and trackers	POST	/api/github/auth/start		live	?
+08 source control and trackers	GET	/api/github/auth/status		live	?
+08 source control and trackers	POST	/api/github/auth/token		live	?
+08 source control and trackers	GET	/api/github/issues/comments		live	?
+08 source control and trackers	GET	/api/github/issues/get		live	?
+08 source control and trackers	GET	/api/github/issues/list		live	?
+08 source control and trackers	GET	/api/github/me		live	?
+08 source control and trackers	POST	/api/github/pr/create		live	?
+08 source control and trackers	POST	/api/github/pr/merge		live	?
+08 source control and trackers	POST	/api/github/pr/ready		live	?
+08 source control and trackers	GET	/api/github/pr/status		live	?
+08 source control and trackers	POST	/api/github/pr/update		live	?
+08 source control and trackers	GET	/api/github/pulls/context		live	?
+08 source control and trackers	GET	/api/github/pulls/list		live	?
+08 source control and trackers	GET	/api/github/repo/branches		live	?
+08 source control and trackers	GET	/api/github/repo/upstream		live	?
+08 source control and trackers	GET	/api/integration/{}/connect/oauth/capabilities	packages/web/server/lib/source-control/provider-routes.ts:419	code only	yes
+08 source control and trackers	DELETE	/api/linear/auth	packages/web/server/lib/linear/routes.ts:354	live	yes
+08 source control and trackers	POST	/api/linear/auth/activate	packages/web/server/lib/linear/routes.ts:327	live	yes
+08 source control and trackers	POST	/api/linear/auth/start	packages/web/server/lib/linear/routes.ts:122	live	yes
+08 source control and trackers	GET	/api/linear/auth/status	packages/web/server/lib/linear/routes.ts:113	live	yes
+08 source control and trackers	GET	/api/linear/issues/get	packages/web/server/lib/linear/routes.ts:153	live	yes
+08 source control and trackers	GET	/api/linear/issues/list	packages/web/server/lib/linear/routes.ts:135	live	yes
+08 source control and trackers	GET	/api/linear/issues/states	packages/web/server/lib/linear/routes.ts:168	live	yes
+08 source control and trackers	POST	/api/linear/issues/update	packages/web/server/lib/linear/routes.ts:186	live	yes
+08 source control and trackers	GET	/api/linear/mapping	packages/web/server/lib/linear/routes.ts:203	live	yes
+08 source control and trackers	PUT	/api/linear/mapping	packages/web/server/lib/linear/routes.ts:234	live	yes
+08 source control and trackers	GET	/api/linear/preferences	packages/web/server/lib/linear/routes.ts:303	live	yes
+08 source control and trackers	PUT	/api/linear/preferences	packages/web/server/lib/linear/routes.ts:313	live	yes
+08 source control and trackers	POST	/api/linear/session-status	packages/web/server/lib/linear/routes.ts:273	live	yes
+08 source control and trackers	GET	/api/pr-watch	packages/web/server/lib/pr-watch/routes.ts:27	live	yes
+08 source control and trackers	DELETE	/api/pr-watch/sessions/{}	packages/web/server/lib/pr-watch/routes.ts:36	live	yes
+08 source control and trackers	GET	/api/source-control/binding	packages/web/server/lib/source-control/routes.ts:322	live	yes
+08 source control and trackers	POST	/api/source-control/binding/auxiliary	packages/web/server/lib/source-control/routes.ts:380	live	yes
+08 source control and trackers	POST	/api/source-control/binding/provider	packages/web/server/lib/source-control/routes.ts:330	live	yes
+08 source control and trackers	POST	/api/source-control/binding/reset	packages/web/server/lib/source-control/routes.ts:371	live	yes
+08 source control and trackers	POST	/api/source-control/binding/transport	packages/web/server/lib/source-control/routes.ts:353	live	yes
+08 source control and trackers	POST	/api/source-control/binding/transport/remove	packages/web/server/lib/source-control/routes.ts:362	live	yes
+08 source control and trackers	DELETE	/api/source-control/forgejo/auth		live	yes
+08 source control and trackers	GET	/api/source-control/forgejo/auth/accounts		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/auth/activate		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/auth/cli		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/auth/complete		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/auth/ssh-url		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/auth/start		live	yes
+08 source control and trackers	GET	/api/source-control/forgejo/auth/status		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/auth/token		live	yes
+08 source control and trackers	GET	/api/source-control/forgejo/capabilities		live	?
+08 source control and trackers	POST	/api/source-control/forgejo/discussions/answer		live	?
+08 source control and trackers	POST	/api/source-control/forgejo/discussions/comment		live	?
+08 source control and trackers	POST	/api/source-control/forgejo/discussions/comment/delete		live	?
+08 source control and trackers	POST	/api/source-control/forgejo/discussions/comment/update		live	?
+08 source control and trackers	POST	/api/source-control/forgejo/discussions/labels		live	?
+08 source control and trackers	POST	/api/source-control/forgejo/discussions/state		live	?
+08 source control and trackers	POST	/api/source-control/forgejo/discussions/update		live	?
+08 source control and trackers	POST	/api/source-control/forgejo/issues/assignees		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/issues/comment		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/issues/comment/delete		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/issues/comment/update		live	yes
+08 source control and trackers	GET	/api/source-control/forgejo/issues/comments		live	yes
+08 source control and trackers	GET	/api/source-control/forgejo/issues/get		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/issues/labels		live	yes
+08 source control and trackers	GET	/api/source-control/forgejo/issues/list		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/issues/state		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/issues/update		live	yes
+08 source control and trackers	GET	/api/source-control/forgejo/me		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/pr/base		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/pr/comment		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/pr/comment/delete		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/pr/comment/update		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/pr/create		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/pr/draft		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/pr/labels		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/pr/merge		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/pr/ready		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/pr/rebase		live	?
+08 source control and trackers	POST	/api/source-control/forgejo/pr/review		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/pr/review/comment		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/pr/review/comment/delete		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/pr/review/comment/update		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/pr/review/discard		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/pr/review/dismiss		live	yes
+08 source control and trackers	GET	/api/source-control/forgejo/pr/review/state		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/pr/reviewers		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/pr/state		live	yes
+08 source control and trackers	GET	/api/source-control/forgejo/pr/status		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/pr/thread/reply		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/pr/thread/resolve		live	?
+08 source control and trackers	POST	/api/source-control/forgejo/pr/thread/start		live	?
+08 source control and trackers	POST	/api/source-control/forgejo/pr/update		live	yes
+08 source control and trackers	POST	/api/source-control/forgejo/pr/update-branch		live	yes
+08 source control and trackers	GET	/api/source-control/forgejo/pulls/context		live	yes
+08 source control and trackers	GET	/api/source-control/forgejo/pulls/list		live	yes
+08 source control and trackers	GET	/api/source-control/forgejo/references		live	?
+08 source control and trackers	POST	/api/source-control/forgejo/references/across		live	yes
+08 source control and trackers	GET	/api/source-control/forgejo/references/detail		live	?
+08 source control and trackers	GET	/api/source-control/forgejo/references/labels		live	yes
+08 source control and trackers	GET	/api/source-control/forgejo/references/reviewers		live	yes
+08 source control and trackers	GET	/api/source-control/forgejo/references/status		live	?
+08 source control and trackers	GET	/api/source-control/forgejo/repo/branches		live	yes
+08 source control and trackers	GET	/api/source-control/forgejo/repo/upstream		live	yes
+08 source control and trackers	GET	/api/source-control/forgejo/uploads/{}/{}		live	?
+08 source control and trackers	DELETE	/api/source-control/gerrit/auth		live	yes
+08 source control and trackers	GET	/api/source-control/gerrit/auth/accounts		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/auth/activate		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/auth/cli		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/auth/complete		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/auth/ssh-url		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/auth/start		live	yes
+08 source control and trackers	GET	/api/source-control/gerrit/auth/status		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/auth/token		live	yes
+08 source control and trackers	GET	/api/source-control/gerrit/capabilities		live	?
+08 source control and trackers	POST	/api/source-control/gerrit/discussions/answer		live	?
+08 source control and trackers	POST	/api/source-control/gerrit/discussions/comment		live	?
+08 source control and trackers	POST	/api/source-control/gerrit/discussions/comment/delete		live	?
+08 source control and trackers	POST	/api/source-control/gerrit/discussions/comment/update		live	?
+08 source control and trackers	POST	/api/source-control/gerrit/discussions/labels		live	?
+08 source control and trackers	POST	/api/source-control/gerrit/discussions/state		live	?
+08 source control and trackers	POST	/api/source-control/gerrit/discussions/update		live	?
+08 source control and trackers	POST	/api/source-control/gerrit/issues/assignees		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/issues/comment		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/issues/comment/delete		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/issues/comment/update		live	yes
+08 source control and trackers	GET	/api/source-control/gerrit/issues/comments		live	yes
+08 source control and trackers	GET	/api/source-control/gerrit/issues/get		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/issues/labels		live	yes
+08 source control and trackers	GET	/api/source-control/gerrit/issues/list		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/issues/state		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/issues/update		live	yes
+08 source control and trackers	GET	/api/source-control/gerrit/me		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/pr/base		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/pr/comment		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/pr/comment/delete		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/pr/comment/update		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/pr/create		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/pr/draft		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/pr/labels		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/pr/merge		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/pr/ready		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/pr/rebase		live	?
+08 source control and trackers	POST	/api/source-control/gerrit/pr/review		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/pr/review/comment		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/pr/review/comment/delete		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/pr/review/comment/update		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/pr/review/discard		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/pr/review/dismiss		live	yes
+08 source control and trackers	GET	/api/source-control/gerrit/pr/review/state		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/pr/reviewers		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/pr/state		live	yes
+08 source control and trackers	GET	/api/source-control/gerrit/pr/status		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/pr/thread/reply		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/pr/thread/resolve		live	?
+08 source control and trackers	POST	/api/source-control/gerrit/pr/thread/start		live	?
+08 source control and trackers	POST	/api/source-control/gerrit/pr/update		live	yes
+08 source control and trackers	POST	/api/source-control/gerrit/pr/update-branch		live	yes
+08 source control and trackers	GET	/api/source-control/gerrit/pulls/context		live	yes
+08 source control and trackers	GET	/api/source-control/gerrit/pulls/list		live	yes
+08 source control and trackers	GET	/api/source-control/gerrit/references		live	?
+08 source control and trackers	POST	/api/source-control/gerrit/references/across		live	yes
+08 source control and trackers	GET	/api/source-control/gerrit/references/detail		live	?
+08 source control and trackers	GET	/api/source-control/gerrit/references/labels		live	yes
+08 source control and trackers	GET	/api/source-control/gerrit/references/reviewers		live	yes
+08 source control and trackers	GET	/api/source-control/gerrit/references/status		live	?
+08 source control and trackers	GET	/api/source-control/gerrit/repo/branches		live	yes
+08 source control and trackers	GET	/api/source-control/gerrit/repo/upstream		live	yes
+08 source control and trackers	GET	/api/source-control/gerrit/uploads/{}/{}		live	?
+08 source control and trackers	DELETE	/api/source-control/gitea/auth		live	yes
+08 source control and trackers	GET	/api/source-control/gitea/auth/accounts		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/auth/activate		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/auth/cli		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/auth/complete		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/auth/ssh-url		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/auth/start		live	yes
+08 source control and trackers	GET	/api/source-control/gitea/auth/status		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/auth/token		live	yes
+08 source control and trackers	GET	/api/source-control/gitea/capabilities		live	?
+08 source control and trackers	POST	/api/source-control/gitea/discussions/answer		live	?
+08 source control and trackers	POST	/api/source-control/gitea/discussions/comment		live	?
+08 source control and trackers	POST	/api/source-control/gitea/discussions/comment/delete		live	?
+08 source control and trackers	POST	/api/source-control/gitea/discussions/comment/update		live	?
+08 source control and trackers	POST	/api/source-control/gitea/discussions/labels		live	?
+08 source control and trackers	POST	/api/source-control/gitea/discussions/state		live	?
+08 source control and trackers	POST	/api/source-control/gitea/discussions/update		live	?
+08 source control and trackers	POST	/api/source-control/gitea/issues/assignees		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/issues/comment		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/issues/comment/delete		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/issues/comment/update		live	yes
+08 source control and trackers	GET	/api/source-control/gitea/issues/comments		live	yes
+08 source control and trackers	GET	/api/source-control/gitea/issues/get		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/issues/labels		live	yes
+08 source control and trackers	GET	/api/source-control/gitea/issues/list		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/issues/state		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/issues/update		live	yes
+08 source control and trackers	GET	/api/source-control/gitea/me		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/pr/base		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/pr/comment		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/pr/comment/delete		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/pr/comment/update		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/pr/create		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/pr/draft		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/pr/labels		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/pr/merge		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/pr/ready		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/pr/rebase		live	?
+08 source control and trackers	POST	/api/source-control/gitea/pr/review		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/pr/review/comment		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/pr/review/comment/delete		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/pr/review/comment/update		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/pr/review/discard		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/pr/review/dismiss		live	yes
+08 source control and trackers	GET	/api/source-control/gitea/pr/review/state		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/pr/reviewers		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/pr/state		live	yes
+08 source control and trackers	GET	/api/source-control/gitea/pr/status		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/pr/thread/reply		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/pr/thread/resolve		live	?
+08 source control and trackers	POST	/api/source-control/gitea/pr/thread/start		live	?
+08 source control and trackers	POST	/api/source-control/gitea/pr/update		live	yes
+08 source control and trackers	POST	/api/source-control/gitea/pr/update-branch		live	yes
+08 source control and trackers	GET	/api/source-control/gitea/pulls/context		live	yes
+08 source control and trackers	GET	/api/source-control/gitea/pulls/list		live	yes
+08 source control and trackers	GET	/api/source-control/gitea/references		live	?
+08 source control and trackers	POST	/api/source-control/gitea/references/across		live	yes
+08 source control and trackers	GET	/api/source-control/gitea/references/detail		live	?
+08 source control and trackers	GET	/api/source-control/gitea/references/labels		live	yes
+08 source control and trackers	GET	/api/source-control/gitea/references/reviewers		live	yes
+08 source control and trackers	GET	/api/source-control/gitea/references/status		live	?
+08 source control and trackers	GET	/api/source-control/gitea/repo/branches		live	yes
+08 source control and trackers	GET	/api/source-control/gitea/repo/upstream		live	yes
+08 source control and trackers	GET	/api/source-control/gitea/uploads/{}/{}		live	?
+08 source control and trackers	DELETE	/api/source-control/github/auth		live	yes
+08 source control and trackers	GET	/api/source-control/github/auth/accounts		live	yes
+08 source control and trackers	POST	/api/source-control/github/auth/activate		live	yes
+08 source control and trackers	POST	/api/source-control/github/auth/cli		live	yes
+08 source control and trackers	POST	/api/source-control/github/auth/complete		live	yes
+08 source control and trackers	POST	/api/source-control/github/auth/gh-cli		live	?
+08 source control and trackers	POST	/api/source-control/github/auth/ssh-url		live	yes
+08 source control and trackers	POST	/api/source-control/github/auth/start		live	yes
+08 source control and trackers	GET	/api/source-control/github/auth/status		live	yes
+08 source control and trackers	POST	/api/source-control/github/auth/token		live	yes
+08 source control and trackers	GET	/api/source-control/github/capabilities		live	?
+08 source control and trackers	POST	/api/source-control/github/discussions/answer		live	yes
+08 source control and trackers	POST	/api/source-control/github/discussions/comment		live	yes
+08 source control and trackers	POST	/api/source-control/github/discussions/comment/delete		live	yes
+08 source control and trackers	POST	/api/source-control/github/discussions/comment/update		live	yes
+08 source control and trackers	POST	/api/source-control/github/discussions/labels		live	yes
+08 source control and trackers	POST	/api/source-control/github/discussions/state		live	yes
+08 source control and trackers	POST	/api/source-control/github/discussions/update		live	yes
+08 source control and trackers	POST	/api/source-control/github/issues/assignees		live	yes
+08 source control and trackers	POST	/api/source-control/github/issues/comment		live	yes
+08 source control and trackers	POST	/api/source-control/github/issues/comment/delete		live	yes
+08 source control and trackers	POST	/api/source-control/github/issues/comment/update		live	yes
+08 source control and trackers	GET	/api/source-control/github/issues/comments		live	yes
+08 source control and trackers	GET	/api/source-control/github/issues/get		live	yes
+08 source control and trackers	POST	/api/source-control/github/issues/labels		live	yes
+08 source control and trackers	GET	/api/source-control/github/issues/list		live	yes
+08 source control and trackers	POST	/api/source-control/github/issues/state		live	yes
+08 source control and trackers	POST	/api/source-control/github/issues/update		live	yes
+08 source control and trackers	GET	/api/source-control/github/me		live	yes
+08 source control and trackers	POST	/api/source-control/github/pr/base		live	yes
+08 source control and trackers	POST	/api/source-control/github/pr/comment		live	yes
+08 source control and trackers	POST	/api/source-control/github/pr/comment/delete		live	yes
+08 source control and trackers	POST	/api/source-control/github/pr/comment/update		live	yes
+08 source control and trackers	POST	/api/source-control/github/pr/create		live	yes
+08 source control and trackers	POST	/api/source-control/github/pr/draft		live	yes
+08 source control and trackers	POST	/api/source-control/github/pr/labels		live	yes
+08 source control and trackers	POST	/api/source-control/github/pr/merge		live	yes
+08 source control and trackers	POST	/api/source-control/github/pr/ready		live	yes
+08 source control and trackers	POST	/api/source-control/github/pr/rebase		live	yes
+08 source control and trackers	POST	/api/source-control/github/pr/review		live	yes
+08 source control and trackers	POST	/api/source-control/github/pr/review/comment		live	yes
+08 source control and trackers	POST	/api/source-control/github/pr/review/comment/delete		live	yes
+08 source control and trackers	POST	/api/source-control/github/pr/review/comment/update		live	yes
+08 source control and trackers	POST	/api/source-control/github/pr/review/discard		live	yes
+08 source control and trackers	POST	/api/source-control/github/pr/review/dismiss		live	yes
+08 source control and trackers	GET	/api/source-control/github/pr/review/state		live	yes
+08 source control and trackers	POST	/api/source-control/github/pr/reviewers		live	yes
+08 source control and trackers	POST	/api/source-control/github/pr/state		live	yes
+08 source control and trackers	GET	/api/source-control/github/pr/status		live	yes
+08 source control and trackers	POST	/api/source-control/github/pr/thread/reply		live	yes
+08 source control and trackers	POST	/api/source-control/github/pr/thread/resolve		live	yes
+08 source control and trackers	POST	/api/source-control/github/pr/thread/start		live	yes
+08 source control and trackers	POST	/api/source-control/github/pr/update		live	yes
+08 source control and trackers	POST	/api/source-control/github/pr/update-branch		live	yes
+08 source control and trackers	GET	/api/source-control/github/pulls/context		live	yes
+08 source control and trackers	GET	/api/source-control/github/pulls/list		live	yes
+08 source control and trackers	GET	/api/source-control/github/references		live	yes
+08 source control and trackers	POST	/api/source-control/github/references/across		live	yes
+08 source control and trackers	GET	/api/source-control/github/references/detail		live	yes
+08 source control and trackers	GET	/api/source-control/github/references/labels		live	yes
+08 source control and trackers	GET	/api/source-control/github/references/reviewers		live	yes
+08 source control and trackers	GET	/api/source-control/github/references/status		live	yes
+08 source control and trackers	GET	/api/source-control/github/repo/branches		live	yes
+08 source control and trackers	GET	/api/source-control/github/repo/upstream		live	yes
+08 source control and trackers	GET	/api/source-control/github/uploads/{}/{}		live	?
+08 source control and trackers	DELETE	/api/source-control/gitlab/auth		live	yes
+08 source control and trackers	GET	/api/source-control/gitlab/auth/accounts		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/auth/activate		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/auth/cli		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/auth/complete		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/auth/ssh-url		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/auth/start		live	yes
+08 source control and trackers	GET	/api/source-control/gitlab/auth/status		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/auth/token		live	yes
+08 source control and trackers	GET	/api/source-control/gitlab/capabilities		live	?
+08 source control and trackers	POST	/api/source-control/gitlab/discussions/answer		live	?
+08 source control and trackers	POST	/api/source-control/gitlab/discussions/comment		live	?
+08 source control and trackers	POST	/api/source-control/gitlab/discussions/comment/delete		live	?
+08 source control and trackers	POST	/api/source-control/gitlab/discussions/comment/update		live	?
+08 source control and trackers	POST	/api/source-control/gitlab/discussions/labels		live	?
+08 source control and trackers	POST	/api/source-control/gitlab/discussions/state		live	?
+08 source control and trackers	POST	/api/source-control/gitlab/discussions/update		live	?
+08 source control and trackers	POST	/api/source-control/gitlab/issues/assignees		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/issues/comment		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/issues/comment/delete		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/issues/comment/update		live	yes
+08 source control and trackers	GET	/api/source-control/gitlab/issues/comments		live	yes
+08 source control and trackers	GET	/api/source-control/gitlab/issues/get		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/issues/labels		live	yes
+08 source control and trackers	GET	/api/source-control/gitlab/issues/list		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/issues/state		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/issues/update		live	yes
+08 source control and trackers	GET	/api/source-control/gitlab/me		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/pr/base		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/pr/comment		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/pr/comment/delete		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/pr/comment/update		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/pr/create		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/pr/draft		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/pr/labels		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/pr/merge		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/pr/ready		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/pr/rebase		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/pr/review		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/pr/review/comment		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/pr/review/comment/delete		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/pr/review/comment/update		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/pr/review/discard		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/pr/review/dismiss		live	yes
+08 source control and trackers	GET	/api/source-control/gitlab/pr/review/state		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/pr/reviewers		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/pr/state		live	yes
+08 source control and trackers	GET	/api/source-control/gitlab/pr/status		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/pr/thread/reply		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/pr/thread/resolve		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/pr/thread/start		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/pr/update		live	yes
+08 source control and trackers	POST	/api/source-control/gitlab/pr/update-branch		live	yes
+08 source control and trackers	GET	/api/source-control/gitlab/pulls/context		live	yes
+08 source control and trackers	GET	/api/source-control/gitlab/pulls/list		live	yes
+08 source control and trackers	GET	/api/source-control/gitlab/references		live	?
+08 source control and trackers	POST	/api/source-control/gitlab/references/across		live	yes
+08 source control and trackers	GET	/api/source-control/gitlab/references/detail		live	?
+08 source control and trackers	GET	/api/source-control/gitlab/references/labels		live	yes
+08 source control and trackers	GET	/api/source-control/gitlab/references/reviewers		live	yes
+08 source control and trackers	GET	/api/source-control/gitlab/references/status		live	?
+08 source control and trackers	GET	/api/source-control/gitlab/repo/branches		live	yes
+08 source control and trackers	GET	/api/source-control/gitlab/repo/upstream		live	yes
+08 source control and trackers	GET	/api/source-control/gitlab/uploads/{}/{}		live	yes
+08 source control and trackers	GET	/api/source-control/instances	packages/web/server/lib/source-control/routes.ts:247	live	yes
+08 source control and trackers	POST	/api/source-control/instances/aliases	packages/web/server/lib/source-control/routes.ts:261	live	yes
+08 source control and trackers	GET	/api/source-control/providers	packages/web/server/lib/source-control/routes.ts:244	live	yes
+08 source control and trackers	GET	/api/source-control/repository-context	packages/web/server/lib/source-control/routes.ts:315	live	yes
+08 source control and trackers	DELETE	/api/tracker/{}/auth	packages/web/server/lib/trackers/routes.ts:207	live	?
+08 source control and trackers	POST	/api/tracker/{}/auth/activate	packages/web/server/lib/trackers/routes.ts:199	live	?
+08 source control and trackers	POST	/api/tracker/{}/auth/cancel	packages/web/server/lib/trackers/routes.ts:146	live	?
+08 source control and trackers	PUT	/api/tracker/{}/auth/oauth-client	packages/web/server/lib/trackers/routes.ts:164	live	?
+08 source control and trackers	POST	/api/tracker/{}/auth/start	packages/web/server/lib/trackers/routes.ts:135	live	?
+08 source control and trackers	GET	/api/tracker/{}/auth/status	packages/web/server/lib/trackers/routes.ts:133	live	?
+08 source control and trackers	POST	/api/tracker/{}/auth/token	packages/web/server/lib/trackers/routes.ts:153	live	?
+08 source control and trackers	POST	/api/tracker/{}/comments	packages/web/server/lib/trackers/routes.ts:231	live	?
+08 source control and trackers	GET	/api/tracker/{}/filters	packages/web/server/lib/trackers/routes.ts:249	live	?
+08 source control and trackers	GET	/api/tracker/{}/items/get	packages/web/server/lib/trackers/routes.ts:213	live	?
+08 source control and trackers	GET	/api/tracker/{}/items/list	packages/web/server/lib/trackers/routes.ts:209	live	?
+08 source control and trackers	POST	/api/tracker/{}/items/update	packages/web/server/lib/trackers/routes.ts:220	live	?
+08 source control and trackers	GET	/api/tracker/{}/mapping	packages/web/server/lib/trackers/routes.ts:255	live	?
+08 source control and trackers	PUT	/api/tracker/{}/mapping	packages/web/server/lib/trackers/routes.ts:256	live	?
+08 source control and trackers	GET	/api/tracker/{}/oauth/callback	packages/web/server/lib/trackers/routes.ts:173	live	?
+08 source control and trackers	GET	/api/tracker/{}/preferences	packages/web/server/lib/trackers/routes.ts:271	live	?
+08 source control and trackers	PUT	/api/tracker/{}/preferences	packages/web/server/lib/trackers/routes.ts:272	live	?
+08 source control and trackers	POST	/api/tracker/{}/session-status	packages/web/server/lib/trackers/routes.ts:279	live	?
+08 source control and trackers	GET	/api/tracker/{}/states	packages/web/server/lib/trackers/routes.ts:241	live	?
+08 source control and trackers	GET	/api/tracker/providers	packages/web/server/lib/trackers/routes.ts:123	live	?
+08 source control and trackers	GET	/linear/oauth/callback	packages/web/server/lib/linear/routes.ts:78	live	yes
+09 workflows, schedules and waits	GET	/api/extension-waits	packages/web/server/lib/extension-waits/routes.ts:16	live	yes
+09 workflows, schedules and waits	DELETE	/api/extension-waits/sessions/{}	packages/web/server/lib/extension-waits/routes.ts:25	live	yes
+09 workflows, schedules and waits	POST	/api/hooks/{}	packages/web/server/lib/workflows/routes.ts:147	live	yes
+09 workflows, schedules and waits	GET	/api/openchamber/events	packages/web/server/lib/scheduled-tasks/routes.ts:231	live	yes
+09 workflows, schedules and waits	POST	/api/openchamber/limit-failover	packages/web/server/lib/limit-failover/runtime.ts:484	live	yes
+09 workflows, schedules and waits	POST	/api/openchamber/limit-failover/settle	packages/web/server/lib/limit-failover/runtime.ts:495	live	yes
+09 workflows, schedules and waits	GET	/api/openchamber/scheduled-tasks/counts	packages/web/server/lib/scheduled-tasks/routes.ts:213	live	yes
+09 workflows, schedules and waits	GET	/api/openchamber/scheduled-tasks/status	packages/web/server/lib/scheduled-tasks/routes.ts:222	live	yes
+09 workflows, schedules and waits	GET	/api/openchamber/sessions/{}/tool-events	packages/web/server/lib/scheduled-tasks/routes.ts:231	live	yes
+09 workflows, schedules and waits	GET	/api/openchamber/sessions/{}/watch	packages/web/server/lib/watch/runtime.ts:307	live	yes
+09 workflows, schedules and waits	GET	/api/openchamber/workflows	packages/web/server/lib/workflows/routes.ts:70	live	yes
+09 workflows, schedules and waits	DELETE	/api/openchamber/workflows/{}	packages/web/server/lib/workflows/routes.ts:190	live	yes
+09 workflows, schedules and waits	GET	/api/openchamber/workflows/{}	packages/web/server/lib/workflows/routes.ts:170	live	yes
+09 workflows, schedules and waits	POST	/api/openchamber/workflows/{}/{}	packages/web/server/lib/workflows/routes.ts:221	live	yes
+09 workflows, schedules and waits	GET	/api/openchamber/workflows/{}/agents/{}	packages/web/server/lib/workflows/routes.ts:181	live	yes
+09 workflows, schedules and waits	POST	/api/openchamber/workflows/{}/answer	packages/web/server/lib/workflows/routes.ts:199	live	yes
+09 workflows, schedules and waits	POST	/api/openchamber/workflows/{}/rerun	packages/web/server/lib/workflows/routes.ts:210	live	yes
+09 workflows, schedules and waits	GET	/api/openchamber/workflows/saved	packages/web/server/lib/workflows/routes.ts:84	live	yes
+09 workflows, schedules and waits	POST	/api/openchamber/workflows/saved/triggers	packages/web/server/lib/workflows/routes.ts:101	live	yes
+09 workflows, schedules and waits	POST	/api/openchamber/workflows/saved/webhook/github	packages/web/server/lib/workflows/routes.ts:136	live	yes
+09 workflows, schedules and waits	POST	/api/openchamber/workflows/saved/webhook/rotate	packages/web/server/lib/workflows/routes.ts:114	live	yes
+09 workflows, schedules and waits	POST	/api/openchamber/workflows/saved/webhook/secret	packages/web/server/lib/workflows/routes.ts:125	live	yes
+09 workflows, schedules and waits	POST	/api/openchamber/workflows/start	packages/web/server/lib/workflows/routes.ts:159	live	yes
+09 workflows, schedules and waits	GET	/api/projects/{}/scheduled-tasks	packages/web/server/lib/scheduled-tasks/routes.ts:64	live	yes
+09 workflows, schedules and waits	PUT	/api/projects/{}/scheduled-tasks	packages/web/server/lib/scheduled-tasks/routes.ts:81	live	yes
+09 workflows, schedules and waits	DELETE	/api/projects/{}/scheduled-tasks/{}	packages/web/server/lib/scheduled-tasks/routes.ts:133	live	yes
+09 workflows, schedules and waits	DELETE	/api/projects/{}/scheduled-tasks/{}/loop-file	packages/web/server/lib/scheduled-tasks/routes.ts:170	live	yes
+09 workflows, schedules and waits	PATCH	/api/projects/{}/scheduled-tasks/{}/loop-file	packages/web/server/lib/scheduled-tasks/routes.ts:153	live	yes
+09 workflows, schedules and waits	POST	/api/projects/{}/scheduled-tasks/{}/run	packages/web/server/lib/scheduled-tasks/routes.ts:185	live	yes
+09 workflows, schedules and waits	POST	/api/projects/{}/scheduled-tasks/targets/eligible	packages/web/server/lib/scheduled-tasks/routes.ts:108	live	yes
+10 usage, quota and notifications	POST	/api/notifications/auto-accept	packages/web/server/lib/notifications/routes.ts:432	live	yes
+10 usage, quota and notifications	GET	/api/notifications/channels	packages/web/server/lib/notifications/channel-routes.ts:18	live	yes
+10 usage, quota and notifications	DELETE	/api/notifications/channels/{}/account	packages/web/server/lib/notifications/channel-routes.ts:41	live	yes
+10 usage, quota and notifications	PUT	/api/notifications/channels/{}/account	packages/web/server/lib/notifications/channel-routes.ts:26	live	yes
+10 usage, quota and notifications	POST	/api/notifications/emit	packages/web/server/lib/notifications/emit-route.ts:113	live	yes
+10 usage, quota and notifications	GET	/api/notifications/stream	packages/web/server/lib/notifications/routes.ts:302	live	yes
+10 usage, quota and notifications	DELETE	/api/push/apns-token	packages/web/server/lib/notifications/routes.ts:253	live	yes
+10 usage, quota and notifications	POST	/api/push/apns-token	packages/web/server/lib/notifications/routes.ts:214	live	yes
+10 usage, quota and notifications	GET	/api/push/delivery	packages/web/server/lib/notifications/routes.ts:242	live	yes
+10 usage, quota and notifications	DELETE	/api/push/subscribe	packages/web/server/lib/notifications/routes.ts:195	live	yes
+10 usage, quota and notifications	POST	/api/push/subscribe	packages/web/server/lib/notifications/routes.ts:156	live	yes
+10 usage, quota and notifications	GET	/api/push/vapid-public-key	packages/web/server/lib/notifications/routes.ts:145	live	yes
+10 usage, quota and notifications	GET	/api/push/visibility	packages/web/server/lib/notifications/routes.ts:290	live	yes
+10 usage, quota and notifications	POST	/api/push/visibility	packages/web/server/lib/notifications/routes.ts:273	live	yes
+10 usage, quota and notifications	GET	/api/quota/{}	packages/web/server/lib/quota/routes.ts:194	live	yes
+10 usage, quota and notifications	POST	/api/quota/{}/gift-reset/use	packages/web/server/lib/quota/routes.ts:207	live	yes
+10 usage, quota and notifications	POST	/api/quota/{}/limit-reset/use	packages/web/server/lib/quota/routes.ts:247	live	yes
+10 usage, quota and notifications	GET	/api/quota/{}/limit-resets	packages/web/server/lib/quota/routes.ts:232	live	yes
+10 usage, quota and notifications	GET	/api/quota/accounts/readable	packages/web/server/lib/quota/routes.ts:107	live	yes
+10 usage, quota and notifications	GET	/api/quota/accounts/usage	packages/web/server/lib/quota/routes.ts:119	live	yes
+10 usage, quota and notifications	DELETE	/api/quota/credentials/{}	packages/web/server/lib/quota/routes.ts:187	live	yes
+10 usage, quota and notifications	GET	/api/quota/credentials/{}	packages/web/server/lib/quota/routes.ts:145	live	yes
+10 usage, quota and notifications	PUT	/api/quota/credentials/{}	packages/web/server/lib/quota/routes.ts:150	live	yes
+10 usage, quota and notifications	POST	/api/quota/credentials/{}/import	packages/web/server/lib/quota/routes.ts:176	live	yes
+10 usage, quota and notifications	POST	/api/quota/credentials/{}/validate	packages/web/server/lib/quota/routes.ts:163	live	yes
+10 usage, quota and notifications	GET	/api/quota/extensions	packages/web/server/lib/quota/routes.ts:131	live	yes
+10 usage, quota and notifications	GET	/api/quota/providers	packages/web/server/lib/quota/routes.ts:135	live	yes
+10 usage, quota and notifications	GET	/api/session-activity	packages/web/server/lib/notifications/routes.ts:367	live	yes
+10 usage, quota and notifications	POST	/api/sessions/{}/message-sent	packages/web/server/lib/notifications/routes.ts:420	live	yes
+10 usage, quota and notifications	GET	/api/sessions/{}/status	packages/web/server/lib/notifications/routes.ts:405	live	yes
+10 usage, quota and notifications	POST	/api/sessions/{}/view	packages/web/server/lib/notifications/routes.ts:408	live	yes
+10 usage, quota and notifications	GET	/api/sessions/snapshot	packages/web/server/lib/notifications/routes.ts:372	live	yes
+10 usage, quota and notifications	GET	/api/sessions/status	packages/web/server/lib/notifications/routes.ts:380	live	yes
+10 usage, quota and notifications	GET	/api/usage-history	packages/web/server/lib/usage-history/routes.ts:24	live	yes
+10 usage, quota and notifications	POST	/api/usage-history/sync	packages/web/server/lib/usage-history/routes.ts:35	live	yes
+11 speech	DELETE	/api/dictation/models/{}	packages/web/server/lib/dictation/runtime.ts:184	live	yes
+11 speech	POST	/api/dictation/models/{}/download	packages/web/server/lib/dictation/runtime.ts:170	live	yes
+11 speech	GET	/api/dictation/status	packages/web/server/lib/dictation/runtime.ts:159	live	yes
+11 speech	POST	/api/dictation/tts/speak	packages/web/server/lib/dictation/runtime.ts:123	live	yes
+11 speech	WS	/api/dictation/ws		socket	yes
+11 speech	POST	/api/stt/transcribe	packages/web/server/lib/tts/routes.ts:140	live	?
+11 speech	POST	/api/text/summarize	packages/web/server/lib/tts/routes.ts:140	live	?
+11 speech	POST	/api/tts/say/speak	packages/web/server/lib/tts/routes.ts:273	live	yes
+11 speech	GET	/api/tts/say/status	packages/web/server/lib/tts/routes.ts:269	live	yes
+11 speech	POST	/api/tts/speak	packages/web/server/lib/tts/routes.ts:143	live	yes
+11 speech	GET	/api/tts/status	packages/web/server/lib/tts/routes.ts:252	live	yes
+11 speech	POST	/api/tts/voices	packages/web/server/lib/tts/routes.ts:218	live	yes
+11 speech	POST	/api/tts/voices/approval	packages/web/server/lib/tts/routes.ts:235	live	yes
+11 speech	GET	/api/voice/key-providers	packages/web/server/lib/tts/routes.ts:99	live	yes
+11 speech	GET	/api/voice/keys	packages/web/server/lib/tts/routes.ts:86	live	yes
+11 speech	PUT	/api/voice/keys	packages/web/server/lib/tts/routes.ts:90	live	yes
+11 speech	GET	/api/voice/opencode/models	packages/web/server/lib/tts/routes.ts:108	live	yes
+11 speech	POST	/api/voice/opencode/speech	packages/web/server/lib/tts/routes.ts:117	live	yes
+11 speech	POST	/api/voice/token	packages/web/server/lib/tts/routes.ts:140	live	?
+12 extensions	GET	/api/guest-files/{}/{}	packages/web/server/lib/guests/routes.ts:988	live	?
+12 extensions	GET	/api/guests	packages/web/server/lib/guests/routes.ts:392	live	yes
+12 extensions	POST	/api/guests	packages/web/server/lib/guests/routes.ts:415	live	yes
+12 extensions	DELETE	/api/guests/{}	packages/web/server/lib/guests/routes.ts:453	live	yes
+12 extensions	GET	/api/guests/{}/{}	packages/web/server/lib/guests/routes.ts:1007	live	?
+12 extensions	PUT	/api/guests/{}/capabilities	packages/web/server/lib/guests/routes.ts:861	live	yes
+12 extensions	PUT	/api/guests/{}/enabled	packages/web/server/lib/guests/availability-routes.ts:88	live	yes
+12 extensions	POST	/api/guests/{}/files	packages/web/server/lib/guests/routes.ts:749	live	yes
+12 extensions	PUT	/api/guests/{}/folders	packages/web/server/lib/guests/availability-routes.ts:111	live	yes
+12 extensions	POST	/api/guests/{}/frame-grant	packages/web/server/lib/guests/routes.ts:974	live	yes
+12 extensions	POST	/api/guests/{}/generate	packages/web/server/lib/guests/routes.ts:783	live	yes
+12 extensions	POST	/api/guests/{}/inline-widgets/action	packages/web/server/lib/guests/inline-widget-routes.ts:42	live	yes
+12 extensions	POST	/api/guests/{}/inline-widgets/content	packages/web/server/lib/guests/inline-widget-routes.ts:26	live	yes
+12 extensions	POST	/api/guests/{}/mentions/resolve	packages/web/server/lib/guests/routes.ts:345	live	yes
+12 extensions	POST	/api/guests/{}/notify	packages/web/server/lib/guests/availability-routes.ts:155	live	yes
+12 extensions	PUT	/api/guests/{}/notify-enabled	packages/web/server/lib/guests/availability-routes.ts:130	live	yes
+12 extensions	DELETE	/api/guests/{}/oauth	packages/web/server/lib/guests/routes.ts:641	live	yes
+12 extensions	GET	/api/guests/{}/oauth/callback	packages/web/server/lib/guests/routes.ts:614	live	yes
+12 extensions	PUT	/api/guests/{}/oauth/client	packages/web/server/lib/guests/routes.ts:493	live	yes
+12 extensions	POST	/api/guests/{}/oauth/start	packages/web/server/lib/guests/routes.ts:584	live	yes
+12 extensions	GET	/api/guests/{}/oauth/status	packages/web/server/lib/guests/routes.ts:474	live	yes
+12 extensions	POST	/api/guests/{}/opencode-plugin/global-config	packages/web/server/lib/guests/opencode-plugin-routes.ts:44	live	yes
+12 extensions	GET	/api/guests/{}/opencode-plugin/options	packages/web/server/lib/guests/opencode-plugin-routes.ts:89	live	yes
+12 extensions	PUT	/api/guests/{}/opencode-plugin/options	packages/web/server/lib/guests/opencode-plugin-routes.ts:104	live	yes
+12 extensions	POST	/api/guests/{}/request	packages/web/server/lib/guests/routes.ts:657	live	yes
+12 extensions	GET	/api/guests/{}/service/failure	packages/web/server/lib/guests/routes.ts:848	live	yes
+12 extensions	POST	/api/guests/{}/service/request	packages/web/server/lib/guests/routes.ts:700	live	yes
+12 extensions	PUT	/api/guests/{}/service/sockets	packages/web/server/lib/guests/routes.ts:902	live	yes
+12 extensions	GET	/api/guests/{}/service/status	packages/web/server/lib/guests/routes.ts:835	live	yes
+12 extensions	POST	/api/guests/{}/service/transfer	packages/web/server/lib/guests/service-transfer-routes.ts:41	live	yes
+12 extensions	PATCH	/api/guests/{}/settings	packages/web/server/lib/guests/settings-routes.ts:20	live	yes
+12 extensions	PUT	/api/guests/{}/settings	packages/web/server/lib/guests/routes.ts:547	live	yes
+12 extensions	POST	/api/guests/{}/storage	packages/web/server/lib/guests/routes.ts:733	live	yes
+12 extensions	WS	/api/guests/{}/surface/ws		socket	?
+12 extensions	POST	/api/guests/{}/sync-removal/keep	packages/web/server/lib/guests/availability-routes.ts:65	live	yes
+12 extensions	PUT	/api/guests/{}/token	packages/web/server/lib/guests/routes.ts:519	live	yes
+12 extensions	POST	/api/guests/{}/update	packages/web/server/lib/guests/update-routes.ts:51	live	yes
+12 extensions	POST	/api/guests/{}/workflow-reads	packages/web/server/lib/guests/workflow-reads.ts:72	live	yes
+12 extensions	GET	/api/guests/marks	packages/web/server/lib/guests/pushed-state-routes.ts:11	live	yes
+12 extensions	POST	/api/guests/mentions/search	packages/web/server/lib/guests/routes.ts:326	live	yes
+12 extensions	GET	/api/guests/sync-removals	packages/web/server/lib/guests/availability-routes.ts:61	live	yes
+12 extensions	POST	/api/guests/updates/check	packages/web/server/lib/guests/update-routes.ts:32	live	yes
+12 extensions	POST	/api/guests/upload	packages/web/server/lib/guests/routes.ts:433	live	yes
+13 other machines, relay and isolated spaces	GET	/api/openchamber/node/account-consent	packages/web/server/lib/machine-work/account-consent.ts:160	code only	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/node/account-consent/{}	packages/web/server/lib/machine-work/account-consent.ts:169	code only	yes
+13 other machines, relay and isolated spaces	DELETE	/api/openchamber/node/account-consent/request	packages/web/server/lib/machine-work/account-consent.ts:156	code only	yes
+13 other machines, relay and isolated spaces	GET	/api/openchamber/node/account-consent/request	packages/web/server/lib/machine-work/account-consent.ts:155	code only	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/node/account-consent/request	packages/web/server/lib/machine-work/account-consent.ts:147	code only	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/node/account-enrolment-claim	packages/web/server/lib/machine-work/enrolment-claim.ts:34	code only	yes
+13 other machines, relay and isolated spaces	GET	/api/openchamber/node/machine-access	packages/web/server/lib/machine-work/machine-access.ts:70	code only	yes
+13 other machines, relay and isolated spaces	PUT	/api/openchamber/node/machine-access	packages/web/server/lib/machine-work/machine-access.ts:79	code only	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/node/projects/register	packages/web/server/lib/machine-work/intake.ts:523	live	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/node/secret/answer	packages/web/server/lib/machine-work/secret-answer.ts:142	live	?
+13 other machines, relay and isolated spaces	GET	/api/openchamber/node/secret/fields	packages/web/server/lib/machine-work/secret-answer.ts:129	live	?
+13 other machines, relay and isolated spaces	POST	/api/openchamber/node/secret/forget-saved	packages/web/server/lib/machine-work/secret-answer.ts:152	live	?
+13 other machines, relay and isolated spaces	POST	/api/openchamber/node/session-move/v3	packages/web/server/lib/machine-work/server.ts:189	live	yes
+13 other machines, relay and isolated spaces	GET	/api/openchamber/nodes	packages/web/server/lib/nodes/http.ts:102	live	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/nodes	packages/web/server/lib/nodes/http.ts:106	live	yes
+13 other machines, relay and isolated spaces	DELETE	/api/openchamber/nodes/{}	packages/web/server/lib/nodes/http.ts:222	live	yes
+13 other machines, relay and isolated spaces	PATCH	/api/openchamber/nodes/{}	packages/web/server/lib/nodes/http.ts:183	live	yes
+13 other machines, relay and isolated spaces	DELETE	/api/openchamber/nodes/{}/account	packages/web/server/lib/machine-work/server.ts:256	code only	yes
+13 other machines, relay and isolated spaces	GET	/api/openchamber/nodes/{}/account	packages/web/server/lib/machine-work/server.ts:253	code only	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/nodes/{}/account	packages/web/server/lib/machine-work/server.ts:254	code only	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/nodes/{}/account/match-seen	packages/web/server/lib/machine-work/server.ts:255	code only	yes
+13 other machines, relay and isolated spaces	GET	/api/openchamber/nodes/{}/guests	packages/web/server/lib/nodes/guests.ts:176	live	?
+13 other machines, relay and isolated spaces	POST	/api/openchamber/nodes/{}/guests/{}/call	packages/web/server/lib/nodes/guests.ts:216	live	?
+13 other machines, relay and isolated spaces	PUT	/api/openchamber/nodes/{}/guests/{}/chat-permission	packages/web/server/lib/nodes/guests.ts:184	live	?
+13 other machines, relay and isolated spaces	POST	/api/openchamber/nodes/{}/guests/{}/file	packages/web/server/lib/nodes/guests.ts:194	live	?
+13 other machines, relay and isolated spaces	POST	/api/openchamber/nodes/{}/guests/{}/generate	packages/web/server/lib/nodes/guests.ts:254	live	?
+13 other machines, relay and isolated spaces	POST	/api/openchamber/nodes/{}/guests/{}/start-session	packages/web/server/lib/nodes/guests.ts:235	live	?
+13 other machines, relay and isolated spaces	GET	/api/openchamber/nodes/{}/guests/chat-permissions	packages/web/server/lib/nodes/guests.ts:180	live	?
+13 other machines, relay and isolated spaces	GET	/api/openchamber/nodes/{}/projects/match	packages/web/server/lib/machine-work/server.ts:220	live	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/nodes/{}/projects/send	packages/web/server/lib/machine-work/server.ts:235	live	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/nodes/{}/retry	packages/web/server/lib/nodes/http.ts:208	live	yes
+13 other machines, relay and isolated spaces	DELETE	/api/openchamber/nodes/{}/satellite	packages/web/server/lib/nodes/satellites-routes.ts:43	live	yes
+13 other machines, relay and isolated spaces	PUT	/api/openchamber/nodes/{}/satellite	packages/web/server/lib/nodes/satellites-routes.ts:33	live	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/nodes/{}/secret/answer	packages/web/server/lib/machine-work/secret-answer.ts	live	?
+13 other machines, relay and isolated spaces	GET	/api/openchamber/nodes/{}/secret/fields	packages/web/server/lib/machine-work/secret-answer.ts	live	?
+13 other machines, relay and isolated spaces	POST	/api/openchamber/nodes/{}/secret/forget-saved	packages/web/server/lib/machine-work/secret-answer.ts	live	?
+13 other machines, relay and isolated spaces	GET	/api/openchamber/nodes/{}/sessions/{}/move	packages/web/server/lib/machine-work/server.ts:177	live	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/nodes/{}/sessions/{}/move	packages/web/server/lib/machine-work/server.ts:182	live	yes
+13 other machines, relay and isolated spaces	GET	/api/openchamber/nodes/account-machines	packages/web/server/lib/machine-work/extension.ts:93	code only	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/nodes/account-machines/{}/connect	packages/web/server/lib/machine-work/extension.ts:102	code only	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/nodes/auto	packages/web/server/lib/nodes/http.ts:164	live	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/nodes/auto/confirm	packages/web/server/lib/nodes/http.ts:173	live	yes
+13 other machines, relay and isolated spaces	GET	/api/openchamber/nodes/carry-candidates	packages/web/server/lib/machine-work/server.ts:210	live	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/nodes/link	packages/web/server/lib/nodes/http.ts:121	live	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/nodes/preview-listeners	packages/web/server/lib/nodes/http.ts:130	live	yes
+13 other machines, relay and isolated spaces	GET	/api/openchamber/nodes/session-moves/{}	packages/web/server/lib/machine-work/server.ts:200	live	yes
+13 other machines, relay and isolated spaces	WS	/api/openchamber/realtime-proxy/ws		socket	?
+13 other machines, relay and isolated spaces	POST	/api/openchamber/relay/disable	packages/web/server/lib/relay/service.ts:387	live	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/relay/enable	packages/web/server/lib/relay/service.ts:356	live	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/relay/reset-identity	packages/web/server/lib/relay/service.ts:378	live	yes
+13 other machines, relay and isolated spaces	GET	/api/openchamber/relay/status	packages/web/server/lib/relay/service.ts:348	live	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/sessions/{}/tool-plan	packages/web/server/lib/nodes/tool-view.ts:50	live	yes
+13 other machines, relay and isolated spaces	GET	/api/openchamber/spaces	packages/web/server/lib/spaces/routes.ts:291	live	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/spaces	packages/web/server/lib/spaces/routes.ts:295	live	yes
+13 other machines, relay and isolated spaces	DELETE	/api/openchamber/spaces/{}	packages/web/server/lib/spaces/routes.ts:321	live	yes
+13 other machines, relay and isolated spaces	GET	/api/openchamber/spaces/{}/apply	packages/web/server/lib/spaces/routes.ts:357	live	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/spaces/{}/apply	packages/web/server/lib/spaces/routes.ts:361	live	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/spaces/{}/grants	packages/web/server/lib/spaces/routes.ts:337	live	yes
+13 other machines, relay and isolated spaces	GET	/api/openchamber/spaces/{}/journal	packages/web/server/lib/spaces/routes.ts:353	live	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/spaces/{}/network/domains	packages/web/server/lib/spaces/routes.ts:341	live	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/spaces/{}/restart	packages/web/server/lib/spaces/routes.ts:317	live	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/spaces/{}/restart-opencode	packages/web/server/lib/spaces/routes.ts:313	live	yes
+13 other machines, relay and isolated spaces	GET	/api/openchamber/spaces/{}/setup	packages/web/server/lib/spaces/routes.ts:349	live	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/spaces/{}/setup	packages/web/server/lib/spaces/routes.ts:345	live	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/spaces/{}/start	packages/web/server/lib/spaces/routes.ts:299	live	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/spaces/{}/stop	packages/web/server/lib/spaces/routes.ts:309	live	yes
+13 other machines, relay and isolated spaces	PUT	/api/openchamber/spaces/{}/task-title	packages/web/server/lib/spaces/routes.ts:303	live	yes
+13 other machines, relay and isolated spaces	GET	/api/openchamber/spaces/archives	packages/web/server/lib/spaces/routes.ts:245	live	yes
+13 other machines, relay and isolated spaces	GET	/api/openchamber/spaces/catalog-providers	packages/web/server/lib/spaces/routes.ts:333	live	yes
+13 other machines, relay and isolated spaces	GET	/api/openchamber/spaces/custom-providers	packages/web/server/lib/spaces/routes.ts:329	live	yes
+13 other machines, relay and isolated spaces	GET	/api/openchamber/spaces/idle-stop	packages/web/server/lib/spaces/routes.ts:249	live	yes
+13 other machines, relay and isolated spaces	PUT	/api/openchamber/spaces/idle-stop	packages/web/server/lib/spaces/routes.ts:252	live	yes
+13 other machines, relay and isolated spaces	GET	/api/openchamber/spaces/logins	packages/web/server/lib/spaces/routes.ts:325	live	yes
+13 other machines, relay and isolated spaces	PUT	/api/openchamber/spaces/machine	packages/web/server/lib/spaces/routes.ts:275	live	yes
+13 other machines, relay and isolated spaces	GET	/api/openchamber/spaces/places	packages/web/server/lib/spaces/routes.ts:256	live	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/spaces/places/{}/clean-up	packages/web/server/lib/spaces/routes.ts:284	live	yes
+13 other machines, relay and isolated spaces	GET	/api/openchamber/spaces/places/{}/disk	packages/web/server/lib/spaces/routes.ts:281	live	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/spaces/places/{}/image	packages/web/server/lib/spaces/routes.ts:287	live	yes
+13 other machines, relay and isolated spaces	GET	/api/openchamber/spaces/places/local/setup	packages/web/server/lib/spaces/routes.ts:265	live	yes
+13 other machines, relay and isolated spaces	POST	/api/openchamber/spaces/places/local/setup	packages/web/server/lib/spaces/routes.ts:268	live	yes
+13 other machines, relay and isolated spaces	GET	/api/openchamber/spaces/switch	packages/web/server/lib/spaces/routes.ts:228	live	yes
+13 other machines, relay and isolated spaces	PUT	/api/openchamber/spaces/switch	packages/web/server/lib/spaces/routes.ts:235	live	yes
+14 account	GET	/api/openchamber-account/accounts/{}/avatar	packages/web/server/lib/openchamber-account/routes.ts:128	code only	?
+14 account	POST	/api/openchamber-account/accounts/{}/connect-grant	packages/web/server/lib/openchamber-account/routes.ts:101	code only	?
+14 account	DELETE	/api/openchamber-account/accounts/{}/keys/draft	packages/web/server/lib/account-keys/routes.ts	code only	yes
+14 account	GET	/api/openchamber-account/accounts/{}/keys/draft	packages/web/server/lib/account-keys/routes.ts	code only	yes
+14 account	POST	/api/openchamber-account/accounts/{}/keys/draft/confirm	packages/web/server/lib/account-keys/routes.ts	code only	yes
+14 account	DELETE	/api/openchamber-account/accounts/{}/keys/enrol	packages/web/server/lib/account-keys/routes.ts	code only	yes
+14 account	POST	/api/openchamber-account/accounts/{}/keys/enrol	packages/web/server/lib/account-keys/routes.ts	code only	yes
+14 account	POST	/api/openchamber-account/accounts/{}/keys/enrol/match-seen	packages/web/server/lib/account-keys/routes.ts	code only	yes
+14 account	POST	/api/openchamber-account/accounts/{}/keys/enrolments/{}/approve	packages/web/server/lib/account-keys/routes.ts:79	code only	yes
+14 account	POST	/api/openchamber-account/accounts/{}/keys/enrolments/{}/check	packages/web/server/lib/account-keys/routes.ts:91	code only	yes
+14 account	POST	/api/openchamber-account/accounts/{}/keys/enrolments/{}/deny	packages/web/server/lib/account-keys/routes.ts:127	code only	?
+14 account	POST	/api/openchamber-account/accounts/{}/keys/enrolments/{}/match	packages/web/server/lib/account-keys/routes.ts:103	code only	?
+14 account	POST	/api/openchamber-account/accounts/{}/keys/enrolments/{}/match/confirm	packages/web/server/lib/account-keys/routes.ts:115	code only	?
+14 account	DELETE	/api/openchamber-account/accounts/{}/keys/invitation	packages/web/server/lib/account-keys/routes.ts	code only	?
+14 account	POST	/api/openchamber-account/accounts/{}/keys/invitation	packages/web/server/lib/account-keys/routes.ts	code only	?
+14 account	POST	/api/openchamber-account/accounts/{}/keys/new-kit	packages/web/server/lib/account-keys/routes.ts	code only	yes
+14 account	POST	/api/openchamber-account/accounts/{}/keys/rejoin	packages/web/server/lib/account-keys/routes.ts	code only	?
+14 account	POST	/api/openchamber-account/accounts/{}/keys/restore	packages/web/server/lib/account-keys/routes.ts	code only	yes
+14 account	POST	/api/openchamber-account/accounts/{}/keys/setup	packages/web/server/lib/account-keys/routes.ts	code only	yes
+14 account	GET	/api/openchamber-account/accounts/{}/machines	packages/web/server/lib/openchamber-account/routes.ts:88	code only	?
+14 account	POST	/api/openchamber-account/accounts/{}/sign-out	packages/web/server/lib/openchamber-account/routes.ts:78	code only	yes
+14 account	GET	/api/openchamber-account/keys	packages/web/server/lib/account-keys/routes.ts:45	code only	yes
+14 account	POST	/api/openchamber-account/keys/refresh	packages/web/server/lib/account-keys/routes.ts:49	code only	yes
+14 account	POST	/api/openchamber-account/refresh	packages/web/server/lib/openchamber-account/routes.ts:59	code only	?
+14 account	DELETE	/api/openchamber-account/sign-in	packages/web/server/lib/openchamber-account/routes.ts:73	code only	?
+14 account	POST	/api/openchamber-account/sign-in	packages/web/server/lib/openchamber-account/routes.ts:64	code only	?
+14 account	GET	/api/openchamber-account/sign-ins	packages/web/server/lib/account-sync/server.ts:278	code only	yes
+14 account	GET	/api/openchamber-account/status	packages/web/server/lib/openchamber-account/routes.ts:54	code only	?
+14 account	POST	/api/openchamber-account/sync/confirm-deletes	packages/web/server/lib/account-sync/server.ts:363	code only	yes
+14 account	GET	/api/openchamber-account/sync/conflict	packages/web/server/lib/account-sync/server.ts:370	code only	yes
+14 account	POST	/api/openchamber-account/sync/export	packages/web/server/lib/account-sync/server.ts:257	code only	yes
+14 account	POST	/api/openchamber-account/sync/first-sync	packages/web/server/lib/account-sync/server.ts:326	code only	yes
+14 account	PUT	/api/openchamber-account/sync/kinds	packages/web/server/lib/account-sync/server.ts:313	code only	yes
+14 account	POST	/api/openchamber-account/sync/now	packages/web/server/lib/account-sync/server.ts:401	code only	yes
+14 account	GET	/api/openchamber-account/sync/plan-conflict	packages/web/server/lib/account-sync/server.ts:378	code only	yes
+14 account	POST	/api/openchamber-account/sync/plan-resolve	packages/web/server/lib/account-sync/server.ts:385	code only	yes
+14 account	POST	/api/openchamber-account/sync/resolve	packages/web/server/lib/account-sync/server.ts:334	code only	yes
+14 account	POST	/api/openchamber-account/sync/retire	packages/web/server/lib/account-sync/server.ts:341	code only	yes
+14 account	GET	/api/openchamber-account/sync/status	packages/web/server/lib/account-sync/server.ts:289	code only	yes
+14 account	POST	/api/openchamber-account/wake	packages/web/server/lib/openchamber-account/routes.ts:114	code only	?

@@ -1,0 +1,482 @@
+namespace server
+
+// A loop, or a task without a target session, opens a session per run. Its claim records the new session's ID before
+// the request, so recovery looks that ID up and never creates a second one.
+// The prompt then goes through the shared queue like any scheduled message.
+priv const LOOP_CREATE_MS:u64 = 60000
+
+// Reconciliation reorders fields. Compare definitions by key.
+priv fn loop_shape(v:std.json.Value,skip:Vec<str>) -> str {
+    let .Object { keys,values } = v else { return v.encode() }
+    let parts:Vec<str> = []
+    for i in 0..keys.len() {
+        if !skip.contains(keys.get(i)) { parts.push("${std.json.encode(keys.get(i))}:${loop_shape(values.get(i),[])}") }
+    }
+    parts.sort()
+    "{${std.text.join(parts,",")}}"
+}
+
+priv fn loop_digest(task:std.json.Value) -> str {
+    std.enc.hex_32(std.crypto.sha256(loop_shape(task,["state","enabled"])))
+}
+
+priv fn loop_row(rows:std.json.Value,id:str) -> std.json.Value {
+    for i in 0..rows.len() {
+        let row = rows.at_view(i) ?? return .Null
+        if field_text(row,"id") == id { return row.to_owned() }
+    }
+    .Null
+}
+
+// The task as its file defines it now. Null when the file is gone.
+priv fn loop_current(view:LocalSchedule,id:str) -> std.json.Value {
+    let project = view.base.project.clone()
+    if project.apply(view.scope,view.context,"list","",std.json.object().finish()).reply.status != 200 { return .Null }
+    loop_row(queue_value(project.config,"scheduledTasks"),id)
+}
+
+// The task its current run began with. Loops follow their file instead.
+priv fn loop_claimed(view:LocalSchedule,id:str) -> std.json.Value {
+    let kept = view.base.project.kept_run(id)
+    if kept.is_null() { loop_row(queue_value(view.base.project.config,"scheduledTasks"),id) } else { kept }
+}
+
+// True when the task of this run is off or gone. A loop follows its file as it
+// is now: the saved row can be older, and stays until the claim ends.
+priv fn loop_ended(view:LocalSchedule,task:std.json.Value) -> bool {
+    let id = field_text(task,"id")
+    let project = view.base.project.clone()
+    if project.kept_run(id).is_null() {
+        // The claim of an older build has no copy of its task.
+        if task.get_view("loopFile").is_none() { return false }
+        if project.apply(view.scope,view.context,"list","",std.json.object().finish()).reply.status != 200 { return false }
+    }
+    !queue_flag(loop_row(queue_value(project.config,"scheduledTasks"),id),"enabled")
+}
+
+priv fn loop_noun(task:std.json.Value) -> str { if task.get_view("loopFile").is_some() { "loop" } else { "task" } }
+
+priv fn loop_refusal(exec:std.json.Value,noun:str = "loop") -> str {
+    if queue_flag(exec,"useDefaults") && !queue_flag(exec,"goalEnabled") && !queue_flag(exec,"permissionAutoAccept") &&
+        !field_text(exec,"prompt").starts_with("/") { return "" }
+    if field_text(exec,"providerID") == "openchamber" { return "Auto routing is not available on this server. Choose a model." }
+    if schedule_model(exec).is_none() { return "This server cannot run a $noun that uses a command, a goal, default settings or automatic approval." }
+    ""
+}
+
+// Reconciliation moves a due time to the next slot unless its timer is
+// armed. Keep the occurrence that the pass is about to claim.
+priv fn loop_armed(mut view:LocalSchedule) {
+    if view.context.owed { return }
+    let now = view.scope.access.now
+    if view.base.project.alarms(view.scope,view.context,if now > 5000 { now - 5000 } else { 0 }) is .Ok(list) {
+        view.context.armed = list.clone()
+    }
+}
+
+priv fn loop_save(mut q:QueueOwner,config:Access,view:LocalSchedule,candidate:ocschedule.Project,events:Vec<str>) -> bool
+    needs { DispatchGate,std.sys.Fs,std.os.Libc,std.sys.Clock,occapabilities.Idna } {
+    if !queue_ready(q,config) || !local_current(config,view) ||
+        ocprojectstore.commit(view.source,view.scope,view.base,candidate,.None).status != 200 { return false }
+    schedule_publish_committed(mut q.schedule_notices,events,std.sys.Clock.now())
+    true
+}
+
+// The claim is released with an error. Its occurrence is never tried again.
+priv fn loop_fail(config:Access,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,view:LocalSchedule,
+    base:ocschedule.Project,key:ocqueue.Task,run:str,due:Option<u64>,session:str,message:str) -> bool
+    needs { DispatchGate,std.sys.Fs,std.os.Libc,std.sys.Clock,occapabilities.Idna } {
+    let body = std.json.object()
+    body.push("status",.Str("error"))
+    body.push("error",.Str(message.clone()))
+    if !session.is_empty() { body.push("sessionId",.Str(session.clone())) }
+    let candidate = base.clone()
+    let step = candidate.settle(view.scope,key,run,due,ocdispatch.Reply { status:503,json:body.finish().encode() })
+    if step.reply.status != 503 { return false }
+    queue.with_mutex { mut q =>
+        if !loop_save(mut q,config,view,candidate,step.events) { return false }
+        queue_use_slot(mut q,config,key,due ?? 0,machine_time())
+        true
+    }
+}
+
+priv fn loop_run(project:str,task:std.json.Value,entry:Creation,session:str) -> QueueRun {
+    let exec = queue_value(task,"execution")
+    let from = std.json.object()
+    from.push("projectId",.Str(project.clone()))
+    from.push("taskId",.Str(entry.task.clone()))
+    from.push("taskName",.Str(field_text(task,"name")))
+    if entry.due.is_some() { from.push("scheduled",.Bool(true)) }
+    let choice = std.json.object()
+    for key in ["providerID","modelID","agent","variant"] {
+        let value = field_text(exec,key)
+        if !value.is_empty() { choice.push(key,.Str(value)) }
+    }
+    let payload = std.json.object()
+    payload.push("scheduledTask",from.finish())
+    payload.push("content",.Str(field_text(exec,"prompt")))
+    payload.push("text",.Str(field_text(exec,"prompt")))
+    payload.push("sendConfig",choice.finish())
+    QueueRun { key:ocqueue.Task { project:project.clone(),id:entry.task.clone() },run_id:entry.run.clone(),due:entry.due,
+        session:session.clone(),item_id:"scheduled_${entry.run}",message_id:"msg_${entry.run}z",payload:payload.finish().encode() }
+}
+
+priv fn loop_session(config:Access,row:std.json.Value,id:str,exec:std.json.Value) -> bool
+    needs { std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    let model = queue_value(row,"model")
+    let meta = queue_value(row,"metadata")
+    let oc = queue_value(meta,"openchamber")
+    let time = queue_value(row,"time")
+    let agent = field_text(exec,"agent")
+    field_text(row,"id") == id && field_text(queue_value(row,"location"),"directory") == config.root &&
+        (row.get("directory") ?? .Str(config.root.clone())) == .Str(config.root.clone()) &&
+        time.is_object() && queue_value(time,"archived").is_null() && queue_value(time,"suspended").is_null() &&
+        (meta.get("hidden") ?? .Bool(false)) == .Bool(false) && field_text(oc,"kind") == "scheduled" &&
+        queue_value(oc,"parentID").is_null() && queue_value(oc,"remoteOwner").is_null() && queue_value(row,"parentID").is_null() &&
+        (queue_flag(exec,"useDefaults") || field_text(model,"providerID") == field_text(exec,"providerID") && field_text(model,"id") == field_text(exec,"modelID") &&
+        session_variant(model) == session_variant(exec) &&
+        (agent.is_empty() || field_text(row,"agent") == agent)) && loop_permitted(config,row)
+}
+
+priv fn loop_permitted(config:Access,row:std.json.Value) -> bool needs { std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    if config.session_tree_root.path.is_empty() || config.session_tree_root.path == config.root { return timer_permitted(config,row) }
+    let owner = config.clone()
+    owner.root = config.session_tree_root.path.clone()
+    let reader = settings_reader(owner)
+    defer { let _ = reader.into_inner() }
+    let stored = permission_stored(owner,reader) ?? return false
+    let session = permission_row(row,config.root,stored) ?? return false
+    let mode = session.own() ?? .Ask
+    permission_policy(owner).limit(mode) == mode
+}
+
+// 200 is the claimed session, 404 a proven absence and 409 a session that no
+// longer matches the task. Zero proves nothing.
+priv fn loop_read(config:Access,id:str,exec:std.json.Value) -> u16
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    if !work_id(id) || !dispatch_allowed(config) { return 0 }
+    let reply = queue_fetch(config,"/api/session/$id",.None) ?? return 0
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return 0
+    if reply.status == 404 && field_text(doc,"_tag") == "SessionNotFoundError" { return 404 }
+    if reply.status != 200 || !answer_unique(doc) || (doc.get("partial") ?? .Bool(false)) != .Bool(false) ||
+        (doc.get("complete") ?? .Bool(true)) != .Bool(true) || !dispatch_allowed(config) { return 0 }
+    if loop_session(config,doc.get("data") ?? return 0,id,exec) { 200 } else { 409 }
+}
+
+// Bind the session whose ID the claim already reserved. Absence ends the run
+// only when no request that could still create it is in flight.
+priv fn loop_resolve(config:Access,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,view:LocalSchedule,
+    task:std.json.Value,saved:Creation,settled:bool) -> Option<str>
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,occapabilities.Idna } {
+    let session = "ses_${saved.run}"
+    let key = ocqueue.Task { project:view.source.id.clone(),id:saved.task.clone() }
+    let scoped = loop_access(config,loop_tree_claim(view,saved.task)) ?? return .None
+    let found = loop_read(scoped,session,queue_value(task,"execution"))
+    if found == 409 || (found == 404 && settled) {
+        let _ = loop_fail(config,queue,view,view.base.project,key,saved.run,saved.due,"","OpenCode did not create the session for this run.")
+        return .None
+    }
+    if found != 200 { return .None }
+    let candidate = view.base.project.clone()
+    let step = candidate.settle(view.scope,key,saved.run,saved.due,ocdispatch.Reply { status:200,
+        json:"{\"status\":\"running\",\"sessionId\":${std.json.encode(session)},\"directory\":${std.json.encode(scoped.root)}}" })
+    if step.reply.status != 200 { return .None }
+    let entry = saved.clone()
+    entry.session = session.clone()
+    entry.phase = "created"
+    creation_record(mut candidate,entry)
+    if scoped.root != config.root {
+        let value = if queue_value(task,"cleanupWorktree") == .Bool(false) { std.json.Value.Null }
+            else { squad_fields([("created",.Str(session.clone()))]) }
+        candidate.config = lead_merge(candidate.config,squad_fields([("nativeScheduleTrees",squad_fields([(saved.run.clone(),value)]))]))
+    }
+    let run = loop_run(view.source.id,task,entry,session)
+    run.payload = schedule_checked_payload(run.payload,loop_tree_claim(view,saved.task))
+    schedule_intent(mut candidate,run)
+    if !queue.with_mutex({ mut q => loop_save(mut q,config,view,candidate,step.events) }) { return .None }
+    .Some(step.reply.json.clone())
+}
+
+priv fn loop_start(config:Access,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,mut view:LocalSchedule,
+    task:std.json.Value,alarm:Option<ocschedule.Alarm>,confirmed:str = "") -> http.Response
+    needs { std.sys.Process,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,IndexProcess,ocrepo.Native,FetchNative } {
+    let id = field_text(task,"id")
+    view.context.run_id = std.enc.hex_str(std.sys.Random.bytes(16) ?? return problem(503,"Missing run identity"))
+    loop_armed(mut view)
+    view.context.local_execution = true
+    let candidate = view.base.project.clone()
+    let step = if alarm is .Some(a) { candidate.tick(view.scope,view.context,a) }
+        else { candidate.apply(view.scope,view.context,local_run_action(view),id,.Null) }
+    let .Run { key,definition,due,payload,run_id,.. } = step.effect else { return json(step.reply.status,step.reply.json.clone()) }
+    let exec = queue_value(definition,"execution")
+    let refused = loop_refusal(exec,loop_noun(definition))
+    if !refused.is_empty() {
+        // A timer uses up its occurrence, so the refusal shows once per slot.
+        if due.is_some() { let _ = loop_fail(config,queue,view,candidate,key,run_id,due,"",refused) }
+        return problem(409,refused)
+    }
+    let entry = Creation { run:run_id.clone(),model:schedule_model(exec) ?? "",task:id.clone(),due,
+        definition:loop_digest(definition),phase:"creating" }
+    candidate.keep_run(id)
+    if schedule_check(config,queue,mut view,mut candidate,definition,key,run_id,due,confirmed) is .Some(reply) { return reply.clone() }
+    creation_record(mut candidate,entry)
+    loop_tree_plan(mut candidate,config,definition,entry)
+    // An earlier message of this task without a claim is settled first. Its
+    // outcome can be unknown, and this run must not follow it unasked.
+    if queue.with_mutex({ mut q => timer_busy(q,view.source.id,id) }) { return problem(409,"Task already queued") }
+    if !queue.with_mutex({ mut q => (due.is_some() || local_agreed(q,key,confirmed)) && loop_save(mut q,config,view,candidate,step.events) }) { return problem(409,"Project changed") }
+    view = local_schedule(config,view.source.id) ?? return problem(503,"Project unavailable")
+    loop_launch(config,queue,mut view,definition,entry,payload)
+}
+
+priv fn loop_launch(config:Access,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,mut view:LocalSchedule,
+    definition:std.json.Value,entry:Creation,payload:str) -> http.Response
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,occapabilities.Idna,IndexProcess,ocrepo.Native,FetchNative } {
+    let run_id = entry.run.clone()
+    let id = entry.task.clone()
+    let .Some(scoped) = loop_tree_prepare(config,queue,mut view,definition,entry) else {
+        let key = ocqueue.Task { project:view.source.id.clone(),id:id.clone() }
+        let message = "Failed to prepare the scheduled run folder."
+        let _ = loop_fail(config,queue,view,view.base.project,key,run_id,entry.due,"",message)
+        return problem(503,message)
+    }
+    let extra = std.json.object()
+    extra.push("id",.Str("ses_$run_id"))
+    extra.push("location",squad_fields([("directory",.Str(scoped.root.clone()))]))
+    let body = lead_merge(std.json.Value.parse(payload) ?? return problem(503,"Session creation unavailable"),extra.finish()).encode()
+    if !local_current(config,view) { return problem(403,"Access denied") }
+    let answered = queue_fetch(scoped,"/api/session",.Some(body)).is_some()
+    // A timer save can meet this one. Only the lookup and the save repeat,
+    // and only while the project still holds this exact claim.
+    let raw = ""
+    loop {
+        let fresh = local_schedule(config,view.source.id) ?? return problem(503,"Project unavailable")
+        let claim = queue_value(queue_value(fresh.base.project.config,"nativeScheduleClaims"),id)
+        if field_text(claim,"creationV1") != std.json.encode(entry) {
+            return if raw.is_empty() { problem(409,"Project changed") } else { problem(503,"Session creation unavailable") }
+        }
+        let revision = fresh.base.revision()
+        if revision == raw { return problem(503,"Session creation unavailable") }
+        raw = move revision
+        let row = loop_claimed(fresh,id)
+        let .Some(receipt) = loop_resolve(config,queue,fresh,row,entry,answered) else { continue }
+        return json(200,move receipt)
+    }
+}
+
+priv fn loop_cancel(config:Access,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,view:LocalSchedule,run:QueueRun,message:str)
+    needs { DispatchGate,std.sys.Fs,std.os.Libc,std.sys.Clock,occapabilities.Idna } {
+    let removed = queue.with_mutex { mut q =>
+        queue_ready(q,config) && local_current(config,view) && (!queue_matches(q,run) || queue_cancel_run(mut q,config,run))
+    }
+    if removed { let _ = loop_fail(config,queue,view,view.base.project,run.key,run.run_id,run.due,run.session,message) }
+}
+
+// Each pass makes one durable step. An uncertain send only looks for its
+// exact message in the history and never posts again.
+priv fn loop_drain(config:Access,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,mut view:LocalSchedule,
+    task:std.json.Value,claim:std.json.Value,boot:u64)
+    needs { MoveWriters,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,occapabilities.Idna } {
+    let raw = field_text(claim,"creationV1")
+    let entry = std.json.decode<Creation>(raw) ?? return
+    if std.json.encode(entry) != raw || entry.task != field_text(task,"id") || entry.run != field_text(claim,"run") ||
+        entry.run.len() != 32 || !safe_id(entry.run) || entry.session != field_text(claim,"created") ||
+        entry.due != queue_value(claim,"due").as_u64() || field_text(claim,"owner") != view.scope.owner ||
+        field_text(claim,"root") != config.root { return }
+    let scoped = loop_access(config,claim) ?? return
+    if scoped.root != config.root { view.context.directories.push(scoped.root.clone()) }
+    if entry.phase == "creating" {
+        // A manual run may still be creating the session on another worker.
+        let started = queue_value(queue_value(task,"state"),"lastRunAt").as_u64() ?? return
+        if started <= boot || view.scope.access.now >= started + LOOP_CREATE_MS {
+            let _ = loop_resolve(config,queue,view,task,entry,true)
+        }
+        return
+    }
+    if entry.phase != "created" && entry.phase != "queued" { return }
+    let run = std.json.decode<QueueRun>(field_text(claim,"queueV1")) ?? return
+    if run.key.project != view.source.id || run.key.id != entry.task || run.run_id != entry.run || run.due != entry.due ||
+        run.session != "ses_${entry.run}" || run.session != entry.session || run.item_id != "scheduled_${entry.run}" ||
+        run.message_id != "msg_${entry.run}z" { return }
+    let (ready,delivered,uncertain,queued,doubted) = queue.with_mutex { mut q =>
+        (queue_ready(q,config),queue_delivered(q,run),queue_uncertain(q,run),queue_matches(q,run),queue_doubted(q,run))
+    }
+    if !ready { return }
+    if doubted { let _ = local_doubt(config,queue,view,run); return }
+    if delivered {
+        queue.with_mutex { mut q => if local_current(config,view) { let _ = local_settle(mut q,config,view,run,"sent") } }
+        return
+    }
+    let payload = std.json.Value.parse(run.payload) ?? return
+    if uncertain {
+        if timer_history(scoped,run.session,run.message_id,"user",payload) {
+            queue.with_mutex { mut q =>
+                if local_current(config,view) { let _ = queue_recover_run(mut q,config,run,.Found(run.message_id.clone()),machine_time()) }
+            }
+            return
+        }
+        // The task or loop is off or deleted, so no later edit would free the
+        // queue. Wait until OpenCode can answer at all.
+        if !loop_ended(view,task) { return }
+        let answer = queue_fetch(scoped,"/api/session/${run.session}/message/${run.message_id}",.None) ?? return
+        if answer.status != 404 { return }
+        let aside = queue.with_mutex { mut q =>
+            queue_ready(q,config) && local_current(config,view) && queue_set_aside(mut q,config,run,machine_time())
+        }
+        if aside { let _ = local_doubt(config,queue,view,run) }
+        return
+    }
+    let kept = view.base.project.kept_run(entry.task)
+    let current = if kept.is_null() { loop_current(view,entry.task) } else { kept.clone() }
+    let noun = loop_noun(task)
+    let stopped = if entry.definition != loop_digest(current) { "The $noun changed before its prompt was sent." }
+        else if entry.due.is_some() && !queue_flag(current,"enabled") { "The $noun was paused before its prompt was sent." }
+        else if entry.phase == "queued" && !queued { "The session for this run was removed." }
+        else { "" }
+    if !stopped.is_empty() { loop_cancel(config,queue,view,run,stopped); return }
+    if entry.phase == "created" {
+        let candidate = view.base.project.clone()
+        entry.phase = "queued"
+        creation_record(mut candidate,entry)
+        queue.with_mutex { mut q =>
+            if !local_current(config,view) || (!queue_matches(q,run) && !local_enqueue_run(mut q,config,run,machine_time())) { return }
+            let _ = loop_save(mut q,config,view,candidate,[])
+        }
+        return
+    }
+    let found = loop_read(scoped,run.session,queue_value(current,"execution"))
+    if found == 404 || found == 409 { loop_cancel(config,queue,view,run,"The session for this run is unavailable."); return }
+    if found != 200 || !(queue_idle(scoped,run.session) is .Idle) { return }
+    if !local_inbox_clear(scoped,queue,run) { return }
+    view.context.run_id = entry.run.clone()
+    view.context.targets.push(ocschedule.Target { id:run.session.clone(),project:view.source.id.clone(),directory:scoped.root.clone(),archived:false })
+    if view.base.project.before_created_send(view.scope,view.context,run.key,run.run_id,run.session,scoped.root).status != 200 { return }
+    let .Some(t) = local_ticket(config,queue,view,run,true) else { return }
+    let body = "{\"id\":${std.json.encode(run.message_id)},\"text\":${std.json.encode(field_text(payload,"text"))}}"
+    let response = queue_fetch(scoped,"/api/session/${run.session}/prompt",.Some(move body))
+    let accepted = response is .Some(r) && (r.status == 200 || r.status == 204)
+    queue.with_mutex { mut q =>
+        if queue_finish_run(mut q,config,t,if accepted { .Accepted } else { .Ambiguous },machine_time()) &&
+            queue_delivered(q,run) && local_current(config,view) { let _ = local_settle(mut q,config,view,run,"sent") }
+    }
+}
+
+// A new slot is due while an interrupted run of this task, which had its own
+// session, still has no known outcome. As on web, that run is over: its record
+// goes aside, is never sent again and still makes Run now ask. Its chat and the
+// message waiting there stay as they are. A run for an existing session keeps
+// its claim, because the next one would wait behind the same message. True when
+// the claim ended, so the slot can start.
+priv fn loop_left(config:Access,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,view:LocalSchedule,id:str) -> bool
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,occapabilities.Idna } {
+    let claim = queue_value(queue_value(view.base.project.config,"nativeScheduleClaims"),id)
+    if claim.get_view("creationV1").is_none() { return false }
+    let found:Option<QueueRun> = queue.with_mutex { mut q =>
+        if !queue_ready(q,config) { return .None }
+        local_interrupted(q,view,id)
+    }
+    let run = found ?? return false
+    if run.session != "ses_${run.run_id}" { return false }
+    let seen = local_seen(loop_access(config,claim) ?? return false,run)
+    // Wait until OpenCode can answer at all.
+    if seen is .Unknown { return false }
+    let aside = false
+    let sent = queue.with_mutex { mut q =>
+        if !queue_ready(q,config) || !local_current(config,view) { return false }
+        if seen is .Found && !queue_doubted(q,run) {
+            return queue_recover_run(mut q,config,run,.Found(run.message_id.clone()),machine_time()) &&
+                local_settle(mut q,config,view,run,"sent").is_some()
+        }
+        aside = queue_set_aside(mut q,config,run,machine_time())
+        false
+    }
+    sent || aside && local_doubt(config,queue,view,run)
+}
+
+// Follow edits made outside the app and arm the next slot after downtime.
+// Missed slots are not replayed, and a missed one-time slot leaves no next
+// time. Repository files still need their approval.
+priv fn loop_sync(config:Access,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,mut view:LocalSchedule,boot:u64)
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,occapabilities.Idna,IndexProcess,ocrepo.Native,FetchNative } {
+    if loop_tree_cleanup(config,queue,view) { view = local_schedule(config,view.source.id) ?? return }
+    loop_armed(mut view)
+    let candidate = view.base.project.clone()
+    let step = candidate.apply(view.scope,view.context,"list","",std.json.object().finish())
+    if step.reply.status != 200 || !(step.effect is .None) { return }
+    let now = view.scope.access.now
+    let before = queue_value(view.base.project.config,"scheduledTasks")
+    let after = queue_value(candidate.config,"scheduledTasks")
+    let changed = before.len() != after.len()
+    for i in 0..after.len() {
+        let row = after.at_view(i) ?? return
+        let old = loop_row(before,field_text(row,"id"))
+        if loop_shape(old,["state"]) != loop_shape(row,["state"]) { changed = true; continue }
+        if queue_value(queue_value(old,"state"),"waitingForFolder") != queue_value(queue_value(row,"state"),"waitingForFolder") {
+            changed = true
+        }
+        if !queue_flag(row,"enabled") { continue }
+        let wake = queue_value(queue_value(old,"state"),"nextRunAt").as_u64() ?? 0
+        if wake > boot {
+            // A slow pass may still owe this occurrence. Do not move it yet.
+            if wake <= now && now - wake < 60000 { return }
+        } else if (queue_value(queue_value(row,"state"),"nextRunAt").as_u64() ?? 0) != wake { changed = true }
+    }
+    if !changed { return }
+    queue.with_mutex { mut q =>
+        // A missing file can come back with the claims of these messages. A new
+        // file without them would make the next pass drop the messages.
+        if !view.base.has_revision() && timer_busy(q,view.source.id) { return }
+        let _ = loop_save(mut q,config,view,candidate,[])
+    }
+}
+
+priv fn loop_same(a:Vec<ocschedule.Loop>,b:Vec<ocschedule.Loop>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i].path != b[i].path || a[i].markdown != b[i].markdown || a[i].fingerprint != b[i].fingerprint ||
+            a[i].personal != b[i].personal { return false }
+    }
+    true
+}
+
+// Enabling records the approval of the exact file the server just read. It
+// starts nothing: the timer pass claims the next slot.
+priv fn loop_toggle(config:Access,mut view:LocalSchedule,req:http.Request,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    retries:u64 = 2) -> http.Response
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,occapabilities.Idna } {
+    let denied = problem(403,"Local project access required")
+    if !config.git_writes { return denied }
+    let id = ""
+    std.enc.push_percent_decode(mut id,req.param(1) ?? return denied) ?? return problem(400,"Invalid task ID")
+    if id.is_empty() || id.contains("\0") { return problem(400,"Invalid task ID") }
+    let input = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400,"Invalid JSON")
+    if !input.is_object() || !answer_unique(input) { return problem(400,"Invalid request") }
+    let enabled = queue_value(input,"enabled").as_bool() ?? return problem(400,"enabled must be a boolean")
+    loop_armed(mut view)
+    let candidate = view.base.project.clone()
+    let step = candidate.apply(view.scope,view.context,"loop.patch",id,input)
+    if step.reply.status != 200 { return json(step.reply.status,step.reply.json.clone()) }
+    if !(step.effect is .Write { .. }) { return denied }
+    if enabled {
+        if queue_value(view.base.project.config,"nativeScheduleClaims").get_view(id).is_some() { return problem(409,"Task already running") }
+        let exec = queue_value(loop_row(queue_value(candidate.config,"scheduledTasks"),id),"execution")
+        let refused = loop_refusal(exec)
+        if !refused.is_empty() { return problem(409,refused) }
+        let choice = std.json.object()
+        choice.push("model",.Str(schedule_model(exec) ?? ""))
+        if timer_model(config,.Null,choice.finish()) is .Some(error) { return error }
+    }
+    let done:Option<http.Response> = queue.with_mutex { mut q =>
+        if !queue_ready(q,config) || !local_current(config,view) { return .None }
+        let saved = ocprojectstore.commit(view.source,view.scope,view.base,candidate,step.effect)
+        if saved.status != 200 { return .Some(json(saved.status,saved.json.clone())) }
+        .Some(json(200,step.reply.json.clone()))
+    }
+    if done is .Some(reply) { return reply }
+    // The timer pass can save the project while the model catalog loads.
+    // Try again only for the same files, so no unseen edit is approved.
+    if retries == 0 || !dispatch_allowed(config) { return problem(409,"Project changed") }
+    let fresh = local_schedule(config,view.source.id) ?? return problem(503,"Schedule unavailable")
+    if !loop_same(fresh.base.loops,view.base.loops) { return problem(409,"Project changed") }
+    loop_toggle(config,mut fresh,req,queue,retries - 1)
+}

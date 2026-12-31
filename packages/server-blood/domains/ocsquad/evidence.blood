@@ -1,0 +1,109 @@
+namespace ocsquad
+
+pub shareable extern service Files {
+    fn pid() -> i32 = "getpid"
+    fn alive(pid: u64) -> i32 = "ocsquad_alive"
+    fn capture(path: std.ffi.CStr, mut out: [u8]) -> i32 = "ocsquad_capture"
+    fn discard(path: std.ffi.CStr) = "ocsquad_discard"
+}
+priv fn elsewhere(p: std.json.Value, s: Scope) -> bool needs { Files } {
+    let pid = num(p,"pid")
+    pid != 0 && pid != s.pid && Files.alive(pid) != 0
+}
+priv fn staged(temp:str, fence:str, name: str) -> str {
+    let digest = std.enc.hex_32(std.crypto.sha256(fence))
+    "$temp/oc-squad-${digest[0..32]}-$name"
+}
+priv fn capture(temp:str, fence:str, name: str, cap: u64) -> Vec<u8> needs { Files } {
+    if !ocdirlock.accepted(temp) || name == "" || name.len() > 120 || name.contains(":") || cap == 0 { return [] }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 { continue }
+        if i == 0 || !(c == 45 || c == 95 || c == 46) { return [] }
+    }
+    provide { std.mem.Arena } {
+        let path = std.ffi.CStr.from_str(staged(temp,fence,name)) ?? return []
+        let data = std.bytes.Bytes.zeroed(cap)
+        let n = Files.capture(path,mut data.slice_mut(0,cap))
+        if n <= 0 { return [] }
+        let bytes = std.bytes.Bytes.into_vec(move data)
+        bytes.slice(0,n.to_u64())
+    }
+}
+pub fn capture_remote(temp:str, fence:str, input:std.json.Value) -> Option<Vec<str>> needs { Files } {
+    let files:Vec<str> = []
+    let left:u64 = 5242880
+    for item in items(get(input,"squad"),"artifacts") {
+        if files.len() >= 8 { return .None }
+        if !has(item,"name") { files.push(""); continue }
+        let bytes = capture(temp,fence,text(item,"name"),std.num.min(4194304,left))
+        if bytes.is_empty() { return .None }
+        left -= bytes.len()
+        files.push(std.enc.base64_str(bytes,.UrlNoPad))
+    }
+    .Some(files)
+}
+pub fn discard_staged(temp:str, fence:str, input: std.json.Value) needs { Files } {
+    provide { std.mem.Arena } {
+        for item in items(get(input,"squad"),"artifacts") {
+            if !has(item,"name") { continue }
+            let path = std.ffi.CStr.from_str(staged(temp,fence,text(item,"name"))) ?? continue
+            Files.discard(path)
+        }
+    }
+}
+priv fn mime(kind: str, bytes: Vec<u8>) -> str {
+    if kind == "file" { return "application/octet-stream" }
+    if kind == "test" || kind == "measurement" { return "text/plain" }
+    if bytes.len() >= 8 && bytes.slice(0,8) == [137,80,78,71,13,10,26,10] { return "image/png" }
+    if bytes.len() >= 3 && bytes.slice(0,3) == [255,216,255] { return "image/jpeg" }
+    if bytes.len() >= 12 && bytes.slice(0,4) == [82,73,70,70] && bytes.slice(8,12) == [87,69,66,80] { return "image/webp" }
+    ""
+}
+priv fn evidence(db: ocorchestrator.Db, s: Scope, id: str, key: str, raw: std.json.Value) -> Response needs { ocorchestrator.Native, Files } fails { ocorchestrator.Error } {
+    let list = items(raw,"artifacts")
+    let invalid = bad("Invalid squad artifact")
+    if !get(raw,"artifacts").is_array() || list.len() > 8 { return invalid }
+    if !db.all("SELECT 1 FROM pool_artifact_revocations WHERE pool=?",[.Text(id.clone())])?.is_empty() {
+        return error(403,"The squad owner was deleted. Send the report without attachments.")
+    }
+    let metadata: Vec<std.json.Value> = []
+    let contents: Vec<Vec<u8>> = []
+    let total: u64 = 0
+    for item in list {
+        let kind = text(item,"kind")
+        if !only(item,"name text kind label pair") || !"file test measurement screenshot before after".split(" ").contains(kind) ||
+            !valid_text(text(item,"label"),240) || has(item,"pair") && !valid_text(text(item,"pair"),96) ||
+            has(item,"name") == has(item,"text") { return invalid }
+        let name = if has(item,"name") { text(item,"name") } else { "$kind.txt" }
+        if name == "" || letters(text(item,"text")) > 32000 { return invalid }
+        let bytes = if !has(item,"name") { std.bytes.of_str(text(item,"text")) }
+            else if s.node == "" { capture(s.temp,s.fence ?? "",name,std.num.min(4194304,5242880-total)) }
+            else {
+                let encoded = s.captured.get_view(metadata.len()) ?? return invalid
+                if encoded.len() > 5592406 { return invalid }
+                std.enc.base64_decode_vec_with(encoded,.UrlNoPad,.Lenient) ?? return invalid
+            }
+        total += bytes.len()
+        if bytes.is_empty() || total > 5242880 { return bad("Check the staged squad file, its name and size. Max 4 MiB each, 5 MiB total.") }
+        let media = mime(kind,bytes)
+        if media == "" { return bad("A squad screenshot requires a PNG, JPEG or WebP file.") }
+        let meta = pick(item,"kind label pair")
+        tidy(mut meta,"label pair")
+        let h = std.enc.hex_32(std.crypto.sha256("${s.nonce}:artifact:${metadata.len()}"))
+        put(mut meta,"id","${h[0..8]}-${h[8..12]}-4${h[13..16]}-8${h[17..20]}-${h[20..32]}")
+        put(mut meta,"size",bytes.len())
+        put(mut meta,"name",name)
+        put(mut meta,"mime",media)
+        metadata.push(move meta)
+        contents.push(move bytes)
+    }
+    let usage = db.all("SELECT coalesce(sum(length(content)),0) FROM pool_artifacts WHERE pool=?",[.Text(id.clone())])?
+    let .Integer(size) = usage[0][0] else { fail .Invalid }
+    if size + total.to_i64() > 134217728 { return error(413,"This squad has reached the 128 MiB artifact limit.") }
+    for i in 0..metadata.len() {
+        db.run("INSERT INTO pool_artifacts(id,pool,task,metadata,content) VALUES(?,?,?,?,?)",
+            [.Text(text(metadata[i],"id")),.Text(id.clone()),.Text(key.clone()),.Text(metadata[i].encode()),.Blob(contents[i].clone())])?
+    }
+    ok(val(metadata))
+}

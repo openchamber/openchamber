@@ -1,0 +1,108 @@
+namespace core
+
+priv fn gre_path(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    git_replace(c, value, r"^/+|/+$", "g", c.string("")?)?
+}
+
+priv fn gre_matches(c: Call, endpoint: u64, origin: u64, path: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let url = c.method(core.napi.js_global(c.env, "URL")?, "parse", [endpoint])?
+    if !git_present(c, url)? || !core.napi.js_same(c.env, c.get(url, "origin")?, origin)? { return false }
+    if !core.napi.js_truthy(c.env, path)? { return true }
+    let own = c.text(git_replace(c, gre_path(c, c.get(url, "pathname")?)?, r"\.git$", "i", c.string("")?)?)?
+    let asked = gre_path(c, path)?
+    let text = c.text(asked)?
+    c.text(git_replace(c, asked, r"\.git$", "i", c.string("")?)?)? == own || text.starts_with("$own/") || text.starts_with("$own.git/")
+}
+
+pub fn git_repository_grant(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let binding = c.get(c.arg(0), "binding")?
+    if !git_present(c, binding)? { return c.string("system")? }
+    let grants = c.get(binding, "remotes")?
+    let remotes = c.get(c.get(c.arg(0), "repository")?, "remotes")?
+    let current: Map<str, u64> = Map.new()
+    for i in 0..core.napi.js_len(c.env, remotes)? {
+        let item = core.napi.js_at(c.env, remotes, i)?
+        current.insert(c.text(c.get(item, "name")?)?, item)
+    }
+    let first = c.undefined()
+    let url = c.undefined()
+    for i in 0..core.napi.js_len(c.env, grants)? {
+        let grant = core.napi.js_at(c.env, grants, i)?
+        let endpoint = for kind in ["fetch", "push"] {
+            let display = c.get(c.get(grant, kind)?, "displayUrl")?
+            if gre_matches(c, display, c.arg(1), c.arg(2))? { break display }
+        } else { c.undefined() }
+        if !git_present(c, endpoint)? { continue }
+        if !core.napi.js_is(c.env, c.get(grant, "mode")?, "system")? {
+            let remote = current.lookup(c.text(c.get(grant, "name")?)?) ?? c.undefined()
+            if !git_present(c, remote)? || !core.napi.js_is(c.env, c.get(grant, "readiness")?, "ready")? { return c.string("none")? }
+            for kind in ["fetch", "push"] {
+                if !core.napi.js_same(c.env, c.get(c.get(remote, kind)?, "fingerprint")?, c.get(c.get(grant, kind)?, "fingerprint")?)? {
+                    return c.string("none")?
+                }
+            }
+        }
+        if !git_present(c, first)? {
+            first = grant
+            url = endpoint
+        } else {
+            for field in ["mode", "credentialId"] {
+                if !core.napi.js_same(c.env, c.get(grant, field)?, c.get(first, field)?)? { return c.string("none")? }
+            }
+        }
+    }
+    if !git_present(c, first)? || core.napi.js_is(c.env, c.get(first, "mode")?, "system")? { return c.string("system")? }
+    let id = c.get(first, "credentialId")?
+    if !core.napi.js_is(c.env, c.get(first, "mode")?, "managed")? || !core.napi.js_truthy(c.env, id)? { return c.string("none")? }
+    let result = c.object()?
+    c.set(result, "credentialId", id)?
+    c.set(result, "url", url)?
+    result
+}
+
+pub fn git_repository_environment(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    let keys = c.method(core.napi.js_global(c.env, "Object")?, "keys", [c.arg(0)])?
+    for i in 0..core.napi.js_len(c.env, keys)? {
+        let key = c.text(core.napi.js_at(c.env, keys, i)?)?
+        if key.starts_with("GIT_CONFIG_") || key == "GIT_DIR" || key == "GIT_WORK_TREE" { continue }
+        c.set(result, key, c.get(c.arg(0), key)?)?
+    }
+    c.set(result, "GIT_TERMINAL_PROMPT", c.string("0")?)?
+    result
+}
+
+priv fn gre_key_name(c: Call, name: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = c.text(name)?
+    !text.ends_with(".pub") && git_test_string(c, c.string(text.lower())?, "^(?:id_[a-z0-9._-]+|identity)$")?
+}
+
+pub fn git_ssh_candidates(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let selected: Vec<u64> = []
+    let count: i64 = 0
+    for likely in [true, false] {
+        for i in 0..core.napi.js_len(c.env, c.arg(0))? {
+            if count == 128 { break }
+            let name = core.napi.js_at(c.env, c.arg(0), i)?
+            if gre_key_name(c, name)? != likely { continue }
+            count += 1
+            if git_test_string(c, name, "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")? { selected.push(name) }
+        }
+    }
+    core.napi.js_list(c.env, selected)?
+}
+
+pub fn git_ssh_candidate_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = c.arg(0)
+    if !(core.napi.js_type(c.env, kind)? is .Text) { return c.undefined() }
+    let importing = !git_present(c, c.arg(1))?
+    match c.text(kind)? {
+        "SSH_KEY_CHANGED" => if importing { c.string("candidate-changed")? } else { c.null() },
+        "SSH_KEY_INSECURE_PERMISSIONS" => c.string(if importing { "candidate-changed" } else { "insecure-permissions" })?,
+        "SSH_KEY_UNVERIFIABLE" => c.string(if importing { "candidate-unavailable" } else { "encrypted-or-unverifiable" })?,
+        "SSH_KEY_NOT_PRIVATE" => if importing { c.string("candidate-unavailable")? } else { c.null() },
+        "SSH_KEY_UNREADABLE" => if importing { c.string("candidate-unavailable")? }
+            else if gre_key_name(c, c.arg(1))? { c.string("unreadable")? } else { c.null() },
+        _ => c.undefined()
+    }
+}

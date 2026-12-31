@@ -1,0 +1,45 @@
+namespace server
+
+priv fn go_read(a: ocquota.Adapter, entries: std.json.Value, at: ocquota.At, ask: QuotaAsk -> QuotaHeard) -> ocquota.Response {
+    let attempts: Vec<ocquota.Attempt> = []
+    for id in ["opencode", "opencode-go"] {
+        let .Some(row) = quota_row(entries, id) else { continue }
+        let value = row.get("value") ?? .Null
+        let attempt = ocquota.Attempt { bound: true, label: field_text(row, "label") }
+        let request = QuotaAsk { url: "https://opencode.ai/console/api/go/status", key: field_text(value, "key").trim(),
+            headers: [("Accept", "application/json"), ("User-Agent", "OpenChamber quota provider")] }
+        if field_text(value, "type") == "oauth" {
+            if id != "opencode" { continue }
+            let meta = value.get("metadata") ?? .Null
+            let org = field_text(meta, "orgID").trim()
+            if field_text(meta, "server") != "https://opencode.ai/console" || !ocquota.organization(org) { continue }
+            let login = quota_oauth(row)
+            if login.key.is_empty() { continue }
+            attempt.grant = .Console
+            attempt.expired = login.expires > 0.0 && login.expires <= at.ms.to_f64()
+            request.key = login.key.clone()
+            request.headers.push(("x-org-id", org))
+        } else {
+            if field_text(value, "type") != "key" || request.key.is_empty() { continue }
+            if id == "opencode" { attempt.grant = .ConsoleKey }
+        }
+        if !attempt.expired {
+            attempt.reads.push(ask(request).read.clone())
+            let usable = ocquota.normalize(a, attempt.grant, attempt.reads, at) is .Success(_)
+            if attempt.grant == .Console && usable {
+                request.url = "https://opencode.ai/console/api/billing/status"
+                attempt.reads.push(ask(request).read.clone())
+            } else if attempt.grant != .Console && !usable {
+                request.url = "https://opencode.ai/zen/go/v1/usage"
+                request.headers.push(("x-opencode-session", "openchamber-usage"))
+                attempt.reads.push(ask(request).read.clone())
+            }
+        }
+        let console_key = attempt.grant == .ConsoleKey
+        attempts.push(attempt)
+        let answer = ocquota.settle(a, attempts, at)
+        if answer is .Success(_) || id == "opencode-go" { return answer }
+        if console_key && !(answer is .Missing) && !ocquota.try_go_key(answer) { return answer }
+    }
+    ocquota.settle(a, attempts, at)
+}

@@ -1,0 +1,219 @@
+namespace ocflow
+
+priv fn ready_cursor(r: Run) -> bool {
+    for cursor in r.cursors {
+        if cursor.index < r.released.len() || r.closed { return true }
+    }
+    false
+}
+
+priv fn program(r: Run, history: str = "") -> str {
+    let rows: Vec<str> = []
+    for item in r.items {
+        if item.value != "" && item.call != "" {
+            let op = if item.ask { "ask" } else { "agent" }
+            rows.push("{\"call\":${quoted(item.call)},\"value\":${item.value},\"op\":\"$op\",\"key\":${quoted(item.key)},\"fork\":${nullable(item.fork)}}")
+        }
+    }
+    for cursor in r.cursors {
+        if cursor.index < r.released.len() {
+            rows.push("{\"call\":${quoted(cursor.call)},\"value\":${quoted(r.released[cursor.index])}}")
+        } else if r.closed {
+            rows.push("{\"call\":${quoted(cursor.call)},\"value\":null}")
+        }
+    }
+    let fence = std.enc.hex_32(std.crypto.sha256(std.json.encode(r)))
+    let args = if r.args == "" { "{}" } else { r.args.clone() }
+    let mode = if history == "" { "\"op\":\"run\"" } else { "\"op\":\"project\",\"history\":$history" }
+    // released only grows, so it still names every round the run has consumed.
+    let rounds = if r.plan == "" { "" } else { ",\"released\":${std.json.encode(r.released)},\"closed\":${r.closed}" }
+    "{$mode,\"fence\":\"$fence\",\"runId\":${quoted(r.id)},\"script\":${quoted(r.script)},\"args\":$args,\"steps\":${join(r.steps)},\"answers\":${join(rows)},\"snapshot\":${quoted(r.snapshot)}$rounds}"
+}
+
+priv fn permitted(r: Run, job: str, agent: str, model: str) -> bool {
+    if r.plan == "" { return true }
+    if !r.released.contains(job) { return false }
+    let groups = std.json.Value.parse(r.plan) ?? return false
+    for i in 0..groups.len() {
+        let group = groups.at(i) ?? .Null
+        let keys = strings(field(group,"keys"),200,100) ?? return false
+        if keys.contains(job) { return agent == text(group,"agent") && model == text(group,"model") }
+    }
+    false
+}
+
+priv fn make_item(r: Run, op: str, call: str, payload: std.json.Value, now: u64) -> Result<Item,str> {
+    let phase = text(payload,"phase")
+    let occurrence = field(payload,"occurrence").as_u64() ?? 0
+    if occurrence == 0 { return .Err("Invalid workflow occurrence") }
+    if op == "ask" {
+        let prompt = text(payload,"question")
+        let raw = field(payload,"choices")
+        if prompt == "" || units(prompt) > 2000 { return .Err("Invalid workflow question") }
+        let choices: Vec<str> = []
+        if !raw.is_null() {
+            choices = strings(raw,12,200) ?? return .Err("Invalid workflow choices")
+            if choices.is_empty() { return .Err("Invalid workflow choices") }
+        }
+        let id = hash("[${quoted(prompt)},${raw.encode()}]")
+        return .Ok(Item { key: "ask-$id-$occurrence", call: call.clone(), prompt: move prompt, choices: move choices,
+            phase: phase.clone(), started: now, ask: true, state: "waiting" })
+    }
+    if op != "agent" { return .Err("Unsupported workflow host operation") }
+    let prompt = field(payload,"prompt").as_str() ?? return .Err("Missing agent prompt")
+    let options = field(payload,"options")
+    if prompt.trim() == "" || !options.is_object() { return .Err("Invalid agent call") }
+    let agent = text(options,"agent")
+    let model = text(options,"model")
+    let job = text(options,"id")
+    let source = text(options,"forkFrom")
+    let target = field(options,"target")
+    let node = ""
+    let node_id = ""
+    let directory = ""
+    if !target.is_null() {
+        let hint = " Change target in the workflow's agent() call."
+        if occaller.automatic(target) { return .Err("${occaller.AUTO_ERROR}$hint") }
+        let kind = field(target,"kind").as_str() ?? return .Err("target is an object: { kind: \"local\" } or { kind: \"node\", node: \"<machine id or name>\" }$hint")
+        match kind {
+            "local" => (),
+            "node" if text(target,"node") == "" => return .Err("target { kind: \"node\" } names the machine: { kind: \"node\", node: \"<machine id or name>\" }; machines.list lists them$hint"),
+            "node" => { node = text(target,"node") },
+            _ => return .Err("target.kind ${quoted(kind)} is unknown: use local or node$hint"),
+        }
+    }
+    for name in ["id","forkFrom"] {
+        if options.get_view(name).is_some() && (text(options,name) == "" || units(text(options,name)) > 120) {
+            return .Err("Invalid agent reference")
+        }
+    }
+    if !permitted(r,job,agent,model) || r.plan != "" && (source != "" || !target.is_null()) {
+        return .Err("Agent call outside the approved round")
+    }
+    let fork = ""
+    if source != "" {
+        if !target.is_null() { return .Err("A fork cannot select a target") }
+        for item in r.items {
+            if !item.ask && item.job == source && item.state == "completed" {
+                fork = item.session.clone()
+                node = item.node.clone()
+                node_id = item.nodeId.clone()
+                directory = item.directory.clone()
+            }
+        }
+        if fork == "" { return .Err("forkFrom must name a completed agent in this run") }
+    }
+    let schema = if options.get_view("schema") is .Some(spec) {
+        if !valid_schema(spec,0) { return .Err("Unsupported agent schema") }
+        spec.encode()
+    } else { "" }
+    let digest = hash("[${quoted(prompt)},${options.encode()},${nullable(fork)}]")
+    let label = text(options,"label")
+    let title = if label != "" { label.clone() } else { prompt.trim() }
+    .Ok(Item { key: "$digest-$occurrence", call: call.clone(), prompt: move prompt, label: move title,
+        phase: phase.clone(), job: move job, model: move model, agent: move agent, fork: move fork,
+        schema: move schema, started: now, ask: false, state: "queued", node, nodeId: move node_id, directory })
+}
+
+priv fn enqueue(mut r: Run, calls: std.json.Value, now: u64) -> str {
+    if !calls.is_array() || calls.len() == 0 || calls.len() > 4096 { return "Invalid workflow call list" }
+    r.cursors = []
+    r.advance_vm = false
+    for i in 0..calls.len() {
+        let row = calls.at(i) ?? .Null
+        let op = text(row,"op")
+        let call = text(row,"call")
+        let payload = field(row,"payload")
+        if !call.starts_with("${r.id}:") { return "Invalid durable call" }
+        if op == "nextJob" {
+            let index = payload.as_u64() ?? return "Invalid round cursor"
+            if r.plan == "" { return "nextJob() needs an approved round" }
+            if index >= 1608 || r.cursors.len() >= 8 { return "Invalid round cursor" }
+            r.cursors.push(Cursor { call: call.clone(), index })
+            continue
+        }
+        let next = match make_item(r,op,call,payload,now) {
+            .Err(e) => { return move e },
+            .Ok(item) => move item,
+        }
+        let known = for item in r.items {
+            if item.call == call && item.key == next.key { break true }
+            if item.call == call || item.key == next.key || next.job != "" && item.job == next.job {
+                return "Duplicate agent id or mismatched workflow call"
+            }
+        } else { false }
+        if known { continue }
+        if r.items.len() >= 4096 { return "Too many workflow calls" }
+        for old in r.carried {
+            if old.key == next.key && old.state == "completed" {
+                next.value = old.value.clone()
+                next.state = "completed"
+                next.session = old.session.clone()
+                next.nodeId = old.nodeId.clone()
+                next.directory = old.directory.clone()
+                next.usage = old.usage.clone()
+                next.ended = old.ended
+                r.advance_vm = true
+                break
+            }
+        }
+        r.items.push(move next)
+    }
+    ""
+}
+
+priv fn changes(mut r: Run, rows: std.json.Value, now: u64) -> bool {
+    if !rows.is_array() || rows.len() > 4096 { return false }
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        match text(row,"type") {
+            "step" => {
+                let step = field(row,"step")
+                if text(step,"key") == "" { return false }
+                r.steps.push(step.encode())
+            },
+            "phase" => {
+                r.phase = text(row,"title")
+                if !r.phases.contains(r.phase) { r.phases.push(r.phase.clone()) }
+            },
+            "log" => r.logs.push("{\"at\":$now,\"message\":${field(row,"message").encode()}}"),
+            _ => { return false },
+        }
+    }
+    if r.logs.len() > 200 { r.logs = r.logs.slice(r.logs.len()-200,r.logs.len()) }
+    true
+}
+
+priv fn interpret(dir: str, mut r: Run, s: Scope, frame: Frame) -> Reply needs { std.sys.Fs } {
+    let output = match exchange(program(r),frame) {
+        .Ok(value) => move value,
+        .Err(reply) => { return move reply },
+    }
+    commit_output(dir,mut r,s,output)
+}
+
+priv fn commit_output(dir: str, mut r: Run, s: Scope, output: std.json.Value) -> Reply needs { std.sys.Fs } {
+    if !changes(mut r,field(output,"changes"),s.now) { return error(503,"Invalid workflow changes") }
+    match text(output,"kind") {
+        "failed" => finish(dir,mut r,s,"failed",text(output,"error")),
+        "done" => {
+            r.result = field(output,"value").encode()
+            finish(dir,mut r,s,"completed","")
+        },
+        "park" => {
+            r.snapshot = field(output,"snapshot").as_str() ?? return error(503,"Missing suspended workflow")
+            let failure = enqueue(mut r,field(output,"calls"),s.now)
+            if failure != "" { return finish(dir,mut r,s,"failed",failure) }
+            // Commit the VM and its step results before a placement can
+            // fail or need a retry. The next tick checks fresh grants.
+            for item in r.items {
+                if item.state == "queued" || item.ticket.is_some() { return save(dir,r,ok("{\"type\":\"continue\"}")) }
+            }
+            if r.advance_vm || ready_cursor(r) { return save(dir,r,ok("{\"type\":\"continue\"}")) }
+            if !r.cursors.is_empty() { return save(dir,r,ok("{\"type\":\"await-release\"}")) }
+            r.state = "waiting"
+            save(dir,r,open_page(r))
+        },
+        _ => error(503,"Unknown workflow interpreter result"),
+    }
+}

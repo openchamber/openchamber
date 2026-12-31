@@ -1,0 +1,171 @@
+namespace server
+
+priv const SATELLITE_GIT_NS: u64 = 60000000000
+
+priv fn satellite_program() -> str {
+    if std.os.target() is .Windows { "git" } else { "/usr/bin/git" }
+}
+
+// This machine's own Git, configuration and sign-in, without any question. The
+// server's own settings and tokens stay out of it.
+priv fn satellite_env(config: Access) -> Map<str, str> {
+    let env: Map<str, str> = Map.new()
+    env.insert("PATH", "/usr/bin:/bin")
+    env.insert("HOME", config.options.home.clone())
+    for (name, value) in config.opencode_env {
+        if name == "GIT_DIR" || name == "GIT_WORK_TREE" || name == "GIT_INDEX_FILE" || name == "GIT_COMMON_DIR" ||
+            name.starts_with("GIT_CONFIG_") || name.starts_with("OPENCODE_") { continue }
+        env.insert(name.clone(), value.clone())
+    }
+    for (name, value) in [("LC_ALL", "C"), ("GIT_TERMINAL_PROMPT", "0"), ("GIT_ASKPASS", "false"), ("SSH_ASKPASS", "false"),
+        ("SSH_ASKPASS_REQUIRE", "never"), ("GCM_INTERACTIVE", "never"), ("GIT_ALLOW_PROTOCOL", "https:http:ssh")] {
+        env.insert(name.clone(), value.clone())
+    }
+    env
+}
+
+// The sign-in the clone dialog proposes for this address: an account or key
+// stored in OpenChamber. None leaves it to the machine's own Git.
+priv fn satellite_identity(config: Access, url: str) -> Option<std.json.Value>
+    needs { std.sys.Fs, std.os.Libc } {
+    let raw = agent_file("${config.profile.path}/git-identities.json")?.raw?
+    if ocskills.identities(.Some(raw.clone())).is_none() { return .None }
+    let profiles = (std.json.Value.parse(raw) ?? return .None).get("profiles") ?? return .None
+    let state = ocsettings.Reader.new(config.profile.path)
+    let preferred = field_text(session_project_rows(config, mut state)?, "defaultGitIdentityId")
+    let host = satellite_host(url)
+    let https = url.starts_with("https://")
+    let web = https || url.starts_with("http://")
+    let fallback: Option<std.json.Value> = .None
+    for i in 0..profiles.len() {
+        let row = profiles.at(i) ?? return .None
+        let kind = field_text(row, "transport")
+        let account = row.get("account") ?? .Null
+        if account.is_object() && satellite_host(field_text(account, "instance")) != host { continue }
+        if (kind == "ssh" && web) || (kind == "account" && !https) { continue }
+        if account.is_object() { return .Some(row) }
+        if !preferred.is_empty() && field_text(row, "id") == preferred { fallback = .Some(row) }
+    }
+    fallback
+}
+
+priv fn satellite_host(address: str) -> str {
+    let rest = std.text.ascii_lower_str(address)
+    let scheme = rest.find("://") ?? rest.len()
+    if scheme < rest.len() { rest = rest[scheme + 3..rest.len()].clone() }
+    let name = rest.split("/")[0].clone()
+    let user = name.split("@")
+    user[user.len() - 1].split(":")[0].clone()
+}
+
+priv fn satellite_credentials(config: Access, url: str) -> Option<CloneCredentials>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Random, http.Client } {
+    let row = satellite_identity(config, url)?
+    let ask = std.json.object()
+    ask.push("transportMode", .Str("managed"))
+    if field_text(row, "transport") == "ssh" {
+        let keys = sb_keys(config.profile.path)?
+        for i in 0..keys.len() {
+            let key = keys.at(i) ?? return .None
+            if field_text(key, "id") == field_text(row, "sshCredentialId") { ask.push("sshCredentialId", .Str(sb_key_reference(key))) }
+        }
+    } else if field_text(row, "transport") == "account" {
+        let account = row.get("account") ?? return .None
+        ask.push("credentialAccount", squad_fields([("provider", .Str(field_text(account, "provider"))),
+            ("instance", .Str(field_text(account, "instance"))), ("accountId", .Str(field_text(account, "accountId")))]))
+    } else { return .None }
+    clone_credentials(config, ask.finish(), url)
+}
+
+priv fn satellite_git(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: u64, ask: ocsatellite.Git) -> ocsatellite.Ran
+    needs { FetchNative, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let env = satellite_env(config)
+    let args: Vec<str> = []
+    let secret = ""
+    if !ask.url.is_empty() {
+        let shown = satellite_run(ask.cwd, ["config", "--get", "core.sshCommand"], env, 5000000000) { satellite_alive(pages, id) }
+        let ssh = env.lookup("GIT_SSH_COMMAND") ?? ""
+        if ssh.is_empty() { ssh = shown.out.trim() }
+        if ssh.is_empty() { ssh = if env.lookup("GIT_SSH") is .Some(program) { "'${program.replace("'", "'\\''")}'" } else { "ssh" } }
+        env.insert("GIT_SSH_COMMAND", "$ssh -oBatchMode=yes -oConnectTimeout=15")
+        // An address this machine's Git rewrites gets no stored sign-in.
+        let real = satellite_run(ask.cwd, ["ls-remote", "--get-url", "--", ask.url.clone()], env, 5000000000) { satellite_alive(pages, id) }
+        if real.code == 0 && real.out.trim() == ask.url {
+            if satellite_credentials(config, ask.url) is .Some(auth) {
+                secret = auth.secret.clone()
+                satellite_sign(auth, ask.url, mut env, mut args)
+            }
+        }
+    }
+    for arg in ask.args { args.push(arg.clone()) }
+    let ran = satellite_run(ask.cwd, args, env, SATELLITE_GIT_NS) { satellite_alive(pages, id) }
+    ran.err = ocsatellite.redacted(ran.err, secret)
+    ran
+}
+
+priv fn satellite_sign(auth: CloneCredentials, url: str, mut env: Map<str, str>, mut args: Vec<str>) needs { std.sys.Fs } {
+    if auth.mode == "https" {
+        for arg in ["-c", "credential.helper=", "-c", "credential.useHttpPath=true", "-c", "http.followRedirects=false", "-c", lfs_helper()] { args.push(arg.clone()) }
+        env.insert("GIT_ALLOW_PROTOCOL", "https")
+        env.insert("OC_LFS_URL", url.clone())
+        env.insert("OC_LFS_USER", auth.user.clone())
+        env.insert("OC_LFS_SECRET", auth.secret.clone())
+    } else if auth.mode == "ssh" {
+        let key = sb_shell_path(auth.user) ?? return
+        env.insert("GIT_ALLOW_PROTOCOL", "ssh")
+        let batch = if auth.secret.is_empty() { " -oBatchMode=yes" } else { "" }
+        env.insert("GIT_SSH_COMMAND", "ssh -i $key -oIdentitiesOnly=yes -oIdentityAgent=none -oNumberOfPasswordPrompts=1 -oConnectTimeout=15$batch")
+        if !auth.secret.is_empty() {
+            let exe = std.sys.Fs.resolve("/proc/self/exe") ?? return
+            env.insert("SSH_ASKPASS", exe)
+            env.insert("SSH_ASKPASS_REQUIRE", "force")
+            env.insert("DISPLAY", ":0")
+            env.insert("OC_GIT_SSH_UNLOCK", auth.secret.clone())
+        }
+    }
+}
+
+// Read both streams while Git works and end its whole group when the project
+// is dropped, the policy changes or the server stops.
+priv fn satellite_run(cwd: str, args: Vec<str>, env: Map<str, str>, limit: u64, live: () -> bool) -> ocsatellite.Ran
+    needs { std.sys.Process, std.sys.Clock } {
+    let failed = ocsatellite.Ran { code: -1, err: "Git could not be started" }
+    let cmd = std.sys.command(satellite_program())
+    cmd.cwd = cwd.clone()
+    cmd.args = args.clone()
+    let vars: Vec<str> = []
+    for name in env.keys_view() { vars.push("$name=${env.lookup(name) ?? ""}") }
+    cmd.env = .Some(vars)
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = .Null
+    options.own_group = true
+    let child = std.sys.spawn_io(cmd, options) ?? return failed
+    defer std.sys.IoChild.abort(move child)
+    let started = std.sys.Clock.now()
+    let out = std.bytes.Bytes.new()
+    let err = std.bytes.Bytes.new()
+    let open = true
+    while open {
+        if !live() { return ocsatellite.Ran { code: -1, err: "Stopped" } }
+        if std.sys.Clock.now() - started >= limit { return ocsatellite.Ran { code: -1, err: "Git took too long" } }
+        let more = child.read_stdout_within(mut out, 50000000) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => 1,
+            std.sys.IoError { .. } => return failed,
+        }
+        let noise = child.read_stderr_within(mut err, 50000000) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => 1,
+            std.sys.IoError { .. } => return failed,
+        }
+        open = more != 0 || noise != 0
+        if out.len() > 4194304 { return ocsatellite.Ran { code: -1, err: "Git answered with too much text" } }
+        // Only the end of the errors is ever shown.
+        if err.len() > 262144 {
+            let kept = std.bytes.Bytes.new()
+            kept.push_bytes(err.view_of()[err.len() - 65536..err.len()])
+            err = move kept
+        }
+    }
+    let exit = child.wait_within(5000000000) ?? return failed
+    let code: i32 = match exit { .Some(.Code(n)) => n.to_i32(), _ => -1 }
+    ocsatellite.Ran { code, out: std.text.from_utf8_lossy(out.view_of()), err: std.text.from_utf8_lossy(err.view_of()) }
+}

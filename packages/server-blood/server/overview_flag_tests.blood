@@ -1,0 +1,46 @@
+namespace server
+
+// The server ignores launch tokens shorter than 32 bytes.
+priv const OVERVIEW_TOKEN: str = "overview-test-token-0123456789abcdef"
+
+// From the launch environment to the settings a client reads.
+priv fn overview_reported(base: str, value: Option<str>) -> str
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, ocpairing.Native, ImageData } {
+    let env = std.sys.EnvMap.empty().set("OPENCHAMBER_LOCAL_DIRECTORY", "$base-root") ?? return "environment"
+    env = env.set("OPENCHAMBER_LOCAL_PROFILE", base) ?? return "environment"
+    env = env.set("OPENCHAMBER_LOCAL_TOKEN", OVERVIEW_TOKEN) ?? return "environment"
+    if value is .Some(text) { env = env.set("OPENCHAMBER_OVERVIEW_ENABLED", text) ?? return "environment" }
+    let config = provide { std.sys.Env.Fixed(move env) } { access(4321, Durable {}) }
+    let pages = std.sync.Shared.new_mutex(pages_new())
+    defer pages.release_mutex()
+    provide { SettingsClient(Access { managed: true, image: read_image(), ..config }, pages) } {
+        let app = http.TestServer.new() ?? return "routes"
+        let reply = app.call(http.TestReq.get("/api/config/settings?surface=web").host("localhost:4321").bearer(OVERVIEW_TOKEN))
+        if reply.status != 200 { return "status ${reply.status}" }
+        let doc = std.json.Value.parse_bytes(reply.body) ?? return "body"
+        (doc.get("overviewFeatureAvailable") ?? .Null).encode()
+    }
+}
+
+test "the settings answer offers Overview only for the launch values web accepts" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ImageData } {
+        let base = "/tmp/opencode/oc-profile-${std.enc.hex_str(std.sys.Random.bytes(6)?)}"
+        defer {
+            let _ = try std.sys.Fs.remove_tree(base)
+            let _ = try std.sys.Fs.remove_tree("$base-root")
+        }
+        for path in [base.clone(), "$base-root"] {
+            std.sys.Fs.make_dir_all(path)?
+            let dir = std.os.DirFd.open_dir(path)?
+            defer dir.close_quiet()
+            std.os.fchmod(dir.raw_fd(), 0o700)?
+        }
+        assert overview_reported(base, .None) == "false"
+        for value in ["", " ", "0", "false", "no", "off", "maybe", "2", "enabled"] {
+            assert overview_reported(base, .Some(value.clone())) == "false"
+        }
+        for value in ["1", "true", "TRUE", "yes", "on", "oN", " true ", "\ton\n"] {
+            assert overview_reported(base, .Some(value.clone())) == "true"
+        }
+    }
+}

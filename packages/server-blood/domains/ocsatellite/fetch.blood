@@ -1,0 +1,134 @@
+namespace ocsatellite
+
+/// One Git command. A command with an address may use the network and this
+/// machine's sign-in. The host runs it and can stop it.
+pub struct Git {
+    pub cwd: str,
+    pub args: Vec<str>,
+    pub url: str = "",
+}
+
+pub struct Ran {
+    pub code: i32,
+    pub out: str = "",
+    pub err: str = "",
+}
+
+pub struct Start {
+    pub commit: str,
+    pub ref: str,
+}
+
+/// Fill a private folder. An empty answer is success. The files are checked
+/// out without the sign-in, so hooks and filters never see it.
+pub fn clone_into(stage: str, url: str, run: (Git) -> Ran) -> str {
+    let cloned = run(Git { cwd: stage.clone(), url: url.clone(),
+        args: ["clone", "--no-checkout", "--origin", "origin", "--", url.clone(), "."] })
+    if cloned.code != 0 { return said(cloned, "Git clone failed") }
+    // A repository without any commits is kept as it is.
+    let refs = run(Git { cwd: stage.clone(), args: ["for-each-ref", "--count=1", "--format=x"] })
+    if refs.code == 0 && refs.out.trim().is_empty() { return "" }
+    let files = run(Git { cwd: stage.clone(), args: ["checkout", "--force"] })
+    if files.code != 0 { return said(files, "Git checkout failed") }
+    ""
+}
+
+priv fn said(ran: Ran, fallback: str) -> str {
+    let text = ran.err.trim()
+    if text.is_empty() { fallback.clone() } else { text }
+}
+
+priv fn base_ref(identity: str) -> str {
+    "refs/openchamber/satellite-start/${std.enc.hex_32(std.crypto.sha256(identity))}"
+}
+
+priv fn commit_of(cwd: str, ref: str, run: (Git) -> Ran) -> str {
+    let found = run(Git { cwd: cwd.clone(), args: ["rev-parse", "--verify", "--quiet", "--end-of-options", "$ref^{commit}"] })
+    if found.code == 0 { found.out.trim() } else { "" }
+}
+
+priv fn listed(cwd: str, key: str, run: (Git) -> Ran) -> Vec<str> {
+    let rows: Vec<str> = []
+    let found = run(Git { cwd: cwd.clone(), args: ["config", "--get-all", key.clone()] })
+    if found.code == 0 { for line in found.out.lines() { if !line.trim().is_empty() { rows.push(line.trim()) } } }
+    rows
+}
+
+/// Update the remote-tracking branches and remember the default branch. Local
+/// branches, the index and files stay as they are. `Ok` is the project's
+/// folder inside its repository.
+pub fn refresh(cwd: str, identity: str, run: (Git) -> Ran) -> Result<str, str> needs { Native } {
+    let changed = "The checkout no longer has the expected remote"
+    let names = run(Git { cwd: cwd.clone(), args: ["remote"] })
+    let remotes: Vec<str> = []
+    if names.code == 0 { for line in names.out.lines() { if !line.is_empty() { remotes.push(line.clone()) } } }
+    let remote = if remotes.contains("origin") { "origin" } else if remotes.len() == 1 { remotes[0].clone() } else { return .Err(changed) }
+    let shown = run(Git { cwd: cwd.clone(), args: ["remote", "get-url", "--", remote.clone()] })
+    let address = shown.out.trim()
+    if shown.code != 0 || (identity_of(address) ?? "") != identity ||
+        (remote != "origin" && std.text.ascii_lower_str(address).starts_with("http://")) { return .Err(changed) }
+    let place = run(Git { cwd: cwd.clone(), args: ["rev-parse", "--show-prefix"] })
+    if place.code != 0 { return .Err("Could not locate the checkout in its repository") }
+    let prefix = place.out.trim()
+    if prefix.ends_with("/") { prefix = prefix[0..prefix.len() - 1].clone() }
+    let url = listed(cwd, "remote.$remote.url", run).get_cloned(0) ?? return .Err(changed)
+    let tracking: Vec<str> = []
+    let excluded: Vec<str> = []
+    for spec in listed(cwd, "remote.$remote.fetch", run) {
+        if spec.starts_with("^") { excluded.push(spec.clone()); continue }
+        let target = spec.split(":").get_cloned(1) ?? ""
+        if target.starts_with("refs/remotes/") { tracking.push(spec.clone()) }
+    }
+    let head = run(Git { cwd: cwd.clone(), url: url.clone(), args: ["ls-remote", "--symref", "--", url.clone(), "HEAD"] })
+    if head.code != 0 { return .Err(said(head, "Could not read the remote default branch")) }
+    let branch = ""
+    for line in head.out.lines() {
+        if branch.is_empty() && line.starts_with("ref: refs/heads/") && line.trim().ends_with("\tHEAD") {
+            branch = line.trim()[16..line.trim().len() - 5].clone()
+        }
+    }
+    let ref = base_ref(identity)
+    let start: Vec<str> = if branch.is_empty() { [] } else { ["+refs/heads/$branch:$ref"] }
+    // Exclusions apply to a whole fetch and may cover the default branch.
+    let apart = !tracking.is_empty() && !excluded.is_empty()
+    let first = tracking.clone()
+    for spec in if apart { excluded.clone() } else { start.clone() } { first.push(spec.clone()) }
+    let rounds: Vec<Vec<str>> = [first]
+    if apart { rounds.push(start) }
+    for specs in rounds {
+        if specs.is_empty() { continue }
+        let args: Vec<str> = ["fetch", "--prune", "--no-write-fetch-head", "--no-recurse-submodules", "--refmap=", "--", url.clone()]
+        for spec in specs { args.push(spec.clone()) }
+        let got = run(Git { cwd: cwd.clone(), url: url.clone(), args })
+        if got.code != 0 { return .Err(said(got, "Git fetch failed")) }
+    }
+    if !branch.is_empty() && commit_of(cwd, ref, run).is_empty() { return .Err("The remote default branch was not fetched") }
+    .Ok(prefix)
+}
+
+/// Where a session begins, without asking the remote.
+pub fn local_start(cwd: str, identity: str, run: (Git) -> Ran) -> Option<Start> {
+    for ref in [base_ref(identity), "HEAD"] {
+        let commit = commit_of(cwd, ref, run)
+        if !commit.is_empty() { return .Some(Start { commit, ref: ref.clone() }) }
+    }
+    .None
+}
+
+/// Git repeats addresses in its errors. Hide the sign-in and any name or
+/// password an address carries.
+pub fn redacted(text: str, secret: str) -> str {
+    let clean = if secret.is_empty() { text.clone() } else { text.replace(secret, "***") }
+    let parts = clean.split("://")
+    let out = parts[0].clone()
+    for i in 1..parts.len() {
+        let part = parts[i]
+        let end = part.len()
+        for stop in ["/", " ", "'", "\n", "\t"] { end = std.num.min(end, part.find(stop) ?? end) }
+        let at: u64 = 0
+        for j in 0..end { if part.byte(j) == '@' { at = j + 1 } }
+        out.push("://")
+        out.push(if at > 0 { "***@${part[at..part.len()]}" } else { part.clone() })
+    }
+    out
+}

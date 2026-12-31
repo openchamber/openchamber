@@ -1,0 +1,150 @@
+namespace core
+
+pub fn account_parent_event(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = c.get(c.arg(0), "type")?
+    let created = core.napi.js_is(c.env, kind, "session.created")?
+    if !created && !core.napi.js_is(c.env, kind, "session.updated")? { return c.undefined() }
+    let props = c.get(c.arg(0), "properties")?
+    let info = sync_default(c, props, "info", c.undefined())?
+    let parent = sync_default(c, info, "parentID", c.undefined())?
+    if core.napi.js_type(c.env, parent)? is .Text && tag_truth(c, parent)? { return parent }
+    if !created { return c.undefined() }
+    let record = c.object()?
+    c.set(record, "metadata", sync_default(c, info, "metadata", c.undefined())?)?
+    c.call(c.arg(1), c.undefined(), [record])?
+}
+
+pub fn account_parent_cached(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let cached = c.method(c.arg(0), "get", [c.arg(1)])?
+    if tag_truth(c, cached)? {
+        let now = c.method(core.napi.js_global(c.env, "Date")?, "now", [])?
+        if core.napi.js_f64(c.env, now)? - core.napi.js_f64(c.env, c.get(cached, "at")?)? <= 60000.0 {
+            return c.get(cached, "parentID")?
+        }
+    }
+    let _ = c.method(c.arg(0), "delete", [c.arg(1)])?
+    c.undefined()
+}
+
+priv fn tag_truth(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_truthy(c.env, value)?
+}
+
+priv fn tag_native(c: Call, claim: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !tag_truth(c, c.get(claim, "native")?)? { return c.null() }
+    sync_default(c, claim, "nativeNid", c.get(claim, "nid")?)?
+}
+
+priv fn tag_remove_id(c: Call, claim: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "deleteProperty", [claim, c.string("nativeNid")?])?
+}
+
+pub fn account_tag_trim(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let map = c.arg(0)
+    let keys = c.method(core.napi.js_global(c.env, "Array")?, "from", [c.method(map, "keys", [])?])?
+    let plugins: u64 = 0
+    let regular: u64 = 0
+    let i = core.napi.js_len(c.env, keys)?
+    while i > 0 {
+        i = i - 1
+        let tag = core.napi.js_at(c.env, keys, i)?
+        if core.napi.js_type(c.env, tag)? is .Text && c.text(tag)?.starts_with("plugin-") {
+            plugins = plugins + 1
+            if plugins <= 10 { continue }
+        } else {
+            regular = regular + 1
+            if regular <= 20 { continue }
+        }
+        let _ = c.method(map, "delete", [tag])?
+    }
+    c.undefined()
+}
+
+pub fn account_tag_delivery(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let claim = c.arg(0)
+    let prior = tag_native(c, claim)?
+    c.set(claim, "nid", c.call(c.arg(2), c.undefined(), [])?)?
+    let native = tag_truth(c, c.arg(1))?
+    c.set(claim, "native", c.boolean(native || tag_truth(c, prior)?))?
+    if !native && tag_truth(c, prior)? { c.set(claim, "nativeNid", prior)? }
+    else { tag_remove_id(c, claim)? }
+    c.undefined()
+}
+
+priv fn tag_empty(c: Call, claim: u64, history: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    !tag_truth(c, c.method(history, "has", [claim])?)? && !tag_truth(c, c.get(claim, "nid")?)? && !tag_truth(c, tag_native(c, claim)?)?
+}
+
+priv fn tag_reconcile(c: Call, head: u64, web: u64, native: u64, history: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let claim = head
+    while tag_truth(c, claim)? {
+        let prior = tag_native(c, claim)?
+        if core.napi.js_same(c.env, c.get(claim, "nid")?, web)? { c.set(claim, "nid", c.null())? }
+        if core.napi.js_same(c.env, prior, native)? {
+            c.set(claim, "native", c.boolean(false))?
+            tag_remove_id(c, claim)?
+        } else if tag_truth(c, prior)? { c.set(claim, "nativeNid", prior)? }
+        let previous = c.method(history, "get", [claim])?
+        if tag_truth(c, previous)? && tag_empty(c, previous, history)? {
+            let _ = c.method(history, "set", [claim, c.null()])?
+        }
+        claim = previous
+    }
+}
+
+pub fn account_tag_clear(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let tag = c.arg(0)
+    let seen = c.arg(1)
+    let open = c.arg(2)
+    let history = c.arg(3)
+    let head = c.method(open, "get", [tag])?
+    let delivery = if tag_truth(c, seen)? { seen } else { head }
+    if !tag_truth(c, delivery)? { return c.null() }
+    let native = tag_native(c, delivery)?
+    let web = c.get(delivery, "nid")?
+    let remove = true
+    if tag_truth(c, seen)? && tag_truth(c, head)? {
+        remove = core.napi.js_same(c.env, native, tag_native(c, head)?)?
+        tag_reconcile(c, head, web, native, history)?
+        if tag_empty(c, head, history)? { let _ = c.method(open, "delete", [tag])? }
+    } else { let _ = c.method(open, "delete", [tag])? }
+    if remove && core.napi.js_type(c.env, tag)? is .Text { let _ = c.method(c.arg(4), "delete", [tag])? }
+    let result = c.object()?
+    c.set(result, "cutoff", if tag_truth(c, web)? { web } else { native })?
+    c.set(result, "native", native)?
+    result
+}
+
+priv fn tag_value(c: Call, session: u64, cause: u64, prior: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let claim = c.object()?
+    c.set(claim, "sessionId", session)?
+    c.set(claim, "cause", cause)?
+    let native = sync_default(c, prior, "native", c.null())?
+    c.set(claim, "native", c.boolean(core.napi.js_same(c.env, native, c.boolean(true))?))?
+    c.set(claim, "nid", sync_default(c, prior, "nid", c.null())?)?
+    claim
+}
+
+pub fn account_tag_restore(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = c.arg(0)
+    if !(core.napi.js_type(c.env, entry)? is .Object) { return c.null() }
+    let session = c.get(entry, "sessionId")?
+    if !(core.napi.js_type(c.env, session)? is .Text) || !tag_truth(c, session)? { return c.null() }
+    let claim = tag_value(c, session, sync_default(c, entry, "cause", c.null())?, entry)?
+    c.set(claim, "skipTurnStart", c.boolean(core.napi.js_same(c.env, c.get(entry, "skipTurnStart")?, c.boolean(true))?))?
+    for key in ["spaceId", "nativeNid"] {
+        let value = c.get(entry, key)?
+        if core.napi.js_type(c.env, value)? is .Text && tag_truth(c, value)? { c.set(claim, key, value)? }
+    }
+    claim
+}
+
+pub fn account_tag_claim(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let claim = tag_value(c, c.get(input, "sessionId")?, sync_default(c, input, "cause", c.null())?, c.arg(1))?
+    let space = c.get(input, "spaceId")?
+    if tag_truth(c, space)? { c.set(claim, "spaceId", space)? }
+    let prior = sync_default(c, c.arg(1), "nativeNid", c.null())?
+    if tag_truth(c, prior)? { c.set(claim, "nativeNid", prior)? }
+    claim
+}

@@ -1,0 +1,1577 @@
+/// conn: one HTTP/1.1 connection as plain data. A `Conn` is its two buffers and one `Phase`; the
+/// functions here take what happened (bytes arrived, bytes went out, the clock moved, the peer
+/// went away) and leave in the `Conn` what to write and what to wait for next. Nothing here
+/// holds a descriptor, reads a clock or needs a service, so every byte sequence and every
+/// deadline a peer can cause is a test over data (`conn_tests.blood`).
+///
+/// A shell is the only code that touches the kernel, and it only does what the `Conn` says:
+/// it reads into `c.rx` while `interest(c)` is `Read`, writes `c.tx[c.sent..]` while it is
+/// `Write`, calls `received_service` (or `received_with`) after a read and again whenever a write has emptied `tx` while
+/// `c.rx[c.at..]` still holds bytes ([[Conn.owed]] names that call: `Conn` holds no `App`, so it
+/// cannot answer them itself), calls `tick` as time passes, and closes the descriptor at
+/// `Phase.Closed`. `Reactor` (`server/reactor.blood`) is that shell for many non-blocking
+/// connections at once.
+///
+/// The connection
+/// Covers [[Config]], [[Now]], [[Phase]], [[Conn]], [[Conn.open]].
+///
+/// What happened
+/// Covers [[received_with]], [[Conn.owed]], [[wrote]], [[tick]], [[Conn.hung_up]].
+///
+/// What to wait for
+/// Covers [[Interest]], [[interest]], [[Phase.interest]], [[Phase.deadline]].
+namespace http
+
+/// The limits one connection is served under. Every phase that waits has a hard end, so a peer
+/// that stalls costs a connection for a bounded time.
+@derive(Copy)
+pub struct Config {
+    /// The largest request body accepted; a longer one is refused with `413`.
+    pub max_body: u64 = 1048576,
+    /// Max wire bytes permitted for a chunked request body (`0` = `max_body * 2 + 65536`),
+    /// bounding chunk-extension framing amplification (`413` past the cap).
+    pub max_chunked_wire: u64 = 0,
+    /// How long a whole request may take to arrive, from the connection opening or its last
+    /// answer going out. Bytes of a request do not extend it.
+    pub idle_ms: u64 = 60000,
+    /// Max gap between arriving chunks while reading a request (`0` = disabled; clamped to
+    /// `idle_ms`). Armed by a request's first byte, never before one: an idle connection waits
+    /// the whole `idle_ms`.
+    pub read_progress_ms: u64 = 0,
+    /// How long the peer may take to read the answers written in one turn.
+    pub write_ms: u64 = 30000,
+    /// How long a closing connection waits for the peer to close its side.
+    pub linger_ms: u64 = 2000,
+    /// Max unread peer bytes drained during `Phase.Closing` (`0` = unlimited).
+    pub linger_max_bytes: u64 = 0,
+    /// Max requests answered on one keep-alive connection (`0` = unlimited).
+    pub max_requests: u64 = 0,
+    /// When `true`, `Reactor` pauses the listener at `max_conns` instead of closing excess accepts.
+    pub queue_at_cap: bool = false,
+}
+
+/// Low-level HTTP/1.1 connection handler: inspects each request head before waiting for its body
+/// (`check_head`) and writes binary or text responses directly into `tx` (`handle`).
+pub trait Handler {
+    /// Validates a complete request head in `rx` before its body is buffered. Return `true` to
+    /// accept, or write a refusal response with `Connection: close` into `tx` and return `false`.
+    fn check_head(mut h: Self, head: RequestHead, rx: [u8], date: [u8], mut tx: std.bytes.Bytes) -> bool
+    /// Writes the full HTTP response for `req` into `tx`; emit `Connection: close` when `close`.
+    /// Ordinary handlers cannot accept socket ownership, so `101 Switching Protocols` responses
+    /// are dropped and close the connection; use [[StreamHandler]] with [[StreamAction.UpgradeDetach]]
+    /// for protocol upgrades.
+    fn handle(mut h: Self, req: WireRequest, rx: [u8], date: [u8], close: bool, mut tx: std.bytes.Bytes)
+}
+
+/// Appends an HTTP/1.1 response with an arbitrary binary `body` directly into `tx` (zero UTF-8
+/// copy and no post-body `Content-Length` shift for large payloads).
+pub fn write_bytes_response(mut tx: std.bytes.Bytes, status: u16, content_type: str, body: [u8], date: [u8], close: bool) {
+    let code: u16 = valid_status(status)
+    let r: http.ResponseWriter = http.begin_response(mut tx, code, date)
+    append_media_type(mut tx, content_type)
+    if close { tx.push_str("Connection: close\r\n") }
+    let n: u64 = if has_representation(code) { body.len } else { 0 }
+    if !no_length(code) { append_length(mut tx, n) }
+    http.finish_headers(mut tx, move r)
+    if n > 0 { tx.push_bytes(body) }
+}
+
+/// The most a connection buffers of answers waiting for its peer. A peer that pipelines requests
+/// faster than it reads answers leaves the rest of them in `rx` until the shell has written, so a
+/// slot buffers this much plus at most the one answer that crossed it, never the whole burst.
+pub const PIPE_CAP: u64 = 262_144;
+
+/// The most a buffer keeps once its connection has answered everything and waits for the next
+/// request. A keep-alive slot drops the block its first read grew, back to no bytes.
+priv const IDLE_CAP: u64 = 2048;
+
+/// One reading of the clocks, taken by the shell once per turn and passed down: `ms` is
+/// monotonic and times the deadlines; `date` is the `Date` line (`http.date_header`) every
+/// answer written this turn carries.
+@derive(Copy)
+pub struct Now {
+    pub ms: u64,
+    pub date: [u8; 37],
+}
+
+/// Where one connection is. What the shell waits for (`interest`) and until when
+/// (`Phase.deadline`) are read off this, never stored beside it. Each phase that waits carries
+/// its own deadline, so a deadline left over from an earlier phase cannot exist.
+@derive(Eq, Show, Copy)
+pub enum Phase {
+    /// Waiting for a request: `rx` holds part of one, or nothing.
+    Reading { until_ms: u64 },
+    /// `tx[sent..]` is still to go. Reading pauses, so a peer cannot pile up answers it does
+    /// not read, and answering stops once `tx` reaches [[PIPE_CAP]]: the requests left in `rx`
+    /// wait for a later turn. `keep` is what follows the last byte: `Reading`, or `Closing`.
+    Writing { keep: bool, until_ms: u64 },
+    /// The last response is out and our side is shut. What the peer still sends is dropped
+    /// until it closes its side, so it reads the response before any reset (RFC 9112 §9.6).
+    Closing { until_ms: u64 },
+    /// An explicitly started request body is still arriving: `take_body_chunk` pulls its
+    /// bytes into a caller-owned buffer without buffering the whole payload first.
+    Body { until_ms: u64 },
+    /// The connection switched protocols (`101 Switching Protocols`): `rx` and `tx` are
+    /// raw bidirectional tunnel bytes, with no HTTP framing or deadline.
+    Upgraded,
+    /// Nothing more happens: the shell closes the descriptor and drops the connection.
+    Closed,
+}
+
+priv const PHASE_READING: u8 = 0;
+priv const PHASE_WRITING: u8 = 1;
+priv const PHASE_CLOSING: u8 = 2;
+priv const PHASE_CLOSED: u8 = 3;
+priv const PHASE_BODY: u8 = 4;
+priv const PHASE_UPGRADED: u8 = 5;
+priv const STATE_KEEP: u8 = 1;
+/// Set on `Reactor`-owned connections so [[drop_rx]] and [[release_drained]] keep `<= SERVE_READ`
+/// `rx` slabs alive until the reactor recycles (or drops) them in its own pool.
+priv const STATE_POOL_RX: u8 = 2;
+/// Set by [[mark_resumed]] until the reactor drives `rx[at..]` once without reading.
+priv const STATE_RESUMED: u8 = 4;
+/// Set by [[mark_wipe_rx]] so `rx` is zeroized before growth, drop, replacement, or pool reuse.
+priv const STATE_WIPE_RX: u8 = 8;
+
+/// Private phase and connection limits packed into the 24 bytes `ConnPhase` used to take, so
+/// `Conn` stays at 128 bytes. `aux` is `cap_extra_ms` while reading, `read_extra_ms` while
+/// writing, or the linger drain count while closing. `max_body == 0` means `Config.max_body`.
+@derive(Copy)
+priv struct ConnState {
+    priv until_ms: u64,
+    priv aux: u32,
+    priv max_head: u32 = 8192,
+    priv max_body: u32 = 0,
+    priv max_headers: u16 = 32,
+    priv mode: u8 = PHASE_READING,
+    priv flags: u8 = 0,
+}
+
+/// One connection's bytes and its private phase.
+pub struct Conn {
+    /// Received bytes. `rx[..at]` is answered and waits to be dropped (`compact`); `rx[at..]`
+    /// is not yet answered. It holds at most one unfinished request, but a pipelined burst can
+    /// leave several whole ones here while `Writing` (answering stopped at [[PIPE_CAP]]): the
+    /// shell answers them on later turns from the buffer, never by reading more.
+    pub rx: std.bytes.Bytes,
+    pub at: u64,
+    /// Where `next_request` resumes scanning an unfinished head, from `at`.
+    pub scan: u64,
+    /// Answers, buffered up to [[PIPE_CAP]]; the shell has written `sent` bytes of it.
+    pub tx: std.bytes.Bytes,
+    pub sent: u64,
+    priv state: ConnState,
+    /// Bytes of `rx` moved to make room, in total: the copying a connection did that was not
+    /// answering. The read cursor keeps it under the bytes received.
+    pub moved: u32,
+    priv req_state: ReqState = ReqState {},
+}
+
+priv const REQ_HEAD_CHECKED: u8 = 1;
+priv const REQ_BODY_CHUNKED: u8 = 2;
+priv const REQ_BODY_COMPLETE: u8 = 4;
+priv const REQ_METHOD_HEAD: u8 = 8;
+priv const REQ_BODY_LEN: u8 = 16;
+
+/// Small bounded slack added when sizing `rx` to a validated framed `Content-Length` body so a
+/// short trailing pipelined request does not trigger an extra full-buffer doubling.
+priv const RX_BODY_SLACK: u64 = 256;
+
+/// Largest gap below the validated frame target where geometric doubling snaps to the target
+/// instead of stopping just short (for example `4088 * 256` vs a 1 MiB body plus head).
+priv const RX_BODY_SNAP_MAX: u64 = SERVE_READ * 4;
+/// Maximum bytes requested/read per reactor turn for a validated `Content-Length` body.
+priv const RX_BODY_READ_MAX: u64 = 262_144;
+
+/// Per-request bookkeeping: answered count, head gate, active incremental
+/// `ChunkedDecoder` snapshot and body-stream flags. Keeps `Conn` at 128 bytes.
+@derive(Copy)
+priv struct ReqState {
+    priv count: u32 = 0,
+    priv chunk_val: u32 = 0,
+    priv chunk_meta: u8 = 0,
+    priv flags: u8 = 0,
+}
+
+/// Only the count survives the request. Gate the next head even on keep-alive.
+priv fn count_answered(mut c: Conn) {
+    ReqState.clear_request(mut c.req_state)
+    if c.req_state.count < std.u32.MAX { c.req_state.count = c.req_state.count + 1 }
+}
+
+priv fn ReqState.clear_request(mut s: ReqState) {
+    s.chunk_meta = 0
+    s.chunk_val = 0
+    s.flags = 0
+}
+
+priv fn ReqState.mark_checked(mut s: ReqState) { s.flags = s.flags | REQ_HEAD_CHECKED }
+
+priv fn ReqState.is_checked(s: ReqState) -> bool { (s.flags & REQ_HEAD_CHECKED) != 0 }
+
+priv fn set_chunk_state(mut c: Conn, meta: u8, val: u32) {
+    c.req_state.chunk_meta = meta
+    c.req_state.chunk_val = val
+}
+
+/// Whether the buffered request head has already passed [[Handler.check_head]].
+pub fn Conn.head_checked(c: Conn) -> bool { c.req_state.is_checked() }
+
+/// What the shell waits for on a connection's descriptor.
+@derive(Eq, Show, Copy)
+pub enum Interest {
+    Read,
+    Write,
+    Nothing,
+}
+
+@inline priv fn sat_add_u64(a: u64, b: u64) -> u64 { std.u64.saturating_add(a, b) }
+
+priv fn read_step_deadline(cfg: Config, now_ms: u64, total_until: u64) -> u64 {
+    if cfg.read_progress_ms == 0 { total_until } else { std.num.min<u64>(sat_add_u64(now_ms, cfg.read_progress_ms), total_until) }
+}
+
+priv fn sat_u32(v: u64) -> u32 { if v > 0xffff_ffff { 0xffff_ffff } else { v.to_u32() } }
+
+priv fn set_state(mut c: Conn, mode: u8, until_ms: u64, aux: u32, flags: u8) {
+    c.state.mode = mode
+    c.state.until_ms = until_ms
+    c.state.aux = aux
+    c.state.flags = (c.state.flags & (STATE_POOL_RX | STATE_WIPE_RX)) | flags
+}
+
+/// A connection with nothing of a request buffered waits the whole `idle_ms`: `read_progress_ms`
+/// times a request that is arriving, never the silence before one, so a fresh accept or an idle
+/// keep-alive is not closed after `read_progress_ms` with no byte ever seen.
+priv fn fresh_state(cfg: Config, now_ms: u64) -> ConnState {
+    ConnState {
+        until_ms: sat_add_u64(now_ms, cfg.idle_ms), aux: 0,
+        max_head: 8192, max_body: 0, max_headers: 32,
+        mode: PHASE_READING, flags: 0,
+    }
+}
+
+priv fn start_reading(mut c: Conn, cfg: Config, now_ms: u64) {
+    set_state(mut c, PHASE_READING, sat_add_u64(now_ms, cfg.idle_ms), 0, 0)
+}
+
+priv fn reading_until(mut c: Conn, cfg: Config, now_ms: u64, total: u64) {
+    let step: u64 = read_step_deadline(cfg, now_ms, total)
+    set_state(mut c, PHASE_READING, step, sat_u32(total - step), 0)
+}
+
+/// A connection accepted at `now_ms`, waiting for its first request. It holds no block until
+/// its first read.
+pub fn Conn.open(config: Config, now_ms: u64) -> Conn {
+    Conn {
+        rx: std.bytes.Bytes.new(), at: 0, scan: 0, tx: std.bytes.Bytes.new(), sent: 0,
+        state: fresh_state(config, now_ms), moved: 0, req_state: ReqState {},
+    }
+}
+
+/// Raises (or narrows) this connection's head/body ceilings. `max_body == 0` keeps using
+/// `Config.max_body`; a nonzero `max_body` overrides it. Values above a 32-bit span clamp to
+/// the parser's 32-bit offset ceiling.
+pub fn Conn.with_limits(move c: Conn, limits: http.ConnLimits) -> Conn {
+    let out: Conn = Conn {
+        rx: c.rx, at: c.at, scan: c.scan, tx: c.tx, sent: c.sent,
+        state: c.state, moved: c.moved, req_state: c.req_state,
+    }
+    out.state.max_head = sat_u32(limits.max_head)
+    out.state.max_body = sat_u32(limits.max_body)
+    out.state.max_headers = if limits.max_headers > 0xffff { 0xffff } else { limits.max_headers.to_u16() }
+    if out.req_state.chunk_meta == 0 && (out.req_state.flags & REQ_BODY_LEN) != 0 {
+        out.req_state.flags &= 255u8 - REQ_BODY_LEN
+        out.req_state.chunk_val = 0
+    }
+    out
+}
+
+/// The connection's current limits: its stored `max_head`/`max_headers` and its
+/// `max_body` override (`0` when the connection still follows `Config.max_body`).
+pub fn Conn.limits(c: Conn) -> http.ConnLimits {
+    http.ConnLimits {
+        max_head: c.state.max_head.to_u64(),
+        max_headers: c.state.max_headers.to_u64(),
+        max_body: c.state.max_body.to_u64(),
+    }
+}
+
+priv fn effective_body_limit(c: Conn, cfg: Config) -> u64 {
+    if c.state.max_body == 0 { cfg.max_body } else { c.state.max_body.to_u64() }
+}
+
+/// The public phase of `c`, with internal timeout and linger bookkeeping projected away.
+pub fn Conn.phase(c: Conn) -> Phase {
+    match c.state.mode {
+        PHASE_READING => Phase.Reading { until_ms: c.state.until_ms },
+        PHASE_WRITING => Phase.Writing { keep: (c.state.flags & STATE_KEEP) != 0, until_ms: c.state.until_ms },
+        PHASE_CLOSING => Phase.Closing { until_ms: c.state.until_ms },
+        PHASE_BODY => Phase.Body { until_ms: c.state.until_ms },
+        PHASE_UPGRADED => Phase.Upgraded,
+        _ => Phase.Closed,
+    }
+}
+
+/// Moves `c` into `phase`, resetting per-phase auxiliary fields (dropping any in-flight
+/// `100 Continue` read-cap remainder or linger drain counter).
+pub fn Conn.set_phase(mut c: Conn, phase: Phase) {
+    match phase {
+        Phase.Reading { until_ms } => set_state(mut c, PHASE_READING, until_ms, 0, 0),
+        Phase.Writing { keep, until_ms } => set_state(mut c, PHASE_WRITING, until_ms, 0, if keep { STATE_KEEP } else { 0 }),
+        Phase.Closing { until_ms } => set_state(mut c, PHASE_CLOSING, until_ms, 0, 0),
+        Phase.Body { until_ms } => set_state(mut c, PHASE_BODY, until_ms, 0, 0),
+        Phase.Upgraded => set_state(mut c, PHASE_UPGRADED, 0, 0, 0),
+        Phase.Closed => set_state(mut c, PHASE_CLOSED, 0, 0, 0),
+    }
+}
+
+/// Makes a writing connection close once its answers are out, unless unanswered pipelined
+/// bytes still wait in `c.rx` (`c.owed()`), in which case keep-alive stays armed so `flush_owed`
+/// hands the buffered request to `received_service_closing` (or `received_with_closing`, emitting `Connection: close`), while
+/// preserving its read-cap remainder.
+pub fn Conn.close_after_write(mut c: Conn) {
+    if !c.owed() && c.state.mode == PHASE_WRITING && (c.state.flags & STATE_KEEP) != 0 {
+        c.state.flags = c.state.flags & (0xff ^ STATE_KEEP)
+    }
+}
+
+/// What the shell waits for. In raw/body phases a pending `tx` write is reported first so a
+/// shell drains the response or raw bytes before waiting for more input.
+pub fn interest(c: Conn) -> Interest {
+    match c.state.mode {
+        PHASE_BODY | PHASE_UPGRADED => if c.tx.len() > c.sent { Interest.Write } else { Interest.Read },
+        _ => c.phase().interest(),
+    }
+}
+
+/// What a connection in phase `p` waits for.
+pub fn Phase.interest(p: Phase) -> Interest {
+    match p {
+        Phase.Reading { until_ms: _ } => Interest.Read,
+        Phase.Writing { keep: _, until_ms: _ } => Interest.Write,
+        Phase.Closing { until_ms: _ } => Interest.Read,
+        Phase.Body { until_ms: _ } => Interest.Read,
+        Phase.Upgraded => Interest.Read,
+        Phase.Closed => Interest.Nothing,
+    }
+}
+
+/// When the phase ends if nothing else happens, for the shell's timer.
+pub fn Phase.deadline(p: Phase) -> Option<u64> {
+    match p {
+        Phase.Reading { until_ms } => Option.Some(until_ms),
+        Phase.Writing { keep: _, until_ms } => Option.Some(until_ms),
+        Phase.Closing { until_ms } => Option.Some(until_ms),
+        Phase.Body { until_ms } => Option.Some(until_ms),
+        Phase.Upgraded => Option.None,
+        Phase.Closed => Option.None,
+    }
+}
+
+/// Whether `rx[at..]` holds bytes no answer has consumed. A shell that has just written its last
+/// byte asks this and, when it is true, calls [[received_service]] (or [[received_with]]) once more instead of waiting for a
+/// read: those bytes may be whole requests a [[PIPE_CAP]] pause left behind, and no read will
+/// ever arrive to release them. `Conn` cannot answer them itself, because the shell owns the
+/// handler or routes; a shell that skips the call parks on `Read` and [[tick]]
+/// later turns the waiting requests into a wrong `408`. `Reactor` (`server/reactor.blood`) is the shell
+/// that makes the call.
+pub fn Conn.owed(c: Conn) -> bool {
+    c.rx.len() > c.at
+}
+
+/// Drives a low-level [[Handler]] over complete requests in `c.rx[c.at..]` with pre-body head checks and direct `tx` writes.
+pub fn received_with<H: Handler + ?Discard>(mut c: Conn, mut h: H, config: Config, now: Now) {
+    received_with_mode(mut c, mut h, config, now, false)
+}
+
+/// Like [[received_with]], forcing `Connection: close` on the wire during graceful drain.
+pub fn received_with_closing<H: Handler + ?Discard>(mut c: Conn, mut h: H, config: Config, now: Now) {
+    received_with_mode(mut c, mut h, config, now, true)
+}
+
+/// What [[drive]] asks its responder to do with one request: gate a head before the body is
+/// buffered, or answer a whole request.
+@derive(Copy)
+priv enum Ask {
+    Gate { head: RequestHead },
+    Answer { req: WireRequest, close: bool },
+}
+
+/// What [[drive_with_action]]'s responder asks for on one [[Ask]].
+@derive(Copy)
+priv enum DriveReply {
+    Continue,
+    Refuse,
+    StartSse { config: SseConfig },
+    UpgradeDetach,
+}
+
+/// Streaming/upgrade transition produced by one [[drive_with_action]] pass, if any.
+@derive(Copy)
+priv enum DriveResult {
+    None,
+    /// `rejected_head` is true when a `HEAD` request asked for SSE: headers only go out, the
+    /// connection closes, and the caller still gets a `Closed` notification for the stream id.
+    /// `pause_reads` is true when `rx[at..]` holds what the client pipelined behind a request a
+    /// worker still runs, so those bytes must be kept until its reply.
+    StartSse { config: SseConfig, rejected_head: bool, pause_reads: bool = false },
+    UpgradeDetach,
+}
+
+/// Whether [[drive_with_action]] must gate request heads and re-scan written responses.
+@derive(Copy)
+priv enum AnswerTrust {
+    /// Raw handler/stream: call `Ask.Gate` and validate the response head and framing on the wire.
+    Raw,
+    /// Sealed [[PreparedReply]]: `check_head` always accepts and `200..=599` writes are already
+    /// RFC 9112-validated with exact `Content-Length` (omitted on `204`/`304`), `HEAD` body
+    /// omission, and the requested `Connection` token. `1xx` replies still take the raw check.
+    Prepared,
+}
+
+/// The one keep-alive/pipelining loop every responder kind runs: answer every whole request in
+/// `c.rx` in order up to [[PIPE_CAP]], then leave in `c` what to write and what to wait for.
+/// A responder is one closure taking an [[Ask]] — it writes a refusal and answers `Refuse` when a
+/// gated head is refused.
+priv fn handler_ops_check_head(head: RequestHead, rx: std.bytes.Bytes, at: u64, date: [u8], mut tx: std.bytes.Bytes) -> bool needs { ConnHandlerOps } {
+    ConnHandlerOps.check_head(head, rx.view_range(at, rx.len()), date, mut tx)
+}
+
+priv fn handler_ops_handle(req: WireRequest, rx: std.bytes.Bytes, at: u64, date: [u8], close: bool, mut tx: std.bytes.Bytes) needs { ConnHandlerOps } {
+    ConnHandlerOps.handle(req, rx.view_range(at, rx.len()), date, close, mut tx)
+}
+
+priv fn drive_with_action(mut c: Conn, trust: AnswerTrust,
+                          act: |Ask, std.bytes.Bytes, u64, [u8], mut std.bytes.Bytes| -> DriveReply,
+                          cfg: Config, now: Now, force_close: bool) -> DriveResult needs { ConnHandlerOps } {
+    if c.state.mode != PHASE_READING { recv_non_reading(mut c, cfg); return DriveResult.None }
+    let outcome: DriveResult = DriveResult.None
+    let close: bool = loop {
+        if !c.owed() || c.tx.len() >= PIPE_CAP { compact(mut c); break false }
+        let active = c.req_state.chunk_meta
+        if active == 0 && c.head_checked() && has_body_len_hint(c) {
+            let head_end: u64 = c.scan + 4
+            let live: u64 = c.rx.len() - c.at
+            if head_end <= c.state.max_head.to_u64() && live > head_end {
+                let limit: u64 = std.num.min<u64>(effective_body_limit(c, cfg), 0xffff_ffff - head_end)
+                let frame_len: u64 = std.num.min<u64>(c.req_state.chunk_val.to_u64(), head_end + limit)
+                if live < frame_len {
+                    compact(mut c)
+                    break false
+                }
+            }
+        }
+        // When chunked decoding is active, scan holds two body cursors.
+        let scan: u64 = if active == 0 { c.scan } else { 0 }
+        let parsed = next_head(c.rx.view_range(c.at, c.rx.len()), mut scan, c.limits())
+        if active == 0 { c.scan = scan }
+        let (head, end) = match parsed {
+            .More => { compact(mut c); break false },
+            .Refused { status, .. } => {
+                refuse_request(mut c, status, now.date)
+                break true
+            },
+            .Whole { head, end } => (head, end),
+        }
+        // CONNECT tunneling requires raw-socket hand-off (RFC 9110 §9.3.6 / RFC 9112 §6.3);
+        // refuse with 501 and close until http.App attaches to the transport layer.
+        if head.method is Method.Connect {
+            refuse_request(mut c, 501, now.date)
+            break true
+        }
+        let first = !c.head_checked()
+        if first && trust is AnswerTrust.Raw {
+            let start = c.tx.len()
+            let gate: DriveReply = if ConnHandlerOps.is_active() {
+                if handler_ops_check_head(head, c.rx, c.at, now.date, mut c.tx) { DriveReply.Continue } else { DriveReply.Refuse }
+            } else {
+                act(.Gate { head }, c.rx, c.at, now.date, mut c.tx)
+            }
+            if answer_is_101(c.tx, start) {
+                c.tx.truncate(start)
+                drop_rx(mut c)
+                break true
+            }
+            if gate is DriveReply.Refuse {
+                if head.method is .Head { omit_body(mut c.tx, start) }
+                drop_rx(mut c)
+                break true
+            }
+        }
+        ReqState.mark_checked(mut c.req_state)
+        match read_body(mut c, cfg, head, end, active) {
+            .More => {
+                // Refusals and already-complete payloads never need an interim
+                // response. Preserve the gate across the write and every fragment.
+                if first && head.expect_continue {
+                    c.tx.push_str(status_line(100))
+                    c.tx.push_str("\r\n")
+                }
+                compact(mut c)
+                break false
+            }
+            .Refused(status) => {
+                refuse_request(mut c, status, now.date)
+                break true
+            }
+            .Ready(req) => {
+                let n = c.req_state.count.to_u64()
+                let close_now = force_close || !head.keep_alive || (cfg.max_requests > 0 && n + 1 >= cfg.max_requests)
+                let start = c.tx.len()
+                let reply: DriveReply = if ConnHandlerOps.is_active() {
+                    handler_ops_handle(req, c.rx, c.at, now.date, close_now, mut c.tx)
+                    DriveReply.Continue
+                } else {
+                    act(.Answer { req, close: close_now }, c.rx, c.at, now.date, mut c.tx)
+                }
+                let head_only: bool = head.method is .Head
+                if reply is DriveReply.StartSse { config: scfg } {
+                    if c.tx.len() == start { http.begin_event_stream(mut c.tx, 200, now.date) }
+                    drop_rx(mut c)
+                    if answer_is_101(c.tx, start) {
+                        c.tx.truncate(start)
+                        outcome = DriveResult.StartSse { config: scfg, rejected_head: true }
+                        break true
+                    }
+                    if head_only {
+                        omit_body(mut c.tx, start)
+                        outcome = DriveResult.StartSse { config: scfg, rejected_head: true }
+                        break true
+                    }
+                    c.enter_upgraded()
+                    outcome = DriveResult.StartSse { config: scfg, rejected_head: false }
+                    break false
+                }
+                if reply is DriveReply.UpgradeDetach {
+                    if head.is_upgrade() && answer_upgrades(c.rx.view_range(c.at, c.rx.len()), head.headers, c.tx, start) {
+                        c.at += req.wire_len()
+                        if c.at > c.rx.len() { c.at = c.rx.len() }
+                        c.enter_upgraded()
+                        outcome = DriveResult.UpgradeDetach
+                        break false
+                    }
+                    if c.tx.len() > start && !answer_valid_closing(c.tx, start, head_only) {
+                        c.tx.truncate(start)
+                    }
+                    drop_rx(mut c)
+                    break true
+                }
+                // Ordinary dispatch (`Handler` or `StreamAction.Respond`) has no socket
+                // hand-off callback, so never emit `101` or enter `Phase.Upgraded` implicitly.
+                let prepared_final: bool = trust is AnswerTrust.Prepared
+                    && c.tx.len() >= start
+                    && c.tx.len() - start >= 12
+                    && c.tx.byte(start + 9) != '1'
+                if !prepared_final {
+                    if answer_is_101(c.tx, start) {
+                        c.tx.truncate(start)
+                        drop_rx(mut c)
+                        break true
+                    }
+                    if head_only { omit_body(mut c.tx, start) }
+                    // A handler can choose the frame (or no frame): only answer another
+                    // pipelined request when this head proved the connection can find
+                    // where this response ends.
+                    if !close_now && answer_closes(c.tx, start, head_only) { close_now = true }
+                }
+                if advance_after(mut c, req, close_now) { break true }
+            }
+        }
+    }
+    if c.state.mode != PHASE_UPGRADED { finish_reading(mut c, close, cfg, now.ms) }
+    outcome
+}
+
+/// Like [[received_with_mode]], driving a streaming/upgrade-capable [[StreamHandler]].
+priv fn received_stream_mode<H: StreamHandler + ?Discard>(mut c: Conn, mut h: H, id: ConnId, cfg: Config, now: Now, force_close: bool) -> DriveResult {
+    provide { NoConnHandlerOps } {
+        drive_with_action(mut c, AnswerTrust.Raw,
+            |ask: Ask, rx: std.bytes.Bytes, at: u64, date: [u8], mut tx: std.bytes.Bytes| -> DriveReply {
+                match ask {
+                    Ask.Gate { head } => if StreamHandler.check_head(mut h, head, rx.view_range(at, rx.len()), date, mut tx) { DriveReply.Continue } else { DriveReply.Refuse },
+                    Ask.Answer { req, close } => match StreamHandler.handle(mut h, id, req, rx.view_range(at, rx.len()), date, close, mut tx) {
+                        StreamAction.Respond => DriveReply.Continue,
+                        StreamAction.StartSse { config: scfg } => DriveReply.StartSse { config: scfg },
+                        StreamAction.UpgradeDetach => DriveReply.UpgradeDetach,
+                    },
+                }
+            }, cfg, now, force_close)
+    }
+}
+
+/// A low-level handler: [[Handler.check_head]] gates a head, [[Handler.handle]] answers it.
+priv fn received_with_mode<H: Handler + ?Discard>(mut c: Conn, mut h: H, cfg: Config, now: Now, force_close: bool) {
+    let trust: AnswerTrust = if std.mem.same_type<H, PreparedReply>() { AnswerTrust.Prepared } else { AnswerTrust.Raw }
+    provide { NoConnHandlerOps } {
+        let _ = drive_with_action(mut c, trust,
+            |ask: Ask, rx: std.bytes.Bytes, at: u64, date: [u8], mut tx: std.bytes.Bytes| -> DriveReply {
+                match ask {
+                    Ask.Gate { head } => if Handler.check_head(mut h, head, rx.view_range(at, rx.len()), date, mut tx) { DriveReply.Continue } else { DriveReply.Refuse },
+                    Ask.Answer { req, close } => {
+                        Handler.handle(mut h, req, rx.view_range(at, rx.len()), date, close, mut tx)
+                        DriveReply.Continue
+                    }
+                }
+            }, cfg, now, force_close)
+    }
+}
+
+priv fn received_handler_service_core(mut c: Conn, cfg: Config, now: Now, force_close: bool) needs { ConnHandlerOps } {
+    let _ = drive_with_action(mut c, AnswerTrust.Raw,
+        |_ask: Ask, _rx: std.bytes.Bytes, _at: u64, _date: [u8], mut _tx: std.bytes.Bytes| -> DriveReply {
+            DriveReply.Continue
+        }, cfg, now, force_close)
+}
+@derive(Copy)
+priv enum Step { More, Refused { status: u16 }, Ready { req: WireRequest } }
+
+priv fn chunked_wire_cap(cfg: Config, body_limit: u64, span_cap: u64) -> u64 {
+    let raw_cap: u64 = if cfg.max_chunked_wire > 0 {
+        cfg.max_chunked_wire
+    } else {
+        sat_add_u64(sat_add_u64(body_limit, body_limit), 65536)
+    }
+    if raw_cap < span_cap { raw_cap } else { span_cap }
+}
+
+/// One response head written into a connection's send buffer, as the wire will carry it: the
+/// status and version, where the head ends, the framing it declares, and its `Connection` tokens.
+/// `bad_head` says the bytes are not a well-formed head whatever headers they name.
+@derive(Copy)
+priv struct WireHead {
+    priv status: u16,
+    priv end: u64,
+    priv headers_start: u64,
+    priv http10: bool,
+    priv length: bool,
+    priv encoding: bool,
+    priv cl: Option<u64>,
+    priv cl_bad: bool,
+    priv te_chunked: bool,
+    priv te_bad: bool,
+    priv bad_head: bool,
+    priv conn: ConnTokens,
+}
+
+/// Scans the response head at `src[at..]` in place. This runs on every answered keep-alive request
+/// and needs the `Connection` tokens, so it stays a zero-allocation wire scan instead of
+/// `parse_reply_head`, which materializes the header text. `None` when no complete
+/// `HTTP/1.0` or `HTTP/1.1` head with a `100..=599` status follows.
+priv fn scan_wire_head(src: [u8], at: u64) -> Option<WireHead> {
+    if at + 12 > src.len() { return .None }
+    if (std.bytes.load_u64_le(src, at) & 0xfeff_ffff_ffff_ffffu64) != 0x302e_312f_5054_5448u64 || src[at + 8] != ' ' { return .None }
+    let line_end: u64 = scan_field_value_inner(src, at + 12, src.len())
+    if line_end + 1 >= src.len() || src[line_end] != 13 || src[line_end + 1] != 10 || line_end == at + 12 || src[at + 12] != ' ' { return .None }
+    if src[at + 9] < '1' || src[at + 9] > '5' || !std.text.is_ascii_digit(src[at + 10]) || !std.text.is_ascii_digit(src[at + 11]) { return .None }
+    let code: u16 = ((src[at + 9] - 48).to_u64() * 100 + (src[at + 10] - 48).to_u64() * 10 + (src[at + 11] - 48).to_u64()).to_u16()
+    if code < 100 || code > 599 { return .None }
+    let head = WireHead {
+        status: code,
+        end: 0,
+        headers_start: line_end + 2,
+        http10: src[at + 7] == '0',
+        length: false,
+        encoding: false,
+        cl: Option.None,
+        cl_bad: false,
+        te_chunked: false,
+        te_bad: false,
+        bad_head: false,
+        conn: ConnTokens { close: false, keep_alive: false, upgrade: false },
+    }
+    let slen: u64 = src.len()
+    let pos: u64 = line_end + 2
+    loop {
+        if pos + 2 > slen { return .None }
+        if src[pos] == 13 && src[pos + 1] == 10 {
+            head.end = pos + 2
+            return .Some(head)
+        }
+        let colon: u64 = scan_nibble_not_32(src, pos, slen, TCHAR_LOW32, TCHAR_HIGH32, TCHAR_LOW, TCHAR_HIGH)
+        let he: u64 = if colon > pos && colon < slen && src[colon] == 58 {
+            scan_field_value_inner(src, colon + 1, slen)
+        } else {
+            let last_scan: u64 = 0
+            let span = scan_head(src[at..slen], mut last_scan) ?? return .None
+            head.end = at + span
+            head.bad_head = true
+            let stop: u64 = at + span - 2
+            let eol = line_end_of(src, pos, stop)
+            if eol == stop { return .Some(head) }
+            pos = eol + 2
+            continue
+        }
+        if he + 1 >= slen || src[he] != 13 || src[he + 1] != 10 {
+            let last_scan: u64 = 0
+            let span = scan_head(src[at..slen], mut last_scan) ?? return .None
+            head.end = at + span
+            let stop: u64 = at + span - 2
+            let eol = line_end_of(src, pos, stop)
+            head.bad_head = true
+            if eol == stop { return .Some(head) }
+            he = eol
+        }
+        let nlen: u64 = colon - pos
+        if nlen == 14 && is_hdr_content_length(src, pos) {
+            head.length = true
+            let v0: u64 = 0; let v1: u64 = 0
+            trim_ows(src, colon + 1, he, mut v0, mut v1)
+            let parsed: Option<u64> = parse_cl_fast(src, v0, v1)
+            if parsed is .None {
+                parsed = try { Option.Some { value: content_length(src, v0, v1)? } } catch { std.Malformed { .. } | std.Overflow {} => Option.None }
+            }
+            if head.cl is Option.Some { .. } { head.cl_bad = true }
+            else if parsed is Option.Some(n) { head.cl = Option.Some(n) }
+            else { head.cl_bad = true }
+        } else if nlen == 17 && eq_ci_at(src, pos, b"transfer-encoding") {
+            head.encoding = true
+            if head.te_chunked || head.te_bad {
+                head.te_bad = true
+            } else {
+                let v0: u64 = 0; let v1: u64 = 0
+                trim_ows(src, colon + 1, he, mut v0, mut v1)
+                if v1 - v0 == 7 && eq_ci_at(src, v0, b"chunked") { head.te_chunked = true }
+                else { head.te_bad = true }
+            }
+        } else if nlen == 10 && is_hdr_connection(src, pos) {
+            if scan_connection_tokens(src, colon + 1, he, mut head.conn) != he { head.bad_head = true }
+        }
+        pos = he + 2
+    }
+}
+
+/// The final response head at or after `at`, skipping interim `1xx` heads other than `101`
+/// (which switches protocols and is final). An interim head that frames, closes, upgrades or is
+/// malformed makes the whole answer unframeable, so no final head is reported.
+priv fn final_wire_head(src: [u8], at: u64) -> Option<WireHead> {
+    let pos: u64 = at
+    loop {
+        let .Some(head) = scan_wire_head(src, pos) else { return .None }
+        if head.status >= 100 && head.status <= 199 && head.status != 101 {
+            if head.conn.close || head.conn.upgrade || head.length || head.encoding || head.bad_head {
+                return .None
+            }
+            pos = head.end
+            continue
+        }
+        return .Some(head)
+    }
+}
+
+/// Whether the bytes after a `Transfer-Encoding: chunked` head are exactly one terminated chunked
+/// body, decoding `empty` payload bytes. Zero allocations: it walks the framing in place.
+priv fn wire_chunked_end(src: [u8], empty: bool) -> bool {
+    let at: u64 = 0
+    let decoded: u64 = 0
+    loop {
+        let size: u64 = 0
+        let digits: u64 = 0
+        while at < src.len() {
+            let d: u64 = std.enc.HEX_VALUES[src[at].to_u64()].to_u64()
+            if d >= 16 { break }
+            if digits >= 32 || size > 0x0fff_ffff_ffff_ffff { return false }
+            size = (size << 4) | d
+            digits += 1
+            at += 1
+        }
+        if digits == 0 { return false }
+        // RFC 9112 §7.1.1 chunk-ext: share the ChunkedDecoder grammar and length cap.
+        if at < src.len() && (src[at] == ';' || is_ows(src[at])) {
+            let ext_state: ChunkExt = .BeforeSemi
+            let ext_len: u64 = 0
+            at = chunk_scan_ext(src, at, src.len(), mut ext_state, mut ext_len)
+            let done_ok: bool = ext_state is .Name || ext_state is .ValToken || ext_state is .AfterQuote
+            if !done_ok { return false }
+        }
+        if at + 1 >= src.len() || src[at] != '\r' || src[at + 1] != '\n' { return false }
+        at += 2
+        if size == 0 { break }
+        if src.len() - at < size || src.len() - at - size < 2 { return false }
+        if src[at + size] != '\r' || src[at + size + 1] != '\n' { return false }
+        decoded += size
+        at += size + 2
+    }
+    if empty && decoded != 0 { return false }
+    // Trailer lines, then the blank line that must end exactly at the body's last byte.
+    loop {
+        if at + 1 < src.len() && src[at] == '\r' && src[at + 1] == '\n' {
+            at += 2
+            break
+        }
+        let line_end: u64 = line_end_of(src, at, src.len())
+        if line_end == src.len() { return false }
+        let colon: u64 = token_end(src, at, line_end)
+        if colon == at || colon >= line_end || src[colon] != ':' { return false }
+        if field_value_end(src, colon + 1, line_end) != line_end { return false }
+        at = line_end + 2
+    }
+    at == src.len()
+}
+
+/// Whether the answer written into `tx[start..]` after `head` is one complete, well-framed final
+/// response (`200..=599`). Reuses `final_wire_head`'s framing flags and `wire_chunked_end`. When
+/// `allow_close_delimited` is true, an unframed body is allowed for a connection that is already
+/// closing unless the method or status forbids content (`HEAD`, `204`, `304`, `205`).
+priv fn wire_body_framed(tx: std.bytes.Bytes, start: u64, head: WireHead, head_only: bool, allow_close_delimited: bool) -> bool {
+    if head.bad_head || head.status < 200 || head.status > 599 { return false }
+    if head.http10 && head.encoding { return false }
+    if (head.length && head.encoding) || head.cl_bad || head.te_bad { return false }
+    if head.status == 204 && (head.length || head.encoding) { return false }
+    let body_len: u64 = (tx.len() - start) - head.end
+    if head_only || head.status == 204 || head.status == 304 {
+        return body_len == 0
+    }
+    if head.status == 205 {
+        if head.encoding {
+            return head.te_chunked && wire_chunked_end(tx.view_range(start + head.end, tx.len()), true)
+        }
+        if head.length {
+            let zero_length: bool = if head.cl is Option.Some(n) { n == 0 } else { false }
+            return zero_length && body_len == 0
+        }
+        return allow_close_delimited && body_len == 0
+    }
+    if !head.length && !head.encoding { return allow_close_delimited }
+    if head.length {
+        let exact: bool = if head.cl is Option.Some(n) { n == body_len } else { false }
+        return exact
+    }
+    head.te_chunked && wire_chunked_end(tx.view_range(start + head.end, tx.len()), false)
+}
+
+/// Whether the answer written into `tx[start..]` must be the last on this connection: it has no
+/// valid final head, its framing cannot be found on the wire, or its bytes disagree with what it
+/// declared. A raw `Handler` may write anything, so any mismatch closes rather than risking the
+/// next pipelined answer being read as this body.
+priv fn answer_closes(tx: std.bytes.Bytes, start: u64, head_only: bool) -> bool {
+    let .Some(head) = final_wire_head(tx.view_range(start, tx.len()), 0) else { return true }
+    if head.conn.close || head.conn.upgrade || (head.http10 && !head.conn.keep_alive) { return true }
+    !wire_body_framed(tx, start, head, head_only, false)
+}
+
+/// Whether the answer written into `tx[start..]` is a single well-framed final response
+/// (`200..=599`) safe to flush before closing on a rejected `UpgradeDetach`. Allows valid
+/// close-delimited replies and `Connection: close` / `Connection: Upgrade` (such as `426 Upgrade
+/// Required`), while rejecting malformed framing, interim-only/`101` replies, short bodies, and
+/// trailing bytes past the declared end.
+priv fn answer_valid_closing(tx: std.bytes.Bytes, start: u64, head_only: bool) -> bool {
+    let .Some(head) = final_wire_head(tx.view_range(start, tx.len()), 0) else { return false }
+    wire_body_framed(tx, start, head, head_only, true)
+}
+
+/// Even a raw Handler writing the GET representation for HEAD cannot let its
+/// body run into the next pipelined response. Never touch earlier responses.
+/// Interim `1xx` heads (except `101`) stay: only the final head's body is omitted.
+priv fn omit_body(mut tx: std.bytes.Bytes, start: u64) {
+    let .Some(head) = final_wire_head(tx.view_range(start, tx.len()), 0) else { return }
+    tx.truncate(start + head.end)
+}
+
+priv fn bytes_eq_ignore_ascii_case(a: [u8], a0: u64, a1: u64, b: [u8], b0: u64, b1: u64) -> bool {
+    let n: u64 = a1 - a0
+    if n != b1 - b0 { return false }
+    for i in 0..n {
+        if std.text.ascii_lower(a[a0 + i]) != std.text.ascii_lower(b[b0 + i]) { return false }
+    }
+    true
+}
+
+/// Whether the request headers in `req_rx[h_from..h_to]` offer `proto[p0..p1]` in an `Upgrade`
+/// header (ASCII case-insensitive per RFC 9110 §7.8).
+priv fn request_offers_protocol(req_rx: [u8], h_from: u64, h_to: u64, proto: [u8], p0: u64, p1: u64) -> bool {
+    let pos: u64 = h_from
+    while pos < h_to {
+        let he: u64 = line_end_of(req_rx, pos, h_to)
+        if he >= h_to { break }
+        if pos + 7 < he && req_rx[pos + 7] == ':' && std.bytes.eq_ignore_ascii_case(req_rx, pos, pos + 7, "upgrade") {
+            let v0: u64 = 0; let v1: u64 = 0
+            trim_ows(req_rx, pos + 8, he, mut v0, mut v1)
+            let at: u64 = v0
+            while at < v1 {
+                let comma: u64 = std.bytes.find_byte(req_rx, at, v1, 44)
+                let a: u64 = 0; let b: u64 = 0
+                trim_ows(req_rx, at, comma, mut a, mut b)
+                if a < b && bytes_eq_ignore_ascii_case(req_rx, a, b, proto, p0, p1) { return true }
+                if comma >= v1 { break }
+                at = comma + 1
+            }
+        }
+        pos = he + 2
+    }
+    false
+}
+
+/// Whether `resp[r_from..r_to]` (the `101` response headers) contains at least one valid `Upgrade`
+/// header (RFC 9110 §7.8) and every selected protocol token was offered in `req_headers`.
+priv fn upgrade_response_matches(req_rx: [u8], req_headers: std.bytes.Span, resp: [u8], r_from: u64, r_to: u64) -> bool {
+    let rh0: u64 = req_headers.off.to_u64()
+    let rh1: u64 = rh0 + req_headers.len.to_u64()
+    if rh1 > req_rx.len || r_from > r_to || r_to > resp.len { return false }
+    let saw_upgrade: bool = false
+    let pos: u64 = r_from
+    while pos < r_to {
+        let he: u64 = line_end_of(resp, pos, r_to)
+        if he >= r_to { return false }
+        if pos + 7 < he && resp[pos + 7] == ':' && std.bytes.eq_ignore_ascii_case(resp, pos, pos + 7, "upgrade") {
+            let v0: u64 = 0; let v1: u64 = 0
+            trim_ows(resp, pos + 8, he, mut v0, mut v1)
+            if !upgrade_value_ok(resp, v0, v1) { return false }
+            saw_upgrade = true
+            let at: u64 = v0
+            while at < v1 {
+                let comma: u64 = std.bytes.find_byte(resp, at, v1, 44)
+                let a: u64 = 0; let b: u64 = 0
+                trim_ows(resp, at, comma, mut a, mut b)
+                if a >= b || !request_offers_protocol(req_rx, rh0, rh1, resp, a, b) { return false }
+                if comma >= v1 { break }
+                at = comma + 1
+            }
+        }
+        pos = he + 2
+    }
+    saw_upgrade
+}
+
+/// Whether `tx[start..]` contains a `101 Switching Protocols` status line (including after interim
+/// `1xx` heads or as a truncated `101` head). Ordinary dispatch paths cannot transfer socket
+/// ownership, so any `101` written without [[StreamAction.UpgradeDetach]] is dropped and closed.
+priv fn answer_is_101(tx: std.bytes.Bytes, start: u64) -> bool {
+    let view: [u8] = tx.view_range(start, tx.len())
+    if view.len() < 12 || view[9] != '1' { return false }
+    let pos: u64 = 0
+    loop {
+        if pos + 12 > view.len() { return false }
+        if std.bytes.load_u32_le(view, pos) != 0x5054_5448 || view[pos + 4] != '/' || view[pos + 5] != '1'
+            || view[pos + 6] != '.' || (view[pos + 7] != '0' && view[pos + 7] != '1') || view[pos + 8] != ' '
+            || view[pos + 9] != '1' {
+            return false
+        }
+        if view[pos + 10] == '0' && view[pos + 11] == '1'
+            && (pos + 12 == view.len() || view[pos + 12] == ' ' || view[pos + 12] == '\r') {
+            return true
+        }
+        if !std.text.is_ascii_digit(view[pos + 10]) || !std.text.is_ascii_digit(view[pos + 11]) {
+            return false
+        }
+        let scan: u64 = 0
+        let span: u64 = scan_head(view[pos..view.len()], mut scan) ?? return false
+        pos += span
+    }
+}
+
+/// Whether the answer written into `tx[start..]` is a complete HTTP/1.1 `101 Switching Protocols`
+/// head with `Connection: Upgrade`, matching offered `Upgrade` protocol(s), no body framing, and
+/// no trailing bytes.
+priv fn answer_upgrades(req_rx: [u8], req_headers: std.bytes.Span, tx: std.bytes.Bytes, start: u64) -> bool {
+    let view: [u8] = tx.view_range(start, tx.len())
+    let .Some(head) = final_wire_head(view, 0) else { return false }
+    if head.bad_head || head.http10 || head.status != 101 || head.length || head.encoding { return false }
+    if !head.conn.upgrade || head.conn.close { return false }
+    if view.len != head.end || head.end < 2 || head.headers_start > head.end - 2 { return false }
+    upgrade_response_matches(req_rx, req_headers, view, head.headers_start, head.end - 2)
+}
+
+/// Switches `c` to [[Phase.Upgraded]]. Any bytes left in `rx[at..]` stay as the first raw
+/// tunnel input (moved to the front), and unsent `tx` bytes (the `101` response) remain.
+pub fn Conn.enter_upgraded(mut c: Conn) {
+    let rem: u64 = if c.at <= c.rx.len() { c.rx.len() - c.at } else { 0 }
+    if c.at > 0 {
+        if rem > 0 {
+            c.rx.copy_within(0, c.at, rem)
+            c.rx.truncate(rem)
+        } else {
+            c.rx.clear()
+        }
+        c.at = 0
+    }
+    c.scan = 0
+    ReqState.clear_request(mut c.req_state)
+    set_state(mut c, PHASE_UPGRADED, 0, 0, 0)
+}
+
+/// Returns `c` from [[Phase.Upgraded]] to HTTP once a deferred reply is queued in `tx[sent..]`,
+/// leaving the reply, the unanswered `rx[at..]` bytes and the answered-request count as they are.
+/// `keep` says whether the connection serves another request after the reply.
+priv fn resume_http_reply(mut c: Conn, cfg: Config, now_ms: u64, keep: bool) {
+    if c.tx.len() > c.sent {
+        set_state(mut c, PHASE_WRITING, sat_add_u64(now_ms, cfg.write_ms), 0, if keep { STATE_KEEP } else { 0 })
+    } else if !keep {
+        set_state(mut c, PHASE_CLOSING, sat_add_u64(now_ms, cfg.linger_ms), 0, 0)
+    } else if c.owed() {
+        reading_until(mut c, cfg, now_ms, sat_add_u64(now_ms, cfg.idle_ms))
+    } else {
+        start_reading(mut c, cfg, now_ms)
+    }
+}
+
+/// Marks `rx[at..]` as bytes the reactor still has to drive. The socket may have nothing new to read,
+/// so without the mark they would wait for the next byte the client sends.
+priv fn mark_resumed(mut c: Conn) { c.state.flags = c.state.flags | STATE_RESUMED }
+
+/// Marks `c` so its receive buffer is zeroized before any growth, drop, replacement, or pool
+/// reuse (used once a slot holds `pause_reads` pipelined bytes).
+priv fn mark_wipe_rx(mut c: Conn) { c.state.flags = c.state.flags | STATE_WIPE_RX }
+
+/// Clears the `STATE_WIPE_RX` flag once `c`'s receive buffer has been zeroized while drained.
+priv fn clear_wipe_rx(mut c: Conn) { c.state.flags = c.state.flags & (255u8 - STATE_WIPE_RX) }
+
+/// Whether `c`'s receive buffer must be zeroized before growth, drop, replacement, or pool reuse.
+priv fn wants_wipe_rx(c: Conn) -> bool { (c.state.flags & STATE_WIPE_RX) != 0 }
+
+/// Zeroizes `c.rx` in place when it owns heap capacity, leaving zero-capacity buffers untouched.
+priv fn conn_zeroize_rx(mut c: Conn) {
+    if c.rx.cap() > 0 { c.rx.zeroize() }
+}
+
+/// Ensures `c.rx` holds at least `spare` free bytes beyond `c.rx.len()` when it already owns
+/// a heap buffer, by allocating a fresh buffer, copying existing bytes, and zeroizing the old
+/// buffer before replacing it (avoiding `Bytes.reserve` / `realloc` / slab-freelist reuse of
+/// unzeroized bytes). Does nothing when `c.rx` is unallocated (`cap() == 0`) or already has
+/// enough spare capacity.
+priv fn conn_reserve_rx_wipe(mut c: Conn, spare: u64) {
+    let cur: u64 = c.rx.cap()
+    let len: u64 = c.rx.len()
+    if cur == 0u64 || (cur >= len && cur - len >= spare) { return }
+    let need: u64 = sat_add_u64(len, spare)
+    let doubled: u64 = if cur > 0x7fff_ffff_ffff_ffffu64 { std.u64.MAX } else { cur * 2u64 }
+    let next_cap: u64 = std.num.max<u64>(need, doubled)
+    let grown: std.bytes.Bytes = std.bytes.Bytes.with_capacity(next_cap)
+    if len > 0u64 { grown.push_bytes(c.rx.view_range(0u64, len)) }
+    conn_zeroize_rx(mut c)
+    c.rx = move grown
+}
+
+/// Clears the [[mark_resumed]] mark, returning whether it was set.
+priv fn take_resumed(mut c: Conn) -> bool {
+    let was: bool = (c.state.flags & STATE_RESUMED) != 0
+    c.state.flags &= 255u8 - STATE_RESUMED
+    was
+}
+
+/// Whether `c` is in the raw upgraded tunnel phase.
+pub fn Conn.is_upgraded(c: Conn) -> bool { c.state.mode == PHASE_UPGRADED }
+
+/// Takes every already-buffered post-header tunnel byte out of `c`, leaving `rx` empty.
+pub fn Conn.take_upgraded_buffered(mut c: Conn) -> std.bytes.Bytes {
+    if c.state.mode != PHASE_UPGRADED { return std.bytes.Bytes.new() }
+    let rem: u64 = if c.at <= c.rx.len() { c.rx.len() - c.at } else { 0 }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(rem)
+    if rem > 0 { out.push_bytes(c.rx.view_range(c.at, c.rx.len())) }
+    drop_rx(mut c)
+    out
+}
+
+/// Appends raw peer bytes to an upgraded connection's receive buffer (no HTTP parsing).
+pub fn Conn.feed_raw(mut c: Conn, bytes: [u8]) {
+    if c.state.mode != PHASE_UPGRADED { return }
+    if bytes.len > 0 {
+        if wants_wipe_rx(c) { conn_reserve_rx_wipe(mut c, bytes.len) }
+        c.rx.push_bytes(bytes)
+    }
+}
+
+/// Reads up to `max` raw bytes already buffered on an upgraded connection into `out`
+/// (`max == 0` reads everything available), returning how many were appended.
+pub fn Conn.read_raw(mut c: Conn, mut out: std.bytes.Bytes, max: u64) -> u64 {
+    if c.state.mode != PHASE_UPGRADED { return 0 }
+    let avail: u64 = if c.at <= c.rx.len() { c.rx.len() - c.at } else { 0 }
+    if avail == 0 { return 0 }
+    let n: u64 = if max == 0 || max > avail { avail } else { max }
+    out.push_bytes(c.rx.view_range(c.at, c.at + n))
+    c.at += n
+    compact(mut c)
+    n
+}
+
+/// Appends raw outbound bytes to an upgraded connection's send buffer (no HTTP framing).
+pub fn Conn.write_raw(mut c: Conn, bytes: [u8]) {
+    if c.state.mode != PHASE_UPGRADED { return }
+    if bytes.len > 0 { c.tx.push_bytes(bytes) }
+}
+
+/// How an explicit streaming request body begins (`Conn.begin_body_stream`).
+@derive(std.Eq, std.Show, Copy)
+pub enum BodyBegin {
+    /// The head is consumed and `c` is in [[Phase.Body]]; pull chunks with
+    /// `take_body_chunk`. `total` is the `Content-Length` when not chunked.
+    Streaming { chunked: bool, total: Option<u64> },
+    /// A zero-length body is already complete; the connection is still `Reading`.
+    Complete,
+    /// The head was refused without consuming it (`413` body over limit).
+    Refused { status: u16 },
+}
+
+/// One pull from an explicit streaming request body (`Conn.take_body_chunk`).
+@derive(std.Eq, std.Show, Copy)
+pub enum BodyChunk {
+    /// No complete payload bytes are buffered yet; read more into `c.rx`.
+    NeedMore,
+    /// `added` decoded body bytes were appended to the caller's buffer. `complete` is true
+    /// when that was the last chunk (the connection returned to `Reading`).
+    Data { added: u64, complete: bool },
+    /// The body ended and added nothing further.
+    Complete,
+    /// Malformed framing (`400`) or body/wire limit exceeded (`413`).
+    Refused { status: u16 },
+}
+
+/// Starts an explicit streaming body for `head`, whose bytes end at `head_end` relative to
+/// `c.rx[c.at..]` (as returned by `next_head`). Consumes the head and enters [[Phase.Body]]
+/// (or answers `Complete` for an empty body) without waiting for any body bytes.
+pub fn Conn.begin_body_stream(mut c: Conn, config: Config, head: RequestHead, head_end: u64, now_ms: u64) -> BodyBegin {
+    if c.state.mode != PHASE_READING { return BodyBegin.Refused { status: 500 } }
+    if c.at > c.rx.len() || head_end > c.rx.len() - c.at { return BodyBegin.Refused { status: 400 } }
+    let limit: u64 = effective_body_limit(c, config)
+    let method_flag: u8 = if head.method is .Head { REQ_METHOD_HEAD } else { 0 }
+    if head.chunked {
+        c.at += head_end
+        c.scan = 0
+        ReqState.clear_request(mut c.req_state)
+        c.req_state.flags = REQ_BODY_CHUNKED | method_flag
+        c.req_state.chunk_meta = 0x10
+        c.req_state.chunk_val = 0
+        compact(mut c)
+        let total: u64 = sat_add_u64(now_ms, config.idle_ms)
+        let step: u64 = read_step_deadline(config, now_ms, total)
+        set_state(mut c, PHASE_BODY, step, sat_u32(total - step), 0)
+        return BodyBegin.Streaming { chunked: true, total: Option.None }
+    }
+    if head.content_length > limit || head.content_length > 0xffff_ffff {
+        return BodyBegin.Refused { status: 413 }
+    }
+    c.at += head_end
+    c.scan = 0
+    ReqState.clear_request(mut c.req_state)
+    c.req_state.flags = method_flag
+    compact(mut c)
+    if head.content_length == 0 {
+        c.req_state.flags = REQ_BODY_COMPLETE
+        return BodyBegin.Complete
+    }
+    c.scan = head.content_length
+    let total0: u64 = sat_add_u64(now_ms, config.idle_ms)
+    let step0: u64 = read_step_deadline(config, now_ms, total0)
+    set_state(mut c, PHASE_BODY, step0, sat_u32(total0 - step0), 0)
+    BodyBegin.Streaming { chunked: false, total: Option.Some(head.content_length) }
+}
+
+priv fn complete_body_stream(mut c: Conn, cfg: Config, now_ms: u64) {
+    c.scan = 0
+    c.req_state.chunk_meta = 0
+    c.req_state.chunk_val = 0
+    c.req_state.flags = REQ_BODY_COMPLETE
+    let total: u64 = sat_add_u64(now_ms, cfg.idle_ms)
+    if cfg.read_progress_ms > 0 && c.owed() {
+        reading_until(mut c, cfg, now_ms, total)
+    } else {
+        set_state(mut c, PHASE_READING, total, 0, 0)
+    }
+    compact(mut c)
+}
+
+priv fn renew_body_progress(mut c: Conn, cfg: Config, now_ms: u64) {
+    if cfg.read_progress_ms == 0 || c.state.mode != PHASE_BODY { return }
+    let total: u64 = sat_add_u64(c.state.until_ms, c.state.aux.to_u64())
+    let next: u64 = read_step_deadline(cfg, now_ms, total)
+    c.state.until_ms = next
+    c.state.aux = sat_u32(if total > next { total - next } else { 0 })
+}
+
+priv fn refuse_body_stream(mut c: Conn, mut out: std.bytes.Bytes, prior: u64, status: u16) -> BodyChunk {
+    out.truncate(prior)
+    drop_rx(mut c)
+    set_state(mut c, PHASE_CLOSED, 0, 0, 0)
+    BodyChunk.Refused { status }
+}
+
+/// Pulls the next chunk of an explicit streaming body into `out`: up to all bytes currently
+/// buffered (dechunked for a chunked request), bounded only by the connection's body limit.
+pub fn Conn.take_body_chunk(mut c: Conn, config: Config, mut out: std.bytes.Bytes, now_ms: u64) -> BodyChunk {
+    if c.state.mode != PHASE_BODY {
+        if (c.req_state.flags & REQ_BODY_COMPLETE) != 0 { return BodyChunk.Complete }
+        return BodyChunk.Refused { status: 500 }
+    }
+    if c.rx.len() > c.at { renew_body_progress(mut c, config, now_ms) }
+    if (c.req_state.flags & REQ_BODY_CHUNKED) != 0 {
+        return take_chunked_body_chunk(mut c, config, mut out, now_ms)
+    }
+    let remaining: u64 = c.scan
+    if remaining == 0 {
+        complete_body_stream(mut c, config, now_ms)
+        return BodyChunk.Complete
+    }
+    let avail: u64 = c.rx.len() - c.at
+    if avail == 0 { return BodyChunk.NeedMore }
+    let n: u64 = if avail < remaining { avail } else { remaining }
+    out.push_bytes(c.rx.view_range(c.at, c.at + n))
+    c.at += n
+    c.scan = remaining - n
+    compact(mut c)
+    if c.scan == 0 {
+        complete_body_stream(mut c, config, now_ms)
+        return BodyChunk.Data { added: n, complete: true }
+    }
+    BodyChunk.Data { added: n, complete: false }
+}
+
+priv fn take_chunked_body_chunk(mut c: Conn, cfg: Config, mut out: std.bytes.Bytes, now_ms: u64) -> BodyChunk {
+    let prior: u64 = out.len()
+    let active: u8 = c.req_state.chunk_meta
+    let wire_seen: u64 = c.scan >> 32
+    let body_seen: u64 = c.scan & 0xffff_ffff
+    let .Some(dec0) = unpack_chunk_decoder(active, c.req_state.chunk_val, wire_seen) else { return refuse_body_stream(mut c, mut out, prior, 400) }
+    let dec = dec0
+    let limit: u64 = std.num.min<u64>(effective_body_limit(c, cfg), 0xffff_ffff)
+    let used: u64 = 0
+    let added: u64 = 0
+    let line_off: u64 = wire_seen
+    let done: bool = dec.is_done()
+    loop {
+        if done { break }
+        let avail: u64 = c.rx.len() - c.at
+        if avail <= used { break }
+        let seen_total: u64 = body_seen + added
+        let rem_cap: u64 = if seen_total >= limit { 0 } else { limit - seen_total }
+        let cap_call: u64 = sat_add_u64(prior + added, rem_cap)
+        let got: u64 = try {
+            dec.feed_bounded_line(c.rx.view_range(c.at + used, c.rx.len()), mut out, cap_call, mut line_off)?
+        } catch {
+            BadReply { .. } => return refuse_body_stream(mut c, mut out, prior, 400),
+            BodyTooLarge { .. } => return refuse_body_stream(mut c, mut out, prior, 413),
+        }
+        used += got
+        added = out.len() - prior
+        done = dec.is_done()
+        if got == 0 { break }
+    }
+    let wire_cap: u64 = chunked_wire_cap(cfg, limit, 0xffff_ffff)
+    let next_wire: u64 = wire_seen + used
+    if next_wire > wire_cap { return refuse_body_stream(mut c, mut out, prior, 413) }
+    if done {
+        if used > 0 { c.at += used }
+        complete_body_stream(mut c, cfg, now_ms)
+        if added > 0 { return BodyChunk.Data { added, complete: true } }
+        return BodyChunk.Complete
+    }
+    if used > 0 {
+        let .Some(packed) = pack_chunk_decoder(dec) else { return refuse_body_stream(mut c, mut out, prior, 413) }
+        // Keep an incomplete chunk-size/extension line in rx and re-parse it from its
+        // start next read: large sizes and extensions need no inexact snapshot.
+        if packed.rewind_to_line || dec.in_size_line() {
+            if line_off < wire_seen || line_off - wire_seen > used { return refuse_body_stream(mut c, mut out, prior, 413) }
+            c.at += line_off - wire_seen
+            set_chunk_state(mut c, 0x10, 0)
+            c.scan = (sat_u32(line_off).to_u64() << 32) | sat_u32(body_seen + added).to_u64()
+        } else {
+            c.at += used
+            set_chunk_state(mut c, packed.meta, packed.val)
+            c.scan = (sat_u32(next_wire).to_u64() << 32) | sat_u32(body_seen + added).to_u64()
+        }
+        compact(mut c)
+    }
+    if added > 0 { BodyChunk.Data { added, complete: false } } else { BodyChunk.NeedMore }
+}
+
+priv fn refuse_request(mut c: Conn, status: u16, date: [u8]) {
+    let is_head = (c.req_state.flags & REQ_METHOD_HEAD) != 0
+        || (c.rx.len() - c.at >= 5 && c.rx.view_range(c.at, c.at + 5).eq(b"HEAD "))
+    let refusal = if status == 413 { Response.status(status).with_header("Cache-Control", "no-store") } else { Response.status(status) }
+    write_response(mut c.tx, move refusal, date, true, if is_head { BodyMode.HeadOnly } else { BodyMode.Full })
+    drop_rx(mut c)
+}
+
+priv fn read_body(mut c: Conn, cfg: Config, head: RequestHead, end: u64, active: u8) -> Step {
+    let body_at = c.at + end
+    let span_cap: u64 = 0xffff_ffff - end
+    let body_limit: u64 = effective_body_limit(c, cfg)
+    let cap = std.num.min<u64>(body_limit, span_cap)
+    let len = head.content_length
+    let trailers = std.bytes.Span { off: 0, len: 0 }
+    if head.chunked {
+        let raw_off: u64 = if active != 0 { c.scan >> 32 } else { 0 }
+        len = if active != 0 { c.scan & 0xffff_ffff } else { 0 }
+        let .Some(dec) = unpack_chunk_decoder(active, c.req_state.chunk_val, raw_off) else { return .Refused(400) }
+        let line_off = try {
+            dec.feed_in_place(mut c.rx, body_at, mut len, cap, chunked_wire_cap(cfg, cap, span_cap))?
+        } catch {
+            BadReply { .. } => return .Refused(400),
+            BodyTooLarge { .. } => return .Refused(413),
+        }
+        if pack_chunk_decoder(dec) is .Some(packed) {
+            let saved = if packed.rewind_to_line { line_off } else { dec.offset }
+            set_chunk_state(mut c, packed.meta, packed.val)
+            c.scan = (saved << 32) | len
+            return .More
+        }
+        if !dec.is_done() { return .Refused(413) }
+        trailers = std.bytes.Span { off: (end + dec.offset - 2 - dec.trailer_len).to_u32(), len: dec.trailer_len.to_u32() }
+    } else if len > cap {
+        return .Refused(413)
+    } else if c.rx.len() - body_at < len {
+        // Record the validated framed length only once body bytes have actually arrived so a
+        // declared Content-Length alone never drives growth for an idle peer.
+        // `len <= cap <= 0xffff_ffff - end` keeps `end + len` in `u32`, and `active == 0`
+        // guarantees `chunk_val` is not holding a chunked decoder snapshot.
+        if active == 0 && c.rx.len() > body_at {
+            c.req_state.flags |= REQ_BODY_LEN
+            c.req_state.chunk_val = (end + len).to_u32()
+        }
+        return .More
+    }
+    .Ready(WireRequest { head, body: std.bytes.Span { off: end.to_u32(), len: len.to_u32() }, trailers })
+}
+
+priv fn advance_after(mut c: Conn, req: WireRequest, close: bool) -> bool {
+    if close {
+        drop_rx(mut c)
+        true
+    } else {
+        c.at += req.wire_len()
+        c.scan = 0
+        count_answered(mut c)
+        false
+    }
+}
+
+priv fn finish_reading(mut c: Conn, close: bool, cfg: Config, now_ms: u64) {
+    if c.tx.len() > 0 {
+        let write_end: u64 = sat_add_u64(now_ms, cfg.write_ms)
+        let read_extra: u32 = 0
+        // An interim 100 is part of this request, not a new idle interval.
+        // Carry its original absolute read cap across partial writes.
+        if !close && c.head_checked() && c.state.mode == PHASE_READING {
+            let total: u64 = sat_add_u64(c.state.until_ms, c.state.aux.to_u64())
+            write_end = std.num.min<u64>(write_end, total)
+            read_extra = sat_u32(total - write_end)
+        }
+        set_state(mut c, PHASE_WRITING, write_end, read_extra, if close { 0 } else { STATE_KEEP })
+    } else if close {
+        set_state(mut c, PHASE_CLOSED, 0, 0, 0)
+    } else if cfg.read_progress_ms > 0 && c.owed() && c.state.mode == PHASE_READING {
+        let total: u64 = sat_add_u64(c.state.until_ms, c.state.aux.to_u64())
+        let next: u64 = read_step_deadline(cfg, now_ms, total)
+        set_state(mut c, PHASE_READING, next, sat_u32(if total > next { total - next } else { 0 }), 0)
+    }
+}
+
+priv fn recv_non_reading(mut c: Conn, cfg: Config) {
+    match c.state.mode {
+        PHASE_WRITING => if (c.state.flags & STATE_KEEP) == 0 { drop_rx(mut c) },
+        PHASE_CLOSING => {
+            let got: u64 = c.rx.len()
+            drop_rx(mut c)
+            if cfg.linger_max_bytes > 0 {
+                let total: u64 = sat_add_u64(c.state.aux.to_u64(), got)
+                if total >= cfg.linger_max_bytes {
+                    set_state(mut c, PHASE_CLOSED, 0, 0, 0)
+                } else {
+                    c.state.aux = sat_u32(total)
+                }
+            }
+        }
+        PHASE_CLOSED => drop_rx(mut c),
+        _ => (),
+    }
+}
+
+/// Fast check for whether `c` carries a validated `Content-Length` body hint with progress.
+@inline
+priv fn has_body_len_hint(c: Conn) -> bool {
+    (c.req_state.flags & REQ_BODY_LEN) != 0
+}
+
+/// Returns `(live, rem, target)` when `c` is reading a validated non-chunked `Content-Length`
+/// request that has already received at least one body byte, clamping against current limits.
+priv fn rx_body_bounds(c: Conn, cfg: Config) -> Option<(u64, u64, u64)> {
+    if c.state.mode != PHASE_READING || c.req_state.chunk_meta != 0
+        || (c.req_state.flags & REQ_BODY_LEN) == 0 || !c.head_checked() {
+        return .None
+    }
+    let len: u64 = c.rx.len()
+    if c.at >= len || c.scan > 0xffff_ffff - 4 { return .None }
+    let live: u64 = len - c.at
+    let head_end: u64 = c.scan + 4
+    if live <= head_end { return .None }
+    let limit: u64 = std.num.min<u64>(effective_body_limit(c, cfg), 0xffff_ffff - head_end)
+    let frame_len: u64 = std.num.min<u64>(c.req_state.chunk_val.to_u64(), head_end + limit)
+    if frame_len <= live { return .None }
+    let rem: u64 = frame_len - live
+    let target: u64 = std.num.min<u64>(sat_add_u64(frame_len, RX_BODY_SLACK), 0xffff_ffff)
+    .Some((live, rem, target))
+}
+
+/// Sizes `c.rx` before a read when growing for a validated `Content-Length` body that has made
+/// progress and returns the bounded request size (at most `RX_BODY_READ_MAX`, which the reader
+/// must reserve before reading — not guaranteed current spare): caps geometric doubling at
+/// `frame_len + RX_BODY_SLACK` and snaps doublings that land
+/// just short of `target`. Allocates exact capacity when the target differs from `cur * 2` because
+/// [[std.bytes.Bytes.reserve]] doubles existing non-empty buffers.
+priv fn prepare_rx_for_body(mut c: Conn, cfg: Config) -> u64 {
+    let .Some((live, rem, target)) = rx_body_bounds(c, cfg) else { return SERVE_READ }
+    let min_spare: u64 = std.num.min<u64>(SERVE_READ, rem)
+    let read_cap: u64 = std.num.min<u64>(RX_BODY_READ_MAX, rem)
+    let len: u64 = c.rx.len()
+    let cur: u64 = c.rx.cap()
+    let spare_now: u64 = if cur > len { cur - len } else { 0 }
+    if spare_now >= min_spare { return std.num.min<u64>(spare_now, read_cap) }
+    let min_cap: u64 = live + min_spare
+    let doubled: u64 = if cur > 0x7fff_ffff_ffff_ffff { target } else { cur * 2 }
+    let want: u64 = if doubled < min_cap { min_cap } else { doubled }
+    let snap: u64 = std.num.min<u64>(RX_BODY_SNAP_MAX, cur / 4)
+    let next_cap: u64 = if want >= target || target - want <= snap { target } else { want }
+    if c.at > 0 && cur >= next_cap {
+        c.moved = sat_u32(c.moved.to_u64() + live)
+        c.rx.consume(c.at)
+        c.at = 0
+        return std.num.min<u64>(if cur > live { cur - live } else { min_spare }, read_cap)
+    }
+    if next_cap > cur && (c.at > 0 || next_cap != doubled || wants_wipe_rx(c)) {
+        let grown: std.bytes.Bytes = std.bytes.Bytes.with_capacity(next_cap)
+        grown.push_bytes(c.rx.view_range(c.at, len))
+        if c.at > 0 {
+            c.moved = sat_u32(c.moved.to_u64() + live)
+            c.at = 0
+        }
+        let gcap: u64 = grown.cap()
+        if wants_wipe_rx(c) { conn_zeroize_rx(mut c) }
+        c.rx = move grown
+        return std.num.min<u64>(if gcap > live { gcap - live } else { min_spare }, read_cap)
+    }
+    let avail: u64 = if next_cap > len && next_cap - len >= min_spare { next_cap - len } else { min_spare }
+    std.num.min<u64>(avail, read_cap)
+}
+
+/// Drops the answered front of `rx` when that is free (nothing else is there) or moves less
+/// than it frees (under half is left). So answering a pipelined burst moves no byte twice,
+/// where dropping each request as it is answered moved everything after it every time, and
+/// `rx` stays within twice what is unanswered.
+priv fn compact(mut c: Conn) {
+    if c.at == c.rx.len() {
+        if wants_wipe_rx(c) { conn_zeroize_rx(mut c) } else { c.rx.clear() }
+        c.at = 0
+    } else if c.at > c.rx.len() / 2 {
+        c.moved = sat_u32(c.moved.to_u64() + (c.rx.len() - c.at))
+        c.rx.consume(c.at)
+        c.at = 0
+    }
+    shrink_oversized_rx(mut c)
+}
+
+/// Releases an oversized `rx` slab (`> PIPE_CAP`) when the unread tail is small, blocking 1-byte
+/// pipelining from pinning multi-megabyte buffers across keep-alive requests.
+priv fn shrink_oversized_rx(mut c: Conn) {
+    let rem: u64 = c.rx.len() - c.at
+    if c.state.mode == PHASE_READING && c.req_state.chunk_meta == 0
+        && has_body_len_hint(c) && c.head_checked()
+        && rem < c.req_state.chunk_val.to_u64() {
+        return
+    }
+    let cap: u64 = c.rx.cap()
+    if cap > PIPE_CAP && rem <= PIPE_CAP && rem * 2 <= cap {
+        if rem == 0 {
+            if wants_wipe_rx(c) { conn_zeroize_rx(mut c) }
+            c.rx = std.bytes.Bytes.new()
+        } else {
+            let small = std.bytes.Bytes.with_capacity(rem)
+            small.push_bytes(c.rx.view_range(c.at, c.rx.len()))
+            c.moved = sat_u32(c.moved.to_u64() + rem)
+            if wants_wipe_rx(c) { conn_zeroize_rx(mut c) }
+            c.rx = small
+        }
+        c.at = 0
+    }
+}
+
+@inline
+priv fn keep_rx_cap(c: Conn) -> u64 {
+    if (c.state.flags & STATE_POOL_RX) != 0 { SERVE_READ } else { IDLE_CAP }
+}
+
+/// Forgets everything received: nothing after a response that closes is ever answered.
+priv fn drop_rx(mut c: Conn) {
+    if wants_wipe_rx(c) { conn_zeroize_rx(mut c) }
+    if c.rx.cap() > keep_rx_cap(c) { c.rx = std.bytes.Bytes.new() } else { c.rx.clear() }
+    c.at = 0
+    c.scan = 0
+    ReqState.clear_request(mut c.req_state)
+}
+
+
+/// The shell wrote `n` more bytes of `c.tx`. When the last byte is out the buffer is emptied and
+/// released (see [[release_drained]]). In `Writing`, the phase moves on: back to `Reading` with a
+/// new deadline when the connection is kept, else to `Closing`, where the shell shuts its side.
+/// Draining in `Reading`, `Body`, or `Upgraded` preserves the current phase and deadline.
+/// Back in `Reading`, whole requests that a [[PIPE_CAP]] pause left in `rx[at..]` are answered by
+/// the shell's next `received_service` (or `received_with`), which it makes when [[Conn.owed]] says to; only once nothing is
+/// left does `release_drained` give `rx` back too, so an idle keep-alive waits on no bytes
+/// rather than the block its first read grew.
+pub fn wrote(mut c: Conn, n: u64, config: Config, now_ms: u64) requires c.sent + n <= c.tx.len() {
+    if record_write(mut c, n, config, now_ms) { release_drained(mut c) }
+}
+
+/// True exactly when this write drained a complete batch. The reactor can
+/// reclaim its allocation before the ordinary idle-buffer release policy.
+priv fn record_write(mut c: Conn, n: u64, cfg: Config, now_ms: u64) -> bool {
+    c.sent += n
+    if c.sent != c.tx.len() { return false }
+    if c.state.mode == PHASE_WRITING {
+        let keep: bool = (c.state.flags & STATE_KEEP) != 0
+        let read_extra_ms: u32 = c.state.aux
+        let until_ms: u64 = c.state.until_ms
+        c.tx.clear()
+        c.sent = 0
+        if keep {
+            // Preserve the Conn-level reading deadline directly after a write drains: an in-flight
+            // 100 Continue keeps its remaining request total, a buffered pipelined request arms
+            // `read_progress_ms` right away, and a truly idle keep-alive waits a full `idle_ms`.
+            if c.head_checked() || c.owed() {
+                let total: u64 = if c.head_checked() { sat_add_u64(until_ms, read_extra_ms.to_u64()) } else { sat_add_u64(now_ms, cfg.idle_ms) }
+                reading_until(mut c, cfg, now_ms, total)
+            } else { start_reading(mut c, cfg, now_ms) }
+        } else {
+            set_state(mut c, PHASE_CLOSING, sat_add_u64(now_ms, cfg.linger_ms), 0, 0)
+        }
+        true
+    } else if c.state.mode == PHASE_READING || c.state.mode == PHASE_BODY || c.state.mode == PHASE_UPGRADED {
+        // Keep the current phase and deadline when draining outside `Writing` (for example,
+        // queued bytes flushed after `complete_body_stream` or a zero-length `begin_body_stream`,
+        // or early bytes drained while `Reading`), so `tx` is not pinned and `finish_reading`
+        // cannot enter `Writing` with zero unsent bytes.
+        c.tx.clear()
+        c.sent = 0
+        true
+    } else { false }
+}
+
+/// Drops a buffer that holds nothing and grew past [[IDLE_CAP]]: `tx` as soon as its last byte is
+/// out, even while `rx` still holds a pipelined burst (so one answered turn cannot pin a
+/// multi-megabyte block between reads), and `rx` once every byte it holds is answered with `at`
+/// back at its start. A connection that pauses then costs no block for either buffer, and a
+/// closing one gives both back before it lingers.
+priv fn release_drained(mut c: Conn) {
+    if c.sent == 0 && c.tx.len() == 0 && c.tx.cap() > IDLE_CAP { c.tx = std.bytes.Bytes.new() }
+    if c.at == 0 && c.rx.len() == 0 && c.rx.cap() > keep_rx_cap(c) {
+        if wants_wipe_rx(c) { conn_zeroize_rx(mut c) }
+        c.rx = std.bytes.Bytes.new()
+    } else { shrink_oversized_rx(mut c) }
+}
+
+/// The clock reads `now`. A phase past its deadline ends: a request left unfinished is told
+/// `408` once and the connection closes after it; a connection with nothing to say (idle, a
+/// peer that stopped reading, a close the peer never answered) is `Closed` without a word.
+pub fn tick(mut c: Conn, config: Config, now: Now) {
+    if c.phase().deadline() is Option.Some { value } && now.ms >= value {
+        if (c.state.mode == PHASE_READING && c.rx.len() > c.at) || c.state.mode == PHASE_BODY {
+            refuse_request(mut c, 408, now.date)
+            set_state(mut c, PHASE_WRITING, sat_add_u64(now.ms, config.write_ms), 0, 0)
+        } else {
+            set_state(mut c, PHASE_CLOSED, 0, 0, 0)
+        }
+    }
+}
+
+/// The peer closed its side, or a read or write failed: nothing more can be said to it.
+pub fn Conn.hung_up(mut c: Conn) {
+    set_state(mut c, PHASE_CLOSED, 0, 0, 0)
+}

@@ -3,10 +3,11 @@ import * as React from 'react';
 import { ReferencePreview } from '@/components/references/ReferencePreview';
 import type { ReferenceCommentActions } from '@/components/references/ReferenceComments';
 import { canChangeReferenceState, DEFAULT_REPOSITORY_FILTER, type ReferencePickerItem } from '@/components/references/referencePickerItems';
-import { branchWriteAllowed } from '@/components/references/referenceControls';
+import { pullWriteAccess } from '@/components/references/referenceControls';
 import {
     forgetRepositoryPullStatus,
     useRepositoryPullStatuses,
+    useReferenceReadContext,
     useRepositoryReadContext,
     useRepositoryReferenceDetail,
     useRepositoryReferenceList,
@@ -19,14 +20,16 @@ import { SourceBoardAssignees, SourceBoardLabels, SourceBoardReviewerPicker } fr
 import { SourceBoardReply } from '@/components/sourceBoard/SourceBoardReply';
 import { SourceBoardTrackerStatus } from '@/components/sourceBoard/SourceBoardTrackerStatus';
 import { TrackerReply } from '@/components/references/TrackerReply';
-import { isSameRepositoryItemLink, settleTrackerItemRequest, trackerTargetOfUrl, useShowTrackerItem, wasTrackerItemRequested } from '@/components/sourceBoard/openTrackerItem';
+import { closeUnavailableTrackerItem, isSameRepositoryItemLink, settleTrackerItemRequest, trackerTargetOfUrl, useShowTrackerItem, wasTrackerItemRequested } from '@/components/sourceBoard/openTrackerItem';
 import { useLinkRepository } from '@/components/sourceBoard/boardRepository';
 import { usePullAttachments } from '@/components/sourceBoard/pullAttachments';
 import { useThreadActions } from '@/components/sourceBoard/threadActions';
 import { updateRepositoryItemText } from '@/components/sourceBoard/updateItemText';
 import { deleteRepositoryComment, updateRepositoryComment } from '@/components/sourceBoard/updateItemComment';
 import { useBoardRevalidation } from '@/components/sourceBoard/useBoardRevalidation';
+import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
+import { ContentLoadingState } from '@/components/ui/content-state';
 import { useMinuteTickerNow } from '@/hooks/useDurationTicker';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import type { RepositoryReference, RepositoryReferenceKind } from '@/lib/api/types';
@@ -39,7 +42,6 @@ import { useTrackerUrlMatcher } from '@/lib/trackers/matchTrackerUrl';
 import { useTrackerSourceStatus } from '@/lib/trackers/sources';
 import { openExternalUrl } from '@/lib/url';
 import { useProjectsStore } from '@/stores/useProjectsStore';
-import { useUIStore } from '@/stores/useUIStore';
 
 const NO_FOLLOWED: TrackedItem[] = [];
 
@@ -61,7 +63,7 @@ export const TrackerItemView: React.FC<TrackerItemViewProps> = (props) => {
     const fallBack = React.useCallback(() => {
         if (!wasTrackerItemRequested(panelDirectory, tabId)) return;
         void openExternalUrl(url);
-        useUIStore.getState().closeContextPanelTab(panelDirectory, tabId);
+        closeUnavailableTrackerItem(panelDirectory, tabId);
     }, [panelDirectory, tabId, url]);
     const settle = React.useCallback(() => settleTrackerItemRequest(panelDirectory, tabId), [panelDirectory, tabId]);
 
@@ -74,12 +76,15 @@ export const TrackerItemView: React.FC<TrackerItemViewProps> = (props) => {
     return <div className="h-full min-h-0">{content}</div>;
 };
 
-const TrackerState: React.FC<{ message: string; onRetry?: () => void }> = ({ message, onRetry }) => {
+const TrackerFailure: React.FC<{ message: string; onRetry: () => void }> = ({ message, onRetry }) => {
     const { t } = useI18n();
     return (
-        <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center typography-meta text-muted-foreground">
-            <span>{message}</span>
-            {onRetry ? <Button size="sm" variant="outline" onClick={onRetry}>{t('references.picker.actions.retry')}</Button> : null}
+        <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center typography-meta text-foreground">
+            <p role="alert" dir="auto" className="max-w-md break-words">
+                <Icon name="error-warning" className="me-1.5 inline-block size-4 align-text-bottom text-[var(--status-error)]" />
+                {message}
+            </p>
+            <Button size="sm" variant="outline" onClick={onRetry}>{t('references.picker.actions.retry')}</Button>
         </div>
     );
 };
@@ -135,14 +140,16 @@ const RepositoryTrackerItem: React.FC<TrackerItemViewProps & { kind: RepositoryR
     const bound = useLinkItem({ enabled: linkRepository.status === 'ready', directory: readDirectory, url, kind, linked: false });
 
     const linkHost = urls.match(url);
-    const sameHost = boundContext !== null && linkHost?.provider === boundContext.provider && linkHost.instance === boundContext.instance;
+    const linkRead = useReferenceReadContext(readDirectory, url);
+    const linkContext = linkRead === 'missing' ? null : linkRead;
+    const sameHost = linkContext !== null && linkHost?.provider === linkContext.provider && linkHost.instance === linkContext.instance;
     const boundGaveUp = linkRepository.status === 'ready' && !bound.reference
         && (bound.missing || (bound.lookup.status === 'error' && !linkRepository.owned));
     const outside = useLinkItem({ enabled: boundGaveUp && sameHost, directory: readDirectory, url, kind, linked: true });
     const reference = bound.reference ?? outside.reference;
     const lookup = bound.reference || !boundGaveUp ? bound.lookup : outside.lookup;
     const linked = reference?.linked === true;
-    const context = React.useMemo(() => (boundContext && linked ? { ...boundContext, linked: true as const } : boundContext), [boundContext, linked]);
+    const context = linked ? linkContext : boundContext;
     const writeContext = linked ? null : context;
     const followed = React.useMemo(
         () => lookup.followed.filter((item) => !isTrackedWorkItem(item) && item.number === reference?.number),
@@ -150,7 +157,7 @@ const RepositoryTrackerItem: React.FC<TrackerItemViewProps & { kind: RepositoryR
     );
     useTrackedItems(visible ? followed : NO_FOLLOWED);
 
-    const unavailable = boundGaveUp && !reference && (!sameHost || outside.missing || outside.lookup.status === 'error');
+    const unavailable = boundGaveUp && linkRead !== null && !reference && (!sameHost || outside.missing || outside.lookup.status === 'error');
     React.useEffect(() => {
         if (unavailable) onUnavailable();
     }, [onUnavailable, unavailable]);
@@ -185,11 +192,11 @@ const RepositoryTrackerItem: React.FC<TrackerItemViewProps & { kind: RepositoryR
     if (!reference) {
         if (unavailable) return <UnavailableState url={url} />;
         if (linkRepository.status === 'failed') {
-            return <TrackerState message={t('gitView.empty.discoverFailed')} onRetry={linkRepository.retry} />;
+            return <TrackerFailure message={t('gitView.empty.discoverFailed')} onRetry={linkRepository.retry} />;
         }
         return lookup.status === 'error'
-            ? <TrackerState message={lookup.error ?? t('contextPanel.tracker.loadFailed')} onRetry={() => void retryLookup()} />
-            : <TrackerState message={t('common.loading')} />;
+            ? <TrackerFailure message={lookup.error ?? t('contextPanel.tracker.loadFailed')} onRetry={() => void retryLookup()} />
+            : <ContentLoadingState label={t('common.loading')} />;
     }
 
     const item: ReferencePickerItem = { source: 'repository', reference };
@@ -223,7 +230,7 @@ const RepositoryTrackerItem: React.FC<TrackerItemViewProps & { kind: RepositoryR
                 includeDiff={false}
                 onIncludeDiffChange={() => undefined}
                 now={now}
-                footer={<SourceBoardActions item={item} project={null} context={context} onStartWorktree={() => undefined} onChanged={refreshItem} worktreeAvailable={false} stack={stack} branchWriteAccess={branchWriteAllowed(detail)} />}
+                footer={<SourceBoardActions item={item} project={null} context={context} onStartWorktree={() => undefined} onChanged={refreshItem} worktreeAvailable={false} stack={stack} {...pullWriteAccess(detail)} />}
                 onOpenStackLayer={(layer) => { showTrackerItem(layer.url, directory); }}
                 onOpenChecks={pull && context ? () => setChecksOpen(true) : undefined}
                 onRefresh={context ? refreshFromHost : undefined}
@@ -295,9 +302,9 @@ const TrackerWorkItem: React.FC<{
 
     if (disconnected) return <UnavailableState url={url} />;
     if (detail.status === 'error') {
-        return <TrackerState message={detail.error || t('contextPanel.tracker.loadFailed')} onRetry={() => void refresh()} />;
+        return <TrackerFailure message={detail.error || t('contextPanel.tracker.loadFailed')} onRetry={() => void refresh()} />;
     }
-    if (detail.status !== 'ready') return <TrackerState message={t('common.loading')} />;
+    if (detail.status !== 'ready') return <ContentLoadingState label={t('common.loading')} />;
 
     const item: ReferencePickerItem = { source: 'tracker', provider, item: detail.value };
     return (

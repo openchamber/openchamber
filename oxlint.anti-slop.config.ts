@@ -59,10 +59,10 @@ export default defineConfig({
     "openchamber/no-wire-client-imports": "error",
   },
   overrides: [{
-    files: ["packages/web/server/**/*.ts", "packages/web/bin/**/*.ts"],
+    files: ["packages/web/server/**/*.ts", "packages/web/bin/**/*.ts", "packages/host-shared/lib/**/*.ts"],
     rules: {
-      "anti-slop/no-runtime-typeof": ["error", { allowInTypeGuards: true, allowInParsers: ["(?:^|/)packages/web/server/lib/shared/[^/]+\\.ts$"] }],
-      "anti-slop/no-unknown-parameters": ["error", { allowInTypeGuards: true, allowInParsers: ["(?:^|/)packages/web/server/lib/shared/[^/]+\\.ts$"] }],
+      "anti-slop/no-runtime-typeof": ["error", { allowInTypeGuards: true, allowInParsers: ["(?:^|/)packages/(?:web/server|host-shared)/lib/shared/[^/]+\\.ts$"] }],
+      "anti-slop/no-unknown-parameters": ["error", { allowInTypeGuards: true, allowInParsers: ["(?:^|/)packages/(?:web/server|host-shared)/lib/shared/[^/]+\\.ts$"] }],
       "anti-slop/no-unsafe-dictionary-type": ["error", { allowInTypeGuards: true }],
     },
   }],

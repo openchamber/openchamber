@@ -1,0 +1,863 @@
+/// Bounded worker-lane offload for [[BodyPlan.Worker]] routes backed by [[OffloadQueue]].
+///
+/// Single-threaded reactor shards keep blocking work (database queries, filesystem I/O, password
+/// hashing, CPU-bound codecs) off the readiness loop. Routes declared with [[BodyPlan.Worker]] are
+/// routed to [[WorkerHandler]] when an active [[WorkerLane]] (such as
+/// [[http.WorkerLane.FromPool]]) is provided around [[BoundServer.run]] / [[serve_exchange]].
+/// Excess concurrent requests shed immediately with `503 Service Unavailable` and optional
+/// `Retry-After` (via [[Overloaded]]).
+///
+/// **Outcomes:** a worker returns the same [[Outcome]] as [[Exchange.handle]]. The reactor thread
+/// harvests it, runs [[Exchange.on_send]], and then writes the reply or drives the SSE, pull or
+/// reverse-proxy stream. [[Outcome.Reply]] keeps the connection alive when the client and the reactor
+/// allow it, and every other worker response closes it. [[Outcome.Upgrade]] is rejected with
+/// `501 Not Implemented` and never reaches [[Exchange.on_upgrade]].
+///
+/// **Pipelining:** the reactor answers a connection's requests in order, so it pauses reading while a
+/// worker runs one that may keep the connection. What the client already sent stays buffered or in the
+/// socket until the reply, and is discarded only when the connection closes or becomes an SSE, pull or
+/// reverse-proxy stream.
+///
+/// **Single-reactor ownership:** each [[WorkerPool]] attaches to at most one [[Reactor]] at a time
+/// (matching [[SseHub.Memory]]), enforced fail-closed by `claim_reactor` / `release_reactor`. Once
+/// a release has returned and every job already started has finished, another reactor can claim the
+/// pool.
+///
+/// **Structured concurrency:** create a [[WorkerPool]] with [[WorkerPool.new]], fork
+/// `pool.run()` inside a `scope { ... }` under a multi-worker [[std.tasks.Tasks]] layer (such as
+/// `std.tasks.PoolTasks`), pair it with `defer pool.close()` so
+/// workers unblock and join on every exit path, and release every handle with
+/// [[WorkerPool.release]]. Outcomes the reactor never harvests are wiped, and their connections
+/// leave [[SseHub]].
+///
+/// Covers [[DEFAULT_WORKER_MAX_RESPONSE_BYTES]], [[WorkerConfig]], [[WorkerHandler]],
+/// [[WorkerHandler.None]], [[WorkerLane]], [[WorkerLane.None]], [[WorkerLimitExceeded]],
+/// [[WorkerPool]], [[http.WorkerLane.FromPool]].
+namespace http
+
+/// Default ceiling on a single serialized worker [[Outcome.Reply]] buffered on the reactor (16 MiB).
+pub const DEFAULT_WORKER_MAX_RESPONSE_BYTES: u64 = 16_777_216u64
+
+priv const DEFAULT_WORKER_COUNT: u64 = 4u64
+
+/// Configuration for [[WorkerPool]].
+@derive(Copy, std.Eq, std.Show)
+pub struct WorkerConfig {
+    /// Bounded admission ceiling and `Retry-After` policy (`max_in_flight == 0` sheds every request).
+    pub offload: OffloadOptions = OffloadOptions {},
+    /// Number of concurrent worker tasks. `0` picks `min(offload.max_in_flight, 4)`, or
+    /// [[WorkerPool.max_workers]] when that is lower. A count above [[WorkerPool.max_workers]] is
+    /// never clamped: [[WorkerPool.new]] fails with [[WorkerLimitExceeded]]. The cap is per pool and
+    /// nothing reserves threads across pools, so pools that run at once must keep their combined
+    /// workers within it.
+    pub workers: u64 = 0u64,
+    /// Maximum serialized [[Outcome.Reply]] bytes accepted back onto the reactor (`0` uses
+    /// [[DEFAULT_WORKER_MAX_RESPONSE_BYTES]]). Streaming outcomes use their own queue limits.
+    pub max_response_bytes: u64 = 0u64,
+}
+
+/// Returned by [[WorkerPool.new]] when `config.workers` exceeds [[WorkerPool.max_workers]].
+@derive(Copy, std.Eq, std.Show)
+pub struct WorkerLimitExceeded {
+    /// The rejected `config.workers`.
+    pub requested: u64,
+    /// The most workers one pool may have in this process.
+    pub limit: u64,
+}
+
+/// Shareable handler service invoked on worker tasks for [[BodyPlan.Worker]] routes.
+///
+/// Unlike [[Exchange]] (which is intentionally non-`shareable` for single-threaded reactor state),
+/// `WorkerHandler` runs concurrently across the pool and receives the owned, fully-buffered
+/// [[Request]] plus its [[RequestMeta]] and [[CompletedBody]]. The remaining lifecycle hooks
+/// ([[Exchange.on_send]], [[Exchange.pull]], [[Exchange.pipe_chunk]], [[Exchange.on_close]]) still
+/// run on the reactor thread.
+///
+/// Subscribe connections only to one [[SseHub]], provided around both [[WorkerPool.run]] and
+/// [[http.WorkerLane.FromPool]]. Workers remove a late outcome's connection from the hub around
+/// `run`, and the lane removes every other dropped connection from its own.
+pub shareable service WorkerHandler default WorkerHandler.None {
+    /// Handles one offloaded [[BodyPlan.Worker]] request and returns its [[Outcome]].
+    ///
+    /// `Outcome.Reply` keeps the connection alive unless the client asked to close, it reached
+    /// `Config.max_requests`, the reactor is draining, or [[Exchange.on_send]] adds
+    /// `Connection: close`. Reads pause while the worker runs, so requests pipelined behind this one
+    /// wait for its reply. They are discarded only when the connection closes or the outcome is
+    /// `Outcome.Sse`, `Outcome.Pull` or `Outcome.Pipe`.
+    ///
+    /// `Outcome.Upgrade` is rejected with `501 Not Implemented`. For `Outcome.Sse`, subscribe the
+    /// connection in [[Exchange.on_send]]: it is not an open SSE stream while the worker still runs, so
+    /// [[SseHub]] drops a subscriber that receives a frame before then. A keep-alive reply removes the
+    /// connection from [[SseHub]], because its next request has the same [[ConnId]].
+    fn handle(meta: RequestMeta, mut req: Request, body: CompletedBody) -> Outcome;
+}
+
+/// Default [[WorkerHandler]] returning `501 Not Implemented`.
+pub layer http.WorkerHandler.None: WorkerHandler {
+    fn handle(_meta: RequestMeta, mut _req: Request, _body: CompletedBody) -> Outcome {
+        Outcome.Reply(Response.status(501u16))
+    }
+}
+
+/// Reactor-facing seam connecting [[BodyPlan.Worker]] routes to a bounded offload worker pool.
+pub service WorkerLane default WorkerLane.None {
+    /// Whether an active worker pool is wired (`false` for [[WorkerLane.None]], where `BodyPlan.Worker`
+    /// routes fall through to [[Exchange.handle]] inline).
+    fn is_active() -> bool;
+    /// Whether an active worker pool has been closed via [[WorkerPool.close]].
+    fn is_closed() -> bool;
+    /// Maximum serialized response bytes accepted per completed worker [[Outcome.Reply]].
+    fn max_response_bytes() -> u64;
+    /// Binds this lane to `reactor_id` with its wake handle. Returns `false` if already bound to a
+    /// different reactor, shut down, or still running a job or release cleanup for a different reactor
+    /// (always releasing `wake` on failure). That last case protects outstanding [[SseHub]] removals: it
+    /// ends once every job started for that reactor has finished, and its workers and `release_reactor`
+    /// have made every removal they owe. It does not wait for `release_reactor` to cancel unstarted
+    /// jobs, which happens after ownership clears.
+    fn claim_reactor(reactor_id: u64, move wake: OffloadWake) -> bool;
+    /// Detaches `reactor_id`, closing its completion queue and cancelling any queued unstarted jobs.
+    fn release_reactor(reactor_id: u64);
+    /// Admits and enqueues one worker request for `conn` owned by `reactor_id`. On wrong owner,
+    /// saturation, or shutdown, returns [[Overloaded]] alongside the untouched `req`.
+    fn try_submit(reactor_id: u64, conn: ConnId, meta: RequestMeta, move req: Request, move body: CompletedBody) -> Result<(), (Overloaded, Request)>;
+    /// Drains all completed worker outcomes for `reactor_id` into `out` and returns the count appended.
+    fn drain_into(reactor_id: u64, mut out: Vec<OffloadResult<Outcome>>) -> u64;
+    /// Number of worker jobs currently admitted (queued, running, or awaiting reactor drain), plus
+    /// any still-running detached jobs or in-progress [[SseHub]] unsubscribe batches from a
+    /// released or closed reactor. When an open, unbound pool reaches `0`, another reactor may
+    /// claim it.
+    fn in_flight() -> u64;
+}
+
+/// Zero-cost default [[WorkerLane]] that keeps [[BodyPlan.Worker]] routes inline on [[Exchange]].
+pub layer http.WorkerLane.None: WorkerLane {
+    @inline fn is_active() -> bool { false }
+    @inline fn is_closed() -> bool { false }
+    @inline fn max_response_bytes() -> u64 { DEFAULT_WORKER_MAX_RESPONSE_BYTES }
+    fn claim_reactor(_reactor_id: u64, move wake: OffloadWake) -> bool {
+        wake.release()
+        true
+    }
+    @inline fn release_reactor(_reactor_id: u64) {}
+    fn try_submit(_reactor_id: u64, _conn: ConnId, _meta: RequestMeta, move req: Request, move _body: CompletedBody) -> Result<(), (Overloaded, Request)> {
+        Result.Err((Overloaded { in_flight: 0u64, max_in_flight: 0u64, retry_after_secs: Option.None }, move req))
+    }
+    @inline fn drain_into(_reactor_id: u64, mut _out: Vec<OffloadResult<Outcome>>) -> u64 { 0u64 }
+    @inline fn in_flight() -> u64 { 0u64 }
+}
+
+priv linear struct WorkerWork {
+    priv job: OffloadJob<Outcome>,
+    // The reactor that submitted `job`. Its `ConnId`s may name live clients of another reactor.
+    priv reactor_id: u64,
+    priv meta: RequestMeta,
+    priv req: Request,
+    priv body: CompletedBody,
+}
+
+priv struct WorkerPoolState {
+    priv options: OffloadOptions,
+    priv started: bool,
+    priv closed: bool,
+    priv reactor_id: Option<u64>,
+    priv wake: Option<OffloadWake>,
+    priv queue: Option<OffloadQueue<Outcome>>,
+    // Distinct connections of `dropped_reactor` whose outcomes were dropped unharvested or late. Its
+    // next claim, drain or release takes them, and a claim by another reactor clears them.
+    priv dropped: Vec<ConnId>,
+    // The reactor that owns every connection in `dropped`: the last one to claim the pool.
+    priv dropped_reactor: Option<u64>,
+    // Jobs from submit until drained (queued, running, buffered in `queue`, or finishing late
+    // refused-outcome cleanup), plus one for each batch of connections being unsubscribed outside the
+    // mutex, all from `dropped_reactor`. No other reactor can claim the pool until this is zero,
+    // since that work may still use its `SseHub`.
+    priv active_workers: u64,
+}
+
+priv struct WorkerPoolInner {
+    priv max_resp: u64,
+    priv n_workers: u64,
+    priv work_ch: std.sync.Channel<WorkerWork>,
+    priv state: std.sync.Mutex<WorkerPoolState>,
+}
+
+/// Reference-counted, thread-safe handle to a bounded offload worker pool backed by
+/// [[OffloadQueue]] and [[std.sync.Channel]].
+///
+/// Clone with [[WorkerPool.share]] and release every handle with [[WorkerPool.release]] (matching
+/// [[ServerHandle]]).
+pub struct WorkerPool {
+    priv inner: std.sync.Shared<WorkerPoolInner>,
+}
+
+priv fn worker_zeroize_response(mut res: Response) {
+    std.text.zeroize(mut res.content_type)
+    std.text.zeroize(mut res.headers)
+    let body: Body = std.mem.replace<Body>(mut res.body, Body.Empty)
+    match move body {
+        Body.Empty | Body.SizedEmpty(_) => (),
+        Body.Text(text) => std.text.zeroize(mut text),
+        Body.Bytes(bytes) => std.crypto.Wipe.wipe_in_place(mut bytes),
+    }
+}
+
+/// Wipes a worker [[Outcome]] that will never reach its connection.
+priv fn worker_zeroize_outcome(move out: Outcome) {
+    match move out {
+        Outcome.Reply(res) => worker_zeroize_response(mut res),
+        Outcome.Pull { head, flight: _ } => client_headers_zeroize(mut head.headers),
+        Outcome.Sse { head, config: _, flight: _ } => client_headers_zeroize(mut head.headers),
+        Outcome.Pipe { upstream, flight: _ } => client_request_zeroize(mut upstream),
+        Outcome.Upgrade { head, flight: _ } => client_headers_zeroize(mut head.headers),
+        Outcome.Abort => (),
+    }
+}
+
+priv fn worker_cancel_work(move work: WorkerWork) {
+    let WorkerWork { job, reactor_id: _, meta: _, req, body: _ } = move work
+    if req.rx.cap() > 0u64 { req.rx.zeroize() }
+    job.cancel()
+}
+
+priv fn worker_take_unstarted(work_ch: std.sync.Channel<WorkerWork>) -> Vec<WorkerWork> from {} {
+    let out: Vec<WorkerWork> = Vec.new_linear<WorkerWork>()
+    loop {
+        match work_ch.try_recv() {
+            .Ok(work) => out.push_linear(move work),
+            .Err(_) => break,
+        }
+    }
+    move out
+}
+
+priv fn worker_cancel_all(move items: Vec<WorkerWork>) {
+    for work in move items {
+        worker_cancel_work(move work)
+    }
+}
+
+/// Drops `q` outside the pool mutex, wiping every outcome it still holds, and returns their
+/// connections, which a worker may have subscribed to [[SseHub]].
+priv fn worker_drop_queue(move q: OffloadQueue<Outcome>) -> Vec<ConnId> {
+    let conns: Vec<ConnId> = Vec.new()
+    q.close_drain(|move item: OffloadResult<Outcome>| {
+        let OffloadResult { conn, value } = move item
+        conns.push(conn)
+        worker_zeroize_outcome(move value)
+    })
+    conns
+}
+
+priv fn worker_drop_opt_queue(move opt: Option<OffloadQueue<Outcome>>) -> Vec<ConnId> {
+    match move opt {
+        .Some(q) => worker_drop_queue(move q),
+        .None => Vec.new(),
+    }
+}
+
+priv fn worker_unsubscribe_all(conns: Vec<ConnId>) needs { SseHub } {
+    for conn in conns {
+        SseHub.unsubscribe_all(conn)
+    }
+}
+
+/// Unsubscribes `conns` outside the pool mutex, then drops the hold that
+/// [[worker_state_hold_unsub]] took for them.
+priv fn worker_pool_unsubscribe_held(pool: WorkerPool, conns: Vec<ConnId>) needs { SseHub } {
+    if conns.len() == 0u64 { return }
+    defer worker_pool_finish_work(pool)
+    worker_unsubscribe_all(conns)
+}
+
+priv fn worker_release_opt_wake(move opt: Option<OffloadWake>, signal_first: bool) {
+    match move opt {
+        .Some(w) => {
+            if signal_first { w.signal() }
+            w.release()
+        },
+        .None => (),
+    }
+}
+
+/// Finishes a teardown outside the pool mutex: cancels the unstarted `work`, wipes the unharvested
+/// `items`, and drops the queue they came from.
+priv fn worker_finish_teardown(
+    move q: Option<OffloadQueue<Outcome>>,
+    move work: Vec<WorkerWork>,
+    move items: Vec<OffloadResult<Outcome>>,
+) {
+    worker_cancel_all(move work)
+    for item in move items {
+        let OffloadResult { conn: _, value } = move item
+        worker_zeroize_outcome(move value)
+    }
+    // `worker_state_stop_queue` left the queue closed and empty, so no connections come back.
+    let _ = worker_drop_opt_queue(move q)
+}
+
+/// Makes `st.dropped` belong to `reactor_id`, forgetting any connections of another reactor.
+priv fn worker_state_own_dropped(mut st: WorkerPoolState, reactor_id: u64) {
+    if st.dropped_reactor != Option.Some(reactor_id) {
+        st.dropped.clear()
+        st.dropped_reactor = Option.Some(reactor_id)
+    }
+}
+
+/// Adds `conn` to `st.dropped` unless it is already there.
+priv fn worker_state_push_dropped(mut st: WorkerPoolState, conn: ConnId) {
+    if !st.dropped.contains(conn) { st.dropped.push(conn) }
+}
+
+/// Takes the dropped connections of `reactor_id`, or none when they belong to another reactor.
+priv fn worker_state_take_dropped_for(mut st: WorkerPoolState, reactor_id: u64) -> Vec<ConnId> {
+    if st.dropped_reactor == Option.Some(reactor_id) {
+        std.mem.replace<Vec<ConnId>>(mut st.dropped, Vec.new())
+    } else {
+        Vec.new()
+    }
+}
+
+/// Counts the coming unsubscribe of `conns`, which belong to `st.dropped_reactor`, as active work, so
+/// no other reactor claims the pool before [[worker_pool_unsubscribe_held]] finishes it.
+priv fn worker_state_hold_unsub(mut st: WorkerPoolState, conns: Vec<ConnId>) {
+    if conns.len() > 0u64 { st.active_workers += 1u64 }
+}
+
+/// Closes the completion queue and drains it into `items`, appending their connections to `conns`.
+/// Both happen under the pool mutex that detaches the reactor, so no outcome goes unrecorded.
+priv fn worker_state_stop_queue(mut st: WorkerPoolState, mut items: Vec<OffloadResult<Outcome>>, mut conns: Vec<ConnId>) {
+    let count: u64 = match st.queue {
+        .Some(q) => {
+            q.close()
+            q.drain_into(mut items)
+        },
+        .None => 0u64,
+    }
+    worker_state_sub_active(mut st, count)
+    for i in 0u64..items.len() {
+        conns.push(items[i].conn)
+    }
+}
+
+priv fn worker_state_begin_stop(
+    state: std.sync.Mutex<WorkerPoolState>,
+    work_ch: std.sync.Channel<WorkerWork>,
+) -> (Option<OffloadQueue<Outcome>>, Option<OffloadWake>, Vec<WorkerWork>, Vec<OffloadResult<Outcome>>) from {} {
+    std.sync.Mutex.with<WorkerPoolState, (Option<OffloadQueue<Outcome>>, Option<OffloadWake>, Vec<WorkerWork>, Vec<OffloadResult<Outcome>>)>(
+        state,
+        |mut st: WorkerPoolState| -> (Option<OffloadQueue<Outcome>>, Option<OffloadWake>, Vec<WorkerWork>, Vec<OffloadResult<Outcome>>) {
+            let owner: Option<u64> = st.reactor_id
+            let items: Vec<OffloadResult<Outcome>> = Vec.new()
+            let conns: Vec<ConnId> = Vec.new()
+            worker_state_stop_queue(mut st, mut items, mut conns)
+            // Recorded along with `closed`, so an owner that sees the pool closed also sees these.
+            if owner is .Some(rid) {
+                worker_state_own_dropped(mut st, rid)
+                for conn in conns {
+                    worker_state_push_dropped(mut st, conn)
+                }
+            }
+            st.closed = true
+            st.reactor_id = Option.None
+            let q: Option<OffloadQueue<Outcome>> = std.mem.replace<Option<OffloadQueue<Outcome>>>(mut st.queue, Option.None)
+            let w: Option<OffloadWake> = std.mem.replace<Option<OffloadWake>>(mut st.wake, Option.None)
+            work_ch.close()
+            let drained: Vec<WorkerWork> = worker_take_unstarted(work_ch)
+            worker_state_sub_active(mut st, drained.len_linear())
+            (move q, move w, move drained, move items)
+        },
+    )
+}
+
+priv fn worker_state_is_closed(state: std.sync.Mutex<WorkerPoolState>) -> bool {
+    std.sync.Mutex.with<WorkerPoolState, bool>(state, |mut st: WorkerPoolState| -> bool { st.closed })
+}
+
+priv fn worker_state_in_flight(state: std.sync.Mutex<WorkerPoolState>) -> u64 {
+    std.sync.Mutex.with<WorkerPoolState, u64>(state, |mut st: WorkerPoolState| -> u64 { st.active_workers })
+}
+
+priv fn worker_state_claim_run(state: std.sync.Mutex<WorkerPoolState>, n_workers: u64) -> bool {
+    std.sync.Mutex.with<WorkerPoolState, bool>(state, |mut st: WorkerPoolState| -> bool {
+        if st.started || st.closed || n_workers == 0u64 {
+            false
+        } else {
+            st.started = true
+            true
+        }
+    })
+}
+
+priv fn worker_state_claim_reactor(
+    state: std.sync.Mutex<WorkerPoolState>,
+    reactor_id: u64,
+    mut pending: Option<OffloadWake>,
+) -> (Option<OffloadQueue<Outcome>>, Option<OffloadWake>, Vec<ConnId>, bool) from {} {
+    std.sync.Mutex.with<WorkerPoolState, (Option<OffloadQueue<Outcome>>, Option<OffloadWake>, Vec<ConnId>, bool)>(
+        state,
+        |mut st: WorkerPoolState| -> (Option<OffloadQueue<Outcome>>, Option<OffloadWake>, Vec<ConnId>, bool) {
+            if st.closed {
+                return (Option.None, Option.None, Vec.new(), false)
+            }
+            let owner: Option<u64> = st.reactor_id
+            match owner {
+                .Some(cur) if cur == reactor_id => {
+                    let dropped: Vec<ConnId> = worker_state_take_dropped_for(mut st, reactor_id)
+                    worker_state_hold_unsub(mut st, dropped)
+                    (Option.None, Option.None, move dropped, true)
+                },
+                .Some(_) => (Option.None, Option.None, Vec.new(), false),
+                .None => {
+                    // All active work belongs to `dropped_reactor`, so refuse any other reactor.
+                    if st.active_workers > 0u64 && st.dropped_reactor != Option.Some(reactor_id) {
+                        return (Option.None, Option.None, Vec.new(), false)
+                    }
+                    let .Some(wake) = std.mem.replace<Option<OffloadWake>>(mut pending, Option.None) else {
+                        return (Option.None, Option.None, Vec.new(), false)
+                    }
+                    // Keep a shared handle (atomic refcount bump only) so WorkerPool.close can
+                    // wake an attached reactor outside the mutex if closed while jobs are active.
+                    let close_wake: OffloadWake = wake.share()
+                    let prev_w: Option<OffloadWake> = std.mem.replace<Option<OffloadWake>>(mut st.wake, Option.Some(move close_wake))
+                    worker_state_own_dropped(mut st, reactor_id)
+                    let dropped: Vec<ConnId> = worker_state_take_dropped_for(mut st, reactor_id)
+                    worker_state_hold_unsub(mut st, dropped)
+                    st.reactor_id = Option.Some(reactor_id)
+                    let q: OffloadQueue<Outcome> = OffloadQueue.with_wake<Outcome>(st.options, move wake)
+                    let prev: Option<OffloadQueue<Outcome>> = std.mem.replace<Option<OffloadQueue<Outcome>>>(mut st.queue, Option.Some(move q))
+                    (move prev, move prev_w, move dropped, true)
+                },
+            }
+        },
+    )
+}
+
+priv fn worker_state_release_reactor(
+    state: std.sync.Mutex<WorkerPoolState>,
+    work_ch: std.sync.Channel<WorkerWork>,
+    reactor_id: u64,
+) -> (Option<OffloadQueue<Outcome>>, Option<OffloadWake>, Vec<WorkerWork>, Vec<OffloadResult<Outcome>>, Vec<ConnId>) from {} {
+    std.sync.Mutex.with<WorkerPoolState, (Option<OffloadQueue<Outcome>>, Option<OffloadWake>, Vec<WorkerWork>, Vec<OffloadResult<Outcome>>, Vec<ConnId>)>(
+        state,
+        |mut st: WorkerPoolState| -> (Option<OffloadQueue<Outcome>>, Option<OffloadWake>, Vec<WorkerWork>, Vec<OffloadResult<Outcome>>, Vec<ConnId>) {
+            // Also covers an owner that WorkerPool.close already detached.
+            let conns: Vec<ConnId> = worker_state_take_dropped_for(mut st, reactor_id)
+            if st.reactor_id != Option.Some(reactor_id) {
+                worker_state_hold_unsub(mut st, conns)
+                return (Option.None, Option.None, Vec.new_linear<WorkerWork>(), Vec.new(), move conns)
+            }
+            // Drain queued unstarted jobs before clearing reactor_id so a newly-attached reactor
+            // cannot lose fresh submissions between unlock and drain; callers cancel the drained
+            // vec, wipe the outcomes, and drop the queue/wake strictly outside the mutex.
+            let drained: Vec<WorkerWork> = worker_take_unstarted(work_ch)
+            worker_state_sub_active(mut st, drained.len_linear())
+            let items: Vec<OffloadResult<Outcome>> = Vec.new()
+            worker_state_stop_queue(mut st, mut items, mut conns)
+            worker_state_hold_unsub(mut st, conns)
+            st.reactor_id = Option.None
+            let q: Option<OffloadQueue<Outcome>> = std.mem.replace<Option<OffloadQueue<Outcome>>>(mut st.queue, Option.None)
+            let w: Option<OffloadWake> = std.mem.replace<Option<OffloadWake>>(mut st.wake, Option.None)
+            (move q, move w, move drained, move items, move conns)
+        },
+    )
+}
+
+priv fn worker_state_try_submit(
+    state: std.sync.Mutex<WorkerPoolState>,
+    work_ch: std.sync.Channel<WorkerWork>,
+    reactor_id: u64,
+    conn: ConnId,
+    meta: RequestMeta,
+    mut pending_req: Option<Request>,
+    mut pending_body: Option<CompletedBody>,
+) -> (Option<Overloaded>, Option<OffloadJob<Outcome>>) from {} {
+    std.sync.Mutex.with<WorkerPoolState, (Option<Overloaded>, Option<OffloadJob<Outcome>>)>(
+        state,
+        |mut st: WorkerPoolState| -> (Option<Overloaded>, Option<OffloadJob<Outcome>>) {
+            if st.closed || st.reactor_id != Option.Some(reactor_id) {
+                return (Option.Some(Overloaded { in_flight: 0u64, max_in_flight: st.options.max_in_flight, retry_after_secs: st.options.retry_after_secs }), Option.None)
+            }
+            let opts: OffloadOptions = st.options
+            let res: Result<OffloadJob<Outcome>, Overloaded> = match st.queue {
+                .None => Result.Err(Overloaded { in_flight: 0u64, max_in_flight: opts.max_in_flight, retry_after_secs: opts.retry_after_secs }),
+                .Some(q) => try {
+                    Result.Ok(q.try_submit(conn)?)
+                } catch {
+                    err => Result.Err(err),
+                },
+            }
+            match move res {
+                .Err(err) => (Option.Some(err), Option.None),
+                .Ok(job) => {
+                    let .Some(req) = std.mem.replace<Option<Request>>(mut pending_req, Option.None) else {
+                        return (Option.Some(Overloaded { in_flight: opts.max_in_flight, max_in_flight: opts.max_in_flight, retry_after_secs: opts.retry_after_secs }), Option.Some(move job))
+                    }
+                    let .Some(body) = std.mem.replace<Option<CompletedBody>>(mut pending_body, Option.None) else {
+                        pending_req = Option.Some(move req)
+                        return (Option.Some(Overloaded { in_flight: opts.max_in_flight, max_in_flight: opts.max_in_flight, retry_after_secs: opts.retry_after_secs }), Option.Some(move job))
+                    }
+                    let work: WorkerWork = WorkerWork { job, reactor_id, meta, req, body }
+                    match work_ch.try_send(move work) {
+                        .Ok(_) => {
+                            st.active_workers += 1u64
+                            (Option.None, Option.None)
+                        },
+                        .Err(send_err) => {
+                            let back: WorkerWork = match move send_err {
+                                .Full { item } => move item,
+                                .Closed { item } => move item,
+                            }
+                            let WorkerWork { job: j, reactor_id: _, meta: _, req: back_req, body: back_body } = move back
+                            pending_req = Option.Some(move back_req)
+                            pending_body = Option.Some(move back_body)
+                            (Option.Some(Overloaded { in_flight: opts.max_in_flight, max_in_flight: opts.max_in_flight, retry_after_secs: opts.retry_after_secs }), Option.Some(move j))
+                        },
+                    }
+                },
+            }
+        },
+    )
+}
+
+/// Drains `reactor_id`'s finished outcomes into `out` and returns their count, along with its dropped
+/// connections for the caller to unsubscribe.
+priv fn worker_state_drain_into(state: std.sync.Mutex<WorkerPoolState>, reactor_id: u64, mut out: Vec<OffloadResult<Outcome>>) -> (u64, Vec<ConnId>) {
+    std.sync.Mutex.with<WorkerPoolState, (u64, Vec<ConnId>)>(state, |mut st: WorkerPoolState| -> (u64, Vec<ConnId>) {
+        let dropped: Vec<ConnId> = worker_state_take_dropped_for(mut st, reactor_id)
+        worker_state_hold_unsub(mut st, dropped)
+        if st.reactor_id != Option.Some(reactor_id) { return (0u64, move dropped) }
+        let count: u64 = match st.queue {
+            .Some(q) => q.drain_into(mut out),
+            .None => 0u64,
+        }
+        worker_state_sub_active(mut st, count)
+        (count, move dropped)
+    })
+}
+
+/// Records that the queue refused `conn`'s outcome, submitted by `reactor_id`, and returns whether to
+/// unsubscribe `conn`. No other reactor can claim the pool while this worker is active, so the answer
+/// is `true`. The owner check is a second guard: `conn` may name a live client of another reactor.
+priv fn worker_state_record_late_drop(state: std.sync.Mutex<WorkerPoolState>, reactor_id: u64, conn: ConnId) -> bool {
+    std.sync.Mutex.with<WorkerPoolState, bool>(state, |mut st: WorkerPoolState| -> bool {
+        let current: bool = match st.reactor_id {
+            .Some(cur) => cur == reactor_id,
+            .None => st.dropped_reactor is .None || st.dropped_reactor == Option.Some(reactor_id),
+        }
+        if current {
+            worker_state_own_dropped(mut st, reactor_id)
+            worker_state_push_dropped(mut st, conn)
+        }
+        current
+    })
+}
+
+priv fn worker_state_sub_active(mut st: WorkerPoolState, n: u64) {
+    assert st.active_workers >= n
+    st.active_workers -= n
+}
+
+priv fn worker_state_finish_work(state: std.sync.Mutex<WorkerPoolState>) {
+    std.sync.Mutex.with<WorkerPoolState, ()>(state, |mut st: WorkerPoolState| { worker_state_sub_active(mut st, 1u64) })
+}
+
+priv fn worker_recv_one(pool: WorkerPool) -> Option<WorkerWork> from {} {
+    std.sync.Shared.with<WorkerPoolInner, Option<WorkerWork>>(pool.inner, |inn: WorkerPoolInner| -> Option<WorkerWork> {
+        try {
+            Option.Some(inn.work_ch.recv()?)
+        } catch {
+            std.sync.ChannelClosed { .. } => Option.None,
+        }
+    })
+}
+
+priv fn worker_pool_finish_work(pool: WorkerPool) {
+    std.sync.Shared.with<WorkerPoolInner, ()>(pool.inner, |inn: WorkerPoolInner| { worker_state_finish_work(inn.state) })
+}
+
+priv fn worker_run_job(pool: WorkerPool, move work: WorkerWork) needs { WorkerHandler, SseHub } {
+    let owns_active: bool = true
+    // Runs after the unsubscribe below, so the next reactor cannot claim the pool before it. On
+    // success the active count moved into the completion queue and its drain owns the decrement.
+    // Traps skip `defer`, so a handler that traps leaves the pool unavailable to any other reactor.
+    defer {
+        if owns_active { worker_pool_finish_work(pool) }
+    }
+    let WorkerWork { job, reactor_id, meta, req, body } = move work
+    let outcome: Outcome = WorkerHandler.handle(meta, mut req, body)
+    if req.rx.cap() > 0u64 { req.rx.zeroize() }
+    if job.complete(move outcome) is .Err(dropped) {
+        worker_zeroize_outcome(move dropped)
+        let should_unsub: bool = std.sync.Shared.with<WorkerPoolInner, bool>(pool.inner, |inn: WorkerPoolInner| -> bool {
+            worker_state_record_late_drop(inn.state, reactor_id, meta.conn_id)
+        })
+        if should_unsub { SseHub.unsubscribe_all(meta.conn_id) }
+    } else {
+        owns_active = false
+    }
+}
+
+priv fn worker_task_loop(pool: WorkerPool) needs { WorkerHandler, SseHub } {
+    // A cancelled worker finishes the request it has, but starts none of those still queued.
+    while !std.tasks.scope_cancelled() {
+        let next: Option<WorkerWork> = worker_recv_one(pool)
+        let .Some(work) = move next else { break }
+        worker_run_job(pool, move work)
+    }
+}
+
+/// The most workers one pool may have when the process can run `carrier_limit` carrier threads:
+/// leaves a quarter of them, rounded up, for everything else, but always allows one worker.
+priv fn worker_max_for_limit(carrier_limit: u64) -> u64 {
+    // Rounds up without `carrier_limit + 3`, which could overflow. Never exceeds `carrier_limit`.
+    let reserved: u64 = carrier_limit / 4u64 + (if carrier_limit % 4u64 == 0u64 { 0u64 } else { 1u64 })
+    std.num.max<u64>(1u64, carrier_limit - reserved)
+}
+
+/// The worker count for `config` when one pool may have at most `limit`. An explicit count above
+/// `limit` fails even when `max_in_flight == 0` means no worker would run.
+priv fn worker_resolve_count(config: WorkerConfig, limit: u64) -> u64 fails { WorkerLimitExceeded } {
+    if config.workers > limit {
+        fail WorkerLimitExceeded { requested: config.workers, limit }
+    }
+    if config.offload.max_in_flight == 0u64 { return 0u64 }
+    if config.workers != 0u64 { return config.workers }
+    std.num.min<u64>(limit, std.num.min<u64>(config.offload.max_in_flight, DEFAULT_WORKER_COUNT))
+}
+
+priv fn worker_effective_max_resp(config: WorkerConfig) -> u64 {
+    if config.max_response_bytes == 0u64 { DEFAULT_WORKER_MAX_RESPONSE_BYTES } else { config.max_response_bytes }
+}
+
+priv fn worker_effective_cap(config: WorkerConfig) -> u64 {
+    if config.offload.max_in_flight == 0u64 { 1u64 } else { config.offload.max_in_flight }
+}
+
+/// The most workers [[WorkerPool.new]] accepts for one pool: three quarters of
+/// [[std.tasks.Tasks.carrier_limit]], rounded down, and at least one. The rest stays free for the
+/// reactor and other tasks, but `0` carriers remain free when `carrier_limit() <= 1`. Under
+/// `std.tasks.PoolTasks` the first call sets up the native pool page.
+pub fn WorkerPool.max_workers() -> u64 needs { std.tasks.Tasks } {
+    worker_max_for_limit(std.tasks.Tasks.carrier_limit())
+}
+
+/// Allocates a new [[WorkerPool]] with `config`. Fork [[WorkerPool.run]] to serve queued work,
+/// and call [[WorkerPool.close]] before joining.
+///
+/// Fails with [[WorkerLimitExceeded]] when `config.workers` exceeds [[WorkerPool.max_workers]]. That
+/// cap is per pool: this never counts the workers of other pools. It comes from
+/// [[std.tasks.Tasks.carrier_limit]], so call this under the layer that will run the pool. Under
+/// `std.tasks.PoolTasks` the first call sets up the native pool page.
+pub fn WorkerPool.new(config: WorkerConfig) -> WorkerPool needs { std.tasks.Tasks } fails { WorkerLimitExceeded } {
+    let n_workers: u64 = worker_resolve_count(config, WorkerPool.max_workers())?
+    let inner: WorkerPoolInner = WorkerPoolInner {
+        max_resp: worker_effective_max_resp(config),
+        n_workers,
+        work_ch: std.sync.Channel.new<WorkerWork>(worker_effective_cap(config)),
+        state: std.sync.Mutex.new<WorkerPoolState>(WorkerPoolState {
+            options: config.offload,
+            started: false,
+            closed: false,
+            reactor_id: Option.None,
+            wake: Option.None,
+            queue: Option.None,
+            dropped: Vec.new(),
+            dropped_reactor: Option.None,
+            active_workers: 0u64,
+        }),
+    }
+    WorkerPool { inner: std.sync.Shared.new<WorkerPoolInner>(move inner) }
+}
+
+/// Returns another handle pointing to the same [[WorkerPool]]. Release every handle with
+/// [[WorkerPool.release]].
+pub fn WorkerPool.share(pool: WorkerPool) -> WorkerPool {
+    WorkerPool { inner: std.sync.Shared.share<WorkerPoolInner>(pool.inner) }
+}
+
+/// Closes `pool` idempotently: rejects future submissions with [[Overloaded]], closes its work
+/// channel so [[WorkerPool.run]] workers exit once idle, cancels and zeroizes unstarted queued
+/// jobs, and wipes the outcomes in any attached completion queue.
+///
+/// It never touches the caller's [[SseHub]]. It records the connections of the wiped outcomes, then
+/// signals the owning reactor's wake. That reactor's [[http.WorkerLane.FromPool]] removes them from
+/// its own hub on its next `drain_into` or `release_reactor` call.
+pub fn WorkerPool.close(pool: WorkerPool) {
+    let (old_q, old_wake, drained, items): (Option<OffloadQueue<Outcome>>, Option<OffloadWake>, Vec<WorkerWork>, Vec<OffloadResult<Outcome>>) =
+        std.sync.Shared.with<WorkerPoolInner, (Option<OffloadQueue<Outcome>>, Option<OffloadWake>, Vec<WorkerWork>, Vec<OffloadResult<Outcome>>)>(
+            pool.inner,
+            |inn: WorkerPoolInner| -> (Option<OffloadQueue<Outcome>>, Option<OffloadWake>, Vec<WorkerWork>, Vec<OffloadResult<Outcome>>) {
+                worker_state_begin_stop(inn.state, inn.work_ch)
+            },
+        )
+    // Cancel jobs, wipe outcomes, drop the queue, and signal/release the attached wake strictly
+    // outside the mutex (lockdep invariant) so any reactor with stranded in-flight worker slots
+    // wakes and closes them.
+    worker_finish_teardown(move old_q, move drained, move items)
+    worker_release_opt_wake(move old_wake, true)
+}
+
+/// Releases one reference to `pool`. When the final handle drops, drains and zeroizes any
+/// remaining queued work and completion buffers. Like [[WorkerPool.close]], it leaves [[SseHub]]
+/// alone, so call `WorkerLane.release_reactor` first.
+pub fn WorkerPool.release(move pool: WorkerPool) {
+    let WorkerPool { inner } = move pool
+    std.sync.Shared.release_with<WorkerPoolInner>(move inner, |move inn: WorkerPoolInner| {
+        let WorkerPoolInner { max_resp: _, n_workers: _, work_ch, state } = move inn
+        let st: WorkerPoolState = std.sync.Mutex.into_inner<WorkerPoolState>(move state)
+        let WorkerPoolState { wake, queue, .. } = move st
+        let _ = worker_drop_opt_queue(move queue)
+        worker_release_opt_wake(move wake, false)
+        work_ch.close_drain(|move w: WorkerWork| {
+            worker_cancel_work(move w)
+        })
+    })
+}
+
+/// Number of worker jobs currently admitted (queued, running, or awaiting reactor drain), plus
+/// any still-running detached jobs or in-progress [[SseHub]] unsubscribe batches from a
+/// released or closed reactor. When an open, unbound pool reaches `0`, another reactor may
+/// claim it.
+pub fn WorkerPool.in_flight(pool: WorkerPool) -> u64 {
+    std.sync.Shared.with<WorkerPoolInner, u64>(pool.inner, |inn: WorkerPoolInner| -> u64 {
+        worker_state_in_flight(inn.state)
+    })
+}
+
+/// Runs `pool`'s worker tasks inside a structured `scope` until [[WorkerPool.close]] is called
+/// and joins all workers. If the calling task is cancelled first, each worker finishes the request it
+/// has (an idle one may still get one that arrives just then, and on VM fibers those still queued)
+/// and leaves, and `run` closes `pool` itself, so no request waits for a worker that is gone.
+/// Returns immediately if already started, already closed, or configured with `max_in_flight == 0`.
+///
+/// An outcome finished after its queue closed is wiped, and its connection is removed from the
+/// [[SseHub]] provided around `run`. Keep `run` under the same hub that [[WorkerHandler]] subscribes
+/// connections to. Another reactor cannot claim `pool` until every job already started for the
+/// previous one has finished and its worker has made that removal. A [[ConnId]] is only unique within
+/// its reactor, so join `run` before giving the hub to a reactor that does not use `pool`. Call
+/// `WorkerLane.release_reactor` before releasing the final [[WorkerPool]] handle.
+pub fn WorkerPool.run(pool: WorkerPool) needs { WorkerHandler, SseHub, std.tasks.Tasks } {
+    let guard: WorkerPool = pool.share()
+    defer guard.release()
+    let (should_run, n_workers): (bool, u64) =
+        std.sync.Shared.with<WorkerPoolInner, (bool, u64)>(
+            guard.inner,
+            |inn: WorkerPoolInner| -> (bool, u64) {
+                (worker_state_claim_run(inn.state, inn.n_workers), inn.n_workers)
+            },
+        )
+    if !should_run { return }
+    scope {
+        let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for _ in 0u64..n_workers {
+            let t: std.tasks.Task<(), std.tasks.NoError> = fork {
+                worker_task_loop(guard)
+            }
+            tasks.push_linear(move t)
+        }
+        for t in move tasks {
+            std.tasks.Task.join_ok<()>(move t)
+        }
+    }
+    guard.close()
+}
+
+priv fn worker_pool_max_resp(pool: WorkerPool) -> u64 {
+    std.sync.Shared.with<WorkerPoolInner, u64>(pool.inner, |inn: WorkerPoolInner| -> u64 { inn.max_resp })
+}
+
+priv fn worker_pool_is_closed(pool: WorkerPool) -> bool {
+    std.sync.Shared.with<WorkerPoolInner, bool>(pool.inner, |inn: WorkerPoolInner| -> bool {
+        worker_state_is_closed(inn.state)
+    })
+}
+
+priv fn worker_pool_claim_reactor(pool: WorkerPool, reactor_id: u64, move wake: OffloadWake) -> bool needs { SseHub } {
+    let pending: Option<OffloadWake> = Option.Some(move wake)
+    let (prev_q, prev_w, dropped, ok): (Option<OffloadQueue<Outcome>>, Option<OffloadWake>, Vec<ConnId>, bool) =
+        std.sync.Shared.with<WorkerPoolInner, (Option<OffloadQueue<Outcome>>, Option<OffloadWake>, Vec<ConnId>, bool)>(
+            pool.inner,
+            |inn: WorkerPoolInner| -> (Option<OffloadQueue<Outcome>>, Option<OffloadWake>, Vec<ConnId>, bool) {
+                worker_state_claim_reactor(inn.state, reactor_id, mut pending)
+            },
+        )
+    // Release Waker-backed handles strictly outside the mutex (lockdep invariant).
+    worker_release_opt_wake(move pending, false)
+    let stale: Vec<ConnId> = worker_drop_opt_queue(move prev_q)
+    worker_release_opt_wake(move prev_w, false)
+    if ok {
+        worker_unsubscribe_all(stale)
+        worker_pool_unsubscribe_held(pool, dropped)
+    }
+    ok
+}
+
+priv fn worker_pool_release_reactor(pool: WorkerPool, reactor_id: u64) needs { SseHub } {
+    let (old_q, old_w, drained, items, conns): (Option<OffloadQueue<Outcome>>, Option<OffloadWake>, Vec<WorkerWork>, Vec<OffloadResult<Outcome>>, Vec<ConnId>) =
+        std.sync.Shared.with<WorkerPoolInner, (Option<OffloadQueue<Outcome>>, Option<OffloadWake>, Vec<WorkerWork>, Vec<OffloadResult<Outcome>>, Vec<ConnId>)>(
+            pool.inner,
+            |inn: WorkerPoolInner| -> (Option<OffloadQueue<Outcome>>, Option<OffloadWake>, Vec<WorkerWork>, Vec<OffloadResult<Outcome>>, Vec<ConnId>) {
+                worker_state_release_reactor(inn.state, inn.work_ch, reactor_id)
+            },
+        )
+    worker_finish_teardown(move old_q, move drained, move items)
+    worker_pool_unsubscribe_held(pool, conns)
+    worker_release_opt_wake(move old_w, false)
+}
+
+priv fn worker_pool_try_submit(
+    pool: WorkerPool,
+    reactor_id: u64,
+    conn: ConnId,
+    meta: RequestMeta,
+    move req: Request,
+    move body: CompletedBody,
+) -> Result<(), (Overloaded, Request)> from {} {
+    let saved_head: RequestHead = req.head
+    let pending_req: Option<Request> = Option.Some(move req)
+    let pending_body: Option<CompletedBody> = Option.Some(move body)
+    let (err_opt, cancel_job): (Option<Overloaded>, Option<OffloadJob<Outcome>>) =
+        std.sync.Shared.with<WorkerPoolInner, (Option<Overloaded>, Option<OffloadJob<Outcome>>)>(
+            pool.inner,
+            |inn: WorkerPoolInner| -> (Option<Overloaded>, Option<OffloadJob<Outcome>>) {
+                worker_state_try_submit(inn.state, inn.work_ch, reactor_id, conn, meta, mut pending_req, mut pending_body)
+            },
+        )
+    match move cancel_job {
+        .Some(j) => j.cancel(),
+        .None => (),
+    }
+    match err_opt {
+        .None => Result.Ok(()),
+        .Some(err) => {
+            let back_req: Request = match move pending_req {
+                .Some(r) => move r,
+                .None => Request { head: saved_head, body_span: EMPTY_APP_SPAN, rx: std.bytes.Bytes.new() },
+            }
+            Result.Err((err, move back_req))
+        },
+    }
+}
+
+priv fn worker_pool_drain_into(pool: WorkerPool, reactor_id: u64, mut out: Vec<OffloadResult<Outcome>>) -> u64 needs { SseHub } {
+    let (count, dropped): (u64, Vec<ConnId>) = std.sync.Shared.with<WorkerPoolInner, (u64, Vec<ConnId>)>(pool.inner, |inn: WorkerPoolInner| -> (u64, Vec<ConnId>) {
+        worker_state_drain_into(inn.state, reactor_id, mut out)
+    })
+    worker_pool_unsubscribe_held(pool, dropped)
+    count
+}
+
+/// [[WorkerLane]] layer backed by an externally-managed [[WorkerPool]]. Provide it inside the
+/// [[SseHub]] its reactor flushes, so connections whose outcomes were dropped leave that hub.
+pub layer http.WorkerLane.FromPool(pool: WorkerPool): WorkerLane needs { SseHub } {
+    fn is_active() -> bool { true }
+    fn is_closed() -> bool { worker_pool_is_closed(pool) }
+    fn max_response_bytes() -> u64 { worker_pool_max_resp(pool) }
+    fn claim_reactor(reactor_id: u64, move wake: OffloadWake) -> bool { worker_pool_claim_reactor(pool, reactor_id, move wake) }
+    fn release_reactor(reactor_id: u64) { worker_pool_release_reactor(pool, reactor_id) }
+    fn try_submit(reactor_id: u64, conn: ConnId, meta: RequestMeta, move req: Request, move body: CompletedBody) -> Result<(), (Overloaded, Request)> {
+        worker_pool_try_submit(pool, reactor_id, conn, meta, move req, move body)
+    }
+    fn drain_into(reactor_id: u64, mut out: Vec<OffloadResult<Outcome>>) -> u64 { worker_pool_drain_into(pool, reactor_id, mut out) }
+    fn in_flight() -> u64 { pool.in_flight() }
+}

@@ -1,0 +1,602 @@
+namespace server
+
+priv struct HubLease {
+    priv raw: str
+    priv grant: ScmGrant
+    priv peer: str
+}
+
+priv const HUB_LEDGER: str = "scm-github-ledger.json"
+priv const HUB_ROWS: u64 = 4000
+priv const HUB_REQUEST_MS: u64 = 8000
+priv const HUB_MERGE_MS: u64 = 20000
+priv const HUB_OTHER_NS: u64 = 2000000000
+
+// A client that goes away does not stop a write that has begun.
+priv fn hub_held(raw: str, peer: str, config: Access) -> bool needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    if !config.scm_fixture {
+        let g = std.json.decode<ScmGrant>(raw) ?? return false
+        return peer.is_empty() && g.binding.provider == "github" && so_access(g,dir,config).is_some()
+    }
+    valid_profile(config) && !directory(config.root).is_empty() && refusal(config,config.root,false).is_none() &&
+        writer_dir(config,dir) && result_raw(dir,"scm-local-account.json") == .Some(raw.clone()) &&
+        result_raw(dir,"github-peer.json") == .Some(peer.clone())
+}
+
+// No lock is held here. A binding or a config being replaced at this moment
+// can look wrong once, so look again before refusing.
+priv fn hub_bound(config: Access, b: ScmBinding) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    if !config.scm_fixture {
+        let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
+        defer dir.close_quiet()
+        return scm_access(dir,config,b).is_some()
+    }
+    for _ in 0..4 {
+        if scm_bound(config,b) { return true }
+        std.sys.Clock.sleep(std.time.Duration { ns: 25000000 })
+    }
+    false
+}
+
+priv fn hub_header(reply: http.ClientResponse, name: str) -> str { reply.headers.get(name) ?? "" }
+
+// GitHub names the pause in seconds or as the time when the limit resets.
+priv fn hub_pause(reply: http.ClientResponse, doc: std.json.Value, now: u64) -> u64 {
+    let after = hub_header(reply,"retry-after")
+    let limited = reply.status == 429 || reply.status == 403 && (hub_header(reply,"x-ratelimit-remaining") == "0" ||
+        !after.is_empty() || std.text.ascii_lower_str(field_text(doc,"message")).contains("rate limit"))
+    if !limited { return 0 }
+    let wait: u64 = 60000
+    let seconds = std.num.parse_u64(after) ?? 0
+    let reset = std.num.parse_u64(hub_header(reply,"x-ratelimit-reset")) ?? 0
+    if seconds > 0 && seconds < 86400 { wait = seconds * 1000 }
+    else if reset < 9007199254740 && reset * 1000 > now { wait = reset * 1000 - now }
+    std.num.min(wait,900000)
+}
+
+priv fn hub_exchange(g: ScmGrant, config: Access, peer: str, method: str, path: str, body: std.json.Value, limit: u64) -> HubAnswer
+    needs { std.sys.Clock, http.Client, std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process } {
+    let verb = match method {
+        "GET" => http.Method.Get, "POST" => http.Method.Post, "PUT" => http.Method.Put,
+        "PATCH" => http.Method.Patch, "DELETE" => http.Method.Delete, _ => return HubAnswer {},
+    }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return HubAnswer {}
+    defer dir.close_quiet()
+    let url = if path == "/api/graphql" { github_graph(g.binding,peer) }
+        else if path.starts_with("/api/v3/") { "${github_base(g.binding,peer)}${path[7..]}" }
+        else { return HubAnswer {} }
+    let request = http.ClientRequest.new(verb,url)
+    if !body.is_null() { request = request.with_json_body(std.json.encode(body)) }
+    // GitHub repeats the file up to the line in every remark, so threads grow large.
+    let most: u64 = if path == "/api/graphql" { 16777216 } else { 4194304 }
+    let reply = so_send(g,dir,config,request.with_max_response_bytes(most).with_timeout(http.ClientTimeout {
+        total_ms: limit, connect_ms: std.num.min(limit,2000), headers_ms: limit
+    })) ?? return HubAnswer {}
+    // Web reads the answer as text, which drops one byte order mark. The limit above still counts its bytes.
+    let marked = reply.body.len() >= 3 && reply.body[0] == 0xef && reply.body[1] == 0xbb && reply.body[2] == 0xbf
+    let start: u64 = if marked { 3 } else { 0 }
+    let doc = std.json.Value.parse_bytes(reply.body[start..reply.body.len()]) ?? .Null
+    if !answer_unique(doc) { doc = .Null }
+    HubAnswer { status: reply.status.to_u64(), limited: hub_pause(reply,doc,machine_time()), doc }
+}
+
+priv layer HubPeerWire(lease: HubLease, config: Access, desk: std.sync.Shared<std.sync.Mutex<HubDesk>>): HubWire
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process } {
+    fn send(method: str, path: str, body: std.json.Value) -> HubAnswer {
+        if hub_desk_stopped(desk) || !hub_held(lease.raw,lease.peer,config) || path.contains("/../") ||
+            !(path == "/api/graphql" || path.starts_with("/api/v3/repos/")) { return HubAnswer {} }
+        hub_exchange(lease.grant,config,lease.peer,method,path,body,HUB_REQUEST_MS)
+    }
+}
+
+// `state` is running, done, failed or unknown. `note` is the JSON of the
+// target and result, or of the refusal.
+@derive(std.Json)
+priv struct HubRow {
+    pub key: str
+    pub digest: str
+    pub state: str
+    pub note: str
+}
+
+priv enum HubClaim { Taken, Known(HubRow), Older, Busy }
+
+priv fn hub_rows_read(dir: std.os.DirFd) -> Option<(str,Vec<HubRow>)> needs { std.os.Libc } {
+    let text = result_raw(dir,HUB_LEDGER)?
+    if text.is_empty() { return .Some((text,[])) }
+    let rows = std.json.decode<Vec<HubRow>>(text) ?? return .None
+    if std.json.encode(rows) != text { return .None }
+    .Some((text,rows))
+}
+
+priv fn hub_row_of(rows: Vec<HubRow>, key: str) -> Option<HubRow> {
+    for row in rows { if row.key == key { return .Some(row.clone()) } }
+    .None
+}
+
+// The older routes and these keep their keys apart, but one key is one write.
+// So both claim a key under scm-github.lock and look into the other ledger there.
+priv fn hub_known(dir: std.os.DirFd, key: str) -> bool needs { std.os.Libc } {
+    let .Some((_,rows)) = hub_rows_read(dir) else { return true }
+    hub_row_of(rows,key).is_some()
+}
+
+priv fn hub_older(dir: std.os.DirFd, key: str) -> Option<bool> needs { std.os.Libc } {
+    let text = result_raw(dir,"scm-local-ledger.json")?
+    if text.is_empty() { return .Some(false) }
+    let rows = std.json.decode<Vec<ScmRow>>(text) ?? return .None
+    for row in rows { if row.key == key { return .Some(true) } }
+    .Some(false)
+}
+
+// The oldest finished rows make room. A write in progress always stays.
+priv fn hub_room(rows: Vec<HubRow>) -> Vec<HubRow> {
+    if rows.len() < HUB_ROWS { return rows.clone() }
+    let spare = rows.len() - HUB_ROWS + 1
+    let kept: Vec<HubRow> = []
+    for row in rows {
+        if spare > 0 && row.state != "running" {
+            spare -= 1
+            continue
+        }
+        kept.push(row.clone())
+    }
+    kept
+}
+
+// Held for one read and one save of the ledger, never during a request. The
+// older routes hold scm-local.lock while GitHub answers, so it is not used here.
+priv fn hub_ledger_lock(dir: std.os.DirFd) -> Option<std.os.Fd> needs { std.os.Libc, std.sys.Clock } {
+    let flags = std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_RDWR | std.os.O_CREAT
+    let fd = dir.open_at_bytes(std.bytes.of_str("scm-github.lock"),flags,0o600) ?? return .None
+    for _ in 0..300 {
+        let got = try std.os.flock(fd,.ExclusiveNonBlocking)
+        if got.is_ok() { return .Some(move fd) }
+        std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+    }
+    std.os.close_quiet(move fd)
+    .None
+}
+
+// The older routes send nothing before this. `.Older` is not an answer here.
+priv fn hub_claim_older(config: Access, dir: std.os.DirFd, key: str, previous: str, reserved: str) -> HubClaim
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let .Some(fd) = hub_ledger_lock(dir) else { return .Busy }
+    defer std.os.close_quiet(move fd)
+    let (_,rows) = hub_rows_read(dir) ?? return .Busy
+    if hub_row_of(rows,key) is .Some(known) { return .Known(known) }
+    if checkpoint(dir,config,"scm-local-ledger.json",previous,reserved) { .Taken } else { .Busy }
+}
+
+// Several servers can share a profile. Each one that writes keeps a lock file
+// of its own locked until its process ends, and its running rows name that file.
+// The system frees the lock of a killed server, so its rows can be told apart
+// from those of a server that is still waiting for GitHub.
+priv fn hub_server_file(name: str) -> str { "scm-github-server-$name.lock" }
+
+priv fn hub_server_open(dir: std.os.DirFd, name: str, extra: i32) -> Option<std.os.Fd> needs { std.os.Libc } {
+    let flags = std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_RDWR | extra
+    let fd = dir.open_at_bytes(std.bytes.of_str(hub_server_file(name)),flags,0o600) ?? return .None
+    if (try std.os.flock(fd,.ExclusiveNonBlocking)).is_ok() { return .Some(move fd) }
+    std.os.close_quiet(move fd)
+    .None
+}
+
+priv fn hub_server(config: Access, desk: std.sync.Shared<std.sync.Mutex<HubDesk>>) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    desk.with_mutex { mut d =>
+        if !d.server.is_empty() { return .Some(d.server.clone()) }
+        let dir = std.os.DirFd.open_dir(config.profile.path) ?? return Option<str>.None
+        defer dir.close_quiet()
+        if !writer_dir(config,dir) { return .None }
+        let (pid,nonce) = std.sys.Fs.temp_seed("scm-github-server")
+        let name = "$pid-$nonce"
+        let .Some(fd) = hub_server_open(dir,name,std.os.O_CREAT | std.os.O_EXCL) else { return .None }
+        // Kept open on purpose. Only the end of the process may free it.
+        let _ = std.os.into_raw(move fd)
+        d.server = name.clone()
+        .Some(name)
+    }
+}
+
+// Only after the last write of this server is over.
+priv fn hub_server_leave(config: Access, desk: std.sync.Shared<std.sync.Mutex<HubDesk>>) needs { std.os.Libc } {
+    let name = desk.with_mutex { mut d => d.server.clone() }
+    if name.is_empty() { return }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return
+    defer dir.close_quiet()
+    if writer_dir(config,dir) { dir.unlink_at(hub_server_file(name),0) ?? () }
+}
+
+// A lock that cannot be taken belongs to a living server. A missing file does not.
+priv fn hub_server_gone(dir: std.os.DirFd, name: str) -> bool needs { std.os.Libc } {
+    if name.is_empty() { return true }
+    let _ = dir.fstatat(hub_server_file(name),std.os.AT_SYMLINK_NOFOLLOW) catch { std.os.Errno { code } => return code == std.os.ENOENT }
+    let .Some(fd) = hub_server_open(dir,name,0) else { return false }
+    dir.unlink_at(hub_server_file(name),0) ?? ()
+    std.os.close_quiet(move fd)
+    true
+}
+
+priv fn hub_running(aim: HubAim, server: str, cancelling: str = "") -> str {
+    let note = std.json.object()
+    let plain = hub_note(aim,.Null)
+    for name in ["owner","name","head","base","sha","fromOwner","fromName","number"] {
+        if hub_given(plain,name) { note.push(name,change_field(plain,name)) }
+    }
+    hub_put(mut note,"server",server)
+    if !cancelling.is_empty() { hub_put(mut note,"cancelling",cancelling) }
+    std.json.encode(note.finish())
+}
+
+// The write of a server that is gone passes to this one, which then only reads
+// its effect. `.Known` is the row as it stands now, `.Busy` a living owner.
+priv fn hub_adopt(config: Access, row: HubRow, server: str) -> HubClaim needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .Busy
+    defer dir.close_quiet()
+    if !writer_dir(config,dir) { return .Busy }
+    let .Some(fd) = hub_ledger_lock(dir) else { return .Busy }
+    defer std.os.close_quiet(move fd)
+    let (text,rows) = hub_rows_read(dir) ?? return .Busy
+    for i in 0..rows.len() {
+        if rows[i].key != row.key { continue }
+        if rows[i].state != "running" || rows[i].digest != row.digest { return .Known(rows[i].clone()) }
+        let note = std.json.Value.parse(rows[i].note) ?? .Null
+        let owner = field_text(note,"server")
+        if owner == server { return .Taken }
+        if !hub_server_gone(dir,owner) { return .Busy }
+        rows[i].note = hub_running(hub_noted(note),server)
+        return if checkpoint(dir,config,HUB_LEDGER,text,std.json.encode(rows)) { .Taken } else { .Busy }
+    }
+    .Busy
+}
+
+// The record comes first. A crash after it can never write twice.
+priv fn hub_claim(config: Access, row: HubRow) -> HubClaim needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .Busy
+    defer dir.close_quiet()
+    if !writer_dir(config,dir) { return .Busy }
+    let .Some(fd) = hub_ledger_lock(dir) else { return .Busy }
+    defer std.os.close_quiet(move fd)
+    let (text,rows) = hub_rows_read(dir) ?? return .Busy
+    if hub_row_of(rows,row.key) is .Some(known) { return .Known(known) }
+    let older = hub_older(dir,row.key) ?? return .Busy
+    if older { return .Older }
+    let next = hub_room(rows)
+    next.push(row.clone())
+    if checkpoint(dir,config,HUB_LEDGER,text,std.json.encode(next)) { .Taken } else { .Busy }
+}
+
+priv fn hub_settle(config: Access, key: str, digest: str, state: str, note: std.json.Value, follow: str = "") -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    if !writer_dir(config,dir) { return false }
+    let .Some(fd) = hub_ledger_lock(dir) else { return false }
+    defer std.os.close_quiet(move fd)
+    let (text,rows) = hub_rows_read(dir) ?? return false
+    for i in 0..rows.len() {
+        if rows[i].key == key && rows[i].digest == digest && rows[i].state == "running" {
+            rows[i] = HubRow { key: key.clone(), digest: digest.clone(), state: state.clone(), note: std.json.encode(note) }
+            if !follow.is_empty() { hub_follow(mut rows,i,follow,note,machine_time()) }
+            return checkpoint(dir,config,HUB_LEDGER,text,std.json.encode(rows))
+        }
+    }
+    false
+}
+
+priv fn hub_note(aim: HubAim, result: std.json.Value) -> std.json.Value {
+    let note = std.json.object()
+    for (name,text) in [("owner",aim.owner.clone()),("name",aim.name.clone()),("head",aim.head.clone()),("base",aim.base.clone()),
+        ("sha",aim.sha.clone()),("fromOwner",aim.from_owner.clone()),("fromName",aim.from_name.clone())] {
+        if !text.is_empty() { hub_put(mut note,name,text) }
+    }
+    if aim.number > 0 { note.push("number",std.json.Value.from_u64(aim.number)) }
+    if !result.is_null() { note.push("result",result) }
+    note.finish()
+}
+
+priv fn hub_noted(note: std.json.Value) -> HubAim {
+    HubAim { owner: field_text(note,"owner"), name: field_text(note,"name"), number: gl_id(note,"number"),
+        head: field_text(note,"head"), base: field_text(note,"base"), sha: field_text(note,"sha"),
+        from_owner: field_text(note,"fromOwner"), from_name: field_text(note,"fromName") }
+}
+
+// Web moves the number of a new pull request from the result to the target.
+priv fn hub_receipt(g: ScmGrant, note: std.json.Value, replayed: bool) -> ScmReply {
+    let b = g.binding
+    let aim = hub_noted(note)
+    let actor = std.json.object()
+    hub_put(mut actor,"provider","github")
+    hub_put(mut actor,"instance",b.instance)
+    hub_put(mut actor,"providerAccountId",g.providerUserId)
+    let project = std.json.object()
+    hub_put(mut project,"id","${aim.owner}/${aim.name}")
+    hub_put(mut project,"owner",aim.owner)
+    hub_put(mut project,"name",aim.name)
+    let target = std.json.object()
+    hub_put(mut target,"repositoryId",b.repositoryId)
+    target.push("bindingRevision",std.json.Value.from_u64(b.bindingRevision))
+    hub_put(mut target,"primaryRemote",b.primaryRemote)
+    target.push("project",project.finish())
+    let saved = change_field(note,"result")
+    let number = if aim.number > 0 { aim.number } else { gl_id(saved,"number") }
+    if number > 0 { target.push("number",std.json.Value.from_u64(number)) }
+    for (name,text) in [("head",aim.head.clone()),("base",aim.base.clone()),("headSha",aim.sha.clone())] {
+        if !text.is_empty() { hub_put(mut target,name,text) }
+    }
+    let receipt = std.json.object()
+    hub_put(mut receipt,"status","succeeded")
+    receipt.push("actor",actor.finish())
+    receipt.push("target",target.finish())
+    receipt.push("replayed",.Bool(replayed))
+    receipt.push("result",hub_part(saved,["state","merged","outcome","stacked","ready","draft","commented"]).finish())
+    gl_ok(receipt.finish())
+}
+
+priv fn hub_lost() -> ScmReply { hub_failure(409,"Source control mutation outcome is unknown",HUB_UNKNOWN) }
+
+priv fn hub_replay(g: ScmGrant, row: HubRow) -> ScmReply {
+    let note = std.json.Value.parse(row.note) ?? .Null
+    match row.state {
+        "done" => hub_receipt(g,note,true),
+        "failed" => {
+            let status = gl_id(note,"status")
+            let code = field_text(note,"code")
+            let message = if code.starts_with("SOURCE_CONTROL_") { "Source control mutation previously failed" }
+                else if status == 401 { "GitHub account is unavailable" } else { "GitHub mutation failed" }
+            hub_failure(status,message,code)
+        },
+        _ => hub_lost(),
+    }
+}
+
+// What one turn of a write left behind. `uuid` asks for another look later.
+priv struct HubStep {
+    priv reply: ScmReply = ScmReply { status: 0, json: "" }
+    priv key: str = ""
+    priv digest: str = ""
+    priv uuid: str = ""
+    priv raw: str = ""
+    priv peer: str = ""
+    priv note: str = ""
+    priv until: u64 = 0
+    priv last: bool = false
+}
+
+priv fn hub_said(reply: ScmReply) -> HubStep { HubStep { reply: ScmReply { status: reply.status, json: reply.json.clone() } } }
+
+priv fn hub_present(failure: HubFail, resolving: bool) -> ScmReply {
+    let code = if resolving && failure.code == "GITHUB_MUTATION_REJECTED" { "GITHUB_MUTATION_FAILED" } else { failure.code.clone() }
+    hub_failure(failure.status,failure.message,code)
+}
+
+// Record the outcome before the answer. Without the record it is unknown. A
+// write cut off by a stop stays unfinished: the next start reads its effect.
+priv fn hub_finish(g: ScmGrant, aim: HubAim, outcome: Result<HubDone,HubFail>, key: str, digest: str, config: Access,
+    stopped: bool, replayed: bool = false) -> ScmReply needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    match outcome {
+        .Ok(done) => {
+            let note = hub_note(aim,done.result)
+            // The stop cut off the stack of a new pull request. The next start
+            // finds the pull request and finishes its stack, as web does.
+            if done.loose && stopped { return hub_lost() }
+            let follow = if !replayed && hub_given(done.result,"merged") {
+                hub_follow_key(g.binding,aim.owner,aim.name,aim.number)
+            } else { "" }
+            if !follow.is_empty() && !config.scm_fixture {
+                let selector = std.json.Value.parse(std.json.encode(g.binding)) ?? return hub_lost()
+                note = service_replace(note,"selector",.Some(selector))
+            }
+            if !hub_settle(config,key,digest,"done",note,follow) { return hub_lost() }
+            hub_receipt(g,note,replayed)
+        },
+        .Err(failure) => {
+            if failure.status < 400 || failure.status >= 500 {
+                if !stopped { let _ = hub_settle(config,key,digest,"unknown",.Null) }
+                return hub_lost()
+            }
+            let note = std.json.object()
+            note.push("status",std.json.Value.from_u64(failure.status))
+            hub_put(mut note,"code",failure.kept)
+            if !hub_settle(config,key,digest,"failed",note.finish()) { return hub_lost() }
+            hub_present(failure,false)
+        },
+    }
+}
+
+priv fn hub_context_error(doc: std.json.Value, b: ScmBinding) -> Option<ScmReply> {
+    if field_text(doc,"repositoryId") != b.repositoryId {
+        return .Some(hub_failure(409,"Source control repository binding does not match this directory","SOURCE_CONTROL_BINDING_REPOSITORY_MISMATCH"))
+    }
+    if change_field(doc,"bindingRevision").as_u64() != .Some(b.bindingRevision) {
+        return .Some(hub_failure(409,"Source control repository binding changed","SOURCE_CONTROL_BINDING_STALE"))
+    }
+    if b.provider != "github" || field_text(doc,"provider") != "github" || field_text(doc,"directory") != b.directory ||
+        std.text.ascii_lower_str(field_text(doc,"instance")) != b.instance || field_text(doc,"accountId") != b.accountId ||
+        field_text(doc,"primaryRemote") != b.primaryRemote { return .Some(hub_mismatch()) }
+    .None
+}
+
+priv fn hub_mismatch() -> ScmReply {
+    hub_failure(409,"Source control repository binding context does not match","SOURCE_CONTROL_BINDING_CONTEXT_MISMATCH")
+}
+
+priv fn hub_conflict() -> ScmReply {
+    hub_failure(409,"Source control mutation idempotency key was already used with different input","SOURCE_CONTROL_MUTATION_CONFLICT")
+}
+
+priv fn hub_context_input(doc: std.json.Value) -> str fails { HubFail } {
+    if !doc.is_object() || !answer_unique(doc) { fail hub_bad("Source control read context is required") }
+    for name in ["directory","repositoryId","provider","instance","accountId","primaryRemote"] { let _ = hub_required(doc,name,name)? }
+    if change_field(doc,"bindingRevision").as_u64().is_none() { fail hub_bad("bindingRevision is required") }
+    let key = hub_required(doc,"idempotencyKey","idempotencyKey")?
+    if gl_units(key) > 256 { fail hub_bad("idempotencyKey is invalid") }
+    key
+}
+
+priv fn hub_grant(config: Access, context: std.json.Value = .Null) -> Option<(str,ScmGrant,str)>
+    needs { std.os.Libc, std.sys.Fs, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+    defer dir.close_quiet()
+    if !writer_dir(config,dir) { return .None }
+    if !config.scm_fixture {
+        let selector = so_binding(context)
+        if selector.provider != "github" { return .None }
+        let access = scm_access(dir,config,selector)?
+        let bound = access.grant.binding
+        if !scm_project_part(bound.owner) || !scm_project_part(bound.repo) { return .None }
+        return .Some((std.json.encode(access.grant),access.grant.clone(),""))
+    }
+    let raw = result_raw(dir,"scm-local-account.json")?
+    let g = std.json.decode<ScmGrant>(raw) ?? return .None
+    let b = g.binding
+    let actor = g.providerUserId.split("#")
+    let peer = result_raw(dir,"github-peer.json")?
+    let port = gl_number(peer)?
+    if !answer_unique(std.json.Value.parse(raw) ?? return .None) || !g.ready || g.credentialRevision == 0 ||
+        b.provider != "github" || b.accountId.is_empty() || !scm_project_part(b.owner) || !scm_project_part(b.repo) ||
+        actor.len() != 2 || actor[0] != b.instance || gl_number(actor[1]).is_none() ||
+        port < 1024 || port > 65535 || port == config.port.to_u64() || port == config.upstream.to_u64() { return .None }
+    .Some((raw,g,peer))
+}
+
+// A key that has a row already. A row in progress belongs to another server of
+// this profile, which gets as long as web waits for its lock, or to one that is gone.
+priv fn hub_repeat(g: ScmGrant, first: HubRow, digest: str, route: str, input: std.json.Value, lease: HubLease, config: Access,
+    desk: std.sync.Shared<std.sync.Mutex<HubDesk>>) -> ScmReply
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process } {
+    let row = first.clone()
+    let until = std.sys.Clock.now() + HUB_OTHER_NS
+    loop {
+        if row.digest != digest { return hub_conflict() }
+        if row.state != "running" { return hub_replay(g,row) }
+        if hub_desk_stopped(desk) { return hub_stopping() }
+        let server = hub_server(config,desk) ?? return hub_unavailable()
+        match hub_adopt(config,row,server) {
+            .Taken => break,
+            .Known(now) => row = now.clone(),
+            _ => {
+                if std.sys.Clock.now() >= until {
+                    return hub_failure(503,"Source control lock scm-github.lock is busy. Retry in a moment.","SOURCE_CONTROL_LOCK_BUSY")
+                }
+                std.sys.Clock.sleep(std.time.Duration { ns: 50000000 })
+            },
+        }
+    }
+    let b = g.binding
+    let aim = hub_noted(std.json.Value.parse(row.note) ?? .Null)
+    let found = provide { HubPeerWire(lease,config,desk) } { try hub_recover(b,route,aim,input) }
+    let settled: Result<HubDone,HubFail> = match found {
+        .Ok(.Some(done)) => .Ok(done),
+        .Ok(.None) => .Err(hub_broken()),
+        .Err(failure) => .Err(if failure.code == "SOURCE_CONTROL_MUTATION_NOT_APPLIED" { failure } else { hub_broken() }),
+    }
+    hub_finish(g,aim,settled,row.key,digest,config,hub_desk_stopped(desk),true)
+}
+
+priv fn hub_unavailable() -> ScmReply {
+    hub_failure(503,"Canonical source control mutations are unavailable","SOURCE_CONTROL_MUTATIONS_UNAVAILABLE")
+}
+
+priv fn hub_stopping() -> ScmReply { ScmReply { status: 503, json: r#"{"error":"Server stopping"}"# } }
+
+priv fn hub_execute(req: http.Request, route: str, config: Access, desk: std.sync.Shared<std.sync.Mutex<HubDesk>>) -> HubStep
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let busy = hub_unavailable()
+    let doc = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
+    let prepared = try {
+        let id = hub_context_input(doc)?
+        (id,hub_target_input(doc)?)
+    } catch { failure => return hub_said(hub_present(failure,true)) }
+    let (id,target) = prepared
+    let .Some((raw,g,peer)) = hub_grant(config,doc) else {
+        return hub_said(hub_failure(401,"GitHub account is unavailable","SOURCE_CONTROL_ACCOUNT_UNAVAILABLE"))
+    }
+    if !g.writable { return hub_said(hub_failure(403,"This account cannot change the repository","METHOD_NOT_ALLOWED")) }
+    let b = g.binding
+    if hub_context_error(doc,b) is .Some(reply) { return hub_said(reply) }
+    if !hub_bound(config,b) { return hub_said(hub_mismatch()) }
+    let input = hub_input(route,doc,target,b.primaryRemote) catch { failure => return hub_said(hub_present(failure,true)) }
+    let key = fetch_digest(id)
+    let digest = fetch_digest("${std.json.encode(g)}\0$route\0${std.json.encode(target)}\0${std.json.encode(input)}")
+    let lease = HubLease { raw: raw.clone(), grant: g.clone(), peer }
+    let known = {
+        let dir = std.os.DirFd.open_dir(config.profile.path) ?? return hub_said(busy)
+        defer dir.close_quiet()
+        let used = hub_older(dir,key) ?? return hub_said(busy)
+        if used { return hub_said(hub_conflict()) }
+        let (_,rows) = hub_rows_read(dir) ?? return hub_said(busy)
+        hub_row_of(rows,key)
+    }
+    if known is .Some(row) { return hub_said(hub_repeat(g,row,digest,route,input,lease,config,desk)) }
+    let aim = provide { HubPeerWire(lease,config,desk) } { try hub_resolve(b,route,target,input) }
+    let stopping = hub_stopping()
+    let .Ok(goal) = aim else {
+        if hub_desk_stopped(desk) { return hub_said(stopping) }
+        if aim is .Err(failure) { return hub_said(hub_present(failure,true)) }
+        return hub_said(busy)
+    }
+    if hub_desk_stopped(desk) { return hub_said(stopping) }
+    let server = hub_server(config,desk) ?? return hub_said(busy)
+    let cancelling = if route == "pr/merge" && hub_given(input,"cancel") {
+        hub_follow_key(b,goal.owner,goal.name,goal.number)
+    } else { "" }
+    let note = hub_running(goal,server,cancelling)
+    if !hub_held(raw,lease.peer,config) || !hub_bound(config,b) { return hub_said(busy) }
+    match hub_claim(config,HubRow { key: key.clone(), digest: digest.clone(), state: "running", note: note.clone() }) {
+        .Taken => {},
+        // Another server of this profile took the key a moment ago.
+        .Known(row) => return hub_said(hub_repeat(g,row,digest,route,input,lease,config,desk)),
+        .Older => return hub_said(hub_conflict()),
+        .Busy => return hub_said(busy),
+    }
+    let outcome = provide { HubPeerWire(lease,config,desk) } { try hub_perform(b,route,goal,input) }
+    if outcome is .Ok(done) && !done.uuid.is_empty() {
+        return HubStep { reply: busy, key, digest, uuid: done.uuid.clone(), raw, peer: lease.peer.clone(), note, until: std.sys.Clock.now() + HUB_MERGE_MS * 1000000 }
+    }
+    hub_said(hub_finish(g,goal,outcome,key,digest,config,hub_desk_stopped(desk)))
+}
+
+// The merge goes on at GitHub. The next look is a read of the same request.
+priv fn hub_look(step: HubStep, req: http.Request, config: Access, desk: std.sync.Shared<std.sync.Mutex<HubDesk>>) -> HubStep
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process } {
+    let doc = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
+    let .Some((raw,g,peer)) = hub_grant(config,doc) else { return hub_said(hub_lost()) }
+    let aim = hub_noted(std.json.Value.parse(step.note) ?? .Null)
+    if raw != step.raw || peer != step.peer || aim.number == 0 || !hub_bound(config,g.binding) {
+        return hub_said(hub_lost())
+    }
+    let lease = HubLease { raw: raw.clone(), grant: g.clone(), peer }
+    // The request was checked when the write began, so this is the same input.
+    let input = hub_input("pr/merge",doc,change_field(doc,"target"),g.binding.primaryRemote) catch { HubFail { .. } => return hub_said(hub_lost()) }
+    let outcome: Result<HubDone,HubFail> = if step.last || std.sys.Clock.now() >= step.until { .Ok(hub_waiting("merging")) }
+        else { provide { HubPeerWire(lease,config,desk) } { try hub_merge_again(aim,input,step.uuid) } }
+    if outcome is .Ok(done) && !done.uuid.is_empty() {
+        let next = step.clone()
+        next.uuid = done.uuid.clone()
+        return next
+    }
+    hub_said(hub_finish(g,aim,outcome,step.key,step.digest,config,hub_desk_stopped(desk)))
+}
+
+priv fn hub_flight(req: http.Request) -> str {
+    let doc = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
+    fetch_digest(scm_key(field_text(doc,"idempotencyKey")))
+}
+
+priv fn hub_write_http(req: http.Request, meta: http.RequestMeta, step: HubStep, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, desk: std.sync.Shared<std.sync.Mutex<HubDesk>>) -> HubStep
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    if !step.uuid.is_empty() { return hub_look(step,req,config,desk) }
+    let route = hub_write_route(meta.route_id) ?? return hub_said(ScmReply { status: 404, json: r#"{"error":"Not found"}"# })
+    if route == "pr/thread/start" {
+        return hub_said(hub_failure(501,"This source control provider does not support this operation","SOURCE_CONTROL_CAPABILITY_UNSUPPORTED"))
+    }
+    if !repo_live(config,meta,pages) || req.header("x-opencode-directory").is_some() &&
+        req.header("x-opencode-directory") != .Some(encoded_root(config)) {
+        return hub_said(ScmReply { status: 403, json: r#"{"error":"Repository access denied"}"# })
+    }
+    hub_execute(req,route,config,desk)
+}

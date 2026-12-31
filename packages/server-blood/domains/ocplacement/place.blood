@@ -1,0 +1,250 @@
+namespace ocplacement
+
+@derive(std.Json)
+pub struct Request {
+    pub run: str
+    pub key: str
+    pub request_id: str
+    pub model: str
+    pub target: str
+}
+
+@derive(std.Json)
+pub struct Approval {
+    pub model: str
+    pub target: str
+}
+
+@derive(std.Json)
+pub struct Scope {
+    pub owner: str
+    pub run: str
+    pub key: str
+    pub request_id: str
+    pub directory: str
+    pub identity: str
+    pub allowed: bool
+    pub remote: bool
+    pub approvals: Vec<Approval>
+}
+
+// Each remote snapshot contains only folders matching the repository identity.
+@derive(std.Json)
+pub struct Machine {
+    pub id: str
+    pub route: str
+    pub identity: str
+    pub folders: Vec<str>
+    pub models: Vec<str>
+    pub free: u64
+    pub online: bool
+    pub allowed: bool
+    pub included: bool
+    pub ready: bool
+    pub squad: bool
+}
+
+@derive(std.Json)
+pub struct Ticket {
+    pub owner: str
+    pub request: Request
+    pub source: str
+    pub identity: str
+    pub machine: str
+    pub directory: str
+    pub generation: u64
+}
+
+@derive(std.Json)
+priv struct Record {
+    ticket: Ticket
+    phase: str
+    session: str
+}
+
+pub enum Outcome { Unknown, Accepted(str), NoSlot, Incompatible, Cancelled, Refused }
+pub enum Step { Start(Ticket), Reconcile(Ticket), Admitted(Ticket,str), Stopped, Retry }
+pub struct Decision { pub checkpoint: str, pub step: Step }
+pub struct Refusal { pub status: u16, pub code: str }
+
+priv fn error(status: u16, code: str) -> Refusal {
+    Refusal { status, code: code.clone() }
+}
+
+priv fn node(id: str) -> bool {
+    if id.len() != 12 { return false }
+    for c in id.chars() {
+        if !(c >= 48 && c <= 57) && !(c >= 97 && c <= 102) { return false }
+    }
+    true
+}
+
+priv fn absolute(path: str) -> bool {
+    if path == "" || ocknowledge.clean(path) != path || path.contains("\\") || path.contains("//") || path.contains("\0") { return false }
+    if !path.starts_with("/") {
+        let b = path.byte(0)
+        if path.len() < 3 || !(b >= 65 && b <= 90 || b >= 97 && b <= 122) || path.byte(1) != 58 || path.byte(2) != 47 { return false }
+    }
+    for part in path.split("/") {
+        if part == ".." || part == "." { return false }
+    }
+    path != "/nodes" && !path.starts_with("/nodes/") && path != "/spaces" && !path.starts_with("/spaces/")
+}
+
+priv fn valid_id(id: str) -> bool {
+    if ocknowledge.clean(id) == "" || id.contains("\0") { return false }
+    let units: u64 = 0
+    for c in id.chars() {
+        units += if c > 65535 { 2 } else { 1 }
+        if units > 200 { return false }
+    }
+    true
+}
+
+priv fn approved(s: Scope, r: Request) -> bool {
+    if !s.allowed || ocknowledge.clean(s.owner) == "" || !absolute(s.directory) || s.run != r.run || s.key != r.key || s.request_id != r.request_id { return false }
+    for id in [r.run.clone(), r.key.clone(), r.request_id.clone()] {
+        if !valid_id(id) { return false }
+    }
+    if r.target != "local" && r.target != "auto" && !node(r.target) { return false }
+    if ocknowledge.clean(r.model) != r.model || r.model == "" && r.run.starts_with("pool_") { return false }
+    for pair in s.approvals {
+        if pair.model == r.model && pair.target == r.target { return true }
+    }
+    false
+}
+
+priv fn rank(route: str) -> u64 {
+    match route {
+        "local" => 0,
+        "direct" => 1,
+        "ssh" | "forward" => 2,
+        "relay" => 3,
+        _ => 4,
+    }
+}
+
+priv fn select(s: Scope, r: Request, machines: Vec<Machine>, generation: u64) -> Result<Ticket, Refusal> {
+    if r.target == "auto" { return .Err(error(400, "automatic_target")) }
+    if r.model != "" {
+        let model = r.model.split("#")[0].clone()
+        let slash = model.find("/") ?? 0
+        if slash == 0 || slash + 1 == model.len() { return .Err(error(400, "invalid_workflow_model")) }
+    }
+    let best: Option<Ticket> = .None
+    let seen = Set.new<str>()
+    for m in machines {
+        if !seen.insert(m.id.clone()) { return .Err(error(503, "ambiguous_machine")) }
+        if r.target != m.id { continue }
+        let local = m.id == "local"
+        let priority = rank(m.route)
+        if !m.allowed {
+            return .Err(error(403, "agents_off"))
+        }
+        if !m.online || priority == 4 || local != (priority == 0) {
+            if !local && r.run.starts_with("pool_") { return .Err(error(503, "squad_status_unavailable")) }
+            continue
+        }
+        let directory = s.directory.clone()
+        if !local {
+            if !node(m.id) || !m.ready { continue }
+            if !m.squad && r.run.starts_with("pool_") {
+                return .Err(error(409, "squad_update_required"))
+            }
+            if ocknowledge.clean(s.identity) == "" || s.identity != m.identity || m.folders.len() != 1 || !absolute(m.folders[0]) {
+                return .Err(error(400, "invalid_directory"))
+            }
+            directory = m.folders[0].clone()
+        }
+        if r.model != "" && !m.models.contains(r.model) {
+            return .Err(error(400, "invalid_workflow_model"))
+        }
+        best = .Some(Ticket { owner: s.owner.clone(), request: r.clone(), source: s.directory.clone(),
+            identity: s.identity.clone(), machine: m.id.clone(), directory: move directory, generation })
+    }
+    let .Some(ticket) = best else { return .Err(error(503, "machine_unavailable")) }
+    .Ok(move ticket)
+}
+
+priv fn restore(raw: str, s: Scope, r: Request) -> Result<Record, Refusal> {
+    let record = std.json.decode<Record>(raw) ?? { return .Err(error(503, "invalid_checkpoint")) }
+    let t = record.ticket.clone()
+    if t.owner != s.owner || t.source != s.directory || t.identity != s.identity || std.json.encode(t.request) != std.json.encode(r) {
+        return .Err(error(409, "claim_conflict"))
+    }
+    let phases: Vec<str> = ["pending", "accepted", "stopped", "retry"]
+    if t.generation == 0 || !absolute(t.directory) || (r.target != "auto" && r.target != t.machine)
+        || (t.machine == "local" && t.directory != s.directory)
+        || (t.machine != "local" && (!node(t.machine) || t.identity == ""))
+        || !phases.contains(record.phase)
+        || (record.phase == "accepted") != (record.session != "") || (record.session != "" && !valid_id(record.session))
+        || raw != std.json.encode(record) {
+        return .Err(error(503, "invalid_checkpoint"))
+    }
+    .Ok(move record)
+}
+
+priv fn decision(record: Record) -> Decision {
+    let step: Step = match record.phase {
+        "accepted" => .Admitted(record.ticket.clone(), record.session.clone()),
+        "pending" => .Reconcile(record.ticket.clone()),
+        "retry" => .Retry,
+        _ => .Stopped,
+    }
+    Decision { checkpoint: std.json.encode(record), step: move step }
+}
+
+pub fn begin(saved: Option<str>, scope: Scope, request: Request, machines: Vec<Machine>) -> Result<Decision, Refusal> {
+    if !approved(scope, request) { return .Err(error(403, "refused_by_policy")) }
+    if request.target != "local" && !scope.remote { return .Err(error(403, "enterprise_mode")) }
+    let generation: u64 = 1
+    if saved is .Some(raw) {
+        let record = match restore(raw, scope, request) {
+            .Err(e) => { return .Err(move e) },
+            .Ok(v) => move v,
+        }
+        if record.phase != "retry" { return .Ok(decision(record)) }
+        if record.ticket.generation == std.u64.MAX { return .Err(error(409, "claim_conflict")) }
+        generation = record.ticket.generation + 1
+    }
+    let ticket = match select(scope, request, machines, generation) {
+        .Err(e) => { return .Err(move e) },
+        .Ok(v) => move v,
+    }
+    let record = Record { ticket: ticket.clone(), phase: "pending", session: "" }
+    .Ok(Decision { checkpoint: std.json.encode(record), step: .Start(move ticket) })
+}
+
+pub fn settle(saved: str, scope: Scope, ticket: Ticket, outcome: Outcome) -> Result<Decision, Refusal> {
+    if !approved(scope, ticket.request) { return .Err(error(403, "refused_by_policy")) }
+    if ticket.request.target != "local" && !scope.remote { return .Err(error(403, "enterprise_mode")) }
+    let record = match restore(saved, scope, ticket.request) {
+        .Err(e) => { return .Err(move e) },
+        .Ok(v) => move v,
+    }
+    if std.json.encode(record.ticket) != std.json.encode(ticket) || record.phase != "pending" {
+        return .Err(error(409, "claim_conflict"))
+    }
+    match outcome {
+        .Unknown => (),
+        .Accepted(session) => {
+            if !valid_id(session) { return .Err(error(502, "invalid_receipt")) }
+            record.session = session.clone()
+            record.phase = "accepted"
+        },
+        .NoSlot => { record.phase = "retry" },
+        .Incompatible => {
+            let auto = ticket.request.target == "auto" && ticket.machine != "local" && ticket.request.run.starts_with("pool_")
+            record.phase = if auto { "retry" } else { "stopped" }
+        },
+        .Cancelled | .Refused => { record.phase = "stopped" },
+    }
+    .Ok(decision(record))
+}
+
+// Recheck the approved machine and folder without a capacity reservation.
+pub fn permits(saved: str, scope: Scope, ticket: Ticket, current: Machine) -> bool {
+    if current.id != ticket.machine || settle(saved, scope, ticket, .Unknown).is_err() { return false }
+    let .Ok(candidate) = select(scope, ticket.request, [current.clone()], ticket.generation) else { return false }
+    std.json.encode(candidate) == std.json.encode(ticket)
+}

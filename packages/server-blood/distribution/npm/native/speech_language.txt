@@ -1,0 +1,3 @@
+speech.language speech_language call
+speech.voice speech_voice call
+speech.locale speech_locale call

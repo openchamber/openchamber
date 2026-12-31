@@ -1,0 +1,1 @@
+core.dynamicFragment core_dynamic_fragment call

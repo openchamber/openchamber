@@ -5,9 +5,15 @@ import { cn, formatDirectoryName } from '@/lib/utils';
 import { PROJECT_ICON_MAP, resolveProjectColor, ProjectIconImage } from '@/lib/projectMeta';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { useZoneProjectNames } from './useZoneProjectNames';
-import { rowPlaceIcon, type RowPlaceMark } from './rowPlace';
+import type { RowPlaceMark } from './rowPlace';
+import { MachineIcon } from '@/components/icon/MachineIcon';
 
-type TimelineRowProject = {
+function PlaceIcon({ mark, className }: { mark: RowPlaceMark; className: string }) {
+  const props = { className, 'aria-hidden': false, role: 'img', 'aria-label': mark.label };
+  return mark.nodeId ? <MachineIcon nodeId={mark.nodeId} {...props} /> : <Icon name={mark.place === 'space' ? 'instance' : 'machine'} {...props} />;
+}
+
+export type TimelineRowProject = {
   id: string;
   label?: string | null;
   path?: string | null;
@@ -96,7 +102,7 @@ export const TimelineProjectName: React.FC<{ project: TimelineRowProject; fallba
 export const RowPlaceSlot: React.FC<{ mark: RowPlaceMark }> = ({ mark }) => (
   <RowMarkTooltip label={mark.label}>
     <span className="inline-flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center">
-      <Icon name={rowPlaceIcon(mark.place)} className="h-3 w-3 text-muted-foreground" aria-hidden={false} role="img" aria-label={mark.label} />
+      <PlaceIcon mark={mark} className="h-3 w-3 text-muted-foreground" />
     </span>
   </RowMarkTooltip>
 );
@@ -143,7 +149,7 @@ export const SessionTimelineRowBody: React.FC<Props> = ({
     {timeSlot ? <span className="typography-micro leading-none text-muted-foreground tabular-nums">{timeSlot}</span> : null}
   </span>;
   const spaceIcon = placeMark
-    ? <Icon name={rowPlaceIcon(placeMark.place)} className="h-3 w-3 flex-shrink-0 text-muted-foreground" aria-hidden={false} role="img" aria-label={placeMark.label} />
+    ? <PlaceIcon mark={placeMark} className="h-3 w-3 flex-shrink-0 text-muted-foreground" />
     : null;
   // A session on another machine marks its project with the server icon; the machine name lives in the tooltip, not in the line.
   const machineMark = project && placeMark?.place === 'machine' ? placeMark : null;

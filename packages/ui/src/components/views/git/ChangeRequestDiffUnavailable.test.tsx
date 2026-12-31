@@ -70,7 +70,7 @@ test('a host without change-request diffs says so in place of the diff, keeps it
   const { createRoot } = await import('react-dom/client');
   const { I18nProvider } = await import('@/lib/i18n');
   const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
-  const { createWebAPIs } = await import('../../../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../../../browser/src/api/index');
   const { forgetSharedPullRequestLists, usePullRequestComparison } = await import('@/hooks/usePullRequestComparison');
   forgetSharedPullRequestLists();
   const { usePullRequestSelectionStore } = await import('@/stores/usePullRequestSelectionStore');

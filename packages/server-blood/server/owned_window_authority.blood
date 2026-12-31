@@ -1,0 +1,58 @@
+namespace server
+
+priv shareable extern service LaunchImage {
+    fn prompt_attach() -> i32 = "oclaunch_prompt_attach"
+    fn prompt(request:[u8],mut out:[u8]) -> u64 = "oclaunch_prompt"
+    fn page_io(input:[u8], mut out:[u8]) -> u64 = "oclaunch_native_page_io"
+    fn client_registry(input:[u8], mut out:[u8]) -> u64 = "oclaunch_client_registry"
+    fn pid() -> u64 = "oclaunch_pid"
+    fn account_event(event:[u8]) = "oclaunch_account_event"
+    fn store(profile:[u8], mut out:[u8]) -> u64 = "oclaunch_store"
+    fn update_attach() -> i32 = "oclaunch_update_attach"
+    fn update_tag(canary:i32, mut out:[u8]) -> u64 = "oclaunch_update_tag"
+    fn update_submit(target:[u8]) -> i32 = "oclaunch_update_submit"
+    fn delivery_attach() -> i32 = "oclaunch_delivery_attach"
+    fn delivery(request:[u8]) -> i32 = "oclaunch_delivery"
+    fn check(attach:i32) -> i32 = "oclaunch_image"
+}
+
+// The owner starts servicing placement requests only after the fd10 ACK.
+// This scope carries runtime identity only and cannot authorize an action.
+priv fn policy_capture(config:Access, mut state:PolicyCursor, target:ocauthority.Scope, generation:str) -> Option<u64>
+    needs { LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, std.sys.Fs, std.os.Libc } {
+    if state.retired { return .None }
+    let .Some(row) = read_policy_observation(target,generation) else { state.retired = true; return .None }
+    if state.previous is .Some(prior) {
+        if !policy_forward(prior,row) { state.retired = true; return .None }
+    } else {
+        let initial = row.clone()
+        initial.serial = 1
+        initial.settings = 1
+        initial.trust = 1
+        initial.isolation = 1
+        initial.clients = 1
+        initial.resource = 1
+        if !policy_forward(initial,row) { state.retired = true; return .None }
+    }
+    if state.previous != .Some(row.clone()) {
+        if !policy_step(mut state) { return .None }
+        state.previous = .Some(row.clone())
+    }
+    // The host manager, the trusted settings owner and the folder assessment
+    // must independently agree. Missing trust data is not an approval.
+    if !row.enabled || !row.trusted || row.placement != "managed-host" || !target.space.is_empty() ||
+        !managed_policy_target(target) ||
+        owned_project(config) != .Some(target.project.clone()) { return .None }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+    defer dir.close_quiet()
+    if !valid_profile_dir(config,dir) { return .None }
+    if ocissuer.agent_read(target.action) || (ACCOUNT_IMAGE && target.action.starts_with("render.")) {
+        let settings = std.json.Value.parse(result_raw(dir,"settings.json")?) ?? return .None
+        if ACCOUNT_IMAGE && target.action.starts_with("render.") && (settings.get("agentRenderToolEnabled") ?? .Bool(true)) != .Bool(true) { return .None }
+        if !settings.is_object() || !answer_unique(settings) ||
+            (settings.get("agentControlToolEnabled") ?? .Bool(true)) != .Bool(true) { return .None }
+    }
+    let store = result_raw(dir,"opencode-trust.json")?
+    if store.is_empty() || !answer_unique(std.json.Value.parse(store) ?? return .None) { return .None }
+    .Some(state.revision)
+}

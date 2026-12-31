@@ -1,0 +1,28 @@
+namespace server
+
+priv fn image_serve(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
+    writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, pool: http.WorkerPool, move listener: http.BoundServer,
+    handle: http.ServerHandle, signals: std.sys.SignalWatcher)
+    needs { ModelFiles, Transcribe, AsrCancellation, Sherpa, SherpaCancellation, KokoroPcm, VoiceProcs, GuestFiles, std.sys.Process, ocrepo.Native, FetchNative, std.sys.Dns, std.sys.TlsRoots, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client,
+        PushDisk, PushWire, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks } fails { std.sys.IoError, http.RouteConflict } {
+    provide { NoManagedZip, NoGuestWait } { owned_run(config, gate, writer, pool, move listener, handle, signals)? }
+}
+
+priv fn configure_owned_access(mut _config: Access, _pins: SupervisedPaths) {}
+priv fn image_owned_routes(_config: Access, mut _b: http.RouterBuilder) fails { http.RouteConflict } {}
+priv fn managed_local_routes(mut _b: http.RouterBuilder) fails { http.RouteConflict } {}
+priv fn managed_local(_id: u32) -> bool { false }
+priv fn managed_local_config(_id: u32) -> bool { false }
+priv fn managed_local_current(_config: Access, _local: Profile, _id: u32) -> bool { false }
+priv fn account_worker_route(_id: u32) -> bool { false }
+priv fn image_local_request(_config: Access, _pages: std.sync.Shared<std.sync.Mutex<Pages>>, _changed: std.sync.Shared<std.sync.Mutex<bool>>,
+    _gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>, _writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>,
+    _meta: http.RequestMeta, _req: http.Request) -> http.Outcome { .Abort }
+priv fn image_bound_request(_config: Access, _gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
+    _writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, _book: std.sync.Shared<std.sync.Mutex<PromptBook>>,
+    _meta: http.RequestMeta, _req: http.Request) -> http.Outcome { .Abort }
+priv fn image_login_tick(_config: Access, _gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
+    _writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, mut _next: u64) {}
+priv fn prompt_sweep(_config: Access, mut _host: OwnedHost, _book: std.sync.Shared<std.sync.Mutex<PromptBook>>) {}
+priv fn sender_wait(_config: Access, _writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>) {}
+priv fn schedule_sender(_config: Access, mut _host: OwnedHost) {}

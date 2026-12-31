@@ -1,0 +1,104 @@
+namespace core
+
+pub fn waits_script_description(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.string(wait_script_description())?
+}
+
+priv fn waits_code(c: Call, code: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.string(wait_script_prefix())?, "concat", [code, c.string(wait_script_suffix())?])?
+}
+
+pub fn waits_wrap(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    waits_code(c, c.arg(0))?
+}
+
+priv fn waits_duration(c: Call, prefix: str, amount: u64, unit: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let suffix = if core.napi.js_same(c.env, amount, c.number(1.0)?)? { " $unit" } else { " ${unit}s" }
+    c.method(c.string(prefix)?, "concat", [amount, c.string(suffix)?])?
+}
+
+pub fn waits_automation(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let args = c.get(input, "args")?
+    let request = c.object()?
+    let trigger = c.object()?
+    let action = c.object()?
+    c.set(trigger, "type", c.string("every")?)?
+    c.set(trigger, "every", waits_duration(c, "", c.get(args, "minutes")?, "minute")?)?
+    c.set(action, "type", c.string("code")?)?
+    c.set(action, "code", waits_code(c, c.get(args, "code")?)?)?
+    c.set(request, "sessionID", c.get(input, "sessionID")?)?
+    c.set(request, "name", c.arg(1))?
+    c.set(request, "trigger", trigger)?
+    c.set(request, "action", action)?
+    c.set(request, "timeout", if core.napi.js_is_true(c.env, c.arg(2))? { c.undefined() } else { c.string("30 seconds")? })?
+    c.set(request, "expires", waits_duration(c, "in ", c.get(args, "hours")?, "hour")?)?
+    request
+}
+
+priv fn waits_clip(c: Call, text: u64, max: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_f64(c.env, c.get(text, "length")?)? <= max { return text }
+    let start = c.method(text, "slice", [c.number(0.0)?, c.number(max - 1.0)?])?
+    c.method(start, "concat", [c.string("…")?])?
+}
+
+pub fn waits_check_script(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let automation = c.arg(0)
+    let state = c.get(automation, "state")?
+    let error = pref_get(c, state, "error")?
+    let failed = core.napi.js_is(c.env, c.get(automation, "lastOutcome")?, "failed")?
+    let result = c.object()?
+    if failed || core.napi.js_type(c.env, error)? != .Undefined {
+        let output = dispatch_default(c, error, c.get(automation, "lastOutput")?)?
+        let text = if core.napi.js_truthy(c.env, output)? { c.method(output, "trim", [])? } else { output }
+        if !core.napi.js_truthy(c.env, text)? { text = c.string("it gave no error text")? }
+        c.set(result, "kind", c.string("ended")?)?
+        c.set(result, "reason", waits_clip(c, dispatch_line(c, "the script failed: ", text)?, 500.0)?)?
+    } else if !core.napi.js_is(c.env, c.get(automation, "status")?, "done")? {
+        c.set(result, "kind", c.string("waiting")?)?
+        let history = c.call(c.arg(2), c.undefined(), [c.arg(1)])?
+        let _ = c.method(core.napi.js_global(c.env, "Object")?, "assign", [result, history])?
+    } else {
+        let wake = pref_get(c, state, "wake")?
+        if core.napi.js_truthy(c.env, wake)? { wake = c.method(wake, "trim", [])? }
+        if core.napi.js_truthy(c.env, wake)? {
+            c.set(result, "kind", c.string("fired")?)?
+            c.set(result, "summary", waits_clip(c, wake, core.napi.js_f64(c.env, c.arg(3))?)?)?
+        } else {
+            c.set(result, "kind", c.string("ended")?)?
+            c.set(result, "reason", c.string("its time ran out without the script waking the session")?)?
+        }
+    }
+    result
+}
+
+priv fn wait_script_description() -> str {
+    r#"Runs a Code Mode script every few minutes without a model and wakes the session when it says so. The script may call tools.<ns>.<tool>(...) and fetch, and reads `state`: what it returned as { state } last time, null at first. Return a non-empty string, or { wake: "..." }, to wake this session with that text; return nothing, or { state }, to keep waiting. A run that throws ends the wait with its error, so catch the errors you expect. Tools whose permission asks the user cannot run in a script. Script waits cannot show chat cards. If openchamber_workflow is available, only workflow.status, workflow.result, workflow.list and workflow.check work here. For other workflow actions, render, secrets or image generation, return {wake: "reason"} and call the tool in chat. Each run has 30 seconds and 32 KiB of output. Use alarm for child or task completion and watch.start mode quota for a usage window. Every example begins with this helper: const call = async (action, parameters) => {
+  const r = JSON.parse(await tools.openchamber({ action, parameters }));
+  if (!r.ok) throw Error(r.error.message);
+  return r.data;
+}; A squad task is done and work still waits: const { tasks, done } = await call("squad.status", { squadId: "SQUAD_ID" });
+if (tasks.some(t => t.key === "proof" && t.state === "done") && tasks.some(t => t.state === "queued")) return { wake: "Proof ready, " + done + " tasks done, work still queued" }; More than 10 tasks wait, or the oldest waits over an hour: const s = await call("squad.status", { squadId: "SQUAD_ID" });
+if (s.queued > 10 || s.now - (s.oldestQueuedAt ?? s.now) > 3600000) return { wake: s.queued + " tasks queued, " + s.claimable + " could start now" }; A landing task shows no activity for 40 minutes: const { tasks, now } = await call("squad.status", { squadId: "SQUAD_ID" });
+const t = tasks.find(t => t.key === "land");
+if (t?.state === "running" && now - (t.progressAt ?? t.claimedAt) > 2400000) return { wake: "Landing idle for 40 minutes: " + (t.progress?.summary ?? "no report") };"#
+}
+
+priv fn wait_script_prefix() -> str {
+    r#"let __openchamberResult;
+try {
+  __openchamberResult = await (async (state) => {
+"#
+}
+
+priv fn wait_script_suffix() -> str {
+    r#"
+  })(state?.s ?? null);
+} catch (__openchamberError) {
+  return { done: true, state: { s: state?.s ?? null, error: String(__openchamberError?.stack ?? __openchamberError).slice(0, 2000) || "it threw an empty value" } };
+}
+const __openchamberState = __openchamberResult !== null && typeof __openchamberResult === "object" && "state" in __openchamberResult ? __openchamberResult.state : (state?.s ?? null);
+const __openchamberWake = typeof __openchamberResult === "string" ? __openchamberResult : __openchamberResult?.wake;
+if (typeof __openchamberWake === "string" && __openchamberWake.trim()) return { done: true, state: { s: __openchamberState, wake: __openchamberWake.trim() } };
+return { state: { s: __openchamberState } };"#
+}

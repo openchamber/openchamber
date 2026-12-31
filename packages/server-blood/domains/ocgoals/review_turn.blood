@@ -1,0 +1,178 @@
+namespace ocgoals
+
+priv fn loop_rules() -> str {
+    "This review is part of an automatic review loop. End your response with one of these exact final lines when it applies:\nFINAL_REVIEW_STATUS: no_remaining_findings\nwhen no blocker or non-blocker finding remains open. Nits never keep the loop going: list them if useful and still end with that line.\nFINAL_REVIEW_STATUS: disputed\nwhen every finding still open is one the implementer declined, you already answered that decline once, and you still disagree. The user decides those, and reads only this part: just above that line, write a line \"Disputed findings:\" and then, for each such finding, the implementer's position and yours in two or three plain lines each.\nWhile a blocker or non-blocker remains open for any other reason, leave the final line out."
+}
+
+priv fn fill_review(template: str, key: str, replacement: str) -> str {
+    let out = ""
+    let start: u64 = 0
+    while start < template.len() {
+        let open = template.find_from("{{", start) ?? break
+        let close = template.find_from("}}", open + 2) ?? break
+        if js_trim(template[open + 2..close]) == key {
+            out.push(template[start..open])
+            out.push(replacement)
+            start = close + 2
+        } else {
+            out.push(template[start..open + 1])
+            start = open + 1
+        }
+    }
+    out.push(template[start..template.len()])
+    out
+}
+
+priv fn cut_review(value: str, n: u64) -> str {
+    if clip(value, n) == value { return value.clone() }
+    "${clip(value, n - 1)}…"
+}
+
+priv fn dispute_summary(feedback: str) -> str {
+    let lines = feedback.split("\n")
+    let i = lines.len()
+    while i > 0 {
+        i -= 1
+        let bare = js_trim(lines[i].replace("#", "").replace("*", "").replace("_", "").replace("`", "").replace(">", ""))
+        if !std.text.ascii_lower_str(bare).starts_with("disputed findings:") { continue }
+        let rest = js_trim("${bare[18..bare.len()]}\n${std.text.join(lines.slice(i + 1, lines.len()), "\n")}")
+        if rest != "" { return cut_review(rest, 2000) }
+    }
+    cut_review(feedback, 2000)
+}
+
+priv fn finish_review(mut run: ReviewRun, status: str, reason: str) {
+    run.status = status.clone()
+    run.send = .None
+    run.awaiting = .None
+    if !reason.is_empty() { run.error = .Some(cut_review(reason, 500)) }
+}
+
+priv fn advance(mut r: ReviewRun, reply: str) {
+    r.awaiting = .None
+    if r.step == "handoff" {
+        r.step = "review"
+        r.send = .Some(ReviewSend {
+            sessionID: r.reviewSessionID.clone(), text: fill_review(r.prompts.reviewStart, "handoff", reply),
+            context: [r.prompts.reviewRules.clone(), loop_rules()],
+        })
+    } else if r.step == "review" {
+        let lines = js_trim(reply).split("\n")
+        let marker = std.text.ascii_lower_str(js_trim(lines[lines.len() - 1]))
+        let clean = marker == "final_review_status: no_remaining_findings"
+        let disputed = marker == "final_review_status: disputed"
+        let feedback = if clean || disputed { js_trim(std.text.join(lines.slice(0, lines.len() - 1), "\n")) } else { js_trim(reply) }
+        if disputed {
+            if feedback != "" { r.dispute = .Some(dispute_summary(feedback)) }
+            finish_review(mut r, "disputed", "")
+            return
+        }
+        if clean && feedback == "" {
+            finish_review(mut r, "clean", "")
+            return
+        }
+        r.step = "implement"
+        r.send = .Some(ReviewSend {
+            sessionID: r.originalSessionID.clone(), text: fill_review(r.prompts.feedbackToImplementer, "review_feedback", feedback),
+            context: [], settle: if clean { .Some("clean") } else { .None },
+        })
+    } else {
+        if r.round >= 5 {
+            finish_review(mut r, "limit", "")
+            return
+        }
+        r.round += 1
+        r.step = "review"
+        r.send = .Some(ReviewSend {
+            sessionID: r.reviewSessionID.clone(), text: fill_review(r.prompts.responseToReviewer, "implementation_response", reply),
+            context: [loop_rules()],
+        })
+    }
+}
+
+priv fn newest_idle(records: std.json.Value) -> Option<u64> {
+    for i in 0..records.len() {
+        if text(records.at(i) ?? .Null, "type") == "idle" { return .Some(i) }
+    }
+    .None
+}
+
+priv fn who(r: ReviewRun) -> str {
+    if r.step == "review" { "reviewer" } else { "implementer" }
+}
+
+priv fn has_time(v: std.json.Value) -> bool {
+    (field(field(v, "time"), "created").as_f64() ?? -1.0) >= 0.0
+}
+
+// Shutdown can persist the aborted assistant without its trailing idle.
+// Only the answer to our checkpointed prompt can stop this run. An abort
+// in an earlier turn or in a later manual turn belongs to a different user message.
+priv fn aborted_review(records: std.json.Value, message: str) -> bool {
+    let aborted = false
+    let seen = false
+    for i in 0..records.len() {
+        let row = records.at(i) ?? return false
+        let kind = text(row, "type")
+        if kind == "user" {
+            if text(row, "id") == message { return aborted }
+            aborted = false
+            seen = false
+        } else if kind == "idle" {
+            aborted = false
+            seen = false
+        } else if kind == "assistant" && !seen {
+            seen = true
+            aborted = text(row, "finish") == "error" && text(field(row, "error"), "type") == "aborted" &&
+                field(field(row, "time"), "completed").as_u64().is_some()
+        }
+    }
+    false
+}
+
+// REVIEW consumes the newest idle and the newest nonempty text since the
+// previous baseline. SEND followers instead consume the oldest unseen idle.
+priv fn consume(mut run: ReviewRun, records: std.json.Value) -> bool {
+    let .Some(wait) = run.awaiting else { return false }
+    if wait.messageID is .Some(message) && aborted_review(records, message) {
+        finish_review(mut run, "stopped", "")
+        return true
+    }
+    let index = newest_idle(records) ?? return false
+    let idle = records.at(index) ?? .Null
+    let id = text(idle, "id")
+    if id == "" || !has_time(idle) || wait.afterIdleID == .Some(id) { return false }
+    let outcome = text(idle, "outcome")
+    if outcome == "interrupted" {
+        finish_review(mut run, "stopped", "")
+        return true
+    }
+    if outcome != "failed" && outcome != "succeeded" { return false }
+    let reply = ""
+    let failure: Option<str> = .None
+    for i in index + 1..records.len() {
+        let record = records.at(i) ?? .Null
+        if wait.afterIdleID == .Some(text(record, "id")) { break }
+        if text(record, "type") != "assistant" || !has_time(record) { continue }
+        let parts = field(record, "content")
+        if !parts.is_array() && record.get_view("content").is_some() { continue }
+        let err = field(record, "error")
+        if !err.is_null() && !err.is_object() { continue }
+        if failure.is_none() { failure = .Some(js_trim(text(err, "message"))) }
+        for j in 0..parts.len() {
+            let part = parts.at(j) ?? .Null
+            if text(part, "type") == "text" { reply.push(text(part, "text")) }
+        }
+        reply = js_trim(reply)
+        if reply != "" { break }
+    }
+    let role = who(run)
+    if outcome == "failed" {
+        let detail = failure ?? ""
+        let suffix = if detail == "" { "." } else { ": $detail" }
+        finish_review(mut run, "failed", "The $role's turn failed$suffix")
+    } else if reply == "" {
+        finish_review(mut run, "failed", "The $role finished without a text reply.")
+    } else { advance(mut run, reply) }
+    true
+}

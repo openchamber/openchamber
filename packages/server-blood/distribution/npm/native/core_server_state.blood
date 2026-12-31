@@ -1,0 +1,180 @@
+namespace core
+
+priv fn server_text(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(goal_string(c, value)?, "trim", [])?
+}
+
+priv fn server_or(c: Call, value: u64, fallback: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_truthy(c.env, value)? { value } else { fallback }
+}
+
+pub fn core_hmr_state(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = c.arg(0)
+    let mode = c.text(c.arg(1))?
+    let state = c.arg(2)
+    let env = c.get(c.get(deps, "processLike")?, "env")?
+    let user = "userProvidedOpenCodePassword"
+    if mode == "get" {
+        let host = c.get(deps, "globalThisLike")?
+        let key = c.text(c.get(deps, "stateKey")?)?
+        let current = c.get(host, key)?
+        if core.napi.js_truthy(c.env, current)? { return current }
+        let out = c.object()?
+        c.set(out, "openCodeProcess", c.null())?
+        c.set(out, "openCodePort", c.null())?
+        let cwd = server_text(c, c.get(env, "OPENCHAMBER_OPENCODE_CWD")?)?
+        if !event_text(c, cwd)? { cwd = c.method(c.get(deps, "os")?, "homedir", [])? }
+        c.set(out, "openCodeWorkingDirectory", cwd)?
+        c.set(out, "isShuttingDown", c.boolean(false))?
+        c.set(out, "signalsAttached", c.boolean(false))?
+        c.set(out, user, c.undefined())?
+        c.set(out, "openCodeAuthPassword", c.null())?
+        c.set(out, "openCodeAuthSource", c.null())?
+        c.set(host, key, out)?
+        return c.get(host, key)?
+    }
+    if mode == "ensure" {
+        if !input_has(c, state, user)? {
+            let password = server_text(c, c.get(env, "OPENCODE_PASSWORD")?)?
+            if !event_text(c, password)? { password = server_text(c, c.get(env, "OPENCODE_SERVER_PASSWORD")?)? }
+            c.set(state, user, server_or(c, password, c.null())?)?
+        }
+        return c.undefined()
+    }
+    if mode == "user" {
+        let value = c.get(state, user)?
+        return if event_text(c, value)? { value } else { c.null() }
+    }
+    if mode == "sync" {
+        for key in ["openCodeProcess", "openCodePort", "openCodeBaseUrl", "isShuttingDown", "signalsAttached", "openCodeWorkingDirectory", "openCodeAuthPassword", "openCodeAuthSource"] {
+            c.set(state, key, c.get(c.arg(3), key)?)?
+        }
+        return c.undefined()
+    }
+    let input = c.get(state, "hmrState")?
+    let fallback = c.get(state, user)?
+    let out = c.object()?
+    if mode == "restore" {
+        for key in ["openCodeProcess", "openCodePort", "openCodeBaseUrl", "isShuttingDown", "signalsAttached", "openCodeWorkingDirectory"] {
+            let value = c.get(input, key)?
+            c.set(out, key, if key == "openCodeBaseUrl" && missing_value(c, value)? { c.null() } else { value })?
+        }
+    }
+    let password = c.get(input, "openCodeAuthPassword")?
+    let source = c.get(input, "openCodeAuthSource")?
+    c.set(out, "openCodeAuthPassword", if event_text(c, password)? { password } else { fallback })?
+    if !event_text(c, source)? { source = if event_text(c, fallback)? { c.string("user-env")? } else { c.null() } }
+    c.set(out, "openCodeAuthSource", source)?
+    out
+}
+
+pub fn core_server_auth(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.arg(0)
+    let mode = c.text(c.arg(1))?
+    let env = c.get(c.get(api, "process")?, "env")?
+    let key = "OPENCODE_SERVER_PASSWORD"
+    let password = c.arg(2)
+    let source = c.arg(3)
+    let generated = false
+    if mode == "read" {
+        password = c.method(api, "getAuthPassword", [])?
+        if !event_text(c, password)? { password = goal_string(c, c.get(env, key)?)? }
+        source = c.method(api, "getAuthSource", [])?
+    } else if mode == "ensure" {
+        let user = c.method(api, "getUserProvidedPassword", [])?
+        if event_text(c, server_text(c, user)?)? {
+            password = user
+            source = c.string("user-env")?
+        } else {
+            let rotate = core.napi.js_truthy(c.env, c.arg(2))?
+            if !rotate {
+                password = c.method(api, "getAuthPassword", [])?
+                source = server_or(c, c.method(api, "getAuthSource", [])?, c.string("generated")?)?
+            }
+            if rotate || !event_text(c, server_text(c, password)?)? {
+                password = c.call(c.arg(4), c.undefined(), [])?
+                generated = true
+                source = c.string(if rotate { "rotated" } else { "generated" })?
+            }
+        }
+    }
+    if !core.napi.js_is(c.env, source, "shared-service")? { password = server_text(c, password)? }
+    if !event_text(c, password)? { password = c.null(); source = c.null() }
+    if mode != "read" {
+        let _ = c.method(api, "setAuthPassword", [password])?
+        let _ = c.method(api, "setAuthSource", [source])?
+        if missing_value(c, password)? { input_drop(c, env, key)? }
+        else {
+            let values = c.object()?
+            c.set(values, key, password)?
+            let _ = c.call(c.arg(5), c.undefined(), [env, values])?
+        }
+        let _ = c.method(api, "syncToHmrState", [])?
+        if generated {
+            let verb = if core.napi.js_is(c.env, source, "rotated")? { "Rotated" } else { "Generated" }
+            let _ = c.method(core.napi.js_global(c.env, "console")?, "log", [c.string("$verb secure password for managed local OpenCode instance")?])?
+        }
+    }
+    password
+}
+
+pub fn core_watch_disabled(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in ["OPENCODE_FILEWATCHER_DISABLE", "OPENCODE_DISABLE_FILEWATCHER", "OPENCODE_EXPERIMENTAL_DISABLE_FILEWATCHER"] {
+        let value = c.get(c.arg(0), key)?
+        if missing_value(c, value)? { continue }
+        return c.boolean(core.napi.js_is(c.env, value, "1")? || core.napi.js_is(c.env, c.method(value, "toLowerCase", [])?, "true")?)
+    }
+    c.boolean(false)
+}
+
+pub fn core_server_waiting(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    if core.napi.js_type(c.env, state)? is .Text {
+        let path = c.text(state)?
+        for prefix in ["/themes/custom", "/push", "/config/agents", "/config/opencode-resolution", "/config/settings", "/config/skills"] {
+            if path.starts_with(prefix) { return c.null() }
+        }
+        if path == "/config/reload" || path == "/health" { return c.null() }
+        if path == "/event" { return c.string("events")? }
+        if path == "/session" || path.starts_with("/session/") {
+            return c.string(if core.napi.js_is_true(c.env, c.method(c.arg(1), "test", [state])?)? { "session-messages" } else { "session" })?
+        }
+        return c.string("other")?
+    }
+    if !c.ct(c.get(state, "openCodePort")?)? || c.ct(c.get(state, "isRestartingOpenCode")?)? { return c.boolean(true) }
+    if c.ct(c.get(state, "isOpenCodeReady")?)? { return c.boolean(false) }
+    // Callers may leave the grace period unset, so both sides are coerced like the JavaScript comparison.
+    let since = c.get(state, "openCodeNotReadySince")?
+    if core.napi.js_same(c.env, since, c.number(0.0)?)? { return c.boolean(true) }
+    let number = c.cg("Number")?
+    let start = core.napi.js_f64(c.env, c.call(number, c.undefined(), [since])?)?
+    let limit = core.napi.js_f64(c.env, c.call(number, c.undefined(), [c.arg(2)])?)?
+    c.boolean(core.napi.js_f64(c.env, c.arg(1))? - start < limit)
+}
+
+pub fn core_server_resolution(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.arg(0)
+    let state = c.method(api, "getResolvedState", [])?
+    let resolved = server_or(c, c.get(state, "resolvedOpencodeBinary")?, c.null())?
+    let source = server_or(c, c.get(state, "resolvedOpencodeBinarySource")?, c.null())?
+    let detected = c.arg(2)
+    let raw = c.arg(3)
+    let spec = if event_text(c, resolved)? { c.method(api, "resolveManagedOpenCodeLaunchSpec", [resolved])? } else { c.null() }
+    let out = c.object()?
+    let configured = c.arg(1)
+    c.set(out, "configured", if core.napi.js_type(c.env, configured)? == .Text { configured } else { c.null() })?
+    c.set(out, "resolved", resolved)?
+    c.set(out, "resolvedDir", if event_text(c, resolved)? { c.method(c.get(api, "path")?, "dirname", [resolved])? } else { c.null() })?
+    c.set(out, "source", source)?
+    c.set(out, "detectedNow", detected)?
+    if event_text(c, resolved)? && core.napi.js_same(c.env, resolved, detected)? && core.napi.js_is(c.env, raw, "env")? && event_text(c, source)? { raw = source }
+    c.set(out, "detectedSourceNow", raw)?
+    c.set(out, "launchBinary", server_or(c, event_field(c, spec, "binary")?, c.null())?)?
+    c.set(out, "launchArgs", server_or(c, event_field(c, spec, "args")?, core.napi.js_list(c.env, [])?)?)?
+    c.set(out, "launchWrapperType", server_or(c, event_field(c, spec, "wrapperType")?, c.null())?)?
+    c.set(out, "viaWsl", c.boolean(false))?
+    for key in ["wslBinary", "wslPath", "wslDistro"] { c.set(out, key, c.null())? }
+    c.set(out, "node", server_or(c, c.get(state, "resolvedNodeBinary")?, c.null())?)?
+    c.set(out, "bun", server_or(c, c.get(state, "resolvedBunBinary")?, c.null())?)?
+    out
+}

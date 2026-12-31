@@ -1,0 +1,196 @@
+namespace core
+
+priv fn fgx_string(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_type(c.env, value)? is .Text
+}
+
+priv fn fgx_optional(c: Call, obj: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = forge_field(c, obj, key)?
+    if forge_text(c, value)?.trim().is_empty() { c.null() } else { value }
+}
+
+priv fn fgx_absent(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_type(c.env, value)? is .Undefined
+}
+
+pub fn fgx_request(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let body = c.arg(0)
+    if !fgm_shape(c, body, ["contexts", "kind"], ["state", "people", "labels", "query", "cursor"])? { return c.null() }
+    let contexts = c.get(body, "contexts")?
+    let kind = forge_word(c, body, "kind")?
+    if !core.napi.js_is_array(c.env, contexts)? || (kind != "issue" && kind != "pull" && kind != "discussion") { return c.null() }
+    let out = c.object()?
+    let seen = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    let unique: Vec<u64> = []
+    let directories: Vec<u64> = []
+    for entry in fg_items(c, contexts)? {
+        if !fgm_shape(c, entry, ["directory", "repositoryId", "provider", "instance", "accountId", "bindingRevision", "primaryRemote"], [])? ||
+            !fgm_safe(c, c.get(entry, "bindingRevision")?, 0.0)? || !core.napi.js_same(c.env, c.get(entry, "provider")?, c.arg(1))? { return c.null() }
+        for key in ["repositoryId", "provider", "instance", "accountId", "primaryRemote"] {
+            if forge_word(c, entry, key)?.is_empty() { return c.null() }
+        }
+        let name = forge_word(c, entry, "directory")?.trim()
+        if name.is_empty() { return c.null() }
+        let dir = c.string(name)?
+        directories.push(dir)
+        if core.napi.js_is_true(c.env, c.method(seen, "has", [dir])?)? { continue }
+        let _ = c.method(seen, "add", [dir])?
+        let context = fg_pick(c, entry, ["directory", "repositoryId", "provider", "instance", "accountId", "bindingRevision", "primaryRemote"])?
+        c.set(context, "directory", dir)?
+        unique.push(context)
+        if unique.len() > 100 { return c.null() }
+    }
+    c.set(out, "contexts", core.napi.js_list(c.env, unique)?)?
+    c.set(out, "kind", c.get(body, "kind")?)?
+    for key in ["state", "people", "labels", "query", "cursor"] {
+        if !core.napi.js_own(c.env, body, key)? { continue }
+        let value = c.get(body, key)?
+        if !fgx_absent(c, value)? {
+            let valid = match key {
+                "state" => match forge_text(c, value)? { "open" | "closed" | "merged" | "all" | "unanswered" => true, _ => false },
+                "people" => match forge_text(c, value)? { "any" | "assigned" | "created" | "reviewRequested" => true, _ => false },
+                "labels" => core.napi.js_is_array(c.env, value)? && core.napi.js_len(c.env, value)? == 0,
+                "cursor" => !git_present(c, value)? || (fgx_string(c, value)? && fgs_length(c, value)? <= 100000.0),
+                _ => fgx_string(c, value)?,
+            }
+            if !valid { return c.null() }
+            if key == "labels" { value = core.napi.js_list(c.env, [])? }
+        }
+        c.set(out, key, value)?
+    }
+    c.set(out, "directories", core.napi.js_list(c.env, directories)?)?
+    out
+}
+
+priv fn fgx_valid_item(c: Call, raw: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !fg_plain(c, raw)? || !fgm_safe(c, c.get(raw, "number")?, -9007199254740991.0)? ||
+        forge_word(c, raw, "title")?.trim().is_empty() || forge_word(c, raw, "html_url")?.trim().is_empty() ||
+        !fgx_string(c, c.get(raw, "state")?)? { return false }
+    for field in ["body", "created_at", "updated_at"] {
+        let v = c.get(raw, field)?
+        if git_present(c, v)? && !fgx_string(c, v)? { return false }
+    }
+    let labels = c.get(raw, "labels")?
+    !git_present(c, labels)? || core.napi.js_is_array(c.env, labels)?
+}
+
+priv fn fgx_head_repo(c: Call, repo: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let owner = forge_word(c, forge_field(c, repo, "owner")?, "login")?.trim()
+    let name = forge_word(c, repo, "name")?.trim()
+    let url = forge_word(c, repo, "html_url")?.trim()
+    if owner.is_empty() || name.is_empty() || url.is_empty() { return c.null() }
+    let out = c.object()?
+    c.set(out, "owner", c.string(owner)?)?
+    c.set(out, "repo", c.string(name)?)?
+    c.set(out, "url", c.string(url)?)?
+    for key in ["clone_url", "ssh_url"] {
+        let value = c.get(repo, key)?
+        if git_present(c, value)? && !fgx_string(c, value)? { return c.null() }
+        fg_if(c, out, if key == "clone_url" { "cloneUrl" } else { "sshUrl" }, fgx_optional(c, repo, key)?)?
+    }
+    out
+}
+
+priv fn fgx_author(c: Call, user: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let login = fgx_optional(c, user, "login")?
+    let avatar = forge_field(c, user, "avatar_url")?
+    if !git_present(c, login)? || (git_present(c, avatar)? && !fgx_string(c, avatar)?) { return c.null() }
+    let out = fg_pick(c, user, ["login"])?
+    fg_if(c, out, "avatarUrl", fgx_optional(c, user, "avatar_url")?)?
+    out
+}
+
+priv fn fgx_labels(c: Call, labels: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out: Vec<u64> = []
+    for label in fg_items(c, labels)? {
+        let name = forge_word(c, label, "name")?.trim()
+        let color = forge_field(c, label, "color")?
+        if name.is_empty() || (git_present(c, color)? && !fgx_string(c, color)?) { continue }
+        let row = c.object()?
+        c.set(row, "name", c.string(name)?)?
+        if !forge_text(c, color)?.trim().is_empty() { c.set(row, "color", git_replace(c, color, "^#", "", c.string("")?)?)? }
+        out.push(row)
+    }
+    core.napi.js_list(c.env, out)?
+}
+
+pub fn fgx_reference(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.arg(0)
+    let repo = c.arg(1)
+    let pull = core.napi.js_is_true(c.env, c.arg(3))?
+    if !fgx_valid_item(c, raw)? || (!pull && git_present(c, c.get(raw, "pull_request")?)?) { return c.null() }
+    let state = forge_word(c, raw, "state")?
+    if pull && fg_yes(c, raw, "merged")? { state = "merged" }
+    if state != "open" && state != "closed" && !(pull && state == "merged") { return c.null() }
+    let out = c.object()?
+    let title = c.string(forge_word(c, raw, "title")?.trim())?
+    c.set(out, "kind", c.string(if pull { "pull" } else { "issue" })?)?
+    c.set(out, "number", c.get(raw, "number")?)?
+    c.set(out, "title", title)?
+    c.set(out, "url", c.string(forge_word(c, raw, "html_url")?.trim())?)?
+    let body = c.string(forge_word(c, raw, "body")?)?
+    let truncated = fgs_length(c, body)? > 20000.0
+    c.set(out, "body", if truncated { c.method(body, "slice", [c.number(0.0)?, c.number(20000.0)?])? } else { body })?
+    c.set(out, "bodyTruncated", c.boolean(truncated))?
+    c.set(out, "createdAt", fgx_optional(c, raw, "created_at")?)?
+    c.set(out, "updatedAt", fgx_optional(c, raw, "updated_at")?)?
+    c.set(out, "author", fgx_author(c, c.get(raw, "user")?)?)?
+    c.set(out, "labels", fgx_labels(c, c.get(raw, "labels")?)?)?
+    let comments = c.get(raw, "comments")?
+    c.set(out, "commentCount", if fgm_safe(c, comments, -9007199254740991.0)? { comments } else { c.number(0.0)? })?
+    let source = fg_pick(c, repo, ["owner"])?
+    c.set(source, "repo", c.get(repo, "name")?)?
+    c.set(source, "source", c.get(repo, "source")?)?
+    c.set(out, "sourceRepo", source)?
+    c.set(out, "state", c.string(if !pull && state == "closed" { "completed" } else { state })?)?
+    if pull {
+        let head = c.get(raw, "head")?
+        let branch = fgx_optional(c, head, "ref")?
+        let base = fgx_optional(c, c.get(raw, "base")?, "ref")?
+        let sha = fgx_optional(c, head, "sha")?
+        if !git_present(c, branch)? || !git_present(c, base)? || !git_present(c, sha)? { return c.null() }
+        c.set(out, "draft", c.boolean(fg_yes(c, raw, "draft")? || tea_draft(c, title)?))?
+        c.set(out, "head", branch)?
+        c.set(out, "base", base)?
+        c.set(out, "headSha", sha)?
+        c.set(out, "headRepo", fgx_head_repo(c, c.get(head, "repo")?)?)?
+    }
+    c.set(out, "directory", c.arg(2))?
+    out
+}
+
+pub fn fgx_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let cause = c.arg(0)
+    let failure = c.object()?
+    let status = c.null()
+    if fg_plain(c, cause)? {
+        for key in ["status", "response", "code", "name", "sourceControlAccountUnavailable", "sourceControlIdentity", "sourceControlPersistedAccount"] {
+            let value = c.get(cause, key)?
+            if fgx_absent(c, value)? && !core.napi.js_own(c.env, cause, key)? { continue }
+            if key == "status" {
+                if fgm_safe(c, value, -9007199254740991.0)? { status = value } else { value = c.undefined() }
+            } else if key == "response" {
+                if fg_plain(c, value)? {
+                    let response = c.object()?
+                    if core.napi.js_own(c.env, value, "status")? {
+                        let code = c.get(value, "status")?
+                        if !fgm_safe(c, code, -9007199254740991.0)? { code = c.undefined() }
+                        if !git_present(c, status)? && git_present(c, code)? { status = code }
+                        c.set(response, "status", code)?
+                    }
+                    value = response
+                } else { value = c.undefined() }
+            } else if key == "sourceControlIdentity" {
+                if fgx_string(c, forge_field(c, value, "instance")?)? && fgx_string(c, forge_field(c, value, "accountId")?)? {
+                    value = fg_pick(c, value, ["instance", "accountId"])?
+                } else { value = c.undefined() }
+            } else if key == "sourceControlPersistedAccount" {
+                if !(core.napi.js_type(c.env, value)? is .Bool) { value = c.undefined() }
+            } else if key != "sourceControlAccountUnavailable" && !fgx_string(c, value)? { value = c.undefined() }
+            c.set(failure, key, value)?
+        }
+    }
+    c.set(failure, "upstreamStatus", status)?
+    c.set(failure, "code", c.string(forge_word(c, failure, "code")?)?)?
+    failure
+}

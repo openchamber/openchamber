@@ -1,0 +1,3 @@
+namespace ocprojects
+
+priv fn absolute(path: str) -> bool { ocdirlock.absolute(path) }

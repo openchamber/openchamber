@@ -1,0 +1,4 @@
+git.pinChange git_pin_change call
+git.titleChange git_title_change call
+git.generatedName git_generated_name call
+git.trackTopology git_track_topology call

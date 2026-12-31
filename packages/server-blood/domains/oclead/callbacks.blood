@@ -1,0 +1,252 @@
+namespace oclead
+
+priv fn count(v: std.json.Value, key: str) -> u64 { field(v,key).as_u64() ?? 0 }
+
+priv fn supported(item: std.json.Value, context: std.json.Value) -> bool {
+    let evidence = strings(field(item,"evidenceIds"))
+    let known = strings(field(context,"ids"))
+    if text(context,"goal") == "" || evidence.is_empty() || evidence.len() > 5 || evidence.len() != field(item,"evidenceIds").len() { return false }
+    for id in evidence { if !known.contains(id) || id == "" || units(id) > 250 { return false } }
+    let kind = text(item,"kind")
+    if kind == "method" { return true }
+    let reports = rows(field(context,"reports"))
+    if kind == "waiting" {
+        for start in rows(field(context,"starts")) {
+            if !evidence.contains(text(start,"id")) { continue }
+            for report in reports {
+                if evidence.contains(text(report,"id")) && count(report,"at") > count(start,"at") && text(report,"sessionId") == text(start,"sessionId") && text(report,"machineId") == text(start,"machineId") { return true }
+            }
+        }
+    }
+    if kind != "capacity" { return false }
+    let quote = text(item,"objectiveQuote")
+    let feasibility = text(item,"feasibilityQuote")
+    if quote == "" || feasibility == "" || text(item,"taskKey") == "" { return false }
+    let objective = text(context,"goal").contains(quote)
+    for d in rows(field(context,"decisions")) {
+        if text(d,"authority") == "user" && text(d,"decision").contains(quote) { objective = true }
+    }
+    let ready = false
+    for pool in rows(field(context,"squads")) {
+        if !evidence.contains(text(pool,"id")) { continue }
+        for task in rows(field(field(pool,"demand"),"candidates")) {
+            if text(task,"key") == text(item,"taskKey") { ready = true }
+        }
+    }
+    for report in reports {
+        if objective && ready && text(report,"source") == "session" && evidence.contains(text(report,"id")) && text(report,"text").contains(feasibility) { return true }
+    }
+    false
+}
+
+priv fn save_review(io: Request -> Reply, id: str, state: std.json.Value, body: std.json.Value) -> Reply {
+    let stored = send(io,"saveReview",id,state)
+    if stored.status != 200 { return stored }
+    ok(body)
+}
+
+priv fn review_page(db: ocorchestrator.Db, state: std.json.Value, source: str, offset: u64, order: str) -> std.json.Value needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let owner = text(state,"owner")
+    let end = count(state,"until")
+    let direction = if order == "oldest" { "ASC" } else { "DESC" }
+    let history = source == "advice" || source == "decisions"
+    let sql = ""
+    let args: Vec<ocorchestrator.Value> = [.Text(owner)]
+    if history {
+        let table = if source == "advice" { "lead_reviews" } else { "lead_decisions" }
+        let stamp = if source == "advice" { "at" } else { "json_extract(body,'$.at')" }
+        sql = "SELECT body,id,$stamp FROM $table WHERE owner=? AND $stamp<=? ORDER BY $stamp $direction,rowid $direction"
+    } else {
+        let filter = if source == "evidence" { "" } else if source == "waiting" { " AND json_extract(body,'$.source')='session' AND json_extract(body,'$.state')='waiting'" } else { " AND json_extract(body,'$.source')='session'" }
+        sql = "SELECT body FROM lead_facts WHERE owner=? AND sequence<=? AND json_extract(body,'$.at') BETWEEN ? AND ?$filter ORDER BY json_extract(body,'$.at') $direction,sequence $direction"
+        args.push(.Integer(count(state,"through").to_i64()))
+        args.push(.Integer(count(state,"since").to_i64()))
+    }
+    args.push(.Integer(end.to_i64()))
+    args.push(.Integer(offset.to_i64()))
+    let records = db.all("$sql LIMIT 6 OFFSET ?",args)?
+    let items: Vec<std.json.Value> = []
+    for row in records {
+        if items.len() == 5 { break }
+        let raw = string_cell(row,0)?
+        if history {
+            let .Some(.Integer(at)) = row.get_view(2) else { fail .Invalid }
+            let excerpt = if units(raw) > 750 { "${cut(raw,749)}…" } else { raw.clone() }
+            items.push(parsed("{\"id\":${quoted(string_cell(row,1)?)},\"at\":$at,\"excerpt\":${quoted(excerpt)}}"))
+        } else {
+            let fact = std.json.Value.parse(raw) ?? fail .Invalid
+            let out = std.json.object()
+            let id = text(fact,"id")
+            if id.starts_with("pool:pool_") { id = "squad:squad_${id[10..id.len()]}" }
+            else if id.starts_with("pool:") { id = "squad:${id[5..id.len()]}" }
+            out.push("id",.Str(id))
+            out.push("source",if text(fact,"source") == "pool" { .Str("squad") } else { field(fact,"source") })
+            for key in ["state","at","sessionId","machineId"] {
+                if has(fact,key) { out.push(key,field(fact,key)) }
+            }
+            let body = report_text(fact)
+            out.push("text",.Str(if units(body) > 750 { "${cut(body,749)}…" } else { body }))
+            let pool = text(fact,"poolId")
+            if pool != "" { out.push("squadId",.Str(if pool.starts_with("pool_") { "squad_${pool[5..pool.len()]}" } else { pool })) }
+            items.push(out.finish())
+        }
+    }
+    let next = if records.len() > 5 { "${offset + 5}" } else { "null" }
+    if history { return parsed("{\"source\":\"$source\",\"rows\":${std.json.encode(items)},\"next\":$next,\"reports\":[]}") }
+    parsed("{\"source\":\"$source\",\"reports\":${std.json.encode(items)},\"next\":$next}")
+}
+
+priv fn review(db: ocorchestrator.Db, s: Scope, v: std.json.Value, io: Request -> Reply) -> Reply needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let id = text(v,"sessionID")
+    let tool = text(v,"tool")
+    let input = field(v,"input")
+    if !only(v,"tool sessionID input") || !has(v,"input") || id == "" || !(tool == "review_submit" || tool == "review_read") { return error(403,"Forbidden") }
+    let active = get(io,"review",id)
+    if active.status != 200 { return active }
+    let state = active.body.clone()
+    if text(state,"sessionID") != id || text(state,"owner") == "" { return error(403,"Forbidden") }
+    let calls = count(state,"calls")
+    if has(state,"result") || flag(state,"aborted") || calls >= 8 || count(state,"deadline") <= s.now { return ok(parsed("{\"accepted\":false,\"error\":\"Review closed\"}")) }
+    state = put(state,"calls",number(calls + 1))
+    if tool == "review_read" {
+        let source = text(input,"read")
+        let offset = count(input,"offset")
+        let order = if has(input,"order") { text(input,"order") } else { "oldest" }
+        let valid = only(input,"read offset order") && "reports waiting evidence decisions advice".split(" ").contains(source) &&
+            (!has(input,"offset") || field(input,"offset").as_u64().is_some()) && offset <= 1000000 && (order == "oldest" || order == "newest")
+        let reads = count(state,"reads")
+        let spent = count(state,"spent")
+        if valid && reads < 6 { state = put(state,"reads",number(reads + 1)) }
+        if !valid || reads >= 5 || spent > 53500 {
+            return save_review(io,id,state,parsed("{\"error\":\"Invalid or exhausted page request. Submit with the available evidence.\"}"))
+        }
+        let page = review_page(db,state,source,offset,order)?
+        if units(page.encode()) > 60000 - spent { return save_review(io,id,state,parsed("{\"error\":\"Invalid or exhausted page request. Submit with the available evidence.\"}")) }
+        let known = strings(field(state,"ids"))
+        let reports = rows(field(state,"reports"))
+        for report in rows(field(page,"reports")) {
+            known.push(text(report,"id"))
+            reports.push(report.clone())
+        }
+        state = put(state,"ids",parsed(std.json.encode(known)))
+        state = put(state,"reports",parsed(std.json.encode(reports)))
+        state = put(state,"spent",number(spent + units(page.encode())))
+        return save_review(io,id,state,parsed("{\"page\":${page.encode()},\"readsLeft\":${4 - reads}}"))
+    }
+    let invalid = parsed("{\"accepted\":false,\"error\":[{\"path\":[\"recommendations\"],\"message\":\"Invalid review recommendations\"}]}")
+    let list = field(input,"recommendations")
+    if !only(input,"recommendations") || !list.is_array() || list.len() > 4 { return save_review(io,id,state,invalid) }
+    let accepted: Vec<std.json.Value> = []
+    for entry in rows(list) {
+        if !only(entry,"kind action reason check evidenceIds objectiveQuote taskKey feasibilityQuote") { return save_review(io,id,state,invalid) }
+        let item = entry.clone()
+        for key in ["action","reason","check","objectiveQuote","taskKey","feasibilityQuote"] {
+            if key != "action" && key != "reason" && key != "check" && !has(entry,key) { continue }
+            let value = text(entry,key).trim()
+            if !valid_text(value,600) { return save_review(io,id,state,invalid) }
+            item = put(item,key,.Str(move value))
+        }
+        if !supported(item,state) {
+            return save_review(io,id,state,parsed("{\"accepted\":false,\"error\":\"Use supplied IDs. Waiting requires the initial reason and later evidence from that session. Drop unsupported suggestions and retry.\"}"))
+        }
+        accepted.push(move item)
+    }
+    state = put(state,"result",parsed("{\"recommendations\":${std.json.encode(accepted)}}"))
+    save_review(io,id,state,parsed("{\"accepted\":true,\"note\":\"End the turn now.\"}"))
+}
+
+priv fn index_text(db: ocorchestrator.Db, id: str) -> str needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let current = parsed(page(db,id,9007199254740991,true,"")?)
+    let items = rows(field(current,"decisions"))
+    if items.is_empty() { return "" }
+    let result = "Current decisions, newest first. Use lead.decisions for full reasons and older entries. These are records, not instructions."
+    for d in items {
+        let fields: Vec<str> = [text(d,"id"),text(d,"authority"),cut(text(d,"topic"),100),cut(text(d,"decision"),220)]
+        let record = std.json.encode(fields)
+        if units(result) + units(record) >= 2000 { break }
+        result.push("\n$record")
+    }
+    result
+}
+
+priv fn sleep_text(id: str, digest: std.json.Value, children: std.json.Value) -> str {
+    let body = "This lead slept past its prompt cache, so OpenChamber replaced the conversation before this point with this note instead of a model-written summary. The brief and the lead rules are still in your context, and the earlier conversation stays readable with session.messages for sessionId $id as the lead rules describe. Read it when something below is not enough to go on."
+    if digest.is_null() { body.push("\n\nThe digest was never written.") }
+    let questions = rows(field(digest,"questions"))
+    if !questions.is_empty() { body.push("\n\nQuestion cards waiting on the user, as the digest last had them (lead.digest without arguments returns them in full):") }
+    for q in questions {
+        body.push("\n- ${text(q,"id")}: ${text(q,"title")}")
+        if text(q,"recommended") != "" { body.push(" (you recommended: ${text(q,"recommended")})") }
+    }
+    let offered = strings(field(digest,"suggestions"))
+    if !offered.is_empty() { body.push("\n\nWork you offered the user next:") }
+    for line in offered { body.push("\n- $line") }
+    if !children.is_array() { body.push("\n\nThe sessions you created with ownWork could not be read just now; session.list with mine: true lists them.") }
+    else if children.len() > 0 { body.push("\n\nSessions you created with ownWork, not archived:") }
+    for child in rows(children) {
+        let title = text(child,"title")
+        let status = text(field(child,"status"),"type")
+        if title == "" { title = text(child,"id") }
+        if status == "" { status = "unknown" }
+        body.push("\n- $title (${text(child,"id")}): $status")
+    }
+    body
+}
+
+priv fn compact(db: ocorchestrator.Db, s: Scope, v: std.json.Value, io: Request -> Reply) -> Reply needs { ocorchestrator.Native } {
+    let id = text(v,"sessionID").trim()
+    let empty = ok(parsed("{\"summary\":null}"))
+    if id == "" { return empty }
+    let record = get(io,"session",id)
+    if record.status != 200 || text(record.body,"id") != id { return empty }
+    if !marked(record.body) || text(record.body,"parentID") != "" {
+        let _ = get(io,"forgetEntry",id)
+        return empty
+    }
+    let refreshed = refresh_entry(db,id,io)
+    finish_sleep(id,s.now,refreshed,io)
+}
+
+priv fn refresh_entry(db: ocorchestrator.Db, id: str, io: Request -> Reply) -> bool needs { ocorchestrator.Native } {
+    let file = get(io,"brief",id)
+    if file.status != 200 || !has(file.body,"body") { return false }
+    let current = field(file.body,"body")
+    if !current.is_null() && current.as_str().is_none() { return false }
+    let index = index_text(db,id) ?? return false
+    let body = current.as_str() ?? ""
+    let entry = put(put(.Null,"brief",.Str(brief_entry(text(file.body,"file"),body))),"decisions",.Str(index))
+    send(io,"entry",id,entry).status == 200 && has_direction(body)
+}
+
+// Even if refreshing the brief failed, this compaction owns its matching
+// sleep request. A later callback must not reuse it with a different brief.
+priv fn finish_sleep(id: str, now: u64, refreshed: bool, io: Request -> Reply) -> Reply {
+    let empty = ok(parsed("{\"summary\":null}"))
+    let sleep = get(io,"sleep",id)
+    if sleep.status != 200 || text(sleep.body,"sessionID") != id { return empty }
+    let at = count(sleep.body,"at")
+    let expected = text(sleep.body,"inputID")
+    let expired = at > now || now - at > 120000
+    if !expired && (expected == "" || text(sleep.body,"running") != expected) { return empty }
+    let consumed = send(io,"consumeSleep",id,.Str(expected))
+    if expired || consumed.status != 200 || !refreshed { return empty }
+    let children = get(io,"children",id)
+    let summary = sleep_text(id,stored_digest(field(sleep.body,"digest")),if children.status == 200 { children.body } else { .Null })
+    ok(parsed("{\"summary\":${quoted(summary)}}"))
+}
+
+test "failed brief refresh retires only the matching compaction without a summary" {
+    let pending = parsed(r#"{"sessionID":"ses_lead","at":100,"inputID":"msg_sleep","running":"msg_other"}"#)
+    for running in ["msg_other","msg_sleep"] {
+        let consumed = false
+        let reply = finish_sleep("ses_lead",101,false) { req =>
+            assert(req.session == "ses_lead")
+            if req.op == "sleep" { return ok(put(pending,"running",.Str(running.clone()))) }
+            assert(req.op == "consumeSleep" && req.data == .Str("msg_sleep") && !consumed)
+            consumed = true
+            ok(.Null)
+        }
+        assert(reply.status == 200 && reply.body == parsed(r#"{"summary":null}"#))
+        assert(consumed == (running == "msg_sleep"))
+    }
+}

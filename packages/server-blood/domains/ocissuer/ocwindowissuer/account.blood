@@ -1,0 +1,96 @@
+namespace ocwindowissuer
+
+// The dispatcher records the matched method and route template before
+// entering the handler. IDs, state and origin come from its private records.
+pub struct Event {
+    pub policy: ocpolicy.Evidence,
+    pub dispatch: str,
+    pub origin: ocissuer.Origin,
+    pub resource: ocissuer.Resource,
+    pub method: str = "",
+    pub route: str = "",
+}
+
+pub service Events {
+    fn current() -> Option<Vec<Event>>;
+}
+
+pub service Core {
+    fn current(pid: u64, generation: str) -> bool;
+    fn before(execution: str, session: str, call: str) -> bool;
+}
+
+priv fn executing(event: Event, generation: str) -> bool needs { Core } {
+    let .Plugin { session, call, execution, action, pid, generation: peer } = event.origin else { return true }
+    let .Invocation { session: bound, call: token, execution: instance } = event.resource else { return false }
+    if pid == 0 || peer != generation || event.policy.scope.action != action ||
+        session != event.policy.scope.session || session != bound || token != call ||
+        execution != instance || call.trim().is_empty() || execution.trim().is_empty() { return false }
+    Core.current(pid, peer) && Core.before(execution, session, call) && Core.current(pid, peer)
+}
+
+priv fn matched(event: Event) -> bool {
+    let action = event.policy.scope.action
+    if !(event.origin is .Window) { return event.method == "" && event.route == "" }
+    let tasks = "/api/projects/:projectId/scheduled-tasks"
+    let route = match action {
+        "lead.poolDetails" => "POST /api/openchamber/control",
+        "wait.list" => "GET /api/extension-waits",
+        "wait.delete" => "DELETE /api/extension-waits/sessions/:sessionID",
+        "render.later" => "GET /api/openchamber/render/later",
+        "render.answer" => "POST /api/openchamber/render/answer",
+        "secret.fields" => "GET /api/openchamber/secret/fields",
+        "secret.answer" => "POST /api/openchamber/secret/answer",
+        "secret.forget-saved" => "POST /api/openchamber/secret/forget-saved",
+        "schedule.list" => "GET $tasks",
+        "schedule.status" => "GET /api/openchamber/scheduled-tasks/status",
+        "schedule.counts" => "GET /api/openchamber/scheduled-tasks/counts",
+        "schedule.create" | "schedule.update" => "PUT $tasks",
+        "schedule.delete" => "DELETE $tasks/:taskId",
+        "schedule.run" => "POST $tasks/:taskId/run",
+        "schedule.eligible" => "POST $tasks/targets/eligible",
+        "schedule.loop.patch" => "PATCH $tasks/:taskId/loop-file",
+        "schedule.loop.delete" => "DELETE $tasks/:taskId/loop-file",
+        _ => return false,
+    }
+    !event.method.contains(" ") && "${event.method} ${event.route}" == route
+}
+
+pub layer Account(profile: str, bearer: str): ocissuer.Source
+    needs { std.sys.Fs, std.sys.Clock, ocprincipal.Native, ocprincipal.Policy, oclivemembers.Source, Events, Core } {
+    fn principal() -> Option<ocpolicy.Principal> {
+        provide { oclivemembers.Adapter } { ocprincipal.resolve(profile, bearer) }
+    }
+    fn evidence(target: ocauthority.Scope) -> Option<ocissuer.Evidence> {
+        let bound = oclivemembers.Source.binding()?
+        let events = Events.current()?
+        if events.is_empty() || events.len() > 32 { return .None }
+        let live = provide { oclivemembers.Adapter } { ocprincipal.Host.current(target.owner) }
+        let .Some(owner) = live else { return .None }
+        if !owner.devices.contains(target.device) || bound.machine != target.machine ||
+            bound.runtime != target.runtime || bound.space != target.space ||
+            oclivemembers.Source.binding()? != bound { return .None }
+        let result: Option<ocissuer.Evidence> = .None
+        for event in events {
+            if event.policy.scope != target { continue }
+            if result.is_some() || !matched(event) || !executing(event, bound.generation) { return .None }
+            if event.resource is .Import { count, .. } {
+                if count != events.len() { return .None }
+            }
+            result = .Some(ocissuer.Evidence {
+                policy: event.policy.clone(), generation: bound.generation.clone(), epoch: owner.epoch,
+                head: owner.head.clone(), dispatch: event.dispatch.clone(),
+                origin: event.origin.clone(), resource: event.resource.clone(),
+            })
+        }
+        let current = provide { oclivemembers.Adapter } { ocprincipal.resolve(profile, bearer) }
+        let .Some(principal) = current else { return .None }
+        let id = ocpolicy.identity(principal)?
+        if id.owner != target.owner || id.device != target.device || id.machine != target.machine ||
+            id.runtime != target.runtime || id.space != target.space || oclivemembers.Source.binding()? != bound { return .None }
+        let latest = provide { oclivemembers.Adapter } { ocprincipal.Host.current(target.owner) }
+        let .Some(after) = latest else { return .None }
+        if owner.head != after.head || owner.epoch != after.epoch { return .None }
+        result
+    }
+}

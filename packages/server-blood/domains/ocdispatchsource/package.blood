@@ -1,0 +1,7 @@
+Package {
+    name: "ocdispatchsource"
+    deps: [
+        Dep { name: "ocauthority" }
+        Dep { name: "ocissuer", caps: [.Fs,.Random] }
+    ]
+}

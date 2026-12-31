@@ -1,0 +1,192 @@
+
+:where(:root) { accent-color: var(--surface-foreground, var(--oc-fg, inherit)); caret-color: var(--primary, var(--oc-primary, currentColor)); }
+:root {
+  --oc-sdk-ink: var(--surface-background, var(--oc-bg, transparent));
+  --oc-sdk-danger-ink: var(--surface-background, var(--oc-bg, transparent));
+  --oc-sdk-danger-away: var(--status-error, var(--oc-error, red));
+  --oc-sdk-edge: color-mix(in srgb, var(--surface-foreground, var(--oc-fg, inherit)) 8%, transparent);
+  --oc-sdk-field-bg: var(--surface-elevated, var(--oc-elevated, transparent));
+  --oc-sdk-raised-bg: var(--surface-background, var(--oc-bg, transparent));
+  --oc-sdk-raised-lift: 0 1px 2px 0 rgb(0 0 0 / 0.07);
+  --oc-sdk-trigger: 6%;
+  --oc-sdk-trigger-hover: 9%;
+  --oc-sdk-trigger-open: 11%;
+  --oc-sdk-float-surface: var(--surface-background, var(--oc-bg, transparent));
+  --oc-sdk-float-fg: var(--surface-foreground, var(--oc-fg, inherit));
+  --oc-sdk-float-muted: color-mix(in srgb, var(--surface-foreground, var(--oc-fg, inherit)) 25%, var(--surface-muted-foreground, var(--oc-muted, gray)));
+  --oc-sdk-float-opacity: 86%;
+  --oc-sdk-float-filter: blur(22px) brightness(1.15) saturate(1.2);
+  --oc-sdk-float-edge: rgb(0 0 0 / 0.09);
+  --oc-sdk-float: 0 2px 6px -2px rgb(0 0 0 / 0.07), 0 16px 36px -10px rgb(0 0 0 / 0.16);
+}
+:root[data-oc-theme="dark"] {
+  --oc-sdk-edge: color-mix(in srgb, var(--surface-foreground, var(--oc-fg, inherit)) 8%, transparent);
+  --oc-sdk-field-bg: color-mix(in srgb, var(--surface-background, var(--oc-bg, transparent)) 50%, var(--surface-elevated, var(--oc-elevated, transparent)));
+  --oc-sdk-raised-bg: var(--surface-elevated, var(--oc-elevated, transparent));
+  --oc-sdk-raised-lift: 0 1px 2px 0 rgb(0 0 0 / 0.2);
+  --oc-sdk-trigger: 7%;
+  --oc-sdk-trigger-hover: 10%;
+  --oc-sdk-trigger-open: 12%;
+  --oc-sdk-float-surface: var(--surface-elevated, var(--oc-elevated, transparent));
+  --oc-sdk-float-fg: var(--surface-elevated-foreground, var(--oc-elevated-fg, inherit));
+  --oc-sdk-float-muted: color-mix(in srgb, var(--surface-elevated-foreground, var(--oc-elevated-fg, inherit)) 25%, var(--surface-muted-foreground, var(--oc-muted, gray)));
+  --oc-sdk-float-opacity: 78%;
+  --oc-sdk-float-filter: blur(26px) brightness(0.56) saturate(1.65);
+  --oc-sdk-float-edge: rgb(255 255 255 / 0.07);
+  --oc-sdk-float: 0 2px 6px 0 rgb(0 0 0 / 0.18), 0 18px 44px -10px rgb(0 0 0 / 0.5);
+}
+@supports (color: rgb(from red r g b / 1)) {
+  :root { --oc-sdk-ink: rgb(from var(--surface-background, var(--oc-bg, transparent)) r g b / 1); --oc-sdk-float-surface: rgb(from var(--surface-background, var(--oc-bg, transparent)) r g b / 1); }
+  :root[data-oc-theme="dark"] { --oc-sdk-float-surface: rgb(from var(--surface-elevated, var(--oc-elevated, transparent)) r g b / 1); }
+}
+@supports (color: color(from red xyz-d65 calc(x * 1) y z)) {
+  :root { --oc-sdk-danger-ink: color(from var(--status-error, var(--oc-error, red)) xyz-d65 calc(clamp(0, (0.179 - y) * 99999, 1) * 0.9505) clamp(0, (0.179 - y) * 99999, 1) calc(clamp(0, (0.179 - y) * 99999, 1) * 1.089)); --oc-sdk-danger-away: color(from var(--status-error, var(--oc-error, red)) xyz-d65 calc(clamp(0, (y - 0.179) * 99999, 1) * 0.9505) clamp(0, (y - 0.179) * 99999, 1) calc(clamp(0, (y - 0.179) * 99999, 1) * 1.089)); }
+}
+.oc-sdk { color: var(--surface-foreground, var(--oc-fg, inherit)); font-family: var(--font-sans, var(--oc-font, inherit)); }
+.oc-sdk :focus-visible, .oc-sdk:focus-visible { outline: none; }
+.oc-sdk :where(button, a[href], [role="button"], [role="tab"], [role="option"]):focus-visible, button.oc-sdk:focus-visible { background-image: none; outline: 1.5px solid color-mix(in srgb, var(--surface-foreground, var(--oc-fg, inherit)) 60%, transparent); outline-offset: -1.5px; }
+.oc-sdk-mono { font-family: var(--font-mono, var(--oc-mono, monospace)); }
+.oc-sdk-muted { color: var(--surface-muted-foreground, var(--oc-muted, gray)); }
+
+.oc-sdk[data-tone="success"], .oc-sdk [data-tone="success"] { --oc-sdk-tone: var(--status-success, var(--oc-success, currentColor)); --oc-sdk-tone-text: var(--success-text, var(--oc-success-text, inherit)); }
+.oc-sdk[data-tone="warning"], .oc-sdk [data-tone="warning"] { --oc-sdk-tone: var(--status-warning, var(--oc-warning, currentColor)); --oc-sdk-tone-text: var(--warning-text, var(--oc-warning-text, inherit)); }
+.oc-sdk[data-tone="error"], .oc-sdk [data-tone="error"] { --oc-sdk-tone: var(--status-error, var(--oc-error, currentColor)); --oc-sdk-tone-text: var(--error-text, var(--oc-error-text, inherit)); }
+.oc-sdk[data-tone="info"], .oc-sdk [data-tone="info"] { --oc-sdk-tone: var(--status-info, var(--oc-info, currentColor)); --oc-sdk-tone-text: var(--info-text, var(--oc-info-text, inherit)); }
+.oc-sdk[data-tone="primary"], .oc-sdk [data-tone="primary"] { --oc-sdk-tone: var(--primary, var(--oc-primary, currentColor)); --oc-sdk-tone-text: var(--primary-text, var(--oc-primary-text, inherit)); }
+
+.oc-sdk-btn { border-radius: calc(var(--radius, var(--oc-radius, 9px)) - 2px); transition: background 150ms ease-out, color 150ms ease-out; }
+.oc-sdk-btn[data-size="xs"] { border-radius: calc(var(--radius, var(--oc-radius, 9px)) - 4px); }
+.oc-sdk-btn[data-variant="default"] { color: var(--oc-sdk-ink); background: var(--surface-foreground, var(--oc-fg, inherit)); border-color: transparent; box-shadow: none; }
+.oc-sdk-btn[data-variant="default"]:hover { background: color-mix(in srgb, var(--surface-foreground, var(--oc-fg, inherit)) 90%, var(--oc-sdk-ink)); }
+.oc-sdk-btn[data-variant="default"]:active { background: color-mix(in srgb, var(--surface-foreground, var(--oc-fg, inherit)) 83%, var(--oc-sdk-ink)); }
+.oc-sdk-btn[data-variant="secondary"], .oc-sdk-btn[data-variant="outline"] { background: color-mix(in srgb, var(--surface-foreground, var(--oc-fg, inherit)) 7%, transparent); color: var(--surface-foreground, var(--oc-fg, inherit)); border-color: transparent; box-shadow: none; }
+.oc-sdk-btn[data-variant="outline"] { border-top-color: color-mix(in srgb, var(--surface-foreground, var(--oc-fg, inherit)) 4%, transparent); }
+.oc-sdk-btn[data-variant="secondary"]:hover, .oc-sdk-btn[data-variant="outline"]:hover { background: color-mix(in srgb, var(--surface-foreground, var(--oc-fg, inherit)) 11%, transparent); }
+.oc-sdk-btn[data-variant="secondary"]:active, .oc-sdk-btn[data-variant="outline"]:active, .oc-sdk-btn[data-variant="secondary"][aria-expanded="true"], .oc-sdk-btn[data-variant="outline"][aria-expanded="true"] { background: color-mix(in srgb, var(--surface-foreground, var(--oc-fg, inherit)) 15%, transparent); }
+.oc-sdk-btn[data-variant="ghost"] { background: transparent; color: var(--surface-muted-foreground, var(--oc-muted, gray)); }
+.oc-sdk-btn[data-variant="ghost"]:hover, .oc-sdk-btn[data-variant="ghost"]:active, .oc-sdk-btn[data-variant="ghost"]:focus-visible, .oc-sdk-btn[data-variant="ghost"][aria-expanded="true"] { background: transparent; color: var(--surface-foreground, var(--oc-fg, inherit)); }
+.oc-sdk-btn[data-variant="destructive"] { background: transparent; color: var(--error-text, var(--oc-error-text, inherit)); border-color: transparent; box-shadow: none; }
+.oc-sdk-btn[data-variant="destructive"]:hover { background: transparent; color: color-mix(in srgb, var(--error-text, var(--oc-error-text, inherit)) 78%, var(--surface-foreground, var(--oc-fg, inherit))); }
+.oc-sdk-btn[data-variant="destructive"]:active { background: transparent; color: color-mix(in srgb, var(--error-text, var(--oc-error-text, inherit)) 65%, var(--surface-foreground, var(--oc-fg, inherit))); }
+.oc-sdk-btn[data-variant="destructive-confirm"] { color: var(--oc-sdk-danger-ink); background: var(--status-error, var(--oc-error, red)); border-color: transparent; box-shadow: none; }
+.oc-sdk-btn[data-variant="destructive-confirm"]:hover { background: color-mix(in srgb, var(--status-error, var(--oc-error, red)) 90%, var(--oc-sdk-danger-away)); }
+.oc-sdk-btn[data-variant="destructive-confirm"]:active { background: color-mix(in srgb, var(--status-error, var(--oc-error, red)) 80%, var(--oc-sdk-danger-away)); }
+.oc-sdk-btn[data-variant="default"]:focus-visible, .oc-sdk-btn[data-variant="destructive-confirm"]:focus-visible { outline-offset: 1.5px; }
+
+.oc-sdk-field-note { color: var(--surface-muted-foreground, var(--oc-muted, gray)); }
+.oc-sdk-field[data-invalid="true"] .oc-sdk-field-note { color: var(--error-text, var(--oc-error-text, inherit)); }
+.oc-sdk-input { border-radius: calc(var(--radius, var(--oc-radius, 9px)) - 2px); background: var(--oc-sdk-field-bg); color: var(--surface-elevated-foreground, var(--oc-elevated-fg, inherit)); caret-color: var(--primary, var(--oc-primary, currentColor)); box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--surface-foreground, var(--oc-fg, inherit)) 16%, transparent); }
+.oc-sdk-input::placeholder { color: var(--surface-muted-foreground, var(--oc-muted, gray)); }
+.oc-sdk-input:hover:not(:focus) { background-image: none; }
+.oc-sdk-input:focus, .oc-sdk-input:focus-visible { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--surface-foreground, var(--oc-fg, inherit)) 45%, transparent); }
+.oc-sdk-field[data-invalid="true"] .oc-sdk-input, .oc-sdk-field[data-invalid="true"] .oc-sdk-input:focus { box-shadow: inset 0 0 0 1px var(--status-error, var(--oc-error, red)); }
+.oc-sdk-input[data-mono="true"] { font-family: var(--font-mono, var(--oc-mono, monospace)); }
+
+.oc-sdk-search-icon, .oc-sdk-search[data-active="true"] .oc-sdk-search-icon { color: var(--surface-muted-foreground, var(--oc-muted, gray)); }
+.oc-sdk-search-clear { border-radius: calc(var(--radius, var(--oc-radius, 9px)) - 4px); color: var(--surface-muted-foreground, var(--oc-muted, gray)); transition: color 150ms ease-out; }
+.oc-sdk-search-clear:hover { background: transparent; color: var(--surface-foreground, var(--oc-fg, inherit)); }
+
+.oc-sdk-trigger { border-radius: calc(var(--radius, var(--oc-radius, 9px)) - 2px); background: color-mix(in srgb, var(--surface-foreground, var(--oc-fg, inherit)) var(--oc-sdk-trigger), transparent); color: var(--surface-foreground, var(--oc-fg, inherit)); border-color: transparent; box-shadow: none; transition: background 150ms ease-out; }
+.oc-sdk-trigger:hover { background: color-mix(in srgb, var(--surface-foreground, var(--oc-fg, inherit)) var(--oc-sdk-trigger-hover), transparent); }
+.oc-sdk-trigger[aria-expanded="true"] { background: color-mix(in srgb, var(--surface-foreground, var(--oc-fg, inherit)) var(--oc-sdk-trigger-open), transparent); }
+.oc-sdk-trigger-value[data-empty="true"] { color: var(--surface-muted-foreground, var(--oc-muted, gray)); }
+.oc-sdk-trigger-chevron { color: var(--surface-muted-foreground, var(--oc-muted, gray)); }
+.oc-sdk-popup { --surface-foreground: var(--oc-sdk-float-fg); --surface-muted-foreground: var(--oc-sdk-float-muted); border-color: var(--oc-sdk-float-edge); border-radius: calc(var(--radius, var(--oc-radius, 9px)) * 12 / 9); background: color-mix(in srgb, var(--oc-sdk-float-surface) var(--oc-sdk-float-opacity), transparent); -webkit-backdrop-filter: var(--oc-sdk-float-filter); backdrop-filter: var(--oc-sdk-float-filter); color: var(--oc-sdk-float-fg); box-shadow: var(--oc-sdk-float); }
+.oc-sdk-option { border-radius: calc(var(--radius, var(--oc-radius, 9px)) - 2px); }
+.oc-sdk-option[data-active="true"], .oc-sdk-option[data-destructive="true"][data-active="true"] { background: var(--interactive-hover, var(--oc-hover, transparent)); }
+/* A selected option shows a check mark in the text colour, like the app's own pickers. Options without the mark come
+   from bundles built before it existed and keep the selection fill as their only sign of the choice. */
+.oc-sdk-option[aria-selected="true"]:not([data-mark]) { background: var(--interactive-selection, var(--oc-selection, transparent)); color: var(--interactive-selection-foreground, var(--oc-selection-fg, inherit)); }
+.oc-sdk-option-check { color: var(--surface-foreground, var(--oc-fg, inherit)); }
+.oc-sdk-option[data-destructive="true"] { color: var(--error-text, var(--oc-error-text, inherit)); }
+.oc-sdk-option-hint { color: var(--surface-muted-foreground, var(--oc-muted, gray)); }
+.oc-sdk-popup-empty { color: var(--surface-muted-foreground, var(--oc-muted, gray)); }
+
+.oc-sdk-check-box { border-color: color-mix(in srgb, var(--surface-foreground, var(--oc-fg, inherit)) 40%, var(--interactive-border, var(--oc-border, currentColor))); border-radius: calc(var(--radius, var(--oc-radius, 9px)) * 4 / 9); color: var(--oc-sdk-ink); transition: background 150ms ease-out, border-color 150ms ease-out; }
+.oc-sdk-check:hover .oc-sdk-check-box { border-color: color-mix(in srgb, var(--surface-foreground, var(--oc-fg, inherit)) 65%, var(--interactive-border, var(--oc-border, currentColor))); }
+.oc-sdk-check[aria-checked="true"] .oc-sdk-check-box { background: var(--surface-foreground, var(--oc-fg, inherit)); border-color: transparent; }
+.oc-sdk-check-thumb { border-radius: 9999px; background: color-mix(in srgb, var(--surface-foreground, var(--oc-fg, inherit)) 16%, transparent); transition: background 150ms ease-out; }
+.oc-sdk-check:hover .oc-sdk-check-thumb { background: color-mix(in srgb, var(--surface-foreground, var(--oc-fg, inherit)) 22%, transparent); }
+.oc-sdk-check-thumb::after { border-radius: 9999px; background: var(--surface-muted-foreground, var(--oc-muted, gray)); transition: transform 160ms ease-out, background 150ms ease-out; }
+.oc-sdk-check[aria-checked="true"] .oc-sdk-check-thumb { background: var(--surface-foreground, var(--oc-fg, inherit)); }
+.oc-sdk-check[aria-checked="true"] .oc-sdk-check-thumb::after { background: var(--oc-sdk-ink); transform: translateX(var(--oc-sdk-thumb-travel, 16px)); }
+button.oc-sdk-check:focus-visible { box-shadow: none; outline: none; }
+.oc-sdk-check:focus-visible .oc-sdk-check-box, .oc-sdk-check:focus-visible .oc-sdk-check-thumb { background-image: none; outline: 1.5px solid color-mix(in srgb, var(--surface-foreground, var(--oc-fg, inherit)) 60%, transparent); outline-offset: 1.5px; }
+.oc-sdk-check-desc { color: var(--surface-muted-foreground, var(--oc-muted, gray)); }
+
+.oc-sdk-tabs { border-radius: var(--radius, var(--oc-radius, 9px)); }
+.oc-sdk-tabs[data-track="true"] { background: color-mix(in srgb, var(--surface-foreground, var(--oc-fg, inherit)) 4%, transparent); box-shadow: none; }
+.oc-sdk-tab { border-radius: calc(var(--radius, var(--oc-radius, 9px)) - 2px); color: var(--surface-muted-foreground, var(--oc-muted, gray)); transition: color 150ms ease-out; }
+.oc-sdk-tab:hover { color: var(--surface-foreground, var(--oc-fg, inherit)); }
+.oc-sdk-tab[aria-selected="true"] { color: var(--interactive-selection-foreground, var(--oc-selection-fg, inherit)); background: var(--interactive-selection, var(--oc-selection, transparent)); border-color: transparent; }
+.oc-sdk-tabs[data-track="true"] .oc-sdk-tab[aria-selected="true"] { color: var(--surface-foreground, var(--oc-fg, inherit)); background: var(--oc-sdk-raised-bg); border-color: var(--oc-sdk-edge); box-shadow: var(--oc-sdk-raised-lift); }
+.oc-sdk-tabs-indicator { border-radius: calc(var(--radius, var(--oc-radius, 9px)) - 2px); background: var(--oc-sdk-raised-bg); border-color: var(--oc-sdk-edge); box-shadow: var(--oc-sdk-raised-lift); transition: transform 160ms ease-out, width 160ms ease-out; }
+.oc-sdk-tabs[data-track="true"] > .oc-sdk-tabs-indicator:not([hidden]) ~ .oc-sdk-tab[aria-selected="true"] { background: transparent; border-color: transparent; box-shadow: none; }
+.oc-sdk-tab-count { color: var(--surface-muted-foreground, var(--oc-muted, gray)); }
+
+/* The app's neutral badge: a step of the text colour, the same in every theme. */
+.oc-sdk-badge { border-radius: 9999px; background: color-mix(in srgb, var(--surface-foreground, var(--oc-fg, inherit)) 6%, transparent); color: var(--surface-muted-foreground, var(--oc-muted, gray)); }
+.oc-sdk-badge[data-tone] { color: var(--oc-sdk-tone-text, var(--oc-sdk-tone)); background: color-mix(in srgb, var(--oc-sdk-tone) 15%, transparent); }
+
+.oc-sdk-row { border-radius: calc(var(--radius, var(--oc-radius, 9px)) - 2px); transition: background 120ms ease-out; }
+.oc-sdk-row:hover, .oc-sdk-row[data-active="true"] { background: var(--interactive-hover, var(--oc-hover, transparent)); }
+.oc-sdk-row[aria-selected="true"] { background: var(--interactive-selection, var(--oc-selection, transparent)); color: var(--interactive-selection-foreground, var(--oc-selection-fg, inherit)); }
+.oc-sdk-list { border-radius: calc(var(--radius, var(--oc-radius, 9px)) - 2px); }
+.oc-sdk-list:focus-visible:not(:has(> [data-active="true"])), .oc-sdk-list:focus-visible > .oc-sdk-row[data-active="true"] { outline: 1.5px solid color-mix(in srgb, var(--surface-foreground, var(--oc-fg, inherit)) 60%, transparent); outline-offset: -1.5px; }
+.oc-sdk-row-lead { font-family: var(--font-mono, var(--oc-mono, monospace)); color: var(--surface-muted-foreground, var(--oc-muted, gray)); }
+.oc-sdk-row-sub { color: var(--surface-muted-foreground, var(--oc-muted, gray)); }
+.oc-sdk-row-meta { color: var(--surface-muted-foreground, var(--oc-muted, gray)); }
+.oc-sdk-row[aria-selected="true"] .oc-sdk-row-lead, .oc-sdk-row[aria-selected="true"] .oc-sdk-row-sub, .oc-sdk-row[aria-selected="true"] .oc-sdk-row-meta { color: inherit; opacity: .75; }
+.oc-sdk-list-empty { color: var(--surface-muted-foreground, var(--oc-muted, gray)); }
+
+.oc-sdk-empty-body { color: var(--surface-muted-foreground, var(--oc-muted, gray)); }
+
+.oc-sdk-spinner { color: var(--surface-muted-foreground, var(--oc-muted, gray)); }
+.oc-sdk-spinner-ring { border-color: color-mix(in srgb, currentColor 24%, transparent); border-top-color: currentColor; border-radius: 9999px; }
+
+.oc-sdk-banner { border-color: transparent; border-radius: var(--radius, var(--oc-radius, 9px)); background: color-mix(in srgb, var(--oc-sdk-tone) 8%, transparent); }
+.oc-sdk-banner-icon { color: var(--oc-sdk-tone); }
+.oc-sdk-banner-title { color: var(--oc-sdk-tone-text, var(--oc-sdk-tone)); }
+.oc-sdk-banner-icon ~ .oc-sdk-banner-text > .oc-sdk-banner-title { color: var(--surface-foreground, var(--oc-fg, inherit)); }
+.oc-sdk-banner-body { color: var(--surface-muted-foreground, var(--oc-muted, gray)); }
+
+.oc-sdk-separator { color: var(--surface-muted-foreground, var(--oc-muted, gray)); }
+.oc-sdk-separator::before, .oc-sdk-separator::after { background: color-mix(in srgb, var(--interactive-border, var(--oc-border, currentColor)) 40%, transparent); }
+
+.oc-sdk-progress-label { color: var(--surface-muted-foreground, var(--oc-muted, gray)); }
+/* The app's progress: a groove a step of the text colour, green once done. Older bundles mark done only through aria-valuenow. */
+.oc-sdk-progress-track { border-radius: 9999px; background: color-mix(in srgb, var(--surface-foreground, var(--oc-fg, inherit)) 6%, transparent); }
+.oc-sdk-progress-fill { border-radius: 9999px; background: var(--oc-sdk-tone, var(--primary, var(--oc-primary, currentColor))); }
+.oc-sdk-progress-track[aria-valuenow="100"] > .oc-sdk-progress-fill:not([data-tone]) { background: var(--status-success, var(--oc-success, currentColor)); }
+.oc-sdk-progress[data-done="true"] .oc-sdk-progress-value { color: var(--success-text, var(--oc-success-text, inherit)); }
+
+.oc-sdk-text a { color: var(--primary-text, var(--oc-primary-text, inherit)); text-decoration: underline; text-underline-offset: 2px; }
+.oc-sdk-text img { border-radius: calc(var(--radius, var(--oc-radius, 9px)) - 2px); border: 1px solid color-mix(in srgb, var(--interactive-border, var(--oc-border, currentColor)) 60%, transparent); }
+
+@supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .oc-sdk-popup { background: var(--oc-sdk-float-surface); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .oc-sdk-popup { background: var(--oc-sdk-float-surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+@keyframes oc-sdk-breathe { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) {
+  .oc-sdk, .oc-sdk *, .oc-sdk *::after { transition: none !important; }
+  .oc-sdk-spinner-ring { animation: oc-sdk-breathe 1.6s ease-in-out infinite; }
+}
+@media (forced-colors: active) {
+  .oc-sdk :where(button, a[href], [role="button"], [role="tab"], [role="option"]):focus-visible, button.oc-sdk:focus-visible, .oc-sdk-check:focus-visible .oc-sdk-check-box, .oc-sdk-check:focus-visible .oc-sdk-check-thumb { outline: 2px solid Highlight; }
+  button.oc-sdk-check:focus-visible { outline: none; }
+  .oc-sdk-popup { background: Canvas; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .oc-sdk-input { outline: 1px solid CanvasText; outline-offset: -1px; }
+  .oc-sdk-input:focus, .oc-sdk-input:focus-visible { outline: 2px solid Highlight; }
+  .oc-sdk-option[data-active="true"], .oc-sdk-row[aria-selected="true"], .oc-sdk-list:focus-visible > .oc-sdk-row[data-active="true"] { outline: 1px solid Highlight; outline-offset: -1px; }
+  .oc-sdk-tabs .oc-sdk-tab[aria-selected="true"], .oc-sdk-tabs[data-track="true"] > .oc-sdk-tabs-indicator:not([hidden]) ~ .oc-sdk-tab[aria-selected="true"] { border-color: Highlight; }
+  .oc-sdk-spinner-ring { border-top-color: Highlight; }
+  .oc-sdk-check-thumb { outline: 1px solid ButtonText; outline-offset: -1px; }
+  .oc-sdk-check-thumb::after { forced-color-adjust: none; background: ButtonText; }
+  .oc-sdk-check[aria-checked="true"] :is(.oc-sdk-check-box, .oc-sdk-check-thumb) { forced-color-adjust: none; background: Highlight; border-color: Highlight; color: HighlightText; }
+  .oc-sdk-check[aria-checked="true"] .oc-sdk-check-thumb::after { background: HighlightText; }
+  .oc-sdk-progress-track { outline: 1px solid CanvasText; }
+  .oc-sdk-progress-fill { forced-color-adjust: none; background: Highlight; }
+}

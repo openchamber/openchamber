@@ -1,0 +1,7 @@
+Package {
+    name: "ocisolation"
+    ffi: Ffi {
+        symbols: ["ociso_check"]
+        common: Link { c_sources: ["client.c"] }
+    }
+}

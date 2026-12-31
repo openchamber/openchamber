@@ -1,0 +1,7 @@
+messageSearch.search ms_search call
+messageSearch.newest ms_newest call
+messageSearch.pick ms_pick call
+messageSearch.hits ms_hits call
+messageSearch.tally ms_tally call
+messageSearch.tallyRow ms_tally_row call
+messageSearch.totals ms_totals call

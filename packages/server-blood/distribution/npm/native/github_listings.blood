@@ -1,0 +1,229 @@
+namespace core
+
+priv fn gh_upstream_start(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = gh_values(c, gh_req(c, "repos")?)?
+    let out = c.object()?
+    c.set(out, "identity", gh_req(c, "identity")?)?
+    if rows.len() > 1 {
+        for row in rows {
+            if !core.napi.js_is(c.env, c.get(row, "source")?, "upstream")? { continue }
+            gh_put(c, "upstream", gh_identity(c, row)?)?
+            gh_put(c, "out", out)?
+            return gh_next(c, gh_rest(c, "repos", "get", gh_route(c, row)?)?, "upstreamRepo")?
+        }
+    }
+    c.set(out, "isFork", c.boolean(false))?
+    c.set(out, "upstream", c.null())?
+    out
+}
+
+pub fn gh_upstream_repo(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let branch = gh_clean(c, gh_path(c, c.arg(0), ["data", "default_branch"])?)?
+    if branch.is_empty() { gh_ordinary_error(c, "GitHub returned invalid repository metadata")? }
+    let repo = gh_req(c, "upstream")?
+    c.set(repo, "defaultBranch", c.string(branch)?)?
+    let query = gh_route(c, repo)?
+    c.set(query, "ref", c.string("heads/$branch")?)?
+    gh_next(c, gh_rest(c, "git", "getRef", query)?, "upstreamRef")?
+}
+
+pub fn gh_upstream_ref(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let sha = gh_path(c, c.arg(0), ["data", "object", "sha"])?
+    c.set(gh_req(c, "upstream")?, "defaultBranchSha", if gh_truth(c, sha)? { sha } else { c.null() })?
+    let read = c.closure("github.upstreamLoad", c.receiver())?
+    let remote = gh_catch(c, c.call(read, c.undefined(), [])?, "emptyRemote")?
+    gh_next(c, remote, "upstreamDone")?
+}
+pub fn gh_empty_remote(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_or_null(c, c.undefined())? }
+pub fn gh_upstream_load(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_next(c, gh_invoke(c, "load", [])?, "upstreamGit")? }
+pub fn gh_upstream_git(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_next(c, c.method(c.get(c.arg(0), "git")?, "getRemotes", [gh_req(c, "directory")?])?, "upstreamRemotes")? }
+pub fn gh_upstream_remotes(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_put(c, "remotes", c.method(c.arg(0), "slice", [])?)?
+    gh_upstream_step(c)?
+}
+priv fn gh_upstream_step(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = gh_req(c, "remotes")?
+    while core.napi.js_len(c.env, rows)? > 0 {
+        let name = gh_field(c, c.method(rows, "shift", [])?, "name")?
+        if !gh_truth(c, name)? { continue }
+        gh_put(c, "name", name)?
+        let request = gh_invoke(c, "resolveRepo", [gh_req(c, "directory")?, name])?
+        return gh_next(c, gh_catch(c, request, "emptyRemote")?, "upstreamMatch")?
+    }
+    c.null()
+}
+pub fn gh_upstream_match(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let repo = gh_field(c, c.arg(0), "repo")?
+    if gh_truth(c, repo)? && gh_truth(c, gh_dep(c, "sameRepositoryName", [repo, gh_req(c, "upstream")?])?)? { return gh_req(c, "name")? }
+    gh_upstream_step(c)?
+}
+pub fn gh_upstream_done(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let repo = gh_req(c, "upstream")?
+    c.set(repo, "remoteName", c.arg(0))?
+    let out = gh_req(c, "out")?
+    c.set(out, "isFork", c.boolean(true))?
+    c.set(out, "upstream", gh_dep(c, "mapProject", [repo, gh_req(c, "identity")?])?)?
+    out
+}
+
+priv fn gh_list_start(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let repos = gh_req(c, "repos")?
+    let pulls = gh_op(c)? == "listChangeRequests"
+    let state = gh_name(c, gh_input(c, "state")?)?
+    if !pulls || (state != "closed" && state != "merged" && state != "all") { state = "open" }
+    let people = gh_name(c, gh_input(c, "people")?)?
+    if people != "assigned" && people != "created" && people != "reviewRequested" { people = "any" }
+    let labels = gh_input(c, "labels")?
+    let query = gh_input(c, "query")?
+    let search = gh_truth(c, query)? || (pulls && (state == "merged" || people != "any" || !gh_values(c, labels)?.is_empty()))
+    gh_put(c, "pulls", c.boolean(pulls))?
+    gh_put(c, "search", c.boolean(search))?
+    gh_put(c, "listState", c.string(state)?)?
+    gh_put(c, "failed", gh_array_empty(c)?)?
+    for repo in gh_values(c, repos)? {
+        if core.napi.js_is(c.env, c.get(repo, "source")?, "origin")? { gh_put(c, "primary", repo)?; break }
+    }
+    if !search { return gh_list_requests(c, repos, c.undefined())? }
+    let options = c.object()?
+    if pulls {
+        let input = c.object()?
+        c.set(input, "repos", repos)?
+        c.set(input, "state", c.string(state)?)?
+        c.set(input, "people", c.string(people)?)?
+        c.set(input, "text", if gh_missing(c, query)? { c.string("")? } else { query })?
+        c.set(input, "labels", labels)?
+        c.set(options, "q", gh_dep(c, "pullListSearchQuery", [input])?)?
+    } else {
+        let parts: Vec<str> = []
+        for repo in gh_values(c, repos)? { parts.push("repo:${gh_repo_id(c, repo)?}") }
+        parts.push(c.text(query)?)
+        parts.push("type:issue state:open")
+        for part in gh_values(c, gh_dep(c, "labelSearchQualifiers", [labels, query])?)? { parts.push(c.text(part)?) }
+        c.set(options, "q", c.string(std.text.join(parts, " "))?)?
+    }
+    c.set(options, "per_page", c.number(50.0)?)?
+    c.set(options, "page", gh_input(c, "page")?)?
+    gh_next(c, gh_rest(c, "search", "issuesAndPullRequests", options)?, "listSearch")?
+}
+
+pub fn gh_list_search(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pulls = gh_truth(c, gh_req(c, "pulls")?)?
+    let label = if pulls { "pull request" } else { "issue" }
+    let data = gh_field(c, c.arg(0), "data")?
+    let total = gh_field(c, data, "total_count")?
+    if !gh_plain(c, data)? || !gh_int(c, total)? || core.napi.js_f64(c.env, total)? < 0.0 { gh_invalid(c, "GitHub returned an invalid $label search result")? }
+    let items = c.get(data, "items")?
+    if !gh_array(c, items)? { gh_invalid(c, if pulls { "GitHub returned an invalid pull request search list" } else { "GitHub returned an invalid issue search result" })? }
+    let page = core.napi.js_f64(c.env, gh_input(c, "page")?)?
+    let count = core.napi.js_f64(c.env, total)?
+    let shown = (page - 1.0) * 50.0 + gh_width(c, items)?
+    gh_put(c, "more", c.boolean(shown < count && shown < 1000.0))?
+    let repos: Vec<u64> = []
+    let numbers: Vec<u64> = []
+    for item in gh_values(c, items)? {
+        if !pulls && gh_truth(c, gh_field(c, item, "pull_request")?)? { continue }
+        let n = gh_field(c, item, "number")?
+        if !gh_plain(c, item)? || !gh_int(c, n)? || core.napi.js_f64(c.env, n)? <= 0.0 { gh_invalid(c, "GitHub returned an invalid $label search item")? }
+        let url = c.get(item, "repository_url")?
+        let repo = if gh_str(c, url)? { gh_dep(c, "repositoryOfApiUrl", [gh_req(c, "repos")?, url, c.get(gh_req(c, "identity")?, "instance")?])? } else { gh_or_null(c, c.undefined())? }
+        if gh_missing(c, repo)? { gh_invalid(c, if pulls { "GitHub returned pull request outside the bound repository network" } else { "GitHub issue search returned an invalid repository URL" })? }
+        repos.push(repo)
+        numbers.push(n)
+    }
+    gh_list_requests(c, core.napi.js_list(c.env, repos)?, core.napi.js_list(c.env, numbers)?)?
+}
+
+priv fn gh_list_requests(c: Call, repos: u64, numbers: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = gh_values(c, repos)?
+    let pending: Vec<u64> = []
+    for i in 0..rows.len() {
+        let job = gh_identity(c, c.receiver())?
+        c.set(job, "repo", rows[i])?
+        c.set(job, "index", c.number(i.to_f64())?)?
+        let number = gh_field(c, numbers, "$i")?
+        let promise = c.call(c.closure("github.listRequest", job)?, c.undefined(), [number])?
+        pending.push(c.method(promise, "catch", [c.closure("github.listFailed", job)?])?)
+    }
+    gh_all(c, c.receiver(), pending, "github.listJoined")?
+}
+
+pub fn gh_list_request(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let query = gh_route(c, gh_req(c, "repo")?)?
+    let pulls = gh_truth(c, gh_req(c, "pulls")?)?
+    let method = "get"
+    if gh_truth(c, gh_req(c, "search")?)? { c.set(query, if pulls { "pull_number" } else { "issue_number" }, c.arg(0))? }
+    else {
+        method = if pulls { "list" } else { "listForRepo" }
+        c.set(query, "state", gh_req(c, "listState")?)?
+        c.set(query, "per_page", c.number(50.0)?)?
+        c.set(query, "page", gh_input(c, "page")?)?
+        let labels = gh_input(c, "labels")?
+        if !pulls && !gh_values(c, labels)?.is_empty() { c.set(query, "labels", c.method(labels, "join", [c.string(",")?])?)? }
+    }
+    gh_next(c, gh_rest(c, if pulls { "pulls" } else { "issues" }, method, query)?, "listRows")?
+}
+
+pub fn gh_list_failed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = c.arg(0)
+    if gh_has_status(c, error, 401.0)? || (!gh_truth(c, gh_req(c, "pulls")?)? && core.napi.js_is(c.env, gh_field(c, error, "code")?, "MALFORMED_PROVIDER_RESPONSE")?) { core.napi.js_throw(c.env, error)? }
+    gh_put(c, "error", error)?
+    if gh_truth(c, gh_req(c, "search")?)? { gh_push(c, gh_req(c, "failed")?, c.receiver())? }
+    c.receiver()
+}
+
+pub fn gh_list_rows(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = gh_field(c, c.arg(0), "data")?
+    let pulls = gh_truth(c, gh_req(c, "pulls")?)?
+    let search = gh_truth(c, gh_req(c, "search")?)?
+    if !search && !gh_array(c, data)? { gh_invalid(c, if pulls { "GitHub returned an invalid pull request list" } else { "GitHub returned an invalid issue list" })? }
+    let rows = if search { core.napi.js_list(c.env, [data])? } else { data }
+    let result: Vec<u64> = []
+    let identity = gh_req(c, "identity")?
+    for row in gh_values(c, rows)? {
+        if !pulls && !search && gh_truth(c, gh_field(c, row, "pull_request")?)? { continue }
+        let message = if pulls { "GitHub returned an invalid pull request" } else { "GitHub returned an invalid issue" }
+        let valid = gh_dep(c, if pulls { "requireGitHubPullRequest" } else { "requireGitHubIssue" }, [row, c.string(message)?])?
+        let project = gh_dep(c, "mapProject", [gh_req(c, "repo")?, identity])?
+        let dto = gh_dep(c, if pulls { "mapChangeRequest" } else { "mapIssue" }, [valid, project, identity])?
+        if pulls && !search && core.napi.js_is(c.env, gh_req(c, "listState")?, "closed")? && core.napi.js_is(c.env, c.get(dto, "state")?, "merged")? { continue }
+        result.push(dto)
+    }
+    let link = gh_path(c, c.arg(0), ["headers", "link"])?
+    if !search { gh_put(c, "more", c.boolean(gh_str(c, link)? && c.text(link)?.contains("rel=\"next\"")))? }
+    gh_put(c, "items", core.napi.js_list(c.env, result)?)?
+    c.receiver()
+}
+
+pub fn gh_list_joined(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = gh_values(c, c.arg(0))?
+    let search = gh_truth(c, gh_req(c, "search")?)?
+    let items: Vec<u64> = []
+    let more = gh_truth(c, gh_req(c, "more")?)?
+    let failed = gh_req(c, "failed")?
+    for row in rows {
+        if gh_defined(c, c.get(row, "error")?)? {
+            if !search { gh_push(c, failed, row)? }
+            continue
+        }
+        if gh_truth(c, c.get(row, "more")?)? { more = true }
+        for item in gh_values(c, c.get(row, "items")?)? { items.push(item) }
+    }
+    let failures = gh_values(c, failed)?
+    let all = !failures.is_empty() && failures.len() == rows.len()
+    if search && all { core.napi.js_throw(c.env, c.get(failures[0], "error")?)? }
+    let ids: Vec<u64> = []
+    let seen = Set.new<str>()
+    for failure in failures {
+        let repo = c.get(failure, "repo")?
+        if gh_truth(c, gh_req(c, "pulls")?)? && core.napi.js_same(c.env, repo, gh_req(c, "primary")?)? { core.napi.js_throw(c.env, c.get(failure, "error")?)? }
+        let id = gh_repo_id(c, repo)?
+        if !search || seen.insert(id.clone()) { ids.push(c.string(id)?) }
+    }
+    if all { core.napi.js_throw(c.env, c.get(failures[0], "error")?)? }
+    let out = c.object()?
+    c.set(out, "items", core.napi.js_list(c.env, items)?)?
+    c.set(out, "page", gh_input(c, "page")?)?
+    c.set(out, "hasMore", c.boolean(more))?
+    if !ids.is_empty() { c.set(out, "incompleteProjectIds", core.napi.js_list(c.env, ids)?)? }
+    out
+}

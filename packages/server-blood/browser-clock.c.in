@@ -1,0 +1,47 @@
+// Linux fixture only. The test owns a private eight-byte file and launches
+// just the disposable server with this adapter. Browser tests use monotonic
+// time. A calendar test can select the child's wall clock at compile time.
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+static const uint64_t *offset;
+static int (*system_clock)(clockid_t, struct timespec *);
+
+__attribute__((constructor))
+static void init_clock(void) {
+    system_clock = dlsym(RTLD_NEXT, "clock_gettime");
+    const char *path = getenv("FIXTURE_CLOCK");
+    if (!path || !system_clock) _exit(78);
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    struct stat s;
+    if (fd < 0 || fstat(fd, &s) || !S_ISREG(s.st_mode) || s.st_uid != geteuid()
+        || s.st_size != 8 || (s.st_mode & 077) || s.st_nlink != 1) _exit(78);
+    offset = mmap(NULL, 8, PROT_READ, MAP_SHARED, fd, 0);
+    if (offset == MAP_FAILED) _exit(78);
+    close(fd);
+    unsetenv("LD_PRELOAD");
+    unsetenv("FIXTURE_CLOCK");
+}
+
+int clock_gettime(clockid_t id, struct timespec *out) {
+    if (!system_clock) system_clock = dlsym(RTLD_NEXT, "clock_gettime");
+    int result = system_clock(id, out);
+#ifdef FIXTURE_CALENDAR
+    const clockid_t selected = CLOCK_REALTIME;
+#else
+    const clockid_t selected = CLOCK_MONOTONIC;
+#endif
+    if (!result && offset && id == selected) {
+        uint64_t seconds = __atomic_load_n(offset, __ATOMIC_ACQUIRE);
+        if (seconds > 86400) _exit(78);
+        out->tv_sec += seconds;
+    }
+    return result;
+}

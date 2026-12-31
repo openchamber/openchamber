@@ -14,7 +14,7 @@ export const GENERAL_ENVIRONMENT_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     page: 'general',
     titleKey: 'settings.environment.user.title',
     descriptionKey: 'settings.environment.user.info',
-    keywords: ['environment', 'env', 'variables', 'api key', 'token', 'secret', 'opencode', 'terminal', 'git'],
+    keywords: ['environment', 'env', 'variables', 'api key', 'token', 'secret', 'saved secrets', 'opencode', 'terminal', 'git'],
     isAvailable: (ctx) => !ctx.isVSCode,
   },
 ];

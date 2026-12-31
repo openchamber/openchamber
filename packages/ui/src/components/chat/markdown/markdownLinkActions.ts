@@ -14,8 +14,9 @@ import { parseAgentHref, parseAttachmentHref, parseSkillHref } from '@/lib/messa
 import { openAppLinkWithConfirmation } from '../appLinkConfirmation';
 import type { useOpenChatLink } from '../useOpenChatLink';
 import { localPathFromFileUrl } from '../fileReferenceParser';
+import { isForeignNetworkPath } from '@/lib/path-utils';
 import type { MarkdownPresentation } from './MarkdownPresentationContext';
-import { activateMarkdownFile, resolveMarkdownFile, type useOpenMarkdownFile, type useRevealMarkdownPath } from './markdownFileReferences';
+import { activateMarkdownFile, resolveMarkdownFile, type useRevealMarkdownPath } from './markdownFileReferences';
 import { guestPanelHiddenHere, isBuiltInLink, runGuestLink } from './guestLinkClick';
 import { parseFileDownloadLink } from './fileDownloadLink';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
@@ -80,9 +81,8 @@ export function activateMarkdownHref(
   href: string,
   text: string,
   path: string | null,
-  presentation: Pick<MarkdownPresentation, 'directory' | 'fileNavigation' | 'fileReferences' | 'disableLinkSafety' | 'guestLinks'>,
-  { openFile, openTapped, openChatLink, revealPath, t, guestAttachTarget = null }: {
-    openFile: ReturnType<typeof useOpenMarkdownFile>;
+  presentation: Pick<MarkdownPresentation, 'directory' | 'fileNavigation' | 'disableLinkSafety' | 'guestLinks'>,
+  { openTapped, openChatLink, revealPath, t, guestAttachTarget = null }: {
     openTapped: ReturnType<typeof useOpenTappedMarkdownFile>;
     openChatLink: ReturnType<typeof useOpenChatLink>;
     revealPath: ReturnType<typeof useRevealMarkdownPath>;
@@ -95,8 +95,10 @@ export function activateMarkdownHref(
   const { app, attachment, desktopMailto, extensionInstall, external, file, folder, probeHref, session, skill, agent } =
     classifyMarkdownHref(href, presentation, revealPath);
   const textFile = Boolean(path && !probeHref);
+  const link = event.currentTarget;
+  const isActive = () => link instanceof Node && link.isConnected;
   if (textFile && path) {
-    activateMarkdownFile(event, (openExternally) => { void openFile(text, path, openExternally); });
+    activateMarkdownFile(event, (openExternally) => { void openTapped(text, isActive, 'path', openExternally, path); });
     return;
   }
   const desktopFileDownload = isDesktopShell() ? parseFileDownloadLink(href, window.location.href) : null;
@@ -121,11 +123,7 @@ export function activateMarkdownHref(
   }
   if (skill) return;
   if (file) {
-    const link = event.currentTarget;
-    activateMarkdownFile(event, (openExternally) => {
-      if (presentation.fileReferences) void openFile(href, path ?? undefined, openExternally, 'href');
-      else void openTapped(href, () => link instanceof Node && link.isConnected, 'href');
-    });
+    activateMarkdownFile(event, (openExternally) => { void openTapped(href, isActive, 'href', openExternally, path); });
     return;
   }
   if (folder && revealPath) {
@@ -167,6 +165,11 @@ export function activateMarkdownHref(
   }
 }
 
+function localFolderFromHref(href: string, directory: string): string | null {
+  const path = localPathFromFileUrl(href);
+  return path && !isForeignNetworkPath(path, directory) ? path : null;
+}
+
 export function classifyMarkdownHref(href: string, presentation: Pick<MarkdownPresentation, 'directory' | 'fileNavigation'>, revealPath: ReturnType<typeof useRevealMarkdownPath>) {
   const skill = parseSkillHref(href);
   const agent = parseAgentHref(href);
@@ -175,7 +178,7 @@ export function classifyMarkdownHref(href: string, presentation: Pick<MarkdownPr
   const extensionInstall = isVSCodeRuntime() ? null : parseExtensionInstallLink(href);
   const app = isAppLinkUrl(href);
   const file = presentation.fileNavigation && resolveMarkdownFile(href, presentation.directory, 'click', 'href');
-  const folder = presentation.fileNavigation && !file && revealPath && !traitsOf(presentation.directory).foreignDisk ? localPathFromFileUrl(href) : null;
+  const folder = presentation.fileNavigation && !file && revealPath && !traitsOf(presentation.directory).foreignDisk ? localFolderFromHref(href, presentation.directory) : null;
   const probeHref = Boolean(file || folder || app || session || skill || agent || attachment);
   const external = isExternalHttpUrl(href);
   const desktopMailto = isMailtoUrl(href) && isDesktopShell();

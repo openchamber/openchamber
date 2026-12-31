@@ -1,0 +1,905 @@
+namespace core
+
+priv fn action_definitions() -> str {
+    r#"{
+  "OPENCHAMBER_CONTROL_ACTION_DEFINITIONS": [
+    {
+      "action": "watch.start",
+      "title": "Watch reports or usage",
+      "description": "Quota (only option for leads): providerId and remainingPercent or reset:true. Choose window if several. Reports (other owners): batch every 5 minutes or mode:\"immediate\". Optional childIds. Specific then newest wins. Decisions, failures and cancellations bypass batches. Reuse watchId to replace."
+    },
+    {
+      "action": "watch.list",
+      "title": "List watches",
+      "description": "Subscriptions of this session, including the next check and latest usage reading"
+    },
+    {
+      "action": "watch.read",
+      "title": "Read watch activity",
+      "description": "Full reports for this session, oldest first. Optional watchId and limit, at most 100. Pass the returned cursor to continue."
+    },
+    {
+      "action": "watch.stop",
+      "title": "Stop watching",
+      "description": "Stop the sole watch, watchId or all:true. Pending reports arrive together. History stays."
+    },
+    {
+      "action": "projects.list",
+      "title": "List session destinations",
+      "description": "Projects and Chats on the target machine, by default the one running this agent"
+    },
+    {
+      "action": "models.list",
+      "title": "Show model preferences",
+      "description": "Default, favorite and recent models on the target machine, by default the one running this agent"
+    },
+    {
+      "action": "models.search",
+      "title": "Search models",
+      "description": "The model catalog, favorites and recent models first; optional query, provider, all, limit, offset"
+    },
+    {
+      "action": "machines.list",
+      "title": "List machines",
+      "description": "This computer and other machines: name, reach, version and project folders as directory keys. A machine with refusesAgents takes no work from you. No parameters"
+    },
+    {
+      "action": "session.list",
+      "title": "List sessions",
+      "description": "Newest top-level sessions here. Filter by busy, inWork, leads, mine, peers or query. Pass the returned cursor with the same filters to continue. allProjects:true spans projects. Optional target, children, all, withStatus."
+    },
+    {
+      "action": "session.stop",
+      "title": "Stop delegated work",
+      "description": "Interrupt your own worker by sessionId. Its work so far stays on the board."
+    },
+    {
+      "action": "session.archive",
+      "title": "Archive a session",
+      "description": "Archive your own worker by sessionId. Sending more work restores it. Use session.stop to interrupt work."
+    },
+    {
+      "action": "session.markDone",
+      "title": "Mark a session done",
+      "description": "Take sessionId (default: this session) out of In work, as the Done button does. Only on the user's word; a later message puts it back"
+    },
+    {
+      "action": "session.track",
+      "title": "Put a session in work",
+      "description": "Put sessionId back in In work, as the Track button does, such as to undo a markDone"
+    },
+    {
+      "action": "session.create",
+      "title": "Create a session",
+      "description": "Delegate with {outcome,authority}. Optional prompt adds context. Use prompt alone for a session the user will follow. projectId from projects.list selects another project or openchamber:chats for a new Chat."
+    },
+    {
+      "action": "session.send",
+      "title": "Send a prompt",
+      "description": "New prompt to sessionId. When the result has waitingOn, the prompt waits until the user answers that in the session"
+    },
+    {
+      "action": "session.fork",
+      "title": "Fork a session",
+      "description": "Fork sessionId at messageId; prompt optional"
+    },
+    {
+      "action": "session.status",
+      "title": "Check session status",
+      "description": "Status of sessionId: busy, idle, or waiting when it cannot go on until the user answers it, with waitingOn listing each page, form or permission it waits on. An unknown id is an error"
+    },
+    {
+      "action": "session.messages",
+      "title": "Read session messages",
+      "description": "Text and status for sessionId. Use role, limit and offset. Last reply: role:\"assistant\", limit:1."
+    },
+    {
+      "action": "session.moveToWorktree",
+      "title": "Move a session into a new worktree",
+      "description": "Move sessionId (default: this session) and its carry files into a new worktree, made the way the New worktree dialog makes one; requires worktree. Nothing moves when carry cannot be applied; directory is ignored"
+    },
+    {
+      "action": "session.link",
+      "title": "Link a change or issue to a session",
+      "description": "Add link to sessionId (default: this session); the same link again updates its title"
+    },
+    {
+      "action": "session.unlink",
+      "title": "Remove a link from a session",
+      "description": "Remove a link from sessionId (default: this session), named by the url or identifier it was linked with"
+    },
+    {
+      "action": "pr.watch",
+      "title": "Wait on a pull request",
+      "description": "Requires url of a GitHub pull request or GitLab merge request. Same as wait.start with source \"pr\"",
+      "agentExposed": false
+    },
+    {
+      "action": "pr.unwatch",
+      "title": "Stop waiting on a pull request",
+      "description": "This session stops waiting on the pull request at url, or on every one without url",
+      "agentExposed": false
+    },
+    {
+      "action": "wait.list",
+      "title": "List waits",
+      "description": "This session's waits and available sources, starting with alarm conditions and examples"
+    },
+    {
+      "action": "wait.start",
+      "title": "Wake this session once",
+      "description": "Only for pending work without its own wake. args:{when:{all:[ids]},note?} or an array in when for the first match within 7 days. wait.list has conditions and extensions. Other sources: timer {minutes,note?}, pr {url} for GitHub/GitLab changes, script {code,minutes,hours?} runs Code Mode without a model every 1–1440 whole minutes for 1–168 hours (default 24). Return {state} to continue or {wake:\"reason\"} to finish. Errors and expiry end the wait and report why."
+    },
+    {
+      "action": "wait.stop",
+      "title": "Stop a wait",
+      "description": "Stop the sole wait, waitId (URL for a PR) or all:true."
+    },
+    {
+      "action": "work.name",
+      "title": "Name the task",
+      "description": "Name the worktree's or isolated space's task for sessionId (default: this session), never a session; a lead's name is its session title, so for a lead it renames the session. In title: at most 4 words in the user's latest language; rename only for a different task. A user-given name stays. Main checkout and plain folders need no naming. A worktree on an OpenChamber-generated placeholder branch also requires branch, the English branch name after the task, and renames it; any other branch stays"
+    },
+    {
+      "action": "lead.publish",
+      "title": "Send an answer to Chat",
+      "description": "Lead background turn: send text to Chat (Markdown, up to 32,000 characters). Ordinary replies stay in Activity. If new user messages come back, revise and retry. Never resend a saved reply. On user turns reply normally."
+    },
+    {
+      "action": "lead.board",
+      "title": "Read your board",
+      "description": "One short text about decisions, unjudged results, stopped or stuck work and why, who works on what, what each child waits for, since when, last command output time if known, and spend. Any session with ownWork sessions, squads or workflow runs may call it. No parameters for the board. item with one id, such as squad_…/build, ses_… or wf_…, gives that item in full: report, evidence, attempts and individual waits. item \"unfinished\" or \"finished\" gives that whole list. judged with a list of ids, or [\"finished\"] for all work that ended with nothing open, takes finished or stopped work you have dealt with off the board; accept, rework, new work and archive do that by themselves"
+    },
+    {
+      "action": "lead.wake",
+      "title": "Change a finish wake",
+      "description": "Lead only. item from lead.board (ses_… or squad_…#1), wakeOnDone:false to clear, true or {note} to set. Results stay on the board."
+    },
+    {
+      "action": "lead.team",
+      "title": "Read the lead's team",
+      "description": "Lead only. The data behind the session part of lead.board, for scripts: who works, waits, is blocked or idle, what each spent and what every unfinished Squad has queued and why. No parameters"
+    },
+    {
+      "action": "lead.decisions",
+      "title": "Read or record a lead decision",
+      "description": "Lead only. Read newest decisions first, or pass nextBefore as before for older ones. Record your own choice with topic, decision and reason. supersedes replaces a current decision of yours by id. User answers are recorded automatically."
+    },
+    {
+      "action": "lead.brief",
+      "title": "Find the lead's brief",
+      "description": "Lead only. No parameters. Returns the Markdown path, character count, recommended size and excess. Edit the file directly. Keep the goal, outcomes, rules and user corrections there. Read work status on lead.board"
+    },
+    {
+      "action": "lead.digest",
+      "title": "Update the lead's digest",
+      "description": "Lead only. Read with no parameters. Add or update questions, or replace suggestions. Omitted sections stay. Overview summarizes changes automatically."
+    },
+    {
+      "action": "schedule.status",
+      "title": "Check scheduler status",
+      "description": "No parameters",
+      "agentExposed": false
+    },
+    {
+      "action": "schedule.list",
+      "title": "List scheduled tasks",
+      "description": "Tasks and scheduler status"
+    },
+    {
+      "action": "schedule.create",
+      "title": "Create a scheduled task",
+      "description": "Give name, prompt and one of daily, weekly, once or cron. A local check for a lead or owner defaults to this session. Otherwise starts new sessions unless targetSessionId is set."
+    },
+    {
+      "action": "schedule.update",
+      "title": "Change a scheduled task",
+      "description": "Change taskId in place, keeping its id and run state; pass only what changes. runInWorktree, baseBranch and cleanupWorktree switch a task to run in an isolated worktree (git only)"
+    },
+    {
+      "action": "schedule.run",
+      "title": "Run a scheduled task",
+      "description": "Run taskId now"
+    },
+    {
+      "action": "schedule.delete",
+      "title": "Delete a scheduled task",
+      "description": "Delete taskId"
+    },
+    {
+      "action": "schedule.toggle",
+      "title": "Enable or disable a scheduled task",
+      "description": "Requires taskId and disabled"
+    },
+    {
+      "action": "file.open",
+      "title": "Show a file to the user",
+      "description": "Put path in front of the user's file panel, for a result worth seeing: a screenshot, report, CSV, recording, generated page"
+    },
+    {
+      "action": "folder.list",
+      "title": "List sidebar folders",
+      "description": "Sidebar folders in this project (or projectId/directory), with each folder's id, name, parentId and member count, and the folder holding the current worktree or session when filed"
+    },
+    {
+      "action": "folder.create",
+      "title": "Create a sidebar folder",
+      "description": "Create a sidebar folder in this project (or projectId/directory). Requires name; optional parentId nests it under an existing folder. Use when the user or workflow calls for it"
+    },
+    {
+      "action": "folder.move",
+      "title": "Move to a sidebar folder",
+      "description": "Place a worktree or session in a sidebar folder, or remove it from its folder when folder is null. Targets this session's worktree (or this session in the project root) by default; optional sessionId or directory targets another. folder accepts an existing id or name, or a new name to create it. Use when the user or workflow calls for it"
+    }
+  ],
+  "OPENCHAMBER_IMAGE_ACTION_DEFINITIONS": [
+    {
+      "action": "image.generate",
+      "title": "Generate an image",
+      "description": "Requires prompt"
+    }
+  ],
+  "OPENCHAMBER_KNOWLEDGE_ACTION_DEFINITIONS": [
+    {
+      "action": "knowledge.list",
+      "title": "List project knowledge",
+      "description": "Notes with text, todos with state and links, plans with their file paths and session. Optional kind, planId and ready filters; with kind only that kind comes back. List before adding, to avoid duplicates"
+    },
+    {
+      "action": "knowledge.save",
+      "title": "Save project knowledge",
+      "description": "Requires kind and body; with id it replaces. A plan body is the whole markdown, and the answer gives its path. An update may send only the fields it changes: completed, planId or dependsOn; sessionId on a plan, without body"
+    },
+    {
+      "action": "knowledge.delete",
+      "title": "Delete project knowledge",
+      "description": "Requires kind and id"
+    },
+    {
+      "action": "knowledge.show",
+      "title": "Show a plan to the user",
+      "description": "Open a plan for the user to read, comment on and send to a session; requires kind plan and id"
+    }
+  ],
+  "OPENCHAMBER_MEMORY_ACTION_DEFINITIONS": [
+    {
+      "action": "memory.read",
+      "title": "Read a stored memory",
+      "description": "Full text of one memory; requires title or memoryId"
+    },
+    {
+      "action": "memory.list",
+      "title": "List stored memories",
+      "description": "Titles, when the session index is missing, stale or cut short"
+    },
+    {
+      "action": "memory.save",
+      "title": "Remember something",
+      "description": "Requires title, body, scope. Saving the same thing updates it; memoryId rewrites that entry, to correct one or merge several into it"
+    },
+    {
+      "action": "memory.delete",
+      "title": "Forget a memory",
+      "description": "For a memory that turned out wrong or obsolete; requires memoryId and scope"
+    }
+  ],
+  "OPENCHAMBER_NOTIFY_ACTION_DEFINITIONS": [
+    {
+      "action": "notify.send",
+      "title": "Notify the user",
+      "description": "Requires title"
+    }
+  ],
+  "OPENCHAMBER_PROJECT_ACTIONS_ACTION_DEFINITIONS": [
+    {
+      "action": "actions.list",
+      "title": "List project actions",
+      "description": "This project's actions for this computer: id, name, command, the folder it runs in, url when set, and its current or last run with who started it"
+    },
+    {
+      "action": "actions.run",
+      "title": "Run a project action",
+      "description": "Start the action name in its folder, as the actions menu does, and wait until its app answers or the command finishes. When the action already runs, nothing starts a second copy and the answer says whose run it is"
+    },
+    {
+      "action": "actions.logs",
+      "title": "Read project action output",
+      "description": "The end of the current or last run of the action name as plain text; maxBytes caps it"
+    },
+    {
+      "action": "actions.stop",
+      "title": "Stop a project action",
+      "description": "Stop the action name, only a run you started"
+    }
+  ],
+  "OPENCHAMBER_RENDER_ACTION_DEFINITIONS": [
+    {
+      "action": "render.page",
+      "title": "Show a page",
+      "description": "ui or html. Title optional."
+    }
+  ],
+  "OPENCHAMBER_REPORT_ACTION_DEFINITIONS": [
+    {
+      "action": "report.send",
+      "title": "Report status",
+      "description": "Only for a session another agent runs: where this session stands as its turn ends. Fields: see parameters. Checked on the spot; a mismatch says what to fix"
+    }
+  ],
+  "OPENCHAMBER_SECRET_ACTION_DEFINITIONS": [
+    {
+      "action": "secret.run",
+      "title": "Run with secrets",
+      "description": "Requires program, reason and inputs; optional args and timeoutMs"
+    },
+    {
+      "action": "secret.request",
+      "title": "Ask for a secret",
+      "description": "Requires label and reason"
+    },
+    {
+      "action": "secret.list",
+      "title": "List saved secrets",
+      "description": "Names of the secrets saved for this project and for all projects, never values. Check it before asking for a secret"
+    },
+    {
+      "action": "secret.forget",
+      "title": "Forget remembered secrets",
+      "description": "Optional saved: true, only when the user asks, to forget the project's saved secrets too"
+    }
+  ],
+  "OPENCHAMBER_TERMINAL_ACTION_DEFINITIONS": [
+    {
+      "action": "terminal.list",
+      "title": "List terminals",
+      "description": "This folder’s terminals: terminalId, cwd, status, createdAt, mode and purpose, without output."
+    },
+    {
+      "action": "terminal.read",
+      "title": "Read a terminal",
+      "description": "The output a terminal from terminal.list printed, as plain text end-aligned to a line; maxBytes caps it, truncated says older output was dropped and retainedBytes how much this server still holds"
+    }
+  ],
+  "OPENCHAMBER_USAGE_ACTION_DEFINITIONS": [
+    {
+      "action": "usage.read",
+      "title": "Read usage limits",
+      "description": "Usage windows, percentages and resets of every configured provider, as Settings > Usage shows them; providerId reads one"
+    }
+  ],
+  "OPENCHAMBER_WEB_ACTION_DEFINITIONS": [
+    {
+      "action": "browser.open",
+      "title": "Open a page in the browser panel",
+      "description": "Load url; without tabId into a new background tab, whose tabId the result returns for later actions. drivable false means display-only: no further actions there"
+    },
+    {
+      "action": "browser.snapshot",
+      "title": "Read the open page",
+      "description": "url, title, visible text, interactive elements with refs (e12) and selectors, frames and shadow DOM included, logged errors, an open dialog, and open tabs with their ids and who opened each; selector reads one part of the top document. Refs last until the next snapshot"
+    },
+    {
+      "action": "browser.click",
+      "title": "Click on the open page",
+      "description": "By ref, selector, or text for a link or button label; a real mouse click"
+    },
+    {
+      "action": "browser.hover",
+      "title": "Hover over an element",
+      "description": "Move the mouse over ref, selector or text, for menus and tooltips that open on hover"
+    },
+    {
+      "action": "browser.type",
+      "title": "Type into the open page",
+      "description": "Replace the text of the field ref or selector with value; submit presses Enter after"
+    },
+    {
+      "action": "browser.press",
+      "title": "Press a key",
+      "description": "key such as Enter, Escape, Tab, ArrowDown, Shift+Tab or Meta+a; into ref or selector when given, else wherever the page has focus"
+    },
+    {
+      "action": "browser.select",
+      "title": "Select an option on the open page",
+      "description": "One exact option by label or value in the native select ref or selector"
+    },
+    {
+      "action": "browser.drag",
+      "title": "Drag an element onto another",
+      "description": "Press on ref or selector, move to to (a ref) or toSelector, release"
+    },
+    {
+      "action": "browser.upload",
+      "title": "Put files in a file input",
+      "description": "paths into the file input ref or selector, which the snapshot lists even when hidden. Only files in this session's folder or OpenCode's temp folder"
+    },
+    {
+      "action": "browser.dialog",
+      "title": "Answer a page dialog",
+      "description": "In a tab the user opened: accept true or false for the alert, confirm or prompt the page opened; value is the prompt answer. Until answered, the page runs nothing else"
+    },
+    {
+      "action": "browser.wait",
+      "title": "Wait for the page",
+      "description": "Until text, ref or selector shows on the page, or with gone until it leaves; timeoutMs at most 15000"
+    },
+    {
+      "action": "browser.scroll",
+      "title": "Scroll the open page",
+      "description": "By direction, or to bring ref or selector into view"
+    },
+    {
+      "action": "browser.back",
+      "title": "Go back in the browser panel",
+      "description": "No parameters"
+    },
+    {
+      "action": "browser.forward",
+      "title": "Go forward in the browser panel",
+      "description": "No parameters"
+    },
+    {
+      "action": "browser.inspect",
+      "title": "Read how an element renders",
+      "description": "Computed styles of ref or selector as rendered"
+    },
+    {
+      "action": "browser.capture",
+      "title": "Save a screenshot of the page",
+      "description": "Save the visible panel as an image in the project; returns its path to cite in your answer"
+    },
+    {
+      "action": "browser.resize",
+      "title": "Change the page viewport",
+      "description": "Lay the page out at viewport; fill uses the whole panel"
+    },
+    {
+      "action": "browser.close",
+      "title": "Close a browser tab",
+      "description": "Close a tab this session opened; without tabId, its most recent one. Never a tab the user opened"
+    }
+  ],
+  "OPENCHAMBER_WORKFLOW_ACTION_DEFINITIONS": [
+    {
+      "action": "workflow.check",
+      "title": "Check a workflow",
+      "description": "Compile script, or a saved workflow by name, without running it: its name, description and phases"
+    },
+    {
+      "action": "workflow.run",
+      "title": "Propose a workflow run",
+      "description": "script, or name of a saved workflow, with optional args. The run waits for the user to approve it in the chat, or starts at once when their settings allow that; the report arrives here as a message when the run ends. Returns runId and state at once"
+    },
+    {
+      "action": "workflow.advance",
+      "title": "Advance an approved round",
+      "description": "Only the proposing session. runId and args: release or read up to 8 approved job keys, or close: true to end the round"
+    },
+    {
+      "action": "workflow.status",
+      "title": "Check a workflow run",
+      "description": "Phases, agents with their state, key and session id, recent log lines and a result preview of runId"
+    },
+    {
+      "action": "workflow.result",
+      "title": "Read a workflow result",
+      "description": "The whole result of runId; with agent (its key or session id) that agent's prompt and full answer"
+    },
+    {
+      "action": "workflow.stop",
+      "title": "Stop a workflow run",
+      "description": "Stop runId; its running agents are interrupted"
+    },
+    {
+      "action": "workflow.resume",
+      "title": "Resume a workflow run",
+      "description": "Run a stopped or failed runId again: agents asked the same as before return their saved answer, the rest run"
+    },
+    {
+      "action": "workflow.save",
+      "title": "Save a workflow",
+      "description": "Save script as .openchamber/workflows/<meta.name>.js in this project, to run later by name; overwrite replaces one"
+    },
+    {
+      "action": "workflow.list",
+      "title": "List workflows",
+      "description": "This project's saved workflows and this session's runs"
+    }
+  ],
+  "OPENCHAMBER_WORKFLOW_ANSWER_ACTION_DEFINITIONS": [
+    {
+      "action": "workflow.answer",
+      "title": "Submit a workflow answer",
+      "description": "Only for a workflow agent whose prompt asks for it: answer, a JSON value matching the schema in that prompt. Checked on the spot; a mismatch says what to fix"
+    }
+  ],
+  "OPENCHAMBER_USER_ACTIONS": [
+    "lead.handover",
+    "lead.answer",
+    "lead.avatar",
+    "lead.overview",
+    "lead.readBrief",
+    "lead.readReview",
+    "lead.poolDetails",
+    "lead.refreshOverview",
+    "lead.strategy",
+    "lead.boardView"
+  ],
+  "CONTROL_ONLY_PARAMETER_PROPERTIES": {
+    "watchId": {
+      "type": "string",
+      "description": "A subscription in this session"
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "immediate",
+        "batch",
+        "quota"
+      ]
+    },
+    "childIds": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "IDs of sessions returning reports here"
+    },
+    "minutes": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1440,
+      "description": "Default 5"
+    },
+    "cursor": {
+      "type": "string",
+      "description": "From session.list or watch.read"
+    },
+    "providerId": {
+      "type": "string",
+      "description": "Provider from usage.read"
+    },
+    "window": {
+      "type": "string",
+      "description": "Usage window key from the provider"
+    },
+    "remainingPercent": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "reset": {
+      "type": "boolean",
+      "description": "Wake on a confirmed usage window reset"
+    },
+    "item": {
+      "type": "string",
+      "description": "lead.board: one item id from the board. It also takes unfinished or finished for a whole list"
+    },
+    "judged": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "lead.board: ids of finished or stopped items that need nothing more from you; a squadId stands for its tasks that need no squad.answer or squad.accept, and \"finished\" for all work that ended with nothing open"
+    },
+    "topic": {
+      "type": "string",
+      "description": "lead.decisions: the question settled, up to 200 characters"
+    },
+    "decision": {
+      "type": "string",
+      "description": "lead.decisions: what you chose, up to 2000 characters"
+    },
+    "reason": {
+      "type": "string",
+      "description": "lead.decisions: why you chose it, up to 2000 characters"
+    },
+    "supersedes": {
+      "type": "string",
+      "description": "lead.decisions: id of the decision this replaces"
+    },
+    "before": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "lead.decisions: nextBefore from the previous page"
+    },
+    "squadId": {
+      "type": "string",
+      "description": "The squad returned by squad.create"
+    },
+    "squad": {
+      "type": "object",
+      "description": "Squad inputs as described by the action",
+      "additionalProperties": true
+    },
+    "url": {
+      "type": "string",
+      "description": "session.unlink: the address of the link to remove"
+    },
+    "identifier": {
+      "type": "string",
+      "description": "session.unlink: the identifier of the link to remove, when no url"
+    },
+    "source": {
+      "type": "string",
+      "description": "wait.start: \"alarm\", \"timer\", \"script\", \"pr\", or <extension>/<wait> from wait.list"
+    },
+    "args": {
+      "type": "object",
+      "description": "wait.start: for alarm, {note:\"Check results\",when:{all:[\"ses_a\",\"ses_b\"]}}. See wait.list for each source."
+    },
+    "waitId": {
+      "type": "string",
+      "description": "Wait to stop or replace"
+    },
+    "questions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "description": "What is being decided, at most 120 characters"
+          },
+          "about": {
+            "type": "string",
+            "description": "Which part of the product this is and what is being done to it, for a reader who was not in this session; 40 to 800 characters"
+          },
+          "question": {
+            "type": "string",
+            "description": "At most 300 characters"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "description": "At most 60 characters"
+                },
+                "recommended": {
+                  "type": "boolean"
+                },
+                "effect": {
+                  "type": "string",
+                  "description": "What the user will notice, up to 200 characters"
+                }
+              },
+              "required": [
+                "label"
+              ]
+            },
+            "description": "Omit for a fact. For a choice give 2–5, marking one recommended:true."
+          },
+          "sessionId": {
+            "type": "string",
+            "description": "The child the question came from"
+          },
+          "close": {
+            "type": "boolean"
+          }
+        }
+      },
+      "description": "lead.digest: ask in the user’s language. Name the feature and where it is. Omit id to add, give id to replace, {id,close:true} to close. At most 12 open."
+    },
+    "suggestions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "lead.digest: replaces the list; at most 3 lines, work worth doing outside what the user gave you, with why"
+    },
+    "mine": {
+      "type": "boolean",
+      "description": "session.list: only the sessions you created with ownWork, each with its status"
+    },
+    "peers": {
+      "type": "boolean",
+      "description": "session.list: the other sessions of the agent that runs you, to reach one with session.send"
+    },
+    "leads": {
+      "type": "boolean",
+      "description": "session.list: only lead sessions"
+    },
+    "folder": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Sidebar folder id or name (created if it does not exist yet), or null for no folder. On folder.move: the destination folder. On session.create or session.moveToWorktree: places the new worktree or session in that folder; omitting inherits the caller's folder when filed, null leaves it unfiled. Use when the user or workflow calls for it"
+    },
+    "parentId": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "folder.create: existing parent folder id to nest under"
+    },
+    "name": {
+      "type": "string",
+      "description": "folder.create: sidebar folder name"
+    }
+  }
+}"#
+}
+
+priv fn action_order() -> str {
+    r#"[
+  [
+    "openchamber",
+    "OPENCHAMBER_AGENT_TOOL_ACTIONS"
+  ],
+  [
+    "openchamber_schedule",
+    "OPENCHAMBER_SCHEDULE_ACTIONS"
+  ],
+  [
+    "openchamber_web",
+    "OPENCHAMBER_WEB_ACTIONS"
+  ],
+  [
+    "openchamber_memory",
+    "OPENCHAMBER_MEMORY_ACTIONS"
+  ],
+  [
+    "openchamber_knowledge",
+    "OPENCHAMBER_KNOWLEDGE_ACTIONS"
+  ],
+  [
+    "openchamber_notify",
+    "OPENCHAMBER_NOTIFY_ACTIONS"
+  ],
+  [
+    "openchamber_render",
+    "OPENCHAMBER_RENDER_ACTIONS"
+  ],
+  [
+    "openchamber_image",
+    "OPENCHAMBER_IMAGE_ACTIONS"
+  ],
+  [
+    "openchamber_secret",
+    "OPENCHAMBER_SECRET_ACTIONS"
+  ],
+  [
+    "openchamber_usage",
+    "OPENCHAMBER_USAGE_ACTIONS"
+  ],
+  [
+    "openchamber_terminal",
+    "OPENCHAMBER_TERMINAL_ACTIONS"
+  ],
+  [
+    "openchamber_actions",
+    "OPENCHAMBER_PROJECT_ACTIONS_ACTIONS"
+  ],
+  [
+    "openchamber_workflow",
+    "OPENCHAMBER_WORKFLOW_ACTIONS"
+  ],
+  [
+    "openchamber_workflow_answer",
+    "OPENCHAMBER_WORKFLOW_ANSWER_ACTIONS"
+  ],
+  [
+    "openchamber_report",
+    "OPENCHAMBER_REPORT_ACTIONS"
+  ]
+]"#
+}
+
+priv fn single_prefix() -> str {
+    r#"        if (typeof args.action === "string" && args.action.trim().startsWith("{")) {
+          try {
+            const revived = JSON.parse(args.action)
+            if (revived !== null && typeof revived === "object" && !Array.isArray(revived)) {
+              const { action: _revivedAction, parameters: revivedParameters, ...revivedFields } = revived
+              const nested = revivedParameters !== null && typeof revivedParameters === "object" && !Array.isArray(revivedParameters) ? revivedParameters : {}
+              for (const [field, value] of Object.entries({ ...revivedFields, ...nested })) {
+                if (!Object.hasOwn(args, field)) args[field] = value
+              }
+            }
+          } catch {}
+        }
+        args.action = "#
+}
+
+priv fn single_suffix() -> str {
+    r#"
+"#
+}
+
+priv fn squad_definitions() -> str {
+    r#"[
+  {
+    "action": "squad.create",
+    "title": "Start a squad",
+    "description": "outcome (what must be true at the end and why, and the proof you accept) and authority (what the squad decides itself). Without tasks a coordinator plans, assigns, arranges checks and returns one result, which wakes you once. roles? sets the models and instructions the coordinator assigns to. Leave limit out unless there is a reason to change it (8 members at once by default, up to 32). Optional title, wakeOnDone:false, and approvedModels:[\"provider/model\"] when no single set is recorded. To organize the work yourself pass squad:{goal,roles?,tasks} as in squad.enqueue."
+  },
+  {
+    "action": "squad.list",
+    "title": "List my squads",
+    "description": "Squads owned by this session"
+  },
+  {
+    "action": "squad.status",
+    "title": "Read squad progress",
+    "description": "squadId. What was asked, state, pace, spend and whether it needs you. all:true adds members, attempts and blockers."
+  },
+  {
+    "action": "squad.configure",
+    "title": "Change squad roles",
+    "description": "squadId with outcome and authority changes what the squad is for. Also title, limit, approvedModels, roles:[{name,model,worker?,instructions?,limit?,target?}], removeRoles, tasks (queued or blocked, fields as in squad.enqueue), expectedRevision. Fields you leave out stay as they are."
+  },
+  {
+    "action": "squad.enqueue",
+    "title": "Add squad work",
+    "description": "squadId with outcome and authority: a further request to a squad that has a coordinator, which keeps what it knows and returns a separate result. To add tasks by hand: squad:{tasks:[{key,outcome,authority,title?,role?,worker?,dependsOn?:keys[],dependencyConditions?:{key:\"result\"|\"pass\"|\"accepted\"},phases?:[{name,brief}],acceptance?,requireAcceptance?,verifies?:taskKey,maxRework?}]}. A condition names its dependency by itself. \"result\" lets a synthesis read negative findings. verifies starts an independent check whose failures return to the author."
+  },
+  {
+    "action": "squad.resolve",
+    "title": "Resolve a stuck task",
+    "description": "squadId and squad:{key,attempt?,decision:\"retry\"|\"cancel\"|\"finish\"|\"close\",reason,dependents?:\"start\"|\"cancel\"}. Close ends a partial, failed or blocked result as it is; dependents says what happens to work that waits for it, and is needed only when some does. A queued or blocked task: cancel, without attempt. For an escalated task, authorize one extra correction and check, or cancel only the dependent work it blocks. For a running task, stop its worker and background commands, then queue a new attempt (retry), drop the task with the work that depends on it (cancel), or settle on the final report already sent (finish)"
+  },
+  {
+    "action": "squad.close",
+    "title": "Close a finished squad",
+    "description": "squadId. Permanently close a completed squad and retain its reports for reading. No more work can be added"
+  },
+  {
+    "action": "squad.accept",
+    "title": "Accept a result",
+    "description": "squadId and squad:{key,reason}. Accept passing evidence after required verification to release dependents"
+  },
+  {
+    "action": "squad.rework",
+    "title": "Return work to its author",
+    "description": "squadId and squad:{key,reason}. Retry a completed task and repeat its verification within maxRework. Include the finding and required proof"
+  },
+  {
+    "action": "squad.knowledge",
+    "title": "Share squad facts",
+    "description": "Owner or active worker: squadId and optional squad:{knowledge?:[\"fact\"],query?,after?,limit?}. Share findings, paths or measured numbers another task needs. What landed, status and commit messages go in the report. Search text or source, oldest first. While hasMore, pass back after with the same query. Active workers receive batched updates"
+  },
+  {
+    "action": "squad.message",
+    "title": "Message a teammate",
+    "description": "squadId and text: a one-time message to the coordinator. Coordinator: squad.message {squadId,text} with another squad's ID or exact title reaches its coordinator. Use squad.configure authority for a standing rule. In manual squads the message applies to current and future attempts. to:{task|tasks|agent|role} addresses members directly."
+  },
+  {
+    "action": "squad.messages",
+    "title": "Read squad messages",
+    "description": "Owner or active worker: squadId and optional squad:{after?,limit?}. Read agreements oldest first, continuing with after while hasMore"
+  },
+  {
+    "action": "squad.answer",
+    "title": "Answer a worker",
+    "description": "squadId and answer, to the squad's question. In a squad you organize yourself add key for a member's question, or {key,decision:\"approve\"|\"decline\",reason} for a help request; approve starts the helper it asked for."
+  },
+  {
+    "action": "squad.pause",
+    "title": "Pause new claims",
+    "description": "Requires squadId"
+  },
+  {
+    "action": "squad.resume",
+    "title": "Resume a squad",
+    "description": "squadId. Continue paused work or a stopped coordinated squad. Keeps completed work, resumes the coordinator and requeues interrupted work."
+  },
+  {
+    "action": "squad.stop",
+    "title": "Stop a squad",
+    "description": "squadId. Interrupt running work and cancel the queue. A coordinated squad can resume once stopped. To hold new starts only, use squad.pause."
+  },
+  {
+    "action": "squad.result",
+    "title": "Read squad results",
+    "description": "squadId. The squad's result: conclusion against the outcome, evidence, what remains and the decision it needs. batch:n reads an earlier request. key, with attempt?, reads one member's report. all:true pages through every record with after and limit."
+  }
+]"#
+}

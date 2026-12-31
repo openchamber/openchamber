@@ -1,0 +1,33 @@
+namespace ocsquad
+
+priv fn collect_decisions() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("squad-note")?
+    defer temp.close_quiet()
+    let db = ocorchestrator.open(temp.join("private")?)?
+    defer db.close()
+    let ctx = ocwatch.Context { owner:"ses_owner",state:.Active,lead:.Some(true),now:100,messages:["msg_stop"] }
+    let pool = r#"{"version":1,"owner":"ses_owner","poolId":"pool_test","state":"running","goal":"Build","revision":2,"directory":"/p","knowledge":[],"limit":8,"roles":[{"name":"execute","model":"fixture/local"}],"approvedModels":["fixture/local"],"tasks":[{"key":"build","brief":"Build","batch":1,"attempts":1,"state":"blocked","question":"Which target?","history":[{"report":{"state":"needs-decision","question":"Which target?"}}]}],"outbox":[{"id":"msg_note","key":"build","kind":"question","text":"Which target?"}]}"#
+    db.run("INSERT INTO pools VALUES('pool_test','ses_owner',1,?,'{}')",[.Text(pool)])?
+    assert(lead_note(db,ctx.owner,"pool_test","msg_note",ctx.now)?)
+    assert(lead_note(db,ctx.owner,"pool_test","msg_note",ctx.now)?)
+    assert(db.scalar("SELECT count(*) FROM watch_events WHERE payload->>'source'='squad'")? == 1)
+    let alert = ocwatch.ready_alarm(db,ctx)? ?? fail .Invalid
+    assert(text(alert,"text").contains("Squad needs a decision.\nsquad_test/build\nWhich target?"))
+    db.run("UPDATE pools SET body=json_remove(json_set(body,'$.tasks[0].state','queued','$.outbox',json('[]')),'$.tasks[0].question')",[])?
+    assert(ocwatch.ready_alarm(db,ctx)?.is_none())
+    assert(!lead_note(db,ctx.owner,"pool_test","msg_note",ctx.now)?)
+    settle_wakes(db,ctx)?
+    assert(ocwatch.deliveries(db,ctx,"")?.is_empty() && ocwatch.recipients(db)?.contains(ctx.owner))
+    db.run("UPDATE pools SET active=0,body=json_set(body,'$.state','done','$.tasks[0].state','done')",[])?
+    settle_wakes(db,ctx)?
+    settle_wakes(db,ctx)?
+    let alerts = ocwatch.deliveries(db,ctx,"")?
+    assert(alerts.len() == 1 && text(alerts[0],"text") == "The last work you had running stopped.")
+}
+
+test "a retried question expires after an answer and the remaining squad delays the final stop" {
+    provide { std.sys.Host, ocorchestrator.Native } {
+        let result: Option<()> = try collect_decisions()
+        assert(result.is_some())
+    }
+}

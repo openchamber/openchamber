@@ -1,0 +1,164 @@
+namespace server
+
+priv fn gr_get(g: ScmGrant, path: str, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<std.json.Value>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    for attempt in 0..3 {
+        if !gl_current(g,dir,config,meta,pages) { return .None }
+        let request = http.ClientRequest.get("${g.binding.instance}/a$path").with_max_response_bytes(8388608)
+            .with_timeout(http.ClientTimeout { total_ms: 5000, connect_ms: 1000, headers_ms: 4000 })
+        let reply = so_send(g,dir,config,move request)?
+        if (reply.status == 429 || reply.status == 502) && attempt < 2 { continue }
+        if reply.status != 200 {
+            if (path.ends_with("/related") || path.ends_with("/HEAD")) && reply.status != 401 && reply.status != 403 {
+                return .Some(.Null)
+            }
+            return .None
+        }
+        let body = std.text.from_utf8_slice(reply.body) ?? return .None
+        if path.ends_with("/patch") {
+            let bytes = std.enc.base64_decode_vec(body.replace("\n","").trim(),.Standard) ?? return .None
+            let patch = std.text.from_utf8_slice(bytes) ?? return .None
+            let start = if patch.starts_with("diff --git ") { 0 } else { (patch.find("\ndiff --git ") ?? return .Some(.Str(""))) + 1 }
+            let end = patch.find_from("\n-- \n",start) ?? patch.len()
+            return .Some(.Str(patch[start..end].clone()))
+        }
+        return gr_json(body)
+    }
+    .None
+}
+
+priv fn gr_branches(g: ScmGrant, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> ScmReply
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let failed = scm_error(502,"SOURCE_CONTROL_READ_FAILED")
+    let project = gr_encoded(gr_project(g.binding))
+    let names: Vec<str> = []
+    for page in 0..4 {
+        let rows = gr_get(g,"/projects/$project/branches/?n=500&S=${page*500}",dir,config,meta,pages) ?? return failed
+        if !rows.is_array() || rows.len() > 500 { return failed }
+        let parsed = scm_branches("gerrit",rows.encode()) ?? return failed
+        let branches = std.json.decode<ScmBranches>(parsed) ?? return failed
+        for name in branches.branches { names.push(name.clone()) }
+        if rows.len() < 500 { return ScmReply { status: 200, json: std.json.encode(ScmBranches { branches: names }) } }
+    }
+    failed
+}
+
+priv fn gr_search(project: str, q: Map<str,str>) -> Option<str> {
+    let terms = "project:$project"
+    terms.push(match q.lookup("state") ?? "open" {
+        "open" => " status:open", "closed" => " status:closed", "merged" => " status:merged",
+        "all" => "", _ => return .None,
+    })
+    terms.push(match q.lookup("people") ?? "any" {
+        "any" => "", "created" => " owner:self", "assigned" => " attention:self",
+        "reviewRequested" => " reviewer:self -owner:self", _ => return .None,
+    })
+    let search = (q.lookup("query") ?? "").trim()
+    if !search.is_empty() {
+        if gl_number(search).is_some() { terms.push(" change:$search") }
+        else { terms.push(" message:${std.json.encode(search)}") }
+    }
+    let labels = std.json.decode<Vec<str>>(q.lookup("labels") ?? "[]") ?? return .None
+    for tag in labels { terms.push(" hashtag:${std.json.encode(tag)}") }
+    .Some(gr_encoded(terms))
+}
+
+priv fn gr_read(req: http.Request, g: ScmGrant, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> ScmReply
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let invalid = scm_error(400,"INVALID_SOURCE_CONTROL_READ_CONTEXT")
+    let failed = scm_error(502,"SOURCE_CONTROL_READ_FAILED")
+    let q = fr_query(req,g.binding) ?? return invalid
+    let project = gr_project(g.binding)
+    let result = std.json.object()
+    if req.route_id == 2503 || req.route_id == 2508 {
+        let page = gl_number(q.lookup("page") ?? "1") ?? return invalid
+        let reviewers = req.route_id == 2508
+        let size: u64 = if reviewers { 25 } else { 20 }
+        let query = if reviewers { gr_encoded("project:$project") } else { gr_search(project,q) ?? return invalid }
+        let path = "/changes/?q=$query&n=$size&S=${(page-1)*size}&o=CURRENT_REVISION&o=LABELS&o=SUBMITTABLE&o=DETAILED_ACCOUNTS"
+        let rows = gr_get(g,path,dir,config,meta,pages) ?? return failed
+        if !rows.is_array() || rows.len() > size { return failed }
+        let items: buf<std.json.Value> = std.buf.new()
+        let seen = Set.new<u64>()
+        let more = false
+        for i in 0..rows.len() {
+            let row = rows.at(i) ?? return failed
+            if field_text(row,"project") != project { return failed }
+            more = (row.get("_more_changes") ?? .Null) == .Bool(true)
+            if !reviewers { items.push(gr_change(g,row) ?? return failed); continue }
+            let people = change_field(change_field(row,"reviewers"),"REVIEWER")
+            for j in 0..=people.len() {
+                let person = if j == 0 { change_field(row,"owner") } else { people.at(j-1) ?? continue }
+                let id = gl_id(person,"_account_id")
+                if id > 0 && seen.insert(id) {
+                    items.push(service_replace(gr_person(g,person,true),"id",.Some(.Str("$id"))))
+                }
+            }
+        }
+        result.push("items",.List { items })
+        if reviewers { result.push("connected",.Bool(true)) } else {
+            result.push("page",std.json.Value.from_u64(page))
+            result.push("hasMore",.Bool(more))
+        }
+        return gl_ok(result.finish())
+    }
+    let number = gl_number(q.lookup("number") ?? "") ?? return invalid
+    let path = "/changes/${gr_encoded(project)}~$number"
+    let options = "o=ALL_REVISIONS&o=CURRENT_COMMIT&o=LABELS&o=DETAILED_LABELS&o=DETAILED_ACCOUNTS&o=MESSAGES&o=SUBMITTABLE&o=SUBMIT_REQUIREMENTS"
+    let raw = gr_get(g,"$path?$options",dir,config,meta,pages) ?? return failed
+    let item = gr_change(g,raw) ?? return failed
+    if gl_id(item,"number") != number { return failed }
+    let comments = gr_get(g,"$path/comments",dir,config,meta,pages) ?? return failed
+    if req.route_id == 2506 {
+        let drafts = gr_get(g,"$path/drafts",dir,config,meta,pages) ?? return failed
+        let viewer = gr_get(g,"/accounts/self",dir,config,meta,pages) ?? return failed
+        return gl_ok(gr_state(g,item,comments,drafts,viewer) ?? return failed)
+    }
+    let sha = q.lookup("revision") ?? field_text(item,"headSha")
+    if sha.len() != 40 || !hub_sha(sha) || change_field(raw,"revisions").get_view(sha).is_none() {
+        return scm_error(404,"SOURCE_CONTROL_REVISION_NOT_FOUND")
+    }
+    let files = if q.contains("diff") { gr_get(g,"$path/revisions/$sha/files/",dir,config,meta,pages) ?? return failed } else { std.json.object().finish() }
+    let diff = if q.contains("diff") { gr_get(g,"$path/revisions/$sha/patch",dir,config,meta,pages) ?? return failed } else { std.json.Value.Str("") }
+    let stack = if field_text(item,"state") == "open" {
+        let related = gr_get(g,"$path/revisions/current/related",dir,config,meta,pages) ?? return failed
+        gr_stack(g,related,field_text(item,"base"))
+    } else { Option<std.json.Value>.Some(.Null) }
+    gr_context(g,raw,item,comments,files,diff,q.contains("timeline"),stack) ?? failed
+}
+
+priv fn gr_stack(g: ScmGrant, related: std.json.Value, base: str) -> Option<std.json.Value> {
+    if related.is_null() { return .None }
+    let rows = change_field(related,"changes")
+    let project = gr_project(g.binding)
+    let layers: buf<std.json.Value> = std.buf.new()
+    let count: u64 = 0
+    for i in 0..rows.len() {
+        let row = rows.at(rows.len()-i-1) ?? continue
+        if row.get_view("project").is_some() && field_text(row,"project") != project { continue }
+        let n = gl_id(row,"_change_number")
+        let revision = change_field(row,"_current_revision_number").as_u64() ?? gl_id(row,"_revision_number")
+        if n == 0 || revision == 0 { continue }
+        let state = match field_text(row,"status") {
+            "NEW" => "open", "ABANDONED" => "closed", "MERGED" => "merged", _ => continue,
+        }
+        let entry = std.json.object()
+        entry.push("number",std.json.Value.from_u64(n))
+        entry.push("title",.Str(field_text(change_field(row,"commit"),"subject")))
+        entry.push("url",.Str("${g.binding.instance}/c/$project/+/$n"))
+        entry.push("state",.Str(state))
+        entry.push("draft",.Bool(false))
+        entry.push("head",.Str(gr_ref(n,revision)))
+        layers.push(entry.finish())
+        count += 1
+    }
+    if count < 2 { return .Some(.Null) }
+    let obj = std.json.object()
+    obj.push("number",.Null)
+    obj.push("base",.Str(base.clone()))
+    obj.push("layers",.List { items: layers })
+    .Some(obj.finish())
+}

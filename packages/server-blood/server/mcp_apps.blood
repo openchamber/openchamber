@@ -1,0 +1,244 @@
+namespace server
+
+// Two switches under `experimental` in the user's own OpenCode config:
+// "Apps from MCP servers", mcp_apps, 1654 reads and 1655 writes, and
+// "Skills from MCP servers", mcp_skills, 1731 reads and 1732 writes.
+priv fn mcp_apps_route(id: u32) -> bool { id == 1654 || id == 1655 || id == 1731 || id == 1732 }
+
+// OpenCode reads the switch once, when it opens a folder. After a write every
+// open folder has to be closed so that its next request reads it again.
+priv struct McpApps {
+    generation: u64 = 0
+    path: str = ""
+    flag: str = ""
+    enabled: bool = false
+    // Folders that were busy, and when to look at them again.
+    places: Vec<str> = []
+    due: u64 = 0
+    tries: u64 = 0
+}
+
+priv const MCP_APPS_CALL_MS: u64 = 8000
+priv const MCP_APPS_CONFIRM_NS: u64 = 5000000000
+priv const MCP_APPS_RETRY_NS: u64 = 15000000000
+priv const MCP_APPS_RETRIES: u64 = 240
+
+// Later layers win. An `experimental` that is not an object hides the ones below it.
+priv fn mcp_apps_merge(enabled: bool, doc: std.json.Value, name: str) -> bool {
+    let .Some(section) = doc.get_view("experimental") else { return enabled }
+    if !section.is_object() { return false }
+    let .Some(flag) = section.get_view(name) else { return enabled }
+    flag.as_bool() == .Some(true)
+}
+
+priv fn mcp_apps_put(doc: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    if doc is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            if keys.get(i) != key { out.push(keys.get(i), doc.get(keys.get(i)) ?? .Null) }
+        }
+    }
+    out.push(key, value)
+    out.finish()
+}
+
+// The user files in the order OpenCode merges them. The last one is written
+// when OPENCODE_CONFIG names it, otherwise the first.
+priv fn mcp_apps_files(config: Access) -> Option<Vec<AgentFile>> needs { std.os.Libc, std.sys.Fs } {
+    let dirs = config.options.global_dirs
+    let user = if dirs.len() > 2 { dirs[2] } else { dirs[0] }
+    let .Some(base) = agent_file("$user/opencode.json") else { return .None }
+    let .Some(extra) = agent_file("$user/opencode.jsonc") else { return .None }
+    let files: Vec<AgentFile> = []
+    if base.raw.is_none() && extra.raw.is_some() { files.push(extra.clone()) } else {
+        files.push(base.clone())
+        if extra.raw.is_some() { files.push(extra.clone()) }
+    }
+    let custom = config.options.config_path
+    if !custom.is_empty() { files.push(agent_file(custom) ?? return .None) }
+    .Some(files)
+}
+
+// `job` is set when the file changed.
+priv fn mcp_apps_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    mut job: Option<McpApps>) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !valid_profile(config) || config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
+    if behavior_scope(req, config) is .Some(answer) { return answer }
+    let changing = req.method() == http.Method.Put
+    let flag = if req.route_id >= 1731 { "mcp_skills" } else { "mcp_apps" }
+    let next = false
+    if changing {
+        let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+        next = (body.get("enabled") ?? .Null).as_bool() ?? return problem(400, "enabled must be a boolean")
+    }
+    if refusal(config, config.root, false) is .Some(answer) { return answer }
+    if !call_live(pages, meta) { return problem(401, "Authentication required") }
+    let .Some(files) = mcp_apps_files(config) else { return problem(500, "Failed to read OpenCode configuration") }
+    if !changing {
+        let enabled = false
+        // A file that does not parse counts as empty, as it does on web.
+        for file in files { enabled = mcp_apps_merge(enabled, provider_layer(file).doc, flag) }
+        return json(200, "{\"enabled\":$enabled}")
+    }
+    let file = files[if config.options.config_path.is_empty() { 0 } else { files.len() - 1 }]
+    let layer = provider_layer(file)
+    if layer.invalid { return problem(500, "OpenCode configuration at ${file.path} contains invalid JSONC and cannot be loaded safely") }
+    let section = layer.doc.get("experimental") ?? .Null
+    if (section.get(flag) ?? .Null).as_bool() == .Some(next) { return json(200, r#"{"success":true,"changed":false}"#) }
+    if layer.read_only { return problem(500, "OpenCode configuration at ${file.path} is read-only") }
+    let doc = mcp_apps_put(layer.doc, "experimental", mcp_apps_put(section, flag, .Bool(next)))
+    let failed = problem(500, "Failed to write OpenCode configuration")
+    let .Some(raw) = occomposer.edit_config(file.raw ?? "", doc) else { return failed }
+    if !agent_publish(config, meta, pages, AgentEdit { before: file.clone(), after: .Some(raw) }, plugin_config_backup(file)) { return failed }
+    job = pages.with_mutex { mut p =>
+        // Closing a folder applies both switches, so this change also takes
+        // over the folders that still wait for the other one.
+        p.mcp_apps = McpApps { generation: p.mcp_apps.generation + 1, path: file.path.clone(), flag, enabled: next,
+            places: p.mcp_apps.places.clone() }
+        Option.Some(p.mcp_apps.clone())
+    }
+    json(200, r#"{"success":true,"changed":true}"#)
+}
+
+// A newer switch, a lost profile or a stopping server ends the work.
+priv fn mcp_apps_current(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, job: McpApps) -> bool
+    needs { std.sys.Fs, std.os.Libc } {
+    pages.with_mutex({ mut p => !p.dispatch_closed && !p.admission.closed && p.mcp_apps.generation == job.generation }) &&
+        warming_allowed(config)
+}
+
+// OpenCode on Windows names a folder with backslashes, and in the case it was
+// opened with.
+priv fn mcp_apps_same(a: str, b: str) -> bool {
+    if !(std.os.target() is .Windows) { return a == b }
+    std.text.ascii_lower_str(ocdirlock.wire(a)) == std.text.ascii_lower_str(ocdirlock.wire(b))
+}
+
+// Unlike signed_request this can name another folder, or none. The answer keeps
+// OpenCode's spelling, because a folder is closed by the name OpenCode gave.
+priv fn mcp_apps_call(config: Access, path: str, dir: str, deleting: bool = false) -> Option<std.json.Value> needs { http.Client } {
+    let place = ""
+    std.enc.push_percent(mut place, dir, .Component)
+    let url = "http://127.0.0.1:${config.upstream}$path"
+    let req = if deleting { http.ClientRequest.delete("$url?location%5Bdirectory%5D=$place") } else { http.ClientRequest.get(url) }
+    if !dir.is_empty() { req = req.with_header("x-opencode-directory", place) ?? return .None }
+    req = req.with_header("accept", "application/json") ?? return .None
+    req = req.with_header("accept-encoding", "identity") ?? return .None
+    req = req.with_header("Authorization", config.upstream_auth) ?? return .None
+    let ms = MCP_APPS_CALL_MS
+    let reply = http.Client.execute(req.with_max_response_bytes(16777216).with_timeout(http.ClientTimeout {
+        connect_ms: ms, headers_ms: ms, idle_ms: ms, total_ms: ms
+    })) ?? return .None
+    if deleting { return if reply.status == 204 { .Some(.Null) } else { .None } }
+    if reply.status != 200 { return .None }
+    .Some(std.json.Value.parse_bytes(reply.body) ?? return .None)
+}
+
+priv fn mcp_apps_places(config: Access) -> Option<Vec<str>> needs { http.Client } {
+    let .Some(rows) = mcp_apps_call(config, "/api/debug/location", "") else { return .None }
+    if !rows.is_array() { return .None }
+    let places: Vec<str> = []
+    for i in 0..rows.len() {
+        let dir = field_text(rows.at(i) ?? .Null, "directory")
+        if !dir.is_empty() && !places.contains(dir) { places.push(dir) }
+    }
+    .Some(places)
+}
+
+// A folder closed before OpenCode rereads the file would reopen with the old value.
+priv fn mcp_apps_seen(config: Access, job: McpApps, dir: str) -> bool needs { http.Client } {
+    let .Some(entries) = mcp_apps_call(config, "/api/config", dir) else { return false }
+    for i in 0..entries.len() {
+        let .Some(entry) = entries.at_view(i) else { continue }
+        if !mcp_apps_same(field_text(entry, "path"), job.path) { continue }
+        let section = (entry.get("info") ?? .Null).get("experimental") ?? .Null
+        return (section.get(job.flag) ?? .Null).as_bool() == .Some(job.enabled)
+    }
+    false
+}
+
+// Closing a folder drops its open questions and terminals and stops its
+// sessions. Anything that cannot be read counts as work.
+priv fn mcp_apps_busy(config: Access, dir: str) -> bool needs { http.Client } {
+    for path in ["/api/permission/request", "/api/form", "/api/pty"] {
+        let .Some(page) = mcp_apps_call(config, path, dir) else { return true }
+        let rows = page.get("data") ?? return true
+        if !rows.is_array() || rows.len() > 0 { return true }
+    }
+    let .Some(report) = mcp_apps_call(config, "/api/session/active", "") else { return true }
+    let active = report.get("data") ?? return true
+    let .Object { keys, .. } = active else { return true }
+    for i in 0..keys.len() {
+        if !safe_id(keys.get(i)) { return true }
+        let .Some(session) = mcp_apps_call(config, "/api/session/${keys.get(i)}", "") else { return true }
+        let place = field_text((session.get("data") ?? .Null).get("location") ?? .Null, "directory")
+        if place.is_empty() || mcp_apps_same(place, dir) { return true }
+    }
+    false
+}
+
+// Returns the folders that still have to be closed.
+priv fn mcp_apps_close(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, job: McpApps, places: Vec<str>, until: u64) -> Vec<str>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let left: Vec<str> = []
+    for dir in places {
+        if std.sys.Clock.now() >= until || !mcp_apps_current(config, pages, job) || mcp_apps_busy(config, dir) ||
+            !mcp_apps_current(config, pages, job) || mcp_apps_call(config, "/api/debug/location", dir, true).is_none() { left.push(dir.clone()) }
+    }
+    left
+}
+
+priv fn mcp_apps_later(pages: std.sync.Shared<std.sync.Mutex<Pages>>, job: McpApps, move places: Vec<str>) needs { std.sys.Clock } {
+    let due = if places.is_empty() || job.tries >= MCP_APPS_RETRIES { 0 } else { std.sys.Clock.now() + MCP_APPS_RETRY_NS }
+    pages.with_mutex { mut p =>
+        if p.mcp_apps.generation != job.generation { return }
+        p.mcp_apps.tries = job.tries + 1
+        p.mcp_apps.places = move places
+        p.mcp_apps.due = due
+    }
+}
+
+// Runs in the saving request, outside the config lock, so that the window
+// which changed the switch sees it in folders that are free.
+priv fn mcp_apps_apply(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, job: McpApps)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    if config.upstream == 0 { return }
+    // Without an answer there are no open folders to close. OpenCode reads the file when it starts.
+    let .Some(wait) = mcp_apps_places(config) else { return mcp_apps_later(pages, job, job.places.clone()) }
+    let ready: Vec<str> = []
+    let until = std.sys.Clock.now() + MCP_APPS_CONFIRM_NS
+    loop {
+        let unseen: Vec<str> = []
+        for dir in wait {
+            if std.sys.Clock.now() < until && mcp_apps_seen(config, job, dir) { ready.push(dir.clone()) } else { unseen.push(dir.clone()) }
+        }
+        wait = unseen
+        if wait.is_empty() || std.sys.Clock.now() >= until || !mcp_apps_current(config, pages, job) { break }
+        std.sys.Clock.sleep(std.time.Duration { ns: 100000000 })
+    }
+    for dir in mcp_apps_close(config, pages, job, ready, std.sys.Clock.now() + MCP_APPS_CONFIRM_NS) { wait.push(dir.clone()) }
+    mcp_apps_later(pages, job, wait)
+}
+
+priv fn mcp_apps_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let now = std.sys.Clock.now()
+    let taken: Option<McpApps> = pages.with_mutex { mut p =>
+        if p.mcp_apps.due == 0 || now < p.mcp_apps.due { return .None }
+        p.mcp_apps.due = 0
+        .Some(p.mcp_apps.clone())
+    }
+    let .Some(job) = taken else { return }
+    let until = now + MCP_APPS_CONFIRM_NS
+    let left: Vec<str> = []
+    let ready: Vec<str> = []
+    if mcp_apps_places(config) is .Some(open) {
+        for dir in job.places {
+            // Someone closed it meanwhile. Asking for its config would open it again.
+            if !open.contains(dir) { continue }
+            if std.sys.Clock.now() < until && mcp_apps_seen(config, job, dir) { ready.push(dir.clone()) } else { left.push(dir.clone()) }
+        }
+    } else { left = job.places.clone() }
+    for dir in mcp_apps_close(config, pages, job, ready, until) { left.push(dir.clone()) }
+    mcp_apps_later(pages, job, left)
+}

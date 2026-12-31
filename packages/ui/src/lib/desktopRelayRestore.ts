@@ -78,6 +78,7 @@ const refreshDesktopHostCandidates = async (hostId: string): Promise<void> => {
       clientToken: host.clientToken || null,
       requestHeaders: host.requestHeaders || null,
       runtimeKey,
+      serverId: host.relay.serverId,
     });
   } finally {
     candidateRefreshInFlight = false;
@@ -120,6 +121,7 @@ export const restoreDesktopRelayRuntime = async (
         clientToken: host.clientToken || null,
         requestHeaders: host.requestHeaders || null,
         runtimeKey,
+        serverId: host.relay?.serverId,
       });
     };
     const switchToRelay = () => {

@@ -21,6 +21,7 @@ export function withoutSourceOwnedLinks(metadata: Metadata): Metadata {
   delete next.report;
   delete next.movedTo;
   delete next.chosenByAuto;
+  delete next.turnSigns;
   if (next.kind === 'btw') {
     delete next.kind;
     delete next.originalSessionID;
@@ -30,6 +31,8 @@ export function withoutSourceOwnedLinks(metadata: Metadata): Metadata {
   if (next.kind === 'operator-child') {
     delete next.kind;
     delete next.parentID;
+    delete next.authority;
+    delete next.remoteOwner;
   }
   const goal = asRecord(next.goal);
   const pausedGoal = goal?.status === 'active';

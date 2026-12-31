@@ -1,0 +1,204 @@
+namespace ocfolders
+
+priv fn folder_ids(folders: Vec<Folder>) -> Vec<str> {
+    let result = Vec.new<str>()
+    for folder in folders { result.push(folder.id.clone()) }
+    result
+}
+
+priv fn keys<T>(items: Map<str, T>) -> Vec<str> {
+    let result = Vec.new<str>()
+    for key in items.keys_view() { result.push(key.clone()) }
+    result
+}
+
+priv fn holdings(folders: Vec<Folder>) -> Map<str, str> {
+    let held = Map.new<str, str>()
+    for folder in folders {
+        for id in folder.members {
+            if !held.contains(id) { held.insert(id.clone(), folder.id.clone()) }
+        }
+    }
+    held
+}
+
+// Only losing the last placement in a scope counts as removal.
+priv fn replace_scope(mut s: State, key: str, move folders: Vec<Folder>, now: f64) {
+    if s.scopes.get_view(key) is .Some(previous) {
+        let kept = holdings(folders)
+        let removed = s.removed.get(key) ?? Map.new()
+        for folder in previous.view_of() {
+            for id in folder.members {
+                if !kept.contains(id) { removed.insert(id.clone(), now) }
+            }
+        }
+        if removed.len() > 0 { s.removed.insert(key.clone(), move removed) }
+    }
+    if folders.is_empty() { let _ = s.scopes.shift_remove(key) }
+    else { s.scopes.insert(key.clone(), move folders) }
+}
+
+priv fn delete_tree(mut s: State, key: str, roots: Vec<str>, now: f64) {
+    let folders = s.scopes.get(key) ?? []
+    let gone = Set.new<str>()
+    for id in roots { let _ = gone.insert(id.clone()) }
+    let grew = true
+    while grew {
+        grew = false
+        for folder in folders {
+            let .Some(parent) = folder.parent else { continue }
+            if !parent.is_empty() && gone.contains(parent) && gone.insert(folder.id.clone()) { grew = true }
+        }
+    }
+    for id in gone.items_view() { s.deleted.insert(id.clone(), now) }
+    folders.retain { folder => !gone.contains(folder.id) }
+    replace_scope(mut s, key, move folders, now)
+}
+
+priv fn place(mut s: State, p: Placement, now: f64) {
+    let folders = s.scopes.get(p.scope) ?? []
+    let known = folder_ids(folders)
+    if p.target is .Some(target) && !known.contains(target) { return }
+    let held = holdings(folders)
+    let moving = Set.new<str>()
+    for id in p.members {
+        if p.expected.lookup(id) is .Some(expected) {
+            let current = held.lookup(id)
+            if current != expected {
+                if current.is_some() { continue }
+                if expected is .Some(previous) && known.contains(previous) { continue }
+            }
+        }
+        let _ = moving.insert(id.clone())
+    }
+    if p.target is .Some(target) {
+        if s.removed.lookup(p.scope) is .Some(removed) {
+            for id in moving.items_view() { let _ = removed.shift_remove(id) }
+            if removed.len() == 0 { let _ = s.removed.shift_remove(p.scope) }
+            else { s.removed.insert(p.scope.clone(), move removed) }
+        }
+        let settled = true
+        for id in moving.items_view() {
+            if held.lookup(id) != p.target { settled = false }
+        }
+        // Legacy copies can contain repeated ids. Only the first matching
+        // row is the target when testing whether the move is settled.
+        let found_target = false
+        for folder in folders {
+            if !found_target && folder.id == target {
+                found_target = true
+                continue
+            }
+            for id in folder.members {
+                if moving.contains(id) { settled = false }
+            }
+        }
+        if settled { return }
+    }
+    let sources = Map.new<str, str>()
+    for folder in folders {
+        for id in folder.members {
+            if moving.contains(id) && folder.sources.lookup(id) is .Some(device) {
+                sources.insert(id.clone(), device.clone())
+            }
+        }
+    }
+    for folder in mut folders {
+        let members = std.mem.replace(mut folder.members, [])
+        members.retain { id => !moving.contains(id) }
+        folder.members = move members
+    }
+    if p.target is .Some(target) {
+        for folder in mut folders {
+            if folder.id != target { continue }
+            for id in moving.items_view() { folder.members.push(id.clone()) }
+            for key in sources.keys_view() {
+                if sources.lookup(key) is .Some(device) { folder.sources.insert(key.clone(), device.clone()) }
+            }
+        }
+    }
+    replace_scope(mut s, p.scope, move folders, now)
+}
+
+priv fn recent(times: Map<str, f64>, now: f64) -> Map<str, f64> {
+    let out = Map.new<str, f64>()
+    times.for_each { id, at =>
+        if now - at <= 2592000000.0 { out.insert(id.clone(), at) }
+    }
+    out
+}
+
+priv fn prune(mut s: State, now: f64) {
+    s.deleted = recent(s.deleted, now)
+    let kept = Map.new<str, Map<str, f64>>()
+    s.removed.for_each { key, times =>
+        let active = recent(times, now)
+        if active.len() > 0 { kept.insert(key.clone(), move active) }
+    }
+    s.removed = move kept
+}
+
+priv fn update(mut s: State, op: Change, retained: Vec<str>, now: f64) {
+    match op {
+        .Create { scope, folder } => {
+            let created = folder.clone()
+            let folders = s.scopes.get(scope) ?? []
+            let known = folder_ids(folders)
+            if known.contains(folder.id) { return }
+            if folder.parent is .Some(parent) && !known.contains(parent) { created.parent = .None }
+            let _ = s.deleted.shift_remove(folder.id)
+            folders.push(move created)
+            s.scopes.insert(scope.clone(), move folders)
+        },
+        .Rename { scope, id, name } => {
+            let .Some(folders) = s.scopes.lookup(scope) else { return }
+            for folder in mut folders {
+                if folder.id == id { folder.name = name.clone() }
+            }
+            s.scopes.insert(scope.clone(), move folders)
+        },
+        .Delete { scope, ids } => delete_tree(mut s, scope, ids, now),
+        .Place(p) => place(mut s, p, now),
+        .ForgetSessions(members) => {
+            for key in keys(s.scopes) {
+                place(mut s, Placement {
+                    scope: key.clone(), members: members.clone(), target: .None, expected: Map.new(),
+                }, now)
+            }
+        },
+        .ForgetScopes(scopes) => {
+            for key in scopes {
+                if retained.contains(key) { continue }
+                let roots = folder_ids(s.scopes.get(key) ?? [])
+                delete_tree(mut s, key, roots, now)
+            }
+        },
+        .Import { scopes, deleted } => import_copy(mut s, scopes, deleted, now),
+    }
+}
+
+priv fn fingerprint(s: State) -> str {
+    let parts: Vec<std.json.Value> = [map_value(s), value(s.deleted), value(s.removed)]
+    std.json.encode(parts)
+}
+
+priv fn apply_batch(mut s: State, batch: Batch, retained: Vec<str>, now: f64) -> bool {
+    prune(mut s, now)
+    let before = fingerprint(s)
+    let original = Map.new<str, Vec<str>>()
+    for key in s.order.keys_view() {
+        original.insert(key.clone(), folder_ids(s.scopes.get(key) ?? []))
+    }
+    for op in batch.changes { update(mut s, op, retained, now) }
+    if before == fingerprint(s) { return false }
+    let known = Set.new<str>()
+    s.scopes.for_each { _, folders =>
+        for folder in folders { let _ = known.insert(folder.id.clone()) }
+    }
+    s.collapsed.retain { id => known.contains(id) }
+    original.for_each { key, previous =>
+        if previous != folder_ids(s.scopes.get(key) ?? []) { let _ = s.order.shift_remove(key) }
+    }
+    s.revision = std.num.max(now, s.revision + 1.0)
+    true
+}

@@ -1,0 +1,24 @@
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <string.h>
+#include <unistd.h>
+
+// Inject the file after the HTTP handler's last check at the public name.
+int execve(const char *file, char *const argv[], char *const env[]) {
+    int (*next)(const char *, char *const [], char *const []) = dlsym(RTLD_NEXT, "execve");
+    for (int i = 1; argv[i]; i++) {
+        if (!strcmp(argv[i], "worktree") && argv[i+1] && !strcmp(argv[i+1], "move") &&
+            argv[i+2] && argv[i+3] && strstr(argv[i+3], "/worktrees/")) {
+            int dir = open(argv[i+3], O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            int fd = strstr(argv[i+3], "/partial")
+                ? openat(dir, "f", O_WRONLY | O_NOFOLLOW | O_TRUNC | O_CLOEXEC)
+                : openat(dir, "ignored", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+            if (fd < 0 || write(fd, "late", 4) != 4) _exit(80);
+            close(fd);
+            close(dir);
+            break;
+        }
+    }
+    return next(file, argv, env);
+}

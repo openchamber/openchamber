@@ -1,0 +1,114 @@
+namespace core
+
+priv fn server_callback(c: Call, state: u64, name: str, asynchronous: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let target = if asynchronous { "lead.server.async" } else { "lead.server.method" }
+    c.closure(target, c.lead_dict(["state", "name"], [state, c.string(name)?])?)?
+}
+
+priv fn server_callbacks(c: Call, state: u64, options: u64, names: [str], asynchronous: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in names { c.set(options, key, server_callback(c, state, key, asynchronous)?)? }
+}
+
+priv fn server_create(c: Call, state: u64, key: str, name: str, args: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let object = c.lead_invoke(c.get(state, "api")?, name, args)?
+    c.set(state, key, object)?
+    object
+}
+
+priv fn server_warn(c: Call, text: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(core.napi.js_global(c.env, "console")?, "warn", [c.string("[session-lead] $text")?])?
+}
+
+pub fn lead_server(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = delta_copy(c, c.arg(0))?
+    let api = c.arg(1)
+    c.set(state, "api", api)?
+    c.set(state, "flow", c.string("lead.server.step")?)?
+    c.set(state, "steps", lead_new(c, "Map")?)?
+    c.set(state, "waiting", lead_new(c, "Set")?)?
+    for key in ["readSquads", "readRuns", "hasLeads"] {
+        if !c.lead_flag(state, key)? { c.set(state, key, server_callback(c, state, key, key == "readRuns")?)? }
+    }
+    if !c.lead_flag(state, "readOverviewLocale")? { server_warn(c, "Overview locale reader is not configured; using English")? }
+    let briefs = server_create(c, state, "briefs", "createLeadBriefStore", [draft_pick(c, state, ["dataDir"])?])?
+    server_callbacks(c, state, state, ["openCode", "overviewChanged", "eligible", "stepped"], false)?
+    server_callbacks(c, state, state, ["isLead", "readReply", "saveRecap", "ownerTeam", "answerAdmitted", "refreshBriefEntry"], true)?
+    let open = c.get(state, "openCode")?
+    let update = c.get(state, "updateMetadata")?
+    let changed = c.get(state, "overviewChanged")?
+    let error = c.get(state, "createError")?
+    let journal = server_create(c, state, "journal", "createLeadJournal", [c.get(state, "dataDir")?, error])?
+    let chat = server_create(c, state, "chatReplies", "createChatReplies", [journal, open, update, changed, error, c.get(state, "broadcast")?, c.get(state, "notifyReply")?, c.get(state, "queuedMessages")?, c.get(state, "recoveredReply")?])?
+    let reminder = draft_pick(c, state, ["readSessionMetadata", "readArchiveOverlay"])?
+    c.set(reminder, "client", open)?
+    let publish = c.lead_invoke(api, "createPublishReminder", [reminder])?
+    let _ = server_create(c, state, "publications", "createPublications", [journal, open, c.get(state, "resolveSessionDirectory")?, update, publish, changed, c.get(chat, "replay")?])?
+    let reviews = server_create(c, state, "reviews", "createReviewSessions", [draft_pick(c, state, ["buildOpenCodeUrl", "getOpenCodeAuthHeaders", "hide"])?])?
+    let directions = server_create(c, state, "directions", "createDirections", [draft_pick(c, state, ["journal", "entries", "complete", "listPools", "createError"])?])?
+    let roster = server_create(c, state, "roster", "createRoster", [journal, changed, draft_pick(c, directions, ["member", "activity", "reset"])?])?
+    let overview_options = draft_pick(c, state, ["journal", "listPools", "readWatch", "eligible", "saveRecap", "readReply"])?
+    server_callbacks(c, state, overview_options, ["clock", "identity"], false)?
+    server_callbacks(c, state, overview_options, ["readUserLanguage"], true)?
+    if c.lead_flag(state, "generateOverview")? { c.set(overview_options, "generate", c.get(state, "generateOverview")?)? }
+    let overview = server_create(c, state, "overview", "createLeadOverview", [overview_options])?
+    let strategy_options = c.lead_dict(["journal", "consult", "inputs", "brief", "changed", "checkpointMembers"], [journal, c.get(reviews, "run")?, c.get(overview, "inputs")?, c.get(briefs, "read")?, changed, c.get(roster, "flush")?])?
+    c.set(strategy_options, "eligible", server_callback(c, state, "strategyEligible", false)?)?
+    server_callbacks(c, state, strategy_options, ["activity"], false)?
+    server_callbacks(c, state, strategy_options, ["selection", "notify"], true)?
+    let _ = server_create(c, state, "strategy", "createStrategy", [strategy_options])?
+    let team_options = draft_pick(c, state, ["stepped", "roster", "executing", "hasLeads", "indexed", "ready", "isQuiet", "journal", "strategy", "overview", "pendingRequests"])?
+    c.set(team_options, "assignmentsChanged", c.get(directions, "assigned")?)?
+    c.set(team_options, "changedOverview", changed)?
+    c.set(team_options, "leads", c.get(state, "listLeads")?)?
+    c.set(team_options, "live", server_callback(c, state, "live", true)?)?
+    let probe_options = draft_pick(c, state, ["buildOpenCodeUrl", "getOpenCodeAuthHeaders"])?
+    c.set(team_options, "probe", c.lead_invoke(api, "createSessionActivityProbe", [probe_options])?)?
+    let team = server_create(c, state, "team", "createLeadTeam", [team_options])?
+    c.set(state, "files", c.method(briefs, "observe", [server_callback(c, state, "file", true)?])?)?
+    let _ = server_watch(c, state)?
+    let runtime_options = draft_pick(c, state, ["briefs", "readSessionMetadata", "buildOpenCodeUrl", "getOpenCodeAuthHeaders", "isSessionWarm", "quiet", "listLeads", "readArchiveOverlay", "runInArchiveQueue"])?
+    c.set(runtime_options, "readSettings", c.get(state, "readInstanceSettings")?)?
+    c.set(runtime_options, "readModel", server_callback(c, state, "readModel", false)?)?
+    server_callbacks(c, state, runtime_options, ["listChildren", "inboxEmpty", "clearInherited"], true)?
+    let runtime = server_create(c, state, "runtime", "createSessionLeadRuntime", [runtime_options])?
+    let handover = draft_pick(c, state, ["resolveSessionDirectory", "readSessionMetadata", "updateMetadata", "openCode", "registerResult", "createError"])?
+    c.set(handover, "isBusy", c.get(runtime, "isBusy")?)?
+    let _ = server_create(c, state, "handover", "createLeadHandover", [handover])?
+    let status = draft_pick(c, state, ["journal", "directions", "roster", "steps", "complete", "readWaits", "readPoolStatus"])?
+    c.set(status, "isHeld", c.get(team, "isHeld")?)?
+    let _ = server_create(c, state, "readTeam", "createTeamStatus", [status])?
+    let sources = draft_pick(c, state, ["readSquads", "readRuns", "createError"])?
+    c.set(sources, "database", c.get(journal, "database")?)?
+    c.set(sources, "readLastReply", server_callback(c, state, "readLastReply", true)?)?
+    c.set(sources, "judged", changed)?
+    c.set(sources, "readTeam", c.get(state, "ownerTeam")?)?
+    c.set(state, "sources", sources)?
+    let board = server_create(c, state, "board", "createWorkBoard", [sources])?
+    let user = c.lead_dict(["board", "createError", "isHeld"], [board, error, c.get(team, "isHeld")?])?
+    server_callbacks(c, state, user, ["readSquad", "readNodes"], false)?
+    let _ = server_create(c, state, "userBoard", "createUserBoard", [user])?
+    let deps = draft_pick(c, state, ["board", "userBoard", "directions", "answerAdmitted", "journal", "readPool", "readTeam", "updateMetadata", "hasAvailableIcon", "briefs", "createError"])?
+    c.set(deps, "publish", c.get(chat, "publish")?)?
+    c.set(deps, "changedOverview", changed)?
+    c.set(deps, "handOver", c.get(c.get(state, "handover")?, "handOver")?)?
+    server_callbacks(c, state, deps, ["overview", "refreshOverview", "strategy", "getSession"], true)?
+    let actions = delta_copy(c, c.lead_invoke(api, "createLeadActions", [deps])?)?
+    c.set(actions, "eligible", c.get(state, "eligible")?)?
+    let alarm = c.lead_dict(["readTeam", "readSquads"], [server_callback(c, state, "alarm", true)?, c.get(state, "readSquads")?])?
+    let out = c.lead_dict(["observeReview", "alarmSources", "observeDelegations"], [c.get(reviews, "observe")?, alarm, c.get(directions, "observeDelegations")?])?
+    server_callbacks(c, state, out, ["readTeamRules", "remoteRuleRecipients"], true)?
+    c.set(out, "isLead", c.get(state, "isLead")?)?
+    c.set(out, "watchWork", c.get(team, "watchWork")?)?
+    c.set(out, "teamWorking", c.get(team, "working")?)?
+    c.set(out, "overviewChanged", changed)?
+    server_callbacks(c, state, out, ["readRemoteTeam", "inventoryChanged", "usageChanged", "job", "waitingPage", "workflow"], false)?
+    server_callbacks(c, state, out, ["readBriefForEntry"], true)?
+    server_callbacks(c, state, out, ["poolChanged", "recordReport", "onInbox", "indexChanged", "observeRemote", "remoteAncestor", "dropNode", "connectedNode", "remotePending", "needsRemoteStatus", "stop"], false)?
+    c.set(out, "actions", actions)?
+    c.set(out, "chatReplies", chat)?
+    server_callbacks(c, state, out, ["processPayload", "onStreamStatus"], false)?
+    c.set(out, "pauseResume", c.get(runtime, "pauseResume")?)?
+    server_callbacks(c, state, out, ["startsWorkflowWithoutApproval"], true)?
+    server_callbacks(c, state, out, ["registerRoutes"], false)?
+    out
+}

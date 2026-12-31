@@ -35,7 +35,7 @@ const arriving: TrackerWorkflowState[] = [
 
 // The runtime through its context, not a module mock: a mocked module stays
 // mocked for every test file that runs after this one in the same process.
-const { createWebAPIs } = await import('../../../../web/src/api/index');
+const { createWebAPIs } = await import('../../../browser/src/api/index');
 const base = createWebAPIs();
 if (!base.trackers) throw new Error('The web runtime serves trackers');
 const apis: RuntimeAPIs = {

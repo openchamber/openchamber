@@ -1,0 +1,1 @@
+Package { name: "ocaccountsync", deps: [Dep { name: "ocsnippetsync" }] }

@@ -1,0 +1,7 @@
+namespace server
+
+priv fn control_selection(config: Access, doc: std.json.Value, args: std.json.Value, previous: std.json.Value)
+    -> Result<ControlSelection,u16>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    chat_selection(config,doc,args,previous)
+}

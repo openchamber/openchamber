@@ -1,0 +1,134 @@
+namespace core
+
+priv fn action_data(c: Call, text: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(core.napi.js_global(c.env, "JSON")?, "parse", [c.string(text)?])?
+}
+
+pub fn core_squad_definitions(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    action_data(c, squad_definitions())?
+}
+
+priv fn action_control(c: Call, data: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let control = c.get(data, "OPENCHAMBER_CONTROL_ACTION_DEFINITIONS")?
+    let position = c.number(4.0)?
+    let head = c.method(control, "slice", [c.number(0.0)?, position])?
+    let rows = c.method(head, "concat", [c.arg(0), c.method(control, "slice", [position])?])?
+    c.set(data, "OPENCHAMBER_CONTROL_ACTION_DEFINITIONS", rows)?
+    let tools = Vec.new<u64>()
+    let schedule = Vec.new<u64>()
+    let names = c.get(data, "OPENCHAMBER_USER_ACTIONS")?
+    let all = c.method(names, "slice", [])?
+    for row in folder_rows(c, rows)? {
+        let name = c.get(row, "action")?
+        let _ = c.method(all, "push", [name])?
+        if core.napi.js_same(c.env, c.get(row, "agentExposed")?, c.boolean(false))? { continue }
+        if c.text(name)?.starts_with("schedule.") { schedule.push(row) }
+        else { tools.push(row) }
+    }
+    c.set(data, "OPENCHAMBER_AGENT_TOOL_ACTION_DEFINITIONS", core.napi.js_list(c.env, tools)?)?
+    c.set(data, "OPENCHAMBER_SCHEDULE_ACTION_DEFINITIONS", core.napi.js_list(c.env, schedule)?)?
+    all
+}
+
+pub fn core_action_catalog(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = action_data(c, action_definitions())?
+    let all = action_control(c, data)?
+    let tools = c.object()?
+    let titles = c.object()?
+    for pair in folder_rows(c, action_data(c, action_order())?)? {
+        let tool = c.text(core.napi.js_at(c.env, pair, 0)?)?
+        let key = c.text(core.napi.js_at(c.env, pair, 1)?)?
+        let definitions = c.get(data, "${key[0..key.len() - 1]}_DEFINITIONS")?
+        let names = Vec.new<u64>()
+        for row in folder_rows(c, definitions)? {
+            let name = c.get(row, "action")?
+            c.set(titles, c.text(name)?, c.get(row, "title")?)?
+            names.push(name)
+            if tool != "openchamber" && tool != "openchamber_schedule" { let _ = c.method(all, "push", [name])? }
+        }
+        let list = core.napi.js_list(c.env, names)?
+        c.set(data, key, list)?
+        c.set(tools, tool, list)?
+    }
+    c.set(data, "OPENCHAMBER_ALL_ACTIONS", all)?
+    c.set(data, "ACTIONS_BY_TOOL", tools)?
+    c.set(data, "AGENT_TOOL_ACTION_TITLES", titles)?
+    for item in folder_rows(c, folder_object(c, "values", [data])?)? { let _ = folder_object(c, "freeze", [item])? }
+    data
+}
+
+priv fn action_names(c: Call, actions: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let names = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    for action in folder_rows(c, actions)? {
+        let pos = core.napi.js_f64(c.env, c.method(action, "indexOf", [c.string(".")?])?)?
+        let bare = c.method(action, "slice", [c.number(pos + 1.0)?])?
+        let duplicate = core.napi.js_is_true(c.env, c.method(names, "has", [bare])?)?
+        let _ = c.method(names, "set", [bare, if duplicate || pos < 0.0 { c.null() } else { action }])?
+    }
+    let pairs = Vec.new<u64>()
+    for pair in folder_rows(c, c.method(core.napi.js_global(c.env, "Array")?, "from", [names])?)? {
+        if !missing_value(c, core.napi.js_at(c.env, pair, 1)?)? { pairs.push(pair) }
+    }
+    folder_object(c, "fromEntries", [core.napi.js_list(c.env, pairs)?])?
+}
+
+pub fn core_action_aliases(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    action_names(c, c.arg(0))?
+}
+
+pub fn core_action_resolve(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = c.method(goal_string(c, c.arg(0))?, "trim", [])?
+    let tool = c.text(index_default(c, c.arg(1), c.string("null")?)?)?
+    let known = index_default(c, c.get(c.arg(2), tool)?, c.arg(3))?
+    let result = c.object()?
+    if event_text(c, name)? {
+        if core.napi.js_is_true(c.env, c.method(known, "includes", [name])?)? {
+            c.set(result, "action", name)?
+            return result
+        }
+        let aliases = action_names(c, known)?
+        if core.napi.js_is_true(c.env, folder_object(c, "hasOwn", [aliases, name])?)? {
+            c.set(result, "action", c.get(aliases, c.text(name)?)?)?
+            return result
+        }
+    }
+    let label = if event_text(c, name)? { c.text(name)? } else { "missing" }
+    let list = c.text(c.method(known, "join", [c.string(", ")?])?)?
+    c.set(result, "error", c.string("Unsupported OpenChamber action: $label. Use one of: $list")?)?
+    result
+}
+
+pub fn core_action_schema(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let single = core.napi.js_is_true(c.env, c.arg(1))?
+    let property = c.object()?
+    c.set(property, "type", c.string("string")?)?
+    let rows = if single { core.napi.js_list(c.env, [c.arg(0)])? } else { c.arg(0) }
+    let actions = Vec.new<u64>()
+    let descriptions = Vec.new<u64>()
+    for row in folder_rows(c, rows)? {
+        let name = c.get(row, "action")?
+        actions.push(name)
+        descriptions.push(c.method(name, "concat", [c.string(": ")?, c.get(row, "description")?])?)
+    }
+    let description = c.method(core.napi.js_list(c.env, descriptions)?, "join", [c.string("; ")?])?
+    let normalize = if single {
+        c.method(c.string(single_prefix())?, "concat", [folder_json(c, c.get(c.arg(0), "action")?)?, c.string(single_suffix())?])?
+    } else {
+        let names = core.napi.js_list(c.env, actions)?
+        let aliases = action_names(c, names)?
+        if !lead_contains(c, names, c.string("session.create")?)? {
+            c.set(property, "enum", c.method(names, "concat", [folder_object(c, "keys", [aliases])?])?)?
+        }
+        description = c.method(c.string("OpenChamber action to perform (")?, "concat", [description, c.string(")")?])?
+        let status = if lead_contains(c, names, c.string("session.status")?)? {
+            "        if (args.action === \"status\" && args.sessionId) args.action = \"session.status\""
+        } else { "" }
+        c.method(c.string("        const actionAliases = ")?, "concat", [folder_json(c, aliases)?, c.string("\n        if (Object.hasOwn(actionAliases, args.action)) args.action = actionAliases[args.action]\n$status\n")?])?
+    }
+    c.set(property, "description", description)?
+    let out = c.object()?
+    c.set(out, "property", property)?
+    c.set(out, "required", if single { core.napi.js_list(c.env, [])? } else { core.napi.js_list(c.env, [c.string("action")?])? })?
+    c.set(out, "normalize", normalize)?
+    out
+}

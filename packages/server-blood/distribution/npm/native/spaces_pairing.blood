@@ -1,0 +1,33 @@
+namespace core
+
+pub fn spaces_pairing_routes(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.arg(0)
+    if !core.napi.js_truthy(c.env, c.get(result, "pairingId")?)? || !core.napi.js_truthy(c.env, c.get(result, "secret")?)? { return c.null() }
+    if core.napi.js_f64(c.env, c.arg(2))? <= core.napi.js_f64(c.env, c.arg(3))? { return c.null() }
+    let ordered = c.arg(1)
+    let direct = core.napi.js_list(c.env, [])?
+    let ids = core.napi.js_list(c.env, [])?
+    let relays = core.napi.js_list(c.env, [])?
+    for i in 0..core.napi.js_len(c.env, ordered)?.to_u64() {
+        let route = core.napi.js_at(c.env, ordered, i.to_u32())?
+        let url = c.get(route, "url")?
+        if !config_missing(c, url)? {
+            if !core.napi.js_is_true(c.env, c.method(direct, "includes", [url])?)? {
+                let _ = c.method(direct, "push", [url])?
+            }
+            continue
+        }
+        let id = c.get(route, "serverId")?
+        if !core.napi.js_is_true(c.env, c.method(ids, "includes", [id])?)? {
+            let _ = c.method(ids, "push", [id])?
+        }
+        let relay = c.get(route, "relay")?
+        if !config_missing(c, relay)? && core.napi.js_len(c.env, relays)? == 0 {
+            let _ = c.method(relays, "push", [relay])?
+        }
+    }
+    c.set(result, "directUrls", direct)?
+    c.set(result, "relayServerIds", ids)?
+    c.set(result, "relays", relays)?
+    result
+}

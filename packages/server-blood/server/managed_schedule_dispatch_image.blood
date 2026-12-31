@@ -1,0 +1,48 @@
+namespace server
+
+// Called with the host writer held. Drop the queue mutex before authorization
+// reopens it to validate the original queueV1 and durable delivery state.
+priv fn schedule_background_pass(config:Access, mut host:OwnedHost, now:u64)
+    needs { ocpairing.Native, ScheduleClient, CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
+        ocsessionmembership.Wire, ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    if !host.active_window.is_empty() || host.policy_cursor.retired || !ochandoff.live() { return }
+    // Another program can save the project at any time. Read the timers again
+    // then, not only when one of them wakes.
+    if host.schedule_ready && host.schedule_source is .Some(source) {
+        if ocprojectstore.stamp(source) == host.schedule_stamp { host.schedule_known = now } else { host.schedule_ready = false }
+    }
+    schedule_sender(config,mut host)
+    if !host.schedule_ready {
+        let next = schedule_discovery(config,mut host)
+        if !ochandoff.release_policy() { host.policy_cursor.retired = true; return }
+        if next is .Some(found) { host.alarms = found.clone(); host.schedule_ready = true }
+    }
+    let receipts = std.mem.take(mut host.pending_receipts)
+    for run in receipts {
+        if schedule_background(config,mut host,.Queued { run:run.clone(),recover:true }).is_none() {
+            // The transition may have put it back already. A second copy would
+            // double on every pass while another program holds the project.
+            let kept = false
+            for other in host.pending_receipts { if other.run_id == run.run_id { kept = true } }
+            if !kept { host.pending_receipts.push(run.clone()) }
+        }
+    }
+    let alarms = host.alarms.clone()
+    for alarm in alarms {
+        if alarm.wake <= now && ochandoff.live() {
+            let _ = schedule_background(config,mut host,.Due { alarm:alarm.clone() })
+        }
+    }
+    let runs = host.queue.with_mutex { mut q =>
+        if !queue_ready(q,config) { return Vec.new<QueueRun>() }
+        let found = queue_runs(q)
+        for run in host.pending_runs { if !queue_matches(q,run) { found.push(run.clone()) } }
+        found
+    }
+    host.pending_runs = []
+    for run in runs {
+        if !ochandoff.live() || host.policy_cursor.retired { return }
+        let recover = host.queue.with_mutex { mut q => queue_uncertain(q,run) || queue_doubted(q,run) }
+        let _ = schedule_background(config,mut host,.Queued { run:run.clone(),recover })
+    }
+}

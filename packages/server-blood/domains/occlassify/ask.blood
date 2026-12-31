@@ -1,0 +1,184 @@
+namespace occlassify
+
+/// The Test button's question. It holds no conversation text.
+pub fn probe_question() -> str {
+    r#"{"state":{"request":"Which of these is a colour: blue or table?"},"questions":{"probe":{"type":"choice","instructions":"Pick the word that names a colour.","criteria":{"blue":"A colour.","table":"A piece of furniture."}}}}"#
+}
+
+priv fn lines(value: std.json.Value) -> std.json.Value {
+    if !value.is_array() { return value.clone() }
+    let rows: Vec<str> = []
+    for i in 0..value.len() { rows.push((value.at(i) ?? .Null).as_str() ?? "") }
+    .Str(std.text.join(rows, "\n"))
+}
+
+priv fn mapped(name: str, question: std.json.Value, gemini: bool) -> std.json.Value {
+    let out = std.json.object()
+    let kind = (question.get("type") ?? .Null).as_str() ?? ""
+    let criteria = question.get("criteria") ?? .Null
+    if !gemini { out.push("name", .Str(name.clone())) }
+    out.push("type", .Str(if kind == "noul" && !gemini { "predicate" } else { kind.clone() }))
+    let text = lines(question.get("instructions") ?? .Null)
+    if gemini {
+        out.push("instructions", text)
+        if kind == "noul" && criteria.is_object() {
+            let both = std.json.object()
+            both.push("true_description", criteria.get("true") ?? .Null)
+            both.push("false_description", criteria.get("false") ?? .Null)
+            out.push("criteria", both.finish())
+        } else if criteria.is_object() { out.push("criteria", criteria) }
+        return out.finish()
+    }
+    if kind == "noul" {
+        let full = text.as_str() ?? ""
+        let gap = "\n\n"
+        for (key, label) in [("true", "True"), ("false", "False")] {
+            let .Some(meaning) = (criteria.get(key) ?? .Null).as_str() else { continue }
+            full.push("$gap$label means: $meaning")
+            gap = "\n"
+        }
+        out.push("instructions", .Str(full))
+        return out.finish()
+    }
+    out.push("instructions", text)
+    let rows: Vec<str> = []
+    if criteria is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let row = std.json.object()
+            row.push("value", .Str(keys.get(i).clone()))
+            if !values.get(i).is_null() { row.push("description", values.get(i).clone()) }
+            rows.push(row.finish().encode())
+        }
+    }
+    out.push("choices", std.json.Value.parse("[${std.text.join(rows, ",")}]") ?? .Null)
+    out.finish()
+}
+
+/// The request body for `question`, `{"state":..,"questions":..}`, in the shape
+/// the endpoint reads.
+pub fn Target.body(t: Target, question: str) -> Option<str> {
+    let doc = std.json.Value.parse(question) ?? return .None
+    let state = doc.get("state") ?? return .None
+    let questions = doc.get("questions") ?? return .None
+    if !questions.is_object() { return .None }
+    let out = std.json.object()
+    match t.format {
+        .Plain => {
+            out.push("state", state)
+            out.push("questions", questions)
+        },
+        .Gemini => {
+            out.push("input", .Str(state.encode()))
+            let all = std.json.object()
+            if questions is .Object { keys, values } {
+                for i in 0..keys.len() { all.push(keys.get(i), mapped(keys.get(i), values.get(i), true)) }
+            }
+            out.push("questions", all.finish())
+        },
+        .Decisions => {
+            let part = if state.is_object() { "{\"type\":\"input_json\",\"data\":${state.encode()}}" }
+                else { "{\"type\":\"input_text\",\"text\":${std.json.encode(state.encode())}}" }
+            out.push("input", std.json.Value.parse("[{\"role\":\"user\",\"content\":[$part]}]") ?? return .None)
+            let rows: Vec<str> = []
+            if questions is .Object { keys, values } {
+                for i in 0..keys.len() { rows.push(mapped(keys.get(i), values.get(i), false).encode()) }
+            }
+            out.push("questions", std.json.Value.parse("[${std.text.join(rows, ",")}]") ?? return .None)
+        },
+    }
+    out.push("model", .Str(t.model.clone()))
+    .Some(out.finish().encode())
+}
+
+priv fn share(value: std.json.Value) -> bool {
+    let n = value.as_f64() ?? return false
+    n >= 0.0 && n <= 1.0
+}
+
+// One entry of a decisions reply, or none when the reply breaks its contract.
+priv fn decoded(row: std.json.Value) -> Option<std.json.Value> {
+    let out = std.json.object()
+    match (row.get("type") ?? .Null).as_str() ?? "" {
+        "predicate" => {
+            let p = row.get("probability") ?? return .None
+            if !share(p) { return .None }
+            out.push("noul", p)
+        },
+        "choice" => {
+            let choice = row.get("choice") ?? return .None
+            let confidence = row.get("confidence") ?? return .None
+            if (!choice.is_str() && !choice.is_bool()) || !share(confidence) { return .None }
+            out.push("choice", choice)
+            out.push("confidence", confidence)
+        },
+        "score" => {
+            let score = row.get("score") ?? return .None
+            if !score.is_number() { return .None }
+            if row.get_view("confidence") is .Some(c) { if !share(c) { return .None } }
+            out.push("score", score)
+        },
+        "refusal" => {
+            out.push("refusal", .Bool(true))
+            if row.get_view("message") is .Some(m) {
+                if !m.is_str() { return .None }
+                out.push("message", m.to_owned())
+            }
+        },
+        _ => return .None,
+    }
+    .Some(out.finish())
+}
+
+/// The answers by question name, or none when the reply is not an answer.
+pub fn Target.answers(t: Target, question: str, reply: str) -> Option<std.json.Value> {
+    let doc = std.json.Value.parse(reply) ?? return .None
+    let answers = doc.get("answers") ?? return .None
+    if !(t.format is .Decisions) { return if answers.is_object() { .Some(answers) } else { .None } }
+    if !answers.is_array() { return .None }
+    let found: Map<str, std.json.Value> = Map.new()
+    for i in 0..answers.len() {
+        let row = answers.at(i) ?? return .None
+        found.insert((row.get("name") ?? .Null).as_str()?, decoded(row)?)
+    }
+    let asked = (std.json.Value.parse(question) ?? return .None).get("questions") ?? return .None
+    if asked is .Object { keys, .. } {
+        for i in 0..keys.len() { if !found.contains(keys.get(i)) { return .None } }
+    }
+    .Some(std.json.Value.parse(std.json.encode(found)) ?? return .None)
+}
+
+pub enum Outcome { Answered(str), Http(u16), Timeout, Network }
+
+/// The Test button's answer. Another machine does not get the error text.
+pub fn Target.verdict(t: Target, outcome: Outcome, ms: u64, machine: bool) -> str {
+    let out = std.json.object()
+    let ok = false
+    match outcome {
+        .Answered(reply) => {
+            let probe = (t.answers(probe_question(), reply) ?? .Null).get("probe") ?? .Null
+            ok = (probe.get("choice") ?? .Null).is_str() && (probe.get("confidence") ?? .Null).is_number()
+            out.push("ok", .Bool(ok))
+            if !ok { out.push("reason", .Str("unparsable")) }
+        },
+        .Http(status) => {
+            out.push("ok", .Bool(false))
+            out.push("reason", .Str("http"))
+            out.push("status", std.json.Value.from_u64(status.to_u64()))
+        },
+        .Timeout => {
+            out.push("ok", .Bool(false))
+            out.push("reason", .Str("timeout"))
+        },
+        .Network => {
+            out.push("ok", .Bool(false))
+            out.push("reason", .Str("network"))
+            if !machine {
+                out.push("message", .Str(if t.format is .Gemini { "Could not reach Google Gemini" } else { "Could not reach the endpoint" }))
+            }
+        },
+    }
+    out.push("source", .Str(t.source.clone()))
+    out.push("model", .Str(t.model.clone()))
+    if ok { out.push("ms", std.json.Value.from_u64(ms)) }
+    out.finish().encode()
+}

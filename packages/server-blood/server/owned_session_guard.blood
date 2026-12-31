@@ -1,0 +1,64 @@
+namespace server
+
+@derive(Eq)
+priv struct SessionWitness {
+    target: ocauthority.Scope,
+    binding: ocruntimebinding.Membership,
+    revision: u64,
+}
+
+priv fn session_witness(target: ocauthority.Scope, generation: str) -> Option<SessionWitness>
+    needs { ocruntimebinding.Wire, ocsessionmembership.Wire } {
+    let m = ocruntimebinding.membership()?
+    if generation != m.generation { return .None }
+    let rev = owned_session_membership(target,m.instance,generation,m.epoch)?
+    if rev == 0 { return .None }
+    .Some(SessionWitness { target:target.clone(),binding:m,revision:rev })
+}
+
+priv fn session_still_current(witness: SessionWitness) -> bool
+    needs { ocruntimebinding.Wire, ocsessionmembership.Wire } {
+    session_witness(witness.target,witness.binding.generation) == .Some(witness.clone())
+}
+
+// A busy runner sets time_suspended, just as a crashed one does. Never use
+// the DB bit alone. Demand live ownership on both sides of the projection.
+priv fn prompt_witness(config:Access,target:ocauthority.Scope,generation:str) -> Option<SessionWitness>
+    needs { LaunchImage, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire } {
+    if session_witness(target,generation) is .Some(w) { return .Some(w.clone()) }
+    let binding = ocruntimebinding.membership()?
+    if binding.generation != generation { return .None }
+    let body = std.json.object()
+    body.push("kind",.Str("Active"))
+    body.push("sessionID",.Str(target.session.clone()))
+    let query = body.finish()
+    if field_text(prompt_exchange(config,query)?,"sessionID") != target.session { return .None }
+    let buf = std.bytes.Bytes.zeroed(65536)
+    let n = ocsessionmembership.Wire.running(target.session,mut buf.slice_mut(0,65536))
+    if n == 0 || n >= 65536 { return .None }
+    let doc = std.json.Value.parse(std.text.from_utf8_slice(buf.slice_mut(0,n)) ?? return .None) ?? return .None
+    let revision = (doc.get("revision") ?? .Null).as_u64()?
+    if !answer_unique(doc) || revision == 0 || field_text(doc,"id") != target.session ||
+        field_text(doc,"directory") != target.directory || field_text(doc,"project") != target.project ||
+        field_text(prompt_exchange(config,query)?,"sessionID") != target.session ||
+        ocruntimebinding.membership() != .Some(binding.clone()) { return .None }
+    .Some(SessionWitness { target:target.clone(),binding,revision })
+}
+
+// A turn can start or end between the reads of a witness, and a commit is
+// visible before its event. Neither changes who owns the session, so look
+// again instead of reporting a lost one. This only repeats reads, and still
+// requires a complete witness. Anything but activity and the cursor ends it.
+priv fn prompt_settled(config:Access,target:ocauthority.Scope,generation:str) -> Option<SessionWitness>
+    needs { LaunchImage, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Clock } {
+    let binding = ocruntimebinding.membership()?
+    let start = std.sys.Clock.now()
+    while true {
+        if prompt_witness(config,target,generation) is .Some(w) { return .Some(w.clone()) }
+        if std.sys.Clock.now() - start >= 2000000000 || std.tasks.scope_cancelled() || !ochandoff.live() ||
+            ocsessionmembership.Wire.eligible(target.session) != 1 ||
+            ocruntimebinding.membership() != .Some(binding.clone()) { return .None }
+        std.sys.Clock.sleep(std.time.Duration { ns: 5000000 })
+    }
+    .None
+}

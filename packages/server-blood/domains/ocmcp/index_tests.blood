@@ -1,0 +1,163 @@
+namespace ocmcp
+
+priv fn parsed(raw: str) -> std.json.Value { std.json.Value.parse(raw) ?? .Null }
+
+priv fn layered(dir: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
+    let p = Paths { config: "$dir/user", custom: "$dir/custom.json", folders: ["$dir/repo", "$dir/repo/sub"] }
+    let owner = Access { audience: .Owner, activation: .StaysDisabled }
+    std.sys.Fs.make_dir_all(p.config)?
+    std.sys.Fs.make_dir_all("$dir/repo/.opencode")?
+    std.sys.Fs.make_dir_all("$dir/repo/sub")?
+    std.sys.write_text("${p.config}/opencode.json", r#"{"mcp":{"x":{"type":"local","command":["user"]},"timeout":500}}"#)?
+    std.sys.write_text("${p.config}/opencode.jsonc", r#"{"mcp":{"servers":{"x":{"type":"local","command":["override"]},"y":{"type":"remote","oauth":false}}}}"#)?
+    std.sys.write_text(p.custom, r#"{"mcp":{"x":{"type":"local","command":["custom"]}}}"#)?
+    std.sys.write_text("$dir/repo/sub/opencode.json", r#"{"mcp":{"x":{"type":"local","command":["root"]}}}"#)?
+    std.sys.write_text("$dir/repo/sub/opencode.jsonc", "{")?
+    let path = "$dir/repo/.opencode/opencode.jsonc"
+    let raw = r#"{"other":33,/*keep*/"mcp":{"timeout":9,"x":{"type":"local","command":["fixture","opaque"],"enabled":false,"extension":{"n":3},"environment":{"TOKEN":"fixture-value"}},"servers":{"z":{"type":"remote","url":"private"}}},}"#
+    std.sys.write_text(path, raw)?
+    let list = parsed(apply(p, owner, .List).json)
+    assert list.len() == 3
+    let first = list.at(0) ?? .Null
+    assert text(first, "scope") == "project" && text(first, "name") == "x"
+    assert field(first, "legacy") == .Bool(true) && field(first, "disabled") == .Bool(true)
+    let safe = apply(p, Access {}, .List)
+    assert safe.status == 200 && !safe.json.contains("fixture") && !safe.json.contains("opaque") && !safe.json.contains("private")
+    let enable = Operation.Update { name: "x", body: parsed(r#"{"disabled":false}"#) }
+    let denied = apply(p, Access { requested: "$dir/request" }, enable)
+    assert denied.status == 403 && text(parsed(denied.json), "directory") == "$dir/request"
+    assert apply(p, owner, enable).status == 403
+    assert std.sys.Fs.read(path)? == std.bytes.of_str(raw)
+    assert apply(p, owner, .Update { name: "x", body: parsed(r#"{"timeout":13}"#) }).status == 200
+    assert !std.sys.Fs.exists("$path.openchamber.backup")?
+    let after = std.sys.Fs.read_text(path) ?? ""
+    assert after.contains("/*keep*/") && after.contains("fixture-value") && after.contains("extension") && after.contains("other")
+    let migrated = parsed(apply(p, owner, .Get("x")).json)
+    assert text(migrated, "sectionKey") == "mcp.servers" && field(field(migrated, "timeout"), "execution").encode() == "13"
+    assert apply(p, Access { audience: .Owner, activation: .Covered }, enable).status == 200
+    assert apply(p, owner, .Delete("x")).status == 200
+    assert apply(p, owner, .Get("x")).json.contains("root")
+    assert apply(p, owner, .Delete("x")).status == 200
+    assert apply(p, owner, .Get("x")).json.contains("custom")
+    let create = Operation.Create { name: "new", body: parsed(r#"{"scope":"project","type":"remote","url":"fixture"}"#) }
+    assert apply(p, owner, create).json.contains("/sub/.opencode/opencode.json")
+    assert apply(p, owner, create).status == 500
+    let planned = parsed(apply(p, owner, .Get("new")).json)
+    let custom = parsed(r#"{"oauth":{"redirect_uri":"https://custom.invalid/end"}}"#)
+    assert apply(p, owner, .Update { name: "new", body: custom.clone() }).status == 200
+    let stale = Access { audience: .Owner, activation: .Covered, expected: .Some(planned) }
+    let generated = parsed(r#"{"oauth":{"redirect_uri":"https://proxy.invalid/api/mcp/oauth/new/callback","callback_port":41000}}"#)
+    assert apply(p, stale, .Update { name: "new", body: generated }).status == 409
+    assert field(parsed(apply(p, owner, .Get("new")).json), "oauth") == field(custom, "oauth")
+    assert apply(Paths { config: p.config.clone() }, owner, create).status == 400
+}
+
+priv fn updates(dir: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
+    let p = Paths { config: dir.clone() }
+    let path = "$dir/opencode.json"
+    let owner = Access { audience: .Owner }
+    std.sys.write_text(path, r#"{"note":"keep"}"#)?
+    let input = parsed(r#"{"type":"remote","url":" https://fixture.invalid ","headers":{"Key":"alpha"},"oauth":{"clientSecret":"omega","callbackPort":42},"protocol":"auto","timeout":50}"#)
+    assert apply(p, owner, .Create { name: "A", body: input.clone() }).status == 500
+    assert apply(p, owner, .Create { name: "a", body: input.clone() }).status == 200
+    assert std.sys.Fs.read("$path.openchamber.backup")? == std.bytes.of_str(r#"{"note":"keep"}"#)
+    let safe = apply(p, Access {}, .Get("a"))
+    assert safe.status == 200 && !safe.json.contains("omega") && !safe.json.contains("alpha") && !safe.json.contains("invalid")
+    let before = std.sys.Fs.read(path)?
+    for data in [r#"{"url":"elsewhere"}"#, r#"{"type":"local"}"#, r#"{"oauth":{"scope":"new"}}"#] {
+        assert apply(p, Access {}, .Update { name: "a", body: parsed(data) }).status == 500
+        assert std.sys.Fs.read(path)? == before
+    }
+    let patch = parsed(r#"{"url":"","headers":{"B":"beta"},"oauth":false,"timeout":{"startup":6.2}}"#)
+    assert apply(p, Access {}, .Update { name: "a", body: patch }).status == 200
+    let result = parsed(apply(p, owner, .Get("a")).json)
+    assert text(result, "url") == "https://fixture.invalid"
+    assert text(field(result, "headers"), "Key") == "alpha" && text(field(result, "headers"), "B") == "beta"
+    assert text(field(result, "oauth"), "client_secret") == "omega"
+    assert field(field(result, "timeout"), "startup").encode() == "6"
+    let unchanged = std.sys.Fs.read(path)?
+    std.sys.write_text("$path.ocmcp.tmp", "occupied")?
+    assert apply(p, owner, .Delete("a")).status == 500
+    assert std.sys.Fs.read(path)? == unchanged
+    std.sys.Fs.remove("$path.ocmcp.tmp")?
+    assert apply(p, owner, .Delete("a")).status == 200
+    assert parsed(std.sys.Fs.read_text(path) ?? "") == parsed(r#"{"note":"keep"}"#)
+    assert apply(p, owner, .Get("a")).status == 404
+    assert apply(p, owner, .Update { name: "a", body: .Null }).status == 404
+    assert apply(p, owner, .Delete("a")).status == 500
+    std.sys.write_text(path, "{")?
+    assert apply(p, owner, .Get("a")).status == 500
+    assert apply(p, owner, .Create { name: "a", body: input }).status == 500
+    assert std.sys.Fs.read(path)? == std.bytes.of_str("{")
+}
+
+test "project layers, legacy migration, activation and fallback" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("ocmcp-layers") catch { std.sys.IoError { .. } => { assert false; return } }
+        defer tmp.close_quiet()
+        layered(tmp.path()) catch { std.sys.IoError { .. } => { assert false } }
+    }
+}
+
+test "machine projection, credential reuse, persistence and rejected writes" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("ocmcp-write") catch { std.sys.IoError { .. } => { assert false; return } }
+        defer tmp.close_quiet()
+        updates(tmp.path()) catch { std.sys.IoError { .. } => { assert false } }
+    }
+}
+
+priv fn readers(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let repo = "$dir/repo"
+    let p = Paths { config: "$dir/user", custom: "$dir/custom.json", folders: [repo.clone()] }
+    let global = Paths { config: p.config.clone(), custom: p.custom.clone() }
+    std.sys.Fs.make_dir_all(p.config)?
+    std.sys.Fs.make_dir_all("$repo/.opencode")?
+    let primary = "${p.config}/opencode.json"
+    let project = "$repo/.opencode/opencode.json"
+    std.sys.write_text(primary, r#"{"skills":["first"],"mcp":{"x":{"type":"local"},"a/b\\c":{"type":"remote","url":"sensitive"}},"provider":{"claude-agent":{"models":{"base":{"cost":{}}},"apiKey":"sensitive"}}}"#)?
+    std.sys.write_text("${p.config}/opencode.jsonc", r#"{/*jsonc*/"skills":{"paths":["global"," HTTPS://example.org",null,5," "]},}"#)?
+    std.sys.write_text("$repo/opencode.json", r#"{"skills":["fallback"],"mcp":{"x":{"type":"remote"},"project":{"type":"local"}},"providers":{"claude-agent":{"models":{"extra":{"cost":[]}}}}}"#)?
+    std.sys.write_text(project, r#"{"skills":{"paths":["~/chosen","dup","dup"]}}"#)?
+    std.sys.write_text(p.custom, r#"{"skills":{"urls":["ignored"]}}"#)?
+    assert std.json.encode(skill_paths(global) ?? []) == r#"["global"]"#
+    assert std.json.encode(skill_paths(p) ?? []) == r#"["~/chosen","dup","dup"]"#
+    assert std.json.encode(user_mcp(p) ?? []) == r#"["a%2Fb%5Cc"]"#
+    assert std.json.encode(user_mcp(global) ?? []) == r#"["x","a%2Fb%5Cc"]"#
+    let prices = (warming_layers(p) ?? .Null).encode()
+    assert prices.contains("base") && prices.contains("extra") && !prices.contains("sensitive")
+    assert !(warming_layers(global) ?? .Null).encode().contains("extra")
+    std.sys.write_text(project, "{")?
+    assert std.json.encode(skill_paths(p) ?? []) == r#"["global"]"#
+    std.sys.write_text(p.custom, r#"{"skills":["override",false]}"#)?
+    assert std.json.encode(skill_paths(p) ?? []) == r#"["override"]"#
+    std.sys.write_text(p.custom, r#"{"skills":{"paths":"bad"}}"#)?
+    assert std.json.encode(skill_paths(p) ?? ["error"]) == "[]"
+    std.sys.write_text(p.custom, r#"{"skills":["\u00a0https://site","\ufeff","\u00a0"]}"#)?
+    assert std.json.encode(skill_paths(p) ?? ["error"]) == "[]"
+    std.sys.write_text(p.custom, r#"{"skills":{"paths":["\ufeffHTTP://x","  relative  "]}}"#)?
+    assert std.json.encode(skill_paths(p) ?? ["error"]) == r#"["  relative  "]"#
+    std.sys.write_text(p.custom, "{")?
+    assert user_mcp(p).is_none()
+    assert skill_paths(Paths { config: "../unsafe" }).is_none()
+    assert has_config_secrets(parsed(r#"{"options":{"client_secret":"fixture"}}"#))
+}
+
+test "skills, global MCP names and warming use distinct layer contracts" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocmcp-readers") catch { std.sys.IoError { .. } => { assert false; return } }
+        defer tmp.close_quiet()
+        readers(tmp.path()) catch { std.sys.IoError { .. } => { assert false } }
+    }
+}
+
+test "MCP values trim ECMAScript whitespace and stringify numeric command arguments" {
+    let remote = entity(parsed(r#"{"type":"remote","url":"\u00a0https://example.test\ufeff","oauth":{"clientId":"\u2000id\u3000","scope":"\u0085"}} "#), false)
+    assert text(remote, "url") == "https://example.test"
+    assert text(field(remote, "oauth"), "client_id") == "id"
+    assert text(field(remote, "oauth"), "scope") == "\u{85}"
+    let local = entity(parsed(r#"{"type":"local","cwd":"\ufeff/path","command":[1.0,1e2,1.20,-0,1e-6,1e-7,1e20,1e21,-2.5e-2],"environment":{"COUNT":1.0}}"#), false)
+    assert text(local, "cwd") == "/path"
+    assert field(local, "command").encode() == r#"["1","100","1.2","0","0.000001","1e-7","100000000000000000000","1e+21","-0.025"]"#
+    assert text(field(local, "environment"), "COUNT") == "1"
+}

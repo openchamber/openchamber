@@ -1,3 +1,6 @@
+import { loadProgramCheck } from './uiBlocks/taggedBlocks';
+import { useReplyUiBlockComponent } from './uiBlocks/useUiBlockComponent';
+
 type MarkdownRendererModule = Pick<typeof import('./MarkdownRendererImpl'), 'MarkdownContent' | 'MarkdownRenderer' | 'SimpleMarkdownRenderer'>;
 
 let markdownRendererModulePromise: Promise<MarkdownRendererModule> | null = null;
@@ -19,6 +22,8 @@ export const loadMarkdownRendererModule = () => {
 
 export const getLoadedMarkdownRendererModule = () => markdownRendererModule;
 
-export const preloadMarkdownRenderer = () => {
-  void loadMarkdownRendererModule().catch(() => undefined);
-};
+export const preloadMarkdownRenderer = (): Promise<void> => Promise.all([
+  loadMarkdownRendererModule(),
+  useReplyUiBlockComponent.preload(),
+  loadProgramCheck(),
+]).then(() => {}, () => {});

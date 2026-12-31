@@ -14,6 +14,8 @@ import { dict as zhTW } from './zh-TW';
 import { dict as tr } from './tr';
 import { dict as ar } from './ar';
 import { dict as he } from './he';
+import { dict as it } from './it';
+import { dict as gl } from './gl';
 
 const keys = [
   'sessions.scheduledTasks.dialog.description',
@@ -48,6 +50,26 @@ test('scheduled task session choices and outcomes are translated in every catalo
   }
 });
 
+test('the texts about an interrupted or waiting send are translated and keep their placeholders in every catalog', () => {
+  const texts = [
+    'sessions.scheduledTasks.dialog.confirm.sendAgainTitle',
+    'sessions.scheduledTasks.dialog.confirm.sendAgainMessage',
+    'sessions.scheduledTasks.dialog.actions.sendAgain',
+    'sessions.scheduledTasks.dialog.toast.sendAgainChanged',
+    'sessions.scheduledTasks.dialog.toast.sendAgainSettled',
+    'sessions.scheduledTasks.dialog.toast.waitingInSession',
+    'sessions.scheduledTasks.dialog.toast.waitingInSessionChanged',
+    'sessions.scheduledTasks.dialog.toast.queuedBehindMessages',
+  ] as const;
+  for (const catalog of [de, fr, nl, es, ja, ptBR, uk, ko, pl, zhCN, zhTW, tr, ar, he, it, gl]) {
+    for (const key of texts) {
+      expect(catalog[key]).toBeTruthy();
+      expect(catalog[key]).not.toBe(en[key]);
+      expect(catalog[key].match(/\{\w+\}/g)).toEqual(en[key].match(/\{\w+\}/g));
+    }
+  }
+});
+
 test('a subagent target names its parent in every catalog', () => {
   for (const catalog of [en, de, fr, nl, es, ja, ptBR, uk, ko, pl, zhCN, zhTW, tr, ar, he]) {
     expect(catalog['sessions.scheduledTasks.editor.target.subagentOf']).toContain('{parent}');
@@ -56,7 +78,7 @@ test('a subagent target names its parent in every catalog', () => {
 });
 
 test('scheduled queue outcomes sit beside the legacy status keys', () => {
-  const statuses = ['success', 'error', 'running', 'idle', 'queued', 'sent', 'skipped', 'cancelled'];
+  const statuses = ['success', 'error', 'queued', 'sent', 'skipped', 'cancelled'];
   for (const catalog of [en, de, fr, nl, es, ja, ptBR, uk, ko, pl, zhCN, zhTW, tr, ar, he]) {
     const catalogKeys = Object.keys(catalog);
     const start = catalogKeys.indexOf('sessions.scheduledTasks.dialog.status.success');

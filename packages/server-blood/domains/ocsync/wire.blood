@@ -1,0 +1,122 @@
+namespace ocsync
+
+priv fn field(value: std.json.Value, key: str) -> std.json.Value {
+    value.get(key) ?? .Null
+}
+
+priv fn text(value: std.json.Value, key: str) -> str {
+    normalized(field(value, key).as_str() ?? "")
+}
+
+priv fn retry(value: std.json.Value, message: std.json.Value, next: str) -> Event {
+    .StatusUpdate(.Retrying(Retry {
+        attempt: field(value, "attempt").as_u64(),
+        message: field(message, "message").as_str(),
+        next: field(value, next).as_u64(),
+    }))
+}
+
+priv fn transition(kind: str, data: std.json.Value, created: u64) -> Event {
+    match kind {
+        "session.execution.started" => .Started(created),
+        "session.step.started" if !text(data, "assistantMessageID").is_empty() => .StatusUpdate(.Busy),
+        "session.execution.interrupted" => .Interrupted(text(data, "reason")),
+        "session.execution.succeeded" | "session.execution.failed" | "session.idle" => .StatusUpdate(.Idle),
+        "session.retry.scheduled" => retry(data, field(data, "error"), "at"),
+        "session.status" => {
+            let status = field(data, "status")
+            match text(status, "type") {
+                "busy" => .StatusUpdate(.Busy),
+                "idle" => .StatusUpdate(.Idle),
+                "retry" => retry(status, status, "next"),
+                _ => .Other,
+            }
+        },
+        "session.deleted" => .Deleted,
+        _ => .Other,
+    }
+}
+
+priv fn permission(id: str, key: str, data: std.json.Value, directory: str) -> std.json.Value {
+    let row = std.json.object()
+    row.push("id", .Str(key.clone()))
+    row.push("sessionID", .Str(id.clone()))
+    row.push("action", .Str(text(data, "action")))
+    let resources = field(data, "resources")
+    if resources.is_array() { row.push("resources", resources) }
+    else { row.push("resources", as_list(Map.new())) }
+    if data.get_view("save") is .Some(save) && save.is_array() { row.push("save", save) }
+    for k in ["metadata", "source"] {
+        if data.get_view(k) is .Some(v) { row.push(k, v) }
+    }
+    if field(data, "message").as_str() is .Some(s) { row.push("message", .Str(s.clone())) }
+    if !directory.is_empty() { row.push("directory", .Str(directory.clone())) }
+    row.finish()
+}
+
+priv fn count(tokens: std.json.Value, key: str) -> u64 {
+    let n = field(tokens, key).as_u64() ?? 0
+    if n <= 9007199254740991 { n } else { 0 }
+}
+
+priv fn Directory.record_context(mut d: Directory, id: str, kind: str, data: std.json.Value) {
+    let row = std.json.object()
+    if kind == "session.compaction.ended" {
+        row.push("state", .Str("compacted"))
+    } else {
+        if text(data, "assistantMessageID").is_empty() { return }
+        let tokens = field(data, "tokens")
+        let total = count(tokens, "total")
+        if total == 0 {
+            let cache = field(tokens, "cache")
+            total = count(tokens, "input") + count(tokens, "output") + count(tokens, "reasoning")
+                + count(cache, "read") + count(cache, "write")
+        }
+        if total == 0 { return }
+        row.push("state", .Str("measured"))
+        row.push("tokens", std.json.Value.from_u64(total))
+    }
+    let _ = d.context.shift_remove(id)
+    if d.context.len() >= 2000 {
+        let oldest = d.context.keys_view()[0].clone()
+        let _ = d.context.shift_remove(oldest)
+    }
+    d.context.insert(id.clone(), row.finish())
+}
+
+/// Feed admitted live wire payloads only. False means no visible activity
+/// transition; pending requests, context and durable fences can still change.
+pub fn Directory.wire(mut d: Directory, stream: Stream, payload: std.json.Value, now_ms: u64) -> bool {
+    if stream != d.source { return false }
+    let directory = text(field(payload, "location"), "directory")
+    if !directory.is_empty() && directory != stream.directory && !d.others.contains(directory) { return false }
+    let kind = text(payload, "type")
+    let data = field(payload, "data")
+    let id = if kind == "form.created" { text(field(data, "form"), "sessionID") } else { text(data, "sessionID") }
+    if id.is_empty() || kind.is_empty() { return false }
+    let durable = field(payload, "durable")
+    let seq = field(durable, "seq").as_u64()
+    if durable.get_view("seq").is_some() && seq.is_none() { return false }
+    if seq is .Some(n) && d.entries.get_view(id) is .Some(entry) && entry.sequence is .Some(last) && n <= last {
+        return false
+    }
+    let created = field(payload, "created").as_u64() ?? now_ms
+    let event = transition(kind, data, created)
+    let changed = d.apply_at(stream, id, seq, event, now_ms)
+    match kind {
+        "permission.asked" => {
+            let key = text(data, "id")
+            if !key.is_empty() { request(mut d, id, key, false, .Some(permission(id, key, data, directory))) }
+        },
+        "permission.replied" => request(mut d, id, text(data, "requestID"), false, .None),
+        "form.created" => {
+            let form = field(data, "form")
+            let key = text(form, "id")
+            if !key.is_empty() { request(mut d, id, key, true, .Some(move form)) }
+        },
+        "form.replied" | "form.cancelled" => request(mut d, id, text(data, "id"), true, .None),
+        "session.step.ended" | "session.step.failed" | "session.compaction.ended" => Directory.record_context(mut d, id, kind, data),
+        _ => {},
+    }
+    changed
+}

@@ -1,0 +1,32 @@
+namespace server
+
+// Use the runtime owner so status, pairing, revocation and exit see the
+// same process. Environment credentials never become saved presets.
+priv fn tunnel_boot(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
+    needs { TunnelIO, std.sys.Env, std.sys.Clock, std.sys.Fs, occapabilities.Idna, std.os.Libc } {
+    let provider = std.text.ascii_lower_str((std.sys.Env.var("OPENCHAMBER_TUNNEL_PROVIDER") ?? "").trim())
+    let mode = std.text.ascii_lower_str((std.sys.Env.var("OPENCHAMBER_TUNNEL_MODE") ?? "").trim())
+    let path = (std.sys.Env.var("OPENCHAMBER_TUNNEL_CONFIG") ?? "").trim()
+    let token = (std.sys.Env.var("OPENCHAMBER_TUNNEL_TOKEN") ?? "").trim()
+    let host = (std.sys.Env.var("OPENCHAMBER_TUNNEL_HOSTNAME") ?? "").trim()
+    if provider.is_empty() && mode.is_empty() && token.is_empty() && host.is_empty() && path.is_empty() { return true }
+    if tunnel_enterprise(config) || !valid_profile(config) || config.ui_password.trim().is_empty() { return false }
+    if provider.is_empty() { provider = "cloudflare" }
+    let modes = tunnel_modes(provider)
+    if modes.is_empty() { return false }
+    if mode.is_empty() {
+        if !path.is_empty() || !token.is_empty() || !host.is_empty() { return false }
+        mode = field_text(modes[0],"key")
+    }
+    let input = TunnelInput { provider, mode, token, host: ocsettings.hostname(host) }
+    for descriptor in modes {
+        if field_text(descriptor,"key") != input.mode { continue }
+        if tunnel_validate(mut input,.Null,.Null,descriptor).is_some() { return false }
+        if input.mode == "managed-local" && !tunnel_config(mut input,config.durable.home,path) { return false }
+        let owner = TunnelOwner {}
+        if tunnel_start(mut owner,input,config.port,config,pages,.None).is_some() { return false }
+        pages.with_mutex { mut p => p.tunnel = .Some(owner.clone()) }
+        return true
+    }
+    false
+}

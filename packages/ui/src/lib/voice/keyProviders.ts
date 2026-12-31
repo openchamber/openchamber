@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import { requestApproval, type KeyApproval } from '@/lib/voice/speechServerKey';
 import { speechServerOrigin } from '@/lib/voiceKeysApi';
 
 const keyProviderSchema = z.object({
@@ -15,8 +16,6 @@ const answerSchema = z.object({ providers: z.array(keyProviderSchema) });
 
 export type KeyProvider = z.infer<typeof keyProviderSchema>;
 
-const approvalSchema = z.object({ approval: z.enum(['added', 'kept', 'refused']) });
-
 export const fetchKeyProviders = async (baseURL: string, signal: AbortSignal): Promise<KeyProvider[] | null> => {
   const response = await runtimeFetch('/api/voice/key-providers', {
     query: { baseURL: speechServerOrigin(baseURL) },
@@ -28,21 +27,8 @@ export const fetchKeyProviders = async (baseURL: string, signal: AbortSignal): P
   return answer.success ? answer.data.providers : null;
 };
 
-type KeyApproval = z.infer<typeof approvalSchema>['approval'] | 'failed';
-
-export const approveKeyProvider = async (baseURL: string, provider: KeyProvider): Promise<KeyApproval> => {
-  try {
-    const response = await runtimeFetch('/api/tts/voices/approval', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ baseURL, keyId: provider.keyId, keyProvider: provider.id }),
-    });
-    const answer = approvalSchema.safeParse(await response.json());
-    return answer.success ? answer.data.approval : 'failed';
-  } catch {
-    return 'failed';
-  }
-};
+export const approveKeyProvider = (baseURL: string, provider: KeyProvider): Promise<KeyApproval> =>
+  requestApproval({ baseURL, keyId: provider.keyId, keyProvider: provider.id });
 
 export const originOf = (address: string) => {
   try {

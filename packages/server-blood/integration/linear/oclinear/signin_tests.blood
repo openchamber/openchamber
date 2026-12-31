@@ -1,0 +1,14 @@
+namespace oclinear
+
+test "sign-in metadata includes all workspaces and rejects partial reads" {
+    assert signin_workspaces("") == .Some("[]")
+    assert signin_workspaces("{") == .None
+    assert signin_workspaces(r#"{"workspaces":[{"workspaceId":"first","accessToken":"synthetic"},{}]}"#) == .None
+    let raw = r#"{"workspaces":[{"workspaceId":"first","accessToken":"synthetic","organization":{"id":"a","name":"Example"}},{"workspaceId":"second","accessToken":"synthetic","user":{"id":"b","displayName":"Alternate"}}]}"#
+    let body = signin_workspaces(raw) ?? ""
+    assert !body.contains("synthetic")
+    let entries = rows(parse(body))
+    assert entries.len() == 2
+    assert text(entries[0],"workspaceID") == "first" && text(entries[0],"organization") == "Example"
+    assert text(entries[1],"workspaceID") == "second" && text(entries[1],"displayName") == "Alternate"
+}

@@ -1,0 +1,142 @@
+namespace server
+
+// Keep one claim for the entire action, including actions with several writes.
+// Only the first provider refusal proves no earlier write took effect.
+priv struct ForgeTx {
+    priv previous: str
+    priv reserved: str
+    priv claimed: bool = false
+    priv sent: u64 = 0
+    priv refused: u64 = 0
+    priv failed: bool = false
+}
+
+@derive(std.Json)
+priv struct ForgeSaved {
+    priv digest: str
+    priv status: u64
+    priv json: str
+}
+
+priv fn fw_replay(row: ScmRow, digest: str) -> ScmReply {
+    let conflict = scm_error(409,"SOURCE_CONTROL_MUTATION_CONFLICT")
+    let unknown = scm_error(409,"SOURCE_CONTROL_MUTATION_OUTCOME_UNKNOWN")
+    if !row.succeeded && row.digest == digest { return unknown }
+    let saved = std.json.decode<ForgeSaved>(row.digest) ?? return conflict
+    if saved.digest != digest || std.json.encode(saved) != row.digest { return conflict }
+    if !row.succeeded {
+        if saved.status < 400 || saved.status >= 500 { return unknown }
+        return ScmReply { status: saved.status, json: saved.json.clone() }
+    }
+    let original = std.json.Value.parse(saved.json) ?? return unknown
+    if saved.status != 200 || field_text(original,"status") != "succeeded" { return unknown }
+    let receipt = std.json.object()
+    for key in ["actor","target","result","status"] { receipt.push(key.clone(),original.get(key) ?? return unknown) }
+    receipt.push("replayed",.Bool(true))
+    gl_ok(receipt.finish())
+}
+
+priv fn fw_done(g: ScmGrant, plan: ForgePlan, outcome: ForgeOutcome, result: std.json.Value) -> ScmReply {
+    fw_receipt(g,plan,outcome,false,result)
+}
+
+priv fn fw_error(tx: ForgeTx) -> ScmReply {
+    if tx.refused != 0 { return scm_error(tx.refused,"SOURCE_CONTROL_MUTATION_FAILED") }
+    if !tx.claimed { return scm_error(503,"SOURCE_CONTROL_MUTATIONS_UNAVAILABLE") }
+    scm_error(409,"SOURCE_CONTROL_MUTATION_OUTCOME_UNKNOWN")
+}
+
+priv fn fw_send(method: http.Method, path: str, payload: str, g: ScmGrant,
+    dir: std.os.DirFd, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    mut tx: ForgeTx, parent: Option<ScmBinding> = .None) -> Option<std.json.Value>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    if tx.failed { return .None }
+    tx.failed = true
+    let b = g.binding
+    let gerrit = b.provider == "gerrit"
+    let prefix = if gerrit { "/changes/${gr_encoded(gr_project(b))}~" } else { "/repos/${b.owner}/${b.repo}/" }
+    if parent is .Some(target) {
+        if (b.provider != "gitea" && b.provider != "forgejo") || target.instance != b.instance ||
+            target.provider != b.provider || target.accountId != b.accountId || method != .Post ||
+            path != "/repos/${target.owner}/${target.repo}/pulls" { return .None }
+    } else if !path.starts_with(prefix) { return .None }
+    if !g.writable || !gl_current(g,dir,config,meta,pages) { return .None }
+    let api = if gerrit { "/a" } else { "/api/v1" }
+    let request = http.ClientRequest.new(method,"${b.instance}$api$path")
+    if !payload.is_empty() { request = request.with_json_body(payload) }
+    if !tx.claimed {
+        if !checkpoint(dir,config,"scm-local-ledger.json",tx.previous,tx.reserved) { return .None }
+        tx.claimed = true
+        if !gl_current(g,dir,config,meta,pages) { return .None }
+    }
+    tx.sent += 1
+    let reply = so_send(g,dir,config,request.with_max_response_bytes(1048576).with_timeout(http.ClientTimeout {
+        total_ms: 5000, connect_ms: 1000, headers_ms: 4000
+    })) ?? return .None
+    if reply.status < 200 || reply.status >= 300 {
+        if tx.sent == 1 && reply.status >= 400 && reply.status < 500 { tx.refused = reply.status.to_u64() }
+        return .None
+    }
+    let doc = if reply.status == 204 || reply.body.len() == 0 { std.json.Value.Null }
+        else if gerrit { gr_json(std.text.from_utf8_slice(reply.body) ?? return .None)? }
+        else { std.json.Value.parse_bytes(reply.body) ?? return .None }
+    if !answer_unique(doc) { return .None }
+    tx.failed = false
+    .Some(move doc)
+}
+
+priv fn fw_run(plan: ForgePlan, g: ScmGrant, project: std.json.Value, digest: str,
+    dir: std.os.DirFd, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    mut tx: ForgeTx) -> ScmReply
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let current = std.json.Value.Null
+    let outcome = ForgeOutcome { digest: digest.clone(), head: plan.head.clone(), base: plan.base.clone(),
+        sha: plan.sha.clone(), merged: false }
+    if plan.route != 2537 {
+        let kind = if plan.pull { "pulls" } else { "issues" }
+        let path = "/repos/${g.binding.owner}/${g.binding.repo}/$kind/${plan.number}"
+        current = fw_get(g,path,dir,config,meta,pages) ?? return scm_error(502,"MALFORMED_PROVIDER_RESPONSE")
+        let .Some(target) = fw_target(plan,g,current,digest) else {
+            return scm_error(409,"SOURCE_CONTROL_MUTATION_TARGET_MISMATCH")
+        }
+        outcome = target
+    }
+    if plan.route <= 2541 { return fw_pr_run(plan,g,project,current,outcome,dir,config,meta,pages,mut tx) }
+    if plan.route <= 2548 { return fw_comments_run(plan,g,project,current,outcome,dir,config,meta,pages,mut tx) }
+    fw_fields_run(plan,g,project,current,outcome,dir,config,meta,pages,mut tx)
+}
+
+priv fn fw_action(plan: ForgePlan, g: ScmGrant, project: std.json.Value, dir: std.os.DirFd, config: Access,
+    meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, previous: str, mut ledger: Vec<ScmRow>) -> ScmReply
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let last = ledger.len() - 1
+    let digest = ledger[last].digest.clone()
+    // Only a process exit between claim and completion permits reconciliation.
+    // A provider disconnect observed by the live process is terminal unknown.
+    if g.binding.provider == "gerrit" { ledger[last].digest = "running:$digest" }
+    let tx = ForgeTx { previous: previous.clone(), reserved: std.json.encode(ledger) }
+    let result = if g.binding.provider == "gerrit" { gr_run(plan,g,digest,dir,config,meta,pages,mut tx) }
+        else { fw_run(plan,g,project,digest,dir,config,meta,pages,mut tx) }
+    if tx.failed { result = fw_error(tx) }
+    if result.status != 200 && tx.refused == 0 {
+        if tx.claimed {
+            if g.binding.provider == "gerrit" {
+                ledger[last].digest = digest.clone()
+                let _ = checkpoint(dir,config,"scm-local-ledger.json",tx.reserved,std.json.encode(ledger))
+            }
+            return fw_error(tx)
+        }
+        let checks_head = plan.route == 2538 || plan.route == 2539 || plan.route == 2541
+        if !checks_head || result.status != 409 { return result }
+    }
+    if !gl_current(g,dir,config,meta,pages) { return fw_error(tx) }
+    // Store only the public receipt or the local refusal, never the request
+    // body or a raw provider response. No-op actions commit in one checkpoint.
+    ledger[last].digest = std.json.encode(ForgeSaved { digest, status: result.status, json: result.json.clone() })
+    ledger[last].succeeded = result.status == 200
+    let before = if tx.claimed { tx.reserved.clone() } else { previous.clone() }
+    if !checkpoint(dir,config,"scm-local-ledger.json",before,std.json.encode(ledger)) {
+        return scm_error(409,"SOURCE_CONTROL_MUTATION_OUTCOME_UNKNOWN")
+    }
+    result
+}

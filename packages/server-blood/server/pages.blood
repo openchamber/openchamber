@@ -1,0 +1,111 @@
+namespace server
+
+// Membership revisions advance on every session event. The answer's own
+// delivery can advance the cursor before the quiet period ends.
+priv fn page_answer_current(config: Access, witness: SessionWitness) -> bool
+    needs { LaunchImage, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Clock } {
+    let current = prompt_settled(config,witness.target,witness.binding.generation) ?? return false
+    current.binding == witness.binding && ocsessionmembership.answer_pending(current.binding,
+        witness.target.project,witness.target.directory,witness.target.session,witness.revision)
+}
+
+// The supervised page owner has no HTTP event hub. Its authenticated
+// supervisor receives these frames on the same channel as page changes.
+priv fn page_announce(config: Access, mut host: OwnedHost, now: u64)
+    needs { LaunchImage, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire, ocsessionmembership.Wire,
+        std.sys.Fs, std.os.Libc, occapabilities.Idna, std.sys.Clock, PushDisk, PushWire, ocprincipal.Native } {
+    if host.page_answers.pending.is_empty() || now < host.page_answers.due { return }
+    let batch = std.mem.replace(mut host.page_answers,PageAnswers {})
+    if host.policy_cursor.retired || !ochandoff.has_unlock() || !page_online(config) || !ochandoff.live() { return }
+    let settings = assist_settings(config) ?? return
+    let answers: Vec<PageAnswer> = []
+    let active: Vec<SessionWitness> = []
+    for (answer,witness) in batch.pending {
+        let group = squad_fields([("sessionId",.Str(answer.session.clone())),("callId",.Str(answer.call.clone()))])
+        if page_access(group).is_some() && page_answer_current(config,witness) {
+            answers.push(answer.clone())
+            active.push(witness.clone())
+        }
+    }
+    let visible = host.queue.with_mutex { mut q => notice_visible(q,now) }
+    let .Some((frame,job)) = page_answer_notice(answers,settings,config.root,visible) else { return }
+    if owned_unlocked_revision() != .Some(batch.unlocked) || LaunchImage.check(0) != 1 { return }
+    LaunchImage.account_event(frame)
+    if host.pushes.is_empty() { return }
+    let dir = push_profile_lock(config)
+    if dir < 0 { return }
+    defer PushDisk.unlock(dir)
+    let doc = push_load(dir,false) ?? return
+    let clients = host.queue.with_mutex { mut q => queue_list(q.push_clients) }
+    push_deliver(config,dir,doc,job,.Null,clients,host.queue) { id,_phone =>
+        for row in host.pushes {
+            if row.identity == id && row.unlocked == batch.unlocked && row.after > 0 {
+                if !owned_push_live(config,row) { return false }
+                for witness in active { if !page_answer_current(config,witness) { return false } }
+                return true
+            }
+        }
+        false
+    }
+}
+
+priv fn page_result(config:Access, pending:AgentRead, call:CoreCall, registry:std.sync.Shared<std.sync.Mutex<Executions>>,
+    child:ocinvocation.Child, authorization:str, client:str) -> Option<str> needs { ExecuteSource, LaunchImage, std.sys.Fs, std.os.Libc, occapabilities.Idna,
+        AgentInitiator, ocsessionmembership.Wire, ocruntimebinding.Wire, ochandoff.Channel, ocunlockedsource.Wire } {
+    if child.pid.to_u64() != call.pid || child.owner != pending.read.target.machine || !agent_pins(config,pending,call) { return .None }
+    let frame = ocinvocation.Execution { session:call.session.clone(),message:pending.event.message.clone(),
+        call_id:call.id.clone(),tool:managed_tool(call),input:call.input.clone() }
+    let result = dispatch_bound(config,registry,child,frame,authorization) { accepted =>
+        provide { AgentGate(registry,child,frame,accepted.ticket,config.root,false) } {
+            if accepted.call.action != "render.page" || !DispatchGate.current() { return .Err(.Denied) }
+            let request = std.json.object()
+            request.push("sessionId",.Str(call.session.clone()))
+            request.push("callId",.Str(call.id.clone()))
+            request.push("input",call.input.clone())
+            request.push("client",.Str(client.clone()))
+            request.push("owner",.Str(pending.read.target.owner.clone()))
+            request.push("device",.Str(pending.read.target.device.clone()))
+            request.push("execution",.Str(call.execution.clone()))
+            let .Some(reply) = page_render(config,request.finish()) else { return .Err(.Denied) }
+            if !reply.is_object() || !DispatchGate.current() { return .Err(.Denied) }
+            .Ok(occaller.Reply { status:200,body:reply.encode() })
+        }
+    }
+    let .Ok(reply) = result else { return .None }
+    .Some(reply.body.clone())
+}
+
+priv fn page_tick(config:Access,mut host:OwnedHost,now:u64)
+    needs { LaunchImage, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
+        ocsessionmembership.Wire, ocisolation.Wire, std.sys.Fs, std.os.Libc, occapabilities.Idna,
+        std.sys.Clock, PushDisk, PushWire, ocprincipal.Native } {
+    page_announce(config,mut host,now)
+    if now < host.next_page || !ochandoff.has_unlock() || host.policy_cursor.retired { return }
+    host.next_page = now + 1000
+    let event = ""
+    defer { if !event.is_empty() { LaunchImage.account_event(event) } }
+    let .Some(row) = page_pending(config,.Null,mut event) else { return }
+    let session = field_text(row,"session")
+    let body = row.get("body") ?? .Null
+    let id = field_text(body,"id")
+    if !lead_id(session) || !safe_id(id) || !id.starts_with("msg_") { return }
+    let .Some(binding) = owned_runtime_binding() else { return }
+    let .Some(project) = owned_project(config) else { return }
+    let target = ocauthority.Scope { owner:field_text(row,"owner"),device:field_text(row,"device"),
+        machine:binding.machine.clone(),runtime:binding.runtime.clone(),space:"",model:"",action:"render.deliver",
+        session:session.clone(),directory:config.root.clone(),project }
+    let generation = ochandoff.generation()
+    let .Some(unlocked) = owned_unlocked_revision() else { return }
+    defer {
+        if !ochandoff.release_policy() { host.policy_cursor.retired = true }
+    }
+    let .Some(revision) = policy_capture(config,mut host.policy_cursor,target,generation) else { return }
+    let witness = prompt_settled(config,target,generation) ?? return
+    if owned_unlocked_revision() != .Some(unlocked) ||
+        policy_capture(config,mut host.policy_cursor,target,generation) != .Some(revision) { return }
+    let req = DeliveryRequest { action:"page",session:session.clone(),message:id.clone(),body:body.encode() }
+    if delivery_exchange(config,mut req) == 3 && owned_unlocked_revision() == .Some(unlocked) &&
+        page_pending(config,row,mut event) == .Some(.Bool(true)) {
+        page_answer_add(mut host.page_answers,row,witness,unlocked,machine_time())
+    }
+}

@@ -1,0 +1,114 @@
+namespace server
+
+priv fn fr_ci(g: ScmGrant, sha: str, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<std.json.Value>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    if !hub_sha(sha) { return .Some(.Null) }
+    let response = fr_page(g,"/commits/$sha/status?limit=50",0,0,dir,config,meta,pages) ?? return .Some(.Null)
+    if response.status == 401 { return .None }
+    let rows = response.doc.get("statuses") ?? .Null
+    if !rows.is_array() || rows.len() == 0 { return .Some(.Null) }
+    let success: u64 = 0
+    let failure: u64 = 0
+    let pending: u64 = 0
+    let runs: buf<std.json.Value> = std.buf.new()
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return .None
+        let state = match field_text(row,"status") {
+            "success" | "skipped" => { success += 1
+                "success" },
+            "failure" | "error" | "warning" => { failure += 1
+                "failure" },
+            "pending" => { pending += 1
+                "pending" },
+            _ => "unknown",
+        }
+        let run = fr_identity(g)
+        let context = field_text(row,"context")
+        let id = gl_id(row,"id")
+        run.push("id",.Str(if id > 0 { "$id" } else if context.is_empty() { "status" } else { context.clone() }))
+        run.push("name",.Str(if context.is_empty() { "CI" } else { context }))
+        run.push("status",.Str(if state == "pending" { "in_progress" } else { "completed" }))
+        run.push("conclusion",if state == "pending" || state == "unknown" { .Null } else { .Str(state.clone()) })
+        gl_copy(mut run,row,"created_at","startedAt")
+        if state != "pending" { gl_copy(mut run,row,"updated_at","completedAt") }
+        let link = field_text(row,"target_url")
+        if link.starts_with("/") && !link.starts_with("//") { run.push("detailsUrl",.Str("${g.binding.instance}$link")) }
+        else if link.starts_with("https://") || link.starts_with("http://") { run.push("detailsUrl",.Str(link)) }
+        if !field_text(row,"description").is_empty() {
+            let output = std.json.object()
+            gl_copy(mut output,row,"description","title")
+            run.push("output",output.finish())
+        }
+        runs.push(run.finish())
+    }
+    let summary = std.json.object()
+    summary.push("state",.Str(if failure > 0 { "failure" } else if pending > 0 { "pending" } else if success > 0 { "success" } else { "unknown" }))
+    summary.push("total",std.json.Value.from_u64(rows.len()))
+    summary.push("success",std.json.Value.from_u64(success))
+    summary.push("failure",std.json.Value.from_u64(failure))
+    summary.push("pending",std.json.Value.from_u64(pending))
+    let result = std.json.object()
+    result.push("summary",summary.finish())
+    result.push("runs",.List { items: runs })
+    .Some(result.finish())
+}
+
+priv fn fr_matches(g: ScmGrant, row: std.json.Value, branch: str) -> bool {
+    let head = row.get("head") ?? .Null
+    field_text(head,"ref") == branch && fr_repo_id(head) == g.projectId && fr_repo_id(row.get("base") ?? .Null) == g.projectId
+}
+
+priv fn fr_branch(g: ScmGrant, branch: str, base: str, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<std.json.Value>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let history = std.json.Value.Null
+    if !base.is_empty() && scm_project_part(base) && !branch.contains("..") && branch != "." && !branch.contains("\\") && !branch.contains("%") {
+        let path = "/pulls/$base/"
+        std.enc.push_percent(mut path,branch,.Component)
+        let direct = fr_page(g,path,0,0,dir,config,meta,pages)?
+        if direct.status != 404 {
+            if direct.status != 200 { return .None }
+            if fr_matches(g,direct.doc,branch) {
+                if field_text(direct.doc,"state") == "open" { return .Some(move direct.doc) }
+                history = direct.doc.clone()
+            }
+        }
+    }
+    for state in ["open","closed"] {
+        for n in 1..=5 {
+            let page = fr_page(g,"/pulls?state=$state&sort=recentupdate",n,50,dir,config,meta,pages)?
+            if !page.doc.is_array() || page.doc.len() > 50 { return .None }
+            for i in 0..page.doc.len() {
+                let row = page.doc.at(i) ?? return .None
+                if !fr_matches(g,row,branch) { continue }
+                if field_text(row,"state") != state { return .None }
+                if state == "open" { return .Some(row) }
+                if gl_id(row,"number") > gl_id(history,"number") { history = row.clone() }
+            }
+            if !page.more || state == "closed" { break }
+            if n == 5 { return .None }
+        }
+    }
+    .Some(history)
+}
+
+priv fn fr_status(g: ScmGrant, project: std.json.Value, branch: str, dir: std.os.DirFd, config: Access,
+    meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<ScmReply>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let row = fr_branch(g,branch,field_text(project,"defaultBranch"),dir,config,meta,pages)?
+    let obj = std.json.object()
+    obj.push("identity",fr_identity(g).finish())
+    obj.push("branch",.Str(branch.clone()))
+    obj.push("project",project)
+    obj.push("resolvedRemoteName",.Str(g.binding.primaryRemote.clone()))
+    obj.push("defaultBranch",project.get("defaultBranch") ?? .Null)
+    if row.is_null() { obj.push("changeRequest",.Null) }
+    else {
+        let item = fr_item(g,project,row,true)?.finish()
+        obj.push("canMerge",.Bool(field_text(item,"state") == "open" && (item.get("mergeable") ?? .Null) == .Bool(true)))
+        obj.push("ci",fr_ci(g,field_text(item,"headSha"),dir,config,meta,pages)?)
+        obj.push("changeRequest",item)
+    }
+    .Some(gl_ok(obj.finish()))
+}

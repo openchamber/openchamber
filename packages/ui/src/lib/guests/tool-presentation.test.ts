@@ -5,6 +5,7 @@ import { useGuestsStore } from './store.ts';
 import {
   GUEST_TOOL_CARD_ROWS_MAX,
   compileGuestToolRules,
+  guestToolAccentColor,
   guestToolTableRows,
   matchGuestToolRule,
   readPath,
@@ -14,6 +15,7 @@ import {
   resolveGuestToolCard,
   resolveGuestToolInputCode,
   resolveGuestToolPresentation,
+  rulesForCatalog,
   safeHttpsAddress,
   stringifyTemplateValue,
 } from './tool-presentation.ts';
@@ -48,6 +50,26 @@ describe('matchGuestToolRule', () => {
   test('a paused or not fully approved extension contributes nothing', () => {
     expect(rules.map((rule) => rule.guestId)).toEqual(['jira', 'jira', 'tasks', 'tasks']);
     expect(compileGuestToolRules([guest('empty', [])])).toEqual([]);
+  });
+
+  test('accents match independently of the title, skip inactive guests and fall back on missing values', () => {
+    const exact = { match: 'jobs_run', agent: 'input.job.agent' };
+    const { tools, accents } = rulesForCatalog([
+      guest('titles', [{ match: 'jobs_*', title: 'Job' }]),
+      guest('paused', [], { enabled: false, toolAccents: [exact] }),
+      guest('pending', [], { capabilities: { requested: ['prompt'], granted: [] }, toolAccents: [exact] }),
+      guest('tones', [], { toolAccents: [{ match: 'jobs_*', value: 'input.state', tones: { ready: 'success' } }] }),
+      guest('agents', [], { toolAccents: [exact, { ...exact, agent: 'input.other' }] }),
+    ]);
+    const colors = { agent: (name: string) => name, tone: (tone: string) => `tone-${tone}` };
+    expect(accents).toHaveLength(3);
+    expect(matchGuestToolRule(tools, 'jobs_run')?.title).toBe('Job');
+    expect(guestToolAccentColor(accents, 'jobs_run', { job: { agent: 'reviewer' } }, colors)).toBe('reviewer');
+    expect(guestToolAccentColor(accents, 'jobs_run', { state: 'ready' }, colors)).toBeUndefined();
+    expect(guestToolAccentColor(accents, 'jobs_list', { state: 'ready' }, colors)).toBe('tone-success');
+    for (const state of ['unknown', 'constructor', 'toString', '', {}, ['ready']]) {
+      expect(guestToolAccentColor(accents, 'jobs_list', { state }, colors)).toBeUndefined();
+    }
   });
 
   test('resolveGuestToolPresentation reads the store and follows a catalog replacement', () => {
@@ -204,7 +226,8 @@ describe('resolveGuestToolCard', () => {
       key: 'DEMO-1',
       summary: '   ',
       status: { name: null },
-      assignee: { name: { first: 'Olena' } },
+      assignee: { name: { first: 'Olena', toString: 'name' } },
+      url: { toString: 'link' },
       priority: ['High'],
     });
     expect(result).toEqual({

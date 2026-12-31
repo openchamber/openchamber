@@ -1,0 +1,119 @@
+namespace ocmcp
+
+// Expected bytes come from running the web server's mcp.ts on the same files.
+priv fn commented() -> str {
+    """
+    {
+      // top comment
+      "theme": "dark", /* same line */
+      "mcp": {
+        "servers": {
+          // about docs
+          "docs": {
+            "type": "local", // kind
+            /* how it starts */
+            "command": [
+              "npx", // runner
+              "docs-mcp",
+            ],
+            "environment": {
+              "LEVEL": "info", // verbosity
+            },
+            // last word
+          },
+          "other":   { "type":"remote","url":"https://other.test" },
+        },
+      },
+      "tail": [1,  2],
+    }
+    """
+}
+
+priv fn update(body: str) -> Operation { .Update { name: "docs", body: parsed(body) } }
+
+priv fn wrote(path: str, op: Operation, expected: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let dir = std.path.parent(path) ?? return false
+    let reply = apply(Paths { config: dir }, Access { audience: .Owner }, op)
+    reply.status == 200 && (std.sys.Fs.read_text(path) ?? "") == expected
+}
+
+priv fn switches(path: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
+    let word = "        // last word"
+    let on = commented().replace(word, "        \"disabled\": true,\n$word")
+    let off = on.replace("\"disabled\": true", "\"disabled\": false")
+    std.sys.write_text(path, commented())?
+    assert wrote(path, update(r#"{"disabled":true}"#), on)
+    assert wrote(path, update(r#"{"disabled":false}"#), off)
+    assert wrote(path, update(r#"{"disabled":true}"#), on)
+
+    let windows = commented().replace("\n", "\r\n")
+    std.sys.write_text(path, windows)?
+    assert wrote(path, update(r#"{"disabled":true}"#), on.replace("\n", "\r\n"))
+}
+
+priv fn entries(path: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
+    let raw = commented()
+    std.sys.write_text(path, raw)?
+    let grown = raw.replace("\"docs-mcp\",\n", "\"docs-mcp\",\n          \"--stdio\"\n")
+        .replace("\"LEVEL\": \"info\",", "\"LEVEL\": \"debug\",\n          \"B\": \"2\",")
+        .replace("        // last word", "        \"timeout\": {\n          \"startup\": 5\n        },\n        // last word")
+    assert wrote(path, update(r#"{"command":["npx","docs-mcp","--stdio"],"environment":{"LEVEL":"debug","B":"2"},"timeout":{"startup":5}}"#), grown)
+    let fewer = grown.replace("          \"LEVEL\": \"debug\",\n", "").replace("        \"timeout\": {\n          \"startup\": 5\n        },\n", "")
+    assert wrote(path, update(r#"{"environment":{"B":"2"},"timeout":null}"#), fewer)
+
+    // An insertion lays out the line it follows, here all of "other".
+    std.sys.write_text(path, raw)?
+    let input = parsed(r#"{"type":"remote","url":"https://new.test","headers":{"A":"b"},"disabled":false}"#)
+    let opened = raw.replace(r#""other":   { "type":"remote","url":"https://other.test" },"#,
+        "\"other\": {\n        \"type\": \"remote\",\n        \"url\": \"https://other.test\"\n      },")
+    let added = opened.replace("https://other.test\"\n      },",
+        "https://other.test\"\n      },\n      \"new\": {\n        \"type\": \"remote\",\n        \"url\": \"https://new.test\",\n        \"headers\": {\n          \"A\": \"b\"\n        },\n        \"disabled\": false\n      },")
+    assert wrote(path, .Create { name: "new", body: input }, added)
+    assert wrote(path, .Delete("new"), opened)
+
+    std.sys.write_text(path, raw)?
+    let start = raw.find("      \"docs\": {") ?? 0
+    let end = raw.find("      \"other\"") ?? 0
+    assert wrote(path, .Delete("docs"), "${raw[0..start]}${raw[end..raw.len()]}")
+    assert wrote(path, .Delete("other"), "{\n  // top comment\n  \"theme\": \"dark\", /* same line */\n  \"tail\": [1,  2],\n}")
+}
+
+priv fn layouts(path: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
+    let flat = "{\n  \"mcp\": {\n    \"servers\": {\n      \"docs\": {\n        \"type\": \"local\",\n        \"command\": [\n          \"a\"\n        ],\n        \"disabled\": true\n      }\n    }\n  }\n}"
+    let disable = update(r#"{"disabled":true}"#)
+    std.sys.write_text(path, r#"{"mcp":{"servers":{"docs":{"type":"local","command":["a"]}}}}"#)?
+    assert wrote(path, disable, flat)
+    // A second key hides the first, so an edit in place can't take effect.
+    std.sys.write_text(path, r#"{"mcp":{"servers":{"docs":{"type":"local","command":["a"],"disabled":false,"disabled":false}}}}"#)?
+    assert wrote(path, disable, flat)
+    std.sys.Fs.remove(path)?
+    let input = parsed(r#"{"type":"local","command":["a"],"disabled":true}"#)
+    assert wrote(path, .Create { name: "docs", body: input }, flat)
+}
+
+test "switching a server off and on keeps comments and layout" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("ocmcp-switch") catch { std.sys.IoError { .. } => { assert false; return } }
+        defer tmp.close_quiet()
+        for name in ["opencode.jsonc", "opencode.json"] {
+            switches("${tmp.path()}/$name") catch { std.sys.IoError { .. } => { assert false } }
+            std.sys.Fs.remove("${tmp.path()}/$name") catch { std.sys.IoError { .. } => { assert false } }
+        }
+    }
+}
+
+test "editing, adding and deleting a server keeps the rest of the file" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("ocmcp-entries") catch { std.sys.IoError { .. } => { assert false; return } }
+        defer tmp.close_quiet()
+        entries("${tmp.path()}/opencode.jsonc") catch { std.sys.IoError { .. } => { assert false } }
+    }
+}
+
+test "compact, duplicated and missing entries are written like the web server" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("ocmcp-layouts") catch { std.sys.IoError { .. } => { assert false; return } }
+        defer tmp.close_quiet()
+        layouts("${tmp.path()}/opencode.json") catch { std.sys.IoError { .. } => { assert false } }
+    }
+}

@@ -1,0 +1,279 @@
+namespace ocextworkflow
+
+@derive(std.Json)
+priv struct Wake {
+    outcome: str
+    summary: str
+    messageID: Option<str> = .None
+    body: str = ""
+}
+
+@derive(std.Json)
+priv struct Entry {
+    id: str
+    sessionID: str
+    directory: Option<str>
+    guestId: str
+    extensionName: Option<str>
+    r#type: str
+    title: str
+    label: Option<str>
+    args: std.json.Value
+    state: std.json.Value
+    startedAt: u64
+    nextCheckAt: u64
+    failingSince: Option<u64> = .None
+    wake: Option<Wake> = .None
+}
+
+@derive(std.Json)
+priv struct Store {
+    project: str
+    revision: u64
+    savedAt: u64
+    waits: Vec<Entry>
+}
+
+// Only the trusted host constructs this after validating the service wire schemas.
+@derive(std.Json)
+pub struct Request {
+    pub kind: str
+    pub id: str
+    pub revision: u64
+    pub floor: u64
+    pub guest: Option<Installation>
+    pub name: str
+    pub source: str
+    pub title: str
+    pub label: Option<str>
+    pub args: std.json.Value
+    pub state: std.json.Value
+    pub interval: u64
+    pub summary: str
+    pub message: str
+    pub status: u16
+    pub version: str
+    pub inside: bool
+}
+
+priv fn safe(s: str) -> bool {
+    if s.is_empty() || s.len() > 128 { return false }
+    for c in s.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') { return false }
+    }
+    true
+}
+
+priv fn load_store(path: str, project: str) -> Option<Store> needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(path) ?? return .None) {
+        return .Some(Store { project: project.clone(), revision: 0, savedAt: 0, waits: [] })
+    }
+    let info = std.sys.Fs.lstat(path) ?? return .None
+    if !(info.kind is .File) || !ocdirlock.private_at(path,info,0o077,0) { return .None }
+    let raw = std.sys.Fs.read_text(path) ?? return .None
+    let store = std.json.decode<Store>(raw) ?? return .None
+    if store.project != project || store.waits.len() > 200 || store.revision >= 9007199254740991
+        || std.json.encode(store) != raw { return .None }
+    let ids: Set<str> = Set.new()
+    let messages: Set<str> = Set.new()
+    for w in store.waits {
+        if !safe(w.sessionID) || !safe(w.id) || !w.id.starts_with("wait_") || !ids.insert(w.id.clone())
+            || !safe(w.guestId) || !safe(w.r#type) { return .None }
+        if w.wake is .Some(wake) {
+            if wake.outcome != "fired" && wake.outcome != "ended" { return .None }
+            if wake.messageID is .Some(m) {
+                if !safe(m) || !m.starts_with("msg_") || !messages.insert(m.clone()) ||
+                    wake.body != payload(w,wake,m) && wake.body != payload(w,wake,m,true) { return .None }
+            } else if wake.body != "" { return .None }
+        }
+    }
+    .Some(move store)
+}
+
+priv fn clean(s: str) -> str { s.replace("<","").replace(">","").trim() }
+
+priv fn first_line(s: str) -> str {
+    let units: u64 = 0
+    let bytes: u64 = 0
+    for c in s.chars() {
+        if c == '\n' { break }
+        units += if c > 65535 { 2 } else { 1 }
+        if units > 160 { break }
+        bytes += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    s[0..bytes].clone()
+}
+
+priv fn q(s: str) -> str { std.json.encode(s) }
+
+priv fn payload(w: Entry, wake: Wake, id: str, legacy: bool = false) -> str {
+    let title = clean(w.title)
+    let subject = if w.label is .Some(label) { "$title (${clean(label)})" } else { title.clone() }
+    let summary = clean(wake.summary)
+    let fired = wake.outcome == "fired"
+    let report = if fired {
+        let suffix = if legacy { ", never to watch a subagent or session that reports back" } else { "" }
+        "$subject fired. What the extension \"${w.guestId}\" reports, its own words and not the user's:\n$summary\nThe wait is over. Act on it; start another wait only for something still pending that will not wake you itself$suffix."
+    } else {
+        "$subject ended without firing: $summary.\nNothing will wake you for it any more. Go on without it, or start it again once the extension is back."
+    }
+    let text = "<openchamber-wait source=\"${w.guestId}/${w.r#type}\" wait=\"${w.id}\" outcome=\"${wake.outcome}\">\n$report\n</openchamber-wait>"
+    let desc = if fired { "$subject: ${first_line(summary)}" } else { "$subject ended: ${first_line(summary)}" }
+    let meta = "{\"source\":\"openchamber-wait\",\"waitId\":${q(w.id)},\"extension\":${q(w.guestId)},\"type\":${q(w.r#type)},\"title\":${q(w.title)},\"label\":${std.json.encode(w.label)},\"outcome\":${q(wake.outcome)},\"minutes\":null,\"subject\":${q(subject)},\"summary\":${q(summary)}}"
+    "{\"id\":${q(id)},\"text\":${q(text)},\"description\":${q(desc)},\"metadata\":$meta,\"delivery\":\"steer\",\"resume\":true}"
+}
+
+priv fn denied(status: u16, message: str) -> ocguest.Reply {
+    refuse(status,"WAIT_FAILED",message)
+}
+
+priv fn owns(w: Entry, s: ocdispatch.Scope) -> bool {
+    w.sessionID == s.session && w.directory.clone().unwrap_or("") == s.directory
+}
+
+priv fn admit(store: Store, s: ocdispatch.Scope, r: Request, builtin: ocwait.Journal) -> ocguest.Reply {
+    let .Some(g) = r.guest else { return denied(404,"Missing provider") }
+    if !provider(g) || !g.waits.contains(r.source) || !safe(g.id) || !safe(r.source) { return denied(403,"Forbidden") }
+    if !safe(r.id) || !r.id.starts_with("wait_") || r.id.len() < 13 || r.id.len() > 69
+        || r.title.is_empty() || !(r.args is .Object { .. }) || r.interval == 0 { return denied(400,"Invalid wait") }
+    let total = store.waits.len()
+    let count: u64 = 0
+    for w in store.waits {
+        if w.id == r.id { return denied(409,"Wait identity already used") }
+        if w.sessionID == s.session { count += 1 }
+    }
+    for w in builtin.pending() {
+        if w.id == r.id { return denied(409,"Wait identity already used") }
+        if w.source == "pr" { continue }
+        total += 1
+        if w.session == s.session { count += 1 }
+    }
+    if count >= 20 { return denied(409,"This session already waits on 20 things; stop one with wait.stop first") }
+    if total >= 200 { return denied(409,"OpenChamber already follows 200 waits; try again once some have ended") }
+    ok("{}")
+}
+
+priv fn change(mut store: Store, s: ocdispatch.Scope, r: Request) -> ocguest.Reply {
+    let rest: Vec<Entry> = []
+    let found = false
+    for w in mut store.waits {
+        if !owns(w,s) || w.id != r.id && !(r.kind == "stop" && r.id == "") {
+            rest.push(w.clone())
+            continue
+        }
+        found = true
+        if r.kind == "stop" || r.kind == "archive" { continue }
+        if w.wake.clone() is .Some(wake) {
+            if r.kind == "ack" {
+                if wake.messageID != .Some(r.message.clone()) || r.message == "" { return denied(409,"Stale receipt") }
+                if r.status == 409 || r.status == 404 || r.status >= 200 && r.status < 300 { continue }
+                return denied(503,"Delivery pending")
+            }
+            if r.kind != "tick" { return denied(409,"Already waking") }
+            if wake.messageID.is_none() {
+                if !safe(r.message) || !r.message.starts_with("msg_") || r.message.len() <= 4 { return denied(400,"Invalid message") }
+                let ready = wake.clone()
+                ready.messageID = .Some(r.message.clone())
+                ready.body = payload(w,wake,r.message)
+                w.wake = .Some(move ready)
+            }
+        } else {
+            if r.kind != "unavailable" && r.kind != "dropped" && w.nextCheckAt > s.now { return denied(409,"Not due") }
+            if r.kind == "complete" { continue }
+            if r.kind == "pending" || r.kind == "failed" {
+                w.nextCheckAt = s.now + r.interval
+                if r.kind == "failed" {
+                    let since = w.failingSince ?? s.now
+                    w.failingSince = .Some(since)
+                    if s.now >= since && s.now - since >= 21600000 {
+                        w.wake = .Some(Wake { outcome: "ended", summary: "every check of it failed for six hours" })
+                    }
+                } else {
+                    w.failingSince = .None
+                    w.state = r.state.clone()
+                    if r.label.is_some() { w.label = r.label.clone() }
+                }
+            } else {
+                let summary = match r.kind {
+                    "fired" => r.summary.clone(),
+                    "unavailable" => WITHDRAWN,
+                    "dropped" => "the extension no longer offers this wait",
+                    "unreadable" => "the extension answered its check with something OpenChamber could not read",
+                    _ => return denied(409,"Unexpected wait transition"),
+                }
+                if summary.is_empty() { return denied(400,"Missing summary") }
+                w.wake = .Some(Wake { outcome: if r.kind == "fired" { "fired" } else { "ended" }, summary: move summary })
+            }
+        }
+        rest.push(w.clone())
+    }
+    if !found && r.id != "" { return denied(404,"This session has no wait ${r.id}; wait.list names its waits") }
+    store.waits = move rest
+    ok("{}")
+}
+
+// Snapshot and outbound body are private. A successful write is the admission point.
+pub fn waits(root: str, s: ocdispatch.Scope, r: Request, builtin: ocwait.Journal) -> ocguest.Reply needs { std.sys.Fs } {
+    let plugin = r.kind == "reserve" || r.kind == "start" || r.kind == "stop" || r.kind == "list"
+    if !s.allowed || s.cancelled || s.project == "" || !safe(s.session) || s.session.len() < 4
+        || s.now > 9007199254740991 || r.floor > 9007199254740991 || r.interval > 9007199254740991
+        || (plugin && s.caller != .Plugin) || (!plugin && s.caller != .Hub) { return denied(403,"Forbidden") }
+    if r.inside && r.kind != "list" && r.kind != "snapshot" && r.kind != "stop" { return denied(400,"Waits are not available inside an isolated space") }
+    let path = std.path.join(root,"extension-waits-native.json")
+    let .Some(store) = load_store(path,s.project) else { return denied(500,"Could not load waits") }
+    if r.kind == "snapshot" { return ok(std.json.encode(store)) }
+    if r.kind == "list" {
+        let journal = builtin.clone()
+        let answer = journal.apply(s,.List,.Null,ocwait.Context { version: r.version.clone(), inside_space: r.inside })
+        return ocguest.Reply { status: answer.status, body: answer.json.clone() }
+    }
+    if store.revision != r.revision { return denied(409,"Stale wait revision") }
+    if r.kind == "deleted" {
+        // The hub confirms deletion even when session lookup no longer resolves a directory.
+        if s.session != "host" || !safe(r.id) || r.id.len() < 4 { return denied(403,"Forbidden") }
+        let kept: Vec<Entry> = []
+        for w in store.waits {
+            if w.sessionID != r.id { kept.push(w.clone()) }
+        }
+        if kept.len() == store.waits.len() { return ok(std.json.encode(store)) }
+        store.waits = move kept
+    } else if r.kind == "start" || r.kind == "reserve" {
+        let response = admit(store,s,r,builtin)
+        if response.status != 200 || r.kind == "reserve" { return move response }
+        let .Some(g) = r.guest else { return denied(404,"Missing provider") }
+        store.waits.push(Entry {
+            id: r.id.clone(), sessionID: s.session.clone(), directory: if s.directory == "" { .None } else { .Some(s.directory.clone()) },
+            guestId: g.id.clone(), extensionName: if r.name == "" { .None } else { .Some(r.name.clone()) },
+            r#type: r.source.clone(), title: r.title.clone(), label: r.label.clone(), args: r.args.clone(), state: r.state.clone(),
+            startedAt: s.now, nextCheckAt: s.now + r.interval,
+        })
+    } else {
+        if r.kind == "tick" {
+            for w in store.waits {
+                if w.wake is .Some(wake) {
+                    if w.id != r.id && wake.messageID == .Some(r.message.clone()) { return denied(409,"Message identity already used") }
+                    if w.id == r.id && owns(w,s) && wake.messageID.is_some() { return ok(std.json.encode(store)) }
+                }
+            }
+        }
+        let response = change(mut store,s,r)
+        if response.status != 200 { return move response }
+    }
+    store.revision = std.num.max(store.revision,r.floor) + 1
+    store.savedAt = s.now
+    let raw = std.json.encode(store)
+    std.sys.write_text(path,raw) ?? return denied(500,"Could not save waits")
+    ok(raw)
+}
+
+pub fn post(root: str, s: ocdispatch.Scope, id: str) -> Option<ocwait.Post> needs { std.sys.Fs } {
+    if !s.allowed || s.cancelled || s.caller != .Hub || s.project == "" { return .None }
+    let .Some(store) = load_store(std.path.join(root,"extension-waits-native.json"),s.project) else { return .None }
+    for w in store.waits {
+        if !owns(w,s) || w.id != id { continue }
+        let .Some(wake) = w.wake else { return .None }
+        let .Some(message) = wake.messageID else { return .None }
+        return .Some(ocwait.Post { session: s.session.clone(), token: id.clone(), message: message.clone(), json: wake.body.clone() })
+    }
+    .None
+}

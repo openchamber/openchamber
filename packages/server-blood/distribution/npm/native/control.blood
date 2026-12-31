@@ -1,0 +1,141 @@
+namespace core
+
+pub fn Call.ct(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_truthy(c.env, value)?
+}
+
+pub fn Call.cis(c: Call, value: u64, text: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is(c.env, value, text)?
+}
+
+pub fn Call.co(c: Call, keys: [str], values: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let obj = c.object()?
+    for i in 0..keys.len() { c.set(obj, keys[i], values[i])? }
+    obj
+}
+
+pub fn Call.cg(c: Call, name: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_global(c.env, name)?
+}
+
+pub fn Call.copt(c: Call, obj: u64, name: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if ctl_nil(c, obj)? { return c.undefined() }
+    c.get(obj, name)?
+}
+
+pub fn Call.citems(c: Call, list: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let items: Vec<u64> = []
+    if core.napi.js_is_array(c.env, list)? {
+        for i in 0..core.napi.js_len(c.env, list)?.to_u64() { items.push(core.napi.js_at(c.env, list, i.to_u32())?) }
+    }
+    items
+}
+
+pub fn Call.clen(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_f64(c.env, c.get(value, "length")?)?.to_u64()
+}
+
+pub fn Call.cs(c: Call, value: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.text(c.call(c.cg("String")?, c.undefined(), [value])?)?
+}
+
+pub fn Call.cre(c: Call, pattern: str, flags: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_new(c.env, c.cg("RegExp")?, [c.string(pattern)?, c.string(flags)?])?
+}
+
+pub fn Call.cerr(c: Call, ty: u64, code: f64, message: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_throw(c.env, core.napi.js_new(c.env, ty, [c.string(message)?, c.number(code)?])?)?
+    c.undefined()
+}
+
+pub fn ctl_nil(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = core.napi.js_type(c.env, value)?
+    kind is .Null || kind is .Undefined
+}
+
+pub fn ctl_trim(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? is .Text {
+        let text = c.method(value, "trim", [])?
+        if core.napi.js_truthy(c.env, text)? { return text }
+    }
+    c.undefined()
+}
+
+pub fn ctl_put(c: Call, obj: u64, key: str, value: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !(core.napi.js_type(c.env, value)? is .Undefined) { c.set(obj, key, value)? }
+}
+
+pub fn ctl_truth(c: Call, obj: u64, key: str, value: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_truthy(c.env, value)? { c.set(obj, key, value)? }
+}
+
+pub fn ctl_payload(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let x = c.arg(0)
+    let out = c.object()?
+    ctl_truth(c, out, "directory", c.arg(1))?
+    for key in ["projectId", "title", "prompt", "model", "agent", "variant"] {
+        ctl_put(c, out, key, ctl_trim(c, c.get(x, key)?)?)?
+    }
+    if core.napi.js_is_true(c.env, c.get(x, "goal")?)? { c.set(out, "goal", c.boolean(true))? }
+    ctl_put(c, out, "goalTokenBudget", c.get(x, "goalTokenBudget")?)?
+    let name = ctl_trim(c, c.get(x, "worktree")?)?
+    let existing = ctl_trim(c, c.get(x, "existingBranch")?)?
+    let pull = c.get(x, "pullRequest")?
+    if !ctl_nil(c, name)? || !ctl_nil(c, existing)? || !(core.napi.js_type(c.env, pull)? is .Undefined) {
+        let tree = c.object()?
+        ctl_put(c, tree, "name", name)?
+        ctl_put(c, tree, "branchName", ctl_trim(c, c.get(x, "branch")?)?)?
+        ctl_put(c, tree, "startRef", ctl_trim(c, c.get(x, "startRef")?)?)?
+        ctl_put(c, tree, "existingBranch", existing)?
+        c.set(out, "worktree", tree)?
+    }
+    let upstream = c.get(x, "setUpstream")?
+    if core.napi.js_type(c.env, upstream)? is .Bool { c.set(out, "setUpstream", upstream)? }
+    ctl_put(c, out, "messageId", ctl_trim(c, c.get(x, "messageId")?)?)?
+    ctl_put(c, out, "pullRequest", pull)?
+    ctl_truth(c, out, "promptedBySessionId", c.arg(2))?
+    out
+}
+
+pub fn ctl_recovery(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let prompt = c.get(c.arg(0), "prompt")?
+    let r = c.arg(1)
+    if !core.napi.js_truthy(c.env, prompt)? || !core.napi.js_truthy(c.env, c.get(r, "directory")?)? { return c.undefined() }
+    let out = c.object()?
+    c.set(out, "text", prompt)?
+    for key in ["directory", "title", "agent"] { c.set(out, key, c.get(r, key)?)? }
+    let model = c.get(r, "model")?
+    if core.napi.js_truthy(c.env, model)? {
+        let provider = c.get(model, "providerID")?
+        c.set(out, "model", c.method(provider, "concat", [c.string("/")?, c.get(model, "modelID")?])?)?
+    } else { c.set(out, "model", c.get(c.arg(0), "model")?)? }
+    c.set(out, "variant", c.get(r, "variant")?)?
+    c.set(out, "authority", ctl_trim(c, c.arg(2))?)?
+    out
+}
+
+pub fn ctl_connect(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let runtime = c.arg(0)
+    if !ctl_nil(c, runtime)? {
+        let setter = c.get(runtime, "setProviderReplacement")?
+        if !ctl_nil(c, setter)? { c.call(setter, runtime, [c.closure("control.replace", c.arg(1))?])? }
+    }
+    c.undefined()
+}
+
+pub fn ctl_replace(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let assignment = c.arg(1)
+    let payload = c.object()?
+    c.set(payload, "directory", c.get(assignment, "directory")?)?
+    for key in ["title", "model", "variant", "agent"] { ctl_truth(c, payload, key, c.get(assignment, key)?)? }
+    let options = c.object()?
+    c.set(options, "operatorParentId", c.arg(0))?
+    ctl_truth(c, options, "authority", c.get(assignment, "authority")?)?
+    let created = c.method(c.receiver(), "create", [payload, options])?
+    let result = c.method(core.napi.js_global(c.env, "Promise")?, "resolve", [created])?
+    c.method(result, "then", [c.closure("control.created", c.undefined())?])?
+}
+
+pub fn ctl_created(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.get(c.arg(0), "sessionId")?
+}

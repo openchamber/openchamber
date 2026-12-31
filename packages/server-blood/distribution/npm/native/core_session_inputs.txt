@@ -1,0 +1,8 @@
+core.turnDuration core_turn_duration call
+core.promptBaseline core_prompt_baseline call
+core.selectionDefaults core_selection_defaults call
+core.projectContains core_project_contains call
+core.registeredProject core_registered_project call
+core.archiveEntries core_archive_entries call
+core.archiveTargets core_archive_targets call
+core.archiveChildren core_archive_children call

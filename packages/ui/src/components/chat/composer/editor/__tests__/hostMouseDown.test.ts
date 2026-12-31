@@ -59,6 +59,7 @@ class ComposerViewHarness {
             target,
             clientX,
             clientY,
+            nativeEvent: new Event('mousedown'),
             preventDefault: () => { this.prevented = true; },
         });
     }

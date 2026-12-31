@@ -1,0 +1,3021 @@
+/// Comptime `@derive(http.Api)` deriver lowering a pure Blood `service` transparently onto
+/// ordinary Rung 2 HTTP types and functions (`{T}.Http`, `{T}.Http.Routes`, `{T}.Http.Route`,
+/// `{T}.Http.Url`, `{T}.Http.Url.<op>`, `{T}.Http.Routes.register`,
+/// `impl http.ApiTable for {T}.Http.Routes`, `{T}.Http.Url.of`, `{T}.Http.contract`,
+/// `{T}.Http.handle`, `layer {T}.Http.App`, `{T}.Http.Client`, and `{T}.Http.Client.<op>`).
+///
+/// Covers [[derive_api]].
+namespace http
+
+priv const API_MAX_PATH_PARAMS: u64 = 16u64
+priv const API_ITEM_ROUTES_STRUCT: u64 = 1
+priv const API_ITEM_ROUTE_ENUM: u64 = 2
+priv const API_ITEM_URL_STRUCT: u64 = 3
+priv const API_ITEM_REGISTER_FN: u64 = 4
+priv const API_ITEM_HANDLE_FN: u64 = 8
+priv const API_ITEM_CLIENT_STRUCT: u64 = 10
+priv const API_ITEM_FIRST_URL_OP: u64 = 11
+
+priv fn da_refuse(field: str, move reason: str) -> std.meta.Refused {
+    std.meta.Refused { field: field.clone(), reason }
+}
+
+// ── Declared uses & shared builder types ────────────────────────────────────────────────────
+
+priv struct ApiUses {
+    priv attr_methods: Vec<std.meta.Def>,
+    priv attr_mount: std.meta.Def,
+    priv attr_query_params: std.meta.Def,
+    priv attr_query_struct: std.meta.Def,
+    priv attr_last_wins: std.meta.Def,
+    priv attr_headers: std.meta.Def,
+    priv attr_cookies: std.meta.Def,
+    priv attr_body: std.meta.Def,
+    priv attr_form: std.meta.Def,
+    priv attr_raw_body: std.meta.Def,
+    priv attr_request: std.meta.Def,
+    priv api_table: std.meta.Def,
+    priv api_contract: std.meta.Def,
+    priv endpoint_contract: std.meta.Def,
+    priv param_contract: std.meta.Def,
+    priv param_in: std.meta.Def,
+    priv param_mode: std.meta.Def,
+    priv path_mode: std.meta.Def,
+    priv app_svc: std.meta.Def,
+    priv at_ty: std.meta.Def,
+
+    priv resp_ty: std.meta.Def,
+    priv answered_ty: std.meta.Def,
+    priv rb_ty: std.meta.Def,
+    priv route_kind: std.meta.Def,
+    priv param_encoding: std.meta.Def,
+    priv body_plan: std.meta.Def,
+    priv method_enum: std.meta.Def,
+    priv vec_def: std.meta.Def,
+    priv q_write_req: std.meta.Def,
+    priv q_write_opt: std.meta.Def,
+    priv q_write_vec: std.meta.Def,
+    priv u32_sat_add: std.meta.Def,
+    priv u8_sat_add: std.meta.Def,
+    priv cur_param_count: std.meta.Def,
+    priv req_zero_params: std.meta.Def,
+    priv reg_leaf: std.meta.Def,
+    priv reg_mount: std.meta.Def,
+    priv layout_mount: std.meta.Def,
+    priv new_params: std.meta.Def,
+    priv new_errors: std.meta.Def,
+    priv push_endpoint: std.meta.Def,
+    priv push_param: std.meta.Def,
+    priv push_error: std.meta.Def,
+    priv mount_endpoints: std.meta.Def,
+    priv make_contract: std.meta.Def,
+    priv make_endpoint: std.meta.Def,
+    priv make_param: std.meta.Def,
+    priv opt_u64: std.meta.Def,
+    priv url_new: std.meta.Def,
+    priv url_lit: std.meta.Def,
+    priv url_param: std.meta.Def,
+    priv url_wildcard: std.meta.Def,
+    priv url_query_struct: std.meta.Def,
+    priv url_append_query: std.meta.Def,
+    priv url_join: std.meta.Def,
+    priv url_join_mount: std.meta.Def,
+    priv unmatched: std.meta.Def,
+    priv match_offset: std.meta.Def,
+    priv in_range: std.meta.Def,
+    priv take_at: std.meta.Def,
+    priv unpack_at: std.meta.Def,
+    priv into_request: std.meta.Def,
+    priv swap_table: std.meta.Def,
+    priv req_head: std.meta.Def,
+    priv req_body_bytes: std.meta.Def,
+    priv path_param: std.meta.Def,
+    priv query_pairs: std.meta.Def,
+    priv query_req: std.meta.Def,
+    priv query_opt: std.meta.Def,
+    priv query_vec: std.meta.Def,
+    priv query_struct: std.meta.Def,
+    priv header_req: std.meta.Def,
+    priv header_opt: std.meta.Def,
+    priv cookie_req: std.meta.Def,
+    priv cookie_opt: std.meta.Def,
+    priv body_json: std.meta.Def,
+    priv body_form: std.meta.Def,
+    priv body_raw_vec: std.meta.Def,
+    priv resp_empty: std.meta.Def,
+    priv resp_text: std.meta.Def,
+    priv resp_bytes: std.meta.Def,
+    priv resp_json: std.meta.Def,
+    priv with_empty: std.meta.Def,
+    priv with_text: std.meta.Def,
+    priv with_bytes: std.meta.Def,
+    priv with_json: std.meta.Def,
+    priv err_resp: std.meta.Def,
+    priv call_svc: std.meta.Def,
+    priv client_req_ty: std.meta.Def,
+    priv client_resp_ty: std.meta.Def,
+    priv client_mount_base: std.meta.Def,
+    priv client_request: std.meta.Def,
+    priv client_header_req: std.meta.Def,
+    priv client_header_opt: std.meta.Def,
+    priv client_cookie_req: std.meta.Def,
+    priv client_cookie_opt: std.meta.Def,
+    priv client_body_json: std.meta.Def,
+    priv client_body_form: std.meta.Def,
+    priv client_body_slice: std.meta.Def,
+    priv client_body_vec: std.meta.Def,
+    priv client_send: std.meta.Def,
+    priv client_recv_empty: std.meta.Def,
+    priv client_recv_text: std.meta.Def,
+    priv client_recv_bytes: std.meta.Def,
+    priv client_recv_json: std.meta.Def,
+    priv client_recv_with_empty: std.meta.Def,
+    priv client_recv_with_text: std.meta.Def,
+    priv client_recv_with_bytes: std.meta.Def,
+    priv client_recv_with_json: std.meta.Def,
+}
+
+priv fn da_load_uses(s: std.meta.Schema) -> ApiUses fails { std.meta.Refused } {
+    let methods: Vec<std.meta.Def> = [
+        std.meta.declared_use(s, "http.get")?,
+        std.meta.declared_use(s, "http.post")?,
+        std.meta.declared_use(s, "http.put")?,
+        std.meta.declared_use(s, "http.patch")?,
+        std.meta.declared_use(s, "http.delete")?,
+        std.meta.declared_use(s, "http.head")?,
+        std.meta.declared_use(s, "http.options")?,
+        std.meta.declared_use(s, "http.query")?,
+        std.meta.declared_use(s, "http.connect")?,
+        std.meta.declared_use(s, "http.trace")?,
+    ]
+    ApiUses {
+        attr_methods: methods,
+        attr_mount: std.meta.declared_use(s, "http.mount")?,
+        attr_query_params: std.meta.declared_use(s, "http.query_params")?,
+        attr_query_struct: std.meta.declared_use(s, "http.query_struct")?,
+        attr_last_wins: std.meta.declared_use(s, "http.last_wins")?,
+        attr_headers: std.meta.declared_use(s, "http.headers")?,
+        attr_cookies: std.meta.declared_use(s, "http.cookies")?,
+        attr_body: std.meta.declared_use(s, "http.body")?,
+        attr_form: std.meta.declared_use(s, "http.form")?,
+        attr_raw_body: std.meta.declared_use(s, "http.raw_body")?,
+        attr_request: std.meta.declared_use(s, "http.request")?,
+        api_table: std.meta.declared_use(s, "http.ApiTable")?,
+        api_contract: std.meta.declared_use(s, "http.ApiContract")?,
+        endpoint_contract: std.meta.declared_use(s, "http.EndpointContract")?,
+        param_contract: std.meta.declared_use(s, "http.ParamContract")?,
+        param_in: std.meta.declared_use(s, "http.ParamIn")?,
+        param_mode: std.meta.declared_use(s, "http.internal.ParamMode")?,
+        path_mode: std.meta.declared_use(s, "http.internal.PathMode")?,
+        app_svc: std.meta.declared_use(s, "http.App")?,
+        at_ty: std.meta.declared_use(s, "http.At")?,
+
+        resp_ty: std.meta.declared_use(s, "http.Response")?,
+        answered_ty: std.meta.declared_use(s, "http.Answered")?,
+        rb_ty: std.meta.declared_use(s, "http.RouterBuilder")?,
+        route_kind: std.meta.declared_use(s, "http.RouteKind")?,
+        param_encoding: std.meta.declared_use(s, "http.ParamEncoding")?,
+        body_plan: std.meta.declared_use(s, "http.BodyPlan")?,
+        method_enum: std.meta.declared_use(s, "http.Method")?,
+        vec_def: std.meta.declared_use(s, "std.Vec")?,
+        q_write_req: std.meta.declared_use(s, "http.internal.query_write_req")?,
+        q_write_opt: std.meta.declared_use(s, "http.internal.query_write_opt")?,
+        q_write_vec: std.meta.declared_use(s, "http.internal.query_write_vec")?,
+        u32_sat_add: std.meta.declared_use(s, "http.internal.u32_sat_add")?,
+        u8_sat_add: std.meta.declared_use(s, "http.internal.u8_sat_add")?,
+        cur_param_count: std.meta.declared_use(s, "http.internal.current_param_count")?,
+        req_zero_params: std.meta.declared_use(s, "http.internal.require_zero_params")?,
+        reg_leaf: std.meta.declared_use(s, "http.internal.register_leaf")?,
+        reg_mount: std.meta.declared_use(s, "http.internal.register_mount")?,
+        layout_mount: std.meta.declared_use(s, "http.internal.layout_mount")?,
+        new_params: std.meta.declared_use(s, "http.internal.new_params")?,
+        new_errors: std.meta.declared_use(s, "http.internal.new_errors")?,
+        push_endpoint: std.meta.declared_use(s, "http.internal.push_endpoint")?,
+        push_param: std.meta.declared_use(s, "http.internal.push_param")?,
+        push_error: std.meta.declared_use(s, "http.internal.push_error")?,
+        mount_endpoints: std.meta.declared_use(s, "http.internal.mount_endpoints")?,
+        make_contract: std.meta.declared_use(s, "http.internal.make_contract")?,
+        make_endpoint: std.meta.declared_use(s, "http.internal.make_endpoint")?,
+        make_param: std.meta.declared_use(s, "http.internal.make_param")?,
+        opt_u64: std.meta.declared_use(s, "http.internal.opt_u64")?,
+        url_new: std.meta.declared_use(s, "http.internal.url_new")?,
+        url_lit: std.meta.declared_use(s, "http.internal.url_lit")?,
+        url_param: std.meta.declared_use(s, "http.internal.url_param")?,
+        url_wildcard: std.meta.declared_use(s, "http.internal.url_wildcard")?,
+        url_query_struct: std.meta.declared_use(s, "http.internal.url_query_struct")?,
+        url_append_query: std.meta.declared_use(s, "http.internal.url_append_query")?,
+        url_join: std.meta.declared_use(s, "http.internal.url_join")?,
+        url_join_mount: std.meta.declared_use(s, "http.internal.url_join_mount")?,
+        unmatched: std.meta.declared_use(s, "http.internal.unmatched")?,
+        match_offset: std.meta.declared_use(s, "http.internal.match_offset")?,
+        in_range: std.meta.declared_use(s, "http.internal.in_range")?,
+        take_at: std.meta.declared_use(s, "http.internal.take_at")?,
+        unpack_at: std.meta.declared_use(s, "http.internal.unpack_at")?,
+        into_request: std.meta.declared_use(s, "http.internal.into_request")?,
+        swap_table: std.meta.declared_use(s, "http.internal.swap_table")?,
+        req_head: std.meta.declared_use(s, "http.internal.req_head")?,
+        req_body_bytes: std.meta.declared_use(s, "http.internal.req_body_bytes")?,
+        path_param: std.meta.declared_use(s, "http.internal.path_param")?,
+        query_pairs: std.meta.declared_use(s, "http.internal.query_pairs")?,
+        query_req: std.meta.declared_use(s, "http.internal.query_req")?,
+        query_opt: std.meta.declared_use(s, "http.internal.query_opt")?,
+        query_vec: std.meta.declared_use(s, "http.internal.query_vec")?,
+        query_struct: std.meta.declared_use(s, "http.internal.query_struct")?,
+        header_req: std.meta.declared_use(s, "http.internal.header_req")?,
+        header_opt: std.meta.declared_use(s, "http.internal.header_opt")?,
+        cookie_req: std.meta.declared_use(s, "http.internal.cookie_req")?,
+        cookie_opt: std.meta.declared_use(s, "http.internal.cookie_opt")?,
+        body_json: std.meta.declared_use(s, "http.internal.body_json")?,
+        body_form: std.meta.declared_use(s, "http.internal.body_form")?,
+        body_raw_vec: std.meta.declared_use(s, "http.internal.body_raw_vec")?,
+        resp_empty: std.meta.declared_use(s, "http.internal.response_empty")?,
+        resp_text: std.meta.declared_use(s, "http.internal.response_text")?,
+        resp_bytes: std.meta.declared_use(s, "http.internal.response_bytes")?,
+        resp_json: std.meta.declared_use(s, "http.internal.response_json")?,
+        with_empty: std.meta.declared_use(s, "http.internal.with_empty")?,
+        with_text: std.meta.declared_use(s, "http.internal.with_text")?,
+        with_bytes: std.meta.declared_use(s, "http.internal.with_bytes")?,
+        with_json: std.meta.declared_use(s, "http.internal.with_json")?,
+        err_resp: std.meta.declared_use(s, "http.internal.error_response")?,
+        call_svc: std.meta.declared_use(s, "http.Call")?,
+        client_req_ty: std.meta.declared_use(s, "http.ClientRequest")?,
+        client_resp_ty: std.meta.declared_use(s, "http.ClientResponse")?,
+        client_mount_base: std.meta.declared_use(s, "http.internal.client_mount_base")?,
+        client_request: std.meta.declared_use(s, "http.internal.client_request")?,
+        client_header_req: std.meta.declared_use(s, "http.internal.client_header_req")?,
+        client_header_opt: std.meta.declared_use(s, "http.internal.client_header_opt")?,
+        client_cookie_req: std.meta.declared_use(s, "http.internal.client_cookie_req")?,
+        client_cookie_opt: std.meta.declared_use(s, "http.internal.client_cookie_opt")?,
+        client_body_json: std.meta.declared_use(s, "http.internal.client_body_json")?,
+        client_body_form: std.meta.declared_use(s, "http.internal.client_body_form")?,
+        client_body_slice: std.meta.declared_use(s, "http.internal.client_body_slice")?,
+        client_body_vec: std.meta.declared_use(s, "http.internal.client_body_vec")?,
+        client_send: std.meta.declared_use(s, "http.internal.client_send")?,
+        client_recv_empty: std.meta.declared_use(s, "http.internal.client_recv_empty")?,
+        client_recv_text: std.meta.declared_use(s, "http.internal.client_recv_text")?,
+        client_recv_bytes: std.meta.declared_use(s, "http.internal.client_recv_bytes")?,
+        client_recv_json: std.meta.declared_use(s, "http.internal.client_recv_json")?,
+        client_recv_with_empty: std.meta.declared_use(s, "http.internal.client_recv_with_empty")?,
+        client_recv_with_text: std.meta.declared_use(s, "http.internal.client_recv_with_text")?,
+        client_recv_with_bytes: std.meta.declared_use(s, "http.internal.client_recv_with_bytes")?,
+        client_recv_with_json: std.meta.declared_use(s, "http.internal.client_recv_with_json")?,
+    }
+}
+
+priv struct ApiTypes {
+    priv bool_ty: std.meta.Ty,
+    priv u8_ty: std.meta.Ty,
+    priv u32_ty: std.meta.Ty,
+    priv str_ty: std.meta.Ty,
+    priv rb_ty: std.meta.Ty,
+    priv resp_ty: std.meta.Ty,
+    priv contract_ty: std.meta.Ty,
+    priv param_vec_ty: std.meta.Ty,
+    priv str_vec_ty: std.meta.Ty,
+    priv pairs_ty: std.meta.Ty,
+    priv routes_ty: std.meta.Ty,
+    priv route_enum_ty: std.meta.Ty,
+    priv url_ty: std.meta.Ty,
+    priv at_routes_ty: std.meta.Ty,
+    priv routes_pair_ty: std.meta.Ty,
+    priv target_ty: std.meta.Ty,
+    priv call_ty: std.meta.Ty,
+    priv client_ty: std.meta.Ty,
+    priv client_req_ty: std.meta.Ty,
+    priv client_resp_ty: std.meta.Ty,
+}
+
+priv fn da_named(mut b: std.meta.Builder, def: std.meta.Def, move args: Vec<std.meta.Ty>) -> std.meta.Ty {
+    std.meta.push_ty(mut b, std.meta.TyNode.Named { def, args })
+}
+
+priv fn da_build_types(mut b: std.meta.Builder, target: std.meta.Def, u: ApiUses) -> ApiTypes {
+    let bool_ty = std.meta.push_ty(mut b, std.meta.TyNode.Bool)
+    let u8_ty = std.meta.push_ty(mut b, std.meta.TyNode.Scalar { kind: .U8 })
+    let u32_ty = std.meta.push_ty(mut b, std.meta.TyNode.Scalar { kind: .U32 })
+    let str_ty = std.meta.push_ty(mut b, std.meta.TyNode.Str)
+    let rb_ty = da_named(mut b, u.rb_ty, [])
+    let resp_ty = da_named(mut b, u.resp_ty, [])
+    let contract_ty = da_named(mut b, u.api_contract, [])
+    let p_ty = da_named(mut b, u.param_contract, [])
+    let param_vec_ty = da_named(mut b, u.vec_def, [p_ty])
+    let str_vec_ty = da_named(mut b, u.vec_def, [str_ty])
+    let pair_ty = std.meta.push_ty(mut b, std.meta.TyNode.Tuple { items: [str_ty, str_ty] })
+    let pairs_ty = da_named(mut b, u.vec_def, [pair_ty])
+    let routes_ty = std.meta.push_ty(mut b, std.meta.TyNode.Emitted { item: API_ITEM_ROUTES_STRUCT })
+    let route_enum_ty = std.meta.push_ty(mut b, std.meta.TyNode.Emitted { item: API_ITEM_ROUTE_ENUM })
+    let url_ty = std.meta.push_ty(mut b, std.meta.TyNode.Emitted { item: API_ITEM_URL_STRUCT })
+    let at_routes_ty = da_named(mut b, u.at_ty, [routes_ty])
+    let routes_pair_ty = std.meta.push_ty(mut b, std.meta.TyNode.Tuple { items: [routes_ty, u32_ty] })
+    let target_ty = da_named(mut b, target, [])
+    let call_ty = da_named(mut b, u.call_svc, [])
+    let client_ty = std.meta.push_ty(mut b, std.meta.TyNode.Emitted { item: API_ITEM_CLIENT_STRUCT })
+    let client_req_ty = da_named(mut b, u.client_req_ty, [])
+    let client_resp_ty = da_named(mut b, u.client_resp_ty, [])
+    ApiTypes {
+        bool_ty, u8_ty, u32_ty, str_ty,
+        rb_ty, resp_ty, contract_ty, param_vec_ty, str_vec_ty, pairs_ty,
+        routes_ty, route_enum_ty, url_ty, at_routes_ty, routes_pair_ty, target_ty,
+        call_ty, client_ty, client_req_ty, client_resp_ty,
+    }
+}
+
+// ── Minimal AST builder helpers ─────────────────────────────────────────────────────────────
+
+priv fn da_unit(mut b: std.meta.Builder) -> std.meta.Expr {
+    std.meta.push_expr(mut b, std.meta.ExprNode.Lit { lit: std.meta.Literal.Unit })
+}
+
+priv fn da_bool(mut b: std.meta.Builder, value: bool) -> std.meta.Expr {
+    std.meta.push_expr(mut b, std.meta.ExprNode.Lit { lit: std.meta.Literal.Bool { value } })
+}
+
+priv fn da_u8(mut b: std.meta.Builder, value: u8) -> std.meta.Expr {
+    std.meta.push_expr(mut b, std.meta.ExprNode.Lit { lit: std.meta.Literal.U8 { value } })
+}
+
+priv fn da_u16(mut b: std.meta.Builder, value: u16) -> std.meta.Expr {
+    std.meta.push_expr(mut b, std.meta.ExprNode.Lit { lit: std.meta.Literal.U16 { value } })
+}
+
+priv fn da_u32(mut b: std.meta.Builder, value: u32) -> std.meta.Expr {
+    std.meta.push_expr(mut b, std.meta.ExprNode.Lit { lit: std.meta.Literal.U32 { value } })
+}
+
+priv fn da_u64(mut b: std.meta.Builder, value: u64) -> std.meta.Expr {
+    std.meta.push_expr(mut b, std.meta.ExprNode.Lit { lit: std.meta.Literal.U64 { value } })
+}
+
+priv fn da_str(mut b: std.meta.Builder, value: str) -> std.meta.Expr {
+    std.meta.push_expr(mut b, std.meta.ExprNode.Lit { lit: std.meta.Literal.Str { value: value.clone() } })
+}
+
+priv fn da_read(v: std.meta.Expr) -> std.meta.CallArg { std.meta.read_arg(v) }
+priv fn da_inout(v: std.meta.Expr) -> std.meta.CallArg { std.meta.inout_arg(v) }
+priv fn da_move(v: std.meta.Expr) -> std.meta.CallArg { std.meta.CallArg { convention: .Move, value: v } }
+
+priv fn da_call(
+    mut b: std.meta.Builder,
+    callee: std.meta.Def,
+    move type_args: Vec<std.meta.Ty>,
+    move args: Vec<std.meta.CallArg>,
+) -> std.meta.Expr {
+    std.meta.push_expr(mut b, std.meta.ExprNode.Call { callee, type_args, has_member: false, member: "", args })
+}
+
+priv fn da_member_call(
+    mut b: std.meta.Builder,
+    callee: std.meta.Def,
+    member: str,
+    move type_args: Vec<std.meta.Ty>,
+    move args: Vec<std.meta.CallArg>,
+) -> std.meta.Expr {
+    std.meta.push_expr(mut b, std.meta.ExprNode.Call { callee, type_args, has_member: true, member: member.clone(), args })
+}
+
+priv fn da_field(mut b: std.meta.Builder, base: std.meta.Expr, move field: str) -> std.meta.Expr {
+    std.meta.push_expr(mut b, std.meta.ExprNode.Field { field, base })
+}
+
+priv fn da_p0_req(mut b: std.meta.Builder) -> std.meta.Expr {
+    let p0 = std.meta.param(mut b, 0u32)
+    da_field(mut b, p0, "req")
+}
+
+priv fn da_p0_tbl_field(mut b: std.meta.Builder, move field: str) -> std.meta.Expr {
+    let p0 = std.meta.param(mut b, 0u32)
+    let tbl = da_field(mut b, p0, "table")
+    da_field(mut b, tbl, move field)
+}
+
+priv fn da_prop(mut b: std.meta.Builder, value: std.meta.Expr) -> std.meta.Expr {
+    std.meta.push_expr(mut b, std.meta.ExprNode.Propagate { value })
+}
+
+priv fn da_assign(mut b: std.meta.Builder, place: std.meta.Expr, value: std.meta.Expr) -> std.meta.Expr {
+    std.meta.push_expr(mut b, std.meta.ExprNode.Assign { place, value })
+}
+
+priv fn da_enum(mut b: std.meta.Builder, ty: std.meta.Def, variant: str, move fields: Vec<std.meta.FieldInit>) -> std.meta.Expr {
+    std.meta.push_expr(mut b, std.meta.ExprNode.EnumInit { ty, type_args: [], variant: variant.clone(), fields })
+}
+
+priv fn da_struct(mut b: std.meta.Builder, ty: std.meta.Def, move fields: Vec<std.meta.FieldInit>) -> std.meta.Expr {
+    std.meta.push_expr(mut b, std.meta.ExprNode.StructInit { ty, type_args: [], fields })
+}
+
+priv fn da_tuple(mut b: std.meta.Builder, move items: Vec<std.meta.Expr>) -> std.meta.Expr {
+    std.meta.push_expr(mut b, std.meta.ExprNode.Tuple { items })
+}
+
+priv fn da_let(mut b: std.meta.Builder, move name: str, ty: std.meta.Ty, value: std.meta.Expr, body: std.meta.Expr) -> std.meta.Expr {
+    std.meta.push_expr(mut b, std.meta.ExprNode.Let { ty, value, name, body })
+}
+
+priv fn da_let_pair(
+    mut b: std.meta.Builder,
+    scrutinee: std.meta.Expr,
+    move left: str,
+    move right: str,
+    body: std.meta.Expr,
+) -> std.meta.Expr {
+    let lp = if left == "_" { std.meta.push_pat(mut b, std.meta.PatNode.Wildcard) } else { std.meta.push_pat(mut b, std.meta.PatNode.Bind { name: move left }) }
+    let rp = if right == "_" { std.meta.push_pat(mut b, std.meta.PatNode.Wildcard) } else { std.meta.push_pat(mut b, std.meta.PatNode.Bind { name: move right }) }
+    let tp = std.meta.push_pat(mut b, std.meta.PatNode.Tuple { items: [lp, rp] })
+    let arm = std.meta.arm(mut b, tp, body)
+    std.meta.push_expr(mut b, std.meta.ExprNode.Match { scrutinee, arms: [arm] })
+}
+
+priv fn da_fold(mut b: std.meta.Builder, move steps: Vec<std.meta.Step>, tail: std.meta.Expr) -> std.meta.Expr {
+    let acc: std.meta.Expr = tail
+    steps.reverse()
+    for step in move steps {
+        match move step {
+            std.meta.Step.Let { name, ty, value } => {
+                acc = da_let(mut b, move name, ty, value, acc)
+            },
+            std.meta.Step.Do { expr } => {
+                acc = std.meta.push_expr(mut b, std.meta.ExprNode.Block { stmts: [expr], has_tail: true, tail: acc })
+            },
+        }
+    }
+    acc
+}
+
+priv fn da_param_sig(name: str, ty: std.meta.Ty, convention: std.meta.Convention) -> std.meta.ParamSig {
+    std.meta.ParamSig { name: name.clone(), ty, convention, attrs: [], refined: .None }
+}
+
+priv fn da_emit_body_plan(mut b: std.meta.Builder, u: ApiUses, kind: str, has_max: bool, max_bytes: u64) -> std.meta.Expr {
+    if kind == "Discard" {
+        da_enum(mut b, u.body_plan, "Discard", [])
+    } else if kind == "Pipe" {
+        da_enum(mut b, u.body_plan, "Pipe", [])
+    } else if kind == "Spool" {
+        let mv = da_u64(mut b, max_bytes)
+        da_enum(mut b, u.body_plan, "Spool", [std.meta.FieldInit { name: "max_bytes", value: mv }])
+    } else {
+        let hp = da_bool(mut b, has_max)
+        let mv = da_u64(mut b, max_bytes)
+        let opt = da_call(mut b, u.opt_u64, [], [da_read(hp), da_read(mv)])
+        da_enum(mut b, u.body_plan, kind, [std.meta.FieldInit { name: "max_bytes", value: opt }])
+    }
+}
+
+// ── Path pattern & identifier helpers ───────────────────────────────────────────────────────
+
+priv enum ApiPathPart {
+    Lit { text: str },
+    Param { name: str },
+    Wildcard { name: str },
+}
+
+priv struct ApiPathCapture {
+    priv name: str,
+    priv wildcard: bool,
+    priv affix: bool,
+}
+
+priv struct ApiParsedPath {
+    priv parts: Vec<ApiPathPart>,
+    priv captures: Vec<ApiPathCapture>,
+    priv normalized: str,
+}
+
+@inline priv fn da_is_ident_start(c: u8) -> bool {
+    (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'
+}
+
+@inline priv fn da_is_ident_cont(c: u8) -> bool {
+    da_is_ident_start(c) || (c >= '0' && c <= '9')
+}
+
+priv fn da_push_lit(mut parts: Vec<ApiPathPart>, move text: str) {
+    if text.len() == 0u64 { return }
+    let n: u64 = parts.len()
+    if n > 0u64 && parts[n - 1u64] is ApiPathPart.Lit { text: prev } {
+        parts[n - 1u64] = ApiPathPart.Lit { text: prev.concat(text) }
+        return
+    }
+    parts.push(ApiPathPart.Lit { text })
+}
+
+priv fn da_parse_path(owner: str, path: str, allow_wildcard: bool) -> ApiParsedPath fails { std.meta.Refused } {
+    let bs: [u8] = path
+    let plen: u64 = bs.len()
+    if plen == 0u64 { fail da_refuse(owner, "route path must not be empty") }
+    if bs[0u64] != '/' { fail da_refuse(owner, "route path `${path}` must start with '/'") }
+    for i in 0u64..plen {
+        let c: u8 = bs[i]
+        if c == '?' || c == '#' || c <= 32u8 || c == 127u8 {
+            fail da_refuse(owner, "route path `${path}` must not contain whitespace, control characters, '?' or '#'")
+        }
+    }
+    let parts: Vec<ApiPathPart> = []
+    let captures: Vec<ApiPathCapture> = []
+    let norm: str = std.text.with_capacity(plen)
+    let at: u64 = 0u64
+    loop {
+        let s1: u64 = std.bytes.find_byte(bs, at, plen, '/')
+        let seg: str = path[at..s1].clone()
+        if seg == ".." { fail da_refuse(owner, "route path `${path}` must not contain '..' segment") }
+        if s1 > at && bs[at] == '*' {
+            if !allow_wildcard { fail da_refuse(owner, "mount prefix `${path}` cannot contain a wildcard segment") }
+            if s1 != plen { fail da_refuse(owner, "catch-all wildcard in `${path}` must be the final segment") }
+            if s1 - at < 2u64 || !da_is_ident_start(bs[at + 1u64]) {
+                fail da_refuse(owner, "catch-all wildcard name in `${path}` must be a valid identifier")
+            }
+            for j in at + 2u64..s1 {
+                if !da_is_ident_cont(bs[j]) {
+                    fail da_refuse(owner, "catch-all wildcard name in `${path}` must be a valid identifier")
+                }
+            }
+            let wname: str = path[at + 1u64..s1].clone()
+            let dup = for prev in captures { if prev.name == wname { break true } } else { false }
+            if dup { fail da_refuse(owner, "duplicate path parameter `{${wname}}` in `${path}`") }
+            if captures.len() >= API_MAX_PATH_PARAMS {
+                fail da_refuse(owner, "route path `${path}` exceeds maximum of 16 path parameters")
+            }
+            captures.push(ApiPathCapture { name: wname.clone(), wildcard: true, affix: false })
+            parts.push(ApiPathPart.Wildcard { name: wname })
+            norm.push("*")
+        } else {
+            let brace_count: u64 = 0u64
+            let in_brace: bool = false
+            let open_pos: u64 = 0u64
+            let close_pos: u64 = 0u64
+            for j in at..s1 {
+                let c: u8 = bs[j]
+                if c == '*' {
+                    fail da_refuse(owner, "'*' is only allowed at the start of a terminal catch-all segment in `${path}`")
+                } else if c == '{' {
+                    if in_brace { fail da_refuse(owner, "nested '{' in route path `${path}`") }
+                    if brace_count >= 1u64 { fail da_refuse(owner, "at most one parameter per segment in route path `${path}`") }
+                    in_brace = true
+                    open_pos = j
+                } else if c == '}' {
+                    if !in_brace { fail da_refuse(owner, "unmatched '}' in route path `${path}`") }
+                    if j == open_pos + 1u64 { fail da_refuse(owner, "empty parameter `{}` in route path `${path}`") }
+                    in_brace = false
+                    close_pos = j
+                    brace_count += 1u64
+                }
+            }
+            if in_brace { fail da_refuse(owner, "unclosed '{' in route path `${path}`") }
+            if brace_count == 0u64 {
+                norm.push(seg)
+                da_push_lit(mut parts, move seg)
+            } else {
+                let pname: str = path[open_pos + 1u64..close_pos].clone()
+                if !da_is_ident_start(pname.byte(0u64)) {
+                    fail da_refuse(owner, "path parameter `{${pname}}` in `${path}` must be a valid identifier")
+                }
+                for j in 1u64..pname.len() {
+                    if !da_is_ident_cont(pname.byte(j)) {
+                        fail da_refuse(owner, "path parameter `{${pname}}` in `${path}` must be a valid identifier")
+                    }
+                }
+                let dup = for prev in captures { if prev.name == pname { break true } } else { false }
+                if dup { fail da_refuse(owner, "duplicate path parameter `{${pname}}` in `${path}`") }
+                if captures.len() >= API_MAX_PATH_PARAMS {
+                    fail da_refuse(owner, "route path `${path}` exceeds maximum of 16 path parameters")
+                }
+                let pfx: str = path[at..open_pos].clone()
+                let sfx: str = path[close_pos + 1u64..s1].clone()
+                let has_affix: bool = pfx.len() > 0u64 || sfx.len() > 0u64
+                let norm_part: str = "${pfx}{}${sfx}"
+                captures.push(ApiPathCapture { name: pname.clone(), wildcard: false, affix: has_affix })
+                da_push_lit(mut parts, move pfx)
+                parts.push(ApiPathPart.Param { name: pname })
+                da_push_lit(mut parts, move sfx)
+                norm.push(norm_part)
+            }
+        }
+        if s1 == plen { break }
+        da_push_lit(mut parts, "/")
+        norm.push("/")
+        at = s1 + 1u64
+    }
+    ApiParsedPath { parts, captures, normalized: norm }
+}
+
+priv fn da_to_pascal(name: str) -> str {
+    let bs: [u8] = name
+    let out: str = std.text.with_capacity(bs.len())
+    let cap_next: bool = true
+    for i in 0u64..bs.len() {
+        let c: u8 = bs[i]
+        if c == '_' {
+            cap_next = true
+        } else if cap_next && c >= 'a' && c <= 'z' {
+            std.text.push_byte(mut out, c - 32u8)
+            cap_next = false
+        } else if c < 128u8 {
+            std.text.push_byte(mut out, c)
+            cap_next = false
+        } else {
+            out.push(name[i..i + 1u64])
+            cap_next = false
+        }
+    }
+    out
+}
+
+priv fn da_first_doc_line(doc: str) -> str {
+    let bs: [u8] = doc
+    let n: u64 = bs.len()
+    let at: u64 = 0u64
+    while at < n {
+        let nl: u64 = std.bytes.find_byte(bs, at, n, '\n')
+        let lo: u64 = at
+        let hi: u64 = nl
+        while lo < hi && (bs[lo] == ' ' || bs[lo] == '\t' || bs[lo] == '\r') { lo += 1u64 }
+        while hi > lo && (bs[hi - 1u64] == ' ' || bs[hi - 1u64] == '\t' || bs[hi - 1u64] == '\r') { hi -= 1u64 }
+        if hi > lo { return doc[lo..hi].clone() }
+        if nl >= n { break }
+        at = nl + 1u64
+    }
+    ""
+}
+
+priv fn da_unwrap_view(s: std.meta.Schema, ty: std.meta.Ty) -> std.meta.Ty {
+    let cur: std.meta.Ty = ty
+    for _ in 0u64..16u64 {
+        if cur.id >= s.types.len() { break }
+        match s.types[cur.id] {
+            std.meta.TyNode.View { elem } | std.meta.TyNode.Mut { elem } => cur = elem,
+            _ => break,
+        }
+    }
+    cur
+}
+
+priv fn da_strip_one_view(s: std.meta.Schema, ty: std.meta.Ty) -> std.meta.Ty {
+    if ty.id < s.types.len() {
+        match s.types[ty.id] {
+            std.meta.TyNode.View { elem } => elem,
+            _ => ty,
+        }
+    } else {
+        ty
+    }
+}
+
+priv fn da_contains_view_or_mut(s: std.meta.Schema, ty: std.meta.Ty, depth: u64) -> bool {
+    if depth >= 128u64 { return true }
+    if ty.id >= s.types.len() { return false }
+    match s.types[ty.id] {
+        std.meta.TyNode.View { .. } | std.meta.TyNode.Mut { .. } => true,
+        std.meta.TyNode.Named { args, .. } => for a in args { if da_contains_view_or_mut(s, a, depth + 1u64) { break true } } else { false },
+        std.meta.TyNode.Slice { elem } | std.meta.TyNode.Array { elem, .. } | std.meta.TyNode.Buf { elem } => da_contains_view_or_mut(s, elem, depth + 1u64),
+        std.meta.TyNode.Tuple { items } => for it in items { if da_contains_view_or_mut(s, it, depth + 1u64) { break true } } else { false },
+        _ => false,
+    }
+}
+
+priv fn da_is_http_token(name: str) -> bool {
+    let bs: [u8] = name
+    if bs.len() == 0u64 { return false }
+    for i in 0u64..bs.len() {
+        let c: u8 = bs[i]
+        if c <= 32u8 || c >= 127u8 { return false }
+        if c == '(' || c == ')' || c == '<' || c == '>' || c == '@' || c == ',' || c == ';'
+            || c == ':' || c == '\\' || c == '"' || c == '/' || c == '[' || c == ']'
+            || c == '?' || c == '=' || c == '{' || c == '}' {
+            return false
+        }
+    }
+    true
+}
+
+priv fn da_is_str(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
+    let t = da_unwrap_view(s, ty)
+    if t.id >= s.types.len() { return false }
+    s.types[t.id] is std.meta.TyNode.Str
+}
+
+priv fn da_is_unit(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
+    let t = da_unwrap_view(s, ty)
+    if t.id >= s.types.len() { return false }
+    s.types[t.id] is std.meta.TyNode.Unit
+}
+
+priv fn da_is_u8(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
+    let t = da_unwrap_view(s, ty)
+    if t.id >= s.types.len() { return false }
+    s.types[t.id] is std.meta.TyNode.Scalar { kind: .U8 }
+}
+
+priv fn da_is_slice_u8(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
+    let t = da_unwrap_view(s, ty)
+    if t.id >= s.types.len() { return false }
+    match s.types[t.id] {
+        std.meta.TyNode.Slice { elem } => da_is_u8(s, elem),
+        _ => false,
+    }
+}
+
+priv fn da_is_vec_u8(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
+    match std.meta.instance_item(s, da_unwrap_view(s, ty), "std.Vec") {
+        .Some(inner) => da_is_u8(s, inner),
+        .None => false,
+    }
+}
+
+priv fn da_named_path(s: std.meta.Schema, ty: std.meta.Ty) -> str {
+    let t = da_unwrap_view(s, ty)
+    if t.id >= s.types.len() { return "" }
+    match s.types[t.id] {
+        std.meta.TyNode.Named { def, .. } => std.meta.def_info(s, def).path,
+        _ => "",
+    }
+}
+
+priv fn da_type_name(s: std.meta.Schema, ty: std.meta.Ty, depth: u64) -> str {
+    if depth >= 8u64 || ty.id >= s.types.len() { return "_" }
+    match s.types[ty.id] {
+        std.meta.TyNode.Unit => "()",
+        std.meta.TyNode.Bool => "bool",
+        std.meta.TyNode.Str => "str",
+        std.meta.TyNode.Scalar { kind } => match kind {
+            .U8 => "u8", .U16 => "u16", .U32 => "u32", .U64 => "u64",
+            .I8 => "i8", .I16 => "i16", .I32 => "i32", .I64 => "i64",
+            .F16 => "f16", .F32 => "f32", .F64 => "f64", .Bool => "bool",
+        },
+        std.meta.TyNode.Slice { elem } => "[${da_type_name(s, elem, depth + 1u64)}]",
+        std.meta.TyNode.View { elem } => da_type_name(s, elem, depth + 1u64),
+        std.meta.TyNode.Mut { elem } => "mut ${da_type_name(s, elem, depth + 1u64)}",
+        std.meta.TyNode.Named { def, args } => {
+            let std.meta.DefInfo { name, generic_path, type_args, .. } = std.meta.def_info(s, def)
+            if generic_path.len() > 0u64 && type_args.len() > 0u64 {
+                let parts = [da_type_name(s, a, depth + 1u64) for a in type_args]
+                "${name}<${std.text.join(parts, ", ")}>"
+            } else if args.len() > 0u64 {
+                let parts = [da_type_name(s, a, depth + 1u64) for a in args]
+                "${name}<${std.text.join(parts, ", ")}>"
+            } else {
+                name
+            }
+        },
+        _ => "_",
+    }
+}
+
+priv fn da_has_type_param(s: std.meta.Schema, ty: std.meta.Ty, depth: u64) -> bool {
+    if depth >= 128u64 { return true }
+    if ty.id >= s.types.len() { return false }
+    match s.types[ty.id] {
+        std.meta.TyNode.Param { .. } => true,
+        std.meta.TyNode.Named { args, .. } => for a in args { if da_has_type_param(s, a, depth + 1u64) { break true } } else { false },
+        std.meta.TyNode.Slice { elem } | std.meta.TyNode.Array { elem, .. } | std.meta.TyNode.View { elem } | std.meta.TyNode.Mut { elem } | std.meta.TyNode.Buf { elem } => da_has_type_param(s, elem, depth + 1u64),
+        std.meta.TyNode.Tuple { items } => for it in items { if da_has_type_param(s, it, depth + 1u64) { break true } } else { false },
+        _ => false,
+    }
+}
+
+priv fn da_is_linear_ty(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
+    let t = da_unwrap_view(s, ty)
+    if t.id >= s.types.len() { return false }
+    match s.types[t.id] {
+        std.meta.TyNode.Named { def, .. } => match std.meta.def_info(s, def).shape {
+            std.meta.DefShape.Struct { linear, .. } | std.meta.DefShape.Enum { linear, .. } => linear,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+// ── Planned API IR ──────────────────────────────────────────────────────────────────────────
+
+priv const DA_METHOD_VARIANTS: [str; 10] = [
+    "Get", "Post", "Put", "Patch", "Delete", "Head", "Options", "Query", "Connect", "Trace",
+]
+
+priv fn da_method_defaults_body(variant: str) -> bool {
+    variant == "Post" || variant == "Put" || variant == "Patch" || variant == "Query" || variant == "Connect"
+}
+
+@derive(Copy)
+priv enum ApiQueryKind { Req, Opt, Many }
+
+priv fn da_is_query_source(src: ApiParamSource) -> bool {
+    match src {
+        ApiParamSource.Query { .. } | ApiParamSource.QueryStruct => true,
+        _ => false,
+    }
+}
+
+priv fn da_is_url_source(src: ApiParamSource) -> bool {
+    match src {
+        ApiParamSource.Path { .. } | ApiParamSource.Query { .. } | ApiParamSource.QueryStruct => true,
+        _ => false,
+    }
+}
+
+priv fn da_client_param_included(source: ApiParamSource, has_raw_body: bool) -> bool {
+    match source {
+        ApiParamSource.Path { .. } | ApiParamSource.Query { .. } | ApiParamSource.QueryStruct => true,
+        ApiParamSource.Header { .. } | ApiParamSource.Cookie { .. } => true,
+        ApiParamSource.RawBodySlice | ApiParamSource.RawBodyVec => true,
+        ApiParamSource.Body | ApiParamSource.Form => !has_raw_body,
+        ApiParamSource.RequestRef { .. } | ApiParamSource.RequestHeadVal => false,
+    }
+}
+
+priv enum ApiParamSource {
+    Path { slot: u64, wildcard: bool, affix: bool },
+    Query { key: str, kind: ApiQueryKind, inner_ty: std.meta.Ty, last_wins: bool },
+    QueryStruct,
+    Header { name: str, optional: bool, inner_ty: std.meta.Ty },
+    Cookie { name: str, optional: bool, inner_ty: std.meta.Ty },
+    Body,
+    Form,
+    RawBodySlice,
+    RawBodyVec,
+    RequestRef { mutable: bool },
+    RequestHeadVal,
+}
+
+priv struct ApiParamPlan {
+    priv name: str,
+    priv ty: std.meta.Ty,
+    priv convention: std.meta.Convention,
+    priv source: ApiParamSource,
+}
+
+@derive(Copy)
+priv enum ApiRetKind {
+    Unit,
+    Str,
+    Bytes,
+    Response,
+    Json,
+    WithUnit { inner: std.meta.Ty },
+    WithStr,
+    WithBytes,
+    WithJson { inner: std.meta.Ty },
+}
+
+priv enum ApiErrShape {
+    Struct { fields: Vec<std.meta.Field> },
+    Enum { variants: Vec<std.meta.Variant> },
+}
+
+priv struct ApiErrPlan {
+    priv def: std.meta.Def,
+    priv name: str,
+    priv shape: ApiErrShape,
+}
+
+priv struct ApiLeafPlan {
+    priv op_name: str,
+    priv variant_name: str,
+    priv leaf_index: u32,
+    priv method_variant: str,
+    priv path: str,
+    priv parsed: ApiParsedPath,
+    priv status: u16,
+    priv summary: str,
+    priv is_public: bool,
+    priv has_max_body: bool,
+    priv max_body: u64,
+    priv route_kind: str,
+    priv body_plan_kind: str,
+    priv encoding: str,
+    priv params: Vec<ApiParamPlan>,
+    priv ret_ty: std.meta.Ty,
+    priv ret_kind: ApiRetKind,
+    priv resp_type_name: str,
+    priv answers: bool,
+    priv errors: Vec<ApiErrPlan>,
+}
+
+priv struct ApiMountParam {
+    priv name: str,
+    priv ty: std.meta.Ty,
+    priv convention: std.meta.Convention,
+    priv is_cursor: bool,
+    priv slot: u64,
+}
+
+priv struct ApiMountPlan {
+    priv op_name: str,
+    priv variant_name: str,
+    priv field_prefix: str,
+    priv path: str,
+    priv parsed: ApiParsedPath,
+    priv child_routes_ty: std.meta.Ty,
+    priv params: Vec<ApiMountParam>,
+    priv answers: bool,
+    priv errors: Vec<ApiErrPlan>,
+}
+
+@derive(Copy)
+priv enum ApiOpRef {
+    Leaf { index: u64 },
+    Mount { index: u64 },
+}
+
+priv struct ApiServicePlan {
+    priv short_name: str,
+    priv prefix: str,
+    priv summary: str,
+    priv leaves: Vec<ApiLeafPlan>,
+    priv mounts: Vec<ApiMountPlan>,
+    priv order: Vec<ApiOpRef>,
+}
+
+// ── Attribute & schema planning ─────────────────────────────────────────────────────────────
+
+priv fn da_expect_str(owner: str, arg: std.meta.AttrArg) -> str fails { std.meta.Refused } {
+    match arg.value {
+        std.meta.AttrValue.Str { value } => value.clone(),
+        _ => fail da_refuse(owner, "attribute key `${arg.key}` must be a string literal"),
+    }
+}
+
+priv fn da_expect_int(owner: str, arg: std.meta.AttrArg) -> i64 fails { std.meta.Refused } {
+    match arg.value {
+        std.meta.AttrValue.Int { value } => value,
+        _ => fail da_refuse(owner, "attribute key `${arg.key}` must be an integer literal"),
+    }
+}
+
+priv fn da_expect_bool(owner: str, arg: std.meta.AttrArg) -> bool fails { std.meta.Refused } {
+    match arg.value {
+        std.meta.AttrValue.Bool { value } => value,
+        _ => fail da_refuse(owner, "attribute key `${arg.key}` must be a boolean literal"),
+    }
+}
+
+@derive(Copy, Eq)
+priv enum ApiBindKind {
+    None,
+    Query,
+    QueryStruct,
+    Header,
+    Cookie,
+    Body,
+    Form,
+    RawBody,
+    Request,
+}
+
+priv struct ApiParamBind {
+    priv kind: ApiBindKind = ApiBindKind.None,
+    priv wire_name: str = "",
+    priv last_wins: bool = false,
+}
+
+priv fn da_is_param_bind_attr(u: ApiUses, id: u64) -> bool {
+    id == u.attr_query_params.id
+        || id == u.attr_query_struct.id
+        || id == u.attr_last_wins.id
+        || id == u.attr_headers.id
+        || id == u.attr_cookies.id
+        || id == u.attr_body.id
+        || id == u.attr_form.id
+        || id == u.attr_raw_body.id
+        || id == u.attr_request.id
+}
+
+priv fn da_expect_true_flag(owner: str, tag: str, arg: std.meta.AttrArg) fails { std.meta.Refused } {
+    match arg.value {
+        std.meta.AttrValue.Bool { value: true } => (),
+        _ => fail da_refuse(owner, "`@http.${tag}(${arg.key})` expects a bare parameter flag (no value)"),
+    }
+}
+
+priv fn da_expect_wire_name(owner: str, tag: str, arg: std.meta.AttrArg) -> str fails { std.meta.Refused } {
+    match arg.value {
+        std.meta.AttrValue.Str { value } => if value.len() == 0u64 { arg.key.clone() } else { value.clone() },
+        std.meta.AttrValue.Bool { value: true } => arg.key.clone(),
+        _ => fail da_refuse(owner, "`@http.${tag}(${arg.key}: ...)` expects a wire-name string or bare parameter flag"),
+    }
+}
+
+priv fn da_find_param_index(params: [std.meta.ParamSig], name: str) -> Option<u64> {
+    for i in 0u64..params.len() {
+        if params[i].name == name { return .Some(i) }
+    }
+    .None
+}
+
+priv fn da_collect_param_binds(u: ApiUses, owner: str, op: std.meta.OpSig) -> Vec<ApiParamBind> fails { std.meta.Refused } {
+    let binds: Vec<ApiParamBind> = [ApiParamBind {} for _ in op.sig.params]
+    for a in op.attrs {
+        let (tag, kind, named, is_lw): (str, ApiBindKind, bool, bool) = if a.by.id == u.attr_query_params.id {
+            ("query_params", .Query, true, false)
+        } else if a.by.id == u.attr_query_struct.id {
+            ("query_struct", .QueryStruct, false, false)
+        } else if a.by.id == u.attr_last_wins.id {
+            ("last_wins", .None, false, true)
+        } else if a.by.id == u.attr_headers.id {
+            ("headers", .Header, true, false)
+        } else if a.by.id == u.attr_cookies.id {
+            ("cookies", .Cookie, true, false)
+        } else if a.by.id == u.attr_body.id {
+            ("body", .Body, false, false)
+        } else if a.by.id == u.attr_form.id {
+            ("form", .Form, false, false)
+        } else if a.by.id == u.attr_raw_body.id {
+            ("raw_body", .RawBody, false, false)
+        } else if a.by.id == u.attr_request.id {
+            ("request", .Request, false, false)
+        } else {
+            continue
+        }
+        if a.args.len() == 0u64 {
+            fail da_refuse(owner, "`@http.${tag}(...)` on `${owner}` requires at least one parameter name")
+        }
+        for arg in a.args {
+            let .Some(pi) = da_find_param_index(op.sig.params, arg.key) else {
+                fail da_refuse(owner, "`@http.${tag}` names unknown parameter `${arg.key}` on `${owner}`")
+            }
+            if is_lw {
+                da_expect_true_flag(owner, tag, arg)?
+                binds[pi].last_wins = true
+            } else {
+                let wire: str = if named {
+                    da_expect_wire_name(owner, tag, arg)?
+                } else {
+                    da_expect_true_flag(owner, tag, arg)?
+                    ""
+                }
+                if !(binds[pi].kind is ApiBindKind.None) {
+                    fail da_refuse(arg.key, "parameter `${arg.key}` on `${owner}` may specify at most one binding attribute")
+                }
+                binds[pi].kind = kind
+                binds[pi].wire_name = wire
+            }
+        }
+    }
+    binds
+}
+
+priv fn da_plan_errors(s: std.meta.Schema, owner: str, fails_list: Vec<std.meta.Def>, answered: std.meta.Def) -> (bool, Vec<ApiErrPlan>) fails { std.meta.Refused } {
+    let answers: bool = false
+    let out: Vec<ApiErrPlan> = []
+    for e in fails_list {
+        if e.id == answered.id {
+            answers = true
+            continue
+        }
+        let dup = for prev in out { if prev.def.id == e.id { break true } } else { false }
+        if dup { continue }
+        let std.meta.DefInfo { name, shape, .. } = std.meta.def_info(s, e)
+        match shape {
+            std.meta.DefShape.Struct { linear, fields } => {
+                if linear {
+                    fail da_refuse(owner, "linear error type `${name}` is not supported on `@derive(http.Api)` operations")
+                }
+                out.push(ApiErrPlan { def: e, name, shape: .Struct { fields } })
+            },
+            std.meta.DefShape.Enum { linear, variants } => {
+                if linear {
+                    fail da_refuse(owner, "linear error type `${name}` is not supported on `@derive(http.Api)` operations")
+                }
+                if variants.len() == 0u64 {
+                    fail da_refuse(owner, "error type `${name}` is an empty enum; use a struct or non-empty enum implementing `http.Status`")
+                }
+                out.push(ApiErrPlan { def: e, name, shape: .Enum { variants } })
+            },
+            _ => fail da_refuse(owner, "error type `${name}` must be a struct or enum implementing `http.Status`"),
+        }
+    }
+    (answers, out)
+}
+
+priv fn da_classify_query_ty(s: std.meta.Schema, owner: str, ty: std.meta.Ty) -> (ApiQueryKind, std.meta.Ty) fails { std.meta.Refused } {
+    let t = da_unwrap_view(s, ty)
+    match std.meta.instance_item(s, t, "std.Option") {
+        .Some(inner) => {
+            if std.meta.instance_item(s, inner, "std.Option") is .Some(_) || std.meta.instance_item(s, inner, "std.Vec") is .Some(_) {
+                fail da_refuse(owner, "nested `Option`/`Vec` query parameter is not supported")
+            }
+            if da_is_linear_ty(s, inner) { fail da_refuse(owner, "query parameter cannot be a linear type") }
+            (.Opt, inner)
+        },
+        .None => match std.meta.instance_item(s, t, "std.Vec") {
+            .Some(inner) => {
+                if std.meta.instance_item(s, inner, "std.Option") is .Some(_) || std.meta.instance_item(s, inner, "std.Vec") is .Some(_) {
+                    fail da_refuse(owner, "nested `Option`/`Vec` query parameter is not supported")
+                }
+                if da_is_linear_ty(s, inner) { fail da_refuse(owner, "query parameter cannot be a linear type") }
+                (.Many, inner)
+            },
+            .None => {
+                if da_is_linear_ty(s, t) { fail da_refuse(owner, "query parameter cannot be a linear type") }
+                (.Req, t)
+            },
+        },
+    }
+}
+
+priv fn da_classify_ret(s: std.meta.Schema, ty: std.meta.Ty) -> (ApiRetKind, str) {
+    if da_is_unit(s, ty) { return (.Unit, "()") }
+    if da_is_str(s, ty) { return (.Str, "str") }
+    if da_is_vec_u8(s, ty) { return (.Bytes, "Vec<u8>") }
+    if da_named_path(s, ty) == "http.Response" { return (.Response, "Response") }
+    if std.meta.instance_item(s, da_unwrap_view(s, ty), "http.With") is .Some(inner) {
+        if da_is_unit(s, inner) { return (.WithUnit { inner }, "With<()>") }
+        if da_is_str(s, inner) { return (.WithStr, "With<str>") }
+        if da_is_vec_u8(s, inner) { return (.WithBytes, "With<Vec<u8>>") }
+        return (.WithJson { inner }, "With<${da_type_name(s, inner, 0u64)}>")
+    }
+    (.Json, da_type_name(s, ty, 0u64))
+}
+
+priv fn da_plan_leaf(
+    s: std.meta.Schema,
+    u: ApiUses,
+    op: std.meta.OpSig,
+    svc_prefix: str,
+    method_variant: str,
+    move variant_name: str,
+    leaf_index: u32,
+    args: Vec<std.meta.AttrArg>,
+) -> ApiLeafPlan fails { std.meta.Refused } {
+    let owner: str = op.sig.name.clone()
+    let has_path: bool = false
+    let raw_path: str = ""
+    let has_status: bool = false
+    let status: u16 = 200u16
+    let has_summary: bool = false
+    let summary: str = ""
+    let is_public: bool = false
+    let has_max_body: bool = false
+    let max_body: u64 = 0u64
+    let route_kind: str = "Reply"
+    let has_body_plan: bool = false
+    let body_plan_kind: str = ""
+    let encoding: str = "Strict"
+
+    for a in args {
+        if a.key == "path" {
+            raw_path = da_expect_str(owner, a)?
+            has_path = true
+        } else if a.key == "status" {
+            let v = da_expect_int(owner, a)?
+            if v < 200i64 || v > 599i64 { fail da_refuse(owner, "`status` must be a final HTTP status in 200..=599") }
+            status = v.to_u16()
+            has_status = true
+        } else if a.key == "description" {
+            summary = da_expect_str(owner, a)?
+            has_summary = true
+        } else if a.key == "public" {
+            is_public = da_expect_bool(owner, a)?
+        } else if a.key == "max_body" {
+            let v = da_expect_int(owner, a)?
+            if v < 0i64 { fail da_refuse(owner, "`max_body` must be non-negative") }
+            max_body = v.to_u64()
+            has_max_body = true
+        } else if a.key == "kind" {
+            match a.value {
+                std.meta.AttrValue.Variant { name } => {
+                    if name == "Reply" { route_kind = "Reply" }
+                    else if name == "Sse" { route_kind = "Sse" }
+                    else if name == "Upgrade" { route_kind = "Upgrade" }
+                    else { fail da_refuse(owner, "unknown route `kind` `.${name}`; expected `.Reply`, `.Sse`, or `.Upgrade`") }
+                },
+                _ => fail da_refuse(owner, "`kind` must be `.Reply`, `.Sse`, or `.Upgrade`"),
+            }
+        } else if a.key == "body_plan" {
+            match a.value {
+                std.meta.AttrValue.Variant { name } => {
+                    if name == "Discard" { body_plan_kind = "Discard" }
+                    else if name == "Buffer" { body_plan_kind = "Buffer" }
+                    else if name == "Spool" { body_plan_kind = "Spool" }
+                    else if name == "Pipe" { body_plan_kind = "Pipe" }
+                    else if name == "Worker" { body_plan_kind = "Worker" }
+                    else { fail da_refuse(owner, "unknown `body_plan` `.${name}`; expected `.Discard`, `.Buffer`, `.Spool`, `.Pipe`, or `.Worker`") }
+                },
+                _ => fail da_refuse(owner, "`body_plan` must be `.Discard`, `.Buffer`, `.Spool`, `.Pipe`, or `.Worker`"),
+            }
+            has_body_plan = true
+        } else if a.key == "encoding" {
+            match a.value {
+                std.meta.AttrValue.Variant { name } => {
+                    if name == "Strict" { encoding = "Strict" }
+                    else if name == "Encoded" { encoding = "Encoded" }
+                    else { fail da_refuse(owner, "unknown `encoding` `.${name}`; expected `.Strict` or `.Encoded`") }
+                },
+                _ => fail da_refuse(owner, "`encoding` must be `.Strict` or `.Encoded`"),
+            }
+        } else {
+            fail da_refuse(owner, "unknown route attribute key `${a.key}`")
+        }
+    }
+    if !has_path { fail da_refuse(owner, "route attribute requires `path: \"/...\"`") }
+    let _ = da_parse_path(owner, raw_path, true)?
+    let full_path: str = if svc_prefix == "/" { raw_path } else { http.internal.join_path(svc_prefix, raw_path) }
+    let parsed: ApiParsedPath = da_parse_path(owner, full_path, true)?
+    if !has_summary { summary = da_first_doc_line(op.doc) }
+
+    if da_has_type_param(s, op.sig.return_type, 0u64) {
+        fail da_refuse(owner, "generic return types are not supported on `@derive(http.Api)` operations")
+    }
+    if da_contains_view_or_mut(s, op.sig.return_type, 0u64) {
+        fail da_refuse(owner, "borrowed `view`/`mut` return types are not supported on `@derive(http.Api)` operations")
+    }
+    let (ret_kind, resp_type_name) = da_classify_ret(s, op.sig.return_type)
+    if method_variant == "Head" {
+        let body_ret: bool = match ret_kind {
+            ApiRetKind.Str | ApiRetKind.Bytes | ApiRetKind.Json | ApiRetKind.WithStr | ApiRetKind.WithBytes | ApiRetKind.WithJson { .. } => true,
+            _ => false,
+        }
+        if body_ret {
+            fail da_refuse(owner, "`@http.head` operation `${owner}` cannot return a response body (use `()`, `http.With<()>`, or `http.Response`)")
+        }
+    }
+    if !has_status && (ret_kind is ApiRetKind.Unit) { status = 204u16 }
+    if status == 204u16 || status == 205u16 || status == 304u16 {
+        let carries_body: bool = match ret_kind {
+            ApiRetKind.Str | ApiRetKind.Bytes | ApiRetKind.Json | ApiRetKind.WithStr | ApiRetKind.WithBytes | ApiRetKind.WithJson { .. } => true,
+            _ => false,
+        }
+        if carries_body {
+            fail da_refuse(owner, "status ${status} cannot carry a response body; return `()`, `With<()>`, or `Response`")
+        }
+    }
+
+    let cap_bound: Vec<bool> = [false for _ in parsed.captures]
+    let params: Vec<ApiParamPlan> = []
+    let has_decoded_body: bool = false
+    let has_raw_slice: bool = false
+    let has_raw_body: bool = false
+    let has_request: bool = false
+    let has_request_body: bool = false
+    let has_mut_request: bool = false
+    let binds: Vec<ApiParamBind> = da_collect_param_binds(u, owner, op)?
+
+    for pi in 0u64..op.sig.params.len() {
+        let p = op.sig.params[pi]
+        let bind = binds[pi]
+        if da_has_type_param(s, p.ty, 0u64) {
+            fail da_refuse(p.name, "generic parameter types are not supported on `@derive(http.Api)` operations")
+        }
+        if p.refined is .Some(_) {
+            fail da_refuse(p.name, "refined parameters are not yet supported on `@derive(http.Api)` operations")
+        }
+        if std.meta.is_inout(p.convention) && !(bind.kind is ApiBindKind.Request) {
+            fail da_refuse(p.name, "only `@http.request(req)` with `mut req: http.Request` may be `mut` on a leaf operation")
+        }
+        let a_last_wins = bind.last_wins
+
+        let is_move_conv: bool = !std.meta.is_read(p.convention) && !std.meta.is_inout(p.convention)
+        let emit_ty: std.meta.Ty = p.ty
+        let source: ApiParamSource = match bind.kind {
+            ApiBindKind.Request => {
+                if a_last_wins { fail da_refuse(p.name, "`@http.last_wins(${p.name})` only applies to query parameters") }
+                if has_request { fail da_refuse(p.name, "operation `${owner}` may take at most one `@http.request` parameter") }
+                if is_move_conv { fail da_refuse(p.name, "`@http.request` parameter `${p.name}` cannot be `move`") }
+                has_request = true
+                let np = da_named_path(s, p.ty)
+                if np == "http.Request" {
+                    let is_m = std.meta.is_inout(p.convention)
+                    if is_m {
+                        if da_contains_view_or_mut(s, p.ty, 0u64) {
+                            fail da_refuse(p.name, "`@http.request` `mut http.Request` cannot be wrapped in `view`/`mut`")
+                        }
+                        has_mut_request = true
+                    } else if da_contains_view_or_mut(s, da_strip_one_view(s, p.ty), 0u64) {
+                        fail da_refuse(p.name, "omit nested `view`/`mut` on `@http.request` parameter `${p.name}`")
+                    }
+                    has_request_body = true
+                    .RequestRef { mutable: is_m }
+                } else if np == "http.RequestHead" && !std.meta.is_inout(p.convention) {
+                    if da_contains_view_or_mut(s, da_strip_one_view(s, p.ty), 0u64) {
+                        fail da_refuse(p.name, "omit nested `view`/`mut` on `@http.request` `http.RequestHead`")
+                    }
+                    emit_ty = da_strip_one_view(s, p.ty)
+                    .RequestHeadVal
+                } else {
+                    fail da_refuse(p.name, "`@http.request` parameter must have type `http.Request` (read or `mut`) or `http.RequestHead`")
+                }
+            },
+            ApiBindKind.RawBody => {
+                if a_last_wins { fail da_refuse(p.name, "`@http.last_wins(${p.name})` only applies to query parameters") }
+                if has_raw_body { fail da_refuse(p.name, "operation `${owner}` may take at most one `@http.raw_body` parameter") }
+                has_raw_body = true
+                if da_is_slice_u8(s, p.ty) {
+                    if is_move_conv || da_contains_view_or_mut(s, da_strip_one_view(s, p.ty), 0u64) {
+                        fail da_refuse(p.name, "`@http.raw_body` `[u8]` parameter must be a plain read borrow (use `Vec<u8>` for ownership)")
+                    }
+                    has_raw_slice = true
+                    emit_ty = da_strip_one_view(s, p.ty)
+                    .RawBodySlice
+                } else if da_is_vec_u8(s, p.ty) {
+                    if da_contains_view_or_mut(s, p.ty, 0u64) {
+                        fail da_refuse(p.name, "omit `view` on parameter `${p.name}` (Blood parameters already borrow by default)")
+                    }
+                    .RawBodyVec
+                } else {
+                    fail da_refuse(p.name, "`@http.raw_body` parameter must have type `[u8]` or `Vec<u8>`")
+                }
+            },
+            ApiBindKind.Body => {
+                if a_last_wins { fail da_refuse(p.name, "`@http.last_wins(${p.name})` only applies to query parameters") }
+                if da_contains_view_or_mut(s, p.ty, 0u64) { fail da_refuse(p.name, "omit `view` on parameter `${p.name}` (Blood parameters already borrow by default)") }
+                if has_decoded_body { fail da_refuse(p.name, "operation `${owner}` may take at most one JSON or form body parameter") }
+                has_decoded_body = true
+                .Body
+            },
+            ApiBindKind.Form => {
+                if a_last_wins { fail da_refuse(p.name, "`@http.last_wins(${p.name})` only applies to query parameters") }
+                if da_contains_view_or_mut(s, p.ty, 0u64) { fail da_refuse(p.name, "omit `view` on parameter `${p.name}` (Blood parameters already borrow by default)") }
+                if has_decoded_body { fail da_refuse(p.name, "operation `${owner}` may take at most one JSON or form body parameter") }
+                has_decoded_body = true
+                .Form
+            },
+            ApiBindKind.QueryStruct => {
+                if a_last_wins { fail da_refuse(p.name, "`@http.last_wins(${p.name})` only applies to scalar or `Option<T>` query parameters") }
+                if da_contains_view_or_mut(s, p.ty, 0u64) { fail da_refuse(p.name, "omit `view` on parameter `${p.name}` (Blood parameters already borrow by default)") }
+                if da_is_linear_ty(s, p.ty) { fail da_refuse(p.name, "`@http.query_struct` cannot be linear") }
+                .QueryStruct
+            },
+            ApiBindKind.Query => {
+                if da_contains_view_or_mut(s, p.ty, 0u64) { fail da_refuse(p.name, "omit `view` on parameter `${p.name}` (Blood parameters already borrow by default)") }
+                let qk = bind.wire_name.clone()
+                let dup = for prev in params {
+                    match prev.source {
+                        ApiParamSource.Query { key, .. } => { if key == qk { break true } },
+                        _ => (),
+                    }
+                } else { false }
+                if dup { fail da_refuse(p.name, "duplicate query parameter key `${qk}` on `${owner}`") }
+                let (qkind, inner_ty) = da_classify_query_ty(s, p.name, p.ty)?
+                if (qkind is ApiQueryKind.Many) && a_last_wins {
+                    fail da_refuse(p.name, "`@http.last_wins` is not valid on a repeated `Vec<T>` query parameter")
+                }
+                .Query { key: qk, kind: qkind, inner_ty, last_wins: a_last_wins }
+            },
+            ApiBindKind.Header => {
+                if a_last_wins { fail da_refuse(p.name, "`@http.last_wins(${p.name})` only applies to query parameters") }
+                if da_contains_view_or_mut(s, p.ty, 0u64) {
+                    fail da_refuse(p.name, "omit `view` on parameter `${p.name}` (Blood parameters already borrow by default)")
+                }
+                let hn = bind.wire_name.clone()
+                if !da_is_http_token(hn) {
+                    fail da_refuse(p.name, "invalid HTTP header name `${hn}` in `@http.headers`")
+                }
+                let dup = for prev in params {
+                    match prev.source {
+                        ApiParamSource.Header { name, .. } => { if hn.eq_ignore_ascii_case(name) { break true } },
+                        _ => (),
+                    }
+                } else { false }
+                if dup { fail da_refuse(p.name, "duplicate header parameter `${hn}` on `${owner}`") }
+                match std.meta.instance_item(s, p.ty, "std.Option") {
+                    .Some(inner) => .Header { name: hn, optional: true, inner_ty: inner },
+                    .None => .Header { name: hn, optional: false, inner_ty: p.ty },
+                }
+            },
+            ApiBindKind.Cookie => {
+                if a_last_wins { fail da_refuse(p.name, "`@http.last_wins(${p.name})` only applies to query parameters") }
+                if da_contains_view_or_mut(s, p.ty, 0u64) {
+                    fail da_refuse(p.name, "omit `view` on parameter `${p.name}` (Blood parameters already borrow by default)")
+                }
+                let cn = bind.wire_name.clone()
+                if !da_is_http_token(cn) {
+                    fail da_refuse(p.name, "invalid HTTP cookie name `${cn}` in `@http.cookies`")
+                }
+                let dup = for prev in params {
+                    match prev.source {
+                        ApiParamSource.Cookie { name, .. } => { if name == cn { break true } },
+                        _ => (),
+                    }
+                } else { false }
+                if dup { fail da_refuse(p.name, "duplicate cookie parameter `${cn}` on `${owner}`") }
+                match std.meta.instance_item(s, p.ty, "std.Option") {
+                    .Some(inner) => .Cookie { name: cn, optional: true, inner_ty: inner },
+                    .None => .Cookie { name: cn, optional: false, inner_ty: p.ty },
+                }
+            },
+            ApiBindKind.None => {
+                if da_contains_view_or_mut(s, p.ty, 0u64) { fail da_refuse(p.name, "omit `view` on parameter `${p.name}` (Blood parameters already borrow by default)") }
+                // Unannotated: match path capture first, then query (bodyless methods) or JSON body.
+                let found_slot: Option<u64> = .None
+                for ci in 0u64..parsed.captures.len() {
+                    if parsed.captures[ci].name == p.name {
+                        found_slot = .Some(ci)
+                        break
+                    }
+                }
+                match found_slot {
+                    .Some(slot) => {
+                        if a_last_wins { fail da_refuse(p.name, "`@http.last_wins(${p.name})` only applies to query parameters") }
+                        if da_is_linear_ty(s, p.ty) { fail da_refuse(p.name, "path parameter cannot be a linear type") }
+                        cap_bound[slot] = true
+                        .Path { slot, wildcard: parsed.captures[slot].wildcard, affix: parsed.captures[slot].affix }
+                    },
+                    .None => if !da_method_defaults_body(method_variant) {
+                        let dup = for prev in params {
+                            match prev.source {
+                                ApiParamSource.Query { key, .. } => { if key == p.name { break true } },
+                                _ => (),
+                            }
+                        } else { false }
+                        if dup { fail da_refuse(p.name, "duplicate query parameter key `${p.name}` on `${owner}`") }
+                        let (qkind, inner_ty) = da_classify_query_ty(s, p.name, p.ty)?
+                        if (qkind is ApiQueryKind.Many) && a_last_wins {
+                            fail da_refuse(p.name, "`@http.last_wins` is not valid on a repeated `Vec<T>` query parameter")
+                        }
+                        .Query { key: p.name.clone(), kind: qkind, inner_ty, last_wins: a_last_wins }
+                    } else {
+                        if a_last_wins { fail da_refuse(p.name, "`@http.last_wins(${p.name})` only applies to query parameters") }
+                        if has_decoded_body {
+                            fail da_refuse(p.name, "ambiguous second unannotated body parameter `${p.name}` on `${owner}`; annotate with `@http.query_params`, `@http.headers`, `@http.cookies`, or `@http.raw_body`")
+                        }
+                        has_decoded_body = true
+                        .Body
+                    },
+                }
+            },
+        }
+        params.push(ApiParamPlan { name: p.name.clone(), ty: emit_ty, convention: p.convention, source })
+    }
+
+    if has_raw_slice && has_mut_request {
+        fail da_refuse(owner, "cannot combine `@http.raw_body` `[u8]` with `@http.request` `mut http.Request`; use `Vec<u8>` or call `req.body_bytes()`")
+    }
+    for ci in 0u64..parsed.captures.len() {
+        if !cap_bound[ci] {
+            fail da_refuse(owner, "path parameter `{${parsed.captures[ci].name}}` in `${full_path}` is not bound by any parameter of `${owner}`")
+        }
+    }
+
+    if !has_body_plan {
+        if has_decoded_body || has_raw_body || has_request_body || da_method_defaults_body(method_variant) {
+            body_plan_kind = "Buffer"
+        } else {
+            body_plan_kind = "Discard"
+        }
+    }
+    if body_plan_kind == "Spool" && !has_max_body {
+        fail da_refuse(owner, "`body_plan: .Spool` requires an explicit `max_body: <bytes>`")
+    }
+    if body_plan_kind == "Discard" {
+        if has_max_body && max_body > 0u64 {
+            fail da_refuse(owner, "`body_plan: .Discard` cannot specify `max_body > 0`")
+        }
+        has_max_body = true
+        max_body = 0u64
+    }
+    if body_plan_kind == "Pipe" && has_max_body {
+        fail da_refuse(owner, "`body_plan: .Pipe` does not support `max_body` (configure `Config.max_body` instead)")
+    }
+    if (body_plan_kind == "Discard" || body_plan_kind == "Pipe") && (has_decoded_body || has_raw_body) {
+        fail da_refuse(owner, "`body_plan: .${body_plan_kind}` does not buffer a request body for `@http.body`/`@http.form`/`@http.raw_body` parameters")
+    }
+
+    let (answers, errors) = da_plan_errors(s, owner, op.sig.fails, u.answered_ty)?
+    ApiLeafPlan {
+        op_name: owner,
+        variant_name,
+        leaf_index,
+        method_variant: method_variant.clone(),
+        path: full_path,
+        parsed,
+        status,
+        summary,
+        is_public,
+        has_max_body,
+        max_body,
+        route_kind,
+        body_plan_kind,
+        encoding,
+        params,
+        ret_ty: op.sig.return_type,
+        ret_kind,
+        resp_type_name,
+        answers,
+        errors,
+    }
+}
+
+priv fn da_plan_mount(
+    s: std.meta.Schema,
+    u: ApiUses,
+    op: std.meta.OpSig,
+    svc_prefix: str,
+    move variant_name: str,
+    mount_index: u64,
+    args: Vec<std.meta.AttrArg>,
+) -> ApiMountPlan fails { std.meta.Refused } {
+    let owner: str = op.sig.name.clone()
+    let has_path: bool = false
+    let raw_path: str = ""
+    for a in args {
+        if a.key == "path" {
+            raw_path = da_expect_str(owner, a)?
+            has_path = true
+        } else {
+            fail da_refuse(owner, "unknown `@http.mount` attribute key `${a.key}` (only `path` is supported on `@http.mount`)")
+        }
+    }
+    if !has_path { fail da_refuse(owner, "`@http.mount` requires `path: \"/...\"`") }
+    let _ = da_parse_path(owner, raw_path, false)?
+    let full_path: str = if svc_prefix == "/" { raw_path } else { http.internal.join_path(svc_prefix, raw_path) }
+    let parsed: ApiParsedPath = da_parse_path(owner, full_path, false)?
+    if da_contains_view_or_mut(s, op.sig.return_type, 0u64) || da_named_path(s, op.sig.return_type) != "http.Response" {
+        fail da_refuse(owner, "`@http.mount` operation `${owner}` must return owned `http.Response`")
+    }
+    for cap in parsed.captures {
+        if cap.name == "rest" {
+            fail da_refuse(owner, "`@http.mount` path parameter cannot be named `rest` (reserved on the generated `Route` variant)")
+        }
+    }
+
+    for a in op.attrs {
+        if da_is_param_bind_attr(u, a.by.id) {
+            fail da_refuse(owner, "`@http.mount` operations do not accept parameter binding attributes")
+        }
+    }
+    let cap_bound: Vec<bool> = [false for _ in parsed.captures]
+    let params: Vec<ApiMountParam> = []
+    let child_ty: Option<std.meta.Ty> = .None
+
+    for p in op.sig.params {
+        if std.meta.instance_item(s, da_unwrap_view(s, p.ty), "http.At") is .Some(inner) {
+            if child_ty is .Some(_) {
+                fail da_refuse(p.name, "`@http.mount` operation `${owner}` must take exactly one `mut http.At<R>` parameter")
+            }
+            if !std.meta.is_inout(p.convention) || da_contains_view_or_mut(s, p.ty, 0u64) {
+                fail da_refuse(p.name, "`@http.mount` cursor `${p.name}` must be `mut http.At<R>` without `view`/`mut` wrappers")
+            }
+            if da_has_type_param(s, inner, 0u64) {
+                fail da_refuse(p.name, "`@http.mount` table type cannot be generic")
+            }
+            child_ty = .Some(inner)
+            params.push(ApiMountParam { name: p.name.clone(), ty: p.ty, convention: p.convention, is_cursor: true, slot: 0u64 })
+        } else {
+            if std.meta.is_inout(p.convention) {
+                fail da_refuse(p.name, "`@http.mount` path parameter `${p.name}` cannot be `mut`")
+            }
+            if da_has_type_param(s, p.ty, 0u64) {
+                fail da_refuse(p.name, "generic parameter types are not supported on `@http.mount`")
+            }
+            if p.refined is .Some(_) {
+                fail da_refuse(p.name, "refined parameters are not yet supported on `@http.mount`")
+            }
+            if da_contains_view_or_mut(s, p.ty, 0u64) {
+                fail da_refuse(p.name, "omit `view` on mount parameter `${p.name}` (Blood parameters already borrow by default)")
+            }
+            let found_slot: Option<u64> = .None
+            for ci in 0u64..parsed.captures.len() {
+                if parsed.captures[ci].name == p.name {
+                    found_slot = .Some(ci)
+                    break
+                }
+            }
+            let .Some(slot) = found_slot else {
+                fail da_refuse(p.name, "`@http.mount` parameter `${p.name}` on `${owner}` must match a `{param}` capture or be `mut http.At<R>`")
+            }
+            if da_is_linear_ty(s, p.ty) { fail da_refuse(p.name, "mount path parameter cannot be linear") }
+            cap_bound[slot] = true
+            params.push(ApiMountParam { name: p.name.clone(), ty: p.ty, convention: p.convention, is_cursor: false, slot })
+        }
+    }
+    let .Some(child_routes_ty) = child_ty else {
+        fail da_refuse(owner, "`@http.mount` operation `${owner}` requires a `mut http.At<R>` parameter")
+    }
+    for ci in 0u64..parsed.captures.len() {
+        if !cap_bound[ci] {
+            fail da_refuse(owner, "mount path parameter `{${parsed.captures[ci].name}}` in `${full_path}` is not bound by `${owner}`")
+        }
+    }
+    let (answers, errors) = da_plan_errors(s, owner, op.sig.fails, u.answered_ty)?
+    ApiMountPlan {
+        op_name: owner,
+        variant_name,
+        field_prefix: std.meta.numbered("m_", mount_index),
+        path: full_path,
+        parsed,
+        child_routes_ty,
+        params,
+        answers,
+        errors,
+    }
+}
+
+priv fn da_plan_service(s: std.meta.Schema, u: ApiUses) -> ApiServicePlan fails { std.meta.Refused } {
+    let std.meta.DefInfo { name, shape, .. } = std.meta.def_info(s, s.target)
+    let std.meta.DefShape.Service { ops, attrs, doc, .. } = shape else {
+        fail da_refuse("", "`@derive(http.Api)` can only be applied to a `service`")
+    }
+    if ops.len() == 0u64 {
+        fail da_refuse("", "`@derive(http.Api)` requires at least one operation")
+    }
+
+    let seen_api: bool = false
+    let prefix: str = "/"
+    let has_summary: bool = false
+    let summary: str = ""
+    for a in attrs {
+        if a.by.id == s.trait_def.id {
+            if seen_api { fail da_refuse("", "duplicate `@http.Api(...)` attribute on `${name}`") }
+            seen_api = true
+            for arg in a.args {
+                if arg.key == "prefix" {
+                    prefix = da_expect_str(name, arg)?
+                } else if arg.key == "description" {
+                    summary = da_expect_str(name, arg)?
+                    has_summary = true
+                } else {
+                    fail da_refuse("", "unknown `@http.Api` attribute key `${arg.key}`")
+                }
+            }
+        }
+    }
+    if prefix.len() == 0u64 { prefix = "/" }
+    if prefix != "/" {
+        let pp = da_parse_path(name, prefix, false)?
+        if pp.captures.len() > 0u64 {
+            fail da_refuse("", "service `@http.Api(prefix: ...)` must be a static prefix without `{param}` captures; put parameters on `@http.mount` or route paths")
+        }
+    }
+    if !has_summary { summary = da_first_doc_line(doc) }
+
+    let leaves: Vec<ApiLeafPlan> = []
+    let mounts: Vec<ApiMountPlan> = []
+    let order: Vec<ApiOpRef> = []
+
+    for op in ops {
+        if op.sig.name == "of" {
+            fail da_refuse(op.sig.name, "operation name `of` collides with generated `${name}.Http.Url.of`")
+        }
+        if op.sig.name == "copy" || op.sig.name == "clone" || op.sig.name == "to_owned" {
+            fail da_refuse(op.sig.name, "operation name `${op.sig.name}` collides with built-in `${name}.Http.Url.${op.sig.name}` / `${name}.Http.Client.${op.sig.name}`")
+        }
+        let vname: str = da_to_pascal(op.sig.name)
+        if vname.len() == 0u64 || !da_is_ident_start(vname.byte(0u64)) {
+            fail da_refuse(op.sig.name, "operation `${op.sig.name}` does not map to a valid `Route` variant identifier")
+        }
+        let vdup_l = for prev in leaves { if prev.variant_name == vname { break true } } else { false }
+        let vdup_m = for prev in mounts { if prev.variant_name == vname { break true } } else { false }
+        if vdup_l || vdup_m {
+            fail da_refuse(op.sig.name, "operation `${op.sig.name}` collides with another operation's `Route` variant `${vname}`")
+        }
+
+        let matched_method: Option<u64> = .None
+        let matched_mount: bool = false
+        let matched_attr: Option<u64> = .None
+        let route_attrs: u64 = 0u64
+        for ai in 0u64..op.attrs.len() {
+            let a = op.attrs[ai]
+            if a.by.id == u.attr_mount.id {
+                route_attrs += 1u64
+                matched_mount = true
+                matched_attr = .Some(ai)
+            } else {
+                for mi in 0u64..10u64 {
+                    if a.by.id == u.attr_methods[mi].id {
+                        route_attrs += 1u64
+                        matched_method = .Some(mi)
+                        matched_attr = .Some(ai)
+                        break
+                    }
+                }
+            }
+        }
+        if route_attrs == 0u64 {
+            fail da_refuse(op.sig.name, "operation `${op.sig.name}` on `${name}` requires a route attribute (`@http.get`, `@http.post`, ..., or `@http.mount`)")
+        }
+        if route_attrs > 1u64 {
+            fail da_refuse(op.sig.name, "operation `${op.sig.name}` on `${name}` may carry at most one route or `@http.mount` attribute")
+        }
+        let attr_idx: u64 = match matched_attr {
+            Option.Some(ai) => ai,
+            Option.None => 0u64,
+        }
+        if matched_mount {
+            let mi = mounts.len()
+            let mp = da_plan_mount(s, u, op, prefix, move vname, mi, op.attrs[attr_idx].args)?
+            mounts.push(mp)
+            order.push(.Mount { index: mi })
+        } else if matched_method is .Some(mi) {
+            let li = leaves.len()
+            let lp = da_plan_leaf(s, u, op, prefix, DA_METHOD_VARIANTS[mi], move vname, li.to_u32(), op.attrs[attr_idx].args)?
+            for prev in leaves {
+                if prev.method_variant == lp.method_variant && prev.parsed.normalized == lp.parsed.normalized {
+                    fail da_refuse(lp.op_name, "duplicate route `${lp.method_variant} ${lp.path}` (conflicts with `${prev.op_name}`)")
+                }
+            }
+            leaves.push(lp)
+            order.push(.Leaf { index: li })
+        }
+    }
+    ApiServicePlan { short_name: name, prefix, summary, leaves, mounts, order }
+}
+
+// ── Item emitters ───────────────────────────────────────────────────────────────────────────
+
+priv fn da_emit_routes_struct(mut b: std.meta.Builder, t: ApiTypes, plan: ApiServicePlan) -> std.meta.Item {
+    let fields: Vec<std.meta.StructField> = [
+        std.meta.StructField { name: "base_id", ty: t.u32_ty, default: .Some(da_u32(mut b, 0u32)) },
+        std.meta.StructField { name: "param_offset", ty: t.u8_ty, default: .Some(da_u8(mut b, 0u8)) },
+    ]
+    for m in plan.mounts {
+        fields.push(std.meta.StructField { name: "${m.field_prefix}_table", ty: m.child_routes_ty })
+        fields.push(std.meta.StructField { name: "${m.field_prefix}_start", ty: t.u32_ty, default: .Some(da_u32(mut b, 0u32)) })
+        fields.push(std.meta.StructField { name: "${m.field_prefix}_end", ty: t.u32_ty, default: .Some(da_u32(mut b, 0u32)) })
+    }
+    .Struct { name: "${plan.short_name}.Http.Routes", fields }
+}
+
+priv fn da_emit_route_enum(t: ApiTypes, plan: ApiServicePlan) -> std.meta.Item {
+    let variants: Vec<std.meta.Variant> = []
+    for entry in plan.order {
+        match entry {
+            ApiOpRef.Leaf { index } => {
+                let lf = plan.leaves[index]
+                let vfields: Vec<std.meta.Field> = []
+                for p in lf.params {
+                    if da_is_url_source(p.source) {
+                        vfields.push(std.meta.Field {
+                            name: p.name.clone(),
+                            ty: p.ty,
+                            born: p.name.clone(),
+                            attrs: [],
+                            refined: .None,
+                        })
+                    }
+                }
+                variants.push(std.meta.Variant { name: lf.variant_name.clone(), fields: vfields, attrs: [] })
+            },
+            ApiOpRef.Mount { index } => {
+                let m = plan.mounts[index]
+                let vfields: Vec<std.meta.Field> = []
+                for p in m.params {
+                    if !p.is_cursor {
+                        vfields.push(std.meta.Field {
+                            name: p.name.clone(),
+                            ty: p.ty,
+                            born: p.name.clone(),
+                            attrs: [],
+                            refined: .None,
+                        })
+                    }
+                }
+                vfields.push(std.meta.Field { name: "rest", ty: t.str_ty, born: "rest", attrs: [], refined: .None })
+                variants.push(std.meta.Variant { name: m.variant_name.clone(), fields: vfields, attrs: [] })
+            },
+        }
+    }
+    .Type { name: "${plan.short_name}.Http.Route", linear: false, variants }
+}
+
+priv fn da_emit_url_struct(mut b: std.meta.Builder, t: ApiTypes, plan: ApiServicePlan) -> std.meta.Item {
+    let dflt = da_str(mut b, "")
+    std.meta.Item.Struct {
+        name: "${plan.short_name}.Http.Url",
+        fields: [std.meta.StructField { name: "prefix", ty: t.str_ty, default: .Some(dflt) }],
+    }
+}
+
+priv fn da_leaf_param_taken(params: Vec<ApiParamPlan>, url_only: bool, has_raw_body: bool, name: str) -> bool {
+    for p in params {
+        let used: bool = if url_only {
+            da_is_url_source(p.source)
+        } else {
+            da_client_param_included(p.source, has_raw_body)
+        }
+        if used && p.name == name { break true }
+    } else { false }
+}
+
+priv fn da_mount_param_taken(params: Vec<ApiMountParam>, include_rest: bool, name: str) -> bool {
+    if include_rest && name == "rest" { return true }
+    for p in params {
+        if !p.is_cursor && p.name == name { break true }
+    } else { false }
+}
+
+priv fn da_fresh_param_name(move preferred: str, is_taken: |str| -> bool) -> str {
+    if !is_taken(preferred) { return preferred }
+    let second: str = "${preferred}_self"
+    if !is_taken(second) { return second }
+    let k: u64 = 0u64
+    loop {
+        let candidate: str = "${preferred}_self_${k}"
+        if !is_taken(candidate) { break candidate }
+        k += 1u64
+    }
+}
+
+/// Returns `preferred` when unused by the leaf's emitted parameters, otherwise the first fresh suffixed spelling.
+priv fn da_fresh_leaf_param_name(params: Vec<ApiParamPlan>, url_only: bool, has_raw_body: bool, move preferred: str) -> str {
+    da_fresh_param_name(move preferred, |name: str| -> bool {
+        da_leaf_param_taken(params, url_only, has_raw_body, name)
+    })
+}
+
+/// Returns `preferred` when unused by the mount's emitted parameters, otherwise the first fresh suffixed spelling.
+priv fn da_fresh_mount_param_name(params: Vec<ApiMountParam>, include_rest: bool, move preferred: str) -> str {
+    da_fresh_param_name(move preferred, |name: str| -> bool {
+        da_mount_param_taken(params, include_rest, name)
+    })
+}
+
+/// Emits the Option B `{T}.Http.Client` struct holding the request base URL.
+priv fn da_emit_client_struct(t: ApiTypes, plan: ApiServicePlan) -> std.meta.Item {
+    std.meta.Item.Struct {
+        name: "${plan.short_name}.Http.Client",
+        fields: [std.meta.StructField { name: "base", ty: t.str_ty, default: .None }],
+    }
+}
+
+priv fn da_build_routes_struct_init(
+    mut b: std.meta.Builder,
+    plan: ApiServicePlan,
+    base_expr: std.meta.Expr,
+    off_expr: std.meta.Expr,
+) -> std.meta.Expr {
+    let inits: Vec<std.meta.FieldInit> = [
+        std.meta.FieldInit { name: "base_id", value: base_expr },
+        std.meta.FieldInit { name: "param_offset", value: off_expr },
+    ]
+    for m in plan.mounts {
+        let tv = std.meta.local(mut b, "${m.field_prefix}_tbl")
+        let sv = std.meta.local(mut b, "${m.field_prefix}_st")
+        let ev = std.meta.local(mut b, "${m.field_prefix}_en")
+        inits.push(std.meta.FieldInit { name: "${m.field_prefix}_table", value: tv })
+        inits.push(std.meta.FieldInit { name: "${m.field_prefix}_start", value: sv })
+        inits.push(std.meta.FieldInit { name: "${m.field_prefix}_end", value: ev })
+    }
+    da_struct(mut b, std.meta.emitted_def(API_ITEM_ROUTES_STRUCT), move inits)
+}
+
+priv fn da_emit_register_body(mut b: std.meta.Builder, u: ApiUses, t: ApiTypes, plan: ApiServicePlan) -> std.meta.Expr {
+    let rb = std.meta.param(mut b, 0u32)
+    let base = std.meta.param(mut b, 1u32)
+    let steps: Vec<std.meta.Step> = []
+    let po_call = da_call(mut b, u.cur_param_count, [], [da_read(rb)])
+    let po_val = da_prop(mut b, po_call)
+    steps.push(std.meta.Step.Let { name: "api_po", ty: t.u8_ty, value: po_val })
+
+    let cur_name: str = "api_cur_0"
+    steps.push(std.meta.Step.Let { name: "api_cur_0", ty: t.u32_ty, value: base })
+    let cur_idx: u64 = 0u64
+
+    for lf in plan.leaves {
+        let rb_e = std.meta.param(mut b, 0u32)
+        let cur_e = std.meta.local(mut b, cur_name)
+        let m_e = da_enum(mut b, u.method_enum, lf.method_variant, [])
+        let p_e = da_str(mut b, lf.path)
+        let rk_e = da_enum(mut b, u.route_kind, lf.route_kind, [])
+        let enc_e = da_enum(mut b, u.param_encoding, lf.encoding, [])
+        let hm_e = da_bool(mut b, lf.has_max_body)
+        let mb_raw = da_u64(mut b, lf.max_body)
+        let mb_e = da_call(mut b, u.opt_u64, [], [da_read(hm_e), da_read(mb_raw)])
+        let bp_e = da_emit_body_plan(mut b, u, lf.body_plan_kind, lf.has_max_body, lf.max_body)
+        let reg = da_call(mut b, u.reg_leaf, [], [
+            da_inout(rb_e), da_read(m_e), da_read(p_e), da_read(cur_e),
+            da_read(rk_e), da_read(enc_e), da_read(mb_e), da_read(bp_e),
+        ])
+        cur_idx += 1u64
+        cur_name = std.meta.numbered("api_cur_", cur_idx)
+        steps.push(std.meta.Step.Let { name: cur_name.clone(), ty: t.u32_ty, value: da_prop(mut b, reg) })
+    }
+
+    // Build tail wrapping nested mount tuple destructures inside out.
+    let base_e = std.meta.param(mut b, 1u32)
+    let po_e = std.meta.local(mut b, "api_po")
+    let st_init = da_build_routes_struct_init(mut b, plan, base_e, po_e)
+    let final_cur = if plan.mounts.len() == 0u64 {
+        std.meta.local(mut b, cur_name)
+    } else {
+        std.meta.local(mut b, "${plan.mounts[plan.mounts.len() - 1u64].field_prefix}_en")
+    }
+    let inner: std.meta.Expr = da_tuple(mut b, [st_init, final_cur])
+    let mi: u64 = plan.mounts.len()
+    while mi > 0u64 {
+        mi -= 1u64
+        let m = plan.mounts[mi]
+        let prev_cur = if mi == 0u64 {
+            std.meta.local(mut b, cur_name)
+        } else {
+            std.meta.local(mut b, "${plan.mounts[mi - 1u64].field_prefix}_en")
+        }
+        let rb_e = std.meta.param(mut b, 0u32)
+        let px_e = da_str(mut b, m.path)
+        let st_local = std.meta.local(mut b, "${m.field_prefix}_st")
+        let call = da_call(mut b, u.reg_mount, [m.child_routes_ty], [da_inout(rb_e), da_read(px_e), da_read(st_local)])
+        let call_p = da_prop(mut b, call)
+        let paired = da_let_pair(mut b, call_p, "${m.field_prefix}_tbl", "${m.field_prefix}_en", inner)
+        inner = da_let(mut b, "${m.field_prefix}_st", t.u32_ty, prev_cur, paired)
+    }
+    da_fold(mut b, move steps, inner)
+}
+
+priv fn da_emit_layout_body(mut b: std.meta.Builder, u: ApiUses, t: ApiTypes, plan: ApiServicePlan) -> std.meta.Expr {
+    let base = std.meta.param(mut b, 0u32)
+    let leaf_cnt = da_u32(mut b, plan.leaves.len().to_u32())
+    let after_leaves = da_call(mut b, u.u32_sat_add, [], [da_read(base), da_read(leaf_cnt)])
+
+    let base_e = std.meta.param(mut b, 0u32)
+    let off_e = std.meta.param(mut b, 1u32)
+    let st_init = da_build_routes_struct_init(mut b, plan, base_e, off_e)
+    let final_cur = if plan.mounts.len() == 0u64 {
+        std.meta.local(mut b, "api_lc")
+    } else {
+        std.meta.local(mut b, "${plan.mounts[plan.mounts.len() - 1u64].field_prefix}_en")
+    }
+    let inner: std.meta.Expr = da_tuple(mut b, [st_init, final_cur])
+    let mi: u64 = plan.mounts.len()
+    while mi > 0u64 {
+        mi -= 1u64
+        let m = plan.mounts[mi]
+        let prev_cur = if mi == 0u64 {
+            std.meta.local(mut b, "api_lc")
+        } else {
+            std.meta.local(mut b, "${plan.mounts[mi - 1u64].field_prefix}_en")
+        }
+        let off_p = std.meta.param(mut b, 1u32)
+        let cap_u8 = da_u8(mut b, m.parsed.captures.len().to_u8())
+        let child_off = da_call(mut b, u.u8_sat_add, [], [da_read(off_p), da_read(cap_u8)])
+        let st_local = std.meta.local(mut b, "${m.field_prefix}_st")
+        let call = da_call(mut b, u.layout_mount, [m.child_routes_ty], [da_read(st_local), da_read(child_off)])
+        let paired = da_let_pair(mut b, call, "${m.field_prefix}_tbl", "${m.field_prefix}_en", inner)
+        inner = da_let(mut b, "${m.field_prefix}_st", t.u32_ty, prev_cur, paired)
+    }
+    da_let(mut b, "api_lc", t.u32_ty, after_leaves, inner)
+}
+
+priv fn da_emit_push_param_step(
+    s: std.meta.Schema,
+    mut b: std.meta.Builder,
+    u: ApiUses,
+    p: ApiParamPlan,
+    loc_var: str,
+    wire_name: str,
+    req_flag: bool,
+    wc_flag: bool,
+    ps_name: str,
+) -> std.meta.Step {
+    let pn = da_str(mut b, p.name)
+    let wn = da_str(mut b, wire_name)
+    let le = da_enum(mut b, u.param_in, loc_var, [])
+    let tn = da_str(mut b, da_type_name(s, p.ty, 0u64))
+    let pm_var: str = if wc_flag { "Wildcard" } else if req_flag { "Required" } else { "Optional" }
+    let pm = da_enum(mut b, u.param_mode, pm_var, [])
+    let pc = da_call(mut b, u.make_param, [], [da_move(pn), da_move(wn), da_read(le), da_move(tn), da_read(pm)])
+    let ps_l = std.meta.local(mut b, ps_name)
+    std.meta.Step.Do { expr: da_call(mut b, u.push_param, [], [da_inout(ps_l), da_move(pc)]) }
+}
+
+priv fn da_emit_push_endpoints_body(s: std.meta.Schema, mut b: std.meta.Builder, u: ApiUses, t: ApiTypes, plan: ApiServicePlan) -> std.meta.Expr {
+    let steps: Vec<std.meta.Step> = []
+    let pfx_idx: u64 = 0u64
+    for entry in plan.order {
+        match entry {
+            ApiOpRef.Leaf { index } => {
+                let lf = plan.leaves[index]
+                let ps_name = std.meta.numbered("api_ps_", pfx_idx)
+                let es_name = std.meta.numbered("api_es_", pfx_idx)
+                pfx_idx += 1u64
+                steps.push(std.meta.Step.Let { name: ps_name.clone(), ty: t.param_vec_ty, value: da_call(mut b, u.new_params, [], []) })
+                for p in lf.params {
+                    match p.source {
+                        ApiParamSource.Path { wildcard, .. } => steps.push(da_emit_push_param_step(s, mut b, u, p, "Path", p.name, true, wildcard, ps_name)),
+                        ApiParamSource.Query { key, kind, .. } => steps.push(da_emit_push_param_step(s, mut b, u, p, "Query", key, kind is ApiQueryKind.Req, false, ps_name)),
+                        ApiParamSource.QueryStruct => steps.push(da_emit_push_param_step(s, mut b, u, p, "Query", p.name, false, false, ps_name)),
+                        ApiParamSource.Header { name, optional, .. } => steps.push(da_emit_push_param_step(s, mut b, u, p, "Header", name, !optional, false, ps_name)),
+                        ApiParamSource.Cookie { name, optional, .. } => steps.push(da_emit_push_param_step(s, mut b, u, p, "Cookie", name, !optional, false, ps_name)),
+                        ApiParamSource.Body => steps.push(da_emit_push_param_step(s, mut b, u, p, "Body", p.name, true, false, ps_name)),
+                        ApiParamSource.Form => steps.push(da_emit_push_param_step(s, mut b, u, p, "Form", p.name, true, false, ps_name)),
+                        ApiParamSource.RawBodySlice | ApiParamSource.RawBodyVec => steps.push(da_emit_push_param_step(s, mut b, u, p, "RawBody", p.name, true, false, ps_name)),
+                        ApiParamSource.RequestRef { .. } | ApiParamSource.RequestHeadVal => (),
+                    }
+                }
+                steps.push(std.meta.Step.Let { name: es_name.clone(), ty: t.str_vec_ty, value: da_call(mut b, u.new_errors, [], []) })
+                for er in lf.errors {
+                    let en = da_str(mut b, er.name)
+                    let es_l = std.meta.local(mut b, es_name)
+                    steps.push(std.meta.Step.Do { expr: da_call(mut b, u.push_error, [], [da_inout(es_l), da_move(en)]) })
+                }
+                let on = da_str(mut b, lf.op_name)
+                let me = da_enum(mut b, u.method_enum, lf.method_variant, [])
+                let pe = da_str(mut b, lf.path)
+                let se = da_u16(mut b, lf.status)
+                let sm = da_str(mut b, lf.summary)
+                let pb = da_bool(mut b, lf.is_public)
+                let hm = da_bool(mut b, lf.has_max_body)
+                let mv = da_u64(mut b, lf.max_body)
+                let mb = da_call(mut b, u.opt_u64, [], [da_read(hm), da_read(mv)])
+                let rk = da_enum(mut b, u.route_kind, lf.route_kind, [])
+                let bp = da_emit_body_plan(mut b, u, lf.body_plan_kind, lf.has_max_body, lf.max_body)
+                let ec = da_enum(mut b, u.param_encoding, lf.encoding, [])
+                let psl = std.meta.local(mut b, ps_name)
+                let rt = da_str(mut b, lf.resp_type_name)
+                let esl = std.meta.local(mut b, es_name)
+                let ep = da_call(mut b, u.make_endpoint, [], [
+                    da_move(on), da_read(me), da_move(pe), da_read(se), da_move(sm), da_read(pb),
+                    da_read(mb), da_read(rk), da_read(bp), da_read(ec), da_move(psl), da_move(rt), da_move(esl),
+                ])
+                let out_p = std.meta.param(mut b, 1u32)
+                let pre_p = std.meta.param(mut b, 0u32)
+                steps.push(std.meta.Step.Do { expr: da_call(mut b, u.push_endpoint, [], [da_inout(out_p), da_read(pre_p), da_move(ep)]) })
+            },
+            ApiOpRef.Mount { index } => {
+                let m = plan.mounts[index]
+                let pre_p = std.meta.param(mut b, 0u32)
+                let mp_e = da_str(mut b, m.path)
+                let out_p = std.meta.param(mut b, 1u32)
+                steps.push(std.meta.Step.Do {
+                    expr: da_call(mut b, u.mount_endpoints, [m.child_routes_ty], [da_read(pre_p), da_read(mp_e), da_inout(out_p)]),
+                })
+            },
+        }
+    }
+    let unit_e = da_unit(mut b)
+    da_fold(mut b, move steps, unit_e)
+}
+
+/// Returns the argument expression for a URL parameter: parameter `idx` on `Url.<op>` or the
+/// pattern binding `api_u_<name>` inside `Url.of`.
+priv fn da_url_arg_expr(mut b: std.meta.Builder, name: str, param_idx: Option<u32>) -> std.meta.Expr {
+    match param_idx {
+        Option.Some(idx) => std.meta.param(mut b, idx),
+        Option.None => std.meta.local(mut b, "api_u_${name}"),
+    }
+}
+
+/// Emits the URL-rendering expression shared by `{T}.Http.Url.of` and `{T}.Http.Url.<op>` for a leaf.
+priv fn da_emit_leaf_url_expr(
+    mut b: std.meta.Builder,
+    u: ApiUses,
+    t: ApiTypes,
+    lf: ApiLeafPlan,
+    param_indices: Vec<Option<u32>>,
+) -> std.meta.Expr {
+    let steps: Vec<std.meta.Step> = [
+        std.meta.Step.Let { name: "api_rp", ty: t.str_ty, value: da_call(mut b, u.url_new, [], []) },
+    ]
+    for part in lf.parsed.parts {
+        let rp_l = std.meta.local(mut b, "api_rp")
+        match part {
+            ApiPathPart.Lit { text } => {
+                let te = da_str(mut b, text)
+                steps.push(std.meta.Step.Do { expr: da_call(mut b, u.url_lit, [], [da_inout(rp_l), da_read(te)]) })
+            },
+            ApiPathPart.Param { name } => {
+                let pty: std.meta.Ty = t.str_ty
+                let pi: u64 = 0u64
+                for i in 0u64..lf.params.len() {
+                    if lf.params[i].name == name {
+                        pty = lf.params[i].ty
+                        pi = i
+                        break
+                    }
+                }
+                let vl = da_url_arg_expr(mut b, name, param_indices[pi])
+                steps.push(std.meta.Step.Do { expr: da_call(mut b, u.url_param, [pty], [da_inout(rp_l), da_read(vl)]) })
+            },
+            ApiPathPart.Wildcard { name } => {
+                let pty: std.meta.Ty = t.str_ty
+                let pi: u64 = 0u64
+                for i in 0u64..lf.params.len() {
+                    if lf.params[i].name == name {
+                        pty = lf.params[i].ty
+                        pi = i
+                        break
+                    }
+                }
+                let vl = da_url_arg_expr(mut b, name, param_indices[pi])
+                steps.push(std.meta.Step.Do { expr: da_call(mut b, u.url_wildcard, [pty], [da_inout(rp_l), da_read(vl)]) })
+            },
+        }
+    }
+    let u_p = std.meta.param(mut b, 0u32)
+    let pfx_e = da_field(mut b, u_p, "prefix")
+    let rp_e = std.meta.local(mut b, "api_rp")
+    let joined = da_call(mut b, u.url_join, [], [da_read(pfx_e), da_read(rp_e)])
+    steps.push(std.meta.Step.Let { name: "api_out", ty: t.str_ty, value: joined })
+    let has_q = for p in lf.params {
+        if da_is_query_source(p.source) { break true }
+    } else { false }
+    if has_q {
+        steps.push(std.meta.Step.Let { name: "api_qs", ty: t.str_ty, value: da_call(mut b, u.url_new, [], []) })
+        steps.push(std.meta.Step.Let { name: "api_hq", ty: t.bool_ty, value: da_bool(mut b, false) })
+        for pi in 0u64..lf.params.len() {
+            let p = lf.params[pi]
+            match p.source {
+                ApiParamSource.Query { key, kind, inner_ty, .. } => {
+                    let ke = da_str(mut b, key)
+                    let vl = da_url_arg_expr(mut b, p.name, param_indices[pi])
+                    let ql = std.meta.local(mut b, "api_qs")
+                    let hl = std.meta.local(mut b, "api_hq")
+                    let wfn = match kind {
+                        .Req => u.q_write_req,
+                        .Opt => u.q_write_opt,
+                        .Many => u.q_write_vec,
+                    }
+                    steps.push(std.meta.Step.Do { expr: da_call(mut b, wfn, [inner_ty], [da_read(ke), da_read(vl), da_inout(ql), da_inout(hl)]) })
+                },
+                ApiParamSource.QueryStruct => {
+                    let vl = da_url_arg_expr(mut b, p.name, param_indices[pi])
+                    let ql = std.meta.local(mut b, "api_qs")
+                    let hl = std.meta.local(mut b, "api_hq")
+                    steps.push(std.meta.Step.Do { expr: da_call(mut b, u.url_query_struct, [p.ty], [da_read(vl), da_inout(ql), da_inout(hl)]) })
+                },
+                _ => (),
+            }
+        }
+        let ol = std.meta.local(mut b, "api_out")
+        let ql = std.meta.local(mut b, "api_qs")
+        steps.push(std.meta.Step.Do { expr: da_call(mut b, u.url_append_query, [], [da_inout(ol), da_read(ql)]) })
+    }
+    let tail = std.meta.local(mut b, "api_out")
+    da_fold(mut b, move steps, tail)
+}
+
+/// Emits the mount-prefix URL expression shared by `{T}.Http.Url.of` and `{T}.Http.Url.<op>`.
+priv fn da_emit_mount_url_expr(
+    mut b: std.meta.Builder,
+    u: ApiUses,
+    t: ApiTypes,
+    m: ApiMountPlan,
+    param_indices: Vec<Option<u32>>,
+    rest_idx: Option<u32>,
+) -> std.meta.Expr {
+    let steps: Vec<std.meta.Step> = [
+        std.meta.Step.Let { name: "api_rp", ty: t.str_ty, value: da_call(mut b, u.url_new, [], []) },
+    ]
+    for part in m.parsed.parts {
+        let rp_l = std.meta.local(mut b, "api_rp")
+        match part {
+            ApiPathPart.Lit { text } => {
+                let te = da_str(mut b, text)
+                steps.push(std.meta.Step.Do { expr: da_call(mut b, u.url_lit, [], [da_inout(rp_l), da_read(te)]) })
+            },
+            ApiPathPart.Param { name } => {
+                let pty: std.meta.Ty = t.str_ty
+                let pi: u64 = 0u64
+                for i in 0u64..m.params.len() {
+                    if !m.params[i].is_cursor && m.params[i].name == name {
+                        pty = m.params[i].ty
+                        pi = i
+                        break
+                    }
+                }
+                let vl = da_url_arg_expr(mut b, name, param_indices[pi])
+                steps.push(std.meta.Step.Do { expr: da_call(mut b, u.url_param, [pty], [da_inout(rp_l), da_read(vl)]) })
+            },
+            ApiPathPart.Wildcard { .. } => (),
+        }
+    }
+    let u_p = std.meta.param(mut b, 0u32)
+    let pfx_e = da_field(mut b, u_p, "prefix")
+    let rp_e = std.meta.local(mut b, "api_rp")
+    let base = da_call(mut b, u.url_join, [], [da_read(pfx_e), da_read(rp_e)])
+    steps.push(std.meta.Step.Let { name: "api_mb", ty: t.str_ty, value: base })
+    let mbl = std.meta.local(mut b, "api_mb")
+    let rl = da_url_arg_expr(mut b, "rest", rest_idx)
+    let tail = da_call(mut b, u.url_join_mount, [], [da_read(mbl), da_read(rl)])
+    da_fold(mut b, move steps, tail)
+}
+
+priv fn da_emit_url_of_body(mut b: std.meta.Builder, u: ApiUses, t: ApiTypes, plan: ApiServicePlan) -> std.meta.Expr {
+    let route_enum_def = std.meta.emitted_def(API_ITEM_ROUTE_ENUM)
+    let arms: Vec<std.meta.MatchArm> = []
+    for entry in plan.order {
+        match entry {
+            ApiOpRef.Leaf { index } => {
+                let lf = plan.leaves[index]
+                let pfields: Vec<std.meta.PatField> = []
+                let pidx: Vec<Option<u32>> = []
+                for p in lf.params {
+                    if da_is_url_source(p.source) {
+                        let bpat = std.meta.push_pat(mut b, std.meta.PatNode.Bind { name: "api_u_${p.name}" })
+                        pfields.push(std.meta.PatField { name: p.name.clone(), pat: bpat })
+                    }
+                    pidx.push(Option<u32>.None)
+                }
+                let pat = std.meta.push_pat(mut b, std.meta.PatNode.Variant { ty: route_enum_def, variant: lf.variant_name.clone(), fields: pfields })
+                let abody = da_emit_leaf_url_expr(mut b, u, t, lf, pidx)
+                arms.push(std.meta.arm(mut b, pat, abody))
+            },
+            ApiOpRef.Mount { index } => {
+                let m = plan.mounts[index]
+                let pfields: Vec<std.meta.PatField> = []
+                let pidx: Vec<Option<u32>> = []
+                for p in m.params {
+                    if !p.is_cursor {
+                        let bpat = std.meta.push_pat(mut b, std.meta.PatNode.Bind { name: "api_u_${p.name}" })
+                        pfields.push(std.meta.PatField { name: p.name.clone(), pat: bpat })
+                    }
+                    pidx.push(Option<u32>.None)
+                }
+                let rpat = std.meta.push_pat(mut b, std.meta.PatNode.Bind { name: "api_u_rest" })
+                pfields.push(std.meta.PatField { name: "rest", pat: rpat })
+                let pat = std.meta.push_pat(mut b, std.meta.PatNode.Variant { ty: route_enum_def, variant: m.variant_name.clone(), fields: pfields })
+                let abody = da_emit_mount_url_expr(mut b, u, t, m, pidx, Option<u32>.None)
+                arms.push(std.meta.arm(mut b, pat, abody))
+            },
+        }
+    }
+    let scrut = std.meta.param(mut b, 1u32)
+    std.meta.push_expr(mut b, std.meta.ExprNode.Match { scrutinee: scrut, arms })
+}
+
+/// Emits the `{T}.Http.Url.<op>` shorthand function for one leaf or mount operation.
+priv fn da_emit_url_op(
+    mut b: std.meta.Builder,
+    u: ApiUses,
+    t: ApiTypes,
+    plan: ApiServicePlan,
+    entry: ApiOpRef,
+) -> std.meta.Item {
+    match entry {
+        ApiOpRef.Leaf { index } => {
+            let lf = plan.leaves[index]
+            let recv_name = da_fresh_leaf_param_name(lf.params, true, false, "u")
+            let params: Vec<std.meta.ParamSig> = [da_param_sig(recv_name, t.url_ty, .Read)]
+            let param_indices: Vec<Option<u32>> = []
+            let next_idx: u32 = 1u32
+            for p in lf.params {
+                if da_is_url_source(p.source) {
+                    params.push(da_param_sig(p.name, p.ty, .Read))
+                    param_indices.push(Option<u32>.Some(next_idx))
+                    next_idx += 1u32
+                } else {
+                    param_indices.push(Option<u32>.None)
+                }
+            }
+            let body = da_emit_leaf_url_expr(mut b, u, t, lf, param_indices)
+            std.meta.Item.Fn {
+                name: "${plan.short_name}.Http.Url.${lf.op_name}",
+                params,
+                return_type: t.str_ty,
+                needs: [],
+                overflow: .Default,
+                body,
+            }
+        },
+        ApiOpRef.Mount { index } => {
+            let m = plan.mounts[index]
+            let recv_name = da_fresh_mount_param_name(m.params, true, "u")
+            let params: Vec<std.meta.ParamSig> = [da_param_sig(recv_name, t.url_ty, .Read)]
+            let param_indices: Vec<Option<u32>> = []
+            let next_idx: u32 = 1u32
+            for p in m.params {
+                if !p.is_cursor {
+                    params.push(da_param_sig(p.name, p.ty, .Read))
+                    param_indices.push(Option<u32>.Some(next_idx))
+                    next_idx += 1u32
+                } else {
+                    param_indices.push(Option<u32>.None)
+                }
+            }
+            let rest_idx: u32 = next_idx
+            params.push(da_param_sig("rest", t.str_ty, .Read))
+            let body = da_emit_mount_url_expr(mut b, u, t, m, param_indices, Option<u32>.Some(rest_idx))
+            std.meta.Item.Fn {
+                name: "${plan.short_name}.Http.Url.${m.op_name}",
+                params,
+                return_type: t.str_ty,
+                needs: [],
+                overflow: .Default,
+                body,
+            }
+        },
+    }
+}
+
+/// Emits the `{T}.Http.Client.<op>` typed client method for one leaf or mount operation.
+priv fn da_emit_client_op(
+    mut b: std.meta.Builder,
+    u: ApiUses,
+    t: ApiTypes,
+    plan: ApiServicePlan,
+    entry: ApiOpRef,
+    url_op_item: u64,
+) -> std.meta.Item {
+    match entry {
+        ApiOpRef.Mount { index } => {
+            let m = plan.mounts[index]
+            let recv_name = da_fresh_mount_param_name(m.params, false, "c")
+            let params: Vec<std.meta.ParamSig> = [da_param_sig(recv_name, t.client_ty, .Read)]
+            let prefix_e = da_str(mut b, "")
+            let url_struct = da_struct(mut b, std.meta.emitted_def(API_ITEM_URL_STRUCT), [
+                std.meta.FieldInit { name: "prefix", value: prefix_e },
+            ])
+            let url_args: Vec<std.meta.CallArg> = [da_read(url_struct)]
+            let next_idx: u32 = 1u32
+            for p in m.params {
+                if !p.is_cursor {
+                    params.push(da_param_sig(p.name, p.ty, .Read))
+                    url_args.push(da_read(std.meta.param(mut b, next_idx)))
+                    next_idx += 1u32
+                }
+            }
+            let rest_e = da_str(mut b, "")
+            url_args.push(da_read(rest_e))
+            let mount_path = da_call(mut b, std.meta.emitted_def(url_op_item), [], move url_args)
+            let c_base = da_field(mut b, std.meta.param(mut b, 0u32), "base")
+            let body = da_call(mut b, u.client_mount_base, [], [da_read(c_base), da_read(mount_path)])
+            std.meta.Item.Fn {
+                name: "${plan.short_name}.Http.Client.${m.op_name}",
+                params,
+                return_type: t.str_ty,
+                needs: [],
+                overflow: .Default,
+                body,
+            }
+        },
+        ApiOpRef.Leaf { index } => {
+            let lf = plan.leaves[index]
+            let has_raw_body: bool = false
+            let has_json_body: bool = false
+            let has_form_body: bool = false
+            for p in lf.params {
+                match p.source {
+                    ApiParamSource.RawBodySlice | ApiParamSource.RawBodyVec => has_raw_body = true,
+                    ApiParamSource.Body => has_json_body = true,
+                    ApiParamSource.Form => has_form_body = true,
+                    _ => (),
+                }
+            }
+            let included: Vec<bool> = []
+            for p in lf.params {
+                let inc: bool = da_client_param_included(p.source, has_raw_body)
+                included.push(inc)
+            }
+            let recv_name = da_fresh_leaf_param_name(lf.params, false, has_raw_body, "c")
+            let params: Vec<std.meta.ParamSig> = [da_param_sig(recv_name, t.client_ty, .Read)]
+            let param_indices: Vec<Option<u32>> = []
+            let prefix_e = da_str(mut b, "")
+            let url_struct = da_struct(mut b, std.meta.emitted_def(API_ITEM_URL_STRUCT), [
+                std.meta.FieldInit { name: "prefix", value: prefix_e },
+            ])
+            let url_args: Vec<std.meta.CallArg> = [da_read(url_struct)]
+            let next_idx: u32 = 1u32
+            for pi in 0u64..lf.params.len() {
+                let p = lf.params[pi]
+                if included[pi] {
+                    if da_is_url_source(p.source) {
+                        url_args.push(da_read(std.meta.param(mut b, next_idx)))
+                    }
+                    params.push(da_param_sig(p.name, p.ty, .Read))
+                    param_indices.push(Option<u32>.Some(next_idx))
+                    next_idx += 1u32
+                } else {
+                    param_indices.push(Option<u32>.None)
+                }
+            }
+            let steps: Vec<std.meta.Step> = []
+            let url_call = da_call(mut b, std.meta.emitted_def(url_op_item), [], move url_args)
+            steps.push(std.meta.Step.Let { name: "api_path", ty: t.str_ty, value: url_call })
+
+            let method_e = da_enum(mut b, u.method_enum, lf.method_variant, [])
+            let c_base = da_field(mut b, std.meta.param(mut b, 0u32), "base")
+            let path_l = std.meta.local(mut b, "api_path")
+            let req_call = da_call(mut b, u.client_request, [], [da_read(method_e), da_read(c_base), da_read(path_l)])
+            steps.push(std.meta.Step.Let { name: "api_req_0", ty: t.client_req_ty, value: da_prop(mut b, req_call) })
+            let cur_req: str = "api_req_0"
+            let req_seq: u64 = 0u64
+
+            for pi in 0u64..lf.params.len() {
+                let p = lf.params[pi]
+                match p.source {
+                    ApiParamSource.Header { name, optional, inner_ty } => {
+                        let idx: u32 = match param_indices[pi] {
+                            Option.Some(v) => v,
+                            Option.None => 0u32,
+                        }
+                        req_seq += 1u64
+                        let next_req: str = std.meta.numbered("api_req_", req_seq)
+                        let hfn = if optional { u.client_header_opt } else { u.client_header_req }
+                        let cur_l = std.meta.local(mut b, cur_req)
+                        let name_e = da_str(mut b, name)
+                        let val_e = std.meta.param(mut b, idx)
+                        let call_e = da_call(mut b, hfn, [inner_ty], [da_move(cur_l), da_read(name_e), da_read(val_e)])
+                        steps.push(std.meta.Step.Let { name: next_req.clone(), ty: t.client_req_ty, value: da_prop(mut b, call_e) })
+                        cur_req = next_req
+                    },
+                    _ => (),
+                }
+            }
+            for pi in 0u64..lf.params.len() {
+                let p = lf.params[pi]
+                match p.source {
+                    ApiParamSource.Cookie { name, optional, inner_ty } => {
+                        let idx: u32 = match param_indices[pi] {
+                            Option.Some(v) => v,
+                            Option.None => 0u32,
+                        }
+                        req_seq += 1u64
+                        let next_req: str = std.meta.numbered("api_req_", req_seq)
+                        let cfn = if optional { u.client_cookie_opt } else { u.client_cookie_req }
+                        let cur_l = std.meta.local(mut b, cur_req)
+                        let name_e = da_str(mut b, name)
+                        let val_e = std.meta.param(mut b, idx)
+                        let call_e = da_call(mut b, cfn, [inner_ty], [da_move(cur_l), da_read(name_e), da_read(val_e)])
+                        steps.push(std.meta.Step.Let { name: next_req.clone(), ty: t.client_req_ty, value: da_prop(mut b, call_e) })
+                        cur_req = next_req
+                    },
+                    _ => (),
+                }
+            }
+            let raw_slice_idx: Option<u64> = Option.None
+            let raw_vec_idx: Option<u64> = Option.None
+            let body_idx: Option<u64> = Option.None
+            let form_idx: Option<u64> = Option.None
+            for pi in 0u64..lf.params.len() {
+                match lf.params[pi].source {
+                    ApiParamSource.RawBodySlice => raw_slice_idx = Option.Some(pi),
+                    ApiParamSource.RawBodyVec => raw_vec_idx = Option.Some(pi),
+                    ApiParamSource.Body => body_idx = Option.Some(pi),
+                    ApiParamSource.Form => form_idx = Option.Some(pi),
+                    _ => (),
+                }
+            }
+            let raw_idx: Option<u64> = match raw_slice_idx {
+                Option.Some(bi) => Option.Some(bi),
+                Option.None => raw_vec_idx,
+            }
+            if raw_idx is Option.Some(bi) {
+                let idx: u32 = match param_indices[bi] {
+                    Option.Some(v) => v,
+                    Option.None => 0u32,
+                }
+                let default_ct: str = if has_json_body {
+                    "application/json"
+                } else if has_form_body {
+                    "application/x-www-form-urlencoded"
+                } else {
+                    "application/octet-stream"
+                }
+                let body_fn = if raw_slice_idx is Option.Some(_) {
+                    u.client_body_slice
+                } else {
+                    u.client_body_vec
+                }
+                req_seq += 1u64
+                let next_req: str = std.meta.numbered("api_req_", req_seq)
+                let cur_l = std.meta.local(mut b, cur_req)
+                let val_e = std.meta.param(mut b, idx)
+                let ct_e = da_str(mut b, default_ct)
+                let call_e = da_call(mut b, body_fn, [], [da_move(cur_l), da_read(val_e), da_read(ct_e)])
+                steps.push(std.meta.Step.Let { name: next_req.clone(), ty: t.client_req_ty, value: da_prop(mut b, call_e) })
+                cur_req = next_req
+            } else if body_idx is Option.Some(bi) {
+                let idx: u32 = match param_indices[bi] {
+                    Option.Some(v) => v,
+                    Option.None => 0u32,
+                }
+                req_seq += 1u64
+                let next_req: str = std.meta.numbered("api_req_", req_seq)
+                let pty: std.meta.Ty = lf.params[bi].ty
+                let cur_l = std.meta.local(mut b, cur_req)
+                let val_e = std.meta.param(mut b, idx)
+                let call_e = da_call(mut b, u.client_body_json, [pty], [da_move(cur_l), da_read(val_e)])
+                steps.push(std.meta.Step.Let { name: next_req.clone(), ty: t.client_req_ty, value: call_e })
+                cur_req = next_req
+            } else if form_idx is Option.Some(bi) {
+                let idx: u32 = match param_indices[bi] {
+                    Option.Some(v) => v,
+                    Option.None => 0u32,
+                }
+                req_seq += 1u64
+                let next_req: str = std.meta.numbered("api_req_", req_seq)
+                let pty: std.meta.Ty = lf.params[bi].ty
+                let cur_l = std.meta.local(mut b, cur_req)
+                let val_e = std.meta.param(mut b, idx)
+                let call_e = da_call(mut b, u.client_body_form, [pty], [da_move(cur_l), da_read(val_e)])
+                steps.push(std.meta.Step.Let { name: next_req.clone(), ty: t.client_req_ty, value: da_prop(mut b, call_e) })
+                cur_req = next_req
+            }
+
+            let send_call = da_prop(mut b, da_call(mut b, u.client_send, [], [da_move(std.meta.local(mut b, cur_req))]))
+            let ret_ty: std.meta.Ty = if lf.ret_kind is ApiRetKind.Response { t.client_resp_ty } else { lf.ret_ty }
+            let tail: std.meta.Expr = if lf.ret_kind is ApiRetKind.Response {
+                send_call
+            } else {
+                steps.push(std.meta.Step.Let { name: "api_resp", ty: t.client_resp_ty, value: send_call })
+                let (recv_fn, recv_args): (std.meta.Def, Vec<std.meta.Ty>) = match lf.ret_kind {
+                    ApiRetKind.Unit => (u.client_recv_empty, []),
+                    ApiRetKind.Str => (u.client_recv_text, []),
+                    ApiRetKind.Bytes => (u.client_recv_bytes, []),
+                    ApiRetKind.Json => (u.client_recv_json, [lf.ret_ty]),
+                    ApiRetKind.WithUnit { .. } => (u.client_recv_with_empty, []),
+                    ApiRetKind.WithStr => (u.client_recv_with_text, []),
+                    ApiRetKind.WithBytes => (u.client_recv_with_bytes, []),
+                    ApiRetKind.WithJson { inner } => (u.client_recv_with_json, [inner]),
+                    ApiRetKind.Response => (u.client_recv_empty, []),
+                }
+                let rl = std.meta.local(mut b, "api_resp")
+                da_prop(mut b, da_call(mut b, recv_fn, move recv_args, [da_move(rl)]))
+            }
+            let body = da_fold(mut b, move steps, tail)
+            std.meta.Item.Fn {
+                name: "${plan.short_name}.Http.Client.${lf.op_name}",
+                params,
+                return_type: ret_ty,
+                needs: [t.call_ty],
+                overflow: .Default,
+                body,
+            }
+        },
+    }
+}
+
+priv fn da_rebuild_err_fields(
+    mut b: std.meta.Builder,
+    ty: std.meta.Def,
+    has_variant: bool,
+    variant: str,
+    fields: Vec<std.meta.Field>,
+) -> (Vec<std.meta.PatField>, std.meta.Expr) {
+    let pfields: Vec<std.meta.PatField> = []
+    let is_tuple: bool = fields.len() > 0u64 && fields[0u64].name.len() > 0u64
+        && fields[0u64].name.byte(0u64) >= '0' && fields[0u64].name.byte(0u64) <= '9'
+    if is_tuple {
+        let args: Vec<std.meta.CallArg> = []
+        for k in 0u64..fields.len() {
+            let f = fields[k]
+            let bname = std.meta.numbered("api_ef_", k)
+            let loc = std.meta.local(mut b, bname)
+            let pat = std.meta.push_pat(mut b, std.meta.PatNode.Bind { name: move bname })
+            pfields.push(std.meta.PatField { name: f.name.clone(), pat })
+            args.push(da_move(loc))
+        }
+        let ctor = if has_variant {
+            da_member_call(mut b, ty, variant, [], move args)
+        } else {
+            da_call(mut b, ty, [], move args)
+        }
+        return (pfields, ctor)
+    }
+    let inits: Vec<std.meta.FieldInit> = []
+    for k in 0u64..fields.len() {
+        let f = fields[k]
+        let bname = std.meta.numbered("api_ef_", k)
+        let loc = std.meta.local(mut b, bname)
+        let pat = std.meta.push_pat(mut b, std.meta.PatNode.Bind { name: move bname })
+        pfields.push(std.meta.PatField { name: f.name.clone(), pat })
+        inits.push(std.meta.FieldInit { name: f.name.clone(), value: loc })
+    }
+    let expr = if has_variant {
+        da_enum(mut b, ty, variant, move inits)
+    } else {
+        da_struct(mut b, ty, move inits)
+    }
+    (pfields, expr)
+}
+
+priv fn da_wrap_call_errors(
+    mut b: std.meta.Builder,
+    u: ApiUses,
+    body: std.meta.Expr,
+    answers: bool,
+    errors: Vec<ApiErrPlan>,
+) -> std.meta.Expr {
+    if !answers && errors.len() == 0u64 { return body }
+    let arms: Vec<std.meta.MatchArm> = []
+    if answers {
+        let ab = std.meta.push_pat(mut b, std.meta.PatNode.Bind { name: "api_ans" })
+        let ap = std.meta.push_pat(mut b, std.meta.PatNode.Struct { ty: u.answered_ty, fields: [std.meta.PatField { name: "answer", pat: ab }] })
+        let ans_l = std.meta.local(mut b, "api_ans")
+        arms.push(std.meta.arm(mut b, ap, ans_l))
+    }
+    for i in 0u64..errors.len() {
+        let er = errors[i]
+        let ety = da_named(mut b, er.def, [])
+        if i + 1u64 == errors.len() {
+            let pat = std.meta.push_pat(mut b, std.meta.PatNode.Bind { name: "api_err" })
+            let ev = std.meta.local(mut b, "api_err")
+            let resp = da_call(mut b, u.err_resp, [ety], [da_read(ev)])
+            arms.push(std.meta.arm(mut b, pat, resp))
+        } else {
+            match er.shape {
+                ApiErrShape.Struct { fields } => {
+                    let (pf, ev) = da_rebuild_err_fields(mut b, er.def, false, "", fields)
+                    let pat = std.meta.push_pat(mut b, std.meta.PatNode.Struct { ty: er.def, fields: pf })
+                    let rc = da_call(mut b, u.err_resp, [ety], [da_read(ev)])
+                    arms.push(std.meta.arm(mut b, pat, rc))
+                },
+                ApiErrShape.Enum { variants } => {
+                    for v in variants {
+                        let (pf, ev) = da_rebuild_err_fields(mut b, er.def, true, v.name, v.fields)
+                        let pat = std.meta.push_pat(mut b, std.meta.PatNode.Variant { ty: er.def, variant: v.name.clone(), fields: pf })
+                        let rc = da_call(mut b, u.err_resp, [ety], [da_read(ev)])
+                        arms.push(std.meta.arm(mut b, pat, rc))
+                    }
+                },
+            }
+        }
+    }
+    std.meta.push_expr(mut b, std.meta.ExprNode.Try { body, arms, pass_on: false })
+}
+
+priv fn da_wrap_answered(mut b: std.meta.Builder, u: ApiUses, body: std.meta.Expr) -> std.meta.Expr {
+    let ab = std.meta.push_pat(mut b, std.meta.PatNode.Bind { name: "api_ans_x" })
+    let ap = std.meta.push_pat(mut b, std.meta.PatNode.Struct { ty: u.answered_ty, fields: [std.meta.PatField { name: "answer", pat: ab }] })
+    let ans_xl = std.meta.local(mut b, "api_ans_x")
+    let arm = std.meta.arm(mut b, ap, ans_xl)
+    std.meta.push_expr(mut b, std.meta.ExprNode.Try { body, arms: [arm], pass_on: false })
+}
+
+priv fn da_call_arg_for(convention: std.meta.Convention, expr: std.meta.Expr) -> std.meta.CallArg {
+    if std.meta.is_inout(convention) { da_inout(expr) }
+    else if std.meta.is_read(convention) { da_read(expr) }
+    else { da_move(expr) }
+}
+
+priv fn da_emit_leaf_arm(mut b: std.meta.Builder, target: std.meta.Def, u: ApiUses, t: ApiTypes, lf: ApiLeafPlan) -> std.meta.Expr {
+    let steps: Vec<std.meta.Step> = []
+    let fallible: bool = false
+    let needs_query = for p in lf.params {
+        if da_is_query_source(p.source) { break true }
+    } else { false }
+    if needs_query {
+        fallible = true
+        let rp = da_p0_req(mut b)
+        let qp_c = da_call(mut b, u.query_pairs, [], [da_read(rp)])
+        let qp = da_prop(mut b, qp_c)
+        steps.push(std.meta.Step.Let { name: "api_qp", ty: t.pairs_ty, value: qp })
+    }
+    let call_args: Vec<std.meta.CallArg> = []
+    let allow_enc = lf.encoding == "Encoded"
+    for pi in 0u64..lf.params.len() {
+        let p = lf.params[pi]
+        match p.source {
+            ApiParamSource.Path { slot, wildcard, affix } => {
+                fallible = true
+                let rp = da_p0_req(mut b)
+                let po = da_p0_tbl_field(mut b, "param_offset")
+                let se = da_u64(mut b, slot)
+                let pm_var: str = if wildcard { "Wildcard" } else if allow_enc && !affix { "SegmentEncoded" } else { "SegmentStrict" }
+                let pme = da_enum(mut b, u.path_mode, pm_var, [])
+                let vc = da_call(mut b, u.path_param, [p.ty], [da_read(rp), da_read(po), da_read(se), da_read(pme)])
+                let v = da_prop(mut b, vc)
+                let lname = std.meta.numbered("api_p_", pi)
+                let loc = std.meta.local(mut b, lname)
+                steps.push(std.meta.Step.Let { name: move lname, ty: p.ty, value: v })
+                call_args.push(da_call_arg_for(p.convention, loc))
+            },
+            ApiParamSource.Query { key, kind, inner_ty, last_wins } => {
+                fallible = true
+                let qpl = std.meta.local(mut b, "api_qp")
+                let ke = da_str(mut b, key)
+                let c = match kind {
+                    .Req => { let lw = da_bool(mut b, last_wins); da_call(mut b, u.query_req, [inner_ty], [da_read(qpl), da_read(ke), da_read(lw)]) },
+                    .Opt => { let lw = da_bool(mut b, last_wins); da_call(mut b, u.query_opt, [inner_ty], [da_read(qpl), da_read(ke), da_read(lw)]) },
+                    .Many => da_call(mut b, u.query_vec, [inner_ty], [da_read(qpl), da_read(ke)]),
+                }
+                let pv = da_prop(mut b, c)
+                let lname = std.meta.numbered("api_p_", pi)
+                let loc = std.meta.local(mut b, lname)
+                steps.push(std.meta.Step.Let { name: move lname, ty: p.ty, value: pv })
+                call_args.push(da_call_arg_for(p.convention, loc))
+            },
+            ApiParamSource.QueryStruct => {
+                fallible = true
+                let qpl = std.meta.local(mut b, "api_qp")
+                let c = da_call(mut b, u.query_struct, [p.ty], [da_read(qpl)])
+                let pv = da_prop(mut b, c)
+                let lname = std.meta.numbered("api_p_", pi)
+                let loc = std.meta.local(mut b, lname)
+                steps.push(std.meta.Step.Let { name: move lname, ty: p.ty, value: pv })
+                call_args.push(da_call_arg_for(p.convention, loc))
+            },
+            ApiParamSource.Header { name, optional, inner_ty } => {
+                fallible = true
+                let rp = da_p0_req(mut b)
+                let ne = da_str(mut b, name)
+                let hfn = if optional { u.header_opt } else { u.header_req }
+                let c = da_call(mut b, hfn, [inner_ty], [da_read(rp), da_read(ne)])
+                let pv = da_prop(mut b, c)
+                let lname = std.meta.numbered("api_p_", pi)
+                let loc = std.meta.local(mut b, lname)
+                steps.push(std.meta.Step.Let { name: move lname, ty: p.ty, value: pv })
+                call_args.push(da_call_arg_for(p.convention, loc))
+            },
+            ApiParamSource.Cookie { name, optional, inner_ty } => {
+                fallible = true
+                let rp = da_p0_req(mut b)
+                let ne = da_str(mut b, name)
+                let cfn = if optional { u.cookie_opt } else { u.cookie_req }
+                let c = da_call(mut b, cfn, [inner_ty], [da_read(rp), da_read(ne)])
+                let pv = da_prop(mut b, c)
+                let lname = std.meta.numbered("api_p_", pi)
+                let loc = std.meta.local(mut b, lname)
+                steps.push(std.meta.Step.Let { name: move lname, ty: p.ty, value: pv })
+                call_args.push(da_call_arg_for(p.convention, loc))
+            },
+            ApiParamSource.Body => {
+                fallible = true
+                let rp = da_p0_req(mut b)
+                let c = da_call(mut b, u.body_json, [p.ty], [da_read(rp)])
+                let pv = da_prop(mut b, c)
+                let lname = std.meta.numbered("api_p_", pi)
+                let loc = std.meta.local(mut b, lname)
+                steps.push(std.meta.Step.Let { name: move lname, ty: p.ty, value: pv })
+                call_args.push(da_call_arg_for(p.convention, loc))
+            },
+            ApiParamSource.Form => {
+                fallible = true
+                let rp = da_p0_req(mut b)
+                let c = da_call(mut b, u.body_form, [p.ty], [da_read(rp)])
+                let pv = da_prop(mut b, c)
+                let lname = std.meta.numbered("api_p_", pi)
+                let loc = std.meta.local(mut b, lname)
+                steps.push(std.meta.Step.Let { name: move lname, ty: p.ty, value: pv })
+                call_args.push(da_call_arg_for(p.convention, loc))
+            },
+            ApiParamSource.RawBodyVec => {
+                let rp = da_p0_req(mut b)
+                let c = da_call(mut b, u.body_raw_vec, [], [da_read(rp)])
+                let lname = std.meta.numbered("api_p_", pi)
+                let loc = std.meta.local(mut b, lname)
+                steps.push(std.meta.Step.Let { name: move lname, ty: p.ty, value: c })
+                call_args.push(da_call_arg_for(p.convention, loc))
+            },
+            ApiParamSource.RawBodySlice => {
+                let rp = da_p0_req(mut b)
+                let c = da_call(mut b, u.req_body_bytes, [], [da_read(rp)])
+                call_args.push(da_read(c))
+            },
+            ApiParamSource.RequestRef { mutable } => {
+                let rp = da_p0_req(mut b)
+                call_args.push(if mutable { da_inout(rp) } else { da_read(rp) })
+            },
+            ApiParamSource.RequestHeadVal => {
+                let rp = da_p0_req(mut b)
+                let c = da_call(mut b, u.req_head, [], [da_read(rp)])
+                let lname = std.meta.numbered("api_p_", pi)
+                let loc = std.meta.local(mut b, lname)
+                steps.push(std.meta.Step.Let { name: move lname, ty: p.ty, value: c })
+                call_args.push(da_call_arg_for(p.convention, loc))
+            },
+        }
+    }
+
+    let raw_call = da_member_call(mut b, target, lf.op_name, [], move call_args)
+    let op_call = if lf.answers || lf.errors.len() > 0u64 { da_prop(mut b, raw_call) } else { raw_call }
+    let st_e = da_u16(mut b, lf.status)
+    let rv = std.meta.local(mut b, "api_rv")
+    let encoded = match lf.ret_kind {
+        ApiRetKind.Unit => da_call(mut b, u.resp_empty, [], [da_read(st_e)]),
+        ApiRetKind.Str => da_call(mut b, u.resp_text, [], [da_read(st_e), da_move(rv)]),
+        ApiRetKind.Bytes => da_call(mut b, u.resp_bytes, [], [da_read(st_e), da_move(rv)]),
+        ApiRetKind.Response => rv,
+        ApiRetKind.Json => da_call(mut b, u.resp_json, [lf.ret_ty], [da_read(st_e), da_read(rv)]),
+        ApiRetKind.WithUnit { inner } => da_call(mut b, u.with_empty, [inner], [da_move(rv)]),
+        ApiRetKind.WithStr => da_call(mut b, u.with_text, [], [da_move(rv)]),
+        ApiRetKind.WithBytes => da_call(mut b, u.with_bytes, [], [da_move(rv)]),
+        ApiRetKind.WithJson { inner } => da_call(mut b, u.with_json, [inner], [da_move(rv)]),
+    }
+    let call_body = da_let(mut b, "api_rv", lf.ret_ty, op_call, encoded)
+    let wrapped_call = da_wrap_call_errors(mut b, u, call_body, lf.answers, lf.errors)
+    let full = da_fold(mut b, move steps, wrapped_call)
+    if fallible { da_wrap_answered(mut b, u, full) } else { full }
+}
+
+priv fn da_emit_mount_branch(mut b: std.meta.Builder, target: std.meta.Def, u: ApiUses, t: ApiTypes, m: ApiMountPlan) -> std.meta.Expr {
+    let steps: Vec<std.meta.Step> = []
+    let fallible: bool = false
+    let call_args: Vec<std.meta.CallArg> = []
+    for pi in 0u64..m.params.len() {
+        let p = m.params[pi]
+        if p.is_cursor {
+            call_args.push(da_inout(std.meta.local(mut b, "api_cat")))
+        } else {
+            fallible = true
+            let lname = std.meta.numbered("api_mp_", pi)
+            let rp = da_p0_req(mut b)
+            let po = da_p0_tbl_field(mut b, "param_offset")
+            let se = da_u64(mut b, p.slot)
+            let pme = da_enum(mut b, u.path_mode, "SegmentStrict", [])
+            let vc = da_call(mut b, u.path_param, [p.ty], [da_read(rp), da_read(po), da_read(se), da_read(pme)])
+            let v = da_prop(mut b, vc)
+            let loc = std.meta.local(mut b, lname)
+            steps.push(std.meta.Step.Let { name: move lname, ty: p.ty, value: v })
+            call_args.push(da_call_arg_for(p.convention, loc))
+        }
+    }
+    let tbl_field = da_p0_tbl_field(mut b, "${m.field_prefix}_table")
+    let swapped = da_call(mut b, u.swap_table, [m.child_routes_ty], [da_inout(tbl_field)])
+    steps.push(std.meta.Step.Let { name: "api_ct", ty: m.child_routes_ty, value: swapped })
+    let child_at_ty = da_named(mut b, u.at_ty, [m.child_routes_ty])
+    let req_place = da_p0_req(mut b)
+    let ct_l = std.meta.local(mut b, "api_ct")
+    let taken = da_call(mut b, u.take_at, [m.child_routes_ty], [da_inout(req_place), da_move(ct_l)])
+    steps.push(std.meta.Step.Let { name: "api_cat", ty: child_at_ty, value: taken })
+
+    let raw_call = da_member_call(mut b, target, m.op_name, [], move call_args)
+    let op_call = if m.answers || m.errors.len() > 0u64 { da_prop(mut b, raw_call) } else { raw_call }
+    let call_res = da_wrap_call_errors(mut b, u, op_call, m.answers, m.errors)
+    steps.push(std.meta.Step.Let { name: "api_mres", ty: t.resp_ty, value: call_res })
+
+    let cat_l = std.meta.local(mut b, "api_cat")
+    let unpack = da_call(mut b, u.unpack_at, [m.child_routes_ty], [da_move(cat_l)])
+    let rp_a = da_p0_req(mut b)
+    let br_l = std.meta.local(mut b, "api_br")
+    let assign_req = da_assign(mut b, rp_a, br_l)
+    let tp_a = da_p0_tbl_field(mut b, "${m.field_prefix}_table")
+    let bt_l = std.meta.local(mut b, "api_bt")
+    let assign_tbl = da_assign(mut b, tp_a, bt_l)
+    let mres_l = std.meta.local(mut b, "api_mres")
+    let restore = std.meta.push_expr(mut b, std.meta.ExprNode.Block {
+        stmts: [assign_req, assign_tbl],
+        has_tail: true,
+        tail: mres_l,
+    })
+    let pair_e = da_let_pair(mut b, unpack, "api_br", "api_bt", restore)
+    let body = da_fold(mut b, move steps, pair_e)
+    if fallible { da_wrap_answered(mut b, u, body) } else { body }
+}
+
+priv fn da_emit_handle_body(mut b: std.meta.Builder, target: std.meta.Def, u: ApiUses, t: ApiTypes, plan: ApiServicePlan) -> std.meta.Expr {
+    let rid_req = da_p0_req(mut b)
+    let rid_e = da_field(mut b, rid_req, "route_id")
+    let fb_req = da_p0_req(mut b)
+    let fallback: std.meta.Expr = da_call(mut b, u.unmatched, [], [da_read(fb_req)])
+    let mi: u64 = plan.mounts.len()
+    while mi > 0u64 {
+        mi -= 1u64
+        let m = plan.mounts[mi]
+        let id_l = std.meta.local(mut b, "api_rid")
+        let st_e = da_p0_tbl_field(mut b, "${m.field_prefix}_start")
+        let en_e = da_p0_tbl_field(mut b, "${m.field_prefix}_end")
+        let cond = da_call(mut b, u.in_range, [], [da_read(id_l), da_read(st_e), da_read(en_e)])
+        let branch = da_emit_mount_branch(mut b, target, u, t, m)
+        fallback = std.meta.push_expr(mut b, std.meta.ExprNode.If { cond, then_branch: branch, else_branch: fallback })
+    }
+
+    let body: std.meta.Expr = if plan.leaves.len() == 0u64 {
+        fallback
+    } else {
+        let arms: Vec<std.meta.MatchArm> = []
+        for lf in plan.leaves {
+            let pat = std.meta.push_pat(mut b, std.meta.PatNode.Lit { lit: std.meta.Literal.U32 { value: lf.leaf_index } })
+            let arm_body = da_emit_leaf_arm(mut b, target, u, t, lf)
+            arms.push(std.meta.arm(mut b, pat, arm_body))
+        }
+        let wc = std.meta.push_pat(mut b, std.meta.PatNode.Wildcard)
+        arms.push(std.meta.arm(mut b, wc, fallback))
+        let id_l = std.meta.local(mut b, "api_rid")
+        let base_e = da_p0_tbl_field(mut b, "base_id")
+        let cnt_e = da_u32(mut b, plan.leaves.len().to_u32())
+        let off = da_call(mut b, u.match_offset, [], [da_read(id_l), da_read(base_e), da_read(cnt_e)])
+        std.meta.push_expr(mut b, std.meta.ExprNode.Match { scrutinee: off, arms })
+    }
+    da_let(mut b, "api_rid", t.u32_ty, rid_e, body)
+}
+
+priv fn da_emit_app_layer(mut b: std.meta.Builder, u: ApiUses, t: ApiTypes, plan: ApiServicePlan) -> std.meta.Item {
+    // fn routes(mut b: RouterBuilder) fails { RouteConflict }
+    let rb_chk = std.meta.local(mut b, "b")
+    let chk_c = da_call(mut b, u.req_zero_params, [], [da_read(rb_chk)])
+    let chk_call = da_prop(mut b, chk_c)
+    let rb_l = std.meta.local(mut b, "b")
+    let z = da_u32(mut b, 0u32)
+    let reg_c = da_call(mut b, std.meta.emitted_def(API_ITEM_REGISTER_FN), [], [da_inout(rb_l), da_read(z)])
+    let reg_call = da_prop(mut b, reg_c)
+    let ru = da_unit(mut b)
+    let reg_let = da_let(mut b, "_", t.routes_pair_ty, reg_call, ru)
+    let routes_body = std.meta.push_expr(mut b, std.meta.ExprNode.Block {
+        stmts: [chk_call],
+        has_tail: true,
+        tail: reg_let,
+    })
+
+    // fn handle(mut req: Request) -> Response
+    let z32 = da_u32(mut b, 0u32)
+    let z8 = da_u8(mut b, 0u8)
+    let lay_call = da_member_call(mut b, u.api_table, "layout", [t.routes_ty], [da_read(z32), da_read(z8)])
+    let req_l = std.meta.local(mut b, "req")
+    let att_l = std.meta.local(mut b, "api_at_tbl")
+    let take_call = da_call(mut b, u.take_at, [t.routes_ty], [da_inout(req_l), da_move(att_l)])
+    let at_l1 = std.meta.local(mut b, "api_at")
+    let h_call = da_call(mut b, std.meta.emitted_def(API_ITEM_HANDLE_FN), [], [da_inout(at_l1)])
+    let at_l2 = std.meta.local(mut b, "api_at")
+    let back = da_call(mut b, u.into_request, [t.routes_ty], [da_move(at_l2)])
+    let req_p = std.meta.local(mut b, "req")
+    let restore = da_assign(mut b, req_p, back)
+    let hres_l = std.meta.local(mut b, "api_hres")
+    let h_tail = std.meta.push_expr(mut b, std.meta.ExprNode.Block {
+        stmts: [restore],
+        has_tail: true,
+        tail: hres_l,
+    })
+    let h_res = da_let(mut b, "api_hres", t.resp_ty, h_call, h_tail)
+    let h_at = da_let(mut b, "api_at", t.at_routes_ty, take_call, h_res)
+    let handle_body = da_let_pair(mut b, lay_call, "api_at_tbl", "_", h_at)
+
+    std.meta.Item.Layer {
+        name: "${plan.short_name}.Http.App",
+        params: [],
+        needs: [t.target_ty],
+        ops: [
+            std.meta.ImplFn { name: "routes", overflow: .Default, body: routes_body },
+            std.meta.ImplFn { name: "handle", overflow: .Default, body: handle_body },
+        ],
+        target: .Some(u.app_svc),
+    }
+}
+
+priv fn da_build_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let u = da_load_uses(s)?
+    let plan = da_plan_service(s, u)?
+    let b = std.meta.builder(s)
+    let t = da_build_types(mut b, s.target, u)
+
+    let item_http = std.meta.Item.Struct { name: "${plan.short_name}.Http", fields: [] }
+    let item_routes = da_emit_routes_struct(mut b, t, plan)
+    let item_enum = da_emit_route_enum(t, plan)
+    let item_url = da_emit_url_struct(mut b, t, plan)
+
+    let reg_body = da_emit_register_body(mut b, u, t, plan)
+    let item_reg = std.meta.Item.Fn {
+        name: "${plan.short_name}.Http.Routes.register",
+        params: [da_param_sig("b", t.rb_ty, .Inout), da_param_sig("base_id", t.u32_ty, .Read)],
+        return_type: t.routes_pair_ty,
+        needs: [],
+        overflow: .Default,
+        body: reg_body,
+    }
+
+    let layout_body = da_emit_layout_body(mut b, u, t, plan)
+    let ir_p0 = std.meta.param(mut b, 0u32)
+    let ir_p1 = std.meta.param(mut b, 1u32)
+    let ir_c = da_call(mut b, std.meta.emitted_def(API_ITEM_REGISTER_FN), [], [da_inout(ir_p0), da_read(ir_p1)])
+    let impl_reg_body = da_prop(mut b, ir_c)
+    let push_ep_body = da_emit_push_endpoints_body(s, mut b, u, t, plan)
+    let item_impl = std.meta.Item.Impl {
+        trait_def: u.api_table,
+        self_type: t.routes_ty,
+        fns: [
+            std.meta.ImplFn { name: "layout", overflow: .Default, body: layout_body },
+            std.meta.ImplFn { name: "register", overflow: .Default, body: impl_reg_body },
+            std.meta.ImplFn { name: "push_endpoints", overflow: .Default, body: push_ep_body },
+        ],
+    }
+
+    let url_of_body = da_emit_url_of_body(mut b, u, t, plan)
+    let item_url_of = std.meta.Item.Fn {
+        name: "${plan.short_name}.Http.Url.of",
+        params: [da_param_sig("u", t.url_ty, .Read), da_param_sig("route", t.route_enum_ty, .Read)],
+        return_type: t.str_ty,
+        needs: [],
+        overflow: .Default,
+        body: url_of_body,
+    }
+
+    let cb_n = da_str(mut b, plan.short_name)
+    let cb_p = da_str(mut b, plan.prefix)
+    let cb_s = da_str(mut b, plan.summary)
+    let contract_body = da_call(mut b, u.make_contract, [t.routes_ty], [da_move(cb_n), da_move(cb_p), da_move(cb_s)])
+    let item_contract = std.meta.Item.Fn {
+        name: "${plan.short_name}.Http.contract",
+        params: [],
+        return_type: t.contract_ty,
+        needs: [],
+        overflow: .Default,
+        body: contract_body,
+    }
+
+    let handle_body = da_emit_handle_body(mut b, s.target, u, t, plan)
+    let item_handle = std.meta.Item.Fn {
+        name: "${plan.short_name}.Http.handle",
+        params: [da_param_sig("r", t.at_routes_ty, .Inout)],
+        return_type: t.resp_ty,
+        needs: [t.target_ty],
+        overflow: .Default,
+        body: handle_body,
+    }
+
+    let item_app = da_emit_app_layer(mut b, u, t, plan)
+    let item_client = da_emit_client_struct(t, plan)
+
+    let items: Vec<std.meta.Item> = [
+        item_http, item_routes, item_enum, item_url, item_reg, item_impl, item_url_of, item_contract, item_handle, item_app, item_client,
+    ]
+    for entry in plan.order {
+        items.push(da_emit_url_op(mut b, u, t, plan, entry))
+    }
+    for i in 0u64..plan.order.len() {
+        items.push(da_emit_client_op(mut b, u, t, plan, plan.order[i], API_ITEM_FIRST_URL_OP + i))
+    }
+
+    std.meta.DerivePlan.Items {
+        types: b.types,
+        pats: b.pats,
+        exprs: b.exprs,
+        items,
+    }
+}
+
+/// Deriver entry point referenced by `@deriver(derive_api, ...)` on [[Api]].
+@budget(max_steps: 12000000)
+pub fn derive_api(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try {
+        da_build_plan(s)?
+    } catch {
+        std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason },
+    }
+}

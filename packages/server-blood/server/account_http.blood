@@ -1,0 +1,69 @@
+namespace server
+
+priv fn native_account_blocked(config: Access) -> bool needs { std.sys.Fs, occapabilities.Idna } {
+    let .Some(env) = config.policy else { return true }
+    let policy = env.policy()
+    config.image.enterprise || policy.enterpriseMode || policy.policyError.is_some()
+}
+
+priv fn native_account_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    account_machine_routes(mut b)?
+    let base = "/api/openchamber-account"
+    let read = http.BodyPlan.Worker { max_bytes:.Some(0) }
+    let post = http.BodyPlan.Worker { max_bytes:.Some(4096) }
+    b.add_with_plan(http.Method.Get,"$base/status",631,read)?
+    b.add_with_plan(http.Method.Post,"$base/refresh",632,post)?
+    b.add_with_plan(http.Method.Delete,"$base/sign-in",633,read)?
+    b.add_with_plan(http.Method.Post,"$base/sign-in",634,post)?
+    b.add_with_plan(http.Method.Get,"/api/openchamber-account/keys",635,read)?
+    b.add_with_plan(http.Method.Post,"/api/openchamber-account/keys/refresh",636,post)?
+    b.add_with_plan(http.Method.Post,"/api/openchamber-account/accounts/{id}/sign-out",637,post)?
+    b.add_with_plan(http.Method.Post,"/api/openchamber-account/accounts/{id}/keys/setup",638,post)?
+    b.add_with_plan(http.Method.Post,"/api/openchamber-account/accounts/{id}/keys/new-kit",630,post)?
+    b.add_with_plan(http.Method.Get,"/api/openchamber-account/accounts/{id}/keys/draft",639,read)?
+    b.add_with_plan(http.Method.Delete,"/api/openchamber-account/accounts/{id}/keys/draft",640,read)?
+    b.add_with_plan(http.Method.Post,"/api/openchamber-account/accounts/{id}/keys/draft/confirm",641,post)?
+    b.add_with_plan(http.Method.Post,"/api/openchamber-account/accounts/{id}/keys/restore",642,post)?
+    b.add_with_plan(http.Method.Post,"/api/openchamber-account/accounts/{id}/keys/enrol",643,post)?
+    b.add_with_plan(http.Method.Delete,"/api/openchamber-account/accounts/{id}/keys/enrol",644,read)?
+    b.add_with_plan(http.Method.Post,"/api/openchamber-account/accounts/{id}/keys/enrolments/{request}/check",645,post)?
+    b.add_with_plan(http.Method.Post,"/api/openchamber-account/accounts/{id}/keys/enrolments/{request}/approve",646,post)?
+}
+
+priv fn native_account_status(config: Access, refresh: bool) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) { return .None }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+    defer dir.close_quiet()
+    if !valid_profile_dir(config,dir) { return .None }
+    let raw = result_raw(dir,"openchamber-account.json",16777216)?
+    if !raw.is_empty() && !answer_unique(std.json.Value.parse(raw) ?? return .None) { return .None }
+    let status = ocaccountsource.public_status(raw,config.image.api.clone(),refresh)?
+    if !valid_profile_dir(config,dir) || !valid_profile(config) { return .None }
+    .Some(move status)
+}
+
+priv fn native_account_request(req: http.Request, config: Access, mut event: str) -> http.Response
+    needs { LoginIO, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    if config.image.api.is_empty() { return accounts_unavailable() }
+    let path = std.text.from_utf8_slice(req.path()) ?? return problem(400,"Invalid path")
+    let lower = std.text.ascii_lower_str(path)
+    if native_account_blocked(config) {
+        let _ = login_io(config,"stop")
+        return enterprise_account(req.method(),lower,config) ?? problem(403,"Access denied")
+    }
+    if req.body_bytes().len > 4096 { return problem(413,"Request too large") }
+    if req.body_bytes().len > 0 {
+        let fields = request_headers(req) ?? return problem(400,"Invalid headers")
+        if !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return problem(415,"Expected application/json")
+        }
+    }
+    let endpoint = if path.ends_with("/") { path[0..path.len()-1].clone() } else { path.clone() }
+    let response = login_request(req,config,endpoint,mut event)
+    if !valid_profile(config) || native_account_blocked(config) {
+        let _ = login_io(config,"stop")
+        event = ""
+        return problem(403,"Access denied")
+    }
+    move response
+}

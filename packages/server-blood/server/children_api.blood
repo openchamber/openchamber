@@ -1,0 +1,363 @@
+namespace server
+
+// One instance per disposable upstream. The feed and the worker share
+// transitions only. The background reader owns all upstream I/O.
+priv struct ChildrenOwner {
+    priv index: occhildren.Index,
+    priv root: str,
+    // Used only to invalidate or conceal links suppressed by the event hub.
+    // Every read checks grants again before returning any links.
+    priv folders: Vec<str> = [],
+    priv stream: u64 = 0,
+    priv live: bool = false,
+    priv requested: bool = false,
+    // The last request keeps an offline feed trying until then, in milliseconds.
+    priv until: u64 = 0,
+    priv stopped: bool = false,
+    priv hidden: Set<str>,
+    priv outside: Set<str>,
+    priv learned: Vec<str> = [],
+}
+
+priv fn children_init(config: Access) -> ChildrenOwner {
+    ChildrenOwner { index: occhildren.Index.new(), root: config.root.clone(), hidden: Set.new(), outside: Set.new() }
+}
+
+priv fn children_needed(owner: ChildrenOwner) -> bool {
+    owner.requested && !owner.live && !owner.stopped
+}
+
+// An older request does not keep asking an offline OpenCode.
+priv fn children_waiting(owner: ChildrenOwner, now: u64) -> bool {
+    children_needed(owner) && now / 1000000 < owner.until
+}
+
+priv fn children_connected(mut owner: ChildrenOwner) {
+    if owner.stopped { return }
+    owner.live = true
+    // Keep exclusions for parents that may no longer appear after reconnect.
+    owner.stream = owner.index.connect()
+}
+
+priv fn children_disconnected(mut owner: ChildrenOwner) {
+    owner.live = false
+    owner.index.disconnect(owner.stream)
+}
+
+priv fn children_stop(mut owner: ChildrenOwner) {
+    owner.stopped = true
+    children_disconnected(mut owner)
+}
+
+priv fn children_registry(mut owner: ChildrenOwner, ids: Vec<str>) {
+    for id in ids { let _ = owner.hidden.insert(id.clone()) }
+}
+
+priv fn children_collect(mut owner: ChildrenOwner) {
+    for id in owner.index.drain_hidden() {
+        if owner.hidden.insert(id.clone()) { owner.learned.push(id.clone()) }
+    }
+}
+
+priv fn children_drain(mut owner: ChildrenOwner) -> Vec<str> {
+    std.mem.take(mut owner.learned)
+}
+
+priv fn children_touch(mut owner: ChildrenOwner, id: str) needs { std.sys.Clock } {
+    if owner.live && safe_id(id) { owner.index.touch(id, std.sys.Clock.now() / 1000000) }
+}
+
+priv fn children_event(mut owner: ChildrenOwner, payload: std.json.Value) needs { std.sys.Clock } {
+    if !owner.live || !field_text(payload, "type").starts_with("session.") { return }
+    owner.index.event(owner.stream, payload, std.sys.Clock.now() / 1000000)
+    children_collect(mut owner)
+}
+
+// The hub suppresses newly hidden sessions and moves out of scope before
+// subscribers run. Only accept concealment or invalidate an existing link.
+priv fn children_blocked(mut owner: ChildrenOwner, block: str) needs { std.sys.Clock } {
+    if !owner.live || block.len() > 16777216 { return }
+    let data = ""
+    for line in block.lines() {
+        if !line.starts_with("data:") { continue }
+        if !data.is_empty() { data.push("\n") }
+        data.push(line[5..line.len()])
+    }
+    let raw = std.json.Value.parse(data.trim()) ?? return
+    let payload = raw.get("payload") ?? raw.clone()
+    let kind = field_text(payload, "type")
+    if !kind.starts_with("session.") { return }
+    let source = ""
+    for label in [field_text(raw, "directory"), field_text(payload, "directory"),
+        field_text(raw.get("location") ?? .Null, "directory"), field_text(payload.get("location") ?? .Null, "directory")] {
+        if !label.is_empty() && label != "global" && label != owner.root && !owner.folders.contains(label) { return }
+        if !label.is_empty() && !source.is_empty() && label != source { return }
+        if !label.is_empty() { source = label.clone() }
+    }
+    let fields = payload.get("data") ?? .Null
+    let info = fields.get("info") ?? .Null
+    let id = field_text(fields, "sessionID")
+    if id.is_empty() { id = field_text(info, "id") }
+    for destination in [field_text(fields.get("location") ?? .Null, "directory"), field_text(info, "directory")] {
+        if !destination.is_empty() && destination != owner.root && !owner.folders.contains(destination) {
+            if kind == "session.moved" && !id.is_empty() {
+                let _ = owner.outside.insert(id.clone())
+                children_touch(mut owner, id)
+            }
+            return
+        }
+    }
+    for record in [fields.clone(), info.clone()] {
+        if record.get_view("metadata") is .Some(meta) && (meta.get("hidden") ?? .Null) == .Bool(true) {
+            children_event(mut owner, payload)
+            return
+        }
+    }
+    if kind == "session.moved" { children_touch(mut owner, id) }
+}
+
+priv fn children_entries(bytes: std.bytes.Bytes) -> Option<Map<str, bool>> {
+    let doc = std.json.Doc.parse_bytes_with(bytes.view_of(), std.json.ParseOptions { max_depth: bytes.len() }) ?? return .None
+    let root = doc.root()
+    if !root.is_object() { return .None }
+    let result: Map<str, bool> = Map.new()
+    let fields = root.fields()
+    while fields.next(root) is .Some(field) {
+        let id = ocknowledge.clean(field.key_str())
+        let entry = field.value
+        if id.is_empty() { continue }
+        if entry.is_null() { result.insert(id, false); continue }
+        let n = entry.as_f64() ?? 0.0
+        if n > 0.0 && n <= 9007199254740991.0 && n.to_u64().to_f64() == n { result.insert(id, true) }
+    }
+    .Some(result)
+}
+
+priv fn children_archive(config: Access) -> Option<Map<str, bool>> needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if config.profile.path.is_empty() { return .Some(Map.new()) }
+    let file = std.path.join(config.profile.path, "sessions-archive.json")
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(file, 8388608) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .Some(Map.new()),
+        std.sys.IoError { .. } => return .None,
+    }
+    if children_entries(bytes) is .Some(entries) { return .Some(entries) }
+    // Match the web store's empty overlay on corrupt JSON. Never move a
+    // replacement written between our read and the quarantine attempt.
+    if !valid_profile(config) { return .None }
+    let current = std.sys.Fs.read_regular_bounded_nofollow(file, 8388608) ?? return .None
+    if current.view_of() != bytes.view_of() { return children_entries(current) }
+    let stamp = std.sys.Clock.wall().ns / 1000000
+    let backup = "$file.corrupt-$stamp"
+    if !(std.sys.Fs.exists(backup) ?? true) { std.sys.Fs.rename(file, backup) ?? () }
+    .Some(Map.new())
+}
+
+priv fn children_get(config: Access, path: str) -> Option<(u64, str)> needs { http.Client } {
+    let req = http.ClientRequest.get("http://127.0.0.1:${config.upstream}$path")
+    req = req.with_header("Authorization", config.upstream_auth) ?? return .None
+    req = req.with_header("accept", "application/json") ?? return .None
+    req = req.with_header("accept-encoding", "identity") ?? return .None
+    let response = opencode_execute(req.with_max_response_bytes(16777216).with_timeout(http.ClientTimeout {
+        connect_ms: 15000, headers_ms: 15000, idle_ms: 15000, total_ms: 15000,
+    })) ?? return .None
+    let status = response.status.to_u64()
+    if status < 200 || status >= 300 { return .Some((status, "")) }
+    let body = std.text.from_utf8_slice(response.body) ?? return .None
+    .Some((status, body))
+}
+
+priv fn children_guard(config: Access) -> Option<http.Response> needs { std.sys.Fs, std.os.Libc } {
+    if !config.profile.path.is_empty() && !valid_profile(config) {
+        return .Some(problem(503, "Temporary profile unavailable"))
+    }
+    if config.upstream == 0 { return .Some(json(503, r#"{"state":"empty"}"#)) }
+    refusal(config, config.root, false)
+}
+
+// A parent outside the granted folders may disappear on reconnect. Remember
+// its ID until Core returns an unambiguous placement in an open folder.
+priv fn children_scope(mut owner: ChildrenOwner, row: std.json.DocNode, roots: Vec<str>) {
+    let .Some(key) = row.get("id") else { return }
+    let .Some(id) = key.as_str() else { return }
+    let direct = ""
+    let location = ""
+    if row.get("directory") is .Some(value) { direct = value.as_str() ?? "" }
+    if row.get("location") is .Some(loc) && loc.get("directory") is .Some(value) {
+        location = value.as_str() ?? ""
+    }
+    if (direct.is_empty() || location.is_empty() || direct == location) &&
+        roots.contains(if direct.is_empty() { location } else { direct }) { let _ = owner.outside.remove(id) }
+    else { let _ = owner.outside.insert(id) }
+}
+
+priv fn children_record(mut owner: ChildrenOwner, path: str, body: str, roots: Vec<str>) -> bool {
+    let doc = std.json.Doc.parse_with(body, std.json.ParseOptions { max_depth: body.len() }) ?? return false
+    let root = doc.root()
+    if path.starts_with("/api/session?") {
+        if root.get("partial") is .Some(partial) && partial.as_bool() == .Some(true) { return false }
+        if root.get("complete") is .Some(complete) && complete.as_bool() == .Some(false) { return false }
+        let .Some(rows) = root.get("data") else { return false }
+        if !rows.is_array() { return false }
+        let iter = rows.elems()
+        while iter.next(rows) is .Some(row) { children_scope(mut owner, row, roots) }
+    } else {
+        children_scope(mut owner, root.get("data") ?? root, roots)
+    }
+    true
+}
+
+priv fn children_tick(config: Access, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let now = std.sys.Clock.now() / 1000000
+    let (stream, action) = links.with_mutex { mut c => (c.stream, c.index.poll(now)) }
+    if action is .Idle || action is .Wake(_) { return }
+    let allowed = children_guard(config).is_none()
+    match action {
+        .Overlay(token) => {
+            let values: Option<Map<str, bool>> = if allowed { children_archive(config) } else { .None }
+            let valid = config.profile.path.is_empty() || valid_profile(config)
+            links.with_mutex { mut c =>
+                if valid { c.index.overlay(token, values, now) }
+                else { c.index.overlay(token, .None, now) }
+            }
+        }
+        .Get { token, path } => {
+            let (status, body): (u64, str) = if allowed { children_get(config, path) ?? (0, "") } else { (0, "") }
+            let valid = allowed && children_guard(config).is_none()
+            let roots = project_roots(config)
+            let finished = std.sys.Clock.now() / 1000000
+            links.with_mutex { mut c =>
+                if !c.live || c.stream != stream { return }
+                // A page or an earlier read can predate the move event. A
+                // missing record cannot authorize a child's parent reference.
+                if valid && status == 404 && path.starts_with("/api/session/") {
+                    let id = ""
+                    std.enc.push_percent_decode(mut id, path[13..path.len()]) ?? ()
+                    if !id.is_empty() { let _ = c.outside.insert(id) }
+                }
+                let accepted = valid && (status < 200 || status >= 300 || children_record(mut c, path, body, roots))
+                c.index.reply(token, if accepted { status } else { 0 }, body, finished)
+                children_collect(mut c)
+            }
+        }
+        _ => (),
+    }
+}
+
+priv fn children_roots(config: Access, chats: Vec<str>) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
+    let roots = [config.root.clone()]
+    for folder in project_paths(config) {
+        if refusal(project_scoped(config, folder), folder, false).is_none() { roots.push(folder.clone()) }
+    }
+    for folder in chats {
+        if managed_chat_open(config, folder) { roots.push(folder.clone()) }
+    }
+    roots
+}
+
+// The legacy API needs the metadata of every session, including roots and
+// archived rows. Stored modes and enterprise policy belong to the caller.
+priv fn children_permissions(config: Access, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>)
+    -> Option<Vec<ocpermissions.Session>> needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !valid_profile(config) || children_guard(config).is_some() { return .None }
+    let started = std.sys.Clock.now() / 1000000
+    let start: Option<u64> = links.with_mutex { mut c =>
+        if c.stopped || c.root != config.root { return .None }
+        c.requested = true
+        c.until = started + 10000
+        .Some(if c.live { c.stream } else { c.stream + 1 })
+    }
+    let .Some(stream) = start else { return .None }
+    loop {
+        let now = std.sys.Clock.now() / 1000000
+        let result: Option<Vec<ocpermissions.Session>> = .None
+        let waiting = links.with_mutex { mut c =>
+            if c.stopped || c.stream > stream || c.root != config.root { return false }
+            match c.index.entries(started, now) {
+                .Wait => true,
+                .Unavailable => false,
+                .Ready(entries) => {
+                    if !c.live || c.stream != stream { return false }
+                    let rows: Vec<ocpermissions.Session> = []
+                    for entry in entries {
+                        if entry.hidden || c.hidden.contains(entry.id) { continue }
+                        // The history of a profile that stays holds other projects too. They are not this server's.
+                        if !config.durable.home.is_empty() && entry.valid && (entry.directory != c.root || c.outside.contains(entry.id)) { continue }
+                        if !entry.valid || entry.directory != c.root || !safe_id(entry.id) ||
+                            c.outside.contains(entry.id) { return false }
+                        rows.push(ocpermissions.Session {
+                            id: entry.id.clone(), directory: entry.directory.clone(),
+                            mode: ocpermissions.Mode.parse(entry.permission_mode ?? ""),
+                        })
+                    }
+                    result = .Some(move rows)
+                    false
+                }
+            }
+        }
+        if !waiting {
+            if result.is_none() || children_guard(config).is_some() { return .None }
+            return result
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+    }
+}
+
+priv fn children_api(req: http.Request, config: Access, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>) -> http.Outcome
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if req.route_id != 100 || req.method() != http.Method.Get { return .Reply(problem(404, "Not found")) }
+    let query = std.text.from_utf8_slice(req.query()) ?? return .Reply(problem(400, "Invalid query"))
+    let pairs = request_query(query) ?? return .Reply(problem(400, "Invalid query"))
+    if children_guard(config) is .Some(denied) { return .Reply(denied) }
+    let started = std.sys.Clock.now() / 1000000
+    // The global sidebar request starts discovery. Restored Chat workspaces
+    // come from the walk itself, so collect their paths only after it settles.
+    // Directory hints still need authorization before starting any work.
+    let chats: Vec<str> = []
+    if managed_chat_host(config) {
+        let global = !directory_present(req) && pairs.is_empty()
+        loop {
+            let now = std.sys.Clock.now() / 1000000
+            let waiting = links.with_mutex { mut c =>
+                if global && !c.stopped && c.root == config.root && c.index.discovering(started, now) {
+                    c.requested = true
+                    c.until = started + 10000
+                    return true
+                }
+                chats = c.index.link_folders()
+                false
+            }
+            if !waiting { break }
+            std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+        }
+    }
+    let roots = children_roots(config, chats)
+    let named = request_folder(req)
+    if directory_present(req) && !roots.contains(named) {
+        return .Reply(problem(403, "Directory not authorized"))
+    }
+    for (name, value) in pairs {
+        if (name == "directory" || name == "location[directory]") && (value != named || !roots.contains(value)) {
+            return .Reply(problem(403, "Directory not authorized"))
+        }
+    }
+    loop {
+        let now = std.sys.Clock.now() / 1000000
+        let answer = links.with_mutex { mut c =>
+            if c.stopped || c.root != config.root { return occhildren.Response.Unavailable(r#"{"state":"stale"}"#) }
+            c.requested = true
+            c.until = started + 10000
+            if c.folders != roots { c.folders = roots.clone() }
+            c.index.children(c.hidden, started, now, roots, c.outside)
+        }
+        match move answer {
+            .Unavailable(body) => return .Reply(json(503, move body)),
+            .Ready(body) => {
+                if children_guard(config) is .Some(denied) { return .Reply(denied) }
+                if children_roots(config, chats) != roots { return .Reply(problem(403, "Directory access changed")) }
+                return .Reply(json(200, move body))
+            }
+            .Wait => std.sys.Clock.sleep(std.time.Duration { ns: 10000000 }),
+        }
+    }
+}

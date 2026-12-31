@@ -1,0 +1,164 @@
+namespace ocnotify
+
+priv const LIMIT: u64 = 16777216
+
+// ECMAScript trim includes BOM, but excludes NEXT LINE.
+priv fn trim(s: str) -> str {
+    let start = s.len()
+    let end: u64 = 0
+    let offset: u64 = 0
+    for c in s.chars() {
+        let next = offset + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if c != 0xfeff && (c == 0x85 || !std.text.is_whitespace(c)) {
+            if start == s.len() { start = offset }
+            end = next
+        }
+        offset = next
+    }
+    if start >= end { return "" }
+    s[start..end].clone()
+}
+
+priv fn text(obj: std.json.Value, key: str) -> str {
+    let .Some(v) = obj.get_view(key) else { return "" }
+    v.as_str() ?? ""
+}
+
+priv fn sized(value: str, max: u64) -> bool {
+    if value.is_empty() { return false }
+    let units: u64 = 0
+    for c in value.chars() {
+        units += if c > 65535 { 2 } else { 1 }
+        if units > max { return false }
+    }
+    true
+}
+
+priv fn uuid(value: str) -> bool {
+    if value.len() != 36 { return false }
+    for i in 0..36 {
+        let c = std.text.ascii_lower(value.byte(i))
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if c != 45 { return false }
+        } else if !(c >= 48 && c <= 57) && !(c >= 97 && c <= 102) { return false }
+    }
+    if value == "00000000-0000-0000-0000-000000000000" || std.text.ascii_lower_str(value) == "ffffffff-ffff-ffff-ffff-ffffffffffff" { return true }
+    let variant = std.text.ascii_lower(value.byte(19))
+    value.byte(14) >= 49 && value.byte(14) <= 56 && (variant == 56 || variant == 57 || variant == 97 || variant == 98)
+}
+
+priv struct Record {
+    revision: str,
+    instance: str,
+    token: str,
+    id: str,
+    login: Option<str>,
+    name: str,
+    connected: u64,
+    status: str,
+    reason: str,
+}
+
+// Reject credentials reflected as identity fields, including legacy records.
+// Short strings can coincide with ordinary fragments of names.
+priv fn echoed(token: str, values: Vec<str>) -> bool {
+    for value in values {
+        if value == token || (token.len() >= 4 && value.contains(token)) { return true }
+    }
+    false
+}
+
+priv fn parse(row: std.json.Value) -> Option<Record> {
+    let revision = text(row, "revision")
+    let instance = text(row, "instance")
+    let has_revision = row.get_view("revision").is_some()
+    if has_revision && !uuid(revision) { return .None }
+    if !sized(instance, 2048) || row.len() != (if has_revision { 3 } else { 2 }) { return .None }
+    let .Some(a) = row.get_view("account") else { return .None }
+    let token = text(a, "token")
+    let id = text(a, "id")
+    let name = text(a, "name")
+    let status = text(a, "status")
+    let reason = text(a, "invalidReason")
+    let .Some(user) = a.get_view("login") else { return .None }
+    let login = user.as_str()
+    if user != .Null && !sized(login ?? "", 256) { return .None }
+    let .Some(at) = a.get_view("connectedAt") else { return .None }
+    let .Some(connected) = at.as_u64() else { return .None }
+    if connected > 9007199254740991 || !sized(token, 4096) || !sized(id, 256) { return .None }
+    if status != "valid" && status != "invalid" { return .None }
+    let expected: u64 = 5
+    for key in ["name", "invalidReason"] {
+        if a.get_view(key).is_some() {
+            if !sized(text(a, key), 256) { return .None }
+            expected += 1
+        }
+    }
+    if a.len() != expected { return .None }
+    .Some(Record { revision, instance, token, id, login, name, connected, status, reason })
+}
+
+priv fn encode_record(row: Record, disk: bool) -> std.json.Value {
+    let channel = std.json.object()
+    let account = std.json.object()
+    if disk {
+        if !row.revision.is_empty() { channel.push("revision", .Str(row.revision.clone())) }
+        account.push("token", .Str(row.token.clone()))
+    }
+    channel.push("instance", .Str(row.instance.clone()))
+    account.push("id", .Str(row.id.clone()))
+    account.push("login", if row.login is .Some(user) { .Str(user.clone()) } else { .Null })
+    account.push("connectedAt", std.json.decode<std.json.Value>("${row.connected}") ?? .Null)
+    account.push("status", .Str(row.status.clone()))
+    if !row.name.is_empty() { account.push("name", .Str(row.name.clone())) }
+    if !row.reason.is_empty() { account.push("invalidReason", .Str(row.reason.clone())) }
+    channel.push("account", account.finish())
+    channel.finish()
+}
+
+priv fn load(path: str) -> Option<Map<str, Record>> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, LIMIT) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .Some(Map.new()),
+        std.sys.IoError { .. } => return .None,
+    }
+    let raw = std.text.from_utf8_slice(bytes.view_of()) catch { std.Malformed { .. } => return .None }
+    if trim(raw).is_empty() { return .Some(Map.new()) }
+    let root: Map<str, std.json.Value> = std.json.decode(raw) catch { std.json.Bad { .. } => return .None }
+    if root.len() != 2 || (root.get("version") ?? .Null).as_u64() != .Some(1) { return .None }
+    let rows: Map<str, std.json.Value> = std.json.decode(std.json.encode(root.get("channels") ?? .Null)) catch {
+        std.json.Bad { .. } => return .None,
+    }
+    let result: Map<str, Record> = Map.new()
+    for key in rows.keys_view() {
+        if !sized(key, 64) { return .None }
+        let .Some(row) = parse(rows.get(key) ?? .Null) else { return .None }
+        result.insert(key.clone(), move row)
+    }
+    .Some(result)
+}
+
+priv fn save(path: str, rows: Map<str, Record>) -> bool needs { std.sys.Fs } {
+    let channels = std.json.object()
+    for key in rows.keys_view() {
+        let .Some(row) = rows.get_view(key) else { return false }
+        channels.push(key, encode_record(row, true))
+    }
+    let raw = "{\"version\":1,\"channels\":${std.json.encode(channels.finish())}}\n"
+    if raw.len() > LIMIT { return false }
+    // A replacement may inherit a legacy file's permissive mode. Write a new
+    // private file in the serialized profile before replacing that file.
+    let tmp = "$path.pending"
+    if std.sys.Fs.exists(tmp) ?? true {
+        let meta = std.sys.Fs.stat(tmp) catch { std.sys.IoError { .. } => return false }
+        if meta.kind != .File || !ocdirlock.private_at(tmp, meta, 0o077, 0) { return false }
+        std.sys.Fs.remove(tmp) catch { std.sys.IoError { .. } => return false }
+    }
+    std.sys.write_text(tmp, raw) catch { std.sys.IoError { .. } => return false }
+    std.sys.Fs.rename(tmp, path) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Fs.remove(tmp) ?? ()
+            return false
+        },
+    }
+    true
+}

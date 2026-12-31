@@ -1,0 +1,65 @@
+namespace core
+
+priv fn managed_entry(c: Call, input: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !(core.napi.js_type(c.env, input)? is .Object) { return c.null() }
+    let result = c.object()?
+    let valid = true
+    for field in ["id", "name", "hostname", "token"] {
+        let value = c.get(input, field)?
+        if field == "hostname" {
+            value = c.call(c.arg(1), c.undefined(), [value])?
+        } else if core.napi.js_type(c.env, value)? is .Text {
+            value = c.method(value, "trim", [])?
+        } else { valid = false }
+        if !core.napi.js_truthy(c.env, value)? { valid = false }
+        c.set(result, field, value)?
+    }
+    let time = c.get(input, "updatedAt")?
+    if !core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [time])?)? {
+        time = c.method(core.napi.js_global(c.env, "Date")?, "now", [])?
+    }
+    c.set(result, "updatedAt", time)?
+    if valid { result } else { c.null() }
+}
+
+pub fn account_managed_entries(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ids = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    let hosts = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    let rows = c.arg(0)
+    let result = core.napi.js_list(c.env, [])?
+    for i in 0..core.napi.js_len(c.env, rows)?.to_u64() {
+        let entry = managed_entry(c, core.napi.js_at(c.env, rows, i.to_u32())?)?
+        if pair_empty(c, entry)? { continue }
+        let id = c.get(entry, "id")?
+        let host = c.get(entry, "hostname")?
+        if core.napi.js_is_true(c.env, c.method(ids, "has", [id])?)? || core.napi.js_is_true(c.env, c.method(hosts, "has", [host])?)? { continue }
+        let _ = c.method(ids, "add", [id])?
+        let _ = c.method(hosts, "add", [host])?
+        let _ = c.method(result, "push", [entry])?
+    }
+    result
+}
+
+pub fn account_managed_presets(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let map = core.napi.js_global(c.env, "Map")?
+    let ids = core.napi.js_new(c.env, map, [])?
+    let hosts = core.napi.js_new(c.env, map, [])?
+    let entries = c.arg(0)
+    let presets = c.arg(1)
+    let result = core.napi.js_list(c.env, [])?
+    for i in 0..core.napi.js_len(c.env, entries)?.to_u64() {
+        let row = core.napi.js_at(c.env, entries, i.to_u32())?
+        let _ = c.method(ids, "set", [c.get(row, "id")?, row])?
+        let _ = c.method(hosts, "set", [c.get(row, "hostname")?, row])?
+    }
+    for i in 0..core.napi.js_len(c.env, presets)?.to_u64() {
+        let preset = core.napi.js_at(c.env, presets, i.to_u32())?
+        let row = c.method(ids, "get", [c.get(preset, "id")?])?
+        if account_missing(c, row)? { row = c.method(hosts, "get", [c.get(preset, "hostname")?])? }
+        if account_missing(c, row)? { continue }
+        let next = c.method(core.napi.js_global(c.env, "Object")?, "assign", [c.object()?, row])?
+        for field in ["id", "name", "hostname"] { c.set(next, field, c.get(preset, field)?)? }
+        let _ = c.method(result, "push", [next])?
+    }
+    result
+}

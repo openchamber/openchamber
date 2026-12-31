@@ -1,0 +1,33 @@
+namespace core
+
+pub fn spaces_provider_groups(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let groups = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    let entries = c.arg(1)
+    for i in 0..core.napi.js_len(c.env, entries)?.to_u64() {
+        let entry = core.napi.js_at(c.env, entries, i.to_u32())?
+        let id = c.get(entry, "integrationID")?
+        let list = c.method(groups, "get", [id])?
+        if core.napi.js_type(c.env, list)? == .Undefined {
+            list = core.napi.js_list(c.env, [])?
+            let _ = c.method(groups, "set", [id, list])?
+        }
+        let account = c.object()?
+        for field in ["id", "label", "active"] { c.set(account, field, c.get(entry, field)?)? }
+        c.set(account, "plan", c.null())?
+        let _ = c.method(list, "push", [account])?
+    }
+    let providers = c.arg(0)
+    let result = core.napi.js_list(c.env, [])?
+    for i in 0..core.napi.js_len(c.env, providers)?.to_u64() {
+        let provider = core.napi.js_at(c.env, providers, i.to_u32())?
+        let id = c.get(provider, "integrationID")?
+        if config_missing(c, id)? { id = c.get(provider, "id")? }
+        let list = c.method(groups, "get", [id])?
+        if core.napi.js_type(c.env, list)? == .Undefined { continue }
+        let item = c.object()?
+        for field in ["id", "name"] { c.set(item, field, c.get(provider, field)?)? }
+        c.set(item, "accounts", list)?
+        let _ = c.method(result, "push", [item])?
+    }
+    result
+}

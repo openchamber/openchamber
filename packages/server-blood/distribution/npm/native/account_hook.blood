@@ -1,0 +1,18 @@
+namespace core
+
+pub fn account_permission_source(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let literals = c.arg(0)
+    let fields = c.arg(1)
+    let pieces = core.napi.js_list(c.env, [])?
+    let count = core.napi.js_len(c.env, fields)?
+    let json = core.napi.js_global(c.env, "JSON")?
+    for i in 0..count.to_u64() {
+        let literal = core.napi.js_at(c.env, literals, i.to_u32())?
+        let field = core.napi.js_at(c.env, fields, i.to_u32())?
+        let encoded = core.napi.js_is_true(c.env, core.napi.js_at(c.env, c.arg(2), i.to_u32())?)?
+        let value = if encoded { c.method(json, "stringify", [field])? } else { field }
+        let _ = c.method(pieces, "push", [literal, c.method(c.string("")?, "concat", [value])?])?
+    }
+    let _ = c.method(pieces, "push", [core.napi.js_at(c.env, literals, count)?])?
+    c.method(pieces, "join", [c.string("")?])?
+}

@@ -1,0 +1,217 @@
+namespace server
+
+// The web origin section is authoritative. The raw bytes are the write
+// precondition, not a second store or a source of response fields.
+priv struct SiState {
+    raw: str
+    provider: str
+    instance: str
+    doc: std.json.Value
+    item: std.json.Value
+}
+
+priv fn si_token(value: str) -> bool {
+    if !value.starts_with("oc-test-") || value.len() <= 8 || value.len() > 72 { return false }
+    for c in value.chars() {
+        if !(c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 45) { return false }
+    }
+    true
+}
+
+priv fn si_valid(provider: str, instance: str, item: std.json.Value) -> bool {
+    if !item.is_object() || !answer_unique(item) || (item.get("cliActive") ?? .Null) != .Bool(false) { return false }
+    let disabled = (item.get("cliDisabled") ?? .Null).as_bool() ?? return false
+    if provider != "gitea" && (disabled || provider != "forgejo") { return false }
+    if item.get_view("sshUrl").is_some() {
+        let ssh = field_text(item,"sshUrl")
+        if item.len() != 5 || sl_ssh(ssh) != .Some(ssh.clone()) { return false }
+    } else if item.len() != 4 { return false }
+    let active = item.get("activeCredentialId") ?? return false
+    let rows = item.get("credentials") ?? return false
+    if !rows.is_array() || rows.len() > 8 { return false }
+    if rows.len() == 0 { return active.is_null() }
+    let ids = Set.new<str>()
+    let tokens = Set.new<str>()
+    let current = false
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return false
+        let id = field_text(row,"credentialId")
+        let token = field_text(row,"token")
+        let prefix = "occred:v1:$provider:"
+        if row.len() != 8 || !id.starts_with(prefix) || !id.ends_with(":r1") || id.len() <= prefix.len()+3 ||
+            id.contains("oc-test-") || !scm_project_part(id[prefix.len()..id.len()-3]) || !ids.insert(id.clone()) ||
+            !si_token(token) || !tokens.insert(token.clone()) || fetch_revision(row).is_none() ||
+            field_text(row,"source") != "pat" || field_text(row,"status") != "valid" ||
+            (row.get("scope") ?? .Null) != .Str("") { return false }
+        let user = row.get("user") ?? return false
+        let uid = (user.get("id") ?? .Null).as_u64() ?? return false
+        if user.len() != 2 || uid == 0 || uid > 9007199254740991 ||
+            field_text(user,"login").contains("oc-test-") || !scm_project_part(field_text(user,"login")) ||
+            field_text(row,"providerUserId") != "$instance#$uid" { return false }
+        if active == .Str(id.clone()) { current = true }
+    }
+    current
+}
+
+priv fn si_parse(raw: str, provider: str, instance: str) -> Option<SiState> {
+    let doc = std.json.Value.parse(raw) ?? return .None
+    if !answer_unique(doc) || doc.len() != 2 { return .None }
+    let sections = doc.get("providers") ?? return .None
+    if sections.len() != 3 { return .None }
+    for name in ["gitlab","github"] {
+        let base = sections.get(name) ?? return .None
+        let entries = base.get("instances") ?? return .None
+        if base.len() != 1 || !entries.is_object() || entries.len() != 0 { return .None }
+    }
+    let section = sections.get(provider) ?? return .None
+    let instances = section.get("instances") ?? return .None
+    if section.len() != 1 || instances.len() != 1 { return .None }
+    let item = instances.get(instance) ?? return .None
+    let version: u64 = if item.get_view("sshUrl").is_some() { 5 } else { 4 }
+    if (doc.get("version") ?? .Null).as_u64() != .Some(version) || !si_valid(provider,instance,item) { return .None }
+    .Some(SiState { raw: raw.clone(), provider: provider.clone(), instance: instance.clone(), doc, item })
+}
+
+priv fn si_encode(state: SiState, item: std.json.Value) -> Option<str> {
+    if !si_valid(state.provider,state.instance,item) { return .None }
+    let rows = item.get("credentials") ?? return .None
+    let ssh = item.get_view("sshUrl").is_some()
+    if rows.len() == 0 && !ssh && (item.get("cliDisabled") ?? .Null) == .Bool(false) {
+        return .Some("{\"version\":2,\"providers\":{\"gitlab\":{\"instances\":{}}}}")
+    }
+    let base = "\"gitlab\":{\"instances\":{}},\"github\":{\"instances\":{}}"
+    let section = "${std.json.encode(state.provider)}:{\"instances\":{${std.json.encode(state.instance)}:${std.json.encode(item)}}}"
+    let version = if ssh { "5" } else { "4" }
+    .Some("{\"version\":$version,\"providers\":{$base,$section}}")
+}
+
+priv fn si_status(state: SiState, item: std.json.Value, accounts: bool, ordinary: bool = false) -> ScmReply {
+    let failed = scm_error(401,"SOURCE_CONTROL_ACCOUNT_UNAVAILABLE")
+    if !ordinary && !si_valid(state.provider,state.instance,item) { return failed }
+    let identity = "\"provider\":${std.json.encode(state.provider)},\"instance\":${std.json.encode(state.instance)}"
+    let active = field_text(item,"activeCredentialId")
+    let rows = item.get("credentials") ?? return failed
+    let people = ""
+    let detail = ",\"status\":\"disconnected\",\"connected\":false"
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return failed
+        let id = field_text(row,"credentialId")
+        let key = std.json.encode(id)
+        let user = row.get("user") ?? return failed
+        let uid = (user.get("id") ?? .Null).as_u64() ?? return failed
+        let source = field_text(row,"source")
+        let status = field_text(row,"status")
+        if ordinary && (!id.starts_with("occred:v1:${state.provider}:") || !scm_project_part(field_text(user,"login")) ||
+            field_text(row,"providerUserId") != "${state.instance}#$uid" || uid == 0 || uid > 9007199254740991 ||
+            (source != "pat" && source != "oauth" && source != "cli") || (status != "valid" && status != "invalid")) { return failed }
+        let person = "{$identity,\"id\":$uid,\"login\":${std.json.encode(field_text(user,"login"))}}"
+        let revision = fetch_revision(row) ?? return failed
+        let current = if active == id { "true" } else { "false" }
+        if active == id && status == "valid" { detail = ",\"status\":\"connected\",\"connected\":true,\"user\":$person,\"scope\":\"\"" }
+        if i != 0 { people.push(",") }
+        people.push("{\"id\":$key,\"credentialId\":$key,\"credentialRevision\":$revision,\"providerUserId\":${std.json.encode(field_text(row,"providerUserId"))},\"providerUserStatus\":\"available\",\"user\":$person,\"scope\":\"\",\"current\":$current,\"source\":\"$source\",\"status\":\"$status\"}")
+    }
+    if accounts { detail = "" }
+    else if state.provider == "gitea" {
+        let disabled = std.json.encode(item.get("cliDisabled") ?? return failed)
+        detail.push(",\"cli\":{\"available\":false,\"active\":false,\"disabled\":$disabled}")
+    }
+    sa_ok("{$identity,\"accounts\":[$people]$detail}")
+}
+
+priv fn si_save(state: SiState, item: std.json.Value, dir: std.os.DirFd, config: Access,
+    meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let next = si_encode(state,item) ?? return false
+    repo_live(config,meta,pages) && writer_dir(config,dir) && config.scm_identity == state.instance &&
+        repo_missing("${config.profile.path}/scm-local-account.json") &&
+        sa_commit(dir,config,"source-control-auth.json",state.raw,next)
+}
+
+priv fn si_verify(state: SiState, token: str) -> Option<std.json.Value> needs { http.Client } {
+    if !si_token(token) { return .None }
+    let request = http.ClientRequest.get("${state.instance}/api/v1/user")
+    let signed = request.with_header("Authorization","token $token") ?? return .None
+    let reply = http.Client.execute(signed.with_max_response_bytes(32768).with_timeout(http.ClientTimeout {
+        total_ms: 5000, connect_ms: 1000, headers_ms: 4000
+    })) ?? return .None
+    if reply.status != 200 { return .None }
+    let who = std.json.Value.parse_bytes(reply.body) ?? return .None
+    if !answer_unique(who) { return .None }
+    let uid = (who.get("id") ?? .Null).as_u64()?
+    let login = field_text(who,"login")
+    if uid == 0 || uid > 9007199254740991 || login.contains("oc-test-") || !scm_project_part(login) { return .None }
+    let result = std.json.object()
+    result.push("id",who.get("id") ?? return .None)
+    result.push("login",.Str(login.clone()))
+    .Some(result.finish())
+}
+
+priv fn si_select(state: SiState, selected: str, who: std.json.Value) -> Option<std.json.Value> {
+    let rows = state.item.get("credentials") ?? return .None
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return .None
+        if field_text(row,"credentialId") != selected { continue }
+        let user = row.get("user") ?? return .None
+        if field_text(user,"login") != field_text(who,"login") ||
+            (user.get("id") ?? .Null) != (who.get("id") ?? .Null) { return .None }
+        return .Some(service_replace(state.item,"activeCredentialId",.Some(.Str(selected.clone()))))
+    }
+    .None
+}
+
+priv fn si_request(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, dir: std.os.DirFd) -> ScmReply
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocrepo.Native, FetchNative, http.Client } {
+    let denied = scm_error(401,"SOURCE_CONTROL_ACCOUNT_UNAVAILABLE")
+    let stale = scm_error(409,"SOURCE_CONTROL_BINDING_STALE")
+    let invalid = scm_error(400,"INVALID_SOURCE_CONTROL_AUTH")
+    let route = req.route_id
+    let origin = config.scm_identity
+    if config.managed || !origin.starts_with("http://127.0.0.1:") || !repo_missing("${config.profile.path}/scm-local-account.json") { return denied }
+    let port = std.num.parse_u64(origin[17..]) ?? return denied
+    if port < 1024 || port > 65535 || port == config.port.to_u64() || port == config.upstream.to_u64() ||
+        origin != "http://127.0.0.1:$port" { return denied }
+    let pairs = parameters(req) ?? return invalid
+    let matched = false
+    for (name,value) in pairs {
+        if name == "instance" && value == origin { matched = true }
+        else if !(route == 687 && name == "accountId") { return denied }
+    }
+    if !matched || !repo_missing("${config.profile.path}/source-control-auth.json.lock") { return denied }
+    let raw = result_raw(dir,"source-control-auth.json") ?? return denied
+    let state = si_parse(raw,req.param(0) ?? "",origin) ?? return denied
+    let body = std.json.object().finish()
+    if route >= 688 {
+        body = std.json.Value.parse_bytes(req.body_bytes()) ?? return invalid
+        if !body.is_object() || !answer_unique(body) { return invalid }
+    }
+    if !repo_live(config,meta,pages) || !writer_dir(config,dir) { return denied }
+    if req.header("if-match") is .Some(expected) {
+        if expected != si_tag(state,state.item) { return scm_error(412,"SOURCE_CONTROL_BINDING_STALE") }
+    }
+    if route == 687 || route >= 689 { return si_lifecycle(req,meta,config,pages,dir,state,body) }
+    if route == 684 { return si_status(state,state.item,true) }
+    let active = field_text(state.item,"activeCredentialId")
+    if route == 685 && active.is_empty() { return si_status(state,state.item,false) }
+    let selected = if route == 688 { field_text(body,"accountId") } else { active.clone() }
+    if route == 688 && (body.len() != 1 || selected.is_empty()) { return invalid }
+    let rows = state.item.get("credentials") ?? return denied
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return denied
+        if field_text(row,"credentialId") != selected { continue }
+        let who = si_verify(state,field_text(row,"token")) ?? return denied
+        let item = si_select(state,selected,who) ?? return denied
+        if !repo_missing("${config.profile.path}/source-control-auth.json.lock") ||
+            result_raw(dir,"source-control-auth.json") != .Some(raw.clone()) { return stale }
+        if selected != active && !si_save(state,item,dir,config,meta,pages) { return stale }
+        return si_status(state,item,false)
+    }
+    denied
+}
+
+priv fn si_tag(state: SiState, item: std.json.Value) -> str {
+    let view = si_status(state,item,false)
+    let tag = fetch_digest("${view.json}\0${field_text(item,"sshUrl")}")
+    "\"$tag\""
+}

@@ -1,0 +1,4 @@
+waits.scriptDescription waits_script_description call
+waits.wrap waits_wrap call
+waits.automation waits_automation call
+waits.checkScript waits_check_script call

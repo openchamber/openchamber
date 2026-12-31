@@ -1,0 +1,23 @@
+namespace core
+
+pub fn account_notice_sessions(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let only = core.napi.js_is_true(c.env, c.arg(1))?
+    let selected = c.arg(2)
+    if !only && pair_empty(c, selected)? { return rows }
+    let object = core.napi.js_global(c.env, "Object")?
+    let entries = c.method(object, "entries", [rows])?
+    let output = core.napi.js_list(c.env, [])?
+    for i in 0..core.napi.js_len(c.env, entries)?.to_u64() {
+        let pair = core.napi.js_at(c.env, entries, i.to_u32())?
+        let key = core.napi.js_at(c.env, pair, 0)?
+        if only && !pair_empty(c, c.arg(3))? && core.napi.js_truthy(c.env, c.call(c.arg(3), c.undefined(), [key])?)? { continue }
+        if !pair_empty(c, selected)? {
+            if pair_empty(c, c.arg(4))? { continue }
+            let origin = c.call(c.arg(4), c.undefined(), [key])?
+            if account_missing(c, origin)? || !core.napi.js_is_true(c.env, c.method(selected, "has", [origin])?)? { continue }
+        }
+        let _ = c.method(output, "push", [pair])?
+    }
+    c.method(object, "fromEntries", [output])?
+}

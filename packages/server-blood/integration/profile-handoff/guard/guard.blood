@@ -1,0 +1,156 @@
+namespace ownerguard
+
+// The owner's process image starts here. No JavaScript is evaluated until
+// the inherited environment names one private, disposable profile.
+extern service Host {
+    @target(os = "macos")
+    fn path(index: u64, mut out: [u8]) -> u64 = "oc_guard_path"
+    fn lstat(path: std.ffi.CStr, mut st: std.sys.CStat) -> i32 = "lstat"
+    fn realpath(path: std.ffi.CStr, @ptr mut out: [u8]) -> u64 = "realpath"
+    fn euid() -> u32 = "geteuid"
+    fn execv(path: std.ffi.CStr, @ptr argv: [u64]) -> i32 = "execv"
+}
+
+extern service Block {
+    @target(os = "macos")
+    fn environment(mut out: [u8]) -> i64 = "oc_guard_environment"
+}
+
+// ARG_MAX on Darwin. A larger block cannot have come through exec.
+priv const ENVIRONMENT: u64 = 1048576
+
+// Darwin's /tmp is a link. The supervisor passes the resolved path.
+priv fn root() -> str {
+    if std.os.target() is .MacOs { "/private/tmp/opencode/oc-test-" } else { "/tmp/opencode/oc-test-" }
+}
+
+/// The environment exactly as exec delivered it, separated by NULs.
+priv fn inherited() -> Option<Vec<u8>> needs { std.sys.Fs, Block } {
+    if std.os.target() is .MacOs {
+        let block = std.bytes.Bytes.zeroed(ENVIRONMENT)
+        let size = Block.environment(mut block.slice_mut(0, ENVIRONMENT))
+        if size <= 0 { return .None }
+        return .Some(std.bytes.Bytes.into_vec(move block).slice(0, size.to_u64()))
+    }
+    .Some(std.sys.Fs.read("/proc/self/environ") ?? return .None)
+}
+
+priv const REFUSED: u8 = 78
+
+priv fn layout() -> Vec<(str, str)> {
+    [("HOME", "home"), ("USERPROFILE", "home"), ("XDG_CONFIG_HOME", "config"), ("XDG_DATA_HOME", "data"),
+        ("XDG_CACHE_HOME", "cache"), ("XDG_STATE_HOME", "state"), ("XDG_RUNTIME_DIR", "runtime"),
+        ("OPENCHAMBER_DATA_DIR", "profile"), ("OPENCODE_CONFIG_DIR", "opencode")]
+}
+
+/// The disposable profile that owns `home`, or none for any other location.
+pub fn base_of(home: str) -> Option<str> {
+    let prefix = root()
+    if home.len() != prefix.len() + 13 || !home.starts_with(prefix) || !home.ends_with("/home") { return .None }
+    for i in prefix.len()..prefix.len() + 8 {
+        let c = home.byte(i)
+        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') { return .None }
+    }
+    .Some(home[0..prefix.len() + 8].clone())
+}
+
+priv fn strings(block: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..block.len() {
+        if block[i] != 0 { continue }
+        let text = std.text.from_utf8_slice(block[start..i]) ?? ""
+        if !text.is_empty() { out.push(text) }
+        start = i + 1
+    }
+    out
+}
+
+/// Every variable must appear once with the value derived from the profile.
+pub fn environment(block: [u8]) -> Option<str> {
+    // Other variables may hold any bytes. They belong to the runtime.
+    let entries = strings(block)
+    let base = ""
+    let seen: u64 = 0
+    let rows = layout()
+    for entry in entries {
+        if entry.starts_with("HOME=") { base = base_of(entry[5..entry.len()]) ?? return .None }
+    }
+    if base.is_empty() { return .None }
+    for (key, name) in rows {
+        let count: u64 = 0
+        for entry in entries {
+            if !entry.starts_with("$key=") { continue }
+            if entry != "$key=$base/$name" { return .None }
+            count += 1
+        }
+        if count != 1 { return .None }
+        seen += 1
+    }
+    if seen == rows.len() { .Some(base) } else { .None }
+}
+
+/// The kernel's view of one component: a real, private directory of ours.
+priv fn private_dir(path: str) -> bool needs { Host } fails { std.Malformed } {
+    provide { std.mem.Arena } {
+        let name = std.ffi.CStr.from_str(path)?
+        let st = std.sys.zero_stat()
+        if Host.lstat(name, mut st) != 0 { return false }
+        let mode = std.sys.stat_mode(st)
+        if mode & 0o170000 != 0o040000 || mode & 0o777 != 0o700 || std.sys.stat_uid(st) != Host.euid() { return false }
+        // PATH_MAX, the size realpath requires of a caller's buffer.
+        let found = std.bytes.Bytes.zeroed(4096)
+        if Host.realpath(name, mut found.slice_mut(0, 4096)) == 0 { return false }
+        let real = found.view_of()
+        for i in 0..path.len() {
+            if real[i] != path.byte(i) { return false }
+        }
+        real[path.len()] == 0
+    }
+}
+
+priv fn profile() -> bool needs { Host, Block, std.sys.Fs } {
+    let block = inherited() ?? return false
+    let base = environment(block) ?? return false
+    for (_, name) in layout() {
+        if !(private_dir("$base/$name") ?? return false) { return false }
+    }
+    private_dir(base) ?? false
+}
+
+// Replaces this process, so the supervisor's pid, parent-death signal and
+// descriptors all belong to the runtime. The environment passes unchanged.
+priv fn target(index: u64) -> str needs { Host } {
+    if !(std.os.target() is .MacOs) { return if index == 0 { BUN } else { LOAD } }
+    let data = std.bytes.Bytes.zeroed(4096)
+    let size = Host.path(index,mut data.slice_mut(0,4096))
+    std.text.from_utf8_slice(data.view_of()[0..size]) ?? ""
+}
+
+priv fn start(bun: str, load: str) -> () needs { Host, std.sys.Env } fails { std.Malformed } {
+    provide { std.mem.Arena } {
+        let argv: Vec<u64> = []
+        argv.push(std.ffi.CStr.from_str(bun)?.as_ptr())
+        // Bun starts scripts only, so one statement of ours loads the native
+        // host before the entry point.
+        for option in ["--no-env-file", "--preload", load.clone()] { argv.push(std.ffi.CStr.from_str(option)?.as_ptr()) }
+        for arg in std.os.args() { argv.push(std.ffi.CStr.from_str(arg)?.as_ptr()) }
+        argv.push(0)
+        let _ = Host.execv(std.ffi.CStr.from_str(bun)?, argv)
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Host, Block } {
+        if !profile() {
+            std.sys.Stdio.eprintln("Test profile isolation failed. Run through isolated.sh.")
+            return REFUSED
+        }
+        let bun = target(0)
+        let load = target(1)
+        if bun.is_empty() || load.is_empty() { return REFUSED }
+        start(bun,load) catch { std.Malformed { .. } => std.sys.Stdio.eprintln("Invalid owner argument") }
+        std.sys.Stdio.eprintln("Cannot start the owner runtime")
+        126
+    }
+}

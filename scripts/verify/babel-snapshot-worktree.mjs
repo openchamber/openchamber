@@ -48,7 +48,7 @@ export function repository(checkout) {
 export function toolchain(checkout) {
   const hash = createHash("sha256").update(process.version)
   const visited = new Set()
-  const web = join(checkout, "packages/web")
+  const ui = join(checkout, "packages/ui")
   const add = path => {
     const data = readFileSync(path)
     hash.update(JSON.stringify([relative(checkout, path), data.length])).update(data)
@@ -57,8 +57,8 @@ export function toolchain(checkout) {
   // disable restoration and publication rather than yield a partial stamp.
   for (const path of [
     "bun.lock",
-    "packages/web/vite.config.ts",
-    "packages/web/vite-react-babel-cache.ts",
+    "packages/ui/browser/vite.config.ts",
+    "packages/ui/browser/vite-react-babel-cache.ts",
     "scripts/verify/vite-stand.mjs",
     "scripts/verify/react-babel-worker.mjs",
   ]) add(join(checkout, path))
@@ -70,7 +70,7 @@ export function toolchain(checkout) {
       try { directory = realpathSync(join(path, name)); break }
       catch (error) { if (error.code !== "ENOENT") throw error }
     }
-    if (!directory?.startsWith(`${checkout}/node_modules/`) && !directory?.startsWith(`${web}/node_modules/`)) {
+    if (!directory?.startsWith(`${checkout}/node_modules/`) && !directory?.startsWith(`${ui}/node_modules/`)) {
       throw new Error(`unresolved local dependency: ${name}`)
     }
     hash.update(JSON.stringify([relative(checkout, from), name, relative(checkout, directory)]))
@@ -93,9 +93,9 @@ export function toolchain(checkout) {
       if (!dep.startsWith("@types/")) visit(directory, dep)
     }
   }
-  visit(web, "@vitejs/plugin-react")
-  visit(web, "babel-plugin-react-compiler")
-  visit(web, "vite")
+  visit(ui, "@vitejs/plugin-react")
+  visit(ui, "babel-plugin-react-compiler")
+  visit(ui, "vite")
   return hash.digest("hex")
 }
 
@@ -108,7 +108,7 @@ export function portable(data, main, checkout) {
     if (!map || map.version !== 3 || map.sourceRoot || map.file || map.sources?.length !== 1 ||
         map.sourcesContent?.length !== 1 || !map.sources[0].startsWith(prefix)) return false
     const path = map.sources[0].slice(prefix.length)
-    if (!/^packages\/[\w-]+\/(?:src|dist|server)\/[\w./-]+\.[cm]?[jt]sx?$/.test(path) || path.includes("/node_modules/")) return false
+    if (!/^packages\/[\w-]+\/(?:src|browser\/src|dist|server)\/[\w./-]+\.[cm]?[jt]sx?$/.test(path) || path.includes("/node_modules/")) return false
     const file = `${checkout}/${path}`
     if (realpathSync(file) !== file || !lstatSync(file).isFile()) return false
     const source = map.sourcesContent[0]

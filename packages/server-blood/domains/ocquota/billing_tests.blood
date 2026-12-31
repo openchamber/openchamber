@@ -1,0 +1,61 @@
+namespace ocquota
+
+test "Cursor preserves zero credits, partial usage and separate spend limits" {
+    let doc = run_reads("cursor", .Key, [
+        ok_read(r#"{"planUsage":{"limit":5000,"remaining":4000,"autoPercentUsed":0,"apiPercentUsed":75,"totalSpend":123},"spendLimitUsage":{"pooledLimit":2000,"pooledRemaining":500}}"#),
+        ok_read(r#"{"planInfo":{"planName":"Pro","billingCycleEnd":1767268860000}}"#),
+        ok_read(r#"{"balanceCents":0}"#)
+    ])
+    assert(text(doc, "providerName") == "Cursor Pro" && count_windows(doc) == 6)
+    assert(close_to(window_of(doc, "billing_cycle"), "usedPercent", 20.0))
+    assert(text(window_of(doc, "billing_cycle"), "valueLabel") == "$$1.23")
+    assert(close_to(window_of(doc, "auto"), "usedPercent", 0.0))
+    assert(close_to(window_of(doc, "api"), "windowSeconds", 60.0))
+    assert(text(window_of(doc, "plan_limit"), "valueLabel") == "$$40.00 remaining of $$50.00")
+    assert(close_to(window_of(doc, "on_demand"), "usedPercent", 75.0))
+    assert(text(window_of(doc, "credits"), "valueLabel") == "$$0.00")
+    let partial = run_reads("cursor", .Key, [ok_read(r#"{"planUsage":{"totalPercentUsed":0}}"#), .Timeout, .Failed])
+    assert(count_windows(partial) == 1 && close_to(window_of(partial, "billing_cycle"), "usedPercent", 0.0))
+}
+
+test "Cursor selects the largest request pool and only the signed-in team member" {
+    let doc = run_reads("cursor", .Key, [
+        ok_read("{}"), .Failed, .Failed,
+        ok_read(r#"{"small":{"numRequests":2,"maxRequestUsage":10},"large":{"numRequests":3,"maxRequestUsage":100}}"#),
+        ok_read(r#"{"hardLimitPerUser":5}"#),
+        ok_read(r#"{"teamMemberSpend":[{"userId":1,"spendCents":500},{"userId":"2","spendCents":100}]}"#),
+        ok_read(r#"{"userId":2}"#)
+    ])
+    assert(text(window_of(doc, "billing_cycle"), "valueLabel") == "3 / 100")
+    assert(close_to(window_of(doc, "on_demand"), "usedPercent", 20.0))
+    for used in ["0", " ", "-1"] {
+        let summary = ok_read("{\"individualUsage\":{\"overall\":{\"enabled\":true,\"used\":\"$used\",\"limit\":500}}}")
+        let result = run_reads("cursor", .Key, [ok_read("{}"), .Failed, .Failed, .Failed, .Failed, .Skipped, .Failed, summary])
+        assert((count_windows(result) == 1) == (used == "0"))
+    }
+}
+
+priv fn grok_result(bytes: Vec<u8>, status: Option<str> = .None) -> std.json.Value {
+    let reply = local_sample(builtin("xai", "xAI", []), 5, xai_usage(200, status, bytes, noon()))
+    std.json.Value.parse(reply.body) ?? .Null
+}
+
+test "Grok accepts bare and framed meters and prefers the billing reset over other dates" {
+    let bare = grok_result([13, 0, 0, 72, 66])
+    assert(close_to(window_of(bare, "billing_cycle"), "usedPercent", 50.0))
+    let framed = grok_result([0, 0, 0, 0, 7, 10, 5, 13, 0, 0, 72, 66, 128, 0, 0, 0, 16,
+        103, 114, 112, 99, 45, 115, 116, 97, 116, 117, 115, 58, 32, 48, 13, 10])
+    assert(close_to(window_of(framed, "billing_cycle"), "usedPercent", 50.0))
+    let zero = grok_result([16, 128, 230, 254, 137, 7, 10, 10, 42, 6, 8, 128, 168, 214, 185, 7, 48, 1])
+    assert(close_to(window_of(zero, "billing_cycle"), "resetAt", 2000000000000.0))
+    assert(close_to(window_of(zero, "billing_cycle"), "usedPercent", 0.0))
+}
+
+test "Grok rejects malformed frames, invalid meters, missing periods and gRPC errors even on HTTP success" {
+    let cases: Vec<Vec<u8>> = [[0, 0, 0, 0, 6, 13, 0, 0, 72, 66], [13, 0, 0, 192, 127], [21, 0, 0, 72, 66],
+        [16, 128, 230, 254, 137, 7], [10, 4, 13, 0, 0, 72], [8, 128, 128, 128, 128, 128, 128, 128, 128, 128, 2]]
+    for bytes in cases { assert(pick(grok_result(bytes), "ok") == .Bool(false)) }
+    let rpc = grok_result([13, 0, 0, 72, 66], .Some("16"))
+    assert(text(rpc, "error") == "xAI billing RPC failed with status 16")
+    assert(text(grok_result([], .Some("-1")), "error") == "xAI billing returned malformed gRPC status")
+}

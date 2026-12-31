@@ -1,0 +1,315 @@
+namespace server
+
+// 2620 GET  /api/system/info
+// 2621 GET  /api/system/free-port
+// 2622 POST /api/system/probe-url
+// 2623 POST /api/debug/heap-dump, OpenCode's own route
+// 2624 POST /api/openchamber/directory
+priv const SYSTEM_INFO: u32 = 2620
+priv const PROBE_MS: u64 = 1500
+
+priv fn system_route(id: u32) -> bool { id >= 2620 && id <= 2624 }
+
+priv fn system_preflight(id: u32) -> bool { id >= 2625 && id <= 2629 }
+
+priv fn system_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    b.add(http.Method.Get, "/api/system/info", 2620)?
+    b.add(http.Method.Get, "/api/system/free-port", 2621)?
+    b.add_with_plan(http.Method.Post, "/api/system/probe-url", 2622, .Worker { max_bytes: .Some(16384) })?
+    b.add_with_plan(http.Method.Post, "/api/debug/heap-dump", 2623, .Buffer { max_bytes: .Some(1024) })?
+    b.add_with_plan(http.Method.Post, "/api/openchamber/directory", 2624, .Worker { max_bytes: .Some(1048576) })?
+    b.add(http.Method.Options, "/api/system/info", 2625)?
+    b.add(http.Method.Options, "/api/system/free-port", 2626)?
+    b.add(http.Method.Options, "/api/system/probe-url", 2627)?
+    b.add(http.Method.Options, "/api/debug/heap-dump", 2628)?
+    b.add(http.Method.Options, "/api/openchamber/directory", 2629)?
+}
+
+// Everyone who can sign in may ask, a paired computer included, as in web.
+// Opening a folder confirms it for each of them. An extension and an agent
+// hold no credential that counts here.
+priv fn system_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
+        return .Reply(problem(404, "Not found"))
+    }
+    // The CLI recognises its own server before login. The handler decides
+    // what else this caller may see.
+    if req.route_id == SYSTEM_INFO { return .Proceed }
+    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+        return .Reply(problem(400, "Ambiguous credentials"))
+    }
+    if !valid && hub(req, config).is_none() {
+        return .Reply(json(401, r#"{"error":"UI authentication required","locked":true}"#))
+    }
+    .Proceed
+}
+
+// A key in the address never counts here, only the credential itself.
+priv fn system_known(req: http.Request, config: Access, mut current: BrowserSession) -> bool
+    needs { AccountGate, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let fields = request_headers(req) ?? return false
+    if fields.get("authorization").is_some() {
+        if fields.get("cookie").is_some() || fields.get_all("authorization").len() != 1 { return false }
+        return authorized(fields, config.token) || browser_grant(fields, current, false, std.sys.Clock.now()).is_some() ||
+            hub(req, config).is_some()
+    }
+    // Without a password the local page has nothing to sign in with.
+    if config.open_ui { return true }
+    if !config.web_session || !restore_browser(fields, config, mut current, false) { return false }
+    browser_grant(fields, current, false, std.sys.Clock.now()).is_some()
+}
+
+priv fn system_info(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut current: BrowserSession) -> http.Response
+    needs { AccountGate, PreviewIO, TunnelIO, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let out = std.json.object()
+    out.push("openchamberVersion", .Str(config.version.clone()))
+    out.push("runtime", .Str(config.runtime.clone()))
+    out.push("pid", std.json.Value.from_u64(PreviewIO.pid()))
+    out.push("startedAt", .Str(config.started.clone()))
+    if system_known(req, config, mut current) {
+        let (port, url) = pages.with_mutex { mut p =>
+            let port = if p.diagnostic_port != 0 { p.diagnostic_port } else { config.port }
+            (port, if p.tunnel is .Some(owner) { owner.url.clone() } else { "" })
+        }
+        out.push("port", std.json.Value.from_u64(port.to_u64()))
+        out.push("tunnelUrl", if url.is_empty() || TunnelIO.state(1) != 1 { .Null } else { .Str(url) })
+    }
+    json(200, out.finish().encode())
+}
+
+priv fn system_free_port() -> http.Response needs { std.sys.Net } {
+    let port = listen_port(0)
+    if port == 0 { return problem(500, "Failed to allocate port") }
+    json(200, "{\"port\":$port}")
+}
+
+// OpenCode writes the snapshot into its own log folder and answers with the
+// path. No folder goes along, because the route must not start one.
+priv fn heap_dump(req: http.Request, config: Access) -> http.Outcome needs { std.sys.Fs, std.os.Libc } {
+    if config.upstream == 0 { return .Reply(problem(503, "OpenCode unavailable")) }
+    if !request_folder(req).is_empty() && refusal(config, config.root, false) is .Some(answer) { return .Reply(answer) }
+    let ask = http.ClientRequest.post("http://127.0.0.1:${config.upstream}/api/debug/heap-dump")
+        .with_timeout(http.ClientTimeout { headers_ms: config.relay_ms, total_ms: config.relay_ms, idle_ms: config.relay_ms })
+    let plain = ask.with_header("accept", "application/json") ?? return .Reply(problem(503, "OpenCode unavailable"))
+    let ready = plain.with_header("accept-encoding", "identity") ?? return .Reply(problem(503, "OpenCode unavailable"))
+    let signed = ready.with_header("Authorization", config.upstream_auth) ?? return .Reply(problem(503, "Invalid upstream configuration"))
+    .Pipe { upstream: signed, flight: http.FlightId.new(1) }
+}
+
+priv struct ProbeTarget {
+    url: str
+    credentials: bool = false
+    blocked: bool = false
+}
+
+// Ports that no fetch opens, from the Fetch standard.
+priv fn probe_blocked(port: u64) -> bool {
+    match port {
+        0 | 1 | 7 | 9 | 11 | 13 | 15 | 17 | 19 | 20 | 21 | 22 | 23 | 25 | 37 | 42 | 43 | 53 | 69 | 77 | 79 | 87 | 95 | 101 | 102 | 103 |
+        104 | 109 | 110 | 111 | 113 | 115 | 117 | 119 | 123 | 135 | 137 | 139 | 143 | 161 | 179 | 389 | 427 | 465 | 512 | 513 | 514 |
+        515 | 526 | 530 | 531 | 532 | 540 | 548 | 554 | 556 | 563 | 587 | 601 | 636 | 989 | 990 | 993 | 995 | 1719 | 1720 | 1723 |
+        2049 | 3659 | 4045 | 4190 | 5060 | 5061 | 6000 | 6566 | 6665 | 6666 | 6667 | 6668 | 6669 | 6679 | 6697 | 10080 => true,
+        _ => false,
+    }
+}
+
+// One number of an IPv4 address as a browser reads it: 127, 0177 or 0x7f.
+priv fn probe_number(text: str) -> Option<u64> {
+    if text.is_empty() { return .None }
+    let base: u64 = 10
+    let start: u64 = 0
+    if text.starts_with("0x") { base = 16; start = 2 }
+    else if text.len() > 1 && text.byte(0) == '0' { base = 8; start = 1 }
+    let value: u64 = 0
+    for i in start..text.len() {
+        let c = text.byte(i)
+        let digit: u64 = if c >= '0' && c <= '9' { (c - '0').to_u64() }
+            else if c >= 'a' && c <= 'f' { (c - 'a').to_u64() + 10 } else { return .None }
+        if digit >= base { return .None }
+        value = value * base + digit
+        if value > 4294967295 { return .None }
+    }
+    .Some(value)
+}
+
+// The host as main compares it after the URL parser: only these four.
+priv fn probe_host(raw: str) -> Option<str> {
+    if raw.starts_with("[") {
+        if !raw.ends_with("]") { return .None }
+        return match http.parse_ip(raw[1..raw.len() - 1].clone()) {
+            .Some(.V6 { hi, lo }) => if hi == 0 && lo == 1 { .Some("[::1]") } else { .None },
+            _ => .None,
+        }
+    }
+    let decoded = ""
+    std.enc.push_percent_decode(mut decoded, raw) ?? return .None
+    let host = std.text.ascii_lower_str(decoded)
+    if host == "localhost" { return .Some(host) }
+    let parts = host.split(".")
+    if parts.len() > 1 && parts[parts.len() - 1].is_empty() { let _ = parts.pop() ?? "" }
+    if parts.is_empty() || parts.len() > 4 { return .None }
+    let address: u64 = 0
+    for i in 0..parts.len() {
+        let value = probe_number(parts[i]) ?? return .None
+        if i + 1 == parts.len() {
+            // The last number fills all bytes that are left.
+            let room: u64 = 1
+            for _ in i..4 { room *= 256 }
+            if value >= room { return .None }
+            address = address * room + value
+        } else {
+            if value > 255 { return .None }
+            address = address * 256 + value
+        }
+    }
+    if address == 2130706433 { .Some("127.0.0.1") } else if address == 0 { .Some("0.0.0.0") } else { .None }
+}
+
+// Rebuilt from checked parts, so the client cannot read the address another way.
+priv fn probe_target(raw: str) -> Option<ProbeTarget> {
+    let start: u64 = 0
+    let end = raw.len()
+    while start < end && raw.byte(start) <= 32 { start += 1 }
+    while end > start && raw.byte(end - 1) <= 32 { end -= 1 }
+    let text = raw[start..end].clone().replace("\t", "").replace("\n", "").replace("\r", "")
+    let colon = text.find(":") ?? return .None
+    let scheme = std.text.ascii_lower_str(text[0..colon].clone())
+    if scheme != "http" && scheme != "https" { return .None }
+    let at = colon + 1
+    while at < text.len() && (text.byte(at) == '/' || text.byte(at) == '\\') { at += 1 }
+    let stop = at
+    while stop < text.len() && text.byte(stop) != '/' && text.byte(stop) != '\\' && text.byte(stop) != '?' && text.byte(stop) != '#' { stop += 1 }
+    let authority = text[at..stop].clone()
+    let users = authority.split("@")
+    let server = users[users.len() - 1].clone()
+    let mark = if server.starts_with("[") { (server.find("]") ?? return .None) + 1 } else { server.find(":") ?? server.len() }
+    let host = probe_host(server[0..mark]) ?? return .None
+    let port: u64 = if scheme == "https" { 443 } else { 80 }
+    if mark < server.len() {
+        if server.byte(mark) != ':' { return .None }
+        let digits = server[mark + 1..server.len()].clone()
+        let value: u64 = 0
+        for i in 0..digits.len() {
+            let c = digits.byte(i)
+            if c < '0' || c > '9' { return .None }
+            value = value * 10 + (c - '0').to_u64()
+            if value > 65535 { return .None }
+        }
+        if !digits.is_empty() { port = value }
+    }
+    let bytes = std.bytes.of_str(text)
+    let target = ""
+    let query = false
+    if stop == text.len() || text.byte(stop) != '/' && text.byte(stop) != '\\' { target.push("/") }
+    for i in stop..text.len() {
+        let c = bytes[i]
+        if c == '#' { break }
+        if c == '?' { query = true }
+        if c == '\\' && !query { target.push("/") }
+        else if c <= 32 || c >= 127 || c == '"' || c == '<' || c == '>' || c == '`' || c == '{' || c == '}' {
+            target.push("%${std.enc.hex_str([c])}")
+        } else { std.text.push_char(mut target, std.text.Char(c.to_u32())) }
+    }
+    .Some(ProbeTarget { url: "$scheme://$host:$port$target", credentials: users.len() > 1 && authority != "@$server" && authority != ":@$server",
+        blocked: probe_blocked(port) })
+}
+
+priv fn probe_failed(message: str) -> http.Response { json(200, "{\"ok\":false,\"error\":${std.json.encode(message)}}") }
+
+// Only the status leaves this machine. A dev server may keep its page open,
+// so the body is never read, and a redirect is an answer, not a next address.
+priv fn system_probe(req: http.Request) -> http.Response needs { http.Client } {
+    let body = if session_project_json(req) { std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON") }
+        else { std.json.Value.Null }
+    let raw = (body.get("url") ?? .Null).as_str() ?? ""
+    let .Some(target) = probe_target(raw) else { return json(400, r#"{"ok":false,"error":"Invalid loopback URL"}"#) }
+    if target.credentials || target.blocked { return probe_failed("fetch failed") }
+    let ask = http.ClientRequest.get(target.url).with_timeout(http.ClientTimeout {
+        connect_ms: PROBE_MS, headers_ms: PROBE_MS, total_ms: PROBE_MS, idle_ms: PROBE_MS })
+    let opened: Result<http.OpenedResponse, http.ClientError> = try http.Client.open(ask)
+    match move opened {
+        .Ok(reply) => {
+            let (status, _, handle) = http.OpenedResponse.into_parts(move reply)
+            let _ = try http.Client.close_body(move handle)
+            json(200, "{\"ok\":${status >= 200 && status < 600},\"status\":$status}")
+        },
+        .Err(error) => probe_failed(if error is .Request { kind: .Timeout { .. }, .. } { "The operation was aborted due to timeout" } else { "fetch failed" }),
+    }
+}
+
+// The folders that had to be made for `path`, outermost first.
+priv fn directory_missing(path: str) -> Vec<str> needs { std.os.Libc } {
+    let out: Vec<str> = []
+    let at = path.clone()
+    while at != "/" {
+        let found = try std.os.lstat(at)
+        if !(found is .Err(reason) && reason.code == std.os.ENOENT) { break }
+        out.push(at.clone())
+        at = std.path.parent(at) ?? break
+    }
+    let ordered: Vec<str> = []
+    for i in 0..out.len() { ordered.push(out[out.len() - 1 - i].clone()) }
+    ordered
+}
+
+// Removes only what this request made, and only while it is still empty.
+priv fn directory_unmade(made: Vec<str>) needs { std.os.Libc } {
+    // AT_REMOVEDIR refuses a folder that is not empty and never follows a link.
+    let remove_dir = if std.os.target() is .MacOs { 0x80 } else { 0x200 }
+    for i in 0..made.len() {
+        let path = made[made.len() - 1 - i]
+        let over = std.path.parent(path) ?? return
+        let dir = std.os.DirFd.open_dir(over) ?? return
+        defer dir.close_quiet()
+        dir.unlink_at(path[over.len()..path.len()].clone().replace("/", ""),remove_dir) ?? return
+    }
+}
+
+priv fn directory_open(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    mut state: ocsettings.Reader) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let body = if session_project_json(req) { std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON") }
+        else { std.json.Value.Null }
+    let path = wire_path(file_path(field_text(body, "path"), config.options.home))
+    if path.is_empty() { return problem(400, "Path is required") }
+    if !path_rooted(path) || path.contains("\0") { return problem(400, "Directory not found") }
+    path = normalized_path(path)
+    if path == "/nodes" || path.starts_with("/nodes/") {
+        return problem(400, "A directory under /nodes/ belongs to another machine and is named in the query or the directory header of a request to it")
+    }
+    if path == "/spaces" || path.starts_with("/spaces/") {
+        return problem(400, "A directory under /spaces/ belongs to an isolated space and is named in the query or the directory header of a request to it")
+    }
+    if !valid_profile(config) { return problem(503, "Private profile unavailable") }
+    let made: Vec<str> = []
+    let info = std.sys.Fs.stat(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => {
+            if (body.get("create") ?? .Null) != .Bool(true) { return problem(400, "Directory not found") }
+            // Nothing is made for a server that cannot open the folder afterwards.
+            if !project_confirms(config) { return project_confirmation(path) }
+            made = directory_missing(path)
+            let done = try std.sys.Fs.make_dir_all(path)
+            if done is .Err(reason) {
+                directory_unmade(made)
+                let denied = reason.kind is .Denied
+                return problem(500, if denied { "EACCES: permission denied, mkdir '$path'" } else { "Failed to update working directory" })
+            }
+            std.sys.Fs.stat(path) ?? return problem(400, "Failed to validate directory")
+        },
+        std.sys.IoError { kind: .Denied, .. } => return problem(400, "Access to directory denied"),
+        std.sys.IoError { .. } => return problem(400, "Failed to validate directory"),
+    }
+    if info.kind != .Dir { return problem(400, "Specified path is not a directory") }
+    // The folder itself is opened and confirmed, not the link that led to it.
+    let real = resolved_path(path)
+    let opened: Result<str, http.Response> = if real.is_empty() { .Err(problem(400, "Failed to validate directory")) }
+        else if !call_live(pages, meta) { .Err(problem(401, "Authentication required")) }
+        else { project_open(config, mut state, real) }
+    match opened {
+        .Ok(settings) => json(200, "{\"success\":true,\"restarted\":false,\"path\":${std.json.encode(real)},\"settings\":$settings}"),
+        .Err(answer) => {
+            directory_unmade(made)
+            answer.clone()
+        },
+    }
+}

@@ -1,0 +1,3 @@
+git.archiveRefs git_archive_refs call
+git.archiveTips git_archive_tips call
+git.archiveLinks git_archive_links call

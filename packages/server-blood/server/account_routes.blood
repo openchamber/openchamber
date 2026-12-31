@@ -1,0 +1,144 @@
+namespace server
+
+priv const ACCOUNT_IMAGE: bool = true
+priv fn attach_account_prompt() -> bool needs { LaunchImage } { LaunchImage.prompt_attach() == 1 }
+priv fn disabled_account(path: str, config: Access) -> Option<http.Response> {
+    if account_off(path, !config.image.api.is_empty(), config.image.dev_sync) { return .Some(accounts_unavailable()) }
+    .None
+}
+priv fn account_policy_reply(req: http.Request, fields: http.ClientHeaders, session: BrowserSession,
+    path: str, config: Access) -> Option<http.Response> needs { std.sys.Clock, std.sys.Fs, occapabilities.Idna } {
+    if !config.image.api.is_empty() && path.len() >= "/api/openchamber-account/status".len() && path.len() <= "/api/openchamber-account/sign-in/".len() {
+        let lower = std.text.ascii_lower_str(path)
+        if lower.starts_with("/api/openchamber-account/") && (authorized(fields, config.token) || browser_authorized(fields, session, false)) {
+            return enterprise_account(req.method(), lower, config)
+        }
+    }
+    .None
+}
+priv fn open_account_guests(state: std.sync.Mutex<LocalCatalog>, config: Access) -> bool needs { GuestFiles, std.sys.Fs } {
+    !config.image.api.is_empty() && state.with({ mut c => portable_open(c) })
+}
+priv fn run_account_guests(guests: std.sync.Mutex<GuestOwner>, state: std.sync.Mutex<LocalCatalog>,
+    db: std.sync.Mutex<Vec<ocservicehost.Host>>)
+    needs { GuestFiles, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Random, occapabilities.Idna } {
+    portable_service(guests,state,db)
+}
+priv fn close_account_guests() needs { GuestFiles } { GuestFiles.sync_close() }
+
+priv fn configure_session_tree(mut config: Access) needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+    if session_tree_enabled(config, std.sys.Env.var("OPENCHAMBER_LOCAL_SESSION_WORK")) {
+        config.session_tree_root = fork_root(config.root)
+    }
+}
+
+priv fn image_skill_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
+    let write = http.BodyPlan.Worker { max_bytes: .Some(1048576) }
+    b.add_with_plan(http.Method.Post, "/api/config/skills/{name}", 660, write)?
+    b.add_with_plan(http.Method.Patch, "/api/config/skills/{name}", 661, write)?
+    b.add_with_plan(http.Method.Delete, "/api/config/skills/{name}", 662, read)?
+    b.add(http.Method.Put, "/api/config/skills/{name}/files/{file}", 663, http.RoutePolicy { encoding: .Encoded, body_plan: write })?
+    b.add(http.Method.Delete, "/api/config/skills/{name}/files/{file}", 664, http.RoutePolicy { encoding: .Encoded, body_plan: read })?
+}
+
+priv fn image_sync_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
+    let write = http.BodyPlan.Worker { max_bytes: .Some(1048576) }
+    b.add_with_plan(http.Method.Get, "/api/openchamber-account/sign-ins", 1360, read)?
+    b.add_with_plan(http.Method.Get, "/api/openchamber-account/sync/conflict", 1361, read)?
+    b.add_with_plan(http.Method.Get, "/api/openchamber-account/sync/plan-conflict", 1362, read)?
+    b.add_with_plan(http.Method.Get, "/api/openchamber-account/sync/status", 1363, read)?
+    b.add_with_plan(http.Method.Post, "/api/openchamber-account/sync/confirm-deletes", 1364, write)?
+    b.add_with_plan(http.Method.Post, "/api/openchamber-account/sync/export", 1365, write)?
+    b.add_with_plan(http.Method.Post, "/api/openchamber-account/sync/first-sync", 1366, write)?
+    b.add_with_plan(http.Method.Post, "/api/openchamber-account/sync/now", 1367, write)?
+    b.add_with_plan(http.Method.Post, "/api/openchamber-account/sync/plan-resolve", 1368, write)?
+    b.add_with_plan(http.Method.Post, "/api/openchamber-account/sync/resolve", 1369, write)?
+    b.add_with_plan(http.Method.Post, "/api/openchamber-account/sync/retire", 1370, write)?
+    b.add_with_plan(http.Method.Put, "/api/openchamber-account/sync/kinds", 1371, write)?
+    account_access_routes(mut b)?
+    provision_routes(mut b)?
+}
+
+priv fn local_account_events(pages: std.sync.Shared<std.sync.Mutex<Pages>>, event: str) needs { std.sys.Clock } {
+    if event.is_empty() { return }
+    pages.with_mutex { mut p =>
+        for line in event.lines() {
+            if !line.is_empty() { let _ = queue_window_event(mut p,line,true) }
+        }
+    }
+}
+
+// Only account operations share this turn. Neither the network poll nor
+// key renewal runs on the HTTP reactor or holds the settings writer.
+priv fn local_account_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    turn: std.sync.Mutex<u64>, stop: std.sync.Channel<u8>)
+    needs { std.tasks.Tasks, LoginIO, DesktopChannel, PushDisk, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, http.Client } {
+    if config.image.api.is_empty() || config.supervised.is_some() || !config.move_session.is_empty() ||
+        !config.satellite.is_empty() { return }
+    defer { let _ = login_io(config,"stop") }
+    scope {
+        let machines = fork { provision_loop(config,pages,turn,stop) }
+        defer std.tasks.Task.join_ok<()>(move machines)
+        account_turns(config,pages,turn,stop)
+    }
+}
+
+priv fn account_turns(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, turn: std.sync.Mutex<u64>, stop: std.sync.Channel<u8>)
+    needs { LoginIO, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    loop {
+        match move stop.recv_timeout(1000000000) {
+            .Err(.Timeout) => (),
+            _ => break,
+        }
+        if native_account_blocked(config) || !valid_profile(config) {
+            let _ = turn.with { mut _guard => login_io(config,"stop") }
+            continue
+        }
+        login_prepare(config,"background")
+        claim_notice(config,pages)
+        if !login_wake(config) { continue }
+        turn.with { mut _guard =>
+            let event = ""
+            if login_pass(config,false,false,mut event) is .Some(view) {
+                if !event.is_empty() && !native_account_blocked(config) && valid_profile(config) {
+                    event.push("{\"type\":\"openchamber:account-keys.changed\",\"properties\":${login_keys(view)}}\n")
+                    local_account_events(pages,event)
+                }
+            } else { let _ = login_io(config,"lock") }
+        }
+    }
+}
+
+priv fn image_account_request(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<u64>, reader: std.sync.Mutex<ocsettings.Reader>) -> Option<http.Outcome>
+    needs { LoginIO, SyncIO, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, LaunchImage } {
+    if meta.route_id == 2664 { return .Some(.Reply(writes.with { mut _writer => claim_request(req,config,pages) })) }
+    if provision_route(meta.route_id) { return .Some(.Reply(provision_request(req,config,pages))) }
+    if meta.route_id >= 1360 && meta.route_id <= 1371 {
+        let renew = config.managed && !config.image.api.is_empty() && !native_account_blocked(config)
+        if renew { login_prepare(config,"request") }
+        return .Some(writes.with { mut _writer =>
+            if !call_live(pages,meta) { return http.Outcome.Abort }
+            let event = ""
+            if renew && login_pass(config,false,false,mut event).is_none() {
+                return http.Outcome.Reply(problem(503,"Account unavailable"))
+            }
+            let response = reader.with { mut _state => native_account_sync(req,config,mut event) }
+            local_account_events(pages,event)
+            http.Outcome.Reply(move response)
+        })
+    }
+    if (meta.route_id >= 630 && meta.route_id <= 646) || meta.route_id == 2665 {
+        login_prepare_request(req,config)
+        return .Some(writes.with { mut _writer =>
+            if !call_live(pages,meta) { return http.Outcome.Abort }
+            let event = ""
+            let response = native_account_request(req,config,mut event)
+            local_account_events(pages,event)
+            http.Outcome.Reply(move response)
+        })
+    }
+    .None
+}

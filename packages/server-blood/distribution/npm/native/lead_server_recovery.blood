@@ -1,0 +1,135 @@
+namespace core
+
+priv fn server_recover(c: Call, state: u64, signal: u64, delay: f64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.call(server_callback(c, state, "recoverActivity", true)?, c.undefined(), [signal, c.number(delay)?])?
+}
+
+priv fn server_recaps(c: Call, state: u64, signal: u64, id: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let task = c.call(server_callback(c, state, "recoverRecaps", true)?, c.undefined(), [signal, id])?
+    let warning = if c.lead_truth(id)? { "restored" } else { "summaries" }
+    let _ = c.method(task, "catch", [lead_step(c, server_frame(c, state, "warn", id)?, warning)?])?
+}
+
+priv fn server_stream(c: Call, state: u64, status: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let runtime = c.get(state, "runtime")?
+    let none = c.undefined()
+    if lead_kind(c, status, "type", "connect")? {
+        let _ = team_optional(c, state, "recovery", "abort", [])?
+        let controller = lead_new(c, "AbortController")?
+        c.set(state, "recovery", controller)?
+        let signal = c.get(controller, "signal")?
+        server_safe(c, state, "publications", none, none, none)?
+        let _ = c.method(c.get(state, "reviews")?, "connect", [signal])?
+        let answers = c.call(server_callback(c, state, "recoverAnswers", true)?, none, [signal])?
+        let _ = c.method(answers, "catch", [lead_step(c, server_frame(c, state, "warn", none)?, "answers")?])?
+        let _ = c.method(runtime, "resumeSleep", [])?
+        if c.lead_truth(c.lead_invoke(state, "complete", [])?)? { server_recover(c, state, signal, 1000.0)? }
+    } else if lead_kind(c, status, "type", "disconnect")? || lead_kind(c, status, "type", "error")? {
+        let _ = team_optional(c, state, "recovery", "abort", [])?
+        lead_clear_timer(c, c.get(state, "retry")?)?
+        let _ = c.method(runtime, "pauseResume", [])?
+        server_safe(c, state, "disconnect", none, none, none)?
+    }
+}
+
+priv fn server_decide(c: Call, frame: u64, state: u64, id: u64, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let lead = server_read_lead(c, state, value, c.undefined())?
+    if c.lead_flag(c.get(frame, "d")?, "aborted")? || !c.lead_truth(lead)? || !server_eligible(c, state, id)? { return c.null() }
+    let record = c.lead_sql(chat_db(c, state)?, "get", "SELECT generated,summary FROM lead_summaries WHERE owner=?", [id])?
+    let schema = c.get(c.get(state, "api")?, "savedRecap")?
+    let row = c.get(c.method(schema, "safeParse", [record])?, "data")?
+    if !c.lead_truth(row)? || c.lead_num(row, "generated")? < c.lead_num(lead, "at")? { return c.null() }
+    c.set(frame, "synced", c.get(row, "generated")?)?
+    let summary = c.lead_dict(["sessionId", "at", "text"], [id, c.get(row, "generated")?, c.get(row, "summary")?])?
+    if c.lead_flag(lead, "summary")? && !index_diff(c, c.get(lead, "summary")?, summary, ["sessionId", "at", "text"])? { return c.null() }
+    let patch = c.lead_dict(["lead"], [c.lead_dict(["summary"], [summary])?])?
+    c.lead_dict(["openchamber"], [patch])?
+}
+
+priv fn server_next_pending(c: Call, frame: u64, state: u64, signal: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let iterator = c.get(frame, "iterator")?
+    while !c.lead_flag(signal, "aborted")? {
+        let next = c.method(iterator, "next", [])?
+        if c.lead_flag(next, "done")? { break }
+        let row = c.get(next, "value")?
+        let owner = c.get(row, "owner")?
+        if lead_kind(c, frame, "name", "recoverAnswers")? {
+            c.set(frame, "row", row)?
+            match try c.lead_invoke(state, "resolveSessionDirectory", [owner]) {
+                .Ok(result) => {
+                    let checked = lead_next(c, frame, result, "answerDirectory", "")?
+                    let confirmed = lead_next(c, frame, checked, "confirm", "")?
+                    return lead_next(c, frame, confirmed, "advance", "answerWarning")?
+                },
+                .Err(_) => { let _ = core.napi.js_catch(c.env); server_warn(c, "Could not reconcile a pending answer")? },
+            }
+        } else {
+            let directory = server_directory(c, state, owner)?
+            if !c.lead_truth(directory)? { continue }
+            let save = c.lead_invoke(state, "saveRecap", [owner, directory, signal])?
+            return lead_next(c, frame, save, "advance", "restoreWarning")?
+        }
+    }
+    c.undefined()
+}
+
+priv fn server_recovery_start(c: Call, state: u64, frame: u64, name: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let signal = c.get(frame, "id")?
+    let b = c.get(frame, "b")?
+    if name == "recoverActivity" {
+        lead_clear_timer(c, c.get(state, "retry")?)?
+        let dormant = !c.lead_truth(c.lead_invoke(state, "hasLeads", [])?)?
+        c.set(state, "dormant", c.boolean(dormant))?
+        if dormant { return c.undefined() }
+        let request = c.method(c.get(state, "team")?, "recover", [])?
+        let run = lead_next(c, frame, request, "recovered", "")?
+        return c.method(run, "catch", [lead_step(c, frame, "recoveryFailed")?])?
+    }
+    let rows = c.undefined()
+    if name == "recoverAnswers" { rows = c.method(c.get(state, "journal")?, "pending", [])? }
+    else {
+        let sql = "SELECT s.owner FROM lead_summaries s LEFT JOIN lead_recap_sync r ON r.owner=s.owner WHERE s.generated IS NOT NULL AND s.summary<>'' AND r.generated IS NOT s.generated"
+        let db = chat_db(c, state)?
+        rows = if c.lead_truth(b)? { c.lead_sql(db, "all", "$sql AND s.owner=?", [b])? } else { c.lead_sql(db, "all", sql, [])? }
+    }
+    c.set(frame, "iterator", c.method(rows, "values", [])?)?
+    server_next_pending(c, frame, state, signal)?
+}
+
+priv fn server_recovery_step(c: Call, frame: u64, state: u64, id: u64, value: u64, phase: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let b = c.get(frame, "b")?
+    let row = c.get(frame, "row")?
+    match phase {
+        "decide" => return server_decide(c, frame, state, id, value)?,
+        "synced" => {
+            if !c.lead_flag(c.get(frame, "d")?, "aborted")? && input_has(c, frame, "synced")? {
+                let sql = "INSERT OR REPLACE INTO lead_recap_sync(owner,generated) SELECT owner,generated FROM lead_summaries WHERE owner=? AND generated=?"
+                let _ = c.lead_sql(chat_db(c, state)?, "run", sql, [id, c.get(frame, "synced")?])?
+            }
+        },
+        "recovered" => {
+            if !c.lead_flag(id, "aborted")? && c.lead_truth(c.lead_invoke(state, "complete", [])?)? { server_recaps(c, state, id, c.undefined())? }
+            if !c.lead_flag(id, "aborted")? { let _ = c.method(c.get(state, "strategy")?, "recover", [])? }
+            if !c.lead_flag(id, "aborted")? && c.lead_truth(c.method(c.get(state, "roster")?, "hasSnapshot", [])?)? { server_publish(c, state)? }
+        },
+        "recoveryFailed" => {
+            if !c.lead_flag(id, "aborted")? && c.lead_truth(c.lead_invoke(state, "complete", [])?)? { c.set(state, "retry", lead_timer(c, lead_step(c, frame, "retry")?, core.napi.js_f64(c.env, b)?)?)? }
+        },
+        "retry" => server_recover(c, state, id, std.num.min(30000.0, core.napi.js_f64(c.env, b)? * 2.0))?,
+        "answerDirectory" => {
+            if c.lead_truth(value)? && !c.lead_flag(id, "aborted")? { return c.lead_invoke(state, "answerAdmitted", [c.get(row, "owner")?, value, c.get(row, "id")?, id])? }
+        },
+        "confirm" => {
+            if c.lead_truth(value)? && !c.lead_flag(id, "aborted")? { let _ = c.method(c.get(state, "journal")?, "confirm", [c.get(row, "owner")?, c.get(row, "id")?])? }
+        },
+        "restored" => server_warn(c, "Could not read the restored team summary")?,
+        "summaries" => server_warn(c, "Could not read saved team summaries")?,
+        "answers" => server_warn(c, "Could not read pending answers")?,
+        _ => {
+            if phase == "answerWarning" && !c.lead_flag(id, "aborted")? { server_warn(c, "Could not reconcile a pending answer")? }
+            if phase == "restoreWarning" { server_warn(c, "Could not restore the team summary")? }
+            return server_next_pending(c, frame, state, id)?
+        },
+    }
+    c.undefined()
+}

@@ -1,0 +1,92 @@
+namespace core
+
+priv fn wh_opt(c: Call, obj: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let t = core.napi.js_type(c.env, obj)?
+    if t == .Null || t == .Undefined { return c.undefined() }
+    c.get(obj, key)?
+}
+
+priv fn wh_yes(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } { core.napi.js_truthy(c.env, value)? }
+priv fn wh_num(c: Call, value: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } { core.napi.js_f64(c.env, value)? }
+priv fn wh_is(c: Call, obj: u64, key: str, text: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } { core.napi.js_is(c.env, wh_opt(c, obj, key)?, text)? }
+priv fn wh_rows(c: Call, array: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows: Vec<u64> = []
+    if wh_yes(c, array)? {
+        for i in 0..core.napi.js_len(c.env, array)?.to_u64() { rows.push(core.napi.js_at(c.env, array, i.to_u32())?) }
+    }
+    rows
+}
+
+pub fn workflow_hook_agent_options(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let source = c.arg(0)
+    let options = c.object()?
+    for key in ["label", "agent", "model", "schema", "target", "id", "forkFrom"] {
+        let raw = c.get(source, key)?
+        if key == "schema" {
+            if wh_yes(c, c.call(c.arg(1), c.undefined(), [raw])?)? { c.set(options, key, raw)? }
+        } else if key == "target" {
+            let target = c.call(c.arg(2), c.undefined(), [raw])?
+            if wh_yes(c, target)? { c.set(options, key, target)? }
+        } else if core.napi.js_type(c.env, raw)? != .Undefined {
+            let text = if core.napi.js_type(c.env, raw)? == .Text { c.method(raw, "trim", [])? } else { c.string("")? }
+            let length = wh_num(c, c.get(text, "length")?)?
+            if (key == "id" || key == "forkFrom") && (length == 0.0 || length > wh_num(c, c.arg(3))?) {
+                let limit = wh_num(c, c.arg(3))?.to_u64()
+                core.napi.js_raise(c.env, "TypeError", "$key must be a non-empty string of at most $limit characters")?
+            }
+            if length > 0.0 {
+                c.set(options, key, if key == "label" { c.method(text, "slice", [c.number(0.0)?, c.number(120.0)?])? } else { text })?
+            }
+        }
+    }
+    options
+}
+
+priv fn wh_name(c: Call, id: u64, session: u64, seeded: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = c.object()?
+    c.set(entry, "sessionId", session)?
+    if seeded { c.set(entry, "seeded", c.boolean(true))? }
+    let _ = c.method(c.arg(0), "set", [id, entry])?
+}
+
+pub fn workflow_hook_fork(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.get(c.arg(1), "id")?
+    if wh_yes(c, id)? && wh_yes(c, c.method(c.arg(0), "has", [id])?)? && !wh_yes(c, wh_opt(c, c.method(c.arg(0), "get", [id])?, "seeded")?)? {
+        core.napi.js_raise(c.env, "TypeError", "Duplicate agent id \"${c.text(id)?}\"")?
+    }
+    let source = c.get(c.arg(1), "forkFrom")?
+    let session = c.null()
+    if wh_yes(c, source)? {
+        session = wh_opt(c, c.method(c.arg(0), "get", [source])?, "sessionId")?
+        if !wh_yes(c, session)? {
+            core.napi.js_raise(c.env, "TypeError", "forkFrom \"${c.text(source)?}\" must name a successfully completed agent in this run; await its agent() call first")?
+        }
+    }
+    if wh_yes(c, id)? { wh_name(c, id, c.null(), false)? }
+    session
+}
+
+pub fn workflow_hook_publish(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.get(c.arg(1), "id")?
+    if wh_yes(c, id)? && wh_is(c, c.arg(2), "state", "completed")? {
+        let session = c.get(c.arg(2), "sessionId")?
+        if wh_yes(c, session)? { wh_name(c, id, session, false)? }
+    }
+    c.undefined()
+}
+
+pub fn workflow_hook_seed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for row in wh_rows(c, c.arg(1))? {
+        let name = c.get(row, "callName")?
+        if !wh_yes(c, name)? { continue }
+        let session = c.get(row, "sessionId")?
+        wh_name(c, name, if wh_is(c, row, "state", "completed")? && wh_yes(c, session)? { session } else { c.null() }, true)?
+    }
+    c.undefined()
+}
+
+pub fn workflow_hook_directory(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let dir = wh_opt(c, wh_opt(c, c.arg(1), "node")?, "directory")?
+    let t = core.napi.js_type(c.env, dir)?
+    if t == .Null || t == .Undefined { c.get(c.arg(0), "directory")? } else { dir }
+}

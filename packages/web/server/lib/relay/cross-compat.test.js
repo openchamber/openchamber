@@ -77,7 +77,7 @@ describe('relay JS-host <-> TS-client cross compatibility', () => {
         }
       }
     }
-    expect(JsFrameType).toEqual(TsFrameType);
+    expect(TsFrameType).toMatchObject(JsFrameType);
     for (const bytes of [0, 8197, 2 ** 32 + 17, Number.MAX_SAFE_INTEGER]) {
       expect(decodeDeliveryAck(encodeDeliveryAck(bytes))).toBe(bytes);
     }

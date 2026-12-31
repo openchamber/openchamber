@@ -1,0 +1,3 @@
+spaces.pluginDelivery guest_plugin_delivery call
+spaces.pluginEntries guest_plugin_entries call
+spaces.pinOwners guest_pin_owners call

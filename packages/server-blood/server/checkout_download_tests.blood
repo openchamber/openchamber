@@ -1,0 +1,18 @@
+namespace server
+
+test "checkout cancellation is scoped to the operation and profile" {
+    provide { std.sys.Host, std.os.Libc } {
+        let a = std.r#test.TempDir.with_prefix("checkout-a")?
+        defer a.close_quiet()
+        let b = std.r#test.TempDir.with_prefix("checkout-b")?
+        defer b.close_quiet()
+        let .Some(first) = checkout_lease(a.path(),"first") else { assert false; return }
+        let .Some(second) = checkout_lease(a.path(),"second") else { assert false; return }
+        let .Some(other) = checkout_lease(b.path(),"first") else { assert false; return }
+        checkout_interrupt(a.path(),"first")
+        let cmd = std.sys.command("/usr/bin/true")
+        assert checkout_child(cmd,first) == "CANCELLED"
+        assert checkout_child(cmd,second).is_empty()
+        assert checkout_child(cmd,other).is_empty()
+    }
+}

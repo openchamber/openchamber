@@ -1,0 +1,350 @@
+namespace server
+
+priv fn fork_command(text: str) -> Option<str> {
+    if !text.starts_with("/") { return .None }
+    let end: u64 = 1
+    while end < text.len() {
+        let next = std.text.decode_char(text,end)
+        if plain_space(next.c) { break }
+        end += next.len
+    }
+    if end == 1 { return .None }
+    let start = end
+    while start < text.len() && (text.byte(start) == 32 || text.byte(start) == 9) { start += 1 }
+    if text[start..text.len()].starts_with("\r\n") { start += 2 }
+    else if start < text.len() && text.byte(start) == 10 { start += 1 }
+    let body = std.json.object()
+    body.push("name",.Str(text[1..end].clone()))
+    body.push("text",.Str(text[start..text.len()].clone()))
+    .Some(body.finish().encode())
+}
+
+priv fn dispatch_local(config: Access, call: occaller.Call, session_http: bool = false, settings: std.json.Value = .Null,
+    goal_id: str = "", lead_assignment: bool = false, remote: Option<RemoteWork> = .None) -> ocdispatch.Reply
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let denied = dispatch_failure(403, "Dispatch denied")
+    let unavailable = dispatch_failure(503, "Dispatch unavailable")
+    if !dispatch_allowed(config) || !call.directory.is_empty() && call.directory != config.root ||
+        !(call.input.get("target") ?? .Null).is_null() { return denied }
+    let caller: ocdispatch.Caller = match call.caller {
+        .Agent => ocdispatch.Caller.Plugin,
+        .Human(_) => .Human,
+        .Cli(_) => .Cli,
+        // peer_create admitted this pairing and supplies the gate.
+        .Hub(_) if !settings.is_null() && call.action == "session.create" => .Cli,
+        _ => return denied,
+    }
+    // A worker can report while reconciliation owns the profile. Wait only
+    // before admission: neither a metadata write nor a fork can be replayed.
+    let owner = if caller == .Plugin || call.caller is .Hub(_) { work_owner(config) ?? return unavailable }
+        else { result_owner(config) ?? return unavailable }
+    defer release_results(move owner)
+    let target = field_text(call.input, "sessionId").trim()
+    if owner.file.fork_pending || owner.file.quarantined.contains(target) || owner.file.quarantined.contains(call.session) {
+        return dispatch_failure(503, "Fork cleanup required")
+    }
+    let scope = ocdispatch.Scope { caller, caller_lead: lead_assignment, session: call.session.clone(), directory: config.root.clone(),
+        project: ocknowledge.project_id(config.root), target: target.clone(), allowed: true, now: machine_time() }
+    if call.action == "report.send" { return dispatch_report(config, call, scope, mut owner) }
+    let create = call.action == "session.create"
+    let forked = call.action == "session.fork"
+    let agent_fork = forked && caller == .Plugin
+    if agent_fork && (config.fork_root.path.is_empty() || fork_root(config.root) != config.fork_root) { return denied }
+    if !create && !forked && call.action != "session.send" { return dispatch_failure(501, "Action unavailable") }
+    if !create && safe_id(target) {
+        let .Some(session) = dispatch_session(config, target) else { return denied }
+        if session.archived || (!session.parent.is_empty() && session.parent != call.session) { return denied }
+        if agent_fork && !session.parent.is_empty() { return denied }
+        scope.owner = session.parent.clone()
+    }
+    let plan = ocdispatch.plan(scope, call.action, call.input)
+    if plan is .Denied(error) { return error.clone() }
+    let .Dispatch { payload, wait, own, lead, .. } = plan else { return denied }
+    if wait || (!create && !safe_id(target)) || (create && !target.is_empty()) { return denied }
+    let control = !settings.is_null()
+    let options = call.input.get_view("model").is_some() || call.input.get_view("agent").is_some() ||
+        call.input.get_view("variant").is_some()
+    let agent_options = options && caller == .Plugin && config.managed && config.supervised.is_none()
+    if (!ACCOUNT_IMAGE || !control) &&
+        ((options && !agent_options) || call.input.get_view("goal").is_some() || call.input.get_view("goalTokenBudget").is_some()) {
+        return dispatch_failure(501, "Unsupported send option")
+    }
+    for key in ["directionId", "worktree", "pullRequest",
+        "branch", "startRef", "existingBranch", "setUpstream", "folder", "carry"] {
+        if call.input.get_view(key).is_some() { return dispatch_failure(501, "Unsupported send option") }
+    }
+    if !forked && call.input.get_view("messageId").is_some() { return denied }
+    let op: ocsession.Op = if create { .Create } else if forked { .Fork } else { .Send }
+    let kind: ocsession.Kind = if create { .Create } else if forked { .Fork } else { .Send }
+    let step = ocsession.start(ocsession.Input { op, id: target.clone(), directory: config.root.clone(),
+        caller: call.session.clone(), body: payload.clone(), now: scope.now })
+    if step is .Done(error) { return ocdispatch.Reply { status: error.status, json: error.body.clone() } }
+    let .Call { call: service, continuation } = step else { return denied }
+    if service.kind != kind || service.id != target || service.directory != config.root { return denied }
+    let args = std.json.Value.parse(service.body) ?? return denied
+    let text = field_text(args, "prompt")
+    let goal = (args.get("goal") ?? .Null) == .Bool(true)
+    if goal != !goal_id.is_empty() || (goal && (!control || !dispatch_allowed(config))) { return denied }
+    let budget = (args.get("goalTokenBudget") ?? .Null).as_u64()
+    if (!create && text.is_empty()) || (!agent_fork && text.starts_with("/")) { return denied }
+    if agent_fork && call.input.get_view("messageId").is_some() {
+        let before = field_text(args,"messageId")
+        if !before.starts_with("msg_") || before.len() <= 4 || !safe_id(before) { return denied }
+        let .Some(history) = dispatch_history(config,target,"") else { return unavailable }
+        let found = false
+        for i in 0..history.len() {
+            let .Some(row) = history.at_view(i) else { return denied }
+            if field_text(row,"id") == before {
+                if found || !history_scope(row,config.root,target) { return denied }
+                found = true
+            }
+        }
+        if !found { return denied }
+    }
+    let dispatched = !text.is_empty()
+    let prompt = std.json.object()
+    prompt.push("text", .Str(text.clone()))
+    if !call.session.is_empty() {
+        let .Some(parent) = dispatch_session(config, call.session) else { return denied }
+        if parent.archived { return denied }
+        if call.session != target {
+            let origin = std.json.object()
+            origin.push("sessionID", .Str(call.session.clone()))
+            if !parent.title.is_empty() { origin.push("title", .Str(parent.title.clone())) }
+            let oc = std.json.object()
+            oc.push("promptedBy", origin.finish())
+            let metadata = std.json.object()
+            metadata.push("openchamber", oc.finish())
+            prompt.push("metadata", metadata.finish())
+        }
+    }
+    let source = target.clone()
+    let choice: Option<ControlSelection> = .None
+    let initial = std.json.Value.Null
+    let fence = ""
+    let uncertain = dispatch_failure(503,"Dispatch could not be confirmed. Do not retry.")
+    if agent_options {
+        let .Some(raw) = result_raw(owner.dir,"settings.json") else { return unavailable }
+        let doc = std.json.Value.parse(raw) ?? return unavailable
+        let .Some(previous) = dispatch_session(config,if create { call.session.clone() } else { target.clone() }) else { return denied }
+        match chat_selection(config,doc,args,previous.row) {
+            .Err(status) => return dispatch_failure(status,"Session selection unavailable"),
+            .Ok(selected) => {
+                if !selected.model.is_empty() { initial = control_model(selected) }
+                choice = .Some(selected.clone())
+            },
+        }
+    }
+    if control {
+        if caller != .Cli || !call.session.is_empty() || forked || own || lead || session_http { return denied }
+        if create && (dispatched || options) {
+            let picked = if call.caller is .Hub(_) { peer_selection(config,settings,args) } else { control_selection(config,settings,args,.Null) }
+            match picked {
+                .Ok(selected) => {
+                    if !selected.model.is_empty() || call.caller is .Hub(_) {
+                        if !dispatched && !selected.model.is_empty() { initial = control_model(selected) }
+                        choice = .Some(selected.clone())
+                    }
+                },
+                .Err(status) => return dispatch_failure(status,"Session selection unavailable"),
+            }
+        }
+        let operation: Vec<str> = [config.root.clone(),call.action.clone(),target.clone(),field_text(args,"title"),text.clone()]
+        fence = std.enc.hex_32(std.crypto.sha256(std.json.encode(operation)))
+    }
+    if create || forked {
+        let .Some(id) = dispatch_create(config, scope, args, own, lead, forked, mut owner, fence, agent_fork, initial, false, remote) else {
+            if control { return uncertain }
+            if owner.file.fork_pending { return dispatch_failure(503, "Fork cleanup required") }
+            return unavailable
+        }
+        target = id.clone()
+        scope.owner = if own { call.session.clone() } else if remote is .Some(work) { RemoteWork.parent(work) } else { "" }
+        if agent_fork {
+            // The copy is durable. A later selection or prompt failure must
+            // identify it so that the caller does not repeat the fork.
+            let partial = std.json.object()
+            partial.push("sessionId",.Str(target.clone()))
+            partial.push("directory",.Str(config.root.clone()))
+            partial.push("partialAction",.Str("fork-created"))
+            partial.push("error",.Str("Copy created. Prompt dispatch could not be confirmed. Do not retry the fork."))
+            unavailable = ocdispatch.Reply { status:503,json:partial.finish().encode() }
+            denied = unavailable.clone()
+        }
+    }
+    let .Some(baseline) = dispatch_baseline(config, target) else { return unavailable }
+    let .Some(fresh) = dispatch_session(config, target) else { return denied }
+    let .Some(active) = dispatch_active(config) else { return unavailable }
+    if fresh.archived || fresh.parent != scope.owner || active.get_view(target).is_some() || !dispatch_allowed(config) { return denied }
+    if forked && !config.fork_root.path.is_empty() {
+        let .Some(original) = dispatch_session(config, source) else { return denied }
+        let oc = (fresh.row.get("metadata") ?? .Null).get("openchamber") ?? .Null
+        let rules = fresh.row.get("permissions") ?? .Null
+        let .Some(kept) = fork_rules(rules) else { return denied }
+        if original.archived || !original.parent.is_empty() || kept.len() != rules.len() ||
+            !fork_detached(oc, ["btwSessionID", "reviewSessionID", "lead", "report", "movedTo", "chosenByAuto", "turnSigns", "kind", "parentID", "authority"]) ||
+            !dispatch_allowed(config) { return denied }
+    }
+    // Register before the prompt. A short answer can finish before Core
+    // replies, and the other computer would never hear about it.
+    let followed = false
+    let admitted = false
+    if remote is .Some(work) && dispatched {
+        if !remote_follow(mut owner,config,work,target,baseline) { return unavailable }
+        followed = true
+    }
+    defer { if followed && !admitted && remote is .Some(work) { remote_unfollow(mut owner,config,work,target) } }
+    let receipt = std.json.object()
+    if agent_options {
+        let .Some(selected) = choice else { return unavailable }
+        if dispatched {
+            if !control_switch(config,target,selected,scope.owner) { return unavailable }
+            let .Some(updated) = dispatch_session(config,target) else { return unavailable }
+            let .Some(actual) = control_inherited(updated.row) else { return denied }
+            // Core resolves an omitted variant to the model's default.
+            if updated.archived || updated.parent != scope.owner || actual.provider != selected.provider ||
+                actual.model != selected.model || actual.agent != selected.agent ||
+                (!selected.variant.is_empty() && actual.variant != selected.variant) { return denied }
+            let .Some(current) = dispatch_active(config) else { return unavailable }
+            if current.get_view(target).is_some() || !dispatch_allowed(config) { return denied }
+            control_choice(mut receipt,actual)
+        } else {
+            control_choice(mut receipt,selected)
+        }
+    }
+    if control {
+        if create {
+            let title = field_text(args,"title")
+            if !title.is_empty() { receipt.push("title",.Str(title)) }
+            if call_projects(settings,config.root).len() == 1 { receipt.push("projectId",.Str(scope.project.clone())) }
+            if !initial.is_null() {
+                if (fresh.row.get("model") ?? .Null) != initial { return uncertain }
+                let .Some(selected) = choice else { return uncertain }
+                control_choice(mut receipt,selected)
+            }
+        } else {
+            if options {
+                match control_selection(config,settings,args,fresh.row) {
+                    .Ok(selected) => choice = .Some(selected.clone()),
+                    .Err(status) => return dispatch_failure(status,"Session selection unavailable"),
+                }
+                let .Some(current) = dispatch_session(config,target) else { return denied }
+                let .Some(running) = dispatch_active(config) else { return unavailable }
+                if current.archived || !current.parent.is_empty() || running.get_view(target).is_some() ||
+                    (current.row.get("model") ?? .Null) != (fresh.row.get("model") ?? .Null) ||
+                    (current.row.get("agent") ?? .Null) != (fresh.row.get("agent") ?? .Null) || !dispatch_allowed(config) { return denied }
+            } else { choice = control_inherited(fresh.row) }
+            if !fresh.title.trim().is_empty() { receipt.push("title",.Str(fresh.title.trim())) }
+        }
+        if dispatched {
+            let .Some(selected) = choice else { return dispatch_failure(503,"Session selection unavailable") }
+            if goal && !goal_target(fresh.row,target) { return denied }
+            if !create && !control_fence(owner,config,fence,true) { return uncertain }
+            if goal {
+                if !control_goal_save(config,fresh.row,target,goal_id,text,budget,scope.now,scope.owner) { return uncertain }
+                receipt.push("goalEnabled",.Bool(true))
+                if budget is .Some(n) { receipt.push("goalTokenBudget",std.json.Value.from_u64(n)) }
+            }
+            let ready = if call.caller is .Hub(_) { peer_prepare(config,target,selected,scope.owner) } else { control_prepare_prompt(config,target,selected,scope.owner) }
+            if !ready {
+                if goal { return goal_partial(target,config.root) }
+                if !create { let _ = control_fence(owner,config,fence,false) }
+                return unavailable
+            }
+            if !selected.model.is_empty() { control_choice(mut receipt,selected) }
+        }
+    }
+    if dispatched { let _ = team_sync(config,fresh.row,if remote is .Some(work) { work.rules.clone() } else { "" }) }
+    let commanded = false
+    if agent_fork && fork_command(text) is .Some(body) {
+        let .Some(post) = execute(config,"/api/session/$target/command",.Some(body.clone())) else { return unavailable }
+        if post.status == 200 || post.status == 204 { commanded = true }
+        else {
+            // Only a missing command (e.g. an absolute path) is safe to send as text.
+            if post.status != 404 { return unavailable }
+            let error = std.json.Value.parse_bytes(post.body) ?? return unavailable
+            if field_text(error,"_tag") != "CommandNotFoundError" || !dispatch_allowed(config) { return unavailable }
+        }
+    }
+    if dispatched && !commanded {
+        let failed = if goal { goal_partial(target,config.root) } else if control { uncertain.clone() } else { unavailable.clone() }
+        if goal {
+            // Park the reminder first. Only the user prompt starts execution.
+            if !control_goal_current(config,target,goal_id,scope.owner) { return failed }
+            let .Some(note) = execute(config,"/api/session/$target/synthetic",.Some(goal_intro(budget))) else { return failed }
+            if note.status != 200 && note.status != 204 { return failed }
+            if !control_goal_current(config,target,goal_id,scope.owner) { return failed }
+        }
+        let .Some(post) = execute(config, "/api/session/$target/prompt", .Some(prompt.finish().encode())) else { return failed }
+        if post.status != 200 { return failed }
+        let ack = std.json.Value.parse_bytes(post.body) ?? return failed
+        let .Some(message) = control_ack(ack,target,control || agent_fork) else { return failed }
+        admitted = true
+        if session_http || control || agent_fork || (caller == .Plugin && (lead_assignment || fresh.parent == call.session) && !call.session.is_empty()) {
+            receipt.push("assignmentId", .Str(message))
+        }
+    }
+    receipt.push("sessionId", .Str(target.clone()))
+    receipt.push("directory", .Str(config.root.clone()))
+    if !create { receipt.push("action", .Str(if forked { "fork" } else { "send" })) }
+    if forked { receipt.push("sourceSessionId", .Str(source)) }
+    if agent_fork {
+        if !fresh.title.trim().is_empty() { receipt.push("title",.Str(fresh.title.trim())) }
+        if !agent_options && control_inherited(fresh.row) is .Some(actual) { control_choice(mut receipt,actual) }
+    }
+    receipt.push("promptDispatched", .Bool(dispatched))
+    receipt.push("dispatchedAsCommand", .Bool(commanded))
+    receipt.push("baselineIdleRecordId", if baseline.is_empty() { .Null } else { .Str(baseline) })
+    receipt.push("resumedOwnWork", .Bool(!create && !forked && !fresh.parent.is_empty()))
+    let result = ocsession.resume(continuation, ocsession.Reply { status: 200, body: receipt.finish().encode() })
+    let .Done(saved) = result else { return unavailable }
+    if saved.status != 200 { return ocdispatch.Reply { status: saved.status, json: saved.body.clone() } }
+    let record = std.json.Value.parse(saved.body) ?? return unavailable
+    if remote.is_some() {
+        // The other computer delivers the result, not a session here.
+        let _ = control_fence(owner,config,fence,false)
+        return ocdispatch.Reply { status:200,json:saved.body.clone() }
+    }
+    let registered = owner.file.journal.register(plan, record)
+    if registered.status == 200 && dispatched && caller == .Plugin && fresh.parent == call.session && !call.session.is_empty() {
+        let placement = queue_value(queue_value(fresh.row,"metadata"),"openchamber")
+        let requested = field_text(args,"authority")
+        let assignment = ocdispatch.Provider { assignment: text.clone(), progress: scope.now,
+            authority: if requested.is_empty() { field_text(placement,"authority") } else { requested.clone() },
+            model: if choice is .Some(selected) { control_model(selected).encode() } else { queue_value(fresh.row,"model").encode() },
+            agent: if choice is .Some(selected) { selected.agent.clone() } else { field_text(fresh.row,"agent") } }
+        let _ = owner.file.journal.track(call.session,target,.Some(assignment))
+    }
+    if control && registered.status == 200 {
+        let _ = control_fence(owner,config,fence,false)
+        return registered
+    }
+    if session_http && registered.status == 200 && !create {
+        let visible = std.json.Value.parse(registered.json) ?? return unavailable
+        let out = std.json.object()
+        if visible is .Object { keys, values } {
+            for i in 0..keys.len() { out.push(keys.get(i), values.get(i)) }
+        }
+        out.push("baselineIdleRecordId", record.get("baselineIdleRecordId") ?? .Null)
+        if !fresh.title.is_empty() { out.push("title", .Str(fresh.title.clone())) }
+        registered.json = out.finish().encode()
+    }
+    if registered.status != 200 || owner.file.journal.pending().is_empty() || save_results(mut owner, config) { return registered }
+    // Retry only the checkpoint of the accepted receipt, never the Core prompt.
+    if caller == .Plugin && dispatched && dispatch_allowed(config) && save_results(mut owner,config) { return registered }
+    let visible = std.json.Value.parse(registered.json) ?? return unavailable
+    if caller == .Plugin && dispatched && dispatch_allowed(config) && field_text(queue_value(visible,"resultDelivery"),"status") == "pending" {
+        let _ = defer_registration(owner,config,call.session,target,scope.now)
+    }
+    let out = std.json.object()
+    if visible is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys.get(i) != "resultDelivery" { out.push(keys.get(i), values.get(i)) }
+        }
+    }
+    let failure = std.json.object()
+    failure.push("status", .Str("not-scheduled"))
+    failure.push("reason", .Str("The prompt was accepted but result delivery could not be registered. Do not resend the prompt."))
+    out.push("resultDelivery", failure.finish())
+    ocdispatch.Reply { status: 200, json: out.finish().encode() }
+}

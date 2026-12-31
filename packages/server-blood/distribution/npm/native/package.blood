@@ -1,0 +1,5 @@
+Package {
+    name: "core",
+    deps: [Dep { name: "ocquota" }],
+    ffi: Ffi { symbols: ["oc_*", "napi_*", "node_api_*"] },
+}

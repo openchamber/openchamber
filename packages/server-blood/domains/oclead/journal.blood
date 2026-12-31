@@ -1,0 +1,94 @@
+namespace oclead
+
+@derive(std.Json)
+pub struct Reply {
+    pub status: u16
+    pub body: std.json.Value
+}
+
+priv fn field(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
+priv fn text(v: std.json.Value, key: str) -> str { field(v,key).as_str() ?? "" }
+priv fn string_cell(row: Vec<ocorchestrator.Value>, at: u64) -> str fails { ocorchestrator.Error } {
+    let .Some(.Text(value)) = row.get_view(at) else { fail .Invalid }
+    value.clone()
+}
+
+priv fn error(status: u16, message: str) -> Reply { Reply { status, body: .Str(message.clone()) } }
+
+priv fn valid_text(value: str, limit: u64) -> bool {
+    let length: u64 = 0
+    for c in value.chars() { length += if c > 65535 { 2 } else { 1 } }
+    length <= limit && nonblank(value)
+}
+
+priv fn decision(row: Vec<ocorchestrator.Value>) -> std.json.Value fails { ocorchestrator.Error } {
+    let v = std.json.Value.parse(string_cell(row,0)?) ?? fail .Invalid
+    let authority = text(v,"authority")
+    if authority != "user" && authority != "lead" { fail .Invalid }
+    if field(v,"at").as_f64().is_none() { fail .Invalid }
+    for key in ["id","topic","decision"] {
+        if !nonblank(text(v,key)) { fail .Invalid }
+    }
+    let reason = v.get("reason") ?? fail .Invalid
+    if !reason.is_null() && !nonblank(text(v,"reason")) { fail .Invalid }
+    for key in ["directionId","supersedes","messageId","questionRevision","note"] {
+        if v.get_view(key).is_some() && !nonblank(text(v,key)) { fail .Invalid }
+    }
+    if v.get_view("question").is_some() && field(v,"question").as_str().is_none() { fail .Invalid }
+    v
+}
+
+priv fn append(db: ocorchestrator.Db, owner: str, id: str, at: u64, input: std.json.Value) -> Reply needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let prior: ocorchestrator.Value = .Null
+    if input.get_view("supersedes").is_some() {
+        let previous = text(input,"supersedes")
+        if !nonblank(previous) { fail .Invalid }
+        let rows = db.all("SELECT body FROM lead_decisions WHERE owner=? AND id=? AND NOT EXISTS (SELECT 1 FROM lead_decisions WHERE owner=? AND supersedes=?)",
+            [.Text(owner.clone()),.Text(previous.clone()),.Text(owner.clone()),.Text(previous.clone())])?
+        if rows.is_empty() { return error(409,"That decision is missing or already superseded. Read lead.decisions again.") }
+        if text(decision(rows[0])?,"authority") != "lead" { return error(403,"Only the user can supersede a user decision") }
+        prior = .Text(move previous)
+    }
+    let out = std.json.object()
+    for key in ["directionId","topic","decision","reason","supersedes"] {
+        if input.get_view(key).is_some() { out.push(key,field(input,key)) }
+    }
+    out.push("at",std.json.Value.parse("$at") ?? fail .Invalid)
+    out.push("id",.Str(id.clone()))
+    out.push("authority",.Str("lead"))
+    let body = out.finish()
+    db.run("INSERT INTO lead_decisions(owner,id,supersedes,revision,body) VALUES(?,?,?,NULL,?)",
+        [.Text(owner.clone()),.Text(id.clone()),move prior,.Text(body.encode())])?
+    Reply { status: 200, body: move body }
+}
+
+// The action has already normalized the input and checked direction ownership.
+pub fn add(db: ocorchestrator.Db, owner: str, id: str, at: u64, input: std.json.Value) -> Reply needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if owner == "" || id == "" || at > 9007199254740991 { fail .Invalid }
+    if !valid_text(text(input,"topic"),200) || !valid_text(text(input,"decision"),2000) || !valid_text(text(input,"reason"),2000) ||
+        (input.get_view("directionId").is_some() && !valid_text(text(input,"directionId"),40)) { fail .Invalid }
+    db.transaction { tx => try append(tx,owner,id,at,input) }?
+}
+
+pub fn page(db: ocorchestrator.Db, owner: str, before: u64, current: bool, direction: str) -> str needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if owner == "" || before == 0 || before > 9007199254740991 { fail .Invalid }
+    let filter: i64 = if current { 1 } else { 0 }
+    let rows = db.all("SELECT d.body,d.sequence,n.id FROM lead_decisions d LEFT JOIN lead_decisions n ON n.owner=d.owner AND n.supersedes=d.id WHERE d.owner=? AND d.sequence<? AND (?=0 OR n.id IS NULL) AND (?='' OR json_extract(d.body,'$.directionId')=?) ORDER BY d.sequence DESC LIMIT 31",
+        [.Text(owner.clone()),.Integer(before.to_i64()),.Integer(filter),.Text(direction.clone()),.Text(direction.clone())])?
+    let values: Vec<std.json.Value> = []
+    let next = "null"
+    for row in rows {
+        if values.len() == 30 { break }
+        let .Some(.Integer(seq)) = row.get_view(1) else { fail .Invalid }
+        let body = decision(row)?
+        let item = std.json.object()
+        for key in ["directionId","id","at","topic","decision","reason","authority","supersedes","messageId","questionRevision","question","note"] {
+            if body.get_view(key).is_some() { item.push(key,field(body,key)) }
+        }
+        item.push("sequence",std.json.Value.parse("$seq") ?? fail .Invalid)
+        if !(row.get_view(2) is .Some(.Null)) { item.push("supersededBy",.Str(string_cell(row,2)?)) }
+        values.push(item.finish())
+        if rows.len() > 30 { next = "$seq" }
+    }
+    "{\"decisions\":${std.json.encode(values)},\"nextBefore\":$next}"
+}

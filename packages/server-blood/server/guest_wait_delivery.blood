@@ -1,0 +1,110 @@
+namespace server
+
+priv fn guest_wait_item(row: ocextworkflow.Subscription) -> std.json.Value {
+    let item = std.json.object()
+    item.push("id",.Str(row.id.clone()))
+    item.push("type",.Str(row.kind.clone()))
+    item.push("args",row.args)
+    item.push("state",row.state)
+    item.finish()
+}
+
+priv fn guest_stop_notices(view: GuestWaitView, next: ocextworkflow.Receiver, session: str, id: str)
+    needs { GuestWait,http.Client,std.sys.Random } {
+    for row in view.rows {
+        if row.session != session || !id.is_empty() && row.id != id { continue }
+        for src in view.sources {
+            if !src.stop || src.name != row.kind || src.installation.id != row.guest { continue }
+            let current = GuestWait.read() ?? return
+            if current.receiver.sequence() != next.sequence() { return }
+            for live in current.sources {
+                if live.stop && live.name == row.kind && live.installation.id == row.guest &&
+                    live.installation.storage == src.installation.storage {
+                    let _ = guest_wait_wire(current.raw,row.guest,"stop",guest_wait_item(row))
+                }
+            }
+        }
+    }
+}
+
+priv fn guest_wait_check(view: GuestWaitView, row: ocextworkflow.Subscription) -> ocextworkflow.Request
+    needs { GuestWait,http.Client,std.sys.Random } {
+    let failed = view.receiver.request("failed",row.id)
+    for src in view.sources {
+        if src.installation.id == row.guest && src.name == row.kind { failed.interval = src.interval }
+    }
+    let reply = guest_wait_wire(view.raw,row.guest,"check",guest_wait_item(row)) ?? return failed
+    if !wait_fields(reply,["results"]) { return failed }
+    let .List(results) = reply.get("results") ?? .Null else { return failed }
+    let next = view.receiver.request("pending",row.id)
+    next.interval = failed.interval
+    next.state = row.state.clone()
+    let result: std.json.Value = .Null
+    for i in 0..results.len() {
+        if field_text(results[i],"id") == row.id {
+            result = results[i].clone()
+            break
+        }
+    }
+    if result is .Null { return next }
+    let unreadable = view.receiver.request("unreadable",row.id)
+    if (result.get("complete") ?? .Null) == .Bool(true) && wait_fields(result,["id","complete"]) {
+        return view.receiver.request("complete",row.id)
+    }
+    if (result.get("fired") ?? .Null) == .Bool(true) {
+        if !wait_fields(result,["id","fired","summary"]) { return unreadable }
+        next.kind = "fired"
+        next.summary = field_text(result,"summary").trim()
+        if next.summary.is_empty() || action_units(next.summary) > 2000 { return unreadable }
+        return move next
+    }
+    if (result.get("fired") ?? .Null) != .Bool(false) || !wait_fields(result,["id","fired","state","label"]) ||
+        !guest_wait_state(mut next,result) { return unreadable }
+    move next
+}
+
+priv fn guest_wait_pass(original: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { GuestWait,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna } {
+    let view = GuestWait.read() ?? return
+    let config = original.clone()
+    config.session_work_root = config.automation_root.clone()
+    if view.scope.directory != config.root || !dispatch_allowed(config) { return }
+    for row in view.rows {
+        if !row.waking && row.due > machine_time() { continue }
+        let scope = view.scope.clone()
+        scope.session = row.session.clone()
+        scope.now = machine_time()
+        let sessions: Vec<str> = [row.session.clone()]
+        if !local_wait_current(config,row.session) { continue }
+        if !row.waking {
+            let check = guest_wait_check(view,row)
+            let next = view.receiver.step(scope,check,view.sources,sessions) ?? continue
+            if !local_wait_current(config,row.session) { continue }
+            let _ = GuestWait.save(view.raw,next)
+            return
+        }
+        if view.receiver.needs_message(scope,row.id) {
+            let tick = view.receiver.request("tick",row.id)
+            tick.message = "msg_${std.enc.hex_str(std.sys.Random.bytes(16) ?? return)}z"
+            let next = view.receiver.step(scope,tick,view.sources,sessions) ?? continue
+            if dispatch_allowed(config) { let _ = GuestWait.save(view.raw,next) }
+            return
+        }
+        // Never allocate a second ID after restart or an ambiguous response.
+        let post = view.receiver.post(scope,row.id,view.sources) ?? continue
+        post.local_reservation = true
+        let body = std.json.Value.parse(post.json) ?? continue
+        let seen = local_wake_seen(config,post,body)
+        if !(seen is .Found) && !(seen is .Absent) { continue }
+        if !local_wait_enter(pages) { return }
+        defer pages.with_mutex { mut p => p.local_wait_busy = false }
+        if !local_wait_current(config,row.session) { continue }
+        if seen is .Absent && (!GuestWait.deliver(view.raw,post) || !(local_wake_seen(config,post,body) is .Found)) { continue }
+        let ack = view.receiver.request("ack",row.id)
+        ack.status = 200
+        ack.message = post.message.clone()
+        let next = view.receiver.step(scope,ack,view.sources,sessions) ?? continue
+        if dispatch_allowed(config) { let _ = GuestWait.save(view.raw,next) }
+        return
+    }
+}

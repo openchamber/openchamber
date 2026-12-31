@@ -1,0 +1,69 @@
+namespace occatalog
+
+test "catalog providers, provider, models and default continue only for direct callers" {
+    let paths = ["/api/provider", "/api/provider/example", "/api/model", "/api/model/default"]
+    for path in paths {
+        assert(route("GET", path, .Direct) == .Continue)
+        assert(route("GET", path, .PairedHub) == .Forbidden)
+        assert(route("GET", path, .Denied) == .Forbidden)
+    }
+}
+
+test "catalog disabled is local before the provider id gate" {
+    assert(route("GET", "/api/provider/disabled", .Direct) == .Disabled)
+    assert(route("GET", "/api/provider/disabled", .PairedHub) == .Disabled)
+    assert(route("GET", "/api/provider/disabled", .Denied) == .Forbidden)
+    let response = disabled(.Missing, false)
+    assert(response.status == 200)
+    assert(response.body == r#"{"providers":[],"enterpriseMode":false}"#)
+}
+
+test "the gate follows Express GET matching and leaves unrelated resources alone" {
+    assert(route("HEAD", "/API/Provider/Disabled/", .PairedHub) == .Disabled)
+    assert(route("GET", "/api/provider/%64isabled", .PairedHub) == .Forbidden)
+    assert(route("GET", "/api/provider/a%2Fb", .PairedHub) == .Forbidden)
+    assert(route("HEAD", "/api/MODEL/default/", .PairedHub) == .Forbidden)
+    assert(route("PUT", "/api/provider/x/disabled", .PairedHub) == .Other)
+    assert(route("POST", "/api/provider", .PairedHub) == .Other)
+    assert(route("GET", "/api/provider/x/source", .PairedHub) == .Other)
+    assert(route("GET", "/api/provider//", .Direct) == .Other)
+    assert(route("GET", "/api/model/x", .Direct) == .Other)
+    assert(route("GET", "/api/openchamber/settings/catalog/model", .PairedHub) == .Other)
+}
+
+test "only nonempty strings survive in order, including duplicates and spaces" {
+    let raw = r#"{"disabled_providers":["old"],"disabled_providers":["b",1,null,{},false,""," ","b","a",/* last */],}"#
+    let result = disabled(.User(raw), true)
+    assert(result.status == 200)
+    assert(result.body == r#"{"providers":["b"," ","b","a"],"enterpriseMode":true}"#)
+}
+
+test "comments and trailing commas outside strings only" {
+    let raw = "// user\n"
+    raw.push(r#"{"disabled_providers":["//","/*x*/","a\"b",",]","日本",],}"#)
+    assert(disabled(.User(raw), false).body ==
+        r#"{"providers":["//","/*x*/","a\"b",",]","日本"],"enterpriseMode":false}"#)
+}
+
+test "unrelated deep fields still need validation and provider escapes survive" {
+    let raw = r#"{"disabled_providers":["a","\ud800","z"],"extra":"#
+    for i in 0..256 { raw.push("[") }
+    raw.push("0")
+    for i in 0..256 { raw.push("]") }
+    assert(disabled(.User(raw.clone()), true).body == disabled(.Missing, true).body)
+    raw.push("}")
+    assert(disabled(.User(raw), true).body ==
+        r#"{"providers":["a","\ud800","z"],"enterpriseMode":true}"#)
+}
+
+test "invalid layers fall back to empty but a read error is a terminal failure" {
+    let cases = ["", "[]", "/* only */", r#"{"disabled_providers":"x"}"#,
+        r#"{"disabled_providers":["x"],"bad":[,]}"#, r#"{"disabled_providers":["x"]}/*"#,
+        r#"{"disabled_providers":["x",,]}"#, r#"{"disabled_providers":["x"],"n":1/* */2}"#]
+    for raw in cases {
+        assert(disabled(.User(raw.clone()), false).body == disabled(.Missing, false).body)
+    }
+    let error = disabled(.ReadFailed, true)
+    assert(error.status == 500)
+    assert(error.body == r#"{"error":"Failed to read disabled providers"}"#)
+}

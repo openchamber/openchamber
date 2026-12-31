@@ -1,0 +1,1121 @@
+/// Internal runtime helpers called by `@derive(http.Api)` expansions.
+///
+/// Not public API and carries no stability promise — callers should never write `http.internal.*`
+/// by hand. Exists solely because generated code expands in the caller's package until Blood gains
+/// derive-only visibility.
+namespace http.internal
+
+// ── Runtime helpers called by `@derive(http.Api)` generated items ───────────────────────────
+
+/// Joins `prefix` and `pattern`, normalizing `"/" + "/x"` -> `"/x"`, `"/api" + "/"` -> `"/api"`,
+/// and `"/api/" + "/x"` -> `"/api/x"` (matching [[RouterBuilder]] prefix joining).
+pub fn join_path(prefix: str, pattern: str) -> str {
+    let pb: [u8] = prefix
+    let plen: u64 = pb.len()
+    if plen == 0u64 || (plen == 1u64 && pb[0u64] == '/') {
+        return pattern.clone()
+    }
+    let pend: u64 = if plen > 1u64 && pb[plen - 1u64] == '/' && pb[plen - 2u64] != '/' {
+        plen - 1u64
+    } else {
+        plen
+    }
+    let rb: [u8] = pattern
+    if rb.len() == 1u64 && rb[0u64] == '/' {
+        return prefix[0u64..pend].clone()
+    }
+    let out: str = std.text.with_capacity(pend + rb.len())
+    out.push(prefix[0u64..pend])
+    out.push(pattern)
+    out
+}
+
+/// Saturating `u32` addition capped at [[NO_ROUTE]] (`u32.MAX`).
+@inline
+pub fn u32_sat_add(a: u32, b: u32) -> u32 {
+    if a >= http.NO_ROUTE - b { http.NO_ROUTE } else { a + b }
+}
+
+/// Saturating `u8` addition capped at `255`.
+@inline
+pub fn u8_sat_add(a: u8, b: u8) -> u8 {
+    if a >= 255u8 - b { 255u8 } else { a + b }
+}
+
+/// Returns `b.current_param_count()?`.
+@inline
+pub fn current_param_count(b: http.RouterBuilder) -> u8 fails { http.RouteConflict } {
+    b.current_param_count()?
+}
+
+/// Fails closed with [[RouteConflict.InvalidPattern]] when `b` carries a parameterized prefix
+/// (used by standalone `{T}.Http.App.routes`, whose `{T}.Http.App.handle` assumes `param_offset == 0`).
+pub fn require_zero_params(b: http.RouterBuilder) fails { http.RouteConflict } {
+    if b.current_param_count()? != 0u8 {
+        fail http.RouteConflict.InvalidPattern {
+            index: b.len(),
+            path: b.current_prefix().to_owned(),
+            reason: "standalone App cannot register under a parameterized prefix; use @http.mount or ApiTable.register",
+        }
+    }
+}
+
+/// Registers one leaf route at `id` and returns `id + 1` (failing if `id == NO_ROUTE`).
+/// Leaves `RoutePolicy.max_body` as `None` for `Spool` and `Worker` so `policy_buffered_max_body`
+/// continues clamping their `max_bytes` against `Config.max_body` while those routes buffer in RAM.
+/// Rejects `BodyPlan.Pipe` paired with an explicit `max_body` (`Pipe` does not accept a body cap).
+pub fn register_leaf(
+    mut b: http.RouterBuilder,
+    method: http.Method,
+    pattern: str,
+    id: u32,
+    route_kind: http.RouteKind,
+    encoding: http.ParamEncoding,
+    max_body: Option<u64>,
+    body_plan: http.BodyPlan,
+) -> u32 fails { http.RouteConflict } {
+    if id == http.NO_ROUTE {
+        fail http.RouteConflict.InvalidPattern {
+            index: b.len(),
+            path: pattern.clone(),
+            reason: "route id space exhausted",
+        }
+    }
+    let (eff_plan, policy_max): (http.BodyPlan, Option<u64>) = match body_plan {
+        http.BodyPlan.Spool { max_bytes } => {
+            let capped: u64 = match max_body {
+                .Some(m) => std.num.min<u64>(max_bytes, m),
+                .None => max_bytes,
+            }
+            (http.BodyPlan.Spool { max_bytes: capped }, Option<u64>.None)
+        },
+        http.BodyPlan.Worker { .. } => {
+            (http.BodyPlan.Worker { max_bytes: body_plan.effective_max_body(max_body) }, Option<u64>.None)
+        },
+        http.BodyPlan.Pipe => {
+            if max_body is .Some(_) {
+                fail http.RouteConflict.InvalidPattern {
+                    index: b.len(),
+                    path: pattern.clone(),
+                    reason: "BodyPlan.Pipe cannot specify max_body",
+                }
+            }
+            (http.BodyPlan.Pipe, Option<u64>.None)
+        },
+        http.BodyPlan.Discard => (http.BodyPlan.Discard, Option<u64>.Some(0u64)),
+        http.BodyPlan.Buffer { .. } => (body_plan, max_body),
+    }
+    b.add(
+        method,
+        pattern,
+        id,
+        http.RoutePolicy { route_kind, max_body: policy_max, encoding, body_plan: eff_plan },
+    )?
+    id + 1u32
+}
+
+/// Pushes `prefix`, registers `R` starting at `base_id`, and pops `prefix` on every exit path.
+pub fn register_mount<R: http.ApiTable>(
+    mut b: http.RouterBuilder,
+    prefix: str,
+    base_id: u32,
+) -> (R, u32) fails { http.RouteConflict } {
+    b.push_prefix(prefix)?
+    let res: (R, u32) = try {
+        R.register(mut b, base_id)?
+    } catch {
+        err => {
+            let _ = b.pop_prefix()
+            fail err
+        },
+    }
+    let _ = b.pop_prefix()
+    move res
+}
+
+/// Delegates to `R.layout(base_id, param_offset)`.
+@inline
+pub fn layout_mount<R: http.ApiTable>(base_id: u32, param_offset: u8) -> (R, u32) {
+    R.layout(base_id, param_offset)
+}
+
+/// Returns `Some(value)` when `present` is `true`, else `None`.
+@inline
+pub fn opt_u64(present: bool, value: u64) -> Option<u64> {
+    if present { .Some(value) } else { .None }
+}
+
+/// Creates an empty `Vec<ParamContract>`.
+@inline
+pub fn new_params() -> Vec<http.ParamContract> { Vec.new() }
+
+/// Creates an empty `Vec<str>`.
+@inline
+pub fn new_errors() -> Vec<str> { Vec.new() }
+
+/// Cardinality/wildcard shape of a contract parameter (makes optional wildcards unrepresentable).
+@derive(Copy, Eq)
+pub enum ParamMode {
+    Required,
+    Optional,
+    Wildcard,
+}
+
+/// Builds a [[ParamContract]] entry.
+pub fn make_param(
+    move name: str,
+    move wire_name: str,
+    location: http.ParamIn,
+    move type_name: str,
+    mode: ParamMode,
+) -> http.ParamContract {
+    let (required, wildcard): (bool, bool) = match mode {
+        .Required => (true, false),
+        .Optional => (false, false),
+        .Wildcard => (true, true),
+    }
+    http.ParamContract {
+        name,
+        wire_name,
+        location,
+        type_name,
+        required,
+        wildcard,
+    }
+}
+
+/// Appends `p` to `out`.
+@inline
+pub fn push_param(mut out: Vec<http.ParamContract>, move p: http.ParamContract) {
+    out.push(move p)
+}
+
+/// Appends `name` to `out`.
+@inline
+pub fn push_error(mut out: Vec<str>, move name: str) {
+    out.push(move name)
+}
+
+/// Builds an [[EndpointContract]] entry.
+pub fn make_endpoint(
+    move operation: str,
+    method: http.Method,
+    move path: str,
+    status: u16,
+    move summary: str,
+    is_public: bool,
+    max_body: Option<u64>,
+    route_kind: http.RouteKind,
+    body_plan: http.BodyPlan,
+    encoding: http.ParamEncoding,
+    move params: Vec<http.ParamContract>,
+    move response_type: str,
+    move errors: Vec<str>,
+) -> http.EndpointContract {
+    http.EndpointContract {
+        operation,
+        method,
+        path,
+        status,
+        summary,
+        is_public,
+        max_body,
+        route_kind,
+        body_plan,
+        encoding,
+        params,
+        response_type,
+        errors,
+    }
+}
+
+/// Joins `prefix` onto `ep.path` and appends `ep` to `out`.
+pub fn push_endpoint(mut out: Vec<http.EndpointContract>, prefix: str, move ep: http.EndpointContract) {
+    ep.path = join_path(prefix, ep.path)
+    out.push(move ep)
+}
+
+/// Appends mounted child `R`'s endpoints under `join_path(outer_prefix, mount_path)`.
+pub fn mount_endpoints<R: http.ApiTable>(
+    outer_prefix: str,
+    mount_path: str,
+    mut out: Vec<http.EndpointContract>,
+) {
+    let joined: str = join_path(outer_prefix, mount_path)
+    R.push_endpoints(joined, mut out)
+}
+
+/// Builds an [[ApiContract]] populated from `R.push_endpoints`.
+pub fn make_contract<R: http.ApiTable>(move name: str, move prefix: str, move summary: str) -> http.ApiContract {
+    let endpoints: Vec<http.EndpointContract> = Vec.new()
+    R.push_endpoints("", mut endpoints)
+    http.ApiContract { name, prefix, summary, endpoints }
+}
+
+/// Returns an empty URL accumulator.
+@inline
+pub fn url_new() -> str { "" }
+
+/// Appends literal path text `text` to `out`.
+@inline
+pub fn url_lit(mut out: str, text: str) { out.push(text) }
+
+priv fn push_encoded_segment(mut out: str, seg: str) {
+    if seg == "." {
+        out.push("%2E")
+    } else if seg == ".." {
+        out.push("%2E%2E")
+    } else {
+        std.url.encode_component(mut out, seg)
+    }
+}
+
+/// Formats `value` via [[ParamValue]] and RFC 3986 percent-encodes it as a single path segment
+/// (also encoding bare `.` and `..` as `%2E` and `%2E%2E`).
+pub fn url_param<T: http.ParamValue>(mut out: str, value: T) {
+    let tmp: str = ""
+    http.ParamValue.write_param<T>(value, mut tmp)
+    push_encoded_segment(mut out, tmp)
+}
+
+/// Formats a terminal `*wildcard` parameter, preserving `/` separators while percent-encoding each
+/// segment (including `.` and `..`) and collapsing consecutive/leading slashes so a root catch-all
+/// never emits a protocol-relative `//...` URL.
+pub fn url_wildcard<T: http.ParamValue>(mut out: str, value: T) {
+    let tmp: str = ""
+    http.ParamValue.write_param<T>(value, mut tmp)
+    let bs: [u8] = tmp
+    let n: u64 = bs.len()
+    let at: u64 = 0u64
+    let ob: [u8] = out
+    if ob.len() > 0u64 && ob[ob.len() - 1u64] == '/' {
+        while at < n && bs[at] == '/' { at += 1u64 }
+    }
+    loop {
+        let slash: u64 = std.bytes.find_byte(bs, at, n, '/')
+        if slash > at {
+            push_encoded_segment(mut out, tmp[at..slash])
+        }
+        if slash >= n { break }
+        let cur: [u8] = out
+        if cur.len() == 0u64 || cur[cur.len() - 1u64] != '/' {
+            std.text.push_byte(mut out, '/')
+        }
+        at = slash + 1u64
+    }
+}
+
+/// Appends a `@derive(http.Query)` struct's bare encoded parameters onto `out` (without a leading `?`).
+@inline
+pub fn url_query_struct<Q: http.Query>(value: Q, mut out: str, mut has_any: bool) {
+    Q.write_query(value, mut out, mut has_any)
+}
+
+/// Appends `?` followed by a bare encoded `query` string onto `out` when `query` is non-empty.
+@inline
+pub fn url_append_query(mut out: str, query: str) {
+    let qb: [u8] = query
+    if qb.len() > 0u64 {
+        std.text.push_byte(mut out, '?')
+        out.push(query)
+    }
+}
+
+priv fn leading_slash_keep_start(s: view str) -> u64 {
+    let bs: [u8] = s
+    let lead: u64 = 0u64
+    while lead < bs.len() && bs[lead] == '/' { lead += 1u64 }
+    if lead > 1u64 { lead - 1u64 } else { 0u64 }
+}
+
+priv fn collapse_leading_slashes(move s: str) -> str {
+    let start: u64 = leading_slash_keep_start(s)
+    if start > 0u64 {
+        let tail: view str = s[start..s.len()]
+        tail.to_owned()
+    } else {
+        move s
+    }
+}
+
+/// Joins `prefix` and `rendered_path` (without query string), collapsing leading slashes so empty
+/// leading captures never emit a protocol-relative `//...` URL.
+@inline
+pub fn url_join(prefix: str, rendered_path: str) -> str {
+    collapse_leading_slashes(join_path(prefix, rendered_path))
+}
+
+/// Joins a rendered mount prefix `base` with a child's relative target `rest` (preserving any `?query`
+/// or `#fragment` suffix on `rest`).
+pub fn url_join_mount(base: str, rest: str) -> str {
+    let rb: [u8] = rest
+    let rlen: u64 = rb.len()
+    if rlen == 0u64 {
+        return collapse_leading_slashes(base.clone())
+    }
+    let split: u64 = rlen
+    for i in 0u64..rlen {
+        let c: u8 = rb[i]
+        if c == '?' || c == '#' {
+            split = i
+            break
+        }
+    }
+    let path_part: str = if split == 0u64 {
+        ""
+    } else {
+        let pstart: u64 = 0u64
+        while pstart < split && rb[pstart] == '/' { pstart += 1u64 }
+        if pstart == split { "/" } else { "/".concat(rest[pstart..split]) }
+    }
+    let raw_joined: str = if path_part.len() == 0u64 {
+        base.clone()
+    } else {
+        join_path(base, path_part)
+    }
+    let joined: str = collapse_leading_slashes(move raw_joined)
+    if split < rlen {
+        joined.concat(rest[split..rlen])
+    } else {
+        joined
+    }
+}
+
+/// Returns the canonical `404` or `405` (with `Allow`) [[Response]] for an unmatched `req`.
+pub fn unmatched(req: http.Request) -> http.Response {
+    match http.unmatched_response(req) {
+        .Some(res) => res,
+        .None => http.Response.status(404u16),
+    }
+}
+
+/// Returns `id - base_id` when `id` falls in `[base_id, base_id + leaf_count)` (and is not
+/// [[NO_ROUTE]]), else [[NO_ROUTE]].
+@inline
+pub fn match_offset(id: u32, base_id: u32, leaf_count: u32) -> u32 {
+    if id != http.NO_ROUTE && id >= base_id && id - base_id < leaf_count {
+        id - base_id
+    } else {
+        http.NO_ROUTE
+    }
+}
+
+/// Returns `true` when `id` falls in `[start, end)` and is not [[NO_ROUTE]].
+@inline
+pub fn in_range(id: u32, start: u32, end: u32) -> bool {
+    id != http.NO_ROUTE && id >= start && id < end
+}
+
+/// Moves `req` (preserving its `rx` buffer) into an [[At]] cursor, leaving a zero-capacity dummy in `req`.
+pub fn take_at<R>(mut req: http.Request, move table: R) -> http.At<R> {
+    let wire: http.WireRequest = req.wire()
+    let saved: http.Request = std.mem.replace(mut req, http.Request.from_wire(wire, std.bytes.Bytes.new()))
+    http.At.new(move saved, move table)
+}
+
+/// Unpacks `at` into `(req, table)` so callers can restore both `rx` and affine mount tables.
+@inline
+pub fn unpack_at<R>(move at: http.At<R>) -> (http.Request, R) {
+    let http.At { req, table } = move at
+    (move req, move table)
+}
+
+/// Unwraps `at` into its owned [[Request]].
+@inline
+pub fn into_request<R>(move at: http.At<R>) -> http.Request {
+    http.At.into_request(move at)
+}
+
+/// Swaps an affine `ApiTable` out of `slot` (replacing it with a zero-alloc default layout) so it
+/// can be moved into a child [[At]] cursor and restored after the mount handler returns.
+pub fn swap_table<R: http.ApiTable>(mut slot: R) -> R {
+    let (dummy, _): (R, u32) = R.layout(0u32, 0u8)
+    let old: R = move slot
+    slot = move dummy
+    old
+}
+
+/// Returns `req.head`.
+@inline
+pub fn req_head(req: http.Request) -> http.RequestHead { req.head() }
+
+/// Returns `req.body_bytes()`.
+@inline
+pub fn req_body_bytes(req: http.Request) -> [u8] from { req } { req.body_bytes() }
+
+priv fn has_forbidden_escape(raw: str, allow_encoded_slash: bool) -> bool {
+    let bs: [u8] = raw
+    let n: u64 = bs.len()
+    let i: u64 = std.bytes.find_byte(bs, 0u64, n, '%')
+    while i < n {
+        if i + 2u64 >= n { return true }
+        let hi: u8 = std.num.digit_value(bs[i + 1u64])
+        let lo: u8 = std.num.digit_value(bs[i + 2u64])
+        if hi >= 16u8 || lo >= 16u8 { return true }
+        let byte: u8 = (hi << 4u8) | lo
+        if byte == 0u8 || byte == '\\' || (!allow_encoded_slash && byte == '/') {
+            return true
+        }
+        i = std.bytes.find_byte(bs, i + 3u64, n, '%')
+    }
+    false
+}
+
+priv fn segment_safe(decoded: str, allow_slash: bool) -> bool {
+    let bs: [u8] = decoded
+    let n: u64 = bs.len()
+    if n == 0u64 { return false }
+    if !allow_slash {
+        let last: u8 = bs[n - 1u64]
+        if last == '.' || last == ' ' { return false }
+        for i in 0u64..n {
+            let c: u8 = bs[i]
+            if c < 32u8 || c == 127u8 || c == '/' || c == '\\' { return false }
+        }
+        return true
+    }
+    let at: u64 = 0u64
+    loop {
+        let s1: u64 = std.bytes.find_byte(bs, at, n, '/')
+        if s1 == at { return false }
+        let last: u8 = bs[s1 - 1u64]
+        if last == '.' || last == ' ' { return false }
+        for i in at..s1 {
+            let c: u8 = bs[i]
+            if c < 32u8 || c == 127u8 || c == '\\' { return false }
+        }
+        if s1 >= n { break }
+        at = s1 + 1u64
+    }
+    true
+}
+
+/// Decoding mode for a captured path parameter (wildcards never accept encoded slashes).
+@derive(Copy, Eq)
+pub enum PathMode {
+    SegmentStrict,
+    SegmentEncoded,
+    Wildcard,
+}
+
+/// Decodes the captured path parameter at `offset + slot` into `T`.
+pub fn path_param<T: http.ParamValue>(
+    req: http.Request,
+    offset: u8,
+    slot: u64,
+    mode: PathMode,
+) -> T from {} fails { http.Answered } {
+    let (wildcard, allow_slash): (bool, bool) = match mode {
+        .SegmentStrict => (false, false),
+        .SegmentEncoded => (false, true),
+        .Wildcard => (true, false),
+    }
+    let .Some(raw) = req.param(offset.to_u64() + slot) else {
+        fail http.Answered { answer: http.problem(404u16, "missing path parameter") }
+    }
+    if has_forbidden_escape(raw, allow_slash) {
+        fail http.Answered { answer: http.problem(400u16, "malformed or disallowed percent-escape in path parameter") }
+    }
+    let decoded: str = try {
+        http.internal.decode_param_raw(raw)?
+    } catch {
+        err => fail http.Answered { answer: http.problem(400u16, param_error_safe(err)) },
+    }
+    let safe_ok: bool = if wildcard {
+        let db: [u8] = decoded
+        let dlen: u64 = db.len()
+        if dlen == 0u64 {
+            true
+        } else if dlen > 1u64 && db[dlen - 1u64] == '/' {
+            // Allow a single trailing slash on non-empty wildcards (e.g. `/api/docs/`) while still
+            // rejecting `/`, `dir//`, `/dir/`, `a//b/`, and `../`.
+            segment_safe(decoded[0u64..dlen - 1u64], true)
+        } else {
+            segment_safe(decoded, true)
+        }
+    } else {
+        segment_safe(decoded, allow_slash)
+    }
+    if !safe_ok {
+        fail http.Answered { answer: http.problem(404u16, "invalid path parameter segment") }
+    }
+    try {
+        http.ParamValue.from_param<T>(decoded)?
+    } catch {
+        http.ParamError.MalformedEscape { at } => {
+            fail http.Answered { answer: http.problem(400u16, param_error_safe(http.ParamError.MalformedEscape { at })) }
+        },
+        err => fail http.Answered { answer: http.problem(404u16, param_error_safe(err)) },
+    }
+}
+
+/// Formats a [[ParamError]] without echoing the raw untrusted input value.
+priv fn param_error_safe(err: http.ParamError) -> str {
+    match err {
+        http.ParamError.MalformedEscape { at } => "malformed percent-escape or invalid UTF-8 at byte ${at}",
+        http.ParamError.Overflow { text: _, expected } => "value overflows ${expected}",
+        http.ParamError.InvalidValue { text: _, expected } => "expected ${expected}",
+    }
+}
+
+/// Formats a parse-stage [[QueryError]] without echoing attacker-supplied parameter keys or values.
+priv fn query_parse_error_safe(err: http.QueryError, noun: str) -> str {
+    match err {
+        http.QueryError.MalformedQuery { at, detail: _ } => "malformed ${noun} encoding at byte ${at}",
+        http.QueryError.InvalidField { name: _, detail: _ } => "malformed ${noun} value",
+        other => query_error_safe(other, noun),
+    }
+}
+
+/// Formats a [[QueryError]] without echoing raw untrusted field values or detail strings.
+priv fn query_error_safe(err: http.QueryError, noun: str) -> str {
+    match err {
+        http.QueryError.MalformedQuery { at, detail: _ } => "malformed ${noun} encoding at byte ${at}",
+        http.QueryError.MissingField { name } => "missing required ${noun} '${name}'",
+        http.QueryError.DuplicateField { name } => "duplicate ${noun} '${name}'",
+        http.QueryError.InvalidField { name, detail: _ } => "invalid ${noun} '${name}'",
+    }
+}
+
+/// Parses `req.query()` once into decoded `(key, value)` pairs, failing with `400` on error.
+pub fn query_pairs(req: http.Request) -> Vec<(str, str)> fails { http.Answered } {
+    let raw: str = try {
+        std.bytes.to_str(req.query())?
+    } catch {
+        std.Malformed { .. } => fail http.Answered { answer: http.problem(400u16, "query string is not valid UTF-8") },
+    }
+    try {
+        http.parse_query_pairs(raw)?
+    } catch {
+        err => fail http.Answered { answer: http.problem(400u16, query_parse_error_safe(err, "query parameter")) },
+    }
+}
+
+/// Decodes a required query parameter from `pairs`.
+pub fn query_req<T: http.ParamValue>(pairs: [(str, str)], key: str, last_wins: bool) -> T fails { http.Answered } {
+    try { http.internal.query_decode_req<T>(pairs, key, last_wins)? }
+    catch { err => fail http.Answered { answer: http.problem(400u16, query_error_safe(err, "query parameter")) } }
+}
+
+/// Decodes an optional query parameter from `pairs`.
+pub fn query_opt<T: http.ParamValue>(pairs: [(str, str)], key: str, last_wins: bool) -> Option<T> fails { http.Answered } {
+    try { http.internal.query_decode_opt<T>(pairs, key, last_wins)? }
+    catch { err => fail http.Answered { answer: http.problem(400u16, query_error_safe(err, "query parameter")) } }
+}
+
+/// Decodes a repeated query parameter from `pairs`.
+pub fn query_vec<T: http.ParamValue>(pairs: [(str, str)], key: str) -> Vec<T> fails { http.Answered } {
+    try { http.internal.query_decode_vec<T>(pairs, key)? }
+    catch { err => fail http.Answered { answer: http.problem(400u16, query_error_safe(err, "query parameter")) } }
+}
+
+/// Decodes an embedded `@derive(http.Query)` struct from `pairs`.
+pub fn query_struct<Q: http.Query>(pairs: [(str, str)]) -> Q fails { http.Answered } {
+    try { Q.from_query_pairs(pairs)? } catch {
+        error => fail http.Answered { answer: http.problem(400u16, query_error_safe(error, "query parameter")) },
+    }
+}
+
+priv fn decode_plain<T: http.ParamValue>(kind: str, name: str, text: str) -> T fails { http.Answered } {
+    try { http.ParamValue.from_param<T>(text)? } catch {
+        error => fail http.Answered { answer: http.problem(400u16, "invalid ${kind} '${name}': ${param_error_safe(error)}") },
+    }
+}
+
+/// Decodes a required request header named `name` into `T`.
+pub fn header_req<T: http.ParamValue>(req: http.Request, name: str) -> T fails { http.Answered } {
+    let .Some(val) = req.header(name) else {
+        fail http.Answered { answer: http.problem(400u16, "missing required header '${name}'") }
+    }
+    decode_plain<T>("header", name, val)?
+}
+
+/// Decodes an optional request header named `name` into `Option<T>`.
+pub fn header_opt<T: http.ParamValue>(req: http.Request, name: str) -> Option<T> fails { http.Answered } {
+    let .Some(val) = req.header(name) else { return .None }
+    .Some(decode_plain<T>("header", name, val)?)
+}
+
+/// Decodes a required request cookie named `name` into `T`.
+pub fn cookie_req<T: http.ParamValue>(req: http.Request, name: str) -> T fails { http.Answered } {
+    let .Some(val) = http.cookie_str_opt(req.wire(), req.rx.view_of(), name) else {
+        fail http.Answered { answer: http.problem(400u16, "missing required cookie '${name}'") }
+    }
+    decode_plain<T>("cookie", name, val)?
+}
+
+/// Decodes an optional request cookie named `name` into `Option<T>`.
+pub fn cookie_opt<T: http.ParamValue>(req: http.Request, name: str) -> Option<T> fails { http.Answered } {
+    let .Some(val) = http.cookie_str_opt(req.wire(), req.rx.view_of(), name) else { return .None }
+    .Some(decode_plain<T>("cookie", name, val)?)
+}
+
+/// Decodes `req`'s JSON request body into `T` (`422` ProblemDetails on invalid JSON).
+@inline
+pub fn body_json<T: std.Json>(req: http.Request) -> T fails { http.Answered } {
+    http.body_value<T>(req.wire(), req.rx.view_of())?
+}
+
+/// Decodes `req`'s `application/x-www-form-urlencoded` body into `Q` (`400` ProblemDetails on error).
+pub fn body_form<Q: http.Query>(req: http.Request) -> Q fails { http.Answered } {
+    let raw: str = try {
+        std.bytes.to_str(req.body_bytes())?
+    } catch {
+        std.Malformed { .. } => fail http.Answered { answer: http.problem(400u16, "form body is not valid UTF-8") },
+    }
+    let pairs: Vec<(str, str)> = try {
+        http.parse_query_pairs(raw)?
+    } catch {
+        err => fail http.Answered { answer: http.problem(400u16, query_parse_error_safe(err, "form field")) },
+    }
+    try { Q.from_query_pairs(pairs)? } catch {
+        error => fail http.Answered { answer: http.problem(400u16, query_error_safe(error, "form field")) },
+    }
+}
+
+/// Clones `req`'s raw request body bytes into an owned `Vec<u8>`.
+pub fn body_raw_vec(req: http.Request) -> Vec<u8> {
+    let bs: [u8] = req.body_bytes()
+    let out: Vec<u8> = Vec.with_capacity(bs.len())
+    for i in 0u64..bs.len() {
+        out.push(bs[i])
+    }
+    out
+}
+
+/// Builds an empty [[Response]] with `status`.
+@inline
+pub fn response_empty(status: u16) -> http.Response { http.Response.empty(status) }
+
+/// Builds a `text/plain` [[Response]] with `status`.
+@inline
+pub fn response_text(status: u16, move text: str) -> http.Response { http.Response.text(status, move text) }
+
+/// Builds a binary [[Response]] with `status`.
+@inline
+pub fn response_bytes(status: u16, move bytes: Vec<u8>) -> http.Response { http.Response.bytes(status, move bytes) }
+
+/// Builds an `application/json` [[Response]] with `status`.
+@inline
+pub fn response_json<T: std.Json>(status: u16, value: T) -> http.Response { http.Response.json<T>(status, value) }
+
+/// Converts a bodyless [[With]] into a [[Response]], mapping [[InvalidHeader]] to `500`.
+pub fn with_empty<T>(move w: http.With<T>) -> http.Response {
+    try { http.With.into_response_empty<T>(move w)? }
+    catch { err => error_response<http.InvalidHeader>(err) }
+}
+
+/// Converts a text [[With]] into a [[Response]], mapping [[InvalidHeader]] to `500`.
+pub fn with_text(move w: http.With<str>) -> http.Response {
+    try { http.With.into_response_text(move w)? }
+    catch { err => error_response<http.InvalidHeader>(err) }
+}
+
+/// Converts a binary [[With]] into a [[Response]], mapping [[InvalidHeader]] to `500`.
+pub fn with_bytes(move w: http.With<Vec<u8>>) -> http.Response {
+    try { http.With.into_response_bytes(move w)? }
+    catch { err => error_response<http.InvalidHeader>(err) }
+}
+
+/// Converts a JSON [[With]] into a [[Response]], mapping [[InvalidHeader]] to `500`.
+pub fn with_json<T: std.Json>(move w: http.With<T>) -> http.Response {
+    try { http.With.into_response_json<T>(move w)? }
+    catch { err => error_response<http.InvalidHeader>(err) }
+}
+
+/// Maps a handler error implementing [[Status]] to an RFC 9457 `application/problem+json` response.
+@inline
+pub fn error_response<E: http.Status>(err: E) -> http.Response {
+    http.Response.status_problem_of<E>(err)
+}
+
+// ── Client runtime helpers called by @derive(http.Api) generated items ──
+
+/// Returns the index of the `:` starting a valid RFC 3986 scheme followed by `://`, or
+/// `base.len()` when `base` has no such scheme.
+priv fn find_scheme_sep(base: str) -> u64 {
+    let bs: [u8] = base
+    let n: u64 = bs.len()
+    if n < 4u64 { return n }
+    let first: u8 = bs[0u64]
+    let alpha: bool = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z')
+    if !alpha { return n }
+    let at: u64 = 1u64
+    while at < n {
+        let c: u8 = bs[at]
+        if c == ':' {
+            if at + 2u64 < n && bs[at + 1u64] == '/' && bs[at + 2u64] == '/' {
+                return at
+            }
+            return n
+        }
+        let ok: bool = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+            || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.'
+        if !ok { return n }
+        at += 1u64
+    }
+    n
+}
+
+/// Returns the end offset of `s` with trailing `/` stripped while `end > 1u64`.
+priv fn trailing_slash_end(s: view str) -> u64 {
+    let end: u64 = s.len()
+    while end > 1u64 && s.byte(end - 1u64) == '/' {
+        end -= 1u64
+    }
+    end
+}
+
+/// Joins a client base URL with a rendered path and query string without emitting a duplicate
+/// slash or a protocol-relative path. A base URL with no authority path keeps its origin and
+/// appends the normalized path.
+priv fn client_join_base(base: str, path_and_query: str) -> str {
+    let pqb: [u8] = path_and_query
+    let pqlen: u64 = pqb.len()
+    let q: u64 = pqlen
+    for i in 0u64..pqlen {
+        if pqb[i] == '?' {
+            q = i
+            break
+        }
+    }
+    let ks: u64 = leading_slash_keep_start(path_and_query[0u64..q])
+    let path: str = path_and_query[ks..q].clone()
+    let bb: [u8] = base
+    let blen: u64 = bb.len()
+    let si: u64 = find_scheme_sep(base)
+    if si >= blen {
+        let clean_end: u64 = trailing_slash_end(base)
+        let joined: str = url_join(base[0u64..clean_end], path)
+        if pqlen > q { joined.push(path_and_query[q..pqlen]) }
+        return joined
+    }
+    let auth_start: u64 = si + 3u64
+    let ps: u64 = blen
+    for i in auth_start..blen {
+        if bb[i] == '/' {
+            ps = i
+            break
+        }
+    }
+    let clean_end: u64 = if ps < blen { ps + trailing_slash_end(base[ps..blen]) } else { blen }
+    let joined_path: str = url_join(base[ps..clean_end], path)
+    let qlen: u64 = pqlen - q
+    let out: str = std.text.with_capacity(ps + joined_path.len() + qlen)
+    out.push(base[0u64..ps])
+    out.push(joined_path)
+    if qlen > 0u64 { out.push(path_and_query[q..pqlen]) }
+    out
+}
+
+/// Joins a client base URL with a mounted child path using [[client_join_base]]. Callers supply
+/// a base URL without `?` or `#`; [[client_request]] validates that when issuing a leaf request.
+pub fn client_mount_base(base: str, mount_path: str) -> str {
+    client_join_base(base, mount_path)
+}
+
+/// Builds a [[http.ClientRequest]] for `method` against `base` at `path_and_query`, failing
+/// with [[http.RequestError.InvalidUrl]] when `base` contains a query or fragment.
+pub fn client_request(
+    method: http.Method,
+    base: str,
+    path_and_query: str,
+) -> http.ClientRequest fails { http.ClientError } {
+    if std.text.contains(base, "?") || std.text.contains(base, "#") {
+        fail http.ClientError.Request {
+            method,
+            url: base.clone(),
+            kind: http.RequestError.InvalidUrl { detail: "client base URL must not contain query or fragment" },
+        }
+    }
+    let url: str = client_join_base(base, path_and_query)
+    defer std.text.zeroize(mut url)
+    http.ClientRequest.new(method, url)
+}
+
+/// Wraps an [[http.InvalidHeader]] from a header mutation on the request identified by
+/// `method` and `url` into [[http.ClientError.Request]].
+priv fn client_invalid_header(
+    method: http.Method,
+    move url: str,
+    move err: http.InvalidHeader,
+) -> http.ClientError {
+    http.ClientError.Request {
+        method,
+        url,
+        kind: http.RequestError.InvalidHeader { err },
+    }
+}
+
+/// Sets header `name` on `req`, wiping the fallback `url` clone on success and moving it into
+/// [[http.ClientError.Request]] on [[http.InvalidHeader]].
+priv fn client_with_header_mapped(
+    move req: http.ClientRequest,
+    name: str,
+    value: str,
+) -> http.ClientRequest fails { http.ClientError } {
+    let method: http.Method = req.method
+    let url: str = req.url.clone()
+    defer std.text.zeroize(mut url)
+    try {
+        req.with_header(name, value)?
+    } catch {
+        err => fail client_invalid_header(method, std.mem.take(mut url), move err),
+    }
+}
+
+/// Formats `value` with [[http.ParamValue]] and sets request header `name`, mapping invalid
+/// headers to [[http.ClientError.Request]].
+pub fn client_header_req<T: http.ParamValue>(
+    move req: http.ClientRequest,
+    name: str,
+    value: T,
+) -> http.ClientRequest fails { http.ClientError } {
+    let text: str = ""
+    defer std.text.zeroize(mut text)
+    http.ParamValue.write_param<T>(value, mut text)
+    client_with_header_mapped(move req, name, text)?
+}
+
+/// Sets request header `name` from `value` when present, or returns `req` unchanged.
+pub fn client_header_opt<T: http.ParamValue>(
+    move req: http.ClientRequest,
+    name: str,
+    value: Option<T>,
+) -> http.ClientRequest fails { http.ClientError } {
+    match value {
+        Option.Some(v) => client_header_req<T>(move req, name, v)?,
+        Option.None => move req,
+    }
+}
+
+/// Rejects a cookie value that is not RFC 6265 `cookie-octet` text, reporting the offending byte
+/// at its position `offset` within the merged `Cookie` header value.
+priv fn validate_cookie_value(text: str, offset: u64) fails { http.InvalidHeader } {
+    if http.internal.cookie_value_first_invalid(text) is Option.Some(at) {
+        let bs: [u8] = text
+        fail http.InvalidHeader.BadValueByte { name: "Cookie", at: offset + at, byte: bs[at] }
+    }
+}
+
+/// Appends every existing `;`-delimited cookie entry whose name differs from `name` onto `out`,
+/// preserving original spelling and order.
+priv fn push_kept_cookies(existing: str, name: str, mut out: str) {
+    let eb: [u8] = existing
+    let n: u64 = eb.len()
+    let nb: [u8] = name
+    let nn: u64 = nb.len()
+    let at: u64 = 0u64
+    loop {
+        let semi: u64 = at
+        while semi < n && eb[semi] != ';' { semi += 1u64 }
+        let a0: u64 = at
+        let a1: u64 = semi
+        while a0 < a1 && (eb[a0] == ' ' || eb[a0] == '\t') { a0 += 1u64 }
+        while a1 > a0 && (eb[a1 - 1u64] == ' ' || eb[a1 - 1u64] == '\t') { a1 -= 1u64 }
+        if a0 < a1 {
+            let eq: u64 = a0
+            while eq < a1 && eb[eq] != '=' { eq += 1u64 }
+            let k1: u64 = if eq < a1 { eq } else { a1 }
+            while k1 > a0 && (eb[k1 - 1u64] == ' ' || eb[k1 - 1u64] == '\t') { k1 -= 1u64 }
+            let klen: u64 = k1 - a0
+            let same: bool = klen == nn && (nn == 0u64 || std.bytes.eq(eb[a0..k1], nb))
+            if !same {
+                if out.len() > 0u64 { out.push("; ") }
+                out.push(existing[a0..a1])
+            }
+        }
+        if semi >= n { break }
+        at = semi + 1u64
+    }
+}
+
+/// Formats `value` with [[http.ParamValue]] and sets `name=value` in the request's
+/// `Cookie` header, replacing any existing entry with the same case-sensitive name, mapping
+/// invalid values to [[http.ClientError.Request]].
+pub fn client_cookie_req<T: http.ParamValue>(
+    move req: http.ClientRequest,
+    name: str,
+    value: T,
+) -> http.ClientRequest fails { http.ClientError } {
+    let text: str = ""
+    defer std.text.zeroize(mut text)
+    http.ParamValue.write_param<T>(value, mut text)
+    let value_offset: u64 = 0u64
+    let combined: str = match req.headers.get("Cookie") {
+        Option.Some(existing) => {
+            defer std.text.zeroize(mut existing)
+            let eb: [u8] = existing
+            let semis: u64 = 0u64
+            for i in 0u64..eb.len() {
+                if eb[i] == ';' { semis += 1u64 }
+            }
+            let cap: u64 = existing.len() + semis + 2u64 + name.len() + 1u64 + text.len()
+            let out: str = std.text.with_capacity(cap)
+            push_kept_cookies(existing, name, mut out)
+            if out.len() > 0u64 { out.push("; ") }
+            out.push(name)
+            out.push("=")
+            value_offset = out.len()
+            out.push(text)
+            out
+        },
+        Option.None => {
+            value_offset = name.len() + 1u64
+            "${name}=${text}"
+        },
+    }
+    defer std.text.zeroize(mut combined)
+    try {
+        validate_cookie_value(text, value_offset)?
+    } catch {
+        err => {
+            let r: http.ClientRequest = move req
+            let r_method: http.Method = r.method
+            let r_url: str = std.mem.take(mut r.url)
+            http.internal.zeroize_client_request(mut r)
+            fail client_invalid_header(r_method, move r_url, move err)
+        },
+    }
+    client_with_header_mapped(move req, "Cookie", combined)?
+}
+
+/// Sets `name=value` in the request's `Cookie` header, replacing any existing entry with the
+/// same case-sensitive name, when present, or returns `req` unchanged.
+pub fn client_cookie_opt<T: http.ParamValue>(
+    move req: http.ClientRequest,
+    name: str,
+    value: Option<T>,
+) -> http.ClientRequest fails { http.ClientError } {
+    match value {
+        Option.Some(v) => client_cookie_req<T>(move req, name, v)?,
+        Option.None => move req,
+    }
+}
+
+/// Sets `Content-Type` to `content_type` when non-empty and not already set on `req`.
+priv fn client_set_default_content_type(
+    move req: http.ClientRequest,
+    content_type: str,
+) -> http.ClientRequest fails { http.ClientError } {
+    if content_type.len() == 0u64 || req.headers.contains("Content-Type") {
+        return move req
+    }
+    client_with_header_mapped(move req, "Content-Type", content_type)?
+}
+
+/// Encodes `value` as JSON and attaches it as the request body via [[http.ClientRequest.with_json]].
+pub fn client_body_json<T: std.Json>(move req: http.ClientRequest, value: T) -> http.ClientRequest {
+    req.with_json<T>(value)
+}
+
+/// Encodes `value` as an `application/x-www-form-urlencoded` body and sets the default
+/// `Content-Type` when not already present.
+pub fn client_body_form<Q: http.Query>(
+    move req: http.ClientRequest,
+    value: Q,
+) -> http.ClientRequest fails { http.ClientError } {
+    let buf: str = ""
+    defer std.text.zeroize(mut buf)
+    let has_any: bool = false
+    Q.write_query(value, mut buf, mut has_any)
+    let r: http.ClientRequest = req.with_text_body(buf)
+    client_set_default_content_type(move r, "application/x-www-form-urlencoded")?
+}
+
+/// Copies `data` into an owned request body and sets `default_content_type` when not already
+/// present.
+pub fn client_body_slice(
+    move req: http.ClientRequest,
+    data: [u8],
+    default_content_type: str,
+) -> http.ClientRequest fails { http.ClientError } {
+    let out: Vec<u8> = Vec.with_capacity<u8>(data.len())
+    out.push_bytes(data)
+    let r: http.ClientRequest = req.with_bytes_body(move out)
+    client_set_default_content_type(move r, default_content_type)?
+}
+
+/// Copies `data` into an owned request body and sets `default_content_type` when not already
+/// present.
+pub fn client_body_vec(
+    move req: http.ClientRequest,
+    data: Vec<u8>,
+    default_content_type: str,
+) -> http.ClientRequest fails { http.ClientError } {
+    client_body_slice(move req, data.view_of(), default_content_type)?
+}
+
+/// Sends `req` through [[http.Call.execute]] and wipes the owned request.
+pub fn client_send(move req: http.ClientRequest) -> http.ClientResponse needs { http.Call } fails { http.ClientError } {
+    defer http.internal.zeroize_client_request(mut req)
+    http.Call.execute(req)?
+}
+
+/// Requires a `2xx` status and wipes the response URL, headers, and body.
+pub fn client_recv_empty(move resp: http.ClientResponse) fails { http.ClientError } {
+    let ok: http.ClientResponse = resp.filter_status_ok()?
+    defer http.internal.zeroize_client_response(mut ok)
+}
+
+/// Requires a `2xx` status, decodes the body as UTF-8 text, and wipes the response URL, headers, and body.
+pub fn client_recv_text(move resp: http.ClientResponse) -> str fails { http.ClientError } {
+    let ok: http.ClientResponse = resp.filter_status_ok()?
+    defer http.internal.zeroize_client_response(mut ok)
+    ok.text()?
+}
+
+/// Requires a `2xx` status and moves out the raw response body bytes, wiping the URL and headers.
+pub fn client_recv_bytes(move resp: http.ClientResponse) -> Vec<u8> fails { http.ClientError } {
+    let ok: http.ClientResponse = resp.filter_status_ok()?
+    let http.ClientResponse {
+        status: _,
+        headers,
+        body,
+        method: _,
+        url,
+    } = move ok
+    http.internal.zeroize_client_headers(mut headers)
+    std.text.zeroize(mut url)
+    move body
+}
+
+/// Requires a `2xx` status, decodes the body as JSON into `T`, and wipes the response URL, headers, and body.
+pub fn client_recv_json<T: std.Json>(move resp: http.ClientResponse) -> T fails { http.ClientError } {
+    let ok: http.ClientResponse = resp.filter_status_ok()?
+    defer http.internal.zeroize_client_response(mut ok)
+    ok.json<T>()?
+}
+
+/// Requires a `2xx` status and returns a bodyless [[http.With]] carrying the status and headers,
+/// wiping the URL and raw body bytes.
+pub fn client_recv_with_empty(move resp: http.ClientResponse) -> http.With<()> fails { http.ClientError } {
+    let ok: http.ClientResponse = resp.filter_status_ok()?
+    let http.ClientResponse {
+        status,
+        headers,
+        body: raw,
+        method: _,
+        url,
+    } = move ok
+    std.crypto.Wipe.wipe_in_place(mut raw)
+    std.text.zeroize(mut url)
+    let w: http.With<()> = http.With.new<()>(status, ())
+    w.headers = move headers
+    w
+}
+
+/// Requires a `2xx` status and returns a text [[http.With]] via [[http.With.from_client_text]].
+pub fn client_recv_with_text(move resp: http.ClientResponse) -> http.With<str> fails { http.ClientError } {
+    http.With.from_client_text(resp.filter_status_ok()?)?
+}
+
+/// Requires a `2xx` status and returns a bytes [[http.With]] via [[http.With.from_client_bytes]].
+pub fn client_recv_with_bytes(move resp: http.ClientResponse) -> http.With<Vec<u8>> fails { http.ClientError } {
+    http.With.from_client_bytes(resp.filter_status_ok()?)
+}
+
+/// Requires a `2xx` status and returns a JSON [[http.With]] via [[http.With.from_client_json]].
+pub fn client_recv_with_json<T: std.Json>(move resp: http.ClientResponse) -> http.With<T> fails { http.ClientError } {
+    http.With.from_client_json<T>(resp.filter_status_ok()?)?
+}

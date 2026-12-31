@@ -1,0 +1,91 @@
+namespace core
+
+priv fn isolated_text(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = core.napi.js_type(c.env, value)?
+    if kind == .Object || kind == .Undefined || kind == .Null { return c.string("")? }
+    let text = c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [value])?
+    c.method(text, "slice", [c.number(0.0)?, c.number(256.0)?])?
+}
+
+priv fn isolated_int(c: Call, value: u64, positive: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let safe = c.method(core.napi.js_global(c.env, "Number")?, "isSafeInteger", [value])?
+    if !core.napi.js_truthy(c.env, safe)? || (positive && core.napi.js_f64(c.env, value)? < 0.0) {
+        return c.number(0.0)?
+    }
+    value
+}
+
+priv fn isolated_list(c: Call, list: u64, journal: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let items: Vec<u64> = []
+    let count = std.num.min(core.napi.js_len(c.env, list)?.to_u64(), 1000)
+    for i in 0..count {
+        let value = core.napi.js_at(c.env, list, i.to_u32())?
+        if !journal {
+            let text = isolated_text(c, value)?
+            if core.napi.js_truthy(c.env, text)? { items.push(text) }
+            continue
+        }
+        let entry = if core.napi.js_type(c.env, value)? == .Object && !core.napi.js_is_array(c.env, value)? {
+            value
+        } else { c.object()? }
+        let row = c.object()?
+        for field in ["at", "listener", "host", "port", "decision"] {
+            let field_value = c.get(entry, field)?
+            c.set(row, field, if field == "port" { isolated_int(c, field_value, false)? } else { isolated_text(c, field_value)? })?
+        }
+        items.push(row)
+    }
+    core.napi.js_list(c.env, items)?
+}
+
+// The control service supplies untrusted JSON. Never return arbitrary nested
+// values or fields to the host, even for an authenticated channel.
+pub fn isolated_control(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let journal = core.napi.js_is(c.env, c.arg(0), "journal")?
+    let input = c.arg(1)
+    if core.napi.js_type(c.env, input)? != .Object || core.napi.js_is_array(c.env, input)? { return c.null() }
+    let result = c.object()?
+    if journal {
+        let records = c.get(input, "records")?
+        if !core.napi.js_is_array(c.env, records)? { return c.null() }
+        c.set(result, "records", isolated_list(c, records, true)?)?
+        c.set(result, "dropped", isolated_int(c, c.get(input, "dropped")?, true)?)?
+        c.set(result, "since", isolated_text(c, c.get(input, "since")?)?)?
+    } else {
+        let open = core.napi.js_is(c.env, c.get(input, "mode")?, "open")?
+        c.set(result, "mode", c.string(if open { "open" } else { "allowlist" })?)?
+        for field in ["domains", "grants"] {
+            let list = c.get(input, field)?
+            if !core.napi.js_is_array(c.env, list)? { return c.null() }
+            c.set(result, field, isolated_list(c, list, false)?)?
+        }
+    }
+    result
+}
+
+pub fn isolated_ready(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_same(c.env, c.arg(0), c.number(200.0)?)? { return c.boolean(false) }
+    if core.napi.js_truthy(c.env, c.arg(2))? { return c.boolean(true) }
+    if core.napi.js_f64(c.env, c.get(c.arg(1), "length")?)? > 65536.0 { return c.boolean(false) }
+    let result = try c.method(core.napi.js_global(c.env, "JSON")?, "parse", [c.arg(1)])
+    let .Ok(data) = result else {
+        let _ = core.napi.js_catch(c.env)
+        return c.boolean(false)
+    }
+    c.boolean(core.napi.js_type(c.env, data)? == .Object && core.napi.js_same(c.env, c.get(data, "isOpenCodeReady")?, c.boolean(true))?)
+}
+
+pub fn isolated_token(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let token = c.method(c.arg(0), "trim", [])?
+    let length = core.napi.js_f64(c.env, c.get(token, "length")?)?
+    if length == 0.0 { return token }
+    if length < 32.0 || length > 128.0 { return c.null() }
+    let value = c.text(token)?
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if !(b >= 65 && b <= 90 || b >= 97 && b <= 122 || b >= 48 && b <= 57 || b == 45 || b == 95) {
+            return c.null()
+        }
+    }
+    token
+}

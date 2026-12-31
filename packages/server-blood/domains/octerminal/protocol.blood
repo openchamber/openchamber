@@ -1,0 +1,144 @@
+namespace octerminal
+
+priv struct Client {
+    key: u64,
+    ids: Set<str>,
+    queue: std.VecDeque<Vec<u8>>,
+    queued: u64 = 0,
+    overflow: bool = false,
+}
+
+priv fn enqueue(mut c: Client, json: str) {
+    encode_frame(mut c, json, false)
+}
+
+priv fn encode_frame(mut c: Client, json: str, gzip: bool) {
+    if c.overflow { return }
+    let frame = if gzip && json.len() >= 4096 {
+        let compressed: Vec<u8> = [2]
+        let _ = std.compress.gzip.compress_into(json, mut compressed)
+        move compressed
+    } else {
+        let plain = std.bytes.Bytes.with_capacity(json.len() + 1)
+        plain.push_byte(1)
+        plain.push_str(json)
+        std.bytes.Bytes.into_vec(move plain)
+    }
+    if c.queued + frame.len() > 4194304 {
+        c.overflow = true
+        c.queue.clear()
+        return
+    }
+    c.queued += frame.len()
+    c.queue.push_back(move frame)
+}
+
+priv fn report(mut c: Client, id: str, code: str, message: str, fatal: bool) {
+    let scope = if id.is_empty() { "" } else { ",\"s\":${std.json.encode(id)}" }
+    enqueue(mut c, "{\"v\":3,\"t\":\"error\",\"code\":\"$code\",\"message\":\"$message\",\"fatal\":$fatal$scope}")
+}
+
+pub fn connect(reg: Registry) -> u64 {
+    reg.inner.with_mutex { mut state =>
+        if state.stopped { return 0 }
+        state.serial += 1
+        let client = Client { key: state.serial, ids: Set.new(), queue: std.VecDeque.new() }
+        enqueue(mut client, "{\"v\":3,\"t\":\"hello\"}")
+        state.clients.push(move client)
+        state.serial
+    }
+}
+
+pub fn disconnect(reg: Registry, client: u64) {
+    reg.inner.with_mutex { mut state =>
+        if (state.clients.find_index { c => c.key == client }) is .Some(i) {
+            let _ = state.clients.try_remove(i)
+        }
+    }
+}
+
+priv fn identity(t: Terminal) -> str {
+    "\"v\":3,\"s\":${std.json.encode(t.id)},\"q\":${t.sequence}"
+}
+
+priv fn outcome(t: Terminal) -> str {
+    "\"exitCode\":${std.json.encode(t.code)},\"signal\":${std.json.encode(t.signal)}"
+}
+
+priv fn dispatch(mut terminals: Vec<Terminal>, mut c: Client, frame: [u8]) needs { std.sys.Clock } fails { std.json.Bad } {
+    if frame.len() < 2 || frame.len() > 65536 || frame[0] != 1 {
+        report(mut c, "", "BAD_FRAME", "Binary control frame required", false)
+        return
+    }
+    let doc = std.json.Cursor.new(frame[1..frame.len()])
+    doc.skip_value()?
+    if !doc.at_end() {
+        report(mut c, "", "BAD_FRAME", "Invalid terminal frame", false)
+        return
+    }
+    let msg = std.json.Cursor.new(frame[1..frame.len()])
+    if msg.field("v")?.as_u64()? != 3 {
+        report(mut c, "", "BAD_FRAME", "Invalid terminal frame", false)
+        return
+    }
+    let kind = msg.field("t")?.as_str()?
+    if kind == "hello" { return }
+    if kind == "ping" {
+        enqueue(mut c, "{\"v\":3,\"t\":\"pong\"}")
+        return
+    }
+    let id = msg.field("s")?.as_str()?
+    if id.is_empty() {
+        report(mut c, "", "BAD_FRAME", "Session id required", false)
+        return
+    }
+    if kind == "detach" {
+        let _ = c.ids.remove(id)
+        return
+    }
+    let .Some(i) = terminals.find_index { t => t.id == id } else {
+        report(mut c, id, "SESSION_NOT_FOUND", "Terminal session not found", true)
+        return
+    }
+    if kind == "attach" {
+        let _ = c.ids.insert(id.clone())
+        terminals[i].active = std.sys.Clock.now()
+        let fields = "${identity(terminals[i])},${describe(terminals[i])},${outcome(terminals[i])}"
+        let gzip = (msg.u64_or("z", 0) ?? 0) == 1
+        // The v3 runtime enum only names Node and Bun. Report the backend alone.
+        encode_frame(mut c, "{\"t\":\"snapshot\",$fields,\"history\":${std.json.encode(terminals[i].history)},\"ptyBackend\":\"pty\"}", gzip)
+    } else if kind == "write" {
+        let data = msg.str_or("d", "") ?? ""
+        if data.is_empty() || data.len() > 65536 {
+            report(mut c, id, "BAD_INPUT", "Invalid terminal input", false)
+        } else if terminals[i].exited {
+            report(mut c, id, "NOT_RUNNING", "Terminal is not running", false)
+        } else if terminals[i].input.len() + data.len() > 4194304 {
+            report(mut c, id, "WRITE_FAILED", "Terminal input queue is full", false)
+        } else {
+            terminals[i].input.push_str(data)
+            terminals[i].active = std.sys.Clock.now()
+        }
+    }
+}
+
+pub fn receive(reg: Registry, client: u64, frame: [u8]) needs { std.sys.Clock } {
+    reg.inner.with_mutex { mut state =>
+        let .Some(i) = state.clients.find_index { c => c.key == client } else { return }
+        if state.clients[i].overflow { return }
+        dispatch(mut state.terminals, mut state.clients[i], frame) catch {
+            std.json.Bad { .. } => report(mut state.clients[i], "", "BAD_FRAME", "Invalid terminal frame", false),
+        }
+    }
+}
+
+pub fn poll(reg: Registry, client: u64) -> Option<Vec<u8>> needs { pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Process, ProcessTable } {
+    reg.inner.with_mutex { mut state =>
+        let .Some(i) = state.clients.find_index { c => c.key == client } else { return .Some([]) }
+        if state.clients[i].overflow { return .Some([]) }
+        if state.clients[i].queue.is_empty() { pump(mut state) }
+        let .Some(frame) = state.clients[i].queue.pop_front() else { return .None }
+        state.clients[i].queued -= frame.len()
+        .Some(frame)
+    }
+}

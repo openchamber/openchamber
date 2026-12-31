@@ -1,0 +1,55 @@
+namespace occomposer
+
+priv fn plain_key(key: str) -> bool {
+    if key.is_empty() || lower(key) == "true" || lower(key) == "false" || lower(key) == "null" { return false }
+    for i in 0..key.len() {
+        let c = key.byte(i)
+        if !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') && c != '_' && !(i > 0 && (c == '-' || (c >= '0' && c <= '9'))) { return false }
+    }
+    key.len() > 1
+}
+
+/// SKILL.md after a request, with every header field the request does not name, as in web.
+/// raw is absent for a new skill. change may hold description, instructions and disableModelInvocation.
+/// .None: the header cannot be read or names another skill, a value has a wrong type,
+/// or the text would not read back as the same fields.
+pub fn skill_edit(raw: Option<str>, name: str, change: std.json.Value) -> Option<str> {
+    let doc = if raw is .Some(old) { skill_markdown(old) } else { Markdown { body: "" } }
+    let fields = if doc.fields.is_null() { put(.Null, "name", .Null) } else { doc.fields.clone() }
+    let named = field(fields, "name").as_str() ?? name
+    if doc.invalid || !fields.is_object() || named != name { return .None }
+    let body = doc.body.clone()
+    if change.get_view("description") is .Some(value) {
+        let next = value.as_str() ?? return .None
+        if raw.is_none() && trim(next).is_empty() { return .None }
+        fields = put(fields, "description", .Str(next))
+    } else if raw.is_none() { return .None }
+    if change.get_view("instructions") is .Some(value) { body = value.as_str() ?? return .None }
+    if change.get_view("disableModelInvocation") is .Some(value) {
+        let off = value.as_bool() ?? return .None
+        let metadata = field(fields, "metadata")
+        if !metadata.is_object() { metadata = put(.Null, "", .Null) }
+        // put() drops a field set to null.
+        metadata = put(metadata, "opencode/autoinvoke", if off { .Bool(false) } else { .Null })
+        fields = put(fields, "disable-model-invocation", if off { .Bool(true) } else { .Null })
+        if off || field(fields, "metadata").is_object() {
+            fields = put(fields, "metadata", if metadata.len() == 0 { .Null } else { metadata })
+        }
+    }
+    if body.contains("\0") { return .None }
+    fields = put(fields, "name", .Null)
+    // The name goes first. A rename replaces that line.
+    let wanted = std.json.object()
+    wanted.push("name", .Str(name.clone()))
+    let text = "---\nname: ${quote(name)}\n"
+    for key in keys_of(fields) {
+        let value = field(fields, key)
+        if value.is_null() { continue }
+        text.push("${if plain_key(key) { key.clone() } else { quote(key) }}: ${value.encode()}\n")
+        wanted.push(key, value)
+    }
+    text.push("---\n\n$body")
+    let after = skill_markdown(text)
+    if after.invalid || after.body != trim(body) || !same_config(after.fields, wanted.finish()) { return .None }
+    .Some(text)
+}

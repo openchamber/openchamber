@@ -1,0 +1,198 @@
+namespace core
+
+priv fn gh_wire(c: Call, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.get(gh_req(c, "deps")?, key)? }
+priv fn gh_option(c: Call, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.get(gh_req(c, "options")?, key)? }
+priv fn gh_nested(c: Call, key: str, field: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_field(c, gh_req(c, key)?, field)? }
+priv fn gh_mut_invalid(c: Call, message: str) needs { core.napi.Napi } fails { core.napi.Thrown } { core.napi.js_throw(c.env, gh_dep(c, "mutationError", [c.string(message)?])?)? }
+priv fn gh_conflict(c: Call, message: str, code: str) needs { core.napi.Napi } fails { core.napi.Thrown } { core.napi.js_throw(c.env, gh_dep(c, "mutationError", [c.string(message)?, c.string("SOURCE_CONTROL_MUTATION_$code")?, c.number(409.0)?])?)? }
+priv fn gh_bad_target(c: Call, message: str) needs { core.napi.Napi } fails { core.napi.Thrown } { gh_conflict(c, message, "TARGET_INVALID")? }
+priv fn gh_eq(c: Call, x: u64, y: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } { core.napi.js_same(c.env, x, y)? }
+priv fn gh_is(c: Call, x: u64, y: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } { core.napi.js_is(c.env, x, y)? }
+priv fn gh_kind_in(c: Call, set: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } { gh_truth(c, c.method(gh_wire(c, set)?, "has", [gh_req(c, "op")?])?)? }
+priv fn gh_obj(c: Call, key: str, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, key, value)?
+    out
+}
+priv fn gh_from(c: Call, source: u64, keys: [str]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    gh_copy(c, out, source, keys)?
+    out
+}
+priv fn gh_needed(c: Call, value: u64, name: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_dep(c, "requireField", [value, c.string(name)?])? }
+priv fn gh_need(c: Call, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_needed(c, gh_input(c, key)?, key)? }
+priv fn gh_mtext(c: Call, value: u64, name: str, optional: bool, trim: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if optional && !gh_defined(c, value)? { return value }
+    if !gh_str(c, value)? || (trim && gh_clean(c, value)?.is_empty()) { gh_mut_invalid(c, if optional { "$name is invalid" } else { "$name is required" })? }
+    if trim { c.method(value, "trim", [])? } else { value }
+}
+pub fn gh_required_text(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_mtext(c, c.arg(0), c.text(c.arg(1))?, false, true)? }
+pub fn gh_bad_position(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_mut_invalid(c, c.text(c.arg(0))?)?; c.undefined() }
+pub fn gh_name_list(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let list = c.arg(0)
+    let name = c.text(c.arg(1))?
+    if !gh_array(c, list)? || gh_width(c, list)? > core.napi.js_f64(c.env, c.arg(2))? { gh_mut_invalid(c, "$name are invalid")? }
+    let seen = Set.new<str>()
+    let names: Vec<u64> = []
+    for item in gh_values(c, list)? {
+        if !gh_str(c, item)? || gh_clean(c, item)?.is_empty() || gh_width(c, item)? > 256.0 { gh_mut_invalid(c, "$name are invalid")? }
+        if seen.insert(c.text(item)?) { names.push(item) }
+    }
+    c.method(core.napi.js_list(c.env, names)?, "sort", [])?
+}
+pub fn gh_mutations(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = c.arg(0)
+    let state = gh_obj(c, "deps", deps)?
+    c.set(state, "options", gh_identity(c, c.arg(1))?)?
+    let keys = c.method(core.napi.js_global(c.env, "Object")?, "keys", [c.get(deps, "ROUTE_OPERATIONS")?])?
+    let api = gh_obj(c, "routes", core.napi.js_freeze(c.env, keys)?)?
+    for key in ["prepare", "resolveTarget", "afterSuccess", "perform", "reconcile", "classifyError", "presentError"] { c.set(api, key, c.closure("github.$key", state)?)? }
+    core.napi.js_freeze(c.env, api)?
+}
+pub fn gh_mutation_digest(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let args = gh_identity(c, gh_req(c, "prefix")?)?
+    let fields = gh_req(c, "fields")?
+    if gh_defined(c, fields)? {
+        c.set(args, "target", c.arg(0))?
+        let _ = gh_merge_into(c, args, fields)?
+    } else { let _ = gh_merge_into(c, args, c.arg(0))? }
+    gh_dep(c, "digestMutationInput", [args])?
+}
+pub fn gh_mutation_prepare(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let request = c.arg(0)
+    let op = c.get(gh_wire(c, "ROUTE_OPERATIONS")?, gh_string(c, c.get(request, "route")?)?)?
+    if !gh_truth(c, op)? { gh_mut_invalid(c, "Source control mutation is unsupported")? }
+    if !gh_str(c, op)? { gh_mut_invalid(c, "Mutation kind is invalid")? }
+    let frame = gh_identity(c, c.receiver())?
+    let prefix = gh_obj(c, "kind", op)?
+    gh_copy(c, prefix, request, ["actor", "credential"])?
+    c.set(frame, "prefix", prefix)?
+    c.set(frame, "op", op)?
+    let input = c.get(request, "input")?
+    c.set(frame, "input", if gh_missing(c, input)? { c.object()? } else { input })?
+    c.set(frame, "context", c.get(request, "context")?)?
+    c.set(frame, "limits", c.get(gh_option(c, "descriptor")?, "limits")?)?
+    let normalized = c.call(c.closure("github.normalizeOperation", frame)?, c.undefined(), [])?
+    let out = gh_obj(c, "kind", gh_dep(c, "recordKind", [op])?)?
+    gh_copy(c, out, normalized, ["input", "digest"])?
+    out
+}
+priv fn gh_check_node(c: Call, name: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = gh_input(c, name)?
+    if !gh_str(c, value)? || gh_missing(c, gh_match(c, value, "^[A-Za-z0-9_=-]{1,200}$")?)? { gh_mut_invalid(c, "$name is invalid")? }
+    value
+}
+priv fn gh_input_bool(c: Call, key: str, optional: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = gh_input(c, key)?
+    if !(core.napi.js_type(c.env, value)? is .Bool) && (!optional || gh_defined(c, value)?) { gh_mut_invalid(c, "$key is invalid")? }
+    value
+}
+priv fn gh_prepared(c: Call, input: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let fields = c.object()?
+    let keys = c.method(core.napi.js_global(c.env, "Object")?, "keys", [input])?
+    for key in gh_values(c, keys)? {
+        let name = c.text(key)?
+        let value = c.get(input, name)?
+        if gh_defined(c, value)? && name != "head" && name != "base" { c.set(fields, name, value)? }
+    }
+    gh_put(c, "fields", fields)?
+    let out = gh_obj(c, "input", input)?
+    c.set(out, "digest", c.closure("github.mutationDigest", c.receiver())?)?
+    out
+}
+pub fn gh_normalize_operation(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let op = gh_op(c)?
+    let body = gh_req(c, "input")?
+    let context = gh_req(c, "context")?
+    let target = c.get(context, "target")?
+    let limits = gh_req(c, "limits")?
+    let number = c.get(target, "number")?
+    let sha = c.get(target, "headSha")?
+    let out = c.object()?
+    let digest = c.closure("github.mutationDigest", c.receiver())?
+    let error = gh_wire(c, "mutationError")?
+    let names = c.closure("github.nameList", c.receiver())?
+    if op != "create" && (!gh_int(c, number)? || core.napi.js_f64(c.env, number)? < 1.0) { gh_mut_invalid(c, "target number is required")? }
+    if op == "create" || op == "update" || op == "issue-update" || op == "discussion-update" {
+        c.set(out, "title", gh_mtext(c, gh_input(c, "title")?, "title", false, true)?)?
+        c.set(out, "body", gh_mtext(c, gh_input(c, "body")?, "body", true, false)?)?
+        if op == "create" {
+            c.set(out, "draft", gh_input_bool(c, "draft", true)?)?
+            c.set(out, "remote", gh_mtext(c, gh_input(c, "remote")?, "remote", true, true)?)?
+            let remote = gh_mtext(c, gh_input(c, "headRemote")?, "headRemote", true, true)?
+            c.set(out, "headRemote", if gh_defined(c, remote)? { remote } else { c.get(context, "primaryRemote")? })?
+            for key in ["head", "base"] { c.set(out, key, gh_mtext(c, c.get(target, key)?, "target $key", false, true)?)? }
+            if gh_defined(c, number)? || gh_defined(c, sha)? { gh_mut_invalid(c, "Create target is invalid")? }
+        }
+        return gh_prepared(c, out)?
+    }
+    if op == "merge" {
+        let method = gh_mtext(c, gh_input(c, "method")?, "method", false, true)?
+        if !gh_is(c, method, "merge")? && !gh_is(c, method, "squash")? && !gh_is(c, method, "rebase")? { gh_mut_invalid(c, "merge method is invalid")? }
+        c.set(out, "method", method)?
+        let cancel = gh_truth(c, gh_input_bool(c, "cancel", true)?)?
+        if gh_truth(c, gh_input_bool(c, "bypassRules", true)?)? {
+            if cancel { gh_mut_invalid(c, "A cancelled merge cannot bypass rules")? }
+            let _ = gh_mtext(c, sha, "target headSha", false, true)?
+            c.set(out, "bypassRules", c.boolean(true))?
+        } else if cancel { c.set(out, "cancel", c.boolean(true))? }
+        return gh_prepared(c, out)?
+    }
+    if op == "ready" || op == "draft" || op == "review-discard" { return gh_prepared(c, out)? }
+    let change = gh_dep(c, "normalizeChangeRequestWrite", [gh_req(c, "op")?, body, context, digest, error, c.closure("github.requiredText", c.receiver())?, gh_wire(c, "isProviderString")?])?
+    if gh_truth(c, change)? { return change }
+    if op == "labels" || op == "issue-labels" || op == "discussion-labels" { return gh_dep(c, "normalizeLabels", [body, c.get(limits, "labelsMax")?, digest, names, error])? }
+    if op == "issue-assignees" { return gh_dep(c, "normalizeAssignees", [body, limits, digest, names])? }
+    if op == "state" || op == "issue-state" { return gh_dep(c, "normalizeStateOperation", [gh_req(c, "op")?, body, digest, error])? }
+    if op == "review-dismiss" { return gh_dep(c, "normalizeReviewDismiss", [body, digest, limits, error])? }
+    if op == "reviewers" {
+        c.set(out, "reviewers", c.call(names, c.undefined(), [gh_input(c, "reviewers")?, c.string("reviewers")?, c.get(limits, "reviewersMax")?])?)?
+        return gh_prepared(c, out)?
+    }
+    if op == "discussion-state" {
+        let state = gh_input(c, "state")?
+        let reason = gh_input(c, "reason")?
+        c.set(out, "state", state)?
+        if gh_is(c, state, "open")? {
+            if gh_defined(c, reason)? { gh_mut_invalid(c, "reason is invalid")? }
+        } else {
+            if !gh_is(c, state, "closed")? || !gh_truth(c, c.method(core.napi.js_global(c.env, "Object")?, "hasOwn", [gh_wire(c, "DISCUSSION_CLOSE_REASONS")?, reason])?)? { gh_mut_invalid(c, "state is invalid")? }
+            c.set(out, "reason", reason)?
+        }
+        return gh_prepared(c, out)?
+    }
+    let required = true
+    if op == "discussion-comment" {
+        let reply = gh_input(c, "replyTo")?
+        c.set(out, "replyTo", if gh_defined(c, reply)? { gh_check_node(c, "replyTo")? } else { reply })?
+    } else if op == "discussion-answer" || op.ends_with("-comment-delete") || op.ends_with("-comment-update") {
+        let id = gh_input(c, "commentId")?
+        if gh_kind_in(c, "CONVERSATION_COMMENT_KINDS")? {
+            let text = if gh_str(c, id)? || gh_int(c, id)? { c.method(c.string(gh_string(c, id)?)?, "trim", [])? } else { c.string("")? }
+            id = gh_number_value(c, text)?
+            if gh_missing(c, gh_match(c, text, "^[1-9][0-9]{0,15}$")?)? || !gh_int(c, id)? { gh_mut_invalid(c, "commentId is invalid")? }
+        } else { id = gh_check_node(c, "commentId")? }
+        c.set(out, "commentId", id)?
+        if op == "discussion-answer" { c.set(out, "answer", gh_input_bool(c, "answer", false)?)?; return gh_prepared(c, out)? }
+        if op.ends_with("-delete") { return gh_prepared(c, out)? }
+    } else if op == "thread-reply" || op == "thread-resolve" {
+        c.set(out, "threadId", gh_check_node(c, "threadId")?)?
+        if op == "thread-resolve" { c.set(out, "resolved", gh_input_bool(c, "resolved", false)?)?; return gh_prepared(c, out)? }
+    } else if op == "review" || op == "review-comment" {
+        if op == "review" {
+            let verdict = gh_input(c, "verdict")?
+            if !gh_truth(c, c.method(core.napi.js_global(c.env, "Object")?, "hasOwn", [gh_wire(c, "REVIEW_EVENTS")?, verdict])?)? { gh_mut_invalid(c, "review verdict is invalid")? }
+            c.set(out, "verdict", verdict)?
+            required = gh_is(c, verdict, "request-changes")?
+        }
+        let _ = gh_mtext(c, sha, "target headSha", false, true)?
+        if op == "review-comment" { let _ = gh_merge_into(c, out, gh_dep(c, "reviewCommentPosition", [body, c.closure("github.badPosition", c.receiver())?])?)? }
+    } else if op != "comment" && op != "issue-comment" { gh_mut_invalid(c, "Mutation kind is invalid")? }
+    let text = gh_input(c, "body")?
+    if required || gh_defined(c, text)? {
+        if !gh_str(c, text)? || gh_clean(c, text)?.is_empty() { gh_mut_invalid(c, "body is required")? }
+        if gh_width(c, text)? > core.napi.js_f64(c.env, c.get(limits, "commentMaxLength")?)? { gh_mut_invalid(c, "body is too long")? }
+    }
+    c.set(out, "body", text)?
+    gh_prepared(c, out)?
+}

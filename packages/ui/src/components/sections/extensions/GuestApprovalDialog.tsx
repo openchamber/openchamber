@@ -2,6 +2,7 @@ import React from 'react';
 import { serviceProvides, type GuestCapability } from '@openchamber/sdk';
 
 import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import {
   Dialog,
   DialogContent,
@@ -42,6 +43,7 @@ const CAPABILITY_ROWS = {
   skills: { icon: 'sparkling', titleKey: 'settings.extensions.capability.skills', detailKey: 'settings.extensions.capability.skills.detail' },
   opencodePlugin: { icon: 'puzzle', titleKey: 'settings.extensions.capability.opencodePlugin', detailKey: 'settings.extensions.capability.opencodePlugin.detail' },
   links: { icon: 'link', titleKey: 'settings.extensions.capability.links', detailKey: 'settings.extensions.capability.links.detail' },
+  inlineWidgets: { icon: 'apps', titleKey: 'settings.extensions.capability.inlineWidgets', detailKey: 'settings.extensions.capability.inlineWidgets.detail' },
   wake: { icon: 'timer', titleKey: 'settings.extensions.capability.wake', detailKey: 'settings.extensions.capability.wake.detail' },
   marks: { icon: 'flag', titleKey: 'settings.extensions.capability.marks', detailKey: 'settings.extensions.capability.marks.detail' },
 } satisfies Record<GuestCapability, { icon: IconName; titleKey: I18nKey; detailKey: I18nKey }>;
@@ -210,6 +212,18 @@ export const GuestApprovalDialog: React.FC<GuestApprovalDialogProps> = ({ guest,
                       </p>
                     </div>
                   ) : null}
+                  {capability === 'inlineWidgets' && guest?.inlineWidgets ? (
+                    <div className="typography-meta mt-0.5 text-foreground">
+                      <ul className="list-disc space-y-0.5 ps-4">
+                        {guest.inlineWidgets.map((widget) => (
+                          <li key={widget.name} className="break-all font-mono">{widget.urls ? `${widget.name}: ${widget.urls.origin}/…` : widget.name}</li>
+                        ))}
+                      </ul>
+                      {guest.inlineWidgets.some((widget) => widget.content) ? (
+                        <p className="mt-0.5 text-muted-foreground">{t('settings.extensions.capability.inlineWidgets.content')}</p>
+                      ) : null}
+                    </div>
+                  ) : null}
                   {capability === 'marks' ? (
                     <p className="typography-meta mt-0.5 text-foreground">
                       {t(guest?.entry ? 'settings.extensions.capability.marks.panel' : 'settings.extensions.capability.marks.link')}
@@ -238,26 +252,24 @@ export const GuestApprovalDialog: React.FC<GuestApprovalDialogProps> = ({ guest,
           })}
         </ul>
         <DialogFooter>
-          <Button
-            size="sm"
+          <BusyButton
             variant="ghost"
-            disabled={busy}
+            busy={busy}
             onClick={() => guest && onDecline(guest)}
           >
             {t('settings.extensions.dialog.decline')}
-          </Button>
+          </BusyButton>
           {onLater ? (
-            <Button size="sm" variant="outline" disabled={busy} onClick={onLater}>
+            <Button variant="outline" disabled={busy} onClick={onLater}>
               {t('settings.extensions.dialog.later')}
             </Button>
           ) : null}
-          <Button
-            size="sm"
-            disabled={busy}
+          <BusyButton
+            busy={busy}
             onClick={() => guest && onApprove(guest)}
           >
             {t('settings.extensions.dialog.approve')}
-          </Button>
+          </BusyButton>
         </DialogFooter>
       </DialogContent>
     </Dialog>

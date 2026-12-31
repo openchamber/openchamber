@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { literalPathspec } from '../../web/server/lib/git/directory-entry.js';
+import { literalPathspec } from '../../host-shared/lib/git/directory-entry.js';
 
 
 export type GitRunner = (args: string[], cwd: string) => Promise<{ stdout: string; stderr: string; exitCode: number }>;

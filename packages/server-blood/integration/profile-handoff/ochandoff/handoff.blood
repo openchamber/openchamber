@@ -1,0 +1,169 @@
+namespace ochandoff
+
+pub fn open(profile: str) -> State needs { Channel } {
+    provide { std.mem.Arena } {
+        let path = std.ffi.CStr.from_str(profile) ?? return .Invalid
+        match Channel.open(path) {
+            1 => .Owned,
+            0 => .Absent,
+            _ => .Invalid,
+        }
+    }
+}
+
+pub fn generation() -> str needs { Channel } {
+    let buf = std.bytes.Bytes.zeroed(32)
+    if Channel.generation(mut buf.slice_mut(0, 32)) != 32 { return "" }
+    buf.to_str() ?? ""
+}
+
+pub fn release_policy() -> bool needs { Channel } {
+    Channel.finish() == 1 && live()
+}
+
+pub fn core_current(pid: u64, generation: str) -> bool needs { Channel } {
+    pid != 0 && generation != "" && generation == ochandoff.generation() && pid == core_pid()
+}
+
+@derive(std.Json, Eq)
+pub struct Endpoint {
+    pub generation: str, pub machine: str, pub runtime: str, pub directory: str,
+    pub session: str, pub authorization: str, pub port: u16,
+}
+
+priv fn addressable(target: ocauthority.Scope) -> bool {
+    ocauthority.complete(target) &&
+        (target.session != "" || (target.action == "schedule.run" && !target.model.trim().is_empty()))
+}
+
+pub fn endpoint(target: ocauthority.Scope) -> Option<Endpoint> needs { Channel } {
+    if !addressable(target) { return .None }
+    let raw = query("!${std.json.encode(encode_target(target))}")
+    let e = std.json.decode<Endpoint>(raw) ?? return .None
+    if e.generation == "" || e.generation != generation() || e.machine != target.machine ||
+        e.runtime != target.runtime || e.directory != target.directory || e.session != target.session ||
+        e.port == 0 || !e.authorization.starts_with("Bearer ") || e.authorization.len() < 23 { return .None }
+    for c in e.authorization.chars() { if c < 32 || c > 126 { return .None } }
+    .Some(move e)
+}
+
+priv fn create_query(marker: str, target: ocauthority.Scope, run_id: str) -> str needs { Channel } {
+    if target.session != "" || !addressable(target) || !hex_id(run_id) { return "" }
+    query("$marker${std.json.encode(encode_target(target))},\"runId\":\"$run_id\"")
+}
+
+pub fn bind_create(target: ocauthority.Scope, run_id: str) -> bool needs { Channel } {
+    create_query("+", target, run_id) == "true" && live()
+}
+
+pub fn create_authorization(target: ocauthority.Scope, run_id: str) -> Option<str> needs { Channel } {
+    let token = std.json.decode<str>(create_query("@", target, run_id)) ?? return .None
+    if !live() || !token.starts_with("Bearer ") || token.len() != 71 || !token.is_char_boundary(39) ||
+        !hex_id(token[7..39]) || !hex_id(token[39..71]) { return .None }
+    .Some(move token)
+}
+
+pub fn resolve_create(target: ocauthority.Scope, run_id: str) -> Option<str> needs { Channel } {
+    let id = std.json.decode<str>(create_query("?", target, run_id)) ?? return .None
+    if !live() || !id.starts_with("ses_") || !hex_id(id[4..id.len()]) { return .None }
+    .Some(move id)
+}
+
+priv fn query(scope: str) -> str needs { Channel } {
+    let buf = std.bytes.Bytes.zeroed(65536)
+    let n = Channel.query(std.bytes.of_str(scope), mut buf.slice_mut(0, 65536))
+    if n == 0 || n > 65536 { return "" }
+    std.text.from_utf8_slice(buf.slice_mut(0, n)) ?? ""
+}
+
+// No request data, credentials, grant, or caller-selected evidence goes to
+// the launch owner. Generation and request sequence are checked by Channel.
+pub fn policy_observation() -> Option<str> needs { Channel } {
+    if !has_binding() || !has_unlock() || !has_membership() { return .None }
+    let raw = query("#")
+    if raw.is_empty() || !live() { return .None }
+    .Some(move raw)
+}
+
+@derive(std.Json)
+priv struct Principal {
+    owner: str, machine: str, runtime: str, device: str, space: str,
+}
+
+pub fn identity() -> Option<ocauthority.Identity> needs { Channel } {
+    let p = std.json.decode<Principal>(query("")) ?? return .None
+    for field in [p.owner.clone(), p.machine.clone(), p.runtime.clone(), p.device.clone()] {
+        if field.trim().is_empty() || field.contains("\0") { return .None }
+    }
+    if p.space.contains("\0") || !live() { return .None }
+    .Some(ocauthority.Identity { owner: p.owner.clone(), machine: p.machine.clone(),
+        runtime: p.runtime.clone(), device: p.device.clone(), space: p.space.clone() })
+}
+
+@derive(std.Json, Eq)
+priv struct Target {
+    owner: str, machine: str, runtime: str, project: str, directory: str,
+    session: str, action: str, model: str, device: str, space: str,
+}
+
+@derive(std.Json)
+priv struct Evidence {
+    scope: Target, revision: str, settings: str, trust: str, membership: str, isolation: str, grant: str,
+}
+
+priv fn decision(raw: str) -> ocauthority.Decision {
+    match raw {
+        "allowed" => .Allowed,
+        "denied" => .Denied,
+        _ => .Unknown,
+    }
+}
+
+priv fn encode_target(target: ocauthority.Scope) -> Target {
+    Target {
+        owner: target.owner.clone(), machine: target.machine.clone(), runtime: target.runtime.clone(),
+        project: target.project.clone(), directory: target.directory.clone(), session: target.session.clone(),
+        action: target.action.clone(), model: target.model.clone(), device: target.device.clone(), space: target.space.clone(),
+    }
+}
+
+priv fn snapshot(target: ocauthority.Scope, e: Evidence) -> Option<ocauthority.Snapshot> {
+    if e.scope != encode_target(target) || e.revision.trim().is_empty() || e.revision.contains("\0") { return .None }
+    .Some(ocauthority.Snapshot {
+        scope: target.clone(), revision: e.revision.clone(), settings: decision(e.settings), trust: decision(e.trust),
+        membership: decision(e.membership), isolation: decision(e.isolation), grant: decision(e.grant),
+    })
+}
+
+pub fn lookup(target: ocauthority.Scope) -> Option<ocauthority.Snapshot> needs { Channel } {
+    if !ocauthority.complete(target) { return .None }
+    let raw = query(std.json.encode(encode_target(target)))
+    let e = std.json.decode<Evidence>(raw) ?? return .None
+    if !live() { return .None }
+    snapshot(target, e)
+}
+
+pub fn lookup_all(targets: Vec<ocauthority.Scope>) -> Option<Vec<ocauthority.Snapshot>> needs { Channel } {
+    if targets.is_empty() || targets.len() > 32 || targets[0].session != "" { return .None }
+    let rows: Vec<Target> = []
+    let seen: Vec<str> = []
+    for t in targets {
+        if !ocauthority.complete(t) || t.action != "wait.import" || t.model != "" || seen.contains(t.session) { return .None }
+        let common = t.clone()
+        common.session = ""
+        if common != targets[0] { return .None }
+        seen.push(t.session.clone())
+        rows.push(encode_target(t))
+    }
+    let raw = query(std.json.encode(rows))
+    let evidence = std.json.decode<Vec<Evidence>>(raw) ?? return .None
+    if evidence.len() != targets.len() { return .None }
+    let out: Vec<ocauthority.Snapshot> = []
+    for i in 0..targets.len() {
+        let .Some(s) = snapshot(targets[i], evidence[i]) else { return .None }
+        if ocauthority.admit_snapshot(targets[i], .Some(s.clone())).is_err() { return .None }
+        out.push(move s)
+    }
+    if !live() { return .None }
+    .Some(move out)
+}

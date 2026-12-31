@@ -1,0 +1,7 @@
+other.nonNpmInstall other_non_npm call
+other.detectManager other_detect_manager call
+other.updateCommand other_update_command call
+other.targetVersion other_target_version text
+other.updatePlan other_update_plan call
+other.updateAnswer other_update_answer call
+other.androidAsset other_android_asset call

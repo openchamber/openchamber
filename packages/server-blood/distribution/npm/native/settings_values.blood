@@ -1,0 +1,56 @@
+namespace core
+
+// Text stays in Node: a round trip through UTF-8 would replace lone surrogates.
+pub fn settings_text(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_type(c.env, value)? == .Text
+}
+
+pub fn settings_fields(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_type(c.env, value)? == .Object
+}
+
+// An absent or non-text field reads as an empty string.
+pub fn settings_trim(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if settings_text(c, value)? { c.method(value, "trim", [])? } else { c.string("")? }
+}
+
+pub fn settings_put(c: Call, obj: u64, key: u64, value: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_ok(c.env, core.napi.Napi.set(c.env, obj, key, value))?
+}
+
+pub fn settings_at(c: Call, obj: u64, key: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out: u64 = 0
+    core.napi.js_ok(c.env, core.napi.Napi.get(c.env, obj, key, mut out))?
+    out
+}
+
+pub fn settings_set(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_new(c.env, c.cg("Set")?, [])?
+}
+
+pub fn settings_seen(c: Call, set: u64, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_is_true(c.env, c.method(set, "has", [value])?)? { return true }
+    let _ = c.method(set, "add", [value])?
+    false
+}
+
+pub fn settings_finite(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.method(c.cg("Number")?, "isFinite", [value])?)?
+}
+
+pub fn settings_round(c: Call, value: u64, low: f64, high: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let n = core.napi.js_f64(c.env, c.method(c.cg("Math")?, "round", [value])?)?
+    let capped = if n < high { n } else { high }
+    c.number(if capped > low { capped } else { low })?
+}
+
+pub fn settings_one_of(c: Call, value: u64, choices: [str]) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !settings_text(c, value)? { return false }
+    let text = c.text(value)?
+    for choice in choices { if text == choice { return true } }
+    false
+}
+
+pub fn settings_change(c: Call, settings: u64, changed: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.co(["settings", "changed"], [settings, c.boolean(changed)])?
+}

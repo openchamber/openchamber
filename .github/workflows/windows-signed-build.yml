@@ -29,12 +29,20 @@ on:
 
 env:
   # test-signing signs with SignPath's untrusted test certificate.
+  OPENCHAMBER_RUNTIME: ${{ vars.OPENCHAMBER_DESKTOP_RUNTIME }}
   SIGNPATH_SIGNING_POLICY: test-signing
   SIGNPATH_ORGANIZATION_ID: 93af596b-78c4-47ad-a997-0a6ed795b76e
   SIGNPATH_PROJECT: openchamber
 
 jobs:
+  desktop-direct:
+    uses: ./.github/workflows/build-desktop-direct.yml
+    with:
+      ref: ${{ github.sha }}
+      windows: true
+
   build-app:
+    needs: desktop-direct
     name: Build Windows app for signing (${{ matrix.arch }})
     # windows-latest currently resolves to a runner with Visual Studio 18,
     # which this Electron/node-gyp stack does not detect correctly.
@@ -78,11 +86,20 @@ jobs:
           restore-keys: |
             opencode-server-${{ runner.os }}-${{ matrix.arch }}-
 
+      - name: Restore native desktop distribution
+        if: vars.OPENCHAMBER_DESKTOP_RUNTIME == 'blood' || hashFiles('packages/web/package.json') == ''
+        uses: ./.github/actions/restore-desktop-direct
+        with:
+          arch: ${{ matrix.arch }}
+          receipt: ${{ needs.desktop-direct.outputs[format('win32_{0}', matrix.arch)] }}
+
       - name: Build web assets
+        if: env.OPENCHAMBER_DESKTOP_BLOOD_ROOT == ''
         working-directory: packages/electron
         run: bun run build:web-assets
 
       - name: Prepare bundled OpenCode server
+        if: env.OPENCHAMBER_DESKTOP_BLOOD_ROOT == ''
         working-directory: packages/electron
         shell: bash
         env:
@@ -95,10 +112,12 @@ jobs:
           bun run build:notifier
 
       - name: Bundle main process
+        if: env.OPENCHAMBER_DESKTOP_BLOOD_ROOT == ''
         working-directory: packages/electron
         run: bun run bundle:main
 
       - name: Rebuild native modules
+        if: env.OPENCHAMBER_DESKTOP_BLOOD_ROOT == ''
         working-directory: packages/electron
         shell: bash
         env:
@@ -131,6 +150,7 @@ jobs:
         with:
           name: windows-unpacked-${{ matrix.arch }}
           path: packages/electron/dist/${{ matrix.unpacked }}
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
           overwrite: true

@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+const cwd = await mkdtemp(join(tmpdir(), 'git-index-'));
+const load = name => import(pathToFileURL(resolve(process.argv[2], 'build/server/lib/git', `${name}.js`)));
+try {
+  Object.assign(process.env, { HOME: cwd, GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_DATE: '2021-01-01T00:00:00Z',
+    GIT_COMMITTER_DATE: '2021-01-01T00:00:00Z', SSH_AUTH_SOCK: join(cwd, 'socket') });
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  const api = await load('index');
+  const snapshot = await load('index-snapshot');
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.name', 'Test');
+  git('config', 'user.email', 'test@example.invalid');
+  const selected = 'a[1]';
+  const other = 'b\tfile';
+  const put = (path, text) => writeFile(join(cwd, path), `${text}\n`);
+  await put(selected, 'one');
+  await put(other, 'two');
+  git('add', '--all');
+  git('commit', '-qm', 'base');
+  await put(selected, 'staged');
+  await put(other, 'other');
+  await Promise.all([api.stageFiles(cwd, selected), api.stageFiles(cwd, [other, other])]);
+  await put(selected, 'unstaged');
+  await put(other, 'extra');
+  const saved = git('rev-parse', `:${other}`);
+  const options = { files: [selected], stageFiles: [] };
+  git('config', 'commit.gpgSign', 'true');
+  git('config', 'gpg.program', '/bin/false');
+  await assert.rejects(api.commit(cwd, 'reject', options));
+  assert.equal(git('rev-parse', `:${other}`), saved);
+  git('config', 'commit.gpgSign', 'false');
+  const result = await api.commit(cwd, 'partial', options);
+  assert.equal(git('show', `HEAD:${selected}`), 'staged');
+  assert.equal(git('show', `HEAD:${other}`), 'two');
+  assert.equal(git('rev-parse', `:${other}`), saved);
+  await api.revertFile(cwd, other, { scope: 'unstaged' });
+  assert.equal(await readFile(join(cwd, other), 'utf8'), 'other\n');
+  await api.unstageFiles(cwd, other);
+  assert.equal(git('diff', '--cached', '--name-only'), '');
+  const stash = await api.stashPush(cwd, { paths: [other], message: ' path ' });
+  assert.equal(stash.created, true);
+  await assert.rejects(api.stageFiles(cwd, '../escape'), /outside repository/);
+  const raw = { async raw(args) {
+    assert.equal(this, raw);
+    assert.deepEqual(args, ['ls-files', '--stage', '-z']);
+    return '100644 abc 0\t0\0' + '100644 def 0\tother\0';
+  } };
+  const entries = await snapshot.readIndexEntries(raw, Array.from({ length: 65 }, (_, i) => String(i)));
+  assert.equal(entries.entries.length, 1);
+  assert.equal(entries.absentPaths.length, 64);
+  console.log(JSON.stringify({ result, stash, status: git('status', '--porcelain') }));
+} finally { await rm(cwd, { recursive: true, force: true }); }

@@ -1,0 +1,102 @@
+namespace core
+
+priv fn gh_merge_outcome(c: Call, outcome: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "merged", c.boolean(outcome == "merged"))?
+    if outcome != "merged" { c.set(out, "outcome", c.string(outcome)?)? }
+    out
+}
+
+priv fn gh_merge_graphql(c: Call, frame: u64, query: str, variables: u64, ok: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let protocol = core.napi.js_at(c.env, frame, 0)?
+    let client = core.napi.js_at(c.env, frame, 1)?
+    let args = [c.get(protocol, query)?, variables]
+    gh_await(c, try c.method(client, "graphql", args), frame, ok, "")?
+}
+
+priv fn gh_waiting_query(c: Call, frame: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let target = core.napi.js_at(c.env, frame, 3)?
+    let variables = gh_project(c, core.napi.js_at(c.env, frame, 2)?, "number", c.get(target, "number")?)?
+    c.set(variables, "base", c.get(target, "base")?)?
+    gh_merge_graphql(c, frame, "read", variables, "github.waitingResult")?
+}
+
+pub fn gh_waiting(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_waiting_query(c, core.napi.js_list(c.env, c.args)?)?
+}
+
+pub fn gh_waiting_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parsed = c.method(c.get(gh_saved(c, 0)?, "waiting")?, "safeParse", [c.arg(0)])?
+    if !core.napi.js_is_true(c.env, c.get(parsed, "success")?)? { gh_invalid(c, "GitHub returned an invalid waiting merge state")? }
+    let repo = gh_path(c, parsed, ["data", "repository"])?
+    let out = c.object()?
+    c.set(out, "pull", c.get(repo, "pullRequest")?)?
+    c.set(out, "hasQueue", c.boolean(!gh_missing(c, c.get(repo, "mergeQueue")?)?))?
+    out
+}
+
+pub fn gh_fallback(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.get(c.receiver(), "fallback")? }
+
+pub fn gh_enable(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = core.napi.js_list(c.env, c.args)?
+    c.set(frame, "fallback", c.null())?
+    gh_await(c, try gh_waiting_query(c, frame), frame, "github.enableCheck", "github.fallback")?
+}
+
+priv fn gh_pull_id(c: Call, pull: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let variables = c.object()?
+    c.set(variables, "id", c.get(pull, "id")?)?
+    variables
+}
+
+pub fn gh_enable_check(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pull = c.get(c.arg(0), "pull")?
+    let sha = c.get(gh_saved(c, 3)?, "headSha")?
+    if !core.napi.js_is(c.env, c.get(pull, "state")?, "OPEN")? || !core.napi.js_same(c.env, c.get(pull, "headRefOid")?, sha)? || core.napi.js_is(c.env, c.get(pull, "mergeable")?, "CONFLICTING")? { return c.null() }
+    let status = c.text(c.get(pull, "mergeStateStatus")?)?
+    let queue = core.napi.js_is_true(c.env, c.get(c.arg(0), "hasQueue")?)?
+    if status != "BLOCKED" && status != "UNSTABLE" && !(queue && (status == "BEHIND" || status == "CLEAN" || status == "HAS_HOOKS")) { return c.null() }
+    if core.napi.js_is_true(c.env, c.get(pull, "isInMergeQueue")?)? { return gh_merge_outcome(c, "queued")? }
+    if !gh_missing(c, c.get(pull, "autoMergeRequest")?)? { return gh_merge_outcome(c, "auto-merge")? }
+    let vars = gh_pull_id(c, pull)?
+    c.set(vars, "mergeMethod", c.method(gh_saved(c, 4)?, "toUpperCase", [])?)?
+    c.set(vars, "sha", sha)?
+    gh_merge_graphql(c, c.receiver(), "enable", vars, "github.enabled")?
+}
+
+pub fn gh_enabled(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parsed = c.method(c.get(gh_saved(c, 0)?, "enabled")?, "safeParse", [c.arg(0)])?
+    let pull = gh_path(c, parsed, ["data", "enablePullRequestAutoMerge", "pullRequest"])?
+    if core.napi.js_is_true(c.env, gh_field(c, pull, "isInMergeQueue")?)? { return gh_merge_outcome(c, "queued")? }
+    if gh_missing(c, gh_field(c, pull, "autoMergeRequest")?)? { gh_invalid(c, "GitHub did not confirm auto-merge")? }
+    gh_merge_outcome(c, "auto-merge")?
+}
+
+pub fn gh_cancel(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = core.napi.js_list(c.env, c.args)?
+    gh_await(c, try gh_waiting_query(c, frame), frame, "github.cancelCheck", "")?
+}
+
+pub fn gh_cancel_check(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pull = c.get(c.arg(0), "pull")?
+    if core.napi.js_is(c.env, c.get(pull, "state")?, "MERGED")? { return gh_merge_outcome(c, "merged")? }
+    if core.napi.js_is_true(c.env, c.get(pull, "isInMergeQueue")?)? {
+        if core.napi.js_is_true(c.env, c.get(c.receiver(), "dequeued")?)? { gh_invalid(c, "GitHub did not confirm leaving the merge queue")? }
+        return gh_merge_graphql(c, c.receiver(), "dequeue", gh_pull_id(c, pull)?, "github.dequeued")?
+    }
+    if gh_missing(c, c.get(pull, "autoMergeRequest")?)? { return gh_merge_outcome(c, "cancelled")? }
+    gh_merge_graphql(c, c.receiver(), "disable", gh_pull_id(c, pull)?, "github.disabled")?
+}
+
+pub fn gh_dequeued(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gh_missing(c, c.arg(0))? || !core.napi.js_own(c.env, c.arg(0), "dequeuePullRequest")? { gh_invalid(c, "GitHub did not confirm dequeue")? }
+    let frame = c.receiver()
+    c.set(frame, "dequeued", c.boolean(true))?
+    gh_await(c, try gh_waiting_query(c, frame), frame, "github.cancelCheck", "")?
+}
+
+pub fn gh_disabled(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let request = gh_path(c, c.arg(0), ["disablePullRequestAutoMerge", "pullRequest", "autoMergeRequest"])?
+    if !(core.napi.js_type(c.env, request)? is .Null) { gh_invalid(c, "GitHub did not confirm disabling auto-merge")? }
+    gh_merge_outcome(c, "cancelled")?
+}

@@ -1,0 +1,108 @@
+namespace server
+
+priv struct PullRead {
+    url: str
+    stamp: CardStamp
+    data: std.json.Value
+}
+
+priv fn pull_read(config: Access, url: str) -> Option<PullRead>
+    needs { ocrepo.Native, FetchNative, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc } {
+    let (stamp,result) = pull_observation(config,url,machine_time())?
+    if result.status != 200 && result.status != 503 { return .None }
+    .Some(PullRead { url: url.clone(), stamp, data: result.data.clone() })
+}
+
+// An unreadable provider advances the unreadable timer. A missing or
+// replaced grant must never be treated as a provider observation.
+priv fn pull_observation(config: Access, url: str, requested: u64) -> Option<(CardStamp,ocwait.Observation)>
+    needs { ocrepo.Native, FetchNative, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc } {
+    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } {
+        pull_observed(config,url,requested) { target => card_current(config,target) }
+    }
+}
+
+priv fn pull_target(batch: octracked.Batch) -> CardTarget {
+    let target = batch.pulls[0]
+    CardTarget { provider: batch.provider.clone(), instance: batch.instance.clone(), account: batch.account.clone(),
+        owner: target.owner.clone(), repo: target.repo.clone(), wait: true }
+}
+
+priv fn pull_observed(config: Access, url: str, requested: u64, account: CardTarget -> Option<CardGrant>)
+    -> Option<(CardStamp,ocwait.Observation)> needs { ocrepo.Native, FetchNative, std.sys.Fs, std.os.Libc, http.Client } {
+    let batch = octracked.wait_batch(url)?
+    let (stamp,result) = pull_result(account(pull_target(batch))?,batch,requested)?
+    if !card_valid(config,stamp) { return .None }
+    .Some((stamp,result))
+}
+
+priv fn pull_result(grant: CardGrant, batch: octracked.Batch, requested: u64) -> Option<(CardStamp,ocwait.Observation)>
+    needs { http.Client } {
+    let b = grant.binding
+    if batch.provider != b.provider || batch.instance != b.instance || batch.pulls.len() != 1 ||
+        (!batch.account.is_empty() && batch.account != b.accountId) ||
+        batch.pulls[0].owner != b.owner || batch.pulls[0].repo != b.repo { return .None }
+    let stamp = card_stamp(grant)
+    let data = card_provider(grant,batch.pulls,true) catch { failure => {
+        let status: u16 = match failure {
+            .Mismatch => return .None,
+            .Status(code) => code,
+            .Unavailable => 503,
+        }
+        return .Some((stamp,ocwait.Observation { requested, status, data: .Null }))
+    } }
+    .Some((stamp,ocwait.Observation { requested, status: 200, data: data.pulls[0].clone() }))
+}
+
+// The poll snapshot can predate a rearm or a change of account. Check the
+// durable owner at both commit points. Imported web watches have no owner.
+priv fn owned_pull_current(journal: ocwait.Journal, item: ocwait.Pending, stamp: CardStamp) -> bool {
+    for live in journal.pending() {
+        if live.token != item.token { continue }
+        return live.source == "pr" && live.id == item.id && live.session == item.session &&
+            live.directory == item.directory && live.pull_owner == item.pull_owner &&
+            (live.pull_owner.is_empty() || live.pull_owner == local_pull_owner(stamp))
+    }
+    false
+}
+
+// One observation per URL per pass. Recheck each waiter separately before
+// committing, including waits removed or replaced while the provider replied.
+priv fn pull_poll(config: Access, writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, items: Vec<ocwait.Pending>, now: u64)
+    needs { ocrepo.Native, FetchNative, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random, ochandoff.Channel, std.sys.Fs, std.os.Libc, http.Client, std.sys.Clock } {
+    let read: Option<(CardStamp,ocwait.Observation)> = .None
+    let url = ""
+    for item in items {
+        if item.source != "pr" || item.waking || (!url.is_empty() && url != item.id) { continue }
+        let admitted: Option<Permission> = writer.with_mutex { mut host =>
+            let state = host.waits[0]
+            if state.broken || (state.retry.lookup(item.token) ?? 0) > now { return .None }
+            host.waits[0].retry.insert(item.token.clone(),now + 30000)
+            owned_admit(config,"wait.deliver",item.session)
+        }
+        let .Some(permit) = admitted else { continue }
+        let .Some(member) = owned_session(config,writer,permit) else { continue }
+        if member.archived { continue }
+        let expected = local_pull_stamp(config,item) ?? continue
+        if read.is_none() {
+            url = item.id.clone()
+            read = pull_observation(config,url,now)
+        }
+        let .Some((stamp,result)) = read else { return }
+        if stamp != expected { continue }
+        let .Some(current) = owned_session(config,writer,permit) else { continue }
+        if current.archived { continue }
+        writer.with_mutex { mut host =>
+            defer ochandoff.finish()
+            if !owned_current(config,permit) || !waits_bound(host.waits[0].file,permit.target) ||
+                !owned_pull_current(host.waits[0].journal,item,stamp) || !card_valid(config,stamp) { return }
+            let candidate = host.waits[0].journal.clone()
+            if candidate.observe(owned_dispatch(permit,.Hub),item.token,result) &&
+                waits_save(config,mut host.waits[0],move candidate) {
+                for pending in host.waits[0].journal.pending() {
+                    if pending.token == item.token && pending.waking { let _ = host.waits[0].retry.remove(item.token) }
+                }
+            }
+        }
+    }
+}

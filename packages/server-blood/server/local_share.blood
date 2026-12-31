@@ -1,0 +1,118 @@
+namespace server
+
+// The standalone wait writer and the managed page owner are mutually exclusive.
+priv layer ShareGate(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>): DispatchGate
+    needs { std.os.Libc,std.sys.Fs,occapabilities.Idna } {
+    fn current() -> bool {
+        local_answer_listener(config) && config.writer_pin.path == "wait.lock" && writer_current(config) &&
+            pages.with_mutex({ mut p => !p.admission.closed && p.opencode.port == config.upstream && p.opencode.auth == config.upstream_auth })
+    }
+}
+
+priv struct LocalShareBatch {
+    admitting:str = "",
+    due:u64 = 0,
+    limit:u64 = 0,
+    replies:Vec<(PageAnswer,bool)> = [],
+}
+
+priv fn local_share_read(mut batch:LocalShareBatch,id:str) {
+    if batch.admitting == id { batch.admitting = "" }
+    batch.replies = batch.replies.filter { pair => pair.0.session != id }
+}
+
+priv fn local_share_add(mut batch:LocalShareBatch,answer:PageAnswer,account:bool,now:u64) {
+    if batch.replies.is_empty() { batch.limit = now + 10000 }
+    batch.due = std.num.min(batch.limit,now + 2000)
+    batch.replies.push((answer.clone(),account))
+}
+
+priv fn local_share_target(config:Access,id:str) -> bool
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock } {
+    let current = dispatch_session(config,id) ?? return false
+    current.parent.is_empty() && !current.archived && queue_value(queue_value(current.row,"time"),"suspended").is_null() &&
+        render_access(config,current.row,"") == .Some(true) && local_team_allowed(current,"render.page")
+}
+
+priv fn local_share_announce(config:Access,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,now:u64)
+    needs { DispatchGate,LaunchImage,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,std.sys.Clock } {
+    let pending = queue.with_mutex { mut q =>
+        if q.agent.shared.replies.is_empty() || q.agent.shared.due > now { return [] }
+        q.agent.shared.replies.clone()
+    }
+    if pending.is_empty() { return }
+    let active:Vec<str> = []
+    for (answer,account) in pending {
+        if !local_share_target(config,answer.session) { continue }
+        if account {
+            let group = squad_fields([("sessionId",.Str(answer.session.clone())),("callId",.Str(answer.call.clone()))])
+            if !page_online(config) || page_access(group).is_none() { continue }
+        }
+        active.push(answer.message.clone())
+    }
+    let settings = assist_settings(config)
+    let current = DispatchGate.current()
+    queue.with_mutex { mut q =>
+        let batch = std.mem.replace(mut q.agent.shared,LocalShareBatch {})
+        if q.stopped || !current { return }
+        let .Some(snapshot) = settings else { return }
+        let eligible:Vec<PageAnswer> = []
+        for (answer,_) in batch.replies {
+            if active.contains(answer.message) { eligible.push(answer.clone()) }
+        }
+        let .Some((frame,_job)) = page_answer_notice(eligible,snapshot,config.root,notice_visible(q,now)) else { return }
+        // notice_broadcast adds the LF only on the private window channel.
+        if q.agent.frames.len() < 128 { q.agent.frames.push(frame.trim()) }
+    }
+}
+
+priv fn local_share_pass(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,account:bool,mut cursor:str)
+    needs { DispatchGate,LaunchImage,http.Client,PushDisk,std.sys.Fs,std.os.Libc,occapabilities.Idna,std.sys.Clock } {
+    let event = ""
+    defer { if !event.is_empty() { local_page_events(pages,[event.trim()]) } }
+    let pending = if account { page_pending(config,.Null,mut event) } else { pin_pending(config,.Null,mut event,mut cursor) }
+    let .Some(row) = pending else { return }
+    let answer = page_answer_from(row)
+    let session = answer.session
+    if !lead_id(session) || !safe_id(answer.message) || !answer.message.starts_with("msg_") ||
+        !local_share_target(config,session) || !DispatchGate.current() { return }
+    let body = queue_value(row,"body")
+    // A view can arrive while Core accepts the message or the relay is
+    // acknowledging its receipt. Remember that view until this pass ends.
+    queue.with_mutex { mut q => q.agent.shared.admitting = session.clone() }
+    defer { queue.with_mutex { mut q => q.agent.shared.admitting = "" } }
+    let accepted = if queue_fetch(config,"/api/session/$session/synthetic",.Some(body.encode())) is .Some(reply) {
+        reply.status >= 200 && reply.status < 300
+    } else { false }
+    if !accepted && !timer_history(config,session,answer.message,"synthetic",body) { return }
+    if !DispatchGate.current() { return }
+    let saved = if account { page_pending(config,row,mut event) } else { pin_pending(config,row,mut event,mut cursor) }
+    if saved == .Some(.Bool(true)) {
+        queue.with_mutex { mut q =>
+            if q.agent.shared.admitting == session { local_share_add(mut q.agent.shared,answer,account,machine_time()) }
+        }
+    }
+}
+
+priv fn local_share_loop(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,answers:std.sync.Mutex<AnswerOwner>,stop:std.sync.Channel<u8>)
+    needs { LaunchImage,http.Client,PushDisk,std.sys.Fs,std.os.Libc,occapabilities.Idna,std.sys.Clock } {
+    if !local_answer_listener(config) { return }
+    let access = config.clone()
+    let .Some((pin,generation)) = answers.with({ mut owner => owner.writer.clone() }) else { return }
+    access.writer_pin = pin.clone()
+    access.writer_generation = generation.clone()
+    let cursor = ""
+    while stop.recv_timeout(1000000000) is .Err(.Timeout) {
+        let current = opencode_here(access,pages)
+        if current.upstream == 0 { continue }
+        provide { ShareGate(current,pages) } {
+            if !DispatchGate.current() { return }
+            local_share_announce(current,queue,machine_time())
+            if !(std.sys.Fs.exists("${current.profile.path}/share-pages") ?? false) { continue }
+            if ACCOUNT_IMAGE { local_share_pass(current,pages,queue,true,mut cursor) }
+            local_share_pass(current,pages,queue,false,mut cursor)
+        }
+    }
+}

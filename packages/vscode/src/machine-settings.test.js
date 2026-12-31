@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { policyFilePaths } from '../../web/server/lib/enterprise-mode.js';
+import { policyFilePaths } from '../../host-shared/lib/enterprise-mode.js';
 
 const LOCAL_PATH = '/home/client/.opencode/bin/opencode';
 const SERVER_PATH = '/home/server/opencode';

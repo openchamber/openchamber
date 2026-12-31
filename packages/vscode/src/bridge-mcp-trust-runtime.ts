@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { OpenCodeTrust } from '../../web/server/lib/opencode-trust/index.js';
+import type { OpenCodeTrust } from '../../host-shared/lib/opencode-trust/index.js';
 import type { BridgeContext, BridgeRequest, BridgeResponse } from './bridge';
 import { resolveWorkingDirectory } from './bridge-config-runtime';
 

@@ -1,0 +1,171 @@
+namespace core
+
+pub fn sr_pins(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let meta = event_field(c, c.arg(0), "metadata")?
+    let root = event_field(c, meta, "openchamber")?
+    let pins = event_field(c, root, "project_context_pins")?
+    let out = c.object()?
+    for key in ["notes", "plans"] {
+        let seen = Set.new<str>()
+        let ids = Vec.new<u64>()
+        for item in folder_rows(c, event_field(c, pins, key)?)? {
+            if !delta_string(c, item)? { continue }
+            let id = c.method(item, "trim", [])?
+            if event_text(c, id)? && seen.insert(c.text(id)?) { ids.push(id) }
+        }
+        c.set(out, key, core.napi.js_list(c.env, ids)?)?
+    }
+    let copies = c.method(c.arg(1), "safeParse", [event_field(c, pins, "copies")?])?
+    if sr_on(c, copies, "success")? { c.set(out, "copies", c.get(copies, "data")?)? }
+    out
+}
+
+pub fn sr_pin_change(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pins = c.arg(0)
+    let kind = c.text(c.arg(1))?
+    let id = c.arg(2)
+    let add = core.napi.js_truthy(c.env, c.arg(3))?
+    let copy = core.napi.js_truthy(c.env, c.arg(4))?
+    let kept = Vec.new<u64>()
+    for item in folder_rows(c, c.get(pins, "copies")?)? {
+        if sr_text(c, item, "kind")? != kind || !core.napi.js_same(c.env, c.get(item, "id")?, id)? { kept.push(item) }
+    }
+    if add && copy {
+        let item = delta_copy(c, c.arg(4))?
+        c.set(item, "id", id)?
+        c.set(item, "kind", c.arg(1))?
+        kept.push(item)
+    }
+    let result = c.object()?
+    for label in ["note", "plan"] {
+        let key = "${label}s"
+        let ids = Vec.new<u64>()
+        let found = false
+        for value in folder_rows(c, c.get(pins, key)?)? {
+            if kind == label && core.napi.js_same(c.env, id, value)? {
+                found = true
+                if !add || copy { continue }
+            }
+            ids.push(value)
+        }
+        if kind == label && add && !copy && !found { ids.push(id) }
+        c.set(pins, key, core.napi.js_list(c.env, ids)?)?
+        for item in kept { if sr_text(c, item, "kind")? == label { ids.push(c.get(item, "id")?) } }
+        c.set(result, key, core.napi.js_list(c.env, ids)?)?
+    }
+    if !kept.is_empty() || sr_on(c, pins, "copies")? { c.set(pins, "copies", core.napi.js_list(c.env, kept)?)? }
+    result
+}
+
+pub fn sr_selection(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let index = c.arg(0)
+    let pins = c.arg(1)
+    let summary = core.napi.js_truthy(c.env, c.arg(2))?
+    let result = c.object()?
+    for key in ["notes", "plans"] {
+        let ids = c.get(pins, key)?
+        let selected = Vec.new<u64>()
+        let seen = Set.new<str>()
+        for row in folder_rows(c, event_field(c, index, key)?)? {
+            let id = c.get(row, "id")?
+            if !core.napi.js_truthy(c.env, c.method(ids, "includes", [id])?)? { continue }
+            if !summary { selected.push(row); continue }
+            let item = c.object()?
+            c.set(item, "id", id)?
+            if key == "notes" {
+                c.set(item, "body", c.get(row, "body")?)?
+                let origin = c.get(row, "origin")?
+                c.set(item, "origin", if missing_value(c, origin)? { c.null() } else { origin })?
+            } else {
+                c.set(item, "title", c.get(row, "title")?)?
+                let _ = seen.insert(c.text(id)?)
+            }
+            selected.push(item)
+        }
+        c.set(result, key, core.napi.js_list(c.env, selected)?)?
+        if summary && key == "plans" && sr_on(c, index, "sharedPlansError")? {
+            let absent = Vec.new<u64>()
+            for id in folder_rows(c, ids)? { if !seen.contains(c.text(id)?) { absent.push(id) } }
+            if !absent.is_empty() { c.set(result, "unreadablePlans", core.napi.js_list(c.env, absent)?)? }
+        }
+    }
+    result
+}
+
+pub fn sr_visibility(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mem = c.arg(0)
+    let result = c.object()?
+    let complete = !missing_value(c, mem)?
+    for key in ["global", "project"] {
+        let failed = sr_on(c, mem, "${key}Failed")?
+        if failed { complete = false }
+        let rows = if failed { Vec.new<u64>() } else { folder_rows(c, event_field(c, mem, key)?)? }
+        if core.napi.js_truthy(c.env, c.arg(1))? { c.set(result, key, c.number(rows.len().to_f64())?)? }
+        else {
+            let visible = Vec.new<u64>()
+            for row in rows { if !sr_on(c, row, "flagged")? { visible.push(row) } }
+            c.set(result, key, core.napi.js_list(c.env, visible)?)?
+        }
+    }
+    if !core.napi.js_truthy(c.env, c.arg(1))? {
+        c.set(result, "enabled", c.arg(2))?
+        c.set(result, "complete", c.boolean(complete))?
+    }
+    result
+}
+
+pub fn sr_writes(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let held = c.arg(1)
+    let unknown = missing_value(c, held)?
+    if core.napi.js_truthy(c.env, c.arg(2))? && (unknown || !core.napi.js_truthy(c.env, c.method(held, "has", [c.string("openchamber.lead")?])?)?) { return c.null() }
+    let writes = Vec.new<u64>()
+    for key in folder_keys(c, c.arg(0))? {
+        let value = c.get(c.arg(0), c.text(key)?)?
+        if !unknown {
+            if core.napi.js_truthy(c.env, value)? {
+                if core.napi.js_same(c.env, value, c.method(held, "get", [key])?)? { continue }
+            } else if !core.napi.js_truthy(c.env, c.method(held, "has", [key])?)? { continue }
+        }
+        writes.push(core.napi.js_list(c.env, [key, value])?)
+    }
+    core.napi.js_list(c.env, writes)?
+}
+
+pub fn sr_tools(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entries = c.arg(0)
+    let worker = core.napi.js_truthy(c.env, c.arg(1))?
+    let unknown = missing_value(c, c.arg(2))?
+    let failed = core.napi.js_truthy(c.env, c.arg(3))?
+    for key in ["memory", "guidance", "naming", "machines", "actions", "render", "secrets", "workflow", "cards", "memory-rules", "checkout", "lead", "lead-brief", "lead-decisions"] {
+        let name = "openchamber.$key"
+        if worker {
+            if key != "checkout" && key != "memory" && key != "memory-rules" && key != "actions" { c.set(entries, name, c.string("")?)? }
+        } else if unknown || (failed && sr_on(c, entries, name)?) { input_drop(c, entries, name)? }
+    }
+    if worker { c.set(entries, "openchamber.guidance", c.arg(4))? }
+    entries
+}
+
+pub fn sr_team(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let update = c.arg(0)
+    let remote = c.arg(1)
+    let worker = core.napi.js_truthy(c.env, c.arg(2))?
+    let owner = c.get(update, "owner")?
+    if sr_on(c, update, "hub")? {
+        if missing_value(c, remote)? || !core.napi.js_same(c.env, c.get(remote, "hub")?, c.get(update, "hub")?)? || !core.napi.js_same(c.env, c.get(remote, "sessionId")?, owner)? { return c.null() }
+    } else if !missing_value(c, remote)? || (!worker && !core.napi.js_truthy(c.env, c.arg(3))?) || !core.napi.js_same(c.env, c.arg(4), owner)? { return c.null() }
+    let out = c.object()?
+    if core.napi.js_type(c.env, c.get(update, "rules")?)? != .Undefined { c.set(out, "openchamber.team-rules", wire_trim(c, update, "rules")?)? }
+    if worker && core.napi.js_type(c.env, c.get(update, "authority")?)? != .Undefined {
+        let authority = sr_text(c, update, "authority")?
+        c.set(out, "openchamber.authority", c.string(if authority.is_empty() { "" } else { "You decide: $authority" })?)?
+    }
+    out
+}
+
+pub fn sr_rules(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if missing_value(c, c.arg(0))? { return c.null() }
+    let rows = folder_rows(c, c.get(c.arg(0), "permissions")?)?
+    for rule in folder_rows(c, c.get(c.arg(1), "permissions")?)? { rows.push(rule) }
+    core.napi.js_list(c.env, rows)?
+}

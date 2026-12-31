@@ -1,0 +1,201 @@
+namespace ocevents
+
+@derive(std.Eq)
+pub enum Owner { Host, Node(str), Space(str) }
+
+pub struct Route {
+    pub owner: Owner = .Host,
+    pub directory: str,
+}
+
+@derive(Copy)
+pub struct Limits {
+    pub frames: u64 = 2048,
+    pub bytes: u64 = 8388608,
+}
+
+pub struct Delivery {
+    pub sequence: u64,
+    pub event_id: str,
+    pub directory: str,
+    pub audience: str = "",
+    pub ws: str,
+    pub sse: str,
+}
+
+pub struct Hub {
+    priv routes: Vec<Route>,
+    priv hidden: Set<str>,
+    priv prefix: str,
+    priv sequence: u64 = 0,
+    priv epoch: u64 = 0,
+    priv start: u64 = 0,
+    priv latest: str = "",
+    priv host: ocreplay.Ring,
+    priv remote: ocreplay.Ring,
+    priv lost: u64 = 0,
+    priv gaps: Map<str, u64>,
+}
+
+pub fn Hub.new(instance: str, move routes: Vec<Route>, limits: Limits) -> Hub {
+    Hub {
+        routes, prefix: "oc-$instance-", hidden: Set.new(), gaps: Map.new(),
+        host: ocreplay.Ring.new(limits.frames, limits.bytes),
+        remote: ocreplay.Ring.new(std.num.min(limits.frames, 512), std.num.min(limits.bytes, 2097152)),
+    }
+}
+
+/// The folders of this host. Frames of a folder that left are not replayed.
+pub fn Hub.folders(mut h: Hub, directories: Vec<str>) {
+    let routes: Vec<Route> = []
+    let left = false
+    for route in h.routes {
+        if route.owner != .Host || route.directory == "global" { routes.push(Route { owner: route.owner.clone(), directory: route.directory.clone() }) }
+        else if !directories.contains(route.directory) { left = true }
+    }
+    for path in directories { routes.push(Route { directory: path.clone() }) }
+    h.routes = move routes
+    if left { h.reconnect() }
+}
+
+priv fn source(owner: Owner) -> str {
+    match owner {
+        .Host => "",
+        .Node(id) => "node:$id",
+        .Space(id) => "space:$id",
+    }
+}
+
+// Match ECMAScript trim in the server translator, including BOM but not NEL.
+priv fn normalized(value: str) -> str {
+    let start = value.len()
+    let end: u64 = 0
+    let offset: u64 = 0
+    for c in value.chars() {
+        let next = offset + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if c != 65279 && (c == 133 || !std.text.is_whitespace(c)) {
+            if start == value.len() { start = offset }
+            end = next
+        }
+        offset = next
+    }
+    if start >= end { return "" }
+    value[start..end].clone()
+}
+
+priv fn key(owner: Owner, id: str) -> str {
+    let name = source(owner)
+    "${name.len()}:$name$id"
+}
+
+pub fn Hub.hide(mut h: Hub, owner: Owner, id: str) {
+    let canonical = normalized(id)
+    if !canonical.is_empty() { let _ = h.hidden.insert(key(owner, canonical)) }
+}
+
+priv fn field(value: std.json.Value, name: str) -> std.json.Value {
+    value.get(name) ?? .Null
+}
+
+priv fn text(value: std.json.Value, name: str) -> str {
+    field(value, name).as_str() ?? ""
+}
+
+priv fn marked(record: std.json.Value) -> bool {
+    field(field(record, "metadata"), "hidden") == .Bool(true)
+}
+
+priv fn blocked(mut h: Hub, owner: Owner, payload: std.json.Value) -> bool {
+    let data = field(payload, "data")
+    let info = field(data, "info")
+    let session = normalized(text(data, "sessionID"))
+    let nested = normalized(text(info, "id"))
+    let id = normalized(text(data, "id"))
+    let record = normalized(text(payload, "type")).starts_with("session.")
+    if record {
+        // session.moved can originate in one project and target another.
+        // Authorize both before learning hidden metadata or advancing replay.
+        for destination in [text(field(data, "location"), "directory"), text(info, "directory")] {
+            if !destination.is_empty() && (destination == "global" || !allowed(h, owner, destination)) { return true }
+        }
+    }
+    if record && (marked(data) || marked(info)) {
+        let target = if !nested.is_empty() { nested } else if !session.is_empty() { session } else { id }
+        h.hide(owner, target)
+        return true
+    }
+    h.hidden.contains(key(owner, session)) || h.hidden.contains(key(owner, nested)) ||
+        (record && h.hidden.contains(key(owner, id)))
+}
+
+priv fn allowed(h: Hub, owner: Owner, directory: str) -> bool {
+    if normalized(directory) != directory { return false }
+    for route in h.routes {
+        if route.owner == owner && route.directory == directory { return true }
+    }
+    false
+}
+
+priv fn parse(block: str) -> Option<std.json.Value> {
+    if block.len() > 16777216 { return .None }
+    let data = ""
+    for line in block.lines() {
+        if !line.starts_with("data:") { continue }
+        if !data.is_empty() { data.push("\n") }
+        data.push(line[5..line.len()])
+    }
+    .Some(std.json.Value.parse(data.trim()) ?? return .None)
+}
+
+priv fn generated(prefix: str, number: u64) -> str {
+    let suffix = "$number"
+    let result = prefix.clone()
+    while result.len() < prefix.len() + 12 - std.num.min(suffix.len(), 12) { result.push("0") }
+    result.push(suffix)
+    result
+}
+
+priv fn frame(payload: std.json.Value, id: str, directory: str) -> str {
+    let obj = std.json.object()
+    obj.push("type", .Str("event"))
+    obj.push("payload", payload)
+    if !id.is_empty() { obj.push("eventId", .Str(id.clone())) }
+    if !directory.is_empty() { obj.push("directory", .Str(directory.clone())) }
+    std.json.encode(obj.finish())
+}
+
+/// One complete upstream block. Never infer the source owner from wire fields.
+pub fn Hub.accept(mut h: Hub, owner: Owner, block: str, placement: str = "") -> Option<Delivery> {
+    let .Some(raw) = parse(block) else { return .None }
+    let inner = field(raw, "payload")
+    let wrapped = inner.is_object() || inner.is_array()
+    let payload = if wrapped { inner } else { raw }
+    let outer = text(raw, "directory")
+    let location = text(field(payload, "location"), "directory")
+    let directory = if wrapped && !outer.is_empty() { outer.clone() } else if !location.is_empty() { location.clone() } else { "global" }
+    // Opaque payloads may carry a second label. Do not let a global fallback
+    // or a permitted wrapper smuggle a differently addressed event.
+    for label in [outer, location, text(payload, "directory"), text(field(raw, "location"), "directory")] {
+        if !label.is_empty() && label != directory { return .None }
+    }
+    if !allowed(h, owner, directory) || blocked(mut h, owner, payload) { return .None }
+
+    h.sequence += 1
+    let id = text(payload, "id")
+    if id.is_empty() && wrapped { id = text(raw, "id") }
+    if id.is_empty() || owner != .Host || id.starts_with(h.prefix) { id = generated(h.prefix, h.sequence) }
+    let ws = frame(payload, id, directory)
+    h.latest = id.clone()
+    let audience = if directory == "global" && !placement.is_empty() && allowed(h, owner, placement) {
+        placement.clone()
+    } else { directory.clone() }
+    retain(mut h, owner, ws, audience)
+    .Some(Delivery {
+        sequence: h.sequence, event_id: id, directory, ws, audience,
+        sse: "data: ${std.json.encode(raw)}\n\n",
+    })
+}
+
+pub fn Delivery.scoped(d: Delivery, payload: std.json.Value) -> str {
+    if d.directory == d.audience { d.ws.clone() } else { frame(payload, d.event_id, d.audience) }
+}

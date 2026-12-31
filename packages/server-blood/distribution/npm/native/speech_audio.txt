@@ -1,0 +1,7 @@
+speech.peak speech_peak call
+speech.frames speech_frames call
+speech.floats speech_floats call
+speech.resample speech_resample call
+speech.append speech_append call
+speech.wav speech_wav call
+speech.commit speech_commit call

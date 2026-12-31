@@ -1,0 +1,94 @@
+namespace server
+
+// A caller may stop only its own directly acknowledged, promoted input.
+// Neither the client nor a history lookup supplies the message ID.
+priv fn managed_interrupt(config:Access,meta:http.RequestMeta,req:http.Request,mut host:OwnedHost,book:std.sync.Shared<std.sync.Mutex<PromptBook>>)
+    -> http.Response needs { LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
+        ocsessionmembership.Wire, ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let denied = problem(403,"Access denied")
+    let fields = request_headers(req) ?? return denied
+    if meta.cancelled || meta.request_id == 0 || meta.route_id != req.route_id || meta.match_status != 200 ||
+        req.match_status != 200 || authorized(fields,config.token) ||
+        !window_candidate(req,fields) || !registry_enabled(config) || !host.started || host.prompt_closed ||
+        host.prompt_serial == 0 || !host.active_window.is_empty() || std.tasks.scope_cancelled() { return denied }
+    let token = (fields.get("authorization") ?? "").split(" ")
+    if token.len() != 2 || token[0] != "Bearer" || token[1].len() != 53 { return denied }
+    let query = std.text.from_utf8_slice(req.query()) ?? return denied
+    let body = std.text.from_utf8_slice(req.body_bytes()) ?? return denied
+    if (!query.is_empty() && query != "resume=true" && query != "resume=false") ||
+        (!body.is_empty() && (fields.get("content-type").is_none() || body.trim() != "{}")) {
+        return problem(400,"Invalid interrupt")
+    }
+    let session = req.param(0) ?? return denied
+    let bearer = token[1]
+    let fingerprint = agent_digest(bearer)
+    let before = registry_io(config,"check",fingerprint,.Null) ?? return denied
+    if field_text(before,"revision").is_empty() || field_text(before,"generation").is_empty() { return denied }
+    let principal = prompt_target(config,session,bearer) ?? return denied
+    let target = principal.clone()
+    target.action = "session.interrupt"
+    let generation = ochandoff.generation()
+    let witness = prompt_witness(config,target,generation) ?? return denied
+    let probe = std.json.object()
+    probe.push("kind",.Str("Current"))
+    probe.push("sessionID",.Str(session.clone()))
+    let current = prompt_exchange(config,probe.finish()) ?? return denied
+    let user = field_text(current,"id")
+    let seq = (current.get("seq") ?? .Null).as_u64() ?? return denied
+    if field_text(current,"sessionID") != session { return denied }
+    let admitted = book.with_mutex { mut state =>
+        let .Some(entry) = state.active.lookup(user) else { return false }
+        state.instance == witness.binding.instance && state.generation == generation &&
+            entry.admitted && entry.session == session && std.crypto.ct_eq(entry.client.bearer,bearer)
+    }
+    if !admitted { return denied }
+    let revision = policy_capture(config,mut host.policy_cursor,target,generation)
+    let answer = if revision is .Some(pin) {
+        interrupt_pinned(config,mut host,book,witness,principal,bearer,before,user,seq,pin,query == "resume=true")
+    } else { problem(403,"Access denied") }
+    if !ochandoff.release_policy() {
+        host.policy_cursor.retired = true
+        prompt_revoke(mut host,book)
+        return problem(503,"Interrupt not confirmed")
+    }
+    move answer
+}
+
+priv fn interrupt_pinned(config:Access,mut host:OwnedHost,book:std.sync.Shared<std.sync.Mutex<PromptBook>>,
+    witness:SessionWitness,principal:ocauthority.Scope,bearer:str,before:std.json.Value,user:str,seq:u64,pin:u64,resume:bool)
+    -> http.Response needs { LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
+        ocsessionmembership.Wire, ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let denied = problem(403,"Access denied")
+    let target = witness.target
+    let session = target.session
+    let generation = witness.binding.generation
+    let fingerprint = agent_digest(bearer)
+    let prior = host.policy_cursor.previous ?? return denied
+    if prior.serial != host.prompt_serial || owned_unlocked_revision() != .Some(host.prompt_unlock) ||
+        prompt_witness(config,target,generation) != .Some(witness.clone()) ||
+        prompt_target(config,session,bearer) != .Some(principal.clone()) ||
+        registry_io(config,"check",fingerprint,.Null) != .Some(before.clone()) ||
+        !registry_enabled(config) || std.tasks.scope_cancelled() { return denied }
+    let request = std.json.object()
+    request.push("kind",.Str("Interrupt"))
+    request.push("sessionID",.Str(session.clone()))
+    request.push("id",.Str(user.clone()))
+    request.push("seq",std.json.Value.from_u64(seq))
+    request.push("resume",.Bool(resume))
+    let ack = prompt_exchange(config,request.finish()) ?? .Null
+    if policy_capture(config,mut host.policy_cursor,target,generation) != .Some(pin) ||
+        owned_unlocked_revision() != .Some(host.prompt_unlock) || !registry_enabled(config) ||
+        prompt_target(config,session,bearer) != .Some(principal.clone()) ||
+        registry_io(config,"check",fingerprint,.Null) != .Some(before.clone()) ||
+        !ochandoff.live() || std.tasks.scope_cancelled() {
+        prompt_barrier(mut host,book)
+        return denied
+    }
+    // Never retry an uncertain stop or reuse that input as an authority.
+    book.with_mutex { mut state => prompt_retire(mut state,user) }
+    if field_text(ack,"sessionID") != session || field_text(ack,"id") != user ||
+        (ack.get("seq") ?? .Null).as_u64() != .Some(seq) { return problem(503,"Interrupt not confirmed") }
+    let value = ack.get("interrupted") ?? .Null
+    let .Bool(stopped) = value else { return problem(503,"Interrupt not confirmed") }
+    json(200,"{\"interrupted\":${std.json.encode(stopped)}}")
+}

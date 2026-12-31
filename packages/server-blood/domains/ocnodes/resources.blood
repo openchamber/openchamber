@@ -1,0 +1,174 @@
+namespace ocnodes
+
+@derive(Copy, std.Json)
+pub struct Resources {
+    pub cpuLoad: Option<f64> = .None,
+    pub memoryAvailable: Option<u64> = .None,
+    pub diskFree: Option<u64> = .None,
+}
+
+priv struct Health {
+    tier: u64,
+    score: f64,
+    unknown: bool,
+    disk: bool,
+    busy: bool,
+}
+
+priv fn fraction(bytes: Option<u64>, limit: f64) -> f64 {
+    let .Some(n) = bytes else { return 0.5 }
+    std.num.min(1.0, n.to_f64() / limit)
+}
+
+priv fn health(r: Resources) -> Health {
+    let disk = (r.diskFree ?? std.u64.MAX) < 8589934592
+    let low = (r.memoryAvailable ?? std.u64.MAX) < 4294967296
+    let busy = (r.cpuLoad ?? 0.0) >= 0.9
+    let unknown = r.cpuLoad.is_none() || r.memoryAvailable.is_none() || r.diskFree.is_none()
+    let score = 1.0 / (1.0 + (r.cpuLoad ?? 1.0)) * fraction(r.memoryAvailable, 17179869184.0) * fraction(r.diskFree, 34359738368.0)
+    Health { tier: if disk || low { 3 } else if busy { 2 } else if unknown { 1 } else { 0 },
+        score, unknown, disk, busy: busy || low }
+}
+
+pub fn activity(r: Resources, count: Option<u64>) -> std.json.Value {
+    let h = health(r)
+    let row = std.json.object()
+    let kind = if h.disk { "disk" } else if h.busy { "busy" } else if (count ?? 0) > 0 { "running" }
+        else if h.unknown || count.is_none() { "unknown" } else { "idle" }
+    row.push("kind", .Str(kind.clone()))
+    if h.disk { row.push("bytes", std.json.Value.from_u64(r.diskFree ?? 0)) }
+    if kind == "running" { row.push("count", std.json.Value.from_u64(count ?? 0)) }
+    row.finish()
+}
+
+pub struct Sampler {
+    pub at: u64 = 0,
+    pub root: str = "",
+    pub last: Resources = Resources {},
+    pub idle: u64 = 0,
+    pub total: u64 = 0,
+    pub counters: Map<str,u64> = Map.new(),
+}
+
+priv fn value(path: str) -> str needs { std.sys.Fs } { (std.sys.Fs.read_text(path) ?? "").trim() }
+
+priv fn metric(raw: str, prefix: str) -> Option<u64> {
+    for line in raw.lines() {
+        if line.starts_with(prefix) { return try std.num.parse_u64(line[prefix.len()..line.len()].trim().split(" ")[0]) }
+    }
+    .None
+}
+
+priv fn levels(membership: str, mounts: str, controller: str) -> (bool, Vec<str>) {
+    let group = ""
+    let unified = true
+    let mount = "/sys/fs/cgroup"
+    for line in membership.lines() {
+        let fields = line.split(":")
+        if fields.len() != 3 { continue }
+        if fields[1].is_empty() { group = fields[2].clone() }
+        if fields[1].split(",").contains(controller) {
+            group = fields[2].clone()
+            unified = false
+            mount = "/sys/fs/cgroup/${fields[1]}"
+            break
+        }
+    }
+    if !group.starts_with("/") { return (unified, []) }
+    for line in mounts.lines() {
+        let parts = line.split(" - ")
+        if parts.len() != 2 { continue }
+        let fs = parts[1].split(" ")
+        if fs.len() < 3 { continue }
+        if unified { if fs[0] != "cgroup2" { continue } }
+        else if fs[0] != "cgroup" || !fs[2].split(",").contains(controller) { continue }
+        let fields = parts[0].split(" ")
+        if fields.len() < 5 { continue }
+        mount = fields[4].replace("\\040"," ")
+        let prefix = fields[3].replace("\\040"," ")
+        if group == prefix { group = "/" }
+        else if group.starts_with("$prefix/") { group = group[prefix.len()..group.len()].clone() }
+        break
+    }
+    let paths: Vec<str> = []
+    let path = std.path.normalize(group)
+    loop {
+        paths.push(if path == "/" { mount.clone() } else { "$mount$path" })
+        if path == "/" { break }
+        path = std.path.parent(path) ?? break
+    }
+    (unified, move paths)
+}
+
+priv fn linux(mut s: Sampler, mut r: Resources, cores: f64, now: u64) needs { std.sys.Fs } {
+    if (try std.num.parse_f64(value("/proc/loadavg").split(" ")[0])) is .Ok(load) { r.cpuLoad = .Some(load / cores) }
+    if metric(value("/proc/meminfo"),"MemAvailable:") is .Some(kb) { r.memoryAvailable = .Some(kb * 1024) }
+    let membership = value("/proc/self/cgroup")
+    let mounts = value("/proc/self/mountinfo")
+    let (v2, memory) = levels(membership,mounts,"memory")
+    for dir in memory {
+        let limit = std.num.parse_u64(value(if v2 { "$dir/memory.max" } else { "$dir/memory.limit_in_bytes" })) ?? continue
+        if limit >= 1152921504606846976 { continue }
+        let usage = std.num.parse_u64(value(if v2 { "$dir/memory.current" } else { "$dir/memory.usage_in_bytes" })) ?? 0
+        let stat = value("$dir/memory.stat")
+        let inactive = metric(stat,"total_inactive_file ") ?? metric(stat,"inactive_file ") ?? 0
+        let working = usage - std.num.min(usage,inactive)
+        r.memoryAvailable = .Some(std.num.min(r.memoryAvailable ?? limit,limit - std.num.min(limit,working)))
+    }
+    let (unified,cpu) = levels(membership,mounts,"cpu")
+    let (_,accounting) = levels(membership,mounts,"cpuacct")
+    for i in 0..cpu.len() {
+        let dir = cpu[i].clone()
+        let pair: Vec<str> = if unified { value("$dir/cpu.max").split(" ") }
+            else { [value("$dir/cpu.cfs_quota_us"),value("$dir/cpu.cfs_period_us")] }
+        if pair.len() != 2 { continue }
+        let quota = std.num.parse_u64(pair[0]) ?? continue
+        let period = std.num.parse_u64(pair[1]) ?? continue
+        if quota == 0 || period == 0 { continue }
+        let source = if unified || i >= accounting.len() { dir.clone() } else { accounting[i].clone() }
+        let usage = if unified { metric(value("$source/cpu.stat"),"usage_usec ") ?? continue }
+            else { (std.num.parse_u64(value("$source/cpuacct.usage")) ?? continue) / 1000 }
+        let prior = s.counters.lookup(source)
+        s.counters.insert(source.clone(),usage)
+        let .Some(before) = prior else { continue }
+        if usage < before || now <= s.at { continue }
+        let load = (usage - before).to_f64() * 1000.0 / (now - s.at).to_f64() / std.num.min(cores,quota.to_f64() / period.to_f64())
+        r.cpuLoad = .Some(std.num.max(r.cpuLoad ?? 0.0,load))
+    }
+}
+
+pub fn sample(mut s: Sampler, root: str, count: u64, confirm: bool) -> Resources needs { ocpairing.Native, std.sys.Fs, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if !confirm && s.root == root && s.at != 0 && now >= s.at && now - s.at < 2000000000 { return s.last }
+    let r = Resources {}
+    let disk = std.u64.MAX
+    let memory = std.u64.MAX
+    let idle: u64 = 0
+    let total: u64 = 0
+    let load: f64 = -1.0
+    let path = root.clone()
+    loop {
+        let missing = provide { std.mem.Arena } {
+            let name = std.ffi.CStr.from_str(path) ?? break
+            ocpairing.Native.metrics(name,mut disk,mut memory,mut idle,mut total,mut load)
+        }
+        if missing == 0 { break }
+        let parent = std.path.parent(path) ?? break
+        if path == parent { break }
+        path = move parent
+    }
+    if disk != std.u64.MAX { r.diskFree = .Some(disk) }
+    if memory != std.u64.MAX { r.memoryAvailable = .Some(memory) }
+    let cores = std.num.max(1,count).to_f64()
+    if load >= 0.0 { r.cpuLoad = .Some(load / cores) }
+    if total > s.total && s.total > 0 && idle >= s.idle {
+        r.cpuLoad = .Some(std.num.max(0.0,1.0 - (idle - s.idle).to_f64() / (total - s.total).to_f64()))
+    }
+    s.total = total
+    s.idle = idle
+    if std.os.target() is .Linux { linux(mut s,mut r,cores,now) }
+    s.at = now
+    s.root = root.clone()
+    s.last = r
+    r
+}

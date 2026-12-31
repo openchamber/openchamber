@@ -1,0 +1,12 @@
+namespace server
+
+test "a rejected Git index home returns no handle and the next operation can clean up" {
+    provide { IndexProcess, std.mem.Arena } {
+        // Exceed the native HOME buffer to exercise a real NULL return on every platform.
+        let oversized = std.ffi.CStr.from_str("x".repeat(4096))?
+        assert IndexProcess.new(oversized).is_none()
+        let home = std.ffi.CStr.from_str(".")?
+        let .Some(p) = IndexProcess.new(home) else { assert false; return }
+        assert IndexProcess.free(p) != 0
+    }
+}

@@ -1,0 +1,7 @@
+squadPool.checkPlan squad_check_plan call
+squadPool.requireAnswers squad_require_answers call
+squadPool.reconcileCoordinator squad_reconcile call
+squadPool.alertLead squad_alert_lead call
+squadPool.coordinatorPrompt squad_prompt call
+squadPool.beginPass squad_begin_pass call
+squadPool.missingConclusion squad_missing_conclusion call

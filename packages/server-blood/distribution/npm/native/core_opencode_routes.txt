@@ -1,0 +1,6 @@
+core.opencodeUpgradeRefusal core_opencode_upgrade_refusal call
+core.opencodeVersion core_opencode_version call
+core.opencodeSettingsRefusal core_opencode_settings_refusal call
+core.opencodeProviderInput core_opencode_provider_input call
+core.opencodeProviderRemove core_opencode_provider_remove call
+core.opencodeRouteFailure core_opencode_route_failure call

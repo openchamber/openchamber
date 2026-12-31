@@ -1,0 +1,74 @@
+namespace core
+
+pub fn account_relay_retry(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let code = c.arg(0)
+    if !(core.napi.js_type(c.env, code)? is .Text) { return c.boolean(false) }
+    let retry = match c.text(code)? {
+        "ECONNREFUSED" | "ENOTFOUND" | "EAI_AGAIN" | "ENETUNREACH" | "EHOSTUNREACH" | "UND_ERR_CONNECT_TIMEOUT" => true,
+        _ => false,
+    }
+    if retry && !account_missing(c, c.arg(1))? {
+        let now = c.method(core.napi.js_global(c.env, "Date")?, "now", [])?
+        if core.napi.js_f64(c.env, now)? + 5000.0 > core.napi.js_f64(c.env, c.arg(1))? { return c.boolean(false) }
+    }
+    c.boolean(retry)
+}
+
+priv fn notification_badge(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [value])?)? { return c.undefined() }
+    if core.napi.js_f64(c.env, value)? < 0.0 { return c.undefined() }
+    c.method(core.napi.js_global(c.env, "Math")?, "trunc", [value])?
+}
+
+priv fn notification_chunks(c: Call, items: u64, size: u32) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let length = core.napi.js_len(c.env, items)?
+    let offset: u32 = 0
+    let batches = core.napi.js_list(c.env, [])?
+    while offset < length {
+        let chunk = c.method(items, "slice", [c.number(offset.to_f64())?, c.number((offset + size).to_f64())?])?
+        let _ = c.method(batches, "push", [chunk])?
+        offset += size
+    }
+    batches
+}
+
+pub fn account_send_batches(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let devices = c.get(c.arg(0), "devices")?
+    let instance = c.get(c.arg(0), "instanceId")?
+    let badge = notification_badge(c, c.arg(3))?
+    let list = core.napi.js_list(c.env, [])?
+    for i in 0..core.napi.js_len(c.env, devices)?.to_u64() {
+        let device = core.napi.js_at(c.env, devices, i.to_u32())?
+        let sealed = c.call(c.arg(4), c.undefined(), [instance, device, c.arg(1)])?
+        if !core.napi.js_truthy(c.env, sealed)? { continue }
+        if core.napi.js_f64(c.env, c.get(sealed, "length")?)? > 3072.0 {
+            let _ = c.method(core.napi.js_global(c.env, "console")?, "warn", [c.string("[Account push] sealed notification over the size limit, not sent")?])?
+            continue
+        }
+        let note = c.object()?
+        c.set(note, "deviceId", c.get(device, "deviceId")?)?
+        c.set(note, "sealed", sealed)?
+        if core.napi.js_truthy(c.env, c.arg(2))? { c.set(note, "collapseId", c.arg(2))? }
+        if !account_missing(c, badge)? { c.set(note, "badge", badge)? }
+        let _ = c.method(list, "push", [note])?
+    }
+    notification_chunks(c, list, 50)?
+}
+
+pub fn account_clear_batches(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let badge = notification_badge(c, c.arg(2))?
+    let groups = notification_chunks(c, c.arg(0), 20)?
+    let requests = core.napi.js_list(c.env, [])?
+    for i in 0..core.napi.js_len(c.env, groups)?.to_u64() {
+        let group = core.napi.js_at(c.env, groups, i.to_u32())?
+        let batches = notification_chunks(c, c.arg(1), 50)?
+        for j in 0..core.napi.js_len(c.env, batches)?.to_u64() {
+            let req = c.object()?
+            c.set(req, "deviceIds", core.napi.js_at(c.env, batches, j.to_u32())?)?
+            c.set(req, "tags", group)?
+            if !account_missing(c, badge)? { c.set(req, "badge", badge)? }
+            let _ = c.method(requests, "push", [req])?
+        }
+    }
+    requests
+}

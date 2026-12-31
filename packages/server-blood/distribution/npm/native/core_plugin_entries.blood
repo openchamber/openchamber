@@ -1,0 +1,161 @@
+namespace core
+
+priv fn plugin_switch(c: Call, store: u64, resource: u64, enabled: u64, dir: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_is_true(c.env, enabled)? {
+        let configs = c.method(c.arg(0), "ahead", [dir])?
+        if core.napi.js_is_true(c.env, c.method(c.arg(0), "isPluginDenialOverridden", [resource, configs])?)? {
+            return plugin_error(c, "SWITCH_OVERRIDDEN", "A rule in the OpenCode config allows this plugin, so OpenChamber cannot switch it off")?
+        }
+    }
+    let result = c.object()?
+    c.set(result, "enabled", enabled)?
+    c.set(result, "resource", resource)?
+    let change = c.method(store, "set", [resource, enabled])?
+    c.method(core.napi.js_global(c.env, "Object")?, "assign", [result, change])?
+}
+
+priv fn plugin_switch_missing(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    plugin_error(c, "SWITCH_UNAVAILABLE", "Plugin switches are only available for the OpenCode OpenChamber starts")?
+}
+
+priv fn plugin_policy(c: Call, row: u64, resource: u64, switches: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, resource)? { return }
+    c.set(row, "policyResource", resource)?
+    if !missing_value(c, switches)? {
+        let status = c.method(c.arg(0), "pluginSwitchState", [c.get(switches, "read")?, resource, c.get(switches, "ahead")?])?
+        c.set(row, "switchState", status)?
+    }
+}
+
+priv fn plugin_id(c: Call, prefix: str, scope: u64, name: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = c.text(scope)?
+    let value = c.text(name)?
+    c.method(c.arg(0), "encodePluginId", [c.string(prefix)?, c.string("${kind}:${value}")?])?
+}
+
+priv fn plugin_entries(c: Call, sources: u64, switches: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let map = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    for source in folder_rows(c, sources)? {
+        let scope = c.get(source, "scope")?
+        let path = c.get(source, "filePath")?
+        let items = c.method(c.arg(0), "readPluginList", [c.get(source, "config")?])?
+        for item in folder_rows(c, items)? {
+            let entry = c.get(item, "entry")?
+            let name = c.get(entry, "package")?
+            let id = plugin_id(c, "config", scope, name)?
+            let out = c.object()?
+            c.set(out, "id", id)?
+            c.set(out, "spec", name)?
+            c.set(out, "scope", scope)?
+            c.set(out, "kind", c.string("config")?)?
+            c.set(out, "parsedKind", c.method(c.arg(0), "parsedKindForSpec", [name])?)?
+            c.set(out, "sourcePath", path)?
+            c.set(out, "resolvedPath", c.method(c.arg(0), "resolveLocalPluginPath", [name, path])?)?
+            c.set(out, "legacy", c.get(item, "legacy")?)?
+            if core.napi.js_type(c.env, c.get(entry, "options")?)? is .Undefined {} else { c.set(out, "options", c.get(entry, "options")?)? }
+            plugin_policy(c, out, c.method(c.arg(0), "pluginPolicyResource", [name, path])?, switches)?
+            let _ = c.method(map, "set", [id, out])?
+        }
+    }
+    if !missing_value(c, c.arg(3))? {
+        let found = c.method(map, "get", [c.arg(3)])?
+        if missing_value(c, found)? { return c.null() }
+        return found
+    }
+    c.method(core.napi.js_global(c.env, "Array")?, "from", [c.method(map, "values", [])?])?
+}
+
+priv fn plugin_update(c: Call, raw: u64, updates: u64, paired: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let existing = plugin_parse(c, raw)?
+    let options = event_field(c, updates, "options")?
+    let name = event_field(c, updates, "spec")?
+    let previous = c.get(existing, "spec")?
+    if core.napi.js_type(c.env, name)? is .Undefined { name = previous }
+    let changes = !core.napi.js_same(c.env, name, previous)?
+    let preserve = false
+    if core.napi.js_type(c.env, options)? is .Undefined { preserve = true; options = c.get(existing, "options")? }
+    if paired && !missing_value(c, c.get(existing, "options")?)? && (changes || !preserve) {
+        return plugin_error(c, "STORED_OPTIONS", "Edit this plugin on the machine that stores its options.")?
+    }
+    name = plugin_spec(c, name)?
+    if !core.napi.js_same(c.env, name, previous)? { name = plugin_load(c, name)? }
+    plugin_serialize(c, name, options)?
+}
+
+priv fn plugin_edit(c: Call, source: u64, spec: u64, op: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let config = c.get(source, "config")?
+    let file = c.get(source, "filePath")?
+    let rows = plugin_array(c, config)?
+    for i in 0..activity_size(c, rows)? {
+        let raw = core.napi.js_at(c.env, rows, i.to_u32())?
+        let entry = c.method(c.arg(0), "toPluginEntity", [raw])?
+        if !core.napi.js_same(c.env, event_field(c, entry, "package")?, spec)? { continue }
+        let index = c.number(i.to_f64())?
+        if op == "switch" {
+            let name = c.get(plugin_parse(c, raw)?, "spec")?
+            let resource = c.method(c.arg(0), "pluginPolicyResource", [name, file])?
+            if !core.napi.js_truthy(c.env, resource)? {
+                let text = c.text(name)?
+                return plugin_error(c, "INVALID_SPEC", "Plugin \"${text}\" has no policy target")?
+            }
+            return plugin_switch(c, c.arg(4), resource, c.arg(5), c.arg(2))?
+        }
+        if op == "delete" {
+            let _ = c.method(rows, "splice", [index, c.number(1.0)?])?
+            if activity_size(c, rows)? == 0 { let _ = c.method(c.arg(0), "clear", [config])? }
+        } else {
+            let next = plugin_update(c, raw, c.arg(5), core.napi.js_is_true(c.env, c.arg(6))?)?
+            let _ = c.method(rows, "splice", [index, c.number(1.0)?, next])?
+        }
+        let _ = c.method(c.arg(0), "writeConfig", [config, file])?
+        return c.undefined()
+    }
+    plugin_error(c, "NOT_FOUND", "Plugin entry not found")?
+}
+
+pub fn core_plugin_entry(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let op = c.text(c.arg(1))?
+    let dir = c.arg(2)
+    if op == "switch" && missing_value(c, c.arg(4))? { return plugin_switch_missing(c)? }
+    let input = c.arg(3)
+    let spec = c.undefined()
+    let scope = c.undefined()
+    if op == "create" {
+        spec = plugin_load(c, plugin_spec(c, event_field(c, input, "spec")?)?)?
+        scope = event_field(c, input, "scope")?
+        if !core.napi.js_truthy(c.env, scope)? { scope = c.string("user")? }
+        scope = plugin_scope(c, scope)?
+    } else if op != "list" {
+        let decoded = c.method(c.arg(0), "decodePluginId", [input])?
+        if !core.napi.js_is(c.env, c.get(decoded, "prefix")?, "config")? { return plugin_error(c, "INVALID_SPEC", "Plugin entry id must use config prefix")? }
+        let scoped = plugin_split(c, c.get(decoded, "value")?, true)?
+        scope = c.get(scoped, "scope")?
+        spec = c.get(scoped, "value")?
+    }
+    let layers = c.method(c.arg(0), "readConfigLayers", [dir])?
+    let switches = if op == "list" { c.method(c.arg(0), "switches", [c.arg(4), dir, layers])? } else { c.null() }
+    let sources = c.method(c.arg(0), "sources", [layers, dir])?
+    if op == "list" { return plugin_entries(c, sources, switches)? }
+    let found = c.null()
+    for source in folder_rows(c, sources)? {
+        if !core.napi.js_same(c.env, c.get(source, "scope")?, scope)? { continue }
+        let rows = c.method(c.arg(0), "readPluginList", [c.get(source, "config")?])?
+        for row in folder_rows(c, rows)? {
+            if core.napi.js_same(c.env, c.get(c.get(row, "entry")?, "package")?, spec)? { found = source; break }
+        }
+    }
+    if op == "create" {
+        if !missing_value(c, found)? {
+            let name = c.text(spec)?
+            return plugin_error(c, "ENTRY_EXISTS", "Plugin \"${name}\" already exists")?
+        }
+        let target = c.method(c.arg(0), "createTarget", [layers, scope, dir])?
+        let config = c.get(target, "config")?
+        let rows = plugin_array(c, config)?
+        let _ = c.method(rows, "push", [plugin_serialize(c, spec, c.get(input, "options")?)?])?
+        let _ = c.method(c.arg(0), "writeConfig", [config, c.get(target, "filePath")?])?
+        return c.undefined()
+    }
+    if missing_value(c, found)? { return plugin_error(c, "NOT_FOUND", "Plugin entry not found")? }
+    plugin_edit(c, found, spec, op)?
+}

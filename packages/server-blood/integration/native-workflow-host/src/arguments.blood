@@ -1,0 +1,146 @@
+namespace wfhost
+
+priv fn keys(v: std.json.Value) -> Vec<str> {
+    let names: Vec<str> = []
+    if v is .Object { keys, .. } {
+        for i in 0..keys.len() { names.push(keys.get(i).clone()) }
+    }
+    move names
+}
+
+priv fn only(v: std.json.Value, valid: Vec<str>) -> bool {
+    if !v.is_object() { return false }
+    for k in keys(v) { if !valid.contains(k) { return false } }
+    true
+}
+
+priv fn ident(s: str, kind: str) -> bool {
+    if s == "" { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 97 && b <= 122 { continue }
+        if b >= 65 && b <= 90 && (kind == "arg" || kind == "header") { continue }
+        if b == 95 && kind == "arg" { continue }
+        if b == 45 && kind != "arg" && (i > 0 || kind == "header") { continue }
+        if b >= 48 && b <= 57 && (i > 0 || kind == "name" || kind == "header") { continue }
+        return false
+    }
+    true
+}
+
+priv fn scalar(v: std.json.Value, kind: str) -> bool {
+    if kind == "integer" {
+        let n = v.as_f64() ?? return false
+        return n >= -9007199254740991.0 && n <= 9007199254740991.0 && n.to_i64().to_f64() == n
+    }
+    if kind == "number" { return v.as_f64().is_some() }
+    if kind == "boolean" { return v.as_bool().is_some() }
+    v is .Str(_)
+}
+
+priv fn mismatch(name: str, spec: std.json.Value, value: std.json.Value) -> str {
+    let many = text(spec,"type") == "array"
+    let kind = if many { field(spec,"items").as_str() ?? "string" } else { text(spec,"type") }
+    let expected = if many { "a list of $kind values" } else if kind == "integer" { "an integer" }
+        else if kind == "boolean" { "true or false" } else if kind == "number" { "a number" } else { "a string" }
+    let choices = field(spec,"enum")
+    let options: Vec<str> = []
+    for i in 0..choices.len() { options.push((choices.at(i) ?? .Null).encode()) }
+    if many && !value.is_array() { return "args.$name must be $expected" }
+    let wrong = false
+    if many {
+        for i in 0..value.len() {
+            let item = value.at(i) ?? .Null
+            if !scalar(item,kind) { return "args.$name must be $expected" }
+            if !options.is_empty() && !options.contains(item.encode()) { wrong = true }
+        }
+    } else {
+        if !scalar(value,kind) { return "args.$name must be $expected" }
+        wrong = !options.is_empty() && !options.contains(value.encode())
+    }
+    if wrong { return "args.$name must be one of ${std.text.join(options,", ")}" }
+    ""
+}
+
+priv fn validate_spec(name: str, spec: std.json.Value) fails { Failure } {
+    let at = "meta.args.$name"
+    if name.len() > 40 || !ident(name,"arg") {
+        fail .Reject("$at: an argument name is letters, digits and underscores, starting with a letter")
+    }
+    let kind = text(spec,"type")
+    let choices = field(spec,"enum")
+    let invalid = "$at: invalid argument specification"
+    let types: Vec<str> = ["string","number","integer","boolean","array","text"]
+    let items: Vec<str> = ["string","number","integer"]
+    if !only(spec,["type","description","required","default","enum","items"]) ||
+        !types.contains(kind) ||
+        has(spec,"required") && field(spec,"required").as_bool().is_none() ||
+        has(spec,"description") && (!(field(spec,"description") is .Str(_)) || units(text(spec,"description").trim()) > 300) ||
+        has(spec,"items") && !items.contains(text(spec,"items")) {
+        fail .Reject(move invalid)
+    }
+    if has(spec,"enum") {
+        if !choices.is_array() || choices.len() == 0 || choices.len() > 50 { fail .Reject(move invalid) }
+        for i in 0..choices.len() {
+            let choice = choices.at(i) ?? .Null
+            if !choice.is_number() && (!(choice is .Str(_)) || units(choice.as_str() ?? "") > 200) { fail .Reject(move invalid) }
+        }
+        if kind == "boolean" || kind == "text" { fail .Reject("$at.enum is for 'string', 'number', 'integer' and 'array' arguments") }
+    }
+    if has(spec,"items") && kind != "array" { fail .Reject("$at.items is only for an 'array' argument") }
+    if has(spec,"default") {
+        let wrong = mismatch(name,spec,field(spec,"default"))
+        if wrong != "" { fail .Reject("$at.default does not fit its type: $wrong") }
+    }
+}
+
+priv fn arguments(request: std.json.Value, meta: std.json.Value) -> str fails { Failure } {
+    let op = text(request,"op")
+    let spec = field(meta,"args")
+    let given = field(request,"args")
+    if has(meta,"args") {
+        if !spec.is_object() { fail .Reject("meta.args maps each argument name to an argument specification") }
+        if spec.len() > 20 { fail .Reject("meta.args declares ${spec.len()} arguments; the limit is 20") }
+        for name in keys(spec) { validate_spec(name,field(spec,name))? }
+    }
+    if !has(meta,"args") || op == "check" || op == "run" {
+        if !has(request,"args") { return "" }
+        return ",\"args\":${given.encode()}"
+    }
+    let names = keys(spec)
+    let labels = std.text.join(names,", ")
+    if !given.is_null() && !given.is_object() { fail .Reject("args must be an object with the arguments meta.args declares: $labels") }
+    let parts: Vec<str> = []
+    let order = keys(given)
+    for name in order {
+        if !has(spec,name) {
+            if op != "webhook" { fail .Reject("args.$name is not declared in meta.args; it declares $labels") }
+        }
+    }
+    // Preserve insertion order: user code can enumerate argument keys.
+    for name in names {
+        let rule = field(spec,name)
+        let value = field(given,name)
+        if !value.is_null() {
+            if op != "webhook" {
+                let wrong = mismatch(name,rule,value)
+                if wrong != "" { fail .Reject(move wrong) }
+            }
+        } else if has(rule,"default") {
+            if !has(given,name) { order.push(name.clone()) }
+        } else if op != "webhook" && field(rule,"required") is .Bool(true) {
+            let description = text(rule,"description").trim()
+            let more = if description == "" { "" } else { ": $description" }
+            fail .Reject("args.$name is required$more")
+        }
+    }
+    for name in order {
+        let value = field(given,name)
+        if !has(spec,name) || !value.is_null() {
+            parts.push("${q(name)}:${value.encode()}")
+        } else if has(field(spec,name),"default") {
+            parts.push("${q(name)}:${field(field(spec,name),"default").encode()}")
+        }
+    }
+    ",\"args\":{${std.text.join(parts,",")}}"
+}

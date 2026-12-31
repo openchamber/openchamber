@@ -1,0 +1,5 @@
+Package {
+    name: "octhemes"
+    ffi: Ffi { symbols: ["octheme_*"], common: Link { libs: ["ocgittransport", "pthread"] } }
+    deps: [Dep { name: "ocdirlock", allow_ffi: true }]
+}

@@ -1,0 +1,46 @@
+name: Restore Linux direct
+description: Verify the native release before packaging the desktop or container
+inputs:
+  artifact_id:
+    description: Immutable artifact ID from this run
+    required: true
+  sha256:
+    description: Producer digest of direct.tar.gz
+    required: true
+  desktop:
+    description: Extract for Electron
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        ID: ${{ inputs.artifact_id }}
+        SHA256: ${{ inputs.sha256 }}
+      run: |
+        [[ $(uname -s) == Linux && $(uname -m) =~ ^(x86_64|aarch64)$ && "$ID" =~ ^[1-9][0-9]*$ && "$SHA256" =~ ^[0-9a-f]{64}$ ]]
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      with:
+        artifact-ids: ${{ inputs.artifact_id }}
+        merge-multiple: true
+        path: ${{ runner.temp }}/linux-direct
+    - shell: bash
+      env:
+        SHA256: ${{ inputs.sha256 }}
+        DESKTOP: ${{ inputs.desktop }}
+      run: |
+        cd "$RUNNER_TEMP/linux-direct"
+        printf '%s  direct.tar.gz\n' "$SHA256" | sha256sum --strict -c -
+        tar -xOzf direct.tar.gz ./libexec/server > server.elf
+        case "$(uname -m)" in
+          x86_64) machine='Advanced Micro Devices X86-64' ;;
+          aarch64) machine=AArch64 ;;
+        esac
+        LC_ALL=C readelf -h server.elf | grep -E "Machine: +$machine$"
+        rm server.elf
+        if [[ "$DESKTOP" == true ]]; then
+          mkdir -m 700 root
+          tar -xzf direct.tar.gz --no-same-owner -C root
+          echo "OPENCHAMBER_DESKTOP_BLOOD_ROOT=$PWD/root" >> "$GITHUB_ENV"
+          echo "OPENCHAMBER_RUNTIME=blood" >> "$GITHUB_ENV"
+        fi

@@ -1,0 +1,9 @@
+core.skillCatalogSources core_skill_catalog_sources call
+core.skillCatalogRepos core_skill_catalog_repos call
+core.skillCatalogView core_skill_catalog_view call
+core.skillCatalogItems core_skill_catalog_items call
+core.skillIdentity core_skill_identity call
+core.skillAccount core_skill_account call
+core.skillLocation core_skill_location call
+core.skillRefusal core_skill_refusal call
+core.skillFailure core_skill_failure call

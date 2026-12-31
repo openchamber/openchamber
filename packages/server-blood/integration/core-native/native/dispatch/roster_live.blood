@@ -1,0 +1,37 @@
+namespace core.dispatch
+
+@derive(std.Json, Eq)
+pub struct LocalJob { id: str, started: u64 }
+
+@derive(std.Json, Eq)
+pub struct RosterLive {
+    connected: bool
+    activity: u64
+    active: Vec<str>
+    held: Vec<str>
+    jobs: Vec<LocalJob>
+}
+
+// The Bus only establishes holds and the revision. Session.active and
+// Job.backgroundJobs must both succeed in this same managed runtime.
+pub fn roster_live(book: u64, active: Option<Vec<str>>, jobs: Option<Vec<LocalJob>>) -> Option<RosterLive>
+    needs { core.wire.Channel } {
+    if !core.wire.wire_attached() { return .None }
+    let .Some((activity, held)) = core.turns.activity_read(book) else { return .None }
+    let .Some(sessions) = active else { return .None }
+    let .Some(running) = jobs else { return .None }
+    let seen: Set<str> = Set.new()
+    for session in sessions {
+        if session.len() > 128 || !id_valid(session, false) || !seen.insert(session.clone()) { return .None }
+    }
+    let earliest: Map<str, u64> = Map.new()
+    for job in running {
+        if job.id.len() > 128 || !id_valid(job.id, false) || job.started > 9007199254740991 { return .None }
+        if job.started <= (earliest.get(job.id) ?? job.started) { earliest.insert(job.id.clone(), job.started) }
+    }
+    let compact: Vec<LocalJob> = []
+    for id in earliest.keys_view() {
+        compact.push(LocalJob { id: id.clone(), started: earliest.get(id) ?? return .None })
+    }
+    .Some(RosterLive { connected: true, activity, active: sessions.clone(), held, jobs: compact })
+}

@@ -1,0 +1,1 @@
+Package { name: "ocsnapshot", deps: [Dep { name: "ocsync" }] }

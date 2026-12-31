@@ -1,0 +1,63 @@
+namespace core
+
+pub fn core_socket_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = c.arg(0)
+    let failed = core.napi.js_is_true(c.env, c.arg(1))?
+    let out = c.object()?
+    let reason = if failed { "OpenCode service unavailable" } else { "Failed to connect to OpenCode event stream" }
+    let message = c.string(reason)?
+    let health = !failed
+    if core.napi.js_is(c.env, event_field(c, error, "type")?, "upstream_unavailable")? {
+        reason = "OpenCode event stream unavailable"
+        let status = c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [c.get(error, "status")?])?
+        message = c.string("${reason} (${c.text(status)?})")?
+        let response = c.get(error, "response")?
+        health = !missing_value(c, response)? && (delta_count(c, response, "status")? >= 500.0 ||
+            (core.napi.js_is_true(c.env, c.get(response, "ok")?)? && missing_value(c, c.get(response, "body")?)?))
+    }
+    c.set(out, "reason", c.string(reason)?)?
+    c.set(out, "message", message)?
+    c.set(out, "health", c.boolean(health))?
+    out
+}
+
+pub fn core_socket_ready(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let hub = c.arg(0)
+    let id = c.arg(1)
+    let _ = c.method(hub, "flushPending", [])?
+    let replay = c.method(hub, "replayAfter", [id, c.arg(2)])?
+    let frame = c.object()?
+    c.set(frame, "type", c.string("ready")?)?
+    c.set(frame, "scope", c.string("global")?)?
+    if !missing_value(c, replay)? && core.napi.js_truthy(c.env, id)? {
+        c.set(frame, "replayed", c.boolean(true))?
+    } else {
+        if missing_value(c, replay)? { c.set(frame, "replayReset", c.boolean(true))? }
+        c.set(frame, "cursor", c.method(hub, "cursor", [])?)?
+    }
+    let result = c.object()?
+    c.set(result, "frame", frame)?
+    c.set(result, "entries", if missing_value(c, replay)? { core.napi.js_list(c.env, [])? } else { replay })?
+    result
+}
+
+pub fn core_socket_route(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    let directory = c.arg(0)
+    if !event_text(c, directory)? { directory = event_field(c, c.arg(1), "directory")? }
+    if !event_text(c, directory)? { directory = c.string("global")? }
+    c.set(result, "directory", directory)?
+    wire_nonempty(c, result, "eventId", event_field(c, c.arg(1), "eventId")?)?
+    result
+}
+
+pub fn core_socket_forward(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let event = c.arg(0)
+    let hold = c.arg(1)
+    let serialize = c.get(event, "serialize")?
+    if missing_value(c, hold)? { return c.method(event, "serialize", [])? }
+    let payload = c.get(event, "payload")?
+    if core_record(c, payload)? { let _ = c.method(c.arg(2), "set", [payload, serialize])? }
+    let _ = c.method(hold, "push", [event, c.get(event, "visibility")?])?
+    c.undefined()
+}

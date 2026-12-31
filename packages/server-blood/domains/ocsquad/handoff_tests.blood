@@ -1,0 +1,13 @@
+namespace ocsquad
+
+test "a lead can update the outcome or authority of a queued task independently" {
+    let patch = json(r#"{"squad":{"tasks":[{"key":"read","outcome":"Read again"},{"key":"write","authority":"Draft only"}]}}"#)
+    assert(handoff(patch,true,false).is_none())
+    let prepared = handoff(patch,true,true) ?? .Null
+    let changes = items(get(prepared,"squad"),"tasks")
+    assert(changes.len() == 2)
+    assert(text(changes[0],"brief") == "Read again" && !has(changes[0],"outcome") && !has(changes[0],"authority"))
+    assert(text(changes[1],"authority") == "Draft only" && !has(changes[1],"brief"))
+    let legacy = json(r#"{"squad":{"tasks":[{"key":"read","brief":"Read again"}]}}"#)
+    assert(handoff(legacy,true,true).is_none())
+}

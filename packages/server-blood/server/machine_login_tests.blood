@@ -1,0 +1,27 @@
+namespace server
+
+// A machine verified a moment ago is held while its SSH port passes to another
+// server. That server would accept any request, so only the sender can protect
+// the token.
+test "the saved token follows the linked machine and never a server that took its port" {
+    let holders: Vec<str> = ["server-peer-b-identity","server-peer-c-identity",""]
+    for holder in holders {
+        provide { std.sys.Host, std.os.Libc, PushDisk, occapabilities.Idna, http.Client.Stub(http.ClientStubConfig.empty()) } {
+            http.ClientStubCtrl.on_get("/health",200,"{\"serverId\":\"$holder\"}")
+            http.ClientStubCtrl.on_get("/api/one",200,"{}")
+            http.ClientStubCtrl.on_post("/api/openchamber/node/session-move/v3",200,"{}")
+            let config = Access { root:"/work",port:4321,token:"owner",upstream:4099,upstream_auth:"Basic fixture",managed:true }
+            let peer = MachinePeer { id:CREATE_NODE,server_id:"server-peer-b-identity",client_id:"client-b",port:5001,token:CREATE_TOKEN }
+            let own = holder == peer.server_id
+            assert(machine_json(peer,"/api/one",.None).is_some() == own)
+            assert(machine_request(config,peer.port,.Null,peer.server_id,peer.token,"/api/one",.None).is_some() == own)
+            assert((move_owner_exchange(-1,peer,config,"{}") == "{}") == own)
+            let sent: u64 = 0
+            for call in http.ClientStubCtrl.requests() {
+                if call.headers.get("Authorization").is_some() { sent += 1 }
+            }
+            let expected: u64 = if own { 3 } else { 0 }
+            assert(sent == expected)
+        }
+    }
+}

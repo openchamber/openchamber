@@ -1,0 +1,5 @@
+squadPool.messagePage squad_message_page call
+squadPool.readdressPending squad_readdress call
+squadPool.sendMessage squad_send call
+squadPool.messagePrompt squad_messages call
+squadPool.peerPrompt squad_peer_prompt call

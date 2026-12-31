@@ -1,0 +1,284 @@
+namespace server
+
+// The app's own extensions, as web's registerBuiltInGuests. The registry is
+// compiled in, so neither a request, the profile nor a file beside the server
+// can add to it. Reviewed local packages use guest_host instead.
+@derive(std.Json)
+priv struct BuiltinAsset {
+    path: str, digest: str, size: u64,
+    // Bytes of a leading doctype. The host styles go after it.
+    doctype: u64 = 0,
+}
+
+@derive(std.Json)
+priv struct BuiltinPackage {
+    id: str, directory: str, frame: bool, requested: Vec<str>,
+    descriptor: std.json.Value, assets: Vec<BuiltinAsset>,
+}
+
+@derive(std.Json)
+priv struct BuiltinImage {
+    policy: str, head: str, tail: str, packages: Vec<BuiltinPackage>,
+}
+
+priv struct BuiltinOwner {
+    tickets: GuestOwner = GuestOwner {},
+    base: str = "",
+    image: Option<BuiltinImage> = .None,
+}
+
+priv const BUILTIN_STORE: str = "extensions.json"
+
+// Installing, updating and services stay with the reviewed packages.
+priv fn builtin_route(id: u32) -> bool {
+    (id >= 340 && id <= 355 && id != 345 && id != 350) || id == 361 || id == 377
+}
+
+priv fn builtin_host(config: Access) -> bool {
+    !config.local_guests && !config.guest_failed && !config.token.is_empty() && config.supervised.is_none() &&
+        config.satellite.is_empty() && config.move_session.is_empty()
+}
+
+priv fn builtin_admit(req: http.Request, fields: http.ClientHeaders, valid: bool) -> http.ExchangeHeadVerdict {
+    if req.route_id != 361 { return guest_admit(req, fields, valid, true) }
+    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+        return .Reply(problem(400, "Ambiguous credentials"))
+    }
+    if !valid { return .Reply(problem(401, "Authentication required")) }
+    .Proceed
+}
+
+// Darwin's loader may return the spelling used at launch, including links.
+priv fn builtin_exe() -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    if std.os.target() is .MacOs {
+        let path = std.os.self_path() ?? return .None
+        return .Some(std.sys.Fs.resolve(path) ?? return .None)
+    }
+    if !(std.os.target() is .Windows) { return .Some(std.sys.Fs.resolve("/proc/self/exe") ?? return .None) }
+    let path = ocdirlock.windows_path(std.os.self_path() ?? return .None)
+    if path.is_empty() { .None } else { .Some(path) }
+}
+
+priv fn builtin_base(config: Access) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let exe = builtin_exe()?
+    let base = if config.embedded_guests.is_empty() { "${std.path.parent(exe) ?? return .None}/built-in-extensions" }
+        else { config.embedded_guests.clone() }
+    if directory(base).is_empty() || !separate(base, config.root) || !separate(base, config.profile.path) { return .None }
+    .Some(base)
+}
+
+// An embedding app can relocate its resources, not register unreviewed
+// packages as built-ins. The supplied registry must match this release.
+priv fn embedded_registry(config: Access) -> bool needs { ImageData, std.sys.Fs, std.os.Libc } {
+    let base = builtin_base(config) ?? return false
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("$base/registry.json",1048576) ?? return false
+    let doc = std.json.Value.parse_bytes(bytes) ?? return false
+    if !answer_unique(doc) || (doc.get("version") ?? .Null).as_u64() != .Some(1) { return false }
+    let rows = doc.get("extensions") ?? return false
+    let image = std.json.decode<BuiltinImage>(image_data(0)) ?? return false
+    if !rows.is_array() || rows.len() != image.packages.len() { return false }
+    for item in image.packages {
+        let found = false
+        for i in 0..rows.len() {
+            let row = rows.at_view(i) ?? return false
+            if field_text(row,"id") == item.id && field_text(row,"directory") == item.directory { found = true }
+        }
+        if !found { return false }
+    }
+    true
+}
+
+// Read exactly the bytes the release was built with, never through a link.
+priv fn builtin_bytes(root: str, asset: BuiltinAsset) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let path = "$root/${asset.path}"
+    if resolved_path(path) != path { return .None }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, asset.size + 1) ?? return .None
+    if raw.len() != asset.size || std.enc.hex_32(std.crypto.sha256(raw.view_of())) != asset.digest { return .None }
+    .Some(std.bytes.Bytes.into_vec(move raw))
+}
+
+// A damaged package is left out and does not take the others with it.
+priv fn builtin_load(config: Access, mut owner: BuiltinOwner) -> Vec<str> needs { ImageData, std.sys.Fs, std.os.Libc } {
+    let missing: Vec<str> = []
+    let image = std.json.decode<BuiltinImage>(image_data(0)) ?? BuiltinImage { policy: "", head: "", tail: "", packages: [] }
+    owner.base = builtin_base(config) ?? ""
+    let ready: Vec<BuiltinPackage> = []
+    for item in image.packages {
+        let root = "${owner.base}/${item.directory}"
+        let whole = !owner.base.is_empty() && !directory(root).is_empty()
+        for asset in item.assets {
+            if whole && builtin_bytes(root, asset).is_none() { whole = false }
+        }
+        if whole { ready.push(item.clone()) } else { missing.push(item.id.clone()) }
+    }
+    image.packages = move ready
+    owner.image = .Some(move image)
+    missing
+}
+
+priv struct BuiltinStore { raw: str, doc: std.json.Value }
+
+// extensions.json is shared with web. Its other rows belong to extensions this
+// server does not run: keep them, and refuse a file web would refuse.
+priv fn builtin_store(config: Access) -> Option<BuiltinStore> needs { std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) { return .None }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+    defer dir.close_quiet()
+    let raw = result_raw(dir, BUILTIN_STORE)?
+    let doc = std.json.Value.parse(if raw.is_empty() { r#"{"paths":[]}"# } else { raw }) ?? return .None
+    if !doc.is_object() || !answer_unique(doc) { return .None }
+    let _ = std.json.decode<Vec<str>>((doc.get("paths") ?? return .None).encode()) ?? return .None
+    for name in ["disabledGuests", "notifyEnabledGuests", "pendingSyncRemovals"] {
+        let .Some(flags) = doc.get_view(name) else { continue }
+        let .Object { values, .. } = flags.to_owned() else { return .None }
+        for i in 0..values.len() { if values.get(i).as_bool() != .Some(true) { return .None } }
+    }
+    if doc.get_view("guestFolders") is .Some(folders) {
+        let _ = std.json.decode<Map<str,Vec<str>>>(folders.encode()) ?? return .None
+    }
+    if doc.get_view("storageIds") is .Some(ids) && !ids.is_object() { return .None }
+    .Some(BuiltinStore { raw, doc })
+}
+
+priv fn builtin_save(config: Access, before: BuiltinStore, doc: std.json.Value) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    let text = std.json.format_pretty(doc.encode()) ?? return false
+    checkpoint(dir, config, BUILTIN_STORE, before.raw, "${text.trim()}\n")
+}
+
+priv fn builtin_entry(doc: std.json.Value, name: str, id: str) -> Option<std.json.Value> {
+    let all = doc.get_view(name)?
+    let value = all.get_view(id)?
+    .Some(value.to_owned())
+}
+
+priv fn builtin_put(doc: std.json.Value, name: str, id: str, value: Option<std.json.Value>) -> std.json.Value {
+    let next = service_replace(doc.get(name) ?? .Null, id, value.clone())
+    service_replace(doc, name, if next.len() == 0 { .None } else { .Some(next) })
+}
+
+priv fn builtin_storage(doc: std.json.Value, id: str) -> str {
+    let value = builtin_entry(doc, "storageIds", id) ?? return ""
+    let uuid = value.as_str() ?? return ""
+    if uuid.len() != 36 { return "" }
+    for i in 0..36 {
+        let c = std.text.ascii_lower(uuid.byte(i))
+        let dash = i == 8 || i == 13 || i == 18 || i == 23
+        if (dash && c != '-') || (!dash && !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f')) { return "" }
+    }
+    uuid.clone()
+}
+
+// Web gives every listed extension a storage identity on the first read. A
+// failed write leaves the row without one and the list still answers.
+priv fn builtin_identities(config: Access, image: BuiltinImage, store: BuiltinStore) -> Option<BuiltinStore>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Random } {
+    let doc = store.doc.clone()
+    let changed = false
+    for item in image.packages {
+        if !builtin_storage(doc, item.id).is_empty() { continue }
+        let hex = std.enc.hex_32(std.crypto.sha256(std.sys.Random.bytes(32) ?? return .Some(store.clone())))
+        let uuid = "${hex[0..8]}-${hex[8..12]}-4${hex[13..16]}-8${hex[17..20]}-${hex[20..32]}"
+        doc = builtin_put(doc, "storageIds", item.id, .Some(.Str(uuid)))
+        changed = true
+    }
+    if !changed || !builtin_save(config, store, doc) { return .Some(store.clone()) }
+    builtin_store(config)
+}
+
+priv fn builtin_row(item: BuiltinPackage, doc: std.json.Value) -> std.json.Value {
+    let row = service_replace(item.descriptor, "enabled", .Some(.Bool(builtin_entry(doc, "disabledGuests", item.id).is_none())))
+    if builtin_entry(doc, "notifyEnabledGuests", item.id).is_some() { row = service_replace(row, "notifyEnabled", .Some(.Bool(true))) }
+    if builtin_entry(doc, "guestFolders", item.id) is .Some(folders) && folders.len() > 0 {
+        row = service_replace(row, "folders", .Some(folders))
+    }
+    let storage = builtin_storage(doc, item.id)
+    if !storage.is_empty() { row = service_replace(row, "storageId", .Some(.Str(storage))) }
+    row
+}
+
+// Calls arrive with the ticket mutex held, so a read and its write are one step.
+priv layer BuiltinHost(config: Access, base: str, image: BuiltinImage): GuestHost
+    needs { std.sys.Fs, std.os.Libc, std.sys.Random } {
+    fn snapshot(_profile: str, id: str) -> Option<GuestSnapshot> {
+        let store = builtin_identities(config, image, builtin_store(config)?)?
+        let guest: Option<ocguest.Guest> = .None
+        let enabled = false
+        for item in image.packages {
+            if item.id != id { continue }
+            // The build refuses anything an enterprise policy could block.
+            guest = .Some(ocguest.Guest { id: id.clone(), frame: item.frame, bundled: true, git: false,
+                requested: item.requested.clone(), granted: item.requested.clone(), blocked: [], schemes: [],
+                storage: builtin_storage(store.doc, id) })
+            enabled = builtin_entry(store.doc, "disabledGuests", id).is_none()
+        }
+        .Some(GuestSnapshot { guest, settings: store.doc.encode(), revision: local_hash(store.raw), storage_enabled: enabled })
+    }
+    fn apply(_profile: str, revision: str, cmd: ocguest.Command, _upload: [u8]) -> ocguest.Outcome {
+        if cmd.op is .Check { return .Updates(std.json.object().finish()) }
+        let store = builtin_store(config) ?? return .Failed
+        if local_hash(store.raw) != revision { return .Failed }
+        if cmd.op is .List {
+            let rows: Vec<std.json.Value> = []
+            for item in image.packages { rows.push(builtin_row(item, store.doc)) }
+            // No built-in here brings an OpenCode plugin.
+            let delivery = if config.managed { "file" } else { "none" }
+            return .Catalog { guests: std.json.Value.parse(std.json.encode(rows)) ?? return .Failed,
+                plugins: std.json.Value.parse("{\"delivery\":\"$delivery\",\"globalConfigPath\":null,\"inGlobalConfig\":[]}") ?? return .Failed }
+        }
+        for item in image.packages {
+            if item.id != cmd.id { continue }
+            if cmd.op is .Remove { return package_error(400, "bundled") }
+            if !(cmd.op is .Enabled) && !(cmd.op is .Folders) && !(cmd.op is .Notify) { return .Failed }
+            // Take only this extension's entry from the planned dictionaries.
+            let patch = std.json.Value.parse(cmd.body) ?? return .Failed
+            let doc = store.doc.clone()
+            for name in ["disabledGuests", "pendingSyncRemovals", "guestFolders", "notifyEnabledGuests"] {
+                if patch.get_view(name).is_some() { doc = builtin_put(doc, name, item.id, builtin_entry(patch, name, item.id)) }
+            }
+            if !builtin_save(config, store, doc) { return .Failed }
+            return .Published { guest: builtin_row(item, doc), replaced: false }
+        }
+        package_error(404, "not-found")
+    }
+    fn asset(_profile: str, _revision: str, cmd: ocguest.Command, source: str, theme: str) -> Result<GuestAsset,u16> {
+        for item in image.packages {
+            if item.id != cmd.id { continue }
+            for asset in item.assets {
+                if asset.path != cmd.path { continue }
+                let root = "$base/${item.directory}"
+                let bytes = builtin_bytes(root, asset) ?? return .Err(404)
+                let name = std.text.ascii_lower_str(asset.path)
+                if name.ends_with(".html") {
+                    let html = std.text.from_utf8(bytes) ?? return .Err(404)
+                    bytes = std.bytes.of_str("${html[0..asset.doctype]}${image.head}${html[asset.doctype..html.len()]}${image.tail}")
+                } else if name.ends_with(".svg") {
+                    if theme == "light" { bytes = colored_svg(bytes, "#111111") }
+                    if theme == "dark" { bytes = colored_svg(bytes, "#f5f5f5") }
+                }
+                return .Ok(GuestAsset { root: root.clone(), resolved: "$root/${asset.path}",
+                    policy: image.policy.replace("{source}", source), bytes })
+            }
+        }
+        .Err(404)
+    }
+}
+
+priv fn builtin_request(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut owner: BuiltinOwner) -> http.Response
+    needs { ImageData, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    // These need a service or a synced install, and no built-in here has one.
+    if meta.route_id == 344 { return json(200, r#"{"pending":[]}"#) }
+    if meta.route_id == 361 { return json(200, r#"{"marks":[]}"#) }
+    if meta.route_id == 377 { return json(200, r#"{"groups":[]}"#) }
+    if owner.image.is_none() {
+        let missing = builtin_load(config, mut owner)
+        pages.with_mutex { mut p =>
+            for id in missing { p.diagnostics.record(diagnostic_clock(), "built-in extension unavailable", 0, id) }
+        }
+    }
+    let .Some(image) = owner.image.clone() else { return problem(503, "registry-unavailable") }
+    let base = owner.base.clone()
+    provide { BuiltinHost(config, base, image) } { guest_request(req, meta, config, pages, mut owner.tickets) }
+}

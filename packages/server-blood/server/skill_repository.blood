@@ -1,0 +1,682 @@
+namespace server
+
+// Reads a skill repository for catalog/source, scan and install. The download
+// lives in a private folder and is removed with the request. Content is only
+// ever copied as text: no checkout, hook, submodule or program from it runs.
+
+priv fn skill_repository_route(route: u32) -> bool { route >= 1672 && route <= 1674 }
+
+priv const SKILL_TEMP: str = "openchamber-skills-"
+// How much one request may read from the downloaded files, counted in largest
+// files of 32 MiB. A scan keeps every description in memory until it answers.
+priv const SCAN_FILES: u64 = 2
+priv const INSTALL_FILES: u64 = 8
+
+// system: no identity was chosen. Such a read may follow a renamed repository
+// and uses the proxy, as web does. proxy is empty for the launch environment.
+priv struct SkillAccount { user: str = "", token: str = "", proxy: str = "", system: bool = true }
+
+// The request must end: no time is left, or its files are too large together.
+priv struct SkillStop { reason: str }
+
+priv struct SkillDownload {
+    handle: u64
+    root: str
+    folder: str
+    entries: Vec<ocskills.TreeEntry>
+}
+
+priv fn skill_failure(status: u64, kind: str, message: str) -> http.Response {
+    catalog_reply(ocskills.catalog_error(status, kind, message))
+}
+
+// A failed download is 400 for scan and install and 500 for a saved catalog, as in web.
+priv fn skill_rejected(move answer: http.Response) -> http.Response {
+    if answer.status == 500 { answer.status = 400 }
+    answer
+}
+
+priv fn skill_denied(config: Access, message: str) -> http.Response needs { std.sys.Fs, std.os.Libc } {
+    let raw: Option<str> = .None
+    if agent_file("${config.profile.path}/git-identities.json") is .Some(file) { raw = file.raw.clone() }
+    catalog_reply(ocskills.identity_error(message, raw))
+}
+
+// The web server holds the same lock for a moment while it saves an account.
+priv fn skill_accounts(config: Access, name: str) -> std.json.Value needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    for _ in 0..40 {
+        if repo_missing("${config.profile.path}/$name.lock") { break }
+        std.sys.Clock.sleep(std.time.Duration { ns: 50000000 })
+    }
+    card_file(config, name) ?? .Null
+}
+
+// One saved account, matched by its ID. The caller checks where it may be used.
+priv fn skill_account(doc: std.json.Value, provider: str, instance: str, id: str, now: u64) -> Option<SkillAccount> {
+    let gh = provider == "github"
+    let space = std.json.Value.Null
+    let instances = doc.get("instances") ?? .Null
+    if doc.get_view("providers").is_some() { instances = ((doc.get("providers") ?? .Null).get(provider) ?? .Null).get("instances") ?? .Null }
+    if gh && instances.is_null() && (doc.get("version") ?? .Null).as_u64() == .Some(2) && instance == "github.com" { space = doc.clone() }
+    else { space = instances.get(instance) ?? .Null }
+    let rows = space.get("credentials") ?? return .None
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return .None
+        if field_text(row, "credentialId") != id { continue }
+        let who = row.get("user") ?? return .None
+        let uid = (who.get("id") ?? .Null).as_u64() ?? return .None
+        let token = field_text(row, if gh { "accessToken" } else { "token" })
+        if field_text(row, "status") != "valid" || fetch_revision(row).is_none() || token.is_empty() || token.len() > 4096 ||
+            field_text(row, "providerUserId") != "$instance#$uid" { return .None }
+        if (row.get("expiresAt") ?? .Null).as_u64() is .Some(expires) { if expires <= now { return .None } }
+        for c in token.chars() { if c <= 32 || c >= 127 { return .None } }
+        let user = match provider {
+            "github" => "x-access-token",
+            "gitlab" => "oauth2",
+            _ => field_text(who, "login"),
+        }
+        if user.is_empty() || user.contains(":") { return .None }
+        for c in user.chars() { if c <= 32 || c >= 127 { return .None } }
+        return .Some(SkillAccount { user, token, system: false })
+    }
+    .None
+}
+
+priv fn skill_instance(provider: str, instance: str) -> str {
+    if provider != "github" { return std.text.ascii_lower_str(instance) }
+    if instance == "github.com" || (instance.ends_with(".ghe.com") && instance.split(".").len() == 3) { return "https://$instance" }
+    ""
+}
+
+// The saved proxy. Enterprise mode leaves the one from the launch environment.
+priv fn skill_proxy(config: Access, env: occapabilities.PolicyEnv, mut reader: ocsettings.Reader) -> str
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    if env.policy().enterpriseMode { return "" }
+    let snapshot = reader.read(ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() })
+    field_text(std.json.Value.parse(snapshot.json) ?? .Null, "outboundProxyUrl")
+}
+
+// A chosen identity is used or refused. It never turns into an anonymous read.
+priv fn skill_identity(config: Access, identity: std.json.Value, source: str, proxy: str) -> SkillAccount
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { http.Response } {
+    if !catalog_truthy(identity) || identity.as_str() == .Some("global") { return SkillAccount { proxy: proxy.clone() } }
+    let unavailable = "Selected Git identity is unavailable"
+    let .Some(file) = agent_file("${config.profile.path}/git-identities.json") else { fail skill_failure(500, "unknown", "Git identity profile store is invalid") }
+    let raw = file.raw ?? fail skill_denied(config, unavailable)
+    if ocskills.identities(.Some(raw.clone())).is_none() { fail skill_failure(500, "unknown", "Git identity profile store is invalid") }
+    let profiles = (std.json.Value.parse(raw) ?? .Null).get("profiles") ?? .Null
+    let profile = std.json.Value.Null
+    for i in 0..profiles.len() {
+        let row = profiles.at(i) ?? .Null
+        if (row.get("id") ?? .Null) == identity { profile = row.clone() }
+    }
+    if profile.is_null() { fail skill_denied(config, unavailable) }
+    let mode = profile.get("transport") ?? .Null
+    let transport = if mode.is_null() { "system" } else { mode.as_str() ?? "" }
+    if transport == "system" { return SkillAccount { proxy: proxy.clone() } }
+    if transport == "anonymous" { return SkillAccount { system: false } }
+    // The caller reports an address that cannot be read. It never reaches the network.
+    let parsed: Option<ocskills.Repository> = try ocskills.repository(source)
+    let .Some(repo) = parsed else { return SkillAccount { proxy: proxy.clone() } }
+    if transport == "ssh" && !field_text(profile, "sshCredentialId").is_empty() {
+        fail skill_failure(501, "networkError", "This server cannot use SSH Git identities yet")
+    }
+    let account = profile.get("account") ?? .Null
+    let provider = field_text(account, "provider")
+    let known: Vec<str> = ["github", "gitlab", "gitea", "forgejo", "gerrit"]
+    if transport != "account" || !known.contains(provider) { fail skill_denied(config, unavailable) }
+    let instance = field_text(account, "instance")
+    let id = field_text(account, "accountId")
+    let found: Option<SkillAccount> = .None
+    let now = machine_time()
+    if id.is_empty() || instance.is_empty() { fail skill_denied(config, unavailable) }
+    found = skill_account(skill_accounts(config, "source-control-auth.json"), provider, instance, id, now)
+    if found.is_none() && provider == "github" { found = skill_account(skill_accounts(config, "github-auth.json"), provider, instance, id, now) }
+    let .Some(use) = found else { fail skill_denied(config, unavailable) }
+    let host = std.text.ascii_lower_str(repo.host)
+    if host.ends_with(":443") { host = host[0..host.len() - 4].clone() }
+    if skill_instance(provider, instance) != "https://$host" { fail skill_denied(config, "Authentication required to access this repository") }
+    use.clone()
+}
+
+priv fn catalog_truthy(value: std.json.Value) -> bool {
+    !(value.is_null() || value == .Bool(false) || value.as_str() == .Some("") || value.as_f64() == .Some(0.0))
+}
+
+priv fn skill_sweep(dir: std.os.DirFd, now: u64) needs { std.os.Libc } {
+    let uid = std.os.current_euid() ?? return
+    let entries = dir.list_dir() ?? return
+    for entry in entries {
+        if !entry.name.starts_with(SKILL_TEMP) { continue }
+        let st = dir.fstatat(entry.name, std.os.AT_SYMLINK_NOFOLLOW) ?? continue
+        if std.sys.stat_meta(st).kind != .Dir || std.sys.stat_uid(st) != uid { continue }
+        let changed = (std.sys.stat_meta(st).modified.ns / 1000000).to_u64()
+        if changed + 3600000 < now { dir.remove_tree_at_bytes(std.bytes.of_str(entry.name)) ?? () }
+    }
+}
+
+priv fn skill_parent_dir(root: str) -> std.os.DirFd needs { std.os.Libc } fails { std.os.Errno } {
+    if std.os.target() is .Windows { return ocdirlock.descend(root)? }
+    // On macOS /tmp itself is a symlink.
+    std.os.DirFd.open_dir(root)?
+}
+
+priv fn skill_drop(folder: str, root: str = "/tmp") needs { std.os.Libc } {
+    let dir = skill_parent_dir(root) ?? return
+    defer dir.close_quiet()
+    dir.remove_tree_at_bytes(std.bytes.of_str(folder)) ?? ()
+}
+
+// How often a request looks whether its download has ended. A native call that
+// waits keeps its thread's turn, and on one CPU that is the only turn: every
+// task not started yet would wait too. A sleep gives the turn away.
+priv const NATIVE_WAIT: std.time.Duration = std.time.Duration { ns: 5000000 }
+
+// job 0 did not start.
+priv fn skill_wait(job: u64) -> i64 needs { FetchNative, std.sys.Clock } {
+    if job == 0 { return -1 }
+    while FetchNative.skill_done(job) == 0 { std.sys.Clock.sleep(NATIVE_WAIT) }
+    FetchNative.skill_result(job)
+}
+
+priv fn skill_open(repo: ocskills.Repository, account: SkillAccount, path: str, seconds: u64, files: u64, commit: str) -> i64
+    needs { FetchNative, std.sys.Clock } {
+    provide { std.mem.Arena } {
+        let dir = std.ffi.CStr.from_str(path) ?? return -1
+        let url = std.ffi.CStr.from_str(repo.address()) ?? return -1
+        let user = std.ffi.CStr.from_str(account.user) ?? return -1
+        let token = std.ffi.CStr.from_str(account.token) ?? return -1
+        let proxy = std.ffi.CStr.from_str(account.proxy) ?? return -1
+        let branch = std.ffi.CStr.from_str(repo.branch) ?? return -1
+        let wanted = std.ffi.CStr.from_str(commit) ?? return -1
+        skill_wait(FetchNative.skill_open(dir, url, user, token, proxy, branch, wanted, if account.system { 1 } else { 0 }, seconds, files))
+    }
+}
+
+// handle 0 is a repository without a commit. Always call skill_close.
+// commit is read instead of the branch when it is given.
+priv fn skill_download(config: Access, repo: ocskills.Repository, account: SkillAccount, purpose: str, seconds: u64, files: u64, commit: str = "") -> SkillDownload
+    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { http.Response } {
+    let failed = skill_failure(500, "networkError", "Failed to clone repository")
+    // Credentials in the address would bypass the saved accounts.
+    if repo.host.contains("@") { fail skill_denied(config, "Authentication required to access this repository") }
+    let seed = std.enc.hex_str(std.sys.Random.bytes(12) ?? fail failed)
+    let folder = "$SKILL_TEMP$purpose-$seed"
+    let root = if std.os.target() is .Windows { ocdirlock.temporary() } else { "/tmp" }
+    if root.is_empty() { fail failed }
+    {
+        let dir = skill_parent_dir(root) ?? fail failed
+        defer dir.close_quiet()
+        skill_sweep(dir, machine_time())
+        ocdirlock.make_private(dir, folder) ?? fail failed
+    }
+    let handle = skill_open(repo, account, "$root/$folder", seconds, files, commit)
+    if handle < 0 {
+        skill_drop(folder, root)
+        if handle == -2 { fail skill_denied(config, "Authentication required to access this repository") }
+        if handle == -3 { fail skill_failure(500, "networkError", "Remote branch ${repo.branch} not found in upstream origin") }
+        fail failed
+    }
+    let result = SkillDownload { handle: handle.to_u64(), root, folder, entries: [] }
+    if handle == 0 { return result }
+    let none = std.bytes.Bytes.new()
+    let size = FetchNative.skill_list(result.handle, mut none.slice_mut(0, 0))
+    if size < 0 { skill_close(result); fail failed }
+    let raw = std.bytes.Bytes.zeroed(size.to_u64())
+    if size > 0 && FetchNative.skill_list(result.handle, mut raw.slice_mut(0, size.to_u64())) != size { skill_close(result); fail failed }
+    result.entries = ocskills.tree_entries(raw.view_of())
+    result
+}
+
+priv fn skill_close(d: SkillDownload) needs { FetchNative, std.os.Libc } {
+    if d.handle != 0 { FetchNative.skill_close(d.handle) }
+    skill_drop(d.folder, d.root)
+}
+
+// Ask once for every file that will be read, with the attributes that shape it.
+priv fn skill_need(config: Access, d: SkillDownload, wanted: Vec<str>) needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { http.Response } {
+    let seen: Set<str> = Set.new()
+    for oid in wanted { let _ = seen.insert(oid.clone()) }
+    if seen.is_empty() { return }
+    for entry in d.entries {
+        if (entry.path == ".gitattributes" || entry.path.ends_with("/.gitattributes")) && entry.mode.starts_with("100") { let _ = seen.insert(entry.oid.clone()) }
+    }
+    let names: Vec<str> = []
+    for oid in seen.items_view() { names.push(oid.clone()) }
+    let state = provide { std.mem.Arena } {
+        skill_wait(FetchNative.skill_need(d.handle, std.ffi.CStr.from_str(std.text.join(names, " ")) ?? fail skill_failure(500, "networkError", "Failed to clone repository")))
+    }
+    if state == -2 { fail skill_denied(config, "Authentication required to access this repository") }
+    if state != 0 { fail skill_failure(500, "networkError", "Failed to clone repository") }
+}
+
+// .None: this file cannot be read. The others still can.
+priv fn skill_blob(d: SkillDownload, oid: str, path: str) -> Option<std.bytes.Bytes> needs { FetchNative } fails { SkillStop } {
+    provide { std.mem.Arena } {
+        let id = std.ffi.CStr.from_str(oid) ?? return .None
+        let name = std.ffi.CStr.from_str(path) ?? return .None
+        let none = std.bytes.Bytes.new()
+        let size = FetchNative.skill_blob(d.handle, id, name, mut none.slice_mut(0, 0))
+        if size == -2 { fail SkillStop { reason: "The download did not finish in time" } }
+        if size == -3 { fail SkillStop { reason: "The skill files are too large together" } }
+        if size < 0 { return .None }
+        let data = std.bytes.Bytes.zeroed(size.to_u64())
+        if size > 0 && FetchNative.skill_blob(d.handle, id, name, mut data.slice_mut(0, size.to_u64())) != size { return .None }
+        .Some(move data)
+    }
+}
+
+priv fn skill_scan(config: Access, d: SkillDownload, source: str, subpath: str) -> Vec<std.json.Value>
+    needs { FetchNative, ModelCollation, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { http.Response } {
+    let found = ocskills.skill_folders(d.entries, subpath)
+    let dirs: Vec<str> = []
+    let wanted: Vec<str> = []
+    for item in found {
+        dirs.push(item.dir.clone())
+        if item.readable() { wanted.push(item.oid.clone()) }
+    }
+    skill_need(config, d, wanted)?
+    let refusals = ocskills.Refusals.new(d.entries, dirs)
+    let rows: Vec<(str, u64, std.json.Value)> = []
+    for i in 0..found.len() {
+        let item = found[i].clone()
+        let content: Option<str> = .None
+        if item.readable() {
+            let data = skill_blob(d, item.oid, item.path) catch { SkillStop { reason } => fail skill_failure(500, "networkError", reason) }
+            if data is .Some(bytes) { content = .Some(std.text.from_utf8_lossy(bytes)) }
+        }
+        rows.push((item.name.clone(), i, ocskills.scan_item(item, refusals, content, source, subpath)))
+    }
+    rows.sort_by { a, b =>
+        let order = ModelCollation.compare(a.0, b.0)
+        if order == 0 { a.1.cmp(b.1) } else if order == 2 { a.0.cmp(b.0) } else { order.cmp(0) }
+    }
+    let items: Vec<std.json.Value> = []
+    for row in rows { items.push(row.2.clone()) }
+    items
+}
+
+priv fn skill_read_scan(config: Access, repo: ocskills.Repository, account: SkillAccount, source: str, subpath: str) -> Vec<std.json.Value>
+    needs { FetchNative, ModelCollation, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { http.Response } {
+    let download = skill_download(config, repo, account, "scan", 60, SCAN_FILES)?
+    defer skill_close(download)
+    if download.handle == 0 { return [] }
+    skill_scan(config, download, source, subpath)?
+}
+
+priv fn skill_scan_request(config: Access, body: std.json.Value, proxy: str) -> http.Response
+    needs { FetchNative, ModelCollation, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let source = field_text(body, "source")
+    let account = skill_identity(config, body.get("gitIdentityId") ?? .Null, source, proxy) catch { answer => return answer }
+    let repo = ocskills.repository(source) catch { reason => return skill_failure(400, "invalidSource", reason.message(source)) }
+    let chosen = field_text(body, "subpath")
+    let subpath = if chosen.is_empty() { repo.subpath.clone() } else { chosen }
+    let items = skill_read_scan(config, repo, account, source, subpath) catch { answer => return skill_rejected(answer) }
+    json(200, "{\"ok\":true,\"items\":${std.json.encode(items)}}")
+}
+
+priv fn skill_stored(config: Access, name: str) -> str needs { std.os.Libc } {
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return ""
+    defer dir.close_quiet()
+    if !writer_dir(config, dir) { return "" }
+    result_raw(dir, name) ?? ""
+}
+
+// Another request can save its scan between the read and the write.
+priv fn skill_cache(config: Access, key: str, scan: std.json.Value) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let name = "skills-catalog-cache.json"
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return
+    defer dir.close_quiet()
+    if !writer_dir(config, dir) { return }
+    for _ in 0..3 {
+        let raw = result_raw(dir, name) ?? return
+        if checkpoint(dir, config, name, raw, ocskills.cache_scan(raw, key, scan, machine_time())) { return }
+    }
+}
+
+priv fn skill_folder(config: Access, dir: str, scope: str, source: str) -> str {
+    let leaf = if source == "opencode" { ".opencode/skills" } else { ".$source/skills" }
+    if scope == "project" { return if dir.is_empty() { "" } else { "$dir/$leaf" } }
+    if source == "opencode" { "${config.options.global_dirs[0]}/skills" } else { "${config.options.home}/$leaf" }
+}
+
+// .None: no marker. .Some(""): it cannot be read safely.
+priv fn skill_marker(folder: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let path = "$folder/.openchamber-installed"
+    let st = std.os.lstat(path) catch { std.os.Errno { code } => return if code == std.os.ENOENT || code == std.os.ENOTDIR { .None } else { .Some("") } }
+    if std.sys.stat_meta(st).kind != .File { return .Some("") }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 64) ?? return .Some("")
+    .Some(bytes.to_str() ?? "")
+}
+
+priv fn skill_installed(config: Access, dir: str, records: Vec<std.json.Value>, known: bool, name: str, discovered: bool) -> std.json.Value
+    needs { std.sys.Fs, std.os.Libc } {
+    let result = std.json.object()
+    let matches: Vec<std.json.Value> = []
+    let unreadable = false
+    let legacy = !known
+    if !name.is_empty() && name != "." && name != ".." && !name.contains("\\") && !name.contains(":") {
+        for row in records {
+            let id = field_text(row, "installationId")
+            if id.is_empty() { legacy = true; continue }
+            let scope = field_text(row, "scope")
+            let source = field_text(row, "source")
+            if (scope != "user" && scope != "project") || (source != "opencode" && source != "agents" && source != "claude") { continue }
+            if scope == "project" && (dir.is_empty() || field_text(row, "directory") != dir) { continue }
+            let marker = skill_marker("${skill_folder(config, dir, scope, source)}/$name") ?? continue
+            if marker.is_empty() { unreadable = true } else if marker == id { matches.push(row.clone()) }
+        }
+    } else { legacy = false }
+    if matches.len() == 1 && !unreadable {
+        result.push("isInstalled", .Bool(true))
+        for key in ["scope", "source", "installationId"] { result.push(key, .Str(field_text(matches[0], key))) }
+        return result.finish()
+    }
+    result.push("isInstalled", .Bool(unreadable || !matches.is_empty() || (discovered && legacy)))
+    result.finish()
+}
+
+priv fn skill_names(config: Access, dir: str) -> Set<str> needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { http.Response } {
+    let paths = skill_paths(config, dir, false)?
+    let reader = ocskills.Reader.new()
+    let request = reader.begin(paths)
+    let listed = reader.list(request, skill_upstream(config, false), std.sys.Clock.now() / 1000000)
+    if listed.status != 200 { fail skill_failure(500, "unknown", "Failed to list skills") }
+    let names: Set<str> = Set.new()
+    let rows = (std.json.Value.parse(listed.json) ?? .Null).get("skills") ?? .Null
+    for i in 0..rows.len() { let _ = names.insert(field_text(rows.at(i) ?? .Null, "name")) }
+    names
+}
+
+priv fn skill_source_request(config: Access, dir: str, entry: ocskills.CatalogSource, id: str, refresh: bool, proxy: str) -> http.Response
+    needs { http.Client, FetchNative, ModelCollation, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let names = skill_names(config, dir) catch { answer => return answer }
+    let repo = ocskills.repository(entry.source) catch { reason => return skill_failure(400, "invalidSource", reason.message(entry.source)) }
+    let subpath = if entry.subpath.is_empty() { repo.subpath.clone() } else { entry.subpath.clone() }
+    let account = skill_identity(config, .Str(entry.identity.clone()), entry.source, proxy) catch { answer => return answer }
+    let key = ocskills.cache_key(repo, subpath, entry.identity)
+    let saved: Option<std.json.Value> = .None
+    if !refresh { saved = ocskills.cached_scan(skill_stored(config, "skills-catalog-cache.json"), key, machine_time()) }
+    let scan = std.json.Value.Null
+    if saved is .Some(value) { scan = value.clone() } else {
+        let items = skill_read_scan(config, repo, account, entry.source, subpath) catch { answer => return answer }
+        scan = ocskills.scan_result(repo, subpath, items)
+        skill_cache(config, key, scan)
+    }
+    let records = ocskills.installed_sources(skill_stored(config, "skills-installed-sources.json")) ?? []
+    let known: Set<str> = Set.new()
+    for row in records { let _ = known.insert(field_text(row, "skillName").trim()) }
+    let items = scan.get("items") ?? .Null
+    let rows: Vec<str> = []
+    for i in 0..items.len() {
+        let item = items.at(i) ?? .Null
+        let name = field_text(item, "skillName")
+        if ocskills.excluded_skill(id, name) { continue }
+        let row = std.json.object()
+        row.push("sourceId", .Str(id.clone()))
+        if item is .Object { keys, .. } { for k in 0..keys.len() { row.push(keys.get(k).clone(), item.get(keys.get(k)) ?? .Null) } }
+        if !entry.identity.is_empty() { row.push("gitIdentityId", .Str(entry.identity.clone())) }
+        let same = ocskills.catalog_records(records, name, id, field_text(item, "skillDir"), entry.source)
+        row.push("installed", skill_installed(config, dir, same, known.contains(name), name, names.contains(name)))
+        rows.push(row.finish().encode())
+    }
+    json(200, "{\"ok\":true,\"items\":[${std.text.join(rows, ",")}]}")
+}
+
+// Create missing folders one at a time. A project never leads outside itself.
+// Skill edits refuse folders and files that a group can write, so an install under
+// umask 002 leaves that permission out. A stricter umask still applies.
+priv fn skill_parent(config: Access, base: str, leaf: str, project: bool, create: bool) -> Option<str>
+    needs { std.sys.Fs, std.os.Libc } {
+    let path = std.sys.Fs.resolve(base) ?? base.clone()
+    if project && path != config.root { return .None }
+    let missing = false
+    for part in leaf.split("/") {
+        if part.is_empty() { continue }
+        let next = "$path/$part"
+        if missing || repo_missing(next) {
+            if !create { missing = true; path = next; continue }
+            let dir = std.os.DirFd.open_dir_nofollow(path) ?? return .None
+            defer dir.close_quiet()
+            dir.mkdir_at_bytes(std.bytes.of_str(part), 0o755) catch { std.os.Errno { code } => { if code != std.os.EEXIST { return .None } } }
+        }
+        path = std.sys.Fs.resolve(next) ?? return .None
+        if project && !path.starts_with("${config.root}/") { return .None }
+    }
+    .Some(path)
+}
+
+priv fn skill_write(d: SkillDownload, dir: str, root: std.os.DirFd) -> Vec<ocskills.Installed>
+    needs { FetchNative, std.os.Libc } fails { std.os.Errno, SkillStop } {
+    let files: Vec<ocskills.Installed> = []
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+    for entry in d.entries {
+        if !entry.path.starts_with("$dir/") { continue }
+        let relative = entry.path[dir.len() + 1..entry.path.len()].clone()
+        if relative == ".openchamber-installed" { continue }
+        let parts = relative.split("/")
+        let name = parts.pop() ?? continue
+        let here = root.open_dir_at_nofollow(".")?
+        defer here.close_quiet()
+        for part in parts {
+            here.mkdir_at_bytes(std.bytes.of_str(part), 0o755) catch { std.os.Errno { code } => { if code != std.os.EEXIST { fail std.os.Errno { code } } } }
+            std.os.DirFd.close_quiet(std.mem.replace(mut here, here.open_dir_at_nofollow(part)?))
+        }
+        // A submodule is an empty folder, as after a checkout without submodules.
+        if entry.mode == "160000" { here.mkdir_at_bytes(std.bytes.of_str(name), 0o755)?; continue }
+        let .Some(data) = skill_blob(d, entry.oid, entry.path)? else { fail std.os.Errno { code: std.os.EIO } }
+        let fd = here.open_at_bytes(std.bytes.of_str(name), flags, if entry.mode == "100755" { 0o755 } else { 0o644 })?
+        defer std.os.close_quiet(move fd)
+        std.os.write_all(fd, data.view_of())?
+        files.push(ocskills.Installed { path: relative, executable: (std.sys.stat_mode(fd.fstat()?) & 0o111).to_u64(), digest: std.enc.hex_32(std.crypto.sha256(data.view_of())) })
+    }
+    files
+}
+
+priv struct SkillChoice {
+    scope: str
+    target: str
+    dir: str
+    source: std.json.Value
+    source_id: str
+    policy: str
+    decisions: std.json.Value
+}
+
+priv fn SkillChoice.decision(c: SkillChoice, name: str) -> str {
+    let value = c.decisions.get(name) ?? .Null
+    if !catalog_truthy(value) { return "" }
+    value.as_str() ?? "other"
+}
+
+priv fn skill_exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+// Stage beside the target, then swap by rename. live is asked right before the swap,
+// since the download can outlive what allowed it. Any failure puts the earlier copy back.
+priv fn skill_put(d: SkillDownload, plan: ocskills.Plan, choice: SkillChoice, commit: str, parent: std.os.DirFd, folder: str,
+    exists: bool, config: Access, live: () -> bool) -> Result<std.json.Value, str>
+    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    let failed = "Failed to copy skill files"
+    let seed = std.enc.hex_str(std.sys.Random.bytes(8) ?? return .Err(failed))
+    let staging = ".skill-install-$seed"
+    let name = std.bytes.of_str(plan.name)
+    parent.mkdir_at_bytes(std.bytes.of_str(staging), 0o700) ?? return .Err(failed)
+    let keep = false
+    defer { if !keep { parent.remove_tree_at_bytes(std.bytes.of_str(staging)) ?? () } }
+    let stage = parent.open_dir_at_nofollow(staging) ?? return .Err(failed)
+    defer stage.close_quiet()
+    stage.mkdir_at_bytes(std.bytes.of_str("next"), 0o755) ?? return .Err(failed)
+    let id = (std.Uuid.v4() ?? return .Err(failed)).text()
+    let digest = {
+        let next = stage.open_dir_at_nofollow("next") ?? return .Err(failed)
+        defer next.close_quiet()
+        let files = skill_write(d, plan.dir, next) catch {
+            SkillStop { reason } => return .Err(reason),
+            std.os.Errno { code } => { let reason = std.os.Errno { code }; return .Err("${reason.name()}: ${reason.message()}") },
+        }
+        let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+        let fd = next.open_at_bytes(std.bytes.of_str(".openchamber-installed"), flags, 0o600) ?? return .Err(failed)
+        defer std.os.close_quiet(move fd)
+        std.os.write_all(fd, id) ?? return .Err(failed)
+        files.push(ocskills.Installed { path: ".openchamber-installed", executable: 0, digest: std.enc.hex_32(std.crypto.sha256(id)) })
+        std.enc.hex_32(std.crypto.sha256(ocskills.installed_text(mut files)))
+    }
+    let row = std.json.object()
+    for (key, value) in [("skillName", plan.name.clone()), ("skillDir", plan.dir.clone()), ("scope", choice.scope.clone()),
+        ("source", choice.target.clone()), ("commit", commit.clone()), ("installationId", id.clone()), ("contentDigest", digest)] { row.push(key, .Str(value.clone())) }
+    let entry = row.finish()
+    let record = std.json.object()
+    if entry is .Object { keys, .. } { for i in 0..keys.len() { record.push(keys.get(i).clone(), entry.get(keys.get(i)) ?? .Null) } }
+    if choice.scope == "project" { record.push("directory", .Str(choice.dir.clone())) }
+    record.push("sourceId", .Str(choice.source_id.clone()))
+    record.push("sourceRef", choice.source)
+
+    let profile = std.os.DirFd.open_dir(config.profile.path) ?? return .Err(failed)
+    defer profile.close_quiet()
+    let file = "skills-installed-sources.json"
+    if !live() || !writer_dir(config, profile) { return .Err("Access changed during the download") }
+    if exists && choice.decision(plan.name) != "overwrite" && !(choice.decision(plan.name).is_empty() && choice.policy == "overwriteAll") {
+        return .Err("Skill directory already exists")
+    }
+    if !exists && !repo_missing("$folder/${plan.name}") { return .Err("Skill directory appeared during checkout") }
+    let saved = false
+    let published = false
+    let reason = ""
+    if exists {
+        if (try parent.rename_at_bytes(name, stage, std.bytes.of_str("previous"))).is_ok() { saved = true } else { reason = "The installed skill could not be moved" }
+    }
+    if reason.is_empty() {
+        if (try stage.rename_at_bytes(std.bytes.of_str("next"), parent, name)).is_ok() { published = true } else { reason = "The new skill could not be put in place" }
+    }
+    if reason.is_empty() {
+        match result_raw(profile, file) {
+            .None => { reason = "Invalid installed skill provenance" },
+            .Some(raw) => {
+                if ocskills.installed_sources(raw) is .Some(rows) {
+                    if !checkpoint(profile, config, file, raw, ocskills.record_source(rows, record.finish())) { reason = "Failed to save the installed skill record" }
+                } else { reason = "Invalid installed skill provenance" }
+            },
+        }
+    }
+    if reason.is_empty() { return .Ok(entry) }
+    if published {
+        if (try parent.rename_at_bytes(name, stage, std.bytes.of_str("next"))).is_err() {
+            keep = saved
+            let more = if saved { ", and the installed skill is kept in $folder/$staging/previous" } else { "" }
+            return .Err("$reason. The new copy could not be taken back; it stays in $folder/${plan.name}$more")
+        }
+    }
+    if saved && (try stage.rename_at_bytes(std.bytes.of_str("previous"), parent, name)).is_err() {
+        keep = true
+        return .Err("$reason. The installed skill could not be put back; it is kept in $folder/$staging/previous")
+    }
+    .Err(reason)
+}
+
+priv fn skill_files(d: SkillDownload, plans: Vec<ocskills.Plan>, refusals: ocskills.Refusals) -> Vec<str> {
+    let wanted: Vec<str> = []
+    for plan in plans {
+        if plan.skipped(refusals).is_some() { continue }
+        for entry in d.entries {
+            if entry.mode.starts_with("100") && entry.path.starts_with("${plan.dir}/") { wanted.push(entry.oid.clone()) }
+        }
+    }
+    wanted
+}
+
+priv fn skill_install_request(config: Access, dir: str, body: std.json.Value, proxy: str, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<u64>, skills: std.sync.Shared<std.sync.Mutex<Skills>>) -> http.Response
+    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let source = field_text(body, "source")
+    let scope = field_text(body, "scope")
+    if scope == "project" && dir.is_empty() { return skill_failure(400, "invalidSource", "Project installs require a directory parameter") }
+    let account = skill_identity(config, body.get("gitIdentityId") ?? .Null, source, proxy) catch { answer => return answer }
+    let message = catalog_install_error(body, dir)
+    if !message.is_empty() { return skill_failure(400, "invalidSource", message) }
+    let repo = ocskills.repository(source) catch { reason => return skill_failure(400, "invalidSource", reason.message(source)) }
+    let .Some(plans) = ocskills.plans(body.get("selections") ?? .Null) else { return skill_failure(400, "invalidSource", "Invalid skill repository path") }
+    let target = if field_text(body, "targetSource") == "agents" { "agents" } else { "opencode" }
+    let project = scope == "project"
+    let base = if project { dir.clone() } else if target == "agents" { config.options.home.clone() } else { config.options.global_dirs[0].clone() }
+    let leaf = if !project && target == "opencode" { "skills" } else { ".$target/skills" }
+    let .Some(place) = skill_parent(config, base, leaf, project, false) else { return skill_failure(400, "invalidSource", "The skills folder is outside the project") }
+    let choice = SkillChoice { scope, target, dir: dir.clone(), source: body.get("source") ?? .Null, source_id: field_text(body, "sourceId").trim(),
+        policy: field_text(body, "conflictPolicy"), decisions: body.get("conflictDecisions") ?? .Null }
+    if choice.source_id.is_empty() { choice.source_id = "direct" }
+    let auto = choice.policy == "skipAll" || choice.policy == "overwriteAll"
+    let conflicts: Vec<str> = []
+    for plan in plans {
+        if !plan.valid || plan.repeated || auto || !choice.decision(plan.name).is_empty() || !skill_exists("$place/${plan.name}") { continue }
+        conflicts.push("{\"skillName\":${std.json.encode(plan.name)},\"scope\":\"${choice.scope}\",\"source\":\"${choice.target}\"}")
+    }
+    if !conflicts.is_empty() {
+        return json(409, "{\"ok\":false,\"error\":{\"kind\":\"conflicts\",\"message\":\"Some skills already exist in the selected scope\",\"conflicts\":[${std.text.join(conflicts, ",")}]}}")
+    }
+    let download = skill_download(config, repo, account, "install", 90, INSTALL_FILES) catch { answer => return skill_rejected(answer) }
+    defer skill_close(download)
+    let bytes = std.bytes.Bytes.zeroed(40)
+    if download.handle == 0 || FetchNative.skill_commit(download.handle, mut bytes.slice_mut(0, 40)) != 0 {
+        return skill_failure(400, "unknown", "Could not verify the skill commit")
+    }
+    let commit = bytes.to_str() ?? return skill_failure(400, "unknown", "Could not verify the skill commit")
+    let dirs: Vec<str> = []
+    for plan in plans { dirs.push(plan.dir.clone()) }
+    let refusals = ocskills.Refusals.new(download.entries, dirs)
+    skill_need(config, download, skill_files(download, plans, refusals)) catch { answer => return skill_rejected(answer) }
+    let installed: Vec<std.json.Value> = []
+    let skipped: Vec<str> = []
+    // Other changes of skills and settings wait only for the copy, not for the download.
+    writes.with { mut _guard =>
+        for plan in plans {
+            let reason = ""
+            if plan.skipped(refusals) is .Some(text) { reason = text.clone() } else {
+                let parent_path = skill_parent(config, base, leaf, project, true) ?? ""
+                let exists = skill_exists("$parent_path/${plan.name}")
+                let decision = choice.decision(plan.name)
+                if parent_path.is_empty() { reason = "The skills folder is not available" }
+                else if exists && (decision == "skip" || (decision.is_empty() && choice.policy == "skipAll")) { reason = "Already installed (skipped)" }
+                else {
+                    match (try std.os.DirFd.open_dir_nofollow(parent_path)) {
+                        .Err(_) => { reason = "The skills folder is not available" },
+                        .Ok(parent) => {
+                            defer parent.close_quiet()
+                            let result = skill_put(download, plan, choice, commit, parent, parent_path, exists, config) { => agent_live(config, meta, pages) }
+                            match result {
+                                .Ok(entry) => installed.push(entry.clone()),
+                                .Err(text) => { reason = text.clone() },
+                            }
+                        },
+                    }
+                }
+            }
+            if !reason.is_empty() { skipped.push("{\"skillName\":${std.json.encode(plan.name)},\"reason\":${std.json.encode(reason)}}") }
+        }
+    }
+    let tail = if installed.is_empty() { "\"requiresReload\":false,\"message\":\"No skills were installed\"" }
+        else { "\"success\":true,\"message\":\"Skills installed successfully.\"" }
+    if !installed.is_empty() { skills.with_mutex { mut s => s.reader.invalidate() } }
+    json(200, "{\"ok\":true,\"installed\":${std.json.encode(installed)},\"skipped\":[${std.text.join(skipped, ",")}],$tail}")
+}
+
+priv fn skill_repository_request(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<u64>, reader: std.sync.Mutex<ocsettings.Reader>,
+    skills: std.sync.Shared<std.sync.Mutex<Skills>>) -> http.Response
+    needs { http.Client, FetchNative, ModelCollation, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let call = catalog_open(req, meta, config, pages) catch { answer => return answer }
+    let proxy = reader.with { mut state => skill_proxy(config, call.env, mut state) }
+    if meta.route_id == 1673 { return skill_scan_request(config, call.body, proxy) }
+    if meta.route_id == 1674 { return skill_install_request(config, call.dir, call.body, proxy, meta, pages, writes, skills) }
+    let id = ""
+    let refresh = false
+    for (key, value) in parameters(req) ?? [] {
+        if key == "sourceId" { id = value.clone() }
+        if key == "refresh" { refresh = std.text.ascii_lower_str(value) == "true" }
+    }
+    if id.is_empty() { return skill_failure(400, "invalidSource", "Missing sourceId") }
+    let custom = reader.with { mut state => catalog_custom(config, mut state) }
+    let .Some(rows) = custom else { return skill_failure(500, "unknown", "Failed to read settings") }
+    let .Some(entry) = ocskills.catalog_source(rows, !call.env.hides_skill_catalogs(), id) else {
+        return skill_failure(404, "invalidSource", "Unknown source")
+    }
+    skill_source_request(config, call.dir, entry, id, refresh, proxy)
+}

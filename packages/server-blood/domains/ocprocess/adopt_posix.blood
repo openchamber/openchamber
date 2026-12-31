@@ -1,0 +1,243 @@
+namespace ocprocess
+
+// A server that was killed leaves its OpenCode running. The next server finds it here.
+//
+// Neither a process number nor a port proves anything, both are given out again. The proof is the password:
+// 32 random bytes that only this one launch got. Its hash is written beside the profile's lock before the
+// process starts, and the process itself carries the password in the environment it was started with.
+//
+// A pidfd names one process for good. Everything is read after it is opened. Signals go by number, right after
+// the pidfd said that the process still lives, so the number is still its own.
+
+
+// The same number on x86-64 and arm64.
+priv const PIDFD_OPEN: i64 = 434
+
+// A descriptor that names the process with this number now. -1 where there is none.
+priv fn left_hold(pid: u64) -> i32 needs { Native } {
+    if !(std.os.target() is .Linux) || pid < 2 || pid > 2147483647 { return -1 }
+    Native.syscall(PIDFD_OPEN, pid.to_i64(), 0, 0).to_i32()
+}
+
+priv fn left_close(left: Left) needs { std.os.Libc } {
+    if left.fd >= 0 { std.os.DirFd.close_quiet(std.os.DirFd.from_raw(left.fd)) }
+}
+
+// Waits for the end of the process. True also while nobody has collected it.
+priv fn left_ended(left: Left, wait_ms: i32) -> bool needs { std.os.Libc } {
+    if left.fd < 0 { return true }
+    let batch = std.os.poll_batch(left.fd, std.os.POLLIN)
+    (std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), wait_ms) ?? 0) > 0
+}
+
+priv fn left_signal(left: Left, signal: i32) needs { std.sys.Process, std.os.Libc } {
+    if !left_ended(left, 0) { std.sys.Process.kill(left.pid, signal) ?? () }
+}
+
+priv fn left_end(left: Left, wait_ms: i32) needs { std.sys.Process, std.os.Libc } {
+    if wait_ms > 0 { left_signal(left, std.os.SIGTERM) }
+    if !left_ended(left, wait_ms) {
+        left_signal(left, std.sys.SIGKILL)
+        let _ = left_ended(left, 5000)
+    }
+    left_close(left)
+}
+
+// The commands of an OpenCode share its group. As long as one of them lives, the number of the group is not given
+// to a new process. Should the number be in use after all, the group is somebody else's.
+priv fn left_group(pid: u64) needs { std.sys.Process, std.sys.Fs, std.os.Libc } {
+    if !identity(pid).is_empty() { return }
+    for row in std.sys.Fs.list("/proc") ?? [] {
+        let one = std.num.parse_u64(row.name) ?? continue
+        if one == pid || !proc_uid(one) { continue }
+        let fields = proc_stat(one)
+        if fields.len() > 2 && fields[2] == "$pid" { std.sys.Process.kill(one, std.sys.SIGKILL) ?? () }
+    }
+}
+
+/// Ends the child together with the commands it started. `stop` alone does that only for a child of this server.
+pub fn retire(move c: Child) needs { std.sys.Process, std.sys.Fs, std.os.Libc } {
+    let pid = if c.process.is_empty() && c.left.leads { c.left.pid } else { 0 }
+    stop(move c)
+    if pid != 0 { left_group(pid) }
+}
+
+priv fn proc_stat(pid: u64) -> Vec<str> needs { std.sys.Fs } {
+    let line = std.sys.Fs.read_text("/proc/$pid/stat") ?? return []
+    // The name of the program is in brackets and may contain anything.
+    let parts = line.split(")")
+    parts[parts.len() - 1].trim().split(" ")
+}
+
+/// Names one process of one boot, as web writes it: the boot and the start time. Empty when there is none.
+pub fn identity(pid: u64) -> str needs { std.sys.Fs } {
+    let fields = proc_stat(pid)
+    if fields.len() < 20 || fields[0] == "Z" || fields[0] == "X" { return "" }
+    let boot = (std.sys.Fs.read_text("/proc/sys/kernel/random/boot_id") ?? return "").trim()
+    if boot.is_empty() { return "" }
+    "$boot:${fields[19]}"
+}
+
+/// Ends exactly the process that `known`, from `identity`, names. False when it still works.
+pub fn end_known(pid: u64, known: str) -> bool needs { Native, std.sys.Process, std.sys.Fs, std.os.Libc } {
+    if known.is_empty() || identity(pid) != known { return true }
+    let left = Left { pid, fd: left_hold(pid) }
+    if left.fd < 0 { return identity(pid) != known }
+    if identity(pid) != known { left_close(left); return true }
+    let leads = proc_group(pid)
+    left_end(left, 2000)
+    if identity(pid) == known { return false }
+    if leads { left_group(pid) }
+    true
+}
+
+priv fn proc_group(pid: u64) -> bool needs { std.sys.Fs } {
+    let fields = proc_stat(pid)
+    fields.len() > 2 && fields[2] == "$pid"
+}
+
+priv fn proc_words(pid: u64, name: str) -> Vec<str> needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read("/proc/$pid/$name") ?? return []
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..raw.len() {
+        if raw[i] != 0 { continue }
+        let word: Option<str> = try std.text.from_utf8_slice(raw.view_of()[from..i])
+        if word is .Some(found) { out.push(found.clone()) }
+        from = i + 1
+    }
+    out
+}
+
+priv fn proc_env(pid: u64) -> Vec<(str, str)> needs { std.sys.Fs } {
+    let out: Vec<(str, str)> = []
+    for line in proc_words(pid, "environ") {
+        let at = line.find("=") ?? continue
+        out.push((line[0..at].clone(), line[at + 1..line.len()].clone()))
+    }
+    out
+}
+
+// The folder and the arguments `begin` gives. An interpreter may stand before them.
+priv fn proc_ours(pid: u64, profile: str) -> bool needs { std.sys.Fs } {
+    if (std.sys.Fs.read_link("/proc/$pid/cwd") ?? "") != profile { return false }
+    let words = proc_words(pid, "cmdline")
+    if words.len() < 6 { return false }
+    let tail = serve_args(false, words[words.len() - 3])
+    words.len() > tail.len() && words.slice(words.len() - tail.len(), words.len()) == tail
+}
+
+priv fn proc_links(pid: u64) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for row in std.sys.Fs.list("/proc/$pid/fd") ?? [] {
+        let link = std.sys.Fs.read_link("/proc/$pid/fd/${row.name}") ?? continue
+        out.push(move link)
+    }
+    out
+}
+
+priv fn proc_uid(pid: u64) -> bool needs { std.os.Libc } {
+    let st = std.os.lstat("/proc/$pid") ?? return false
+    std.os.current_euid() == .Some(std.sys.stat_uid(st))
+}
+
+// Only adopt a listener reachable directly on loopback. A specific interface
+// needs a fresh authenticated local transport, so retire it and launch anew.
+priv fn proc_ports(pid: u64) -> Vec<u64> needs { std.sys.Fs } {
+    let words = proc_words(pid, "cmdline")
+    if words.len() < 6 { return [] }
+    let host = words[words.len() - 3].clone()
+    if host != "127.0.0.1" && host != "0.0.0.0" { return [] }
+    let prefix = if host == "0.0.0.0" { "00000000:" } else { "0100007F:" }
+    let links = proc_links(pid)
+    let out: Vec<u64> = []
+    for line in (std.sys.Fs.read_text("/proc/$pid/net/tcp") ?? "").lines() {
+        let f = line.split(" ").filter { s => !s.is_empty() }
+        if f.len() < 10 || f[3] != "0A" || !f[1].starts_with(prefix) || !links.contains("socket:[${f[9]}]") { continue }
+        let raw = std.enc.hex_decode_vec(f[1][9..f[1].len()]) ?? continue
+        if raw.len() == 2 { out.push(raw[0].to_u64() * 256 + raw[1].to_u64()) }
+    }
+    out
+}
+
+priv fn owner_read(home: str) -> Option<Owner> needs { std.sys.Fs, std.os.Libc } {
+    let st = std.os.lstat("$home/$OWNER") ?? return .None
+    if std.sys.stat_meta(st).kind != .File || std.os.current_euid() != .Some(std.sys.stat_uid(st)) ||
+        (std.sys.stat_mode(st) & 0o7777) != 0o600 || std.sys.stat_nlink(st) != 1 { return .None }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$home/$OWNER", 4096) ?? return .None
+    let owner: Owner = std.json.decode(raw.to_str() ?? return .None) ?? return .None
+    if owner.secret.len() != 64 || owner.launch.is_empty() { return .None }
+    .Some(owner)
+}
+
+priv struct Seen { ours: Vec<u64>, strange: Vec<u64> }
+
+priv fn left_scan(profile: str, owner: Option<Owner>, home: bool) -> Seen needs { std.sys.Fs, std.os.Libc } {
+    let seen = Seen { ours: [], strange: [] }
+    let database = "$profile/data/opencode/opencode"
+    let search = home && (std.sys.Fs.exists("$profile/data/opencode") ?? false)
+    for row in std.sys.Fs.list("/proc") ?? [] {
+        let pid = std.num.parse_u64(row.name) ?? continue
+        if !proc_uid(pid) { continue }
+        if proc_ours(pid, profile) {
+            let env = proc_env(pid)
+            let secret = proc_value(env, "OPENCODE_PASSWORD")
+            let proven = if owner is .Some(o) { secret.len() == 64 && secret == proc_value(env, "OPENCODE_SERVER_PASSWORD") &&
+                std.crypto.ct_eq(std.enc.hex_32(std.crypto.sha256(secret)), o.secret) } else { false }
+            if proven { seen.ours.push(pid) } else { seen.strange.push(pid) }
+        } else if search {
+            for link in proc_links(pid) { if link.starts_with(database) && link.contains(".db") { seen.strange.push(pid); break } }
+        }
+    }
+    seen
+}
+
+/// Takes over the OpenCode that a killed server left on this profile. The caller compares `launch` and asks the
+/// process itself before it works with it, and ends it with `stop` otherwise. `home` says that the profile holds
+/// the history, so anybody who has it open counts. Linux only, elsewhere nothing is found.
+pub fn claim(profile: str, home: bool) -> Option<Child>
+    needs { Native, std.sys.Clock, std.sys.Fs, std.os.Libc } fails { Error, Unowned } {
+    if !(std.os.target() is .Linux) { return .None }
+    // Nobody else can start or take one while this is held.
+    let lock: Option<ocdirlock.Held> = .Some(open_profile(profile)?)
+    errdefer release(move lock)
+    let owner = owner_read(profile)
+    let pid: u64 = 0
+    let group: Vec<u64> = []
+    for turn in 0..21 {
+        // A program that is just starting or ending may look like two, or like nobody's.
+        if turn > 0 { std.sys.Clock.sleep(std.time.Duration { ns: 50000000 }) }
+        let seen = left_scan(profile, owner, home)
+        // A launcher script and the program it runs carry the same password. The script leads.
+        let first = seen.ours.filter { p => !seen.ours.contains(proc_parent(p)) }
+        pid = if !seen.strange.is_empty() { seen.strange[0] } else if first.is_empty() { 0 } else { first[0] }
+        group = seen.ours.clone()
+        if seen.strange.is_empty() && first.len() < 2 {
+            if pid == 0 { release(move lock); return .None }
+            let left = Left { pid, fd: left_hold(pid) }
+            if left.fd < 0 { continue }
+            // Read again now that the number cannot change hands.
+            left.env = proc_env(pid)
+            left.leads = proc_group(pid)
+            let secret = proc_value(left.env, "OPENCODE_PASSWORD")
+            let .Some(o) = owner else { left_close(left); continue }
+            if !proc_ours(pid, profile) || std.enc.hex_32(std.crypto.sha256(secret)) != o.secret || left_ended(left, 0) {
+                left_close(left)
+                continue
+            }
+            let ports: Vec<u64> = []
+            for one in group { for port in proc_ports(one) { ports.push(port) } }
+            // OpenCode may listen for a sign-in as well. Without a written port only a single one is certain.
+            let port = if ports.contains(o.port) { o.port } else if o.port == 0 && ports.len() == 1 { ports[0] } else { 0 }
+            return .Some(Child { process: Vec.new_linear<std.sys.IoChild>(), left, launch: o.launch.clone(), lock: move lock,
+                bound: port.to_u16(), secret, home: profile.clone(), output: std.bytes.Bytes.new(), offset: 0 })
+        }
+    }
+    fail Unowned { pid }
+}
+
+priv fn proc_parent(pid: u64) -> u64 needs { std.sys.Fs } {
+    let fields = proc_stat(pid)
+    if fields.len() < 2 { return 0 }
+    std.num.parse_u64(fields[1]) ?? 0
+}

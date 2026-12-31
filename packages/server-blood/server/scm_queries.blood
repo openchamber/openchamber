@@ -1,0 +1,307 @@
+namespace server
+
+priv fn gl_files(mut obj: std.json.ObjectBuilder, rows: std.json.Value) -> Option<bool> {
+    if !rows.is_array() { return .None }
+    let files: buf<std.json.Value> = std.buf.new()
+    let patches: Vec<str> = []
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return .None
+        let file = std.json.object()
+        let path = field_text(row,"new_path")
+        if path.is_empty() { path = field_text(row,"old_path") }
+        if path.is_empty() { return .None }
+        let status = if (row.get("new_file") ?? .Null) == .Bool(true) { "added" }
+            else if (row.get("deleted_file") ?? .Null) == .Bool(true) { "removed" }
+            else if (row.get("renamed_file") ?? .Null) == .Bool(true) { "renamed" }
+            else { "modified" }
+        file.push("path",.Str(path))
+        file.push("status",.Str(status))
+        if (row.get("diff") ?? .Null).as_str() is .Some(patch) {
+            let plus: u64 = 0
+            let minus: u64 = 0
+            for line in patch.split("\n") {
+                if line.starts_with("+") { plus += 1 }
+                if line.starts_with("-") { minus += 1 }
+            }
+            file.push("additions",std.json.Value.from_u64(plus))
+            file.push("deletions",std.json.Value.from_u64(minus))
+            file.push("patch",.Str(patch.clone()))
+            if !patch.is_empty() { patches.push(patch.clone()) }
+        }
+        files.push(file.finish())
+    }
+    obj.push("diff",.Str(std.text.join(patches,"\n")))
+    obj.push("files",.List { items: files })
+    .Some(true)
+}
+
+priv fn gl_outcome(status: str) -> str {
+    match status {
+        "success" | "skipped" => "success",
+        "failed" | "canceled" => "failure",
+        "created" | "waiting_for_resource" | "preparing" | "pending" | "running" | "manual" | "scheduled" => "pending",
+        _ => "unknown",
+    }
+}
+
+priv fn gl_ci(g: ScmGrant, pipeline: std.json.Value, rows: std.json.Value) -> Option<std.json.Value> {
+    if !rows.is_array() || rows.len() > 100 { return .None }
+    let runs: buf<std.json.Value> = std.buf.new()
+    let success: u64 = 0
+    let failure: u64 = 0
+    let pending: u64 = 0
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return .None
+        let id = gl_id(row,"id")
+        let name = field_text(row,"name")
+        let status = field_text(row,"status")
+        if id == 0 || scm_key(name).is_empty() || scm_key(status).is_empty() { return .None }
+        let outcome = gl_outcome(status)
+        let optional = (row.get("allow_failure") ?? .Null) == .Bool(true)
+        if outcome == "success" || (optional && (status == "manual" || outcome == "failure")) { success += 1 }
+        else if outcome == "failure" { failure += 1 }
+        else if outcome == "pending" { pending += 1 }
+        let run = gl_identity(g)
+        run.push("id",.Str("$id"))
+        run.push("name",.Str(name))
+        if outcome == "success" || outcome == "failure" {
+            run.push("status",.Str("completed"))
+            run.push("conclusion",.Str(outcome))
+        } else {
+            run.push("conclusion",.Null)
+            if outcome == "pending" {
+                run.push("status",.Str(if status == "manual" { "manual" } else if status == "running" { "in_progress" } else { "queued" }))
+            }
+        }
+        gl_copy(mut run,row,"web_url","detailsUrl")
+        gl_copy(mut run,row,"started_at","startedAt")
+        gl_copy(mut run,row,"finished_at","completedAt")
+        runs.push(run.finish())
+    }
+    let summary = std.json.object()
+    let overall = gl_outcome(field_text(pipeline,"status"))
+    let state = if failure > 0 || overall == "failure" { "failure" }
+        else if pending > 0 || overall == "pending" { "pending" }
+        else if success > 0 || overall == "success" { "success" } else { "unknown" }
+    summary.push("state",.Str(state))
+    summary.push("total",std.json.Value.from_u64(rows.len()))
+    summary.push("success",std.json.Value.from_u64(success))
+    summary.push("failure",std.json.Value.from_u64(failure))
+    summary.push("pending",std.json.Value.from_u64(pending))
+    gl_copy(mut summary,pipeline,"started_at","startedAt")
+    let result = std.json.object()
+    result.push("summary",summary.finish())
+    result.push("runs",.List { items: runs })
+    .Some(result.finish())
+}
+
+// CI is independent of the MR and its files. Never ask a different project for jobs.
+priv fn gl_checks(g: ScmGrant, row: std.json.Value, details: bool, dir: std.os.DirFd, config: Access,
+    meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> std.json.Value
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, http.Client, std.sys.Env, std.sys.Process } {
+    let pipeline = row.get("head_pipeline") ?? .Null
+    if pipeline.is_null() { pipeline = row.get("pipeline") ?? .Null }
+    let id = gl_id(pipeline,"id")
+    if id == 0 || scm_key(field_text(pipeline,"status")).is_empty() ||
+        (pipeline.get_view("project_id").is_some() && gl_id(pipeline,"project_id") != g.projectId) { return .Null }
+    let jobs = if details {
+        // The first hundred jobs still count. The pipeline status covers the rest.
+        let page = gl_page(g,"${g.projectId}/pipelines/$id/jobs?per_page=100",.Get,.Null,dir,config,meta,pages) ?? return .Null
+        page.doc.clone()
+    } else { std.json.Value.List { items: std.buf.new() } }
+    gl_ci(g,pipeline,jobs) ?? .Null
+}
+
+priv fn gl_status(g: ScmGrant, project: std.json.Value, branch: str, dir: std.os.DirFd, config: Access,
+    meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<ScmReply>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, http.Client, std.sys.Env, std.sys.Process } {
+    let result = std.json.object()
+    result.push("identity",gl_identity(g).finish())
+    result.push("project",project)
+    result.push("branch",.Str(branch.clone()))
+    result.push("resolvedRemoteName",.Str("origin"))
+    result.push("defaultBranch",project.get("defaultBranch") ?? .Null)
+    for state in ["opened","all"] {
+        let path = "${g.projectId}/merge_requests?scope=all&per_page=100&page=1&with_labels_details=true&state=$state&source_branch="
+        std.enc.push_percent(mut path,branch,.Component)
+        let page = gl_page(g,path,.Get,.Null,dir,config,meta,pages)?
+        let row = gl_branch_request(g,page.doc,branch,state == "opened")?
+        if row.is_null() { continue }
+        let item = gl_item(g,project,row,true)?
+        let allowed = ((row.get("user") ?? .Null).get("can_merge") ?? .Null) == .Bool(true)
+        result.push("canMerge",.Bool(allowed || (item.get("mergeable") ?? .Null) == .Bool(true)))
+        result.push("changeRequest",item)
+        result.push("ci",gl_checks(g,row,false,dir,config,meta,pages))
+        result.push("fetchedAt",std.json.Value.from_u64(machine_time()))
+        return .Some(gl_ok(result.finish()))
+    }
+    result.push("changeRequest",.Null)
+    result.push("fetchedAt",std.json.Value.from_u64(machine_time()))
+    .Some(gl_ok(result.finish()))
+}
+
+priv fn gl_neighbour(g: ScmGrant, filter: str, branch: str, dir: std.os.DirFd, config: Access,
+    meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<std.json.Value>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, http.Client, std.sys.Env, std.sys.Process } {
+    let path = "${g.projectId}/merge_requests?state=opened&scope=all&per_page=2&page=1&$filter="
+    std.enc.push_percent(mut path,branch,.Component)
+    let page = gl_page(g,path,.Get,.Null,dir,config,meta,pages)?
+    if !page.doc.is_array() { return .None }
+    .Some(gl_only_link(g,page.doc))
+}
+
+// Follow open requests from branch to branch, at most ten each way.
+priv fn gl_chain(g: ScmGrant, row: std.json.Value, main: str, dir: std.os.DirFd, config: Access,
+    meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<std.json.Value>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, http.Client, std.sys.Env, std.sys.Process } {
+    if field_text(row,"state") != "opened" || !gl_linked(g,row) { return .Some(.Null) }
+    let seen: Vec<u64> = [gl_id(row,"iid")]
+    let below: Vec<std.json.Value> = []
+    let above: Vec<std.json.Value> = []
+    let base = field_text(row,"target_branch")
+    while below.len() < 10 && base != main {
+        let next = gl_neighbour(g,"source_branch",base,dir,config,meta,pages)?
+        if next.is_null() || seen.contains(gl_id(next,"iid")) { break }
+        seen.push(gl_id(next,"iid"))
+        base = field_text(next,"target_branch")
+        below.push(next)
+    }
+    let head = field_text(row,"source_branch")
+    while above.len() < 10 && head != main {
+        let next = gl_neighbour(g,"target_branch",head,dir,config,meta,pages)?
+        if next.is_null() || seen.contains(gl_id(next,"iid")) { break }
+        seen.push(gl_id(next,"iid"))
+        head = field_text(next,"source_branch")
+        above.push(next)
+    }
+    .Some(gl_stack(base,row,below,above))
+}
+
+priv fn gl_person(user: std.json.Value) -> std.json.Value {
+    let name = field_text(user,"username")
+    if name.is_empty() { return .Null }
+    let obj = std.json.object()
+    obj.push("login",.Str(name))
+    gl_copy(mut obj,user,"avatar_url","avatarUrl")
+    obj.finish()
+}
+
+priv fn gl_position(mut obj: std.json.ObjectBuilder, pos: std.json.Value, outdated: bool) {
+    let path = field_text(pos,"new_path")
+    if path.is_empty() { path = field_text(pos,"old_path") }
+    let file = field_text(pos,"position_type") == "file"
+    let side = if file || gl_id(pos,"new_line") > 0 { "new" } else { "old" }
+    let key = "${side}_line"
+    let line = if file || outdated { 0 } else { gl_id(pos,key) }
+    let start = gl_id((pos.get("line_range") ?? .Null).get("start") ?? .Null,key)
+    obj.push("path",.Str(path))
+    obj.push("side",.Str(side))
+    obj.push("line",if line == 0 { .Null } else { std.json.Value.from_u64(line) })
+    obj.push("startLine",if line == 0 || start == 0 || start == line { .Null } else { std.json.Value.from_u64(start) })
+}
+
+priv fn gl_threads(rows: std.json.Value, head: str, url: str) -> Option<std.json.Value> {
+    if !rows.is_array() { return .None }
+    let threads: buf<std.json.Value> = std.buf.new()
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return .None
+        let notes = row.get("notes") ?? return .None
+        if !notes.is_array() { return .None }
+        let comments: buf<std.json.Value> = std.buf.new()
+        let pos = std.json.Value.Null
+        let resolvable = false
+        let resolved = true
+        for j in 0..notes.len() {
+            let note = notes.at(j) ?? return .None
+            if (note.get("resolvable") ?? .Null) == .Bool(true) {
+                resolvable = true
+                if (note.get("resolved") ?? .Null) != .Bool(true) { resolved = false }
+            }
+            if (note.get("system") ?? .Null) == .Bool(true) { continue }
+            if pos.is_null() {
+                if field_text(note,"type") != "DiffNote" { break }
+                pos = note.get("position") ?? return .None
+                if !pos.is_object() { return .None }
+            }
+            let id = gl_id(note,"id")
+            if id == 0 || field_text(note,"created_at").is_empty() { return .None }
+            let comment = std.json.object()
+            comment.push("id",.Str("$id"))
+            comment.push("body",.Str((note.get("body") ?? .Null).as_str()?))
+            comment.push("createdAt",.Str(field_text(note,"created_at")))
+            comment.push("url",.Str("$url#note_$id"))
+            comment.push("author",gl_person(note.get("author") ?? .Null))
+            comments.push(comment.finish())
+        }
+        if pos.is_null() { continue }
+        let old = field_text(pos,"head_sha")
+        let outdated = field_text(pos,"position_type") != "file" && !old.is_empty() && old != head
+        let thread = std.json.object()
+        gl_position(mut thread,pos,outdated)
+        thread.push("id",.Str((row.get("id") ?? .Null).as_str()?))
+        thread.push("outdated",.Bool(outdated))
+        thread.push("resolved",.Bool(resolvable && resolved))
+        // Permissions require a separate GraphQL grant. REST alone grants neither.
+        thread.push("canReply",.Bool(false))
+        thread.push("canResolve",.Bool(false))
+        thread.push("comments",.List { items: comments })
+        threads.push(thread.finish())
+    }
+    .Some(.List { items: threads })
+}
+
+priv fn gl_review(g: ScmGrant, path: str, row: std.json.Value, dir: std.os.DirFd, config: Access,
+    meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<ScmReply>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, http.Client, std.sys.Env, std.sys.Process } {
+    let head = field_text(row.get("diff_refs") ?? .Null,"head_sha")
+    if head.is_empty() { head = field_text(row,"sha") }
+    if head.is_empty() { return .None }
+    let viewer = gl_call(g,"viewer",.Get,.Null,dir,config,meta,pages)?
+    if gl_id(viewer,"id") == 0 || g.providerUserId != "${g.binding.instance}#${gl_id(viewer,"id")}" ||
+        field_text(viewer,"username").is_empty() { return .None }
+    let notes = gl_collect(g,"$path/draft_notes?per_page=100",100,dir,config,meta,pages)?
+    let discussions = gl_collect(g,"$path/discussions?per_page=100",100,dir,config,meta,pages)?
+    let result = std.json.object()
+    result.push("connected",.Bool(true))
+    result.push("viewerIsAuthor",.Bool(field_text(viewer,"username") == field_text(row.get("author") ?? .Null,"username")))
+    result.push("headSha",.Str(head.clone()))
+    result.push("truncated",.Bool(false))
+    result.push("threads",gl_threads(discussions,head,field_text(row,"web_url"))?)
+    if notes.len() == 0 { result.push("draft",.Null) }
+    else {
+        let comments: buf<std.json.Value> = std.buf.new()
+        for i in 0..notes.len() {
+            let note = notes.at(i) ?? return .None
+            let id = gl_id(note,"id")
+            if id == 0 { return .None }
+            let comment = std.json.object()
+            gl_position(mut comment,note.get("position") ?? .Null,false)
+            comment.push("id",.Str("$id"))
+            comment.push("body",.Str((note.get("note") ?? .Null).as_str()?))
+            comment.push("author",gl_person(viewer))
+            comments.push(comment.finish())
+        }
+        let draft = std.json.object()
+        draft.push("id",.Str("${gl_id(row,"iid")}"))
+        draft.push("body",.Str(""))
+        draft.push("comments",.List { items: comments })
+        result.push("draft",draft.finish())
+    }
+    .Some(gl_ok(result.finish()))
+}
+
+// An unread approval or reviewer list is left out. The commits are required.
+priv fn gl_timeline(mut obj: std.json.ObjectBuilder, g: ScmGrant, path: str, dir: std.os.DirFd, config: Access,
+    meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<bool>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, http.Client, std.sys.Env, std.sys.Process } {
+    if gl_call(g,"$path/approvals",.Get,.Null,dir,config,meta,pages) is .Some(doc) {
+        if gl_approvals(doc) is .Some(reviews) { obj.push("reviews",reviews) }
+    }
+    if gl_call(g,"$path/reviewers",.Get,.Null,dir,config,meta,pages) is .Some(doc) {
+        if gl_reviewer_states(g,doc) is .Some(states) { obj.push("reviewerStates",states) }
+    }
+    let page = gl_page(g,"$path/commits?per_page=50&page=1",.Get,.Null,dir,config,meta,pages)?
+    obj.push("commits",gl_commits(page.doc)?)
+    obj.push("commitsComplete",.Bool(!page.more))
+    .Some(true)
+}

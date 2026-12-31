@@ -1,0 +1,5 @@
+Package {
+    name: "ocfiles"
+    ffi: Ffi { symbols: [] }
+    deps: [Dep { name: "ocdirlock", allow_ffi: true }]
+}

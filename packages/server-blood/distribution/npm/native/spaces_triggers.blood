@@ -1,0 +1,45 @@
+namespace core
+
+pub fn workflow_check_triggers(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let hooks: u32 = 0
+    let triggers = c.arg(0)
+    for i in 0..core.napi.js_len(c.env, triggers)?.to_u64() {
+        let trigger = core.napi.js_at(c.env, triggers, i.to_u32())?
+        let at = "meta.triggers[$i]"
+        let cron = c.get(trigger, "cron")?
+        let provider = c.get(trigger, "webhook")?
+        if core.napi.js_type(c.env, cron)? == .Text {
+            let fields = c.method(cron, "split", [wf_pattern(c, r"\s+")?])?
+            if core.napi.js_len(c.env, fields)? != 5 {
+                return c.string("${at}.cron is a five-field cron expression such as \"0 9 * * 1-5\"")?
+            }
+            let now = c.method(core.napi.js_global(c.env, "Date")?, "now", [])?
+            let next = c.call(c.arg(1), c.undefined(), [trigger, now])?
+            if core.napi.js_type(c.env, next)? == .Null {
+                let expression = c.text(cron)?
+                let zone = c.get(trigger, "timezone")?
+                let message = "${at}: \"$expression\""
+                if core.napi.js_truthy(c.env, zone)? {
+                    message.push(" in ")
+                    message.push(c.text(zone)?)
+                }
+                message.push(" is not a cron expression and time zone OpenChamber can schedule")
+                return c.string(message)?
+            }
+        } else if core.napi.js_type(c.env, provider)? == .Text {
+            hooks += 1
+            let name = c.text(provider)?
+            if name != "generic" && core.napi.js_truthy(c.env, c.get(trigger, "deliveryHeader")?)? {
+                return c.string("${at}.deliveryHeader is only for \"generic\"; $name names its own delivery header")?
+            }
+        } else {
+            let event = c.get(trigger, "event")?
+            let pattern = wf_pattern(c, "^[a-z][a-z0-9-]*/[a-z][a-z0-9-]*$")?
+            if !core.napi.js_is(c.env, event, "pr")? && !core.napi.js_is_true(c.env, c.method(pattern, "test", [event])?)? {
+                return c.string("${at}.event is \"pr\" or a source wait.list names, such as \"github/pr-merged\"")?
+            }
+        }
+    }
+    if hooks > 1 { return c.string("meta.triggers has at most one webhook trigger: one workflow has one webhook address")? }
+    c.null()
+}

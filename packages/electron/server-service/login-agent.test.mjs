@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { createMacLoginAgent, findAgentServiceName, readAgentLaunch, reconcileMacLoginItems, writeAgentLaunch } from './login-agent.mjs';
+import { buildServiceLaunchEnv, launchKeyFor, readServiceLaunch } from './launch.mjs';
+import { bloodPlatform } from '../blood-platform.mjs';
 
 const roots = [];
 afterEach(() => {
@@ -87,6 +89,29 @@ describe('the macOS login agent', () => {
     ]);
     expect(agent.enabled()).toBe(true);
     expect(agent.set(false)).toBe(false);
+  });
+
+  test('login after a bundle move starts its native server and reuses it only for matching LAN settings', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-agent-native-'));
+    roots.push(home);
+    const bundle = makeBundle(home, 'Moved', 'dev.openchamber.test');
+    const root = path.join(bundle.contents, 'Resources', 'openchamber-native');
+    fs.mkdirSync(path.join(root, 'bin'), { recursive: true });
+    fs.writeFileSync(path.join(root, bloodPlatform().launcher), '', { mode: 0o700 });
+    fs.writeFileSync(path.join(root, 'SHA256SUMS'), 'new build');
+    writeAgentLaunch({ mainExecutable: bundle.main, launch: launchFor('/old/Resources', '/profile'), logsDir: '/logs', home });
+    const agent = readAgentLaunch({ helperExecutable: bundle.helper, home });
+    const env = buildServiceLaunchEnv({}, { ...agent, packaged: true });
+    const service = readServiceLaunch(env);
+    expect(service.bloodRoot).toBe(fs.realpathSync(root));
+    expect(service.loginAgent).toBe(true);
+    expect(env).toEqual({});
+    const key = (launch, lanBlockedReason) => launchKeyFor(service.settingsPath, {
+      bindHost: '127.0.0.1', lanActive: false, lanBlockedReason,
+    }, launch);
+    const main = { ...agent, loginAgent: false };
+    expect(key(service, null)).toBe(key(main, null));
+    expect(key(service, null)).not.toBe(key(main, 'missing-password'));
   });
 
   const loginItems = ({ agentOn = false, appOn = false, agentRegisters = true } = {}) => {

@@ -1,0 +1,52 @@
+namespace oclead
+
+priv fn strip_blocks(value: str, open: str, close: str) -> str {
+    let result = ""
+    let lower = std.text.ascii_lower_str(value)
+    let pos: u64 = 0
+    loop {
+        let start = lower.find_from(open,pos) ?? break
+        let end = lower.find_from(close,start+open.len()) ?? break
+        result.push(value[pos..start])
+        result.push(" ")
+        pos = end + close.len()
+    }
+    result.push(value[pos..value.len()])
+    result
+}
+
+pub fn recap_prose(raw: str) -> str {
+    let value = raw.clone()
+    for tag in ["terminal_context","pasted_content","file_mentions","file_mention","file-mention","session_reference"] {
+        if value.contains("<") { value = strip_blocks(value,"<$tag","</$tag>") }
+    }
+    value = strip_blocks(strip_blocks(value,"```","```"),"`","`")
+    let log = pattern(r"(?i)^\s*(\[?\d{4}-\d\d-\d\d[T ]|\[?\d\d:\d\d:\d\d|\[?(debug|trace|info|warn(ing)?|error|fatal|exception)\b|failed to .+:|at .+:\d+:\d+|[\w.]+(Error|Exception):)") ?? return ""
+    let words: Vec<str> = []
+    for line in value.lines() {
+        if line.starts_with("The user attached a message from another OpenChamber session,") { break }
+        if regex.find_at(log,line,0).is_some() || line.starts_with("> ") || line.starts_with("The user selected ") ||
+            line.starts_with("The user wrote this to you about ") || line.starts_with("The user referenced another OpenChamber session,") ||
+            line.starts_with("The file changed after the user selected these lines") || line.starts_with("Attached failed ") { continue }
+        for word in line.replace("\t"," ").split(" ") {
+            if word == "" || word.starts_with("http://") || word.starts_with("https://") || word.starts_with("@") { continue }
+            words.push(word.clone())
+        }
+    }
+    let prose = std.text.join(words," ")
+    let letters = ""
+    for c in prose.chars() {
+        if std.text.lower_char(c) != std.text.upper_char(c) { std.text.push_char(mut letters,std.text.lower_char(c)) }
+    }
+    if "ok okay yes no thanks ок так ні".split(" ").contains(letters) { return "" }
+    prose
+}
+
+pub fn user_prose(message: std.json.Value) -> str {
+    let meta = field(message,"metadata")
+    let raw = text(message,"text").trim()
+    if text(message,"type") != "user" || !direct_input("user",meta) || raw.starts_with("<background-result") ||
+        raw.starts_with("<subagent") || raw.starts_with("<system-update") || raw.starts_with("<conversation-checkpoint") { return "" }
+    let context = field(meta,"openchamberContext")
+    recap_prose(if context.is_object() { text(context,"text") } else { raw.clone() })
+}

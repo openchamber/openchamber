@@ -1,0 +1,158 @@
+namespace core
+
+pub fn walk_output_tokens(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let context = small_number(c, c.get(c.arg(0), "contextTokens")?)?
+    let share = core.napi.js_f64(c.env, c.method(core.napi.js_global(c.env, "Math")?, "floor", [c.number(context / 4.0)?])?)?
+    let wanted = if share > 24000.0 { small_min(share, 96000.0) } else { 24000.0 }
+    let limit = small_number(c, c.get(c.arg(0), "outputTokenLimit")?)?
+    c.number(if limit > 0.0 && limit < wanted { limit } else { wanted })?
+}
+
+pub fn walk_timeout(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.number(small_min(900000.0, 120000.0 + small_max(0.0, small_number(c, c.arg(0))?) * 5000.0))?
+}
+
+pub fn walk_trusted(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let context = c.arg(0)
+    if !core.napi.js_truthy(c.env, context)? || !core.napi.js_truthy(c.env, c.call(c.arg(1), c.undefined(), [c.get(context, "provider")?])?)? { return c.null() }
+    for field in ["instance", "accountId", "repositoryId", "directory", "primaryRemote"] {
+        if !walk_text(c, c.get(context, field)?)? { return c.null() }
+    }
+    let revision = c.get(context, "bindingRevision")?
+    if !core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isInteger", [revision])?)? { return c.null() }
+    core.napi.js_freeze(c.env, walk_canonical(c, context)?)?
+}
+
+priv fn walk_nullish(c: Call, value: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = core.napi.js_type(c.env, value)?
+    if kind == .Null { "null" } else if kind == .Undefined { "undefined" } else { "" }
+}
+
+priv fn walk_stored(c: Call, value: u64, field: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? == .Null { core.napi.js_raise(c.env, "TypeError", "Cannot read properties of null (reading '$field')")? }
+    if walk_object(c, value)? { c.get(value, field)? } else { c.undefined() }
+}
+
+pub fn walk_resolve(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let index = c.arg(1)
+    let chapters = walk_items(c, c.get(c.arg(0), "chapters")?)?
+    let missing: Vec<u64> = []
+    let stale: Vec<u64> = []
+    let covered = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    for chapter in chapters {
+        let stops = walk_stored(c, chapter, "stops")?
+        if walk_text(c, stops)? {
+            if core.napi.js_truthy(c.env, stops)? { core.napi.js_raise(c.env, "TypeError", "Cannot read properties of undefined (reading 'filter')")? }
+            continue
+        }
+        if !core.napi.js_is_array(c.env, stops)? { core.napi.js_raise(c.env, "TypeError", "chapter.stops is not iterable")? }
+        for stop in walk_items(c, stops)? {
+            let ids = walk_stored(c, stop, "hunkIds")?
+            let empty = walk_nullish(c, ids)?
+            if empty != "" { core.napi.js_raise(c.env, "TypeError", "Cannot read properties of $empty (reading 'filter')")? }
+            if !core.napi.js_is_array(c.env, ids)? { core.napi.js_raise(c.env, "TypeError", "stop.hunkIds.filter is not a function")? }
+            let before = missing.len()
+            for id in walk_items(c, ids)? {
+                let _ = c.method(covered, "add", [id])?
+                if !walk_text(c, id)? || !core.napi.js_is_true(c.env, c.method(index, "has", [id])?)? { missing.push(id) }
+            }
+            if missing.len() > before { stale.push(walk_stored(c, stop, "id")?) }
+        }
+    }
+    for chapter in chapters {
+        if walk_text(c, walk_stored(c, chapter, "stops")?)? { core.napi.js_raise(c.env, "TypeError", "chapter.stops.flatMap is not a function")? }
+    }
+    let uncovered: Vec<u64> = []
+    for id in walk_items(c, c.method(core.napi.js_global(c.env, "Array")?, "from", [c.method(index, "keys", [])?])?)? {
+        if !core.napi.js_is_true(c.env, c.method(covered, "has", [id])?)? { uncovered.push(id) }
+    }
+    let result = c.object()?
+    c.set(result, "isStale", c.boolean(missing.len() > 0))?
+    c.set(result, "missingHunkIds", core.napi.js_list(c.env, missing)?)?
+    c.set(result, "staleStopIds", core.napi.js_list(c.env, stale)?)?
+    c.set(result, "uncoveredHunkIds", core.napi.js_list(c.env, uncovered)?)?
+    result
+}
+
+priv fn walk_blocked(c: Call, reason: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    c.set(result, "ready", c.boolean(false))?
+    c.set(result, "reason", c.string(reason)?)?
+    result
+}
+
+pub fn walk_readiness(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let model = c.get(input, "model")?
+    if !core.napi.js_truthy(c.env, model)? {
+        let directory = c.get(input, "trustDirectory")?
+        if !core.napi.js_truthy(c.env, directory)? { return walk_blocked(c, "no-model")? }
+        let result = walk_blocked(c, "trust-required")?
+        c.set(result, "directory", directory)?
+        return result
+    }
+    let hunks = c.get(input, "hunkCount")?
+    let generated = c.get(input, "generatedFileCount")?
+    if core.napi.js_f64(c.env, hunks)? == 0.0 {
+        let files = other_length(c, c.get(input, "files")?)?
+        let only = files > 0 && core.napi.js_f64(c.env, generated)? == files.to_f64()
+        let result = walk_blocked(c, if only { "only-generated" } else { "empty-diff" })?
+        c.set(result, "model", model)?
+        c.set(result, "generatedFileCount", generated)?
+        return result
+    }
+    if core.napi.js_same(c.env, c.get(model, "hasLogin")?, c.boolean(false))? { return walk_blocked(c, "no-provider-login")? }
+    let request = c.call(c.arg(1), c.undefined(), [])?
+    let system = c.get(request, "system")?
+    let prompt = c.get(request, "prompt")?
+    let required = other_length(c, system)? + other_length(c, prompt)?
+    let chars = c.number(required.to_f64())?
+    if core.napi.js_same(c.env, c.get(model, "structuredOutput")?, c.boolean(false))? {
+        let result = walk_blocked(c, "structured-output-unsupported")?
+        c.set(result, "model", model)?
+        c.set(result, "requiredChars", chars)?
+        return result
+    }
+    let available = c.call(c.arg(2), c.undefined(), [walk_join(c, [system, prompt])?])?
+    if required.to_f64() > core.napi.js_f64(c.env, available)? {
+        let result = walk_blocked(c, "context-too-small")?
+        c.set(result, "model", model)?
+        c.set(result, "requiredChars", chars)?
+        c.set(result, "availableChars", available)?
+        return result
+    }
+    let result = c.object()?
+    c.set(result, "ready", c.boolean(true))?
+    c.set(result, "model", model)?
+    c.set(result, "requiredChars", chars)?
+    c.set(result, "availableChars", c.get(model, "inputCharBudget")?)?
+    c.set(result, "hunkCount", hunks)?
+    c.set(result, "fileCount", c.get(input, "fileCount")?)?
+    result
+}
+
+pub fn walk_request_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = c.arg(0)
+    let code = pref_get(c, error, "code")?
+    let small = core.napi.js_is(c.env, code, "context-too-small")?
+    let login = core.napi.js_is(c.env, code, "no-provider-login")?
+    if !small && !login && !core.napi.js_is(c.env, code, "output-exhausted")? { return c.null() }
+    let fields = c.object()?
+    c.set(fields, "code", code)?
+    c.set(fields, "model", c.arg(1))?
+    if small { for field in ["requiredChars", "availableChars"] { c.set(fields, field, c.get(error, field)?)? } }
+    let result = c.object()?
+    c.set(result, "message", c.get(error, "message")?)?
+    c.set(result, "statusCode", c.number(if login { 401.0 } else { 409.0 })?)?
+    c.set(result, "fields", fields)?
+    result
+}
+
+pub fn walk_refuses_schema(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = c.arg(0)
+    if core.napi.js_is(c.env, pref_get(c, error, "code")?, "structured-output-unsupported")? { return c.boolean(true) }
+    let status = small_number(c, pref_get(c, error, "status")?)?
+    let reason = pref_get(c, error, "reason")?
+    if core.napi.js_type(c.env, reason)? == .Undefined { return c.boolean(status == 400.0 || status == 422.0) }
+    c.boolean(core.napi.js_is(c.env, reason, "invalid_request")? && status >= 400.0 && status < 500.0)
+}

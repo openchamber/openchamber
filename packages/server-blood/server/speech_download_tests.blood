@@ -1,0 +1,104 @@
+namespace server
+
+priv const VOICE_TEST_URL: str = "https://voices.example/one.json"
+
+priv fn voice_test_tree() -> SpeechTree {
+    SpeechTree { model: "test", dir: "voice", python: "python/bin/python3.11", digest: "",
+        assets: [SpeechAsset { name: "part/one.json", url: VOICE_TEST_URL, bytes: 5, sha256: std.enc.hex_32(std.crypto.sha256("hello")) }] }
+}
+
+test "a cut, altered or refused voice download leaves nothing behind" {
+    provide { std.sys.Host, std.os.Libc, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let temp = std.r#test.TempDir.with_prefix("oc-voice")?
+        defer temp.close_quiet()
+        let base = std.sys.Fs.resolve(temp.path())?
+        let root = "$base/speech-models"
+        let broken: Vec<(http.StubReply, str)> = [
+            (.BodyErr { prefix: std.bytes.of_str("hel"), kind: .Timeout { phase: .Idle } }, "Failed to download $VOICE_TEST_URL"),
+            (.Ok { status: 200, body: std.bytes.of_str("hel") }, "part/one.json does not match its checksum"),
+            (.Ok { status: 200, body: std.bytes.of_str("hallo") }, "part/one.json does not match its checksum"),
+            (.Ok { status: 200, body: std.bytes.of_str("hello, more") }, "part/one.json does not match its checksum"),
+            (.Ok { status: 404 }, "Failed to download $VOICE_TEST_URL: 404"),
+        ]
+        for (reply, wanted) in broken {
+            http.ClientStubCtrl.set_default_reply(.Some(reply.clone()))
+            let error = voice_install(root, voice_test_tree(), { _ => {} })
+            assert error.starts_with(wanted)
+            assert std.sys.Fs.list(root)?.is_empty()
+            assert http.ClientStubCtrl.open_body_count() == 0
+        }
+        assert std.sys.Fs.lstat(root)?.mode & 0o777 == 0o700
+
+        // Another folder reached through a link is never written.
+        std.sys.Fs.make_dir_all("$base/other/elsewhere")?
+        std.os.symlink("$base/other", "$base/linked")?
+        assert voice_install("$base/linked", voice_test_tree(), { _ => {} }) == "The models folder is not available"
+        assert !voice_clear("$base/linked", "elsewhere")
+        assert std.sys.Fs.exists("$base/other/elsewhere")?
+    }
+}
+
+// Answers each line with its own process number, so a restart is visible.
+// "slow" never answers.
+priv const VOICE_TEST_ENGINE: str = r#"#!/bin/sh
+echo $$ > pid
+while read -r line; do
+  if [ "$line" = slow ]; then sleep 60; fi
+  if [ "$line" = no ]; then echo; continue; fi
+  printf '%08d' $$ | base64
+done
+"#
+
+priv fn voice_said(launch: VoiceLaunch, line: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> str
+    needs { VoiceProcs, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    match voice_speak(launch, line, pages, || true) { .Pcm(pcm) => std.text.from_utf8(pcm) ?? "", .Failed(text) => text, _ => "gone" }
+}
+
+test "an engine speaks again without a restart and ends with its request" {
+    provide { std.sys.Host, std.os.Libc, VoiceProcesses } {
+        let temp = std.r#test.TempDir.with_prefix("oc-voice")?
+        defer temp.close_quiet()
+        std.sys.Fs.make_dir_all("${temp.path()}/python/bin")?
+        std.sys.write_text("${temp.path()}/python/bin/python3.11", VOICE_TEST_ENGINE)?
+        let script = std.sys.Fs.open("${temp.path()}/python/bin/python3.11", .Read)?
+        defer std.sys.Fs.close_quiet(move script)
+        std.os.fchmod(script.borrow().raw_fd(), 0o700)?
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let launch = VoiceLaunch { id: HOLOS, dir: temp.path().clone(), python: "python/bin/python3.11", backend: "onnx" }
+        let first = voice_said(launch, "one", pages)
+        assert first.len() == 8 && voice_said(launch, "two", pages) == first
+        assert voice_said(launch, "no", pages) == VOICE_REFUSED && voice_said(launch, "three", pages) == first
+
+        // Requests at the same time wait for one process instead of loading more.
+        let together = provide { std.tasks.PoolTasks } { std.tasks.par_map([1u64, 2, 3, 4], { _ => voice_said(launch, "same", pages) }) }
+        assert together == [first.clone(), first.clone(), first.clone(), first.clone()]
+
+        let began = std.sys.Clock.now()
+        let left = voice_speak(launch, "slow", pages, || std.sys.Clock.now() - began < 300000000)
+        assert left is .Gone && std.sys.Clock.now() - began < 5000000000
+        let pid = std.sys.Fs.read_text("${temp.path()}/pid")?.trim()
+        assert !std.sys.Fs.exists("/proc/$pid")?
+        let second = voice_said(launch, "four", pages)
+        assert second.len() == 8 && second != first
+
+        voice_engines_rest(pages, std.sys.Clock.now())
+        assert voice_said(launch, "five", pages) == second
+        voice_engines_rest(pages, std.sys.Clock.now() + 301000000000)
+        assert voice_said(launch, "six", pages) != second
+    }
+}
+
+test "engine threads follow the CPU quota of the container" {
+    assert voice_cpus("Name:\tx\nCpus_allowed_list:\t0-3,8\n") == 5
+    assert voice_quota({ path => match path {
+        "/proc/self/cgroup" => "0::/a/b\n", "/sys/fs/cgroup/cgroup.controllers" => "cpu\n",
+        "/sys/fs/cgroup/a/b/cpu.max" => "max 100000\n", "/sys/fs/cgroup/a/cpu.max" => "250000 100000\n", _ => "" } }) == 3
+    assert voice_quota({ path => if path == "/proc/self/cgroup" { "0::/\n" } else { "" } }) == 2
+}
+
+test "English words reach Holos by their sound" {
+    assert ukrainian_sounds("dɪktˈeɪʃən ˈɛndʒɪn") == "дикте́йшон е́нджин"
+    assert ukrainian_sounds("fɹˈeɪmwɜːk") == "фре́ймверк"
+    assert ukrainian_sounds("juːkɹˈeɪniən") == "юкре́йніан"
+}

@@ -1,0 +1,111 @@
+namespace server
+
+priv const CURSOR_FIXTURE: str = "fixture.eyJzdWIiOiJhdXRofGFsaWNlIiwiZXhwIjoyMDAwMDAwMDAwfQ.test"
+
+test "Cursor refresh writes only the selected profile, reuses fresh access and rejects a replaced login" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix())?
+        provide { std.sys.Env.Fixed(move env) } {
+            let home = std.r#test.TempDir.with_prefix("cursor")?
+            defer home.close_quiet()
+            let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+            std.sys.Fs.rename(home.path(), path)?
+            defer { let _ = try std.sys.Fs.rename(path, home.path()) }
+            let root = std.r#test.TempDir.with_prefix("project")?
+            defer root.close_quiet()
+            let config = Access { port: 4321, token: "", root: root.path().clone(), upstream: 0, profile: profile(path, root.path()) }
+            let parent = std.os.DirFd.open_dir(path)?
+            defer parent.close_quiet()
+            parent.mkdir_at_bytes(std.bytes.of_str("quota"), 0o700)?
+            let file = "$path/quota/cursor.json"
+            std.sys.write_text(file, r#"{"accessToken":"old","refreshToken":"fixture-refresh"}"#)?
+            let a = ocquota.Adapter { id: "cursor", name: "Cursor", aliases: [] }
+            let at = ocquota.At { ms: 1900000000000 }
+            let before = cursor_login(config)
+            let quota = std.sync.Mutex.new(ocquota.Registry.new())
+            provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+                http.ClientStubCtrl.on_post("/oauth/token", 200, "{\"access_token\":\"$CURSOR_FIXTURE\"}")
+                http.ClientStubCtrl.on_post("/aiserver.v1.DashboardService/GetCurrentPeriodUsage", 200, "{}")
+                http.ClientStubCtrl.on_get("/api/usage-summary", 200, r#"{"individualUsage":{"overall":{"enabled":true,"used":100,"limit":500}}}"#)
+                for _i in 0..2 {
+                    let src = QuotaSources { entries: quota_json("[]"), login: cursor_login(config) }
+                    let result = quota_fetch(a, config, src, at, quota) { ask => quota_send(ask, 15000) }
+                    assert(result is .Success(_))
+                }
+                let _ = std.sync.Mutex.into_inner(move quota)
+                let refreshes: u64 = 0
+                for req in http.ClientStubCtrl.requests() {
+                    if req.url == "https://api2.cursor.sh/oauth/token" {
+                        assert(!req.headers.contains("Authorization"))
+                        let .Bytes { data } = req.body else { assert(false); return }
+                        assert(field_text(std.json.Value.parse_bytes(data)?, "refresh_token") == "fixture-refresh")
+                        refreshes += 1
+                    } else if req.url == "https://cursor.com/api/usage-summary" {
+                        assert(!req.headers.contains("Authorization"))
+                        assert(req.headers.get("Cookie") == .Some("WorkosCursorSessionToken=alice%3A%3A$CURSOR_FIXTURE"))
+                    } else {
+                        assert(req.headers.get("Authorization") == .Some("Bearer $CURSOR_FIXTURE"))
+                        if req.method == .Post { assert(req.headers.get("Connect-Protocol-Version") == .Some("1")) }
+                    }
+                }
+                assert(refreshes == 1 && cursor_login(config).refresh == before.refresh)
+            }
+            std.sys.write_text(file, r#"{"accessToken":"replacement","refreshToken":"other"}"#)?
+            assert(!cursor_save(config, before, "stale") && cursor_login(config).key == "replacement")
+        }
+    }
+}
+
+test "Cursor refuses logout, missing access and rejected refresh at the five-minute boundary" {
+    let login = QuotaLogin { key: CURSOR_FIXTURE.clone(), refresh: "fixture" }
+    let at = ocquota.At { ms: 1999999700000 }
+    let expired = cursor_access(login, at) { _ask =>
+        QuotaHeard { read: .Answer { status: 401, body: r#"{"shouldLogout":true,"access_token":"invalid"}"# } }
+    }
+    assert(expired is .Err(.Failed(reason)) && reason == "Session expired - please sign in to Cursor again")
+    for status in [200u16, 401, 503] {
+        let missing = cursor_access(login, at) { _ask => QuotaHeard { read: .Answer { status, body: "{}" } } }
+        assert(missing is .Err(.Failed(_)))
+    }
+}
+
+test "xAI sends the five-byte request only with fresh active OAuth and honors the gRPC status" {
+    let entries = quota_json(r#"[{"integrationID":"xai","active":true,"value":{"type":"oauth","access":"fresh"}},
+        {"integrationID":"xai","active":false,"value":{"type":"oauth","access":"inactive"}}]"#)
+    let at = ocquota.At { ms: 1900000000000 }
+    let login = xai_login(entries)
+    for code in ["0", "16"] {
+        let headers = http.ClientHeaders.new()
+        headers.append("grpc-status", code)?
+        let stub = http.ClientStubConfig.empty().with_route(http.StubRoute { method: .Some(.Post),
+            matcher: .Url { url: "https://grok.com/grok_api_v2.GrokBuildBilling/GetGrokCreditsConfig" },
+            reply: .Ok { status: 200, headers, body: [13, 0, 0, 200, 65] } })
+        provide { http.Client.Stub(move stub) } {
+            let result = provide { std.sys.Host, std.os.Libc } {
+                let quota = std.sync.Mutex.new(ocquota.Registry.new())
+                let config = Access { port: 4321, token: "", root: "", upstream: 0 }
+                let a = ocquota.Adapter { id: "xai", name: "xAI", aliases: [] }
+                let answer = quota_fetch(a, config, QuotaSources { entries: entries.clone(), login: login.clone() }, at, quota) { ask => quota_send(ask, 15000) }
+                let _ = std.sync.Mutex.into_inner(move quota)
+                answer
+            }
+            assert((result is .Success(_)) == (code == "0"))
+            let req = http.ClientStubCtrl.requests().get(0)?
+            assert(req.headers.get("Authorization") == .Some("Bearer fresh"))
+            assert(req.headers.get("Content-Type") == .Some("application/grpc-web+proto"))
+            let .Bytes { data } = req.body else { assert(false); return }
+            assert(data == [0, 0, 0, 0, 0])
+        }
+    }
+    let sent = std.sync.Atomic.new(0u32)
+    for stale in [QuotaLogin { key: "fresh", expires: 1900000120000.0 }, QuotaLogin { refresh: "only" },
+        QuotaLogin { key: "test.eyJleHAiOjF9.sig", expires: 2000000000000.0 }] {
+        let result = xai_read(stale, at) { _ask =>
+            let _ = sent.fetch_add(1, .SeqCst)
+            QuotaHeard { read: .Failed }
+        }
+        assert(result is .Failed(_))
+    }
+    assert(sent.load(.SeqCst) == 0)
+}

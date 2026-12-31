@@ -1,0 +1,146 @@
+namespace ocwalkthrough
+
+priv struct Scope {
+    pub root: str
+    pub src: Source
+    pub context: str
+    pub pointer: str
+    pub language: str
+}
+
+priv fn context_field(context: str) -> str {
+    if context == "" { "" } else { ",\"readContext\":$context" }
+}
+
+priv fn pointer_id(root: str, key: str, context: str) -> str {
+    if context != "" { return sha("{\"repoRoot\":${q(root)},\"sourceKey\":${q(key)},\"readContext\":$context}") }
+    let b = std.bytes.Bytes.new()
+    b.push_str(root)
+    b.push_byte(0)
+    b.push_str(key)
+    std.enc.hex_32(std.crypto.sha256(b.view_of()))
+}
+
+priv fn cache_id(s: Scope, model: std.json.Value, d: Digest) -> str {
+    let input = "{\"walkthroughVersion\":1,\"promptVersion\":10,\"repoRoot\":${q(s.root)},\"sourceKey\":${q(s.src.key)}"
+    input.push(",\"providerID\":${q(raw(model,"providerID"))},\"modelID\":${q(raw(model,"modelID"))},\"language\":${q(s.language)}")
+    input.push(",\"files\":${std.json.encode(d.fingerprint)}${context_field(s.context)}}")
+    sha(input)
+}
+
+priv struct Entry {
+    pub key: str
+    pub date: str
+    pub language: str
+    pub model: std.json.Value
+    pub walkthrough: Walkthrough
+}
+
+priv fn stored(path: str) -> std.json.Value needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded(path,4194304) ?? return .Null
+    let body = bytes.to_str() ?? return .Null
+    parse(body)
+}
+
+priv fn atomic(dir: str, name: str, data: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(dir) ?? return false
+    let temp = "$dir/$name.tmp"
+    let path = "$dir/$name.json"
+    if std.sys.Fs.exists(temp) ?? return false { std.sys.Fs.remove(temp) ?? return false }
+    let ok = try {
+        std.sys.write_text(temp,data)?
+        std.sys.Fs.rename(temp,path)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if !ok { std.sys.Fs.remove(temp) ?? () }
+    ok
+}
+
+priv fn valid_hash(key: str) -> bool { key.len() == 64 && hex(key) }
+
+priv fn belongs(v: std.json.Value, s: Scope) -> bool {
+    if raw(v,"repoRoot") != s.root || raw(v,"sourceKey") != s.src.key { return false }
+    if s.context == "" { return v.get_view("readContext").is_none() }
+    get(v,"readContext").encode() == s.context
+}
+
+priv fn pointed(dir: str, s: Scope) -> str needs { std.sys.Fs } {
+    let v = stored("$dir/pointers/${s.pointer}.json")
+    if !belongs(v,s) { return "" }
+    raw(v,"cacheKey")
+}
+
+priv fn cached(mut e: Engine, s: Scope, key: str) -> Option<Entry> needs { std.sys.Fs } {
+    if !valid_hash(key) { return .None }
+    let v = stored("${e.dir}/entries/$key.json")
+    if number(v,"walkthroughVersion") != 1 || raw(v,"cacheKey") != key || !belongs(v,s) { return .None }
+    let w: Walkthrough = std.json.decode(get(v,"walkthrough").encode()) ?? return .None
+    let _ = e.recent.shift_remove(key)
+    e.recent.insert(key.clone(),true)
+    .Some(Entry { key: key.clone(), date: raw(v,"generatedAt"), model: get(v,"model"),
+        language: raw(v,"language"), walkthrough: w })
+}
+
+priv fn identity(s: Scope, entry: Entry) -> str {
+    "\"repoRoot\":${q(s.root)},\"sourceKey\":${q(s.src.key)},\"cacheKey\":${q(entry.key)},\"generatedAt\":${q(entry.date)}${context_field(s.context)}"
+}
+
+priv fn point(dir: str, s: Scope, entry: Entry) needs { std.sys.Fs } {
+    let _ = atomic("$dir/pointers",s.pointer,"{${identity(s,entry)}}")
+}
+
+priv fn evict(mut e: Engine) needs { std.sys.Fs } {
+    let dir = "${e.dir}/entries"
+    let files = std.sys.Fs.list(dir) ?? return
+    let sizes: Map<str,u64> = Map.new()
+    let oldest: Vec<str> = []
+    let total: u64 = 0
+    for file in files {
+        if !file.name.ends_with(".json") || file.name.len() != 69 { continue }
+        let key = file.name[0..64].clone()
+        if !valid_hash(key) { continue }
+        let st = std.sys.Fs.lstat("$dir/${file.name}") ?? continue
+        if !(st.kind is .File) { continue }
+        if !e.recent.contains(key) { oldest.push(key.clone()) }
+        sizes.insert(key.clone(),st.len)
+        total += st.len
+    }
+    if sizes.len() <= 200 && total <= 52428800 { return }
+    for key in e.recent.keys_view() { oldest.push(key.clone()) }
+    let count = sizes.len()
+    for key in oldest {
+        if count <= 200 && total <= 52428800 { break }
+        let size = sizes.get(key) ?? continue
+        std.sys.Fs.remove("$dir/$key.json") ?? continue
+        let _ = e.recent.shift_remove(key)
+        total -= size
+        count -= 1
+    }
+}
+
+priv fn save(mut e: Engine, s: Scope, entry: Entry) needs { std.sys.Fs } {
+    let payload = "{\"walkthroughVersion\":1,${identity(s,entry)},\"model\":${entry.model.encode()},\"language\":${q(entry.language)},\"walkthrough\":${walkthrough_json(entry.walkthrough)}}"
+    if !atomic("${e.dir}/entries",entry.key,payload) { return }
+    let _ = e.recent.shift_remove(entry.key)
+    e.recent.insert(entry.key.clone(),true)
+    evict(mut e)
+    point(e.dir,s,entry)
+}
+
+pub fn Engine.prune(e: Engine) -> u64 needs { std.sys.Fs } {
+    let dir = "${e.dir}/pointers"
+    let files = std.sys.Fs.list(dir) ?? return 0
+    let removed: u64 = 0
+    let checked: u64 = 0
+    for file in files {
+        if checked >= 500 { break }
+        if !file.name.ends_with(".json") { continue }
+        checked += 1
+        let path = "$dir/${file.name}"
+        let root = raw(stored(path),"repoRoot")
+        if root == "" || (std.sys.Fs.exists(root) ?? true) { continue }
+        std.sys.Fs.remove(path) ?? continue
+        removed += 1
+    }
+    removed
+}

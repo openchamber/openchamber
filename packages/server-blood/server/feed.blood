@@ -1,0 +1,232 @@
+namespace server
+
+// A stream that lived this long starts over with the shortest pause, even
+// without events. An idle OpenCode may send none.
+priv const FEED_STEADY: u64 = 1000000000
+
+// Same pauses as web's upstream-reader.ts: 250 ms, doubled up to 5 s.
+priv fn feed_pause(failures: u64) -> u64 {
+    let pause: u64 = 250000000
+    for _ in 1..std.num.clamp(failures,1,6) { pause *= 2 }
+    if pause > 5000000000 { 5000000000 } else { pause }
+}
+
+// OpenCode greets every new stream, so only the next event shows that it works.
+// Checked before the hub, because an event the hub hides counts as well.
+priv fn feed_working(block: str) -> bool {
+    let data = ""
+    for line in block.lines() {
+        if !line.starts_with("data:") { continue }
+        if !data.is_empty() { data.push("\n") }
+        data.push(line[5..line.len()])
+    }
+    let raw = std.json.Value.parse(data.trim()) ?? return false
+    let payload = raw.get("payload") ?? raw.clone()
+    payload.is_object() && field_text(payload, "type") != "server.connected"
+}
+
+priv fn feed_failed(mut e: Events, now: u64) {
+    if e.since != 0 && now - e.since >= FEED_STEADY { e.failures = 0 }
+    e.since = 0
+    e.failures += 1
+    e.retry = now + feed_pause(e.failures)
+}
+
+priv fn close_feeds(move events: std.sync.Mutex<Vec<Events>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    events.into_inner().drain_with { move feed => close_events(move feed) }
+}
+
+priv fn Events.start(mut e: Events, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u64) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    if refusal(config, config.root, false).is_some() { return false }
+    let path = if e.seeded { "/api/event" } else { "/api/session" }
+    let accept = if e.seeded { "text/event-stream" } else { "application/json" }
+    let req = http.ClientRequest.get("http://127.0.0.1:${config.upstream}$path")
+    req = req.with_header("Authorization", config.upstream_auth) ?? return false
+    req = req.with_header("x-opencode-directory", encoded_root(config)) ?? return false
+    req = req.with_header("accept", accept) ?? return false
+    req = req.with_header("accept-encoding", "identity") ?? return false
+    req = req.with_timeout(http.ClientTimeout { connect_ms: 1000, headers_ms: 5000,
+        idle_ms: 45000, total_ms: if e.seeded { 0 } else { 10000 } })
+        .with_max_response_bytes(if e.seeded { 1073741824 } else { 16777216 })
+    req = opencode_send(config, pages, move req) ?? return false
+    let prep = e.core.config().prepare_request(move req, .None, ["127.0.0.1"]) ?? return false
+    let socket = std.sync.Atomic.new(e.socket)
+    feed_open(mut e.core, socket, move prep, now)
+    e.socket = std.sync.Atomic.into_inner(move socket)
+    e.opening = true
+    true
+}
+
+priv fn Events.end_read(mut e: Events, now: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let handles = std.mem.replace(mut e.handles, Vec.new_linear<http.BodyHandle>())
+    handles.drain_with { move body => let _ = e.core.submit_close(move body, true, now) }
+}
+
+priv fn Events.advance(mut e: Events, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, now: u64) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    let socket = std.sync.Atomic.new(e.socket)
+    e.fed = false
+    if !feed_poll(mut e.core, socket) { return false }
+    let batch = e.core.take_events()
+    let ok = true
+    batch.drain_with { move event =>
+        match move event {
+            .Opened { response, .. } => {
+                let (status, headers, body) = response.into_parts()
+                let mime = if e.seeded { "text/event-stream" } else { "application/json" }
+                ok = status == 200 && (headers.get("content-type") ?? "").starts_with(mime)
+                if ok && e.seeded {
+                    e.since = now
+                    e.connected_once = true
+                    for peer in mut e.sockets { event_ready(mut peer, e.hub) }
+                    desktop_connected(mut e.desk,true)
+                    todos.with_mutex { mut owner => todos_connected(mut owner) }
+                    queue.with_mutex { mut owner => queue_connected(mut owner, true) }
+                    let hidden = pages.with_mutex { mut p => p.buffers.hidden_ids() }
+                    links.with_mutex { mut owner =>
+                        children_registry(mut owner, hidden)
+                        if children_needed(owner) { children_connected(mut owner) }
+                    }
+                    // Read what runs after every connect, the first one too:
+                    // paired machines and windows wait for a complete answer.
+                    e.refresh_at = now + (if e.retry != 0 { 250000000 } else { 1 })
+                    e.refresh_delay = 500000000
+                    pages.with_mutex { mut p =>
+                        p.connected = true
+                        warming_connected(mut p.warming)
+                        lead_sleep_connected(mut p.lead_sleep)
+                        p.quiet.reset()
+                    }
+                }
+                e.opening = false
+                if ok { ok = feed_read(mut e.core, socket, body, now) }
+                e.handles.push_linear(move body)
+            }
+            .ReadDone { chunk, .. } => {
+                e.fed = true
+                ok = consume_events(mut e, config, pages, todos, queue, links, chunk, now)
+                if chunk.done { Events.end_read(mut e, now) }
+                else if ok {
+                    for handle in e.handles { ok = feed_read(mut e.core, socket, handle, now) }
+                }
+            }
+            .Closed { .. } => (),
+            .OpenFailed { .. } | .ReadFailed { .. } => ok = false,
+        }
+    }
+    e.socket = std.sync.Atomic.into_inner(move socket)
+    ok
+}
+
+priv fn tick_events(mut e: Events, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reg: octerminal.Registry,
+    todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, wanted: bool, now: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    if !e.waiting.is_empty() {
+        let expired: Vec<u64> = []
+        e.waiting.for_each { id, sub => if now >= sub.expires { expired.push(id) } }
+        for id in expired { let _ = e.waiting.remove(id) }
+    }
+    let needed = wanted || !e.sockets.is_empty() || !e.waiting.is_empty() || !e.desk.clients.is_empty()
+    // The last window left while OpenCode is unreachable. The next window or
+    // request starts the feed again and keeps the pause already running.
+    if e.needed && !needed && !e.seeded && !e.opening && e.handles.is_empty() { e.running = false }
+    e.needed = needed
+    if !e.running { return }
+    if !e.seeded { e.held.clear() }
+    if config.managed {
+        if event_roots(config, pages, now) is .Some(roots) {
+            let current = std.mem.replace(mut e.sockets, Vec.new_linear<Peer>())
+            current.drain_with { move peer =>
+                if peer.folder.is_empty() || roots.contains(peer.folder) { e.sockets.push_linear(move peer) }
+                else { std.sys.Net.close_quiet(move peer.fd) }
+            }
+            e.hub.folders(roots)
+            e.gate.folders(roots)
+            pages.with_mutex { mut p => p.activity.folders(roots) }
+        }
+        let due = pages.with_mutex { mut p => event_released(mut p.places, mut e.held, config, now) }
+        events_late(mut e, due, config, pages, todos, queue, links, now)
+    }
+    // A restarted OpenCode is up. The pause counted the time it was down.
+    let starts = pages.with_mutex { mut p => p.opencode.starts }
+    if starts != e.starts {
+        e.starts = starts
+        e.failures = 0
+        e.retry = now
+    }
+    if now >= e.retry {
+        let ok = Events.advance(mut e, config, pages, todos, queue, links, now)
+        if ok && !e.opening && e.handles.is_empty() { ok = Events.start(mut e, config, pages, now) }
+        if !ok {
+            desktop_connected(mut e.desk,false)
+            todos.with_mutex { mut owner => todos_disconnected(mut owner) }
+            queue.with_mutex { mut owner => queue_connected(mut owner, false) }
+            links.with_mutex { mut owner => children_disconnected(mut owner) }
+            e.refresh_at = 0
+            stop_refresh(mut e, pages)
+            Events.end_read(mut e, now)
+            e.core.cancel_all(now)
+            e.socket = -1
+            feed_failed(mut e, now)
+            if !needed { e.running = false }
+            e.opening = false
+            e.seeded = false
+            e.input.clear()
+            e.newline = false
+            e.cr = false
+            e.hub.reconnect()
+            e.tracker = ocevents.Tracker.new()
+            for peer in mut e.sockets {
+                let frames = peer.deltas.flush(now)
+                for frame in frames { event_frame(mut peer, frame) }
+                if !e.connected_once {
+                    event_frame(mut peer, r#"{"type":"error","message":"Failed to connect to OpenCode event stream"}"#)
+                    send_lines(mut peer)
+                    event_close(mut peer, 1011, "Failed to connect to OpenCode event stream")
+                }
+            }
+            pages.with_mutex { mut p =>
+                p.connected = false
+                search_gap(mut p.indexing)
+                let _ = p.activity.reconnect()
+            }
+        } else {
+            refresh(mut e, pages, config, now)
+            desktop_tick(mut e.desk,config,pages,now)
+        }
+    }
+    let peers = std.mem.replace(mut e.sockets, Vec.new_linear<Peer>())
+    peers.drain_with { move peer =>
+        let ok = peer.closing || read_frames(mut peer, reg)
+        event_heartbeat(mut peer, now, e.since != 0)
+        let frames = peer.deltas.due(now)
+        for frame in frames { event_frame(mut peer, frame) }
+        send_lines(mut peer)
+        if peer.closing {
+            if peer.drain_until == 0 { peer.drain_until = now + 2000000000 }
+            if now >= peer.drain_until { ok = false }
+        }
+        if ok && flush(mut peer) { e.sockets.push_linear(move peer) }
+        else { std.sys.Net.close_quiet(move peer.fd) }
+    }
+}
+
+priv fn event_heartbeat(mut peer: Peer, now: u64, connected: bool) needs { std.sys.Clock } {
+    if now < peer.beat { return }
+    if connected {
+        let ms = std.sys.Clock.wall().ns / 1000000
+        event_frame(mut peer, "{\"type\":\"event\",\"directory\":\"global\",\"payload\":{\"type\":\"openchamber:heartbeat\",\"timestamp\":$ms}}")
+    } else if peer.aware { event_frame(mut peer, r#"{"type":"upstream-unavailable"}"#) }
+    peer.beat = now + peer.interval - ((now - peer.beat) % peer.interval)
+}
+
+priv fn close_events(move e: Events) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    desktop_stop(move e.desk.reads)
+    e.recovery.drain_with { move read => close_refresh(move read) }
+    e.sockets.drain_with { move peer => std.sys.Net.close_quiet(move peer.fd) }
+    e.handles.drain_with { move body => let _ = e.core.submit_close(move body, true, std.sys.Clock.now()) }
+    e.core.shutdown()
+}

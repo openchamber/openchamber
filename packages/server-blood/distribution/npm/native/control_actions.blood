@@ -1,0 +1,259 @@
+namespace core
+
+priv fn ctl_hostname(c: Call, name: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let lower = c.method(name, "toLowerCase", [])?
+    let normalized = c.method(lower, "replace", [c.cre("[^a-z0-9]+", "g")?, c.string("-")?])?
+    let label = c.text(c.method(normalized, "replace", [c.cre("^-|-$", "g")?, c.string("")?])?)?
+    if label.len() <= 63 { return label }
+    let hash = c.call(c.arg(2), c.undefined(), [c.string(label)?])?
+    let head = if label.byte(55) == 45 { 55 } else { 56 }
+    "${label[0..head]}-${c.text(hash)?}"
+}
+
+pub fn ctl_url(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let checkout = c.arg(1)
+    let branch = c.get(checkout, "branch")?
+    let full = if c.ct(branch)? { ctl_hostname(c, branch)? } else { "" }
+    let leaf = if c.ct(c.get(checkout, "linkedWorktree")?)? && c.ct(branch)? && !c.cis(branch, "main")? && !c.cis(branch, "master")? {
+        ctl_hostname(c, c.method(c.method(branch, "split", [c.string("/")?])?, "pop", [])?)?
+    } else { "" }
+    let template = c.method(c.arg(0), "replaceAll", [c.string("{worktree}")?, c.string(leaf)?])?
+    let filled = c.method(template, "replaceAll", [c.string("{branch}")?, c.string(full)?])?
+    let parts = c.method(c.cre(r"^([a-z][a-z0-9+.-]*://)?([^/?#]*)(.*)$", "i")?, "exec", [filled])?
+    if ctl_nil(c, parts)? { return filled }
+    let authority = c.text(c.get(parts, "2")?)?
+    let user = authority.split("@")
+    let host_port = user[user.len() - 1]
+    if host_port.starts_with("[") { return filled }
+    let pieces = host_port.split(":")
+    let port = if pieces.len() > 1 { ":${pieces[pieces.len() - 1]}" } else { "" }
+    let host = host_port[0..host_port.len() - port.len()].clone()
+    let labels: Vec<str> = []
+    for label in host.split(".") {
+        let trimmed = c.text(c.method(c.string(label)?, "replace", [c.cre("^-+|-+$", "g")?, c.string("")?])?)?
+        if !trimmed.is_empty() { labels.push(trimmed) }
+    }
+    let scheme = c.get(parts, "1")?
+    let prefix = if c.ct(scheme)? { scheme } else { c.string("")? }
+    let edited = "${authority[0..authority.len() - host_port.len()]}${std.text.join(labels, ".")}$port"
+    c.method(prefix, "concat", [c.string(edited)?, c.get(parts, "3")?])?
+}
+
+pub fn ctl_project(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for item in c.citems(c.get(c.arg(0), "projects")?)? {
+        if core.napi.js_same(c.env, c.get(item, "path")?, c.arg(1))? { return ctl_trim(c, c.get(item, "id")?)? }
+    }
+    c.undefined()
+}
+
+pub fn ctl_entries(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entries: Vec<u64> = []
+    for action in c.citems(c.get(c.arg(0), "projectActions")?)? {
+        if !c.ct(c.call(c.arg(1), c.undefined(), [action, c.arg(2)])?)? { continue }
+        let parent = c.cis(c.get(action, "runIn")?, "parent")?
+        let trust = c.cis(c.get(action, "source")?, "shared")? && !c.ct(c.get(c.get(c.arg(0), "trust")?, "trusted")?)?
+        entries.push(c.co(["action", "directory", "needsTrust"], [action, if parent { c.arg(3) } else { c.arg(4) }, c.boolean(trust)])?)
+    }
+    core.napi.js_list(c.env, entries)?
+}
+
+pub fn ctl_tool(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = c.arg(4)
+    if !core.napi.js_is_true(c.env, c.copt(c.arg(0), "agentActionsToolEnabled")?)? {
+        return c.cerr(error, 403.0, "The project actions tool is turned off in OpenChamber settings")?
+    }
+    if !c.ct(c.arg(1))? { return c.cerr(error, 400.0, "This call carries no session folder, so it has no project's actions")? }
+    if c.cis(c.call(c.arg(2), c.undefined(), [c.arg(1)])?, "space")? {
+        return c.cerr(error, 400.0, "This session runs in an isolated space, where project actions do not run from here. The user runs them from the actions menu")?
+    }
+    let runtime = c.call(c.arg(3), c.undefined(), [])?
+    if !c.ct(runtime)? { return c.cerr(error, 503.0, "Project actions are not available on this server")? }
+    runtime
+}
+
+priv fn ctl_owner(c: Call, run: u64, session: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let purpose = c.get(run, "purpose")?
+    if !c.cis(c.get(purpose, "type")?, "project-action")? { return "the user" }
+    let agent = c.get(purpose, "agentSessionId")?
+    if !c.ct(agent)? { return "the user" }
+    if core.napi.js_same(c.env, agent, session)? { "you" } else { "another session" }
+}
+
+priv fn ctl_latest(c: Call, runtime: u64, directory: u64, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let runs = c.method(runtime, "listTerminals", [c.co(["directory"], [directory])?])?
+    let latest = c.null()
+    let time = 0.0
+    for run in c.citems(runs)? {
+        let purpose = c.get(run, "purpose")?
+        if !c.cis(c.get(purpose, "type")?, "project-action")? || !core.napi.js_same(c.env, c.get(purpose, "actionId")?, id)? { continue }
+        if c.cis(c.get(run, "status")?, "running")? { return run }
+        let date = c.get(run, "createdAt")?
+        let at = if ctl_nil(c, date)? { 0.0 } else { core.napi.js_f64(c.env, date)? }
+        if ctl_nil(c, latest)? || at > time {
+            latest = run
+            time = at
+        }
+    }
+    latest
+}
+
+priv fn ctl_find_action(c: Call, entries: u64, requested: u64, error: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !c.ct(requested)? { return c.cerr(error, 400.0, "name is required: an action id or name from actions.list")? }
+    let name = c.method(requested, "toLowerCase", [])?
+    let fallback = c.undefined()
+    let ids: Vec<str> = []
+    for entry in c.citems(entries)? {
+        let action = c.get(entry, "action")?
+        let id = c.get(action, "id")?
+        if core.napi.js_same(c.env, requested, id)? { return entry }
+        ids.push(c.text(id)?)
+        if ctl_nil(c, fallback)? && core.napi.js_same(c.env, name, c.method(c.get(action, "name")?, "toLowerCase", [])?)? {
+            fallback = entry
+        }
+    }
+    if !ctl_nil(c, fallback)? { return fallback }
+    let available = if ids.is_empty() { "none" } else { std.text.join(ids, ", ") }
+    c.cerr(error, 404.0, "No action ${c.text(requested)?} for this platform. Use one of: $available")?
+}
+
+pub fn ctl_selected(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entries = c.arg(0)
+    let runtime = c.arg(1)
+    let op = c.arg(2)
+    let input = c.arg(3)
+    let session = c.arg(4)
+    let error = c.arg(5)
+    if ctl_nil(c, entries)? { return c.cerr(error, 404.0, "This session's folder belongs to no OpenChamber project, so it has no actions")? }
+    if c.cis(op, "actions.list")? {
+        let item = c.get(input, "action")?
+        let directory = c.get(input, "directory")?
+        let run = ctl_latest(c, runtime, directory, c.get(item, "id")?)?
+        let status = if ctl_nil(c, run)? { c.null() } else {
+            c.co(["status", "startedBy", "startedAt"], [c.get(run, "status")?, c.string(ctl_owner(c, run, session)?)?, c.get(run, "createdAt")?])?
+        }
+        let out = c.co(["id", "name", "command", "directory"], [c.get(item, "id")?, c.get(item, "name")?, c.get(item, "command")?, directory])?
+        ctl_put(c, out, "url", c.arg(6))?
+        c.set(out, "needsTrust", c.get(input, "needsTrust")?)?
+        c.set(out, "run", status)?
+        return out
+    }
+    let entry = ctl_find_action(c, entries, ctl_trim(c, c.get(input, "name")?)?, error)?
+    let action = c.get(entry, "action")?
+    let id = c.get(action, "id")?
+    let name = c.text(c.get(action, "name")?)?
+    let directory = c.get(entry, "directory")?
+    let current = ctl_latest(c, runtime, directory, id)?
+    if c.cis(op, "actions.run")? {
+        if c.ct(c.get(entry, "needsTrust")?)? {
+            return c.cerr(error, 403.0, "This shared action comes from the repository's .openchamber/project.json, which the user has not trusted on this computer yet. The user trusts it once by running one of these actions from the actions menu; until then it cannot run from here.")?
+        }
+        if !c.ct(session)? { return c.cerr(error, 400.0, "actions.run needs the calling session")? }
+        return c.co(["start"], [entry])?
+    }
+    if ctl_nil(c, current)? { return c.cerr(error, 404.0, "$name has not run in ${c.text(directory)?}; actions.run starts it")? }
+    let terminal = c.get(current, "sessionId")?
+    if c.cis(op, "actions.logs")? {
+        let opts = c.object()?
+        let limit = c.get(input, "maxBytes")?
+        if c.ct(c.method(c.cg("Number")?, "isFinite", [limit])?)? { c.set(opts, "maxBytes", limit)? }
+        let read = c.method(runtime, "readTerminal", [terminal, opts])?
+        if !c.ct(read)? { return c.cerr(error, 404.0, "$name is no longer running and its output is gone")? }
+        return c.co(["id", "status", "exitCode", "startedBy", "text", "truncated"], [id, c.get(read, "status")?, c.get(read, "exitCode")?, c.string(ctl_owner(c, read, session)?)?, c.get(read, "text")?, c.get(read, "truncated")?])?
+    }
+    if !c.cis(c.get(current, "status")?, "running")? {
+        return c.co(["stopped", "id", "note"], [c.boolean(false), id, c.string("$name is not running")?])?
+    }
+    let owner = ctl_owner(c, current, session)?
+    if owner != "you" { return c.cerr(error, 403.0, "$name was started by $owner, so only they stop it. Ask the user if it has to stop")? }
+    c.co(["stop", "result"], [terminal, c.co(["stopped", "id"], [c.boolean(true), id])?])?
+}
+
+pub fn ctl_session(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let settings = c.arg(0)
+    let entry = c.arg(1)
+    let action = c.get(entry, "action")?
+    let id = c.arg(2)
+    let shell = ctl_trim(c, c.get(settings, "terminalShell")?)?
+    if ctl_nil(c, shell)? { shell = c.string("auto")? }
+    let shells = c.get(settings, "terminalLoginShells")?
+    let login = core.napi.js_is_array(c.env, shells)? && c.ct(c.method(shells, "includes", [shell])?)?
+    let command = c.method(c.get(action, "command")?, "trim", [])?
+    command = c.method(command, "replace", [c.cre(r"\r\n?", "g")?, c.string("\n")?])?
+    command = c.method(command, "replace", [c.cre(r"[\x00-\x08\x0b-\x1f\x7f]", "g")?, c.string("")?])?
+    let purpose = c.co(["type", "actionId", "executionId"], [c.string("project-action")?, c.get(action, "id")?, id])?
+    c.co(["sessionId", "cwd", "cols", "rows", "shell", "loginShell", "mode", "command", "purpose"],
+        [id, c.get(entry, "directory")?, c.number(120.0)?, c.number(32.0)?, shell, c.boolean(login), c.string("command")?, command, purpose])?
+}
+
+pub fn ctl_owned(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ids: Vec<u64> = []
+    for run in c.citems(c.arg(0))? {
+        if c.cis(c.get(run, "status")?, "running")? && ctl_owner(c, run, c.arg(1))? == "you" { ids.push(c.get(run, "sessionId")?) }
+    }
+    core.napi.js_list(c.env, ids)?
+}
+
+pub fn ctl_outcome(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let runtime = c.arg(0)
+    let terminal = c.arg(1)
+    let run = c.arg(2)
+    let session = c.arg(3)
+    let owner = if ctl_nil(c, run)? { "" } else { ctl_owner(c, run, session)? }
+    if c.args.len() == 4 { return c.boolean(owner == "you") }
+    let readiness = c.arg(4)
+    if !c.ct(readiness)? {
+        return c.cerr(c.arg(5), 499.0, "actions.run was cancelled while it waited for the run to be ready; the run goes on")?
+    }
+    let entry = c.arg(6)
+    let started = ctl_nil(c, run)?
+    let out = c.co(["started"], [c.boolean(started)])?
+    if started {
+        c.set(out, "id", c.get(c.get(entry, "action")?, "id")?)?
+        c.set(out, "directory", c.get(entry, "directory")?)?
+    } else {
+        c.set(out, "startedBy", c.string(owner)?)?
+        c.set(out, "directory", c.get(run, "cwd")?)?
+    }
+    ctl_put(c, out, "url", c.arg(7))?
+    let seconds = c.cs(c.method(c.cg("Math")?, "round", [c.number(core.napi.js_f64(c.env, c.arg(8))? / 1000.0)?])?)?
+    let state = c.text(c.get(readiness, "state")?)?
+    let url = c.get(readiness, "url")?
+    let address = c.cs(url)?
+    let status = c.get(readiness, "httpStatus")?
+    let answered = if ctl_nil(c, status)? { "does not answer yet" } else { "still answers HTTP ${c.cs(status)?}" }
+    let note = ""
+    c.set(out, "ready", c.boolean(state == "ready"))?
+    if state == "ready" {
+        c.set(out, "url", url)?
+        note = "It is up: $address answered HTTP ${c.cs(status)?}."
+    } else if state == "no-address" {
+        note = "It runs, and neither the action nor its output names an address, so OpenChamber cannot tell whether it is ready; read actions.logs."
+    } else {
+        if state == "exited" {
+            let exit = c.get(readiness, "exitCode")?
+            c.set(out, "exitCode", exit)?
+            let code = if ctl_nil(c, exit)? { "without an exit code" } else { "with exit code ${c.cs(exit)?}" }
+            if !c.ct(url)? { note = "It finished $code." }
+            else if core.napi.js_same(c.env, exit, c.number(0.0)?)? {
+                note = "Its command finished with exit code 0, but $address $answered after $seconds seconds."
+            } else { note = "It ended $code before $address answered." }
+        } else if c.ct(url)? { note = "Still starting after $seconds seconds: $address $answered." }
+        else { note = "Still running after $seconds seconds, and its output names no address." }
+        note.push(" output is the end of what it printed.")
+        if state != "exited" { note.push(" Call actions.run again to keep waiting: it starts no second copy.") }
+        let output = c.method(runtime, "readTerminal", [terminal, c.co(["maxBytes"], [c.number(4096.0)?])?])?
+        let text = c.copt(output, "text")?
+        c.set(out, "output", if ctl_nil(c, text)? { c.string("")? } else { text })?
+    }
+    if !started {
+        if owner == "you" { note.push(" Your run of this action is already going; it was not started again.") }
+        else {
+            note.push(if owner == "the user" { " The user" } else { " Another session" })
+            note.push(" already runs this action, so no second copy started. That run is theirs: use it and read its output with actions.logs, but do not stop or restart it.")
+        }
+    } else if state != "exited" {
+        note.push(" It runs in the background and shows in the user's actions menu as started by you. Read its output with actions.logs, and stop it with actions.stop once it is no longer needed. It also stops when this session is archived or OpenChamber quits.")
+    }
+    c.set(out, "note", c.string(note)?)?
+    out
+}

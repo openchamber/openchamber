@@ -1,0 +1,358 @@
+namespace ocprocess
+
+test "requires the configured listener address and an exact port" {
+    assert announced("32123") == 0
+    assert port_number("32123") == 32123
+    for bad in ["0","65536","00123","-1","1234/path"," 1234",""] { assert port_number(bad) == 0 }
+    assert announced("server listening on http://127.0.0.1:32123") == 32123
+    assert announced("opencode server listening on http://127.0.0.1:1234") == 1234
+    assert announced("{\"url\":\"http://127.0.0.1:65535\"}") == 65535
+    for bad in ["0", "65536", "1234/path", "1234@host", "-1", ""] {
+        assert announced("server listening on http://127.0.0.1:$bad") == 0
+    }
+    assert announced("server listening on http://0.0.0.0:1234") == 0
+    assert announced("server listening on http://0.0.0.0:1234", "0.0.0.0") == 1234
+    assert announced("server listening on http://[::1]:1234", "::1") == 1234
+    assert announced("server listening on http://127.0.0.1:1234", "127.0.0.2") == 0
+}
+
+test "failed starts never return a child" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("ocprocess") catch {
+            std.sys.IoError { .. } => { assert false; return }
+        }
+        defer tmp.close_quiet()
+        for binary in ["/missing/ocprocess", "/bin/false", "/bin/true"] {
+            let profile = "${tmp.path()}/${binary.replace("/", "_")}"
+            let child = start(binary, profile, 2000) catch {
+                Error.Spawn => { assert binary == "/missing/ocprocess"; continue }
+                Error.Exited => { assert binary != "/missing/ocprocess"; continue }
+                _ => { assert false; return }
+            }
+            stop(move child)
+            assert false
+        }
+    }
+}
+
+test "silent child times out and is reaped" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("ocprocess") catch {
+            std.sys.IoError { .. } => { assert false; return }
+        }
+        defer tmp.close_quiet()
+        let cmd = std.sys.command("/bin/sh")
+        cmd.cwd = tmp.path()
+        cmd.args = ["-c", r"echo $$ > pid; exec /bin/sleep 30"]
+        cmd.env = .Some([])
+        let child = launch(cmd, "", 500000000, .None) catch {
+            Error.Timeout => {
+                let pid = (std.sys.Fs.read_text("${tmp.path()}/pid") ?? "").trim()
+                assert !pid.is_empty()
+                if std.os.target() is .Linux {
+                    assert !(std.sys.Fs.exists("/proc/$pid") ?? true)
+                }
+                return
+            }
+            _ => { assert false; return }
+        }
+        stop(move child)
+        assert false
+    }
+}
+
+test "nonstandard descriptors stay open only in the parent" {
+    provide { std.sys.Host, std.os.Libc } {
+        let file = std.sys.Fs.open("/dev/null", .Read) catch {
+            std.sys.IoError { .. } => { assert false; return }
+        }
+        let fd = file.borrow().raw_fd()
+        assert fd > 2
+        assert (std.os.Libc.fcntl(fd, std.os.F_SETFD, 0) ?? -1) == 0
+        let cmd = std.sys.command("/bin/sh")
+        cmd.args = ["-c", "if [ -e /dev/fd/$fd ]; then exit 1; fi; echo 'server listening on http://127.0.0.1:3456'; exec /bin/sleep 10"]
+        cmd.env = .Some([])
+        let child = launch(cmd, "", 3000000000, .None) catch {
+            _ => {
+                std.sys.Fs.close(move file) catch { std.sys.IoError { .. } => assert false }
+                assert false
+                return
+            }
+        }
+        stop(move child)
+        let flags = std.os.Libc.fcntl(fd, 1, 0) ?? -1
+        std.sys.Fs.close(move file) catch { std.sys.IoError { .. } => assert false }
+        assert flags == std.os.FD_CLOEXEC
+    }
+}
+
+test "a split announcement precedes spontaneous exit" {
+    provide { std.sys.Host, std.os.Libc } {
+        let cmd = std.sys.command("/bin/sh")
+        cmd.args = ["-c", "echo notice; printf 'server listen'; /bin/sleep 0.05; echo 'ing on http://127.0.0.1:3456'; exec /bin/sleep 0.1"]
+        cmd.env = .Some([])
+        let child = launch(cmd, "", 3000000000, .None) catch {
+            _ => { assert false; return }
+        }
+        let port = child.port()
+        let exit = child.process[0].wait_within(3000000000) ?? .None
+        let running = child.running() ?? true
+        stop(move child)
+        assert port == 3456 && exit.is_some() && !running
+    }
+}
+
+priv fn refuses_existing(binary: str, profile: str) -> bool
+    needs { std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    let child = start(binary, profile, 2000) catch {
+        Error.Profile => return true
+        _ => { assert false; return false }
+    }
+    stop(move child)
+    false
+}
+
+test "reject unsafe profiles before invoking the executable" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("ocprocess") catch {
+            std.sys.IoError { .. } => { assert false; return }
+        }
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        let cmd = std.sys.command("/bin/sh")
+        cmd.cwd = root.clone()
+        cmd.env = .Some(["PATH=/usr/bin:/bin"])
+        cmd.args = ["-ec", "mkdir -m 700 good; mkdir -m 755 public; echo keep > good/marker; echo keep > file; ln -s good link"]
+        let _ = std.sys.Process.run(cmd) catch { _ => { assert false; return } }
+        for path in ["public", "file", "link", "link/sub", "good/", "./good", "good/../new", "/good"] {
+            assert refuses_existing("/bin/true", "$root/$path")
+        }
+        assert !(std.sys.Fs.exists("$root/good/sub") ?? true)
+        assert !(std.sys.Fs.exists("$root/new") ?? true)
+        assert (std.sys.Fs.read_text("$root/good/marker") ?? "") == "keep\n"
+        assert (std.sys.Fs.read_text("$root/file") ?? "") == "keep\n"
+        assert refers_to_original(root)
+    }
+}
+
+priv fn refers_to_original(root: str) -> bool needs { std.os.Libc, std.sys.Fs, std.sys.Process } {
+    let path = "$root/good"
+    let held = open_profile(path) ?? return false
+    let lock: Option<ocdirlock.Held> = .Some(move held)
+    defer release(move lock)
+    let cmd = std.sys.command("/bin/sh")
+    cmd.cwd = root.clone()
+    cmd.env = .Some(["PATH=/usr/bin:/bin"])
+    cmd.args = ["-ec", "mv good original; mkdir -m 700 good"]
+    let _ = std.sys.Process.run(cmd) ?? return false
+    let accepted = try validate(lock, path)
+    accepted.is_err() && (std.sys.Fs.read_text("$root/original/marker") ?? "") == "keep\n"
+}
+
+test "profile isolation and restart with an installed OpenCode" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("ocprocess") catch {
+            std.sys.IoError { .. } => { assert false; return }
+        }
+        defer tmp.close_quiet()
+        let profile = "${tmp.path()}/home"
+        let held = open_profile(profile) catch { _ => { assert false; return } }
+        assert refuses_existing("/bin/true", profile)
+        held.close_quiet()
+        let .Some(binary) = std.sys.Env.var("OCPROCESS_TEST_BINARY") else { return }
+        let child = start(binary, profile, 15000) catch {
+            _ => { assert false; return }
+        }
+        let pid = child.pid().to_u64()
+        let running = child.running() ?? false
+        let port = child.port()
+        let isolated = child.password().len() == 64
+        if std.os.target() is .Linux {
+            let environ = std.sys.Fs.read_text("/proc/$pid/environ") ?? ""
+            isolated = isolated && environ.contains("HOME=$profile") && !environ.contains("OCPROCESS_TEST_BINARY=") &&
+                !environ.contains("OCPROCESS_TEST_SECRET=") && environ.contains("OPENCODE_PASSWORD=${child.password()}") &&
+                (std.sys.Fs.read_link("/proc/$pid/cwd") ?? "") == profile
+        }
+        let secret = child.password()
+        let busy = refuses_existing("/bin/true", profile)
+        stop(move child)
+        assert busy
+        assert running && port != 0 && pid != 0
+        assert isolated
+        if std.os.target() is .Linux {
+            assert !(std.sys.Fs.exists("/proc/$pid") ?? true)
+        }
+        std.sys.write_text("$profile/marker", "keep") catch { _ => { assert false; return } }
+        let second = start(binary, profile, 15000) catch { _ => { assert false; return } }
+        let restarted = (second.running() ?? false) && second.password() != secret
+        stop(move second)
+        assert restarted && (std.sys.Fs.read_text("$profile/marker") ?? "") == "keep"
+    }
+}
+
+test "the user's own home replaces only the private folders" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("ocprocess") catch {
+            std.sys.IoError { .. } => { assert false; return }
+        }
+        defer tmp.close_quiet()
+        let tool = "${tmp.path()}/tool"
+        std.sys.write_text(tool, "#!/bin/sh\n/usr/bin/env > seen\necho server listening on http://127.0.0.1:1234\nexec /bin/sleep 30\n") catch { _ => { assert false; return } }
+        let fd = std.sys.Fs.open(tool, .Read) catch { std.sys.IoError { .. } => { assert false; return } }
+        std.os.fchmod(fd.borrow().raw_fd(), 0o700) catch { std.os.Errno { .. } => { assert false } }
+        std.sys.Fs.close(move fd) catch { std.sys.IoError { .. } => { assert false } }
+        let saved = RetryPlugin { variables: [("LANG", "saved"), ("HOME", "/wrong")] }
+        for own in [false, true] {
+            let profile = "${tmp.path()}/$own"
+            let user: Vec<(str, str)> = if own { [("HOME", "/home/me"), ("PATH", "/mine"), ("LANG", "user"), ("KEY", "1"), ("OPENCODE_PASSWORD", "x")] } else { [] }
+            let child = start(tool, profile, 5000, saved, "", user) catch { _ => { assert false; return } }
+            let lines = (std.sys.Fs.read_text("$profile/seen") ?? "").lines()
+            let secret = child.password()
+            stop(move child)
+            assert lines.contains("OPENCODE_PASSWORD=$secret") && lines.contains("LANG=saved")
+            assert lines.contains("HOME=/home/me") == own && lines.contains("HOME=$profile") != own
+            assert lines.contains("XDG_DATA_HOME=$profile/data") != own && lines.contains("TMPDIR=$profile") != own
+            assert lines.contains("PATH=/mine") == own && lines.contains("KEY=1") == own
+        }
+    }
+}
+
+test "saved variables cannot hand the server's secrets to the child" {
+    let saved = RetryPlugin { variables: [("openchamber_ui_password", "bad"), ("OPENCHAMBER_UI_PASSWORD_FILE", "bad"),
+        ("Opencode_Server_Password", "bad"), ("opencode_config", "bad"), ("OPENCODE_API_KEY", "mine")] }
+    let user: Vec<(str, str)> = [("HOME", "/home/me"), ("Openchamber_Ui_Password_File", "bad"), ("opencode_password", "bad"), ("KEY", "1")]
+    let (env, _) = variables("/p", saved, "", user, "own")
+    for line in env { assert !line.ends_with("=bad") }
+    assert env.contains("OPENCODE_API_KEY=mine") && env.contains("KEY=1") && env.contains("OPENCODE_PASSWORD=own")
+}
+
+test "one Google key serves every name and never replaces a set one" {
+    let names: Vec<str> = ["GOOGLE_GENERATIVE_AI_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY"]
+    // Values of the three names, inherited and saved, then the expected ones.
+    let cases: Vec<(Vec<str>, Vec<str>, Vec<str>)> = [
+        (["", "", "g"], ["", "", ""], ["g", "g", "g"]),
+        (["", "a", "g"], ["", "", ""], ["a", "a", "g"]),
+        (["", "", "g"], ["", "b", ""], ["b", "b", "g"]),
+        (["", " ", ""], ["", "", "s"], ["s", "s", "s"]),
+        (["", "", ""], ["", "", ""], ["", "", ""]),
+    ]
+    for (inherited, chosen, expected) in cases {
+        let user: Vec<(str, str)> = [("HOME", "/home/me")]
+        let plugin = RetryPlugin {}
+        for i in 0..names.len() {
+            if !inherited[i].is_empty() { user.push((names[i].clone(), inherited[i].clone())) }
+            if !chosen[i].is_empty() { plugin.variables.push((names[i].clone(), chosen[i].clone())) }
+        }
+        let (env, _) = variables("/p", plugin, "", user, "own")
+        for i in 0..names.len() {
+            assert line_value(env, names[i]) == expected[i] && line_at(env, names[i]).is_some() == !expected[i].is_empty()
+        }
+    }
+}
+
+test "the AppImage folders leave the search paths and the rest keeps its order" {
+    let user: Vec<(str, str)> = [("HOME", "/home/me"), ("ARGV0", "app"), ("APPDIR", "/tmp/.mount/"),
+        ("PATH", "/tmp/.mount:/tmp/.mount/usr/sbin/:/z:/tmp/.mount/usr/bin:/a"),
+        ("XDG_DATA_DIRS", "/tmp/.mount/usr/share:./share:/z/share::/a/share:"),
+        ("GSETTINGS_SCHEMA_DIR", "/tmp/.mount/usr/share/glib-2.0/schemas:"), ("LANG", "C")]
+    let (env, _) = variables("/p", RetryPlugin {}, "", user, "own")
+    assert env.contains("PATH=/z:/tmp/.mount/usr/bin:/a") && env.contains("XDG_DATA_DIRS=/z/share:/a/share")
+    assert line_at(env, "GSETTINGS_SCHEMA_DIR").is_none() && line_at(env, "ARGV0").is_none()
+    assert env.contains("LANG=C") && !env.contains("")
+    // A saved ARGV0 goes away too, and the user's own lines still begin where the mark expects them.
+    let (own, begin) = variables("/p", RetryPlugin { variables: [("ARGV0", "x"), ("KEY", "1")] }, "", user, "own")
+    assert own[begin - 1] == "KEY=1" && line_at(own, "ARGV0").is_none()
+    let plain: Vec<(str, str)> = [("HOME", "/home/me"), ("PATH", "/z:/a"), ("XDG_DATA_DIRS", "/z::./share")]
+    let (same, _) = variables("/p", RetryPlugin {}, "", plain, "own")
+    assert same.contains("PATH=/z:/a") && same.contains("XDG_DATA_DIRS=/z::./share")
+}
+
+priv fn tool_at(path: str, body: str) needs { std.sys.Fs, std.sys.Process } {
+    std.sys.write_text(path, body) catch { _ => { assert false; return } }
+    let cmd = std.sys.command("/bin/chmod")
+    cmd.args = ["700", path.clone()]
+    let _ = std.sys.Process.run(cmd) catch { _ => { assert false; return } }
+}
+
+// What kill -9 does to the owner: the lock goes, the process stays.
+priv fn abandon(move c: Child) -> Vec<std.sys.IoChild> needs { std.os.Libc } {
+    let Child { process, lock, .. } = move c
+    release(move lock)
+    move process
+}
+
+test "a launch mark follows what the launch gives and nothing else" {
+    provide { std.sys.Host, std.os.Libc } {
+        let plugin = RetryPlugin { config: "{}", token: "a", generation: "b", extra: ["OPENCHAMBER_AGENT_SHELL_TOKEN=one", "X=1"], variables: [("KEY", "1")] }
+        let user: Vec<(str, str)> = [("HOME", "/home/me"), ("PATH", "/mine"), ("TERM", "a"), ("XDG_DATA_HOME", "/data"), ("https_proxy", "p")]
+        let mark = launch_mark("/bin/sh", "/p", plugin, "/c", user, "x")
+        let network = plugin.clone()
+        network.hostname = "0.0.0.0"
+        assert launch_mark("/bin/sh", "/p", network, "/c", user, "x") != mark
+        assert mark.len() == 64 && launch_mark("/missing/sh", "/p", plugin, "/c", user, "x") == ""
+        let same = plugin.clone()
+        same.token = "z"
+        same.generation = "y"
+        same.extra = ["OPENCHAMBER_AGENT_SHELL_TOKEN=two", "X=1"]
+        assert launch_mark("/bin/sh", "/p", same, "/c", [("HOME", "/home/me"), ("PATH", "/other"), ("TERM", "b"), ("NEW", "1"), ("XDG_DATA_HOME", "/data"), ("https_proxy", "p")], "x") == mark
+        assert launch_mark("/bin/sh", "/p", plugin, "/c", user, "y") != mark && launch_mark("/bin/cat", "/p", plugin, "/c", user, "x") != mark
+        assert launch_mark("/bin/sh", "/p", plugin, "/d", user, "x") != mark && launch_mark("/bin/sh", "/q", plugin, "/c", [], "x") != mark
+        for name in ["HOME", "XDG_DATA_HOME", "https_proxy"] {
+            let other: Vec<(str, str)> = []
+            for (key, value) in user { other.push((key.clone(), if key == name { "/changed" } else { value.clone() })) }
+            assert launch_mark("/bin/sh", "/p", plugin, "/c", other, "x") != mark
+        }
+        let changes: Vec<Vec<(str, str)>> = [[("KEY", "2")], [("KEY", "1"), ("PATH", "/x")], []]
+        for change in changes {
+            let other = plugin.clone()
+            other.variables = change.clone()
+            assert launch_mark("/bin/sh", "/p", other, "/c", user, "x") != mark
+        }
+    }
+}
+
+test "only the proven process is taken over" {
+    provide { std.sys.Host, std.os.Libc, Native } {
+        if !(std.os.target() is .Linux) { return }
+        let tmp = std.r#test.TempDir.with_prefix("ocprocess") catch { std.sys.IoError { .. } => { assert false; return } }
+        defer tmp.close_quiet()
+        let tool = "${tmp.path()}/tool"
+        // An interpreter, so the arguments of the launch stay in the command line.
+        tool_at(tool, "#!/bin/sh\necho server listening on http://127.0.0.1:1234\nwhile :; do /bin/sleep 0.2; done\n")
+        let profile = "${tmp.path()}/p"
+        let first = start(tool, profile, 5000, RetryPlugin {}, "", [], "mark") catch { _ => { assert false; return } }
+        let secret = first.password()
+        assert !(std.sys.Fs.read_text("$profile/$OWNER") ?? secret).contains(secret)
+        // Held by a living owner.
+        let busy = try { let c = claim(profile, true)?; if move c is .Some(x) { stop(move x) }; false } catch {
+            Error.Profile => true,
+            Error.Invalid | Error.Entropy | Error.Spawn | Error.Exited | Error.Timeout | Error.Output => false,
+            Unowned { .. } => false,
+        }
+        assert busy
+        let pid = first.pid().to_u64()
+        let kept = abandon(move first)
+        defer kept.drain_with { move child => std.sys.IoChild.abort(move child) }
+        // A changed proof makes the same process a stranger, who is left alone.
+        let raw = std.sys.Fs.read_text("$profile/$OWNER") ?? ""
+        for bad in ["", "{}", raw.replace("\"secret\":\"", "\"secret\":\"0")[0..raw.len()].clone()] {
+            std.sys.write_text("$profile/$OWNER", bad) catch { _ => { assert false } }
+            let blamed = try { let c = claim(profile, true)?; if move c is .Some(x) { stop(move x) }; 0 } catch {
+                Unowned { pid: who } => who,
+                Error.Profile | Error.Invalid | Error.Entropy | Error.Spawn | Error.Exited | Error.Timeout | Error.Output => 1,
+            }
+            assert blamed == pid && !identity(pid).is_empty()
+        }
+        std.sys.write_text("$profile/$OWNER", raw) catch { _ => { assert false } }
+        // Another process with the same number would have another start time.
+        assert end_known(pid, "${identity(pid)}0") && !identity(pid).is_empty()
+        let taken: Option<Child> = claim(profile, true) catch { _ => { assert false; return } }
+        let .Some(child) = move taken else { assert false; return }
+        assert child.pid().to_u64() == pid && child.password() == secret && child.launch() == "mark" && child.port() == 0
+        assert child.running() ?? false
+        retire(move child)
+        assert identity(pid).is_empty()
+        let none: Option<Child> = claim(profile, true) catch { _ => { assert false; return } }
+        if move none is .Some(x) { stop(move x); assert false }
+    }
+}

@@ -1,0 +1,61 @@
+namespace server
+
+// What this server gives to OpenCode. A server that finds an OpenCode with another mark ends it, because it would
+// go on with an old plugin, other switches or a folder that nobody checked now.
+priv fn opencode_mark(config: Access, binary: str, plugin: ocprocess.RetryPlugin, switches: str) -> str needs { std.sys.Fs, std.os.Libc } {
+    let text = std.sys.Fs.read_text(switches) ?? return ""
+    let extra: Vec<str> = [config.root.clone(), text, SHELL_SOURCE.clone(), limit_source(), SECRET_PRELOAD.clone(), TEAM_PRELOAD.clone(), std.json.encode(occaller.control_actions())]
+    ocprocess.launch_mark(binary, "${config.profile.path}/opencode", plugin, switches, config.opencode_env, std.json.encode(extra))
+}
+
+priv fn opencode_key(value: str, size: u64) -> bool {
+    if value.len() != size { return false }
+    for i in 0..size { if std.enc.hex_nibble(value.byte(i)).is_none() { return false } }
+    true
+}
+
+// Its plugins call this server with the keys of their own launch, so those stay in force. The port they call is
+// read from a file at every call.
+priv fn opencode_keys(mut config: Access, child: ocprocess.Child) -> bool {
+    let token = child.variable("OPENCHAMBER_AGENT_SHELL_TOKEN")
+    let generation = child.variable("OPENCHAMBER_AGENT_SHELL_GENERATION")
+    if config.shell_generation.is_empty() != generation.is_empty() { return false }
+    if !generation.is_empty() && (!opencode_key(token, 64) || !opencode_key(generation, 32)) { return false }
+    let limit = child.variable("OPENCHAMBER_AGENT_TOOL_TOKEN")
+    let lease = child.variable("OPENCHAMBER_LIMIT_GENERATION")
+    if !lease.is_empty() && (!opencode_key(limit, 64) || !opencode_key(lease, 32)) { return false }
+    config.shell_token = move token
+    config.shell_generation = move generation
+    // Without the plugin a later restart may still turn it on with the new keys.
+    if !lease.is_empty() {
+        config.limit_token = move limit
+        config.limit_generation = move lease
+    }
+    true
+}
+
+// The OpenCode of a server that was killed goes on with its answers. Empty when there is none to go on with.
+// An error is a reason not to start at all: somebody uses this history and is not proven to be ours.
+priv fn opencode_recover(mut config: Access, mark: str) -> Result<Vec<ocprocess.Child>, str>
+    needs { ocprocess.Native, DuplexIO, http.Client, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.os.Libc } {
+    for _ in 0..2 {
+        let found: Option<ocprocess.Child> = ocprocess.claim("${config.profile.path}/opencode", config.durable.home.is_empty()) catch {
+            ocprocess.Unowned { pid } => return .Err("Process $pid uses the OpenCode data of ${config.profile.path} and is not known to belong to this server. It was left alone. Stop it and start again."),
+            _ => return .Err("OpenCode launch failed"),
+        }
+        let .Some(child) = move found else { return .Ok(Vec.new_linear<ocprocess.Child>()) }
+        let probe = config.clone()
+        probe.upstream = child.port()
+        probe.upstream_auth = opencode_auth(child)
+        if !mark.is_empty() && child.launch() == mark && probe.upstream != 0 && ready(probe) && opencode_keys(mut config, child) &&
+            duplex_resume("${config.profile.path}/opencode", child.pid().to_u64()) {
+            std.sys.Stdio.eprintln("Going on with the OpenCode of an earlier server: process ${child.pid()}")
+            let group = Vec.new_linear<ocprocess.Child>()
+            group.push_linear(move child)
+            return .Ok(move group)
+        }
+        std.sys.Stdio.eprintln("Stopping an OpenCode left by an earlier server: process ${child.pid()}")
+        ocprocess.retire(move child)
+    }
+    .Err("An OpenCode left by an earlier server does not stop")
+}

@@ -1,0 +1,156 @@
+namespace ocproviderconfig
+
+/// Every configuration file OpenCode merges for the request, lowest first.
+pub struct Labels {
+    pub id: str
+    pub layers: Vec<Layer> = []
+    /// Files an edit may change. Empty when no checkout is selected.
+    pub owned: Vec<str> = []
+    pub checkout: bool = false
+}
+
+priv struct Label {
+    id: str
+    name: str
+    enabled: bool = true
+}
+
+priv fn count(v: std.json.Value) -> std.json.Value { if positive(v) { v.clone() } else { .Null } }
+
+priv fn amount(v: std.json.Value) -> bool { v.is_null() || price(v) }
+
+// JavaScript truthiness: any other value of `tier` or `baseURL` counts as set.
+priv fn truthy(v: std.json.Value) -> bool {
+    if v.is_null() || v.as_bool() == .Some(false) || v.as_str() == .Some("") { return false }
+    v.as_f64() != .Some(0.0)
+}
+
+priv fn modes(v: std.json.Value) -> bool {
+    if !strings(v) { return false }
+    for i in 0..v.len() { if !known_modality((v.at(i) ?? .Null).as_str() ?? "") { return false } }
+    true
+}
+
+priv fn variant_id(raw: str) -> bool {
+    if raw.is_empty() || raw.len() > 128 { return false }
+    for i in 0..raw.len() {
+        let c = raw.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-' { continue }
+        return false
+    }
+    true
+}
+
+// Only fields the paired editor shows. Headers, settings and bodies stay out.
+priv fn model_fields(row: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    let kind = get(row, "type").as_str() ?? ""
+    if kind == "chat" || kind == "image" { out.push("type", .Str(kind)) }
+    let able = get(row, "capabilities")
+    if get(able, "tools").is_bool() { out.push("tools", get(able, "tools")) }
+    for k in ["input", "output"] { if modes(get(able, k)) { out.push(k, get(able, k)) } }
+    let base = get(row, "cost")
+    if base.is_array() {
+        let prices = base
+        base = .Null
+        for i in 0..prices.len() {
+            let item = prices.at(i) ?? .Null
+            if item.is_object() && !truthy(get(item, "tier")) { base = item; break }
+        }
+    }
+    if base.is_object() && !truthy(get(base, "tier")) {
+        let cache = get(base, "cache")
+        if !cache.is_object() { cache = empty() }
+        for (name, doc, key) in [("inputPrice", base.clone(), "input"), ("outputPrice", base.clone(), "output"),
+            ("cacheRead", cache.clone(), "read"), ("cacheWrite", cache.clone(), "write")] {
+            if has(doc, key) && amount(get(doc, key)) { out.push(name, get(doc, key)) }
+        }
+    }
+    let choices = get(row, "variants")
+    if choices.is_array() {
+        let ids: Vec<std.json.Value> = []
+        for i in 0..choices.len() {
+            let id = get(choices.at(i) ?? .Null, "id")
+            if variant_id(id.as_str() ?? "") { ids.push(id) }
+        }
+        if ids.len() == choices.len() { out.push("variants", list(ids)) }
+    }
+    out.finish()
+}
+
+/// `.None` when no readable layer defines the provider. `seal` turns the exact
+/// layers into an opaque revision, so it must not reveal what they contain.
+pub fn labels(s: Labels, seal: str -> str) -> Option<Plan> {
+    let name = s.id.clone()
+    let rows: Vec<Label> = []
+    let limits = empty()
+    let inherited: Vec<str> = []
+    let below: Vec<str> = []
+    let source = Layer {}
+    let last: std.json.Value = .Null
+    let seen: Vec<std.json.Value> = []
+    for layer in s.layers {
+        let provider = entry(layer.doc, s.id)
+        if layer.invalid || !provider.is_object() { continue }
+        let legacy = section(layer.doc, s.id) == "provider"
+        inherited = below.clone()
+        source = layer.clone()
+        last = provider.clone()
+        seen.push(list([.Str(layer.path.clone()), provider.clone()]))
+        if has(provider, "name") {
+            name = get(provider, "name").as_str() ?? ""
+            if name.is_empty() { name = s.id.clone() }
+        }
+        let models = get(provider, "models")
+        for id in keys(models) {
+            let row = get(models, id)
+            below.push(id.clone())
+            if get(row, "limit").is_object() {
+                let limit = get(limits, id)
+                if !limit.is_object() { limit = empty() }
+                for k in ["context", "output"] {
+                    if !has(get(row, "limit"), k) { continue }
+                    let value = count(get(get(row, "limit"), k))
+                    limit = if value.is_null() { drop(limit, k) } else { put(limit, k, value) }
+                }
+                limits = put(limits, id, limit)
+            }
+            let at = rows.len()
+            for i in 0..rows.len() { if rows[i].id == id { at = i; break } }
+            if at == rows.len() { rows.push(Label { id: id.clone(), name: id.clone() }) }
+            let label = get(row, "name").as_str() ?? ""
+            if has(row, "name") { rows[at].name = if label.is_empty() { id.clone() } else { label } }
+            if legacy {
+                if get(row, "status").as_str() == .Some("deprecated") { rows[at].enabled = false }
+            } else if get(row, "disabled").as_bool() is .Some(off) { rows[at].enabled = !off }
+        }
+    }
+    if source.path.is_empty() { return .None }
+    let legacy = section(source.doc, s.id) == "provider"
+    let writable = !s.checkout || s.owned.contains(source.path)
+    let items: Vec<std.json.Value> = []
+    for row in rows {
+        let item = std.json.object()
+        item.push("id", .Str(row.id.clone()))
+        item.push("name", .Str(row.name.clone()))
+        item.push("removable", .Bool(row.enabled && !inherited.contains(row.id)))
+        item.push("enabled", .Bool(row.enabled))
+        items.push(item.finish())
+    }
+    let body = std.json.object()
+    body.push("name", .Str(name))
+    body.push("models", list(items))
+    body.push("version", .Str(seal(list([.Str(s.id.clone()), list(seen)]).encode())))
+    if !legacy {
+        let models = get(last, "models")
+        let fields = std.json.object()
+        for id in keys(models) { if get(models, id).is_object() { fields.push(id, model_fields(get(models, id))) } }
+        body.push("metadata", fields.finish())
+    }
+    body.push("limits", limits)
+    body.push("path", .Str(source.path.clone()))
+    body.push("writable", .Bool(writable))
+    body.push("supportsEndpoint", .Bool(writable && truthy(get(get(provider_entity(last), "settings"), "baseURL"))))
+    body.push("supportsHeader", .Bool(writable && !legacy))
+    .Some(Plan { body: body.finish().encode() })
+}

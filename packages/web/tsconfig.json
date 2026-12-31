@@ -30,21 +30,21 @@
       ],
       "@/*": [
         "../ui/src/*",
-        "./src/*"
+        "../ui/browser/src/*"
       ],
       "@web/*": [
-        "./src/*"
+        "../ui/browser/src/*"
       ],
       "@openchamber/ui/*": [
         "../ui/src/*"
       ],
       "@openchamber/web/*": [
-        "./src/*"
+        "../ui/browser/src/*"
       ]
     }
   },
   "include": [
-    "src",
+    "../ui/browser/src",
     "../ui/src/**/*.d.ts"
   ],
   "references": [

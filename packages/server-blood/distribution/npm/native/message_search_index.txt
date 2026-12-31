@@ -1,0 +1,12 @@
+messageSearch.deleted ms_deleted call
+messageSearch.readStart ms_read_start call
+messageSearch.readEnd ms_read_end call
+messageSearch.wasDeleted ms_was_deleted call
+messageSearch.archiveTime ms_archive_time call
+messageSearch.snapshot ms_snapshot call
+messageSearch.eventStart ms_event_start call
+messageSearch.eventKnown ms_event_known call
+messageSearch.eventEnd ms_event_end call
+messageSearch.rows ms_rows call
+messageSearch.fresh ms_fresh call
+messageSearch.nextJob ms_next_job call

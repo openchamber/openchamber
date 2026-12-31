@@ -1,0 +1,59 @@
+namespace ocwait
+
+// Keep EXT's web rows opaque to the builtin scheduler. Only the authenticated
+// host can hand this envelope to EXT, which owns state and message rendering.
+pub fn Journal.guest_waits(j: Journal) -> Option<str> {
+    if j.guests == "" { return .None }
+    .Some(j.guests.clone())
+}
+
+priv fn guest_count(j: Journal, mut tokens: Set<str>, mut messages: Set<str>) -> Option<u64> {
+    if j.guests == "" { return .Some(0) }
+    let envelope = std.json.Value.parse(j.guests) ?? return .None
+    if !shape(envelope,["version","revision","waits"],["savedAt"]) || num(envelope,"version") != .Some(1) ||
+        num(envelope,"revision").is_none() || (envelope.get_view("savedAt").is_some() && num(envelope,"savedAt").is_none()) { return .None }
+    let .List(rows) = field(envelope,"waits") else { return .None }
+    if rows.len() == 0 || rows.len() > 200 { return .None }
+    for i in 0..rows.len() {
+        let v = rows[i].clone()
+        if !shape(v,["id","sessionID","directory","guestId","type","title","label","args","state","startedAt","nextCheckAt","wake"],["extensionName","failingSince"]) { return .None }
+        let id = field(v,"id").as_str() ?? return .None
+        let session = field(v,"sessionID").as_str() ?? return .None
+        if !id.starts_with("wait_") || id.len() < 13 || id.len() > 69 || !valid_id(id) || !valid_id(session) || session.len() < 4 { return .None }
+        let token = id[5..id.len()].clone()
+        if token.contains("_") || !tokens.insert(token.clone()) { return .None }
+        for key in ["guestId","type","title"] { if text(v,key) == "" { return .None } }
+        for key in ["directory","extensionName","label"] {
+            if !(field(v,key) is .Null) && text(v,key) == "" { return .None }
+        }
+        if num(v,"startedAt").is_none() || num(v,"nextCheckAt").is_none() ||
+            (!(field(v,"failingSince") is .Null) && num(v,"failingSince").is_none()) { return .None }
+        let a = field(v,"args")
+        let .Object { keys, .. } = a else { return .None }
+        for k in 0..keys.len() {
+            let value = field(a,keys[k])
+            if !(value is .Str(_)) && value.as_bool().is_none() && value.as_f64().is_none() { return .None }
+        }
+        let wake = field(v,"wake")
+        if wake is .Null { continue }
+        if !shape(wake,["outcome","summary","messageID"],[]) || text(wake,"summary") == "" ||
+            (field(wake,"outcome") != .Str("fired") && field(wake,"outcome") != .Str("ended")) { return .None }
+        if !(field(wake,"messageID") is .Null) {
+            let message = field(wake,"messageID").as_str() ?? return .None
+            if !message.starts_with("msg_") || !valid_id(message) || !messages.insert(message.clone()) { return .None }
+        }
+    }
+    .Some(rows.len())
+}
+
+priv fn reserved(j: Journal, token: str, session: str) -> Option<u64> {
+    if j.guests == "" { return .Some(0) }
+    let v = std.json.Value.parse(j.guests) ?? return .None
+    let .List(rows) = field(v,"waits") else { return .None }
+    let count: u64 = 0
+    for i in 0..rows.len() {
+        if field(rows[i],"id") == .Str("wait_$token") { return .None }
+        if session == "" || field(rows[i],"sessionID") == .Str(session.clone()) { count += 1 }
+    }
+    .Some(count)
+}

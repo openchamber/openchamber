@@ -1,0 +1,30 @@
+namespace core.turns
+
+/// The managed owner's plugin, held for the life of the process.
+@derive(Copy)
+pub struct Owner { plugin: u64 }
+
+pub fn owner_new() -> Owner { Owner { plugin: 0 } }
+
+priv fn installed(owner: u64) -> u64 {
+    let row = std.hot.box_take<Owner>(owner)
+    let plugin = row.plugin
+    std.hot.box_put(owner, move row)
+    plugin
+}
+
+/// Core's plugin list places this plugin first. Only one may ever attach.
+pub fn register(env: u64, owner: u64, plugin: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if installed(owner) != 0 { core.napi.js_raise(env, "Error", "Duplicate managed owner")? }
+    let held = core.napi.js_hold(env, plugin)?
+    let row = std.hot.box_take<Owner>(owner)
+    row.plugin = held
+    std.hot.box_put(owner, row)
+}
+
+/// The attached plugin. Core reads it while activating the location.
+pub fn trusted(env: u64, owner: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let plugin = installed(owner)
+    if plugin == 0 { core.napi.js_raise(env, "Error", "Managed owner not attached")? }
+    core.napi.js_held(env, plugin)?
+}

@@ -1,0 +1,102 @@
+namespace ocgitnet
+
+@derive(std.Json, Eq)
+pub struct CheckoutEndpoint {
+    pub displayUrl: str
+    pub fingerprint: str
+}
+
+@derive(std.Json, Eq)
+pub struct Requirement {
+    pub kind: str
+    pub path: str
+    pub endpoint: CheckoutEndpoint
+}
+
+@derive(std.Json)
+pub struct Hydrated {
+    pub kind: str
+    pub path: str
+    pub code: str = ""
+}
+
+priv fn valid_part(kind: str, path: str) -> bool {
+    if kind != "lfs" && kind != "submodule" || path.is_empty() || path.len() > 4096 { return false }
+    if path == "." { return kind == "lfs" }
+    for part in path.split("/") {
+        if part == "." || part == ".." || part.eq_ignore_ascii_case(".git") || !valid_id(part.replace(".","_")) { return false }
+    }
+    true
+}
+
+pub fn hydration_code(code: str) -> bool {
+    match code {
+        "" | "INVALID_REQUEST" | "AUTHENTICATION_REQUIRED" | "AUTHENTICATION_FAILED" |
+        "GIT_LFS_CLIENT_MISSING" | "TRANSPORT_FAILED" | "RUNTIME_UNSUPPORTED" | "CANCELLED" | "TIMEOUT" => true,
+        _ => false
+    }
+}
+
+pub fn hydration_message(code: str) -> str {
+    match code {
+        "INVALID_REQUEST" => "Checkout metadata is invalid or changed.",
+        "CANCELLED" => "Checkout hydration was cancelled",
+        "TIMEOUT" => "Checkout hydration timed out",
+        "AUTHENTICATION_REQUIRED" => "Authorize the checkout download in Source Control.",
+        "AUTHENTICATION_FAILED" => "Checkout download authentication failed.",
+        "GIT_LFS_CLIENT_MISSING" => "Install and configure Git LFS to download these files.",
+        "RUNTIME_UNSUPPORTED" => "This runtime cannot download the requested checkout content.",
+        _ => "Checkout content could not be downloaded."
+    }
+}
+
+priv fn part_status(code: str) -> str {
+    match code {
+        "" => "succeeded",
+        "CANCELLED" | "TIMEOUT" => "cancelled",
+        "INVALID_REQUEST" => "invalid",
+        "AUTHENTICATION_REQUIRED" => "authorization-required",
+        "GIT_LFS_CLIENT_MISSING" => "client-missing",
+        _ => "failed"
+    }
+}
+
+pub fn hydration_error(items: Vec<Hydrated>) -> str {
+    for status in ["cancelled","invalid","client-missing","authorization-required","failed"] {
+        for item in items {
+            if part_status(item.code) == status { return item.code.clone() }
+        }
+    }
+    ""
+}
+
+pub fn hydration_json(items: Vec<Hydrated>) -> str {
+    let modules: Vec<str> = []
+    let files: Vec<str> = []
+    for item in items {
+        let part = "{\"path\":${q(item.path)},\"status\":${q(part_status(item.code))}"
+        if !item.code.is_empty() {
+            part.push(",\"error\":{\"code\":${q(item.code)},\"message\":${q(hydration_message(item.code))}}")
+        }
+        part.push("}")
+        if item.kind == "lfs" { files.push(move part) } else { modules.push(move part) }
+    }
+    let status = if items.is_empty() { "not-needed" } else { part_status(hydration_error(items)) }
+    "{\"status\":${q(status)},\"submodules\":[${std.text.join(modules,",")}],\"lfs\":[${std.text.join(files,",")}]}"
+}
+
+pub fn Operation.hydrated(mut op: Operation, items: Vec<Hydrated>) -> Outcome {
+    op.record.inspected = true
+    op.record.hydration = items.clone()
+    let code = hydration_error(items)
+    if part_status(code) == "cancelled" {
+        // A cancelled child cannot undo the already recorded integration.
+        if op.record.steps.contains("updated-local-repository") { op.record.integrating = false }
+        return .Cancelled
+    }
+    if code.is_empty() {
+        if op.record.target.operation == "checkout-hydration" && !op.mark("checked-out") { return .Lost }
+        return .Applied
+    }
+    if op.record.target.operation == "pull" { .Partial } else { .Failed }
+}

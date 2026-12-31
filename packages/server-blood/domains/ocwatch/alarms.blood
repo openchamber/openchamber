@@ -1,0 +1,107 @@
+namespace ocwatch
+
+pub fn waking(inbox: std.json.Value) -> bool {
+    if !inbox.is_array() { return true }
+    for i in 0..inbox.len() {
+        let item = inbox.at(i) ?? return true
+        if text(item,"type") == "user" { return true }
+        if text(item,"type") != "synthetic" { continue }
+        let source = text(field(field(item,"payload"),"metadata"),"source")
+        if "shell image video codemode openchamber-watch openchamber-strategy openchamber-publish-reminder".split(" ").contains(source) { return true }
+    }
+    false
+}
+
+// Keep the full set of questions in the sealed row. A retry must check the
+// current attempt again, even if an earlier send returned no acknowledgement.
+priv fn current_part(db: ocorchestrator.Db, owner: str, part: std.json.Value) -> bool
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let q = field(part,"pending")
+    if q.is_null() { return true }
+    let attempt = field(q,"attempt").as_u64() ?? fail .Invalid
+    !db.all("""
+        SELECT 1 FROM pools p, json_each(p.body,'$.tasks') t
+        WHERE p.id=? AND p.owner=? AND p.body->>'state' NOT IN ('stopping','stopped')
+        AND t.value->>'key'=? AND CASE WHEN t.value->>'key'='coordinator'
+            THEN coalesce(p.body->>'questionAttempt',t.value->>'attempts')
+            ELSE t.value->>'attempts' END=? AND t.value->>'question'=?
+        """,[.Text(text(q,"poolId")),.Text(owner.clone()),.Text(text(q,"key")),.Integer(attempt.to_i64()),.Text(text(q,"question"))])?.is_empty()
+}
+
+priv fn still_silent(db: ocorchestrator.Db, owner: str, silence: std.json.Value) -> bool
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let at = field(silence,"at").as_u64() ?? fail .Invalid
+    !db.all("""
+        SELECT 1 FROM pools p, json_each(p.body,'$.tasks') t
+        WHERE p.id=? AND p.owner=? AND t.value->>'key'='coordinator'
+        AND t.value->>'$.attempt.stallAt'=? AND t.value->>'$.attempt.progressAt'<=?
+        AND json_type(t.value,'$.attempt.delivered') IS NULL
+        """,[.Text(text(silence,"poolId")),.Text(owner.clone()),.Integer(at.to_i64()),.Integer(at.to_i64())])?.is_empty()
+}
+
+priv fn prepare_alarm(db: ocorchestrator.Db, owner: str) -> Option<std.json.Value>
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let rows = db.all("""
+        SELECT payload FROM watch_deliveries WHERE owner=? AND payload->>'$.metadata.kind'='alarm'
+        ORDER BY (payload->>'stoppedAt' IS NOT NULL), (payload->>'silence' IS NOT NULL) DESC,
+                 (payload->>'sealed' IS 1) DESC, rowid
+        """,[.Text(owner.clone())])?
+    if rows.is_empty() { return .None }
+    let first = payload(rows[0],0)?
+    let id = text(first,"id")
+    if field(first,"stoppedAt").is_null() {
+        db.run("DELETE FROM watch_deliveries WHERE owner=? AND payload->>'stoppedAt' IS NOT NULL",[.Text(owner.clone())])?
+    }
+    let silence = field(first,"silence")
+    if !silence.is_null() {
+        if still_silent(db,owner,silence)? { return .Some(first) }
+        let _ = settle(db,owner,id,204)?
+        return .None
+    }
+    let parts: Vec<std.json.Value> = []
+    let lines: Vec<str> = []
+    let frozen = flag(first,"sealed") || !field(first,"stoppedAt").is_null()
+    for i in 0..rows.len() {
+        if frozen && i > 0 { break }
+        let entry = payload(rows[i],0)?
+        if i > 0 && !field(entry,"stoppedAt").is_null() { break }
+        let saved = field(entry,"parts")
+        if saved.is_array() {
+            for j in 0..saved.len() { parts.push(saved.at(j) ?? fail .Invalid) }
+        } else {
+            let part = std.json.object()
+            part.push("text",field(entry,"text"))
+            parts.push(part.finish())
+        }
+        lines.push(text(entry,"text"))
+        if i > 0 { let _ = settle(db,owner,text(entry,"id"),204)? }
+    }
+    if !frozen {
+        db.run("""
+            UPDATE watch_deliveries SET payload=json_set(payload,'$.sealed',json('true'),'$.parts',json(?),
+                '$.text',?,'$.metadata.count',?) WHERE owner=? AND id=?
+            """,[.Text(std.json.encode(parts)),.Text(std.text.join(lines,"\n\n")),.Integer(parts.len().to_i64()),.Text(owner.clone()),.Text(id.clone())])?
+    }
+    lines.clear()
+    for part in parts {
+        if current_part(db,owner,part)? { lines.push(text(part,"text")) }
+    }
+    if lines.is_empty() {
+        let _ = settle(db,owner,id,204)?
+        return .None
+    }
+    let message = std.json.object()
+    for key in ["sessionID","id","description"] { message.push(key,field(first,key)) }
+    message.push("text",.Str(std.text.join(lines,"\n\n")))
+    let meta = std.json.object()
+    for key in ["source","watchId","batchId","kind"] { meta.push(key,field(field(first,"metadata"),key)) }
+    meta.push("count",num(lines.len()))
+    message.push("metadata",meta.finish())
+    .Some(message.finish())
+}
+
+pub fn ready_alarm(db: ocorchestrator.Db, ctx: Context) -> Option<std.json.Value>
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if !(ctx.state is .Active) || ctx.owner == "" { fail .Cancelled }
+    db.transaction { tx => try prepare_alarm(tx,ctx.owner) }?
+}

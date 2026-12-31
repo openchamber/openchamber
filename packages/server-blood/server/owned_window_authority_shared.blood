@@ -1,0 +1,76 @@
+namespace server
+
+// The owner increments serial and the corresponding source counter before
+// releasing each committed transition, including transitions back to A.
+@derive(std.Json, Eq)
+priv struct PolicyObservation {
+    instance: str,
+    epoch: u64,
+    machine: str,
+    runtime: str,
+    project: str,
+    directory: str,
+    serial: u64,
+    settings: u64,
+    trust: u64,
+    isolation: u64,
+    clients: u64,
+    resource: u64,
+    enabled: bool,
+    trusted: bool,
+    placement: str,
+}
+
+priv struct PolicyCursor {
+    previous: Option<PolicyObservation> = .None,
+    retired: bool = false,
+    revision: u64 = 0,
+}
+
+priv fn policy_step(mut state:PolicyCursor) -> bool {
+    if state.retired || state.revision == std.u64.MAX { state.retired = true; return false }
+    state.revision += 1
+    true
+}
+
+priv fn policy_forward(a:PolicyObservation,b:PolicyObservation) -> bool {
+    if a == b { return true }
+    if b.serial <= a.serial || a.instance != b.instance || a.epoch != b.epoch || a.machine != b.machine ||
+        a.runtime != b.runtime || a.directory != b.directory || a.project != b.project ||
+        b.settings < a.settings || b.trust < a.trust || b.isolation < a.isolation ||
+        b.clients < a.clients || b.resource < a.resource { return false }
+    if (a.enabled != b.enabled && a.settings == b.settings) || (a.trusted != b.trusted && a.trust == b.trust) ||
+        (a.placement != b.placement && a.isolation == b.isolation) { return false }
+    // Account for every transition without overflowing even on a corrupt
+    // cursor. Consecutive samples may cover several changes, including ABA.
+    let remaining = b.serial - a.serial
+    for advance in [b.settings-a.settings,b.trust-a.trust,b.isolation-a.isolation,
+        b.clients-a.clients,b.resource-a.resource] {
+        if advance > remaining { return false }
+        remaining -= advance
+    }
+    remaining == 0
+}
+
+priv fn managed_placement() -> bool needs { LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire } {
+    let .Some(b) = ocruntimebinding.current() else { return false }
+    let scope = ocauthority.Scope { machine:b.machine.clone(),runtime:b.runtime.clone(),space:b.space.clone(),
+        owner:"",device:"",project:"",directory:"",session:"",action:"",model:"" }
+    owned_isolation_current(scope,ochandoff.generation()).is_some() && LaunchImage.check(0) == 1
+}
+
+priv fn read_policy_observation(target:ocauthority.Scope, generation:str) -> Option<PolicyObservation>
+    needs { LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire } {
+    if !ochandoff.has_managed_host() || LaunchImage.check(0) != 1 { return .None }
+    let raw = ochandoff.policy_observation()?
+    let row = std.json.decode<PolicyObservation>(raw) ?? return .None
+    let live = owned_isolation_current(target,generation)?
+    let bound = owned_runtime_binding()?
+    if LaunchImage.check(0) != 1 || raw != std.json.encode(row) || live.generation != generation || generation != ochandoff.generation() ||
+        row.instance != live.instance || row.epoch != live.epoch || row.machine != bound.machine ||
+        row.runtime != bound.runtime || !bound.space.is_empty() || bound.generation != generation ||
+        row.machine != target.machine || row.runtime != target.runtime || row.project != target.project ||
+        row.directory != target.directory || row.serial == 0 || row.settings == 0 || row.trust == 0 ||
+        row.clients == 0 || row.resource == 0 || row.isolation == 0 { return .None }
+    .Some(move row)
+}

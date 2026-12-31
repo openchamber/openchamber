@@ -1,0 +1,10 @@
+namespace server
+
+// Called once in .Owned before starting any worker or timer.
+priv fn owned_binding_attach() -> bool needs { ochandoff.Channel, ocruntimebinding.Wire } {
+    if !ochandoff.has_binding() { return ochandoff.live() }
+    let generation = ochandoff.generation()
+    if generation.is_empty() || !ocruntimebinding.attach(6, generation) { return false }
+    let .Some(binding) = ocruntimebinding.current() else { return false }
+    binding.generation == generation && ochandoff.has_binding()
+}

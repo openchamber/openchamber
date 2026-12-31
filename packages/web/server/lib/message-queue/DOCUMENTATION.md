@@ -24,8 +24,14 @@ UI-side queue and foreground auto-send hook.
   an identical message queued beside it stays. A cancel that overtakes its
   enqueue is remembered until that enqueue arrives, and the key of each
   delivered item is remembered so a late cancel gets `409` rather than a
-  success that changed nothing. Both memories are bounded and in memory only:
-  a server restart between a cancel and its enqueue forgets the cancel.
+  success that changed nothing. A server restart between a cancel and its
+  enqueue forgets the cancel. The last 500 delivered keys survive restart.
+- On Linux the profile owner reserves a message ID on disk before posting a
+  personal prompt. If the receipt is missing, web reads that exact user
+  message in the same session before advancing the queue. A missing row or a
+  failed read keeps the reservation and the messages behind it. Linux Blood
+  can confirm a lone reserved prompt on startup. Commands, scheduled sends and
+  legacy items without an ID do not use this recovery path.
 
 ## TypeScript boundaries
 
@@ -278,7 +284,7 @@ task runs again at its next time.
 ## Queue file
 
 `<data-dir>/message-queue.json` (`OPENCHAMBER_DATA_DIR` or
-`~/.config/openchamber`): `{ version, revision, sessions: { [sessionId]:
+`~/.config/openchamber`): `{ version, revision, receipts?, sessions: { [sessionId]:
 { directory, items } } }`, written atomically (temp file + rename) through a
 serialized write chain. A missing file is an empty queue. A malformed file is
 a failure, not an empty queue: it is moved aside as
@@ -286,6 +292,18 @@ a failure, not an empty queue: it is moved aside as
 the next write cannot overwrite the user's data. A failed read leaves writes
 disabled until a later load succeeds. `revision` is a global monotonic counter
 bumped on every mutation; clients use it to reject stale snapshots.
+
+The same write removes the sent item and saves its `{ session, key, id }`
+receipt. A retry gets the original item ID. Shutdown waits for dispatch and
+its final write. A crash before that write can still leave an ambiguous send.
+Linux web takes the Blood profile lock before opening project queues and reads
+their delivered keys without rewriting them. It checks the file owner, rejects
+links and files writable by others, and verifies that the project key in the
+filename matches the recorded root. Pending items and unresolved
+scheduled sends stay with Blood and prevent a switch. Blood reads an empty
+web queue without rewriting it. For a single reserved personal prompt in the
+launch project it can atomically save the missing keyed receipt after matching
+the user message by ID, provided the receipt list has space.
 
 In-memory only, deliberately: the in-flight item (`sendingId`), retry
 backoff, and abort timestamps. A restart has no in-flight sends; a

@@ -1,0 +1,65 @@
+namespace server
+
+// Keep the timeline on its own GraphQL alias. A schema rejection or gateway
+// timeout may still leave the ordinary pull request query usable.
+priv fn card_pull_query(grant: CardGrant, graph: str, query: str, history: str)
+    -> (std.json.Value,bool) needs { http.Client } fails { CardFailure } {
+    let extra = history.clone()
+    loop {
+        let body = std.json.object()
+        body.push("query",.Str("$query$extra} }"))
+        let req = http.ClientRequest.post(graph).with_json_body(body.finish().encode())
+        let doc = card_http(move req,grant,false,false,!extra.is_empty()) catch { failure => {
+            if failure is .Status(code) && (code == 502 || code == 504) {
+                if extra.is_empty() { fail .Unavailable }
+                extra = ""
+                continue
+            }
+            fail failure
+        } }
+        let errors = doc.get("errors") ?? .Null
+        if errors.is_array() {
+            for i in 0..errors.len() {
+                if field_text(errors.at(i) ?? .Null,"type") == "RATE_LIMITED" { fail .Unavailable }
+            }
+            if !extra.is_empty() && (doc.get("data") ?? .Null).is_null() {
+                extra = ""
+                continue
+            }
+        }
+        return (move doc,!extra.is_empty())
+    }
+}
+
+// None means unknown history. Only a confirmed empty list may arm a null
+// cursor, which allows a subsequent removal in the same timestamp second.
+priv fn card_removal(n: u64, history: std.json.Value, errors: std.json.Value) -> Option<std.json.Value> {
+    let nodes = (history.get("timelineItems") ?? .Null).get("nodes") ?? return .None
+    if !nodes.is_array() || nodes.len() > 1 { return .None }
+    let reason_available = true
+    for i in 0..errors.len() {
+        let path = (errors.at(i) ?? .Null).get("path") ?? .Null
+        if !path.is_array() || path.len() == 0 {
+            if nodes.len() == 0 { return .None }
+            continue
+        }
+        if (path.at(0) ?? .Null) != .Str("repository") ||
+            (path.len() > 1 && (path.at(1) ?? .Null) != .Str("queueRemoval$n")) ||
+            (path.len() > 2 && (path.at(2) ?? .Null) != .Str("timelineItems")) { continue }
+        if (path.at(3) ?? .Null) != .Str("nodes") || (path.at(4) ?? .Null).as_u64() != .Some(0) ||
+            (path.at(5) ?? .Null) != .Str("reason") || nodes.len() == 0 { return .None }
+        reason_available = false
+    }
+    if nodes.len() == 0 { return .Some(.Null) }
+    let event = nodes.at(0) ?? return .None
+    let id = field_text(event,"id")
+    let stamp = field_text(event,"createdAt")
+    if id.is_empty() || !(try std.time.parse_rfc3339(stamp)).is_ok() { return .None }
+    let out = std.json.object()
+    out.push("id",.Str(id))
+    out.push("createdAt",.Str(stamp))
+    if reason_available && event.get_view("reason") is .Some(reason) && (reason.is_null() || reason.is_str()) {
+        out.push("reason",reason.clone())
+    }
+    .Some(out.finish())
+}

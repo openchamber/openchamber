@@ -1,0 +1,69 @@
+namespace server
+
+priv service AutomationLease {
+    fn current() -> bool;
+    fn signed_delivery() -> bool;
+}
+
+// The profile lock covers both paths. Startup precedes the HTTP workers.
+// Returns the committed run event, or nothing when the run did not move.
+priv fn automation_consume(config: Access, grant: ocflow.Scope, id: str, event: str)
+    -> str needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ClockScript, AutomationLease } {
+    let profile = std.os.DirFd.open_dir(config.profile.path) ?? return ""
+    defer profile.close_quiet()
+    if !writer_dir(config,profile) || grant.directory != config.root { return "" }
+    let journal = private_directory("${config.profile.path}/workflow-runs-native")
+    if journal.path == "" { return "" }
+    let runs = profile.open_dir_at_nofollow("workflow-runs-native") ?? return ""
+    defer runs.close_quiet()
+    let hooks = result_raw(profile,"workflow-webhooks.json") ?? return ""
+    let approvals = result_raw(profile,"workflow-triggers.json") ?? return ""
+    let file = AutomationFile { directory: config.root.clone(), name: grant.saved_name.clone(),
+        fingerprint: std.enc.hex_32(std.crypto.sha256(grant.source)), catalog: .Null }
+    let hook = automation_row(hooks,"hooks",file) ?? return ""
+    let rule = automation_row(approvals,"workflows",file) ?? return ""
+    if field_text(hook,"id") == "" || !automation_direct_rule(rule) || field_text(rule,"approved") != file.fingerprint { return "" }
+    let generation = result_raw(runs,"$id.generation") ?? return ""
+    let legacy = AutomationLease.signed_delivery() && generation == automation_generation(hook,grant)
+    let input = std.json.Value.parse("{\"runId\":${std.json.encode(id)}}") ?? return ""
+    let frame = ocflow.Frame {}
+    let scope = grant.clone()
+    for pass in 0..2 {
+        let slot = ocflow.trigger_slot(config.profile.path,scope) ?? return ""
+        let claim = result_raw(runs,"$id.claim") ?? return ""
+        let raw = result_raw(runs,"$id.json") ?? return ""
+        if !legacy && !std.crypto.ct_eq(generation,automation_seal(config,hook,scope,std.enc.hex_32(std.crypto.sha256(raw)))) { return "" }
+        if slot.pending != id || slot.id != id || slot.notification != event ||
+            (result_raw(runs,"$id.generation") ?? return "") != generation ||
+            (pass == 0 && claim != "") || (pass == 1 && claim != id) ||
+            private_directory(journal.path) != journal ||
+            (result_raw(profile,"workflow-webhooks.json") ?? return "") != hooks ||
+            (result_raw(profile,"workflow-triggers.json") ?? return "") != approvals ||
+            (automation_script(config,file.name) ?? return "") != scope.source ||
+            automation_blocked(config) || !AutomationLease.current() { return "" }
+        let offer = result_raw(runs,"$id.offer") ?? return ""
+        if offer != id && (offer != "" || pass != 0 || AutomationLease.signed_delivery() ||
+            !checkpoint(runs,config,"$id.offer","",id)) { return "" }
+        scope.now = machine_time()
+        let reply = ocflow.complete(config.profile.path,scope,"tick",input,frame)
+        if pass == 1 {
+            if reply.status != 200 || reply.vm != "" { return "" }
+            let fd = runs.open_at_bytes(std.bytes.of_str("$id.json"),
+                std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow(),0) ?? return ""
+            defer std.os.close_quiet(move fd)
+            std.os.sync(fd) ?? return ""
+            runs.sync() ?? return ""
+            return reply.event.clone()
+        }
+        if reply.vm == "" || !checkpoint(runs,config,"$id.claim","",id) ||
+            !AutomationLease.current() || automation_blocked(config) { return "" }
+        let response = ClockScript.run(reply.vm) ?? return ""
+        // Without a local receipt nothing would carry on after the first call.
+        if field_text(std.json.Value.parse(response) ?? return "","kind") == "park" &&
+            !(result_raw(runs,"$id.pending") ?? return "").starts_with("event:") {
+            response = r#"{"kind":"failed","changes":[],"error":"This launch cannot keep a webhook run waiting for agents or answers"}"#
+        }
+        frame = ocflow.Frame { request: move reply.vm, response: move response }
+    }
+    ""
+}

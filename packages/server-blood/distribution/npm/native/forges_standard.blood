@@ -1,0 +1,262 @@
+namespace core
+
+priv fn fgs_invalid(c: Call, message: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string(message)?])?
+    c.set(error, "code", c.string("INVALID_SOURCE_CONTROL_MUTATION_CONTEXT")?)?
+    c.set(error, "status", c.number(400.0)?)?
+    core.napi.js_throw(c.env, error)?
+}
+
+pub fn fgs_fail(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    fgs_invalid(c, c.text(c.arg(0))?)?
+    c.undefined()
+}
+
+priv fn fgs_thread_id(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    git_present(c, forge_match(c, value, "^[A-Za-z0-9_:.=-]{1,200}$")?)?
+}
+
+pub fn fgs_thread(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(fgs_thread_id(c, c.arg(0))?)
+}
+
+priv fn fgs_route(c: Call, map: u64, route: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pieces = route.split("/")
+    let words: Vec<str> = []
+    words.push(if route.starts_with("/pr/") { "change-request" } else { "issue" })
+    for word in pieces.slice(2, pieces.len()) { words.push(word.clone()) }
+    c.set(map, route, c.string(std.text.join(words, "-"))?)?
+}
+
+pub fn fgs_routes(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let caps = c.get(c.arg(0), "capabilities")?
+    let features = c.get(c.get(c.arg(0), "presentation")?, "features")?
+    let map = c.object()?
+    for route in ["/pr/create", "/pr/update", "/pr/merge", "/pr/ready", "/pr/draft", "/pr/review"] { fgs_route(c, map, route)? }
+    for key in fg_keys(c, c.arg(1))? { c.set(map, key, c.get(c.get(c.arg(1), key)?, "kind")?)? }
+    if fg_yes(c, features, "baseChange")? { fgs_route(c, map, "/pr/base")? }
+    if fg_yes(c, features, "updateBranch")? { fgs_route(c, map, "/pr/update-branch")? }
+    if fg_yes(c, features, "rebase")? { fgs_route(c, map, "/pr/rebase")? }
+    if core.napi.js_truthy(c.env, c.get(caps, "reviewDismiss")?)? { fgs_route(c, map, "/pr/review/dismiss")? }
+    for route in ["/pr/comment", "/issues/comment", "/issues/update", "/pr/comment/update", "/issues/comment/update",
+        "/pr/comment/delete", "/issues/comment/delete"] { fgs_route(c, map, route)? }
+    for action in ["reply", "resolve"] {
+        if core.napi.js_truthy(c.env, forge_field(c, c.get(caps, "reviewThreads")?, action)?)? { fgs_route(c, map, "/pr/thread/$action")? }
+    }
+    for route in ["/pr/state", "/issues/state", "/pr/labels", "/issues/labels", "/pr/reviewers"] { fgs_route(c, map, route)? }
+    if fg_yes(c, features, "issueAssignees")? { fgs_route(c, map, "/issues/assignees")? }
+    map
+}
+
+priv fn fgs_length(c: Call, value: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_f64(c.env, c.get(value, "length")?)?
+}
+
+priv fn fgs_body(c: Call, value: u64, required: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !required && core.napi.js_type(c.env, value)? is .Undefined { return value }
+    let limits = c.get(c.arg(0), "limits")?
+    if forge_text(c, value)?.trim().is_empty() || fgs_length(c, value)? > core.napi.js_f64(c.env, c.get(limits, "commentMaxLength")?)? {
+        let label = forge_word(c, c.arg(0), "label")?
+        fgs_invalid(c, "body is required and must fit a $label comment")?
+    }
+    value
+}
+
+pub fn fgs_comment(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { fgs_body(c, c.arg(1), true)? }
+
+priv fn fgs_names(c: Call, input: u64, field: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let limits = c.get(c.arg(0), "limits")?
+    let max = c.get(limits, if field == "labels" { "labelsMax" } else { "reviewersMax" })?
+    let values = c.get(input, field)?
+    let message = "labels or reviewers are invalid"
+    if !core.napi.js_is_array(c.env, values)? || fgs_length(c, values)? > core.napi.js_f64(c.env, max)? { fgs_invalid(c, message)? }
+    for item in fg_items(c, values)? {
+        if forge_text(c, item)?.trim().is_empty() || fgs_length(c, item)? > 256.0 { fgs_invalid(c, message)? }
+    }
+    let unique = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [values])?
+    let names = c.method(c.method(core.napi.js_global(c.env, "Array")?, "from", [unique])?, "sort", [])?
+    if field == "reviewers" {
+        for id in fg_items(c, names)? {
+            if !core.napi.js_is_true(c.env, c.method(c.get(limits, "reviewerId")?, "test", [id])?)? { fgs_invalid(c, "reviewers are invalid")? }
+        }
+    }
+    let out = c.object()?
+    let digest = c.object()?
+    c.set(out, "names", names)?
+    c.set(digest, field, names)?
+    c.set(out, "digest", digest)?
+    out
+}
+
+priv fn fgs_review(c: Call, input: u64, target: u64, number: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let caps = c.get(c.arg(0), "capabilities")?
+    let drafts = core.napi.js_truthy(c.env, c.get(caps, "reviewDrafts")?)?
+    let label = forge_word(c, c.arg(0), "label")?
+    let valid = number && core.napi.js_truthy(c.env, c.get(target, "headSha")?)?
+    let body = c.get(input, "body")?
+    let out = c.object()?
+    let publish = false
+    let votes = c.get(input, "votes")?
+    if forge_word(c, caps, "reviewModel")? == "votes" {
+        if !(core.napi.js_type(c.env, c.get(input, "verdict")?)? is .Undefined) {
+            fgs_invalid(c, "$label reviews are votes; update the app to review here")?
+        }
+        if !valid { fgs_invalid(c, "target number and head SHA are required")? }
+        if !git_present(c, votes)? { votes = c.object()? }
+        if !fg_binding_object(c, votes)? || fg_keys(c, votes)?.len() > 16 { fgs_invalid(c, "votes are invalid")? }
+        for key in fg_keys(c, votes)? {
+            let vote = c.get(votes, key)?
+            if !git_present(c, forge_match(c, c.string(key)?, "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")?)? ||
+                !fgm_safe(c, vote, -10.0)? || core.napi.js_f64(c.env, vote)? > 10.0 { fgs_invalid(c, "votes are invalid")? }
+        }
+        publish = drafts && fg_yes(c, input, "publishDrafts")?
+        if !publish && fg_keys(c, votes)?.is_empty() && core.napi.js_type(c.env, body)? is .Undefined {
+            fgs_invalid(c, "a vote or a message is required")?
+        }
+        c.set(out, "votes", fg_copy(c, votes)?)?
+    } else {
+        if !(core.napi.js_type(c.env, votes)? is .Undefined) { fgs_invalid(c, "$label reviews take a verdict, not votes")? }
+        let verdict = forge_word(c, input, "verdict")?
+        if !valid || (verdict != "approve" && verdict != "request-changes" && !(drafts && verdict == "comment")) {
+            fgs_invalid(c, "target number, head SHA and review verdict are required")?
+        }
+        c.set(out, "verdict", c.string(verdict)?)?
+    }
+    c.set(out, "body", fgs_body(c, body, false)?)?
+    let digest = fg_copy(c, out)?
+    if !git_present(c, body)? { c.set(digest, "body", c.null())? }
+    if publish { c.set(digest, "publishDrafts", c.boolean(true))? }
+    c.set(out, "digest", digest)?
+    out
+}
+
+priv fn fgs_dismiss(c: Call, input: u64, out: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let caps = c.get(c.arg(0), "capabilities")?
+    let label = forge_word(c, c.arg(0), "label")?
+    let id = c.get(input, "reviewId")?
+    let message = c.get(input, "message")?
+    let flag = c.get(input, "dismissed")?
+    let dismissed = !core.napi.js_same(c.env, flag, c.boolean(false))?
+    let invalid = "$label reviews cannot be undismissed"
+    if forge_word(c, caps, "reviewDismiss")? == "own" {
+        if !(core.napi.js_type(c.env, id)? is .Undefined) || !(core.napi.js_type(c.env, message)? is .Undefined) {
+            fgs_invalid(c, "$label reviews are withdrawn without a review id or message")?
+        }
+        if !dismissed { fgs_invalid(c, invalid)? }
+        c.set(out, "dismissed", c.boolean(true))?
+    } else {
+        if core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isSafeInteger", [id])?)? { id = c.string(fg_string(c, id)?)? }
+        let text = forge_text(c, id)?
+        if text.is_empty() || text != text.trim() || fgs_length(c, id)? > 256.0 || git_present(c, forge_match(c, id, r"[\x00-\x1f\x7f]")?)? {
+            fgs_invalid(c, "reviewId is required")?
+        }
+        if !(core.napi.js_type(c.env, flag)? is .Undefined) && !(core.napi.js_type(c.env, flag)? is .Bool) { fgs_invalid(c, "dismissed is invalid")? }
+        if !dismissed && !fg_yes(c, caps, "reviewUndismiss")? { fgs_invalid(c, invalid)? }
+        c.set(out, "reviewId", id)?
+        c.set(out, "dismissed", c.boolean(dismissed))?
+        let text_value = fgs_body(c, message, dismissed)?
+        if git_present(c, text_value)? { c.set(out, "message", text_value)? }
+        let digest = fg_copy(c, out)?
+        if !git_present(c, text_value)? { c.set(digest, "message", c.null())? }
+        c.set(out, "digest", digest)?
+    }
+}
+
+priv fn fgs_title(c: Call, route: str, input: u64, context: u64, number: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let title = forge_word(c, input, "title")?.trim()
+    let create = route == "/pr/create"
+    let target = c.get(context, "target")?
+    let body = c.get(input, "body")?
+    if create {
+        if title.is_empty() || !core.napi.js_truthy(c.env, c.get(target, "head")?)? || !core.napi.js_truthy(c.env, c.get(target, "base")?)? {
+            fgs_invalid(c, "title, target head, and target base are required")?
+        }
+    } else if route == "/issues/update" {
+        if title.is_empty() || fgs_length(c, c.string(title)?)? > 256.0 { fgs_invalid(c, "title is required and must fit 256 characters")? }
+        if !(core.napi.js_type(c.env, body)? is .Undefined) && !(core.napi.js_type(c.env, body)? is .Text) { fgs_invalid(c, "body must be a string")? }
+    } else if title.is_empty() || !number { fgs_invalid(c, "title and target number are required")? }
+    let out = c.object()?
+    c.set(out, "title", c.string(title)?)?
+    let digest = fg_copy(c, out)?
+    if create { c.set(out, "draft", c.boolean(fg_yes(c, input, "draft")?))? }
+    if core.napi.js_type(c.env, body)? is .Text { c.set(out, "body", body)? }
+    else { body = c.null() }
+    c.set(digest, "body", body)?
+    if create {
+        c.set(digest, "draft", c.get(out, "draft")?)?
+        for key in ["remote", "headRemote"] {
+            let value = forge_word(c, input, key)?.trim()
+            if !value.is_empty() { c.set(out, key, c.string(value)?)? }
+            c.set(digest, key, if value.is_empty() { c.get(context, "primaryRemote")? } else { c.string(value)? })?
+        }
+    }
+    c.set(out, "digest", digest)?
+    out
+}
+
+pub fn fgs_prepare(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let args = c.arg(1)
+    let route = forge_word(c, args, "route")?
+    if !core.napi.js_own(c.env, c.arg(2), route)? { fgs_invalid(c, "Source control mutation is unsupported")? }
+    let input = c.get(args, "input")?
+    let context = c.get(args, "context")?
+    if core.napi.js_own(c.env, c.arg(3), route)? {
+        return c.method(c.get(c.arg(3), route)?, "normalize", [input, context])?
+    }
+    let target = c.get(context, "target")?
+    let number = core.napi.js_truthy(c.env, c.get(target, "number")?)?
+    let out = c.object()?
+    if route == "/pr/review" { return fgs_review(c, input, target, number)? }
+    if route == "/pr/create" || route == "/pr/update" { return fgs_title(c, route, input, context, number)? }
+    if route == "/pr/merge" {
+        let merge = c.get(c.get(c.arg(0), "capabilities")?, "merge")?
+        let method = c.get(input, "method")?
+        if !number || !core.napi.js_truthy(c.env, merge)? ||
+            !core.napi.js_is_true(c.env, c.method(c.get(merge, "methods")?, "includes", [method])?)? {
+            fgs_invalid(c, "target number and merge method are required")?
+        }
+        if core.napi.js_is(c.env, method, "submit")? && !core.napi.js_truthy(c.env, c.get(target, "headSha")?)? {
+            fgs_invalid(c, "target head SHA is required to submit")?
+        }
+        c.set(out, "method", method)?
+    } else if route.ends_with("/state") {
+        let state = forge_word(c, input, "state")?
+        if !number || (state != "open" && state != "closed") { fgs_invalid(c, "target number and state are required")? }
+        if !(core.napi.js_type(c.env, c.get(input, "reason")?)? is .Undefined) {
+            let label = forge_word(c, c.arg(0), "label")?
+            fgs_invalid(c, "$label closes without a reason")?
+        }
+        c.set(out, "state", c.string(state)?)?
+    } else {
+        if !number { fgs_invalid(c, "target number is required")? }
+        if route == "/issues/update" { return fgs_title(c, route, input, context, number)? }
+        if route == "/pr/base" || route == "/pr/update-branch" || route == "/pr/rebase" {
+            let key = if route == "/pr/base" { "base" } else { "expectedHeadSha" }
+            return c.call(c.arg(4), c.undefined(), [c.string(key)?, input, context])?
+        }
+        for field in ["labels", "reviewers", "assignees"] {
+            if route.ends_with("/$field") { return fgs_names(c, input, field)? }
+        }
+        if route == "/pr/review/dismiss" {
+            fgs_dismiss(c, input, out)?
+            if core.napi.js_own(c.env, out, "digest")? { return out }
+        } else if route.contains("/comment") {
+            if !route.ends_with("/comment") {
+                if forge_word(c, input, "commentId")?.trim().is_empty() { fgs_invalid(c, "commentId is required")? }
+                c.set(out, "commentId", c.get(input, "commentId")?)?
+            }
+            if !route.ends_with("/delete") { c.set(out, "body", fgs_body(c, c.get(input, "body")?, true)?)? }
+        } else if route.contains("/thread/") {
+            let id = c.get(input, "threadId")?
+            if !(core.napi.js_type(c.env, id)? is .Text) || !fgs_thread_id(c, id)? { fgs_invalid(c, "threadId is invalid")? }
+            c.set(out, "threadId", id)?
+            if route.ends_with("/resolve") {
+                let flag = c.get(input, "resolved")?
+                if !(core.napi.js_type(c.env, flag)? is .Bool) { fgs_invalid(c, "resolved is required")? }
+                c.set(out, "resolved", flag)?
+            } else { c.set(out, "body", fgs_body(c, c.get(input, "body")?, true)?)? }
+        }
+    }
+    c.set(out, "digest", fg_copy(c, out)?)?
+    out
+}

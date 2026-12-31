@@ -1,0 +1,63 @@
+namespace core
+
+pub fn git_merge_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let message = std.text.ascii_lower_str(c.text(c.arg(0))?)
+    let action = c.text(c.arg(1))?
+    if action == "continue-rebase" && (message.contains("nothing to commit") || message.contains("no changes")) {
+        return c.string("skip")?
+    }
+    if message.contains("conflict") || match action {
+        "rebase" => message.contains("could not apply"),
+        "merge" => message.contains("automatic merge failed"),
+        "cherry-pick" => message.contains("patch does not apply"),
+        "revert" => message.contains("revert failed"),
+        _ => message.contains("needs merge") || message.contains("unmerged"),
+    } { return c.string("conflict")? }
+    if action == "continue-merge" && (message.contains("nothing to commit") || message.contains("no changes added")) {
+        return c.string("success")?
+    }
+    c.string("throw")?
+}
+
+pub fn git_merge_details(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    let paths: Vec<u64> = []
+    for path in c.text(c.arg(1))?.split("\0") {
+        if !path.is_empty() { paths.push(c.string(path)?) }
+    }
+    let merge = c.text(c.arg(3))?
+    let rebase = c.text(c.arg(4))?
+    let message = c.text(c.arg(5))?
+    let head = if !merge.is_empty() { "MERGE_HEAD: $merge\n$message" }
+        else if !rebase.is_empty() { "REBASE_HEAD: $rebase" } else { "" }
+    c.set(out, "statusPorcelain", c.method(c.arg(0), "trim", [])?)?
+    c.set(out, "unmergedFiles", core.napi.js_list(c.env, paths)?)?
+    c.set(out, "diff", c.method(c.arg(2), "trim", [])?)?
+    c.set(out, "headInfo", c.method(c.string(head)?, "trim", [])?)?
+    c.set(out, "operation", c.string(if rebase.is_empty() { "merge" } else { "rebase" })?)?
+    out
+}
+
+pub fn git_write_input(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    let directory = c.arg(0)
+    if !(core.napi.js_type(c.env, directory)? is .Text) || !core.napi.js_truthy(c.env, directory)? {
+        c.set(out, "error", c.string("directory parameter is required")?)?
+        return out
+    }
+    let commit = core.napi.js_is_true(c.env, c.arg(2))?
+    let body = c.arg(1)
+    if commit && !git_present(c, body)? { core.napi.js_raise(c.env, "TypeError", "Request body is missing")? }
+    let plain = core.napi.js_is_true(c.env, c.call(c.arg(3), c.undefined(), [body])?)?
+    let value = if plain { c.get(body, if commit { "message" } else { "path" })? } else { c.undefined() }
+    if !(core.napi.js_type(c.env, value)? is .Text) || !core.napi.js_truthy(c.env, value)? {
+        c.set(out, "error", c.string(if commit { "message is required" } else { "path parameter is required" })?)?
+        return out
+    }
+    c.set(out, "directory", directory)?
+    c.set(out, "value", value)?
+    let options = git_section(c, out, "options")?
+    if commit { git_copy(c, options, body, ["addAll", "files", "stageFiles"])? }
+    else { git_copy(c, options, body, ["scope"])? }
+    out
+}

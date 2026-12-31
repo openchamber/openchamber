@@ -1,0 +1,97 @@
+namespace core
+
+priv fn summary_outcome(c: Call, item: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.get(item, "coverage")?
+    let scope = if missing_value(c, value)? { "one" } else { c.text(value)? }
+    let outcome = c.text(c.get(item, "outcome")?)?
+    if outcome == "ok" {
+        return match scope {
+            "last" => "last step ok",
+            "none" => "result unknown",
+            "part" => "whole script exit 0, not all steps shown",
+            _ => "ok",
+        }
+    }
+    if scope != "one" && outcome.starts_with("failed") { return "a step $outcome" }
+    outcome
+}
+
+priv fn summary_length(value: str) -> f64 {
+    let count = 0.0
+    for ch in value.chars() { count += if ch > 65535 { 2.0 } else { 1.0 } }
+    count
+}
+
+priv fn summary_fit(items: [str], limit: f64) -> str {
+    let kept = Vec.new<str>()
+    let length = 0.0
+    for item in items {
+        length += summary_length(item) + 2.0
+        if (!kept.is_empty() || limit < 0.0) && length > limit { break }
+        kept.push(item.clone())
+    }
+    let hidden = items.len() - kept.len()
+    if hidden > 0 { kept.push("+$hidden more") }
+    std.text.join(kept, "; ")
+}
+
+priv fn summary_labels(c: Call, tools: u64) -> Vec<str> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let errors = Vec.new<str>()
+    let clean = Vec.new<str>()
+    let rows = c.method(core.napi.js_global(c.env, "Array")?, "from", [tools])?
+    for i in 0..activity_size(c, rows)? {
+        let pair = core.napi.js_at(c.env, rows, i.to_u32())?
+        let name = c.text(core.napi.js_at(c.env, pair, 0)?)?
+        let tally = core.napi.js_at(c.env, pair, 1)?
+        let count = delta_count(c, tally, "count")?.to_u64()
+        let failed = delta_count(c, tally, "failed")?.to_u64()
+        if failed > 0 { errors.push("$name x$count ($failed failed)") }
+        else { clean.push("$name x$count") }
+    }
+    for item in clean { errors.push(item.clone()) }
+    errors
+}
+
+pub fn core_render_activity(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let activity = c.arg(0)
+    let n = activity_size(c, activity)?
+    if n == 0 { return c.string("none")? }
+    let tools = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    let files = Vec.new<str>()
+    let commands = Vec.new<str>()
+    for i in 0..n {
+        let item = core.napi.js_at(c.env, activity, (n - i - 1).to_u32())?
+        let kind = c.text(c.get(item, "kind")?)?
+        let name = c.get(item, "label")?
+        let label = c.text(name)?
+        if kind == "file" {
+            if !files.contains(label) { files.push(label) }
+        } else if kind == "command" {
+            let line = "$label (${summary_outcome(c, item)?})"
+            if !commands.contains(line) { commands.push(line) }
+        } else {
+            let tally = c.method(tools, "get", [name])?
+            if missing_value(c, tally)? {
+                tally = c.object()?
+                c.set(tally, "count", c.number(0.0)?)?
+                c.set(tally, "failed", c.number(0.0)?)?
+                let _ = c.method(tools, "set", [name, tally])?
+            }
+            c.set(tally, "count", c.number(delta_count(c, tally, "count")? + 1.0)?)?
+            if core.napi.js_is(c.env, c.get(item, "outcome")?, "failed")? {
+                c.set(tally, "failed", c.number(delta_count(c, tally, "failed")? + 1.0)?)?
+            }
+        }
+    }
+    let labels = summary_labels(c, tools)?
+    let unlimited = if core.napi.js_type(c.env, c.arg(1))? is .Undefined { true } else { false }
+    for share in [1.0f64, 0.75, 0.5, 0.25, 0.0, -1.0] {
+        let lines = Vec.new<str>()
+        if !files.is_empty() { lines.push("Files changed: ${summary_fit(files, share * 120.0)}") }
+        if !commands.is_empty() { lines.push("Ran, newest first: ${summary_fit(commands, share * 180.0)}") }
+        if !labels.is_empty() { lines.push("Tools: ${summary_fit(labels, share * 100.0)}") }
+        let record = std.text.join(lines, "\n")
+        if unlimited || share < 0.0 || summary_length(record) <= core.napi.js_f64(c.env, c.arg(1))? { return c.string(record)? }
+    }
+    c.string("none")?
+}

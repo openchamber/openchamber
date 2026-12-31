@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { z } from 'zod';
-import { retainedSkillSources } from '../../web/server/lib/opencode/skill-deletion.js';
-import { removeInstalledSources } from '../../web/server/lib/skills-catalog/installed-sources.js';
+import { retainedSkillSources } from '../../host-shared/lib/opencode/skill-deletion.js';
+import { removeInstalledSources } from '../../host-shared/lib/skills-catalog/installed-sources.js';
 import { deleteSkill } from './opencodeConfig';
 import { buildAppliedResponse } from './config-mutation-response';
 

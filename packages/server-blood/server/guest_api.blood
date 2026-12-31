@@ -1,0 +1,219 @@
+namespace server
+
+// Service calls observe revision under this same lock. Never cache grants here.
+priv struct GuestOwner {
+    tickets: ocguest.Registry = ocguest.Registry.new(),
+    revision: u64 = 0,
+    scoped: Map<str,u64> = Map.new(),
+}
+
+priv fn guest_epoch(owner: GuestOwner, id: str) -> (u64,u64) {
+    (owner.revision,owner.scoped.lookup(id) ?? 0)
+}
+
+priv fn guest_change(mut owner: GuestOwner, cmd: ocguest.Command) -> bool {
+    if cmd.event is .Quiet { return true }
+    if (cmd.op is .Enabled || cmd.op is .Capabilities || cmd.op is .Keep || cmd.op is .Folders ||
+        cmd.op is .Notify || cmd.op is .Remove || cmd.op is .Update) && !cmd.id.is_empty() {
+        let current = owner.scoped.lookup(cmd.id) ?? 0
+        if current == std.u64.MAX { return false }
+        owner.scoped.insert(cmd.id.clone(),current + 1)
+    } else {
+        if owner.revision == std.u64.MAX { return false }
+        owner.revision += 1
+    }
+    true
+}
+
+@derive(std.Json)
+priv struct GuestSnapshot {
+    guest: Option<ocguest.Guest>,
+    settings: str,
+    revision: str,
+    storage_enabled: bool = false,
+}
+
+priv struct GuestAsset {
+    root: str,
+    resolved: str,
+    policy: str,
+    bytes: Vec<u8>,
+}
+
+// The SDK host must recheck the snapshot inside its commit, own package
+// rollback, service shutdown and credential cleanup, and notify after commit.
+// Files require a confined read and the SDK document transforms and CSP.
+priv shareable service GuestHost {
+    fn snapshot(profile: str, id: str) -> Option<GuestSnapshot>;
+    fn apply(profile: str, revision: str, cmd: ocguest.Command, upload: [u8]) -> ocguest.Outcome;
+    fn asset(profile: str, revision: str, cmd: ocguest.Command, source: str, theme: str) -> Result<GuestAsset,u16>;
+}
+
+
+priv layer ClosedGuestHost: GuestHost {
+    fn snapshot(_profile: str, _id: str) -> Option<GuestSnapshot> { .None }
+    fn apply(_profile: str, _revision: str, _cmd: ocguest.Command, _upload: [u8]) -> ocguest.Outcome { .Failed }
+    fn asset(_profile: str, _revision: str, _cmd: ocguest.Command, _source: str, _theme: str) -> Result<GuestAsset,u16> { .Err(503) }
+}
+
+priv fn guest_admit(req: http.Request, fields: http.ClientHeaders, valid: bool, frames: bool = false) -> http.ExchangeHeadVerdict {
+    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+        return .Reply(problem(400, "Ambiguous credentials"))
+    }
+    let route = req.route_id
+    if !frames && (route == 341 || route == 343 || route == 346) { return .Reply(problem(404, "not-found")) }
+    if !valid && (route != 341 || fields.get("authorization").is_some() || fields.get("cookie").is_some()) {
+        return .Reply(problem(401, "Authentication required"))
+    }
+    let kind = (fields.get("content-type") ?? "").split(";")[0].trim()
+    if route == 350 && !kind.eq_ignore_ascii_case("application/octet-stream") {
+        return .Reply(problem(415, "unsupported-media-type"))
+    }
+    if (route == 345 || route >= 351 || (route == 349 && !kind.is_empty())) && !kind.eq_ignore_ascii_case("application/json") {
+        return .Reply(problem(415, "Expected application/json"))
+    }
+    .Proceed
+}
+
+priv fn guest_file(cmd: ocguest.Command, snap: GuestSnapshot, profile: str, source: str, theme: str)
+    -> http.Response needs { GuestHost } {
+    let .Some(current) = snap.guest else { return json(404, "") }
+    let file = match GuestHost.asset(profile, snap.revision, cmd, source, theme) {
+        .Ok(file) => file,
+        .Err(code) => return json(if code == 404 { 404 } else { 503 }, ""),
+    }
+    let .Some(mime) = ocguest.asset(cmd, current, file.root, file.resolved) else { return json(404, "") }
+    if file.policy.is_empty() || file.policy.contains("\n") || file.policy.contains("\r") { return json(503, "") }
+    http.Response { status: 200, content_type: mime,
+        headers: "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nAccess-Control-Allow-Origin: null\r\nContent-Security-Policy: sandbox allow-scripts; ${file.policy}\r\n",
+        body: .Bytes(move file.bytes) }
+}
+
+// GuestOwner serializes storage with consent, package changes and uninstall.
+priv fn guest_storage(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { GuestHost, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let denied = problem(403, "forbidden")
+    let failed = problem(503, "registry-unavailable")
+    let id = req.param(0) ?? ""
+    let .Some(pairs) = parameters(req) else { return problem(400, "invalid-request") }
+    for (name, value) in pairs {
+        if name != "directory" && name != "location[directory]" { return problem(400, "invalid-request") }
+        if value != config.root { return denied }
+    }
+    let profile = config.profile.path.clone()
+    if !call_live(pages,meta) || !guest_owner_current(config) { return denied }
+    let .Some(snap) = GuestHost.snapshot(profile,id) else { return failed }
+    if snap.revision.is_empty() { return failed }
+    let body = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+    if snap.storage_enabled {
+        let .Some(guest) = snap.guest else { return failed }
+        if guest.id != id || guest.storage.is_empty() { return failed }
+        // A linked namespace must never expose another guest's bytes.
+        let dir = "$profile/guest-storage"
+        if !local_absent(dir) {
+            // The store and web both create this folder with the process umask.
+            // The profile above it is private, so only its owner matters here.
+            let folder = std.os.lstat(dir) ?? return failed
+            if directory(dir).is_empty() || !ocdirlock.owned_at(dir, folder, 0) { return failed }
+            let path = "$dir/$id.json"
+            if !local_absent(path) {
+                let info = std.os.lstat(path) ?? return failed
+                if std.sys.stat_nlink(info) != 1 || std.sys.stat_meta(info).kind != .File ||
+                    !ocdirlock.owned_at(path, info, 0) { return failed }
+            }
+        }
+    }
+    if !call_live(pages,meta) || !guest_owner_current(config) || !guest_folder(config) { return denied }
+    let result = ocgueststore.apply(profile,id,body,snap.guest,snap.storage_enabled)
+    json(result.status,result.body.clone())
+}
+
+priv fn guest_request(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut owner: GuestOwner) -> http.Response
+    needs { GuestHost, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    if meta.route_id == 355 { return guest_storage(req,meta,config,pages) }
+    let op: ocguest.Op = match meta.route_id {
+        340 => .Remove, 341 => .GrantedFile, 342 => .List, 343 => .File, 344 => .Pending,
+        345 => .Install, 346 => .Frame, 347 => .Keep, 348 => .Update, 349 => .Check,
+        350 => .Upload, 351 => .Capabilities, 352 => .Enabled, 353 => .Folders, 354 => .Notify,
+        _ => return problem(404, "not-found"),
+    }
+    let bad = problem(400, "invalid-request")
+    let denied = problem(403, "forbidden")
+    let failed = problem(503, "registry-unavailable")
+    let argument = req.param(0) ?? ""
+    let input = ocguest.Request { op, auth: .Ui, id: argument.clone(), home: config.options.home.clone(),
+        now: (std.sys.Clock.wall().ns / 1000000).to_u64() }
+    if op is .GrantedFile {
+        let .Some(id) = owner.tickets.resolve(argument, input.now) else { return json(403, "") }
+        input.id = id
+        input.grant = argument.clone()
+        input.auth = .Denied
+    }
+    if !input.id.is_empty() && !safe_id(input.id) { return problem(404, "not-found") }
+    let .Some(pairs) = parameters(req) else { return bad }
+    let options = std.json.object()
+    let theme = ""
+    for (name, value) in pairs {
+        if name == "directory" || name == "location[directory]" {
+            if value != config.root { return denied }
+        } else if (op is .Upload) && name == "name" {
+            continue
+        } else if (op is .Upload) && name == "replace" {
+            options.push("replace", .Bool(value == "true"))
+        } else if (op is .Upload) && name == "folders" {
+            let folders = std.json.decode<Vec<str>>(value) ?? return problem(400, "invalid-folders")
+            options.push("folders", std.json.decode<std.json.Value>(std.json.encode(folders)) ?? return bad)
+        } else if name == "v" && ((op is .File) || (op is .GrantedFile)) {
+            // A cache version never participates in file resolution or authority.
+            continue
+        } else if (op is .File) && name == "theme" { theme = value.clone() }
+        else if !((op is .Frame) && name == "inline") { return bad }
+    }
+    if (op is .File) || (op is .GrantedFile) {
+        let path = ""
+        std.enc.push_percent_decode(mut path, req.param(1) ?? "") ?? return json(404, "")
+        input.path = move path
+        if input.path.contains("%") { return json(404, "") }
+    } else if op is .Upload {
+        input.body = options.finish().encode()
+        input.size = req.body_bytes().len
+        input.octets = true
+    } else if !req.body_bytes().is_empty() {
+        let _ = std.json.Doc.parse_bytes_with(req.body_bytes(), std.json.ParseOptions { max_depth: 64, surrogates: .Reject }) ?? return bad
+        let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return bad
+        if !body.is_object() || !answer_unique(body) { return bad }
+        input.body = std.text.from_utf8_slice(req.body_bytes()) ?? return bad
+    }
+    if !call_live(pages, meta) || !valid_profile(config) || config.root.is_empty() || !guest_folder(config) { return denied }
+    let profile = config.profile.path.clone()
+    let .Some(snap) = GuestHost.snapshot(profile, input.id) else { return failed }
+    if snap.revision.is_empty() { return failed }
+    input.settings = snap.settings.clone()
+    if op is .Frame { input.grant = std.enc.base64_str(std.sys.Random.bytes(24) ?? return failed, .UrlNoPad) }
+    if !call_live(pages, meta) || !valid_profile(config) || !guest_folder(config) { return denied }
+    input.now = (std.sys.Clock.wall().ns / 1000000).to_u64()
+    let cmd = match owner.tickets.plan(input, snap.guest) {
+        .Err(reply) => return json(reply.status, reply.body.clone()),
+        .Ok(cmd) => cmd,
+    }
+    if (op is .Frame) || (op is .Pending) { return json(200, cmd.body.clone()) }
+    if (op is .File) || (op is .GrantedFile) {
+        let host = req.header("host") ?? ""
+        let prefix = if op is .File { "guests" } else { "guest-files" }
+        return guest_file(cmd, snap, profile, "http://$host/api/$prefix/$argument/", theme)
+    }
+    // A lost write acknowledgement also invalidates in-flight service lookups.
+    if !guest_change(mut owner,cmd) { return failed }
+    let result = ocguest.finish(cmd, GuestHost.apply(profile, snap.revision, cmd, req.body_bytes()))
+    if !(result.event is .Quiet) {
+        pages.with_mutex { mut p => p.guests_changed = true }
+    }
+    if op is .Remove || ((op is .Update) && result.reply.status == 200) { owner.tickets.retire(input.id) }
+    if ((op is .Upload) || (op is .Install)) && result.reply.status == 200 {
+        let value = std.json.Value.parse(result.reply.body) ?? return failed
+        owner.tickets.retire(field_text(value.get("guest") ?? .Null,"id"))
+    }
+    json(result.reply.status, result.reply.body.clone())
+}

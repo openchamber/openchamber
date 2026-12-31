@@ -42,7 +42,7 @@ test('Mini Chat mounts its shortcuts under the sync provider, and double Escape 
   }
 
   const { ElectronMiniChatApp } = await import('./ElectronMiniChatApp');
-  const { createWebAPIs } = await import('../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../browser/src/api/index');
   const { I18nProvider } = await import('@/lib/i18n');
   const { ThemeSystemProvider } = await import('@/contexts/ThemeSystemContext');
   const { ThemeProvider } = await import('@/components/providers/ThemeProvider');

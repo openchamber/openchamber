@@ -1,0 +1,251 @@
+namespace core
+
+// Node passes a one-code-unit-per-byte string so views with nonzero offsets
+// and invalid UTF-8 reach the codec unchanged.
+priv const FS_C1: [u32; 32] = [
+    0x20ac, 0, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021,
+    0x2c6, 0x2030, 0x160, 0x2039, 0x152, 0, 0x17d, 0,
+    0, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014,
+    0x2dc, 0x2122, 0x161, 0x203a, 0x153, 0, 0x17e, 0x178,
+]
+
+priv fn fs_letter(n: u32) -> bool {
+    (n >= 65 && n <= 90) || (n >= 97 && n <= 122) ||
+        n == 170 || n == 181 || n == 186 ||
+        (n >= 192 && n <= 255 && n != 215 && n != 247) ||
+        n == 0x192 || n == 0x2c6 || n == 0x160 || n == 0x161 ||
+        n == 0x152 || n == 0x153 || n == 0x17d || n == 0x17e || n == 0x178
+}
+
+pub fn fs_windows(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let detect = core.napi.js_truthy(c.env, c.arg(1))?
+    let text = ""
+    let letter = false
+    let run: u64 = 0
+    let input = c.text(c.arg(0))?
+    for b in input.chars() {
+        if b < 32 && !(b >= 9 && b <= 13) && b != 26 && b != 27 { return c.null() }
+        let n = if b >= 128 && b < 160 { FS_C1[b.to_u64() - 128] } else { b.to_u64().to_u32() }
+        if n == 0 { return c.null() }
+        if detect {
+            if letter && (n == 163 || n == 165 || n == 175 || n == 179 || n == 185 || n == 191) { return c.null() }
+            letter = fs_letter(n)
+            run = if letter && n >= 128 { run + 1 } else { 0 }
+            if run == 3 { return c.null() }
+        } else { std.text.push_scalar(mut text, n) }
+    }
+    c.string(text)?
+}
+
+pub fn fs_encode(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.text(c.arg(0))?
+    let bytes = ""
+    let offset: u64 = 0
+    for n in input.chars() {
+        if n < 128 || (n >= 160 && n <= 255) {
+            std.text.push_scalar(mut bytes, n)
+        } else {
+            let i: u64 = 0
+            while i < 32 && FS_C1[i] != n { i += 1 }
+            if i == 32 { return c.number(offset.to_f64())? }
+            std.text.push_scalar(mut bytes, 128 + i.to_u32())
+        }
+        offset += 1
+    }
+    c.string(bytes)?
+}
+
+pub fn fs_within(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let relative = c.text(c.arg(0))?
+    let sep = c.text(c.get(c.arg(1), "sep")?)?
+    c.boolean(relative != ".." && !relative.starts_with("..$sep") &&
+        !core.napi.js_truthy(c.env, c.method(c.arg(1), "isAbsolute", [c.arg(0)])?)?)
+}
+
+pub fn fs_chat(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parts = c.text(c.arg(0))?.split(c.text(c.arg(1))?)
+    if parts.len() != 2 || !parts[1].starts_with("session-") || parts[0].len() != 10 { return c.boolean(false) }
+    for i in 0..10 {
+        let n = parts[0].byte(i)
+        if i == 4 || i == 7 {
+            if n != 45 { return c.boolean(false) }
+        } else if n < 48 || n > 57 { return c.boolean(false) }
+    }
+    c.boolean(true)
+}
+
+priv fn fs_header(c: Call, key: str, value: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(c.arg(0), "setHeader", [c.string(key)?, c.string(value)?])?
+}
+
+pub fn fs_headers(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let preview = core.napi.js_same(c.env, c.arg(1), c.null())?
+    let mime = if preview { "" } else { c.text(c.arg(1))? }
+    let html = mime == "text/html" || mime == "application/xhtml+xml"
+    if preview { fs_header(c, "Cache-Control", "no-store")? }
+    if preview || html || mime.ends_with("+xml") || mime.ends_with("/xml") || mime.ends_with("/javascript") {
+        let key = "Content-Security-Policy"
+        let old = c.method(c.arg(0), "getHeader", [c.string(key)?])?
+        let policy = if preview { "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads" } else { "sandbox" }
+        if core.napi.js_truthy(c.env, old)? {
+            policy.push("; ")
+            policy.push(c.text(c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [old])?)?)
+        }
+        fs_header(c, key, policy)?
+        fs_header(c, "X-Content-Type-Options", "nosniff")?
+    }
+    if preview {
+        let key = "Access-Control-Allow-Origin"
+        if !core.napi.js_truthy(c.env, c.method(c.arg(0), "getHeader", [c.string(key)?])?)? {
+            fs_header(c, key, "null")?
+        }
+        return c.undefined()
+    }
+    if html || core.napi.js_truthy(c.env, c.arg(3))? {
+        let name = c.text(c.arg(2))?
+        let safe = ""
+        for n in name.chars() {
+            if n >= 32 && n < 127 && n != 34 && n != 92 { std.text.push_scalar(mut safe, n) }
+        }
+        if safe.is_empty() { safe = "file" }
+        let encoded = c.text(c.call(core.napi.js_global(c.env, "encodeURIComponent")?, c.undefined(), [c.arg(2)])?)?
+        fs_header(c, "Content-Disposition", "attachment; filename=\"$safe\"; filename*=UTF-8''$encoded")?
+    }
+    fs_header(c, "Cache-Control", "no-store")?
+    fs_header(c, "Referrer-Policy", "no-referrer")?
+    fs_header(c, "Accept-Ranges", "bytes")?
+    c.undefined()
+}
+
+pub fn fs_jobs(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let jobs = c.arg(0)
+    let id = c.arg(1)
+    let now = core.napi.js_f64(c.env, c.arg(2))?
+    let entry = c.method(jobs, "get", [id])?
+    if !core.napi.js_truthy(c.env, entry)? { return c.undefined() }
+    let _ = c.method(jobs, "delete", [id])?
+    if now >= core.napi.js_f64(c.env, c.get(entry, "expiresAt")?)? {
+        let _ = c.call(c.arg(3), c.undefined(), [entry])?
+        return c.undefined()
+    }
+    c.set(entry, "expiresAt", c.number(now + 1800000.0)?)?
+    let _ = c.method(c.get(entry, "timer")?, "refresh", [])?
+    let _ = c.method(jobs, "set", [id, entry])?
+    c.get(entry, "body")?
+}
+
+pub fn fs_match(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = c.text(c.arg(1))?
+    let suffix = "/$name"
+    let listing = c.text(c.arg(0))?
+    let seen: Set<str> = Set.new()
+    let result: Vec<u64> = []
+    for path in listing.split("\0") {
+        if !path.is_empty() && (path == name || path.ends_with(suffix)) && seen.insert(path.clone()) {
+            result.push(c.string(path)?)
+        }
+    }
+    core.napi.js_list(c.env, result)?
+}
+
+pub fn fs_candidates(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let items = c.arg(0)
+    let result: Vec<u64> = []
+    if core.napi.js_f64(c.env, c.arg(1))? < 3.0 {
+        for i in 0..core.napi.js_len(c.env, items)?.to_u64() {
+            let entry = core.napi.js_at(c.env, items, i.to_u32())?
+            if core.napi.js_same(c.env, entry, c.arg(2))? { continue }
+            if !core.napi.js_truthy(c.env, c.method(entry, "isDirectory", [])?)? &&
+                !core.napi.js_truthy(c.env, c.method(entry, "isSymbolicLink", [])?)? { continue }
+            let name = c.text(c.get(entry, "name")?)?
+            if name == "node_modules" || name == "dist" || name == "build" || name == ".venv" || name == "target" || name == ".next" { continue }
+            result.push(entry)
+        }
+    }
+    core.napi.js_list(c.env, result)?
+}
+
+pub fn fs_search_args(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let opts = c.arg(0)
+    let args: Vec<u64> = []
+    for arg in ["--json", "--no-config", "--smart-case", "--glob", "!.git", "--glob", "!node_modules"] {
+        args.push(c.string(arg)?)
+    }
+    if core.napi.js_truthy(c.env, c.get(opts, "includeHidden")?)? { args.push(c.string("--hidden")?) }
+    if !core.napi.js_truthy(c.env, c.get(opts, "respectGitignore")?)? { args.push(c.string("--no-ignore")?) }
+    if !core.napi.js_truthy(c.env, c.get(opts, "regex")?)? { args.push(c.string("--fixed-strings")?) }
+    args.push(c.string("-e")?)
+    args.push(c.get(opts, "query")?)
+    args.push(c.string("--")?)
+    args.push(c.string(".")?)
+    core.napi.js_list(c.env, args)?
+}
+
+// Use JS string lengths and slicing: editor columns count UTF-16 code units.
+pub fn fs_preview(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let bytes = c.arg(0)
+    let matches = c.arg(1)
+    let indent = core.napi.js_f64(c.env, c.arg(3))?
+    let size = core.napi.js_f64(c.env, c.get(bytes, "length")?)?
+    let cursor = 0.0
+    let column = 0.0
+    let positions: Vec<f64> = []
+    let count = std.num.min(32, core.napi.js_len(c.env, matches)?.to_u64())
+    for i in 0..count {
+        let pair = core.napi.js_at(c.env, matches, i.to_u32())?
+        let start = 0.0
+        for key in ["start", "end"] {
+            let offset = std.num.clamp(core.napi.js_f64(c.env, c.get(pair, key)?)?, cursor, size)
+            let chunk = c.method(bytes, "toString", [c.string("utf8")?, c.number(cursor)?, c.number(offset)?])?
+            column += core.napi.js_f64(c.env, c.get(chunk, "length")?)?
+            cursor = offset
+            if key == "start" { start = column }
+        }
+        if column > start {
+            positions.push(start)
+            positions.push(column)
+        }
+    }
+    let first = positions.get_cloned(0) ?? 0.0
+    let cut = if first - indent > 48.0 { first - 24.0 } else { indent }
+    let text = c.method(c.arg(2), "slice", [c.number(cut)?, c.number(cut + 200.0)?])?
+    let length = core.napi.js_f64(c.env, c.get(text, "length")?)?
+    let ranges: Vec<u64> = []
+    for i in 0..(positions.len() / 2) {
+        let start = std.num.max(0.0, positions[2 * i] - cut)
+        let end = std.num.min(length, positions[2 * i + 1] - cut)
+        if end > start { ranges.push(core.napi.js_list(c.env, [c.number(start)?, c.number(end)?])?) }
+    }
+    let result = c.object()?
+    c.set(result, "column", c.number(first + 1.0)?)?
+    c.set(result, "text", text)?
+    c.set(result, "ranges", core.napi.js_list(c.env, ranges)?)?
+    c.set(result, "cutStart", c.boolean(cut > indent))?
+    result
+}
+
+pub fn fs_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let stderr = c.text(c.arg(0))?
+    let lower = c.text(c.method(c.arg(0), "toLowerCase", [])?)?
+    let invalid = lower.contains("regex parse error") || lower.contains("error parsing") || lower.contains("unrecognized escape")
+    let code = c.text(c.arg(1))?
+    let message = if invalid { "Invalid regular expression" } else { "ripgrep exited with code $code" }
+    let found = false
+    for raw in stderr.split("\n") {
+        let line = raw.trim()
+        if line.is_empty() { continue }
+        let key = c.text(c.method(c.string(line)?, "toLowerCase", [])?)?
+        if key.starts_with("error:") {
+            message = line[6..line.len()].clone().trim()
+            break
+        }
+        if !found {
+            message = if key.starts_with("rg:") { line[3..line.len()].clone().trim() } else { line.clone() }
+            found = true
+        }
+    }
+    let result = c.object()?
+    c.set(result, "status", c.string(if invalid { "invalid-pattern" } else { "failed" })?)?
+    c.set(result, "message", c.string(message)?)?
+    result
+}

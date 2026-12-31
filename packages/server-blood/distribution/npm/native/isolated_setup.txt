@@ -1,0 +1,4 @@
+isolated.setupOutput isolated_setup_output call
+isolated.setupArgs isolated_setup_args call
+isolated.setupView isolated_setup_view call
+isolated.title isolated_title call

@@ -1,0 +1,5 @@
+quota.codexDecision quota_codex_decision call
+quota.claudeDecision quota_claude_decision call
+quota.claimRequest quota_claim_request call
+quota.claimList quota_claim_list call
+quota.claimAccount quota_claim_account call

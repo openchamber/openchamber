@@ -1,0 +1,102 @@
+namespace core
+
+pub fn core_assist_system(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let recap = core.napi.js_truthy(c.env, c.get(c.arg(0), "recap")?)?
+    let replies = core.napi.js_truthy(c.env, c.get(c.arg(0), "suggestion")?)?
+    let fields = Vec.new<str>()
+    if replies { fields.push("\"quote\" (string), \"replies\" (array of strings)") }
+    if recap { fields.push("\"recap\" (string)") }
+    let list = std.text.join(fields, ", ")
+    let lines = Vec.new<str>()
+    lines.push("Return exactly one JSON object with these fields: $list.")
+    if recap { lines.push(assist_recap_text()) }
+    if replies { lines.push(assist_replies_text()) }
+    lines.push(assist_record_text())
+    if replies { lines.push(assist_success_text()) }
+    lines.push(assist_language_text())
+    if recap && replies { lines.push(assist_independent_text()) }
+    c.string(std.text.join(lines, "\n"))?
+}
+
+priv fn prompt_footer(c: Call, language: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let goals = Vec.new<str>()
+    if core.napi.js_truthy(c.env, c.get(c.arg(1), "recap")?)? { goals.push("a reminder of the recent substantive work in recap") }
+    if core.napi.js_truthy(c.env, c.get(c.arg(1), "suggestion")?)? { goals.push("what the latest response asks or offers in quote, with the ready answers in replies") }
+    let suffix = std.text.join(goals, ", and ")
+    let before = c.string("\n\n--- End of conversation evidence ---\n\nRecent user-authored communication, excluding attached quotes, oldest first:\n\n")?
+    c.method(before, "concat", [language, c.string("\n\nReturn $suffix.")?])?
+}
+
+priv fn prompt_turn(c: Call, turn: u64, index: u64, user: u64, answer: u64, activity: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let complete = core.napi.js_truthy(c.env, c.get(turn, "complete")?)?
+    let state = if complete { "" } else { " (interrupted before a final response)" }
+    let label = if complete { "Assistant final response:" } else { "Assistant progress before interruption:" }
+    let title = c.string("Turn $index$state\nUser message with attached context:")?
+    let record = c.string("What actually ran in this turn, from the session record:")?
+    let lines = core.napi.js_list(c.env, [title, user, c.string(label)?, answer, record, activity])?
+    c.method(lines, "join", [c.string("\n")?])?
+}
+
+priv fn prompt_answer(c: Call, turn: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = event_field(c, c.get(turn, "assistant")?, "text")?
+    if missing_value(c, text)? { return c.string("")? }
+    text
+}
+
+priv fn prompt_floor(c: Call, number: f64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.method(core.napi.js_global(c.env, "Math")?, "floor", [c.number(number)?])?
+    core.napi.js_f64(c.env, value)?
+}
+
+priv fn prompt_short(c: Call, turn: u64, limit: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let budget = c.number(prompt_floor(c, limit / 4.0)?)?
+    let activity = c.call(c.arg(3), c.undefined(), [c.get(turn, "activity")?, budget])?
+    let empty = c.string("")?
+    let base = prompt_turn(c, turn, 1, empty, empty, activity)?
+    let available = limit - delta_count(c, base, "length")?
+    if available < 128.0 { return c.null() }
+    let user = c.get(c.get(turn, "user")?, "text")?
+    let answer = prompt_answer(c, turn)?
+    let share = std.num.max(prompt_floor(c, available / 3.0)?, available - delta_count(c, answer, "length")?)
+    let user_limit = std.num.min(delta_count(c, user, "length")?, share)
+    prompt_turn(c, turn, 1, message_excerpt(c, user, user_limit)?, message_excerpt(c, answer, available - user_limit)?, activity)?
+}
+
+pub fn core_assist_prompt(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let turns = c.arg(0)
+    let n = activity_size(c, turns)?
+    let math = core.napi.js_global(c.env, "Math")?
+    let rounded = c.method(math, "floor", [c.arg(2)])?
+    let budget = core.napi.js_f64(c.env, c.method(math, "min", [c.number(32000.0)?, rounded])?)?
+    if n == 0 || !(budget >= 1000.0) { return c.null() }
+    let authored = Vec.new<u64>()
+    let activities = Vec.new<u64>()
+    for i in 0..n {
+        let turn = core.napi.js_at(c.env, turns, i.to_u32())?
+        let text = c.get(c.get(turn, "user")?, "authored")?
+        if core.napi.js_truthy(c.env, text)? { authored.push(message_excerpt(c, text, 1200.0)?) }
+        activities.push(c.call(c.arg(3), c.undefined(), [c.get(turn, "activity")?])?)
+    }
+    let combined = c.method(core.napi.js_list(c.env, authored)?, "join", [c.string("\n")?])?
+    let language = message_excerpt(c, combined, std.num.min(3600.0, prompt_floor(c, budget / 5.0)?))?
+    let header = c.string("Recent conversation turns, oldest first. Older turns may be omitted.\n\n")?
+    let footer = prompt_footer(c, language)?
+    let available = budget - delta_count(c, header, "length")? - delta_count(c, footer, "length")?
+    let body = c.null()
+    for start in 0..n {
+        let rows = Vec.new<u64>()
+        for i in start..n {
+            let turn = core.napi.js_at(c.env, turns, i.to_u32())?
+            let text = c.get(c.get(turn, "user")?, "text")?
+            rows.push(prompt_turn(c, turn, i - start + 1, text, prompt_answer(c, turn)?, activities[i])?)
+        }
+        body = c.method(core.napi.js_list(c.env, rows)?, "join", [c.string("\n\n---\n\n")?])?
+        if delta_count(c, body, "length")? <= available { break }
+        if start + 1 == n { body = prompt_short(c, core.napi.js_at(c.env, turns, start.to_u32())?, available)? }
+    }
+    if missing_value(c, body)? { return c.null() }
+    let result = c.object()?
+    c.set(result, "text", c.method(header, "concat", [body, footer])?)?
+    c.set(result, "language", language)?
+    result
+}

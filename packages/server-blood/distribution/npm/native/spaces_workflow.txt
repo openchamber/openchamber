@@ -1,0 +1,2 @@
+spaces.diagnostic workflow_diagnostic call
+spaces.located workflow_located call

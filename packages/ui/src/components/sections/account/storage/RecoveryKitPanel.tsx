@@ -2,6 +2,8 @@ import React from 'react';
 
 import { SettingsGroupTitle } from '@/components/sections/shared/SettingsSection';
 import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
+import { usePendingWork } from '@/components/sections/usePendingWork';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
 import { Icon } from '@/components/icon/Icon';
@@ -14,12 +16,13 @@ export const RecoveryKitPanel: React.FC<{
   email: string;
   busy: boolean;
   error: string | null;
-  onConfirm: (check: string) => void;
+  onConfirm: (check: string) => Promise<void>;
   onCancel: () => void;
 }> = ({ kit, kind, email, busy, error, onConfirm, onCancel }) => {
   const { t, locale } = useI18n();
   const [check, setCheck] = React.useState('');
   const checkId = React.useId();
+  const [confirming, trackConfirm] = usePendingWork();
   const groups = kit.split('-');
   const lines = [groups.slice(0, 5).join('-'), groups.slice(5).join('-')];
 
@@ -62,7 +65,7 @@ export const RecoveryKitPanel: React.FC<{
         className="space-y-1"
         onSubmit={(event) => {
           event.preventDefault();
-          if (check.trim()) onConfirm(check.trim());
+          if (check.trim()) trackConfirm(onConfirm(check.trim()));
         }}
       >
         <label htmlFor={checkId} className="typography-meta text-muted-foreground">{t('settings.account.storage.kit.checkLabel')}</label>
@@ -77,7 +80,7 @@ export const RecoveryKitPanel: React.FC<{
             spellCheck={false}
             className="w-28 font-mono uppercase tracking-widest"
           />
-          <Button size="sm" type="submit" disabled={busy || check.trim().length < 4}>{t('settings.account.storage.kit.confirm')}</Button>
+          <BusyButton size="sm" type="submit" busy={busy} pending={confirming} disabled={check.trim().length < 4}>{t('settings.account.storage.kit.confirm')}</BusyButton>
           <Button size="sm" variant="ghost" type="button" disabled={busy} onClick={onCancel}>{t('settings.common.actions.cancel')}</Button>
         </div>
       </form>

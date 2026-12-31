@@ -1,0 +1,177 @@
+namespace ocknowledge
+
+priv fn check_order() fails { Error } {
+    for ok in [true, false] {
+        let s = begin("ses_a", "%2Fmy%20project", .Some(r#"{"agent":"plan","extra":1}"#))?
+        assert(!s.forward())
+        let .Some(target) = s.target() else { fail .WrongStage }
+        assert(target.session == "ses_a" && target.directory == "/my project" && target.agent == "plan")
+        assert(!s.forward())
+        s.complete(ok)
+        s.complete(!ok)
+        assert(s.synced() == .Some(ok) && s.target().is_none())
+        assert(s.forward())
+        assert(!s.forward())
+    }
+    for body in ["", "[]", "{}", r#"{"agent":null}"#, r#"{"agent":7}"#, r#"{"agent":""}"#] {
+        let s = begin("ses_a", "/a", .Some(body.clone()))?
+        assert(s.target().is_none())
+        assert(s.forward())
+        assert(!s.forward())
+    }
+    let body = r#"{"agent":" "}"#
+    assert(begin("ses_a", "", .Some(body.clone()))?.target().is_none())
+    assert(begin("", "/a", .Some(body.clone()))?.target().is_none())
+    assert(begin("ses_a", "/a", .None)?.target().is_none())
+    let .Some(target) = begin("ses_a", "%2f%D0%90+%2520", .Some(body.clone()))?.target() else { fail .WrongStage }
+    assert(target.directory == "/А+%20" && target.agent == " ")
+    for header in ["%2Fa%", "%2Fa%9", "%2Fa%zz", "%2Fa%ff", "%2Fa%C0%AF"] {
+        let .Some(t) = begin("ses_a", header, .Some(body.clone()))?.target() else { fail .WrongStage }
+        assert(t.directory == header)
+    }
+}
+
+test "a switch awaits success or failure exactly once and only decodes the header once" {
+    assert((try check_order()).is_ok())
+}
+
+test "strict parser rejects invalid JSON before checking for a header" {
+    for body in [" ", "null", "true", "1", "{", "{}x"] {
+        assert((try begin("s", "", .Some(body.clone()))) is .Err(.InvalidJson))
+    }
+    let body = " "
+    for _ in 0..20 { body = "$body$body" }
+    assert((try begin("s", "/a", .Some(body.clone()))) is .Err(.InvalidJson))
+    body.push(" ")
+    assert((try begin("s", "/a", .Some(body))) is .Err(.TooLarge))
+}
+
+priv fn owner() -> Scope {
+    Scope { runtime: "runtime", project: "project", directory: "/a", session: "s" }
+}
+
+priv fn entry(name: str, value: str) -> Entry {
+    Entry { key: "openchamber.$name", value: value.clone() }
+}
+
+priv fn input() -> Knowledge {
+    Knowledge {
+        scope: owner(), agent: "plan", tools: .Available,
+        entries: [entry("render", ""), entry("pinned", "new"), entry("extensions", "same"),
+            entry("response-style", "ignore"), entry("unowned", "ignore")]
+    }
+}
+
+priv fn changes() fails { Error } {
+    let s = begin("s", "/a", .Some(r#"{"agent":"plan"}"#))?
+    let current = Current { scope: owner(), entries: [entry("render", "old"), entry("extensions", "same")] }
+    let writes = s.writes(owner(), input(), .Some(current.clone()))?
+    assert(writes.len() == 2)
+    let .Remove(key) = writes[0] else { fail .WrongStage }
+    assert(key == "openchamber.render")
+    let .Put(pin) = writes[1] else { fail .WrongStage }
+    assert(pin.key == "openchamber.pinned" && pin.value == "new")
+    assert(s.writes(owner(), input(), .None)?.len() == 3)
+    let empty = Current { scope: owner(), entries: [] }
+    assert(s.writes(owner(), input(), .Some(empty))?.len() == 2)
+    let data = input()
+    data.tools = .Unknown
+    assert(s.writes(owner(), data, .Some(current.clone()))?.len() == 1)
+    data.tools = .Absent
+    assert(s.writes(owner(), data, .Some(current.clone()))?.len() == 2)
+    data.tools = .Worker("worker rules")
+    assert(s.writes(owner(), data, .Some(current.clone()))?.len() == 3)
+    let trace: Vec<str> = []
+    let ok = s.sync(owner(), input(), .Some(current)) { op =>
+        match op {
+            .Remove(name) => {
+                trace.push(name.clone())
+                false
+            }
+            .Put(item) => {
+                trace.push(item.key.clone())
+                true
+            }
+        }
+    }?
+    assert(!ok && s.synced() == .Some(false))
+    assert(trace == ["openchamber.render", "openchamber.pinned"])
+    assert(s.forward())
+    assert((try s.writes(owner(), input(), .None)) is .Err(.WrongStage))
+}
+
+test "preserve style, unrelated keys and unavailable tools; finish other writes after failure" {
+    assert((try changes()).is_ok())
+}
+
+priv fn isolation() fails { Error } {
+    let s = begin("s", "/a", .Some(r#"{"agent":"plan"}"#))?
+    let data = input()
+    data.agent = "other"
+    assert((try s.writes(owner(), data, .None)) is .Err(.WrongScope))
+    data.agent = "plan"
+    for field in ["runtime", "project", "directory", "session"] {
+        let foreign = owner()
+        if field == "runtime" { foreign.runtime = "other" }
+        if field == "project" { foreign.project = "other" }
+        if field == "directory" { foreign.directory = "/ab" }
+        if field == "session" { foreign.session = "other" }
+        data.scope = foreign.clone()
+        assert((try s.writes(owner(), data, .None)) is .Err(.WrongScope))
+        let current = Current { scope: foreign.clone(), entries: [] }
+        assert((try s.writes(owner(), input(), .Some(current))) is .Err(.WrongScope))
+        assert(!s.forward())
+    }
+}
+
+test "mixed project, runtime, session, directory or next agent cannot supply instructions" {
+    assert((try isolation()).is_ok())
+}
+
+priv fn nested() fails { Error } {
+    let depths: Vec<u64> = [128, 4096, 500000]
+    for depth in depths {
+        let body = r#"{"agent":"plan","ag\u0065nt":"build","extra":"#
+        for _ in 0..depth { body.push("[") }
+        body.push("1")
+        for _ in 0..depth { body.push("]") }
+        body.push("}")
+        let s = begin("ses_one", "%2Fx", .Some(body.clone()))?
+        let .Some(t) = s.target() else { fail .WrongStage }
+        assert(t.agent == "build" && !t.agent_is_json)
+        assert(!s.forward())
+        s.complete(true)
+        assert(s.forward())
+        body.push("]")
+        assert((try begin("ses_one", "%2Fx", .Some(body))) is .Err(.InvalidJson))
+    }
+}
+
+test "unrelated nested values are fully validated and the last agent wins" {
+    assert((try nested()).is_ok())
+}
+
+priv fn utf16() fails { Error } {
+    for token in [r#""a\ud800""#, r#""\uDC00""#, r#""\ud800\ud801\udc00""#, r#""\ud800a""#] {
+        let s = begin("s", "/a", .Some("{\"agent\":$token}"))?
+        let .Some(t) = s.target() else { fail .WrongStage }
+        assert(t.agent_is_json && t.agent == token)
+        let data = input()
+        data.agent = token.clone()
+        assert((try s.writes(owner(), data, .None)) is .Err(.WrongScope))
+        data.agent_is_json = true
+        assert(s.writes(owner(), data, .None)?.len() == 3)
+        s.complete(false)
+        assert(s.forward())
+    }
+    let a = begin("s", "/a", .Some(r#"{"agent":"\ud83d\ude80"}"#))?
+    let .Some(pair) = a.target() else { fail .WrongStage }
+    assert(!pair.agent_is_json && pair.agent == "🚀")
+    let b = begin("s", "/a", .Some(r#"{"agent":"\\ud800"}"#))?
+    let .Some(literal) = b.target() else { fail .WrongStage }
+    assert(!literal.agent_is_json && literal.agent == r#"\ud800"#)
+}
+
+test "unpaired surrogates retain their JSON identity without confusing literal escapes or pairs" {
+    assert((try utf16()).is_ok())
+}

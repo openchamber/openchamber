@@ -1,0 +1,9 @@
+waits.resume waits_resume call
+waits.subject waits_subject call
+waits.message waits_message call
+waits.source waits_source call
+waits.public waits_public call
+waits.stopInfo waits_stop_info call
+waits.ready waits_ready call
+waits.retry waits_retry call
+waits.swap waits_swap call

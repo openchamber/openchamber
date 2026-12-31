@@ -24,7 +24,7 @@ if (!scenario) {
       try {
         const result = spawnSync(process.execPath, [
           '--conditions=openchamber-source',
-          '--import', fileURLToPath(new URL('../web/scripts/register-server-sources.mjs', import.meta.url)),
+          '--import', fileURLToPath(new URL('../host-shared/register-sources.mjs', import.meta.url)),
           fileURLToPath(import.meta.url),
         ], {
           env: { ...process.env, OPENCHAMBER_PAIRED_STARTUP_TEST: mode, OPENCHAMBER_DATA_DIR: directory },

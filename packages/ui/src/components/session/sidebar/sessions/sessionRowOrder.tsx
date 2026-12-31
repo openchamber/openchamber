@@ -43,21 +43,26 @@ export const SessionRowOrderProvider: React.FC<{
   const entriesRef = React.useRef(entries);
   const descendantIdsRef = React.useRef(descendantIds);
   const sessionsByIdRef = React.useRef(sessionsById);
-  const lifecycleById = React.useMemo(() => mergeSessionRowLifecycle(entries, sessionsById), [entries, sessionsById]);
-  const lifecycleByIdRef = React.useRef(lifecycleById);
   const worksRef = React.useRef(works);
   worksRef.current = works;
   entriesRef.current = entries;
   descendantIdsRef.current = descendantIds;
   sessionsByIdRef.current = sessionsById;
-  lifecycleByIdRef.current = lifecycleById;
   const registryRef = React.useRef<SessionRowOrderRegistry | null>(null);
   if (registryRef.current === null) {
+    let lifecycle: { entries: typeof entries; sessions: typeof sessionsById; byId: ReadonlyMap<string, SessionRowLifecycle> } | null = null;
     registryRef.current = {
       getEntries: () => entriesRef.current,
       getDescendantIds: () => descendantIdsRef.current,
       getSessionsById: () => sessionsByIdRef.current,
-      getLifecycleById: () => lifecycleByIdRef.current,
+      getLifecycleById: () => {
+        const { current: listed } = entriesRef;
+        const { current: sessions } = sessionsByIdRef;
+        if (lifecycle?.entries !== listed || lifecycle.sessions !== sessions) {
+          lifecycle = { entries: listed, sessions, byId: mergeSessionRowLifecycle(listed, sessions) };
+        }
+        return lifecycle.byId;
+      },
       getWorks: () => worksRef.current,
     };
   }

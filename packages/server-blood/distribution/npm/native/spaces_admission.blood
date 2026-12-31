@@ -1,0 +1,30 @@
+namespace core
+
+priv fn terminal_refusal(c: Call, status: f64, reason: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    c.set(result, "ok", c.boolean(false))?
+    c.set(result, "status", c.number(status)?)?
+    c.set(result, "reason", c.string(reason)?)?
+    result
+}
+
+pub fn terminal_admission(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let lane = c.text(c.arg(0))?
+    if !core.napi.js_truthy(c.env, c.arg(1))? { return terminal_refusal(c, 403.0, "Invalid origin")? }
+    if lane == "credential" { return c.null() }
+    let controller = c.arg(2)
+    let request = c.arg(3)
+    let tunnel = core.napi.js_truthy(c.env, controller)? &&
+        !core.napi.js_is(c.env, c.method(controller, "classifyRequestScope", [request])?, "local")?
+    if tunnel != (lane == "tunnel") { return terminal_refusal(c, 401.0, "Authentication changed")? }
+    if tunnel {
+        let origin = c.get(c.get(request, "headers")?, "origin")?
+        if !core.napi.js_same(c.env, origin, c.method(controller, "getActiveTunnelOrigin", [])?)? {
+            return terminal_refusal(c, 403.0, "Invalid origin")?
+        }
+        if !core.napi.js_truthy(c.env, c.method(controller, "getTunnelSessionFromRequest", [request])?)? {
+            return terminal_refusal(c, 401.0, "Tunnel authentication required")?
+        }
+    }
+    c.null()
+}

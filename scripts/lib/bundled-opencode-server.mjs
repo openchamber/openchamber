@@ -1,6 +1,6 @@
 // The OpenCode server the desktop app bundles, staged from this checkout, for dev tooling that needs the
-// pinned OpenCode rather than whatever `opencode` is on PATH. The web server runs it when
-// OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR names the folder (packages/electron/opencode-server).
+// pinned OpenCode rather than whatever `opencode` is on PATH. Blood distribution packages
+// the same output from packages/electron/resources/opencode-server.
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -15,8 +15,18 @@ const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 export const bundledOpenCodeSourceFingerprint = (repoRoot) => {
   const hash = createHash('sha256');
-  for (const name of ['web', 'electron']) {
-    hash.update(createHash('sha256').update(fs.readFileSync(path.join(repoRoot, 'packages', name, 'scripts', 'prepare-opencode-server.mjs'))).digest());
+  const electron = path.join(repoRoot, 'packages', 'electron');
+  const entries = fs.readdirSync(path.join(electron, 'opencode-server')).filter(name => name.endsWith('.mjs'));
+  for (const name of [
+    'scripts/prepare-opencode-server.mjs', 'scripts/bundle-opencode-server.mjs',
+    'scripts/opencode-session-plugins.mjs', '../host-shared/lib/session-lead/lead-policy.ts',
+    '../host-shared/lib/opencode/model-request-hooks.ts',
+    'scripts/pacote-git-fallback-plugin.mjs', 'scripts/retry-kind-plugin.mjs', 'scripts/wildcard-match-plugin.mjs',
+    '../host-shared/lib/network-defaults.ts', '../host-shared/lib/system-ca.ts', '../host-shared/lib/inotify.ts',
+    '../host-shared/lib/guests/plugin-secret-vault.ts', '../host-shared/lib/opencode/atomic-write.ts',
+    'package.json', ...entries.sort().map(entry => `opencode-server/${entry}`),
+  ]) {
+    hash.update(name).update(createHash('sha256').update(fs.readFileSync(path.join(electron, name))).digest());
   }
   return hash.digest('hex');
 };

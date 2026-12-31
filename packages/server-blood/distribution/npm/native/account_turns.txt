@@ -1,0 +1,4 @@
+account.remoteTrigger account_remote_trigger call
+account.rememberStep account_remember_step call
+account.mergeStep account_merge_step call
+account.pluginRoom account_plugin_room call

@@ -1,0 +1,3 @@
+account.shareLink account_share_link call
+account.viewerStatus account_viewer_status call
+account.receiveBases account_receive_bases call

@@ -1,0 +1,213 @@
+namespace core
+
+pub fn lead_background(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = draft_pick(c, c.arg(0), ["probe", "ownerOf", "update", "changedOverview", "recheck", "untrack", "hasLeads"])?
+    c.set(state, "schema", c.arg(1))?
+    c.set(state, "isRunning", c.arg(2))?
+    for key in ["jobs", "sessions", "running", "unavailable"] { c.set(state, key, lead_new(c, "Map")?)? }
+    let out = c.object()?
+    for key in ["recover", "observe", "reconcile", "drop", "connected", "stop", "snapshot", "remoteWait"] {
+        c.set(out, key, c.closure("lead.jobs.$key", state)?)?
+    }
+    out
+}
+
+priv fn job_key(c: Call, session: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.string("job:${c.text(session)?}")?
+}
+
+priv fn job_remove(c: Call, state: u64, job: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.get(job, "id")?
+    let session = c.get(job, "sessionID")?
+    c.lead_delete(c.get(state, "jobs")?, id)?
+    let sessions = c.get(state, "sessions")?
+    let ids = c.lead_at(sessions, session)?
+    if c.lead_truth(ids)? { c.lead_delete(ids, id)? }
+    if !c.lead_flag(ids, "size")? {
+        c.lead_delete(sessions, session)?
+        let _ = lead_invoke_optional(c, state, "untrack", [job_key(c, session)?])?
+    }
+}
+
+priv fn job_put(c: Call, state: u64, job: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.get(job, "id")?
+    let session = c.get(job, "sessionID")?
+    let sessions = c.get(state, "sessions")?
+    let ids = c.lead_at(sessions, session)?
+    if !c.lead_truth(ids)? { ids = lead_new(c, "Set")? }
+    c.lead_add(ids, id)?
+    c.lead_put(sessions, session, ids)?
+    c.lead_put(c.get(state, "jobs")?, id, job)?
+}
+
+priv fn job_clear(c: Call, state: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    lead_clear_timer(c, c.get(state, "timer")?)?
+    c.set(state, "timer", c.undefined())?
+}
+
+priv fn job_reconcile(c: Call, state: u64, only: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let now = lead_now(c)?
+    let running = c.get(state, "running")?
+    let sessions = c.get(state, "sessions")?
+    let keys = lead_new(c, "Set")?
+    if c.lead_truth(only)? { c.lead_add(keys, only)? } else {
+        for map in [running, sessions] {
+            for key in c.lead_iter(c.method(map, "keys", [])?)? { c.lead_add(keys, key)? }
+        }
+    }
+    for key in c.lead_iter(keys)? {
+        for id in c.lead_iter(c.lead_at(sessions, key)?)? {
+            let job = c.lead_at(c.get(state, "jobs")?, id)?
+            if !c.lead_truth(job)? { continue }
+            let check = delta_copy(c, job)?
+            c.set(check, "status", c.string("running")?)?
+            if !c.lead_truth(c.lead_invoke(state, "isRunning", [check, now])?)? { job_remove(c, state, job)? }
+        }
+        let track = job_key(c, key)?
+        let owner = if c.lead_has(sessions, key)? { c.lead_invoke(state, "ownerOf", [key, track])? } else { c.null() }
+        if c.lead_same(owner, index_default(c, c.lead_at(running, key)?, c.null())?)? { continue }
+        if c.lead_truth(owner)? { c.lead_put(running, key, owner)? } else { c.lead_delete(running, key)? }
+        let _ = c.lead_invoke(state, "update", [track, owner])?
+    }
+    if !c.lead_flag(running, "size")? && !c.lead_flag(state, "retry")? { job_clear(c, state)? }
+    else if !c.lead_flag(state, "timer")? { c.set(state, "timer", lead_timer(c, c.closure("lead.jobs.tick", state)?, 60000.0)?)? }
+}
+
+pub fn lead_jobs_reconcile(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    job_reconcile(c, c.receiver(), c.arg(0))?
+    c.undefined()
+}
+
+pub fn lead_jobs_tick(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.set(c.receiver(), "timer", c.undefined())?
+    let _ = c.call(c.closure("lead.jobs.recover", c.receiver())?, c.undefined(), [])?
+    c.undefined()
+}
+
+priv fn job_enabled(c: Call, state: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    !input_has(c, state, "hasLeads")? || c.lead_truth(c.lead_invoke(state, "hasLeads", [])?)?
+}
+
+pub fn lead_jobs_recover(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    if !job_enabled(c, state)? { return c.undefined() }
+    let changed = lead_new(c, "Set")?
+    c.set(state, "recovery", changed)?
+    let frame = c.lead_dict(["state", "changed", "flow"], [state, changed, c.string("lead.jobs.listed")?])?
+    lead_next(c, frame, c.method(c.get(state, "probe")?, "fetchAllRunningBackgroundJobs", [])?, "listed", "failed")?
+}
+
+pub fn lead_jobs_listed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.get(c.receiver(), "frame")?
+    let state = c.get(frame, "state")?
+    let changed = c.get(frame, "changed")?
+    if !c.lead_same(changed, c.get(state, "recovery")?)? { return c.undefined() }
+    c.set(state, "recovery", c.undefined())?
+    let listed = if lead_kind(c, c.receiver(), "phase", "failed")? { c.null() } else { c.arg(0) }
+    let retry = c.lead_same(listed, c.null())?
+    c.set(state, "known", c.boolean(c.lead_truth(listed)?))?
+    c.set(state, "retry", c.boolean(retry))?
+    if retry { job_clear(c, state)? }
+    for job in c.lead_values(c.get(state, "jobs")?)? {
+        if !c.lead_str(job, "id")?.contains(":") && !c.lead_has(changed, c.get(job, "id")?)? { job_remove(c, state, job)? }
+    }
+    for job in folder_rows(c, listed)? {
+        if !lead_kind(c, job, "kind", "subagent")? && !c.lead_has(changed, c.get(job, "id")?)? && c.lead_truth(c.lead_invoke(state, "ownerOf", [c.get(job, "sessionID")?])?)? { job_put(c, state, job)? }
+    }
+    job_reconcile(c, state, c.undefined())?
+    c.undefined()
+}
+
+priv fn job_connected(c: Call, state: u64, node: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let unavailable = c.get(state, "unavailable")?
+    let gap = c.lead_at(unavailable, node)?
+    if !c.lead_truth(gap)? { return }
+    lead_clear_timer(c, c.get(gap, "timeout")?)?
+    c.lead_delete(unavailable, node)?
+    for owner in c.lead_iter(c.get(gap, "owners")?)? { let _ = lead_invoke_optional(c, state, "recheck", [owner])? }
+}
+
+pub fn lead_jobs_connected(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    job_connected(c, c.receiver(), c.arg(0))?
+    c.undefined()
+}
+
+pub fn lead_jobs_observe(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    if !job_enabled(c, state)? { return c.undefined() }
+    let parsed = c.method(c.get(state, "schema")?, "safeParse", [c.arg(0)])?
+    if !c.lead_flag(parsed, "success")? { return c.undefined() }
+    let job = c.get(c.get(c.get(parsed, "data")?, "data")?, "info")?
+    let node = c.arg(1)
+    let prefix = if c.lead_truth(node)? { "${c.text(node)?}:" } else { "" }
+    let id = c.string("$prefix${c.lead_str(job, "id")?}")?
+    let session = c.string("$prefix${c.lead_str(job, "sessionID")?}")?
+    let running = c.get(state, "running")?
+    let previous = c.lead_at(running, session)?
+    if c.lead_flag(state, "recovery")? { c.lead_add(c.get(state, "recovery")?, id)? }
+    let existing = c.lead_at(c.get(state, "jobs")?, id)?
+    if lead_kind(c, job, "status", "running")? && c.lead_truth(c.lead_invoke(state, "ownerOf", [session])?)? {
+        let record = c.lead_dict(["id", "sessionID", "kind", "startedAt"], [id, session, c.get(job, "kind")?, c.get(c.get(job, "time")?, "started")?])?
+        job_put(c, state, record)?
+    } else if c.lead_truth(existing)? { job_remove(c, state, existing)? }
+    else if !c.lead_truth(node)? { return c.undefined() }
+    job_reconcile(c, state, session)?
+    if c.lead_truth(node)? {
+        job_connected(c, state, node)?
+        if c.lead_truth(previous)? && c.lead_same(c.lead_at(running, session)?, previous)? { let _ = lead_invoke_optional(c, state, "changedOverview", [previous])? }
+    }
+    c.undefined()
+}
+
+pub fn lead_jobs_drop(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let owners = lead_new(c, "Set")?
+    let prefix = "${c.text(c.arg(0))?}:"
+    for job in c.lead_values(c.get(state, "jobs")?)? {
+        if !c.lead_str(job, "id")?.starts_with(prefix) { continue }
+        let owner = c.lead_at(c.get(state, "running")?, c.get(job, "sessionID")?)?
+        if c.lead_truth(owner)? { c.lead_add(owners, owner)? }
+        job_remove(c, state, job)?
+    }
+    if c.lead_flag(owners, "size")? {
+        let callback = c.method(c.closure("lead.jobs.connected", state)?, "bind", [c.undefined(), c.arg(0)])?
+        let gap = c.lead_dict(["owners", "timeout"], [owners, lead_timer(c, callback, 60000.0)?])?
+        c.lead_put(c.get(state, "unavailable")?, c.arg(0), gap)?
+    }
+    job_reconcile(c, state, c.undefined())?
+    c.undefined()
+}
+
+pub fn lead_jobs_stop(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    job_clear(c, state)?
+    c.set(state, "recovery", c.undefined())?
+    c.set(state, "known", c.boolean(false))?
+    c.set(state, "retry", c.boolean(false))?
+    let _ = c.method(c.get(state, "jobs")?, "clear", [])?
+    for key in c.lead_iter(c.method(c.get(state, "sessions")?, "keys", [])?)? { let _ = lead_invoke_optional(c, state, "untrack", [job_key(c, key)?])? }
+    for gap in c.lead_values(c.get(state, "unavailable")?)? { lead_clear_timer(c, c.get(gap, "timeout")?)? }
+    for key in ["sessions", "running", "unavailable"] { let _ = c.method(c.get(state, key)?, "clear", [])? }
+    c.undefined()
+}
+
+pub fn lead_jobs_snapshot(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let count: f64 = 0.0
+    for owner in c.lead_values(c.get(state, "running")?)? { if c.lead_same(owner, c.arg(0))? { count += 1.0 } }
+    let remote = for gap in c.lead_values(c.get(state, "unavailable")?)? {
+        if c.lead_has(c.get(gap, "owners")?, c.arg(0))? { break "unknown" }
+    } else { "observed events only" }
+    let local = if c.lead_flag(state, "known")? { "known" } else { "unknown" }
+    c.lead_dict(["observedBackgroundOwners", "localJobSnapshot", "remoteJobs"], [c.number(count)?, c.string(local)?, c.string(remote)?])?
+}
+
+pub fn lead_jobs_wait(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let image = false
+    for job in c.lead_values(c.get(c.receiver(), "jobs")?)? {
+        if !c.lead_has(c.arg(0), c.get(job, "sessionID")?)? || c.lead_num(job, "startedAt")? < core.napi.js_f64(c.env, c.arg(1))? { continue }
+        if lead_kind(c, job, "kind", "shell")? { return c.string("shell")? }
+        if lead_kind(c, job, "kind", "image")? { image = true }
+    }
+    if image { c.string("image")? } else { c.undefined() }
+}

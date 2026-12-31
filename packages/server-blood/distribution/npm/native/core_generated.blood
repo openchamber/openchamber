@@ -1,0 +1,80 @@
+namespace core
+
+priv fn generated_object(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if missing_value(c, value)? { return c.null() }
+    let text = c.method(c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [value])?, "trim", [])?
+    let hit = c.method(c.get(c.arg(2), "fence")?, "exec", [text])?
+    if !missing_value(c, hit)? { text = c.method(core.napi.js_at(c.env, hit, 1)?, "trim", [])? }
+    let start = c.method(text, "indexOf", [c.string("{")?])?
+    let index = core.napi.js_f64(c.env, start)?
+    if index < 0.0 { return c.null() }
+    let end = delta_count(c, text, "length")?
+    let json = core.napi.js_global(c.env, "JSON")?
+    while end > index {
+        let close = c.method(text, "lastIndexOf", [c.string("}")?, c.number(end - 1.0)?])?
+        end = core.napi.js_f64(c.env, close)?
+        if end <= index { break }
+        let candidate = c.method(text, "slice", [start, c.number(end + 1.0)?])?
+        let parsed = c.method(json, "parse", [candidate]) catch {
+            core.napi.Thrown {} => {
+                let _ = core.napi.js_catch(c.env)
+                c.null()
+            }
+        }
+        if core_record(c, parsed)? { return parsed }
+    }
+    c.null()
+}
+
+priv fn generated_mismatch(c: Call, value: u64, conversation: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, c.arg(3))? { return false }
+    for key in ["cyrillic", "cjk"] {
+        if visible_test(c, key, value)? && !visible_test(c, key, conversation)? { return true }
+    }
+    false
+}
+
+priv fn generated_empty(c: Call, entry: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    !core.napi.js_truthy(c.env, c.get(entry, "recap")?)? && !core.napi.js_truthy(c.env, c.get(entry, "quote")?)? && activity_size(c, c.get(entry, "replies")?)? == 0
+}
+
+pub fn core_assist_generated(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parsed = generated_object(c, c.arg(0))?
+    let targets = c.arg(1)
+    let conversation = c.method(c.arg(3), "concat", [c.string("\n")?, c.arg(4)])?
+    let recap = event_field(c, parsed, "recap")?
+    if delta_string(c, recap)? && core.napi.js_truthy(c.env, c.get(targets, "recap")?)? {
+        recap = c.method(c.method(recap, "trim", [])?, "slice", [c.number(0.0)?, c.number(320.0)?])?
+        if generated_mismatch(c, recap, conversation)? { recap = c.string("")? }
+    } else { recap = c.string("")? }
+    let answer = if core.napi.js_truthy(c.env, c.get(targets, "suggestion")?)? {
+        c.call(c.arg(5), c.undefined(), [parsed, c.arg(4)])?
+    } else { c.arg(6) }
+    let replies = c.get(answer, "replies")?
+    let kept = Vec.new<u64>()
+    for i in 0..activity_size(c, replies)? {
+        let reply = core.napi.js_at(c.env, replies, i.to_u32())?
+        if !generated_mismatch(c, reply, conversation)? { kept.push(reply) }
+    }
+    let result = c.object()?
+    c.set(result, "recap", recap)?
+    c.set(result, "replies", core.napi.js_list(c.env, kept)?)?
+    for key in ["quote", "asked"] { c.set(result, key, c.get(answer, key)?)? }
+    if generated_empty(c, result)? { return c.null() }
+    result
+}
+
+pub fn core_assist_final(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.arg(0)
+    let allowed = c.arg(1)
+    if !core.napi.js_truthy(c.env, c.get(allowed, "recap")?)? { c.set(result, "recap", c.string("")?)? }
+    if !core.napi.js_truthy(c.env, c.get(allowed, "suggestion")?)? {
+        for key in ["replies", "quote", "asked"] { c.set(result, key, c.get(c.arg(2), key)?)? }
+    }
+    if generated_empty(c, result)? { return c.null() }
+    let first = core.napi.js_at(c.env, c.get(result, "replies")?, 0)?
+    c.set(result, "suggestion", if missing_value(c, first)? { c.string("")? } else { first })?
+    c.set(result, "forMessageID", c.arg(3))?
+    c.set(result, "generatedAt", c.method(core.napi.js_global(c.env, "Date")?, "now", [])?)?
+    result
+}

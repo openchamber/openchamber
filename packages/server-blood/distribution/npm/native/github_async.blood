@@ -1,0 +1,91 @@
+namespace core
+
+// Await injected callbacks, including thenables and synchronous throws. Only
+// V8 holds the values between calls, via the bound continuation receiver.
+priv fn gh_await(c: Call, result: Result<u64, core.napi.Thrown>, frame: u64, ok: str, err: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let promise = match result {
+        .Ok(value) => c.method(core.napi.js_global(c.env, "Promise")?, "resolve", [value])?,
+        .Err(_) => {
+            let cause = core.napi.js_catch(c.env)
+            if err.is_empty() { core.napi.js_throw(c.env, cause)? }
+            return c.call(c.closure(err, frame)?, c.undefined(), [cause])?
+        },
+    }
+    let success = if ok.is_empty() { c.undefined() } else { c.closure(ok, frame)? }
+    let failure = if err.is_empty() { c.undefined() } else { c.closure(err, frame)? }
+    c.method(promise, "then", [success, failure])?
+}
+
+pub fn gh_create_host_pause(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.closure("github.pause", core.napi.js_list(c.env, c.args)?)?
+}
+
+pub fn gh_pause(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = core.napi.js_list(c.env, [c.receiver(), c.arg(0)])?
+    gh_await(c, try c.call(c.arg(1), c.undefined(), []), frame, "", "github.pauseFailure")?
+}
+
+pub fn gh_pause_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let callbacks = core.napi.js_at(c.env, c.receiver(), 0)?
+    let answer = c.call(core.napi.js_at(c.env, callbacks, 1)?, c.undefined(), [c.arg(0)])?
+    if core.napi.js_truthy(c.env, answer)? { core.napi.js_throw(c.env, c.arg(0))? }
+    c.method(c.receiver(), "push", [c.arg(0)])?
+    let load = core.napi.js_at(c.env, callbacks, 0)?
+    gh_await(c, try c.call(load, c.undefined(), []), c.receiver(), "github.pauseCheck", "")?
+}
+
+pub fn gh_pause_check(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let callbacks = core.napi.js_at(c.env, c.receiver(), 0)?
+    let host = core.napi.js_at(c.env, c.receiver(), 1)?
+    let err = core.napi.js_at(c.env, c.receiver(), 2)?
+    let summaries = c.get(c.arg(0), "summaries")?
+    let rate = c.get(c.arg(0), "rateLimit")?
+    if !core.napi.js_truthy(c.env, c.method(summaries, "isGraphqlRateLimitError", [err])?)? && !core.napi.js_truthy(c.env, c.method(rate, "isGitHubRateLimitError", [err])?)? {
+        core.napi.js_throw(c.env, err)?
+    }
+    if !core.napi.js_truthy(c.env, host)? { host = c.string("github.com")? }
+    c.method(rate, "noteGitHubRateLimit", [err, host])?
+    core.napi.js_throw(c.env, c.call(core.napi.js_at(c.env, callbacks, 2)?, c.undefined(), [])?)?
+    c.undefined()
+}
+
+pub fn gh_read_assignable_people(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = core.napi.js_list(c.env, [c.arg(0), c.arg(1), c.arg(2), core.napi.js_list(c.env, [])?])?
+    gh_people_page(c, frame)?
+}
+
+priv fn gh_people_page(c: Call, frame: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let issues = gh_path(c, core.napi.js_at(c.env, frame, 0)?, ["rest", "issues"])?
+    let repo = core.napi.js_at(c.env, frame, 1)?
+    let list = core.napi.js_at(c.env, frame, 3)?
+    let query = c.object()?
+    c.set(query, "owner", c.get(repo, "owner")?)?
+    c.set(query, "repo", c.get(repo, "repo")?)?
+    c.set(query, "per_page", c.number(100.0)?)?
+    c.set(query, "page", c.number(core.napi.js_len(c.env, list)?.to_f64() + 1.0)?)?
+    gh_await(c, try c.method(issues, "listAssignees", [query]), frame, "github.peoplePage", "")?
+}
+
+pub fn gh_people_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let listed = gh_field(c, c.arg(0), "data")?
+    if !core.napi.js_is_array(c.env, listed)? { gh_invalid(c, "GitHub returned an invalid user list")? }
+    let pages = core.napi.js_at(c.env, c.receiver(), 3)?
+    c.method(pages, "push", [c.method(listed, "slice", [])?])?
+    if core.napi.js_truthy(c.env, core.napi.js_at(c.env, c.receiver(), 2)?)? && core.napi.js_len(c.env, listed)? >= 100 {
+        return gh_people_page(c, c.receiver())?
+    }
+    let people: Vec<u64> = []
+    for page in gh_values(c, pages)? {
+        for user in gh_values(c, page)? {
+            let login = gh_field(c, user, "login")?
+            if !gh_tag(c, login, "[object String]")? || !core.napi.js_truthy(c.env, login)? { continue }
+            let row = c.object()?
+            c.set(row, "id", login)?
+            c.set(row, "login", login)?
+            let avatar = c.get(user, "avatar_url")?
+            if gh_tag(c, avatar, "[object String]")? && core.napi.js_truthy(c.env, avatar)? { c.set(row, "avatarUrl", avatar)? }
+            people.push(row)
+        }
+    }
+    core.napi.js_list(c.env, people)?
+}

@@ -1,0 +1,64 @@
+namespace octhemes
+
+priv fn asset_name(doc: std.json.Value, key: str) -> str {
+    if key == "image" { return text(field(doc, "background"), "image") }
+    let fonts = field(doc, "fontFiles")
+    for slot in ["ui", "code"] {
+        if fonts.get_view(slot).is_some() && !field(fonts, slot).is_str() { return "" }
+    }
+    text(fonts, key)
+}
+
+priv fn supported(name: str, image: bool) -> bool {
+    if name.is_empty() || name.starts_with(".") || name.contains("/") || name.contains("\\") || name.contains(":") || name.contains("\0") { return false }
+    let lower = std.text.ascii_lower_str(name)
+    if image { return lower.ends_with(".png") || lower.ends_with(".jpg") || lower.ends_with(".jpeg") || lower.ends_with(".webp") }
+    lower.ends_with(".woff2") || lower.ends_with(".woff") || lower.ends_with(".ttf") || lower.ends_with(".otf")
+}
+
+priv fn package_asset(name: str, id: str) -> bool {
+    if id.is_empty() || id.len() > 80 { return false }
+    for i in 0..id.len() {
+        let b = id.byte(i)
+        if !(b >= 65 && b <= 90 || b >= 97 && b <= 122 || b >= 48 && b <= 57 || i > 0 && (b == 46 || b == 45 || b == 95)) { return false }
+    }
+    if !supported(name, true) && !supported(name, false) { return false }
+    let lower = std.text.ascii_lower_str(name)
+    for slot in ["background", "ui", "code"] {
+        let prefix = "${std.text.ascii_lower_str(id)}-$slot-"
+        if lower.starts_with(prefix) {
+            let parts = lower[prefix.len()..lower.len()].clone().split(".")
+            return parts.len() == 2 && parts[0].len() == 8 && hex(parts[0])
+        }
+    }
+    false
+}
+
+priv fn revision(dir: std.os.DirFd, name: str, image: bool) -> Option<str> needs { std.os.Libc } {
+    if !supported(name, image) { return .None }
+    let st = dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
+    let meta = std.sys.stat_meta(st)
+    let limit: u64 = if image { 16777216 } else { 8388608 }
+    if meta.kind != .File || std.sys.stat_nlink(st) != 1 || meta.len == 0 || meta.len > limit { return .None }
+    let time = std.sys.stat_mtime(st)
+    let ms = time.sec * 1000 + time.nsec / 1000000
+    .Some("$name-${meta.len}-$ms")
+}
+
+priv fn with_revisions(dir: std.os.DirFd, doc: std.json.Value) -> std.json.Value needs { std.os.Libc } {
+    let result = std.json.object()
+    copy_except(doc, [], mut result)
+    if revision(dir, asset_name(doc, "image"), true) is .Some(rev) {
+        result.push("backgroundImageRevision", .Str(rev))
+    }
+    let fonts = std.json.object()
+    let any = false
+    for slot in ["ui", "code"] {
+        if revision(dir, asset_name(doc, slot), false) is .Some(rev) {
+            fonts.push(slot, .Str(rev))
+            any = true
+        }
+    }
+    if any { result.push("fontFileRevisions", fonts.finish()) }
+    result.finish()
+}

@@ -1,0 +1,17 @@
+namespace ocflow
+
+test "a compiler result cannot authorize a different script" {
+    let proposal = check("return 1")
+    assert proposal.status == 202
+    let frame = Frame { request: proposal.vm.clone(), response: "{\"kind\":\"compiled\"}" }
+    let .Err(reply) = compile("return 2",.Null,true,frame) else { assert false; return }
+    assert reply.status == 409
+}
+
+test "schema slots reject unknown fields and incomplete answers" {
+    let schema = std.json.Value.parse(r#"{"type":"object","properties":{"answer":{"type":"boolean"}},"required":["answer"],"additionalProperties":false}"#) ?? .Null
+    assert valid_schema(schema,0)
+    assert matches_schema(schema,std.json.Value.parse(r#"{"answer":true}"#) ?? .Null)
+    assert !matches_schema(schema,std.json.Value.parse(r#"{"answer":true,"other":0}"#) ?? .Null)
+    assert !matches_schema(schema,std.json.Value.parse("{}") ?? .Null)
+}

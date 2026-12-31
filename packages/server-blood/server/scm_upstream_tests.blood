@@ -1,0 +1,35 @@
+namespace server
+
+priv fn up_binding(provider: str, instance: str) -> ScmBinding {
+    ScmBinding { provider: provider.clone(), instance: instance.clone(), directory: "/w", repositoryId: "repo_x", primaryRemote: "origin",
+        bindingRevision: 1, accountId: "a", owner: "me", repo: "app" }
+}
+
+priv fn up_doc(raw: str) -> std.json.Value { std.json.Value.parse(raw) ?? .Null }
+
+test "GitHub upstream prefers the parent, skips the origin and rejects bad fork metadata" {
+    let b = up_binding("github","github.test")
+    let plain = up_github_parent(b,up_doc(r#"{"fork":false,"parent":null}"#))
+    if plain is .Some(up) { assert up.owner == "" } else { assert false }
+    let fork = up_github_parent(b,up_doc(r#"{"fork":true,"parent":{"name":"app","owner":{"login":"team"},"html_url":"https://github.test/team/app"},"source":{"name":"app","owner":{"login":"root"}}}"#))
+    if fork is .Some(up) {
+        assert up.owner == "team"
+        assert(up_github_project(b,up,"main","abc") == r#"{"provider":"github","instance":"github.test","id":"team/app","owner":"team","name":"app","url":"https://github.test/team/app","defaultBranch":"main","defaultBranchSha":"abc","remoteName":null}"#)
+    } else { assert false }
+    let moved = up_github_parent(b,up_doc(r#"{"fork":true,"parent":{"name":"APP","owner":{"login":"Me"}},"source":{"name":"app","owner":{"login":"root"}}}"#))
+    if moved is .Some(up) { assert up.owner == "root" } else { assert false }
+    for raw in [r#"{"fork":true}"#,r#"{"parent":null}"#,r#"{"fork":true,"parent":{"name":"a/../b","owner":{"login":"team"}}}"#] {
+        assert up_github_parent(b,up_doc(raw)).is_none()
+    }
+}
+
+test "Gitea and GitLab upstream projects must live on the bound instance" {
+    let b = up_binding("forgejo","http://127.0.0.1:3000")
+    assert(up_gitea_project(b,up_doc(r#"{"id":7,"name":"App","owner":{"login":"Team"},"html_url":"http://127.0.0.1:3000/team/app","clone_url":"http://127.0.0.1:3000/Team/App.git","default_branch":"main"}"#)) ==
+        .Some(r#"{"provider":"forgejo","instance":"http://127.0.0.1:3000","id":"7","owner":"Team","name":"App","url":"http://127.0.0.1:3000/team/app","cloneUrl":"http://127.0.0.1:3000/Team/App.git","defaultBranch":"main"}"#))
+    assert up_gitea_project(b,up_doc(r#"{"id":7,"name":"app","owner":{"login":"team"},"html_url":"http://127.0.0.1:3001/team/app"}"#)).is_none()
+    let g = up_binding("gitlab","http://127.0.0.1:3000")
+    assert(up_gitlab_project(g,up_doc(r#"{"id":9,"path_with_namespace":"a/b/app","web_url":"http://127.0.0.1:3000/a/b/app","ssh_url_to_repo":"git@127.0.0.1:a/b/app.git"}"#)) ==
+        .Some(r#"{"provider":"gitlab","instance":"http://127.0.0.1:3000","id":"9","owner":"a/b","name":"app","url":"http://127.0.0.1:3000/a/b/app","sshUrl":"git@127.0.0.1:a/b/app.git"}"#))
+    assert up_gitlab_project(g,up_doc(r#"{"id":9,"path_with_namespace":"a/app","web_url":"http://127.0.0.1:3000/a/other"}"#)).is_none()
+}

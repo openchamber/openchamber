@@ -1,0 +1,51 @@
+namespace occhatassets
+
+// Unlike a recorded tool call, Control has no message authorizing paths
+// outside the project. Inspect only pinned regular files and issue no grants.
+priv fn control_image(root: str, source: str) -> Inspection needs { std.os.Libc } {
+    let path = if file_url(source) { pathname(source,true) } else { decoded(cut(source)) }
+    if !ocdirlock.rooted(path) || !within(root,ocdirlock.normalized(path)) { return Inspection {} }
+    let fd = ocfiles.open_regular(root,path) catch {
+        ocfiles.Error.Missing => return Inspection { status: "missing" },
+        ocfiles.Error.InvalidPath | ocfiles.Error.OutsideRoot | ocfiles.Error.NotDirectory | ocfiles.Error.NotFile |
+        ocfiles.Error.Permission | ocfiles.Error.LinkLoop | ocfiles.Error.NameTooLong | ocfiles.Error.TooLarge | ocfiles.Error.Io => return Inspection {},
+    }
+    defer std.os.close_quiet(move fd)
+    let size = std.sys.stat_meta(fd.fstat() ?? return Inspection {}).len
+    if !supported(fd,source,size) { return Inspection {} }
+    Inspection { status: "ready", size }
+}
+
+pub fn describe_page(root: str, html: str, mut result: std.json.ObjectBuilder, note: str) needs { std.os.Libc } {
+    let checked = fit(html) { source => control_image(root,source) }
+    let hidden: Vec<std.json.Value> = []
+    let total: u64 = 0
+    let heavy = false
+    for source in checked.keys_view() {
+        let .Some(image) = checked.get_view(source) else { continue }
+        total += image.size
+        if image.status == "ready" { continue }
+        let reason = match image.status {
+            "missing" => "file not found",
+            "too-heavy" => { heavy = true; "past the page budget" },
+            _ => "not a readable PNG, JPEG, GIF or WebP of at most 10 MB",
+        }
+        let row = std.json.object()
+        row.push("src",.Str(source.clone()))
+        row.push("reason",.Str(reason))
+        hidden.push(row.finish())
+    }
+    if hidden.is_empty() { result.push("note",.Str(note.clone())); return }
+    let images = std.json.object()
+    images.push("shown",std.json.Value.from_u64(checked.len() - hidden.len()))
+    images.push("notShown",.List(hidden.items))
+    if heavy {
+        let tenths = (total * 10 + 524288) / 1048576
+        images.push("weightMB",std.json.Value.parse("${tenths / 10}.${tenths % 10}") ?? .Null)
+        images.push("budgetMB",std.json.Value.from_u64(25))
+        result.push("note",.Str("$note Some local images on the page do not show; images.notShown says which. A page shows its images in page order while their files add up to at most budgetMB, and these weigh weightMB: split the page or use smaller images."))
+    } else {
+        result.push("note",.Str("$note Some local images on the page do not show; images.notShown says which and why."))
+    }
+    result.push("images",images.finish())
+}

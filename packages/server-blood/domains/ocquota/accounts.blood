@@ -1,0 +1,219 @@
+namespace ocquota
+
+// What a stored login says about itself, without asking its provider.
+@derive(Copy, Eq)
+pub enum Standing { Unsupported, Missing, Expired, Current }
+
+// Public fields only. The token stays in the host's credential snapshot.
+pub struct Account {
+    pub provider: str,
+    pub id: str,
+    pub integration: str,
+    pub label: str,
+    pub standing: Standing,
+    pub index: u64,
+    pub state: AccountState = AccountState {},
+}
+
+// Web lists stored logins in this order, not in the Usage page order.
+priv fn account_order() -> Vec<str> {
+    ["claude", "codex", "cline-pass", "cursor", "deepinfra", "deepseek", "exe-dev", "github-copilot", "hyper", "kilo",
+        "kimi-for-coding", "minimax-cn-coding-plan", "minimax-coding-plan", "mistral", "nano-gpt", "neuralwatt",
+        "ollama-cloud", "opencode", "opencode-go", "openrouter", "wafer", "xai", "zai-coding-plan", "zenmux",
+        "zhipuai-coding-plan"]
+}
+
+priv fn standing(provider: str, integration: str, value: std.json.Value, now: u64) -> Standing {
+    if text(value, "type") != "oauth" { return .Unsupported }
+    let method = text(value, "methodID")
+    let known = match provider {
+        "codex" => method == "chatgpt-browser" || method == "chatgpt-headless",
+        "claude" => (integration == "anthropic" || integration == "claude") && method == "oauth",
+        _ => false,
+    }
+    if !known { return .Unsupported }
+    if text(value, "access").trim().is_empty() { return .Missing }
+    let expires = (value.get("expires") ?? .Null).as_f64() ?? 0.0
+    if expires > 0.0 && expires <= now.to_f64() { return .Expired }
+    .Current
+}
+
+// Every stored login counts here, active or not. None is an unusable credential list.
+pub fn accounts(entries: std.json.Value, providers: Vec<str>, now: u64) -> Option<Vec<Account>> {
+    if !entries.is_array() { return .None }
+    let known = builtins()
+    let rows: Vec<Account> = []
+    for provider in account_order() {
+        if !providers.contains(provider) { continue }
+        for adapter in known {
+            if adapter.id != provider { continue }
+            for i in 0..entries.len() {
+                let row = entries.at_view(i)?
+                let id = text(row, "id")
+                let integration = text(row, "integrationID")
+                let value = row.get_view("value")?
+                if id.is_empty() || integration.is_empty() || !value.is_object() { return .None }
+                if !adapter.aliases.contains(integration) { continue }
+                rows.push(Account { provider: provider.clone(), id, index: i, label: text(row, "label"),
+                    standing: standing(provider, integration, value, now), integration })
+            }
+        }
+    }
+    .Some(rows)
+}
+
+// `readers` names the providers whose stored logins this host can read. Work
+// Status offers its account view from this count, so never count a login that
+// the usage read below would refuse.
+pub fn readable(rows: Vec<Account>, readers: Vec<str>) -> Reply {
+    let counts = std.json.object()
+    for provider in account_order() {
+        if !readers.contains(provider) { continue }
+        let count: u64 = 0
+        for row in rows {
+            if row.provider == provider && row.standing != .Unsupported { count += 1 }
+        }
+        if count > 0 { counts.push(provider, std.json.Value.parse("$count") ?? .Null) }
+    }
+    Reply { body: "{\"readable\":${counts.finish().encode()}}" }
+}
+
+pub struct AccountState {
+    priv status: str = "transient",
+    priv reading: std.json.Value = .Null,
+    priv retry: u64 = 0,
+    priv until: u64 = 0,
+}
+
+pub enum AccountStep { Fetch, Wait, Done(AccountState) }
+
+pub fn AccountState.unavailable() -> AccountState { AccountState {} }
+
+pub fn Registry.start_account(mut r: Registry, row: Account, key: str, token: u64, now: u64, refresh: bool) -> AccountStep {
+    let cached = r.readings.lookup(key) ?? AccountState {}
+    if row.standing == .Expired { return .Done(AccountState { status: "expired", reading: cached.reading }) }
+    if r.reading.contains(key) { return .Wait }
+    if cached.until > now && (!refresh || cached.status == "cooldown") { return .Done(cached) }
+    if r.cooldown(row.provider, token, now) is .Some(until) {
+        return .Done(AccountState { status: "cooldown", reading: cached.reading, until })
+    }
+    r.reading.insert(key.clone(), true)
+    .Fetch
+}
+
+priv fn valid_usage(id: str, doc: std.json.Value) -> bool {
+    if id == "codex" {
+        for field in ["plan_type", "account_id"] {
+            let value = pick(doc, field)
+            if !value.is_null() && !value.is_str() { return false }
+        }
+        for field in ["rate_limit", "credits", "spend_control"] {
+            let value = pick(doc, field)
+            if !value.is_null() && !value.is_object() { return false }
+        }
+        for field in ["primary_window", "secondary_window"] {
+            let window = pick(pick(doc, "rate_limit"), field)
+            if !window.is_null() && number(pick(window, "used_percent")).is_none() { return false }
+        }
+        let credits = pick(doc, "credits")
+        let balance = pick(credits, "balance")
+        if !balance.is_null() && number(balance).is_none() { return false }
+        if credits.get_view("unlimited") is .Some(value) && value.as_bool().is_none() { return false }
+        let control = pick(pick(doc, "spend_control"), "individual_limit")
+        if !control.is_null() && number(pick(control, "used_percent")).is_none() &&
+            (number(pick(control, "used")).is_none() || number(pick(control, "limit")).is_none()) { return false }
+        for field in ["rate_limit", "credits", "spend_control", "plan_type"] {
+            if doc.get_view(field).is_some() { return true }
+        }
+        return false
+    }
+    let limits = pick(doc, "limits")
+    if !limits.is_null() && !limits.is_array() { return false }
+    for i in 0..limits.len() {
+        let .Some(limit) = limits.at_view(i) else { return false }
+        let kind = text(limit, "kind")
+        if kind.is_empty() || (kind == "session" || kind == "weekly_all" || kind == "weekly_scoped") &&
+            number(pick(limit, "percent")).is_none() { return false }
+    }
+    for field in ["five_hour", "seven_day"] {
+        let window = pick(doc, field)
+        if !window.is_null() && number(pick(window, "utilization")).is_none() { return false }
+    }
+    let spend = pick(doc, "spend")
+    if !spend.is_null() && pick(spend, "enabled").as_bool().is_none() { return false }
+    for field in ["limits", "five_hour", "seven_day", "spend"] {
+        if doc.get_view(field).is_some() { return true }
+    }
+    false
+}
+
+priv fn account_status(id: str, owner: str, read: Read, at: At, mut state: AccountState) -> str {
+    let .Answer { status, body } = read else { return "transient" }
+    let doc = std.json.Value.parse(body) ?? .Null
+    if status == 403 { return "unsupported" }
+    if status == 401 {
+        if id == "codex" && text(pick(doc, "error"), "type") == "rejected_by_access_enforcement" { return "unsupported" }
+        return "expired"
+    }
+    if status == 429 { return "cooldown" }
+    if status < 200 || status >= 300 || !valid_usage(id, doc) { return "transient" }
+    let returned = text(doc, "account_id").trim()
+    if id == "codex" && !owner.is_empty() && !returned.is_empty() && owner != returned { return "unsupported" }
+    let parsed = if id == "codex" { codex([read.clone()], at) } else { claude([read.clone()], at) }
+    let .Ok(sample) = parsed else { return "transient" }
+    if id == "claude" && pick(pick(doc, "spend"), "enabled") == .Bool(true) &&
+        sample.windows.get_view("extra_usage").is_none() { return "transient" }
+    let usage = std.json.object()
+    usage.push("windows", sample.windows)
+    if sample.models is .Some(models) { usage.push("models", models) }
+    let reading = std.json.object()
+    reading.push("fetchedAt", std.json.Value.from_u64(at.ms))
+    let plan = if id == "codex" { text(doc, "plan_type").trim() } else { "" }
+    reading.push("planLabel", if plan.is_empty() { std.json.Value.Null } else { std.json.Value.Str(plan) })
+    reading.push("usage", usage.finish())
+    state.reading = reading.finish()
+    "fresh"
+}
+
+pub fn Registry.finish_account(mut r: Registry, id: str, key: str, token: u64, owner: str, read: Read,
+    retry: Option<u64>, at: At) -> AccountState {
+    let _ = r.reading.remove(key)
+    let old = r.readings.shift_remove(key) ?? AccountState {}
+    let state = AccountState { reading: old.reading }
+    let status = account_status(id, owner, read, at, mut state)
+    state.until = at.ms + if status == "fresh" { 180000 } else { 15000 }
+    if status == "cooldown" {
+        r.throttle(id, token, retry, at.ms)
+        state.until = r.cooldown(id, token, at.ms) ?? state.until
+        if retry is .Some(ms) && ms > at.ms { state.retry = ms }
+    }
+    state.status = status
+    if r.readings.len() >= 256 {
+        let oldest = r.readings.keys_view()[0].clone()
+        let _ = r.readings.shift_remove(oldest)
+    }
+    r.readings.insert(key.clone(), state.clone())
+    state
+}
+
+pub fn account_usage(rows: Vec<Account>, readers: Vec<str>) -> Reply {
+    let items: Vec<str> = []
+    for row in rows {
+        let item = std.json.object()
+        item.push("providerId", .Str(row.provider.clone()))
+        item.push("id", .Str(row.id.clone()))
+        item.push("integrationId", .Str(row.integration.clone()))
+        item.push("label", .Str(row.label.clone()))
+        let status = match row.standing {
+            .Unsupported => "unsupported",
+            .Missing => "missing",
+            .Expired => "expired",
+            .Current => if readers.contains(row.provider) { row.state.status.clone() } else { "unsupported" },
+        }
+        item.push("status", .Str(status.clone()))
+        item.push("reading", row.state.reading.clone())
+        if row.state.retry > 0 { item.push("retryAt", std.json.Value.from_u64(row.state.retry)) }
+        items.push(item.finish().encode())
+    }
+    Reply { body: "{\"accounts\":[${std.text.join(items, ",")}]}" }
+}

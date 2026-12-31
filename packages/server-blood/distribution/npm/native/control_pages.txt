@@ -1,0 +1,11 @@
+control.pageSources ctl_page_sources call
+control.pageFit ctl_page_fit call
+control.pageHidden ctl_page_hidden call
+control.pageQuestion ctl_page_question call
+control.pageShare ctl_page_share call
+control.pageInput ctl_page_input call
+control.pageLater ctl_page_later call
+control.pageResult ctl_page_result call
+control.laterPublic ctl_later_public call
+control.laterMessage ctl_later_message call
+control.laterRoom ctl_later_room call

@@ -1,0 +1,27 @@
+namespace ocpolicy
+
+test "reopening the profile invalidates the previous writer and its grants" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocpolicy")?
+        defer tmp.close_quiet()
+        let target = ocauthority.Scope { owner: "owner", machine: "local", runtime: "runtime",
+            project: "project", directory: "/one", session: "one", action: "wait.start",
+            model: "", device: "device", space: "" }
+        let evidence = Evidence { scope: target.clone(), settings: .Allowed, trust: .Allowed,
+            membership: .Allowed, isolation: .Allowed }
+        let .Some(first) = open(tmp.path()) else { assert false; return }
+        assert first.issue(target)
+        let .Some(before) = first.lookup(target, evidence) else { assert false; return }
+        assert before.grant == .Allowed
+        let .Some(second) = open(tmp.path()) else { assert false; return }
+        assert first.lookup(target, evidence).is_none()
+        assert !first.issue(target)
+        assert second.lookup(target, evidence).is_none()
+        assert second.issue(target)
+        let .Some(after) = second.lookup(target, evidence) else { assert false; return }
+        assert after.revision != before.revision
+        assert second.revoke(target)
+        let .Some(revoked) = second.lookup(target, evidence) else { assert false; return }
+        assert revoked.grant == .Denied
+    }
+}

@@ -1,0 +1,28 @@
+namespace core
+
+// Keep text on V8's UTF-16 heap throughout replacement, including when
+// truncation ends between the two code units of a supplementary character.
+priv fn git_replace(c: Call, value: u64, pattern: str, flags: str, replacement: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let regex = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string(pattern)?, c.string(flags)?])?
+    c.method(value, "replace", [regex, replacement])?
+}
+
+pub fn git_redact(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = git_replace(c, c.arg(0), r#"[a-z][a-z0-9+.-]*://[^\s<>"']+"#, "gi", c.arg(1))?
+    text = git_replace(c, text, r"\b(authorization\s*:\s*bearer)\s+[^\s,;]+", "gi", c.string(r"$1 [redacted]")?)?
+    text = git_replace(c, text, r"^(\s*(?:password|oauth_token|access_token|private_token|token)\s*=).*$", "gim", c.string(r"$1[redacted]")?)?
+    text = git_replace(c, text, r"\b(authorization|private-token|oauth-token)\s*[:=]\s*[^\s,;]+", "gi", c.string(r"$1=[redacted]")?)?
+    let secrets = c.arg(2)
+    for i in 0..core.napi.js_len(c.env, secrets)? {
+        let pieces = c.method(text, "split", [core.napi.js_at(c.env, secrets, i)?])?
+        text = c.method(pieces, "join", [c.string("[redacted]")?])?
+    }
+    let size = core.napi.js_f64(c.env, c.get(text, "length")?)?
+    let limit = core.napi.js_f64(c.env, c.arg(3))?
+    if size <= limit { return text }
+    let marker = "\n...[truncated]"
+    let end = std.num.max(0.0, limit - marker.len().to_f64())
+    let prefix = c.method(text, "slice", [c.number(0.0)?, c.number(end)?])?
+    let marked = c.method(prefix, "concat", [c.string(marker)?])?
+    c.method(marked, "slice", [c.number(0.0)?, c.arg(3)])?
+}

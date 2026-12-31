@@ -1,0 +1,260 @@
+namespace ocsession
+
+@derive(Copy, Eq)
+pub enum Op {
+    GetMetadata, SetMetadata, Compare, Links, Archive, Unarchive, Delete,
+    Create, Fork, Send, OwnArchive, List, Status, Messages, Link, Unlink, Track, MarkDone,
+}
+
+@derive(Copy)
+pub struct Work {
+    pub enabled: bool = false,
+    pub pinned_in_work: bool = false,
+    pub pinned_tree: bool = false,
+    pub chat: bool = false,
+    pub done_hint: bool = false,
+}
+
+pub struct Input {
+    pub op: Op,
+    pub id: str = "",
+    pub directory: str,
+    pub caller: str = "",
+    pub body: str = "{}",
+    pub now: u64,
+    pub work: Work = Work {},
+}
+
+@derive(Copy, Eq)
+pub enum Kind {
+    Read, Update, Remove, Archive, Create, Fork, Send, List, Status, Messages,
+    Link, Unlink, Extension,
+}
+
+pub struct Call {
+    pub kind: Kind,
+    pub id: str,
+    pub directory: str,
+    pub body: str,
+}
+
+pub struct Reply {
+    pub status: u16,
+    pub body: str,
+}
+
+pub enum Step {
+    Done(Reply),
+    Call { call: Call, continuation: Pending },
+}
+
+pub struct Pending {
+    priv input: Input,
+    priv kind: Kind,
+    priv data: std.json.Value,
+    priv ids: Vec<str> = [],
+    priv applied: Vec<std.json.Value> = [],
+    priv failed: Vec<str> = [],
+    priv result: str = "",
+    priv live: std.json.Value = .Null,
+    priv cursors: Vec<str> = [],
+    priv messages: Vec<std.json.Value> = [],
+    priv size: u64 = 0,
+}
+
+priv fn done(body: str) -> Step {
+    .Done(Reply { status: 200, body: body.clone() })
+}
+
+priv fn error(status: u16, message: str) -> Step {
+    .Done(Reply { status: status, body: "{\"error\":${std.json.encode(message)}}" })
+}
+
+priv fn call(move p: Pending, kind: Kind, body: str) -> Step {
+    p.kind = kind
+    let c = Call { kind: kind, id: p.input.id.clone(), directory: p.input.directory.clone(), body: body.clone() }
+    .Call { call: move c, continuation: move p }
+}
+
+priv fn batch(move p: Pending) -> Step {
+    let n = p.applied.len() + p.failed.len()
+    let archive = p.input.op == .Archive
+    if n == p.ids.len() {
+        let key = if archive { "archived" } else { "restored" }
+        return done("{\"$key\":${std.json.encode(p.applied)},\"failedIds\":${std.json.encode(p.failed)}}")
+    }
+    p.input.id = p.ids[n].clone()
+    call(move p, .Archive, "{\"archived\":$archive}")
+}
+
+priv fn timestamp(v: std.json.Value) -> bool {
+    let n = v.as_u64() ?? 0
+    n > 0 && n <= 9007199254740991
+}
+
+pub fn start(input: Input) -> Step {
+    let op = input.op
+    if op == .OwnArchive && input.caller == "" { return error(400, "session.archive needs a calling session") }
+    let limit: u64 = if op == .Delete { 16384 } else { 1048576 }
+    if input.body.len() > limit { return error(413, "Request too large") }
+    let data = std.json.Value.parse(input.body) ?? .Null
+    if !data.is_object() { return error(400, "Expected an object") }
+    let directory = text(data, "directory")
+    if directory != "" && text(data, "projectId") != "" && (op == .List || op == .Status || op == .Messages || op == .Link || op == .Unlink) {
+        return error(400, "Provide only one of projectId or directory")
+    }
+    if directory != "" && directory != input.directory { return error(403, "Directory mismatch") }
+    let p = Pending { input: input.clone(), kind: .Read, data: data.clone() }
+    if op == .Archive || op == .Unarchive {
+        let ids = field(data, "ids")
+        if !ids.is_array() || ids.len() == 0 { return error(400, "ids must be a non-empty array of session ids") }
+        if ids.len() > 500 { return error(400, "ids must contain at most 500 session ids") }
+        for i in 0..ids.len() {
+            let id = trim((ids.at(i) ?? .Null).as_str() ?? "")
+            if id == "" { return error(400, "ids must contain non-empty session ids") }
+            p.ids.push(move id)
+        }
+        if op == .Archive && data.get_view("archivedAt") is .Some(stamp) {
+            if !timestamp(stamp) { return error(400, "archivedAt must be a positive integer timestamp") }
+            p.input.now = stamp.as_u64() ?? 0
+        }
+        p.input.body = ""
+        p.data = .Null
+        return batch(move p)
+    }
+    if op == .Create || op == .Fork || op == .Send {
+        return dispatch(move p)
+    }
+    if op == .List {
+        if flag(data, "mine") && flag(data, "peers") { return error(400, "Use mine or peers, not both") }
+        if flag(data, "mine") && input.caller == "" { return error(400, "mine lists the sessions the calling session created, so it needs a calling session") }
+        if flag(data, "peers") && input.caller == "" { return error(400, "peers lists the other sessions of the agent that runs the calling session, so it needs a calling session") }
+        if !valid_limit(data) { return error(400, "limit must be a positive integer") }
+        if data.get_view("offset") is .Some(skip) && (skip.as_u64() ?? std.u64.MAX) > 9007199254740991 {
+            return error(400, "offset must be a non-negative integer")
+        }
+        if flag(data, "inWork") && !input.work.enabled { return error(409, "In work is turned off in Settings") }
+        return call(move p, .List, input.body)
+    }
+    p.input.id = trim(input.id)
+    if op == .OwnArchive || op == .Status || op == .Messages || op == .Link || op == .Unlink || op == .Track || op == .MarkDone {
+        let explicit = text(data, "sessionId")
+        if explicit != "" && p.input.id != "" && explicit != p.input.id { return error(403, "Session mismatch") }
+        if p.input.id == "" { p.input.id = explicit }
+        if p.input.id == "" && (op == .Link || op == .Unlink || op == .Track || op == .MarkDone) {
+            p.input.id = input.caller.clone()
+        }
+    }
+    if p.input.id == "" { return error(400, "sessionId is required") }
+    if op == .Delete && data.get_view("directory") is .Some(dir) && !dir.is_str() {
+        return error(400, "archivedBefore must be a positive integer timestamp")
+    }
+    if op == .Delete && !timestamp(field(data, "archivedBefore")) {
+        return error(400, "archivedBefore must be a positive integer timestamp")
+    }
+    if (op == .SetMetadata || op == .Compare) && !field(data, "patch").is_object() { return error(400, "patch must be an object") }
+    if op == .Compare && !field(data, "expected").is_object() { return error(400, "expected must be an object") }
+    if op == .Links {
+        if data.get_view("extension").is_some() { return call(move p, .Extension, input.body) }
+        if link_error(data) is .Some(message) { return error(400, message) }
+    }
+    if (op == .Track || op == .MarkDone) && !input.work.enabled { return error(409, "In work is turned off in Settings") }
+    if op == .Messages {
+        if data.get_view("timeout").is_some() && !flag(data, "wait") { return error(400, "timeout requires wait") }
+        let role = text(data, "role")
+        let roles: Vec<str> = ["", "all", "user", "assistant"]
+        if !flag(data, "lastAssistant") && !roles.contains(role) {
+            return error(400, "role must be all, user, or assistant")
+        }
+        let last = flag(data, "last") || flag(data, "lastAssistant")
+        if flag(data, "all") && (last || data.get_view("limit").is_some()) { return error(400, "all cannot be combined with last or limit") }
+        if last && data.get_view("limit").is_some() { return error(400, "last cannot be combined with limit") }
+        if !valid_limit(data) { return error(400, "limit must be a positive integer") }
+    }
+    call(move p, .Read, "{}")
+}
+
+pub fn resume(pending: Pending, reply: Reply) -> Step {
+    let p = pending.clone()
+    let op = p.input.op
+    let ok = reply.status >= 200 && reply.status < 300
+    if p.kind == .Archive {
+        if op == .OwnArchive {
+            if !ok { return error(502, "Could not archive ${p.input.id}") }
+            return done("{\"sessionId\":${std.json.encode(p.input.id)},\"archived\":true}")
+        }
+        if ok {
+            let row = std.json.object()
+            row.push("id", .Str(p.input.id.clone()))
+            row.push("archivedAt", if op == .Archive { std.json.Value.from_u64(p.input.now) } else { .Null })
+            p.applied.push(row.finish())
+        } else { p.failed.push(p.input.id.clone()) }
+        return batch(move p)
+    }
+    if !ok {
+        if reply.status == 404 && (p.kind == .Read || p.kind == .Remove) {
+            if op == .Delete { return done(r#"{"outcome":"missing"}"#) }
+            if op == .GetMetadata { return done(r#"{"metadata":{}}"#) }
+        }
+        if reply.status < 400 || reply.status > 599 { return error(502, "Session service unavailable") }
+        return .Done(reply.clone())
+    }
+    if p.kind == .Remove { return done(r#"{"outcome":"deleted"}"#) }
+    if p.kind == .Update { return done(p.result) }
+    let row = std.json.Value.parse(reply.body) ?? .Null
+    if !row.is_object() { return error(502, "Invalid session service response") }
+    if p.kind == .Status { return status_reply(move p, row) }
+    if p.kind == .Messages { return page_reply(move p, row) }
+    if p.kind == .List { return listing(p, row) }
+    if p.kind == .Link || p.kind == .Unlink { return normalized_link(move p, row) }
+    if p.kind == .Create || p.kind == .Send || p.kind == .Fork {
+        return receipt(p, row)
+    }
+    if p.kind == .Extension { return extension_reply(move p, row) }
+    if field(row, "id").as_str() != .Some(p.input.id.clone()) { return error(502, "Unexpected session") }
+    let directory = field(field(row, "location"), "directory").as_str() ?? ""
+    if directory == "" { directory = field(row, "directory").as_str() ?? "" }
+    if directory == "" || (p.input.directory != "" && p.input.directory != directory) { return error(403, "Directory mismatch") }
+    p.input.directory = move directory
+    let archived = field(field(row, "time"), "archived")
+    if op == .Delete {
+        if !field(row, "time").is_object() { return error(502, "Archive state unavailable") }
+        if archived.is_null() { return done(r#"{"outcome":"kept"}"#) }
+        let .Some(at) = archived.as_f64() else { return error(502, "Invalid archive state") }
+        if at >= (field(p.data, "archivedBefore").as_f64() ?? 0.0) { return done(r#"{"outcome":"kept"}"#) }
+        return call(move p, .Remove, "{}")
+    }
+    let metadata = field(row, "metadata")
+    if metadata.is_null() { metadata = std.json.object().finish() }
+    if !metadata.is_object() { return error(502, "Invalid session metadata") }
+    let oc = field(metadata, "openchamber")
+    if op == .OwnArchive {
+        if field(oc, "kind").as_str() != .Some("operator-child") || field(oc, "parentID").as_str() != .Some(p.input.caller.clone()) ||
+            parent(row, oc) != p.input.caller || !field(oc, "remoteOwner").is_null() {
+            return error(403, "${p.input.id} is not a session you created with ownWork; only those can be archived here")
+        }
+        return call(move p, .Archive, r#"{"archived":true}"#)
+    }
+    let body = p.input.body.clone()
+    if op == .Status || op == .Messages { return call(move p, .Status, body) }
+    if op == .Link || op == .Unlink {
+        let link = field(p.data, "link")
+        if link.is_null() { link = p.data.clone() }
+        if op == .Unlink && text(link, "url") == "" && text(link, "identifier") == "" {
+            return error(400, "Name the link to remove by url or identifier, the way it was linked")
+        }
+        p.live = metadata.clone()
+        return call(move p, if op == .Link { .Link } else { .Unlink }, link.encode())
+    }
+    if op == .Track || op == .MarkDone { return work_change(move p, row, metadata, oc) }
+    if op == .GetMetadata { return done("{\"metadata\":${metadata.encode()}}") }
+    if op == .Compare && !equal(metadata, field(p.data, "expected")) {
+        return done("{\"metadata\":${metadata.encode()},\"conflict\":true}")
+    }
+    let patch = if op == .Links { link_patch(oc, p.data) } else { settle_close(protect(oc, field(p.data, "patch")), p.input.now) }
+    if patch.is_null() { return done("{\"metadata\":${metadata.encode()}}") }
+    let merged = merge(metadata, patch)
+    let response = "{\"metadata\":${merged.encode()}}"
+    p.result = if op == .Compare { "{\"metadata\":${merged.encode()},\"conflict\":false}" } else { response.clone() }
+    call(move p, .Update, response)
+}

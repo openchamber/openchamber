@@ -1,0 +1,8 @@
+Package {
+    name: "ocdiagnostics"
+    deps: [Dep { name: "ocdirlock", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["oc_diag_local"]
+        common: Link { c_sources: ["local.c"] }
+    }
+}

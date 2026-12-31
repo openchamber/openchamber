@@ -1,0 +1,60 @@
+namespace ocaccess
+
+@derive(Copy)
+pub enum Action {
+    Read
+    Upgrade
+    Other
+}
+
+priv fn guest_id(id: str) -> bool {
+    if id.is_empty() || id.byte(0) < 'a' || id.byte(0) > 'z' { return false }
+    for c in id.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') { return false }
+    }
+    return true
+}
+
+priv fn space_id(id: str) -> bool {
+    if id.len() != 12 { return false }
+    for c in id.chars() {
+        if !(c >= 'a' && c <= 'f' || c >= '0' && c <= '9') { return false }
+    }
+    return true
+}
+
+priv fn permitted(scope: Scope, action: Action, path: str) -> bool {
+    if action is .Other { return false }
+    if scope is .Guest(id) {
+        return action is .Read && path.starts_with("/api/guests/$id/")
+    }
+    if path.starts_with("/api/preview/proxy/") { return true }
+    let upgrade = action is .Upgrade
+    if path.starts_with("/api/guests/") {
+        let parts = path.split("/")
+        if parts.len() < 5 || !guest_id(parts[3]) { return false }
+        return !upgrade || (parts.len() == 6 && parts[4] == "surface" && parts[5] == "ws")
+    }
+    if path.starts_with("/api/spaces/") {
+        let parts = path.split("/")
+        if parts.len() < 5 || !space_id(parts[3]) { return false }
+        let start = "/api/spaces/".len() + parts[3].len() + 1
+        let suffix = path[start..path.len()]
+        if !upgrade { return suffix == "fs/raw" }
+        return suffix == "terminal/ws" || suffix == "dev-tunnel" || suffix == "event/ws" || suffix == "global/event/ws"
+    }
+    if upgrade {
+        return path == "/api/event/ws" || path == "/api/global/event/ws"
+            || path == "/api/openchamber/realtime-proxy/ws" || path == "/api/terminal/ws"
+            || path == "/api/dictation/ws" || path == "/api/dev-tunnel"
+    }
+    if path.starts_with("/api/projects/") {
+        let parts = path.split("/")
+        return parts.len() == 5 && !parts[3].is_empty() && parts[4] == "icon"
+    }
+    return path == "/api/event" || path == "/api/global/event" || path == "/api/openchamber/events"
+        || path == "/api/openchamber/realtime-proxy/sse" || path == "/api/notifications/stream"
+        || path == "/api/fs/raw" || path == "/api/guests"
+        || path.starts_with("/api/source-control/github/uploads/")
+        || path.starts_with("/api/source-control/gitlab/uploads/")
+}

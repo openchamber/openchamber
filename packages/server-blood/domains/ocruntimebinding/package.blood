@@ -1,0 +1,8 @@
+Package {
+    name: "ocruntimebinding"
+    deps: [Dep { name: "oclivemembers", caps: [.Fs,.Clock,.Random], allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["ocrb_attach", "ocrb_read"]
+        common: Link { c_sources: ["client.c"] }
+    }
+}

@@ -1,0 +1,336 @@
+namespace server
+
+// The answers and messages here match packages/web, lib/github/mutations.ts.
+// A status of 400 to 499 means that nothing was changed. Any other status of a
+// started write leaves its outcome unknown, and nothing sends it again.
+priv struct HubFail {
+    priv status: u64
+    priv code: str
+    priv message: str
+    // The code that the ledger keeps for a later replay of the same request.
+    priv kept: str
+}
+
+priv const HUB_INVALID: str = "INVALID_SOURCE_CONTROL_MUTATION_CONTEXT"
+priv const HUB_TARGET: str = "SOURCE_CONTROL_MUTATION_TARGET_INVALID"
+priv const HUB_REJECTED: str = "SOURCE_CONTROL_MUTATION_REJECTED"
+priv const HUB_UNKNOWN: str = "SOURCE_CONTROL_MUTATION_OUTCOME_UNKNOWN"
+
+priv fn hub_bad(message: str, code: str = HUB_INVALID, status: u64 = 400) -> HubFail {
+    HubFail { status, code: code.clone(), message: message.clone(), kept: code.clone() }
+}
+
+priv fn hub_broken(code: str = "GITHUB_MUTATION_FAILED") -> HubFail {
+    HubFail { status: 500, code: code.clone(), message: "GitHub mutation failed", kept: "" }
+}
+
+priv fn hub_malformed() -> HubFail { hub_broken("MALFORMED_PROVIDER_RESPONSE") }
+
+priv fn hub_failure(status: u64, message: str, code: str) -> ScmReply {
+    ScmReply { status, json: "{\"error\":${std.json.encode(message)},\"code\":${std.json.encode(code)}}" }
+}
+
+priv fn hub_given(doc: std.json.Value, name: str) -> bool { doc.get_view(name).is_some() }
+
+priv fn hub_required(doc: std.json.Value, name: str, label: str) -> str fails { HubFail } {
+    let text = scm_key(field_text(doc,name))
+    if text.is_empty() { fail hub_bad("$label is required") }
+    text
+}
+
+priv fn hub_optional(doc: std.json.Value, name: str) -> str fails { HubFail } {
+    if !hub_given(doc,name) { return "" }
+    let text = scm_key(field_text(doc,name))
+    if text.is_empty() { fail hub_bad("$name is invalid") }
+    text
+}
+
+priv fn hub_body(mut input: std.json.ObjectBuilder, doc: std.json.Value, name: str = "body", required: bool = true)
+    fails { HubFail } {
+    if !required && !hub_given(doc,name) { return }
+    let text = field_text(doc,name)
+    if scm_key(text).is_empty() { fail hub_bad("body is required") }
+    if gl_units(text) > 65536 { fail hub_bad("body is too long") }
+    input.push(name,.Str(text))
+}
+
+priv fn hub_node(mut input: std.json.ObjectBuilder, doc: std.json.Value, name: str) fails { HubFail } {
+    let id = field_text(doc,name)
+    if !change_name(id,true) { fail hub_bad("$name is invalid") }
+    input.push(name,.Str(id))
+}
+
+priv fn hub_rest_id(mut input: std.json.ObjectBuilder, doc: std.json.Value, name: str) fails { HubFail } {
+    let value = change_field(doc,name)
+    let text = if value.as_u64() is .Some(number) { "$number" } else { scm_key(value.as_str() ?? "") }
+    let .Some(id) = gl_number(text) else { fail hub_bad("$name is invalid") }
+    input.push(name,std.json.Value.from_u64(id))
+}
+
+priv fn hub_flag(mut input: std.json.ObjectBuilder, doc: std.json.Value, name: str) fails { HubFail } {
+    if change_field(doc,name).as_bool().is_none() { fail hub_bad("$name is invalid") }
+    input.push(name,change_field(doc,name))
+}
+
+priv fn hub_strings(names: Vec<str>) -> std.json.Value {
+    let items: buf<std.json.Value> = std.buf.new()
+    for name in names { items.push(.Str(name.clone())) }
+    .List { items }
+}
+
+priv fn hub_names(value: std.json.Value, label: str, limit: u64) -> Vec<str> fails { HubFail } {
+    if !value.is_array() || value.len() > limit { fail hub_bad("$label are invalid") }
+    let names: Vec<str> = []
+    for i in 0..value.len() {
+        let name = (value.at(i) ?? .Null).as_str() ?? ""
+        if scm_key(name).is_empty() || gl_units(name) > 256 { fail hub_bad("$label are invalid") }
+        if !names.contains(name) { names.push(name.clone()) }
+    }
+    names.sort()
+    names
+}
+
+// Labels come as a whole set or as names to add and remove.
+priv fn hub_labels_input(mut input: std.json.ObjectBuilder, doc: std.json.Value) fails { HubFail } {
+    if !hub_given(doc,"add") && !hub_given(doc,"remove") {
+        input.push("labels",hub_strings(hub_names(change_field(doc,"labels"),"labels",100)?))
+        return
+    }
+    let none = std.json.Value.List { items: std.buf.new() }
+    let add = hub_names(if hub_given(doc,"add") { change_field(doc,"add") } else { none.clone() },"add",100)?
+    let remove = hub_names(if hub_given(doc,"remove") { change_field(doc,"remove") } else { none },"remove",100)?
+    for name in add { if remove.contains(name) { fail hub_bad("labels are invalid") } }
+    input.push("add",hub_strings(add))
+    input.push("remove",hub_strings(remove))
+}
+
+priv fn hub_state_input(mut input: std.json.ObjectBuilder, doc: std.json.Value, issue: bool) fails { HubFail } {
+    let state = field_text(doc,"state")
+    if state != "open" && state != "closed" { fail hub_bad("state is invalid") }
+    input.push("state",.Str(state.clone()))
+    if !hub_given(doc,"reason") { return }
+    let reason = field_text(doc,"reason")
+    if state == "open" || !issue || (reason != "completed" && reason != "not_planned" && reason != "duplicate") {
+        fail hub_bad("reason is invalid")
+    }
+    input.push("reason",.Str(reason))
+}
+
+priv fn hub_position(mut input: std.json.ObjectBuilder, doc: std.json.Value) fails { HubFail } {
+    let path = field_text(doc,"path")
+    if path.is_empty() || gl_units(path) > 4096 { fail hub_bad("path is invalid") }
+    input.push("path",.Str(path))
+    if !hub_given(doc,"line") {
+        if hub_given(doc,"startLine") || hub_given(doc,"side") { fail hub_bad("A comment on a whole file has no lines") }
+        return
+    }
+    let side = field_text(doc,"side")
+    if side != "old" && side != "new" { fail hub_bad("side is invalid") }
+    let line = gl_id(doc,"line")
+    if line == 0 { fail hub_bad("line is invalid") }
+    input.push("side",.Str(side))
+    input.push("line",std.json.Value.from_u64(line))
+    if !hub_given(doc,"startLine") { return }
+    let start = gl_id(doc,"startLine")
+    if start == 0 || start >= line { fail hub_bad("startLine is invalid") }
+    input.push("startLine",std.json.Value.from_u64(start))
+}
+
+priv fn hub_target_input(doc: std.json.Value) -> std.json.Value fails { HubFail } {
+    let raw = change_field(doc,"target")
+    let project = change_field(raw,"project")
+    let known: u64 = 1
+    for name in ["number","head","base","headSha"] { if hub_given(raw,name) { known += 1 } }
+    if !raw.is_object() || !project.is_object() || raw.len() != known || project.len() != 2 ||
+        !hub_given(project,"owner") || !hub_given(project,"name") { fail hub_bad("Source control mutation target is invalid") }
+    let target = std.json.object()
+    target.push("owner",.Str(hub_required(project,"owner","target project owner")?))
+    target.push("name",.Str(hub_required(project,"name","target project name")?))
+    if hub_given(raw,"number") {
+        if gl_id(raw,"number") == 0 { fail hub_bad("target number is invalid") }
+        target.push("number",change_field(raw,"number"))
+    }
+    for name in ["head","base","headSha"] {
+        if hub_given(raw,name) { target.push(name,.Str(hub_required(raw,name,"target $name")?)) }
+    }
+    target.finish()
+}
+
+priv fn hub_create_input(mut input: std.json.ObjectBuilder, doc: std.json.Value, target: std.json.Value, remote: str)
+    fails { HubFail } {
+    input.push("title",.Str(hub_required(doc,"title","title")?))
+    if hub_given(doc,"body") {
+        if change_field(doc,"body").as_str().is_none() { fail hub_bad("body is invalid") }
+        input.push("body",change_field(doc,"body"))
+    }
+    if hub_given(doc,"draft") { hub_flag(mut input,doc,"draft")? }
+    if hub_given(doc,"remote") { input.push("remote",.Str(hub_optional(doc,"remote")?)) }
+    let source = hub_optional(doc,"headRemote")?
+    input.push("headRemote",.Str(if source.is_empty() { remote.clone() } else { source }))
+    for name in ["head","base"] { let _ = hub_required(target,name,"target $name")? }
+    if hub_given(target,"number") || hub_given(target,"headSha") { fail hub_bad("Create target is invalid") }
+}
+
+// The normalized input is also what the idempotency digest covers.
+priv fn hub_input(route: str, doc: std.json.Value, target: std.json.Value, remote: str) -> std.json.Value fails { HubFail } {
+    let input = std.json.object()
+    if route == "pr/create" {
+        hub_create_input(mut input,doc,target,remote)?
+        return input.finish()
+    }
+    if !hub_given(target,"number") { fail hub_bad("target number is required") }
+    match route {
+        "pr/update" => {
+            input.push("title",.Str(hub_required(doc,"title","title")?))
+            if hub_given(doc,"body") {
+                if change_field(doc,"body").as_str().is_none() { fail hub_bad("body is invalid") }
+                input.push("body",change_field(doc,"body"))
+            }
+        },
+        "pr/merge" => {
+            let method = hub_required(doc,"method","method")?
+            if method != "merge" && method != "squash" && method != "rebase" { fail hub_bad("merge method is invalid") }
+            input.push("method",.Str(method))
+            if hub_given(doc,"cancel") {
+                let cancel = change_field(doc,"cancel").as_bool()
+                if cancel.is_none() { fail hub_bad("cancel is invalid") }
+                if cancel == .Some(true) { input.push("cancel",.Bool(true)) }
+            }
+            if hub_given(doc,"bypassRules") {
+                let bypass = change_field(doc,"bypassRules").as_bool()
+                if bypass.is_none() { fail hub_bad("bypassRules is invalid") }
+                if bypass == .Some(true) {
+                    if change_field(doc,"cancel") == .Bool(true) { fail hub_bad("A cancelled merge cannot bypass rules") }
+                    let _ = hub_required(target,"headSha","target headSha")?
+                    input.push("bypassRules",.Bool(true))
+                }
+            }
+        },
+        "pr/ready" | "pr/draft" | "pr/review/discard" => {},
+        "pr/base" => {
+            let base = hub_required(doc,"base","base")?
+            if gl_units(base) > 256 || base.starts_with("refs/heads/") { fail hub_bad("base is invalid") }
+            input.push("base",.Str(base))
+        },
+        "pr/rebase" => {
+            let sha = field_text(doc,"expectedHeadSha")
+            if !change_sha(sha) { fail hub_bad("expectedHeadSha is invalid") }
+            if hub_given(target,"headSha") && field_text(target,"headSha") != sha { fail hub_bad("expectedHeadSha does not match the target head") }
+            input.push("expectedHeadSha",.Str(sha))
+        },
+        "pr/labels" | "issues/labels" => hub_labels_input(mut input,doc)?,
+        "pr/comment" => hub_body(mut input,doc)?,
+        "pr/comment/update" | "issues/comment/update" => {
+            hub_rest_id(mut input,doc,"commentId")?
+            hub_body(mut input,doc)?
+        },
+        "pr/comment/delete" | "issues/comment/delete" => hub_rest_id(mut input,doc,"commentId")?,
+        "pr/reviewers" => input.push("reviewers",hub_strings(hub_names(change_field(doc,"reviewers"),"reviewers",50)?)),
+        "issues/assignees" => input.push("assignees",hub_strings(hub_names(change_field(doc,"assignees"),"assignees",50)?)),
+        "pr/state" | "issues/state" => hub_state_input(mut input,doc,route == "issues/state")?,
+        "pr/thread/reply" => {
+            hub_node(mut input,doc,"threadId")?
+            hub_body(mut input,doc)?
+        },
+        "pr/thread/resolve" => {
+            hub_node(mut input,doc,"threadId")?
+            hub_flag(mut input,doc,"resolved")?
+        },
+        "pr/review" => {
+            let verdict = field_text(doc,"verdict")
+            if verdict != "approve" && verdict != "request-changes" && verdict != "comment" { fail hub_bad("review verdict is invalid") }
+            let _ = hub_required(target,"headSha","target headSha")?
+            input.push("verdict",.Str(verdict.clone()))
+            hub_body(mut input,doc,"body",verdict == "request-changes")?
+        },
+        "pr/review/comment" => {
+            let _ = hub_required(target,"headSha","target headSha")?
+            hub_position(mut input,doc)?
+            hub_body(mut input,doc)?
+        },
+        "pr/review/comment/update" => {
+            hub_node(mut input,doc,"commentId")?
+            hub_body(mut input,doc)?
+        },
+        "pr/review/comment/delete" => hub_node(mut input,doc,"commentId")?,
+        "pr/review/dismiss" => {
+            hub_rest_id(mut input,doc,"reviewId")?
+            if hub_given(doc,"dismissed") && change_field(doc,"dismissed") != .Bool(true) { fail hub_bad("GitHub reviews cannot be undismissed") }
+            hub_body(mut input,doc,"message")?
+        },
+        _ => fail hub_bad("Source control mutation is unsupported"),
+    }
+    input.finish()
+}
+
+priv fn hub_write_route(id: u32) -> Option<str> {
+    match id {
+        1840 => .Some("pr/create"),
+        1841 => .Some("pr/update"),
+        1842 => .Some("pr/merge"),
+        1843 => .Some("pr/ready"),
+        1844 => .Some("pr/draft"),
+        1845 => .Some("pr/base"),
+        1846 => .Some("pr/rebase"),
+        1847 => .Some("pr/comment"),
+        1848 => .Some("pr/comment/update"),
+        1849 => .Some("pr/comment/delete"),
+        1850 => .Some("pr/state"),
+        1851 => .Some("pr/labels"),
+        1852 => .Some("pr/reviewers"),
+        1853 => .Some("pr/review"),
+        1854 => .Some("pr/review/comment"),
+        1855 => .Some("pr/review/comment/update"),
+        1856 => .Some("pr/review/comment/delete"),
+        1857 => .Some("pr/review/discard"),
+        1858 => .Some("pr/review/dismiss"),
+        1859 => .Some("pr/thread/start"),
+        1860 => .Some("pr/thread/reply"),
+        1861 => .Some("pr/thread/resolve"),
+        1862 => .Some("issues/state"),
+        1863 => .Some("issues/labels"),
+        1864 => .Some("issues/assignees"),
+        1865 => .Some("issues/comment/update"),
+        1866 => .Some("issues/comment/delete"),
+        _ => .None,
+    }
+}
+
+priv fn hub_status_route(id: u32) -> bool { id >= 1867 && id <= 1869 }
+
+priv fn hub_route(id: u32) -> bool { id >= 1840 && id <= 1869 }
+
+priv fn hub_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
+    let write = http.BodyPlan.Worker { max_bytes: .Some(1048576) }
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/create", 1840, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/update", 1841, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/merge", 1842, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/ready", 1843, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/draft", 1844, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/base", 1845, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/rebase", 1846, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/comment", 1847, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/comment/update", 1848, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/comment/delete", 1849, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/state", 1850, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/labels", 1851, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/reviewers", 1852, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/review", 1853, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/review/comment", 1854, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/review/comment/update", 1855, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/review/comment/delete", 1856, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/review/discard", 1857, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/review/dismiss", 1858, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/thread/start", 1859, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/thread/reply", 1860, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/pr/thread/resolve", 1861, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/issues/state", 1862, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/issues/labels", 1863, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/issues/assignees", 1864, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/issues/comment/update", 1865, write)?
+    b.add_with_plan(http.Method.Post, "/api/source-control/github/issues/comment/delete", 1866, write)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/github/pr/status", 1867, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/github/references/reviewers", 1868, read)?
+    b.add_with_plan(http.Method.Get, "/api/source-control/github/references/detail", 1869, read)?
+}

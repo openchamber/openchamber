@@ -1,0 +1,303 @@
+namespace ocqueue
+
+@derive(Copy)
+pub enum Activity {
+    Unknown
+    Busy
+    Idle
+    Unfinished(Option<u64>)
+}
+
+@derive(Copy)
+pub struct Gate {
+    pub now_ms: u64
+    pub connected: bool
+    pub held: bool
+    pub activity: Activity
+}
+
+pub struct Probe {
+    pub session: str
+    pub directory: str
+    pub id: str
+    priv epoch: str
+    priv revision: u64
+}
+
+pub struct Ticket {
+    pub session: str
+    pub directory: str
+    pub id: str
+    pub message_id: str
+    priv epoch: str
+    priv serial: u64
+}
+
+@derive(Copy)
+priv enum Stage {
+    Saving
+    Inbox
+    History
+    Posting
+}
+
+priv struct Flight {
+    priv ticket: Ticket
+    priv stage: Stage
+    priv recover: bool
+}
+
+priv struct Retry {
+    priv id: str
+    priv count: u64
+    priv started: u64
+    priv delay: u64
+}
+
+pub enum Decision {
+    Blocked
+    Wait(u64)
+    Save(Ticket)
+    Inbox
+    History
+    Post(Item)
+    Delivered
+    Recovered
+    Dropped
+    Cancelled
+}
+
+pub enum Evidence {
+    Found(str)
+    InboxAbsent
+    HistoryAbsent
+    Unavailable
+}
+
+@derive(Copy)
+pub enum Completion {
+    Accepted
+    Rejected
+    Ambiguous
+    TargetRefused
+    SaveFailed
+}
+
+pub fn Queue.abort(mut q: Queue, session: str, now_ms: u64) fails { Error } {
+    if !token(session, 4) { fail .Invalid }
+    q.aborts.insert(session.clone(), now_ms)
+}
+
+pub fn Queue.reconnect(mut q: Queue) {
+    q.retries = Map.new()
+    q.state.revision += 1
+}
+
+pub fn Queue.probe(q: Queue, session: str) -> Option<Probe> {
+    let .Some(i) = index(q, session) else { return .None }
+    if q.flights.contains(session) || q.state.sessions[i].rows[0].item.manual { return .None }
+    return .Some(Probe {
+        session: session.clone()
+        directory: q.state.sessions[i].directory.clone()
+        id: q.state.sessions[i].rows[0].item.id.clone()
+        epoch: q.epoch.clone()
+        revision: q.state.revision
+    })
+}
+
+priv fn remaining(now: u64, start: u64, delay: u64) -> u64 {
+    if now < start { return delay }
+    return delay - std.num.min(now - start, delay)
+}
+
+priv fn retry(mut q: Queue, i: u64, j: u64, now: u64, uncertain_lookup: bool) -> Decision {
+    let session = q.state.sessions[i].id.clone()
+    let id = q.state.sessions[i].rows[j].item.id.clone()
+    let count: u64 = 1
+    if q.retries.remove(session) is .Some(old) {
+        if old.id == id { count = std.num.min(old.count + 1, 10) }
+    }
+    let limited = q.state.sessions[i].rows[j].item.task.is_some()
+        || uncertain_lookup && q.state.sessions[i].rows[j].item.compact
+    if limited && count >= 10 {
+        discard(mut q, i, j)
+        return .Dropped
+    }
+    let delay: u64 = 2000
+    for _ in 1..count { delay = std.num.min(delay * 2, 60000) }
+    q.retries.insert(session, Retry { id: move id, count: count, started: now, delay: delay })
+    return .Wait(delay)
+}
+
+pub fn Queue.reserve(mut q: Queue, p: Probe, gate: Gate) -> Decision fails { Error } {
+    let .Some(i) = index(q, p.session) else { fail .Stale }
+    if p.epoch != q.epoch || p.revision != q.state.revision || p.directory != q.state.sessions[i].directory
+        || p.id != q.state.sessions[i].rows[0].item.id || q.flights.contains(p.session) { fail .Stale }
+    if !gate.connected || gate.held || q.state.sessions[i].rows[0].item.manual { return .Blocked }
+    if q.aborts.lookup(p.session) is .Some(start) {
+        let hold = remaining(gate.now_ms, start, 2000)
+        if hold > 0 { return .Wait(hold) }
+        let _ = q.aborts.remove(p.session)
+    }
+    if q.retries.lookup(p.session) is .Some(previous) {
+        if previous.id == p.id {
+            let delay = remaining(gate.now_ms, previous.started, previous.delay)
+            if delay > 0 { return .Wait(delay) }
+        } else {
+            let _ = q.retries.remove(p.session)
+        }
+    }
+    match gate.activity {
+        .Busy => return .Blocked,
+        .Unknown => {
+            if q.state.sessions[i].rows[0].item.task.is_some() { return retry(mut q, i, 0, gate.now_ms, false) }
+            return .Wait(2000)
+        },
+        .Unfinished(created) => {
+            let .Some(at) = created else { return .Blocked }
+            if at >= q.started_ms { return .Blocked }
+        },
+        .Idle => {},
+    }
+    q.state.revision += 1
+    let ticket = Ticket {
+        session: p.session.clone()
+        directory: p.directory.clone()
+        id: p.id.clone()
+        message_id: q.state.sessions[i].rows[0].item.message_id.clone()
+        epoch: q.epoch.clone()
+        serial: q.state.revision
+    }
+    let recover = q.state.sessions[i].rows[0].uncertain
+    q.state.sessions[i].rows[0].uncertain = true
+    q.flights.insert(p.session.clone(), Flight { ticket: ticket.clone(), stage: .Saving, recover: recover })
+    return .Save(ticket)
+}
+
+priv struct Position {
+    priv i: u64
+    priv j: u64
+    priv flight: Flight
+}
+
+priv fn position(q: Queue, t: Ticket) -> Position fails { Error } {
+    let .Some(f) = q.flights.lookup(t.session) else { fail .Stale }
+    if t.epoch != q.epoch || f.ticket.serial != t.serial || f.ticket.id != t.id
+        || f.ticket.directory != t.directory || f.ticket.message_id != t.message_id { fail .Stale }
+    let .Some(i) = index(q, t.session) else { fail .Stale }
+    let .Some(j) = locate(q.state.sessions[i], t.id) else { fail .Stale }
+    return Position { i: i, j: j, flight: f.clone() }
+}
+
+pub fn Queue.permitted(q: Queue, t: Ticket) -> bool {
+    let found = try position(q, t)
+    let .Ok(pos) = found else { return false }
+    return pos.flight.stage is .Posting && !q.state.sessions[pos.i].rows[pos.j].cancelled
+        && q.state.sessions[pos.i].directory == t.directory
+}
+
+priv fn release(mut q: Queue, t: Ticket, pos: Position, now: u64, unknown: bool) -> Decision {
+    let _ = q.flights.remove(t.session)
+    if q.state.sessions[pos.i].rows[pos.j].cancelled {
+        discard(mut q, pos.i, pos.j)
+        return .Cancelled
+    }
+    // A failed save or move before Post cannot make this attempt ambiguous.
+    if pos.flight.stage is .Saving {
+        q.state.sessions[pos.i].rows[pos.j].uncertain = pos.flight.recover
+    }
+    return retry(mut q, pos.i, pos.j, now, unknown)
+}
+
+priv fn advance(mut q: Queue, t: Ticket, pos: Position, now: u64, stage: Stage) -> Decision {
+    if q.state.sessions[pos.i].rows[pos.j].cancelled || q.state.sessions[pos.i].directory != t.directory {
+        return release(mut q, t, pos, now, false)
+    }
+    let decision: Decision = match stage {
+        .Inbox => .Inbox,
+        .History => .History,
+        .Posting => .Post(q.state.sessions[pos.i].rows[pos.j].item.clone()),
+        .Saving => .Save(t.clone()),
+    }
+    q.flights.insert(t.session.clone(), Flight { ticket: t.clone(), stage: stage, recover: pos.flight.recover })
+    return decision
+}
+
+/// Call only after atomic persistence of the reservation.
+pub fn Queue.saved(mut q: Queue, t: Ticket, now: u64) -> Decision fails { Error } {
+    let pos = position(q, t)?
+    if !(pos.flight.stage is .Saving) { fail .Stale }
+    if pos.flight.recover { return advance(mut q, t, pos, now, .Inbox) }
+    return advance(mut q, t, pos, now, .Posting)
+}
+
+priv fn settle(mut q: Queue, t: Ticket, pos: Position) {
+    q.state.receipts.push(Receipt {
+        session: t.session.clone()
+        id: t.id.clone()
+        message_id: t.message_id.clone()
+        key: q.state.sessions[pos.i].rows[pos.j].item.client_key.clone()
+    })
+    let _ = q.flights.remove(t.session)
+    let _ = q.retries.remove(t.session)
+    discard(mut q, pos.i, pos.j)
+}
+
+pub fn Queue.observe(mut q: Queue, t: Ticket, evidence: Evidence, now: u64) -> Decision fails { Error } {
+    let pos = position(q, t)?
+    if !(pos.flight.stage is .Inbox || pos.flight.stage is .History) { fail .Stale }
+    match evidence {
+        .Found(id) => {
+            if id != t.message_id { fail .Invalid }
+            settle(mut q, t, pos)
+            return .Recovered
+        },
+        .Unavailable => return release(mut q, t, pos, now, true),
+        .InboxAbsent => {
+            if !(pos.flight.stage is .Inbox) { fail .Stale }
+            return advance(mut q, t, pos, now, .History)
+        },
+        .HistoryAbsent => {
+            if !(pos.flight.stage is .History) { fail .Stale }
+            if q.state.sessions[pos.i].rows[pos.j].item.command { return release(mut q, t, pos, now, true) }
+            return advance(mut q, t, pos, now, .Posting)
+        },
+    }
+}
+
+/// Give back a reservation whose request was never made. The item keeps its
+/// place and is as unsent as before, with no attempt counted.
+pub fn Queue.unreserve(mut q: Queue, t: Ticket) fails { Error } {
+    let pos = position(q, t)?
+    if !(pos.flight.stage is .Saving || pos.flight.stage is .Posting) { fail .Stale }
+    let _ = q.flights.remove(t.session)
+    if q.state.sessions[pos.i].rows[pos.j].cancelled {
+        discard(mut q, pos.i, pos.j)
+        return
+    }
+    q.state.sessions[pos.i].rows[pos.j].uncertain = pos.flight.recover
+    q.state.revision += 1
+}
+
+pub fn Queue.finish(mut q: Queue, t: Ticket, result: Completion, now: u64) -> Decision fails { Error } {
+    let pos = position(q, t)?
+    if result is .SaveFailed {
+        if !(pos.flight.stage is .Saving) { fail .Stale }
+        return release(mut q, t, pos, now, false)
+    }
+    if !(pos.flight.stage is .Posting) { fail .Stale }
+    if result is .Accepted {
+        settle(mut q, t, pos)
+        return .Delivered
+    }
+    if result is .TargetRefused && q.state.sessions[pos.i].rows[pos.j].item.task.is_some()
+        && !q.state.sessions[pos.i].rows[pos.j].cancelled {
+        let _ = q.flights.remove(t.session)
+        discard(mut q, pos.i, pos.j)
+        return .Dropped
+    }
+    if !(result is .Ambiguous) && !q.state.sessions[pos.i].rows[pos.j].item.compact {
+        q.state.sessions[pos.i].rows[pos.j].uncertain = false
+    }
+    return release(mut q, t, pos, now, false)
+}

@@ -1,0 +1,72 @@
+namespace ocknowledge
+
+/// Who a session answers to, as its own metadata records it.
+pub struct Team {
+    /// The session, or for another computer's squad the squad, that leads this one.
+    pub owner: str = ""
+    /// The computer the owner lives on. Empty when it is this one.
+    pub hub: str = ""
+    pub worker: bool = false
+    priv authority: str = ""
+}
+
+/// `row` is a session as Core returns it.
+pub fn team(row: std.json.Value) -> Team {
+    let link = get_field(get_field(row, "metadata"), "openchamber")
+    let kind = text(link, "kind")
+    let remote = get_field(link, "remoteOwner")
+    let pool = text(link, "poolId")
+    if kind == "workflow-agent" && !clean(pool).is_empty() {
+        // A placed worker belongs to the squad of the paired computer.
+        if !remote.is_null() {
+            let hub = remote.as_str() ?? text(remote, "hub")
+            return Team { owner: if hub.is_empty() { "" } else { pool }, hub, worker: true }
+        }
+        return Team { owner: text(link, "parentID"), worker: true }
+    }
+    if kind != "operator-child" { return Team {} }
+    let authority = text(link, "authority")
+    if remote.is_object() && !text(remote, "hub").is_empty() && !text(remote, "sessionId").is_empty() {
+        return Team { owner: text(remote, "sessionId"), hub: text(remote, "hub"), authority }
+    }
+    let owner = text(link, "parentID")
+    if owner.is_empty() { return Team {} }
+    Team { owner, authority }
+}
+
+priv fn rules_entry(rules: str) -> Entry { Entry { key: "openchamber.team-rules", value: clean(rules) } }
+
+priv fn authority_entry(authority: str) -> Entry {
+    Entry { key: "openchamber.authority", value: if authority.is_empty() { "" } else { "You decide: $authority" } }
+}
+
+/// The entries a sync sets. An empty value removes the entry, an absent key
+/// keeps it. `rules` is `.None` when the owner's file could not be read.
+/// A worker's authority changes with each task, so only its dispatch sets it.
+pub fn Team.entries(team: Team, rules: Option<str>) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    if !team.worker { out.push(authority_entry(team.authority)) }
+    if team.owner.is_empty() && !team.worker { out.push(rules_entry("")) }
+    else if team.hub.is_empty() && rules is .Some(value) { out.push(rules_entry(value)) }
+    out
+}
+
+/// What an owner sends with a task or after editing its file. The caller has
+/// checked that this owner leads the session.
+pub fn Team.update(team: Team, rules: Option<str>, authority: Option<str>) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    if rules is .Some(value) { out.push(rules_entry(value)) }
+    if team.worker && authority is .Some(value) { out.push(authority_entry(value)) }
+    out
+}
+
+/// Compare with the full list of the session. Other keys are left alone.
+pub fn team_writes(entries: Vec<Entry>, held: Vec<Entry>) -> Vec<Write> {
+    let changes: Vec<Write> = []
+    for entry in entries {
+        if entry.key == "openchamber.team-rules" || entry.key == "openchamber.authority" {
+            entry_change(mut changes, entry.key[12..entry.key.len()], .Some(entry.value.clone()), held)
+        }
+    }
+    changes
+}

@@ -1,0 +1,86 @@
+namespace wfhost
+
+priv fn increment_value(first: str) -> str fails { Failure } {
+    let n = numeric(first) ?? return "NaN"
+    if n != n { return "NaN" }
+    js_number(n+1.0)?
+}
+
+// Keep iterator state in the existing checkpoint maps. A colon cannot occur
+// in an identifier, and occurrence keys always begin with a host operation.
+priv fn iterable(raw: str) -> Vec<str> fails { Failure } {
+    let values: Vec<str> = []
+    let limit = "Workflow iterable limit exceeded"
+    let source = std.json.Value.parse(raw) ?? std.json.Value.Null
+    if source.is_array() {
+        if source.len() > 256 { fail .Reject(move limit) }
+        for i in 0..source.len() {
+            values.push(element(source.at(i) ?? fail .Channel))
+        }
+    } else if source is .Str(s) {
+        let i: u64 = 0
+        while i < s.len() {
+            if values.len() == 256 { fail .Reject(move limit) }
+            let end = i+width(s.byte(i))
+            values.push(q(s[i..end]))
+            i = end
+        }
+    } else {
+        let kind = if raw == "" { "undefined" } else if raw == "null" { "null" }
+            else if source.is_object() { "a data object" }
+            else if source is .Bool(_) { "a boolean" } else { "a number" }
+        fail .Reject("TypeError: for...of requires an iterable value, received $kind.")
+    }
+    move values
+}
+
+// Evaluate the source once per entry. Consume each encoded element once,
+// including across parks. The empty string is not a JSON encoding.
+priv fn next_element(mut state: Continuation, args: std.json.Value, mut remaining: u64) -> str needs { Nesting, std.sys.Clock } fails { Failure } {
+    let key = ":for:${state.pc}"
+    let position = state.counts.get(key) ?? 0
+    if position == 0 {
+        let source = args.at(0) ?? fail .Channel
+        let keys = text(source,"kind") == "indices"
+        let node = if keys { field(source,"array") } else { move source }
+        let raw = eval_value(node,state,mut remaining,true)?
+        let items = if raw.starts_with(":array:") { local_items(raw)? } else { iterable(raw)? }
+        if items.len() > 256 { fail .Reject("Workflow iterable limit exceeded") }
+        for i in 0..items.len() {
+            let value = if keys { q("$i") } else { items[i].clone() }
+            state.locals.insert("$key:$i",move value)
+        }
+    }
+    let .Some(value) = state.locals.remove("$key:$position") else {
+        let _ = state.counts.remove(key)
+        return ""
+    }
+    enter_iteration(mut state)?
+    state.counts.insert(move key,position+1)
+    // The empty string signals exhaustion, not a yielded undefined element.
+    if value == "" { ":undefined" } else { move value }
+}
+
+priv fn discard_iterator(mut state: Continuation, pc: u64, item: std.json.Value) {
+    let key = ":for:$pc"
+    let _ = state.locals.remove(text(item,"bind"))
+    let .Some(pos) = state.counts.remove(key) else { return }
+    for n in pos..256 {
+        if state.locals.remove("$key:$n").is_none() { break }
+    }
+}
+
+priv fn enter_iteration(mut state: Continuation) fails { Failure } {
+    let total = state.counts.get(":iterations") ?? 0
+    if total >= 4096 { fail .Reject("Workflow iteration budget exceeded") }
+    state.counts.insert(":iterations",total+1)
+}
+
+priv fn loop_header(op: str) -> bool { op == "forOf" || op == "while" }
+
+priv fn has_loop(body: std.json.Value) -> bool fails { Failure } {
+    for i in 0..body.len() {
+        if loop_header(text(body.at(i) ?? fail .Channel,"op")) { return true }
+    }
+    false
+}

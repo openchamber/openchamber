@@ -1,0 +1,204 @@
+namespace wfhost
+
+// Existing format 5 imports retain their stricter ownership rules.
+priv fn pipeline_requires_legacy(native: std.json.Value) -> bool {
+    let body = field(native,"body")
+    let question = false
+    let ordered_replay = true
+    for i in 0..body.len() {
+        let item = body.at(i) ?? continue
+        if text(item,"bind").starts_with(":operand") { return true }
+        let op = text(item,"op")
+        if op == "ask" { question = true }
+        if op != "pipeline" { continue }
+        let stages = field(item,"args")
+        let workers: u64 = 0
+        for j in 0..stages.len() {
+            let stage = text(stages.at(j) ?? continue,"op")
+            if stage == "ask" { return true }
+            if stage == "reply" { ordered_replay = false }
+            if stage == "agent" { workers += 1 }
+        }
+        if workers > 1 { ordered_replay = false }
+    }
+    question && !ordered_replay
+}
+
+// Each lane owns its own stage cursor. The host revisits unresolved calls
+// in dispatch order, which can differ from both item order and answer order.
+@derive(std.Json)
+priv struct Pipeline {
+    original: Vec<str>
+    stages: Vec<u64>
+    slots: Vec<BatchSlot>
+    waiting: Vec<u64>
+}
+
+priv fn pipeline_start(state: Continuation, item: std.json.Value, mut remaining: u64) -> Pipeline needs { Nesting, std.sys.Clock } fails { Failure } {
+    let raw = expr(field(item,"source"),state,mut remaining)?
+    let source = std.json.Value.parse(raw) ?? std.json.Value.Null
+    if !source.is_array() { fail .Reject("TypeError: pipeline(items, ...stages) takes a list") }
+    if source.len() > 4096 { fail .Reject("RangeError: parallel() takes at most 4096 tasks") }
+    if source.len() > 1024 { fail .Reject("Workflow parallel task budget exceeded") }
+    let batch = Pipeline { original:[], stages:[], slots:[], waiting:[] }
+    for i in 0..source.len() {
+        let value = element(source.at(i) ?? fail .Channel)
+        batch.original.push(value.clone())
+        batch.stages.push(0)
+        batch.slots.push(BatchSlot { result:move value })
+        batch.waiting.push(i)
+    }
+    move batch
+}
+
+// More than one call per lane, so answers can change the order of calls.
+priv fn several_calls(item: std.json.Value) -> bool {
+    let stages = field(item,"args")
+    let calls: u64 = 0
+    for i in 0..stages.len() {
+        if text(stages.at(i) ?? continue,"op") != "value" { calls += 1 }
+    }
+    calls > 1
+}
+
+priv fn racing_calls(body: std.json.Value) -> bool {
+    for i in 0..body.len() {
+        let item = body.at(i) ?? continue
+        if text(item,"op") == "pipeline" && several_calls(item) { return true }
+    }
+    false
+}
+
+// A native run numbers the calls of a lane as its answers arrive. A replay has
+// every answer at once, so the engine numbers them by stage, then by lane. The
+// place of a call is stage*4096+lane. ":lane:ID" keeps it until the join.
+// Returns the recorded ID behind each engine ID that differs.
+priv fn lane_order(state: Continuation) -> Map<u64,u64> fails { Failure } {
+    let ids: Vec<u64> = []
+    let places: Vec<u64> = []
+    let owner: Map<u64,u64> = Map.new()
+    for key in state.counts.keys_view() {
+        if !key.starts_with(":lane:") { continue }
+        let id = std.num.parse_u64(key[6..key.len()]) ?? fail .Channel
+        let place = state.counts.get(key) ?? fail .Channel
+        ids.push(id)
+        places.push(place)
+        owner.insert(place,id)
+    }
+    ids.sort()
+    places.sort()
+    let moved: Map<u64,u64> = Map.new()
+    for i in 0..ids.len() {
+        let id = owner.get(places[i]) ?? fail .Channel
+        if id != ids[i] { moved.insert(ids[i],id) }
+    }
+    move moved
+}
+
+priv fn close_lanes(mut state: Continuation) fails { Failure } {
+    let moved = lane_order(state)?
+    let counts: Map<str,u64> = Map.new()
+    for key in state.counts.keys_view() {
+        if !key.starts_with(":lane:") { counts.insert(key.clone(),state.counts.get(key) ?? fail .Channel) }
+    }
+    for id in moved.keys_view() { counts.insert(":swap:$id",moved.get(id) ?? fail .Channel) }
+    state.counts = move counts
+}
+
+// The recorded ID behind each ID that a replay of this pause will use. Reject
+// if an older VM started the run and nothing recorded the lanes.
+priv fn replay_order(state: Continuation, body: std.json.Value) -> Map<u64,u64> fails { Failure } {
+    if racing_calls(body) && !state.counts.contains(":lanes") { fail .Reject("Workflow lane order is unknown") }
+    let moved = lane_order(state)?
+    for key in state.counts.keys_view() {
+        if key.starts_with(":swap:") {
+            moved.insert(std.num.parse_u64(key[6..key.len()]) ?? fail .Channel,state.counts.get(key) ?? fail .Channel)
+        }
+    }
+    move moved
+}
+
+priv fn run_stage(mut state: Continuation, stage: std.json.Value, id: str, previous: str,
+    original: str, i: u64, mut remaining: u64) -> BatchSlot needs { Nesting, std.sys.Clock } fails { Failure } {
+    let param = text(stage,"param")
+    let input = text(stage,"original")
+    let index = text(stage,"index")
+    state.locals.insert(param.clone(),previous.clone())
+    if input != "" { state.locals.insert(input.clone(),original.clone()) }
+    if index != "" { state.locals.insert(index.clone(),"$i") }
+    let row = try {
+        bind_item_parts(mut state,stage,mut remaining)?
+        if text(stage,"op") == "value" {
+            let node = field(stage,"args").at(0) ?? fail .Channel
+            BatchSlot { result:expr(node,state,mut remaining)? }
+        } else { task_request(mut state,stage,id,mut remaining)? }
+    } catch {
+        Failure.Channel => fail .Channel,
+        Failure.Reject(reason) => { check_detail(state,reason)?; rejected_task(reason)? },
+    }
+    let _ = state.locals.remove(param)
+    drop_item_parts(mut state,stage)
+    if input != "" { let _ = state.locals.remove(input) }
+    if index != "" { let _ = state.locals.remove(index) }
+    move row
+}
+
+priv fn pipeline_batch(mut state: Continuation, item: std.json.Value, id: str, answers: Map<str,str>,
+    mut changes: Vec<str>, mut remaining: u64) -> str needs { Nesting, std.sys.Clock } fails { Failure } {
+    let stages = field(item,"args")
+    let batch = if state.pending == "" { pipeline_start(state,item,mut remaining)? }
+        else { std.json.decode<Pipeline>(state.pending) ?? fail .Channel }
+    let ready: Vec<u64> = []
+    let pending: Vec<u64> = []
+    let calls: Vec<str> = []
+    let track = state.counts.contains(":lanes") && several_calls(item)
+    for i in batch.waiting {
+        if i >= batch.slots.len() || i >= batch.stages.len() || i >= batch.original.len() { fail .Channel }
+        if state.pending == "" { ready.push(i); continue }
+        let row = answer_task(batch.slots[i].request,answers)?
+        if row.request != "" {
+            pending.push(i)
+            calls.push(row.request.clone())
+        } else if row.failure == "" && row.result != "null" && batch.stages[i] < stages.len() {
+            ready.push(i)
+        }
+        batch.slots[i] = move row
+    }
+    // The sealed host drains local stages after each resumed call before
+    // settling another call. Newly issued calls with cached answers instead
+    // resume after all their peers have had a chance to dispatch.
+    while !ready.is_empty() {
+        let next: Vec<u64> = []
+        for i in ready {
+            let row = batch.slots[i].clone()
+            loop {
+                let stage = stages.at(batch.stages[i]) ?? fail .Channel
+                batch.stages[i] += 1
+                row = run_stage(mut state,stage,id,row.result,batch.original[i],i,mut remaining)?
+                if row.request != "" || row.result == "" || row.result == "null" || batch.stages[i] == stages.len() {
+                    break
+                }
+            }
+            if row.request != "" {
+                if track { state.counts.insert(":lane:${state.seq-1}",(batch.stages[i]-1)*4096+i) }
+                row = answer_task(row.request,answers)?
+            }
+            if row.request != "" {
+                pending.push(i)
+                calls.push(row.request.clone())
+            } else if row.failure == "" && row.result != "" && row.result != "null" && batch.stages[i] < stages.len() {
+                next.push(i)
+            }
+            batch.slots[i] = move row
+        }
+        ready = move next
+    }
+    if !calls.is_empty() {
+        batch.waiting = move pending
+        state.pending = std.json.encode(batch)
+        return list(calls)
+    }
+    state.pending = ""
+    if track { close_lanes(mut state)? }
+    join_tasks(mut state,batch.slots,mut changes)
+}

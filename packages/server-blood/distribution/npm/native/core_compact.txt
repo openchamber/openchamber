@@ -1,0 +1,1 @@
+core.compactAgent core_compact_agent call

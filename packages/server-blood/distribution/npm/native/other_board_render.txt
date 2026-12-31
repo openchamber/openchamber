@@ -1,0 +1,4 @@
+board.list board_list call
+board.render board_render call
+board.listText board_list_text call
+board.itemText board_item_text call

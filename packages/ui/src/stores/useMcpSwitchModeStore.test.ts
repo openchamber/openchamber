@@ -71,7 +71,7 @@ const readSettings = async (load: () => Promise<SettingsPayload>): Promise<void>
 const switchOn = async (): Promise<'config' | 'temporary'> => {
   const before = { configWrites, connects };
   await useMcpStore.getState().setEnabled('lab', true, DIRECTORY);
-  expect(configWrites - before.configWrites + connects - before.connects).toBe(1);
+  expect(connects - before.connects).toBe(1);
   return configWrites > before.configWrites ? 'config' : 'temporary';
 };
 

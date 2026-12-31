@@ -1,0 +1,211 @@
+namespace ocsquad
+
+priv fn record_output(mut a: std.json.Value, job: str, at: u64) -> bool {
+    if job == "" || !has(a,"waitSince") || has(a,"report") || has(a,"delivered") || has(a,"resolution") ||
+        has(a,"lastOutputAt") && num(a,"lastOutputAt") >= at { return false }
+    let ids = strings(latest_entry(a,"updates"),"waitingOn")
+    if !ids.is_empty() && !ids.contains(job) { return false }
+    put(mut a,"lastOutputAt",at)
+    true
+}
+
+test "late output from a previous job cannot refresh a replacement wait" {
+    let a = json(r#"{"waitSince":1,"updates":[{"waitingOn":["job_a"]},{"waitingOn":["job_b"]}]}"#)
+    assert(!record_output(mut a,"job_a",10))
+    assert(record_output(mut a,"job_b",11))
+    assert(!record_output(mut a,"job_b",10) && num(a,"lastOutputAt") == 11)
+    put(mut a,"report",obj())
+    assert(!record_output(mut a,"job_b",20))
+}
+
+priv fn parked(a: std.json.Value) -> bool { flag(a,"parked") && !has(a,"report") }
+
+priv fn member_working(a: std.json.Value) -> bool {
+    flag(a,"admitted") && !has(a,"delivered") && !has(a,"providerStall") && !parked(a) &&
+        (!has(a,"idleSince") || flag(a,"jobRunning"))
+}
+
+priv fn observe_member(mut a: std.json.Value, activity: str, now: u64) -> bool {
+    let active = activity == "active"
+    let job = activity == "job"
+    if !active && !job && activity != "idle" { return false }
+    if has(a,"idleSince") != active && flag(a,"jobRunning") == job { return false }
+    if active { a = omit(a,"idleSince") }
+    else if !has(a,"idleSince") { put(mut a,"idleSince",now) }
+    put(mut a,"jobRunning",job)
+    true
+}
+
+priv fn all_parked(p: std.json.Value) -> bool {
+    let open = false
+    for t in member_tasks(p) {
+        if !has(t,"attempt") && !has(t,"question") && !"queued blocked".split(" ").contains(text(t,"state")) { continue }
+        open = true
+        if !parked(get(t,"attempt")) { return false }
+    }
+    open
+}
+
+priv fn parked_lines(p: std.json.Value, now: u64) -> str {
+    let lines: Vec<str> = []
+    for t in member_tasks(p) {
+        let a = get(t,"attempt")
+        if !parked(a) { continue }
+        let since = num(a,"waitSince")
+        let age = if now == 0 { "$since" } else { "${(std.num.max(now,since)-since)/60000} min" }
+        let title = if has(t,"title") { text(t,"title") } else { text(t,"brief") }
+        lines.push("\"$title\" (${text(t,"key")}), $age: ${text(latest_entry(a,"updates"),"summary")}")
+    }
+    std.text.join(lines,"\n")
+}
+
+priv fn peer_wait(p: std.json.Value, key: str, ids: Vec<str>) -> bool {
+    for id in ids {
+        let name = trimmed(id)
+        if name == key || name == "coordinator" || task(p,name).is_null() { return false }
+    }
+    true
+}
+
+// Follow only unsatisfied edges. A queued peer may itself need the reporter
+// through a verifier, or through a chain of parked members.
+priv fn cyclic_wait(p: std.json.Value, key: str, target: str) -> bool {
+    let todo: Vec<str> = [target.clone()]
+    let seen: Vec<str> = []
+    while !todo.is_empty() {
+        let name = todo.pop() ?? break
+        if name == key { return true }
+        if seen.contains(name) { continue }
+        seen.push(name.clone())
+        let t = task(p,name)
+        let a = get(t,"attempt")
+        if parked(a) {
+            for other in strings(latest_entry(a,"updates"),"waitingOn") { todo.push(other.clone()) }
+        } else if text(t,"state") == "queued" {
+            for dep in dependencies(p,t) { if !met(p,t,dep) { todo.push(dep.clone()) } }
+        }
+    }
+    false
+}
+
+// A peer result uses the same durable delivery path as a direct message.
+// The update number distinguishes successive waits for the same peer.
+priv fn member_result(p: std.json.Value, t: std.json.Value) -> std.json.Value {
+    let a = get(t,"attempt")
+    if !parked(a) { return .Null }
+    let ids = strings(latest_entry(a,"updates"),"waitingOn")
+    if ids.is_empty() { return .Null }
+    for other in items(p,"tasks") {
+        if !ids.contains(text(other,"key")) || !"done cancelled".split(" ").contains(text(other,"state")) { continue }
+        let result = pick(other,"key title state outcome summary")
+        if !has(result,"summary") && has(other,"reason") { put(mut result,"summary",text(other,"reason")) }
+        let full = merge(result,pick(other,"evidence findings artifacts")).encode()
+        let updates = get(a,"updates").len()
+        let digest = std.enc.hex_32(std.crypto.sha256("${text(a,"fence")}:message:result:$updates"))
+        let out = ticket(p,t)
+        put(mut out,"id","msg_${digest[0..40]}")
+        put(mut out,"kind","message")
+        put(mut out,"updates",updates)
+        put(mut out,"text",if units(full) <= 64000 { full.clone() } else { result.encode() })
+        return out
+    }
+    .Null
+}
+
+priv fn unpark(mut p: std.json.Value, mut t: std.json.Value, delivery: std.json.Value) {
+    let a = get(t,"attempt")
+    if !parked(a) || get(a,"updates").len() != num(delivery,"updates") { return }
+    a = omit(a,"waitSince idleSince")
+    put(mut a,"parked",false)
+    put(mut t,"attempt",a)
+    save_task(mut p,t)
+}
+
+pub fn member_wait_error(jobs: std.json.Value, body: std.json.Value) -> str {
+    if strings(body,"waitingOn").is_empty() { return "" }
+    if !jobs.is_array() { return "Cannot check background jobs right now. Retry the report." }
+    let invalid = "Name a teammate's task or a running background job of this session. Omit waitingOn to wait for a message."
+    let ids: Vec<str> = []
+    for i in 0..jobs.len() {
+        let job = jobs.at(i) ?? .Null
+        for field in ["id","childSessionID"] {
+            let id = text(job,field)
+            if id != "" { ids.push(move id) }
+        }
+    }
+    if ids.is_empty() { return invalid }
+    for id in strings(body,"waitingOn") { if !ids.contains(trimmed(id)) { return invalid } }
+    ""
+}
+
+test "a member may wait for its own running job or child but not for unrelated work" {
+    let jobs = json(r#"[{"id":"job_a","childSessionID":"ses_child"}]"#)
+    assert(member_wait_error(jobs,obj()) == "")
+    assert(member_wait_error(jobs,json(r#"{"waitingOn":["job_a","ses_child"]}"#)) == "")
+    assert(member_wait_error(jobs,json(r#"{"waitingOn":["job_a","job_other"]}"#)) != "")
+    assert(member_wait_error(json("[]"),obj()) == "")
+    assert(member_wait_error(.Null,json(r#"{"waitingOn":["job_a"]}"#)).contains("Retry"))
+}
+
+// A queued task can still be waiting for its verifier. Only reject a wait
+// when no remaining decision or verification can satisfy that dependency.
+priv fn impossible_dependency(p: std.json.Value) -> str {
+    impossible_dependencies(p).get(0) ?? ""
+}
+
+priv fn impossible_dependencies(p: std.json.Value) -> Vec<str> {
+    let problems: Vec<str> = []
+    for t in items(p,"tasks") {
+        if text(t,"state") != "queued" || has(t,"replyTo") { continue }
+        for key in dependencies(p,t) {
+            let dep = task(p,key)
+            let state = text(dep,"state")
+            if !dep.is_null() && state != "cancelled" {
+                if state != "done" || has(dep,"question") || met(p,t,key) { continue }
+                let verifier = verifier_of(p,key)
+                if !has(dep,"closed") && !verifier.is_null() && (text(verifier,"state") != "done" || has(verifier,"question")) { continue }
+            }
+            let why = if has(dep,"closed") { "closed" } else if state == "done" { "finished without the required result" }
+                else if dep.is_null() { "missing" } else { state }
+            let name = text(t,"key")
+            problems.push("$name cannot start because $key is $why; re-plan or cancel $name.")
+        }
+    }
+    problems
+}
+
+priv fn manager_wait_error(p: std.json.Value, body: std.json.Value) -> str {
+    let problem = impossible_dependency(p)
+    if problem != "" { return problem }
+    let open: Vec<str> = []
+    let id = shown(text(p,"poolId"))
+    for t in member_tasks(p) {
+        if !has(t,"attempt") && text(t,"state") != "queued" { continue }
+        let key = text(t,"key")
+        open.push(key.clone())
+        open.push("$id/$key")
+        let session = text(get(t,"attempt"),"sessionId")
+        if session != "" { open.push(session.clone()) }
+    }
+    let invalid = "waitingOn needs an active or queued member task key from this squad, squad_…/key or its current session ID (ses_…). Omit it for all open work. If none remains, submit the result or resolve pending decisions."
+    if open.is_empty() { return invalid }
+    for key in strings(body,"waitingOn") { if !open.contains(trimmed(key)) { return invalid } }
+    ""
+}
+
+test "coordinator waits only on open members and refuses impossible dependencies" {
+    let p = json(r#"{"poolId":"pool_one","requests":[],"tasks":[{"key":"coordinator","attempt":{"sessionId":"ses_c"}},{"key":"work","state":"running","attempt":{"sessionId":"ses_a"}},{"key":"next","state":"queued"},{"key":"prev","state":"cancelled"}]}"#)
+    assert(manager_wait_error(p,obj()) == "")
+    assert(manager_wait_error(p,json(r#"{"waitingOn":["work","squad_one/next","ses_a"]}"#)) == "")
+    for key in ["squad_two/work","prev","ses_c","coordinator"] {
+        let body = obj()
+        append(mut body,"waitingOn",val(key))
+        assert(manager_wait_error(p,body) != "")
+    }
+    let next = task(p,"next")
+    append(mut next,"dependsOn",val("prev"))
+    save_task(mut p,next)
+    assert(manager_wait_error(p,obj()).contains("prev is cancelled"))
+    put(mut p,"tasks",json(r#"[{"key":"coordinator","attempt":{}},{"key":"reply","replyTo":"prev","state":"queued"}]"#))
+    assert(manager_wait_error(p,obj()) != "")
+}

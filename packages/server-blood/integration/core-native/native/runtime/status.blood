@@ -1,0 +1,240 @@
+namespace core.runtime
+
+// The supervisor creates this dedicated seqpacket pair before forking either
+// child. No listener, discovery, bearer or session command participates.
+priv const STATUS_FD: i32 = 9
+priv const PACKET: u64 = 512
+priv const BODY_LIMIT: u64 = 122880
+
+pub extern service Host {
+    fn digest(mut out: [u8]) = "oc_runtime_digest"
+    fn peer(fd: i32) -> i32 = "oc_runtime_peer"
+    fn parent() -> i32 = "oc_runtime_parent"
+    fn pid() -> i32 = "oc_runtime_pid"
+    fn profile(path: [u8], mut id: [u64]) -> i32 = "oc_runtime_profile"
+    fn send(fd: i32, packet: [u8]) -> i32 = "oc_runtime_send"
+    fn close(fd: i32) = "oc_runtime_close"
+    fn filter(path: [u8], mut error: [u8]) -> i32 = "oc_runtime_filter"
+}
+
+// One per process. `reading` is the revocable sign-in lease: only the status
+// loop sets it, and only while the supervisor's first consent is current.
+priv struct Status {
+    profile: str
+    supervisor: i32
+    dev: u64
+    ino: u64
+    owner: str
+    prefix: str
+    serial: u64
+    reading: bool
+}
+
+priv fn pin(profile: str, mut id: [u64]) -> i32 needs { Host } {
+    Host.profile(std.bytes.of_str("$profile\0"), mut id)
+}
+
+/// Checks fd 9 and returns the state to pass to status_serve.
+pub fn status_channel(env: u64, profile: str, database: str, instance: str, generation: str) -> u64
+    needs { core.napi.Napi, Host } fails { core.napi.Thrown } {
+    let supervisor = Host.peer(STATUS_FD)
+    if supervisor == 0 || !instance.starts_with("${Host.pid()}-") || database != "$profile/runtime.db" {
+        core.napi.js_raise(env, "Error", "Invalid paired status channel")?
+    }
+    let id: Vec<u64> = [0, 0]
+    if pin(profile, mut id.items.slice_mut(0, 2)) == 0 {
+        // Reports the original system error.
+        let fs = core.napi.js_builtin(env, "node:fs")?
+        let _ = core.napi.js_method(env, fs, "lstatSync", [core.napi.js_text(env, profile)?])?
+        core.napi.js_raise(env, "Error", "Invalid paired status channel")?
+    }
+    std.hot.box_new(Status {
+        profile: profile.clone(), supervisor, dev: id[0], ino: id[1],
+        owner: "$generation:$instance", prefix: "", serial: 0, reading: false,
+    })
+}
+
+priv fn live(raw: u64) -> bool needs { Host } {
+    let state = std.hot.box_take<Status>(raw)
+    let id: Vec<u64> = [0, 0]
+    let kind = pin(state.profile, mut id.items.slice_mut(0, 2))
+    let ok = Host.parent() == state.supervisor && kind == 2 && id[0] == state.dev && id[1] == state.ino
+    std.hot.box_put(raw, move state)
+    ok
+}
+
+priv fn reading(raw: u64) -> bool needs { Host } {
+    let state = std.hot.box_take<Status>(raw)
+    let active = state.reading
+    std.hot.box_put(raw, move state)
+    active && live(raw)
+}
+
+priv fn lease(raw: u64, active: bool) {
+    let state = std.hot.box_take<Status>(raw)
+    state.reading = active
+    std.hot.box_put(raw, move state)
+}
+
+priv fn ticket(raw: u64, advance: bool) -> str {
+    let state = std.hot.box_take<Status>(raw)
+    if advance { state.serial += 1 }
+    let text = "${state.prefix}${state.serial}"
+    std.hot.box_put(raw, move state)
+    text
+}
+
+// Everything below runs on the Core thread as Effect continuations. `me`
+// holds the JS handles they share. No JS code can reach it.
+priv fn raw_of(env: u64, me: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_u64(env, core.napi.js_get(env, me, "state")?)? ?? 0
+}
+
+priv fn fx(env: u64, me: u64, name: str, args: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_method(env, core.napi.js_get(env, me, "effect")?, name, args)?
+}
+
+priv fn nothing(env: u64, me: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_get(env, core.napi.js_get(env, me, "effect")?, "void")?
+}
+
+/// Runs in the caller's scope until the supervisor closes fd 9 or breaks the
+/// protocol. Every outcome revokes the lease and shuts the channel down.
+pub fn status_serve(env: u64, raw: u64, epoch: u64) -> u64
+    needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let state = std.hot.box_take<Status>(raw)
+    state.prefix = "${state.owner}:$epoch:${state.dev}:${state.ino}:"
+    std.hot.box_put(raw, move state)
+    let me = shared(env)?
+    core.napi.js_set(env, me, "state", core.napi.js_bigint(env, raw)?)?
+    core.napi.js_set(env, me, "table", opencode(env, "credential/sql", "CredentialTable")?)?
+    core.napi.js_set(env, me, "sql", module(env, "drizzle-orm/index.js", "sql")?)?
+    let service = core.napi.js_get(env, opencode(env, "database/database", "Database")?, "Service")?
+    let served = fx(env, me, "flatMap", [service, later(env, me, "open")?])?
+    let quiet = fx(env, me, "catchCause", [served, later(env, me, "ignore")?])?
+    let last = fx(env, me, "sync", [later(env, me, "finish")?])?
+    fx(env, me, "ensuring", [quiet, last])?
+}
+
+// { db } => wait for the reader, then for the first request. Opening cannot be
+// interrupted, so finish always sees the reader it has to stop.
+priv fn open(env: u64, me: u64, value: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    core.napi.js_set(env, me, "db", core.napi.js_get(env, value, "db")?)?
+    let reader = fx(env, me, "tryPromise", [later(env, me, "watch")?])?
+    let kept = fx(env, me, "flatMap", [reader, later(env, me, "watching")?])?
+    fx(env, me, "flatMap", [fx(env, me, "uninterruptible", [kept])?, later(env, me, "first")?])?
+}
+
+// One waiter thread of its own. fs.read would occupy a file worker that Core
+// needs for loading providers.
+priv fn watch(env: u64, me: u64) -> u64
+    needs { core.napi.Napi, core.wire.Wake, core.prompt.Callbacks } fails { core.napi.Thrown } {
+    core.prompt.reader_open(env, STATUS_FD, "Status channel closed")?
+}
+
+priv fn watching(env: u64, me: u64, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_set(env, me, "reader", value)?
+    nothing(env, me)?
+}
+
+priv fn first(env: u64, me: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    receive(env, me, "request")?
+}
+
+priv fn ignore(env: u64, me: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    nothing(env, me)?
+}
+
+priv fn finish(env: u64, me: u64) -> u64 needs { core.napi.Napi, Host, std.os.Libc } fails { core.napi.Thrown } {
+    lease(raw_of(env, me)?, false)
+    Host.close(STATUS_FD)
+    let reader = core.napi.js_get(env, me, "reader")?
+    if core.napi.js_type(env, reader)? != .Undefined { core.prompt.reader_stop(env, reader, false)? }
+    0
+}
+
+priv fn receive(env: u64, me: u64, next: str) -> u64
+    needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let ready = fx(env, me, "tryPromise", [later(env, me, "ready")?])?
+    fx(env, me, "flatMap", [ready, later(env, me, next)?])?
+}
+
+priv fn ready(env: u64, me: u64) -> u64
+    needs { core.napi.Napi, core.prompt.Callbacks } fails { core.napi.Thrown } {
+    core.prompt.reader_ready(env, core.napi.js_get(env, me, "reader")?)?
+}
+
+priv fn closed(env: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_raise(env, "Error", "Status channel closed")?
+}
+
+// The text of a complete packet. A full buffer may hide a truncated datagram.
+priv fn received(env: u64, ready: u64) -> str
+    needs { core.napi.Napi, core.wire.PromptPacket } fails { core.napi.Thrown } {
+    if !core.napi.js_is_true(env, ready)? { closed(env)? }
+    let packet = Vec.zeroed_u8(PACKET)
+    let n = core.prompt.reader_receive(STATUS_FD, mut packet.items.slice_mut(0, PACKET))
+    if n <= 0 || n.to_u64() >= PACKET { closed(env)? }
+    std.text.from_utf8_lossy(packet.view_of()[0..n.to_u64()])
+}
+
+// Sends one whole packet, then waits for the answer.
+priv fn exchange(env: u64, me: u64, text: str, next: str) -> u64
+    needs { core.napi.Napi, Host, Callbacks } fails { core.napi.Thrown } {
+    if Host.send(STATUS_FD, std.bytes.of_str(text)) != 1 { closed(env)? }
+    receive(env, me, next)?
+}
+
+priv fn request(env: u64, me: u64, value: u64) -> u64
+    needs { core.napi.Napi, core.wire.PromptPacket, Host, Callbacks } fails { core.napi.Thrown } {
+    let raw = raw_of(env, me)?
+    let text = received(env, value)?
+    let id = ticket(raw, true)
+    if text != "read $id" || !live(raw) { return nothing(env, me)? }
+    exchange(env, me, "before $id", "admit")?
+}
+
+priv fn admit(env: u64, me: u64, value: u64) -> u64
+    needs { core.napi.Napi, core.wire.PromptPacket, Host, Callbacks } fails { core.napi.Thrown } {
+    let raw = raw_of(env, me)?
+    let text = received(env, value)?
+    if text != "allow ${ticket(raw, false)}" || !live(raw) { return reply(env, me, core.napi.js_null(env))? }
+    lease(raw, true)
+    let rows = fx(env, me, "suspend", [later(env, me, "select")?])?
+    let safe = fx(env, me, "catchCause", [rows, later(env, me, "refuse")?])?
+    fx(env, me, "flatMap", [safe, later(env, me, "after")?])?
+}
+
+priv fn empty(env: u64, me: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    fx(env, me, "succeed", [core.napi.js_null(env)])?
+}
+
+priv fn refuse(env: u64, me: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    empty(env, me)?
+}
+
+// The native owner rechecks its pinned account, policy, inotify consent
+// generation and process lifetime before releasing any DTO.
+priv fn after(env: u64, me: u64, value: u64) -> u64 needs { core.napi.Napi, Host, Callbacks } fails { core.napi.Thrown } {
+    let raw = raw_of(env, me)?
+    core.napi.js_set(env, me, "dto", value)?
+    lease(raw, false)
+    exchange(env, me, "after ${ticket(raw, false)}", "release")?
+}
+
+priv fn release(env: u64, me: u64, value: u64) -> u64
+    needs { core.napi.Napi, core.wire.PromptPacket, Host, Callbacks } fails { core.napi.Thrown } {
+    let raw = raw_of(env, me)?
+    let text = received(env, value)?
+    let dto = core.napi.js_get(env, me, "dto")?
+    core.napi.js_set(env, me, "dto", core.napi.js_null(env))?
+    if text != "allow ${ticket(raw, false)}" || !live(raw) { dto = core.napi.js_null(env) }
+    reply(env, me, dto)?
+}
+
+priv fn reply(env: u64, me: u64, dto: u64) -> u64 needs { core.napi.Napi, Host, Callbacks } fails { core.napi.Thrown } {
+    let id = ticket(raw_of(env, me)?, false)
+    let body = core.napi.js_str(env, core.napi.js_method(env, core.napi.js_global(env, "JSON")?, "stringify", [dto])?)?
+    if body.len() > BODY_LIMIT { body = "null" }
+    exchange(env, me, "result $id\n$body", "request")?
+}

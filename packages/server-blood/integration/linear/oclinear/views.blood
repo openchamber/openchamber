@@ -1,0 +1,185 @@
+namespace oclinear
+
+priv fn category(kind: str) -> str {
+    match kind {
+        "triage" => "triage",
+        "backlog" => "backlog",
+        "unstarted" => "todo",
+        "started" => "in-progress",
+        "completed" => "done",
+        "canceled" => "canceled",
+        "duplicate" => "canceled",
+        _ => "",
+    }
+}
+
+priv fn person(v: std.json.Value, generic: bool, author: bool) -> std.json.Value {
+    let name = text(v,"name")
+    let display = text(v,"displayName")
+    let avatar = text(v,"avatarUrl")
+    if name == "" && display == "" && (author || avatar == "") { return .Null }
+    let out = std.json.object()
+    out.push("name",nullable(if generic { fallback(name,display) } else { name }))
+    if !generic { out.push("displayName",nullable(display)) }
+    out.push("avatarUrl",nullable(avatar))
+    out.finish()
+}
+
+priv fn team(v: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    for k in ["id","key","name"] {
+        let value = text(v,k)
+        if value == "" { return .Null }
+        out.push(k,.Str(value))
+    }
+    out.finish()
+}
+
+priv fn render_state(v: std.json.Value, generic: bool) -> std.json.Value {
+    let id = text(v,"id")
+    let name = text(v,"name")
+    let kind = text(v,"type")
+    if id == "" && name == "" && kind == "" { return .Null }
+    let out = std.json.object()
+    out.push("id",nullable(id))
+    out.push("name",if generic { .Str(name) } else { nullable(name) })
+    if generic { out.push("category",nullable(category(kind))) }
+    else { out.push("type",nullable(kind)) }
+    out.finish()
+}
+
+priv fn related(v: std.json.Value, generic: bool) -> std.json.Value {
+    let out = std.json.object()
+    if generic { out.push("provider",.Str("linear")) }
+    for k in ["id","identifier","title","url"] {
+        let value = text(v,k)
+        if value == "" { return .Null }
+        out.push(k,.Str(value))
+    }
+    out.push("state",render_state(field(v,"state"),generic))
+    out.push("assignee",person(field(v,"assignee"),generic,false))
+    out.push(if generic { "container" } else { "team" },team(field(v,"team")))
+    let rank = field(v,"priority").as_f64() ?? -1.0
+    let priority: std.json.Value = .Null
+    if rank >= 0.0 && rank <= 4.0 && rank.to_u64().to_f64() == rank {
+        priority = if generic { .Str(priorities()[rank.to_u64()].clone()) } else { number(rank.to_u64()) }
+    }
+    out.push("priority",priority)
+    out.push("updatedAt",nullable(text(v,"updatedAt")))
+    out.finish()
+}
+
+priv fn color(value: str) -> std.json.Value {
+    let hex = std.text.ascii_lower_str(value)
+    if hex.starts_with("#") { hex = hex[1..hex.len()].clone() }
+    if hex.len() != 6 { return .Null }
+    for i in 0..6 { if !hex_digit(hex.byte(i)) { return .Null } }
+    .Str("#$hex")
+}
+
+priv fn labels(v: std.json.Value) -> std.json.Value {
+    let result: Vec<std.json.Value> = []
+    let source = if v.is_array() { rows(v) } else { nodes(v) }
+    for item in source {
+        let id = text(item,"id")
+        let name = text(item,"name")
+        if id == "" || name == "" { continue }
+        let out = std.json.object()
+        out.push("id",.Str(id))
+        out.push("name",.Str(name))
+        out.push("color",color(text(item,"color")))
+        result.push(out.finish())
+    }
+    list(result)
+}
+
+priv fn more(connection: std.json.Value) -> bool { flag(field(connection,"pageInfo"),"hasNextPage") }
+priv fn progress(connection: std.json.Value) -> std.json.Value {
+    let items = nodes(connection)
+    if items.is_empty() { return .Null }
+    let done: u64 = 0
+    for row in items {
+        let kind = category(text(field(row,"state"),"type"))
+        if kind == "done" || kind == "canceled" { done += 1 }
+    }
+    let out = std.json.object()
+    out.push("total",number(items.len()))
+    out.push("done",number(done))
+    out.push("more",.Bool(more(connection)))
+    out.finish()
+}
+
+priv fn comments(connection: std.json.Value, generic: bool) -> std.json.Value {
+    let result: Vec<std.json.Value> = []
+    for item in nodes(connection) {
+        let id = text(item,"id")
+        if id == "" { continue }
+        let out = std.json.object()
+        out.push("id",.Str(id))
+        out.push("body",.Str(field(item,"body").as_str() ?? ""))
+        out.push("createdAt",nullable(text(item,"createdAt")))
+        out.push(if generic { "author" } else { "user" },person(field(item,"user"),generic,true))
+        result.push(out.finish())
+    }
+    list(result)
+}
+
+priv fn render_issue(v: std.json.Value, generic: bool, detail: bool) -> std.json.Value {
+    let base = related(v,generic)
+    if base.is_null() { return .Null }
+    let out = std.json.object()
+    for k in keys_of(base) { out.push(k,field(base,k)) }
+    out.push("labels",labels(field(v,"labels")))
+    out.push("parent",related(field(v,"parent"),generic))
+    out.push(if generic { "progress" } else { "subIssueProgress" },progress(field(v,"children")))
+    if detail {
+        let description = field(v,"description")
+        out.push("description",if description.is_str() { description } else { .Null })
+        out.push("comments",comments(field(v,"comments"),generic))
+        let children = field(v,"subIssues")
+        let sorted = nodes(children)
+        sorted.sort_by { a, b =>
+            let x = field(a,"subIssueSortOrder").as_f64() ?? 0.0
+            let y = field(b,"subIssueSortOrder").as_f64() ?? 0.0
+            if x < y { .Less } else if x > y { .Greater } else { .Equal }
+        }
+        let result: Vec<std.json.Value> = []
+        for node in sorted {
+            let child = related(node,generic)
+            if !child.is_null() { result.push(child) }
+        }
+        out.push(if generic { "children" } else { "subIssues" },list(result))
+        out.push(if generic { "childrenMore" } else { "subIssuesMore" },.Bool(more(children)))
+    }
+    out.finish()
+}
+
+priv fn rank(v: std.json.Value) -> u64 {
+    let types: Vec<str> = ["triage","backlog","unstarted","started","completed","canceled"]
+    let kind = text(v,"type")
+    for i in 0..types.len() { if types[i] == kind { return i } }
+    99
+}
+priv fn workflow(mut s: State, input: std.json.Value, generic: bool, send: Request -> Response) -> Reply fails { Failure } {
+    let key = if generic { "containerId" } else { "teamId" }
+    let id = text(input,key)
+    if id == "" { fail .Invalid("$key is required") }
+    let workspace = s.active.clone()
+    let query = r"query TeamWorkflowStates($id: String!) { team(id: $id) { states(first: 50) { nodes { id name type position } } } }"
+    let data = request(mut s,workspace,query,one("id",.Str(id)),send)?
+    let sorted = nodes(field(field(data,"team"),"states"))
+    sorted.sort_by { a, b =>
+        let x = field(a,"position").as_f64() ?? 0.0
+        let y = field(b,"position").as_f64() ?? 0.0
+        if rank(a) != rank(b) { rank(a).cmp(rank(b)) }
+        else if x < y { .Less } else if x > y { .Greater }
+        else { std.text.ascii_lower_str(text(a,"name")).cmp(std.text.ascii_lower_str(text(b,"name"))) }
+    }
+    let result: Vec<std.json.Value> = []
+    for item in sorted {
+        if text(item,"id") == "" || text(item,"name") == "" { continue }
+        let position = field(item,"position")
+        result.push(put(render_state(item,generic),"position",if position.is_number() { position } else { number(0) }))
+    }
+    connected("states",list(result))
+}

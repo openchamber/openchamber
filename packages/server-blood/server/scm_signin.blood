@@ -1,0 +1,165 @@
+namespace server
+
+// Read-only listOAuthAccounts projection. The active pointer is an integrity
+// check only. Validate even rows excluded from the projection.
+priv fn scm_catalog_section(provider: str, instance: str, item: std.json.Value, version: u64,
+    mut output: Vec<std.json.Value>) -> bool {
+    let gh = provider == "github"
+    if !gh && !instance.starts_with("https://") { return false }
+    let host = if gh { instance.clone() } else { instance[8..instance.len()].clone() }
+    if host.is_empty() || host.len() > 253 || host != std.text.ascii_lower_str(host) { return false }
+    for part in host.split(".") {
+        if !scm_project_part(part) || part.contains("_") || part.len() > 63 ||
+            part.starts_with("-") || part.ends_with("-") { return false }
+    }
+    scm_credential_section(provider,instance,item,version,mut output)
+}
+
+// Callers validate the instance against their own origin policy first.
+priv fn scm_credential_section(provider: str, instance: str, item: std.json.Value, version: u64,
+    mut output: Vec<std.json.Value>) -> bool {
+    let gh = provider == "github"
+    if version == 2 && gh {
+        if item.len() != 3 { return false }
+    } else {
+        let disabled = (item.get("cliDisabled") ?? .Null).as_bool() ?? return false
+        let active = (item.get("cliActive") ?? .Null).as_bool() ?? return false
+        if disabled && active { return false }
+        let count: u64 = 4
+        if item.get_view("cliLogin").is_some() {
+            if !(item.get("cliLogin") ?? .Null).is_null() && !scm_project_part(field_text(item,"cliLogin")) { return false }
+            count += 1
+        }
+        if item.get_view("sshUrl").is_some() {
+            let ssh = field_text(item,"sshUrl")
+            if version != 5 || sl_ssh(ssh) != .Some(ssh.clone()) { return false }
+            count += 1
+        }
+        if item.len() != count { return false }
+    }
+    let selected = item.get("activeCredentialId") ?? return false
+    let rows = item.get("credentials") ?? return false
+    if !rows.is_array() { return false }
+    let ids = Set.new<str>()
+    let accounts = Set.new<str>()
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return false
+        let id = field_text(row,"credentialId")
+        let source = field_text(row,"source")
+        let status = field_text(row,"status")
+        if id.trim().is_empty() || !ids.insert(id) || fetch_revision(row).is_none() ||
+            (source != "oauth" && source != "pat") || (status != "valid" && status != "invalid") ||
+            (row.get("scope") ?? .Null).as_str().is_none() { return false }
+        let count: u64 = 8
+        if gh {
+            if field_text(row,"accessToken").trim().is_empty() || field_text(row,"tokenType").trim().is_empty() ||
+                (row.get("createdAt") ?? .Null).as_u64().is_none() { return false }
+            count += 2
+        } else {
+            if field_text(row,"token").trim().is_empty() { return false }
+            if row.get_view("refreshToken").is_some() {
+                if source != "oauth" || field_text(row,"refreshToken").trim().is_empty() { return false }
+                count += 1
+            }
+            if row.get_view("expiresAt").is_some() {
+                let expires = (row.get("expiresAt") ?? .Null).as_u64() ?? return false
+                if expires > 9007199254740991 { return false }
+                count += 1
+            }
+        }
+        if row.get_view("invalidReason").is_some() {
+            if status == "valid" || field_text(row,"invalidReason").trim().is_empty() { return false }
+            count += 1
+        }
+        let user = row.get("user") ?? return false
+        let fields: u64 = 2
+        for key in ["avatarUrl","name","email"] {
+            if user.get_view(key).is_none() { continue }
+            let value = user.get(key) ?? return false
+            if !value.is_null() && value.as_str().is_none() { return false }
+            fields += 1
+        }
+        if user.len() != fields { return false }
+        let uid = (user.get("id") ?? .Null).as_u64() ?? return false
+        let label = field_text(user,"login")
+        let account = "$instance#$uid"
+        if row.len() != count || uid == 0 || uid > 9007199254740991 || !scm_project_part(label) ||
+            field_text(row,"providerUserId") != account { return false }
+        if source != "oauth" || status != "valid" { continue }
+        if !accounts.insert(account.clone()) { return false }
+        let public = std.json.object()
+        public.push("provider",.Str(provider.clone()))
+        public.push("instance",.Str(instance.clone()))
+        public.push("account",.Str(account))
+        public.push("label",.Str(label))
+        output.push(public.finish())
+    }
+    selected.is_null() || ids.contains(selected.as_str() ?? return false)
+}
+
+priv fn scm_catalog_instances(provider: str, instances: std.json.Value, version: u64,
+    mut output: Vec<std.json.Value>) -> bool {
+    let .Object { keys, values } = instances else { return false }
+    for i in 0..keys.len() {
+        if !scm_catalog_section(provider,keys.get(i),values.get(i),version,mut output) { return false }
+    }
+    true
+}
+
+priv fn scm_catalog_projection(raw: str, gh: bool) -> Option<str> {
+    let doc = std.json.Value.parse(raw) ?? return .None
+    if !answer_unique(doc) { return .None }
+    let version = (doc.get("version") ?? .Null).as_u64()?
+    let output: Vec<std.json.Value> = []
+    if gh && version == 2 {
+        if !scm_catalog_section("github","github.com",doc,version,mut output) { return .None }
+    } else if gh {
+        if version != 3 || doc.len() != 2 ||
+            !scm_catalog_instances("github",doc.get("instances") ?? .Null,version,mut output) { return .None }
+    } else {
+        if version < 2 || version > 5 || doc.len() != 2 { return .None }
+        let providers = doc.get("providers") ?? return .None
+        let count: u64 = 0
+        for provider in ["github","gitlab","gitea","forgejo"] {
+            if version == 2 && provider == "github" { continue }
+            if provider == "gitea" || provider == "forgejo" {
+                if version < 4 || providers.get_view(provider).is_none() { continue }
+            }
+            let section = providers.get(provider) ?? return .None
+            if section.len() != 1 ||
+                !scm_catalog_instances(provider,section.get("instances") ?? .Null,version,mut output) { return .None }
+            count += 1
+        }
+        if count != providers.len() { return .None }
+    }
+    .Some(std.json.encode(output))
+}
+
+// ENOENT through the pinned profile. Any other failure is not an absence.
+priv fn scm_signin_absent(dir: std.os.DirFd, name: str) -> bool needs { std.os.Libc } {
+    let _ = dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW) catch { std.os.Errno { code } => return code == std.os.ENOENT }
+    false
+}
+
+// result_raw returns "" only for ENOENT; an empty file is None. The caller
+// repeats the read, so a store created meanwhile is unavailable, not empty.
+priv fn scm_signin_rows(raw: str, gh: bool) -> Option<str> {
+    if raw.is_empty() { return .Some("[]") }
+    scm_catalog_projection(raw,gh)
+}
+
+priv fn scm_signin_catalog(config: Access, scope: str, current: () -> bool)
+    -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let gh = scope == "github"
+    if (!gh && scope != "source-control") || !current() || !valid_profile(config) { return .None }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+    defer dir.close_quiet()
+    let file = if gh { "github-auth.json" } else { "source-control-auth.json" }
+    let lock = "$file.lock"
+    if !writer_dir(config,dir) || !scm_signin_absent(dir,lock) || !current() { return .None }
+    let raw = result_raw(dir,file)?
+    let output = scm_signin_rows(raw,gh)?
+    if !current() || result_raw(dir,file) != .Some(raw.clone()) || !scm_signin_absent(dir,lock) ||
+        !writer_dir(config,dir) || !valid_profile(config) || !current() { return .None }
+    .Some(output)
+}

@@ -1,0 +1,207 @@
+namespace server
+
+// Voices that arrive with their own engine. The release holds neither: Voice
+// settings downloads both, from addresses, sizes and SHA256 pinned in
+// speech_tree_data.blood.
+priv const SUPERTONIC: str = "supertonic-3"
+priv const QWEN: str = "qwen3-tts-0.6b"
+priv const SUPERTONIC_LICENSE: str = "OpenRAIL-M-2022-08-18"
+
+priv fn voice_engines() -> Vec<str> { [SUPERTONIC, QWEN, HOLOS] }
+
+// Keep the order of LOCAL_TTS_MODEL_CATALOG in model-catalog.ts.
+priv fn voice_ids() -> Vec<str> { [KOKORO, SUPERTONIC, QWEN, HOLOS] }
+
+priv fn voice_download_route(route: u32) -> bool { route == 2600 || route == 2601 }
+
+priv const KOKORO_SPEAKERS: str = "af_alloy af_aoede af_bella af_heart af_jessica af_kore af_nicole af_nova af_river af_sarah af_sky am_adam am_echo am_eric am_fenrir am_liam am_michael am_onyx am_puck am_santa bf_alice bf_emma bf_isabella bf_lily bm_daniel bm_fable bm_george bm_lewis ef_dora em_alex ff_siwis hf_alpha hf_beta hm_omega hm_psi if_sara im_nicola jf_alpha jf_gongitsune jf_nezumi jf_tebukuro jm_kumo pf_dora pm_alex pm_santa zf_xiaobei zf_xiaoni zf_xiaoxiao zf_xiaoyi zm_yunjian zm_yunxi zm_yunxia zm_yunyang em_santa"
+
+priv fn voice_speakers(id: str) -> Vec<str> {
+    match id {
+        "kokoro-v1_0" => KOKORO_SPEAKERS.split(" "),
+        "supertonic-3" => ["F1", "F2", "F3", "F4", "F5", "M1", "M2", "M3", "M4", "M5"],
+        "qwen3-tts-0.6b" => ["Ryan", "Aiden", "Vivian", "Serena", "Uncle_Fu", "Dylan", "Eric", "Ono_Anna", "Sohee"],
+        "holos-uk-v1" => ["tetiana", "mykyta", "oleksa"],
+        _ => [],
+    }
+}
+
+priv fn voice_languages(id: str) -> Vec<str> {
+    for bank in speech_banks() { if bank.id == id { return bank.languages.split(" ") } }
+    []
+}
+
+priv fn voice_platform() -> str {
+    let system = match std.os.target() { .Linux => "linux", .MacOs => "darwin", .Windows => "win32", .Wasm => return "" }
+    let arch = match std.os.host_arch_raw() { .Some(.Aarch64) => "arm64", .Some(.X86_64) => "x64", .None => return "" }
+    "$system-$arch"
+}
+
+// Blood needs macOS 15, so Apple silicon always has the macOS 14 that MLX needs.
+priv fn voice_backend(platform: str) -> str { if platform == "darwin-arm64" { "mlx" } else { "onnx" } }
+
+// None when no verified digest exists for this platform: the voice is not offered.
+priv fn voice_tree(id: str) -> Option<SpeechTree> {
+    if id == KOKORO { return .Some(kokoro_tree()) }
+    let platform = voice_platform()
+    speech_tree(id, platform, voice_backend(platform))
+}
+
+priv fn voice_root(config: Access) -> str { "${config.profile.path}/speech-models" }
+
+// Status asks this every two seconds, so it compares sizes only. Every start
+// of an engine checks the content.
+priv fn voice_complete_tree(root: str, tree: SpeechTree) -> bool needs { std.sys.Fs } {
+    let dir = directory("$root/${tree.dir}")
+    if dir.is_empty() || directory("$dir/runtime").is_empty() { return false }
+    let python = std.sys.Fs.lstat("$dir/${tree.python}") ?? return false
+    if python.kind != std.sys.FileKind.File || python.len == 0 { return false }
+    for asset in tree.assets {
+        if speech_archive(asset.name) { continue }
+        // Changed code must reach the check at the start, which asks to reinstall.
+        if speech_code(asset.name) {
+            if !(std.sys.Fs.exists("$dir/${asset.name}") ?? false) { return false }
+            continue
+        }
+        if !model_entry("$dir/${asset.name}", asset.bytes) { return false }
+    }
+    true
+}
+
+priv fn voice_installed(config: Access, id: str) -> bool needs { std.sys.Fs } {
+    if id == KOKORO { return installed_model(voice_root(config), true) }
+    if id == HOLOS && !holos_bundle(config).is_empty() { return true }
+    let .Some(tree) = voice_tree(id) else { return false }
+    voice_complete_tree(voice_root(config), tree)
+}
+
+priv struct VoiceJob {
+    running: bool = false,
+    done: u64 = 0,
+    total: u64 = 0,
+    error: str = "",
+    // A failure is told once to whoever asks to speak. The next request tries again.
+    told: bool = false,
+}
+
+priv struct VoiceFiles {
+    jobs: Map<str, VoiceJob> = Map.new(),
+    waiting: Vec<str> = [],
+    engines: Map<str, VoiceEngine> = Map.new(),
+}
+
+priv fn voice_bytes(tree: SpeechTree) -> u64 {
+    let total: u64 = 0
+    for asset in tree.assets { total += asset.bytes }
+    total
+}
+
+// The rows upstream sends for its voices. A Holos beside the server needs no
+// download and cannot be removed. A Kokoro waiting in the local inbox is
+// installed from there without a network.
+priv fn voice_catalog(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> str needs { std.sys.Fs } {
+    let rows: Vec<str> = []
+    for id in voice_ids() {
+        let name = match id {
+            "kokoro-v1_0" => "Kokoro 1.0",
+            "supertonic-3" => "Supertonic 3 · OpenRAIL-M",
+            "qwen3-tts-0.6b" => "Qwen3-TTS 0.6B · ${std.text.ascii_upper_str(voice_backend(voice_platform()))} · 4-bit",
+            _ => "HolosTTS (Українська · Тетяна, Микита, Олекса)",
+        }
+        let shared = "\"id\":\"$id\",\"description\":${std.json.encode(name)},\"speakers\":${std.json.encode(voice_speakers(id))},\"languages\":${std.json.encode(voice_languages(id))}"
+        if id == HOLOS && !holos_bundle(config).is_empty() {
+            rows.push("{$shared,\"offline\":true,\"importable\":false,\"installed\":true,\"downloading\":false,\"downloadProgress\":null,\"downloadError\":null}")
+            continue
+        }
+        let .Some(tree) = voice_tree(id) else { continue }
+        let job = pages.with_mutex({ mut p => p.voice_files.jobs.lookup(id) }) ?? VoiceJob {}
+        let progress = if job.running && job.total > 0 { "${std.num.min(100, (job.done * 100 + job.total / 2) / job.total)}" } else { "null" }
+        let failed = if job.error.is_empty() { "null" } else { std.json.encode(job.error) }
+        let source = if id == KOKORO && installed_model("${config.profile.path}/speech-inbox", true) { "\"offline\":true,\"importable\":true," } else { "" }
+        rows.push("{$shared,$source\"downloadBytes\":${voice_bytes(tree)},\"installed\":${voice_installed(config, id)},\"downloading\":${job.running},\"downloadProgress\":$progress,\"downloadError\":$failed}")
+    }
+    std.text.join(rows, ",")
+}
+
+// Accepts a download unless this voice already has one.
+priv fn voice_request(pages: std.sync.Shared<std.sync.Mutex<Pages>>, tree: SpeechTree) {
+    pages.with_mutex { mut p =>
+        if (p.voice_files.jobs.lookup(tree.model) ?? VoiceJob {}).running { return }
+        p.voice_files.jobs.insert(tree.model.clone(), VoiceJob { running: true, total: voice_bytes(tree) })
+        p.voice_files.waiting.push(tree.model.clone())
+    }
+}
+
+// The answer to a request for speech without its voice, as synthesizeSpeech
+// gives it: Kokoro and Holos start downloading, the others wait for Settings.
+priv fn voice_missing(config: Access, id: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response needs { std.sys.Fs } {
+    let error = pages.with_mutex { mut p =>
+        let job = p.voice_files.jobs.lookup(id) ?? VoiceJob {}
+        if job.error.is_empty() || job.told { return "" }
+        p.voice_files.jobs.insert(id.clone(), VoiceJob { error: job.error.clone(), told: true })
+        job.error
+    }
+    if !error.is_empty() {
+        return json(503, "{\"error\":${std.json.encode("Failed to download TTS model: $error")},\"retryable\":true,\"reasonCode\":\"model_download_failed\"}")
+    }
+    if id == KOKORO || id == HOLOS {
+        if voice_tree(id) is .Some(tree) {
+            if id != KOKORO || !kokoro_import(config) { voice_request(pages, tree) }
+            return json(503, r#"{"error":"TTS model is downloading","retryable":true,"reasonCode":"model_download_in_progress"}"#)
+        }
+    }
+    json(503, r#"{"error":"Install a matching voice in Voice settings.","retryable":false,"reasonCode":"models_missing"}"#)
+}
+
+priv fn kokoro_import(config: Access) -> bool needs { std.sys.Fs } {
+    let inbox = "${config.profile.path}/speech-inbox"
+    installed_model(inbox, true) && (try std.sys.Fs.rename("$inbox/kokoro-v1_0", "${voice_root(config)}/kokoro-v1_0")).is_ok()
+}
+
+priv fn voice_download_http(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response needs { VoiceProcs, std.sys.Fs, std.os.Libc, std.sys.Process } {
+    let id = req.param(0) ?? ""
+    if !voice_ids().contains(id) { return problem(400, "Unknown model id") }
+    let .Some(tree) = voice_tree(id) else { return problem(400, "Unknown model id") }
+    if meta.route_id == 2601 { return voice_remove(config, id, tree, pages) }
+    if id == SUPERTONIC {
+        let input = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
+        if field_text(input, "acceptedLicense") != SUPERTONIC_LICENSE {
+            return problem(400, "Accept the Supertonic 3 license in Voice settings.")
+        }
+    }
+    if voice_installed(config, id) || (id == KOKORO && kokoro_import(config)) { return json(200, r#"{"ok":true,"installed":true}"#) }
+    voice_request(pages, tree)
+    json(200, r#"{"ok":true,"installed":false}"#)
+}
+
+priv fn voice_remove(config: Access, id: str, tree: SpeechTree, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { VoiceProcs, std.sys.Fs, std.os.Libc, std.sys.Process } {
+    // A copy in the profile can still go, the one beside the server stays.
+    if id == HOLOS && !holos_bundle(config).is_empty() && directory("${voice_root(config)}/${tree.dir}").is_empty() { return problem(400, "This voice came with the server") }
+    // Holds the name while the files go, so no download can start among them.
+    let busy = pages.with_mutex { mut p =>
+        if (p.voice_files.jobs.lookup(id) ?? VoiceJob {}).running { return true }
+        p.voice_files.jobs.insert(id.clone(), VoiceJob { running: true })
+        false
+    }
+    if busy { return problem(400, "Model is downloading") }
+    if id != KOKORO { voice_engine_close(pages, id) }
+    // A Kokoro that came from the local inbox goes back there.
+    let kept = id == KOKORO && (try std.sys.Fs.rename("${voice_root(config)}/kokoro-v1_0", "${config.profile.path}/speech-inbox/kokoro-v1_0")).is_ok()
+    let gone = kept || voice_clear(voice_root(config), tree.dir)
+    pages.with_mutex { mut p => let _ = p.voice_files.jobs.remove(id) }
+    if !gone { return problem(500, "Failed to delete model") }
+    json(200, r#"{"ok":true}"#)
+}
+
+// Removes one folder of the models folder, without following a link at either.
+priv fn voice_clear(root: str, name: str) -> bool needs { std.os.Libc } {
+    let dir = std.os.DirFd.open_dir_nofollow(root) catch {
+        std.os.Errno { code } => return code == std.os.ENOENT,
+    }
+    defer dir.close_quiet()
+    let leaf = std.bytes.of_str(name)
+    if (try dir.fstatat_bytes(leaf, std.os.AT_SYMLINK_NOFOLLOW)).is_err() { return true }
+    (try dir.remove_tree_at_bytes(leaf)).is_ok()
+}

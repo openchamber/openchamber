@@ -1,0 +1,221 @@
+namespace core
+
+priv fn tk_invalid(c: Call, message: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    tk_refuse(c, c.arg(3), 400.0, "INVALID", message)?
+}
+
+priv fn tk_bounded(c: Call, value: u64, max: f64, name: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? is .Text && core.napi.js_f64(c.env, c.get(value, "length")?)? > max { tk_invalid(c, "$name is too long")? }
+    value
+}
+
+// Repeated query and form fields count once. Opaque ids keep their outer spaces.
+priv fn tk_opaque(c: Call, source: u64, field: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.copt(source, field)?
+    if core.napi.js_is_array(c.env, value)? { value = core.napi.js_at(c.env, value, 0)? }
+    if core.napi.js_type(c.env, value)? is .Text { value } else { c.string("")? }
+}
+
+priv fn tk_read(c: Call, source: u64, field: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(tk_opaque(c, source, field)?, "trim", [])?
+}
+
+priv fn tk_plain_text(c: Call, source: u64, field: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.copt(source, field)?
+    if core.napi.js_type(c.env, value)? is .Text { value } else { c.string("")? }
+}
+
+priv fn tk_given(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.ct(value)? { value } else { c.undefined() }
+}
+
+priv fn tk_named(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.ct(value)? { value } else { c.null() }
+}
+
+priv fn tk_site_field(c: Call, source: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    tk_given(c, tk_bounded(c, tk_read(c, source, "instance")?, 2048.0, "instance")?)?
+}
+
+priv fn tk_args(c: Call, args: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { core.napi.js_list(c.env, args)? }
+
+// A second argument is passed only when the caller named a server.
+priv fn tk_at_site(c: Call, value: u64, site: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.ct(site)? { tk_args(c, [value, site])? } else { tk_args(c, [value])? }
+}
+
+priv fn tk_list_filters(c: Call, query: u64, descriptor: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let filters = c.get(c.get(descriptor, "capabilities")?, "filters")?
+    let state = tk_read(c, query, "state")?
+    if !c.ct(state)? { state = c.string("open")? }
+    if !c.ct(c.method(c.get(descriptor, "stateFilters")?, "includes", [state])?)? { tk_invalid(c, "Unknown state filter: ${c.text(state)?}")? }
+    let people = tk_word(c, tk_opaque(c, query, "people")?)?
+    if people.is_empty() { people = "any" }
+    if people != "any" && people != "me" && people != "created" { tk_invalid(c, "Unknown people filter: $people")? }
+    if people != "any" && !c.ct(c.get(filters, "people")?)? { tk_invalid(c, "This tracker has no people filter")? }
+    let priority = tk_word(c, tk_opaque(c, query, "priority")?)?
+    if priority.is_empty() { priority = "all" }
+    let known = match priority { "all" | "none" | "urgent" | "high" | "medium" | "low" => true, _ => false }
+    if !known { tk_invalid(c, "Unknown priority filter: $priority")? }
+    if priority != "all" && !c.ct(c.get(filters, "priority")?)? { tk_invalid(c, "This tracker has no priority filter")? }
+    let saved = tk_bounded(c, tk_opaque(c, query, "savedFilter")?, 1024.0, "saved filter id")?
+    if c.ct(saved)? && !c.ct(c.get(filters, "saved")?)? { tk_invalid(c, "This tracker has no saved filters")? }
+    let account = tk_bounded(c, tk_opaque(c, query, "account")?, 2305.0, "account id")?
+    c.co(["query", "cursor", "state", "people", "priority", "containerId", "savedFilter", "account", "instance"], [
+        tk_given(c, tk_read(c, query, "query")?)?, tk_given(c, tk_read(c, query, "cursor")?)?, state, c.string(people)?, c.string(priority)?,
+        tk_named(c, tk_read(c, query, "containerId")?)?, tk_named(c, saved)?, tk_named(c, account)?, tk_site_field(c, query)?,
+    ])?
+}
+
+priv fn tk_mapping_body(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let body = tk_plain(c, c.get(c.arg(1), "body")?)?
+    if !c.ct(body)? { tk_invalid(c, "Mapping body must be an object")? }
+    let paths = tk_or(c, c.get(body, "containerProjectPaths")?, c.object()?)?
+    if !c.ct(tk_plain(c, paths)?)? { tk_invalid(c, "containerProjectPaths must be an object")? }
+    for id in c.cfg_keys(paths)? {
+        let _ = tk_bounded(c, id, 256.0, "container id")?
+        let _ = tk_bounded(c, tk_at(c, paths, id)?, 4096.0, "project path")?
+    }
+    let base = tk_bounded(c, tk_or(c, c.get(body, "defaultProjectPath")?, c.null())?, 4096.0, "defaultProjectPath")?
+    c.co(["defaultProjectPath", "containerProjectPaths"], [base, paths])?
+}
+
+pub fn tk_route_input(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let action = c.text(c.arg(0))?
+    let query = c.get(c.arg(1), "query")?
+    let body = tk_plain(c, c.get(c.arg(1), "body")?)?
+    match action {
+        "start" => {
+            let origin = if c.cis(c.copt(body, "origin")?, "desktop")? { "desktop" } else { "web" }
+            return tk_args(c, [c.co(["origin", "callbackOrigin", "instance", "accountId"], [c.string(origin)?, c.arg(4), tk_site_field(c, body)?,
+                tk_given(c, tk_bounded(c, tk_read(c, body, "accountId")?, 2305.0, "accountId")?)?])?])?
+        }
+        "cancel" => {
+            let attempt = tk_bounded(c, tk_read(c, body, "attempt")?, 128.0, "attempt")?
+            if !c.ct(attempt)? { tk_invalid(c, "attempt is required")? }
+            return tk_args(c, [c.cfg_one("attempt", attempt)?])?
+        }
+        "token" => return tk_args(c, [c.co(["instance", "token", "username", "accountId"], [tk_site_field(c, body)?,
+            tk_bounded(c, tk_plain_text(c, body, "token")?, 4096.0, "token")?,
+            tk_given(c, tk_bounded(c, tk_read(c, body, "username")?, 256.0, "username")?)?,
+            tk_given(c, tk_bounded(c, tk_read(c, body, "accountId")?, 2305.0, "accountId")?)?])?])?,
+        "client" => return tk_args(c, [c.co(["instance", "clientId", "clientSecret"], [tk_site_field(c, body)?,
+            tk_bounded(c, tk_plain_text(c, body, "clientId")?, 512.0, "clientId")?,
+            tk_bounded(c, tk_plain_text(c, body, "clientSecret")?, 4096.0, "clientSecret")?])?])?,
+        "callback" => return tk_args(c, [c.co(["code", "state", "error", "errorDescription"], [tk_read(c, query, "code")?, tk_read(c, query, "state")?,
+            tk_read(c, query, "error")?, tk_read(c, query, "error_description")?])?])?,
+        "activate" => {
+            let id = tk_read(c, body, "accountId")?
+            if !c.ct(id)? { tk_invalid(c, "accountId is required")? }
+            return tk_args(c, [id])?
+        }
+        "list" => return tk_args(c, [tk_list_filters(c, query, c.arg(2))?])?,
+        "get" => {
+            let id = tk_read(c, query, "id")?
+            if !c.ct(id)? { tk_invalid(c, "id is required")? }
+            return tk_at_site(c, id, tk_site_field(c, query)?)?
+        }
+        "states" => {
+            let id = tk_read(c, query, "containerId")?
+            if !c.ct(id)? { tk_invalid(c, "containerId is required")? }
+            return tk_at_site(c, id, tk_site_field(c, query)?)?
+        }
+        "filters" => return tk_args(c, [c.cfg_one("account", tk_bounded(c, tk_named(c, tk_opaque(c, query, "account")?)?, 2305.0, "account")?)?])?,
+        "mapping" => return tk_args(c, [tk_mapping_body(c)?])?,
+        "preferences" => {
+            let value = c.copt(body, "sessionComments")?
+            if !(core.napi.js_type(c.env, value)? is .Bool) { tk_invalid(c, "sessionComments must be a boolean")? }
+            return tk_args(c, [c.cfg_one("sessionComments", value)?])?
+        }
+        _ => {}
+    }
+    let out = c.object()?
+    match action {
+        "update" => {
+            for field in ["id", "stateId"] {
+                let value = tk_read(c, body, field)?
+                if !c.ct(value)? { tk_invalid(c, "id and stateId are required")? }
+                c.set(out, field, value)?
+            }
+        }
+        "comment" => {
+            let identifier = tk_bounded(c, tk_read(c, body, "identifier")?, 128.0, "identifier")?
+            let text = tk_plain_text(c, body, "body")?
+            let account = c.copt(body, "account")?
+            if !(core.napi.js_type(c.env, account)? is .Text) { account = c.null() }
+            let _ = tk_bounded(c, account, 2305.0, "account")?
+            let _ = tk_site_field(c, body)?
+            if !c.ct(identifier)? || tk_word(c, text)?.is_empty() { tk_invalid(c, "identifier and body are required")? }
+            out = c.co(["identifier", "body", "account"], [identifier, text, account])?
+        }
+        _ => {
+            let kind = tk_read(c, body, "kind")?
+            let session = tk_read(c, body, "sessionId")?
+            if !c.cis(kind, "started")? && !c.cis(kind, "completed")? && !c.cis(kind, "failure")? { tk_invalid(c, "kind must be started, completed or failure")? }
+            if !c.ct(session)? { tk_invalid(c, "sessionId is required")? }
+            out = c.co(["kind", "sessionId", "sessionOrigin"], [kind, session, tk_read(c, body, "sessionOrigin")?])?
+            let identifier = tk_bounded(c, tk_read(c, body, "identifier")?, 128.0, "identifier")?
+            if c.ct(identifier)? { c.set(out, "identifier", identifier)? }
+        }
+    }
+    let site = tk_site_field(c, body)?
+    if c.ct(site)? { c.set(out, "instance", site)? }
+    tk_args(c, [out])?
+}
+
+pub fn tk_supports(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let descriptor = c.arg(1)
+    let tracker = c.arg(2)
+    let caps = c.get(descriptor, "capabilities")?
+    let auth = c.get(tracker, "auth")?
+    let methods = c.get(descriptor, "authMethods")?
+    c.boolean(match c.text(c.arg(0))? {
+        "cancel" => core.napi.js_type(c.env, c.get(auth, "cancel")?)? is .Function,
+        "token" => c.ct(c.method(methods, "includes", [c.string("token")?])?)? && core.napi.js_type(c.env, c.get(auth, "connectToken")?)? is .Function,
+        "client" => c.ct(c.method(methods, "includes", [c.string("oauth")?])?)? && core.napi.js_type(c.env, c.get(auth, "setOAuthClient")?)? is .Function,
+        "activate" => c.ct(c.get(caps, "multipleAccounts")?)?,
+        "update" | "states" => c.ct(c.get(caps, "stateUpdate")?)?,
+        "comment" => c.ct(c.get(caps, "comments")?)? && c.ct(c.get(tracker, "comments")?)?,
+        "filters" => c.ct(c.get(c.get(caps, "filters")?, "saved")?)? && c.ct(c.get(tracker, "filters")?)?,
+        "mapping" => c.ct(c.get(caps, "projectMapping")?)? && c.ct(c.get(tracker, "mapping")?)?,
+        "preferences" => c.ct(c.get(caps, "sessionComments")?)? && c.ct(c.get(tracker, "preferences")?)?,
+        "post" => c.ct(c.get(caps, "sessionComments")?)? && c.ct(c.get(tracker, "sessionStatus")?)?,
+        _ => true,
+    })
+}
+
+priv fn tk_error_field(c: Call, error: u64, field: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = core.napi.js_type(c.env, error)?
+    if kind is .Object || kind is .Function { c.get(error, field)? } else { c.undefined() }
+}
+
+priv fn tk_is_user_error(c: Call, error: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.cis(tk_error_field(c, error, "code")?, "INVALID")? || core.napi.js_is_true(c.env, tk_error_field(c, error, "userError")?)?
+}
+
+// Anything the tracker did not mean for the person is logged here and answered with a 500.
+pub fn tk_route_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = c.arg(0)
+    let message = tk_error_field(c, error, "message")?
+    if c.ct(c.arg(1))? { return c.co(["status", "body"], [c.get(error, "status")?, c.co(["error", "code"], [message, c.get(error, "code")?])?])? }
+    if tk_is_user_error(c, error)? { return c.co(["status", "body"], [c.number(400.0)?, c.co(["error", "code"], [message, c.string("INVALID")?])?])? }
+    let action = "Failed to ${c.text(c.arg(2))?}"
+    let _ = c.method(c.cg("console")?, "error", [c.string("$action (tracker ${c.text(c.arg(3))?}):")?, error])?
+    c.co(["status", "body"], [c.number(500.0)?, c.cfg_one("error", if c.ct(message)? { message } else { c.string(action)? })?])?
+}
+
+pub fn tk_providers(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let full = c.cis(tk_read(c, c.arg(1), "patterns")?, "full")?
+    let rows = Vec.new<u64>()
+    for descriptor in c.citems(c.arg(0))? {
+        let patterns = c.get(descriptor, "urlPatterns")?
+        if full || core.napi.js_len(c.env, patterns)? <= 8 {
+            rows.push(descriptor)
+            continue
+        }
+        let row = c.ccopy(descriptor)?
+        c.set(row, "urlPatterns", c.method(patterns, "slice", [c.number(0.0)?, c.number(8.0)?])?)?
+        rows.push(row)
+    }
+    c.cfg_one("providers", core.napi.js_list(c.env, rows)?)?
+}

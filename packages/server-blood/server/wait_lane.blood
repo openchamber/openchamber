@@ -1,0 +1,387 @@
+namespace server
+
+// One budget covers every request body the process holds: still arriving,
+// waiting in line, or in the pool. It belongs to the server, not to a client.
+// A body is charged at its head, before a byte of it is buffered.
+priv const WAIT_BUDGET: u64 = 109051904
+priv const WAIT_REQUESTS: u64 = 256
+priv const WAIT_NS: u64 = 30000000000
+// Longer than the HTTP server lets a whole request take to arrive.
+priv const WAIT_ARRIVAL_NS: u64 = 65000000000
+// Leaves part of the 2 s drain to send the refusals.
+priv const WAIT_STOP_NS: u64 = 1500000000
+// How much longer a running transfer may take. The rest of the drain is for its
+// answer and for the reads behind it.
+priv const WAIT_CANCEL_NS: u64 = 250000000
+
+priv struct WaitItem {
+    conn: http.ConnId,
+    meta: http.RequestMeta,
+    req: http.Request,
+    body: http.CompletedBody,
+    bytes: u64,
+    until: u64,
+}
+
+@derive(Copy)
+priv struct WaitBody { request: u64, bytes: u64, until: u64 }
+
+@derive(Copy)
+priv struct WaitJob { bytes: u64, group: u64, gone: bool = false }
+
+// Each group waits in its own line, so a full pool holds only its own requests.
+priv const WAIT_ORDINARY: u64 = 0
+priv const WAIT_NETWORK: u64 = 1
+priv const WAIT_REPOSITORY: u64 = 2
+// Cancels of the running Git operation, then cancels of any other one.
+priv const WAIT_INTERRUPT: u64 = 3
+priv const WAIT_CANCEL: u64 = 4
+priv const WAIT_GITHUB: u64 = 5
+priv const WAIT_SPEECH: u64 = 6
+// Reads of provider usage, see quota_reads.blood.
+priv const WAIT_USAGE: u64 = 7
+priv const WAIT_GROUPS: u64 = 8
+
+priv struct WaitLine {
+    groups: Vec<std.VecDeque<WaitItem>> = [],
+    arriving: Map<u32, WaitBody> = Map.new(),
+    running: Map<u64, WaitJob> = Map.new(),
+    held: u64 = 0,
+    // Time from which nothing waiting may start. Zero while serving.
+    stop: u64 = 0,
+    // A new server is not ready either. Only one that has been ready can drain.
+    served: bool = false,
+    // See stream_ends.blood. Set once by a stopping server.
+    streams_over: bool = false,
+    // The submitted Git operation, and the submitted cancels.
+    transfer: str = "",
+    interrupts: u64 = 0,
+    cancels: u64 = 0,
+}
+
+// main() sets this before anything else runs.
+priv extern service Heap { fn fixed() -> i32 = "occore_heap" }
+
+priv fn wait_line() -> std.sync.Shared<std.sync.Mutex<WaitLine>> {
+    let groups: Vec<std.VecDeque<WaitItem>> = []
+    for _ in 0..WAIT_GROUPS { groups.push(std.VecDeque.new<WaitItem>()) }
+    std.sync.Shared.new_mutex(WaitLine { groups })
+}
+
+priv fn wait_group(line: WaitLine, meta: http.RequestMeta, req: http.Request) -> u64 {
+    let .Some(part) = git_part(meta.route_id) else { return WAIT_ORDINARY }
+    match part {
+        .GitHub => WAIT_GITHUB,
+        .Speech => WAIT_SPEECH,
+        .Usage => WAIT_USAGE,
+        .Network => WAIT_NETWORK,
+        .Repository => WAIT_REPOSITORY,
+        .Cancel => if !line.transfer.is_empty() && req.param(0) == .Some(line.transfer.clone()) { WAIT_INTERRUPT } else { WAIT_CANCEL },
+    }
+}
+
+// Cancels go before Git operations that have not started. A cancel of another
+// operation waits for the running one to end, so only one is submitted at a
+// time and the other worker stays free to interrupt the running operation.
+priv fn wait_free(line: WaitLine, group: u64) -> bool {
+    if group == WAIT_CANCEL { return line.cancels == 0 }
+    group != WAIT_NETWORK || (line.cancels == 0 && line.interrupts == 0 &&
+        line.groups[WAIT_INTERRUPT].is_empty() && line.groups[WAIT_CANCEL].is_empty())
+}
+
+priv fn wait_operation(meta: http.RequestMeta, req: http.Request) -> str {
+    if meta.route_id == 400 { req.param(0) ?? "" } else { "" }
+}
+
+priv fn wait_started(mut line: WaitLine, group: u64, operation: str) {
+    if group == WAIT_NETWORK { line.transfer = operation.clone() }
+    if group == WAIT_INTERRUPT { line.interrupts += 1 }
+    if group == WAIT_CANCEL { line.cancels += 1 }
+}
+
+priv fn wait_finished(mut line: WaitLine, group: u64) {
+    if group == WAIT_NETWORK { line.transfer = "" }
+    if group == WAIT_INTERRUPT { line.interrupts -= 1 }
+    if group == WAIT_CANCEL { line.cancels -= 1 }
+}
+
+priv fn wait_count(line: WaitLine) -> u64 {
+    let count: u64 = 0
+    for group in 0..WAIT_GROUPS { count += line.groups[group].len() }
+    count
+}
+
+// Handling a large body takes about as much again for its parsed copy. The most
+// one body can be charged still leaves room for ordinary requests beside it.
+priv fn wait_charge(bytes: u64) -> u64 {
+    if bytes <= 2097152 { bytes } else { std.num.min(bytes * 2, 100663296) }
+}
+
+// What the client announced. A chunked body announces nothing, so it is
+// charged the most its route accepts. The HTTP server refuses a longer one.
+priv fn wait_size(meta: http.RequestMeta, req: http.Request) -> u64 {
+    let limit = meta.body_plan.effective_max_body(.None) ?? 1048576
+    if req.header("transfer-encoding").is_some() { return limit }
+    let size = std.num.parse_u64((req.header("content-length") ?? "0").trim()) ?? 0
+    if size > limit { 0 } else { size }
+}
+
+priv fn wait_admit(mut line: WaitLine, meta: http.RequestMeta, announced: u64, now: u64) -> bool {
+    let size = wait_charge(announced)
+    // A connection that broke off mid-body reports nothing. Its slot comes back.
+    if line.arriving.remove(meta.conn_id.slot) is .Some(old) { line.held -= old.bytes }
+    if size == 0 { return true }
+    if line.held + size > WAIT_BUDGET {
+        let stale: Vec<u32> = []
+        for slot in line.arriving.keys_view() {
+            if line.arriving.lookup(slot) is .Some(body) && now >= body.until { stale.push(slot) }
+        }
+        for slot in stale {
+            if line.arriving.remove(slot) is .Some(old) { line.held -= old.bytes }
+        }
+        if line.held + size > WAIT_BUDGET { return false }
+    }
+    line.arriving.insert(meta.conn_id.slot, WaitBody { request: meta.request_id, bytes: size, until: now + WAIT_ARRIVAL_NS })
+    line.held += size
+    true
+}
+
+priv fn wait_arrived(mut line: WaitLine, meta: http.RequestMeta) {
+    if line.arriving.lookup(meta.conn_id.slot) is .Some(body) && body.request == meta.request_id {
+        let _ = line.arriving.remove(meta.conn_id.slot)
+        line.held -= body.bytes
+    }
+}
+
+priv fn wait_begin(mut line: WaitLine, conn: http.ConnId, bytes: u64, group: u64) {
+    line.running.insert(conn.raw(), WaitJob { bytes, group })
+    line.held += bytes
+}
+
+priv fn wait_end(mut line: WaitLine, conn: http.ConnId) -> Option<u64> {
+    let .Some(job) = line.running.remove(conn.raw()) else { return .None }
+    line.held -= job.bytes
+    .Some(job.group)
+}
+
+priv fn wait_take(mut line: WaitLine, group: u64) -> Option<WaitItem> {
+    let .Some(item) = line.groups[group].pop_front() else { return .None }
+    line.held -= item.bytes
+    .Some(move item)
+}
+
+priv fn wait_drop(move item: WaitItem) {
+    let rx = item.req.into_rx()
+    rx.zeroize()
+}
+
+// The first request of the group, if it may no longer start.
+priv fn wait_late(mut line: WaitLine, group: u64, stopped: bool, now: u64) -> Option<WaitItem> {
+    let due = if line.groups[group].front() is .Some(item) { stopped || now >= item.until } else { false }
+    if due { wait_take(mut line, group) } else { .None }
+}
+
+// The group whose first request arrived earliest, of those that may start now.
+priv fn wait_next(line: WaitLine, full: Vec<bool>) -> Option<u64> {
+    let found: Option<u64> = .None
+    let first: u64 = 0
+    for group in 0..WAIT_GROUPS {
+        if full[group] || !wait_free(line, group) { continue }
+        if line.groups[group].front() is .Some(item) && (found.is_none() || item.until < first) {
+            first = item.until
+            found = .Some(group)
+        }
+    }
+    found
+}
+
+// The client left. A waiting request is given up here, a submitted one is
+// marked so that a worker does not start it. A waiting archive (307) keeps its
+// place: `archive_live` decides whether it may still run.
+priv fn wait_left(mut line: WaitLine, meta: http.RequestMeta) -> Option<WaitItem> {
+    wait_arrived(mut line, meta)
+    let raw = meta.conn_id.raw()
+    if line.running.lookup(raw) is .Some(job) {
+        line.running.insert(raw, WaitJob { bytes: job.bytes, group: job.group, gone: true })
+        return .None
+    }
+    if meta.route_id == 307 { return .None }
+    let found: Option<WaitItem> = .None
+    for group in 0..WAIT_GROUPS {
+        for _ in 0..line.groups[group].len() {
+            let .Some(item) = line.groups[group].pop_front() else { break }
+            if item.conn == meta.conn_id && item.meta.request_id == meta.request_id {
+                line.held -= item.bytes
+                found = .Some(move item)
+            } else { line.groups[group].push_back(move item) }
+        }
+    }
+    move found
+}
+
+priv fn wait_live(line: std.sync.Shared<std.sync.Mutex<WaitLine>>, meta: http.RequestMeta) -> bool {
+    line.with_mutex { mut l =>
+        if l.running.lookup(meta.conn_id.raw()) is .Some(job) { !job.gone } else { false }
+    }
+}
+
+// Access is withdrawn: nothing that still waits may start.
+priv fn wait_stop(line: std.sync.Shared<std.sync.Mutex<WaitLine>>) { line.with_mutex { mut l => l.stop = 1 } }
+
+// A draining server sleeps until its deadline. Wake it so that whoever still
+// waits gets a refusal instead of a broken connection. True once a running
+// transfer has to end. With nothing waiting, the lane may not run before that.
+priv fn wait_nudge(line: std.sync.Shared<std.sync.Mutex<WaitLine>>, server: http.ServerHandle) -> bool needs { std.sys.Clock } {
+    let ready = server.is_ready()
+    let now = std.sys.Clock.now()
+    let (waiting, over) = line.with_mutex { mut l =>
+        if ready {
+            l.served = true
+            return (false, false)
+        }
+        if l.served && l.stop == 0 { l.stop = now + WAIT_STOP_NS }
+        (wait_count(l) != 0, l.stop != 0 && now >= l.stop + WAIT_CANCEL_NS)
+    }
+    if waiting { server.wake() }
+    over
+}
+
+priv fn wait_refusal(message: str) -> http.Response { problem(503, message).with_header("Retry-After", "1") }
+
+// Charges a body to the budget once the routes have let the request in.
+priv layer WaitHead(line: std.sync.Shared<std.sync.Mutex<WaitLine>>): http.Exchange needs { http.Exchange, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.Exchange.routes(mut b)? }
+    fn intercepting() -> bool { http.Exchange.intercepting() }
+    fn intercept(meta: http.RequestMeta, req: http.Request) -> http.Intercept { http.Exchange.intercept(meta, req) }
+    fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        let verdict = http.Exchange.check_head(meta, req)
+        if verdict is .Reply(_) { return move verdict }
+        let size = wait_size(meta, req)
+        let now = std.sys.Clock.now()
+        if !line.with_mutex({ mut l => wait_admit(mut l, meta, size, now) }) { return .Reply(wait_refusal("Server busy")) }
+        move verdict
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        let out = http.Exchange.handle(meta, mut req, body)
+        line.with_mutex { mut l => wait_arrived(mut l, meta) }
+        move out
+    }
+    fn on_send(meta: http.RequestMeta, mut head: http.ResponseHead) { http.Exchange.on_send(meta, mut head) }
+    fn pull(meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        let step = http.Exchange.pull(meta, flight, mut out)
+        // Only an event stream waits: a file or a diff always has its next part.
+        if step is .Wait && line.with_mutex({ mut l => l.streams_over }) { return .Done }
+        step
+    }
+    fn pipe_chunk(meta: http.RequestMeta, flight: http.FlightId, chunk: [u8], done: bool, mut out: std.bytes.Bytes) -> http.PullStep {
+        http.Exchange.pipe_chunk(meta, flight, chunk, done, mut out)
+    }
+    fn on_upgrade(meta: http.RequestMeta, flight: http.FlightId, move detached: http.DetachedConn) -> Option<http.DetachedConn> {
+        http.Exchange.on_upgrade(meta, flight, move detached)
+    }
+    fn on_close(meta: http.RequestMeta, reason: http.StreamCloseReason) {
+        if line.with_mutex({ mut l => wait_left(mut l, meta) }) is .Some(item) { wait_drop(move item) }
+        http.Exchange.on_close(meta, reason)
+    }
+}
+
+// The pool counts running and queued jobs together and refuses the rest at
+// once. A burst past that count waits here, in arrival order within its group.
+// A job inside a pool gets no refusal when the server stops. Only the reactor
+// thread calls a lane. The mutex is never held across a call to the pool,
+// which signals and releases wakes of its own.
+priv layer WaitLane(line: std.sync.Shared<std.sync.Mutex<WaitLine>>, server: http.ServerHandle): http.WorkerLane
+    needs { http.WorkerLane, std.sys.Clock } {
+    fn is_active() -> bool { http.WorkerLane.is_active() }
+    fn is_closed() -> bool { http.WorkerLane.is_closed() }
+    fn max_response_bytes() -> u64 { http.WorkerLane.max_response_bytes() }
+    fn claim_reactor(id: u64, move wake: http.OffloadWake) -> bool { http.WorkerLane.claim_reactor(id,move wake) }
+    fn release_reactor(id: u64) {
+        for group in 0..WAIT_GROUPS {
+            while line.with_mutex({ mut l => wait_take(mut l, group) }) is .Some(item) { wait_drop(move item) }
+        }
+        http.WorkerLane.release_reactor(id)
+    }
+    fn try_submit(id: u64, conn: http.ConnId, meta: http.RequestMeta, move req: http.Request, move body: http.CompletedBody)
+        -> Result<(), (http.Overloaded, http.Request)> {
+        let kept = move req
+        let refusal = http.Overloaded { in_flight: WAIT_REQUESTS, max_in_flight: WAIT_REQUESTS, retry_after_secs: .Some(1) }
+        let bytes = wait_charge(kept.rx.len())
+        let operation = wait_operation(meta, kept)
+        let group = line.with_mutex { mut l => wait_group(l, meta, kept) }
+        // Whoever already waits goes first.
+        let first = line.with_mutex { mut l =>
+            wait_arrived(mut l, meta)
+            if !l.groups[group].is_empty() || !wait_free(l, group) || l.stop != 0 { return false }
+            wait_begin(mut l, conn, bytes, group)
+            true
+        }
+        if first {
+            match http.WorkerLane.try_submit(id,conn,meta,move kept,body.clone()) {
+                .Ok(_) => {
+                    line.with_mutex { mut l => wait_started(mut l, group, operation) }
+                    return .Ok(())
+                },
+                .Err((busy, back)) => {
+                    refusal = busy
+                    kept = move back
+                    line.with_mutex { mut l => let _ = wait_end(mut l, conn) }
+                },
+            }
+        }
+        if http.WorkerLane.is_closed() || line.with_mutex({ mut l => l.stop != 0 || l.groups[group].len() >= WAIT_REQUESTS }) {
+            return .Err((refusal, move kept))
+        }
+        let item = WaitItem { conn, meta, req: move kept, body: move body, bytes, until: std.sys.Clock.now() + WAIT_NS }
+        line.with_mutex { mut l =>
+            l.held += bytes
+            l.groups[group].push_back(move item)
+        }
+        .Ok(())
+    }
+    fn in_flight() -> u64 { http.WorkerLane.in_flight() + line.with_mutex { mut l => wait_count(l) } }
+    // Runs on every reactor turn, and a finished job wakes the reactor.
+    fn drain_into(id: u64, mut out: Vec<http.OffloadResult<http.Outcome>>) -> u64 {
+        let before = out.len()
+        let count = http.WorkerLane.drain_into(id,mut out)
+        let now = std.sys.Clock.now()
+        let ready = server.is_ready()
+        let stopped = line.with_mutex { mut l =>
+            for i in before..out.len() {
+                if wait_end(mut l, out[i].conn) is .Some(group) { wait_finished(mut l, group) }
+            }
+            if !ready && l.stop == 0 { l.stop = now + WAIT_STOP_NS }
+            l.stop != 0 && now >= l.stop
+        }
+        if http.WorkerLane.is_closed() { return count }
+        // They never started, so repeating them is safe. A full pool does not matter here.
+        for group in 0..WAIT_GROUPS {
+            while line.with_mutex({ mut l => wait_late(mut l, group, stopped, now) }) is .Some(item) {
+                out.push(http.OffloadResult { conn: item.conn, value: .Reply(wait_refusal(if stopped { "Server stopping" } else { "Server busy" })) })
+                count += 1
+                wait_drop(move item)
+            }
+        }
+        let full: Vec<bool> = []
+        for _ in 0..WAIT_GROUPS { full.push(false) }
+        while line.with_mutex({ mut l => wait_next(l, full) }) is .Some(group) {
+            let .Some(item) = line.with_mutex({ mut l => wait_take(mut l, group) }) else { break }
+            let operation = wait_operation(item.meta, item.req)
+            let WaitItem { conn, meta, req, body, bytes, until } = move item
+            line.with_mutex { mut l => wait_begin(mut l, conn, bytes, group) }
+            match http.WorkerLane.try_submit(id,conn,meta,move req,body.clone()) {
+                .Ok(_) => line.with_mutex { mut l => wait_started(mut l, group, operation) },
+                .Err((_, back)) => {
+                    let again = WaitItem { conn, meta, req: move back, body: move body, bytes, until }
+                    line.with_mutex { mut l =>
+                        let _ = wait_end(mut l, conn)
+                        l.held += bytes
+                        l.groups[group].push_front(move again)
+                    }
+                    full[group] = true
+                },
+            }
+        }
+        count
+    }
+}

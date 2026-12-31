@@ -1,0 +1,100 @@
+namespace core
+
+priv fn context_callback(c: Call, state: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let target = if key == "readWaits" || key == "refreshMachine" { "lead.context.wait" } else { "lead.context.method" }
+    c.closure(target, c.lead_dict(["state", "name"], [state, c.string(key)?])?)?
+}
+
+priv fn context_server(c: Call, state: u64, options: u64, api: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = delta_copy(c, options)?
+    for key in ["context", "index", "pools", "dispatchResults", "readStoredSessionMetadata", "updateSessionMetadataWith", "persistSessionMetadataPatch"] {
+        let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "deleteProperty", [deps, c.string(key)?])?
+    }
+    for key in ["listPools", "readPool", "executing", "readPoolStatus", "readSquads", "readWaits", "registerResult", "indexed", "entries", "hasLeads", "complete", "ready", "isQuiet", "listLeads", "syncBriefEntry", "onTeamRulesChanged", "updateMetadata", "hasAvailableIcon", "createError", "isSessionWarm"] {
+        c.set(deps, key, context_callback(c, state, key)?)?
+    }
+    c.set(deps, "readSessionMetadata", c.get(options, "readStoredSessionMetadata")?)?
+    c.lead_invoke(api, "createSessionLeadServer", [deps])?
+}
+
+pub fn lead_context(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let options = c.arg(0)
+    let api = c.arg(1)
+    let data = draft_pick(c, options, ["dataDir"])?
+    let instructions = c.lead_invoke(api, "createGuestInstructions", [data])?
+    let path = c.lead_invoke(api, "extensionsPersistPath", [c.get(options, "dataDir")?])?
+    let guest = c.lead_invoke(api, "createGuestAgentContext", [c.lead_dict(["persistPath", "instructions"], [path, instructions])?])?
+    let state = c.lead_dict(["options", "api", "persistPath", "flow"], [options, api, path, c.string("lead.context.step")?])?
+    let lead = context_server(c, state, options, api)?
+    c.set(state, "lead", lead)?
+    let context = c.get(options, "context")?
+    let deps = delta_copy(c, context)?
+    let persist = context_callback(c, state, "persist")?
+    c.set(deps, "readExtensionInstructions", c.get(guest, "instructionText")?)?
+    c.set(deps, "readLeadBrief", c.get(lead, "readBriefForEntry")?)?
+    c.set(deps, "readTeamRules", c.get(lead, "readTeamRules")?)?
+    c.set(deps, "readCheckoutBranch", c.get(api, "getCheckedOutBranch")?)?
+    c.set(deps, "listWorktrees", c.get(api, "getWorktrees")?)?
+    c.set(deps, "readPlaceholderBranch", c.get(api, "readRenameableGeneratedBranch")?)?
+    c.set(deps, "readSessionMetadata", c.get(options, "readStoredSessionMetadata")?)?
+    c.set(deps, "persistSessionMetadata", persist)?
+    let knowledge = c.lead_invoke(api, "createManagedSessionKnowledgeRuntime", [deps])?
+    c.set(state, "knowledge", knowledge)?
+    let rules = c.lead_dict(["readTeamRules", "local", "remote", "machines", "syncTeam"], [c.get(lead, "readTeamRules")?, context_callback(c, state, "entries")?, c.get(lead, "remoteRuleRecipients")?, c.get(api, "machineAgentPort")?, c.get(knowledge, "syncTeam")?])?
+    c.set(state, "refresh", c.lead_invoke(api, "createTeamRules", [rules])?)?
+    let obligatory = draft_pick(c, options, ["buildOpenCodeUrl", "getOpenCodeAuthHeaders"])?
+    c.set(obligatory, "readSessionMetadata", c.get(options, "readStoredSessionMetadata")?)?
+    c.set(obligatory, "persistContextCursor", persist)?
+    let required = c.lead_invoke(api, "createContextObligatoryRuntime", [obligatory])?
+    let warming = c.lead_invoke(api, "createSessionWarmingRuntime", [draft_pick(c, options, ["dataDir", "buildOpenCodeUrl", "getOpenCodeAuthHeaders", "broadcast"])?])?
+    c.set(state, "warming", warming)?
+    let _ = c.method(warming, "start", [])?
+    let callback = c.lead_dict(["client", "resolveDirectory"], [c.get(context, "openCodeSessionClient")?, c.get(options, "resolveSessionDirectory")?])?
+    let subagent = c.lead_invoke(api, "createSubagentContextCallback", [callback])?
+    c.lead_dict(["guestInstructions", "guestAgentContext", "sessionLead", "sessionKnowledgeRuntime", "contextObligatoryRuntime", "sessionWarmingRuntime", "subagentContext", "observeTeam"], [instructions, guest, lead, knowledge, required, warming, subagent, context_callback(c, state, "observeTeam")?])?
+}
+
+priv fn lead_context_index(c: Call, options: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.get(c.lead_invoke(options, "index", [])?, "index")?
+}
+
+pub fn lead_context_method(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.get(c.receiver(), "state")?
+    let key = c.lead_str(c.receiver(), "name")?
+    let options = c.get(state, "options")?
+    let api = c.get(state, "api")?
+    let id = c.arg(0)
+    match key {
+        "listPools" => return c.method(c.lead_invoke(options, "pools", [])?, "list", [id, c.boolean(true)])?,
+        "readPool" => return c.method(c.lead_invoke(options, "pools", [])?, "details", c.args)?,
+        "executing" => return c.method(c.lead_invoke(options, "pools", [])?, "executing", [id])?,
+        "readPoolStatus" => return c.method(c.lead_invoke(options, "pools", [])?, "openStatuses", [id])?,
+        "readSquads" => return c.method(c.lead_invoke(options, "pools", [])?, "squads", [id, c.arg(1)])?,
+        "registerResult" => return c.method(c.lead_invoke(options, "dispatchResults", [])?, "register", [id])?,
+        "indexed" => return c.method(lead_context_index(c, options)?, "get", [id])?,
+        "entries" => return c.method(lead_context_index(c, options)?, "tree", [id])?,
+        "hasLeads" | "complete" => {
+            let ready = core.napi.js_is(c.env, c.method(lead_context_index(c, options)?, "state", [])?, "ready")?
+            if key == "complete" { return c.boolean(ready) }
+            if !ready { return c.boolean(true) }
+            let iterable = c.method(lead_context_index(c, options)?, "leads", [])?
+            let iterator = c.method(core.napi.js_global(c.env, "Reflect")?, "get", [iterable, c.get(core.napi.js_global(c.env, "Symbol")?, "iterator")?])?
+            return c.boolean(!c.lead_flag(c.method(c.call(iterator, iterable, [])?, "next", [])?, "done")?)
+        },
+        "ready" => return c.method(lead_context_index(c, options)?, "whenReady", [])?,
+        "isQuiet" => return c.method(c.get(options, "quiet")?, "isQuiet", [id])?,
+        "listLeads" => return c.method(c.lead_invoke(options, "index", [])?, "listLeads", [id])?,
+        "syncBriefEntry" => return c.method(c.get(state, "knowledge")?, "syncLeadBrief", [id, c.arg(1), c.arg(2)])?,
+        "onTeamRulesChanged" => return c.lead_invoke(state, "refresh", [id])?,
+        "updateMetadata" => return c.lead_invoke(options, "updateSessionMetadataWith", [id, c.arg(1), c.lead_dict(["directory"], [c.arg(2)])?])?,
+        "persist" => return c.lead_invoke(options, "persistSessionMetadataPatch", [id, c.arg(2), c.lead_dict(["directory"], [c.arg(1)])?])?,
+        "hasAvailableIcon" => return c.lead_invoke(api, "hasAvailableGuestIcon", [c.get(state, "persistPath")?, id, c.arg(1), c.arg(2)])?,
+        "createError" => return core.napi.js_new(c.env, c.get(api, "OpenChamberControlError")?, [id, c.arg(1)])?,
+        "isSessionWarm" => return c.method(c.get(state, "warming")?, "isSessionWarm", [id, c.arg(1)])?,
+        "client" => return c.method(c.get(options, "context")?, "openCodeSessionClient", [id])?,
+        "observeTeam" => return context_observe(c, state, options, api)?,
+        "change" => context_change(c, state, id)?,
+        _ => context_event(c, state, api, id)?,
+    }
+    c.undefined()
+}

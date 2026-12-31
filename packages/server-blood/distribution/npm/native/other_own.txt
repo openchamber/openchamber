@@ -1,0 +1,2 @@
+own.strip own_strip call
+own.wants own_wants async

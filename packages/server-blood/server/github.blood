@@ -1,0 +1,240 @@
+namespace server
+
+priv fn github_base(b: ScmBinding, peer: str) -> str {
+    if peer.is_empty() { sa_base("github","https://${b.instance}") } else { "http://127.0.0.1:$peer/api/v3" }
+}
+
+priv fn github_graph(b: ScmBinding, peer: str) -> str {
+    if peer.is_empty() { "${github_base(b,peer)}/graphql" } else { "http://127.0.0.1:$peer/api/graphql" }
+}
+
+priv fn github_root(b: ScmBinding, peer: str) -> str {
+    "${github_base(b,peer)}/repos/${b.owner}/${b.repo}"
+}
+
+priv fn github_request(b: ScmBinding, peer: str, q: ScmRequest) -> Option<http.ClientRequest> {
+    let root = github_root(b,peer)
+    let n = q.number
+    if q.path.ends_with("/list") && q.body.starts_with("q=") {
+        let scope = gr_encoded("repo:${b.owner}/${b.repo} ")
+        return .Some(http.ClientRequest.get("${github_base(b,peer)}/search/issues?q=$scope${q.body[2..]}&per_page=50&page=$n"))
+    }
+    let options = if q.body.is_empty() { "state=open" } else { q.body.clone() }
+    if q.path.starts_with("/api/source-control/github/references") && !q.path.ends_with("/labels") {
+        return .Some(http.ClientRequest.post(github_graph(b,peer)).with_json_body(gh_graphql(b,q)))
+    }
+    let req = match q.path {
+        "/api/source-control/github/issues/list" => http.ClientRequest.get("$root/issues?$options&per_page=50&page=$n"),
+        "/api/source-control/github/pulls/list" => http.ClientRequest.get("$root/pulls?$options&per_page=50&page=$n"),
+        "/api/source-control/github/issues/get" => http.ClientRequest.get("$root/issues/$n"),
+        "/api/source-control/github/issues/comments" => http.ClientRequest.get("$root/issues/$n/comments?per_page=100"),
+        "/api/source-control/github/references/labels" => http.ClientRequest.get("$root/labels?per_page=100"),
+        "/api/source-control/github/repo/branches" => http.ClientRequest.get("$root/branches?per_page=100&page=${std.num.max(n,1)}"),
+        "/api/source-control/github/issues/update" => http.ClientRequest.patch("$root/issues/$n").with_json_body(q.body),
+        "/api/source-control/github/issues/comment" => http.ClientRequest.post("$root/issues/$n/comments").with_json_body(std.json.encode(ScmComment { body: q.body.clone() })),
+        _ => return .None,
+    }
+    .Some(move req)
+}
+
+priv fn github_target(g: ScmGrant, peer: str, number: u64, dir: std.os.DirFd, config: Access) -> bool
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
+    let request = http.ClientRequest.get("${github_root(g.binding,peer)}/issues/$number")
+    let reply = so_send(g,dir,config,request.with_max_response_bytes(262144).with_timeout(http.ClientTimeout {
+        total_ms: 5000, connect_ms: 1000, headers_ms: 4000
+    })) ?? return false
+    if reply.status != 200 { return false }
+    let payload = std.text.from_utf8_slice(reply.body) ?? return false
+    let doc = std.json.Value.parse(payload) ?? return false
+    answer_unique(doc) && (doc.get("number") ?? .Null).as_u64() == .Some(number) &&
+        (doc.get("pull_request") ?? .Null).is_null()
+}
+
+priv fn github_edit(doc: std.json.Value) -> Option<str> {
+    let title = scm_key(field_text(doc,"title"))
+    if title.is_empty() { return .None }
+    let result = "{\"title\":${std.json.encode(title)}"
+    if doc.get_view("body") is .Some(body) {
+        if doc.len() != 11 { return .None }
+        let text = body.as_str()?
+        result.push(",\"body\":${std.json.encode(text)}")
+    } else if doc.len() != 10 { return .None }
+    result.push("}")
+    .Some(move result)
+}
+
+priv fn github_updated(doc: std.json.Value, q: ScmRequest) -> bool {
+    let edit = std.json.Value.parse(q.body) ?? return false
+    if field_text(edit,"title") != field_text(doc,"title") ||
+        (doc.get("number") ?? .Null).as_u64() != .Some(q.number) { return false }
+    if edit.get_view("body") is .Some(body) {
+        let actual = doc.get("body") ?? return false
+        return actual == body || (actual.is_null() && body.as_str() == .Some(""))
+    }
+    true
+}
+
+priv fn github_number(row: std.json.Value, key: str) -> Option<u64> {
+    let n = (row.get(key) ?? .Null).as_u64()?
+    if n == 0 || n > 9007199254740991 { return .None }
+    .Some(n)
+}
+
+priv fn github_optional(row: std.json.Value, key: str, name: str) -> str {
+    let value = field_text(row,key)
+    if value.is_empty() { return "" }
+    ",\"$name\":${std.json.encode(value)}"
+}
+
+priv fn github_identity(b: ScmBinding) -> str {
+    "\"provider\":\"github\",\"instance\":${std.json.encode(b.instance)}"
+}
+
+priv fn github_user(b: ScmBinding, row: std.json.Value) -> Option<str> {
+    if row.is_null() { return .Some("null") }
+    let id = github_number(row,"id")?
+    let login = field_text(row,"login")
+    if scm_key(login).is_empty() { return .None }
+    let result = "{${github_identity(b)},\"id\":\"$id\",\"username\":${std.json.encode(login)}"
+    let avatar = field_text(row,"avatar_url")
+    if avatar.starts_with("https://") || avatar.starts_with("http://") {
+        result.push(github_optional(row,"avatar_url","avatarUrl"))
+    }
+    result.push(github_optional(row,"name","name"))
+    result.push(github_optional(row,"email","email"))
+    result.push("}")
+    .Some(move result)
+}
+
+priv fn github_labels(rows: std.json.Value) -> Option<str> {
+    if rows.is_null() { return .Some("[]") }
+    if !rows.is_array() { return .None }
+    let labels: Vec<str> = []
+    for i in 0..rows.len() {
+        let label = rows.at(i) ?? return .None
+        let name = field_text(label,"name")
+        if scm_key(name).is_empty() { return .None }
+        let color = github_optional(label,"color","color")
+        labels.push("{\"name\":${std.json.encode(name)}$color}")
+    }
+    .Some("[${std.text.join(labels,",")}]")
+}
+
+priv fn github_item(b: ScmBinding, row: std.json.Value, pull: bool, comment: bool) -> Option<str> {
+    let project = "${b.owner}/${b.repo}"
+    let root = "https://${b.instance}/$project"
+    let url = field_text(row,"html_url")
+    if !url.starts_with("$root/") { return .None }
+    let author = github_user(b,row.get("user") ?? .Null)?
+    let identity = github_identity(b)
+    let text = field_text(row,"body")
+    let result = "{$identity,\"url\":${std.json.encode(url)},\"body\":${std.json.encode(text)}"
+    if !pull || author != "null" { result.push(",\"author\":$author") }
+    result.push(github_optional(row,"created_at","createdAt"))
+    result.push(github_optional(row,"updated_at","updatedAt"))
+    if comment {
+        let id = github_number(row,"id")?
+        if (row.get("body") ?? .Null).as_str().is_none() { return .None }
+        result.push(",\"id\":\"$id\"}")
+        return .Some(move result)
+    }
+    let n = github_number(row,"number")?
+    let title = field_text(row,"title")
+    let state = field_text(row,"state")
+    if scm_key(title).is_empty() || (state != "closed" && state != "open") { return .None }
+    result.push(",\"number\":$n,\"id\":\"$project#$n\",\"title\":${std.json.encode(title)}")
+    result.push(",\"project\":{$identity,\"id\":\"$project\",\"url\":\"$root\",\"owner\":\"${b.owner}\",\"name\":\"${b.repo}\",\"remoteName\":${std.json.encode(b.primaryRemote)}}")
+    if !pull || row.get_view("labels").is_some() {
+        let labels = github_labels(row.get("labels") ?? .Null)?
+        result.push(",\"labels\":$labels")
+    }
+    if pull {
+        let head = row.get("head") ?? return .None
+        let base = field_text(row.get("base") ?? .Null,"ref")
+        let branch = field_text(head,"ref")
+        if scm_key(branch).is_empty() || scm_key(base).is_empty() { return .None }
+        if head.get_view("repo") is .Some(repo) {
+            if repo.is_null() { result.push(",\"headProject\":null") }
+            else {
+                // The head may be a fork, but its addresses must name that fork here.
+                let owner = field_text(repo.get("owner") ?? .Null,"login")
+                let name = field_text(repo,"name")
+                if !scm_project_part(owner) || !scm_project_part(name) { return .None }
+                let source = "$owner/$name"
+                let home = "https://${b.instance}/$source"
+                if !field_text(repo,"html_url").eq_ignore_ascii_case(home) { return .None }
+                if repo.get_view("clone_url") is .Some(clone_url) && !clone_url.is_null() &&
+                    !field_text(repo,"clone_url").eq_ignore_ascii_case("$home.git") { return .None }
+                if repo.get_view("ssh_url") is .Some(ssh_url) && !ssh_url.is_null() &&
+                    !field_text(repo,"ssh_url").eq_ignore_ascii_case("git@${b.instance}:$source.git") { return .None }
+                result.push(",\"headProject\":{$identity,\"id\":\"$source\",\"url\":\"$home\",\"owner\":\"$owner\",\"name\":\"$name\"")
+                result.push(github_optional(repo,"clone_url","cloneUrl"))
+                result.push(github_optional(repo,"ssh_url","sshUrl"))
+                result.push("}")
+            }
+        }
+        let draft = (row.get("draft") ?? .Bool(false)).as_bool()?
+        result.push(",\"draft\":$draft,\"head\":${std.json.encode(branch)},\"base\":${std.json.encode(base)}")
+        result.push(github_optional(head,"sha","headSha"))
+        result.push(github_optional(head,"label","headLabel"))
+        if row.get_view("mergeable") is .Some(value) {
+            let mergeable = if value.as_bool() is .Some(flag) { "$flag" } else { "null" }
+            result.push(",\"mergeable\":$mergeable")
+        }
+        if row.get_view("mergeable_state").is_some() {
+            let status = field_text(row,"mergeable_state")
+            let encoded = if status.is_empty() { "null" } else { std.json.encode(status) }
+            result.push(",\"mergeableState\":$encoded")
+        }
+        if (row.get("merged") ?? .Null).as_bool() == .Some(true) || !field_text(row,"merged_at").is_empty() { state = "merged" }
+    } else if row.get_view("assignees") is .Some(rows) {
+        if !rows.is_array() { return .None }
+        let people: Vec<str> = []
+        for i in 0..rows.len() {
+            let user = github_user(b,rows.at(i) ?? return .None)?
+            if user != "null" { people.push(user.clone()) }
+        }
+        result.push(",\"assignees\":[${std.text.join(people,",")}]")
+    }
+    result.push(",\"state\":\"$state\"}")
+    .Some(move result)
+}
+
+priv fn github_branches(doc: std.json.Value) -> Option<Vec<str>> {
+    if !doc.is_array() || doc.len() > 100 { return .None }
+    let names: Vec<str> = []
+    for i in 0..doc.len() {
+        let name = field_text(doc.at(i) ?? return .None,"name")
+        if scm_key(name).is_empty() { return .None }
+        names.push(name)
+    }
+    .Some(move names)
+}
+
+priv fn github_read(b: ScmBinding, q: ScmRequest, doc: std.json.Value, link: str) -> Option<str> {
+    if q.path.starts_with("/api/source-control/github/references") && !q.path.ends_with("/labels") {
+        return gh_page(b,q,doc)
+    }
+    if q.path.ends_with("/issues/get") {
+        if github_number(doc,"number")? != q.number || !(doc.get("pull_request") ?? .Null).is_null() { return .None }
+        return github_item(b,doc,false,false)
+    }
+    if !doc.is_array() || doc.len() > 100 { return .None }
+    if q.path.ends_with("/labels") {
+        let labels = github_labels(doc)?
+        return .Some("{\"connected\":true,\"items\":$labels}")
+    }
+    let pull = q.path.ends_with("/pulls/list")
+    let comments = q.path.ends_with("/comments")
+    if !comments && doc.len() > 50 { return .None }
+    let rows: Vec<str> = []
+    for i in 0..doc.len() {
+        let item = doc.at(i) ?? return .None
+        if !pull && !comments && !(item.get("pull_request") ?? .Null).is_null() { continue }
+        rows.push(github_item(b,item,pull,comments)?)
+    }
+    let items = "[${std.text.join(rows,",")}]"
+    if comments { return .Some(items) }
+    let more = link.contains("rel=\"next\"")
+    .Some("{\"items\":$items,\"page\":${q.number},\"hasMore\":$more}")
+}

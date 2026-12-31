@@ -1,0 +1,8 @@
+control.url ctl_url call
+control.project ctl_project call
+control.entries ctl_entries call
+control.tool ctl_tool call
+control.selected ctl_selected call
+control.session ctl_session call
+control.outcome ctl_outcome call
+control.owned ctl_owned call

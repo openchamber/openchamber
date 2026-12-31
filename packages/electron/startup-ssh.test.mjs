@@ -44,7 +44,7 @@ test('native windows retain the startup target and reuse the local window after 
   for (const bundled of [false, true]) {
     for (const scenario of ['fallback', 'remote', 'environment', 'relay']) {
       const result = spawnSync(process.execPath, [
-        '--import', new URL('../web/scripts/register-server-sources.mjs', import.meta.url).href,
+        '--import', new URL('../host-shared/register-sources.mjs', import.meta.url).href,
         '--conditions=openchamber-source', '--input-type=module',
         '--eval', `await (${runNativeWindowScenario.toString()})(${JSON.stringify({ bundled, scenario, mainUrl: new URL('./main.mjs', import.meta.url).href, edgeUrl: new URL('./test-support/native-electron.mjs', import.meta.url).href })})`,
       ], { cwd: import.meta.dirname, encoding: 'utf8', timeout: 20_000, windowsHide: true });
@@ -157,7 +157,7 @@ async function runNativeWindowScenario({ bundled, scenario, mainUrl, edgeUrl }) 
       // A different default must remain selectable after the failed SSH boot.
       settings.desktopDefaultHostId = 'another-host';
       const otherHost = { id: 'another-host', label: 'Other', url: 'https://other.example.test/', clientToken: 'fixture-other', requestHeaders: { 'X-Fixture-Other': 'other' } };
-      const { createDesktopWindows, readDesktopWindowsSync } = await import('@openchamber/web/server/lib/nodes/windows.js');
+      const { createDesktopWindows, readDesktopWindowsSync } = await import('../host-shared/lib/nodes/windows.js');
       await createDesktopWindows({ directory: join(dir, 'nodes') }).writeHosts([...readDesktopWindowsSync(join(dir, 'nodes')).hosts, otherHost]);
       writeFileSync(`${dir}/settings.json`, JSON.stringify(settings));
       const remote = await reopen();

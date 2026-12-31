@@ -1,0 +1,112 @@
+namespace ocauthority
+
+@derive(Eq)
+pub struct Identity {
+    pub owner: str,
+    pub machine: str,
+    pub runtime: str,
+    pub device: str,
+    pub space: str,
+}
+
+// Exact effect identity. Empty optional fields never match a named target.
+@derive(Eq)
+pub struct Scope {
+    pub owner: str,
+    pub machine: str,
+    pub runtime: str,
+    pub project: str,
+    pub directory: str,
+    pub session: str,
+    pub action: str,
+    pub model: str,
+    pub device: str,
+    pub space: str,
+}
+
+@derive(Copy, Eq)
+pub enum Decision { Allowed, Denied, Unknown }
+
+// Host-only evidence. No wire codec, defaults or ambient authority.
+pub struct Snapshot {
+    pub scope: Scope,
+    pub revision: str,
+    pub settings: Decision,
+    pub trust: Decision,
+    pub membership: Decision,
+    pub isolation: Decision,
+    pub grant: Decision,
+}
+
+pub shareable service Live {
+    fn resolve(target: Scope) -> Option<Snapshot>;
+}
+
+pub struct Lease {
+    priv scope: Scope,
+    priv revision: str,
+}
+
+priv fn present(value: str) -> bool {
+    if value.trim().is_empty() { return false }
+    for c in value.chars() {
+        if c == 0 { return false }
+    }
+    true
+}
+
+pub fn complete(scope: Scope) -> bool {
+    present(scope.owner) && present(scope.machine) && present(scope.runtime) &&
+        present(scope.project) && present(scope.directory) && present(scope.action) &&
+        (scope.session == "" || present(scope.session)) &&
+        (scope.model == "" || present(scope.model)) &&
+        (scope.device == "" || present(scope.device)) &&
+        (scope.space == "" || present(scope.space))
+}
+
+priv fn evaluate(target: Scope, proof: Snapshot, expected: Option<str>) -> Decision {
+    if target != proof.scope { return .Denied }
+    let checks: Vec<Decision> = [proof.settings, proof.trust, proof.membership, proof.isolation, proof.grant]
+    if checks.contains(.Denied) { return .Denied }
+    if !present(proof.revision) || !complete(target) { return .Unknown }
+    if expected is .Some(revision) {
+        if revision != proof.revision { return .Denied }
+    }
+    if checks.contains(.Unknown) { return .Unknown }
+    .Allowed
+}
+
+pub fn admit_snapshot(target: Scope, snapshot: Option<Snapshot>) -> Result<Lease, Decision> {
+    let .Some(proof) = snapshot else { return .Err(.Unknown) }
+    let decision = evaluate(target, proof, .None)
+    if decision != .Allowed { return .Err(decision) }
+    .Ok(Lease { scope: target.clone(), revision: proof.revision.clone() })
+}
+
+pub fn current_snapshot(lease: Lease, target: Scope, snapshot: Option<Snapshot>) -> Decision {
+    if lease.scope != target { return .Denied }
+    let .Some(proof) = snapshot else { return .Unknown }
+    evaluate(target, proof, .Some(lease.revision.clone()))
+}
+
+pub fn admit(target: Scope) -> Result<Lease, Decision> needs { Live } {
+    admit_snapshot(target, Live.resolve(target))
+}
+
+pub fn current(lease: Lease, target: Scope) -> Decision needs { Live } {
+    if lease.scope != target { return .Denied }
+    current_snapshot(lease, target, Live.resolve(target))
+}
+
+// Compare the entire original admission with the final locked observation.
+pub fn current_all(leases: Vec<Lease>, targets: Vec<Scope>, snapshots: Option<Vec<Snapshot>>) -> Decision {
+    let .Some(rows) = snapshots else { return .Unknown }
+    if leases.is_empty() || leases.len() != targets.len() || rows.len() != targets.len() { return .Unknown }
+    let result: Decision = .Allowed
+    for i in 0..targets.len() {
+        let decision = current_snapshot(leases[i], targets[i], .Some(rows[i].clone()))
+        if decision == .Denied { return .Denied }
+        if decision == .Unknown { result = .Unknown }
+    }
+    result
+}

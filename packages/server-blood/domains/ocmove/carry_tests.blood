@@ -1,0 +1,11 @@
+namespace ocmove
+
+test "a staged file stops carry before the temporary index is created" {
+    let result = try snapshot("/checkout", "staged", { command =>
+        assert !command.temporary
+        if command.kind == "file" { .Some(octree.Output { code: 0, out: "" }) }
+        else { .Some(octree.Output { code: 0, out: "staged\0" }) }
+    })
+    let .Err(error) = result else { assert false; return }
+    assert error.status == 501
+}

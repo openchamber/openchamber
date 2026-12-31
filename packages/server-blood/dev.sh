@@ -1,0 +1,196 @@
+#!/usr/bin/env bash
+# Keep the checkout as Blood's source root. Only native build products and
+# compiler state live in the per-checkout, per-author directory.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+server=$(pwd -P)
+[[ $# == 0 || $1 == test || ( $# == 1 && $1 == --account-loopback ) || ( $# -gt 1 && $1 == --guest-packages ) ]] ||
+  { echo 'Usage: dev.sh [--account-loopback | --guest-packages DIR ... | test TARGET...]' >&2; exit 2; }
+slot=${OC_BLOOD_SLOT:-default}
+[[ $slot =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || { echo 'Invalid OC_BLOOD_SLOT' >&2; exit 2; }
+arch=x64
+if [[ $(uname -m) == aarch64 ]]; then arch=arm64; fi
+kit=${OC_BLOOD_KIT:-$HOME/.local/share/openchamber-build/linux-$arch-v2}
+if [[ -z ${BLOOD:-} && -x $HOME/.local/opt/blood-0.0.23/blood ]]; then
+  BLOOD=$HOME/.local/opt/blood-0.0.23/blood
+fi
+BLOOD=$(command -v "${BLOOD:-blood}") || { echo 'Install Blood 0.0.23 or set BLOOD' >&2; exit 1; }
+export BLOOD
+export XDG_CACHE_HOME=${XDG_CACHE_HOME:-$HOME/.cache}
+if [[ -d $kit ]]; then
+  export OC_BLOOD_PACKAGES=${OC_BLOOD_PACKAGES:-$kit/blood/pkgs}
+  export OC_NATIVE_PREFIX=${OC_NATIVE_PREFIX:-$kit/sysroot/usr}
+  export OC_VOICE_SDK=${OC_VOICE_SDK:-$kit/sdk}
+fi
+source distribution/blood-inputs.sh
+oc_blood_inputs "$server" "$BLOOD"
+cache=$XDG_CACHE_HOME/openchamber/blood/$(printf '%s' "$server" | sha256sum | cut -c1-16)/$slot
+work=$cache/libexec
+mkdir -p "$cache"
+[[ -O $cache && $(stat -c %a "$cache") == 700 && $cache == /* && $cache != "$server/"* ]] || {
+  echo "Expected a private cache outside the checkout: $cache" >&2
+  exit 2
+}
+exec 8>"$cache/lock"
+flock -n 8 || { echo "Blood slot $slot busy. Set OC_BLOOD_SLOT to your own name." >&2; exit 1; }
+unset BLOOD_DB LD_PRELOAD LD_LIBRARY_PATH oc_native_key
+export OC_DEV=1 BLOOD_THREADS=${BLOOD_THREADS:-3} BLOOD_STD_SNAPSHOT=0
+export GOCACHE=${GOCACHE:-$XDG_CACHE_HOME/go-build}
+if [[ ! -e /usr/include/openssl/ssl.h && -e /usr/include/node/openssl/ssl.h ]]; then
+  export OC_OPENSSL_INCLUDE=${OC_OPENSSL_INCLUDE:-/usr/include/node}
+fi
+
+# Blood ignores group-writable cache roots and looks in /tmp instead.
+# Seed the exact private root the compiler will use, shared across slots.
+if [[ -n ${OC_BLOOD_PACKAGES:-} ]]; then
+  unset BLOOD_PKG_CACHE
+  export BLOOD_CACHE_DIR=$XDG_CACHE_HOME/openchamber/blood-cache
+  mkdir -p "$BLOOD_CACHE_DIR"
+  [[ ! -L $BLOOD_CACHE_DIR && -O $BLOOD_CACHE_DIR && $(stat -c %a "$BLOOD_CACHE_DIR") == 700 ]] || {
+    echo "Expected a private Blood cache: $BLOOD_CACHE_DIR" >&2
+    exit 2
+  }
+  pkgs=$BLOOD_CACHE_DIR/${blood_cache#blood/}
+  mkdir -p "$pkgs"
+  # Only cold slots contend. Publish complete entries and recheck after
+  # locking: even mv -n can fail on an existing destination (coreutils 9.4).
+  seed_package_entry() (
+    local name=${1##*/} temp
+    flock 9
+    [[ ! -e $pkgs/$name ]] || exit 0
+    temp=$(mktemp -d "$pkgs/.seed.XXXXXXXX")
+    trap 'rm -rf -- "$temp"' EXIT
+    cp "${@:2}" "$1" "$temp/"
+    mv -T "$temp/$name" "$pkgs/$name"
+  ) 9<"$pkgs"
+  for receipt in "$receipts"/.{git,tag,ws}-*; do
+    if [[ -f $receipt && ! -e $pkgs/${receipt##*/} ]]; then seed_package_entry "$receipt"; fi
+  done
+  while read -r hash; do
+    if [[ ! -d $pkgs/$hash ]]; then
+      seed_package_entry "$receipts/$hash" -R
+    fi
+  done < <(sed -n 's/.*hash: "blake3:\([0-9a-f]*\)".*/\1/p' package.lock)
+fi
+
+account=1
+mkdir -p "$work"/{lib,include}
+source distribution/clang.sh
+# Blood trims its shared cache but never the slot's own stores. An empty
+# cache directory keeps this prune away from builds in other slots.
+trim_store() {
+  local store=$cache/$scope size pruned
+  size=$(du -sm --exclude=k2-cache/build "$store" 2>/dev/null | cut -f1) || :
+  if ((${size:-0} > 2000)); then
+    pruned=$(BLOOD_CACHE_DIR=$cache/empty-cache "$BLOOD" --db "$store" cache prune --max-gb 1 2>&1 </dev/null) ||
+      echo "Could not trim $store: $pruned" >&2
+  fi
+}
+scope=server-store
+if [[ ${1:-} == test ]]; then
+  # A domain edit must stay testable with unfinished server sources. Only
+  # native transport consumers need Go before their domain tests.
+  scope=tests
+  for target in "${@:2}"; do
+    case "$target" in
+      server|server/*|integration/*) scope=tests; break ;;
+      domains/*) scope=domains ;;
+    esac
+  done
+  if [[ $scope == domains ]]; then
+    cmp package.lock domains/package.lock
+    set -- "${@#domains/}"
+    case " $* " in
+      *" ocgitlive"*|*" octhemes"*|*" ocunlockedsource"*|*" ocaccountsource"*|*" ocruntimebinding"*) ;;
+      *) trim_store; cd domains; exec "$BLOOD" --db "$cache/domains" "$@" ;;
+    esac
+  fi
+fi
+trim_store
+if [[ -x $HOME/.local/opt/bun-1.4.5/bun ]]; then
+  export PATH="$HOME/.local/opt/bun-1.4.5:$PATH"
+fi
+if [[ -d $XDG_CACHE_HOME/openchamber/bun ]]; then
+  export BUN_INSTALL_CACHE_DIR=${BUN_INSTALL_CACHE_DIR:-$XDG_CACHE_HOME/openchamber/bun}
+fi
+{
+  go_key=$(sha256sum distribution/go.sh server/*.go integration/{git-live-sdk,place-transfer,transport/plat,native-account-pages,native-account-sync,native-login,account-activation}/*.go \
+    integration/{native-account-runtime/account_lease.go,native-client-registry/registry.go,git-live-sdk/server-signals.h} "$(command -v go)")
+  if [[ ! -f $work/go.key || $(<"$work/go.key") != "$go_key" || ! -s $work/lib/libocgittransport.a || ! -s $work/include/libocgittransport.h ]]; then
+    echo 'Building Go transport'
+    rm -rf "$work/git" "$work/go.key"
+    source distribution/go.sh
+    printf '%s\n' "$go_key" > "$work/go.key"
+  fi
+  if [[ $scope == domains ]]; then
+    # The server normally supplies these callbacks and SQLite. Link the
+    # same implementation for the transport without compiling the server.
+    handoff=integration/profile-handoff/ochandoff
+    handoff_key=$(sha256sum "$handoff"/{lease.c,*.h} domains/ocruntimebinding/{client.c,wire.h} "$(command -v clang)" | sha256sum | cut -d' ' -f1)
+    callbacks=$work/handoff
+    if [[ ! -s $callbacks/callbacks.a || ! -s $callbacks/libocgittransport.a ||
+          ! -f $callbacks/key || $(<"$callbacks/key") != "$handoff_key" ]]; then
+      mkdir -p "$callbacks"
+      rm -f "$callbacks/key"
+      clang -c "$handoff/lease.c" -o "$callbacks/lease.o"
+      clang -c domains/ocruntimebinding/client.c -o "$callbacks/client.o"
+      ar rcs "$callbacks/callbacks.a" "$callbacks"/{lease,client}.o
+      # Extract only missing callbacks. A test may already link the runtime
+      # binding itself, and unrelated targets need none of these objects.
+      printf 'GROUP ( "%s" "%s" -lsqlite3 )\n' "$work/lib/libocgittransport.a" "$callbacks/callbacks.a" > "$callbacks/libocgittransport.a"
+      printf '%s\n' "$handoff_key" > "$callbacks/key"
+    fi
+  else
+    voice=$(sha256sum distribution/{voice.sh,verify-voice.sh,voice.sha256} integration/kokoro-ffi/native/{frontend.hpp,sherpa.cpp} \
+      integration/managed-voice/transcribe.c "$(command -v g++)")
+    voice+="${OC_VOICE_SDK:-} ${OC_VOICE_SOURCE:-} ${OC_TRANSCRIBE_SDK:-}"
+    voice+=" ${OC_VOICE_ARM64_SHA256:-}"
+    if [[ ! -f $work/voice.key || $(<"$work/voice.key") != "$voice" || ! -s $work/lib/liboc_kokoro.so ||
+          ! -s $work/data/espeak-ng-data/phondata || ! -s $work/include/frontend.hpp ||
+          ( -n ${OC_TRANSCRIBE_SDK:-} && ! -s $work/lib/liboc_asr.so ) ]]; then
+      echo 'Building voice libraries'
+      rm -rf "$work/data" "$work/voice-sdk" "$work/voice.key"
+      rm -f "$work/lib/"{liboc_asr,libtranscribe}.so "$work/include/transcribe.h"
+      bash distribution/voice.sh "$work"
+      printf '%s\n' "$voice" > "$work/voice.key"
+    fi
+    bash distribution/resources.sh "$work"
+    # Keep the reviewed catalog out of the default server, including on a
+    # warm build where resources.sh can return before staging packages.
+    rm -f "$work/include/oc_guests.inc"
+    if [[ ${1:-} == --guest-packages ]]; then
+      [[ ! -e $work/include/oc_builtin.inc ]] || { echo 'Cannot combine built-ins and reviewed guests' >&2; exit 2; }
+      OC_GUEST_CATALOG_SHA256=$(go run integration/guest-launch/package.go --check "${@:2}")
+      export OC_GUEST_CATALOG_SHA256
+      guest_stage=$(mktemp -d "$cache/.guests.XXXXXXXX")
+      trap 'rm -rf -- "$guest_stage"' EXIT
+      mkdir "$guest_stage/include"
+      go run integration/guest-launch/package.go "$guest_stage" "${@:2}"
+      mv "$guest_stage/include/oc_guests.inc" "$work/include/"
+    fi
+    # A reused slot must never inherit the test issuer from an earlier build.
+    rm -f "$work/include/oc_account.inc"
+    if [[ ${1:-} == --account-loopback ]]; then
+      bash isolated.sh bun --no-install integration/core-independent/launch.mjs "$work" loopback
+    fi
+  fi
+  # Blood cannot infer the includes, archives or compiler hidden behind
+  # BLOOD_CC. Change the wrapper identity only when these inputs change.
+  oc_native_key=$(find "$work/include" "$work/lib" integration/darwin-channel/local.h -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
+  if [[ $scope == domains ]]; then oc_native_key+="_$handoff_key"; fi
+  source distribution/clang.sh
+} >&2
+if [[ $scope == domains ]]; then cd domains; fi
+if [[ ${1:-} == test ]]; then exec "$BLOOD" --db "$cache/$scope" "$@"; fi
+"$BLOOD" --db "$cache/server-store" build server.main --dev -o "$work/server.new" >&2
+output=$work/server
+if [[ ${1:-} == --account-loopback ]]; then output=$work/server-account; fi
+if [[ ${1:-} == --guest-packages ]]; then
+  output=$work/server-guests
+  if [[ -d $work/guest-packages ]]; then mv "$work/guest-packages" "$guest_stage/previous"; fi
+  mv "$guest_stage/guest-packages" "$work/"
+  mv -f "$guest_stage/bun" "$work/bun"
+fi
+mv -f "$work/server.new" "$output"
+printf '%s\n' "$output"

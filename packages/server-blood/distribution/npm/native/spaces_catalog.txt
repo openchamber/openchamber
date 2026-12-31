@@ -1,0 +1,4 @@
+spaces.catalogPackage guest_catalog_package call
+spaces.catalogPublic guest_catalog_public call
+spaces.hasGuestFrame guest_has_frame call
+spaces.catalogRemember guest_catalog_remember call

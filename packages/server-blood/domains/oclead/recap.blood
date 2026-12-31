@@ -1,0 +1,127 @@
+namespace oclead
+
+priv fn recap_schema(db: ocorchestrator.Db) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    db.run("CREATE TABLE IF NOT EXISTS lead_summary_failures(owner TEXT PRIMARY KEY,attempted INTEGER NOT NULL,reason TEXT,choice TEXT,retry INTEGER NOT NULL)",[])?
+    db.run("CREATE TRIGGER IF NOT EXISTS lead_summary_cleanup AFTER DELETE ON lead_summaries BEGIN DELETE FROM lead_summary_failures WHERE owner=OLD.owner; END",[])?
+    db.run("CREATE TRIGGER IF NOT EXISTS lead_summary_retry AFTER UPDATE OF attempted ON lead_summaries BEGIN DELETE FROM lead_summary_failures WHERE owner=OLD.owner; END",[])?
+    db.run("CREATE TABLE IF NOT EXISTS lead_summary_flights(owner TEXT PRIMARY KEY,attempted INTEGER NOT NULL)",[])?
+    db.run("CREATE TRIGGER IF NOT EXISTS lead_flight_cleanup AFTER DELETE ON lead_summaries BEGIN DELETE FROM lead_summary_flights WHERE owner=OLD.owner; END",[])?
+    db.run("CREATE TABLE IF NOT EXISTS lead_recap_sync(owner TEXT PRIMARY KEY, generated INTEGER NOT NULL)",[])?
+    db.run("CREATE TRIGGER IF NOT EXISTS lead_recap_cleanup AFTER DELETE ON lead_summaries BEGIN DELETE FROM lead_recap_sync WHERE owner=OLD.owner; END",[])?
+}
+
+priv fn saved_recap(db: ocorchestrator.Db, owner: str) -> std.json.Value
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let rows = db.all("SELECT json_object('attempted',s.attempted,'summary',s.summary,'summaryAt',s.generated,'basis',s.basis,'error',s.error,'reason',f.reason,'choice',f.choice,'nextAllowedAt',coalesce(f.retry,s.attempted+900000),'flight',r.attempted) FROM lead_summaries s LEFT JOIN lead_summary_failures f ON f.owner=s.owner AND f.attempted=s.attempted AND s.error IS NOT NULL LEFT JOIN lead_summary_flights r ON r.owner=s.owner AND r.attempted=s.attempted WHERE s.owner=?",[.Text(owner.clone())])?
+    if rows.is_empty() { return .Null }
+    parsed(string_cell(rows[0],0)?)
+}
+
+priv fn running(saved: std.json.Value, now: u64) -> bool {
+    !field(saved,"flight").is_null() && now < count(saved,"flight") + 240000
+}
+
+priv fn needs_repair(f: Filters, saved: std.json.Value) -> bool {
+    let value = text(saved,"summary")
+    !field(saved,"summaryAt").is_null() && (value.trim() == "" || leak(f,value) != "")
+}
+
+priv fn needed(snap: Snapshot, saved: std.json.Value, key: str, repair: bool) -> bool {
+    let old = text(saved,"basis")
+    if repair { return old != "rejected:$key" }
+    old != key && (old.starts_with("{") || !snap.work.is_empty() || snap.tasks > 0 || snap.sequence > 0 ||
+        !snap.published.is_empty() || !snap.questions.is_empty())
+}
+
+priv fn claim(db: ocorchestrator.Db, owner: str, at: u64, saved: std.json.Value) -> bool
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let old: ocorchestrator.Value = if saved.is_null() { .Null } else { .Integer(count(saved,"attempted").to_i64()) }
+    db.run("INSERT INTO lead_summaries(owner,attempted,error) VALUES(?,?,'failed') ON CONFLICT(owner) DO UPDATE SET attempted=excluded.attempted,error='failed' WHERE lead_summaries.attempted=?",
+        [.Text(owner.clone()),.Integer(at.to_i64()),old])?
+    if db.scalar("SELECT changes()")? != 1 { return false }
+    db.run("INSERT OR REPLACE INTO lead_summary_flights VALUES(?,?)",[.Text(owner.clone()),.Integer(at.to_i64())])?
+    true
+}
+
+priv fn failure(db: ocorchestrator.Db, owner: str, at: u64, code: str, reason: str, choice: str, delay: u64, rejected: str)
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    db.run("UPDATE lead_summaries SET error=?,basis=coalesce(nullif(?,''),basis) WHERE owner=? AND attempted=?",
+        [.Text(code.clone()),.Text(rejected.clone()),.Text(owner.clone()),.Integer(at.to_i64())])?
+    if db.scalar("SELECT changes()")? != 1 { return }
+    db.run("INSERT OR REPLACE INTO lead_summary_failures VALUES(?,?,nullif(?,''),nullif(?,''),?)",
+        [.Text(owner.clone()),.Integer(at.to_i64()),.Text(reason.clone()),.Text(choice.clone()),.Integer((at+delay).to_i64())])?
+}
+
+priv fn summarize(db: ocorchestrator.Db, f: Filters, s: Scope, snap: Snapshot, saved: std.json.Value,
+    key: str, repair: bool, io: Request -> Reply) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let owner = s.session.clone()
+    if snap.stale || running(saved,s.now) || !needed(snap,saved,key,repair) { return }
+    let choice = ""
+    if s.now < count(saved,"nextAllowedAt") {
+        if text(saved,"choice") == "" { return }
+        choice = get(io,"choice",owner).body.as_str() ?? ""
+        if choice == "" || choice == text(saved,"choice") { return }
+    }
+    let at = std.num.max(s.now,count(saved,"attempted")+1)
+    let claimed = db.transaction { conn => try claim(conn,owner,at,saved) }?
+    if !claimed { return }
+    defer { let _ = try db.run("DELETE FROM lead_summary_flights WHERE owner=? AND attempted=?",[.Text(owner.clone()),.Integer(at.to_i64())]) }
+    let choices = parsed(page(db,owner,9007199254740991,true,"")?)
+    let cursor = if repair { std.json.Value.Null } else { parsed(text(saved,"basis")) }
+    let code = "failed"
+    let reason = ""
+    let delay: u64 = 30000
+    let rejected = ""
+    if recap_prompt(f,owner,snap,choices,text(saved,"summary"),cursor,io) is .Some(prompt) {
+        for _ in 0..2 {
+            let reply = send(io,"generate",owner,prompt)
+            if reply.status == 409 { return }
+            choice = text(reply.body,"choice")
+            if flag(reply.body,"requested") || reply.status == 200 { delay = 900000 }
+            if flag(reply.body,"trust") { code = "trust"; break }
+            reason = text(reply.body,"reason")
+            if reason != "" { code = "unavailable"; break }
+            if reply.status != 200 { break }
+            let value = text(reply.body,"text")
+            let problem = leak(f,value)
+            if problem != "" {
+                prompt = put(prompt,"prompt",.Str("${text(prompt,"prompt")}\nYour previous answer contained $problem; leave it out."))
+                if repair { rejected = "rejected:$key" }
+                continue
+            }
+            if value.trim() == "" { if repair { rejected = "rejected:$key" }; break }
+            db.run("UPDATE lead_summaries SET summary=?,through=?,basis=?,generated=?,error=NULL WHERE owner=? AND attempted=?",
+                [.Text(value),.Integer(snap.through.to_i64()),.Text(key.clone()),.Integer(at.to_i64()),.Text(owner.clone()),.Integer(at.to_i64())])?
+            if db.scalar("SELECT changes()")? == 1 { let _ = recover_recap(db,owner,io)? }
+            return
+        }
+    }
+    db.transaction { conn => try failure(conn,owner,at,code,reason,choice,delay,rejected) }?
+}
+
+// The journal and Core cannot share a transaction. A lost acknowledgement
+// must not overwrite a new generation or repeat an already applied patch.
+priv fn recover_recap(db: ocorchestrator.Db, owner: str, io: Request -> Reply) -> Reply
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let key: Vec<ocorchestrator.Value> = [.Text(owner.clone())]
+    let rows = db.all("SELECT generated,summary FROM lead_summaries WHERE owner=? AND generated IS NOT NULL AND summary<>''",key)?
+    if rows.is_empty() { return ok(.Null) }
+    let .Integer(at) = rows[0][0] else { fail .Invalid }
+    if at < 0 { fail .Invalid }
+    let summary = string_cell(rows[0],1)?
+    let current = get(io,"session",owner)
+    if current.status != 200 { return current }
+    let lead = lead_of(current.body)
+    let start = field(lead,"at").as_u64() ?? return ok(.Null)
+    if text(current.body,"id") != owner || start > at.to_u64() { return ok(.Null) }
+    let value = parsed("{\"sessionId\":${quoted(owner)},\"at\":$at,\"text\":${quoted(summary)}}")
+    if field(lead,"summary") != value {
+        let patch = parsed("{\"openchamber\":{\"lead\":{\"summary\":${value.encode()}}}}")
+        let saved = send(io,"metadata",owner,patch)
+        if saved.status != 200 { return saved }
+    }
+    recap_schema(db)?
+    db.run("INSERT OR REPLACE INTO lead_recap_sync(owner,generated) SELECT owner,generated FROM lead_summaries WHERE owner=? AND generated=? AND summary=?",
+        [.Text(owner.clone()),.Integer(at),.Text(summary)])?
+    ok(.Null)
+}

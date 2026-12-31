@@ -1,0 +1,210 @@
+namespace ocfolders
+
+priv fn union_ids(left: Vec<str>, right: Vec<str>) -> Vec<str> {
+    let seen = Set.new<str>()
+    let out = Vec.new<str>()
+    for id in left {
+        if seen.insert(id.clone()) { out.push(id.clone()) }
+    }
+    for id in right {
+        if seen.insert(id.clone()) { out.push(id.clone()) }
+    }
+    out
+}
+
+priv fn compare_ids(a: str, b: str) -> Ordering {
+    let left = std.utf16.utf8_to_utf16(a)
+    let right = std.utf16.utf8_to_utf16(b)
+    for i in 0..std.num.min(left.len(), right.len()) {
+        if left[i] != right[i] { return left[i].cmp(right[i]) }
+    }
+    left.len().cmp(right.len())
+}
+
+priv fn join_folders(first: Folder, second: Folder, incoming_wins: bool) -> Folder {
+    let winner = if incoming_wins { second.clone() } else { first.clone() }
+    let sources = first.sources.clone()
+    second.sources.for_each { id, device => sources.insert(id.clone(), device.clone()) }
+    winner.sources.for_each { id, device => sources.insert(id.clone(), device.clone()) }
+    winner.sources = move sources
+    winner.members = union_ids(first.members, second.members)
+    winner.aliases = union_ids(first.aliases, second.aliases)
+    winner.aliases.sort_by { a, b => compare_ids(a, b) }
+    let _ = winner.fields.shift_remove("sessionSources")
+    let _ = winner.fields.shift_remove("mergedFolderIds")
+    winner
+}
+
+priv fn add_deletions(mut s: State, incoming: Map<str, f64>, now: f64) {
+    let active = recent(incoming, now)
+    active.for_each { id, at =>
+        let previous = s.deleted.get(id) ?? 0.0
+        s.deleted.insert(id.clone(), std.num.max(previous, at))
+    }
+}
+
+priv fn lower(name: str) -> str {
+    let expanded = name.replace("İ", "i̇")
+    if !expanded.contains("Σ") { return std.text.lower(expanded) }
+    // Final sigma is contextual; simple per-scalar lowercase always gives σ.
+    let out = ""
+    let previous_cased = false
+    let pending = false
+    let marks = ""
+    for c in expanded.chars() {
+        let lower_c = std.text.lower_char(c)
+        let cased = lower_c != std.text.upper_char(c)
+        if c == 39 || c == 46 || c == 58 || c == 8217 || (c >= 768 && c <= 879) {
+            if pending { std.text.push_char(mut marks, c) }
+            else { std.text.push_char(mut out, c) }
+            continue
+        }
+        if pending {
+            out.push(if cased { "σ" } else { "ς" })
+            out.push(marks)
+            marks = ""
+        }
+        pending = c == 931 && previous_cased
+        if !pending { std.text.push_char(mut out, lower_c) }
+        previous_cased = cased
+    }
+    if pending {
+        out.push("ς")
+        out.push(marks)
+    }
+    out
+}
+
+priv fn find_target(folders: Vec<Folder>, incoming: Folder, parent: Option<str>) -> Option<u64> {
+    let name = lower(trimmed(incoming.name))
+    let twin: Option<u64> = .None
+    for i in 0..folders.len() {
+        let f = folders[i]
+        if f.id == incoming.id { return .Some(i) }
+        if twin.is_none() && f.parent == parent && lower(trimmed(f.name)) == name {
+            twin = .Some(i)
+        }
+    }
+    twin
+}
+
+// Pick the first ready row. A cycle has no ready row, so break it at the
+// first remaining row and preserve the device's order for the rest.
+priv fn next_row(rows: Vec<Folder>, pending: Vec<u64>, incoming: Set<str>, mapped: Map<str, str>) -> u64 {
+    for index in pending {
+        let .Some(parent) = rows[index].parent else { return index }
+        if parent.is_empty() || !incoming.contains(parent) || mapped.contains(parent) { return index }
+    }
+    pending[0]
+}
+
+priv fn import_scope(mut s: State, key: str, rows: Vec<Folder>, now: f64) {
+    let folders = s.scopes.get(key) ?? []
+    folders.retain { f => !s.deleted.contains(f.id) }
+    let filed = holdings(folders)
+    if s.removed.get_view(key) is .Some(removed) {
+        for id in removed.keys_view() { filed.insert(id.clone(), "") }
+    }
+    let pending = Vec.new<u64>()
+    let incoming = Set.new<str>()
+    let mapped = Map.new<str, str>()
+    for i in 0..rows.len() {
+        let f = rows[i]
+        if s.deleted.contains(f.id) || f.id.is_empty() || trimmed(f.name).is_empty() { continue }
+        pending.push(i)
+        let _ = incoming.insert(f.id.clone())
+    }
+    while !pending.is_empty() {
+        let index = next_row(rows, pending, incoming, mapped)
+        pending.retain { i => i != index }
+        let row = rows[index].clone()
+        let parent: Option<str> = .None
+        if row.parent is .Some(id) && !id.is_empty() {
+            parent = mapped.lookup(id)
+            if parent.is_none() && !incoming.contains(id) && folder_ids(folders).contains(id) {
+                parent = .Some(id.clone())
+            }
+        }
+        let members = Vec.new<str>()
+        for id in row.members {
+            if filed.contains(id) { continue }
+            members.push(id.clone())
+            filed.insert(id.clone(), row.id.clone())
+        }
+        if find_target(folders, row, parent) is .Some(i) {
+            mapped.insert(row.id.clone(), folders[i].id.clone())
+            if !members.is_empty() {
+                row.members = move members
+                let joined = join_folders(folders[i], row, false)
+                folders[i] = move joined
+            }
+        } else {
+            mapped.insert(row.id.clone(), row.id.clone())
+            let created = required<f64>(row.fields, "createdAt") ?? 0.0
+            let folder = new_folder(row.id, trimmed(row.name), parent, created)
+            folder.members = move members
+            folders.push(move folder)
+        }
+    }
+    replace_scope(mut s, key, move folders, now)
+}
+
+priv fn import_copy(mut s: State, scopes: Map<str, Vec<Folder>>, deleted: Map<str, f64>, now: f64) {
+    add_deletions(mut s, deleted, now)
+    scopes.for_each { key, rows => import_scope(mut s, key, rows, now) }
+    for key in keys(s.scopes) {
+        if scopes.contains(key) { continue }
+        let folders = s.scopes.get(key) ?? []
+        folders.retain { f => !s.deleted.contains(f.id) }
+        replace_scope(mut s, key, move folders, now)
+    }
+}
+
+// The old whole-copy writer matches names across parents and gives the
+// incoming folder precedence. Its name index describes the original copy.
+priv fn merge_rows(current: Vec<Folder>, incoming: Vec<Folder>) -> Vec<Folder> {
+    if current.is_empty() { return incoming.clone() }
+    if incoming.is_empty() { return current.clone() }
+    let by_name = Map.new<str, str>()
+    let by_id = Map.new<str, Folder>()
+    for f in current {
+        by_name.insert(lower(f.name), f.id.clone())
+        by_id.insert(f.id.clone(), f.clone())
+    }
+    for f in incoming {
+        if by_name.lookup(lower(f.name)) is .Some(id) && id != f.id {
+            if by_id.shift_remove(id) is .Some(twin) {
+                by_id.insert(f.id.clone(), join_folders(twin, f, true))
+                continue
+            }
+        }
+        by_id.insert(f.id.clone(), f.clone())
+    }
+    let out = Vec.new<Folder>()
+    by_id.for_each { _, folder => out.push(folder.clone()) }
+    out
+}
+
+priv fn merge_copy(mut s: State, incoming: State, now: f64) -> bool {
+    let before = std.json.encode(map_value(s))
+    let stored = std.mem.replace(mut s.deleted, Map.new())
+    add_deletions(mut s, stored, now)
+    add_deletions(mut s, incoming.deleted, now)
+    let received = Set.new<str>()
+    for key in union_ids(keys(s.scopes), keys(incoming.scopes)) {
+        let rows = incoming.scopes.get(key) ?? []
+        for f in rows { let _ = received.insert(f.id.clone()) }
+        let kept = merge_rows(s.scopes.get(key) ?? [], rows)
+        kept.retain { f => !s.deleted.contains(f.id) }
+        if kept.is_empty() { let _ = s.scopes.shift_remove(key) }
+        else { s.scopes.insert(key.clone(), move kept) }
+    }
+    s.collapsed.retain { id => !received.contains(id) }
+    s.collapsed = union_ids(incoming.collapsed, s.collapsed)
+    let deleted = s.deleted.clone()
+    s.collapsed.retain { id => !deleted.contains(id) }
+    let changed = before != std.json.encode(map_value(s))
+    let revision = std.num.max(s.revision, incoming.revision)
+    s.revision = if changed { std.num.max(revision, std.num.max(now, s.revision + 1.0)) } else { revision }
+    changed
+}

@@ -1,0 +1,166 @@
+namespace ocdrafts
+
+pub struct Store {
+    priv dir: str,
+    priv scope: Scope,
+}
+
+pub fn Store.new(data_dir: str, scope: Scope) -> Store {
+    Store { dir: data_dir.clone(), scope: scope.clone() }
+}
+
+priv fn read_file(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { Error } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, std.u64.MAX) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None,
+        std.sys.IoError { .. } => fail .Io,
+    }
+    .Some(bytes.into_vec())
+}
+
+priv fn read_all(s: Store) -> Vec<Draft> needs { std.sys.Fs } fails { Error } {
+    let .Some(raw) = read_file("${s.dir}/session-drafts.json")? else { return [] }
+    let root = parse(raw.view_of()) ?? fail .Corrupt
+    let items = field(root, "drafts")
+    if field(root, "version").as_f64() != .Some(1.0) || !items.is_array() { fail .Corrupt }
+    let drafts: Vec<Draft> = []
+    for i in 0..items.len() {
+        let draft = stored(items.at(i) ?? .Null) ?? fail .Corrupt
+        drafts.push(draft)
+    }
+    drafts
+}
+
+pub fn Store.list(s: Store) -> Vec<Draft> needs { std.sys.Fs } fails { Error } {
+    let visible: Vec<Draft> = []
+    for draft in read_all(s)? {
+        if allowed(s.scope, draft) { visible.push(draft.clone()) }
+    }
+    visible
+}
+
+priv fn current(s: Store, drafts: Vec<Draft>, id: str) -> std.json.Value fails { Error } {
+    let result: std.json.Value = .Null
+    for draft in drafts {
+        if draft.id != id { continue }
+        if !allowed(s.scope, draft) { fail .OutsideScope }
+        if result.is_null() { result = draft.record.clone() }
+    }
+    result
+}
+
+priv fn snapshot(drafts: Vec<Draft>, id: str, replacement: std.json.Value) -> str {
+    let items: Vec<std.json.Value> = []
+    for draft in drafts {
+        if draft.id != id { items.push(draft.record.clone()) }
+    }
+    if !replacement.is_null() { items.push(replacement.clone()) }
+    let root = std.json.object()
+    root.push("version", std.json.Value.from_u64(1))
+    root.push("drafts", list_value(move items))
+    std.json.encode(root.finish())
+}
+
+priv fn folder(s: Store, id: str, create: bool) -> str needs { std.sys.Fs } fails { Error } {
+    if !valid_id(id) { fail .Invalid }
+    let root = "${s.dir}/session-drafts"
+    let dir = "$root/$id"
+    for path in [root, dir.clone()] {
+        let info = std.sys.Fs.stat(path) catch {
+            std.sys.IoError { kind: .NotFound, .. } => {
+                if !create { fail .Missing }
+                std.sys.Fs.create_dir_mode(path, 0o700) ?? fail .Io
+                continue
+            },
+            std.sys.IoError { .. } => fail .Io,
+        }
+        if !(info.kind is .Dir) { fail .Io }
+    }
+    dir
+}
+
+priv fn cleanup(s: Store, id: str, keep: Vec<str>) needs { std.sys.Fs } {
+    let path = folder(s, id, false) ?? return
+    let entries = std.sys.Fs.list(path) ?? return
+    for entry in entries {
+        if valid_id(entry.name) && !keep.contains(entry.name) && !(entry.kind is .Dir) {
+            std.sys.Fs.remove("$path/${entry.name}") ?? ()
+        }
+    }
+    if keep.is_empty() { std.sys.Fs.remove(path) ?? () }
+}
+
+priv struct Backup {
+    priv path: str,
+    priv bytes: Option<Vec<u8>>,
+}
+
+priv fn rollback(backups: Vec<Backup>) needs { std.sys.Fs } fails { Error } {
+    let failed = false
+    for old in backups {
+        if old.bytes is .Some(bytes) {
+            if (try std.sys.Fs.write(old.path, bytes)).is_err() { failed = true }
+        } else if (try std.sys.Fs.remove(old.path)).is_err() { failed = true }
+    }
+    if failed { fail .Rollback }
+    fail .Io
+}
+
+priv fn commit(s: Store, plan: Plan, json: str) needs { std.sys.Fs } fails { Error } {
+    let backups: Vec<Backup> = []
+    if plan.uploads.len() != 0 {
+        let dir = folder(s, plan.draft.id, true)?
+        for id in plan.uploads.keys_view() {
+            if !valid_id(id) { fail .Invalid }
+            let path = "$dir/$id"
+            let bytes = read_file(path)?
+            backups.push(Backup { path, bytes })
+        }
+        let written: u64 = 0
+        for id in plan.uploads.keys_view() {
+            let data = plan.uploads.get(id) ?? fail .Invalid
+            if (try std.sys.Fs.write("$dir/$id", data)).is_err() {
+                return rollback(backups.slice(0, written))?
+            }
+            written += 1
+        }
+    }
+    if (try std.sys.write_text("${s.dir}/session-drafts.json", json)).is_err() {
+        return rollback(backups)?
+    }
+    cleanup(s, plan.draft.id, plan.keep)
+}
+
+pub fn Store.save(s: Store, id: str, body: str, now_ms: u64) -> Draft needs { std.sys.Fs } fails { Error } {
+    if !valid_id(id) { fail .Invalid }
+    let input = validate_body(parse(body)?)?
+    if !allowed(s.scope, draft_of(input)) { fail .OutsideScope }
+    let drafts = read_all(s)?
+    let previous = current(s, drafts, id)?
+    if previous.is_null() && drafts.len() >= 200 { fail .Limit }
+    if drafts.len() > 200 { fail .Corrupt }
+    let plan = prepare(id, input, previous, now_ms)?
+    commit(s, plan, snapshot(drafts, id, plan.draft.record))?
+    plan.draft
+}
+
+pub fn Store.discard(s: Store, id: str) -> bool needs { std.sys.Fs } fails { Error } {
+    if !valid_id(id) { fail .Invalid }
+    let drafts = read_all(s)?
+    let exists = !current(s, drafts, id)?.is_null()
+    if exists {
+        std.sys.write_text("${s.dir}/session-drafts.json", snapshot(drafts, id, .Null)) ?? fail .Io
+    }
+    if exists || s.scope is .Profile { cleanup(s, id, []) }
+    exists
+}
+
+pub fn Store.attachment(s: Store, id: str, attachment_id: str) -> Blob needs { std.sys.Fs } fails { Error } {
+    if !valid_id(id) || !valid_id(attachment_id) { fail .Invalid }
+    let draft = current(s, read_all(s)?, id)?
+    let .Some(item) = find(field(draft, "attachments"), attachment_id, true) else { fail .Missing }
+    if item.get_view("pending").is_some() { fail .Pending }
+    let dir = folder(s, id, false)?
+    let .Some(bytes) = read_file("$dir/$attachment_id")? else { fail .Missing }
+    let mime = text(item, "mimeType")
+    Blob { bytes, mime: if mime.is_empty() { "application/octet-stream" } else { mime } }
+}

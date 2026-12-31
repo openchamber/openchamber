@@ -1,0 +1,168 @@
+namespace core
+
+pub fn cs_archive(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let session = c.arg(0)
+    if core.napi.js_type(c.env, c.arg(1))? is .Undefined { return session }
+    let time = c.cs_or(c.get(session, "time")?, c.object()?)?
+    let updated = if c.cs_nil(c.arg(1))? { c.call(c.arg(2), c.undefined(), [time, c.string("archived")?])? } else { c.cs_merge(time, c.lead_dict(["archived"], [c.arg(1)])?)? }
+    c.cs_merge(session, c.lead_dict(["time"], [updated])?)?
+}
+
+pub fn cs_inbox(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for item in c.cs_items(c.arg(0))? {
+        if core.napi.js_is(c.env, c.get(item, "type")?, "user")? && core.napi.js_is(c.env, c.get(item, "delivery")?, "steer")? && !c.lead_truth(c.call(c.arg(1), c.undefined(), [c.cs_optional(c.get(item, "payload")?, "metadata")?])?)? { return c.boolean(true) }
+    }
+    c.boolean(false)
+}
+
+pub fn cs_active(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let statuses = c.arg(1)
+    if !(core.napi.js_type(c.env, statuses)? is .Object) || core.napi.js_is_array(c.env, statuses)? { return c.cs_error(c.arg(0), "Invalid session status response", 500.0)? }
+    let object = core.napi.js_global(c.env, "Object")?
+    let entries: Vec<u64> = []
+    for row in c.cs_items(c.method(object, "entries", [statuses])?)? {
+        if !c.lead_truth(c.lead_invoke(c.arg(0), "isHiddenSession", [core.napi.js_at(c.env, row, 0)?])?)? { entries.push(row) }
+    }
+    c.method(object, "fromEntries", [core.napi.js_list(c.env, entries)?])?
+}
+
+pub fn cs_public_status(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [c.arg(2)])?
+    if !c.lead_truth(c.get(c.arg(1), c.text(id)?)?)? { return c.lead_dict(["type"], [c.string("idle")?])? }
+    let waits = c.method(c.arg(0), "waitingOn", [id])?
+    if core.napi.js_len(c.env, waits)? > 0 { return c.lead_dict(["type", "waitingOn"], [c.string("waiting")?, waits])? }
+    c.lead_dict(["type"], [c.string("busy")?])?
+}
+
+pub fn cs_answer_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let d = c.arg(0)
+    let error = c.arg(1)
+    let tag = c.cs_read(error, "_tag")?
+    let gone = cs_one(["SessionNotFoundError", "PermissionNotFoundError", "FormNotFoundError", "FormAlreadySettledError"], tag)
+    if gone && c.lead_truth(c.arg(2))? { return c.undefined() }
+    if gone { return c.cs_error(d, "This request is no longer waiting for an answer", 404.0)? }
+    if tag == "FormInvalidAnswerError" || tag == "InvalidRequestError" {
+        let msg = c.text(c.cs_or(c.get(error, "message")?, c.string(tag)?)?)?
+        return c.cs_error(d, "OpenCode refused the answer: $msg", 400.0)?
+    }
+    core.napi.js_throw(c.env, c.lead_invoke(d, "asControlError", [error, c.string("OpenCode did not take the answer")?])?)?
+    c.undefined()
+}
+
+priv fn cs_page_fetch(c: Call, f: u64, cursor: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let req = c.object()?
+    let messages = c.cs_has(f, "role")?
+    if messages {
+        c.set(req, "sessionID", c.get(f, "sessionID")?)?
+        let limit = c.get(f, "limit")?
+        let count = c.number(200.0)?
+        if !c.cs_nil(limit)? {
+            let needed = core.napi.js_f64(c.env, limit)? + core.napi.js_f64(c.env, c.get(f, "skip")?)?
+            count = c.number(std.num.clamp(needed * 4.0, 100.0, 200.0))?
+            if c.cs_nil(cursor)? { c.set(req, "order", c.string("desc")?)? }
+        }
+        c.set(req, "limit", count)?
+    }
+    if !c.cs_nil(cursor)? { c.set(req, "cursor", cursor)? }
+    let api = c.get(c.get(f, "client")?, if messages { "message" } else { "session" })?
+    c.lead_await(f, c.method(api, "list", [req])?, "controlService.page", "")?
+}
+
+pub fn cs_directory(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let detail = c.arg(2)
+    let direct = c.cs_read(c.cs_optional(detail, "location")?, "directory")?
+    if !direct.is_empty() { return c.string(direct)? }
+    let legacy = c.cs_read(detail, "directory")?
+    if !legacy.is_empty() { return c.string(legacy)? }
+    let f = c.lead_dict(["client", "sessionID", "seen"], [c.arg(0), c.arg(1), core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?])?
+    cs_page_fetch(c, f, c.null())?
+}
+
+pub fn cs_messages(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let f = c.lead_dict(["extract", "client", "sessionID", "role", "limit", "skip", "seen", "collected"], [c.arg(0), c.arg(1), c.arg(2), c.arg(3), c.arg(4), c.cs_or(c.arg(5), c.number(0.0)?)?, core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?, core.napi.js_list(c.env, [])?])?
+    cs_page_fetch(c, f, c.null())?
+}
+
+pub fn cs_page(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let f = c.receiver()
+    let data = c.cs_optional(c.arg(0), "data")?
+    let rows = if core.napi.js_is_array(c.env, data)? { c.cs_items(data)? } else { Vec.new<u64>() }
+    let next = c.cs_string(c.cs_read(c.cs_optional(c.arg(0), "cursor")?, "next")?)?
+    let seen = c.get(f, "seen")?
+    let more = !c.cs_nil(next)? && !c.lead_truth(c.method(seen, "has", [next])?)?
+    if c.cs_has(f, "role")? {
+        let collected = c.get(f, "collected")?
+        let _ = c.method(collected, "push", rows)?
+        let limit = c.get(f, "limit")?
+        if !more || rows.is_empty() || !c.cs_nil(limit)? {
+            let messages = c.lead_invoke(f, "extract", [collected, c.get(f, "role")?])?
+            if c.cs_nil(limit)? { return messages }
+            let skip = core.napi.js_f64(c.env, c.get(f, "skip")?)?
+            let total = skip + core.napi.js_f64(c.env, limit)?
+            if !more || rows.is_empty() || core.napi.js_len(c.env, messages)?.to_f64() >= total {
+                return c.method(messages, "slice", [c.number(-total)?, if skip > 0.0 { c.number(-skip)? } else { c.undefined() }])?
+            }
+        }
+    } else {
+        for item in rows {
+            if c.lead_same(c.cs_optional(item, "id")?, c.get(f, "sessionID")?)? { return c.cs_string(c.cs_read(c.get(item, "location")?, "directory")?)? }
+        }
+        if !more { return c.null() }
+    }
+    let _ = c.method(seen, "add", [next])?
+    cs_page_fetch(c, f, next)?
+}
+
+priv fn cs_time(c: Call, d: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_f64(c.env, c.lead_invoke(d, "now", [])?)?
+}
+
+priv fn cs_poll_status(c: Call, d: u64, f: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.cs_true(c.get(f, "signal")?, "aborted")? { return c.cs_error(d, "OpenChamber action was cancelled", 499.0)? }
+    c.set(f, "step", c.string("status")?)?
+    c.lead_await(f, c.lead_invoke(d, "sessionStatus", [c.get(f, "client")?, c.get(f, "id")?])?, "controlService.poll", "")?
+}
+
+pub fn cs_idle(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let d = c.arg(0)
+    let number = core.napi.js_global(c.env, "Number")?
+    let raw = if c.cs_nil(c.arg(3))? { c.number(600.0)? } else { c.call(number, c.undefined(), [c.arg(3)])? }
+    let seconds = core.napi.js_f64(c.env, raw)?
+    if !c.lead_truth(c.method(number, "isSafeInteger", [raw])?)? || seconds < 1.0 || seconds > 86400.0 { return c.cs_error(d, "timeout must be from 1 to 86400 seconds", 400.0)? }
+    let started = if c.cs_nil(c.arg(6))? { c.lead_invoke(d, "now", [])? } else { c.arg(6) }
+    let f = c.lead_dict(["deps", "client", "id", "signal", "result", "started", "seconds", "deadline"], [d, c.arg(1), c.arg(2), c.arg(4), c.arg(5), started, raw, c.number(cs_time(c, d)? + seconds * 1000.0)?])?
+    cs_poll_status(c, d, f)?
+}
+
+pub fn cs_poll(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let f = c.receiver()
+    let d = c.get(f, "deps")?
+    let step = c.cs_read(f, "step")?
+    if step == "sleep" { return cs_poll_status(c, d, f)? }
+    let result = c.get(f, "result")?
+    if step == "status" {
+        let kind = c.cs_read(c.arg(0), "type")?
+        if kind == "waiting" { return c.arg(0) }
+        if kind == "busy" { c.set(f, "observed", c.boolean(true))? } else {
+            if !c.cs_true(result, "promptDispatched")? || c.cs_true(f, "observed")? { return c.arg(0) }
+            c.set(f, "step", c.string("messages")?)?
+            c.set(f, "idle", c.arg(0))?
+            return c.lead_await(f, c.lead_invoke(d, "sessionMessages", [c.get(f, "client")?, c.get(f, "id")?, c.string("assistant")?, c.number(1.0)?])?, "controlService.poll", "")?
+        }
+    } else {
+        let msg = core.napi.js_at(c.env, c.arg(0), 0)?
+        let completed = c.cs_optional(msg, "completedAt")?
+        if c.lead_truth(completed)? {
+            let baseline = c.get(result, "baselineAssistantMessageId")?
+            let changed = if c.lead_truth(baseline)? { !c.lead_same(baseline, c.get(msg, "id")?)? } else { core.napi.js_f64(c.env, completed)? >= core.napi.js_f64(c.env, c.get(f, "started")?)? }
+            if changed { return c.get(f, "idle")? }
+        }
+    }
+    let remaining = core.napi.js_f64(c.env, c.get(f, "deadline")?)? - cs_time(c, d)?
+    if remaining <= 0.0 {
+        let seconds = core.napi.js_f64(c.env, c.get(f, "seconds")?)?.to_u64()
+        return c.cs_error(d, "Session did not become idle within $seconds seconds", 500.0)?
+    }
+    c.set(f, "step", c.string("sleep")?)?
+    c.lead_await(f, c.lead_invoke(d, "wait", [c.number(std.num.min(remaining, 500.0))?, c.get(f, "signal")?])?, "controlService.poll", "")?
+}

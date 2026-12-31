@@ -1,0 +1,688 @@
+namespace ocschedule
+
+priv fn alarm_for(p: Project, t: std.json.Value) -> Alarm {
+    let state = get(t,"state")
+    let wake = num(state,"nextRunAt")
+    let retry = get(state,"sendRetry")
+    let folder = folder_slot(t)
+    let due = if retry.is_object() { num(retry,"due") } else if folder > 0 { folder } else { wake }
+    Alarm {
+        key: ocqueue.Task { project: p.id.clone(), id: text(t,"id") },
+        owner: p.owner.clone(), directory: p.directory.clone(),
+        target: text(t,"targetSessionId"), schedule: get(t,"schedule").encode(),
+        wake: if folder > 0 { folder } else { wake }, due: due, attempt: num(retry,"attempts"), waiting_folder: folder > 0,
+    }
+}
+
+priv fn folder_slot(t:std.json.Value) -> u64 {
+    let due = num(get(t,"state"),"waitingForFolder")
+    let schedule = get(t,"schedule")
+    if due > 0 && yes(t,"enabled") && text(schedule,"kind") == "once" && next(schedule,0) == .Some(due) { due } else { 0 }
+}
+
+pub fn Project.alarms(p: Project, s: Scope, ctx: Context, boot: u64) -> Result<Vec<Alarm>,ocdispatch.Reply> {
+    if !p.authorized(s) { return .Err(error(403,"Forbidden").reply) }
+    if !readable(p) { return .Err(error(500,"Failed to load scheduled tasks").reply) }
+    let armed: Vec<Alarm> = []
+    for t in tasks(p) {
+        if !belongs(t,ctx) || !yes(t,"enabled") { continue }
+        if next(get(t,"schedule"),boot).is_none() { return .Err(error(503,"Unsupported stored schedule").reply) }
+        let a = alarm_for(p,t)
+        if a.resume(boot,true,get(get(t,"state"),"lastScheduledFor").as_u64()) { armed.push(a) }
+    }
+    .Ok(armed)
+}
+
+// The occurrence of a run that was queued and never sent, when an older project
+// came back without its claim. It is still in the schedule and not used up.
+priv fn waiting_slot(p: Project, ctx: Context, t: std.json.Value) -> u64 {
+    let id = text(t,"id")
+    if get(p.config,"nativeScheduleClaims").get_view(id).is_some() { return 0 }
+    let a = alarm_for(p,t)
+    if a.due == 0 || a.attempt > 0 || a.waiting_folder { return 0 }
+    for w in ctx.waiting {
+        if w.id == id && w.target == a.target && w.due > 0 && a.due <= w.due &&
+            num(get(t,"state"),"lastScheduledFor") < w.due && slot_matches(get(t,"schedule"),w.due) { return w.due }
+    }
+    0
+}
+
+/// The alarms of a host that does not save the project when it starts. The
+/// project itself still holds the old occurrence.
+/// - The occurrence of a run in `ctx.waiting` starts again, also after a restart.
+/// - One in `ctx.armed` stays, however late it is.
+/// - One that passed before `boot`, or that is not in the schedule, gives way to
+///   the next one. So does one that passed at least 5 seconds ago while the
+///   project was known without it: the task was off, missing or different then.
+/// A one-time task has no next one.
+pub fn Project.alarms_ahead(p: Project, s: Scope, ctx: Context, boot: u64) -> Result<Vec<Alarm>,ocdispatch.Reply> {
+    let stored = match p.alarms(s,ctx,boot) {
+        .Ok(list) => list.clone(),
+        .Err(reason) => return .Err(reason.clone()),
+    }
+    let armed: Vec<Alarm> = []
+    let recent = if s.access.now > 5000 { s.access.now - 5000 } else { 0 }
+    for t in tasks(p) {
+        if !belongs(t,ctx) || !yes(t,"enabled") { continue }
+        let a = alarm_for(p,t)
+        let waits = waiting_slot(p,ctx,t)
+        if waits > 0 {
+            a.due = waits
+            a.wake = waits
+            armed.push(a)
+            continue
+        }
+        let moved = p.moved_slot(a.key.id)
+        let missed = a.attempt == 0 && !a.waiting_folder && a.due > 0 && a.due <= recent && a.due < ctx.known
+        for held in ctx.armed {
+            if held.key.project == a.key.project && held.key.id == a.key.id && held.due == a.due { missed = false }
+        }
+        if !moved && !missed {
+            for one in stored { if one.key.id == a.key.id { armed.push(one.clone()) } }
+        }
+        if a.due == 0 || a.attempt > 0 || a.waiting_folder ||
+            !moved && (a.due > boot && !missed || text(get(t,"schedule"),"kind") == "once") { continue }
+        a.due = refresh_slot(get(t,"schedule"),std.num.max(boot,recent),num(get(t,"state"),"lastScheduledFor")) ?? 0
+        for held in ctx.armed {
+            if held.key.project == a.key.project && held.key.id == a.key.id && held.schedule == a.schedule &&
+                held.attempt == 0 && !held.waiting_folder && held.due > boot && (a.due == 0 || held.due < a.due) { a.due = held.due }
+        }
+        a.wake = a.due
+        if a.due > 0 { armed.push(a) }
+    }
+    .Ok(armed)
+}
+
+priv fn event(key: ocqueue.Task, state: std.json.Value, now: u64) -> str {
+    let data: std.json.Value = .Null
+    put(mut data,"projectID",.Str(key.project.clone()))
+    put(mut data,"taskID",.Str(key.id.clone()))
+    put(mut data,"status",get(state,"lastStatus"))
+    put(mut data,"ranAt",.from_u64(now))
+    put(mut data,"sessionID",get(state,"lastSessionId"))
+    data.encode()
+}
+
+priv fn message(p: Project, t: std.json.Value, automatic: bool) -> str {
+    let exec = get(t,"execution")
+    let prompt = text(exec,"prompt")
+    let name = text(t,"name")
+    let origin = "Scheduled task \"$name\":"
+    let item: std.json.Value = .Null
+    let provenance: std.json.Value = .Null
+    put(mut provenance,"projectId",.Str(p.id.clone()))
+    put(mut provenance,"taskId",get(t,"id"))
+    put(mut provenance,"taskName",get(t,"name"))
+    if automatic { put(mut provenance,"scheduled",.Bool(true)) }
+    put(mut item,"scheduledTask",provenance)
+    put(mut item,"content",.Str(prompt.clone()))
+    if prompt.starts_with("/") {
+        put(mut item,"text",.Str(prompt.clone()))
+        let context: std.json.Value = .Null
+        put(mut context,"kind",.Str("instruction"))
+        put(mut context,"text",.Str("$origin it sent the next message, the user did not type it."))
+        let list: Vec<std.json.Value> = [context]
+        put(mut item,"context",.List { items: list.items })
+    } else { put(mut item,"text",.Str("${origin}\n\n$prompt")) }
+    let config = std.json.Value.parse("{}") ?? .Null
+    if !yes(exec,"useDefaults") {
+        for key in ["providerID","modelID","agent","variant"] { put(mut config,key,get(exec,key)) }
+    }
+    put(mut item,"sendConfig",config)
+    item.encode()
+}
+
+priv fn forget(mut p: Project, id: str) {
+    let claims = get(p.config,"nativeScheduleClaims")
+    if claims.get_view(id).is_none() { return }
+    put(mut claims,id,.Null)
+    put(mut p.config,"nativeScheduleClaims",if claims.len() == 0 { .Null } else { claims.clone() })
+}
+
+// The task as it was when its run began, kept in the claim of a run that opens
+// its own session. Null for every other claim.
+priv fn own_task(claim: std.json.Value) -> std.json.Value {
+    if !text(claim,"target").is_empty() { return .Null }
+    std.json.Value.parse(text(claim,"taskV1")) ?? .Null
+}
+
+priv fn own_save(mut p: Project, id: str, row: std.json.Value) {
+    let claims = get(p.config,"nativeScheduleClaims")
+    let claim = get(claims,id)
+    put(mut claim,"taskV1",.Str(row.encode()))
+    put(mut claims,id,claim)
+    put(mut p.config,"nativeScheduleClaims",claims)
+}
+
+// False once the task was deleted, also when another one took its ID.
+priv fn own_row(row: std.json.Value, saved: std.json.Value) -> bool {
+    let state = get(row,"state")
+    text(state,"lastStatus") == "running" && num(state,"lastRunAt") == num(get(saved,"state"),"lastRunAt")
+}
+
+/// Give the run its own copy of the task, so an edit or a deletion changes
+/// neither the run nor its proof of what was sent.
+pub fn Project.keep_run(mut p: Project, id: str) {
+    let list = tasks(p)
+    let row = list.get(find(list,id)) ?? return
+    let claim = get(get(p.config,"nativeScheduleClaims"),id)
+    if claim.is_null() || !text(claim,"target").is_empty() || !text(row,"loopFile").is_empty() { return }
+    own_save(mut p,id,row)
+}
+
+pub fn Project.kept_run(p: Project, id: str) -> std.json.Value {
+    own_task(get(get(p.config,"nativeScheduleClaims"),id))
+}
+
+/// True when somebody else removed the task of a run for an existing session,
+/// or gave that task another session. The claim names its session but holds no
+/// copy of the task, so the run can only end. It must never be sent.
+pub fn Project.lost_run(p: Project, id: str) -> bool {
+    let claim = get(get(p.config,"nativeScheduleClaims"),id)
+    let list = tasks(p)
+    !text(claim,"target").is_empty() && claim.get_view("created").is_none() && claim.get_view("taskV1").is_none() &&
+        text(list.get(find(list,id)) ?? .Null,"targetSessionId") != text(claim,"target")
+}
+
+priv fn lost_claim(p: Project, claim: std.json.Value, run_id: str) -> bool {
+    let task: std.json.Value = .Null
+    put(mut task,"targetSessionId",get(claim,"target"))
+    matches_claim(p,task,claim,run_id) && !text(claim,"directory").is_empty() &&
+        (claim.get_view("due").is_none() || num(claim,"due") > 0)
+}
+
+// False once the moved task has a newer run, whose state must stay.
+priv fn lost_row(row: std.json.Value, claim: std.json.Value) -> bool {
+    let state = get(row,"state")
+    let status = text(state,"lastStatus")
+    status == "queued" && get(state,"lastSessionId") == get(claim,"target") || status == "running" && get(state,"lastSessionId").is_null()
+}
+
+// A finished occurrence of a one-time task turns the task off.
+priv fn end_once(mut row: std.json.Value, mut state: std.json.Value, at: u64, device: str) {
+    let sched = get(row,"schedule")
+    if at == 0 || text(sched,"kind") != "once" || (next(sched,0) ?? 0) != at { return }
+    put(mut row,"enabled",.Bool(false))
+    if !device.is_empty() && text(row,"runsOn") == device {
+        put(mut row,"syncEnabled",.Bool(false))
+    } else if yes(row,"takenOver") || yes(row,"syncEnabled") {
+        put(mut row,"takenOver",.Bool(true))
+        put(mut row,"syncEnabled",.Bool(false))
+    }
+    put(mut state,"nextRunAt",.Null)
+}
+
+// End a run whose task is gone or moved, without bringing the task back or
+// changing anything but the state this run left in it.
+priv fn settle_lost(mut p: Project, s: Scope, key: ocqueue.Task, run_id: str, due: Option<u64>, receipt: ocdispatch.Reply) -> Step {
+    let claim = get(get(p.config,"nativeScheduleClaims"),key.id)
+    if !lost_claim(p,claim,run_id) || get(claim,"due").as_u64() != due { return error(409,"Stale receipt") }
+    let body = std.json.Value.parse(receipt.json) ?? .Null
+    let status = text(body,"status")
+    let failed = status == "failed" || status == "error"
+    if !(failed || status == "sent" || status == "cancelled") || failed != (receipt.status >= 400) { return error(502,"Invalid receipt") }
+    if get(body,"sessionId") != get(claim,"target") { return error(409,"Scheduled target identity mismatch") }
+    if !text(body,"directory").is_empty() && text(body,"directory") != text(claim,"directory") { return error(409,"Scheduled target moved") }
+    forget(mut p,key.id)
+    let state: std.json.Value = .Null
+    put(mut state,"lastStatus",.Str(status))
+    put(mut state,"lastSessionId",get(body,"sessionId"))
+    let list = tasks(p)
+    let i = find(list,key.id)
+    if i < list.len() && lost_row(list[i],claim) {
+        let row = list[i].clone()
+        let ended = get(row,"state")
+        put(mut ended,"lastStatus",get(state,"lastStatus"))
+        put(mut ended,"lastSessionId",get(body,"sessionId"))
+        put(mut ended,"lastError",get(body,"error"))
+        put(mut ended,"updatedAt",.from_u64(s.access.now))
+        end_once(mut row,mut ended,due ?? num(ended,"lastScheduledFor"),s.device)
+        put(mut row,"state",ended)
+        list[i] = row
+        store(mut p,list)
+    }
+    let response = std.json.Value.parse(r#"{"task":null}"#) ?? .Null
+    if i < list.len() { put(mut response,"task",list[i]) }
+    if failed { put(mut response,"error",get(body,"error")) }
+    else {
+        put(mut response,"sessionId",get(body,"sessionId"))
+        put(mut response,"directory",get(body,"directory"))
+    }
+    let step = result(receipt.status,response.encode())
+    step.events.push(event(key,state,s.access.now))
+    step
+}
+
+priv fn create_payload(t: std.json.Value, directory: str, now: u64) -> str {
+    let date = std.time.format_rfc3339(std.time.Timestamp { ns: now.to_i64() * 1000000 })
+    let title = "${text(t,"name")} ${date[0..10]} ${date[11..16]}"
+    let payload = std.json.Value.parse(r#"{"metadata":{"openchamber":{"kind":"scheduled"}}}"#) ?? .Null
+    let location: std.json.Value = .Null
+    put(mut location,"directory",.Str(directory.clone()))
+    put(mut payload,"title",.Str(title))
+    put(mut payload,"location",location)
+    let exec = get(t,"execution")
+    if !yes(exec,"useDefaults") {
+        let model: std.json.Value = .Null
+        put(mut model,"id",get(exec,"modelID"))
+        put(mut model,"providerID",get(exec,"providerID"))
+        put(mut model,"variant",get(exec,"variant"))
+        put(mut payload,"model",model)
+        put(mut payload,"agent",get(exec,"agent"))
+    }
+    payload.encode()
+}
+
+priv fn target_failure(mut p: Project, key: ocqueue.Task, now: u64, due: Option<u64>, reason: Step) -> Step {
+    let list = tasks(p)
+    let i = find(list,key.id)
+    if i == list.len() { return error(404,"Task not found") }
+    let state = get(list[i],"state")
+    let body = std.json.Value.parse(reason.reply.json) ?? .Null
+    let message = text(body,"error")
+    put(mut state,"lastError",.Str(message.clone()))
+    put(mut state,"lastStatus",.Str("failed"))
+    put(mut state,"lastRunAt",.from_u64(now))
+    put(mut state,"updatedAt",.from_u64(now))
+    let step = reason.clone()
+    step.events.push(event(key,state,now))
+    if due is .Some(at) {
+        put(mut state,"waitingForFolder",.Null)
+        let schedule = get(list[i],"schedule")
+        let attempts = std.num.min(num(get(state,"sendRetry"),"attempts"),9) + 1
+        if text(schedule,"kind") == "once" && attempts < 10 {
+            let delays: Vec<u64> = [5000,10000,20000,40000,60000]
+            let retry: std.json.Value = .Null
+            put(mut retry,"due",.from_u64(at))
+            put(mut retry,"attempts",.from_u64(attempts))
+            put(mut state,"sendRetry",retry)
+            put(mut state,"nextRunAt",.from_u64(now + delays[std.num.min(attempts-1,4)]))
+            put(mut state,"lastStatus",.Str("queued"))
+            put(mut state,"lastError",.Str("$message. Trying again."))
+            put(mut state,"lastScheduledFor",.Null)
+            let notice: std.json.Value = .Null
+            put(mut notice,"lastStatus",.Str("queued"))
+            step.events.push(event(key,notice,now))
+        } else {
+            let future = planned(schedule,now) ?? 0
+            put(mut state,"nextRunAt",if future > 0 { .from_u64(future) } else { .Null })
+            put(mut state,"lastScheduledFor",.from_u64(at))
+            put(mut state,"sendRetry",.Null)
+            if text(schedule,"kind") == "once" { put(mut list[i],"enabled",.Bool(false)) }
+        }
+    }
+    put(mut list[i],"state",state)
+    store(mut p,list)
+    put(mut body,"task",list[i])
+    step.reply.json = body.encode()
+    step
+}
+
+priv fn admit(mut p: Project, s: Scope, ctx: Context, t: std.json.Value, due: Option<u64>) -> Step {
+    let id = text(t,"id")
+    let target = text(t,"targetSessionId")
+    let key = ocqueue.Task { project: p.id.clone(), id: id.clone() }
+    if ctx.run_id.trim().is_empty() || s.access.now > 8800000000000 { return error(503,"Missing run identity or clock") }
+    let claims = get(p.config,"nativeScheduleClaims")
+    let outstanding = claims.get_view(id).is_some()
+    if ctx.pending.contains(id) || outstanding && text(get(t,"state"),"lastStatus") == "queued" { return result(409,r#"{"error":"task is already queued","busy":"queued"}"#) }
+    if ctx.active.contains(id) || outstanding { return result(409,r#"{"error":"Task already running","busy":"running"}"#) }
+    if next(get(t,"schedule"),0).is_none() { return error(503,"Unsupported schedule") }
+    if target.is_empty() && yes(t,"runInWorktree") && !ctx.local_execution { return error(503,"Scheduled worktree unavailable") }
+    let exec = get(t,"execution")
+    if !text(exec,"check").is_empty() && !ctx.local_execution { return error(503,"Scheduled task checks are unavailable on this server") }
+    if text(exec,"prompt").is_empty() || text(t,"name").is_empty() { return error(400,"Invalid scheduled task") }
+    let file = text(t,"loopFile")
+    if !file.is_empty() {
+        let valid = false
+        for f in ctx.loops {
+            if f.path != file { continue }
+            if parse_loop(f) is .Some(data) {
+                valid = text(data,"prompt") == text(exec,"prompt") && text(data,"name") == text(t,"name") &&
+                    text(data,"cron") == text(get(t,"schedule"),"cron") && text(data,"check") == text(exec,"check") &&
+                    (text(exec,"check").is_empty() || f.personal || !f.fingerprint.is_empty() && text(get(p.config,"loopApprovals"),file) == f.fingerprint)
+            }
+        }
+        if !valid { return error(409,"Loop changed") }
+    }
+    let directory = match target_of(p,ctx,target) {
+        .Ok(dir) => dir,
+        .Err(reason) => return target_failure(mut p,key,s.access.now,due,reason),
+    }
+    let state = get(t,"state")
+    let now = s.access.now
+    if due is .Some(at) {
+        if !yes(t,"enabled") || num(state,"lastScheduledFor") == at { return error(409,"Occurrence already claimed") }
+        put(mut state,"waitingForFolder",.Null)
+        put(mut state,"lastScheduledFor",.from_u64(at))
+        put(mut state,"sendRetry",.Null)
+        let next_at = planned(get(t,"schedule"),now) ?? 0
+        put(mut state,"nextRunAt",if next_at == 0 { .Null } else { .from_u64(next_at) })
+    }
+    put(mut state,"lastRunAt",.from_u64(now))
+    put(mut state,"lastError",.Null)
+    put(mut state,"updatedAt",.from_u64(now))
+    put(mut state,"lastStatus",.Str("running"))
+    put(mut state,"lastSessionId",.Null)
+    let list = tasks(p)
+    let i = find(list,id)
+    if i == list.len() { return error(404,"Task not found") }
+    put(mut list[i],"state",state)
+    store(mut p,list)
+    let claim: std.json.Value = .Null
+    put(mut claim,"run",.Str(ctx.run_id.clone()))
+    put(mut claim,"owner",.Str(p.owner.clone()))
+    put(mut claim,"root",.Str(p.directory.clone()))
+    put(mut claim,"target",.Str(target.clone()))
+    put(mut claim,"directory",.Str(directory.clone()))
+    if !text(exec,"check").is_empty() { put(mut claim,"checking",.Bool(true)) }
+    if target.is_empty() {
+        put(mut claim,"project",.Str(p.id.clone()))
+        put(mut claim,"created",.Str(""))
+        put(mut claim,"automatic",.Bool(due.is_some()))
+    }
+    if due is .Some(slot) { put(mut claim,"due",.from_u64(slot)) }
+    put(mut claims,id,claim)
+    put(mut p.config,"nativeScheduleClaims",claims)
+    let step = result(202,"{}")
+    let payload = if target.is_empty() { create_payload(t,directory,now) } else { message(p,t,due.is_some()) }
+    step.effect = .Run { key, definition: t.clone(), due, directory: directory.clone(), payload, run_id: ctx.run_id.clone() }
+    step
+}
+
+/// Give up an occurrence that passed while this server had no access to the
+/// project. As after downtime, it does not start late once the project is back.
+/// One that is less than 5 seconds old still counts as on time. Call it only on
+/// return: a live timer can be late, such as after sleep, and then keeps its
+/// occurrence. A one-time task stays on without a next time, as on web, also
+/// while an earlier run holds its claim. That run goes on. A slot saved or
+/// claimed before access was lost is kept. True when the task changed.
+pub fn Project.skip_missed(mut p: Project, s: Scope, ctx: Context, id: str) -> bool {
+    if !p.authorized(s) || !readable(p) { return false }
+    let list = tasks(p)
+    let i = find(list,id)
+    if i == list.len() || !belongs(list[i],ctx) || !yes(list[i],"enabled") { return false }
+    let schedule = get(list[i],"schedule")
+    // skip_passed gives up a recurring slot behind an earlier run.
+    if text(schedule,"kind") != "once" && get(p.config,"nativeScheduleClaims").get_view(id).is_some() { return false }
+    let a = alarm_for(p,list[i])
+    let now = s.access.now
+    if a.due == 0 || a.wake > now || now - a.wake < 5000 || a.attempt > 0 || a.waiting_folder { return false }
+    let future = planned(schedule,now) ?? return false
+    let state = get(list[i],"state")
+    put(mut state,"nextRunAt",if future == 0 { .Null } else { .from_u64(future) })
+    put(mut state,"updatedAt",.from_u64(now))
+    put(mut list[i],"state",state)
+    store(mut p,list)
+    true
+}
+
+pub fn Project.tick(mut p: Project, s: Scope, ctx: Context, alarm: Alarm) -> Step {
+    if !p.authorized(s) || alarm.owner != p.owner || alarm.key.project != p.id || alarm.directory != p.directory { return error(403,"Forbidden") }
+    if !readable(p) { return error(500,"Failed to load scheduled tasks") }
+    let list = tasks(p)
+    let t = list.get(find(list,alarm.key.id)) ?? .Null
+    if !belongs(t,ctx) || !yes(t,"enabled") || !alarm.matches(alarm_for(p,t)) || alarm.due == 0 || alarm.wake > s.access.now { return error(409,"Stale timer") }
+    if alarm.attempt > 0 && (alarm.attempt >= 10 || num(get(t,"state"),"lastScheduledFor") == alarm.due || text(get(t,"schedule"),"kind") != "once") {
+        return error(503,"Recovery wait needs reconciliation")
+    }
+    if !slot_matches(get(t,"schedule"),alarm.due) { return error(409,"Schedule changed") }
+    if !text(t,"loopFile").is_empty() {
+        let checked = p.clone()
+        if !reconcile(mut checked,ctx,s.access.now) { return error(409,"Loop changed") }
+        let current = tasks(checked)
+        let row = current.get(find(current,alarm.key.id)) ?? .Null
+        if !yes(row,"enabled") || get(row,"execution") != get(t,"execution") || get(row,"schedule") != get(t,"schedule") || text(row,"name") != text(t,"name") { return error(409,"Loop changed") }
+    }
+    admit(mut p,s,ctx,t,.Some(alarm.due))
+}
+
+/// Give up the occurrence that comes due while an earlier run of the task still
+/// holds its claim, as web does. Otherwise it starts late, right behind that
+/// run. A one-time task keeps its only occurrence. True when the task changed.
+pub fn Project.skip_passed(mut p: Project, s: Scope, ctx: Context, id: str) -> bool {
+    if !p.authorized(s) || !readable(p) || get(p.config,"nativeScheduleClaims").get_view(id).is_none() { return false }
+    let list = tasks(p)
+    let i = find(list,id)
+    if i == list.len() || !belongs(list[i],ctx) || !yes(list[i],"enabled") { return false }
+    let schedule = get(list[i],"schedule")
+    let a = alarm_for(p,list[i])
+    let now = s.access.now
+    if a.due == 0 || a.wake > now || a.attempt > 0 || a.waiting_folder || text(schedule,"kind") == "once" { return false }
+    let future = planned(schedule,now) ?? return false
+    let state = get(list[i],"state")
+    put(mut state,"nextRunAt",if future == 0 { .Null } else { .from_u64(future) })
+    put(mut state,"updatedAt",.from_u64(now))
+    put(mut list[i],"state",state)
+    store(mut p,list)
+    true
+}
+
+/// Give up the occurrence `due`, whose message may already have been sent. Use
+/// it when another program put back a project in which that slot is still ahead.
+/// Any other occurrence is kept. `armed` is the later one that the host already
+/// waits for. Without it the next one after now follows. True when the task changed.
+pub fn Project.skip_slot(mut p: Project, s: Scope, ctx: Context, id: str, due: u64, armed: u64 = 0) -> bool {
+    if !p.authorized(s) || !readable(p) || due == 0 { return false }
+    let list = tasks(p)
+    let i = find(list,id)
+    if i == list.len() || !belongs(list[i],ctx) || !yes(list[i],"enabled") || alarm_for(p,list[i]).due != due { return false }
+    let schedule = get(list[i],"schedule")
+    let future = if armed > due && slot_matches(schedule,armed) { armed }
+        else { planned(schedule,std.num.max(s.access.now,due)) ?? return false }
+    let state = get(list[i],"state")
+    put(mut state,"lastScheduledFor",.from_u64(due))
+    put(mut state,"waitingForFolder",.Null)
+    put(mut state,"sendRetry",.Null)
+    put(mut state,"nextRunAt",if future == 0 { .Null } else { .from_u64(future) })
+    put(mut state,"updatedAt",.from_u64(s.access.now))
+    put(mut list[i],"state",state)
+    store(mut p,list)
+    true
+}
+
+/// True when the stored occurrence is not in the schedule of its task: another
+/// program changed the schedule and kept the time from before.
+pub fn Project.moved_slot(p: Project, id: str) -> bool {
+    let list = tasks(p)
+    let t = list.get(find(list,id)) ?? .Null
+    let a = alarm_for(p,t)
+    a.due > 0 && a.attempt == 0 && !a.waiting_folder && !slot_matches(get(t,"schedule"),a.due)
+}
+
+/// The occurrence that the project holds for this task, 0 without one.
+pub fn Project.stored_slot(p: Project, id: str) -> u64 {
+    let list = tasks(p)
+    alarm_for(p,list.get(find(list,id)) ?? .Null).due
+}
+
+/// Save the only slot of a one-time task that comes due while an earlier run
+/// still holds the claim, so a restart cannot lose it. `unsent` means that run
+/// is proven unsent in the queue of an existing session. As on web, its one
+/// message then counts as the slot. After any other run the slot starts on its
+/// own. A slot from before `boot` was missed. True when the task changed.
+pub fn Project.hold_once(mut p: Project, s: Scope, ctx: Context, id: str, boot: u64, unsent: bool) -> bool {
+    let claim = get(get(p.config,"nativeScheduleClaims"),id)
+    if !p.authorized(s) || !readable(p) || claim.is_null() { return false }
+    let list = tasks(p)
+    let i = find(list,id)
+    if i == list.len() || !belongs(list[i],ctx) || !yes(list[i],"enabled") { return false }
+    let schedule = get(list[i],"schedule")
+    let state = get(list[i],"state")
+    let a = alarm_for(p,list[i])
+    if text(schedule,"kind") != "once" || a.waiting_folder || a.wake > s.access.now || !a.resume(boot,true,.None) ||
+        num(state,"lastScheduledFor") == a.due || (next(schedule,0) ?? 0) != a.due { return false }
+    if unsent && claim.get_view("due").is_none() && !text(claim,"target").is_empty() {
+        put(mut state,"lastScheduledFor",.from_u64(a.due))
+        put(mut state,"sendRetry",.Null)
+        put(mut state,"nextRunAt",.Null)
+    } else {
+        if a.attempt > 0 { return false }
+        let retry: std.json.Value = .Null
+        put(mut retry,"due",.from_u64(a.due))
+        put(mut retry,"attempts",.from_u64(1))
+        put(mut state,"sendRetry",retry)
+    }
+    put(mut state,"updatedAt",.from_u64(s.access.now))
+    put(mut list[i],"state",state)
+    store(mut p,list)
+    true
+}
+
+/// Check again after model resolution and immediately before queue delivery.
+/// A paused manual submission remains valid until an actual cancellation.
+pub fn Project.before_send(p: Project, s: Scope, ctx: Context, key: ocqueue.Task, run_id: str, session: str, directory: str) -> ocdispatch.Reply {
+    check_send(p,s,ctx,key,run_id,session,directory,false)
+}
+
+/// Only the host that committed the creation receipt may proceed to POST.
+pub fn Project.before_created_send(p: Project, s: Scope, ctx: Context, key: ocqueue.Task, run_id: str, session: str, directory: str) -> ocdispatch.Reply {
+    check_send(p,s,ctx,key,run_id,session,directory,true)
+}
+
+priv fn matches_claim(p: Project, task: std.json.Value, claim: std.json.Value, run_id: str) -> bool {
+    let target = get(task,"targetSessionId")
+    let expected = if target.is_null() { "" } else { target.as_str() ?? return false }
+    if !own_task(claim).is_null() { expected = "" }
+    !run_id.trim().is_empty() && get(claim,"run").as_str() == .Some(run_id.clone()) &&
+        get(claim,"owner").as_str() == .Some(p.owner.clone()) && get(claim,"root").as_str() == .Some(p.directory.clone()) &&
+        get(claim,"target").as_str() == .Some(expected.clone()) && expected == expected.trim()
+}
+
+priv fn created_claim(p: Project, claim: std.json.Value) -> bool {
+    let tree = !text(claim,"treeStamp").is_empty() && text(claim,"branch") == "schedule-${text(claim,"run")}" &&
+        text(claim,"directory").ends_with("/${text(claim,"branch")}") && yes(own_task(claim),"runInWorktree")
+    get(claim,"project").as_str() == .Some(p.id.clone()) && (get(claim,"directory").as_str() == .Some(p.directory.clone()) || tree) &&
+        get(claim,"automatic") == .Bool(claim.get_view("due").is_some())
+}
+
+priv fn check_send(p: Project, s: Scope, ctx: Context, key: ocqueue.Task, run_id: str, session: str, directory: str, created: bool) -> ocdispatch.Reply {
+    if !p.authorized(s) || key.project != p.id { return error(403,"Forbidden").reply }
+    if !readable(p) { return error(500,"Failed to load scheduled tasks").reply }
+    let list = tasks(p)
+    let claim = get(get(p.config,"nativeScheduleClaims"),key.id)
+    let saved = own_task(claim)
+    let task = if saved.is_null() { list.get(find(list,key.id)) ?? .Null } else { saved.clone() }
+    if get(task,"id").as_str() != .Some(key.id.clone()) || !matches_claim(p,task,claim,run_id) || !editable(task,ctx) ||
+        session.is_empty() || session != session.trim() {
+        return error(409,"Scheduled task target changed or was removed").reply
+    }
+    let state = get(task,"state")
+    if claim.get_view("due").is_some() {
+        let due = num(claim,"due")
+        if due == 0 || due != num(state,"lastScheduledFor") { return error(409,"Stale occurrence").reply }
+        if !yes(task,"enabled") { return error(409,"Scheduled task is paused").reply }
+    }
+    if get(state,"lastSessionId").as_str() != .Some(session.clone()) { return error(409,"Missing admission").reply }
+    if created {
+        if ctx.run_id != run_id || !text(claim,"target").is_empty() || !created_claim(p,claim) ||
+            get(claim,"created").as_str() != .Some(session.clone()) || get(state,"lastStatus") != .Str("running") {
+            return error(409,"Missing creation receipt").reply
+        }
+    } else if text(claim,"target") != session || claim.get_view("created").is_some() || get(state,"lastStatus") != .Str("queued") {
+        return error(409,"Missing queue admission").reply
+    }
+    let current = match target_of(p,ctx,session) {
+        .Ok(dir) => dir,
+        .Err(reason) => return reason.reply,
+    }
+    if current != directory || get(claim,"directory").as_str() != .Some(directory.clone()) { return error(409,"Scheduled target moved").reply }
+    result(200,"{}").reply
+}
+
+/// Record queue admission separately from delivery. A replay after a terminal
+/// result cannot emit a second completion or resurrect a deleted task.
+pub fn Project.settle(mut p: Project, s: Scope, key: ocqueue.Task, run_id: str, due: Option<u64>, receipt: ocdispatch.Reply) -> Step {
+    if !p.authorized(s) || key.project != p.id { return error(403,"Forbidden") }
+    if !readable(p) { return error(500,"Failed to load scheduled tasks") }
+    let list = tasks(p)
+    let i = find(list,key.id)
+    let claim = get(get(p.config,"nativeScheduleClaims"),key.id)
+    let saved = own_task(claim)
+    let own = !saved.is_null()
+    // The run of a deleted task still ends, without bringing the task back.
+    let gone = own && !own_row(list.get(i) ?? .Null,saved)
+    if gone {
+        i = 0
+        list = [saved.clone()]
+    }
+    if p.lost_run(key.id) { return settle_lost(mut p,s,key,run_id,due,receipt) }
+    if i == list.len() { return error(404,"Task not found") }
+    if !matches_claim(p,list[i],claim,run_id) || get(claim,"due").as_u64() != due ||
+        claim.get_view("due").is_some() != due.is_some() { return error(409,"Stale receipt") }
+    let state = get(list[i],"state")
+    let before = text(state,"lastStatus")
+    if before != "running" && before != "queued" { return error(409,"No active run") }
+    if due is .Some(at) && num(state,"lastScheduledFor") != at { return error(409,"Stale receipt") }
+    let body = std.json.Value.parse(receipt.json) ?? .Null
+    if !body.is_object() { return error(502,"Invalid receipt") }
+    if !text(body,"directory").is_empty() && text(body,"directory") != text(claim,"directory") { return error(409,"Scheduled target moved") }
+    let status = text(body,"status")
+    let target = if own { "" } else { text(list[i],"targetSessionId") }
+    let session = text(body,"sessionId")
+    let failed = status == "failed" || status == "error"
+    let permitted: Vec<str> = ["running","queued","sent","failed","cancelled","error","skipped"]
+    if !permitted.contains(status) || failed != (receipt.status >= 400) { return error(502,"Invalid receipt") }
+    if get(body,"status") != .Str(status.clone()) || (!get(body,"sessionId").is_null() && get(body,"sessionId") != .Str(session.clone())) {
+        return error(502,"Invalid receipt")
+    }
+    if status == "sent" && !target.is_empty() && before != "queued" { return error(409,"Missing admission") }
+    if before == "queued" && status == "running" || target.is_empty() && status == "queued" || !target.is_empty() && status == "running" { return error(409,"Stale receipt") }
+    if before == "queued" && status == "queued" && text(body,"error").is_empty() { return error(409,"Duplicate admission") }
+    if !failed && status != "skipped" && session.is_empty() { return error(502,"Missing session") }
+    if !session.is_empty() && ((!target.is_empty() && target != session) || (!text(state,"lastSessionId").is_empty() && text(state,"lastSessionId") != session)) { return error(409,"Scheduled target identity mismatch") }
+    if target.is_empty() {
+        let bound = get(claim,"created")
+        if before != "running" || get(state,"lastStatus") != .Str("running") ||
+            (!failed && !created_claim(p,claim)) { return error(409,"Stale creation claim") }
+        if status == "running" {
+            if receipt.status != 200 || get(body,"directory") != get(claim,"directory") || !get(body,"error").is_null() {
+                return error(502,"Invalid creation receipt")
+            }
+            if bound != .Str("") || !get(state,"lastSessionId").is_null() { return error(409,"Stale receipt") }
+            let claims = get(p.config,"nativeScheduleClaims")
+            put(mut claim,"created",.Str(session.clone()))
+            put(mut claims,key.id,claim)
+            put(mut p.config,"nativeScheduleClaims",claims)
+        } else if bound == .Str("") {
+            if status == "sent" || !get(state,"lastSessionId").is_null() || !session.is_empty() { return error(409,"Missing creation receipt") }
+        } else if !(failed && bound.is_null() && session.is_empty()) &&
+            (bound != get(state,"lastSessionId") || bound.as_str().is_none() || (!session.is_empty() && bound != .Str(session.clone()))) {
+            return error(409,"Scheduled target identity mismatch")
+        }
+    } else if claim.get_view("created").is_some() { return error(409,"Stale receipt") }
+    if !session.is_empty() { put(mut state,"lastSessionId",.Str(session)) }
+    put(mut state,"lastStatus",.Str(status.clone()))
+    if status == "sent" || status == "queued" { put(mut state,"lastCheckDigest",get(claim,"checkDigest")) }
+    if (status == "skipped" && !yes(body,"unchanged")) || status == "failed" || status == "cancelled" {
+        put(mut state,"lastCheckDigest",.Null)
+    }
+    put(mut state,"lastError",get(body,"error"))
+    put(mut state,"updatedAt",.from_u64(s.access.now))
+    if target.is_empty() && status != "running" && s.access.now >= num(state,"lastRunAt") {
+        put(mut state,"lastDurationMs",.from_u64(s.access.now-num(state,"lastRunAt")))
+    }
+    if status != "queued" && status != "running" {
+        // A manual run ends the task only when its message counted as the slot.
+        let counted = if !target.is_empty() && yes(list[i],"enabled") { num(state,"lastScheduledFor") } else { 0 }
+        end_once(mut list[i],mut state,due ?? counted,s.device)
+    }
+    put(mut list[i],"state",state)
+    if !gone { store(mut p,list) }
+    if own && status == "running" {
+        put(mut saved,"state",state)
+        own_save(mut p,key.id,saved)
+    }
+    if status != "running" && status != "queued" { forget(mut p,key.id) }
+    let response = if gone { std.json.Value.parse(r#"{"task":null}"#) ?? .Null } else { std.json.Value.Null }
+    if !gone { put(mut response,"task",list[i]) }
+    if failed { put(mut response,"error",get(body,"error")) }
+    else if status == "skipped" { put(mut response,"skipped",get(body,"error")) }
+    else {
+        put(mut response,"sessionId",get(body,"sessionId"))
+        put(mut response,"directory",get(body,"directory"))
+    }
+    let step = result(receipt.status,response.encode())
+    step.events.push(event(key,state,s.access.now))
+    step
+}

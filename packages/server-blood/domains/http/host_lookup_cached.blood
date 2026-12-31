@@ -1,0 +1,756 @@
+/// Caching layers over `http.HostLookup`: TTL, startup prewarm and stale-while-revalidate.
+///
+/// `http.HostLookup.Cached(ttl_ns)` is the one-line form. [[HostCache]] with
+/// `http.HostLookup.FromCache` adds prewarming, a background refresher and explicit limits.
+/// Durations are `u64` nanoseconds on the `std.sys.Clock.now` scale, as elsewhere in `pkg/http`.
+namespace http
+
+/// Host names a [[HostCache]] keeps before it evicts one to admit another.
+pub const DEFAULT_HOST_CACHE_MAX_ENTRIES: u64 = 4096u64
+
+/// How long past its TTL an answer may still be served while it is looked up again (5 minutes).
+pub const DEFAULT_HOST_CACHE_STALE_NS: u64 = 300_000_000_000u64
+
+/// Refreshes that may wait for [[HostCache.run_refresher]] at once. When the queue is full a stale
+/// answer is still served, and a later caller queues the refresh.
+priv const HOST_CACHE_REFRESH_QUEUE: u64 = 256u64
+
+/// Lifetimes and size limit of a [[HostCache]].
+///
+/// An answer stored at `t` is fresh until `t + ttl_ns` and stale until `t + ttl_ns + stale_ns`.
+/// Saturating sums never expire; `ttl_ns == 0` expires immediately even at `now == std.u64.MAX`.
+/// A stale answer is served only while the host is being looked up again, or after that lookup
+/// fails.
+@derive(Copy, std.Eq, std.Show)
+pub struct HostCacheConfig {
+    /// How long an answer is served without asking the resolver again. With `0` an answer expires
+    /// at once: every call is a refresh, and `stale_ns` alone decides whether the old answer may
+    /// cover a failed or concurrent one.
+    pub ttl_ns: u64,
+    /// How long past `ttl_ns` the old answer stays usable. `0` turns stale answers off; with
+    /// `ttl_ns` also `0` nothing is stored.
+    pub stale_ns: u64 = DEFAULT_HOST_CACHE_STALE_NS,
+    /// Most host names kept at once. `0` stores nothing, so every call reaches the resolver.
+    pub max_entries: u64 = DEFAULT_HOST_CACHE_MAX_ENTRIES,
+}
+
+/// Lookups are numbered in the order they start, from `1`.
+priv struct HostCacheEntry {
+    priv addrs: Vec<str>,
+    priv expires_at: Option<u64>,
+    priv stale_until: Option<u64>,
+    /// The lookup that wrote `addrs`.
+    priv seq: u64,
+    /// The lookup refreshing this entry, or `0` for none. Only that lookup, or an answer from a
+    /// later one, clears it.
+    priv refresh_token: u64,
+}
+
+priv struct HostCacheState {
+    priv entries: std.SecureMap<str, HostCacheEntry>,
+    priv next_seq: u64 = 1u64,
+    priv refresher_active: bool,
+    priv closed: bool,
+}
+
+/// A host waiting for [[HostCache.run_refresher]]. `token` is the claim on its entry.
+priv struct RefreshItem {
+    priv host: str,
+    priv token: u64,
+}
+
+priv struct HostCacheInner {
+    priv key: std.crypto.SipKey,
+    priv config: HostCacheConfig,
+    /// `false` when `config` stores nothing. Lookups then never take the `state` lock.
+    priv enabled: bool,
+    /// `None` when no refresher can run: nothing is stored, or no handle is reachable.
+    priv refresh_ch: Option<std.sync.Channel<RefreshItem>>,
+    priv state: std.sync.Mutex<HostCacheState>,
+}
+
+/// What a lookup does once the table has been read.
+priv enum HostCachePlan {
+    /// Answer from the table.
+    Serve { addrs: Vec<str> },
+    /// Ask the resolver as lookup number `seq`. `claimed` holds when `seq` is also this caller's
+    /// claim on the entry.
+    Lookup { seq: u64, claimed: bool },
+}
+
+/// Reference-counted, thread-safe table of resolved host names, served by
+/// `http.HostLookup.FromCache`.
+///
+/// Clone with [[HostCache.share]] and release every handle with [[HostCache.release]]. Entries live
+/// in a `std.SecureMap` with keyed hashing seeded by a 128-bit `std.crypto.SipKey`. Hash-flooding
+/// protection requires an unpredictable secret key: [[HostCache.new]] draws one from
+/// [[std.sys.Random]]; supply a random secret key when handling untrusted names, and reserve fixed
+/// keys with [[HostCache.with_key]] for deterministic tests. [[HostCache.prewarm]] shares that same
+/// key.
+///
+/// Host names other than IPv4 and IPv6 literals (bare or bracketed) are ASCII-lowercased before
+/// they are keyed and before the wrapped resolver is queried, matching RFC 1035,
+/// `std.sys.Dns.Memory`, and ASCII `std.url.parse` hosts. `max_entries` bounds the table's size.
+///
+/// [[HostCache.prewarm]] and [[HostCache.run_refresher]] ask the `http.HostLookup` in scope at
+/// their call. Call them where that is the real resolver, outside the scope that provides
+/// `http.HostLookup.FromCache` for the same cache. Inside it they would be answered by the cache
+/// and store its old addresses again as new ones.
+///
+/// The wrapped `http.HostLookup` must report failures through `fails { http.FetchError }`. As with
+/// [[WorkerPool]] and `Client.Reactor`, a trap inside it is not recovered: cache handles, the
+/// refresher's place and refresh claims are given back by `defer`, which a trap skips. The cache's
+/// own lock is never held during a lookup.
+pub struct HostCache {
+    priv inner: std.sync.Shared<HostCacheInner>,
+}
+
+/// Allocates an empty [[HostCache]] with `config`, drawing a single 128-bit `std.crypto.SipKey`
+/// from [[std.sys.Random]] to seed its internal `std.SecureMap` so untrusted host names cannot
+/// flood hash collisions. Fails with `std.sys.IoError` when the random source fails. For
+/// deterministic tests or callers without [[std.sys.Random]], use [[HostCache.with_key]].
+pub fn HostCache.new(config: HostCacheConfig) -> HostCache needs { std.sys.Random } fails { std.sys.IoError } {
+    HostCache.with_key(http_random_sip_key()?, config)
+}
+
+/// Allocates an empty [[HostCache]] with `config`, seeding its internal `std.SecureMap` with the
+/// explicit `key` instead of drawing from [[std.sys.Random]] (pure and infallible). Hash-flooding
+/// protection requires an unpredictable secret key: supply a random secret key when handling
+/// untrusted names, and reserve fixed keys for deterministic tests or caller-managed keys.
+pub fn HostCache.with_key(key: std.crypto.SipKey, config: HostCacheConfig) -> HostCache {
+    let refresh_ch: Option<std.sync.Channel<RefreshItem>> = if host_cache_stores(config) {
+        Option.Some(std.sync.Channel.new<RefreshItem>(HOST_CACHE_REFRESH_QUEUE))
+    } else {
+        Option.None
+    }
+    host_cache_build(key, config, move refresh_ch)
+}
+
+/// Returns another handle to the same [[HostCache]]. Release every handle with
+/// [[HostCache.release]].
+pub fn HostCache.share(cache: HostCache) -> HostCache {
+    HostCache { inner: std.sync.Shared.share<HostCacheInner>(cache.inner) }
+}
+
+/// Stops [[HostCache.run_refresher]] once its current lookup ends and drops queued refreshes.
+/// Idempotent. The cache keeps answering: a stale host is then refreshed by the caller that asks.
+pub fn HostCache.close(cache: HostCache) {
+    std.sync.Shared.with<HostCacheInner, ()>(cache.inner, |inn: HostCacheInner| {
+        host_inner_close(inn)
+    })
+}
+
+/// Releases one reference to `cache`. The last one frees the table and any queued refreshes.
+pub fn HostCache.release(move cache: HostCache) {
+    let HostCache { inner } = move cache
+    std.sync.Shared.release_with<HostCacheInner>(move inner, |move inn: HostCacheInner| {
+        let HostCacheInner { key: _, config: _, enabled: _, refresh_ch, state } = move inn
+        let _ = std.sync.Mutex.into_inner<HostCacheState>(move state)
+        host_cache_release_queue(move refresh_ch)
+    })
+}
+
+/// Looks up every distinct host name in `hosts` and stores the answers, so the first requests do
+/// not wait on DNS. Returns how many names were looked up; IP literals are skipped.
+///
+/// Host names are ASCII-lowercased before deduplication, keying and querying the wrapped resolver,
+/// matching RFC 1035, `std.sys.Dns.Memory`, and ASCII `std.url.parse` hosts. Deduplication uses a
+/// `std.SecureMap` with the cache's own `std.crypto.SipKey` (drawn from [[std.sys.Random]] by
+/// [[HostCache.new]], or an explicit key from [[HostCache.with_key]]).
+///
+/// Fails with the first lookup that fails, keeping the answers stored before it. A list longer than
+/// `max_entries` evicts its own earlier names.
+///
+/// Call it outside the `http.HostLookup.FromCache` scope (see [[HostCache]]). Inside a cached scope
+/// use `http.HostLookup.prewarm`.
+pub fn HostCache.prewarm(cache: HostCache, hosts: [str]) -> u64
+    needs { http.HostLookup, std.sys.Clock } fails { http.FetchError } {
+    let seen: std.SecureMap<str, ()> = std.SecureMap.with_key<str, ()>(host_cache_key(cache))
+    for host in hosts {
+        if host_cache_is_literal(host) { continue }
+        if host_has_ascii_upper(host) {
+            let lower: str = std.text.ascii_lower_str(host)
+            host_cache_prewarm_one(cache, mut seen, lower)?
+        } else {
+            host_cache_prewarm_one(cache, mut seen, host)?
+        }
+    }
+    seen.len()
+}
+
+/// Looks up one already-lowercased, non-literal host during [[HostCache.prewarm]], skipping names
+/// the prewarm has already seen.
+priv fn host_cache_prewarm_one(cache: HostCache, mut seen: std.SecureMap<str, ()>, host: str)
+    needs { http.HostLookup, std.sys.Clock } fails { http.FetchError } {
+    if seen.contains_str(host) { return }
+    let _ = seen.ensure_str(host, ())
+    // Numbered before the lookup starts, so a slow one cannot replace a later caller's answer.
+    let seq: u64 = host_cache_next_seq(cache)
+    let addrs: Vec<str> = host_cache_query(host)?
+    host_cache_store(cache, host, addrs, seq, std.sys.Clock.now(), false)
+}
+
+/// Looks up stale hosts in the background until [[HostCache.close]] or until the calling task's
+/// scope is cancelled, so callers get the old addresses at once instead of waiting. Returns
+/// immediately when the cache is closed, when its config stores nothing, when another refresher is
+/// running, or when the calling scope is already cancelled.
+///
+/// It blocks while it waits for work, so `fork` it under a concurrent `std.tasks.Tasks` layer such
+/// as `std.tasks.PoolTasks`; a layer that runs `fork` inline never gets past it. Fork it outside the
+/// `http.HostLookup.FromCache` scope (see [[HostCache]]), with `defer cache.close()` in the same
+/// `scope` so that every exit path stops it before the join, as for [[WorkerPool.run]]. Keep that
+/// `defer cache.close()` because under VM fibers `std.tasks.scope_cancelled()` is always `false`, so
+/// a cancelled refresher that is not closed still finishes already-queued items before stopping.
+///
+/// Cancellation on a native thread finishes any lookup already in flight, starts none of the hosts
+/// still buffered in the queue, leaves the cache open, and gives all queued claims back to callers.
+/// A later caller for a stale host then refreshes it itself.
+///
+/// Hosts are looked up one at a time and up to 256 more wait in a queue. When the queue is full a
+/// stale answer is still served at once but its refresh is not queued, and the next caller for that
+/// host tries again. A failed refresh leaves the old answer in place, and the next caller inside the
+/// stale window queues another.
+pub fn HostCache.run_refresher(cache: HostCache) needs { http.HostLookup, std.sys.Clock } {
+    if std.tasks.scope_cancelled() { return }
+    let guard: HostCache = cache.share()
+    defer guard.release()
+    if !host_cache_claim_refresher(guard) { return }
+    host_cache_serve_refreshes(guard)
+}
+
+/// `http.HostLookup` answered from `cache`, asking the wrapped resolver for what it lacks.
+///
+/// - Canonical IPv4 and IPv6 literals (bare or bracketed) resolve to themselves and are never
+///   stored.
+/// - Other host names are ASCII-lowercased before keying and before asking the wrapped resolver,
+///   matching RFC 1035, `std.sys.Dns.Memory`, and ASCII `std.url.parse` hosts.
+/// - A fresh answer is returned without a lookup.
+/// - A stale answer is returned at once while [[HostCache.run_refresher]] looks the host up. With
+///   no refresher running, one caller looks it up and any others get the stale answer meanwhile.
+/// - If that lookup fails, or finds no address, the stale answer is returned.
+/// - Otherwise the caller waits for the resolver and gets its `FetchError`. An empty answer fails
+///   `NoAddress`.
+///
+/// Callers that find no usable answer do not wait for each other: on a first lookup, past
+/// `stale_until`, or once expired with `stale_ns: 0`, each one asks the resolver. An answer from a
+/// lookup that started earlier never replaces one from a lookup that started later, however late it
+/// arrives. When the refresh queue is full the stale answer is returned without queuing a refresh.
+///
+/// The table is a `std.SecureMap` keyed with the cache's `std.crypto.SipKey`; hash-flooding
+/// protection requires an unpredictable secret key, so supply a random secret key when handling
+/// untrusted names and reserve fixed keys for deterministic tests (see [[HostCache]];
+/// [[HostCache.with_key]] and [[http.HostLookup.CachedWithKey]] accept explicit keys without
+/// [[std.sys.Random]]).
+/// The wrapped resolver must fail with `http.FetchError` rather than trap (see [[HostCache]]).
+pub layer http.HostLookup.FromCache(cache: HostCache): http.HostLookup needs { http.HostLookup, std.sys.Clock } {
+    fn resolve(host: str) -> Vec<str> fails { http.FetchError } { host_cache_resolve(cache, host)? }
+}
+
+/// Caches the wrapped `http.HostLookup` for `ttl_ns` nanoseconds in a table private to this
+/// `provide` scope, as `http.HostLookup.FromCache` does with no background refresher.
+///
+/// Uses the default limits: up to [[DEFAULT_HOST_CACHE_MAX_ENTRIES]] names, and answers up to
+/// [[DEFAULT_HOST_CACHE_STALE_NS]] past their TTL if a new lookup fails. `ttl_ns: 0` caches
+/// nothing. Host names other than IP literals are ASCII-lowercased before keying and querying the
+/// wrapped resolver, matching RFC 1035, `std.sys.Dns.Memory`, and ASCII `std.url.parse` hosts.
+///
+/// Draws a single 128-bit `std.crypto.SipKey` from [[std.sys.Random]] to seed its internal
+/// `std.SecureMap`, so untrusted host names cannot flood hash collisions; a failed random source
+/// fails with `std.sys.IoError`. For deterministic tests or callers without [[std.sys.Random]], use
+/// [[http.HostLookup.CachedWithKey]]. Provide it to the right of the resolver it wraps, and warm it
+/// with `http.HostLookup.prewarm`.
+pub layer http.HostLookup.Cached(ttl_ns: u64): http.HostLookup needs { http.HostLookup, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    let key: std.crypto.SipKey = http_random_sip_key()?
+    let cache: HostCache = host_cache_for_ttl(key, ttl_ns)
+    defer HostCache.release(move cache)
+
+    fn resolve(host: str) -> Vec<str> fails { http.FetchError } { host_cache_resolve(cache, host)? }
+}
+
+/// Like [[http.HostLookup.Cached]], seeding the internal `std.SecureMap` with an explicit
+/// `std.crypto.SipKey` instead of drawing from [[std.sys.Random]] (infallible to construct).
+/// Hash-flooding protection requires an unpredictable secret key: supply a random secret key when
+/// handling untrusted names, and reserve fixed keys for deterministic tests or callers that manage
+/// their own key. Host names other than IP literals are ASCII-lowercased before keying and querying
+/// the wrapped resolver, matching RFC 1035, `std.sys.Dns.Memory`, and ASCII `std.url.parse` hosts.
+pub layer http.HostLookup.CachedWithKey(key: std.crypto.SipKey, ttl_ns: u64): http.HostLookup needs { http.HostLookup, std.sys.Clock } {
+    let cache: HostCache = host_cache_for_ttl(key, ttl_ns)
+    defer HostCache.release(move cache)
+
+    fn resolve(host: str) -> Vec<str> fails { http.FetchError } { host_cache_resolve(cache, host)? }
+}
+
+/// Resolves each of `hosts` through the `http.HostLookup` in scope and drops the answers, failing
+/// on the first error. Under `http.HostLookup.Cached`, `http.HostLookup.CachedWithKey` or
+/// `http.HostLookup.FromCache` this fills the cache before serving (the cached layer
+/// ASCII-lowercases names before keying and querying the wrapped resolver); over an uncached
+/// resolver it only checks that the names resolve. The cached layers use a `std.SecureMap` keyed
+/// with a secret `std.crypto.SipKey`; hash-flooding protection requires an unpredictable secret
+/// key, so supply a random secret key when handling untrusted names and reserve fixed keys for
+/// deterministic tests. [[std.sys.Random]] supplies one for [[http.HostLookup.Cached]], and
+/// [[http.HostLookup.CachedWithKey]] and [[HostCache.with_key]] accept an explicit key.
+pub fn http.HostLookup.prewarm(hosts: [str]) needs { http.HostLookup } fails { http.FetchError } {
+    for host in hosts {
+        let _ = http.HostLookup.resolve(host)?
+    }
+}
+
+/// Draws a 128-bit [[std.crypto.SipKey]] from [[std.sys.Random]], mapping `Errno` to [[std.sys.IoError]].
+priv fn http_random_sip_key() -> std.crypto.SipKey needs { std.sys.Random } fails { std.sys.IoError } {
+    try { std.crypto.SipKey.random()? } catch { std.os.Errno { code } => fail std.sys.io_of(code, "") }
+}
+
+priv fn host_cache_key(cache: HostCache) -> std.crypto.SipKey {
+    std.sync.Shared.with<HostCacheInner, std.crypto.SipKey>(cache.inner, |inn: HostCacheInner| -> std.crypto.SipKey {
+        inn.key
+    })
+}
+
+priv fn host_cache_for_ttl(key: std.crypto.SipKey, ttl_ns: u64) -> HostCache {
+    let stale_ns: u64 = if ttl_ns == 0u64 { 0u64 } else { DEFAULT_HOST_CACHE_STALE_NS }
+    host_cache_new_inline(key, HostCacheConfig { ttl_ns, stale_ns })
+}
+
+/// A cache with no refresh queue, for owners that never hand out the handle
+/// [[HostCache.run_refresher]] needs.
+priv fn host_cache_new_inline(key: std.crypto.SipKey, config: HostCacheConfig) -> HostCache {
+    host_cache_build(key, config, Option.None)
+}
+
+priv fn host_cache_build(key: std.crypto.SipKey, config: HostCacheConfig, move refresh_ch: Option<std.sync.Channel<RefreshItem>>) -> HostCache {
+    let inner: HostCacheInner = HostCacheInner {
+        key,
+        config,
+        enabled: host_cache_stores(config),
+        refresh_ch,
+        state: std.sync.Mutex.new<HostCacheState>(HostCacheState {
+            entries: std.SecureMap.with_key<str, HostCacheEntry>(key),
+            refresher_active: false,
+            closed: false,
+        }),
+    }
+    HostCache { inner: std.sync.Shared.new<HostCacheInner>(move inner) }
+}
+
+priv fn host_cache_release_queue(move refresh_ch: Option<std.sync.Channel<RefreshItem>>) {
+    match move refresh_ch {
+        .Some(ch) => std.sync.Channel.release<RefreshItem>(move ch),
+        .None => (),
+    }
+}
+
+/// Whether an answer stored under `config` could ever be served.
+priv fn host_cache_stores(config: HostCacheConfig) -> bool {
+    config.max_entries > 0u64 && (config.ttl_ns > 0u64 || config.stale_ns > 0u64)
+}
+
+priv fn host_cache_is_literal(host: str) -> bool {
+    let bare: str = fetch_unbracket(host)
+    http.parse_ip(bare) is Option.Some
+}
+
+priv fn host_has_ascii_upper(s: str) -> bool {
+    for i in 0..s.len {
+        let b: u8 = s.byte(i)
+        if b >= 65u8 && b <= 90u8 { return true }
+    }
+    false
+}
+
+/// Asks the resolver in scope, turning an empty answer into `NoAddress` so it is never stored over
+/// a usable one.
+priv fn host_cache_query(host: str) -> Vec<str> needs { http.HostLookup } fails { http.FetchError } {
+    let addrs: Vec<str> = http.HostLookup.resolve(host)?
+    if addrs.len() == 0u64 { fail http.FetchError.NoAddress { host: host.clone() } }
+    addrs
+}
+
+priv fn host_cache_resolve(cache: HostCache, host: str) -> Vec<str>
+    needs { http.HostLookup, std.sys.Clock } fails { http.FetchError } {
+    let bare: str = fetch_unbracket(host)
+    if http.parse_ip(bare) is Option.Some { return [bare] }
+    if host_has_ascii_upper(host) {
+        let lower: str = std.text.ascii_lower_str(host)
+        host_cache_resolve_key(cache, lower)?
+    } else {
+        host_cache_resolve_key(cache, host)?
+    }
+}
+
+/// Plans and runs the lookup for an already-lowercased, non-literal host.
+priv fn host_cache_resolve_key(cache: HostCache, host: str) -> Vec<str>
+    needs { http.HostLookup, std.sys.Clock } fails { http.FetchError } {
+    match host_cache_plan(cache, host, std.sys.Clock.now()) {
+        .Serve { addrs } => move addrs,
+        .Lookup { seq, claimed } => host_cache_lookup(cache, host, seq, claimed)?,
+    }
+}
+
+/// Asks the resolver with no lock held and stores the answer, which also ends the claim. On failure
+/// returns the stored answer if its stale window is still open.
+priv fn host_cache_lookup(cache: HostCache, host: str, seq: u64, claimed: bool) -> Vec<str>
+    needs { http.HostLookup, std.sys.Clock } fails { http.FetchError } {
+    let token: u64 = if claimed { seq } else { 0u64 }
+    let settled: bool = false
+    defer {
+        if !settled && token != 0u64 { host_cache_unclaim(cache, host, token) }
+    }
+    try {
+        let addrs: Vec<str> = host_cache_query(host)?
+        host_cache_store(cache, host, addrs, seq, std.sys.Clock.now(), false)
+        settled = true
+        addrs
+    } catch {
+        err => host_cache_usable(cache, host, std.sys.Clock.now()) ?? fail err,
+    }
+}
+
+/// Runs the refresher loop on a claim already made with `host_cache_claim_refresher`, and gives the
+/// claim up on return.
+priv fn host_cache_serve_refreshes(cache: HostCache) needs { http.HostLookup, std.sys.Clock } {
+    defer host_cache_end_refresher(cache)
+    // A cancelled refresher finishes any lookup already in flight and starts none still queued.
+    while !std.tasks.scope_cancelled() {
+        let next: Option<RefreshItem> = host_cache_next_refresh(cache)
+        let .Some(item) = move next else { break }
+        if !host_cache_refresh_queued(cache, item) { break }
+    }
+}
+
+/// Refreshes one queued host. Returns `false`, without a lookup, if the cache closed or the calling
+/// scope was cancelled after `item` left the queue; returns `true`, without a lookup, if `item`'s
+/// host was evicted or claimed by a newer lookup. A failure stores nothing: the old answer stays
+/// until its stale window closes, and from then on callers see the error themselves.
+priv fn host_cache_refresh_queued(cache: HostCache, item: RefreshItem) -> bool needs { http.HostLookup, std.sys.Clock } {
+    match host_cache_begin_refresh(cache, item) {
+        .Stop => return false,
+        .Skip => return true,
+        .Run => (),
+    }
+    let settled: bool = false
+    defer {
+        if !settled && item.token != 0u64 { host_cache_unclaim(cache, item.host, item.token) }
+    }
+    let found: Option<Vec<str>> = try host_cache_query(item.host)
+    if found is .Some(addrs) {
+        host_cache_store(cache, item.host, addrs, item.token, std.sys.Clock.now(), true)
+        settled = true
+    }
+    true
+}
+
+priv fn host_cache_plan(cache: HostCache, host: str, now: u64) -> HostCachePlan {
+    std.sync.Shared.with<HostCacheInner, HostCachePlan>(cache.inner, |inn: HostCacheInner| -> HostCachePlan {
+        host_inner_plan(inn, host, now)
+    })
+}
+
+/// Numbers a lookup that starts outside `host_cache_plan`.
+priv fn host_cache_next_seq(cache: HostCache) -> u64 {
+    std.sync.Shared.with<HostCacheInner, u64>(cache.inner, |inn: HostCacheInner| -> u64 {
+        host_inner_next_seq(inn)
+    })
+}
+
+/// Stores the answer of lookup `seq` and ends its claim, if it has one.
+priv fn host_cache_store(cache: HostCache, host: str, addrs: Vec<str>, seq: u64, now: u64, require_claim: bool) {
+    std.sync.Shared.with<HostCacheInner, ()>(cache.inner, |inn: HostCacheInner| {
+        host_inner_store(inn, host, addrs, seq, now, require_claim)
+    })
+}
+
+priv fn host_cache_usable(cache: HostCache, host: str, now: u64) -> Option<Vec<str>> {
+    std.sync.Shared.with<HostCacheInner, Option<Vec<str>>>(cache.inner, |inn: HostCacheInner| -> Option<Vec<str>> {
+        host_inner_usable(inn, host, now)
+    })
+}
+
+priv fn host_cache_unclaim(cache: HostCache, host: str, token: u64) {
+    std.sync.Shared.with<HostCacheInner, ()>(cache.inner, |inn: HostCacheInner| {
+        host_inner_unclaim(inn, host, token)
+    })
+}
+
+priv fn host_cache_begin_refresh(cache: HostCache, item: RefreshItem) -> RefreshStart {
+    std.sync.Shared.with<HostCacheInner, RefreshStart>(cache.inner, |inn: HostCacheInner| -> RefreshStart {
+        host_inner_begin_refresh(inn, item)
+    })
+}
+
+priv fn host_cache_claim_refresher(cache: HostCache) -> bool {
+    std.sync.Shared.with<HostCacheInner, bool>(cache.inner, |inn: HostCacheInner| -> bool {
+        host_inner_claim_refresher(inn)
+    })
+}
+
+priv fn host_cache_end_refresher(cache: HostCache) {
+    std.sync.Shared.with<HostCacheInner, ()>(cache.inner, |inn: HostCacheInner| {
+        host_inner_end_refresher(inn)
+    })
+}
+
+/// The next queued host, waiting for one; `None` once the cache is closed, when the queue is empty
+/// and the calling scope is cancelled, or if it has no queue.
+priv fn host_cache_next_refresh(cache: HostCache) -> Option<RefreshItem> {
+    std.sync.Shared.with<HostCacheInner, Option<RefreshItem>>(cache.inner, |inn: HostCacheInner| -> Option<RefreshItem> {
+        match inn.refresh_ch {
+            .Some(ch) => host_queue_recv(ch),
+            .None => Option.None,
+        }
+    })
+}
+
+priv fn host_queue_recv(ch: std.sync.Channel<RefreshItem>) -> Option<RefreshItem> {
+    try {
+        Option.Some(ch.recv()?)
+    } catch {
+        std.sync.ChannelClosed { .. } => Option.None,
+    }
+}
+
+/// `false` when the queue is full, or when the cache has none.
+priv fn host_inner_try_queue(inn: HostCacheInner, host: str, token: u64) -> bool {
+    match inn.refresh_ch {
+        .Some(ch) => ch.try_send(RefreshItem { host: host.clone(), token }).is_ok(),
+        .None => false,
+    }
+}
+
+priv fn host_inner_plan(inn: HostCacheInner, host: str, now: u64) -> HostCachePlan {
+    if !inn.enabled { return HostCachePlan.Lookup { seq: 0u64, claimed: false } }
+    std.sync.Mutex.with<HostCacheState, HostCachePlan>(inn.state, |mut st: HostCacheState| -> HostCachePlan {
+        let .Some(at) = st.entries.index_of_str_opt(host) else {
+            return HostCachePlan.Lookup { seq: host_state_next_seq(mut st), claimed: false }
+        }
+        if host_is_expired(now, st.entries.values_view()[at].stale_until) {
+            return HostCachePlan.Lookup { seq: host_state_next_seq(mut st), claimed: false }
+        }
+        let expired: bool = host_is_expired(now, st.entries.values_view()[at].expires_at)
+        if expired && st.entries.values_view()[at].refresh_token == 0u64 {
+            let seq: u64 = host_state_next_seq(mut st)
+            // Once closed nothing is queued, so the caller refreshes the host itself.
+            if !st.refresher_active || st.closed {
+                host_state_set_token(mut st, at, seq)
+                return HostCachePlan.Lookup { seq, claimed: true }
+            }
+            if host_inner_try_queue(inn, host, seq) {
+                host_state_set_token(mut st, at, seq)
+            }
+        }
+        HostCachePlan.Serve { addrs: st.entries.values_view()[at].addrs.clone() }
+    })
+}
+
+/// `0` when the cache stores nothing, where answers have no order to keep.
+priv fn host_inner_next_seq(inn: HostCacheInner) -> u64 {
+    if !inn.enabled { return 0u64 }
+    std.sync.Mutex.with<HostCacheState, u64>(inn.state, |mut st: HostCacheState| -> u64 {
+        host_state_next_seq(mut st)
+    })
+}
+
+priv fn host_inner_store(inn: HostCacheInner, host: str, addrs: Vec<str>, seq: u64, now: u64, require_claim: bool) {
+    if !inn.enabled { return }
+    let config: HostCacheConfig = inn.config
+    let expires_at: Option<u64> = host_deadline(now, config.ttl_ns)
+    let stale_until: Option<u64> = host_deadline_add(expires_at, config.stale_ns)
+    std.sync.Mutex.with<HostCacheState, ()>(inn.state, |mut st: HostCacheState| {
+        if require_claim {
+            if st.closed {
+                host_state_unclaim(mut st, host, seq)
+                return
+            }
+            match st.entries.index_of_str_opt(host) {
+                .Some(at) => {
+                    if st.entries.values_view()[at].refresh_token != seq { return }
+                },
+                .None => return,
+            }
+        }
+        match st.entries.index_of_str_opt(host) {
+            .Some(at) => st.entries.with_value_mut(at, |mut e: HostCacheEntry| {
+                if e.seq > seq {
+                    // A lookup that started later has already answered. Keep its addresses.
+                    if e.refresh_token == seq { e.refresh_token = 0u64 }
+                } else {
+                    e.addrs = addrs.clone()
+                    e.expires_at = expires_at
+                    e.stale_until = stale_until
+                    e.seq = seq
+                    // A claim from a later lookup is still running, so it stays.
+                    if e.refresh_token <= seq { e.refresh_token = 0u64 }
+                }
+            }),
+            .None => {
+                if st.entries.len() >= config.max_entries { host_state_evict_one(mut st, now) }
+                st.entries.insert(host.clone(), HostCacheEntry {
+                    addrs: addrs.clone(),
+                    expires_at,
+                    stale_until,
+                    seq,
+                    refresh_token: 0u64,
+                })
+            },
+        }
+    })
+}
+
+priv fn host_inner_usable(inn: HostCacheInner, host: str, now: u64) -> Option<Vec<str>> {
+    if !inn.enabled { return Option.None }
+    std.sync.Mutex.with<HostCacheState, Option<Vec<str>>>(inn.state, |mut st: HostCacheState| -> Option<Vec<str>> {
+        let at: u64 = st.entries.index_of_str_opt(host) ?? return Option.None
+        if host_is_expired(now, st.entries.values_view()[at].stale_until) { return Option.None }
+        Option.Some(st.entries.values_view()[at].addrs.clone())
+    })
+}
+
+priv fn host_inner_unclaim(inn: HostCacheInner, host: str, token: u64) {
+    if token == 0u64 { return }
+    std.sync.Mutex.with<HostCacheState, ()>(inn.state, |mut st: HostCacheState| {
+        host_state_unclaim(mut st, host, token)
+    })
+}
+
+@derive(Copy, std.Eq)
+priv enum RefreshStart { Run, Skip, Stop }
+
+/// Whether `item` may still be looked up. Receiving it can overlap with [[HostCache.close]] or scope
+/// cancellation, so if either happened in between the claim is returned here.
+priv fn host_inner_begin_refresh(inn: HostCacheInner, item: RefreshItem) -> RefreshStart {
+    std.sync.Mutex.with<HostCacheState, RefreshStart>(inn.state, |mut st: HostCacheState| -> RefreshStart {
+        if st.closed || std.tasks.scope_cancelled() {
+            host_state_unclaim(mut st, item.host, item.token)
+            return RefreshStart.Stop
+        }
+        match st.entries.index_of_str_opt(item.host) {
+            .Some(at) => if item.token != 0u64 && st.entries.values_view()[at].refresh_token == item.token {
+                RefreshStart.Run
+            } else {
+                RefreshStart.Skip
+            },
+            .None => RefreshStart.Skip,
+        }
+    })
+}
+
+priv fn host_inner_claim_refresher(inn: HostCacheInner) -> bool {
+    if inn.refresh_ch is Option.None { return false }
+    std.sync.Mutex.with<HostCacheState, bool>(inn.state, |mut st: HostCacheState| -> bool {
+        if st.refresher_active || st.closed {
+            false
+        } else {
+            st.refresher_active = true
+            true
+        }
+    })
+}
+
+/// A cancelled refresher leaves an open cache behind, so what is still queued gives its claims back
+/// here. From then on callers refresh stale hosts themselves.
+priv fn host_inner_end_refresher(inn: HostCacheInner) {
+    std.sync.Mutex.with<HostCacheState, ()>(inn.state, |mut st: HostCacheState| {
+        st.refresher_active = false
+        match inn.refresh_ch {
+            .Some(ch) => host_state_drain_queue(mut st, ch),
+            .None => (),
+        }
+    })
+}
+
+/// Queueing also happens under this lock and only while the cache is open, so nothing can be queued
+/// after the drain and no claim is left behind.
+priv fn host_inner_close(inn: HostCacheInner) {
+    std.sync.Mutex.with<HostCacheState, ()>(inn.state, |mut st: HostCacheState| {
+        st.closed = true
+        match inn.refresh_ch {
+            .Some(ch) => host_state_close_queue(mut st, ch),
+            .None => (),
+        }
+    })
+}
+
+priv fn host_state_close_queue(mut st: HostCacheState, ch: std.sync.Channel<RefreshItem>) {
+    ch.close()
+    host_state_drain_queue(mut st, ch)
+}
+
+/// Drops every queued refresh and gives its claim back.
+priv fn host_state_drain_queue(mut st: HostCacheState, ch: std.sync.Channel<RefreshItem>) {
+    loop {
+        match ch.try_recv() {
+            .Ok(item) => host_state_unclaim(mut st, item.host, item.token),
+            .Err(_) => break,
+        }
+    }
+}
+
+/// Takes the next lookup number. `0` means unclaimed, so the count would wrap to `1`.
+priv fn host_state_next_seq(mut st: HostCacheState) -> u64 {
+    let seq: u64 = st.next_seq
+    st.next_seq = if seq == std.u64.MAX { 1u64 } else { seq + 1u64 }
+    seq
+}
+
+priv fn host_state_set_token(mut st: HostCacheState, at: u64, token: u64) {
+    st.entries.with_value_mut(at, |mut e: HostCacheEntry| {
+        e.refresh_token = token
+    })
+}
+
+/// Gives back the claim `token`. Does nothing when the entry has been evicted since, or stored again
+/// and claimed by another lookup.
+priv fn host_state_unclaim(mut st: HostCacheState, host: str, token: u64) {
+    if st.entries.index_of_str_opt(host) is .Some(at) && st.entries.values_view()[at].refresh_token == token {
+        host_state_set_token(mut st, at, 0u64)
+    }
+}
+
+/// Evicts entries past `stale_until` first (even if claimed), then idle entries before entries
+/// being refreshed, breaking ties by earliest `expires_at`.
+priv fn host_state_evict_one(mut st: HostCacheState, now: u64) {
+    if st.entries.len() == 0u64 { return }
+    let victim: u64 = 0u64
+    for i in 1u64..st.entries.len() {
+        if host_entry_evicts_before(st.entries.values_view()[i], st.entries.values_view()[victim], now) {
+            victim = i
+        }
+    }
+    let host: str = st.entries.keys_view()[victim].clone()
+    let _ = st.entries.remove(host)
+}
+
+priv fn host_entry_evicts_before(a: HostCacheEntry, b: HostCacheEntry, now: u64) -> bool {
+    let a_dead: bool = host_is_expired(now, a.stale_until)
+    let b_dead: bool = host_is_expired(now, b.stale_until)
+    if a_dead != b_dead { return a_dead }
+    let a_idle: bool = a.refresh_token == 0u64
+    let b_idle: bool = b.refresh_token == 0u64
+    if a_idle != b_idle { a_idle } else { host_deadline_earlier(a.expires_at, b.expires_at) }
+}
+
+priv fn host_deadline(now: u64, span: u64) -> Option<u64> {
+    if span > std.u64.MAX - now { Option.None } else { Option.Some(now + span) }
+}
+
+priv fn host_deadline_add(base: Option<u64>, span: u64) -> Option<u64> {
+    match base {
+        .None => Option.None,
+        .Some(at) => host_deadline(at, span),
+    }
+}
+
+/// Whether `deadline` has passed. `None` is a saturated deadline and never does.
+priv fn host_is_expired(now: u64, deadline: Option<u64>) -> bool {
+    match deadline {
+        .Some(at) => now >= at,
+        .None => false,
+    }
+}
+
+priv fn host_deadline_earlier(a: Option<u64>, b: Option<u64>) -> bool {
+    match (a, b) {
+        (.Some(x), .Some(y)) => x < y,
+        (.Some(_), .None) => true,
+        (.None, _) => false,
+    }
+}

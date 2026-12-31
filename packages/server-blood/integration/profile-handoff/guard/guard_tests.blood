@@ -1,0 +1,10 @@
+namespace ownerguard
+
+test "profile base" {
+    assert base_of("${root()}Ab09zZ12/home") == .Some("${root()}Ab09zZ12")
+    for bad in ["", "/home", "${root()}Ab09zZ1/home", "${root()}Ab09zZ123/home",
+        "${root()}Ab09zZ1_/home", "${root()}Ab09zZ12/hom", "${root()}Ab09zZ12/home/",
+        "${root()}Ab09zZ12/home\n", "x${root()}Ab09zZ12/hom"] {
+        assert base_of(bad).is_none()
+    }
+}

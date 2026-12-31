@@ -8,8 +8,6 @@ import { normalizeTargetArchitecture } from './target-architecture.mjs';
 import { readElfArchitecture } from './binary-architecture.mjs';
 import { readPinnedOpenCodeServerVersion, verifyOpenCodeServer } from './opencode-server-staging.mjs';
 
-export { readElfArchitecture };
-
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const electronRoot = path.resolve(__dirname, '..');
 const workspaceRoot = path.resolve(electronRoot, '../..');
@@ -21,7 +19,7 @@ export const linuxAppImageArchSuffix = (architecture) => (
 
 const readJson = (filePath) => JSON.parse(fs.readFileSync(filePath, 'utf8'));
 
-export const assertElfArchitecture = (filePath, expectedArchitecture, label) => {
+const assertElfArchitecture = (filePath, expectedArchitecture, label) => {
   if (!fs.existsSync(filePath)) throw new Error(`Missing ${label}: ${filePath}`);
   const actual = readElfArchitecture(filePath);
   if (actual !== expectedArchitecture) {
@@ -65,12 +63,7 @@ const defaultServerCheck = ({ root, targetArchitecture, expectedOpenCodeVersion 
   { platform: 'linux', arch: targetArchitecture, version: expectedOpenCodeVersion, runtime: process.execPath },
 );
 
-export const verifyExtractedPayload = ({
-  root,
-  targetArchitecture,
-  expectedOpenCodeVersion,
-  checkOpenCodeServer = defaultServerCheck,
-}) => {
+const verifyDesktop = (root, targetArchitecture) => {
   const desktopPath = path.join(root, 'openchamber.desktop');
   if (!fs.existsSync(desktopPath)) throw new Error(`Missing desktop entry: ${desktopPath}`);
   const desktop = fs.readFileSync(desktopPath, 'utf8');
@@ -81,6 +74,15 @@ export const verifyExtractedPayload = ({
   assertThemeIcon(root);
 
   assertElfArchitecture(path.join(root, 'openchamber'), targetArchitecture, 'Electron executable');
+};
+
+export const verifyExtractedPayload = ({
+  root,
+  targetArchitecture,
+  expectedOpenCodeVersion,
+  checkOpenCodeServer = defaultServerCheck,
+}) => {
+  verifyDesktop(root, targetArchitecture);
   const { version: actualVersion } = checkOpenCodeServer({ root, targetArchitecture, expectedOpenCodeVersion });
   assertElfArchitecture(path.join(root, 'resources', 'ripgrep', 'rg'), targetArchitecture, 'ripgrep');
 
@@ -122,7 +124,7 @@ const extractAppImage = (appImagePath, destination) => {
   return path.join(destination, 'squashfs-root');
 };
 
-const main = () => {
+const main = async () => {
   const rootPackage = readJson(path.join(workspaceRoot, 'package.json'));
   const target = normalizeTargetArchitecture(process.env.OPENCHAMBER_TARGET_ARCH || process.arch).node;
   const appImagePath = process.argv[2] ? path.resolve(process.argv[2]) : findAppImage(rootPackage.version, target);
@@ -130,11 +132,35 @@ const main = () => {
 
   const temporaryDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-appimage-'));
   try {
-    const result = verifyExtractedPayload({
-      root: extractAppImage(appImagePath, temporaryDirectory),
-      targetArchitecture: target,
-      expectedOpenCodeVersion: readPinnedOpenCodeServerVersion(),
-    });
+    const root = extractAppImage(appImagePath, temporaryDirectory);
+    const native = path.join(root, 'resources', 'openchamber-native');
+    const expectedOpenCodeVersion = readPinnedOpenCodeServerVersion();
+    if (fs.existsSync(native) || process.env.OPENCHAMBER_RUNTIME === 'blood') {
+      const { checkBloodResources, checkBloodCli, bloodTarget } = await import('./blood-resources.mjs');
+      verifyDesktop(root, target);
+      bloodTarget();
+      const resources = await checkBloodResources(native, readJson(path.join(electronRoot, 'package.json')));
+      if (process.env.OPENCHAMBER_BLOOD_OPENCODE_CLI !== undefined) {
+        const cli = path.join(root, 'resources/opencode-cli/opencode');
+        await checkBloodCli(cli, expectedOpenCodeVersion);
+        fs.accessSync(cli, fs.constants.X_OK);
+      } else {
+        defaultServerCheck({ root, targetArchitecture: target, expectedOpenCodeVersion });
+        fs.accessSync(path.join(root, 'resources/opencode-server/launch'), fs.constants.X_OK);
+      }
+      const notifier = path.join(root, 'resources/notifier/openchamber-notifier');
+      assertElfArchitecture(notifier, target, 'Desktop notifier');
+      fs.accessSync(notifier, fs.constants.X_OK);
+      const windowBlur = path.join(root, 'resources/window-blur/openchamber-window-blur');
+      assertElfArchitecture(windowBlur, target, 'Wayland window blur helper');
+      fs.accessSync(windowBlur, fs.constants.X_OK);
+      if (fs.realpathSync(path.join(root, 'resources/web-dist')) !== path.join(native, 'dist')) {
+        throw new Error('AppImage UI does not point to the verified Blood release');
+      }
+      console.log(`[electron] verified Linux ${target} AppImage with Blood ${resources.version} and OpenCode ${resources.opencode}`);
+      return;
+    }
+    const result = verifyExtractedPayload({ root, targetArchitecture: target, expectedOpenCodeVersion });
     console.log(`[electron] verified Linux ${target} AppImage: ${appImagePath}`);
     console.log(`[electron] verified OpenCode server ${result.openCodeVersion} and ${result.nativeModuleCount} native modules`);
   } finally {
@@ -144,7 +170,7 @@ const main = () => {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    main();
+    await main();
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
     process.exit(1);

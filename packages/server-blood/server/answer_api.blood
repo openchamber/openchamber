@@ -1,0 +1,187 @@
+namespace server
+
+// One serialized instance per profile, shared with the trusted wait registrar.
+priv struct AnswerOwner {
+    runtimes: Vec<ocanswers.Runtime> = [],
+    writer: Option<(Profile,str)> = .None,
+    pending: Vec<LocalPage> = [],
+    secrets: SecretOwner = SecretOwner {},
+}
+
+priv fn answer_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool)
+    -> http.ExchangeHeadVerdict needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+        return .Reply(problem(400, "Ambiguous credentials"))
+    }
+    if !valid {
+        let .Some(identity) = hub(req, config) else { return .Reply(problem(401, "Authentication required")) }
+        if req.route_id != 290 && req.route_id != 292 {
+            return .Reply(problem(403, "Open this card in the session machine’s own window."))
+        }
+        identity.guard(std.text.from_utf8_slice(req.path()) ?? "", [config.root.clone()]) ?? return .Reply(transit())
+    }
+    if req.method() == http.Method.Post && !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+        return .Reply(problem(415, "Expected application/json"))
+    }
+    .Proceed
+}
+
+// The supervised listener binds to loopback only, so its peer is this computer.
+// The standalone one may listen on the network and decides in check_head.
+priv fn answer_channel(req: http.Request, config: Access) -> bool {
+    if config.supervised.is_none() { return false }
+    let .Some(fields) = request_headers(req) else { return false }
+    secret_channel(fields, config, .Some(http.LOOPBACK))
+}
+
+priv fn answer_connection(req: http.Request, config: Access) -> http.Response {
+    answer_connection_reply(answer_channel(req, config))
+}
+
+priv fn answer_connection_reply(secure: bool) -> http.Response {
+    let body = std.json.object()
+    body.push("canSendValues", .Bool(secure))
+    json(200, std.json.encode(body.finish()))
+}
+
+// The verdict check_head stored for exactly this request.
+priv fn answer_secure(pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta) -> bool {
+    pages.with_mutex { mut p =>
+        p.calls.lookup(meta.conn_id.slot) is .Some(ticket) && ticket.id == meta.request_id && ticket.secret
+    }
+}
+
+priv fn answer_carries_values(input: std.json.Value) -> bool {
+    if input.get_view("value").is_some() { return true }
+    let .Some(values) = input.get_view("values") else { return false }
+    !values.is_object() || values.len() != 0
+}
+
+priv fn answer_blocked(req: http.Request, config: Access, input: std.json.Value) -> Option<http.Response> {
+    answer_refused(input, answer_channel(req, config))
+}
+
+priv fn answer_refused(input: std.json.Value, secure: bool) -> Option<http.Response> {
+    if secure || !answer_carries_values(input) { return .None }
+    .Some(json(403, r#"{"error":"This window reaches OpenChamber over plain HTTP from another computer, so the secret was not sent. Open OpenChamber over HTTPS, through the relay, or on the computer it runs on.","code":"insecure_connection"}"#))
+}
+
+// A value sent over an unfit connection is refused before any other check.
+priv fn answer_unsafe(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<http.Response> {
+    answer_refused(answer_input(req, config.root)?, answer_secure(pages, meta))
+}
+
+priv fn answer_unique(v: std.json.Value) -> bool {
+    if v is .Object { keys, values } {
+        let sorted: Vec<str> = []
+        for i in 0..keys.len() { sorted.push(keys.get(i).clone()) }
+        sorted.sort()
+        for i in 0..sorted.len() {
+            if i > 0 && sorted[i] == sorted[i - 1] { return false }
+            if !answer_unique(values.get(i)) { return false }
+        }
+    } else if v.is_array() {
+        for i in 0..v.len() {
+            let .Some(item) = v.at_view(i) else { return false }
+            if !answer_unique(item) { return false }
+        }
+    }
+    true
+}
+
+priv fn answer_input(req: http.Request, root: str) -> Option<std.json.Value> {
+    let pairs = parameters(req)?
+    let query = std.json.object()
+    let scoped = false
+    for (name, value) in pairs {
+        if name == "directory" || name == "location[directory]" {
+            if scoped || value != root { return .None }
+            scoped = true
+        } else if req.method() == http.Method.Get && (name == "sessionId" || (req.route_id == 291 && name == "callId")) {
+            query.push(name, .Str(value.clone()))
+        } else { return .None }
+    }
+    if req.method() == http.Method.Get { return .Some(query.finish()) }
+    let _ = std.json.Doc.parse_bytes_with(req.body_bytes(), std.json.ParseOptions { max_depth: 64, surrogates: .Reject }) ?? return .None
+    let data = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? return .None)
+    if !data.is_object() || !answer_unique(data) { return .None }
+    .Some(move data)
+}
+
+priv layer AnswerGate(meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>): DispatchGate needs { std.sys.Clock } {
+    fn current() -> bool { call_live(pages, meta) }
+}
+
+// Runtime.start quarantines a corrupt envelope. With lazy initialization an
+// unrelated failed HTTP request must not be the operation that moves it.
+priv fn answer_readable(root: str) -> bool needs { std.sys.Fs } {
+    let path = std.path.join(root, "render-later-pages.json")
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 67108864) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return true,
+        std.sys.IoError { .. } => return false,
+    }
+    let doc = std.json.Value.parse_bytes(bytes) ?? return false
+    let .Some(rows) = doc.get_view("pages") else { return false }
+    if doc.get_view("revision") is .Some(revision) && revision.as_u64().is_none() { return false }
+    rows.is_array()
+}
+
+priv fn answer_request(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut owner: AnswerOwner) -> http.Response
+    needs { AnswerSink, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocpairing.Native } {
+    let response = answer_run(req,meta,config,pages,mut owner,false) { effect => AnswerSink.accept(effect) }
+    if !owner.runtimes.is_empty() && owner.runtimes[0].needs_reload() {
+        AnswerSink.reset()
+        owner.runtimes.clear()
+    }
+    move response
+}
+
+priv fn answer_run(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut owner: AnswerOwner, foreground: bool,
+    receive: ocanswers.Effect -> ocanswers.ResultCode) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, ocpairing.Native } {
+    let op: ocanswers.Op = match meta.route_id {
+        290 => .Later, 291 => .Fields, 292 => .Answer, 293 => .Secret, 294 => .Forget,
+        _ => return problem(404, "Not found"),
+    }
+    let denied = problem(403, "Access denied")
+    let unavailable = problem(503, "Could not read the pages")
+    let .Some(input) = answer_input(req, config.root) else { return problem(400, "Invalid answer request") }
+    if op == .Secret {
+        if answer_refused(input, answer_secure(pages, meta)) is .Some(reply) { return reply }
+    }
+    let session = field_text(input, "sessionId").trim()
+    let paired = req.header("authorization").is_some() && !owner_request(req, config) && !device_request(req, config)
+    if paired && session.is_empty() && op == .Later {
+        return problem(400, "A hub must name the session whose pages it is reading.")
+    }
+    if !call_live(pages, meta) || !valid_profile(config) || config.root.is_empty() || refusal(config, config.root, false).is_some() { return denied }
+    if op == .Later && space_here(config) { return problem(503, "This server cannot keep pages open for a later answer") }
+    if !session.is_empty() {
+        provide { AnswerGate(meta, pages) } {
+            if dispatch_session(config, session).is_none() { return denied }
+        }
+    } else if op != .Later { return problem(400, "sessionId and callId are required") }
+    let access: ocanswers.Access = if paired {
+        let .Some(identity) = hub(req, config) else { return denied }
+        identity.guard(std.text.from_utf8_slice(req.path()) ?? "", [config.root.clone()]) ?? return transit()
+        .Hub(session.clone())
+    } else if session.is_empty() { .Owner } else { .Session(session.clone()) }
+    let message = if op == .Answer { "msg_${std.enc.hex_str(std.sys.Random.bytes(16) ?? return unavailable)}" } else { "" }
+    if !call_live(pages, meta) || !valid_profile(config) || refusal(config, config.root, false).is_some() { return denied }
+    if owner.runtimes.is_empty() {
+        if !answer_readable(config.profile.path) { return unavailable }
+        let runtime = ocanswers.Runtime.start(config.profile.path, machine_time()) ?? return unavailable
+        owner.runtimes.push(move runtime)
+    }
+    if paired && hub(req, config).is_none() { return denied }
+    if !call_live(pages, meta) || !valid_profile(config) || refusal(config, config.root, false).is_some() { return denied }
+    let reply = if foreground && op == .Answer {
+        local_page_answer(req,meta,config,pages,mut owner,input,session,message)
+    } else {
+        owner.runtimes[0].apply(access, op, input, machine_time(), message) { effect => receive(effect) }
+    }
+    json(reply.status, reply.body.clone())
+}

@@ -1,0 +1,91 @@
+namespace core
+
+priv fn preview_loopback(host: str) -> bool {
+    match host {
+        "localhost" | "127.0.0.1" | "0.0.0.0" | "::1" | "::" | "[::1]" | "[::]" => true,
+        _ => false,
+    }
+}
+
+pub fn core_preview_waiting(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let host = c.text(c.arg(0))?
+    let status = core.napi.js_f64(c.env, c.arg(1))?
+    c.boolean((preview_loopback(host) || host.ends_with(".localhost")) && (status == 404.0 || status >= 500.0))
+}
+
+priv fn preview_trim(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = value
+    let minus = c.number(-1.0)?
+    while event_text(c, text)? {
+        let last = c.method(text, "at", [minus])?
+        let open = match c.text(last)? {
+            ")" => "(",
+            "]" => "[",
+            "}" => "{",
+            ">" => "<",
+            "." | "," | ";" | ":" | "!" | "?" => "",
+            _ => break,
+        }
+        let head = c.method(text, "slice", [c.number(0.0)?, minus])?
+        if !open.is_empty() {
+            let left = c.method(head, "split", [c.string(open)?])?
+            let right = c.method(head, "split", [last])?
+            if activity_size(c, left)? > activity_size(c, right)? { break }
+        }
+        text = head
+    }
+    text
+}
+
+priv fn preview_normalize(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = preview_trim(c, value)?
+    for host in ["0.0.0.0", "[::1]", "[::]"] {
+        text = c.method(text, "replace", [c.string(host)?, c.string("127.0.0.1")?])?
+    }
+    text
+}
+
+priv fn preview_parse(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.call(c.arg(3), c.undefined(), [value])?
+}
+
+priv fn preview_score(c: Call, url: u64, fallback: bool) -> i32 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if missing_value(c, url)? { return -100 }
+    let host = c.text(c.get(url, "hostname")?)?.lower()
+    let port = c.get(url, "port")?
+    let local = preview_loopback(host)
+    if fallback && !event_text(c, port)? { return -100 }
+    if local {
+        if core.napi.js_is_true(c.env, c.method(c.arg(2), "has", [port])?)? { return -100 }
+    } else if !host.ends_with(".local") && !host.ends_with(".localhost") && !core.napi.js_is_true(c.env, c.method(c.arg(4), "test", [c.string(host)?])?)? { return -100 }
+    let score = if local { 50 } else { 0 }
+    if event_text(c, c.get(url, "search")?)? || event_text(c, c.get(url, "hash")?)? { score -= 10 }
+    score
+}
+
+pub fn core_preview_url(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for group in folder_rows(c, c.arg(0))? {
+        let choice = c.null()
+        if delta_string(c, group)? { choice = preview_trim(c, group)? }
+        else {
+            for value in folder_rows(c, group)? {
+                let normalized = preview_normalize(c, value)?
+                if missing_value(c, choice)? { choice = normalized }
+                if event_text(c, event_field(c, preview_parse(c, normalized)?, "port")?)? {
+                    choice = normalized
+                    break
+                }
+            }
+        }
+        if !missing_value(c, choice)? && preview_score(c, preview_parse(c, choice)?, false)? > -100 { return choice }
+    }
+    let best = c.null()
+    let high: i32 = -100
+    for value in folder_rows(c, c.arg(1))? {
+        let url = preview_parse(c, preview_trim(c, value)?)?
+        let score = preview_score(c, url, true)?
+        if score > high { best = url; high = score }
+    }
+    if missing_value(c, best)? { return c.null() }
+    preview_normalize(c, c.get(best, "href")?)?
+}

@@ -1,0 +1,256 @@
+namespace oclinear
+
+priv fn fixture() -> State {
+    let s = restore(r#"{"workspaces":[{"workspaceId":"a","accessToken":"first","current":true,"expiresAt":5000000},{"workspaceId":"b","accessToken":"second","expiresAt":5000000}]}"#,"","",r#"{"linearSessionComments":true}"#,"")
+    s.now_ms = 1000000
+    s
+}
+
+priv fn no_send(_req: Request) -> Response { assert false; Response { status: 500 } }
+priv fn seed(mut s: State) {
+    let bytes = std.enc.base64_decode_vec("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",.UrlNoPad) ?? []
+    for i in 0..64 { bytes.push(i.to_u8()) }
+    s.entropy = move bytes
+}
+priv fn oauth_reply(req: Request) -> Response {
+    if req.url.ends_with("/oauth/token") {
+        assert req.body.contains("code_verifier=dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")
+        assert req.body.contains("code=a%26b")
+        return Response { status: 200, body: r#"{"access_token":"issued","expires_in":3600,"scope":["read","write"]}"# }
+    }
+    assert req.authorization == "Bearer issued"
+    Response { status: 200, body: r#"{"data":{"viewer":{"id":"m"},"organization":{"id":"w","name":"Team"}}}"# }
+}
+
+test "PKCE RFC 7636, desktop callback, public redaction and single use" {
+    let s = restore("","","","",r#"{"OPENCHAMBER_LINEAR_REDIRECT_URI":"https://example.test/linear/oauth/callback"}"#)
+    seed(mut s)
+    let .Some(reply) = route(mut s,"POST","/api/linear/auth/start",r#"{"origin":"desktop"}"#,no_send) else { assert false; return }
+    assert reply.body.contains("code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
+    assert !reply.body.contains("dBjft")
+    let state = keys_of(s.pending)[0].clone()
+    let payload = put(one("state",.Str(state)),"code",.Str("a&b"))
+    let result = callback(mut s,payload,oauth_reply)
+    assert result.html && result.status == 200 && result.body.contains("openchamber://focus/linear-auth")
+    assert callback(mut s,payload,no_send).status == 400
+    let status_reply = tracker(mut s,"auth.status","{}",oauth_reply)
+    assert status_reply.body.contains("Team") && !status_reply.body.contains("issued")
+    assert s.active == "w" && s.entropy.is_empty()
+    assert auth_document(s).contains("read,write")
+}
+
+test "broker acknowledges only after storage, failed callback escapes HTML and expires" {
+    let s = State {}
+    seed(mut s)
+    let start_reply = tracker(mut s,"auth.start","{}") { req =>
+        assert req.url.ends_with("/start") && text(parse(req.body),"claimSecret") != ""
+        Response { status: 200, body: r#"{"redirectUri":"https://api.openchamber.dev/v1/oauth/linear/callback"}"# }
+    }
+    assert start_reply.status == 200 && !start_reply.body.contains("claimSecret")
+    let status_reply = tracker(mut s,"auth.status","{}") { req =>
+        if req.url.ends_with("/poll") { Response { status: 200, body: r#"{"status":"complete","code":"a&b"}"# } }
+        else { oauth_reply(req) }
+    }
+    assert status_reply.status == 200 && s.auth_changed && s.receipts.len() == 1
+    let failed = flush(mut s,{ _ => false },no_send)
+    assert !failed && s.auth_changed && s.receipts.len() == 1
+    let saved = flush(mut s,{ cmd => cmd is .Auth(_) },{ req => assert req.url.ends_with("/complete"); Response { status: 200 } })
+    assert saved
+    assert !s.auth_changed && s.receipts.is_empty()
+    let denial = callback(mut s,parse(r#"{"error":"access_denied","error_description":"<bad>"}"#),no_send)
+    assert denial.status == 400 && denial.body.contains("&lt;bad&gt;")
+    s.env = parse(r#"{"OPENCHAMBER_LINEAR_REDIRECT_URI":"https://example.test/linear/oauth/callback"}"#)
+    seed(mut s)
+    let _ = tracker(mut s,"auth.start","{}",no_send)
+    let input = put(one("state",.Str(keys_of(s.pending)[0].clone())),"code",.Str("expired"))
+    s.now_ms = 600000
+    assert callback(mut s,input,no_send).status == 400
+}
+
+test "workspace refresh fallback, 401 and disconnect" {
+    let s = restore(r#"{"workspaces":[{"workspaceId":"a","accessToken":"old","refreshToken":"refresh","scope":"read"},{"workspaceId":"b","accessToken":"other","expiresAt":9000000}]}"#,"","","","")
+    let token = host_access_token(mut s) { req =>
+        assert req.body.contains("refresh_token=refresh")
+        Response { status: 200, body: r#"{"access_token":"new"}"# }
+    }
+    assert token == .Some("new") && text(account(s,"a"),"refreshToken") == "refresh"
+    let reply = tracker(mut s,"list","{}") { req =>
+        assert req.authorization == "Bearer new"
+        Response { status: 401 }
+    }
+    assert reply.body == offline().body && s.active == "b"
+    let result = tracker(mut s,"auth.disconnect","{}") { req =>
+        assert req.body == "token=other&token_type_hint=access_token"
+        Response { status: 500 }
+    }
+    assert result.body == r#"{"removed":true}"# && auth_document(s) == ""
+}
+
+test "filters, direct references, workflow mutation resolution, API errors" {
+    let s = fixture()
+    assert match_url("https://linear.app/w/issue/ab2-10/slug") == "AB2-10"
+    assert match_url("https://linear.app.invalid/w/issue/AB-1") == ""
+    let reply = tracker(mut s,"list",r#"{"query":"term","cursor":"next","state":"in-progress","people":"created","priority":"urgent","containerId":"team"}"#) { req =>
+        let vars = field(parse(req.body),"variables")
+        assert text(vars,"after") == "next" && text(vars,"term") == "term"
+        let filter = field(vars,"filter")
+        assert text(field(field(filter,"state"),"name"),"neqIgnoreCase") == "In Review"
+        assert flag(field(field(filter,"creator"),"isMe"),"eq")
+        assert field(field(filter,"priority"),"eq").as_u64() == .Some(1)
+        assert text(field(field(filter,"team"),"id"),"eq") == "team"
+        Response { status: 200, body: r#"{"data":{"searchIssues":{"nodes":[]}}}"# }
+    }
+    assert reply.status == 200
+    let updated = tracker(mut s,"updateState",r#"{"id":"ab-1","stateId":"state"}"#) { req =>
+        let vars = field(parse(req.body),"variables")
+        if req.body.contains("GetLinearIssue") {
+            assert text(vars,"id") == "AB-1"
+            Response { status: 200, body: r#"{"data":{"issue":{"id":"uuid","title":"X","identifier":"AB-1","url":"url"}}}"# }
+        } else {
+            assert text(vars,"id") == "uuid" && text(field(vars,"input"),"stateId") == "state"
+            Response { status: 200, body: r#"{"errors":[{"extensions":{"code":"INPUT_ERROR","userPresentableMessage":"Rejected"}}]}"# }
+        }
+    }
+    assert updated.status == 400 && text(parse(updated.body),"code") == "INVALID"
+}
+
+test "workflow and direct UUID update keep the board's state, progress and comment attachment" {
+    let s = fixture()
+    let workflow_reply = tracker(mut s,"states",r#"{"containerId":"team"}"#) { req =>
+        assert text(field(parse(req.body),"variables"),"id") == "team"
+        Response { status: 200, body: r#"{"data":{"team":{"states":{"nodes":[{"id":"done","name":"Done","type":"completed","position":0},{"id":"open","name":"Todo","type":"unstarted","position":1}]}}}}"# }
+    }
+    let states = rows(field(parse(workflow_reply.body),"states"))
+    assert states.len() == 2 && text(states[0],"id") == "open" && text(states[1],"category") == "done"
+    let updated = tracker(mut s,"updateState",r#"{"id":"12345678-1234-1234-1234-123456789abc","stateId":"done"}"#) { req =>
+        assert req.body.contains("IssueUpdate") && req.public_file_urls_expire_in == "3600"
+        assert text(field(field(parse(req.body),"variables"),"input"),"stateId") == "done"
+        Response { status: 200, body: r#"{"data":{"issueUpdate":{"success":true,"issue":{"id":"12345678-1234-1234-1234-123456789abc","identifier":"AB-8","title":"Issue","url":"url","state":{"id":"done","name":"Done","type":"completed"},"children":{"nodes":[{"state":{"type":"duplicate"}},{"state":{"type":"started"}}],"pageInfo":{"hasNextPage":true}},"comments":{"nodes":[{"id":"c","body":"![img](https://files.test/image)","user":{"displayName":"Author"}}]}}}}}"# }
+    }
+    let item = field(parse(updated.body),"item")
+    assert text(field(item,"state"),"category") == "done"
+    let counts = field(item,"progress")
+    assert field(counts,"done").as_u64() == .Some(1) && flag(counts,"more")
+    let comment = rows(field(item,"comments"))[0].clone()
+    assert text(field(comment,"author"),"name") == "Author" && text(comment,"body").contains("https://files.test/image")
+}
+
+priv fn comment_fixture(req: Request) -> Response {
+    assert req.authorization == "Bearer first"
+    if req.body.contains("GetLinearIssue") {
+        return Response { status: 200, body: r#"{"data":{"issue":{"id":"uuid","title":"X","identifier":"AB-1","url":"url"}}}"# }
+    }
+    assert req.body.contains("https://example.test/?session=ses%20a")
+    Response { status: 200, body: r#"{"data":{"commentCreate":{"comment":{"id":"sent"}}}}"# }
+}
+
+test "started comments choose public client, environment, tunnel then settings and exclude Serve everywhere" {
+    let s = fixture()
+    let input = r#"{"sessionId":"ses a","kind":"started","identifier":"AB-1","sessionOrigin":"http://localhost:3000"}"#
+    assert tracker(mut s,"sessionStatus.post",input,no_send).body.contains("origin-not-public")
+    s.tunnel = .Some(Tunnel { url: "https://example.test/", provider: "tailscale", mode: "serve" })
+    s.env = one("OPENCHAMBER_PUBLIC_ORIGIN",.Str("https://example.test:443"))
+    s.settings = put(s.settings,"publicOrigin",.Str("https://EXAMPLE.test"))
+    let legacy = r#"{"sessionId":"ses a","kind":"started","issueIdentifier":"AB-1","sessionOrigin":"https://example.test"}"#
+    let .Some(reply) = route(mut s,"POST","/api/linear/session-status",legacy,no_send) else { assert false; return }
+    assert reply.body.contains("origin-not-public") && !s.records_changed
+    s.settings = put(s.settings,"publicOrigin",.Str("https://stored.test"))
+    assert started_origin(s,"https://example.test") == "https://stored.test"
+    s.tunnel = .Some(Tunnel { url: "https://example.test/", provider: "tailscale", mode: "funnel" })
+    s.env = one("OPENCHAMBER_PUBLIC_ORIGIN",.Str("https://env.test"))
+    assert started_origin(s,"https://client.test") == "https://client.test"
+    assert started_origin(s,"http://127.0.0.1") == "https://env.test"
+    s.env = .Null
+    assert tracker(mut s,"sessionStatus.post",input,comment_fixture).body.contains("sent")
+    assert text(field(s.records,"ses a"),"sessionOrigin") == "https://example.test"
+    s.tunnel = .Some(Tunnel {})
+    assert tracker(mut s,"sessionStatus.post",r#"{"sessionId":"ses a","kind":"completed"}"#,comment_fixture).body.contains("sent")
+}
+
+test "session comments resume against original workspace after restart" {
+    let s = fixture()
+    let private_reply = tracker(mut s,"sessionStatus.post",r#"{"sessionId":"ses a","kind":"started","identifier":"AB-1","sessionOrigin":"http://localhost"}"#,no_send)
+    assert private_reply.body.contains("origin-not-public")
+    let started = tracker(mut s,"sessionStatus.post",r#"{"sessionId":"ses a","kind":"started","identifier":"AB-1","sessionOrigin":"https://example.test"}"#,comment_fixture)
+    assert started.body.contains("sent")
+    let _ = tracker(mut s,"auth.activate",r#"{"accountId":"b"}"#,no_send)
+    let next = restore(auth_document(s),"",s.records.encode(),s.settings.encode(),"")
+    assert next.active == "b"
+    let aborted = r#"{"type":"session.error","properties":{"sessionId":"ses a","error":{"name":"MessageAbortedError"}}}"#
+    assert event(mut next,aborted,no_send).is_none()
+    assert live_inputs(parse(aborted)).is_empty()
+    assert live_inputs(parse(r#"{"type":"session.execution.interrupted","data":{"reason":"shutdown","sessionID":"ses a"}}"#)).is_empty()
+    let failed = live_inputs(parse(r#"{"type":"session.execution.failed","data":{"sessionID":"ses a","error":{"type":"Error"}}}"#))
+    assert failed.len() == 2
+    assert text(parse(failed[0]),"kind") == "completed"
+    assert text(parse(failed[1]),"kind") == "failure"
+    assert text(parse(failed[1]),"sessionId") == "ses a"
+    let rejected = tracker(mut next,"sessionStatus.post",failed[0]) { req =>
+        if req.body.contains("GetLinearIssue") { return comment_fixture(req) }
+        assert req.body.contains("session completed")
+        Response { status: 200, body: r#"{"errors":[{"message":"Comment rejected"}]}"# }
+    }
+    assert rejected.status >= 400 && !next.records_changed
+    assert tracker(mut next,"sessionStatus.post",failed[1],comment_fixture).body.contains("sent")
+    next = restore(auth_document(next),"",next.records.encode(),next.settings.encode(),"")
+    let idle = r#"{"type":"session.status","properties":{"info":{"sessionID":"ses a"},"status":{"type":"idle"}}}"#
+    let .Some(done) = event(mut next,idle,comment_fixture) else { assert false; return }
+    assert done.body.contains("sent")
+    next = restore(auth_document(next),"",next.records.encode(),next.settings.encode(),"")
+    assert tracker(mut next,"sessionStatus.post",failed[1],no_send).body.contains("already-posted")
+    let .Some(again) = event(mut next,idle,no_send) else { assert false; return }
+    assert again.body.contains("already-posted")
+    next.stopped = true
+    assert event(mut next,idle,no_send).is_none()
+}
+
+test "mapping remains scoped and corrupt documents are not replaced" {
+    let s = fixture()
+    let reply = tracker(mut s,"mapping.set",r#"{"containerProjectPaths":{" team ":" /tmp/project "}}"#) { req =>
+        assert req.body.contains("ListLinearTeams")
+        Response { status: 200, body: r#"{"data":{"teams":{"nodes":[{"id":"team","key":"T","name":"Team"}]}}}"# }
+    }
+    assert project_path(parse(reply.body),"","T") == "/tmp/project"
+    let _ = tracker(mut s,"auth.activate",r#"{"accountId":"b"}"#,no_send)
+    let other = tracker(mut s,"mapping.get","{}") { _ => Response { status: 200, body: r#"{"data":{"teams":{"nodes":[]}}}"# } }
+    assert !other.body.contains("project")
+    let bad = restore(auth_document(s),"{","[",s.settings.encode(),"")
+    assert tracker(mut bad,"mapping.set","{}",no_send).status == 500
+    assert !bad.mapping_changed
+    assert tracker(mut bad,"sessionStatus.post",r#"{"kind":"started","sessionId":"s"}"#,no_send).status == 500
+}
+
+test "negative cache suppresses failed summary only while fresh" {
+    let s = fixture()
+    let input = r#"{"identifiers":["ab-4","AB-4","bad"]}"#
+    let first = tracker(mut s,"liveSummaries",input) { req =>
+        assert req.body.contains("AB-4") && !req.body.contains("i1:")
+        Response { status: 200, body: r#"{"errors":[{"message":"Entity not found"}]}"# }
+    }
+    assert first.body.contains("[]")
+    assert tracker(mut s,"liveSummaries",input,no_send).body == first.body
+    s.now_ms += 600000
+    let last = tracker(mut s,"liveSummaries",input) { _ =>
+        Response { status: 200, body: r#"{"data":{"i0":{"identifier":"AB-4","state":{"type":"new"}}}}"# }
+    }
+    assert last.body.contains("todo")
+}
+
+test "one missing issue keeps other cards visible and does not hide a different workspace's issue" {
+    let s = fixture()
+    let input = r#"["AB-1","AB-2"]"#
+    let first = tracker(mut s,"liveSummaries",input) { req =>
+        assert req.authorization == "Bearer first"
+        if req.body.contains("AB-2") {
+            return Response { status: 200, body: r#"{"errors":[{"message":"Entity not found"}]}"# }
+        }
+        Response { status: 200, body: r#"{"data":{"issue":{"identifier":"AB-1","state":{"type":"completed"}}}}"# }
+    }
+    assert first.body.contains("AB-1") && first.body.contains("done") && !first.body.contains("AB-2")
+    let _ = tracker(mut s,"auth.activate",r#"{"accountId":"b"}"#,no_send)
+    let second = tracker(mut s,"liveSummaries",input) { req =>
+        assert req.authorization == "Bearer second" && req.body.contains("AB-2")
+        Response { status: 200, body: r#"{"data":{"i1":{"identifier":"AB-2","state":{"type":"started"}}}}"# }
+    }
+    assert second.body.contains("AB-2") && second.body.contains("in-progress")
+}

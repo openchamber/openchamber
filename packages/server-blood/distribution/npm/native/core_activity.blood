@@ -1,0 +1,134 @@
+namespace core
+
+priv fn activity_clip(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if delta_count(c, value, "length")? <= 60.0 { return value }
+    let prefix = c.method(value, "slice", [c.number(0.0)?, c.number(59.0)?])?
+    c.method(prefix, "concat", [c.string("…")?])?
+}
+
+priv fn activity_basename(c: Call, file: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let segments = c.method(file, "split", [c.get(c.arg(2), "paths")?])?
+    let name = c.method(segments, "findLast", [core.napi.js_global(c.env, "Boolean")?])?
+    if missing_value(c, name)? { return c.string("")? }
+    activity_clip(c, name)?
+}
+
+priv fn activity_outcome(c: Call, status: u64, meta: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in ["interrupted", "killed", "timeout"] {
+        if core.napi.js_is_true(c.env, c.get(meta, key)?)? { return c.string("stopped")? }
+    }
+    if core.napi.js_is(c.env, c.get(meta, "state")?, "cancelled")? || delta_string(c, c.get(meta, "signal")?)? { return c.string("stopped")? }
+    if core.napi.js_is(c.env, c.get(meta, "status")?, "running")? { return c.string("started in background")? }
+    let exit = c.get(meta, "exit")?
+    if core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isInteger", [exit])?)? {
+        if core.napi.js_f64(c.env, exit)? == 0.0 { return c.string("ok")? }
+        return c.method(c.string("failed, exit ")?, "concat", [exit])?
+    }
+    if core.napi.js_is(c.env, status, "error")? { return c.string("failed")? }
+    if core.napi.js_is(c.env, status, "completed")? { return c.string("finished")? }
+    c.string("unfinished")?
+}
+
+pub fn core_background_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let meta = c.arg(0)
+    let source = c.get(meta, "source")?
+    if !delta_string(c, source)? { return c.null() }
+    let key = match c.text(source)? {
+        "shell" => "shellID",
+        "subagent" => "childID",
+        "codemode" => "jobID",
+        "generate_image" => "jobID",
+        "generate_video" => "jobID",
+        _ => return c.null(),
+    }
+    let id = c.get(meta, key)?
+    if !delta_string(c, id)? { return c.null() }
+    let completed = core.napi.js_is(c.env, c.get(meta, "state")?, "completed")?
+    let result = c.object()?
+    c.set(result, "jobID", id)?
+    c.set(result, "outcome", activity_outcome(c, c.string(if completed { "completed" } else { "error" })?, meta)?)?
+    result
+}
+
+priv fn activity_item(c: Call, kind: str, label: u64, outcome: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let item = c.object()?
+    c.set(item, "kind", c.string(kind)?)?
+    c.set(item, "label", label)?
+    c.set(item, "outcome", outcome)?
+    item
+}
+
+priv fn activity_tool(c: Call, name: u64, failed: bool, running: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let label = if running { c.method(name, "concat", [c.string(" (unfinished)")?])? } else { name }
+    activity_item(c, "tool", activity_clip(c, label)?, c.string(if failed { "failed" } else { "ok" })?)?
+}
+
+priv fn activity_command(c: Call, name: u64, status: u64, input: u64, meta: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let item = c.null()
+    let job = c.get(meta, "jobID")?
+    if core.napi.js_is(c.env, name, "shell")? && delta_string(c, c.get(input, "command")?)? {
+        let description = activity_description(c, c.get(input, "command")?)?
+        item = activity_item(c, "command", c.get(description, "label")?, activity_outcome(c, status, meta)?)?
+        c.set(item, "coverage", c.get(description, "coverage")?)?
+        job = c.get(meta, "shellID")?
+    } else if core.napi.js_is(c.env, name, "subagent")? && delta_string(c, c.get(input, "description")?)? {
+        let label = c.method(c.string("subagent \"")?, "concat", [c.get(input, "description")?, c.string("\"")?])?
+        item = activity_item(c, "command", activity_clip(c, label)?, activity_outcome(c, status, meta)?)?
+        job = c.get(meta, "sessionID")?
+    } else if delta_string(c, job)? {
+        let label = activity_clip(c, c.method(name, "concat", [c.string(" job")?])?)?
+        item = activity_item(c, "command", label, c.string("started in background")?)?
+    } else { return c.null() }
+    c.set(item, "jobID", if delta_string(c, job)? { job } else { c.undefined() })?
+    item
+}
+
+priv fn activity_size(c: Call, list: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_is_array(c.env, list)? { return 0 }
+    core.napi.js_len(c.env, list)?.to_u64()
+}
+
+pub fn core_read_activity(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entries = Vec.new<u64>()
+    for i in 0..activity_size(c, c.arg(0))? {
+        let part = core.napi.js_at(c.env, c.arg(0), i.to_u32())?
+        if !core.napi.js_is(c.env, event_field(c, part, "type")?, "tool")? { continue }
+        let name = c.get(part, "name")?
+        let state = c.get(part, "state")?
+        if !delta_string(c, name)? || !core.napi.js_truthy(c.env, state)? { continue }
+        let status = c.get(state, "status")?
+        let streaming = core.napi.js_is(c.env, status, "streaming")?
+        let input = if streaming || !core_record(c, c.get(state, "input")?)? { c.object()? } else { c.get(state, "input")? }
+        let meta = if streaming || missing_value(c, c.get(state, "metadata")?)? { c.object()? } else { c.get(state, "metadata")? }
+        let command = activity_command(c, name, status, input, meta)?
+        if !missing_value(c, command)? {
+            entries.push(command)
+            continue
+        }
+        let before = entries.len()
+        let completed = core.napi.js_is(c.env, status, "completed")?
+        let failed = core.napi.js_is(c.env, status, "error")? || core.napi.js_is_true(c.env, c.get(meta, "error")?)?
+        let files = c.get(meta, "files")?
+        for j in 0..activity_size(c, files)? {
+            let diff = core.napi.js_at(c.env, files, j.to_u32())?
+            let path = event_field(c, diff, "file")?
+            if !delta_string(c, path)? { continue }
+            let label = activity_basename(c, path)?
+            if core.napi.js_is(c.env, c.get(diff, "status")?, "deleted")? { label = c.method(label, "concat", [c.string(" (deleted)")?])? }
+            entries.push(activity_item(c, "file", label, c.string("ok")?)?)
+        }
+        if entries.len() == before && completed && core.napi.js_is(c.env, name, "write")? && delta_string(c, c.get(input, "path")?)? {
+            entries.push(activity_item(c, "file", activity_basename(c, c.get(input, "path")?)?, c.string("ok")?)?)
+        }
+        let calls = c.get(meta, "toolCalls")?
+        for j in 0..activity_size(c, calls)? {
+            let call = core.napi.js_at(c.env, calls, j.to_u32())?
+            let tool = event_field(c, call, "tool")?
+            if !delta_string(c, tool)? { continue }
+            let result = c.get(call, "status")?
+            entries.push(activity_tool(c, tool, core.napi.js_is(c.env, result, "error")?, core.napi.js_is(c.env, result, "running")?)?)
+        }
+        if failed || !completed || entries.len() == before { entries.push(activity_tool(c, name, failed, !completed && !failed)?) }
+    }
+    core.napi.js_list(c.env, entries)?
+}

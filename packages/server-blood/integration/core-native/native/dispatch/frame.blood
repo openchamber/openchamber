@@ -1,0 +1,18 @@
+namespace core.dispatch
+
+priv const FRAME_BYTES: u64 = 1048576
+
+// Only one request may be outstanding. Check framing before decoding, even
+// when the second request is just a partial line in the same read.
+pub fn scan_frame(bytes: [u8], scanned: u64) -> i32 {
+    if bytes.len() > FRAME_BYTES || scanned > bytes.len() { return -1 }
+    for i in scanned..bytes.len() {
+        if bytes[i] != 10 { continue }
+        if i + 1 != bytes.len() { return -1 }
+        let line = std.text.from_utf8_slice(bytes) ?? return -1
+        // TextDecoder strips exactly one initial BOM.
+        return if line.starts_with("\u{feff}") { 4 } else { 1 }
+    }
+    if bytes.len() == FRAME_BYTES { return -1 }
+    0
+}

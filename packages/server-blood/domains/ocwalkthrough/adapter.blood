@@ -1,0 +1,68 @@
+namespace ocwalkthrough
+
+// Host calls are deliberately outside the Engine actor. The adapter only requests
+// the Git sections selected by the source and never accepts a caller's patch.
+pub enum Read {
+    Staged
+    Working
+    Untracked
+    Range(str,str,bool)
+    Commit(str)
+    ChangePatch(str)
+    ChangeFile(str)
+}
+
+pub fn Ticket.reads(t: Ticket) -> Vec<Read> {
+    let src = parse(t.source)
+    let scope = t.scope.src.scope.clone()
+    if scope == "branch" { return [.Range(raw(src,"baseRef"),raw(src,"headRef"),true)] }
+    if scope == "commit" { return [.Commit(raw(src,"hash"))] }
+    if scope == "all" { return [.Staged,.Working,.Untracked] }
+    if scope == "working" { return [.Working,.Untracked] }
+    if scope == "staged" { return [.Staged] }
+    let request = "{\"context\":${t.context},\"number\":${number(src,"number")},\"sourceRepo\":${get(src,"sourceRepo").encode()}"
+    if src.get_view("revision").is_some() { request.push(",\"revision\":${q(raw(src,"revision"))}") }
+    if t.operation == "pr-file" {
+        request.push(",${t.options[1..t.options.len()]}")
+        return [.ChangeFile(move request)]
+    }
+    request.push("}")
+    [.ChangePatch(move request)]
+}
+
+pub service Reader {
+    fn patch(directory: str, op: Read) -> Result<str,Reply>;
+    fn untracked(directory: str) -> Result<Vec<str>,Reply>;
+    fn file(directory: str, request: str) -> Result<std.json.Value,Reply>;
+}
+
+pub fn collect_diff(t: Ticket, mut data: Collected) needs { Reader } {
+    if data.failure.is_some() { return }
+    if t.operation == "generate" && (data.trust_directory != "" || !has_model(data.model) || get(data.model,"hasLogin") == .Bool(false)) { return }
+    for read in t.reads() {
+        if read is .ChangeFile(request) {
+            match Reader.file(t.directory,request) {
+                .Ok(value) => { data.versions = value.clone() },
+                .Err(r) => { data.failure = .Some(r.clone()) },
+            }
+            return
+        }
+        if read is .Untracked {
+            match Reader.untracked(t.directory) {
+                .Ok(patches) => { data.changes.untracked = patches.clone() },
+                .Err(r) => { data.failure = .Some(r.clone()) },
+            }
+            return
+        }
+        let patch = match Reader.patch(t.directory,read) {
+            .Err(r) => {
+                data.failure = .Some(r.clone())
+                return
+            },
+            .Ok(value) => value.clone(),
+        }
+        if read is .Staged { data.changes.staged = move patch }
+        else if read is .Working { data.changes.working = move patch }
+        else { data.changes.patch = move patch }
+    }
+}

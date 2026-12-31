@@ -1,0 +1,12 @@
+isolated.catalogHeader isolated_catalog_header call
+isolated.catalogWindow isolated_catalog_window call
+isolated.windowAddress isolated_window_address call
+isolated.catalogDefinition isolated_catalog_definition call
+isolated.providerKnown isolated_provider_known call
+isolated.modelGrant isolated_model_grant call
+isolated.modelWindow isolated_model_window call
+isolated.packageHeader isolated_package_header call
+isolated.providerHeader isolated_provider_header call
+isolated.providerUrl isolated_provider_url call
+isolated.layerIds isolated_layer_ids call
+isolated.providerKey isolated_provider_key call

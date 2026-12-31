@@ -1,0 +1,5 @@
+spaces.shellNormalize shell_normalize call
+spaces.shellLogin shell_login call
+spaces.shellLaunch shell_launch call
+spaces.shellCandidates shell_candidates call
+spaces.shellChoice shell_choice call

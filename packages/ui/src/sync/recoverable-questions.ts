@@ -177,6 +177,11 @@ function noteQuestionFormSeen(form: FormRequest, directory: string): void {
   })
 }
 
+export function isRepostedQuestion(form: FormRequest): boolean {
+  const seen = useRecoverableQuestionsStore.getState().seen.get(questionKey(form.sessionID, form.id))?.form
+  return seen !== undefined && JSON.stringify([seen.title, seen.metadata, seen.fields]) === JSON.stringify([form.title, form.metadata, form.fields])
+}
+
 export function noteQuestionFormSnapshot(directory: string, forms: readonly FormRequest[]): void {
   for (const form of forms) noteQuestionFormSeen(form, directory)
 }
@@ -211,13 +216,17 @@ export function noteLocalFormCancelled(sessionID: string, formID: string, messag
   if (message === undefined) closeQuestion(sessionID, formID, "dismissed")
 }
 
-export async function readLiveForms<T>(read: () => Promise<FormRequest[]>, apply: (forms: FormRequest[]) => T): Promise<T> {
+export async function readLiveForms<T>(
+  read: () => Promise<FormRequest[]>,
+  apply: (forms: FormRequest[], isRemoved: (form: FormRequest) => boolean) => T,
+): Promise<T> {
   const startedAt = liveFormRemovalClock
   liveFormReadStarts.push(startedAt)
   try {
     const forms = await read()
     const runtimeKey = getRuntimeKey()
-    return apply(forms.filter((form) => !liveFormRemovals.has(liveFormKey(runtimeKey, form.sessionID, form.id))))
+    const isRemoved = (form: FormRequest) => liveFormRemovals.has(liveFormKey(runtimeKey, form.sessionID, form.id))
+    return apply(forms.filter((form) => !isRemoved(form)), isRemoved)
   } finally {
     liveFormReadStarts.splice(liveFormReadStarts.indexOf(startedAt), 1)
     const oldestRead = liveFormReadStarts.length > 0 ? Math.min(...liveFormReadStarts) : Infinity

@@ -1,0 +1,188 @@
+namespace server
+
+// Exact-number lookups share the SCM grant. Across accepts exactly the
+// one checkout whose authority can be established by this profile.
+priv fn gh_lookup(query: Map<str,str>, doc: std.json.Value, route: u32) -> Option<ScmRequest> {
+    let b = ScmBinding { provider: "github", instance: "", directory: "", repositoryId: "",
+        accountId: "", primaryRemote: "", bindingRevision: 0, owner: "", repo: "" }
+    let path = "/api/source-control/github/references"
+    let kind = ""
+    let text = ""
+    let number: u64 = 0
+    if route == 714 {
+        let rows = doc.get("contexts") ?? return .None
+        if query.len() != 0 || !rows.is_array() || rows.len() != 1 || doc.len() != 3 { return .None }
+        let context = request_body(rows.at(0) ?? return .None)
+        if context.len() != 7 || field_text(context,"provider") != "github" { return .None }
+        b.instance = field_text(context,"instance")
+        b.directory = field_text(context,"directory")
+        b.repositoryId = field_text(context,"repositoryId")
+        b.accountId = field_text(context,"accountId")
+        b.primaryRemote = field_text(context,"primaryRemote")
+        b.bindingRevision = gl_id(context,"bindingRevision")
+        kind = field_text(doc,"kind")
+        text = field_text(doc,"query")
+        path.push("/across")
+    } else {
+        b.instance = query.lookup("instance")?
+        b.directory = query.lookup("directory")?
+        b.repositoryId = query.lookup("repositoryId")?
+        b.accountId = query.lookup("accountId")?
+        b.primaryRemote = query.lookup("primaryRemote")?
+        b.bindingRevision = gl_number(query.lookup("bindingRevision")?)?
+        if route == 715 {
+            if query.len() != 7 { return .None }
+            let parts = query.lookup("pulls")?.split("#")
+            if parts.len() != 2 { return .None }
+            let project = parts[0].split("/")
+            let selection = parts[1].split("@")
+            if project.len() != 2 || selection.len() != 2 || selection[1] != b.instance ||
+                !scm_project_part(project[0]) || !scm_project_part(project[1]) { return .None }
+            b.owner = project[0].clone()
+            b.repo = project[1].clone()
+            number = gl_number(selection[0])?
+            path.push("/status")
+        } else {
+            if query.len() != 8 { return .None }
+            text = query.lookup("query")?
+            kind = query.lookup("kind")?
+        }
+    }
+    if route != 715 {
+        if !text.starts_with("#") || (kind != "issue" && kind != "pull") { return .None }
+        number = gl_number(text[1..])?
+    }
+    if number > 2147483647 { return .None }
+    .Some(ScmRequest { method: "GET", path, context: b, body: "", number, idempotencyKey: "" })
+}
+
+priv fn gh_graphql(b: ScmBinding, q: ScmRequest) -> str {
+    if q.path.ends_with("/status") {
+        let query = "query BoundStatus { viewer { databaseId } repository(owner:${std.json.encode(b.owner)},name:${std.json.encode(b.repo)}) { nameWithOwner pullRequest(number:${q.number}) { number title state isDraft headRefOid headRefName headRepository { nameWithOwner } baseRefName mergeable mergeStateStatus isInMergeQueue mergeQueueEntry { state position } autoMergeRequest { enabledAt mergeMethod } comments { totalCount } reviews { totalCount } commits(last:1) { nodes { commit { oid statusCheckRollup { contexts(first:100) { totalCount nodes { __typename ... on CheckRun { databaseId name status conclusion startedAt checkSuite { app { databaseId } } } ... on StatusContext { context state } } } } } } } } } }"
+        return "{\"query\":${std.json.encode(query)}}"
+    }
+    let common = "number title url createdAt updatedAt body author { login avatarUrl } labels(first:100) { nodes { name color } } comments { totalCount } repository { name owner { login } } state"
+    let fields = "... on Issue { $common stateReason } ... on PullRequest { $common isDraft headRefName baseRefName headRefOid headRepository { name owner { login } url sshUrl } }"
+    let query = "query BoundLookup { repository(owner:${std.json.encode(b.owner)},name:${std.json.encode(b.repo)}) { viewerPermission issueOrPullRequest(number:${q.number}) { __typename $fields } } }"
+    "{\"query\":${std.json.encode(query)}}"
+}
+
+priv fn gh_author(value: std.json.Value) -> Option<std.json.Value> {
+    if value.is_null() { return .Some(.Null) }
+    let login = field_text(value,"login")
+    if login.is_empty() { return .None }
+    let obj = std.json.object()
+    obj.push("login",.Str(login))
+    gl_copy(mut obj,value,"avatarUrl","avatarUrl")
+    .Some(obj.finish())
+}
+
+priv fn gh_ref(b: ScmBinding, row: std.json.Value, root: str, across: bool) -> Option<std.json.Value> {
+    let repo = row.get("repository") ?? return .None
+    if field_text(repo,"name") != b.repo || field_text(repo.get("owner") ?? .Null,"login") != b.owner { return .None }
+    let item = std.json.object()
+    let pull = field_text(row,"__typename") == "PullRequest"
+    if !pull && field_text(row,"__typename") != "Issue" { return .None }
+    let reason = field_text(row,"stateReason")
+    let state = match field_text(row,"state") {
+        "OPEN" => "open",
+        "MERGED" if pull => "merged",
+        "CLOSED" if pull => "closed",
+        "CLOSED" => if reason == "DUPLICATE" { "duplicate" } else if reason == "NOT_PLANNED" { "not_planned" } else { "completed" },
+        _ => return .None,
+    }
+    let url = field_text(row,"url")
+    if !url.starts_with("$root/") { return .None }
+    item.push("url",.Str(url))
+    item.push("state",.Str(state))
+    item.push("kind",.Str(if pull { "pull" } else { "issue" }))
+    item.push("number",row.get("number") ?? return .None)
+    item.push("title",.Str((row.get("title") ?? .Null).as_str()?))
+    let body = field_text(row,"body")
+    let units: u64 = 0
+    let end: u64 = 0
+    for c in body.chars() {
+        units += if c > 65535 { 2 } else { 1 }
+        if units > 20000 { break }
+        end += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    item.push("body",.Str(body[0..end].clone()))
+    item.push("bodyTruncated",.Bool(end < body.len()))
+    for key in ["createdAt","updatedAt"] { item.push(key.clone(),row.get(key) ?? .Null) }
+    item.push("author",gh_author(row.get("author") ?? .Null)?)
+    let labels = (row.get("labels") ?? .Null).get("nodes") ?? .Null
+    item.push("labels",gl_labels(labels)?)
+    let count = ((row.get("comments") ?? .Null).get("totalCount") ?? .Null).as_u64()?
+    item.push("commentCount",std.json.Value.from_u64(count))
+    let source = std.json.object()
+    source.push("owner",.Str(b.owner.clone()))
+    source.push("repo",.Str(b.repo.clone()))
+    source.push("source",.Str("origin"))
+    item.push("sourceRepo",source.finish())
+    if across { item.push("directory",.Str(b.directory.clone())) }
+    if pull {
+        item.push("draft",.Bool((row.get("isDraft") ?? .Null).as_bool()?))
+        item.push("head",.Str((row.get("headRefName") ?? .Null).as_str()?))
+        item.push("base",.Str((row.get("baseRefName") ?? .Null).as_str()?))
+        item.push("headSha",.Str((row.get("headRefOid") ?? .Null).as_str()?))
+        let head = row.get("headRepository") ?? return .None
+        if head.is_null() { item.push("headRepo",.Null) }
+        else {
+            if field_text(head,"url") != root || field_text(head,"name") != b.repo ||
+                field_text(head.get("owner") ?? .Null,"login") != b.owner { return .None }
+            let project = std.json.object()
+            project.push("owner",.Str(b.owner.clone()))
+            project.push("repo",.Str(b.repo.clone()))
+            project.push("url",.Str(root.clone()))
+            project.push("cloneUrl",.Str("$root.git"))
+            if !(head.get("sshUrl") ?? .Null).is_null() {
+                if field_text(head,"sshUrl") != "git@${b.instance}:${b.owner}/${b.repo}.git" { return .None }
+                gl_copy(mut project,head,"sshUrl","sshUrl")
+            }
+            item.push("headRepo",project.finish())
+        }
+    }
+    .Some(item.finish())
+}
+
+priv fn gh_page(b: ScmBinding, q: ScmRequest, doc: std.json.Value) -> Option<str> {
+    if doc.get_view("errors").is_some() { return .None }
+    let source = (doc.get("data") ?? .Null).get("repository") ?? return .None
+    if q.path.ends_with("/status") {
+        if field_text(source,"nameWithOwner") != "${b.owner}/${b.repo}" { return .None }
+        let pull = source.get("pullRequest") ?? return .None
+        let summary = card_summary(b,q.number,pull,false)?
+        let status = std.json.object()
+        for key in ["owner","repo","number","checks","mergeable","mergeableState"] {
+            status.push(key,summary.get(key) ?? return .None)
+        }
+        return .Some("{\"connected\":true,\"statuses\":[${std.json.encode(status.finish())}]}")
+    }
+    let row = source.get("issueOrPullRequest") ?? return .None
+    if !row.is_null() && gl_id(row,"number") != q.number { return .None }
+    let root = "https://${b.instance}/${b.owner}/${b.repo}"
+    let obj = std.json.object()
+    let across = q.path.ends_with("/across")
+    if !across { obj.push("connected",.Bool(true)) }
+    let project = std.json.object()
+    project.push("owner",.Str(b.owner.clone()))
+    project.push("repo",.Str(b.repo.clone()))
+    project.push("url",.Str(root.clone()))
+    if across {
+        project.push("host",.Str(b.instance.clone()))
+        let folder = std.json.object()
+        folder.push("directory",.Str(b.directory.clone()))
+        folder.push("status",.Str("included"))
+        folder.push("repo",project.finish())
+        let folders: buf<std.json.Value> = std.buf.new()
+        folders.push(folder.finish())
+        obj.push("repositories",.List { items: folders })
+    } else { obj.push("repo",project.finish()) }
+    let items: buf<std.json.Value> = std.buf.new()
+    if !row.is_null() { items.push(gh_ref(b,row,root,across)?) }
+    obj.push("total",std.json.Value.from_u64(items.len()))
+    obj.push("items",.List { items })
+    obj.push("hasMore",.Bool(false))
+    obj.push("cursor",.Null)
+    .Some(std.json.encode(obj.finish()))
+}

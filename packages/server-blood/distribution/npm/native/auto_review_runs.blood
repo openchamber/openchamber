@@ -1,0 +1,107 @@
+namespace core
+
+priv fn auto_review_live(c: Call, run: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.cis(c.get(run, "status")?, "running")?
+}
+
+priv fn auto_review_watched(c: Call, run: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let send = c.get(run, "send")?
+    c.mq_read(if c.lead_truth(send)? { send } else { c.get(run, "awaiting")? }, "sessionID")?
+}
+
+pub fn auto_review_public(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let run = c.arg(0)
+    let out = c.object()?
+    for key in ["originalSessionID", "reviewSessionID", "directory", "status", "step", "round"] { c.set(out, key, c.get(run, key)?)? }
+    c.set(out, "maxRounds", c.arg(1))?
+    for key in ["startedAt", "updatedAt"] { c.set(out, key, c.get(run, key)?)? }
+    for key in ["error", "dispute"] {
+        let value = c.get(run, key)?
+        if c.lead_truth(value)? { c.set(out, key, value)? }
+    }
+    out
+}
+
+// A saved run that no longer parses stays visible as failed instead of vanishing.
+pub fn auto_review_lost(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let empty = c.string("")?
+    let prompts = c.lead_dict(["reviewStart", "reviewRules", "feedbackToImplementer", "responseToReviewer"], [empty, empty, empty, empty])?
+    let run = c.ccopy(c.arg(0))?
+    let error = c.string("The saved review could not be read after a restart.")?
+    let fields = c.lead_dict(["status", "step", "round", "prompts", "send", "awaiting", "error", "startedAt", "updatedAt"],
+        [c.string("failed")?, c.string("review")?, c.number(0.0)?, prompts, c.null(), c.null(), error, c.arg(1), c.arg(1)])?
+    c.mq_merge(run, fields)?
+}
+
+pub fn auto_review_create(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let original = c.get(input, "originalSessionID")?
+    let review = c.get(input, "reviewSessionID")?
+    let prompts = c.get(input, "prompts")?
+    let handoff = c.get(input, "handoff")?
+    let first = c.lead_truth(handoff)?
+    let send = if first {
+        auto_review_message(c, original, c.get(handoff, "text")?, [c.get(handoff, "instructions")?])?
+    } else {
+        auto_review_message(c, review, c.get(prompts, "reviewStart")?, [c.get(prompts, "reviewRules")?, c.arg(1)])?
+    }
+    let started = c.call(c.arg(2), c.undefined(), [])?
+    let updated = c.call(c.arg(2), c.undefined(), [])?
+    c.lead_dict(["originalSessionID", "reviewSessionID", "directory", "status", "step", "round", "prompts", "send", "awaiting", "startedAt", "updatedAt"],
+        [original, review, c.get(input, "directory")?, c.string("running")?, c.string(if first { "handoff" } else { "review" })?,
+            c.number(0.0)?, prompts, send, c.null(), started, updated])?
+}
+
+// Only finished runs are forgotten, the ones untouched longest first.
+pub fn auto_review_trim(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let runs = c.arg(0)
+    let limit = core.napi.js_f64(c.env, c.arg(1))?
+    while c.lead_num(runs, "size")? > limit {
+        let oldest = c.undefined()
+        for run in c.lead_values(runs)? {
+            if auto_review_live(c, run)? { continue }
+            if !c.lead_truth(oldest)? || c.lead_num(run, "updatedAt")? < c.lead_num(oldest, "updatedAt")? { oldest = run }
+        }
+        if !c.lead_truth(oldest)? { break }
+        c.lead_delete(runs, c.get(oldest, "originalSessionID")?)?
+    }
+    c.undefined()
+}
+
+pub fn auto_review_speaks(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ended = core.napi.js_f64(c.env, c.call(c.cg("Number")?, c.undefined(), [c.arg(2)])?)?
+    for run in c.lead_values(c.arg(0))? {
+        if !c.lead_same(c.get(run, "originalSessionID")?, c.arg(1))? && !c.lead_same(c.get(run, "reviewSessionID")?, c.arg(1))? { continue }
+        if auto_review_live(c, run)? || c.lead_num(run, "updatedAt")? >= ended { return c.boolean(true) }
+    }
+    c.boolean(false)
+}
+
+// Names the reviews an event concerns and what to do with them.
+pub fn auto_review_event(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let runs = c.arg(0)
+    let payload = c.arg(1)
+    let kind = c.mq_text(c.mq_read(payload, "type")?)?
+    if kind != "session.deleted" && kind != "session.status" { return c.null() }
+    let properties = c.mq_read(payload, "properties")?
+    let id = c.mq_read(properties, "sessionID")?
+    if c.mq_text(id)?.is_empty() { return c.null() }
+    let deleted = kind == "session.deleted"
+    let action = "check"
+    if deleted {
+        if c.lead_has(runs, id)? {
+            return c.lead_dict(["action", "ids"], [c.string("remove")?, core.napi.js_list(c.env, [id])?])?
+        }
+    } else {
+        let status = c.mq_text(c.mq_read(c.mq_read(properties, "status")?, "type")?)?
+        if status.is_empty() { return c.null() }
+        action = if status == "idle" { "idle" } else { "busy" }
+    }
+    let ids = Vec.new<u64>()
+    for run in c.lead_values(runs)? {
+        if !auto_review_live(c, run)? { continue }
+        let session = if deleted { c.get(run, "reviewSessionID")? } else { auto_review_watched(c, run)? }
+        if c.lead_same(session, id)? { ids.push(c.get(run, "originalSessionID")?) }
+    }
+    c.lead_dict(["action", "ids"], [c.string(action)?, core.napi.js_list(c.env, ids)?])?
+}

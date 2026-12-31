@@ -53,14 +53,30 @@ export const findPrefixWorktreeEntry = <T>(
   directory: string,
   index: ReadonlyMap<string, T>,
 ): T | null => {
-  let bestPath: string | null = null;
-  for (const path of index.keys()) {
-    if (bestPath !== null && path.length <= bestPath.length) continue;
-    if (directory === path || (directory.length > path.length && directory.charCodeAt(path.length) === 47 && directory.startsWith(path))) {
-      bestPath = path;
-    }
+  if (index.size === 0) return null;
+  for (let end = directory.length; end > 0; end = directory.lastIndexOf('/', end - 1)) {
+    const entry = index.get(end === directory.length ? directory : directory.slice(0, end));
+    if (entry !== undefined) return entry;
   }
-  return bestPath === null ? null : index.get(bestPath) ?? null;
+  return null;
+};
+
+export const isInsideWorktreeCheckout = (
+  worktree: WorktreeMetadata,
+  ownerScopeDirectory: string | null | undefined,
+): boolean => {
+  const path = normalizePath(worktree.path);
+  const scope = normalizePath(ownerScopeDirectory ?? null);
+  return !path || !scope || !scope.startsWith(`${path}/`);
+};
+
+export const checkoutRootOfChild = (
+  session: { parentID?: string | null },
+  directory: string | null,
+  ownerRoot: string | null | undefined,
+): string | null => {
+  const root = normalizePath(ownerRoot ?? null);
+  return session.parentID && directory && root && directory.startsWith(`${root}/`) ? root : null;
 };
 
 export const resolveBranchLiveFirst = (

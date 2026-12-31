@@ -1,0 +1,208 @@
+namespace server
+
+priv const LIMIT_PLUGIN: str = "openchamber-limit-failover"
+priv const LIMIT_BINDING: str = "openchamber-limit-port.json"
+
+priv fn limit_settings(config: Access) -> std.json.Value needs { std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) { return .Null }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .Null
+    defer dir.close_quiet()
+    if !writer_dir(config,dir) { return .Null }
+    std.json.Value.parse(result_raw(dir,"settings.json") ?? return .Null) ?? .Null
+}
+
+priv fn limit_save(config: Access, name: str, data: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    if !writer_dir(config,dir) || data.is_empty() { return false }
+    let previous = result_raw(dir,name) ?? return false
+    checkpoint(dir,config,name,previous,data)
+}
+
+// OpenCode loads a plugin from a folder with a package.json. It skips a path to a lone file.
+priv fn plugin_folder(config: Access, name: str, source: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if source.is_empty() { return false }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    if !valid_profile(config) || !writer_dir(config, dir) { return false }
+    ocdirlock.make_private(dir, name) catch {
+        std.os.Errno { code } => { if code != std.os.EEXIST { return false } }
+    }
+    let folder = dir.open_dir_at_nofollow(name) ?? return false
+    defer folder.close_quiet()
+    let st = folder.fstatat(".", std.os.AT_SYMLINK_NOFOLLOW) ?? return false
+    if !ocdirlock.exclusive_mode(folder.borrow(), st, 0o700) { return false }
+    let package = "{\"name\":\"$name\",\"version\":\"0.0.0\",\"private\":true,\"type\":\"module\",\"exports\":{\".\":\"./index.js\"}}\n"
+    for (file, text) in [("package.json", package), ("index.js", source.clone())] {
+        if !checkpoint(folder, config, file, result_raw(folder, file) ?? return false, text) { return false }
+    }
+    true
+}
+
+// The token exists even while the plugin is off, because a later restart of
+// OpenCode can turn it on. Only a launched plugin learns it.
+priv fn limit_install(mut config: Access) -> Option<ocprocess.RetryPlugin>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Random } {
+    config.limit_token = ""
+    if config.satellite.is_empty() && config.move_session.is_empty() {
+        config.limit_token = std.enc.hex_str(std.sys.Random.bytes(32) ?? return .None)
+        config.limit_generation = std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)
+    }
+    limit_plugin(config)
+}
+
+priv fn limit_plugin(config: Access) -> Option<ocprocess.RetryPlugin> needs { std.sys.Fs, std.os.Libc } {
+    if config.limit_generation.is_empty() || !oclimit.configured(limit_settings(config)) { return .Some(ocprocess.RetryPlugin {}) }
+    if !plugin_folder(config,LIMIT_PLUGIN,limit_source()) { return .None }
+    let asset = "${config.profile.path}/$LIMIT_PLUGIN"
+    .Some(ocprocess.RetryPlugin {
+        config: "{\"plugins\":[${std.json.encode(asset)}]}",
+        token: config.limit_token.clone(), generation: config.limit_generation.clone(),
+        binding: "${config.profile.path}/$LIMIT_BINDING",
+    })
+}
+
+priv fn limit_bind(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if config.limit_generation.is_empty() { return true }
+    limit_save(config,LIMIT_BINDING,"{\"port\":${config.port},\"generation\":\"${config.limit_generation}\"}")
+}
+
+priv fn limit_clock() -> u64 needs { std.sys.Clock } {
+    (std.sys.Clock.wall().ns / 1000000).to_u64()
+}
+
+priv fn limit_request(req: http.Request) -> oclimit.Request {
+    oclimit.Request { method: "POST", path: std.text.from_utf8_slice(req.path()) ?? "",
+        authorization: req.header("authorization") ?? "", body: std.text.from_utf8_slice(req.body_bytes()) ?? "" }
+}
+
+priv struct LimitWait {
+    conn: http.ConnId
+    request: u64
+    pending: oclimit.Pending
+    deadline: u64
+}
+
+priv struct Limits {
+    runtime: oclimit.Runtime = oclimit.Runtime.new()
+    waiting: Map<u64,LimitWait> = Map.new()
+    replies: Vec<http.OffloadResult<http.Outcome>> = []
+}
+
+priv fn limit_status(reply: oclimit.Reply) -> http.Response {
+    json(reply.status.to_u16(),reply.body.encode())
+}
+
+// The reactor keeps queued reports off the blocking worker pool. A worker
+// doing an activation never has to wait for another worker to settle a lease.
+priv fn limit_drain(mut p: Pages, config: Access, mut out: Vec<http.OffloadResult<http.Outcome>>)
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    let replies = std.mem.replace(mut p.limits.replies,[])
+    for reply in move replies { out.push(move reply) }
+    let done: Vec<u64> = []
+    let now = limit_clock()
+    for slot in p.limits.waiting.keys_view() {
+        let .Some(w) = p.limits.waiting.get_view(slot) else { continue }
+        let live = if p.calls.lookup(w.conn.slot) is .Some(t) { t.id == w.request } else { false }
+        if !live || p.admission.closed || std.sys.Clock.now() >= w.deadline {
+            p.limits.runtime.cancel(slot)
+            if live { out.push(http.OffloadResult { conn: w.conn, value: .Reply(problem(503,"Report expired")) }) }
+            done.push(slot)
+            continue
+        }
+        if !p.limits.runtime.ready(slot,now) { continue }
+        let settings = limit_settings(config)
+        let .Some(reply) = p.limits.runtime.resume(w.pending,settings,now) else { continue }
+        out.push(http.OffloadResult { conn: w.conn, value: .Reply(limit_status(reply)) })
+        done.push(slot)
+    }
+    for slot in done { let _ = p.limits.waiting.shift_remove(slot) }
+}
+
+priv layer LimitLane(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.WorkerLane
+    needs { http.WorkerLane, std.sys.Clock, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    fn is_active() -> bool { http.WorkerLane.is_active() }
+    fn is_closed() -> bool { http.WorkerLane.is_closed() }
+    fn max_response_bytes() -> u64 { http.WorkerLane.max_response_bytes() }
+    fn claim_reactor(id: u64, move wake: http.OffloadWake) -> bool { http.WorkerLane.claim_reactor(id,move wake) }
+    fn release_reactor(id: u64) {
+        pages.with_mutex { mut p => p.limits = Limits {} }
+        http.WorkerLane.release_reactor(id)
+    }
+    fn try_submit(id: u64, conn: http.ConnId, meta: http.RequestMeta, move req: http.Request, move body: http.CompletedBody)
+        -> Result<(), (http.Overloaded, http.Request)> {
+        if meta.route_id != 826 { return http.WorkerLane.try_submit(id,conn,meta,move req,move body) }
+        let request = limit_request(req)
+        pages.with_mutex { mut p =>
+            if p.limits.waiting.len() >= 128 {
+                p.limits.replies.push(http.OffloadResult { conn, value: .Reply(problem(503,"Too many pending reports")) })
+                return
+            }
+            match p.limits.runtime.receive(request,config.limit_token,limit_clock()) {
+                .Queued(pending) => {
+                    let slot = pending.slot
+                    p.limits.waiting.insert(slot,LimitWait {
+                        conn, request: meta.request_id, pending, deadline: std.sys.Clock.now() + 10000000000,
+                    })
+                },
+                .Immediate(reply) => p.limits.replies.push(http.OffloadResult { conn, value: .Reply(limit_status(reply)) }),
+                .Unmatched => p.limits.replies.push(http.OffloadResult { conn, value: .Reply(problem(404,"Not found")) }),
+            }
+        }
+        .Ok(())
+    }
+    fn in_flight() -> u64 {
+        http.WorkerLane.in_flight() + pages.with_mutex { mut p => p.limits.waiting.len() + p.limits.replies.len() }
+    }
+    fn drain_into(id: u64, mut out: Vec<http.OffloadResult<http.Outcome>>) -> u64 {
+        let before = out.len()
+        let _ = http.WorkerLane.drain_into(id,mut out)
+        pages.with_mutex { mut p =>
+            if !p.limits.waiting.is_empty() || !p.limits.replies.is_empty() { limit_drain(mut p,config,mut out) }
+        }
+        out.len() - before
+    }
+}
+
+priv fn limit_active(config: Access, id: str) -> Option<str> needs { http.Client } {
+    let reply = execute(config,"/api/credential",.None) ?? return .None
+    if reply.status != 200 { return .None }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .None
+    let list = doc.get("data") ?? return .None
+    if !list.is_array() { return .None }
+    for i in 0..list.len() {
+        let .Some(item) = list.at_view(i) else { continue }
+        if field_text(item,"id") != id { continue }
+        let active = (item.get("active") ?? .Null).as_bool() ?? return .None
+        return .Some(if active { "active" } else { "inactive" })
+    }
+    .Some("missing")
+}
+
+priv fn limit_activate(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc, http.Client } {
+    let id = req.param(0) ?? ""
+    if !safe_id(id) || req.query().len > 0 { return problem(400,"Invalid credential") }
+    let slot = pages.with_mutex { mut p => p.limits.runtime.enqueue(limit_clock()) }
+    defer pages.with_mutex { mut p => p.limits.runtime.cancel(slot) }
+    let deadline = std.sys.Clock.now() + 15000000000
+    loop {
+        if !call_live(pages,meta) { return problem(401,"Authentication required") }
+        if std.sys.Clock.now() >= deadline { return problem(502,"Another account switch held the accounts too long") }
+        if pages.with_mutex({ mut p => p.limits.runtime.write_allowed(slot,limit_clock()) }) { break }
+        std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+    }
+    if !valid_profile(config) { return problem(403,"Profile unavailable") }
+    if refusal(config,config.root,false) is .Some(denied) { return denied }
+    let before = limit_active(config,id) ?? return problem(502,"OpenCode could not switch the account")
+    if before == "missing" { return problem(404,"The account is no longer stored") }
+    if before == "active" { return http.Response.status(204) }
+    if !call_live(pages,meta) { return problem(401,"Authentication required") }
+    let reply = execute(config,"/api/credential/$id/activate",.Some("{}")) ?? return problem(502,"OpenCode could not switch the account")
+    if !reply.is_ok() || limit_active(config,id) != .Some("active") {
+        return problem(502,"OpenCode did not confirm the account switch")
+    }
+    pages.with_mutex { mut p => p.limits.runtime.finish_write(slot,id,limit_clock()) }
+    http.Response.status(204)
+}

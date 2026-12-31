@@ -1,0 +1,189 @@
+namespace server
+
+// A scheduled checkout owns the script and Core session. The launch
+// project still owns policy, the writer and the private tree registry.
+priv fn workflow_tree(config:Access) -> bool {
+    !config.session_tree_root.path.is_empty() && config.session_tree_root.path != config.root
+}
+
+priv fn workflow_project(config:Access) -> Access {
+    let project = config.clone()
+    if workflow_tree(config) {
+        project.root = config.session_tree_root.path.clone()
+        project.session_tree_root = Profile {}
+        project.session_work_root = config.automation_root.clone()
+    }
+    project
+}
+
+priv fn workflow_checkout(project:Access,session:str,path:str) -> Option<Access> needs { std.sys.Fs,std.os.Libc } {
+    if !session.starts_with("ses_") || !automation_owner(project) || !loop_tree_leaf(session[4..session.len()]) { return .None }
+    let child = project.clone()
+    child.root = path.clone()
+    child.session_tree_root = project.automation_root.clone()
+    child.session_work_root = fork_root(path)
+    child.watch_owner = session.clone()
+    if path == project.root || !loop_tree_request(child,"/api/session/$session",.None) ||
+        refusal(child,path,false).is_some() { return .None }
+    .Some(child)
+}
+
+priv fn workflow_enabled(config:Access,owner:str) -> bool needs { std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    let project = workflow_project(config)
+    automation_owner(project) && valid_profile(project) && automation_enabled(project) &&
+        (!workflow_tree(config) || (config.watch_owner == owner && config.session_tree_root == config.automation_root &&
+            loop_tree_request(config,"/api/session/$owner",.None)))
+}
+
+priv fn workflow_script(config:Access,name:str) -> Option<str> needs { std.os.Libc } {
+    let source = config.clone()
+    if workflow_tree(config) { source.automation_root = config.session_work_root.clone() }
+    automation_script(source,name)
+}
+
+// Keep restart authority separate from imported history and webhook records.
+// A moved checkout, copied profile or different proposal needs fresh admission.
+priv fn workflow_binding(config:Access,row:std.json.Value) -> str {
+    let pins = "${config.profile.dev}:${config.profile.inode}:${config.automation_root.dev}:${config.automation_root.inode}"
+    if workflow_tree(config) { pins.push(":${config.session_work_root.dev}:${config.session_work_root.inode}") }
+    let fields:Vec<str> = [pins,field_text(row,"id"),field_text(row,"owner"),field_text(row,"directory"),
+        field_text(row,"script"),field_text(row,"args"),field_text(row,"saved"),field_text(row,"plan"),
+        queue_value(row,"panel").encode(),queue_value(row,"created").encode()]
+    std.enc.hex_32(std.crypto.sha256(std.json.encode(fields)))
+}
+
+priv fn workflow_bound(config:Access,row:std.json.Value) -> bool needs { std.os.Libc } {
+    let runs = std.os.DirFd.open_dir("${config.profile.path}/workflow-runs-native") ?? return false
+    defer runs.close_quiet()
+    let id = field_text(row,"id")
+    let grant = workflow_binding(config,row)
+    result_raw(runs,"$id.pending") == .Some(grant.clone()) || result_raw(runs,"$id.done") == .Some(grant.clone())
+}
+
+priv fn workflow_admit(config:Access,id:str,owner:str) -> bool needs { std.sys.Fs,std.os.Libc } {
+    let row = automation_run(config,id) ?? return false
+    if owner != field_text(row,"owner") { return false }
+    let runs = std.os.DirFd.open_dir("${config.profile.path}/workflow-runs-native") ?? return false
+    defer runs.close_quiet()
+    let binding = workflow_binding(config,row)
+    if result_raw(runs,"$id.pending") == .Some(binding.clone()) { return true }
+    if workflow_tree(config) && (owner != config.watch_owner || !loop_tree_request(config,"/api/session/$owner",.None)) { return false }
+    checkpoint(runs,workflow_project(config),"$id.pending","",binding)
+}
+
+priv fn workflow_worker(row:std.json.Value,owner:str) -> bool {
+    let link = squad_link(row)
+    if field_text(link,"kind") != "workflow-agent" || field_text(link,"parentID") != owner ||
+        !queue_value(link,"poolId").is_null() || !queue_value(link,"remoteOwner").is_null() ||
+        !queue_value(row,"parentID").is_null() || !queue_value(queue_value(row,"time"),"archived").is_null() ||
+        !queue_value(queue_value(row,"time"),"suspended").is_null() { return false }
+    let rules = queue_value(row,"permissions")
+    let allowed = false
+    for i in 0..rules.len() {
+        let rule = rules.at(i) ?? return false
+        let name = field_text(rule,"action")
+        if !ocplugins.matches("openchamber_workflow_answer",name) { continue }
+        allowed = name == "openchamber_workflow_answer" && field_text(rule,"resource") == "*" && field_text(rule,"effect") == "allow"
+    }
+    allowed
+}
+
+priv fn workflow_scope(config:Access,owner:str) -> Option<ocflow.Scope>
+    needs { std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna } {
+    if !workflow_enabled(config,owner) { return .None }
+    let settings = duplex_settings(workflow_project(config),false,true)?
+    let env = config.policy?
+    let mode = env.policy().workflows.autoApprove ?? if queue_flag(settings,"agentWorkflowAutoApprove") {
+        "always"
+    } else if queue_flag(settings,"agentWorkflowAutoApproveLeads") { "leads" } else { "never" }
+    .Some(ocflow.Scope { caller:"session",directory:config.root.clone(),session:owner.clone(),allowed:true,
+        enabled:true,policy:true,auto:mode,lead:false,worker:false,now:machine_time(),
+        fresh:"wf_${std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)}",
+        message:"msg_${std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)}",
+        source:"",saved_name:"",catalog:"[]",machines:[],approvals:[] })
+}
+
+priv fn local_workflow(config:Access,call:occaller.Call,pages:std.sync.Shared<std.sync.Mutex<Pages>>) -> occaller.Reply
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,AutomationVM } {
+    let denied = occaller.finish(call,.Error(occaller.Failure { status:403,message:"Workflow access denied" }))
+    let failed = occaller.finish(call,.Error(occaller.Failure { status:503,message:"Workflow runtime unavailable" }))
+    if !(call.caller is .Agent) || call.directory != config.root || call.tool != team_tool(call.action) ||
+        !call.squad.is_empty() || !dispatch_allowed(config) { return denied }
+    let pinned = ocdirlock.pin(config.profile.path) ?? return failed
+    // A fast worker may answer while the admission pass still owns the
+    // profile. The prompt endpoint acknowledges enqueue independently.
+    let held = ocdirlock.hold(move pinned,true) ?? return failed
+    defer held.close_quiet()
+    let scope = workflow_scope(config,call.session) ?? return denied
+    if call.action == "workflow.answer" {
+        let row = queue_target(config,call.session) ?? return denied
+        let parent = field_text(squad_link(row),"parentID")
+        if !queue_value(squad_link(row),"remoteOwner").is_null() {
+            return dispatch_finish(call,machine_answer_submit(held.dir,config,row,call.input))
+        }
+        if !workflow_worker(row,parent) { return denied }
+        if field_text(squad_link(row),"parentKind") == "run" {
+            if !event_answer_current(config,parent,call.session,row) || !timer_permitted(config,row) { return denied }
+            scope.trusted = true
+        } else if !workflow_current(config,parent) { return denied }
+        scope.worker = true
+        scope.worker_owner = parent.clone()
+    } else {
+        let caller = dispatch_session(config,call.session,call.action) ?? return denied
+        if !local_team_allowed(caller,call.action) { return denied }
+        scope.lead = caller.parent.is_empty() && queue_value(queue_value(squad_link(caller.row),"lead"),"at").as_f64().is_some()
+        scope.saved_name = field_text(call.input,"name").trim()
+        if scope.saved_name != "" { scope.source = workflow_script(config,scope.saved_name) ?? "" }
+        if call.action == "workflow.list" {
+            let rows:Vec<str> = []
+            for file in (automation_names(config) ?? return failed) {
+                let entry = automation_file(config,file[0..file.len()-3].clone(),true) ?? return failed
+                rows.push(squad_fields([("name",.Str(entry.name.clone())),("description",queue_value(entry.catalog,"description")),
+                    ("phases",queue_value(entry.catalog,"phases"))]).encode())
+            }
+            scope.catalog = "[${std.text.join(rows,",")}]"
+        }
+    }
+    let frame = ocflow.Frame {}
+    for _ in 0..2 {
+        if !dispatch_allowed(config) ||
+            (scope.source != "" && workflow_script(config,scope.saved_name) != .Some(scope.source.clone())) { return denied }
+        let current = workflow_scope(config,call.session) ?? return denied
+        scope.auto = current.auto.clone()
+        scope.now = current.now
+        let reply = if call.action == "workflow.save" {
+            let grant = ochook.Scope { caller:"session",directory:config.root.clone(),allowed:true,enabled:true,blocked:false,ready:true }
+            let saved = ochook.apply(grant,call.action,call.input,frame)
+            ocflow.Reply { status:saved.status,body:move saved.body,vm:move saved.vm }
+        } else { ocflow.complete(config.profile.path,scope,call.action,call.input,frame) }
+        if reply.vm != "" {
+            let output = automation_vm(reply.vm) ?? return failed
+            frame = ocflow.Frame { request:move reply.vm,response:move output }
+            continue
+        }
+        if reply.status == 200 && reply.event != "" {
+            if call.action == "workflow.run" || call.action == "workflow.resume" {
+                let id = if call.action == "workflow.run" { scope.fresh.clone() } else { field_text(call.input,"runId") }
+                if !workflow_admit(config,id,call.session) { return failed }
+            }
+            local_page_events(pages,[reply.event.clone()])
+        }
+        return dispatch_finish(call,ocdispatch.Reply { status:reply.status,json:move reply.body })
+    }
+    failed
+}
+
+priv fn workflow_scope_current(config:Access,scope:ocflow.Scope) -> bool
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    if scope.session != "" { return workflow_current(config,scope.session) }
+    scope.trusted && scope.caller == "host" && dispatch_allowed(config) && automation_owner(config) &&
+        automation_enabled(config) && valid_profile(config) && event_continuation(config,scope.fresh).is_some()
+}
+
+priv fn workflow_current(config:Access,id:str) -> bool
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    let owner = dispatch_session(config,id,"workflow.run") ?? return false
+    (!workflow_tree(config) || field_text(squad_link(owner.row),"kind") == "scheduled") &&
+        local_team_allowed(owner,"workflow.run") && loop_permitted(config,owner.row) &&
+        dispatch_allowed(config) && workflow_enabled(config,id)
+}

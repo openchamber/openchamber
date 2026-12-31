@@ -1,0 +1,9 @@
+forges.readParams frr_params call
+forges.readRevision frr_revision call
+forges.uploadType frr_type call
+forges.routeEnabled frr_enabled call
+forges.checkReplay frr_replay call
+forges.publishCapabilities frr_publish call
+forges.routeFailure frr_failure call
+forges.listInstances frr_instances call
+forges.checkAliases frr_aliases call

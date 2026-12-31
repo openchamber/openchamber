@@ -1,0 +1,121 @@
+namespace core
+
+pub fn core_parameter_names(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = action_data(c, parameter_catalog())?
+    let names = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    for row in folder_rows(c, c.arg(0))? {
+        let action = c.get(row, "action")?
+        let fields = match c.text(action)? {
+            "squad.list" => core.napi.js_list(c.env, [])?,
+            "squad.create" => core.napi.js_list(c.env, [c.string("squad")?, c.string("wakeOnDone")?])?,
+            "squad.enqueue" => core.napi.js_list(c.env, [c.string("squadId")?, c.string("squad")?, c.string("wakeOnDone")?])?,
+            _ => core.napi.js_list(c.env, [c.string("squadId")?, c.string("squad")?])?,
+        }
+        let _ = c.method(names, "set", [action, fields])?
+    }
+    let schedule = Vec.new<u64>()
+    for key in folder_rows(c, c.arg(1))? {
+        if !core.napi.js_is(c.env, key, "taskId")? { schedule.push(key) }
+    }
+    for pair in draft_items(c, data, "params")? {
+        let action = core.napi.js_at(c.env, pair, 0)?
+        let fields = match c.text(action)? {
+            "secret.run" => c.get(data, "secret")?,
+            "schedule.create" => core.napi.js_list(c.env, schedule)?,
+            "schedule.update" => c.arg(1),
+            "schedule.delete" => c.method(names, "get", [c.string("schedule.run")?])?,
+            "browser.forward" | "browser.close" => c.method(names, "get", [c.string("browser.back")?])?,
+            _ => core.napi.js_at(c.env, pair, 1)?,
+        }
+        let _ = c.method(names, "set", [action, fields])?
+    }
+    c.set(data, "params", names)?
+    data
+}
+
+pub fn core_agent_usage(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let action = c.text(c.arg(0))?
+    if !action.starts_with("session.") { return c.null() }
+    if work_on(c, c.arg(1), "wait")? || input_has(c, c.arg(1), "timeout")? {
+        if action == "session.messages" {
+            return c.string("session.messages does not wait: it returns the current messages and sessionStatus. To get a session's answer when it finishes, dispatch the prompt with returnResult")?
+        }
+        return c.string("wait is not available to agents: a dispatch returns at once. Set returnResult to have the session's final answer delivered to you when it finishes")?
+    }
+    if work_on(c, c.arg(1), "lastAssistant")? && (action == "session.create" || action == "session.send" || action == "session.fork") {
+        return c.string("lastAssistant belongs to session.messages. To get a dispatched session's answer when it finishes, set returnResult")?
+    }
+    c.null()
+}
+
+priv fn parameter_error(c: Call, scope: str, key: u64, names: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let field = c.text(folder_json(c, key)?)?
+    if activity_size(c, names)? == 0 { return c.string("$scope has no field $field. This action takes no parameters.")? }
+    let expected = c.text(c.method(names, "join", [c.string(", ")?])?)?
+    c.string("$scope has no field $field. Expected fields: $expected.")?
+}
+
+priv fn parameter_guard(c: Call, name: str, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.method(c.arg(4), name, [value])?)?
+}
+
+priv fn parameter_nested(c: Call, value: u64, schema: u64, path: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let items = c.get(schema, "items")?
+    if !missing_value(c, items)? {
+        let list = value
+        if core.napi.js_truthy(c.env, c.get(items, "properties")?)? && parameter_guard(c, "isString", list)? {
+            list = c.call(c.arg(6), c.undefined(), [list])?
+            if core.napi.js_type(c.env, list)? is .Undefined { return c.null() }
+        }
+        if core.napi.js_is_array(c.env, list)? {
+            for i in 0..activity_size(c, list)? {
+                let error = parameter_nested(c, core.napi.js_at(c.env, list, i.to_u32())?, items, "${path}[$i]")?
+                if !missing_value(c, error)? { return error }
+            }
+        }
+    }
+    let properties = c.get(schema, "properties")?
+    if missing_value(c, properties)? || !parameter_guard(c, "isRecord", value)? { return c.null() }
+    for key in folder_keys(c, value)? {
+        let name = c.text(key)?
+        if !input_has(c, value, name)? { continue }
+        if name == "recommended" && path.starts_with("questions[") && path.ends_with("]") && !path.contains(".") && core.napi.js_is(c.env, c.arg(3), "lead.digest")? { continue }
+        if !core.napi.js_is_true(c.env, folder_object(c, "hasOwn", [properties, key])?)? || !core.napi.js_truthy(c.env, c.get(properties, name)?)? {
+            let expected = Vec.new<u64>()
+            let required = c.get(schema, "required")?
+            for field in folder_keys(c, properties)? {
+                expected.push(if lead_contains(c, required, field)? { field } else { c.method(field, "concat", [c.string("?")?])? })
+            }
+            return parameter_error(c, path, key, core.napi.js_list(c.env, expected)?)?
+        }
+        let error = parameter_nested(c, c.get(value, name)?, c.get(properties, name)?, "$path.$name")?
+        if !missing_value(c, error)? { return error }
+    }
+    c.null()
+}
+
+priv fn parameter_placeholder(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if missing_value(c, value)? || core.napi.js_is(c.env, value, "")? || core.napi.js_same(c.env, value, c.boolean(false))? { return true }
+    if core.napi.js_is_array(c.env, value)? && activity_size(c, value)? == 0 { return true }
+    parameter_guard(c, "isRecord", value)? && folder_keys(c, value)?.len() == 0
+}
+
+pub fn core_unknown_field(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let action = c.text(c.arg(3))?
+    let schemas = c.arg(2)
+    for key in folder_keys(c, c.arg(0))? {
+        let name = c.text(key)?
+        if name == "action" || (name == "news" && action == "lead.digest") || !input_has(c, c.arg(0), name)? { continue }
+        let value = c.get(c.arg(0), name)?
+        if !lead_contains(c, c.arg(1), key)? {
+            if parameter_placeholder(c, value)? && lead_contains(c, c.arg(5), key)? { continue }
+            return parameter_error(c, action, key, c.arg(1))?
+        }
+        if !core.napi.js_is_true(c.env, folder_object(c, "hasOwn", [schemas, key])?)? { continue }
+        let schema = c.get(schemas, name)?
+        if missing_value(c, schema)? { continue }
+        let error = parameter_nested(c, value, schema, name)?
+        if !missing_value(c, error)? { return error }
+    }
+    c.null()
+}

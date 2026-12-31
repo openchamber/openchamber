@@ -1,0 +1,32 @@
+namespace core
+
+pub fn core_compact_agent(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let id = c.arg(1)
+    let data = c.arg(2)
+    if missing_value(c, data)? {
+        let _ = schedule_map(c, "asked", "delete")?
+        let _ = schedule_map(c, "large", "delete")?
+        return c.boolean(false)
+    }
+    let tokens = c.get(data, "tokens")?
+    let cache = c.get(tokens, "cache")?
+    let total = delta_count(c, tokens, "input")? + delta_count(c, cache, "read")? + delta_count(c, cache, "write")?
+    if total <= 160000.0 { return c.boolean(false) }
+    let session = c.call(c.get(state, "indexed")?, c.undefined(), [id])?
+    if missing_value(c, session)? || core.napi.js_truthy(c.env, c.get(session, "archived")?)? ||
+        core.napi.js_truthy(c.env, c.get(session, "poolId")?)? { return c.boolean(false) }
+    if core.napi.js_type(c.env, c.get(session, "leadDirectory")?)? is .Null { return c.boolean(false) }
+    let kind = c.get(session, "kind")?
+    if core.napi.js_same(c.env, kind, c.get(state, "child")?)? || core.napi.js_is(c.env, kind, "workflow-agent")? { return c.boolean(false) }
+    let clock = c.get(state, "now")?
+    let now = c.call(clock, c.undefined(), [])?
+    let last = schedule_map(c, "asked", "get")?
+    if !missing_value(c, last)? && core.napi.js_f64(c.env, now)? - core.napi.js_f64(c.env, last)? < 600000.0 { return c.boolean(false) }
+    if core.napi.js_is(c.env, c.get(data, "finish")?, "stop")? && !schedule_has(c, "large")? {
+        let _ = schedule_map(c, "large", "add")?
+        return c.boolean(false)
+    }
+    let _ = c.method(c.get(state, "asked")?, "set", [id, c.call(clock, c.undefined(), [])?])?
+    c.boolean(true)
+}

@@ -1,0 +1,174 @@
+namespace server
+
+priv const TEXT_LIMIT: u64 = 33554432
+
+priv const DIRECTORY_LIMIT: u64 = 200
+
+priv fn directory_stat_route(id: u32) -> bool { id == 1706 || id == 1707 }
+
+// Files keep their exact absolute name. Only typed paths are tidied up.
+priv fn read_path(value: str, home: str) -> str {
+    if path_rooted(value) { return wire_path(value) }
+    wire_path(file_path(value, home))
+}
+
+// Follow links in the part of the path that exists. A folder that has not been
+// created yet keeps the rest of its name.
+priv fn settled_path(path: str) -> str needs { std.os.Libc } fails { ocfiles.Error } {
+    let at = normalized_path(path)
+    let top = path_top(at)
+    if top.is_empty() { fail ocfiles.Error.InvalidPath }
+    let rest = ""
+    loop {
+        let found: Option<str> = try {
+            .Some(ocfiles.canonical_directory(top, at)?)
+        } catch {
+            ocfiles.Error.Missing => .None,
+            error => fail error,
+        }
+        if found is .Some(real) { return if rest.is_empty() { real } else { std.path.join(real, rest) } }
+        let name = std.path.file_name(at) ?? fail ocfiles.Error.Missing
+        rest = if rest.is_empty() { name.clone() } else { "$name/$rest" }
+        at = std.path.parent(at) ?? fail ocfiles.Error.Missing
+        // std gives "C:" for a folder directly below C:/.
+        if (std.os.target() is .Windows) && at.len() < top.len() { at = top.clone() }
+    }
+}
+
+priv fn file_home(config: Access) -> http.Response needs { std.sys.Fs, std.os.Libc } {
+    let home = config.options.home.clone()
+    if !valid_profile(config) || home.is_empty() { return problem(503, "Home unavailable") }
+    let chats = chats_root(config)
+    if managed_chat_host(config) && !managed_chat_create(config, chats) { return problem(503, "Chats unavailable") }
+    let real = settled_path(chats) ?? return problem(500, "Failed to resolve home directory")
+    let body = "{\"home\":${std.json.encode(home)},\"chatsRoot\":${std.json.encode(chats)},\"canonicalChatsRoot\":${std.json.encode(real)}"
+    // The older location is optional and must not fail the request.
+    let legacy: Option<str> = try settled_path("$home/.config/openchamber/chats")
+    if legacy is .Some(path) { body.push(",\"canonicalLegacyChatsRoot\":${std.json.encode(path)}") }
+    body.push("}")
+    json(200, body)
+}
+
+priv fn directory_row(root: str, home: str, value: str) -> str needs { std.os.Libc } {
+    let path = std.json.encode(value)
+    let real = ocfiles.canonical_directory(root, wire_path(file_path(value, home))) catch {
+        error => {
+            // A folder outside the project was not looked at, so it is never reported missing.
+            let reason = match error {
+                .Missing => "not-found",
+                .NotDirectory => "not-directory",
+                .Permission => "denied",
+                _ => "unknown",
+            }
+            return "{\"path\":$path,\"isDirectory\":false,\"reason\":\"$reason\"}"
+        },
+    }
+    "{\"path\":$path,\"isDirectory\":true,\"realPath\":${std.json.encode(real)}}"
+}
+
+priv fn directory_stat(req: http.Request, config: Access) -> http.Response needs { std.os.Libc } {
+    let .Some(pairs) = parameters(req) else { return problem(400, "Path is required") }
+    let path = ""
+    for (name, value) in pairs {
+        if name == "path" { path = wire_path(file_path(value, config.options.home)) }
+        else if name != "directory" { return problem(400, "Invalid query") }
+        else if value != config.root { return problem(403, "Directory not authorized") }
+    }
+    if path.is_empty() || path.contains("\0") { return problem(400, "Path is required") }
+    let _ = ocfiles.canonical_directory(config.root, path) catch {
+        error => return match error {
+            .Missing => json(404, r#"{"error":"Directory not found","reason":"not-found"}"#),
+            .NotDirectory | .Permission | .OutsideRoot => file_error(error, 1706, path, false),
+            _ => problem(500, "Failed to stat directory"),
+        },
+    }
+    json(200, r#"{"isDirectory":true}"#)
+}
+
+priv fn directory_stats(req: http.Request, config: Access) -> http.Response needs { std.os.Libc } {
+    if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+        return problem(415, "Expected application/json")
+    }
+    let .Some(query) = parameters(req) else { return problem(400, "Invalid query") }
+    for (name, value) in query {
+        if name != "directory" { return problem(400, "Invalid query") }
+        if value != config.root { return problem(403, "Directory not authorized") }
+    }
+    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+    let paths: Vec<str> = []
+    if body.get_view("paths") is .Some(list) && list.is_array() {
+        for i in 0..list.len() {
+            let .Some(item) = list.at_view(i) else { continue }
+            if item is .Null { continue }
+            let path = (item.as_str() ?? std.json.encode(item)).trim()
+            if !path.is_empty() { paths.push(path) }
+        }
+    }
+    if paths.is_empty() { return problem(400, "paths array is required") }
+    if paths.len() > DIRECTORY_LIMIT { return problem(400, "Too many paths") }
+    // The client matches answers to its paths by position.
+    let rows: Vec<str> = []
+    for path in paths { rows.push(directory_row(config.root, config.options.home, path)) }
+    json(200, "{\"results\":[${std.text.join(rows, ",")}]}")
+}
+
+priv fn content_type(kind: str) -> str {
+    if kind.starts_with("text/") || kind == "application/javascript" || kind == "application/json" { return "$kind; charset=utf-8" }
+    kind.clone()
+}
+
+// Only types a browser can run as a page are sandboxed. Chrome refuses to show
+// a sandboxed PDF.
+priv fn raw_headers(path: str, download: bool) -> str {
+    let kind = mime(path)
+    let page = kind == "text/html" || kind == "application/xhtml+xml"
+    let headers = "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nAccept-Ranges: bytes\r\nX-Content-Type-Options: nosniff\r\n"
+    if page || kind.ends_with("+xml") || kind.ends_with("/xml") || kind.ends_with("/javascript") {
+        headers.push("Content-Security-Policy: sandbox\r\n")
+    }
+    if page || download { headers.push(attachment(path)) }
+    headers
+}
+
+// Up to FILE_LIMIT goes out whole with its length. A longer span streams from
+// this descriptor, which the reactor closes.
+priv fn file_send(move fd: std.os.Fd, kind: str, headers: str, size: u64, range: str, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Outcome needs { std.sys.Fs, std.os.Libc } {
+    let span = if size == 0 { ChatRange { end: 0 } } else { chat_range(range, size) }
+    if span.partial && span.start >= span.end {
+        std.os.close_quiet(move fd)
+        return .Reply(http.Response.empty(416).with_header("Content-Range", "bytes */$size"))
+    }
+    let status: u16 = if span.partial { 206 } else { 200 }
+    let fields = headers.clone()
+    if span.partial { fields.push("Content-Range: bytes ${span.start}-${span.end - 1}/$size\r\n") }
+    let length = span.end - span.start
+    if length <= FILE_LIMIT {
+        let bytes = std.bytes.Bytes.with_capacity(length)
+        while bytes.len() < length {
+            let count = std.sys.Fs.read_at(fd, span.start + bytes.len(), length - bytes.len(), mut bytes) ?? 0
+            if count == 0 { break }
+        }
+        std.os.close_quiet(move fd)
+        // The file shrank after its size was read.
+        if bytes.len() != length { return .Reply(problem(500, "Failed to read file")) }
+        return .Reply(http.Response { status, content_type: kind.clone(), headers: fields, body: .Bytes(bytes.into_vec()) })
+    }
+    let head = http.ResponseHead.new(status)
+    head.headers.set("content-type", kind) ?? ()
+    for line in fields.split("\r\n") {
+        let at = line.find(": ") ?? continue
+        let name = line[0..at].clone()
+        let value = line[at + 2..line.len()].clone()
+        head.headers.set(name, value) ?? ()
+    }
+    let raw = std.os.into_raw(move fd)
+    let held = pages.with_mutex { mut p =>
+        let .Some(ticket) = p.calls.lookup(meta.conn_id.slot) else { return false }
+        if ticket.id != meta.request_id || p.chat_streams.contains(ticket.id) { return false }
+        p.chat_streams.insert(ticket.id, ChatStream { raw, pos: span.start, end: span.end })
+        true
+    }
+    if !held { std.os.close_quiet(std.os.from_raw(raw)); return .Abort }
+    .Pull { head, flight: http.FlightId.new(meta.request_id) }
+}

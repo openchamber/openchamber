@@ -1,0 +1,470 @@
+namespace occhildren
+
+pub enum Action {
+    Overlay(u64),
+    Get { token: u64, path: str },
+    Wake(u64),
+    Idle,
+}
+
+@derive(Eq)
+pub enum Response { Ready(str), Unavailable(str), Wait }
+
+@derive(std.Json)
+pub struct Entry {
+    pub id: str,
+    pub directory: str,
+    pub permission_mode: Option<str>,
+    pub hidden: bool,
+    pub valid: bool,
+}
+
+pub enum Entries { Ready(Vec<Entry>), Wait, Unavailable }
+
+@derive(std.Json)
+priv struct Link {
+    priv parentID: str,
+    priv directory: str,
+    priv kind: Option<str>,
+    priv archived: bool,
+}
+
+@derive(Copy, Eq)
+priv enum State { Empty, Building, Ready, Stale }
+
+priv enum Work {
+    Rest,
+    NeedOverlay,
+    ReadingOverlay(u64),
+    Page(str),
+    ReadingPage(u64),
+    Batch,
+}
+
+priv struct Walk {
+    priv work: Work = .Rest,
+    priv links: Map<str, Link>,
+    priv entries: Map<str, Entry>,
+    priv cursors: Set<str>,
+    priv deleted: Set<str>,
+    priv dirty: Set<str>,
+    priv queue: Vec<str> = [],
+    priv offset: u64 = 0,
+    priv active: Map<u64, str>,
+    priv superseded: Set<u64>,
+    priv archive: Map<str, bool>,
+    priv rounds: u64 = 0,
+    priv due: u64 = 0,
+}
+
+priv fn Walk.new() -> Walk {
+    Walk {
+        links: Map.new(), entries: Map.new(), cursors: Set.new(), deleted: Set.new(), dirty: Set.new(),
+        active: Map.new(), superseded: Set.new(), archive: Map.new(),
+    }
+}
+
+pub struct Index {
+    priv state: State = .Empty,
+    priv stream: u64 = 0,
+    priv token: u64 = 0,
+    priv connected: bool = false,
+    priv attempt: u64 = 0,
+    priv known: Set<str>,
+    priv learned: Vec<str> = [],
+    priv walk: Walk,
+}
+
+pub fn Index.new() -> Index {
+    Index { known: Set.new(), walk: Walk.new() }
+}
+
+priv fn Index.rebuild(mut x: Index) {
+    x.state = .Building
+    x.walk = Walk.new()
+    x.walk.work = .NeedOverlay
+}
+
+pub fn Index.connect(mut x: Index) -> u64 {
+    x.stream += 1
+    x.connected = true
+    x.attempt = 0
+    x.rebuild()
+    x.stream
+}
+
+pub fn Index.disconnect(mut x: Index, stream: u64) {
+    if !x.connected || x.stream != stream { return }
+    x.connected = false
+    x.state = .Stale
+    x.walk = Walk.new()
+}
+
+priv fn Index.stale(mut x: Index, now: u64) {
+    let delays: Vec<u64> = [1000, 2000, 4000, 10000, 30000]
+    x.state = .Stale
+    x.walk = Walk.new()
+    x.walk.due = now + delays[x.attempt]
+    if x.attempt < 4 { x.attempt += 1 }
+}
+
+pub fn Index.drain_hidden(mut x: Index) -> Vec<str> {
+    std.mem.take(mut x.learned)
+}
+
+priv fn Index.hide(mut x: Index, id: str) {
+    if !id.is_empty() && x.known.insert(id.clone()) {
+        x.learned.push(id.clone())
+        let _ = x.walk.links.remove(id)
+    }
+}
+
+pub fn Index.touch(mut x: Index, id: str, now: u64) {
+    if !x.connected || x.state == .Stale || id.is_empty() || x.walk.deleted.contains(id) { return }
+    if x.walk.work is .Rest && x.walk.dirty.len() == 0 { x.walk.due = now + 250 }
+    let _ = x.walk.dirty.insert(id.clone())
+}
+
+priv fn changes_index(name: str, building: bool) -> bool {
+    match name {
+        "session.status" | "session.text.delta" | "session.reasoning.delta" |
+        "session.tool.input.delta" | "session.step.streamed" | "session.step.first-token" |
+        "session.compaction.delta" | "session.tool.progress" | "session.usage.updated" => false,
+        "session.created" | "session.forked" | "session.renamed" | "session.metadata.updated" |
+        "session.moved" | "session.agent.selected" | "session.model.selected" |
+        "session.archived" | "session.unarchived" | "session.idle" | "session.execution.succeeded" |
+        "session.execution.failed" | "session.execution.interrupted" | "session.revert.staged" |
+        "session.revert.cleared" | "session.revert.committed" => true,
+        _ => building,
+    }
+}
+
+priv fn hidden(data: std.json.Value) -> bool {
+    let .Some(metadata) = data.get_view("metadata") else { return false }
+    (metadata.get("hidden") ?? .Null).as_bool() == .Some(true)
+}
+
+pub fn Index.event(mut x: Index, stream: u64, payload: std.json.Value, now: u64) {
+    if !x.connected || stream != x.stream { return }
+    let name = (payload.get("type") ?? .Null).as_str() ?? ""
+    if !name.starts_with("session.") { return }
+    let .Some(data) = payload.get_view("data") else { return }
+    let id = (data.get("sessionID") ?? .Null).as_str() ?? ""
+    let info_id = ""
+    let conceal = hidden(data)
+    if data.get_view("info") is .Some(info) {
+        info_id = (info.get("id") ?? .Null).as_str() ?? ""
+        conceal = conceal || hidden(info)
+    }
+    if id.is_empty() { id = info_id.clone() }
+    if conceal {
+        if !info_id.is_empty() { x.hide(info_id) }
+        else if !id.is_empty() { x.hide(id) }
+        else { x.hide((data.get("id") ?? .Null).as_str() ?? "") }
+        return
+    }
+    if id.is_empty() || x.known.contains(id) || x.known.contains(info_id) || x.state == .Stale { return }
+    if name == "session.deleted" {
+        let _ = x.walk.deleted.insert(id.clone())
+        let _ = x.walk.dirty.remove(id)
+        let _ = x.walk.links.remove(id)
+        let _ = x.walk.entries.remove(id)
+        return
+    }
+    if name == "session.created" {
+        let _ = x.walk.deleted.remove(id)
+        // An import can reuse an ID while a read for its previous owner is in flight.
+        for token in x.walk.active.keys_view() {
+            if x.walk.active.get_view(token) is .Some(target) && target == id {
+                let _ = x.walk.superseded.insert(token)
+            }
+        }
+    }
+    if changes_index(name, x.state == .Building) { x.touch(id, now) }
+}
+
+priv fn component(s: str) -> str {
+    let hex = "0123456789ABCDEF"
+    let out = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) ||
+            b == 33 || (b >= 39 && b <= 42) || b == 45 || b == 46 || b == 95 || b == 126 {
+            out.push_byte(b)
+        } else {
+            out.push_str("%")
+            out.push_byte(hex.byte(b.to_u64() / 16))
+            out.push_byte(hex.byte(b.to_u64() % 16))
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn Index.finish_batch(mut x: Index, now: u64) {
+    x.walk.archive = Map.new()
+    if x.walk.dirty.len() == 0 {
+        x.walk.work = .Rest
+        x.state = .Ready
+        x.attempt = 0
+        return
+    }
+    if x.state == .Building {
+        if x.walk.rounds == 5 { x.stale(now); return }
+        x.walk.rounds += 1
+    }
+    x.walk.queue = []
+    for id in x.walk.dirty.items_view() { x.walk.queue.push(id.clone()) }
+    x.walk.dirty = Set.new()
+    x.walk.offset = 0
+    x.walk.work = .NeedOverlay
+}
+
+/// True while [[Index.poll]] has nothing to start before something changes or a delay ends.
+pub fn Index.idle(x: Index, now: u64) -> bool {
+    if !x.connected { return true }
+    if x.state == .Stale { return now < x.walk.due }
+    x.walk.work is .Rest && (x.walk.dirty.len() == 0 || now < x.walk.due)
+}
+
+pub fn Index.poll(mut x: Index, now: u64) -> Action {
+    if !x.connected { return .Idle }
+    if x.state == .Stale {
+        if now < x.walk.due { return .Wake(x.walk.due) }
+        x.rebuild()
+    }
+    if x.walk.work is .Rest {
+        if x.walk.dirty.len() == 0 { return .Idle }
+        if now < x.walk.due { return .Wake(x.walk.due) }
+        x.finish_batch(now)
+    }
+    if x.walk.work is .Batch {
+        if x.walk.active.len() >= 6 { return .Idle }
+        while x.walk.offset < x.walk.queue.len() {
+            let id = x.walk.queue[x.walk.offset].clone()
+            x.walk.offset += 1
+            if x.walk.deleted.contains(id) || x.walk.dirty.contains(id) { continue }
+            if id == "." || id == ".." { x.stale(now); return .Wake(x.walk.due) }
+            x.token += 1
+            x.walk.active.insert(x.token, id.clone())
+            return .Get { token: x.token, path: "/api/session/${component(id)}" }
+        }
+        if x.walk.active.len() > 0 { return .Idle }
+        x.finish_batch(now)
+        if x.state == .Stale { return .Wake(x.walk.due) }
+    }
+    if x.walk.work is .NeedOverlay {
+        x.token += 1
+        x.walk.work = .ReadingOverlay(x.token)
+        return .Overlay(x.token)
+    }
+    if x.walk.work is .Page(cursor) {
+        let path = "/api/session?limit=500"
+        if !cursor.is_empty() { path.push("&cursor=${component(cursor)}") }
+        x.token += 1
+        x.walk.work = .ReadingPage(x.token)
+        return .Get { token: x.token, path }
+    }
+    .Idle
+}
+
+pub fn Index.overlay(mut x: Index, token: u64, values: Option<Map<str, bool>>, now: u64) {
+    let .ReadingOverlay(expected) = x.walk.work else { return }
+    if token != expected { return }
+    let .Some(archive) = values else { x.stale(now); return }
+    x.walk.archive = archive.clone()
+    if x.walk.queue.is_empty() { x.walk.work = .Page("") }
+    else { x.walk.work = .Batch }
+}
+
+priv fn Index.settled(mut x: Index, now: u64) -> bool {
+    if x.state != .Ready { return false }
+    if x.walk.work is .Rest && x.walk.dirty.len() == 0 { return true }
+    x.walk.due = now
+    false
+}
+
+// The first managed request starts the feed. A failed walk or a gap still
+// reports stale immediately, even if a retry is already scheduled.
+pub fn Index.discovering(x: Index, started: u64, now: u64) -> bool {
+    (x.state == .Empty || x.state == .Building) && now >= started && now - started < 10000
+}
+
+// A dirty batch and the response it supersedes are never visible.
+pub fn Index.entries(mut x: Index, started: u64, now: u64) -> Entries {
+    if !x.settled(now) {
+        if x.state == .Stale || now < started || now - started >= 10000 { return .Unavailable }
+        return .Wait
+    }
+    let rows: Vec<Entry> = Vec.with_capacity(x.walk.entries.len())
+    for row in x.walk.entries.values_view() {
+        let entry = row.clone()
+        entry.hidden = x.known.contains(entry.id)
+        rows.push(move entry)
+    }
+    .Ready(move rows)
+}
+
+pub fn Index.link_folders(x: Index) -> Vec<str> {
+    let paths: Set<str> = Set.new()
+    for link in x.walk.links.values_view() {
+        let _ = paths.insert(link.directory.clone())
+        if x.walk.entries.get_view(link.parentID) is .Some(parent) { let _ = paths.insert(parent.directory.clone()) }
+    }
+    let result: Vec<str> = []
+    for path in paths.items_view() { result.push(path.clone()) }
+    result
+}
+
+pub fn Index.children(mut x: Index, hidden_ids: Set<str>, started: u64, now: u64,
+    roots: Vec<str> = [], excluded: Set<str> = Set.new()) -> Response {
+    let state = match x.state {
+        .Empty => "empty",
+        .Building => "building",
+        .Ready => "ready",
+        .Stale => "stale",
+    }
+    if x.state == .Ready {
+        if x.settled(now) {
+            let children: Map<str, Link> = Map.new()
+            for id in x.walk.links.keys_view() {
+                if !hidden_ids.contains(id) && x.walk.links.get_view(id) is .Some(link) {
+                    if !roots.is_empty() {
+                        if !roots.contains(link.directory) || hidden_ids.contains(link.parentID) { continue }
+                        let .Some(child) = x.walk.entries.get_view(id) else { continue }
+                        if !child.valid { continue }
+                        if x.walk.entries.get_view(link.parentID) is .Some(parent) {
+                            if !parent.valid || !roots.contains(parent.directory) { continue }
+                        } else if excluded.contains(link.parentID) { continue }
+                    }
+                    children.insert(id.clone(), link.to_owned())
+                }
+            }
+            return .Ready("{\"children\":${std.json.encode(children)}}")
+        }
+        if now < started || now - started < 10000 { return .Wait }
+    }
+    .Unavailable("{\"state\":\"$state\"}")
+}
+
+priv fn text(record: std.json.DocNode, key: str) -> Option<str> {
+    record.get(key)?.as_str()
+}
+
+priv fn Index.record(mut x: Index, row: std.json.DocNode, expected: str) -> bool {
+    let .Some(id) = text(row, "id") else { return false }
+    if id.is_empty() || (!expected.is_empty() && expected != id) { return false }
+    if x.walk.deleted.contains(id) { return true }
+    if expected.is_empty() && x.walk.entries.contains(id) && !x.walk.dirty.contains(id) { return false }
+    let direct = text(row, "directory") ?? ""
+    let directory = direct.clone()
+    if row.get("location") is .Some(location) {
+        directory = text(location, "directory") ?? directory
+    }
+    let valid = !directory.is_empty() && (direct.is_empty() || direct == directory)
+    let permission_mode: Option<str> = .None
+    let parent = text(row, "parentID") ?? ""
+    let kind: Option<str> = .None
+    if row.get("metadata") is .Some(meta) {
+        if meta.get("hidden") is .Some(mark) && mark.as_bool() == .Some(true) {
+            x.hide(id)
+        }
+        if !meta.is_null() && !meta.is_object() { valid = false }
+        if meta.get("permissions") is .Some(permissions) {
+            let mode = text(permissions, "mode") ?? ""
+            if mode == "ask" || mode == "auto" || mode == "safety" { permission_mode = .Some(mode) }
+        }
+        if meta.get("openchamber") is .Some(link) {
+            kind = text(link, "kind")
+            let remote = kind == .Some("operator-child") && link.get("remoteOwner") is .Some(owner) &&
+                !(text(owner, "hub") ?? "").is_empty() && !(text(owner, "sessionId") ?? "").is_empty() &&
+                text(owner, "hubLabel").is_some()
+            if parent.is_empty() && !remote && (kind == .Some("workflow-agent") || kind == .Some("operator-child")) {
+                parent = text(link, "parentID") ?? ""
+            }
+        }
+    }
+    let concealed = x.known.contains(id)
+    x.walk.entries.insert(id.clone(), Entry {
+        id: id.clone(), directory: directory.clone(), permission_mode, hidden: concealed, valid,
+    })
+    if parent.is_empty() || concealed {
+        let _ = x.walk.links.remove(id)
+        return true
+    }
+    let archived = false
+    if row.get("time") is .Some(time) && time.get("archived") is .Some(at) {
+        archived = (at.as_f64() ?? 0.0) != 0.0
+    }
+    x.walk.links.insert(id.clone(), Link {
+        parentID: parent, directory, kind, archived: x.walk.archive.lookup(id) ?? archived,
+    })
+    true
+}
+
+priv fn cursor_of(node: std.json.DocNode) -> Option<str> {
+    let .Some(next) = node.get("next") else { return .Some("") }
+    if next.is_null() { return .Some("") }
+    let value = next.as_str()?
+    if value.is_empty() { return .None }
+    .Some(value)
+}
+
+priv fn Index.page(mut x: Index, root: std.json.DocNode, now: u64) -> bool {
+    let .Some(rows) = root.get("data") else { return false }
+    if !rows.is_array() { return false }
+    let .Some(next) = cursor_of(root) else { return false }
+    let key = next
+    if root.get("cursor") is .Some(cursor) && !cursor.is_null() {
+        if !cursor.is_object() { return false }
+        key = cursor_of(cursor) ?? return false
+        if root.get("next").is_some() && (cursor_of(root) ?? return false) != key { return false }
+    }
+    let iter = rows.elems()
+    while iter.next(rows) is .Some(row) {
+        if !x.record(row, "") { return false }
+    }
+    if key.is_empty() {
+        x.walk.cursors = Set.new()
+        x.finish_batch(now)
+        return true
+    }
+    if rows.len() == 0 || !x.walk.cursors.insert(key.clone()) || x.walk.cursors.len() >= 10000 {
+        return false
+    }
+    x.walk.work = .Page(key)
+    true
+}
+
+priv fn Index.read(mut x: Index, status: u64, body: str, expected: str, now: u64) -> bool {
+    if status == 404 && !expected.is_empty() {
+        let _ = x.walk.links.remove(expected)
+        let _ = x.walk.entries.remove(expected)
+        return true
+    }
+    if status != 200 { return false }
+    let doc = std.json.Doc.parse_with(body, std.json.ParseOptions { max_depth: body.len() }) ?? return false
+    let root = doc.root()
+    if root.get("partial") is .Some(partial) && partial.as_bool() != .Some(false) { return false }
+    if root.get("complete") is .Some(complete) && complete.as_bool() != .Some(true) { return false }
+    if expected.is_empty() { return x.page(root, now) }
+    if root.get("data") is .Some(row) { return x.record(row, expected) }
+    x.record(root, expected)
+}
+
+pub fn Index.reply(mut x: Index, token: u64, status: u64, body: str, now: u64) {
+    if x.walk.work is .ReadingPage(expected) {
+        if token == expected && !x.read(status, body, "", now) { x.stale(now) }
+        return
+    }
+    let .Some(id) = x.walk.active.remove(token) else { return }
+    // A move still needs the hidden flag from this read. The map stays
+    // unavailable until the next batch has refreshed all dirty IDs.
+    let replaced = x.walk.superseded.remove(token)
+    if !replaced && !x.walk.deleted.contains(id) && !x.read(status, body, id, now) {
+        x.stale(now)
+        return
+    }
+    if x.walk.active.len() == 0 && x.walk.offset == x.walk.queue.len() {
+        x.finish_batch(now)
+    }
+}

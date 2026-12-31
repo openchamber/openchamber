@@ -1,0 +1,133 @@
+namespace server
+
+priv fn paired_event_scope(config:Access,row:std.json.Value,id:str) -> ocflow.Scope needs { std.sys.Clock } {
+    ocflow.Scope { caller:"host",directory:config.root.clone(),session:"",allowed:true,enabled:true,
+        policy:true,auto:"never",worker:false,lead:false,now:machine_time(),fresh:id.clone(),message:"",
+        trusted:true,saved_name:field_text(row,"saved"),source:field_text(row,"script"),
+        catalog:"[]",approvals:[],machines:[] }
+}
+
+// A replacement installation cannot inherit a pending worker. The original
+// wait has already been retired by the time the worker is admitted.
+priv fn paired_event_current(config:Access,id:str) -> bool needs { GuestWait,AutomationLease,std.os.Libc } {
+    let row = event_continuation(config,id) ?? return false
+    let args = std.json.Value.parse(field_text(row,"args")) ?? return false
+    let trigger = queue_value(args,"trigger")
+    let source = field_text(trigger,"source")
+    let provider = if source == "pr" || field_text(trigger,"kind") == "cron" { "" } else {
+        event_provider(config,GuestWait.read() ?? return false,source.split("/")) ?? return false
+    }
+    AutomationLease.current() && event_continuation(config,id,false,.Some(provider)) == .Some(move row)
+}
+
+priv fn paired_ticket(scope:ocflow.Scope,item:std.json.Value) -> bool {
+    let ticket = queue_value(item,"ticket")
+    let request = queue_value(ticket,"request")
+    let key = field_text(item,"key")
+    let session = field_text(item,"session")
+    field_text(ticket,"owner") == scope.fresh && field_text(ticket,"source") == scope.directory &&
+        field_text(ticket,"machine") == "local" && field_text(ticket,"directory") == scope.directory &&
+        field_text(request,"target") == "local" && field_text(request,"run") == scope.fresh &&
+        field_text(request,"key") == key && field_text(request,"request_id") == "${scope.fresh}:1:$key" &&
+        field_text(request,"model") == field_text(item,"model") && (session == "" || session == workflow_session(item))
+}
+
+priv service PairedWorker {
+    fn exchange(config:Access,scope:ocflow.Scope,item:std.json.Value,stopping:bool) -> Option<std.json.Value>;
+    fn interpret(request:str) -> Option<str>;
+}
+
+priv layer SupervisedWorker: PairedWorker
+    needs { LaunchImage,ochandoff.Channel,ocruntimebinding.Wire,GuestWait,AutomationLease,AutomationVM,std.sys.Fs,std.os.Libc } {
+    fn exchange(config:Access,scope:ocflow.Scope,item:std.json.Value,stopping:bool) -> Option<std.json.Value> {
+        paired_core(config,scope,item,stopping)
+    }
+    fn interpret(request:str) -> Option<str> { automation_vm(request) }
+}
+
+priv fn paired_worker_pass(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,scope:ocflow.Scope,
+    row:std.json.Value,items:std.json.Value,stopping:bool) -> bool
+    needs { PairedWorker,GuestWait,AutomationLease,std.sys.Fs,std.os.Libc } {
+    for i in 0..items.len() {
+        let item = items.at_view(i) ?? return false
+        if queue_value(item,"ticket").is_null() { continue }
+        if !paired_ticket(scope,item) || !paired_event_current(config,scope.fresh) { return false }
+        let reply = PairedWorker.exchange(config,scope,item,stopping) ?? continue
+        let action = field_text(reply,"action")
+        let session = field_text(reply,"session")
+        if action == "accepted" || action == "idle" {
+            if stopping || session != workflow_session(item) { return false }
+        } else if action != (if stopping { "cancelled" } else { "rejected" }) { return false }
+        if !paired_event_current(config,scope.fresh) ||
+            event_continuation(config,scope.fresh) != .Some(row.clone()) { return false }
+        return workflow_receipt(config,scope,item,action,session,pages,queue_value(reply,"records"),
+            field_text(reply,"reason"),queue_value(reply,"row"))
+    }
+    false
+}
+
+priv fn paired_event_pass(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { LaunchImage,ochandoff.Channel,ocruntimebinding.Wire,GuestWait,AutomationLease,AutomationVM,std.sys.Fs,std.sys.Clock,std.os.Libc } {
+    provide { SupervisedWorker } { paired_continue(config,pages) }
+}
+
+priv fn paired_continue(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { PairedWorker,GuestWait,AutomationLease,std.sys.Fs,std.sys.Clock,std.os.Libc } {
+    if !ACCOUNT_IMAGE || config.supervised.is_none() || config.server_id == "" { return }
+    let path = "${config.profile.path}/workflow-runs-native"
+    if private_directory(path).path == "" { return }
+    let entries = std.sys.Fs.list(path) ?? return
+    for entry in entries {
+        if !entry.name.ends_with(".pending") { continue }
+        let id = entry.name[0..entry.name.len()-8].clone()
+        if !workflow_file_id(id) { continue }
+        let pin = ocdirlock.pin(config.profile.path) ?? return
+        let held = ocdirlock.hold(move pin,false) ?? return
+        defer held.close_quiet()
+        if !writer_dir(config,held.dir) || !AutomationLease.current() { return }
+        let row = event_continuation(config,id) ?? continue
+        let state = field_text(row,"state")
+        if state == "completed" || state == "failed" || state == "stopped" {
+            let runs = held.dir.open_dir_at_nofollow("workflow-runs-native") ?? return
+            defer runs.close_quiet()
+            ocdirlock.rename_at(runs,"$id.pending",runs,"$id.done") ?? return
+            runs.sync() ?? return
+            continue
+        }
+        if state != "running" && state != "stopping" { continue }
+        let items = queue_value(row,"items")
+        let scope = paired_event_scope(config,row,id)
+        let models:Vec<str> = []
+        let active = false
+        for i in 0..items.len() {
+            let item = items.at_view(i) ?? return
+            let queued = field_text(item,"state") == "queued"
+            if !queue_value(item,"ticket").is_null() { active = true }
+            else if !queued { continue }
+            let model = field_text(item,"model")
+            scope.approvals.push(ocplacement.Approval { model:model.clone(),target:"local" })
+            if queued && !models.contains(model) { models.push(move model) }
+        }
+        let input = squad_fields([("runId",.Str(id.clone()))])
+        if active {
+            if ocflow.apply(config.profile.path,scope,"reconnect",input).status != 200 { continue }
+            if paired_worker_pass(config,pages,scope,row,items,state == "stopping") { continue }
+        }
+        if state == "stopping" { continue }
+        if !models.is_empty() {
+            if !paired_event_current(config,id) { continue }
+            // Only local placement is possible. Core resolves the exact
+            // requested model and agent before accepting the assignment.
+            scope.machines.push(ocplacement.Machine { id:"local",route:"local",identity:"",folders:[],models,
+                free:1,allowed:true,online:true,included:true,ready:true,squad:false })
+        }
+        let initial = ocflow.apply(config.profile.path,scope,"tick",input)
+        if initial.event != "" { local_page_events(pages,[initial.event.clone()]) }
+        if initial.vm == "" { continue }
+        let response = PairedWorker.interpret(initial.vm) ?? continue
+        if !paired_event_current(config,id) || event_continuation(config,id) != .Some(row.clone()) { continue }
+        let result = ocflow.complete(config.profile.path,scope,"tick",input,
+            ocflow.Frame { request:move initial.vm,response:move response })
+        if result.status == 200 && result.event != "" { local_page_events(pages,[result.event.clone()]) }
+    }
+}

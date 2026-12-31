@@ -1,0 +1,72 @@
+namespace server
+
+priv fn theme_options(value: std.json.Value) -> bool {
+    for key in ["mode", "digest", "replace", "revision", "url"] {
+        let .Some(v) = value.get_view(key) else { continue }
+        let s = v.as_str() ?? return false
+        let limit: u64 = if key == "url" { 2048 } else if key == "replace" { 256 } else { 128 }
+        if s.len() > limit || (key == "mode" && s != "inspect") { return false }
+    }
+    true
+}
+
+priv fn theme_binary(req: http.Request, mut store: octhemes.Store) -> http.Response needs { std.os.Libc } {
+    let id = ""
+    std.enc.push_percent_decode(mut id, req.param(0) ?? "") ?? return problem(404, "not-found")
+    let slot = if req.route_id == 1524 { "package" } else { "image" }
+    if req.route_id == 1526 {
+        slot = ""
+        std.enc.push_percent_decode(mut slot, req.param(1) ?? "") ?? return problem(404, "not-found")
+        if slot != "ui" && slot != "code" { return problem(404, "not-found") }
+    }
+    let result = store.binary(id, slot) ?? return problem(500, "read")
+    let .Some(asset) = result else { return problem(404, "not-found") }
+    let headers = "X-Content-Type-Options: nosniff\r\n"
+    let cache = "no-store"
+    if slot == "package" {
+        headers.push("Content-Disposition: attachment; filename=\"$id.octheme\"\r\n")
+    } else {
+        headers.push("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox\r\n")
+        for (key, value) in parameters(req) ?? [] {
+            if key == "v" && value == asset.revision { cache = "private, max-age=31536000, immutable" }
+        }
+    }
+    headers.push("Cache-Control: $cache\r\n")
+    http.Response { status: 200, content_type: asset.mime, headers, body: .Bytes(asset.data) }
+}
+
+priv fn theme_package_request(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, themes: std.sync.Mutex<octhemes.Store>,
+    changed: std.sync.Shared<std.sync.Mutex<bool>>) -> http.Response needs { octhemes.Transport, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !valid_profile(config) { return problem(503, "Private profile unavailable") }
+    if req.route_id >= 1524 { return themes.with { mut store => theme_binary(req, mut store) } }
+    let options: std.json.Value = .Null
+    let downloaded: Vec<u8> = []
+    if req.route_id == 1522 {
+        let query = std.json.object()
+        for (key, value) in parameters(req) ?? [] { query.push(key, .Str(value.clone())) }
+        options = query.finish()
+        if !theme_options(options) { options = .Null }
+    } else {
+        options = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
+        if req.route_id <= 1521 {
+            let reply = octhemes.catalog(options, req.route_id == 1520)
+            return json(reply.status, reply.body)
+        }
+        if !theme_options(options) { return problem(400, "source") }
+        let url = field_text(options, "url")
+        downloaded = octhemes.download(url, false, octhemes.PACKAGE_LIMIT, 60000) catch {
+            octhemes.Error.Invalid => return problem(400, "source"),
+            octhemes.Error.Size => return problem(413, "size"),
+            octhemes.Error.Conflict => return problem(409, "changed"),
+            octhemes.Error.Io => return problem(502, "download"),
+        }
+    }
+    let answer = themes.with { mut store =>
+        if !valid_profile(config) || !call_live(pages, meta) { octhemes.Reply { status: 401, body: r#"{"error":"unauthorized"}"# } }
+        else if req.route_id == 1522 { store.install(req.body_bytes(), options) }
+        else { store.install(downloaded, options) }
+    }
+    if answer.status == 201 { changed.with_mutex { mut pending => pending = true } }
+    json(answer.status, answer.body)
+}

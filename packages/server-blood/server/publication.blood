@@ -1,0 +1,205 @@
+namespace server
+
+priv const PUBLICATIONS: str = "walkthroughs.json"
+
+priv fn publication_signer(config:Access,_profile:std.os.DirFd,expected:str) -> str needs { PushDisk } {
+    let dir = push_profile_lock(config)
+    if dir < 0 { return "" }
+    defer PushDisk.unlock(dir)
+    let fields = std.json.object()
+    fields.push("serverId",.Str(expected.clone()))
+    field_text(relay_call(dir,"bind",fields.finish()),"id")
+}
+
+priv fn publication_base(address:str) -> str {
+    let url = address.split("?")[0].split("#")[0]
+    let end = url.len()
+    while end > 0 && url.byte(end-1) == '/' { end -= 1 }
+    if url[0..end].clone().ends_with("/ws") { end -= 3 }
+    if end < 3 { return "" }
+    "http${url[2..end]}"
+}
+
+priv fn publication_length(text:str) -> u64 {
+    let n:u64 = 0
+    for c in text.chars() { n += if c > 65535 { 2 } else { 1 } }
+    n
+}
+
+priv fn publication_valid(input:std.json.Value) -> bool {
+    let scope = field_text(input,"scope")
+    if scope.is_empty() || publication_length(scope) > 16384 { return false }
+    let action = field_text(input,"action")
+    if action == "read" { return true }
+    if action == "update" || action == "revoke" {
+        let id = field_text(input,"id")
+        if !page_token(id,22) { return false }
+        if action == "revoke" { return true }
+    } else {
+        let hours = queue_value(input,"hours").as_u64() ?? 0
+        if action != "create" || (hours != 1 && hours != 24 && hours != 168) ||
+            !"public pin".split(" ").contains(field_text(input,"access")) { return false }
+    }
+    let title = queue_value(input,"title").as_str() ?? return false
+    publication_length(title) <= 2048 && !field_text(input,"html").is_empty()
+}
+
+priv fn publication_records(raw:str,now:u64) -> Option<(std.json.Value,bool)> {
+    let records = std.json.object()
+    if raw.is_empty() { return .Some((records.finish(),false)) }
+    let doc = std.json.Value.parse(raw) ?? return .None
+    if !answer_unique(doc) { return .None }
+    let .Object { keys, values } = doc else { return .None }
+    let expired = false
+    for i in 0..keys.len() {
+        let row = values.get(i)
+        let expiry = queue_value(row,"expiresAt").as_u64() ?? return .None
+        if expiry <= now {
+            expired = true
+            continue
+        }
+        let access = field_text(row,"access")
+        let pin = queue_value(row,"pin")
+        let id = field_text(row,"id")
+        let url = field_text(row,"url")
+        let base = field_text(row,"base")
+        if !page_token(id,22) || !page_token(field_text(row,"key"),43) ||
+            !(base.starts_with("https://") || base.starts_with("http://")) ||
+            !(url.starts_with("https://") || url.starts_with("http://")) || !url.ends_with("/w/$id") ||
+            url.contains("#") || url.contains("?") || url.contains("\\") ||
+            !((access == "public" && pin.is_null()) || (access == "pin" && field_text(row,"pin").len() == 6)) { return .None }
+        records.push(keys.get(i),row)
+    }
+    .Some((records.finish(),expired))
+}
+
+// All scopes share one file. Release its lock before contacting the relay,
+// then re-read under the same lock before applying the reply.
+priv fn publication_store(dir:std.os.DirFd, config:Access, scope:str, now:u64, change:Option<(std.json.Value,std.json.Value)>)
+    -> Option<std.json.Value> needs { std.os.Libc, std.sys.Fs } {
+    let held = ocdirlock.hold(dir.open_dir_at_nofollow(".") ?? return .None,true) ?? return .None
+    defer held.close_quiet()
+    let raw = result_raw(dir,PUBLICATIONS) ?? return .None
+    let (records,expired) = publication_records(raw,now) ?? return .None
+    let current = queue_value(records,scope)
+    if change is .Some(pair) {
+        let (previous,next) = pair
+        if current != previous { return .None }
+        let updated = service_replace(records,scope,if next.is_null() { .None } else { .Some(next.clone()) })
+        if !checkpoint(dir,config,PUBLICATIONS,raw,updated.encode()) { return .None }
+    } else if expired && !checkpoint(dir,config,PUBLICATIONS,raw,records.encode()) { return .None }
+    .Some(current)
+}
+
+priv fn publication_view(row:std.json.Value,locked:bool) -> http.Response {
+    let result = std.json.object()
+    page_pick(mut result,row,"id title access expiresAt pin")
+    result.push("url",.Str("${field_text(row,"url")}#${field_text(row,"key")}"))
+    result.push("locked",.Bool(locked))
+    json(200,"{\"publication\":${result.finish().encode()}}")
+}
+
+priv fn publication_http(req:http.Request,config:Access,reader:std.sync.Mutex<ocsettings.Reader>,writes:std.sync.Mutex<u64>)
+    -> http.Response needs { PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna, std.sys.Clock, std.sys.Random, http.Client } {
+    if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+        return problem(415,"Expected application/json")
+    }
+    let invalid = problem(400,"Invalid publication request")
+    let input = std.json.Value.parse_bytes(req.body_bytes()) ?? return invalid
+    if !answer_unique(input) || !publication_valid(input) { return invalid }
+    let action = field_text(input,"action")
+    let scope = std.enc.hex_32(std.crypto.sha256(field_text(input,"scope")))
+    let blocked = json(403,r#"{"error":"Sharing unavailable","code":"enterprise_mode"}"#)
+    let .Some(env) = config.policy else { return blocked }
+    let (revision,policy) = publication_policy(env,config.relay_pin)
+    if revision.is_empty() || (policy.enterprise && policy.url.is_none()) { return blocked }
+    if !valid_profile(config) { return page_bad_store() }
+    let profile = std.os.DirFd.open_dir(config.profile.path) ?? return page_bad_store()
+    defer profile.close_quiet()
+    if !valid_profile_dir(config,profile) { return page_bad_store() }
+    let dir = profile.open_dir_at_nofollow("share-pages") catch {
+        std.os.Errno { code } => {
+            if code != std.os.ENOENT { return page_bad_store() }
+            ocdirlock.make_private(profile,"share-pages") ?? ()
+            profile.sync() ?? return page_bad_store()
+            profile.open_dir_at_nofollow("share-pages") ?? return page_bad_store()
+        },
+    }
+    defer dir.close_quiet()
+    let st = dir.fstatat(".",std.os.AT_SYMLINK_NOFOLLOW) ?? return page_bad_store()
+    if !ocdirlock.exclusive_mode(dir.borrow(),st,0o700) { return page_bad_store() }
+    let lock = dir.open_at_bytes(std.bytes.of_str(".walk-$scope"),std.os.O_RDWR | std.os.O_CREAT | std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_NONBLOCK,0o600) ?? return page_bad_store()
+    defer ocdirlock.release(move lock)
+    let conflict = problem(409,"Publication changed")
+    ocdirlock.turn(dir,".walk-$scope",lock,false) ?? return conflict
+    let now = queue_now()
+    let old = publication_store(dir,config,scope,now,.None) ?? return page_bad_store()
+    let saved = reader.with { mut state => relay_load(config,mut state) }
+    let .Some(choice) = saved else { return page_bad_store() }
+    let current = publication_base(relay_address_for(choice,policy))
+    let base = if old.is_null() { current.clone() } else { field_text(old,"base") }
+    if base.is_empty() || (policy.enterprise && base != current) { return blocked }
+    let empty = json(200,r#"{"publication":null}"#)
+    if action == "read" && old.is_null() { return empty }
+    if action == "create" {
+        if !old.is_null() { return conflict }
+    } else if old.is_null() || (action != "read" && field_text(input,"id") != field_text(old,"id")) { return conflict }
+    let .Ok(expected) = relay_identity(config,choice.key) else { return page_bad_store() }
+    let server = publication_signer(config,profile,expected)
+    if server.is_empty() { return page_bad_store() }
+    let frame = std.json.object()
+    frame.push("path",.Str(base.clone()))
+    frame.push("content",.Str(revision.clone()))
+    frame.push("serverId",.Str(server.clone()))
+    let fields = frame.finish()
+    let packet = std.json.object()
+    packet.push("action",.Str(action.clone()))
+    let expiry = now + (if action == "create" { queue_value(input,"hours").as_u64() ?? 0 } else { 0 }) * 3600000
+    if action == "create" {
+        packet.push("expiresAt",std.json.Value.from_u64(expiry))
+        page_pick(mut packet,input,"access")
+    } else { page_pick(mut packet,old,"id key access pin") }
+    if action == "create" || action == "update" {
+        let doc = std.json.object()
+        doc.push("v",std.json.Value.from_u64(1))
+        page_pick(mut doc,input,"title html")
+        packet.push("document",doc.finish())
+    }
+    let reply = publication_call(config,profile,fields,packet.finish())
+    if reply.is_null() || !answer_unique(reply) { return problem(502,"Could not manage publication") }
+    if queue_flag(reply,"oversize") { return problem(413,"Document too large") }
+    let next = if action == "read" {
+        let states = queue_value(reply,"states")
+        let .Some(state) = states.at_view(0) else { return problem(502,"Status unavailable") }
+        let status = field_text(state,"status")
+        if field_text(state,"id") != field_text(old,"id") { return problem(502,"Status unavailable") }
+        if status == "open" || status == "locked" { return publication_view(old,status == "locked") }
+        if !"answered expired cancelled missing".split(" ").contains(status) { return problem(502,"Status unavailable") }
+        std.json.Value.Null
+    } else if action == "revoke" {
+        if field_text(reply,"id") != field_text(old,"id") || !queue_flag(reply,"closed") { return problem(502,"Could not revoke publication") }
+        std.json.Value.Null
+    } else if action == "update" {
+        if !queue_flag(reply,"updated") { return conflict }
+        service_replace(old,"title",.Some(queue_value(input,"title")))
+    } else {
+        let row = std.json.object()
+        page_pick(mut row,reply,"id url key pin")
+        page_pick(mut row,input,"title access")
+        row.push("expiresAt",std.json.Value.from_u64(expiry))
+        row.push("base",.Str(base.clone()))
+        row.finish()
+    }
+    let ok = writes.with { mut _writer =>
+        publication_store(dir,config,scope,now,.Some((old.clone(),next.clone()))).is_some()
+    }
+    if !ok {
+        if action == "create" {
+            let close = service_replace(reply,"action",.Some(.Str("revoke")))
+            let _ = publication_call(config,profile,fields,close)
+        }
+        return page_bad_store()
+    }
+    if next.is_null() { return empty }
+    publication_view(next,false)
+}

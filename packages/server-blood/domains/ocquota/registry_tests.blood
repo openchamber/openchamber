@@ -1,0 +1,229 @@
+namespace ocquota
+
+test "active credential projection, alias order, overrides, and local discovery" {
+    let r = Registry.new()
+    let rows = std.json.Value.parse(r#"[
+        {"integrationID":"openai","active":true,"value":{"type":"key","key":"fixture"}},
+        {"integrationID":"chatgpt","active":true,"value":{"type":"oauth","access":"fixture"}},
+        {"integrationID":"opencode","active":true,"value":{"type":"oauth","access":"fixture","metadata":{"server":"https://opencode.ai/console","orgID":"wrk_X1"}}},
+        {"integrationID":"copilot","active":true,"value":{"type":"oauth","access":"fixture"}},
+        {"integrationID":"xai","active":true,"value":{"type":"oauth","refresh":"fixture"}},
+        {"integrationID":"deepseek","active":false,"value":{"type":"key","key":"fixture"}},
+        {"integrationID":"hyper","active":true,"value":{"type":"key","key":" "}},
+        {"integrationID":"claude-agent","active":true,"value":{"type":"oauth"}},
+        {"integrationID":"kilo","active":true,"value":{"type":"oauth","access":"fixture"}}
+    ]"#)?
+    let local = Local { claude: true, cursor: true, exe_dev: true, zenmux: true, zhipu: true, failed: ["cursor"] }
+    let reply = r.providers(discovery(rows, ["hyper","deep_infra","kimi","google","constructor"], local))
+    assert(reply.status == 200)
+    assert(reply.body == r#"{"providers":["claude","codex","deepinfra","exe-dev","zhipuai-coding-plan","kimi-for-coding","github-copilot","github-copilot-addon","opencode-go","opencode","kilo","zenmux","xai"]}"#)
+    assert(r.usage_page().len() == 25)
+}
+
+test "list failure differs from empty success, extensions survive unreadable catalogs" {
+    let r = Registry.new()
+    let empty = discovery(std.json.Value.parse("[]")?, [], Local {})
+    assert(r.providers(empty).body == r#"{"providers":[]}"#)
+    assert(r.providers(.Failed("unavailable")).status == 500)
+    assert(r.providers(discovery(.Null, [], Local {})).body == r#"{"error":"Failed to list quota providers"}"#)
+    let a = Extension { guestId: "first", name: "One", icon: "one", providers: ["custom"] }
+    let b = Extension { guestId: "second", name: "Two", icon: "two", providers: [] }
+    r.reconcile(.Some([a.clone(), b.clone()]))
+    assert(r.providers(empty).body == r#"{"providers":["ext-second"]}"#)
+    a.name = "Changed"
+    r.reconcile(.Some([b, a]))
+    r.reconcile(.None)
+    assert(r.extensions().body.contains("Changed"))
+    assert(r.providers(discovery(std.json.Value.parse("[]")?, ["custom"], Local {})).body == r#"{"providers":["ext-first","ext-second"]}"#)
+    let .Fetch(req) = r.begin("ext-first", Identity {}, 0) else { assert(false); return }
+    r.reconcile(.Some([]))
+    let .Join(ticket) = r.begin("ext-first", Identity {}, 1) else { assert(false); return }
+    assert(ticket == req.ticket)
+    let .Some(reply) = r.finish(ticket, .Malformed("invalid window"), "", 5) else { assert(false); return }
+    assert(reply.status == 502 && reply.body.contains("MALFORMED_PROVIDER_RESPONSE"))
+    assert(r.extensions().body == r#"{"extensions":[]}"#)
+}
+
+test "unknown own keys, coalescing, failures, retries and stale completions" {
+    let r = Registry.new()
+    for id in ["constructor", "__proto__", "openai", "google", "ext-gone"] {
+        let .Done(reply) = r.begin(id, Identity {}, 17) else { assert(false); return }
+        assert(reply.status == 200 && reply.body.contains("Unsupported provider"))
+        assert(reply.body.contains("\"configured\":false") && reply.body.contains("\"usage\":null"))
+    }
+    let .Fetch(first) = r.begin("codex", Identity { token_id: 1 }, 1) else { assert(false); return }
+    assert(r.begin("codex", Identity {}, 2) is .Join(_))
+    let .Some(reply) = r.finish(first.ticket, .Timeout, "", 3) else { assert(false); return }
+    assert(reply.status == 200 && reply.body.contains("Request timed out"))
+    let .Fetch(second) = r.begin("codex", Identity { token_id: 1 }, 4) else { assert(false); return }
+    assert(r.finish(first.ticket, .Missing, "", 5).is_none())
+    let _ = r.finish(second.ticket, .RateLimited(.None), "", 6)
+    assert(r.cooldown("codex", 1, 15005) == .Some(15006))
+    assert(r.cooldown("codex", 2, 7).is_none())
+    assert(r.cooldown("codex", 1, 15006).is_none())
+}
+
+test "Claude login target and renewable account details without usage" {
+    let r = Registry.new()
+    let identity = Identity { account: "Fixture", source: "claude-code", plan: "Pro", selection: "A" }
+    let .Fetch(req) = r.begin("claude", identity, 1) else { assert(false); return }
+    let .Some(reply) = r.finish(req.ticket, .Renewable, "A", 2) else { assert(false); return }
+    let body = std.json.Value.parse(reply.body)?
+    assert(text(body, "accountLabel") == "Fixture" && text(body, "planLabel") == "Pro")
+    assert(text(body, "accountSource") == "claude-code" && !reply.body.contains("loginExpired"))
+    assert(reply.body.contains("\"usage\":null"))
+    for login in [Login.OpenCode, Login.ClaudeCode, Login.Unspecified] {
+        let .Fetch(read) = r.begin("claude", identity, 3) else { assert(false); return }
+        let .Some(expired) = r.finish(read.ticket, .LoginExpired(login), "A", 4) else { assert(false); return }
+        let fields = std.json.Value.parse(expired.body)?
+        assert(!expired.body.contains("Fixture") && !expired.body.contains("planLabel"))
+        match login {
+            .OpenCode => assert(text(fields, "loginExpired") == "opencode" && !expired.body.contains("accountSource")),
+            .ClaudeCode => assert(text(fields, "loginExpired") == "claude-code" && text(fields, "accountSource") == "claude-code"),
+            .Unspecified => assert(!expired.body.contains("loginExpired") && !expired.body.contains("accountSource")),
+        }
+    }
+}
+
+test "Claude cooldown retains only matching samples and rejects a superseded selection" {
+    let r = Registry.new()
+    let a = Identity { selection: "A", token_id: 1, fingerprint: 11, account: "A" }
+    let b = Identity { selection: "B", token_id: 2, fingerprint: 12, account: "B" }
+    let sample = Sample { windows: std.json.Value.parse(r#"{"5h":{"usedPercent":31}}"#)? }
+    let .Fetch(old) = r.begin("claude", b, 0) else { assert(false); return }
+    let .Fetch(req) = r.begin("claude", a, 1) else { assert(false); return }
+    let .Some(stale) = r.finish(old.ticket, .Success(sample.clone()), "A", 2) else { assert(false); return }
+    assert(stale.body.contains("account changed") && !stale.body.contains("usedPercent"))
+    let _ = r.finish(req.ticket, .Success(sample), "A", 3)
+    let .Fetch(next) = r.begin("claude", a, 4) else { assert(false); return }
+    let .Some(cached) = r.finish(next.ticket, .RateLimited(.Some(9000000)), "A", 5) else { assert(false); return }
+    assert(cached.body.contains("\"fetchedAt\":3") && cached.body.contains("\"usedPercent\":31"))
+    assert(r.cooldown("claude", 1, 6) == .Some(3600005))
+    a.fingerprint = 33
+    let .Done(miss) = r.begin("claude", a, 6) else { assert(false); return }
+    assert(miss.body.contains("Rate limited") && !miss.body.contains("usedPercent"))
+    r.throttle("codex", 1, .None, 7)
+    r.forget_claude()
+    assert(r.cooldown("codex", 1, 8).is_some())
+    assert(r.cooldown("claude", 1, 8).is_none())
+    a.fingerprint = 11
+    let .Fetch(refresh) = r.begin("claude", a, 9) else { assert(false); return }
+    r.forget_claude()
+    let .Some(superseded) = r.finish(refresh.ticket, .RateLimited(.None), "A", 10) else { assert(false); return }
+    assert(superseded.body.contains("account changed") && r.cooldown("claude", 1, 11).is_none())
+    let .Fetch(fresh) = r.begin("claude", a, 12) else { assert(false); return }
+    let .Some(no_cache) = r.finish(fresh.ticket, .RateLimited(.None), "A", 13) else { assert(false); return }
+    assert(no_cache.body.contains("Rate limited") && r.cooldown("claude", 1, 14) == .Some(300013))
+}
+
+test "a joined read is shared once with everyone who waited" {
+    let r = Registry.new()
+    let .Fetch(req) = r.begin("deepseek", Identity {}, 1) else { assert(false); return }
+    for _ in 0u64..3 {
+        let .Join(ticket) = r.begin("deepseek", Identity {}, 1) else { assert(false); return }
+        assert(ticket == req.ticket && r.joined(ticket).is_none())
+    }
+    r.leave(req.ticket)
+    let .Some(reply) = r.finish(req.ticket, .Failed("offline"), "", 2) else { assert(false); return }
+    for _ in 0u64..2 {
+        let .Some(own) = r.joined(req.ticket) else { assert(false); return }
+        assert(own.body == reply.body)
+    }
+    assert(r.joined(req.ticket).is_none())
+    let .Fetch(alone) = r.begin("deepseek", Identity {}, 3) else { assert(false); return }
+    assert(r.finish(alone.ticket, .Missing, "", 3).is_some() && r.joined(alone.ticket).is_none())
+}
+
+test "a dropped read sends everyone who joined it back to start" {
+    let r = Registry.new()
+    let .Fetch(req) = r.begin("deepseek", Identity {}, 1) else { assert(false); return }
+    for _ in 0u64..2 { assert(r.begin("deepseek", Identity {}, 1) is .Join(_)) }
+    r.abandon(req.ticket)
+    for _ in 0u64..2 {
+        let .Some(own) = r.joined(req.ticket) else { assert(false); return }
+        assert(own.status == 0)
+    }
+    assert(r.joined(req.ticket).is_none() && r.finish(req.ticket, .Missing, "", 2).is_none())
+    assert(r.begin("deepseek", Identity {}, 2) is .Fetch(_) && r.begin("deepseek", Identity {}, 2) is .Join(_))
+}
+
+test "a joined request that ran out of time gets a time out, and the read goes on" {
+    let r = Registry.new()
+    let .Fetch(req) = r.begin("deepseek", Identity {}, 1) else { assert(false); return }
+    assert(r.begin("deepseek", Identity {}, 1) is .Join(_))
+    r.leave(req.ticket)
+    let late = r.late("deepseek", "", 2)
+    let .Some(timeout) = r.finish(req.ticket, .Timeout, "", 2) else { assert(false); return }
+    assert(late.status == 200 && late.body == timeout.body && late.body.contains("Request timed out"))
+}
+
+test "a read is alone only while nobody waits for it" {
+    let r = Registry.new()
+    let .Fetch(req) = r.begin("deepseek", Identity {}, 1) else { assert(false); return }
+    assert(r.alone(req.ticket))
+    for _ in 0u64..2 { assert(r.begin("deepseek", Identity {}, 1) is .Join(_)) }
+    r.leave(req.ticket)
+    assert(!r.alone(req.ticket))
+    assert(r.begin("deepseek", Identity {}, 2) is .Join(_))
+    r.leave(req.ticket)
+    r.leave(req.ticket)
+    assert(r.alone(req.ticket))
+    r.abandon(req.ticket)
+    assert(r.joined(req.ticket).is_none())
+    assert(r.begin("deepseek", Identity {}, 3) is .Fetch(_) && r.finish(req.ticket, .Missing, "", 3).is_none())
+}
+
+test "Claude limits, models and extra usage" {
+    let claude = builtin("claude", "Claude", [])
+    let at = At { ms: 1000 }
+    let body = r#"{"limits":[{"kind":"session","percent":"12.5"},{"kind":"weekly_scoped","percent":7,"scope":{"model":{"display_name":" A "}}},{"kind":"weekly_scoped","percent":9}],"spend":{"enabled":true,"used":{"amount_minor":5,"exponent":0,"currency":"EUR"}}}"#
+    let .Success(sample) = normalize(claude, .Key, [Read.Answer { status: 200, body }], at) else { assert(false); return }
+    let windows = sample.windows
+    assert(windows.len() == 2 && pick(pick(windows, "5h"), "usedPercent").as_f64() == .Some(12.5))
+    assert(text(pick(windows, "extra_usage"), "valueLabel") == "EUR 5.00")
+    assert((sample.models ?? .Null).get_view("A").is_some() && (sample.models ?? .Null).len() == 1)
+    assert(normalize(claude, .Key, [Read.Answer { status: 429, body: "" }], at) is .RateLimited(_))
+}
+
+test "requests share a read only while their login is the chosen one" {
+    let r = Registry.new()
+    let .Some(first) = r.choose("deepseek", "a", r.look()) else { assert(false); return }
+    let .Fetch(old) = r.begin("deepseek", Identity { turn: first }, 1) else { assert(false); return }
+    assert(r.begin("deepseek", Identity { turn: first }, 1) is .Join(_) && !r.stale(old.ticket))
+    let .Some(second) = r.choose("deepseek", "b", r.look()) else { assert(false); return }
+    assert(second != first && r.stale(old.ticket) && !r.holds("deepseek", first))
+    let .Fetch(new) = r.begin("deepseek", Identity { turn: second }, 2) else { assert(false); return }
+    // The first login chosen again is a new choice. Neither read belongs to it.
+    let .Some(third) = r.choose("deepseek", "a", r.look()) else { assert(false); return }
+    assert(third != first && r.stale(old.ticket) && r.stale(new.ticket))
+    assert(r.begin("deepseek", Identity { turn: third }, 3) is .Fetch(_))
+    assert(r.choose("deepseek", "a", r.look()) == .Some(third) && r.holds("deepseek", third))
+}
+
+test "an older look at the logins cannot undo a newer one, and providers do not affect each other" {
+    let r = Registry.new()
+    let early = r.look()
+    let late = r.look()
+    let .Some(turn) = r.choose("hyper", "new", late) else { assert(false); return }
+    assert(r.choose("hyper", "old", early).is_none() && r.holds("hyper", turn))
+    assert(r.choose("hyper", "new", early) == .Some(turn))
+    assert(r.choose("hyper", "old", early).is_none())
+    let .Some(other) = r.choose("wafer", "old", early) else { assert(false); return }
+    assert(r.choose("hyper", "newer", r.look()) != .Some(turn) && r.holds("wafer", other))
+    assert(r.choose("nope", "x", r.look()) == .Some(0) && r.chosen.len() == 2)
+}
+
+test "a kept Claude reading does not come back with its login" {
+    let r = Registry.new()
+    let id = Identity { selection: "s", token_id: 1, fingerprint: 1 }
+    id.turn = r.choose("claude", "a", r.look()) ?? 0
+    let .Fetch(req) = r.begin("claude", id, 1) else { assert(false); return }
+    let _ = r.finish(req.ticket, .Success(Sample { windows: std.json.Value.parse("{}")? }), "s", 1)
+    r.throttle("claude", 1, .Some(1000), 2)
+    let .Done(kept) = r.begin("claude", id, 3) else { assert(false); return }
+    assert(kept.body.contains("\"ok\":true"))
+    let _ = r.choose("claude", "b", r.look())
+    id.turn = r.choose("claude", "a", r.look()) ?? 0
+    let .Done(limited) = r.begin("claude", id, 4) else { assert(false); return }
+    assert(limited.body.contains("Rate limited") && limited.body.contains("\"usage\":null"))
+}

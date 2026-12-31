@@ -1,0 +1,30 @@
+namespace ocplacement
+
+test "a lost admission pins the original worker" {
+    let request = Request { run: "pool_1", key: "w", request_id: "r", model: "p/a", target: "abcdefabcdef" }
+    let scope = Scope { owner: "owner", run: "pool_1", key: "w", request_id: "r", directory: "/source", identity: "repo",
+        allowed: true, remote: true, approvals: [Approval { model: "p/a", target: "abcdefabcdef" }] }
+    let remote = Machine { id: "abcdefabcdef", route: "direct", identity: "repo", folders: ["/copy"], models: ["p/a"],
+        free: 0, online: true, allowed: true, included: false, ready: true, squad: true }
+    let stale = request.clone()
+    stale.target = "auto"
+    let prior = scope.clone()
+    prior.approvals = [Approval { model: "p/a", target: "auto" }]
+    assert begin(.None, prior, stale, [remote.clone()]).is_err()
+    let other = remote.clone()
+    other.id = "123456789abc"
+    other.free = 2
+    other.models = ["p/b"]
+    assert begin(.None, scope, request, [other.clone()]).is_err()
+    let .Ok(first) = begin(.None, scope, request, [other.clone(), remote.clone()]) else { assert false; return }
+    let .Start(t) = first.step else { assert false; return }
+    assert t.machine == remote.id
+    let .Ok(lost) = settle(first.checkpoint, scope, t, .Unknown) else { assert false; return }
+    other.models = ["p/a"]
+    let .Ok(next) = begin(.Some(lost.checkpoint.clone()), scope, request, [other.clone()]) else { assert false; return }
+    let .Reconcile(pinned) = next.step else { assert false; return }
+    assert pinned.machine == remote.id
+    assert settle(next.checkpoint, scope, pinned, .Accepted("session")).is_ok()
+    scope.owner = "other"
+    assert begin(.Some(next.checkpoint.clone()), scope, request, []).is_err()
+}

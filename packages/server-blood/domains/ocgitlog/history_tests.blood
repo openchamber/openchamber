@@ -1,0 +1,22 @@
+namespace ocgitlog
+
+test "root and directory relative literal candidates stay inside the worktree" {
+    let paths = candidates("/repo", "/repo/src", "a[1].txt")
+    assert(paths.len() == 2 && paths[0] == "a[1].txt" && paths[1] == "src/a[1].txt")
+    assert(candidates("/repo", "/repo/src", "../../escape").is_empty())
+    assert(candidates("/repo", "/repo", "/repo-other/file").is_empty())
+    assert(candidates("/repo", "", ".git/config").is_empty())
+}
+
+test "image and office previews respect the binary flag" {
+    assert(mime_for("IMAGE.JPG", true) == "image/jpeg")
+    assert(mime_for("image.jpg", false).is_empty())
+    assert(mime_for("readme.docx", false) == "application/octet-stream")
+    assert(mime_for("data.bin", true).is_empty())
+}
+
+test "missing repositories are not unborn branches" {
+    provide { Native } {
+        assert((try log("/dev/null", Options {})) is .Err(.Read))
+    }
+}

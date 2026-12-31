@@ -1,0 +1,80 @@
+namespace ocquota
+
+priv fn list_read(organizations: str) -> Read {
+    .Answer { status: 200, body: "{\"code\":200,\"success\":true,\"data\":{\"organizations\":${organizations}}}" }
+}
+
+priv fn limits_read(limits: str) -> Read {
+    .Answer { status: 200, body: "{\"code\":200,\"data\":{\"level\":\" max \",\"limits\":${limits}}}" }
+}
+
+priv fn refusal(message: str) -> Read {
+    .Answer { status: 200, body: "{\"code\":500,\"success\":false,\"msg\":${std.json.encode(message)}}" }
+}
+
+test "only the refusal of a missing personal plan starts the search" {
+    for said in ["当前用户不存在coding plan", "不存在 Coding\tPlan", "不存在codingplan", "You have NO  coding plan yet", "no no coding plan", "no\u{3000}coding plan"] {
+        assert(team_wanted(refusal(said)))
+    }
+    for said in ["", "系统繁忙", "nocoding plan", "no codingplan", "no coding pla", "不存在", "不存在 plan"] { assert(!team_wanted(refusal(said))) }
+    let good = "当前用户不存在coding plan"
+    for code in ["\"500\"", "401", "200", "null"] {
+        assert(!team_wanted(.Answer { status: 200, body: "{\"code\":${code},\"success\":false,\"msg\":\"${good}\"}" }))
+    }
+    assert(!team_wanted(.Answer { status: 500, body: "{\"code\":500,\"msg\":\"${good}\"}" }))
+    assert(!team_wanted(.Answer { status: 200, body: "<html>" }) && !team_wanted(.Timeout) && !team_wanted(.Failed))
+}
+
+test "team projects are counted across every organization" {
+    let none = team_scopes(list_read("[]")) ?? [TeamScope { organization: "x", project: "x" }]
+    assert(none.is_empty())
+    let personal = team_scopes(list_read(r#"[{"projects":[{"projectType":1}]},{"organizationId":"o","projects":[]}]"#)) ?? [TeamScope { organization: "x", project: "x" }]
+    assert(personal.is_empty())
+    let one = team_scopes(list_read(r#"[{"organizationId":" org-1 ","projects":[{"projectType":1},{"projectType":2,"projectId":" p1 "}]}]"#)) ?? []
+    assert(one.len() == 1 && one[0] == TeamScope { organization: "org-1", project: "p1" })
+    let two = team_scopes(list_read(r#"[{"organizationId":"a","projects":[{"projectType":2,"projectId":"1"}]},{"organizationId":"b","projects":[{"projectType":2,"projectId":"2"}]}]"#)) ?? []
+    assert(two.len() == 2)
+}
+
+test "a project list malformed anywhere proves no count" {
+    let good = r#"{"organizationId":"o","projects":[{"projectType":2,"projectId":"p"}]}"#
+    for bad in ["null", "[]", r#"{"organizationId":"o"}"#, r#"{"organizationId":"o","projects":{}}"#, r#"{"organizationId":"o","projects":[null]}"#,
+        r#"{"organizationId":"o","projects":[{"projectId":"p"}]}"#, r#"{"organizationId":"o","projects":[{"projectType":"2","projectId":"p"}]}"#,
+        r#"{"organizationId":"o","projects":[{"projectType":2}]}"#, r#"{"organizationId":" ","projects":[{"projectType":2,"projectId":"p"}]}"#,
+        r#"{"organizationId":7,"projects":[{"projectType":2,"projectId":"p"}]}"#] {
+        assert(team_scopes(list_read("[${good},${bad}]")).is_none())
+    }
+    for body in ["", "[]", r#"{"data":{"organizations":[]}}"#, r#"{"code":"200","data":{"organizations":[]}}"#, r#"{"code":200,"success":false,"data":{"organizations":[]}}"#,
+        r#"{"code":200,"data":{}}"#, r#"{"code":200,"data":{"organizations":{}}}"#] {
+        assert(team_scopes(.Answer { status: 200, body: body.clone() }).is_none())
+    }
+    assert(team_scopes(.Answer { status: 502, body: r#"{"code":200,"data":{"organizations":[]}}"# }).is_none() && team_scopes(.Timeout).is_none())
+}
+
+test "a team plan needs one finite percentage and no blank amount" {
+    let at = At { ms: 1767268800000 }
+    let sample = team_usage(limits_read(r#"[null,{"type":"TOKENS_LIMIT","unit":3,"number":5,"percentage":42}]"#), at)
+    assert(sample is .Some(own) && own.plan == "max" && pick(pick(own.windows, "5h"), "usedPercent").as_f64() == .Some(42.0))
+    let counted = team_usage(limits_read(r#"[{"type":"CREDIT_LIMIT","unit":6,"number":1,"currentValue":1,"usage":4}]"#), at)
+    assert(counted is .Some(week) && pick(pick(week.windows, "weekly"), "usedPercent").as_f64() == .Some(25.0))
+    for limits in ["{}", "[]", r#"[{"type":"TOKENS_LIMIT","unit":3,"number":5}]"#, r#"[{"type":"OTHER","percentage":5}]"#,
+        r#"[{"type":"TOKENS_LIMIT","unit":3,"number":5,"percentage":5},{"type":"OTHER","usage":" "}]"#,
+        r#"[{"type":"TOKENS_LIMIT","unit":3,"number":5,"percentage":""}]"#, r#"[{"type":"TIME_LIMIT","percentage":1e999}]"#] {
+        assert(team_usage(limits_read(limits), at).is_none())
+    }
+    assert(team_usage(.Answer { status: 200, body: r#"{"data":{"limits":[{"type":"TIME_LIMIT","percentage":5}]}}"# }, at).is_none())
+}
+
+test "a project is remembered for 30 minutes, an absence for 15, and only for its key" {
+    let r = Registry.new()
+    let scope = TeamScope { organization: "o", project: "p" }
+    assert(r.team("a", 0) is .Unknown)
+    r.keep_team("a", .Some(scope.clone()), 1000)
+    assert(r.team("a", 1000) is .Scope(own) && own == scope)
+    assert(r.team("a", 1800999) is .Scope(_) && r.team("a", 1801000) is .Unknown)
+    r.keep_team("a", .None, 1000)
+    assert(r.team("a", 900999) is .Nobody && r.team("a", 901000) is .Unknown)
+    // Asking with another key forgets the first one, even if nothing is found for it.
+    r.keep_team("a", .Some(scope.clone()), 1000)
+    assert(r.team("b", 1001) is .Unknown && r.team("a", 1002) is .Unknown)
+}

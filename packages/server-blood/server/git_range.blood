@@ -1,0 +1,169 @@
+namespace server
+
+// Repeated query values become arrays in the web handlers, and each handler
+// treats them in its own way.
+priv fn git_range_values(pairs: Vec<(str, str)>, key: str) -> Vec<str> {
+    let result: Vec<str> = []
+    for (name, value) in pairs {
+        if name == key { result.push(value.clone()) }
+    }
+    result
+}
+
+// String(value ?? '')
+priv fn git_range_text(pairs: Vec<(str, str)>, key: str) -> str {
+    std.text.join(git_range_values(pairs, key), ",")
+}
+
+// isString(value) ? value : ''
+priv fn git_range_one(pairs: Vec<(str, str)>, key: str) -> str {
+    let values = git_range_values(pairs, key)
+    if values.len() == 1 { values[0].clone() } else { "" }
+}
+
+// The first value that is not blank.
+priv fn git_range_first(pairs: Vec<(str, str)>, key: str) -> str {
+    for value in git_range_values(pairs, key) {
+        let text = ocknowledge.clean(value)
+        if !text.is_empty() { return text.clone() }
+    }
+    ""
+}
+
+// String(sha || ''). A value that cannot be a commit name stays invalid.
+priv fn git_range_sha(item: std.json.Value) -> str {
+    if item.as_str() is .Some(value) { return ocknowledge.clean(value) }
+    if item.is_null() || item.as_bool() == .Some(false) { return "" }
+    let raw = item.encode()
+    if raw == "0" { "" } else { raw }
+}
+
+priv fn git_range_failure(route: u32, error: ocgitrange.Error, query: ocgitrange.Query) -> http.Response {
+    let fallback = match route {
+        83 => "Failed to get git range diff",
+        84 => "Failed to get git range files",
+        85 => "Failed to read file versions",
+        86 => "Failed to get branch base",
+        _ => "Failed to get git commit summaries",
+    }
+    if route == 88 {
+        // Git accepts any full name first and only then misses the object.
+        if error is .Unavailable(sha) {
+            return problem(400, if sha.len() == 40 { "fatal: bad object $sha" } else { "fatal: bad revision '$sha'" })
+        }
+        return problem(400, fallback)
+    }
+    let message = match error {
+        .Unavailable(name) => "Ref \"$name\" is not available locally. Fetch it before comparing.",
+        .Required => if route == 85 { "base, head and path are required" } else { "base and head are required" },
+        .NoMergeBase => "fatal: ${query.base}...${query.head}: no merge base",
+        .NotCheckedOut => "Working-tree comparisons require the checked-out branch. Refresh and try again.",
+        .Moved => "The checked-out branch changed during comparison. Refresh and try again.",
+        .Missing(path) => "Path not found in working tree, index, or HEAD: $path",
+        .Nested(path) => "Path is a separate Git repository: $path",
+        .Directory(path) => "Path is a directory of untracked files: $path",
+        .Link => "A symbolic link has no file versions to compare",
+        .Outside => "This file is outside the repository",
+        .TooLarge => "This file is too large to compare",
+        .Changed => "File size changed while reading Git diff",
+        .Budget => {
+            return json(413, r#"{"error":"Git diff exceeds size limit","code":"git_diff_too_large"}"#)
+        },
+        .Read => fallback,
+    }
+    problem(500, message)
+}
+
+priv fn git_range_summaries(req: http.Request, root: str) -> http.Response needs { ocgitrange.Native } {
+    if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+        return problem(415, "Expected application/json")
+    }
+    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+    let items = body.get("shas") ?? .Null
+    let shas: Vec<str> = []
+    if items.is_array() {
+        for i in 0..items.len() {
+            let .Some(item) = items.at_view(i) else { break }
+            let sha = git_range_sha(item)
+            if sha.is_empty() { continue }
+            if sha.len() < 4 { return problem(400, "Invalid commit SHA") }
+            for at in 0..sha.len() {
+                if sha.len() > 64 || std.num.digit_value(sha.byte(at)) >= 16 { return problem(400, "Invalid commit SHA") }
+            }
+            shas.push(sha.clone())
+        }
+    }
+    let result = ocgitrange.commit_summaries(root, shas) catch {
+        e => return git_range_failure(88, e, ocgitrange.Query { base: "", head: "" }),
+    }
+    json(200, move result)
+}
+
+priv fn git_range_read(route: u32, root: str, query: ocgitrange.Query, branch: str) -> str
+    needs { ocgitrange.Native } fails { ocgitrange.Error } {
+    match route {
+        83 => ocgitrange.range_diff(root, query)?,
+        84 => ocgitrange.range_files(root, query)?,
+        85 => ocgitrange.range_versions(root, query)?,
+        _ => "{\"base\":${std.json.encode(ocgitrange.branch_base(root, branch)?)}}",
+    }
+}
+
+priv fn git_range_request(req: http.Request, config: Access) -> http.Response needs { std.sys.Fs, ocgitrange.Native } {
+    let route = req.route_id
+    let raw = std.text.from_utf8_slice(req.query()) ?? return problem(400, "Invalid query")
+    let pairs = request_query(raw) ?? return problem(400, "Invalid query")
+    if pairs.len() > 16 { return problem(400, "Invalid query") }
+    let root = config.root
+    let seen = false
+    for (name, value) in pairs {
+        if name != "directory" && name != "location[directory]" { continue }
+        if name == "directory" && value.is_empty() { continue }
+        if value != root || (name == "directory" && seen) { return problem(403, "Directory not authorized") }
+        if name == "directory" { seen = true }
+    }
+    if !seen { return problem(400, "directory parameter is required") }
+    if directory(root).is_empty() { return problem(403, "Directory not authorized") }
+    if route == 88 { return git_range_summaries(req, root) }
+    if route == 87 { return json(200, if ocgitrange.linked(root) { r#"{"linked":true}"# } else { r#"{"linked":false}"# }) }
+    let branch = git_range_first(pairs, "branch")
+    if route == 86 && branch.is_empty() { return problem(400, "branch parameter is required") }
+    let query = ocgitrange.Query {
+        base: "", head: "",
+        previous: git_range_text(pairs, "previousPath"),
+        worktree: git_range_one(pairs, "includeWorkingTree") == "true",
+    }
+    if route == 83 {
+        query.base = git_range_one(pairs, "base")
+        query.head = git_range_one(pairs, "head")
+        query.path = git_range_one(pairs, "path")
+        query.context = gitdiff_lines(git_range_text(pairs, "context"))
+    } else if route == 84 {
+        query.base = git_range_first(pairs, "base")
+        query.head = git_range_first(pairs, "head")
+    } else {
+        query.base = git_range_text(pairs, "base")
+        query.head = git_range_text(pairs, "head")
+        query.path = git_range_text(pairs, "path")
+    }
+    if route != 86 {
+        if route == 85 && (query.base.is_empty() || query.head.is_empty() || query.path.is_empty()) {
+            return problem(400, "base, head and path parameters are required")
+        }
+        if query.base.is_empty() || query.head.is_empty() { return problem(400, "base and head parameters are required") }
+    }
+    let result = git_range_read(route, root, query, branch) catch {
+        e => return git_range_failure(route, e, query),
+    }
+    json(200, move result)
+}
+
+priv fn git_range_api(req: http.Request, config: Access) -> http.Outcome
+    needs { std.sys.Fs, ocgitrange.Native } {
+    let read = req.method() == http.Method.Get || req.method() == http.Method.Head
+    let post = req.method() == http.Method.Post
+    if (req.route_id == 88 && !post) || (req.route_id != 88 && !read) {
+        return .Reply(problem(404, "Not found"))
+    }
+    .Reply(git_range_request(req, config))
+}

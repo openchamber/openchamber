@@ -1,0 +1,105 @@
+namespace server
+
+priv fn summary_metadata(config: Access, scope: ocknowledge.Scope) -> ocknowledge.Metadata needs { http.Client } {
+    if scope.directory.is_empty() || scope.session.is_empty() { return .Missing }
+    if config.upstream == 0 { return .Failed(.None) }
+    let .Some(reply) = execute(config, "/api/session/${scope.session}", .None) else { return .Failed(.None) }
+    if reply.status == 404 { return .Missing }
+    if reply.status != 200 { return .Failed(.None) }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .Failed(.None)
+    let session = doc.get("data") ?? .Null
+    let location = session.get("location") ?? .Null
+    let nested = field_text(location, "directory")
+    let flat = field_text(session, "directory")
+    if field_text(session, "id") != scope.session || (nested.is_empty() && flat.is_empty()) ||
+        (!nested.is_empty() && nested != scope.directory) || (!flat.is_empty() && flat != scope.directory) {
+        return .Failed(.None)
+    }
+    let metadata = session.get("metadata") ?? std.json.object().finish()
+    .Read { scope: scope.clone(), json: metadata.encode() }
+}
+
+priv fn knowledge_summary(req: http.Request, config: Access, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let raw = std.text.from_utf8_slice(req.query()) ?? return problem(400, "Invalid query")
+    let params = request_query(raw) ?? return problem(400, "Invalid query")
+    let dirs: Vec<str> = []
+    let ids: Vec<str> = []
+    for (key, value) in params {
+        if key == "directory" { dirs.push(ocknowledge.clean(value)) }
+        if key == "sessionId" { ids.push(ocknowledge.clean(value)) }
+    }
+    let dir = if dirs.len() == 1 { dirs[0].clone() } else { "" }
+    let id = if ids.len() == 1 { ids[0].clone() } else { "" }
+    if !dir.is_empty() {
+        if dir != config.root { return problem(403, "Directory not authorized") }
+        if !id.is_empty() && !safe_id(id) { return problem(400, "Invalid session") }
+        if refusal(config, dir, false) is .Some(answer) { return answer }
+    }
+    let root = if dir.is_empty() { "" } else { knowledge_root(config) }
+    let owner = ocknowledge.Scope { runtime: "local:${config.upstream}", project: ocknowledge.project_id(root), directory: dir.clone(), session: id }
+    let metadata = summary_metadata(config, owner)
+    if dir.is_empty() || config.profile.path.is_empty() {
+        let empty = ocknowledge.summary(owner, metadata, ocknowledge.Project { scope: owner.clone() })
+        return json(empty.status.to_u16(), move empty.json)
+    }
+    if !valid_profile(config) { return problem(503, "Private profile unavailable") }
+    if refusal(config, dir, false) is .Some(answer) { return answer }
+    let result = reader.with { mut _state =>
+        ocknowledge.read_summary(owner, metadata, ocknowledge.Sources {
+            profile: config.profile.path.clone(), root: root.clone(), memory_enabled: memory_enabled(config) == .Some(true),
+            now_ms: (std.sys.Clock.wall().ns / 1000000).to_u64(), checkout: true,
+        })
+    }
+    json(result.status.to_u16(), move result.json)
+}
+
+priv fn sync_instructions(config: Access, mut hook: ocknowledge.Switch, target: ocknowledge.Target,
+    pages:std.sync.Shared<std.sync.Mutex<Pages>>,live:() -> bool) -> bool
+    needs { http.Client, std.sys.Fs, std.os.Libc,std.sys.Clock } {
+    let row = queue_target(config,target.session) ?? return false
+    let standing = team_sync(config,row)
+    let tools:Vec<ocknowledge.Entry> = if target.agent_is_json { [] } else { render_guidance(config,row,target.agent,pages) }
+    tools.push(ocknowledge.Entry { key:"openchamber.extensions",value:"" })
+    let path = "/api/experimental/session/${target.session}/instructions/entries"
+    let .Some(reply) = execute(config, path, .None) else { return false }
+    if reply.status != 200 { return false }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return false
+    let .Some(data) = doc.get_view("data") else { return false }
+    if !data.is_array() { return false }
+    let entries: Vec<ocknowledge.Entry> = []
+    for i in 0..data.len() {
+        let .Some(item) = data.at_view(i) else { return false }
+        let key = field_text(item, "key")
+        if key.is_empty() { return false }
+        entries.push(ocknowledge.Entry { key, value: field_text(item, "value") })
+    }
+    let owner = ocknowledge.Scope { runtime: "local:${config.upstream}", project: config.root.clone(),
+        directory: config.root.clone(), session: target.session.clone() }
+    let intended = ocknowledge.Knowledge {
+        scope: owner.clone(), agent: target.agent.clone(), agent_is_json: target.agent_is_json,
+        tools: .Available, entries: tools,
+    }
+    let held = ocknowledge.Current { scope: owner.clone(), entries }
+    let writes = hook.writes(owner, intended, .Some(move held)) ?? return false
+    for op in writes {
+        if !live() || refusal(config, config.root, false).is_some() { return false }
+        let request = match op {
+            .Put(entry) => knowledge_put(config,"$path/${entry.key}",entry.value),
+            .Remove(key) => signed_request(config,"$path/$key",.None,true),
+        }
+        let response = opencode_execute(request ?? return false) ?? return false
+        if response.status < 200 || response.status >= 300 { return false }
+    }
+    standing
+}
+
+priv fn knowledge(id: str, config: Access, body: str, header: str,pages:std.sync.Shared<std.sync.Mutex<Pages>>,live:() -> bool) -> bool needs { http.Client, std.sys.Fs, std.os.Libc,std.sys.Clock } {
+    let hook = ocknowledge.begin(id, header, .Some(body.clone())) ?? return false
+    if hook.target() is .Some(target) {
+        if target.directory != config.root || target.session != id { return false }
+        let ok = sync_instructions(config, mut hook, target,pages,live)
+        hook.complete(ok)
+    }
+    hook.forward()
+}

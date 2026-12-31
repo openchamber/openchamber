@@ -1,0 +1,193 @@
+namespace core.prompt
+
+priv const PROMPT_FD: i32 = 8
+
+/// Serve prompt, current-turn and interrupt requests on fd 8 for the life of
+/// the enclosing scope.
+pub fn serve_submit(env: u64, sessions: u64, launch: u64) -> u64
+    needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let host = host_new(env, sessions, launch)?
+    core.napi.js_set(env, host, "book", core.napi.js_text(env, "")?)?
+    let reader = effect(env, host, "acquireRelease",
+        [promise(env, host, "submit.watch", host)?, later(env, "submit.release", host, 1)?])?
+    effect(env, host, "scoped", [then(env, host, reader, "submit.open", host)?])?
+}
+
+/// One write per reply. False retires the channel, an unexpected failure
+/// ends it as a defect.
+priv fn submit_reply(env: u64, response: str) -> bool needs { core.napi.Napi, core.wire.PromptPacket } fails { core.napi.Thrown } {
+    let failure = ""
+    let written = write(PROMPT_FD, std.bytes.of_str(response)) catch { std.os.Errno { code } => {
+        failure = if code == std.os.EPIPE { "EPIPE" } else if code == std.os.ECONNRESET { "ECONNRESET" } else { "errno $code" }
+        -1
+    } }
+    let status = core.wire.prompt_ack(response.len(), written, std.bytes.of_str(failure))
+    if status < 0 { core.napi.js_raise(env, "Error", "Cannot answer prompt channel: $failure")? }
+    status == 1
+}
+
+priv fn submit_run(env: u64, step: str, state: u64, value: u64) -> u64
+    needs { core.napi.Napi, core.wire.Wake, core.wire.PromptPacket, Callbacks, std.os.Libc } fails { core.napi.Thrown } {
+    match step {
+        "submit.watch" => reader_open(env, PROMPT_FD, "Cannot watch prompt channel")?,
+        "submit.release" => sync(env, state, "submit.stop", value)?,
+        "submit.stop" => {
+            reader_stop(env, state, true)?
+            core.napi.js_undefined(env)
+        },
+        "submit.open" => {
+            core.napi.js_set(env, state, "reader", value)?
+            let bus = core.napi.js_get(env, core.napi.js_import(env, "./node_modules/@opencode/core/dist/bus.js")?, "Bus")?
+            then(env, state, core.napi.js_get(env, bus, "Service")?, "submit.bus", state)?
+        },
+        "submit.bus" => {
+            core.napi.js_set(env, state, "bus", value)?
+            let database = core.napi.js_get(env, core.napi.js_import(env, "./node_modules/@opencode/core/dist/database/database.js")?, "Database")?
+            then(env, state, core.napi.js_get(env, database, "Service")?, "submit.database", state)?
+        },
+        "submit.database" => {
+            copy(env, value, "db", state, "db")?
+            let listen = later(env, "submit.event", state, 1)?
+            then(env, state, core.napi.js_method(env, core.napi.js_get(env, state, "bus")?, "listen", [listen])?, "submit.listening", state)?
+        },
+        "submit.listening" => {
+            core.napi.js_set(env, state, "unsubscribe", value)?
+            let finalizer = effect(env, state, "addFinalizer", [later(env, "submit.unsubscribe", state, 0)?])?
+            then(env, state, finalizer, "submit.loop", state)?
+        },
+        "submit.unsubscribe" => core.napi.js_get(env, state, "unsubscribe")?,
+        "submit.event" => {
+            let seen = child(env, state)?
+            core.napi.js_set(env, seen, "event", value)?
+            sync(env, state, "submit.observe", seen)?
+        },
+        "submit.observe" => submit_observe(env, state)?,
+        "submit.loop" => then(env, state, promise(env, state, "submit.ready", state)?, "submit.packet", state)?,
+        "submit.ready" => reader_ready(env, core.napi.js_get(env, state, "reader")?)?,
+        "submit.packet" => submit_packet(env, state, value)?,
+        "submit.refuse" => succeed(env, state, core.napi.js_null(env))?,
+        "submit.reply" => {
+            if !submit_reply(env, stringify(env, value)?)? { return finished(env, state)? }
+            submit_run(env, "submit.loop", state, value)?
+        },
+        _ => submit_request(env, step, state, value)?,
+    }
+}
+
+// Only a turn boundary changes the book. Every other event, such as a
+// streamed delta, ends at its name.
+priv fn submit_observe(env: u64, state: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let event = core.napi.js_get(env, state, "event")?
+    let name = core.napi.js_get(env, event, "type")?
+    if core.napi.js_type(env, name)? != .Text || !core.wire.lifecycle(core.napi.js_str(env, name)?) {
+        return core.napi.js_undefined(env)
+    }
+    let facts = facts_new(env, "event")?
+    core.napi.js_set(env, facts, "name", name)?
+    let durable = core.napi.js_get(env, event, "durable")?
+    let data = core.napi.js_get(env, event, "data")?
+    copy(env, durable, "aggregateID", facts, "aggregate")?
+    copy(env, durable, "seq", facts, "seq")?
+    copy(env, data, "sessionID", facts, "sessionID")?
+    copy(env, data, "inboxID", facts, "id")?
+    let _ = submit_step(env, core.napi.js_get(env, state, "host")?, facts)?
+    core.napi.js_undefined(env)
+}
+
+priv fn submit_packet(env: u64, host: u64, ready: u64) -> u64
+    needs { core.napi.Napi, core.wire.PromptPacket, Callbacks } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(env, ready)? { return finished(env, host)? }
+    let room = core.wire.PROMPT_LIMIT + 1
+    let packet = std.bytes.Bytes.zeroed(room)
+    let size = core.wire.prompt_receive(mut packet.slice_mut(0, room))
+    if size == 0 { return finished(env, host)? }
+    let state = child(env, host)?
+    core.napi.js_set(env, state, "request", parse_packet(env, packet.view_of(), size)?)?
+    let answer = recover(env, host, suspend(env, host, "submit.begin", state)?, "submit.refuse")?
+    then(env, host, answer, "submit.reply", host)?
+}
+
+priv fn facts_new(env: u64, step: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let facts = core.napi.js_object(env)?
+    core.napi.js_set(env, facts, "step", core.napi.js_text(env, step)?)?
+    facts
+}
+
+// The book is opaque text owned by one live Core. A step runs without
+// yielding, so Bus callbacks can safely interleave with Effect yields.
+priv fn submit_step(env: u64, host: u64, facts: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = stringify(env, facts)?
+    let book = core.napi.js_str(env, core.napi.js_get(env, host, "book")?)?
+    let room = 4 * (book.len() + input.len()) + 4096
+    let out = std.bytes.Bytes.zeroed(room)
+    let size = core.wire.submit(std.bytes.of_str(book), std.bytes.of_str(input), mut out.slice_mut(0, room))
+    if size < 0 { core.napi.js_raise(env, "Error", "Invalid submit transition")? }
+    let answer = std.text.from_utf8_lossy(out.view_of()[0..size.to_u64()])
+    let split = answer.find("\n") catch { NotFound {} => answer.len() }
+    if split == answer.len() { return "" }
+    core.napi.js_set(env, host, "book", core.napi.js_text(env, answer[split + 1..answer.len()].clone())?)?
+    answer[0..split].clone()
+}
+
+priv fn answered(env: u64, host: u64, command: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    succeed(env, host, parse(env, command)?)?
+}
+
+priv fn submit_request(env: u64, step: str, state: u64, value: u64) -> u64
+    needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let host = core.napi.js_get(env, state, "host")?
+    let request = core.napi.js_get(env, state, "request")?
+    let body = core.napi.js_get(env, request, "body")?
+    let session = core.napi.js_get(env, body, "sessionID")?
+    let sessions = core.napi.js_get(env, host, "sessions")?
+    match step {
+        "submit.begin" => {
+            if core.napi.js_is(env, core.napi.js_get(env, body, "kind")?, "Workflow")? {
+                return workflow(env, "workflow.begin", state, value)?
+            }
+            let facts = facts_new(env, "begin")?
+            copy(env, host, "launch", facts, "launch")?
+            for key in ["instance", "generation", "directory"] { copy(env, request, key, facts, key)? }
+            for key in ["kind", "sessionID"] { copy(env, body, key, facts, key)? }
+            let command = submit_step(env, host, facts)?
+            if command == "exchange" { return exchange_native(env, host, PROMPT_FD, request, true)? }
+            if command != "active" { return answered(env, host, command)? }
+            let check = core.napi.js_object(env)?
+            core.napi.js_set(env, check, "kind", core.napi.js_text(env, "Active")?)?
+            core.napi.js_set(env, check, "sessionID", session)?
+            let patch = core.napi.js_object(env)?
+            core.napi.js_set(env, patch, "body", check)?
+            let query = core.napi.js_method(env, core.napi.js_global(env, "Object")?, "assign",
+                [core.napi.js_object(env)?, request, patch])?
+            then(env, host, exchange_native(env, host, PROMPT_FD, query, true)?, "submit.checked", state)?
+        },
+        "submit.checked" => {
+            let facts = facts_new(env, "active")?
+            for key in ["kind", "sessionID", "id", "seq", "resume"] { copy(env, body, key, facts, key)? }
+            copy(env, value, "sessionID", facts, "active")?
+            let command = submit_step(env, host, facts)?
+            if command != "transaction" { return answered(env, host, command)? }
+            let db = core.napi.js_get(env, host, "db")?
+            let locked = core.napi.js_method(env, db, "transaction", [later(env, "submit.transaction", state, 1)?])?
+            then(env, host, locked, "submit.finish", state)?
+        },
+        "submit.transaction" => then(env, host, core.napi.js_get(env, sessions, "active")?, "submit.locked", state)?,
+        "submit.locked" => {
+            let facts = facts_new(env, "locked")?
+            core.napi.js_set(env, facts, "sessionID", session)?
+            core.napi.js_set(env, facts, "busy", core.napi.js_method(env, value, "has", [session])?)?
+            let command = submit_step(env, host, facts)?
+            if command != "interrupt" { return answered(env, host, command)? }
+            let options = core.napi.js_object(env)?
+            copy(env, body, "resume", options, "resume")?
+            core.napi.js_method(env, sessions, "interrupt", [session, options])?
+        },
+        "submit.finish" => {
+            let facts = facts_new(env, "finish")?
+            core.napi.js_set(env, facts, "sessionID", session)?
+            core.napi.js_set(env, facts, "done", value)?
+            answered(env, host, submit_step(env, host, facts)?)?
+        },
+        _ => unknown(env, step)?,
+    }
+}

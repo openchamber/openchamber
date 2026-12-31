@@ -1,0 +1,10 @@
+namespace ocwait
+
+// Keep WAIT's quota, token and message checks active after EXT takes ownership.
+pub fn Journal.with_guests(j: Journal, envelope: str) -> Option<Journal> {
+    let next = j.clone()
+    if next.revision >= 9007199254740990 { return .None }
+    next.revision += 1
+    next.guests = envelope.clone()
+    Journal.decode(next.project,next.encode())
+}

@@ -1,0 +1,188 @@
+namespace core
+
+priv fn usage_stats_tokens(c: Call, v: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    let cache = usage_field(c, v, "cache")?
+    for key in usage_fields() {
+        let n = match key {
+            "cacheRead" => usage_n(c, cache, "read")?,
+            "cacheWrite" => usage_n(c, cache, "write")?,
+            _ => usage_n(c, v, key)?,
+        }
+        c.set(out, key, c.number(usage_positive(n))?)?
+    }
+    out
+}
+
+priv fn usage_stats(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { usage_stats_tokens(c, c.arg(0))? }
+
+priv fn usage_model(c: Call, v: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "providerID", c.get(v, "providerID")?)?
+    c.set(out, "modelID", c.get(v, "id")?)?
+    let variant = c.get(v, "variant")?
+    c.set(out, "variant", if usage_none(c, variant)? { c.null() } else { variant })?
+    out
+}
+
+priv fn usage_entry(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.arg(0)
+    let msg = c.arg(1)
+    let kind = c.text(c.get(msg, "type")?)?
+    let log = core.napi.js_truthy(c.env, c.arg(2))?
+    let data = if log { c.get(msg, "data")? } else { msg }
+    let clock = c.get(msg, "time")?
+    let at = if log { c.get(msg, "created")? } else { c.get(clock, "created")? }
+    let entry = c.object()?
+    c.set(entry, "type", c.string(if log { "compaction" } else if kind == "user" { "prompt" } else { "step" })?)?
+    c.set(entry, "time", at)?
+    c.set(entry, "settledAt", at)?
+    c.set(entry, "model", c.null())?
+    let tokens = c.arg(4)
+    let cost = 0.0
+    if log {
+        if kind == "session.created" {
+            let owners = c.object()?
+            c.set(owners, "since", at)?
+            c.set(owners, "projectIDs", core.napi.js_list(c.env, [c.get(data, "projectID")?])?)?
+            c.set(out, "owners", owners)?
+            return c.undefined()
+        }
+        if kind == "session.moved" {
+            let owners = c.get(out, "owners")?
+            if !usage_none(c, owners)? { let _ = c.method(c.get(owners, "projectIDs")?, "push", [c.get(data, "projectID")?])? }
+            return c.undefined()
+        }
+        if kind != "session.usage.recorded" || !core.napi.js_is(c.env, c.get(data, "source")?, "compaction")? { return c.undefined() }
+        tokens = usage_stats_tokens(c, c.get(data, "tokens")?)?
+        cost = usage_positive(usage_n(c, data, "cost")?)
+    } else {
+        if !core.napi.js_truthy(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [at])?)? || core.napi.js_f64(c.env, at)? < core.napi.js_f64(c.env, c.arg(3))? { return c.undefined() }
+        if kind == "assistant" {
+            let completed = c.get(clock, "completed")?
+            if !usage_none(c, completed)? { c.set(entry, "settledAt", completed)? }
+            let model = usage_model(c, c.get(msg, "model")?)?
+            if core.napi.js_truthy(c.env, c.get(model, "providerID")?)? && core.napi.js_truthy(c.env, c.get(model, "modelID")?)? {
+                if !core.napi.js_truthy(c.env, c.get(model, "variant")?)? { c.set(model, "variant", c.null())? }
+                c.set(entry, "model", model)?
+            }
+            if !usage_none(c, c.get(msg, "tokens")?)? { tokens = usage_stats_tokens(c, c.get(msg, "tokens")?)? }
+            cost = usage_positive(usage_n(c, msg, "cost")?)
+        } else if kind != "user" { return c.undefined() }
+    }
+    c.set(entry, "tokens", tokens)?
+    c.set(entry, "cost", c.number(cost)?)?
+    let _ = c.method(c.get(out, "entries")?, "push", [entry])?
+    c.undefined()
+}
+
+priv fn usage_date(c: Call, time: u64, zone: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.text(c.call(c.arg(6), c.undefined(), [time, zone])?)?
+}
+
+priv fn usage_days(c: Call, bounds: u64, recorded: bool) -> Map<str, u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let zone = c.get(c.arg(0), "timeZone")?
+    let usage = c.arg(4)
+    let sub = core.napi.js_truthy(c.env, c.get(usage, "isSubagent")?)?
+    let source = c.get(c.get(c.arg(0), "projects")?, c.text(c.arg(2))?)?
+    let past = -1.0e300
+    let cursor = usage_num(c, usage_field(c, source, "cursor")?, past)?
+    let read = if cursor == past { c.undefined() } else { usage_field(c, source, "read")? }
+    let from = usage_num(c, c.get(bounds, "from")?, past)?
+    let through = usage_num(c, c.get(bounds, "through")?, past)?
+    let at = core.napi.js_f64(c.env, c.arg(5))?
+    let until = if recorded { std.num.max(through, std.num.max(cursor, usage_num(c, usage_field(c, read, "to")?, past)?)) } else { at }
+    let days: Map<str, u64> = Map.new()
+    for entry in usage_items(c, c.get(usage, "entries")?)? {
+        let time = usage_n(c, entry, "time")?
+        if time < from || time >= until { continue }
+        let key = usage_date(c, c.get(entry, "time")?, zone)?
+        let end = usage_n(c, entry, "settledAt")?
+        let settled = end <= at
+        if recorded {
+            settled = end <= through
+            if !settled && time < cursor {
+                let span = c.call(c.arg(7), c.undefined(), [c.string(key)?, zone])?
+                settled = end < usage_n(c, span, "to")? + 3600000.0
+            } else if !settled {
+                settled = end <= usage_num(c, usage_field(c, usage_field(c, read, "answeredAt")?, key)?, past)?
+            }
+        }
+        let day = c.object()?
+        let kind = c.text(c.get(entry, "type")?)?
+        let steps = c.number(if kind == "step" { 1.0 } else { 0.0 })?
+        c.set(day, "steps", steps)?
+        if kind == "prompt" && !sub { c.set(day, "prompts", c.number(1.0)?)? }
+        let model = c.get(entry, "model")?
+        let part = usage_copy(c, model)?
+        if settled {
+            c.set(part, "tokens", c.get(entry, "tokens")?)?
+            c.set(part, "cost", c.get(entry, "cost")?)?
+        } else {
+            c.set(part, "tokens", usage_stats_tokens(c, c.undefined())?)?
+            c.set(part, "cost", c.number(0.0)?)?
+        }
+        if usage_none(c, model)? {
+            c.set(day, "models", core.napi.js_list(c.env, [])?)?
+            c.set(day, "unattributed", part)?
+        } else {
+            c.set(part, "steps", steps)?
+            c.set(day, "models", core.napi.js_list(c.env, [part])?)?
+        }
+        let next = usage_merge(c, .Add, days.lookup(key) ?? c.undefined(), day, c.undefined())?
+        if kind != "compaction" { c.set(next, if sub { "subagents" } else { "sessions" }, c.number(1.0)?)? }
+        days.insert(key, next)
+    }
+    days
+}
+
+priv fn usage_transfer(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = c.arg(0)
+    let id = c.text(c.arg(1))?
+    let from = c.text(c.arg(2))?
+    let to = c.text(c.arg(3))?
+    let ranges = usage_copy(c, c.get(data, "sessionBounds")?)?
+    let bounds = usage_copy(c, c.get(ranges, id)?)?
+    let owners = c.get(c.arg(4), "owners")?
+    if !usage_none(c, c.get(bounds, "from")?)? && !usage_none(c, owners)? {
+        let ids = usage_items(c, c.get(owners, "projectIDs")?)?
+        if ids.len() > 1 && c.text(ids[ids.len() - 1])? == to { let _ = ids.pop() ?? c.undefined() }
+        let all_from = true
+        for item in ids { if c.text(item)? != from { all_from = false } }
+        if all_from { c.set(bounds, "from", c.number(std.num.min(usage_n(c, bounds, "from")?, usage_n(c, owners, "since")?))?)? }
+    }
+    let days = c.get(data, "days")?
+    let bases = c.get(data, "baselines")?
+    let source = c.get(bases, from)?
+    let previous = usage_days(c, bounds, true)?
+    for key in previous.keys_view() {
+        let recorded = previous.lookup(key) ?? c.undefined()
+        let base = usage_field(c, source, key)?
+        if !usage_none(c, base)? { c.set(source, key, usage_merge(c, .Remove, base, recorded, c.undefined())?)? }
+        let day = c.get(days, key)?
+        let kept = usage_field(c, day, from)?
+        if usage_none(c, kept)? { continue }
+        let next = usage_merge(c, .Remove, kept, recorded, c.undefined())?
+        if usage_present(c, next)? { c.set(day, from, next)? } else { usage_delete(c, day, from)? }
+        if usage_keys(c, day)?.is_empty() { usage_delete(c, days, key)? }
+    }
+    let current = usage_days(c, bounds, false)?
+    let cursor = usage_field(c, c.get(c.get(data, "projects")?, to)?, "cursor")?
+    let open = if usage_none(c, cursor)? { "" } else { usage_date(c, cursor, c.get(data, "timeZone")?)? }
+    for key in current.keys_view() {
+        let item = current.lookup(key) ?? c.undefined()
+        let day = usage_bucket(c, days, key)?
+        c.set(day, to, usage_merge(c, .Add, c.get(day, to)?, item, c.undefined())?)?
+        if key >= open {
+            let target = usage_bucket(c, bases, to)?
+            c.set(target, key, usage_merge(c, .Add, c.get(target, key)?, item, c.undefined())?)?
+        }
+    }
+    let projects = usage_copy(c, c.get(data, "sessionProjects")?)?
+    c.set(projects, id, c.arg(3))?
+    c.set(data, "sessionProjects", projects)?
+    c.set(bounds, "through", c.arg(5))?
+    c.set(ranges, id, bounds)?
+    c.set(data, "sessionBounds", ranges)?
+    c.undefined()
+}

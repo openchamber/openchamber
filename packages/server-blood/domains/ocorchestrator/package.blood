@@ -1,0 +1,8 @@
+Package {
+    name: "ocorchestrator"
+    deps: [Dep { name: "ocdirlock", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["ocorch_*", "sqlite3_*"]
+        common: Link { c_sources: ["sqlite.c"], libs: ["sqlite3", "icuuc"] }
+    }
+}

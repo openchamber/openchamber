@@ -1,0 +1,412 @@
+namespace server
+
+priv fn schedule_task(view: ScheduleView, id: str) -> Option<std.json.Value> {
+    let rows = view.base.project.config.get("scheduledTasks") ?? return .None
+    for i in 0..rows.len() {
+        let task = rows.at_view(i)?
+        if field_text(task,"id") == id { return .Some(task.to_owned()) }
+    }
+    .None
+}
+
+priv fn schedule_model(exec: std.json.Value) -> Option<str> {
+    let provider = field_text(exec,"providerID")
+    let model = field_text(exec,"modelID")
+    if provider.is_empty() || provider.contains("/") || model.is_empty() || queue_flag(exec,"useDefaults") ||
+        queue_flag(exec,"goalEnabled") || queue_flag(exec,"permissionAutoAccept") ||
+        field_text(exec,"prompt").trim().starts_with("/") { return .None }
+    .Some("$provider/$model")
+}
+
+// OpenCode reports "default" for a session whose model has no variant.
+priv fn session_variant(row: std.json.Value) -> str {
+    let variant = field_text(row,"variant")
+    if variant == "default" { "" } else { variant }
+}
+
+priv fn schedule_target_view(config: Access, permit: Permission, id: str) -> Option<ScheduleView>
+    needs { ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let view = schedule_view(config, permit, .Human, [])?
+    let task = schedule_task(view,id)?
+    if field_text(task,"targetSessionId") != permit.target.session ||
+        schedule_model(queue_value(task,"execution"))? != permit.target.model { return .None }
+    view.context.targets.push(ocschedule.Target { id: permit.target.session.clone(), project: permit.target.project.clone(),
+        directory: config.root.clone(), archived: false })
+    .Some(move view)
+}
+
+priv fn schedule_receipt(mut candidate: ocschedule.Project, view: ScheduleView, run: QueueRun, status: str) -> ocdispatch.Reply {
+    schedule_settled(mut candidate,view.scope,run,status)
+}
+
+priv fn schedule_settled(mut candidate: ocschedule.Project, scope: ocschedule.Scope, run: QueueRun, status: str) -> ocdispatch.Reply {
+    candidate.settle(scope,run.key,run.run_id,run.due,ocdispatch.Reply { status: 200,
+        json: "{\"status\":\"$status\",\"sessionId\":${std.json.encode(run.session)}}" }).reply
+}
+
+priv fn schedule_claims(project: ocschedule.Project, id: str, run: str) -> bool {
+    let claim = queue_value(queue_value(project.config,"nativeScheduleClaims"),id)
+    !run.is_empty() && field_text(claim,"run") == run
+}
+
+// A 500 can mean that the claim was saved and another program then saved the
+// project with it. Nobody else knows about this run, so it has to go on.
+priv fn schedule_saved(source: ocprojectstore.Source, scope: ocschedule.Scope, status: u16, id: str, run: str) -> bool
+    needs { std.os.Libc } {
+    if status != 500 { return status == 200 }
+    let .Ok(now) = ocprojectstore.load(source,scope) else { return false }
+    schedule_claims(now.project,id,run)
+}
+
+// Another program can put back a project from before this run. Its message was
+// not sent and nothing would send it any more, but it would keep the task
+// busy. A send with an unknown outcome is left alone. A missing file reads as
+// an empty project and can come back with its claims, so callers skip it.
+priv fn schedule_unclaim(mut q: QueueOwner, config: Access, project: ocschedule.Project, run: QueueRun) -> bool
+    needs { std.sys.Fs, std.os.Libc } {
+    run.key.project == project.id && !schedule_claims(project,run.key.id,run.run_id) && queue_matches(q,run) && !queue_uncertain(q,run) &&
+        queue_cancel_run(mut q,config,run)
+}
+
+// Another program can put back a project from before a finished timer run. Its
+// slot is over, and so is one that passed before this host started or that is not
+// in the schedule. The armed slot takes its place. The caller saves the project together
+// with the run. Nothing changes otherwise.
+priv fn schedule_older(host: OwnedHost, mut project: ocschedule.Project, scope: ocschedule.Scope, context: ocschedule.Context,
+    alarm: ocschedule.Alarm) {
+    let stored = project.stored_slot(alarm.key.id)
+    if stored == 0 || stored == alarm.due || !project.moved_slot(alarm.key.id) && (stored > alarm.due || stored > host.boot &&
+        !host.queue.with_mutex({ mut q => queue_slot_used(q,alarm.key,stored,scope.access.now) })) { return }
+    let _ = project.skip_slot(scope,context,alarm.key.id,stored,alarm.due)
+}
+
+// The same for the supervised host. Its alarm was just checked against this
+// project, so any earlier slot in it is over, and so is one not in the schedule.
+priv fn schedule_follow(mut project: ocschedule.Project, scope: ocschedule.Scope, context: ocschedule.Context, alarm: ocschedule.Alarm) {
+    let stored = project.stored_slot(alarm.key.id)
+    if stored == 0 || stored == alarm.due || stored > alarm.due && !project.moved_slot(alarm.key.id) { return }
+    let _ = project.skip_slot(scope,context,alarm.key.id,stored,alarm.due)
+}
+
+// Messages of timer runs that wait and were never sent. The project decides
+// whether their claim is gone.
+priv fn schedule_waiting(host: OwnedHost) -> Vec<ocschedule.Waiting> {
+    host.queue.with_mutex { mut q =>
+        let found: Vec<ocschedule.Waiting> = []
+        for run in queue_runs(q) {
+            if run.due is .Some(due) && !queue_uncertain(q,run) {
+                found.push(ocschedule.Waiting { id: run.key.id.clone(), target: run.session.clone(), due })
+            }
+        }
+        found
+    }
+}
+
+// The slot of this alarm is over, but an older project came back with it. Give
+// it up and arm the next one. None when the slot may start. The caller has just
+// checked the grant.
+priv fn schedule_over(config: Access, mut host: OwnedHost, view: ScheduleView, alarm: ocschedule.Alarm) -> Option<http.Response>
+    needs { ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    if !host.queue.with_mutex({ mut q => queue_slot_used(q,alarm.key,alarm.due,view.scope.access.now) }) { return .None }
+    let next = view.base.project.clone()
+    // The project can hold an even older slot than the one that is over.
+    let stored = next.stored_slot(alarm.key.id)
+    let over = if stored > 0 && stored < alarm.due || next.moved_slot(alarm.key.id) { stored } else { alarm.due }
+    if !next.skip_slot(view.scope,view.context,alarm.key.id,over) { return .Some(problem(409,"Stale timer")) }
+    let saved = schedule_commit(config,view,view.base,next,.None)
+    if saved.status == 200 && next.alarms_ahead(view.scope,view.context,host.boot) is .Ok(alarms) { host.alarms = move alarms }
+    .Some(json(saved.status,saved.json.clone()))
+}
+
+// The run has its claim and its message. Save the "queued" state on top of
+// what other programs save meanwhile. 200 also when every attempt met another
+// save: the claim stands, so a later pass saves the state and sends the run.
+// `later` tells the caller to arrange that pass.
+priv fn schedule_queued(mut q: QueueOwner, config: Access, view: ScheduleView, run: QueueRun, mut later: bool) -> ocdispatch.Reply
+    needs { ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    later = true
+    let answer: Option<ocdispatch.Reply> = .None
+    for _ in 0..3 {
+        let .Ok(base) = ocprojectstore.load(view.source,view.scope) else { break }
+        if !base.has_revision() { break }
+        if !schedule_claims(base.project,run.key.id,run.run_id) {
+            if schedule_unclaim(mut q,config,base.project,run) { later = false }
+            return dispatch_failure(409,"Project changed")
+        }
+        let next = base.project.clone()
+        let receipt = schedule_receipt(mut next,view,run,"queued")
+        if receipt.status != 200 { break }
+        answer = .Some(receipt.clone())
+        if schedule_commit(config,view,base,next,.None).status == 200 { later = false; break }
+    }
+    answer ?? dispatch_failure(503,"Project unavailable")
+}
+
+// A running claim is the write-ahead record. Only this phase may append
+// a missing row. A queued claim needs a positive delivery receipt to finish.
+priv fn schedule_intent(mut project: ocschedule.Project, run: QueueRun) {
+    let rows = std.json.object()
+    let binding = std.json.object()
+    binding.push("queueV1",.Str(std.json.encode(run)))
+    rows.push(run.key.id,binding.finish())
+    let patch = std.json.object()
+    patch.push("nativeScheduleClaims",rows.finish())
+    project.config = lead_merge(project.config,patch.finish())
+}
+
+priv fn schedule_bound(view: ScheduleView, run: QueueRun) -> bool {
+    let task = schedule_task(view,run.key.id) ?? return false
+    let claim = queue_value(queue_value(view.base.project.config,"nativeScheduleClaims"),run.key.id)
+    schedule_claim_bound(view.source.id,task,claim,run)
+}
+
+priv fn schedule_claim_bound(project:str, task:std.json.Value, claim:std.json.Value, run:QueueRun, defaults:bool = false) -> bool {
+    if run.session.is_empty() || run.session != field_text(task,"targetSessionId") ||
+        run.key.project != project || run.run_id != field_text(claim,"run") ||
+        run.session != field_text(claim,"target") || run.due != queue_value(claim,"due").as_u64() ||
+        run.item_id != "scheduled_${run.run_id}" || run.message_id != "msg_${run.run_id}z" ||
+        !queue_message(run.message_id) || field_text(claim,"queueV1") != std.json.encode(run) { return false }
+    let payload = std.json.Value.parse(run.payload) ?? return false
+    let selection = queue_value(payload,"sendConfig")
+    let exec = queue_value(task,"execution")
+    let text = "Scheduled task \"${field_text(task,"name")}\":\n\n${field_text(exec,"prompt")}"
+    answer_unique(payload) && field_text(payload,"text") == text && (defaults || schedule_model(exec).is_some()) &&
+        schedule_model(exec) == schedule_model(selection) && field_text(exec,"agent") == field_text(selection,"agent") &&
+        field_text(exec,"variant") == field_text(selection,"variant")
+}
+
+priv fn schedule_reconcile(config: Access, mut host: OwnedHost)
+    needs { ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    if !host.schedule_ready || !host.reconcile_runs { return }
+    let read = owned_admit(config,"schedule.list") ?? return
+    let snapshot = schedule_view(config,read,.Human,[]) ?? return
+    if !snapshot.base.has_revision() { return }
+    host.queue.with_mutex { mut q =>
+        for run in queue_runs(q) { let _ = schedule_unclaim(mut q,config,snapshot.base.project,run) }
+    }
+    let .Object { keys, values } = queue_value(snapshot.base.project.config,"nativeScheduleClaims") else {
+        host.reconcile_runs = false
+        return
+    }
+    host.reconcile_runs = false
+    for i in 0..keys.len() {
+        let claim = values.get(i)
+        let raw = field_text(claim,"queueV1")
+        let run = std.json.decode<QueueRun>(raw) ?? continue
+        if run.key.id != keys.get(i) || !schedule_bound(snapshot,run) { continue }
+        let task = schedule_task(snapshot,run.key.id) ?? continue
+        let session = field_text(task,"targetSessionId")
+        let status = field_text(queue_value(task,"state"),"lastStatus")
+        let running = status == "running"
+        let model = schedule_model(queue_value(task,"execution")) ?? continue
+        let needed = host.queue.with_mutex { mut q =>
+            queue_ready(q,config) && (running || (status == "queued" && queue_delivered(q,run)))
+        }
+        if !needed { continue }
+        let delivery = owned_admit(config,"schedule.deliver",session,model) ?? continue
+        let permit = if running { owned_admit(config,"schedule.run",session,model) ?? continue } else { delivery.clone() }
+        let view = schedule_target_view(config,permit,run.key.id) ?? continue
+        let original = queue_value(view.base.project.config,"nativeScheduleClaims")
+        if queue_value(original,run.key.id) != claim || !schedule_bound(view,run) { continue }
+        let next = view.base.project.clone()
+        if schedule_receipt(mut next,view,run,if running { "queued" } else { "sent" }).status != 200 { continue }
+        defer ochandoff.finish()
+        if !owned_current(config,permit) { continue }
+        if running && !host.queue.with_mutex({ mut q =>
+            if !queue_ready(q,config) || queue_doubted(q,run) { return false }
+            // Another save can bring back "running" during or after the send.
+            // Only the state is saved then. The send is never repeated.
+            if queue_delivered(q,run) { host.reconcile_runs = true; return true }
+            if queue_matches(q,run) { return true }
+            queue_enqueue_run(mut q,config,run,machine_time())
+        }) { continue }
+        let receipt = schedule_commit(config,view,view.base,next,.None)
+        if receipt.status != 200 { host.reconcile_runs = true }
+    }
+}
+
+priv fn schedule_start(config: Access, writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, project: str, id: str,
+    alarm: Option<ocschedule.Alarm>, current: () -> bool) -> http.Response
+    needs { ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    let denied = problem(403,"Access denied")
+    let approved: Option<Permission> = writer.with_mutex { mut host =>
+        if !current() || !host.schedule_ready || owned_project(config) != .Some(project.clone()) { return Option<Permission>.None }
+        let read = owned_admit(config,"schedule.list") ?? return .None
+        let view = schedule_view(config,read,.Human,[]) ?? return .None
+        let task = schedule_task(view,id) ?? return .None
+        let session = field_text(task,"targetSessionId")
+        let model = schedule_model(queue_value(task,"execution")) ?? return .None
+        if !safe_id(id) && alarm.is_none() { return .None }
+        if !session.is_empty() {
+            let _ = owned_admit(config,"schedule.deliver",session,model) ?? return .None
+        }
+        owned_admit(config,"schedule.run",session,model)
+    }
+    let .Some(permit) = approved else { return denied }
+    let session = permit.target.session
+    if session.is_empty() {
+        return writer.with_mutex { mut host =>
+            if !current() { return problem(403,"Access denied") }
+            schedule_create(config,mut host,permit,id,alarm)
+        }
+    }
+    let get = owned_request(config,permit,"/api/session/$session",.None) ?? return denied
+    let row = owned_membership(config,permit,get) ?? return denied
+    if row.archived { return denied }
+    writer.with_mutex { mut host =>
+        if !current() { return problem(403,"Access denied") }
+        let view = schedule_target_view(config,permit,id) ?? return problem(403,"Access denied")
+        view.context.armed = host.alarms.clone()
+        let nonce = std.enc.hex_str(std.sys.Random.bytes(16) ?? return problem(503,"Missing run identity"))
+        view.context.run_id = nonce.clone()
+        let candidate = view.base.project.clone()
+        if alarm is .Some(a) { schedule_older(host,mut candidate,view.scope,view.context,a) }
+        let step = if alarm is .Some(a) { candidate.tick(view.scope,view.context,a) }
+            else { candidate.apply(view.scope,view.context,"run",id,.Null) }
+        let .Run { key, due, payload, run_id, .. } = step.effect else { return json(step.reply.status,step.reply.json.clone()) }
+        let run = QueueRun { key: key.clone(), due, payload: payload.clone(), run_id: run_id.clone(),
+            item_id: "scheduled_$nonce", message_id: "msg_${nonce}z", session: session.clone() }
+        schedule_intent(mut candidate,run)
+        defer ochandoff.finish()
+        if !owned_current(config,permit) { return problem(403,"Access denied") }
+        if alarm is .Some(a) { if schedule_over(config,mut host,view,a) is .Some(reply) { return reply } }
+        host.queue.with_mutex { mut q =>
+            if !queue_ready(q,config) { return problem(503,"Queue unavailable") }
+            for existing in queue_runs(q) {
+                if existing.key.project == project && existing.key.id == id { return problem(409,"Task already queued") }
+            }
+            let saved = schedule_commit(config,view,view.base,candidate,step.effect)
+            if !schedule_saved(view.source,view.scope,saved.status,key.id,run_id) { return json(saved.status,saved.json.clone()) }
+            host.reconcile_runs = true
+            if !queue_enqueue_run(mut q,config,run,machine_time()) { return problem(503,"Queue unavailable") }
+            let later = true
+            let receipt = schedule_queued(mut q,config,view,run,mut later)
+            if receipt.status != 200 { return json(receipt.status,receipt.json.clone()) }
+            if candidate.alarms(view.scope,view.context,host.boot) is .Ok(next) { host.alarms = move next }
+            json(200,receipt.json.clone())
+        }
+    }
+}
+
+priv fn schedule_read(config: Access, writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, permit: Permission, path: str)
+    -> Option<std.json.Value> needs { ochandoff.Channel, std.sys.Fs, std.os.Libc, http.Client } {
+    let req = owned_request(config,permit,path,.None)?
+    if !writer.with_mutex({ mut _host => defer ochandoff.finish(); owned_current(config,permit) }) { return .None }
+    let reply = opencode_execute(req) ?? return .None
+    if reply.status != 200 { return .None }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .None
+    if !answer_unique(doc) || (doc.get("partial") ?? .Bool(false)) != .Bool(false) ||
+        (doc.get("complete") ?? .Bool(true)) != .Bool(true) { return .None }
+    try doc.get("data")
+}
+
+priv fn schedule_send(config: Access, writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, run: QueueRun)
+    needs { ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    let payload = std.json.Value.parse(run.payload) ?? return
+    let selection = payload.get("sendConfig") ?? return
+    let admitted: Option<(Permission,bool)> = writer.with_mutex { mut host =>
+        let read = owned_admit(config,"schedule.list") ?? return .None
+        let snapshot = schedule_view(config,read,.Human,[]) ?? return .None
+        let task = schedule_task(snapshot,run.key.id) ?? return .None
+        let session = field_text(task,"targetSessionId")
+        let model = schedule_model(queue_value(task,"execution")) ?? return .None
+        if !schedule_bound(snapshot,run) { return .None }
+        host.queue.with_mutex { mut q =>
+            if !queue_ready(q,config) || !queue_matches(q,run) { return .None }
+            let head = q.queue.probe(run.session) ?? return .None
+            if head.id != run.item_id { return .None }
+            let permit = owned_admit(config,"schedule.deliver",session,model) ?? return .None
+            let view = schedule_target_view(config,permit,run.key.id) ?? return .None
+            if !schedule_bound(view,run) { return .None }
+            if view.base.project.before_send(view.scope,view.context,run.key,run.run_id,run.session,config.root).status != 200 { return .None }
+            .Some((permit,queue_uncertain(q,run)))
+        }
+    }
+    let .Some((permit,recover)) = admitted else { return }
+    let path = "/api/session/${permit.target.session}"
+    let get = owned_request(config,permit,path,.None) ?? return
+    let row = owned_membership(config,permit,get) ?? return
+    if row.archived { return }
+    if recover {
+        let found = schedule_read(config,writer,permit,"$path/message/${run.message_id}") ?? return
+        if field_text(found,"id") != run.message_id || field_text(found,"type") != "user" { return }
+    } else {
+        let current = row.row.get("model") ?? return
+        if field_text(current,"providerID") != field_text(selection,"providerID") ||
+            field_text(current,"id") != field_text(selection,"modelID") ||
+            session_variant(current) != session_variant(selection) ||
+            (!field_text(selection,"agent").is_empty() && field_text(row.row,"agent") != field_text(selection,"agent")) { return }
+        let active = schedule_read(config,writer,permit,"/api/session/active") ?? return
+        if !active.is_object() || active.get_view(run.session).is_some() { return }
+        let rows = schedule_read(config,writer,permit,"$path/message?limit=2") ?? return
+        if !rows.is_array() { return }
+        if rows.at_view(0) is .Some(last) {
+            if field_text(last,"type") != "assistant" || queue_value(queue_value(last,"time"),"completed").as_u64().is_none() { return }
+        }
+    }
+    writer.with_mutex { mut host =>
+        let view = schedule_target_view(config,permit,run.key.id) ?? return
+        let candidate = view.base.project.clone()
+        if !schedule_bound(view,run) { return }
+        let text = field_text(payload,"text")
+        let body = "{\"id\":${std.json.encode(run.message_id)},\"text\":${std.json.encode(text)}}"
+        let req = owned_request(config,permit,"$path/prompt",.Some(body)) ?? return
+        defer ochandoff.finish()
+        if !owned_current(config,permit) || candidate.before_send(view.scope,view.context,run.key,run.run_id,run.session,config.root).status != 200 { return }
+        let accepted = false
+        if recover {
+            accepted = host.queue.with_mutex { mut q => queue_recover_run(mut q,config,run,.Found(run.message_id.clone()),machine_time()) }
+        } else {
+            let ticket: Option<ocqueue.Ticket> = host.queue.with_mutex { mut q =>
+                if !q.online { queue_connected(mut q,true) }
+                let t = queue_reserve_run(mut q,config,run,.Idle,machine_time()) ?? return .None
+                if !queue_before_send(mut q,config,t,{ saved =>
+                    saved.run_id == run.run_id && ochandoff.live() &&
+                    candidate.before_send(view.scope,view.context,run.key,run.run_id,run.session,config.root).status == 200
+                }) {
+                    let _ = queue_finish_run(mut q,config,t,.TargetRefused,machine_time())
+                    return .None
+                }
+                .Some(t)
+            }
+            let .Some(t) = ticket else { return }
+            let response = try opencode_execute(req)
+            if !ochandoff.live() { return }
+            let sent = response is .Ok(reply) && (reply.status == 200 || reply.status == 204)
+            let outcome: ocqueue.Completion = if sent { .Accepted } else { .Ambiguous }
+            accepted = host.queue.with_mutex { mut q => queue_finish_run(mut q,config,t,outcome,machine_time()) } && sent
+        }
+        if !accepted || !ochandoff.live() { return }
+        if schedule_receipt(mut candidate,view,run,"sent").status != 200 { return }
+        if schedule_commit(config,view,view.base,candidate,.None).status != 200 { host.reconcile_runs = true }
+    }
+}
+
+priv fn schedule_pass(config: Access, writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>)
+    needs { ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    let alarms = writer.with_mutex { mut host =>
+        schedule_reconcile(config,mut host)
+        host.alarms.clone()
+    }
+    for alarm in alarms {
+        if alarm.wake <= machine_time() && ochandoff.live() {
+            let _ = schedule_start(config,writer,alarm.key.project,alarm.key.id,.Some(alarm.clone())) { => ochandoff.live() }
+        }
+    }
+    let runs: Vec<QueueRun> = writer.with_mutex { mut host =>
+        if !host.schedule_ready { return [] }
+        host.queue.with_mutex { mut q =>
+            if !queue_ready(q,config) { return [] }
+            queue_runs(q)
+        }
+    }
+    for run in runs {
+        if !ochandoff.live() { return }
+        schedule_send(config,writer,run)
+    }
+    let creations = writer.with_mutex { mut host => host.creations.clone() }
+    for id in creations {
+        if !ochandoff.live() { return }
+        schedule_created_pass(config,writer,id)
+    }
+}

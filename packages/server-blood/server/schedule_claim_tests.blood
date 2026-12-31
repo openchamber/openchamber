@@ -1,0 +1,119 @@
+namespace server
+
+// Creates a squad as an agent would, lets the background pass run once and
+// counts how many times its coordinator was taken from the queue.
+priv fn claim_squad(config: Access, owner: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> u64
+    needs { http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,DesktopChannel,PushDisk,ocsatellite.Native,
+        occapabilities.Idna,ocorchestrator.Native,ocsquad.Files } {
+    let call = occaller.Call { caller:.Agent,action:"squad.create",session:owner.clone(),directory:config.root.clone(),
+        input:std.json.Value.parse(r#"{"squad":{"goal":"Review","authority":"Read","approvedModels":["fixture/local"]}}"#) ?? .Null }
+    let made = provide { TimerGate(config,pages) } { local_squad_call(config,call,"",queue) }
+    if made.status != 200 { return 0 }
+    let watched:Map<str,Vec<ocsquad.Watched>> = Map.new()
+    local_squad_tick(config,pages,queue,mut watched)
+    let db = orchestrator(config)
+    let timer = std.sync.Mutex.new(WatchTimer {})
+    defer { orchestrator_stop(move db,timer); let _ = timer.into_inner() }
+    let bodies:Vec<str> = db.with { mut slots =>
+        if slots.is_empty() { return [] }
+        let rows = slots[0].access(.Squad,.Existing) { conn =>
+            try conn.all("SELECT body FROM pools WHERE owner=?",[.Text(owner.clone())])
+        } ?? return []
+        let list:Vec<str> = []
+        for row in rows ?? return [] { if row[0] is .Text(body) { list.push(body.clone()) } }
+        list
+    }
+    for body in bodies {
+        let tasks = queue_value(std.json.Value.parse(body) ?? .Null,"tasks")
+        for i in 0..tasks.len() {
+            let task = tasks.at(i) ?? .Null
+            if field_text(task,"key") == "coordinator" { return queue_value(task,"attempts").as_u64() ?? 0 }
+        }
+    }
+    0
+}
+
+test "one server per profile runs scheduled work, with or without a UI password" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host,std.os.Libc,DesktopChannel,PushDisk,ocsatellite.Native,occapabilities.Idna,ocorchestrator.Native,ocsquad.Files } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(env.clone()) } { std.r#test.TempDir.with_prefix("claim-profile")? }
+        defer home.close_quiet()
+        let repo = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("claim-project")? }
+        defer repo.close_quiet()
+        let root = std.sys.Fs.resolve(repo.path())?
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+        let plain = Access { root:root.clone(),port:4321,token:"owner",upstream:1,upstream_auth:"Basic fixture",managed:true,
+            opencode_binary:"/fixture/opencode-server/serve.mjs",
+            profile:profile(path,root),automation_root:fork_root(root),options:octrust.Options { home:path.clone(),global_dirs:[] },
+            policy:.Some(occapabilities.PolicyEnv.capture()) }
+        let open = plain.clone()
+        open.cli_ui = true
+        open.open_ui = true
+        open.web_session = true
+        let locked = open.clone()
+        locked.open_ui = false
+        locked.ui_password = "password"
+        let desktop = plain.clone()
+        desktop.token = "oc_client_desktop_one"
+        let external = locked.clone()
+        external.managed = false
+        external.external_core = true
+        let wait = "{\"id\":\"wait_0123456789abcdef\",\"sessionID\":\"ses_one\",\"directory\":\"$root\",\"guestId\":null,\"type\":\"timer\",\"title\":\"Timer\",\"label\":\"5 min\",\"args\":{\"minutes\":5},\"state\":null,\"startedAt\":1,\"nextCheckAt\":300001,\"wake\":null}"
+        assert checkpoint(dir,plain,"extension-waits.json","","{\"version\":1,\"revision\":9,\"savedAt\":1,\"waits\":[$wait]}")
+        let pages = std.sync.Shared.new_mutex(pages_new(root))
+        defer pages.release_mutex()
+        let kinds = [plain.clone(),open.clone(),locked.clone(),move desktop,move external]
+        let queue = std.sync.Shared.new_mutex(queue_init(plain))
+        defer queue.release_mutex()
+        let owners = ["ses_a","ses_b","ses_c","ses_d"]
+        let core:Vec<http.StubRoute> = [http.StubRoute.text(.Get,.Exact { path:"/api/model" },200,
+            r#"{"data":[{"id":"local","providerID":"fixture","enabled":true}]}"#)]
+        for id in owners {
+            core.push(http.StubRoute.text(.Get,.Exact { path:"/api/session/$id" },200,
+                "{\"data\":{\"id\":\"$id\",\"time\":{},\"location\":{\"directory\":\"$root\"},\"directory\":\"$root\"}}"))
+        }
+        provide { http.Client.Stub(http.ClientStubConfig { routes:move core }) } {
+            for n in 0..kinds.len() {
+                let kind = kinds[n].clone()
+                let first = move kind
+                let held = Vec.new_linear<ProfileWriter>()
+                defer held.drain_with { move writer => writer_close(move writer) }
+                assert schedule_claim(mut first,mut held) && held.len() == 1
+                assert first.writer_pin.path == "schedule.lock"
+                provide { TimerGate(first,pages) } { assert dispatch_allowed(first) }
+                if first.managed { assert claim_squad(first,owners[n],pages,queue) == 1 }
+                // The extension host must not run the timer a second time.
+                if first.managed { assert guest_web_waits(dir,first) == .Some("") }
+                for rival in kinds {
+                    let second = rival.clone()
+                    let none = Vec.new_linear<ProfileWriter>()
+                    defer none.drain_with { move writer => writer_close(move writer) }
+                    assert !schedule_claim(mut second,mut none) && none.len() == 0
+                    provide { TimerGate(second,pages) } { assert !dispatch_allowed(second) }
+                }
+            }
+        }
+        // A server that serves another owner, or has no OpenCode, runs nothing.
+        let satellite = open.clone()
+        satellite.satellite = "http://127.0.0.1:1/repo"
+        let moving = open.clone()
+        moving.move_session = "ses_move"
+        let bare = open.clone()
+        bare.managed = false
+        for guest in [move satellite,move moving,move bare] {
+            let config = guest.clone()
+            let held = Vec.new_linear<ProfileWriter>()
+            defer held.drain_with { move writer => writer_close(move writer) }
+            assert schedule_claim(mut config,mut held) && held.len() == 0 && config.writer_pin.path.is_empty()
+            assert (guest_web_waits(dir,config) ?? "").contains("wait_0123456789abcdef")
+        }
+    }
+}

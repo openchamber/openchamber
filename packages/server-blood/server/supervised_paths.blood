@@ -1,0 +1,36 @@
+namespace server
+
+// These pins last for one launch. Neither the imported profile nor the
+// durable journals depend on a filesystem's device or inode numbering.
+@derive(Eq)
+priv struct SupervisedPaths {
+    base: Profile,
+    home: Profile,
+    project: Profile,
+    data: Profile,
+}
+
+priv fn supervised_paths(path: str, root: str) -> Option<SupervisedPaths> needs { std.sys.Fs, std.os.Libc } {
+    let base = std.path.parent(path) ?? return .None
+    let prefix = "${temporary_prefix()}oc-test-"
+    if !base.starts_with(prefix) || base.len() != prefix.len() + 8 || path != "$base/profile" ||
+        root != "$base/root" { return .None }
+    for c in base[prefix.len()..base.len()].chars() {
+        if !(c >= 48 && c <= 57) && !(c >= 65 && c <= 90) && !(c >= 97 && c <= 122) { return .None }
+    }
+    let pins = SupervisedPaths { base: private_directory(base), home: private_directory("$base/home"),
+        project: private_directory(root), data: private_directory(path) }
+    if pins.base.path.is_empty() || pins.home.path.is_empty() || pins.project.path.is_empty() ||
+        pins.data.path.is_empty() { return .None }
+    .Some(move pins)
+}
+
+priv fn supervised_current(pins: SupervisedPaths, data: Profile, root: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    pins.data == data && supervised_paths(data.path, root) == .Some(pins.clone())
+}
+
+priv fn valid_profile_dir(config: Access, dir: std.os.DirFd) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if !writer_dir(config, dir) { return false }
+    if config.supervised is .Some(pins) { return supervised_current(pins, config.profile, config.root) }
+    profile_now(config, config.root) == config.profile
+}

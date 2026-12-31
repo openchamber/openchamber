@@ -1,0 +1,258 @@
+namespace core
+
+priv fn usage_none(c: Call, v: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let t = core.napi.js_type(c.env, v)?
+    t is .Undefined || t is .Null
+}
+
+priv fn usage_field(c: Call, v: u64, k: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if usage_none(c, v)? { return c.undefined() }
+    c.get(v, k)?
+}
+
+priv fn usage_num(c: Call, v: u64, fallback: f64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !(core.napi.js_type(c.env, v)? is .Number) { return fallback }
+    core.napi.js_f64(c.env, v)?
+}
+
+priv fn usage_n(c: Call, v: u64, k: str) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    usage_num(c, usage_field(c, v, k)?, 0.0)?
+}
+
+priv fn usage_positive(x: f64) -> f64 {
+    if x > 0.0 && x - x == 0.0 { x } else { 0.0 }
+}
+
+priv fn usage_items(c: Call, v: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, v)?.to_u64() { out.push(core.napi.js_at(c.env, v, i.to_u32())?) }
+    out
+}
+
+priv fn usage_keys(c: Call, v: u64) -> Vec<str> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out: Vec<str> = []
+    let keys = c.method(core.napi.js_global(c.env, "Object")?, "keys", [v])?
+    for k in usage_items(c, keys)? { out.push(c.text(k)?) }
+    out
+}
+
+priv fn usage_copy(c: Call, v: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(core.napi.js_global(c.env, "Object")?, "assign", [c.object()?, v])?
+}
+
+priv fn usage_delete(c: Call, v: u64, k: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "deleteProperty", [v, c.string(k)?])?
+}
+
+priv fn usage_bucket(c: Call, v: u64, k: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_own(c.env, v, k)? { return c.get(v, k)? }
+    let obj = c.object()?
+    let descriptor = c.object()?
+    c.set(descriptor, "value", obj)?
+    for key in ["writable", "enumerable", "configurable"] { c.set(descriptor, key, c.boolean(true))? }
+    let _ = c.method(core.napi.js_global(c.env, "Object")?, "defineProperty", [v, c.string(k)?, descriptor])?
+    obj
+}
+
+priv fn usage_fields() -> Vec<str> { ["input", "output", "reasoning", "cacheRead", "cacheWrite"] }
+
+priv fn usage_count(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.number(usage_positive(usage_num(c, c.arg(0), 0.0)?))?
+}
+
+priv fn usage_total(c: Call, v: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let sum = 0.0
+    for k in usage_fields() { sum += usage_n(c, v, k)? }
+    sum
+}
+
+priv fn usage_tokens(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.number(usage_total(c, c.arg(0))?)?
+}
+
+priv fn usage_empty(c: Call, v: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rest = c.get(v, "unattributed")?
+    usage_n(c, v, "prompts")? == 0.0 && usage_n(c, v, "steps")? == 0.0 && usage_n(c, rest, "cost")? == 0.0 && usage_total(c, c.get(rest, "tokens")?)? == 0.0
+}
+
+priv fn usage_is_empty(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(usage_empty(c, c.arg(0))?)
+}
+
+priv fn usage_has_model(c: Call, v: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    usage_n(c, v, "steps")? > 0.0 || usage_n(c, v, "cost")? > 0.0 || usage_total(c, c.get(v, "tokens")?)? > 0.0
+}
+
+priv fn usage_present(c: Call, v: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !usage_empty(c, v)? || usage_n(c, v, "sessions")? > 0.0 || usage_n(c, v, "subagents")? > 0.0 { return true }
+    for item in usage_items(c, c.get(v, "models")?)? { if usage_has_model(c, item)? { return true } }
+    false
+}
+
+priv fn usage_has(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.boolean(usage_present(c, c.arg(0))?) }
+
+@derive(Copy)
+priv enum UsageOp { Add, Remove, Grow }
+
+priv fn usage_merge_number(c: Call, op: UsageOp, a: u64, b: u64, base: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let x = usage_n(c, a, key)?
+    let y = usage_n(c, b, key)?
+    let n = match op {
+        .Add => x + y,
+        .Remove => if x - y > 0.000000001 { x - y } else { 0.0 },
+        .Grow => x + std.num.max(0.0, y - usage_n(c, base, key)?),
+    }
+    c.number(n)?
+}
+
+priv fn usage_merge_cost(c: Call, op: UsageOp, a: u64, b: u64, base: u64, out: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let tokens = c.object()?
+    let x = usage_field(c, a, "tokens")?
+    let y = usage_field(c, b, "tokens")?
+    let z = usage_field(c, base, "tokens")?
+    for k in usage_fields() { c.set(tokens, k, usage_merge_number(c, op, x, y, z, k)?)? }
+    c.set(out, "tokens", tokens)?
+    c.set(out, "cost", usage_merge_number(c, op, a, b, base, "cost")?)?
+}
+
+priv fn usage_model_key(c: Call, model: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let provider = c.text(c.get(model, "providerID")?)?
+    let id = c.text(c.get(model, "modelID")?)?
+    let v = c.get(model, "variant")?
+    let variant = if usage_none(c, v)? { "" } else { c.text(v)? }
+    "$provider/$id#$variant"
+}
+
+priv fn usage_models(c: Call, v: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if usage_none(c, v)? { return [] }
+    usage_items(c, c.get(v, "models")?)?
+}
+
+priv fn usage_merge(c: Call, op: UsageOp, a: u64, b: u64, base: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    for k in ["sessions", "subagents", "prompts", "steps"] { c.set(out, k, usage_merge_number(c, op, a, b, base, k)?)? }
+    let models: Vec<u64> = []
+    let index: Map<str, u64> = Map.new()
+    let left = usage_models(c, a)?
+    let right = usage_models(c, b)?
+    if op is .Grow {
+        let kept: Map<str, u64> = Map.new()
+        for model in left { kept.insert(usage_model_key(c, model)?, model) }
+        for model in usage_models(c, base)? { index.insert(usage_model_key(c, model)?, model) }
+        for model in right {
+            let key = usage_model_key(c, model)?
+            let prev = kept.lookup(key) ?? c.undefined()
+            let from = index.lookup(key) ?? c.undefined()
+            let next = usage_copy(c, kept.lookup(key) ?? model)?
+            c.set(next, "steps", usage_merge_number(c, op, prev, model, from, "steps")?)?
+            usage_merge_cost(c, op, prev, model, from, next)?
+            kept.insert(key, next)
+        }
+        for key in kept.keys_view() { models.push(kept.lookup(key) ?? c.undefined()) }
+    } else {
+        let seen: Set<str> = Set.new()
+        for model in right { index.insert(usage_model_key(c, model)?, model) }
+        for model in left {
+            let key = usage_model_key(c, model)?
+            let _ = seen.insert(key.clone())
+            let next = model
+            if index.lookup(key) is .Some(other) {
+                next = usage_copy(c, model)?
+                c.set(next, "steps", usage_merge_number(c, op, model, other, base, "steps")?)?
+                usage_merge_cost(c, op, model, other, base, next)?
+            }
+            if usage_has_model(c, next)? { models.push(next) }
+        }
+        if op is .Add {
+            for model in right {
+                if !seen.contains(usage_model_key(c, model)?) && usage_has_model(c, model)? { models.push(model) }
+            }
+        }
+    }
+    c.set(out, "models", core.napi.js_list(c.env, models)?)?
+    let rest = c.object()?
+    usage_merge_cost(c, op, usage_field(c, a, "unattributed")?, usage_field(c, b, "unattributed")?, usage_field(c, base, "unattributed")?, rest)?
+    c.set(out, "unattributed", rest)?
+    out
+}
+
+priv fn usage_add(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { usage_merge(c, .Add, c.arg(0), c.arg(1), c.undefined())? }
+priv fn usage_subtract(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { usage_merge(c, .Remove, c.arg(0), c.arg(1), c.undefined())? }
+priv fn usage_accumulate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if usage_none(c, c.arg(0))? { return c.arg(2) }
+    let base = if usage_none(c, c.arg(1))? { c.arg(0) } else { c.arg(1) }
+    usage_merge(c, .Grow, c.arg(0), c.arg(2), base)?
+}
+
+priv fn usage_project(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let p = c.arg(0)
+    if core.napi.js_is(c.env, c.get(p, "id")?, "global")? { return c.string("global")? }
+    let path = c.arg(3)
+    let canonical = c.get(p, "canonical")?
+    for root in usage_items(c, c.arg(1))? {
+        let rel = c.method(path, "relative", [c.method(path, "resolve", [root])?, c.method(path, "resolve", [canonical])?])?
+        if !c.text(rel)?.starts_with("..") && !core.napi.js_truthy(c.env, c.method(path, "isAbsolute", [rel])?)? { return c.string("chats")? }
+    }
+    let id = c.call(c.arg(4), c.undefined(), [canonical])?
+    if !core.napi.js_truthy(c.env, id)? { return c.string("global")? }
+    if core.napi.js_type(c.env, c.arg(2))? is .Undefined { return id }
+    c.call(c.arg(2), c.undefined(), [id])?
+}
+
+priv fn usage_range(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = c.arg(0)
+    let states = c.get(data, "projects")?
+    let keys: Map<str, str> = Map.new()
+    let projects: Map<str, u64> = Map.new()
+    for id in usage_keys(c, states)? {
+        let state = c.get(states, id)?
+        let source = c.object()?
+        c.set(source, "id", c.string(id)?)?
+        c.set(source, "canonical", c.get(state, "canonical")?)?
+        let key = c.text(c.call(c.arg(4), c.undefined(), [source, c.arg(2), c.arg(3)])?)?
+        keys.insert(id.clone(), key.clone())
+        if projects.lookup(key) is .Some(project) {
+            let _ = c.method(c.get(project, "opencodeProjectIDs")?, "push", [c.string(id)?])?
+        } else {
+            let project = c.object()?
+            c.set(project, "key", c.string(key)?)?
+            c.set(project, "path", c.get(state, "canonical")?)?
+            c.set(project, "name", c.get(state, "name")?)?
+            c.set(project, "opencodeProjectIDs", core.napi.js_list(c.env, [c.string(id)?])?)?
+            projects.insert(key, project)
+        }
+    }
+    let days = c.get(data, "days")?
+    let dates = usage_keys(c, days)?
+    dates.sort()
+    let from = c.get(c.arg(1), "from")?
+    let to = c.get(c.arg(1), "to")?
+    let used: Set<str> = Set.new()
+    let result: Vec<u64> = []
+    for date in dates {
+        if core.napi.js_truthy(c.env, from)? && date < c.text(from)? { continue }
+        if core.napi.js_truthy(c.env, to)? && date > c.text(to)? { continue }
+        let entries = c.get(days, date)?
+        let groups: Map<str, u64> = Map.new()
+        for id in usage_keys(c, entries)? {
+            let key = keys.lookup(id) ?? id.clone()
+            let day = c.get(entries, id)?
+            if groups.lookup(key) is .Some(prev) { day = usage_merge(c, .Add, prev, day, c.undefined())? }
+            groups.insert(key, day)
+        }
+        for key in groups.keys_view() {
+            let _ = used.insert(key.clone())
+            let item = c.object()?
+            c.set(item, "date", c.string(date)?)?
+            c.set(item, "project", c.string(key)?)?
+            result.push(c.method(core.napi.js_global(c.env, "Object")?, "assign", [item, groups.lookup(key) ?? c.undefined()])?)
+        }
+    }
+    let selected: Vec<u64> = []
+    for key in projects.keys_view() { if used.contains(key) { selected.push(projects.lookup(key) ?? c.undefined()) } }
+    let out = c.object()?
+    c.set(out, "timeZone", c.get(data, "timeZone")?)?
+    c.set(out, "projects", core.napi.js_list(c.env, selected)?)?
+    c.set(out, "days", core.napi.js_list(c.env, result)?)?
+    out
+}

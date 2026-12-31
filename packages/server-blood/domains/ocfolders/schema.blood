@@ -1,0 +1,243 @@
+namespace ocfolders
+
+@derive(Copy)
+pub enum Error { Invalid, Corrupt, TooLarge, Io }
+
+pub struct Snapshot {
+    pub exists: bool,
+    pub changed: bool,
+    pub json: str,
+}
+
+priv struct Folder {
+    id: str,
+    name: str,
+    members: Vec<str>,
+    parent: Option<str>,
+    sources: Map<str, str>,
+    aliases: Vec<str>,
+    fields: Map<str, std.json.Value>,
+}
+
+priv struct State {
+    scopes: Map<str, Vec<Folder>>,
+    collapsed: Vec<str>,
+    deleted: Map<str, f64>,
+    removed: Map<str, Map<str, f64>>,
+    order: Map<str, Vec<str>>,
+    revision: f64,
+    fields: Map<str, std.json.Value>,
+}
+
+priv struct Placement {
+    scope: str,
+    target: Option<str>,
+    members: Vec<str>,
+    expected: Map<str, Option<str>>,
+}
+
+priv enum Change {
+    Create { scope: str, folder: Folder },
+    Rename { scope: str, id: str, name: str },
+    Delete { scope: str, ids: Vec<str> },
+    Place(Placement),
+    ForgetSessions(Vec<str>),
+    ForgetScopes(Vec<str>),
+    Import { scopes: Map<str, Vec<Folder>>, deleted: Map<str, f64> },
+}
+
+pub struct Batch { changes: Vec<Change> }
+
+priv fn decode<T: std.Json>(text: str) -> T fails { Error } {
+    std.json.decode<T>(text) catch { std.json.Bad { .. } => fail .Invalid }
+}
+
+// Never rewrite a lone UTF-16 escape as U+FFFD in a folder id or an extension field.
+priv fn validate_text(text: str) fails { Error } {
+    let _ = std.json.Doc.parse_with(text, std.json.ParseOptions { surrogates: .Reject }) catch {
+        std.json.Bad { .. } => { fail .Invalid },
+    }
+}
+
+priv fn value<T: std.Json>(item: T) -> std.json.Value {
+    std.json.decode<std.json.Value>(std.json.encode(item)) ?? .Null
+}
+
+priv fn required<T: std.Json>(fields: Map<str, std.json.Value>, key: str) -> T fails { Error } {
+    let .Some(item) = fields.get_view(key) else { fail .Invalid }
+    decode<T>(std.json.encode(item))?
+}
+
+priv fn optional<T: std.Json>(fields: Map<str, std.json.Value>, key: str, move fallback: T) -> T fails { Error } {
+    if fields.contains(key) { return required<T>(fields, key)? }
+    fallback
+}
+
+priv fn folder_map(fields: Map<str, std.json.Value>) -> Map<str, Vec<Folder>> fails { Error } {
+    let raw = required<Map<str, Vec<Map<str, std.json.Value>>>>(fields, "foldersMap")?
+    let scopes = Map.new<str, Vec<Folder>>()
+    for key in raw.keys_view() {
+        let folders = Vec.new<Folder>()
+        let .Some(rows) = raw.get_view(key) else { fail .Invalid }
+        for row in rows.view_of() {
+            let _ = required<f64>(row, "createdAt")?
+            folders.push(Folder {
+                id: required<str>(row, "id")?,
+                name: required<str>(row, "name")?,
+                members: required<Vec<str>>(row, "sessionIds")?,
+                parent: optional<Option<str>>(row, "parentId", .None)?,
+                sources: optional<Map<str, str>>(row, "sessionSources", Map.new())?,
+                aliases: optional<Vec<str>>(row, "mergedFolderIds", [])?,
+                fields: row.clone(),
+            })
+        }
+        scopes.insert(key.clone(), move folders)
+    }
+    scopes
+}
+
+priv fn state(text: str) -> State fails { Error } {
+    validate_text(text)?
+    let fields = decode<Map<str, std.json.Value>>(text)?
+    if required<f64>(fields, "version")? != 1.0 { fail .Invalid }
+    let _ = fields.shift_remove("machineSessions")
+    State {
+        scopes: folder_map(fields)?,
+        collapsed: required<Vec<str>>(fields, "collapsedFolderIds")?,
+        deleted: optional<Map<str, f64>>(fields, "deletedFolderIds", Map.new())?,
+        removed: optional<Map<str, Map<str, f64>>>(fields, "removedMemberIds", Map.new())?,
+        order: optional<Map<str, Vec<str>>>(fields, "folderOrder", Map.new())?,
+        revision: required<f64>(fields, "updatedAt") ?? 0.0,
+        fields: move fields,
+    }
+}
+
+priv fn folder_value(folder: Folder) -> std.json.Value {
+    let fields = folder.fields.clone()
+    fields.insert("id", .Str(folder.id.clone()))
+    fields.insert("name", .Str(folder.name.clone()))
+    fields.insert("sessionIds", value(folder.members))
+    if fields.contains("parentId") || folder.parent.is_some() {
+        fields.insert("parentId", value(folder.parent))
+    }
+    if fields.contains("sessionSources") || folder.sources.len() > 0 {
+        fields.insert("sessionSources", value(folder.sources))
+    }
+    if fields.contains("mergedFolderIds") || !folder.aliases.is_empty() {
+        fields.insert("mergedFolderIds", value(folder.aliases))
+    }
+    value(fields)
+}
+
+priv fn map_value(s: State) -> std.json.Value {
+    let scopes = Map.new<str, Vec<std.json.Value>>()
+    s.scopes.for_each { key, folders =>
+        let rows = Vec.new<std.json.Value>()
+        for folder in folders { rows.push(folder_value(folder)) }
+        scopes.insert(key.clone(), move rows)
+    }
+    value(scopes)
+}
+
+priv fn trimmed(raw: str) -> str {
+    let start = raw.len()
+    let end: u64 = 0
+    let offset: u64 = 0
+    for c in raw.chars() {
+        let next = offset + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if c != 65279 && (c == 133 || !std.text.is_whitespace(c)) {
+            if start == raw.len() { start = offset }
+            end = next
+        }
+        offset = next
+    }
+    if start >= end { return "" }
+    raw[start..end].clone()
+}
+
+priv fn checked(raw: str, limit: u64) -> str fails { Error } {
+    let text = trimmed(raw)
+    if text.is_empty() { fail .Invalid }
+    let units: u64 = 0
+    for c in text.chars() {
+        units += 1
+        if c > 65535 { units += 1 }
+        if units > limit { fail .Invalid }
+    }
+    text
+}
+
+priv fn id_field(fields: Map<str, std.json.Value>, key: str) -> str fails { Error } {
+    checked(required<str>(fields, key)?, 32768)?
+}
+
+priv fn ids(fields: Map<str, std.json.Value>, key: str) -> Vec<str> fails { Error } {
+    let items = required<Vec<str>>(fields, key)?
+    if items.is_empty() || items.len() > 10000 { fail .Invalid }
+    let result = Vec.new<str>()
+    for item in items { result.push(checked(item, 32768)?) }
+    result
+}
+
+priv fn new_folder(id: str, name: str, parent: Option<str>, created: f64) -> Folder {
+    let fields = Map.new<str, std.json.Value>()
+    fields.insert("id", .Str(id.clone()))
+    fields.insert("name", .Str(name.clone()))
+    fields.insert("sessionIds", value(Vec.new<str>()))
+    fields.insert("createdAt", value(created))
+    fields.insert("parentId", value(parent))
+    Folder {
+        id: id.clone(), name: name.clone(), members: [], parent: parent.clone(),
+        sources: Map.new(), aliases: [], fields: move fields,
+    }
+}
+
+priv fn change(row: Map<str, std.json.Value>) -> Change fails { Error } {
+    let kind = required<str>(row, "type")?
+    if kind == "forget-sessions" { return .ForgetSessions(ids(row, "sessionIds")?) }
+    if kind == "forget-scopes" { return .ForgetScopes(ids(row, "scopeKeys")?) }
+    if kind == "import" {
+        return .Import {
+            scopes: folder_map(row)?,
+            deleted: optional<Map<str, f64>>(row, "deletedFolderIds", Map.new())?,
+        }
+    }
+    let scope = id_field(row, "scopeKey")?
+    match kind {
+        "create" => {
+            let item = required<Map<str, std.json.Value>>(row, "folder")?
+            let parent = required<Option<str>>(item, "parentId")?
+            if parent is .Some(id) { parent = .Some(checked(id, 32768)?) }
+            let folder = new_folder(id_field(item, "id")?, checked(required<str>(item, "name")?, 10000)?, parent, required<f64>(item, "createdAt")?)
+            .Create { scope, folder }
+        },
+        "rename" => .Rename {
+            scope, id: id_field(row, "folderId")?, name: checked(required<str>(row, "name")?, 10000)?,
+        },
+        "delete" => .Delete { scope, ids: ids(row, "folderIds")? },
+        "assign" | "unassign" => {
+            let expected = Map.new<str, Option<str>>()
+            let from = optional<Map<str, Option<str>>>(row, "from", Map.new())?
+            for key in from.keys_view() {
+                let entry = from.get(key) ?? .None
+                if entry is .Some(id) { entry = .Some(checked(id, 32768)?) }
+                expected.insert(key.clone(), move entry)
+            }
+            .Place(Placement {
+                scope, expected, members: ids(row, "sessionIds")?,
+                target: if kind == "assign" { .Some(id_field(row, "folderId")?) } else { .None },
+            })
+        },
+        _ => fail .Invalid,
+    }
+}
+
+pub fn parse(body: str) -> Batch fails { Error } {
+    validate_text(body)?
+    let fields = decode<Map<str, std.json.Value>>(body)?
+    let rows = required<Vec<Map<str, std.json.Value>>>(fields, "changes")?
+    if rows.is_empty() || rows.len() > 1000 { fail .Invalid }
+    let changes = Vec.new<Change>()
+    for row in rows { changes.push(change(row)?) }
+    Batch { changes }
+}

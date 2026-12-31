@@ -1,0 +1,14 @@
+namespace server
+
+test "a fork can discard inherited links without clearing new session metadata" {
+    let copy = std.json.Value.parse(r#"{"fork":{"sessionID":"ses_source"},"metadata":{"openchamber":{"turnSigns":{"msg_source":"done"}}}}"#)?
+    let edited = std.json.Value.parse(r#"{"fork":{"sessionID":"ses_source"},"metadata":{"openchamber":{"turnSigns":{},"goal":{"id":"new"}}}}"#)?
+    let clear = std.json.Value.parse(r#"{"patch":{"openchamber":null}}"#)?
+    let drop = std.json.Value.parse(r#"{"patch":{"openchamber":{"turnSigns":null}}}"#)?
+    assert chat_metadata_patch(clear, copy)
+    assert !chat_metadata_patch(clear, edited)
+    assert chat_metadata_patch(drop, edited)
+    assert !chat_metadata_patch(drop, .Null)
+    assert !chat_metadata_patch(std.json.Value.parse(r#"{"patch":{"openchamber":{"remoteOwner":{"sessionId":"ses_other"}}}}"#)?, copy)
+    assert chat_metadata_patch(std.json.Value.parse(r#"{"patch":{"openchamber":{"goal":{"status":"paused"}}}}"#)?, copy)
+}

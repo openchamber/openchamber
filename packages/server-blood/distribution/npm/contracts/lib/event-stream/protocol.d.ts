@@ -1,0 +1,15 @@
+import type { EventRouting, SseEnvelope, StreamSocket, WsHeartbeat } from './contracts.js';
+export declare const MESSAGE_STREAM_GLOBAL_WS_PATH = "/api/global/event/ws";
+export declare const MESSAGE_STREAM_DIRECTORY_WS_PATH = "/api/event/ws";
+export declare const MESSAGE_STREAM_WS_HEARTBEAT_INTERVAL_MS: number;
+export declare const MESSAGE_STREAM_WS_MAX_HEARTBEAT_INTERVAL_MS: number;
+export declare const MESSAGE_STREAM_WS_HEARTBEAT_QUERY_PARAM = "heartbeat";
+export declare const MESSAGE_STREAM_WS_MAX_BUFFERED_BYTES: number;
+export declare const MESSAGE_STREAM_WS_BACKPRESSURE_WARN_BYTES: number;
+export declare function resolveMessageStreamWsHeartbeat(requested: string | null, defaultIntervalMs: number): WsHeartbeat;
+export declare function sendMessageStreamWsHeartbeat(socket: StreamSocket): boolean;
+export declare function parseSseEventEnvelope(block: string): SseEnvelope | null;
+export declare function sendMessageStreamWsFrame<T>(socket: StreamSocket | null | undefined, payload: T): boolean;
+export declare function sendSerializedMessageStreamWsFrame(socket: StreamSocket | null | undefined, serializedFrame: string): boolean;
+export declare function sendMessageStreamWsEvent<T>(socket: StreamSocket | null | undefined, payload: T, options?: EventRouting): boolean;
+export declare function serializeMessageStreamWsEvent<T>(payload: T, options?: EventRouting): string;

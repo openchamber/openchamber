@@ -161,3 +161,42 @@ test('the active title stays still during and after renaming a waiting tab', asy
   expect(dimmed('other')).toEqual([]);
   expect(tab('other').querySelector('[data-progress-glyph="permission"]')).not.toBeNull();
 });
+
+for (const perWorkspace of [false, true]) {
+  test(`an archived session leaves the ${perWorkspace ? 'workspace' : 'shared'} tabs and shows its title only while open`, async () => {
+    const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
+    const { useSessionUIStore } = await import('@/sync/session-ui-store');
+    const { useProjectsStore } = await import('@/stores/useProjectsStore');
+    const { useUIStore } = await import('@/stores/useUIStore');
+    const { useSessionTabsStore } = await import('@/stores/useSessionTabsStore');
+    const { sessionTabsPerWorkspace } = useUIStore.getState();
+    const { projects } = useProjectsStore.getState();
+    const tabs = useSessionTabsStore.getState();
+    const { activeSessions } = useGlobalSessionsStore.getState();
+    useUIStore.setState({ sessionTabsPerWorkspace: perWorkspace });
+    useProjectsStore.setState({ projects: [{ id: 'project', path: '/repo' }] });
+    useSessionUIStore.setState({ currentSessionDirectory: '/repo' });
+    const shown = () => [...host.querySelectorAll('[data-session-tab]')].map((element) => element.getAttribute('data-session-tab'));
+    try {
+      await act(async () => useGlobalSessionsStore.getState().applySnapshot(activeSessions, []));
+      await renderStrip();
+      expect(shown()).toEqual(['waiting', 'other']);
+
+      const archived = activeSessions.filter(({ id }) => id === 'waiting').map((session) => ({ ...session, time: { ...session.time, archived: 2 } }));
+      await act(async () => useGlobalSessionsStore.getState().applySnapshot(activeSessions.filter(({ id }) => id !== 'waiting'), archived));
+      expect(shown()).toEqual(['other']);
+      expect(host.textContent).not.toContain('Title waiting');
+
+      await act(async () => useSessionUIStore.setState({ currentSessionId: 'waiting', currentSessionDirectory: '/repo' }));
+      expect(shown()).toEqual(['other']);
+      expect(host.querySelector('[role="tab"][data-active="true"]')?.textContent).toContain('Active title');
+    } finally {
+      await act(async () => {
+        useUIStore.setState({ sessionTabsPerWorkspace });
+        useProjectsStore.setState({ projects });
+        useSessionTabsStore.setState(tabs);
+        useGlobalSessionsStore.getState().applySnapshot([], []);
+      });
+    }
+  });
+}

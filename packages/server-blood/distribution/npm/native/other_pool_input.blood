@@ -1,0 +1,86 @@
+namespace core
+
+priv fn pool_issue_branch(c: Call, branches: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let best = core.napi.js_list(c.env, [])?
+    let shortest = std.u64.MAX
+    let deepest: u64 = 0
+    for i in 0..other_length(c, branches)? {
+        let branch = core.napi.js_at(c.env, branches, i.to_u32())?
+        let count = other_length(c, branch)?
+        if count > shortest { continue }
+        let depth: u64 = 0
+        for j in 0..count {
+            let issue = core.napi.js_at(c.env, branch, j.to_u32())?
+            depth = std.num.max(depth, other_length(c, c.get(issue, "path")?)?)
+        }
+        if count < shortest || depth > deepest {
+            best = branch
+            shortest = count
+            deepest = depth
+        }
+    }
+    best
+}
+
+priv fn pool_explain(c: Call, issues: u64, prefix: u64, out: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for i in 0..other_length(c, issues)? {
+        if other_length(c, out)? >= 6 { return }
+        let issue = core.napi.js_at(c.env, issues, i.to_u32())?
+        let path = c.get(issue, "path")?
+        let name = prefix
+        for j in 0..other_length(c, path)? {
+            let part = core.napi.js_at(c.env, path, j.to_u32())?
+            let number = c.method(core.napi.js_global(c.env, "Number")?, "isInteger", [part])?
+            let label = c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [part])?
+            name = if core.napi.js_is_true(c.env, number)? {
+                c.method(name, "concat", [c.string("[")?, label, c.string("]")?])?
+            } else { c.method(name, "concat", [c.string(".")?, label])? }
+        }
+        let code = c.get(issue, "code")?
+        if core.napi.js_is(c.env, code, "invalid_union")? {
+            pool_explain(c, pool_issue_branch(c, c.get(issue, "errors")?)?, name, out)?
+            continue
+        }
+        let unknown = core.napi.js_is(c.env, code, "unrecognized_keys")?
+        let keys = if unknown { c.get(issue, "keys")? } else { core.napi.js_list(c.env, [c.get(issue, "message")?])? }
+        for j in 0..other_length(c, keys)? {
+            let value = core.napi.js_at(c.env, keys, j.to_u32())?
+            let text = if unknown {
+                c.method(name, "concat", [c.string(".")?, value, c.string(" is not a field")?])?
+            } else {
+                let invalid = c.method(value, "startsWith", [c.string("Invalid input: ")?])?
+                let body = if core.napi.js_is_true(c.env, invalid)? { c.method(value, "slice", [c.number(15.0)?])? } else { value }
+                c.method(name, "concat", [c.string(": ")?, body])?
+            }
+            if !core.napi.js_is_true(c.env, c.method(out, "includes", [text])?)? {
+                let _ = c.method(out, "push", [text])?
+                if other_length(c, out)? >= 6 { return }
+            }
+        }
+    }
+}
+
+pub fn pool_input_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = core.napi.js_list(c.env, [])?
+    pool_explain(c, c.arg(1), c.string("squad")?, out)?
+    let problems = c.method(out, "join", [c.string("; ")?])?
+    let example = pool_example(core.napi.js_str(c.env, c.arg(0))?)
+    c.method(c.arg(0), "concat", [c.string(" was not applied. ")?, problems, c.string(".")?, c.string(example)?])?
+}
+
+priv fn pool_example(action: str) -> str {
+    match action {
+        "squad.create" => r#" Example: squad:{title:"Settings audit",goal:"...",approvedModels:["provider/model"],roles:[{name:"check",model:"provider/model"}],tasks:[{key:"audit",title:"Settings accessibility audit",outcome:"...",authority:"...",role:"execute"}]}."#,
+        "squad.configure" => r#" Example: squad:{roles:[{name:"check",model:"provider/model",limit:2}],tasks:[{key:"audit",dependsOn:["prepare"]}],limit:4}."#,
+        "squad.enqueue" => r#" Example: squad:{tasks:[{key:"audit",title:"Settings accessibility audit",outcome:"...",authority:"...",role:"execute",dependsOn:["prepare"],acceptance:"..."}]}."#,
+        "squad.answer" => r#" Example: squad:{key:"audit",answer:"..."}, or for a help request squad:{key:"audit",attempt:1,decision:"approve",reason:"...",helper:{key:"audit-review",title:"Verify audit findings",outcome:"...",authority:"...",role:"execute"}}."#,
+        "squad.accept" => r#" Example: squad:{key:"audit",reason:"..."}."#,
+        "squad.rework" => r#" Example: squad:{key:"audit",reason:"..."}."#,
+        "squad.resolve" => r#" Example: squad:{key:"audit",attempt:1,decision:"retry",reason:"..."}."#,
+        "squad.message" => r#" Example: squad:{to:{task:"audit"},text:"..."}. to takes one of task, tasks, agent, role or group."#,
+        "squad.knowledge" => r#" Example: squad:{knowledge:["fact"]} to write, squad:{query:"words",after:0,limit:20} to read."#,
+        "squad.messages" => r#" Example: squad:{after:0,limit:20}."#,
+        "squad.result" => r#" Example: squad:{key:"audit"} or squad:{after:0,limit:10}."#,
+        _ => "",
+    }
+}

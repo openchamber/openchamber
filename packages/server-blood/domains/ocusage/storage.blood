@@ -1,0 +1,87 @@
+namespace ocusage
+
+pub shareable extern service Native {
+    fn date(zone: std.ffi.CStr, time: i64) -> i64 = "ocusage_date"
+    fn offset(zone: std.ffi.CStr, time: i64) -> i64 = "ocusage_offset"
+    fn start(zone: std.ffi.CStr, date: i64, add: i32) -> i64 = "ocusage_start"
+    fn lock(path: std.ffi.CStr, acquire: i32) -> i32 = "ocusage_lock"
+    fn aside(path: std.ffi.CStr, now: i64) -> i32 = "ocusage_aside"
+    fn save(path: std.ffi.CStr, bytes: [u8]) -> i32 = "ocusage_save"
+}
+
+@derive(Copy)
+priv enum Failure { File, Invalid }
+
+priv fn day_key(zone: str, time: i64) -> str needs { Native } fails { Failure } {
+    provide { std.mem.Arena } {
+        let name = std.ffi.CStr.from_str(zone) catch { std.Malformed { .. } => { fail .Invalid } }
+        let date = Native.date(name, time)
+        if date < 0 || date > 99991231 { fail .Invalid }
+        let digits = "${100000000 + date}"
+        "${digits[1..5]}-${digits[5..7]}-${digits[7..9]}"
+    }
+}
+
+/// Minutes from UTC in a named zone at one moment.
+pub fn offset(zone: str, time: i64) -> i64 needs { Native } {
+    provide { std.mem.Arena } {
+        let name = std.ffi.CStr.from_str(zone) ?? return 0
+        Native.offset(name, time)
+    }
+}
+
+priv fn start(zone: str, key: str, add: i32) -> i64 needs { Native } fails { Failure } {
+    if !date_key(key) { fail .Invalid }
+    let date = std.num.parse_i64(key.replace("-", "")) ?? 0
+    provide { std.mem.Arena } {
+        let name = std.ffi.CStr.from_str(zone) catch { std.Malformed { .. } => { fail .Invalid } }
+        let ms = Native.start(name, date, add)
+        if ms == std.i64.MIN { fail .Invalid }
+        ms
+    }
+}
+
+priv fn midnight(zone: str, time: i64) -> i64 needs { Native } fails { Failure } {
+    start(zone, day_key(zone, time)?, 0)?
+}
+
+priv fn lock(dir: str, acquire: i32) -> i32 needs { Native } {
+    provide { std.mem.Arena } {
+        let path = std.ffi.CStr.from_str(dir) catch { std.Malformed { .. } => return -1 }
+        Native.lock(path, acquire)
+    }
+}
+
+priv struct Loaded { history: History, normalized: bool = false }
+
+priv fn load(dir: str, zone: str, now: Option<i64>) -> Loaded needs { std.sys.Fs, Native } fails { Failure } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("$dir/usage-history.json", 134217728) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return Loaded { history: empty_history(zone) },
+        std.sys.IoError { .. } => { fail .File },
+    }
+    let raw = bytes.to_str() ?? ""
+    if (try std.json.decode<History>(raw)) is .Ok(h) {
+        if h.version == 1.0 && !h.timeZone.is_empty() {
+            let changed = false
+            if normalize(mut h.days, false, mut changed) && normalize(mut h.baselines, true, mut changed) {
+                return Loaded { history: move h, normalized: changed }
+            }
+        }
+    }
+    if now is .Some(time) {
+        provide { std.mem.Arena } {
+            let path = std.ffi.CStr.from_str(dir) catch { std.Malformed { .. } => { fail .File } }
+            if Native.aside(path, time) != 0 { fail .File }
+        }
+    }
+    Loaded { history: empty_history(zone) }
+}
+
+priv fn save(dir: str, h: History) needs { Native } fails { Failure } {
+    let text = std.json.encode(h)
+    if text.len() > 134217728 { fail .File }
+    provide { std.mem.Arena } {
+        let path = std.ffi.CStr.from_str(dir) catch { std.Malformed { .. } => { fail .File } }
+        if Native.save(path, text) != 0 { fail .File }
+    }
+}

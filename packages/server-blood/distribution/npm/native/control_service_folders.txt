@@ -1,0 +1,9 @@
+controlService.normalize cs_normalize call
+controlService.member cs_member call
+controlService.folders cs_folders call
+controlService.executeFolder cs_execute_folder async
+controlService.createWithFolder cs_create_with_folder async
+controlService.moveWithFolder cs_move_with_folder async
+controlService.folderStep cs_folder_step call
+controlService.folderFail cs_folder_fail call
+controlService.mutateFolder cs_mutate_folder call

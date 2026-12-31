@@ -17,6 +17,7 @@
     "preserveSymlinks": true,
     "types": ["node"]
   },
+  "references": [{ "path": "../host-shared/tsconfig.build.json" }],
   "include": [
     "server/**/*.ts",
     "bin/**/*.ts",

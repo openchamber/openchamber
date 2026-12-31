@@ -1,0 +1,289 @@
+namespace ocproviderconfig
+
+// JavaScript counts UTF-16 units.
+priv fn units(raw: str) -> u64 {
+    let count: u64 = 0
+    for c in raw.chars() { count += if c > 65535 { 2 } else { 1 } }
+    count
+}
+
+priv fn refers(raw: str) -> bool {
+    let value = std.text.ascii_lower_str(raw)
+    value.contains("{env:") || value.contains("{file:")
+}
+
+priv fn only(v: std.json.Value, allowed: Vec<str>) -> bool {
+    if !v.is_object() { return false }
+    for k in keys(v) { if !allowed.contains(k) { return false } }
+    true
+}
+
+priv fn word(raw: str, extra: str) -> bool {
+    for i in 0..raw.len() {
+        let c = raw.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { continue }
+        if c > 127 || !extra.contains(raw[i..i + 1]) { return false }
+    }
+    !raw.is_empty()
+}
+
+priv fn label_text(v: std.json.Value) -> Option<str> {
+    let raw = trim(v.as_str()?)
+    if raw.is_empty() || units(raw) > 512 || refers(raw) { return .None }
+    .Some(raw)
+}
+
+priv fn new_model_id(v: std.json.Value) -> Option<str> {
+    let raw = trim(v.as_str()?)
+    if raw.is_empty() || units(raw) > 512 || raw == "__proto__" || raw == "constructor" || raw == "prototype" { return .None }
+    for c in raw.chars() { if c == '{' || c == '}' || c < 32 || (c >= 127 && c < 160) { return .None } }
+    .Some(raw)
+}
+
+priv fn header_edit(v: std.json.Value) -> bool {
+    if !only(v, ["name", "value"]) { return false }
+    let name = std.text.ascii_lower_str(get(v, "name").as_str() ?? "")
+    if !word(name, "-") || name.starts_with("proxy-") || name.starts_with("x-forwarded-") { return false }
+    match name {
+        "host" | "connection" | "transfer-encoding" | "content-length" | "forwarded" | "constructor" | "prototype" => return false,
+        _ => (),
+    }
+    let value = get(v, "value").as_str() ?? ""
+    if value.is_empty() || units(value) > 16384 || refers(value) { return false }
+    for c in value.chars() { if c < 32 || (c >= 127 && c < 160) { return false } }
+    true
+}
+
+priv fn field_edit(v: std.json.Value) -> bool {
+    if !only(v, ["type", "tools", "input", "output", "inputPrice", "outputPrice", "cacheRead", "cacheWrite", "variants"]) { return false }
+    let kind = get(v, "type").as_str() ?? ""
+    if has(v, "type") && kind != "chat" && kind != "image" { return false }
+    if has(v, "tools") && !get(v, "tools").is_bool() { return false }
+    for k in ["input", "output"] { if has(v, k) && !modes(get(v, k)) { return false } }
+    for k in ["inputPrice", "outputPrice", "cacheRead", "cacheWrite"] { if has(v, k) && !amount(get(v, k)) { return false } }
+    let choices = get(v, "variants")
+    if has(v, "variants") {
+        if !strings(choices) { return false }
+        for i in 0..choices.len() { if !variant_id((choices.at(i) ?? .Null).as_str() ?? "") { return false } }
+    }
+    true
+}
+
+/// Whether a request body has the shape the editor may send. A header is
+/// accepted only on the connection route.
+pub fn label_edit(body: std.json.Value, connection: bool) -> bool {
+    if !only(body, ["providerID", "version", "name", "models", "add", "remove", "limits", "metadata", "header"]) { return false }
+    let id = get(body, "providerID").as_str() ?? ""
+    if !word(id, "_:.-") || !word(id[0..1].clone(), "") { return false }
+    if units(get(body, "version").as_str() ?? "") != 64 { return false }
+    if has(body, "name") && label_text(get(body, "name")).is_none() { return false }
+    if !get(body, "models").is_array() { return false }
+    for k in ["models", "add", "remove", "limits", "metadata"] {
+        if !has(body, k) { continue }
+        let rows = get(body, k)
+        if !rows.is_array() { return false }
+        for i in 0..rows.len() {
+            let row = rows.at(i) ?? .Null
+            let valid = match k {
+                "remove" => !(row.as_str() ?? "").is_empty(),
+                "models" => only(row, ["id", "name"]) && !(get(row, "id").as_str() ?? "").is_empty() && label_text(get(row, "name")).is_some(),
+                "add" => only(row, ["id", "name"]) && new_model_id(get(row, "id")).is_some() && label_text(get(row, "name")).is_some(),
+                "metadata" => only(row, ["id", "fields"]) && get(row, "id").is_str() && field_edit(get(row, "fields")),
+                _ => only(row, ["id", "context", "output"]) && get(row, "id").is_str() &&
+                    (get(row, "context").is_null() || positive(get(row, "context"))) &&
+                    (get(row, "output").is_null() || positive(get(row, "output"))),
+            }
+            if !valid { return false }
+        }
+    }
+    !has(body, "header") || (connection && header_edit(get(body, "header")))
+}
+
+priv fn price_edit(row: std.json.Value, fields: std.json.Value) -> Option<std.json.Value> {
+    let touched = false
+    for k in ["inputPrice", "outputPrice", "cacheRead", "cacheWrite"] { if has(fields, k) { touched = true } }
+    if !touched { return .Some(row.clone()) }
+    let stored = get(row, "cost")
+    let prices: Vec<std.json.Value> = []
+    if stored.is_array() { for i in 0..stored.len() { prices.push(stored.at(i) ?? .Null) } }
+    else if truthy(stored) { prices.push(stored.clone()) }
+    let base: Option<std.json.Value> = .None
+    let tiers: Vec<std.json.Value> = []
+    for item in prices {
+        if !item.is_object() { return .None }
+        if truthy(get(item, "tier")) { tiers.push(item.clone()); continue }
+        if base.is_some() { return .None }
+        base = .Some(item.clone())
+    }
+    let cost = base ?? empty()
+    for (from, to) in [("inputPrice", "input"), ("outputPrice", "output")] {
+        if !has(fields, from) { continue }
+        let value = get(fields, from)
+        cost = if value.is_null() { drop(cost, to) } else { put(cost, to, value) }
+    }
+    if has(fields, "cacheRead") || has(fields, "cacheWrite") {
+        let cache = if has(cost, "cache") { get(cost, "cache") } else { empty() }
+        if !cache.is_object() { return .None }
+        for (from, to) in [("cacheRead", "read"), ("cacheWrite", "write")] {
+            if !has(fields, from) { continue }
+            let value = get(fields, from)
+            cache = if value.is_null() { drop(cache, to) } else { put(cache, to, value) }
+        }
+        cost = if cache.len() == 0 { drop(cost, "cache") } else { put(cost, "cache", cache) }
+    }
+    if cost.len() == 0 { return .Some(put(row, "cost", if tiers.is_empty() { .Null } else { list(tiers) })) }
+    if !price(get(cost, "input")) || !price(get(cost, "output")) { return .None }
+    if !stored.is_array() && tiers.is_empty() { return .Some(put(row, "cost", cost)) }
+    let all: Vec<std.json.Value> = [cost]
+    for item in tiers { all.push(item.clone()) }
+    .Some(put(row, "cost", list(all)))
+}
+
+priv fn patch_model(stored: std.json.Value, fields: std.json.Value, pkg: str) -> Option<std.json.Value> {
+    if !stored.is_object() { return .None }
+    let row = stored.clone()
+    if has(fields, "type") {
+        row = put(row, "type", get(fields, "type"))
+        let image = get(fields, "type").as_str() == .Some("image")
+        if image && !has(row, "package") && image_capable(pkg) { row = put(row, "package", .Str(IMAGE_PACKAGE)) }
+        else if !image && get(row, "package").as_str() == .Some(IMAGE_PACKAGE) { row = drop(row, "package") }
+    }
+    if has(fields, "tools") || has(fields, "input") || has(fields, "output") {
+        let able = if has(row, "capabilities") { get(row, "capabilities") } else { empty() }
+        if !able.is_object() { return .None }
+        for k in ["tools", "input", "output"] { if has(fields, k) { able = put(able, k, get(fields, k)) } }
+        row = put(row, "capabilities", able)
+    }
+    row = price_edit(row, fields)?
+    if !has(fields, "variants") { return .Some(row) }
+    let saved = if has(row, "variants") { get(row, "variants") } else { list([]) }
+    if !saved.is_array() { return .None }
+    for i in 0..saved.len() { if !get(saved.at(i) ?? .Null, "id").is_str() { return .None } }
+    let wanted = get(fields, "variants")
+    let seen: Vec<str> = []
+    let next: Vec<std.json.Value> = []
+    for i in 0..wanted.len() {
+        let id = (wanted.at(i) ?? .Null).as_str() ?? ""
+        if seen.contains(id) { return .None }
+        let item = put(.Null, "id", .Str(id.clone()))
+        for j in 0..saved.len() {
+            let old = saved.at(j) ?? .Null
+            if get(old, "id").as_str() == .Some(id.clone()) { item = old; break }
+        }
+        next.push(item)
+        seen.push(id)
+    }
+    .Some(put(row, "variants", list(next)))
+}
+
+/// Applies a body `label_edit` accepted. `.None` means the revision is old,
+/// the file is not this checkout's or the edit does not fit what is stored.
+/// Plan.changes is empty when there is nothing to write.
+pub fn edit_labels(s: Labels, body: std.json.Value, seal: str -> str) -> Option<Plan> {
+    let view = std.json.Value.parse(labels(s, seal)?.body) ?? return .None
+    if get(view, "writable").as_bool() != .Some(true) || get(view, "version") != get(body, "version") { return .None }
+    let below: Vec<std.json.Value> = []
+    let source = Layer {}
+    for layer in s.layers {
+        if layer.invalid || !entry(layer.doc, s.id).is_object() { continue }
+        if !source.path.is_empty() { below.push(entry(source.doc, s.id)) }
+        source = layer.clone()
+    }
+    if source.read_only { return .None }
+    let key = section(source.doc, s.id)
+    let legacy = key == "provider"
+    let provider = entry(source.doc, s.id)
+    let known: Vec<str> = []
+    let removable: Vec<str> = []
+    let off: u64 = 0
+    let shown = get(view, "models")
+    for i in 0..shown.len() {
+        let row = shown.at(i) ?? .Null
+        let id = get(row, "id").as_str() ?? ""
+        if get(row, "removable").as_bool() == .Some(true) { removable.push(id.clone()) }
+        if get(row, "enabled").as_bool() == .Some(false) { off += 1 }
+        known.push(id)
+    }
+    let models = if get(provider, "models").is_object() { get(provider, "models") } else { empty() }
+    let stored = models.clone()
+    let touched: Vec<str> = []
+    let removed: Vec<str> = []
+    let edits = get(body, "models")
+    let add = get(body, "add")
+    let remove = get(body, "remove")
+    let limits = get(body, "limits")
+    let details = get(body, "metadata")
+    if remove.len() > 0 && known.len() + add.len() < off + remove.len() + 1 { return .None }
+    for i in 0..edits.len() {
+        let row = edits.at(i) ?? .Null
+        let id = get(row, "id").as_str()?
+        if !known.contains(id) || touched.contains(id) { return .None }
+        let current = if has(models, id) { get(models, id) } else { empty() }
+        if !current.is_object() { return .None }
+        models = put(models, id, put(current, "name", .Str(label_text(get(row, "name"))?)))
+        touched.push(id)
+    }
+    for i in 0..add.len() {
+        let row = add.at(i) ?? .Null
+        let id = new_model_id(get(row, "id"))?
+        if known.contains(id) || touched.contains(id) { return .None }
+        models = put(models, id, put(.Null, "name", .Str(label_text(get(row, "name"))?)))
+        touched.push(id)
+    }
+    for i in 0..remove.len() {
+        let id = (remove.at(i) ?? .Null).as_str()?
+        if !removable.contains(id) || touched.contains(id) { return .None }
+        models = drop(models, id)
+        touched.push(id.clone())
+        removed.push(id)
+    }
+    let pkg = text(provider_entity(provider), "package")
+    for i in 0..below.len() {
+        if !pkg.is_empty() { break }
+        pkg = text(provider_entity(below[below.len() - i - 1]), "package")
+    }
+    for i in 0..details.len() {
+        let change = details.at(i) ?? .Null
+        let id = get(change, "id").as_str()?
+        if legacy || removed.contains(id) || !get(stored, id).is_object() { return .None }
+        let own = pkg.clone()
+        for layer in below {
+            if !text(get(get(provider_entity(layer), "models"), id), "package").is_empty() { own = "" }
+        }
+        models = put(models, id, patch_model(get(models, id), get(change, "fields"), own)?)
+    }
+    for i in 0..limits.len() {
+        let change = limits.at(i) ?? .Null
+        let id = get(change, "id").as_str()?
+        if removed.contains(id) || !known.contains(id) { return .None }
+        let row = if has(models, id) { get(models, id) } else { empty() }
+        let limit = if has(row, "limit") { get(row, "limit") } else { empty() }
+        if !row.is_object() || !limit.is_object() { return .None }
+        for k in ["context", "output"] {
+            if !has(change, k) { continue }
+            if !get(change, k).is_null() { limit = put(limit, k, get(change, k)); continue }
+            // The value of a lower file would show through again.
+            for layer in below { if has(get(get(get(layer, "models"), id), "limit"), k) { return .None } }
+            limit = drop(limit, k)
+        }
+        models = put(models, id, put(row, "limit", limit))
+    }
+    let next = provider.clone()
+    if touched.len() + limits.len() + details.len() > 0 { next = put(next, "models", models) }
+    if has(body, "name") { next = put(next, "name", .Str(label_text(get(body, "name"))?)) }
+    if has(body, "header") {
+        if legacy { return .None }
+        let header = get(body, "header")
+        let old = if has(next, "headers") { get(next, "headers") } else { empty() }
+        if !old.is_object() { return .None }
+        let name = get(header, "name").as_str()?
+        let headers = empty()
+        for k in keys(old) { if !k.eq_ignore_ascii_case(name) { headers = put(headers, k, get(old, k)) } }
+        next = put(next, "headers", put(headers, name, get(header, "value")))
+    }
+    let changes: Vec<Change> = []
+    if next != provider {
+        changes.push(Change { path: source.path.clone(), doc: put(source.doc, key, put(get(source.doc, key), s.id, next)) })
+    }
+    .Some(Plan { status: 204, body: "", changes: move changes })
+}

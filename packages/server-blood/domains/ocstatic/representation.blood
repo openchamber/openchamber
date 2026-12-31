@@ -1,0 +1,169 @@
+namespace ocstatic
+
+priv fn lower(value: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..value.len() { out.push_byte(std.text.ascii_lower(value.byte(i))) }
+    out.to_str() ?? ""
+}
+
+pub fn mime(path: str) -> str {
+    if !path.contains(".") { return "application/octet-stream" }
+    let parts = path.split(".")
+    match lower(parts[parts.len() - 1]) {
+        "html" => "text/html; charset=utf-8",
+        "htm" => "text/html; charset=utf-8",
+        "js" => "text/javascript; charset=utf-8",
+        "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "map" => "application/json; charset=utf-8",
+        "json" => "application/json; charset=utf-8",
+        "webmanifest" => "application/manifest+json; charset=utf-8",
+        "wasm" => "application/wasm",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" => "image/jpeg",
+        "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "gif" => "image/gif",
+        "ico" => "image/vnd.microsoft.icon",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "otf" => "font/otf",
+        "ttf" => "font/ttf",
+        "eot" => "application/vnd.ms-fontobject",
+        "txt" => "text/plain; charset=utf-8",
+        "md" => "text/markdown; charset=utf-8",
+        "xml" => "application/xml",
+        "pdf" => "application/pdf",
+        "gz" => "application/gzip",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "ogg" => "audio/ogg",
+        _ => "application/octet-stream",
+    }
+}
+
+priv fn compressible(kind: str) -> bool {
+    kind.starts_with("text/") || kind.contains("json") || kind.contains("xml") ||
+        kind == "application/wasm" || kind == "font/ttf" || kind == "font/otf" ||
+        kind == "image/vnd.microsoft.icon" || kind == "application/octet-stream" ||
+        kind == "application/vnd.ms-fontobject"
+}
+
+priv fn quality(header: str, name: str) -> f64 {
+    let wildcard = 0.0
+    for item in header.split(",") {
+        let fields = item.split(";")
+        let token = fields[0].trim()
+        if token != name && token != "*" { continue }
+        let q = 1.0
+        for i in 1..fields.len() {
+            let field = fields[i].trim()
+            if field.starts_with("q=") {
+                q = std.num.parse_f64(field[2..field.len()]) ?? 0.0
+                if !(q >= 0.0 && q <= 1.0) { q = 0.0 }
+            }
+        }
+        if token == name { return q }
+        wildcard = q
+    }
+    wildcard
+}
+
+priv fn encoding(root: str, path: str, meta: ocfiles.Metadata, accept: str) -> str needs { std.os.Libc } fails { ocfiles.Error } {
+    let header = lower(accept)
+    let br = quality(header, "br")
+    let gzip = quality(header, "gzip")
+    let identity = quality(header, "identity")
+    let order: Vec<str> = if gzip > br { ["gzip", "br"] } else { ["br", "gzip"] }
+    for name in order {
+        let q = if name == "br" { br } else { gzip }
+        if q <= 0.0 || q < identity { break }
+        let suffix = if name == "br" { "br" } else { "gz" }
+        if optional_stat(root, "$path.$suffix")? is .Some(sidecar) {
+            if sidecar.mtimeMs >= meta.mtimeMs && sidecar.size > 0 { return name.clone() }
+        }
+    }
+    ""
+}
+
+priv fn hex(n: u64) -> str {
+    if n < 16 { return "0123456789abcdef"[n..n + 1].clone() }
+    "${hex(n / 16)}${hex(n % 16)}"
+}
+
+priv fn cache(path: str, document: bool) -> str {
+    if document { return "no-cache" }
+    if path == "sw.js" || path.ends_with("/sw.js") { return "no-store" }
+    if path.starts_with("assets/") { return "public, max-age=31536000, immutable" }
+    "public, max-age=0"
+}
+
+priv fn fresh(request: Request, tag: str, modified: Option<i64>) -> bool {
+    if request.no_cache { return false }
+    if !request.if_none_match.is_empty() {
+        if request.if_none_match.trim() == "*" { return true }
+        for item in request.if_none_match.split(",") {
+            let token = item.trim()
+            if token == tag || "W/$token" == tag { return true }
+        }
+        return false
+    }
+    let .Some(date) = request.if_modified_since else { return false }
+    let .Some(last) = modified else { return false }
+    date >= last
+}
+
+priv fn serve(root: str, path: str, meta: ocfiles.Metadata, request: Request) -> Decision needs { std.os.Libc } fails { ocfiles.Error } {
+    let document = !path.contains("/") && lower(path).ends_with(".html")
+    let kind = mime(path)
+    let vary = !request.desktop && !request.event_stream && compressible(kind)
+    let coding = if vary && request.method != "HEAD" && meta.size >= 1024 {
+        encoding(root, path, meta, request.accept_encoding)?
+    } else { "" }
+    let selected = match coding {
+        "br" => "$path.br",
+        "gzip" => "$path.gz",
+        _ => path.clone(),
+    }
+    let body: Vec<u8> = []
+    let modified: Option<i64> = .None
+    let tag = ""
+    if document {
+        body = ocfiles.read(root, path, request.max_bytes)?
+        let digest = std.crypto.sha1(body.view_of())
+        let hash = std.enc.base64_str(digest, .Standard)
+        tag = "W/\"${hex(body.len())}-${hash[0..27]}\""
+    } else {
+        let ms = meta.mtimeMs.to_i64()
+        modified = .Some(ms / 1000)
+        let stamp = if ms < 0 { "-${hex((-ms).to_u64())}" } else { hex(ms.to_u64()) }
+        tag = "W/\"${hex(meta.size)}-$stamp\""
+    }
+    let unchanged = fresh(request, tag, modified)
+    let length = meta.size
+    if unchanged {
+        body = []
+        length = 0
+    } else {
+        if request.method != "HEAD" && (!document || !coding.is_empty()) {
+            body = ocfiles.read(root, selected, request.max_bytes)?
+        }
+        if document || request.method != "HEAD" { length = body.len() }
+        if request.method == "HEAD" { body = [] }
+    }
+    .Serve(Response {
+        status: if unchanged { 304 } else { 200 },
+        mime: if unchanged { "" } else { kind },
+        cache_control: cache(path, document),
+        etag: tag,
+        last_modified: modified,
+        vary_encoding: vary,
+        encoding: if unchanged { "" } else { coding },
+        length: length,
+        body: body,
+    })
+}

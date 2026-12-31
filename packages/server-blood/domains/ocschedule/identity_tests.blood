@@ -1,0 +1,52 @@
+namespace ocschedule
+
+test "a paired lookup gives only the owner and task identity after target and machine checks" {
+    let (p,s,ctx,_) = scheduled()
+    let input = std.json.Value.parse(r#"{"taskId":"t"}"#)?
+    s.access.caller = .Hub
+    s.hub = "paired"
+    let probe = p.apply(s,ctx,"schedule.list","t",input).reply
+    assert(probe.status == 200 && probe.json == r#"{"projectId":"p","taskId":"t"}"#)
+    ctx.targets[0].project = "elsewhere"
+    assert(p.apply(s,ctx,"schedule.list","t",input).reply.status == 409)
+    ctx.targets[0].project = p.id.clone()
+    let task = tasks(p)[0].clone()
+    put(mut task,"runsOn",.Str("other"))
+    store(mut p,[task])
+    assert(p.apply(s,ctx,"schedule.list","t",input).reply.status == 409)
+    ctx.signed_out = true
+    let foreign = tasks(p)[0].clone()
+    put(mut foreign,"enabled",.Bool(false))
+    store(mut p,[foreign])
+    let before = p.config.clone()
+    for action in ["schedule.run","schedule.toggle","schedule.delete","schedule.update"] {
+        assert(p.apply(s,ctx,action,"t",input).reply.status == 409)
+        assert(p.config == before)
+    }
+    s.hub = ""
+    assert(p.apply(s,ctx,"schedule.list","t",input).reply.status == 403)
+}
+
+test "changing selectors preserves one time and zone and clearing a session override survives reload" {
+    let p = fixture()
+    let s = caller()
+    let ctx = context()
+    let input = std.json.Value.parse(r#"{"name":"daily","prompt":"read","targetSessionId":"ses_one","daily":"16:35","timezone":"Asia/Kathmandu","model":"a/b","variant":"high","check":"date","checkOnChange":false}"#)?
+    assert(p.apply(s,ctx,"schedule.create","",input).reply.status == 200)
+    let update = std.json.Value.parse(r#"{"taskId":"t","weekly":"4","model":"","baseBranch":"","runInWorktree":false,"cleanupWorktree":true}"#)?
+    assert(p.apply(s,ctx,"schedule.update","t",update).reply.status == 200)
+    p.config = std.json.Value.parse(p.config.encode())?
+    let task = tasks(p)[0].clone()
+    let exec = get(task,"execution")
+    assert(yes(exec,"useDefaults") && text(exec,"check") == "date")
+    for key in ["variant","providerID","modelID","checkOnChange"] { assert(exec.get_view(key).is_none()) }
+    let once = std.json.Value.parse(r#"{"once":"2028-07-14"}"#)?
+    assert(p.apply(s,ctx,"schedule.update","t",once).reply.status == 200)
+    let clock = get(tasks(p)[0],"schedule")
+    assert(text(clock,"time") == "16:35" && text(clock,"timezone") == "Asia/Kathmandu")
+    for raw in [r#"{"model":"","targetSessionId":""}"#,r#"{"runInWorktree":true}"#,r#"{"cleanupWorktree":false}"#,r#"{"baseBranch":"main"}"#] {
+        let before = p.config.clone()
+        assert(p.apply(s,ctx,"schedule.update","t",std.json.Value.parse(raw)?).reply.status == 400)
+        assert(p.config == before)
+    }
+}

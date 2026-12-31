@@ -1,0 +1,41 @@
+namespace server
+
+// begin serializes worker access until end, including cancelled calls.
+priv shareable extern service Sherpa {
+    fn begin(id: u64) -> u64 = "oc_kokoro_worker_begin"
+    fn end(id: u64) = "oc_kokoro_worker_end"
+    fn current(id: u64) -> u64 = "oc_kokoro_current"
+    fn open(id: u64, root: [u8]) -> u64 = "oc_kokoro_open"
+    fn generate(id: u64, text: [u8], speaker: u64, language: [u8]) -> u64 = "oc_kokoro_generate"
+    fn copy(id: u64, mut out: [f32]) -> u64 = "oc_kokoro_copy"
+    fn release(id: u64) = "oc_kokoro_release"
+    fn word(text: [u8], mut out: [u32]) -> u64 = "oc_kokoro_word"
+}
+
+priv shareable extern service SherpaCancellation {
+    fn cancel(id: u64) = "oc_kokoro_cancel"
+}
+
+priv layer NativeKokoro(root: str): KokoroHost needs { Sherpa } {
+    fn current(generation: u64) -> bool { Sherpa.current(generation) == 1 }
+    fn acquire(generation: u64) -> KokoroOpen {
+        match Sherpa.open(generation, std.bytes.of_str(root)) {
+            1 => .MissingModel,
+            2 => .Ready(generation),
+            _ => .Unavailable,
+        }
+    }
+
+    fn generate(lease: u64, text: str, speaker: u64, language: str) -> Option<KokoroAudio> {
+        let size = Sherpa.generate(lease, std.bytes.of_str(text), speaker, std.bytes.of_str(language))
+        if size == 0 || size > 14400001 { return .None }
+        let samples: Vec<f32> = Vec.with_capacity(size - 1)
+        for _ in 0..(size - 1) { samples.push(0.0) }
+        let rate = Sherpa.copy(lease, mut samples.items.slice_mut(0, size - 1))
+        if rate == 0 { return .None }
+        .Some(KokoroAudio { samples: move samples, rate })
+    }
+
+    fn release(lease: u64) { Sherpa.release(lease) }
+}
+

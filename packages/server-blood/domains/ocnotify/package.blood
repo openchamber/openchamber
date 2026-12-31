@@ -1,0 +1,4 @@
+Package {
+    name: "ocnotify"
+    deps: [Dep { name: "ocdirlock", allow_ffi: true }]
+}

@@ -1,0 +1,4 @@
+core.streamDelay core_stream_delay call
+core.streamEnvelope core_stream_envelope call
+core.streamSize core_stream_size call
+core.streamFailure core_stream_failure call

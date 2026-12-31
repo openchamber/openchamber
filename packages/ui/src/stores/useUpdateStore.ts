@@ -167,8 +167,9 @@ export function parseUpdateCheckResponse(data: {
   requiredOpenCodeVersion?: string;
   openCodeVersion?: string;
 }): UpdateInfo {
-  const openCodeTooOld = data.installBlocked === 'opencode-version'
-    && Boolean(data.requiredOpenCodeVersion && data.openCodeVersion);
+  const hasOpenCodeVersions = Boolean(data.requiredOpenCodeVersion && data.openCodeVersion);
+  const openCodeTooOld = data.installBlocked === 'opencode-version' && hasOpenCodeVersions;
+  const showsOpenCodeVersions = openCodeTooOld || (data.installBlocked === 'container' && hasOpenCodeVersions);
   return {
     available: data.available ?? false,
     version: data.version,
@@ -183,13 +184,43 @@ export function parseUpdateCheckResponse(data: {
     packageManager: data.packageManager,
     updateCommand: data.updateCommand,
     installBlocked: openCodeTooOld ? 'opencode-version' : data.installBlocked === 'service-manager'
+      || data.installBlocked === 'container'
       || data.installBlocked === 'manual-install'
       || data.installBlocked === 'desktop-host'
       ? data.installBlocked
       : undefined,
-    requiredOpenCodeVersion: openCodeTooOld ? data.requiredOpenCodeVersion : undefined,
-    openCodeVersion: openCodeTooOld ? data.openCodeVersion : undefined,
+    requiredOpenCodeVersion: showsOpenCodeVersions ? data.requiredOpenCodeVersion : undefined,
+    openCodeVersion: showsOpenCodeVersions ? data.openCodeVersion : undefined,
   };
+}
+
+const updateCheckFailure = z.object({ error: z.string().trim().min(1) });
+const optionalText = z.string().nullish().transform((value) => value ?? undefined);
+const updateCheckResult = z.object({
+  available: z.boolean(),
+  version: optionalText,
+  currentVersion: optionalText,
+  body: optionalText,
+  releaseUrl: optionalText,
+  downloadUrl: optionalText,
+  nextSuggestedCheckInSec: z.number().nullish().transform((value) => value ?? undefined),
+  packageManager: optionalText,
+  updateCommand: optionalText,
+  installBlocked: optionalText,
+  requiredOpenCodeVersion: optionalText,
+  openCodeVersion: optionalText,
+});
+
+async function readUpdateCheckResponse(response: Response): Promise<UpdateInfo> {
+  const payload = await response.json().catch(() => null);
+  const failure = updateCheckFailure.safeParse(payload);
+  if (failure.success) throw new Error(failure.data.error);
+  if (!response.ok) throw new Error(`Server responded with ${response.status}`);
+  const result = updateCheckResult.safeParse(payload);
+  if (!result.success) {
+    throw new Error(formatMessage(useI18nStore.getState().dictionary, 'updateDialog.error.checkInvalidAnswer'));
+  }
+  return parseUpdateCheckResponse(result.data);
 }
 
 async function checkForWebUpdates(runtime: ClientRuntime, currentVersion?: string): Promise<UpdateInfo | null> {
@@ -205,33 +236,26 @@ async function checkForWebUpdates(runtime: ClientRuntime, currentVersion?: strin
       headers: { Accept: 'application/json' },
       priority: 'low',
     });
-
-    if (!response.ok) {
-      throw new Error(`Server responded with ${response.status}`);
-    }
-
-    return parseUpdateCheckResponse(await response.json());
+    return await readUpdateCheckResponse(response);
   } catch (error) {
+    if (runtime === 'web') throw error;
     console.warn('Failed to check for updates:', error);
     return null;
   }
 }
 
-const updateCheckFailure = z.object({ error: z.string().trim().min(1) });
-
-export async function checkConnectedServerForUpdates(): Promise<UpdateInfo> {
+function connectedServerParams(): URLSearchParams {
   const params = mapRuntimeParams('web');
   params.set('reportUsage', 'false');
+  return params;
+}
+
+export async function checkConnectedServerForUpdates(params = connectedServerParams()): Promise<UpdateInfo> {
   const response = await runtimeFetch(`/api/openchamber/update-check?${params.toString()}`, {
     method: 'GET',
     headers: { Accept: 'application/json' },
   });
-  const payload = await response.json().catch(() => null);
-  if (!response.ok) {
-    const failure = updateCheckFailure.safeParse(payload);
-    throw new Error(failure.success ? failure.data.error : `Server responded with ${response.status}`);
-  }
-  return parseUpdateCheckResponse(payload ?? {});
+  return readUpdateCheckResponse(response);
 }
 
 function detectRuntimeType(): 'desktop' | 'web' | 'vscode' | 'mobile' | null {
@@ -253,6 +277,7 @@ export function getUpdateCheckInstallId(): string | null {
 }
 
 let lastDownloadedDesktopVersion: string | null = null;
+let newestWebCheck: Promise<number | null> | null = null;
 
 const initialState: UpdateState = {
   checking: false,
@@ -280,6 +305,32 @@ export const useUpdateStore = create<UpdateStore>()((set, get) => ({
     if (!runtime) return null;
 
     set({ checking: true, error: null, runtimeType: runtime });
+
+    if (runtime === 'web') {
+      const publish = (state: Partial<UpdateState>) => {
+        if (newestWebCheck === check) set({ checking: false, ...state });
+      };
+      const check: Promise<number | null> = checkForWebUpdates('web').then((info) => {
+        const nextCheckInSec = info?.nextSuggestedCheckInSec ?? null;
+        publish({ available: info?.available ?? false, info, lastChecked: Date.now(), nextCheckInSec });
+        return nextCheckInSec;
+      }).catch((error) => {
+        publish({
+          available: false,
+          info: null,
+          error: error instanceof Error ? getUpdateCheckErrorMessage(error) : 'Failed to check for updates',
+        });
+        return null;
+      });
+      newestWebCheck = check;
+      let awaited: typeof newestWebCheck;
+      let suggestedSec: number | null;
+      do {
+        awaited = newestWebCheck;
+        suggestedSec = await awaited;
+      } while (awaited !== newestWebCheck);
+      return suggestedSec;
+    }
 
     try {
       let info: UpdateInfo | null = null;
@@ -332,9 +383,6 @@ export const useUpdateStore = create<UpdateStore>()((set, get) => ({
         });
 
         return suggestedSec;
-      } else if (runtime === 'web') {
-        info = await checkForWebUpdates('web');
-        suggestedSec = info?.nextSuggestedCheckInSec ?? null;
       } else if (runtime === 'vscode') {
         const vscodeInfo = await checkForWebUpdates('vscode');
         suggestedSec = vscodeInfo?.nextSuggestedCheckInSec ?? null;

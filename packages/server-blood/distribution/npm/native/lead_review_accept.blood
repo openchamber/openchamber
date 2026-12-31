@@ -1,0 +1,117 @@
+namespace core
+
+pub fn lead_review_context(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.arg(0)
+    let db = c.method(c.arg(1), "database", [])?
+    let end = if missing_value(c, c.arg(5))? { lead_now(c)? } else { c.arg(5) }
+    let through = index_default(c, c.get(c.arg(4), "through")?, c.number(0.0)?)?
+    let window = c.lead_invoke(api, "reviewWindow", [c.arg(1), c.arg(2), through, end])?
+    let data = review_data(c, api, db, window)?
+    let ids = lead_new(c, "Set")?
+    for key in ["evidence", "squads", "waitingStarts", "board", "openQuestions", "publishedReplies", "decisions"] {
+        if key == "board" {
+            if c.lead_flag(data, "board")? { c.lead_add(ids, c.get(c.get(data, "board")?, "id")?)? }
+        } else { for item in draft_items(c, data, key)? { c.lead_add(ids, c.get(item, "id")?)? } }
+    }
+    let state = c.lead_dict(["api", "ids", "data", "window"], [api, ids, data, window])?
+    let out = c.object()?
+    for key in ["ids", "accept", "evidence", "read"] {
+        let method = c.closure("lead.review.method", c.lead_dict(["state", "key"], [state, c.string(key)?])?)?
+        if key == "ids" {
+            let descriptor = c.lead_dict(["get", "enumerable", "configurable"], [method, c.boolean(true), c.boolean(true)])?
+            let _ = c.method(core.napi.js_global(c.env, "Object")?, "defineProperty", [out, c.string(key)?, descriptor])?
+        } else { c.set(out, key, method)? }
+    }
+    c.set(out, "prompt", c.lead_json(data)?)?
+    out
+}
+
+priv fn review_supported(c: Call, data: u64, ids: u64, item: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !c.lead_flag(data, "goal")? { return false }
+    let cited = lead_new(c, "Set")?
+    for id in draft_items(c, item, "evidenceIds")? {
+        if !c.lead_has(ids, id)? { return false }
+        c.lead_add(cited, id)?
+    }
+    if lead_kind(c, item, "kind", "method")? { return true }
+    if lead_kind(c, item, "kind", "waiting")? {
+        for start in draft_items(c, data, "waitingStarts")? {
+            if !c.lead_has(cited, c.get(start, "id")?)? { continue }
+            for report in draft_items(c, data, "evidence")? {
+                if c.lead_num(report, "at")? > c.lead_num(start, "at")? && !index_diff(c, report, start, ["sessionId", "machineId"])? && c.lead_has(cited, c.get(report, "id")?)? { return true }
+            }
+        }
+        return false
+    }
+    let quote = c.get(item, "objectiveQuote")?
+    let feasibility = c.get(item, "feasibilityQuote")?
+    if !c.lead_truth(quote)? || !c.lead_truth(feasibility)? { return false }
+    let objective = c.lead_truth(c.method(c.get(data, "goal")?, "includes", [quote])?)?
+    for decision in draft_items(c, data, "decisions")? {
+        if lead_kind(c, decision, "authority", "user")? && c.lead_truth(c.method(c.get(decision, "decision")?, "includes", [quote])?)? { objective = true }
+    }
+    if !objective { return false }
+    let selected = false
+    for squad in draft_items(c, data, "squads")? {
+        if !c.lead_has(cited, c.get(squad, "id")?)? { continue }
+        for candidate in draft_items(c, c.get(squad, "demand")?, "candidates")? {
+            if c.lead_same(c.get(candidate, "key")?, c.get(item, "taskKey")?)? { selected = true }
+        }
+    }
+    if !selected { return false }
+    for report in draft_items(c, data, "evidence")? {
+        if lead_kind(c, report, "source", "session")? && c.lead_has(cited, c.get(report, "id")?)? && c.lead_truth(c.method(c.get(report, "text")?, "includes", [feasibility])?)? { return true }
+    }
+    false
+}
+
+priv fn review_sources(c: Call, data: u64, ids: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let cited = lead_new(c, "Set")?
+    for item in draft_items(c, c.arg(0), "recommendations")? { for id in draft_items(c, item, "evidenceIds")? { c.lead_add(cited, id)? } }
+    let sources = Vec.new<u64>()
+    let board = event_field(c, c.get(data, "board")?, "id")?
+    if c.lead_has(cited, board)? { sources.push(c.lead_dict(["id", "kind"], [board, c.string("board")?])?) }
+    for key in ["openQuestions", "publishedReplies", "squads"] {
+        let kind = if key == "squads" { "squad" } else if key == "openQuestions" { "question" } else { "reply" }
+        let field = if key == "squads" { "goal" } else if key == "openQuestions" { "question" } else { "text" }
+        for row in draft_items(c, data, key)? {
+            let id = c.get(row, "id")?
+            if c.lead_has(cited, id)? { sources.push(c.lead_dict(["id", "kind", "text"], [id, c.string(kind)?, c.get(row, field)?])?) }
+        }
+    }
+    c.lead_dict(["ids", "sources"], [core.napi.js_list(c.env, c.lead_iter(ids)?)?, core.napi.js_list(c.env, sources)?])?
+}
+
+pub fn lead_review_method(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.get(c.receiver(), "state")?
+    let data = c.get(state, "data")?
+    let api = c.get(state, "api")?
+    let ids = c.get(state, "ids")?
+    match c.lead_str(c.receiver(), "key")? {
+        "ids" => return core.napi.js_list(c.env, c.lead_iter(ids)?)?,
+        "evidence" => return review_sources(c, data, ids)?,
+        "accept" => {
+            let parsed = c.method(c.get(api, "reviewResult")?, "parse", [c.arg(0)])?
+            let kept = Vec.new<u64>()
+            for item in draft_items(c, parsed, "recommendations")? { if review_supported(c, data, ids, item)? { kept.push(item) } }
+            return c.lead_dict(["recommendations"], [core.napi.js_list(c.env, kept)?])?
+        },
+        _ => {},
+    }
+    let query = c.arg(0)
+    let page = c.method(c.get(state, "window")?, "read", [query])?
+    let rows = index_default(c, c.get(page, "rows")?, c.get(page, "reports")?)?
+    let view_data = c.lead_dict(["source"], [c.get(query, "read")?])?
+    let _ = c.method(core.napi.js_global(c.env, "Object")?, "assign", [view_data, page])?
+    while activity_size(c, rows)? > 0 && c.lead_num(c.lead_json(view_data)?, "length")? > c.lead_num(api, "REVIEW_PAGE_LIMIT")? {
+        let _ = c.method(rows, "pop", [])?
+        let size = activity_size(c, rows)?
+        c.set(view_data, "next", if size > 0 { c.number(c.lead_num(query, "offset")? + size.to_f64())? } else { c.null() })?
+    }
+    for row in draft_items(c, page, "reports")? {
+        c.lead_add(ids, c.get(row, "id")?)?
+        let _ = c.method(c.get(data, "evidence")?, "push", [row])?
+    }
+    if lead_kind(c, query, "read", "decisions")? { for row in draft_items(c, page, "rows")? { c.lead_add(ids, c.string(lead_string(c, c.get(row, "id")?)?)?)? } }
+    c.lead_json(view_data)?
+}

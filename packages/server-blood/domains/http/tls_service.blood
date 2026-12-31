@@ -1,0 +1,204 @@
+/// Pure sans-I/O client TLS service seam (`http.Tls`), issuer-checked linear stream handle
+/// (`TlsStream`), and zero-TLS layer (`TlsNone`). Keeps `http.Tls` callers (such as `HttpStream`)
+/// decoupled from `http.tls.Live` (`pkg/tls` and `pkg/tls/io`) so callers providing `TlsNone` omit
+/// the native TLS transport.
+namespace http
+
+/// Unforgeable capability bound to one `http.Tls` provider instance's non-zero issuer id.
+/// Only [[TlsIssuer.next]] can mint one.
+@derive(std.Eq, Copy)
+pub struct TlsMintCap {
+    priv issuer: u64,
+}
+
+/// Numeric issuer identifier for diagnostics; cannot be turned back into a [[TlsMintCap]].
+pub fn TlsMintCap.id(cap: TlsMintCap) -> u64 { cap.issuer }
+
+priv fn TlsMintCap.fresh() -> TlsMintCap {
+    let id: u64 = std.sync.next_unique_id()
+    TlsMintCap { issuer: if id == 0u64 { std.sync.next_unique_id() } else { id } }
+}
+
+/// Generator for process-unique `TlsStream` issuer capabilities.
+@derive(std.Eq, std.Show, Copy)
+pub struct TlsIssuer {}
+
+/// Returns a fresh capability from `std.sync.next_unique_id` so only the `http.Tls` provider
+/// holding it can mint or inspect its `TlsStream` handles.
+pub fn TlsIssuer.next() -> TlsMintCap { TlsMintCap.fresh() }
+
+/// Linear opaque handle to an open TLS stream managed by an `http.Tls` layer.
+///
+/// Providers obtain a private [[TlsMintCap]] from [[TlsIssuer.next]] and construct, borrow, and
+/// consume handles through `TlsStream.mint`, `TlsStream.parts`, and `TlsStream.unpack`, which
+/// require the matching capability so callers cannot forge or inspect another provider's handle.
+pub linear struct TlsStream {
+    priv issuer: u64,
+    priv slot: u32,
+    priv gen: u32,
+}
+
+/// Constructs a linear `TlsStream` handle stamped with `cap`'s issuer and `(slot, gen)`.
+pub fn TlsStream.mint(cap: TlsMintCap, slot: u32, gen: u32) -> TlsStream {
+    TlsStream { issuer: cap.id(), slot, gen }
+}
+
+/// Borrows `s` and returns `Some((slot, gen))` only when `s` was minted by `cap`.
+pub fn TlsStream.parts(cap: TlsMintCap, s: TlsStream) -> Option<(u32, u32)> {
+    if s.issuer == cap.id() { .Some((s.slot, s.gen)) } else { .None }
+}
+
+/// Consumes `s` and returns `Some((slot, gen))` only when `s` was minted by `cap`.
+pub fn TlsStream.unpack(cap: TlsMintCap, move s: TlsStream) -> Option<(u32, u32)> {
+    let TlsStream { issuer, slot, gen } = move s
+    if issuer == cap.id() { .Some((slot, gen)) } else { .None }
+}
+
+/// Per-connection parameters passed to `http.Tls.connect`.
+@derive(std.Eq, std.Show)
+pub struct TlsConnectConfig {
+    pub server_name: str,
+    pub alpn_h2: bool,
+    /// Optional handshake timeout in milliseconds (`0` uses the provider default).
+    pub timeout_ms: u64 = 0u64,
+}
+
+/// Application-layer protocol negotiated during a TLS handshake.
+@derive(std.Eq, std.Show, Copy)
+pub enum TlsAlpn {
+    None,
+    Http11,
+    H2,
+}
+
+/// Authenticated peer identity and negotiated ALPN of an established `TlsStream`.
+@derive(std.Eq, std.Show)
+pub struct TlsPeerInfo {
+    pub server_name: str,
+    pub alpn: TlsAlpn,
+}
+
+/// Result of a successful `http.Tls.connect`. Linear by its `stream` field: callers must
+/// destructure it and consume `stream` via `http.Tls.close` (or `TlsStream.unpack`).
+pub struct TlsOpened {
+    pub stream: TlsStream,
+    pub alpn: TlsAlpn,
+}
+
+/// Client TLS transport seam decoupling `http.Client` from any concrete TLS implementation.
+///
+/// Because `http.Tls` sits below the HTTP request line, providers report failures as
+/// `ClientError.Request` carrying `RequestError.Tls` (using `Method.Get` with `server_name`
+/// on `connect`, or `""` on `read` and `write_some`); callers enrich that error with the
+/// active request's method and URL when surfacing it.
+pub service http.Tls {
+    /// Starts TLS over an already-connected raw socket descriptor or opaque transport token,
+    /// returning the linear stream handle and negotiated ALPN. On failure the caller retains
+    /// ownership of the underlying descriptor or token.
+    fn connect(fd_raw_or_token: u64, config: TlsConnectConfig) -> TlsOpened from {} fails { ClientError };
+    /// Begins a TLS handshake over an already-connected raw socket descriptor or opaque transport
+    /// token without blocking on handshake I/O, returning a linear `TlsStream` in the handshaking
+    /// state. On failure the caller retains ownership of the underlying descriptor or token; on
+    /// success `TlsStream` owns the descriptor until consumed by `close`.
+    fn connect_start(fd_raw_or_token: u64, config: TlsConnectConfig) -> TlsStream from {} fails { ClientError };
+    /// Advances an in-progress TLS handshake (including flushing the final client flight) on `s`,
+    /// waiting at most `timeout_ns` for this call (`None` sets no per-call wait limit, while the
+    /// overall handshake deadline established by `connect_start` still applies). Returns `Some(alpn)` once
+    /// established, `None` when `timeout_ns` elapses before completion (leaving `s` open and
+    /// preserving the single in-progress handshake), or fails on TLS/I/O/state error (leaving `s`
+    /// to be closed by the caller).
+    fn handshake_within(s: TlsStream, timeout_ns: Option<u64>) -> Option<TlsAlpn> fails { ClientError };
+    /// Reads up to `max_bytes` of decrypted plaintext from `s`, waiting at most `timeout_ns`
+    /// (`None` waits without a deadline). Returns `Some(bytes)` on data, `Some([])` on clean
+    /// peer close-notify (or when `max_bytes == 0`), and `None` when `timeout_ns` elapses
+    /// before bytes arrive (leaving `s` open). Fails `TlsErrorKind.Protocol` if called before
+    /// `handshake_within` finishes.
+    fn read_within(s: TlsStream, max_bytes: u64, timeout_ns: Option<u64>) -> Option<Vec<u8>> from {} fails { ClientError };
+    /// Writes a prefix of `data` onto `s`, waiting at most `timeout_ns` (`None` waits without
+    /// a deadline). Returns `Some(n)` once `n` plaintext bytes are accepted, or `None` when
+    /// `timeout_ns` elapses before any byte is accepted (leaving `s` open with nothing sent).
+    /// Passing an empty slice flushes queued ciphertext, returning `Some(0)` once drained or
+    /// `None` if `timeout_ns` elapses first. Fails `TlsErrorKind.Protocol` if called before
+    /// `handshake_within` finishes.
+    fn write_some_within(s: TlsStream, data: [u8], timeout_ns: Option<u64>) -> Option<u64> fails { ClientError };
+    /// Returns the verified `server_name` and negotiated ALPN of an established `s`.
+    /// Fails `TlsErrorKind.Protocol` before handshake completion, or `TlsErrorKind.Closed`
+    /// once failed or closed.
+    fn peer_info(s: TlsStream) -> TlsPeerInfo fails { ClientError };
+    /// Closes and consumes `s` (whether handshaking, established, or failed). Providers must
+    /// verify ownership via `TlsStream.unpack(cap, move s)` and ignore handles minted by another issuer
+    /// rather than closing an unrelated slot.
+    fn close(move s: TlsStream);
+}
+
+/// Reads up to `max_bytes` of decrypted plaintext from `s` without a deadline, returning an
+/// empty `Vec` on clean peer close-notify (delegates to `http.Tls.read_within`).
+pub fn http.Tls.read(s: TlsStream, max_bytes: u64) -> Vec<u8> from {} needs { http.Tls } fails { ClientError } {
+    match http.Tls.read_within(s, max_bytes, Option.None)? {
+        .Some(value) => value,
+        .None => fail ClientError.Request {
+            method: Method.Get,
+            url: "",
+            kind: RequestError.Timeout { phase: TimeoutPhase.Idle },
+        },
+    }
+}
+
+/// Writes a prefix of `data` onto `s` without a deadline, returning how many plaintext bytes
+/// were accepted (delegates to `http.Tls.write_some_within`).
+pub fn http.Tls.write_some(s: TlsStream, data: [u8]) -> u64 needs { http.Tls } fails { ClientError } {
+    match http.Tls.write_some_within(s, data, Option.None)? {
+        .Some(value) => value,
+        .None => fail ClientError.Request {
+            method: Method.Get,
+            url: "",
+            kind: RequestError.Timeout { phase: TimeoutPhase.Idle },
+        },
+    }
+}
+
+priv fn tls_none_error(url: str) -> ClientError {
+    ClientError.Request {
+        method: Method.Get,
+        url: url.clone(),
+        kind: RequestError.Tls {
+            kind: TlsErrorKind.Disabled,
+            detail: "TLS is disabled; provide a layer implementing http.Tls",
+        },
+    }
+}
+
+/// Cleartext-only `http.Tls` layer that references zero symbols from `pkg/tls` or `pkg/tls/io`.
+///
+/// Fails `connect`, `read`, and `write_some` with `TlsErrorKind.Disabled` and safely consumes
+/// any `TlsStream` handed to `close`.
+pub layer TlsNone: http.Tls {
+    fn connect(_fd_raw_or_token: u64, config: TlsConnectConfig) -> TlsOpened fails { ClientError } {
+        fail tls_none_error(config.server_name)
+    }
+
+    fn connect_start(_fd_raw_or_token: u64, config: TlsConnectConfig) -> TlsStream fails { ClientError } {
+        fail tls_none_error(config.server_name)
+    }
+
+    fn handshake_within(_s: TlsStream, _timeout_ns: Option<u64>) -> Option<TlsAlpn> fails { ClientError } {
+        fail tls_none_error("")
+    }
+
+    fn read_within(_s: TlsStream, _max_bytes: u64, _timeout_ns: Option<u64>) -> Option<Vec<u8>> fails { ClientError } {
+        fail tls_none_error("")
+    }
+
+    fn write_some_within(_s: TlsStream, _data: [u8], _timeout_ns: Option<u64>) -> Option<u64> fails { ClientError } {
+        fail tls_none_error("")
+    }
+
+    fn peer_info(_s: TlsStream) -> TlsPeerInfo fails { ClientError } {
+        fail tls_none_error("")
+    }
+
+    fn close(move s: TlsStream) {
+        let TlsStream { .. } = move s
+        ()
+    }
+}

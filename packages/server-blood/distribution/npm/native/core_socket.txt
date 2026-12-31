@@ -1,0 +1,4 @@
+core.socketError core_socket_error call
+core.socketReady core_socket_ready call
+core.socketRoute core_socket_route call
+core.socketForward core_socket_forward call

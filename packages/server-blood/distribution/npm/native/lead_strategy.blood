@@ -1,0 +1,122 @@
+namespace core
+
+pub fn lead_strategy(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = delta_copy(c, c.arg(0))?
+    c.set(state, "api", c.arg(1))?
+    if !c.lead_flag(state, "now")? { c.set(state, "now", c.get(core.napi.js_global(c.env, "Date")?, "now")?)? }
+    for key in ["running", "retry", "active"] { c.set(state, key, lead_new(c, "Map")?)? }
+    c.set(state, "reviewing", lead_new(c, "Set")?)?
+    let out = c.object()?
+    for key in ["clock", "state", "start", "checkpoint", "pause", "stop", "toggle", "recover", "check"] {
+        c.set(out, key, c.closure("lead.strategy.method", c.lead_dict(["state", "name"], [state, c.string(key)?])?)?)?
+    }
+    out
+}
+
+priv fn strategy_frame(c: Call, state: u64, owner: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_dict(["state", "owner", "flow"], [state, owner, c.string("lead.strategy.step")?])?
+}
+
+priv fn strategy_read(c: Call, state: u64, owner: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let sql = "SELECT s.*,r.pending,r.reason FROM lead_strategy s LEFT JOIN lead_review_status r ON r.owner=s.owner WHERE s.owner=?"
+    let row = c.lead_sql(chat_db(c, state)?, "get", sql, [owner])?
+    if !c.lead_truth(row)? { return c.null() }
+    c.method(c.get(c.get(state, "api")?, "stored")?, "parse", [row])?
+}
+
+priv fn strategy_delta(c: Call, state: u64, owner: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let now = core.napi.js_f64(c.env, c.lead_invoke(state, "now", [])?)?
+    let entry = c.lead_at(c.get(state, "active")?, owner)?
+    let since = if c.lead_truth(entry)? { c.lead_num(entry, "since")? } else { core.napi.js_f64(c.env, c.lead_invoke(state, "now", [])?)? }
+    std.num.max(0.0, now - since)
+}
+
+priv fn strategy_status(c: Call, state: u64, owner: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = strategy_read(c, state, owner)?
+    let enabled = status_number(c, row, "enabled")? == 1.0
+    let elapsed = status_number(c, row, "elapsed")? + (if enabled { strategy_delta(c, state, owner)? } else { 0.0 })
+    let next = std.num.max(0.0, status_number(c, row, "reviewed")? + 10800000.0 - elapsed)
+    let out = c.lead_dict(["enabled", "activeMs", "nextReviewInMs", "running"], [c.boolean(enabled), c.number(elapsed)?, c.number(next)?, c.boolean(c.lead_has(c.get(state, "reviewing")?, owner)?)])?
+    c.set(out, "lastReviewAt", index_default(c, event_field(c, row, "lastReview")?, c.null())?)?
+    c.set(out, "error", index_default(c, event_field(c, row, "error")?, c.null())?)?
+    c.set(out, "reason", index_default(c, event_field(c, row, "reason")?, c.undefined())?)?
+    out
+}
+
+priv fn strategy_tx(c: Call, frame: u64, phase: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(chat_db(c, c.get(frame, "state")?)?, "transaction", [lead_step(c, frame, phase)?])?
+}
+
+priv fn strategy_checkpoint(c: Call, state: u64, owner: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let active = c.get(state, "active")?
+    let previous = c.lead_at(active, owner)?
+    if !c.lead_truth(previous)? { return }
+    lead_clear_timer(c, c.get(previous, "timer")?)?
+    let frame = strategy_frame(c, state, owner)?
+    c.set(frame, "elapsed", c.number(strategy_delta(c, state, owner)?)?)?
+    strategy_tx(c, frame, "storeClock")?
+    c.lead_delete(active, owner)?
+}
+
+priv fn strategy_start(c: Call, state: u64, owner: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let active = c.get(state, "active")?
+    if c.lead_has(active, owner)? || !c.lead_truth(c.lead_invoke(state, "eligible", [owner])?)? { return }
+    let row = strategy_status(c, state, owner)?
+    let delay: f64 = if c.lead_flag(row, "enabled")? && c.lead_flag(row, "nextReviewInMs")? { std.num.min(60000.0, c.lead_num(row, "nextReviewInMs")?) } else { 60000.0 }
+    let timer = lead_timer(c, lead_step(c, strategy_frame(c, state, owner)?, "tick")?, delay)?
+    c.lead_put(active, owner, c.lead_dict(["since", "timer"], [c.lead_invoke(state, "now", [])?, timer])?)?
+    strategy_check(c, state, owner)?
+}
+
+priv fn strategy_cancel(c: Call, state: u64, owner: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let retry = c.get(state, "retry")?
+    lead_clear_timer(c, c.lead_at(retry, owner)?)?
+    c.lead_delete(retry, owner)?
+    c.lead_delete(c.get(state, "reviewing")?, owner)?
+    let running = c.get(state, "running")?
+    let controller = c.lead_at(running, owner)?
+    if c.lead_truth(controller)? { let _ = c.method(controller, "abort", [])? }
+    c.lead_delete(running, owner)?
+}
+
+pub fn lead_strategy_method(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.get(c.receiver(), "state")?
+    let owner = c.arg(0)
+    let active = c.get(state, "active")?
+    match c.lead_str(c.receiver(), "name")? {
+        "clock" => {
+            let row = c.lead_sql(chat_db(c, state)?, "get", "SELECT elapsed FROM lead_clocks WHERE owner=?", [owner])?
+            let elapsed = c.method(c.get(c.get(state, "api")?, "elapsed")?, "parse", [index_default(c, event_field(c, row, "elapsed")?, c.number(0.0)?)?])?
+            return c.lead_dict(["active", "activeMs"], [c.boolean(c.lead_has(active, owner)?), c.number(core.napi.js_f64(c.env, elapsed)? + strategy_delta(c, state, owner)?)?])?
+        },
+        "state" => return strategy_status(c, state, owner)?,
+        "start" => strategy_start(c, state, owner)?,
+        "check" => strategy_check(c, state, owner)?,
+        "checkpoint" => strategy_checkpoint(c, state, owner)?,
+        "pause" => { strategy_cancel(c, state, owner)?; strategy_checkpoint(c, state, owner)? },
+        "stop" => {
+            let owners = lead_new(c, "Set")?
+            for field in ["active", "running", "retry"] { for key in team_keys(c, c.get(state, field)?)? { c.lead_add(owners, key)? } }
+            for id in c.lead_iter(owners)? { strategy_cancel(c, state, id)?; strategy_checkpoint(c, state, id)? }
+        },
+        "recover" => {
+            let rows = c.method(chat_db(c, state)?, "all", [c.string("SELECT owner FROM lead_review_status WHERE pending IS NOT NULL")?])?
+            for row in folder_rows(c, rows)? { strategy_check(c, state, c.get(row, "owner")?)? }
+        },
+        _ => {
+            let was = c.lead_has(active, owner)?
+            strategy_checkpoint(c, state, owner)?
+            let db = chat_db(c, state)?
+            let enabled = c.lead_truth(c.arg(1))?
+            if !enabled {
+                strategy_cancel(c, state, owner)?
+                let _ = c.lead_sql(db, "run", "DELETE FROM lead_review_status WHERE owner=?", [owner])?
+            }
+            let sql = "INSERT INTO lead_strategy(owner,enabled,windowStart) VALUES(?,?,?) ON CONFLICT(owner) DO UPDATE SET windowStart=COALESCE(windowStart,excluded.windowStart),enabled=excluded.enabled,error=CASE WHEN excluded.enabled=0 THEN NULL ELSE error END,advice=CASE WHEN excluded.enabled=0 THEN NULL ELSE advice END"
+            let _ = c.lead_sql(db, "run", sql, [owner, c.number(if enabled { 1.0 } else { 0.0 })?, if enabled { c.lead_invoke(state, "now", [])? } else { c.null() }])?
+            if was { strategy_start(c, state, owner)? }
+            let _ = lead_invoke_optional(c, state, "changed", [owner])?
+        },
+    }
+    c.undefined()
+}

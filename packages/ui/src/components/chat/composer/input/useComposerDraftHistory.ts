@@ -26,7 +26,7 @@ import { withComposerReferences } from '../composerReferences';
 
 type Dependencies = {
     dictationState: Pick<ReturnType<typeof useComposerDictationState>, 'dictationOriginRef'>;
-    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'activeRuntimeKey' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'isBtwActive' | 'btwSessionId' | 'btwDirectory' | 'currentSessionId' | 'chatDraftIdentity' | 'inputMode' | 'isBtwPanelVisible' | 'newSessionDraftOpen' | 'newSessionDraft' | 'draftCaretModeRef' | 'attachedFiles'>;
+    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'activeRuntimeKey' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'isBtwActive' | 'btwSessionId' | 'btwDirectory' | 'currentSessionId' | 'chatDraftIdentity' | 'inputMode' | 'isBtwPanelVisible' | 'newSessionDraftOpen' | 'newSessionDraft' | 'attachedFiles'>;
     inlineContext: Pick<ReturnType<typeof useComposerInlineContext>, 'inlineDraftSessionKey' | 'hasDrafts'>;
     historySearchState: Pick<ReturnType<typeof useComposerHistorySearchState>, 'promptHistorySearch' | 'setPromptHistorySearch' | 'setHistoryFocusPending'>;
     draftText: Pick<ReturnType<typeof useComposerDraftText>, 'setMessage' | 'currentChatDraftIdentityRef' | 'composerText' | 'confirmedMentionsRef' | 'initialDraftRef' | 'initialDraftIdentityRef' | 'setInputMode'>;
@@ -41,7 +41,7 @@ export function useComposerDraftHistory({
     const {
         activeRuntimeKey, currentSessionDirectoryForSync, currentDirectory, isBtwActive, btwSessionId, btwDirectory,
         currentSessionId, chatDraftIdentity, inputMode, isBtwPanelVisible, newSessionDraftOpen,
-        newSessionDraft, draftCaretModeRef,
+        newSessionDraft,
     } = sessionScope;
     const { inlineDraftSessionKey, hasDrafts } = inlineContext;
     const { attachedFiles } = sessionScope;
@@ -167,6 +167,7 @@ export function useComposerDraftHistory({
     const {
         persistNow: persistDraftImmediately,
         handoffDraft,
+        updateAwayDraft,
         restoreDraft,
         migrateDraft,
         clearDraft,
@@ -185,18 +186,16 @@ export function useComposerDraftHistory({
             mentionCompletion.clear();
             closeAutocomplete();
             setInputMode('normal');
-            draftCaretModeRef.current.atEnd = isBtwActive || draftCaretModeRef.current.btw;
-            draftCaretModeRef.current.btw = isBtwActive;
         },
         onNewSessionDraftMoved: (moved) => followMovedNewSessionDraft(dictationOriginRef, moved),
         onDraftRestored: (source) => {
             const editor = composerRef.current;
             if (!editor) return;
-            if (source === 'fork') editor.focus();
-            if (source !== 'fork' && draftCaretModeRef.current.atEnd) {
-                editor.setSelection(editor.getValue().length);
-            } else {
+            if (source === 'fork') {
+                editor.focus();
                 editor.selectAll();
+            } else if (editor.getSettledValue() === editor.getValue()) {
+                editor.setSelection(editor.getValue().length);
             }
         },
     });
@@ -214,7 +213,7 @@ export function useComposerDraftHistory({
     });
 
     return {
-        restoreDraft, handoffDraft, persistDraftImmediately, clearDraft, messageHistory, migrateDraft, applyHistoryValue, canBrowsePrompts,
+        restoreDraft, updateAwayDraft, handoffDraft, persistDraftImmediately, clearDraft, messageHistory, migrateDraft, applyHistoryValue, canBrowsePrompts,
         isPromptHistorySearchOpen, promptHistorySearchIdentity, cancelHistoryFocusFrame,
         promptHistorySearchIdentityRef, scheduleHistoryFocusFrame, historyValues,
     };

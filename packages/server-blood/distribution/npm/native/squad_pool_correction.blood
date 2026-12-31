@@ -1,0 +1,215 @@
+namespace core
+
+priv fn squad_ask(c: Call, pool: u64, item: u64, question: u64, instruction: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let body = squad_cut(c, question, 8000.0)?
+    c.set(item, "question", body)?
+    if squad_same(c, item, squad_manager(c, pool)?)? {
+        let _ = squad_port(c, "alertLead", [pool, body])?
+        return
+    }
+    let context = squad_fallback(c, squad_history(c, item)?, "context", "")?
+    let prefix = if context.is_empty() { "" } else { "$context\n" }
+    let id = squad_port(c, "createMessageId", [squad_now(c)?])?
+    let text = c.string("Squad ${c.text(squad_id(c, pool)?)?}, task ${squad_key(c, item)?}: ${c.text(body)?}\n$prefix$instruction")?
+    squad_add(c, c.get(pool, "outbox")?, squad_obj(c, ["id", "kind", "key", "text"], [id, c.string("question")?, c.get(item, "key")?, text])?)?
+}
+
+priv fn squad_ask_blocked(c: Call, pool: u64, item: u64, question: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let help = dispatch_flag(c, item, "continueAfterQuestion")? && dispatch_flag(c, squad_history(c, item)?, "requestedHelp")?
+    let line = if help { "Use squad.answer with squadId and squad:{key:\"${squad_key(c, item)?}\",attempt:${squad_read(c, item, "attempts")?},decision:\"approve\" or \"decline\",reason}. Approval starts the requested helper. The worker resumes with its result." }
+        else { "Use squad.answer with squadId and squad:{key,answer}." }
+    squad_ask(c, pool, item, question, line)?
+}
+
+priv fn squad_author(c: Call, pool: u64, item: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if dispatch_flag(c, item, "verifies")? { squad_lookup(c, pool, c.get(item, "verifies")?)? } else { c.undefined() }
+}
+
+priv fn squad_max_rework(c: Call, author: u64, check: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_f64(c.env, squad_with(c, check, "maxRework", squad_with(c, author, "maxRework", c.number(2.0)?)?)?)?
+}
+
+priv fn squad_acceptance(c: Call, pool: u64, item: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !dispatch_flag(c, item, "question")? && !dispatch_flag(c, item, "accepted")? { squad_correction(c, pool, item, true)? }
+}
+
+priv fn squad_correction(c: Call, pool: u64, item: u64, acceptance: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let author = if dispatch_flag(c, item, "verifies")? { squad_author(c, pool, item)? } else { item }
+    if !squad_truth(c, author)? { squad_fail(c, "Missing task for verification")? }
+    let all = c.get(pool, "tasks")?
+    let check = pool_verifier(c, all, c.get(author, "key")?)?
+    let exhausted = pool_number(c, author, "reworks")? >= squad_max_rework(c, author, check)?
+    c.set(item, "escalated", c.boolean(exhausted))?
+    let key = squad_key(c, item)?
+    let instruction = if exhausted { "Correction limit reached. Use squad.resolve with squad:{key:\"$key\",attempt:${squad_read(c, item, "attempts")?},decision:\"retry\" or \"cancel\",reason}. Retry allows one more correction and check. Cancel skips only the work waiting on this result." }
+        else { "Review squad.result. Use squad.rework with squad:{key,reason} to return the work to its author." }
+    if acceptance {
+        squad_ask(c, pool, item, c.string("Review the evidence before accepting this work.")?, "Use squad.accept with squad:{key,reason} if satisfactory. Otherwise: $instruction")?
+        return
+    }
+    let advice = ""
+    if squad_analyzable(c, all, item)? && !dispatch_flag(c, item, "legacyVerify")? {
+        for task in squad_rows(c, all)? {
+            if !pool_is(c, task, "state", "queued")? || dispatch_flag(c, task, "verifies")? || !squad_depends(c, task, c.get(item, "key")?)? { continue }
+            if squad_fallback(c, c.get(task, "dependencyConditions")?, key, "accepted")? != "accepted" { continue }
+            let next = squad_key(c, task)?
+            advice = "If $next only analyzes this verdict, use squad.configure with squad:{tasks:[{key:\"$next\",dependencyConditions:{\"$key\":\"result\"}}]}, adding any conditions it already has. Keep required checks in place.\n"
+            break
+        }
+    }
+    let title = c.text(squad_port(c, "resultLabel", [item])?)?
+    let reason = squad_fallback(c, item, "summary", "Work requires review.")?
+    squad_ask(c, pool, item, c.string("$title: $reason")?, "$advice$instruction If nothing more is owed, close the result as it is with squad.resolve and squad:{key,decision:\"close\",reason}.")?
+}
+
+priv fn squad_finish(c: Call, pool: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let stopping = pool_is(c, pool, "state", "stopping")?
+    if !stopping && squad_truth(c, squad_pending_request(c, pool)?)? { return }
+    let active = false
+    let done = true
+    for task in squad_items(c, pool)? {
+        if dispatch_flag(c, task, "attempt")? { active = true }
+        if !squad_done(c, task)? { done = false }
+    }
+    if stopping && !active { squad_set_text(c, pool, "state", "stopped")? }
+    else if done { squad_set_text(c, pool, "state", "done")? } else { return }
+    let id = squad_port(c, "createMessageId", [squad_now(c)?])?
+    let text = squad_port(c, "completionNote", [pool])?
+    squad_add(c, c.get(pool, "outbox")?, squad_obj(c, ["id", "kind", "text"], [id, c.string("result")?, text])?)?
+}
+
+priv fn squad_rework(c: Call, author: u64, check: u64, reason: u64, authorized: bool) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let count = pool_number(c, author, "reworks")?
+    if !authorized && count >= squad_max_rework(c, author, check)? { return false }
+    squad_put(c, author, "reworks", count + 1.0)?
+    c.set(author, "reason", reason)?
+    squad_requeue(c, author)?
+    if squad_truth(c, check)? {
+        squad_put(c, check, "phaseIndex", 0.0)?
+        squad_set_text(c, check, "reason", "Recheck ${squad_key(c, author)?} after correction ${squad_read(c, author, "reworks")?}.")?
+        squad_requeue(c, check)?
+    }
+    true
+}
+
+priv fn squad_decision_log(c: Call, item: u64, action: str, reason: u64, by: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entries = c.get(item, "decisions")?
+    if !squad_truth(c, entries)? {
+        entries = squad_array(c)?
+        c.set(item, "decisions", entries)?
+    }
+    squad_add(c, entries, squad_obj(c, ["action", "by", "at", "attempt", "reason"], [c.string(action)?, by, squad_now(c)?, c.get(item, "attempts")?, reason])?)?
+}
+
+priv fn squad_waiting_item(c: Call, task: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    pool_is(c, task, "state", "queued")? || pool_is(c, task, "state", "blocked")?
+}
+
+priv fn squad_held_by(c: Call, pool: u64, item: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let tasks = c.get(pool, "tasks")?
+    let key = c.get(item, "key")?
+    let held: Vec<u64> = []
+    for task in squad_rows(c, tasks)? {
+        if squad_waiting_item(c, task)? && !squad_same(c, task, item)? && squad_includes(c, pool_deps(c, tasks, task)?, key)? && !pool_satisfied(c, tasks, task, key, item)? { held.push(task) }
+    }
+    held
+}
+
+priv fn squad_cancel_after(c: Call, pool: u64, item: u64, reason: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let tasks = c.get(pool, "tasks")?
+    let cancelled = Set.new<str>()
+    loop {
+        let size = cancelled.len()
+        for task in squad_rows(c, tasks)? {
+            if !squad_waiting_item(c, task)? { continue }
+            for key in squad_rows(c, pool_deps(c, tasks, task)?)? {
+                if !cancelled.contains(c.text(key)?) && (!squad_same(c, key, c.get(item, "key")?)? || pool_satisfied(c, tasks, task, key, item)?) { continue }
+                squad_set_text(c, task, "state", "cancelled")?
+                c.set(task, "reason", reason)?
+                c.set(task, "finishedAt", squad_now(c)?)?
+                squad_remove(c, task, "question")?
+                let _ = cancelled.insert(squad_key(c, task)?)
+                break
+            }
+        }
+        if cancelled.len() == size { break }
+    }
+    let kept: Vec<u64> = []
+    for note in squad_rows(c, c.get(pool, "outbox")?)? {
+        if !dispatch_flag(c, note, "key")? || !cancelled.contains(squad_key(c, note)?) { kept.push(note) }
+    }
+    c.set(pool, "outbox", core.napi.js_list(c.env, kept)?)?
+    for task in squad_rows(c, tasks)? {
+        if !cancelled.contains(squad_key(c, task)?) { continue }
+        let author = squad_author(c, pool, task)?
+        if pool_is(c, author, "state", "done")? && pool_is(c, author, "outcome", "pass")? { squad_acceptance(c, pool, author)? }
+    }
+}
+
+priv fn squad_cancel_branch(c: Call, pool: u64, item: u64, reason: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !dispatch_flag(c, item, "replyTo")? { squad_progress(c, pool)? }
+    squad_cancel_after(c, pool, item, reason)?
+    squad_clear(c, item, ["escalated", "question"])?
+    squad_decision_log(c, item, "cancel", reason, c.get(pool, "owner")?)?
+    squad_filter_notes(c, pool, [c.get(item, "key")?], false)?
+    if !pool_is(c, pool, "state", "done")? { squad_finish(c, pool)? }
+}
+
+priv fn squad_way_out(c: Call, task: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let key = squad_key(c, task)?
+    let state = squad_read(c, task, "state")?
+    let count = squad_read(c, task, "attempts")?
+    if state == "running" { return "$key is running attempt $count. To stop its worker use squad.resolve with squad:{key:\"$key\",attempt:$count,decision:\"retry\" or \"cancel\",reason}." }
+    if state == "blocked" { return "$key waits for squad.answer. To close it as it is use squad.resolve with decision \"close\"." }
+    "$key is $state."
+}
+
+priv fn squad_author_pass(c: Call, pool: u64, item: u64, done: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let author = squad_author(c, pool, item)?
+    if !squad_truth(c, author)? || (done && !pool_is(c, author, "state", "done")?) { return }
+    if dispatch_flag(c, author, "requireAcceptance")? { squad_acceptance(c, pool, author)? } else { c.set(author, "accepted", c.boolean(true))? }
+}
+
+priv fn squad_close_result(c: Call, pool: u64, item: u64, input: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let key = squad_key(c, item)?
+    let state = squad_read(c, item, "state")?
+    let reason = c.get(input, "reason")?
+    if dispatch_flag(c, item, "attempt")? { squad_fail(c, squad_way_out(c, item)?)? }
+    if state != "done" && state != "blocked" { squad_fail(c, "$key is $state. Only a result can be closed. Drop a queued task with decision \"cancel\".")? }
+    if dispatch_flag(c, item, "accepted")? {
+        let status = if dispatch_flag(c, item, "closed")? { "closed" } else { "accepted" }
+        squad_fail(c, "$key is already $status")?
+    }
+    if state == "done" && pool_is(c, item, "outcome", "pass")? { squad_fail(c, "$key passed. Take it with squad.accept.")? }
+    if dispatch_flag(c, input, "attempt")? && !squad_same(c, c.get(input, "attempt")?, c.get(item, "attempts")?)? { squad_fail(c, "The latest attempt of $key is ${squad_read(c, item, "attempts")?}, not ${squad_read(c, input, "attempt")?}")? }
+    let held = squad_held_by(c, pool, item)?
+    if !held.is_empty() && !dispatch_flag(c, input, "dependents")? {
+        let names: Vec<str> = []
+        for task in held { names.push(squad_key(c, task)?) }
+        squad_fail(c, "Work waits for $key: ${std.text.join(names, ", ")}. Add dependents:\"start\" to let it start with this result, or dependents:\"cancel\" to cancel it with everything after it.")?
+    }
+    if pool_is(c, input, "dependents", "cancel")? { squad_cancel_after(c, pool, item, reason)? }
+    if pool_is(c, input, "dependents", "start")? {
+        for task in held {
+            let conditions = c.get(task, "dependencyConditions")?
+            if dispatch_flag(c, conditions, key)? { squad_set_text(c, conditions, key, "accepted")? }
+        }
+    }
+    if state == "blocked" {
+        let report = squad_report(c, item)?
+        squad_set_text(c, item, "state", "done")?
+        let outcome = if pool_is(c, report, "outcome", "partial")? { "partial" } else if pool_is(c, report, "state", "failed")? || pool_is(c, report, "outcome", "fail")? { "fail" } else { "blocked" }
+        if !dispatch_flag(c, item, "outcome")? { squad_set_text(c, item, "outcome", outcome)? }
+        if !squad_has(c, item, "finishedAt")? { c.set(item, "finishedAt", squad_now(c)?)? }
+        squad_remove(c, item, "continueAfterQuestion")?
+        let _ = squad_port(c, "readdressPending", [pool, item])?
+    }
+    c.set(item, "closed", reason)?
+    squad_progress(c, pool)?
+    c.set(item, "accepted", c.boolean(true))?
+    squad_clear(c, item, ["question", "escalated"])?
+    squad_filter_notes(c, pool, [c.get(item, "key")?], false)?
+    squad_decision_log(c, item, "close", reason, c.get(pool, "owner")?)?
+    squad_author_pass(c, pool, item, true)?
+    if !pool_is(c, pool, "state", "done")? { squad_finish(c, pool)? }
+}

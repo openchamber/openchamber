@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 
@@ -143,14 +142,14 @@ export const createRequester = (socket) => {
   };
 };
 
-export const serveRequest = async (socket, message, handlers) => {
+export const serveRequest = async (socket, message, handlers, session) => {
   const handler = Object.hasOwn(handlers, message.method) ? handlers[message.method] : null;
   if (!handler) {
     sendMessage(socket, { t: 'res', id: message.id, ok: false, error: `unknown method ${message.method}` });
     return;
   }
   try {
-    const value = await handler(message.params ?? null);
+    const value = await handler(message.params ?? null, session);
     sendMessage(socket, { t: 'res', id: message.id, ok: true, value: value ?? null });
   } catch (error) {
     sendMessage(socket, { t: 'res', id: message.id, ok: false, error: error instanceof Error ? error.message : String(error) });

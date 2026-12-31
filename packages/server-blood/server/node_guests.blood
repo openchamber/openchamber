@@ -1,0 +1,366 @@
+namespace server
+
+// The extensions of a paired machine, as this hub shows them to its own window.
+// The machine keeps the packages, the grants and the service. The hub trims the
+// list, hands files over as downloads and passes on only the calls a panel makes.
+//
+// 2100 list, 2101 chat permissions, 2102 save one, 2103 file, 2104 call,
+// 2105 start a session, 2106 generate.
+priv fn node_guest_route(id: u32) -> bool { id >= 2100 && id <= 2106 }
+
+priv const GUEST_ANSWER_BYTES: u64 = 16000000
+
+priv fn node_guest_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
+    let base = "/api/openchamber/nodes/{id}/guests"
+    b.add_with_plan(http.Method.Get, base, 2100, read)?
+    b.add_with_plan(http.Method.Get, "$base/chat-permissions", 2101, read)?
+    b.add_with_plan(http.Method.Put, "$base/{guestId}/chat-permission", 2102, .Worker { max_bytes: .Some(1024) })?
+    b.add_with_plan(http.Method.Post, "$base/{guestId}/file", 2103, .Worker { max_bytes: .Some(8192) })?
+    b.add_with_plan(http.Method.Post, "$base/{guestId}/call", 2104, .Worker { max_bytes: .Some(81920) })?
+    b.add_with_plan(http.Method.Post, "$base/{guestId}/start-session", 2105, .Worker { max_bytes: .Some(131072) })?
+    b.add_with_plan(http.Method.Post, "$base/{guestId}/generate", 2106, .Worker { max_bytes: .Some(524288) })?
+}
+
+// A paired phone sees what the browser sees. Another hub does not: a machine
+// never passes requests on to its own machines.
+priv fn node_guest_admit(req: http.Request, config: Access, fields: http.ClientHeaders, valid: bool, keyed: bool)
+    -> http.ExchangeHeadVerdict needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
+        return .Reply(problem(404, "Not found"))
+    }
+    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+        return .Reply(problem(400, "Ambiguous credentials"))
+    }
+    if !valid {
+        if hub(req, config).is_some() {
+            return .Reply(json(403, r#"{"error":"A machine does not pass requests on to its own machines","code":"hub_internal_only"}"#))
+        }
+        return .Reply(problem(401, "Authentication required"))
+    }
+    if keyed { return .Reply(problem(403, "Owner access required")) }
+    if machine_action_guard(req, config) is .Some(answer) { return .Reply(answer) }
+    .Proceed
+}
+
+priv struct NodeGuestError {
+    priv status: u16,
+    priv code: str,
+    priv message: str,
+}
+
+priv struct NodeGuestLink {
+    priv peer: MachinePeer,
+    priv key: str,
+}
+
+priv struct NodeGuestReply {
+    priv status: u16,
+    priv kind: str,
+    priv bytes: Vec<u8>,
+}
+
+priv fn node_guest_error(code: str, message: str) -> NodeGuestError {
+    let status: u16 = match code {
+        "node_not_found" => 404,
+        "needs_update" | "server_mismatch" => 409,
+        "node_unreachable" | "ssh_not_connected" => 503,
+        _ => 502,
+    }
+    NodeGuestError { status, code: code.clone(), message: message.clone() }
+}
+
+priv fn node_guest_failed(reason: NodeGuestError) -> http.Response {
+    json(reason.status, squad_fields([("error", .Str(reason.message.clone())), ("code", .Str(reason.code.clone()))]).encode())
+}
+
+priv fn node_guest_link(config: Access, id: str) -> Result<NodeGuestLink, NodeGuestError>
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let missing = node_guest_error("node_not_found", "There is no such machine")
+    let .Some(book) = machine_book(config) else { return .Err(missing) }
+    let .Some(key) = machine_binding(book, id) else { return .Err(missing) }
+    let seen = machine_seen(id)
+    let .Some(peer) = machine_probe(config, book, id, mut seen) else {
+        return .Err(node_guest_error(seen.error_code ?? "node_unreachable", seen.error ?? "The machine could not be reached"))
+    }
+    .Ok(NodeGuestLink { peer, key })
+}
+
+// The registry also changes when someone saves a permission or renames another
+// machine. Only a change of this pairing ends the work in progress.
+priv fn node_guest_paired(config: Access, link: NodeGuestLink) -> bool
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    let book = machine_book(config) ?? return false
+    machine_binding(book, link.peer.id) == .Some(link.key.clone())
+}
+
+priv fn node_guest_ask(config: Access, link: NodeGuestLink, path: str, body: Option<str>, limit: u64, wait: u64 = 20000)
+    -> Result<NodeGuestReply, NodeGuestError>
+    needs { PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, http.Client } {
+    let lost = node_guest_error("node_unreachable", "The machine could not be reached")
+    if !node_guest_paired(config, link) { return .Err(lost) }
+    let peer = link.peer
+    if peer.port == 0 {
+        let .Some(answer) = machine_request(config, 0, peer.relay, peer.server_id, peer.token, path, body) else { return .Err(lost) }
+        return .Ok(NodeGuestReply { status: answer.status.to_u16(), kind: "application/json", bytes: std.bytes.of_str(answer.data.encode()) })
+    }
+    // Another server may have taken a forwarded port since the last request.
+    if !machine_answers(peer.port, peer.server_id) {
+        return .Err(node_guest_error("server_mismatch", "A different OpenChamber answers on this route now"))
+    }
+    let url = "http://127.0.0.1:${peer.port}$path"
+    let call = if body is .Some(data) { http.ClientRequest.post(url).with_json_body(data) } else { http.ClientRequest.get(url) }
+    let .Ok(signed) = try call.with_header("Authorization", "Bearer ${peer.token}") else { return .Err(lost) }
+    let sent = signed.with_max_response_bytes(limit)
+        .with_timeout(http.ClientTimeout { total_ms: wait, headers_ms: wait, idle_ms: wait })
+    let .Ok(reply) = try http.Client.execute(sent) else { return .Err(lost) }
+    if reply.body.len() > limit { return .Err(node_guest_error("node_answer_too_large", "The machine sent more than the hub reads")) }
+    .Ok(NodeGuestReply { status: reply.status, kind: reply.headers.get("content-type") ?? "", bytes: reply.body.clone() })
+}
+
+priv fn node_guest_json(reply: NodeGuestReply) -> Result<std.json.Value, NodeGuestError> {
+    let .Ok(doc) = try std.json.Value.parse_bytes(reply.bytes) else {
+        return .Err(node_guest_error("node_unreachable", "The machine sent an answer the hub cannot read"))
+    }
+    .Ok(doc)
+}
+
+priv fn node_guest_catalog(config: Access, link: NodeGuestLink) -> Result<Vec<std.json.Value>, NodeGuestError>
+    needs { PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, http.Client } {
+    let reply = match node_guest_ask(config, link, "/api/guests", .None, GUEST_ANSWER_BYTES) {
+        .Ok(value) => value, .Err(reason) => return .Err(reason),
+    }
+    if reply.status != 200 {
+        return .Err(node_guest_error("node_unreachable", "The machine answered its extension list with ${reply.status}"))
+    }
+    let doc = match node_guest_json(reply) { .Ok(value) => value, .Err(reason) => return .Err(reason) }
+    let rows = queue_value(doc, "guests")
+    if !rows.is_array() || rows.len() > 100 {
+        return .Err(node_guest_error("node_unreachable", "The machine sent an extension list the hub cannot read"))
+    }
+    let out: Vec<std.json.Value> = []
+    for i in 0..rows.len() {
+        if node_guest_row(rows.at(i) ?? .Null) is .Some(row) { out.push(row.clone()) }
+    }
+    .Ok(out)
+}
+
+// Decisions live in this hub's registry. The installation is part of one, so a
+// reinstalled extension has to ask again.
+priv fn node_guest_decision(value: std.json.Value) -> Option<(str, bool)> {
+    let storage = queue_value(value, "storageId").as_str()?
+    let allowed = queue_value(value, "allowed").as_bool()?
+    if !node_guest_text(storage, 128) { return .None }
+    .Some((storage, allowed))
+}
+
+priv fn node_guest_decisions(config: Access, id: str) -> std.json.Value
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    let out = std.json.object()
+    let none = std.json.object().finish()
+    let book = machine_book(config) ?? return none
+    let row = machine_named(book.rows, id) ?? return none
+    if queue_value(row, "extensionChatPermissions") is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if action_name(keys.get(i)) && node_guest_decision(values.get(i)).is_some() { out.push(keys.get(i), values.get(i)) }
+        }
+    }
+    out.finish()
+}
+
+priv fn node_guest_allowed(config: Access, id: str, guest: str) -> Option<str>
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    let (storage, allowed) = node_guest_decision(queue_value(node_guest_decisions(config, id), guest))?
+    if allowed { .Some(storage) } else { .None }
+}
+
+// Another writer can hold the registry for a moment. Read it again instead of
+// writing over what that writer saved.
+priv fn node_guest_decide(config: Access, id: str, guest: str, decision: std.json.Value) -> Option<bool>
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    for _ in 0..20 {
+        if node_guest_save(config, id, guest, decision) is .Some(done) { return .Some(done) }
+        std.sys.Clock.sleep(std.time.Duration { ns: 25000000 })
+    }
+    .None
+}
+
+// None when another writer was first. False when there is no such machine.
+priv fn node_guest_save(config: Access, id: str, guest: str, decision: std.json.Value) -> Option<bool>
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    let book = machine_book(config) ?? return .Some(false)
+    let row = machine_named(book.rows, id) ?? return .Some(false)
+    let saved = std.json.object()
+    if queue_value(row, "extensionChatPermissions") is .Object { keys, values } {
+        for i in 0..keys.len() { if keys.get(i) != guest { saved.push(keys.get(i), values.get(i)) } }
+    }
+    if !decision.is_null() { saved.push(guest, decision.clone()) }
+    let next = fork_replace(row, "extensionChatPermissions", saved.finish())
+    let rows = book.rows.clone()
+    let at: u64 = 0
+    while at < rows.len() && field_text(rows[at], "id") != id { at += 1 }
+    if at < rows.len() { rows[at] = next }
+    if machine_save(config, book, move rows) { .Some(true) } else { .None }
+}
+
+priv fn node_guest_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> http.Response needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    if !call_live(pages, meta) { return problem(401, "Authentication required") }
+    if machine_action_guard(req, config) is .Some(answer) { return answer }
+    let id = req.param(0) ?? ""
+    let guest = req.param(1) ?? ""
+    if !ph_hex(id, 12) || (meta.route_id >= 2102 && !action_name(guest)) {
+        return json(400, r#"{"error":"Name a machine and an extension","code":"invalid_request"}"#)
+    }
+    // A machine that is only saved by a desktop window, or is being removed, is
+    // not paired with this hub.
+    let known = if machine_book(config) is .Some(book) { machine_binding(book, id).is_some() } else { false }
+    if !known { return node_guest_failed(node_guest_error("node_not_found", "There is no such machine")) }
+    let body: std.json.Value = if meta.route_id >= 2102 && session_project_json(req) {
+        std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+    } else { .Null }
+    if !answer_unique(body) { return problem(400, "Invalid JSON") }
+    match meta.route_id {
+        2100 => {
+            let link = match node_guest_link(config, id) { .Ok(value) => value, .Err(reason) => return node_guest_failed(reason) }
+            match node_guest_catalog(config, link) {
+                .Ok(rows) => json(200, squad_fields([("guests", queue_list(rows))]).encode()),
+                .Err(reason) => node_guest_failed(reason),
+            }
+        },
+        2101 => json(200, node_guest_decisions(config, id).encode()),
+        2102 => {
+            let forget = body.get_view("allowed") is .Some(value) && value.is_null()
+            let decision: std.json.Value = if forget { .Null } else {
+                let (storage, allowed) = node_guest_decision(body) ?? return problem(400, "invalid_permission")
+                squad_fields([("allowed", .Bool(allowed)), ("storageId", .Str(storage))])
+            }
+            let saved = node_guest_decide(config, id, guest, decision) ?? return problem(409, "Machine configuration changed")
+            json(if saved { 200 } else { 404 }, "{\"saved\":${std.json.encode(saved)}}")
+        },
+        2103 => node_guest_file(config, id, guest, body),
+        2104 => node_guest_call(req, config, id, guest, body),
+        2105 => node_guest_start(config, id, guest, body),
+        2106 => node_guest_generate(config, id, guest, body),
+        _ => problem(404, "Not found"),
+    }
+}
+
+// A page of another machine is never a page of this server, whatever the
+// machine says it is. The window builds its own isolated document from it.
+priv fn node_guest_file(config: Access, id: str, guest: str, body: std.json.Value) -> http.Response
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let bad = json(400, r#"{"error":"Name a file of the extension","code":"invalid_request"}"#)
+    let path = queue_value(body, "path").as_str() ?? return bad
+    if path.len() > 500 || !node_guest_path(path) { return bad }
+    let icon = body.get_view("icon").is_some()
+    if icon && queue_value(body, "icon") != .Bool(true) { return bad }
+    let logo = body.get_view("logo").is_some()
+    let theme = field_text(body, "logo")
+    if logo && theme != "light" && theme != "dark" { return bad }
+    let link = match node_guest_link(config, id) { .Ok(value) => value, .Err(reason) => return node_guest_failed(reason) }
+    let limit: u64 = if icon { 65536 } else if logo { 1048576 } else { 16777216 }
+    let target = "/api/guests/$guest/$path"
+    if logo { target.push("?theme=$theme") }
+    let reply = match node_guest_ask(config, link, target, .None, limit, if icon { 5000 } else { 20000 }) {
+        .Ok(value) => value, .Err(reason) => return node_guest_failed(reason),
+    }
+    if reply.status != 200 { return json(404, r#"{"error":"The machine has no such file","code":"not_found"}"#) }
+    // Relay carries JSON answers only. An empty file is better reported missing
+    // than shown as the text of an answer.
+    if link.peer.port == 0 { return node_guest_failed(node_guest_error("node_unreachable", "This connection does not carry files")) }
+    let kind = std.text.ascii_lower_str(reply.kind.split(";")[0].trim())
+    if !node_guest_mime(kind) { kind = "application/octet-stream" }
+    http.Response { status: 200, content_type: "application/octet-stream",
+        headers: "Cache-Control: no-store\r\nX-OpenChamber-File-Type: $kind\r\nContent-Disposition: attachment\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; sandbox\r\n",
+        body: .Bytes(reply.bytes.clone()) }
+}
+
+// A 401 of the machine is about the hub's key. Passed on, it would sign the
+// person out here, so every refusal arrives as 502.
+priv fn node_guest_pass(reply: NodeGuestReply) -> http.Response {
+    match node_guest_json(reply) {
+        .Ok(doc) => json(if reply.status == 200 { 200 } else { 502 }, doc.encode()),
+        .Err(reason) => node_guest_failed(reason),
+    }
+}
+
+priv fn node_guest_locale(req: http.Request) -> str {
+    let query = std.text.from_utf8_slice(req.query()) ?? return ""
+    let pairs = http.parse_query_pairs(query) ?? return ""
+    let found = ""
+    for (key, value) in pairs {
+        if key != "locale" { continue }
+        if !found.is_empty() || value.len() > 32 { return "" }
+        let first = true
+        for part in value.split("-") {
+            if part.is_empty() || part.len() > 8 || !release_word(part, "") { return "" }
+            if first {
+                if part.len() < 2 || part.len() == 4 { return "" }
+                for c in part.chars() { if c >= '0' && c <= '9' { return "" } }
+            }
+            first = false
+        }
+        found = value.clone()
+    }
+    found
+}
+
+priv fn node_guest_call(req: http.Request, config: Access, id: str, guest: str, body: std.json.Value) -> http.Response
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let bad = json(400, r#"{"error":"HOST_REJECTED","message":"The hub does not pass this call on to a machine."}"#)
+    let name = queue_value(body, "call").as_str() ?? return bad
+    let path = match name {
+        "service" => "service/request",
+        "storage" => "storage",
+        "service-status" => "service/status",
+        "inline-widget-content" => "inline-widgets/content",
+        "inline-widget-action" => "inline-widgets/action",
+        _ => return bad,
+    }
+    let payload: Option<str> = .None
+    if name != "service-status" {
+        let data = queue_value(body, "payload")
+        if !data.is_object() { return bad }
+        payload = .Some(data.encode())
+    }
+    let link = match node_guest_link(config, id) { .Ok(value) => value, .Err(reason) => return node_guest_failed(reason) }
+    let locale = node_guest_locale(req)
+    let target = "/api/guests/$guest/$path"
+    if !locale.is_empty() { target.push("?locale=$locale") }
+    match node_guest_ask(config, link, target, payload, GUEST_ANSWER_BYTES) {
+        .Ok(reply) => node_guest_pass(reply),
+        .Err(reason) => node_guest_failed(reason),
+    }
+}
+
+priv fn node_guest_generate(config: Access, id: str, guest: str, body: std.json.Value) -> http.Response
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let denied = problem(403, "UNSUPPORTED")
+    let granted = node_guest_allowed(config, id, guest) ?? return denied
+    let link = match node_guest_link(config, id) { .Ok(value) => value, .Err(reason) => return node_guest_failed(reason) }
+    let rows = match node_guest_catalog(config, link) { .Ok(value) => value, .Err(reason) => return node_guest_failed(reason) }
+    let installed = false
+    for row in rows { if field_text(row, "id") == guest && field_text(row, "storageId") == granted { installed = true } }
+    // The person can take the permission back while the machine lists its extensions.
+    if !installed || node_guest_allowed(config, id, guest) != .Some(granted.clone()) { return denied }
+    let bad = problem(400, "HOST_REJECTED")
+    let input = std.json.object()
+    let prompt = queue_value(body, "prompt").as_str() ?? return bad
+    if !node_guest_text(prompt, 64000) { return bad }
+    input.push("prompt", .Str(prompt))
+    if body.get_view("system") is .Some(value) {
+        let system = value.as_str() ?? return bad
+        if action_units(system) > 8000 { return bad }
+        input.push("system", .Str(system.clone()))
+    }
+    if body.get_view("maxOutputTokens") is .Some(value) {
+        let limit = value.as_u64() ?? return bad
+        if limit == 0 || limit > 4000 { return bad }
+        input.push("maxOutputTokens", std.json.Value.from_u64(limit))
+    }
+    match node_guest_ask(config, link, "/api/guests/$guest/generate", .Some(input.finish().encode()), GUEST_ANSWER_BYTES, 960000) {
+        .Ok(reply) => node_guest_pass(reply),
+        .Err(reason) => node_guest_failed(reason),
+    }
+}

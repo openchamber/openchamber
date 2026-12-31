@@ -1,0 +1,184 @@
+namespace oclead
+
+@derive(std.Json)
+pub struct Scope {
+    pub authorized: bool
+    pub caller: str
+    pub session: str
+    pub now: u64
+    pub anchor: str = ""
+    pub nonce: str = ""
+}
+
+@derive(std.Json)
+pub struct Request {
+    pub fence: str = ""
+    pub op: str
+    pub session: str
+    pub data: std.json.Value = .Null
+}
+
+priv fn parsed(raw: str) -> std.json.Value { std.json.Value.parse(raw) ?? .Null }
+priv fn ok(body: std.json.Value) -> Reply { Reply { status: 200, body: body.clone() } }
+priv fn quoted(s: str) -> str { std.json.encode(s) }
+priv fn number(n: u64) -> std.json.Value { parsed("$n") }
+priv fn flag(v: std.json.Value, key: str) -> bool { field(v,key).as_bool() ?? false }
+priv fn has(v: std.json.Value, key: str) -> bool { v.get_view(key).is_some() }
+priv fn rows(v: std.json.Value) -> Vec<std.json.Value> {
+    let result: Vec<std.json.Value> = []
+    if v.is_array() {
+        for i in 0..v.len() { result.push(v.at(i) ?? .Null) }
+    }
+    result
+}
+priv fn strings(v: std.json.Value) -> Vec<str> {
+    let result: Vec<str> = []
+    for item in rows(v) { if item.as_str() is .Some(s) { result.push(s) } }
+    result
+}
+priv fn ids(items: Vec<std.json.Value>) -> Vec<str> {
+    let result: Vec<str> = []
+    for item in items { result.push(text(item,"id")) }
+    result
+}
+priv fn put(v: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    if v is .Object { keys, values } {
+        for i in 0..keys.len() { if keys.get(i) != key { out.push(keys.get(i),values.get(i)) } }
+    }
+    out.push(key,value)
+    out.finish()
+}
+priv fn only(v: std.json.Value, allowed: str) -> bool {
+    let .Object { keys, .. } = v else { return false }
+    for i in 0..keys.len() { if !allowed.split(" ").contains(keys.get(i)) { return false } }
+    true
+}
+priv fn units(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() { n += if c > 65535 { 2 } else { 1 } }
+    n
+}
+priv fn cut(s: str, limit: u64) -> str {
+    let n: u64 = 0
+    let end: u64 = 0
+    for c in s.chars() {
+        n += if c > 65535 { 2 } else { 1 }
+        if n > limit { break }
+        end += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    s[0..end].clone()
+}
+priv fn key_id(id: str) -> bool {
+    if id == "" || id.len() > 40 || id.starts_with("-") { return false }
+    for c in id.chars() { if c != 45 && !(c >= 97 && c <= 122) && !(c >= 48 && c <= 57) { return false } }
+    true
+}
+priv fn lead_of(record: std.json.Value) -> std.json.Value { field(field(field(record,"metadata"),"openchamber"),"lead") }
+priv fn marked(record: std.json.Value) -> bool { field(lead_of(record),"at").as_f64().is_some() }
+priv fn get(io: Request -> Reply, op: str, id: str) -> Reply { io(Request { op: op.clone(), session: id.clone() }) }
+priv fn send(io: Request -> Reply, op: str, id: str, data: std.json.Value) -> Reply {
+    io(Request { op: op.clone(), session: id.clone(), data: data.clone() })
+}
+priv fn event(io: Request -> Reply, owner: str, kind: str) {
+    let _ = send(io,"event",owner,parsed("{\"type\":\"openchamber:lead-$kind-changed\",\"properties\":{\"sessionId\":${quoted(owner)}}}"))
+}
+priv fn unknown(action: str, input: std.json.Value, names: str) -> str {
+    let extra: Vec<str> = []
+    let hints = ""
+    if input is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            let v = values.get(i)
+            if action == "lead.digest" && (key == "news" || key == "tracks") { continue }
+            if names.split(" ").contains(key) || "sessionId directory projectId action".split(" ").contains(key) { continue }
+            if !(action == "lead.digest" && key == "strands") && (v.is_null() || v.as_bool() == .Some(false) || v.as_str() == .Some("") || ((v.is_array() || v.is_object()) && v.len() == 0)) { continue }
+            extra.push(key.clone())
+            if action == "lead.digest" {
+                if key == "strands" { hints.push(" Work status lives on lead.board.") }
+                if key == "now" { hints.push(" Overview summarizes changes automatically.") }
+                if key == "needsYou" { hints.push(" What needs the user goes in questions, a card each: { id, title, about, question, options, recommended }.") }
+            }
+        }
+    }
+    if extra.is_empty() { return "" }
+    if action == "lead.decisions" { hints = " Record a decision with topic, decision and reason." }
+    "$action has no ${std.text.join(extra,", ")}; it takes ${names.replace(" ",", ")}.$hints Nothing was saved."
+}
+
+priv fn direction_exists(db: ocorchestrator.Db, id: str, lead: std.json.Value, direction: str) -> bool needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    ids(rows(field(stored_digest(field(lead,"digest")),"tracks"))).contains(direction) ||
+        !db.all("SELECT 1 FROM lead_directions WHERE owner=? AND id=?",[.Text(id.clone()),.Text(direction.clone())])?.is_empty()
+}
+
+priv fn decisions(db: ocorchestrator.Db, s: Scope, lead: std.json.Value, v: std.json.Value, io: Request -> Reply) -> Reply needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let before = if has(v,"before") { field(v,"before").as_u64() ?? 0 } else { 9007199254740991 }
+    if before == 0 || before > 9007199254740991 { return error(400,"before must be a positive sequence number") }
+    let bad = unknown("lead.decisions",v,"directionId topic decision reason supersedes before")
+    if bad != "" { return error(400,bad) }
+    let input = std.json.object()
+    let write = false
+    let invalid = "Send topic, decision and reason, or before alone to read a page."
+    for key in ["directionId","topic","decision","reason","supersedes"] {
+        if !has(v,key) { continue }
+        write = true
+        let value = text(v,key).trim()
+        if value == "" || has(v,"before") { return error(400,invalid) }
+        input.push(key,.Str(move value))
+    }
+    if !write { return ok(parsed(page(db,s.session,before,false,"")?)) }
+    let value = input.finish()
+    let direction = text(value,"directionId")
+    if !valid_text(text(value,"topic"),200) || !valid_text(text(value,"decision"),2000) || !valid_text(text(value,"reason"),2000) || units(direction) > 40 { return error(400,invalid) }
+    if direction != "" && !direction_exists(db,s.session,lead,direction)? { return error(409,"Use a track id from this lead") }
+    let reply = add(db,s.session,s.nonce,s.now,value)?
+    if reply.status == 200 { event(io,s.session,"overview") }
+    reply
+}
+
+// A pinned read has no live host. Reject writes before entering the domain:
+// decisions can persist a row without making another host request.
+pub fn read(db: ocorchestrator.Db, s: Scope, action: str, input: std.json.Value, record: Reply,
+    snapshot: std.json.Value) -> Reply needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if s.caller != "session" || s.session == "" || !s.authorized ||
+        (has(input,"action") && text(input,"action") != action) ||
+        !((action == "lead.team" && only(input,"action")) ||
+          (action == "lead.decisions" && only(input,"action before"))) { return error(403,"Forbidden") }
+    apply(db,s,action,input) { req =>
+        if req.session != s.session { return error(403,"Forbidden") }
+        if req.op == "session" { return record.clone() }
+        if req.op == "inventory" && action == "lead.team" { return ok(snapshot) }
+        error(403,"Forbidden")
+    }?
+}
+
+pub fn apply(db: ocorchestrator.Db, s: Scope, action: str, input: std.json.Value, io: Request -> Reply) -> Reply needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if !s.authorized {
+        if action == "lead-compaction" { return Reply { status: 401, body: parsed("{\"error\":\"Unauthorized\"}") } }
+        return error(401,"Unauthorized")
+    }
+    if s.now > 9007199254740991 { fail .Invalid }
+    if action == "lead-review" || action == "lead-compaction" {
+        if s.caller != "callback" { return error(403,"Forbidden") }
+        if action == "lead-review" { return review(db,s,input,io)? }
+        return compact(db,s,input,io)
+    }
+    if action == "lead.handover" { return handover(s,input,io) }
+    if action == "lead.publish" && (s.anchor == "" || s.session == "" || has(input,"sessionId")) { return error(403,"Call lead.publish without a target from the lead itself") }
+    if s.session == "" { return error(400,"Call this from the lead session itself") }
+    if s.caller != "session" { return error(403,"Forbidden") }
+    if !input.is_object() { return error(400,"Invalid lead parameters") }
+    let record = get(io,"session",s.session)
+    if record.status != 200 { return record }
+    if text(record.body,"id") != s.session { return error(404,"Session not found: ${s.session}") }
+    if !marked(record.body) || text(record.body,"parentID") != "" { return error(409,"This session is not a lead. Only the user makes an existing session a lead, from its menu.") }
+    let lead = lead_of(record.body)
+    match action {
+        "lead.decisions" => decisions(db,s,lead,input,io)?,
+        "lead.publish" => publish(db,s,input,field(lead,"at").as_f64() ?? fail .Invalid,io)?,
+        "lead.brief" => brief(s,input,io),
+        "lead.digest" => digest(db,s,lead,input,io)?,
+        "lead.team" => team(db,s,io)?,
+        _ => error(400,"Unsupported lead action: $action"),
+    }
+}

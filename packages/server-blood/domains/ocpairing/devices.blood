@@ -1,0 +1,395 @@
+namespace ocpairing
+
+// Phones, browsers and other computers that hold their own key, and the list
+// the owner sees. Rules follow client-auth/remote-clients.ts.
+
+/// A device that proved its key. `until` is wall milliseconds, 0 without an expiry.
+pub struct Device {
+    pub client_id: str,
+    pub local_only: bool = false,
+    pub until: i64 = 0,
+    /// Held by a machine of the account, not by a person's device.
+    pub account_machine: bool = false,
+}
+
+pub struct NewClient {
+    pub label: str = "",
+    pub kind: str = "",
+    /// Checked by `dedupe_key`.
+    pub key: str = "",
+    /// "password", "desktop" or "open": who asked for it.
+    pub method: str,
+    /// Wall milliseconds, 0 without an expiry.
+    pub until: i64 = 0,
+}
+
+pub struct Removed {
+    pub client: Map<str, std.json.Value>,
+    /// Every credential this ended, for closing live streams.
+    pub ended: Vec<str>,
+}
+
+pub fn Store.refuses(store: Store, kind: str) -> bool {
+    let machine = kind == "hub" || kind == "desktop"
+    let device = kind == "mobile" || kind == "browser" || kind == "desktop"
+    (machine && !store.machines_allowed) || (device && !store.devices_allowed)
+}
+
+/// Kinds a new invitation may carry. Empty when the policy refuses them all.
+pub fn Store.permitted(store: Store, wanted: Vec<str>) -> Vec<str> {
+    let row: Map<str, std.json.Value> = Map.new()
+    row.insert("allowedClientKinds", std.json.decode(std.json.encode(wanted)) ?? .Null)
+    pending_kinds(row).filter { kind => !store.refuses(kind) && (kind != "hub" || (store.hubs_allowed && valid_id(store.server_id))) }
+}
+
+/// The key that lets a repeated sign-in replace the previous one. The error is
+/// the message for the client.
+pub fn dedupe_key(kind: str, key: str, hub: str) -> Result<str, str> {
+    let wanted = trim(key)
+    if trim(kind) == "hub" {
+        let id = trim(hub)
+        if !valid_id(id) { return .Err("A hub names its own server id") }
+        return .Ok("hub:$id")
+    }
+    if wanted.starts_with("hub:") { return .Err("This dedupe key belongs to a hub") }
+    .Ok(wanted)
+}
+
+priv fn is_hub(row: Map<str, std.json.Value>) -> bool {
+    trim(text(row, "clientKind")) == "hub" && trim(text(row, "dedupeKey")).starts_with("hub:")
+}
+
+priv fn account_hub(row: Map<str, std.json.Value>) -> bool {
+    trim(text(row, "clientKind")) == "hub" && trim(text(row, "authMethod")) == "account-grant"
+}
+
+// Issued without an account, on this machine or by its invitation.
+priv fn local_method(row: Map<str, std.json.Value>) -> bool {
+    let method = text(row, "authMethod")
+    if method == "pairing" { return !text(row, "pairingId").is_empty() }
+    method.is_empty() || method == "password" || method == "desktop" || method == "open"
+}
+
+// The account's lease and the devices that hold its keys live outside this
+// store. 1 current, 2 a check is running, anything else ended. Without an
+// account owner in this build nothing is current.
+priv fn account_lease(row: Map<str, std.json.Value>) -> i32 needs { Native } {
+    let account = trim(text(row, "accountId"))
+    let device = trim(text(row, "proofDeviceId"))
+    // The background sender of scheduled tasks never opens this server.
+    if trim(text(row, "authMethod")) != "account-grant" || account.is_empty() || device.is_empty() ||
+        !absent(row, "issuedBy") || text(row, "dedupeKey").starts_with("schedule:") { return 0 }
+    Native.account(account, device)
+}
+
+// Let in here, or by the account while it holds and no refusal stands.
+priv fn admitted_by(row: Map<str, std.json.Value>, rows: Vec<Map<str, std.json.Value>>, lease: i32) -> bool {
+    if local_method(row) { return absent(row, "accountId") }
+    let access = identity_of(row, rows)
+    for denial in rows { if denies(denial, access) { return false } }
+    lease == 1
+}
+
+/// This key was refused only because the account is still being asked about
+/// its device, as after a restart. The caller should try again shortly.
+pub fn Store.account_waiting(store: Store, token: str) -> bool needs { std.os.Libc, Native } {
+    if !token.starts_with("oc_client_") || token.len() != 53 { return false }
+    let dir = locked(store.profile) ?? return false
+    defer dir.close_quiet()
+    let rows = load(dir, CLIENTS) ?? return false
+    let hash = digest(token) ?? return false
+    for row in rows {
+        if matches(text(row, "tokenHash"), hash) { return absent(row, "revokedAt") && account_lease(row) == 2 }
+    }
+    false
+}
+
+priv fn opens(store: Store, row: Map<str, std.json.Value>, at: i64, rows: Vec<Map<str, std.json.Value>>) -> bool needs { Native } {
+    if at <= 0 || !admitted_by(row, rows, account_lease(row)) || !issuer_valid(store, rows, row, at) || !absent(row, "revokedAt") ||
+        flag(row, "denyHubAccess") || flag(row, "denyAccountAccess") ||
+        (!absent(row, "expiresAt") && timestamp(trim(text(row, "expiresAt"))) <= at) { return false }
+    let kind = trim(text(row, "clientKind"))
+    if store.refuses(kind) { return false }
+    if kind != "hub" { return true }
+    let key = text(row, "dedupeKey")
+    if !store.hubs_allowed || !key.starts_with("hub:") { return false }
+    let id = key[4..key.len()].clone()
+    valid_id(id) && id != store.server_id
+}
+
+// The public projection never copies an unknown field, a hash or a key.
+priv fn view(row: Map<str, std.json.Value>) -> Map<str, std.json.Value> {
+    let out: Map<str, std.json.Value> = Map.new()
+    let name = label(text(row, "label"))
+    out.insert("id", .Str(text(row, "id")))
+    out.insert("label", .Str(if name.is_empty() { "Remote client" } else { name }))
+    out.insert("createdAt", .Str(text(row, "createdAt")))
+    for key in ["lastUsedAt", "revokedAt"] {
+        let at = text(row, key)
+        out.insert(key.clone(), if at.is_empty() { .Null } else { .Str(at) })
+    }
+    let expires = timestamp(trim(text(row, "expiresAt")))
+    out.insert("expiresAt", if expires == 0 { .Null } else { .Str(iso(expires)) })
+    for key in ["clientKind", "authMethod", "pairingId", "deviceName", "devicePlatform", "deviceModel", "appVersion",
+                "accountId", "accountDeviceId", "accountDeviceKind", "proofDeviceId", "issuedBy"] {
+        out.insert(key.clone(), optional(text(row, key)))
+    }
+    out.insert("usesRelay", .Bool(flag(row, "usesRelay")))
+    out.insert("localOnly", .Bool(flag(row, "localOnly")))
+    let transport = text(row, "lastTransport")
+    out.insert("lastTransport", if transport == "relay" || transport == "direct" { .Str(transport) } else { .Null })
+    if is_hub(row) { out.insert("agentsOff", .Bool(flag(row, "agentsOff"))) }
+    out
+}
+
+// Hub and device keys share one usage record: at most one write a minute.
+priv fn used(mut row: Map<str, std.json.Value>, relay: bool, at: i64) -> bool {
+    let transport = if relay { "relay" } else { "direct" }
+    let heal = relay && (!flag(row, "usesRelay") || flag(row, "localOnly"))
+    if !heal && text(row, "lastTransport") == transport && timestamp(text(row, "lastUsedAt")) > at - 60000 { return false }
+    if heal {
+        row.insert("usesRelay", .Bool(true))
+        row.insert("localOnly", .Bool(false))
+    }
+    row.insert("lastTransport", .Str(transport))
+    row.insert("lastUsedAt", .Str(iso(at)))
+    true
+}
+
+/// Proves a device key. A hub key is refused: `authenticate` knows what it may reach.
+pub fn Store.device(store: Store, token: str, relay: bool, approved_only: bool = false) -> Device
+    needs { std.os.Libc, Native, std.sys.Clock } fails { Error, std.os.Errno }
+{
+    if !token.starts_with("oc_client_") || token.len() != 53 { fail .Unauthorized }
+    let dir = locked(store.profile)?
+    defer dir.close_quiet()
+    let rows = load(dir, CLIENTS)?
+    let hash = digest(token)?
+    let at = now()
+    for i in 0..rows.len() {
+        let row = rows[i].clone()
+        if !matches(text(row, "tokenHash"), hash) { continue }
+        if trim(text(row, "clientKind")) == "hub" || !opens(store, row, at, rows) || closed_to(store, dir, row) { fail .Unauthorized }
+        // A forwarded event stream may use an existing grant, never upgrade it.
+        if approved_only && (!flag(row, "usesRelay") || (row.get("localOnly") ?? .Null) != .Bool(false)) { fail .Unauthorized }
+        if used(mut rows[i], relay, at) { save(dir, CLIENTS, rows)? }
+        return Device { client_id: text(row, "id"), local_only: flag(row, "localOnly"), until: timestamp(trim(text(row, "expiresAt"))),
+            account_machine: account_machine(row) }
+    }
+    fail .Unauthorized
+}
+
+/// Whether this client's own key would work right now. For something issued to it earlier.
+pub fn Store.live(store: Store, client_id: str, push: bool = false) -> bool
+    needs { std.os.Libc, Native, std.sys.Clock } fails { Error, std.os.Errno }
+{
+    let dir = locked(store.profile)?
+    defer dir.close_quiet()
+    let rows = load(dir, CLIENTS)?
+    let at = now()
+    for row in rows {
+        if text(row, "id") == client_id {
+            return (!push || !flag(row, "localOnly")) && trim(text(row, "clientKind")) != "hub" &&
+                !text(row, "tokenHash").is_empty() && opens(store, row, at, rows) && !closed_to(store, dir, row)
+        }
+    }
+    false
+}
+
+/// Every stored client, revoked ones too. `usable` says whether its key works on this server.
+pub fn Store.clients(store: Store) -> Vec<Map<str, std.json.Value>>
+    needs { std.os.Libc, Native, std.sys.Clock } fails { Error, std.os.Errno }
+{
+    let dir = locked(store.profile)?
+    defer dir.close_quiet()
+    let rows = load(dir, CLIENTS)?
+    let at = now()
+    let out: Vec<Map<str, std.json.Value>> = []
+    for row in rows {
+        if text(row, "tokenHash").is_empty() { continue }
+        let shown = view(row)
+        shown.insert("usable", .Bool(opens(store, row, at, rows) && !closed_to(store, dir, row)))
+        out.push(shown)
+    }
+    out
+}
+
+priv struct Admitted {
+    kept: Vec<Map<str, std.json.Value>> = [],
+    replaced: Vec<str> = [],
+    existing: str = "",
+    off: bool = false,
+}
+
+// A new credential with the same key replaces the old one. What the old one
+// had issued ends with it.
+priv fn admit(rows: Vec<Map<str, std.json.Value>>, key: str, hub: bool, at: i64) -> Admitted fails { Error } {
+    let out = Admitted {}
+    for source in rows {
+        let row = source.clone()
+        if !key.is_empty() && text(row, "dedupeKey") == key {
+            out.off = out.off || (if hub { agents_disabled(row)? } else { flag(row, "agentsOff") })
+            if !account_hub(row) && !flag(row, "denyAccountAccess") {
+                if out.replaced.is_empty() { out.existing = text(row, "label") }
+                out.replaced.push(text(row, "id"))
+                continue
+            }
+            if hub { row.insert("denyHubAccess", .Bool(false)) }
+        }
+        out.kept.push(move row)
+    }
+    for row in mut out.kept {
+        if out.replaced.contains(text(row, "issuedBy")) && absent(row, "revokedAt") { row.insert("revokedAt", .Str(iso(at))) }
+    }
+    out
+}
+
+// Before device kinds existed a sign-in left a bare row with only a label.
+priv fn drop_unnamed(mut state: Admitted, name: str) {
+    let gone: Vec<str> = []
+    for row in state.kept {
+        if text(row, "label") == name && absent(row, "clientKind") && absent(row, "dedupeKey") { gone.push(text(row, "id")) }
+    }
+    if gone.is_empty() { return }
+    state.kept = state.kept.filter { row => !gone.contains(text(row, "id")) }
+    for id in gone { state.replaced.push(id.clone()) }
+}
+
+/// The owner adds a client directly. The token leaves only in this answer.
+pub fn Store.create(store: Store, input: NewClient) -> Grant
+    needs { std.os.Libc, Native, std.sys.Clock } fails { Error, std.os.Errno }
+{
+    let kind = trim(input.kind)
+    let hub = kind == "hub"
+    if store.refuses(kind) || (hub && (!store.hubs_allowed || !valid_id(store.server_id))) { fail .Policy }
+    if hub != input.key.starts_with("hub:") || (hub && input.key == "hub:${store.server_id}") { fail .Invalid }
+    let dir = locked(store.profile)?
+    defer dir.close_quiet()
+    let rows = load(dir, CLIENTS)?
+    let at = now()
+    if at <= 0 { fail .Io }
+    // Only a new invitation lets a removed computer back in.
+    for row in rows { if hub && flag(row, "denyHubAccess") && text(row, "dedupeKey") == input.key { fail .Unauthorized } }
+    let state = admit(rows, input.key, hub, at)?
+    let name = trim(input.label)
+    if name.is_empty() { name = trim(state.existing) }
+    if name.is_empty() { name = "Remote client" }
+    let source: Map<str, std.json.Value> = Map.new()
+    let client = client_row(source, label(name), kind, input.method, Redemption { pairingId: "", secret: "" }, state.off, at)
+    if input.until > 0 { client.insert("expiresAt", .Str(iso(input.until))) }
+    let token = publish(dir, client, input.key, move state)?
+    Grant { client: view_new(client, input.key), clientToken: token.0, fingerprint: "", replacedClientIds: token.1 }
+}
+
+priv fn view_new(client: Map<str, std.json.Value>, key: str) -> Map<str, std.json.Value> {
+    let row = client.clone()
+    row.insert("dedupeKey", .Str(key.clone()))
+    view(row)
+}
+
+priv fn publish(dir: Stores, client: Map<str, std.json.Value>, key: str, move state: Admitted) -> (str, Vec<str>)
+    needs { std.os.Libc, Native } fails { Error, std.os.Errno }
+{
+    if !key.is_empty() && !key.starts_with("hub:") && !absent(client, "clientKind") { drop_unnamed(mut state, text(client, "label")) }
+    let token = "oc_client_${std.enc.base64_str(random(32), .UrlNoPad)}"
+    let stored = client.clone()
+    stored.insert("tokenHash", .Str(digest(token)?))
+    stored.insert("dedupeKey", optional(key))
+    state.kept.push(stored)
+    save(dir, CLIENTS, state.kept)?
+    (token, state.replaced.clone())
+}
+
+priv struct Identity { account: str, proof: str, scope: str }
+
+// An exchanged account hub carries no account of its own, only its issuer's.
+priv fn identity_of(row: Map<str, std.json.Value>, rows: Vec<Map<str, std.json.Value>>) -> Identity {
+    let scope = if account_hub(row) { "hub" } else { "window" }
+    let account = trim(text(row, "accountId"))
+    let proof = trim(text(row, "proofDeviceId"))
+    let issuer = trim(text(row, "issuedBy"))
+    if account.is_empty() && !issuer.is_empty() && account_hub(row) {
+        for entry in rows {
+            if text(entry, "id") == issuer {
+                return Identity { account: trim(text(entry, "accountId")), proof: trim(text(entry, "proofDeviceId")), scope }
+            }
+        }
+    }
+    Identity { account, proof, scope }
+}
+
+priv fn denies(denial: Map<str, std.json.Value>, access: Identity) -> bool {
+    let scope = text(denial, "denyAccountAccessScope")
+    flag(denial, "denyAccountAccess") && !access.account.is_empty() && !access.proof.is_empty() &&
+        trim(text(denial, "accountId")) == access.account && trim(text(denial, "proofDeviceId")) == access.proof &&
+        ((scope != "hub" && scope != "window") || scope == access.scope)
+}
+
+/// Ends a client and whatever it issued. With `owner` the same computer or
+/// account device cannot return without a new invitation.
+pub fn Store.remove(store: Store, client_id: str, owner: bool) -> Option<Removed>
+    needs { std.os.Libc, Native, std.sys.Clock } fails { Error, std.os.Errno }
+{
+    let dir = locked(store.profile)?
+    defer dir.close_quiet()
+    let rows = load(dir, CLIENTS)?
+    let index: Option<u64> = .None
+    for i in 0..rows.len() { if text(rows[i], "id") == client_id { index = .Some(i); break } }
+    let .Some(at) = index else { return .None }
+    if owner {
+        if is_hub(rows[at]) { rows[at].insert("denyHubAccess", .Bool(true)) }
+        let access = identity_of(rows[at], rows)
+        if !flag(rows[at], "denyAccountAccess") && !access.account.is_empty() && !access.proof.is_empty() {
+            rows[at].insert("accountId", .Str(access.account.clone()))
+            rows[at].insert("proofDeviceId", .Str(access.proof.clone()))
+            rows[at].insert("denyAccountAccess", .Bool(true))
+            rows[at].insert("denyAccountAccessScope", .Str(access.scope.clone()))
+        }
+    }
+    let same: Vec<str> = []
+    for row in rows {
+        if text(row, "id") == client_id || denies(rows[at], identity_of(row, rows)) { same.push(text(row, "id")) }
+    }
+    let stamp = iso(now())
+    let ended: Vec<str> = []
+    for row in mut rows {
+        if !same.contains(text(row, "id")) && !same.contains(text(row, "issuedBy")) { continue }
+        if absent(row, "revokedAt") { row.insert("revokedAt", .Str(stamp.clone())) }
+        ended.push(text(row, "id"))
+    }
+    save(dir, CLIENTS, rows)?
+    .Some(Removed { client: view(rows[at]), ended })
+}
+
+/// Forgets revoked clients. A refusal the owner made stays on disk.
+pub fn Store.purge(store: Store) -> u64
+    needs { std.os.Libc, Native } fails { Error, std.os.Errno }
+{
+    let dir = locked(store.profile)?
+    defer dir.close_quiet()
+    let rows = load(dir, CLIENTS)?
+    let kept = rows.filter { row => absent(row, "revokedAt") || flag(row, "denyAccountAccess") || flag(row, "denyHubAccess") }
+    let gone = rows.len() - kept.len()
+    if gone > 0 { save(dir, CLIENTS, kept)? }
+    gone
+}
+
+/// Whether agents may work here for this computer, across all its credentials.
+pub fn Store.set_agents_off(store: Store, client_id: str, off: bool) -> Option<Map<str, std.json.Value>>
+    needs { std.os.Libc, Native } fails { Error, std.os.Errno }
+{
+    let dir = locked(store.profile)?
+    defer dir.close_quiet()
+    let rows = load(dir, CLIENTS)?
+    let key = ""
+    for row in rows { if text(row, "id") == client_id && is_hub(row) { key = text(row, "dedupeKey") } }
+    if key.is_empty() { return .None }
+    let shown: Map<str, std.json.Value> = Map.new()
+    for row in mut rows {
+        if text(row, "dedupeKey") != key { continue }
+        row.insert("agentsOff", .Bool(off))
+        if text(row, "id") == client_id { shown = view(row) }
+    }
+    save(dir, CLIENTS, rows)?
+    .Some(shown)
+}

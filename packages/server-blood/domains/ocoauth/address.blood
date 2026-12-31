@@ -1,0 +1,138 @@
+namespace ocoauth
+
+priv struct Pair {
+    name: str
+    value: str
+}
+
+priv fn digit(c: u8) -> Option<u8> {
+    if c >= 48 && c <= 57 { return .Some(c - 48) }
+    if c >= 65 && c <= 70 { return .Some(c - 55) }
+    if c >= 97 && c <= 102 { return .Some(c - 87) }
+    .None
+}
+
+priv fn decode(raw: str) -> Option<str> {
+    let b = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < raw.len() {
+        let c = raw.byte(i)
+        i += 1
+        if c == 37 && raw.len() - i >= 2 {
+            if digit(raw.byte(i)) is .Some(hi) {
+                if digit(raw.byte(i + 1)) is .Some(lo) {
+                    b.push_byte(hi * 16 + lo)
+                    i += 2
+                    continue
+                }
+            }
+        }
+        b.push_byte(if c == 43 { 32 } else { c })
+    }
+    .Some(b.to_str() ?? return .None)
+}
+
+priv fn encode(value: str) -> str {
+    let hex = "0123456789ABCDEF"
+    let b = std.bytes.Bytes.new()
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57)
+            || c == 42 || c == 45 || c == 46 || c == 95 {
+            b.push_byte(c)
+        } else if c == 32 {
+            b.push_byte(43)
+        } else {
+            b.push_byte(37)
+            b.push_byte(hex.byte(c.to_u64() / 16))
+            b.push_byte(hex.byte(c.to_u64() % 16))
+        }
+    }
+    b.to_str() ?? ""
+}
+
+priv fn params(query: str) -> Option<Vec<Pair>> {
+    let result: Vec<Pair> = []
+    for item in query.split("&") {
+        if item.is_empty() { continue }
+        let sep = item.find("=") ?? item.len()
+        let value = if sep == item.len() { "" } else { item[sep + 1..item.len()].clone() }
+        let .Some(k) = decode(item[0..sep]) else { return .None }
+        let .Some(v) = decode(value) else { return .None }
+        result.push(Pair { name: k, value: v })
+    }
+    .Some(result)
+}
+
+priv fn first(items: Vec<Pair>, key: str) -> Option<str> {
+    for pair in items {
+        if pair.name == key { return .Some(pair.value.clone()) }
+    }
+    .None
+}
+
+priv fn authorization(url: str) -> Option<Vec<Pair>> {
+    let end = url.find("#") ?? url.len()
+    let q = std.num.min(url.find("?") ?? end, end)
+    let base = std.text.ascii_lower_str(url[0..q].clone())
+    let prefix: u64 = if base.starts_with("https://") { 8 } else if base.starts_with("http://") { 7 } else { return .None }
+    if base.len() <= prefix || base.byte(prefix) == 47 || base.contains(" ") || base.contains("\\") { return .None }
+    if q == end { return .Some([]) }
+    params(url[q + 1..end])
+}
+
+priv struct Target {
+    address: str
+    query: Vec<Pair>
+}
+
+// Keep the authority separate from the path. Only an explicit loopback port
+// may be carried into the adapter's absolute request URL.
+priv fn loopback(raw: str) -> Option<Target> {
+    if raw.len() < 7 || std.text.ascii_lower_str(raw[0..raw.floor_char_boundary(7)].clone()) != "http://" { return .None }
+    for c in raw.chars() {
+        if c <= 32 || c == 127 || c == 92 || c == 35 { return .None }
+    }
+    let q = raw.find("?") ?? raw.len()
+    let slash = raw[0..q].find_from("/", 7) ?? q
+    let host = std.text.ascii_lower_str(raw[7..slash].clone())
+    let name = if host.starts_with("localhost:") { "localhost" }
+        else if host.starts_with("127.0.0.1:") { "127.0.0.1" }
+        else if host.starts_with("[::1]:") { "[::1]" }
+        else { return .None }
+    let port = host[name.len() + 1..host.len()].clone()
+    if port.is_empty() { return .None }
+    for c in port.chars() {
+        if c < 48 || c > 57 { return .None }
+    }
+    let n = std.num.parse_u64(port) ?? return .None
+    if n == 0 || n == 80 || n > 65535 { return .None }
+    let path = if slash == q { "/" } else { raw[slash..q].clone() }
+    let query = if q == raw.len() { "" } else { raw[q + 1..raw.len()].clone() }
+    let .Some(pairs) = params(query) else { return .None }
+    .Some(Target { address: "http://$name:$n$path", query: pairs })
+}
+
+priv fn matches(target: Target, state: Option<str>, code: str) -> bool {
+    let units: u64 = 0
+    for c in code.chars() {
+        units += if c > 65535 { 2 } else { 1 }
+        if units > 16384 { return false }
+    }
+    let .Some(input) = loopback(code) else { return false }
+    if input.address != target.address { return false }
+    let codes: u64 = 0
+    let states: u64 = 0
+    for pair in input.query {
+        if pair.name == "code" {
+            if pair.value.is_empty() { return false }
+            codes += 1
+        }
+        if pair.name == "state" { states += 1 }
+    }
+    if codes != 1 || states > 1 || first(input.query, "state") != state { return false }
+    for pair in target.query {
+        if first(input.query, pair.name) != .Some(pair.value.clone()) { return false }
+    }
+    true
+}

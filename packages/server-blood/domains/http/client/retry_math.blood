@@ -1,0 +1,133 @@
+/// Pure retry-backoff math and HTTP redirect transition planning.
+/// Reuses `schedule.sat_shl_u64` and `schedule.sample_inclusive` for backoff/jitter math and
+/// delegates redirect transition planning and header/body zeroization to
+/// `client_plan_redirect_from_base` (zero `Clock`, `Random`, or `Net` capabilities).
+namespace http
+
+/// Retry budget and exponential backoff bounds in milliseconds.
+/// `max_attempts` counts the initial attempt plus retries (`0` or `1` disables retries).
+@derive(std.Eq, std.Show, Copy)
+pub struct RetryPolicy {
+    pub max_attempts: u32 = 3,
+    pub base_delay_ms: u64 = 200,
+    pub max_delay_ms: u64 = 5_000,
+}
+
+/// Default retry policy (`3` attempts, `200` ms base delay, `5_000` ms max delay).
+pub fn RetryPolicy.default() -> RetryPolicy {
+    RetryPolicy {}
+}
+
+/// Computes the sleep duration in milliseconds before retrying after 0-based `attempt`, or
+/// `None` once `policy.max_attempts` is exhausted.
+///
+/// Applies capped exponential backoff with deterministic full jitter: `jitter_unit_u64` maps
+/// linearly across `[0, exp_ms]` (`0` -> `0`, `std.u64.MAX` -> `exp_ms`). When
+/// `retry_after_ms_opt` is `Some(ra)`, the delay is raised to at least
+/// `min(ra, policy.max_delay_ms)`. Never overflows or traps for any `u32`/`u64` inputs.
+pub fn retry_delay_ms(
+    policy: RetryPolicy,
+    attempt: u32,
+    jitter_unit_u64: u64,
+    retry_after_ms_opt: Option<u64>,
+) -> Option<u64> {
+    if policy.max_attempts <= 1 || attempt >= policy.max_attempts - 1 {
+        return Option.None
+    }
+    let exp_ms: u64 = std.num.min<u64>(
+        schedule.sat_shl_u64(policy.base_delay_ms, attempt.to_u64()),
+        policy.max_delay_ms,
+    )
+    let jittered: u64 = schedule.sample_inclusive(0, exp_ms, jitter_unit_u64)
+    let delay: u64 = match retry_after_ms_opt {
+        .None => jittered,
+        .Some(ra) => std.num.max<u64>(std.num.min<u64>(ra, policy.max_delay_ms), jittered),
+    }
+    Option.Some(delay)
+}
+
+priv fn client_origin_target(url: str) -> str fails { BadUrl } {
+    if url.len() > 0 && url.byte(0) == '/' {
+        if !request_line_ok(url) {
+            fail BadUrl { url: url.clone() }
+        }
+        return url.clone()
+    }
+    let parsed: Url = http.parse_url(url)?
+    move parsed.target
+}
+
+/// Plans the follow-up request for a redirect response, or returns `None` when `status` is
+/// not a redirect (`301`, `302`, `303`, `307`, `308`).
+///
+/// - `origin_port == 0` normalizes to `http.default_port(origin_scheme)`.
+/// - Rejects malformed `req.url` values (neither origin-form `"/..."` nor a valid `http`/`https`
+///   URL) with `RequestError.InvalidUrl`.
+/// - Resolves `location` via `http.resolve_location`, rejecting empty values, whitespace or
+///   control bytes, userinfo, and any scheme other than `http` or `https`.
+/// - Rejects `https` -> `http` downgrades with `RequestError.Downgrade`.
+/// - Rewrites `301`/`302` `POST` and any non-`GET`/`HEAD` `303` to `GET` via
+///   `http.redirects_to_get`, dropping the body and representation/framing headers while
+///   preserving method and body on `307`/`308`.
+/// - Strips `Authorization`, `Cookie`, and `Proxy-Authorization` on cross-origin redirects
+///   (different scheme, ASCII case-insensitive host, or effective port).
+pub fn redirect_next_request(
+    status: u16,
+    origin_scheme: Scheme,
+    origin_host: str,
+    origin_port: u16,
+    location: str,
+    move req: ClientRequest,
+) -> Option<ClientRequest> fails { ClientError } {
+    if !http.is_redirect(status) {
+        client_request_zeroize(mut req)
+        return Option.None
+    }
+    if origin_host.len() == 0 {
+        let ClientRequest { method, url, headers, body, timeout: _, max_response_bytes: _ } = move req
+        client_headers_zeroize(mut headers)
+        client_body_zeroize(move body)
+        fail ClientError.Request {
+            method,
+            url,
+            kind: RequestError.InvalidUrl { detail: "empty origin host" },
+        }
+    }
+    let target: str = try {
+        client_origin_target(req.url)?
+    } catch {
+        BadUrl { .. } => {
+            let ClientRequest { method, url, headers, body, timeout: _, max_response_bytes: _ } = move req
+            client_headers_zeroize(mut headers)
+            client_body_zeroize(move body)
+            fail ClientError.Request {
+                method,
+                url,
+                kind: RequestError.InvalidUrl { detail: "cannot resolve redirect against invalid base URL" },
+            }
+        },
+    }
+    let eff_port: u16 = if origin_port == 0 { http.default_port(origin_scheme) } else { origin_port }
+    let base: Url = Url {
+        scheme: origin_scheme,
+        host: origin_host.clone(),
+        port: eff_port,
+        target,
+    }
+    let next: ClientRequest = try {
+        client_plan_redirect_from_base(status, base, location, move req, RedirectConfig {})?
+    } catch {
+        err => match move err {
+            ClientError.Request { method, url, kind } => match move kind {
+                RequestError.InvalidUrl { detail } => fail ClientError.Request {
+                    method,
+                    url,
+                    kind: RequestError.BadRedirect { detail },
+                },
+                other => fail ClientError.Request { method, url, kind: move other },
+            },
+            other => fail other,
+        },
+    }
+    Option.Some(next)
+}

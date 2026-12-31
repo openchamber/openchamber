@@ -1,0 +1,192 @@
+namespace core
+
+pub fn fs_resolve(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let path = c.arg(0)
+    let raw = c.arg(1)
+    let roots = c.arg(2)
+    let out = c.object()?
+    if !core.napi.js_truthy(c.env, raw)? || !(core.napi.js_type(c.env, raw)? is .Text) {
+        c.set(out, "ok", c.boolean(false))?
+        c.set(out, "error", c.string("Path is required")?)?
+        return out
+    }
+    let target = c.method(path, "resolve", [raw])?
+    if core.napi.js_truthy(c.env, c.arg(4))? {
+        c.set(out, "ok", c.boolean(true))?
+        c.set(out, "base", c.method(path, "dirname", [target])?)?
+        c.set(out, "resolved", target)?
+        return out
+    }
+    for i in 0..core.napi.js_len(c.env, roots)?.to_u64() {
+        let root = core.napi.js_at(c.env, roots, i.to_u32())?
+        let base = c.method(path, "resolve", [root])?
+        if core.napi.js_truthy(c.env, c.call(c.arg(3), c.undefined(), [target, base])?)? {
+            c.set(out, "ok", c.boolean(true))?
+            c.set(out, "base", base)?
+            c.set(out, "resolved", target)?
+            return out
+        }
+    }
+    c.set(out, "ok", c.boolean(false))?
+    c.set(out, "error", c.string("Path is outside of active workspace")?)?
+    out
+}
+
+// Bound cached output, keeping a single successful read even when its key
+// pushes the entry past the byte budget. Ignore late, older completions.
+pub fn fs_cache(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let cache = c.arg(0)
+    let id = c.arg(1)
+    let entry = c.arg(2)
+    let old = c.method(cache, "get", [id])?
+    if core.napi.js_truthy(c.env, old)? &&
+        core.napi.js_f64(c.env, c.get(old, "sequence")?)? > core.napi.js_f64(c.env, c.get(entry, "sequence")?)? { return c.undefined() }
+    let _ = c.method(cache, "delete", [id])?
+    let _ = c.method(cache, "set", [id, entry])?
+    let keys = c.method(cache, "keys", [])?
+    let total = 0.0
+    let sizes: Vec<f64> = []
+    let ids: Vec<u64> = []
+    loop {
+        let next = c.method(keys, "next", [])?
+        if core.napi.js_truthy(c.env, c.get(next, "done")?)? { break }
+        let key = c.get(next, "value")?
+        let result = c.get(c.method(cache, "get", [key])?, "result")?
+        let size = core.napi.js_f64(c.env, c.get(key, "length")?)?
+        for field in ["stdout", "stderr"] {
+            let value = c.get(result, field)?
+            if core.napi.js_truthy(c.env, value)? { size += core.napi.js_f64(c.env, c.get(value, "length")?)? }
+        }
+        sizes.push(size)
+        ids.push(key)
+        total += size
+    }
+    for i in 0..ids.len() {
+        let left = ids.len() - i
+        if left <= 500 && (total <= 1048576.0 || left == 1) { break }
+        total -= sizes[i]
+        let _ = c.method(cache, "delete", [ids[i]])?
+    }
+    c.undefined()
+}
+
+pub fn fs_search_options(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let query = c.arg(0)
+    let out = c.object()?
+    let raw = c.get(query, "limit")?
+    let number = core.napi.js_global(c.env, "Number")?
+    let limit = c.arg(1)
+    if core.napi.js_type(c.env, raw)? is .Text {
+        let parsed = c.method(number, "parseInt", [raw, c.number(10.0)?])?
+        if core.napi.js_truthy(c.env, c.method(number, "isInteger", [parsed])?)? {
+            limit = c.number(std.num.clamp(core.napi.js_f64(c.env, parsed)?, 1.0, 500.0))?
+        }
+    }
+    c.set(out, "limit", limit)?
+    c.set(out, "includeHidden", c.boolean(core.napi.js_is(c.env, c.get(query, "includeHidden")?, "true")?))?
+    c.set(out, "respectGitignore", c.boolean(!core.napi.js_is(c.env, c.get(query, "respectGitignore")?, "false")?))?
+    out
+}
+
+pub fn fs_mime(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ext = c.text(c.arg(0))?
+    let mime = match ext {
+        ".html" => "text/html", ".htm" => "text/html", ".css" => "text/css",
+        ".js" => "application/javascript", ".mjs" => "application/javascript",
+        ".json" => "application/json", ".wasm" => "application/wasm", ".xml" => "application/xml",
+        ".txt" => "text/plain", ".mmd" => "text/plain", ".md" => "text/markdown",
+        ".pdf" => "application/pdf", ".csv" => "text/csv", ".tsv" => "text/tab-separated-values",
+        ".woff2" => "font/woff2", ".woff" => "font/woff", ".ttf" => "font/ttf", ".otf" => "font/otf",
+        ".eot" => "application/vnd.ms-fontobject", ".mp3" => "audio/mpeg", ".m4a" => "audio/mp4",
+        ".aac" => "audio/aac", ".wav" => "audio/wav", ".flac" => "audio/flac", ".ogg" => "audio/ogg",
+        ".oga" => "audio/ogg", ".opus" => "audio/ogg", ".weba" => "audio/webm", ".mp4" => "video/mp4",
+        ".m4v" => "video/mp4", ".webm" => "video/webm", ".mov" => "video/quicktime", ".ogv" => "video/ogg",
+        ".mkv" => "video/x-matroska", ".png" => "image/png", ".jpg" => "image/jpeg", ".jpeg" => "image/jpeg",
+        ".gif" => "image/gif", ".svg" => "image/svg+xml", ".webp" => "image/webp", ".ico" => "image/x-icon",
+        ".bmp" => "image/bmp", ".avif" => "image/avif", _ => "application/octet-stream"
+    }
+    c.string(mime)?
+}
+
+pub fn fs_allow_servers(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for i in 0..core.napi.js_len(c.env, c.arg(0))?.to_u64() {
+        let server = core.napi.js_at(c.env, c.arg(0), i.to_u32())?
+        if core.napi.js_is(c.env, server, "?")? || core.napi.js_is(c.env, server, ".")? ||
+            !core.napi.js_truthy(c.env, c.method(c.arg(1), "has", [server])?)? { return c.boolean(false) }
+    }
+    c.boolean(true)
+}
+
+pub fn fs_fingerprint(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let value = c.arg(1)
+    let settled = core.napi.js_same(c.env, value, c.get(state, "seen")?)?
+    c.set(state, "seen", value)?
+    let previous = c.get(state, "reported")?
+    if core.napi.js_same(c.env, previous, c.null())? {
+        c.set(state, "reported", value)?
+    } else if !settled {
+        return c.string("retry")?
+    } else if !core.napi.js_same(c.env, previous, value)? {
+        return c.string("notify")?
+    }
+    c.undefined()
+}
+
+pub fn fs_prune(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let grants = c.arg(0)
+    let now = core.napi.js_f64(c.env, c.arg(1))?
+    let max = core.napi.js_f64(c.env, c.arg(2))?
+    let iter = c.method(grants, "keys", [])?
+    loop {
+        let next = c.method(iter, "next", [])?
+        if core.napi.js_truthy(c.env, c.get(next, "done")?)? { break }
+        let id = c.get(next, "value")?
+        let grant = c.method(grants, "get", [id])?
+        if core.napi.js_f64(c.env, c.get(grant, "expiresAt")?)? <= now {
+            let _ = c.method(grants, "delete", [id])?
+        }
+    }
+    while max > 0.0 && core.napi.js_f64(c.env, c.get(grants, "size")?)? >= max {
+        let first = c.method(c.method(grants, "keys", [])?, "next", [])?
+        let _ = c.method(grants, "delete", [c.get(first, "value")?])?
+    }
+    c.number(600000.0)?
+}
+
+pub fn fs_git_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let args = c.text(c.arg(0))?.split(" ")
+    if args.len() < 3 || args.len() > 5 || args[0] != "git" || args[1] != "rev-parse" { return c.boolean(false) }
+    for i in 2..args.len() {
+        if args[i] != "--absolute-git-dir" && args[i] != "--git-common-dir" && args[i] != "--show-toplevel" {
+            return c.boolean(false)
+        }
+    }
+    c.boolean(true)
+}
+
+pub fn fs_problem(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = c.object()?
+    c.set(data, "error", c.arg(2))?
+    if core.napi.js_truthy(c.env, c.arg(3))? { c.set(data, "reason", c.arg(3))? }
+    let res = c.method(c.arg(0), "status", [c.arg(1)])?
+    c.method(res, "json", [data])?
+}
+
+pub fn fs_mount(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let handlers = c.arg(1)
+    for route in ["home", "mkdir", "clone", "directory-stat", "find-by-name", "search", "find-in-files",
+        "directory-stats", "stat", "read", "raw", "preview", "previewFile", "write", "create", "delete",
+        "reverted-folders/check-restore", "reverted-folders/remove", "upload", "rename", "reveal", "launch",
+        "exec", "exec/:jobId", "list", "git-dirs"] {
+        if !core.napi.js_own(c.env, handlers, route)? { continue }
+        let post = route == "mkdir" || route == "clone" || route == "directory-stats" || route == "preview" ||
+            route == "write" || route == "create" || route == "delete" || route.starts_with("reverted-folders/") ||
+            route == "upload" || route == "rename" || route == "launch" || route == "exec"
+        let path = if route == "previewFile" { c.arg(2) } else if route == "launch" {
+            c.string("/api/fs/reveal")?
+        } else { c.string("/api/fs/$route")? }
+        let _ = c.method(c.arg(0), if post { "post" } else { "get" }, [path, c.get(handlers, route)?])?
+    }
+    c.undefined()
+}

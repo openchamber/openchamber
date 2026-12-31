@@ -669,9 +669,19 @@ export interface UpdateDiscussionInput extends SourceControlMutationContext<Sour
   body?: string;
 }
 
+export type MergeBypassHold =
+  | { kind: 'review' | 'changes_requested' | 'conversations' | 'behind' | 'queue' | 'unknown' }
+  | { kind: 'checks'; names: string[] };
+
+export interface MergeBypass {
+  headSha: string;
+  holds: MergeBypassHold[];
+}
+
 export interface MergeChangeRequestInput extends SourceControlMutationContext<SourceControlExistingMutationTarget> {
   method: MergeMethod;
   cancel?: boolean;
+  bypassRules?: boolean;
 }
 
 export type ReadyChangeRequestInput = SourceControlMutationContext<SourceControlExistingMutationTarget>;

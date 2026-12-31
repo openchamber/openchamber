@@ -1,0 +1,143 @@
+namespace ocgitrefs
+
+pub shareable extern service Locks {
+    fn lock(root: std.ffi.CStr) -> std.ffi.MutPtr<u8> = "ocrefs_lock"
+    fn valid(p: std.ffi.MutPtr<u8>) -> i32 = "ocrefs_valid"
+    fn release(p: std.ffi.MutPtr<u8>) = "ocrefs_release"
+    fn delete(p: std.ffi.MutPtr<u8>, hash: std.ffi.CStr) -> i32 = "ocrefs_delete"
+}
+
+@derive(std.Json)
+priv struct Entry {
+    ref: str
+    hash: str
+    relativeTime: str
+    message: str
+}
+
+priv fn listed(root: str, run: (Command) -> Option<Output>) -> Vec<Entry> fails { Failure } {
+    let rows: Vec<Entry> = []
+    let raw = git(root, ["stash","list","--format=%gd%x1f%H%x1f%cr%x1f%gs"], run)?
+    for line in raw.lines() {
+        if line.is_empty() { continue }
+        let fields = line.split("\u{1f}")
+        if fields.len() < 4 { fail Failure { message: "Invalid stash list" } }
+        rows.push(Entry { ref: fields[0].trim(), hash: fields[1].clone(), relativeTime: fields[2].clone(),
+            message: std.text.join(fields.slice(3,fields.len()),"\u{1f}").trim() })
+    }
+    rows
+}
+
+priv fn support(root: str, count: u64, run: (Command) -> Option<Output>) -> str fails { Failure } {
+    if count > 1 { return r#"{"available":false,"reason":"multiple-stashes"}"# }
+    let yes = r#"{"available":true}"#
+    if count == 0 { return yes }
+    let unknown = r#"{"available":false,"reason":"git-version-unknown"}"#
+    let version = exec(root, ["version"], run)?.out.trim().split(" ")
+    if version.len() < 3 { return unknown }
+    let parts = version[2].split(".")
+    if parts.len() < 3 { return unknown }
+    let a = std.num.parse_u64(parts[0]) ?? return unknown
+    let b = std.num.parse_u64(parts[1]) ?? return unknown
+    let c = std.num.parse_u64(parts[2]) ?? return unknown
+    if a > 2 || a == 2 && (b > 33 || b == 33 && c >= 1) { return yes }
+    "{\"available\":false,\"reason\":\"git-too-old\",\"version\":\"$a.$b.$c\"}"
+}
+
+priv fn full_hash(s: str) -> bool {
+    if s.len() != 40 && s.len() != 64 { return false }
+    for c in s.chars() {
+        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+priv fn position(s: str) -> bool {
+    if s.len() < 9 || !s.starts_with("stash@{") || !s.ends_with("}") { return false }
+    for c in s[7..s.len()-1].chars() {
+        if c < '0' || c > '9' { return false }
+    }
+    true
+}
+
+priv fn remove_stash(root: str, hash: str, pop: bool, run: (Command) -> Option<Output>) needs { Locks } fails { Failure } {
+    let rows = listed(root, run)?
+    let matches = rows.filter { row => row.hash == hash }
+    if matches.is_empty() { fail Failure { message: "This stash is no longer in the list" } }
+    if matches.len() > 1 { fail Failure { message: "This stash is listed more than once; use git to pick the entry" } }
+    let action = if pop { "Popping" } else { "Dropping" }
+    let end = if pop { "nothing was applied and the stash is still listed." } else { "the stash is still listed." }
+    if rows.len() > 1 {
+        fail Failure { message: "$action a stash by hash needs it to be the only stash listed, but several stashes are listed; $end" }
+    }
+    if support(root, 1, run)? != r#"{"available":true}"# { fail Failure { message: "$action a stash by hash needs Git 2.33.1 or later; $end" } }
+    provide { std.mem.Arena } {
+        let path = std.ffi.CStr.from_str(root) ?? fail Failure { message: "Invalid checkout" }
+        let expected = std.ffi.CStr.from_str(hash) ?? fail Failure { message: "Invalid stash reference" }
+        let lock = Locks.lock(path)
+        if Locks.valid(lock) == 0 { fail Failure { message: "Could not lock refs/stash" } }
+        defer Locks.release(lock)
+        let again = listed(root, run)?
+        if again.len() != 1 || again[0].hash != hash || again[0].message != rows[0].message {
+            fail Failure { message: "The stash list changed while this stash was being dropped" }
+        }
+        if pop { let _ = git(root, ["stash","apply","--index",hash.clone()], run)? }
+        if Locks.delete(lock, expected) == 0 {
+            fail Failure { message: "Could not confirm the stash was dropped", applied: pop }
+        }
+    }
+}
+
+priv fn stash(ctx: Context, op: Operation, body: std.json.Value, run: (Command) -> Option<Output>) -> ocrepo.Reply needs { Locks } fails { Failure } {
+    let root = ctx.checkout.root.clone()
+    if op is .Stashes {
+        let rows = listed(root, run)?
+        let actions = support(root, rows.len(), run)?
+        return ok("{\"stashes\":${std.json.encode(rows)},\"hashActions\":$actions}")
+    }
+    if op is .FileCounts {
+        let counts: Map<str,u64> = Map.new()
+        if field(body,"refs") is .List(values) {
+            for i in 0..values.len() {
+                let name = (values[i].as_str() ?? "").trim()
+                if name.is_empty() || counts.contains(name) { continue }
+                let count: u64 = 0
+                if safe(name) {
+                    let result = exec(root, ["stash","show","--include-untracked","--name-only",name.clone()], run)?
+                    if result.code == 0 { count = result.out.lines().filter { line => !line.trim().is_empty() }.len() }
+                }
+                counts.insert(name, count)
+            }
+        }
+        return ok("{\"counts\":${std.json.encode(counts)}}")
+    }
+    if op is .Stash {
+        let message = text(body,"message").trim()
+        if message.is_empty() {
+            if ctx.now_iso.is_empty() { fail Failure { message: "Missing stash timestamp" } }
+            message = "OpenChamber stash ${ctx.now_iso}"
+        }
+        let args: Vec<str> = ["--literal-pathspecs","stash","push","--include-untracked","-m",message.clone()]
+        if field(body,"paths") is .List(paths) {
+            if paths.len() > 0 { args.push("--") }
+            for i in 0..paths.len() {
+                let path = paths[i].as_str() ?? ""
+                if path.is_empty() || path.starts_with("/") || path.split("/").contains("..") { return error_reply(400, "Invalid stash path") }
+                args.push(path.clone())
+            }
+        }
+        let output = git(root, args, run)?.trim()
+        let created = !output.contains("No local changes")
+        return ok("{\"success\":true,\"created\":$created,\"message\":${q(message)},\"output\":${q(output)}}")
+    }
+    let name = text(body,"ref").trim()
+    if op is .Apply {
+        if (try body.get("ref")).is_err() { name = "stash@{0}" }
+        if !full_hash(name) && !position(name) { return error_reply(400, "Invalid stash reference") }
+        let _ = git(root, ["stash","apply","--index",name.clone()], run)?
+    } else {
+        if !full_hash(name) { fail Failure { message: "Invalid stash reference", status: 400 } }
+        remove_stash(root, name, op is .Pop, run)?
+    }
+    ok("{\"success\":true,\"ref\":${q(name)}}")
+}

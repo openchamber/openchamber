@@ -1,0 +1,165 @@
+namespace ocprojectstore
+
+/// generation and ticket come from the supervisor's durable intent.
+/// exclusive must be established again under the current writer lease.
+pub struct LockProof {
+    pub profile: str,
+    pub generation: str,
+    pub ticket: str,
+    pub exclusive: bool,
+}
+
+priv fn permitted(src: Source, s: ocschedule.Scope, proof: LockProof) -> bool {
+    if !proof.exclusive || !valid(src,s) || !ocdirlock.below_root(proof.profile) || src.projects != "${proof.profile}/projects" ||
+        proof.generation.trim().is_empty() || proof.ticket.len() != 64 { return false }
+    for c in proof.ticket.chars() {
+        if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { return false }
+    }
+    let project = ocschedule.Project { owner: s.owner.clone(), id: src.id.clone(), directory: s.access.directory.clone(), config: .Null }
+    project.authorized(s)
+}
+
+priv fn private_pin(dir: std.os.DirFd) -> Option<str> needs { std.os.Libc } {
+    let stat = dir.fstatat(".",std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
+    if !ocdirlock.exclusive_mode(dir.borrow(),stat,0o700) { return .None }
+    pin(dir)
+}
+
+priv fn anchor_name(src: Source) -> str {
+    ".schedule-lock-${std.enc.hex_32(std.crypto.sha256(src.id))}"
+}
+
+priv fn absent(dir: std.os.DirFd, name: str) -> bool needs { std.os.Libc } {
+    let _ = dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW) catch {
+        std.os.Errno { code } => return code == std.os.ENOENT,
+    }
+    false
+}
+
+priv fn matches_file(dir: std.os.DirFd, name: str, fd: std.os.Fd, links: u64) -> bool needs { std.os.Libc } {
+    let path = dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW) ?? return false
+    let st = fd.fstat() ?? return false
+    std.sys.stat_meta(st).kind == .File && ocdirlock.same(path,st) && std.sys.stat_nlink(st) == links &&
+        ocdirlock.exclusive_mode(fd.borrow(),st,0o600)
+}
+
+priv fn marker(src: Source, s: ocschedule.Scope, proof: LockProof, profile: std.os.DirFd, dir: std.os.DirFd,
+    fd: std.os.Fd) -> Option<str> needs { std.os.Libc } {
+    let st = fd.fstat() ?? return .None
+    let fields: Vec<str> = [proof.ticket.clone(),proof.generation.clone(),proof.profile.clone(),private_pin(profile)?,
+        private_pin(dir)?,src.id.clone(),src.machine.clone(),s.owner.clone(),s.access.directory.clone(),
+        "${std.sys.stat_dev(st)}:${std.sys.stat_ino(st)}"]
+    .Some("oc-schedule-lock-v1:${std.enc.hex_32(std.crypto.sha256(std.json.encode(fields)))}")
+}
+
+priv fn intact(profile: std.os.DirFd, anchor: str, held: std.os.Fd, expected: str, links: u64) -> bool needs { std.os.Libc } {
+    if !matches_file(profile,anchor,held,links) { return false }
+    let flags = std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let reader = profile.open_at_bytes(std.bytes.of_str(anchor),flags,0) ?? return false
+    defer std.os.close_quiet(move reader)
+    let stat = reader.fstat() ?? return false
+    if !matches_file(profile,anchor,reader,links) || std.sys.stat_meta(stat).len != expected.len() { return false }
+    let bytes = std.bytes.Bytes.zeroed(expected.len()+1)
+    let n = reader.read(mut bytes.slice_mut(0,expected.len()+1)) ?? return false
+    n == expected.len() && (std.text.from_utf8_slice(bytes.view_of()[0..n]) ?? "") == expected &&
+        matches_file(profile,anchor,held,links)
+}
+
+// Never unlink a mutable public pathname. Move the entry into the protected
+// journal directory, then check what the rename actually captured. Restore a
+// raced replacement with linkat (no overwrite), even after a crash.
+priv fn retire(profile: std.os.DirFd, dir: std.os.DirFd, anchor: str, name: str, held: std.os.Fd,
+    expected: str) -> bool needs { std.os.Libc } {
+    let pending = "$anchor.pending"
+    if absent(profile,pending) {
+        if absent(dir,name) { return true }
+        if !intact(profile,anchor,held,expected,2) || !matches_file(dir,name,held,2) { return false }
+        ocdirlock.rename_at(dir,name,profile,pending) ?? return false
+    }
+    profile.sync() ?? return false
+    dir.sync() ?? return false
+    if !matches_file(profile,pending,held,2) || !intact(profile,anchor,held,expected,2) {
+        // Only a valid original anchor authorizes rollback. If the public
+        // name is taken, keep both entries and block further commits.
+        if !intact(profile,anchor,held,expected,1) { return false }
+        profile.link_at_bytes(std.bytes.of_str(pending),dir,std.bytes.of_str(name),0) ?? return false
+        dir.sync() ?? return false
+        profile.unlink_at(pending,0) ?? return false
+        profile.sync() ?? return false
+        return false
+    }
+    profile.unlink_at(pending,0) ?? return false
+    profile.sync() ?? return false
+    true
+}
+
+priv fn clear_owned(profile: std.os.DirFd, dir: std.os.DirFd, anchor: str, name: str, held: std.os.Fd,
+    expected: str) -> bool needs { std.os.Libc } {
+    if !retire(profile,dir,anchor,name,held,expected) { return false }
+    dir.sync() ?? return false
+    if !absent(dir,name) || !intact(profile,anchor,held,expected,1) { return false }
+    profile.unlink_at(anchor,0) ?? return false
+    profile.sync() ?? return false
+    true
+}
+
+pub fn recover_lock(src: Source, s: ocschedule.Scope, proof: LockProof) -> ocdispatch.Reply needs { std.os.Libc } {
+    if !permitted(src,s,proof) { return reply(403) }
+    let profile = ocdirlock.descend(proof.profile) ?? return reply(409)
+    defer profile.close_quiet()
+    let dir = profile.open_dir_at_nofollow(ocdirlock.settled(profile,proof.profile,"projects") ?? return reply(409)) ?? return reply(409)
+    defer dir.close_quiet()
+    if private_pin(profile).is_none() || private_pin(dir).is_none() { return reply(409) }
+    let anchor = anchor_name(src)
+    let name = "${filename(src.id)}.lock"
+    if absent(profile,anchor) { return reply(if absent(dir,name) && absent(profile,"$anchor.pending") { 200 } else { 409 }) }
+    let flags = std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let held = profile.open_at_bytes(std.bytes.of_str(anchor),flags,0) ?? return reply(409)
+    defer std.os.close_quiet(move held)
+    std.os.flock(held,.ExclusiveNonBlocking) ?? return reply(409)
+    let expected = marker(src,s,proof,profile,dir,held) ?? return reply(409)
+    // The lock is still in place here, so no other writer is at work.
+    if intact(profile,anchor,held,expected,2) && matches_file(dir,name,held,2) { return_saves(dir,src.projects,filename(src.id)) }
+    if !clear_owned(profile,dir,anchor,name,held,expected) { return reply(409) }
+    reply(200)
+}
+
+pub fn commit_owned(src: Source, s: ocschedule.Scope, base: Snapshot, candidate: ocschedule.Project,
+    effect: ocschedule.Effect, proof: LockProof) -> ocdispatch.Reply needs { std.sys.Fs, std.os.Libc } {
+    provide { OrdinaryWrite } { commit_checked(src,s,base,candidate,effect,proof) }
+}
+
+pub fn commit_import(src: Source, s: ocschedule.Scope, base: Snapshot, candidate: ocschedule.Project,
+    effect: ocschedule.Effect, proof: LockProof) -> ocdispatch.Reply needs { std.sys.Fs, std.os.Libc, ImportGuard } {
+    if s.access.caller != .Human || effect is .Write { .. } || candidate.config == base.project.config { return reply(403) }
+    commit_checked(src,s,base,candidate,effect,proof)
+}
+
+priv fn commit_checked(src: Source, s: ocschedule.Scope, base: Snapshot, candidate: ocschedule.Project,
+    effect: ocschedule.Effect, proof: LockProof) -> ocdispatch.Reply needs { std.sys.Fs, std.os.Libc, ImportGuard } {
+    if !permitted(src,s,proof) || !base.project.authorized(s) || !candidate.authorized(s) { return reply(403) }
+    if effect is .Write { .. } && s.access.caller != .Human { return reply(403) }
+    let profile = ocdirlock.descend(proof.profile) ?? return reply(409)
+    defer profile.close_quiet()
+    let dir = profile.open_dir_at_nofollow(ocdirlock.settled(profile,proof.profile,"projects") ?? return reply(409)) ?? return reply(409)
+    defer dir.close_quiet()
+    if private_pin(profile).is_none() || private_pin(dir) != .Some(base.store.clone()) { return reply(409) }
+    let config = filename(src.id)
+    let name = "$config.lock"
+    let anchor = anchor_name(src)
+    if !absent(dir,name) || !absent(profile,"$anchor.pending") { return reply(409) }
+    let held = exclusive(profile,anchor) ?? return reply(409)
+    defer std.os.close_quiet(move held)
+    std.os.flock(held,.ExclusiveNonBlocking) ?? return reply(409)
+    let expected = marker(src,s,proof,profile,dir,held) ?? return reply(500)
+    std.os.write_all(held,expected) ?? return reply(500)
+    std.os.sync(held) ?? return reply(500)
+    profile.sync() ?? return reply(500)
+    if !intact(profile,anchor,held,expected,1) { return reply(409) }
+    profile.link_at_bytes(std.bytes.of_str(anchor),dir,std.bytes.of_str(name),0) ?? return reply(409)
+    dir.sync() ?? return reply(500)
+    if !matches_file(dir,name,held,2) || !intact(profile,anchor,held,expected,2) { return reply(409) }
+    let result = commit_locked(src,s,base,candidate,effect,dir,config)
+    if !clear_owned(profile,dir,anchor,name,held,expected) { return reply(500) }
+    result
+}

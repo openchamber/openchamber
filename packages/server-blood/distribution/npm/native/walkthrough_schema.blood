@@ -1,0 +1,230 @@
+namespace core
+
+priv fn walk_invalid(c: Call, message: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string(message)?])?
+    c.set(error, "code", c.string("invalid-walkthrough")?)?
+    core.napi.js_throw(c.env, error)?
+    c.undefined()
+}
+
+priv fn walk_object(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_type(c.env, value)? == .Object
+}
+
+priv fn walk_rows(c: Call, value: u64, key: str) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !walk_object(c, value)? { return [] }
+    walk_items(c, c.get(value, key)?)?
+}
+
+priv fn walk_field_text(c: Call, value: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if walk_object(c, value)? {
+        let field = c.get(value, key)?
+        if walk_text(c, field)? { return c.method(field, "trim", [])? }
+    }
+    c.string("")?
+}
+
+priv fn walk_or(c: Call, value: u64, fallback: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_truthy(c.env, value)? { value } else { c.string(fallback)? }
+}
+
+priv fn walk_choice(c: Call, value: u64, choices: [str], fallback: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for choice in choices { if core.napi.js_is(c.env, value, choice)? { return value } }
+    c.string(fallback)?
+}
+
+priv fn walk_diagram(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = walk_items(c, value)?
+    if rows.is_empty() || rows.len() > 9 { return c.undefined() }
+    let edges: Vec<u64> = []
+    for edge in rows {
+        if !walk_object(c, edge)? || !walk_text(c, c.get(edge, "when")?)? { return c.undefined() }
+        let from = walk_field_text(c, edge, "from")?
+        let to = walk_field_text(c, edge, "to")?
+        let when = walk_field_text(c, edge, "when")?
+        let a = other_length(c, from)?
+        let b = other_length(c, to)?
+        if a == 0 || b == 0 || a > 60 || b > 60 || other_length(c, when)? > 45 || core.napi.js_same(c.env, from, to)? { return c.undefined() }
+        let row = c.object()?
+        c.set(row, "from", from)?
+        c.set(row, "to", to)?
+        c.set(row, "when", when)?
+        edges.push(row)
+    }
+    core.napi.js_list(c.env, edges)?
+}
+
+@derive(Copy)
+priv struct WalkHunk { pub id: u64, pub known: bool, pub file: u64, pub line: u64 }
+
+priv fn walk_before(a: WalkHunk, b: WalkHunk) -> bool {
+    if a.known != b.known { return a.known }
+    if a.file != b.file { return a.file < b.file }
+    a.line < b.line
+}
+
+priv fn walk_references(c: Call, story: u64, ids: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let regex = core.napi.js_global(c.env, "RegExp")?
+    let links = core.napi.js_new(c.env, regex, [c.string(r"\]\(#(h\d+(?:,\s*h\d+)*)\)")?, c.string("g")?])?
+    let comma = core.napi.js_new(c.env, regex, [c.string(r",\s*")?])?
+    let result = c.object()?
+    for link in walk_items(c, c.method(story, "match", [links])?)? {
+        let list = c.method(link, "slice", [c.number(3.0)?, c.number(-1.0)?])?
+        for alias in walk_items(c, c.method(list, "split", [comma])?)? {
+            let id = c.method(ids, "get", [alias])?
+            if core.napi.js_truthy(c.env, id)? { c.set(result, c.text(alias)?, id)? }
+        }
+    }
+    result
+}
+
+pub fn walk_normalize(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.arg(0)
+    let ids = c.arg(1)
+    let digest = walk_items(c, c.arg(2))?
+    if !walk_object(c, raw)? { return walk_invalid(c, "Model returned no walkthrough object")? }
+    let positions: Map<str, (u64, u64)> = Map.new()
+    for i in 0..digest.len() {
+        let hunks = walk_items(c, c.get(digest[i], "hunks")?)?
+        for j in 0..hunks.len() {
+            let id = c.method(ids, "get", [c.get(hunks[j], "alias")?])?
+            if core.napi.js_truthy(c.env, id)? { positions.insert(c.text(id)?, (i, j)) }
+        }
+    }
+    let used: Set<str> = Set.new()
+    let count: u64 = 0
+    let notes: u64 = 0
+    let chapters: Vec<u64> = []
+    let number: u64 = 0
+    for source in walk_rows(c, raw, "chapters")? {
+        if chapters.len() >= 6 { break }
+        number += 1
+        let stops: Vec<u64> = []
+        for item in walk_rows(c, source, "stops")? {
+            if count >= 16 { break }
+            let prose = walk_field_text(c, item, "prose")?
+            if !core.napi.js_truthy(c.env, prose)? { continue }
+            let hunks: Vec<WalkHunk> = []
+            let order: Vec<u64> = []
+            for alias in walk_rows(c, item, "hunks")? {
+                if !walk_text(c, alias)? { continue }
+                let id = c.method(ids, "get", [c.method(alias, "trim", [])?])?
+                if !core.napi.js_truthy(c.env, id)? { continue }
+                let name = c.text(id)?
+                if used.contains(name) { continue }
+                if hunks.len() >= 14 { break }
+                let entry = WalkHunk { id, known: false, file: 0, line: 0 }
+                if positions.get_cloned(name) is .Some(place) {
+                    let (file, line) = place
+                    if !order.contains(file) { order.push(file) }
+                    let rank: u64 = 0
+                    while order[rank] != file { rank += 1 }
+                    entry = WalkHunk { id, known: true, file: rank, line }
+                }
+                let _ = used.insert(name)
+                hunks.push(entry)
+            }
+            if hunks.is_empty() { continue }
+            let sorted: Vec<u64> = []
+            let taken = Vec.filled<bool>(hunks.len(), false)
+            while sorted.len() < hunks.len() {
+                let best = hunks.len()
+                for i in 0..hunks.len() {
+                    if !taken[i] && (best == hunks.len() || walk_before(hunks[i], hunks[best])) { best = i }
+                }
+                taken[best] = true
+                sorted.push(hunks[best].id)
+            }
+            let observations: Vec<u64> = []
+            for row in walk_rows(c, item, "observations")? {
+                if observations.len() >= 2 || notes >= 6 { break }
+                let note = walk_field_text(c, row, "note")?
+                if !core.napi.js_truthy(c.env, note)? { continue }
+                let kind = walk_choice(c, c.get(row, "kind")?, ["decision", "cost", "limitation", "asymmetry", "unproven"], "")?
+                if !core.napi.js_truthy(c.env, kind)? { continue }
+                notes += 1
+                let observation = c.object()?
+                c.set(observation, "kind", kind)?
+                c.set(observation, "note", note)?
+                observations.push(observation)
+            }
+            count += 1
+            let stop = c.object()?
+            c.set(stop, "id", c.string("stop-$number-${stops.len() + 1}")?)?
+            c.set(stop, "title", walk_or(c, walk_field_text(c, item, "title")?, "Step $count")?)?
+            c.set(stop, "hunkIds", core.napi.js_list(c.env, sorted)?)?
+            c.set(stop, "importance", walk_choice(c, c.get(item, "importance")?, ["critical", "normal", "context"], "normal")?)?
+            c.set(stop, "prose", prose)?
+            c.set(stop, "observations", core.napi.js_list(c.env, observations)?)?
+            stops.push(stop)
+        }
+        if stops.is_empty() { continue }
+        let n = chapters.len() + 1
+        let title = c.method(walk_field_text(c, source, "title")?, "slice", [c.number(0.0)?, c.number(24.0)?])?
+        let chapter = c.object()?
+        c.set(chapter, "id", c.string("chapter-$n")?)?
+        c.set(chapter, "title", walk_or(c, title, "Part $n")?)?
+        c.set(chapter, "icon", walk_choice(c, c.get(source, "icon")?, ["bug", "wrench", "path", "flask", "doc", "gear"], "doc")?)?
+        c.set(chapter, "blurb", walk_field_text(c, source, "blurb")?)?
+        c.set(chapter, "stops", core.napi.js_list(c.env, stops)?)?
+        chapters.push(chapter)
+    }
+    if chapters.is_empty() { return walk_invalid(c, "Model returned no usable stops for this diff")? }
+    let result = c.object()?
+    c.set(result, "title", walk_or(c, walk_field_text(c, raw, "title")?, "Change walkthrough")?)?
+    c.set(result, "focus", walk_field_text(c, raw, "focus")?)?
+    c.set(result, "chapters", core.napi.js_list(c.env, chapters)?)?
+    let left: Set<str> = Set.new()
+    for file in digest {
+        for hunk in walk_items(c, c.get(file, "hunks")?)? {
+            let id = c.method(ids, "get", [c.get(hunk, "alias")?])?
+            if !walk_text(c, id)? || !used.contains(c.text(id)?) { let _ = left.insert(c.text(c.get(file, "path")?)?) }
+        }
+    }
+    let routine: Vec<u64> = []
+    for entry in walk_rows(c, raw, "routine")? {
+        if routine.len() >= 200 { break }
+        let path = walk_field_text(c, entry, "path")?
+        let note = walk_field_text(c, entry, "note")?
+        if !core.napi.js_truthy(c.env, note)? || !left.remove(c.text(path)?) { continue }
+        let row = c.object()?
+        c.set(row, "path", path)?
+        c.set(row, "note", note)?
+        routine.push(row)
+    }
+    c.set(result, "routine", core.napi.js_list(c.env, routine)?)?
+    let story = walk_field_text(c, raw, "story")?
+    if core.napi.js_truthy(c.env, story)? {
+        c.set(result, "story", story)?
+        c.set(result, "references", walk_references(c, story, ids)?)?
+    }
+    let diagram = walk_diagram(c, c.get(raw, "diagram")?)?
+    if core.napi.js_truthy(c.env, diagram)? { c.set(result, "diagram", diagram)? }
+    result
+}
+
+priv fn walk_replace(c: Call, text: u64, pattern: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let re = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string(pattern)?, c.string("i")?])?
+    c.method(text, "replace", [re, c.string("")?])?
+}
+
+pub fn walk_model_json(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = c.arg(0)
+    if !walk_text(c, text)? || other_length(c, c.method(text, "trim", [])?)? == 0 { return walk_invalid(c, "Model returned an empty response")? }
+    let body = walk_replace(c, walk_replace(c, c.method(text, "trim", [])?, r"^```(?:json)?\s*")?, r"\s*```$")?
+    let json = core.napi.js_global(c.env, "JSON")?
+    let whole = try c.method(json, "parse", [body])
+    if whole is .Ok(value) { return value }
+    let _ = core.napi.js_catch(c.env)
+    let start = core.napi.js_f64(c.env, c.method(body, "indexOf", [c.string("{")?])?)?
+    if start < 0.0 { return walk_invalid(c, "Model response contained no JSON object")? }
+    let end = core.napi.js_f64(c.env, c.method(body, "lastIndexOf", [c.string("}")?])?)?
+    while end > start {
+        let part = c.method(body, "slice", [c.number(start)?, c.number(end + 1.0)?])?
+        let parsed = try c.method(json, "parse", [part])
+        if parsed is .Ok(value) { return value }
+        let _ = core.napi.js_catch(c.env)
+        end = core.napi.js_f64(c.env, c.method(body, "lastIndexOf", [c.string("}")?, c.number(end - 1.0)?])?)?
+    }
+    walk_invalid(c, "Model response was not valid JSON")?
+}

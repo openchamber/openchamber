@@ -118,15 +118,14 @@ export const useEnrolmentFlows = (storage: AccountStorageView, keys: AccountKeys
         await storage.reload();
       });
     },
-    onScan: canScan ? (request) => {
-      void scanLink().then((link) => {
-        if (!link || !keys) return;
-        if (link.type !== 'add-device' || link.enrolmentId !== request.id) {
-          toast.error(t('settings.account.storage.scan.otherRequest'));
-          return;
-        }
-        void followLink(keys.accountId, link);
-      });
+    onScan: canScan ? async (request) => {
+      const link = await scanLink();
+      if (!link || !keys) return;
+      if (link.type !== 'add-device' || link.enrolmentId !== request.id) {
+        toast.error(t('settings.account.storage.scan.otherRequest'));
+        return;
+      }
+      await followLink(keys.accountId, link);
     } : null,
   };
 

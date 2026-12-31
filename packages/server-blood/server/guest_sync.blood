@@ -1,0 +1,144 @@
+namespace server
+
+@derive(std.Json)
+priv struct PortablePin {
+    id: str, digest: str, manifest: str, panel: str, entry: str, archive: str,
+}
+
+@derive(std.Json)
+priv struct PortableRow {
+    id: str, digest: str, disabled: bool, approved: bool, pending: bool,
+}
+
+@derive(std.Json)
+priv struct PortableView {
+    generation: str, rows: Vec<PortableRow>,
+}
+
+priv fn portable_supported(pin: LocalPin) -> bool {
+    !pin.archive.is_empty() && local_caps(pin) == ["service"] &&
+        pin.actions.sockets.is_empty() && pin.actions.mentions.is_empty()
+}
+
+priv fn portable_enabled(config: Access) -> bool needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    if config.image.guests.is_empty() || config.image.api.is_empty() || !guest_policy(config) { return false }
+    let pins = guest_packages(config) ?? return false
+    for pin in pins { if portable_supported(pin) { return true } }
+    false
+}
+
+priv fn portable_bytes(c: LocalCatalog, pin: LocalPin) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let path = "${pin.directory}/source.zip"
+    if !portable_supported(pin) || (std.sys.Fs.resolve(path) ?? "") != path { return .None }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path,3749000) ?? return .None
+    let checked = archive_pin(c,raw.view_of())?
+    if checked.directory != pin.directory { return .None }
+    .Some(std.bytes.Bytes.into_vec(move raw))
+}
+
+priv fn portable_open(c: LocalCatalog) -> bool needs { GuestFiles, std.sys.Fs } {
+    let pins: Vec<PortablePin> = []
+    let size: u64 = 0
+    for pin in c.pins {
+        if !portable_supported(pin) { continue }
+        let bytes = portable_bytes(c,pin) ?? return false
+        size += bytes.len()
+        if size > 8388608 { return false }
+        pins.push(PortablePin { id: pin.id.clone(), digest: pin.archive.clone(), manifest: pin.manifest.clone(),
+            panel: pin.panel.clone(), entry: pin.entry.clone(), archive: std.enc.base64_str(bytes,.Standard) })
+    }
+    let p = c.access.profile
+    !pins.is_empty() && GuestFiles.sync_open(p.dev,p.inode,c.root,std.json.encode(pins)) == 1
+}
+
+priv fn portable_view(c: LocalCatalog) -> Option<str> needs { std.sys.Fs } {
+    let rows: Vec<PortableRow> = []
+    for item in c.rows {
+        if !item.pin.origin.is_empty() { return .None }
+        if item.pin.archive.is_empty() { continue }
+        let _ = portable_bytes(c,item.pin)?
+        rows.push(PortableRow { id: item.pin.id.clone(), digest: item.pin.archive.clone(),
+            pending: item.pending, disabled: !item.enabled, approved: item.approved })
+    }
+    .Some(std.json.encode(PortableView { generation: c.generation.clone(), rows }))
+}
+
+priv fn portable_change(mut c: LocalCatalog, mut host: ocservicehost.Host, mut owner: GuestOwner, row: PortableRow) -> bool
+    needs { GuestFiles, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Random, occapabilities.Idna } {
+    let rows = c.rows.clone()
+    let found = false
+    for item in mut rows {
+        if item.pin.id != row.id { continue }
+        if item.pin.archive != row.digest || portable_bytes(c,item.pin).is_none() { return false }
+        found = true
+        item.pending = row.pending
+        item.enabled = !row.disabled
+        item.approved = row.approved && !row.pending
+    }
+    if !found {
+        if row.pending { return false }
+        for pin in c.pins {
+            if pin.id != row.id || pin.archive != row.digest { continue }
+            if portable_bytes(c,pin).is_none() { return false }
+            let storage = local_install_storage(c,pin.id) ?? return false
+            rows.push(LocalGuest { pin: pin.clone(), storage, socket_home: c.access.socket_home.clone(),
+                enabled: !row.disabled, approved: row.approved })
+            found = true
+        }
+    }
+    let epoch = owner.scoped.lookup(row.id) ?? 0
+    if !found || (row.pending && !row.disabled) || epoch == std.u64.MAX ||
+        !guest_policy(c.access) || GuestFiles.sync_current() != 1 { return false }
+    owner.scoped.insert(row.id.clone(),epoch + 1)
+    owner.tickets.retire(row.id)
+    local_commit(mut c,mut host,move rows,row.id)
+}
+
+priv shareable service PortableGuests {
+    fn transact(input: str) -> str;
+}
+
+priv layer PortableHost(guests: std.sync.Mutex<GuestOwner>, state: std.sync.Mutex<LocalCatalog>,
+    db: std.sync.Mutex<Vec<ocservicehost.Host>>): PortableGuests
+    needs { GuestFiles, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Random, occapabilities.Idna } {
+    fn transact(input: str) -> str {
+        let request = std.json.decode<PortableView>(input) ?? return ""
+        guests.with { mut owner =>
+            state.with { mut c =>
+                db.with { mut slots =>
+                    let profile = c.profile.clone()
+                    if slots.len() != 1 || !guest_policy(c.access) || !local_live(mut c,mut slots[0],profile) ||
+                        GuestFiles.sync_current() != 1 { return "" }
+                    let before = portable_view(c) ?? return ""
+                    if request.rows.is_empty() { return before }
+                    if request.rows.len() != 1 || request.generation != c.generation ||
+                        !portable_change(mut c,mut slots[0],mut owner,request.rows[0]) { return "" }
+                    portable_view(c) ?? ""
+                }
+            }
+        }
+    }
+}
+
+priv fn portable_service(guests: std.sync.Mutex<GuestOwner>, state: std.sync.Mutex<LocalCatalog>,
+    db: std.sync.Mutex<Vec<ocservicehost.Host>>)
+    needs { GuestFiles, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Random, occapabilities.Idna } {
+    provide { PortableHost(guests,state,db) } { portable_loop() }
+}
+
+priv fn portable_loop() needs { GuestFiles, PortableGuests, std.sys.Fs } {
+    // The Go owner keeps both ends until the reader returns its descriptor.
+    // SystemFs releases the PoolTasks carrier during the blocking read.
+    let fd = std.os.from_raw(GuestFiles.sync_reader())
+    defer GuestFiles.sync_finish(std.os.into_raw(move fd))
+    let wake = std.bytes.Bytes.new()
+    let buf = std.bytes.Bytes.zeroed(4096)
+    loop {
+        wake.clear()
+        if (std.sys.Fs.read_some(fd,mut wake) ?? 0) == 0 { break }
+        let size = GuestFiles.sync_next(mut buf.slice_mut(0,4096))
+        if size == 0 { continue }
+        let input = std.text.from_utf8_slice(buf.view_of()[0..size]) ?? ""
+        GuestFiles.sync_reply(PortableGuests.transact(input))
+    }
+}

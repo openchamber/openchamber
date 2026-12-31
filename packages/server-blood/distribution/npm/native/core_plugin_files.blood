@@ -1,0 +1,158 @@
+namespace core
+
+priv fn plugin_files(c: Call, dir: u64, store: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let layers = c.method(c.arg(0), "readConfigLayers", [dir])?
+    let switches = c.method(c.arg(0), "switches", [store, dir, layers])?
+    let rows = Vec.new<u64>()
+    for kind in ["user", "project"] {
+        if kind == "project" && !core.napi.js_truthy(c.env, dir)? { continue }
+        let scope = c.string(kind)?
+        for legacy in [false, true] {
+            let folder = c.method(c.arg(0), "folder", [scope, dir, c.boolean(legacy)])?
+            for entry in folder_rows(c, c.method(c.arg(0), "scan", [folder])?)? {
+                let name = c.get(entry, "name")?
+                let text = c.text(name)?
+                if text.starts_with(".") || text.contains("..") { continue }
+                let path = c.method(c.arg(0), "join", [folder, name])?
+                let ty = c.method(c.arg(0), "pluginDirEntryKind", [entry, path])?
+                let prefix = ""
+                if core.napi.js_is(c.env, ty, "directory")? { prefix = if legacy { "legacyPackage" } else { "package" } }
+                else if core.napi.js_is(c.env, ty, "file")? && core.napi.js_is_true(c.env, c.method(c.arg(0), "isExistingPluginFileName", [name])?)? {
+                    prefix = if legacy { "legacy" } else { "file" }
+                } else { continue }
+                let out = c.object()?
+                c.set(out, "id", plugin_id(c, prefix, scope, name)?)?
+                c.set(out, "fileName", name)?
+                c.set(out, "scope", scope)?
+                c.set(out, "kind", c.string(if prefix == "file" { "file" } else { "package" })?)?
+                c.set(out, "absolutePath", path)?
+                c.set(out, "resolvedPath", c.method(c.arg(0), "canonicalPluginPath", [path])?)?
+                let absolute = c.text(path)?
+                plugin_policy(c, out, c.string("plugin:${absolute}")?, switches)?
+                rows.push(out)
+            }
+        }
+    }
+    core.napi.js_list(c.env, rows)?
+}
+
+priv fn plugin_filename(c: Call, name: u64, existing: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if existing {
+        if core.napi.js_is_true(c.env, c.method(c.arg(0), "isExistingPluginFileName", [name])?)? { return name }
+        return plugin_error(c, "INVALID_FILENAME", "Plugin file name is invalid")?
+    }
+    if !event_text(c, name)? { return plugin_error(c, "INVALID_FILENAME", "Plugin file name is required")? }
+    if c.text(name)?.contains("..") || !core.napi.js_is_true(c.env, c.method(c.get(c.arg(0), "filename")?, "test", [name])?)? {
+        return plugin_error(c, "INVALID_FILENAME", "Plugin file name must match /^[a-z0-9][a-z0-9-_.]*\\.(js|ts|mjs|cjs)$/ and cannot contain path traversal")?
+    }
+    name
+}
+
+pub fn core_plugin_file(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let op = c.text(c.arg(1))?
+    let dir = c.arg(2)
+    let input = c.arg(3)
+    let store = c.arg(4)
+    if op == "list" { return plugin_files(c, dir, store)? }
+    if op == "switch" && missing_value(c, store)? { return plugin_switch_missing(c)? }
+    if op == "write" {
+        let overwrite = core.napi.js_truthy(c.env, c.arg(5))?
+        let name = plugin_filename(c, event_field(c, input, "fileName")?, overwrite)?
+        let scope = event_field(c, input, "scope")?
+        if !core.napi.js_truthy(c.env, scope)? { scope = c.string("user")? }
+        let folder = c.method(c.arg(0), "folder", [plugin_scope(c, scope)?, dir, c.boolean(false)])?
+        let path = c.method(c.arg(0), "join", [folder, name])?
+        if !overwrite && core.napi.js_is_true(c.env, c.method(c.arg(0), "exists", [path])?)? {
+            let text = c.text(name)?
+            return plugin_error(c, "FILE_EXISTS", "Plugin file \"${text}\" already exists")?
+        }
+        return c.method(c.arg(0), "write", [folder, path, c.get(input, "content")?])?
+    }
+    let decoded = c.method(c.arg(0), "decodePluginId", [input])?
+    let prefix = c.text(c.get(decoded, "prefix")?)?
+    let legacy = prefix == "legacy" || prefix == "legacyPackage"
+    let package_dir = prefix == "package" || prefix == "legacyPackage"
+    if op != "switch" && prefix != "file" { return plugin_error(c, "INVALID_FILENAME", "Plugin file id must use file prefix")? }
+    if !package_dir && !legacy && prefix != "file" {
+        return plugin_error(c, "INVALID_FILENAME", "Plugin file id must use a file, package or legacy prefix")?
+    }
+    let scoped = plugin_split(c, c.get(decoded, "value")?, true)?
+    let scope = c.get(scoped, "scope")?
+    let name = c.get(scoped, "value")?
+    let text = c.text(name)?
+    if !package_dir { let _ = plugin_filename(c, name, true)? }
+    else if text == "" || text.contains("..") || text.contains("/") || text.contains("\\") {
+        return plugin_error(c, "INVALID_FILENAME", "Plugin package name is invalid")?
+    }
+    let folder = c.method(c.arg(0), "folder", [scope, dir, c.boolean(legacy)])?
+    let path = c.method(c.arg(0), "join", [folder, name])?
+    if (package_dir || op != "switch") && !core.napi.js_is_true(c.env, c.method(c.arg(0), "exists", [path])?)? {
+        if op == "read" { return c.null() }
+        return plugin_error(c, "NOT_FOUND", "Plugin file \"${text}\" not found")?
+    }
+    if op == "switch" {
+        let absolute = c.text(path)?
+        return plugin_switch(c, store, c.string("plugin:${absolute}")?, c.arg(5), dir)?
+    }
+    if op == "delete" { return c.method(c.arg(0), "unlink", [path])? }
+    let out = c.object()?
+    c.set(out, "fileName", name)?
+    c.set(out, "scope", scope)?
+    c.set(out, "content", c.method(c.arg(0), "read", [path])?)?
+    out
+}
+
+pub fn core_plugin_global(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let op = c.text(c.arg(1))?
+    let spec = c.undefined()
+    if op != "list" {
+        spec = plugin_spec(c, c.arg(2))?
+        if op == "add" { spec = plugin_load(c, spec)? }
+    }
+    let layers = c.arg(3)
+    if missing_value(c, layers)? { layers = c.method(c.arg(0), "readConfigLayers", [c.null()])? }
+    let sources = folder_rows(c, c.method(c.arg(0), "globals", [layers])?)?
+    let target = sources[0]
+    let canonical = if op == "list" { c.undefined() } else { c.method(c.arg(0), "canonicalPluginPath", [spec])? }
+    let targets = Vec.new<u64>()
+    let changed = false
+    let has_entries = false
+    for source in sources {
+        let path = c.get(source, "filePath")?
+        let error = c.method(c.arg(0), "getLayerError", [layers, path])?
+        if op == "remove" && !missing_value(c, error)? {
+            return plugin_error(c, "CONFIG_INVALID", c.text(c.get(error, "message")?)?)?
+        }
+        let rows = c.method(c.arg(0), "readPluginList", [c.get(source, "config")?])?
+        if !has_entries && (activity_size(c, rows)? > 0 || (core.napi.js_same(c.env, source, sources[0])? && !missing_value(c, error)?)) {
+            if op != "remove" { target = source }
+            has_entries = true
+        }
+        let matched = false
+        for row in folder_rows(c, rows)? {
+            let name = c.get(c.get(row, "entry")?, "package")?
+            let resolved = c.method(c.arg(0), "resolveLocalPluginPath", [name, path])?
+            if missing_value(c, resolved)? { continue }
+            targets.push(resolved)
+            if core.napi.js_same(c.env, canonical, resolved)? { matched = true }
+        }
+        if op == "remove" && matched && plugin_remove(c, source, canonical, true)? { target = source; changed = true }
+        if op == "add" && matched { changed = true }
+    }
+    let out = c.object()?
+    let path = c.get(target, "filePath")?
+    c.set(out, "path", path)?
+    if op == "list" { c.set(out, "targets", core.napi.js_list(c.env, targets)?)? }
+    else if op == "remove" { c.set(out, "removed", c.boolean(changed))? }
+    else {
+        let failed = c.method(c.arg(0), "getLayerError", [layers, path])?
+        if !missing_value(c, failed)? { return plugin_error(c, "CONFIG_INVALID", c.text(c.get(failed, "message")?)?)? }
+        if !changed {
+            let config = c.get(target, "config")?
+            let _ = c.method(plugin_array(c, config)?, "push", [plugin_serialize(c, spec, c.undefined())?])?
+            let _ = c.method(c.arg(0), "writeConfig", [config, path])?
+        }
+        c.set(out, "added", c.boolean(!changed))?
+    }
+    out
+}

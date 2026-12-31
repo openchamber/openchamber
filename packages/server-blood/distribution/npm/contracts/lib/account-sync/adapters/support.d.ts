@@ -1,0 +1,27 @@
+import { type JsonObject, type JsonValue } from '../../../vendor/account-core/index.js';
+import type { z } from 'zod';
+import type { DirtyHint, ItemBody, SyncAdapter, UploadMode } from '../contracts.js';
+export declare const JSON_CONTENT_TYPE = "application/json";
+export declare const FILE_CONTENT_TYPE = "application/octet-stream";
+export declare const MAX_ITEM_BYTES: number;
+export declare const canonicalJsonText: (value: JsonValue) => string;
+export declare const jsonItem: (value: JsonValue, meta?: JsonObject) => ItemBody;
+export declare const parseJsonItem: <Schema extends z.ZodType>(item: ItemBody, schema: Schema) => z.output<Schema>;
+export declare const revisionOf: (bytes: Uint8Array | string) => string;
+export declare const fileItem: (bytes: Uint8Array, meta?: JsonObject) => ItemBody;
+export declare const createLock: () => <Result>(task: () => Promise<Result>) => Promise<Result>;
+export declare const fileStamp: (file: string) => Promise<string>;
+export declare const readOptionalFile: (file: string) => Promise<Uint8Array | null>;
+export declare const writeUserFile: (file: string, bytes: Uint8Array, executable: boolean, existingMode?: number) => void;
+export declare const watchFolder: (root: string, markDirty: (hint?: DirtyHint) => void, fingerprint: () => Promise<string>, pollMs?: number) => () => void;
+export type FileTreeOptions = {
+    namespace: string;
+    root: string;
+    upload?: UploadMode;
+    scope?: string;
+    include: (relativePath: string) => boolean;
+    keyPrefix?: string[];
+    alternateRoots?: string[];
+};
+export declare const safeFileComponent: (part: string) => boolean;
+export declare const createFileTreeAdapter: (options: FileTreeOptions) => SyncAdapter;

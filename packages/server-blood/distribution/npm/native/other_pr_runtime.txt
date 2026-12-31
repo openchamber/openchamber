@@ -1,0 +1,6 @@
+pr.parse pr_parse call
+pr.changes pr_changes call
+pr.public pr_public call
+pr.wait pr_wait call
+pr.update pr_update call
+pr.install pr_install call

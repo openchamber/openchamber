@@ -1,0 +1,77 @@
+namespace core
+
+priv fn hook_text(c: Call, object: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = spaces_optional(c, object, key)?
+    if core.napi.js_type(c.env, value)? == .Text && core.napi.js_truthy(c.env, value)? { value } else { c.null() }
+}
+
+pub fn hook_facts(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let provider = c.text(c.arg(0))?
+    let headers = c.get(c.arg(1), "headers")?
+    let json = c.arg(2)
+    let event = c.null()
+    let action = c.null()
+    let delivery = c.null()
+    let ping = false
+    if provider == "generic" {
+        if core.napi.js_truthy(c.env, c.arg(3))? {
+            let header = c.method(c.arg(3), "toLowerCase", [])?
+            delivery = hook_text(c, headers, c.text(header)?)?
+        }
+    } else if provider == "gitlab" {
+        event = hook_text(c, json, "object_kind")?
+        if !core.napi.js_truthy(c.env, event)? { event = hook_text(c, headers, "x-gitlab-event")? }
+        action = hook_text(c, spaces_optional(c, json, "object_attributes")?, "action")?
+        delivery = hook_text(c, headers, "x-gitlab-event-uuid")?
+        if !core.napi.js_truthy(c.env, delivery)? { delivery = hook_text(c, headers, "idempotency-key")? }
+    } else if provider == "stripe" || provider == "standard" {
+        event = hook_text(c, json, "type")?
+        delivery = if provider == "stripe" { hook_text(c, json, "id")? } else { hook_text(c, headers, "webhook-id")? }
+    } else {
+        action = hook_text(c, json, "action")?
+        if provider == "github" {
+            event = hook_text(c, headers, "x-github-event")?
+            delivery = hook_text(c, headers, "x-github-delivery")?
+            ping = core.napi.js_is(c.env, event, "ping")?
+        } else if provider == "linear" {
+            event = hook_text(c, json, "type")?
+            if !core.napi.js_truthy(c.env, event)? { event = hook_text(c, headers, "linear-event")? }
+            delivery = hook_text(c, headers, "linear-delivery")?
+        } else {
+            event = hook_text(c, headers, "sentry-hook-resource")?
+            delivery = hook_text(c, headers, "request-id")?
+        }
+    }
+    let result = c.object()?
+    c.set(result, "event", event)?
+    c.set(result, "action", action)?
+    c.set(result, "deliveryId", delivery)?
+    c.set(result, "ping", c.boolean(ping))?
+    result
+}
+
+pub fn hook_matches(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let filters = c.arg(0)
+    if !core.napi.js_truthy(c.env, filters)? || core.napi.js_len(c.env, filters)? == 0 { return c.boolean(true) }
+    let event = c.get(c.arg(1), "event")?
+    if !core.napi.js_truthy(c.env, event)? { return c.boolean(false) }
+    if core.napi.js_is_true(c.env, c.method(filters, "includes", [event])?)? { return c.boolean(true) }
+    let action = c.get(c.arg(1), "action")?
+    if core.napi.js_type(c.env, action)? == .Null { return c.boolean(false) }
+    let name = c.method(event, "concat", [c.string(".")?, action])?
+    c.method(filters, "includes", [name])?
+}
+
+pub fn hook_headers(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let object = core.napi.js_global(c.env, "Object")?
+    let entries = c.method(object, "entries", [c.arg(0)])?
+    let filter = wf_pattern(c, "signature|token|secret|authorization|cookie|api-key|password", "i")?
+    let allowed: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, entries)?.to_u64() {
+        let pair = core.napi.js_at(c.env, entries, i.to_u32())?
+        if !core.napi.js_is_true(c.env, c.method(filter, "test", [core.napi.js_at(c.env, pair, 0)?])?)? {
+            allowed.push(pair)
+        }
+    }
+    c.method(object, "fromEntries", [core.napi.js_list(c.env, allowed)?])?
+}

@@ -1,0 +1,140 @@
+namespace ocuisecret
+
+priv const LOGOUTS: str = ".ui-logouts.json"
+priv const LOGOUTS_LOCK: str = ".ui-logouts.lock"
+priv const STORES_LOCK: str = ".ui-passkeys.lock"
+
+@derive(std.Json)
+priv struct Logout {
+    fingerprint: str,
+    exp: u64,
+}
+
+// A session opened with the owner's account. It holds only while the caller
+// finds the account, its access epoch and the browser's device still live.
+@derive(Eq)
+pub struct Claim {
+    pub account: str,
+    pub epoch: u64,
+    pub browser: str,
+}
+
+pub struct Session {
+    pub token: str,
+    pub exp: u64,
+    pub generation: str,
+    pub claim: Option<Claim> = .None,
+}
+
+pub fn matchesPassword(candidate: str, expected: str) -> bool needs { Native } {
+    let a = normalized(candidate) ?? return false
+    let b = normalized(expected) ?? return false
+    std.crypto.ct_eq(a, b)
+}
+
+priv fn signature(key: str, message: str) -> str needs { Native } fails { Error } {
+    let out = std.bytes.Bytes.zeroed(32)
+    if Native.hmac(key, message, mut out.slice_mut(0, 32)) != 1 { fail .Unavailable }
+    std.enc.base64_str(out.view_of(), .UrlNoPad)
+}
+
+priv fn logouts(dir: std.os.DirFd) -> Vec<Logout> needs { std.os.Libc } fails { Error, std.os.Errno } {
+    if absent(dir, LOGOUTS)? { return [] }
+    let rows: Vec<Logout> = std.json.decode(read_file(dir, LOGOUTS)?) ?? fail .Invalid
+    if rows.len() > 4096 { fail .Invalid }
+    for row in rows {
+        if row.fingerprint.len() != 64 || row.exp == 0 { fail .Invalid }
+    }
+    move rows
+}
+
+// The lock file stays, because removing it would let two writers hold
+// different locks. `operation` is a flock one.
+priv fn turn(dir: std.os.DirFd, name: str, operation: i32) -> std.os.Fd needs { Native, std.os.Libc } fails { Error, std.os.Errno } {
+    let flags = std.os.O_RDWR | std.os.O_CREAT | std.os.O_CLOEXEC | std.os.O_NONBLOCK | std.os.o_nofollow()
+    let fd = dir.open_at_bytes(std.bytes.of_str(name), flags, 0o600)?
+    errdefer std.os.close_quiet(move fd)
+    ocdirlock.turn(dir, name, fd, operation == 2) ?? fail .Unavailable
+    move fd
+}
+
+// Covers the signing key and the passkey store. An archive holds the lock of
+// the profile itself while OpenCode answers, and signing out everywhere must
+// not depend on that. Close the descriptor to let the next one in.
+pub fn storesTurn(dir: std.os.DirFd, wait: bool) -> std.os.Fd needs { Native, std.os.Libc } fails { Error, std.os.Errno } {
+    turn(dir, STORES_LOCK, if wait { 2 } else { 6 })?
+}
+
+pub fn revokeSession(profile: str, token: str, exp: u64, now: u64)
+    needs { Native, std.os.Libc, std.sys.Random } fails { Error, std.os.Errno } {
+    let dir = opened(profile)?
+    defer dir.close_quiet()
+    // Sign-outs add to one list, so they take turns.
+    let held = turn(dir, LOGOUTS_LOCK, 2)?
+    defer ocdirlock.release(move held)
+    requireReadyLocked(dir)?
+    let rows = logouts(dir)?.filter { item => item.exp > now }
+    let fingerprint = digest(token)?
+    for item in rows { if item.fingerprint == fingerprint { return } }
+    if rows.len() >= 4096 { fail .Unavailable }
+    rows.push(Logout { fingerprint, exp })
+    let tmp = ".ui-logout-${std.enc.hex_str(std.sys.Random.bytes(16) ?? fail .Unavailable)}"
+    stage(dir, tmp, std.json.encode(rows))?
+    errdefer dir.unlink_at(tmp, 0) ?? ()
+    replace(dir, tmp, LOGOUTS)?
+}
+
+pub fn issueSession(profile: str, password: str, now: u64, lifetime: u64, expected: str, claim: Option<Claim> = .None)
+    -> Session needs { Native, std.os.Libc, std.sys.Random } fails { Error, std.os.Errno } {
+    let dir = opened(profile)?
+    defer dir.close_quiet()
+    let generation = ensureBindingLocked(dir, password)?
+    if !expected.is_empty() && generation != expected { fail .Unavailable }
+    let _ = logouts(dir)?
+    let key = secret(dir)?
+    let exp = now + lifetime
+    // Independent sign-ins in one second must not share a logout identity.
+    let id = std.enc.hex_str(std.sys.Random.bytes(16) ?? fail .Unavailable)
+    let bound = ""
+    if claim is .Some(owner) {
+        if owner.account.is_empty() || owner.browser.is_empty() { fail .Invalid }
+        bound = ",\"accountId\":${std.json.encode(owner.account)},\"accessEpoch\":${owner.epoch},\"browserDeviceId\":${std.json.encode(owner.browser)}"
+    }
+    let payload = "{\"type\":\"ui-session\"$bound,\"iat\":$now,\"exp\":$exp,\"jti\":\"$id\"}"
+    let message = "eyJhbGciOiJIUzI1NiJ9.${std.enc.base64_str(std.bytes.of_str(payload), .UrlNoPad)}"
+    let mac = signature(key, message)?
+    Session { token: "$message.$mac", exp, generation, claim: claim.clone() }
+}
+
+pub fn verifySession(profile: str, password: str, token: str, now: u64)
+    -> Session needs { Native, std.os.Libc } fails { Error, std.os.Errno } {
+    if token.len() > 4096 { fail .Invalid }
+    let parts = token.split(".")
+    if parts.len() != 3 || parts[0] != "eyJhbGciOiJIUzI1NiJ9" || parts[2].len() != 43 { fail .Invalid }
+    let dir = opened(profile)?
+    defer dir.close_quiet()
+    requireReadyLocked(dir)?
+    let key = secret(dir)?
+    if !std.crypto.ct_eq(parts[2], signature(key, "${parts[0]}.${parts[1]}")?) { fail .Invalid }
+    let bytes = std.enc.base64_decode_vec(parts[1], .UrlNoPad) ?? fail .Invalid
+    if std.enc.base64_str(bytes, .UrlNoPad) != parts[1] { fail .Invalid }
+    let data = std.json.Value.parse_bytes(bytes) ?? fail .Invalid
+    let iat = (data.get("iat") ?? .Null).as_u64() ?? fail .Invalid
+    let exp = (data.get("exp") ?? .Null).as_u64() ?? fail .Invalid
+    let count: u64 = if data.get_view("jti").is_some() { 4 } else { 3 }
+    let claim: Option<Claim> = .None
+    if data.get_view("accountId").is_some() || data.get_view("accessEpoch").is_some() || data.get_view("browserDeviceId").is_some() {
+        // A session without the browser's device predates the device keys.
+        let account = (data.get("accountId") ?? .Null).as_str() ?? fail .Invalid
+        let epoch = (data.get("accessEpoch") ?? .Null).as_u64() ?? fail .Invalid
+        let browser = (data.get("browserDeviceId") ?? .Null).as_str() ?? fail .Invalid
+        if account.is_empty() || browser.is_empty() { fail .Invalid }
+        claim = .Some(Claim { account, epoch, browser })
+        count += 3
+    }
+    if data.len() != count || (data.get("type") ?? .Null) != .Str("ui-session") ||
+        iat > now || exp <= now || exp - now > 315360000 { fail .Invalid }
+    let fingerprint = digest(token)?
+    for row in logouts(dir)? { if row.fingerprint == fingerprint { fail .Invalid } }
+    Session { token: token.clone(), exp, generation: binding(key, normalized(password)?)?, claim }
+}

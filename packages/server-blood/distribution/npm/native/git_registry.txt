@@ -1,0 +1,8 @@
+git.frozen git_frozen call
+git.hydrationStatus git_hydration_status call
+git.validCompletion git_valid_completion call
+git.registryActor git_registry_actor call
+git.registryInterruption git_registry_interruption call
+git.registryCleanup git_registry_cleanup call
+git.registryMarker git_registry_marker call
+git.registryTransport git_registry_transport call

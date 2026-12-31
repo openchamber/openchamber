@@ -1,0 +1,107 @@
+namespace core
+
+priv const ISO_HOST_ONLY: [str; 22] = [
+    "/api/provider", "/api/providers", "/api/integration", "/api/credential", "/api/auth", "/api/config/settings",
+    "/api/environment", "/api/config/themes", "/api/themes", "/api/github", "/api/linear", "/api/tracker", "/api/voice",
+    "/api/tts", "/api/dictation", "/api/guests", "/api/projects", "/api/client-auth", "/api/system", "/api/push",
+    "/api/notifications", "/api/openchamber/tunnel",
+]
+priv const ISO_NO_CROSSING: [str; 7] = [
+    "/api/git/worktrees", "/api/git/worktree-type", "/api/git/integrate", "/api/git/project-worktrees",
+    "/api/fs/preview", "/api/fs/serve", "/api/preview/proxy",
+]
+
+priv fn iso_under(path: str, roots: [str]) -> bool {
+    for root in roots { if path == root || path.starts_with("$root/") { return true } }
+    false
+}
+
+priv fn iso_lower(c: Call, value: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.text(c.method(value, "toLowerCase", [])?)?
+}
+
+pub fn isolated_space_route(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !iso_lower(c, c.arg(0))?.starts_with("/api/spaces/") { return c.null() }
+    let path = c.text(c.arg(0))?
+    let rest = path[12..path.len()].clone()
+    let slash = rest.find("/") catch { NotFound {} => 0 }
+    if slash == 0 { return c.null() }
+    let route = iso_pair(c, "spaceId", c.string(rest[0..slash].clone())?)?
+    let inner = "/api"
+    inner.push(rest[slash..rest.len()])
+    c.set(route, "path", c.string(inner)?)?
+    route
+}
+
+// Credentials, settings and host folders stay on the host. Worktree and preview routes
+// would let a request on one side act on files of the other.
+pub fn isolated_path_rule(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let path = iso_lower(c, c.arg(0))?
+    if iso_under(path, ISO_HOST_ONLY) { return c.string("host_only")? }
+    let parts = path.split("/")
+    let moves = parts.len() >= 5 && path.starts_with("/api/session/") && !parts[3].is_empty() && parts[4] == "move"
+    if moves || iso_under(path, ISO_NO_CROSSING) { return c.string("refused_across_boundary")? }
+    c.null()
+}
+
+pub fn isolated_dispatch_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let code = iso_value(c, c.arg(0), "")?
+    let status: f64 = 502.0
+    let message = c.arg(1)
+    if code == "space_not_found" || code == "space_not_ours" || code == "invalid_space_id" {
+        status = 404.0
+        code = "space_not_found"
+        message = c.string("There is no such space.")?
+    } else if code == "space_not_running" || code == "space_move_unfinished" || code == "place_unreachable" { status = 503.0 }
+    else if code == "space_request_body_consumed" { status = 500.0 }
+    else if code != "space_token_unreadable" && code != "space_setup_failed" && code != "space_login_failed" && code != "space_redirected" {
+        code = "space_unreachable"
+        message = c.method(c.string("The server inside the space could not be reached: ")?, "concat", [message])?
+    }
+    let result = iso_pair(c, "status", c.number(status)?)?
+    c.set(result, "code", c.string(code)?)?
+    c.set(result, "message", message)?
+    result
+}
+
+pub fn isolated_session_cookie(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let header = iso_value(c, c.arg(0), "")?
+    let parts = header.split(";")
+    let pair = parts.get_cloned(0) ?? ""
+    let equals = pair.find("=") catch { NotFound {} => 0 }
+    if equals == 0 { return c.null() }
+    let ttl = c.number(43200000.0)?
+    for i in 1..parts.len() {
+        let field = parts[i].trim().split("=")
+        let value = field.get_cloned(1) ?? ""
+        let digits = !value.is_empty()
+        for at in 0..value.len() { if value.byte(at) < 48 || value.byte(at) > 57 { digits = false } }
+        if !digits || iso_lower(c, c.string(field.get_cloned(0) ?? "")?)? != "max-age" { continue }
+        let seconds = c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [c.string(value)?])?
+        ttl = c.number(core.napi.js_f64(c.env, seconds)? * 1000.0)?
+    }
+    let result = iso_pair(c, "cookie", c.string(pair.trim())?)?
+    c.set(result, "ttlMs", ttl)?
+    result
+}
+
+priv fn iso_copy_or(c: Call, dest: u64, source: u64, key: str, fallback: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.get(source, key)?
+    let kind = core.napi.js_type(c.env, value)?
+    c.set(dest, key, if kind == .Undefined || kind == .Null { fallback } else { value })?
+}
+
+pub fn isolated_space_lists(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows: Vec<u64> = []
+    for entry in iso_values(c, c.arg(0))? {
+        let row = iso_pair(c, "id", c.get(entry, "spaceId")?)?
+        iso_copy_or(c, row, entry, "name", c.string("")?)?
+        iso_copy_or(c, row, entry, "taskTitle", c.null())?
+        c.set(row, "state", c.get(entry, "state")?)?
+        c.set(row, "sessions", c.get(c.get(entry, "records")?, "length")?)?
+        iso_copy_or(c, row, entry, "projectDirectory", c.null())?
+        iso_copy_or(c, row, entry, "directory", c.null())?
+        rows.push(row)
+    }
+    core.napi.js_list(c.env, rows)?
+}

@@ -1,0 +1,28 @@
+namespace server
+
+test "a valid target and edit admission cannot retain activation after a Sync pull" {
+    let target = ocauthority.Scope { owner:"person",machine:"machine",device:"device",runtime:"runtime",space:"",
+        project:"project",directory:"/root",session:"",model:"fixture/example",action:"schedule.update" }
+    assert task_edit_scope(target) && managed_policy_target(target)
+    target.action = "schedule.run"
+    assert !task_edit_scope(target) && !managed_policy_target(target)
+    target.session = "ses_local"
+    assert managed_policy_target(target) && !task_edit_scope(target)
+    let proof = ocauthority.Snapshot { scope:target.clone(),revision:"one",settings:.Allowed,
+        trust:.Allowed,membership:.Allowed,isolation:.Allowed,grant:.Allowed }
+    let .Ok(lease) = ocauthority.admit_snapshot(target,.Some(proof.clone())) else { assert false; return }
+    assert ocauthority.current_snapshot(lease,target,.Some(proof.clone())) == .Allowed
+    assert ocauthority.current_snapshot(lease,target,.None) != .Allowed
+    for i in 0..6 {
+        let changed = proof.clone()
+        match i {
+            0 => { changed.scope.session = "ses_other" },
+            1 => { changed.scope.project = "other" },
+            2 => { changed.scope.model = "fixture/edited" },
+            3 => { changed.revision = "two" },
+            4 => { changed.membership = .Denied },
+            _ => { changed.grant = .Denied },
+        }
+        assert ocauthority.current_snapshot(lease,target,.Some(changed)) != .Allowed
+    }
+}

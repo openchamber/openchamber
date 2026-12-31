@@ -7,6 +7,7 @@ import { getFilesViewShowGitignored, setFilesViewShowGitignored } from '@/lib/fi
 import { UI_FONT_WEIGHT_OPTIONS, isMonoFontOption, isUiFontOption, type MonoFontOption, type UiFontOption } from '@/lib/fontOptions';
 import { LOCALES, type Locale } from '@/lib/i18n/runtime';
 import { useI18nStore } from '@/lib/i18n/store';
+import { machineIcon, machineIconBinding } from '@/lib/locations/machine-icons';
 import { isInputHistoryLimit, isInputHistoryScope, type InputHistoryScope } from '@/lib/inputHistoryScope';
 import { selectionQuickRepliesFromApprovalText, selectionQuickRepliesSchema, type SelectionQuickReply } from '@/lib/selectionQuickReplies';
 import { LIVE_BROWSER_TABS_MAX, LIVE_BROWSER_TABS_MIN } from '@/lib/browser/liveTabs';
@@ -295,7 +296,7 @@ export const SETTINGS_REGISTRY = {
   openCodeUpdateToastDismissedVersion: field({ scope: 'instance', parse: parseTrimmedStringUpTo(128) }),
   autoDeleteEnabled: field({ scope: 'instance', parse: parseBoolean, ui: uiStore('autoDeleteEnabled', (v) => useUIStore.getState().setAutoDeleteEnabled(v)) }),
   autoDeleteAfterDays: field({ scope: 'instance', parse: parseIntegerInRange(1, 365), ui: uiStore('autoDeleteAfterDays', (v) => useUIStore.getState().setAutoDeleteAfterDays(v)) }),
-  nodeAgentSlots: field({ scope: 'instance', parse: fromSchema(z.number().int().min(1).max(64)) }),
+  nodeIcon: field({ scope: 'instance', parse: fromSchema(machineIcon), ui: machineIconBinding }),
   autoIncludesLocal: field({ scope: 'instance', parse: parseBoolean }),
   nodeProjectsRoot: field({ scope: 'instance', parse: parseTrimmedStringUpTo(4096) }),
   machinePreviewDomain: field({ scope: 'instance', parse: parseTrimmedStringUpTo(512) }),
@@ -424,6 +425,7 @@ export const SETTINGS_REGISTRY = {
   fileEditorVimMappings: field({ scope: 'profile', parse: parseTextUpTo(10_000), ui: uiStore('fileEditorVimMappings', (v) => useUIStore.getState().setFileEditorVimMappings(v)) }),
   autoSaveEnabled: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('autoSaveEnabled', (v) => useUIStore.getState().setAutoSaveEnabled(v)) }),
   fileEditorWrapLines: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('fileEditorWrapLines', (v) => useUIStore.getState().setFileEditorWrapLines(v)) }),
+  fileEditorLineBlame: field({ scope: 'profile', surfaces: ['web', 'desktop'], defaultOnRead: true, parse: parseBoolean, ui: uiStore('fileEditorLineBlame', (v) => useUIStore.getState().setFileEditorLineBlame(v)) }),
   confirmFileTreeMove: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('confirmFileTreeMove', (v) => useUIStore.getState().setConfirmFileTreeMove(v)) }),
   fileTreeSide: field({ scope: 'profile', surfaces: ['web', 'desktop'], parse: parseOneOf(['left', 'right']), ui: uiStore('fileTreeSide', (v) => useUIStore.getState().setFileTreeSide(v)) }),
   layoutAnimations: field({ scope: 'profile', surfaces: ['web', 'desktop'], parse: parseBoolean, ui: uiStore('layoutAnimations', (v) => useUIStore.getState().setLayoutAnimations(v)) }),
@@ -626,6 +628,7 @@ export const LOCAL_DEVICE_KEYS = [
   'theme',
   'isSidebarOpen',
   'sidebarFoldedForExpandedZone',
+  'sidebarFoldedForSide',
   'sidebarWidth',
   'contextPanelByDirectory',
   'contextZoneSizes',
@@ -636,6 +639,7 @@ export const LOCAL_DEVICE_KEYS = [
   'mobileWorkspaceHiddenTabs',
   'mobileWorkStatusHiddenSections',
   'contextSurfaceZones',
+  'sharedContextPanels',
   'contextEditorTreeVisible',
   'contextEditorVisible',
   'contextEditorTreeWidth',
@@ -710,7 +714,7 @@ export const parseSettingsDocument = (payload: unknown): DesktopSettings | null 
   return result;
 };
 
-const isSameValue = (left: SettingsValue, right: SettingsValue): boolean => {
+export const isSameSettingValue = (left: SettingsValue, right: SettingsValue): boolean => {
   if (left === right) return true;
   if (left === undefined || right === undefined) return false;
   return JSON.stringify(left) === JSON.stringify(right);
@@ -723,7 +727,7 @@ export const applySettingsToStores = (snapshot: DesktopSettings, source?: 'read'
     const useInitial = spec.scope === 'instance' || (source === 'read' && spec.defaultOnRead);
     const value = snapshot[key] === undefined && useInitial ? spec.ui.initial?.() : snapshot[key];
     if (value === undefined) continue;
-    if (isSameValue(spec.ui.read(), value)) continue;
+    if (isSameSettingValue(spec.ui.read(), value)) continue;
     spec.ui.write(value, snapshot);
   }
 };

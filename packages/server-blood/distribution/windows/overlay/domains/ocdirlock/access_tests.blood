@@ -1,0 +1,29 @@
+namespace ocdirlock
+
+test "a path answers like its descriptor on POSIX" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("ocdirlock") catch {
+            std.sys.IoError { .. } => { assert false; return }
+        }
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        for (name, mode) in [("private", "700"), ("shared", "750"), ("sticky", "1700")] {
+            let path = "$root/$name"
+            assert shell(root, "mkdir $name; chmod $mode $name")
+            let info = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => { assert false; return } }
+            let st = std.os.lstat(path) catch { std.os.Errno { .. } => { assert false; return } }
+            assert private_at(path, info, 0o7777, 0o700) == (name == "private")
+            assert private_at(path, info, 0o777, 0o700) == (name != "shared")
+            assert private_at(path, info, 0o077, 0) == (name != "shared")
+            assert owned_at(path, st, 0o077) == (name != "shared") && owned_at(path, st, 0o022)
+        }
+        // Another owner is refused whatever the mode is.
+        if std.os.current_euid() != .Some(0) {
+            assert !owned_at("/usr", std.os.lstat("/usr") catch { std.os.Errno { .. } => { assert false; return } }, 0)
+        }
+    }
+}
+
+test "the Windows answer is a refusal on every other system" {
+    assert !windows_access("C:/dir", true, true) && !windows_access("/", true, false)
+}

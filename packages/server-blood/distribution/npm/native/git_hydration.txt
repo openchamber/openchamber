@@ -1,0 +1,5 @@
+git.hydrationError git_hydration_error call
+git.hydrationFailure git_hydration_failure call
+git.checkoutPath git_checkout_path call
+git.scopedPath git_scoped_path call
+git.auxiliary git_auxiliary call

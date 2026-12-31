@@ -15,7 +15,7 @@ import {
   secureTokenKeyOf,
   type MobileSavedConnection,
 } from './mobileConnections';
-import { RELAY_CONNECT_TIMEOUT_MS, normalizeConnectionUrl, readHealthServerId, requestWithTimeout } from './mobileConnectionRequests';
+import { RELAY_CONNECT_TIMEOUT_MS, askDirectHealth, normalizeConnectionUrl, requestWithTimeout } from './mobileConnectionRequests';
 import { fetchThroughRelayOnce } from './mobileRelayFetch';
 import { deleteSecureToken, readSecureToken, writeSecureToken } from './mobileSecureStorage';
 import { mobileHeadersForUrl, type MobileRequestHeaders } from './mobileRequestHeaders';
@@ -86,15 +86,10 @@ const requestSavedConnection = async (
   for (const candidate of directCandidates(connection)) {
     const url = normalizeConnectionUrl(candidate.url) || candidate.url;
     const proxyHeaders = mobileHeadersForUrl(url, prepared.requestHeaders);
-    const redirect = Object.keys(proxyHeaders).length ? 'error' : undefined;
+    const redirect = prepared.token || Object.keys(proxyHeaders).length ? 'error' : undefined;
     const candidateHeaders = new Headers(baseHeaders);
     for (const [name, value] of Object.entries(proxyHeaders)) candidateHeaders.set(name, value);
-    if (expectedServerId) {
-      const health = await requestWithTimeout(`${url}/health`, { method: 'GET', headers: candidateHeaders, redirect });
-      if (!health?.ok) continue;
-      const reported = await readHealthServerId(health);
-      if (reported !== expectedServerId) continue;
-    }
+    if (expectedServerId && (await askDirectHealth(url, proxyHeaders, true)).serverId !== expectedServerId) continue;
     if (prepared.token) candidateHeaders.set('Authorization', `Bearer ${prepared.token}`);
     const response = await requestWithTimeout(`${url}${path}`, { ...init, headers: candidateHeaders, redirect });
     if (response) {

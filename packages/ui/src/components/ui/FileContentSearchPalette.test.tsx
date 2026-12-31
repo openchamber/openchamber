@@ -25,7 +25,7 @@ globalThis.fetch = Object.assign(async () => new Promise<Response>(() => {}), or
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
 const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
-const { createWebAPIs } = await import('../../../../web/src/api/index');
+const { createWebAPIs } = await import('../../../browser/src/api/index');
 const { useContextWindowStore } = await import('@/lib/contextWindow/store');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { SyncProvider } = await import('@/sync/sync-context');

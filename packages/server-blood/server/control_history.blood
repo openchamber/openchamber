@@ -1,0 +1,132 @@
+namespace server
+
+// A role filter can pass over many pages before it finds enough text. Each
+// page keeps its own size limit, and ocsession limits the text it retains.
+priv const HISTORY_PAGES: u64 = 512
+priv const HISTORY_NS: u64 = 120000000000
+
+priv fn history_scope(row: std.json.Value, root: str, id: str) -> bool {
+    if row.get_view("sessionID") is .Some(session) && session != .Str(id.clone()) { return false }
+    if row.get_view("directory") is .Some(directory) && directory != .Str(root.clone()) { return false }
+    if row.get_view("location") is .Some(location) && field_text(location, "directory") != root { return false }
+    true
+}
+
+priv fn history_session(config: Access, id: str, expected: str = "") -> ocsession.Reply
+    needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let unavailable = work_failure(503, "Session unavailable")
+    let missing = work_failure(404, "Session not found: $id")
+    if config.upstream == 0 || !valid_profile(config) || refusal(config, config.root, false).is_some() { return unavailable }
+    let .Some(reply) = execute(config, "/api/session/$id", .None) else { return unavailable }
+    if reply.status == 404 { return missing }
+    if reply.status != 200 { return unavailable }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return unavailable
+    if (doc.get("partial") ?? .Bool(false)) != .Bool(false) || (doc.get("complete") ?? .Bool(true)) != .Bool(true) { return unavailable }
+    let row = doc.get("data") ?? return unavailable
+    let metadata = row.get("metadata") ?? .Null
+    let directory = if expected.is_empty() { config.root.clone() } else { expected.clone() }
+    if field_text(row, "id") != id || !history_scope(row, directory, id) ||
+        (row.get_view("location").is_none() && row.get_view("directory").is_none()) ||
+        (!metadata.is_null() && !metadata.is_object()) || (metadata.get("hidden") ?? .Bool(false)) != .Bool(false) { return missing }
+    ocsession.Reply { status: 200, body: row.encode() }
+}
+
+priv fn history_page(config: Access, request: ocsession.Call, expected: str = "") -> Option<std.json.Value>
+    needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let params = std.json.Value.parse(request.body) ?? return .None
+    let limit = (params.get("limit") ?? .Null).as_u64() ?? return .None
+    let path = "/api/session/${request.id}/message?limit=$limit"
+    if field_text(params, "order") == "desc" { path.push("&order=desc") }
+    if params.get_view("cursor") is .Some(cursor) {
+        path.push("&cursor=")
+        std.enc.push_percent(mut path, cursor.as_str() ?? return .None, .Component)
+    }
+    let bytes: u64 = 0
+    let page = call_page(config, path, mut bytes) ?? return .None
+    let rows = page.get_view("data") ?? return .None
+    let directory = if expected.is_empty() { config.root.clone() } else { expected.clone() }
+    if !rows.is_array() || rows.len() > limit || !history_scope(page, directory, request.id) { return .None }
+    for i in 0..rows.len() {
+        let row = rows.at_view(i) ?? return .None
+        if field_text(row, "type").is_empty() || !history_scope(row, directory, request.id) { return .None }
+    }
+    let cursor = page.get("cursor") ?? .Null
+    if !cursor.is_null() && !cursor.is_object() { return .None }
+    let next = cursor.get("next") ?? .Null
+    if (page.get("next") ?? next.clone()) != next { return .None }
+    if !next.is_null() {
+        let key = next.as_str() ?? return .None
+        if key.len() > 4096 { return .None }
+    }
+    .Some(move page)
+}
+
+priv fn history_snapshot(config: Access, id: str) -> Option<std.json.Value>
+    needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let bytes: u64 = 0
+    let report = call_page(config, "/api/session/active", mut bytes)?
+    let active = report.get("data") ?? .Null
+    if !active.is_object() { return .None }
+    let snapshot = std.json.object()
+    let waiting = call_waiting(config, active, id, mut bytes)?
+    snapshot.push("active", active)
+    snapshot.push("waiting", waiting)
+    .Some(snapshot.finish())
+}
+
+priv fn call_messages(call: occaller.Call, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let supported: Vec<str> = ["sessionId", "directory", "projectId", "role", "last", "lastAssistant", "all", "limit", "wait", "timeout"]
+    if call.input is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            let value = values.get(i)
+            if !supported.contains(key) { return call_error(call, 400, "Unsupported session filter: $key") }
+            if key == "last" || key == "lastAssistant" || key == "all" {
+                if value.as_bool().is_none() { return call_error(call, 400, "Invalid session filter: $key") }
+            } else if key == "wait" {
+                // Web clients always send wait. This server cannot hold the request.
+                if value == .Bool(true) { return call_error(call, 400, "Unsupported session filter: wait") }
+            } else if key != "limit" && key != "timeout" && !value.is_str() { return call_error(call, 400, "Invalid session filter: $key") }
+        }
+    }
+    let id = field_text(call.input, "sessionId").trim()
+    let step = ocsession.start(ocsession.Input { op: .Messages, id: id.clone(), directory: config.root.clone(),
+        body: call.input.encode(), now: 0 })
+    let until = std.sys.Clock.now() + HISTORY_NS
+    // Read, live status, the pages and the final visibility check.
+    for index in 0..HISTORY_PAGES + 3 {
+        if !call_live(pages, meta) { return problem(401, "Unauthorized") }
+        if step is .Done(reply) && reply.status != 200 { return json(reply.status, reply.body.clone()) }
+        if !safe_id(id) || pages.with_mutex({ mut p => p.buffers.hidden_ids().contains(id) }) {
+            return call_error(call, 404, "Session not found: $id", "session_not_found")
+        }
+        if (index == HISTORY_PAGES + 2 || std.sys.Clock.now() >= until) && step is .Call { .. } {
+            return call_error(call, 503, "The session history is too long to read at once. Request fewer messages")
+        }
+        let session = history_session(config, id)
+        if session.status == 404 { return call_error(call, 404, "Session not found: $id", "session_not_found") }
+        if session.status != 200 { return call_error(call, 503, "Session unavailable") }
+        if !call_live(pages, meta) { return problem(401, "Unauthorized") }
+        if pages.with_mutex({ mut p => p.buffers.hidden_ids().contains(id) }) {
+            return call_error(call, 404, "Session not found: $id", "session_not_found")
+        }
+        if step is .Done(reply) { return json(reply.status, reply.body.clone()) }
+        let .Call { call: request, continuation } = move step else { break }
+        if request.id != id || request.directory != config.root { return problem(403, "Directory not authorized") }
+        let answer = match request.kind {
+            .Read => session,
+            .Status => {
+                let snapshot = history_snapshot(config,id) ?? return call_error(call, 503, "Session status unavailable")
+                ocsession.Reply { status: 200, body: snapshot.encode() }
+            },
+            .Messages => {
+                let page = history_page(config, request) ?? return call_error(call, 503, "Session messages unavailable")
+                ocsession.Reply { status: 200, body: page.encode() }
+            },
+            _ => return problem(500, "Invalid session operation"),
+        }
+        step = ocsession.resume(continuation, answer)
+    }
+    call_error(call, 503, "Session messages unavailable")
+}

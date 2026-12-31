@@ -1,0 +1,226 @@
+namespace ocsatellite
+
+// A project this computer asks another machine to keep ready. `removing` stays
+// in the registry until that machine confirms a list without the project.
+@derive(std.Json)
+pub struct Binding {
+    pub identity: str,
+    pub cloneUrl: str,
+    pub files: Vec<str>,
+    pub sourceDirectory: str,
+    pub sourcePrefix: str,
+    pub removing: bool = false,
+}
+
+pub struct Source {
+    pub identity: str,
+    pub clone_url: str,
+}
+
+// What the machine last said about one project. The prefix is absent until it
+// knows where its folder lies in the repository.
+pub struct Kept {
+    pub identity: str,
+    pub state: str,
+    pub directory: Option<str> = .None,
+    pub fetched_at: Option<str> = .None,
+    pub error: Option<str> = .None,
+    pub prefix: Option<str> = .None,
+}
+
+pub struct Withheld {
+    pub path: str,
+    pub reason: str,
+    pub code: str = "",
+}
+
+pub enum Sent { Pending, Delivered(Vec<str>), Refused(Vec<Withheld>) }
+
+pub const PROJECTS: u64 = 50
+
+/// Rows a registry can hold from any version. A damaged one is skipped.
+pub fn bindings(rows: std.json.Value) -> Vec<Binding> {
+    let result: Vec<Binding> = []
+    if !rows.is_array() { return result }
+    for i in 0..rows.len() {
+        let .Some(raw) = rows.at_view(i) else { continue }
+        let row = std.json.decode<Binding>(raw.encode()) ?? continue
+        if units(row.identity) < 3 || units(row.identity) > 500 || units(row.cloneUrl) < 3 || units(row.cloneUrl) > 2000 ||
+            units(row.sourceDirectory) > 4096 || row.files.len() > 100 { continue }
+        let valid = true
+        for file in row.files { if file.is_empty() || units(file) > 1000 { valid = false } }
+        if valid { result.push(move row) }
+    }
+    result
+}
+
+priv fn texts(values: Vec<str>) -> std.json.Value {
+    let items: Vec<std.json.Value> = []
+    for value in values { items.push(.Str(value.clone())) }
+    .List { items: items.items }
+}
+
+priv fn text_or_null(value: Option<str>) -> std.json.Value {
+    if value is .Some(text) { .Str(text.clone()) } else { .Null }
+}
+
+// Older servers accept only an absent or a true `removing`.
+priv fn stored(row: Binding) -> std.json.Value {
+    let out = std.json.object()
+    out.push("identity", .Str(row.identity.clone()))
+    out.push("cloneUrl", .Str(row.cloneUrl.clone()))
+    out.push("files", texts(row.files))
+    out.push("sourceDirectory", .Str(row.sourceDirectory.clone()))
+    out.push("sourcePrefix", .Str(row.sourcePrefix.clone()))
+    if row.removing { out.push("removing", .Bool(true)) }
+    out.finish()
+}
+
+pub fn rows_of(rows: Vec<Binding>) -> std.json.Value {
+    let items: Vec<std.json.Value> = []
+    for row in rows { items.push(stored(row)) }
+    .List { items: items.items }
+}
+
+/// Changes with anything that would need the files sent again.
+pub fn binding_key(row: Binding) -> str { stored(row).encode() }
+
+/// Replaces the project under its identity. None when the machine is full.
+pub fn bound(rows: Vec<Binding>, next: Binding) -> Option<Vec<Binding>> {
+    let result: Vec<Binding> = []
+    let active: u64 = 1
+    for row in rows {
+        if row.identity == next.identity { continue }
+        if !row.removing { active += 1 }
+        result.push(row.clone())
+    }
+    if active > PROJECTS { return .None }
+    result.push(next.clone())
+    .Some(move result)
+}
+
+pub fn leaving(rows: Vec<Binding>, identity: str) -> Vec<Binding> {
+    let result: Vec<Binding> = []
+    for row in rows {
+        let next = row.clone()
+        if next.identity == identity { next.removing = true }
+        result.push(move next)
+    }
+    result
+}
+
+/// A project chosen again while its removal was on the way has another key.
+pub fn confirmed(rows: Vec<Binding>, removed: Vec<str>) -> Vec<Binding> {
+    let result: Vec<Binding> = []
+    for row in rows { if !removed.contains(binding_key(row)) { result.push(row.clone()) } }
+    result
+}
+
+/// The whole list, never a change to it.
+pub fn wanted_list(rows: Vec<Binding>) -> str {
+    let items: Vec<std.json.Value> = []
+    for row in rows {
+        if row.removing { continue }
+        let out = std.json.object()
+        out.push("identity", .Str(row.identity.clone()))
+        out.push("cloneUrl", .Str(row.cloneUrl.clone()))
+        out.push("prefix", .Str(row.sourcePrefix.clone()))
+        items.push(out.finish())
+    }
+    let list = std.json.Value.List { items: items.items }
+    "{\"projects\":${list.encode()}}"
+}
+
+/// An address the machine may clone from. Plain HTTP only for `origin`, and
+/// never one that carries a password, token or query.
+pub fn source_of(url: str, remote: str) -> Option<Source> needs { Native } {
+    let clone_url = trimmed(url)
+    let identity = identity_of(clone_url) ?? return .None
+    if remote != "origin" && std.text.ascii_lower_str(clone_url).starts_with("http://") { return .None }
+    .Some(Source { identity, clone_url })
+}
+
+pub fn relative_path(value: str) -> Option<str> {
+    if value.starts_with("/") { return .None }
+    let parts: Vec<str> = []
+    for part in value.split("/") {
+        if part.is_empty() || part == "." { continue }
+        parts.push(part.clone())
+    }
+    let path = std.text.join(parts, "/")
+    if path.is_empty() || !prefix_ok(path) { return .None }
+    .Some(path)
+}
+
+/// Where a file of the selected folder belongs in the machine's folder.
+pub fn place_of(path: str, source: str, target: str) -> Option<str> {
+    let full = if source.is_empty() { path.clone() } else { "$source/$path" }
+    if target.is_empty() { return .Some(full) }
+    if !full.starts_with("$target/") { return .None }
+    .Some(full[target.len() + 1..full.len()].clone())
+}
+
+pub fn kept_of(list: std.json.Value) -> Option<Vec<Kept>> {
+    if !list.is_array() { return .None }
+    let result: Vec<Kept> = []
+    for i in 0..list.len() {
+        let row = list.at_view(i)?
+        // A folder without a network address names no repository, not even another such folder.
+        let identity = (row.get("identity") ?? .Null).as_str() ?? ""
+        if identity.is_empty() { continue }
+        let state = (row.get("state") ?? .Null).as_str()?
+        if state != "cloning" && state != "ready" && state != "needs_sign_in" && state != "failed" { return .None }
+        let item = Kept { identity, state }
+        item.directory = (row.get("directory") ?? .Null).as_str()
+        item.fetched_at = (row.get("fetchedAt") ?? .Null).as_str()
+        item.error = (row.get("error") ?? .Null).as_str()
+        item.prefix = (row.get("prefix") ?? .Null).as_str()
+        result.push(move item)
+    }
+    .Some(move result)
+}
+
+pub fn kept_row(rows: Vec<Kept>, identity: str) -> Option<Kept> {
+    if identity.is_empty() { return .None }
+    for row in rows { if row.identity == identity { return .Some(row.clone()) } }
+    .None
+}
+
+pub fn state_of(binding: Binding, report: Option<Kept>, sent: Sent) -> str {
+    if binding.removing { return "removing" }
+    let .Some(row) = report else { return "unknown" }
+    if row.state != "ready" || binding.files.is_empty() { return row.state.clone() }
+    match sent { .Delivered(_) => "ready", .Refused(_) => "files_refused", .Pending => "sending_files" }
+}
+
+/// What a window sees. The clone address and the local folder stay here.
+pub fn view(binding: Binding, report: Option<Kept>, sent: Sent) -> std.json.Value {
+    let out = std.json.object()
+    out.push("identity", .Str(binding.identity.clone()))
+    out.push("files", texts(binding.files))
+    out.push("state", .Str(state_of(binding, report, sent)))
+    let row = report ?? Kept { identity: "", state: "" }
+    out.push("directory", text_or_null(row.directory))
+    out.push("fetchedAt", text_or_null(row.fetched_at))
+    out.push("error", text_or_null(row.error))
+    let refused: Vec<std.json.Value> = []
+    let kept: Vec<str> = []
+    if report.is_some() && !binding.files.is_empty() {
+        match sent {
+            .Refused(rows) => {
+                for item in rows {
+                    let entry = std.json.object()
+                    entry.push("path", .Str(item.path.clone()))
+                    entry.push("reason", .Str(item.reason.clone()))
+                    if !item.code.is_empty() { entry.push("code", .Str(item.code.clone())) }
+                    refused.push(entry.finish())
+                }
+            }
+            .Delivered(paths) => { for path in paths { kept.push(path.clone()) } }
+            .Pending => (),
+        }
+    }
+    out.push("refusedFiles", .List { items: refused.items })
+    out.push("keptFiles", texts(kept))
+    out.finish()
+}

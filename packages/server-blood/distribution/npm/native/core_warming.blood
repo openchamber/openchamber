@@ -1,0 +1,161 @@
+namespace core
+
+priv fn warming_lifetime(c: Call, model: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let cache = event_field(c, c.get(model, "settings")?, "cache")?
+    let ttl = wire_trim(c, cache, "ttl")?
+    let parts = c.method(c.arg(2), "exec", [ttl])?
+    if !missing_value(c, parts)? {
+        let duration = c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [core.napi.js_at(c.env, parts, 1)?])?
+        let unit = match c.text(core.napi.js_at(c.env, parts, 2)?)? {
+            "d" => 86400000.0,
+            "h" => 3600000.0,
+            "m" => 60000.0,
+            "s" => 1000.0,
+            _ => 1.0,
+        }
+        let ms = core.napi.js_f64(c.env, duration)? * unit
+        if ms > 0.0 { return c.number(ms)? }
+    }
+    if !core.napi.js_is(c.env, c.get(model, "providerID")?, "claude-agent")? { return c.null() }
+    if activity_size(c, c.get(model, "cost")?)? == 0 || core.napi.js_is_true(c.env, c.call(c.arg(3), c.undefined(), [])?)? {
+        return c.number(3600000.0)?
+    }
+    c.null()
+}
+
+pub fn core_warming_model(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = delta_copy(c, c.arg(0))?
+    for key in ["family", "modelID", "cacheLifetimeMs", "window"] { c.set(out, key, c.null())? }
+    for row in folder_rows(c, c.arg(1))? {
+        if !core.napi.js_same(c.env, c.get(row, "id")?, c.get(out, "id")?)? { continue }
+        if !core.napi.js_same(c.env, c.get(row, "providerID")?, c.get(out, "providerID")?)? { continue }
+        for key in ["family", "modelID"] {
+            let value = c.get(row, key)?
+            if !missing_value(c, value)? { c.set(out, key, value)? }
+        }
+        c.set(out, "cacheLifetimeMs", warming_lifetime(c, row)?)?
+        let limit = c.get(row, "limit")?
+        let context = stream_number(c, event_field(c, limit, "context")?, 0.0)?
+        let input = stream_number(c, event_field(c, limit, "input")?, 0.0)?
+        let window = if context == 0.0 { input } else if input == 0.0 { context } else { std.num.min(context, input) }
+        if window != 0.0 { c.set(out, "window", c.number(window)?)? }
+        break
+    }
+    out
+}
+
+priv fn warming_sessions(c: Call, state: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let sessions = c.get(state, "sessions")?
+    folder_rows(c, c.method(core.napi.js_global(c.env, "Array")?, "from", [c.method(sessions, "values", [])?])?)?
+}
+
+pub fn core_warming_view(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let save = core.napi.js_is_true(c.env, c.arg(1))?
+    let out = c.object()?
+    if !save { c.set(out, "revision", c.get(state, "revision")?)? }
+    for key in ["enabled", "minutes"] { c.set(out, key, c.get(state, key)?)? }
+    let stored = folder_dict(c)?
+    let rows = Vec.new<u64>()
+    for entry in warming_sessions(c, state)? {
+        let row = c.object()?
+        let key = if save { "directory" } else { "sessionId" }
+        c.set(row, key, c.get(entry, key)?)?
+        c.set(row, "warmUntil", c.get(entry, "warmUntil")?)?
+        if save { c.set(stored, c.text(c.get(entry, "sessionId")?)?, row)? } else { rows.push(row) }
+    }
+    c.set(out, "sessions", if save { stored } else { core.napi.js_list(c.env, rows)? })?
+    if save { folder_json(c, out)? } else { out }
+}
+
+priv fn warming_effect(c: Call, event: str, entry: u64, at: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.call(c.arg(4), c.undefined(), [c.string(event)?, entry, at])?
+}
+
+priv fn warming_window(c: Call, entry: u64, at: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let now = core.napi.js_f64(c.env, c.arg(3))?
+    let minutes = core.napi.js_f64(c.env, c.get(c.arg(0), "minutes")?)?
+    c.set(entry, "warmUntil", c.number(now + minutes * 60000.0)?)?
+    warming_effect(c, "resume", entry, at)?
+}
+
+priv fn warming_shift(c: Call, state: u64, minutes: u64, now: f64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let shift = (core.napi.js_f64(c.env, minutes)? - core.napi.js_f64(c.env, c.get(state, "minutes")?)?) * 60000.0
+    c.set(state, "minutes", minutes)?
+    for entry in warming_sessions(c, state)? {
+        let until = c.get(entry, "warmUntil")?
+        if missing_value(c, until)? { continue }
+        let before = core.napi.js_f64(c.env, until)?
+        c.set(entry, "warmUntil", c.number(before + shift)?)?
+        if before + shift <= now || !missing_value(c, c.get(entry, "timer")?)? || work_on(c, entry, "pending")? { continue }
+        if before > now {
+            let last = stream_number(c, c.get(entry, "lastAt")?, now)?
+            let next = last + core.napi.js_f64(c.env, c.get(entry, "intervalMs")?)?
+            warming_effect(c, "ping", entry, c.number(std.num.max(now, next))?)?
+        } else { warming_effect(c, "resume", entry, c.null())? }
+    }
+}
+
+pub fn core_warming_state(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let sessions = c.get(state, "sessions")?
+    let activity = c.get(state, "activity")?
+    let op = c.text(c.arg(1))?
+    let input = c.arg(2)
+    let now = core.napi.js_f64(c.env, c.arg(3))?
+    let id = event_field(c, input, "sessionId")?
+    let entry = c.method(sessions, "get", [id])?
+    let previous = c.method(activity, "get", [id])?
+    match op {
+        "enabled" => {
+            if core.napi.js_same(c.env, c.get(state, "enabled")?, input)? { return c.boolean(false) }
+            c.set(state, "enabled", input)?
+            for item in warming_sessions(c, state)? { warming_effect(c, "cancel", item, c.null())? }
+            let _ = c.method(sessions, "clear", [])?
+            let _ = c.method(activity, "clear", [])?
+        },
+        "minutes" => {
+            if core.napi.js_same(c.env, c.get(state, "minutes")?, input)? { return c.boolean(false) }
+            warming_shift(c, state, input, now)?
+        },
+        "connected" => {
+            let _ = c.method(activity, "clear", [])?
+            for item in warming_sessions(c, state)? { warming_effect(c, "settle", item, c.null())? }
+            return c.boolean(false)
+        },
+        "deleted" | "forget" => {
+            if op == "deleted" { let _ = c.method(activity, "delete", [id])? }
+            if missing_value(c, entry)? { return c.boolean(false) }
+            warming_effect(c, "cancel", entry, c.null())?
+            let _ = c.method(sessions, "delete", [id])?
+        },
+        "add" => {
+            if !missing_value(c, entry)? { return c.boolean(false) }
+            let _ = c.method(sessions, "set", [id, input])?
+            if missing_value(c, previous)? { warming_effect(c, "delay", input, c.arg(3))? }
+            else if !work_on(c, previous, "busy")? { warming_window(c, input, c.get(previous, "idleAt")?)? }
+        },
+        "status" | "settled" => {
+            let busy = work_on(c, input, "busy")?
+            let live = op == "status"
+            if live && !missing_value(c, previous)? && busy == work_on(c, previous, "busy")? { return c.boolean(false) }
+            let idle = if !live { c.null() } else if !busy { c.arg(3) } else if missing_value(c, previous)? { c.null() } else { c.get(previous, "idleAt")? }
+            c.set(input, "idleAt", idle)?
+            let _ = c.method(activity, "set", [id, input])?
+            if missing_value(c, entry)? { return c.boolean(false) }
+            let window = !missing_value(c, c.get(entry, "warmUntil")?)?
+            if busy {
+                warming_effect(c, "cancel", entry, c.null())?
+                c.set(entry, "warmUntil", c.null())?
+                if !live && !window { return c.boolean(false) }
+            } else if live || !window { warming_window(c, entry, idle)? }
+            else {
+                if missing_value(c, c.get(entry, "timer")?)? && !work_on(c, entry, "pending")? { warming_effect(c, "resume", entry, c.null())? }
+                return c.boolean(false)
+            }
+        },
+        _ => return c.boolean(false),
+    }
+    c.set(state, "revision", c.number(core.napi.js_f64(c.env, c.get(state, "revision")?)? + 1.0)?)?
+    c.boolean(true)
+}

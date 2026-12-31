@@ -1,0 +1,636 @@
+/// Zero-socket in-memory HTTP/1.1 testkit driving the real [[Conn]], [[App]], [[HeadGate]], and
+/// [[StreamApp]] pipeline (`server/app_service.blood`, `h1/conn.blood`, `h1/fetch.blood`).
+///
+/// Covers [[TestReqError]], [[TestCallError]], [[TestReq]], [[TestRes]], [[call_req]],
+/// [[call_gated]], [[call_stream]], and [[call_raw]]. Because `app/app.blood`
+/// already exports `http.call(method, target, headers = "", body = "")`
+/// returning [[Response]], the full-wire `TestReq` entry point uses `call_req`
+/// so it stays additive without colliding in `namespace http`.
+namespace http
+
+priv const TESTKIT_MAX_STEPS: u64 = 1024
+priv const TESTKIT_NOW_MS: u64 = 1_000
+// Fixed RFC 9110 Date line (Mon, 02 Nov 2026 23:15:04 GMT) so calls need no Clock service.
+priv const TESTKIT_DATE_NS: i64 = 1_793_661_304_000_000_000
+
+/// Why a [[TestReq]] could not be validated or serialized to HTTP/1.1 wire bytes.
+@derive(Eq, Show)
+pub enum TestReqError {
+    EmptyTarget,
+    BadTargetByte { at: u64, byte: u8 },
+    BadHeader(InvalidHeader),
+    EmptyHost,
+    BadHost,
+    EmptySni,
+    BadSni,
+}
+
+/// Failure reported on [[TestRes.error]] when an in-memory call could not produce a complete
+/// HTTP/1.1 response.
+@derive(Eq, Show)
+pub enum TestCallError {
+    InvalidRequest(TestReqError),
+    RouteConflict(str),
+    BadResponse { at: u64 },
+    ResponseTooLarge { len: u64, max: u64 },
+    IncompleteResponse,
+    StepLimitExceeded,
+}
+
+/// Fluent builder for an in-memory HTTP/1.1 test request.
+///
+/// Fields are private so invalid headers, targets, hosts, and SNI values cannot bypass validation.
+/// The first validation error is stored and surfaced when [[TestReq.to_http1_bytes]] fails (and as
+/// a `400` [[TestRes]] carrying [[TestCallError.InvalidRequest]] when dispatched directly).
+@derive(Eq, Show)
+pub struct TestReq {
+    priv method: Method,
+    priv target: str,
+    priv headers: Vec<(str, str)>,
+    priv sni: Option<str>,
+    priv body: Vec<u8>,
+    priv error: Option<TestReqError>,
+}
+
+/// Captured HTTP/1.1 response returned by [[call_req]], [[call_gated]],
+/// [[call_stream]], and [[call_raw]].
+@derive(Eq, Show)
+pub struct TestRes {
+    pub status: u16,
+    pub headers: Vec<(str, str)>,
+    pub body: Vec<u8>,
+    /// Whether an interim `100 Continue` response was received before the final response.
+    pub saw_continue: bool,
+    /// Whether the server marked the connection closed (`Connection: close` or closing/closed phase).
+    pub closed: bool,
+    /// Non-`None` when request serialization, route compilation, or response parsing/framing failed.
+    pub error: Option<TestCallError> = .None,
+}
+
+priv fn validate_test_target(target: str) -> Option<TestReqError> {
+    let n: u64 = target.len()
+    if n == 0 {
+        return .Some(.EmptyTarget)
+    }
+    for i in 0..n {
+        let b: u8 = target.byte(i)
+        if b <= ' ' || b == 0x7f {
+            return .Some(.BadTargetByte { at: i, byte: b })
+        }
+    }
+    .None
+}
+
+priv fn clone_invalid_header(err: InvalidHeader) -> InvalidHeader {
+    match err {
+        .EmptyName => .EmptyName,
+        .BadNameByte { name, at, byte } => .BadNameByte { name: name.clone(), at, byte },
+        .BadValueByte { name, at, byte } => .BadValueByte { name: name.clone(), at, byte },
+        .EmptyBearerToken => .EmptyBearerToken,
+    }
+}
+
+priv fn clone_test_req_error(err: TestReqError) -> TestReqError {
+    match err {
+        .EmptyTarget => .EmptyTarget,
+        .BadTargetByte { at, byte } => .BadTargetByte { at, byte },
+        .BadHeader(inner) => .BadHeader(clone_invalid_header(inner)),
+        .EmptyHost => .EmptyHost,
+        .BadHost => .BadHost,
+        .EmptySni => .EmptySni,
+        .BadSni => .BadSni,
+    }
+}
+
+priv fn record_req_error(mut r: TestReq, move err: TestReqError) {
+    if r.error is .None {
+        r.error = .Some(move err)
+    }
+}
+
+priv fn remove_pairs_ci(mut headers: Vec<(str, str)>, name: str) {
+    let old: Vec<(str, str)> = std.mem.take(mut headers)
+    for pair in move old {
+        if !pair.0.eq_ignore_ascii_case(name) {
+            headers.push(move pair)
+        }
+    }
+}
+
+priv fn test_req_expects_continue(r: TestReq) -> bool {
+    for i in 0..r.headers.len() {
+        if r.headers[i].0.eq_ignore_ascii_case("expect")
+            && r.headers[i].1.trim().eq_ignore_ascii_case("100-continue")
+        {
+            return true
+        }
+    }
+    false
+}
+
+priv fn copy_slice_to_vec(src: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(src.len())
+    out.push_bytes(src)
+    out
+}
+
+/// Starts a [[TestReq]] with `method` and `target` (rejecting empty targets or control/space bytes).
+pub fn TestReq.new(method: Method, target: str) -> TestReq {
+    let error: Option<TestReqError> = validate_test_target(target)
+    TestReq {
+        method,
+        target: target.clone(),
+        headers: [],
+        sni: .None,
+        body: [],
+        error,
+    }
+}
+
+/// Starts a `GET` [[TestReq]] for `target`.
+pub fn TestReq.get(target: str) -> TestReq { TestReq.new(.Get, target) }
+
+/// Starts a `POST` [[TestReq]] for `target`.
+pub fn TestReq.post(target: str) -> TestReq { TestReq.new(.Post, target) }
+
+/// Starts a `PUT` [[TestReq]] for `target`.
+pub fn TestReq.put(target: str) -> TestReq { TestReq.new(.Put, target) }
+
+/// Starts a `PATCH` [[TestReq]] for `target`.
+pub fn TestReq.patch(target: str) -> TestReq { TestReq.new(.Patch, target) }
+
+/// Starts a `DELETE` [[TestReq]] for `target`.
+pub fn TestReq.delete(target: str) -> TestReq { TestReq.new(.Delete, target) }
+
+/// Starts a `HEAD` [[TestReq]] for `target`.
+pub fn TestReq.head(target: str) -> TestReq { TestReq.new(.Head, target) }
+
+/// Starts an `OPTIONS` [[TestReq]] for `target`.
+pub fn TestReq.options(target: str) -> TestReq { TestReq.new(.Options, target) }
+
+/// Appends `name: value` after enforcing RFC 9110 header-name and field-value validation (rejecting
+/// CR, LF, NUL, DEL, and other control bytes). Invalid headers are never stored and record the
+/// first error for [[TestReq.to_http1_bytes]].
+pub fn TestReq.header(move r: TestReq, name: str, value: str) -> TestReq {
+    let bad: Option<InvalidHeader> = try {
+        validate_header_name(name)?
+        validate_header_value(name, value)?
+        .None
+    } catch {
+        err => .Some(move err),
+    }
+    if bad is .Some(err) {
+        record_req_error(mut r, .BadHeader(move err))
+        return r
+    }
+    r.headers.push((name.clone(), value.clone()))
+    r
+}
+
+/// Replaces any existing `Host` header with `host` (allowing an optional `:port` or bracketed IPv6
+/// literal via `parse_host_header`), recording an error without storing an invalid value.
+pub fn TestReq.host(move r: TestReq, host: str) -> TestReq {
+    if host.len() == 0 {
+        record_req_error(mut r, .EmptyHost)
+        return r
+    }
+    if parse_host_header(host, true) is .None {
+        record_req_error(mut r, .BadHost)
+        return r
+    }
+    remove_pairs_ci(mut r.headers, "host")
+    r.headers.push(("Host", host.clone()))
+    r
+}
+
+/// Records the TLS SNI hostname associated with this request (not emitted as an HTTP header).
+pub fn TestReq.sni(move r: TestReq, sni: str) -> TestReq {
+    if sni.len() == 0 {
+        record_req_error(mut r, .EmptySni)
+        return r
+    }
+    if !is_dns_hostname_bytes(sni, 0, sni.len()) {
+        record_req_error(mut r, .BadSni)
+        return r
+    }
+    r.sni = .Some(sni.clone())
+    r
+}
+
+/// Sets the request body to the UTF-8 bytes of `text`.
+pub fn TestReq.body_text(move r: TestReq, text: str) -> TestReq {
+    r.body = copy_slice_to_vec(text)
+    r
+}
+
+/// Sets the request body to a copy of `bytes`.
+pub fn TestReq.body_bytes(move r: TestReq, bytes: [u8]) -> TestReq {
+    r.body = copy_slice_to_vec(bytes)
+    r
+}
+
+/// Replaces any existing `Authorization` header with `Authorization: Bearer <token>`, rejecting
+/// empty tokens and any whitespace, control byte, DEL, or non-ASCII byte (matching
+/// [[ClientRequest.with_bearer]]). Invalid tokens record [[TestReqError.BadHeader]] without
+/// altering existing headers.
+pub fn TestReq.bearer(move r: TestReq, token: str) -> TestReq {
+    if token.len() == 0 {
+        record_req_error(mut r, .BadHeader(.EmptyBearerToken))
+        return r
+    }
+    let tb: [u8] = token
+    if bearer_token_bad_at(tb) is .Some(at) {
+        record_req_error(mut r, .BadHeader(.BadValueByte { name: "Authorization", at: 7 + at, byte: tb[at] }))
+        return r
+    }
+    remove_pairs_ci(mut r.headers, "authorization")
+    r.header("Authorization", "Bearer ${token}")
+}
+
+/// Sets the request body to `json` and sets (replacing any prior) `Content-Type: application/json`.
+pub fn TestReq.body_json(move r: TestReq, json: str) -> TestReq {
+    remove_pairs_ci(mut r.headers, "content-type")
+    r.headers.push(("Content-Type", "application/json"))
+    r.body = copy_slice_to_vec(json)
+    r
+}
+
+/// Encodes `value` as JSON, sets it as the request body, and replaces any prior `Content-Type` with
+/// `application/json` (delegating to [[TestReq.body_json]]).
+pub fn TestReq.json<T: std.Json>(move r: TestReq, value: T) -> TestReq {
+    r.body_json(std.json.encode(value))
+}
+
+/// Sets (replacing any prior) `Expect: 100-continue` on the request.
+pub fn TestReq.expect_continue(move r: TestReq) -> TestReq {
+    remove_pairs_ci(mut r.headers, "expect")
+    r.headers.push(("Expect", "100-continue"))
+    r
+}
+
+/// Request HTTP method.
+pub fn TestReq.req_method(r: TestReq) -> Method { r.method }
+
+/// Request target string.
+pub fn TestReq.req_target(r: TestReq) -> view str from { r } { r.target[..] }
+
+/// Recorded TLS SNI hostname, if set via [[TestReq.sni]].
+pub fn TestReq.tls_sni(r: TestReq) -> Option<view str> from { r } {
+    if r.sni is .Some(s) { .Some(s[..]) } else { .None }
+}
+
+/// First `Host` header value configured on `r`, if any (before the default `localhost` is applied).
+pub fn TestReq.host_header(r: TestReq) -> Option<view str> from { r } {
+    for i in 0..r.headers.len() {
+        if r.headers[i].0.eq_ignore_ascii_case("host") {
+            return .Some(r.headers[i].1[..])
+        }
+    }
+    .None
+}
+
+/// Borrowed request body bytes.
+pub fn TestReq.body_view(r: TestReq) -> [u8] from { r } { r.body.view_of() }
+
+priv fn test_req_head_bytes(r: TestReq) -> Result<std.bytes.Bytes, TestReqError> {
+    if r.error is .Some(err) {
+        return .Err(clone_test_req_error(err))
+    }
+    if validate_test_target(r.target) is .Some(err) {
+        return .Err(move err)
+    }
+    let has_host: bool = false
+    let has_cl: bool = false
+    let has_te: bool = false
+    let hdr_bytes: u64 = 0
+    for i in 0..r.headers.len() {
+        let name: view str = r.headers[i].0[..]
+        if name.eq_ignore_ascii_case("host") { has_host = true }
+        if name.eq_ignore_ascii_case("content-length") { has_cl = true }
+        if name.eq_ignore_ascii_case("transfer-encoding") { has_te = true }
+        hdr_bytes += r.headers[i].0.len() + r.headers[i].1.len() + 4
+    }
+    let needs_cl: bool = !has_cl && !has_te
+        && (r.body.len() > 0 || (r.method is Method.Post | Method.Put | Method.Patch))
+    let mname: str = method_name(r.method)
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(
+        mname.len() + r.target.len() + hdr_bytes + 64
+    )
+    out.push_str(mname)
+    out.push_byte(' ')
+    out.push_str(r.target)
+    out.push_str(" HTTP/1.1\r\n")
+    if !has_host {
+        out.push_str("Host: localhost\r\n")
+    }
+    for i in 0..r.headers.len() {
+        out.push_str(r.headers[i].0)
+        out.push_str(": ")
+        out.push_str(r.headers[i].1)
+        out.push_str("\r\n")
+    }
+    if needs_cl {
+        out.push_str("Content-Length: ")
+        out.push_u64(r.body.len())
+        out.push_str("\r\n")
+    }
+    out.push_str("\r\n")
+    .Ok(move out)
+}
+
+/// Validates and serializes `r` into HTTP/1.1 wire bytes, supplying `Host: localhost` when absent
+/// and `Content-Length` whenever the body is non-empty or the method is `POST`/`PUT`/`PATCH` (and
+/// neither `Content-Length` nor `Transfer-Encoding` is already set).
+pub fn TestReq.to_http1_bytes(r: TestReq) -> Vec<u8> fails { TestReqError } {
+    let head: std.bytes.Bytes = match test_req_head_bytes(r) {
+        .Ok(buf) => move buf,
+        .Err(err) => fail move err,
+    }
+    if r.body.len() > 0 {
+        head.push_bytes(r.body.view_of())
+    }
+    head.into_vec()
+}
+
+/// Whether `r` completed without error and carries a `2xx` status code.
+pub fn TestRes.is_ok(r: TestRes) -> bool {
+    r.error is .None && r.status >= 200 && r.status <= 299
+}
+
+/// Decodes `r.body` as UTF-8, failing with `std.Malformed` when it contains invalid UTF-8.
+pub fn TestRes.body_text(r: TestRes) -> str fails { std.Malformed } {
+    std.bytes.to_str(r.body.view_of())?
+}
+
+/// Decodes `r.body` as UTF-8 JSON into `T`, failing with `std.Malformed` when it contains invalid
+/// UTF-8 or `std.json.Bad` when it does not decode cleanly as `T`.
+pub fn TestRes.json<T: std.Json>(r: TestRes) -> T fails { std.Malformed, std.json.Bad } {
+    let text: str = std.bytes.to_str(r.body.view_of())?
+    std.json.decode<T>(text)?
+}
+
+/// Returns the first header value matching `name` (ASCII case-insensitive), or `None`.
+pub fn TestRes.header(r: TestRes, name: str) -> Option<view str> from { r } {
+    for i in 0..r.headers.len() {
+        if r.headers[i].0.eq_ignore_ascii_case(name) {
+            return .Some(r.headers[i].1[..])
+        }
+    }
+    .None
+}
+
+/// Returns all header values matching `name` (ASCII case-insensitive) in wire order.
+pub fn TestRes.headers_all(r: TestRes, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..r.headers.len() {
+        if r.headers[i].0.eq_ignore_ascii_case(name) {
+            out.push(r.headers[i].1.clone())
+        }
+    }
+    out
+}
+
+/// Returns the first `Content-Type` header value, or `None`.
+pub fn TestRes.content_type(r: TestRes) -> Option<view str> from { r } {
+    r.header("content-type")
+}
+
+/// Whether `r` carries at least one header matching `name` (ASCII case-insensitive).
+pub fn TestRes.has_header(r: TestRes, name: str) -> bool {
+    r.header(name) is .Some(_)
+}
+
+priv fn test_res_error(
+    status: u16,
+    move body: Vec<u8>,
+    saw_continue: bool,
+    closed: bool,
+    move err: TestCallError,
+) -> TestRes {
+    TestRes { status, headers: [], body: move body, saw_continue, closed, error: .Some(move err) }
+}
+
+priv fn test_res_from_fetch_err(err: FetchError, saw_continue: bool, closed: bool) -> TestRes {
+    let mapped: TestCallError = match err {
+        .Reply { err: bad } => .BadResponse { at: bad.at },
+        .TooLarge { err: big } => .ResponseTooLarge { len: big.len, max: big.max },
+        .Short {} => .IncompleteResponse,
+        .BadUrl { .. } | .Insecure { .. } | .Downgrade { .. } | .BadRedirect { .. }
+            | .TooManyRedirects { .. } | .NoAddress { .. } | .BadAddress { .. }
+            | .UnsupportedAddress { .. } | .PrivateAddress { .. } | .Timeout {}
+            | .Cancelled {} | .Network { .. } | .Tls { .. } => .BadResponse { at: 0 },
+    }
+    test_res_error(0, [], saw_continue, closed, move mapped)
+}
+
+priv fn parse_test_headers(raw: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let len: u64 = raw.len()
+    let at: u64 = 0
+    while at < len {
+        let end: u64 = line_end_of(raw, at, len)
+        let colon: u64 = colon_in(raw, at, end)
+        if colon > at && colon < end {
+            let v0: u64 = 0
+            let v1: u64 = 0
+            trim_ows(raw, colon + 1, end, mut v0, mut v1)
+            out.push((raw[at..colon].clone(), raw[v0..v1].clone()))
+        }
+        if end >= len || len - end < 2 {
+            break
+        }
+        at = end + 2
+    }
+    out
+}
+
+priv fn is_conn_closed(conn: Conn, server_closed: bool) -> bool {
+    if server_closed {
+        return true
+    }
+    match conn.phase() {
+        .Writing { keep: false, .. } | .Closing { .. } | .Closed => true,
+        .Reading { .. } | .Writing { keep: true, .. } | .Body { .. } | .Upgraded => false,
+    }
+}
+
+priv fn test_res_from_reader(reader: Reader, saw_continue: bool, closed: bool) -> TestRes {
+    let reply: Reply = try {
+        reader.reply()?
+    } catch {
+        err => return test_res_from_fetch_err(err, saw_continue, closed),
+    }
+    let conn_tokens: ConnTokens = fetch_conn_tokens(reply.headers)
+    let headers: Vec<(str, str)> = parse_test_headers(reply.headers)
+    let Reply { status, body, .. } = move reply
+    TestRes {
+        status,
+        headers: move headers,
+        body: move body,
+        saw_continue,
+        closed: closed || conn_tokens.close,
+        error: .None,
+    }
+}
+
+priv fn testkit_now() -> Now {
+    Now { ms: TESTKIT_NOW_MS, date: date_header(std.time.Timestamp { ns: TESTKIT_DATE_NS }) }
+}
+
+priv fn drive_test_conn(
+    router: Router,
+    config: Config,
+    head_bytes: [u8],
+    body_bytes: [u8],
+    head_only: bool,
+    wait_continue: bool,
+) -> TestRes needs { ServiceDispatchOps } {
+    let now: Now = testkit_now()
+    let conn: Conn = Conn.open(config, now.ms)
+    let reader: Reader = Reader.new(MAX_REPLY_BODY, head_only)
+    let body_sent: bool = body_bytes.len() == 0
+    let saw_continue: bool = false
+    let server_closed: bool = false
+    conn.rx.push_bytes(head_bytes)
+    if !wait_continue && !body_sent {
+        conn.rx.push_bytes(body_bytes)
+        body_sent = true
+    }
+    let need_receive: bool = true
+    for _step in 0..TESTKIT_MAX_STEPS {
+        if need_receive {
+            let _ = received_dispatch_mode(mut conn, router, NO_CONN_ID, config, now, false)
+            need_receive = false
+        }
+        server_closed = is_conn_closed(conn, server_closed)
+        let drained: bool = false
+        if conn.tx.len() > conn.sent {
+            let pending: u64 = conn.tx.len() - conn.sent
+            reader.plain.push_bytes(conn.tx.view_range(conn.sent, conn.tx.len()))
+            wrote(mut conn, pending, config, now.ms)
+            drained = true
+            try {
+                reader.process()?
+            } catch {
+                err => return test_res_from_fetch_err(
+                    err,
+                    saw_continue || reader.continued,
+                    is_conn_closed(conn, server_closed),
+                ),
+            }
+            if reader.continued {
+                saw_continue = true
+            }
+        }
+        server_closed = is_conn_closed(conn, server_closed)
+        if reader.whole() || (reader.open_ended() && (server_closed || conn.is_upgraded())) {
+            return test_res_from_reader(reader, saw_continue, server_closed)
+        }
+        if reader.open_ended() {
+            if conn.tx.len() > conn.sent {
+                continue
+            }
+            return test_res_error(0, [], saw_continue, server_closed, .IncompleteResponse)
+        }
+        if !body_sent && !server_closed && !conn.is_upgraded() && reader.head is .None {
+            if saw_continue || (conn.tx.len() == conn.sent && conn.phase() is .Reading { .. }) {
+                conn.rx.push_bytes(body_bytes)
+                body_sent = true
+                need_receive = true
+                continue
+            }
+        }
+        if conn.tx.len() > conn.sent {
+            continue
+        }
+        if drained && conn.owed() && conn.phase() is .Reading { .. } {
+            need_receive = true
+            continue
+        }
+        return test_res_error(0, [], saw_continue, server_closed, .IncompleteResponse)
+    }
+    test_res_error(0, [], saw_continue, is_conn_closed(conn, server_closed), .StepLimitExceeded)
+}
+
+priv fn dispatch_test_req(req: TestReq, router: Router, config: Config) -> TestRes needs { ServiceDispatchOps } {
+    let head: std.bytes.Bytes = match test_req_head_bytes(req) {
+        .Ok(buf) => move buf,
+        .Err(err) => return test_res_error(400, [], false, true, .InvalidRequest(move err)),
+    }
+    let body: [u8] = req.body.view_of()
+    let wait_continue: bool = body.len() > 0 && test_req_expects_continue(req)
+    drive_test_conn(router, config, head.view_of(), body, req.method is Method.Head, wait_continue)
+}
+
+priv fn route_conflict_res(err: RouteConflict) -> TestRes {
+    let msg: str = std.text.show(err)
+    let body: Vec<u8> = copy_slice_to_vec(msg)
+    test_res_error(500, move body, false, true, .RouteConflict(move msg))
+}
+
+priv fn compile_app_or_res() -> Result<Router, TestRes> needs { App } {
+    try {
+        .Ok(compile_app()?)
+    } catch {
+        err => .Err(route_conflict_res(err)),
+    }
+}
+
+priv fn compile_stream_or_res() -> Result<Router, TestRes> needs { StreamApp } {
+    try {
+        .Ok(compile_stream_app()?)
+    } catch {
+        err => .Err(route_conflict_res(err)),
+    }
+}
+
+/// Dispatches `req` through the full in-memory HTTP/1.1 [[Conn]] pipeline against the provided
+/// [[App]], using `config` for connection limits and framing (`config` defaults to `Config {}`).
+pub fn call_req(req: TestReq, config: Config = Config {}) -> TestRes needs { App } {
+    let router: Router = match compile_app_or_res() {
+        .Ok(r) => move r,
+        .Err(res) => return res,
+    }
+    provide { NoHeadGateOps, AppDispatchOps } {
+        dispatch_test_req(req, router, config)
+    }
+}
+
+/// Like [[call_req]], gating the parsed, matched request head through [[HeadGate]] before the
+/// body is delivered (supporting `Expect: 100-continue` and early rejection replies).
+pub fn call_gated(req: TestReq, config: Config) -> TestRes needs { App, HeadGate } {
+    let router: Router = match compile_app_or_res() {
+        .Ok(r) => move r,
+        .Err(res) => return res,
+    }
+    provide { LiveHeadGateOps, AppDispatchOps } {
+        dispatch_test_req(req, router, config)
+    }
+}
+
+/// Dispatches `req` through the full in-memory HTTP/1.1 [[Conn]] pipeline against the provided
+/// [[StreamApp]] (`check_head` and `handle`, including `100 Continue`, chunked replies, SSE
+/// headers, and `101` upgrade responses).
+pub fn call_stream(req: TestReq, config: Config) -> TestRes needs { StreamApp } {
+    let router: Router = match compile_stream_or_res() {
+        .Ok(r) => move r,
+        .Err(res) => return res,
+    }
+    provide { StreamDispatchOps } {
+        dispatch_test_req(req, router, config)
+    }
+}
+
+/// Feeds `raw_bytes` verbatim into an in-memory HTTP/1.1 [[Conn]] backed by the provided [[App]]
+/// and returns the first parsed response (for testing malformed requests, `OPTIONS *`, raw `%2F`,
+/// and framing edge cases).
+pub fn call_raw(raw_bytes: [u8], config: Config) -> TestRes needs { App } {
+    let router: Router = match compile_app_or_res() {
+        .Ok(r) => move r,
+        .Err(res) => return res,
+    }
+    let head_only: bool = raw_bytes.len() >= 5 && std.bytes.eq(raw_bytes[0..5], b"HEAD ")
+    provide { NoHeadGateOps, AppDispatchOps } {
+        drive_test_conn(router, config, raw_bytes, b"", head_only, false)
+    }
+}

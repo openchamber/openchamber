@@ -1,0 +1,53 @@
+namespace core
+
+priv fn proxy_item(c: Call, row: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core_record(c, row)? { return row }
+    let out = c.object()?
+    for key in ["id", "parentID", "projectID", "location", "subpath", "title", "agent", "model", "cost", "tokens", "outcome", "time", "metadata", "fork"] {
+        if !core_has(c, row, key)? { continue }
+        let value = c.get(row, key)?
+        if key == "metadata" { value = c.call(c.arg(2), c.undefined(), [value])? }
+        c.set(out, key, value)?
+    }
+    let revert = c.get(row, "revert")?
+    if core_record(c, revert)? {
+        let marker = c.object()?
+        for key in ["messageID", "partID"] {
+            let value = c.get(revert, key)?
+            if core.napi.js_type(c.env, value)? is .Text { c.set(marker, key, value)? }
+        }
+        if folder_keys(c, marker)?.len() > 0 { c.set(out, "revert", marker)? }
+    }
+    out
+}
+
+pub fn core_proxy_sessions(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let page = c.arg(0)
+    if core.napi.js_is_true(c.env, c.arg(1))? { return proxy_item(c, page)? }
+    let array = core.napi.js_is_array(c.env, page)?
+    let rows = if array { page } else { event_field(c, page, "data")? }
+    if !core.napi.js_is_array(c.env, rows)? { return page }
+    let items = Vec.new<u64>()
+    for row in folder_rows(c, rows)? { items.push(proxy_item(c, row)?) }
+    let data = core.napi.js_list(c.env, items)?
+    if array { return data }
+    let out = delta_copy(c, page)?
+    c.set(out, "data", data)?
+    out
+}
+
+pub fn core_proxy_archive(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.arg(0)
+    let archive = c.arg(1)
+    let id = event_field(c, row, "id")?
+    if core.napi.js_type(c.env, id)? != .Text || missing_value(c, archive)? || !core.napi.js_is_true(c.env, folder_object(c, "hasOwn", [archive, id])?)? { return row }
+    let stamp = c.get(archive, c.text(id)?)?
+    let time = c.get(row, "time")?
+    let next = if core.napi.js_type(c.env, time)? == .Object { delta_copy(c, time)? } else { c.object()? }
+    if core.napi.js_type(c.env, stamp)? is .Number { c.set(next, "archived", stamp)? }
+    else if core_has(c, next, "archived")? { input_drop(c, next, "archived")? }
+    else { return row }
+    let out = delta_copy(c, row)?
+    c.set(out, "time", next)?
+    out
+}

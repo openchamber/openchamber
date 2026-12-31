@@ -1,0 +1,253 @@
+namespace server
+
+// 1870 removes a stored provider account, 1871 renames it and 1872 renews its
+// sign-in. OpenCode owns the accounts, so removal and rename are its answers.
+// A key or token never appears in a reply here, not even in an error.
+priv fn provider_account_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    let short = http.BodyPlan.Worker { max_bytes: .Some(16384) }
+    b.add_with_plan(http.Method.Delete, "/api/credential/{id}", 1870, short)?
+    b.add_with_plan(http.Method.Patch, "/api/credential/{id}", 1871, short)?
+    b.add_with_plan(http.Method.Post, "/api/provider/accounts/{id}/renew", 1872, short)?
+}
+
+priv fn provider_account_route(id: u32) -> bool { id >= 1870 && id <= 1872 }
+
+priv const PROVIDER_ENTERPRISE: str = r#"{"error":"Not available in enterprise mode: this server keeps conversations with the model providers configured in OpenCode.","code":"enterprise_mode"}"#
+
+// The owner, their devices and a paired computer, as on the web server. A
+// paired computer signs in on this machine, never on one behind it.
+priv fn provider_account_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
+        return .Reply(problem(404, "Not found"))
+    }
+    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+        return .Reply(problem(400, "Ambiguous credentials"))
+    }
+    if valid { return .Proceed }
+    let .Some(peer) = hub(req, config) else { return .Reply(problem(401, "Authentication required")) }
+    peer.guard(std.text.from_utf8_slice(req.path()) ?? "", [config.root.clone()]) ?? return .Reply(transit())
+    .Proceed
+}
+
+priv struct Renewal { done: bool = false, reply: str = "", waiting: u64 = 0 }
+
+priv struct Renewals { active: Map<str, Renewal> = Map.new() }
+
+priv struct Exchanged { access: str, refresh: str, expires: u64, metadata: std.json.Value }
+
+priv enum ExchangeResult { Tokens(Exchanged), Refused, Failed }
+
+priv fn renewal_status(status: str, method: str = "") -> str {
+    let out = std.json.object()
+    out.push("status", .Str(status.clone()))
+    if !method.is_empty() { out.push("methodID", .Str(method.clone())) }
+    out.finish().encode()
+}
+
+priv fn stored_login(config: Access, id: str) -> Result<Option<std.json.Value>, ()> needs { http.Client } {
+    let reply = execute(config, "/api/credential", .None) ?? return .Err(())
+    if reply.status != 200 { return .Err(()) }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .Err(())
+    let rows = if doc.is_array() { doc.clone() } else { doc.get("data") ?? .Null }
+    if !rows.is_array() { return .Err(()) }
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        if field_text(row, "id") == id && field_text(row.get("value") ?? .Null, "type") == "oauth" { return .Ok(.Some(row)) }
+    }
+    .Ok(.None)
+}
+
+// Address and form for one sign-in method, or none for a method only OpenCode
+// can renew.
+priv fn exchange_form(value: std.json.Value) -> Option<(str, str)> {
+    let refresh = ""
+    std.url.encode_component(mut refresh, field_text(value, "refresh"))
+    let method = field_text(value, "methodID")
+    if method == "chatgpt-token-sharing" {
+        let client = field_text(value.get("metadata") ?? .Null, "clientID")
+        if client.is_empty() { return .None }
+        let encoded = ""
+        std.url.encode_component(mut encoded, client)
+        return .Some(("https://auth.openai.com/api/accounts/oauth/token",
+            "grant_type=refresh_token&client_id=$encoded&refresh_token=$refresh&resource=https%3A%2F%2Fapi.openai.com%2Fv1"))
+    }
+    if method != "chatgpt-browser" && method != "chatgpt-headless" { return .None }
+    .Some(("https://auth.openai.com/oauth/token",
+        "grant_type=refresh_token&refresh_token=$refresh&client_id=app_EMoamEEZ73f0CkXaXp7hrann"))
+}
+
+priv fn login_account(token: str) -> str {
+    let claims = quota_claims(token)
+    let id = field_text(claims, "chatgpt_account_id")
+    if id.is_empty() { id = field_text(claims.get("https://api.openai.com/auth") ?? .Null, "chatgpt_account_id") }
+    if id.is_empty() { id = field_text((claims.get("organizations") ?? .Null).at(0) ?? .Null, "id") }
+    id
+}
+
+priv fn exchanged(value: std.json.Value, answer: std.json.Value, now: u64) -> Option<Exchanged> {
+    let access = field_text(answer, "access_token")
+    let refresh = field_text(answer, "refresh_token")
+    if access.is_empty() || refresh.is_empty() { return .None }
+    let life = 3600.0
+    if answer.get_view("expires_in") is .Some(raw) {
+        life = raw.as_f64() ?? return .None
+        if !(life > 0.0 && life < 1000000000000.0) { return .None }
+    }
+    let metadata = value.get("metadata") ?? std.json.object().finish()
+    if field_text(value, "methodID") == "chatgpt-token-sharing" {
+        if (answer.get("scope") ?? .Null).is_str() {
+            let scopes: Vec<std.json.Value> = []
+            for item in field_text(answer, "scope").split(" ") { if !item.is_empty() { scopes.push(.Str(item.clone())) } }
+            metadata = fork_replace(metadata, "scopes", std.json.Value.List { items: scopes.items })
+        }
+    } else {
+        let id = login_account(field_text(answer, "id_token"))
+        if id.is_empty() { id = login_account(access) }
+        if !id.is_empty() { metadata = fork_replace(metadata, "accountID", .Str(id)) }
+    }
+    .Some(Exchanged { access, refresh, expires: now + (life * 1000.0).to_u64(), metadata })
+}
+
+priv fn exchange_login(value: std.json.Value, url: str, form: str, send: http.ClientRequest -> Option<http.ClientResponse>)
+    -> ExchangeResult needs { std.sys.Clock } {
+    let req = http.ClientRequest.post(url).with_bytes_body(std.bytes.of_str(form))
+    for (name, text) in [("content-type", "application/x-www-form-urlencoded"), ("user-agent", "OpenChamber"),
+        ("accept", "application/json"), ("accept-encoding", "identity")] {
+        req = req.with_header(name, text) ?? return .Failed
+    }
+    let reply = send(req.with_max_response_bytes(65536).with_timeout(http.ClientTimeout {
+        total_ms: 30000, connect_ms: 30000, headers_ms: 30000
+    })) ?? return .Failed
+    if reply.status >= 400 && reply.status < 500 && reply.status != 408 && reply.status != 429 { return .Refused }
+    if reply.status < 200 || reply.status >= 300 { return .Failed }
+    let answer = std.json.Value.parse_bytes(reply.body) ?? return .Failed
+    .Tokens(exchanged(value, answer, limit_clock()) ?? return .Failed)
+}
+
+priv fn renewed_reply(id: str, value: std.json.Value) -> str {
+    let out = std.json.object()
+    out.push("status", .Str("renewed"))
+    out.push("credentialID", .Str(id.clone()))
+    out.push("expires", value.get("expires") ?? .Null)
+    out.push("methodID", value.get("methodID") ?? .Null)
+    out.finish().encode()
+}
+
+priv fn renew_account(config: Access, id: str, send: http.ClientRequest -> Option<http.ClientResponse>) -> Option<str> needs { http.Client, std.sys.Clock } {
+    let .Ok(found) = stored_login(config, id) else { return .None }
+    let .Some(before) = found else { return .Some(renewal_status("not_found")) }
+    let value = before.get("value") ?? .Null
+    let method = field_text(value, "methodID")
+    let .Some((url, form)) = exchange_form(value) else { return .Some(renewal_status("unsupported", method)) }
+    if field_text(value, "refresh").trim().is_empty() { return .Some(renewal_status("needs_signin", method)) }
+    let failed = renewal_status("failed", method)
+    let tokens = match exchange_login(value, url, form, send) {
+        .Tokens(next) => next.clone(),
+        .Refused => return .Some(renewal_status("needs_signin", method)),
+        .Failed => return .Some(failed),
+    }
+    let .Ok(again) = stored_login(config, id) else { return .Some(failed) }
+    let .Some(meanwhile) = again else { return .Some(renewal_status("not_found")) }
+    let current = meanwhile.get("value") ?? .Null
+    // OpenCode renewed it itself while the issuer was answering.
+    if (current.get("expires") ?? .Null) != (value.get("expires") ?? .Null) || field_text(current, "access") != field_text(value, "access") {
+        return .Some(renewed_reply(id, current))
+    }
+    let login = std.json.object()
+    login.push("type", .Str("oauth"))
+    login.push("methodID", .Str(method.clone()))
+    login.push("access", .Str(tokens.access.clone()))
+    login.push("refresh", .Str(tokens.refresh.clone()))
+    login.push("expires", std.json.Value.from_u64(tokens.expires))
+    login.push("metadata", tokens.metadata.clone())
+    let body = std.json.object()
+    body.push("integrationID", before.get("integrationID") ?? .Null)
+    body.push("label", meanwhile.get("label") ?? .Null)
+    body.push("value", login.finish())
+    body.push("activate", .Bool((meanwhile.get("active") ?? .Null) == .Bool(true)))
+    let made = execute(config, "/api/credential", .Some(body.finish().encode())) ?? return .Some(failed)
+    if !made.is_ok() { return .Some(failed) }
+    let doc = std.json.Value.parse_bytes(made.body) ?? return .Some(failed)
+    let created = if doc.get_view("data").is_some() { doc.get("data") ?? .Null } else { doc }
+    let fresh = field_text(created, "id")
+    if fresh.is_empty() { return .Some(failed) }
+    let old = signed_request(config, "/api/credential/$id", .None, true) ?? return .Some(failed)
+    let removed = opencode_execute(old) ?? return .Some(failed)
+    if !removed.is_ok() { return .Some(failed) }
+    .Some(renewed_reply(fresh, created.get("value") ?? .Null))
+}
+
+// Two windows that renew one account share one exchange. A second one would
+// spend a refresh token the first has already replaced.
+priv fn renew_shared(config: Access, id: str, renewals: std.sync.Mutex<Renewals>, send: http.ClientRequest -> Option<http.ClientResponse>)
+    -> Option<str> needs { http.Client, std.sys.Clock } {
+    let first = renewals.with { mut state =>
+        if state.active.lookup(id) is .Some(slot) {
+            state.active.insert(id.clone(), Renewal { waiting: slot.waiting + 1, ..slot })
+            return false
+        }
+        state.active.insert(id.clone(), Renewal {})
+        true
+    }
+    if first {
+        let reply = renew_account(config, id, send)
+        let told = reply.clone() ?? ""
+        renewals.with { mut state =>
+            let slot = state.active.lookup(id) ?? Renewal {}
+            if slot.waiting == 0 { let _ = state.active.remove(id) }
+            else { state.active.insert(id.clone(), Renewal { done: true, reply: told.clone(), waiting: slot.waiting }) }
+        }
+        return reply
+    }
+    loop {
+        let ended: Option<str> = renewals.with { mut state =>
+            let slot = state.active.lookup(id) ?? return .Some("")
+            if !slot.done { return .None }
+            if slot.waiting <= 1 { let _ = state.active.remove(id) }
+            else { state.active.insert(id.clone(), Renewal { waiting: slot.waiting - 1, ..slot.clone() }) }
+            .Some(slot.reply.clone())
+        }
+        if ended is .Some(reply) { return if reply.is_empty() { .None } else { .Some(reply.clone()) } }
+        std.sys.Clock.sleep(NATIVE_WAIT)
+    }
+}
+
+// OpenCode answers on this machine, the issuer on the internet, so its request gets its own client.
+priv fn renewal_send(ask: http.ClientRequest) -> Option<http.ClientResponse>
+    needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}) } { .Some(http.Client.execute(ask) ?? return .None) }
+}
+
+priv fn provider_account_request(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, renewals: std.sync.Mutex<Renewals>) -> http.Outcome
+    needs { http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+    if !valid_profile(config) { return .Reply(problem(503, "Private profile unavailable")) }
+    if config.upstream == 0 { return .Reply(problem(503, "OpenCode unavailable")) }
+    if !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }
+    let id = ""
+    std.enc.push_percent_decode(mut id, req.param(0) ?? "") ?? return .Reply(problem(400, "Invalid credential"))
+    if meta.route_id == 1872 {
+        let .Some(env) = config.policy else { return .Reply(problem(503, "Policy unavailable")) }
+        if env.policy().enterpriseMode { return .Reply(json(403, PROVIDER_ENTERPRISE.clone())) }
+        id = id.trim()
+        if id.is_empty() { return .Reply(problem(400, "Credential ID is required")) }
+        let result = renew_shared(config, id, renewals) { ask => renewal_send(ask) }
+        let reply = result ?? return .Reply(problem(500, "Failed to renew provider account"))
+        return .Reply(json(200, reply))
+    }
+    if !safe_id(id) { return .Reply(problem(400, "Invalid credential")) }
+    let body: Option<str> = .None
+    if meta.route_id == 1871 {
+        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return .Reply(problem(415, "Expected application/json"))
+        }
+        let doc = std.json.Value.parse_bytes(req.body_bytes()) ?? return .Reply(problem(400, "Invalid JSON"))
+        body = .Some(doc.encode())
+    }
+    let ask = signed_request(config, "/api/credential/$id", body, meta.route_id == 1870, meta.route_id == 1871)
+        ?? return .Reply(problem(503, "OpenCode unavailable"))
+    let reply = opencode_execute(ask) ?? return .Reply(problem(502, "OpenCode unavailable"))
+    if reply.status == 204 { return .Reply(http.Response.status(204)) }
+    upstream_response(move reply)
+}

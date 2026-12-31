@@ -1,0 +1,201 @@
+namespace core
+
+pub fn core_skill_catalog_sources(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let sources = c.cfg_rows(plugin_call(c, "getCuratedSkillsSources", [])?)?
+    let custom = plugin_call(c, "sanitizeSkillCatalogs", [c.get(c.arg(1), "skillCatalogs")?])?
+    if c.ct(custom)? {
+        for entry in c.cfg_rows(custom)? {
+            let source = c.get(entry, "source")?
+            sources.push(c.co(["id", "label", "description", "source", "defaultSubpath", "gitIdentityId"],
+                [c.get(entry, "id")?, c.get(entry, "label")?, source, source, c.get(entry, "subpath")?, c.get(entry, "gitIdentityId")?])?)
+        }
+    }
+    core.napi.js_list(c.env, sources)?
+}
+
+priv fn skill_repo(c: Call, entry: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parsed = plugin_call(c, "parseSkillRepoSource", [c.get(entry, "source")?])?
+    if !c.ct(c.get(parsed, "ok")?)? || !c.cis(c.get(parsed, "host")?, "github.com")? { return c.undefined() }
+    c.get(parsed, "normalizedRepo")?
+}
+
+pub fn core_skill_catalog_repos(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let repos = Vec.new<u64>()
+    for entry in c.cfg_rows(c.arg(1))? {
+        let repo = skill_repo(c, entry)?
+        if c.cgiven(repo)? { repos.push(repo) }
+    }
+    core.napi.js_list(c.env, repos)?
+}
+
+pub fn core_skill_catalog_view(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let views = Vec.new<u64>()
+    for entry in c.cfg_rows(c.arg(1))? {
+        let view = c.ccopy(entry)?
+        c.cdelete(view, "gitIdentityId")?
+        c.cdelete(view, "excludedSkills")?
+        let repo = skill_repo(c, entry)?
+        let meta = if c.cgiven(repo)? { c.get(c.arg(2), c.cs(repo)?)? } else { c.undefined() }
+        let stars = c.cfg_opt(meta, "stars")?
+        let updated = c.cfg_opt(meta, "repoUpdatedAt")?
+        c.set(view, "stars", if core.napi.js_type(c.env, stars)? is .Number { stars } else { c.null() })?
+        c.set(view, "repoUpdatedAt", if core.napi.js_type(c.env, updated)? is .Text { updated } else { c.null() })?
+        views.push(view)
+    }
+    core.napi.js_list(c.env, views)?
+}
+
+pub fn core_skill_catalog_items(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let source = c.arg(1)
+    let context = c.arg(2)
+    let found = c.arg(3)
+    let hidden = c.get(source, "excludedSkills")?
+    let excluded = core.napi.js_new(c.env, c.cg("Set")?, [if c.ct(hidden)? { hidden } else { c.null() }])?
+    if !c.ct(found)? { return core.napi.js_list(c.env, [])? }
+    if !core.napi.js_is_array(c.env, found)? {
+        core.napi.js_raise(c.env, "TypeError", "Catalog scan items must be an array")?
+    }
+    let id = c.get(source, "id")?
+    let rows = Vec.new<u64>()
+    for item in c.cfg_rows(found)? {
+        if c.cs_nil(item)? { core.napi.js_raise(c.env, "TypeError", "Cannot read catalog skill")? }
+        let name = c.get(item, "skillName")?
+        if c.ct(c.method(excluded, "has", [name])?)? { continue }
+        let folder = c.get(item, "skillDir")?
+        let known = core.napi.js_type(c.env, name)? is .Text && c.ct(name)? && core.napi.js_type(c.env, folder)? is .Text
+        let installed = if known {
+            plugin_call(c, "catalogInstallation", [c.method(c.get(context, "provenance")?, "get", [name])?, name, id, folder,
+                c.get(context, "directory")?, c.method(c.get(context, "installed")?, "has", [name])?, c.get(context, "parsed")?])?
+        } else { c.cfg_one("isInstalled", c.boolean(false))? }
+        let row = c.cfg_merge(c.cfg_one("sourceId", id)?, item)?
+        c.set(row, "gitIdentityId", c.get(source, "gitIdentityId")?)?
+        c.set(row, "installed", installed)?
+        rows.push(row)
+    }
+    core.napi.js_list(c.env, rows)?
+}
+
+priv fn skill_identity(c: Call, identity: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.co(["ok", "identity"], [c.boolean(true), identity])?
+}
+
+priv fn skill_unavailable(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = c.co(["kind", "message"], [c.string("authRequired")?, c.string("Selected Git identity is unavailable")?])?
+    c.co(["ok", "error"], [c.boolean(false), error])?
+}
+
+priv fn skill_is_text(c: Call, value: u64, key: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_type(c.env, c.cfg_opt(value, key)?)? is .Text
+}
+
+// A selected identity that cannot be used is refused. Falling back to the
+// system Git login would send another person's credentials.
+pub fn core_skill_identity(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.arg(1)
+    if !c.ct(id)? || c.cis(id, "global")? { return skill_identity(c, c.null())? }
+    let profile = plugin_call(c, "getProfile", [id])?
+    if !c.ct(profile)? { return skill_unavailable(c)? }
+    let transport = c.get(profile, "transport")?
+    if c.cs_nil(transport)? || c.cis(transport, "system")? { return skill_identity(c, c.null())? }
+    if c.cis(transport, "anonymous")? {
+        return skill_identity(c, c.co(["anonymous", "transport"], [c.boolean(true), transport])?)?
+    }
+    let parsed = plugin_call(c, "parseSkillRepoSource", [c.arg(2)])?
+    if !c.ct(c.get(parsed, "ok")?)? { return skill_identity(c, c.null())? }
+    if c.cis(transport, "ssh")? {
+        let key = c.get(profile, "sshCredentialId")?
+        if c.cgiven(key)? && !(core.napi.js_type(c.env, key)? is .Text) { return skill_unavailable(c)? }
+        return skill_identity(c, c.co(["transport", "credentialId", "endpoint"], [transport, key, c.get(parsed, "cloneUrlSsh")?])?)?
+    }
+    let account = c.get(profile, "account")?
+    let usable = c.cis(transport, "account")? && skill_is_text(c, account, "provider")? && skill_is_text(c, account, "instance")?
+        && skill_is_text(c, account, "accountId")? && c.ct(c.get(c.arg(0), "resolveSourceControlAccount")?)?
+        && c.ct(c.get(c.arg(0), "createHttpsCredentialReference")?)?
+    if !usable { return skill_unavailable(c)? }
+    c.co(["account", "endpoint"], [account, c.get(parsed, "cloneUrlHttps")?])?
+}
+
+pub fn core_skill_account(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let selected = c.get(c.arg(1), "account")?
+    let account = c.arg(2)
+    if !c.ct(account)? { return skill_unavailable(c)? }
+    let id = c.get(account, "credentialId")?
+    let revision = c.get(account, "credentialRevision")?
+    if !core.napi.js_same(c.env, id, c.get(selected, "accountId")?)? || !c.cis(c.get(account, "status")?, "valid")?
+        || !c.ct(c.method(c.cg("Number")?, "isSafeInteger", [revision])?)? || core.napi.js_f64(c.env, revision)? < 1.0 {
+        return skill_unavailable(c)?
+    }
+    let input = c.co(["provider", "instance", "credentialId", "credentialRevision", "providerUserId"],
+        [c.get(selected, "provider")?, c.get(selected, "instance")?, id, revision, c.get(account, "providerUserId")?])?
+    let reference = try plugin_call(c, "createHttpsCredentialReference", [input])
+    match reference {
+        .Ok(key) => skill_identity(c, c.co(["transport", "credentialId", "endpoint"], [c.string("https")?, key, c.get(c.arg(1), "endpoint")?])?)?,
+        .Err(_) => {
+            let _ = core.napi.js_catch(c.env)
+            skill_unavailable(c)?
+        }
+    }
+}
+
+// Undefined deletes every copy, null means the request named an invalid one.
+pub fn core_skill_location(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let query = c.arg(1)
+    let raw = c.get(query, "installationId")?
+    let scope = plugin_call(c, "asNonEmptyString", [c.get(query, "scope")?])?
+    let source = plugin_call(c, "asNonEmptyString", [c.get(query, "source")?])?
+    if !c.ct(scope)? && !c.ct(source)? && !c.cgiven(raw)? { return c.undefined() }
+    let id = plugin_call(c, "asNonEmptyString", [raw])?
+    let scoped = c.cis(scope, "user")? || c.cis(scope, "project")?
+    let known = c.cis(source, "opencode")? || c.cis(source, "claude")? || c.cis(source, "agents")?
+    if !scoped || !known || (c.cgiven(raw)? && !c.ct(id)?) { return c.null() }
+    c.co(["scope", "source", "installationId"], [scope, source, if c.ct(id)? { id } else { c.undefined() }])?
+}
+
+pub fn core_skill_refusal(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let action = c.text(c.arg(1))?
+    let error = c.arg(3)
+    let kind = c.cfg_opt(error, "kind")?
+    let status: u64 = if action == "source" { 500 } else { 400 }
+    if action == "install" && c.cis(kind, "conflicts")? { status = 409 }
+    if c.cis(kind, "authRequired")? {
+        status = 401
+        error = c.ccopy(error)?
+        c.set(error, "identities", plugin_call(c, "identities", [])?)?
+    }
+    plugin_reply(c, c.arg(2), status, c.co(["ok", "error"], [c.boolean(false), error])?)?
+}
+
+pub fn core_skill_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let action = c.text(c.arg(0))?
+    let res = c.arg(1)
+    let error = c.arg(2)
+    if action.ends_with("File") && !c.cs_nil(error)? {
+        let code = c.get(error, "code")?
+        if c.cis(code, "EACCES")? || c.cis(code, "EPERM")? { return plugin_refuse(c, res, 403, "Access to file denied", "")? }
+    }
+    let (label, fallback) = match action {
+        "list" => ("Failed to list skills", "Failed to list skills"),
+        "switch" => ("Failed to switch skill", "Failed to switch skill"),
+        "catalog" => ("Failed to load skills catalog", "Failed to load catalog"),
+        "source" => ("Failed to load catalog source", "Failed to load catalog source"),
+        "scan" => ("Failed to scan skills repository", "Failed to scan repository"),
+        "install" => ("Failed to install skills", "Failed to install skills"),
+        "detail" => ("Failed to get skill sources", "Failed to get skill configuration metadata"),
+        "readFile" => ("Failed to read skill file", "Failed to read skill file"),
+        "create" => ("Failed to create skill", "Failed to create skill"),
+        "update" => ("[Server] Failed to update skill", "Failed to update skill"),
+        "writeFile" => ("Failed to write skill file", "Failed to write skill file"),
+        "deleteFile" => ("Failed to delete skill file", "Failed to delete skill file"),
+        _ => ("Failed to delete skill", "Failed to delete skill"),
+    }
+    let _ = c.method(c.cg("console")?, "error", [c.string("$label:")?, error])?
+    if action == "list" || action == "detail" || action == "readFile" { return plugin_refuse(c, res, 500, fallback, "")? }
+    if c.cs_nil(error)? { core.napi.js_raise(c.env, "TypeError", "Cannot read skill error message")? }
+    let message = c.get(error, "message")?
+    if !c.ct(message)? { message = c.string(fallback)? }
+    if action == "catalog" || action == "source" || action == "scan" || action == "install" {
+        let detail = c.co(["kind", "message"], [c.string("unknown")?, message])?
+        return plugin_reply(c, res, 500, c.co(["ok", "error"], [c.boolean(false), detail])?)?
+    }
+    plugin_reply(c, res, 500, c.cfg_one("error", message)?)?
+}

@@ -1,0 +1,84 @@
+namespace core
+
+pub fn isolated_setup_output(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let lines = c.method(c.arg(0), "split", [c.string("\n")?])?
+    let count = core.napi.js_len(c.env, lines)?.to_u64()
+    let kept: Vec<u64> = []
+    for i in 0..count {
+        if kept.len() == 200 { break }
+        let line = core.napi.js_at(c.env, lines, (count - i - 1).to_u32())?
+        let parts = c.method(line, "split", [c.string("\r")?])?
+        let n = core.napi.js_len(c.env, parts)?.to_u64()
+        let value = c.string("")?
+        for j in 0..n {
+            let part = core.napi.js_at(c.env, parts, (n - j - 1).to_u32())?
+            if core.napi.js_truthy(c.env, part)? {
+                value = c.method(part, "replace", [c.arg(1), c.string("")?])?
+                break
+            }
+        }
+        if !kept.is_empty() || core.napi.js_truthy(c.env, c.method(value, "trim", [])?)? {
+            kept.push(value)
+        }
+    }
+    let ordered = c.method(core.napi.js_list(c.env, kept)?, "reverse", [])?
+    let output = c.method(ordered, "join", [c.string("\n")?])?
+    c.method(output, "slice", [c.number(-32768.0)?])?
+}
+
+pub fn isolated_setup_args(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let command = c.arg(0)
+    let folder = c.arg(1)
+    for name in ["ROOT_PROJECT_PATH", "ROOT_WORKTREE_PATH"] {
+        let pattern = r"\$\{?"
+        pattern.push(name)
+        pattern.push(r"\}?")
+        let regex = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string(pattern)?, c.string("g")?])?
+        command = c.method(command, "replace", [regex, folder])?
+    }
+    core.napi.js_list(c.env, [c.arg(2), c.string("-k")?, c.string("10")?, c.string("3600")?, c.arg(3),
+        c.string("-c")?, c.arg(4), c.string("openchamber-setup")?, folder, command])?
+}
+
+pub fn isolated_setup_view(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let live = core.napi.js_truthy(c.env, c.arg(0))?
+    let setup = if live { c.arg(0) } else { c.arg(1) }
+    if !core.napi.js_truthy(c.env, setup)? { return c.null() }
+    let state = if live { "running" } else if core.napi.js_is(c.env, c.get(setup, "state")?, "running")? {
+        "interrupted"
+    } else if core.napi.js_is(c.env, c.get(setup, "state")?, "done")? { "done" } else { "failed" }
+    let view_data = c.object()?
+    c.set(view_data, "state", c.string(state)?)?
+    if live || state == "failed" { c.set(view_data, "index", c.get(setup, "index")?)? }
+    c.set(view_data, "total", c.get(setup, "total")?)?
+    if live || state == "failed" { c.set(view_data, "command", c.get(setup, "command")?)? }
+    if state == "failed" {
+        for key in ["exitCode", "timedOut", "startedAt", "finishedAt"] {
+            let value = c.get(setup, key)?
+            c.set(view_data, key, if key == "startedAt" && core.napi.js_type(c.env, value)? == .Undefined { c.null() } else { value })?
+        }
+    }
+    view_data
+}
+
+pub fn isolated_title(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let previous = c.arg(0)
+    let title = c.arg(1)
+    let by = c.arg(2)
+    let existing = core.napi.js_truthy(c.env, previous)?
+    let present = core.napi.js_truthy(c.env, title)?
+    let blocked = core.napi.js_is(c.env, by, "agent")? &&
+        (!present || (existing && core.napi.js_is(c.env, c.get(previous, "by")?, "user")?))
+    let task = if blocked { previous } else if present { c.object()? } else { c.null() }
+    if !blocked && present {
+        c.set(task, "title", title)?
+        c.set(task, "by", by)?
+    }
+    let changed = !blocked && (!existing || !core.napi.js_same(c.env, c.get(previous, "title")?, title)? ||
+        !core.napi.js_same(c.env, c.get(previous, "by")?, by)?)
+    let result = c.object()?
+    c.set(result, "applied", c.boolean(!blocked))?
+    c.set(result, "taskTitle", task)?
+    c.set(result, "write", c.boolean(changed))?
+    result
+}

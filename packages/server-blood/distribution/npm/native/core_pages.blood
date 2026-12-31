@@ -1,0 +1,107 @@
+namespace core
+
+pub fn core_plan_page(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let req = c.arg(0)
+    let query = c.get(c.arg(1), "searchParams")?
+    let merge = core.napi.js_is_true(c.env, c.arg(2))? &&
+        !event_text(c, c.method(query, "get", [c.string("cursor")?])?)? &&
+        !event_text(c, c.method(query, "get", [c.string("directory")?])?)? &&
+        !core.napi.js_truthy(c.env, c.method(req, "get", [c.string("x-opencode-directory")?])?)? &&
+        !core.napi.js_truthy(c.env, c.call(c.arg(4), c.undefined(), [req])?)?
+    let limit = c.arg(5)
+    let host = limit
+    let machine = c.undefined()
+    if merge {
+        let header = c.method(req, "get", [c.string("x-openchamber-machine-head")?])?
+        machine = c.get(c.method(c.arg(6), "safeParse", [header])?, "data")?
+        host = if missing_value(c, machine)? { c.call(c.arg(3), c.undefined(), [limit])? } else { c.number(1.0)? }
+    }
+    let path = c.arg(7)
+    if !core.napi.js_same(c.env, limit, host)? {
+        let _ = c.method(query, "set", [c.string("limit")?, host])?
+        path = c.method(c.get(c.arg(1), "pathname")?, "concat", [c.get(c.arg(1), "search")?])?
+    }
+    let out = c.object()?
+    c.set(out, "merge", c.boolean(merge))?
+    c.set(out, "limit", limit)?
+    c.set(out, "machineId", machine)?
+    c.set(out, "path", path)?
+    out
+}
+
+pub fn core_page_roots(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let roots = Vec.new<u64>()
+    for row in folder_rows(c, c.arg(0))? {
+        let parent = c.call(c.arg(1), c.undefined(), [row])?
+        let archived = event_field(c, event_field(c, row, "time")?, "archived")?
+        if !event_text(c, parent)? || stream_number(c, archived, 0.0)? > 0.0 { roots.push(row) }
+    }
+    core.napi.js_list(c.env, roots)?
+}
+
+pub fn core_turn_start(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let page = c.arg(1)
+    let data = c.get(page, "data")?
+    for item in folder_rows(c, data)? {
+        let kind = event_field(c, item, "type")?
+        let created = event_field(c, event_field(c, item, "time")?, "created")?
+        if core.napi.js_type(c.env, kind)? != .Text || !core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [created])?)? { continue }
+        match c.text(kind)? {
+            "idle" => return c.boolean(false),
+            "agent-switched" | "model-switched" | "location-switched" => {},
+            _ => { c.set(state, "start", created)? },
+        }
+    }
+    let cursor = event_field(c, c.get(page, "cursor")?, "next")?
+    if activity_size(c, data)? < 50 || !event_text(c, cursor)? { return c.boolean(false) }
+    c.set(state, "cursor", cursor)?
+    c.boolean(true)
+}
+
+pub fn core_machine_mcp(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let item = c.arg(0)
+    let out = draft_pick(c, item, ["name", "type", "scope", "disabled", "protocol", "timeout", "codemode", "pool"])?
+    let oauth = c.get(item, "oauth")?
+    c.set(out, "oauth", if core.napi.js_same(c.env, oauth, c.boolean(false))? { oauth } else { c.undefined() })?
+    out
+}
+
+priv fn mcp_refuse(c: Call, text: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_throw(c.env, core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string(text)?])?)?
+    c.undefined()
+}
+
+pub fn core_update_mcp(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let existing = c.arg(0)
+    let input = c.arg(1)
+    let kind = c.get(input, "type")?
+    if core.napi.js_truthy(c.env, kind)? && !core.napi.js_same(c.env, kind, c.get(existing, "type")?)? {
+        return mcp_refuse(c, "Create a new MCP server to change its type.")?
+    }
+    let out = delta_copy(c, input)?
+    let reflect = core.napi.js_global(c.env, "Reflect")?
+    for key in ["command", "url", "environment", "headers", "oauth", "cwd", "type"] {
+        let _ = c.method(reflect, "deleteProperty", [out, c.string(key)?])?
+    }
+    let command = c.get(input, "command")?
+    if activity_size(c, command)? > 0 { c.set(out, "command", command)? }
+    for key in ["url", "cwd"] {
+        let value = c.get(input, key)?
+        if event_text(c, value)? { c.set(out, key, value)? }
+    }
+    for key in ["environment", "headers", "oauth"] {
+        let value = c.get(input, key)?
+        if !core_record(c, value)? || (key == "oauth" && folder_keys(c, value)?.is_empty()) { continue }
+        let merged = folder_object(c, "assign", [c.object()?, c.get(existing, key)?, value])?
+        c.set(out, key, merged)?
+    }
+    for key in ["url", "command", "cwd", "oauth"] {
+        if !core.napi.js_truthy(c.env, c.get(out, key)?)? { continue }
+        if core.napi.js_truthy(c.env, event_field(c, c.get(existing, "oauth")?, "client_secret")?)? ||
+            core.napi.js_truthy(c.env, c.get(existing, "headers")?)? || core.napi.js_truthy(c.env, c.get(existing, "environment")?)? {
+            return mcp_refuse(c, "Create a new MCP server to change its destination without reusing stored credentials.")?
+        }
+    }
+    out
+}

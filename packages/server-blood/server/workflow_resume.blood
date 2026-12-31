@@ -1,0 +1,253 @@
+namespace server
+
+// Resume only locally admitted runs. A terminal run retains its pending
+// marker until Core confirms the exact synthetic message in this session.
+priv fn workflow_pass(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { DesktopChannel,PushDisk,ocsatellite.Native,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,AutomationVM } {
+    if !managed_tool_host(config) || !automation_owner(config) || !valid_profile(config) { return }
+    let path = "${config.profile.path}/workflow-runs-native"
+    if !(std.sys.Fs.exists(path) ?? return) || private_directory(path).path == "" { return }
+    let entries = std.sys.Fs.list(path) ?? return
+    let current = config.clone()
+    let (port,auth) = pages.with_mutex { mut p => (p.opencode.port,p.opencode.auth.clone()) }
+    current.upstream = port
+    current.upstream_auth = auth
+    provide { TimerGate(current,pages) } {
+        for entry in entries {
+            if !entry.name.ends_with(".pending") { continue }
+            let id = entry.name[0..entry.name.len()-8].clone()
+            if workflow_file_id(id) { workflow_resume(current,pages,id) }
+        }
+    }
+}
+
+// A 2xx admits input to Core's inbox. A restart can still lose the wakeup.
+// Only quiet reports are complete at admission, since they wait for a user turn.
+@derive(Copy)
+priv enum WorkflowHandoff { Send, Steer, Ack, Wait }
+
+priv fn workflow_handoff(seen:LocalSeen,resume:bool) -> WorkflowHandoff {
+    match seen {
+        .Absent => .Send,
+        .Found => .Ack,
+        .Inbox => if resume { .Steer } else { .Ack },
+        .Unknown => .Wait,
+    }
+}
+
+priv fn local_inbox_matches(item:std.json.Value,parent:str,body:std.json.Value) -> bool {
+    let payload = queue_value(item,"payload")
+    field_text(item,"sessionID") == parent && field_text(item,"id") == field_text(body,"id") &&
+        field_text(item,"type") == "synthetic" &&
+        field_text(payload,"text") == field_text(body,"text") &&
+        field_text(payload,"description") == field_text(body,"description") &&
+        queue_value(payload,"metadata") == queue_value(body,"metadata")
+}
+
+// Core rings the session only on a queue -> steer transition. A second
+// steer on an already steered item conflicts. If the process stopped between
+// PATCHes, finish the transition on that same ID.
+priv fn workflow_wake_modes(delivery:str) -> Vec<str> {
+    match delivery {
+        "steer" => ["queue","steer"],
+        "queue" => ["steer"],
+        _ => [],
+    }
+}
+
+priv fn workflow_steer(config:Access,parent:str,body:std.json.Value) -> bool
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    let owner = queue_target(config,parent) ?? return false
+    if !queue_value(owner,"revert").is_null() { return false }
+    let items = queue_read(config,"/api/session/$parent/inbox") ?? return false
+    if !items.is_array() { return false }
+    let message = field_text(body,"id")
+    let delivery = for i in 0..items.len() {
+        let item = items.at_view(i) ?? return false
+        if local_inbox_matches(item,parent,body) { break field_text(item,"delivery") }
+    } else { return false }
+    let modes = workflow_wake_modes(delivery)
+    if modes.is_empty() { return false }
+    let active = queue_read(config,"/api/session/active") ?? return false
+    if !active.is_object() || active.get_view(parent).is_some() { return false }
+    for mode in modes {
+        if !workflow_current(config,parent) { return false }
+        let req = signed_request(config,"/api/session/$parent/inbox/$message",.Some("{\"delivery\":\"$mode\"}"),false,true) ?? return false
+        let reply = opencode_execute(req) ?? return false
+        if reply.status < 200 || reply.status >= 300 { return false }
+    }
+    if workflow_tree(config) {
+        let post = ocwait.Post { session:parent.clone(),message,token:"",json:body.encode(),local_reservation:false }
+        return local_wake_seen(config,post,body,true) is .Found
+    }
+    timer_history(config,parent,message,"synthetic",body)
+}
+
+priv fn workflow_resume(project:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,id:str)
+    needs { DesktopChannel,PushDisk,ocsatellite.Native,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,AutomationVM } {
+    let pinned = ocdirlock.pin(project.profile.path) ?? return
+    let held = ocdirlock.hold(move pinned,false) ?? return
+    defer held.close_quiet()
+    let runs = std.os.DirFd.open_dir("${project.profile.path}/workflow-runs-native") ?? return
+    defer runs.close_quiet()
+    let grant = result_raw(runs,"$id.pending") ?? return
+    let event = grant.starts_with("event:")
+    let config = project.clone()
+    if !event {
+        let saved = std.json.Value.parse(result_raw(runs,"$id.json") ?? return) ?? return
+        let path = field_text(saved,"directory")
+        if path != project.root {
+            config = workflow_checkout(project,field_text(saved,"owner"),path) ?? return
+        }
+    }
+    let input = squad_fields([("runId",.Str(id.clone()))])
+    let frame = ocflow.Frame {}
+    for _ in 0..20 {
+        let row = if event { event_continuation(config,id) ?? return } else { automation_run(config,id) ?? return }
+        let state = field_text(row,"state")
+        if state == "waiting" || state == "awaiting-approval" || (!event && grant != workflow_binding(config,row)) { return }
+        if queue_flag(row,"delivered") || (event && (state == "completed" || state == "failed" || state == "stopped")) {
+            ocdirlock.rename_at(runs,"$id.pending",runs,"$id.done") ?? return
+            runs.sync() ?? return
+            return
+        }
+        let parent = field_text(row,"owner")
+        let scope = workflow_scope(config,parent) ?? return
+        if event {
+            scope.trusted = true
+            scope.fresh = id.clone()
+            scope.message = ""
+        }
+        scope.caller = "host"
+        scope.saved_name = field_text(row,"saved")
+        scope.source = field_text(row,"script")
+        if !workflow_scope_current(config,scope) ||
+            (scope.saved_name != "" && workflow_script(config,scope.saved_name) != .Some(scope.source.clone())) { return }
+        if ocflow.apply(config.profile.path,scope,"reconnect",input).status != 200 { return }
+        if state != "running" && state != "stopping" {
+            if event { return }
+            let post = ocflow.apply(config.profile.path,scope,"report",input)
+            if post.status != 200 { return }
+            let body = std.json.Value.parse(post.body) ?? return
+            let message = field_text(body,"id")
+            if !safe_id(message) || !message.starts_with("msg_") || message != field_text(row,"message") { return }
+            let reserved = ocwait.Post { session:parent.clone(),message:message.clone(),json:post.body.clone(),token:id.clone(),local_reservation:true }
+            let resume = queue_flag(body,"resume")
+            let tree = workflow_tree(config)
+            let code:u64 = match workflow_handoff(local_wake_seen(config,reserved,body,tree),resume) {
+                .Ack => 200,
+                .Wait => return,
+                .Steer => {
+                    if !workflow_steer(config,parent,body) { return }
+                    200
+                },
+                .Send => {
+                    if !workflow_current(config,parent) { return }
+                    let reply = if tree { local_pull_request(config,reserved,"send") ?? return }
+                        else { execute(config,"/api/session/$parent/synthetic",.Some(move post.body)) ?? return }
+                    if reply.status < 200 || reply.status >= 300 { return }
+                    if resume && tree {
+                        reserved.local_reservation = false
+                        if !(local_wake_seen(config,reserved,body,true) is .Found) { return }
+                    } else if resume && !timer_history(config,parent,message,"synthetic",body) { return }
+                    reply.status.to_u64()
+                },
+            }
+            let ack = squad_fields([("runId",.Str(id.clone())),("id",.Str(message)),("status",std.json.Value.from_u64(code))])
+            if ocflow.apply(config.profile.path,scope,"ack",ack).status != 200 { return }
+            continue
+        }
+        let items = queue_value(row,"items")
+        let queued = false
+        let attached = false
+        let resolved = Map.new<str,str>()
+        let refused = Map.new<str,str>()
+        for i in 0..items.len() {
+            let item = items.at(i) ?? return
+            let node = field_text(item,"node")
+            let pinned_node = field_text(item,"nodeId")
+            let model = field_text(item,"model")
+            if field_text(item,"state") == "queued" && queue_value(item,"ticket").is_null() {
+                if node == "" {
+                    queued = true
+                    scope.approvals.push(ocplacement.Approval { model:model.clone(),target:"local" })
+                } else if (queue_value(item,"retryAt").as_u64() ?? 0) <= scope.now && state == "running" {
+                    let name = if pinned_node == "" { node.clone() } else { pinned_node.clone() }
+                    // Parallel calls share one fresh probe per destination and model on this tick.
+                    let lookup = "${name.len()}:$name$model"
+                    if !refused.contains(name) { refused.insert(name.clone(),workflow_refused(config,name)) }
+                    let reason = refused.get(name) ?? return
+                    if reason != "" {
+                        scope.refused.insert(field_text(item,"key"),reason)
+                        continue
+                    }
+                    if !resolved.contains(lookup) {
+                        let destination = if workflow_machine(config,name,model) is .Some(machine) {
+                            let selected = machine.id.clone()
+                            scope.approvals.push(ocplacement.Approval { model:model.clone(),target:selected.clone() })
+                            scope.machines.push(move machine)
+                            selected
+                        } else { "" }
+                        resolved.insert(lookup.clone(),move destination)
+                    }
+                    let selected = resolved.get(lookup) ?? return
+                    if selected != "" {
+                        if pinned_node != "" && selected != pinned_node { return }
+                        scope.destinations.insert(field_text(item,"key"),selected)
+                    }
+                }
+            }
+            if queue_value(item,"ticket").is_null() { continue }
+            let target = if node == "" { "local" } else { pinned_node.clone() }
+            if field_text(queue_value(item,"ticket"),"machine") != target { return }
+            scope.approvals.push(ocplacement.Approval { model:model.clone(),target })
+            let request = queue_value(queue_value(item,"ticket"),"request")
+            if field_text(request,"run") != id || field_text(request,"key") != field_text(item,"key") { return }
+            if field_text(item,"session") == "" && state == "running" {
+                if !workflow_start(config,scope,item,node == "" && event && workflow_missing(config,workflow_session(item)),pages) {
+                    if node != "" { continue }
+                    return
+                }
+                attached = true
+                break
+            }
+            if workflow_attach(config,scope,item,state == "stopping",pages) {
+                attached = true
+                break
+            }
+        }
+        if attached { frame = ocflow.Frame {}; continue }
+        if state == "stopping" { return }
+        if queued {
+            let models = squad_models(config,true)
+            if models.is_empty() { return }
+            for entry in scope.approvals {
+                if entry.model.contains("#") && models.contains(entry.model.split("#")[0]) { models.push(entry.model.clone()) }
+            }
+            scope.machines.push(ocflow.local_machine(move models))
+        }
+        let result = ocflow.complete(config.profile.path,scope,"tick",input,frame)
+        if result.vm != "" {
+            if frame.request != "" { return }
+            let response = automation_vm(result.vm) ?? return
+            frame = ocflow.Frame { request:move result.vm,response:move response }
+            continue
+        }
+        if result.status != 200 || result.event == "" { return }
+        local_page_events(pages,[result.event.clone()])
+        frame = ocflow.Frame {}
+        let output = std.json.Value.parse(result.body) ?? return
+        if field_text(output,"type") == "start" {
+            let next = if event { event_continuation(config,id) ?? return } else { automation_run(config,id) ?? return }
+            let saved = queue_value(next,"items")
+            let ticket = queue_value(output,"ticket")
+            for i in 0..saved.len() {
+                let item = saved.at(i) ?? return
+                if queue_value(item,"ticket") == ticket {
+                    if !workflow_start(config,scope,item,true,pages) { return }
+                    break
+                }
+            }
+        }
+    }
+}

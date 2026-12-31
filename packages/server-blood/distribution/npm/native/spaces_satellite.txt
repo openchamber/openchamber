@@ -1,0 +1,4 @@
+spaces.satelliteProjects spaces_satellite_projects call
+spaces.satelliteViews spaces_satellite_views call
+spaces.satellitePath spaces_satellite_path call
+spaces.satelliteFetches spaces_satellite_fetches call

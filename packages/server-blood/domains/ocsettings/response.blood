@@ -1,0 +1,290 @@
+namespace ocsettings
+
+priv fn string_value(data: Map<str, std.json.Value>, key: str) -> str {
+    let .Some(v) = data.get_view(key) else { return "" }
+    v.as_str() ?? ""
+}
+
+priv fn object(data: Map<str, std.json.Value>) -> std.json.Value {
+    let obj = std.json.object()
+    for k in data.keys_view() { obj.push(k, data.get(k) ?? .Null) }
+    obj.finish()
+}
+
+priv fn shorten(s: str, limit: u64) -> str {
+    let units: u64 = 0
+    let output = ""
+    for c in s.chars() {
+        units += if c > 65535 { 2 } else { 1 }
+        if units > limit { break }
+        std.text.push_char(mut output, c)
+    }
+    output
+}
+
+priv fn path_of(raw: str, options: Options) -> str {
+    let s = trim(raw)
+    if s.len() >= 2 && ((s.starts_with("\"") && s.ends_with("\"")) || (s.starts_with("'") && s.ends_with("'"))) {
+        s = trim(s[1..s.len() - 1])
+    }
+    if !options.home.is_empty() {
+        if s == "~" { return options.home.clone() }
+        if s.starts_with("~/") || s.starts_with("~\\") {
+            return std.path.normalize(std.path.join(options.home, s[2..s.len()].clone()))
+        }
+    }
+    s
+}
+
+priv fn unique_strings(list: std.json.Value, paths: bool, options: Options) -> Vec<str> {
+    let result: Vec<str> = []
+    let seen = Set.new<str>()
+    if list.is_array() {
+        for i in 0..list.len() {
+            let .Some(v) = list.at_view(i) else { continue }
+            let .Some(raw) = v.as_str() else { continue }
+            let s = if paths { path_of(raw, options) } else { raw }
+            if !s.is_empty() && seen.insert(s.clone()) { result.push(s) }
+        }
+    }
+    result
+}
+
+priv fn list_value(values: Vec<str>) -> std.json.Value {
+    let items = Vec.new<std.json.Value>()
+    for v in values { items.push(.Str(v.clone())) }
+    .List { items: items.items }
+}
+
+priv fn templates(input: std.json.Value, migrated: bool) -> std.json.Value {
+    let result = Map.new<str, std.json.Value>()
+    let seeded = true
+    for k in ["completion", "error", "question", "subtask", "workDone", "waitingOnYou"] {
+        let entry = field(input, k)
+        if !migrated && !entry.is_object() { continue }
+        let title = text(entry, "title")
+        let message = text(entry, "message")
+        if k == "completion" || k == "subtask" {
+            seeded = seeded && title == "{agent_name} is ready" && message == "{model_name} completed the task"
+        } else if k == "error" || k == "question" {
+            seeded = seeded && title == (if k == "error" { "Tool error" } else { "Input needed" }) && message == "{last_message}"
+        }
+        let item = std.json.object()
+        if migrated || field(entry, "title").is_str() { item.push("title", .Str(title)) }
+        if migrated || field(entry, "message").is_str() { item.push("message", .Str(message)) }
+        result.insert(k.clone(), item.finish())
+    }
+    if migrated && seeded {
+        let empty = std.json.object()
+        empty.push("title", .Str(""))
+        empty.push("message", .Str(""))
+        let pair = empty.finish()
+        for k in ["completion", "error", "question", "subtask"] { result.insert(k.clone(), pair.clone()) }
+    }
+    object(result)
+}
+
+priv fn project_scalar(mut out: Map<str, std.json.Value>, k: str, v: std.json.Value, options: Options) {
+    if record_key(k) {
+        if records(k, v) is .Some(clean) { out.insert(k.clone(), clean) }
+        return
+    }
+    if string_limit(k).is_some() {
+        out.insert(k.clone(), .Str(limited_text(k, v.as_str() ?? "")))
+        return
+    }
+    if switch_key(k) {
+        if v.is_bool() { out.insert(k.clone(), v.clone()) }
+        return
+    }
+    if strings(k) {
+        out.insert(k.clone(), list_value(unique_strings(v, k == "pinnedDirectories", options)))
+        return
+    }
+    if bounds(k) is .Some(range) {
+        if v.is_null() { out.insert(k.clone(), .Null); return }
+        let (low, high) = range
+        let n = std.num.clamp(v.as_f64() ?? 0.0, low.to_f64(), high.to_f64())
+        out.insert(k.clone(), std.json.Value.from_u64((n + 0.5).to_u64()))
+        return
+    }
+    if !choices(k).is_empty() {
+        let s = choice(k, v)
+        if k == "desktopWindowControlsPosition" && s == "auto" { s = "right" }
+        if k == "sttProvider" {
+            if s == "server" { s = "openai-compatible" }
+            if s == "wasm" || s == "browser" { s = "local" }
+        }
+        out.insert(k.clone(), .Str(s))
+        return
+    }
+    if trimmed_key(k) {
+        let s = trim(v.as_str() ?? "")
+        if !s.is_empty() || k == "agentMemoryDreamingModel" || k == "agentMemoryDreamingVariant" || k == "isolatedSpacesSshHost" {
+            out.insert(k.clone(), .Str(s))
+        }
+        return
+    }
+    match k {
+        "recentModels" => out.insert(k.clone(), models(v, 16)),
+        "favoriteModels" => out.insert(k.clone(), models(v, 64)),
+        "hiddenModels" => out.insert(k.clone(), models(v, 1024)),
+        "themeId" | "lightThemeId" | "darkThemeId" | "uiFont" | "monoFont" | "inputHistoryLimit" | "sessionWorkAutoDoneDays"
+        | "liveBrowserTabLimit" | "tunnelHttpsPort" | "sessionGoalMaxAutoTurns" | "sessionGoalAuditTimeoutSeconds"
+        | "sessionCostWarnThreshold" | "sessionCostCriticalThreshold" | "isolatedSpacesIdleStop" => out.insert(k.clone(), v.clone()),
+        "sessionGoalDefaultBudget" => {
+            let amount = v.as_f64() ?? 0.0
+            if amount < 1.0 { return }
+            if amount < 9007199254740991.0 { out.insert(k.clone(), std.json.Value.from_u64(amount.to_u64())) }
+            else { out.insert(k.clone(), v.clone()) }
+        },
+        "openCodeUpdateToastDismissedVersion" => out.insert(k.clone(), .Str(shorten(trim(v.as_str() ?? ""), 128))),
+        "fileEditorVimMappings" => out.insert(k.clone(), .Str(shorten(v.as_str() ?? "", 10000))),
+        "selectionApprovalText" => out.insert(k.clone(), .Str(shorten(v.as_str() ?? "", 1000))),
+        "terminalLoginShells" | "sidebarPageOrder" | "sidebarHiddenPages" | "sidebarHiddenSections" => {
+            let items: Vec<str> = []
+            let seen = Set.new<str>()
+            for value in unique_strings(v, false, options) {
+                let s = trim(value)
+                if s.is_empty() { continue }
+                if k == "terminalLoginShells" {
+                    s = std.text.ascii_lower_str(s)
+                    if !choices("terminalShell").split(" ").contains(s) { continue }
+                } else if !fits(s, if k == "sidebarHiddenSections" { 64 } else { 128 }) { continue }
+                if seen.insert(s.clone()) { items.push(s) }
+            }
+            out.insert(k.clone(), list_value(items))
+        },
+        "outboundProxyUrl" => {
+            if proxy_origin(v.as_str() ?? "") is .Some(origin) { out.insert(k.clone(), .Str(origin)) }
+        },
+        "managedLocalTunnelConfigPath" => {
+            let s = path_of(v.as_str() ?? "", options)
+            if s.is_empty() { out.insert(k.clone(), .Null) }
+            else {
+                if !ocdirlock.rooted(s) && !options.cwd.is_empty() { s = std.path.join(options.cwd, s) }
+                out.insert(k.clone(), .Str(std.path.normalize(s)))
+            }
+        },
+        "tunnelProvider" | "tunnelMode" => {
+            let s = std.text.ascii_lower_str(trim(v.as_str() ?? ""))
+            if k == "tunnelProvider" && s != "ngrok" && s != "tailscale" { s = "cloudflare" }
+            if k == "tunnelMode" && !"managed-remote managed-local serve funnel".split(" ").contains(s) { s = "quick" }
+            out.insert(k.clone(), .Str(s))
+        },
+        "permissionAutoAccept" => {
+            let sessions = field(v, "sessions")
+            let modes = Map.new<str, std.json.Value>()
+            for id in keys_of(sessions) {
+                let mode = field(sessions, id)
+                if !id.is_empty() && id != "__proto__" && (mode.is_bool() || choices("permissionDefaultMode").split(" ").contains(mode.as_str() ?? "")) {
+                    modes.insert(id.clone(), mode)
+                }
+            }
+            let item = std.json.object()
+            item.push("sessions", object(modes))
+            item.push("revision", std.json.Value.from_u64(version(v, "revision")))
+            out.insert(k.clone(), item.finish())
+        },
+        "customUiFont" | "customMonoFont" => out.insert(k.clone(), .Str(shorten(v.as_str() ?? "", 100))),
+        "lastDirectory" | "homeDirectory" | "opencodeBinary" => out.insert(k.clone(), .Str(path_of(v.as_str() ?? "", options))),
+        "pwaAppName" => {
+            let name = ""
+            let space = false
+            for c in (v.as_str() ?? "").chars() {
+                if js_space(c) { space = !name.is_empty(); continue }
+                if space { name.push(" "); space = false }
+                std.text.push_char(mut name, c)
+            }
+            out.insert(k.clone(), .Str(shorten(name, 64)))
+        },
+        "mobileKeyboardMode" => out.insert(k.clone(), .Str(trim(v.as_str() ?? ""))),
+        "pwaOrientation" => {
+            let mode = trim(v.as_str() ?? "")
+            out.insert(k.clone(), .Str(if mode == "landscape" || mode == "portrait" { mode } else { "system" }))
+        },
+        _ => (),
+    }
+}
+
+priv fn migrate(data: Map<str, std.json.Value>, mut out: Map<str, std.json.Value>) {
+    for variant in ["light", "dark"] {
+        let key = "${variant}ThemeId"
+        if trim(string_value(data, key)).is_empty() {
+            let theme = trim(string_value(data, "themeId"))
+            let matches = !theme.is_empty() && trim(string_value(data, "themeVariant")) == variant
+            out.insert(key, .Str(if matches { theme } else { "openchamber-$variant" }))
+        }
+    }
+    if data.contains("gitChangesViewMode") && !data.contains("gitChangesViewModeExplicit") {
+        out.insert("gitChangesViewModeExplicit", .Bool(string_value(out, "gitChangesViewMode") == "tree"))
+        out.insert("gitChangesViewMode", .Str("tree"))
+    }
+    if !data.contains("agentScheduleToolEnabled") && (data.get("agentControlToolEnabled") ?? .Null) == .Bool(false) {
+        out.insert("agentScheduleToolEnabled", .Bool(false))
+    }
+}
+
+priv fn normalize_related(data: Map<str, std.json.Value>, mut out: Map<str, std.json.Value>) {
+    let warn = (data.get("sessionCostWarnThreshold") ?? .Null).as_f64() ?? 0.0
+    let critical = (data.get("sessionCostCriticalThreshold") ?? .Null).as_f64() ?? 0.0
+    if critical > 0.0 && warn >= critical {
+        let _ = out.remove("sessionCostWarnThreshold")
+        let _ = out.remove("sessionCostCriticalThreshold")
+    }
+    if data.contains("followUpBehavior") || data.contains("queueModeEnabled") {
+        let follow = string_value(data, "followUpBehavior")
+        let steer = follow == "immediate" || follow == "steer" ||
+            (!data.contains("followUpBehavior") && (data.get("queueModeEnabled") ?? .Null) == .Bool(false))
+        out.insert("followUpBehavior", .Str(if steer { "steer" } else { "queue" }))
+    }
+    if !data.contains("attachmentSaveMode") {
+        if (data.get("savePastedImagesAsFiles") ?? .Null).as_bool() is .Some(pasted) {
+            out.insert("attachmentSaveMode", .Str(if pasted { "pasted-images" } else { "none" }))
+        }
+    }
+    if string_value(out, "activityRenderMode") == "text" {
+        out.insert("activityRenderMode", .Str("grouped"))
+        if !out.contains("keepEarlierReplies") && string_value(data, "chatRenderMode") != "sorted" {
+            out.insert("keepEarlierReplies", .Bool(true))
+        }
+    }
+}
+
+priv fn response(data: Map<str, std.json.Value>, options: Options, migrated: bool) -> std.json.Value {
+    let out = Map.new<str, std.json.Value>()
+    if migrated {
+        for k in ["notifyOnSubtasks", "notifyOnCompletion", "notifyOnPullRequests", "notifyOnError", "notifyOnQuestion"] {
+            out.insert(k.clone(), .Bool(true))
+        }
+        for k in ["notifyOnSubagentErrors", "notifyOnWorkDone", "notifyOnWaitingOnYou"] { out.insert(k.clone(), .Bool(false)) }
+    }
+    for k in ["agentMemoryFeatureAvailable", "agentWorkflowFeatureAvailable", "routingFeatureAvailable",
+        "messageSearchEnabled", "sessionDoneHintEnabled", "collapsibleThinkingBlocks"] { out.insert(k.clone(), .Bool(true)) }
+    for k in ["suppressMobilePushWhileDesktopActive",
+        "sessionWorkIncludesPinned", "showReasoningTraces"] { out.insert(k.clone(), .Bool(false)) }
+    out.insert("inputHistoryScope", .Str("session"))
+    out.insert("inputHistoryLimit", std.json.Value.from_u64(40))
+    out.insert("sessionWorkAutoDoneDays", std.json.Value.from_u64(0))
+    out.insert("pwaOrientation", .Str("system"))
+    out.insert("mobileKeyboardMode", .Str("native"))
+    out.insert("overviewFeatureAvailable", .Bool(options.overview))
+    let surface = trim(options.surface)
+    out.insert("outboundProxySupported", .Bool(options.outbound_proxy && surface != "mobile" && surface != "vscode"))
+    out.insert("securityScopedBookmarks", list_value([]))
+    out.insert("pinnedDirectories", list_value([]))
+    if migrated || data.contains("notificationTemplates") {
+        out.insert("notificationTemplates", templates(data.get("notificationTemplates") ?? .Null, migrated))
+    }
+    let token = if !migrated || data.contains("managedRemoteTunnelToken") { "managedRemoteTunnelToken" } else { "namedTunnelToken" }
+    out.insert("hasManagedRemoteTunnelToken", .Bool(!trim(string_value(data, token)).is_empty()))
+    out.insert("hasDesktopUiPassword", .Bool(!trim(string_value(data, "desktopUiPassword")).is_empty()))
+    for k in data.keys_view() {
+        if data.get_view(k) is .Some(v) { project_scalar(mut out, k, v, options) }
+    }
+    if migrated { migrate(data, mut out) }
+    normalize_related(data, mut out)
+    projects(data, mut out, options, migrated)
+    tunnels(data, mut out, migrated)
+    object(out)
+}

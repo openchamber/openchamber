@@ -27,7 +27,7 @@ Prints an attribution report from the artifacts of one profile:session,
 profile:idle or profile:switch run.
 
 Options:
-  --dist <directory>       The packages/web/dist the run served. Maps chunk
+  --dist <directory>       The UI dist the run served. Maps chunk
                            positions to source files when it holds source maps
                            (the diagnostic build, dist-diag)
   --top <n>                Rows per table (default: 25)

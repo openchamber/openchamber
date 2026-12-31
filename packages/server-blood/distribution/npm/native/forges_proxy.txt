@@ -1,0 +1,8 @@
+forges.proxyGrant fgp_proxy_grant call
+forges.proxyError fgp_proxy_error call
+forges.proxyAnswer fgp_proxy_answer call
+forges.proxyUser fgp_proxy_user call
+forges.proxyRead fgp_proxy_read call
+forges.proxyInput fgp_proxy_input call
+forges.proxyTarget fgp_proxy_target call
+forges.proxyClassify fgp_proxy_classify call

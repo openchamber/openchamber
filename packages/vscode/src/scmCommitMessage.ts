@@ -5,7 +5,7 @@ import { execGit } from './bridge-git-process-runtime';
 import { magicPrompts, readSettings } from './bridge-settings-runtime';
 import { commitRepositoryDirectory, formatCommitMessageForScm, selectCommitFilePaths } from './git-commit-message';
 import { getGitStatus } from './gitService';
-import { OPENCODE_TRUST_REQUIRED } from '../../web/server/lib/opencode-trust/index.js';
+import { OPENCODE_TRUST_REQUIRED } from '../../host-shared/lib/opencode-trust/index.js';
 import { assertOpenCodeDirectoryTrusted, offerOpenCodeTrustReview, OpenCodeTrustRefusedError } from './opencodeTrust';
 import type { API as GitAPI, GitExtension, Repository } from './git.d';
 import type { OpenCodeManager } from './opencode';
@@ -120,7 +120,7 @@ export const registerGenerateCommitMessageCommand = (
 
           await repo.status();
           const directory = commitRepositoryDirectory(repo.rootUri.fsPath);
-          const status = await getGitStatus(directory, { mode: 'light' });
+          const status = await getGitStatus(directory);
           const files = selectCommitFilePaths(status.files);
           if (files.length === 0) {
             vscode.window.showInformationMessage(localize('OpenChamber: No changes to generate a commit message for'));

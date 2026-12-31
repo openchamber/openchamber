@@ -1,0 +1,145 @@
+namespace core
+
+pub fn quota_targets(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let json = core.napi.js_global(c.env, "JSON")?
+    let text = c.text(c.method(json, "stringify", [c.arg(0)])?)?
+    let entries = std.json.Value.parse(text) ?? .Null
+    let ids: Vec<str> = []
+    for i in 0..core.napi.js_len(c.env, c.arg(1))?.to_u64() {
+        let value = core.napi.js_at(c.env, c.arg(1), i.to_u32())?
+        if core.napi.js_type(c.env, value)? == .Text { ids.push(c.text(value)?) }
+    }
+    let rows = ocquota.accounts(entries, ids, core.napi.js_f64(c.env, c.arg(2))?.to_u64()) ?? []
+    if core.napi.js_is_true(c.env, c.arg(3))? {
+        let counts = ocquota.readable(rows, ["codex", "claude"])
+        return c.get(c.method(json, "parse", [c.string(counts.body)?])?, "readable")?
+    }
+    let targets: Vec<u64> = []
+    for row in rows {
+        let item = c.object()?
+        let account = c.object()?
+        c.set(account, "providerId", c.string(row.provider)?)?
+        c.set(account, "id", c.string(row.id)?)?
+        c.set(account, "integrationId", c.string(row.integration)?)?
+        let entry = core.napi.js_at(c.env, c.arg(0), row.index.to_u32())?
+        c.set(account, "label", c.get(entry, "label")?)?
+        c.set(item, "account", account)?
+        let status = match row.standing {
+            .Unsupported => "unsupported", .Missing => "missing", .Expired => "expired", .Current => "current",
+        }
+        c.set(item, "status", c.string(status)?)?
+        if row.standing == .Current || row.standing == .Expired {
+            let value = c.get(entry, "value")?
+            c.set(item, "accessToken", q_first(c, value, ["access"])?)?
+            c.set(item, "method", c.get(value, "methodID")?)?
+            let id = if row.provider == "codex" { q_first(c, c.get(value, "metadata")?, ["accountID"])? } else { c.null() }
+            c.set(item, "accountId", id)?
+        }
+        targets.push(item)
+    }
+    core.napi.js_list(c.env, targets)?
+}
+
+priv fn q_prior(c: Call, cached: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !q_present(c, cached)? { return c.null() }
+    c.get(c.get(cached, "state")?, "reading")?
+}
+
+pub fn quota_previous(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let cached = c.arg(0)
+    let expired = core.napi.js_is(c.env, c.arg(1), "expired")?
+    if !expired {
+        if q_present(c, c.arg(2))? { return c.arg(2) }
+        if q_present(c, cached)? && core.napi.js_f64(c.env, c.arg(3))? < core.napi.js_f64(c.env, c.get(cached, "until")?)? {
+            let state = c.get(cached, "state")?
+            if !core.napi.js_truthy(c.env, c.arg(4))? || core.napi.js_is(c.env, c.get(state, "status")?, "cooldown")? { return state }
+        }
+        if !core.napi.js_is_true(c.env, c.arg(5))? { return c.null() }
+    }
+    let state = c.object()?
+    c.set(state, "status", c.string(if expired { "expired" } else { "transient" })?)?
+    c.set(state, "reading", q_prior(c, cached)?)?
+    state
+}
+
+pub fn quota_settle(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let map = c.arg(0)
+    let key = c.arg(1)
+    let now = core.napi.js_f64(c.env, c.arg(2))?
+    let result = c.arg(3)
+    let status = c.get(result, "status")?
+    let state = c.object()?
+    c.set(state, "status", status)?
+    let until = now + 15000.0
+    if core.napi.js_is(c.env, status, "fresh")? {
+        let reading = c.object()?
+        c.set(reading, "fetchedAt", c.arg(2))?
+        for field in ["usage", "planLabel"] { c.set(reading, field, c.get(result, field)?)? }
+        c.set(state, "reading", reading)?
+        until = now + 180000.0
+    } else {
+        c.set(state, "reading", q_prior(c, c.arg(4))?)?
+        if core.napi.js_is(c.env, status, "cooldown")? {
+            until = core.napi.js_f64(c.env, c.get(result, "until")?)?
+            let retry = c.get(result, "retryAt")?
+            if q_present(c, retry)? && core.napi.js_f64(c.env, retry)? > now { c.set(state, "retryAt", retry)? }
+        }
+    }
+    let cache = c.object()?
+    c.set(cache, "state", state)?
+    c.set(cache, "until", c.number(until)?)?
+    let _ = c.method(map, "delete", [key])?
+    let _ = c.method(map, "set", [key, cache])?
+    if core.napi.js_f64(c.env, c.get(map, "size")?)? > 256.0 {
+        let oldest = c.method(c.method(map, "keys", [])?, "next", [])?
+        let _ = c.method(map, "delete", [c.get(oldest, "value")?])?
+    }
+    state
+}
+
+pub fn quota_status_of(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let status = core.napi.js_f64(c.env, c.arg(0))?
+    if status == 401.0 {
+        let kind = q_get(c, q_get(c, c.arg(1), "error")?, "type")?
+        return c.string(if core.napi.js_is(c.env, kind, "rejected_by_access_enforcement")? { "unsupported" } else { "expired" })?
+    }
+    if status == 403.0 { return c.string("unsupported")? }
+    if status == 429.0 { return c.string("cooldown")? }
+    if status < 200.0 || status >= 300.0 { return c.string("transient")? }
+    if core.napi.js_truthy(c.env, c.arg(2))? {
+        let returned = q_first(c, c.arg(1), ["account_id"])?
+        if q_present(c, returned)? && !core.napi.js_same(c.env, returned, c.arg(2))? { return c.string("unsupported")? }
+    }
+    c.string("fresh")?
+}
+
+pub fn quota_selection(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for name in ["configDir", "error"] {
+        if !core.napi.js_same(c.env, c.get(c.arg(0), name)?, c.get(c.arg(1), name)?)? { return c.boolean(false) }
+    }
+    c.boolean(true)
+}
+
+pub fn quota_cached(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let cached = c.arg(0)
+    let match_key = q_present(c, cached)? && core.napi.js_same(c.env, c.get(cached, "fingerprint")?, c.arg(1))?
+    let expired = q_present(c, c.arg(3))?
+    if !match_key && !expired { return c.null() }
+    let input = c.arg(2)
+    c.set(input, "ok", c.boolean(!expired))?
+    c.set(input, "configured", c.boolean(true))?
+    if expired { c.set(input, "error", c.arg(3))? }
+    if match_key {
+        c.set(input, "usage", c.get(cached, "usage")?)?
+        if !q_present(c, c.get(input, "planLabel")?)? { c.set(input, "planLabel", c.get(cached, "planLabel")?)? }
+    }
+    let result = c.call(c.arg(4), c.undefined(), [input])?
+    if match_key { c.set(result, "fetchedAt", c.get(cached, "fetchedAt")?)? }
+    result
+}
+
+pub fn quota_cli(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = q_get(c, c.arg(0), "error")?
+    let kind = if core.napi.js_is_true(c.env, c.arg(1))? { q_first(c, error, ["type"])? } else { q_get(c, error, "type")? }
+    c.boolean(core.napi.js_is(c.env, kind, "rejected_by_access_enforcement")?)
+}

@@ -1,0 +1,6 @@
+namespace occapabilities
+
+priv fn fixture_env() -> PolicyEnv needs { Idna } {
+    let env = std.sys.EnvMap.empty()
+    provide { std.sys.Env.Fixed(move env) } { PolicyEnv.capture() }
+}

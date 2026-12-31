@@ -1,0 +1,53 @@
+namespace server
+
+test "GitLab device credentials stay with the issuer when numeric user ids match" {
+    let instance = "https://lab.test:8443"
+    let user = std.json.Value.parse(r#"{"id":7,"login":"tester"}"#) ?? .Null
+    let key = "occred:v1:gitlab:01234567-0123-4123-a123-0123456789ab:r1"
+    let local = sd_store(false,key,"local","api",user,1,"refresh",100,false,instance)
+    let hosted = sd_store(false,key,"hosted","api",user,1,"other",100)
+    let .Some(state) = sd_view(local,"gitlab",instance) else { assert false; return }
+    let .Some(both) = sd_merge(hosted,"gitlab",state,true) else { assert false; return }
+    let .Some(reopened) = sd_view(both,"gitlab",instance) else { assert false; return }
+    assert sd_encode(reopened,false).contains("$instance#7")
+    let .Some(remaining) = sd_merge(both,"gitlab",sd_without(reopened,key,false),false) else { assert false; return }
+    let .Some(other) = sd_view(remaining,"gitlab") else { assert false; return }
+    assert field_text(sd_find(other,key),"token") == "hosted"
+    assert !remaining.contains(instance)
+    assert sd_view(local.replace("$instance#7","https://gitlab.com#7"),"gitlab",instance).is_none()
+}
+
+test "Device exchange binds hosted URLs and rejects redirects in verification data" {
+    for gh in [true,false] {
+        let url = if gh { "https://github.com/login/device" } else { "https://gitlab.com/oauth/device" }
+        let raw = r#"{"device_code":"oc-test-secret","user_code":"TEST-1234","verification_uri":"URL","verification_uri_complete":"URL?user_code=TEST-1234","expires_in":120,"interval":5}"#
+        let doc = std.json.Value.parse(raw.replace("URL",url)) ?? .Null
+        let .Some((code,ttl,reply)) = sd_authorization(gh,"repo","flow",doc) else { assert false; return }
+        assert ttl == 120
+        assert !reply.encode().contains(code)
+        assert field_text(reply,"flowId") == "flow"
+        assert sd_authorization(!gh,"repo","flow",doc).is_none()
+        let bad = raw.replace("URL",url.replace(".com",".com.invalid"))
+        assert sd_authorization(gh,"repo","flow",std.json.Value.parse(bad) ?? .Null).is_none()
+    }
+}
+
+test "OAuth records retain renewal fields and reject partial rewrites" {
+    let user = std.json.Value.parse(r#"{"id":12,"login":"tester"}"#) ?? .Null
+    for provider in ["github","gitlab"] {
+        let gh = provider == "github"
+        let key = "occred:v1:$provider:01234567-0123-4123-a123-0123456789ab:r1"
+        let scope = if gh { "repo,read:user,user:email,workflow" } else { "api" }
+        let raw = sd_store(gh,key,"oc-test-token",scope,user,1000,"oc-test-refresh",7200000)
+        let .Some(state) = sd_view(raw,provider) else { assert false; return }
+        let row = sd_find(state,key)
+        assert field_text(row,"credentialId") == key
+        if !gh { assert field_text(row,"refreshToken") == "oc-test-refresh" }
+        assert !sd_accounts(provider,state,true).json.contains("oc-test-")
+        assert sd_view(raw.replace("\"version\":2","\"version\":2,\"other\":{}"),provider).is_none()
+        assert sd_view(raw.replace("\"version\":2","\"version\":2,\"version\":2"),provider).is_none()
+        assert sd_view("",provider).is_none()
+        let .Some(empty) = sd_view(sd_empty(gh),provider) else { assert false; return }
+        assert empty.rows.is_empty() && empty.active.is_empty()
+    }
+}

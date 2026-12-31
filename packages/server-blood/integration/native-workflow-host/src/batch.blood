@@ -1,0 +1,79 @@
+namespace wfhost
+
+priv fn promise_obj(number:u64,reactions:str,result:str) -> str {
+    let pair = if result == "" { "\"pending\",[\"u\"]" } else { "\"fulfilled\",$result" }
+    "{\"t\":\"PromiseObj\",\"f\":[$pair,$reactions,true,$number],\"p\":[\"i\",\"Promise.prototype\"],\"x\":true,\"o\":[]}"
+}
+priv fn resolver(mut rows:Vec<str>,target:str,node:str) -> str fails { Failure } {
+    append_row(mut rows,"{\"t\":\"Resolving\",\"f\":[false,[\"r\",8],$target,$node]}")?
+}
+priv fn pending_chain(mut rows:Vec<str>,target:str,index:u64) -> str fails { Failure } {
+    let resolve = resolver(mut rows,target,"[\"u\"]")?
+    let settle = append_row(mut rows,"{\"t\":\"Object\",\"e\":[6,\"settle\",\"target\",$resolve]}")?
+    let reactions = append_row(mut rows,graph_array([move settle]))?
+    append_row(mut rows,promise_obj(index,reactions,""))?
+}
+
+// Each branch owns its promise and its index in Promise.allSettled, even
+// when several questions have the same text or finish in reverse order.
+priv fn assemble_batch(mut c:Layout,state:Continuation,id:str) fails { Failure } {
+    let slots = std.json.decode<Vec<BatchSlot>>(state.pending) ?? fail incompatible()
+    let n = slots.len()
+    if n != c.lanes.len() || n != c.history.len() || n < 2 || n > 8 { fail incompatible() }
+    let open:Vec<str> = []
+    let values:Vec<str> = []
+    let reasons:Vec<str> = []
+    let attached:Vec<str> = []
+    let tasks:Vec<str> = []
+    let rows = std.mem.take(mut c.rows)
+    let join = rows.len()
+    rows.push("")
+    let total = 2+2*n
+    let parent = resolver(mut rows,"[\"r\",128]","[\"a\",\"main\",${c.site+1}]")?
+    for i in 0..n {
+        let slot = slots[i]
+        let settled = slot.request == ""
+        let callback = append_row(mut rows,graph_array(["[\"r\",144]"]))?
+        let function = 31+c.kind/2+i
+        tasks.push(append_row(mut rows,"{\"t\":\"Fn\",\"f\":[[\"x\",[\"code\",\"main\",$function]],$callback,[\"u\"],[\"u\"]],\"p\":[\"i\",\"require.[[Prototype]]\"],\"x\":true,\"o\":[1,0,4,2,\"\",4]}")?)
+        let handler = append_row(mut rows,"{\"t\":\"Object\",\"e\":[6,\"combinator\",\"combination\",[\"r\",$join],\"index\",$i,\"called\",${std.json.encode(settled)}]}")?
+        let result = if settled { graph_value(mut rows,std.json.Value.parse(slot.result) ?? fail incompatible(),0)? } else { "" }
+        let reactions = append_row(mut rows,graph_array(if settled { [] } else { [handler.clone()] }))?
+        let promise = append_row(mut rows,promise_obj(3+2*i,reactions,result))?
+        attached.push(append_row(mut rows,graph_array([promise.clone(),move handler]))?)
+        reasons.push("[\"u\"]")
+        if settled {
+            values.push(guest_object(mut rows,["\"status\",\"fulfilled\",7","0,$result,7"])?)
+        } else {
+            values.push("[\"u\"]")
+            let middle = pending_chain(mut rows,promise,total+1+2*i)?
+            let child = pending_chain(mut rows,middle,total+2+2*i)?
+            let done = resolver(mut rows,child,"[\"a\",\"main\",606]")?
+            let payload = append_row(mut rows,host_payload(slot.request)?)?
+            let data = append_row(mut rows,graph_array([move payload]))?
+            let index = state.seq-1-2*(n-1-i)
+            let call = append_row(mut rows,host_row(data,index,"$id:$index",done))?
+            open.push("$index,$call")
+        }
+    }
+    let tasks_arg = export_array(mut rows,tasks)?
+    let bindings = append_row(mut rows,graph_array([move tasks_arg,"[\"x\",\"hole\"]"]))?
+    let frame = append_row(mut rows,"{\"t\":\"Frame\",\"f\":[[\"r\",172],[\"x\",[\"code\",\"main\",23]],32,2,$bindings,[\"u\"],[\"u\"],1,$parent,[\"u\"],[\"u\"],true]}")?
+    let frames = append_row(mut rows,graph_array([frame.clone()]))?
+    let waiter = append_row(mut rows,"{\"t\":\"Object\",\"e\":[6,\"await\",7,$frames]}")?
+    let listeners = append_row(mut rows,graph_array([move waiter]))?
+    let all = append_row(mut rows,promise_obj(total,listeners,""))?
+    let made = resolver(mut rows,all,"[\"a\",\"main\",1001]")?
+    let v = append_row(mut rows,graph_array(values))?
+    let r = append_row(mut rows,graph_array(reasons))?
+    let a = append_row(mut rows,graph_array(attached))?
+    rows[join] = "{\"t\":\"Object\",\"e\":[2,\"allSettled\",\"made\",$made,\"values\",$v,\"reasons\",$r,\"remaining\",${open.len()},\"attached\",$a]}"
+    let waiting = append_row(mut rows,"{\"t\":\"Object\",\"e\":[3,$all,4,[\"a\",\"main\",1000],5,[\"r\",128]]}")?
+    rows[8] = scheduler(total+1,total+1+2*n)
+    rows[96] = "{\"t\":\"Map\",\"e\":[$frame,$waiting,[\"r\",114],[\"r\",115],[\"r\",112],[\"r\",113]]}"
+    rows[103] = "{\"t\":\"Map\",\"e\":${list(open)}}"
+    rows[128] = promise_obj(1,"[\"r\",154]","")
+    let unused:Vec<u64> = [116,131,132,155,156,176,189,193]
+    for index in unused { rows[index] = graph_array([]) }
+    c.rows = move rows
+}

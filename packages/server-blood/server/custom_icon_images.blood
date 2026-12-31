@@ -1,0 +1,187 @@
+namespace server
+
+priv struct CustomImage {
+    mime: str = ""
+    bytes: Vec<u8> = []
+    path: str = ""
+}
+
+priv fn image_ext(mime: str) -> str {
+    match mime {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/svg+xml" => "svg",
+        "image/webp" => "webp",
+        "image/x-icon" => "ico",
+        _ => "",
+    }
+}
+
+priv fn image_mime(ext: str) -> str {
+    match ext {
+        "png" => "image/png",
+        "jpg" => "image/jpeg",
+        "svg" => "image/svg+xml",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        _ => "",
+    }
+}
+
+priv fn icon_units(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() { n += if c > 65535 { 2 } else { 1 } }
+    n
+}
+
+priv fn icon_upload(body: std.json.Value, provider: bool) -> Result<CustomImage, http.Response> {
+    let format = if provider { "dataUrl must be a base64 data URL" } else { "Invalid dataUrl format" }
+    let raw = (body.get("dataUrl") ?? .Null).as_str() ?? return .Err(problem(400, if provider { format } else { "dataUrl is required" }))
+    let url = raw.trim()
+    let semi = url.find(";") ?? return .Err(problem(400, format))
+    if semi <= 5 || url.len() <= semi + 8 || !url.is_char_boundary(5) || !url.is_char_boundary(semi + 8) ||
+        !url[0..5].eq_ignore_ascii_case("data:") || url[5..semi].contains(",") ||
+        !url[semi..semi + 8].eq_ignore_ascii_case(";base64,") { return .Err(problem(400, format)) }
+    let mime = std.text.ascii_lower_str(url[5..semi].trim())
+    if !provider && mime == "image/jpg" { mime = "image/jpeg" }
+    // Buffer.from stops at the first padding byte and accepts unpadded input.
+    let encoded = std.bytes.Bytes.new()
+    let ended = false
+    for c in url[semi + 8..url.len()].chars() {
+        if c == 65279 || (c != 133 && std.text.is_whitespace(c)) { continue }
+        if c == '=' {
+            ended = true
+            continue
+        }
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '+' || c == '/') {
+            return .Err(problem(400, format))
+        }
+        if !ended { encoded.push_byte(c.to_u8()) }
+    }
+    if image_ext(mime).is_empty() || mime == "image/x-icon" || (!provider && mime == "image/webp") {
+        return .Err(problem(400, if provider { "Logo must be PNG, JPEG, WebP or SVG" } else { "Icon must be PNG, JPEG, or SVG" }))
+    }
+    let data = encoded.to_str() ?? return .Err(problem(400, format))
+    if data.len() % 4 == 1 { data = data[0..data.len() - 1].clone() }
+    while data.len() % 4 != 0 { data.push("=") }
+    let bytes = std.enc.base64_decode_vec(data, .Standard) ?? return .Err(problem(400, format))
+    if bytes.is_empty() { return .Err(problem(400, if provider { "Logo is empty" } else { "Icon content is empty" })) }
+    if provider && bytes.len() > 1048576 { return .Err(problem(400, "Logo exceeds size limit (1 MB)")) }
+    if bytes.len() > 5242880 { return .Err(problem(400, "Icon exceeds size limit (5 MB)")) }
+    .Ok(CustomImage { mime, bytes })
+}
+
+// Scores in tenths keep stable ties, including non-ASCII path lengths.
+priv fn favicon_score(path: str) -> Option<i64> {
+    let parts = std.text.ascii_lower_str(path.replace("\\", "/")).split("/")
+    let asset = false
+    for part in parts {
+        if part.starts_with(".") || "test tests fixture fixtures mock mocks example examples doc docs vendor third_party".split(" ").contains(part) {
+            return .None
+        }
+        if part == "public" || part == "static" || part == "assets" { asset = true }
+    }
+    let score: i64 = match parts[parts.len() - 1] {
+        "favicon.svg" => 500,
+        "favicon.png" => 400,
+        "favicon.webp" => 300,
+        "favicon.ico" => 200,
+        "favicon.jpg" | "favicon.jpeg" => 100,
+        _ => return .None,
+    }
+    if parts.len() == 1 { score += 400 } else if asset { score += 300 }
+    .Some(score - std.num.min(parts.len() * 50, 250).to_i64() - std.num.min(icon_units(path), 100).to_i64())
+}
+
+priv fn favicon(config: Access, path: str) -> Result<CustomImage, http.Response>
+    needs { std.os.Libc, std.sys.Fs, std.sys.Clock } {
+    if refusal(config, config.root, false) is .Some(r) { return .Err(r) }
+    let base = ocfiles.canonical_directory(config.root, path) ?? return .Err(problem(403, "Directory not authorized"))
+    if base != config.root && refusal(config, base, false) is .Some(r) { return .Err(r) }
+    let options = ocfilesearch.Options { query: "favicon", limit: .Some(200) }
+    let files = ocfilesearch.search(base, ".", options, ocfilesearch.Cancel.new()) ?? return .Err(problem(500, "Failed to discover project icon"))
+    let best: i64 = -5000
+    let name = ""
+    let ext = ""
+    for file in files.files {
+        let .Some(score) = favicon_score(file.relativePath) else { continue }
+        if score <= best { continue }
+        best = score
+        name = file.path.clone()
+        ext = file.extension ?? ""
+    }
+    if name.is_empty() { return .Err(problem(404, "No favicon found in project")) }
+    let mime = image_mime(ext)
+    if mime.is_empty() { return .Err(problem(415, "Unsupported favicon format")) }
+    let bytes = ocfiles.read(base, name, 5242880) catch {
+        ocfiles.Error.TooLarge => return .Err(problem(400, "Discovered icon exceeds size limit (5 MB)")),
+        _ => return .Err(problem(500, "Failed to discover project icon")),
+    }
+    if bytes.is_empty() { return .Err(problem(400, "Discovered icon is empty")) }
+    .Ok(CustomImage { mime, bytes, path: name })
+}
+
+priv fn svg_color(query: Vec<(str, str)>, provider: bool, preview: bool) -> str {
+    let theme = ""
+    let color = ""
+    let themes: u64 = 0
+    let colors: u64 = 0
+    for (key, value) in query {
+        if key == "theme" {
+            if themes == 0 { theme = if provider { value.clone() } else { std.text.ascii_lower_str(value.trim()) } }
+            themes += 1
+        }
+        if key == "iconColor" && !provider {
+            if colors == 0 { color = value.trim() }
+            colors += 1
+        }
+    }
+    if color.starts_with("#") && (color.len() == 4 || color.len() == 5 || color.len() == 7 || color.len() == 9) &&
+        std.enc.is_lower_hex(std.text.ascii_lower_str(color[1..color.len()].clone())) { return color }
+    if preview && themes > 1 { return "" }
+    match theme { "light" => "#111111", "dark" => "#f5f5f5", _ => "" }
+}
+
+priv fn colored_svg(bytes: Vec<u8>, color: str) -> Vec<u8> {
+    let svg = std.text.from_utf8(bytes) ?? return bytes.clone()
+    let lower = std.text.ascii_lower_str(svg)
+    let pos: u64 = 0
+    while pos < lower.len() {
+        let start = lower.find_from("<svg", pos) ?? break
+        pos = start + 4
+        if pos == lower.len() { break }
+        let c = lower.byte(pos)
+        if c == '_' || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { continue }
+        let end = (lower.find_from(">", pos) ?? break) + 1
+        let out = svg[0..end].clone()
+        out.push("<style data-openchamber-theme-icon=\"1\">:root{color:$color!important;}</style>")
+        out.push(svg[end..svg.len()])
+        return std.bytes.of_str(out)
+    }
+    bytes.clone()
+}
+
+priv fn icon_response(move image: CustomImage, provider: bool, query: Vec<(str, str)>) -> http.Response {
+    let preview = false
+    let formats: u64 = 0
+    for (key, value) in query {
+        if key == "format" {
+            formats += 1
+            preview = provider && formats == 1 && value == "preview"
+        }
+    }
+    let svg = image.mime == "image/svg+xml"
+    let color = svg_color(query, provider, preview)
+    let bytes = if svg && !color.is_empty() { colored_svg(image.bytes, color) } else { move image.bytes }
+    let headers = "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox\r\nX-Content-Type-Options: nosniff\r\n"
+    if preview {
+        headers.push("Cache-Control: no-store\r\n")
+        let body = std.json.object()
+        body.push("mime", .Str(image.mime))
+        body.push("base64", .Str(std.enc.base64_str(bytes, .Standard)))
+        return http.Response { status: 200, content_type: "application/json; charset=utf-8", headers, body: .Bytes(std.bytes.of_str(body.finish().encode())) }
+    }
+    headers.push("Cache-Control: public, max-age=31536000, immutable\r\n")
+    let content_type = if svg { "image/svg+xml; charset=utf-8" } else { move image.mime }
+    http.Response { status: 200, content_type, headers, body: .Bytes(move bytes) }
+}

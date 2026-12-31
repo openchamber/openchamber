@@ -1,0 +1,56 @@
+namespace server
+
+test "losing an account invalidates only its bindings, once even after an interrupted save" {
+    let record = state_doc(r#"{"revision":7,"binding":{"revision":7,"state":"ready","providers":[{"provider":"gitlab","instance":"gitlab.com","accountId":"a","readiness":"ready"},{"provider":"gitlab","instance":"other.test","accountId":"a","readiness":"ready"}],"remotes":[{"mode":"managed","credentialId":"ref","readiness":"ready"}],"auxiliary":[{"mode":"external","credentialId":"ref","readiness":"ready"}]}}"#)
+    let next = sd_reconcile(record,"gitlab","gitlab.com","a","ref") ?? .Null
+    let binding = next.get("binding") ?? .Null
+    assert fetch_revision(next) == .Some(8) && fetch_revision(binding) == .Some(8)
+    assert field_text(binding,"state") == "needs-attention"
+    let providers = binding.get("providers") ?? .Null
+    assert field_text(providers.at(0) ?? .Null,"readiness") == "account-unavailable"
+    assert field_text(providers.at(1) ?? .Null,"readiness") == "ready"
+    assert field_text((binding.get("remotes") ?? .Null).at(0) ?? .Null,"readiness") == "confirmation-required"
+    assert field_text((binding.get("auxiliary") ?? .Null).at(0) ?? .Null,"readiness") == "ready"
+    assert sd_reconcile(next,"gitlab","gitlab.com","a","ref") == .Some(next)
+}
+
+test "branch reads keep provider paths, paging and Gerrit refs distinct" {
+    for provider in ["github","gitlab","forgejo","gerrit"] {
+        let grant = state_grant(provider,"example.test")
+        let query = ScmRequest { method:"GET", path:"/branches", context:grant.binding.clone(), number:0, body:"", idempotencyKey:"" }
+        let expected = match provider {
+            "github" => "/repos/team/app/branches",
+            "gitlab" => "/api/v4/projects/13/repository/branches",
+            "gerrit" => "/projects/team%2Fapp/branches/",
+            _ => "/api/v1/repos/team/app/branches",
+        }
+        assert scm_call(grant,query,false).path == expected
+    }
+    assert scm_more_branches("<url>; rel=\"next\"","",1,2)
+    assert !scm_more_branches("<url>; rel=prev","",2,50)
+    assert scm_more_branches("","51",1,50) && !scm_more_branches("","51",2,1)
+    let refs = r#"[{"ref":"HEAD"},{"ref":"refs/heads/topic/a"},{"ref":"refs/tags/v1"}]"#
+    assert scm_branches("gerrit",refs) == .Some(r#"{"branches":["topic/a"]}"#)
+}
+
+test "sign-in sync publishes only valid OAuth identities and refuses a partial catalog" {
+    let first = sd_sample("github",false)
+    let second = sd_sample("github",true)
+    let active = field_text(first,"credentialId")
+    let accounts = SdAccounts { rows:[first,second], active:active.clone() }
+    let raw = sd_encode(sd_without(accounts,active,true),true)
+    let projected = scm_catalog_projection(raw,true) ?? ""
+    let rows = state_doc(projected)
+    assert rows.len() == 1 && field_text(rows.at(0) ?? .Null,"label") == "test2"
+    assert !projected.contains("accessToken") && !projected.contains("credentialId")
+    assert scm_catalog_projection(raw.replace("test1",""),true).is_none()
+}
+
+test "GitHub merge bypass requires the observed head and cannot also cancel a merge" {
+    let target = state_doc(r#"{"number":1,"headSha":"abc"}"#)
+    let merge = state_doc(r#"{"method":"merge","bypassRules":true}"#)
+    assert (try hub_input("pr/merge",merge,target,"origin")).is_ok()
+    assert (try hub_input("pr/merge",merge,state_doc(r#"{"number":1}"#),"origin")).is_err()
+    let cancel = state_doc(r#"{"method":"merge","bypassRules":true,"cancel":true}"#)
+    assert (try hub_input("pr/merge",cancel,target,"origin")).is_err()
+}

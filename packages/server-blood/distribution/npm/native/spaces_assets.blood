@@ -1,0 +1,112 @@
+namespace core
+
+pub fn guest_relative_path(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = core.napi.js_at(c.env, c.method(c.arg(1), "split", [wf_pattern(c, "[?#]")?, c.number(1.0)?])?, 0)?
+    if !core.napi.js_truthy(c.env, raw)? || remote_test(c, raw, r"[\x00\\]")? { return c.null() }
+    let slash = c.string("/")?
+    let base = c.method(c.arg(0), "split", [slash])?
+    let _ = c.method(base, "pop", [])?
+    let parts = c.method(base, "concat", [c.method(raw, "split", [slash])?])?
+    let path: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, parts)?.to_u64() {
+        let part = core.napi.js_at(c.env, parts, i.to_u32())?
+        if !core.napi.js_truthy(c.env, part)? || core.napi.js_is(c.env, part, ".")? { continue }
+        if core.napi.js_is(c.env, part, "..")? {
+            if path.len() == 0 { return c.null() }
+            let _ = path.pop() ?? 0
+        } else { path.push(part) }
+    }
+    c.method(core.napi.js_list(c.env, path)?, "join", [slash])?
+}
+
+pub fn guest_asset_urls(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let script = core.napi.js_is_true(c.env, c.arg(1))?
+    let token = c.arg(2)
+    let inject = core.napi.js_type(c.env, token)? != .Undefined
+    if inject && !core.napi.js_truthy(c.env, token)? { return input }
+    let pattern = if script {
+        wf_pattern(c, r#"<script\b[^>]*?\ssrc=(["'])(?!https?:|//|data:|#)([^"']+)\1"#, "gi")?
+    } else {
+        wf_pattern(c, r#"(<(?:script|link|img)\b[^>]*?\s(?:src|href)=)(["'])(?!https?:|//|data:|#)([^"']+)\2"#, "gi")?
+    }
+    let chunks: Vec<u64> = []
+    let previous = 0.0
+    loop {
+        let hit = c.method(pattern, "exec", [input])?
+        if !core.napi.js_truthy(c.env, hit)? { break }
+        let url = core.napi.js_at(c.env, hit, if script { 2 } else { 3 })?
+        if !inject {
+            chunks.push(url)
+        } else if !core.napi.js_is_true(c.env, c.method(url, "includes", [c.string("oc_url_token=")?])?)? {
+            let at = spaces_num(c, pattern, "lastIndex")? - 1.0
+            chunks.push(wf_slice(c, input, previous, at)?)
+            let query = core.napi.js_is_true(c.env, c.method(url, "includes", [c.string("?")?])?)?
+            chunks.push(c.string(if query { "&oc_url_token=" } else { "?oc_url_token=" })?)
+            chunks.push(c.call(core.napi.js_global(c.env, "encodeURIComponent")?, c.undefined(), [token])?)
+            previous = at
+        }
+    }
+    if !inject { return core.napi.js_list(c.env, chunks)? }
+    chunks.push(c.method(input, "slice", [c.number(previous)?])?)
+    c.method(core.napi.js_list(c.env, chunks)?, "join", [c.string("")?])?
+}
+
+priv fn guest_repo(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = forge_replace(c, c.method(value, "trim", [])?, "#.*$", "")?
+    let match_scp = c.method(wf_pattern(c, r"^[^@/\s]+@([^:/\s]+):(.+)$")?, "exec", [raw])?
+    let host = c.undefined()
+    let path = c.undefined()
+    if core.napi.js_truthy(c.env, match_scp)? {
+        host = core.napi.js_at(c.env, match_scp, 1)?
+        path = core.napi.js_at(c.env, match_scp, 2)?
+    } else {
+        let parsed = c.method(core.napi.js_global(c.env, "URL")?, "parse", [raw])?
+        if !core.napi.js_truthy(c.env, parsed)? { return c.null() }
+        host = c.get(parsed, "hostname")?
+        path = c.get(parsed, "pathname")?
+    }
+    path = forge_replace(c, path, "^/+|/+$", "", "g")?
+    path = forge_replace(c, path, r"\.git$", "", "i")?
+    if !core.napi.js_truthy(c.env, path)? { return c.null() }
+    c.method(c.method(host, "toLowerCase", [])?, "concat", [c.string("/")?, path])?
+}
+
+pub fn guest_enterprise(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let source = c.arg(0)
+    let policy = c.arg(1)
+    let requested = c.arg(2)
+    let gated: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, requested)?.to_u64() {
+        let item = core.napi.js_at(c.env, requested, i.to_u32())?
+        let name = c.text(item)?
+        match name {
+            "network" | "origins" | "urlSchemes" | "service" | "transcript" | "sessionControl" | "sessionAnswers" |
+            "instructions" | "skills" | "opencodePlugin" | "opencode" | "providerAccounts" => gated.push(item),
+            _ => {}
+        }
+    }
+    if gated.len() == 0 { return core.napi.js_list(c.env, [])? }
+    if core.napi.js_is(c.env, source, "path")? && core.napi.js_truthy(c.env, c.get(policy, "allowLocalExtensions")?)? {
+        return core.napi.js_list(c.env, [])?
+    }
+    if core.napi.js_is(c.env, source, "git")? && core.napi.js_truthy(c.env, c.arg(3))? {
+        let key = guest_repo(c, c.arg(3))?
+        if core.napi.js_truthy(c.env, key)? {
+            let allowed = c.get(policy, "allowedExtensions")?
+            for i in 0..core.napi.js_len(c.env, allowed)?.to_u64() {
+                let entry = core.napi.js_at(c.env, allowed, i.to_u32())?
+                let name = guest_repo(c, entry)?
+                if !core.napi.js_truthy(c.env, name)? { continue }
+                let slash = c.string("/")?
+                let prefix = core.napi.js_is_true(c.env, c.method(c.method(entry, "trim", [])?, "endsWith", [slash])?)?
+                if prefix {
+                    if core.napi.js_is_true(c.env, c.method(key, "startsWith", [c.method(name, "concat", [slash])?])?)? {
+                        return core.napi.js_list(c.env, [])?
+                    }
+                } else if core.napi.js_same(c.env, key, name)? { return core.napi.js_list(c.env, [])? }
+            }
+        }
+    }
+    core.napi.js_list(c.env, gated)?
+}

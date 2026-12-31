@@ -1,0 +1,32 @@
+namespace oclead
+
+priv fn list_input(v: std.json.Value) -> std.json.Value {
+    if v.as_str() is .Some(s) { return parsed(s) }
+    v.clone()
+}
+
+priv fn brief(s: Scope, v: std.json.Value, io: Request -> Reply) -> Reply {
+    if !only(v,"action") { return invalid("lead.brief takes no parameters. Edit the Markdown file directly") }
+    let current = get(io,"brief",s.session)
+    if current.status != 200 { return current }
+    let file = text(current.body,"file")
+    let body = field(current.body,"body")
+    if !has(current.body,"body") || file.is_empty() || (!body.is_null() && !body.is_str()) {
+        return error(503,"Brief unavailable")
+    }
+    let raw = body.as_str() ?? ""
+    let n: u64 = 0
+    for _ in raw.chars() { n += 1 }
+    let excess = std.num.max(n,12000) - 12000
+    let result = std.json.object()
+    result.push("sessionId",.Str(s.session.clone()))
+    result.push("file",.Str(file))
+    result.push("empty",.Bool(raw.trim().is_empty()))
+    result.push("length",number(n))
+    result.push("limit",number(12000))
+    result.push("excess",number(excess))
+    if excess > 0 {
+        result.push("warning",.Str("Brief: $n characters, $excess over the recommended 12000. Keep work status on lead.board."))
+    }
+    ok(result.finish())
+}

@@ -1,0 +1,70 @@
+namespace server
+
+priv layer AgentGate(registry: std.sync.Shared<std.sync.Mutex<Executions>>, child: ocinvocation.Child,
+    frame: ocinvocation.Execution, ticket: ocinvocation.Ticket, directory: str, local_render_tool: bool): DispatchGate needs { ExecuteSource } {
+    fn current() -> bool {
+        registry.with_mutex { mut state =>
+            if !ExecuteSource.trusted_and_alive(child) || ExecuteSource.cancelled(frame) { return false }
+            let .Some(scope) = ExecuteSource.scope_of(frame.session) else { return false }
+            let .Some(settings) = ExecuteSource.settings() else { return false }
+            scope.directory == directory && scope.worker == !frame.pool_fence.is_empty() && !scope.subagent &&
+                (settings.get(if frame.tool.starts_with("openchamber_workflow") { "agentWorkflowToolEnabled" }
+                    else if frame.tool == "openchamber_terminal" { "agentTerminalToolEnabled" }
+                    else if local_render_tool { "agentRenderToolEnabled" } else { "agentControlToolEnabled" }) ?? .Bool(true)) == .Bool(true) &&
+                state.registry.current(child, ticket, scope) && !ExecuteSource.cancelled(frame)
+        }
+    }
+}
+
+priv fn dispatch_failure(status: u16, error: str) -> ocdispatch.Reply {
+    ocdispatch.Reply { status, json: "{\"error\":${std.json.encode(error)}}" }
+}
+
+priv fn dispatch_finish(call: occaller.Call, result: ocdispatch.Reply) -> occaller.Reply {
+    let data = std.json.Value.parse(result.json) ?? .Null
+    if result.status == 200 && data.is_object() { return occaller.finish(call, .Success(data)) }
+    if call.action.starts_with("schedule.") {
+        return occaller.finish(call,.Error(occaller.Failure { status:result.status,message:field_text(data,"error"),code:field_text(data,"code") }))
+    }
+    if call.action == "session.fork" && field_text(data,"partialAction") == "fork-created" {
+        return occaller.finish(call,.Error(occaller.Failure { status:result.status,message:field_text(data,"error"),
+            partial_action:"fork-created",session:field_text(data,"sessionId"),directory:field_text(data,"directory") }))
+    }
+    occaller.finish(call, .Error(occaller.Failure { status: result.status, message: field_text(data, "error") }))
+}
+
+priv fn dispatch_agent(config: Access, registry: std.sync.Shared<std.sync.Mutex<Executions>>, child: ocinvocation.Child,
+    frame: ocinvocation.Execution, authorization: str) -> Result<occaller.Reply, ocinvocation.Failure>
+    needs { ExecuteSource, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    dispatch_bound(config, registry, child, frame, authorization) { pending =>
+        provide { AgentGate(registry, child, frame, pending.ticket, config.root,false) } {
+            if !dispatch_allowed(config) { return .Err(.Denied) }
+            let reply = dispatch_local(config, pending.call)
+            if !dispatch_allowed(config) { return .Err(.Denied) }
+            .Ok(dispatch_finish(pending.call, reply))
+        }
+    }
+}
+
+priv fn dispatch_bound(config: Access, registry: std.sync.Shared<std.sync.Mutex<Executions>>, child: ocinvocation.Child,
+    frame: ocinvocation.Execution, authorization: str, run: ocinvocation.Accepted -> Result<occaller.Reply, ocinvocation.Failure>)
+    -> Result<occaller.Reply, ocinvocation.Failure> needs { ExecuteSource } {
+    if !frame.pool_fence.is_empty() { return .Err(.Denied) }
+    bound_execution(config,registry,child,frame,authorization,run)
+}
+
+priv fn bound_execution(config: Access, registry: std.sync.Shared<std.sync.Mutex<Executions>>, child: ocinvocation.Child,
+    frame: ocinvocation.Execution, authorization: str, run: ocinvocation.Accepted -> Result<occaller.Reply, ocinvocation.Failure>)
+    -> Result<occaller.Reply, ocinvocation.Failure> needs { ExecuteSource } {
+    let accepted = registry.with_mutex { mut state => begin_execute(mut state, child, frame, authorization) }
+    let pending = match accepted {
+        .Ok(value) => value,
+        .Err(reason) => return .Err(reason.clone()),
+    }
+    defer registry.with_mutex { mut state => state.registry.end(pending.ticket) }
+    let agent = if frame.pool_fence.is_empty() { pending.call.caller is .Agent } else { pending.call.caller is .Worker }
+    if !agent || pending.call.session != frame.session || pending.call.directory != config.root {
+        return .Err(.Denied)
+    }
+    run(pending)
+}

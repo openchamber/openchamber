@@ -1,0 +1,128 @@
+namespace server
+
+priv fn publication_policy(env:occapabilities.PolicyEnv,pin:str) -> (str,occapabilities.RelayPolicy)
+    needs { occapabilities.Idna } {
+    occapabilities.windows_publication(env,pin)
+}
+
+priv fn publication_key(pair:std.json.Value) -> Option<(str,Vec<u8>)> {
+    let visible = queue_value(pair,"publicJwk")
+    let secret = queue_value(pair,"privateJwk")
+    if visible.get_view("d").is_some() || relay_server_id(visible).is_none() { return .None }
+    let canonical = std.json.object()
+    let bytes = std.bytes.Bytes.new()
+    for field in ["crv","kty","x","y","d"] {
+        let value = field_text(secret,field)
+        if field != "d" {
+            if field_text(visible,field) != value { return .None }
+            canonical.push(field,.Str(value.clone()))
+        }
+        if field != "crv" && field != "kty" {
+            let part = std.enc.base64_decode_vec(value,.UrlNoPad) ?? return .None
+            if part.len() != 32 { return .None }
+            bytes.push_bytes(part)
+        }
+    }
+    .Some((canonical.finish().encode(),std.bytes.Bytes.into_vec(move bytes)))
+}
+
+priv fn publication_post(config:Access,profile:std.os.DirFd,fields:std.json.Value,path:str,meta:str,move body:Vec<u8>)
+    -> std.json.Value needs { std.os.Libc, std.sys.Fs, std.sys.Clock, http.Client, occapabilities.Idna, PushDisk } {
+    let base = field_text(fields,"path")
+    if base.contains("@") || base.contains("?") || base.contains("#") || base.contains("\\") { return .Null }
+    let destination = http.parse_url("$base$path") ?? return .Null
+    let raw = result_raw(profile,"relay-identity.json",1048576) ?? return .Null
+    let doc = std.json.Value.parse(raw) ?? return .Null
+    if !answer_unique(doc) { return .Null }
+    let (pk,key) = publication_key(queue_value(doc,"signingKey")) ?? return .Null
+    let server = std.enc.base64_str(std.crypto.sha256(pk),.UrlNoPad)
+    if server != field_text(fields,"serverId") { return .Null }
+    let ts = "${queue_now()}"
+    let hash = std.enc.base64_str(std.crypto.sha256(body),.UrlNoPad)
+    let digest = std.crypto.sha256("$ts.share.$server.POST.${destination.target}.$hash.$meta")
+    let sig = std.bytes.Bytes.zeroed(64)
+    if PushDisk.walk_sign(key,digest,mut sig.slice_mut(0,64)) != 1 { return .Null }
+    let req = http.ClientRequest.post("$base$path").with_bytes_body(move body)
+    req = req.with_header("X-OpenChamber-Ts",ts) ?? return .Null
+    req = req.with_header("X-OpenChamber-Pk",std.enc.base64_str(std.bytes.of_str(pk),.UrlNoPad)) ?? return .Null
+    req = req.with_header("X-OpenChamber-Sig",std.enc.base64_str(sig.view_of(),.UrlNoPad)) ?? return .Null
+    if !meta.is_empty() { req = req.with_header("X-OpenChamber-Share",meta) ?? return .Null }
+    let upload = path.starts_with("/w")
+    req = req.with_header("content-type",if meta.is_empty() { "application/json" } else { "application/octet-stream" }) ?? return .Null
+    let .Some(env) = config.policy else { return .Null }
+    let (revision,policy) = publication_policy(env,config.relay_pin)
+    if revision.is_empty() || revision != field_text(fields,"content") || !valid_profile(config) { return .Null }
+    if policy.enterprise && publication_base(policy.url ?? return .Null) != base { return .Null }
+    let timeout:u64 = if upload { 300000 } else { 30000 }
+    let reply = http.Client.execute(req.with_max_response_bytes(65536).with_timeout(http.ClientTimeout {
+        total_ms:timeout,connect_ms:15000,headers_ms:timeout
+    })) ?? return .Null
+    if reply.status < 200 || reply.status >= 300 { return .Null }
+    let result = std.json.Value.parse_bytes(reply.body) ?? return .Null
+    if !answer_unique(result) { return .Null }
+    result
+}
+
+priv fn publication_pin() -> str needs { std.sys.Random } {
+    let pin = ""
+    while pin.len() < 6 {
+        let random = std.sys.Random.bytes(12) ?? return ""
+        for b in random {
+            if b < 250 { pin.push("${b.to_u64() % 10}") }
+            if pin.len() == 6 { break }
+        }
+    }
+    pin
+}
+
+priv fn publication_call(config:Access,profile:std.os.DirFd,fields:std.json.Value,packet:std.json.Value)
+    -> std.json.Value needs { std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, http.Client, occapabilities.Idna, PushDisk } {
+    let action = field_text(packet,"action")
+    let id = field_text(packet,"id")
+    if action != "create" && !page_token(id,22) { return .Null }
+    if action == "read" {
+        return publication_post(config,profile,fields,"/p/states","",std.bytes.of_str("{\"ids\":[\"$id\"]}"))
+    }
+    if action == "revoke" { return publication_post(config,profile,fields,"/p/$id/close","",std.bytes.of_str("{}")) }
+    let doc = queue_value(packet,"document").encode()
+    let size = doc.len()+29
+    if size > 33554432 { return std.json.Value.parse(r#"{"oversize":true}"#) ?? .Null }
+    let access = field_text(packet,"access")
+    let key = if action == "create" { std.sys.Random.bytes(32) ?? return .Null }
+        else { std.enc.base64_decode_vec(field_text(packet,"key"),.UrlNoPad) ?? return .Null }
+    let salt = if access == "public" { "openchamber-public-walkthrough-v1" }
+        else if action == "create" { publication_pin() } else { field_text(packet,"pin") }
+    if access == "pin" && salt.len() != 6 { return .Null }
+    let blob = std.bytes.Bytes.zeroed(size)
+    let hash = std.bytes.Bytes.zeroed(32)
+    if PushDisk.walk_seal(key,salt,doc,mut blob.slice_mut(0,size),mut hash.slice_mut(0,32)) != 1 { return .Null }
+    if action == "update" {
+        let reply = publication_post(config,profile,fields,"/w/$id","",std.bytes.Bytes.into_vec(move blob))
+        if reply.is_null() { return .Null }
+        return service_replace(std.json.object().finish(),"updated",.Some(.Bool(field_text(reply,"id") == id)))
+    }
+    let meta = std.json.object()
+    page_pick(mut meta,packet,"access expiresAt")
+    meta.push("authHash",.Str(std.enc.base64_str(hash.view_of(),.UrlNoPad)))
+    meta.push("kind",.Str("walkthrough"))
+    meta.push("wantsAnswer",.Bool(false))
+    let encoded = std.enc.base64_str(std.bytes.of_str(meta.finish().encode()),.UrlNoPad)
+    let reply = publication_post(config,profile,fields,"/w",encoded,std.bytes.Bytes.into_vec(move blob))
+    let created = field_text(reply,"id")
+    if !page_token(created,22) { return .Null }
+    let url = field_text(reply,"url")
+    let relay = http.parse_url(field_text(fields,"path")) ?? return .Null
+    let valid = if (try http.parse_url(url)) is .Ok(link) {
+        link.target == "/w/$created" && (url.starts_with("https://") ||
+            (link.scheme == relay.scheme && link.host == relay.host && link.port == relay.port))
+    } else { false }
+    if !valid || url.len() > 8192 || url.contains("@") || url.contains("?") || url.contains("#") || url.contains("\\") {
+        let _ = publication_post(config,profile,fields,"/p/$created/close","",std.bytes.of_str("{}"))
+        return .Null
+    }
+    let row = std.json.object()
+    page_pick(mut row,reply,"id url")
+    row.push("key",.Str(std.enc.base64_str(key,.UrlNoPad)))
+    row.push("pin",if access == "pin" { .Str(salt) } else { .Null })
+    row.finish()
+}

@@ -1,0 +1,157 @@
+namespace server
+
+// Writes to a chat that lives on a paired machine. The hub translates the
+// folder and sends the request once. The machine checks its own grants.
+priv fn node_session_route(id: u32) -> bool {
+    match id {
+        32 | 60 | 61 | 172 | 287 | 302 | 304 | 305 | 307 | 308 | 1743 | 1744 | 2220 | 2221 | 2224 => true,
+        _ => (id >= 27 && id <= 31) || (id >= 111 && id <= 117) || (id >= 1790 && id <= 1794),
+    }
+}
+
+priv fn node_session_write(req: http.Request) -> bool {
+    node_session_route(req.route_id) && (req.method() == .Post || req.method() == .Put || req.method() == .Delete)
+}
+
+// These carry no JSON. The SDK sends them without a content type.
+priv fn node_session_bodyless(id: u32) -> bool {
+    match id { 112 | 114 | 115 | 116 | 117 | 1792 | 1793 | 1794 | 2220 | 2224 => true, _ => false }
+}
+
+// The folder travels in the header. Only an interrupt has a query of its own.
+priv fn node_session_query(req: http.Request, folder: str) -> Option<str> {
+    let tail = ""
+    let named = false
+    for (key, value) in parameters(req)? {
+        if key == "directory" || key == "location[directory]" {
+            if named || value != folder { return .None }
+            named = true
+        } else if key == "resume" && req.route_id == 1794 && (value == "true" || value == "false") {
+            tail = "?resume=$value"
+        } else { return .None }
+    }
+    .Some(tail)
+}
+
+// The body names the same folder as the request or none at all.
+priv fn node_session_body(folder: str, root: str, raw: str) -> Result<str, http.Response> {
+    let doc = std.json.Value.parse(raw) ?? return .Err(problem(400, "Invalid JSON"))
+    if !doc.is_object() || !answer_unique(doc) { return .Err(problem(400, "Invalid JSON")) }
+    let .Some(named) = doc.get_view("directory") else { return .Ok(raw.clone()) }
+    if named.as_str() != .Some(folder.clone()) { return .Err(problem(403, "Directory not authorized")) }
+    .Ok(fork_replace(doc, "directory", .Str(root.clone())).encode())
+}
+
+priv fn node_session_answer(route: u32, id: str, doc: std.json.Value) -> std.json.Value {
+    if route >= 111 && route <= 117 {
+        let answer = node_rows(id, doc, "sessions")
+        if doc.get_view("session") is .Some(row) { answer = fork_replace(answer, "session", node_keyed(id, row, "directory")) }
+        return answer
+    }
+    if route == 287 { return node_answer(id, doc) }
+    doc.clone()
+}
+
+/// A write that a paired hub sends to a chat in the project this server opened.
+priv fn paired_session(req: http.Request, config: Access) -> bool
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !node_session_write(req) || !config.managed || config.supervised.is_some() || !config.satellite.is_empty() ||
+        !config.move_session.is_empty() || config.checkout_pin.is_some() || req.header("cookie").is_some() ||
+        req.header("origin").is_some() || !directory_present(req) || config.root.is_empty() ||
+        request_folder(req) != config.root || !valid_profile(config) || node_session_query(req, config.root).is_none() { return false }
+    let path = std.text.from_utf8_slice(req.path()) ?? return false
+    let peer = hub(req, config) ?? return false
+    peer.guard(path, [config.root.clone()]) ?? return false
+    true
+}
+
+/// None leaves the request to the admission of a local chat.
+priv fn node_session_admit(req: http.Request, config: Access, fields: http.ClientHeaders, valid: bool, restricted: bool)
+    -> Option<http.ExchangeHeadVerdict> needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !request_folder(req).starts_with("/nodes/") {
+        if valid || !paired_session(req, config) { return .None }
+        if config.upstream == 0 { return .Some(.Reply(problem(503, "OpenCode unavailable"))) }
+        return .Some(.Proceed)
+    }
+    if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
+        return .Some(.Reply(problem(404, "Not found")))
+    }
+    if fields.get_all("x-opencode-directory").len() > 1 { return .Some(.Reply(problem(400, "Ambiguous directory"))) }
+    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+        return .Some(.Reply(problem(400, "Ambiguous credentials")))
+    }
+    if restricted { return .Some(.Reply(problem(403, "Owner access required"))) }
+    if !valid {
+        if hub(req, config).is_some() { return .Some(.Reply(transit())) }
+        return .Some(.Reply(problem(401, "Authentication required")))
+    }
+    if machine_action_guard(req, config) is .Some(answer) { return .Some(.Reply(answer)) }
+    if !node_session_bodyless(req.route_id) && !session_project_json(req) {
+        return .Some(.Reply(problem(415, "Expected application/json")))
+    }
+    .Some(.Proceed)
+}
+
+// The key can be revoked while the request waits for a worker.
+priv fn node_session_ended(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let auth = req.header("authorization") ?? return false
+    if !auth.starts_with("Bearer oc_client_") || local_client_token(auth, config, pages) ||
+        device_key(auth, config, relayed(req,config)).is_some() { return false }
+    !paired_session(req, project_access(req, config))
+}
+
+priv fn node_session_lost() -> http.Response {
+    json(502, r#"{"code":"node_unreachable","error":"The machine could not be reached."}"#)
+}
+
+// Called by machine_request, which has just checked who listens on the port.
+// Choosing a model for a message can take longer than other machine calls.
+priv fn node_session_deliver(port: u16, token: str, path: str, body: Option<str>, directory: str, method: str) -> Option<MachineAnswer>
+    needs { http.Client } {
+    let url = "http://127.0.0.1:$port$path"
+    let call = if method == "DELETE" { http.ClientRequest.delete(url) } else if method == "PUT" { http.ClientRequest.put(url) }
+        else { http.ClientRequest.post(url) }
+    if body is .Some(text) { call = call.with_json_body(text) }
+    call = call.with_header("Authorization", "Bearer $token") ?? return .None
+    call = call.with_header("x-opencode-directory", ocproxy.encode_directory(directory, false)) ?? return .None
+    call = call.with_header("x-opencode-directory-encoding", "uri") ?? return .None
+    let reply = try http.Client.execute(call.with_max_response_bytes(if path.starts_with("/api/message-queue/") { 536870912 } else { 33554432 }).with_timeout(http.ClientTimeout { total_ms: 60000 }))
+    let answer = reply.ok()?
+    .Some(MachineAnswer { status: answer.status.to_u64(), data: std.json.Value.parse_bytes(answer.body) ?? .Null })
+}
+
+// A lost answer does not say whether the machine took the write, so nothing
+// here repeats it. The client decides, as it does for a local chat.
+priv fn node_session_send(req: http.Request, config: Access) -> http.Outcome
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    if machine_action_guard(req, config) is .Some(answer) { return .Reply(answer) }
+    if !node_oauth_scope(req, request_headers(req) ?? return .Reply(transit())) { return .Reply(transit()) }
+    let folder = request_folder(req)
+    let id = folder[7..19].clone()
+    let root = node_local_path(id, folder) ?? return .Reply(transit())
+    let path = std.text.from_utf8_slice(req.path()) ?? return .Reply(problem(400, "Invalid path"))
+    if path.contains("%") || (path.starts_with("/api/session/") && !work_id(req.param(0) ?? "")) {
+        return .Reply(problem(400, "Invalid session request"))
+    }
+    path.push(node_session_query(req, folder) ?? return .Reply(transit()))
+    let body: Option<str> = .None
+    if req.body_bytes().len != 0 || !node_session_bodyless(req.route_id) {
+        let raw = std.text.from_utf8_slice(req.body_bytes()) ?? return .Reply(problem(400, "Invalid JSON"))
+        body = match node_session_body(folder, root, raw) { .Ok(value) => .Some(value.clone()), .Err(answer) => return .Reply(answer) }
+    }
+    let denied = problem(403, "Machine not authorized")
+    let book = machine_book(config) ?? return .Reply(denied)
+    let peer = verified_machine(config, id) ?? return .Reply(denied)
+    if !machine_current(config, book) { return .Reply(denied) }
+    let method = if req.method() == .Delete { "DELETE" } else if req.method() == .Put { "PUT" } else { "POST" }
+    let reply = machine_request(config, peer.port, peer.relay, peer.server_id, peer.token, path, body, false, false, root, method)
+        ?? return .Reply(node_session_lost())
+    let status = reply.status
+    if !machine_current(config, book) { return .Reply(denied) }
+    // The machine's 401 is about the hub's key. Passed on, it would sign the person out here.
+    if status == 401 { return .Reply(json(502, r#"{"code":"node_refused","error":"The machine no longer accepts the hub's token; add it again."}"#)) }
+    if status == 204 { return .Reply(http.Response.no_content()) }
+    if status < 200 || status > 599 || (status >= 300 && status < 400) { return .Reply(problem(502, "Invalid machine answer")) }
+    .Reply(json(status.to_u16(), (if status < 300 { node_session_answer(req.route_id, id, reply.data) } else { reply.data }).encode()))
+}

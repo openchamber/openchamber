@@ -1,0 +1,58 @@
+namespace ocsync
+
+priv fn asked(kind: str, session: str, id: str) -> std.json.Value fails { std.json.Bad } {
+    let raw = if kind == "form.created" { "{\"form\":{\"id\":\"$id\",\"sessionID\":\"$session\"},\"sessionID\":\"$session\"}" }
+        else { "{\"id\":\"$id\",\"sessionID\":\"$session\",\"action\":\"bash\",\"resources\":[]}" }
+    std.json.Value.parse("{\"type\":\"$kind\",\"data\":$raw}")?
+}
+
+priv fn permission_row(session: str, id: str) -> std.json.Value {
+    permission(session, id, std.json.Value.parse(r#"{"action":"bash","resources":[]}"#) ?? .Null, "")
+}
+
+priv fn listing(session: str, permissions: Vec<std.json.Value>, forms: Vec<std.json.Value> = []) -> Option<Map<str, Pending>> {
+    let rows = Map.new<str, Pending>()
+    rows.insert(session.clone(), Pending { forms: forms.clone(), permissions: permissions.clone() })
+    .Some(move rows)
+}
+
+test "a session that ended during the gap is announced as idle, and a newer turn is kept" {
+    let d = Directory.new("node", "/nodes/a/b", 1)
+    let s = d.stream()
+    for id in ["ended", "gone", "again", "still"] { assert(d.apply_at(s, id, .None, .Started(5), 10)) }
+    let read = d.begin_remote()
+    assert(d.apply_at(s, "again", .None, .Started(50), 60))
+    let rows: Vec<RemoteSession> = [RemoteSession { id: "ended", busy: false }, RemoteSession { id: "again", busy: false },
+        RemoteSession { id: "still", busy: true, started: .Some(5) }, RemoteSession { id: "new", busy: true, started: .Some(7) },
+        RemoteSession { id: "old", busy: false }]
+    let change = d.finish_remote(read, RemoteState { sessions: rows.clone() }, 100)
+    let told: Vec<str> = []
+    for row in change.statuses { told.push("${row.id}:${row.status is .Busy}") }
+    assert(told == ["ended:false", "new:true", "old:false"])
+    assert(d.status("ended") is .Idle && d.status("again") is .Busy && d.status("gone") is .Busy)
+    assert(d.started_at("new") == .Some(7) && !change.pending)
+    // Only a complete answer says that an unlisted session has ended.
+    let next = d.finish_remote(d.begin_remote(), RemoteState { sessions: rows, complete: true }, 110)
+    assert(next.statuses.len() == 2 && d.status("gone") is .Idle && d.status("again") is .Idle)
+}
+
+test "answered requests go, those asked after the read began stay, and an unchanged list is quiet" {
+    let d = Directory.new("node", "/nodes/a/b", 1)
+    let s = d.stream()
+    for id in ["answered", "open"] { let _ = d.wire(s, asked("permission.asked", "ses_a", id)?, 1) }
+    let _ = d.wire(s, asked("form.created", "ses_b", "form")?, 1)
+    let read = d.begin_remote()
+    let _ = d.wire(s, asked("permission.asked", "ses_a", "late")?, 2)
+    let _ = d.wire(s, std.json.Value.parse(r#"{"type":"permission.replied","data":{"sessionID":"ses_a","requestID":"open"}}"#)?, 2)
+    let change = d.finish_remote(read, RemoteState { sessions: [], pending: listing("ses_a", [permission_row("ses_a", "open"), permission_row("ses_a", "missed")]) }, 3)
+    assert(change.pending)
+    let .Some(held) = d.requests.get_view("ses_a") else { assert(false); return }
+    assert(held.permissions.contains("late") && held.permissions.contains("missed") && held.permissions.len() == 2)
+    assert(!d.waiting("ses_b"))
+    let same = listing("ses_a", [permission_row("ses_a", "late"), permission_row("ses_a", "missed")])
+    assert(!d.finish_remote(d.begin_remote(), RemoteState { sessions: [], pending: same }, 4).pending)
+    // An answer without requests is not an answer that there are none.
+    assert(!d.finish_remote(d.begin_remote(), RemoteState { sessions: [] }, 5).pending && d.waiting("ses_a"))
+    let foreign = d.finish_remote(d.begin_remote(), RemoteState { sessions: [], pending: listing("ses_a", [permission_row("ses_x", "late"), permission_row("ses_a", "late"), permission_row("ses_a", "missed")]) }, 6)
+    assert(!foreign.pending)
+}

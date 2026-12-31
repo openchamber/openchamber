@@ -1,0 +1,187 @@
+namespace ocschedule
+
+test "a slot missed without access is skipped on return, a fresh slot is kept" {
+    for recurring in [true,false] {
+        let (p,s,ctx,alarms) = scheduled(recurring)
+        let due = alarms[0].due
+        s.access.now = due - 1
+        assert(!p.skip_missed(s,ctx,"t"))
+        s.access.now = due + 4999
+        assert(!p.skip_missed(s,ctx,"t"))
+        s.access.now = due + 5000
+        let denied = s.clone()
+        denied.access.allowed = false
+        assert(!p.skip_missed(denied,ctx,"t"))
+        let claimed = p.clone()
+        // Run now keeps the slots that the timer still owes.
+        ctx.armed = alarms.clone()
+        ctx.owed = true
+        assert(claimed.apply(s,ctx,"run","t",.Null).effect is .Run { .. })
+        // Another function gives up a recurring slot behind an earlier run.
+        assert(claimed.skip_missed(s,ctx,"t") == !recurring)
+        ctx.owed = false
+        assert(claimed.supported(ctx) && get(claimed.config,"nativeScheduleClaims").get_view("t").is_some())
+        assert(p.skip_missed(s,ctx,"t"))
+        assert(!p.skip_missed(s,ctx,"t"))
+        let .Ok(left) = p.alarms(s,ctx,due - 1) else { assert(false); return }
+        if !recurring {
+            // As on web: still on, no next time, and an edit of the name does not bring the slot back.
+            for op in ["list","schedule.update"] {
+                assert(p.apply(s,ctx,op,"t",if op == "list" { .Null } else { std.json.Value.parse(r#"{"name":"renamed"}"#)? }).reply.status == 200)
+                let row = tasks(p)[0]
+                let state = get(row,"state")
+                assert(yes(row,"enabled") && get(state,"nextRunAt").is_null() && get(state,"sendRetry").is_null() && get(state,"lastScheduledFor").is_null())
+            }
+            assert(left.is_empty() && p.supported(ctx))
+            assert(!p.hold_once(s,ctx,"t",1,true))
+            continue
+        }
+        assert(left.len() == 1 && left[0].due == due + 600000)
+        s.access.now = left[0].due
+        assert(p.tick(s,ctx,left[0]).effect is .Run { .. })
+    }
+}
+
+test "a slot that may already have been sent does not start again" {
+    for recurring in [true,false] {
+        let (p,s,ctx,alarms) = scheduled(recurring)
+        let due = alarms[0].due
+        s.access.now = due + 100
+        let before = p.config.encode()
+        assert(!p.skip_slot(s,ctx,"t",due - 600000) && !p.skip_slot(s,ctx,"other",due) && !p.skip_slot(s,ctx,"t",0))
+        let denied = s.clone()
+        denied.access.allowed = false
+        assert(!p.skip_slot(denied,ctx,"t",due) && p.config.encode() == before)
+        assert(p.skip_slot(s,ctx,"t",due) && !p.skip_slot(s,ctx,"t",due) && p.supported(ctx))
+        assert(p.tick(s,ctx,alarms[0]).reply.status == 409)
+        assert(p.apply(s,ctx,"list","",std.json.object().finish()).reply.status == 200)
+        let .Ok(left) = p.alarms(s,ctx,due - 1) else { assert(false); return }
+        if recurring { assert(left.len() == 1 && left[0].due == due + 600000) } else { assert(left.is_empty()) }
+    }
+}
+
+test "an older project does not take the slot that is already armed" {
+    let (p,s,ctx,alarms) = scheduled(true)
+    let due = alarms[0].due
+    assert(p.stored_slot("t") == due && p.stored_slot("other") == 0)
+    let armed = alarms[0].clone()
+    armed.due = due + 600000
+    armed.wake = due + 600000
+    s.access.now = armed.due + 100
+    assert(p.tick(s,ctx,armed).reply.status == 409)
+    // The same slot when the host starts after the stored one passed.
+    let .Ok(none) = p.alarms(s,ctx,due + 5) else { assert(false); return }
+    let .Ok(ahead) = p.alarms_ahead(s,ctx,due + 5) else { assert(false); return }
+    let .Ok(same) = p.alarms_ahead(s,ctx,due - 1) else { assert(false); return }
+    assert(none.is_empty() && ahead.len() == 1 && ahead[0].matches(armed) && same.len() == 1 && same[0].due == due)
+    assert(p.skip_slot(s,ctx,"t",due,armed.due) && p.stored_slot("t") == armed.due && p.supported(ctx))
+    assert(p.tick(s,ctx,armed).effect is .Run { .. })
+}
+
+test "a time from before the start arms the next slot, not a passed one" {
+    let (p,s,ctx,alarms) = scheduled(true)
+    let due = alarms[0].due
+    let boot = due + 5
+    s.access.now = due + 1200000 + 6000
+    let .Ok(late) = p.alarms_ahead(s,ctx,boot) else { assert(false); return }
+    assert(late.len() == 1 && late[0].due == due + 1800000)
+    // A slot that is armed and still waits for its chat is kept.
+    let waits = late[0].clone()
+    waits.due = due + 1200000
+    waits.wake = waits.due
+    ctx.armed = [waits.clone()]
+    let .Ok(kept) = p.alarms_ahead(s,ctx,boot) else { assert(false); return }
+    assert(kept.len() == 1 && kept[0].matches(waits))
+    // Another program changed the schedule and kept the time.
+    let list = tasks(p)
+    let schedule = get(list[0],"schedule")
+    put(mut schedule,"cron",.Str("5 * * * *"))
+    put(mut list[0],"schedule",schedule)
+    store(mut p,list)
+    let .Ok(moved) = p.alarms_ahead(s,ctx,due - 1) else { assert(false); return }
+    assert(p.moved_slot("t") && moved.len() == 1 && moved[0].due > s.access.now && (moved[0].due / 60000) % 60 == 5)
+    assert(p.skip_slot(s,ctx,"t",due,moved[0].due) && !p.moved_slot("t") && p.stored_slot("t") == moved[0].due)
+}
+
+test "a one-time slot saved or claimed before access was lost is not given up" {
+    let p = fixture()
+    let s = caller()
+    let ctx = context()
+    let a = queued_once(mut p,s,ctx)
+    s.access.now = a.due + 100
+    let before = p.clone()
+    assert(p.hold_once(s,ctx,"t",1,false))
+    s.access.now = a.due + 600000
+    assert(!p.skip_missed(s,ctx,"t"))
+    assert(p.settle(s,a.key,"run1",.None,answer("sent")).reply.status == 200)
+    assert(!p.skip_missed(s,ctx,"t"))
+    let .Ok(left) = p.alarms(s,ctx,s.access.now) else { assert(false); return }
+    ctx.run_id = "run2"
+    assert(left.len() == 1 && p.tick(s,ctx,left[0]).effect is .Run { due: .Some(_), .. })
+    // The occurrence now belongs to that run.
+    assert(!p.skip_missed(s,ctx,"t"))
+    // The waiting message of an earlier Run now is still sent, but no longer
+    // counts as the slot, so the task stays on.
+    assert(before.skip_missed(s,ctx,"t"))
+    assert(before.settle(s,a.key,"run1",.None,answer("sent")).reply.status == 200)
+    assert(yes(tasks(before)[0],"enabled") && get(get(tasks(before)[0],"state"),"nextRunAt").is_null())
+}
+
+test "the slot of a message that waits unsent starts again after an older project came back" {
+    let (p,s,ctx,first) = scheduled(true)
+    let due = first[0].due
+    // The message of the second slot waits. The project came back with the first one, the third is armed.
+    let waits = Waiting { id: "t", target: "ses_one", due: due + 600000 }
+    s.access.now = waits.due + 60000
+    ctx.known = s.access.now
+    let third = first[0].clone()
+    third.due = due + 1200000
+    third.wake = third.due
+    ctx.armed = [third.clone()]
+    let .Ok(lost) = p.alarms_ahead(s,ctx,due + 5) else { assert(false); return }
+    assert(lost.len() == 1 && lost[0].due == third.due)
+    ctx.waiting = [waits.clone()]
+    // The server may also have started after that slot.
+    for boot in [due - 1,due + 5,s.access.now] {
+        let .Ok(found) = p.alarms_ahead(s,ctx,boot) else { assert(false); return }
+        assert(found.len() == 1 && found[0].due == waits.due && found[0].wake == waits.due)
+    }
+    // Not for another chat, a slot outside the schedule, a later stored slot or a claim.
+    for (target,at) in [("ses_two",waits.due),("ses_one",waits.due + 1),("ses_one",due - 600000)] {
+        ctx.waiting = [Waiting { id: "t", target: target.clone(), due: at }]
+        let .Ok(other) = p.alarms_ahead(s,ctx,due + 5) else { assert(false); return }
+        assert(other.len() == 1 && other[0].due == third.due)
+    }
+    ctx.waiting = [waits.clone()]
+    let run = p.clone()
+    assert(run.skip_slot(s,ctx,"t",due,waits.due))
+    let .Ok(now) = run.alarms_ahead(s,ctx,due + 5) else { assert(false); return }
+    ctx.run_id = "run_two"
+    assert(now.len() == 1 && run.tick(s,ctx,now[0]).effect is .Run { .. })
+    let .Ok(after) = run.alarms_ahead(s,ctx,due + 5) else { assert(false); return }
+    assert(after.len() == 1 && after[0].due == third.due)
+}
+
+test "a slot that passed while the project was known without it is not run late" {
+    for recurring in [true,false] {
+        let (p,s,ctx,first) = scheduled(recurring)
+        let due = first[0].due
+        s.access.now = due + 8000
+        // The project could not be read since before the slot, or the slot is still armed.
+        let before: u64 = 0
+        for (known,armed) in [(before,false),(due,false),(due + 8000,true)] {
+            ctx.known = known
+            ctx.armed = if armed { first.clone() } else { [] }
+            let .Ok(late) = p.alarms_ahead(s,ctx,due - 1000) else { assert(false); return }
+            assert(late.len() == 1 && late[0].matches(first[0]))
+        }
+        ctx.known = due + 8000
+        ctx.armed = []
+        let .Ok(missed) = p.alarms_ahead(s,ctx,due - 1000) else { assert(false); return }
+        if recurring { assert(missed.len() == 1 && missed[0].due == due + 600000) } else { assert(missed.is_empty()) }
+        s.access.now = due + 4000
+        ctx.known = s.access.now
+        let .Ok(fresh) = p.alarms_ahead(s,ctx,due - 1000) else { assert(false); return }
+        assert(fresh.len() == 1 && fresh[0].matches(first[0]))
+    }
+}

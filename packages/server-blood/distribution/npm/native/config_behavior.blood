@@ -1,0 +1,89 @@
+namespace core
+
+priv fn config_selection(c: Call, value: u64, machine: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_same(c.env, value, c.boolean(false))? { return value }
+    let provider = c.cfg_opt(value, "provider")?
+    if core.napi.js_type(c.env, provider)? == .Undefined || (machine && core.napi.js_type(c.env, provider)? != .Text) { return c.null() }
+    provider
+}
+
+priv fn config_behavior_error(c: Call, action: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let fallback = match action {
+        "mcp_skills" | "mcp_apps" => return c.method(c.arg(3), "sendStatus", [c.number(500.0)?])?,
+        "video" => return c.cfg_fail(500, "Failed to load the video model")?,
+        "saveVideo" => return c.cfg_fail(500, "Failed to save the video model")?,
+        "warming" => "save session warming",
+        "read" => "read the web search config source",
+        "write" => "save the web search choice",
+        "compaction" => "save compaction settings",
+        _ => action.clone(),
+    }
+    let _ = c.method(core.napi.js_global(c.env, "console")?, "error", [c.string("Failed to $fallback:")?])?
+    let message = c.get(c.arg(5), "message")?
+    if c.cfg_has(message)? { return c.cfg_reply(500, c.cfg_one("error", message)?)? }
+    c.cfg_fail(500, "Failed to $fallback")?
+}
+
+pub fn config_behavior(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let op = c.text(c.arg(1))?
+    let req = c.arg(2)
+    let body = c.get(req, "body")?
+    let result = c.undefined()
+    match op {
+        "error" => return config_behavior_error(c, c.text(c.arg(4))?)?,
+        "invalid" => return c.cfg_fail(400, "enabled must be a boolean")?,
+        "video" => return c.cfg_reply(200, c.cfg("getVideoModel", [])?)?,
+        "mcp_apps" | "mcp_skills" => {
+            let merged = c.get(c.cfg("readConfigLayers", [c.null()])?, "mergedConfig")?
+            let value = c.cfg_opt(c.get(merged, "experimental")?, op)?
+            return c.cfg_reply(200, c.cfg_one("enabled", c.boolean(core.napi.js_is_true(c.env, value)?))?)?
+        },
+        "warming" => {
+            let enabled = c.cfg_opt(body, "enabled")?
+            if core.napi.js_type(c.env, enabled)? != .Bool { return c.cfg_fail(400, "enabled must be a boolean")? }
+            result = c.cfg("setWarmingEnabled", [enabled])?
+        },
+        "saveVideo" | "compaction" => {
+            let video = op == "saveVideo"
+            if !video && (core.napi.js_type(c.env, body)? == .Null || core.napi.js_type(c.env, body)? == .Undefined) { body = c.object()? }
+            let schema = c.get(c.arg(0), if video { "videoModelUpdateSchema" } else { "compactionUpdateSchema" })?
+            let parsed = c.method(schema, "safeParse", [body])?
+            if !c.cfg_has(c.get(parsed, "success")?)? {
+                return c.cfg_fail(400, if video { "Expected a providerID/modelID or null" } else { "buffer must be a token count, a share such as \"20%\" or null, keepTokens a token count or null, auto and background booleans" })?
+            }
+            let data = c.get(parsed, "data")?
+            if video { return c.cfg_reply(200, c.cfg_merge(c.cfg_one("success", c.boolean(true))?, c.cfg("setVideoModel", [c.get(data, "model")?])?)?)? }
+            result = c.cfg("setCompactionSettings", [data])?
+        },
+        "selection" => {
+            let source = c.cfg_merge(c.object()?, c.arg(4))?
+            let selection = c.null()
+            for entry in c.cfg_rows(c.arg(5))? {
+                if !c.cfg_eq(c.get(entry, "type")?, "document")? { continue }
+                let value = c.get(c.get(entry, "info")?, "websearch")?
+                if core.napi.js_type(c.env, value)? != .Undefined { selection = config_selection(c, value, false)? }
+            }
+            c.set(source, "selection", selection)?
+            return c.cfg_reply(200, source)?
+        },
+        _ => {
+            let query = c.get(req, "query")?
+            let machine = c.cfg_eq(c.get(query, "scope")?, "machine")?
+            let dir = c.arg(4)
+            if op == "write" && core.napi.js_type(c.env, c.arg(5))? == .Undefined { return c.cfg_fail(400, "selection must be false, null, \"random\" or a provider id")? }
+            if !machine && c.cfg_has(c.get(query, "directory")?)? && !c.cfg_has(dir)? { return c.cfg_fail(404, "The selected checkout is unavailable.")? }
+            if op == "read" {
+                if !machine { return c.cfg_reply(200, c.cfg("getWebSearchSource", [dir])?)? }
+                let merged = c.get(c.cfg("readConfigLayers", [c.null()])?, "mergedConfig")?
+                let source = c.cfg_one("projectPath", c.null())?
+                c.set(source, "selection", config_selection(c, c.get(merged, "websearch")?, true)?)?
+                return c.cfg_reply(200, source)?
+            }
+            if c.cfg_has(dir)? && c.cfg_has(c.get(c.cfg("getWebSearchSource", [dir])?, "projectPath")?)? { return c.cfg_fail(409, "The selected project overrides web search.")? }
+            result = c.cfg("setWebSearchSelection", [c.arg(5)])?
+        },
+    }
+    let out = c.cfg_one("success", c.boolean(true))?
+    c.set(out, "changed", c.get(result, "changed")?)?
+    c.cfg_reply(200, out)?
+}

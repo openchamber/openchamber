@@ -1,0 +1,43 @@
+namespace server
+
+priv shareable extern service BranchRead {
+    fn ahead(root: std.ffi.CStr, name: std.ffi.CStr) -> i64 = "ocbranch_ahead"
+    fn holds(root: std.ffi.CStr, sha: std.ffi.CStr) -> i64 = "ocbranch_holds"
+}
+
+// The UI asks for at most five distinct branches. This is a local metadata
+// read, independent of the grant for remote operations or Git writes.
+priv fn branch_counts(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, state: RepoOwner) -> http.Response
+    needs { BranchRead, std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native } {
+    let query = parameters(req, true) ?? return problem(400, "Invalid query")
+    if query.len() != 1 || query[0].0 != "directory" { return problem(400, "directory parameter is required") }
+    if query[0].1 != config.root || !repo_live(config, meta, pages) { return problem(403, "Directory not authorized") }
+    if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+        return problem(415, "Expected application/json")
+    }
+    let body = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON"))
+    if !body.is_object() || !answer_unique(body) { return problem(400, "Invalid JSON") }
+    for key in ["directory", "cwd"] {
+        if body.get_view(key).is_some() && field_text(body, key) != config.root { return problem(403, "Directory not authorized") }
+    }
+    let names = std.json.decode<Vec<str>>(std.json.encode(body.get("branches") ?? .Null)) ?? return problem(400, "branches must be an array of branch names")
+    let bound = repo_bind(config.root) ?? return problem(409, "Checkout unavailable")
+    if (state.checkout.is_some() && state.checkout != .Some(bound.clone())) ||
+        (config.git_writes && config.git_origin != .Some(bound.clone())) { return problem(409, "Checkout changed") }
+    let seen = Set.new<str>()
+    let counts = Map.new<str,u64>()
+    provide { std.mem.Arena } {
+        let root = std.ffi.CStr.from_str(config.root) ?? return problem(403, "Directory not authorized")
+        for name in names {
+            if seen.len() == 5 { break }
+            if name.is_empty() || !seen.insert(name.clone()) || name.starts_with("-") { continue }
+            let branch = std.ffi.CStr.from_str(name) ?? continue
+            let n = BranchRead.ahead(root, branch)
+            if n < 0 { return problem(500, "Failed to get branch push status") }
+            if n > 0 { counts.insert(name.clone(), n.to_u64()) }
+        }
+    }
+    if !repo_live(config, meta, pages) || repo_bind(config.root) != .Some(bound.clone()) { return problem(409, "Checkout changed") }
+    json(200, "{\"counts\":${std.json.encode(counts)}}")
+}

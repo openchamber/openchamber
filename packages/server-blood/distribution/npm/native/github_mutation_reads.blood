@@ -1,0 +1,131 @@
+namespace core
+
+priv fn gh_comment_id(c: Call, rest: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = gh_input(c, "commentId")?
+    if rest && !gh_int(c, id)? { core.napi.js_raise(c.env, "TypeError", "GitHub REST comment ID is missing")? }
+    if !rest && !gh_str(c, id)? { core.napi.js_raise(c.env, "TypeError", "GitHub GraphQL comment ID is missing")? }
+    id
+}
+priv fn gh_mut_completion(c: Call, result: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_mut_mode(c, "reconcile")? { return result }
+    let out = gh_obj(c, "state", c.string("succeeded")?)?
+    c.set(out, "result", result)?
+    out
+}
+pub fn gh_unknown_outcome(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_obj(c, "state", c.string("outcome-unknown")?)? }
+priv fn gh_confirm(c: Call, matched: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if matched { return gh_mut_completion(c, c.object()?)? }
+    gh_unknown_outcome(c)?
+}
+priv fn gh_conversation_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let query = gh_project(c, gh_req(c, "project")?, "comment_id", gh_comment_id(c, true)?)?
+    let failure = if gh_mut_mode(c, "resolve")? { "github.mutationReject" } else { "github.commentFailure" }
+    gh_await(c, try gh_rest(c, "issues", "getComment", query), c.receiver(), "github.commentRead", failure)?
+}
+pub fn gh_comment_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_confirm(c, gh_op(c)?.ends_with("-delete") && gh_eq(c, gh_dep(c, "statusOf", [c.arg(0)])?, c.number(404.0)?)?)? }
+priv fn gh_comment_on(c: Call, owner: u64, name: u64, number: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_str(c, owner)? && gh_str(c, name)? && gh_eq(c, number, gh_nested(c, "target", "number")?)? && gh_lower(c, owner)? == gh_lower(c, gh_nested(c, "project", "owner")?)? && gh_lower(c, name)? == gh_lower(c, gh_nested(c, "project", "name")?)?
+}
+pub fn gh_comment_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = gh_field(c, c.arg(0), "data")?
+    let body = gh_field(c, data, "body")?
+    if gh_mut_mode(c, "reconcile")? { return gh_confirm(c, gh_op(c)?.ends_with("-update") && gh_plain(c, data)? && gh_str(c, body)? && gh_eq(c, body, gh_input(c, "body")?)?)? }
+    if !gh_plain(c, data)? || !gh_str(c, body)? { gh_invalid(c, "GitHub returned an invalid comment")? }
+    let decoder = core.napi.js_global(c.env, "decodeURIComponent")?
+    for key in ["issue_url", "html_url"] {
+        let url = gh_url(c, c.get(data, key)?)?
+        if gh_missing(c, url)? { continue }
+        let parts = gh_match(c, c.get(url, "pathname")?, r"/(?:repos/([^/]+)/([^/]+)/issues|([^/]+)/([^/]+)/(?:issues|pull))/([1-9]\d*)/?$")?
+        if gh_missing(c, parts)? { continue }
+        let api = gh_truth(c, c.get(parts, "1")?)?
+        let owner = match try c.call(decoder, c.undefined(), [c.get(parts, if api { "1" } else { "3" })?]) { .Ok(v) => v, .Err(_) => { let _ = core.napi.js_catch(c.env); continue }, }
+        let name = match try c.call(decoder, c.undefined(), [c.get(parts, if api { "2" } else { "4" })?]) { .Ok(v) => v, .Err(_) => { let _ = core.napi.js_catch(c.env); continue }, }
+        if gh_comment_on(c, owner, name, gh_number_value(c, c.get(parts, "5")?)?)? { return gh_mut_resolved(c)? }
+    }
+    gh_bad_target(c, "Comment is not on this issue or pull request")?
+    c.undefined()
+}
+priv fn gh_mut_graph(c: Call, key: str, query: u64, next: str, error: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let doc = c.get(gh_wire(c, "documents")?, key)?
+    gh_await(c, try c.method(gh_req(c, "octokit")?, "graphql", [doc, query]), c.receiver(), "github.$next", error)?
+}
+priv fn gh_disc_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let query = gh_from(c, gh_req(c, "project")?, ["owner", "name"])?
+    c.set(query, "number", gh_nested(c, "target", "number")?)?
+    gh_mut_graph(c, "discussion", query, "discRead", "github.discError")?
+}
+priv fn gh_node_read(c: Call, id: u64, review: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_mut_graph(c, if review { "pending" } else { "comment" }, gh_obj(c, "id", id)?, "nodeRead", "github.nodeError")?
+}
+pub fn gh_disc_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_array(c, gh_field(c, c.arg(0), "errors")?)? { core.napi.js_throw(c.env, c.arg(0))? }
+    gh_disc_data(c, c.get(c.arg(0), "data")?)?
+}
+pub fn gh_disc_response(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_disc_data(c, c.arg(0))? }
+priv fn gh_mut_label_names(c: Call, labels: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let names: Vec<u64> = []
+    for label in gh_values(c, labels)? { names.push(c.get(label, "name")?) }
+    core.napi.js_list(c.env, names)?
+}
+priv fn gh_disc_data(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = gh_path(c, value, ["repository", "discussion"])?
+    let id = gh_field(c, raw, "id")?
+    if !gh_plain(c, raw)? || !gh_eq(c, c.get(raw, "number")?, gh_nested(c, "target", "number")?)? || !gh_str(c, id)? || !gh_truth(c, id)? { gh_bad_target(c, "GitHub discussion was not found")? }
+    let labels = gh_path(c, raw, ["labels", "nodes"])?
+    if !gh_array(c, labels)? { gh_invalid(c, "GitHub returned an invalid label list")? }
+    for label in gh_values(c, labels)? { if !gh_str(c, gh_field(c, label, "id")?)? || !gh_str(c, gh_field(c, label, "name")?)? { gh_invalid(c, "GitHub returned an invalid label list")? } }
+    let out = gh_obj(c, "id", id)?
+    let closed = core.napi.js_is_true(c.env, c.get(raw, "closed")?)?
+    c.set(out, "closed", c.boolean(closed))?
+    c.set(out, "labels", labels)?
+    for key in ["title", "body"] {
+        let text = c.get(raw, key)?
+        c.set(out, key, if gh_str(c, text)? { text } else { c.undefined() })?
+    }
+    let op = gh_op(c)?
+    if gh_mut_mode(c, "reconcile")? {
+        if op == "discussion-labels" { return gh_reconcile_names(c, gh_mut_label_names(c, labels)?)? }
+        if op == "discussion-state" { return gh_verify_state(c, c.string(if closed { "closed" } else { "open" })?)? }
+        return gh_confirm(c, gh_defined(c, c.get(out, "title")?)? && gh_defined(c, c.get(out, "body")?)? && gh_text_match(c, out)?)?
+    }
+    c.set(gh_req(c, "providerTarget")?, "discussion", out)?
+    if op == "discussion-answer" || op == "discussion-comment-update" || op == "discussion-comment-delete" { return gh_node_read(c, gh_comment_id(c, false)?, false)? }
+    if op == "discussion-comment" && gh_defined(c, gh_input(c, "replyTo")?)? { return gh_node_read(c, gh_input(c, "replyTo")?, false)? }
+    gh_mut_resolved(c)?
+}
+priv fn gh_text_match(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let body = gh_input(c, "body")?
+    gh_eq(c, c.get(value, "title")?, gh_input(c, "title")?)? && (!gh_defined(c, body)? || gh_eq(c, c.get(value, "body")?, body)?)
+}
+pub fn gh_node_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let errors = gh_field(c, c.arg(0), "errors")?
+    if !gh_array(c, errors)? {
+        if gh_mut_mode(c, "reconcile")? && gh_op(c)? != "discussion-answer" { return gh_unknown_outcome(c)? }
+        core.napi.js_throw(c.env, c.arg(0))?
+    }
+    gh_node_data(c, c.get(c.arg(0), "data")?, !gh_values(c, errors)?.is_empty())?
+}
+pub fn gh_node_response(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_node_data(c, c.arg(0), false)? }
+priv fn gh_node_data(c: Call, data: u64, failed: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let op = gh_op(c)?
+    let review = op.starts_with("review-")
+    let node = gh_field(c, data, "node")?
+    let known = gh_plain(c, data)? && gh_truth(c, c.method(core.napi.js_global(c.env, "Object")?, "hasOwn", [data, c.string("node")?])?)?
+    if gh_mut_mode(c, "reconcile")? && op != "discussion-answer" {
+        if op.ends_with("-delete") { return gh_confirm(c, known && !failed && gh_eq(c, node, c.null())?)? }
+        return gh_confirm(c, known && !gh_eq(c, node, c.null())? && gh_eq(c, gh_field(c, node, "body")?, gh_input(c, "body")?)?)?
+    }
+    if !review && (!known || (failed && gh_eq(c, node, c.null())?)) { gh_invalid(c, "GitHub did not answer the comment read")? }
+    let kind = gh_field(c, node, "__typename")?
+    let valid = if review { gh_is(c, kind, "PullRequestReviewComment")? && gh_is(c, c.get(node, "state")?, "PENDING")? && core.napi.js_is_true(c.env, c.get(node, "viewerDidAuthor")?)? } else { gh_is(c, kind, "DiscussionComment")? }
+    if valid {
+        let key = if review { "pullRequest" } else { "discussion" }
+        let parent = gh_needed(c, c.get(node, key)?, key)?
+        let repo = c.get(parent, "repository")?
+        valid = gh_comment_on(c, gh_path(c, repo, ["owner", "login"])?, gh_field(c, repo, "name")?, c.get(parent, "number")?)?
+    }
+    if !valid { gh_bad_target(c, if review { "Review comment is not a draft of yours on this pull request" } else { "Comment is not on this discussion" })? }
+    if op == "discussion-comment" && gh_plain(c, c.get(node, "replyTo")?)? { gh_bad_target(c, "A reply answers a comment, not another reply")? }
+    if gh_mut_mode(c, "reconcile")? { return gh_confirm(c, gh_eq(c, c.boolean(core.napi.js_is_true(c.env, c.get(node, "isAnswer")?)?), gh_input(c, "answer")?)?)? }
+    gh_mut_resolved(c)?
+}

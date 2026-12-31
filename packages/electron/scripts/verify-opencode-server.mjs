@@ -41,6 +41,9 @@ const packagedExecutable = (serverDir) => {
 
 const runtimeFor = (serverDir, arch) => {
   if (process.platform === 'linux') return process.execPath;
+  if (arch === process.arch && path.basename(path.dirname(serverDir)) === 'libexec') {
+    return path.join(serverDir, process.platform === 'win32' ? 'node.exe' : 'node');
+  }
   const executable = packagedExecutable(serverDir);
   if (executable && arch === process.arch && readBinaryArchitecture(executable, process.platform) === process.arch) return executable;
   return process.execPath;

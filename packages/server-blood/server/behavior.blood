@@ -1,0 +1,107 @@
+namespace server
+
+priv fn behavior_route(id: u32) -> bool { (id >= 1650 && id <= 1655) || mcp_apps_route(id) || config_switch_route(id) }
+
+priv fn behavior_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool, owned: bool = false) -> http.ExchangeHeadVerdict {
+    if config.supervised.is_some() != owned || !config.move_session.is_empty() || !config.satellite.is_empty() {
+        return .Reply(problem(404, "Not found"))
+    }
+    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+        return .Reply(problem(400, "Ambiguous credentials"))
+    }
+    if !valid { return .Reply(problem(401, "Authentication required")) }
+    if req.method() == http.Method.Put &&
+        !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+        return .Reply(problem(415, "Expected application/json"))
+    }
+    .Proceed
+}
+
+// These resources belong to the machine. A directory can only name the root
+// this server was launched for.
+priv fn behavior_scope(req: http.Request, config: Access) -> Option<http.Response> {
+    let .Some(params) = parameters(req) else { return .Some(problem(400, "Invalid query")) }
+    for (key, value) in params {
+        if (key == "directory" || key == "location[directory]") && value != config.root {
+            return .Some(problem(403, "Directory not authorized"))
+        }
+    }
+    .None
+}
+
+// OPENCODE_CONFIG_DIR, when the launcher set one, replaces the default folder.
+priv fn agents_md_path(config: Access) -> str {
+    let dirs = config.options.global_dirs
+    let dir = if dirs.len() > 2 { dirs[2] } else { dirs[0] }
+    "$dir/AGENTS.md"
+}
+
+priv fn agents_md(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> http.Response needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !valid_profile(config) || config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
+    if behavior_scope(req, config) is .Some(answer) { return answer }
+    let changing = req.method() == http.Method.Put
+    let body: std.json.Value = .Null
+    if changing {
+        let .Some(env) = config.policy else { return problem(503, "Policy unavailable") }
+        if env.policy().enterpriseMode { return json(403, r#"{"error":"Configuration changes are disabled","code":"enterprise_mode"}"#) }
+        body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+        // Web saves an empty file here. A malformed request must not erase instructions.
+        if !(body.get("content") ?? .Null).is_str() { return problem(400, "Expected AGENTS.md content") }
+    }
+    if refusal(config, config.root, false) is .Some(answer) { return answer }
+    if !call_live(pages, meta) { return problem(401, "Authentication required") }
+    let path = agents_md_path(config)
+    let failed = if changing { "Failed to write AGENTS.md" } else { "Failed to read AGENTS.md" }
+    let .Some(before) = agent_file(path) else { return problem(500, failed) }
+    if !changing {
+        let out = std.json.object()
+        out.push("content", .Str(before.raw.clone() ?? ""))
+        out.push("exists", .Bool(before.raw.is_some()))
+        out.push("path", .Str(path))
+        return json(200, out.finish().encode())
+    }
+    let conflict = r#"{"error":"AGENTS.md changed on disk since it was loaded","code":"AGENTS_MD_CONFLICT"}"#
+    let conditional = body.get_view("expectedContent").is_some()
+    if conditional {
+        let current: std.json.Value = if before.raw is .Some(raw) { .Str(raw.clone()) } else { .Null }
+        if (body.get("expectedContent") ?? .Null) != current { return json(409, conflict) }
+    }
+    if before.raw.is_some() && (before.mode & 0o200) == 0 { return problem(500, failed) }
+    let content = (body.get("content") ?? .Null).as_str() ?? ""
+    if !agent_publish(config, meta, pages, AgentEdit { before: before.clone(), after: .Some(content) }, .None) {
+        if conditional && agent_file(path) is .Some(now) && now.raw != before.raw { return json(409, conflict) }
+        return problem(500, failed)
+    }
+    json(200, r#"{"success":true,"message":"AGENTS.md saved."}"#)
+}
+
+priv fn behavior_settings(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !valid_profile(config) { return problem(503, "Private profile unavailable") }
+    if behavior_scope(req, config) is .Some(answer) { return answer }
+    let changing = req.method() == http.Method.Put
+    let update = std.json.object().finish()
+    if changing {
+        let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+        update = ocsettings.behavior_update(body) ?? return problem(400, "Invalid behavior settings")
+    }
+    let options = ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() }
+    let result: Option<ocsettings.Snapshot> = reader.with { mut state =>
+        if update.len() > 0 {
+            let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
+            if !valid_profile(config) || !call_live(pages, meta) ||
+                !state.save(config.profile.dev, config.profile.inode, update, options, now, occomposer.profile_key,
+                    false, { => false }) {
+                return Option.None
+            }
+        }
+        Option.Some(state.read(options))
+    }
+    let .Some(snapshot) = result else { return problem(500, "Failed to save behavior settings") }
+    if changing { return http.Response.no_content() }
+    if snapshot.settings == ocsettings.Status.Unavailable || snapshot.preferences == ocsettings.Status.Unavailable {
+        return problem(500, "Failed to read behavior settings")
+    }
+    json(200, ocsettings.behavior_view(snapshot.json) ?? return problem(500, "Failed to read behavior settings"))
+}

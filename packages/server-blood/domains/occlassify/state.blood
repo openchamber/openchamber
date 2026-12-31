@@ -1,0 +1,290 @@
+namespace occlassify
+
+/// Raw text of the five files in the private profile. `.None` is a missing or
+/// unreadable file. Either reads as "nothing saved", as on the web server, except
+/// that a `source` with text this server cannot use reads as "off".
+pub struct Files {
+    pub token: Option<str> = .None
+    pub source: Option<str> = .None
+    pub endpoint: Option<str> = .None
+    pub gemini_key: Option<str> = .None
+    pub gemini_model: Option<str> = .None
+}
+
+pub struct Endpoint {
+    pub url: str
+    pub model: str
+    pub key: str = ""
+    pub decisions: bool = false
+}
+
+/// Keys the user gave OpenCode. They choose what is usable and never leave
+/// this package except inside a `Target`.
+pub struct Providers {
+    pub zen: str = ""
+    pub openrouter: str = ""
+    pub vercel: str = ""
+    pub google: str = ""
+}
+
+@derive(Copy)
+pub enum Format { Plain, Gemini, Decisions }
+
+/// Where a classifier request goes. It carries a credential: never encode it
+/// into a response, an event or a log.
+pub struct Target {
+    pub source: str
+    pub url: str
+    pub model: str
+    pub header: str = ""
+    pub credential: str = ""
+    pub zen: bool = false
+    pub format: Format = .Plain
+}
+
+pub struct State {
+    priv token: str = ""
+    priv saved: Option<Endpoint> = .None
+    priv gemini_key: str = ""
+    priv gemini_model: str = "gemini-decision-1"
+    priv selected: str = "off"
+    priv effective: str = ""
+    priv pin: Option<Endpoint> = .None
+    priv enterprise: bool = false
+    priv providers: Providers = Providers {}
+}
+
+priv fn sources() -> Vec<str> { "off zen-promo zen-key openrouter vercel gemini typesafe custom".split(" ") }
+
+priv fn models() -> Vec<str> { ["gemini-decision-1", "gemini-decision-2"] }
+
+priv fn document(raw: Option<str>, allowed: str) -> Option<std.json.Value> {
+    let source = trim(raw?)
+    if source.is_empty() { return .None }
+    let doc = std.json.Value.parse(source) ?? return .None
+    if !known(doc, allowed) { return .None }
+    .Some(move doc)
+}
+
+priv fn known(doc: std.json.Value, allowed: str) -> bool {
+    if !doc.is_object() { return false }
+    let names = allowed.split(" ")
+    if doc is .Object { keys, .. } {
+        for i in 0..keys.len() { if !names.contains(keys.get(i)) { return false } }
+    }
+    true
+}
+
+priv fn versioned(doc: std.json.Value) -> bool {
+    ((doc.get("version") ?? .Null).as_f64() ?? 0.0) == 1.0
+}
+
+priv fn secret(doc: std.json.Value, key: str) -> Option<str> {
+    let s = (doc.get(key) ?? .Null).as_str()?
+    if s.is_empty() || units(s) > 4000 { return .None }
+    .Some(move s)
+}
+
+/// A Gemini key goes into a header, so only visible ASCII is usable.
+priv fn visible(key: str) -> Option<str> {
+    let s = trim(key)
+    if s.is_empty() || s.len() > 4000 { return .None }
+    for i in 0..s.len() { if s.byte(i) < 33 || s.byte(i) > 126 { return .None } }
+    .Some(move s)
+}
+
+priv fn stored_token(raw: Option<str>) -> str {
+    secret(document(raw, "token") ?? .Null, "token") ?? ""
+}
+
+priv fn stored_source(raw: Option<str>) -> Option<str> {
+    let doc = document(raw, "version source")?
+    if !versioned(doc) { return .None }
+    let source = (doc.get("source") ?? .Null).as_str()?
+    if !sources().contains(source) { return .None }
+    .Some(move source)
+}
+
+priv fn stored_endpoint(raw: Option<str>) -> Option<Endpoint> {
+    let doc = document(raw, "version endpoint")?
+    if !versioned(doc) { return .None }
+    let item = doc.get("endpoint") ?? return .None
+    if !known(item, "url model key format") { return .None }
+    let url = (item.get("url") ?? .Null).as_str()?
+    if units(url) > 2000 || (address(url) ?? return .None) != url { return .None }
+    let model = trim((item.get("model") ?? .Null).as_str()?)
+    if model.is_empty() || units(model) > 200 { return .None }
+    let result = Endpoint { url, model }
+    if item.get_view("key").is_some() { result.key = secret(item, "key")? }
+    if item.get_view("format") is .Some(format) {
+        if format.as_str() != .Some("decisions") { return .None }
+        result.decisions = true
+    }
+    .Some(move result)
+}
+
+priv fn stored_model(raw: Option<str>) -> str {
+    let model = ((document(raw, "model") ?? .Null).get("model") ?? .Null).as_str() ?? ""
+    if models().contains(model) { model } else { "gemini-decision-1" }
+}
+
+/// The endpoint an administrator set, as the policy file or environment has it.
+pub struct Pin {
+    pub url: str
+    pub model: str = ""
+    pub key: str = ""
+    pub format: str = ""
+}
+
+/// An unusable URL counts as no pin, and an unknown format as the usual one.
+pub fn Pin.endpoint(p: Pin) -> Option<Endpoint> {
+    let url = address(p.url) ?? return .None
+    .Some(Endpoint { url, model: if p.model.is_empty() { "jev-latest" } else { p.model.clone() }, key: p.key.clone(),
+        decisions: p.format == "decisions" })
+}
+
+/// Takes the rows of OpenCode's credential list. The last active row of an
+/// integration decides; a sign-in without a key is not a key.
+pub fn Providers.read(rows: std.json.Value) -> Providers {
+    Providers { zen: provider_key(rows, "opencode"), openrouter: provider_key(rows, "openrouter"),
+        vercel: provider_key(rows, "vercel"), google: visible(provider_key(rows, "google")) ?? "" }
+}
+
+priv fn provider_key(rows: std.json.Value, id: str) -> str {
+    for i in 0..rows.len() {
+        let row = rows.at_view(rows.len() - i - 1) ?? return ""
+        if (row.get("active") ?? .Null) != .Bool(true) || (row.get("integrationID") ?? .Null).as_str() != .Some(id.clone()) { continue }
+        let value = row.get("value") ?? .Null
+        if (value.get("type") ?? .Null).as_str() != .Some("key") { return "" }
+        return (value.get("key") ?? .Null).as_str() ?? ""
+    }
+    ""
+}
+
+pub fn State.load(files: Files, move providers: Providers, move pin: Option<Endpoint>, enterprise: bool) -> State {
+    let s = State {
+        token: stored_token(files.token), saved: stored_endpoint(files.endpoint),
+        gemini_key: visible(secret(document(files.gemini_key, "key") ?? .Null, "key") ?? "") ?? "",
+        gemini_model: stored_model(files.gemini_model), pin, enterprise, providers,
+    }
+    // Only a missing file means that nobody chose. A damaged one may have said
+    // "off", so it must not send conversation text to the default source.
+    let picked: Option<str> = if files.source.is_some() { .Some(stored_source(files.source) ?? "off") } else { .None }
+    if enterprise {
+        picked = .Some(if s.pin.is_some() && picked != .Some("off") { "custom" } else { "off" })
+    }
+    s.selected = picked ?? (if s.token.is_empty() { "off" } else { "typesafe" })
+    if s.selected != "off" {
+        if s.usable(s.selected) { s.effective = s.selected.clone() }
+        else {
+            for source in ["typesafe", "custom", "openrouter", "vercel", "zen-key"] {
+                if s.usable(source) { s.effective = source.clone(); break }
+            }
+        }
+    }
+    s
+}
+
+priv fn custom_endpoint(s: State) -> Option<Endpoint> {
+    if s.pin.is_some() { s.pin.clone() } else { s.saved.clone() }
+}
+
+priv fn State.google(s: State) -> str {
+    if s.gemini_key.is_empty() { s.providers.google.clone() } else { s.gemini_key.clone() }
+}
+
+priv fn State.usable(s: State, source: str) -> bool {
+    match source {
+        "off" | "zen-promo" => true,
+        "zen-key" => !s.providers.zen.is_empty(),
+        "openrouter" => !s.providers.openrouter.is_empty(),
+        "vercel" => !s.providers.vercel.is_empty(),
+        "gemini" => !s.google().is_empty(),
+        "typesafe" => !s.token.is_empty(),
+        "custom" => custom_endpoint(s).is_some(),
+        _ => false,
+    }
+}
+
+pub fn State.jev(s: State) -> bool { !s.effective.is_empty() }
+
+pub fn State.token_present(s: State) -> bool { !s.token.is_empty() }
+
+priv fn State.jev_source(s: State) -> str { if s.effective == "typesafe" { "typesafe" } else { "zen-free" } }
+
+priv fn State.classifier(s: State, legacy: bool) -> std.json.Value {
+    let old: Vec<str> = ["zen-promo", "zen-key", "typesafe"]
+    if legacy && (!old.contains(s.selected) || (s.jev() && !old.contains(s.effective))) { return .Null }
+    let rows: Vec<str> = []
+    for id in sources() {
+        if !legacy || old.contains(id) { rows.push("{\"id\":\"$id\",\"usable\":${s.usable(id)}}") }
+    }
+    let effective = if s.jev() { std.json.encode(s.effective) } else { "null" }
+    std.json.Value.parse("{\"selected\":\"${s.selected}\",\"effective\":$effective,\"sources\":[${std.text.join(rows, ",")}]}") ?? .Null
+}
+
+priv fn State.fields(s: State, machine: bool) -> std.json.ObjectBuilder {
+    let out = std.json.object()
+    out.push("jevAvailable", .Bool(s.jev()))
+    out.push("tokenPresent", .Bool(s.token_present()))
+    out.push("geminiKeyPresent", .Bool(!s.gemini_key.is_empty()))
+    out.push("geminiModel", .Str(s.gemini_model.clone()))
+    let endpoint = std.json.Value.Null
+    if custom_endpoint(s) is .Some(e) {
+        // A query can hold a credential, so another machine sees only the path.
+        let cut = e.url.find("?") ?? e.url.len()
+        let hidden = machine && cut + 1 < e.url.len()
+        let item = std.json.object()
+        item.push("url", .Str(if hidden { e.url[0..cut].clone() } else { e.url.clone() }))
+        item.push("model", .Str(e.model.clone()))
+        item.push("keyPresent", .Bool(!e.key.is_empty()))
+        item.push("pinned", .Bool(s.pin.is_some()))
+        if e.decisions { item.push("format", .Str("decisions")) }
+        if hidden { item.push("urlRedacted", .Bool(true)) }
+        endpoint = item.finish()
+    }
+    out.push("customEndpoint", endpoint)
+    out.push("enterpriseMode", .Bool(s.enterprise))
+    out.push("jevSource", .Str(s.jev_source()))
+    out.push("classifier", s.classifier(true))
+    out.push("classification", s.classifier(false))
+    out
+}
+
+/// The nine classifier fields of the routing state. No key is among them.
+pub fn State.json(s: State) -> str { s.fields(false).finish().encode() }
+
+/// The whole answer of `/api/config/machine-classification`.
+pub fn State.machine(s: State, auto_ready: bool) -> str {
+    let out = s.fields(true)
+    out.push("available", .Bool(true))
+    out.push("autoReady", .Bool(auto_ready))
+    out.push("config", .Null)
+    out.push("builtins", std.json.Value.parse("[]") ?? .Null)
+    out.finish().encode()
+}
+
+priv fn custom_target(e: Endpoint) -> Target {
+    Target { source: "custom", url: e.url.clone(), model: e.model.clone(), header: if e.key.is_empty() { "" } else { "authorization" },
+        credential: if e.key.is_empty() { "" } else { "Bearer ${e.key}" }, format: if e.decisions { .Decisions } else { .Plain } }
+}
+
+/// The endpoint a classifier request goes to now, or none.
+pub fn State.target(s: State) -> Option<Target> {
+    let bearer = "authorization"
+    match s.effective {
+        "custom" => .Some(custom_target(custom_endpoint(s)?)),
+        "typesafe" => .Some(Target { source: "typesafe", url: "https://api.typesafe.ai/v1/systemone", model: "jev-latest",
+            header: bearer, credential: "Bearer ${s.token}" }),
+        "openrouter" => .Some(Target { source: "openrouter", url: "https://openrouter.ai/api/v1/systemone", model: "jev-latest",
+            header: bearer, credential: "Bearer ${s.providers.openrouter}" }),
+        "vercel" => .Some(Target { source: "vercel", url: "https://ai-gateway.vercel.sh/typesafe/v1/systemone", model: "typesafe-ai/jev",
+            header: bearer, credential: "Bearer ${s.providers.vercel}" }),
+        "gemini" => .Some(Target { source: "gemini", url: "https://generativelanguage.googleapis.com/v1beta/decisions",
+            model: s.gemini_model.clone(), header: "x-goog-api-key", credential: s.google(), format: .Gemini }),
+        "zen-key" => .Some(Target { source: "zen-key", url: "https://opencode.ai/zen/v1/systemone", model: "jev-1.13",
+            header: bearer, credential: "Bearer ${s.providers.zen}", zen: true }),
+        "zen-promo" => .Some(Target { source: "zen-promo", url: "https://opencode.ai/zen/v1/systemone", model: "jev-1.13-free", zen: true }),
+        _ => .None,
+    }
+}

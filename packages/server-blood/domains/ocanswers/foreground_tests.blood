@@ -1,0 +1,39 @@
+namespace ocanswers
+
+priv fn foreground_delivery() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/private")?
+    let r = Runtime.start("/private", 1)?
+    for session in ["ses_a","ses_b"] {
+        let key = Key { session: session.clone(), call: "same" }
+        assert(r.open(Page { key, directory: "/project", title: "Pick" }, 2).status == 200)
+    }
+    let a = input_of(r#"{"sessionId":"ses_a","callId":"same","summary":"blue"}"#)
+    let b = input_of(r#"{"sessionId":"ses_b","callId":"same","declined":true}"#)
+    let (wrong,none) = r.answer_once("ses_b","/project",a,3,"msg_1")
+    assert(wrong.status == 403 && none.is_none())
+    let (outside,no_ticket) = r.answer_once("ses_a","/elsewhere",a,3,"msg_1")
+    assert(outside.status == 403 && no_ticket.is_none())
+    let (ok_a,first) = r.answer_once("ses_a","/project",a,4,"msg_1")
+    let .Some(accepted) = first else { assert(false); return }
+    assert(ok_a.body == "{\"answered\":true}")
+    assert((r.post(accepted,false) ?? "").contains("\"id\":\"msg_1\""))
+    assert(r.ack(accepted,200,5))
+    let (ok_b,second) = r.answer_once("ses_b","/project",b,6,"msg_2")
+    let .Some(lost) = second else { assert(false); return }
+    assert(ok_b.body == "{\"answered\":false}")
+    assert((r.post(lost,true) ?? "").contains("\"resume\":false"))
+    let restored = Runtime.start("/private",7)?
+    restored.reconnect()
+    assert(restored.next(9999).is_none())
+    assert(!snapshot(restored,"ses_a",false).contains("undelivered"))
+    assert(snapshot(restored,"ses_b",false).contains("\"undelivered\":true"))
+    let (duplicate,again) = restored.answer_once("ses_b","/project",b,8,"msg_3")
+    assert(duplicate.status == 404 && again.is_none())
+    assert(restored.rows[1].message == "msg_2")
+}
+
+test "foreground answer persists uncertainty without replay" {
+    provide { std.sys.MemFs } {
+        foreground_delivery() catch { std.sys.IoError { .. } => assert(false) }
+    }
+}

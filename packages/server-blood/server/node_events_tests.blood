@@ -1,0 +1,35 @@
+namespace server
+
+test "a remote watch retains the native file but both location selectors use the node" {
+    let payload = std.json.Value.parse(r#"{"type":"filesystem.changed","location":{"directory":"/b"},"data":{"file":"/b/f","event":"change","location":{"directory":"/b"}}}"#)?
+    assert node_event_allowed(payload,"/b")
+    let frame = node_event_frame("abcdef012345","/b",payload)
+    assert !frame.contains("\"payload\":")
+    let remote = event_payload(frame)
+    assert field_text(remote.get("location") ?? .Null,"directory") == "/nodes/abcdef012345/b"
+    let data = remote.get("data") ?? .Null
+    assert field_text(data.get("location") ?? .Null,"directory") == "/nodes/abcdef012345/b"
+    assert field_text(data,"file") == "/b/f"
+    assert !node_event_allowed(remote,"/b")
+}
+
+test "a matching outer folder cannot admit another destination or a hidden record" {
+    for raw in [
+        r#"{"type":"session.moved","location":{"directory":"/b"},"data":{"location":{"directory":"/c"}}}"#,
+        r#"{"type":"session.created","data":{"info":{"metadata":{"hidden":true}}}}"#,
+        r#"{"type":"filesystem.changed","data":{"file":"/b-other/f"}}"#,
+        r#"{"type":"filesystem.changed","data":{"file":"/b/../f"}}"#,
+        r#"{"type":"message.updated","nodeId":"abcdef012345"}"#,
+    ] { assert !node_event_allowed(std.json.Value.parse(raw)?,"/b") }
+}
+
+test "readers with the same folder on other machines or a replacement pairing receive nothing" {
+    let readers = Map.new<u64,NodeListener>()
+    readers.insert(1,NodeListener { id:"b",binding:"old",root:"/work" })
+    readers.insert(2,NodeListener { id:"c",binding:"new",root:"/work" })
+    readers.insert(3,NodeListener { id:"b",binding:"new",root:"/work" })
+    readers.insert(4,NodeListener { id:"b",binding:"new",root:"/work2" })
+    node_event_queue(mut readers,"b","/work","new","one\n\n")
+    for key in [1u64,2,4] { assert readers.get(key)?.pending.is_empty() }
+    assert readers.get(3)?.pending.to_str()? == "one\n\n"
+}

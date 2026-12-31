@@ -1,0 +1,144 @@
+namespace core
+
+priv fn md_parsed(c: Call, schema: u64, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.get(c.method(schema, "safeParse", [value])?, "data")?
+}
+priv fn md_project_one(c: Call, obj: u64, key: str, value: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = md_parsed(c, c.get(c.arg(1), key)?, value)?
+    if md_defined(c, result)? { c.set(obj, key, result)? }
+}
+pub fn md_project(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.arg(0)
+    let out = c.object()?
+    md_project_one(c, out, "type", c.get(row, "type")?)?
+    let caps = c.get(row, "capabilities")?
+    if md_record(c, caps)? {
+        for field in ["tools", "input", "output"] { md_project_one(c, out, field, c.get(caps, field)?)? }
+    }
+    let cost = c.get(row, "cost")?
+    if core.napi.js_is_array(c.env, cost)? {
+        for price in md_rows(c, cost)? {
+            if md_record(c, price)? && !md_yes(c, c.get(price, "tier")?)? { cost = price
+                break
+            }
+        }
+    }
+    if md_record(c, cost)? && !md_yes(c, c.get(cost, "tier")?)? {
+        md_project_one(c, out, "inputPrice", c.get(cost, "input")?)?
+        md_project_one(c, out, "outputPrice", c.get(cost, "output")?)?
+        let cache = c.get(cost, "cache")?
+        if md_record(c, cache)? {
+            md_project_one(c, out, "cacheRead", c.get(cache, "read")?)?
+            md_project_one(c, out, "cacheWrite", c.get(cache, "write")?)?
+        }
+    }
+    let variants = c.get(row, "variants")?
+    if core.napi.js_is_array(c.env, variants)? {
+        let ids = Vec.new<u64>()
+        for item in md_rows(c, variants)? { ids.push(md_get(c, item, "id")?) }
+        md_project_one(c, out, "variants", core.napi.js_list(c.env, ids)?)?
+    }
+    out
+}
+priv fn md_change(c: Call, target: u64, key: str, value: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if md_eq(c, value, c.null())? { md_del(c, target, key)? }
+    else if md_defined(c, value)? { c.set(target, key, value)? }
+}
+priv fn md_price(c: Call, row: u64, fields: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.get(row, "cost")?
+    let list = core.napi.js_is_array(c.env, raw)?
+    let prices = md_rows(c, raw)?
+    if !list && md_yes(c, raw)? { prices.push(raw) }
+    let base = c.undefined()
+    let tiers = Vec.new<u64>()
+    for item in prices {
+        if !md_record(c, item)? { return false }
+        if md_yes(c, c.get(item, "tier")?)? { tiers.push(item) }
+        else if md_defined(c, base)? { return false }
+        else { base = item }
+    }
+    let cost = md_copy(c, base)?
+    for key in ["input", "output"] { md_change(c, cost, key, c.get(fields, "${key}Price")?)? }
+    let read = c.get(fields, "cacheRead")?
+    let write = c.get(fields, "cacheWrite")?
+    if md_defined(c, read)? || md_defined(c, write)? {
+        let old = c.get(cost, "cache")?
+        if md_defined(c, old)? && !md_record(c, old)? { return false }
+        let cache = md_copy(c, old)?
+        md_change(c, cache, "read", read)?
+        md_change(c, cache, "write", write)?
+        if md_keys(c, cache)?.is_empty() { md_del(c, cost, "cache")? } else { c.set(cost, "cache", cache)? }
+    }
+    if md_keys(c, cost)?.is_empty() {
+        c.set(row, "cost", if tiers.is_empty() { c.null() } else { core.napi.js_list(c.env, tiers)? })?
+    } else {
+        for key in ["input", "output"] {
+            if !md_defined(c, md_parsed(c, c.arg(5), c.get(cost, key)?)?)? { return false }
+        }
+        if list || !tiers.is_empty() {
+            let entries = Vec.new<u64>()
+            entries.push(cost)
+            for item in tiers { entries.push(item) }
+            c.set(row, "cost", core.napi.js_list(c.env, entries)?)?
+        } else { c.set(row, "cost", cost)? }
+    }
+    true
+}
+pub fn md_patch(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.arg(0)
+    let fields = c.arg(1)
+    let kind = c.get(fields, "type")?
+    if md_defined(c, kind)? {
+        c.set(row, "type", kind)?
+        let pkg = c.get(row, "package")?
+        if core.napi.js_is(c.env, kind, "image")? {
+            if !md_defined(c, pkg)? && md_yes(c, md_apply(c, c.arg(3), [c.arg(2)])?)? { c.set(row, "package", c.arg(4))? }
+        } else if md_eq(c, pkg, c.arg(4))? { md_del(c, row, "package")? }
+    }
+    let caps = c.undefined()
+    for field in ["tools", "input", "output"] {
+        let value = c.get(fields, field)?
+        if !md_defined(c, value)? { continue }
+        if !md_defined(c, caps)? {
+            let old = c.get(row, "capabilities")?
+            if md_defined(c, old)? && !md_record(c, old)? { return c.boolean(false) }
+            caps = md_copy(c, old)?
+        }
+        c.set(caps, field, value)?
+    }
+    if md_defined(c, caps)? { c.set(row, "capabilities", caps)? }
+    for key in ["inputPrice", "outputPrice", "cacheRead", "cacheWrite"] {
+        if md_defined(c, c.get(fields, key)?)? {
+            if !md_price(c, row, fields)? { return c.boolean(false) }
+            break
+        }
+    }
+    let variants = c.get(fields, "variants")?
+    if md_yes(c, variants)? {
+        let saved = c.get(row, "variants")?
+        if md_defined(c, saved)? && !core.napi.js_is_array(c.env, saved)? { return c.boolean(false) }
+        let indexed = Map.new<str, u64>()
+        for item in md_rows(c, saved)? {
+            if !md_record(c, item)? { return c.boolean(false) }
+            let id = c.get(item, "id")?
+            if core.napi.js_type(c.env, id)? is .Text {
+                let key = c.text(id)?
+                if !indexed.contains(key) { indexed.insert(key, item) }
+            } else { return c.boolean(false) }
+        }
+        let ids = Set.new<str>()
+        let next = Vec.new<u64>()
+        for id in md_rows(c, variants)? {
+            let key = c.text(id)?
+            if !ids.insert(key.clone()) { return c.boolean(false) }
+            if indexed.lookup(key) is .Some(item) { next.push(item) }
+            else {
+                let item = c.object()?
+                c.set(item, "id", id)?
+                next.push(item)
+            }
+        }
+        c.set(row, "variants", core.napi.js_list(c.env, next)?)?
+    }
+    c.boolean(true)
+}

@@ -1,0 +1,171 @@
+namespace ocwatch
+
+priv fn field(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
+priv fn given(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    if v.get_view(key) is .Some(value) { .Some(value.to_owned()) } else { .None }
+}
+priv fn text(v: std.json.Value, key: str) -> str { field(v,key).as_str() ?? "" }
+priv fn flag(v: std.json.Value, key: str) -> bool { field(v,key).as_bool() ?? false }
+priv fn num(n: u64) -> std.json.Value { std.json.Value.parse("$n") ?? .Null }
+priv fn bad(code: u16, error: str) -> Reply {
+    Reply { status: code, json: "{\"error\":${std.json.encode(error)}}" }
+}
+priv fn ok(v: std.json.Value) -> Reply { Reply { status: 200, json: v.encode() } }
+
+priv fn units(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() { n += if c > 65535 { 2 } else { 1 } }
+    n
+}
+
+priv fn cut(s: str, limit: u64) -> str {
+    let n: u64 = 0
+    let end: u64 = 0
+    for c in s.chars() {
+        n += if c > 65535 { 2 } else { 1 }
+        if n > limit { break }
+        end += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    s[0..end].clone()
+}
+
+priv fn child_id(s: str) -> bool {
+    if !s.starts_with("ses_") || s.len() <= 4 { return false }
+    for c in s.chars() {
+        if !(c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 95 || c == 45) { return false }
+    }
+    true
+}
+
+priv fn includes(children: std.json.Value, child: str) -> bool {
+    for i in 0..children.len() {
+        if (children.at(i) ?? .Null).as_str() == .Some(child.clone()) { return true }
+    }
+    false
+}
+
+priv fn config_fields(mode: str) -> Vec<str> {
+    match mode {
+        "batch" => ["minutes","childIds"],
+        "immediate" => ["childIds"],
+        "quota" => ["minutes","providerId","window","remainingPercent","reset"],
+        _ => [],
+    }
+}
+
+priv fn config(input: std.json.Value, stored: bool) -> Option<std.json.Value> {
+    let .Object { keys, .. } = input else { return .None }
+    let mode = text(input,"mode")
+    let retired = stored && (mode == "overview" || mode == "intervention")
+    if retired { mode = "batch" }
+    let allowed = config_fields(mode)
+    if allowed.is_empty() { return .None }
+    for i in 0..keys.len() {
+        let k = keys.get(i)
+        if !retired && k != "mode" && !allowed.contains(k) && (stored || (k != "watchId" && k != "action")) { return .None }
+    }
+    let out = std.json.object()
+    out.push("mode", .Str(mode.clone()))
+    if mode != "immediate" {
+        let default_minutes: u64 = if retired { 20 } else if mode == "quota" { 5 } else { 0 }
+        let n = (input.get("minutes") ?? num(default_minutes)).as_f64() ?? 0.0
+        if !(n >= 1.0 && n <= 1440.0) || n.to_u64().to_f64() != n { return .None }
+        out.push("minutes", num(n.to_u64()))
+    }
+    if mode == "quota" {
+        for k in ["providerId","window"] {
+            let s = trimmed(text(input,k))
+            if s == "" { return .None }
+            out.push(k, .Str(move s))
+        }
+        if input.get_view("reset") is .Some(reset) {
+            if !reset.is_bool() { return .None }
+            out.push("reset", reset.to_owned())
+        }
+        if input.get_view("remainingPercent") is .Some(raw) {
+            let value = raw.as_f64() ?? -1.0
+            if !(value >= 0.0 && value <= 100.0) { return .None }
+            out.push("remainingPercent", raw.to_owned())
+        } else if !flag(input,"reset") { return .None }
+    } else if input.get_view("childIds") is .Some(children) {
+        if !children.is_array() || children.len() == 0 || children.len() > 200 { return .None }
+        for i in 0..children.len() {
+            if !child_id((children.at(i) ?? .Null).as_str() ?? "") { return .None }
+        }
+        out.push("childIds", children.to_owned())
+    }
+    .Some(out.finish())
+}
+
+priv struct Sub {
+    owner: str,
+    id: str,
+    revision: str,
+    cfg: std.json.Value,
+    due: std.json.Value = .Null,
+    sample: std.json.Value = .Null,
+    unavailable: bool = false,
+}
+
+priv fn mode_of(s: Sub) -> str { text(s.cfg,"mode") }
+priv fn next_stamp(s: Sub, now: u64) -> std.json.Value {
+    num(now + (field(s.cfg,"minutes").as_u64() ?? 0) * 60000)
+}
+
+priv fn project(s: Sub, full: bool) -> std.json.Value {
+    let out = std.json.object()
+    out.push("watchId", .Str(s.id.clone()))
+    if s.cfg is .Object { keys, .. } {
+        for i in 0..keys.len() { out.push(keys.get(i), field(s.cfg,keys.get(i))) }
+    }
+    out.push("nextDueAt", s.due)
+    if full {
+        out.push("sample",s.sample)
+        out.push("unavailable",.Bool(s.unavailable))
+    }
+    out.finish()
+}
+
+priv fn save(s: Sub, db: ocorchestrator.Db) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if s.owner == "" || s.revision == "" { fail .Invalid }
+    let out = std.json.object()
+    out.push("owner",.Str(s.owner.clone()))
+    out.push("watchId",.Str(s.id.clone()))
+    out.push("revision",.Str(s.revision.clone()))
+    out.push("config",s.cfg)
+    out.push("due",s.due)
+    out.push("sample",s.sample)
+    out.push("unavailable",.Bool(s.unavailable))
+    let due: ocorchestrator.Value = if s.due.as_u64() is .Some(n) { .Integer(n.to_i64()) } else { .Null }
+    db.run("INSERT INTO watch_subscriptions VALUES(?,?,?,?) ON CONFLICT(owner,id) DO UPDATE SET due=excluded.due,payload=excluded.payload",
+        [.Text(s.owner.clone()), .Text(s.id.clone()), move due, .Text(out.finish().encode())])?
+}
+
+priv fn string_cell(row: Vec<ocorchestrator.Value>, index: u64) -> str fails { ocorchestrator.Error } {
+    let .Some(.Text(s)) = row.get_view(index) else { fail .Invalid }
+    s.clone()
+}
+
+priv fn payload(row: Vec<ocorchestrator.Value>, index: u64) -> std.json.Value fails { ocorchestrator.Error } {
+    std.json.Value.parse(string_cell(row,index)?) ?? fail .Invalid
+}
+
+priv fn stored_sub(owner: str, id: str, v: std.json.Value) -> Option<Sub> {
+    if owner != text(v,"owner") || id != text(v,"watchId") || text(v,"revision") == "" { return .None }
+    let .Some(cfg) = config(field(v,"config"),true) else { return .None }
+    let due = v.get("due") ?? return .None
+    if !due.is_null() && (due.as_u64() ?? std.u64.MAX) > 9007199254740991 { return .None }
+    let sample = v.get("sample") ?? return .None
+    if !sample.is_null() && !valid_sample(sample) { return .None }
+    if !field(v,"unavailable").is_bool() { return .None }
+    .Some(Sub { owner: owner.clone(), id: id.clone(), revision: text(v,"revision"), cfg, due, sample, unavailable: flag(v,"unavailable") })
+}
+
+priv fn list(db: ocorchestrator.Db, owner: str) -> Vec<Sub> needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if owner == "" { fail .Invalid }
+    let subs: Vec<Sub> = []
+    for row in db.all("SELECT id,payload FROM watch_subscriptions WHERE owner=? ORDER BY rowid DESC", [.Text(owner.clone())])? {
+        if stored_sub(owner,string_cell(row,0)?,payload(row,1) ?? .Null) is .Some(sub) { subs.push(move sub) }
+    }
+    subs
+}

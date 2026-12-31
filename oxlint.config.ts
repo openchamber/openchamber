@@ -136,5 +136,10 @@ export default defineConfig({
         "openchamber/no-space-directory-checks": "error",
       },
     },
+    {
+      files: ["packages/ui/src/**/*.tsx"],
+      excludeFiles: ["**/*.test.tsx"],
+      rules: { "openchamber/no-native-summary-marker": "error" },
+    },
   ],
 });

@@ -1,0 +1,46 @@
+namespace server
+
+// file_checked has admitted the request and confirmed the pinned root.
+// Names stay exact: trimming one could change a different file. Only the
+// separators and the drive letter of a Windows path are rewritten.
+priv fn file_change(req: http.Request, root: ocfiles.Root, config: Access) -> http.Response needs { std.os.Libc } {
+    let pairs = parameters(req) ?? return problem(400, "Invalid query")
+    for (name, value) in pairs {
+        if name != "directory" { return problem(400, "Invalid query") }
+        if value != root.path { return problem(403, "Directory not authorized") }
+    }
+    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+    if !body.is_object() || !answer_unique(body) { return problem(400, "Invalid JSON") }
+    let moving = req.route_id == 1703
+    let path = wire_path(field_text(body, if moving { "oldPath" } else { "path" }))
+    if path.is_empty() { return problem(400, if moving { "oldPath is required" } else { "Path is required" }) }
+    let target = wire_path(field_text(body, "newPath"))
+    if moving && target.is_empty() { return problem(400, "newPath is required") }
+    // Without its .git file a worktree is no longer one.
+    let keep = if config.checkout_pin.is_some() { ".git" } else { "" }
+    try {
+        let done = if moving {
+            ocfiles.rename(root, path, target, keep)?
+        } else if path != root.path && config.checkout_pin.is_none() && managed_chat_name(config, path) {
+            // Switching projects can discard a prepared chat outside the workspace.
+            // Pin its day without following links before removing the exact session.
+            let day = std.path.parent(path) ?? return problem(403, "Access denied")
+            let pin = ocfiles.Root.pin(day) ?? return problem(403, "Access denied")
+            ocfiles.remove(pin, path)?
+        } else { ocfiles.remove(root, path, keep)? }
+        json(200, "{\"success\":true,\"path\":${std.json.encode(done)}}")
+    } catch { error => file_change_error(error, moving) }
+}
+
+priv fn file_change_error(error: ocfiles.ChangeError, moving: bool) -> http.Response {
+    match error {
+        .Outside => problem(400, "Path is outside of active workspace"),
+        .Denied => problem(403, "Access denied"),
+        .RootChanged => problem(403, "Directory not authorized"),
+        .Permission => json(403, r#"{"error":"Access denied","reason":"os-permission"}"#),
+        .Missing => json(404, r#"{"error":"Source path not found","reason":"not-found"}"#),
+        .Exists => json(409, r#"{"error":"Destination path already exists","reason":"already-exists"}"#),
+        .IntoItself => problem(400, "Cannot move a folder into itself"),
+        .Failed => problem(500, if moving { "Failed to rename path" } else { "Failed to delete path" }),
+    }
+}

@@ -1,0 +1,186 @@
+namespace ocsession
+
+priv fn field(v: std.json.Value, key: str) -> std.json.Value {
+    v.get(key) ?? .Null
+}
+
+priv fn trim(s: str) -> str {
+    let start = s.len()
+    let end: u64 = 0
+    let pos: u64 = 0
+    for c in s.chars() {
+        let next = pos + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if c != 65279 && (c == 133 || !std.text.is_whitespace(c)) {
+            if start == s.len() { start = pos }
+            end = next
+        }
+        pos = next
+    }
+    if start >= end { return "" }
+    s[start..end].clone()
+}
+
+priv fn text(v: std.json.Value, key: str) -> str {
+    trim(field(v, key).as_str() ?? "")
+}
+
+priv fn flag(v: std.json.Value, key: str) -> bool {
+    field(v, key).as_bool() ?? false
+}
+
+priv fn equal(a: std.json.Value, b: std.json.Value) -> bool {
+    if a is .Object { keys, values } {
+        if !b.is_object() || keys.len() != b.len() { return false }
+        for i in 0..keys.len() {
+            let .Some(other) = b.get_view(keys.get(i)) else { return false }
+            if !equal(values.get(i), other) { return false }
+        }
+        return true
+    }
+    if a.is_array() {
+        if !b.is_array() || a.len() != b.len() { return false }
+        for i in 0..a.len() {
+            if !equal(a.at(i) ?? .Null, b.at(i) ?? .Null) { return false }
+        }
+        return true
+    }
+    if a.is_number() { return a.as_f64() == b.as_f64() }
+    a.encode() == b.encode()
+}
+
+priv fn merge(base: std.json.Value, patch: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    if base is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if patch.get_view(keys.get(i)).is_none() { out.push(keys.get(i), values.get(i)) }
+        }
+    }
+    if patch is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            let v = values.get(i)
+            if v.is_null() { continue }
+            if v.is_object() { out.push(key, merge(field(base, key), v)) }
+            else { out.push(key, v) }
+        }
+    }
+    out.finish()
+}
+
+priv fn replace(v: std.json.Value, name: str, item: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    let found = false
+    if v is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys.get(i) != name { out.push(keys.get(i), values.get(i)); continue }
+            if !found && !item.is_null() { out.push(name, item) }
+            found = true
+        }
+    }
+    if !found && !item.is_null() { out.push(name, item) }
+    out.finish()
+}
+
+priv fn without_owner(entry: std.json.Value) -> std.json.Value {
+    replace(entry, "extensionLinkOwner", .Null)
+}
+
+priv fn protect(oc: std.json.Value, patch: std.json.Value) -> std.json.Value {
+    let change = field(patch, "openchamber")
+    let entries = field(change, "linked_issues")
+    if !entries.is_array() { return patch.clone() }
+    let stored = field(oc, "linked_issues")
+    let clean: Vec<std.json.Value> = []
+    for i in 0..entries.len() {
+        let item = entries.at(i) ?? .Null
+        if item.get_view("extensionLinkOwner").is_some() {
+            let found = for j in 0..stored.len() {
+                if equal(stored.at(j) ?? .Null, item) { break true }
+            } else { false }
+            if !found { item = without_owner(item) }
+        }
+        clean.push(move item)
+    }
+    let list = std.json.Value.parse(std.json.encode(clean)) ?? .Null
+    replace(patch, "openchamber", replace(change, "linked_issues", list))
+}
+
+priv fn received(v: std.json.Value) -> str {
+    if v.is_null() { return "null" }
+    if v.is_array() { return "array" }
+    if v.is_bool() { return "boolean" }
+    if v.is_str() { return "string" }
+    if v.is_number() { return "number" }
+    "object"
+}
+
+priv fn field_type(obj: std.json.Value, key: str) -> str {
+    let .Some(v) = obj.get_view(key) else { return "undefined" }
+    received(v)
+}
+
+priv fn link_error(data: std.json.Value) -> Option<str> {
+    let entries = field(data, "entries")
+    if !entries.is_array() {
+        let actual = field_type(data, "entries")
+        return .Some("invalid link operation at entries: Invalid input: expected array, received $actual")
+    }
+    let kinds: Vec<str> = ["issue", "pull", "tracker", "linear", "guest", "external"]
+    for i in 0..entries.len() {
+        let item = entries.at(i) ?? .Null
+        let path = "invalid link operation at entries.$i"
+        if !item.is_object() {
+            return .Some("$path: Invalid input: expected object, received ${received(item)}")
+        }
+        for key in ["id", "title", "url"] {
+            let .Some(value) = field(item, key).as_str() else {
+                return .Some("$path.$key: Invalid input: expected string, received ${field_type(item, key)}")
+            }
+            if value == "" { return .Some("$path.$key: Too small: expected string to have >=1 characters") }
+        }
+        if !kinds.contains(field(item, "kind").as_str() ?? "") {
+            return .Some("$path.kind: Invalid option: expected one of \"issue\"|\"pull\"|\"tracker\"|\"linear\"|\"guest\"|\"external\"")
+        }
+    }
+    if !field(data, "linked").is_bool() {
+        let actual = field_type(data, "linked")
+        return .Some("invalid link operation at linked: Invalid input: expected boolean, received $actual")
+    }
+    .None
+}
+
+priv fn address(item: std.json.Value) -> str {
+    let url = std.text.lower(text(item, "url"))
+    let end = url.len()
+    while end > 0 && url.byte(end - 1) == 47 { end -= 1 }
+    url[0..end].clone()
+}
+
+priv fn same(a: std.json.Value, b: std.json.Value) -> bool {
+    if !field(a, "id").is_str() || !field(a, "kind").is_str() || !field(a, "url").is_str() { return false }
+    if a.get_view("number").is_some() && !field(a, "number").is_number() { return false }
+    if field(a, "id").as_str() == field(b, "id").as_str() { return true }
+    let kind = text(a, "kind")
+    (kind == "issue" || kind == "pull") && kind == text(b, "kind") &&
+        field(a, "number").is_number() && equal(field(a, "number"), field(b, "number")) && address(a) == address(b)
+}
+
+priv fn link_patch(oc: std.json.Value, data: std.json.Value) -> std.json.Value {
+    let entries = field(data, "entries")
+    let current = field(oc, "linked_issues")
+    if !current.is_array() { current = std.json.Value.parse("[]") ?? .Null }
+    let items: Vec<std.json.Value> = []
+    for i in 0..current.len() { items.push(current.at(i) ?? .Null) }
+    for i in 0..entries.len() {
+        let entry = without_owner(entries.at(i) ?? .Null)
+        let next: Vec<std.json.Value> = []
+        for item in items {
+            if !same(item, entry) { next.push(item.clone()) }
+        }
+        if flag(data, "linked") { next.push(move entry) }
+        items = move next
+    }
+    let encoded = std.json.encode(items)
+    if encoded == current.encode() { return .Null }
+    std.json.Value.parse("{\"openchamber\":{\"linked_issues\":$encoded}}") ?? .Null
+}

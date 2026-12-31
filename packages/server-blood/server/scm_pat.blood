@@ -1,0 +1,285 @@
+namespace server
+
+priv fn pat_instances(dir: std.os.DirFd, config: Access) -> ScmReply needs { std.os.Libc } {
+    let file = "source-control-auth.json"
+    let busy = scm_error(503,"SOURCE_CONTROL_ACCOUNT_UNAVAILABLE")
+    let raw = result_raw(dir,file) ?? return busy
+    let doc = std.json.Value.parse(if raw.is_empty() { sd_empty(false) } else { raw.clone() }) ?? return busy
+    if !answer_unique(doc) || !repo_missing("${config.profile.path}/$file.lock") { return busy }
+    let sections = doc.get("providers") ?? return busy
+    let rows: Vec<std.json.Value> = []
+    let unavailable: Vec<str> = []
+    for provider in ["github","gitlab","gitea","gerrit","forgejo"] {
+        let instances = (sections.get(provider) ?? .Null).get("instances") ?? std.json.object().finish()
+        let names: Vec<str> = []
+        if provider == "github" || provider == "gitlab" { names.push(sd_instance(provider == "github")) }
+        if provider == "forgejo" { names.push("https://codeberg.org") }
+        let .Object { keys, .. } = instances else { unavailable.push(provider.clone()); continue }
+        let valid = for i in 0..keys.len() {
+            let instance = keys.get(i)
+            if sa_origin(provider,instance,config.port.to_u64(),config.upstream.to_u64()).is_none() ||
+                si_open(raw,provider,instance).is_none() { break false }
+            if !names.contains(instance) { names.push(instance.clone()) }
+        } else { true }
+        if !valid { unavailable.push(provider.clone()); continue }
+        for instance in names {
+            let entry = std.json.object()
+            entry.push("provider",.Str(provider.clone()))
+            entry.push("instance",.Str(instance.clone()))
+            rows.push(entry.finish())
+        }
+    }
+    if !writer_dir(config,dir) || result_raw(dir,file) != .Some(raw) { return busy }
+    let extra = if unavailable.is_empty() { "" } else { ",\"unavailableProviders\":${std.json.encode(unavailable)}" }
+    sa_ok("{\"instances\":${std.json.encode(rows)}$extra}")
+}
+
+priv fn pat_open(raw: str, provider: str, instance: str) -> Option<SiState> {
+    if si_open(raw,provider,instance) is .Some(state) { return .Some(state) }
+    let gh = sa_file(provider,instance) == "github-auth.json"
+    let doc = std.json.Value.parse(if raw.is_empty() { sd_empty(gh) } else { raw.clone() }) ?? return .None
+    if !answer_unique(doc) { return .None }
+    if gh {
+        let state = si_open(doc.encode(),provider,instance)?
+        state.raw = raw.clone()
+        return .Some(state)
+    }
+    let version = (doc.get("version") ?? .Null).as_u64()?
+    let providers = doc.get("providers") ?? return .None
+    if doc.len() != 2 || version < 2 || version > 5 || !providers.is_object() { return .None }
+    if providers.get_view(provider) is .Some(section) {
+        let instances = section.get("instances") ?? return .None
+        if section.len() != 1 || !instances.is_object() || instances.get_view(instance).is_some() { return .None }
+    }
+    let item = std.json.Value.parse(r#"{"activeCredentialId":null,"credentials":[],"cliDisabled":false,"cliActive":false}"#) ?? return .None
+    .Some(SiState { raw: raw.clone(), provider: provider.clone(), instance: instance.clone(), doc, item })
+}
+
+// Only replace the selected origin. Other origins can contain independent
+// credentials, including OAuth renewal data, and must survive a PAT change.
+priv fn pat_encode(state: SiState, item: std.json.Value) -> Option<str> {
+    let doc = state.doc.clone()
+    let version = (doc.get("version") ?? .Null).as_u64()?
+    if sa_file(state.provider,state.instance) == "github-auth.json" {
+        if version == 2 { return .Some(item.encode()) }
+        let instances = service_replace(doc.get("instances") ?? return .None,state.instance,.Some(item.clone()))
+        return .Some(service_replace(doc,"instances",.Some(instances)).encode())
+    }
+    let providers = doc.get("providers") ?? return .None
+    let section = providers.get(state.provider) ?? .Null
+    let empty = (item.get("credentials") ?? return .None).len() == 0 &&
+        (item.get("cliDisabled") ?? .Null) == .Bool(false) && (item.get("cliActive") ?? .Null) == .Bool(false) &&
+        item.get_view("sshUrl").is_none() && field_text(item,"cliLogin").is_empty()
+    let instances = service_replace(section.get("instances") ?? .Null,state.instance,if empty { .None } else { .Some(item.clone()) })
+    let next = service_replace(section,"instances",.Some(instances))
+    providers = service_replace(providers,state.provider,.Some(next))
+    if state.provider != "gitlab" {
+        if providers.get_view("github").is_none() {
+            let empty = std.json.Value.parse(r#"{"instances":{}}"#) ?? return .None
+            providers = service_replace(providers,"github",.Some(empty))
+        }
+        version = std.num.max(version,if state.provider == "github" { 3 } else { 4 })
+    }
+    if item.get_view("sshUrl").is_some() { version = 5 }
+    doc = service_replace(doc,"version",.Some(std.json.Value.from_u64(version)))
+    .Some(service_replace(doc,"providers",.Some(providers)).encode())
+}
+
+priv fn pat_gerrit_supported(version: str) -> bool {
+    if version.trim().is_empty() { return false }
+    let parts = version.split(".")
+    if parts.len() < 2 { return true }
+    let first = if parts[0].starts_with("v") { parts[0][1..].clone() } else { parts[0].clone() }
+    let major = std.num.parse_u64(first) ?? return true
+    let n: u64 = 0
+    while n < parts[1].len() && parts[1].byte(n) >= 48 && parts[1].byte(n) <= 57 { n += 1 }
+    let minor = std.num.parse_u64(parts[1][0..n]) ?? return true
+    major > 3 || (major == 3 && minor >= 8)
+}
+
+priv fn pat_get(url: str, authorization: str) -> Option<(u64,std.json.Value)> needs { http.Client } {
+    let request = http.ClientRequest.get(url)
+    if !authorization.is_empty() { request = request.with_header("Authorization",authorization) ?? return .None }
+    let reply = http.Client.execute(request.with_max_response_bytes(65536).with_timeout(http.ClientTimeout {
+        total_ms: 5000, connect_ms: 1000, headers_ms: 4000
+    })) ?? return .None
+    let status = reply.status.to_u64()
+    if status != 200 { return .Some((status,.Null)) }
+    let raw = std.text.from_utf8_slice(reply.body) ?? return .None
+    .Some((status,gr_json(raw)?))
+}
+
+priv fn pat_verify(state: SiState, origin: str, login: str, token: str, probe: bool)
+    -> Result<std.json.Value,ScmReply> needs { http.Client } {
+    let provider = state.provider
+    let gerrit = provider == "gerrit"
+    let denied = scm_error(401,"INVALID_TOKEN")
+    let failure = scm_error(502,"MALFORMED_PROVIDER_RESPONSE")
+    if gerrit && login.is_empty() { return .Err(scm_error(400,"GERRIT_USERNAME_REQUIRED")) }
+    let auth = sa_authorization(provider,login,token) ?? return .Err(denied)
+    let base = sa_base(provider,origin)
+    let path = if gerrit { "/accounts/self" } else if provider == "github" { "/user" }
+        else if provider == "gitlab" { "/api/v4/user" } else { "/api/v1/user" }
+    let (status,who) = pat_get("$base$path",auth) ?? return .Err(failure)
+    if status == 401 || status == 403 { return .Err(denied) }
+    if status != 200 { return .Err(failure) }
+    let uid = (who.get(if gerrit { "_account_id" } else { "id" }) ?? .Null).as_u64() ?? return .Err(failure)
+    let name = field_text(who,if gerrit || provider == "gitlab" { "username" } else { "login" }).trim()
+    if gerrit && name.is_empty() { return .Err(scm_error(400,"GERRIT_ACCOUNT_WITHOUT_USERNAME")) }
+    if uid == 0 || uid > 9007199254740991 || !scm_project_part(name) || name == token { return .Err(failure) }
+    if probe && gerrit {
+        let path_version = "/config/server/version"
+        let (code,doc) = pat_get("$origin$path_version","") ?? return .Err(failure)
+        if code == 401 || code == 403 {
+            let (retry,payload) = pat_get("$base$path_version",auth) ?? return .Err(failure)
+            if retry != 200 { return .Err(failure) }
+            doc = payload
+        } else if code != 200 { return .Err(failure) }
+        let version = doc.as_str() ?? return .Err(failure)
+        if version.trim().is_empty() { return .Err(failure) }
+        if !pat_gerrit_supported(version) { return .Err(scm_error(400,"UNSUPPORTED_PROVIDER_VERSION")) }
+    }
+    if probe && (provider == "gitea" || provider == "forgejo") {
+        if sl_probe(state,token) is .Some(err) { return .Err(err) }
+    }
+    let user = std.json.object()
+    user.push("id",std.json.Value.from_u64(uid))
+    user.push("login",.Str(if gerrit { login.clone() } else { name.clone() }))
+    .Ok(user.finish())
+}
+
+priv fn pat_request(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, dir: std.os.DirFd, pin: Profile) -> ScmReply
+    needs { std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc, http.Client, std.sys.Process, std.sys.Env } {
+    let invalid = scm_error(400,"INVALID_SOURCE_CONTROL_AUTH")
+    let denied = scm_error(401,"SOURCE_CONTROL_ACCOUNT_UNAVAILABLE")
+    let stale = scm_error(409,"SOURCE_CONTROL_BINDING_STALE")
+    let route = req.route_id
+    let provider = req.param(0) ?? return invalid
+    let instance = ""
+    let selected = ""
+    let allow_http = false
+    for (name,value) in parameters(req) ?? return invalid {
+        if name == "instance" && instance.is_empty() { instance = value.clone() }
+        else if name == "allowInsecureHttp" && value == "1" { allow_http = true }
+        else if route == 687 && name == "accountId" && selected.is_empty() { selected = value.clone() }
+        else if name != "directory" || value != config.root { return invalid }
+    }
+    if provider == "github" && instance.is_empty() { instance = "github.com" }
+    let origin = sa_origin(provider,instance,config.port.to_u64(),config.upstream.to_u64()) ?? return invalid
+    let file = sa_file(provider,instance)
+    let raw = result_raw(dir,file) ?? return denied
+    if raw.is_empty() && !repo_missing("${config.profile.path}/$file") { return denied }
+    if !sd_current(config,meta,pages,dir,pin,file,raw) { return stale }
+    if origin.starts_with("http://") && !allow_http && si_open(raw,provider,instance).is_none() {
+        return scm_error(403,"SOURCE_CONTROL_INSECURE_HTTP_UNCONFIRMED")
+    }
+    let state = pat_open(raw,provider,instance) ?? return denied
+    let item = state.item.clone()
+    let rows = item.get("credentials") ?? return denied
+    let active = field_text(item,"activeCredentialId")
+    let gh = file == "github-auth.json"
+    let secret = if provider == "github" { "accessToken" } else { "token" }
+    let body = std.json.object().finish()
+    if route >= 688 {
+        body = std.json.Value.parse_bytes(req.body_bytes()) ?? return invalid
+        if !body.is_object() || !answer_unique(body) { return invalid }
+    }
+    if gh_cli_request(req,meta,config,pages,dir,pin,state,origin,body,selected) is .Some(reply) { return reply }
+    let cli = provider == "gitlab" || provider == "gitea"
+    if cli && (route == 689 || (route == 688 && field_text(body,"accountId").starts_with("$instance#cli:")) ||
+        (route == 687 && selected.starts_with("$instance#cli:")) ||
+        (route == 685 && (item.get("cliActive") ?? .Null) == .Bool(true))) {
+        return sc_cli_action(route,meta,config,pages,dir,pin,state,origin,body,selected)
+    }
+    let device = route == 690 || route == 692 || instance == sd_instance(false)
+    if provider == "gitlab" && !device {
+        for i in 0..rows.len() {
+            if field_text(rows.at(i) ?? .Null,"source") == "oauth" { device = true; break }
+        }
+    }
+    if sd_enabled(req,config) && (gh || (provider == "gitlab" && device)) &&
+        (route == 690 || route == 692 || raw.is_empty() || sd_view(raw,provider,instance).is_some()) {
+        let reply = sd_request(req,meta,config,pages,dir,pin,instance)
+        if gh && reply.status == 200 && (route == 688 || route == 690) &&
+            ((std.json.Value.parse(reply.json) ?? .Null).get("connected") ?? .Null) == .Bool(true) &&
+            !gh_cli_clear(dir,config) { return stale }
+        if cli && route == 685 { return sc_cli_offer(config,state,origin,reply) }
+        return reply
+    }
+    if cli && route == 685 && active.is_empty() { return sc_cli_offer(config,state,origin,si_status(state,item,false,true)) }
+    if route == 684 || (route == 685 && active.is_empty()) { return si_status(state,item,route == 684,true) }
+    let result = denied.clone()
+    if route == 693 {
+        let token = field_text(body,"token").trim()
+        if !sd_token(token) || rows.len() >= 64 { return invalid }
+        let verified = pat_verify(state,origin,field_text(body,"username").trim(),token,true)
+        let user = match verified { .Ok(value) => value, .Err(err) => return err }
+        let uid = (user.get("id") ?? .Null).as_u64() ?? return denied
+        let actor = "$instance#$uid"
+        let uuid = std.Uuid.v4() ?? return denied
+        let key = "occred:v1:$provider:${uuid.text()}:r1"
+        let kept: Vec<std.json.Value> = []
+        for i in 0..rows.len() {
+            kept.push(rows.at(i) ?? return denied)
+        }
+        let row = std.json.object()
+        row.push("credentialId",.Str(key.clone()))
+        row.push("providerUserId",.Str(actor))
+        row.push("revision",std.json.Value.from_u64(1))
+        row.push("user",user)
+        row.push("source",.Str("pat"))
+        row.push("status",.Str("valid"))
+        row.push("scope",.Str(""))
+        row.push(secret,.Str(token))
+        if provider == "github" {
+            row.push("tokenType",.Str("bearer"))
+            row.push("createdAt",std.json.Value.from_u64(machine_time()))
+        }
+        kept.push(row.finish())
+        item = service_replace(item,"credentials",.Some(.List { items: kept.items }))
+        item = service_replace(item,"activeCredentialId",.Some(.Str(key)))
+        result = sa_ok("{\"connected\":true,\"user\":${user.encode()}}")
+    } else if route == 687 {
+        if selected.is_empty() { return invalid }
+        let target = std.json.Value.Null
+        let kept: Vec<std.json.Value> = []
+        for i in 0..rows.len() {
+            let row = rows.at(i) ?? return denied
+            if field_text(row,"credentialId") == selected { target = row } else { kept.push(row) }
+        }
+        if target.is_null() { return sa_ok(r#"{"removed":false}"#) }
+        if selected == active {
+            let next: std.json.Value = if kept.is_empty() { .Null } else { .Str(field_text(kept[0],"credentialId")) }
+            item = service_replace(item,"activeCredentialId",.Some(next))
+        }
+        item = service_replace(item,"credentials",.Some(.List { items: kept.items }))
+        if !sd_current(config,meta,pages,dir,pin,file,raw) || !sd_unavailable(dir,config,provider,target,instance) { return stale }
+        result = sa_ok(r#"{"removed":true}"#)
+    } else if route == 685 || route == 688 {
+        selected = if route == 685 { active.clone() } else { field_text(body,"accountId") }
+        for i in 0..rows.len() {
+            let row = rows.at(i) ?? return denied
+            if field_text(row,"credentialId") != selected { continue }
+            if field_text(row,"status") != "valid" { return denied }
+            let login = field_text(row.get("user") ?? .Null,"login")
+            let verified = pat_verify(state,origin,login,field_text(row,secret),false)
+            let user = match verified { .Ok(value) => value, .Err(err) => return err }
+            item = si_select(state,selected,user) ?? return denied
+            result = si_status(state,item,false,true)
+            break
+        }
+    } else { return scm_error(501,"SOURCE_CONTROL_CAPABILITY_UNSUPPORTED") }
+    if !sd_current(config,meta,pages,dir,pin,file,raw) { return stale }
+    if result.status == 200 && !gh && (route == 693 || route == 688) {
+        item = service_replace(item,"cliActive",.Some(.Bool(false)))
+        if provider == "github" { item = service_replace(item,"cliLogin",.Some(.Null)) }
+    }
+    if result.status == 200 && route != 685 && item != state.item {
+        let next = pat_encode(state,item) ?? return denied
+        if pat_open(next,provider,instance).is_none() || !sa_commit(dir,config,file,raw,next) { return stale }
+    }
+    if gh && result.status == 200 && (route == 693 || route == 688) && !gh_cli_clear(dir,config) { return stale }
+    if cli && route == 685 { return sc_cli_offer(config,state,origin,result) }
+    result
+}

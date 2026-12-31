@@ -1,0 +1,288 @@
+namespace server
+
+priv fn presentation_tone(value: std.json.Value) -> bool {
+    let tones: Vec<str> = ["neutral","info","success","warning","error"]
+    tones.contains(value.as_str() ?? "")
+}
+
+priv fn accent_rules(value: std.json.Value) -> Option<str> {
+    let .List(items) = value else { return .None }
+    if items.len() == 0 || items.len() > 16 { return .None }
+    let rules: buf<std.json.Value> = std.buf.new()
+    for i in 0..items.len() {
+        let rule = items[i]
+        let pattern = field_text(rule,"match").trim()
+        if pattern.is_empty() || pattern.len() > 128 { return .None }
+        let base = if pattern.ends_with("*") { pattern[0..pattern.len()-1].clone() } else { pattern.clone() }
+        if base.is_empty() || !release_word(base,"_.:-") { return .None }
+        let agent = rule.get_view("agent").is_some()
+        let path = field_text(rule,if agent { "agent" } else { "value" })
+        if !path.starts_with("input.") || path.len() > 200 { return .None }
+        for part in path.split(".") {
+            if part.is_empty() || !release_word(part,"_-") { return .None }
+        }
+        if agent {
+            if !wait_fields(rule,["match","agent"]) { return .None }
+        } else {
+            if !wait_fields(rule,["match","value","tones"]) { return .None }
+            let .Object { keys, values } = rule.get("tones") ?? .Null else { return .None }
+            if keys.len() == 0 || keys.len() > 16 { return .None }
+            for k in 0..keys.len() {
+                if keys[k].is_empty() || action_units(keys[k]) > 64 || !presentation_tone(values[k]) { return .None }
+            }
+        }
+        rules.push(service_replace(rule,"match",.Some(.Str(pattern))))
+    }
+    let result: std.json.Value = .List(move rules)
+    .Some(result.encode())
+}
+
+priv fn widget_path(value: std.json.Value) -> bool {
+    let path = field_text(value,"path")
+    if !path.starts_with("/") || action_units(path) > 2000 || path.contains("\0") ||
+        path.contains("\\") || path.contains("://") { return false }
+    for part in path.split("/") { if part == "." || part == ".." { return false } }
+    true
+}
+
+priv fn widget_text(text: str, limit: u64, template: bool) -> bool {
+    if text.is_empty() || action_units(text) > limit { return false }
+    if template {
+        for part in text.split("{") {
+            let end = part.find("}") ?? continue
+            if end == 0 || end > 32 || part.byte(0) < 'a' || part.byte(0) > 'z' { continue }
+            let name = part[0..end].clone()
+            if name != "url" && name != "id" && release_word(name,"") && text.contains("{$name}") { return false }
+        }
+    }
+    true
+}
+
+priv fn widget_action(action: std.json.Value, template: bool) -> bool {
+    if action.get_view("service") is .Some(service) {
+        if !wait_fields(action,["service"]) || !wait_fields(service,["path","body"]) || !widget_path(service) { return false }
+        if service.get_view("body") is .Some(body) { return widget_text(body.encode(),4000,template) }
+        return true
+    }
+    // Local manifests have no block declarations to bind a template to.
+    if !template && action.get_view("block") is .Some(block) {
+        if !wait_fields(action,["block"]) || !wait_fields(block,["name","args"]) ||
+            !widget_name(field_text(block,"name")) { return false }
+        let .Object { keys, values } = block.get("args") ?? std.json.object().finish() else { return false }
+        for i in 0..keys.len() {
+            if keys[i].is_empty() || keys[i].len() > 32 || keys[i].byte(0) < 'a' || keys[i].byte(0) > 'z' ||
+                !release_word(keys[i],"") || action_units(values[i].as_str() ?? return false) > 2048 { return false }
+        }
+        return true
+    }
+    let url = field_text(action,"url")
+    if !wait_fields(action,["url"]) || !widget_text(url,2048,template) { return false }
+    let target = if template { url.replace("{url}","https://placeholder.invalid").replace("{id}","https://placeholder.invalid") } else { url.clone() }
+    if !target.starts_with("https://") && !target.starts_with("http://") { return false }
+    let parsed = http.parse_url(target) ?? return false
+    !parsed.host.is_empty() && !parsed.host.contains("@")
+}
+
+priv fn widget_icon(icon: str) -> bool {
+    if action_name(icon) { return true }
+    let fields = icon.split(":")
+    if fields.len() != 3 || !action_name(fields[0]) { return false }
+    for i in 1..3 {
+        let key = fields[i]
+        if key.is_empty() || key.len() > 128 || !release_word(key,"._-") ||
+            key.starts_with(".") || key.starts_with("_") || key.starts_with("-") { return false }
+    }
+    true
+}
+
+priv fn widget_part(part: std.json.Value, template: bool) -> bool {
+    if part.get_view("tone") is .Some(tone) && !presentation_tone(tone) { return false }
+    if part.get_view("text").is_some() {
+        return wait_fields(part,["text","tone","mono"]) && widget_text(field_text(part,"text"),120,template) &&
+            (part.get("mono") ?? .Bool(false)).as_bool().is_some()
+    }
+    if part.get_view("badge").is_some() {
+        return wait_fields(part,["badge","tone"]) && part.get_view("tone").is_some() &&
+            widget_text(field_text(part,"badge"),40,template)
+    }
+    if part.get_view("button") is .Some(button) {
+        if !wait_fields(part,["button"]) || !wait_fields(button,["icon","label","title","action"]) ||
+            !widget_text(field_text(button,"title"),120,template) || !widget_action(button.get("action") ?? .Null,template) { return false }
+        let icon = button.get_view("icon").is_some()
+        if icon && !widget_icon(field_text(button,"icon")) { return false }
+        if button.get_view("label").is_some() { return widget_text(field_text(button,"label"),40,template) }
+        return icon
+    }
+    if part.get_view("progress") is .Some(progress) {
+        return wait_fields(part,["progress"]) && wait_fields(progress,["value","max"]) &&
+            ((progress.get("value") ?? .Null).as_f64() ?? -1.0) >= 0.0 && ((progress.get("max") ?? .Null).as_f64() ?? 0.0) > 0.0
+    }
+    wait_fields(part,["icon"]) && widget_icon(field_text(part,"icon"))
+}
+
+priv fn inline_widget_valid(widget: std.json.Value, template: bool) -> bool {
+    if !wait_fields(widget,["tone","parts","action"]) || !answer_unique(widget) { return false }
+    if widget.get_view("tone") is .Some(tone) && !presentation_tone(tone) { return false }
+    if widget.get_view("action") is .Some(action) && !widget_action(action,template) { return false }
+    let .List(parts) = widget.get("parts") ?? .Null else { return false }
+    if parts.len() == 0 || parts.len() > 16 { return false }
+    for i in 0..parts.len() { if !widget_part(parts[i],template) { return false } }
+    true
+}
+
+priv fn widget_name(name: str) -> bool {
+    name.len() >= 2 && name.len() <= 32 && name.byte(0) >= 'A' && name.byte(0) <= 'Z' && release_word(name,"")
+}
+
+priv fn widget_origin(origin: str) -> bool {
+    if !origin.starts_with("https://") { return false }
+    let wildcard = origin.starts_with("https://*.")
+    let at: u64 = if wildcard { 10 } else { 8 }
+    let parts = origin[at..].clone().split(":")
+    if parts.len() > 2 { return false }
+    if parts.len() == 2 {
+        let port = std.num.parse_u64(parts[1]) ?? return false
+        if wildcard || port == 443 || port > 65535 || "$port" != parts[1] { return false }
+    }
+    let labels = parts[0].split(".")
+    if labels.len() < 2 || std.text.ascii_lower_str(parts[0]) != parts[0] { return false }
+    for label in labels { if label.is_empty() || !release_word(label,"-") { return false } }
+    let last = labels[labels.len()-1]
+    for c in last.chars() { if c < '0' || c > '9' { return true } }
+    false
+}
+
+priv fn widget_pattern(template: str, group: str) -> Option<std.json.Value> {
+    if !template.starts_with("/") || template.len() > 256 { return .None }
+    let parts = template.split("?")
+    let source = "^"
+    let id = false
+    let multi = false
+    if parts[0] != "/" {
+        for segment in parts[0][1..].clone().split("/") {
+            source.push("/")
+            if segment == "{id}" {
+                if id { return .None }
+                id = true
+                source.push("($group)")
+            } else if segment == "{segment}" { source.push("[^/]{1,256}") }
+            else if segment == "{segments+}" {
+                if multi { return .None }
+                multi = true
+                source.push("[^/]{1,256}(?:/[^/]{1,256}){0,19}")
+            } else {
+                if segment.is_empty() || segment == "." || segment == ".." || !release_word(segment,"._~-") { return .None }
+                source.push(segment.replace(".","\\."))
+            }
+        }
+    }
+    let pattern = std.json.object()
+    source.push(if parts[0] == "/" { r"/$" } else { r"(?:/|$)" })
+    pattern.push("path",.Str(source))
+    if parts.len() == 2 && !id && parts[1].ends_with("={id}") {
+        let name = parts[1][0..parts[1].len()-5].clone()
+        if name.is_empty() || name.len() > 64 || !release_word(name,"_.-") { return .None }
+        pattern.push("query",service_replace(.Null,"name",.Some(.Str(name))))
+    } else if parts.len() != 1 || !id { return .None }
+    .Some(pattern.finish())
+}
+
+priv fn widget_group(kind: str) -> Option<str> {
+    match kind {
+        "key-number" => .Some(r"[A-Za-z][A-Za-z0-9_]{0,31}-\d{1,16}"),
+        "number" => .Some(r"\d{1,16}"),
+        "short-code" => .Some("[A-Za-z0-9][A-Za-z0-9_-]{0,63}"),
+        _ => .None,
+    }
+}
+
+priv fn widget_strings(value: std.json.Value, limit: u64) -> Option<Vec<str>> {
+    let .List(items) = value else { return .None }
+    if items.len() == 0 || items.len() > limit { return .None }
+    let result: Vec<str> = []
+    for i in 0..items.len() {
+        let text = items[i].as_str()?.trim()
+        if result.contains(text) { return .None }
+        result.push(text)
+    }
+    .Some(move result)
+}
+
+priv fn widget_declarations(value: std.json.Value) -> Option<str> {
+    let .List(items) = value else { return .None }
+    if items.len() == 0 || items.len() > 8 { return .None }
+    let seen = Set.new<str>()
+    let result: buf<std.json.Value> = std.buf.new()
+    for i in 0..items.len() {
+        let item = items[i]
+        if !wait_fields(item,["name","description","args","triggers","widget","content"]) { return .None }
+        let name = field_text(item,"name").trim()
+        let description = field_text(item,"description").trim()
+        if !widget_name(name) || !seen.insert(name.clone()) || description.is_empty() || action_units(description) > 120 { return .None }
+        let args = widget_strings(item.get("args") ?? .Null,2)?
+        for arg in args { if arg != "id" && arg != "url" { return .None } }
+        let triggers = item.get("triggers") ?? return .None
+        let urls = triggers.get("urls") ?? return .None
+        if !wait_fields(triggers,["urls"]) || !wait_fields(urls,["origin","identifier","item"]) { return .None }
+        let origin = field_text(urls,"origin").trim()
+        if !widget_origin(origin) { return .None }
+        let group = widget_group(field_text(urls,"identifier"))?
+        let paths = widget_strings(urls.get("item") ?? .Null,8)?
+        for path in paths { let _ = widget_pattern(path,group)? }
+        if item.get_view("content") is .Some(content) {
+            if !wait_fields(content,["path"]) || !widget_path(content) { return .None }
+        } else if item.get_view("widget").is_none() { return .None }
+        if item.get_view("widget") is .Some(widget) && !inline_widget_valid(widget,true) { return .None }
+        let links = service_replace(urls,"origin",.Some(.Str(origin)))
+        links = service_replace(links,"item",.Some(std.json.Value.parse(std.json.encode(paths)) ?? return .None))
+        let row = service_replace(item,"name",.Some(.Str(name)))
+        row = service_replace(row,"description",.Some(.Str(description)))
+        row = service_replace(row,"args",.Some(std.json.Value.parse(std.json.encode(args)) ?? return .None))
+        result.push(service_replace(row,"triggers",.Some(service_replace(.Null,"urls",.Some(links)))))
+    }
+    let normalized: std.json.Value = .List(move result)
+    .Some(normalized.encode())
+}
+
+// Only the host sees the service path. Consent pins the trigger set, while
+// the public catalog carries compiled matchers in manifest order.
+priv fn widget_projection(raw: str, scope: bool) -> std.json.Value {
+    let items = std.json.decode<Vec<std.json.Value>>(raw) ?? return .Null
+    let names: Vec<str> = []
+    let rows = Map.new<str,std.json.Value>()
+    for item in items {
+        let name = field_text(item,"name")
+        let urls = (item.get("triggers") ?? .Null).get("urls") ?? .Null
+        let paths = widget_strings(urls.get("item") ?? .Null,8) ?? return .Null
+        let kind = field_text(urls,"identifier")
+        let row = std.json.object()
+        row.push("name",.Str(name.clone()))
+        row.push("args",item.get("args") ?? .Null)
+        row.push("content",.Bool(item.get_view("content").is_some()))
+        if scope {
+            paths.sort()
+            row.push("origin",urls.get("origin") ?? .Null)
+            row.push("identifier",.Str(kind))
+            row.push("urls",std.json.Value.parse(std.json.encode(paths)) ?? .Null)
+        } else {
+            let group = widget_group(kind) ?? return .Null
+            let patterns: buf<std.json.Value> = std.buf.new()
+            for path in paths { patterns.push(widget_pattern(path,group) ?? return .Null) }
+            let links = std.json.object()
+            links.push("origin",urls.get("origin") ?? .Null)
+            let identifier = "^$group"
+            identifier.push(r"$")
+            links.push("identifierPattern",.Str(identifier))
+            links.push("patterns",.List(move patterns))
+            row.push("urls",links.finish())
+            row.push("description",item.get("description") ?? .Null)
+            row.push("widget",item.get("widget") ?? .Null)
+        }
+        names.push(name.clone())
+        rows.insert(name,row.finish())
+    }
+    if scope { names.sort() }
+    let result: buf<std.json.Value> = std.buf.new()
+    for name in names { result.push(rows.remove(name) ?? return .Null) }
+    .List(move result)
+}

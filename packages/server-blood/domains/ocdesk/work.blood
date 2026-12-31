@@ -1,0 +1,213 @@
+namespace ocdesk
+
+@derive(Copy, std.Json)
+pub struct Access {
+    pub desktop: bool
+    pub dev: bool
+    pub loopback: bool
+    pub relay: bool
+    pub trusted_desktop: bool
+    pub authorized: bool
+}
+
+pub fn gate(access: Access) -> u16 {
+    if !access.desktop && !access.dev { return 404 }
+    if !access.loopback || access.relay { return 403 }
+    let valid = if access.desktop { access.trusted_desktop } else { access.authorized }
+    if valid { 200 } else { 403 }
+}
+
+@derive(std.Json)
+pub struct Stream {
+    pub content_type: str = "application/octet-stream"
+    pub cache_control: str = "no-store, no-transform"
+    pub heartbeat_ms: u64 = 5000
+    pub heartbeat: u8 = 3
+}
+
+@derive(std.Json)
+pub struct Turn {
+    pub id: str
+    pub active: bool
+    pub isolated: bool
+    pub deleted: bool
+    pub pending: bool
+    pub workflow: bool
+}
+
+@derive(std.Json)
+pub struct Live {
+    pub independent_workflow: bool = false
+    pub turns: Vec<Turn> = []
+}
+
+pub struct Work {
+    priv live: Live = Live {}
+    priv listeners: u64 = 0
+    priv connected: bool = false
+    priv local: bool = false
+    priv last: u8 = 2
+    priv serial: u64 = 0
+    priv pending: Option<Vec<str>> = .None
+    priv jobs: Option<bool> = .None
+    priv pending_read: u64 = 0
+    priv job_read: u64 = 0
+    priv pending_due: Option<u64> = .None
+    priv jobs_due: Option<u64> = .None
+}
+
+pub fn Work.new() -> Work { Work {} }
+
+priv fn Work.current(work: Work) -> u8 {
+    if work.live.independent_workflow || work.jobs is .Some(true) { return 1 }
+    let .Some(unconfirmed) = work.pending else { return 2 }
+    let unknown = false
+    if work.local {
+        for turn in work.live.turns {
+            if turn.isolated { continue }
+            if unconfirmed.contains(turn.id) {
+                if turn.active { unknown = true }
+            } else if (turn.active || turn.workflow) && !turn.deleted && !turn.pending {
+                return 1
+            }
+        }
+    }
+    if unknown || work.jobs.is_none() { 2 } else { 0 }
+}
+
+priv fn Work.changed(mut work: Work) -> Option<u8> {
+    if work.listeners == 0 { return .None }
+    let next = work.current()
+    if next == work.last { return .None }
+    work.last = next
+    .Some(next)
+}
+
+pub fn Work.update(mut work: Work, live: Live) -> Option<u8> {
+    work.live = live.clone()
+    work.changed()
+}
+
+priv fn Work.reset(mut work: Work) {
+    work.pending = .None
+    work.jobs = .None
+    work.pending_read = 0
+    work.job_read = 0
+    work.pending_due = .None
+    work.jobs_due = .None
+    if work.connected && work.listeners > 0 {
+        work.pending_due = .Some(0)
+        work.jobs_due = .Some(0)
+    }
+}
+
+@derive(Copy)
+pub enum Connection { Disconnected, Local, Remote }
+
+pub fn Work.connection(mut work: Work, connection: Connection) -> Option<u8> {
+    work.connected = !(connection is .Disconnected)
+    work.local = connection is .Local
+    work.reset()
+    work.changed()
+}
+
+pub fn Work.subscribe(mut work: Work) -> u8 {
+    work.listeners += 1
+    if work.listeners == 1 {
+        work.reset()
+        work.last = work.current()
+    }
+    work.last
+}
+
+pub fn Work.unsubscribe(mut work: Work) {
+    if work.listeners == 0 { return }
+    work.listeners -= 1
+    if work.listeners == 0 { work.reset() }
+}
+
+pub fn Work.jobs_changed(mut work: Work) {
+    if work.connected && work.local && work.listeners > 0 { work.jobs_due = .Some(0) }
+}
+
+// A lifecycle event supersedes a pending snapshot even on the same connection.
+pub fn Work.sessions_changed(mut work: Work) {
+    if work.connected && work.local && work.listeners > 0 {
+        work.pending_read = 0
+        work.pending_due = .Some(0)
+    }
+}
+
+pub fn Work.snapshot(mut work: Work, ticket: u64, live: Option<Live>, now: u64) -> Option<u8> {
+    if ticket == 0 || ticket != work.pending_read { return .None }
+    let .Some(value) = live else { return work.reconciled(ticket,.None,now) }
+    work.live = value.clone()
+    work.reconciled(ticket,.Some([]),now)
+}
+
+pub fn Work.wake_at(work: Work) -> Option<u64> {
+    if work.job_read != 0 { return work.pending_due }
+    let .Some(jobs) = work.jobs_due else { return work.pending_due }
+    let .Some(pending) = work.pending_due else { return .Some(jobs) }
+    .Some(std.num.min(jobs, pending))
+}
+
+@derive(Copy)
+pub enum Read { Pending(u64), Jobs(u64), Remote }
+
+pub fn Work.next(mut work: Work, now: u64) -> Option<Read> {
+    if work.pending_due is .Some(due) {
+        if work.pending_read == 0 && due <= now {
+            work.pending_due = .None
+            if !work.local {
+                work.jobs_due = .None
+                return .Some(.Remote)
+            }
+            work.serial += 1
+            work.pending_read = work.serial
+            return .Some(.Pending(work.serial))
+        }
+    }
+    if work.jobs_due is .Some(due) {
+        if work.job_read == 0 && due <= now {
+            work.jobs_due = .None
+            work.serial += 1
+            work.job_read = work.serial
+            return .Some(.Jobs(work.serial))
+        }
+    }
+    .None
+}
+
+pub fn Work.remote(mut work: Work) -> Option<u8> {
+    if work.local || !work.connected || work.listeners == 0 { return .None }
+    work.pending = .Some([])
+    work.jobs = .Some(false)
+    work.changed()
+}
+
+pub fn Work.reconciled(mut work: Work, ticket: u64, ids: Option<Vec<str>>, now: u64) -> Option<u8> {
+    if ticket == 0 || ticket != work.pending_read { return .None }
+    work.pending_read = 0
+    work.pending = ids.clone()
+    if ids is .Some(values) {
+        if values.is_empty() { return work.changed() }
+    }
+    work.pending_due = .Some(now + 15000)
+    work.changed()
+}
+
+pub fn Work.background(mut work: Work, ticket: u64, kinds: Option<Vec<str>>, now: u64) -> Option<u8> {
+    if ticket == 0 || ticket != work.job_read { return .None }
+    work.job_read = 0
+    if work.jobs_due.is_some() { return .None }
+    work.jobs = .None
+    if kinds is .Some(values) {
+        work.jobs = .Some(false)
+        for kind in values {
+            if kind != "subagent" { work.jobs = .Some(true) }
+        }
+    }
+    if !(work.jobs is .Some(false)) { work.jobs_due = .Some(now + 15000) }
+    work.changed()
+}

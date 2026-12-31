@@ -1,0 +1,7 @@
+Package {
+    name: "ocworktrees"
+    deps: [Dep { name: "ocdirlock", allow_ffi: true },
+        Dep { name: "git", source: .Blood, caps: [.Env, .Fs] }
+        Dep { name: "ocgit", caps: [.Env, .Fs] }
+    ]
+}

@@ -1,0 +1,45 @@
+namespace occatalog
+
+@derive(Eq, Copy)
+pub enum Identity { Direct, PairedHub, Denied }
+
+@derive(Eq, Copy)
+pub enum Action { Other, Disabled, Continue, Forbidden }
+
+/// Match the original pathname. Express matches literals before decoding params.
+pub fn route(method: str, pathname: str, identity: Identity) -> Action {
+    if method != "GET" && method != "HEAD" { return .Other }
+    let path = std.text.ascii_lower_str(pathname)
+    if path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    if path == "/api/provider/disabled" {
+        return if identity == .Denied { .Forbidden } else { .Disabled }
+    }
+    if path != "/api/model" && path != "/api/model/default" && path != "/api/provider" {
+        let prefix = "/api/provider/"
+        if !path.starts_with(prefix) || path.len() == prefix.len() ||
+            path[prefix.len()..path.len()].contains("/") { return .Other }
+    }
+    if identity == .Direct { .Continue } else { .Forbidden }
+}
+
+pub enum Config { Missing, User(str), ReadFailed }
+
+pub struct Response {
+    pub status: u16,
+    pub body: str,
+}
+
+pub fn disabled(config: Config, enterprise: bool) -> Response {
+    let ids = match config {
+        .Missing => "",
+        .User(raw) => providers(normalize(trim_config(raw)).view_of()),
+        .ReadFailed => {
+            return Response {
+                status: 500,
+                body: r#"{"error":"Failed to read disabled providers"}"#,
+            }
+        },
+    }
+    let body = "{\"providers\":[$ids],\"enterpriseMode\":${std.json.encode(enterprise)}}"
+    Response { status: 200, body: move body }
+}

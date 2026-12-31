@@ -1,0 +1,5 @@
+spaces.guestRunView guest_run_view call
+spaces.limit machine_limit call
+spaces.limitGrant machine_limit_grant call
+spaces.limitAbort machine_limit_abort call
+spaces.limitRelease machine_limit_release call

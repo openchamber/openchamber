@@ -1,0 +1,201 @@
+namespace occhatassets
+
+priv fn decode_path(s: str) -> Option<str> {
+    let bytes = ""
+    std.enc.push_percent_decode(mut bytes, s) catch { std.Malformed { .. } => return .None }
+    .Some(bytes)
+}
+
+priv fn decoded(s: str) -> str { decode_path(s) ?? s.clone() }
+
+priv fn cut(s: str) -> str {
+    let end = std.num.min(s.find("?") ?? s.len(), s.find("#") ?? s.len())
+    s[0..end].clone()
+}
+
+priv fn file_url(s: str) -> bool { s.len() >= 7 && s[0..s.floor_char_boundary(7)].eq_ignore_ascii_case("file://") }
+
+priv fn pathname(s: str, strict: bool) -> str {
+    let url = cut(s[7..s.len()]).replace("\\", "/")
+    let slash = url.find("/") ?? return ""
+    let host = std.text.ascii_lower_str(url[0..slash].clone())
+    if strict && !host.is_empty() && host != "localhost" { return "" }
+    let path = url[slash..url.len()].clone()
+    let name = if strict { decode_path(path) ?? return "" } else { decoded(path) }
+    if name.starts_with("/") && drive(name[1..name.len()]) { return name[1..name.len()].clone() }
+    name
+}
+
+priv fn comparable(s: str) -> str {
+    let path = (if file_url(s) { pathname(s, false) } else { decoded(s) }).replace("\\", "/")
+    if path.starts_with("/") && drive(path[1..path.len()]) { return path[1..path.len()].clone() }
+    path
+}
+
+priv fn within(root: str, path: str) -> bool {
+    if root == path { return true }
+    let prefix = if root == ocdirlock.top(root) { root.clone() } else { "$root/" }
+    path.starts_with(prefix) && !path[prefix.len()..path.len()].starts_with("..")
+}
+
+priv fn video(path: str) -> bool {
+    let s = std.text.ascii_lower_str(path)
+    s.ends_with(".mp4") || s.ends_with(".m4v") || s.ends_with(".mov") || s.ends_with(".webm")
+}
+
+priv fn marker(bytes: Vec<u8>, start: u64, magic: str) -> bool {
+    if bytes.len() < start + magic.len() { return false }
+    for i in 0..magic.len() { if bytes[start + i] != magic.byte(i) { return false } }
+    true
+}
+
+priv fn signature(bytes: Vec<u8>, clip: bool) -> bool {
+    if clip {
+        return marker(bytes, 4, "ftyp") || (bytes.len() >= 4 && bytes[0] == 26 && bytes[1] == 69 && bytes[2] == 223 && bytes[3] == 163)
+    }
+    (bytes.len() >= 8 && bytes[0] == 137 && marker(bytes, 1, "PNG\r\n") && bytes[6] == 26 && bytes[7] == 10) ||
+        (bytes.len() >= 3 && bytes[0] == 255 && bytes[1] == 216 && bytes[2] == 255) ||
+        marker(bytes, 0, "GIF87a") || marker(bytes, 0, "GIF89a") ||
+        (marker(bytes, 0, "RIFF") && marker(bytes, 8, "WEBP"))
+}
+
+priv struct Inspection {
+    status: str = "error",
+    path: str = "",
+    outside: bool = false,
+    size: u64 = 0,
+}
+
+pub fn supported(fd: std.os.Fd, path: str, size: u64) -> bool needs { std.os.Libc } {
+    let clip = video(path)
+    let limit: u64 = if clip { 1073741824 } else { 10485760 }
+    if size > limit { return false }
+    let header: Vec<u8> = []
+    let _ = header.read_from_fd_upto(fd, 12) ?? return false
+    signature(header, clip)
+}
+
+priv fn inspect_path(root: str, path: str) -> Inspection needs { std.os.Libc } fails { ocfiles.Error } {
+    if path.is_empty() || path.contains("\0") { return Inspection {} }
+    let full = ocdirlock.joined(root, path)
+    if full.is_empty() { return Inspection {} }
+    let outside = !within(root, full)
+    let canonical_root = ocfiles.canonical_directory(ocdirlock.top(root), root)?
+    let raw = if ocdirlock.rooted(path) { path.clone() } else { full.clone() }
+    let canonical = ocfiles.canonical_file(raw)?
+    if !outside && !within(canonical_root, canonical) { return Inspection {} }
+    let clip = video(raw)
+    if clip != video(canonical) { return Inspection {} }
+    let fd = ocfiles.open_canonical(canonical)?
+    defer std.os.close_quiet(move fd)
+    let size = std.sys.stat_meta(fd.fstat() ?? return Inspection {}).len
+    if !supported(fd, canonical, size) { return Inspection {} }
+    Inspection { status: "ready", path: if outside { canonical } else { full }, size, outside }
+}
+
+priv fn inspect(root: str, source: str, literal: bool = false) -> Inspection needs { std.os.Libc } {
+    let path = if literal { source.clone() } else if file_url(source) { pathname(source, true) } else { decoded(cut(source)) }
+    inspect_path(root, path) catch {
+        ocfiles.Error.Missing => Inspection { status: "missing" },
+        ocfiles.Error.InvalidPath | ocfiles.Error.OutsideRoot | ocfiles.Error.NotDirectory | ocfiles.Error.NotFile |
+        ocfiles.Error.Permission | ocfiles.Error.LinkLoop | ocfiles.Error.NameTooLong | ocfiles.Error.TooLarge | ocfiles.Error.Io => Inspection {},
+    }
+}
+
+priv struct Grant { path: str, expires: u64 }
+pub struct Grants { priv active: Map<str, Grant> = Map.new() }
+pub fn Grants.new() -> Grants { Grants {} }
+
+priv fn prune(mut grants: Grants, now: u64) {
+    let stale: Vec<str> = []
+    for token in grants.active.keys_view() {
+        let .Some(grant) = grants.active.get_view(token) else { continue }
+        if grant.expires <= now { stale.push(token.clone()) }
+    }
+    for token in stale { let _ = grants.active.remove(token) }
+}
+
+// Worker requests assemble a private batch without holding a lock during lookup.
+pub fn commit(mut grants: Grants, batch: Grants, now_ms: u64) {
+    prune(mut grants, now_ms)
+    for token in batch.active.keys_view() {
+        let grant = batch.active.get(token) ?? continue
+        grants.active.insert(token.clone(), move grant)
+    }
+}
+
+pub fn allows(grants: Grants, token: str, path: str, now_ms: u64) -> bool {
+    let .Some(grant) = grants.active.get_view(token) else { return false }
+    now_ms < grant.expires && path == grant.path
+}
+
+// For the authenticated raw route only. Keep the returned descriptor through range delivery.
+pub fn open_raw(grants: Grants, token: str, path: str, now_ms: u64) -> std.os.Fd needs { std.os.Libc } fails { ocfiles.Error } {
+    if !allows(grants, token, path, now_ms) { fail .Permission }
+    ocfiles.open_canonical(path)?
+}
+
+priv fn row(source: str, status: str, path: str = "", expires: u64 = 0, token: str = "") -> std.json.Value {
+    let out = std.json.object()
+    out.push("source", .Str(source.clone()))
+    out.push("status", .Str(status.clone()))
+    if !path.is_empty() { out.push("path", .Str(path.clone())) }
+    if !token.is_empty() {
+        out.push("outsideFileGrant", .Str(token.clone()))
+        out.push("expiresAt", parse("$expires"))
+    }
+    out.finish()
+}
+
+priv fn issue(source: str, result: Inspection, mut grants: Grants, now: u64) -> std.json.Value needs { std.sys.Random } {
+    if result.status != "ready" { return row(source, result.status) }
+    if !result.outside { return row(source, "ready", result.path) }
+    if now > std.u64.MAX - 600000 { return row(source, "error") }
+    let expires = now + 600000
+    let bytes = std.sys.Random.bytes(16) ?? return row(source, "error")
+    let version = (bytes[6] & 15) | 64
+    let variant = (bytes[8] & 63) | 128
+    let _ = bytes.replace(6, version) ?? return row(source, "error")
+    let _ = bytes.replace(8, variant) ?? return row(source, "error")
+    let h = std.enc.hex_str(bytes)
+    let token = "${h[0..8]}-${h[8..12]}-${h[12..16]}-${h[16..20]}-${h[20..32]}"
+    if grants.active.contains(token) { return row(source, "error") }
+    grants.active.insert(token.clone(), Grant { path: result.path.clone(), expires })
+    row(source, "ready", result.path, expires, token)
+}
+
+priv fn fit(html: str, inspect_source: str -> Inspection) -> Map<str, Inspection> {
+    let checked: Map<str, Inspection> = Map.new()
+    let sources = page_sources(html)
+    let remaining: u64 = 26214400
+    let full = false
+    for source in sources.items_view() {
+        let result = inspect_source(source)
+        if result.status == "ready" {
+            if full || result.size > remaining { full = true; result.status = "too-heavy" }
+            else { remaining -= result.size }
+        }
+        checked.insert(source.clone(), move result)
+    }
+    checked
+}
+
+priv fn prepare(refs: References, call: str, requested: Set<str>, root: str, mut grants: Grants, now: u64)
+    -> Vec<std.json.Value> needs { std.os.Libc, std.sys.Random } {
+    prune(mut grants, now)
+    let checked: Map<str, Inspection> = Map.new()
+    if !call.is_empty() {
+        checked = fit(refs.pages.get(call) ?? "") { source => inspect(root, source) }
+    }
+    let rows: Vec<std.json.Value> = []
+    for source in requested.items_view() {
+        let result = Inspection {}
+        if !call.is_empty() { result = checked.get(source) ?? Inspection {} }
+        else if refs.saved.contains(source) { result = inspect(root, source, true) }
+        else if refs.markdown.contains(decoded(source)) || refs.generated.contains(comparable(source)) {
+            result = inspect(root, source)
+        }
+        rows.push(issue(source, result, mut grants, now))
+    }
+    rows
+}

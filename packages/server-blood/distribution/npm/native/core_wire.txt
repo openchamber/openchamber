@@ -1,0 +1,2 @@
+core.wireDirectory core_wire_directory call
+core.translate core_translate call

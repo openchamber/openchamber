@@ -1,0 +1,222 @@
+namespace core
+
+priv fn wr_copy(c: Call, out: u64, source: u64, keys: [str]) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in keys { c.set(out, key, c.get(source, key)?)? }
+}
+
+// JavaScript owns these strings: converting them would replace a lone surrogate.
+priv fn wr_text(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? == .Text { return value }
+    let body = if wr_missing(c, value)? { c.null() } else { value }
+    wr_static(c, "JSON", "stringify", [body, c.null(), c.number(2.0)?])?
+}
+
+priv fn wr_cut(c: Call, text: u64, limit: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if wh_num(c, c.get(text, "length")?)? <= limit { return text }
+    c.method(c.method(text, "slice", [c.number(0.0)?, c.number(limit)?])?, "concat", [c.string("…")?])?
+}
+
+pub fn workflow_run_truncate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { wr_cut(c, c.arg(0), wh_num(c, c.arg(1))?)? }
+
+priv fn wr_preview(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(wr_text(c, value)?, "slice", [c.number(0.0)?, c.number(401.0)?])?
+}
+
+priv fn wr_done(c: Call, row: u64, light: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !wh_is(c, row, "state", "completed")? { return c.undefined() }
+    let result = c.get(row, "result")?
+    if light { wr_preview(c, result)? } else { wr_cut(c, wr_text(c, result)?, 400.0)? }
+}
+
+pub fn workflow_run_lighten(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let run = c.arg(0)
+    let out = wr_spread(c, run)?
+    let agents: Vec<u64> = []
+    for agent in wh_rows(c, c.get(run, "agents")?)? {
+        let row = wr_spread(c, agent)?
+        c.set(row, "prompt", c.string("")?)?
+        for key in ["schema", "submitted", "delivered"] { c.set(row, key, c.undefined())? }
+        c.set(row, "result", wr_done(c, agent, true)?)?
+        agents.push(row)
+    }
+    let steps: Vec<u64> = []
+    for step in wh_rows(c, c.get(run, "steps")?)? {
+        let row = wr_spread(c, step)?
+        c.set(row, "result", wr_done(c, step, true)?)?
+        steps.push(row)
+    }
+    let result = c.get(run, "result")?
+    c.set(out, "script", c.string("")?)?
+    c.set(out, "args", c.undefined())?
+    c.set(out, "agents", wr_list(c, agents)?)?
+    c.set(out, "steps", wr_list(c, steps)?)?
+    c.set(out, "logs", c.method(c.get(run, "logs")?, "slice", [c.number(-20.0)?])?)?
+    c.set(out, "result", if wr_missing(c, result)? { result } else { wr_preview(c, result)? })?
+    out
+}
+
+priv fn wr_agent(c: Call, agent: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.object()?
+    wr_copy(c, row, agent, ["key", "label", "phase", "state", "sessionId"])?
+    let node = c.get(agent, "node")?
+    let machine = c.undefined()
+    if wh_yes(c, node)? {
+        machine = c.object()?
+        c.set(machine, "id", c.get(node, "nodeId")?)?
+        c.set(machine, "name", c.get(node, "name")?)?
+    }
+    c.set(row, "machine", machine)?
+    c.set(row, "chosenByAuto", c.get(agent, "chosenByAuto")?)?
+    c.set(row, "directory", wh_opt(c, node, "directory")?)?
+    wr_copy(c, row, agent, ["replayed", "startedAt", "endedAt"])?
+    let model = c.get(agent, "modelUsed")?
+    let kind = core.napi.js_type(c.env, model)?
+    c.set(row, "model", if kind == .Undefined || kind == .Null { c.get(agent, "model")? } else { model })?
+    wr_copy(c, row, agent, ["usage", "error"])?
+    c.set(row, "preview", wr_done(c, agent, false)?)?
+    row
+}
+
+pub fn workflow_run_summary(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let run = c.arg(0)
+    let out = c.object()?
+    wr_copy(c, out, run, ["id", "version", "origin", "trigger", "savedName", "parentSessionId", "directory", "name", "description",
+        "state", "attempt", "createdAt", "startedAt", "endedAt", "currentPhase", "phases"])?
+    let agents: Vec<u64> = []
+    for agent in wh_rows(c, c.get(run, "agents")?)? { agents.push(wr_agent(c, agent)?) }
+    c.set(out, "agents", wr_list(c, agents)?)?
+    let steps: Vec<u64> = []
+    for step in wh_rows(c, c.get(run, "steps")?)? {
+        let row = c.object()?
+        wr_copy(c, row, step, ["key", "name", "phase", "state", "replayed", "startedAt", "endedAt", "error"])?
+        c.set(row, "preview", wr_done(c, step, false)?)?
+        steps.push(row)
+    }
+    c.set(out, "steps", wr_list(c, steps)?)?
+    let questions: Vec<u64> = []
+    for question in wh_rows(c, c.get(run, "questions")?)? {
+        let row = c.object()?
+        wr_copy(c, row, question, ["key", "question", "choices", "phase", "replayed", "askedAt", "answeredAt", "answer"])?
+        questions.push(row)
+    }
+    c.set(out, "questions", wr_list(c, questions)?)?
+    c.set(out, "logs", c.method(c.get(run, "logs")?, "slice", [c.number(-20.0)?])?)?
+    c.set(out, "error", c.get(run, "error")?)?
+    let result = c.get(run, "result")?
+    c.set(out, "resultPreview", if wr_missing(c, result)? { result } else { wr_cut(c, wr_text(c, result)?, 400.0)? })?
+    out
+}
+
+priv fn wr_numbers(numbers: Vec<str>) -> str {
+    if numbers.is_empty() { return "0" }
+    let marked: Vec<str> = []
+    for n in numbers { marked.push("#$n") }
+    let text = std.text.join(marked, ", ")
+    "${numbers.len()} ($text)"
+}
+
+priv fn wr_stage(stage: str) -> str {
+    match stage {
+        "push" => "Missing push permission",
+        "merge" => "Missing merge permission",
+        "red" => "Red CI",
+        "blocked" => "Blocked",
+        "close" => "Proposed closure",
+        "decline" => "Proposed decline",
+        "unfinished" => "Incomplete work",
+        _ => stage.clone(),
+    }
+}
+
+priv fn wr_round(c: Call, lines: u64, outcomes: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let stages: Vec<str> = []
+    let groups: Vec<Vec<str>> = []
+    let unfinished: Vec<str> = []
+    let rows = wh_rows(c, outcomes)?
+    for row in rows {
+        let number = std.text.show(wh_num(c, core.napi.js_at(c.env, row, 0)?)?.to_u64())
+        let stage = c.text(core.napi.js_at(c.env, row, 1)?)?
+        if stage != "merged" && stage != "draft" && stage != "skip" { unfinished.push(number.clone()) }
+        let place = stages.len()
+        for i in 0..stages.len() { if stages[i] == stage { place = i } }
+        if place == stages.len() {
+            stages.push(stage)
+            groups.push([])
+        }
+        groups[place].push(number)
+    }
+    let merged: u64 = 0
+    let drafts: u64 = 0
+    let skipped: u64 = 0
+    for i in 0..stages.len() {
+        if stages[i] == "merged" { merged = groups[i].len() }
+        if stages[i] == "draft" { drafts = groups[i].len() }
+        if stages[i] == "skip" { skipped = groups[i].len() }
+    }
+    wr_push(c, lines, c.string("PRs: ${rows.len()} total, $merged merged, $drafts drafts, $skipped skipped.")?)?
+    wr_push(c, lines, c.string("Unfinished PRs: ${wr_numbers(unfinished)}.")?)?
+    for i in 0..stages.len() {
+        if stages[i] == "merged" || stages[i] == "draft" || stages[i] == "skip" { continue }
+        wr_push(c, lines, c.string("${wr_stage(stages[i])}: ${wr_numbers(groups[i])}.")?)?
+    }
+    wr_push(c, lines, c.string("")?)?
+}
+
+priv fn wr_tally(c: Call, agents: Vec<u64>) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let states: Vec<str> = []
+    let counts: Vec<u64> = []
+    for agent in agents {
+        let state = wr_state(c, agent)?
+        let place = states.len()
+        for i in 0..states.len() { if states[i] == state { place = i } }
+        if place == states.len() {
+            states.push(state)
+            counts.push(0)
+        }
+        counts[place] += 1
+    }
+    let parts: Vec<str> = []
+    for i in 0..states.len() { parts.push("${counts[i]} ${states[i]}") }
+    if parts.is_empty() { "no agents" } else { std.text.join(parts, ", ") }
+}
+
+pub fn workflow_run_report(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let run = c.arg(0)
+    let id = c.text(c.get(run, "id")?)?
+    let state = wr_state(c, run)?
+    let lines = core.napi.js_list(c.env, [])?
+    let name = c.call(c.arg(1), c.undefined(), [c.get(run, "name")?])?
+    wr_push(c, lines, c.method(c.string("<openchamber-workflow runId=\"$id\" name=\"")?, "concat", [name, c.string("\" state=\"$state\">")?])?)?
+    let outcomes = wh_opt(c, c.get(run, "round")?, "outcomes")?
+    if wh_yes(c, outcomes)? { wr_round(c, lines, outcomes)? }
+    wr_push(c, lines, c.string("Agents: ${wr_tally(c, wh_rows(c, c.get(run, "agents")?)?)?}.")?)?
+    let error = c.get(run, "error")?
+    let known = !wr_missing(c, error)? && core.napi.js_type(c.env, error)? != .Null
+    let empty = c.string("")?
+    if state == "completed" {
+        wr_push(c, lines, empty)?
+        let result = wr_text(c, c.get(run, "result")?)?
+        if wh_num(c, c.get(result, "length")?)? > 50000.0 {
+            let start = c.method(result, "slice", [c.number(0.0)?, c.number(50000.0)?])?
+            wr_push(c, lines, c.method(start, "concat", [c.string("\n\n[Cut at 50000 characters; read the rest with workflow.result for $id.]")?])?)?
+        } else { wr_push(c, lines, result)? }
+    } else if state == "failed" {
+        wr_push(c, lines, empty)?
+        wr_push(c, lines, c.method(c.string("The workflow failed: ")?, "concat", [if known { error } else { c.string("unknown error")? }])?)?
+        wr_push(c, lines, empty)?
+        wr_push(c, lines, c.string("workflow.resume runs the same script and reuses completed agents and steps. If the script needs a fix, check the corrected script with workflow.check before proposing a new run.")?)?
+    } else if state == "stopped" {
+        wr_push(c, lines, empty)?
+        let next = if wh_num(c, c.get(run, "version")?)? == 1.0 {
+            " An earlier version of OpenChamber made this run, so it cannot be resumed: run the workflow again."
+        } else { " workflow.resume continues it and reuses completed agents and steps." }
+        wr_push(c, lines, c.method(if known { error } else { c.string("The user stopped the workflow.")? }, "concat", [c.string(next)?])?)?
+    } else if state == "declined" {
+        wr_push(c, lines, empty)?
+        wr_push(c, lines, c.string("The user declined to run this workflow. Continue from what they say next.")?)?
+    }
+    wr_push(c, lines, empty)?
+    wr_push(c, lines, c.string("Each agent's full answer: workflow.result with runId $id and agent set to its key or session id.")?)?
+    wr_push(c, lines, c.string("</openchamber-workflow>")?)?
+    c.method(lines, "join", [c.string("\n")?])?
+}

@@ -1,0 +1,233 @@
+namespace occomposer
+
+// The web registry is an allowlist. Never transfer an unknown machine key
+// to preferences, even when it would be invisible in the public projection.
+pub fn profile_key(k: str) -> bool {
+    match k {
+        "themeId" | "useSystemTheme" | "themeVariant" | "lightThemeId" | "darkThemeId"
+        | "locale" | "dictationEnabled" | "dictationAutoSend" | "sttLanguage" | "sttPrompt"
+        | "sttCorrectTranscript" | "sidebarProjectDisplayMode" | "sidebarViewMode" | "sidebarListSessionGrouping" | "sidebarGrouping"
+        | "sidebarKeepWorkInPlace" | "sidebarKeepPinnedInPlace" | "sidebarSplitByComputer" | "sessionWorkIncludesPinned" | "sidebarSessionBatchSize"
+        | "sidebarProjectSortOrder" | "sidebarShowChatsSection" | "sidebarShowWorkSection" | "sidebarShowPinnedSection" | "sidebarDetailedZoneRows"
+        | "sidebarShowSubagentSessions" | "sidebarShowOtherMachines" | "sidebarGroupWorktreeSessions" | "sidebarWorktreeNameByBranch" | "sidebarSections"
+        | "sidebarPinLists" | "sidebarHiddenSections" | "sidebarPageOrder" | "sidebarHiddenPages" | "workStatusSectionOrder"
+        | "workStatusSectionOrderExplicit" | "workStatusPanelEnabled" | "workStatusHiddenSections" | "workStatusHiddenSectionsExplicit" | "showReasoningTraces"
+        | "collapsibleThinkingBlocks" | "expandReasoningWhileStreaming" | "showTextJustificationActivity" | "chatRenderMode" | "activityRenderMode"
+        | "mermaidRenderingMode" | "userMessageRenderingMode" | "collapsibleUserMessages" | "stickyUserHeader" | "promptNavigatorEnabled"
+        | "chatWidth" | "wideChatLayoutEnabled" | "showSplitAssistantMessageActions" | "showToolFileIcons" | "mcpSwitchRuntimeOnly"
+        | "codeBlockLineWrap" | "tableCellWrap" | "copyMessagesAsPlainText" | "imageExportTarget" | "selectionApprovalText"
+        | "selectionQuickReplies" | "keepEarlierReplies" | "keepStepNotes" | "expandAllSteps" | "showTurnChangedFiles"
+        | "toolJsonViewMode" | "timeFormatPreference" | "weekStartPreference" | "messageStreamTransport" | "diffLayoutPreference"
+        | "diffWrapLines" | "diffHideWhitespace" | "referencePreviewNewestFirst" | "referencePreviewCollapseDescription" | "gitChangesViewMode"
+        | "gitChangesViewModeExplicit" | "gitmojiEnabled" | "defaultFileViewerPreview" | "directoryShowHidden" | "filesViewShowGitignored"
+        | "fileEditorKeymap" | "fileEditorVimMappings" | "autoSaveEnabled" | "fileEditorWrapLines" | "fileEditorLineBlame" | "confirmFileTreeMove"
+        | "fileTreeSide" | "layoutAnimations" | "sidebarEdgePeekEnabled" | "openLinksInBrowserPanel" | "liveBrowserTabLimit"
+        | "agentBrowserSharesLogins" | "openTrackerLinksOnBoard" | "terminalCloseOnExit" | "terminalOpenOnProjectAction" | "autoCreateWorktree"
+        | "sessionTabsEnabled" | "sessionTabsPerWorkspace" | "allowPromptingSubagentSessions" | "inputSpellcheckEnabled" | "enterToSend"
+        | "enterToSendConfigured" | "mobileReturnKeySends" | "largeTextPasteBehavior" | "documentAttachBehavior" | "attachmentSaveMode"
+        | "snippetPickerEnabled" | "keepModelOnAgentSwitch" | "followUpBehavior" | "queueModeEnabled" | "inputHistoryScope"
+        | "inputHistoryLimit" | "draftStarters" | "draftStartersVisible" | "draftStartersCraftGoalAdded" | "draftStartersScheduleTaskAdded"
+        | "fontSize" | "chatFontSize" | "chatLineHeight" | "terminalFontSize" | "editorFontSize"
+        | "uiFont" | "monoFont" | "customUiFont" | "customMonoFont" | "uiFontWeight"
+        | "padding" | "cornerRadius" | "shortcutOverrides" | "defaultModel" | "defaultVariant"
+        | "defaultAgent" | "chatsDefaultModel" | "chatsDefaultVariant" | "chatsDefaultAgent" | "smallModelUseDefault"
+        | "smallModelOverride" | "smallModelVariant" | "walkthroughModelOverride" | "walkthroughModelVariant" | "titleModelOverride"
+        | "titleModelVariant" | "fallbackModel" | "fallbackVariant" | "accountSwitchProviders" | "zenModel"
+        | "favoriteModels" | "hiddenModels" | "collapsedModelProviders" | "customProviderIcons" | "customProviderLogos"
+        | "recentModels" | "lastSelectedModel" | "recentAgents" | "favoriteAgents" | "recentEfforts"
+        | "lastUsedEfforts" | "providerOrder" | "leadModelApprovalEnabled" | "sessionRecapEnabled" | "sessionSuggestionEnabled"
+        | "sessionWorkEnabled" | "sessionDoneHintEnabled" | "sessionWorkAutoDoneDays" | "sessionReviewOfferEnabled" | "sessionGoalEnabled"
+        | "sessionGoalChecker" | "sessionGoalMaxAutoTurns" | "sessionGoalAuditTimeout" | "sessionGoalAuditTimeoutSeconds" | "sessionGoalDefaultBudgetEnabled"
+        | "sessionGoalDefaultBudget" | "sessionCostAlertsEnabled" | "sessionCostWarnThreshold" | "sessionCostCriticalThreshold" | "summarizeLastMessage"
+        | "summaryThreshold" | "summaryLength" | "maxLastMessageLength" | "showDeletionDialog" | "nativeNotificationsEnabled"
+        | "notificationMode" | "notifyOnSubtasks" | "notifyOnCompletion" | "notifyOnPullRequests" | "notifyOnWorkDone"
+        | "notifyOnWaitingOnYou" | "notifyOnError" | "notifyOnSubagentErrors" | "notifyOnQuestion" | "notificationTemplates"
+        | "showOpenCodeUpdateNotifications" | "reportUsage" | "usageDisplayMode" | "usageResetDisplay" | "usageDropdownProviders"
+        | "usageSelectedModels" | "usageCollapsedFamilies" | "usageExpandedFamilies" | "usageModelGroups" | "globalBehaviorPrompt"
+        | "responseStyleEnabled" | "responseStylePreset" | "responseStyleCustomInstructions" => true,
+        _ => false,
+    }
+}
+
+priv fn parse_doc(data: str) -> std.json.Value fails { Error } {
+    let start: u64 = if data.starts_with("\u{feff}") { 3 } else { 0 }
+    let doc = std.json.Doc.parse_with(data[start..data.len()], std.json.ParseOptions { max_depth: 1024 }) ?? fail Error {}
+    doc.to_value()
+}
+
+priv fn entry(previous: std.json.Value, value: std.json.Value, now: u64) -> std.json.Value {
+    if previous.get_view("value").is_some() && field(previous, "value") == value { return previous.clone() }
+    let next = std.json.object()
+    for k in keys_of(previous) {
+        if k != "value" && k != "updatedAt" { next.push(k, field(previous, k)) }
+    }
+    next.push("value", value)
+    next.push("updatedAt", std.json.Value.from_u64(now))
+    next.finish()
+}
+
+priv fn selected_models(body: std.json.Value) -> Vec<str> fails { Error } {
+    let ids = field(body, "modelIDs")
+    let action = text(body, "action")
+    if !body.is_object() || body.len() != 3 || text(body, "providerID").is_empty() || !ids.is_array()
+        || (action != "hide" && action != "show" && action != "replace") { fail Error { status: 400 } }
+    let selected: Vec<str> = []
+    let seen = Set.new<str>()
+    for i in 0..ids.len() {
+        let id = (ids.at(i) ?? .Null).as_str() ?? ""
+        if id.is_empty() { fail Error { status: 400 } }
+        if seen.insert(id.clone()) { selected.push(move id) }
+    }
+    selected
+}
+
+priv fn models(current: std.json.Value, body: std.json.Value, ids: Vec<str>) -> std.json.Value fails { Error } {
+    let action = text(body, "action")
+    let provider = text(body, "providerID")
+    let merged: Vec<std.json.Value> = []
+    if action != "show" {
+        for id in ids {
+            let item = std.json.object()
+            item.push("providerID", .Str(provider.clone()))
+            item.push("modelID", .Str(id.clone()))
+            merged.push(item.finish())
+        }
+    }
+    for i in 0..current.len() {
+        let item = current.at(i) ?? .Null
+        if text(item, "providerID") == provider && (action == "replace" || ids.contains(text(item, "modelID"))) { continue }
+        merged.push(move item)
+    }
+    if merged.len() > 1024 { fail Error { status: 422 } }
+    let seen = Set.new<str>()
+    let items: Vec<std.json.Value> = []
+    for item in merged {
+        let p = trim(text(item, "providerID"))
+        let m = trim(text(item, "modelID"))
+        if p.is_empty() || m.is_empty() || !seen.insert("$p/$m") { continue }
+        let row = std.json.object()
+        row.push("providerID", .Str(p))
+        row.push("modelID", .Str(m))
+        items.push(row.finish())
+    }
+    .List { items: items.items }
+}
+
+priv fn writable(s: ocsettings.Status) -> bool { s == .Missing || s == .Valid }
+
+// Unlike the public settings projection, model-visibility GET checks every
+// stored reference and does not trim, deduplicate or cap it.
+priv fn references(doc: std.json.Value, key: str) -> std.json.Value fails { Error } {
+    let items: Vec<std.json.Value> = []
+    if doc.get_view(key) is .Some(list) {
+        if !list.is_array() { fail Error {} }
+        for i in 0..list.len() {
+            let item = list.at(i) ?? .Null
+            let row = std.json.object()
+            for k in ["providerID", "modelID"] {
+                let id = field(item, k)
+                if !id.is_str() { fail Error {} }
+                row.push(k, id)
+            }
+            items.push(row.finish())
+        }
+    }
+    .List { items: items.items }
+}
+
+priv fn seed_profile(legacy: std.json.Value, now: u64) -> std.json.Value {
+    let seed = std.json.object()
+    for k in keys_of(legacy) {
+        if profile_key(k) && k != "attachmentSaveMode" { seed.push(k, entry(.Null, field(legacy, k), now)) }
+    }
+    let mode = text(legacy, "attachmentSaveMode")
+    if legacy.get_view("attachmentSaveMode").is_none() {
+        if field(legacy, "savePastedImagesAsFiles").as_bool() is .Some(enabled) {
+            mode = if enabled { "pasted-images" } else { "none" }
+        }
+    }
+    if mode == "none" || mode == "pasted-images" || mode == "all" {
+        seed.push("attachmentSaveMode", entry(.Null, .Str(mode.clone()), now))
+        seed.push("savePastedImagesAsFiles", entry(.Null, .Bool(mode != "none"), now))
+    }
+    put(put(.Null, "version", std.json.Value.from_u64(1)), "fields", seed.finish())
+}
+
+priv fn legacy_mirror(legacy: std.json.Value, fields: std.json.Value) -> str {
+    let mirror = std.json.object()
+    for k in keys_of(legacy) {
+        if !profile_key(k) && k != "savePastedImagesAsFiles" { mirror.push(k, field(legacy, k)) }
+    }
+    for k in keys_of(fields) {
+        if profile_key(k) && k != "attachmentSaveMode" {
+            if field(fields, k).get_view("value") is .Some(v) { mirror.push(k, v) }
+        }
+    }
+    let mode = text(field(fields, "attachmentSaveMode"), "value")
+    if mode == "none" || mode == "pasted-images" || mode == "all" {
+        mirror.push("savePastedImagesAsFiles", .Bool(mode != "none"))
+    } else if field(field(fields, "savePastedImagesAsFiles"), "value").as_bool() is .Some(b) {
+        mirror.push("savePastedImagesAsFiles", .Bool(b))
+    }
+    mirror.finish().encode()
+}
+
+// Match backupHiddenLegacyProfile: the first hidden value for each field
+// survives later changes to the mirror. A failed backup must abort publication.
+priv fn backup_hidden(dir: str, legacy: std.json.Value, previous: std.json.Value, mirror: std.json.Value) needs { std.sys.Fs } fails { Error } {
+    let hidden: Vec<str> = []
+    for k in keys_of(legacy) {
+        if !profile_key(k) || field(previous, k).get_view("value").is_some() { continue }
+        if mirror.get_view(k).is_none() || field(legacy, k) != field(mirror, k) { hidden.push(k.clone()) }
+    }
+    if hidden.is_empty() { return }
+    let path = "$dir/settings.legacy-profile.json"
+    let kept = if exists(path)? { parse_doc(read(path)?)? } else { std.json.object().finish() }
+    if !kept.is_object() { fail Error {} }
+    let next = std.json.object()
+    for k in keys_of(kept) { next.push(k, field(kept, k)) }
+    let changed = false
+    for k in hidden {
+        if kept.get_view(k).is_some() { continue }
+        next.push(k, field(legacy, k))
+        changed = true
+    }
+    if changed { save(path, next.finish().encode())? }
+}
+
+priv fn change(mut reader: ocsettings.Reader, dir: str, update: Option<std.json.Value>, now: u64) -> str needs { std.sys.Fs } fails { Error } {
+    let selected = if update is .Some(body) { selected_models(body)? } else { [] }
+    let snapshot = reader.read(ocsettings.Options {})
+    if !writable(snapshot.settings) || !writable(snapshot.preferences) {
+        if update.is_some() { fail Error {} }
+        return references(parse_doc(snapshot.json)?, "hiddenModels")?.encode()
+    }
+    let settings = "$dir/settings.json"
+    let prefs = "$dir/preferences.json"
+    let old = if snapshot.settings == .Valid { read(settings)? } else { "{}" }
+    let legacy = parse_doc(old)?
+    let profile = if snapshot.preferences == .Valid { parse_doc(read(prefs)?)? } else { seed_profile(legacy, now) }
+    let fields = field(profile, "fields")
+    let current = references(field(fields, "hiddenModels"), "value")?
+    let .Some(body) = update else { return current.encode() }
+    let next = models(current, body, selected)?
+    let updated = put(fields, "hiddenModels", entry(field(fields, "hiddenModels"), next, now))
+    let mirror = legacy_mirror(legacy, updated)
+    let payload = put(profile, "fields", updated).encode()
+    let _ = parse_doc(payload)?
+    if snapshot.preferences == .Valid { backup_hidden(dir, legacy, fields, parse_doc(mirror)?)? }
+    save(settings, mirror)?
+    if (try save(prefs, payload)).is_err() {
+        if snapshot.settings == .Valid { save(settings, old)? } else { remove(settings)? }
+        fail Error {}
+    }
+    let _ = reader.read(ocsettings.Options {})
+    next.encode()
+}
+
+pub fn visibility(mut reader: ocsettings.Reader, data_dir: str, update: Option<std.json.Value>, now_ms: u64) -> Reply needs { std.sys.Fs } {
+    let json = change(mut reader, data_dir, update, now_ms) catch {
+        Error { status, .. } => return Reply { status },
+    }
+    Reply { json }
+}

@@ -1,0 +1,125 @@
+namespace server
+
+priv fn provider_choice_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
+    let write = http.BodyPlan.Worker { max_bytes: .Some(16384) }
+    b.add_with_plan(http.Method.Get, "/api/config/provider-icon/{provider}", 1772, read)?
+    b.add_with_plan(http.Method.Put, "/api/config/provider-icon/{provider}", 1773, write)?
+    b.add_with_plan(http.Method.Get, "/api/config/provider-account-switch/{provider}", 1774, read)?
+    b.add_with_plan(http.Method.Put, "/api/config/provider-account-switch/{provider}", 1775, write)?
+}
+
+priv fn provider_icon(name: str) -> bool {
+    match name {
+        "server" | "cloud" | "database" | "terminal" | "code" | "ai" => true,
+        _ => false,
+    }
+}
+
+priv struct ChoiceFiles {
+    settings: AgentFile
+    preferences: AgentFile
+    source: occomposer.IconSource
+    /// Saved icons by provider, or the switched providers as keys.
+    values: Map<str, std.json.Value>
+}
+
+// Reject a damaged document or value instead of answering with a default: the
+// next save would then discard what the file still holds.
+priv fn choice_files(config: Access, icons: bool) -> Option<ChoiceFiles> needs { std.os.Libc, std.sys.Fs } {
+    let fresh = ocsettings.Reader.new(config.profile.path)
+    if icon_snapshot(config, mut fresh).is_none() { return .None }
+    let .Some(settings) = agent_file("${config.profile.path}/settings.json") else { return .None }
+    let .Some(preferences) = agent_file("${config.profile.path}/preferences.json") else { return .None }
+    let source = occomposer.IconSource { dir: config.profile.path.clone(), root: config.root.clone(),
+        settings: settings.raw.clone() ?? "{}", preferences: preferences.raw.clone() ?? "" }
+    let .Some(stored) = occomposer.profile_value(source, if icons { "customProviderIcons" } else { "accountSwitchProviders" }) else { return .None }
+    let values = Map.new<str, std.json.Value>()
+    if icons && stored is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let id = keys.get(i).clone()
+            let icon = icon_field(stored, id)
+            if !provider_icon(icon.as_str() ?? "") { return .None }
+            values.insert(id, icon)
+        }
+    } else if !icons && stored.is_array() {
+        for i in 0..stored.len() {
+            let .Some(id) = (stored.at(i) ?? .Null).as_str() else { return .None }
+            values.insert(id, .Null)
+        }
+    } else if !stored.is_null() { return .None }
+    .Some(ChoiceFiles { settings, preferences, source, values })
+}
+
+priv fn choice_value(values: Map<str, std.json.Value>, icons: bool) -> std.json.Value {
+    if icons {
+        let out = std.json.object()
+        for key in values.keys_view() { out.push(key, values.get(key) ?? .Null) }
+        return out.finish()
+    }
+    let items: Vec<std.json.Value> = []
+    for key in values.keys_view() { items.push(.Str(key.clone())) }
+    .List { items: items.items }
+}
+
+priv fn choice_reply(values: Map<str, std.json.Value>, id: str, icons: bool) -> http.Response {
+    let out = std.json.object()
+    if icons { out.push("icon", values.get(id) ?? .Null) } else { out.push("enabled", .Bool(values.contains(id))) }
+    json(200, out.finish().encode())
+}
+
+// Uses the lock web writers take, and changes only this setting's bytes.
+priv fn choice_save(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, choice: std.json.Value)
+    -> http.Response needs { std.os.Libc, std.sys.Fs, std.sys.Clock } {
+    let icons = meta.route_id == 1773
+    let bad = problem(500, "Failed to save provider setting")
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return bad
+    defer dir.close_quiet()
+    if !writer_dir(config, dir) { return bad }
+    let lock = icon_exclusive(dir, "settings.json.lock") ?? return bad
+    defer std.os.close_quiet(move lock)
+    defer {
+        if (try lock.fstat()) is .Ok(st) && agent_owned(dir, "settings.json.lock", std.sys.stat_ino(st)) {
+            dir.unlink_at("settings.json.lock", 0) ?? ()
+        }
+    }
+    let .Some(files) = choice_files(config, icons) else { return bad }
+    let before = files.values.clone()
+    if icons {
+        if choice.is_null() { let _ = files.values.shift_remove(id) } else { files.values.insert(id.clone(), choice.clone()) }
+        if files.values.len() > std.num.max(before.len(), 256) || (id == "__proto__" && !choice.is_null()) {
+            return problem(409, "Provider icon was not saved")
+        }
+    } else if choice.as_bool() == .Some(true) { files.values.insert(id.clone(), .Null) } else { let _ = files.values.shift_remove(id) }
+    let next = choice_value(files.values, icons)
+    if next == choice_value(before, icons) { return choice_reply(files.values, id, icons) }
+    let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
+    let key = if icons { "customProviderIcons" } else { "accountSwitchProviders" }
+    let .Some(docs) = occomposer.profile_documents(files.source, key, next, now) else { return bad }
+    if !valid_profile(config) || !call_live(pages, meta) { return problem(401, "Authentication required") }
+    if !icon_commit_docs(dir, files.settings, files.preferences, docs) { return bad }
+    choice_reply(files.values, id, icons)
+}
+
+priv fn provider_choice(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> http.Response needs { std.os.Libc, std.sys.Fs, std.sys.Clock } {
+    if config.supervised.is_some() || !config.satellite.is_empty() { return problem(404, "Not found") }
+    let icons = meta.route_id <= 1773
+    let id = ""
+    std.enc.push_percent_decode(mut id, req.param(0) ?? "") ?? return problem(400, "Invalid provider ID")
+    if icons { id = id.trim() }
+    if id.is_empty() || icon_units(id) > (if icons { 128 } else { 256 }) { return problem(400, "Invalid provider ID") }
+    if !call_live(pages, meta) { return problem(401, "Authentication required") }
+    if req.method() == http.Method.Get {
+        let .Some(files) = choice_files(config, icons) else { return problem(500, "Failed to read provider setting") }
+        return choice_reply(files.values, id, icons)
+    }
+    if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+        return problem(415, "Expected application/json")
+    }
+    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+    let choice = body.get(if icons { "icon" } else { "enabled" }) ?? return problem(400, "Invalid provider setting")
+    let valid = if icons { choice.is_null() || provider_icon(choice.as_str() ?? "") } else { choice.is_bool() }
+    if !valid || body.len() != 1 { return problem(400, "Invalid provider setting") }
+    choice_save(config, meta, pages, id, choice)
+}

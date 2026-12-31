@@ -1,0 +1,77 @@
+namespace server
+
+// The agent can file a linked checkout as one sidebar member. This grants
+// no access to the files or sessions of the checkout.
+priv fn sidebar_tree(root: str, directory: str) -> bool needs { std.sys.Fs } {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } {
+        let listing = ocworktrees.registry(root) ?? return false
+        for row in listing.rows {
+            if row.path == directory && row.admin.contains("/worktrees/") {
+                return worktree_primary(directory) == root
+            }
+        }
+        false
+    }
+}
+
+priv fn local_sidebar(config: Access, call: occaller.Call, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> occaller.Reply
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ModelCollation, occapabilities.Idna } {
+    let denied = dispatch_finish(call,dispatch_failure(403,"Session unavailable."))
+    let project = timer_project(config) ?? return denied
+    // A malformed explicit destination must never fall back to filing the caller.
+    for key in ["sessionId","projectId","directory"] {
+        let value = queue_value(call.input,key)
+        if !value.is_null() && !value.is_str() {
+            return dispatch_finish(call,dispatch_failure(400,"$key must be a string"))
+        }
+    }
+    let explicit = context_trim(field_text(call.input,"sessionId"))
+    let id = if explicit.is_empty() { call.session.clone() } else { explicit.clone() }
+    if !work_id(id) || pages.with_mutex({ mut p => p.buffers.hidden_ids().contains(id) }) { return denied }
+    if call.action == "session.markDone" || call.action == "session.track" {
+        let settings = duplex_settings(config) ?? return denied
+        let scoped = config.clone()
+        scoped.session_work_root = config.automation_root.clone()
+        let op: ocsession.Op = if call.action == "session.track" { .Track } else { .MarkDone }
+        let reply = apply_session_meta(scoped,call,settings,op,id,machine_time(),.Null)
+        return dispatch_finish(call,ocdispatch.Reply { status:reply.status,json:timer_body(reply).encode() })
+    }
+    let dir = context_trim(field_text(call.input,"directory"))
+    let requested = context_trim(field_text(call.input,"projectId"))
+    if !requested.is_empty() && requested != project { return denied }
+    if !requested.is_empty() && !dir.is_empty() {
+        return dispatch_finish(call,dispatch_failure(400,"Provide either projectId or directory, not both"))
+    }
+    let tree = !dir.is_empty() && dir != config.root
+    if tree && !sidebar_tree(config.root,dir) { return denied }
+    if call.action != "folder.list" {
+        if folder_validation(call,dir,requested) is .Some(error) {
+            return occaller.Reply { status:error.status,body:timer_body(error).encode() }
+        }
+    }
+    if call.action == "folder.move" {
+        let owner = work_owner(config) ?? return dispatch_finish(call,dispatch_failure(503,"Session store unavailable"))
+        let blocked = owner.file.fork_pending || owner.file.quarantined.contains(id)
+        release_results(move owner)
+        if blocked { return dispatch_finish(call,dispatch_failure(503,"Fork cleanup required")) }
+        if !explicit.is_empty() && id != call.session {
+            let missing = dispatch_finish(call,dispatch_failure(404,"Session not found: $id"))
+            let target = dispatch_session(config,id) ?? return missing
+            if !target.parent.is_empty() && target.parent != call.session { return missing }
+        }
+        if !dir.is_empty() && !tree && explicit.is_empty() {
+            return dispatch_finish(call,dispatch_failure(400,"sessionId is required to move a session in the project root; pass a worktree directory to move a worktree"))
+        }
+    }
+    if !dispatch_allowed(config) || pages.with_mutex({ mut p =>
+        p.admission.closed || p.buffers.hidden_ids().contains(id)
+    }) { return denied }
+    let reply = if call.action == "folder.list" { call_folders(call,config,call.session) }
+    else {
+        let path = if tree && explicit.is_empty() { dir.clone() } else { "" }
+        let member = if path.is_empty() { id.clone() } else { "worktree:$path" }
+        queue.with_mutex { mut q => folder_commit(call,config.profile.path,config.root,member,mut q,path) }
+    }
+    occaller.Reply { status:reply.status,body:timer_body(reply).encode() }
+}

@@ -1,0 +1,96 @@
+namespace core.wire
+
+pub struct Attachment {
+    instance: str
+    generation: str
+    epoch: u64
+    database: str
+    project: str
+    root: str
+    project_id: str
+}
+
+priv fn settle(env: u64, hold: u64, message: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let nothing = core.napi.js_undefined(env)
+    if message.is_empty() {
+        let _ = core.napi.js_call(env, nothing, core.napi.js_get(env, hold, "resolve")?, [nothing])?
+        return
+    }
+    let error = core.napi.js_new(env, core.napi.js_global(env, "Error")?, [core.napi.js_text(env, message)?])?
+    let _ = core.napi.js_call(env, nothing, core.napi.js_get(env, hold, "reject")?, [error])?
+}
+
+priv fn turn(env: u64, hold: u64) needs { core.napi.Napi, Channel } fails { core.napi.Thrown } {
+    let key = core.napi.js_str(env, core.napi.js_get(env, hold, "key")?)?
+    let timeout = core.napi.js_f64(env, core.napi.js_get(env, hold, "timeout")?)?
+    let wait = wire_poll(key, timeout.to_u32())
+    if wait == 0 { return settle(env, hold, "")? }
+    if wait == -2 { return settle(env, hold, "Membership acknowledgement timed out")? }
+    if wait < 0 { return settle(env, hold, "Invalid membership acknowledgement")? }
+    let again = core.napi.js_get(env, hold, "again")?
+    let _ = core.napi.js_call(env, core.napi.js_undefined(env), core.napi.js_global(env, "setTimeout")?,
+        [again, core.napi.js_number(env, wait.to_f64())?])?
+}
+
+pub extern service Callbacks {
+    @c_symbol("oc_cb_wire_turn")
+    fn turn() -> std.ffi.CFn<fn(u64, u64) -> u64>
+}
+
+@c_fn("oc_cb_wire_turn")
+pub fn wire_turn(env: u64, info: u64) -> u64 {
+    provide { core.napi.Napi, Channel } {
+        try {
+            let none: [u64; 1] = [0]
+            turn(env, core.napi.js_enter(env, info, mut none)?)?
+            core.napi.js_undefined(env)
+        } catch { core.napi.Thrown {} => 0 }
+    }
+}
+
+/// A promise for the supervisor's acknowledgement. The first poll runs before
+/// this returns. The Bus subscription must already be live.
+pub fn wire_subscribe(env: u64, launch: Attachment, timeout_ms: u32) -> u64
+    needs { core.napi.Napi, Channel, Callbacks } fails { core.napi.Thrown } {
+    let hold = core.napi.js_method(env, core.napi.js_global(env, "Promise")?, "withResolvers", [])?
+    let promise = core.napi.js_get(env, hold, "promise")?
+    let key = "${launch.instance}\t${launch.generation}\t${launch.epoch}"
+    let tail = "${std.json.encode(launch.project)},${std.json.encode(launch.root)},${std.json.encode(launch.project_id)}"
+    if launch.epoch == 0 || key.len() > 256 || !wire_open(key, launch.database, tail) {
+        settle(env, hold, "Membership registration failed")?
+        return promise
+    }
+    core.napi.js_set(env, hold, "key", core.napi.js_text(env, key)?)?
+    core.napi.js_set(env, hold, "timeout", core.napi.js_number(env, timeout_ms.to_f64())?)?
+    core.napi.js_set(env, hold, "again", core.napi.js_closure(env, Callbacks.turn(), hold, 0)?)?
+    turn(env, hold)?
+    promise
+}
+
+priv fn project(env: u64, event: u64) needs { core.napi.Napi, Channel } fails { core.napi.Thrown } {
+    let name = core.napi.js_get(env, event, "type")?
+    let durable = core.napi.js_get(env, event, "durable")?
+    let live = core.napi.js_truthy(env, durable)?
+    // Most events are transient. Skip them before converting anything, but
+    // worktree adoption ends membership even without durable metadata.
+    if !live && !core.napi.js_is(env, name, "worktree.resolved")? { return }
+    let nothing = core.napi.js_undefined(env)
+    let seq = if live { core.napi.js_get(env, durable, "seq")? } else { nothing }
+    let aggregate = if live { core.napi.js_get(env, durable, "aggregateID")? } else { nothing }
+    // Keep the primitive tag: JSON alone turns a boxed Number into a valid revision.
+    let tag = if core.napi.js_type(env, seq)? == .Number { "number" } else { "other" }
+    let row = core.napi.js_list(env, [name, core.napi.js_bool(env, live), core.napi.js_text(env, tag)?, seq, aggregate])?
+    let text = core.napi.js_method(env, core.napi.js_global(env, "JSON")?, "stringify", [row])?
+    wire_event(core.napi.js_str(env, text)?)
+}
+
+/// For Bus callbacks. Never leaves an exception pending: any failure ends
+/// membership, because a skipped durable event cannot be recovered.
+pub fn wire_publish(env: u64, event: u64) needs { core.napi.Napi, Channel } {
+    try { project(env, event)? } catch {
+        core.napi.Thrown {} => {
+            let _ = core.napi.js_catch(env)
+            wire_stop()
+        }
+    }
+}

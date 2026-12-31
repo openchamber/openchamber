@@ -1,0 +1,197 @@
+namespace core
+
+priv fn gh_undef_null(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gh_missing(c, value)? { c.undefined() } else { value }
+}
+
+priv fn gh_reference_row(c: Call, deps: u64, value: u64, repos: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let node = gh_parsed(c, c.get(deps, "nodeSchema")?, value)?
+    if gh_missing(c, node)? { return c.null() }
+    let repository = c.get(node, "repository")?
+    let key = c.method(deps, "repoKey", [gh_path(c, repository, ["owner", "login"])?, c.get(repository, "name")?])?
+    let source = c.object()?
+    for entry in gh_values(c, repos)? {
+        let other = c.method(deps, "repoKey", [c.get(entry, "owner")?, c.get(entry, "repo")?])?
+        if core.napi.js_same(c.env, key, other)? {
+            gh_copy(c, source, entry, ["owner", "repo", "source"])?
+            break
+        }
+    }
+    if gh_missing(c, c.get(source, "owner")?)? { return c.null() }
+    let out = c.object()?
+    let kind = match c.text(c.get(node, "__typename")?)? { "Issue" => "issue", "Discussion" => "discussion", _ => "pull" }
+    c.set(out, "kind", c.string(kind)?)?
+    gh_copy(c, out, node, ["number", "title", "url"])?
+    let body = c.get(node, "body")?
+    if gh_missing(c, body)? { body = c.string("")? }
+    let truncate = gh_width(c, body)? > 20000.0
+    if truncate { body = c.method(body, "slice", [c.number(0.0)?, c.number(20000.0)?])? }
+    c.set(out, "body", body)?
+    c.set(out, "bodyTruncated", c.boolean(truncate))?
+    gh_copy(c, out, node, ["createdAt", "updatedAt"])?
+    c.set(out, "author", gh_author(c, c.get(node, "author")?, true)?)?
+    let labels: Vec<u64> = []
+    for label in gh_values(c, gh_path(c, node, ["labels", "nodes"])?)? {
+        if gh_missing(c, label)? { continue }
+        c.set(label, "color", gh_undef_null(c, c.get(label, "color")?)?)?
+        labels.push(label)
+    }
+    c.set(out, "labels", core.napi.js_list(c.env, labels)?)?
+    c.set(out, "commentCount", gh_path(c, node, ["comments", "totalCount"])?)?
+    c.set(out, "sourceRepo", source)?
+    if kind == "issue" {
+        let state = if core.napi.js_is(c.env, c.get(node, "state")?, "OPEN")? { "open" }
+            else if core.napi.js_is(c.env, c.get(node, "stateReason")?, "DUPLICATE")? { "duplicate" }
+            else if core.napi.js_is(c.env, c.get(node, "stateReason")?, "NOT_PLANNED")? { "not_planned" } else { "completed" }
+        c.set(out, "state", c.string(state)?)?
+    } else if kind == "discussion" {
+        let category = c.get(node, "category")?
+        let answerable = c.get(category, "isAnswerable")?
+        c.set(out, "state", gh_discussion(c, node)?)?
+        c.set(out, "answered", if gh_truth(c, answerable)? { c.boolean(core.napi.js_is_true(c.env, c.get(node, "isAnswered")?)?) } else { c.null() })?
+        c.set(out, "upvotes", c.get(node, "upvoteCount")?)?
+        c.set(out, "locked", c.get(node, "locked")?)?
+        let dto = c.object()?
+        c.set(dto, "name", c.get(category, "name")?)?
+        let html = c.string(gh_name(c, c.get(category, "emojiHTML")?)?)?
+        let emoji = c.method(c.method(html, "replace", [c.get(deps, "stripTags")?, c.string("")?])?, "trim", [])?
+        if !gh_truth(c, emoji)? || gh_width(c, emoji)? > 16.0 || !gh_missing(c, gh_match(c, emoji, "[<>&]")?)? { emoji = c.null() }
+        c.set(dto, "emoji", emoji)?
+        c.set(dto, "answerable", answerable)?
+        c.set(out, "category", dto)?
+    } else {
+        c.set(out, "state", c.method(c.get(node, "state")?, "toLowerCase", [])?)?
+        c.set(out, "draft", c.get(node, "isDraft")?)?
+        c.set(out, "head", c.get(node, "headRefName")?)?
+        c.set(out, "base", c.get(node, "baseRefName")?)?
+        c.set(out, "headSha", c.get(node, "headRefOid")?)?
+        let head = c.get(node, "headRepository")?
+        let dto = c.null()
+        if !gh_missing(c, head)? {
+            dto = c.object()?
+            c.set(dto, "owner", gh_path(c, head, ["owner", "login"])?)?
+            c.set(dto, "repo", c.get(head, "name")?)?
+            let url = c.get(head, "url")?
+            c.set(dto, "url", url)?
+            c.set(dto, "cloneUrl", c.string("${c.text(url)?}.git")?)?
+            c.set(dto, "sshUrl", gh_undef_null(c, c.get(head, "sshUrl")?)?)?
+        }
+        c.set(out, "headRepo", dto)?
+    }
+    out
+}
+
+pub fn gh_reference(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_reference_row(c, c.arg(0), c.arg(1), c.arg(2))? }
+
+priv fn gh_search_result(c: Call, items: [u64], page: u64, total: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "items", core.napi.js_list(c.env, items)?)?
+    c.set(out, "cursor", gh_or_null(c, gh_field(c, page, "endCursor")?)?)?
+    c.set(out, "hasMore", c.boolean(gh_truth(c, gh_field(c, page, "hasNextPage")?)?))?
+    c.set(out, "total", if gh_missing(c, total)? { c.number(items.len().to_f64())? } else { total })?
+    out
+}
+
+pub fn gh_search(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = c.arg(0)
+    let input = c.arg(1)
+    let kind = c.get(input, "kind")?
+    let client = c.get(input, "octokit")?
+    let repos = c.get(input, "repos")?
+    let lookup = c.method(deps, "parseReferenceLookup", [c.get(input, "text")?, repos, kind, c.arg(2)])?
+    let frame = core.napi.js_list(c.env, [deps, repos, kind, lookup])?
+    let vars = c.object()?
+    if !gh_truth(c, lookup)? {
+        let discussion = core.napi.js_is(c.env, kind, "discussion")?
+        let query = c.get(deps, if discussion { "DISCUSSION_SEARCH_QUERY" } else { "SEARCH_QUERY" })?
+        c.set(vars, "q", gh_query_text(c, deps, input)?)?
+        c.set(vars, "first", c.number(30.0)?)?
+        let cursor = c.get(input, "cursor")?
+        c.set(vars, "after", if gh_truth(c, cursor)? { cursor } else { c.null() })?
+        return gh_await(c, try c.method(client, "graphql", [query, vars]), frame, "github.searchPage", "")?
+    }
+    let found = gh_values(c, c.get(lookup, "repos")?)?
+    if found.is_empty() { return gh_search_result(c, [], c.null(), c.null())? }
+    let discussion = core.napi.js_is(c.env, c.get(lookup, "family")?, "discussion")?
+    let field = if discussion { "discussion(number: $$number) { __typename ...DiscussionReference }" } else { "issueOrPullRequest(number: $$number) { __typename ...IssueReference ...PullReference }" }
+    let declarations: Vec<str> = ["$$number: Int!"]
+    let selections: Vec<str> = []
+    c.set(vars, "number", c.get(lookup, "number")?)?
+    for i in 0..found.len() {
+        c.set(vars, "o$i", c.get(found[i], "owner")?)?
+        c.set(vars, "n$i", c.get(found[i], "repo")?)?
+        declarations.push("$$o$i: String!, $$n$i: String!")
+        selections.push("a$i: repository(owner: $$o$i, name: $$n$i) {\n      $field\n    }")
+    }
+    let fragments = c.text(c.get(deps, if discussion { "DISCUSSION_FRAGMENT" } else { "REFERENCE_FRAGMENTS" })?)?
+    let query = "query ReferenceLookup(${std.text.join(declarations, ", ")}) {\n${std.text.join(selections, "\n")}\n}\n$fragments"
+    let args = [c.string(query)?, vars]
+    gh_await(c, try c.method(client, "graphql", args), frame, "github.lookupPage", "github.lookupFailure")?
+}
+
+pub fn gh_search_page(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = gh_saved(c, 0)?
+    let kind = gh_saved(c, 2)?
+    let discussion = core.napi.js_is(c.env, kind, "discussion")?
+    let schema = c.get(deps, if discussion { "discussionSearch" } else { "searchSchema" })?
+    let page = c.get(c.method(schema, "parse", [c.arg(0)])?, "search")?
+    let items: Vec<u64> = []
+    for node in gh_values(c, c.get(page, "nodes")?)? {
+        let item = gh_reference_row(c, deps, node, gh_saved(c, 1)?)?
+        if core.napi.js_same(c.env, gh_field(c, item, "kind")?, kind)? { items.push(item) }
+    }
+    gh_search_result(c, items, c.get(page, "pageInfo")?, c.get(page, if discussion { "discussionCount" } else { "issueCount" })?)?
+}
+
+pub fn gh_lookup_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = gh_field(c, c.arg(0), "data")?
+    if !gh_truth(c, data)? || gh_truth(c, gh_graphql_limit(c)?)? { core.napi.js_throw(c.env, c.arg(0))? }
+    gh_lookup_result(c, data)?
+}
+
+pub fn gh_lookup_page(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_lookup_result(c, c.arg(0))? }
+
+priv fn gh_lookup_result(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = gh_saved(c, 0)?
+    let lookup = gh_saved(c, 3)?
+    let data = c.method(c.get(deps, "graphqlAliasesSchema")?, "parse", [value])?
+    let field = if core.napi.js_is(c.env, c.get(lookup, "family")?, "discussion")? { "discussion" } else { "issueOrPullRequest" }
+    let items: Vec<u64> = []
+    let count = core.napi.js_len(c.env, c.get(lookup, "repos")?)?.to_u64()
+    for i in 0..count {
+        let item = gh_reference_row(c, deps, gh_field(c, c.get(data, "a$i")?, field)?, gh_saved(c, 1)?)?
+        if !gh_missing(c, item)? { items.push(item) }
+    }
+    gh_search_result(c, items, c.null(), c.null())?
+}
+
+priv fn gh_merge_into(c: Call, out: u64, source: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(core.napi.js_global(c.env, "Object")?, "assign", [out, source])?
+}
+
+pub fn gh_linked(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(1)
+    let host = c.get(input, "instance")?
+    let item = c.method(c.arg(0), "parseReferenceLink", [c.get(input, "link")?, host])?
+    let out = c.object()?
+    c.set(out, "connected", c.boolean(true))?
+    if gh_missing(c, item)? {
+        c.set(out, "repo", c.null())?
+        return gh_merge_into(c, out, gh_search_result(c, [], c.null(), c.null())?)?
+    }
+    let repo = c.object()?
+    gh_copy(c, repo, item, ["owner", "repo"])?
+    let source = gh_identity(c, repo)?
+    c.set(source, "source", c.string("origin")?)?
+    let url = "https://${c.text(host)?}/${c.text(c.get(repo, "owner")?)?}/${c.text(c.get(repo, "repo")?)?}"
+    c.set(repo, "url", c.string(url)?)?
+    c.set(out, "repo", repo)?
+    let query = c.object()?
+    gh_copy(c, query, input, ["octokit", "kind", "state", "people"])?
+    c.set(query, "repos", core.napi.js_list(c.env, [source])?)?
+    c.set(query, "text", c.string("#${gh_string(c, c.get(item, "number")?)?}")?)?
+    c.set(query, "cursor", c.null())?
+    gh_await(c, try c.method(c.arg(0), "searchGitHubReferences", [query]), out, "github.linkedPage", "")?
+}
+
+pub fn gh_linked_page(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_merge_into(c, c.receiver(), c.arg(0))? }

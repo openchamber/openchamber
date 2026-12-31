@@ -1,0 +1,21 @@
+namespace core
+
+pub fn account_extension_change(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let op = c.arg(0)
+    let key = c.get(op, "key")?
+    let valid = core.napi.js_is_true(c.env, c.method(c.arg(1), "test", [key])?)?
+    let item = c.null()
+    if valid && core.napi.js_is(c.env, c.get(op, "type")?, "put")? {
+        let body = c.get(op, "item")?
+        let keys = c.method(core.napi.js_global(c.env, "Object")?, "keys", [c.get(body, "meta")?])?
+        valid = core.napi.js_is(c.env, c.get(body, "contentType")?, "application/json")? && core.napi.js_len(c.env, keys)? == 0
+        if valid {
+            item = c.call(c.arg(2), c.undefined(), [body])?
+            valid = !pair_empty(c, item)? && core.napi.js_is_true(c.env, c.call(c.arg(3), c.undefined(), [key, item])?)?
+        }
+    }
+    if !valid { return tree_result(c, "rejected", "Invalid extension source or approval")? }
+    let result = c.object()?
+    c.set(result, "value", item)?
+    result
+}

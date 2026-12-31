@@ -1,0 +1,74 @@
+namespace ocknowledge
+
+priv fn pinned_cases(profile: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let root = "$profile/work"
+    let src = Sources { profile: profile.clone(), root: root.clone(), now_ms: 10, checkout: true }
+    let owner = Scope { runtime: "runtime", project: project_id(root), directory: root.clone(), session: "s" }
+    let dir = "$profile/projects/${owner.project}"
+    std.sys.Fs.make_dir_all("$dir/plans")?
+    std.sys.Fs.make_dir_all("$root/.openchamber/plans")?
+    let raw = r#"{"openchamber":{"project_context_pins":{"notes":["a","b","gone"],"plans":["p","lost","shared:team.md"],"copies":[{"kind":"note","id":"c","body":" copy ","title":"t"}]}}}"#
+    let metadata = Metadata.Read { scope: owner.clone(), json: raw }
+    std.sys.write_text("$dir/context.json", r#"{"notes":[{"id":"a","body":"late","createdAt":9},{"id":"b","body":"early","createdAt":2},{"id":"x","body":"private","createdAt":1}],"plans":[{"id":"p","file":"one.md","title":"One","createdAt":5},{"id":"lost","file":"lost.md","title":"Lost","createdAt":4}]}"#)?
+    std.sys.write_text("$dir/plans/one.md", "# One\r\n\r\n  Step\n\n## Next\n")?
+    std.sys.write_text("$root/.openchamber/plans/team.md", "# Team\n\nShared body")?
+    let text = pinned_text(owner, metadata, src) ?? ""
+    assert(text == "The user pinned the following project context.\n\n## Pinned notes\n\n- copy\n- early\n- late\n\n## Pinned plan: One\n\nStep\n\n## Next\n\n## Pinned plan: Lost\n\n(plan content unavailable)\n\n## Pinned plan: Team\n\nShared body")
+    assert(pinned_text(owner, .Read { scope: owner.clone(), json: "{}" }, src) == .Some(""))
+    assert(pinned_text(owner, .Missing, src).is_none())
+    assert(pinned_text(owner, .Failed(.None), src).is_none())
+    std.sys.write_text("$dir/context.json", "{")?
+    assert(pinned_text(owner, metadata, src).is_none())
+}
+
+test "pinned text reads bodies, orders notes and never turns a failed read into an empty entry" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-pinned-") catch { std.sys.IoError { .. } => { assert false; return } }
+        defer tmp.close_quiet()
+        pinned_cases(tmp.path()) catch { std.sys.IoError { .. } => { assert false } }
+    }
+}
+
+test "a long pinned entry is cut in UTF-16 units" {
+    let long = "я".repeat(8001)
+    assert(pinned_limit("я".repeat(8000)) == "я".repeat(8000))
+    assert(pinned_limit(long) == "${"я".repeat(7999)}…\n\n(truncated)")
+}
+
+test "a sync writes only its own changed entries" {
+    let held: Vec<Entry> = [Entry { key: "openchamber.pinned", value: "old" }, Entry { key: "openchamber.memory", value: "m" }]
+    assert(sync_writes(.None, .None, held).is_empty())
+    assert(sync_writes(.Some("old"), .Some(""), held).is_empty())
+    let writes = sync_writes(.Some(""), .Some("brief"), held)
+    assert(writes.len() == 2)
+    assert(writes[0] is .Remove(key) && key == "openchamber.pinned")
+    assert(writes[1] is .Put(entry) && entry.key == "openchamber.response-style" && entry.value == "brief")
+}
+
+priv fn read(s: str) -> Option<SyncRequest> { sync_request(std.bytes.of_str(s)) }
+
+test "render sync selects lead instructions and removes only known page entries on denial" {
+    let plain = render_entries(true,false)
+    let lead = render_entries(true,true)
+    // Core keeps no empty entry.
+    let held = plain.filter { entry => !entry.value.is_empty() }
+    assert(plain[0].value.contains(UI_BLOCKS_ASKING_GUIDANCE))
+    assert(!lead[0].value.contains(UI_BLOCKS_ASKING_GUIDANCE) && lead[0].value.contains("lead.digest"))
+    assert(sync_writes(.None,.None,held,plain).is_empty())
+    assert(sync_writes(.None,.None,held,lead).len() == 1)
+    assert(sync_writes(.None,.None,held,render_entries(false,false)).len() == 2)
+    assert(sync_writes(.None,.None,held).is_empty())
+    let both = render_entries(true,false,true)
+    assert(sync_writes(.None,.None,held,both).len() == 2)
+    assert(sync_writes(.None,.None,both,plain).len() == 2)
+    assert(both[1].value.contains("secret.list") && both[2].value.starts_with("For openchamber_render, openchamber_secret, call directly"))
+    assert(plain[2].value.starts_with("For openchamber_render, call directly") && plain[1].value.is_empty())
+    assert(render_entries(false,false,true)[2].value.starts_with("For openchamber_secret, call directly"))
+}
+
+test "a sync request keeps an absent style apart from a cleared one" {
+    assert(read(r#"{"sessionId":" s ","directory":" /a "}"#) is .Some(ask) && ask.session == "s" && ask.directory == "/a" && ask.style.is_none())
+    assert(read(r#"{"sessionId":"s","directory":"/a","responseStyleInstruction":null}"#) is .Some(ask) && ask.style == .Some(""))
+    assert(read(r#"{"sessionId":"s","directory":"/a","responseStyleInstruction":7}"#) is .Some(ask) && ask.style.is_none())
+    assert(read(r#"{"sessionId":"s"}"#).is_none() && read("[]").is_none() && read("{").is_none())
+}

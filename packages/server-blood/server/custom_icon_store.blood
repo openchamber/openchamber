@@ -1,0 +1,169 @@
+namespace server
+
+priv struct IconKey {
+    id: str
+    provider: bool
+    folder: str
+    prefix: str
+}
+
+priv fn icon_key(id: str, provider: bool) -> IconKey {
+    let digest = std.crypto.sha1(id)
+    let hash = std.enc.hex_str(digest)
+    IconKey { id: id.clone(), provider, folder: if provider { "provider-logos" } else { "project-icons" },
+        prefix: if provider { "provider-$hash-" } else { "project-$hash." } }
+}
+
+priv fn icon_field(doc: std.json.Value, name: str) -> std.json.Value { doc.get(name) ?? .Null }
+priv fn icon_text(doc: std.json.Value, name: str) -> str { icon_field(doc, name).as_str() ?? "" }
+
+priv fn icon_record(settings: std.json.Value, key: IconKey) -> std.json.Value {
+    if key.provider { return icon_field(icon_field(settings, "customProviderLogos"), key.id) }
+    let projects = icon_field(settings, "projects")
+    for i in 0..projects.len() {
+        let .Some(project) = projects.at_view(i) else { continue }
+        if icon_text(project, "id") == key.id { return projects.at(i) ?? .Null }
+    }
+    .Null
+}
+
+priv fn icon_snapshot(config: Access, mut reader: ocsettings.Reader) -> Option<std.json.Value> needs { std.sys.Fs } {
+    let snapshot = reader.read(ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() })
+    if (snapshot.settings != .Valid && snapshot.settings != .Missing) ||
+        (snapshot.preferences != .Valid && snapshot.preferences != .Missing) { return .None }
+    try std.json.Value.parse(snapshot.json)
+}
+
+priv fn icon_names(key: IconKey, record: std.json.Value) -> Vec<str> {
+    let logo = if key.provider { record.clone() } else { icon_field(record, "iconImage") }
+    let mime = std.text.ascii_lower_str(icon_text(logo, "mime").trim())
+    let ext = image_ext(if mime == "image/jpg" { "image/jpeg" } else { mime })
+    if key.provider {
+        let stamp = icon_field(logo, "updatedAt").as_u64() ?? 0
+        if stamp == 0 || stamp > 9007199254740991 || ext.is_empty() || ext == "ico" { return [] }
+        return ["${key.prefix}$stamp.$ext"]
+    }
+    let names: Vec<str> = []
+    if !ext.is_empty() { names.push("${key.prefix}$ext") }
+    for candidate in ["png", "jpg", "svg", "webp", "ico"] {
+        if candidate != ext { names.push("${key.prefix}$candidate") }
+    }
+    names
+}
+
+priv fn icon_read(config: Access, key: IconKey, record: std.json.Value, query: Vec<(str, str)>) -> http.Response
+    needs { std.os.Libc } {
+    let missing = problem(404, if key.provider { "Provider logo not found" } else { "Project icon not found" })
+    let bad = problem(500, if key.provider { "Failed to read provider logo" } else { "Failed to read project icon" })
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return bad
+    defer dir.close_quiet()
+    if !writer_dir(config, dir) { return bad }
+    let folder = dir.open_dir_at_nofollow(key.folder) catch {
+        std.os.Errno { code } => return if code == std.os.ENOENT { missing } else { bad },
+    }
+    defer folder.close_quiet()
+    for name in icon_names(key, record) {
+        let flags = std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow()
+        let fd = folder.open_at_bytes(std.bytes.of_str(name), flags, 0) catch {
+            std.os.Errno { code } => {
+                if code == std.os.ENOENT { continue }
+                return bad
+            },
+        }
+        defer std.os.close_quiet(move fd)
+        let st = fd.fstat() ?? return bad
+        let meta = std.sys.stat_meta(st)
+        if meta.kind != .File || meta.len > (if key.provider { 1048576 } else { 5242880 }) ||
+            std.sys.stat_nlink(st) != 1 || !ocdirlock.owned(fd.borrow(), st, 0) { return bad }
+        let bytes = std.bytes.Bytes.zeroed(meta.len + 1)
+        let n: u64 = 0
+        while n <= meta.len {
+            let size = fd.read(mut bytes.slice_mut(n, meta.len + 1)) ?? return bad
+            if size == 0 { break }
+            n += size
+        }
+        if n != meta.len { return bad }
+        let parts = name.split(".")
+        let data = std.bytes.Bytes.into_vec(move bytes)
+        data.truncate(n)
+        return icon_response(CustomImage { mime: image_mime(parts[parts.len() - 1]), bytes: data }, key.provider, query)
+    }
+    missing
+}
+
+priv fn icon_exclusive(dir: std.os.DirFd, name: str) -> std.os.Fd needs { std.os.Libc } fails { std.os.Errno } {
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+    dir.open_at_bytes(std.bytes.of_str(name), flags, 0o600)?
+}
+
+priv fn icon_commit_docs(dir: std.os.DirFd, settings: AgentFile, prefs: AgentFile, docs: occomposer.IconDocuments) -> bool
+    needs { std.sys.Fs, std.os.Libc } {
+    if docs.settings.len() > 16777216 || docs.preferences.len() > 16777216 { return false }
+    let edit = AgentEdit { before: settings.clone(), after: .Some(docs.settings.clone()) }
+    let .Some(first) = agent_stage(settings.path) else { return false }
+    defer agent_discard(dir, first)
+    if !agent_prepare(dir, edit, mut first) { return false }
+    let second = AgentEdit { before: prefs.clone(), after: .Some(docs.preferences.clone()) }
+    let .Some(last) = agent_stage(prefs.path) else { return false }
+    defer agent_discard(dir, last)
+    let mirror = !docs.preferences.is_empty()
+    if mirror && !agent_prepare(dir, second, mut last) { return false }
+    if !agent_swap(dir, edit, mut first) || (mirror && !agent_swap(dir, second, mut last)) {
+        agent_restore(dir, second, mut last)
+        agent_restore(dir, edit, mut first)
+        return false
+    }
+    first.published = false
+    last.published = false
+    true
+}
+
+// Keep old project files until both the replacement and its metadata commit.
+// Provider names are versioned, so stale versions can be removed afterwards.
+priv fn icon_publish(dir: std.os.DirFd, key: IconKey, name: str, bytes: Vec<u8>,
+    settings: AgentFile, prefs: AgentFile, docs: occomposer.IconDocuments) -> bool needs { std.os.Libc, std.sys.Fs } {
+    dir.mkdir_at_bytes(std.bytes.of_str(key.folder), 0o700) catch {
+        std.os.Errno { code } => { if code != std.os.EEXIST { return false } },
+    }
+    let folder = dir.open_dir_at_nofollow(key.folder) ?? return false
+    defer folder.close_quiet()
+    let (pid, nonce) = std.sys.Fs.temp_seed(key.folder)
+    let prefix = ".icon-$pid-$nonce-"
+    let keep: Vec<str> = []
+    let published = false
+    let committed = false
+    defer {
+        if !committed && published { folder.unlink_at(name, 0) ?? () }
+        for old in keep.clone() {
+            if committed { folder.unlink_at("$prefix$old", 0) ?? () }
+            else { ocdirlock.rename_at(folder, "$prefix$old", folder, old) ?? () }
+        }
+    }
+    if !key.provider {
+        for old in icon_names(key, .Null) {
+            if agent_absent(folder, old) { continue }
+            let st = folder.fstatat(old, std.os.AT_SYMLINK_NOFOLLOW) ?? return false
+            if std.sys.stat_meta(st).kind != .File || !agent_absent(folder, "$prefix$old") { return false }
+            ocdirlock.rename_at(folder, old, folder, "$prefix$old") ?? return false
+            keep.push(old.clone())
+        }
+    }
+    if !name.is_empty() {
+        let fd = icon_exclusive(folder, name) ?? return false
+        defer std.os.close_quiet(move fd)
+        published = true
+        std.sys.Fs.write_all(fd, bytes) ?? return false
+        std.os.sync(fd) ?? return false
+    }
+    folder.sync() ?? return false
+    if !icon_commit_docs(dir, settings, prefs, docs) { return false }
+    committed = true
+    if key.provider {
+        for entry in folder.list_dir() ?? [] {
+            if entry.kind == .File && entry.name.starts_with(key.prefix) && entry.name != name {
+                folder.unlink_at(entry.name, 0) ?? ()
+            }
+        }
+    }
+    true
+}

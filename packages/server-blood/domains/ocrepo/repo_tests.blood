@@ -1,0 +1,65 @@
+namespace ocrepo
+
+test "naming a linked checkout preserves branch settings and refuses a stale title" {
+    provide { Native, std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-name")?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        let common = "$root/.git"
+        let admin = "$common/worktrees/task"
+        let tree = "$root/task"
+        for dir in [tree.clone(),admin.clone(),"$common/refs/heads","$common/objects"] {
+            std.sys.Fs.make_dir_all(dir)?
+        }
+        let oid = "1111111111111111111111111111111111111111\n"
+        std.sys.write_text("$common/HEAD","ref: refs/heads/main\n")?
+        std.sys.write_text("$common/refs/heads/main",oid)?
+        std.sys.write_text("$common/refs/heads/draft",oid)?
+        std.sys.write_text("$admin/HEAD","ref: refs/heads/draft\n")?
+        std.sys.write_text("$admin/commondir","../..\n")?
+        std.sys.write_text("$admin/gitdir","$tree/.git\n")?
+        std.sys.write_text("$tree/.git","gitdir: $admin\n")?
+        let config = "[branch \"draft\"]\n\topenchamberGeneratedName = draft\n\tcustom = preserved\n"
+        std.sys.write_text("$common/config",config)?
+        let .Some(co) = bind(tree) else { assert false; return }
+        let .Some(before) = naming(co) else { assert false; return }
+        assert before.generated
+        let edited = "${config}\tdescription = Manual\n"
+        std.sys.write_text("$common/config",edited)?
+        assert commit_name(co,before,"fix/title","Automatic") == 409
+        assert std.sys.Fs.read_text("$common/config")? == edited
+        assert !std.sys.Fs.exists("$common/refs/heads/fix/title")?
+        std.sys.write_text("$common/config",config)?
+        assert commit_name(co,before,"fix/title","Automatic") == 200
+        assert std.sys.Fs.read_text("$admin/HEAD")? == "ref: refs/heads/fix/title\n"
+        assert std.sys.Fs.read_text("$common/HEAD")? == "ref: refs/heads/main\n"
+        assert std.sys.Fs.read_text("$common/refs/heads/fix/title")? == oid
+        assert !std.sys.Fs.exists("$common/refs/heads/draft")?
+        let updated = std.sys.Fs.read_text("$common/config")?
+        assert updated.contains("custom = preserved") && updated.contains("description = Automatic")
+    }
+}
+
+test "a cancelled later write cannot release a pending read early" {
+    let q = Writes.new(Checkout { root: "/main", git_dir: "/main/.git", common_dir: "/main/.git", stamp: "" })
+    let first = q.enqueue()
+    let second = q.enqueue()
+    let fence = q.barrier()
+    let last = q.enqueue()
+    assert q.cancel(second)
+    assert !q.visible(fence)
+    assert !q.finish(first)
+    assert q.cancel(first)
+    assert q.visible(fence)
+    assert !q.visible(last)
+}
+
+test "an old profile keeps private keys across edits but cannot expose them" {
+    let old = parse(r#"{"profiles":[{"id":"a","userName":"old","userEmail":"old","sshKey":"private-marker"}]}"#)?
+    let data: std.json.Value = std.json.decode(r#"{"id":"a","userName":"new","name":"Dev","userEmail":"new"}"#)?
+    let updated = merge(old[0], project(data, true, false)?)
+    assert text(updated, "sshKey") == "private-marker"
+    let public_value = project(updated, false, false)?
+    assert !public_value.encode().contains("private-marker")
+    assert text(public_value, "userName") == "new"
+}

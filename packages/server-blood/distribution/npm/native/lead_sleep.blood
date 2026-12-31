@@ -1,0 +1,216 @@
+namespace core
+
+priv fn sleep_text(c: Call, id: u64, digest: u64, children: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let session = c.text(id)?
+    let text = "This lead slept past its prompt cache, so OpenChamber replaced the conversation before this point with this note instead of a model-written summary. The brief and the lead rules are still in your context, and the earlier conversation stays readable with session.messages for sessionId $session as the lead rules describe. Read it when something below is not enough to go on."
+    if c.lead_truth(digest)? {
+        let questions = draft_items(c, digest, "questions")?
+        if !questions.is_empty() {
+            text.push("\n\nQuestion cards waiting on the user, as the digest last had them (lead.digest without arguments returns them in full):")
+            for row in questions {
+                text.push("\n- ${c.lead_str(row, "id")?}: ${c.lead_str(row, "title")?}")
+                if c.lead_flag(row, "recommended")? { text.push(" (you recommended: ${c.lead_str(row, "recommended")?})") }
+            }
+        }
+        let suggestions = draft_items(c, digest, "suggestions")?
+        if !suggestions.is_empty() {
+            text.push("\n\nWork you offered the user next:")
+            for suggestion in suggestions { text.push("\n- ${c.text(suggestion)?}") }
+        }
+    } else { text.push("\n\nThe digest was never written.") }
+    if c.lead_same(children, c.null())? {
+        text.push("\n\nThe sessions you created with ownWork could not be read just now; session.list with mine: true lists them.")
+    } else if activity_size(c, children)? > 0 {
+        text.push("\n\nSessions you created with ownWork, not archived:")
+        for child in folder_rows(c, children)? {
+            let key = c.lead_str(child, "id")?
+            let name = if c.lead_flag(child, "title")? { c.lead_str(child, "title")? } else { key.clone() }
+            let status = event_field(c, c.get(child, "status")?, "type")?
+            let kind = if missing_value(c, status)? { "unknown" } else { c.text(status)? }
+            text.push("\n- $name ($key): $kind")
+        }
+    }
+    c.string(text)?
+}
+
+pub fn lead_sleep_text(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    sleep_text(c, c.get(c.arg(0), "sessionId")?, c.get(c.arg(0), "digest")?, c.get(c.arg(0), "children")?)?
+}
+
+pub fn lead_sleep_runtime(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.lead_dict(["deps", "api"], [c.arg(0), c.arg(1)])?
+    for key in ["timers", "generations", "attempts", "pending", "idles"] { c.set(state, key, lead_new(c, "Map")?)? }
+    let out = c.object()?
+    for key in ["processPayload", "resumeSleep", "pauseResume", "sleepSummary", "isBusy", "stop"] {
+        c.set(out, key, c.closure("lead.sleep.$key", state)?)?
+    }
+    out
+}
+
+priv fn sleep_frame(c: Call, state: u64, id: u64, dir: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_dict(["state", "id", "directory", "flow"], [state, id, dir, c.string("lead.sleep.flow")?])?
+}
+
+priv fn sleep_time(c: Call, state: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_f64(c.env, c.lead_invoke(c.get(state, "deps")?, "now", [])?)?
+}
+
+priv fn sleep_lifetime(c: Call, model: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.lead_flag(model, "cacheLifetimeMs")? { return c.lead_num(model, "cacheLifetimeMs")? }
+    if lead_kind(c, model, "providerID", "claude-agent")? { return 300000.0 }
+    for field in ["id", "family", "modelID"] {
+        if c.lead_flag(model, field)? && c.lead_str(model, field)?.contains("claude") { return 300000.0 }
+    }
+    3600000.0
+}
+
+priv fn sleep_generation(c: Call, state: u64, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    index_default(c, c.lead_at(c.get(state, "generations")?, id)?, c.number(0.0)?)?
+}
+
+priv fn sleep_cancel(c: Call, state: u64, id: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let timers = c.get(state, "timers")?
+    let timer = c.lead_at(timers, id)?
+    if c.lead_truth(timer)? { let _ = c.lead_invoke(c.get(state, "deps")?, "clearTimer", [timer])? }
+    c.lead_delete(timers, id)?
+    let generation = core.napi.js_f64(c.env, sleep_generation(c, state, id)?)? + 1.0
+    c.lead_put(c.get(state, "generations")?, id, c.number(generation)?)?
+}
+
+priv fn sleep_current(c: Call, frame: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_same(c.get(frame, "generation")?, sleep_generation(c, c.get(frame, "state")?, c.get(frame, "id")?)?)?
+}
+
+priv fn sleep_schedule(c: Call, frame: u64, deadline: f64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.get(frame, "state")?
+    let id = c.get(frame, "id")?
+    sleep_cancel(c, state, id)?
+    let next = sleep_frame(c, state, id, c.get(frame, "directory")?)?
+    c.set(next, "generation", sleep_generation(c, state, id)?)?
+    let delay = c.number(std.num.max(0.0, deadline - sleep_time(c, state)?))?
+    let timer = c.lead_invoke(c.get(state, "deps")?, "setTimer", [lead_step(c, next, "timer")?, delay])?
+    c.lead_put(c.get(state, "timers")?, id, timer)?
+}
+
+priv fn sleep_request(c: Call, frame: u64, suffix: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.get(c.get(frame, "state")?, "api")?
+    let encoded = c.text(c.lead_invoke(api, "encodeURIComponent", [c.get(frame, "id")?])?)?
+    c.lead_invoke(api, "request", [c.string("/api/session/$encoded$suffix")?, c.get(frame, "directory")?])?
+}
+
+priv fn sleep_active(c: Call, state: u64, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = sleep_frame(c, state, id, c.undefined())?
+    let request = c.lead_invoke(c.get(state, "api")?, "request", [c.string("/api/session/active")?, c.string("")?])?
+    lead_next(c, frame, request, "active", "")?
+}
+
+pub fn lead_sleep_busy(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    sleep_active(c, c.receiver(), c.arg(0))?
+}
+
+pub fn lead_sleep_summary(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let pending = c.get(state, "pending")?
+    let entry = c.lead_at(pending, c.arg(0))?
+    if !c.lead_truth(entry)? { return c.null() }
+    if sleep_time(c, state)? - c.lead_num(entry, "at")? > 120000.0 {
+        c.lead_delete(pending, c.arg(0))?
+        return c.null()
+    }
+    let frame = sleep_frame(c, state, c.arg(0), c.arg(1))?
+    c.set(frame, "entry", entry)?
+    lead_next(c, frame, sleep_request(c, frame, "/context")?, "summary", "noSummary")?
+}
+
+priv fn sleep_pause(c: Call, state: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.lead_flag(state, "controller")? { let _ = c.method(c.get(state, "controller")?, "abort", [])? }
+    c.set(state, "controller", c.null())?
+    if !missing_value(c, c.get(state, "retry")?)? { let _ = c.lead_invoke(c.get(state, "deps")?, "clearTimer", [c.get(state, "retry")?])? }
+    c.set(state, "retry", c.null())?
+}
+
+pub fn lead_sleep_pause(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    sleep_pause(c, c.receiver())?
+    c.undefined()
+}
+
+pub fn lead_sleep_stop(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    sleep_pause(c, c.receiver())?
+    for id in c.lead_iter(c.method(c.get(c.receiver(), "timers")?, "keys", [])?)? { sleep_cancel(c, c.receiver(), id)? }
+    c.undefined()
+}
+
+priv fn sleep_restore(c: Call, frame: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = c.get(c.get(frame, "state")?, "deps")?
+    match try c.lead_invoke(deps, "listLeads", [c.get(frame, "signal")?]) {
+        .Ok(result) => lead_next(c, frame, result, "inventory", "retry")?,
+        .Err(_) => {
+            let cause = core.napi.js_catch(c.env)
+            c.call(lead_step(c, frame, "retry")?, c.undefined(), [cause])?
+        },
+    }
+}
+
+pub fn lead_sleep_resume(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    sleep_pause(c, state)?
+    let controller = lead_new(c, "AbortController")?
+    c.set(state, "controller", controller)?
+    let frame = sleep_frame(c, state, c.undefined(), c.undefined())?
+    c.set(frame, "signal", c.get(controller, "signal")?)?
+    c.set(frame, "delay", c.number(1000.0)?)?
+    sleep_restore(c, frame)?
+}
+
+priv fn sleep_arm(c: Call, frame: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.get(frame, "state")?
+    let id = c.get(frame, "id")?
+    c.set(frame, "generation", sleep_generation(c, state, id)?)?
+    let metadata = c.lead_invoke(c.get(state, "deps")?, "readSessionMetadata", [id, draft_pick(c, frame, ["directory"])?])?
+    let _ = lead_next(c, frame, metadata, "arm", "skip")?
+}
+
+pub fn lead_sleep_process(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let deps = c.get(state, "deps")?
+    let parsed = c.method(c.get(c.get(state, "api")?, "event")?, "safeParse", [c.arg(0)])?
+    if !c.lead_flag(parsed, "success")? { return c.undefined() }
+    let event = c.get(parsed, "data")?
+    let fields = c.get(event, "properties")?
+    let id = c.get(fields, "sessionID")?
+    let frame = sleep_frame(c, state, id, c.arg(1))?
+    match c.lead_str(event, "type")? {
+        "session.created" => {
+            let info = c.get(fields, "info")?
+            let parent = event_field(c, info, "parentID")?
+            let meta = event_field(c, info, "metadata")?
+            if c.lead_truth(parent)? && !c.lead_same(event_field(c, event_field(c, meta, "openchamber")?, "parentID")?, parent)? {
+                let clear = c.lead_invoke(deps, "clearInherited", [id, parent, c.arg(1)])?
+                let _ = c.method(clear, "catch", [lead_step(c, frame, "clearWarning")?])?
+            }
+        },
+        "session.deleted" => {
+            sleep_cancel(c, state, id)?
+            c.lead_delete(c.get(state, "idles")?, id)?
+            c.lead_delete(c.get(state, "pending")?, id)?
+            let removed = c.method(c.get(deps, "briefs")?, "remove", [id])?
+            let _ = c.method(removed, "catch", [lead_step(c, frame, "deleteWarning")?])?
+        },
+        "session.status" => {
+            let status = c.get(fields, "status")?
+            if lead_kind(c, status, "type", "busy")? || lead_kind(c, status, "type", "retry")? { sleep_cancel(c, state, id)? }
+        },
+        "session.archived" => {
+            for attempt in c.lead_iter(c.lead_at(c.get(state, "attempts")?, id)?)? {
+                if !c.lead_flag(attempt, "sent")? { let _ = c.method(c.get(attempt, "stop")?, "abort", [])? }
+            }
+        },
+        _ => {
+            let idle = c.lead_invoke(deps, "now", [])?
+            c.lead_put(c.get(state, "idles")?, id, idle)?
+            c.set(frame, "idle", idle)?
+            sleep_arm(c, frame)?
+        },
+    }
+    c.undefined()
+}

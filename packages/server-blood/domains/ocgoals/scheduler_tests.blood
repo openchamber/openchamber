@@ -1,0 +1,158 @@
+namespace ocgoals
+
+test "stop and archive persist before the pending session read finishes and survive restart" {
+    let active_goal = Goal { id: "g", objective: "work", turns: 1 }
+    let events: Vec<Event> = [.Abort, .Archive]
+    for event in events {
+        let s = Scheduler.new()
+        s.event("ses_wait", "A", .Idle, .Some(active_goal.clone()), 0)
+        let reading = s.due(3000)
+        assert(reading.len() == 1)
+        s.event("ses_wait", "A", event, .Some(active_goal.clone()), 3001)
+        assert(!s.current(reading[0]))
+        let stop = s.due(3002)
+        assert(stop.len() == 1 && s.pausing(stop[0]))
+        s.event("ses_wait", "A", .Idle, .Some(active_goal.clone()), 3003)
+        let persisted = s.finish(stop[0], .Dormant, .None, .Some(active_goal.clone()), 3004) { _ => true }
+        let .Saved(paused) = persisted else { assert(false); return }
+        assert(paused.status == "paused" && paused.turns == 1)
+        assert(paused.reason == (if event is .Abort { "paused after abort" } else { "paused after archive" }))
+        let restarted = Scheduler.new()
+        restarted.connect(3010)
+        let request = restarted.begin_recovery(3010) ?? 0
+        let page = std.json.Value.parse("[{\"id\":\"ses_wait\",\"metadata\":${std.json.encode(paused.patch())}}]") ?? .Null
+        assert(page.is_array())
+        restarted.recover(request, page, 3011)
+        assert(restarted.due(63000).is_empty())
+        let late = s.finish(reading[0], .ActivityUnknown, .Some(active_goal.clone()), .Some(active_goal.clone()), 64000) { _ => true }
+        assert(late is .None)
+        assert(s.due(80000).is_empty())
+    }
+}
+
+test "reconnect rejects late results, restores active roots and keeps sessions independent" {
+    let s = Scheduler.new()
+    let page = std.json.Value.parse(r#"{"data":[{"id":"ses_a","location":{"directory":"A"},"metadata":{"openchamber":{"goal":{"id":"g","status":"active","objectiveFile":true,"turnsUsed":3}}}},{"id":"ses_b","metadata":{"openchamber":{"goal":{"id":"h","status":"paused","objective":"b"}}}}]}"#) ?? .Null
+    s.connect(0)
+    let stale = s.begin_recovery(0) ?? 0
+    s.disconnect()
+    s.recover(stale, page, 0)
+    assert(s.due(4000).is_empty())
+    s.connect(5000)
+    let first = s.begin_recovery(5000) ?? 0
+    s.recover(first, .Null, 5000)
+    assert(s.begin_recovery(5999).is_none())
+    let second = s.begin_recovery(6000) ?? 0
+    s.recover(second, page, 6000)
+    s.event("ses_b", "B", .Idle, .None, 6000)
+    s.event("ses_b", "B", .Busy, .None, 6001)
+    assert(s.due(8999).is_empty())
+    let due = s.due(9000)
+    assert(due.len() == 1 && due[0].id == "ses_a" && due[0].directory == "A")
+    let g = Goal { id: "g", objective_file: true, turns: 3 }
+    assert(s.begin_audit(due[0], g))
+    s.event("ses_a", "A", .Idle, .Some(g.clone()), 9001)
+    assert(!s.current(due[0]) && s.due(13000).is_empty())
+    let action = s.finish(due[0], .Archived, .Some(g.clone()), .Some(g.clone()), 13000) { _ => true }
+    assert(action is .None)
+    assert(s.due(13001).len() == 1)
+}
+
+test "session retry survives an edit, blocks after exhaustion, resume and abort supersede work" {
+    let s = Scheduler.new()
+    let g = Goal { id: "g", objective: "abc", turns: 3 }
+    s.event("ses_a", "", .Idle, .Some(g.clone()), 0)
+    let times: Vec<u64> = [3000, 18000, 48000, 108000]
+    for now in times {
+        assert(s.due(now - 1).is_empty())
+        let due = s.due(now)
+        assert(due.len() == 1)
+        let latest: Option<Goal> = if now == 108000 { .Some(g.clone()) } else { .None }
+        let action = s.finish(due[0], .SessionUnknown, .None, latest, now) { _ => true }
+        if now == 108000 {
+            assert(action is .Saved(goal) && goal.status == "blocked")
+        } else { assert(action is .Failed) }
+        s.event("ses_a", "", .Changed, .Some(g.clone()), now)
+    }
+    g.reason = "resumed"
+    s.event("ses_a", "", .Changed, .Some(g.clone()), 110000)
+    assert(s.due(110249).is_empty())
+    let work = s.due(110250)
+    assert(work.len() == 1)
+    s.event("ses_a", "", .Abort, .Some(g.clone()), 110251)
+    let _ = s.finish(work[0], .Working, .Some(g.clone()), .Some(g.clone()), 110252) { _ => true }
+    let stop = s.due(110252)
+    assert(stop.len() == 1 && s.pausing(stop[0]))
+    let failed = s.finish(stop[0], .Dormant, .None, .Some(g.clone()), 110252) { _ => false }
+    assert(failed is .Failed)
+    let again = s.due(125252)
+    assert(again.len() == 1)
+    let paused = s.finish(again[0], .Dormant, .None, .Some(g.clone()), 125252) { _ => true }
+    assert(paused is .Saved(goal) && goal.reason == "paused after abort")
+}
+
+test "late abort after resume, archive retry and goal replacement invalidate stale writes" {
+    let s = Scheduler.new()
+    let g = Goal { id: "g", objective: "abc", turns: 3 }
+    s.event("ses_a", "", .Busy, .Some(g.clone()), 1)
+    g.status = "paused"
+    s.event("ses_a", "", .Changed, .Some(g.clone()), 2)
+    g.status = "active"
+    g.reason = "resumed"
+    s.event("ses_a", "", .Changed, .Some(g.clone()), 3)
+    s.event("ses_a", "", .Abort, .Some(g.clone()), 4)
+    assert(s.due(252).is_empty())
+    let due = s.due(253)
+    assert(due.len() == 1 && !s.pausing(due[0]))
+    s.event("ses_a", "", .Archive, .Some(g.clone()), 254)
+    let stale = s.finish(due[0], .PendingReply, .Some(g.clone()), .Some(g.clone()), 255) { _ => true }
+    assert(stale is .None)
+    let pause = s.due(255)
+    assert(pause.len() == 1 && s.pausing(pause[0]))
+    let failed = s.finish(pause[0], .MetadataUnknown, .None, .None, 255) { _ => true }
+    assert(failed is .Failed)
+    let retrying = s.due(15255)
+    assert(retrying.len() == 1 && s.pausing(retrying[0]))
+    let next = Goal { id: "new", objective: "new" }
+    let dropped = s.finish(retrying[0], .Dormant, .None, .Some(next.clone()), 15255) { _ => true }
+    assert(dropped is .None)
+    s.event("ses_a", "", .Changed, .Some(next.clone()), 15256)
+    let work = s.due(18256)
+    assert(work.len() == 1 && s.begin_audit(work[0], next))
+    let report = Report { turns: [], tail: .Reply, audit: .Complete }
+    let result = s.finish(work[0], .Evaluated(report), .Some(next.clone()), .Some(g.clone()), 18257) { _ => true }
+    assert(result is .None)
+}
+
+test "accounting crosses compaction once and only a persisted continuation costs a turn" {
+    let g = Goal { id: "g", objective: "abc", created: 5 }
+    let report = Report {
+        turns: [
+            Turn { id: "a", completed: 3, tokens: 10 },
+            Turn { id: "b", completed: 7, tokens: 40 },
+            Turn { id: "c", completed: 8, tokens: 0, summary: true },
+            Turn { id: "d", completed: 9, tokens: 15 },
+        ],
+        tail: .Reply, audit: .Unavailable,
+    }
+    let s = Scheduler.new()
+    s.event("ses_a", "", .Updated, .Some(g.clone()), 0)
+    let due = s.due(3000)
+    assert(due.len() == 1)
+    let action = s.finish(due[0], .Evaluated(report.clone()), .Some(g.clone()), .Some(g.clone()), 3000) { _ => true }
+    assert(action is .Reserved(goal) && goal.turns == 1 && goal.used == 45 && goal.streak == 1)
+    let written = evaluate(g, report, 3000)
+    assert(s.confirm(due[0], written, .Some(written.clone()), true, 3000))
+    assert(!s.confirm(due[0], written, .Some(written.clone()), true, 3001))
+    let stopped = evaluate(written, report, 4000)
+    assert(stopped.used == 45 && stopped.reason == "progress audit unavailable")
+    let truncated = Report { turns: [], tail: .Truncated, audit: .Unavailable }
+    let skipped = evaluate(written, truncated, 4000)
+    assert(skipped.streak == 1 && skipped.status == "active")
+    assert(evaluate(skipped, report, 4001).reason == "progress audit unavailable")
+    assert(rollback(written, stopped, 4100) is .Some(back) && back.turns == 0 && back.status == "blocked")
+    assert(s.due(18000).len() == 1)
+    g.budget = .Some(45)
+    assert(evaluate(g, report, 5000).status == "budgetLimited")
+    assert(progress(0.9, 0.0, 0.5) is .NeedsUser)
+}

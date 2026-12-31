@@ -1,0 +1,130 @@
+namespace occhatassets
+
+priv fn parse(raw: str) -> std.json.Value { std.json.decode<std.json.Value>(raw) ?? .Null }
+priv fn field(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
+priv fn text(v: std.json.Value, key: str) -> str { field(v, key).as_str() ?? "" }
+priv fn nullable(s: str) -> std.json.Value { if s.is_empty() { .Null } else { .Str(s.clone()) } }
+
+priv fn rejected(status: u16, message: str) -> occaller.Outcome {
+    .Error(occaller.Failure { status, message: message.clone() })
+}
+
+priv fn request_open(call: occaller.Call, available: bool, emit: str -> u64) -> occaller.Outcome needs { std.os.Libc } {
+    if !available { return rejected(503, "The file viewer is not available on this server") }
+    let path = text(call.input, "path").trim()
+    if path.is_empty() { return rejected(400, "path is required for file.open") }
+    let directory = text(call.input, "directory").trim()
+    if directory.is_empty() { directory = call.directory.trim() }
+    let given = ocdirlock.rooted(path)
+    if !given && directory.is_empty() {
+        return rejected(400, "path must be absolute when no session directory is known")
+    }
+    if !given && !ocdirlock.rooted(directory) { return rejected(400, "Invalid directory") }
+    let full = ocdirlock.joined(directory, path)
+    if full.is_empty() { return rejected(400, "Invalid path") }
+    if path.ends_with("/") && !full.ends_with("/") && given { full.push("/") }
+    let info = ocfiles.stat(ocdirlock.top(full), full) catch {
+        ocfiles.Error.Missing => return rejected(404, "File not found: $full"),
+        ocfiles.Error.NotFile => return rejected(400, "Not a file: $full"),
+        ocfiles.Error.Permission => return rejected(500, "Cannot read $full: EACCES: permission denied, stat '$full'"),
+        ocfiles.Error.LinkLoop => return rejected(500, "Cannot read $full: ELOOP: too many symbolic links encountered, stat '$full'"),
+        ocfiles.Error.NotDirectory => return rejected(500, "Cannot read $full: ENOTDIR: not a directory, stat '$full'"),
+        ocfiles.Error.NameTooLong => return rejected(500, "Cannot read $full: ENAMETOOLONG: name too long, stat '$full'"),
+        ocfiles.Error.InvalidPath | ocfiles.Error.OutsideRoot | ocfiles.Error.TooLarge | ocfiles.Error.Io =>
+            return rejected(500, "Cannot read $full: stat failed"),
+    }
+    if full.ends_with("/") { return rejected(500, "Cannot read $full: ENOTDIR: not a directory, stat '$full'") }
+    let props = std.json.object()
+    props.push("path", .Str(full.clone()))
+    props.push("directory", nullable(directory))
+    props.push("sessionId", nullable(call.session.trim()))
+    let event = std.json.object()
+    event.push("type", .Str("openchamber:file-open-request"))
+    event.push("properties", props.finish())
+    if emit(event.finish().encode()) == 0 {
+        return rejected(503, "No OpenChamber window is connected to show the file")
+    }
+    let data = std.json.object()
+    data.push("path", .Str(full))
+    data.push("size", parse("${info.size}"))
+    data.push("opened", .Bool(true))
+    .Success(data.finish())
+}
+
+// Only called after normal caller admission, peer policy and invocation checks.
+pub fn control(call: occaller.Call, available: bool, emit: str -> u64) -> Option<occaller.Reply> needs { std.os.Libc } {
+    if call.action != "file.open" { return .None }
+    .Some(occaller.finish(call, request_open(call, available, emit)))
+}
+
+pub struct Directory { pub path: str = "", pub error: str = "" }
+pub struct Lookup {
+    pub target: str,
+    pub directory_header: str,
+    pub accept: str = "application/json",
+    pub timeout_ms: u64 = 10000,
+}
+
+priv fn component(s: str) -> str {
+    let hex = "0123456789ABCDEF"
+    let out = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) ||
+            b == 33 || (b >= 39 && b <= 42) || b == 45 || b == 46 || b == 95 || b == 126 {
+            out.push_byte(b)
+        } else {
+            out.push_byte(37)
+            out.push_byte(hex.byte(b.to_u64() / 16))
+            out.push_byte(hex.byte(b.to_u64() % 16))
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn problem(status: u16, msg: str) -> occaller.Reply {
+    let obj = std.json.object()
+    obj.push("error", .Str(msg.clone()))
+    occaller.Reply { status, body: obj.finish().encode() }
+}
+
+// session is the decoded route parameter. The host supplies authenticated GET.
+pub fn post(session: str, body: str, validate: str -> Directory, fetch: Lookup -> occaller.Reply,
+    mut grants: Grants, now_ms: u64) -> occaller.Reply needs { std.os.Libc, std.sys.Random } {
+    if body.len() > 262144 { return problem(413, "request entity too large") }
+    let req = std.json.decode<std.json.Value>(body) ?? return problem(400, "Invalid JSON")
+    let id = text(req, "messageId").trim()
+    let call = text(req, "callId").trim()
+    let values = field(req, "sources")
+    let requested: Set<str> = Set.new()
+    if values.is_array() {
+        for i in 0..values.len() {
+            let source = ((values.at(i) ?? .Null).as_str() ?? "").trim()
+            if !source.is_empty() { let _ = requested.insert(move source) }
+        }
+    }
+    let sid = session.trim()
+    if sid.is_empty() || id.is_empty() || requested.len() == 0 {
+        return problem(400, "sessionId, messageId, and sources are required")
+    }
+    let dir = validate(text(req, "directory").trim())
+    if !dir.error.is_empty() { return problem(400, dir.error) }
+    if !ocdirlock.accepted(dir.path) { return problem(400, "Invalid directory") }
+    if sid == "." || sid == ".." || id == "." || id == ".." { return problem(404, "Assistant message not found") }
+    let header = component(dir.path)
+    let query = header.replace("%20", "+").replace("!", "%21").replace("'", "%27").replace("(", "%28").replace(")", "%29").replace("~", "%7E")
+    let response = fetch(Lookup {
+        target: "/api/session/${component(sid)}/message/${component(id)}?directory=$query",
+        directory_header: header,
+    })
+    if response.status == 404 { return problem(404, "Assistant message not found") }
+    if response.status < 200 || response.status >= 300 { return problem(503, "Failed to prepare session images") }
+    let message = parse(response.body)
+    if message.get_view("data").is_some() && message.get_view("cursor").is_none() { message = field(message, "data") }
+    if text(message, "id") != id { return problem(404, "Assistant message not found") }
+    let refs = references(message, call)
+    if !refs.valid { return problem(404, "Assistant message not found") }
+    if !call.is_empty() && !refs.pages.contains(call) { return problem(404, "Page not found") }
+    let rows = prepare(refs, call, requested, ocdirlock.normalized(dir.path), mut grants, now_ms)
+    occaller.Reply { status: 200, body: "{\"results\":${std.json.encode(rows)}}" }
+}

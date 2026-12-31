@@ -1,0 +1,238 @@
+namespace core
+
+priv struct MwMove {
+    from: str,
+    to: str,
+}
+
+// JSON.stringify escapes each string one way, so escaped texts compare like the strings themselves.
+priv fn mw_escaped(c: Call, value: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = c.text(folder_json(c, value)?)?
+    text[1..text.len() - 1].clone()
+}
+
+priv fn mw_moves(c: Call, list: u64) -> Vec<MwMove> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let moves = Vec.new<MwMove>()
+    for row in folder_rows(c, list)? {
+        moves.push(MwMove { from: mw_escaped(c, core.napi.js_at(c.env, row, 0)?)?, to: mw_escaped(c, core.napi.js_at(c.env, row, 1)?)? })
+    }
+    moves
+}
+
+// The most specific folder wins.
+priv fn mw_moved(raw: str, moves: [MwMove]) -> Option<str> {
+    let found = false
+    let size: u64 = 0
+    let to = ""
+    for i in 0..moves.len() {
+        let from = moves[i].from.len()
+        if found && from <= size { continue }
+        if !raw.starts_with(moves[i].from) || (raw.len() > from && raw.byte(from) != '/') { continue }
+        found = true
+        size = from
+        to = moves[i].to.clone()
+    }
+    if !found { return .None }
+    .Some("$to${raw[size..raw.len()]}")
+}
+
+@derive(Copy)
+priv struct MwUri {
+    local: u64,
+    suffix: u64,
+    escaped: bool,
+}
+
+priv fn mw_uri(c: Call, uri: u64) -> MwUri needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rest = c.method(uri, "slice", [c.number(7.0)?])?
+    let cut = c.method(rest, "search", [wf_pattern(c, "[?#]")?])?
+    let raw = rest
+    let suffix = c.string("")?
+    if core.napi.js_f64(c.env, cut)? >= 0.0 {
+        raw = c.method(rest, "slice", [c.number(0.0)?, cut])?
+        suffix = c.method(rest, "slice", [cut])?
+    }
+    let decoded = mw_decoded(c, raw)?
+    MwUri { local: decoded ?? raw, suffix, escaped: decoded.is_some() }
+}
+
+priv fn mw_unescaped(c: Call, raw: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(core.napi.js_global(c.env, "JSON")?, "parse", [c.string("\"$raw\"")?])?
+}
+
+priv fn mw_moved_uri(c: Call, raw: str, moves: [MwMove]) -> Option<str> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let uri = mw_uri(c, mw_unescaped(c, raw)?)?
+    let local = mw_escaped(c, uri.local)?
+    let moved = mw_moved(local, moves) ?? return .None
+    if moved == local { return .None }
+    let target = mw_unescaped(c, moved)?
+    if uri.escaped {
+        let encode = core.napi.js_global(c.env, "encodeURIComponent")?
+        target = mw_replace(c, c.call(encode, c.undefined(), [target])?, "%2F", "/")?
+    }
+    .Some(mw_escaped(c, c.method(c.string("file://")?, "concat", [target, uri.suffix])?)?)
+}
+
+priv fn mw_string_end(text: str, start: u64) -> u64 {
+    let i = start
+    while text.byte(i) != '"' {
+        if text.byte(i) == '\\' { i += 1 }
+        i += 1
+    }
+    i
+}
+
+// Args: JSON text of a history and [from, to] folders. Copies everything except moved string values
+// verbatim, so numbers, key order and unusual characters survive.
+pub fn mw_rewrite_paths(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = c.text(c.arg(0))?
+    let moves = mw_moves(c, c.arg(1))?
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let copied: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) != '"' {
+            i += 1
+            continue
+        }
+        let start = i + 1
+        let end = mw_string_end(text, start)
+        i = end + 1
+        if i < text.len() && text.byte(i) == ':' { continue }
+        let raw = text[start..end]
+        let moved = if raw.starts_with("file://") { mw_moved_uri(c, raw, moves)? } else { mw_moved(raw, moves) }
+        if moved is .Some(value) {
+            out.push_str(text[copied..start])
+            out.push_str(value)
+            copied = end
+        }
+    }
+    if copied == 0 { return c.arg(0) }
+    out.push_str(text[copied..text.len()])
+    c.string(std.text.from_utf8_slice(out.view_of()) catch { std.Malformed { .. } => text })?
+}
+
+// Tells which attachments point outside the moved folders. Their bytes stay in the history instead.
+pub fn mw_outside_sources(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let roots = Vec.new<MwMove>()
+    for root in folder_rows(c, c.arg(1))? { roots.push(MwMove { from: mw_escaped(c, root)?, to: "" }) }
+    let rows = Vec.new<u64>()
+    for file in folder_rows(c, c.arg(0))? {
+        let source = event_field(c, file, "source")?
+        let uri = event_field(c, source, "uri")?
+        let outside = false
+        if mw_is(c, source, "type", "uri")? && delta_string(c, uri)? && c.text(uri)?.starts_with("file://") {
+            outside = mw_moved(mw_escaped(c, mw_uri(c, uri)?.local)?, roots).is_none()
+        }
+        rows.push(c.boolean(outside))
+    }
+    core.napi.js_list(c.env, rows)?
+}
+
+// The hub remembers where a session went only if it asked another machine for it.
+pub fn mw_journal_finish(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let jobs = c.get(c.arg(0), "jobs")?
+    let job = c.get(jobs, c.text(c.arg(1))?)?
+    if core_record(c, job)? && core_record(c, c.arg(2))? && !missing_value(c, c.get(job, "source")?)? {
+        c.set(c.get(c.arg(0), "hubRedirects")?, c.text(c.get(job, "sessionId")?)?, c.arg(2))?
+    }
+    service_remove(c, jobs, c.arg(1))?
+    c.undefined()
+}
+
+pub fn mw_journal_locked(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ids = Vec.new<u64>()
+    for key in folder_keys(c, c.arg(0))? {
+        let row = c.get(c.arg(0), c.text(key)?)?
+        if !mw_is(c, row, "phase", "released")? && !mw_is(c, row, "phase", "deleted")? { ids.push(c.get(row, "sessionId")?) }
+    }
+    core.napi.js_list(c.env, ids)?
+}
+
+// Args: participants, resolved checkout, own operation and the platform's path resolver.
+pub fn mw_journal_checkout(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in folder_keys(c, c.arg(0))? {
+        if core.napi.js_same(c.env, key, c.arg(2))? { continue }
+        let row = c.get(c.arg(0), c.text(key)?)?
+        let held = event_field(c, c.get(row, "checkoutRollback")?, "directory")?
+        if missing_value(c, held)? { held = c.get(row, "directory")? }
+        if missing_value(c, held)? { continue }
+        if core.napi.js_same(c.env, c.call(c.arg(3), c.undefined(), [held])?, c.arg(1))? { return c.boolean(true) }
+    }
+    c.boolean(false)
+}
+
+// Args: path and method. Without a method only the raw OpenCode prompt routes count as writes.
+pub fn mw_write_id(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let known = !missing_value(c, c.arg(1))?
+    if known {
+        for method in ["GET", "HEAD", "OPTIONS"] {
+            if core.napi.js_is(c.env, c.arg(1), method)? { return c.null() }
+        }
+    }
+    if c.text(c.arg(0))?.ends_with("/view") { return c.null() }
+    let route = if known {
+        wf_pattern(c, r"^/api/(?:experimental/)?(?:openchamber/sessions|session|message-queue/sessions|auto-review/sessions|goals/objective)/([^/]+)(?:/|$)", "i")?
+    } else {
+        wf_pattern(c, r"^/api/(?:experimental/)?session/([^/]+)/(?:prompt|synthetic|command|compact|skill|move|shell)/?$")?
+    }
+    let found = c.method(route, "exec", [c.arg(0)])?
+    if missing_value(c, found)? { return c.null() }
+    mw_decoded(c, core.napi.js_at(c.env, found, 1)?)? ?? c.null()
+}
+
+priv fn mw_step(action: str, phase: str, same: bool, held: bool) -> str {
+    let fresh = phase.is_empty()
+    if action == "prepare" {
+        if phase == "checkout-ready" && same { return "done" }
+        if fresh && !held { return "start" }
+        return if phase == "preparing" && same { "run" } else { "conflict" }
+    }
+    if action == "capture" {
+        if phase == "source" { return "run" }
+        return if fresh && !held { "start" } else { "conflict" }
+    }
+    if action == "stage" {
+        if phase == "prepared" { return "confirm" }
+        if phase == "checkout-ready" { return "start" }
+        return if phase == "importing" && same { "run" } else { "conflict" }
+    }
+    if action == "validate" { return if phase == "source" { "run" } else { "conflict" } }
+    if action == "release-source" { return if fresh || phase == "source" || phase == "released" { "run" } else { "conflict" } }
+    if action == "discard-target" {
+        if phase == "discarded" { return "done" }
+        if phase == "source" || phase == "deleting" || phase == "deleted" || phase == "released" { return "conflict" }
+        return if fresh || phase == "preparing" || phase == "checkout-ready" { "run" } else { "inspect" }
+    }
+    if action == "delete-source" {
+        if phase == "deleted" { return "done" }
+        return if phase == "source" || phase == "deleting" { "run" } else { "conflict" }
+    }
+    if phase == "released" { return "done" }
+    if phase == "prepared" { "run" } else { "conflict" }
+}
+
+// Args: action, journal phase or null, whether the payload digest matches and whether another move holds the session.
+pub fn mw_move_step(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let phase = if delta_string(c, c.arg(1))? { c.text(c.arg(1))? } else { "" }
+    c.string(mw_step(c.text(c.arg(0))?, phase, core.napi.js_is_true(c.env, c.arg(2))?, core.napi.js_is_true(c.env, c.arg(3))?))?
+}
+
+pub fn mw_checkout_refusal(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.arg(0)
+    if !event_text(c, c.arg(1))? || !core_has(c, row, "holder")? { return c.null() }
+    let branch = c.text(c.arg(1))?
+    let holder = c.get(row, "holder")?
+    let there = sr_text(c, holder, "directory")?
+    if sr_on(c, holder, "dirty")? && !sr_on(c, holder, "headMatchesCommit")? {
+        return mw_refuse(c, "checkout_dirty", "$branch is checked out at $there with changes of its own; commit or stash them there first")?
+    }
+    if sr_on(c, holder, "diverged")? {
+        return mw_refuse(c, "branch_diverged", "$branch at $there went another way than this commit; it is left as it is")?
+    }
+    if sr_on(c, row, "branchDiverged")? {
+        return mw_refuse(c, "branch_diverged", "$branch there went another way than this commit; it is left as it is")?
+    }
+    if sr_on(c, row, "branchClash")? { return mw_refuse(c, "branch_name_conflict", "$branch conflicts with another branch name there")? }
+    c.null()
+}

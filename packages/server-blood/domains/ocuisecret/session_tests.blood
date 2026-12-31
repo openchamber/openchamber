@@ -1,0 +1,18 @@
+namespace ocuisecret
+
+test "two sign-ins in the same second expire together but sign out separately" {
+    provide { Native, std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("ui-session")?
+        defer temp.close_quiet()
+        let first = issueSession(temp.path(), "fixture", 100, 60, "")?
+        let second = issueSession(temp.path(), "fixture", 100, 60, first.generation)?
+        assert first.token != second.token
+        revokeSession(temp.path(), first.token, first.exp, 101)?
+        revokeSession(temp.path(), first.token, first.exp, 102)?
+        let revoked: Option<Session> = try verifySession(temp.path(), "fixture", first.token, 103)
+        assert revoked.is_none()
+        assert verifySession(temp.path(), "fixture", second.token, 159)?.exp == 160
+        let expired: Option<Session> = try verifySession(temp.path(), "fixture", second.token, 160)
+        assert expired.is_none()
+    }
+}

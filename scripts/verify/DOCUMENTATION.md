@@ -12,6 +12,27 @@ Sections: *Ownership*, *Running it*, *The feature map*, *Steps*, *Invariants*, *
 - `stand.mjs` starts and resets the isolated instance, `browser.mjs` drives Chrome, `steps.mjs` runs steps, `changed.mjs` picks the scenarios a change touches, `run.mjs` is the command.
 - `processes.mjs` owns process identities and recovery records under this checkout's `tmp/verify/owners`. `process-guardian.mjs` waits for the runner's pipe to close and reaps that run if its owner died without cleanup.
 
+### Blood checks
+
+`OPENCHAMBER_RUNTIME=blood bun run verify -- --list` checks the map against Blood server sources and the shared UI. Missing sources, unknown actions, unknown selectors and writes outside the profile fail preparation.
+
+With Blood selected or the web workspace absent, PR checks build one Linux x64 direct package from the checked-out revision. Each browser shard verifies and runs that package. Hosted builders need `OPENCHAMBER_LINUX_X64_KIT_URL` and `OPENCHAMBER_LINUX_X64_KIT_SHA256` set to the HTTPS kit and its digest. Shared tests run before the native test kit is installed.
+
+`--changed` matches Blood router registrations against recorded paths by parameter position. A file under `server` or `domains` without a matching route runs the full net: Blood shares helpers across files without JS imports. Use `OPENCHAMBER_RUNTIME=blood` to refresh `requests.json` from Blood runs in a mixed checkout.
+
+On Linux, point the normal command at an unpacked direct package with its own UI and OpenCode. It tests that package's UI, so rebuild it after a UI change. The checkout needs no web workspace. Use a private installation under your home directory. Blood checks ownership of the entire path and refuses `/tmp` for this launch.
+
+```sh
+OPENCHAMBER_HMR_BLOOD="$HOME/.cache/openchamber/verify-package" \
+  bun run verify -- composer.send.enter openchamber.themes.mode
+```
+
+The runner starts `bin/openchamber-server` in a loopback-only network namespace. The Linux runner needs passwordless `sudo` to preserve the ownership of system directories in that namespace. The stand runs as the calling user. Set `OPENCHAMBER_VERIFY_RG` to an installed ripgrep executable for an offline run. The server reads an isolated config in `~/.cache/openchamber/verify-stands/oc-verify-*`. Cleanup removes the stand after stopping its processes.
+
+Add `--service` to build the checkout's service in the stand and run it under Electron as Node. The desktop client connects over the private control socket and registers a window before Blood starts. Chrome signs in separately. The service reads the generated password from the stand's desktop settings. The bearer and signed-in UI cookie stay in memory.
+
+`bun run verify -- --blood-http /absolute/path/to/package` validates the same map and runs `integration/dev-launch/check.sh --server-only` with the unpacked Linux package in bubblewrap. It checks port refusal, health, the packaged page, login, authenticated events across restart and process cleanup with a synthetic OpenCode fixture. This command accepts no scenario selection and reports no browser results.
+
 The stand reuses `scripts/perf`: `cdp.mjs` for Chrome, `fixture-provider.mjs` for the model, `fixture-conversations.mjs` for the scratch project and the scripted agent turns.
 
 The API and its children get a stand-local `GH_CONFIG_DIR` so GitHub CLI and OpenChamber resolve the same empty login directory on every platform. The launcher allowlists the child environment and disables Bun's automatic dotenv loading so host token variables do not reach either. Temporary files from processes that use the stand environment live under the stand root, which is removed after the processes stop. Chrome's profile has its own cleanup.
@@ -305,9 +326,9 @@ Chrome's offline emulation also cuts Vite's socket, and Vite reloads the page on
 
 A scenario is read the same way by every agent and every run: the steps are data, the runner gives each one meaning. The names in `vocabulary.json` are also the words people and agents use for the UI, so "the Mark done check on a sidebar row" is `sidebar.rowMarkDone` everywhere. When the markup changes, one selector changes and every scenario using it follows; a scenario changes only when the behavior does.
 
-### Why other clients act through the CLI
+### How other clients reach the app
 
-Sessions created and prompts sent through `openchamber session` reach the app the way a second window, the phone or an agent's tool do, so the same step seeds a scenario and tests live sync. Only what the user does in this window goes through the page.
+The web workspace uses `openchamber session`. The direct package uses a signed-in HTTP client to create sessions, select models and send prompts. Its browser server does not grant CLI session ownership. Reset archives and deletes only sessions in the stand's own directories through the browser API. Only what the user does in this window goes through the page.
 
 ### Why waits are on conditions
 

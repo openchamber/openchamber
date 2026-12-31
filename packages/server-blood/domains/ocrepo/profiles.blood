@@ -1,0 +1,191 @@
+namespace ocrepo
+
+priv fn field(value: std.json.Value, key: str) -> std.json.Value { value.get(key) ?? .Null }
+priv fn text(value: std.json.Value, key: str) -> str { field(value, key).as_str() ?? "" }
+
+priv fn fits(value: str, limit: u64) -> bool {
+    let units: u64 = 0
+    for ch in value.chars() {
+        units += if ch > 65535 { 2 } else { 1 }
+        if units > limit { return false }
+    }
+    true
+}
+
+priv fn provider(value: str) -> bool {
+    if value.is_empty() || value.len() > 32 { return false }
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b >= 97 && b <= 122 { continue }
+        if i == 0 || !(b == 45 || b >= 48 && b <= 57) { return false }
+    }
+    true
+}
+
+priv fn account(value: std.json.Value) -> std.json.Value fails { Failure } {
+    if value.is_null() { return .Null }
+    let p = text(value, "provider")
+    let instance = text(value, "instance")
+    let id = text(value, "accountId")
+    if value.len() != 3 || !provider(p) || ocknowledge.clean(instance).is_empty() || ocknowledge.clean(id).is_empty() || !fits(instance, 512) || !fits(id, 512) { fail Failure {} }
+    let out = std.json.object()
+    out.push("provider", .Str(p.clone()))
+    out.push("instance", .Str(ocknowledge.clean(instance)))
+    out.push("accountId", .Str(if p.starts_with("ext-") && provider(p[4..p.len()]) { id.clone() } else { ocknowledge.clean(id) }))
+    out.finish()
+}
+
+priv fn keys_of(value: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if value is .Object { keys, .. } {
+        for i in 0..keys.len() { out.push(keys.get(i).clone()) }
+    }
+    out
+}
+
+priv fn project(value: std.json.Value, strict: bool, create: bool) -> std.json.Value fails { Failure } {
+    let out = std.json.object()
+    let allowed: Vec<str> = ["id", "name", "userName", "userEmail", "account", "transport", "sshCredentialId", "signCommits", "signingKey", "color", "icon"]
+    if strict {
+        for key in keys_of(value) {
+            if !allowed.contains(key) { fail Failure {} }
+        }
+    }
+    for key in ["id", "name", "userName", "userEmail"] {
+        let v = text(value, key)
+        let clean = ocknowledge.clean(v)
+        let valid = !clean.is_empty() && fits(v, if key == "id" { 200 } else { 512 })
+        if strict && !valid { fail Failure {} }
+        out.push(key, .Str(if strict { clean } else if key == "name" && !valid { text(value, "userName") } else { v.clone() }))
+    }
+    let owner = account(field(value, "account")) ?? {
+        if strict { fail Failure {} }
+        std.json.Value.Null
+    }
+    let keys = keys_of(value)
+    let transport = if !keys.contains("transport") { "system" } else { text(value, "transport") }
+    let raw = field(value, "sshCredentialId")
+    if strict && !raw.is_null() && raw.as_str().is_none() { fail Failure {} }
+    let ssh = raw.as_str() ?? ""
+    let valid = match transport {
+        "ssh" => !ocknowledge.clean(ssh).is_empty() && (strict || fits(ssh, 512))
+        "account" => !owner.is_null()
+        "anonymous" => true
+        "system" => true
+        _ => false
+    }
+    if strict && (!valid || transport != "ssh" && !ocknowledge.clean(ssh).is_empty()) { fail Failure {} }
+    out.push("account", owner)
+    out.push("transport", .Str(if valid { transport.clone() } else { "system" }))
+    if valid && transport == "ssh" { out.push("sshCredentialId", .Str(if strict { ocknowledge.clean(ssh) } else { ssh.clone() })) }
+    if keys.contains("signCommits") {
+        let sign = field(value, "signCommits")
+        if sign.as_bool().is_some() { out.push("signCommits", sign) } else if strict { fail Failure {} }
+    }
+    for key in ["signingKey", "color", "icon"] {
+        let v = field(value, key)
+        if !v.is_null() && (v.as_str().is_none() || !fits(text(value, key), 512)) {
+            if strict { fail Failure {} }
+            continue
+        }
+        if create && key != "signingKey" && ocknowledge.clean(text(value, key)).is_empty() {
+            out.push(key, .Str(if key == "color" { "keyword" } else { "branch" }))
+        } else if keys.contains(key) {
+            out.push(key, if strict && !v.is_null() { .Str(ocknowledge.clean(text(value, key))) } else { v.clone() })
+        }
+    }
+    out.finish()
+}
+
+priv fn parse(data: str) -> Vec<std.json.Value> fails { Failure } {
+    let doc: std.json.Value = std.json.decode(data) ?? { fail Failure {} }
+    let values = field(doc, "profiles")
+    if doc.len() != 1 || !values.is_array() || values.len() > 256 { fail Failure {} }
+    let result: Vec<std.json.Value> = []
+    let ids: Vec<str> = []
+    for i in 0..values.len() {
+        let item = values.at(i) ?? { fail Failure {} }
+        let id = text(item, "id")
+        if id.is_empty() || ids.contains(id) || text(item, "userName").is_empty() || text(item, "userEmail").is_empty() { fail Failure {} }
+        ids.push(id)
+        result.push(item)
+    }
+    result
+}
+
+priv fn save(r: std.ffi.MutPtr<u8>, values: Vec<std.json.Value>) needs { Native, std.mem.Arena } fails { Failure } {
+    if Native.save(r, c("{\"profiles\":${std.json.encode(values)}}\n")?) == 0 { fail Failure {} }
+}
+
+priv fn load(context: Context, r: std.ffi.MutPtr<u8>) -> Vec<std.json.Value> needs { Native, std.mem.Arena } fails { Failure } {
+    let state = Native.load(r, c(context.data_dir)?)
+    if state == 0 { fail Failure {} }
+    if state == 1 {
+        if context.legacy_dir.is_empty() || context.legacy_dir == context.data_dir { return [] }
+        let old = handle()?
+        defer Native.free(old)
+        let previous = Native.load(old, c(context.legacy_dir)?)
+        if previous == 0 { fail Failure {} }
+        if previous == 1 { return [] }
+        let values = parse(read(old, 7)?)?
+        save(r, values)?
+        return values
+    }
+    let values = parse(read(r, 7)?)?
+    if state == 3 { save(r, values)? }
+    values
+}
+
+priv fn merge(previous: std.json.Value, changes: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    let keys = keys_of(changes)
+    for key in keys_of(previous) {
+        if !keys.contains(key) { out.push(key, field(previous, key)) }
+    }
+    for key in keys_of(changes) { out.push(key, field(changes, key)) }
+    out.finish()
+}
+
+priv fn profiles(context: Context, r: std.ffi.MutPtr<u8>, op: Operation) -> Reply needs { Native, std.mem.Arena } fails { Failure } {
+    let values = load(context, r)?
+    let next: Vec<std.json.Value> = []
+    let answer = ""
+    match op {
+        .List => {
+            for value in values { next.push(project(value, false, false)?) }
+            return ok(std.json.encode(next))
+        }
+        .Create(body) => {
+            let input: std.json.Value = std.json.decode(body) ?? { fail Failure {} }
+            let item = project(input, true, true)?
+            if values.len() >= 256 { fail Failure {} }
+            for value in values {
+                if text(value, "id") == text(item, "id") { fail Failure {} }
+            }
+            answer = project(item, false, false)?.encode()
+            next = values.clone()
+            next.push(item)
+        }
+        .Update(id, body) => {
+            let input: std.json.Value = std.json.decode(body) ?? { fail Failure {} }
+            if text(input, "id") != id { fail Failure {} }
+            let changes = project(input, true, false)?
+            for value in values {
+                if text(value, "id") == id {
+                    let updated = merge(value, changes)
+                    answer = project(updated, false, false)?.encode()
+                    next.push(updated)
+                } else { next.push(value.clone()) }
+            }
+        }
+        .Delete(id) => {
+            for value in values {
+                if text(value, "id") == id { answer = "{\"success\":true}" } else { next.push(value.clone()) }
+            }
+        }
+        _ => { fail Failure {} }
+    }
+    if answer.is_empty() { fail Failure {} }
+    save(r, next)?
+    ok(answer)
+}

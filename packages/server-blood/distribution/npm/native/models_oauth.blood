@@ -1,0 +1,49 @@
+namespace core
+
+priv fn md_plain_url(c: Call, address: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    md_yes(c, address)? && !md_yes(c, c.get(address, "username")?)? && !md_yes(c, c.get(address, "password")?)? && !md_yes(c, c.get(address, "hash")?)?
+}
+priv fn md_param(c: Call, params: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.method(params, "get", [c.string(key)?])? }
+pub fn md_oauth_begin(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = c.arg(2)
+    if !core.napi.js_is(c.env, c.get(data, "mode")?, "auto")? { return c.boolean(false) }
+    let attempts = c.arg(0)
+    let now = md_now(c)?
+    for row in md_iter(c, attempts)? {
+        let value = core.napi.js_at(c.env, row, 1)?
+        if core.napi.js_f64(c.env, c.get(value, "expires")?)? <= now { let _ = c.method(attempts, "delete", [core.napi.js_at(c.env, row, 0)?])? }
+    }
+    let expires = core.napi.js_f64(c.env, c.get(c.get(data, "time")?, "expires")?)?
+    if expires <= now || core.napi.js_f64(c.env, c.get(attempts, "size")?)? >= 256.0 { return c.boolean(false) }
+    let url = md_global(c, "URL")?
+    let auth = c.method(url, "parse", [c.get(data, "url")?])?
+    if !md_yes(c, auth)? { return c.boolean(false) }
+    let params = c.get(auth, "searchParams")?
+    let target = c.method(url, "parse", [md_param(c, params, "redirect_uri")?])?
+    if !md_plain_url(c, target)? || !core.napi.js_is(c.env, c.get(target, "protocol")?, "http:")? || !md_yes(c, c.get(target, "port")?)? { return c.boolean(false) }
+    let host = c.text(c.get(target, "hostname")?)?
+    if host != "localhost" && host != "127.0.0.1" && host != "[::1]" { return c.boolean(false) }
+    let attempt = c.object()?
+    c.set(attempt, "target", target)?
+    c.set(attempt, "state", md_param(c, params, "state")?)?
+    c.set(attempt, "expires", c.number(std.num.min(expires, now + 600000.0))?)?
+    let _ = c.method(attempts, "set", [c.arg(1), attempt])?
+    c.boolean(true)
+}
+pub fn md_oauth_consume(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let attempt = c.arg(2)
+    let address = c.arg(3)
+    let target = c.get(attempt, "target")?
+    if !md_plain_url(c, address)? { return c.number(400.0)? }
+    for key in ["origin", "pathname"] {
+        if !md_eq(c, c.get(address, key)?, c.get(target, key)?)? { return c.number(400.0)? }
+    }
+    let params = c.get(address, "searchParams")?
+    if core.napi.js_len(c.env, c.method(params, "getAll", [c.string("code")?])?)? != 1 || !md_yes(c, md_param(c, params, "code")?)? { return c.number(400.0)? }
+    if core.napi.js_len(c.env, c.method(params, "getAll", [c.string("state")?])?)? > 1 || !md_eq(c, md_param(c, params, "state")?, c.get(attempt, "state")?)? { return c.number(400.0)? }
+    for pair in md_iter(c, c.get(target, "searchParams")?)? {
+        if !md_eq(c, c.method(params, "get", [core.napi.js_at(c.env, pair, 0)?])?, core.napi.js_at(c.env, pair, 1)?)? { return c.number(400.0)? }
+    }
+    if !md_yes(c, c.method(c.arg(0), "delete", [c.arg(1)])?)? || core.napi.js_f64(c.env, c.get(attempt, "expires")?)? <= md_now(c)? { return c.number(410.0)? }
+    c.number(204.0)?
+}

@@ -15,7 +15,7 @@ import { getRuntimeBearerTokenSync } from '@/lib/runtime-auth';
 import { captureRuntimeInstance, getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 
 export { logMobileConnectEvent } from './mobileConnectionRequests';
-import { MOBILE_CONNECT_TIMEOUT_MS, RELAY_CONNECT_TIMEOUT_MS, logMobileConnectEvent as logConnect, normalizeConnectionUrl, raceWithTimeout, readHealthServerId, requestWithTimeout } from './mobileConnectionRequests';
+import { MOBILE_CONNECT_TIMEOUT_MS, RELAY_CONNECT_TIMEOUT_MS, askDirectHealth, logMobileConnectEvent as logConnect, normalizeConnectionUrl, raceWithTimeout, requestWithTimeout } from './mobileConnectionRequests';
 import { accountMachineCandidates } from './mobileAccountMachines';
 import { readLastTransports, writeLastTransport } from './mobileLastTransport';
 import { redeemClientToken, type ClientTokenRedeemBody } from './mobileClientTokenRedeem';
@@ -248,14 +248,11 @@ type RelayProbeOutcome = 'ok' | 'needs-login' | 'auth-failed' | 'unreachable' | 
 
 type HeldRelayTunnel = { client: ReturnType<typeof createRelayTunnelClient>; owned: boolean };
 
-const releaseHeldRelayTunnel = (tunnel: HeldRelayTunnel | undefined): void => {
+export const releaseHeldRelayTunnel = (tunnel: HeldRelayTunnel | undefined): void => {
   if (tunnel?.owned) tunnel.client.close();
 };
 
-type RelayProbeResult = {
-  outcome: RelayProbeOutcome;
-  tunnel?: HeldRelayTunnel;
-};
+type RelayProbeResult = { outcome: RelayProbeOutcome; sessionStatus?: number; tunnel?: HeldRelayTunnel };
 
 const relaySessionOutcome = async (session: Response, token: string | undefined): Promise<RelayProbeOutcome> => {
   if (session.status === 401) return token ? 'auth-failed' : 'needs-login';
@@ -268,7 +265,7 @@ const relaySessionOutcome = async (session: Response, token: string | undefined)
   return 'ok';
 };
 
-const probeRelaySession = async (
+export const probeRelaySession = async (
   relay: MobileRelayConfig,
   token?: string,
   grant?: string,
@@ -282,7 +279,7 @@ const probeRelaySession = async (
     logConnect('relay:session', { shared: true, ok: session?.ok === true, status: session?.status ?? null, hasToken: Boolean(token), error: failure });
     if (session) {
       const outcome = await relaySessionOutcome(session, token);
-      return outcome === 'ok' && options?.keepTunnel ? { outcome, tunnel: { client: runtimeTunnel, owned: false } } : { outcome };
+      return outcome === 'ok' && options?.keepTunnel ? { outcome, tunnel: { client: runtimeTunnel, owned: false } } : { outcome, sessionStatus: session.status };
     }
   }
   const tunnel = createRelayTunnelClient({
@@ -299,7 +296,7 @@ const probeRelaySession = async (
       : isRelayLimitReached(tunnel.getStatus()) ? 'relay-limit' : 'unreachable';
     if (outcome === 'ok' && options?.keepTunnel) return { outcome, tunnel: { client: tunnel, owned: true } };
     tunnel.close();
-    return { outcome };
+    return session ? { outcome, sessionStatus: session.status } : { outcome };
   } catch (error) {
     tunnel.close();
     throw error;
@@ -619,9 +616,6 @@ type ProbeResult =
 
 const RELAY_RACE_HEADSTART_MS = 1_500;
 
-const directHealth = (url: string, headers: Record<string, string>, redirect?: RequestRedirect, options?: { totalTimeoutMs: number }) =>
-  requestWithTimeout(`${url}/health`, { method: 'GET', credentials: 'omit', cache: 'no-store', headers, redirect }, options);
-
 const probeConnectionCandidates = async (
   candidates: MobileTransportCandidate[],
   token: string | undefined,
@@ -637,15 +631,15 @@ const probeConnectionCandidates = async (
     const directProbes = Array.from(urls, (url) => {
       const headers = mobileHeadersForUrl(url, options.requestHeaders);
       const redirect: RequestRedirect | undefined = expectedServerId || token || Object.keys(headers).length ? 'error' : undefined;
-      const health = directHealth(url, headers, redirect, requestOptions);
+      const health = askDirectHealth(url, headers, redirect === 'error', requestOptions);
       return { url, headers, redirect, health };
     });
     for (const probe of directProbes) {
       const { url, redirect } = probe;
       const health = await probe.health;
-      logConnect('probe:direct:health', { url, ok: health?.ok === true, status: health?.status ?? null, source: health?.source ?? null });
-      if (!health?.ok) continue;
-      const reportedServerId = await readHealthServerId(health);
+      logConnect('probe:direct:health', { url, ok: health.ok, status: health.status });
+      if (!health.ok) continue;
+      const reportedServerId = health.serverId;
       if (expectedServerId && reportedServerId !== expectedServerId) {
         logConnect('probe:server-id-mismatch', { url });
         continue;
@@ -744,14 +738,16 @@ const probeConnectionCandidates = async (
 const switchToTransport = (
   transport: ChosenTransport,
   token: string | null,
-  options?: { runtimeKey?: string; grant?: string; requestHeaders?: MobileRequestHeaders },
+  options?: { runtimeKey?: string; grant?: string; requestHeaders?: MobileRequestHeaders; cookieLogin?: boolean },
 ): void => {
   resumeAutoConnect();
   if (options?.runtimeKey) writeLastTransport(options.runtimeKey, transport.kind);
   if (transport.kind === 'relay') {
     switchToRelayRuntime(transport.relay, token, options?.grant, options?.runtimeKey, transport.tunnel?.client);
   } else {
-    switchRuntimeEndpoint({ apiBaseUrl: transport.url, clientToken: token, runtimeKey: options?.runtimeKey, requestHeaders: mobileHeadersForUrl(transport.url, options?.requestHeaders) });
+    const requestHeaders = mobileHeadersForUrl(transport.url, options?.requestHeaders);
+    const loginAtStake = Boolean(token) || options?.cookieLogin === true || Object.keys(requestHeaders).length > 0;
+    switchRuntimeEndpoint({ apiBaseUrl: transport.url, clientToken: token, runtimeKey: options?.runtimeKey, requestHeaders, serverId: loginAtStake ? transport.serverId : null });
   }
   scheduleCandidateRefresh();
 };
@@ -857,7 +853,7 @@ const adoptIssuedToken = async (
   if (isCapacitorApp() && !await writeSecureToken(tokenKey, issuedToken)) return null;
   const next = await persistMobileConnection({ ...saved, serverId, clientToken: issuedToken });
   switchToTransport(
-    chosen.kind === 'relay' ? { kind: 'relay', relay: chosen.relay, tunnel: { client: chosen.tunnel, owned: chosen.owned } } : { kind: 'direct', url: chosen.url },
+    chosen.kind === 'relay' ? { kind: 'relay', relay: chosen.relay, tunnel: { client: chosen.tunnel, owned: chosen.owned } } : chosen,
     issuedToken,
     { runtimeKey: tokenKey },
   );
@@ -895,8 +891,7 @@ const savedConnectionsAnsweringAs = async (serverId: string): Promise<MobileSave
     for (const candidate of directCandidates(entry)) {
       const url = normalizeConnectionUrl(candidate.url) || candidate.url;
       const headers = mobileHeadersForUrl(url, requestHeaders);
-      const health = await directHealth(url, headers, 'error');
-      if (health?.ok && await readHealthServerId(health) === serverId) return [entry];
+      if ((await askDirectHealth(url, headers, true)).serverId === serverId) return [entry];
     }
     return [];
   }));
@@ -967,10 +962,10 @@ const checkDirectSession = async (input: {
   const redirect = input.expectedServerId || token || Object.keys(proxyHeaders).length ? 'error' : undefined;
   const requestOptions = options?.fast ? { totalTimeoutMs: MOBILE_FAST_PROBE_TIMEOUT_MS } : undefined;
 
-  const health = await directHealth(url, proxyHeaders, redirect, requestOptions);
-  if (options?.warm && health?.status === 401) return 'needs-login';
-  if (!health?.ok) return 'unreachable';
-  if (input.expectedServerId && await readHealthServerId(health) !== input.expectedServerId) return 'identity-mismatch';
+  const health = await askDirectHealth(url, proxyHeaders, redirect === 'error', requestOptions);
+  if (options?.warm && health.status === 401) return 'needs-login';
+  if (!health.ok) return 'unreachable';
+  if (input.expectedServerId && health.serverId !== input.expectedServerId) return 'identity-mismatch';
 
   const headers = token ? { ...proxyHeaders, Authorization: `Bearer ${token}` } : proxyHeaders;
   const { response: session } = await untilAccessReady(options?.fast, async () => ({ response: await requestWithTimeout(`${url}/auth/session`, { method: 'GET', credentials: token ? 'omit' : 'include', headers, redirect }, requestOptions) }));
@@ -1046,10 +1041,9 @@ const establishLiveTransport = async (
     }
     const url = normalizeConnectionUrl(candidate.url) || candidate.url;
     const headers = mobileHeadersForUrl(url, requestHeaders);
-    const health = await directHealth(url, headers, 'error');
-    logConnect('establish:direct:health', { ok: health?.ok === true, status: health?.status ?? null });
-    if (!health?.ok) continue;
-    const serverId = await readHealthServerId(health);
+    const { ok, status, serverId } = await askDirectHealth(url, headers, true);
+    logConnect('establish:direct:health', { ok, status });
+    if (!ok) continue;
     if (expectedServerId && serverId !== expectedServerId) {
       logConnect('establish:server-id-mismatch', { url });
       continue;
@@ -1499,7 +1493,7 @@ export const useMobileConnection = (onConnected: () => void): UseMobileConnectio
           await persistMetadata({ id, label, candidates, pushServerId: chosen.serverId });
           if (!isCurrentOperation()) return;
           setPendingConnection(null);
-          switchToTransport({ kind: 'direct', url: chosen.url }, null, { runtimeKey: tokenKey, requestHeaders });
+          switchToTransport(chosen, null, { runtimeKey: tokenKey, requestHeaders, cookieLogin: true });
           onConnected();
           return;
         }
@@ -1517,7 +1511,7 @@ export const useMobileConnection = (onConnected: () => void): UseMobileConnectio
       if (!isCurrentOperation()) return;
       setPendingConnection(null);
       switchToTransport(
-        chosen.kind === 'relay' ? { kind: 'relay', relay: chosen.relay, tunnel: { client: chosen.tunnel, owned: chosen.owned } } : { kind: 'direct', url: chosen.url },
+        chosen.kind === 'relay' ? { kind: 'relay', relay: chosen.relay, tunnel: { client: chosen.tunnel, owned: chosen.owned } } : chosen,
         issuedToken,
         { runtimeKey: tokenKey, requestHeaders },
       );
@@ -1578,7 +1572,7 @@ export const useMobileConnection = (onConnected: () => void): UseMobileConnectio
       const requestHeaders = input.requestHeaders === undefined ? undefined : await resolveConnectionHeaders(input, candidates, existing ?? undefined) ?? null;
       const next = await persistMetadata({ id: input.id, label, candidates, clientToken, requestHeaders });
       if (existing && isActiveRuntimeConnection(existing) && !isRelayModeActive() && input.requestHeaders !== undefined) {
-        switchToTransport({ kind: 'direct', url: getRuntimeApiBaseUrl() }, getRuntimeBearerTokenSync() || null, {
+        switchToTransport({ kind: 'direct', url: getRuntimeApiBaseUrl(), serverId: pushServerIdOf(existing) ?? undefined }, getRuntimeBearerTokenSync() || null, {
           runtimeKey: getRuntimeKey(), requestHeaders: requestHeaders ?? undefined,
         });
       }

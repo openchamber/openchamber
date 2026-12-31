@@ -1,0 +1,246 @@
+namespace ocwalkthrough
+
+pub struct Reply {
+    pub status: u16
+    pub body: str
+    pub mime: str = "application/json"
+}
+
+priv fn ok(body: str) -> Reply { Reply { status: 200, body: body.clone() } }
+priv fn error(status: u16, message: str, code: str) -> Reply {
+    let tail = if code == "" { "" } else { ",\"code\":${q(code)}" }
+    Reply { status, body: "{\"error\":${q(message)}$tail}" }
+}
+
+priv struct Live { pub id: u64, pub stage: str, pub cancelled: bool = false }
+pub struct Engine {
+    priv dir: str
+    priv serial: u64 = 0
+    priv active: Map<str,Live> = Map.new()
+    priv recent: Map<str,bool> = Map.new()
+    priv refused: Set<str> = Set.new()
+}
+
+pub fn Engine.new(profile: str) -> Engine {
+    Engine { dir: "$profile/walkthroughs" }
+}
+
+// Each ticket belongs to one collection. An actor runs the transitions serially;
+// all provider and Git reads happen between transitions.
+pub struct Ticket {
+    pub id: u64
+    pub directory: str
+    pub operation: str
+    pub source: str
+    pub context: str
+    pub options: str
+    pub model: str
+    pub variant: str
+    pub provider_id: str
+    pub model_id: str
+    priv scope: Scope
+    priv force: bool
+    priv label: str
+}
+
+pub struct Collected {
+    pub changes: Changes = Changes {}
+    pub versions: std.json.Value = .Null
+    pub model: std.json.Value = .Null
+    pub preferences: str = ""
+    pub preference_error: str = ""
+    pub trust_directory: str = ""
+    pub failure: Option<Reply> = .None
+}
+
+pub struct Attempt {
+    pub ticket: Ticket
+    pub system: str
+    pub prompt: str
+    pub response_schema: str
+    pub session_id: str
+    pub model: str
+    pub variant: str
+    pub timeout_ms: u64
+    pub max_output_tokens: u64
+    priv descriptor: std.json.Value
+    priv key: str
+    priv diff: Digest
+}
+
+pub struct Answer {
+    pub text: str = ""
+    pub status: u16 = 200
+    pub code: str = ""
+    pub reason: Option<str> = .None
+    pub message: str = ""
+    pub required_chars: u64 = 0
+    pub available_chars: u64 = 0
+    pub directory: str = ""
+}
+
+pub enum Step {
+    Done(Reply)
+    Collect(Ticket)
+    Join(u64)
+    Cancel(u64,Reply)
+    Ask(Attempt)
+    Assemble(Attempt,str)
+    Discard
+}
+
+priv fn identifier(input: std.json.Value, key: str) -> str {
+    let value = text(input,key)
+    if units(value) > 200 { "" } else { move value }
+}
+
+priv fn operation(method: str, path: str) -> str {
+    if method == "GET" {
+        return match path {
+            "/api/walkthrough" => "load",
+            "/api/walkthrough/progress" => "progress",
+            "/api/walkthrough/pr-diff" => "pr-diff",
+            "/api/walkthrough/pr-file" => "pr-file",
+            _ => "",
+        }
+    }
+    if method == "POST" && path == "/api/walkthrough/generate" { return "generate" }
+    if method == "POST" && path == "/api/walkthrough/cancel" { return "cancel" }
+    ""
+}
+
+pub fn handles(method: str, path: str) -> bool { operation(method,path) != "" }
+
+// GET input is the decoded query object. POST input is the parsed body.
+pub fn Engine.begin(mut e: Engine, auth: Authority, method: str, path: str, input: std.json.Value) -> Step {
+    let op = operation(method,path)
+    if op == "" { return .Done(error(404,"Not found","")) }
+    let direct = op == "pr-diff" || op == "pr-file"
+    let directory = if direct { text(input,"directory") } else { raw(input,"directory") }
+    if directory == "" {
+        let msg = if method == "POST" { "directory is required" } else { "directory parameter is required" }
+        return .Done(error(400,msg,""))
+    }
+    if directory != auth.directory || auth.root == "" { return .Done(error(403,"Forbidden","")) }
+    let v = if method == "GET" { parse(raw(input,"source")) } else { get(input,"source") }
+    let context = ""
+    if !direct {
+        context = match binding(auth,input,v) {
+            .Err(r) => return .Done(r.clone()), .Ok(c) => c.clone(),
+        }
+    }
+    let src = match source(v) {
+        .Ok(s) => s.clone(), .Err(msg) => return .Done(error(400,msg,"")),
+    }
+    let options = "{}"
+    if direct {
+        if !src.scope.starts_with("pr:") { return .Done(error(400,"A pull request source is required","")) }
+        if op == "pr-file" {
+            let file = text(input,"path")
+            if file == "" { return .Done(error(400,"path parameter is required","")) }
+            let previous = text(input,"previousPath")
+            let status = get(input,"status").as_str() ?? "M"
+            options = "{\"path\":${q(file)},\"status\":${q(status)}"
+            if previous != "" { options.push(",\"previousPath\":${q(previous)}") }
+            if raw(input,"binary") == "true" { options.push(",\"binary\":true") }
+            options.push("}")
+        }
+        context = match binding(auth,input,v) {
+            .Err(r) => return .Done(r.clone()), .Ok(c) => c.clone(),
+        }
+    }
+    if !direct {
+        if auth.unreadable is .Some(r) { return .Done(r.clone()) }
+    }
+    let pointer = pointer_id(auth.root,src.key,context)
+    let live = e.active.get(pointer) ?? Live { id: 0, stage: "" }
+    let linked = if yes(v,"linked") && context != "" { "${context[0..context.len()-1]},\"linked\":true}" } else { context.clone() }
+    if op == "progress" {
+        let stage = if live.id == 0 { "null" } else { q(live.stage) }
+        return .Done(ok("{\"stage\":$stage${context_field(linked)}}"))
+    }
+    if op == "cancel" {
+        let reply = ok("{\"cancelled\":${live.id != 0}${context_field(context)}}")
+        if live.id == 0 { return .Done(move reply) }
+        e.active.insert(pointer.clone(),Live { id: live.id, stage: live.stage.clone(), cancelled: true })
+        return .Cancel(live.id,move reply)
+    }
+    if op == "generate" && live.id != 0 { return .Join(live.id) }
+    e.serial += 1
+    if op == "generate" { e.active.insert(pointer.clone(),Live { id: e.serial, stage: "collecting" }) }
+    let model = fallback(raw(input,"model"),auth.saved_model.trim())
+    let variant = if model != "" && model == auth.saved_model.trim() { auth.variant.trim() } else { "" }
+    let source_json = src.json.clone()
+    let label = "${auth.label}${number(v,"number")}"
+    let upstream = if direct { linked.clone() } else { context.clone() }
+    let scope = Scope { root: auth.root.clone(), src, context, pointer, language: language(raw(input,"language")) }
+    .Collect(Ticket { id: e.serial, operation: op, directory, source: source_json, context: upstream, options,
+        scope, model, variant, label, force: yes(input,"force"), provider_id: identifier(input,"providerID"), model_id: identifier(input,"modelID") })
+}
+
+priv fn active(e: Engine, t: Ticket, stage: str) -> bool {
+    let job = e.active.get(t.scope.pointer) ?? return false
+    job.id == t.id && job.stage == stage && !job.cancelled
+}
+
+pub fn Engine.abort_settled(mut e: Engine, id: u64) -> bool {
+    let pointer = ""
+    for key in e.active.keys_view() {
+        let job = e.active.get(key) ?? continue
+        if job.id == id && job.cancelled {
+            pointer = key.clone()
+            break
+        }
+    }
+    if pointer == "" { return false }
+    let _ = e.active.remove(pointer)
+    true
+}
+
+pub fn Engine.wanted(e: Engine, id: u64) -> bool {
+    for key in e.active.keys_view() {
+        let job = e.active.get(key) ?? continue
+        if job.id == id { return !job.cancelled }
+    }
+    false
+}
+
+priv fn advance(mut e: Engine, t: Ticket, stage: str) {
+    e.active.insert(t.scope.pointer.clone(),Live { id: t.id, stage: stage.clone() })
+}
+
+priv fn finish(mut e: Engine, t: Ticket, reply: Reply) -> Step {
+    if t.operation == "generate" {
+        let job = e.active.get(t.scope.pointer) ?? return .Discard
+        if job.id != t.id { return .Discard }
+        let _ = e.active.remove(t.scope.pointer)
+    }
+    .Done(reply.clone())
+}
+
+priv fn trust(directory: str, message: str) -> Reply {
+    Reply { status: 403, body: "{\"error\":${q(message)},\"code\":\"trust-required\",\"directory\":${q(directory)}}" }
+}
+
+pub fn Engine.collected(mut e: Engine, move t: Ticket, data: Collected) -> Step needs { std.sys.Fs } {
+    let generate = t.operation == "generate"
+    if generate && !active(e,t,"collecting") { return .Discard }
+    if data.failure is .Some(r) { return finish(mut e,t,r) }
+    if t.operation == "pr-diff" { return .Done(Reply { status: 200, mime: "text/plain", body: data.changes.patch.clone() }) }
+    if t.operation == "pr-file" { return .Done(ok(versions(data.versions,yes(parse(t.options),"binary")))) }
+    if generate {
+        if data.trust_directory != "" { return finish(mut e,t,trust(data.trust_directory,
+            "OpenCode is paused for ${data.trust_directory}. Open the folder in OpenChamber and trust its configuration before trying again.")) }
+        if !has_model(data.model) { return finish(mut e,t,error(404,"No model is available — sign in to a provider first","no-model")) }
+        if get(data.model,"hasLogin") == .Bool(false) {
+            let msg = "No OpenCode login found for provider \"${raw(data.model,"providerID")}\" — sign in or choose a different model"
+            return finish(mut e,t,model_error(401,msg,"no-provider-login",data.model,""))
+        }
+    }
+    if t.scope.src.scope.starts_with("pr:") && data.changes.patch.trim() == "" {
+        return finish(mut e,t,error(404,"${t.label} has no diff","empty-diff"))
+    }
+    let d = digest(t.scope.src,data.changes)
+    if !generate { return .Done(load(mut e,t,data,d)) }
+    start(mut e,move t,data,move d)
+}

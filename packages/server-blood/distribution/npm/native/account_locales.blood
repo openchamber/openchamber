@@ -1,0 +1,54 @@
+namespace core
+
+pub fn account_locale(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.arg(0)
+    if !(core.napi.js_type(c.env, value)? is .Text) { return c.string("en")? }
+    let trimmed = c.method(value, "trim", [])?
+    let lower = c.method(trimmed, "toLowerCase", [])?
+    let wanted = c.text(c.method(lower, "replaceAll", [c.string("_")?, c.string("-")?])?)?
+    let tags = c.method(core.napi.js_global(c.env, "Object")?, "keys", [c.arg(1)])?
+    let regional = c.undefined()
+    for i in 0..core.napi.js_len(c.env, tags)?.to_u64() {
+        let tag = core.napi.js_at(c.env, tags, i.to_u32())?
+        let key = c.text(c.method(tag, "toLowerCase", [])?)?
+        if wanted == key { return tag }
+        if account_missing(c, regional)? && wanted.starts_with("$key-") { regional = tag }
+    }
+    if account_missing(c, regional)? { return c.string("en")? }
+    regional
+}
+
+priv fn notification_pair(c: Call, title: u64, message: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "title", title)?
+    c.set(out, "message", message)?
+    out
+}
+
+pub fn account_templates(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let labels = c.arg(0)
+    let turn = c.arg(1)
+    let last = c.string("{last_message}")?
+    let title = c.get(labels, "readyTitle")?
+    let ready = c.get(labels, "readyMessage")?
+    let out = c.object()?
+    c.set(out, "completion", notification_pair(c, title, ready)?)?
+    c.set(out, "error", notification_pair(c, c.get(labels, "errorTitle")?, last)?)?
+    c.set(out, "question", notification_pair(c, c.get(labels, "questionTitle")?, last)?)?
+    c.set(out, "subtask", notification_pair(c, title, ready)?)?
+    c.set(out, "workDone", notification_pair(c, c.get(turn, "workDone")?, last)?)?
+    c.set(out, "waitingOnYou", notification_pair(c, c.get(turn, "waitingOnYou")?, last)?)?
+    out
+}
+
+priv fn notification_override(c: Call, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let candidate = sync_default(c, c.arg(0), key, c.undefined())?
+    if core.napi.js_type(c.env, candidate)? is .Text {
+        if core.napi.js_truthy(c.env, c.method(candidate, "trim", [])?)? { return candidate }
+    }
+    c.get(c.arg(1), key)?
+}
+
+pub fn account_template_defaults(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    notification_pair(c, notification_override(c, "title")?, notification_override(c, "message")?)?
+}

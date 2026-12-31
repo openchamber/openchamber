@@ -1,0 +1,171 @@
+namespace occomposer
+
+priv struct Snippet {
+    name: str
+    path: str
+    source: str
+    content: str
+    aliases: Vec<str>
+    description: Option<str>
+}
+
+priv fn snippet_json(s: Snippet) -> str {
+    let out = std.json.object()
+    out.push("name", .Str(s.name.clone()))
+    out.push("content", .Str(s.content.clone()))
+    out.push("aliases", std.json.Value.parse(std.json.encode(s.aliases)) ?? .Null)
+    if s.description is .Some(desc) { out.push("description", .Str(desc.clone())) }
+    out.push("filePath", .Str(s.path.clone()))
+    out.push("source", .Str(s.source.clone()))
+    out.finish().encode()
+}
+
+priv fn trigger(c: u8) -> bool {
+    c == '_' || c == '-' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+priv fn valid(name: str) -> bool {
+    if name.is_empty() || name.len() > 80 || name.starts_with("_") || name.starts_with("-") { return false }
+    for i in 0..name.len() { if !trigger(name.byte(i)) { return false } }
+    true
+}
+
+priv fn validate(name: str) fails { Error } {
+    if !valid(name) { fail Error { status: 400, message: "Snippet name must use letters, numbers, dashes, or underscores" } }
+}
+
+priv fn aliases(raw: std.json.Value) -> Vec<str> {
+    let result: Vec<str> = []
+    if raw.is_array() {
+        for i in 0..raw.len() {
+            let alias = trim(stringify(raw.at(i) ?? .Null))
+            if !alias.is_empty() { result.push(move alias) }
+        }
+    } else if !raw.is_null() && raw.as_bool() != .Some(false) && raw.as_f64() != .Some(0.0) {
+        let alias = trim(stringify(raw))
+        if !alias.is_empty() { result.push(move alias) }
+    }
+    result
+}
+
+priv struct Registry {
+    items: Vec<Snippet> = []
+    triggers: Map<str, u64> = Map.new()
+}
+
+priv fn register(mut r: Registry, move item: Snippet) {
+    let key = lower(item.name)
+    if r.triggers.lookup(key) is .Some(old) {
+        let prev = r.items[old]
+        if lower(prev.name) == key {
+            for alias in prev.aliases {
+                if r.triggers.lookup(lower(alias)) == .Some(old) { let _ = r.triggers.remove(lower(alias)) }
+            }
+        }
+    }
+    let idx = r.items.len()
+    r.triggers.insert(key.clone(), idx)
+    for raw in item.aliases {
+        if !valid(raw) { continue }
+        let alias = lower(raw)
+        if r.triggers.lookup(alias) is .Some(i) {
+            if i == idx || lower(r.items[i].name) == alias { continue }
+        }
+        r.triggers.insert(alias.clone(), idx)
+    }
+    r.items.push(move item)
+}
+
+priv fn registry(p: Paths) -> Registry needs { std.sys.Fs } fails { Error } {
+    let r = Registry {}
+    let bases: Vec<str> = [p.config.clone()]
+    if !p.directory.is_empty() { bases.push("${p.directory}/.opencode") }
+    for base in bases {
+        let project = base != p.config
+        for dir in ["$base/snippets", "$base/snippet"] {
+            for file in files(dir)? {
+                if !file.ends_with(".md") { continue }
+                let name = file[0..file.len() - 3].clone()
+                if !valid(name) { continue }
+                let path = "$dir/$file"
+                let raw = read(path) ?? continue
+                let doc = markdown(raw, true) ?? continue
+                let list = field(doc.fields, "aliases")
+                let names = aliases(if list.is_null() { field(doc.fields, "alias") } else { list.clone() })
+                register(mut r, Snippet { name, path, source: if project { "project" } else { "global" }, content: doc.body.clone(), aliases: names, description: field(doc.fields, "description").as_str() })
+            }
+        }
+    }
+    r
+}
+
+priv fn find_snippet(r: Registry, name: str) -> Snippet fails { Error } {
+    validate(name)?
+    let .Some(i) = r.triggers.lookup(lower(name)) else { fail Error { status: 404, message: "Snippet \"$name\" not found" } }
+    r.items[i].clone()
+}
+
+pub fn name_order(a: str, b: str) -> Ordering {
+    let x = std.text.lower(a).replace("_", "!")
+    let y = std.text.lower(b).replace("_", "!")
+    if x == y { return b.cmp(a) }
+    x.cmp(y)
+}
+
+priv fn snippets(p: Paths) -> Reply needs { std.sys.Fs } fails { Error } {
+    let r = registry(p)?
+    let visible: Vec<u64> = []
+    for i in 0..r.items.len() {
+        if r.triggers.lookup(lower(r.items[i].name)) == .Some(i) { visible.push(i) }
+    }
+    visible.sort_by { a, b => name_order(r.items[a].name, r.items[b].name) }
+    let rows: Vec<str> = []
+    for i in visible { rows.push(snippet_json(r.items[i])) }
+    Reply { json: "[${std.text.join(rows, ",")}]" }
+}
+
+priv fn target(p: Paths, scope: str, name: str) -> str needs { std.sys.Fs } fails { Error } {
+    if scope == "project" && p.directory.is_empty() { fail Error { status: 400, message: "Project directory is required for project snippets" } }
+    let base = if scope == "project" { "${p.directory}/.opencode" } else { p.config.clone() }
+    if exists("$base/snippets")? && !exists("$base/snippet")? { return "$base/snippets/$name.md" }
+    "$base/snippet/$name.md"
+}
+
+priv fn write_snippet(p: Paths, name: str, body: std.json.Value, create: bool) -> Reply needs { std.sys.Fs } fails { Error } {
+    validate(name)?
+    let r = registry(p)?
+    let old = if create {
+        Snippet { name: name.clone(), source: "global", path: "", content: "", aliases: [], description: .None }
+    } else { find_snippet(r, name)? }
+    let rename = field(body, "name")
+    let requested = if create || rename.is_null() { "" } else { trim(stringify(rename)) }
+    let next = if requested.is_empty() { old.name.clone() } else { requested.clone() }
+    validate(next)?
+    if r.triggers.lookup(lower(next)) is .Some(i) {
+        if r.items[i].path != old.path { fail Error { status: 409, message: "Snippet \"$next\" already exists" } }
+    }
+    let scope = match text(body, "scope") {
+        "global" => "global",
+        "project" => "project",
+        _ => old.source.clone(),
+    }
+    let path = if !create && scope == old.source && next == old.name { old.path.clone() } else { target(p, scope, next)? }
+    if path != old.path && exists(path)? { fail Error { status: 409, message: "Snippet \"$next\" already exists" } }
+    let content = if body.get_view("content").is_some() { text(body, "content") } else { old.content.clone() }
+    let names = if body.get_view("aliases").is_some() {
+        if !field(body, "aliases").is_array() { fail Error { message: "aliases.map is not a function" } }
+        aliases(field(body, "aliases"))
+    } else { old.aliases.clone() }
+    let desc = trim(if body.get_view("description").is_some() { text(body, "description") } else { old.description ?? "" })
+    let fields = std.json.object()
+    if !names.is_empty() { fields.push("aliases", parse_doc(std.json.encode(names))?) }
+    if !desc.is_empty() { fields.push("description", .Str(desc)) }
+    let output = render(fields.finish(), content, true)
+    save(path, output)?
+    if !create && path != old.path && (try remove(old.path)).is_err() {
+        remove(path)?
+        fail Error {}
+    }
+    let saved = find_snippet(registry(p)?, next) ?? return Reply { json: r#"{"success":true,"snippet":null}"#, global_snippets_changed: scope == "global" || (!create && old.source == "global") }
+    Reply { json: "{\"success\":true,\"snippet\":${snippet_json(saved)}}", global_snippets_changed: scope == "global" || (!create && old.source == "global") }
+}

@@ -1,1 +1,1 @@
-export { assignInjectedEnv } from '../../web/server/lib/injected-env.js';
+export { assignInjectedEnv } from '../../host-shared/lib/injected-env.js';

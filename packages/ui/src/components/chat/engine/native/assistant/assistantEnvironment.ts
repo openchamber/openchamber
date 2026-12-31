@@ -18,6 +18,7 @@ import { useSessionProjectRef } from '../../../message/body/useSessionProjectRef
 import { useImageExportTarget } from '../../../message/imageExportTarget';
 import { useOptionalThemeSystem } from '@/contexts/useThemeSystem';
 import { useGuestLinkRules } from '@/lib/guests/links';
+import { useGuestInlineWidgetRules } from '@/lib/guests/inline-widgets';
 import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 import { useSourceControlDescriptorOf } from '@/lib/source-control/providers/registry';
 import { useConfigStore } from '@/stores/useConfigStore';
@@ -36,6 +37,7 @@ export function useNativeAssistantEnvironment(sessionId: string) {
     const surface = useChatSurfaceMode();
     const theme = useOptionalThemeSystem()?.currentTheme;
     const guestLinks = useGuestLinkRules();
+    const inlineWidgets = useGuestInlineWidgetRules();
     const openTurnDiff = useOpenTurnDiff();
     const expandReasoningWhileStreaming = useUIStore((state) => state.expandReasoningWhileStreaming);
     const repositoryUrls = useRepositoryUrlMatcher();
@@ -43,9 +45,9 @@ export function useNativeAssistantEnvironment(sessionId: string) {
     const openAttachment = useOpenAttachment(undefined);
     const sourceControlDescriptorOf = useSourceControlDescriptorOf();
     const controls = useAssistantActionsEnvironment(sessionId, theme);
-    return useMemo(() => ({ providers, currentAgent, savedAgent, surface, theme, guestLinks, openTurnDiff, expandReasoningWhileStreaming,
+    return useMemo(() => ({ providers, currentAgent, savedAgent, surface, theme, guestLinks, inlineWidgets, openTurnDiff, expandReasoningWhileStreaming,
         repositoryUrls, openNoticeLink, openAttachment, sourceControlDescriptorOf, controls }),
-        [providers, currentAgent, savedAgent, surface, theme, guestLinks, openTurnDiff, expandReasoningWhileStreaming,
+        [providers, currentAgent, savedAgent, surface, theme, guestLinks, inlineWidgets, openTurnDiff, expandReasoningWhileStreaming,
             repositoryUrls, openNoticeLink, openAttachment, sourceControlDescriptorOf, controls]);
 }
 

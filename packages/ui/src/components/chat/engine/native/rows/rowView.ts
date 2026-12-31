@@ -16,17 +16,25 @@ import { TurnItemView } from './turnItem';
 const INDENT_PX = 20;
 const LINE_OFFSET_PX = 8;
 
-const nestedRow = (depth: number) => {
+const nestedRow = (depth: number, onLineClick: (level: number) => void) => {
     const outer = el('div', 'relative w-full');
     if (depth > 0) {
-        const overlay = el('div', 'pointer-events-none absolute inset-0', { 'aria-hidden': 'true' });
+        const overlay = el('div', 'pointer-events-none absolute inset-0 z-10', { 'aria-hidden': 'true' });
         const column = el('div', 'chat-message-column h-full');
         const lines = el('div', 'relative h-full');
         for (let level = 0; level < depth; level += 1) {
+            const target = el('span', 'pointer-events-auto absolute inset-y-0 cursor-pointer');
+            target.style.insetInlineStart = `${level * INDENT_PX + LINE_OFFSET_PX - 6}px`;
+            target.style.width = '12px';
+            target.addEventListener('click', (event) => {
+                event.stopPropagation();
+                onLineClick(level);
+            });
             const line = el('span', 'absolute inset-y-0 w-px');
-            line.style.insetInlineStart = `${level * INDENT_PX + LINE_OFFSET_PX}px`;
+            line.style.insetInlineStart = '6px';
             line.style.backgroundColor = 'var(--tools-border)';
-            lines.appendChild(line);
+            target.appendChild(line);
+            lines.appendChild(target);
         }
         column.appendChild(lines);
         overlay.appendChild(column);
@@ -249,7 +257,11 @@ export class RowView {
             this.element.replaceChildren(...(native ? [native] : []));
             return;
         }
-        const { outer, inner } = nestedRow(depth);
+        const { outer, inner } = nestedRow(depth, (level) => {
+            if (this.row.kind === 'ungrouped') return;
+            const key = this.row.lineKeys?.[level];
+            if (key) this.env.onToggleTurnActivity(key, { open: false });
+        });
         this.depth = depth;
         this.inner = inner;
         this.wrapper = wrapped ? el('div', 'relative w-full') : null;

@@ -1,1 +1,1 @@
-export { isPlainObject, isBoolean, isRecord, isString, asNonEmptyString, isPresent, hasProperties } from './object-guards.js';
+export * from '../../../../host-shared/lib/shared/guards.js';

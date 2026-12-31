@@ -1,0 +1,166 @@
+namespace wfhost
+
+// Approval checks that a five-field schedule has a possible firing date.
+// The journal retains the original expression, including hashed fields.
+priv fn cron_fields(expr: str) -> Vec<str> {
+    let words: Vec<str> = []
+    let start: u64 = 0
+    let i: u64 = 0
+    for c in expr.chars() {
+        let next = i+width(expr.byte(i))
+        if space(c) {
+            if start < i { words.push(expr[start..i].clone()) }
+            start = next
+        }
+        i = next
+    }
+    if start < i { words.push(expr[start..i].clone()) }
+    move words
+}
+
+priv fn decimal(s: str) -> bool {
+    if s == "" { return false }
+    for i in 0..s.len() {
+        if s.byte(i) < 48 || s.byte(i) > 57 { return false }
+    }
+    true
+}
+
+priv fn zone_known(zone: str, mut buffer: std.bytes.Bytes) -> bool needs { Engine } fails { Failure } {
+    let name = std.text.ascii_lower_str(zone)
+    if name == "" || name == "utc" || name == "gmt" || name == "local" || name == "system" || name == "default" { return true }
+    if name.starts_with("utc+") || name.starts_with("utc-") {
+        let parts = name[4..name.len()].clone().split(":")
+        if parts.len() <= 2 && parts[0].len() <= 2 && decimal(parts[0]) &&
+            (parts.len() == 1 || parts[1].len() == 2 && decimal(parts[1])) { return true }
+    }
+    // Native compilation has no executor channel. Retain the spelling in metadata.
+    if buffer.len() == 0 { return named_zone(name) || offset_zone(name) }
+    // Programs parsed by the executor still use its ICU database.
+    let reply = exchange(mut buffer,"{\"op\":\"zone\",\"name\":${q(zone)}}")?
+    if text(reply,"op") != "zone" { fail .Channel }
+    text(reply,"data") != ""
+}
+
+priv fn ordinal(s: str, aliases: bool) -> u64 {
+    if decimal(s) { return std.num.parse_u64(s) ?? 100 }
+    if aliases && s.len() == 3 {
+        let names: Vec<str> = ["sun","mon","tue","wed","thu","fri","sat","jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"]
+        let key = std.text.ascii_lower_str(s)
+        for i in 0..names.len() {
+            if key == names[i] { return if i < 7 { i } else { i-6 } }
+        }
+    }
+    100
+}
+
+priv fn add_range(mut values: Vec<u64>, token: str, index: u64, min: u64, max: u64, jitter: u64) -> bool {
+    let parts = token.split("/")
+    if parts.len() > 2 { return false }
+    let stride: u64 = 1
+    if parts.len() > 1 {
+        if !decimal(parts[1]) { return false }
+        stride = std.num.parse_u64(parts[1]) ?? 100
+        if stride == 0 { return false }
+    }
+    let atom = parts[0].clone()
+    let low = min
+    let high = max
+    let hashed = atom.starts_with("H")
+    if hashed && atom != "H" {
+        if !atom.starts_with("H(") || !atom.ends_with(")") { return false }
+        atom = atom[2..atom.len()-1].clone()
+        if !atom.contains("-") { return false }
+    }
+    let range = atom.contains("-") || atom == "*" || atom == "?" || parts.len() == 2
+    if atom != "*" && atom != "?" && atom != "H" {
+        if atom.ends_with("L") && (index == 2 || index == 4) {
+            if parts.len() != 1 { return false }
+            let prefix = atom[0..atom.len()-1].clone()
+            let last = if prefix == "" && index == 2 { 0 } else { ordinal(prefix,index == 4) }
+            if last > max || values.contains(100+last) { return false }
+            values.push(100+last)
+            return true
+        }
+        let pair = atom.split("-")
+        if pair.len() > 2 { return false }
+        low = ordinal(pair[0],index >= 3)
+        if pair.len() == 2 {
+            high = ordinal(pair[1],index >= 3)
+            if hashed {
+                if !decimal(pair[0]) || !decimal(pair[1]) { return false }
+                low = std.num.max(low,min)
+                high = std.num.min(high,max)
+            }
+        } else if parts.len() == 1 {
+            if index == 4 && low == 7 { low = 0 }
+            high = low
+        }
+    }
+    if low < min || high > max || low > high { return false }
+    // The pinned parser draws one fraction per field and shares it across H atoms.
+    // A wide step with no aligned value still selects a single occurrence.
+    if hashed {
+        let single = low + (high-low+1)*jitter/4294967296
+        let aligned = single
+        if parts.len() == 2 && stride <= 4294967295 {
+            aligned = low/stride*stride + jitter*stride/4294967296
+            if aligned < low { aligned += stride }
+        }
+        if aligned > high || parts.len() == 1 || stride > 4294967295 {
+            low = single
+            high = single
+        } else { low = aligned }
+    }
+    if !hashed && range && index == 4 && high == 7 && low > 0 && (high-low)%stride == 0 {
+        if values.contains(0) { return false }
+        values.push(0)
+    }
+    let n = low
+    while n <= high {
+        let value = if index == 4 && hashed && n == 7 { 0 } else { n }
+        if values.contains(value) { return false }
+        values.push(value)
+        if high-n < stride { break }
+        n += stride
+    }
+    true
+}
+
+priv fn calendar(fields: Vec<str>) -> bool needs { std.sys.Random } {
+    let limits: Vec<u64> = [59,23,31,12,7]
+    let lengths: Vec<u64> = [0,31,29,31,30,31,30,31,31,30,31,30,31]
+    let first_day: u64 = 32
+    let last_day: u64 = 0
+    for i in 0..5 {
+        let raw = fields[i].clone()
+        if i == 4 && raw.contains("#") {
+            if raw.contains(",") || raw.contains("-") || raw.contains("/") { return false }
+            let parts = raw.split("#")
+            if parts.len() != 2 { return false }
+            let nth = ordinal(parts[1],false)
+            if nth < 1 || nth > 5 { return false }
+            raw = parts[0].clone()
+        }
+        let values: Vec<u64> = []
+        let min: u64 = if i == 2 || i == 3 { 1 } else { 0 }
+        let jitter: u64 = 0
+        if raw.contains("H") {
+            let bytes = std.sys.Random.bytes(4) ?? return false
+            for byte in bytes { jitter = jitter*256 + byte.to_u64() }
+        }
+        for atom in raw.split(",") {
+            if !add_range(mut values,atom,i,min,limits[i],jitter) { return false }
+        }
+        if i == 2 {
+            for n in values {
+                first_day = if n >= 100 { 1 } else { std.num.min(first_day,n) }
+            }
+        }
+        if i == 3 {
+            for month in values { last_day = std.num.max(last_day,lengths[month]) }
+        }
+    }
+    // A restricted weekday also matches independently of day of month.
+    first_day <= last_day || fields[4] != "*" && fields[4] != "?"
+}

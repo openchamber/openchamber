@@ -1,0 +1,57 @@
+namespace core
+
+pub fn account_channel_view(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let channel = c.arg(0)
+    if !core.napi.js_truthy(c.env, channel)? { return c.null() }
+    let input = c.get(channel, "account")?
+    let account = c.object()?
+    for key in ["id", "login", "connectedAt", "status"] {
+        c.set(account, key, c.get(input, key)?)?
+    }
+    for key in ["name", "invalidReason"] {
+        let value = c.get(input, key)?
+        if core.napi.js_truthy(c.env, value)? { c.set(account, key, value)? }
+    }
+    let result = c.object()?
+    c.set(result, "instance", c.get(channel, "instance")?)?
+    c.set(result, "account", account)?
+    result
+}
+
+pub fn account_channel_connect(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pending = c.arg(0)
+    let provider = c.arg(1)
+    let expected = c.arg(2)
+    if !account_missing(c, expected)? && !core.napi.js_same(c.env, c.method(pending, "get", [provider])?, expected)? { return c.null() }
+    let _ = c.method(pending, "delete", [provider])?
+    let input = c.arg(3)
+    let source = c.get(input, "account")?
+    let account = c.object()?
+    c.set(account, "id", c.get(source, "id")?)?
+    c.set(account, "login", sync_default(c, source, "login", c.null())?)?
+    c.set(account, "token", c.get(input, "token")?)?
+    c.set(account, "connectedAt", c.call(c.arg(4), c.undefined(), [])?)?
+    c.set(account, "status", c.string("valid")?)?
+    let name = c.get(source, "name")?
+    if core.napi.js_truthy(c.env, name)? { c.set(account, "name", name)? }
+    let channel = c.object()?
+    c.set(channel, "revision", c.call(c.arg(5), c.undefined(), [])?)?
+    c.set(channel, "instance", c.get(input, "instance")?)?
+    c.set(channel, "account", account)?
+    channel
+}
+
+pub fn account_channel_invalidate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let channel = c.arg(0)
+    if !core.napi.js_truthy(c.env, channel)? { return c.boolean(false) }
+    if core.napi.js_truthy(c.env, c.arg(2))? {
+        let json = core.napi.js_global(c.env, "JSON")?
+        if !core.napi.js_same(c.env, c.method(json, "stringify", [channel])?, c.method(json, "stringify", [c.arg(2)])?)? {
+            return c.boolean(false)
+        }
+    }
+    let account = c.get(channel, "account")?
+    c.set(account, "status", c.string("invalid")?)?
+    c.set(account, "invalidReason", c.arg(1))?
+    c.boolean(true)
+}

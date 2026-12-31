@@ -1,7 +1,8 @@
 import { directoryKeyOn, locationOf } from "@/lib/locations/location"
-import type { Project } from "@/lib/opencode/model"
+import type { FormRequest, Project } from "@/lib/opencode/model"
 import { isOpencodeNotFound, opencodeClient } from "@/lib/opencode/client"
 import { retry } from "./retry"
+import { usableProjects } from "./global-sync-store"
 import type { GlobalState, State } from "./types"
 import { runtimeFetch } from "../lib/runtime-fetch"
 import { emitSyncConfigChanged } from "./sync-refs"
@@ -17,6 +18,7 @@ import {
 } from "./directory-recovery-snapshots"
 import { detachedChildDirectory, detachedChildren, heldDetachedRequests } from "./detached-child"
 import { noteQuestionFormSnapshot } from "./recoverable-questions"
+import { watchListedForms } from "./global-blocking-requests"
 import { readDirectoryWindowChildren } from "./session-lineage-loader"
 import { hasKnownCost } from "@/components/chat/work-status/subagentCost"
 import { streamGapRevision } from "./stream-gap"
@@ -40,10 +42,7 @@ export async function bootstrapGlobal(set: (patch: Partial<GlobalState>) => void
     retry(() => opencodeClient.getConfig().then((config) => set({ config }))),
     retry(() =>
       opencodeClient.listProjects().then((data) => {
-        const projects = data
-          .filter((p) => !!p.worktree && !p.worktree.includes("opencode-test"))
-          .sort((a, b) => cmp(a.id, b.id))
-        set({ projects })
+        set({ projects: usableProjects(data) })
       }),
     ),
   ])
@@ -171,11 +170,15 @@ async function initializeDirectory(input: DirectoryBootstrapInput, sessions: Pro
       }, "active-session")
     }),
     read(async () => {
+      const reviveListedForms = watchListedForms(directory)
+      let listed: FormRequest[] = []
       const form = await readDirectoryFormSnapshot(store, async () => [
-        ...await opencodeClient.listPendingForms({ directories: [directory] }),
+        ...(listed = await opencodeClient.listPendingForms({ directories: [directory] })),
         ...heldDetachedRequests(directory, store.getState().form),
       ])
-      if (commit({ form })) noteQuestionFormSnapshot(directory, Object.values(form).flat())
+      if (!commit({ form })) return
+      noteQuestionFormSnapshot(directory, Object.values(form).flat())
+      reviveListedForms(listed)
     }),
     read(async () => {
       const permission = await readDirectoryPermissionSnapshot(store, async () => [

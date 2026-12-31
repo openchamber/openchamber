@@ -1,10 +1,11 @@
-import { cpSync, rmSync } from 'node:fs'
+import { cpSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { acquireMacHeavyJob } from '../../lib/mac-check-coordination.mjs'
 import { build } from './build.mjs'
 import { cloneAssets } from './packaged.mjs'
 import { lifetime } from './lifetime.mjs'
+import { bloodPackage } from './server.mjs'
 import { capacity, desktop, packageWindow, verifyIsolation } from './isolation.mjs'
 import { scenarios } from './scenarios.mjs'
 import { prepareData } from './data.mjs'
@@ -57,7 +58,7 @@ async function main() {
   stage('capacity')
   const initial = capacity()
   resources = lifetime()
-  const { root, owned, shutdown } = resources
+  const { root, profile, owned, shutdown } = resources
   guard = setInterval(() => {
     try {
       if (capacity().swap - initial.swap <= 1024) return
@@ -68,15 +69,17 @@ async function main() {
   guard.unref()
   stage('isolation')
   await verifyIsolation(root)
+  stage('blood-package')
+  const blood = await bloodPackage()
   stage('build')
   const snapshot = values['packaged-ui'] ? cloneAssets(root) : null
   const dist = snapshot?.dist ?? await build(root)
   const executable = packageWindow(root)
   stage('dataset')
-  const prepared = await prepareData({ root, cutoffMs: getCutoffMs() })
+  const prepared = await prepareData({ root, profile, cutoffMs: getCutoffMs() })
   data = prepared.dataset
   const { targets, storage, expected } = prepared
-  cpSync(join(root, 'data'), join(root, 'seed'), { recursive: true })
+  cpSync(profile, join(root, 'seed'), { recursive: true })
   const counts = Object.fromEntries(Object.entries(expected).filter(([, v]) => Number.isFinite(v)))
   const lengths = Object.fromEntries(['nsh', 'other', 'lead'].map(key => [key, targets[key].messages]))
   console.log(JSON.stringify({ expected: counts, lengths, seconds, repeats, seed, speed, burst, ui: snapshot?.info ?? 'source' }))
@@ -90,15 +93,16 @@ async function main() {
       const stream = await startStream({ root, data, mode, seed, burst, speed, backgroundOnly: variant === 'nsh-background' && /^\d+$/.test(mode) })
       owned.push(stream)
       try {
-        const app = await desktop({ root, executable, stream, storage, machines: data.machines, dist, stage, owned })
+        const app = await desktop({ root, profile, directory: targets.lead.directory, blood, executable, stream, storage, machines: data.machines, dist, stage, owned })
         const report = await scenarios({ desktop: app, stream, data, targets, storage, mode, duration: seconds * 1000,
           stage, dist, profile: values.profile, diagnostic: !snapshot, variant, scrollInput })
         console.log(JSON.stringify({ pass, host, ...report }))
       } finally {
         await shutdown()
       }
-      for (const folder of ['data', 'userData']) rmSync(join(root, folder), { force: true, recursive: true })
-      cpSync(join(root, 'seed'), join(root, 'data'), { recursive: true })
+      rmSync(join(root, 'userData'), { force: true, recursive: true })
+      for (const name of readdirSync(profile)) rmSync(join(profile, name), { recursive: true })
+      cpSync(join(root, 'seed'), profile, { recursive: true })
     }
   }
 }

@@ -1,0 +1,158 @@
+namespace ocflow
+
+// Only quiescent runs can change engines. Keep live admissions, policy-
+// restricted triggers and unacknowledged reports with the original owner.
+priv fn export_run(r: Run, frame: Frame) -> Reply {
+    if r.state != "waiting" || active(r) != 0 || r.snapshot == "" || r.plan != "" {
+        return error(409,"Only a parked session workflow can move")
+    }
+    let saved = std.json.Value.parse(r.snapshot) ?? return error(409,"Invalid workflow snapshot")
+    if saved.get_view("nativeWorkflow").is_none() {
+        if frame.request != "" { return error(409,"Workflow changed while interpreting the script") }
+        return ok("{\"run\":${projection(r,true)},\"snapshot\":${quoted(r.snapshot)}}")
+    }
+    // Export has no authority to enqueue, deliver or commit. Fence the entire
+    // journal, including answers and step results, across the offline exchange.
+    let history: Vec<str> = []
+    for item in r.items {
+        let op = if item.ask { "ask" } else { "agent" }
+        history.push("{\"op\":\"$op\",\"call\":${quoted(item.call)},\"key\":${quoted(item.key)},\"fork\":${nullable(item.fork)}}")
+    }
+    let response = match exchange(program(r,join(history)),frame) {
+        .Ok(value) => move value,
+        .Err(reply) => { return move reply },
+    }
+    let snapshot = field(response,"snapshot").as_str() ?? return error(409,"Missing projected state")
+    if text(response,"kind") != "projected" || !only(response,["kind","snapshot"]) ||
+        snapshot == "" || snapshot.len() > 16777216 {
+        return error(409,"Invalid projected state")
+    }
+    let projected = std.json.Value.parse(snapshot) ?? return error(409,"Invalid projected state")
+    if field(projected,"format").as_u64() != .Some(5) || text(field(projected,"header"),"runId") != r.id ||
+        !field(projected,"records").is_array() || projected.get_view("nativeWorkflow").is_some() {
+        return error(409,"Invalid projected state")
+    }
+    ok("{\"run\":${projection(r,true)},\"snapshot\":${quoted(snapshot)}}")
+}
+
+priv fn rows(value: std.json.Value) -> Option<Vec<str>> {
+    if !value.is_array() { return .None }
+    let output: Vec<str> = []
+    for i in 0..value.len() { output.push((value.at(i) ?? .Null).encode()) }
+    .Some(move output)
+}
+
+priv fn restore(dir: str, s: Scope, input: std.json.Value, frame: Frame) -> Reply needs { std.sys.Fs } {
+    let run = field(input,"run")
+    let id = text(run,"id")
+    if !valid(id) || text(run,"parentSessionId") != s.session || s.session == "" || text(run,"directory") != s.directory
+        || s.directory == "" || s.worker { return error(403,"Unverified workflow owner") }
+    let existing = std.sys.Fs.exists(std.path.join(dir,"$id.json")) ?? return error(500,"Workflow store unavailable")
+    if existing && field(input,"recover") != .Bool(true) { return error(409,"Workflow already exists") }
+    if text(run,"state") != "waiting" || field(run,"version").as_u64() != .Some(2) { return error(409,"Expected a parked version 2 workflow") }
+    for key in ["trigger","round","readOnly","fromTrigger","report","wakePending"] {
+        if run.get_view(key).is_some() { return error(409,"Workflow needs its original runtime") }
+    }
+    if run.get_view("carried") is .Some(carried) {
+        for key in ["agents","steps","questions"] {
+            let list = field(carried,key)
+            if !list.is_array() || list.len() != 0 { return error(409,"Run still has unused results") }
+        }
+    }
+    let snapshot = field(input,"snapshot").as_str() ?? return error(400,"Missing interpreter state")
+    if snapshot.len() > 16777216 { return error(400,"Invalid workflow snapshot") }
+    let graph = std.json.Value.parse(snapshot) ?? return error(400,"Invalid workflow snapshot")
+    let header = field(graph,"header")
+    if field(graph,"format").as_u64() != .Some(5) || field(header,"runId").as_str() != .Some(id.clone()) ||
+        graph.get_view("nativeWorkflow").is_some() || !field(graph,"records").is_array() ||
+        field(graph,"records").len() == 0 || !field(graph,"roots").is_array() || !field(header,"sources").is_array() {
+        return error(409,"Invalid workflow snapshot")
+    }
+    let script = field(run,"script").as_str() ?? return error(400,"Missing workflow script")
+    let attempt = field(run,"attempt").as_u64() ?? 0
+    let agents = field(run,"agents")
+    let count = field(run,"agentsStarted").as_u64() ?? agents.len()
+    let questions = field(run,"questions")
+    if script.trim() == "" || units(script) > 100000 || !agents.is_array() || !questions.is_array() || questions.len() == 0
+        || count < agents.len() || count > AGENTS_PER_RUN || attempt == 0 || attempt == std.u64.MAX || !token(text(run,"name"),"name",64) {
+        return error(400,"Invalid parked workflow")
+    }
+    let r = Run { id: id.clone(), owner: s.session.clone(), directory: s.directory.clone(), script: move script,
+        args: stored_args(run), name: text(run,"name"), description: text(run,"description"),
+        phases: std.json.decode<Vec<str>>(field(run,"phases").encode()) ?? return error(400,"Missing workflow phases"),
+        phase: text(run,"currentPhase"), saved: text(run,"savedName"), panel: text(run,"origin") == "panel",
+        created: field(run,"createdAt").as_u64() ?? s.now, started: field(run,"startedAt").as_u64() ?? s.now,
+        state: "waiting", attempt, count, snapshot: move snapshot,
+        steps: rows(field(run,"steps")) ?? return error(400,"Missing steps"),
+        logs: rows(field(run,"logs")) ?? return error(400,"Missing logs") }
+    let keys: Set<str> = Set.new()
+    for raw in r.steps {
+        let step = std.json.Value.parse(raw) ?? return error(400,"Invalid workflow step")
+        let key = text(step,"key")
+        let name = field(step,"name").as_str() ?? return error(400,"Invalid step name")
+        let parts = key.split("-")
+        if parts.len() != 3 || parts[0] != "step" || parts[1] != hash(name) ||
+            (std.num.parse_u64(parts[2]) ?? 0) == 0 || !keys.insert(key.clone()) || text(step,"state") != "completed" ||
+            step.get_view("result").is_none() { return error(409,"Invalid completed step") }
+    }
+    for i in 0..agents.len() {
+        let a = agents.at(i) ?? .Null
+        if text(a,"key") == "" || !keys.insert(text(a,"key")) || text(a,"state") != "completed" || text(a,"sessionId") == "" || text(a,"sessionId") == s.session
+            || a.get_view("node").is_some() || a.get_view("result").is_none() {
+            return error(409,"Cannot move an unresolved or remote agent")
+        }
+        r.items.push(Item { call: "", key: text(a,"key"), job: text(a,"callName"), agent: text(a,"agent"),
+            model: text(a,"model"), phase: text(a,"phase"), prompt: field(a,"prompt").as_str() ?? "",
+            label: text(a,"label"), ask: false, state: "completed", session: text(a,"sessionId"),
+            started: field(a,"startedAt").as_u64() ?? 0, ended: field(a,"endedAt").as_u64() ?? 0,
+            schema: if a.get_view("schema").is_some() { field(a,"schema").encode() } else { "" },
+            usage: try std.json.decode<AgentUsage>(field(a,"usage").encode()), value: field(a,"result").encode() })
+    }
+    let open: Vec<str> = []
+    for i in 0..questions.len() {
+        let q = questions.at(i) ?? .Null
+        if text(q,"key") == "" || !keys.insert(text(q,"key")) || text(q,"question") == "" ||
+            field(q,"askedAt").as_u64().is_none() { return error(409,"Invalid question") }
+        if q.get_view("answer").is_none() { open.push(text(q,"key")); continue }
+        r.items.push(Item { call: "", key: text(q,"key"), prompt: text(q,"question"), phase: text(q,"phase"),
+            ask: true, choices: strings(field(q,"choices"),12,200) ?? [], state: "completed",
+            started: field(q,"askedAt").as_u64() ?? 0, ended: field(q,"answeredAt").as_u64() ?? 0,
+            value: field(q,"answer").encode() })
+    }
+    if open.is_empty() || r.items.len()+open.len() > 4096 { return error(409,"Missing open question") }
+    let response = match exchange(program(r),frame) {
+        .Ok(value) => move value,
+        .Err(reply) => { return move reply },
+    }
+    let calls = field(response,"calls")
+    if text(response,"kind") != "park" || calls.len() != open.len() || !calls.is_array() ||
+        field(response,"changes").encode() != "[]" { return error(409,"Interpreter state does not match the run") }
+    for i in 0..calls.len() {
+        let call = calls.at(i) ?? .Null
+        if text(call,"op") != "ask" { return error(409,"Pending non-question operation") }
+    }
+    let start = r.items.len()
+    if enqueue(mut r,calls,s.now) != "" || r.items.len() != start+open.len() { return error(409,"Question mismatch") }
+    for i in start..r.items.len() {
+        if !open.contains(r.items[i].key) { return error(409,"Question mismatch") }
+        for j in 0..questions.len() {
+            let q = questions.at(j) ?? .Null
+            if text(q,"key") == r.items[i].key {
+                if text(q,"question") != r.items[i].prompt || text(q,"phase") != r.items[i].phase ||
+                    field(q,"choices").encode() != (if r.items[i].choices.is_empty() { "null" } else { std.json.encode(r.items[i].choices) }) {
+                    return error(409,"Question mismatch")
+                }
+                r.items[i].started = field(q,"askedAt").as_u64() ?? s.now
+                break
+            }
+        }
+    }
+    // A crash between journal publication and retirement of the old file
+    // may only finish the exact transfer. Never rewind an answered question.
+    if existing {
+        let current = load(dir,id) ?? return error(409,"Workflow already exists")
+        if journal(current) != journal(r) { return error(409,"Workflow already exists") }
+        return open_page(r)
+    }
+    save(dir,r,open_page(r))
+}

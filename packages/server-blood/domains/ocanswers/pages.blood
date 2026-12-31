@@ -1,0 +1,228 @@
+namespace ocanswers
+
+priv struct Row {
+    page: Page,
+    opened: u64,
+    answer: std.json.Value = .Null,
+    answered: Option<u64> = .None,
+    message: str = "",
+    claimed: bool = false,
+    failed: bool = false,
+    attempts: u64 = 0,
+    due: u64 = 0,
+    sending: bool = false,
+    serial: u64 = 0,
+}
+
+priv struct Slot {
+    key: Key,
+    kind: Wait,
+}
+
+pub struct Runtime {
+    priv path: str,
+    priv rows: Vec<Row> = [],
+    priv slots: Vec<Slot> = [],
+    priv revision: u64,
+    priv events: Vec<str> = [],
+    priv stopped: bool = false,
+    priv connected: bool = false,
+}
+
+priv fn nullable(s: str) -> str {
+    if s.is_empty() { "null" } else { std.json.encode(s) }
+}
+
+priv fn stored(row: Row) -> str {
+    let p = row.page
+    let capture = if p.captured.is_empty() { "" } else { ",\"questionCaptured\":${std.json.encode(p.captured)}" }
+    if row.claimed { capture.push(",\"deliveryUnknown\":true") }
+    "{\"sessionId\":${std.json.encode(p.key.session)},\"callId\":${std.json.encode(p.key.call)},\"directory\":${nullable(p.directory)},\"title\":${std.json.encode(p.title)},\"field\":${std.json.encode(p.field)},\"question\":${std.json.encode(p.question)}$capture,\"openedAt\":${row.opened},\"answer\":${row.answer.encode()},\"answeredAt\":${std.json.encode(row.answered)},\"messageID\":${nullable(row.message)}}"
+}
+
+priv fn capture_valid(s: str) -> bool {
+    s == "static-text" || s == "truncated" || s == "none"
+}
+
+priv fn row_of(v: std.json.Value) -> Option<Row> {
+    let session = field(v, "sessionId").as_str()?
+    let call = field(v, "callId").as_str()?
+    if session.is_empty() || call.is_empty() { return .None }
+    let dir = v.get_view("directory")?
+    let directory = if dir.is_null() { "" } else { dir.as_str()? }
+    if !dir.is_null() && directory.is_empty() { return .None }
+    let capture = field(v, "questionCaptured").as_str() ?? ""
+    let page = Page {
+        key: Key { session, call }, directory, title: field(v, "title").as_str()?,
+        field: if field(v, "field").as_str() == .Some("html") { "html" } else { "ui" },
+        question: field(v, "question").as_str() ?? "",
+        captured: if capture_valid(capture) { capture.clone() } else { "" },
+    }
+    let a = v.get_view("answer")?
+    let when = v.get_view("answeredAt")?
+    let id = v.get_view("messageID")?
+    let answered: Option<u64> = if when.is_null() { .None } else { .Some(when.as_u64()?) }
+    let message = if id.is_null() { "" } else { id.as_str()? }
+    let answer = std.json.object()
+    if !a.is_null() {
+        let yes = field(a, "answered").as_bool()?
+        answer.push("answered", .Bool(yes))
+        if yes {
+            answer.push("summary", .Str(field(a, "summary").as_str()?))
+            answer.push("data", field(a, "data"))
+        } else {
+            let reason = field(a, "reason").as_str()?
+            if reason != "declined" && reason != "ui-not-drawn" { return .None }
+            answer.push("reason", .Str(move reason))
+            if a.get_view("errors") is .Some(errors) {
+                if !errors.is_array() { return .None }
+                for i in 0..errors.len() {
+                    if (errors.at(i) ?? .Null).as_str().is_none() { return .None }
+                }
+                answer.push("errors", errors.clone())
+            }
+        }
+    } else if !message.is_empty() { return .None }
+    let claimed = !message.is_empty() && flag(v, "deliveryUnknown")
+    .Some(Row { page, opened: field(v, "openedAt").as_u64()?, answer: if a.is_null() { .Null } else { answer.finish() }, answered, message, claimed, failed: claimed })
+}
+
+priv fn locate(rows: Vec<Row>, key: Key) -> Option<u64> {
+    for i in 0..rows.len() {
+        if rows[i].page.key == key { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Runtime.start(root: str, now: u64) -> Runtime needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = std.path.join(root, "render-later-pages.json")
+    let r = Runtime { path: path.clone(), revision: now }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 67108864) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return move r,
+        std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
+    }
+    // Do not quarantine valid JSON merely because Value cannot represent it.
+    let doc = std.json.Value.parse_bytes(bytes) catch {
+        std.json.Bad { .. } => {
+            let parsed = try std.json.Doc.parse_bytes_with(bytes, std.json.ParseOptions { max_depth: bytes.len() })
+            if parsed.is_ok() { fail std.sys.IoError { kind: .Invalid, path: path.clone() } }
+            .Null
+        },
+    }
+    let pages = field(doc, "pages")
+    let revision = field(doc, "revision").as_u64()
+    if !pages.is_array() || (doc.get_view("revision").is_some() && revision.is_none()) {
+        let backup = "$path.corrupt-$now"
+        if std.sys.Fs.exists(backup)? { fail std.sys.IoError { kind: .Exists, path: backup } }
+        std.sys.Fs.rename(path, backup)?
+        return move r
+    }
+    let _ = std.json.Doc.parse_bytes_with(bytes, std.json.ParseOptions { surrogates: .Reject }) ?? fail std.sys.IoError { kind: .Invalid, path: path.clone() }
+    r.revision = std.num.max(now, revision ?? 0)
+    if r.revision > 9007199254740991 { fail std.sys.IoError { kind: .Invalid, path: path.clone() } }
+    for i in 0..pages.len() {
+        let .Some(row) = row_of(pages.at(i) ?? .Null) else { continue }
+        if locate(r.rows, row.page.key).is_none() { r.rows.push(move row) }
+    }
+    move r
+}
+
+priv fn visible(row: Row) -> str {
+    let p = row.page
+    let a = row.answer
+    let status = if a.is_null() { "open" } else if flag(a, "answered") { "answered" } else { text(a, "reason") }
+    let state = if row.failed && !row.message.is_empty() { ",\"undelivered\":true" } else { "" }
+    let fields = if status == "answered" {
+        ",\"summary\":${field(a, "summary").encode()},\"data\":${field(a, "data").encode()}"
+    } else { "" }
+    "{\"sessionID\":${std.json.encode(p.key.session)},\"callID\":${std.json.encode(p.key.call)},\"status\":\"$status\"$state$fields}"
+}
+
+priv fn snapshot(r: Runtime, session: str, event: bool) -> str {
+    let pages: Vec<str> = []
+    for row in r.rows {
+        if session.is_empty() || row.page.key.session == session { pages.push(visible(row)) }
+    }
+    let scope = if event { ",\"sessionID\":${std.json.encode(session)}" } else { "" }
+    "{\"revision\":${r.revision}$scope,\"pages\":[${std.text.join(pages, ",")}]}"
+}
+
+priv fn announce(mut r: Runtime, session: str) {
+    let properties = snapshot(r, session, true)
+    r.events.push("{\"type\":\"openchamber:render-later.updated\",\"properties\":$properties}")
+}
+
+pub fn Runtime.drain(mut r: Runtime) -> Vec<str> {
+    std.mem.take(mut r.events)
+}
+
+pub fn Runtime.needs_reload(r: Runtime) -> bool {
+    r.stopped
+}
+
+priv fn commit(mut r: Runtime, move rows: Vec<Row>, session: str) -> bool needs { std.sys.Fs } {
+    if r.stopped || r.revision >= 9007199254740991 { return false }
+    let entries: Vec<str> = []
+    for row in rows { entries.push(stored(row)) }
+    let raw = "{\"version\":1,\"revision\":${r.revision + 1},\"pages\":[${std.text.join(entries, ",")}]}"
+    if raw.len() > 67108864 { return false }
+    let _ = std.json.Doc.parse_with(raw, std.json.ParseOptions { surrogates: .Reject }) ?? return false
+    std.sys.write_text(r.path, raw) catch {
+        std.sys.IoError { .. } => {
+            // A sync failure can follow rename. Reopen before retrying.
+            r.stopped = true
+            return false
+        },
+    }
+    r.rows = move rows
+    r.revision += 1
+    announce(mut r, session)
+    true
+}
+
+priv fn waiting(r: Runtime, key: Key) -> Option<u64> {
+    for i in 0..r.slots.len() { if r.slots[i].key == key { return .Some(i) } }
+    .None
+}
+
+priv fn valid(key: Key) -> bool {
+    !key.session.is_empty() && !key.call.is_empty() && key.session == trim(key.session) && key.call == trim(key.call)
+}
+
+pub fn Runtime.open(mut r: Runtime, page: Page, now: u64) -> Reply needs { std.sys.Fs } {
+    if !valid(page.key) || (page.field != "html" && page.field != "ui") || (!page.captured.is_empty() && !capture_valid(page.captured)) { return error(400, "Invalid page") }
+    if locate(r.rows, page.key).is_some() || waiting(r, page.key).is_some() { return error(409, "This call already shows a page") }
+    let rows: Vec<Row> = []
+    let evict = r.rows.len() >= 500
+    for row in r.rows {
+        if evict && !row.answer.is_null() && row.message.is_empty() {
+            evict = false
+            continue
+        }
+        rows.push(row.clone())
+    }
+    if evict { return error(409, "500 pages already wait for a later answer; ask in text") }
+    rows.push(Row { page: page.clone(), opened: now })
+    if !commit(mut r, move rows, page.key.session) { return error(500, "OpenChamber could not save the page, so it cannot take a later answer") }
+    ok("{}")
+}
+
+pub fn Runtime.wait(mut r: Runtime, key: Key, kind: Wait) -> bool {
+    if !valid(key) || waiting(r, key).is_some() || locate(r.rows, key).is_some() { return false }
+    r.slots.push(Slot { key: key.clone(), kind: kind.clone() })
+    true
+}
+
+pub fn Runtime.cancel(mut r: Runtime, key: Key) {
+    r.slots = r.slots.filter { s => s.key != key }
+}
+
+pub fn Runtime.release(mut r: Runtime, session: str) {
+    r.slots = r.slots.filter { s => s.key.session != session }
+}
+
+pub fn Runtime.deleted(mut r: Runtime, session: str) -> bool needs { std.sys.Fs } {
+    r.release(session)
+    let rows = r.rows.filter { row => row.page.key.session != session }
+    rows.len() == r.rows.len() || commit(mut r, move rows, session)
+}

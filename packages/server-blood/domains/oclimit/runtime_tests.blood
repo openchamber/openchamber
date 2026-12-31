@@ -1,0 +1,71 @@
+namespace oclimit
+
+priv fn fixture() -> str {
+    r#"{"sessionID":"s","providerID":"p","modelID":"m","error":{"type":"provider.quota"},"credentials":[{"id":"a"},{"id":"b"}],"activeCredentialID":"a"}"#
+}
+
+test "report and outcome routes require the managed token and validate the shape" {
+    let r = Runtime.new()
+    let base = "/api/openchamber/limit-failover"
+    for path in [base.clone(), "$base/settle"] {
+        let req = Request { method: "POST", path: path.clone(), authorization: "Bearer other", body: "{}" }
+        let .Immediate(bad) = r.receive(req, "stub", 0) else { assert false; return }
+        assert bad.status == 401
+        req.authorization = "Bearer stub"
+        let .Immediate(invalid) = r.receive(req, "stub", 0) else { assert false; return }
+        assert invalid.status == 400
+    }
+    assert r.receive(Request { method: "GET", path: base, authorization: "", body: "" }, "", 0) is .Unmatched
+    assert !configured(parse(r#"{"fallbackModel":"broken/","accountSwitchProviders":"p"}"#))
+    assert plugin_directory("/tmp", parse(r#"{"fallbackModel":"p/m"}"#)).is_some()
+}
+
+test "a lost caller releases a pending move and settlement is single use" {
+    provide { std.sys.Host } {
+        let r = Runtime.new()
+        let base = "/api/openchamber/limit-failover"
+        let settings = parse(r#"{"accountSwitchProviders":["p"]}"#)
+        let req = Request { method: "POST", path: base, authorization: "Bearer stub", body: fixture() }
+        let .Queued(p) = r.receive(req, "stub", 1) else { assert false; return }
+        let .Some(reply) = r.resume(p, settings, 1) else { assert false; return }
+        let slot = r.enqueue(1)
+        assert !r.ready(slot, 2)
+        r.disconnected(reply)
+        assert r.write_allowed(slot, 2)
+        assert !r.switched.contains("b")
+        let outcome = settle(mut r, text(reply.body, "ticket"), true, false)
+        assert field(outcome.body, "settled") == .Bool(false)
+        assert outcome.event.is_null()
+    }
+}
+
+test "a lease releases writers in order and a stale rollback preserves the newer switch" {
+    let r = Runtime.new()
+    let .Some(input) = report(parse(fixture()), 0) else { assert false; return }
+    let settings = parse(r#"{"accountSwitchProviders":["p"]}"#)
+    let _ = decide(mut r, input, settings, 0, "ticket")
+    let first = r.enqueue(0)
+    let second = r.enqueue(10000)
+    assert !r.ready(first, 19999)
+    assert !r.write_allowed(first, 20000)
+    assert !r.ready(second, 20000)
+    r.cancel(first)
+    assert r.write_allowed(second, 20000)
+    r.finish_write(second, "b", 20001)
+    let _ = settle(mut r, "ticket", false, false)
+    assert r.switched.lookup("b") == .Some(20001)
+    let .Some(other) = report(parse(fixture().replace(r#""activeCredentialID":"a""#, r#""activeCredentialID":"b""#)), 20002) else { assert false; return }
+    assert text(decide(mut r, other, settings, 20002, "again"), "action") == "retry"
+    assert field(decide(mut r, other, settings, 20003, "last"), "exhausted") == .Bool(true)
+}
+
+test "a waiting session shares a move without announcing it twice" {
+    let r = Runtime.new()
+    let .Some(input) = report(parse(fixture()), 1) else { assert false; return }
+    let settings = parse(r#"{"accountSwitchProviders":["p"]}"#)
+    let _ = decide(mut r, input, settings, 1, "one")
+    assert settle(mut r, "one", true, false).event.is_object()
+    let again = decide(mut r, input, settings, 2, "two")
+    assert text(again, "credentialID") == "b"
+    assert settle(mut r, "two", true, true).event.is_null()
+}

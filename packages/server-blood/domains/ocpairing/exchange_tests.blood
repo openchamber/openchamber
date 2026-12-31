@@ -1,0 +1,34 @@
+namespace ocpairing
+
+priv fn check_exchange(profile: str) needs { std.os.Libc, Native, std.sys.Clock }
+    fails { std.os.Errno, Error } {
+    let store = Store { profile: profile.clone(), server_id: "local-machine-id", hubs_allowed: true, devices_allowed: true, machines_allowed: true }
+    let server = "remote-machine-id"
+    for allowed in [false, true] {
+        let invite = store.issue(Options { kinds: if allowed { ["desktop", "hub"] } else { ["desktop"] }, local_only: true })?
+        let device = store.redeem(Redemption { pairingId: invite.id.clone(), secret: invite.secret.clone(), clientKind: "desktop" })?
+        if !allowed {
+            let refused: Option<Grant> = try store.exchange(device.clientToken, server, "Hub")
+            assert(refused.is_none())
+            continue
+        }
+        let grant = store.exchange(device.clientToken, server, "Hub")?
+        let hub = store.authenticate(grant.clientToken, false)?
+        assert(hub.server_id == server && hub.agents_known)
+        let repeated: Option<Grant> = try store.exchange(device.clientToken, "second-machine-id", "Hub")
+        assert(repeated.is_none())
+        let ended = store.remove(text(device.client, "id"), true)? ?? fail .Invalid
+        assert(ended.ended.contains(hub.client_id))
+        let stale: Option<Hub> = try store.authenticate(grant.clientToken, false)
+        assert(stale.is_none())
+    }
+}
+
+test "only owner-approved desktop exchange binds a hub and revocation ends both" {
+    provide { Native, std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("ocpair-exchange")?
+        let result: Option<()> = try check_exchange(temp.path())
+        temp.close_quiet()
+        assert(result.is_some())
+    }
+}

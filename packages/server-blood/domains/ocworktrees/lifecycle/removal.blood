@@ -1,0 +1,173 @@
+namespace octree
+
+@derive(std.Json)
+priv struct Work {
+    uncommitted: Vec<str> = []
+    unpushed: Vec<str> = []
+}
+
+priv fn present(file: str) -> bool needs { std.sys.Fs } fails { Failure } {
+    std.sys.Fs.exists(file) ?? fail problem("Failed to inspect worktree files")
+}
+
+priv fn unpushed(root: str, admin: str, stored: bool, run: (Command) -> Option<Output>) -> bool needs { std.sys.Fs } fails { Failure } {
+    let input = ""
+    if present("$admin/shallow")? {
+        let shallow = std.sys.Fs.read_text("$admin/shallow") ?? fail problem("Cannot read shallow boundaries")
+        for id in shallow.lines() {
+            if !id.is_empty() && object_id(id) { input.push("^$id\n") }
+        }
+    }
+    let args: Vec<str> = ["--no-optional-locks"]
+    if stored {
+        args.push("--git-dir=.")
+        args.push("--work-tree=.")
+    }
+    for arg in ["rev-list","-n1","--all","--not","--remotes","--stdin"] { args.push(arg.clone()) }
+    !checked(Command { root: root.clone(), args, input },run)?.trim().is_empty()
+}
+
+priv fn nested(co: ocrepo.Checkout, prefix: str, depth: u64, mut work: Work, mut seen: Vec<str>, run: (Command) -> Option<Output>)
+    needs { ocrepo.Native, std.sys.Fs } fails { Failure } {
+    if depth > 32 { fail problem("Invalid submodule nesting") }
+    if !present("${co.root}/.gitmodules")? { return }
+    let result = send(Command { root: co.root.clone(), args: ["config","-z","--file",".gitmodules","--get-regexp","^submodule\\..*\\.path$"] },run)?
+    if result.code == 1 { return }
+    if result.code != 0 { fail problem("Cannot read submodule configuration") }
+    for line in result.out.split("\0") {
+        let pos = line.find("\n") catch { NotFound => continue }
+        let path = line[pos+1..line.len()].clone()
+        let root = "${co.root}/$path"
+        if !absolute(root) || path.is_empty() || path.starts_with("/") { fail denied() }
+        if !git(co.root,["ls-files","--stage","-z","--",":(literal)$path"],run)?.starts_with("160000 ") { continue }
+        if !present("$root/.git")? { continue }
+        let .Some(child) = ocrepo.bind(root) else { fail problem("Cannot read submodule") }
+        if seen.contains(child.git_dir) { fail problem("Duplicate submodule") }
+        seen.push(child.git_dir.clone())
+        let name = "$prefix$path"
+        if !git(root,["--no-optional-locks","status","--porcelain","--ignore-submodules=dirty"],run)?.trim().is_empty() {
+            work.uncommitted.push(name.clone())
+        }
+        if unpushed(root,child.git_dir,false,run)? { work.unpushed.push(name.clone()) }
+        nested(child,"$name/",depth+1,mut work,mut seen,run)?
+    }
+}
+
+priv fn stored_modules(base: str, prefix: str, depth: u64, mut work: Work, seen: Vec<str>, run: (Command) -> Option<Output>)
+    needs { std.sys.Fs } fails { Failure } {
+    if depth > 64 { fail problem("Invalid stored submodule nesting") }
+    if !present(base)? { return }
+    let entries = std.sys.Fs.list(base) ?? fail problem("Cannot list stored submodules")
+    for entry in entries {
+        if entry.kind is .Symlink { fail denied() }
+        if !(entry.kind is .Dir) { continue }
+        let dir = "$base/${entry.name}"
+        let name = "$prefix${entry.name}"
+        let repo = present("$dir/HEAD")?
+        if repo && !seen.contains(dir) && unpushed(dir,dir,true,run)? { work.unpushed.push(name.clone()) }
+        stored_modules(if repo { "$dir/modules" } else { dir.clone() },"$name/",depth+1,mut work,seen,run)?
+    }
+}
+
+priv fn modules(co: ocrepo.Checkout, run: (Command) -> Option<Output>) -> Work needs { std.sys.Fs, ocrepo.Native } fails { Failure } {
+    let work = Work {}
+    let seen: Vec<str> = []
+    nested(co,"",0,mut work,mut seen,run)?
+    stored_modules("${co.git_dir}/modules","",0,mut work,seen,run)?
+    work
+}
+
+// A branch stays while a checkout uses it or a remote has it as the default.
+priv fn branch_kept(root: str, branch: str, run: (Command) -> Option<Output>) -> bool
+    needs { std.sys.Fs, std.sys.Env } fails { Failure } {
+    if branch.is_empty() || branch.starts_with("-") { return true }
+    for row in listing(root)?.rows { if row.branch == branch { return true } }
+    let refs = git(root,["for-each-ref","--format=%(symref)","refs/remotes/"],run)?
+    for target in refs.lines() {
+        if !target.starts_with("refs/remotes/") { continue }
+        let end = target.find_from("/",13) ?? target.len()
+        if end < target.len() && target[end+1..target.len()] == branch { return true }
+    }
+    false
+}
+
+priv fn remove_branch(root: str, branch: str, run: (Command) -> Option<Output>) -> bool
+    needs { std.sys.Fs, std.sys.Env } fails { Failure } {
+    if branch_kept(root,branch,run)? { return false }
+    send(Command { root: root.clone(), args: ["branch","-D","--",branch.clone()] },run)?.code == 0
+}
+
+priv fn remove(ctx: Context, op: Operation, b: std.json.Value, book: Book, run: (Command) -> Option<Output>) -> ocrepo.Reply
+    needs { std.sys.Fs, std.sys.Env, ocrepo.Native } fails { Failure } {
+    let path = value(b,"directory")
+    if path.is_empty() { fail bad("worktree directory is required") }
+    let .Some(target) = ctx.target else {
+        if op is .Checked { fail problem("Not a registered worktree of this repository") }
+        fail denied()
+    }
+    if path != target.root || target.common_dir != ctx.checkout.common_dir { fail denied() }
+    if target.git_dir == target.common_dir {
+        if op is .Archive { fail problem("Cannot archive the primary workspace") }
+        if op is .Teardown { fail problem("Cannot tear down the primary workspace") }
+        fail problem("Cannot remove the primary workspace")
+    }
+    if !ocrepo.current(target) { fail changed() }
+    let row = registered(target)?
+    if row.locked && !(op is .Teardown) { fail problem("The worktree is locked") }
+    if !(op is .Teardown) && (!ctx.release_allowed || ctx.checkout.git_dir == target.git_dir) {
+        if ctx.external_core && !ctx.release_allowed {
+            fail Failure { status: 409, message: "The worktree is in use or OpenChamber could not verify all users on the external OpenCode server." }
+        }
+        fail Failure { status: 409, message: "Worktree is in use" }
+    }
+    let setup = ready(book,target)
+    if op is .Archive {
+        if !setup { fail problem("The worktree did not finish setting up, so it cannot be archived. Delete it instead.") }
+        return archive(ctx,target,row,b,book,run)?
+    }
+    let command = value(b,"teardownCommand")
+    if !ctx.contributor && setup && !command.trim().is_empty() {
+        let result = send(Command { root: path.clone(), kind: "teardown", args: [command] },run)?
+        if result.code != 0 { fail Failure { message: "Worktree teardown command failed, so the worktree was kept", code: "WORKTREE_TEARDOWN_FAILED" } }
+    }
+    if op is .Teardown { return success() }
+    if !ocrepo.current(ctx.checkout) || !ocrepo.current(target) { fail changed() }
+    let live = registered(target)?
+    if live.locked || row.head != live.head || row.branch != live.branch { fail changed() }
+    if (std.sys.Fs.exists("${ctx.journal}.pending") ?? true) || journal_bytes(ctx)? != book.raw { fail changed() }
+    // A detached HEAD goes away with the checkout. Only another ref keeps its
+    // commits. Ask from outside, where the checkout's own refs are not listed.
+    if row.branch.is_empty() && git(ctx.directory,["for-each-ref","--count=1","--format=%(refname)","--contains",row.head.clone()],run)?.trim().is_empty() {
+        fail Failure { status: 409, message: "The worktree has commits that are not on any branch. Create a branch for them first. Its files were kept." }
+    }
+    let args: Vec<str> = ["worktree","remove"]
+    if yes(b,"discardChanges") { args.push("--force") }
+    args.push("--")
+    args.push(path.clone())
+    // Let Git perform the final check. Never retry a failed checked deletion
+    // with --force merely because an earlier status was clean.
+    let result = send(Command { root: ctx.directory.clone(), args },run)?
+    if result.code != 0 {
+        let work = modules(target,run)?
+        let reason = ""
+        if !work.uncommitted.is_empty() {
+            let names = std.text.join(work.uncommitted,", ")
+            reason.push("Uncommitted changes in $names would be lost. ")
+        }
+        if !work.unpushed.is_empty() {
+            let names = std.text.join(work.unpushed,", ")
+            reason.push("Unpushed commits in $names would be lost. ")
+        }
+        if !reason.is_empty() { fail problem("${reason}The worktree was kept.") }
+        if !yes(b,"discardChanges") && !git(path,["status","--porcelain","--ignore-submodules=none"],run)?.is_empty() {
+            fail problem("fatal: '$path' contains modified or untracked files, use --force to delete it")
+        }
+        fail problem("The worktree has uncommitted changes or could not be removed. Its files were kept.")
+    }
+    save(ctx,book,path,.None)?
+    if yes(b,"deleteLocalBranch") && !branch_kept(ctx.directory,row.branch,run)? &&
+        !remove_branch(ctx.directory,row.branch,run)? {
+        fail problem("Failed to delete local branch ${row.branch}")
+    }
+    success()
+}

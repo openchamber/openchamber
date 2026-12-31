@@ -1,0 +1,68 @@
+namespace server
+
+priv fn sync_set(old: std.json.Value, key: str, move value: std.json.Value) -> std.json.Value {
+    let update = std.json.object()
+    update.push(key, value)
+    sync_merge(old, update.finish())
+}
+
+// Keep the web store's ordered [key, item] pairs. Refuse ambiguous rows,
+// leave pendingRemote and all other writers' fields in place.
+priv fn sync_row(state: std.json.Value, key: str) -> Option<std.json.Value> {
+    let items = state.get_view("items")?
+    if (state.get("schemaVersion") ?? .Null).as_u64() != .Some(1) || !items.is_array() { return .None }
+    let found: Option<std.json.Value> = .None
+    for i in 0..items.len() {
+        let pair = items.at_view(i)?
+        if !pair.is_array() || pair.len() != 2 || !pair.at_view(1)?.is_object() { return .None }
+        if pair.at_view(0)?.as_str()? == key {
+            if found.is_some() { return .None }
+            found = try pair.at(1)
+        }
+    }
+    found
+}
+
+priv fn sync_token(row: std.json.Value) -> Option<str> {
+    if field_text(row, "status") != "conflict" { return .None }
+    let pending = row.get_view("pendingRemote")?
+    if pending.is_null() { return .Some("") }
+    pending.get_view("digest")?.as_str()
+}
+
+priv fn sync_resolve(state: std.json.Value, key: str, token: str) -> Option<std.json.Value> {
+    let row = sync_row(state, key)?
+    if sync_token(row)? != token { return .None }
+    let update = std.json.object()
+    update.push("status", .Str("dirty"))
+    update.push("reason", .Null)
+    update.push("conflictLocalHash", .Null)
+    let updated = sync_merge(row, update.finish())
+    let items = state.get_view("items")?
+    let saved: Vec<std.json.Value> = []
+    for i in 0..items.len() {
+        let pair = items.at_view(i)?
+        if pair.at_view(0)?.as_str()? == key {
+            let entry: Vec<std.json.Value> = [.Str(key.clone()), updated.clone()]
+            saved.push(.List { items: entry.items })
+        } else { saved.push(pair.to_owned()) }
+    }
+    .Some(sync_set(state, "items", .List { items: saved.items }))
+}
+
+priv fn sync_choose(engine: std.json.Value, board: std.json.Value, choice: str, now: u64) -> Option<std.json.Value> {
+    let selections = engine.get("firstSync") ?? return .None
+    if !selections.is_object() { return .None }
+    let entry = std.json.object()
+    entry.push("choice", .Str(choice.clone()))
+    entry.push("at", std.json.Value.from_u64(now))
+    let selected = entry.finish()
+    selections = sync_set(selections, "*", selected.clone())
+    let spaces = board.get_view("namespaces")?
+    for name in sync_keys(spaces) {
+        if field_text(spaces.get_view(name)?, "state") == "needs-choice" {
+            selections = sync_set(selections, name, selected.clone())
+        }
+    }
+    .Some(sync_set(engine, "firstSync", move selections))
+}

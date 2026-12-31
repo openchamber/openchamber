@@ -1,0 +1,149 @@
+namespace core
+
+priv fn trigger_trim(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? is .Text { return c.method(value, "trim", [])? }
+    c.string("")?
+}
+
+pub fn account_trigger_target(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let props = c.arg(0)
+    let info = sync_default(c, props, "info", c.null())?
+    let id = sync_default(c, info, "sessionID", sync_default(c, info, "sessionId", sync_default(c, props, "sessionID", sync_default(c, props, "sessionId", sync_default(c, props, "session", c.null())?)?)?)?)?
+    let directory = trigger_trim(c, sync_default(c, props, "directory", sync_default(c, info, "directory", c.null())?)?)?
+    let out = c.object()?
+    if (core.napi.js_type(c.env, id)? is .Text) && core.napi.js_truthy(c.env, id)? { c.set(out, "id", id)? }
+    if core.napi.js_truthy(c.env, directory)? { c.set(out, "directory", directory)? }
+    out
+}
+
+pub fn account_trigger_ready(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let settings = c.arg(0)
+    let verdict = c.arg(1)
+    let elapsed = core.napi.js_is_true(c.env, c.arg(2))?
+    if core.napi.js_is(c.env, verdict, "workDone")? && core.napi.js_is_true(c.env, c.get(settings, "notifyOnWorkDone")?)? { return verdict }
+    if elapsed { return c.null() }
+    if core.napi.js_is(c.env, verdict, "waitingOnYou")? && core.napi.js_is_true(c.env, c.get(settings, "notifyOnWaitingOnYou")?)? { return verdict }
+    if core.napi.js_same(c.env, c.get(settings, "notifyOnCompletion")?, c.boolean(false))? { return c.null() }
+    c.string("completion")?
+}
+
+pub fn account_trigger_ask(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let props = c.arg(0)
+    let kind = c.arg(1)
+    let session = c.arg(2)
+    if pair_empty(c, props)? { props = c.object()? }
+    let header = c.string("")?
+    let detail = header
+    let cause = c.null()
+    let prefix = c.string("Question")?
+    let phone = header
+    if core.napi.js_is(c.env, kind, "permission.asked")? {
+        let id = sync_default(c, props, "id", sync_default(c, props, "requestID", c.get(props, "requestId")?)?)?
+        if core.napi.js_type(c.env, id)? is .Text { cause = c.string("${c.text(session)?}:${c.text(id)?}")? }
+        let action = trigger_trim(c, c.get(props, "action")?)?
+        let resources = c.get(props, "resources")?
+        let resource = header
+        if core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Array")?, "isArray", [resources])?)? {
+            resource = trigger_trim(c, c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [sync_default(c, resources, "0", header)?])?)?
+        }
+        let message = c.get(props, "message")?
+        if (core.napi.js_type(c.env, message)? is .Text) && !core.napi.js_is_true(c.env, c.call(c.arg(3), c.undefined(), [message])?)? { detail = trigger_trim(c, message)? }
+        if !core.napi.js_truthy(c.env, detail)? {
+            detail = action
+            if core.napi.js_truthy(c.env, action)? && core.napi.js_truthy(c.env, resource)? { detail = c.string("${c.text(action)?}: ${c.text(resource)?}")? }
+        }
+        prefix = match c.text(action)? {
+            "bash" => c.string("Wants to run")?,
+            "edit" => c.string("Wants to edit")?,
+            "read" => c.string("Wants to read")?,
+            _ => header,
+        }
+        if core.napi.js_truthy(c.env, prefix)? && core.napi.js_truthy(c.env, resource)? { phone = resource }
+        else { prefix = c.string("Wants permission")?
+            phone = detail }
+        if !core.napi.js_truthy(c.env, detail)? { detail = trigger_trim(c, c.get(props, "sessionTitle")?)? }
+    } else {
+        if core.napi.js_is(c.env, kind, "form.created")? {
+            let form = c.get(props, "form")?
+            cause = sync_default(c, form, "id", c.null())?
+            header = trigger_trim(c, sync_default(c, form, "title", header)?)?
+            let fields = sync_default(c, form, "fields", c.null())?
+            if core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Array")?, "isArray", [fields])?)? {
+                let field = core.napi.js_at(c.env, fields, 0)?
+                detail = trigger_trim(c, sync_default(c, field, "description", c.null())?)?
+                if !core.napi.js_truthy(c.env, detail)? { detail = trigger_trim(c, sync_default(c, field, "title", c.null())?)? }
+            }
+        } else {
+            let page = c.get(props, "page")?
+            cause = sync_default(c, page, "id", c.null())?
+            detail = trigger_trim(c, c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [sync_default(c, page, "title", header)?])?)?
+        }
+        phone = if core.napi.js_truthy(c.env, detail)? { detail } else { header }
+        if !core.napi.js_truthy(c.env, cause)? { cause = c.null() }
+        if c.text(session)? == "global" || c.text(session)?.starts_with("workflow-run:") { session = c.undefined() }
+    }
+    core.napi.js_list(c.env, [session, cause, header, detail, prefix, phone])?
+}
+
+pub fn account_trigger_clear(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let open = c.arg(0)
+    let start = core.napi.js_is_true(c.env, c.arg(2))?
+    let rows = c.method(core.napi.js_global(c.env, "Array")?, "from", [c.get(open, "open")?])?
+    let tags = core.napi.js_list(c.env, [])?
+    for i in 0..core.napi.js_len(c.env, rows)?.to_u64() {
+        let pair = core.napi.js_at(c.env, rows, i.to_u32())?
+        let tag = core.napi.js_at(c.env, pair, 0)?
+        let entry = core.napi.js_at(c.env, pair, 1)?
+        if !core.napi.js_same(c.env, c.get(entry, "sessionId")?, c.arg(1))? { continue }
+        if start && core.napi.js_is_true(c.env, c.call(c.arg(3), c.undefined(), [tag])?)? { continue }
+        if start && core.napi.js_truthy(c.env, c.get(entry, "skipTurnStart")?)? {
+            c.set(entry, "skipTurnStart", c.boolean(false))?
+            let _ = c.method(open, "persist", [])?
+        } else { let _ = c.method(tags, "push", [tag])? }
+    }
+    c.method(open, "clear", [tags])?
+}
+
+pub fn account_trigger_channel(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let notice = c.arg(0)
+    let hidden = core.napi.js_is_true(c.env, c.arg(1))?
+    let out = c.object()?
+    let kind = c.get(notice, "kind")?
+    c.set(out, "kind", kind)?
+    c.set(out, "title", if hidden { c.call(c.arg(2), c.undefined(), [kind])? } else { c.get(notice, "title")? })?
+    c.set(out, "body", if hidden { c.string("")? } else { c.get(notice, "body")? })?
+    c.set(out, "tag", c.get(notice, "tag")?)?
+    c.set(out, "at", c.method(core.napi.js_global(c.env, "Date")?, "now", [])?)?
+    let id = c.get(notice, "sessionId")?
+    let name = trigger_trim(c, c.get(notice, "sessionName")?)?
+    let dir = c.get(notice, "directory")?
+    c.set(out, "sessionId", if core.napi.js_truthy(c.env, id)? { id } else { c.null() })?
+    c.set(out, "sessionName", if !hidden && core.napi.js_truthy(c.env, name)? { name } else { c.null() })?
+    c.set(out, "directory", if !hidden && core.napi.js_truthy(c.env, dir)? { dir } else { c.null() })?
+    c.set(out, "url", if core.napi.js_truthy(c.env, id)? { c.call(c.arg(3), c.undefined(), [id])? } else { c.null() })?
+    out
+}
+
+pub fn account_trigger_share(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let answers = c.arg(0)
+    let texts = c.arg(1)
+    let count = core.napi.js_len(c.env, answers)?
+    let newest = core.napi.js_at(c.env, answers, count - 1)?
+    let id = c.get(newest, "sessionId")?
+    let labels = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    let skip = true
+    for i in 0..count.to_u64() {
+        let row = core.napi.js_at(c.env, answers, i.to_u32())?
+        let _ = c.method(labels, "add", [c.get(row, "label")?])?
+        if core.napi.js_same(c.env, id, c.get(row, "sessionId")?)? && core.napi.js_truthy(c.env, c.get(row, "woken")?)? { skip = false }
+    }
+    let title = c.get(texts, "shareAnswerTitle")?
+    let body = c.get(newest, "summary")?
+    if count == 1 {
+        title = c.call(c.arg(2), c.undefined(), [title, c.get(newest, "label")?, c.get(newest, "title")?])?
+    } else {
+        title = c.method(c.get(texts, "shareAnswersTitle")?, "replace", [c.string("{count}")?, c.number(count.to_f64())?])?
+        body = c.method(c.method(core.napi.js_global(c.env, "Array")?, "from", [labels])?, "join", [c.string(", ")?])?
+    }
+    core.napi.js_list(c.env, [id, title, body, c.boolean(skip)])?
+}

@@ -1,0 +1,37 @@
+namespace ocdispatch
+
+test "lead delegation keeps authority and returns owned results even with the wake off" {
+    let s = Scope { caller:.Plugin, caller_lead:true, session:"parent", directory:"/project", project:"project", allowed:true, now:1 }
+    let input = std.json.Value.parse(r#"{"outcome":" Ship ","authority":" Local only ","prompt":" Keep logs ","returnResult":false}"#)?
+    let task = plan(s,"session.create",input)
+    let .Dispatch { own, delivery, payload, .. } = task else { assert(false); return }
+    let body = std.json.Value.parse(payload)?
+    assert(own && delivery && text(body,"authority") == "Local only")
+    assert(text(body,"prompt") == "Outcome: Ship\n\nYou decide: Local only\n\nContext: Keep logs")
+    let journal = Journal.new()
+    let receipt = std.json.Value.parse(r#"{"sessionId":"child","directory":"/project","assignmentId":"msg_a","promptDispatched":true,"dispatchedAsCommand":false,"baselineIdleRecordId":null}"#)?
+    for _ in 0..2 {
+        let saved = journal.register(task,receipt)
+        assert(text(std.json.Value.parse(saved.json)?.get("resultDelivery")?,"status") == "pending")
+    }
+    assert(journal.pending().len() == 1 && journal.pending()[0].follow)
+    let stopped = Live { child:"child", parent:"parent", owner:"parent", allowed:true, idle:true, previous:"",
+        turn:"stopped", outcome:"interrupted", answer:"Partial review", message:"msg_000000000001AAAAAAAAAAAAAA" }
+    let .Some(post) = journal.tick(stopped) else { assert(false); return }
+    let notice = std.json.Value.parse(post.json)?
+    assert(text(notice.get("metadata")?,"state") == "cancelled" && text(notice,"text").contains("Partial review"))
+    for bad in [r#"{"outcome":"Fix it"}"#,r#"{"authority":"Local"}"#,r#"{"ownWork":true,"prompt":"Fix"}"#,
+        r#"{"outcome":"Fix","authority":"Local","ownWork":false}"#] {
+        assert(plan(s,"session.create",std.json.Value.parse(bad)?) is .Denied(_))
+    }
+    let .Dispatch { own: chat, delivery: notify, .. } = plan(s,"session.create",std.json.Value.parse(r#"{"prompt":"Chat"}"#)?) else { assert(false); return }
+    assert(!chat && !notify)
+    s.target = "child"
+    s.owner = "parent"
+    let again = std.json.Value.parse(r#"{"sessionId":"child","prompt":"Again","returnResult":false}"#)?
+    let .Dispatch { delivery: follow, .. } = plan(s,"session.send",again) else { assert(false); return }
+    assert(follow)
+    s.owner = ""
+    let .Dispatch { delivery: unrelated, .. } = plan(s,"session.send",again) else { assert(false); return }
+    assert(!unrelated)
+}

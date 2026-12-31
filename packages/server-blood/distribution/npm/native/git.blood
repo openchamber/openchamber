@@ -1,0 +1,165 @@
+namespace core
+
+// Each key has at most one waiting batch. Store it in the caller's Map so
+// nothing in the native library roots request objects after completion.
+pub fn git_enqueue(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let runs = c.arg(0)
+    let key = c.arg(1)
+    let batch = c.method(runs, "get", [key])?
+    if core.napi.js_type(c.env, batch)? is .Undefined {
+        let next = c.object()?
+        c.set(next, "execute", c.arg(3))?
+        c.set(next, "requests", core.napi.js_list(c.env, [c.arg(2)])?)?
+        c.method(runs, "set", [key, c.null()])?
+        return c.call(c.arg(4), c.undefined(), [key, next])?
+    }
+    if core.napi.js_type(c.env, batch)? is .Null {
+        let promise = core.napi.js_global(c.env, "Promise")?
+        batch = c.method(promise, "withResolvers", [])?
+        c.set(batch, "execute", c.arg(3))?
+        c.set(batch, "requests", core.napi.js_list(c.env, [])?)?
+        c.method(runs, "set", [key, batch])?
+    }
+    c.method(c.get(batch, "requests")?, "push", [c.arg(2)])?
+    c.get(batch, "promise")?
+}
+
+pub fn git_dequeue(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let runs = c.arg(0)
+    let key = c.arg(1)
+    let batch = c.method(runs, "get", [key])?
+    if core.napi.js_type(c.env, batch)? is .Null {
+        c.method(runs, "delete", [key])?
+    } else {
+        c.method(runs, "set", [key, c.null()])?
+        let pending = c.call(c.arg(2), c.undefined(), [key, batch])?
+        c.method(pending, "then", [c.get(batch, "resolve")?, c.get(batch, "reject")?])?
+    }
+    c.undefined()
+}
+
+pub fn git_cloud_name(host: str) -> str {
+    if !host.ends_with(".ghe.com") || host.len() < 9 || host.len() > 71 { return "" }
+    let end = host.len() - 8
+    for i in 0..end {
+        let b = host.byte(i)
+        if (b >= 97 && b <= 122) || (b >= 48 && b <= 57) { continue }
+        if b != 45 || i == 0 || i + 1 == end { return "" }
+    }
+    host[0..end].clone()
+}
+
+pub fn git_api_base(host: str) -> str {
+    if host.is_empty() || host == "github.com" { return "https://api.github.com" }
+    if !git_cloud_name(host).is_empty() { return "https://api.$host" }
+    "https://$host/api/v3"
+}
+
+pub fn git_api_instance(host: str) -> str {
+    if host == "api.github.com" { return "github.com" }
+    if host.starts_with("api.") && !git_cloud_name(host[4..host.len()]).is_empty() {
+        return host[4..host.len()].clone()
+    }
+    host.clone()
+}
+
+pub fn git_fork_name(owner: str) -> str {
+    let slug = ""
+    let separator = false
+    for i in 0..owner.len() {
+        let b = owner.byte(i)
+        if (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 46 || b == 95 {
+            if separator { slug.push("-") }
+            slug.push(owner[i..i+1])
+            separator = false
+        } else {
+            separator = !slug.is_empty()
+        }
+    }
+    if slug.is_empty() { "pr-head" } else { "pr-$slug" }
+}
+
+priv fn git_indented(line: str) -> bool {
+    for ch in line.chars() {
+        return (ch >= 9 && ch <= 13) || ch == 32 || ch == 160 || ch == 5760 ||
+            (ch >= 8192 && ch <= 8202) || ch == 8232 || ch == 8233 ||
+            ch == 8239 || ch == 8287 || ch == 12288 || ch == 65279
+    }
+    false
+}
+
+pub fn git_startup(stderr: str) -> str {
+    let lines = stderr.replace("\r\n", "\n").split("\n")
+    let i: u64 = 0
+    while i < lines.len() && std.text.ascii_lower_str(lines[i]).starts_with("warning: ") {
+        i += 1
+        while i < lines.len() && git_indented(lines[i]) {
+            i += 1
+        }
+    }
+    std.text.join(lines.slice(i, lines.len()), "\n")
+}
+
+priv fn git_access(c: Call, pull: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    let permission = c.arg(0)
+    if core.napi.js_same(c.env, permission, c.undefined())? || core.napi.js_same(c.env, permission, c.null())? {
+        return result
+    }
+    let branch = core.napi.js_is(c.env, permission, "ADMIN")? ||
+        core.napi.js_is(c.env, permission, "MAINTAIN")? || core.napi.js_is(c.env, permission, "WRITE")?
+    c.set(result, "writeAccess", c.boolean(branch || core.napi.js_is(c.env, permission, "TRIAGE")?))?
+    if pull { c.set(result, "branchWriteAccess", c.boolean(branch))? }
+    result
+}
+
+pub fn git_item_access(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    git_access(c, false)?
+}
+
+pub fn git_pull_access(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    git_access(c, true)?
+}
+
+priv fn git_field(c: Call, name: str) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.get(c.arg(0), name)?
+    if core.napi.js_type(c.env, value)? is .Text { return c.text(value)? }
+    ""
+}
+
+priv fn git_path(c: Call, name: str, fallback: str) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let path = git_field(c, name)?
+    if !path.is_empty() { return path }
+    let convert = core.napi.js_global(c.env, "String")?
+    c.text(c.call(convert, c.undefined(), [c.get(c.arg(0), fallback)?])?)?
+}
+
+pub fn git_lab_patch(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let old = git_path(c, "old_path", "new_path")?
+    let new_path = git_path(c, "new_path", "old_path")?
+    let a = git_field(c, "a_mode")?
+    let b = git_field(c, "b_mode")?
+    let added = core.napi.js_is_true(c.env, c.get(c.arg(0), "new_file")?)?
+    let removed = core.napi.js_is_true(c.env, c.get(c.arg(0), "deleted_file")?)?
+    let out = "diff --git a/$old b/$new_path\n"
+    if added {
+        let mode = if b.is_empty() { "100644" } else { b.clone() }
+        out.push("new file mode $mode\n")
+    } else if removed {
+        let mode = if a.is_empty() { "100644" } else { a.clone() }
+        out.push("deleted file mode $mode\n")
+    } else if !a.is_empty() && !b.is_empty() && a != b {
+        out.push("old mode $a\nnew mode $b\n")
+    }
+    if core.napi.js_is_true(c.env, c.get(c.arg(0), "renamed_file")?)? {
+        out.push("rename from $old\nrename to $new_path\n")
+    }
+    let body = git_field(c, "diff")?
+    if body.starts_with("@@") {
+        out.push(if added { "--- /dev/null\n" } else { "--- a/$old\n" })
+        out.push(if removed { "+++ /dev/null\n" } else { "+++ b/$new_path\n" })
+    }
+    out.push(body)
+    if !out.ends_with("\n") { out.push("\n") }
+    c.string(out)?
+}

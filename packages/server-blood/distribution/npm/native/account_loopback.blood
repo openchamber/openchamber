@@ -1,0 +1,76 @@
+namespace core
+
+pub fn account_loopback_path(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let path = c.text(c.arg(0))?
+    if pair_empty(c, c.arg(1))? {
+        return c.boolean(path == "/health" || path == "/api" || path.starts_with("/api/") || path == "/auth" || path.starts_with("/auth/"))
+    }
+    if path == "/api/global/event/ws" || path == "/api/event/ws" || path == "/api/terminal/ws" ||
+        path == "/api/dictation/ws" || path == "/api/dev-tunnel" { return c.boolean(true) }
+    c.method(c.arg(1), "test", [c.arg(0)])?
+}
+
+pub fn account_loopback_headers(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let response = core.napi.js_is_true(c.env, c.arg(1))?
+    let compact = core.napi.js_is_true(c.env, c.arg(2))?
+    let out = core.napi.js_list(c.env, [])?
+    for i in 0..core.napi.js_len(c.env, rows)?.to_u64() {
+        let pair = core.napi.js_at(c.env, rows, i.to_u32())?
+        let name = c.method(core.napi.js_at(c.env, pair, 0)?, "toLowerCase", [])?
+        let key = c.text(name)?
+        let value = core.napi.js_at(c.env, pair, 1)?
+        if !(core.napi.js_type(c.env, value)? is .Text) { continue }
+        if key == "connection" || key == "keep-alive" || key == "transfer-encoding" || key == "content-length" { continue }
+        if response {
+            if key == "content-encoding" || (compact && core.napi.js_is_true(c.env, c.method(c.arg(3), "has", [name])?)?) { continue }
+        } else {
+            if key == "upgrade" || key == "host" || key == "accept-encoding" || key == "x-openchamber-tunnel-accept-encoding" ||
+                key == "x-openchamber-tunnel-no-answer" || (compact && key == "x-openchamber-tunnel-reuse") { continue }
+            if core.napi.js_is_true(c.env, c.method(c.arg(4), "test", [name])?)? ||
+                core.napi.js_is_true(c.env, c.method(c.arg(4), "test", [value])?)? { continue }
+        }
+        let _ = c.method(out, "push", [core.napi.js_list(c.env, [name, value])?])?
+    }
+    out
+}
+
+pub fn account_loopback_wait(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let id = c.arg(1)
+    let kind = c.arg(2)
+    let types = c.arg(3)
+    let buffer = c.arg(4)
+    let finite = c.get(state, "finite")?
+    let silent = c.get(state, "silent")?
+    let omit = core.napi.js_is_true(c.env, c.method(silent, "has", [id])?)?
+    let end = core.napi.js_same(c.env, kind, c.get(types, "StreamEnd")?)? || core.napi.js_same(c.env, kind, c.get(types, "StreamAbort")?)?
+    if end {
+        let _ = c.method(silent, "delete", [id])?
+        let _ = c.method(finite, "delete", [id])?
+    }
+    if omit { return c.null() }
+    if !account_missing(c, c.arg(5))? { return c.arg(5) }
+    let size = downstream_length(c, buffer)?
+    if size <= 256.0 && (core.napi.js_same(c.env, kind, c.get(types, "WsText")?)? || core.napi.js_same(c.env, kind, c.get(types, "HttpBody")?)?) &&
+        core.napi.js_is_true(c.env, c.method(buffer, "includes", [c.string(":heartbeat")?])?)? { return c.get(state, "heartbeat")? }
+    let head = core.napi.js_same(c.env, kind, c.get(types, "HttpResponse")?)?
+    if head && !core.napi.js_is_true(c.env, c.method(buffer, "includes", [c.string("text/event-stream")?])?)? {
+        let _ = c.method(finite, "add", [id])?
+    }
+    if (head || size < downstream_num(c, "chunk")?) && core.napi.js_is_true(c.env, c.method(finite, "has", [id])?)? {
+        return c.get(state, "next")?
+    }
+    c.number(0.0)?
+}
+
+pub fn account_loopback_quota(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let size = core.napi.js_f64(c.env, c.arg(1))?
+    let count = if core.napi.js_is_true(c.env, c.arg(2))? { 1.0 } else { -1.0 }
+    let total = downstream_num(c, "bytes")? + count * size
+    let pending = downstream_num(c, "pending")? + count
+    if total > 16777216.0 || pending > 1024.0 { return c.boolean(false) }
+    c.set(c.arg(0), "bytes", c.number(total)?)?
+    c.set(c.arg(0), "pending", c.number(pending)?)?
+    c.boolean(true)
+}

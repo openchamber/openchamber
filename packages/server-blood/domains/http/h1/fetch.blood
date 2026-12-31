@@ -1,0 +1,1426 @@
+/// Single-hop HTTP/1.1 client exchange (`fetch_once` / `fetch_once_timed_with_client`, backing `ClientFetch`) plus shared client
+/// primitives: `FetchError`, `HostLookup` (`LiteralLookup`, `DnsLookup`), strict IP/SSRF checks
+/// (`parse_ip`, `is_private`), redirect URL helpers (`resolve_location`, `same_origin`, `origin`,
+/// `url_text`, `is_redirect`, `redirects_to_get`), `UpstreamTarget`, and `Reader`.
+///
+/// Reading stops the moment the reply's own framing is whole (`Content-Length`, a chunked
+/// terminator, or a HEAD/empty status), because a peer may close TCP without a TLS `close_notify`;
+/// an incomplete body or an unauthenticated EOF on a close-delimited TLS body is `Short` or
+/// `TlsError.Truncated`.
+namespace http;
+
+/// The body cap a request starts with: a reply over 8 MiB is refused, whatever its framing.
+pub const http.FETCH_MAX_BYTES: u64 = 8388608;
+
+/// Best-effort budget (50 ms in ns) to flush `close_notify` after a complete framed reply.
+priv const FETCH_CLOSE_BUDGET_NS: u64 = 50000000;
+
+/// Longest single poll timeout passed to the host queue. Darwin `kevent` refuses a timeout above
+/// `INT_MAX` seconds with `EINVAL`; longer waits use representable slices and recompute the
+/// remaining time after each wake, while `u64.MAX` waits with no timeout at all.
+priv const FETCH_WAIT_SLICE_NS: u64 = 2_147_483_647_000_000_000;
+
+/// Most interim `1xx` responses (excluding `101 Switching Protocols`) discarded before a final head.
+priv const FETCH_MAX_INTERIM: u8 = 8;
+
+/// Everything one fetch can fail with: the URL and its policy (`BadUrl`, `Insecure`,
+/// `Downgrade`, `BadRedirect`, `TooManyRedirects`), the address (`NoAddress`, `BadAddress`,
+/// `UnsupportedAddress`, `PrivateAddress`), the transport (`Timeout`, `Cancelled`, `Network`, `Tls`, `Short`)
+/// and the reply (`Reply`, `TooLarge`). A status of 400 or above is not a failure: what a server
+/// answered is the caller's to judge.
+pub enum http.FetchError {
+    BadUrl { url: str },
+    Insecure { url: str },
+    Downgrade { url: str },
+    BadRedirect { why: str },
+    TooManyRedirects { max: u8 },
+    NoAddress { host: str },
+    BadAddress { addr: str },
+    UnsupportedAddress { addr: str },
+    PrivateAddress { host: str, addr: str },
+    Timeout {},
+    Cancelled {},
+    Network { err: std.sys.IoError },
+    Tls { err: tls.Error },
+    Reply { err: http.BadReply },
+    TooLarge { err: http.BodyTooLarge },
+    Short {},
+}
+
+impl std.Show for http.FetchError {
+    fn show(x: Self, mut s: str) {
+        match x {
+            http.FetchError.BadUrl { url } => { s.push("bad url "); s.push(url) },
+            http.FetchError.Insecure { url } => { s.push("http is not allowed: "); s.push(url) },
+            http.FetchError.Downgrade { url } => { s.push("https redirect to http: "); s.push(url) },
+            http.FetchError.BadRedirect { why } => { s.push("bad redirect: "); s.push(why) },
+            http.FetchError.TooManyRedirects { max } => { s.push("more than "); s.push_u64(max.to_u64()); s.push(" redirects") },
+            http.FetchError.NoAddress { host } => { s.push("no address for "); s.push(host) },
+            http.FetchError.BadAddress { addr } => { s.push("not an address: "); s.push(addr) },
+            http.FetchError.UnsupportedAddress { addr } => { s.push("address family not dialed: "); s.push(addr) },
+            http.FetchError.PrivateAddress { host, addr } => { s.push("private address "); s.push(addr); s.push(" for "); s.push(host) },
+            http.FetchError.Timeout {} => s.push("timed out"),
+            http.FetchError.Cancelled {} => s.push("cancelled"),
+            http.FetchError.Network { err } => { s.push("network: "); err.show(mut s) },
+            http.FetchError.Tls { err } => { s.push("tls: "); err.show(mut s) },
+            http.FetchError.Reply { err } => { s.push("bad reply at "); s.push_u64(err.at) },
+            http.FetchError.TooLarge { err } => { s.push("body of "); s.push_u64(err.len); s.push(" bytes over "); s.push_u64(err.max) },
+            http.FetchError.Short {} => s.push("the connection ended before the reply did"),
+        }
+    }
+}
+
+/// A parsed canonical address: IPv4 as its 32 bits, IPv6 as its two big-endian halves.
+@derive(Copy)
+pub enum http.Ip {
+    V4 { addr: u32 },
+    V6 { hi: u64, lo: u64 },
+}
+
+/// Validates a URL host before resolving or dialing: refuses non-canonical IP literals (leading
+/// zeros, short quads, decimal/hex integers, trailing dots on quads, IPv6 zone IDs).
+priv fn http.fetch_valid_host(host: str) -> Option<tls.ServerName> {
+    try { .Some(tls.ServerName.parse(host)?) } catch { tls.BadServerName {} => .None }
+}
+
+/// The canonical bare address `s` spells, delegating to `tls.ServerName.parse` (RFC 4291 / strict
+/// dotted quad): supports IPv4-embedded IPv6 (`::ffff:127.0.0.1`, `64:ff9b::10.0.0.1`), and rejects
+/// brackets, leading zeros, trailing dots, short/hex/integer quads, ports, CIDR and zone IDs.
+pub fn http.parse_ip(s: str) -> Option<http.Ip> {
+    if s.len == 0 || s.byte(0) == 91 || s.byte(s.len - 1) == 93 { return .None }
+    match fetch_valid_host(s) {
+        Option.Some { value: tls.ServerName.Ip4 { addr } } => Option.Some { value: http.Ip.V4 { addr } },
+        Option.Some { value: tls.ServerName.Ip6 { hi, lo } } => Option.Some { value: http.Ip.V6 { hi, lo } },
+        _ => Option.None,
+    }
+}
+
+/// Whether an IPv4 address is non-global (RFC 6890 / RFC 7526): `0/8`, `10/8`, `100.64/10` CGNAT,
+/// `127/8`, `169.254/16`, `172.16/12`, `192.0.0/24`, `192.0.2/24`, `192.88.99/24` deprecated
+/// 6to4 relay, `192.168/16`, `198.18/15`, `198.51.100/24`, `203.0.113/24`, `224/4` multicast,
+/// and `240/4` reserved/broadcast.
+priv fn http.fetch_private4(addr: u32) -> bool {
+    let o0: u32 = addr >> 24
+    let o1: u32 = (addr >> 16) & 255
+    let o2: u32 = (addr >> 8) & 255
+    o0 == 0
+        || o0 == 10
+        || (o0 == 100 && o1 >= 64 && o1 <= 127)
+        || o0 == 127
+        || (o0 == 169 && o1 == 254)
+        || (o0 == 172 && o1 >= 16 && o1 <= 31)
+        || (o0 == 192 && o1 == 0 && (o2 == 0 || o2 == 2))
+        || (o0 == 192 && o1 == 88 && o2 == 99)
+        || (o0 == 192 && o1 == 168)
+        || (o0 == 198 && (o1 == 18 || o1 == 19))
+        || (o0 == 198 && o1 == 51 && o2 == 100)
+        || (o0 == 203 && o1 == 0 && o2 == 113)
+        || o0 >= 224
+}
+
+/// Whether an IPv6 address is non-global (RFC 6890): `::`, `::1`, deprecated `::/96`,
+/// `::ffff:0:0/96` IPv4-mapped, `::ffff:0:0:0/96` IPv4-translated, `64:ff9b::/96` and
+/// `64:ff9b:1::/48` NAT64, `100::/64` discard, `2001::/32` Teredo, `2001:2::/48` benchmarking,
+/// `2001:10::/28` ORCHID,
+/// `2001:20::/28` ORCHIDv2, `2001:db8::/32` docs, `2002::/16` 6to4, `fc00::/7` ULA,
+/// `fe80::/10` link-local, `fec0::/10` site-local, and `ff00::/8` multicast.
+priv fn http.fetch_private6(hi: u64, lo: u64) -> bool {
+    (hi == 0 && (lo >> 32) == 0)
+        || (hi == 0 && (lo >> 32) == 0x0000_ffff)
+        || (hi == 0 && (lo >> 32) == 0xffff_0000)
+        || (hi == 0x0064_ff9b_0000_0000 && (lo >> 32) == 0)
+        || (hi >> 16) == 0x0064_ff9b_0001
+        || hi == 0x0100_0000_0000_0000
+        || (hi >> 32) == 0x2001_0000
+        || (hi >> 16) == 0x2001_0002_0000
+        || (hi >> 36) == 0x2001_001
+        || (hi >> 36) == 0x2001_002
+        || (hi >> 32) == 0x2001_0db8
+        || (hi >> 48) == 0x2002
+        || (hi >> 57) == 0x7e
+        || (hi >> 54) == 0x3fa
+        || (hi >> 54) == 0x3fb
+        || (hi >> 56) == 0xff
+}
+
+/// Whether the address `s` spells is non-global and must not be reached unless `allow_private_ips`
+/// is set. Any IPv6 literal carrying a zone id (`%eth0`) is link-scoped and treated as private
+/// (and also rejected by `parse_ip` / `fetch_addresses`). Non-address strings answer `false`.
+pub fn http.is_private(s: str) -> bool {
+    let pct: u64 = s.find("%") ?? s.len
+    if pct < s.len {
+        return http.parse_ip(s[0..pct]) is Option.Some { value: http.Ip.V6 { .. } }
+    }
+    match http.parse_ip(s) {
+        .None => false,
+        Option.Some { value: http.Ip.V4 { addr } } => fetch_private4(addr),
+        Option.Some { value: http.Ip.V6 { hi, lo } } => fetch_private6(hi, lo),
+    }
+}
+
+/// The addresses `host` names, as canonical address literals (`"127.0.0.1"`, `"::1"`), tried in
+/// order until one connects. The one thing a resolver must answer, so `fetch` holds no resolver.
+pub shareable service http.HostLookup {
+    fn resolve(host: str) -> Vec<str> fails { http.FetchError };
+}
+
+/// The resolver a program has before `std.sys.Dns`: a canonical IPv4 or bracketed IPv6 literal is
+/// that one address, anything else fails `NoAddress`.
+priv fn http.fetch_unbracket(host: str) -> str {
+    if host.len > 2 && host.byte(0) == 91 && host.byte(host.len - 1) == 93 { host[1..host.len - 1].clone() } else { host.clone() }
+}
+
+pub layer http.LiteralLookup: http.HostLookup {
+    fn resolve(host: str) -> Vec<str> fails { http.FetchError } {
+        let bare: str = fetch_unbracket(host)
+        if http.parse_ip(bare) is Option.Some { [bare] } else { fail http.FetchError.NoAddress { host: host.clone() } }
+    }
+}
+
+/// `HostLookup` over `std.sys.Dns`: canonical IPv4 and bracketed IPv6 literals resolve directly
+/// without calling the resolver; host names delegate to `std.sys.Dns.resolve`.
+pub layer http.DnsLookup: http.HostLookup needs { std.sys.Dns } {
+    fn resolve(host: str) -> Vec<str> fails { http.FetchError } {
+        let bare: str = fetch_unbracket(host)
+        if http.parse_ip(bare) is Option.Some { return [bare] }
+        try { std.sys.Dns.resolve(host)? } catch {
+            _ => fail http.FetchError.NoAddress { host: host.clone() },
+        }
+    }
+}
+
+/// Reads one reply as its bytes arrive. `plain` is the HTTP stream for a cleartext peer, and the
+/// decrypted stream for a TLS one; `head` is parsed once its blank line is in, and a chunked body
+/// is decoded into `body` as it arrives (`fed` is how much of `plain` the decoder has seen) so a
+/// reply costs one copy and its framing decides when reading stops.
+pub struct http.Reader {
+    priv max_body: u64,
+    priv head_only: bool,
+    priv head: Option<http.ReplyHead>,
+    /// Where the header lines of `head` begin in `plain`.
+    priv head_start: u64 = 0,
+    priv plain: std.bytes.Bytes,
+    priv scan: u64,
+    priv decoder: http.ChunkedDecoder,
+    priv body: std.bytes.Bytes,
+    priv fed: u64,
+    priv interim: u8,
+    /// A received 100 releases a withheld request body. Other informational
+    /// responses count toward the same bound, but do not release the body.
+    priv continued: bool = false,
+}
+
+pub fn http.Reader.new(max_body: u64, head_only: bool) -> http.Reader {
+    http.Reader {
+        max_body,
+        head_only,
+        head: Option.None,
+        plain: std.bytes.Bytes.new(),
+        scan: 0,
+        decoder: http.ChunkedDecoder.new(),
+        body: std.bytes.Bytes.new(),
+        fed: 0,
+        interim: 0,
+    }
+}
+
+/// The final head's header lines as received, or empty before it arrives.
+priv fn reader_header_lines(r: Reader) -> [u8] from { r } {
+    let end = if r.head is .Some(head) { head.body_start - 2 } else { 0 }
+    r.plain.view_of()[r.head_start..end]
+}
+
+/// Compacts `b` by removing its first `count` bytes and wiping the vacated tail in place,
+/// preserving `b`'s capacity and trapping via `Bytes.consume` if `count > b.len()`.
+priv fn http.consume_zeroize(mut b: std.bytes.Bytes, count: u64) {
+    if count > b.len() {
+        b.consume(count)
+        return
+    }
+    if count == 0u64 { return }
+    let rem: u64 = b.len() - count
+    if rem > 0u64 { b.copy_within(0u64, count, rem) }
+    b.truncate_zeroize(rem)
+}
+
+/// Scans `rx` for the next final response head, discarding up to `FETCH_MAX_INTERIM` interim `1xx`
+/// heads (excluding `101 Switching Protocols`). An interim head that closes or upgrades the
+/// connection fails `BadReply`: once it is discarded, nothing else would keep the connection from
+/// being reused. Enforces `max_head` (clamped to `http.MAX_REPLY_HEAD`) on every scanned head,
+/// including each interim `1xx` head before discarding it. Returns `None` when the blank line has not
+/// arrived yet. Any RFC 9112 section 5.2 `obs-fold` sequences inside an interim or final head are
+/// collapsed to a single `SP` in place (shifting trailing bytes left and zeroizing the vacated
+/// tail) after checking `max_head` on the wire length. The final head's bytes remain in `rx` so
+/// callers can index from `head.body_start` or consume them. Also returns where its header lines
+/// begin; they end 2 bytes before `body_start`.
+priv fn http.take_final_head(
+    mut rx: std.bytes.Bytes,
+    mut scan: u64,
+    mut interim: u8,
+    mut continued: bool,
+    head_only: bool,
+    max_head: u64,
+) -> Option<(ReplyHead, u64)> fails { http.BadReply } {
+    let cap: u64 = if max_head > http.MAX_REPLY_HEAD { http.MAX_REPLY_HEAD } else { max_head }
+    loop {
+        let from = scan
+        let found: Option<u64> = try { Option.Some { value: http.scan_head(rx.view_of(), mut scan)? } } catch {
+            NotFound {} => Option.None,
+        }
+        match found {
+            .None => {
+                if rx.len() >= cap + 2 { fail http.BadReply { at: cap } }
+                if broken_line(rx.view_of(), from) is .Some(at) { fail BadReply { at } }
+                return .None
+            },
+            .Some(end) => {
+                if end > cap + 2 { fail http.BadReply { at: cap } }
+                let sp = parse_reply_head_span(rx.view_of()[0..end], head_only) catch {
+                    http.BadReply { at } => {
+                        if !is_obs_fold_failure(rx.view_of(), at, end) {
+                            fail http.BadReply { at }
+                        }
+                        let .Some(new_end) = unfold_reply_head_in_place(mut rx, end) else {
+                            fail http.BadReply { at }
+                        }
+                        scan = 0
+                        parse_reply_head_span(rx.view_of()[0..new_end], head_only)?
+                    },
+                }
+                if sp.status >= 100 && sp.status < 200 && sp.status != 101 {
+                    let conn = fetch_conn_tokens(rx.view_of()[sp.head_start..sp.head_end])
+                    if conn.close || conn.upgrade { fail BadReply { at: sp.head_start } }
+                    if interim >= FETCH_MAX_INTERIM { fail http.BadReply { at: 0 } }
+                    if sp.status == 100 { continued = true }
+                    interim = interim + 1
+                    consume_zeroize(mut rx, sp.body_start)
+                    scan = 0
+                    continue
+                }
+                return .Some((reply_head_at(rx.view_of(), sp), sp.head_start))
+            },
+        }
+    }
+}
+
+/// Takes what arrived since the last call: discards up to `FETCH_MAX_INTERIM` interim `1xx` heads
+/// (excluding `101`), parses the final head once its blank line is in, decodes a chunked body's
+/// new bytes, and refuses a head past `MAX_REPLY_HEAD`, a stated or chunked body past `max_body`,
+/// or chunked wire overhead past `max_body + MAX_REPLY_HEAD`.
+pub fn http.Reader.process(mut r: http.Reader) -> () fails { http.FetchError } {
+    let (framing, body_start): (http.BodyFraming, u64) = match r.head {
+        .Some(head) => (head.framing, head.body_start),
+        .None => {
+            let parsed: Option<(ReplyHead, u64)> = try {
+                take_final_head(mut r.plain, mut r.scan, mut r.interim, mut r.continued, r.head_only, http.MAX_REPLY_HEAD)?
+            } catch {
+                http.BadReply { at } => fail http.FetchError.Reply { err: http.BadReply { at } },
+            }
+            match parsed {
+                .None => return,
+                .Some((value, head_start)) => {
+                    let out: (http.BodyFraming, u64) = (value.framing, value.body_start)
+                    r.head_start = head_start
+                    r.head = Option.Some { value }
+                    out
+                },
+            }
+        },
+    }
+    match framing {
+        http.BodyFraming.Empty => (),
+        http.BodyFraming.Sized { len } => {
+            if len > r.max_body { fail http.FetchError.TooLarge { err: http.BodyTooLarge { len, max: r.max_body } } }
+        },
+        http.BodyFraming.UntilClose => {
+            let held: u64 = r.plain.len() - body_start
+            if held > r.max_body { fail http.FetchError.TooLarge { err: http.BodyTooLarge { len: held, max: r.max_body } } }
+        },
+        http.BodyFraming.Chunked => {
+            let start: u64 = body_start + r.fed
+            if r.plain.len() > start {
+                let used: u64 = try { r.decoder.feed_bounded(r.plain.view_of()[start..r.plain.len()], mut r.body, r.max_body)? } catch {
+                    http.BadReply { at } => fail http.FetchError.Reply { err: http.BadReply { at: body_start + at } },
+                    http.BodyTooLarge { len, max } => fail http.FetchError.TooLarge { err: http.BodyTooLarge { len, max } },
+                }
+                r.fed = r.fed + used
+            }
+            let wire_body: u64 = if r.decoder.is_done() { r.fed } else { r.plain.len() - body_start }
+            if wire_body > r.max_body && wire_body - r.max_body > http.MAX_REPLY_HEAD {
+                fail http.FetchError.TooLarge { err: http.BodyTooLarge { len: wire_body, max: r.max_body } }
+            }
+        },
+    }
+}
+
+/// Whether the reply's own framing is complete: HEAD, `204`, `304`, `101` and a stated length all
+/// end before the peer does, and a chunked body ends at its terminator. A body that ends only with
+/// the connection (`UntilClose`) is never whole while reading.
+pub fn http.Reader.whole(r: http.Reader) -> bool {
+    match r.head {
+        .None => false,
+        .Some(head) => match head.framing {
+            http.BodyFraming.Empty => true,
+            http.BodyFraming.Sized { len } => r.plain.len() >= head.body_start && r.plain.len() - head.body_start >= len,
+            http.BodyFraming.Chunked => r.decoder.is_done(),
+            http.BodyFraming.UntilClose => false,
+        },
+    }
+}
+
+/// Whether the head says the body ends with the connection, which is the one framing an
+/// authenticated end of stream completes rather than truncates.
+pub fn http.Reader.open_ended(r: http.Reader) -> bool {
+    match r.head {
+        .None => false,
+        .Some(head) => head.framing is http.BodyFraming.UntilClose,
+    }
+}
+
+/// The reply the bytes hold: the head's status and lines, and the body its framing measured,
+/// decoded or ended. A short stated or chunked body is `BadReply`, never a silent prefix.
+pub fn http.Reader.reply(r: http.Reader) -> http.Reply fails { http.FetchError } {
+    let head: http.ReplyHead = r.head ?? fail http.FetchError.Reply { err: http.BadReply { at: 0 } }
+    let body: Vec<u8> = Vec.new()
+    match head.framing {
+        http.BodyFraming.Empty => (),
+        http.BodyFraming.Sized { len } => {
+            if r.plain.len() < head.body_start || r.plain.len() - head.body_start < len {
+                fail http.FetchError.Reply { err: http.BadReply { at: r.plain.len() } }
+            }
+            body.push_bytes(r.plain.view_of()[head.body_start..head.body_start + len])
+        },
+        http.BodyFraming.Chunked => {
+            if !r.decoder.is_done() { fail http.FetchError.Reply { err: http.BadReply { at: r.plain.len() } } }
+            body.push_bytes(r.body.view_of())
+        },
+        http.BodyFraming.UntilClose => body.push_bytes(r.plain.view_of()[head.body_start..r.plain.len()]),
+    }
+    if head.status == 205 && body.len() > 0 { fail FetchError.Reply { err: BadReply { at: head.body_start } } }
+    let trailers = try { reply_trailers(r.plain.view_of(), r.consumed(), r.decoder.trailer_len)? }
+        catch { err => fail FetchError.Reply { err } }
+    http.Reply { status: head.status, headers: head.headers, body, trailers }
+}
+
+/// Number of plaintext bytes in the completed frame. A sequential session
+/// retires the socket if this does not account for the entire buffer.
+pub fn http.Reader.consumed(r: http.Reader) -> u64 {
+    match r.head {
+        .None => 0,
+        .Some(head) => match head.framing {
+            http.BodyFraming.Empty => head.body_start,
+            http.BodyFraming.Sized { len } => if len > std.u64.MAX - head.body_start { std.u64.MAX } else { head.body_start + len },
+            http.BodyFraming.Chunked => if r.fed > std.u64.MAX - head.body_start { std.u64.MAX } else { head.body_start + r.fed },
+            http.BodyFraming.UntilClose => r.plain.len(),
+        },
+    }
+}
+
+/// Scans every `Connection` header line in `headers` for `close`, `keep-alive`, and `upgrade`
+/// tokens, ASCII case-insensitively (RFC 9110 §7.6.1), delegating token parsing to
+/// `scan_connection_tokens`.
+priv fn http.fetch_conn_tokens(headers: [u8]) -> ConnTokens {
+    let t: ConnTokens = ConnTokens { close: false, keep_alive: false, upgrade: false }
+    let at: u64 = 0
+    while at < headers.len {
+        let end: u64 = http.line_end_of(headers, at, headers.len)
+        let colon = std.bytes.find_byte(headers, at, end, ':')
+        if colon < end {
+            let n0: u64 = 0; let n1: u64 = 0
+            trim_ows(headers, at, colon, mut n0, mut n1)
+            if n1 - n0 == 10 && std.bytes.eq_ignore_ascii_case(headers, n0, n1, "connection") {
+                let _ = scan_connection_tokens(headers, colon + 1, end, mut t)
+            }
+        }
+        if end >= headers.len || headers.len - end < 2 { break }
+        at = end + 2
+    }
+    t
+}
+
+/// Whether the completed reply in `r` leaves the connection cleanly reusable: whole framing (not
+/// unread or `UntilClose`), final status (`>= 200`, excluding `101 Switching Protocols` and any
+/// `1xx`), no `close` or `upgrade` `Connection` token, and explicit `Connection: keep-alive`
+/// (without chunked coding) on `HTTP/1.0`.
+pub fn http.Reader.can_keep_alive(r: http.Reader) -> bool {
+    // Sequential callers expect no leftover bytes after this frame; trailing data
+    // subsequent request (RFC 9112 §6.3); retire the link rather than replay it.
+    if !r.whole() || r.consumed() != r.plain.len() { return false }
+    let .Some(head) = r.head else { return false }
+    if head.status < 200 || head.framing is http.BodyFraming.UntilClose { return false }
+    let resp: ConnTokens = fetch_conn_tokens(head.headers)
+    if resp.close || resp.upgrade { return false }
+    if head.minor == 0 { resp.keep_alive && !(head.framing is http.BodyFraming.Chunked) } else { true }
+}
+
+/// Validates and formats request bytes once via `http.format_request_head`, with the body's own
+/// `Content-Length` and bytes.
+priv fn http.fetch_request_bytes(method: http.Method, u: http.Url, headers: str, body: http.ClientBody) -> std.bytes.Bytes fails { http.FetchError } {
+    let body_len: u64 = body.len()
+    let head: str = try { http.format_request_head(method, u, "*/*", headers, body_len, false)? } catch {
+        http.BadUrl { url } => fail http.FetchError.BadUrl { url },
+    }
+    defer std.text.zeroize(mut head)
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(head.len + body_len)
+    out.push_str(head)
+    match body {
+        http.ClientBody.Empty => (),
+        http.ClientBody.Text { data } => if data.len > 0 { out.push_str(data) },
+        http.ClientBody.Json { data } => if data.len > 0 { out.push_str(data) },
+        http.ClientBody.Bytes { data } => out.push_bytes(data.view_of()),
+    }
+    out
+}
+
+/// Whether `status` is one a request follows: the five 3xx codes where `Location` names a new
+/// request. `300` and `304` are answers, not redirects.
+pub fn http.is_redirect(status: u16) -> bool {
+    status == 301 || status == 302 || status == 303 || status == 307 || status == 308
+}
+
+/// Whether a redirect of `status` turns `m` into a `GET` with no body: `303` for any non-GET/HEAD
+/// method, and `301`/`302` for `POST`. `307` and `308` preserve both method and body.
+pub fn http.redirects_to_get(status: u16, m: http.Method) -> bool {
+    if m is http.Method.Get || m is http.Method.Head {
+        false
+    } else if status == 303 {
+        true
+    } else if status == 301 || status == 302 {
+        m is http.Method.Post
+    } else {
+        false
+    }
+}
+
+/// The effective port of `u`, normalizing `0` to its scheme's default (`80` or `443`).
+priv fn http.fetch_port(u: http.Url) -> u16 {
+    if u.port == 0 { http.default_port(u.scheme) } else { u.port }
+}
+
+/// Whether two URLs share an origin: same scheme, ASCII case-insensitive host, and effective port.
+pub fn http.same_origin(a: http.Url, b: http.Url) -> bool {
+    a.scheme == b.scheme && a.host.eq_ignore_ascii_case(b.host) && fetch_port(a) == fetch_port(b)
+}
+
+/// A URL's origin: scheme, host and the port only when it is not the scheme's own.
+pub fn http.origin(u: http.Url) -> str {
+    let out: str = std.text.with_capacity(u.host.len + 16u64)
+    out.push(if u.scheme is http.Scheme.Https { "https://" } else { "http://" })
+    out.push(u.host)
+    let port: u16 = fetch_port(u)
+    if port != http.default_port(u.scheme) {
+        out.push(":")
+        out.push_u64(port.to_u64())
+    }
+    out
+}
+
+/// A URL formatted as canonical `scheme://host[:port]/target` text.
+pub fn http.url_text(u: http.Url) -> str {
+    let out: str = http.origin(u)
+    if u.target.len == 0 || u.target.byte(0) != 47 { out.push("/") }
+    out.push(u.target)
+    out
+}
+
+/// Removes `.` and `..` dot-segments from an HTTP request target's path (RFC 3986 §5.2.4),
+/// preserving any `?query` suffix verbatim.
+@overflow(wrap)
+priv fn http.remove_dot_segments(target: str) -> str {
+    let tb: [u8] = target
+    let q: u64 = scan_byte_inner(tb, 0u64, tb.len, 63u8)
+    let dot: u64 = scan_byte_inner(tb, 0u64, q, 46u8)
+    let has_dot_seg: bool = false
+    while dot < q {
+        if dot > 0u64 && tb[dot - 1u64] == 47u8 { has_dot_seg = true; break }
+        dot = scan_byte_inner(tb, dot + 1u64, q, 46u8)
+    }
+    if !has_dot_seg { return target.clone() }
+    let segs: Vec<(u64, u64)> = Vec.with_capacity(8u64)
+    let pos: u64 = if q > 0u64 && tb[0u64] == 47u8 { 1u64 } else { 0u64 }
+    let trailing: bool = false
+    while pos <= q {
+        let slash: u64 = scan_byte_inner(tb, pos, q, 47u8)
+        let has_slash: bool = slash < q
+        let slen: u64 = slash - pos
+        if slen == 1u64 && tb[pos] == 46u8 {
+            if !has_slash { trailing = true }
+        } else if slen == 2u64 && tb[pos] == 46u8 && tb[pos + 1u64] == 46u8 {
+            if segs.len() > 0u64 { let _: (u64, u64) = segs.pop() ?? (0u64, 0u64) }
+            if !has_slash { trailing = true }
+        } else if !has_slash && slen == 0u64 {
+            trailing = true
+        } else {
+            segs.push((pos, slash))
+            trailing = false
+        }
+        if !has_slash { break }
+        pos = slash + 1u64
+    }
+    let out: str = std.text.with_capacity(tb.len)
+    if segs.len() == 0u64 {
+        out.push("/")
+    } else {
+        for i in 0u64..segs.len() {
+            let (s0, s1) = segs[i]
+            out.push("/")
+            out.push(target[s0..s1])
+        }
+        if trailing { out.push("/") }
+    }
+    if q < tb.len { out.push(target[q..tb.len]) }
+    out
+}
+
+/// `resolve_location`'s parse: any malformed URL becomes `BadRedirect`. Dot-segments in the
+/// resulting path are normalized per RFC 3986 §5.2.4 when `normalize` is true (skipped when the
+/// reference has an empty path—`#fragment` or `?query`—per RFC 3986 §5.2.2).
+priv fn http.fetch_redirect(move text: str, normalize: bool) -> http.Url fails { http.FetchError } {
+    let u: http.Url = try { http.parse_url(text)? } catch { http.BadUrl { url: _ } => fail http.FetchError.BadRedirect { why: "a Location that is not a URL" } }
+    let target: str = if normalize { remove_dot_segments(u.target) } else { u.target }
+    http.Url { scheme: u.scheme, host: u.host, port: u.port, target }
+}
+
+priv const FETCH_LOC_ALLOWED: std.bytes.ByteSet = std.bytes.ByteSet.from_bitmap([0xfffffffe00000000u64, 0x7fffffffffffffffu64, 0xffffffffffffffffu64, 0xffffffffffffffffu64])
+
+/// The URL a redirect names, read against the URL that sent it (RFC 9110 §10.2.2): absolute URL,
+/// `//host`, rooted path, bare query, relative path, or fragment. Rejects empty values, any
+/// whitespace or control byte (including CR/LF anywhere, even inside a fragment), backslashes in
+/// the authority, userinfo, and any scheme other than `http` or `https`.
+pub fn http.resolve_location(base: http.Url, loc: str) -> http.Url fails { http.FetchError } {
+    if loc.len == 0 { fail http.FetchError.BadRedirect { why: "an empty Location" } }
+    let lb: [u8] = loc
+    let ln: u64 = lb.len
+    let frag: u64 = ln
+    let colon: u64 = ln
+    let slash: u64 = ln
+    let query: u64 = ln
+    if ln >= 24u64 {
+        if FETCH_LOC_ALLOWED.find_first_not(lb, 0u64) is Option.Some(_) {
+            fail http.FetchError.BadRedirect { why: "control byte or whitespace in Location" }
+        }
+        frag = std.bytes.find_byte(lb, 0u64, ln, 35u8)
+        let c: u64 = std.bytes.find_byte(lb, 0u64, frag, 58u8)
+        if c < frag { colon = c }
+        let s: u64 = std.bytes.find_byte(lb, 0u64, frag, 47u8)
+        if s < frag { slash = s }
+        let q: u64 = std.bytes.find_byte(lb, 0u64, frag, 63u8)
+        if q < frag { query = q }
+    } else {
+        for i in 0u64..ln {
+            let b: u8 = lb[i]
+            if b <= 32u8 || b == 127u8 {
+                fail http.FetchError.BadRedirect { why: "control byte or whitespace in Location" }
+            }
+            if frag == ln {
+                if b == 35u8 { frag = i }
+                else if b == 58u8 && colon == ln { colon = i }
+                else if b == 47u8 && slash == ln { slash = i }
+                else if b == 63u8 && query == ln { query = i }
+            }
+        }
+    }
+    let rest: str = loc[0..frag]
+    if frag == 0u64 { return fetch_redirect(http.url_text(base), false)? }
+    if frag >= 2u64 && lb[0u64] == 47u8 && lb[1u64] == 47u8 {
+        let combined: str = std.text.with_capacity(frag + 6u64)
+        combined.push(if base.scheme is http.Scheme.Https { "https:" } else { "http:" })
+        combined.push(rest)
+        return fetch_redirect(combined, true)?
+    }
+    if colon < slash && colon < query {
+        let scheme: str = loc[0..colon]
+        if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+            fail http.FetchError.BadRedirect { why: "a redirect must stay http or https" }
+        }
+        return fetch_redirect(rest.clone(), true)?
+    }
+    let base_port: u16 = fetch_port(base)
+    if lb[0u64] == 47u8 {
+        let bh: [u8] = base.host
+        let bh_clean: bool = bh.len > 0u64
+        for hi in 0u64..bh.len {
+            let c: u8 = bh[hi]
+            if !((c >= 97u8 && c <= 122u8) || (c >= 48u8 && c <= 57u8) || c == 46u8 || c == 45u8) { bh_clean = false; break }
+        }
+        if bh_clean && request_line_ok(rest) {
+            let qpos: u64 = if query < frag { query } else { frag }
+            let target: str = if scan_byte_inner(lb, 0u64, qpos, 46u8) == qpos {
+                loc[0..frag].clone()
+            } else {
+                remove_dot_segments(loc[0..frag].clone())
+            }
+            return http.Url { scheme: base.scheme, host: base.host.clone(), port: base_port, target }
+        }
+        let origin: str = http.origin(base)
+        return fetch_redirect("$origin$rest", true)?
+    }
+    let bt: [u8] = base.target
+    let bq: u64 = scan_byte_inner(bt, 0u64, bt.len, 63u8)
+    let origin: str = http.origin(base)
+    let raw_path: str = base.target[0..bq]
+    let path: str = if bq == 0u64 { "/" } else if bt[0u64] != 47u8 { "/$raw_path" } else { raw_path }
+    if lb[0u64] == 63u8 { return fetch_redirect("$origin$path$rest", false)? }
+    let last_slash: u64 = path.len
+    let k: u64 = path.len
+    while k > 0u64 {
+        k -= 1u64
+        if path.byte(k) == 47u8 { last_slash = k; break }
+    }
+    let dir: str = if last_slash < path.len { path[0..last_slash + 1u64] } else { "/" }
+    fetch_redirect("$origin$dir$rest", true)?
+}
+
+/// Fails `FetchError.Cancelled` when the calling thread's active native task scope (or an
+/// enclosing scope) is cancelled. Always a no-op outside a scope and under VM fibers.
+priv fn http.fetch_check_cancel() fails { http.FetchError } {
+    if std.tasks.scope_cancelled() { fail http.FetchError.Cancelled {} }
+}
+
+/// The nanoseconds left of `deadline`, or `Timeout` once it has passed.
+priv fn http.fetch_remaining(deadline: u64) -> u64 needs { std.sys.Clock } fails { http.FetchError } {
+    let now: u64 = std.sys.Clock.now()
+    if now >= deadline { fail http.FetchError.Timeout {} }
+    deadline - now
+}
+
+/// Whether `err` is errno `code`.
+priv fn http.fetch_is_errno(err: std.sys.IoError, code: i32) -> bool {
+    match err.kind {
+        std.sys.IoKind.Other { code: c } => c == code,
+        std.sys.IoKind.WouldBlock => code == std.os.EAGAIN,
+        _ => false,
+    }
+}
+
+/// Whether `kind` reports a peer-closed, reset, or aborted connection (`BrokenPipe`, `EPIPE`,
+/// `ECONNRESET`, or `ECONNABORTED`, which Winsock reports as `WSAECONNABORTED` when writing to
+/// or reading from a kept-alive socket the peer has closed). Shared with `pkg/http/tls`.
+pub fn http.internal.io_kind_is_peer_closed(kind: std.sys.IoKind) -> bool {
+    match kind {
+        std.sys.IoKind.BrokenPipe => true,
+        std.sys.IoKind.Other { code } =>
+            code == std.os.ECONNRESET || code == std.os.ECONNABORTED || code == std.os.EPIPE,
+        _ => false,
+    }
+}
+
+/// Whether `err` is a peer-closed, reset, aborted, or truncated transport drop eligible for a
+/// pre-byte retry when the caller's reuse and method guards permit it.
+priv fn http.fetch_err_is_peer_drop(err: http.FetchError) -> bool {
+    match err {
+        http.FetchError.Network { err: io } => http.internal.io_kind_is_peer_closed(io.kind),
+        http.FetchError.Short {} => true,
+        http.FetchError.Tls { err: tls.Error.Truncated { at: _ } } => true,
+        _ => false,
+    }
+}
+
+/// Closes the readiness queue a fetch opened.
+priv fn http.fetch_close_poll(mut p: std.sys.Poller) needs { std.sys.Poll } {
+    std.sys.Poll.close(mut p) ?? ()
+}
+
+/// Closes `poll` and the socket `fd` it watched.
+priv fn http.fetch_close_socket(move fd: std.os.Fd, mut poll: std.sys.Poller) needs { std.sys.Net, std.sys.Poll } {
+    fetch_close_poll(mut poll)
+    std.sys.Net.close(move fd) ?? ()
+}
+
+/// An explicit Expect header defers the body. A final status wins over
+/// any coalesced 100, and 103 does not release the body. A peer that says
+/// nothing gets up to a second (at most half the remaining request budget).
+/// Never pool a connection on which the stated body was withheld.
+priv fn await_continue(mut io: SocketIO, mut reader: Reader, deadline: u64) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { FetchError } {
+    fetch_check_cancel()?
+    let now = std.sys.Clock.now()
+    if now >= deadline { fail FetchError.Timeout }
+    let wait = now + std.num.min<u64>((deadline - now) / 2, 1_000_000_000)
+    loop {
+        let received = try { socket_read(mut io, mut reader.plain, wait)? } catch {
+            FetchError.Timeout {} => {
+                fetch_check_cancel()?
+                return true
+            },
+            err => {
+                fetch_check_cancel()?
+                fail err
+            },
+        }
+        if !received { fail FetchError.Short }
+        reader.process()?
+        if reader.head is .Some { .. } { return false }
+        if reader.continued { return true }
+    }
+}
+
+priv struct FetchTimedError {
+    priv err: FetchError,
+    priv phase: TimeoutPhase,
+}
+
+priv struct FetchPhaseBudget {
+    priv connect_ms: u64,
+    priv headers_ms: u64,
+    priv idle_ms: u64,
+}
+
+priv fn fetch_phase_deadline(
+    now: u64,
+    phase_ms: u64,
+    phase: TimeoutPhase,
+    total_at: Option<u64>,
+) -> Option<StreamDeadline> {
+    stream_pick_deadline(stream_opt_deadline(now, phase_ms), phase, total_at)
+}
+
+/// Converts an optional phase deadline into the monotonic nanosecond deadline expected by
+/// `socket_*` helpers, falling back to `CLIENT_FETCH_NO_TIMEOUT_MS` when both the phase and
+/// `total_ms` are `0` (matching `HttpStream` so `0` is never passed as an immediate timeout).
+priv fn fetch_deadline_ns(now: u64, picked: Option<StreamDeadline>) -> u64 {
+    match picked {
+        .Some(StreamDeadline { at_ns, .. }) => at_ns,
+        .None => read_deadline(now, CLIENT_FETCH_NO_TIMEOUT_MS),
+    }
+}
+
+priv fn fetch_deadline_phase(picked: Option<StreamDeadline>, fallback: TimeoutPhase) -> TimeoutPhase {
+    match picked {
+        .Some(StreamDeadline { phase, .. }) => phase,
+        .None => fallback,
+    }
+}
+
+priv fn fetch_check_cancel_timed() fails { FetchTimedError } {
+    if std.tasks.scope_cancelled() {
+        fail FetchTimedError { err: FetchError.Cancelled {}, phase: TimeoutPhase.Total }
+    }
+}
+
+priv fn fetch_check_expired(now: u64, picked: Option<StreamDeadline>) fails { FetchTimedError } {
+    if picked is .Some(StreamDeadline { at_ns, phase }) && at_ns != std.u64.MAX && now >= at_ns {
+        fail FetchTimedError { err: FetchError.Timeout {}, phase }
+    }
+}
+
+/// One HTTP/1 exchange on a freshly dialed link, clear or encrypted.
+/// No response needs a read past its own boundary. Only authenticated TLS EOF
+/// can delimit an encrypted response without a length.
+priv fn fetch_over_timed(
+    mut io: SocketIO,
+    mut reader: Reader,
+    request: std.bytes.Bytes,
+    deferred: u64,
+    head_dl: Option<StreamDeadline>,
+    idle_ms: u64,
+    total_at: Option<u64>,
+) -> Reply needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { FetchTimedError } {
+    fetch_check_cancel_timed()?
+    let send_now: u64 = std.sys.Clock.now()
+    fetch_check_expired(send_now, head_dl)?
+    let head_ns: u64 = fetch_deadline_ns(send_now, head_dl)
+    let head_phase: TimeoutPhase = fetch_deadline_phase(head_dl, TimeoutPhase.Header)
+    if deferred > 0 {
+        let offset = request.len() - deferred
+        let head = std.bytes.Bytes.with_capacity(offset)
+        defer head.zeroize()
+        head.push_bytes(request.view_range(0, offset))
+        try { socket_send(mut io, head, 0, head_ns)? } catch {
+            err => fail FetchTimedError { err, phase: head_phase },
+        }
+        let cont: bool = try { await_continue(mut io, mut reader, head_ns)? } catch {
+            FetchError.Cancelled {} => fail FetchTimedError { err: FetchError.Cancelled {}, phase: TimeoutPhase.Total },
+            err => {
+                fetch_check_cancel_timed()?
+                fetch_check_expired(std.sys.Clock.now(), head_dl)?
+                fail FetchTimedError { err, phase: head_phase }
+            },
+        }
+        fetch_check_cancel_timed()?
+        let body_now: u64 = std.sys.Clock.now()
+        fetch_check_expired(body_now, head_dl)?
+        if cont {
+            try { socket_send(mut io, request, offset, fetch_deadline_ns(body_now, head_dl))? } catch {
+                err => fail FetchTimedError { err, phase: head_phase },
+            }
+        }
+    } else {
+        try { socket_send(mut io, request, 0, head_ns)? } catch {
+            err => fail FetchTimedError { err, phase: head_phase },
+        }
+    }
+    while !reader.whole() {
+        let step_now: u64 = std.sys.Clock.now()
+        let step_dl: Option<StreamDeadline> = match reader.head {
+            .None => head_dl,
+            .Some(_) => fetch_phase_deadline(step_now, idle_ms, TimeoutPhase.Idle, total_at),
+        }
+        fetch_check_expired(step_now, step_dl)?
+        let step_ns: u64 = fetch_deadline_ns(step_now, step_dl)
+        let step_fallback: TimeoutPhase = match reader.head {
+            .None => TimeoutPhase.Header,
+            .Some(_) => TimeoutPhase.Idle,
+        }
+        let step_phase: TimeoutPhase = fetch_deadline_phase(step_dl, step_fallback)
+        let got: bool = try { socket_read(mut io, mut reader.plain, step_ns)? } catch {
+            err => fail FetchTimedError { err, phase: step_phase },
+        }
+        fetch_check_cancel_timed()?
+        fetch_check_expired(std.sys.Clock.now(), step_dl)?
+        if !got {
+            if reader.open_ended() { break }
+            fail FetchTimedError { err: FetchError.Short, phase: TimeoutPhase.Total }
+        }
+        try { reader.process()? } catch {
+            err => fail FetchTimedError { err, phase: TimeoutPhase.Total },
+        }
+    }
+    fetch_check_cancel_timed()?
+    try { reader.reply()? } catch {
+        err => fail FetchTimedError { err, phase: TimeoutPhase.Total },
+    }
+}
+
+priv fn defer_bytes(headers: str, body: ClientBody) -> u64 {
+    if headers_have(headers, "expect") { body.len() } else { 0 }
+}
+
+priv fn fetch_seed() -> [u8; 32] needs { std.sys.Random } fails { FetchError } {
+    let seed_vec: Vec<u8> = try { std.sys.Random.bytes(32)? } catch { err => fail http.FetchError.Network { err: std.sys.io_of(err.code, "random") } }
+    let raw_seed: std.bytes.Bytes = std.bytes.Bytes.from_vec(move seed_vec)
+    if raw_seed.len() != 32 {
+        raw_seed.zeroize()
+        fail http.FetchError.Network { err: std.sys.io_of(std.os.EINVAL, "random") }
+    }
+    let seed: [u8; 32] = tls.array32(raw_seed.view_of())
+    raw_seed.zeroize()
+    seed
+}
+
+priv fn alpn_error() -> FetchError {
+    .Tls(tls.Error.Protocol { rule: .NoApplicationProtocol, at: .Connected })
+}
+
+priv fn fetch_zero_bytes(mut b: [u8]) { std.mem.volatile_zero(mut b) }
+
+priv fn fetch_client(name: tls.ServerName, roots: tls.TrustStore, protocol: str) -> tls.Client {
+    tls.Client.from_config(tls.ClientConfig {
+        server_name: name.clone(), roots: roots.clone(), alpn: [protocol.clone()],
+    })
+}
+
+priv fn fetch_client_close(move client: Option<tls.Client>) {
+    match move client {
+        .Some(c) => c.close()
+        .None => ()
+    }
+}
+
+priv fn fetch_client_opt(u: Url, name: tls.ServerName, roots: tls.TrustStore, protocol: str) -> Option<tls.Client> {
+    if u.scheme is .Https { Option.Some(fetch_client(name, roots, protocol)) } else { Option.None }
+}
+
+priv fn fetch_client_for_url(u: Url, roots: tls.TrustStore, protocol: str) -> Option<tls.Client> fails { FetchError } {
+    let name = fetch_valid_host(u.host) ?? fail FetchError.BadUrl { url: url_text(u) }
+    fetch_client_opt(u, name, roots, protocol)
+}
+
+priv fn fetch_client_shared_for_url(u: Url, move roots: std.sync.Shared<tls.TrustStore>, protocol: str) -> Option<tls.Client> fails { FetchError } {
+    let name: tls.ServerName = match fetch_valid_host(u.host) {
+        .Some(n) => n
+        .None => {
+            std.sync.Shared.release<tls.TrustStore>(move roots)
+            fail FetchError.BadUrl { url: url_text(u) }
+        }
+    }
+    if u.scheme is .Https {
+        Option.Some(tls.Client.from_shared(name, move roots, [protocol.clone()], []))
+    } else {
+        std.sync.Shared.release<tls.TrustStore>(move roots)
+        Option.None
+    }
+}
+
+/// tlsio owns the descriptor from here on. HTTP waits only on backpressure,
+/// always against the original nanosecond deadline.
+priv fn socket_handshake(move initial: tls.io.Handshake, move poll: std.sys.Poller, deadline: u64) -> (SocketIO, Option<str>)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { FetchError } {
+    try { socket_handshake_io(move initial, move poll, deadline)? } catch {
+        err => fail fetch_fault(move err),
+    }
+}
+
+/// An h2 client requires an explicit match, even if the server omits ALPN.
+priv fn fetch_handshake(move fd: std.os.Fd, move poll: std.sys.Poller, client: tls.Client, protocol: str, deadline: u64) -> SocketIO
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { FetchError } {
+    if std.tasks.scope_cancelled() {
+        fetch_close_socket(move fd, mut poll)
+        fail FetchError.Cancelled {}
+    }
+    let seed = try { fetch_seed()? } catch {
+        err => {
+            fetch_close_socket(move fd, mut poll)
+            fetch_check_cancel()?
+            fail err
+        },
+    }
+    if std.tasks.scope_cancelled() {
+        fetch_zero_bytes(mut seed)
+        fetch_close_socket(move fd, mut poll)
+        fail FetchError.Cancelled {}
+    }
+    let hs = tls.io.Handshake.from_client_manual(client, move fd, seed, std.sys.Clock.wall())
+    fetch_zero_bytes(mut seed)
+    let (io, alpn) = socket_handshake(move hs, move poll, deadline)?
+    if std.tasks.scope_cancelled() {
+        socket_close(move io, true)
+        fail FetchError.Cancelled {}
+    }
+    if protocol == "h2" && alpn != .Some("h2") {
+        socket_close(move io, true)
+        fail alpn_error()
+    }
+    io
+}
+
+priv fn socket_dial(addrs: Vec<str>, url: Url, client: Option<tls.Client>, protocol: str, deadline: u64) -> SocketIO
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random } fails { FetchError } {
+    let (fd, poll) = fetch_open_socket(addrs, url, deadline)?
+    if url.scheme is .Https {
+        let .Some(c) = client else {
+            fetch_close_socket(move fd, mut poll)
+            fail FetchError.Tls(tls.Error.Protocol { rule: .InternalError, at: .ClientHello })
+        }
+        fetch_handshake(move fd, move poll, c, protocol, deadline)?
+    } else { socket_io(move fd, move poll) }
+}
+
+/// Resolves `u.host` and verifies every returned literal is canonical and allowed by the request's
+/// SSRF policy before any socket opens.
+priv fn http.fetch_addresses(allow_private_ips: bool, u: http.Url) -> Vec<str> needs { http.HostLookup } fails { http.FetchError } {
+    let addrs: Vec<str> = http.HostLookup.resolve(u.host)?
+    if addrs.len() == 0 { fail http.FetchError.NoAddress { host: u.host.clone() } }
+    for i in 0..addrs.len() {
+        let a: str = addrs[i]
+        match http.parse_ip(a) {
+            .None => fail http.FetchError.BadAddress { addr: a.clone() },
+            Option.Some { value: http.Ip.V4 { addr } } => if !allow_private_ips && fetch_private4(addr) {
+                fail http.FetchError.PrivateAddress { host: u.host.clone(), addr: a.clone() }
+            },
+            Option.Some { value: http.Ip.V6 { hi, lo } } => if !allow_private_ips && fetch_private6(hi, lo) {
+                fail http.FetchError.PrivateAddress { host: u.host.clone(), addr: a.clone() }
+            },
+        }
+    }
+    addrs
+}
+
+/// Dials one IPv4 literal under the remaining wall-clock deadline; maps `ETIMEDOUT` to `Timeout`.
+priv fn http.fetch_dial_one(addr: str, port: u16, deadline: u64) -> std.os.Fd needs { std.sys.Net, std.sys.Clock } fails { http.FetchError } {
+    match http.parse_ip(addr) {
+        .None => fail http.FetchError.BadAddress { addr: addr.clone() },
+        Option.Some { value: http.Ip.V6 { hi: _, lo: _ } } => fail http.FetchError.UnsupportedAddress { addr: addr.clone() },
+        Option.Some { value: http.Ip.V4 { addr: ip } } => {
+            let left: u64 = fetch_remaining(deadline)?
+            let timeout: Option<std.os.Timespec> = Option.Some { value: std.os.Timespec { sec: (left / 1000000000).to_i64(), nsec: (left % 1000000000).to_i64() } }
+            let fd: std.os.Fd = try { std.sys.Net.connect(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(ip), port), timeout)? } catch {
+                err => {
+                    if err.kind is std.sys.IoKind.TimedOut || std.sys.Clock.now() >= deadline {
+                        fail http.FetchError.Timeout {}
+                    }
+                    fail http.FetchError.Network { err }
+                },
+            }
+            fd
+        },
+    }
+}
+
+/// Counts remaining addresses in `addrs[from..]` that `fetch_dial_one` currently supports
+/// dialing (IPv4 literals), so unsupported IPv6 or malformed entries do not shrink the
+/// per-attempt timeout budget.
+priv fn fetch_remaining_dialable(addrs: Vec<str>, from: u64) -> u64 {
+    let count: u64 = 0u64
+    for j: u64 in from..addrs.len() {
+        if http.parse_ip(addrs[j]) is Option.Some { value: http.Ip.V4 { .. } } {
+            count += 1u64
+        }
+    }
+    count
+}
+
+/// Divides the remaining time in `(now_ns, deadline)` evenly across `remaining_addrs` (`>= 1`)
+/// so an unresponsive earlier address cannot consume the whole connect budget. Returns
+/// `deadline` when `now_ns >= deadline` or `remaining_addrs <= 1`, gives at least `1` ns when
+/// `0 < rem < remaining_addrs`, never exceeds `deadline`, and never overflows or underflows `u64`.
+priv fn fetch_split_deadline(now_ns: u64, deadline: u64, remaining_addrs: u64) -> u64 {
+    if now_ns >= deadline || remaining_addrs <= 1u64 { return deadline }
+    let rem: u64 = deadline - now_ns
+    let share: u64 = rem / remaining_addrs
+    let budget: u64 = if share == 0u64 { 1u64 } else { share }
+    deadline - (rem - budget)
+}
+
+/// Divides the remaining wall-clock time before `deadline` evenly across `remaining_addrs`
+/// (`>= 1`) so an unresponsive earlier address cannot consume the whole connect budget.
+/// Never returns a deadline past `deadline` or overflows `u64`.
+priv fn fetch_attempt_deadline(deadline: u64, remaining_addrs: u64) -> u64 needs { std.sys.Clock } fails { http.FetchError } {
+    let rem: u64 = fetch_remaining(deadline)?
+    fetch_split_deadline(deadline - rem, deadline, remaining_addrs)
+}
+
+/// Dials the first address that connects, splitting the remaining connect time across the
+/// remaining dialable addresses and stopping immediately on cancellation or once the overall
+/// `deadline` expires.
+priv fn http.fetch_dial(addrs: Vec<str>, port: u16, host: str, deadline: u64) -> std.os.Fd needs { std.sys.Net, std.sys.Clock } fails { http.FetchError } {
+    loop (i: u64 = 0, last: Option<http.FetchError> = Option.None) {
+        fetch_check_cancel()?
+        if i >= addrs.len() {
+            let why: http.FetchError = last ?? http.FetchError.NoAddress { host: host.clone() }
+            fail why
+        }
+        let is_v4: bool = http.parse_ip(addrs[i]) is Option.Some { value: http.Ip.V4 { .. } }
+        let dialed: Option<std.os.Fd> = try {
+            let attempt_dl: u64 = if is_v4 {
+                fetch_attempt_deadline(deadline, fetch_remaining_dialable(addrs, i))?
+            } else {
+                deadline
+            }
+            Option.Some { value: fetch_dial_one(addrs[i], port, attempt_dl)? }
+        } catch {
+            http.FetchError.Cancelled {} => fail http.FetchError.Cancelled {},
+            http.FetchError.Timeout {} => {
+                fetch_check_cancel()?
+                if i + 1 >= addrs.len() || std.sys.Clock.now() >= deadline || fetch_remaining_dialable(addrs, i + 1) == 0u64 {
+                    fail http.FetchError.Timeout {}
+                }
+                last = Option.Some(http.FetchError.Timeout {})
+                Option.None
+            },
+            err => {
+                fetch_check_cancel()?
+                last = Option.Some(err)
+                Option.None
+            },
+        }
+        match dialed {
+            .Some(fd) => {
+                if std.tasks.scope_cancelled() {
+                    std.sys.Net.close(move fd) ?? ()
+                    fail http.FetchError.Cancelled {}
+                }
+                break fd
+            },
+            .None => (),
+        }
+        continue(i + 1, last)
+    }
+}
+
+/// One upstream endpoint to dial: a TCP `host` (DNS name, IPv4 literal, or bare IPv6 literal
+/// without brackets) and `port`, or an `AF_UNIX` stream `path`.
+@derive(std.Eq, std.Show)
+pub enum http.UpstreamTarget {
+    Tcp { host: str, port: u16 },
+    Unix { path: str },
+}
+
+priv fn upstream_port_parse(text: str) -> Option<u16> {
+    if text.len == 0 || text.len > 5 { return .None }
+    let value: u32 = 0
+    for i in 0..text.len {
+        let b: u8 = text.byte(i)
+        if b < 48 || b > 57 { return .None }
+        value = value * 10 + (b - 48).to_u32()
+    }
+    if value == 0 || value > 65535 { Option.None } else { Option.Some(value.to_u16()) }
+}
+
+priv fn upstream_host_ok(host: str) -> bool {
+    if host.len == 0 || host.len > 253 { return false }
+    match fetch_valid_host(host) {
+        Option.Some { value: tls.ServerName.Dns { .. } } => true,
+        Option.Some { value: tls.ServerName.Ip4 { .. } } => true,
+        _ => false,
+    }
+}
+
+/// Parses an upstream endpoint: `"unix:/path"", `"[::1]:8080"`, or `"host:port"`. IPv6 hosts
+/// must be bracketed; the returned `Tcp.host` is bare (brackets stripped) and `Unix.path` has
+/// the `unix:` prefix removed. Invalid syntax, port 0, a missing/empty path, or a path past
+/// `std.os.UNIX_PATH_MAX` fails `FetchError.BadUrl`.
+pub fn http.parse_upstream_target(spec: str) -> http.UpstreamTarget fails { http.FetchError } {
+    if spec.starts_with("unix:") {
+        let path: str = spec[5..spec.len]
+        if path.len == 0 || path.len > std.os.UNIX_PATH_MAX { fail http.FetchError.BadUrl { url: spec.clone() } }
+        for i in 0..path.len {
+            if path.byte(i) == 0 { fail http.FetchError.BadUrl { url: spec.clone() } }
+        }
+        return http.UpstreamTarget.Unix { path: path.clone() }
+    }
+    if spec.len > 0 && spec.byte(0) == 91 {
+        let close: u64 = spec.find("]") ?? fail http.FetchError.BadUrl { url: spec.clone() }
+        let host: str = spec[1..close]
+        if !(http.parse_ip(host) is Option.Some { value: http.Ip.V6 { .. } }) {
+            fail http.FetchError.BadUrl { url: spec.clone() }
+        }
+        if close + 1 >= spec.len || spec.byte(close + 1) != 58 {
+            fail http.FetchError.BadUrl { url: spec.clone() }
+        }
+        let start: u64 = close + 2
+        let port: u16 = match upstream_port_parse(spec[start..spec.len]) {
+            .Some(value) => value,
+            .None => fail http.FetchError.BadUrl { url: spec.clone() },
+        }
+        return http.UpstreamTarget.Tcp { host: host.clone(), port }
+    }
+    let colon: u64 = spec.find(":") ?? fail http.FetchError.BadUrl { url: spec.clone() }
+    let host: str = spec[0..colon]
+    if !upstream_host_ok(host) { fail http.FetchError.BadUrl { url: spec.clone() } }
+    let start: u64 = colon + 1
+    let port: u16 = match upstream_port_parse(spec[start..spec.len]) {
+        .Some(value) => value,
+        .None => fail http.FetchError.BadUrl { url: spec.clone() },
+    }
+    http.UpstreamTarget.Tcp { host: host.clone(), port }
+}
+
+/// Whether a pre-byte peer drop allows one automatic transport retry: safe read-only
+/// `GET`/`HEAD` requests only, before any response byte or interim `1xx` head arrives.
+priv fn http.fetch_retryable(err: http.FetchError, method: http.Method, empty: bool) -> bool {
+    (method is .Get | .Head) && empty && fetch_err_is_peer_drop(err)
+}
+
+/// Opens a non-blocking TCP socket and registered `Poller` for `u`.
+priv fn http.fetch_open_socket(addrs: Vec<str>, u: http.Url, deadline: u64) -> (std.os.Fd, std.sys.Poller)
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll }
+    fails { http.FetchError } {
+    let fd: std.os.Fd = fetch_dial(addrs, fetch_port(u), u.host, deadline)?
+    let (peer, poll): (std.os.Fd, std.sys.Poller) = try { prepare_socket(move fd)? } catch {
+        err => {
+            fetch_check_cancel()?
+            fail err
+        },
+    }
+    if std.tasks.scope_cancelled() {
+        fetch_close_socket(move peer, mut poll)
+        fail http.FetchError.Cancelled {}
+    }
+    (peer, poll)
+}
+
+priv fn prepare_socket(move fd: std.os.Fd) -> (std.os.Fd, std.sys.Poller)
+    needs { std.sys.Net, std.sys.Poll } fails { FetchError } {
+    try { prepare_socket_io(move fd)? } catch {
+        err => fail http.FetchError.Network { err },
+    }
+}
+
+/// One attempt against a fresh socket: dial, `O_NONBLOCK`, poll queue, and cleartext or TLS 1.3 exchange.
+priv fn fetch_attempt(addrs: Vec<str>, u: Url, client: Option<tls.Client>, request: std.bytes.Bytes, deferred: u64, deadline: u64, mut reader: Reader) -> Reply
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random } fails { FetchError } {
+    let picked: Option<StreamDeadline> = Option.Some {
+        value: StreamDeadline { at_ns: deadline, phase: TimeoutPhase.Total },
+    }
+    try {
+        fetch_attempt_timed(addrs, u, client, request, deferred, picked, 0u64, 0u64, Option.Some(deadline), mut reader)?
+    } catch {
+        FetchTimedError { err, .. } => fail err,
+    }
+}
+
+priv fn fetch_attempt_timed(
+    addrs: Vec<str>,
+    u: Url,
+    client: Option<tls.Client>,
+    request: std.bytes.Bytes,
+    deferred: u64,
+    connect_dl: Option<StreamDeadline>,
+    headers_ms: u64,
+    idle_ms: u64,
+    total_at: Option<u64>,
+    mut reader: Reader,
+) -> Reply
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random } fails { FetchTimedError } {
+    fetch_check_cancel_timed()?
+    let now0: u64 = std.sys.Clock.now()
+    fetch_check_expired(now0, connect_dl)?
+    let dial_ns: u64 = fetch_deadline_ns(now0, connect_dl)
+    let dial_phase: TimeoutPhase = fetch_deadline_phase(connect_dl, TimeoutPhase.Connect)
+    let io = try { socket_dial(addrs, u, client, "http/1.1", dial_ns)? } catch {
+        err => fail FetchTimedError { err, phase: dial_phase },
+    }
+    let reply = try {
+        fetch_check_cancel_timed()?
+        let head_start: u64 = std.sys.Clock.now()
+        fetch_check_expired(head_start, connect_dl)?
+        let head_dl: Option<StreamDeadline> = fetch_phase_deadline(head_start, headers_ms, TimeoutPhase.Header, total_at)
+        fetch_over_timed(mut io, mut reader, request, deferred, head_dl, idle_ms, total_at)?
+    } catch {
+        te => {
+            socket_close(move io, true)
+            fetch_check_cancel_timed()?
+            fail te
+        },
+    }
+    let close_now: u64 = std.sys.Clock.now()
+    let close_ns: u64 = match total_at {
+        .Some(ta) => ta,
+        .None => read_deadline(close_now, CLIENT_FETCH_NO_TIMEOUT_MS),
+    }
+    socket_close_before(move io, close_ns)
+    if std.tasks.scope_cancelled() {
+        pool_reply_zeroize(mut reply)
+        fail FetchTimedError { err: FetchError.Cancelled {}, phase: TimeoutPhase.Total }
+    }
+    reply
+}
+
+/// One single-hop HTTP/1.1 exchange enforcing `allow_http`, host validity, request framing, and
+/// SSRF policy before dialing, then running one attempt (plus one retry on safe `GET`/`HEAD`
+/// pre-byte drops) with per-phase deadlines capped by `total_at`. `reader` must be new,
+/// and the caller wipes its `plain` and `body` on every exit.
+priv fn http.fetch_once_core(
+    u: http.Url,
+    method: http.Method,
+    headers: str,
+    body: http.ClientBody,
+    started: u64,
+    budget: FetchPhaseBudget,
+    total_at: Option<u64>,
+    allow_http: bool,
+    allow_private_ips: bool,
+    client: Option<tls.Client>,
+    mut reader: Reader,
+) -> http.Reply
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, http.HostLookup }
+    fails { FetchTimedError } {
+    fetch_check_cancel_timed()?
+    if u.scheme is http.Scheme.Http && !allow_http {
+        fail FetchTimedError { err: http.FetchError.Insecure { url: http.url_text(u) }, phase: TimeoutPhase.Total }
+    }
+    if fetch_valid_host(u.host) is .None {
+        fail FetchTimedError { err: http.FetchError.BadUrl { url: http.url_text(u) }, phase: TimeoutPhase.Total }
+    }
+    let request: std.bytes.Bytes = try { fetch_request_bytes(method, u, headers, body)? } catch {
+        err => fail FetchTimedError { err, phase: TimeoutPhase.Total },
+    }
+    defer request.zeroize()
+    fetch_check_cancel_timed()?
+    let connect_dl: Option<StreamDeadline> = fetch_phase_deadline(started, budget.connect_ms, TimeoutPhase.Connect, total_at)
+    fetch_check_expired(std.sys.Clock.now(), connect_dl)?
+    let addrs: Vec<str> = try { fetch_addresses(allow_private_ips, u)? } catch {
+        err => {
+            fetch_check_cancel_timed()?
+            fetch_check_expired(std.sys.Clock.now(), connect_dl)?
+            fail FetchTimedError { err, phase: fetch_deadline_phase(connect_dl, TimeoutPhase.Connect) }
+        },
+    }
+    fetch_check_cancel_timed()?
+    fetch_check_expired(std.sys.Clock.now(), connect_dl)?
+    let deferred: u64 = defer_bytes(headers, body)
+    loop (tries: u8 = 0) {
+        fetch_check_cancel_timed()?
+        let attempt_connect_dl: Option<StreamDeadline> = if tries == 0u8 {
+            connect_dl
+        } else {
+            fetch_phase_deadline(std.sys.Clock.now(), budget.connect_ms, TimeoutPhase.Connect, total_at)
+        }
+        let got: Option<http.Reply> = try {
+            Option.Some {
+                value: fetch_attempt_timed(
+                    addrs,
+                    u,
+                    client,
+                    request,
+                    deferred,
+                    attempt_connect_dl,
+                    budget.headers_ms,
+                    budget.idle_ms,
+                    total_at,
+                    mut reader,
+                )?,
+            }
+        } catch {
+            te => {
+                fetch_check_cancel_timed()?
+                if tries == 0u8 && fetch_retryable(te.err, method, reader.plain.len() == 0u64 && reader.interim == 0u8) {
+                    Option.None
+                } else {
+                    fail te
+                }
+            },
+        }
+        if got is .Some(value) { break value }
+        // Only an attempt that received nothing is retried, so `reader` still has its initial state
+        // apart from capacity, which is wiped before reuse.
+        reader.plain.zeroize()
+        continue(tries + 1u8)
+    }
+}
+
+/// One single-hop HTTP/1.1 exchange under one whole-exchange wall-clock deadline: enforces
+/// `allow_http`, host validity, request framing, and SSRF policy before dialing, then runs one
+/// attempt (plus one retry on safe `GET`/`HEAD` pre-byte drops).
+priv fn http.fetch_once(
+    u: http.Url,
+    method: http.Method,
+    headers: str,
+    body: http.ClientBody,
+    max_bytes: u64,
+    timeout_ms: u64,
+    allow_http: bool,
+    allow_private_ips: bool,
+    roots: tls.TrustStore,
+) -> http.Reply
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, http.HostLookup }
+    fails { http.FetchError } {
+    fetch_check_cancel()?
+    if u.scheme is http.Scheme.Http && !allow_http {
+        fail http.FetchError.Insecure { url: http.url_text(u) }
+    }
+    let started: u64 = std.sys.Clock.now()
+    fetch_check_cancel()?
+    let budget: FetchPhaseBudget = FetchPhaseBudget { connect_ms: 0u64, headers_ms: 0u64, idle_ms: 0u64 }
+    let total_at: Option<u64> = Option.Some { value: http.read_deadline(started, timeout_ms) }
+    let client: Option<tls.Client> = fetch_client_for_url(u, roots, "http/1.1")?
+    defer fetch_client_close(move client)
+    let reader = Reader.new(max_bytes, method is .Head)
+    defer {
+        reader.plain.zeroize()
+        reader.body.zeroize()
+    }
+    try {
+        fetch_once_core(u, method, headers, body, started, budget, total_at, allow_http, allow_private_ips, client, mut reader)?
+    } catch {
+        FetchTimedError { err, .. } => fail err,
+    }
+}
+
+/// Single-hop exchange with a reusable TLS client built by the caller. Cleartext requests pass
+/// no client; HTTPS requests pass a client whose name and ALPN match the URL and this protocol.
+/// `reader` must be new, and holds [[reader_header_lines]] on success. The caller wipes its `plain`
+/// and `body` on every exit.
+priv fn http.fetch_once_timed_with_client(
+    u: http.Url,
+    method: http.Method,
+    headers: str,
+    body: http.ClientBody,
+    timeout: ClientTimeout,
+    allow_http: bool,
+    allow_private_ips: bool,
+    client: Option<tls.Client>,
+    mut reader: Reader,
+) -> http.Reply
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, http.HostLookup }
+    fails { FetchTimedError } {
+    let started: u64 = std.sys.Clock.now()
+    let total_at: Option<u64> = stream_opt_deadline(started, timeout.total_ms)
+    let budget: FetchPhaseBudget = FetchPhaseBudget {
+        connect_ms: timeout.connect_ms,
+        headers_ms: timeout.headers_ms,
+        idle_ms: timeout.idle_ms,
+    }
+    fetch_once_core(u, method, headers, body, started, budget, total_at, allow_http, allow_private_ips, client, mut reader)?
+}

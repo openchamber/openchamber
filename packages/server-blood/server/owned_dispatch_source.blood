@@ -1,0 +1,76 @@
+namespace server
+
+// Scope the provider to one authenticated WorkerHandler.handle call. Two
+// byte-identical requests must never share the same provider.
+priv struct DispatchProof {
+    id: str,
+    generation: str,
+    profile: str,
+    directory: str,
+    route: u32,
+    fingerprint: str,
+}
+
+priv service OwnedDispatchContext {
+    fn proof() -> Option<DispatchProof>;
+}
+
+priv layer OwnedDispatch(active: DispatchProof): OwnedDispatchContext {
+    fn proof() -> Option<DispatchProof> { .Some(active.clone()) }
+}
+
+priv fn dispatch_fingerprint(req: http.Request, nonce: str) -> str {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str(nonce)
+    bytes.push_str(":${req.body_span.off}:${req.body_span.len}:")
+    bytes.push_bytes(req.rx.view_of())
+    std.enc.hex_32(std.crypto.sha256(bytes.view_of()))
+}
+
+priv fn dispatch_authenticated(config: Access, req: http.Request) -> bool {
+    let .Some(fields) = request_headers(req) else { return false }
+    let path = std.text.from_utf8_slice(req.path()) ?? return false
+    local(fields,config,req.route_id,path) && authorized(fields,config.token) &&
+        fields.get("upgrade").is_none() && fields.get("cookie").is_none()
+}
+
+priv fn owned_dispatch_begin(config: Access, meta: http.RequestMeta, req: http.Request)
+    -> Option<DispatchProof> needs { std.sys.Random, ochandoff.Channel } {
+    if meta.cancelled || meta.request_id == 0 || meta.route_id != req.route_id || req.route_id == http.NO_ROUTE ||
+        meta.match_status != 200 || req.match_status != 200 || !dispatch_authenticated(config,req) ||
+        !ochandoff.live() { return .None }
+    let generation = ochandoff.generation()
+    if generation.is_empty() { return .None }
+    let id = std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)
+    let fingerprint = dispatch_fingerprint(req,id)
+    .Some(DispatchProof { id, generation, profile: config.profile.path.clone(), directory: config.root.clone(),
+        route: req.route_id, fingerprint })
+}
+
+priv fn owned_dispatch_current(config: Access, req: http.Request)
+    -> Option<str> needs { OwnedDispatchContext, ochandoff.Channel } {
+    let proof = OwnedDispatchContext.proof()?
+    if req.match_status != 200 || proof.route != req.route_id || proof.profile != config.profile.path ||
+        proof.directory != config.root || proof.generation != ochandoff.generation() ||
+        !dispatch_authenticated(config,req) || dispatch_fingerprint(req,proof.id) != proof.fingerprint ||
+        std.tasks.scope_cancelled() ||
+        !ochandoff.live() { return .None }
+    .Some(proof.id.clone())
+}
+
+// The existing writer supplies the status from core_status(call, "Before").
+// Reuse the validated bridge projection without keeping its input or policy.
+priv fn owned_dispatch_capture(mut host: OwnedHost, batch: IssuerBridgeBatch,
+    frame: std.json.Value, status: str) -> Option<ocdispatchsource.Event> {
+    let call = batch.call?
+    let scope = batch.event.policy.scope
+    if !host.dispatch_source.before(frame,scope,status) { return .None }
+    let event = host.dispatch_source.current(scope)?
+    if event.origin() != batch.event.origin || event.dispatch != batch.event.dispatch ||
+        event.pid != call.pid || event.generation != call.generation || event.execution != call.execution ||
+        event.session != call.session || event.call != call.id || event.action != call.action {
+        host.dispatch_source.terminal(event.execution,event.session,event.call)
+        return .None
+    }
+    .Some(move event)
+}

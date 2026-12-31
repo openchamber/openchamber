@@ -1,0 +1,79 @@
+namespace ocnodes
+
+pub struct Candidate {
+    pub id: str,
+    pub name: str,
+    pub directory: str,
+    pub route: str,
+    pub running: u64,
+    pub resources: Resources,
+    pub stale: bool = false,
+}
+
+@derive(std.Json)
+pub struct Passed {
+    pub name: str,
+    pub reason: str,
+}
+
+pub struct Draft {
+    pub choices: Vec<Candidate> = [],
+    pub passed: Vec<Passed> = [],
+}
+
+priv fn order(route: str) -> u64 {
+    match route { "local" => 0, "direct" => 1, "ssh" | "forward" => 2, _ => 3 }
+}
+
+priv fn compare(a: Candidate, b: Candidate) -> Ordering {
+    let l = health(a.resources)
+    let r = health(b.resources)
+    if l.tier != r.tier { return if l.tier < r.tier { .Less } else { .Greater } }
+    if l.score != r.score { return if l.score > r.score { .Less } else { .Greater } }
+    if a.running != b.running { return if a.running < b.running { .Less } else { .Greater } }
+    if order(a.route) == order(b.route) { return .Equal }
+    if order(a.route) < order(b.route) { .Less } else { .Greater }
+}
+
+pub fn pass(mut d: Draft, name: str, reason: str) {
+    d.passed.push(Passed { name: name.clone(), reason: reason.clone() })
+}
+
+pub fn rank(mut d: Draft, preferred: str) {
+    let fresh = false
+    for row in d.choices { if !row.stale { fresh = true } }
+    let ranked: Vec<Candidate> = []
+    for row in d.choices {
+        if fresh && row.stale { d.passed.push(Passed { name: row.name.clone(), reason: "the last report is too old" }) }
+        else { ranked.push(row.clone()) }
+    }
+    ranked.sort_by { left,right =>
+        if left.id == right.id { .Equal }
+        else if left.id == preferred { .Less }
+        else if right.id == preferred { .Greater }
+        else { compare(left,right) }
+    }
+    d.choices = move ranked
+}
+
+pub fn confirmable(resources: Resources) -> bool { (resources.diskFree ?? 0) >= 8589934592 }
+
+pub fn choice(d: Draft) -> str {
+    let passed = std.json.encode(d.passed)
+    let .Some(first) = d.choices.get_view(0) else { return "{\"target\":null,\"passed\":$passed}" }
+    let h = health(first.resources)
+    let pressure = true
+    for row in d.choices { if health(row.resources).tier < 2 { pressure = false } }
+    let reason = if h.tier == 3 || pressure { "pressure" } else if d.choices.len() == 1 { "only" }
+        else if h.unknown { "unknown" }
+        else if h.score == health(d.choices[1].resources).score && first.running < d.choices[1].running { "fewer" }
+        else { "headroom" }
+    let target = std.json.object()
+    if first.id == "local" { target.push("kind",.Str("local")) }
+    else {
+        target.push("kind",.Str("node"))
+        target.push("nodeId",.Str(first.id.clone()))
+        target.push("name",.Str(first.name.clone()))
+    }
+    "{\"target\":${target.finish().encode()},\"directory\":${std.json.encode(first.directory)},\"reason\":\"$reason\",\"passed\":$passed}"
+}

@@ -1,0 +1,39 @@
+namespace core
+
+pub fn tea_timeline(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let seen = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    for event in fg_items(c, c.arg(0))? {
+        let kind = forge_word(c, event, "type")?
+        if kind != "issue_ref" && kind != "pull_ref" && kind != "comment_ref" { continue }
+        let target = c.get(event, "ref_issue")?
+        if !fg_plain(c, target)? { continue }
+        let url = c.get(target, "html_url")?
+        let number = c.get(target, "number")?
+        if forge_text(c, url)?.is_empty() || !core.napi.js_is_true(c.env,
+            c.method(core.napi.js_global(c.env, "Number")?, "isSafeInteger", [number])?)? { continue }
+        let comment = if kind == "comment_ref" { c.get(event, "ref_comment")? } else { c.null() }
+        let date = fg_fallback(c, comment, "created_at", fg_fallback(c, event, "created_at", c.null())?)?
+        let previous = c.method(seen, "get", [url])?
+        if git_present(c, previous)? && forge_word(c, previous, "createdAt")? <= forge_text(c, date)? { continue }
+        let pull = kind == "pull_ref" || fg_plain(c, c.get(target, "pull_request")?)? ||
+            git_present(c, forge_match(c, url, r"/pulls/\d+(?:$|[?#/])")?)?
+        let row = c.object()?
+        c.set(row, "kind", c.string(if pull { "pull" } else { "issue" })?)?
+        c.set(row, "number", number)?
+        c.set(row, "url", url)?
+        c.set(row, "createdAt", date)?
+        forge_optional(c, row, "title", target, "title")?
+        forge_optional(c, row, "repo", c.get(target, "repository")?, "full_name")?
+        let user = forge_field(c, comment, "user")?
+        if !git_present(c, user)? { user = c.get(event, "user")? }
+        if !forge_word(c, user, "login")?.is_empty() {
+            let author = c.object()?
+            c.set(author, "login", c.get(user, "login")?)?
+            forge_optional(c, author, "avatarUrl", user, "avatar_url")?
+            c.set(row, "author", author)?
+        }
+        let _ = c.method(seen, "set", [url, row])?
+    }
+    let rows = c.method(core.napi.js_global(c.env, "Array")?, "from", [c.method(seen, "values", [])?])?
+    c.method(rows, "sort", [c.arg(1)])?
+}

@@ -1,0 +1,127 @@
+namespace server
+
+priv const WAIT_FILE: str = "session-waits.blood.json"
+
+@derive(std.Json)
+priv struct WaitFile {
+    pub machine: str,
+    pub lock_dev: u64,
+    pub lock_inode: u64,
+    pub lock_generation: str,
+    pub root: str,
+    pub session: str,
+    pub journal: ocwait.Journal,
+    pub retired: Vec<str> = [],
+}
+
+priv struct WaitState {
+    original: str,
+    file: WaitFile,
+    events: Vec<str> = [],
+}
+
+priv fn wait_scope(config: Access, human: bool) -> ocdispatch.Scope needs { std.sys.Clock } {
+    ocdispatch.Scope { caller: if human { ocdispatch.Caller.Human } else { .Plugin },
+        session: config.watch_owner.clone(), directory: config.root.clone(), project: ocknowledge.project_id(config.root),
+        allowed: true, now: machine_time() }
+}
+
+// The private listener holds wait.lock while pairing locks the directory.
+priv fn wait_load(config: Access, scope: ocdispatch.Scope) -> Option<WaitState> needs { std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) || !lead_id(scope.session) || scope.project.is_empty() { return .None }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+    defer dir.close_quiet()
+    let original = result_raw(dir, WAIT_FILE) ?? return .None
+    if original.is_empty() {
+        match (try std.os.lstat("${config.profile.path}/render-later-pages.json")) {
+            .Ok(_) => return .None,
+            .Err(reason) => { if reason.code != std.os.ENOENT { return .None } },
+        }
+    }
+    let file = if original.is_empty() {
+        WaitFile { machine: config.server_id.clone(), root: config.root.clone(), session: scope.session.clone(),
+            lock_dev: config.writer_pin.dev, lock_inode: config.writer_pin.inode,
+            lock_generation: config.writer_generation.clone(),
+            journal: ocwait.Journal.new(scope.project) }
+    } else { std.json.decode<WaitFile>(original) ?? return .None }
+    if file.root != config.root || file.session != scope.session || file.machine != config.server_id ||
+        file.lock_dev != config.writer_pin.dev || file.lock_inode != config.writer_pin.inode ||
+        file.lock_generation != config.writer_generation ||
+        ocwait.Journal.decode(scope.project, file.journal.encode()).is_none() { return .None }
+    for row in file.journal.pending() {
+        if row.session != scope.session || row.directory != config.root ||
+            (!row.automation.is_empty() && !safe_id(row.automation)) || file.retired.contains(row.automation) { return .None }
+    }
+    for id in file.retired { if !safe_id(id) { return .None } }
+    .Some(WaitState { original, file })
+}
+
+priv fn wait_commit(config: Access, mut state: WaitState, candidate: WaitFile, scope: ocdispatch.Scope)
+    -> bool needs { DispatchGate, std.sys.Fs, std.os.Libc } {
+    let next = candidate.clone()
+    let pending = next.journal.pending()
+    for old in state.file.journal.pending() {
+        if old.automation.is_empty() { continue }
+        let kept = false
+        for item in pending { if item.automation == old.automation { kept = true } }
+        if !kept && !next.retired.contains(old.automation) { next.retired.push(old.automation.clone()) }
+    }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    let encoded = std.json.encode(next)
+    if !dispatch_allowed(config) || !checkpoint(dir, config, WAIT_FILE, state.original, encoded) { return false }
+    for pull in [true, false] {
+        let event = next.journal.event(scope, pull)
+        if event != state.file.journal.event(scope, pull) && event.is_some() {
+            if state.events.len() >= 128 { state.events.clear() }
+            state.events.push(event ?? "")
+        }
+    }
+    state.original = move encoded
+    state.file = move next
+    true
+}
+
+priv fn wait_cleanup(config: Access, mut state: WaitState, scope: ocdispatch.Scope)
+    -> bool needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    if state.file.retired.is_empty() { return true }
+    let candidate = state.file.clone()
+    candidate.retired.clear()
+    for id in state.file.retired {
+        if !safe_id(id) || !dispatch_allowed(config) { return false }
+        let .Some(req) = signed_request(config, "/api/experimental/automation/$id", .None, true) else { return false }
+        let status = match (try opencode_execute(req.with_timeout(http.ClientTimeout { total_ms: 15000 }))) {
+            .Ok(reply) => reply.status, .Err(_) => 0,
+        }
+        if status != 404 && (status < 200 || status >= 300) { candidate.retired.push(id.clone()) }
+    }
+    wait_commit(config, mut state, candidate, scope)
+}
+
+priv fn wait_http(config: Access, mut state: WaitState, req: http.Request) -> http.Response
+    needs { DispatchGate, std.sys.Clock, std.sys.Fs, std.os.Libc, http.Client } {
+    let scope = wait_scope(config, true)
+    let id = req.route_id
+    let op: ocwait.Op = match id {
+        310 => .GetWaits, 311 => .DeleteWaits, 312 => .GetPulls, 313 => .DeletePulls,
+        _ => return problem(404, "Not found"),
+    }
+    let deleting = id == 311 || id == 313
+    if !dispatch_allowed(config) || (deleting && (req.param(0) ?? "") != scope.session) { return problem(403, "Forbidden") }
+    let .Some(params) = parameters(req) else { return problem(400, "Invalid wait query") }
+    let input = std.json.object()
+    for (name, value) in params {
+        if !deleting || name != (if id == 311 { "waitId" } else { "url" }) || value.trim().is_empty() {
+            return problem(400, "Invalid wait query")
+        }
+        input.push(name, .Str(value.clone()))
+    }
+    let failed = problem(503, "Wait store unavailable")
+    let candidate = state.file.clone()
+    let reply = candidate.journal.apply(scope, op, input.finish(), ocwait.Context {})
+    if reply.status == 200 && deleting {
+        if !wait_commit(config, mut state, candidate, scope) { return failed }
+        let _ = wait_cleanup(config, mut state, scope)
+    }
+    json(reply.status, reply.json.clone())
+}

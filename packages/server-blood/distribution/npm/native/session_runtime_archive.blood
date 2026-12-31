@@ -1,0 +1,44 @@
+namespace core
+
+pub fn sr_archive_batch(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let applied = Vec.new<u64>()
+    let failed = Vec.new<u64>()
+    let ids = folder_rows(c, c.arg(0))?
+    for i in 0..ids.len() {
+        if !core.napi.js_own(c.env, c.arg(0), "${i}")? { continue }
+        if !core.napi.js_truthy(c.env, core.napi.js_at(c.env, c.arg(1), i.to_u32())?)? { failed.push(ids[i]); continue }
+        let row = c.object()?
+        c.set(row, "id", ids[i])?
+        c.set(row, "archivedAt", c.arg(2))?
+        applied.push(row)
+    }
+    let result = c.object()?
+    c.set(result, if missing_value(c, c.arg(2))? { "restored" } else { "archived" }, core.napi.js_list(c.env, applied)?)?
+    c.set(result, "failedIds", core.napi.js_list(c.env, failed)?)?
+    result
+}
+
+pub fn sr_archive_deletion(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, c.arg(0))? is .Undefined { return c.string("missing")? }
+    if core.napi.js_type(c.env, c.arg(0))? != .Number || core.napi.js_f64(c.env, c.arg(0))? >= core.napi.js_f64(c.env, c.arg(1))? { return c.string("kept")? }
+    c.null()
+}
+
+pub fn sr_archive_state(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let finite = c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [c.arg(0)])?
+    c.string(if core.napi.js_truthy(c.env, finite)? { "archived" } else { "active" })?
+}
+
+pub fn sr_route(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let body = c.arg(0)
+    let fields = c.object()?
+    for key in ["sessionId", "directory", "id"] { c.set(fields, key, wire_trim(c, body, key)?)? }
+    let style = event_field(c, body, "responseStyleInstruction")?
+    if delta_string(c, style)? || core.napi.js_type(c.env, style)? is .Null { c.set(fields, "responseStyleInstruction", style)? }
+    let kind = sr_text(c, body, "kind")?
+    let pinned = event_field(c, body, "pinned")?
+    if (kind == "note" || kind == "plan") && (core.napi.js_same(c.env, pinned, c.boolean(false))? || core.napi.js_same(c.env, pinned, c.boolean(true))?) {
+        c.set(fields, "pin", body)?
+    }
+    fields
+}

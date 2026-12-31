@@ -1,0 +1,60 @@
+namespace server
+
+priv fn fork_rules(rules: std.json.Value) -> Option<std.json.Value> {
+    let injected = std.json.Value.parse(OPERATOR_RULES) ?? return .None
+    let kept: buf<std.json.Value> = std.buf.new()
+    if !rules.is_null() && !rules.is_array() { return .None }
+    for i in 0..rules.len() {
+        let .Some(rule) = rules.at_view(i) else { return .None }
+        let inherited = false
+        for j in 0..injected.len() {
+            let .Some(own) = injected.at_view(j) else { return .None }
+            if field_text(rule, "action") == field_text(own, "action") && field_text(rule, "resource") == field_text(own, "resource") &&
+                field_text(rule, "effect") == field_text(own, "effect") { inherited = true }
+        }
+        if !inherited { kept.push(rule.to_owned()) }
+    }
+    .Some(.List { items: kept })
+}
+
+priv fn fork_detached(oc: std.json.Value, drop: Vec<str>) -> bool {
+    for key in drop {
+        if oc.get_view(key).is_some() { return false }
+    }
+    true
+}
+
+priv fn fork_inventory(config: Access) -> Option<Set<str>>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    session_inventory(config) { _row => () }
+}
+
+priv fn session_inventory(config: Access, visit: std.json.Value -> ()) -> Option<Set<str>>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let ids: Set<str> = Set.new()
+    let cursors: Set<str> = Set.new()
+    let path = "/api/session?limit=500"
+    let size: u64 = 0
+    for _ in 0..32 {
+        let .Some(page) = dispatch_get(config, path) else { return .None }
+        size += page.encode().len()
+        let rows = page.get("data") ?? return .None
+        if size > 16777216 || !rows.is_array() || rows.len() > 500 { return .None }
+        for i in 0..rows.len() {
+            let .Some(row) = rows.at_view(i) else { return .None }
+            let id = field_text(row, "id")
+            if !safe_id(id) || !ids.insert(id.clone()) { return .None }
+            visit(row)
+        }
+        let cursor = page.get("cursor") ?? .Null
+        if !cursor.is_null() && !cursor.is_object() { return .None }
+        let next = cursor.get("next") ?? page.get("next") ?? .Null
+        if (page.get("next") ?? next.clone()) != next { return .None }
+        if next.is_null() { return .Some(ids) }
+        let key = next.as_str() ?? return .None
+        if rows.len() == 0 || key.trim().is_empty() || key.len() > 4096 || !cursors.insert(key.clone()) { return .None }
+        path = "/api/session?limit=500&cursor="
+        std.enc.push_percent(mut path, key, .Component)
+    }
+    .None
+}

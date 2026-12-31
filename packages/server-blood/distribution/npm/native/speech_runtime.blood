@@ -1,0 +1,55 @@
+namespace core
+
+priv fn speech_wire(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let socket = c.arg(1)
+    let ctx = c.arg(2)
+    let manager = c.get(ctx,"manager")?
+    let owners = c.get(ctx,"owners")?
+    let none = c.undefined()
+    if core.napi.js_type(c.env,input)? != .Object { return none }
+    let tag = c.get(input,"type")?
+    if core.napi.js_type(c.env,tag)? != .Text { return none }
+    let kind = c.text(tag)?
+    if kind == "ping" {
+        let pong = c.object()?
+        c.set(pong,"type",c.string("pong")?)?
+        return c.method(ctx,"send",[socket,pong])?
+    }
+    let id = c.get(input,"dictationId")?
+    if core.napi.js_type(c.env,id)? != .Text { return none }
+    let active = c.sp_yes(c.method(c.get(manager,"streams")?,"has",[id])?)?
+    if kind == "start" {
+        let format = c.get(input,"format")?
+        if core.napi.js_type(c.env,format)? != .Text { return none }
+        if !active {
+            let final = c.method(ctx,"cached",[id])?
+            if !c.sp_absent(final)? {
+                let answer = c.object()?
+                c.set(answer,"type",c.string("final")?)?
+                c.set(answer,"dictationId",id)?
+                c.set(answer,"text",final)?
+                return c.method(ctx,"send",[socket,answer])?
+            }
+        }
+        let _ = c.method(ctx,"attach",[id,socket])?
+        let options = c.get(input,"options")?
+        let _ = c.method(manager,"handleStart",[id,format,if core.napi.js_type(c.env,options)? == .Object { options } else { c.object()? }])?
+    } else if kind == "cancel" {
+        let _ = c.method(ctx,"forget",[id])?
+        let _ = c.method(manager,"handleCancel",[id])?
+    } else if kind == "chunk" || kind == "finish" {
+        let seq = c.get(input,if kind == "chunk" { "seq" } else { "finalSeq" })?
+        if core.napi.js_type(c.env,seq)? != .Number { return none }
+        let audio = c.get(input,"audio")?
+        if kind == "chunk" && core.napi.js_type(c.env,audio)? != .Text { return none }
+        if !active { let _ = c.method(owners,"set",[id,socket])? }
+        if kind == "finish" { return c.method(manager,"handleFinish",[id,seq])? }
+        let chunk = c.object()?
+        c.set(chunk,"dictationId",id)?
+        c.set(chunk,"seq",seq)?
+        c.set(chunk,"audioBase64",audio)?
+        return c.method(manager,"handleChunk",[chunk])?
+    }
+    none
+}

@@ -1,0 +1,89 @@
+namespace core
+
+// Every route that acts on one chat. The caller decodes the id.
+pub fn isolated_chat_route(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parts = c.text(c.arg(0))?.split("/")
+    let lower = iso_lower(c, c.arg(0))?.split("/")
+    let n = parts.len()
+    let second = lower.get_cloned(2) ?? ""
+    let third = lower.get_cloned(3) ?? ""
+    if n < 4 || !lower[0].is_empty() || lower[1] != "api" { return c.null() }
+    let at: u64 = 0
+    let deeper = false
+    if second == "session" { at = 3 }
+    else if second == "experimental" && third == "session" {
+        at = 4
+        deeper = true
+    }
+    else if second == "openchamber" && third == "sessions" {
+        at = 4
+        deeper = true
+    }
+    else if second == "message-queue" && third == "sessions" { at = 4 }
+    else if second == "goals" && third == "objective" && n == 5 { at = 4 }
+    if at == 0 || n <= at || parts[at].is_empty() { return c.null() }
+    if deeper && (n < at + 2 || n == at + 2 && parts[at + 1].is_empty()) { return c.null() }
+    c.string(parts[at])?
+}
+
+// OpenCode refuses a chat whose parent it does not know, so parents go first.
+pub fn isolated_chat_order(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ids: Vec<str> = []
+    let parents: Map<str, str> = Map.new()
+    for entry in iso_values(c, c.arg(0))? {
+        let id = c.text(core.napi.js_at(c.env, entry, 0)?)?
+        parents.insert(id.clone(), iso_value(c, core.napi.js_at(c.env, entry, 1)?, "")?)
+        ids.push(id)
+    }
+    let placed: Set<str> = Set.new()
+    let order: Vec<str> = []
+    for start in ids {
+        let chain: Vec<str> = []
+        let at = start.clone()
+        while parents.contains(at) && placed.insert(at.clone()) {
+            chain.push(at.clone())
+            at = parents.lookup(at) ?? ""
+        }
+        let i = chain.len()
+        while i > 0 {
+            i -= 1
+            order.push(chain[i].clone())
+        }
+    }
+    iso_argv(c, order)?
+}
+
+pub fn isolated_ssh_destination(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let hit = c.method(c.arg(1), "exec", [c.arg(0)])?
+    if !core.napi.js_truthy(c.env, hit)? { return c.null() }
+    let args: Vec<str> = []
+    let user = core.napi.js_at(c.env, hit, 1)?
+    if core.napi.js_type(c.env, user)? != .Undefined { iso_extend(mut args, ["-l", c.text(user)?]) }
+    let port = core.napi.js_at(c.env, hit, 3)?
+    if core.napi.js_type(c.env, port)? != .Undefined { iso_extend(mut args, ["-p", c.text(port)?]) }
+    iso_extend(mut args, ["--", c.text(core.napi.js_at(c.env, hit, 2)?)?])
+    iso_argv(c, args)?
+}
+
+priv const ISO_BAD_REQUESTS: [str; 15] = [
+    "project_not_registered", "invalid_space_name", "invalid_project_directory", "invalid_snapshot_mode", "invalid_network",
+    "invalid_apply_request", "invalid_branch_name", "invalid_space_id", "invalid_request_body", "invalid_grant_request",
+    "provider_not_supported", "invalid_domain", "invalid_idle_stop", "invalid_setup_commands", "invalid_machine",
+]
+priv const ISO_CONFLICTS: [str; 33] = [
+    "provider_not_offered", "network_is_open", "too_many_domains", "secret_source_missing", "stored_key_missing",
+    "stored_key_is_login", "login_not_found", "login_not_supported", "login_expired", "space_record_unreadable",
+    "space_preparing", "space_creation_failed", "space_busy", "image_pulling", "docker_setup_running",
+    "docker_setup_not_offered", "space_not_running", "branch_exists", "changes_do_not_apply", "changes_route_closed",
+    "changes_partly_applied", "changes_undecided", "changes_too_large", "changes_blocked_by_link", "name_not_allowed_here",
+    "case_only_rename", "patch_not_possible", "nothing_to_apply", "place_cannot_restrict_network", "gatekeeper_missing",
+    "space_setup_running", "chats_not_saved", "place_has_spaces",
+]
+
+pub fn isolated_route_status(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let code = iso_value(c, c.arg(0), "")?
+    if code == "space_not_found" || code == "place_not_found" || code == "provider_not_found" || code == "isolated_spaces_off" { return c.number(404.0)? }
+    for known in ISO_BAD_REQUESTS { if code == known { return c.number(400.0)? } }
+    for known in ISO_CONFLICTS { if code == known { return c.number(409.0)? } }
+    c.number(502.0)?
+}

@@ -1,0 +1,70 @@
+namespace ocanswers
+
+priv fn gone() -> Reply {
+    error(404, "This page is no longer waiting for an answer")
+}
+
+priv fn answer_page(mut r: Runtime, key: Key, input: std.json.Value, now: u64, message: str, once: bool, sink: Effect -> ResultCode) -> Reply needs { std.sys.Fs } {
+    let slot = waiting(r, key)
+    if flag(input, "drawn") {
+        if slot is .Some(i) && r.slots[i].kind is .Draw {
+            let ack = std.json.object()
+            ack.push("result", .Str("drawn"))
+            return settle(mut r, key, sink(.Draw { key: key.clone(), ack: ack.finish() }), ok("{\"drawn\":true}"))
+        }
+        return ok("{\"drawn\":false}")
+    }
+    let answer = match parse_answer(input) {
+        .Ok(v) => move v,
+        .Err(reply) => return move reply,
+    }
+    let success = ok("{\"answered\":${flag(answer, "answered")}}")
+    if slot is .Some(i) {
+        if r.slots[i].kind is .Live {
+            return settle(mut r, key, sink(.Live { key: key.clone(), answer: move answer }), success)
+        }
+        if r.slots[i].kind is .Draw && text(answer, "reason") == "ui-not-drawn" {
+            let ack = std.json.object()
+            ack.push("result", .Str("not-drawn"))
+            ack.push("errors", field(answer, "errors"))
+            return settle(mut r, key, sink(.Draw { key: key.clone(), ack: ack.finish() }), success)
+        }
+        return gone()
+    }
+    let .Some(i) = locate(r.rows, key) else { return gone() }
+    if !r.rows[i].answer.is_null() { return gone() }
+    if !message.starts_with("msg_") { return error(503, "Missing delivery identity") }
+    for row in r.rows { if row.message == message { return error(409, "Duplicate delivery identity") } }
+    let rows = r.rows.clone()
+    rows[i].answer = move answer
+    rows[i].answered = .Some(now)
+    rows[i].message = message.clone()
+    rows[i].claimed = once
+    rows[i].failed = once
+    if !commit(mut r, move rows, key.session) { return error(500, "OpenChamber could not save the answer, so the page stays open") }
+    move success
+}
+
+pub fn Runtime.apply(mut r: Runtime, access: Access, op: Op, input: std.json.Value, now: u64, message_id: str, sink: Effect -> ResultCode) -> Reply needs { std.sys.Fs } {
+    let key = Key { session: text(input, "sessionId"), call: text(input, "callId") }
+    let allowed = match access {
+        .Denied => false,
+        .Owner => true,
+        .Session(id) => !id.is_empty() && id == key.session,
+        .Hub(id) => {
+            if op != .Later && op != .Answer { return error(403, "Open this card in the session machine’s own window.") }
+            if op == .Later && key.session.is_empty() { return error(400, "A hub must name the session whose pages it is reading.") }
+            !id.is_empty() && id == key.session
+        },
+    }
+    if !allowed { return error(403, "Access denied") }
+    if op == .Later || op == .Answer {
+        if r.stopped { return error(503, "Could not read the pages") }
+        if op == .Later { return ok(snapshot(r, key.session, false)) }
+    }
+    if (op == .Secret || (op == .Answer && !flag(input, "drawn"))) && !valid(key) {
+        return error(400, "sessionId and callId are required")
+    }
+    if op == .Answer { return answer_page(mut r, key, input, now, message_id, false, sink) }
+    secret(mut r, key, op, input, sink)
+}

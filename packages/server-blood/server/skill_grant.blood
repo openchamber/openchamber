@@ -1,0 +1,26 @@
+namespace server
+
+priv fn supervised_skill_grant(config: Access, pins: SupervisedPaths) -> SkillGrant
+    needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+    let path = "${pins.base.path}/config"
+    if !config.git_writes || !supervised_current(pins,config.profile,config.root) ||
+        std.sys.Env.var("HOME") != .Some(pins.home.path.clone()) ||
+        std.sys.Env.var("XDG_CONFIG_HOME") != .Some(path.clone()) { return SkillGrant {} }
+    let xdg = private_directory(path)
+    if xdg.path.is_empty() { return SkillGrant {} }
+    let git = git_grant(config.root,pins.base.path)
+    if git.pin.is_empty() { return SkillGrant {} }
+    git.url = ""
+    SkillGrant { git, xdg }
+}
+
+priv fn project_skill_current(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if !config.git_writes { return false }
+    let .Some(pins) = config.supervised else { return git_current(config) }
+    let grant = config.skill_git
+    if grant.git.pin.is_empty() || grant.git.home != pins.home.path ||
+        grant.git.xdg != "${pins.base.path}/config" || private_directory(grant.git.xdg) != grant.xdg { return false }
+    let scoped = config.clone()
+    scoped.git_live = grant.git.clone()
+    git_current(scoped)
+}

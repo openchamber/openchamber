@@ -1,0 +1,117 @@
+namespace ocpairing
+
+priv fn concurrent() needs { std.sys.Fs, std.sys.Env, std.os.Libc, Native, std.sys.Clock, std.tasks.Tasks }
+    fails { std.sys.IoError, std.os.Errno, Error }
+{
+    let temp = std.r#test.TempDir.with_prefix("ocpair-workers")?
+    defer temp.close_quiet()
+    let store = Store { profile: temp.path().clone(), server_id: "server-identifier", hubs_allowed: true }
+    let req = input(store.issue(Options {})?)
+    let (a, b) = all { denied(store, req)?, denied(store, req)? }
+    if a == b { fail .Invalid }
+}
+
+test "only one pool worker redeems a shared invitation" {
+    provide { Native, std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let result: Option<()> = try concurrent()
+        assert(result.is_some())
+    }
+}
+
+priv fn input(pair: Pairing) -> Redemption {
+    Redemption { pairingId: pair.id.clone(), secret: pair.secret.clone(), clientKind: "hub", hubServerId: "remote-server-id" }
+}
+
+priv fn exercise() needs { std.sys.Fs, std.sys.Env, std.os.Libc, Native, std.sys.Clock }
+    fails { std.sys.IoError, std.os.Errno, Error, std.Malformed }
+{
+    let temp = std.r#test.TempDir.with_prefix("ocpairing")?
+    defer temp.close_quiet()
+    lifecycle(temp.path())?
+    refusals(temp.path())?
+}
+
+priv fn denied(store: Store, req: Redemption) -> bool needs { std.os.Libc, Native, std.sys.Clock }
+    fails { Error, std.os.Errno }
+{
+    let _ = store.redeem(req) catch { Error.Invalid => return true, _ => ? }
+    false
+}
+
+priv fn refusals(profile: str) needs { std.os.Libc, Native, std.sys.Clock } fails { Error, std.os.Errno } {
+    let store = Store { profile: profile.clone(), server_id: "server-identifier", hubs_allowed: true }
+    let blocked = Store { profile: profile.clone(), server_id: store.server_id.clone(), hubs_allowed: false }
+    let invite: Option<Pairing> = try blocked.issue(Options {})
+    assert(invite.is_none())
+    let expired = input(store.issue(Options { ttl_ms: 0 })?)
+    assert(denied(store, expired)?)
+    let cancelled = input(store.issue(Options {})?)
+    assert(store.cancel(cancelled.pairingId)?)
+    assert(denied(store, cancelled)?)
+    let req = input(store.issue(Options {})?)
+    assert(denied(blocked, req)?)
+    for bad in ["", "too-short", "illegal-char-123!", "server-identifier"] {
+        let invalid = req.clone()
+        invalid.hubServerId = bad.clone()
+        assert(denied(store, invalid)?)
+    }
+    let wrong = req.clone()
+    wrong.secret = "${req.secret}x"
+    assert(denied(store, wrong)?)
+    wrong = req.clone()
+    wrong.clientKind = "desktop"
+    assert(denied(store, wrong)?)
+    let first = store.redeem(req)?
+    let forbidden: Option<Hub> = try blocked.authenticate(first.clientToken, false)
+    assert(forbidden.is_none())
+    let hub = store.authenticate(first.clientToken, true)?
+    let transit: Option<()> = try hub.guard("/API/Spaces/abc", [])
+    assert(transit.is_none())
+    let renewed = store.redeem(input(store.issue(Options {})?))?
+    assert(renewed.replacedClientIds.contains(hub.client_id))
+    let stale: Option<Hub> = try store.authenticate(first.clientToken, false)
+    assert(stale.is_none())
+    let local: Option<Hub> = try store.authenticate("oc_server_local", false)
+    assert(local.is_none())
+    let _ = store.authenticate(renewed.clientToken, false)?
+}
+
+priv fn lifecycle(profile: str) needs { std.sys.Fs, std.os.Libc, Native, std.sys.Clock }
+    fails { std.sys.IoError, std.os.Errno, Error, std.Malformed }
+{
+    let store = Store { profile: profile.clone(), server_id: "server-identifier", hubs_allowed: true }
+    let pair = store.issue(Options {})?
+    let req = input(pair)
+    let grant = store.redeem(req)?
+    let replay: Option<Grant> = try store.redeem(req)
+    assert(replay.is_none())
+    let hub = store.authenticate(grant.clientToken, false)?
+    assert(hub.server_id == req.hubServerId)
+    hub.guard("/api/session", ["/repo"])?
+    for d in ["/nodes", "\\nodes\\other", "/spaces/abc"] {
+        let transit: Option<()> = try hub.guard("/api/session", ["/repo", d.clone()])
+        assert(transit.is_none())
+    }
+    assert(store.revoke(hub.client_id)?)
+    let revoked: Option<Hub> = try store.authenticate(grant.clientToken, false)
+    assert(revoked.is_none())
+    let disk = std.sys.Fs.read_text("$profile/$CLIENTS")?
+    assert(!disk.contains(grant.clientToken))
+    assert(!std.sys.Fs.read_text("$profile/$PAIRS")?.contains(pair.secret))
+}
+
+test "pairing, authentication, no transit and revocation" {
+    provide { Native, std.sys.Host, std.os.Libc } {
+        let result: Option<()> = try exercise()
+        assert(result.is_some())
+    }
+}
+
+test "native primitives" {
+    provide { Native } {
+        assert(Native.init() >= 0)
+        let hashed = digest("abc") ?? ""
+        assert(matches(hashed, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"))
+        assert(random(32) != random(32))
+    }
+}

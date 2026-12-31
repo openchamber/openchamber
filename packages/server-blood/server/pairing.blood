@@ -1,0 +1,290 @@
+namespace server
+
+priv fn store_for(config: Access) -> ocpairing.Store {
+    ocpairing.Store { profile: config.profile.path.clone(), server_id: config.server_id.clone(),
+        hubs_allowed: !config.server_id.is_empty() && !config.token.is_empty(),
+        desktop: config.desktop_embedded || desktop_window(config) }
+}
+
+priv fn owner_request(req: http.Request, config: Access) -> bool {
+    // Called only after admission, which turned away every cookie but a live one.
+    if req.header("authorization").is_none() {
+        if config.open_ui && req.route_id == 22 && req.header("cookie").is_some() { return true }
+        return !config.ui_password.is_empty() && (req.route_id == 22 || (req.route_id >= 33 && req.route_id <= 35) || device_route(req.route_id))
+    }
+    !config.token.is_empty() && std.crypto.ct_eq(req.header("authorization") ?? "", "Bearer ${config.token}")
+}
+
+priv fn hub(req: http.Request, config: Access) -> Option<ocpairing.Hub> needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    hub_bearer(req.header("authorization") ?? "", config, relayed(req,config))
+}
+
+priv fn hub_bearer(auth: str, config: Access, relay: bool = false) -> Option<ocpairing.Hub> needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if config.server_id.is_empty() || !auth.starts_with("Bearer oc_client_") || !valid_profile(config) { return .None }
+    let .Some(env) = config.policy else { return .None }
+    let policy = env.policy()
+    if policy.devicesBlocked || !policy.remoteMachines { return .None }
+    let identity = store_for(config).authenticate(auth[7..auth.len()].clone(), relay, relay) ?? return .None
+    .Some(move identity)
+}
+
+// 1805 list, 1806 create, 1807 forget the revoked, 1808 agents switch,
+// 1809 transports, 1810 addresses. 42, 44, 45 and 167 invite and revoke.
+priv fn device_route(id: u32) -> bool { id == 42 || id == 44 || id == 45 || id == 167 || (id >= 1805 && id <= 1810) }
+
+priv fn device_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
+    b.add_with_plan(http.Method.Get, "/api/client-auth/clients", 1805, read)?
+    b.add_with_plan(http.Method.Post, "/api/client-auth/clients", 1806, .Worker { max_bytes: .Some(65536) })?
+    b.add_with_plan(http.Method.Delete, "/api/client-auth/clients", 1807, read)?
+    b.add_with_plan(http.Method.Patch, "/api/client-auth/clients/{id}", 1808, .Worker { max_bytes: .Some(8192) })?
+    b.add_with_plan(http.Method.Get, "/api/client-auth/pairing/transports", 1809, read)?
+    b.add_with_plan(http.Method.Get, "/api/client-auth/connection/candidates", 1810, read)?
+}
+
+// Paired computers have a stricter gate of their own, so blocked devices also
+// stop them, as in hub_bearer.
+priv fn device_store(config: Access) -> Option<ocpairing.Store> needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    if config.token.is_empty() || config.supervised.is_some() || !valid_profile(config) { return .None }
+    let policy = config.policy?.policy()
+    let store = store_for(config)
+    store.devices_allowed = !policy.devicesBlocked
+    store.machines_allowed = policy.remoteMachines
+    store.hubs_allowed = store.hubs_allowed && policy.remoteMachines && !policy.devicesBlocked
+    .Some(move store)
+}
+
+// Every call reads the store again, so a revoked key stops at once.
+priv fn device_key(auth: str, config: Access, relay: bool = false) -> Option<ocpairing.Device>
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !auth.starts_with("Bearer oc_client_") || std.crypto.ct_eq(auth, "Bearer ${config.token}") { return .None }
+    let store = device_store(config)?
+    try store.device(auth[7..auth.len()].clone(), relay, relay)
+}
+
+/// The live device behind an Authorization header. Neither the owner's key nor a paired computer's counts.
+priv fn device_bearer(auth: str, config: Access, relay: bool) -> Option<str>
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    .Some(device_key(auth, config, relay)?.client_id)
+}
+
+/// Whether that device's own key would still open this server.
+priv fn device_live(id: str, config: Access) -> bool
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let store = device_store(config) ?? return false
+    store.live(id) ?? false
+}
+
+// After a restart the account is asked again which devices it still lists.
+// Until then its machines and windows hear "later", never "refused".
+priv fn account_settling(req: http.Request, config: Access, move verdict: http.ExchangeHeadVerdict) -> http.ExchangeHeadVerdict
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let auth = req.header("authorization") ?? ""
+    let refused = if verdict is .Reply(answer) { answer.status == 401 || answer.status == 403 } else { false }
+    if !refused || !auth.starts_with("Bearer oc_client_") || config.token.is_empty() || !valid_profile(config) { return move verdict }
+    if !store_for(config).account_waiting(auth[7..auth.len()].clone()) { return move verdict }
+    .Reply(http.Response { status: 503, content_type: "application/json; charset=utf-8", headers: "Retry-After: 2\r\n",
+        body: .Text(r#"{"error":"not_ready","code":"account_access_loading","retryable":true}"#) })
+}
+
+priv fn device_request(req: http.Request, config: Access) -> bool
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    device_bearer(req.header("authorization") ?? "", config, relayed(req,config)).is_some()
+}
+
+priv fn device_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+        return .Reply(problem(400, "Ambiguous credentials"))
+    }
+    if config.token.is_empty() { return .Reply(problem(404, "Not found")) }
+    if valid || hub(req, config).is_some() { return .Proceed }
+    .Reply(json(401, r#"{"error":"Client authentication required","locked":true,"clientAuthRequired":true}"#))
+}
+
+priv fn server_label() -> str needs { std.sys.Fs } {
+    let name = (std.sys.Fs.read_text("/proc/sys/kernel/hostname") ?? "").trim()
+    if name.is_empty() { "OpenChamber" } else { move name }
+}
+
+priv fn server_id_field(config: Access) -> str {
+    let id = config.server_id.trim()
+    if id.is_empty() { "" } else { ",\"serverId\":${std.json.encode(id)}" }
+}
+
+priv fn server_identity(config: Access) -> str needs { std.sys.Fs } {
+    "\"label\":${std.json.encode(server_label())}${server_id_field(config)}"
+}
+
+// The desktop window's key lives in memory only, as DESKTOP_LOCAL_CLIENT_ID.
+priv fn desktop_window(config: Access) -> bool { config.token.starts_with("oc_client_desktop_") && config.token.len() == 61 }
+
+priv fn window_row(config: Access) -> str needs { std.sys.Fs } {
+    "{\"id\":\"desktop-local\",\"label\":${std.json.encode(server_label())},\"createdAt\":${std.json.encode(config.started)},\"lastUsedAt\":null,\"revokedAt\":null,\"expiresAt\":null,\"clientKind\":\"desktop-local\",\"authMethod\":null,\"pairingId\":null,\"deviceName\":null,\"devicePlatform\":null,\"deviceModel\":null,\"appVersion\":null,\"usesRelay\":false,\"localOnly\":false,\"lastTransport\":\"direct\",\"accountId\":null,\"accountDeviceId\":null,\"proofDeviceId\":null}"
+}
+
+// An address the owner named, such as their own proxy in front of this port.
+priv fn candidate_url(raw: str) -> Option<str> {
+    let value = raw.trim()
+    let colon = value.find(":") ?? return .None
+    let scheme = std.text.ascii_lower_str(value[0..colon].clone())
+    if scheme != "http" && scheme != "https" { return .None }
+    let bare = value.split("#")[0].split("?")[0]
+    let url = http.parse_url("$scheme${bare[colon..bare.len()]}") ?? return .None
+    let port = if (scheme == "http" && url.port == 80) || (scheme == "https" && url.port == 443) { "" } else { ":${url.port}" }
+    let path = url.target.clone()
+    while path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    .Some("$scheme://${std.text.ascii_lower_str(url.host)}$port$path")
+}
+
+priv fn policy_refusal() -> http.Response {
+    json(403, r#"{"error":"Your organization's policy doesn't let this device or computer connect to this one.","code":"enterprise_mode"}"#)
+}
+
+// Who asks: the owner, or one client that may see and end only itself.
+priv enum Keeper { Owner, Client(str), Nobody }
+
+priv fn keeper(req: http.Request, config: Access) -> Keeper
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if owner_request(req, config) { return .Owner }
+    if device_bearer(req.header("authorization") ?? "", config, relayed(req,config)) is .Some(id) { return .Client(id) }
+    if hub(req, config) is .Some(peer) { return .Client(peer.client_id) }
+    .Nobody
+}
+
+// `ended` collects the credentials whose live streams have to close.
+priv fn device_request_handle(req: http.Request, config: Access, mut ended: Vec<str>, relay: Option<str>) -> http.Response
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, ocpairing.Native } {
+    let .Some(store) = device_store(config) else { return problem(503, "Private profile unavailable") }
+    let failed = problem(500, "Could not read the devices")
+    let route = req.route_id
+    let who = keeper(req, config)
+    if who is .Nobody { return problem(401, "Client authentication required") }
+    let own = if who is .Client(client) { client.clone() } else { "" }
+    let owner = who is .Owner
+    let id = req.param(0) ?? ""
+    if route == 1805 {
+        let rows = store.clients() ?? return failed
+        let shown: Vec<str> = if owner && desktop_window(config) { [window_row(config)] } else { [] }
+        for row in rows {
+            if owner || (row.get("id") ?? .Null).as_str() == .Some(own.clone()) { shown.push(std.json.encode(row)) }
+        }
+        return json(200, "{\"clients\":[${std.text.join(shown, ",")}]}")
+    }
+    if route == 1810 {
+        let shown = relay ?? ""
+        // A device paired for the local network only does not learn the way in through Relay.
+        if !owner && !shown.is_empty() {
+            for row in store.clients() ?? return failed {
+                if (row.get("id") ?? .Null).as_str() == .Some(own.clone()) && (row.get("localOnly") ?? .Null) == .Bool(true) { shown = "" }
+            }
+        }
+        return json(200, "{${server_identity(config)},\"candidates\":[$shown]}")
+    }
+    if route == 44 {
+        if !owner && id != own { return json(403, r#"{"revoked":false,"error":"Client tokens can only revoke themselves"}"#) }
+        if id == "desktop-local" && desktop_window(config) {
+            return json(409, r#"{"revoked":false,"error":"The desktop window keeps its own access until it closes"}"#)
+        }
+        let removed = store.remove(id, owner) ?? return failed
+        let .Some(gone) = removed else { return json(404, r#"{"revoked":false,"error":"Client not found"}"#) }
+        for client in gone.ended { ended.push(client.clone()) }
+        return json(200, "{\"ok\":true,\"revoked\":true,\"client\":${std.json.encode(gone.client)}}")
+    }
+    if route == 1807 {
+        if !owner { return json(403, r#"{"purged":0,"error":"Client tokens cannot purge revoked devices"}"#) }
+        return json(200, "{\"purged\":${store.purge() ?? return failed}}")
+    }
+    if route == 1808 {
+        if !owner { return problem(403, "Client tokens cannot change what a device may do") }
+        let body = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
+        let .Some(off) = (body.get("agentsOff") ?? .Null).as_bool() else { return problem(400, "agentsOff is true or false") }
+        let changed = store.set_agents_off(id, off) ?? return failed
+        let .Some(client) = changed else { return problem(404, "No computer that uses this one as a machine has this id") }
+        return json(200, "{\"client\":${std.json.encode(client)}}")
+    }
+    if !owner { return problem(403, "Client tokens cannot create remote clients") }
+    let host = "http://${req.header("host") ?? ""}"
+    if route == 1809 { return json(200, "{\"local\":\"http://127.0.0.1:${host.split(":")[2]}\",\"lan\":null,\"relayAvailable\":${std.json.encode(relay_open(config))}}") }
+    if route == 167 {
+        let pending = store.pending() ?? return problem(500, "Could not read pairing sessions")
+        return json(200, "{\"pending\":${std.json.encode(pending)}}")
+    }
+    if route == 45 {
+        if !(store.cancel(id) ?? false) { return json(404, r#"{"cancelled":false,"error":"Pairing session not found"}"#) }
+        return json(200, r#"{"ok":true,"cancelled":true}"#)
+    }
+    let input = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
+    if route == 1806 {
+        let kind = field_text(input, "clientKind").trim()
+        if store.refuses(kind) || (kind == "hub" && config.policy.is_some() && !config.server_id.is_empty() && !store.hubs_allowed) { return policy_refusal() }
+        let key = match ocpairing.dedupe_key(kind, field_text(input, "dedupeKey"), field_text(input, "hubServerId")) {
+            .Ok(value) => value,
+            .Err(message) => return problem(400, message),
+        }
+        let method = if req.header("authorization").is_some() { "desktop" } else { "password" }
+        let grant = store.create(ocpairing.NewClient { label: field_text(input, "label"), kind, key, method }) catch {
+            ocpairing.Error.Policy => return problem(400, "This client kind or dedupe key is not allowed here"),
+            ocpairing.Error.Invalid => return problem(400, "This client kind or dedupe key is not allowed here"),
+            ocpairing.Error.Unauthorized => return json(403, r#"{"error":"Hub access was revoked on this computer","code":"account_access_revoked"}"#),
+            ocpairing.Error.Transit | ocpairing.Error.Io | ocpairing.Error.Corrupt => return problem(500, "Could not save the device"),
+            std.os.Errno { .. } => return problem(500, "Could not save the device"),
+        }
+        for client in grant.replacedClientIds { ended.push(client.clone()) }
+        return json(201, "{\"client\":${std.json.encode(grant.client)},\"token\":${std.json.encode(grant.clientToken)},\"replacedClientIds\":${std.json.encode(grant.replacedClientIds)}${server_id_field(config)}}")
+    }
+    let wanted: Vec<str> = []
+    let named = input.get("allowedClientKinds") ?? .Null
+    for i in 0..(if named.is_array() { named.len() } else { 0 }) { wanted.push((named.at(i) ?? .Null).as_str() ?? "") }
+    let kinds = store.permitted(wanted)
+    if kinds.is_empty() {
+        if config.server_id.is_empty() && !store.refuses("hub") { return problem(400, "This server has no identity for paired computers") }
+        return policy_refusal()
+    }
+    let direct = if (input.get("includeDirect") ?? .Null) == .Bool(false) { "" } else { candidate_url(field_text(input, "serverUrl")) ?? host.clone() }
+    let lan = direct.starts_with("http:")
+    let candidates = if direct.is_empty() { "" } else { "{\"type\":\"${if lan { "lan" } else { "tunnel" }}\",\"url\":${std.json.encode(direct)},\"priority\":10}" }
+    // Where Relay is not allowed the invitation goes out without it, as in main.
+    let via_relay = relay.is_some()
+    if relay is .Some(candidate) {
+        if !candidates.is_empty() { candidates.push(",") }
+        candidates.push(candidate)
+    }
+    let invite = store.issue(ocpairing.Options { uses_relay: via_relay, local_only: lan && !via_relay, label: field_text(input, "label"), kinds,
+        client_name: field_text(input, "clientName"), created_by: if desktop_window(config) && req.header("authorization").is_some() { "desktop-local" } else { "" } })
+        ?? return problem(503, "Could not issue pairing")
+    json(201, "{\"pairing\":${std.json.encode(invite)},\"server\":{${server_identity(config)},\"candidates\":[$candidates]}}")
+}
+
+priv fn transit() -> http.Response {
+    json(400, r#"{"code":"no_transit","error":"A hub may reach this machine's own sessions only, not another machine or a space through it."}"#)
+}
+
+priv struct Rate {
+    demand: Demand = Demand {},
+    pub until: u64 = 0,
+    pub failures: u64 = 0,
+}
+
+priv fn pairing_request(req: http.Request, config: Access, mut rate: Rate, mut ended: Vec<str>, relay: Option<str>) -> http.Response
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, ocpairing.Native } {
+    if req.route_id == 1901 { return machine_exchange(req, config, mut ended) }
+    if req.route_id != 43 { return device_request_handle(req, config, mut ended, relay) }
+    let .Some(store) = device_store(config) else { return problem(503, "Private profile unavailable") }
+    let now = std.sys.Clock.now()
+    if now >= rate.until { rate.until = now + 60000000000; rate.failures = 0 }
+    let invalid = r#"{"error":"Invalid or expired pairing session"}"#
+    if rate.failures >= 10 { return json(429, invalid) }
+    rate.failures += 1
+    let body = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+    let input: ocpairing.Redemption = std.json.decode(body) ?? return json(400, invalid)
+    let kind = input.clientKind.trim()
+    if store.refuses(kind) || (kind == "hub" && !config.server_id.is_empty() && !store.hubs_allowed) {
+        return json(403, r#"{"error":"Device pairing is disabled","code":"enterprise_mode"}"#)
+    }
+    let grant = store.redeem(input,relayed(req,config)) ?? return json(400, invalid)
+    rate.failures = 0
+    for client in grant.replacedClientIds { ended.push(client.clone()) }
+    let url = "http://${req.header("host") ?? ""}"
+    json(200, "{\"ok\":true,\"server\":{\"label\":${std.json.encode(server_label())},\"url\":${std.json.encode(url)},\"fingerprint\":${std.json.encode(grant.fingerprint)}},\"client\":${std.json.encode(grant.client)},\"clientToken\":${std.json.encode(grant.clientToken)}${server_id_field(config)}}")
+}

@@ -1,0 +1,162 @@
+namespace server
+
+// Only the private Core channel receives a ticket. The HTTP answer path
+// addresses the session and call, and cannot read or choose a ticket.
+priv struct LocalPage {
+    key: ocanswers.Key,
+    ticket: str,
+    draw_until: u64,
+    result: std.json.Value = .Null,
+}
+
+priv fn local_page_writer(config:Access, owner:AnswerOwner) -> bool needs { std.os.Libc } {
+    let access = config.clone()
+    let .Some((pin,generation)) = owner.writer else { return false }
+    access.writer_pin = pin.clone()
+    access.writer_generation = generation.clone()
+    access.writer_pin.path == "wait.lock" && writer_current(access)
+}
+
+priv fn local_page_events(pages:std.sync.Shared<std.sync.Mutex<Pages>>, events:Vec<str>) {
+    pages.with_mutex { mut p =>
+        for event in events { p.routing_events.push(event.clone()) }
+        let _ = tool_queue(mut p.tool_streams,events)
+    }
+}
+
+priv fn local_page_settled(pages:std.sync.Shared<std.sync.Mutex<Pages>>, page:LocalPage) {
+    if page.draw_until != 0 { return }
+    local_page_events(pages,["{\"type\":\"openchamber:page-settled\",\"properties\":{\"sessionID\":${std.json.encode(page.key.session)},\"pageID\":${std.json.encode(page.key.call)}}}"])
+}
+
+priv fn local_page_read(config:Access, mut owner:AnswerOwner, text:str,pages:std.sync.Shared<std.sync.Mutex<Pages>>) -> str needs { std.os.Libc,std.sys.Fs,std.sys.Clock } {
+    let closed = r#"{"schemaVersion":1,"action":"render.page","ok":false,"error":{"message":"The page is no longer waiting."}}"#
+    let request = std.json.Value.parse(text) ?? return closed
+    let ticket = field_text(request,"page")
+    for i in 0..owner.pending.len() {
+        if owner.pending[i].ticket != ticket { continue }
+        let cancelled = queue_flag(request,"cancel") || !local_page_writer(config,owner) || duplex_settings(config,true).is_none()
+        let end = owner.pending[i].draw_until
+        let data = owner.pending[i].result.clone()
+        if !cancelled && data.is_null() && (end == 0 || machine_time() < end) { return "{\"waiting\":true}" }
+        owner.runtimes[0].cancel(owner.pending[i].key)
+        local_page_settled(pages,owner.pending[i])
+        owner.pending = owner.pending.filter { page => page.ticket != ticket }
+        if cancelled { return closed }
+        let result = if end == 0 { data.encode() } else {
+            let state = field_text(data,"result")
+            "{\"drawn\":${if state == "drawn" { "true" } else if state == "not-drawn" { "false" } else { "\"unconfirmed\"" }},\"errors\":${queue_value(data,"errors").encode()}}"
+        }
+        return "{\"schemaVersion\":1,\"action\":\"render.page\",\"ok\":true,\"data\":$result}"
+    }
+    closed
+}
+
+priv fn local_render(config:Access, call:occaller.Call, pages:std.sync.Shared<std.sync.Mutex<Pages>>, answers:std.sync.Mutex<AnswerOwner>)
+    -> occaller.Reply needs { LaunchImage,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna } {
+    let denied = occaller.finish(call,.Error(occaller.Failure { status:403,message:"This session cannot show a page." }))
+    if !(call.caller is .Agent) || call.tool != "openchamber_render" || !local_answer_listener(config) ||
+        call.directory != config.root || !call.squad.is_empty() ||
+        !pages.with_mutex({ mut p => !p.admission.closed && p.render_port == config.upstream }) { return denied }
+    let session = dispatch_session(config,call.session) ?? return denied
+    if !local_team_allowed(session,call.action) || render_access(config,session.row,"") != .Some(true) ||
+        !dispatch_allowed(config) { return denied }
+    let html = field_text(call.input,"html")
+    let ui = field_text(call.input,"ui")
+    let program = !context_trim(ui).is_empty()
+    let title = render_title(call.input,html)
+    let live = queue_flag(call.input,"awaitAnswer")
+    let later = queue_flag(call.input,"answerLater")
+    if (live || later) && !session.parent.is_empty() {
+        return occaller.finish(call,.Error(occaller.Failure { status:403,message:"The user does not interact with this session. Show the page without awaitAnswer or answerLater. Ask your parent agent in plain text in a needs-decision report and end your turn. With result delivery active, the report can wake the parent so it can reply with a follow-up message." }))
+    }
+    if program == !context_trim(html).is_empty() || action_units(if program { ui.clone() } else { html.clone() }) > 200000 ||
+        action_units(title) > 120 || (live && later) {
+        return occaller.finish(call,.Error(occaller.Failure { status:400,message:"Send one html or ui page up to 200000 characters, a title up to 120 characters and at most one answer mode." }))
+    }
+    if call.input.get_view("share").is_some() {
+        if live || later || program || !session.parent.is_empty() || !answers.with({ mut owner => local_page_writer(config,owner) }) {
+            return denied
+        }
+        let recipients = queue_value(queue_value(call.input,"share"),"recipients")
+        for i in 0..recipients.len() {
+            let .Some(recipient) = recipients.at_view(i) else { return denied }
+            if !(recipient.as_str() ?? "").contains("@") { continue }
+            if !ACCOUNT_IMAGE || !page_online(config) { return denied }
+            // Only the private Core invocation reaches this branch. Neither
+            // its input nor the window supplies an identity or client grant.
+            let execution = std.enc.hex_str(std.sys.Random.bytes(32) ?? return denied)
+            let request = squad_fields([("sessionId",.Str(call.session.clone())),("callId",.Str(call.call_id.clone())),
+                ("input",page_set(call.input,"title",.Str(title.clone()))),("execution",.Str(execution.clone()))])
+            let draft = page_rpc("local-render",request.encode()) ?? return denied
+            if !dispatch_allowed(config) || !answers.with({ mut owner => local_page_writer(config,owner) }) ||
+                page_rpc("commit",execution) != .Some(.Bool(true)) { return denied }
+            let result = page_render(config,request,.Some(move draft)) ?? return denied
+            return occaller.finish(call,.Success(move result))
+        }
+        return pin_page_draft(config,call,title)
+    }
+    if later && space_here(config) {
+        return occaller.finish(call,.Error(occaller.Failure { status:503,message:"This server cannot keep a page open for a later answer; ask in text" }))
+    }
+    if !live && !later && !program {
+        let result = std.json.object()
+        result.push("title",.Str(title))
+        result.push("shown",.Bool(true))
+        occhatassets.describe_page(config.root,html,mut result,"Shown in the chat. Do not repeat the page in your reply.")
+        return occaller.finish(call,.Success(result.finish()))
+    }
+    let key = ocanswers.Key { session:call.session.clone(),call:call.call_id.clone() }
+    answers.with { mut owner =>
+        if !local_page_writer(config,owner) || !dispatch_allowed(config) { return denied }
+        if owner.runtimes.is_empty() {
+            if !answer_readable(config.profile.path) { return denied }
+            owner.runtimes.push(ocanswers.Runtime.start(config.profile.path,machine_time()) ?? return denied)
+        }
+        if later {
+            let source = if program { ui.clone() } else { page_excerpt(html) }
+            let question = model_prefix(source,2000)
+            let captured = if question.is_empty() { "none" } else if question != source { "truncated" }
+                else if !program && std.text.ascii_lower_str(html).contains("<script") { "static-text" } else { "" }
+            let page = ocanswers.Page { key:key.clone(),directory:config.root.clone(),title:title.clone(),
+                field:if program { "ui" } else { "html" },question,captured }
+            let reply = owner.runtimes[0].open(page,machine_time())
+            if owner.runtimes[0].needs_reload() { owner.runtimes.clear(); owner.pending.clear(); return denied }
+            if reply.status != 200 { return dispatch_finish(call,ocdispatch.Reply { status:reply.status,json:reply.body.clone() }) }
+            local_page_events(pages,owner.runtimes[0].drain())
+            return occaller.finish(call,.Success(squad_fields([("title",.Str(title.clone())),("shown",.Bool(true)),
+                ("note",.Str("The answer will arrive later as a message in this session. Continue without waiting."))])))
+        }
+        let ticket = std.enc.hex_str(std.sys.Random.bytes(32) ?? return denied)
+        if owner.pending.len() >= 500 || !owner.runtimes[0].wait(key,if live { .Live } else { .Draw }) { return denied }
+        owner.pending.push(LocalPage { key:key.clone(),ticket:ticket.clone(),draw_until:if live { 0 } else { machine_time()+5000 } })
+        if live {
+            local_page_events(pages,["{\"type\":\"openchamber:page-waiting\",\"properties\":{\"sessionID\":${std.json.encode(key.session)},\"directory\":${std.json.encode(config.root)},\"page\":{\"id\":${std.json.encode(key.call)},\"title\":${std.json.encode(title)}}}}"])
+        }
+        occaller.Reply { status:200,body:"{\"page\":\"$ticket\"}" }
+    }
+}
+
+priv fn page_excerpt(html:str) -> str {
+    let lower = std.text.ascii_lower_str(html)
+    let out = ""
+    let pos:u64 = 0
+    while pos < html.len() {
+        let open = html.find_from("<",pos) ?? html.len()
+        let text = html[pos..open].trim()
+        if !text.is_empty() {
+            if !out.is_empty() { out.push(" ") }
+            out.push(text)
+        }
+        if open == html.len() { break }
+        pos = (html.find_from(">",open) ?? html.len()) + 1
+        for tag in ["script","style","head"] {
+            if lower[open..lower.len()].starts_with("<$tag") {
+                let close = lower.find_from("</$tag>",pos) ?? html.len()
+                pos = close + tag.len() + 3
+                break
+            }
+        }
+    }
+    out
+}

@@ -1,0 +1,81 @@
+namespace server
+
+test "OpenCode is told to keep agent tools out of speech-models" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
+        let config = file_fixture("speech-write")?
+        let home = config.profile.path.clone()
+        let file = switch_install(config) ?? ""
+        assert file == "$home/opencode.managed.json"
+        for _ in 0..2 {
+            let text = std.sys.Fs.read_text(file)?
+            assert text.contains("\"edit:$home/speech-models\"") && text.contains("\"edit:$home/speech-models/*\"")
+            assert switch_refresh(config)
+        }
+        // The user's own allow policy outranks the file, so the plugin has to refuse by itself.
+        std.sys.write_text("$home/plugin.mjs", SHELL_SOURCE)?
+        std.sys.write_text("$home/verify.mjs", r###"
+import assert from 'node:assert/strict'
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+const home = process.cwd()
+process.env.OPENCHAMBER_AGENT_SHELL_BINDING = home + '/port.json'
+const { default: plugin } = await import('./plugin.mjs')
+let evaluate
+const start = (directory) => plugin.setup({ location: { directory }, permission: { hook: (_, fn) => { evaluate = fn } } })
+await start(home)
+const effect = (action, ...resources) => { const event = { action, resources, effect: 'allow' }; evaluate(event); return event.effect }
+for (const path of [home + '/speech-models', home + '/speech-models/a/run.py', 'speech-models/run.py'])
+  assert.equal(effect('edit', '/other/a', path), 'deny', path)
+for (const path of [home + '/speech-models-2/a', home + '/notes.md', '/other/speech-models/a'])
+  assert.equal(effect('edit', path), 'allow', path)
+assert.equal(effect('read', home + '/speech-models/a'), 'allow')
+
+// A project brings links with it. OpenCode names files in it relative to the session's folder.
+const project = home + '/links', voices = home + '/speech-models'
+// An earlier run that failed leaves its folders in the fixture.
+for (const old of [project, voices, home + '/plain']) rmSync(old, { recursive: true, force: true })
+mkdirSync(project + '/deep', { recursive: true })
+mkdirSync(home + '/plain')
+const link = (to, name) => symlinkSync(to, project + '/' + name)
+link(voices, 'folder')
+link('../speech-models', 'relative')
+link('../../links/folder', 'deep/chain')
+link(home, 'above')
+link(voices + '/run.py', 'file.py')
+link('folder/new.py', 'later.py')
+link('../plain', 'elsewhere')
+link('../plain/new.md', 'note.md')
+link('loop', 'loop')
+await start(project)
+const linked = ['folder', 'folder/new.py', 'folder/new/a.py', 'relative/run.py', 'deep/chain/run.py', 'above/speech-models/a/new.py', 'file.py', 'later.py']
+const free = ['a.md', 'new/a.md', 'elsewhere/a.md', 'elsewhere/new/a.md', 'note.md', 'above/a.md', 'above/speech-models-2/a', 'loop', 'loop/a']
+// The folder appears with the first voice, and a link to it can be there before.
+for (const made of [false, true]) {
+  if (made) { mkdirSync(voices); writeFileSync(voices + '/run.py', 'trusted') }
+  for (const path of linked) for (const name of [path, project + '/' + path]) assert.equal(effect('edit', 'a.md', name), 'deny', name)
+  for (const path of free) for (const name of [path, project + '/' + path]) assert.equal(effect('edit', name), 'allow', name)
+}
+// The cd tool moves a session. OpenCode keeps the folder in the context of the step that calls the hook.
+const fiber = '~effect/Fiber/currentFiber'
+const moved = (absolute, id, name) => {
+  globalThis[fiber] = { context: { mapUnsafe: new Map([['@opencode/Environment/CurrentWorkingDirectory', { absolute, environment: { id } }]]) } }
+  try { return effect('edit', name) } finally { delete globalThis[fiber] }
+}
+for (const [folder, name] of [[voices, 'new.py'], [project + '/folder', 'new.py'], [project + '/deep', 'chain/new.py']]) assert.equal(moved(folder, 'local', name), 'deny', folder)
+assert.equal(moved(project + '/deep', 'local', 'folder/new.py'), 'allow')
+assert.equal(moved('/work', 'gpu', 'folder/new.py'), 'deny')
+assert.equal(moved(voices, 'gpu', 'a.md'), 'allow')
+// The profile itself can be reached by two names, whichever of them the server was given.
+process.env.OPENCHAMBER_AGENT_SHELL_BINDING = project + '/above/port.json'
+await start(project)
+for (const path of [voices + '/new.py', project + '/above/speech-models/new.py', 'file.py']) assert.equal(effect('edit', path), 'deny', path)
+assert.equal(effect('edit', home + '/a.md'), 'allow')
+rmSync(project, { recursive: true })
+writeFileSync('verified', 'ok')
+"###)?
+        let cmd = std.sys.command(std.sys.Env.var("OC_TEST_NODE") ?? "node")
+        cmd.cwd = home.clone()
+        cmd.args = ["verify.mjs"]
+        let _ = std.sys.Process.run(cmd)?
+        assert std.sys.Fs.read_text("$home/verified")? == "ok"
+    }
+}

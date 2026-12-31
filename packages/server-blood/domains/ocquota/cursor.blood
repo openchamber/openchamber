@@ -1,0 +1,113 @@
+namespace ocquota
+
+priv fn cursor_window(reset: Option<f64>, at: At, used: Option<f64>, label: str = "") -> Window {
+    let w = Window { reset, used, label: label.clone() }
+    if reset is .Some(ms) {
+        w.seconds = .Some(std.num.max(0.0, floored((ms - at.ms.to_f64()) / 1000.0)))
+    }
+    w
+}
+
+priv fn cents(n: f64) -> str { "$$${money(n / 100.0)}" }
+
+priv fn cursor_limit(limit: f64, remaining: Option<f64>, reset: Option<f64>, at: At) -> Window {
+    let used: Option<f64> = .None
+    if limit != 0.0 && remaining is .Some(left) { used = .Some(share(limit - left, limit)) }
+    cursor_window(reset, at, used, "${cents(remaining ?? 0.0)} remaining of ${cents(limit)}")
+}
+
+priv fn cursor_individual(usage: std.json.Value, reset: Option<f64>, at: At) -> Vec<Row> {
+    let plan = pick(usage, "planUsage")
+    let spend = pick(usage, "spendLimitUsage")
+    let rows: Vec<Row> = []
+    let cycle = cursor_window(reset, at, number(pick(plan, "totalPercentUsed")))
+    if number(pick(plan, "totalSpend")) is .Some(n) { cycle.label = cents(n) }
+    let limit = number(pick(plan, "limit"))
+    let budget = cursor_limit(limit ?? 0.0, number(pick(plan, "remaining")), reset, at)
+    if cycle.used.is_none() { cycle.used = budget.used }
+    put_window(mut rows, "billing_cycle", cycle)
+    for key in ["auto", "api"] {
+        if number(pick(plan, "${key}PercentUsed")) is .Some(n) {
+            put_window(mut rows, key, cursor_window(reset, at, .Some(n)))
+        }
+    }
+    if limit.is_some() { put_window(mut rows, "plan_limit", budget) }
+    let cap = number(pick(spend, "individualLimit")) ?? number(pick(spend, "pooledLimit")) ?? 0.0
+    if cap > 0.0 {
+        let left = number(pick(spend, "individualRemaining")) ?? number(pick(spend, "pooledRemaining")) ?? 0.0
+        put_window(mut rows, "on_demand", cursor_limit(cap, .Some(left), reset, at))
+    }
+    rows
+}
+
+priv fn cursor_requests(auth: std.json.Value) -> Option<(f64, f64)> {
+    let .Object { keys, .. } = auth else { return .None }
+    let best: Option<(f64, f64)> = .None
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        if key == "startOfMonth" { continue }
+        let entry = pick(auth, key)
+        let used = number(pick(entry, "numRequests")) ?? continue
+        let limit = number(pick(entry, "maxRequestUsage")) ?? continue
+        if limit == 0.0 { continue }
+        if best is .Some((_, high)) && high >= limit { continue }
+        best = .Some((used, limit))
+    }
+    best
+}
+
+pub fn cursor_needs_summary(auth: Read) -> bool {
+    cursor_requests(extra([auth.clone()], 0)).is_none()
+}
+
+priv fn cursor_summary(doc: std.json.Value, at: At) -> Option<Window> {
+    let overall = pick(pick(doc, "individualUsage"), "overall")
+    if pick(overall, "enabled") != .Bool(true) { return .None }
+    let used = unsigned(pick(overall, "used"))?
+    let limit = amount(pick(overall, "limit"))?
+    if limit <= 0.0 { return .None }
+    .Some(cursor_window(epoch(pick(doc, "billingCycleEnd"), at), at, .Some(share(used, limit)), "${cents(used)} / ${cents(limit)}"))
+}
+
+priv fn cursor_team(reads: Vec<Read>, reset: Option<f64>, at: At) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    if cursor_requests(extra(reads, 3)) is .Some((used, limit)) {
+        let label = "${plain(floored(used + 0.5))} / ${plain(floored(limit + 0.5))}"
+        put_window(mut rows, "billing_cycle", cursor_window(reset, at, .Some(share(used, limit)), label))
+    }
+    let cap = (number(pick(extra(reads, 4), "hardLimitPerUser")) ?? 0.0) * 100.0
+    let members = pick(extra(reads, 5), "teamMemberSpend")
+    if cap > 0.0 && number(pick(extra(reads, 6), "userId")) is .Some(id) {
+        for i in 0..members.len() {
+            let member = members.at(i) ?? break
+            if number(pick(member, "userId")) != .Some(id) { continue }
+            let used = number(pick(member, "spendCents")) ?? break
+            put_window(mut rows, "on_demand", cursor_window(reset, at, .Some(share(used, cap)), "${cents(used)} / ${cents(cap)}"))
+            break
+        }
+    }
+    if cursor_summary(extra(reads, 7), at) is .Some(w) { put_window(mut rows, "billing_cycle", w.clone()) }
+    rows
+}
+
+priv fn cursor_usage(reads: Vec<Read>, at: At) -> Result<Sample, Response> {
+    let usage = opened(reads, 0, Speech { refused: "Cursor session expired", forbidden: false })?
+    let inactive = failed("No active Cursor subscription")
+    if pick(usage, "enabled") == .Bool(false) { return .Err(inactive) }
+    let plan = pick(extra(reads, 1), "planInfo")
+    let individual = truthy(pick(usage, "planUsage"))
+    let date = pick(if individual { usage.clone() } else { plan.clone() }, "billingCycleEnd")
+    if date.is_null() { date = pick(if individual { plan.clone() } else { usage.clone() }, "billingCycleEnd") }
+    let reset = epoch(date, at)
+    let rows = if individual { cursor_individual(usage, reset, at) } else { cursor_team(reads, reset, at) }
+    if rows.is_empty() { return .Err(inactive) }
+    let credits = extra(reads, 2)
+    for key in ["balanceCents", "totalBalanceCents", "amountCents"] {
+        let value = pick(credits, key)
+        if value.is_null() { continue }
+        if number(value) is .Some(n) { put_window(mut rows, "credits", Window { label: cents(n) }) }
+        break
+    }
+    let name = pick(plan, "planName")
+    .Ok(Sample { windows: windows_json(rows, at), name: if truthy(name) { "Cursor ${shown(name)}" } else { "" } })
+}

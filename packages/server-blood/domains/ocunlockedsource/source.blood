@@ -1,0 +1,68 @@
+namespace ocunlockedsource
+
+pub shareable extern service Wire {
+    fn attach(fd: i32) -> i32 = "ocunlock_attach"
+    fn read(mut out: [u8]) -> u64 = "ocunlock_read"
+    fn drop() -> () = "ocunlock_drop"
+}
+
+@derive(std.Json)
+priv struct Observation {
+    instance: str,
+    revision: u64,
+    scheduleClient: str = "",
+    waitClient: str = "",
+    unlocked: ocaccountsource.Unlocked,
+}
+
+priv fn current() -> Option<Observation> needs { Wire, ocruntimebinding.Wire } {
+    let result = observe()
+    if result.is_none() { Wire.drop() }
+    result
+}
+
+pub fn attach(fd: i32, generation: str) -> bool needs { Wire, ocruntimebinding.Wire } {
+    if fd != 9 || Wire.attach(fd) != 1 { return false }
+    let .Some(row) = current() else { return false }
+    if row.unlocked.generation != generation {
+        Wire.drop()
+        return false
+    }
+    true
+}
+
+pub fn revision() -> Option<u64> needs { Wire, ocruntimebinding.Wire } {
+    .Some(current()?.revision)
+}
+
+pub fn refresh_scope() -> Option<str> needs { Wire, ocruntimebinding.Wire } {
+    let row = current()?
+    let u = row.unlocked
+    let parts: Vec<str> = [row.instance,u.generation,u.api,u.account,u.incarnation,u.keys.device,
+        u.keys.head,"${u.seq}",u.keys_sha256]
+    .Some(std.json.encode(parts))
+}
+
+pub fn active_api() -> Option<str> needs { Wire, ocruntimebinding.Wire } {
+    .Some(current()?.unlocked.api.clone())
+}
+
+pub fn wait_owner(generation:str) -> Option<str> needs { Wire, ocruntimebinding.Wire } {
+    let row = current()?
+    if row.unlocked.generation != generation || !row.waitClient.starts_with("oc_client_") ||
+        row.waitClient.len() > 256 || row.waitClient == row.scheduleClient { return .None }
+    .Some(row.waitClient.clone())
+}
+
+pub fn schedule_owner(generation:str) -> Option<str> needs { Wire, ocruntimebinding.Wire } {
+    let row = current()?
+    if row.unlocked.generation != generation || !row.scheduleClient.starts_with("oc_client_") ||
+        row.scheduleClient.len() > 256 { return .None }
+    .Some(row.scheduleClient.clone())
+}
+
+pub fn members(account: str) -> Option<ocaccountsource.Unlocked> needs { Wire, ocruntimebinding.Wire } {
+    let row = current()?
+    if row.unlocked.account != account { return .None }
+    .Some(row.unlocked.clone())
+}

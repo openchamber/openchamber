@@ -1,0 +1,137 @@
+namespace core.wire
+
+// Each binding has one serial request reader. Bus callbacks can run at
+// every yield, even between the two Active checks inside an interrupt.
+@derive(std.Json)
+priv struct Promotion {
+    session: str
+    id: str
+    seq: i64
+    revision: u64
+}
+
+@derive(std.Json)
+priv struct Promotions {
+    live: Vec<Promotion>
+    revision: u64
+    observed: Option<Promotion>
+    checking: Option<Promotion>
+}
+
+priv fn field(value: std.json.Value, key: str) -> str {
+    (value.get(key) ?? .Null).as_str() ?? ""
+}
+
+priv fn current(book: Promotions, session: str) -> Option<Promotion> {
+    for row in book.live {
+        if row.session == session { return .Some(row.clone()) }
+    }
+    .None
+}
+
+priv fn forget(mut book: Promotions, session: str) {
+    for i in 0..book.live.len() {
+        if book.live[i].session == session {
+            let last = book.live.pop() ?? return
+            if i < book.live.len() { book.live[i] = move last }
+            return
+        }
+    }
+}
+
+pub fn lifecycle(name: str) -> bool {
+    name == "session.execution.started" || name == "session.execution.succeeded" ||
+        name == "session.execution.failed" || name == "session.execution.interrupted" ||
+        name == "session.deleted" || name == "session.inbox.delivered"
+}
+
+priv fn observe(mut book: Promotions, data: std.json.Value) {
+    let session = field(data,"aggregate")
+    if session.is_empty() { return }
+    forget(mut book,session)
+    if field(data,"name") != "session.inbox.delivered" || field(data,"sessionID") != session ||
+        book.live.len() >= 512 { return }
+    let id = (data.get("id") ?? .Null).as_str() ?? return
+    // Keep an invalid sequence in the roster but never expose it to Current.
+    let seq = (data.get("seq") ?? .Null).as_i64() ?? 9007199254740992
+    book.revision += 1
+    book.live.push(Promotion { session, id, seq, revision:book.revision })
+}
+
+priv fn response(turn: Promotion, interrupted: Option<bool>) -> str {
+    let result = std.json.object()
+    result.push("sessionID",.Str(turn.session.clone()))
+    result.push("id",.Str(turn.id.clone()))
+    result.push("seq",std.json.Value.from_i64(turn.seq))
+    if interrupted is .Some(done) { result.push("interrupted",.Bool(done)) }
+    result.finish().encode()
+}
+
+priv fn begin_check(mut book: Promotions, data: std.json.Value, kind: str, session: str) -> str {
+    book.checking = .None
+    if kind == "Submit" { book.observed = .None }
+    if kind != "Current" && kind != "Interrupt" { return "exchange" }
+    let previous = std.mem.replace(mut book.observed,.None)
+    let turn = if kind == "Current" { current(book,session) } else { move previous }
+    let .Some(row) = turn else { return "null" }
+    let launch = data.get("launch") ?? .Null
+    if row.session != session || row.seq < -9007199254740991 || row.seq > 9007199254740991 ||
+        field(data,"instance") != field(launch,"instance") || field(data,"generation") != field(launch,"generation") ||
+        field(data,"directory") != field(launch,"root") { return "null" }
+    book.checking = .Some(row.clone())
+    "active"
+}
+
+priv fn submit_step(mut book: Promotions, data: std.json.Value, step: str) -> str {
+    if step == "event" {
+        observe(mut book,data)
+        return "null"
+    }
+    let kind = field(data,"kind")
+    let session = field(data,"sessionID")
+    if step == "begin" { return begin_check(mut book,data,kind,session) }
+    let .Some(turn) = book.checking else { return "null" }
+    if turn.session != session { return "null" }
+    let live = current(book,session)
+    let same = live is .Some(row) && row.revision == turn.revision
+    if step == "active" {
+        let active = field(data,"active") == session
+        if kind == "Current" {
+            if !active || !same { return "null" }
+            book.observed = .Some(turn.clone())
+            return response(turn,.None)
+        }
+        if kind != "Interrupt" || (data.get("id") ?? .Null).as_str() != .Some(turn.id.clone()) ||
+            (data.get("seq") ?? .Null).as_i64() != .Some(turn.seq) ||
+            (data.get("resume") ?? .Null).as_bool().is_none() { return "null" }
+        if !same { return response(turn,.Some(false)) }
+        if !active { return "null" }
+        return "transaction"
+    }
+    if step == "locked" {
+        if !same || (data.get("busy") ?? .Null) != .Bool(true) { return "false" }
+        forget(mut book,session)
+        return "interrupt"
+    }
+    if step == "finish" {
+        let done = (data.get("done") ?? .Null).as_bool() ?? return "null"
+        return response(turn,.Some(done))
+    }
+    "null"
+}
+
+// Return the command and an opaque snapshot, separated by a single LF.
+// Irrelevant Bus events never decode or rewrite the roster.
+pub fn submit(state: [u8], input: [u8], mut out: [u8]) -> i32 {
+    let raw = std.text.from_utf8_slice(input) ?? return -1
+    let data = std.json.Value.parse(raw) ?? return -1
+    let step = field(data,"step")
+    if step == "event" && !lifecycle(field(data,"name")) { return 0 }
+    let book: Promotions = if state.is_empty() {
+        Promotions { live:[], revision:0, observed:.None, checking:.None }
+    } else {
+        std.json.decode(std.text.from_utf8_slice(state) ?? return -1) ?? return -1
+    }
+    let command = submit_step(mut book,data,step)
+    emit("$command\n${std.json.encode(book)}",mut out)
+}

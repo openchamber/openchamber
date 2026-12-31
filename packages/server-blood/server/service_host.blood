@@ -1,0 +1,73 @@
+namespace server
+
+// ServiceHost.catalog can run while guests is held. Only lease takes guests
+// here. service_proxy must release both locks before sending SDK requests.
+priv layer NativeServiceHost(guests: std.sync.Mutex<GuestOwner>,
+    services: std.sync.Mutex<Vec<ocservicehost.Host>>, state: std.sync.Mutex<LocalCatalog>): ServiceHost
+    needs { std.sys.Process, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll } {
+    fn catalog(profile: str, root: str) -> Option<Vec<ServiceSnapshot>> {
+        services.with { mut slots =>
+            if slots.len() != 1 { return .None }
+            let .Some(rows) = slots[0].catalog(profile,root) else {
+                slots[0].revoke()
+                return .None
+            }
+            let result: Vec<ServiceSnapshot> = []
+            for row in rows {
+                result.push(ServiceSnapshot {
+                    guest: row.guest.clone(), revision: row.revision, name: row.name.clone(),
+                    inline_widgets: row.inline_widgets.clone(),
+                    enabled: row.enabled, auth: row.auth.clone(), service: row.service,
+                    portable: row.portable, settings: row.settings.clone(), plugin: row.plugin,
+                    mentions: row.mentions, marks: row.marks, sockets: row.sockets.clone(),
+                    notifier: row.notifier, fields: row.fields.clone(), bearer_origin: row.bearer_origin.clone(),
+                    account_ca: row.account_ca.clone(), endpoint: row.endpoint.clone(), descriptor: row.descriptor.clone(),
+                })
+            }
+            .Some(move result)
+        }
+    }
+
+    // Called with GuestOwner held. Retire only the affected lease before publication.
+    fn plugin(id: str) -> Option<str> {
+        state.with { mut c =>
+            if c.closed { return .None }
+            for item in c.rows {
+                if item.pin.id == id { return .Some(item.pin.actions.plugin.clone()) }
+            }
+            .None
+        }
+    }
+
+    fn socket(profile: str, cmd: ocguestservice.Command) -> Option<std.json.Value> {
+        state.with { mut c =>
+            services.with { mut slots =>
+                if slots.len() != 1 || !local_live(mut c,mut slots[0],profile) { return .None }
+                let rows = c.rows.clone()
+                for i in 0..rows.len() {
+                    if rows[i].pin.id != cmd.permit.id { continue }
+                    if !rows[i].pin.actions.sockets.contains(cmd.socket) { return .None }
+                    rows[i].socket_home = c.access.socket_home.clone()
+                    if cmd.path.is_empty() { let _ = rows[i].socket_overrides.remove(cmd.socket) }
+                    else { rows[i].socket_overrides.insert(cmd.socket.clone(),cmd.path.clone()) }
+                    let descriptor = local_row(rows[i]).descriptor.clone()
+                    if local_store(rows) != local_store(c.rows) &&
+                        !local_commit(mut c,mut slots[0],move rows,cmd.permit.id) { return .None }
+                    return .Some(move descriptor)
+                }
+                .None
+            }
+        }
+    }
+
+    fn lease(profile: str, id: str, revision: u64, start: bool) -> Option<ServiceLease> {
+        guests.with { mut _owner =>
+            services.with { mut slots =>
+                if slots.len() != 1 { return .None }
+                let .Some(item) = slots[0].lease(profile,id,revision,start) else { return .None }
+                .Some(ServiceLease { id: item.id.clone(), revision: item.revision, instance: item.instance,
+                    port: item.port, token: item.token.clone() })
+            }
+        }
+    }
+}

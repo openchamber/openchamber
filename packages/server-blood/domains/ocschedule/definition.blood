@@ -1,0 +1,230 @@
+namespace ocschedule
+
+// Replacing a schedule removes obsolete selectors, but fields owned by a
+// newer writer must survive both reconciliation and explicit edits.
+priv fn retain_extensions(mut updated: std.json.Value, previous: std.json.Value, known: Vec<str>) {
+    let .Object { keys, values } = previous else { return }
+    let names: Vec<str> = []
+    let data: Vec<std.json.Value> = []
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        if known.contains(key) || updated.get_view(key).is_some() { continue }
+        names.push(key.clone())
+        data.push(values.get(i).clone())
+    }
+    if names.is_empty() { return }
+    // put treats null as a deletion. Preserve explicit nulls from newer writers.
+    let .Object { keys: current, values: fields } = updated else { return }
+    for i in 0..current.len() {
+        names.push(current.get(i).clone())
+        data.push(fields.get(i).clone())
+    }
+    updated = .Object { keys: names.items, values: data.items }
+}
+
+priv fn schedule_of(old: std.json.Value, input: std.json.Value, control: bool, timezone: str) -> Result<std.json.Value,str> {
+    let schedule = get(input,"schedule")
+    let previous = get(old,"schedule")
+    if control {
+        let kind = ""
+        for key in ["daily","weekly","once","cron"] {
+            if !old.is_null() && input.get_view(key).is_some() && (!kind.is_empty() || text(input,key).is_empty()) {
+                return .Err("Provide exactly one nonempty daily, weekly, once, or cron selector")
+            }
+            if text(input,key).is_empty() { continue }
+            if !kind.is_empty() { return .Err("Provide exactly one of daily, weekly, once, or cron") }
+            kind = key.clone()
+        }
+        if kind.is_empty() {
+            if old.is_null() { return .Err("Provide exactly one of daily, weekly, once, or cron") }
+            schedule = previous.clone()
+        } else {
+            schedule = .Null
+            put(mut schedule,"kind",.Str(kind.clone()))
+            let value = text(input,kind)
+            let time = text(input,"time")
+            if get(input,"time").is_null() {
+                let times = get(previous,"times")
+                if text(previous,"kind") == "once" { time = text(previous,"time") }
+                else if text(previous,"kind") != "cron" && times.len() == 1 {
+                    time = (times.at(0) ?? .Null).as_str() ?? ""
+                }
+            }
+            if (kind == "once" || kind == "weekly") && time.is_empty() { return .Err("time is required with $kind") }
+            if kind == "once" {
+                put(mut schedule,"date",.Str(value.clone()))
+                put(mut schedule,"time",.Str(time.clone()))
+            } else if kind == "cron" { put(mut schedule,"cron",.Str(value.clone())) }
+            else {
+                let list: Vec<std.json.Value> = [.Str(if kind == "daily" { value.clone() } else { time.clone() })]
+                put(mut schedule,"times",.List { items: list.items })
+                if kind == "weekly" {
+                    let days: Vec<u64> = []
+                    for part in value.split(",") {
+                        let day = std.num.parse_u64(part.trim()) ?? 7
+                        if day > 6 { return .Err("weekly must contain weekdays from 0 to 6") }
+                        if !days.contains(day) { days.push(day) }
+                    }
+                    days.sort()
+                    put(mut schedule,"weekdays",std.json.Value.parse(std.json.encode(days)) ?? .Null)
+                }
+            }
+        }
+        if !text(input,"timezone").is_empty() { put(mut schedule,"timezone",get(input,"timezone")) }
+        if !old.is_null() && input.get_view("time").is_some() {
+            let time = text(input,"time")
+            if time_of(time).is_none() { return .Err("time must be HH:mm") }
+            if text(schedule,"kind") == "once" { put(mut schedule,"time",.Str(time)) }
+            else if text(schedule,"kind") == "weekly" && get(schedule,"times").len() == 1 {
+                let single: Vec<std.json.Value> = [.Str(time)]
+                put(mut schedule,"times",.List { items: single.items })
+            } else { return .Err("time requires a once or single-time weekly schedule; provide an explicit schedule to replace other schedules") }
+        }
+    }
+    if !schedule.is_object() { return .Err("schedule is required") }
+    if text(schedule,"timezone").is_empty() {
+        let prev = text(previous,"timezone")
+        put(mut schedule,"timezone",.Str(if prev.is_empty() { timezone.clone() } else { prev.clone() }))
+    }
+    if next(schedule,0).is_none() {
+        if text(schedule,"kind") == "cron" { return .Err("schedule.cron is invalid") }
+        return .Err("schedule is invalid")
+    }
+    retain_extensions(mut schedule,previous,["kind","times","weekdays","date","time","cron","timezone"])
+    .Ok(schedule)
+}
+
+priv fn definition(old: std.json.Value, id: str, input: std.json.Value, control: bool, zone: str, now: u64) -> Result<std.json.Value,str> {
+    let name = if control && input.get_view("name").is_none() { text(old,"name") } else { text(input,"name") }
+    if name.is_empty() { return .Err(if control && !old.is_null() { "name cannot be empty" } else if control { "name is required" } else { "task.name is required" }) }
+    let task = old.clone()
+    let source = if control { input.clone() } else { get(input,"execution") }
+    let exec = if control { get(old,"execution") } else { std.json.Value.Null }
+    let enabled = if control && get(input,"disabled").is_bool() { !yes(input,"disabled") }
+        else if !control && get(input,"enabled").is_bool() { yes(input,"enabled") }
+        else { old.is_null() || yes(old,"enabled") }
+    let target = if control && input.get_view("targetSessionId").is_none() { text(old,"targetSessionId") } else { text(input,"targetSessionId") }
+    if !target.is_empty() {
+        if target.len() < 4 || target.len() > 128 { return .Err("targetSessionId is invalid") }
+        for c in target.chars() {
+            if !(c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 95 || c == 45) { return .Err("targetSessionId is invalid") }
+        }
+    } else if !get(input,"targetSessionId").is_null() && get(input,"targetSessionId") != .Str("") { return .Err("targetSessionId is invalid") }
+    if control && (input.get_view("model").is_some() || old.is_null()) {
+        let model = text(input,"model")
+        if model.is_empty() {
+            if target.is_empty() || input.get_view("model").is_some() && (old.is_null() || get(input,"model") != .Str("")) {
+                return .Err("model is required")
+            }
+            for key in ["providerID","modelID","variant"] { put(mut exec,key,.Null) }
+            put(mut exec,"useDefaults",.Bool(text(exec,"agent").is_empty()))
+        } else {
+            let slash = model.find("/") ?? 0
+            if slash == 0 || slash + 1 == model.len() { return .Err("model must be in provider/model format") }
+            put(mut exec,"providerID",.Str(model[0..slash].clone()))
+            put(mut exec,"modelID",.Str(model[slash+1..model.len()].clone()))
+            put(mut exec,"variant",.Null)
+            put(mut exec,"useDefaults",.Null)
+        }
+    }
+    if !get(source,"check").is_null() && !get(source,"check").is_str() {
+        return .Err(if control { "check must be a string" } else { "execution.check is invalid: expected a shell command string" })
+    }
+    for k in ["prompt","agent","variant","check","providerID","modelID"] {
+        if control && (k == "providerID" || k == "modelID") { continue }
+        if source.get_view(k).is_some() {
+            let value = text(source,k)
+            put(mut exec,k,if value.is_empty() { .Null } else { .Str(value) })
+        }
+    }
+    if control && !target.is_empty() && !text(input,"agent").is_empty() { put(mut exec,"useDefaults",.Null) }
+    for k in ["checkOnChange","permissionAutoAccept","goalEnabled","useDefaults"] {
+        if control && k == "useDefaults" { continue }
+        let field = if control && k == "goalEnabled" { "goal" } else { k.clone() }
+        if source.get_view(field).is_some() {
+            if control && !get(source,field).is_bool() { return .Err("$field must be a boolean") }
+            put(mut exec,k,if yes(source,field) { .Bool(true) } else { .Null })
+        }
+    }
+    if control && yes(source,"permissionAutoAccept") && !target.is_empty() { return .Err("permissionAutoAccept applies to new task sessions; an existing-session target keeps its own permission mode") }
+    if text(exec,"check").is_empty() {
+        if control && yes(source,"checkOnChange") { return .Err("checkOnChange requires check") }
+        put(mut exec,"checkOnChange",.Null)
+    } else if control && source.get_view("checkOnChange").is_none() && text(get(old,"execution"),"check").is_empty() {
+        put(mut exec,"checkOnChange",.Bool(true))
+    }
+    if source.get_view("goalTokenBudget").is_some() {
+        let budget = num(source,"goalTokenBudget")
+        if !yes(exec,"goalEnabled") { return .Err("goalTokenBudget requires goal") }
+        if budget < 1000 || budget > 100000000 { return .Err("goalTokenBudget must be from 1000 to 100000000") }
+        put(mut exec,"goalTokenBudget",.from_u64(budget))
+    }
+    if !yes(exec,"goalEnabled") { put(mut exec,"goalTokenBudget",.Null) }
+    if text(exec,"prompt").is_empty() { return .Err(if control && !old.is_null() { "prompt cannot be empty" } else if control { "prompt is required" } else { "execution.prompt is required" }) }
+    for k in ["task.name","execution.prompt","execution.check"] {
+        let n = if k == "task.name" { units(name) } else if k == "execution.prompt" { units(text(exec,"prompt")) } else { units(text(exec,"check")) }
+        let max: u64 = if k == "task.name" { 80 } else if k == "execution.prompt" { 20000 } else { 4000 }
+        if n > max { return .Err("$k is invalid: at most $max characters, got $n") }
+    }
+    if target.is_empty() && !yes(exec,"useDefaults") {
+        if text(exec,"providerID").is_empty() { return .Err("execution.providerID is required") }
+        if text(exec,"modelID").is_empty() { return .Err("execution.modelID is required") }
+    }
+    if text(exec,"providerID").is_empty() != text(exec,"modelID").is_empty() { return .Err("execution providerID and modelID are required together") }
+    let schedule = schedule_of(old,input,control,zone)?
+    for k in ["baseBranch","runInWorktree","cleanupWorktree"] {
+        if input.get_view(k).is_none() { continue }
+        if control && k == "baseBranch" && !get(input,k).is_null() && get(input,k) != .Str("") && text(input,k).is_empty() {
+            return .Err("baseBranch must be a branch name, or empty to clear it")
+        }
+        if control && !target.is_empty() && (k == "runInWorktree" && yes(input,k) ||
+            k == "cleanupWorktree" && get(input,k) == .Bool(false) || k == "baseBranch" && !text(input,k).is_empty()) {
+            return .Err("runInWorktree, baseBranch and cleanupWorktree are not compatible with an existing session")
+        }
+        if k == "baseBranch" {
+            let branch = text(input,k)
+            if units(branch) > 200 { return .Err("baseBranch is invalid: at most 200 characters, got ${units(branch)}") }
+            for c in branch.chars() { if c < 32 || std.text.is_whitespace(c) { return .Err("baseBranch is invalid: a branch name cannot contain spaces or control characters") } }
+            put(mut task,k,if branch.is_empty() { .Null } else { .Str(branch) })
+        } else {
+            if !get(input,k).is_bool() { return .Err("$k must be a boolean") }
+            put(mut task,k,if yes(input,k) == (k == "runInWorktree") { get(input,k) } else { .Null })
+        }
+    }
+    let state = get(old,"state")
+    if old.is_null() {
+        put(mut state,"createdAt",.from_u64(now))
+        put(mut state,"lastStatus",.Str("idle"))
+    }
+    if !enabled || schedule != get(old,"schedule") || target != text(old,"targetSessionId") {
+        // Only a waiting slot ends here. An earlier run that still goes on
+        // keeps its status. Like web, a new target cancels the slot, and its
+        // one-time task is then over.
+        if !get(state,"sendRetry").is_null() {
+            let moved = target != text(old,"targetSessionId")
+            if text(state,"lastStatus") == "queued" {
+                put(mut state,"lastStatus",.Str(if moved || !enabled { "cancelled" } else { "idle" }))
+                put(mut state,"lastError",.Null)
+            }
+            if moved && schedule == get(old,"schedule") { enabled = false }
+        }
+        if !get(state,"waitingForFolder").is_null() {
+            put(mut state,"lastStatus",.Str("idle"))
+            put(mut state,"lastError",.Null)
+            put(mut state,"waitingForFolder",.Null)
+        }
+        put(mut state,"sendRetry",.Null)
+    }
+    put(mut state,"updatedAt",.from_u64(now))
+    put(mut task,"state",state)
+    put(mut task,"enabled",.Bool(enabled))
+    put(mut task,"name",.Str(name))
+    put(mut task,"id",.Str(id.clone()))
+    put(mut task,"schedule",schedule)
+    if !control {
+        retain_extensions(mut exec,get(old,"execution"),["prompt","check","checkOnChange","providerID","modelID","variant","agent","useDefaults","goalEnabled","goalTokenBudget","permissionAutoAccept"])
+    }
+    put(mut task,"execution",exec)
+    put(mut task,"targetSessionId",if target.is_empty() { .Null } else { .Str(target) })
+    .Ok(task)
+}

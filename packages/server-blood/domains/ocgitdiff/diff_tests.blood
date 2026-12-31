@@ -1,0 +1,30 @@
+namespace ocgitdiff
+
+test "native open failure returns a sentinel instead of trapping on NULL" {
+    provide { Native } {
+        let reader = Native.open(c"/dev/null")
+        defer Native.close(reader)
+        assert(Native.valid(reader) == 0)
+    }
+}
+
+test "validation precedes repository lookup" {
+    provide { std.sys.Host, Native } {
+        assert(diff("", "", Query { path: "x" }).code == 400)
+        assert(file_diff("/missing", "/missing", Query { path: "" }).code == 400)
+        assert(diffs("/missing", "/missing", ["x", ""], true, 3).code == 400)
+        let paths = Vec.new<str>()
+        for i in 0..1000 { paths.push("$i") }
+        assert(diffs("/missing", "/missing", paths, false, 0).code == 409)
+        paths.push("x")
+        assert(diffs("/missing", "/missing", paths, false, 0).code == 400)
+        assert(diff("/repo", "/repo2", Query { path: "file" }).code == 403)
+    }
+}
+
+test "candidate stays under the authorized checkout" {
+    assert(candidate("/repo", "/repo", "../repo2/secret").is_none())
+    assert(candidate("/repo", "/repo", ".git/config").is_none())
+    assert(candidate("/repo", "/repo", "a\0b").is_none())
+    assert((candidate("/repo", "/repo/src", "../src/[a].ts") ?? "") == "src/[a].ts")
+}

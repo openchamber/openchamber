@@ -1,0 +1,55 @@
+namespace core
+
+priv fn local_read(c: Call, file: str) -> Option<str> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.call(c.arg(0), c.undefined(), [c.string(file)?])?
+    if core.napi.js_type(c.env, value)? is .Undefined { return .None }
+    .Some(c.text(value)?)
+}
+
+priv fn local_limit(c: Call, root: str, path: str, unified: bool) -> Option<f64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let dir = std.path.normalize("$root/.$path")
+    let limit = 8.0
+    let seen = unified
+    loop {
+        let quota = ""
+        let period = ""
+        if unified {
+            if local_read(c, "$dir/cpu.max")? is .Some(line) {
+                let fields = line.trim().replace("\t", " ").split(" ").filter { s => !s.is_empty() }
+                if fields.len() >= 2 { quota = fields[0].clone(); period = fields[1].clone() }
+            }
+        } else {
+            let q = local_read(c, "$dir/cpu.cfs_quota_us")?
+            let p = local_read(c, "$dir/cpu.cfs_period_us")?
+            if q.is_some() && p.is_some() { seen = true; quota = q ?? ""; period = p ?? "" }
+        }
+        let a = std.num.parse_f64(quota.trim()) ?? 0.0
+        let b = std.num.parse_f64(period.trim()) ?? 0.0
+        if a > 0.0 && b > 0.0 { limit = std.num.min(limit, (a / b).ceil()) }
+        if dir == root || !dir.starts_with("$root/") { break }
+        dir = std.path.parent(dir) ?? break
+    }
+    if seen { .Some(limit) } else { .None }
+}
+
+priv fn local_threads(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let groups = local_read(c, "/proc/self/cgroup")? ?? ""
+    let v2 = ""
+    for row in groups.lines() {
+        let parts = row.split(":")
+        if parts.len() < 2 { continue }
+        let tail = std.text.join(parts.slice(2, parts.len()), ":")
+        let path = if tail.is_empty() { "/" } else { tail }
+        if parts[1].is_empty() && v2.is_empty() { v2 = path.clone() }
+        if parts[1].split(",").contains("cpu") {
+            for mount in ["cpu", "cpu,cpuacct", "cpuacct,cpu"] {
+                if local_limit(c, "/sys/fs/cgroup/$mount", path, false)? is .Some(n) { return c.number(n)? }
+            }
+            return c.number(2.0)?
+        }
+    }
+    if !v2.is_empty() && local_read(c, "/sys/fs/cgroup/cgroup.controllers")?.is_some() {
+        return c.number(local_limit(c, "/sys/fs/cgroup", v2, true)? ?? 8.0)?
+    }
+    c.number(2.0)?
+}

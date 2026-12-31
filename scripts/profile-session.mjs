@@ -5,7 +5,7 @@
  * Where `profile:idle` measures what the app does when nothing happens, this
  * command measures the opposite: what it costs to receive and render a live
  * assistant response. It creates a session, opens it in a real browser, sends a
- * prompt through the supported `openchamber session` CLI, and records until the
+ * prompt through the UI session API, and records until the
  * session reports itself idle again.
  *
  * The streaming path is judged by responsiveness rather than by totals: a
@@ -15,11 +15,11 @@
  * per-token render cost, not with elapsed wall time.
  *
  * No input is synthesised. The only stimulus is the prompt, dispatched over the
- * CLI, so everything recorded is the application reacting to its own event
+ * API, so everything recorded is the application reacting to its own event
  * stream.
  */
 
-import { spawn } from "node:child_process"
+import { profileSessions } from "./perf/isolated-server.mjs"
 import { createWriteStream } from "node:fs"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { finished } from "node:stream/promises"
@@ -40,7 +40,6 @@ import { expandProjects, expandSessionLists, settlePage } from "./perf/scenario.
 import { rendererMainThread, traceWindow } from "./perf/trace-analysis.mjs"
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..")
-const cliPath = join(repoRoot, "packages/web/bin/cli.js")
 
 const DEFAULT_PROMPT = "Write a technical explanation of how a bytecode virtual machine executes"
   + " a function call, about 800 words. Include three fenced code blocks in different languages"
@@ -52,7 +51,7 @@ Records what OpenChamber costs while an assistant response streams in.
 
 Options:
   --url <url>              OpenChamber URL (default: http://localhost:3000)
-  --port <port>            OpenChamber CLI port (default: from --url)
+  --port <port>            OpenChamber API port (default: from --url)
   --dir <path>             Session directory (default: repository root)
   --session <id>           Reuse this session instead of creating one
   --quiet <seconds>        Send no prompt: record this long with the session
@@ -100,7 +99,7 @@ Options:
                            exposes CDP on this port, such as the desktop shell
                            started with --remote-debugging-port, instead of
                            launching Chrome. The session opens in its window.
-                           --url still names the OpenChamber server the CLI
+                           --url still names the OpenChamber server the profiler
                            talks to; --headed, --chrome and --profile-dir do
                            not apply.
   --sampling-interval <us> CPU sampler interval (default: 200)
@@ -265,38 +264,6 @@ const parseArgs = (argv) => {
 }
 
 /**
- * Runs an `openchamber session` subcommand and returns its parsed JSON.
- * The CLI is the supported automation entry point, so the harness drives the
- * same path a scripted user would rather than reaching into internal APIs.
- */
-const runSessionCli = (args, { timeoutMs = 900_000 } = {}) => new Promise((resolvePromise, reject) => {
-  const child = spawn(process.execPath, [cliPath, "session", ...args, "--json"], {
-    stdio: ["ignore", "pipe", "pipe"],
-  })
-  let stdout = ""
-  let stderr = ""
-  const timer = setTimeout(() => {
-    child.kill("SIGTERM")
-    reject(new Error(`session ${args[0]} timed out after ${Math.round(timeoutMs / 1000)}s`))
-  }, timeoutMs)
-  child.stdout.on("data", (chunk) => { stdout += chunk })
-  child.stderr.on("data", (chunk) => { stderr += chunk })
-  child.on("error", (error) => { clearTimeout(timer); reject(error) })
-  child.on("close", (code) => {
-    clearTimeout(timer)
-    if (code !== 0) {
-      reject(new Error(`session ${args[0]} exited with ${code}: ${stderr.trim() || stdout.trim()}`))
-      return
-    }
-    try {
-      resolvePromise(JSON.parse(stdout))
-    } catch {
-      reject(new Error(`session ${args[0]} returned unparseable output: ${stdout.slice(0, 400)}`))
-    }
-  })
-})
-
-/**
  * Reads what the page actually rendered for the session under test.
  *
  * A streaming capture is only meaningful if the recorded page was showing the
@@ -382,17 +349,14 @@ const readDirectoryAlignment = async (client) => {
  * and the user message rendered, which satisfies every other check in this
  * file while measuring an empty stream.
  */
-const readAssistantResponse = async (cliBase, sessionId) => {
-  const result = await runSessionCli(["messages", ...cliBase, "--session", sessionId], { timeoutMs: 30_000 })
-    .catch(() => null)
-  const assistant = (result?.messages ?? []).filter((message) => message.role === "assistant")
+const readAssistantResponse = async (sessions, sessionId) => {
+  const assistant = (await sessions.messages(sessionId)).filter(message => message.type === "assistant")
+    .map(message => message.content.filter(part => part.type === "text").map(part => part.text).join("\n"))
   return {
     responded: assistant.length > 0,
     messages: assistant.length,
-    // Summed over the page of messages the CLI returns, which in a reused
-    // session includes earlier replies; `replyCharacters` is this reply's own.
-    textCharacters: assistant.reduce((total, message) => total + (message.text?.length ?? 0), 0),
-    replyCharacters: assistant.at(-1)?.text?.length ?? 0,
+    textCharacters: assistant.reduce((total, text) => total + text.length, 0),
+    replyCharacters: assistant[0]?.length ?? 0,
   }
 }
 
@@ -672,15 +636,11 @@ const main = async () => {
     ? JSON.parse(await readFile(join(resolve(options.baseline), "session-summary.json"), "utf8"))
     : null
 
-  const cliBase = ["--dir", options.dir, "--port", String(options.port)]
+  const sessions = profileSessions(options.port, options.dir)
 
   let sessionId = options.session
   if (!sessionId) {
-    const created = await runSessionCli([
-      "create", ...cliBase,
-      "--title", `perf: ${options.label ?? "streaming capture"}`,
-    ])
-    sessionId = created.sessionId
+    sessionId = await sessions.create(`perf: ${options.label ?? "streaming capture"}`)
     console.log(`Created session ${sessionId}`)
   } else {
     console.log(`Reusing session ${sessionId}`)
@@ -689,11 +649,7 @@ const main = async () => {
   // and only their streams fall inside the recording.
   const parallelSessionIds = []
   for (let index = 1; index < options.parallel; index += 1) {
-    const created = await runSessionCli([
-      "create", ...cliBase,
-      "--title", `perf: ${options.label ?? "streaming capture"} (parallel ${index + 1})`,
-    ])
-    parallelSessionIds.push(created.sessionId)
+    parallelSessionIds.push(await sessions.create(`perf: ${options.label ?? "streaming capture"} (parallel ${index + 1})`))
   }
   if (parallelSessionIds.length > 0) console.log(`Created ${parallelSessionIds.length} parallel sessions`)
 
@@ -799,13 +755,9 @@ const main = async () => {
       // Sent with the page showing the session, so every turn reaches the
       // app by event and stays in memory, as it does for a live chat.
       for (let turn = 1; turn <= options.grow; turn += 1) {
-        await runSessionCli([
-          "send", ...cliBase,
-          "--session", sessionId,
-          "--prompt", `History turn ${turn}: explain the next part.`,
-          "--model", options.growModel,
-          "--wait", "--timeout", "300",
-        ])
+        await sessions.send(sessionId, `History turn ${turn}: explain the next part.`, {
+          model: options.growModel, waitForReply: true, timeout: 300,
+        })
         // A turn that outgrows the screen stops the follow, and the next
         // turns would land unmounted below it. Someone working in the chat
         // reads at the end, so return there as they would.
@@ -855,7 +807,7 @@ const main = async () => {
     await processCpu.sample()
     // The idle edge comes from the realtime channel the page itself listens
     // to, timestamped by the browser, so the finalize window starts when the
-    // page learned the reply ended. Polling the CLI would be a second late.
+    // page learned the reply ended. Polling would be a second late.
     const statusFrames = []
     const unsubscribeFrames = client.on("Network.webSocketFrameReceived", (params) => {
       const payload = String(params.response?.payloadData ?? "")
@@ -867,25 +819,18 @@ const main = async () => {
     if (options.renderProbe) await evaluateValue(client, `globalThis[${JSON.stringify(RENDER_PROBE_GLOBAL)}]?.start()`)
     const startedAt = Date.now()
 
-    const sendArgsFor = (id) => [
-      "send", ...cliBase,
-      "--session", id,
-      "--prompt", options.prompt,
-      ...(options.model ? ["--model", options.model] : []),
-      ...(options.agent ? ["--agent", options.agent] : []),
-    ]
+    const send = (id, waitForReply) => sessions.send(id, options.prompt, {
+      model: options.model, agent: options.agent, timeout: options.timeout, waitForReply,
+    })
     const quiet = options.quiet > 0
     console.log(quiet
       ? `Recording ${options.quiet}s with the session open; no prompt is sent.`
       : `Dispatching the prompt into ${options.parallel} session(s) and recording until every one reports idle.`)
-    const dispatch = quiet ? Promise.resolve(null) : runSessionCli(sendArgsFor(sessionId), { timeoutMs: options.timeout * 1000 })
-    // The CLI's own wait ends each background send when its turn ends, so a
+    const dispatch = quiet ? Promise.resolve(null) : send(sessionId, false)
+    // The receipt identifies each background reply, so a
     // reply that finishes between two status polls still counts as finished.
     const parallelSettled = new Set()
-    const parallelDispatch = quiet ? [] : parallelSessionIds.map((id) => runSessionCli(
-      [...sendArgsFor(id), "--wait", "--timeout", String(options.timeout)],
-      { timeoutMs: (options.timeout + 30) * 1000 },
-    ).finally(() => { parallelSettled.add(id) }))
+    const parallelDispatch = quiet ? [] : parallelSessionIds.map(id => send(id, true).finally(() => { parallelSettled.add(id) }))
     let sawBusy = false
 
     const samples = []
@@ -922,9 +867,7 @@ const main = async () => {
       // `session status` is the authoritative activity source; polling it
       // avoids inferring completion from render or network quiet periods,
       // which a slow provider would misreport as a finished response.
-      const status = await runSessionCli(["status", ...cliBase, "--session", sessionId], { timeoutMs: 30_000 })
-        .catch(() => null)
-      const type = status?.sessionStatus?.type ?? status?.status
+      const type = await sessions.busy(sessionId).then(active => active ? "busy" : "idle", () => null)
       if (type && type !== "idle") sawBusy = true
       if (sawBusy && type === "idle" && parallelSettled.size === parallelSessionIds.length) { becameIdle = true; break }
     }
@@ -947,10 +890,10 @@ const main = async () => {
     await processCpu.sample()
     await processCpu.sampleWakeups()
     const signals = pageSignals ? await pageSignals.stop() : null
-    const assistantResponse = quiet ? null : await readAssistantResponse(cliBase, sessionId)
+    const assistantResponse = quiet ? null : await readAssistantResponse(sessions, sessionId)
     const parallelResponses = quiet ? [] : await Promise.all(parallelSessionIds.map(async (id) => ({
       sessionId: id,
-      ...await readAssistantResponse(cliBase, id),
+      ...await readAssistantResponse(sessions, id),
     })))
     if (options.tail > 0) await wait(options.tail * 1000)
 

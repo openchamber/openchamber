@@ -1,0 +1,7 @@
+isolated.transferLimit isolated_transfer_limit call
+isolated.transferUrl isolated_transfer_url call
+isolated.innerSeconds isolated_inner_seconds call
+isolated.retryAt isolated_retry_at call
+isolated.placeState isolated_place_state call
+isolated.memoryCommand isolated_memory_command call
+isolated.spec isolated_spec call

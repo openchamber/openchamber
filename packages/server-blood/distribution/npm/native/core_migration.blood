@@ -1,0 +1,112 @@
+namespace core
+
+priv fn migration_rows(c: Call, sql: str, params: Vec<u64>) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let args: Vec<u64> = [c.string(sql)?]
+    if !params.is_empty() { args.push(core.napi.js_list(c.env, params)?) }
+    folder_rows(c, c.method(c.arg(0), "all", args)?)?
+}
+
+priv fn migration_write(c: Call, sql: str, params: Vec<u64>) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let args: Vec<u64> = [c.string(sql)?]
+    if !params.is_empty() { args.push(core.napi.js_list(c.env, params)?) }
+    let _ = c.method(c.arg(0), "run", args)?
+}
+
+priv fn migration_state(c: Call, row: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = event_field(c, row, "value")?
+    if core.napi.js_type(c.env, value)? != .Text { return c.null() }
+    c.method(core.napi.js_global(c.env, "JSON")?, "parse", [value]) catch {
+        core.napi.Thrown {} => {
+            let _ = core.napi.js_catch(c.env)
+            return c.null()
+        }
+    }
+}
+
+priv fn migration_ids(c: Call, sql: str, params: Vec<u64>) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ids = Vec.new<u64>()
+    for row in migration_rows(c, sql, params)? {
+        let id = event_field(c, row, "id")?
+        if core.napi.js_type(c.env, id)? is .Text { ids.push(id) }
+    }
+    ids
+}
+
+pub fn core_migration_missing(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let tables = ["session", "session_v2", "session_message", "kv"]
+    let params = Vec.new<u64>()
+    for name in tables { params.push(c.string(name)?) }
+    let names = migration_rows(c, "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (?, ?, ?, ?)", params)?
+    for name in tables {
+        let found = for row in names {
+            if core.napi.js_is(c.env, event_field(c, row, "name")?, name)? { break true }
+        } else { false }
+        if !found { return c.string("no-v1-sessions")? }
+    }
+    let state = migration_rows(c, "SELECT value, time_updated FROM kv WHERE key = ?", [c.arg(1)])?
+    if state.is_empty() { return c.string("migration-not-completed")? }
+    let at = event_field(c, state[0], "time_updated")?
+    if core.napi.js_type(c.env, at)? != .Number || !core.napi.js_is(c.env, event_field(c, migration_state(c, state[0])?, "phase")?, "completed")? { return c.string("migration-not-completed")? }
+    let ids = migration_ids(c, "SELECT id FROM session WHERE id NOT IN (SELECT id FROM session_v2) AND time_updated > ? ORDER BY id", [at])?
+    if ids.is_empty() { return c.string("nothing-missing")? }
+    core.napi.js_list(c.env, ids)?
+}
+
+priv fn migration_seed(c: Call, ids: Vec<u64>, key: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    migration_write(c, "INSERT INTO migration SELECT * FROM live.migration", [])?
+    migration_write(c, "INSERT INTO project SELECT * FROM live.project", [])?
+    for id in ids {
+        migration_write(c, "INSERT INTO session SELECT * FROM live.session WHERE id = ?", [id])?
+        migration_write(c, "INSERT INTO message SELECT * FROM live.message WHERE session_id = ?", [id])?
+        migration_write(c, "INSERT INTO part SELECT * FROM live.part WHERE session_id = ?", [id])?
+    }
+    let date = core.napi.js_global(c.env, "Date")?
+    migration_write(c, "INSERT INTO kv (key, value, time_created, time_updated) VALUES (?, ?, ?, ?)", [key, c.string(r#"{"phase":"sessions"}"#)?, c.method(date, "now", [])?, c.method(date, "now", [])?])?
+}
+
+priv fn migration_merge(c: Call, ids: Vec<u64>, key: u64, imported: Vec<u64>) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    migration_write(c, "INSERT OR IGNORE INTO live.project SELECT * FROM main.project", [])?
+    for id in imported {
+        migration_write(c, "INSERT INTO live.session_v2 SELECT * FROM main.session_v2 WHERE id = ?", [id])?
+        migration_write(c, "INSERT INTO live.session_message SELECT * FROM main.session_message WHERE session_id = ?", [id])?
+        migration_write(c, "INSERT OR REPLACE INTO live.event_sequence SELECT * FROM main.event_sequence WHERE aggregate_id = ?", [id])?
+    }
+    let marks = Vec.new<str>()
+    let params = Vec.new<u64>()
+    for id in ids { marks.push("?"); params.push(id) }
+    params.push(key)
+    for id in ids { params.push(id) }
+    let missing = std.text.join(marks, ", ")
+    migration_write(c, "UPDATE live.kv SET time_updated = max(time_updated, coalesce((SELECT max(time_updated) FROM live.session WHERE id IN ($missing)), time_updated)) WHERE key = ? AND NOT EXISTS (SELECT 1 FROM live.session WHERE id IN ($missing) AND id NOT IN (SELECT id FROM live.session_v2))", params)?
+}
+
+pub fn core_migration_copy(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let options = c.arg(1)
+    let ids = folder_rows(c, c.get(options, "ids")?)?
+    let key = c.get(options, "migrationStateKey")?
+    let mode = c.text(c.arg(2))?
+    if mode == "seed" { migration_seed(c, ids, key)?; return c.undefined() }
+    if mode == "merge" { migration_merge(c, ids, key, folder_rows(c, c.arg(3))?)?; return c.undefined() }
+    migration_write(c, "ATTACH DATABASE ? AS live", [c.get(options, "dbPath")?])?
+    if mode == "build" {
+        for row in migration_rows(c, "SELECT sql FROM live.sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY type = 'table' DESC", [])? {
+            let sql = event_field(c, row, "sql")?
+            if core.napi.js_type(c.env, sql)? is .Text { migration_write(c, c.text(sql)?, [])? }
+        }
+        return c.undefined()
+    }
+    let ahead = migration_rows(c, "SELECT id FROM main.migration WHERE id NOT IN (SELECT id FROM live.migration)", [])?
+    if !ahead.is_empty() { return core.napi.js_list(c.env, [])? }
+    core.napi.js_list(c.env, migration_ids(c, "SELECT id FROM main.session_v2 WHERE id NOT IN (SELECT id FROM live.session_v2)", [])?)?
+}
+
+pub fn core_migration_cursor(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for row in migration_rows(c, "SELECT value FROM kv WHERE key = ?", [c.arg(1)])? {
+        if core.napi.js_type(c.env, event_field(c, row, "value")?)? != .Text { continue }
+        let state = migration_state(c, row)?
+        let cursor = event_field(c, state, "cursor")?
+        if core.napi.js_is(c.env, event_field(c, state, "phase")?, "sessions")? && core.napi.js_type(c.env, cursor)? == .Text { return cursor }
+        break
+    }
+    c.null()
+}

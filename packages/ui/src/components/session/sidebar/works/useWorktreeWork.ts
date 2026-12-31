@@ -5,7 +5,10 @@ import { canArchiveWorktrees, setGitWorktreePinned, setGitWorktreeTitle } from '
 import { useI18n } from '@/lib/i18n';
 import { getLeadAvatar } from '@/lib/sessionLead';
 import { getSessionPinList } from '@/lib/sessionPins';
+import { getBtwSessionID } from '@/lib/sessionBtwMetadata';
 import { setSessionPinList } from '@/sync/session-pins';
+import { useNodesStore } from '@/lib/locations/nodes-store';
+import { formatDirectoryName } from '@/lib/utils';
 import { useWorktreeRemoving } from '@/lib/worktrees/worktreeRemovalState';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -14,10 +17,12 @@ import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { isChatCoveredByPage, useUIStore } from '@/stores/useUIStore';
 import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { useFirstSessionWithOpenTurn } from '@/sync/global-session-status';
+import { useHighlightedSession } from '@/sync/session-select';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { markSessionRead } from '@/sync/notification-store';
 import { canSessionBeUnread, isSessionUnread, markSessionUnread } from '@/sync/session-unread';
 import { useCollapsedSessionActivityState } from '../sessions/collapsedActivityState';
+import { machineProjectLabelAt } from '../list/machineProjects';
 import { useGroupRefs } from '../projects/useGroupRefs';
 import type { SessionGroup } from '../types';
 import { formatProjectLabel, isPathWithinProject, normalizePath } from '../utils';
@@ -78,7 +83,11 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
     (state) => projectId ? state.projects.find((entry) => entry.id === projectId) ?? null : null,
     [projectId],
   ));
-  const project = registeredProject ?? (machine && worktree && projectId ? { id: projectId, path: worktree.projectDirectory, label: machine.name } : null);
+  const machineProjectDirectory = !registeredProject && machine && worktree && projectId ? worktree.projectDirectory : null;
+  const machineProjectLabel = useNodesStore((state) => machineProjectLabelAt(state.nodes, machineProjectDirectory));
+  const project = registeredProject ?? (machineProjectDirectory && projectId
+    ? { id: projectId, path: machineProjectDirectory, label: machineProjectLabel ?? formatDirectoryName(machineProjectDirectory, null) }
+    : null);
   const projectLabel = project ? formatProjectLabel(project.label?.trim() || project.path) : null;
   const refs = useGroupRefs(group, sessions, true);
   const sessionWorkEnabled = useUIStore((state) => state.sessionWorkEnabled);
@@ -86,8 +95,9 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
   const pinnedInWork = useSessionDisplayStore((state) => state.pinnedInWork);
   const canBeInWork = sessionWorkEnabled && (!pinned || pinnedInWork) && isGroupWork(group);
   const inWork = canBeInWork && isWorkInWork(sessions);
+  const highlighted = useHighlightedSession((id) => id === null ? 'none' : sessions.some((session) => session.id === id) ? 'here' : 'elsewhere');
   const current = useSessionUIStore((state): string | null => {
-    if (state.currentSessionId) return sessions.some((session) => session.id === state.currentSessionId) ? CURRENT_SESSION : null;
+    if (highlighted !== 'none') return highlighted === 'here' ? CURRENT_SESSION : null;
     if (!state.newSessionDraft.open) return null;
     const draftForThisSpace = space !== null && spaceOfCreationRequest(state.newSessionDraft.pendingWorktreeRequestId) === space.id;
     if (!draftForThisSpace && !isPathWithinProject(state.newSessionDraft.directoryOverride, directory)) return null;
@@ -101,9 +111,9 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
   const selected = isCurrent && (collapsed || (current !== CURRENT_SESSION && !openDraftHasRow));
   const [finishing, setFinishing] = React.useState(false);
 
-  const listed = group.listedSessions ?? group.sessions;
-  const latestSession = React.useMemo(() => pickLatestWorkSession(listed), [listed]);
-  const leadSession = React.useMemo(() => findWorkLead(listed), [listed]);
+  const candidates = group.navigationSessions ?? group.listedSessions ?? group.sessions;
+  const latestSession = React.useMemo(() => pickLatestWorkSession(candidates), [candidates]);
+  const leadSession = React.useMemo(() => findWorkLead(candidates), [candidates]);
   const leadAvatar = getLeadAvatar(leadSession);
   const sessionToOpen = leadSession ?? latestSession;
   const machineBranch = useMachineBranch(machine ? directory : null);
@@ -207,7 +217,19 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
 
   const activityState = useCollapsedSessionActivityState({ nodes: group.sessions });
   const workSessionIds = React.useMemo(() => sessions.flatMap((session) => (session.parentID ? [] : [session.id])), [sessions]);
-  const runningSessionId = useFirstSessionWithOpenTurn(workSessionIds);
+  const linkedSessionIds = React.useMemo(() => {
+    const links = new Map<string, string[]>();
+    const rootIds = new Map<string, string>();
+    for (const session of sessions) {
+      const rootId = session.parentID ? rootIds.get(session.parentID) : session.id;
+      if (!rootId) continue;
+      rootIds.set(session.id, rootId);
+      const btwSessionId = getBtwSessionID(session);
+      if (btwSessionId) links.set(rootId, [...(links.get(rootId) ?? []), btwSessionId]);
+    }
+    return links.size > 0 ? links : undefined;
+  }, [sessions]);
+  const runningSessionId = useFirstSessionWithOpenTurn(workSessionIds, linkedSessionIds);
   const unreadSessionId = useGlobalSessionsStore(React.useCallback((state) => (
     workSessionIds.find((id) => isSessionUnread(state.entityById.get(id))) ?? null
   ), [workSessionIds]));

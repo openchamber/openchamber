@@ -1,0 +1,180 @@
+namespace ocproviderconfig
+
+priv struct Checked {
+    error: str = ""
+    credentials: bool = true
+    config: std.json.Value = .Null
+}
+
+priv fn invalid(message: str) -> Checked { Checked { error: message.clone() } }
+
+priv fn anthropic(pkg: str) -> bool {
+    pkg == "aisdk:@ai-sdk/anthropic" || pkg == "@opencode/ai/providers/anthropic" || pkg == "@opencode/ai/providers/anthropic-compatible"
+}
+
+priv fn supported(pkg: str) -> bool {
+    if anthropic(pkg) { return true }
+    match pkg {
+        "aisdk:@ai-sdk/openai-compatible" | "aisdk:@ai-sdk/openai" | "@opencode/ai/providers/openai-compatible"
+        | "@opencode/ai/providers/openai-compatible/responses" | "@opencode/ai/providers/openai-compatible-responses"
+        | "@opencode/ai/providers/openai" | "@opencode/ai/providers/openai/chat" | "@opencode/ai/providers/openai/responses" => true,
+        _ => false,
+    }
+}
+
+priv fn image_capable(pkg: str) -> bool { supported(pkg) && !anthropic(pkg) }
+
+priv fn valid_price(v: std.json.Value) -> bool {
+    if !v.is_object() || !price(get(v, "input")) || !price(get(v, "output")) { return false }
+    for k in keys(v) { if k != "input" && k != "output" && k != "cache" { return false } }
+    if !has(v, "cache") { return true }
+    let cache = get(v, "cache")
+    if !cache.is_object() { return false }
+    for k in keys(cache) { if (k != "read" && k != "write") || !price(get(cache, k)) { return false } }
+    true
+}
+
+priv fn check_model(id: str, src: std.json.Value) -> Checked {
+    if !src.is_object() { return invalid("Model \"$id\" must be an object") }
+    let name = text(src, "name")
+    if name.is_empty() { return invalid("Model \"$id\" requires a name") }
+    let model = text(src, "modelID")
+    let out = std.json.object()
+    out.push("modelID", .Str(if model.is_empty() { id.clone() } else { model }))
+    out.push("name", .Str(name))
+    let from = text(src, "renamedFrom")
+    if !from.is_empty() && from != id { out.push("renamedFrom", .Str(from)) }
+    let kind = text(src, "type")
+    if !kind.is_empty() { out.push("type", .Str(kind)) }
+    let limit = get(src, "limit")
+    if limit.is_object() {
+        let kept = std.json.object()
+        for k in ["context", "output"] {
+            if !has(limit, k) { continue }
+            let value = get(limit, k)
+            if !value.is_null() && !positive(value) { return invalid("Model \"$id\" $k limit must be a positive integer") }
+            kept.push(k, value)
+        }
+        let limits = kept.finish()
+        if limits.len() > 0 { out.push("limit", limits) }
+    }
+    let able = get(src, "capabilities")
+    if able.is_object() {
+        for k in ["input", "output"] {
+            if has(able, k) && !strings(get(able, k)) { return invalid("Model \"$id\" $k capabilities are invalid") }
+        }
+        if has(able, "tools") && !get(able, "tools").is_bool() { return invalid("Model \"$id\" tools capability must be a boolean") }
+        let kept = capabilities(src)
+        if kept.len() > 0 { out.push("capabilities", kept) }
+    }
+    if get(src, "variants").is_array() { out.push("variants", variants(get(src, "variants"))) }
+    if has(src, "cost") {
+        let prices = get(src, "cost")
+        if !prices.is_null() {
+            if !valid_price(prices) {
+                return invalid("Model \"$id\" prices need input and output, each a number of 0 or more")
+            }
+            if get(prices, "cache").len() == 0 { prices = drop(prices, "cache") }
+        }
+        out.push("cost", prices)
+    }
+    Checked { config: out.finish() }
+}
+
+// Mirrors validateCustomProviderConfig, including which failure wins.
+priv fn check(s: Snapshot, src: std.json.Value, stored_package: str, credential: bool) -> Checked {
+    if !provider_id(s.id) { return invalid("Provider ID must match /^[a-z0-9][a-z0-9-_]*$/") }
+    let name = text(src, "name")
+    if name.is_empty() { return invalid("Provider name is required") }
+    let pkg = package_name(either(src, "package", "npm"))
+    if pkg.is_empty() { pkg = "aisdk:@ai-sdk/openai-compatible" }
+    if !supported(pkg) && (pkg != stored_package || pkg.starts_with("aisdk:@opencode/")) {
+        return invalid("Custom providers must use @ai-sdk/openai-compatible, @ai-sdk/openai, @ai-sdk/anthropic, or a supported built-in OpenCode adapter")
+    }
+    let block = if get(src, "settings").is_object() { get(src, "settings") } else { get(src, "options") }
+    if !block.is_object() { return invalid("Provider settings are required") }
+    let base = text(block, "baseURL")
+    if base.is_empty() { return invalid("Base URL is required") }
+    if !base.starts_with("http://") && !base.starts_with("https://") {
+        return invalid("Base URL must start with http:// or https://")
+    }
+    let found = get(src, "discovery")
+    let gateway = s.id == "bifrost" || s.id == "kong" || s.id == "litellm" || s.id == "portkey"
+    if !found.is_null() && (!discovery(found) || gateway) {
+        return invalid("Invalid model discovery settings for this provider")
+    }
+    let models = get(src, "models")
+    if !models.is_object() || (found.is_null() && models.len() == 0) { return invalid("At least one model is required") }
+    let rows = empty()
+    for key in keys(models) {
+        let id = trim(key)
+        if id.is_empty() { return invalid("Model id is required") }
+        let row = check_model(id, get(models, key))
+        if !row.error.is_empty() { return row }
+        rows = put(rows, id, row.config)
+    }
+    let settings = put(.Null, "baseURL", .Str(base))
+    if has(block, "tls") {
+        let tls = get(block, "tls")
+        if !tls.is_null() {
+            let kept = std.json.object()
+            for k in ["cert", "key"] {
+                let value = text(tls, k)
+                if value.is_empty() { return invalid("A client certificate needs both the certificate and the key") }
+                kept.push(k, .Str(value))
+            }
+            if !get(tls, "passphrase").is_str() && has(tls, "passphrase") {
+                return invalid("A client certificate needs both the certificate and the key")
+            }
+            if !text(tls, "passphrase").is_empty() { kept.push("passphrase", get(tls, "passphrase")) }
+            tls = kept.finish()
+        }
+        settings = put(settings, "tls", tls)
+    }
+    let out = put(put(put(put(.Null, "package", .Str(pkg)), "name", .Str(name)), "settings", settings), "models", rows)
+    if has(src, "discovery") { out = put(out, "discovery", found) }
+    if has(src, "canonical") {
+        let canonical = get(src, "canonical")
+        if !canonical.is_null() {
+            let id = trim(canonical.as_str() ?? "")
+            let bad = id.is_empty()
+            for c in id.chars() { if c == 65279 || (c != 133 && std.text.is_whitespace(c)) { bad = true } }
+            if bad { return invalid("Canonical provider must be a provider ID") }
+            let conflict = canonical_conflict(s, id)
+            if !conflict.is_empty() { return invalid(conflict) }
+            canonical = .Str(id)
+        }
+        out = put(out, "canonical", canonical)
+    }
+    let env = names(get(src, "env"))
+    if env.len() > 0 { out = put(out, "env", env) }
+    else if !credential { return Checked { credentials: false } }
+    let raw = if get(src, "headers").is_object() { get(src, "headers") } else { get(block, "headers") }
+    let headers = empty()
+    for key in keys(raw) {
+        if trim(key).is_empty() { continue }
+        let value = text(raw, key)
+        if value.is_empty() { return invalid("Header \"$key\" requires a non-empty value") }
+        headers = put(headers, trim(key), .Str(value))
+    }
+    if headers.len() > 0 { out = put(out, "headers", headers) }
+    Checked { config: out }
+}
+
+// OpenCode copies a source provider's connection into the entry that names it.
+priv fn canonical_conflict(s: Snapshot, canonical: str) -> str {
+    let layers = priority(s)
+    for layer in layers {
+        if text(entry(layer.doc, s.id), "canonical") == canonical { return "" }
+    }
+    for layer in layers {
+        let source = entry(layer.doc, canonical)
+        for k in ["settings", "headers", "body"] {
+            if get(source, k).is_object() && get(source, k).len() > 0 {
+                let place = if layer.path.is_empty() { "OpenCode config" } else { layer.path.clone() }
+                return "Provider \"$canonical\" sets its own connection settings in $place, and OpenCode would send them to this provider's endpoint. Choose a catalog provider instead."
+            }
+        }
+    }
+    ""
+}

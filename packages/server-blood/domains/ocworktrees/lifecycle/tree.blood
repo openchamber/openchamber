@@ -1,0 +1,209 @@
+namespace octree
+
+@derive(Copy)
+pub enum Operation {
+    Validate, Preview, Create, Status, Title, Pin, Trust, Decide, Submodules,
+    Snapshot, Archive, Archives, Restore, Drop, Teardown, Remove, Checked, Name
+}
+
+@derive(std.Json)
+pub struct Inspection {
+    pub state: str
+    pub digest: str
+    pub actions: Vec<Action>
+}
+
+@derive(std.Json)
+pub struct Action { pub kind: str, pub label: str }
+
+pub struct Context {
+    pub owner: str
+    pub live_owner: str
+    pub checkout: ocrepo.Checkout
+    pub target: Option<ocrepo.Checkout> = .None
+    pub directory: str
+    pub worktree_root: str
+    pub journal: str
+    pub now_ms: u64
+    pub generated: Vec<str> = []
+    pub release_allowed: bool = false
+    pub external_core: bool = false
+    pub contributor: bool
+    pub inspection: Option<Inspection> = .None
+}
+
+@derive(std.Json)
+pub struct Command {
+    pub root: str
+    pub kind: str = "git"
+    pub args: Vec<str> = []
+    pub input: str = ""
+    pub temporary: bool = false
+    pub identity: bool = false
+}
+
+@derive(std.Json)
+pub struct Output { pub code: i32, pub out: str }
+
+priv struct Failure { status: u16 = 500, message: str, code: str = "" }
+
+priv fn q(s: str) -> str { std.json.encode(s) }
+priv fn field(b: std.json.Value, key: str) -> std.json.Value { b.get(key) ?? .Null }
+priv fn value(b: std.json.Value, key: str) -> str { field(b,key).as_str() ?? "" }
+priv fn yes(b: std.json.Value, key: str) -> bool { field(b,key) is .Bool(true) }
+priv fn ok(body: str) -> ocrepo.Reply { ocrepo.Reply { status: 200, body: body.clone() } }
+priv fn success() -> ocrepo.Reply { ok(r#"{"success":true}"#) }
+priv fn denied() -> Failure { Failure { status: 403, message: "Directory not authorized" } }
+priv fn changed() -> Failure { Failure { status: 409, message: "Repository changed", code: "STALE_REPOSITORY" } }
+priv fn bad(message: str) -> Failure { Failure { status: 400, message: message.clone() } }
+priv fn problem(message: str) -> Failure { Failure { message: message.clone() } }
+priv fn absolute(path: str) -> bool {
+    ocdirlock.below_root(path)
+}
+priv fn send(c: Command, run: (Command) -> Option<Output>) -> Output fails { Failure } {
+    if !absolute(c.root) { fail denied() }
+    for arg in c.args { if arg.contains("\0") { fail bad("Invalid Git argument") } }
+    run(c) ?? fail Failure { status: 503, message: "Operation interrupted" }
+}
+priv fn checked(cmd: Command, run: (Command) -> Option<Output>) -> str fails { Failure } {
+    let output = send(cmd,run)?
+    if output.code != 0 { fail problem("Worktree operation failed") }
+    output.out.clone()
+}
+priv fn git(root: str, args: Vec<str>, run: (Command) -> Option<Output>) -> str fails { Failure } {
+    checked(Command { root: root.clone(), args: args.clone() },run)?
+}
+priv fn verify(root: str, name: str, run: (Command) -> Option<Output>) -> str fails { Failure } {
+    let out = send(Command { root: root.clone(), args: ["rev-parse","--verify","--quiet","--end-of-options",name.clone()] },run)?
+    if out.code == 1 { return "" }
+    if out.code != 0 { fail problem("Failed to resolve revision") }
+    out.out.trim()
+}
+priv fn config(root: str, key: str, run: (Command) -> Option<Output>) -> str fails { Failure } {
+    let out = send(Command { root: root.clone(), args: ["config","--get",key.clone()] },run)?
+    if out.code == 1 { return "" }
+    if out.code != 0 { fail problem("Failed to read branch settings") }
+    out.out.trim()
+}
+priv fn set_config(root: str, key: str, next: str, run: (Command) -> Option<Output>) fails { Failure } {
+    let args: Vec<str> = if next.is_empty() { ["config","--unset",key.clone()] } else { ["config",key.clone(),next.clone()] }
+    let out = send(Command { root: root.clone(), args },run)?
+    if out.code != 0 && !(out.code == 5 && next.is_empty()) { fail problem("Failed to write branch settings") }
+}
+priv fn listing(root: str) -> ocworktrees.Listing needs { std.sys.Fs, std.sys.Env } fails { Failure } {
+    ocworktrees.registry(root) ?? fail problem("Cannot read the worktree registry")
+}
+priv fn registered(co: ocrepo.Checkout) -> ocworktrees.Worktree needs { std.sys.Fs, std.sys.Env } fails { Failure } {
+    for row in listing(co.root)?.rows {
+        if row.path == co.root { return row.clone() }
+    }
+    fail problem("Not a registered worktree of this repository")
+}
+priv fn label(raw: str) -> str {
+    for line in raw.lines() {
+        let s = ocknowledge.clean(line)
+        if s.is_empty() { continue }
+        let units: u64 = 0
+        let end: u64 = 0
+        for c in s.chars() {
+            units += if c > 65535 { 2 } else { 1 }
+            if units > 120 { break }
+            end += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+        }
+        return s[0..end].clone()
+    }
+    ""
+}
+priv fn token(s: str, limit: u64, dots: bool) -> bool {
+    if s.is_empty() || s.len() > limit || s.contains("..") { return false }
+    for c in s.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' || dots && c == '.') { return false }
+    }
+    true
+}
+priv fn metadata(ctx: Context, op: Operation, b: std.json.Value, run: (Command) -> Option<Output>) -> ocrepo.Reply
+    needs { std.sys.Fs, std.sys.Env } fails { Failure } {
+    let root = ctx.checkout.root.clone()
+    let row = registered(ctx.checkout)?
+    let branch = row.branch.clone()
+    if op is .Pin {
+        if !(field(b,"pinned") is .Bool(_)) || (b.get_view("list").is_some() && !(field(b,"list") is .Null) && !(field(b,"list") is .Str(_))) {
+            fail bad("pinned must be a boolean")
+        }
+        let list = value(b,"list")
+        if field(b,"list") is .Str(_) && !token(list,64,false) { fail bad("The pin list id is not valid") }
+        if branch.is_empty() { fail Failure { status: 409, message: "The worktree is not on a branch, so it cannot be pinned" } }
+        let pinned = yes(b,"pinned")
+        let stamp = if row.pinned_at > 0 { row.pinned_at } else { ctx.now_ms }
+        let next = if !pinned { "" } else if list.is_empty() { "$stamp" } else { "$stamp $list" }
+        let key = "branch.$branch.openchamberPinned"
+        if config(root,key,run)? != next { set_config(root,key,next,run)? }
+        return ok("{\"pinned\":$pinned,\"branch\":${q(branch)}}")
+    }
+    let by = if b.get_view("by").is_some() { value(b,"by") } else { "user" }
+    if !(field(b,"title") is .Str(_)) || (by != "agent" && by != "user") || (b.get_view("session").is_some() && !(field(b,"session") is .Str(_))) {
+        fail bad("title must be a string")
+    }
+    let title = label(value(b,"title"))
+    if by == "agent" && title.is_empty() { fail bad("title is required") }
+    if branch.is_empty() { fail Failure { status: 409, message: "The worktree is not on a branch, so it has no task title" } }
+    let agent_key = "branch.$branch.openchamberAgentTitle"
+    let agent = label(config(root,agent_key,run)?)
+    if by == "agent" && !row.title.is_empty() && row.title != agent {
+        return ok("{\"applied\":false,\"title\":${q(row.title)},\"branch\":${q(branch)},\"by\":\"user\"}")
+    }
+    if row.title != title || (by == "user" && !agent.is_empty()) {
+        set_config(root,"branch.$branch.description",title,run)?
+        set_config(root,agent_key,if by == "agent" { title.clone() } else { "" },run)?
+    }
+    let session = value(b,"session")
+    if by == "agent" && !session.is_empty() { set_config(root,"branch.$branch.openchamberTitleSession","$session $title",run)? }
+    ok("{\"applied\":true,\"title\":${q(title)},\"branch\":${q(branch)},\"by\":${q(by)}}")
+}
+
+priv fn trust(ctx: Context, op: Operation, b: std.json.Value, run: (Command) -> Option<Output>) -> ocrepo.Reply fails { Failure } {
+    let decision = value(b,"decision")
+    if op is .Decide && (b.len() != 2 || !(field(b,"digest") is .Str(_)) || (decision != "run" && decision != "skip")) {
+        fail Failure { status: 400, message: "Invalid checkout trust decision", code: "INVALID_REQUEST" }
+    }
+    if !ctx.contributor {
+        let message = if op is .Trust { "Contributor worktree is required" } else { "Contributor worktree changed" }
+        fail Failure { status: 409, message, code: "STALE_CONFIG" }
+    }
+    let .Some(info) = ctx.inspection else { fail problem("Failed to verify contributor worktree provenance") }
+    if op is .Trust { return ok(std.json.encode(info)) }
+    if info.digest.is_empty() || info.digest != value(b,"digest") {
+        fail Failure { status: 409, message: "Git repository configuration changed", code: "STALE_CONFIG" }
+    }
+    if decision == "skip" { return ok("{\"state\":\"skipped\",\"digest\":${q(info.digest)}}") }
+    let out = send(Command { kind: "trust", root: ctx.checkout.root.clone(), args: [info.digest.clone()] },run)?
+    if out.code != 0 { fail Failure { status: 409, message: "Git repository configuration changed", code: "STALE_CONFIG" } }
+    let reply: ocrepo.Reply = std.json.decode(out.out) ?? fail problem("Invalid checkout action result")
+    reply
+}
+
+pub fn apply(ctx: Context, op: Operation, body: std.json.Value, run: (Command) -> Option<Output>) -> ocrepo.Reply
+    needs { ocrepo.Native, std.sys.Fs, std.sys.Env } {
+    try {
+        if ctx.directory.is_empty() { fail bad("directory parameter is required") }
+        if ctx.owner.is_empty() || ctx.owner != ctx.live_owner || ctx.directory != ctx.checkout.root { fail denied() }
+        if !ocrepo.current(ctx.checkout) { fail changed() }
+        let book = load_book(ctx)?
+        match op {
+            .Name => name_work(ctx,body,run)?,
+            .Pin | .Title => metadata(ctx,op,body,run)?,
+            .Trust | .Decide => trust(ctx,op,body,run)?,
+            .Validate | .Preview | .Create => create(ctx,op,body,book,run)?,
+            .Status => status(ctx,book)?,
+            .Submodules => ok(std.json.encode(modules(ctx.checkout,run)?)),
+            .Snapshot => snapshot(ctx.checkout,body,run)?,
+            .Archives | .Drop | .Restore => archived(ctx,op,body,book,run)?,
+            .Remove | .Checked | .Teardown | .Archive => remove(ctx,op,body,book,run)?,
+        }
+    } catch {
+        Failure { status, message, code } => {
+            let extra = if code.is_empty() { "" } else { ",\"code\":${q(code)}" }
+            ocrepo.Reply { status, body: "{\"error\":${q(message)}$extra}" }
+        }
+    }
+}

@@ -80,12 +80,10 @@ mock.module('@/lib/runtime-fetch', () => ({
 }));
 
 const {
-  getProjectActionsState,
   getProjectDraftStarters,
   getProjectSetup,
-  getWorktreeSetupCommands,
+  updateProjectSetup,
   getWorktreeSetupWaitEnabled,
-  saveProjectActionsState,
   saveWorktreeSetupCommands,
   updateSharedProjectSetup,
 } = await import('./openchamberConfig');
@@ -100,9 +98,9 @@ describe('project config client', () => {
   });
 
   test('reads and writes through the project config route, never a file path', async () => {
-    const saved = await saveProjectActionsState(project, {
-      actions: [{ id: 'action-1', name: 'Run action', command: 'pnpm dev', runIn: 'parent' }],
-      primaryActionId: 'action-1',
+    const saved = await updateProjectSetup(project, {
+      projectActions: [{ id: 'action-1', name: 'Run action', command: 'pnpm dev', runIn: 'parent' }],
+      projectActionsPrimaryId: 'action-1',
     });
     expect(saved).toBe(true);
     expect(requests[0]).toEqual({
@@ -115,11 +113,9 @@ describe('project config client', () => {
       },
     });
 
-    const state = await getProjectActionsState(project);
-    expect(state).toEqual({
-      actions: [{ id: 'action-1', name: 'Run action', command: 'pnpm dev', runIn: 'parent', source: 'personal' }],
-      primaryActionId: 'action-1',
-    });
+    const setup = await getProjectSetup(project);
+    expect(setup.projectActions).toEqual([{ id: 'action-1', name: 'Run action', command: 'pnpm dev', runIn: 'parent', source: 'personal' }]);
+    expect(setup.projectActionsPrimaryId).toBe('action-1');
     expect(requests[1]).toEqual({ url: endpoint, method: 'GET', body: null });
   });
 
@@ -138,22 +134,10 @@ describe('project config client', () => {
     ]);
   });
 
-  test('never sends the source mark back when saving actions', async () => {
-    await saveProjectActionsState(project, {
-      actions: [{ id: 'a', name: 'A', command: 'x', source: 'personal' }],
-      primaryActionId: null,
-    });
-    expect(requests[0].body).toEqual({
-      projectActions: [{ id: 'a', name: 'A', command: 'x' }],
-      projectActionsPrimaryId: null,
-      projectPath: project.path,
-    });
-  });
-
   test('drops empty setup commands before sending', async () => {
     await saveWorktreeSetupCommands(project, ['bun install', '', '  ']);
     expect(requests[0].body).toEqual({ setupWorktree: ['bun install'], projectPath: project.path });
-    expect(await getWorktreeSetupCommands(project)).toEqual(['bun install']);
+    expect((await getProjectSetup(project)).setupWorktree).toEqual(['bun install']);
   });
 
   test('parses the personal starters defensively from the response', async () => {
@@ -179,19 +163,21 @@ describe('project config client', () => {
 
   test('a failed read resolves to the empty value and a failed write to false', async () => {
     failWith = 500;
-    expect(await getWorktreeSetupCommands(project)).toEqual([]);
+    expect((await getProjectSetup(project)).setupWorktree).toEqual([]);
     expect(await getWorktreeSetupWaitEnabled(project)).toBe(false);
-    expect(await getProjectActionsState(project)).toEqual({ actions: [], primaryActionId: null });
+    const setup = await getProjectSetup(project);
+    expect(setup.projectActions).toEqual([]);
+    expect(setup.projectActionsPrimaryId).toBeNull();
     expect(await saveWorktreeSetupCommands(project, ['x'])).toBe(false);
   });
 
   test('a response with an unexpected shape is not trusted', async () => {
     viewOverride = { setupWorktree: 'bun install' };
-    expect(await getWorktreeSetupCommands(project)).toEqual([]);
+    expect((await getProjectSetup(project)).setupWorktree).toEqual([]);
   });
 
   test('a project without a path never hits the network', async () => {
-    expect(await getWorktreeSetupCommands({ id: 'x', path: '' })).toEqual([]);
+    expect((await getProjectSetup({ id: 'x', path: '' })).setupWorktree).toEqual([]);
     expect(await saveWorktreeSetupCommands({ id: 'x', path: '' }, ['x'])).toBe(false);
     expect(requests).toHaveLength(0);
   });

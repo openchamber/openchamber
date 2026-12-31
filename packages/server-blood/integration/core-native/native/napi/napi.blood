@@ -1,0 +1,332 @@
+namespace core.napi
+
+// Values are napi_value handles. They live until the current native callback
+// returns. Keep anything longer in a captures object or a reference.
+pub extern service Napi {
+    fn undefined(env: u64, mut out: u64) -> i32 = "napi_get_undefined"
+    fn null(env: u64, mut out: u64) -> i32 = "napi_get_null"
+    fn global(env: u64, mut out: u64) -> i32 = "napi_get_global"
+    fn boolean(env: u64, value: bool, mut out: u64) -> i32 = "napi_get_boolean"
+    fn double(env: u64, value: f64, mut out: u64) -> i32 = "napi_create_double"
+    fn bigint(env: u64, value: u64, mut out: u64) -> i32 = "napi_create_bigint_uint64"
+    fn string(env: u64, @ptr text: [u8], len: u64, mut out: u64) -> i32 = "napi_create_string_utf8"
+    fn string_at(env: u64, address: u64, len: u64, mut out: u64) -> i32 = "napi_create_string_utf8"
+    fn file_name(env: u64, mut address: u64) -> i32 = "node_api_get_module_file_name"
+    fn object(env: u64, mut out: u64) -> i32 = "napi_create_object"
+    fn array(env: u64, mut out: u64) -> i32 = "napi_create_array"
+    fn kind(env: u64, value: u64, mut out: i32) -> i32 = "napi_typeof"
+    fn is_array(env: u64, value: u64, mut out: u8) -> i32 = "napi_is_array"
+    fn same(env: u64, a: u64, b: u64, mut out: u8) -> i32 = "napi_strict_equals"
+    fn truthy(env: u64, value: u64, mut out: u64) -> i32 = "napi_coerce_to_bool"
+    fn as_bool(env: u64, value: u64, mut out: u8) -> i32 = "napi_get_value_bool"
+    fn as_double(env: u64, value: u64, mut out: f64) -> i32 = "napi_get_value_double"
+    fn as_bigint(env: u64, value: u64, mut out: u64, mut exact: u8) -> i32 = "napi_get_value_bigint_uint64"
+    fn size(env: u64, value: u64, none: u64, room: u64, mut out: u64) -> i32 = "napi_get_value_string_utf8"
+    fn as_text(env: u64, value: u64, @ptr mut text: [u8], room: u64, mut out: u64) -> i32 = "napi_get_value_string_utf8"
+    fn get(env: u64, obj: u64, key: u64, mut out: u64) -> i32 = "napi_get_property"
+    fn set(env: u64, obj: u64, key: u64, value: u64) -> i32 = "napi_set_property"
+    fn own(env: u64, obj: u64, key: u64, mut out: u8) -> i32 = "napi_has_own_property"
+    fn at(env: u64, obj: u64, index: u32, mut out: u64) -> i32 = "napi_get_element"
+    fn put(env: u64, obj: u64, index: u32, value: u64) -> i32 = "napi_set_element"
+    fn length(env: u64, obj: u64, mut out: u32) -> i32 = "napi_get_array_length"
+    fn freeze(env: u64, obj: u64) -> i32 = "napi_object_freeze"
+    fn call(env: u64, recv: u64, func: u64, count: u64, @ptr args: [u64], mut out: u64) -> i32 = "napi_call_function"
+    fn construct(env: u64, func: u64, count: u64, @ptr args: [u64], mut out: u64) -> i32 = "napi_new_instance"
+    fn function(env: u64, @ptr name: [u8], len: u64, call: std.ffi.CFn<fn(u64, u64) -> u64>, data: u64, mut out: u64) -> i32 = "napi_create_function"
+    fn arguments(env: u64, info: u64, mut count: u64, @ptr mut args: [u64], mut this: u64, mut data: u64) -> i32 = "napi_get_cb_info"
+    fn throw(env: u64, value: u64) -> i32 = "napi_throw"
+    fn pending(env: u64, mut out: u8) -> i32 = "napi_is_exception_pending"
+    fn clear(env: u64, mut out: u64) -> i32 = "napi_get_and_clear_last_exception"
+    fn hold(env: u64, value: u64, count: u32, mut out: u64) -> i32 = "napi_create_reference"
+    fn held(env: u64, handle: u64, mut out: u64) -> i32 = "napi_get_reference_value"
+    fn drop(env: u64, handle: u64) -> i32 = "napi_delete_reference"
+}
+
+// A JS exception is pending in env. Only catch may continue after it.
+@derive(Copy)
+pub struct Thrown {}
+
+@derive(Copy, Eq)
+pub enum JsType { Undefined, Null, Bool, Number, Text, Symbol, Object, Function, External, BigInt }
+
+// Every failed call leaves an exception pending, including invalid arguments
+// that Node-API reports by status alone.
+pub fn js_ok(env: u64, status: i32) needs { Napi } fails { Thrown } {
+    if status == 0 { return }
+    let pending: u8 = 0
+    if Napi.pending(env, mut pending) == 0 && pending != 0 { fail Thrown {} }
+    js_raise(env, "TypeError", "Invalid native operation")?
+}
+
+pub fn js_undefined(env: u64) -> u64 needs { Napi } {
+    let out: u64 = 0
+    let _ = Napi.undefined(env, mut out)
+    out
+}
+
+pub fn js_null(env: u64) -> u64 needs { Napi } {
+    let out: u64 = 0
+    let _ = Napi.null(env, mut out)
+    out
+}
+
+pub fn js_global(env: u64, name: str) -> u64 needs { Napi } fails { Thrown } {
+    let out: u64 = 0
+    js_ok(env, Napi.global(env, mut out))?
+    js_get(env, out, name)?
+}
+
+pub fn js_bool(env: u64, value: bool) -> u64 needs { Napi } {
+    let out: u64 = 0
+    let _ = Napi.boolean(env, value, mut out)
+    out
+}
+
+pub fn js_number(env: u64, value: f64) -> u64 needs { Napi } fails { Thrown } {
+    let out: u64 = 0
+    js_ok(env, Napi.double(env, value, mut out))?
+    out
+}
+
+pub fn js_bigint(env: u64, value: u64) -> u64 needs { Napi } fails { Thrown } {
+    let out: u64 = 0
+    js_ok(env, Napi.bigint(env, value, mut out))?
+    out
+}
+
+pub fn js_text(env: u64, value: str) -> u64 needs { Napi } fails { Thrown } {
+    let out: u64 = 0
+    js_ok(env, Napi.string(env, value, value.len(), mut out))?
+    out
+}
+
+pub fn js_object(env: u64) -> u64 needs { Napi } fails { Thrown } {
+    let out: u64 = 0
+    js_ok(env, Napi.object(env, mut out))?
+    out
+}
+
+pub fn js_list(env: u64, items: [u64]) -> u64 needs { Napi } fails { Thrown } {
+    let out: u64 = 0
+    js_ok(env, Napi.array(env, mut out))?
+    for i in 0..items.len() { js_ok(env, Napi.put(env, out, i.to_u32(), items[i]))? }
+    out
+}
+
+pub fn js_at(env: u64, list: u64, index: u32) -> u64 needs { Napi } fails { Thrown } {
+    let out: u64 = 0
+    js_ok(env, Napi.at(env, list, index, mut out))?
+    out
+}
+
+pub fn js_len(env: u64, list: u64) -> u32 needs { Napi } fails { Thrown } {
+    let out: u32 = 0
+    js_ok(env, Napi.length(env, list, mut out))?
+    out
+}
+
+pub fn js_type(env: u64, value: u64) -> JsType needs { Napi } fails { Thrown } {
+    let out: i32 = 0
+    js_ok(env, Napi.kind(env, value, mut out))?
+    match out {
+        0 => .Undefined, 1 => .Null, 2 => .Bool, 3 => .Number, 4 => .Text,
+        5 => .Symbol, 6 => .Object, 7 => .Function, 8 => .External, _ => .BigInt,
+    }
+}
+
+pub fn js_is_array(env: u64, value: u64) -> bool needs { Napi } fails { Thrown } {
+    let out: u8 = 0
+    js_ok(env, Napi.is_array(env, value, mut out))?
+    out != 0
+}
+
+/// `a === b`
+pub fn js_same(env: u64, a: u64, b: u64) -> bool needs { Napi } fails { Thrown } {
+    let out: u8 = 0
+    js_ok(env, Napi.same(env, a, b, mut out))?
+    out != 0
+}
+
+/// `!!value`
+pub fn js_truthy(env: u64, value: u64) -> bool needs { Napi } fails { Thrown } {
+    let converted: u64 = 0
+    js_ok(env, Napi.truthy(env, value, mut converted))?
+    let out: u8 = 0
+    js_ok(env, Napi.as_bool(env, converted, mut out))?
+    out != 0
+}
+
+/// `value === true`
+pub fn js_is_true(env: u64, value: u64) -> bool needs { Napi } fails { Thrown } {
+    js_same(env, value, js_bool(env, true))?
+}
+
+/// `value === expected`
+pub fn js_is(env: u64, value: u64, expected: str) -> bool needs { Napi } fails { Thrown } {
+    js_same(env, value, js_text(env, expected)?)?
+}
+
+pub fn js_f64(env: u64, value: u64) -> f64 needs { Napi } fails { Thrown } {
+    let out: f64 = 0.0
+    js_ok(env, Napi.as_double(env, value, mut out))?
+    out
+}
+
+/// None when the bigint does not fit in u64.
+pub fn js_u64(env: u64, value: u64) -> Option<u64> needs { Napi } fails { Thrown } {
+    let out: u64 = 0
+    let exact: u8 = 0
+    js_ok(env, Napi.as_bigint(env, value, mut out, mut exact))?
+    if exact == 0 { return .None }
+    .Some(out)
+}
+
+/// Bytes of a JS string. A lone surrogate becomes U+FFFD, so compare Core
+/// identifiers with same or keep them as values instead.
+pub fn js_str(env: u64, value: u64) -> str needs { Napi } fails { Thrown } {
+    let size: u64 = 0
+    js_ok(env, Napi.size(env, value, 0, 0, mut size))?
+    let bytes = Vec.zeroed_u8(size + 1)
+    let used: u64 = 0
+    let room = bytes.len()
+    js_ok(env, Napi.as_text(env, value, mut bytes.items.slice_mut(0, room), room, mut used))?
+    std.text.from_utf8_lossy(bytes.view_of()[0..used])
+}
+
+pub fn js_get(env: u64, obj: u64, key: str) -> u64 needs { Napi } fails { Thrown } {
+    let name = js_text(env, key)?
+    let out: u64 = 0
+    js_ok(env, Napi.get(env, obj, name, mut out))?
+    out
+}
+
+pub fn js_set(env: u64, obj: u64, key: str, value: u64) needs { Napi } fails { Thrown } {
+    let name = js_text(env, key)?
+    js_ok(env, Napi.set(env, obj, name, value))?
+}
+
+pub fn js_own(env: u64, obj: u64, key: str) -> bool needs { Napi } fails { Thrown } {
+    let name = js_text(env, key)?
+    let out: u8 = 0
+    js_ok(env, Napi.own(env, obj, name, mut out))?
+    out != 0
+}
+
+pub fn js_freeze(env: u64, obj: u64) -> u64 needs { Napi } fails { Thrown } {
+    js_ok(env, Napi.freeze(env, obj))?
+    obj
+}
+
+/// `func.call(recv, ...args)`
+pub fn js_call(env: u64, recv: u64, func: u64, args: [u64]) -> u64 needs { Napi } fails { Thrown } {
+    let out: u64 = 0
+    js_ok(env, Napi.call(env, recv, func, args.len(), args, mut out))?
+    out
+}
+
+/// `obj[name](...args)`
+pub fn js_method(env: u64, obj: u64, name: str, args: [u64]) -> u64 needs { Napi } fails { Thrown } {
+    let func = js_get(env, obj, name)?
+    js_call(env, obj, func, args)?
+}
+
+/// `new func(...args)`
+pub fn js_new(env: u64, func: u64, args: [u64]) -> u64 needs { Napi } fails { Thrown } {
+    let out: u64 = 0
+    js_ok(env, Napi.construct(env, func, args.len(), args, mut out))?
+    out
+}
+
+/// A native function whose captures arrive as `this`. Callers cannot replace
+/// or read them. `arity` is visible as `length`: Effect.tryPromise and
+/// Effect.callback pass an abort signal only when it is not zero.
+pub fn js_closure(env: u64, call: std.ffi.CFn<fn(u64, u64) -> u64>, captures: u64, arity: u32) -> u64
+    needs { Napi } fails { Thrown } {
+    let plain: u64 = 0
+    js_ok(env, Napi.function(env, "", 0, call, 0, mut plain))?
+    let bound = js_method(env, plain, "bind", [captures])?
+    if arity != 0 {
+        let shape = js_object(env)?
+        js_set(env, shape, "value", js_number(env, arity.to_f64())?)?
+        let _ = js_method(env, js_global(env, "Object")?, "defineProperty", [bound, js_text(env, "length")?, shape])?
+    }
+    bound
+}
+
+/// Fills missing arguments with undefined and returns the captures object.
+pub fn js_enter(env: u64, info: u64, mut args: [u64]) -> u64 needs { Napi } fails { Thrown } {
+    let count = args.len()
+    let this: u64 = 0
+    let data: u64 = 0
+    js_ok(env, Napi.arguments(env, info, mut count, mut args, mut this, mut data))?
+    this
+}
+
+/// `throw value`
+pub fn js_throw(env: u64, value: u64) needs { Napi } fails { Thrown } {
+    let _ = Napi.throw(env, value)
+    fail Thrown {}
+}
+
+/// `throw new js_type(message)`, kind being a global constructor.
+pub fn js_raise(env: u64, kind: str, message: str) needs { Napi } fails { Thrown } {
+    let error = js_new(env, js_global(env, kind)?, [js_text(env, message)?])?
+    js_throw(env, error)?
+}
+
+/// The value of the pending exception, which is no longer pending afterwards.
+pub fn js_catch(env: u64) -> u64 needs { Napi } {
+    let out: u64 = 0
+    if Napi.clear(env, mut out) != 0 { return js_undefined(env) }
+    out
+}
+
+/// A strong reference. Release it exactly once with drop.
+pub fn js_hold(env: u64, value: u64) -> u64 needs { Napi } fails { Thrown } {
+    let out: u64 = 0
+    js_ok(env, Napi.hold(env, value, 1, mut out))?
+    out
+}
+
+pub fn js_held(env: u64, handle: u64) -> u64 needs { Napi } fails { Thrown } {
+    let out: u64 = 0
+    js_ok(env, Napi.held(env, handle, mut out))?
+    out
+}
+
+pub fn js_drop(env: u64, handle: u64) needs { Napi } {
+    let _ = Napi.drop(env, handle)
+}
+
+/// A builtin module such as `node:crypto`.
+pub fn js_builtin(env: u64, name: str) -> u64 needs { Napi } fails { Thrown } {
+    js_method(env, js_global(env, "process")?, "getBuiltinModule", [js_text(env, name)?])?
+}
+
+/// The path of this addon, which sits beside its node_modules.
+pub fn js_addon_path(env: u64) -> u64 needs { Napi } fails { Thrown } {
+    let address: u64 = 0
+    js_ok(env, Napi.file_name(env, mut address))?
+    let url = 0u64
+    js_ok(env, Napi.string_at(env, address, std.u64.MAX, mut url))?
+    js_method(env, js_builtin(env, "node:url")?, "fileURLToPath", [url])?
+}
+
+/// The namespace of a package Core uses. It is the instance Core imports.
+/// Setup only: it makes a new `require` on every call.
+pub fn js_import(env: u64, name: str) -> u64 needs { Napi } fails { Thrown } {
+    let require = js_method(env, js_builtin(env, "node:module")?, "createRequire", [js_addon_path(env)?])?
+    js_call(env, js_undefined(env), require, [js_text(env, name)?])?
+}
+
+/// The namespace of a pinned file such as `@opencode/core/dist/bus.js`. The
+/// OpenCode packages export only an import condition, so their names do not
+/// resolve here. It is the instance Core imports. Setup only.
+pub fn js_dist(env: u64, file: str) -> u64 needs { Napi } fails { Thrown } {
+    let addon = js_addon_path(env)?
+    let require = js_method(env, js_builtin(env, "node:module")?, "createRequire", [addon])?
+    let path = js_builtin(env, "node:path")?
+    let root = js_method(env, path, "dirname", [addon])?
+    let target = js_method(env, path, "join", [root, js_text(env, "node_modules")?, js_text(env, file)?])?
+    js_call(env, js_undefined(env), require, [target])?
+}

@@ -1,0 +1,27 @@
+/// Periodic server tick seam (`Ticker`) with a zero-cost `Ticker.None` default layer.
+///
+/// Replaces non-inlined `on_tick: |u64| -> TickAction` closures on unified server entry points so
+/// tick callbacks can declare arbitrary ambient `needs` (such as `SseHub`, `Clock`, `Log`, or
+/// custom metrics services) lexically at `provide` time.
+///
+/// Covers [[Ticker]], [[Ticker.None]].
+namespace http
+
+/// Periodic reactor tick hook invoked by [[serve_exchange]] / [[serve_exchange_on]] according to
+/// `ServeOptions.tick_ms`. Return [[TickAction.Stop]] to initiate graceful drain.
+@derive(Copy)
+pub struct TickRest { pub extra_ms: u64 = 0, pub socket: i32 = -1 }
+
+pub service Ticker default Ticker.None {
+    /// Called with the current monotonic clock reading in milliseconds.
+    fn on_tick(now_ms: u64) -> TickAction;
+    /// Something ended the wait before the tick was due. True runs the tick in this turn.
+    fn moved(_now_ms: u64) -> bool { false }
+    /// How much later than usual the next tick may come.
+    fn rest(_now_ms: u64) -> TickRest { TickRest {} }
+}
+
+/// Default no-op [[Ticker]] layer that always returns [[TickAction.Continue]].
+pub layer http.Ticker.None: Ticker {
+    @inline fn on_tick(_now_ms: u64) -> TickAction { TickAction.Continue }
+}

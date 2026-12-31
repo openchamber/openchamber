@@ -1,0 +1,138 @@
+namespace core
+
+pub fn core_hub_evicted(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let item = c.arg(1)
+    let owner = c.get(item, "owner")?
+    if !missing_value(c, owner)? {
+        let gaps = c.get(state, "gaps")?
+        let _ = c.method(gaps, "set", [owner, c.get(item, "sequence")?])?
+        if delta_count(c, gaps, "size")? <= 256.0 { return c.undefined() }
+        let _ = c.method(gaps, "clear", [])?
+    }
+    let sequence = std.num.max(delta_count(c, item, "sequence")?, delta_count(c, state, "evicted")?)
+    c.set(state, "evicted", c.number(sequence)?)?
+    c.undefined()
+}
+
+pub fn core_hub_connect(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    if core.napi.js_is_true(c.env, c.get(state, "previous")?)? {
+        for key in ["host", "remote", "gaps"] { let _ = c.method(c.get(state, key)?, "clear", [])? }
+        let epoch = delta_count(c, state, "epoch")? + 1.0
+        let prefix = c.text(c.get(state, "prefix")?)?
+        c.set(state, "epoch", c.number(epoch)?)?
+        c.set(state, "start", c.string("${prefix}start-${epoch.to_u64()}")?)?
+        c.set(state, "base", c.get(state, "sequence")?)?
+        c.set(state, "evicted", c.get(state, "sequence")?)?
+        c.set(state, "latest", c.undefined())?
+    }
+    c.set(state, "previous", c.boolean(true))?
+    c.undefined()
+}
+
+pub fn core_hub_route(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let envelope = c.arg(1)
+    let sequence = c.number(delta_count(c, state, "sequence")? + 1.0)?
+    c.set(state, "sequence", sequence)?
+    let route = c.object()?
+    let directory = event_field(c, envelope, "directory")?
+    c.set(route, "directory", if event_text(c, directory)? { directory } else { c.string("global")? })?
+    let id = event_field(c, envelope, "eventId")?
+    if !event_text(c, id)? {
+        let digits = c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [sequence])?
+        let padded = c.method(digits, "padStart", [c.number(12.0)?, c.string("0")?])?
+        id = c.method(c.get(state, "prefix")?, "concat", [padded])?
+    }
+    c.set(route, "eventId", id)?
+    for key in ["spaceId", "nodeId"] {
+        let value = event_field(c, envelope, key)?
+        c.set(route, key, if event_text(c, value)? { value } else { c.null() })?
+    }
+    c.set(state, "latest", id)?
+    route
+}
+
+priv fn hub_marker(c: Call, owner: u64, sequence: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let payload = c.object()?
+    let route = c.object()?
+    let id = c.string("")?
+    if missing_value(c, owner)? {
+        id = c.get(c.arg(0), "latest")?
+        c.set(payload, "type", c.string("openchamber:replay-cursor")?)?
+        c.set(route, "eventId", id)?
+    } else {
+        let parts = c.method(owner, "split", [c.string(":")?])?
+        let node = core.napi.js_is(c.env, core.napi.js_at(c.env, parts, 0)?, "node")?
+        let props = c.object()?
+        c.set(props, if node { "nodeId" } else { "spaceId" }, core.napi.js_at(c.env, parts, 1)?)?
+        c.set(props, if node { "state" } else { "status" }, c.string("gap")?)?
+        c.set(props, "wasReady", c.boolean(true))?
+        c.set(payload, "type", c.string(if node { "openchamber:node-stream" } else { "openchamber:space-stream" })?)?
+        c.set(payload, "properties", props)?
+        c.set(route, "directory", c.string("global")?)?
+    }
+    let frame = c.call(c.arg(3), c.undefined(), [payload, route])?
+    let item = c.object()?
+    c.set(item, "eventId", id)?
+    c.set(item, "serializedFrame", frame)?
+    c.set(item, "bytes", c.call(c.arg(4), c.undefined(), [frame])?)?
+    c.set(item, "sequence", sequence)?
+    item
+}
+
+priv fn hub_position(c: Call, rows: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let id = c.arg(1)
+    let base = delta_count(c, state, "base")?
+    if core.napi.js_same(c.env, id, c.get(state, "start")?)? { return base }
+    let prefix = c.get(state, "prefix")?
+    if core.napi.js_is_true(c.env, c.method(id, "startsWith", [prefix])?)? {
+        let digits = c.method(id, "slice", [c.get(prefix, "length")?])?
+        if core.napi.js_is_true(c.env, c.method(c.arg(5), "test", [digits])?)? {
+            let value = c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [digits])?
+            let sequence = core.napi.js_f64(c.env, value)?
+            if sequence > base { return sequence }
+        }
+    }
+    for i in 0..activity_size(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        if core.napi.js_same(c.env, id, c.get(row, "eventId")?)? { return delta_count(c, row, "sequence")? }
+    }
+    -1.0
+}
+
+pub fn core_hub_after(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let latest = c.get(state, "latest")?
+    if !core.napi.js_truthy(c.env, c.arg(1))? || core.napi.js_same(c.env, latest, c.arg(1))? { return core.napi.js_list(c.env, [])? }
+    let host = c.method(c.get(state, "host")?, "entries", [])?
+    let remote = c.method(c.get(state, "remote")?, "entries", [])?
+    let entries = c.method(host, "concat", [remote])?
+    let position = hub_position(c, entries)?
+    if position < delta_count(c, state, "evicted")? || position > delta_count(c, state, "sequence")? { return c.null() }
+    let items = Vec.new<u64>()
+    for i in 0..activity_size(c, entries)? {
+        let item = core.napi.js_at(c.env, entries, i.to_u32())?
+        if delta_count(c, item, "sequence")? > position { items.push(item) }
+    }
+    let tail = c.method(core.napi.js_list(c.env, items)?, "sort", [c.arg(6)])?
+    let gaps = c.method(core.napi.js_global(c.env, "Array")?, "from", [c.get(state, "gaps")?])?
+    for i in 0..activity_size(c, gaps)? {
+        let pair = core.napi.js_at(c.env, gaps, i.to_u32())?
+        let sequence = core.napi.js_at(c.env, pair, 1)?
+        if core.napi.js_f64(c.env, sequence)? <= position { continue }
+        if !core.napi.js_truthy(c.env, c.arg(2))? { return c.null() }
+        let gap = hub_marker(c, core.napi.js_at(c.env, pair, 0)?, sequence)?
+        let _ = c.method(tail, "unshift", [gap])?
+    }
+    if event_text(c, latest)? && activity_size(c, tail)? > 0 {
+        let last = c.method(tail, "at", [c.number(-1.0)?])?
+        if !core.napi.js_same(c.env, latest, c.get(last, "eventId")?)? {
+            let marker = hub_marker(c, c.null(), c.get(state, "sequence")?)?
+            let _ = c.method(tail, "push", [marker])?
+        }
+    }
+    tail
+}

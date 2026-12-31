@@ -1,0 +1,4 @@
+core.memoryAction core_memory_action call
+core.memoryResult core_memory_result call
+core.memorySaved core_memory_saved call
+core.memoryDream core_memory_dream call

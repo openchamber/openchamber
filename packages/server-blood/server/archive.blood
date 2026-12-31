@@ -1,0 +1,78 @@
+namespace server
+
+priv fn place_archives(config: Access) -> http.Response needs { SpaceIO } {
+    let pin = config.profile
+    let list = place_io(PlaceCall { op: "archives", path: pin.path.clone(), dev: pin.dev, inode: pin.inode }) ?? return problem(503,"Archive unavailable")
+    json(200,list.encode())
+}
+
+priv fn place_archive_guard(req: http.Request, config: Access) -> Option<http.Response> needs { SpaceIO } {
+    if req.method() == http.Method.Get || req.method() == http.Method.Head || req.method() == http.Method.Options ||
+        config.profile.path.is_empty() { return .None }
+    let path = std.text.ascii_lower_str(std.text.from_utf8_slice(req.path()) ?? "")
+    if !path.starts_with("/api/session/") && !path.starts_with("/api/experimental/session/") &&
+        !path.starts_with("/api/openchamber/sessions/") && !path.starts_with("/api/message-queue/sessions/") &&
+        !path.starts_with("/api/goals/objective/") { return .None }
+    let pin = config.profile
+    let raw = std.text.from_utf8_slice(req.path()) ?? ""
+    let verdict = place_io(PlaceCall { op: "archiveGuard", path: pin.path.clone(), dev: pin.dev, inode: pin.inode,
+        mode: raw, reply: if req.method() == http.Method.Delete { "delete" } else { "" } })
+    if verdict == .Some(.Bool(false)) { return .None }
+    if verdict != .Some(.Bool(true)) { return .Some(problem(503,"Archive unavailable")) }
+    .Some(spaces_error(409,"archived_chat_read_only","This chat belongs to a deleted space and is read-only."))
+}
+
+// A stopped space gets no network policy or grants during export.
+priv fn archive_start(info: std.json.Value, serial: u64) -> bool needs { SpaceIO } {
+    place_step(serial,"marker") && place_state(place_pair(info,serial) ?? .Null,false,false) &&
+        place_step(serial,"startGate") && place_state(place_pair(info,serial) ?? .Null,false,true) &&
+        place_step(serial,"program") && place_step(serial,"gateHealth") &&
+        place_state(place_pair(info,serial) ?? .Null,false,true) && place_step(serial,"rotate") &&
+        place_state(place_pair(info,serial) ?? .Null,false,true) && place_step(serial,"startSpace") &&
+        place_state(place_pair(info,serial) ?? .Null,true,true) && place_step(serial,"health") &&
+        place_step(serial,"authenticate") && place_state(place_pair(info,serial) ?? .Null,true,true)
+}
+
+priv fn place_archive_remove(req: http.Request, config: Access, info: std.json.Value, pair: std.json.Value,
+    serial: u64, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta, applied: std.json.Value) -> http.Response
+    needs { SpaceIO, std.os.Libc, std.sys.Fs, std.sys.Clock, occapabilities.Idna } {
+    let unavailable = problem(503,"Archive unavailable")
+    let space = field_text(info,"id")
+    let state = field_text(info,"state")
+    let stopped = state == "stopped"
+    let query = std.text.from_utf8_slice(req.query()) ?? return problem(400,"Invalid query")
+    let allow = applied.is_null() && req.method() == http.Method.Delete && query == "unsavedChats=delete"
+    if !query.is_empty() && !allow { return problem(400,"Invalid query") }
+    if (!stopped && state != "running") || !place_state(pair,!stopped,!stopped) ||
+        !call_live(pages,meta) || !dispatch_enabled(config) || !git_current(config) { return unavailable }
+    if stopped && !place_step(serial,"pending") { return unavailable }
+    let ready = !stopped || archive_start(info,serial)
+    let result: Option<std.json.Value> = if ready {
+        let here = opencode_here(config, pages)
+        place_io(PlaceCall { op: "archive", serial, id: space.clone(), branch: "${here.upstream}",
+            reply: here.upstream_auth.clone(), mode: if allow { "allowUnsaved" } else { "strict" } })
+    } else { .Some(std.json.Value.parse(r#"{"listed":false,"failed":0,"tooLarge":[],"saved":0}"#) ?? .Null) }
+    if stopped && (!place_stop(serial) || !place_state(place_pair(info,serial) ?? .Null,false,false) ||
+        !place_step(serial,"stopped")) { return unavailable }
+    let chats = result ?? return unavailable
+    let listed = (chats.get("listed") ?? .Null).as_bool() ?? return unavailable
+    let failed = (chats.get("failed") ?? .Null).as_u64() ?? return unavailable
+    let large = chats.get("tooLarge") ?? return unavailable
+    if !allow && (!listed || failed != 0 || large.len() != 0) {
+        let name = field_text(info,"name")
+        let message = std.json.encode("The chats of \"$name\" could not be saved.")
+        if !applied.is_null() {
+            return json(200,"{\"applied\":${applied.encode()},\"removal\":null,\"kept\":{\"code\":\"chats_not_saved\",\"message\":$message}}")
+        }
+        return json(409,"{\"code\":\"chats_not_saved\",\"message\":$message,\"details\":{\"name\":${std.json.encode(name)},\"failed\":$failed,\"listed\":${std.json.encode(listed)},\"tooLarge\":${large.encode()}}}")
+    }
+    if !call_live(pages,meta) || !git_current(config) || !dispatch_enabled(config) { return unavailable }
+    if !stopped && (!place_step(serial,"pending") || !place_stop(serial) ||
+        !place_state(place_pair(info,serial) ?? .Null,false,false) || !place_step(serial,"stopped")) { return unavailable }
+    if !place_step(serial,"deleting") || place_transfer(info,serial,"drop","",config,pages,meta).is_none() ||
+        !place_step(serial,"delete") { return unavailable }
+    space_removed(pages,space)
+    let removal = "{\"id\":\"$space\",\"removed\":true,\"refsRemoved\":true,\"failures\":[],\"chats\":${chats.encode()}}"
+    if applied.is_null() { return json(200,removal) }
+    json(200,"{\"applied\":${applied.encode()},\"removal\":$removal,\"kept\":null}")
+}

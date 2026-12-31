@@ -10,15 +10,13 @@ import {
   fetchPackage,
   packageDir,
   readManifest,
-} from '../../web/scripts/prepare-opencode-server.mjs';
+} from './bundle-opencode-server.mjs';
 import { bundledOpenCodeSourceFingerprint } from '../../../scripts/lib/bundled-opencode-server.mjs';
 import { resolveTargetArchitecture } from './target-architecture.mjs';
 import { buildMacOSProcessProbe } from './opencode-server-staging.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const electronRoot = path.resolve(__dirname, '..');
-const outputDir = path.join(electronRoot, 'resources', 'opencode-server');
-const cacheRoot = path.join(electronRoot, '.cache', 'opencode-server');
 
 const optionalVersion = (parentDir, name) => {
   const version = readManifest(parentDir).optionalDependencies?.[name];
@@ -27,7 +25,7 @@ const optionalVersion = (parentDir, name) => {
 };
 
 // external: https://github.com/anomalyco/opencode/blob/v2.3.2/packages/cli/src/node/target.ts
-const nativeTargets = (coreDir, platform, arch) => {
+export const nativeTargets = (coreDir, platform, arch) => {
   const linux = platform === 'linux';
   const win = platform === 'win32';
   const nodePtyDir = packageDir('@lydell/node-pty', coreDir);
@@ -58,7 +56,7 @@ const nativeTargets = (coreDir, platform, arch) => {
 // external: https://github.com/anomalyco/opencode/blob/v2.4.5/packages/cli/script/ripgrep.ts
 // OpenCode's release builds embed rg and put it on the agent shell's PATH; its npm packages ship none,
 // so the bundle carries the same pinned release and points OPENCODE_RIPGREP_PATH at it.
-const stageRipgrep = async (coreDir, platform, arch, assetsDir) => {
+const stageRipgrep = async (coreDir, platform, arch, assetsDir, cacheRoot) => {
   const { PLATFORM, VERSION, extraction } = await import(pathToFileURL(path.join(coreDir, 'dist', 'ripgrep', 'release.js')).href);
   const config = PLATFORM[`${arch}-${platform}`];
   if (!config) throw new Error(`OpenCode pins no ripgrep build for ${platform}-${arch}`);
@@ -66,6 +64,7 @@ const stageRipgrep = async (coreDir, platform, arch, assetsDir) => {
   const dir = path.join(cacheRoot, `ripgrep@${VERSION}-${config.platform}`);
   const extracted = path.join(dir, `ripgrep-${VERSION}-${config.platform}`, executable);
   if (!fs.existsSync(extracted)) {
+    if (process.env.OPENCHAMBER_OPENCODE_SERVER_OFFLINE === '1') throw new Error(`Missing cached ripgrep: ${extracted}`);
     const filename = `ripgrep-${VERSION}-${config.platform}.${config.extension}`;
     console.log(`[opencode-server] downloading ${filename}`);
     const response = await fetch(`https://github.com/BurntSushi/ripgrep/releases/download/${VERSION}/${filename}`);
@@ -89,9 +88,13 @@ const stageRipgrep = async (coreDir, platform, arch, assetsDir) => {
   return path.posix.join('ripgrep', executable);
 };
 
-const main = async () => {
-  const platform = process.env.OPENCHAMBER_OPENCODE_SERVER_PLATFORM || process.platform;
-  const { node: arch } = resolveTargetArchitecture();
+export const prepareOpenCodeServer = async ({
+  platform = process.env.OPENCHAMBER_OPENCODE_SERVER_PLATFORM || process.platform,
+  arch = resolveTargetArchitecture().node,
+  outputDir = path.join(electronRoot, 'resources', 'opencode-server'),
+  cacheRoot = process.env.OPENCHAMBER_OPENCODE_SERVER_CACHE || path.join(electronRoot, '.cache', 'opencode-server'),
+} = {}) => {
+  if (!path.isAbsolute(cacheRoot)) throw new Error('Expected an absolute OpenCode server cache directory');
   const sourceFingerprint = bundledOpenCodeSourceFingerprint(path.resolve(electronRoot, '../..'));
 
   const { coreDir, serverVersion, assetsDir, photonWasm } = await bundleOpenCodeServer({
@@ -113,7 +116,7 @@ const main = async () => {
       manifest[key] = path.posix.join(target.name, target.files[0]);
     }
   }
-  manifest.ripgrep = await stageRipgrep(coreDir, platform, arch, assetsDir);
+  manifest.ripgrep = await stageRipgrep(coreDir, platform, arch, assetsDir, cacheRoot);
   const spawnHelper = path.join(assetsDir, '@lydell', `node-pty-${platform}-${arch}`, 'prebuilds', `${platform}-${arch}`, 'spawn-helper');
   if (fs.existsSync(spawnHelper)) fs.chmodSync(spawnHelper, 0o755);
 
@@ -122,7 +125,7 @@ const main = async () => {
   console.log(`[electron] prepared OpenCode server ${serverVersion} for ${platform}-${arch}: ${path.relative(electronRoot, outputDir)}`);
 };
 
-main().catch((error) => {
+if (import.meta.main) prepareOpenCodeServer().catch((error) => {
   console.error(error instanceof Error ? error.message : error);
   process.exit(1);
 });

@@ -1,0 +1,198 @@
+namespace core
+
+priv fn fg_refused(c: Call, code: str, message: str, status: f64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string(message)?])?
+    c.set(error, "code", c.string(code)?)?
+    c.set(error, "status", c.number(status)?)?
+    core.napi.js_throw(c.env, error)?
+}
+
+priv fn fg_hash(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    git_present(c, forge_match(c, value, "^[0-9a-f]{40}(?:[0-9a-f]{24})?$")?)?
+}
+
+pub fn fg_branch_ref(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mode = c.text(c.arg(0))?
+    let value = forge_text(c, c.arg(1))?
+    if mode == "tip" || mode == "commit" {
+        let sha = value.trim()
+        if fg_hash(c, c.string(sha)?)? { return c.string(sha)? }
+        if mode == "tip" { return c.null() }
+        fg_refused(c, "INVALID_GIT_REF", "branch does not name a commit", 400.0)?
+    }
+    if mode == "missing" { fg_refused(c, "GIT_BRANCH_NOT_FOUND", "Branch $value does not exist", 404.0)? }
+    let branch = if mode == "upstream" { value.clone() } else { value.trim() }
+    let invalid = branch.is_empty() || branch.starts_with("-") || branch.contains("..") ||
+        git_present(c, forge_match(c, c.string(branch)?, r"[\0-\x20\x7f~^:?*[\\]")?)?
+    if mode == "upstream" {
+        if invalid || branch.contains("{") || branch.contains("}") || forge_text(c, c.arg(2))?.is_empty() { return c.null() }
+        return c.string(branch)?
+    }
+    if invalid || core.napi.js_f64(c.env, c.get(c.string(branch)?, "length")?)? > 1024.0 {
+        fg_refused(c, "INVALID_GIT_REF", "branch is invalid", 400.0)?
+    }
+    c.string("refs/heads/$branch^{commit}")?
+}
+
+pub fn fg_revision(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    let sha = forge_field(c, c.arg(0), "sha")?
+    let id = forge_field(c, c.arg(0), "changeId")?
+    c.set(out, "sha", if fg_sha(c, sha)? { sha } else { c.null() })?
+    let valid = core.napi.js_type(c.env, id)? is .Text && git_present(c, forge_match(c, id, "^I[0-9a-f]{40}$")?)?
+    c.set(out, "changeId", if valid { id } else { c.null() })?
+    out
+}
+
+priv fn fg_last_trailer(c: Call, text: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pattern = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string(r"^change-id:\s*(\S+)\s*$")?, c.string("i")?])?
+    let result = c.null()
+    for line in c.text(text)?.split("\n") {
+        let parsed = c.method(pattern, "exec", [c.string(line)?])?
+        if !git_present(c, parsed)? { continue }
+        let id = c.get(parsed, "1")?
+        if git_present(c, forge_match(c, id, "^I[0-9a-f]{40}$")?)? { result = id }
+    }
+    result
+}
+
+pub fn fg_trailer(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { fg_last_trailer(c, c.arg(0))? }
+
+priv fn fg_git_step(c: Call, frame: u64, step: str, args: [str]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let list: Vec<u64> = []
+    for arg in args { list.push(c.string(arg)?) }
+    c.set(frame, "step", c.string(step)?)?
+    c.set(frame, "args", core.napi.js_list(c.env, list)?)?
+    c.set(frame, "options", c.undefined())?
+    frame
+}
+
+priv fn fg_git_input(c: Call, frame: u64, step: str, args: [str], input: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = fg_git_step(c, frame, step, args)?
+    let options = c.object()?
+    c.set(options, "input", input)?
+    c.set(frame, "options", options)?
+    frame
+}
+
+pub fn fg_change_step(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.arg(0)
+    let step = forge_word(c, frame, "step")?
+    let raw = c.arg(1)
+    let text = forge_text(c, raw)?.trim()
+    let head = forge_word(c, frame, "head")?
+    let detached = "HEAD is not on a branch"
+    if step.is_empty() {
+        let expected = c.method(c.string(text)?, "toLowerCase", [])?
+        if !fg_sha(c, expected)? { fg_refused(c, "INVALID_REQUEST", "expectedHead must be a full commit SHA", 400.0)? }
+        c.set(frame, "head", expected)?
+        return fg_git_step(c, frame, "branch", ["symbolic-ref", "-q", "HEAD"])?
+    }
+    if step == "branch" {
+        if !text.starts_with("refs/heads/") { fg_refused(c, "DETACHED_HEAD", detached, 409.0)? }
+        c.set(frame, "branch", c.string(text)?)?
+        return fg_git_step(c, frame, "head", ["rev-parse", "--verify", "HEAD^{commit}"])?
+    }
+    if (step == "head" && text != head) || step == "stale" {
+        fg_refused(c, "STALE_HEAD", "HEAD moved; nothing was changed", 409.0)?
+    }
+    if step == "head" { return fg_git_step(c, frame, "status", ["status", "--porcelain=v1", "--untracked-files=no"])? }
+    if step == "status" {
+        if !text.is_empty() { fg_refused(c, "DIRTY_WORKTREE", "Commit or stash your changes first; nothing was changed", 409.0)? }
+        return fg_git_step(c, frame, "merge", ["rev-parse", "-q", "--verify", "--end-of-options", "MERGE_HEAD"])?
+    }
+    if step == "merge" {
+        if core.napi.js_is_true(c.env, raw)? { fg_refused(c, "MERGE_IN_PROGRESS", "A merge is in progress; nothing was changed", 409.0)? }
+        return fg_git_step(c, frame, "sequence", ["rev-parse", "--git-path", "CHERRY_PICK_HEAD", "--git-path", "REVERT_HEAD",
+            "--git-path", "rebase-merge", "--git-path", "rebase-apply"])?
+    }
+    if step == "sequence" {
+        let paths: Vec<str> = []
+        for line in text.split("\n") {
+            if !line.trim().is_empty() { paths.push(line.trim()) }
+        }
+        if paths.len() != 4 { fg_refused(c, "CHANGE_ID_FAILED", "Git could not read the repository state", 500.0)? }
+        for path in paths {
+            if core.napi.js_is_true(c.env, c.call(c.arg(2), c.undefined(), [c.string(path)?])?)? {
+                fg_refused(c, "OPERATION_IN_PROGRESS", "A cherry-pick, revert, rebase or patch series is in progress; nothing was changed", 409.0)?
+            }
+        }
+        return fg_git_step(c, frame, "message", ["log", "-1", "--format=%B", head])?
+    }
+    if step == "message" || step == "amended" {
+        c.set(frame, step, raw)?
+        return fg_git_input(c, frame, if step == "message" { "check" } else { "verify" },
+            ["interpret-trailers", "--parse", "--no-divider"], raw)?
+    }
+    if step == "check" {
+        if git_present(c, fg_last_trailer(c, raw)?)? { fg_refused(c, "CHANGE_ID_PRESENT", "This commit already has a Change-Id", 409.0)? }
+        return fg_git_step(c, frame, "tree", ["rev-parse", "--verify", "$head^{tree}"])?
+    }
+    if step == "tree" {
+        c.set(frame, "tree", c.string(text)?)?
+        return fg_git_step(c, frame, "parents", ["log", "-1", "--format=%P", head])?
+    }
+    if step == "parents" {
+        let parents = git_replace(c, c.string(text)?, r"\s+", "g", c.string(" ")?)?
+        c.set(frame, "parents", parents)?
+        return fg_git_step(c, frame, "author", ["log", "-1", "--format=%an%x00%ae%x00%ad", "--date=raw", head])?
+    }
+    if step == "author" {
+        let parts = c.method(git_replace(c, raw, r"\n$", "", c.string("")?)?, "split", [c.string("\0")?])?
+        let env = c.object()?
+        let index: u32 = 0
+        for key in ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE"] {
+            c.set(env, key, core.napi.js_at(c.env, parts, index)?)?
+            index += 1
+        }
+        c.set(frame, "env", env)?
+        let name = forge_word(c, parts, "0")?
+        let email = forge_word(c, parts, "1")?
+        let date = forge_word(c, parts, "2")?
+        c.set(frame, "author", c.string("$name <$email> $date")?)?
+        return fg_git_step(c, frame, "committer", ["var", "GIT_COMMITTER_IDENT"])?
+    }
+    let tree = forge_word(c, frame, "tree")?
+    let parents = forge_word(c, frame, "parents")?.split(" ")
+    if step == "committer" {
+        let input = "tree $tree\n"
+        for parent in parents {
+            if !parent.is_empty() { input.push("parent $parent\n") }
+        }
+        let author = forge_word(c, frame, "author")?
+        input.push("author $author\ncommitter $text\n\n")
+        input.push(forge_word(c, frame, "message")?)
+        return fg_git_input(c, frame, "hash", ["hash-object", "-t", "blob", "--stdin"], c.string(input)?)?
+    }
+    if step == "hash" {
+        if !fg_sha(c, c.string(text)?)? { fg_refused(c, "CHANGE_ID_FAILED", "Git could not compute a Change-Id", 500.0)? }
+        c.set(frame, "changeId", c.string("I$text")?)?
+        return fg_git_input(c, frame, "amended", ["interpret-trailers", "--no-divider", "--trailer", "Change-Id: I$text"], c.get(frame, "message")?)?
+    }
+    if step == "verify" {
+        if !core.napi.js_same(c.env, fg_last_trailer(c, raw)?, c.get(frame, "changeId")?)? {
+            fg_refused(c, "CHANGE_ID_FAILED", "Git could not add the trailer", 500.0)?
+        }
+        let args: Vec<str> = ["commit-tree", tree]
+        for parent in parents {
+            if parent.is_empty() { continue }
+            args.push("-p")
+            args.push(parent.clone())
+        }
+        let _ = fg_git_input(c, frame, "commit", args, c.get(frame, "amended")?)?
+        c.set(c.get(frame, "options")?, "env", c.get(frame, "env")?)?
+        return frame
+    }
+    let branch = forge_word(c, frame, "branch")?
+    if step == "commit" {
+        if !fg_hash(c, c.string(text)?)? { fg_refused(c, "CHANGE_ID_FAILED", "Git could not write the commit", 500.0)? }
+        c.set(frame, "sha", c.string(text)?)?
+        return fg_git_step(c, frame, "updated", ["update-ref", "-m", "commit (amend): add Change-Id", branch, text, head])?
+    }
+    let result = c.object()?
+    c.set(result, "sha", c.get(frame, "sha")?)?
+    c.set(result, "changeId", c.get(frame, "changeId")?)?
+    c.set(result, "branch", c.method(c.get(frame, "branch")?, "slice", [c.number(11.0)?])?)?
+    c.set(frame, "result", result)?
+    frame
+}

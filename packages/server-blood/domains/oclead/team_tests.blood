@@ -1,0 +1,42 @@
+namespace oclead
+
+priv fn team_row(db: ocorchestrator.Db, entry: str) -> (std.json.Value, std.json.Value) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let s = Scope { authorized:true,caller:"session",session:"ses_a",now:36000001 }
+    let reply = apply(db,s,"lead.team",parsed("{}")) { req =>
+        if req.op == "session" { return ok(parsed(r#"{"id":"ses_a","metadata":{"openchamber":{"lead":{"at":1}}}}"#)) }
+        ok(parsed("{\"owner\":\"ses_a\",\"snapshot\":true,\"complete\":true,\"squads\":[],\"workers\":[{\"id\":\"ses_a\"},{\"id\":\"ses_c\",\"parentID\":\"ses_a\",\"kind\":\"operator-child\",\"known\":true,\"idle\":5}],\"waits\":[${put(put(parsed(entry),"sessionId",.Str("ses_c")),"parentSessionId",.Str("ses_a")).encode()}]}"))
+    }?
+    (rows(field(reply.body,"members"))[0].clone(), field(reply.body,"totals"))
+}
+
+priv fn team_waits() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("lead-team")?
+    defer temp.close_quiet()
+    let db = ocorchestrator.open(temp.join("private")?)?
+    defer db.close()
+    for (entry,state) in [
+        (r#"{"waiting":{"since":1,"minutes":5,"waitingFor":"CI","on":[]}}"#,"waiting"),
+        (r#"{"waiting":{"since":1,"waitingFor":"CI","checkIns":2}}"#,"idle"),
+        (r#"{"waiting":{"since":1,"waitingFor":"CI","on":[],"checkIns":1}}"#,"idle"),
+        (r#"{"waiting":{"since":1,"waitingFor":"CI","on":[{"kind":"job","id":"j","label":"build"}],"checkIns":1}}"#,"waiting"),
+        (r#"{"waiting":{"since":1,"waitingFor":"CI","on":[{"kind":"job","id":"j","label":"build","ended":true}]}}"#,"idle"),
+        (r#"{"waiting":{"since":1,"waitingFor":"CI","escalated":true}}"#,"idle"),
+        (r#"{"held":{"since":5}}"#,"waiting")] {
+        let (row,totals) = team_row(db,entry)?
+        assert(text(row,"state") == state && count(totals,state) == 1)
+        // Age against an estimate is no verdict. Nothing may report one.
+        assert(!has(row,"stalled") && !has(totals,"stalled"))
+    }
+    let (row,_) = team_row(db,r#"{"waiting":{"since":1,"waitingFor":"CI","on":[{"kind":"shell","id":"a","label":"build  it","lastOutputAt":9,"ended":true,"file":"/private/out","directory":"/private"},{"kind":"job","id":"b","label":"check","lastOutputAt":7}]}}"#)?
+    let wait = field(row,"wait")
+    assert(field(wait,"on") == parsed(r#"[{"kind":"shell","id":"a","label":"build  it","lastOutputAt":9,"ended":true},{"kind":"job","id":"b","label":"check","lastOutputAt":7}]"#))
+    assert(field(wait,"lastOutputAt") == number(9) && field(wait,"running") == parsed(r#"["job b (check)"]"#))
+    assert(field(wait,"firstEstimate").is_null() && field(wait,"estimate").is_null())
+}
+
+test "a wait is judged by what it waits for, never by its age" {
+    provide { std.sys.Host, ocorchestrator.Native } {
+        let result: Option<()> = try team_waits()
+        assert(result.is_some())
+    }
+}

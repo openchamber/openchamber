@@ -1,5 +1,6 @@
 import React from 'react';
 
+import { Input } from '@/components/ui/input';
 import {
     Select,
     SelectContent,
@@ -16,8 +17,6 @@ import { useI18n } from '@/lib/i18n';
 import type { I18nKey } from '@/lib/i18n';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { cn } from '@/lib/utils';
-
-export const VOICE_TEXT_INPUT_CLASS = 'oc-surface-elevated oc-raised oc-field w-full min-w-0 h-8 rounded-md bg-surface-elevated px-3 typography-ui-label text-foreground placeholder:text-muted-foreground focus:outline-none';
 
 const CUSTOM_VOICE_ITEM = 'custom';
 const VOICE_ITEM_PREFIX = 'voice:';
@@ -119,7 +118,7 @@ export function CompatibleVoiceField({ committedUrl, keyRevision, children }: Co
                 </Select>
             ) : null}
             {showInput ? (
-                <input
+                <Input
                     ref={(node) => { controls.current.input = node; }}
                     type="text"
                     value={voice}
@@ -135,7 +134,6 @@ export function CompatibleVoiceField({ committedUrl, keyRevision, children }: Co
                     placeholder="af_sky"
                     aria-label={t(voices ? 'settings.voice.page.field.voiceCustomInput' : 'settings.voice.page.field.voice')}
                     dir="ltr"
-                    className={VOICE_TEXT_INPUT_CLASS}
                 />
             ) : null}
             {children}

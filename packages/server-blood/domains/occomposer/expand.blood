@@ -1,0 +1,94 @@
+namespace occomposer
+
+priv struct Expansion {
+    counts: Map<u64, u64> = Map.new()
+    before: Vec<str> = []
+    after: Vec<str> = []
+    remaining: u64 = 16777216
+}
+
+priv fn extract(content: str, tag: str, mut blocks: Vec<str>) -> str {
+    let open = "<$tag>"
+    let close = "</$tag>"
+    let folded = lower(content)
+    let last: u64 = 0
+    let out = ""
+    while (try folded.find_from(open, last)) is .Ok(i) {
+        out.push(content[last..i])
+        let start = i + open.len()
+        let end = folded.find_from(close, start) ?? content.len()
+        let block = trim(content[start..end])
+        if !block.is_empty() { blocks.push(move block) }
+        last = std.num.min(end + close.len(), content.len())
+    }
+    out.push(content[last..content.len()])
+    out
+}
+
+priv fn expand_body(r: Registry, mut state: Expansion, content: str, depth: u64) -> str fails { Error } {
+    if depth > 256 || content.len() > state.remaining { fail Error { message: "Snippet expansion limit exceeded" } }
+    state.remaining -= content.len()
+    let before: Vec<str> = []
+    let after: Vec<str> = []
+    let ignored: Vec<str> = []
+    let first = extract(content, "prepend", mut before)
+    let second = extract(first, "append", mut after)
+    let inline = trim(extract(second, "inject", mut ignored))
+    for block in before {
+        let expanded = expand_text(r, mut state, block, depth)?
+        state.before.push(move expanded)
+    }
+    for block in after {
+        let expanded = expand_text(r, mut state, block, depth)?
+        state.after.push(move expanded)
+    }
+    expand_text(r, mut state, inline, depth)?
+}
+
+priv fn expand_text(r: Registry, mut state: Expansion, input: str, depth: u64) -> str fails { Error } {
+    let current = input.clone()
+    loop {
+        let out = ""
+        let last: u64 = 0
+        let limited = false
+        while (try current.find_from("#", last)) is .Ok(i) {
+            out.push(current[last..i])
+            last = i + 1
+            while last < current.len() && trigger(current.byte(last)) { last += 1 }
+            let key = lower(current[i + 1..last].clone())
+            if key == "skill" && last < current.len() && current.byte(last) == '(' {
+                out.push(current[i..last])
+                continue
+            }
+            let .Some(idx) = r.triggers.lookup(key) else {
+                out.push(current[i..last])
+                continue
+            }
+            let count = state.counts.lookup(idx) ?? 0
+            if count >= 15 {
+                limited = true
+                out.push(current[i..last])
+                continue
+            }
+            state.counts.insert(idx, count + 1)
+            out.push(expand_body(r, mut state, r.items[idx].content, depth + 1)?)
+        }
+        out.push(current[last..current.len()])
+        if limited || current == out { return out }
+        current = move out
+    }
+}
+
+priv fn expand(r: Registry, body: std.json.Value) -> Reply fails { Error } {
+    let state = Expansion {}
+    let result = if body.get_view("content") is .Some(content) {
+        expand_body(r, mut state, stringify(content), 0)?
+    } else {
+        expand_text(r, mut state, text(body, "text"), 0)?
+    }
+    let parts: Vec<str> = []
+    for s in state.before { if !s.is_empty() { parts.push(s.clone()) } }
+    if !trim(result).is_empty() { parts.push(trim(result)) }
+    for s in state.after { if !s.is_empty() { parts.push(s.clone()) } }
+    Reply { json: "{\"text\":${quote(std.text.join(parts, "\n\n"))}}" }
+}

@@ -1,0 +1,293 @@
+namespace ocwait
+
+priv fn alarm_input(condition:str) -> std.json.Value {
+    std.json.Value.parse("{\"source\":\"alarm\",\"args\":{\"note\":\"progress\",\"when\":$condition}}") ?? .Null
+}
+
+test "alarm checks pace once from original start and retires only satisfied alternatives" {
+    let s = ocdispatch.Scope { caller:.Plugin,session:"ses_a",directory:"/repo",project:"repo",allowed:true,now:1000 }
+    let pace = AlarmPace {}
+    pace.add("landed",false)
+    pace.add("working",false)
+    pace.add("working",true)
+    pace.add("needs decision",false)
+    let squad = AlarmMember { id:"squad_demo",session:"",state:"running",pace:.Some(pace) }
+    let ctx = Context { token:"pace",alarm_squads:[squad.clone()] }
+    let check = r#"{"squad":"squad_demo","afterMinutes":60,"endedBelow":2}"#
+    let j = Journal.new("repo")
+    assert j.apply(s,.Start,alarm_input(check),ctx).status == 200
+    assert j.pending()[0].due == 3601000
+    let .Some(saved) = Journal.decode("repo",j.encode()) else { assert false; return }
+    let later = s.clone()
+    later.now = 3600999
+    assert !saved.alarm(later,"pace",[squad.clone()],true)
+    later.now += 1
+    assert saved.alarm(later,"pace",[squad.clone()],false)
+    let .Some(post) = saved.tick(later,"pace","msg_pace") else { assert false; return }
+    assert post.json.contains("1 of 4 ended, 1 working, 1 stuck, 1 waiting for an answer.")
+    assert saved.ack(later,post,200) && !saved.alarm(later,"pace",[squad.clone()],true)
+    let mixed = Journal.new("repo")
+    assert mixed.apply(s,.Start,alarm_input("[$check,{\"at\":\"1970-01-01T01:03:00Z\"}]"),ctx).status == 200
+    for state in ["done","stopping","stopped","running"] {
+        let copy = j.clone()
+        squad.state = state.clone()
+        if state == "running" { squad.pace = .Some(AlarmPace { total:4,ended:2 }) }
+        assert !copy.alarm(later,"pace",[squad.clone()],true) && copy.pending().is_empty()
+    }
+    assert !mixed.alarm(later,"pace",[squad.clone()],true)
+    assert mixed.pending()[0].due == 3780000
+    let .Some(restored) = Journal.decode("repo",mixed.encode()) else { assert false; return }
+    later.now = 3780000
+    assert restored.alarm(later,"pace",[],false)
+    let .Some(time) = restored.tick(later,"pace","msg_time") else { assert false; return }
+    assert time.json.contains("Time reached")
+}
+
+test "alarm keeps task results through reassignment and missing sessions" {
+    let s = ocdispatch.Scope { caller:.Plugin,session:"ses_a",directory:"/repo",project:"repo",allowed:true,now:1000 }
+    let task = AlarmMember { id:"squad_demo/check",session:"",state:"cancelled",ending:"stopped: cancelled by owner" }
+    let ctx = Context { token:"mixed",alarm_squads:[task.clone()] }
+    let j = Journal.new("repo")
+    for invalid in [r#"{"task":"squad_demo/missing"}"#,r#"{"all":["ses_b","squad_other/check"]}"#,r#"{"any":["squad_demo/check"]}"#] {
+        assert j.apply(s,.Start,alarm_input(invalid),ctx).status == 400
+    }
+    assert j.apply(s,.Start,alarm_input(r#"{"all":["ses_b","pool_demo/check","ses_b"]}"#),ctx).status == 200
+    s.now += 60000
+    assert !j.alarm(s,"mixed",[task.clone()],false)
+    let .Some(saved) = Journal.decode("repo",j.encode()) else { assert false; return }
+    task.state = "queued"
+    task.ending = ""
+    s.now += 60000
+    assert saved.alarm(s,"mixed",[task,AlarmMember { id:"ses_b",session:"ses_b",state:"done",summary:"Compiled" }],true)
+    let .Some(post) = saved.tick(s,"mixed","msg_answer") else { assert false; return }
+    assert post.json.contains("All 2 finished") && post.json.contains("Compiled") && post.json.contains("pool_demo/check: stopped: cancelled by owner")
+}
+
+test "alarm validates raw list limits before dedup and pace boundaries" {
+    let s = ocdispatch.Scope { caller:.Plugin,session:"ses_a",directory:"/repo",project:"repo",allowed:true,now:1000 }
+    let ctx = Context { token:"check",alarm_squads:[AlarmMember { id:"squad_demo",session:"",state:"running",pace:.Some(AlarmPace {}) }] }
+    let ids:Vec<str> = []
+    for n in 1..=201 {
+        ids.push("ses_a")
+        if n == 100 || n == 101 || n == 200 || n == 201 {
+            for key in ["any","all"] {
+                let j = Journal.new("repo")
+                let reply = j.apply(s,.Start,alarm_input("{\"$key\":${std.json.encode(ids)}}"),ctx)
+                assert (reply.status == 200) == (n <= 100 || key == "all" && n <= 200)
+            }
+        }
+    }
+    let bounds:Vec<(u64,u64)> = [(0,1),(1,1),(10080,200),(10081,1),(1,201),(1,0)]
+    for (minutes,target) in bounds {
+        let j = Journal.new("repo")
+        let input = alarm_input("{\"squad\":\"squad_demo\",\"afterMinutes\":$minutes,\"endedBelow\":$target}")
+        assert j.apply(s,.Start,input,Context { token:"unknown" }).status == 400
+        assert (j.apply(s,.Start,input,ctx).status == 200) == (minutes == 1 && target == 1 || minutes == 10080)
+    }
+}
+
+test "wait.stop requires a choice across builtin and guest waits" {
+    let s = ocdispatch.Scope { caller:.Plugin,session:"ses_a",directory:"/repo",project:"repo",allowed:true,now:1000 }
+    let j = Journal.new("repo")
+    let timer = std.json.Value.parse(r#"{"source":"timer","args":{"minutes":1}}"#)?
+    assert j.apply(s,.Stop,.Null,Context {}).json.contains("\"stopped\":0")
+    assert j.apply(s,.Start,timer,Context { token:"one" }).status == 200
+    assert j.apply(s,.Stop,.Null,Context { guest_ids:["wait_guest"] }).status == 400
+    assert j.apply(s,.Stop,.Null,Context {}).json.contains("\"stopped\":1")
+    for token in ["one","two"] { assert j.apply(s,.Start,timer,Context { token:token.clone() }).status == 200 }
+    let denied = j.apply(s,.Stop,.Null,Context {})
+    assert denied.status == 400 && denied.json.contains("wait_one, wait_two or pass all:true")
+    assert j.apply(s,.Stop,std.json.Value.parse(r#"{"all":true}"#)?,Context {}).json.contains("\"stopped\":2")
+}
+
+test "alarm replacement preserves the previous timer on error and remembers answers across restart" {
+    let j = Journal.new("repo")
+    let s = ocdispatch.Scope { caller:.Plugin,session:"ses_a",directory:"/repo",project:"repo",allowed:true,now:10 }
+    let timer = std.json.Value.parse(r#"{"source":"timer","args":{"minutes":1,"note":"check"}}"#)?
+    assert j.apply(s,.Start,timer,Context { token:"one" }).status == 200
+    let invalid = std.json.Value.parse(r#"{"source":"alarm","waitId":"wait_one","args":{"when":{"at":"1970-01-01T00:00:00Z"},"note":"old"}}"#)?
+    assert j.apply(s,.Start,invalid,Context { token:"two" }).status == 400
+    assert j.pending()[0].token == "one"
+    let alarm = std.json.Value.parse(r#"{"source":"alarm","waitId":"wait_one","args":{"note":"<review>","when":[{"all":["ses_b","ses_c","ses_b"]},{"at":"1970-01-01T00:03:00Z"}]}}"#)?
+    assert j.apply(s,.Start,alarm,Context { token:"two" }).status == 200
+    assert j.pending().len() == 1 && j.pending()[0].token == "two"
+    s.now += 60000
+    assert !j.alarm(s,"two",[AlarmMember { id:"ses_b",session:"ses_b",state:"done",summary:"first" }],true)
+    let .Some(saved) = Journal.decode("repo",j.encode()) else { assert false; return }
+    s.now += 60000
+    assert saved.alarm(s,"two",[AlarmMember { id:"ses_c",session:"ses_c",state:"failed",summary:"last" }],true)
+    let .Some(post) = saved.tick(s,"two","msg_alarm") else { assert false; return }
+    assert post.json.contains("first") && post.json.contains("last") && post.json.contains("&lt;review&gt;")
+    assert Journal.decode("repo",saved.encode()).is_some()
+    assert saved.ack(s,post,200) && saved.pending().is_empty()
+}
+
+test "alarm checks respect member identity, time zones and the first matching condition" {
+    let s = ocdispatch.Scope { caller:.Plugin,session:"ses_a",directory:"/repo",project:"repo",allowed:true,now:1000 }
+    let members:Vec<AlarmMember> = [
+        AlarmMember { id:"ses_b",session:"ses_b",state:"waiting",progress:1000,since:1000,reason:"build" },
+        AlarmMember { id:"ses_c",session:"ses_c",state:"done",summary:"answer" },
+        AlarmMember { id:"squad_demo/check",session:"ses_d",state:"done",ending:"finished: verified" },
+    ]
+    for (condition,expected) in [
+        (r#"{"at":"1970-01-01T01:01:01+01:00"}"#,"Time reached"),
+        (r#"{"task":"squad_demo/check"}"#,"verified"),
+        (r#"{"any":["ses_b","ses_c"]}"#,"answer"),
+        (r#"[{"waitingMinutes":1,"sessionId":"ses_c"},{"silentMinutes":1}]"#,"silent"),
+        (r#"[{"waitingMinutes":1},{"silentMinutes":1}]"#,"build"),
+    ] {
+        let j = Journal.new("repo")
+        let input = std.json.Value.parse("{\"source\":\"alarm\",\"args\":{\"note\":\"note\",\"when\":$condition}}")?
+        assert j.apply(s,.Start,input,Context { token:"alarm",alarm_squads:members.clone() }).status == 200
+        let later = s.clone()
+        later.now = 61000
+        assert j.alarm(later,"alarm",members,true)
+        let .Some(post) = j.tick(later,"alarm","msg_test") else { assert false; return }
+        assert post.json.contains(expected)
+        assert !j.alarm(later,"alarm",members,true)
+    }
+}
+
+test "rearming a pull invalidates earlier reads and only newer heads repeat green" {
+    let j = Journal.new("repo")
+    let s = ocdispatch.Scope { caller: .Plugin, session: "ses_a", directory: "/repo", project: "repo", allowed: true, now: 10 }
+    let a = std.json.Value.parse(r#"{"source":"pr","args":{"url":"https://github.com/acme/a/pull/42"}}"#)?
+    let p = std.json.Value.parse(r#"{"state":"open","headSha":"a","checks":{"state":"success"}}"#)?
+    let c = Context { token: "old", baseline: p.clone(), provider: true }
+    assert(j.apply(s,.Start,a,c).status == 200)
+    c.token = "new"
+    s.now += 1
+    assert(j.apply(s,.Start,a,c).status == 200 && j.pending().len() == 1)
+    let read = Observation { requested: 11, status: 200, data: p.clone() }
+    assert(!j.observe(s,"old",read))
+    assert(j.observe(s,"new",read) && j.tick(s,"new","msg_first").is_none())
+    read.data = std.json.Value.parse(r#"{"state":"open","headSha":"b","checks":{"state":"success"}}"#)?
+    assert(j.observe(s,"new",read))
+    assert(!j.pending()[0].reserved && j.tick(s,"new","").is_none())
+    let .Some(post) = j.tick(s,"new","msg_next") else { assert(false); return }
+    let .Some(restored) = Journal.decode("repo",j.encode()) else { assert(false); return }
+    assert(restored.pending()[0].reserved)
+    let .Some(exact) = restored.tick(s,"new","") else { assert(false); return }
+    assert(exact.message == "msg_next" && exact.json == post.json)
+    assert(restored.ack(s,exact,200) && restored.pending().is_empty())
+    assert(!restored.ack(s,exact,200))
+    assert(j.apply(s,.Stop,.Null,c).status == 200 && j.pending().is_empty())
+    assert(j.tick(s,"new","msg_next").is_none())
+}
+
+test "script outage retries without a wake until six hours" {
+    let j = Journal.new("repo")
+    let s = ocdispatch.Scope { caller: .Plugin, session: "ses_a", directory: "/repo", project: "repo", allowed: true, now: 10 }
+    let c = Context { token: "wait1", version: "2.4.5", automation: "auto_1", owner: "profile" }
+    let a = std.json.Value.parse(r#"{"source":"script","args":{"minutes":3,"code":"return 1"}}"#)?
+    assert(j.apply(s,.Start,a,c).status == 200)
+    s.now += 60000
+    let wrong = std.json.Value.parse(r#"{"id":"other","status":"done","state":{"wake":"other"}}"#)?
+    assert(!j.observe(s,"wait1",Observation { requested:s.now, status:200, data:wrong }))
+    let read = Observation { requested: s.now, status: 503, data: .Null }
+    assert(j.observe(s,"wait1",read) && j.tick(s,"wait1","msg_1").is_none())
+    s.now += 21600000
+    read.requested = s.now
+    assert(j.observe(s,"wait1",read))
+    let .Some(post) = j.tick(s,"wait1","msg_2") else { assert(false); return }
+    assert(post.json.contains("six hours"))
+}
+
+test "expiry survives restart and lost receipt without waking a different session" {
+    let j = Journal.new("repo")
+    j.entries.push(Wait { session: "a", directory: "/repo", id: "wait_x", source: "timer", token: "x", started: 1, due: 60001, minutes: 1 })
+    let s = ocdispatch.Scope { caller: .Plugin, session: "a", directory: "/repo", project: "repo", allowed: true, now: 60000 }
+    assert(j.tick(s, "x", "msg_first").is_none())
+    assert(Journal.decode("other", j.encode()).is_none())
+    let .Some(restarted) = Journal.decode("repo", j.encode()) else { assert(false); return }
+    s.now += 1
+    s.session = "b"
+    assert(restarted.tick(s, "x", "msg_wrong").is_none())
+    s.session = "a"
+    let .Some(post) = restarted.tick(s, "x", "msg_first",true) else { assert(false); return }
+    assert(!restarted.ack(s, post, 503))
+    let .Some(retry) = Journal.decode("repo", restarted.encode()) else { assert(false); return }
+    let .Some(second) = retry.tick(s, "x", "",true) else { assert(false); return }
+    assert(second.local_reservation && second.json == post.json && second.message == "msg_first")
+    let .Some(next) = retry.replace_conflict(s,second,"msg_new") else { assert false; return }
+    assert next.json == post.json.replace("msg_first","msg_new")
+    assert retry.replace_conflict(s,second,"msg_stale").is_none()
+    let .Some(saved) = Journal.decode("repo",retry.encode()) else { assert false; return }
+    assert !saved.ack(s,second,200) && saved.ack(s,next,200) && saved.pending().is_empty()
+}
+
+test "a rejected pull replacement leaves the original watch armed and revocation prevents delivery" {
+    let j = Journal.new("repo")
+    let s = ocdispatch.Scope { caller:.Plugin,session:"ses_a",directory:"/repo",project:"repo",allowed:true,now:10 }
+    let input = std.json.Value.parse(r#"{"source":"pr","args":{"url":"https://github.com/acme/a/pull/42"}}"#)?
+    let c = Context { token:"original",provider:true,baseline:std.json.Value.parse(r#"{"number":42,"state":"open"}"#)? }
+    assert j.apply(s,.Start,input,c).status == 200
+    c.token = "new"
+    c.baseline = std.json.Value.parse(r#"{"number":42,"state":"closed"}"#)?
+    assert j.apply(s,.Start,input,c).status == 409
+    c.baseline = std.json.Value.parse(r#"{"number":43,"state":"open"}"#)?
+    assert j.apply(s,.Start,input,c).status == 404
+    assert j.pending().len() == 1 && j.pending()[0].token == "original"
+    let result = Observation { requested:10,status:200,data:std.json.Value.parse(r#"{"number":42,"state":"open","checks":{"state":"failure"}}"#)? }
+    s.allowed = false
+    assert !j.observe(s,"original",result)
+    s.allowed = true
+    assert j.observe(s,"original",result)
+    s.allowed = false
+    assert j.tick(s,"original","msg_denied",true).is_none()
+    assert !j.pending()[0].reserved
+    s.allowed = true
+    assert j.apply(s,.Stop,.Null,c).status == 200
+    assert j.tick(s,"original","msg_late",true).is_none()
+}
+
+test "a local pull survives restart before POST and after a lost receipt without waking a sibling" {
+    let j = Journal.new("repo")
+    let s = ocdispatch.Scope { caller:.Plugin,session:"ses_a",directory:"/repo",project:"repo",allowed:true,now:10 }
+    let input = std.json.Value.parse(r#"{"source":"pr","args":"{\"url\":\"https://github.com/acme/a/pull/42\"}"}"#)?
+    let baseline = std.json.Value.parse(r#"{"number":42,"state":"open"}"#)?
+    let context = Context { token:"first",baseline,provider:true,pull_owner:"repo_account" }
+    assert j.apply(s,.Start,input,context).status == 200
+    s.session = "ses_b"
+    context.token = "second"
+    assert j.apply(s,.Start,input,context).status == 200
+    let merged = Observation { requested:10,status:200,data:std.json.Value.parse(r#"{"number":42,"state":"merged"}"#)? }
+    assert !j.observe(s,"first",merged)
+    s.session = "ses_a"
+    assert j.observe(s,"first",merged)
+    let .Some(waking) = Journal.decode("repo",j.encode()) else { assert false; return }
+    assert waking.pending()[0].pull_owner == "repo_account"
+    let .Some(post) = waking.tick(s,"first","msg_merge",true) else { assert false; return }
+    let .Some(saved) = Journal.decode("repo",waking.encode()) else { assert false; return }
+    let .Some(retry) = saved.tick(s,"first","",true) else { assert false; return }
+    assert retry.local_reservation && retry.message == post.message && retry.json == post.json
+    assert retry.json.contains("it was merged") && !saved.ack(s,retry,503)
+    let .Some(recovered) = Journal.decode("repo",saved.encode()) else { assert false; return }
+    assert recovered.ack(s,post,200) && !recovered.ack(s,post,200)
+    assert recovered.pending().len() == 1 && recovered.pending()[0].session == "ses_b"
+    assert !recovered.pending()[0].waking
+}
+
+test "a local pass cannot adopt a reservation imported from web" {
+    let raw = r#"{"version":1,"revision":3,"waits":[{"id":"wait_abcdefgh","sessionID":"ses_a","directory":"/repo","guestId":null,"type":"timer","title":"Timer","label":"1 min","args":{"minutes":1},"state":null,"startedAt":1,"nextCheckAt":60001,"wake":{"outcome":"fired","summary":"1 minute passed.","messageID":"msg_imported"}}]}"#
+    let .Some(j) = from_web("repo",.Some(raw),.None) else { assert false; return }
+    let .Some(saved) = Journal.decode("repo",j.encode()) else { assert false; return }
+    let s = ocdispatch.Scope { caller:.Human,session:"ses_a",directory:"/repo",project:"repo",allowed:true,now:60002 }
+    let .Some(post) = saved.tick(s,"abcdefgh","",true) else { assert false; return }
+    assert !post.local_reservation && post.message == "msg_imported"
+    assert saved.replace_conflict(s,post,"msg_new").is_none()
+}
+
+test "an alarm without a note names what it watches and a refusal shows every condition" {
+    let j = Journal.new("repo")
+    let s = ocdispatch.Scope { caller:.Plugin,session:"ses_a",directory:"/repo",project:"repo",allowed:true,now:10 }
+    for (token,when,note) in [("one",r#"{"session":"ses_b"}"#,"Session ses_b finished"),
+        ("two",r#"[{"all":["ses_b","ses_c"]},{"at":"1970-01-01T00:03:00Z"}]"#,"All finished: ses_b, ses_c or Alarm at 1970-01-01T00:03:00Z"),
+        ("three",r#"[{"any":["ses_b"]},{"silentMinutes":30},{"waitingMinutes":60}]"#,"One finished: ses_b or Silent for 30 minutes or Waiting for 60 minutes")] {
+        let reply = j.apply(s,.Start,std.json.Value.parse("{\"source\":\"alarm\",\"args\":{\"when\":$when}}")?,Context { token:token.clone() })
+        assert reply.status == 200 && reply.json.contains("\"note\":${std.json.encode(note)}")
+    }
+    assert Journal.decode("repo",j.encode()).is_some()
+    let refused = j.apply(s,.Start,std.json.Value.parse(r#"{"source":"alarm","args":{"when":{"later":1}}}"#)?,Context { token:"four" })
+    assert refused.status == 400 && refused.json.contains("or an array of up to 32): {session:") && refused.json.contains("endedBelow:10")
+}

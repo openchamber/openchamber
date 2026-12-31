@@ -1,0 +1,150 @@
+namespace server
+
+priv struct GrNote {
+    file: str
+    id: str
+    date: str
+    raw: std.json.Value
+}
+
+priv fn gr_notes(doc: std.json.Value) -> Option<Vec<GrNote>> {
+    let .Object { keys, values } = doc else { return .None }
+    let notes: Vec<GrNote> = []
+    let seen = Set.new<str>()
+    for i in 0..keys.len() {
+        let rows = values.get(i)
+        if !rows.is_array() { return .None }
+        for j in 0..rows.len() {
+            let raw = rows.at(j) ?? return .None
+            let id = field_text(raw,"id")
+            if id.is_empty() || !seen.insert(id.clone()) { return .None }
+            notes.push(GrNote { file: keys.get(i).clone(), id, date: field_text(raw,"updated"), raw })
+        }
+    }
+    notes.sort_by { a,b => a.date.cmp(b.date) }
+    .Some(notes)
+}
+
+priv struct GrThread {
+    root: u64
+    members: Vec<u64>
+}
+
+priv fn gr_threads(notes: Vec<GrNote>) -> Option<Vec<GrThread>> {
+    let ids = Map.new<str,u64>()
+    for i in 0..notes.len() { ids.insert(notes[i].id.clone(),i) }
+    let roots = Map.new<u64,u64>()
+    let threads: Vec<GrThread> = []
+    for i in 0..notes.len() {
+        let path: Vec<u64> = []
+        let current = i
+        while !roots.contains(current) {
+            let parent = field_text(notes[current].raw,"in_reply_to")
+            if parent.is_empty() {
+                roots.insert(current,threads.len())
+                threads.push(GrThread { root: current, members: [] })
+                break
+            }
+            if path.len() >= notes.len() { return .None }
+            path.push(current)
+            current = ids.lookup(parent)?
+        }
+        let group = roots.lookup(current)?
+        for index in path { roots.insert(index,group) }
+        threads[group].members.push(i)
+    }
+    .Some(threads)
+}
+
+priv fn gr_reply(plan: ForgePlan, patch: u64, comments: std.json.Value) -> Option<GrPost> {
+    let notes = gr_notes(comments)?
+    let groups = gr_threads(notes)?
+    for group in groups {
+        let root = notes[group.root]
+        if root.id != plan.path { continue }
+        if patch == 0 || gl_id(root.raw,"patch_set") != patch { return .None }
+        let last = notes[group.members[group.members.len()-1]]
+        let note = std.json.object()
+        note.push("in_reply_to",.Str(root.id.clone()))
+        note.push("message",change_field(std.json.Value.parse(plan.body) ?? return .None,"message"))
+        note.push("unresolved",.Bool(change_field(last.raw,"unresolved") != .Bool(false)))
+        if gl_id(root.raw,"line") > 0 { note.push("line",change_field(root.raw,"line")) }
+        if field_text(root.raw,"side") == "PARENT" { note.push("side",.Str("PARENT")) }
+        let items: buf<std.json.Value> = std.buf.new()
+        items.push(note.finish())
+        let files = std.json.object()
+        files.push(root.file,.List { items })
+        let payload = std.json.object()
+        payload.push("comments",files.finish())
+        return .Some(GrPost { path: "/revisions/${plan.sha}/review", body: payload.finish().encode() })
+    }
+    .None
+}
+
+priv fn gr_position(note: GrNote, patch: u64) -> std.json.ObjectBuilder {
+    let obj = std.json.object()
+    obj.push("id",.Str(note.id.clone()))
+    obj.push("path",.Str(note.file.clone()))
+    obj.push("side",.Str(if field_text(note.raw,"side") == "PARENT" { "old" } else { "new" }))
+    let current = gl_id(note.raw,"patch_set") == patch
+    let line = if current { gl_id(note.raw,"line") } else { 0 }
+    let start = gl_id(change_field(note.raw,"range"),"start_line")
+    obj.push("line",if line > 0 { std.json.Value.from_u64(line) } else { .Null })
+    obj.push("startLine",if start > 0 && start < line { std.json.Value.from_u64(start) } else { .Null })
+    obj
+}
+
+priv fn gr_state(g: ScmGrant, item: std.json.Value, comments: std.json.Value, drafts: std.json.Value,
+    viewer: std.json.Value) -> Option<std.json.Value> {
+    let uid = gl_id(viewer,"_account_id")
+    let patch = gl_id(item,"revisionNumber")
+    if uid == 0 || "${g.binding.instance}#$uid" != g.providerUserId || patch == 0 { return .None }
+    let obj = std.json.object()
+    obj.push("connected",.Bool(true))
+    obj.push("viewerIsAuthor",.Bool(field_text(change_field(item,"author"),"id") == "$uid"))
+    obj.push("headSha",item.get("headSha") ?? return .None)
+    let pending = gr_notes(drafts)?
+    if pending.is_empty() { obj.push("draft",.Null) }
+    else {
+        let draft = std.json.object()
+        draft.push("id",.Str("${gl_id(item,"number")}"))
+        draft.push("body",.Str(""))
+        let items: buf<std.json.Value> = std.buf.new()
+        for note in pending {
+            let row = gr_position(note,patch)
+            row.push("author",gr_person(g,viewer,true))
+            row.push("body",.Str(field_text(note.raw,"message")))
+            items.push(row.finish())
+        }
+        draft.push("comments",.List { items })
+        obj.push("draft",draft.finish())
+    }
+    let notes = gr_notes(comments)?
+    let groups = gr_threads(notes)?
+    let threads: buf<std.json.Value> = std.buf.new()
+    for group in groups {
+        let root = notes[group.root]
+        let thread = gr_position(root,patch)
+        let old = gl_id(root.raw,"patch_set") != patch
+        if old { thread.push("outdated",.Bool(true)) }
+        let last = notes[group.members[group.members.len()-1]]
+        thread.push("resolved",.Bool(change_field(last.raw,"unresolved") == .Bool(false)))
+        thread.push("canReply",.Bool(!old))
+        thread.push("canResolve",.Bool(false))
+        let items: buf<std.json.Value> = std.buf.new()
+        for index in group.members {
+            let note = notes[index]
+            let row = std.json.object()
+            row.push("id",.Str(note.id.clone()))
+            row.push("body",.Str(field_text(note.raw,"message")))
+            row.push("author",gr_person(g,change_field(note.raw,"author"),true))
+            row.push("createdAt",gr_time(note.date))
+            row.push("url",.Str("${field_text(item,"url")}/comment/${note.id}"))
+            items.push(row.finish())
+        }
+        thread.push("comments",.List { items })
+        threads.push(thread.finish())
+    }
+    obj.push("threads",.List { items: threads })
+    .Some(obj.finish())
+}

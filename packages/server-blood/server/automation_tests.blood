@@ -1,0 +1,48 @@
+namespace server
+
+test "webhook publication requires a GitHub origin in the same project that was approved" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-hook")?
+        defer tmp.close_quiet()
+        let root = "${tmp.path()}/project"
+        std.sys.Fs.make_dir_all("$root/.git")?
+        let config = Access { root:root.clone(), port:0, token:"", upstream:0, automation_root:fork_root(root) }
+        let remote = "[remote \"origin\"]\n\turl = https://github.com/example/demo.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
+        std.sys.write_text("$root/.git/config",remote.replace("origin","fork"))?
+        assert !automation_github_origin(config)
+        std.sys.write_text("$root/.git/config",remote.replace("github.com","github.com.invalid"))?
+        assert !automation_github_origin(config)
+        std.sys.write_text("$root/.git/config",remote)?
+        assert automation_github_origin(config)
+        std.sys.Fs.rename(root,"$root-old")?
+        std.sys.Fs.make_dir_all("$root/.git")?
+        std.sys.write_text("$root/.git/config",remote)?
+        assert !automation_github_origin(config)
+    }
+}
+
+priv layer FlowOpen: DispatchGate { fn current() -> bool { true } }
+
+test "the owner reaches a workflow in a session an agent created, not in a nested or remote one" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        credential_stand() { stand =>
+            let config = stand.clone()
+            config.upstream = 4099
+            for (id, top, oc, action, status) in [
+                ("ses_plain","null","null","workflow.run",200u16),
+                ("ses_child","null",r#"{"kind":"operator-child","parentID":"ses_lead"}"#,"workflow.run",200),
+                // Only existing workflows are open there. Nothing new starts from a browser.
+                ("ses_other","null",r#"{"kind":"operator-child","parentID":"ses_lead"}"#,"",403),
+                ("ses_self","null",r#"{"kind":"operator-child","parentID":"ses_self"}"#,"workflow.run",403),
+                ("ses_loose","null",r#"{"kind":"operator-child"}"#,"workflow.run",403),
+                ("ses_nested","\"ses_lead\"",r#"{"kind":"operator-child","parentID":"ses_lead"}"#,"workflow.run",403),
+                ("ses_remote","null",r#"{"kind":"operator-child","parentID":"ses_lead","remoteOwner":{"id":"x"}}"#,"workflow.run",403),
+                ("ses_review","null",r#"{"kind":"review","parentID":"ses_lead"}"#,"workflow.run",403),
+            ] {
+                http.ClientStubCtrl.on_get("/api/session/$id",200,"{\"data\":{\"id\":\"$id\",\"parentID\":$top,\"location\":{\"directory\":${std.json.encode(config.root)}},\"time\":{\"created\":1},\"metadata\":{\"openchamber\":$oc}}}")
+                provide { FlowOpen } { assert work_read(config,id,action).status == status }
+            }
+        }?
+    }
+}

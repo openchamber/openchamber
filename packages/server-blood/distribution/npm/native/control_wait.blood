@@ -1,0 +1,221 @@
+namespace core
+
+priv fn ctl_sole(c: Call, ids: u64, field: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let names = core.napi.js_list(c.env, [])?
+    for row in c.citems(ids)? { c.method(names, "push", [c.get(row, field)?])? }
+    if c.clen(names)? > 1 {
+        let list = c.text(c.method(names, "join", [c.string(", ")?])?)?
+        return c.cerr(c.arg(0), 400.0, "Choose $field: $list or pass all:true")?
+    }
+    c.get(names, "0")?
+}
+
+pub fn ctl_watch(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let op = c.arg(1)
+    let input = c.arg(2)
+    let extra = c.arg(4)
+    if c.cis(op, "watch.stop")? {
+        let args = c.ccopy(input)?
+        c.cdelete(args, "all")?
+        if !c.cflag(input, "all")? && !c.cgiven(c.get(input, "watchId")?)? {
+            if c.args.len() < 5 { return c.co(["list"], [c.boolean(true)])? }
+            let id = ctl_sole(c, extra, "watchId")?
+            if !c.ct(id)? { return c.co(["stopped"], [core.napi.js_list(c.env, [])?])? }
+            c.set(args, "watchId", id)?
+        }
+        return c.co(["input"], [args])?
+    }
+    if !c.cis(op, "watch.start")? { return c.co(["input"], [input])? }
+    let args = c.ccopy(input)?
+    let mode = c.get(input, "mode")?
+    if ctl_nil(c, mode)? {
+        mode = c.string("batch")?
+        for key in ["providerId", "window", "remainingPercent", "reset"] {
+            if c.cgiven(c.get(input, key)?)? { mode = c.string("quota")? }
+        }
+    }
+    c.set(args, "mode", mode)?
+    if c.cis(mode, "batch")? && ctl_nil(c, c.get(input, "minutes")?)? { c.set(args, "minutes", c.number(5.0)?)? }
+    let provider = c.get(input, "providerId")?
+    if c.cis(mode, "quota")? && c.ct(provider)? && !c.cgiven(c.get(input, "window")?)? && c.ct(c.arg(3))? {
+        if c.args.len() < 5 { return c.co(["usage"], [c.co(["providerId"], [provider])?])? }
+        let first = c.get(extra, "0")?
+        let usage = c.copt(first, "usage")?
+        if !c.ct(c.copt(first, "ok")?)? || !c.ct(usage)? {
+            let error = c.copt(first, "error")?
+            return c.cerr(c.arg(0), 503.0, if c.ct(error)? { c.cs(error)? } else { "Usage unavailable" })?
+        }
+        let windows = c.method(c.cg("Object")?, "keys", [c.get(usage, "windows")?])?
+        if c.clen(windows)? != 1 {
+            let list = c.text(c.method(windows, "join", [c.string(", ")?])?)?
+            return c.cerr(c.arg(0), 400.0, "Choose a usage window: $list")?
+        }
+        c.set(args, "window", c.get(windows, "0")?)?
+    }
+    c.co(["input"], [args])?
+}
+
+priv fn ctl_condition(c: Call, value: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_is_array(c.env, value)? {
+        let options: Vec<str> = []
+        for item in c.citems(value)? { options.push(ctl_condition(c, item)?) }
+        return std.text.join(options, " or ")
+    }
+    let obj = if core.napi.js_type(c.env, value)? is .Object { value } else { c.object()? }
+    for key in ["session", "task", "at", "all", "any", "silentMinutes", "waitingMinutes"] {
+        let item = c.get(obj, key)?
+        if !c.ct(item)? { continue }
+        if key == "session" { return "Session ${c.cs(item)?} finished" }
+        if key == "task" { return "Task ${c.cs(item)?} finished" }
+        if key == "at" { return "Alarm at ${c.cs(item)?}" }
+        if key == "silentMinutes" { return "Silent for ${c.cs(item)?} minutes" }
+        if key == "waitingMinutes" { return "Waiting for ${c.cs(item)?} minutes" }
+        if core.napi.js_is_array(c.env, item)? {
+            let label = if key == "all" { "All" } else { "One" }
+            return "$label finished: ${c.text(c.method(item, "join", [c.string(", ")?])?)?}"
+        }
+    }
+    "Check progress: ${c.text(c.method(c.cg("JSON")?, "stringify", [obj])?)?}"
+}
+
+pub fn ctl_wait_start(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(1)
+    let pr = c.arg(2)
+    let source = c.get(input, "source")?
+    if c.ct(pr)? && core.napi.js_same(c.env, ctl_trim(c, source)?, c.get(pr, "source")?)? {
+        let raw = c.get(input, "args")?
+        if core.napi.js_type(c.env, raw)? is .Text {
+            raw = c.method(c.cg("JSON")?, "parse", [raw]) catch { core.napi.Thrown { .. } => {
+                core.napi.js_catch(c.env)
+                c.undefined()
+            }}
+        }
+        let url = c.undefined()
+        if core.napi.js_type(c.env, raw)? is .Object && !core.napi.js_is_array(c.env, raw)? {
+            for key in c.citems(c.method(c.cg("Object")?, "keys", [raw])?)? {
+                if !c.cis(key, "url")? {
+                    let name = c.text(c.method(c.cg("JSON")?, "stringify", [key])?)?
+                    return c.cerr(c.arg(0), 400.0, "Unknown argument $name; a pull request wait takes url")?
+                }
+            }
+            url = c.get(raw, "url")?
+        }
+        return c.co(["url"], [if ctl_nil(c, url)? { c.get(input, "url")? } else { url }])?
+    }
+    let parsed = c.arg(3)
+    let when = c.copt(parsed, "when")?
+    if c.cgiven(when)? && (!c.cgiven(source)? || c.cis(source, "alarm")?) {
+        if ctl_nil(c, c.get(parsed, "note")?)? {
+            let note = c.string(ctl_condition(c, when)?)?
+            c.set(parsed, "note", c.method(note, "slice", [c.number(0.0)?, c.number(1000.0)?])?)?
+        }
+        return c.co(["source", "args"], [c.string("alarm")?, parsed])?
+    }
+    c.co(["source", "args"], [source, c.get(input, "args")?])?
+}
+
+pub fn ctl_wait_list(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.arg(0)
+    let pr = c.arg(1)
+    let sources = core.napi.js_list(c.env, [])?
+    let position: u64 = 0
+    for source in c.citems(c.get(raw, "sources")?)? {
+        let kind = c.get(source, "source")?
+        let row = source
+        if c.cis(kind, "alarm")? {
+            row = c.ccopy(source)?
+            let params = c.ccopy(c.get(source, "params")?)?
+            let note = c.co(["type", "required", "description"], [c.string("string")?, c.boolean(false), c.string("Repeated in the wake")?])?
+            c.set(params, "note", note)?
+            c.set(row, "params", params)?
+        }
+        c.method(sources, "push", [row])?
+        if position == 0 && c.cis(kind, "timer")? { position = c.clen(sources)? }
+    }
+    if !c.ct(pr)? {
+        let result = c.ccopy(raw)?
+        c.set(result, "sources", sources)?
+        return result
+    }
+    c.method(sources, "splice", [c.number(position.to_f64())?, c.number(0.0)?, pr])?
+    let waits = c.method(c.arg(2), "concat", [c.get(raw, "waiting")?])?
+    c.co(["sources", "waiting"], [sources, waits])?
+}
+
+pub fn ctl_wait_stop(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(1)
+    let id = c.cfield(input, "waitId")?
+    if !c.ct(id)? { id = c.cfield(input, "url")? }
+    if !c.ct(id)? && !c.cflag(input, "all")? {
+        if c.args.len() < 4 { return c.co(["list"], [c.boolean(true)])? }
+        id = ctl_sole(c, c.arg(3), "waitId")?
+        if !c.ct(id)? { return c.co(["waiting", "stopped"], [core.napi.js_list(c.env, [])?, c.number(0.0)?])? }
+    }
+    let pull = c.ct(c.arg(2))? && c.ct(id)? && !c.text(id)?.starts_with("wait_")
+    c.co(["id", "pull"], [id, c.boolean(pull)])?
+}
+
+pub fn ctl_wait_replace(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = ctl_trim(c, c.arg(0))?
+    if !c.ct(id)? { return c.undefined() }
+    let value = c.arg(1)
+    let next = c.copt(c.copt(value, "waiting")?, "waitId")?
+    if !(core.napi.js_type(c.env, next)? is .Text) || !c.ct(next)? { next = c.copt(c.copt(value, "watching")?, "url")? }
+    if core.napi.js_type(c.env, next)? is .Text && c.ct(next)? {
+        let prefix = c.text(next)?
+        if c.cis(id, prefix)? || c.text(id)?.starts_with("$prefix/") { return c.undefined() }
+    }
+    id
+}
+
+priv fn ctl_wait_text(c: Call, x: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.cfield(x, key)?
+    if c.ct(value)? { value } else { c.string("")? }
+}
+
+priv fn ctl_pending(c: Call, reader: u64, session: u64, pages: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pending = c.get(c.call(reader, c.undefined(), [])?, c.text(session)?)?
+    let rows: Vec<u64> = []
+    if !c.ct(pending)? { return core.napi.js_list(c.env, [])? }
+    if pages {
+        for page in c.citems(c.get(pending, "pages")?)? {
+            rows.push(c.co(["kind", "title"], [c.string("page")?, ctl_wait_text(c, page, "title")?])?)
+        }
+    }
+    for form in c.citems(c.get(pending, "forms")?)? {
+        let questions: Vec<u64> = []
+        for field in c.citems(c.get(form, "fields")?)? {
+            if !(core.napi.js_type(c.env, field)? is .Object) || core.napi.js_is_array(c.env, field)? || c.cflag(field, "hidden")? { continue }
+            let question = c.cfield(field, "description")?
+            if !c.ct(question)? { question = c.cfield(field, "title")? }
+            if c.ct(question)? { questions.push(question) }
+        }
+        rows.push(c.co(["kind", "title", "questions"], [c.string("form")?, ctl_wait_text(c, form, "title")?, core.napi.js_list(c.env, questions)?])?)
+    }
+    for permission in c.citems(c.get(pending, "permissions")?)? {
+        let resources: Vec<u64> = []
+        for value in c.citems(c.get(permission, "resources")?)? {
+            if core.napi.js_type(c.env, value)? is .Text { resources.push(value) }
+        }
+        rows.push(c.co(["kind", "action", "resources"], [c.string("permission")?, ctl_wait_text(c, permission, "action")?, core.napi.js_list(c.env, resources)?])?)
+    }
+    core.napi.js_list(c.env, rows)?
+}
+
+pub fn ctl_hold(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.args.len() == 2 { return ctl_pending(c, c.arg(0), c.arg(1), true)? }
+    let result = c.arg(3)
+    if !c.ct(c.get(result, "promptDispatched")?)? || core.napi.js_same(c.env, c.arg(2), c.boolean(false))? { return result }
+    if c.cis(c.arg(2), "unknown")? {
+        let unknown = c.ccopy(result)?
+        c.set(unknown, "waitingOnUnknown", c.boolean(true))?
+        c.set(unknown, "note", c.string("The prompt was sent, but whether the session waits for the user could not be read. Its agent may not read the prompt until the user answers a request open in that session; check it with session.status before reporting the prompt as read.")?)?
+        return unknown
+    }
+    let open = ctl_pending(c, c.arg(0), c.arg(1), c.ct(c.arg(4))? && !c.cflag(result, "dispatchedAsCommand")?)?
+    if c.clen(open)? == 0 { return result }
+    let held = c.ccopy(result)?
+    c.set(held, "waitingOn", open)?
+    c.set(held, "note", c.string("The session is waiting for the user to answer what waitingOn lists. Your prompt is in its inbox, and its agent may not read it until the user answers there. Send the user to that session to answer; don't report the prompt as read.")?)?
+    held
+}

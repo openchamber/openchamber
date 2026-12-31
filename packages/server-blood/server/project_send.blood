@@ -1,0 +1,424 @@
+namespace server
+
+// The request may already have selected a folder by header or query. Use
+// the launch folder to re-read the owner's grant after blocking peer calls.
+priv fn project_source_current(config: Access, root: ocfiles.Root) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if root.path != config.root || !root.current() { return false }
+    if config.queue_root.is_empty() { return true }
+    let launch = config.clone()
+    launch.root = config.queue_root.clone()
+    launch.queue_root = ""
+    project_paths(launch).contains(root.path) && root.current()
+}
+
+// Keep file contents on the native side. Only the envelope crosses HTTP.
+priv fn project_native(config: Access, root: ocfiles.Root, op: str, server: str, fields: std.json.Value) -> Option<str>
+    needs { PushDisk, std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) || !project_source_current(config, root) { return .None }
+    let dir = push_profile_lock(config)
+    if dir < 0 { return .None }
+    defer PushDisk.unlock(dir)
+    project_locked(dir, root, op, server, fields)
+}
+
+priv fn project_locked(dir: i32, root: ocfiles.Root, op: str, server: str, fields: std.json.Value, limit: u64 = 262144) -> Option<str>
+    needs { PushDisk } {
+    let input = std.json.object()
+    input.push("op", .Str(op.clone()))
+    input.push("serverId", .Str(server.clone()))
+    input.push("path", .Str(root.path.clone()))
+    let body = push_change(fields, "dev", std.json.Value.parse("${root.dev}") ?? return .None)
+    input.push("body", push_change(body, "inode", std.json.Value.parse("${root.inode}") ?? return .None))
+    let size: u64 = if op == "project-seal" { 16777216 } else if op == "project-candidates" { 4194304 } else { limit }
+    let bytes = std.bytes.Bytes.zeroed(size)
+    let count = provide { std.mem.Arena } {
+        let frame = std.ffi.CStr.from_str(input.finish().encode()) ?? return .None
+        PushDisk.relay(dir, frame, mut bytes.slice_mut(0, size))
+    }
+    if count <= 0 { return .None }
+    .Some(std.text.from_utf8_slice(bytes.view_of()[0..count.to_u64()]) ?? return .None)
+}
+
+@derive(std.Json)
+priv struct ProjectReceipt {
+    written: Vec<str>,
+    kept: Vec<str>,
+}
+
+// Only called after the native adapter verified the proof against the server ID.
+// A changed encryption key needs a new pairing even with a valid signature.
+priv fn project_pin_key(config: Access, peer: MachinePeer, proof: std.json.Value) -> bool
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    let book = machine_book(config) ?? return false
+    let node = machine_named(book.rows, peer.id) ?? return false
+    if field_text(node, "serverId") != peer.server_id || field_text(node, "clientId") != peer.client_id ||
+        field_text(book.credentials.get(peer.id) ?? .Null, "token") != peer.token { return false }
+    let key = proof.get("encryptionPublicJwk") ?? return false
+    if proof.len() != 5 || key.len() != 4 || field_text(proof, "serverId") != peer.server_id { return false }
+    if node.get_view("fileKey") is .Some(previous) {
+        for field in ["crv", "kty", "x", "y"] {
+            if field_text(previous, field) != field_text(key, field) { return false }
+        }
+        return machine_current(config, book)
+    }
+    let rows: Vec<std.json.Value> = []
+    for row in book.rows {
+        if field_text(row, "id") == peer.id { rows.push(push_change(row, "fileKey", key.clone())) }
+        else { rows.push(row.clone()) }
+    }
+    machine_save(config, book, move rows)
+}
+
+// The recipient may run a different OS. Compare its exact wire spelling with
+// the approved checkout, never resolve the destination on the sender.
+priv fn project_destination(path: str) -> bool {
+    if path.len() > 4096 || path.contains("\0") || path.starts_with("/nodes/") || path.starts_with("/spaces/") { return false }
+    if path.starts_with("/") { return !path.starts_with("//") }
+    if path.len() < 3 || path.byte(0) < 'A' || path.byte(0) > 'Z' || path.byte(1) != ':' || path.byte(2) != '/' ||
+        path.contains("\\") || path[2..path.len()].contains(":") { return false }
+    let names = path[3..path.len()].clone()
+    for name in names.split("/") {
+        if name.ends_with(".") || name.ends_with(" ") { return false }
+    }
+    std.path.normalize_in(.Windows, path).replace("\\", "/") == path
+}
+
+priv fn project_match(config: Access, root: ocfiles.Root, peer: MachinePeer, identity: str, rows: std.json.Value) -> http.Response
+    needs { PushDisk, std.sys.Fs, std.os.Libc, occapabilities.Idna, http.Client } {
+    let checkouts: Vec<str> = []
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { continue }
+        let directory = field_text(row, "directory")
+        if field_text(row, "identity") != identity || !project_destination(directory) { continue }
+        let name = field_text(row, "name")
+        checkouts.push("{\"directory\":${std.json.encode(directory)},\"name\":${std.json.encode(name)}}")
+    }
+    let book = machine_book(config) ?? return problem(409, "Machine unavailable")
+    let node = machine_named(book.rows, peer.id) ?? return problem(409, "Machine unavailable")
+    let bindings = node.get("satellite") ?? .Null
+    let kept = false
+    for i in 0..bindings.len() {
+        let .Some(binding) = bindings.at_view(i) else { continue }
+        if field_text(binding, "identity") == identity && (binding.get("removing") ?? .Null) != .Bool(true) { kept = true }
+    }
+    let seal = "\"routeIsSecure\":false,\"fileSealError\":\"unavailable\""
+    if machine_json(peer, "/api/openchamber/node/projects/files/key", .None) is .Some(proof) {
+        let fields = std.json.object()
+        fields.push("proof", proof)
+        seal = "\"routeIsSecure\":false,\"fileSealError\":\"machine_key_changed\""
+        if project_native(config, root, "project-verify", peer.server_id, fields.finish()).is_some() && project_pin_key(config, peer, proof) {
+            seal = "\"routeIsSecure\":true"
+        }
+    }
+    if !project_source_current(config, root) { return problem(403, "Project not authorized") }
+    json(200, "{\"identity\":${std.json.encode(identity)},\"checkouts\":[${std.text.join(checkouts, ",")}],\"kept\":${std.json.encode(kept)},$seal}")
+}
+
+@derive(std.Json)
+priv struct ProjectSubfolder {
+    directory: str,
+    origin: str = "",
+    dev: u64,
+    inode: u64,
+    admin: str = "",
+    adminDev: u64 = 0,
+    adminInode: u64 = 0,
+}
+
+// Keep a broken backlink reserved. A detached tree must not silently become
+// an ordinary subfolder subject to the primary checkout's ignore rules.
+priv fn project_worktrees(root: ocfiles.Root) -> Option<Map<str, str>> needs { std.sys.Fs, std.os.Libc } {
+    let paths: Map<str, str> = Map.new()
+    let registry = "${root.path}/.git/worktrees"
+    if repo_missing(registry) { return .Some(move paths) }
+    if directory(registry).is_empty() { return .None }
+    let entries = std.sys.Fs.list(registry) ?? return .None
+    if entries.len() > 4096 { return .None }
+    for entry in entries {
+        let admin = "$registry/${entry.name}"
+        if directory(admin).is_empty() { continue }
+        let pointer = (repo_text("$admin/gitdir") ?? continue).trim()
+        if !pointer.starts_with("${root.path}/") || !pointer.ends_with("/.git") { continue }
+        let path = std.path.parent(pointer) ?? continue
+        if paths.contains(path) { return .None }
+        paths.insert(move path, move admin)
+    }
+    .Some(move paths)
+}
+
+// Settings select folders inside the launch checkout, never additional grants.
+// Rebuild the list on receipt so a stale match cannot authorize a delivery.
+priv fn project_subfolders(config: Access, root: ocfiles.Root) -> Vec<ProjectSubfolder>
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
+    let folders: Vec<ProjectSubfolder> = []
+    let rows = limit_settings(config).get("projects") ?? return folders
+    if !rows.is_array() || rows.len() > 4095 { return folders }
+    let trees = project_worktrees(root) ?? return folders
+    let seen: Vec<str> = []
+    for i in 0..rows.len() {
+        let path = field_text(rows.at_view(i) ?? continue, "path")
+        if !path.starts_with("${root.path}/") || path.len() > 4096 || !ocdirlock.absolute(path) || seen.contains(path) { continue }
+        let current = root.path.clone()
+        let inside = true
+        let relative = path[root.path.len() + 1..path.len()].clone()
+        for part in relative.split("/") {
+            if part.is_empty() || part.ends_with(".") || part.ends_with(" ") || part.contains("\\") || part.contains(":") ||
+                part.contains("\0") || part.eq_ignore_ascii_case(".git") || part.eq_ignore_ascii_case("git~1") { inside = false; break }
+            current.push("/$part")
+            let .Ok(st) = (try std.os.lstat(current)) else { inside = false; break }
+            if std.sys.stat_meta(st).kind != .Dir { inside = false; break }
+            if trees.contains(current) {
+                if current != path { inside = false }
+                break
+            }
+            let .Err(reason) = (try std.os.lstat("$current/.git")) else { inside = false; break }
+            if reason.code != std.os.ENOENT { inside = false; break }
+        }
+        if !inside || current != path || directory(path).is_empty() { continue }
+        let .Some(pin) = ocfiles.Root.pin(path) else { continue }
+        let folder = ProjectSubfolder { directory: path.clone(), dev: pin.dev, inode: pin.inode }
+        if trees.lookup(path) is .Some(admin) {
+            if repo_text("$path/.git") != .Some("gitdir: $admin\n") || !repo_missing("$admin/config.worktree") { continue }
+            let .Some(marker) = ocfiles.Root.pin(admin) else { continue }
+            let .Some(co) = repo_bind(path) else { continue }
+            if co.git_dir != admin || co.common_dir != "${root.path}/.git" || !marker.current() { continue }
+            folder.admin = admin.clone()
+            folder.adminDev = marker.dev
+            folder.adminInode = marker.inode
+        }
+        if refusal(config, path, false).is_some() || !pin.current() { continue }
+        seen.push(path.clone())
+        folders.push(move folder)
+    }
+    folders
+}
+
+priv fn project_send(req: http.Request, meta: http.RequestMeta, access: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<FileWrites>, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
+    needs { DesktopChannel, PushDisk, FetchNative, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, http.Client } {
+    let .Some(launch) = writes.with({ mut state => state.root.clone() }) else { return problem(403, "Project unavailable") }
+    if !call_live(pages, meta) { return problem(401, "Unauthorized") }
+    if machine_action_guard(req, access) is .Some(answer) { return answer }
+    let source = access.root.clone()
+    let body = std.json.Value.Null
+    if req.route_id == 1920 {
+        body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid project")
+        source = field_text(body, "directory")
+        if !answer_unique(body) || source.is_empty() || (directory_present(req) && request_folder(req) != source) {
+            return problem(403, "Project not authorized")
+        }
+        let pairs = parameters(req) ?? return problem(400, "Invalid project query")
+        for (name, value) in pairs {
+            if name != "directory" || value != source { return problem(403, "Project not authorized") }
+        }
+    }
+    if req.route_id == 1924 || req.route_id == 1925 {
+        let pairs = parameters(req) ?? return problem(400, "Invalid project query")
+        if pairs.len() != 1 { return problem(400, "Name one project directory") }
+        for (name, value) in pairs {
+            if name != "directory" || value != source { return problem(403, "Project not authorized") }
+        }
+    }
+    let config = project_for_folder(access, source)
+    if config.root != source { return problem(403, "Project not authorized") }
+    let root = if source == launch.path { launch.clone() } else {
+        if machine_receiver(req.route_id) || config.queue_root != launch.path {
+            return problem(403, "Project not authorized")
+        }
+        ocfiles.Root.pin(source) ?? return problem(403, "Project unavailable")
+    }
+    if source != launch.path && !project_source_current(config, root) { return problem(403, "Project not authorized") }
+    if refusal(config, root.path, false) is .Some(answer) { return answer }
+    if req.route_id == 1927 { return checkout_receive(req, meta, config, pages, reader) }
+    let empty = std.json.object().finish()
+    // The sender may have opened a folder inside its repository.
+    let nested = squad_fields([("nested", .Bool(true))])
+    if req.route_id == 1924 {
+        let list = project_native(config, root, "project-candidates", "", nested) ?? return problem(409, "Could not list ignored files")
+        if !project_source_current(config, root) { return problem(403, "Project not authorized") }
+        return json(200, move list)
+    }
+    if req.route_id == 1921 {
+        let proof = project_native(config, root, "project-key", config.server_id, empty) ?? return problem(409, "Machine key unavailable")
+        return json(200, move proof)
+    }
+    if req.route_id == 1922 {
+        let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid envelope")
+        if !body.is_object() || body.len() != 1 || field_text(body, "sealed").is_empty() { return problem(400, "Invalid envelope") }
+        if satellite_receive(access, pages, field_text(body, "sealed")) is .Some(receipt) { return json(200, move receipt) }
+        let raw = project_native(config, root, "project-origin", "", empty) ?? return problem(409, "Project origin unavailable")
+        let url = field_text(std.json.Value.parse(raw) ?? .Null, "url")
+        let local = ocdirlock.rooted(url) || url.starts_with("/")
+        if local {
+            let peer = hub(req, config) ?? return problem(401, "Authentication required")
+            if clone_confirmed(config, root, url, peer).is_none() { return problem(403, "Local checkout not confirmed for this hub") }
+        }
+        let fields = std.json.object()
+        fields.push("sealed", .Str(field_text(body, "sealed")))
+        if !local {
+            let folders = project_subfolders(config, root)
+            let peer = hub(req, config) ?? return problem(401, "Authentication required")
+            for copy in checkout_copies(config, peer) { folders.push(copy.clone()) }
+            fields.push("folders", std.json.Value.parse(std.json.encode(folders)) ?? return problem(409, "Project unavailable"))
+        }
+        if !call_live(pages, meta) { return problem(401, "Unauthorized") }
+        if machine_action_guard(req, config) is .Some(answer) { return answer }
+        let receipt = project_native(config, root, "project-copy", config.server_id, fields.finish()) ?? return problem(409, "Could not confirm the project files. Check the destination before retrying.")
+        return json(200, move receipt)
+    }
+    // A freshly opened folder can still be waiting for its checkout. Only
+    // absence is an empty result. Never hide a bad origin or a replaced root.
+    if req.route_id == 1923 && root.path == config.root && root.current() {
+        if (try std.os.lstat("${root.path}/.git")) is .Err(reason) {
+            if reason.code == std.os.ENOENT && root.current() { return json(200, "{\"projects\":[],\"chatsRoots\":${chats_report(config)}}") }
+        }
+    }
+    let sending = req.route_id == 1920 || req.route_id == 1925
+    let raw = project_native(config, root, "project-origin", "", if sending { nested } else { empty }) ?? return problem(409, "Project origin unavailable")
+    let url = field_text(std.json.Value.parse(raw) ?? .Null, "url")
+    let directory = root.path
+    // A local libgit2 clone points to the owner's local source. Use the
+    // original remote only for the paired client the owner named.
+    if (req.route_id == 1923 || req.route_id == 1926) && (ocdirlock.rooted(url) || url.starts_with("/")) {
+        let peer = hub(req, config) ?? return problem(401, "Authentication required")
+        let record = clone_confirmed(config, root, url, peer) ?? return problem(403, "Local checkout not confirmed for this hub")
+        let origin = ocsatellite.identity_of(record.approval.origin) ?? return problem(409, "Project origin unavailable")
+        if req.route_id == 1926 { return clone_register(req, config, record, reader) }
+        let pending = clone_pending(record)
+        return json(200, "{\"projects\":[{\"directory\":${std.json.encode(directory)},\"name\":${std.json.encode(directory)},\"identity\":${std.json.encode(origin)},\"confirmedClone\":${std.json.encode(pending)}}],\"chatsRoots\":${chats_report(config)}}")
+    }
+    if req.route_id == 1926 { return problem(403, "Only a confirmed local clone can be registered") }
+    let identity = ocsatellite.identity_of(url) ?? return problem(409, "Project origin unavailable")
+    if req.route_id == 1923 {
+        let projects: Vec<str> = []
+        let paths: Vec<ProjectSubfolder> = [ProjectSubfolder { directory: directory.clone(), dev: root.dev, inode: root.inode }]
+        for folder in project_subfolders(config, root) { paths.push(folder.clone()) }
+        let client = hub(req, config) ?? return problem(401, "Authentication required")
+        for copy in checkout_copies(config, client) { paths.push(copy.clone()) }
+        for folder in paths {
+            let path = folder.directory
+            let prefix = if path == directory || !folder.admin.is_empty() || !folder.origin.is_empty() { "" } else { path[directory.len() + 1..path.len()].clone() }
+            let repo = if folder.origin.is_empty() { std.json.encode(identity) } else { std.json.encode(ocsatellite.identity_of(folder.origin) ?? continue) }
+            projects.push("{\"directory\":${std.json.encode(path)},\"name\":${std.json.encode(path)},\"identity\":$repo,\"prefix\":${std.json.encode(prefix)}}")
+        }
+        if !root.current() { return problem(409, "Project unavailable") }
+        return json(200, "{\"projects\":[${std.text.join(projects, ",")}],\"chatsRoots\":${chats_report(config)}}")
+    }
+    let id = req.param(0) ?? return problem(400, "Missing machine")
+    let peer = verified_machine(config, id) ?? return problem(409, "Machine connection not verified")
+    let projects = machine_json(peer, "/api/openchamber/node/projects", .None) ?? return problem(409, "Project list unavailable")
+    let rows = projects.get("projects") ?? .Null
+    if !rows.is_array() || rows.len() > 4096 { return problem(409, "Invalid project list") }
+    if req.route_id == 1925 {
+        if !call_live(pages, meta) { return problem(401, "Unauthorized") }
+        if machine_action_guard(req, config) is .Some(answer) { return answer }
+        return project_match(config, root, peer, identity, rows)
+    }
+    let target = body.get("target") ?? .Null
+    let cloned = field_text(target, "kind") == "clone"
+    if !cloned && field_text(target, "kind") != "existing" { return problem(400, "Invalid project target") }
+    let destination = field_text(target, "directory")
+    let network = false
+    if cloned {
+        if target.len() != 1 { return problem(400, "The receiving computer selects the clone directory") }
+        destination = ""
+        for i in 0..rows.len() {
+            let .Some(row) = rows.at_view(i) else { continue }
+            if field_text(row, "identity") != identity || (row.get("confirmedClone") ?? .Null) != .Bool(true) { continue }
+            if !destination.is_empty() { return problem(409, "Choose one confirmed checkout") }
+            destination = field_text(row, "directory")
+        }
+        if destination.is_empty() {
+            if !fetch_endpoint(url) || !call_live(pages, meta) || !project_source_current(config, root) {
+                return problem(409, "Clone unavailable")
+            }
+            let plan = "{\"origin\":${std.json.encode(url)}}"
+            let answer = machine_json(peer, "/api/openchamber/node/projects/clone", .Some(move plan)) ?? return json(409,
+                r#"{"code":"clone_failed","error":"The receiving computer could not plan this clone. Confirm a local clone there or choose an existing checkout."}"#)
+            if field_text(answer, "identity") != identity { return problem(409, "Unexpected clone source") }
+            destination = field_text(answer, "directory")
+            network = true
+        }
+    }
+    let files = body.get("files") ?? .Null
+    let names = std.json.decode<Vec<str>>(files.encode()) ?? return problem(400, "Invalid file selection")
+    if names.len() > 100 || !project_destination(destination) {
+        return problem(400, "Invalid destination or file selection")
+    }
+    let found = network
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { continue }
+        if field_text(row, "identity") == identity && field_text(row, "directory") == destination { found = true }
+    }
+    if !found { return json(409, r#"{"code":"checkout_gone","error":"The selected checkout is no longer available"}"#) }
+    let receipt = ProjectReceipt { written: [], kept: [] }
+    let envelope: Option<str> = .None
+    if !names.is_empty() {
+        let proof = machine_json(peer, "/api/openchamber/node/projects/files/key", .None) ?? return problem(409, "Machine key unavailable")
+        let fields = std.json.object()
+        fields.push("proof", proof)
+        fields.push("directory", .Str(destination.clone()))
+        fields.push("origin", .Str(url.clone()))
+        fields.push("files", files)
+        fields.push("nested", .Bool(true))
+        if !call_live(pages, meta) { return problem(401, "Unauthorized") }
+        if machine_action_guard(req, config) is .Some(answer) { return answer }
+        if refusal(config, root.path, false) is .Some(answer) { return answer }
+        let wire = project_native(config, root, "project-seal", peer.server_id, fields.finish()) ?? return problem(409, "Could not verify the machine key or read the selected ignored files")
+        if !call_live(pages, meta) { return problem(401, "Unauthorized") }
+        if machine_action_guard(req, config) is .Some(answer) { return answer }
+        if !project_pin_key(config, peer, proof) {
+            return json(409, r#"{"code":"machine_key_changed","error":"Could not confirm the linked machine's file key"}"#)
+        }
+        envelope = .Some(move wire)
+    }
+    if cloned || envelope.is_some() {
+        let current = verified_machine(config, id) ?? return problem(409, "Machine connection lost")
+        if current.server_id != peer.server_id || current.client_id != peer.client_id || !call_live(pages, meta) {
+            return problem(409, "Machine connection changed")
+        }
+        if machine_action_guard(req, config) is .Some(answer) { return answer }
+        if !project_source_current(config, root) { return problem(403, "Project not authorized") }
+        if network {
+            if clone_source_url(root.path) != .Some(url.clone()) { return problem(409, "Project origin changed") }
+            let execute = "{\"origin\":${std.json.encode(url)},\"directory\":${std.json.encode(destination)}}"
+            let ack = machine_json(current, "/api/openchamber/node/projects/clone", .Some(move execute)) ?? return json(409,
+                r#"{"code":"clone_failed","error":"The receiving computer did not confirm the clone. Check its projects before retrying."}"#)
+            if field_text(ack, "directory") != destination || field_text(ack, "identity") != identity { return problem(409, "Unexpected project confirmation") }
+        } else if cloned {
+            let registration = "{\"directory\":${std.json.encode(destination)}}"
+            let ack = machine_json(current, "/api/openchamber/node/projects/register", .Some(move registration)) ?? return problem(409, "The receiving computer did not confirm the clone")
+            if field_text(ack.get("project") ?? .Null, "path") != destination { return problem(409, "Unexpected project confirmation") }
+        }
+        if envelope.is_none() {
+            return project_delivery(id, destination, identity, cloned, receipt)
+        }
+        if !call_live(pages, meta) { return problem(401, "Unauthorized") }
+        if machine_action_guard(req, config) is .Some(answer) { return answer }
+        if !project_source_current(config, root) { return problem(403, "Project not authorized") }
+        if network {
+            let linked = verified_machine(config, id) ?? return problem(409, "Machine connection lost")
+            if linked.client_id != current.client_id || linked.server_id != current.server_id ||
+                clone_source_url(root.path) != .Some(url.clone()) || refusal(config, root.path, false).is_some() {
+                return problem(409, "Project transfer authorization changed")
+            }
+        }
+        let reply = machine_json(current, "/api/openchamber/node/projects/files/sealed-copy", envelope) ?? return problem(409, "Check the destination before retrying. The machine did not confirm delivery.")
+        receipt = std.json.decode<ProjectReceipt>(reply.encode()) ?? return problem(409, "Invalid delivery receipt")
+        let seen: Vec<str> = []
+        for group in [receipt.written.clone(), receipt.kept.clone()] {
+            for name in group {
+                if !names.contains(name) || seen.contains(name) { return problem(409, "Invalid delivery receipt") }
+                seen.push(name.clone())
+            }
+        }
+        if seen.len() != names.len() { return problem(409, "Incomplete delivery receipt") }
+    }
+    project_delivery(id, destination, identity, cloned, receipt)
+}
+
+priv fn project_delivery(id: str, destination: str, identity: str, cloned: bool, receipt: ProjectReceipt) -> http.Response {
+    let path = if destination.starts_with("/") { destination.clone() } else { "/$destination" }
+    let key = "/nodes/$id$path"
+    json(200, "{\"directory\":${std.json.encode(destination)},\"identity\":${std.json.encode(identity)},\"key\":${std.json.encode(key)},\"cloned\":${std.json.encode(cloned)},\"written\":${receipt.written.len()},\"kept\":${std.json.encode(receipt.kept)}}")
+}

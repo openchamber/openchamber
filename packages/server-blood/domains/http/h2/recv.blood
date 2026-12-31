@@ -1,0 +1,1065 @@
+/// Incremental HTTP/2 reception. The frame cursor is independent from the
+/// connection-wide header-block cursor: TCP can split either arbitrarily.
+namespace http
+
+@derive(Copy)
+priv enum H2ContinuePolicy { Defer, Auto }
+
+/// Consume through one buffered event or the end of `src`. Retain `at` while draining
+/// coalesced frames. Send `out` even on failure: a stream error has queued
+/// RST_STREAM and decoding may continue; stream zero is terminal.
+pub fn H2Conn.receive(mut c: H2Conn, src: [u8], mut at: u64, mut out: std.bytes.Bytes) -> Option<H2Event> fails { H2Error } {
+    if c.cfg.mode is .Streaming { fail h2_error(0, .Protocol) }
+    let event = h2_receive_inner(mut c, src, mut at, mut out)?
+    match move event {
+        .None => .None,
+        .Some(value) => h2_buffered_event(move value),
+    }
+}
+
+/// Consume through one incremental streaming event or the end of `src`. Same cursor and
+/// error rules as `receive`; `H2Config.mode` must be `.Streaming`. On a server, requests with
+/// `expect: 100-continue` do not trigger an automatic `100 Continue`; inspect
+/// [[H2Conn.expects_continue]] and call [[H2Conn.send_continue]] to accept the body or send a
+/// final response directly to refuse it.
+pub fn H2Conn.receive_stream(mut c: H2Conn, src: [u8], mut at: u64, mut out: std.bytes.Bytes) -> Option<H2StreamEvent> fails { H2Error } {
+    if c.cfg.mode is .Buffered { fail h2_error(0, .Protocol) }
+    let event = h2_receive_inner(mut c, src, mut at, mut out)?
+    match move event {
+        .None => .None,
+        .Some(value) => h2_stream_event(move value),
+    }
+}
+
+@cold
+priv fn h2_fail_recv(mut c: H2Conn, err: H2Error, mut out: std.bytes.Bytes) fails { H2Error } {
+    if err.stream == 0 {
+        if !(c.phase is .Magic | .Failed) { h2_goaway(mut c, err.code, mut out) }
+        h2_abort(mut c)
+    } else {
+        let had_open: bool = h2_find(c, err.stream) is .Some { .. }
+        if h2_find(c, err.stream) is .Some(slot) { h2_drop(mut c, slot) }
+        h2_charge_reset_or_abort(mut c, mut out)?
+        // Only an open stream we just dropped (or a stream the peer refused) is ours to
+        // remember: an idle or skipped ID from a PRIORITY or WINDOW_UPDATE error is not.
+        if had_open || err.code is .RefusedStream { h2_note_local_reset(mut c, err.stream) }
+        h2_control(mut out, .RstStream, err.stream, h2_number(err.code))
+    }
+    fail err
+}
+
+@derive(Copy)
+priv struct H2DataSliceRes {
+    /// 0 = None, 1 = DataSlice, 2 = Error
+    priv kind: u8 = 0u8,
+    priv end_stream: bool = false,
+    priv stream: u32 = 0u32,
+    priv err_code: H2Code = .NoError,
+    priv start: u64 = 0u64,
+    priv stop: u64 = 0u64,
+}
+
+@inline(always)
+priv fn h2_stream_debit_data(
+    mut s: H2Stream,
+    id: u32,
+    wire: u32,
+    n: u64,
+    end: bool,
+    payload_base: u64,
+    start: u64,
+    stop: u64,
+    mut out: std.bytes.Bytes,
+) -> H2DataSliceRes {
+    let inc: H2Receive = s.incoming
+    if inc is .Complete { return H2DataSliceRes { kind: 2u8, stream: id, err_code: .StreamClosed } }
+    if !(inc is .Body) { return H2DataSliceRes { kind: 2u8, stream: id, err_code: .Protocol } }
+    let actual: u64 = s.recv_body + n
+    let smeta: H2Meta = s.meta
+    if smeta.no_content {
+        if actual != 0u64 { return H2DataSliceRes { kind: 2u8, stream: id, err_code: .Protocol } }
+    } else if smeta.length is .Some(decl) {
+        if actual > decl || (end && actual != decl) { return H2DataSliceRes { kind: 2u8, stream: id, err_code: .Protocol } }
+    }
+    let swin: u32 = s.recv_window
+    if wire > swin { return H2DataSliceRes { kind: 2u8, stream: id, err_code: .FlowControl } }
+    let new_swin: u32 = swin - wire
+    let pad_u32: u32 = wire - n.to_u32()
+    if !end && pad_u32 > 0u32 {
+        new_swin += pad_u32
+        h2_control(mut out, .WindowUpdate, id, pad_u32)
+    }
+    s.recv_window = new_swin
+    if n > 0u64 { s.recv_held += n }
+    s.recv_body = actual
+    if end {
+        s.incoming = .Complete
+        return H2DataSliceRes { kind: 1u8, end_stream: true, stream: id, start: payload_base + start, stop: payload_base + stop }
+    }
+    if n == 0u64 { return H2DataSliceRes {} }
+    H2DataSliceRes { kind: 1u8, end_stream: false, stream: id, start: payload_base + start, stop: payload_base + stop }
+}
+
+@inline(always)
+priv fn h2_grpc_data_inner(mut c: H2Conn, flags: H2Flags, id: u32, p: [u8], payload_base: u64, mut out: std.bytes.Bytes, mut made_progress: bool) -> H2DataSliceRes {
+    let start: u64 = 0u64
+    let stop: u64 = p.len()
+    if flags.padded() {
+        if stop == 0u64 { return H2DataSliceRes { kind: 2u8, stream: 0u32, err_code: .FrameSize } }
+        let pad: u64 = p[0].to_u64()
+        if pad >= stop { return H2DataSliceRes { kind: 2u8, stream: 0u32, err_code: .Protocol } }
+        start = 1u64
+        stop = stop - pad
+    }
+    let wire: u32 = p.len().to_u32()
+    if wire > c.recv_window { return H2DataSliceRes { kind: 2u8, stream: 0u32, err_code: .FlowControl } }
+    let new_cwin: u32 = c.recv_window - wire
+    let conn_target: u32 = h2_connection_limit(c.cfg)
+    if conn_target > 0u32 && new_cwin <= (conn_target >> 1) {
+        h2_control(mut out, .WindowUpdate, 0u32, conn_target - new_cwin)
+        c.recv_window = conn_target
+    } else {
+        c.recv_window = new_cwin
+    }
+    if h2_idle(c, id) {
+        if h2_discard_after_goaway(c, id) { return H2DataSliceRes {} }
+        return H2DataSliceRes { kind: 2u8, stream: 0u32, err_code: .Protocol }
+    }
+    let .Some(i) = h2_find_mut(mut c, id) else {
+        if h2_recently_reset(c, id) { return H2DataSliceRes {} }
+        if h2_recently_closed(c, id) { return H2DataSliceRes { kind: 2u8, stream: 0u32, err_code: .StreamClosed } }
+        return H2DataSliceRes { kind: 2u8, stream: 0u32, err_code: .Protocol }
+    }
+    let end: bool = flags.end_stream()
+    let n: u64 = stop - start
+    let res: H2DataSliceRes = h2_stream_debit_data(mut c.streams[i], id, wire, n, end, payload_base, start, stop, mut out)
+    if res.kind == 1u8 {
+        h2_refund_refusal_reset(mut c, i)
+        if end { h2_retire(mut c, i) }
+        if n > 0u64 { made_progress = true }
+    }
+    res
+}
+
+/// Resets `c.idle_frames` on progress, or increments it and fails `EnhanceYourCalm` past
+/// `max_idle_frames` (callers outside `h2_fail_recv` use [[h2_fail_idle_limit]] instead).
+@inline
+priv fn h2_record_idle(mut c: H2Conn, made_progress: bool) fails { H2Error } {
+    if made_progress {
+        c.idle_frames = 0
+    } else {
+        c.idle_frames += 1
+        if c.idle_frames > c.cfg.max_idle_frames { fail h2_error(0, .EnhanceYourCalm) }
+    }
+    c.frames_received += 1
+}
+
+/// Validates and applies a `GOAWAY` payload, returning `(last_stream_id, error_code)`.
+/// Rejects an increasing `last_stream_id` with `Protocol` and never resets `idle_frames` (even
+/// when dropping client streams or lowering `last_stream_id`, since shutdown uses 1-2 frames).
+priv fn h2_apply_goaway(mut c: H2Conn, p: [u8]) -> (u32, u32) fails { H2Error } {
+    if p.len() < 8 { fail h2_error(0, .FrameSize) }
+    let last = h2_id(p, 0)
+    if c.peer_last is .Some(old) { if last > old { fail h2_error(0, .Protocol) } }
+    c.peer_last = .Some(last)
+    if c.role is .Client {
+        let i: u64 = 0
+        while i < c.streams.len() {
+            if c.streams[i].id > last { h2_drop(mut c, i) } else { i += 1 }
+        }
+    }
+    (last, h2_word(p, 4))
+}
+
+@cold
+priv fn h2_fail_idle_limit(mut c: H2Conn, mut out: std.bytes.Bytes) fails { H2Error } {
+    h2_goaway(mut c, .EnhanceYourCalm, mut out)
+    h2_abort(mut c)
+    fail h2_error(0u32, .EnhanceYourCalm)
+}
+
+/// Zero-copy fast path for a complete contiguous HTTP/2 `DATA` frame on a `.Streaming`
+/// connection in `.Open` phase with no buffered partial frame or `CONTINUATION` block. Returns
+/// `H2GrpcEvent.DataSlice` referencing `src[start..stop]` without allocating a `Vec<u8>`, or
+/// `H2GrpcEvent.None` (leaving `at` unchanged if the next frame is not a complete `DATA` frame
+/// so the caller falls through to [[H2Conn.receive_stream]] with full lossless header metadata).
+@inline
+pub fn H2Conn.try_receive_data_slice(mut c: H2Conn, src: [u8], mut at: u64, mut out: std.bytes.Bytes) -> H2GrpcEvent fails { H2Error } {
+    if !(c.cfg.mode is .Streaming) || !(c.phase is .Open) || !(c.block is .None) { return H2GrpcEvent.None }
+    if c.frame.len() != 0u64 || at > src.len() || src.len() - at < 9u64 { return H2GrpcEvent.None }
+    let hw: u32 = h2_word(src, at)
+    if (hw & 0xffu32) != 0u32 { return H2GrpcEvent.None }
+    let len: u64 = (hw >> 8).to_u64()
+    if len > H2_FRAME_CAP || 9u64 + len > src.len() - at { return H2GrpcEvent.None }
+    let id: u32 = h2_id(src, at + 5u64)
+    if id == 0u32 { return H2GrpcEvent.None }
+    let flags = H2Flags.from_u8(src[at + 4u64])
+    let payload_base: u64 = at + 9u64
+    let p = src[payload_base .. payload_base + len]
+    at = payload_base + len
+    let made_progress: bool = false
+    let res: H2DataSliceRes = h2_grpc_data_inner(mut c, flags, id, p, payload_base, mut out, mut made_progress)
+    if res.kind == 1u8 {
+        c.frames_received += 1u64
+        c.idle_frames = 0u64
+        return H2GrpcEvent.DataSlice { stream: res.stream, start: res.start, stop: res.stop, end_stream: res.end_stream }
+    }
+    if res.kind == 2u8 {
+        h2_fail_recv(mut c, h2_error(res.stream, res.err_code), mut out)?
+        return H2GrpcEvent.None
+    }
+    if made_progress {
+        c.idle_frames = 0u64
+    } else {
+        c.idle_frames += 1u64
+        if c.idle_frames > c.cfg.max_idle_frames {
+            h2_fail_idle_limit(mut c, mut out)?
+        }
+    }
+    c.frames_received += 1u64
+    H2GrpcEvent.None
+}
+
+priv fn h2_buffered_event(move event: H2RecvEvent) -> Option<H2Event> {
+    match move event {
+        .Message { stream, message } => .Some(H2Event.Message { stream, message: move message }),
+        .Informational { stream, headers } => .Some(H2Event.Informational { stream, headers: move headers }),
+        .Reset { stream, code } => .Some(H2Event.Reset { stream, code }),
+        .GoAway { last, code } => .Some(H2Event.GoAway { last, code }),
+        .Headers { .. } | .Data { .. } | .Trailers { .. } => .None,
+    }
+}
+
+priv fn h2_stream_event(move event: H2RecvEvent) -> Option<H2StreamEvent> {
+    match move event {
+        .Headers { stream, headers, end_stream } => .Some(H2StreamEvent.Headers { stream, headers: move headers, end_stream }),
+        .Data { stream, bytes, end_stream } => .Some(H2StreamEvent.Data { stream, bytes: move bytes, end_stream }),
+        .Trailers { stream, trailers } => .Some(H2StreamEvent.Trailers { stream, trailers: move trailers }),
+        .Informational { stream, headers } => .Some(H2StreamEvent.Informational { stream, headers: move headers }),
+        .Reset { stream, code } => .Some(H2StreamEvent.Reset { stream, code }),
+        .GoAway { last, code } => .Some(H2StreamEvent.GoAway { last, code }),
+        .Message { .. } => .None,
+    }
+}
+
+priv fn h2_receive_inner(mut c: H2Conn, src: [u8], mut at: u64, mut out: std.bytes.Bytes) -> Option<H2RecvEvent> fails { H2Error } {
+    if c.phase is .Failed | .Finished || at > src.len() { fail h2_error(0, .Protocol) }
+    try {
+        h2_next(mut c, src, mut at, mut out)?
+    } catch {
+        err => {
+            h2_fail_recv(mut c, err, mut out)?
+            .None
+        },
+    }
+}
+
+priv fn h2_fast_from_recv(move ev: H2RecvEvent) -> H2GrpcEvent {
+    match move ev {
+        .Headers { stream, headers, end_stream } => {
+            let (head, _meta) = h2_grpc_head_from_fields(stream, end_stream, move headers)
+            H2GrpcEvent.GrpcHeaders { head: move head }
+        },
+        .Data { stream, bytes, end_stream } => H2GrpcEvent.DataBytes { stream, bytes: move bytes, end_stream },
+        .Trailers { stream, trailers } => H2GrpcEvent.Trailers { stream, fields: move trailers },
+        .Reset { stream, code } => H2GrpcEvent.Reset { stream, code },
+        .Informational { .. } | .GoAway { .. } | .Message { .. } => H2GrpcEvent.None,
+    }
+}
+
+priv fn h2_fast_from_recv_option(move ev: Option<H2RecvEvent>) -> H2GrpcEvent {
+    match move ev {
+        .None => H2GrpcEvent.None,
+        .Some(value) => h2_fast_from_recv(move value),
+    }
+}
+
+/// Validate a complete H2Field list into an H2GrpcHead (used only for padded, prioritized,
+/// continuation or otherwise fragmented header blocks where h2_meta already ran).
+priv fn h2_grpc_head_from_fields(stream: u32, end_stream: bool, move fields: Vec<H2Field>) -> (H2GrpcHead, H2Meta) {
+    let scan = h2_grpc_scan_new(stream, end_stream)
+    let scratch: std.bytes.Bytes = std.bytes.Bytes.new()
+    let hp: Hpack = Hpack {}
+    for f in move fields {
+        let meta = hpack_classify(f.name.view_of(), f.value.view_of())
+        h2_grpc_scan_field(mut scan, f.name.view_of(), f.value.view_of(), meta, 0, 0, hp, mut scratch)
+    }
+    h2_grpc_scan_finish(move scan)
+}
+
+/// Reset a stream for a header-level RFC error (HTTP/2 protocol handlers drop it and send
+/// RST_STREAM with the matching code while keeping the reset budget honest).
+@cold
+priv fn h2_grpc_stream_reset(mut c: H2Conn, id: u32, code: H2Code, mut out: std.bytes.Bytes) fails { H2Error } {
+    let had_open: bool = h2_find(c, id) is .Some { .. }
+    if h2_find(c, id) is .Some(slot) { h2_drop(mut c, slot) }
+    h2_note_reset(mut c)?
+    if had_open || code is .RefusedStream { h2_note_local_reset(mut c, id) }
+    h2_control(mut out, .RstStream, id, h2_number(code))
+}
+
+@inline(always)
+priv fn h2_grpc_cache_match(c: H2Conn, slot: u64, src: [u8], off: u64, n: u64, gn: u64, cnt: u64, cap: u64) -> bool {
+    let hc = c.grpc_hdr_cache[slot]
+    hc.valid
+        && hc.block_len.to_u64() == n
+        && hc.gen_next == gn
+        && hc.count == cnt
+        && hc.capacity == cap
+        && c.cfg.max_header_fields == hc.max_fields
+        && c.cfg.max_header_list == hc.max_list
+        && h2_eq_bytes(src, off, c.grpc_hdr_bytes, slot << 6, n)
+}
+
+@inline(always)
+priv fn h2_grpc_cache_lookup_rest(c: H2Conn, src: [u8], off: u64, n: u64, gn: u64, cnt: u64, cap: u64, last: u64) -> u8 {
+    let i1: u64 = (last + 1u64) & 3u64
+    if h2_grpc_cache_match(c, i1, src, off, n, gn, cnt, cap) { return i1.to_u8() }
+    let i2: u64 = (last + 2u64) & 3u64
+    if h2_grpc_cache_match(c, i2, src, off, n, gn, cnt, cap) { return i2.to_u8() }
+    let i3: u64 = (last + 3u64) & 3u64
+    if h2_grpc_cache_match(c, i3, src, off, n, gn, cnt, cap) { return i3.to_u8() }
+    4u8
+}
+
+@inline(always)
+priv fn h2_grpc_cache_lookup(c: H2Conn, src: [u8], off: u64, n: u64, gn: u64, cnt: u64, cap: u64) -> u8 {
+    let last: u64 = (c.grpc_hdr_last & 3u8).to_u64()
+    if h2_grpc_cache_match(c, last, src, off, n, gn, cnt, cap) { return last.to_u8() }
+    h2_grpc_cache_lookup_rest(c, src, off, n, gn, cnt, cap, last)
+}
+
+priv fn h2_grpc_headers_finish(mut c: H2Conn, id: u32, end: bool, move head: H2GrpcHead, meta: H2Meta, mut out: std.bytes.Bytes, mut made_progress: bool, mut out_ev: H2GrpcEvent, mut rejected: bool) -> bool fails { H2Error } {
+    let slot = if c.role is .Server && (id & 1) == 1 && id > c.last_request {
+        if c.sent_goaway { return false }
+        c.last_request = id
+        if c.active() >= c.cfg.max_streams.to_u64() { fail h2_error(id, .RefusedStream) }
+        let window = c.peer_window
+        h2_stream_push(mut c, H2Stream { id, send_window: window, recv_window: h2_stream_limit(c.cfg) })
+    } else {
+        if h2_recently_reset(c, id) { return false }
+        if c.role is .Client && id & 1 == 0 { fail h2_error(0, .Protocol) }
+        if h2_find(c, id) is .Some(i) {
+            i
+        } else if h2_idle(c, id) {
+            if c.role is .Client || id & 1 == 0 { fail h2_error(0, .Protocol) }
+            if c.sent_goaway { return false }
+            c.last_request = id
+            if c.active() >= c.cfg.max_streams.to_u64() { fail h2_error(id, .RefusedStream) }
+            let window = c.peer_window
+            h2_stream_push(mut c, H2Stream { id, send_window: window, recv_window: h2_stream_limit(c.cfg) })
+        } else if h2_recently_closed(c, id) {
+            fail h2_error(0, .StreamClosed)
+        } else {
+            fail h2_error(0, .Protocol)
+        }
+    }
+    if head.status_err_kind == H2_GRPC_ERR_H2_ENHANCE_CALM {
+        h2_grpc_stream_reset(mut c, id, .EnhanceYourCalm, mut out)?
+        rejected = true
+        out_ev = H2GrpcEvent.GrpcHeaders { head: move head }
+        return true
+    }
+    if c.streams[slot].incoming is .Complete { fail h2_error(id, .StreamClosed) }
+    if head.status_err_kind == H2_GRPC_ERR_H2_PROTOCOL {
+        h2_grpc_stream_reset(mut c, id, .Protocol, mut out)?
+        rejected = true
+        out_ev = H2GrpcEvent.GrpcHeaders { head: move head }
+        return true
+    }
+    if meta.connect || meta.expect is .Unsupported {
+        let status: u16 = if meta.connect { 501 } else { 417 }
+        h2_decline(mut c, slot, status, end, mut out)?
+        return false
+    }
+    c.streams[slot].meta = meta
+    c.streams[slot].incoming = if end { .Complete } else { .Body }
+    h2_maybe_auto_continue(mut c, slot, .Auto, mut out)
+    if end {
+        h2_check_length(id, meta, 0, true)?
+    } else {
+        c.last_stream_id = id
+        c.last_stream_slot = slot.to_u32()
+    }
+    made_progress = true
+    if end { h2_retire(mut c, slot) }
+    out_ev = H2GrpcEvent.GrpcHeaders { head: move head }
+    true
+}
+
+priv fn h2_grpc_frame(mut c: H2Conn, frame_kind: Option<H2FrameKind>, flags: H2Flags, id: u32, p: [u8], payload_base: u64, mut out: std.bytes.Bytes, mut made_progress: bool, mut out_ev: H2GrpcEvent, mut rejected: bool) -> bool fails { H2Error } {
+    let is_open_stream: bool = !(c.phase is .Settings) && c.block is .None && id != 0u32
+    if is_open_stream && frame_kind is .Some(.Headers) {
+        let is_idle_req: bool = c.role is .Server && (id & 1) == 1 && id > c.last_request
+        let trailing: bool = if is_idle_req {
+            false
+        } else {
+            let existing = h2_find(c, id)
+            if existing is .Some(slot) { c.streams[slot].incoming is .Body } else { false }
+        }
+        if c.role is .Server && flags.end_headers() && !flags.padded() && !flags.priority() && !trailing {
+            if p.len() > c.cfg.max_header_list { fail h2_error(0, .EnhanceYourCalm) }
+            let end = flags.end_stream()
+            let (gn0, cnt0, cap0) = hpack_state_sig(c.decoder)
+            if p.len() > 0u64 && p.len() <= 64u64 {
+                let hit: u8 = h2_grpc_cache_lookup(c, p, 0u64, p.len(), gn0, cnt0, cap0)
+                if hit < 4u8 {
+                    hpack_begin_block(mut c.decoder, p.len())
+                    let hc = c.grpc_hdr_cache[hit.to_u64()]
+                    c.grpc_hdr_last = hit
+                    let head = H2GrpcHead {
+                        stream: id, end_stream: end, path: "",
+                        path_gen: hc.path_gen, path_slot: hc.path_slot, path_valid: true,
+                        method_ok: true, scheme_ok: true, authority_ok: true,
+                        content_type_kind: hc.content_type_kind,
+                        grpc_encoding_kind: hc.grpc_encoding_kind,
+                        accepts_gzip: hc.accepts_gzip,
+                        has_timeout: hc.has_timeout, timeout_ns: hc.timeout_ns,
+                        has_custom_meta: false, custom_fields: [],
+                        user_agent_only: hc.user_agent_only,
+                        status_err_kind: H2_GRPC_ERR_OK,
+                    }
+                    return h2_grpc_headers_finish(mut c, id, end, move head, H2Meta {}, mut out, mut made_progress, mut out_ev, mut rejected)?
+                }
+            }
+            let decoded: (H2GrpcHead, H2Meta) = try {
+                // Ignored streams still need compression synchronization, but no fields.
+                let ignored = h2_discard_after_goaway(c, id) || (!is_idle_req && h2_recently_reset(c, id))
+                let max_fields = if ignored { 0 } else { c.cfg.max_header_fields }
+                hpack_grpc_decode(mut c.decoder, p, max_fields, c.cfg.max_header_list, id, end, mut c.grpc_scratch)?
+            } catch {
+                err => match err {
+                    .WorkLimit => fail h2_error(0, .EnhanceYourCalm),
+                    .Compression | .ListTooLarge => fail h2_error(0, .Compression),
+                },
+            }
+            let (head, meta) = decoded
+            if p.len() > 0 && p.len() <= 64 && (p[0] & 0xe0u8) != 0x20u8 {
+                let (gn1, cnt1, cap1) = hpack_state_sig(c.decoder)
+                if gn1 == gn0 && cnt1 == cnt0 && cap1 == cap0
+                    && head.status_err_kind == H2_GRPC_ERR_OK
+                    && !head.has_custom_meta && head.path_gen != 0 && head.path.len() == 0
+                    && head.method_ok && head.scheme_ok && head.authority_ok && head.path_valid
+                    && (head.content_type_kind == 1 || head.content_type_kind == 2)
+                    && meta.status == 0 && !meta.no_content && !meta.head_only
+                    && !meta.connect && meta.length is .None && meta.expect is .None {
+                    let cslot: u64 = (c.grpc_hdr_next & 3u8).to_u64()
+                    let base: u64 = cslot << 6
+                    for bi in 0..p.len() { c.grpc_hdr_bytes[base + bi] = p[bi] }
+                    c.grpc_hdr_cache[cslot] = H2GrpcHeadCache {
+                        valid: true, block_len: p.len().to_u8(), gen_next: gn1, count: cnt1, capacity: cap1,
+                        max_fields: c.cfg.max_header_fields, max_list: c.cfg.max_header_list,
+                        path_gen: head.path_gen, path_slot: head.path_slot,
+                        content_type_kind: head.content_type_kind,
+                        grpc_encoding_kind: head.grpc_encoding_kind,
+                        accepts_gzip: head.accepts_gzip,
+                        has_timeout: head.has_timeout, timeout_ns: head.timeout_ns,
+                        user_agent_only: head.user_agent_only,
+                        unary_ok: head.grpc_encoding_kind == 0,
+                    }
+                    c.grpc_hdr_last = cslot.to_u8()
+                    c.grpc_hdr_next = (cslot.to_u8() + 1u8) & 3u8
+                }
+            }
+            return h2_grpc_headers_finish(mut c, id, end, move head, meta, mut out, mut made_progress, mut out_ev, mut rejected)?
+        }
+    } else if is_open_stream && frame_kind is .Some(.Data) {
+        let res: H2DataSliceRes = h2_grpc_data_inner(mut c, flags, id, p, payload_base, mut out, mut made_progress)
+        if res.kind == 1u8 {
+            out_ev = H2GrpcEvent.DataSlice { stream: res.stream, start: res.start, stop: res.stop, end_stream: res.end_stream }
+            return true
+        }
+        if res.kind == 2u8 { fail h2_error(res.stream, res.err_code) }
+        return false
+    }
+    let ev = h2_frame(mut c, frame_kind, flags, id, p, .Auto, mut out, mut made_progress)?
+    out_ev = h2_fast_from_recv_option(move ev)
+    !(out_ev is .None)
+}
+
+priv fn h2_grpc_next(mut c: H2Conn, src: [u8], mut at: u64, mut out: std.bytes.Bytes, mut out_ev: H2GrpcEvent) fails { H2Error } {
+    if c.phase is .Magic(seen) {
+        let pos = seen
+        while at < src.len() && pos < H2_PREFACE.len() {
+            if src[at] != H2_PREFACE.byte(pos) { fail h2_error(0, .Protocol) }
+            at += 1
+            pos += 1
+        }
+        if pos < H2_PREFACE.len() { c.phase = .Magic(pos); return }
+        c.phase = .Settings
+    }
+    while at < src.len() {
+        if c.frame.len() == 0 && src.len() - at >= 9 {
+            let len = (h2_word(src, at) >> 8).to_u64()
+            if len > H2_FRAME_CAP { fail h2_error(0, .FrameSize) }
+            let total = 9 + len
+            if total <= src.len() - at {
+                let frame_at = at
+                let frame_kind = H2FrameKind.from_u8(src[at + 3])
+                let flags = H2Flags.from_u8(src[at + 4])
+                let id = h2_id(src, at + 5)
+                let payload = src[at + 9 .. at + total]
+                at += total
+                let made_progress: bool = false
+                if frame_kind is .Some(.Data) && c.phase is .Open && c.block is .None && id != 0u32 {
+                    let res: H2DataSliceRes = h2_grpc_data_inner(mut c, flags, id, payload, frame_at + 9, mut out, mut made_progress)
+                    if res.kind == 1u8 {
+                        c.frames_received += 1
+                        c.idle_frames = 0
+                        out_ev = H2GrpcEvent.DataSlice { stream: res.stream, start: res.start, stop: res.stop, end_stream: res.end_stream }
+                        return
+                    }
+                    if res.kind == 2u8 { fail h2_error(res.stream, res.err_code) }
+                } else {
+                    let rejected: bool = false
+                    if h2_grpc_frame(mut c, frame_kind, flags, id, payload, frame_at + 9, mut out, mut made_progress, mut out_ev, mut rejected)? {
+                        if !rejected {
+                            c.frames_received += 1
+                            c.idle_frames = 0
+                        }
+                        return
+                    }
+                }
+                h2_record_idle(mut c, made_progress)?
+                continue
+            }
+        }
+        if !h2_pull(mut c.frame, 9, src, mut at) { break }
+        let len = (h2_word(c.frame.view_of(), 0) >> 8).to_u64()
+        if len > H2_FRAME_CAP { fail h2_error(0, .FrameSize) }
+        if !h2_pull(mut c.frame, 9 + len, src, mut at) { break }
+        let frame = move c.frame
+        c.frame = std.bytes.Bytes.new()
+        let fv = frame.view_of()
+        let frame_kind = H2FrameKind.from_u8(fv[3])
+        let flags = H2Flags.from_u8(fv[4])
+        let fid: u32 = h2_id(fv, 5)
+        let fpay = fv[9 .. 9 + len]
+        let made_progress: bool = false
+        if frame_kind is .Some(.Data) {
+            let ev_recv = try { h2_frame(mut c, frame_kind, flags, fid, fpay, .Auto, mut out, mut made_progress)? } catch {
+                err => {
+                    frame.zeroize()
+                    fail err
+                },
+            }
+            frame.truncate_zeroize(0)
+            c.frame = move frame
+            if ev_recv is .Some { .. } {
+                out_ev = h2_fast_from_recv_option(move ev_recv)
+                let emitted: bool = !(out_ev is .None)
+                h2_record_idle(mut c, emitted || made_progress)?
+                if emitted { return }
+                continue
+            }
+        } else {
+            let rejected: bool = false
+            let emitted: bool = try { h2_grpc_frame(mut c, frame_kind, flags, fid, fpay, 9, mut out, mut made_progress, mut out_ev, mut rejected)? } catch {
+                err => {
+                    frame.zeroize()
+                    fail err
+                },
+            }
+            frame.truncate_zeroize(0)
+            c.frame = move frame
+            if emitted {
+                if !rejected {
+                    c.frames_received += 1
+                    c.idle_frames = 0
+                }
+                return
+            }
+        }
+        h2_record_idle(mut c, made_progress)?
+    }
+}
+
+/// Fused unary fast path: when `src[at..]` starts with an idle server HEADERS frame matching
+/// the cached read-only gRPC request header block immediately followed by a complete, unpadded,
+/// uncompressed single-message DATA frame (either with END_STREAM or followed directly by an
+/// empty DATA(END_STREAM) on the same stream), advances `at`, accounts connection flow control,
+/// appends the primed 12-byte OK HEADERS plus 14 placeholder DATA/envelope bytes to `out`, and
+/// returns `H2GrpcUnary { ok: true, .. }` without inserting into `c.streams`.
+/// Returns `H2GrpcUnary { ok: false, .. }` without mutating `c`, `at`, or `out` on any miss.
+pub fn H2Conn.try_grpc_unary(
+    mut c: H2Conn,
+    src: [u8],
+    mut at: u64,
+    max_recv: u64,
+    mut out: std.bytes.Bytes,
+) -> H2GrpcUnary {
+    if !c.grpc_hpack_primed || c.peer_table_pending_reset
+        || c.peer_table < HPACK_LIMIT || !h2_grpc_ok_headers_fit(c)
+        || c.pending_unary is .Some { .. }
+        || c.sent_goaway || c.frame.len() != 0u64 || c.queued_send_total != 0u64
+        || !(c.phase is .Open) || !(c.role is .Server) || !(c.cfg.mode is .Streaming)
+        || !(c.block is .None) || c.send_window < 6 || c.peer_window < 6
+        || c.active() >= c.cfg.max_streams.to_u64() {
+        return H2GrpcUnary {}
+    }
+    let slen: u64 = src.len()
+    if at > slen || slen - at < 19u64 { return H2GrpcUnary {} }
+    let hw: u32 = h2_word(src, at)
+    if (hw & 0xffu32) != 1u32 || src[at + 4u64] != 0x04u8 { return H2GrpcUnary {} }
+    let hlen: u64 = (hw >> 8).to_u64()
+    if hlen == 0u64 || hlen > 64u64 || slen - at < 18u64 + hlen { return H2GrpcUnary {} }
+    let id: u32 = h2_id(src, at + 5u64)
+    if (id & 1u32) == 0u32 || id <= c.last_request { return H2GrpcUnary {} }
+    let (gn, cnt, cap) = hpack_state_sig(c.decoder)
+    let cslot: u8 = h2_grpc_cache_lookup(c, src, at + 9u64, hlen, gn, cnt, cap)
+    if cslot >= 4u8 { return H2GrpcUnary {} }
+    let hc = c.grpc_hdr_cache[cslot.to_u64()]
+    if !hc.unary_ok || (hc.has_timeout && hc.timeout_ns == 0u64) { return H2GrpcUnary {} }
+    let d_at: u64 = at + 9u64 + hlen
+    let dw: u32 = h2_word(src, d_at)
+    if (dw & 0xffu32) != 0u32 { return H2GrpcUnary {} }
+    let dlen: u64 = (dw >> 8).to_u64()
+    if dlen < 5u64 || dlen > H2_FRAME_CAP { return H2GrpcUnary {} }
+    let d_flags: u8 = src[d_at + 4u64]
+    let next_at: u64 = if d_flags == 0x01u8 {
+        if slen - d_at < 9u64 + dlen { return H2GrpcUnary {} }
+        d_at + 9u64 + dlen
+    } else if d_flags == 0x00u8 {
+        if slen - d_at < 18u64 + dlen { return H2GrpcUnary {} }
+        let e_at: u64 = d_at + 9u64 + dlen
+        if h2_word(src, e_at) != 0u32 || src[e_at + 4u64] != 0x01u8 || h2_id(src, e_at + 5u64) != id {
+            return H2GrpcUnary {}
+        }
+        e_at + 9u64
+    } else {
+        return H2GrpcUnary {}
+    }
+    if h2_id(src, d_at + 5u64) != id { return H2GrpcUnary {} }
+    if src[d_at + 9u64] != 0u8 { return H2GrpcUnary {} }
+    let msg_len: u64 = std.bytes.load_u32_be(src, d_at + 10u64).to_u64()
+    if msg_len != dlen - 5u64 || msg_len > max_recv { return H2GrpcUnary {} }
+    let dlen_u32: u32 = dlen.to_u32()
+    if dlen_u32 > c.recv_window || dlen_u32 > h2_stream_limit(c.cfg) { return H2GrpcUnary {} }
+
+    // Commit request & emit batched connection WINDOW_UPDATE if crossing 50%.
+    hpack_begin_block(mut c.decoder, hlen)
+    c.grpc_hdr_last = cslot
+    c.last_request = id
+    c.frames_received += if d_flags == 0x01u8 { 2u64 } else { 3u64 }
+    c.idle_frames = 0u64
+    c.recv_window -= dlen_u32
+    let conn_lim: u32 = h2_connection_limit(c.cfg)
+    if conn_lim > 0u32 && c.recv_window <= (conn_lim >> 1) {
+        h2_control(mut out, .WindowUpdate, 0u32, conn_lim - c.recv_window)
+        c.recv_window = conn_lim
+    }
+    at = next_at
+
+    // Emit 12-byte primed OK HEADERS + 14-byte DATA/envelope placeholder in one push_bytes.
+    let frame_pos: u64 = out.len() + 12u64
+    h2_push_grpc_ok_prefix_primed(mut out, id)
+    h2_hpack_touch(mut c)
+    c.pending_unary = .Some(H2PendingUnary { stream: id, frame_pos })
+    H2GrpcUnary {
+        ok: true, stream: id, path_gen: hc.path_gen, path_slot: hc.path_slot,
+        has_timeout: hc.has_timeout, timeout_ns: hc.timeout_ns,
+        start: d_at + 14u64, stop: d_at + 9u64 + dlen, frame_pos,
+    }
+}
+
+/// Consume through one zero-allocation gRPC server event or the end of `src`. DATA frames
+/// contiguous in `src` return offsets into `src`; complete unpadded HEADERS decode straight
+/// into H2GrpcHead without materializing Vec<H2Field>. Fragmented or padded frames fall back
+/// to the general HTTP/2 path with full validation and the same automatic `100 Continue` behavior.
+pub fn H2Conn.receive_grpc(mut c: H2Conn, src: [u8], mut at: u64, mut out: std.bytes.Bytes) -> H2GrpcEvent fails { H2Error } {
+    if c.cfg.mode is .Buffered { fail h2_error(0, .Protocol) }
+    if c.phase is .Failed | .Finished || at > src.len() { fail h2_error(0, .Protocol) }
+    let ev: H2GrpcEvent = H2GrpcEvent.None
+    try {
+        h2_grpc_next(mut c, src, mut at, mut out, mut ev)?
+    } catch {
+        err => {
+            h2_fail_recv(mut c, err, mut out)?
+            return H2GrpcEvent.None
+        },
+    }
+    move ev
+}
+
+@inline(always)
+priv fn h2_pull(mut frame: std.bytes.Bytes, need: u64, src: [u8], mut at: u64) -> bool {
+    let cur: u64 = frame.len()
+    if cur >= need { return true }
+    let want: u64 = need - cur
+    let avail: u64 = src.len() - at
+    let n: u64 = if want < avail { want } else { avail }
+    frame.push_bytes(src[at..at + n])
+    at += n
+    cur + n == need
+}
+
+priv fn h2_next(mut c: H2Conn, src: [u8], mut at: u64, mut out: std.bytes.Bytes) -> Option<H2RecvEvent> fails { H2Error } {
+    if c.phase is .Magic(seen) {
+        let pos = seen
+        while at < src.len() && pos < H2_PREFACE.len() {
+            if src[at] != H2_PREFACE.byte(pos) { fail h2_error(0, .Protocol) }
+            at += 1
+            pos += 1
+        }
+        if pos < H2_PREFACE.len() { c.phase = .Magic(pos); return .None }
+        c.phase = .Settings
+    }
+    let continue_policy: H2ContinuePolicy = if c.cfg.mode is .Buffered { .Auto } else { .Defer }
+    while at < src.len() {
+        // Complete frame already in the caller's buffer and no partial frame retained:
+        // dispatch directly from the input slice without copying into scratch.
+        if c.frame.len() == 0 && src.len() - at >= 9 {
+            let len = (h2_word(src, at) >> 8).to_u64()
+            if len > H2_FRAME_CAP { fail h2_error(0, .FrameSize) }
+            let total = 9 + len
+            if total <= src.len() - at {
+                let frame_kind = H2FrameKind.from_u8(src[at + 3])
+                let flags = H2Flags.from_u8(src[at + 4])
+                let id = h2_id(src, at + 5)
+                let payload = src[at + 9 .. at + total]
+                at += total
+                let made_progress: bool = false
+                let event = h2_frame(mut c, frame_kind, flags, id, payload, continue_policy,
+                    mut out, mut made_progress)?
+                let ev_ok: bool = event is .Some { .. } && !(event is .Some(H2RecvEvent.GoAway { .. }))
+                h2_record_idle(mut c, ev_ok || made_progress)?
+                if event is .Some { .. } { return event }
+                continue
+            }
+        }
+        if !h2_pull(mut c.frame, 9, src, mut at) { break }
+        let len = (h2_word(c.frame.view_of(), 0) >> 8).to_u64()
+        if len > H2_FRAME_CAP { fail h2_error(0, .FrameSize) }
+        if !h2_pull(mut c.frame, 9 + len, src, mut at) { break }
+        let frame = move c.frame
+        c.frame = std.bytes.Bytes.new()
+        let frame_kind = H2FrameKind.from_u8(frame.byte(3))
+        let flags = H2Flags.from_u8(frame.byte(4))
+        let made_progress: bool = false
+        let event = try { h2_frame(mut c, frame_kind, flags, h2_id(frame.view_of(), 5),
+            frame.view_range(9, 9 + len), continue_policy, mut out, mut made_progress)? } catch {
+            err => {
+                frame.zeroize()
+                fail err
+            },
+        }
+        frame.truncate_zeroize(0)
+        c.frame = move frame
+        // Only live-stream progress resets the budget; discarded frames, GOAWAY, and idle control
+        // frames keep spending it, however plausible their type looks.
+        let ev_ok: bool = event is .Some { .. } && !(event is .Some(H2RecvEvent.GoAway { .. }))
+        h2_record_idle(mut c, ev_ok || made_progress)?
+        if event is .Some { .. } { return event }
+    }
+    .None
+}
+
+priv fn h2_frame(mut c: H2Conn, frame_kind: Option<H2FrameKind>, flags: H2Flags, id: u32, p: [u8], continue_policy: H2ContinuePolicy, mut out: std.bytes.Bytes, mut made_progress: bool) -> Option<H2RecvEvent> fails { H2Error } {
+    // Extensions may not replace initial SETTINGS or interrupt a field block.
+    if c.phase is .Settings {
+        if !(frame_kind is .Some(.Settings)) || flags.ack() { fail h2_error(0, .Protocol) }
+        c.phase = .Open
+    }
+    if c.block is .Some(block) {
+        if !(frame_kind is .Some(.Continuation)) || block.id != id { fail h2_error(0, .Protocol) }
+        return h2_fragment(mut c, block, flags, p, continue_policy, mut out, mut made_progress)?
+    }
+    let .Some(kind) = frame_kind else { return .None }
+    match kind {
+        .Settings | .Ping | .GoAway => if id != 0 { fail h2_error(0, .Protocol) },
+        .Data | .Headers | .Priority | .RstStream | .PushPromise => if id == 0 { fail h2_error(0, .Protocol) },
+        .WindowUpdate | .Continuation => (),
+    }
+    match kind {
+        .Headers | .PushPromise => return h2_headers(mut c, kind, flags, id, p, continue_policy, mut out, mut made_progress)?,
+        .Data => return h2_data(mut c, flags, id, p, mut out, mut made_progress)?,
+        .Settings => h2_settings(mut c, flags, p, mut out, mut made_progress)?,
+        .WindowUpdate => h2_update(mut c, id, p, mut out, mut made_progress)?,
+        .Priority => {
+            // RFC 9113 §5.3.2: priority signals no longer affect scheduling.
+            if p.len() != 5 { fail h2_error(id, .FrameSize) }
+        },
+        .RstStream => {
+            if p.len() != 4 { fail h2_error(0, .FrameSize) }
+            if h2_idle(c, id) {
+                if h2_discard_after_goaway(c, id) { return .None }
+                fail h2_error(0, .Protocol)
+            }
+            // A reset already in flight behind our own RST_STREAM is legal (RFC 9113 §5.1).
+            if h2_recently_reset(c, id) { return .None }
+            if h2_find(c, id) is .Some(slot) { h2_refund_refusal_reset(mut c, slot) }
+            h2_note_reset(mut c)?
+            if h2_find(c, id) is .Some(slot) {
+                h2_drop(mut c, slot)
+                return .Some(H2RecvEvent.Reset { stream: id, code: h2_word(p, 0) })
+            }
+        },
+        .Ping => {
+            if p.len() != 8 { fail h2_error(0, .FrameSize) }
+            if !flags.ack() {
+                h2_prefix(mut out, .Ping, H2_ACK, 0, 8)
+                out.push_bytes(p)
+            }
+        },
+        .GoAway => {
+            let (last, code) = h2_apply_goaway(mut c, p)?
+            return .Some(H2RecvEvent.GoAway { last, code })
+        },
+        .Continuation => fail h2_error(0, .Protocol),
+    }
+    .None
+}
+
+@inline(always)
+priv fn h2_payload(flags: H2Flags, p: [u8]) -> (u64, u64) fails { H2Error } {
+    if !flags.padded() { return (0, p.len()) }
+    if p.len() == 0 { fail h2_error(0, .FrameSize) }
+    let pad = p[0].to_u64()
+    if pad >= p.len() { fail h2_error(0, .Protocol) }
+    (1, p.len() - pad)
+}
+
+priv fn h2_headers(mut c: H2Conn, kind: H2FrameKind, flags: H2Flags, id: u32, p: [u8], continue_policy: H2ContinuePolicy, mut out: std.bytes.Bytes, mut made_progress: bool) -> Option<H2RecvEvent> fails { H2Error } {
+    let (start, end) = h2_payload(flags, p)?
+    let block = H2Block { id, end: flags.end_stream() }
+    let from = start
+    if kind is .PushPromise {
+        if c.role is .Server || c.settings_ack || id & 1 == 0 || h2_idle(c, id) { fail h2_error(0, .Protocol) }
+        if end - from < 4 { fail h2_error(0, .FrameSize) }
+        let promised = h2_id(p, from)
+        if promised & 1 != 0 || promised <= c.last_promise { fail h2_error(0, .Protocol) }
+        c.last_promise = promised
+        block.promise = .Some(promised)
+        from += 4
+    } else if flags.priority() {
+        if end - from < 5 { fail h2_error(0, .FrameSize) }
+        from += 5
+    }
+    h2_fragment(mut c, block, flags, p[from..end], continue_policy, mut out, mut made_progress)?
+}
+
+priv fn h2_fragment(mut c: H2Conn, block: H2Block, flags: H2Flags, fragment: [u8], continue_policy: H2ContinuePolicy, mut out: std.bytes.Bytes, mut made_progress: bool) -> Option<H2RecvEvent> fails { H2Error } {
+    if fragment.len() > c.cfg.max_header_list
+        || c.compressed.len() > c.cfg.max_header_list - fragment.len()
+        || block.continuations > c.cfg.max_continuations {
+        fail h2_error(0, .EnhanceYourCalm)
+    }
+    if !flags.end_headers() {
+        c.compressed.push_bytes(fragment)
+        let next = block
+        next.continuations += 1
+        c.block = .Some(next)
+        return .None
+    }
+    c.block = .None
+    // Synchronize HPACK even for ignored streams and promises, without materializing fields
+    // that will be discarded. Otherwise a later stream could use an unknown dynamic index.
+    // A complete single-frame field block decodes directly from the input slice;
+    // only multi-frame HEADERS+CONTINUATION blocks need the compressed scratch buffer.
+    let locally_reset = h2_recently_reset(c, block.id)
+    let ignored = locally_reset || block.promise is .Some || h2_discard_after_goaway(c, block.id)
+    let max_fields = if ignored { 0 } else { c.cfg.max_header_fields }
+    let decoded = if c.compressed.len() == 0 {
+        try hpack_decode_limits(mut c.decoder, fragment, max_fields, c.cfg.max_header_list, .Deferred)
+    } else {
+        c.compressed.push_bytes(fragment)
+        let done = try hpack_decode_limits(mut c.decoder, c.compressed.view_of(), max_fields, c.cfg.max_header_list, .Deferred)
+        c.compressed.truncate_zeroize(0)
+        done
+    }
+    if decoded is .Err(.Compression) { fail h2_error(0, .Compression) }
+    if decoded is .Err(.WorkLimit) { fail h2_error(0, .EnhanceYourCalm) }
+    if block.promise is .Some(id) {
+        // A promise needs a parent stream that is still open, or one we locally reset: a promise
+        // on a retired stream is STREAM_CLOSED, not a new exchange (RFC 9113 §6.6).
+        let parent_open: bool = if h2_find(c, block.id) is .Some(i) {
+            !(c.streams[i].incoming is .Complete)
+        } else { false }
+        if !parent_open && !locally_reset { fail h2_error(0, .StreamClosed) }
+        h2_note_reset(mut c)?
+        h2_note_local_reset(mut c, id)
+        h2_control(mut out, .RstStream, id, h2_number(.Cancel))
+        return .None
+    }
+    let id = block.id
+    // A locally reset stream is remembered before parity so in-flight fields on a promise we
+    // cancelled are ignored. An unpromised even stream is still a client's connection error.
+    if locally_reset { return .None }
+    if c.role is .Client && id & 1 == 0 { fail h2_error(0, .Protocol) }
+    let slot = if h2_find(c, id) is .Some(i) {
+        i
+    } else if h2_idle(c, id) {
+        if c.role is .Client || id & 1 == 0 { fail h2_error(0, .Protocol) }
+        if c.sent_goaway { return .None }
+        c.last_request = id
+        if c.active() >= c.cfg.max_streams.to_u64() { fail h2_error(id, .RefusedStream) }
+        let window = c.peer_window
+        h2_stream_push(mut c, H2Stream { id, send_window: window, recv_window: h2_stream_limit(c.cfg) })
+    } else if h2_recently_closed(c, id) {
+        fail h2_error(0, .StreamClosed)
+    } else {
+        fail h2_error(0, .Protocol)
+    }
+    let .Ok(fields) = move decoded else { fail h2_error(id, .EnhanceYourCalm) }
+    h2_section(mut c, slot, block.end, move fields, continue_policy, mut out, mut made_progress)?
+}
+
+/// Emit automatic `100 Continue` when this receive API enables it and the stream is eligible.
+priv fn h2_maybe_auto_continue(mut c: H2Conn, slot: u64, continue_policy: H2ContinuePolicy, mut out: std.bytes.Bytes) {
+    if !(continue_policy is .Auto) { return }
+    if !h2_begin_continue(mut c, slot) { return }
+    let info = H2Message.response(100, b"")
+    h2_emit(mut c, c.streams[slot].id, info.headers, false, mut out)
+}
+
+/// The server can decline a request without waiting for the body. The final
+/// response precedes the NO_ERROR reset (RFC 9113 §8.1).
+priv fn h2_decline(mut c: H2Conn, slot: u64, status: u16, end: bool, mut out: std.bytes.Bytes) fails { H2Error } {
+    // Every declined stream costs one reset, even one whose request already ended: otherwise a
+    // peer could flood refused requests and never spend the reset budget.
+    h2_note_reset(mut c)?
+    let id = c.streams[slot].id
+    let reply = H2Message.response(status, b"")
+    h2_emit(mut c, id, reply.headers, true, mut out)
+    if !end {
+        h2_note_local_reset(mut c, id)
+        h2_control(mut out, .RstStream, id, 0)
+    }
+    h2_drop(mut c, slot)
+}
+
+priv fn h2_section(mut c: H2Conn, slot: u64, end: bool, move fields: Vec<H2Field>, continue_policy: H2ContinuePolicy, mut out: std.bytes.Bytes, mut made_progress: bool) -> Option<H2RecvEvent> fails { H2Error } {
+    let id = c.streams[slot].id
+    if c.streams[slot].incoming is .Complete { fail h2_error(id, .StreamClosed) }
+    if c.streams[slot].incoming is .Body {
+        if !end || c.streams[slot].meta.no_content { fail h2_error(id, .Protocol) }
+        let _ = h2_meta(id, fields, .Trailers, c.cfg.max_header_list, c.cfg.max_header_fields)?
+        if c.cfg.mode is .Streaming {
+            h2_check_length(id, c.streams[slot].meta, c.streams[slot].recv_body, true)?
+            c.streams[slot].incoming = .Complete
+            h2_refund_refusal_reset(mut c, slot)
+            h2_retire(mut c, slot)
+            return .Some(H2RecvEvent.Trailers { stream: id, trailers: move fields })
+        }
+        c.streams[slot].message.trailers = move fields
+        return h2_deliver(mut c, slot)?
+    }
+    let server = c.role is .Server
+    let kind: H2Section = if server { .Request } else { .Response(c.streams[slot].meta.head_only) }
+    let meta = h2_meta(id, fields, kind, c.cfg.max_header_list, c.cfg.max_header_fields)?
+    if !server && meta.status < 200 {
+        if end { fail h2_error(id, .Protocol) }
+        if c.streams[slot].interim >= FETCH_MAX_INTERIM { fail h2_error(id, .EnhanceYourCalm) }
+        c.streams[slot].interim += 1
+        return .Some(H2RecvEvent.Informational { stream: id, headers: fields })
+    }
+    if c.cfg.mode is .Buffered && !meta.no_content && meta.length is .Some(n) && n > c.cfg.max_body {
+        if !server { fail h2_error(id, .EnhanceYourCalm) }
+        h2_decline(mut c, slot, 413, end, mut out)?
+        return .None
+    }
+    if server && (meta.connect || meta.expect is .Unsupported) {
+        h2_decline(mut c, slot, if meta.connect { 501 } else { 417 }, end, mut out)?
+        return .None
+    }
+    c.streams[slot].meta = meta
+    c.streams[slot].incoming = if end { .Complete } else { .Body }
+    h2_maybe_auto_continue(mut c, slot, continue_policy, mut out)
+    if c.cfg.mode is .Streaming {
+        if end { h2_check_length(id, meta, 0, true)? }
+        // A live stream that has opened its headers is progress; declined streams never reach here.
+        made_progress = true
+        if end { h2_retire(mut c, slot) }
+        return .Some(H2RecvEvent.Headers { stream: id, headers: move fields, end_stream: end })
+    }
+    c.streams[slot].message.headers = move fields
+    // A live stream that has opened its body is progress; a declined one never reaches here.
+    made_progress = true
+    if end { return h2_deliver(mut c, slot)? }
+    .None
+}
+
+priv fn h2_deliver(mut c: H2Conn, slot: u64) -> Option<H2RecvEvent> fails { H2Error } {
+    let id = c.streams[slot].id
+    h2_check_length(id, c.streams[slot].meta, c.streams[slot].message.body.len(), true)?
+    c.streams[slot].incoming = .Complete
+    let message = h2_take(mut c.streams[slot].message)
+    let taken = message.body.len()
+    if taken > 0 && c.recv_buffered_total >= taken { c.recv_buffered_total -= taken }
+    h2_retire(mut c, slot)
+    .Some(H2RecvEvent.Message { stream: id, message })
+}
+
+@inline(always)
+priv fn h2_debit(mut window: u32, id: u32, n: u32, replenish: bool, target: u32, mut out: std.bytes.Bytes) fails { H2Error } {
+    if n > window { fail h2_error(id, .FlowControl) }
+    window -= n
+    if replenish && target > 0 && window <= target / 2 {
+        h2_control(mut out, .WindowUpdate, id, target - window)
+        window = target
+    }
+}
+
+priv fn h2_data(mut c: H2Conn, flags: H2Flags, id: u32, p: [u8], mut out: std.bytes.Bytes, mut made_progress: bool) -> Option<H2RecvEvent> fails { H2Error } {
+    let (start, stop) = h2_payload(flags, p)?
+    // Padding consumes credit but is neither content nor Content-Length.
+    // Connection accounting includes data discarded after a reset.
+    let wire = p.len().to_u32()
+    h2_debit(mut c.recv_window, 0, wire, true, h2_connection_limit(c.cfg), mut out)?
+    if h2_idle(c, id) {
+        if h2_discard_after_goaway(c, id) { return .None }
+        fail h2_error(0, .Protocol)
+    }
+    let .Some(i) = h2_find(c, id) else {
+        // Frames already in flight behind our own RST_STREAM are legal; a frame on a stream
+        // that completed or a stream the peer skipped is not.
+        if h2_recently_reset(c, id) { return .None }
+        if h2_recently_closed(c, id) { fail h2_error(0, .StreamClosed) }
+        fail h2_error(0, .Protocol)
+    }
+    if c.streams[i].incoming is .Complete { fail h2_error(id, .StreamClosed) }
+    if !(c.streams[i].incoming is .Body) { fail h2_error(id, .Protocol) }
+    let end = flags.end_stream()
+    let n = stop - start
+    // An empty DATA frame can end a response with no content. Nonempty
+    // content is rejected, even for a HEAD response advertising a length.
+    let streaming = c.cfg.mode is .Streaming
+    let prior: u64 = if streaming { c.streams[i].recv_body } else { c.streams[i].message.body.len() }
+    let actual = prior + n
+    h2_check_length(id, c.streams[i].meta, actual, end)?
+    if !streaming {
+        let total = n + c.recv_buffered_total
+        if actual > c.cfg.max_body || total > c.cfg.max_buffered {
+            if c.role is .Client { fail h2_error(id, .EnhanceYourCalm) }
+            h2_decline(mut c, i, 413, end, mut out)?
+            return .None
+        }
+        h2_debit(mut c.streams[i].recv_window, id, wire, !end, h2_stream_limit(c.cfg), mut out)?
+        c.streams[i].message.body.push_bytes(p[start..stop])
+        c.recv_buffered_total += n
+        if n > 0 { made_progress = true }
+        if end { return h2_deliver(mut c, i)? }
+        return .None
+    }
+    // Streaming: connection credit is replenished on acceptance; stream credit is withheld
+    // until the application releases consumed payload bytes.
+    h2_debit(mut c.streams[i].recv_window, id, wire, false, h2_stream_limit(c.cfg), mut out)?
+    let pad = wire - n.to_u32()
+    if !end && pad > 0 {
+        c.streams[i].recv_window += pad
+        h2_control(mut out, .WindowUpdate, id, pad)
+    }
+    if n > 0 { c.streams[i].recv_held += n }
+    c.streams[i].recv_body = actual
+    if n > 0 || end { h2_refund_refusal_reset(mut c, i) }
+    let bytes: Vec<u8> = []
+    bytes.push_bytes(p[start..stop])
+    if end {
+        c.streams[i].incoming = .Complete
+        h2_retire(mut c, i)
+    } else if n == 0 {
+        return .None
+    }
+    if n > 0 { made_progress = true }
+    .Some(H2RecvEvent.Data { stream: id, bytes: move bytes, end_stream: end })
+}

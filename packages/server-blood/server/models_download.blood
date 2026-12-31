@@ -1,0 +1,20 @@
+namespace server
+
+priv fn models_download(proxy: str) -> Result<Vec<u8>, u16> needs { FetchNative, std.sys.Clock } {
+    let id = provide { std.mem.Arena } {
+        FetchNative.models(std.ffi.CStr.from_str(proxy) ?? return .Err(502), MODELS_LIMIT, 8000)
+    }
+    let state = FetchNative.models_state(id)
+    while state == 0 {
+        std.sys.Clock.sleep(NATIVE_WAIT)
+        state = FetchNative.models_state(id)
+    }
+    if state < 0 { return .Err(if state == -2 { 504 } else { 502 }) }
+    let size = state.to_u64()
+    let bytes = std.bytes.Bytes.zeroed(size)
+    FetchNative.models_read(id, mut bytes.slice_mut(0, size))
+    let .Some(body) = occatalog.metadata(bytes.view_of()) else { return .Err(502) }
+    .Ok(std.bytes.Bytes.into_vec(move body))
+}
+
+priv fn stop_models() needs { FetchNative } { FetchNative.models_stop() }

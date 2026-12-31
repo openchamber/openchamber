@@ -1,0 +1,137 @@
+namespace core
+
+pub fn lead_sessions_run(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let deadline = c.method(core.napi.js_global(c.env, "AbortSignal")?, "timeout", [c.number(180000.0)?])?
+    let signal = sleep_signal(c, c.arg(2), deadline)?
+    let frame = draft_pick(c, c.arg(0), ["directory", "model", "variant"])?
+    c.set(frame, "flow", c.get(state, "flow")?)?
+    c.set(frame, "state", state)?
+    c.set(frame, "signal", signal)?
+    c.set(frame, "context", c.arg(1))?
+    let ready = c.lead_invoke(c.get(state, "api")?, "waitForPluginList", [lead_step(c, frame, "plugins")?, signal])?
+    lead_next(c, frame, ready, "ready", "")?
+}
+
+priv fn sessions_create(c: Call, frame: u64, state: u64, api: u64, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(c.get(api, "agent")?, "parse", [value])?
+    let model = c.get(frame, "model")?
+    let slash = core.napi.js_f64(c.env, c.method(model, "indexOf", [c.string("/")?])?)?
+    let id = c.method(model, "slice", [c.number(slash + 1.0)?])?
+    if slash < 1.0 || !c.lead_truth(id)? { core.napi.js_raise(c.env, "Error", "No lead model")? }
+    let provider = c.method(model, "slice", [c.number(0.0)?, c.number(slash)?])?
+    let selected = c.lead_dict(["providerID", "id"], [provider, id])?
+    if c.lead_flag(frame, "variant")? { c.set(selected, "variant", c.get(frame, "variant")?)? }
+    c.set(frame, "selected", selected)?
+    let _ = c.method(c.get(frame, "signal")?, "throwIfAborted", [])?
+    let location = draft_pick(c, frame, ["directory"])?
+    let details = c.lead_dict(["kind", "expires"], [c.string("lead-review")?, c.number(core.napi.js_f64(c.env, lead_now(c)?)? + 200000.0)?])?
+    let metadata = c.lead_dict(["hidden", "openchamber"], [c.boolean(true), details])?
+    let body = c.lead_dict(["title", "agent", "location", "model", "permissions", "metadata"], [c.string("Private process review")?, c.get(api, "REVIEW_AGENT")?, location, selected, c.get(api, "reviewPermissions")?, metadata])?
+    let options = c.lead_dict(["directory", "body"], [c.get(frame, "directory")?, body])?
+    lead_next(c, frame, sessions_request(c, state, "POST", "/api/session", options)?, "created", "")?
+}
+
+pub fn lead_sessions_process(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let state = c.get(frame, "state")?
+    let api = c.get(state, "api")?
+    let id = c.get(frame, "id")?
+    let _ = c.lead_invoke(state, "hide", [id])?
+    let selected = c.get(frame, "selected")?
+    let schema = c.lead_invoke(api, "created", [c.get(selected, "providerID")?, c.get(selected, "id")?])?
+    let data = c.get(c.method(schema, "parse", [c.arg(0)])?, "data")?
+    let variant = index_default(c, c.get(c.get(data, "model")?, "variant")?, c.undefined())?
+    if !c.lead_same(variant, c.get(frame, "variant")?)? { core.napi.js_raise(c.env, "Error", "Lead variant unavailable")? }
+    let prompt = c.string("PRIVATE_REVIEW\n${c.lead_str(c.get(frame, "context")?, "prompt")?}")?
+    if c.lead_num(prompt, "length")? > 60000.0 { core.napi.js_raise(c.env, "Error", "Review context exhausted")? }
+    c.set(frame, "spent", c.get(prompt, "length")?)?
+    c.set(frame, "calls", c.number(0.0)?)?
+    c.set(frame, "reads", c.number(0.0)?)?
+    c.lead_put(c.get(state, "active")?, id, frame)?
+    let _ = c.method(c.get(frame, "signal")?, "throwIfAborted", [])?
+    let options = draft_pick(c, frame, ["directory", "signal"])?
+    c.set(options, "body", c.lead_dict(["text"], [prompt])?)?
+    lead_next(c, frame, sessions_request(c, state, "POST", "${c.lead_str(frame, "route")?}/prompt", options)?, "delay", "")?
+}
+
+priv fn sessions_delay(c: Call, frame: u64, api: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pause = c.lead_invoke(api, "delay", [c.number(750.0)?, c.undefined(), draft_pick(c, frame, ["signal"])?])?
+    lead_next(c, frame, pause, "active", "")?
+}
+
+priv fn sessions_messages(c: Call, frame: u64, api: u64, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let messages = c.method(c.get(api, "messagesSchema")?, "parse", [value])?
+    let idle = false
+    let assistant = false
+    for message in folder_rows(c, messages)? {
+        if lead_kind(c, message, "type", "idle")? { idle = true }
+        if lead_kind(c, message, "type", "assistant")? { assistant = true }
+    }
+    if !idle { return sessions_delay(c, frame, api)? }
+    if !assistant {
+        let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string("Review model did not respond")?])?
+        c.set(error, "name", c.string("ReviewNoResponse")?)?
+        core.napi.js_throw(c.env, error)?
+    }
+    if c.lead_truth(c.lead_invoke(api, "readTurnFailure", [messages])?)? || !c.lead_flag(frame, "result")? { core.napi.js_raise(c.env, "Error", "Review did not submit")? }
+    c.get(frame, "result")?
+}
+
+pub fn lead_sessions_step(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.get(c.receiver(), "frame")?
+    let phase = c.lead_str(c.receiver(), "phase")?
+    if phase == "abort" { lead_clear_timer(c, c.get(frame, "timer")?)?; return c.undefined() }
+    let state = c.get(frame, "state")?
+    let api = c.get(state, "api")?
+    let value = c.arg(0)
+    let id = c.get(frame, "id")?
+    match phase {
+        "plugins" => {
+            let options = c.lead_dict(["directory", "signal"], [c.get(frame, "directory")?, value])?
+            return lead_next(c, frame, sessions_request(c, state, "GET", "/api/plugin", options)?, "list", "")?
+        },
+        "list" => return c.get(c.method(c.get(api, "plugins")?, "parse", [value])?, "data")?,
+        "ready" => {
+            if !c.lead_truth(value)? { core.napi.js_raise(c.env, "Error", "Review plugin unavailable")? }
+            let route = "/api/agent/${c.lead_str(api, "REVIEW_AGENT")?}"
+            return lead_next(c, frame, sessions_request(c, state, "GET", route, draft_pick(c, frame, ["directory", "signal"])?)?, "agent", "")?
+        },
+        "agent" => return sessions_create(c, frame, state, api, value)?,
+        "created" => {
+            let session = c.method(c.get(api, "createdSessionSchema")?, "parse", [value])?
+            c.set(frame, "id", session)?
+            c.set(frame, "route", c.string(sessions_path(c, session)?)?)?
+            let request = c.call(c.closure("lead.sessions.process", frame)?, c.undefined(), [value])?
+            let checked = c.method(request, "catch", [lead_step(c, frame, "interrupt")?])?
+            return c.method(checked, "finally", [lead_step(c, frame, "remove")?])?
+        },
+        "delay" => return sessions_delay(c, frame, api)?,
+        "active" => return lead_next(c, frame, sessions_request(c, state, "GET", "/api/session/active", draft_pick(c, frame, ["signal"])?)?, "states", "")?,
+        "states" => {
+            let states = c.get(c.method(c.get(api, "states")?, "parse", [value])?, "data")?
+            if c.lead_flag(states, c.text(id)?)? { return sessions_delay(c, frame, api)? }
+            let route = "${c.lead_str(frame, "route")?}/message"
+            return lead_next(c, frame, sessions_request(c, state, "GET", route, draft_pick(c, frame, ["directory", "signal"])?)?, "messages", "")?
+        },
+        "messages" => return sessions_messages(c, frame, api, value)?,
+        "interrupt" => {
+            c.set(frame, "cause", value)?
+            let request = sessions_request(c, state, "POST", "${c.lead_str(frame, "route")?}/interrupt", draft_pick(c, frame, ["directory"])?)?
+            return lead_next(c, frame, request, "rethrow", "rethrow")?
+        },
+        "rethrow" => core.napi.js_throw(c.env, c.get(frame, "cause")?)?,
+        "remove" => {
+            c.lead_delete(c.get(state, "active")?, id)?
+            return lead_next(c, frame, sessions_request(c, state, "DELETE", c.lead_str(frame, "route")?, c.undefined())?, "removed", "retry")?
+        },
+        "removed" | "retry" => {
+            if phase == "removed" { c.lead_delete(c.get(state, "pending")?, id)? }
+            else { c.lead_put(c.get(state, "pending")?, id, c.number(core.napi.js_f64(c.env, lead_now(c)?)? + 30000.0)?)? }
+            sessions_schedule(c, state)?
+            if phase == "retry" { core.napi.js_throw(c.env, value)? }
+        },
+        _ => return sessions_clean(c, frame, state, phase, value)?,
+    }
+    c.undefined()
+}

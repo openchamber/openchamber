@@ -1,0 +1,422 @@
+namespace server
+
+// A login grants no checkout access. Bind each exchange to its issuing instance.
+priv struct ScmDeviceFlow {
+    provider: str
+    instance: str
+    client: str
+    code: str
+    expires: u64
+}
+
+priv fn sd_enabled(req: http.Request, config: Access) -> bool {
+    let provider = req.param(0) ?? ""
+    !config.scm_fixture && config.scm_identity.is_empty() && (provider == "github" || provider == "gitlab") &&
+        (req.route_id == 690 || req.route_id == 692 || req.route_id == 687 || req.route_id == 688 || req.route_id == 685 || req.route_id == 684)
+}
+
+priv fn sd_setting(env: str, settings: std.json.Value, key: str, fallback: str) -> str {
+    if !env.is_empty() { return env.clone() }
+    let stored = field_text(settings,key).trim()
+    if stored.is_empty() { fallback.clone() } else { stored }
+}
+
+priv fn sd_options(config: Access, gh: bool, instance: str) -> Option<(str,str)> needs { std.sys.Fs, std.os.Libc } {
+    let path = "${config.profile.path}/settings.json"
+    if !repo_missing("$path.lock") { return .None }
+    let settings = if repo_missing(path) { std.json.object().finish() } else {
+        std.json.Value.parse(repo_text(path)?) ?? return .None
+    }
+    if !settings.is_object() || !answer_unique(settings) { return .None }
+    let client = if gh { sd_setting(config.github_client,settings,"githubClientId","Ov23lizomPOC3eFYo56r") }
+        else { sd_setting(config.gitlab_client,settings,"gitlabClientId",if instance == sd_instance(false) {
+            "b5db9852a2368e2fd232a9945d94123fb61cf4af67e7eca680418929f93bcf59"
+        } else { "" }) }
+    let scope = if gh { sd_setting(config.github_scopes,settings,"githubScopes","repo read:org workflow read:user user:email") } else { "api" }
+    if (!client.is_empty() && !scm_project_part(client)) || !sd_scope(scope,gh) { return .None }
+    .Some((client,scope))
+}
+
+priv fn sd_scope(scope: str, gh: bool) -> bool {
+    if !gh { return scope == "api" }
+    if scope.is_empty() || scope.len() > 1024 { return false }
+    for c in scope.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == ':' || c == '_' || c == '-' || c == ',' || c == ' ') { return false }
+    }
+    true
+}
+
+priv fn sd_token(token: str) -> bool {
+    if token.is_empty() || token.len() > 4096 { return false }
+    for c in token.chars() {
+        if c <= 32 || c >= 127 || c == '"' || c == '\\' { return false }
+    }
+    true
+}
+
+priv fn sd_expired() -> ScmReply {
+    ScmReply { status: 410, json: r#"{"error":"OAuth flow is unavailable","code":"SOURCE_CONTROL_OAUTH_FLOW_UNAVAILABLE"}"# }
+}
+
+priv fn sd_peer(move req: http.ClientRequest, gitlab_exchange: bool = false) -> Option<(u64,std.json.Value)> needs { http.Client } {
+    let accept = req.with_header("Accept","application/json") ?? return .None
+    accept = accept.with_header("User-Agent","OpenChamber") ?? return .None
+    let res = http.Client.execute(accept.with_max_response_bytes(16384).with_timeout(http.ClientTimeout {
+        total_ms: 5000, connect_ms: 1000, headers_ms: 4000
+    })) ?? return .None
+    let doc = std.json.Value.parse_bytes(res.body) ?? .Null
+    if !doc.is_object() || !answer_unique(doc) {
+        // A proxy can return an HTML error page. GitLab still answered the poll.
+        if gitlab_exchange && (res.status < 200 || res.status >= 300) {
+            return .Some((res.status.to_u64(),.Null))
+        }
+        return .None
+    }
+    .Some((res.status.to_u64(),doc))
+}
+
+priv fn sd_form(gh: bool, instance: str, start: bool, form: str) -> Option<(u64,std.json.Value)> needs { http.Client } {
+    let url = if gh {
+        if start { "https://github.com/login/device/code" } else { "https://github.com/login/oauth/access_token" }
+    } else {
+        if start { "$instance/oauth/authorize_device" } else { "$instance/oauth/token" }
+    }
+    let post = http.ClientRequest.post(url).with_bytes_body(std.bytes.of_str(form))
+    sd_peer(post.with_header("Content-Type","application/x-www-form-urlencoded") ?? return .None,!gh && !start)
+}
+
+priv fn sd_authorization(gh: bool, scope: str, id: str, doc: std.json.Value, instance: str = "https://gitlab.com") -> Option<(str,u64,std.json.Value)> {
+    let code = field_text(doc,"device_code")
+    let user = field_text(doc,"user_code")
+    let uri = field_text(doc,"verification_uri")
+    let ttl = (doc.get("expires_in") ?? .Null).as_u64()?
+    let interval = (doc.get("interval") ?? .Null).as_u64()?
+    let expected = if gh { "https://github.com/login/device" } else { "$instance/oauth/device" }
+    if !sd_token(code) || !scm_project_part(user) || code == user ||
+        uri != expected || ttl == 0 || ttl > 9007199254740991 || interval == 0 || interval > 900 { return .None }
+    let result = std.json.object()
+    if doc.get_view("verification_uri_complete").is_some() {
+        let complete = field_text(doc,"verification_uri_complete")
+        if complete != "$uri?user_code=$user" { return .None }
+        result.push("verificationUriComplete",.Str(complete))
+    }
+    if gh { result.push("scope",.Str(scope.clone())) }
+    result.push("flowId",.Str(id.clone()))
+    result.push("userCode",.Str(user))
+    result.push("verificationUri",.Str(uri))
+    result.push("expiresIn",std.json.Value.from_u64(ttl))
+    result.push("interval",std.json.Value.from_u64(interval))
+    .Some((code,ttl,result.finish()))
+}
+
+priv fn sd_start(provider: str, instance: str, options: (str,str), pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> ScmReply
+    needs { std.sys.Random, std.sys.Clock, http.Client } {
+    let (client,scope) = options
+    if client.is_empty() {
+        return ScmReply { status: 400, json: r#"{"error":"GitLab OAuth client is not configured","status":"invalid-client"}"# }
+    }
+    let failed = scm_error(502,"MALFORMED_PROVIDER_RESPONSE")
+    let gh = provider == "github"
+    let form = "client_id=$client&scope="
+    std.enc.push_percent(mut form,scope,.Component)
+    let (status,doc) = sd_form(gh,instance,true,form) ?? return failed
+    if status != 200 { return failed }
+    let id = "oauth_${std.enc.base64_str(std.sys.Random.bytes(32) ?? return failed,.UrlNoPad)}"
+    let (code,ttl,result) = sd_authorization(gh,scope,id,doc,instance) ?? return failed
+    let now = std.sys.Clock.now() / 1000000
+    let expires = now + std.num.min(ttl,900) * 1000
+    let inserted = pages.with_mutex { mut p =>
+        let stale: Vec<str> = []
+        p.device_flows.for_each { key,entry => if entry.expires <= now { stale.push(key.clone()) } }
+        for key in stale { let _ = p.device_flows.remove(key) }
+        if p.device_flows.len() >= 256 || p.device_flows.contains(id) { return false }
+        p.device_flows.insert(id.clone(),ScmDeviceFlow { provider: provider.clone(), instance: instance.clone(), client: client.clone(), code: code.clone(), expires })
+        true
+    }
+    if !inserted { return scm_error(503,"SOURCE_CONTROL_OAUTH_FLOW_CAPACITY") }
+    sa_ok(result.encode())
+}
+
+// A 401 is authoritative. A failed transport or invalid response is not.
+priv fn sd_probe_user(gh: bool, token: str, instance: str = "https://gitlab.com") -> Option<(bool,std.json.Value)> needs { http.Client } {
+    if !sd_token(token) { return .None }
+    let url = if gh { "https://api.github.com/user" } else { "$instance/api/v4/user" }
+    let req = http.ClientRequest.get(url)
+    let (status,doc) = sd_peer(req.with_header("Authorization","Bearer $token") ?? return .None)?
+    if status >= 500 || status == 429 { return .Some((true,.Null)) }
+    if status == 401 { return .Some((false,.Null)) }
+    let id = (doc.get("id") ?? .Null).as_u64()?
+    let login = field_text(doc,if gh { "login" } else { "username" })
+    if status != 200 || id == 0 || id > 9007199254740991 || !scm_project_part(login) || login == token { return .None }
+    let user = std.json.object()
+    user.push("id",std.json.Value.from_u64(id))
+    user.push("login",.Str(login))
+    .Some((false,user.finish()))
+}
+
+priv fn sd_empty(gh: bool) -> str {
+    if gh { return r#"{"version":2,"activeCredentialId":null,"credentials":[]}"# }
+    r#"{"version":2,"providers":{"gitlab":{"instances":{}}}}"#
+}
+
+priv fn sd_instance(gh: bool) -> str { if gh { "github.com" } else { "https://gitlab.com" } }
+
+priv fn sd_store(gh: bool, key: str, token: str, scope: str, user: std.json.Value, created: u64,
+    refresh: str, expires: u64, revoked: bool = false, origin: str = "https://gitlab.com") -> str {
+    let instance = if gh { sd_instance(true) } else { origin.clone() }
+    let id = (user.get("id") ?? .Null).as_u64() ?? 0
+    let secret = if gh { "\"accessToken\":\"$token\",\"tokenType\":\"bearer\",\"createdAt\":$created" }
+        else { "\"token\":\"$token\"" }
+    if !gh && !refresh.is_empty() { secret.push(",\"refreshToken\":${std.json.encode(refresh)}") }
+    if !gh && expires > 0 { secret.push(",\"expiresAt\":$expires") }
+    let state = if revoked { "\"invalid\",\"invalidReason\":\"unauthorized\"" } else { "\"valid\"" }
+    let row = "{\"credentialId\":\"$key\",\"providerUserId\":\"$instance#$id\",\"revision\":1,\"scope\":${std.json.encode(scope)},\"user\":${user.encode()},\"source\":\"oauth\",\"status\":$state,$secret}"
+    if gh { return "{\"version\":2,\"activeCredentialId\":\"$key\",\"credentials\":[$row]}" }
+    let section = "{\"instances\":{\"$instance\":{\"activeCredentialId\":\"$key\",\"credentials\":[$row],\"cliDisabled\":false,\"cliActive\":false}}}"
+    "{\"version\":2,\"providers\":{\"gitlab\":$section}}"
+}
+
+priv fn sd_checked(row: std.json.Value, provider: str, instance: str = "https://gitlab.com") -> Option<str> {
+    let gh = provider == "github"
+    let key = field_text(row,"credentialId")
+    let prefix = "occred:v1:$provider:"
+    let token = field_text(row,if gh { "accessToken" } else { "token" })
+    let scope = field_text(row,"scope")
+    let created = (row.get("createdAt") ?? .Null).as_u64() ?? 0
+    let user = row.get("user") ?? return .None
+    let id = (user.get("id") ?? .Null).as_u64()?
+    let login = field_text(user,"login")
+    let refresh = field_text(row,"refreshToken")
+    let expires = (row.get("expiresAt") ?? .Null).as_u64() ?? 0
+    let pat = field_text(row,"source") == "pat"
+    let revision = fetch_revision(row)?
+    let suffix = ":r$revision"
+    if !sd_token(token) || !key.starts_with(prefix) || !key.ends_with(suffix) || key.len() != prefix.len()+36+suffix.len() ||
+        !scm_project_part(key[prefix.len()..key.len()-suffix.len()]) || (!pat && !sd_scope(scope,gh)) ||
+        (pat && row.get_view("refreshToken").is_some()) ||
+        (!refresh.is_empty() && !sd_token(refresh)) || expires > 9007199254740991 ||
+        id == 0 || id > 9007199254740991 || !scm_project_part(login) { return .None }
+    let revoked = field_text(row,"status") == "invalid"
+    let canonical = std.json.Value.parse(sd_store(gh,key,token,scope,user,created,refresh,expires,revoked,instance)) ?? return .None
+    let section = sd_section(canonical,gh,instance)?
+    let expected = (section.get("credentials") ?? .Null).at(0) ?? return .None
+    expected = service_replace(expected,"revision",.Some(std.json.Value.from_u64(revision)))
+    if pat { expected = service_replace(expected,"source",.Some(.Str("pat"))) }
+    if !gh && expires == 0 && row.get_view("expiresAt").is_some() {
+        expected = service_replace(expected,"expiresAt",.Some(std.json.Value.from_u64(0)))
+    }
+    if !sd_same(row,expected) { return .None }
+    .Some(token)
+}
+
+priv fn sd_accounts(provider: str, state: SdAccounts, status: bool, offline: bool = false) -> ScmReply {
+    let instance = state.instance.clone()
+    let base = "\"provider\":\"$provider\",\"instance\":\"$instance\""
+    let accounts = ""
+    let detail = ",\"status\":\"disconnected\",\"connected\":false"
+    for row in state.rows {
+        let key = field_text(row,"credentialId")
+        let principal = field_text(row,"providerUserId")
+        let scope = std.json.encode(field_text(row,"scope"))
+        let who = row.get("user") ?? return scm_error(401,"SOURCE_CONTROL_ACCOUNT_UNAVAILABLE")
+        let id = (who.get("id") ?? .Null).as_u64() ?? 0
+        let login = std.json.encode(field_text(who,"login"))
+        let user = if provider == "github" { "{$base,\"id\":\"$id\",\"username\":$login}" } else { "{$base,\"id\":$id,\"login\":$login}" }
+        let valid = field_text(row,"status")
+        let availability = "unavailable"
+        for candidate in state.rows {
+            if field_text(candidate,"providerUserId") == principal && field_text(candidate,"status") == "valid" {
+                availability = "available"
+            }
+        }
+        let current = key == state.active && (provider == "github" || valid == "valid" || !status)
+        let usable = if provider == "github" { ",\"usable\":true" } else { "" }
+        if !accounts.is_empty() { accounts.push(",") }
+        let revision = fetch_revision(row) ?? return scm_error(401,"SOURCE_CONTROL_ACCOUNT_UNAVAILABLE")
+        let source = field_text(row,"source")
+        accounts.push("{\"id\":\"$key\",\"credentialId\":\"$key\",\"credentialRevision\":$revision,\"providerUserId\":\"$principal\",\"providerUserStatus\":\"$availability\",\"source\":\"$source\",\"status\":\"$valid\",\"current\":$current,\"user\":$user,\"scope\":$scope$usable}")
+        if current && valid == "valid" { detail = ",\"status\":\"connected\",\"connected\":true,\"user\":$user,\"scope\":$scope" }
+    }
+    if offline { detail = ",\"status\":\"temporarily-unavailable\",\"connected\":false" }
+    if !status { detail = "" }
+    else { detail.push(r#","cli":{"available":false,"disabled":false,"active":false}"#) }
+    sa_ok("{$base,\"accounts\":[$accounts]$detail}")
+}
+
+priv fn sd_request(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, dir: std.os.DirFd, pin: Profile, instance: str) -> ScmReply
+    needs { std.sys.Random, std.sys.Clock, std.sys.Fs, std.os.Libc, http.Client } {
+    let denied = scm_error(401,"SOURCE_CONTROL_ACCOUNT_UNAVAILABLE")
+    let failed = scm_error(502,"MALFORMED_PROVIDER_RESPONSE")
+    let stale = scm_error(409,"SOURCE_CONTROL_BINDING_STALE")
+    if !repo_missing("${config.profile.path}/scm-local-account.json") { return denied }
+    let provider = req.param(0) ?? ""
+    let gh = provider == "github"
+    if !gh && provider != "gitlab" { return denied }
+    let remove = ""
+    let matched = false
+    let pairs = parameters(req) ?? return denied
+    for (name,value) in pairs {
+        if !matched && name == "instance" && value == instance { matched = true }
+        else if !gh && name == "allowInsecureHttp" && value == "1" { continue }
+        else if req.route_id == 687 && name == "accountId" && remove.is_empty() && !value.is_empty() { remove = value.clone() }
+        else if (req.route_id == 684 || req.route_id == 685) && name == "directory" && value == config.root { continue }
+        else if req.route_id == 690 && name == "instance" { return sd_expired() }
+        else { return denied }
+    }
+    let file = if gh { "github-auth.json" } else { "source-control-auth.json" }
+    if (!matched && !gh) || !repo_missing("${config.profile.path}/$file.lock") { return denied }
+    // Only ENOENT on the pinned directory returns Some(""). A zero-byte,
+    // unreadable, malformed or unsupported existing store must stay intact.
+    let raw = result_raw(dir,file) ?? return denied
+    let state = if raw.is_empty() {
+        if !writer_dir(config,dir) || !repo_missing("${config.profile.path}/$file") { return denied }
+        SdAccounts { rows: [], active: "", instance: instance.clone() }
+    } else { sd_view(raw,provider,instance) ?? return denied }
+    if !sd_current(config,meta,pages,dir,pin,file,raw) { return stale }
+    let activate = req.route_id == 688
+    let selected = state.active.clone()
+    if activate {
+        let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return scm_error(400,"INVALID_REQUEST")
+        if !body.is_object() || body.len() != 1 || !answer_unique(body) { return scm_error(400,"INVALID_REQUEST") }
+        let key = field_text(body,"accountId")
+        if key.is_empty() { return ScmReply { status: 400, json: r#"{"error":"accountId is required"}"# } }
+        if field_text(sd_find(state,key),"status") != "valid" {
+            let label = if gh { "GitHub" } else { "GitLab" }
+            return ScmReply { status: 404, json: "{\"error\":\"$label account not found\"}" }
+        }
+        selected = key
+    }
+    if req.route_id == 684 || req.route_id == 685 || activate {
+        let attempted = Set.new<str>()
+        if !gh {
+            for i in 0..state.rows.len() {
+                if !sd_due(state.rows[i],machine_time()) { continue }
+                let _ = attempted.insert(field_text(state.rows[i],"credentialId"))
+                let result = sd_renew(config,meta,pages,dir,pin,mut raw,mut state,i)
+                if result is .Stale { return stale }
+                if result is .Offline {
+                    if req.route_id == 685 && field_text(state.rows[i],"credentialId") == selected {
+                        return sd_accounts(provider,state,true,true)
+                    }
+                    if activate && field_text(state.rows[i],"credentialId") == selected { return failed }
+                    continue
+                }
+                // A failed proactive refresh does not revoke a still usable
+                // access token or prevent another account from signing in.
+                if result is .Failed || result is .Rejected { continue }
+            }
+        }
+        if req.route_id == 684 { return sd_accounts(provider,state,false) }
+        // Each candidate can cause at most one renewal and one invalidation.
+        loop {
+            let row = sd_find(state,selected)
+            if field_text(row,"status") != "valid" { break }
+            if !sd_current(config,meta,pages,dir,pin,file,raw) { return stale }
+            let token = field_text(row,if gh { "accessToken" } else { "token" })
+            let (offline,who) = sd_probe_user(gh,token,instance) ?? return failed
+            if offline { return sd_accounts(provider,state,true,true) }
+            if !who.is_null() && (who.get("id") ?? .Null) != ((row.get("user") ?? .Null).get("id") ?? .Null) { return denied }
+            if !sd_current(config,meta,pages,dir,pin,file,raw) { return stale }
+            if !who.is_null() {
+                if activate {
+                    state.active = selected.clone()
+                    let next = sd_merge(raw,provider,state,true) ?? return failed
+                    if !sa_commit(dir,config,file,raw,next) { return stale }
+                }
+                break
+            }
+            if !gh && !field_text(row,"refreshToken").is_empty() && attempted.insert(selected.clone()) {
+                let index: u64 = 0
+                while index < state.rows.len() && field_text(state.rows[index],"credentialId") != selected { index += 1 }
+                if index == state.rows.len() { return stale }
+                let result = sd_renew(config,meta,pages,dir,pin,mut raw,mut state,index)
+                if result is .Stale { return stale }
+                if result is .Offline { return sd_accounts(provider,state,true,true) }
+                if result is .Failed { return failed }
+                if result is .Updated { .. } { continue }
+            }
+            if !sd_unavailable(dir,config,provider,row,instance) { return stale }
+            state = sd_without(state,field_text(row,"credentialId"),true)
+            selected = state.active.clone()
+            let next = sd_merge(raw,provider,state,false) ?? return failed
+            if !sa_commit(dir,config,file,raw,next) { return stale }
+            raw = next
+            if activate { return denied }
+        }
+        return sd_accounts(provider,state,true)
+    }
+    if req.route_id == 687 {
+        if remove.is_empty() || remove.trim() != remove { return ScmReply { status: 400, json: r#"{"error":"accountId is required"}"# } }
+        let target = sd_find(state,remove)
+        if target.is_null() { return sa_ok(r#"{"removed":false}"#) }
+        let next = sd_merge(raw,provider,sd_without(state,remove,false),false) ?? return failed
+        if !repo_live(config,meta,pages) || !writer_stat(dir.fstatat(pin.path,std.os.AT_SYMLINK_NOFOLLOW) ?? return stale,pin) ||
+            !sd_unavailable(dir,config,provider,target,instance) || !sa_commit(dir,config,file,raw,next) { return stale }
+        pages.with_mutex { mut p =>
+            let stale_ids: Vec<str> = []
+            p.device_flows.for_each { key,entry => if entry.provider == provider && entry.instance == instance { stale_ids.push(key.clone()) } }
+            for key in stale_ids { let _ = p.device_flows.remove(key) }
+        }
+        return sa_ok(r#"{"removed":true}"#)
+    }
+    let invalid = ScmReply { status: 400, json: r#"{"error":"flowId is required"}"# }
+    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return invalid
+    if !body.is_object() || !answer_unique(body) { return invalid }
+    if req.route_id == 692 {
+        if state.rows.len() >= 64 { return stale }
+        let options = sd_options(config,gh,instance) ?? return denied
+        return sd_start(provider,instance,options,pages)
+    }
+    let id = field_text(body,"flowId").trim()
+    if id.is_empty() { return invalid }
+    if id.len() != 49 || !id.starts_with("oauth_") { return sd_expired() }
+    // A GitLab HTTP error ends the flow unless the provider asks us to poll again.
+    let flow = pages.with_mutex({ mut p => p.device_flows.lookup(id) }) ?? return sd_expired()
+    if flow.provider != provider || flow.instance != instance || flow.expires <= std.sys.Clock.now()/1000000 { return sd_expired() }
+    if state.rows.len() >= 64 { return stale }
+    let form = "client_id=${flow.client}&device_code="
+    std.enc.push_percent(mut form,flow.code,.Component)
+    form.push("&grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code")
+    let (status,reply) = sd_form(gh,flow.instance,false,form) ?? return failed
+    if gh && status != 200 { return failed }
+    let error = field_text(reply,"error")
+    let pending = error == "authorization_pending" || error == "slow_down"
+    if !pending { let _ = pages.with_mutex { mut p => p.device_flows.remove(id) } }
+    if !error.is_empty() || status != 200 {
+        let kind = if pending || error == "expired_token" || error == "access_denied" { error.clone() } else { "provider_error" }
+        let message = if pending && !gh { "" } else if !gh { r#","error":"GitLab authentication failed""# } else { ",\"error\":\"$kind\"" }
+        return sa_ok("{\"connected\":false,\"status\":\"$kind\"$message}")
+    }
+    let token = field_text(reply,"access_token")
+    let scope = field_text(reply,"scope")
+    if !sd_scope(scope,gh) || !sd_token(token) { return failed }
+    let refresh = field_text(reply,"refresh_token")
+    if reply.get_view("refresh_token").is_some() && (gh || !sd_token(refresh)) { return failed }
+    let expires: u64 = 0
+    if reply.get_view("expires_in").is_some() {
+        let ttl = (reply.get("expires_in") ?? .Null).as_u64() ?? return failed
+        if gh || ttl == 0 || ttl > 31536000 { return failed }
+        expires = machine_time() + ttl * 1000
+    }
+    if !repo_live(config,meta,pages) || !writer_dir(config,dir) || result_raw(dir,file) != .Some(raw.clone()) ||
+        !writer_stat(dir.fstatat(pin.path,std.os.AT_SYMLINK_NOFOLLOW) ?? return stale,pin) { return stale }
+    let (offline,user) = sd_probe_user(gh,token,instance) ?? return failed
+    if offline { return failed }
+    if user.is_null() { return denied }
+    let uuid = std.Uuid.v4() ?? return failed
+    let key = "occred:v1:$provider:${uuid.text()}:r1"
+    let added = sd_view(sd_store(gh,key,token,scope,user,machine_time(),refresh,expires,false,instance),provider,instance) ?? return failed
+    state.rows.push(sd_find(added,key))
+    state.active = key
+    let next = sd_merge(raw,provider,state,true) ?? return failed
+    if flow.expires <= std.sys.Clock.now()/1000000 { return sd_expired() }
+    if !repo_live(config,meta,pages) || !repo_missing("${config.profile.path}/scm-local-account.json") ||
+        !writer_stat(dir.fstatat(pin.path,std.os.AT_SYMLINK_NOFOLLOW) ?? return stale,pin) ||
+        !sa_commit(dir,config,file,raw,next) { return stale }
+    let data = if gh {
+        let uid = (user.get("id") ?? .Null).as_u64() ?? return failed
+        "{\"provider\":\"github\",\"instance\":\"github.com\",\"id\":\"$uid\",\"username\":${std.json.encode(field_text(user,"login"))}}"
+    } else { user.encode() }
+    sa_ok("{\"connected\":true,\"user\":$data,\"scope\":\"$scope\"}")
+}

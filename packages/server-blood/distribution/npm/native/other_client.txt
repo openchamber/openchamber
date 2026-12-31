@@ -1,0 +1,3 @@
+small.findModel small_find_model call
+small.trust small_trust call
+small.cache small_cache call

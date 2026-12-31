@@ -1,0 +1,4 @@
+speech.select speech_select call
+speech.grant speech_grant call
+speech.approve speech_approve call
+speech.patch speech_patch call

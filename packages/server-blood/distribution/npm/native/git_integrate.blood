@@ -1,0 +1,164 @@
+namespace core
+
+priv fn gint_text(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, value)? { return c.string("")? }
+    c.method(c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [value])?, "trim", [])?
+}
+
+priv fn gint_branch(c: Call, value: u64, field: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ref = gint_text(c, value)?
+    let text = c.text(ref)?
+    if text.is_empty() { core.napi.js_raise(c.env, "Error", "$field is required")? }
+    if text.starts_with("-") || text.contains("\0") { core.napi.js_raise(c.env, "Error", "Invalid $field")? }
+    ref
+}
+
+pub fn git_integrate_branch(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gint_branch(c, c.arg(0), c.text(c.arg(1))?)?
+}
+
+pub fn git_integrate_commits(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let set = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    let pattern = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string(r"^\+\s+([0-9a-fA-F]{7,64})\b")?])?
+    for line in c.text(c.arg(0))?.split("\n") {
+        let found = c.method(pattern, "exec", [c.method(c.string(line)?, "trim", [])?])?
+        if git_present(c, found)? { c.method(set, "add", [core.napi.js_at(c.env, found, 1)?])? }
+    }
+    let commits: Vec<u64> = []
+    for line in c.text(c.arg(1))?.split("\n") {
+        let id = c.method(c.string(line)?, "trim", [])?
+        if core.napi.js_is_true(c.env, c.method(set, "has", [id])?)? { commits.push(id) }
+    }
+    core.napi.js_list(c.env, commits)?
+}
+
+pub fn git_integrate_plan(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let out = c.object()?
+    c.set(out, "repoRoot", c.call(c.arg(1), c.undefined(), [c.get(input, "repoRoot")?, c.string("repoRoot")?])?)?
+    for key in ["sourceBranch", "targetBranch"] { c.set(out, key, gint_branch(c, c.get(input, key)?, key)?)? }
+    let commits: Vec<u64> = []
+    if core.napi.js_is_true(c.env, c.arg(2))? {
+        let list = c.get(input, "commits")?
+        if core.napi.js_is_array(c.env, list)? {
+            for i in 0..core.napi.js_len(c.env, list)? {
+                let id = gint_text(c, core.napi.js_at(c.env, list, i)?)?
+                if !git_test_string(c, id, r"^[0-9a-fA-F]{4,64}$")? { core.napi.js_raise(c.env, "Error", "Invalid commit SHA")? }
+                commits.push(id)
+            }
+        }
+    }
+    c.set(out, "commits", core.napi.js_list(c.env, commits)?)?
+    out
+}
+
+pub fn git_integrate_checkout(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let branch = c.text(c.arg(0))?
+    let entries = c.arg(1)
+    let holders: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, entries)? {
+        let item = core.napi.js_at(c.env, entries, i)?
+        if core.napi.js_is(c.env, c.get(item, "branchRef")?, "refs/heads/$branch")? { holders.push(c.get(item, "worktree")?) }
+    }
+    if holders.len() == 0 { return c.null() }
+    if holders.len() > 1 {
+        let paths = c.text(c.method(core.napi.js_list(c.env, holders)?, "join", [c.string(", ")?])?)?
+        core.napi.js_raise(c.env, "Error", "Branch $branch is checked out in more than one checkout ($paths). Switch all but one to another branch and try again.")?
+    }
+    holders[0]
+}
+
+pub fn git_integrate_conflict(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = c.arg(0)
+    let record = c.get(entry, "record")?
+    let out = c.object()?
+    c.set(out, "kind", c.string("conflict")?)?
+    let state = git_section(c, out, "state")?
+    c.set(state, "repoRoot", c.get(record, "repoRoot")?)?
+    c.set(state, "tempWorktreePath", c.get(entry, "path")?)?
+    git_copy(c, state, record, ["revision", "sourceBranch", "targetBranch", "targetSha", "pickBase", "commits",
+        "skippedCommits", "remainingCommits", "currentCommit", "finish"])?
+    c.set(out, "details", c.arg(1))?
+    let offline = c.get(entry, "unreachable")?
+    c.set(out, "message", if git_present(c, offline)? { offline } else { c.get(record, "message")? })?
+    c.set(out, "reason", c.arg(2))?
+    out
+}
+
+pub fn git_integrate_finish(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let published = core.napi.js_is(c.env, c.arg(0), "published")?
+    let removed = core.napi.js_truthy(c.env, c.arg(1))?
+    let left = c.arg(3)
+    let late = c.arg(4)
+    let out = c.object()?
+    c.set(out, "success", c.boolean(true))?
+    c.set(out, "kind", c.string(if published { "success" } else if removed { "aborted" } else { "kept" })?)?
+    c.set(out, "moved", c.arg(2))?
+    c.set(out, "kept", c.boolean(!removed))?
+    let count = core.napi.js_f64(c.env, c.get(left, "moved")?)?
+    if removed { count += core.napi.js_f64(c.env, c.get(late, "moved")?)? }
+    c.set(out, "sessionsMoved", c.number(count)?)?
+    let dir = c.get(left, "destination")?
+    c.set(out, "sessionsDirectory", if git_present(c, dir)? { dir } else { c.get(late, "destination")? })?
+    out
+}
+
+pub fn git_integrate_offline(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let map = c.arg(0)
+    let key = c.arg(1)
+    let rows = c.arg(2)
+    let previous = c.method(map, "get", [key])?
+    let missing = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    for i in 0..core.napi.js_len(c.env, rows)? {
+        let entry = core.napi.js_at(c.env, rows, i)?
+        if core.napi.js_truthy(c.env, c.get(entry, "unreachable")?)? { c.method(missing, "add", [c.get(entry, "path")?])? }
+    }
+    if core.napi.js_truthy(c.env, c.get(missing, "size")?)? { c.method(map, "set", [key, missing])? }
+    else { c.method(map, "delete", [key])? }
+    if !git_present(c, previous)? { return c.boolean(core.napi.js_type(c.env, previous)? is .Null) }
+    let old = c.method(core.napi.js_global(c.env, "Array")?, "from", [previous])?
+    for i in 0..core.napi.js_len(c.env, old)? {
+        if !core.napi.js_is_true(c.env, c.method(missing, "has", [core.napi.js_at(c.env, old, i)?])?)? { return c.boolean(true) }
+    }
+    c.boolean(false)
+}
+
+pub fn git_integrate_sessions(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let roots = c.arg(1)
+    let list: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, rows)? {
+        let session = core.napi.js_at(c.env, rows, i)?
+        let dir = c.get(c.get(session, "location")?, "directory")?
+        for j in 0..core.napi.js_len(c.env, roots)? {
+            let root = core.napi.js_at(c.env, roots, j)?
+            if core.napi.js_is_true(c.env, c.call(c.arg(2), c.undefined(), [root, dir])?)? {
+                let item = c.object()?
+                c.set(item, "id", c.get(session, "id")?)?
+                c.set(item, "directory", dir)?
+                c.set(item, "root", root)?
+                list.push(item)
+                break
+            }
+        }
+    }
+    core.napi.js_list(c.env, list)?
+}
+
+pub fn git_integrate_move(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    let ids = c.method(core.napi.js_global(c.env, "Array")?, "from", [c.arg(0)])?
+    let remaining = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    let rows = c.arg(1)
+    for i in 0..core.napi.js_len(c.env, rows)? {
+        c.method(remaining, "add", [c.get(core.napi.js_at(c.env, rows, i)?, "id")?])?
+    }
+    let moved: u64 = 0
+    for i in 0..core.napi.js_len(c.env, ids)? {
+        if !core.napi.js_is_true(c.env, c.method(remaining, "has", [core.napi.js_at(c.env, ids, i)?])?)? { moved += 1 }
+    }
+    c.set(out, "moved", c.number(moved.to_f64())?)?
+    c.set(out, "remaining", c.get(rows, "length")?)?
+    c.set(out, "destination", c.arg(2))?
+    out
+}

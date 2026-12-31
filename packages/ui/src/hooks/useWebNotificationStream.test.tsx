@@ -14,7 +14,7 @@ import { useGuestsStore } from '@/lib/guests/store';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useUIStore } from '@/stores/useUIStore';
 import { configureRuntimeUrlResolver } from '@/lib/runtime-url';
-import { createWebNotificationsAPI } from '../../../web/src/api/notifications';
+import { createWebNotificationsAPI } from '../../browser/src/api/notifications';
 
 type CapturedToastAction = { label: string; onClick: () => void };
 const infoToasts: Array<{ title: string; id?: string; description?: string; action?: CapturedToastAction }> = [];

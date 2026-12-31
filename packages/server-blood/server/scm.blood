@@ -1,0 +1,530 @@
+namespace server
+
+// The host supplies a private, already resolved binding. No request chooses a peer.
+@derive(std.Json, Eq)
+priv struct ScmBinding {
+    pub provider: str
+    pub instance: str
+    pub directory: str
+    pub repositoryId: str
+    pub primaryRemote: str
+    pub bindingRevision: u64
+    pub accountId: str
+    pub owner: str
+    pub repo: str
+}
+
+@derive(std.Json)
+priv struct ScmGrant {
+    pub binding: ScmBinding
+    pub credentialRevision: u64
+    pub providerUserId: str
+    pub projectId: u64
+    pub ready: bool
+    pub writable: bool
+}
+
+@derive(std.Json)
+priv struct ScmRequest {
+    pub method: str
+    pub path: str
+    pub context: ScmBinding
+    pub number: u64
+    pub body: str
+    pub idempotencyKey: str
+}
+
+@derive(std.Json)
+priv struct ScmReply { pub status: u64, pub json: str }
+@derive(std.Json)
+priv struct ScmCall { pub method: str, pub path: str, pub body: str }
+@derive(std.Json)
+priv struct ScmName { pub name: str }
+@derive(std.Json)
+priv struct ScmRef { pub r#ref: str }
+@derive(std.Json)
+priv struct ScmBranches { pub branches: Vec<str> }
+@derive(std.Json)
+priv struct ScmComment { pub body: str }
+
+priv fn scm_error(status: u64, code: str) -> ScmReply {
+    ScmReply { status, json: "{\"code\":\"$code\"}" }
+}
+
+priv fn scm_project_part(value: str) -> bool {
+    if value.is_empty() || value.len() > 128 || value == "." || value == ".." { return false }
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if !(b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 ||
+            b == 45 || b == 46 || b == 95) { return false }
+    }
+    true
+}
+
+priv fn scm_call(g: ScmGrant, q: ScmRequest, write: bool) -> ScmCall {
+    let b = g.binding
+    let project = "${b.owner}/${b.repo}"
+    let suffix = if write { "issues/${q.number}/comments" } else { "branches" }
+    let path = match b.provider {
+        "github" => "/repos/$project/$suffix",
+        "gitlab" => {
+            let resource = if write { "issues/${q.number}/notes" } else { "repository/branches" }
+            "/api/v4/projects/${g.projectId}/$resource"
+        },
+        "gerrit" => "/projects/${b.owner}%2F${b.repo}/branches/",
+        _ => "/api/v1/repos/$project/$suffix",
+    }
+    let body = if write { std.json.encode(ScmComment { body: q.body.clone() }) } else { "" }
+    ScmCall { method: q.method.clone(), path, body }
+}
+
+priv fn scm_more_branches(header: str, total: str, page: u64, count: u64) -> bool {
+    if count == 0 { return false }
+    if !header.is_empty() {
+        // Link is a continuation signal only. Never follow a provider URL.
+        for part in header.split(">") {
+            let suffix = part.trim()
+            if !suffix.starts_with(";") { continue }
+            let rel = suffix[1..].trim()
+            let plain = "rel=next"
+            let quoted = "rel=\"next\""
+            for pattern in [plain,quoted] {
+                if rel.len() < pattern.len() { continue }
+                let same = true
+                for i in 0..pattern.len() {
+                    if std.text.ascii_lower(rel.byte(i)) != pattern.byte(i) { same = false }
+                }
+                if same { return true }
+            }
+        }
+        return false
+    }
+    let size = std.num.parse_u64(total) ?? return count >= 50
+    page * 50 < size
+}
+
+priv fn scm_branches(provider: str, raw: str) -> Option<str> {
+    let branches: Vec<str> = []
+    if provider == "gerrit" {
+        let rows = std.json.decode<Vec<ScmRef>>(raw) catch { std.json.Bad { .. } => return .None }
+        for row in rows {
+            let name = row.r#ref
+            if name.trim().is_empty() { return .None }
+            if name.starts_with("refs/heads/") {
+                if name.len() == 11 { return .None }
+                branches.push(name[11..name.len()].clone())
+            }
+        }
+    } else {
+        let rows = std.json.decode<Vec<ScmName>>(raw) catch { std.json.Bad { .. } => return .None }
+        for row in rows {
+            if row.name.trim().is_empty() { return .None }
+            branches.push(row.name.clone())
+        }
+    }
+    .Some(std.json.encode(ScmBranches { branches }))
+}
+
+// Match binding-input.requiredString: ECMAScript trims BOM but retains NEL.
+priv fn scm_key(value: str) -> str {
+    let start = value.len()
+    let end: u64 = 0
+    let offset: u64 = 0
+    for c in value.chars() {
+        let next = offset + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if c != 0xfeff && (c == 0x85 || !std.text.is_whitespace(c)) {
+            if start == value.len() { start = offset }
+            end = next
+        }
+        offset = next
+    }
+    if start >= end { return "" }
+    value[start..end].clone()
+}
+
+@derive(std.Json)
+priv struct ScmRow {
+    pub key: str
+    pub digest: str
+    pub succeeded: bool
+}
+
+// Keep the canonical three-field ledger readable by older servers. A tagged
+// digest cannot match an older request, so downgrade also blocks a second POST.
+priv fn scm_refusal(row: ScmRow, digest: str) -> Option<ScmReply> {
+    if row.succeeded || !row.digest.starts_with("failed:") { return .None }
+    let parts = row.digest.split(":")
+    if parts.len() != 3 || parts[2] != digest { return .None }
+    let status = std.num.parse_u64(parts[1]) ?? return .None
+    if status < 400 || status >= 500 { return .None }
+    .Some(scm_error(status,"SOURCE_CONTROL_MUTATION_FAILED"))
+}
+
+priv fn scm_refused(dir: std.os.DirFd, config: Access, reserved: str, mut ledger: Vec<ScmRow>, status: u64) -> ScmReply
+    needs { std.sys.Fs, std.os.Libc } {
+    let last = ledger.len() - 1
+    let digest = ledger[last].digest.clone()
+    ledger[last].digest = "failed:$status:$digest"
+    if !checkpoint(dir,config,"scm-local-ledger.json",reserved,std.json.encode(ledger)) {
+        return scm_error(409,"SOURCE_CONTROL_MUTATION_OUTCOME_UNKNOWN")
+    }
+    scm_error(status,"SOURCE_CONTROL_MUTATION_FAILED")
+}
+
+priv fn scm_input(req: http.Request) -> Option<ScmRequest> {
+    if req.route_id == 500 || req.route_id == 503 { return github_list_input(so_list(req)?,req.route_id == 503) }
+    let pairs = parameters(req)?
+    let query = Map.new<str,str>()
+    for (name,value) in pairs { query.insert(name.clone(),value.clone()) }
+    if req.route_id >= 712 && req.route_id <= 715 {
+        let doc = if req.route_id == 714 { std.json.Value.parse_bytes(req.body_bytes()) ?? return .None } else { std.json.Value.Null }
+        if !answer_unique(doc) { return .None }
+        return gh_lookup(query,doc,req.route_id)
+    }
+    if req.route_id == 717 || req.route_id == 718 {
+        return hub_lookup(query,std.text.from_utf8_slice(req.path()) ?? return .None,req.route_id)
+    }
+    let instance = query.lookup("instance")?
+    let provider = if req.route_id >= 500 { "github" } else { req.param(0) ?? return .None }
+    let path = std.text.from_utf8_slice(req.path()) ?? return .None
+    let prefix = "/api/source-control/$provider"
+    if req.route_id != 451 && req.route_id != 505 {
+        let detail = req.route_id == 501 || req.route_id == 502
+        let number: u64 = 0
+        if detail {
+            number = std.num.parse_u64(query.lookup("number")?) ?? return .None
+            if number == 0 || number > 9007199254740991 { return .None }
+            if query.len() == 7 {
+                query.insert("owner","")
+                query.insert("repo","")
+            } else if query.len() != 9 || !scm_project_part(query.lookup("owner")?) ||
+                !scm_project_part(query.lookup("repo")?) { return .None }
+        } else if req.route_id == 452 {
+            // The binding names the repository. The client sends no selector.
+            if query.len() != 6 || path != "$prefix/repo/upstream" { return .None }
+            query.insert("owner","")
+            query.insert("repo","")
+        } else if query.len() != 8 || (req.route_id == 450 && path != "$prefix/repo/branches") { return .None }
+        let b = ScmBinding {
+            provider, instance, directory: query.lookup("directory")?, repositoryId: query.lookup("repositoryId")?,
+            accountId: query.lookup("accountId")?, primaryRemote: query.lookup("primaryRemote")?,
+            bindingRevision: std.num.parse_u64(query.lookup("bindingRevision")?) ?? return .None,
+            owner: query.lookup("owner")?, repo: query.lookup("repo")?
+        }
+        return .Some(ScmRequest { method: "GET", path, context: b, body: "", number, idempotencyKey: "" })
+    }
+    let edit = req.route_id == 505
+    if (!edit && path != "$prefix/issues/comment") || query.len() != 1 { return .None }
+    let doc = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? return .None)
+    let content = if edit { github_edit(doc)? } else { (doc.get("body") ?? .Null).as_str()? }
+    if !answer_unique(doc) || (!edit && doc.len() != 10) || field_text(doc,"provider") != provider ||
+        field_text(doc,"instance") != instance { return .None }
+    let target = doc.get("target") ?? return .None
+    let project = target.get("project") ?? return .None
+    if target.len() != 2 || project.len() != 2 { return .None }
+    let b = ScmBinding {
+        provider, instance, directory: field_text(doc,"directory"), repositoryId: field_text(doc,"repositoryId"),
+        accountId: field_text(doc,"accountId"), primaryRemote: field_text(doc,"primaryRemote"),
+        bindingRevision: (doc.get("bindingRevision") ?? .Null).as_u64()?,
+        owner: field_text(project,"owner"), repo: field_text(project,"name")
+    }
+    .Some(ScmRequest { method: "POST", path, context: b, number: (target.get("number") ?? .Null).as_u64()?,
+        idempotencyKey: field_text(doc,"idempotencyKey"), body: content })
+}
+
+// Only the primary, single-origin checkout is supported. A credential grant
+// alone cannot replace a live ready provider entry in the web binding store.
+priv fn scm_bound(config: Access, b: ScmBinding) -> bool
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative } {
+    if config.root != b.directory || b.primaryRemote != "origin" { return false }
+    if !config.scm_identity.is_empty() { return false }
+    let origin = b.instance.clone()
+    if b.provider == "github" {
+        if b.instance != "github.test" { return false }
+        origin = "https://${b.instance}"
+    } else {
+        if !b.instance.starts_with("http://127.0.0.1:") { return false }
+        let port = std.num.parse_u64(b.instance[17..]) ?? return false
+        if port < 1024 || port > 65535 || port == config.port.to_u64() || port == config.upstream.to_u64() ||
+            b.instance != "http://127.0.0.1:$port" { return false }
+    }
+    scm_checkout_bound(config,b,origin)
+}
+
+priv fn scm_checkout_bound(config: Access, b: ScmBinding, origin: str) -> bool
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative } {
+    // Provider requests stay closed there together with remote Git.
+    if std.os.target() is .Windows { return false }
+    if config.root != b.directory || b.primaryRemote != "origin" { return false }
+    let checkout = repo_bind(config.root) ?? return false
+    let dir = checkout.common_dir
+    if checkout.git_dir != dir || dir != "${config.root}/.git" || !repo_missing("$dir/config.worktree") { return false }
+    if contributor_repository(dir,config.profile.path) != .Some(b.repositoryId.clone()) { return false }
+    let urls = fetch_config(repo_text("$dir/config") ?? return false) ?? return false
+    let url = "$origin/${b.owner}/${b.repo}.git"
+    if urls.len() != 1 || urls.lookup("origin") != .Some(url.clone()) { return false }
+    let hash = fetch_digest(url)
+    let topology = "[{\"name\":\"origin\",\"fetch\":\"$hash\",\"push\":\"$hash\"}]"
+    let revision = fetch_digest("repository-config-v2\0${b.repositoryId}\0$topology")
+    let store = fetch_store("${config.profile.path}/source-control-bindings.json",2) ?? return false
+    let repositories = store.get("repositories") ?? return false
+    let row = repositories.get(b.repositoryId) ?? return false
+    if repositories.len() != 1 || !stored_git_record(b.repositoryId,row) ||
+        fetch_revision(row) != .Some(b.bindingRevision) { return false }
+    let binding = row.get("binding") ?? return false
+    let providers = binding.get("providers") ?? return false
+    let p = providers.at(0) ?? return false
+    if p.get_view("repository") is .Some(project) {
+        if field_text(project,"name") != b.repo || field_text(project,"owner") != b.owner { return false }
+    }
+    providers.len() == 1 && field_text(binding,"configRevision") == revision &&
+        field_text(p,"provider") == b.provider && field_text(p,"instance") == b.instance &&
+        field_text(p,"accountId") == b.accountId && field_text(p,"primaryRemote") == b.primaryRemote &&
+        field_text(p,"readiness") == "ready" && fetch_matches(p.get("endpoint") ?? .Null,url,hash)
+}
+
+priv fn scm_receipt(g: ScmGrant, number: u64, replayed: bool) -> ScmReply {
+    let b = g.binding
+    let actor = "{\"provider\":${std.json.encode(b.provider)},\"instance\":${std.json.encode(b.instance)},\"providerAccountId\":${std.json.encode(g.providerUserId)}}"
+    let id = if b.provider == "github" { "${b.owner}/${b.repo}" } else { "${g.projectId}" }
+    let project = "{\"id\":${std.json.encode(id)},\"owner\":${std.json.encode(b.owner)},\"name\":${std.json.encode(b.repo)}}"
+    let target = "{\"repositoryId\":${std.json.encode(b.repositoryId)},\"bindingRevision\":${b.bindingRevision},\"primaryRemote\":${std.json.encode(b.primaryRemote)},\"project\":$project,\"number\":$number}"
+    ScmReply { status: 200, json: "{\"status\":\"succeeded\",\"actor\":$actor,\"target\":$target,\"replayed\":$replayed,\"result\":{}}" }
+}
+
+priv fn scm_execute(q: ScmRequest, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> ScmReply
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let b = q.context.clone()
+    let write = q.method == "POST"
+    let denied = scm_error(401, "SOURCE_CONTROL_ACCOUNT_UNAVAILABLE")
+    let busy = scm_error(503, "SOURCE_CONTROL_MUTATIONS_UNAVAILABLE")
+    if !config.scm_fixture && !write && b.provider == "gerrit" && q.path.ends_with("/repo/upstream") {
+        let access = scm_access(dir,config,b) ?? return denied
+        if !repo_live(config,meta,pages) { return denied }
+        return gerrit_upstream(access.grant)
+    }
+    let g = so_grant(b,dir,config) ?? return denied
+    let raw = if config.scm_fixture { result_raw(dir,"scm-local-account.json") ?? return denied } else { std.json.encode(g) }
+    if b.provider == "gerrit" && !write && q.path.ends_with("/repo/branches") {
+        if g.binding != b || !gr_project_valid(b) { return denied }
+        return gr_branches(g,dir,config,meta,pages)
+    }
+    let github = b.provider == "github"
+    let upstream = !write && q.path.ends_with("/repo/upstream")
+    if upstream {
+        b.owner = g.binding.owner.clone()
+        b.repo = g.binding.repo.clone()
+    }
+    let peer = ""
+    if github {
+        if !write && b.owner.is_empty() && b.repo.is_empty() && q.number != 0 {
+            b.owner = g.binding.owner.clone()
+            b.repo = g.binding.repo.clone()
+        }
+    }
+    if github && config.scm_fixture {
+        peer = result_raw(dir,"github-peer.json") ?? return denied
+        let port = std.num.parse_u64(peer) ?? return denied
+        if port < 1024 || port > 65535 || port == config.port.to_u64() || port == config.upstream.to_u64() ||
+            peer != "$port" { return denied }
+    }
+    if !answer_unique(std.json.Value.parse(raw) ?? return denied) { return denied }
+    if b.repositoryId != g.binding.repositoryId { return scm_error(409,"SOURCE_CONTROL_BINDING_REPOSITORY_MISMATCH") }
+    if b.bindingRevision != g.binding.bindingRevision { return scm_error(409,"SOURCE_CONTROL_BINDING_STALE") }
+    if b != g.binding { return scm_error(409,"SOURCE_CONTROL_BINDING_CONTEXT_MISMATCH") }
+    let actor = g.providerUserId.split("#")
+    if actor.len() != 2 || actor[0] != b.instance || actor[1].is_empty() { return denied }
+    for c in actor[1].chars() { if c < 48 || c > 57 { return denied } }
+    if !gl_current(g,dir,config,meta,pages) { return scm_error(409,"SOURCE_CONTROL_BINDING_CONTEXT_MISMATCH") }
+    let file = "scm-local-ledger.json"
+    let reserved = ""
+    let ledger: Vec<ScmRow> = []
+    if g.binding != b || !scm_project_part(b.owner) || !scm_project_part(b.repo) ||
+        b.instance.is_empty() || b.repositoryId.is_empty() || b.bindingRevision == 0 ||
+        b.primaryRemote.is_empty() || b.directory.is_empty() || (!github && g.projectId == 0) {
+        return scm_error(409, "SOURCE_CONTROL_BINDING_CONTEXT_MISMATCH")
+    }
+    if !g.ready || b.accountId.is_empty() || g.credentialRevision == 0 ||
+        !g.providerUserId.starts_with("${b.instance}#") || g.providerUserId.len() <= b.instance.len() + 1 {
+        return scm_error(401, "SOURCE_CONTROL_ACCOUNT_UNAVAILABLE")
+    }
+    if upstream && b.provider == "gerrit" { return gerrit_upstream(g) }
+    if upstream { return up_execute(UpGrant { binding: b.clone(), raw: raw.clone(), peer: peer.clone() },dir,config,meta,pages) }
+    let unknown = scm_error(409, "SOURCE_CONTROL_MUTATION_OUTCOME_UNKNOWN")
+    if write {
+        if !g.writable { return scm_error(403, "METHOD_NOT_ALLOWED") }
+        let canonical = q.clone()
+        canonical.idempotencyKey = scm_key(q.idempotencyKey)
+        // Web checks the original UTF-16 length. Trim only for the blank check.
+        let units: u64 = 0
+        for c in q.body.chars() { units += if c > 65535 { 2 } else { 1 } }
+        if q.number == 0 || q.number > 9007199254740991 || (units > 65536 && !q.path.ends_with("/update")) || scm_key(q.body).is_empty() ||
+            canonical.idempotencyKey.is_empty() || canonical.idempotencyKey.len() > 256 {
+            return scm_error(400, "INVALID_SOURCE_CONTROL_MUTATION_CONTEXT")
+        }
+        let previous = result_raw(dir,file) ?? return busy
+        ledger = so_ledger(previous) ?? return busy
+        let key = fetch_digest(canonical.idempotencyKey)
+        let digest = fetch_digest("${std.json.encode(g)}\0${std.json.encode(canonical)}")
+        for row in ledger {
+            if row.key == key {
+                if scm_refusal(row,digest) is .Some(error) { return error }
+                if row.digest != digest { return scm_error(409, "SOURCE_CONTROL_MUTATION_CONFLICT") }
+                if row.succeeded { return scm_receipt(g,q.number,true) }
+                return unknown
+            }
+        }
+        if github && hub_known(dir,key) { return scm_error(409,"SOURCE_CONTROL_MUTATION_CONFLICT") }
+        if ledger.len() >= 4096 { return busy }
+        if github {
+            if !gl_current(g,dir,config,meta,pages) ||
+                (config.scm_fixture && result_raw(dir,"github-peer.json") != .Some(peer.clone())) { return denied }
+            if !github_target(g,peer,q.number,dir,config) { return scm_error(409,"SOURCE_CONTROL_MUTATION_TARGET_INVALID") }
+        }
+        ledger.push(ScmRow { key: key.clone(), digest, succeeded: false })
+        reserved = std.json.encode(ledger)
+        if github {
+            match hub_claim_older(config,dir,key,previous,reserved) {
+                .Taken => {},
+                .Known(_) => return scm_error(409,"SOURCE_CONTROL_MUTATION_CONFLICT"),
+                _ => return busy,
+            }
+        } else if !checkpoint(dir,config,file,previous,reserved) { return busy }
+    }
+    if !write && (q.path.ends_with("/pulls/context") || q.path.ends_with("/pr/review/state")) {
+        let peers = HubPeer { binding: b.clone(), user: g.providerUserId.clone(), raw: raw.clone(), port: peer.clone() }
+        let found = hub_read(peers,q,dir,config,meta,pages) ?? return scm_error(502,"MALFORMED_PROVIDER_RESPONSE")
+        return gl_ok(found)
+    }
+    let call = scm_call(g,q,write)
+    let url = "${g.binding.instance}${call.path}"
+    let request = if github { github_request(b,peer,q) ?? return denied }
+        else if write { http.ClientRequest.post(url).with_json_body(call.body) }
+        else { http.ClientRequest.get("$url?page=1&limit=50") }
+    let failed = if write { unknown.clone() } else { scm_error(502,"MALFORMED_PROVIDER_RESPONSE") }
+    if !gl_current(g,dir,config,meta,pages) ||
+        (config.scm_fixture && github && result_raw(dir,"github-peer.json") != .Some(peer.clone())) { return failed }
+    let requested = machine_time()
+    let reply = so_send(g,dir,config,request.with_max_response_bytes(262144).with_timeout(http.ClientTimeout {
+        total_ms: 5000, connect_ms: 1000, headers_ms: 4000
+    })) ?? return failed
+    if write && reply.status >= 400 && reply.status < 500 {
+        return scm_refused(dir,config,reserved,mut ledger,reply.status.to_u64())
+    }
+    if reply.status < 200 || reply.status >= 300 { return failed }
+    let payload = std.text.from_utf8_slice(reply.body) ?? return failed
+    let doc = std.json.Value.parse(payload) ?? return failed
+    if !answer_unique(doc) { return failed }
+    if write {
+        if github && q.path.ends_with("/update") {
+            if !github_updated(doc,q) { return unknown }
+        } else {
+            let id = (doc.get("id") ?? .Null).as_u64() ?? return unknown
+            if id == 0 || id > 9007199254740991 { return unknown }
+        }
+        let last = ledger.len() - 1
+        ledger[last].succeeded = true
+        if !checkpoint(dir,config,file,reserved,std.json.encode(ledger)) { return unknown }
+        return scm_receipt(g,q.number,false)
+    }
+    if github {
+        let link = reply.headers.get("link") ?? ""
+        if q.path.ends_with("/list") && q.body.starts_with("q=") {
+            return github_search_items(g,peer,q,doc,dir,config,meta,pages) ?? failed
+        }
+        if q.path.ends_with("/references/status") {
+            let viewer = (doc.get("data") ?? .Null).get("viewer") ?? return failed
+            if gl_id(viewer,"databaseId") == 0 || g.providerUserId != "${b.instance}#${gl_id(viewer,"databaseId")}" { return failed }
+        }
+        if q.path.ends_with("/repo/branches") {
+            let names = github_branches(doc) ?? return failed
+            let next = q.clone()
+            next.number = 1
+            let size = names.len()
+            // A full page may not be the last one. Never answer with half a list.
+            while size == 100 {
+                next.number += 1
+                if next.number > 100 || !gl_current(g,dir,config,meta,pages) ||
+                    (config.scm_fixture && result_raw(dir,"github-peer.json") != .Some(peer.clone())) { return failed }
+                let more = github_request(b,peer,next) ?? return failed
+                let answer = so_send(g,dir,config,more.with_max_response_bytes(262144).with_timeout(http.ClientTimeout {
+                    total_ms: 5000, connect_ms: 1000, headers_ms: 4000
+                })) ?? return failed
+                if answer.status < 200 || answer.status >= 300 { return failed }
+                let page = std.json.Value.parse_bytes(answer.body) ?? return failed
+                if !answer_unique(page) { return failed }
+                let found = github_branches(page) ?? return failed
+                size = found.len()
+                for name in found { names.push(name.clone()) }
+            }
+            return ScmReply { status: 200, json: std.json.encode(ScmBranches { branches: names }) }
+        }
+        let result = github_read(b,q,doc,link) ?? return failed
+        if q.path.ends_with("/references/status") && gl_current(g,dir,config,meta,pages) &&
+            (!config.scm_fixture || hub_held(raw,peer,config)) {
+            hub_observe(config,pages,b,q.number,doc,requested)
+        }
+        return ScmReply { status: 200, json: result }
+    }
+    let names: Vec<str> = []
+    let page: u64 = 1
+    let current = doc.clone()
+    let more = scm_more_branches(reply.headers.get("link") ?? "",reply.headers.get("x-total-count") ?? "",page,current.len())
+    loop {
+        if !current.is_array() || current.len() > 50 { return failed }
+        for i in 0..current.len() {
+            let name = field_text(current.at(i) ?? return failed,"name")
+            if name.trim().is_empty() { return failed }
+            names.push(name.clone())
+        }
+        if !more { break }
+        if names.len() >= 2000 || page >= 40 || !gl_current(g,dir,config,meta,pages) { return failed }
+        page += 1
+        let next = so_send(g,dir,config,http.ClientRequest.get("$url?page=$page&limit=50").with_max_response_bytes(262144)
+            .with_timeout(http.ClientTimeout { total_ms: 5000, connect_ms: 1000, headers_ms: 4000 })) ?? return failed
+        if next.status < 200 || next.status >= 300 { return failed }
+        current = std.json.Value.parse_bytes(next.body) ?? return failed
+        if !answer_unique(current) { return failed }
+        more = scm_more_branches(next.headers.get("link") ?? "",next.headers.get("x-total-count") ?? "",page,current.len())
+    }
+    ScmReply { status: 200, json: std.json.encode(ScmBranches { branches: names }) }
+}
+
+priv fn scm_http(req: http.Request, meta: http.RequestMeta, original: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process,
+        std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random, ocgitlog.Native } {
+    let config = so_scope(original)
+    if !repo_live(config,meta,pages) || !request_header(req,config) { return problem(403,"Repository access denied") }
+    if req.route_id == 451 && req.param(0) == .Some("gerrit") {
+        return json(501,scm_error(501,"SOURCE_CONTROL_CAPABILITY_UNSUPPORTED").json.clone())
+    }
+    let query = if forge_route(req.route_id) { Option<ScmRequest>.None } else { scm_input(req) }
+    let provider = if query is .Some(q) { q.context.provider.clone() }
+        else if forge_route(req.route_id) { req.param(0) ?? return problem(400,"Missing provider") }
+        else { return problem(400,"Invalid source control context") }
+    if provider != "gitea" && provider != "forgejo" && !(provider == "github" && !forge_route(req.route_id)) &&
+        provider != "gerrit" {
+        return json(404,scm_error(404,"SOURCE_CONTROL_PROVIDER_UNAVAILABLE").json.clone())
+    }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return problem(503,"Profile unavailable")
+    defer dir.close_quiet()
+    let name = "scm-local.lock"
+    let flags = std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_RDWR
+    let fd = dir.open_at_bytes(std.bytes.of_str(name),flags | std.os.O_CREAT,0o600) ?? return problem(401,"Account unavailable")
+    defer std.os.close_quiet(move fd)
+    std.os.flock(fd,.ExclusiveNonBlocking) ?? return problem(503,"Source control busy")
+    let st = fd.fstat() ?? return problem(503,"Profile unavailable")
+    let pin = Profile { path: name.clone(), dev: std.sys.stat_dev(st), inode: std.sys.stat_ino(st) }
+    if !writer_stat(st,pin) || !writer_dir(config,dir) ||
+        !writer_stat(dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW) ?? return problem(503,"Profile unavailable"),pin) {
+        return problem(503,"Profile unavailable")
+    }
+    let local = so_local(req,config) || config.scm_fixture
+    let result = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: local, allow_private_ips: local }) } {
+        if query is .Some(q) { scm_execute(q,dir,config,meta,pages) }
+        else { forge_execute(req,provider,dir,config,meta,pages) }
+    }
+    json(result.status.to_u16(),move result.json)
+}

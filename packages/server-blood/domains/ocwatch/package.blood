@@ -1,0 +1,5 @@
+Package {
+    name: "ocwatch"
+    ffi: Ffi { symbols: [] }
+    deps: [Dep { name: "ocorchestrator", allow_ffi: true }, Dep { name: "ocdispatch" }]
+}

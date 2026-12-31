@@ -1,0 +1,94 @@
+namespace core
+
+pub fn self_update_preamble(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let facts = c.arg(0)
+    let at = c.text(c.get(facts, "at")?)?
+    let text = "\n=== OpenChamber update $at ==="
+    for name in ["currentVersion", "targetVersion", "packageManager", "packageManagerReason", "packageManagerCommand", "packagePath",
+        "globalNodeModulesRoot", "mode", "launchMode", "updateCommand", "restartCommand", "logPath"] {
+        let value = c.get(facts, name)?
+        text.push("\n$name=${if c.ct(value)? { c.cs(value)? } else { "unknown" }}")
+    }
+    c.string(text)?
+}
+
+priv fn self_update_argument(value: str, windows: bool) -> str {
+    if !windows { return self_update_single(value) }
+    let escaped = value.replace("\"", "\"\"")
+    "\"$escaped\""
+}
+
+// The installed CLI may be gone after a failed install, so the one on PATH is tried next.
+pub fn self_update_relaunch(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let launch = c.arg(0)
+    let plist = c.get(launch, "launchdPlistPath")?
+    if c.ct(plist)? {
+        let service = "gui/$$(id -u)"
+        let file = self_update_single(c.text(plist)?)
+        return c.string("launchctl kickstart -k $service/dev.openchamber.web || launchctl bootstrap $service $file")?
+    }
+    let windows = c.ct(c.get(launch, "windows")?)?
+    let runtime = self_update_argument(c.text(c.get(launch, "execPath")?)?, windows)
+    let cli = self_update_argument(c.text(c.get(launch, "cliEntry")?)?, windows)
+    let options = " serve --port ${c.text(c.get(launch, "port")?)?}"
+    let host = c.get(launch, "host")?
+    if c.ct(host)? {
+        options.push(" --host ")
+        options.push(self_update_argument(c.text(host)?, windows))
+    }
+    if c.ct(c.get(launch, "apiOnly")?)? { options.push(" --api-only") }
+    let start = if c.ct(c.get(launch, "nativeCli")?)? { cli } else { "$runtime $cli" }
+    c.string("($start$options) || (openchamber$options)")?
+}
+
+pub fn self_update_posix(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let preamble = self_update_single(c.text(c.arg(0))?)
+    let update = c.text(c.arg(1))?
+    let restart = c.text(c.arg(2))?
+    let mark = self_update_single(c.text(c.arg(3))?)
+    let script = "\n"
+    for line in [
+        "printf '%s\n' $preamble",
+        "sleep 2",
+        update,
+        "if [ $$? -eq 0 ]; then",
+        "  echo \"Update successful, restarting OpenChamber...\"",
+        "else",
+        "  echo \"Update failed, starting the installed version again...\"",
+        "  : > $mark",
+        "fi",
+        restart,
+    ] { script.push("            $line\n") }
+    script.push("          ")
+    c.string(script)?
+}
+
+priv fn self_update_echo(line: str) -> str {
+    if line.is_empty() { return "echo." }
+    let text = line.replace("^", "^^").replace("%", "%%")
+    for mark in ["&", "|", "<", ">", "(", ")"] { text = text.replace(mark, "^$mark") }
+    "echo $text"
+}
+
+// `call` keeps the batch file running after a .cmd shim. `ping` waits without needing a console.
+pub fn self_update_windows(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let update = c.text(c.arg(1))?.replace("%", "%%")
+    let restart = c.text(c.arg(2))?.replace("%", "%%")
+    let mark = c.text(c.arg(3))?.replace("%", "%%")
+    let lines: Vec<str> = ["@echo off"]
+    for line in c.text(c.arg(0))?.split("\n") { lines.push(self_update_echo(line)) }
+    for line in [
+        "ping -n 3 127.0.0.1 >nul",
+        "call $update",
+        "if %ERRORLEVEL% EQU 0 (",
+        "  echo Update successful, restarting OpenChamber...",
+        ") else (",
+        "  echo Update failed, starting the installed version again...",
+        "  type nul > \"$mark\"",
+        ")",
+        restart,
+        "del \"%~f0\"",
+        "",
+    ] { lines.push(line.clone()) }
+    c.string(std.text.join(lines, "\r\n"))?
+}

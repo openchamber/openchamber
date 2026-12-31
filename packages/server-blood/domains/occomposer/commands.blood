@@ -1,0 +1,185 @@
+namespace occomposer
+
+priv fn model_name(raw: std.json.Value, variant: str) -> str {
+    let provider = ""
+    let model = ""
+    let chosen = trim(variant)
+    if raw.is_object() {
+        provider = trim(text(raw, "providerID"))
+        model = trim(if field(raw, "modelID").is_null() { text(raw, "model") } else { text(raw, "modelID") })
+        chosen = trim(text(raw, "variant"))
+    } else {
+        let value = trim(raw.as_str() ?? "")
+        let slash = value.find("/") ?? return ""
+        provider = trim(value[0..slash])
+        if provider.contains("#") { return "" }
+        let hash = value.find_from("#", slash + 1) ?? value.len()
+        model = trim(value[slash + 1..hash])
+        if hash < value.len() { chosen = trim(value[hash + 1..value.len()]) }
+        if chosen.contains("#") { chosen = "" }
+    }
+    if provider.is_empty() || model.is_empty() { return "" }
+    if chosen.is_empty() { return "$provider/$model" }
+    "$provider/$model#$chosen"
+}
+
+priv fn entity(raw: std.json.Value, body: str) -> std.json.Value {
+    let out = std.json.object()
+    if !body.is_empty() { out.push("template", .Str(body.clone())) }
+    else if field(raw, "template").is_str() { out.push("template", field(raw, "template")) }
+    for k in ["description", "agent"] {
+        if field(raw, k).is_str() { out.push(k, field(raw, k)) }
+    }
+    let model = model_name(field(raw, "model"), text(raw, "variant"))
+    if !model.is_empty() { out.push("model", .Str(model)) }
+    for k in ["subagent", "subtask"] {
+        if field(raw, k).as_bool().is_some() {
+            out.push("subagent", field(raw, k))
+            break
+        }
+    }
+    out.finish()
+}
+
+priv fn command_json(src: Source) -> str {
+    let out = std.json.object()
+    out.push("source", .Str(src.kind.clone()))
+    out.push("scope", if src.scope.is_empty() { .Null } else { .Str(src.scope.clone()) })
+    out.push("path", if src.path.is_empty() { .Null } else { .Str(src.path.clone()) })
+    out.push("legacy", .Bool { value: src.legacy })
+    out.push("config", entity(src.fields, src.body))
+    out.finish().encode()
+}
+
+priv fn md_paths(p: Paths, name: str, all: bool = false) -> Vec<CommandFile> needs { std.sys.Fs } fails { Error } {
+    valid_entity(name)?
+    let found: Vec<CommandFile> = []
+    for root in roots(p) {
+        if !found.is_empty() && root != p.config { continue }
+        let file = md_place(p, root, name)?
+        if file.present {
+            found.push(move file)
+            if !all { break }
+        }
+    }
+    found
+}
+
+priv fn command(p: Paths, name: str) -> Source needs { std.sys.Fs } fails { Error } {
+    let paths = md_paths(p, name)?
+    if paths.is_empty() { return lookup(layers(p)?, "commands", name)? }
+    let file = paths[0]
+    let src = markdown_source(file.path, file.scope, file.target)?
+    for k in keys_of(src.fields) {
+        if k != "template" && k != "description" && k != "agent" && k != "model" && k != "subagent" {
+            src.legacy = true
+            break
+        }
+    }
+    src
+}
+
+priv fn commands(p: Paths, names: Vec<str>) -> Reply needs { std.sys.Fs } fails { Error } {
+    let filtered = names.filter { name => !name.is_empty() }
+    if filtered.len() > 500 { fail Error { status: 400, message: "Too many commands" } }
+    for name in filtered { valid_entity(name)? }
+    let rows: Vec<str> = []
+    for name in filtered {
+        let src = command(p, name) ?? continue
+        rows.push("{\"name\":${quote(name)},\"entry\":${command_json(src)}}")
+    }
+    Reply { json: "{\"commands\":[${std.text.join(rows, ",")}]}" }
+}
+
+priv fn update_fields(src: Source, body: std.json.Value) -> std.json.Value {
+    let result = entity(src.fields, src.body)
+    for k in keys_of(body) {
+        if k == "scope" { continue }
+        let item = field(body, k)
+        if k == "variant" && item.is_null() {
+            let model = model_name(field(result, "model"), "")
+            if !model.is_empty() { result = put(result, "model", .Str(model.split("#")[0].clone())) }
+        } else {
+            result = put(result, if k == "subtask" { "subagent" } else { k.clone() }, move item)
+        }
+    }
+    entity(result, "")
+}
+
+priv fn update_template(p: Paths, src: Source, name: str, next: std.json.Value) needs { std.sys.Fs } fails { Error } {
+    let template = text(src.fields, "template")
+    let ref = trim(template)
+    if !lower(ref).starts_with("{file:") || !ref.ends_with("}") || ref.len() <= 7 || template == text(next, "template") {
+        update_json(p, src, "commands", name, next)?
+        return
+    }
+    let target = trim(ref[6..ref.len() - 1])
+    let path = ocdirlock.joined(p.config, target)
+    // Project data must never redirect a write into a user profile.
+    let base = if src.scope == "project" { p.directory.clone() } else { p.config.clone() }
+    let (config, backup) = config_target(p, src)?
+    if target.is_empty() || !path.starts_with("$base/") || path == config || path == backup {
+        fail Error { message: "Invalid template file reference for command $name" }
+    }
+    let present = exists(path)?
+    let previous = if present { read(path)? } else { "" }
+    save(path, text(next, "template"))?
+    if (try update_json(p, src, "commands", name, put(next, "template", .Str(template.clone())))).is_err() {
+        if present { save(path, previous)? } else { remove(path)? }
+        fail Error {}
+    }
+}
+
+priv fn write_command(p: Paths, name: str, body: std.json.Value, create: bool) -> Reply needs { std.sys.Fs } fails { Error } {
+    valid_entity(name)?
+    let project = create && text(body, "scope") == "project"
+    if project && p.directory.is_empty() { fail Error { status: 400, message: "Select a checkout to create a project command." } }
+    let src = command(p, name)?
+    if create && src.kind != "none" {
+        let where = if src.kind == "json" { "in opencode.json" } else { "as ${src.scope}-level .md file" }
+        fail Error { message: "Command $name already exists $where" }
+    }
+    if src.invalid { fail Error {} }
+    if src.kind == "none" {
+        let base = if project { "${p.directory}/.opencode" } else { p.config.clone() }
+        src = Source { path: "$base/commands/$name.md", scope: if project { "project" } else { "user" }, kind: "md" }
+    }
+    let config = if create { entity(body, "") } else { update_fields(src, body) }
+    if src.kind == "json" { update_template(p, src, name, config)? }
+    else {
+        let target = command_target(p, src.scope, src.path)?
+        save(target, render(put(config, "template", .Null), text(config, "template"), false))?
+    }
+    let action = if create { "created" } else { "updated" }
+    applied("Command $name $action successfully.", src, create, false)
+}
+
+priv fn delete_command(p: Paths, name: str) -> Reply needs { std.sys.Fs } fails { Error } {
+    let paths = md_paths(p, name, true)?
+    let src = lookup(layers(p)?, "commands", name)?
+    if paths.is_empty() && src.kind == "none" { fail Error { message: "Command \"$name\" not found" } }
+    let originals: Vec<(str, str, bool)> = []
+    for file in paths {
+        let parent = std.path.parent(file.path) ?? fail Error {}
+        let bound = command_bound(p, file.scope)
+        let .Some(dir) = follow(bound, parent)? else { fail Error {} }
+        let place = "$dir${file.path[parent.len()..file.path.len()]}"
+        let raw = read(file.target)?
+        if place == file.target { originals.push((place.clone(), raw, false)) }
+        else { originals.push((place.clone(), std.sys.Fs.read_link(place) ?? fail Error {}, true)) }
+    }
+    let deleted: u64 = 0
+    for (path, _, _) in originals {
+        if (try std.sys.Fs.remove(path)).is_err() { break }
+        deleted += 1
+    }
+    if deleted != paths.len() || (src.kind == "json" && (try update_json(p, src, "commands", name, .Null)).is_err()) {
+        for i in 0..deleted {
+            let (path, data, link) = originals[i]
+            if link { std.sys.Fs.symlink(data, path) ?? fail Error {} }
+            else { save(path, data)? }
+        }
+        fail Error {}
+    }
+    applied("Command $name deleted successfully.", Source {}, false, false)
+}

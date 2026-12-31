@@ -1,0 +1,1353 @@
+namespace server
+
+@derive(Copy, std.Json)
+priv struct Compatibility {}
+
+@derive(std.Json)
+priv struct Health {
+    pub serverId: str = "",
+    pub status: str = "ok",
+    pub timestamp: str,
+    pub openchamberVersion: str,
+    pub runtime: str = "blood",
+    pub compatibility: Compatibility = Compatibility {},
+    pub openCodePort: Option<u16> = .None,
+    pub openCodeRunning: bool = false,
+    pub isOpenCodeReady: bool = false,
+    pub openCodeSecureConnection: bool = false,
+    pub openCodeAuthSource: Option<str> = .None,
+    pub openCodeProxy: Option<str> = .None,
+    pub openCodeWatchShortage: std.json.Value = .Null,
+    pub lastOpenCodeError: Option<str> = .None,
+    pub lastOpenCodeHealthFailure: Option<str> = .None,
+    pub lastOpenCodeRestartDiagnostics: Option<str> = .None,
+}
+
+@derive(std.Json)
+priv struct Failure {
+    pub error: str,
+}
+
+priv layer Routes(version: str, config: Access, blocked: bool, reg: octerminal.Registry, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    theme_change: std.sync.Shared<std.sync.Mutex<bool>>, links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>,
+    output: std.sync.Shared<std.sync.Mutex<GitOutput>>, voice: std.sync.Shared<std.sync.Mutex<VoiceHost>>,
+    uploads: std.sync.Channel<UploadJob>, bells: std.sync.Shared<Bells>, skills: std.sync.Shared<std.sync.Mutex<Skills>>): http.Exchange, http.Ticker
+    needs { AccountGate, ocorchestrator.Native, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, DesktopChannel, SpaceIO, http.SseHub, ModelFiles, AsrCancellation, SherpaCancellation, Liveness, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, pty.PtySys, octerminal.ProcessTable } {
+    let peers: std.sync.Mutex<Vec<Peer>> = std.sync.Mutex.new(Vec.new_linear<Peer>())
+    let previews: std.sync.Mutex<PreviewTunnels> = std.sync.Mutex.new(PreviewTunnels { live: Vec.new_linear<PreviewBridge>() })
+    defer preview_shutdown(move previews)
+    let voice_sockets: std.sync.Mutex<Vec<Peer>> = std.sync.Mutex.new(Vec.new_linear<Peer>())
+    defer voice_close(move voice_sockets)
+    let events: std.sync.Mutex<Vec<Events>> = std.sync.Mutex.new(Vec.new_linear<Events>())
+    let session: std.sync.Mutex<BrowserSession> = browser_sessions(blocked)
+    let window: std.sync.Mutex<WindowFrame> = std.sync.Mutex.new(WindowFrame {})
+    let captures: std.sync.Mutex<Map<u32,SpaceHead>> = std.sync.Mutex.new(Map.new())
+    let upload_heads: std.sync.Mutex<Map<u32, UploadHead>> = std.sync.Mutex.new(Map.new())
+    let cards: std.sync.Mutex<Cards> = std.sync.Mutex.new(Cards {})
+    let flush_at: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+    let pace: std.sync.Mutex<Pace> = std.sync.Mutex.new(Pace {})
+    defer close_peers(move peers, reg)
+    defer close_feeds(move events)
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/health", 1)?
+        b.add(http.Method.Get, "/api/desktop/work", 1597)?
+        b.add_with_plan(http.Method.Get, "/api/desktop/idle", 1598, http.BodyPlan.Worker { max_bytes: .Some(0) })?
+        let walk_get = http.BodyPlan.Worker { max_bytes: .Some(0) }
+        let walk_post = http.BodyPlan.Worker { max_bytes: .Some(65536) }
+        b.add_with_plan(http.Method.Get, "/api/walkthrough", 610, walk_get)?
+        b.add_with_plan(http.Method.Get, "/api/walkthrough/progress", 611, walk_get)?
+        b.add_with_plan(http.Method.Get, "/api/walkthrough/pr-diff", 612, walk_get)?
+        b.add_with_plan(http.Method.Get, "/api/walkthrough/pr-file", 613, walk_get)?
+        b.add_with_plan(http.Method.Post, "/api/walkthrough/generate", 614, walk_post)?
+        b.add_with_plan(http.Method.Post, "/api/walkthrough/cancel", 615, walk_post)?
+        desktop_chat_routes(mut b)?
+        b.add(http.Method.Options, "/api/config/settings", 901)?
+        b.add(http.Method.Options, "/api/opencode/health", 902)?
+        b.add(http.Method.Options, "/api/opencode/version", 903)?
+        b.add(http.Method.Options, "/auth/session", 904)?
+        b.add(http.Method.Options, "/health", 905)?
+        b.add(http.Method.Options, "/api/extension-waits", 906)?
+        b.add(http.Method.Options, "/api/projects/{project}/scheduled-tasks", 907)?
+        b.add(http.Method.Options, "/api/projects/{project}/scheduled-tasks/{task}/run", 908)?
+        b.add(http.Method.Options, "/api/dictation/status", 909)?
+        b.add(http.Method.Options, "/api/dictation/tts/speak", 910)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/limit-failover", 826, .Worker { max_bytes: .Some(262144) })?
+        b.add_with_plan(http.Method.Post, "/api/credential/{id}/activate", 828, .Worker { max_bytes: .Some(16384) })?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/limit-failover/settle", 827, .Buffer { max_bytes: .Some(16384) })?
+        let tracker_plan = http.BodyPlan.Worker { max_bytes: .Some(16384) }
+        b.add_with_plan(http.Method.Get, "/linear/oauth/callback", 1210, tracker_plan)?
+        b.add_with_plan(http.Method.Get, "/api/linear/auth/status", 1211, tracker_plan)?
+        b.add_with_plan(http.Method.Get, "/api/linear/issues/list", 1212, tracker_plan)?
+        b.add_with_plan(http.Method.Get, "/api/linear/issues/get", 1213, tracker_plan)?
+        b.add_with_plan(http.Method.Get, "/api/linear/issues/states", 1214, tracker_plan)?
+        b.add_with_plan(http.Method.Get, "/api/linear/mapping", 1215, tracker_plan)?
+        b.add_with_plan(http.Method.Get, "/api/linear/preferences", 1216, tracker_plan)?
+        b.add_with_plan(http.Method.Post, "/api/linear/auth/start", 1217, tracker_plan)?
+        b.add_with_plan(http.Method.Post, "/api/linear/auth/activate", 1218, tracker_plan)?
+        b.add_with_plan(http.Method.Post, "/api/linear/issues/update", 1219, tracker_plan)?
+        b.add_with_plan(http.Method.Post, "/api/linear/session-status", 1220, tracker_plan)?
+        b.add_with_plan(http.Method.Put, "/api/linear/mapping", 1221, tracker_plan)?
+        b.add_with_plan(http.Method.Put, "/api/linear/preferences", 1222, tracker_plan)?
+        b.add_with_plan(http.Method.Delete, "/api/linear/auth", 1223, tracker_plan)?
+        let tracker_route: u32 = 1200
+        for method in [http.Method.Get, http.Method.Post, http.Method.Put, http.Method.Delete, http.Method.Patch] {
+            b.add_with_plan(method, "/api/tracker", tracker_route, tracker_plan)?
+            b.add_with_plan(method, "/api/tracker/*path", tracker_route + 1, tracker_plan)?
+            tracker_route += 2
+        }
+        b.add(http.Method.Get, "/api/*path", 2)?
+        b.add(http.Method.Get, "/connect", 1348)?
+        b.add(http.Method.Get, "/auth/session", 3)?
+        b.add_with_plan(http.Method.Get, "/auth/passkey/status", 201, .Worker { max_bytes: .Some(0) })?
+        let options = http.BodyPlan.Buffer { max_bytes: .Some(8192) }
+        let verify = http.BodyPlan.Buffer { max_bytes: .Some(102400) }
+        b.add_with_plan(http.Method.Post, "/auth/passkey/register/options", 202, options)?
+        b.add_with_plan(http.Method.Post, "/auth/passkey/register/verify", 203, verify)?
+        b.add_with_plan(http.Method.Post, "/auth/passkey/authenticate/options", 204, options)?
+        b.add_with_plan(http.Method.Post, "/auth/passkey/authenticate/verify", 205, verify)?
+        b.add(http.Method.Get, "/api/passkeys", 206)?
+        b.add_with_plan(http.Method.Patch, "/api/passkeys/{id}", 207, options)?
+        b.add(http.Method.Delete, "/api/passkeys/{id}", 208)?
+        b.add_with_plan(http.Method.Get, "/api/git/status", 4, .Worker { max_bytes: .Some(0) })?
+        b.add_with_plan(http.Method.Get, "/api/terminal/sessions", 5, .Worker { max_bytes: .Some(0) })?
+        b.add_with_plan(http.Method.Post, "/api/terminal/create", 6, .Worker { max_bytes: .Some(524288) })?
+        b.add_with_plan(http.Method.Post, "/api/terminal/{id}/resize", 7, .Buffer { max_bytes: .Some(8192) })?
+        b.add(http.Method.Delete, "/api/terminal/{id}", 8)?
+        b.add(http.Method.Get, "/api/terminal/ws", 9)?
+        b.add_with_plan(http.Method.Get, "/api/dev-servers", 831, .Worker { max_bytes: .Some(0) })?
+        b.add(http.Method.Get, "/api/dev-tunnel", 832)?
+        b.add(http.Method.Options, "/api/dev-servers", 833)?
+        b.add(http.Method.Post, "/api/dictation/models/parakeet-uk-v3-int8/download", 444)?
+        b.add(http.Method.Options, "/api/dictation/models/parakeet-uk-v3-int8/download", 911)?
+        b.add(http.Method.Delete, "/api/dictation/models/parakeet-uk-v3-int8", 446)?
+        b.add(http.Method.Options, "/api/dictation/models/parakeet-uk-v3-int8", 913)?
+        b.add_with_plan(http.Method.Post, "/api/dictation/models/{id}/download", 2600, .Worker { max_bytes: .Some(1024) })?
+        b.add(http.Method.Options, "/api/dictation/models/{id}/download", 2602)?
+        b.add_with_plan(http.Method.Delete, "/api/dictation/models/{id}", 2601, .Worker { max_bytes: .Some(0) })?
+        b.add(http.Method.Options, "/api/dictation/models/{id}", 2603)?
+        b.add(http.Method.Get, "/api/dictation/status", 441)?
+        b.add(http.Method.Get, "/api/dictation/ws", 442)?
+        voice_read_routes(mut b)?
+        voice_speech_routes(mut b)?
+        b.add_with_plan(http.Method.Post, "/api/dictation/tts/speak", 443, .Worker { max_bytes: .Some(1048576) })?
+        b.add_with_plan(http.Method.Post, "/api/terminal/{id}/restart", 11, .Worker { max_bytes: .Some(8192) })?
+        b.add_with_plan(http.Method.Post, "/api/terminal/{id}/appearance", 12, .Buffer { max_bytes: .Some(8192) })?
+        b.add(http.Method.Get, "/api/terminal/shells", 840)?
+        b.add_with_plan(http.Method.Post, "/api/terminal/touch", 841, .Buffer { max_bytes: .Some(65536) })?
+        b.add_with_plan(http.Method.Post, "/api/terminal/force-kill", 842, .Buffer { max_bytes: .Some(65536) })?
+        // Register both verbs at the same specificity, or a static route
+        // shadows the wildcard for the other verb.
+        b.add_with_plan(http.Method.Post, "/api/*path", 10, .Buffer { max_bytes: .Some(1048576) })?
+        let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
+        b.add_with_plan(http.Method.Get, "/api/diagnostics/local-files", 811, read)?
+        b.add_with_plan(http.Method.Get, "/api/diagnostics/opencode-load", 812, read)?
+        let warm = http.BodyPlan.Worker { max_bytes: .Some(8192) }
+        b.add_with_plan(http.Method.Get, "/api/session-warming", 210, read)?
+        b.add_with_plan(http.Method.Put, "/api/session-warming/mode", 211, warm)?
+        b.add_with_plan(http.Method.Put, "/api/session-warming/duration", 212, warm)?
+        b.add_with_plan(http.Method.Put, "/api/session-warming/sessions/{id}", 213, warm)?
+        b.add_with_plan(http.Method.Get, "/api/git/branches", 13, read)?
+        b.add_with_plan(http.Method.Get, "/api/git/diff", 80, read)?
+        b.add_with_plan(http.Method.Get, "/api/git/file-diff", 81, read)?
+        b.add_with_plan(http.Method.Post, "/api/experimental/fs/watch", 2261, .Worker { max_bytes: .Some(32768) })?
+        b.add_with_plan(http.Method.Delete, "/api/experimental/fs/watch", 2262, .Worker { max_bytes: .Some(32768) })?
+        b.add_with_plan(http.Method.Get, "/api/git/log", 90, read)?
+        b.add_with_plan(http.Method.Get, "/api/git/commit-files", 91, read)?
+        b.add_with_plan(http.Method.Get, "/api/git/commit-diff", 92, read)?
+        b.add_with_plan(http.Method.Get, "/api/git/commit-file-diff", 93, read)?
+        b.add_with_plan(http.Method.Get, "/api/git/range-diff", 83, read)?
+        b.add_with_plan(http.Method.Get, "/api/git/range-files", 84, read)?
+        b.add_with_plan(http.Method.Get, "/api/git/range-file-versions", 85, read)?
+        b.add_with_plan(http.Method.Get, "/api/git/branch-base", 86, read)?
+        b.add_with_plan(http.Method.Get, "/api/git/worktree-type", 87, read)?
+        b.add_with_plan(http.Method.Get, "/api/git/blame", 89, read)?
+        b.add_with_plan(http.Method.Post, "/api/vcs/init", 2630, .Worker { max_bytes: .Some(8192) })?
+        b.add_with_plan(http.Method.Post, "/api/git/commit-summaries", 88, .Worker { max_bytes: .Some(1048576) })?
+        b.add_with_plan(http.Method.Delete, "/api/openchamber/spaces/{id}", 460, warm)?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/spaces", 461, read)?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/spaces/{id}/apply", 462, read)?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/spaces/{id}/journal", 463, read)?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/spaces/{id}/setup", 464, read)?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/spaces/archives", 465, read)?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/spaces/catalog-providers", 466, read)?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/spaces/custom-providers", 467, read)?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/spaces/idle-stop", 468, read)?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/spaces/logins", 469, read)?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/spaces/places", 470, read)?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/spaces/places/{id}/disk", 471, read)?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/spaces/places/local/setup", 472, read)?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/spaces/switch", 473, read)?
+        // Up to 100 commands of 4000 UTF-16 units, including JSON escapes.
+        // Match the native setupStart input ceiling rather than the small control bodies.
+        let space_setup = http.RoutePolicy { max_body: .Some(4194304), body_plan: .Worker { max_bytes: .Some(4194304) } }
+        b.add(http.Method.Post, "/api/openchamber/spaces", 474, space_setup)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/spaces/{id}/apply", 475, warm)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/spaces/{id}/grants", 476, warm)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/spaces/{id}/network/domains", 477, warm)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/spaces/{id}/restart", 478, warm)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/spaces/{id}/restart-opencode", 479, warm)?
+        b.add(http.Method.Post, "/api/openchamber/spaces/{id}/setup", 480, space_setup)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/spaces/{id}/start", 481, warm)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/spaces/{id}/stop", 482, warm)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/spaces/places/{id}/clean-up", 483, warm)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/spaces/places/{id}/image", 484, warm)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/spaces/places/local/setup", 485, warm)?
+        b.add_with_plan(http.Method.Put, "/api/openchamber/spaces/{id}/task-title", 486, warm)?
+        b.add_with_plan(http.Method.Put, "/api/openchamber/spaces/idle-stop", 487, warm)?
+        b.add_with_plan(http.Method.Put, "/api/openchamber/spaces/machine", 488, warm)?
+        b.add_with_plan(http.Method.Put, "/api/openchamber/spaces/switch", 489, warm)?
+        b.add_with_plan(http.Method.Get, "/api/config/settings", 14, read)?
+        if SETTINGS_SAVE {
+            b.add_with_plan(http.Method.Put, "/api/config/settings", 851, http.BodyPlan.Worker { max_bytes: .Some(1048576) })?
+        }
+        b.add_with_plan(http.Method.Get, "/api/fs/list", 15, read)?
+        b.add_with_plan(http.Method.Get, "/api/fs/stat", 16, read)?
+        b.add_with_plan(http.Method.Get, "/api/fs/read", 17, read)?
+        classification_routes(mut b)?
+        b.add_with_plan(http.Method.Get, "/api/small-model", 881, read)?
+        b.add(http.Method.Post, "/api/small-model/generate", 882, http.RoutePolicy { max_body: .Some(8388608), body_plan: .Worker { max_bytes: .Some(8388608) } })?
+        b.add_with_plan(http.Method.Get, "/api/fs/raw", 18, read)?
+        discovery_routes(mut b)?
+        file_open_routes(mut b)?
+        b.add_with_plan(http.Method.Get, "/api/fs/directory-stat", 1706, read)?
+        b.add_with_plan(http.Method.Post, "/api/fs/directory-stats", 1707, .Worker { max_bytes: .Some(1048576) })?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/sessions/{id}/markdown-image-grants", 655, .Worker { max_bytes: .Some(262144) })?
+        let change = http.RoutePolicy { max_body: .Some(FILE_BODY), body_plan: .Worker { max_bytes: .Some(FILE_BODY) } }
+        b.add(http.Method.Post, "/api/fs/write", 1700, change)?
+        b.add(http.Method.Post, "/api/fs/create", 1701, change)?
+        b.add(http.Method.Post, "/api/fs/mkdir", 1702, change)?
+        b.add(http.Method.Post, "/api/fs/rename", 1703, change)?
+        b.add(http.Method.Post, "/api/fs/delete", 1704, change)?
+        b.add(http.Method.Post, "/api/fs/clone", 1709, change)?
+        b.add_with_plan(http.Method.Post, "/api/fs/exec", 1960, .Worker { max_bytes: .Some(1048576) })?
+        b.add_with_plan(http.Method.Get, "/api/fs/exec/{jobId}", 1961, read)?
+        b.add_with_plan(http.Method.Post, "/api/fs/upload", 1705, read)?
+        b.add_with_plan(http.Method.Post, "/api/experimental/fs/write", 1708, read)?
+        // A named machine must be verified off the reactor before a read.
+        b.add_with_plan(http.Method.Get, "/api/session", 19, read)?
+        b.add_with_plan(http.Method.Get, "/api/session/{id}", 20, read)?
+        b.add_with_plan(http.Method.Get, "/api/session/{id}/message", 21, read)?
+        b.add_with_plan(http.Method.Get, "/api/session/{id}/inbox", 2215, read)?
+        b.add_with_plan(http.Method.Get, "/api/location", 2250, read)?
+        b.add_with_plan(http.Method.Get, "/api/config", 2251, read)?
+        b.add_with_plan(http.Method.Get, "/api/model", 2252, read)?
+        b.add_with_plan(http.Method.Get, "/api/model/default", 2253, read)?
+        b.add_with_plan(http.Method.Get, "/api/agent", 2254, read)?
+        b.add_with_plan(http.Method.Get, "/api/command", 2255, read)?
+        b.add_with_plan(http.Method.Get, "/api/mcp", 2256, read)?
+        b.add_with_plan(http.Method.Get, "/api/form", 2257, read)?
+        b.add_with_plan(http.Method.Get, "/api/permission/request", 2258, read)?
+        b.add_with_plan(http.Method.Get, "/api/shell", 2259, read)?
+        b.add_with_plan(http.Method.Get, "/api/vcs", 2260, read)?
+        // Checking the parent chat or creating on a paired machine waits for
+        // another process, which only a worker may do.
+        b.add_with_plan(http.Method.Post, "/api/session", 22, .Worker { max_bytes: .Some(1048576) })?
+        b.add_with_plan(http.Method.Get, "/api/git/check", 23, read)?
+        b.add_with_plan(http.Method.Get, "/api/git/toplevel", 24, read)?
+        b.add_with_plan(http.Method.Post, "/api/git/status/batch", 25, .Worker { max_bytes: .Some(1048576) })?
+        b.add_with_plan(http.Method.Post, "/api/git/projects", 26, .Worker { max_bytes: .Some(1048576) })?
+        let write = http.BodyPlan.Worker { max_bytes: .Some(1048576) }
+        b.add_with_plan(http.Method.Get, "/api/git/identities", 220, read)?
+        b.add_with_plan(http.Method.Post, "/api/git/identities", 221, write)?
+        b.add_with_plan(http.Method.Put, "/api/git/identities/{id}", 222, write)?
+        b.add_with_plan(http.Method.Delete, "/api/git/identities/{id}", 223, read)?
+        b.add_with_plan(http.Method.Get, "/api/git/global-identity", 224, read)?
+        b.add_with_plan(http.Method.Get, "/api/git/current-identity", 225, read)?
+        b.add_with_plan(http.Method.Get, "/api/git/has-local-identity", 226, read)?
+        b.add_with_plan(http.Method.Post, "/api/git/set-identity", 227, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/validate-directory", 228, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/canonicalize-worktree-state", 229, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/stage", 235, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/unstage", 236, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/apply-hunk", 237, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/revert", 238, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/commit", 239, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/branches", 240, write)?
+        b.add_with_plan(http.Method.Delete, "/api/git/branches", 241, write)?
+        b.add_with_plan(http.Method.Put, "/api/git/branches/rename", 242, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/checkout", 243, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/checkout-commit", 244, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/cherry-pick", 245, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/revert-commit", 246, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/reset-to-commit", 247, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/change-id", 248, write)?
+        b.add_with_plan(http.Method.Get, "/api/git/stashes", 249, read)?
+        b.add_with_plan(http.Method.Post, "/api/git/stashes/file-counts", 250, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/stash", 251, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/stash/apply", 252, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/stash/pop", 253, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/stash/drop", 254, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/merge", 255, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/merge/abort", 256, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/merge/continue", 257, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/rebase", 258, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/rebase/abort", 259, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/rebase/continue", 260, write)?
+        b.add_with_plan(http.Method.Get, "/api/git/conflict-details", 261, read)?
+        b.add_with_plan(http.Method.Post, "/api/git/integrate/plan", 262, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/integrate/conflicts", 263, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/integrate/conflict-details", 264, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/integrate/cherry-pick-status", 265, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/integrate/run", 266, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/integrate/abort", 267, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/integrate/continue", 268, write)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/agent-tool", 181, write)?
+        owned_routes(mut b)?
+        b.add_with_plan(http.Method.Post, "/api/tracked-items/interest", 871, .Buffer { max_bytes: .Some(131072) })?
+        b.add_with_plan(http.Method.Post, "/api/tracked-items/presence", 872, .Buffer { max_bytes: .Some(131072) })?
+        b.add_with_plan(http.Method.Post, "/api/tracked-items/refresh", 873, .Buffer { max_bytes: .Some(131072) })?
+        b.add_with_plan(http.Method.Post, "/api/browser-control/active", 650, .Buffer { max_bytes: .Some(4096) })?
+        view_routes(mut b)?
+        standalone_routes(mut b)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/node/agent-action", 183, write)?
+        b.add_with_plan(http.Method.Post, WORKFLOW_AGENT, 1929, .Worker { max_bytes: .Some(1048576) })?
+        b.add_with_plan(http.Method.Get, OUTBOX_PATH, 1930, read)?
+        b.add_with_plan(http.Method.Post, "$OUTBOX_PATH/ack", 1931, .Worker { max_bytes: .Some(131072) })?
+        b.add_with_plan(http.Method.Get, "/api/config/mcp", 184, read)?
+        b.add_with_plan(http.Method.Get, "/api/config/mcp/{name}", 185, read)?
+        b.add_with_plan(http.Method.Get, "/api/config/machine-mcp", 186, read)?
+        b.add_with_plan(http.Method.Get, "/api/config/machine-mcp/{name}", 187, read)?
+        b.add_with_plan(http.Method.Post, "/api/config/mcp/{name}", 188, write)?
+        b.add_with_plan(http.Method.Patch, "/api/config/mcp/{name}", 189, write)?
+        b.add_with_plan(http.Method.Delete, "/api/config/mcp/{name}", 190, read)?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/settings/capability", 1720, read)?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/settings/config-view", 1721, read)?
+        b.add_with_plan(http.Method.Get, "/api/config/opencode-resolution", 1722, read)?
+        b.add_with_plan(http.Method.Get, "/api/config/external-opencode-plugin", 1723, read)?
+        b.add_with_plan(http.Method.Get, "/api/config/plugins", 1630, read)?
+        b.add_with_plan(http.Method.Get, "/api/config/plugins/registry", 1631, read)?
+        b.add_with_plan(http.Method.Get, "/api/config/plugins/entry/{id}", 1632, read)?
+        b.add_with_plan(http.Method.Post, "/api/config/plugins/entry", 1633, write)?
+        b.add_with_plan(http.Method.Patch, "/api/config/plugins/entry/{id}", 1634, write)?
+        b.add_with_plan(http.Method.Delete, "/api/config/plugins/entry/{id}", 1635, read)?
+        b.add_with_plan(http.Method.Put, "/api/config/plugins/entry/{id}/enabled", 1636, write)?
+        b.add_with_plan(http.Method.Get, "/api/config/plugins/file/{id}", 1637, read)?
+        b.add_with_plan(http.Method.Post, "/api/config/plugins/file", 1638, write)?
+        b.add_with_plan(http.Method.Put, "/api/config/plugins/file/{id}", 1639, write)?
+        b.add_with_plan(http.Method.Delete, "/api/config/plugins/file/{id}", 1640, read)?
+        b.add_with_plan(http.Method.Put, "/api/config/plugins/file/{id}/enabled", 1641, write)?
+        b.add_with_plan(http.Method.Get, "/api/config/machine-plugins", 1642, read)?
+        b.add_with_plan(http.Method.Get, "/api/config/machine-plugins/entry/{id}", 1643, read)?
+        b.add_with_plan(http.Method.Get, "/api/config/machine-plugins/file/{id}", 1644, read)?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/node/status", 191, read)?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/nodes", 192, read)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/nodes/preview-listeners", 2120, .Worker { max_bytes: .Some(8192) })?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/nodes/auto", 1905, .Worker { max_bytes: .Some(8192) })?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/nodes/auto/confirm", 1906, .Worker { max_bytes: .Some(16384) })?
+        b.add_with_plan(http.Method.Patch, "/api/openchamber/nodes/{id}", 1907, .Worker { max_bytes: .Some(8192) })?
+        b.add_with_plan(http.Method.Put, "/api/openchamber/node/slots", 1910, .Worker { max_bytes: .Some(4096) })?
+        b.add_with_plan(http.Method.Put, MACHINE_ICON, 1908, .Worker { max_bytes: .Some(4096) })?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/relay/status", 1740, read)?
+        b.add(http.Method.Options, "/api/openchamber/relay/status", 1994)?
+        b.add(http.Method.Options, "/api/openchamber/relay/reset-identity", 1995)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/nodes/link", 1900, .Worker { max_bytes: .Some(8192) })?
+        b.add_with_plan(http.Method.Post, "/api/client-auth/clients/hub-exchange", 1901, .Worker { max_bytes: .Some(8192) })?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/nodes", 1902, .Worker { max_bytes: .Some(65536) })?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/nodes/{id}/retry", 1903, read)?
+        b.add_with_plan(http.Method.Delete, "/api/openchamber/nodes/{id}", 1904, read)?
+        node_guest_routes(mut b)?
+        b.add_with_plan(http.Method.Put, "/api/openchamber/nodes/{id}/satellite", 2140, .Worker { max_bytes: .Some(65536) })?
+        b.add_with_plan(http.Method.Delete, "/api/openchamber/nodes/{id}/satellite", 2141, read)?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/nodes/{id}/secret/fields", 2110, read)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/nodes/{id}/secret/answer", 2111, .Worker { max_bytes: .Some(524288) })?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/nodes/{id}/secret/forget-saved", 2112, .Worker { max_bytes: .Some(4096) })?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/node/secret/fields", 2113, read)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/node/secret/answer", 2114, .Worker { max_bytes: .Some(1048576) })?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/node/secret/forget-saved", 2115, .Worker { max_bytes: .Some(4096) })?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/nodes/carry-candidates", 1924, read)?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/nodes/{id}/projects/match", 1925, read)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/nodes/{id}/projects/send", 1920, .Worker { max_bytes: .Some(65536) })?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/node/projects/files/key", 1921, read)?
+        b.add(http.Method.Post, "/api/openchamber/node/projects/files/sealed-copy", 1922,
+            http.RoutePolicy { max_body: .Some(16777216), body_plan: .Worker { max_bytes: .Some(16777216) } })?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/node/projects", 1923, read)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/node/projects/register", 1926, .Worker { max_bytes: .Some(4096) })?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/node/projects/clone", 1927, .Worker { max_bytes: .Some(12288) })?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/nodes/{id}/sessions/{sessionId}/move", 1940, read)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/nodes/{id}/sessions/{sessionId}/move", 1941, .Worker { max_bytes: .Some(8192) })?
+        b.add(http.Method.Post, "/api/openchamber/node/session-move/v3", 1942,
+            http.RoutePolicy { max_body: .Some(MOVE_WIRE_BYTES), body_plan: .Worker { max_bytes: .Some(MOVE_WIRE_BYTES) } })?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/nodes/session-moves/{sessionId}", 1943, read)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/relay/enable", 1795, .Worker { max_bytes: .Some(16384) })?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/relay/disable", 1796, .Worker { max_bytes: .Some(16384) })?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/relay/reset-identity", 1797, .Worker { max_bytes: .Some(16384) })?
+        b.add_with_plan(http.Method.Get, "/api/quota/providers", 193, read)?
+        b.add_with_plan(http.Method.Get, "/api/quota/{provider}", 1825, read)?
+        b.add_with_plan(http.Method.Get, "/api/quota/accounts/readable", 1294, read)?
+        b.add_with_plan(http.Method.Get, "/api/quota/accounts/usage", 1295, read)?
+        b.add_with_plan(http.Method.Get, "/api/quota/extensions", 1296, read)?
+        b.add_with_plan(http.Method.Get, "/api/quota/{provider}/limit-resets", 1297, read)?
+        b.add_with_plan(http.Method.Post, "/api/quota/{provider}/limit-reset/use", 1298, .Worker { max_bytes: .Some(16384) })?
+        b.add_with_plan(http.Method.Get, "/api/notifications/channels", 194, read)?
+        b.add_with_plan(http.Method.Get, "/api/usage-history", 195, read)?
+        b.add_with_plan(http.Method.Post, "/api/usage-history/sync", 1299, read)?
+        b.add_with_plan(http.Method.Get, "/api/project-context/{projectId}", 1250, read)?
+        b.add_with_plan(http.Method.Put, "/api/project-context/{projectId}/todos", 1251, .Worker { max_bytes: .Some(4194304) })?
+        b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/todos", 1252, write)?
+        b.add_with_plan(http.Method.Patch, "/api/project-context/{projectId}/todos/{item}", 1253, write)?
+        b.add_with_plan(http.Method.Delete, "/api/project-context/{projectId}/todos/{item}", 1254, read)?
+        b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/notes", 1255, write)?
+        b.add_with_plan(http.Method.Patch, "/api/project-context/{projectId}/notes/{item}", 1256, write)?
+        b.add_with_plan(http.Method.Delete, "/api/project-context/{projectId}/notes/{item}", 1257, read)?
+        b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/plans", 1258, write)?
+        b.add_with_plan(http.Method.Get, "/api/project-context/{projectId}/plans/{item}", 1259, read)?
+        b.add_with_plan(http.Method.Put, "/api/project-context/{projectId}/plans/{item}", 1260, .Worker { max_bytes: .Some(4194304) })?
+        b.add_with_plan(http.Method.Patch, "/api/project-context/{projectId}/plans/{item}", 1261, write)?
+        b.add_with_plan(http.Method.Delete, "/api/project-context/{projectId}/plans/{item}", 1262, read)?
+        b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/plans/{item}/share", 1263, write)?
+        b.add_with_plan(http.Method.Post, "/api/project-context/{projectId}/plans/{item}/unshare", 1264, write)?
+        b.add_with_plan(http.Method.Put, "/api/project-context/{projectId}/plans/{item}/session", 1265, write)?
+        b.add_with_plan(http.Method.Get, "/api/projects/{project}/config", 1266, read)?
+        b.add_with_plan(http.Method.Put, "/api/projects/{project}/config", 1267, write)?
+        b.add_with_plan(http.Method.Put, "/api/projects/{project}/config/shared", 1268, write)?
+        b.add_with_plan(http.Method.Get, "/api/routing", 1600, read)?
+        b.add_with_plan(http.Method.Put, "/api/routing", 1601, .Worker { max_bytes: .Some(262144) })?
+        b.add_with_plan(http.Method.Get, "/api/agent-memory", 196, read)?
+        b.add_with_plan(http.Method.Get, "/api/agent-memory/all", 197, read)?
+        b.add_with_plan(http.Method.Patch, "/api/agent-memory/{id}", 198, write)?
+        b.add_with_plan(http.Method.Delete, "/api/agent-memory/{id}", 199, read)?
+        b.add_with_plan(http.Method.Post, "/api/agent-memory/dream/undo", 200, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/diffs", 82, write)?
+        b.add_with_plan(http.Method.Post, "/api/session/{id}/model", 27, write)?
+        b.add(http.Method.Post, "/api/session/{id}/prompt", 28, large_body(ocproxy.PROMPT_BODY))?
+        let rewind = http.BodyPlan.Worker { max_bytes: .Some(16384) }
+        b.add_with_plan(http.Method.Post, "/api/session/{id}/revert/stage", 1790, rewind)?
+        b.add_with_plan(http.Method.Post, "/api/session/{id}/revert/conversation-only", 1791, rewind)?
+        b.add_with_plan(http.Method.Post, "/api/session/{id}/revert/commit", 1792, rewind)?
+        b.add_with_plan(http.Method.Delete, "/api/session/{id}/revert", 1793, rewind)?
+        b.add_with_plan(http.Method.Post, "/api/session/{id}/interrupt", 1794, .Worker { max_bytes: .Some(64) })?
+        b.add_with_plan(http.Method.Post, "/api/session/{id}/background", 2224, .Worker { max_bytes: .Some(0) })?
+        b.add_with_plan(http.Method.Delete, "/api/session/{id}", 2220, read)?
+        b.add_with_plan(http.Method.Patch, "/api/session/{id}", 2226, write)?
+        b.add_with_plan(http.Method.Post, "/api/session/{id}/synthetic", 2221, .Worker { max_bytes: .Some(1048576) })?
+        b.add_with_plan(http.Method.Get, "/api/experimental/job", 2222, read)?
+        b.add_with_plan(http.Method.Post, "/api/experimental/job/{id}/cancel", 2223, .Worker { max_bytes: .Some(64) })?
+        b.add_with_plan(http.Method.Post, "/api/session/{id}/fork", 287, write)?
+        b.add_with_plan(http.Method.Post, "/api/session/{id}/move-to-worktree", 288, write)?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/sessions/{id}/watch", 289, read)?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/sessions/{id}/metadata", 300, read)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/sessions", 301, write)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/sessions/{id}/delete-if-archived", 302, .Worker { max_bytes: .Some(16384) })?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/sessions/{id}/fork", 303, write)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/sessions/{id}/links", 304, write)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/sessions/{id}/metadata/compare-and-set", 305, write)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/sessions/{id}/send", 306, write)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/sessions/archive", 307, write)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/sessions/unarchive", 308, write)?
+        b.add(http.Method.Post, "/api/session/{id}/command", 29, large_body(ocproxy.PROMPT_BODY))?
+        b.add_with_plan(http.Method.Post, "/api/session/{id}/form/{form}/reply", 30, write)?
+        b.add_with_plan(http.Method.Post, "/api/session/{id}/agent", 31, write)?
+        b.add_with_plan(http.Method.Post, "/api/session/{id}/permission/{request}/reply", 2216, write)?
+        b.add_with_plan(http.Method.Delete, "/api/session/{id}/form/{form}", 2217, .Worker { max_bytes: .Some(0) })?
+        b.add_with_plan(http.Method.Post, "/api/session/{id}/shell", 2218, write)?
+        b.add_with_plan(http.Method.Post, "/api/session/{id}/generate", 2219, write)?
+        // chat_scope_now may ask OpenCode first, which only a worker can wait for.
+        let shrink: http.BodyPlan = if config.durable.home.is_empty() { .Buffer { max_bytes: .Some(1048576) } } else { write }
+        b.add_with_plan(http.Method.Post, "/api/session/{id}/compact", 32, shrink)?
+        let connect: http.BodyPlan = .Buffer { max_bytes: .Some(1048576) }
+        b.add_with_plan(http.Method.Post, "/api/experimental/mcp/{server}/connect", 2200, connect)?
+        b.add_with_plan(http.Method.Post, "/api/experimental/mcp/{server}/disconnect", 2201, connect)?
+        b.add_with_plan(http.Method.Get, "/api/integration/{id}", 2202, read)?
+        b.add_with_plan(http.Method.Get, "/api/plugin", 2211, read)?
+        b.add_with_plan(http.Method.Get, "/api/integration", 2212, read)?
+        b.add_with_plan(http.Method.Get, "/api/provider/disabled", 2213, read)?
+        b.add_with_plan(http.Method.Post, "/api/integration/{id}/connect/key", 2203, connect)?
+        b.add_with_plan(http.Method.Post, "/api/integration/{id}/connect/external", 2204, connect)?
+        b.add_with_plan(http.Method.Post, "/api/integration/{id}/connect/command", 2205, connect)?
+        b.add(http.Method.Get, "/api/integration/{id}/connect/command/{attempt}", 2206)?
+        b.add(http.Method.Delete, "/api/integration/{id}/connect/command/{attempt}", 2207)?
+        b.add_with_plan(http.Method.Get, "/api/integration/{id}/connect/oauth/{attempt}", 2208, read)?
+        b.add_with_plan(http.Method.Post, "/api/integration/{id}/connect/oauth/{attempt}/complete", 2209, write)?
+        b.add_with_plan(http.Method.Post, "/api/integration/{id}/connect/oauth", 33, write)?
+        b.add_with_plan(http.Method.Delete, "/api/integration/{id}/connect/oauth/{attempt}", 34, read)?
+        b.add_with_plan(http.Method.Post, "/api/integration/{id}/connect/oauth/{attempt}/callback", 35, write)?
+        b.add_with_plan(http.Method.Get, "/api/mcp/oauth/{name}/callback", 2210, read)?
+        b.add_with_plan(http.Method.Get, "/", 36, read)?
+        b.add_with_plan(http.Method.Get, "/*path", 37, read)?
+        b.add_with_plan(http.Method.Get, "/api/opencode/trust", 38, read)?
+        b.add_with_plan(http.Method.Post, "/api/opencode/trust", 39, write)?
+        b.add_with_plan(http.Method.Delete, "/api/opencode/trust", 40, read)?
+        b.add(http.Method.Get, "/api/global/event/ws", 41)?
+        b.add(http.Method.Get, "/api/event/ws", 2041)?
+        b.add_with_plan(http.Method.Post, "/api/client-auth/pairing/sessions", 42, .Worker { max_bytes: .Some(65536) })?
+        b.add_with_plan(http.Method.Get, "/api/client-auth/pairing/sessions", 167, read)?
+        b.add_with_plan(http.Method.Post, "/api/client-auth/pairing/redeem", 43, .Worker { max_bytes: .Some(65536) })?
+        b.add_with_plan(http.Method.Delete, "/api/client-auth/clients/{id}", 44, read)?
+        b.add_with_plan(http.Method.Delete, "/api/client-auth/pairing/sessions/{id}", 45, read)?
+        b.add_with_plan(http.Method.Put, "/api/openchamber/node/satellite/projects", 46, .Worker { max_bytes: .Some(262144) })?
+        b.add_with_plan(http.Method.Post, "/auth/session", 47, .Buffer { max_bytes: .Some(8192) })?
+        b.add_with_plan(http.Method.Post, "/auth/url-token", 1800, .Buffer { max_bytes: .Some(8192) })?
+        b.add_with_plan(http.Method.Get, "/api/opencode/health", 48, read)?
+        b.add(http.Method.Get, "/api/fs/home", 49)?
+        b.add_with_plan(http.Method.Post, "/api/auth/reset", 50, .Buffer { max_bytes: .Some(8192) })?
+        b.add_with_plan(http.Method.Post, "/auth/logout", 209, .Buffer { max_bytes: .Some(8192) })?
+        b.add_with_plan(http.Method.Get, "/api/session-folders", 51, read)?
+        let folders = http.BodyPlan.Worker { max_bytes: .Some(4194304) }
+        b.add_with_plan(http.Method.Post, "/api/session-folders", 52, folders)?
+        b.add_with_plan(http.Method.Patch, "/api/session-folders", 53, folders)?
+        b.add_with_plan(http.Method.Get, "/api/session-drafts", 54, read)?
+        b.add(http.Method.Put, "/api/session-drafts/{id}", 55, large_body(DRAFT_BODY))?
+        b.add_with_plan(http.Method.Delete, "/api/session-drafts/{id}", 56, read)?
+        b.add_with_plan(http.Method.Get, "/api/session-drafts/{id}/attachments/{file}", 57, read)?
+        b.add(http.Method.Get, "/api/sessions/status", 58)?
+        b.add(http.Method.Get, "/api/session-activity", 59)?
+        b.add(http.Method.Get, "/api/sessions/snapshot", 174)?
+        custom_icon_routes(mut b)?
+        device_routes(mut b)?
+        provider_config_routes(mut b)?
+        provider_read_routes(mut b)?
+        b.add_with_plan(http.Method.Get, "/api/config/themes", 175, read)?
+        b.add_with_plan(http.Method.Post, "/api/config/themes", 176, write)?
+        b.add_with_plan(http.Method.Delete, "/api/config/themes/{id}", 177, read)?
+        b.report_blank_tail(177)
+        b.add_with_plan(http.Method.Post, "/api/config/themes/catalog/search", 1520, write)?
+        b.add_with_plan(http.Method.Post, "/api/config/themes/catalog/package", 1521, write)?
+        b.add(http.Method.Post, "/api/config/themes/package", 1522, http.RoutePolicy { max_body: .Some(50331648), body_plan: .Worker { max_bytes: .Some(50331648) } })?
+        b.add_with_plan(http.Method.Post, "/api/config/themes/package/from-url", 1523, http.BodyPlan.Worker { max_bytes: .Some(8192) })?
+        b.add_with_plan(http.Method.Get, "/api/config/themes/{id}/package", 1524, read)?
+        b.add_with_plan(http.Method.Get, "/api/config/themes/{id}/background-image", 1525, read)?
+        b.add_with_plan(http.Method.Get, "/api/config/themes/{id}/font/{slot}", 1526, read)?
+        b.add_with_plan(http.Method.Get, "/api/auto-review", 295, read)?
+        b.add_with_plan(http.Method.Post, "/api/auto-review/runs", 296, write)?
+        b.add_with_plan(http.Method.Delete, "/api/auto-review/runs/{id}", 297, read)?
+        b.add_with_plan(http.Method.Get, "/api/goals/objective/{id}", 178, read)?
+        b.add_with_plan(http.Method.Put, "/api/goals/objective/{id}", 179, write)?
+        b.add_with_plan(http.Method.Delete, "/api/goals/objective/{id}", 180, read)?
+        b.add_with_plan(http.Method.Post, "/api/session/{id}/view", 60, .Worker { max_bytes: .Some(8192) })?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/sessions/{id}/metadata", 61, write)?
+        b.add_with_plan(http.Method.Get, "/api/message-queue", 110, read)?
+        b.add(http.Method.Post, "/api/message-queue/sessions/{id}/items", 111, large_body(QUEUE_BODY))?
+        b.add_with_plan(http.Method.Post, "/api/message-queue/sessions/{id}/take", 112, write)?
+        b.add_with_plan(http.Method.Put, "/api/message-queue/sessions/{id}/order", 113, write)?
+        b.add_with_plan(http.Method.Delete, "/api/message-queue/sessions/{id}", 114, read)?
+        b.add_with_plan(http.Method.Post, "/api/message-queue/sessions/{id}/items/{item}/take", 115, write)?
+        b.add_with_plan(http.Method.Delete, "/api/message-queue/sessions/{id}/enqueues/{key}", 116, read)?
+        b.add_with_plan(http.Method.Delete, "/api/message-queue/sessions/{id}/items/{item}", 117, read)?
+        catalog_view_routes(mut b)?
+        b.add_with_plan(http.Method.Get, "/api/session-todos/{id}", 130, read)?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/session-index/children", 100, read)?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/message-search", 70, read)?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/message-search/sessions", 71, read)?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/message-search/status", 72, read)?
+        b.add_with_plan(http.Method.Delete, "/api/openchamber/message-search/index", 73, read)?
+        let push_write = http.BodyPlan.Worker { max_bytes: .Some(16384) }
+        b.add(http.Method.Get, "/api/notifications/stream", 1760)?
+        b.add_with_plan(http.Method.Post, "/api/notifications/emit", 1761, push_write)?
+        b.add_with_plan(http.Method.Post, "/api/notifications/auto-accept", 1762, write)?
+        b.add_with_plan(http.Method.Put, "/api/notifications/channels/{id}/account", 1763, push_write)?
+        b.add_with_plan(http.Method.Delete, "/api/notifications/channels/{id}/account", 1764, push_write)?
+        b.add_with_plan(http.Method.Get, "/api/push/vapid-public-key", 1540, read)?
+        b.add_with_plan(http.Method.Post, "/api/push/subscribe", 1541, push_write)?
+        b.add_with_plan(http.Method.Delete, "/api/push/subscribe", 1542, push_write)?
+        b.add_with_plan(http.Method.Post, "/api/push/apns-token", 1543, push_write)?
+        b.add_with_plan(http.Method.Delete, "/api/push/apns-token", 1544, push_write)?
+        b.add_with_plan(http.Method.Get, "/api/push/delivery", 1545, read)?
+        b.add_with_plan(http.Method.Post, "/api/push/visibility", 1546, push_write)?
+        b.add_with_plan(http.Method.Get, "/api/push/visibility", 1547, read)?
+        b.add_with_plan(http.Method.Post, "/api/sessions/{id}/view", 1548, push_write)?
+        b.add_with_plan(http.Method.Post, "/api/sessions/{id}/message-sent", 1549, push_write)?
+        b.add_with_plan(http.Method.Get, "/api/version", 140, read)?
+        b.add_with_plan(http.Method.Get, "/api/environment", 141, read)?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/enterprise-policy", 142, read)?
+        if TUNNEL_ROUTES {
+            b.add_with_plan(http.Method.Get, "/api/openchamber/tunnel/providers", 1340, read)?
+            b.add_with_plan(http.Method.Get, "/api/openchamber/tunnel/check", 1341, read)?
+            b.add_with_plan(http.Method.Get, "/api/openchamber/tunnel/status", 1342, read)?
+            b.add_with_plan(http.Method.Get, "/api/openchamber/tunnel/doctor", 1343, read)?
+            b.add_with_plan(http.Method.Post, "/api/openchamber/tunnel/doctor", 1344, write)?
+            b.add_with_plan(http.Method.Put, "/api/openchamber/tunnel/managed-remote-token", 1345, write)?
+            b.add_with_plan(http.Method.Post, "/api/openchamber/tunnel/start", 1346, write)?
+            b.add_with_plan(http.Method.Post, "/api/openchamber/tunnel/stop", 1347, read)?
+        }
+        b.add_with_plan(http.Method.Get, "/api/git/worktrees", 143, read)?
+        b.add_with_plan(http.Method.Post, "/api/git/worktrees/validate", 270, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/worktrees/preview", 271, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/worktrees", 272, write)?
+        b.add_with_plan(http.Method.Get, "/api/git/worktrees/bootstrap-status", 273, read)?
+        b.add_with_plan(http.Method.Put, "/api/git/worktrees/title", 274, write)?
+        b.add_with_plan(http.Method.Put, "/api/git/worktrees/pin", 275, write)?
+        b.add_with_plan(http.Method.Get, "/api/git/worktrees/checkout-trust", 276, read)?
+        b.add_with_plan(http.Method.Post, "/api/git/worktrees/checkout-trust", 277, write)?
+        b.add_with_plan(http.Method.Get, "/api/git/worktrees/submodule-work", 278, read)?
+        b.add_with_plan(http.Method.Post, "/api/git/worktrees/snapshot", 279, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/worktrees/archives", 280, write)?
+        b.add_with_plan(http.Method.Get, "/api/git/worktrees/archives", 281, read)?
+        b.add_with_plan(http.Method.Post, "/api/git/worktrees/archives/restore", 282, write)?
+        b.add_with_plan(http.Method.Delete, "/api/git/worktrees/archives", 283, write)?
+        b.add_with_plan(http.Method.Post, "/api/git/worktrees/teardown", 284, write)?
+        b.add_with_plan(http.Method.Delete, "/api/git/worktrees", 285, write)?
+        b.add_with_plan(http.Method.Delete, "/api/git/worktrees/checked", 286, write)?
+        b.add_with_plan(http.Method.Get, "/api/git/primary-root", 144, read)?
+        b.add_with_plan(http.Method.Get, "/api/git/remotes", 145, read)?
+        b.add_with_plan(http.Method.Get, "/api/git/remote-url", 146, read)?
+        b.add_with_plan(http.Method.Post, "/api/git/project-worktrees", 147, write)?
+        b.add_with_plan(http.Method.Get, "/api/session-knowledge/summary", 148, read)?
+        session_project_routes(mut b)?
+        environment_routes(mut b)?
+        system_routes(mut b)?
+        b.add(http.Method.Get, "/api/openchamber/space-task-title", 2670)?
+        quota_credential_routes(mut b)?
+        provider_account_routes(mut b)?
+        b.add_with_plan(http.Method.Get, "/api/opencode/version", 149, read)?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/update-check", 801, read)?
+        b.add_with_plan(http.Method.Get, "/api/openchamber/release-notes", 802, read)?
+        b.add_with_plan(http.Method.Post, "/api/openchamber/update-install", 803, warm)?
+        b.add_with_plan(http.Method.Get, "/api/opencode/compatibility", 804, read)?
+        b.add_with_plan(http.Method.Post, "/api/opencode/install-v2", 805, warm)?
+        b.add_with_plan(http.Method.Post, "/api/opencode/upgrade", 806, warm)?
+        b.add_with_plan(http.Method.Get, "/api/opencode/upgrade-status", 807, read)?
+        b.add_with_plan(http.Method.Get, "/api/fs/search", 165, read)?
+        b.add_with_plan(http.Method.Get, "/api/fs/find-in-files", 166, read)?
+        b.add_with_plan(http.Method.Get, "/api/fs/find-by-name", 843, read)?
+        b.add_with_plan(http.Method.Get, "/api/config/model-visibility", 150, read)?
+        b.add_with_plan(http.Method.Get, "/api/config/skills", 168, read)?
+        b.add_with_plan(http.Method.Get, "/api/config/skills/catalog", 1670, read)?
+        b.add_with_plan(http.Method.Get, "/api/config/skills/catalog/identities", 1671, read)?
+        b.add_with_plan(http.Method.Get, "/api/config/skills/catalog/source", 1672, read)?
+        b.add_with_plan(http.Method.Post, "/api/config/skills/scan", 1673, write)?
+        b.add_with_plan(http.Method.Post, "/api/config/skills/install", 1674, write)?
+        b.add_with_plan(http.Method.Put, "/api/config/skill-switch", 1675, write)?
+        b.add_with_plan(http.Method.Get, "/api/config/skills-catalog-settings", 1676, read)?
+        b.add_with_plan(http.Method.Put, "/api/config/skills-catalog-settings", 1677, write)?
+        b.add_with_plan(http.Method.Get, "/api/config/skills/scan", 1678, read)?
+        b.add_with_plan(http.Method.Get, "/api/config/skills/install", 1679, read)?
+        b.add_with_plan(http.Method.Get, "/api/config/skills/{name}", 169, read)?
+        image_skill_routes(mut b)?
+        b.add_with_plan(http.Method.Get, "/api/config/skills/{name}/files/*file", 170, read)?
+        b.add(http.Method.Get, "/api/config/skills/{name}/files/{file}", 173, http.RoutePolicy { encoding: .Encoded, body_plan: read })?
+        b.invalid_encoded_tail_json(173, r#"{"error":"Invalid file path"}"#)
+        b.add_with_plan(http.Method.Get, "/api/permission-auto-accept", 171, read)?
+        b.add_with_plan(http.Method.Put, "/api/permission-auto-accept/sessions/{id}", 172, .Worker { max_bytes: .Some(16384) })?
+        b.add_with_plan(http.Method.Put, "/api/config/model-visibility", 151, write)?
+        b.add_with_plan(http.Method.Get, "/api/config/disabled-agents", 152, read)?
+        // An agent in a folder is named team/reviewer and arrives as team%2Freviewer.
+        let agent_read = http.RoutePolicy { encoding: .Encoded, body_plan: read }
+        let agent_write = http.RoutePolicy { encoding: .Encoded, body_plan: write }
+        b.add(http.Method.Patch, "/api/config/agents/{name}", 153, agent_write)?
+        b.add(http.Method.Get, "/api/config/agents/{name}", 230, agent_read)?
+        b.add(http.Method.Get, "/api/config/agents/{name}/config", 231, agent_read)?
+        b.add(http.Method.Get, "/api/config/agents/{name}/permissions", 232, agent_read)?
+        b.add(http.Method.Post, "/api/config/agents/{name}", 233, agent_write)?
+        b.add(http.Method.Delete, "/api/config/agents/{name}", 234, agent_write)?
+        b.add_with_plan(http.Method.Get, "/api/config/command-configs", 154, read)?
+        // A command in a folder is named git/commit and arrives as git%2Fcommit.
+        let command_read = http.RoutePolicy { encoding: .Encoded, body_plan: read }
+        let command_write = http.RoutePolicy { encoding: .Encoded, body_plan: write }
+        b.add(http.Method.Get, "/api/config/commands/{name}/config", 155, command_read)?
+        b.add(http.Method.Get, "/api/config/commands/{name}", 1730, command_read)?
+        b.add(http.Method.Post, "/api/config/commands/{name}", 156, command_write)?
+        b.add(http.Method.Patch, "/api/config/commands/{name}", 157, command_write)?
+        b.add(http.Method.Delete, "/api/config/commands/{name}", 158, command_write)?
+        b.add_with_plan(http.Method.Get, "/api/config/snippets", 159, read)?
+        b.add_with_plan(http.Method.Get, "/api/config/snippets/{name}", 160, read)?
+        b.add_with_plan(http.Method.Post, "/api/config/snippets/expand", 161, write)?
+        b.add_with_plan(http.Method.Post, "/api/config/snippets/{name}", 162, write)?
+        b.add_with_plan(http.Method.Patch, "/api/config/snippets/{name}", 163, write)?
+        b.add_with_plan(http.Method.Delete, "/api/config/snippets/{name}", 164, read)?
+        b.add_with_plan(http.Method.Get, "/api/behavior/agents-md", 1650, read)?
+        b.add_with_plan(http.Method.Put, "/api/behavior/agents-md", 1651, write)?
+        b.add_with_plan(http.Method.Get, "/api/behavior/settings", 1652, read)?
+        b.add_with_plan(http.Method.Put, "/api/behavior/settings", 1653, write)?
+        b.add_with_plan(http.Method.Post, "/api/config/reload", 1835, .Worker { max_bytes: .Some(4096) })?
+        b.add_with_plan(http.Method.Get, "/api/config/mcp-apps", 1654, read)?
+        b.add_with_plan(http.Method.Put, "/api/config/mcp-apps", 1655, write)?
+        b.add_with_plan(http.Method.Get, "/api/config/skill-mcp", 1731, read)?
+        b.add_with_plan(http.Method.Put, "/api/config/skill-mcp", 1732, write)?
+        b.add_with_plan(http.Method.Put, "/api/config/compaction", 1735, write)?
+        b.add_with_plan(http.Method.Put, "/api/config/warming", 1736, write)?
+        b.add_with_plan(http.Method.Get, "/api/config/video-model", 1737, read)?
+        b.add_with_plan(http.Method.Put, "/api/config/video-model", 1738, write)?
+    }
+
+    fn on_tick(_now: u64) -> http.TickAction {
+        let rotation = if config.desktop_channel {
+            window.with { mut frame => pages.with_mutex { mut p => desktop_rotate(mut frame,mut p,config.desktop_notify) } }
+        } else { 0 }
+        if rotation < 0 { return .Stop }
+        let lively = bells_tick(bells,config,pages,queue,links,voice,skills) || bells_working(bells)
+        pace.with { mut p => p.calm = false }
+        let stopping = pages.with_mutex { mut p => host_stopping(p.admission) }
+        if stopping is .Some(action) { return action }
+        if config.managed && !Liveness.running() {
+            pages.with_mutex { mut p =>
+                if p.opencode.stopped || p.opencode.port == 0 || p.opencode.restarting { return }
+                // Fence the dead listener immediately. The restart lane owns
+                // child cleanup, new credentials and any retry delay.
+                p.opencode.port = 0
+                p.opencode.auth = ""
+                p.opencode.error = "OpenCode is restarting"
+                p.opencode.wanted = true
+                bells_ring(bells, .Opencode)
+            }
+        }
+        cards.with { mut c => cards_tick(mut c,config,pages,machine_time()) }
+        let ended = pages.with_mutex { mut p => std.mem.replace(mut p.ended_clients, []) }
+        let expired = session.with { mut current =>
+            if rotation == 2 {
+                let stale: Vec<str> = []
+                current.url_keys.for_each { key, grant => if grant.browser == 0 { stale.push(key.clone()) } }
+                for key in stale { let _ = current.url_keys.remove(key) }
+                current.revoked.push(0)
+            }
+            if !ended.is_empty() { expire_devices(mut current, ended, std.sys.Clock.now()) }
+            if config.web_session { check_generation(config, mut current) }
+            expire_browsers(mut current, std.sys.Clock.now())
+            std.mem.replace(mut current.revoked, [])
+        }
+        for id in expired { reset_streams(id, peers, events, reg, pages) }
+        for id in expired { voice_revoke(voice, voice_sockets, id) }
+        preview_tick(previews,expired,true,config)
+        if rotation > 0 {
+            let ack = window.with { mut frame => desktop_ack(mut frame) }
+            if !ack { return .Stop }
+        }
+        if config.native_voice { voice_tick(voice, voice_sockets, std.sys.Clock.now()) }
+        tick(reg, peers)
+        let flush = flush_at.with { mut at =>
+            if _now < at { return false }
+            at = _now + 1000
+            true
+        }
+        if flush { let _ = todos_tick(config, todos) }
+        // The Tasks panel subscribes to control SSE. Notices also reach
+        // the global replay stream through changes below.
+        let notices = todos.with_mutex { mut owner => todos_drain(mut owner, config) }
+        let changes: Vec<str> = []
+        let warming = pages.with_mutex { mut p => warming_changes(mut p.warming, config, mut notices) }
+        let (context_pending,merges) = pages.with_mutex { mut p =>
+            page_notices(mut p, mut notices)
+            if std.mem.replace(mut p.global_memory_changed, false) {
+                notices.push(r#"{"type":"openchamber:agent-memory-changed","properties":{"scope":"global"}}"#)
+            }
+            if std.mem.replace(mut p.guests_changed, false) {
+                notices.push(r#"{"type":"openchamber:guests-changed","properties":{}}"#)
+            }
+            (p.browser_commands.context_pending,std.mem.take(mut p.merge_notices))
+        }
+        if theme_change.with_mutex({ mut pending => std.mem.replace(mut pending, false) }) {
+            notices.push(r#"{"type":"openchamber:themes-changed","properties":{}}"#)
+        }
+        let watched = pages.with_mutex { mut p => p.desktop_notices.enabled || !p.browser_commands.beats.is_empty() || !p.notice_streams.is_empty() }
+        let online = events.with { mut feeds =>
+            for feed in mut feeds { if !feed.sockets.is_empty() { return true } }
+            false
+        }
+        let (queued,scheduled,agent,visible) = queue.with_mutex { mut owner =>
+            owner.agent.watched = watched || online
+            let focused = !merges.is_empty() && notice_visible(owner,machine_time())
+            (queue_drain(mut owner, config),std.mem.take(mut owner.schedule_notices),std.mem.take(mut owner.agent.frames),focused)
+        }
+        // The socket frames also carry what plugins and the agent's tool sent.
+        let shown = pages.with_mutex { mut p =>
+            for (frame,require_hidden) in merges {
+                if !require_hidden || !visible { notice_broadcast(mut p,frame,std.sys.Clock.now()) }
+            }
+            for frame in agent { notice_broadcast(mut p,frame,std.sys.Clock.now()) }
+            std.mem.take(mut p.notice_frames)
+        }
+        for notice in notices { changes.push(notice.clone()) }
+        for frame in pages.with_mutex({ mut p => std.mem.take(mut p.space_frames) }) { changes.push(frame.clone()) }
+        // Global replay already gets these through queued.
+        for frame in control_frames(queued) { notices.push(frame.clone()) }
+        // A scheduled run can create or remove its worktree.
+        if !scheduled.is_empty() { tree_notice(config, pages, config.root, false) }
+        // Not kept for a reconnect: a client reads the list again then.
+        for _ in 0..octerminal.take_changes(reg) {
+            notices.push(TERMINALS_CHANGED.clone())
+            shown.push(TERMINALS_CHANGED.clone())
+        }
+        if flush || context_pending || !notices.is_empty() || !scheduled.is_empty() {
+            pages.with_mutex { mut p => control_tick(mut p, notices, scheduled, config.root) }
+        }
+        if flush { pages.with_mutex { mut p => notice_tick(mut p) } }
+        // A restored queue needs the same live evidence even before a browser connects.
+        let wanted = links.with_mutex { mut owner => children_needed(owner) }
+        let indexing = pages.with_mutex { mut p => p.indexing.generation != 0 && !p.connected }
+        let asked = links.with_mutex { mut owner => children_waiting(owner, std.sys.Clock.now()) }
+        let (push_feed, unsent) = queue.with_mutex { mut q =>
+            (q.push_wanted && !q.stopped, queue_needs_feed(q))
+        }
+        let exporting = pages.with_mutex { mut p => !p.node_events.exports.is_empty() }
+        let goals = pages.with_mutex { mut p => p.goal_watching }
+        let resume = space_here(config) || exporting || goals || push_feed || (watched && push_enabled(config)) || asked || warming || indexing || !config.assist_root.path.is_empty() || (unsent && config.upstream != 0)
+        let learned = links.with_mutex { mut owner => children_drain(mut owner) }
+        if !learned.is_empty() {
+            pages.with_mutex { mut p => for id in learned { p.buffers.hide(id) } }
+        }
+        if wanted && pages.with_mutex({ mut p => p.connected }) {
+            let hidden = pages.with_mutex { mut p => p.buffers.hidden_ids() }
+            links.with_mutex { mut owner =>
+                children_registry(mut owner, hidden)
+                children_connected(mut owner)
+            }
+        }
+        if !learned.is_empty() || !changes.is_empty() || !queued.is_empty() || !shown.is_empty() || !expired.is_empty() { lively = true }
+        if !lively { lively = pages.with_mutex { mut p => p.uploads_open != 0 } || !octerminal.idle(reg) || !peers.with({ mut list => list.is_empty() }) }
+        if !lively { lively = previews.with { mut t => !t.live.is_empty_linear() || t.waiting.len() != 0 } }
+        if !lively && config.native_voice { lively = voice.with_mutex({ mut h => !h.streams.is_empty() }) || !voice_sockets.with({ mut list => list.is_empty() }) }
+        let socket: i32 = -1
+        events.with { mut feeds =>
+            if resume && !ensure_feed(mut feeds, config.root) { return }
+            for feed in mut feeds {
+                if resume { feed.running = true }
+                for id in learned { feed.gate.hide(.Host, id); feed.hub.hide(.Host, id) }
+                publish_local(mut feed, changes)
+                publish_local(mut feed, queued)
+                // Not kept for a reconnect: a notice read late is wrong.
+                for frame in shown { broadcast(mut feed,"{\"type\":\"event\",\"directory\":\"global\",\"payload\":$frame}") }
+                tick_events(mut feed, config, pages, reg, todos, queue, links, resume, std.sys.Clock.now())
+                if !feed_calm(feed,std.sys.Clock.now()) { lively = true }
+                socket = feed.socket
+            }
+        }
+        pace.with { mut p =>
+            p.calm = !lively
+            p.socket = socket
+            if lively { p.until = _now + PACE_HOT_MS }
+        }
+        .Continue
+    }
+
+    fn moved(now_ms: u64) -> bool {
+        pace.with { mut p =>
+            p.until = now_ms + PACE_HOT_MS
+            std.mem.replace(mut p.slow, false)
+        }
+    }
+
+    fn rest(now_ms: u64) -> http.TickRest {
+        pace.with { mut p =>
+            p.slow = p.calm && now_ms >= p.until
+            http.TickRest { extra_ms: if p.slow { PACE_CALM_MS } else { 0 }, socket: p.socket }
+        }
+    }
+
+    fn intercepting() -> bool { true }
+
+    fn intercept(meta: http.RequestMeta, req: http.Request) -> http.Intercept {
+        if meta.route_id == NODE_PREVIEW { return node_preview_intercept(meta,req,config,session,pages) }
+        if !config.place_enabled && !config.local_spaces && !upload_route(meta.route_id) { return .Pass }
+        let scope = config.clone()
+        desktop_refresh(mut scope,pages)
+        if config.place_enabled || config.local_spaces {
+            if request_headers(req) is .Some(fields) && relay_refused(req,fields,scope,url_rest(req).len() != req.query().len) is .Some(answer) {
+                return .Reply(answer)
+            }
+            let taken = space_intercept(meta,req,scope,session,captures,pages)
+            if !(taken is .Pass) { return move taken }
+        }
+        if !upload_route(meta.route_id) { return .Pass }
+        upload_intercept(meta, req, scope, session, upload_heads, pages)
+    }
+
+    fn on_upgrade(_meta: http.RequestMeta, _flight: http.FlightId, move detached: http.DetachedConn) -> Option<http.DetachedConn> {
+        if _meta.route_id == NODE_PREVIEW {
+            node_preview_attach(_meta,move detached,pages)
+            return .None
+        }
+        if upload_route(_meta.route_id) && captures.with({ mut m => m.lookup(_meta.conn_id.slot).is_none() }) {
+            upload_attach(_meta, move detached, upload_heads, uploads, pages)
+            return .None
+        }
+        if _flight.raw() == 0 && config.place_enabled {
+            let pending = captures.with { mut m => m.remove(_meta.conn_id.slot) }
+            let .Some(head) = pending else { return .Some(move detached) }
+            if head.serial != _meta.request_id { return .Some(move detached) }
+            if head.browser != 0 && !session.with({ mut current =>
+                for grant in current.active {
+                    if grant.id == head.browser && grant.until > std.sys.Clock.now() { return true }
+                }
+                false
+            }) { return .Some(move detached) }
+            space_take(head, move detached, pages)
+            return .None
+        }
+        if _meta.route_id == 832 {
+            preview_attach(previews,_flight.raw(),move detached,session)
+            return .None
+        }
+        if event_socket(_meta.route_id) {
+            attach_events(events, _flight.raw(), move detached)
+        } else {
+            let browser = _flight.raw() - 1
+            let live = session.with { mut current =>
+                for grant in current.active { if grant.id == browser && grant.until > std.sys.Clock.now() { return true } }
+                browser == 0
+            }
+            if !live { return .Some(move detached) }
+            if _meta.route_id == 442 {
+                voice_attach(voice, voice_sockets, move detached, browser)
+                return .None
+            }
+            attach(move detached, reg, peers, browser)
+        }
+        .None
+    }
+
+    fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        let label = ocdiagnostics.route(std.text.from_utf8_slice(req.path()) ?? "")
+        let android = req.header("origin") == .Some(ANDROID_ORIGIN) &&
+            request_headers(req) is .Some(headers) && local(headers, config, req.route_id, std.text.from_utf8_slice(req.path()) ?? "")
+        if pages.with_mutex({ mut p =>
+            if android { let _ = p.android_requests.insert(_meta.request_id) }
+            p.diagnostic_routes.insert(_meta.request_id,(http.method_name(req.method()),label.clone()))
+            p.admission.closed
+        }) { return .Reply(problem(503, "Server stopping")) }
+        // A cookie expiring just after admission must still produce a browser
+        // ticket with its deadline, never a lifetime-unlimited client ticket.
+        let key: Option<UrlPass> = .None
+        let scope = project_access(req, config)
+        desktop_refresh(mut scope,pages)
+        if _meta.route_id == 1348 || _meta.route_id == 3 || static_route(_meta.route_id) {
+            let fields = request_headers(req) ?? return .Reply(problem(400,"Invalid headers"))
+            let host = fields.get("host") ?? ""
+            if _meta.route_id == 1348 || (!direct_host(host, config) && !relay_proved(fields,config)) {
+                if blocked { return .Reply(problem(503,"Authentication unavailable")) }
+                let checked = remote_head(req,fields,config,pages)
+                if !static_route(_meta.route_id) || checked.status != 200 { return .Reply(move checked) }
+                if fields.get("upgrade").is_some() || fields.get("sec-websocket-key").is_some() ||
+                    config.dist.is_empty() || (fields.get("accept") ?? "").contains("text/event-stream") {
+                    return .Reply(problem(403,"Static files only"))
+                }
+                let accepted = pages.with_mutex { mut p =>
+                    !p.admission.closed && p.shell_requests.insert(_meta.request_id)
+                }
+                if !accepted { return .Reply(problem(503,"Server stopping")) }
+                return .Proceed
+            }
+        }
+        let started = std.sys.Clock.now()
+        let verdict = session.with { mut current =>
+            if req.header("authorization") is .Some(auth) && auth.starts_with("Bearer oc_client_") {
+                let fields = request_headers(req) ?? return http.ExchangeHeadVerdict.Reply(problem(400, "Invalid headers"))
+                if local(fields, config, req.route_id, std.text.from_utf8_slice(req.path()) ?? "") {
+                    if config.desktop_channel { restore_device(fields, scope, mut current) }
+                    else { restore_device(fields, config, mut current) }
+                }
+            }
+            if _meta.route_id != 2210 && _meta.route_id != SYSTEM_INFO && _meta.route_id != 1783 && config.web_session && req.header("cookie").is_some() {
+                let fields = request_headers(req) ?? return http.ExchangeHeadVerdict.Reply(problem(400, "Invalid headers"))
+                if local(fields, config, req.route_id, std.text.from_utf8_slice(req.path()) ?? "") &&
+                    !restore_browser(fields, config, mut current, _meta.route_id == 9 || event_socket(_meta.route_id) || _meta.route_id == 442 || _meta.route_id == 832) {
+                    return http.ExchangeHeadVerdict.Reply(problem(401, "Authentication required"))
+                }
+            }
+            key = url_pass(req, config, mut current)
+            current.keyed = key
+            let answer = account_settling(req, scope, admission(req, scope, current))
+            current.keyed = .None
+            move answer
+        }
+        let secret = (_meta.route_id == 293 || _meta.route_id == 298 || _meta.route_id == 2111) && verdict is .Proceed &&
+            request_headers(req) is .Some(sent) && secret_channel(sent, config, pages.with_mutex { mut p => peer_of(p.peers, _meta.conn_id) })
+        if _meta.route_id == 298 && verdict is .Proceed { return .Reply(answer_connection_reply(secret)) }
+        if verdict is .Proceed {
+            if place_archive_guard(req,config) is .Some(refusal) { return .Reply(refusal) }
+            if project_refused(req,config,scope) is .Some(refusal) { return .Reply(refusal) }
+            let fields = request_headers(req) ?? return .Reply(problem(400, "Invalid headers"))
+            let grant = session.with { mut current => browser_grant(fields, current, _meta.route_id == 9 || event_socket(_meta.route_id) || _meta.route_id == 442 || _meta.route_id == 832, started) }
+            if (space_route(_meta.route_id) || (_meta.route_id >= 441 && _meta.route_id <= 443) || _meta.route_id == 831 || _meta.route_id == 832) && grant.is_none() && key.is_none() && !authorized(fields, scope.token) &&
+                !node_preview_paired(req, scope) {
+                return .Reply(problem(401, "Authentication required"))
+            }
+            let owner = key ?? UrlPass {}
+            let until = if grant is .Some(g) { g.until } else { owner.until }
+            let browser = if grant is .Some(g) { g.id } else { owner.browser }
+            if (_meta.route_id == 407 || _meta.route_id == 871 || _meta.route_id == 1597 || _meta.route_id == 1760) && fields.get("cookie").is_some() && grant.is_none() && key.is_none() {
+                return .Reply(problem(401, "Authentication required"))
+            }
+            let writing = req.method() != http.Method.Get
+            let terminal_busy = _meta.route_id == 1598 && !octerminal.idle(reg)
+            let refusal: u16 = pages.with_mutex { mut p =>
+                if p.admission.closed { return 503 }
+                if writing && p.tree_releasing { return 409 }
+                // Terminal, tool, voice and preview streams carry input over GET.
+                let streaming = _meta.route_id == 9 || _meta.route_id == 410 || _meta.route_id == 442 || _meta.route_id == 832
+                let chat = fields.get("origin") == .Some("openchamber-ui://app") && desktop_chat(_meta.route_id, std.text.from_utf8_slice(req.path()) ?? "")
+                p.calls.insert(_meta.conn_id.slot, CallTicket { id: _meta.request_id, browser, until, terminal_busy, desktop_chat: chat, writing: writing || streaming, endless: endless_route(_meta.route_id), secret })
+                0
+            }
+            if refusal == 503 { return .Reply(problem(503, "Server stopping")) }
+            if refusal == 409 { return .Reply(problem(409, "Worktree removal in progress")) }
+        }
+        if (git_diff_route(_meta.route_id) || queue_take_route(_meta.route_id)) && verdict is .Proceed {
+            output.with_mutex { mut state => git_reserve(mut state, _meta) }
+        }
+        move verdict
+    }
+
+    fn pull(meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        if flight.raw() != meta.request_id || !call_live(pages, meta) { return .Abort }
+        // A waiting body is asked again on every turn. Desktop work comes from the feed.
+        if meta.route_id != 1597 { pace_hot(pace,std.sys.Clock.now() / 1000000) }
+        if meta.route_id == 18 || meta.route_id == 1783 { return chat_pull(pages, meta.request_id, mut out) }
+        if meta.route_id == 2 || meta.route_id == 407 { return node_event_pull(meta,config,pages,mut out) }
+        if meta.route_id == 410 { return tool_pull(meta, config, pages, mut out) }
+        if meta.route_id == 1597 {
+            return events.with { mut feeds =>
+                for feed in mut feeds { return desktop_pull(mut feed.desk,meta.request_id,mut out,std.sys.Clock.now()) }
+                http.PullStep.Abort
+            }
+        }
+        output.with_mutex { mut state => git_pull(mut state, meta.request_id, mut out) }
+    }
+
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
+        if meta.route_id == 1597 {
+            events.with { mut feeds => for feed in mut feeds { desktop_leave(mut feed.desk, meta.request_id) } }
+        }
+        pages.with_mutex { mut p =>
+            if meta.route_id == 407 { let _ = p.browser_commands.beats.remove(meta.request_id) }
+            if meta.route_id == 1760 { let _ = p.notice_streams.remove(meta.request_id) }
+            if meta.route_id == 410 {
+                let _ = p.tool_streams.remove(meta.request_id)
+                let _ = p.node_events.views.remove(meta.request_id)
+            }
+            if meta.route_id == 2 || meta.route_id == 407 {
+                let _ = p.node_events.exports.remove(meta.request_id)
+                let _ = p.node_events.scoped.remove(meta.request_id)
+            }
+            if static_route(meta.route_id) { let _ = p.shell_requests.remove(meta.request_id) }
+            let _ = p.diagnostic_routes.remove(meta.request_id)
+            let _ = p.android_requests.remove(meta.request_id)
+            if meta.route_id == 18 || meta.route_id == 1783 { chat_close(mut p, meta.request_id) }
+            if p.calls.lookup(meta.conn_id.slot) is .Some(ticket) && ticket.id == meta.request_id {
+                let _ = p.calls.remove(meta.conn_id.slot)
+                if ticket.writing && !ticket.endless { p.written_at = std.sys.Clock.now() }
+                if meta.route_id == 443 && p.speech.request == meta.request_id { speech_cancel(mut p) }
+            }
+        }
+        if git_diff_route(meta.route_id) || queue_take_route(meta.route_id) { output.with_mutex { mut state => git_close(mut state, meta) } }
+    }
+
+    fn on_send(_meta: http.RequestMeta, mut head: http.ResponseHead) {
+        pages.with_mutex { mut p => view_head(mut p,_meta,mut head) }
+        let status = head.status.to_u64()
+        if status >= 400 && status < 600 {
+            pages.with_mutex { mut p =>
+                let (method,path) = p.diagnostic_routes.lookup(_meta.request_id) ?? return
+                p.diagnostics.response(diagnostic_clock(),method,path,status)
+            }
+        }
+        if _meta.route_id == 1348 {
+            head.headers.set("cache-control","no-store") ?? ()
+            head.headers.set("referrer-policy","no-referrer") ?? ()
+        }
+        let browser_probe = _meta.route_id == 3 && head.headers.get("x-oc-browser-probe").is_some()
+        head.headers.remove("x-oc-browser-probe")
+        for name in ["set-cookie", "www-authenticate", "clear-site-data", "location", "access-control-allow-origin", "access-control-allow-credentials"] {
+            if _meta.route_id == 1348 && status == 302 && (name == "location" || name == "set-cookie") { continue }
+            if _meta.route_id == 3 && status == 401 && name == "set-cookie" &&
+                head.headers.get(name) == .Some(remote_cookie("",0)) { continue }
+            if name == "set-cookie" && ((config.web_session && _meta.route_id == 3) || _meta.route_id == 47 || _meta.route_id == 50 || _meta.route_id == 205 || _meta.route_id == 209) { continue }
+            if name != "location" || !static_route(_meta.route_id) { head.headers.remove(name) }
+        }
+        if (_meta.route_id == 341 || _meta.route_id == 343 || (_meta.route_id == 1783 && (status < 300 || status == 416))) && head.headers.get("content-security-policy").is_some() {
+            head.headers.set("access-control-allow-origin", "null") ?? ()
+        }
+        let chat = (desktop_chat_options(_meta.route_id) && status == 200) || ((_meta.route_id == 2 || desktop_chat(_meta.route_id, "")) && pages.with_mutex({ mut p =>
+            let .Some(ticket) = p.calls.lookup(_meta.conn_id.slot) else { return false }
+            ticket.id == _meta.request_id && ticket.desktop_chat
+        }))
+        if pages.with_mutex({ mut p => p.android_requests.contains(_meta.request_id) }) {
+            head.headers.set("access-control-allow-origin", ANDROID_ORIGIN) ?? ()
+            head.headers.set("access-control-allow-credentials", "true") ?? ()
+            head.headers.set("access-control-allow-methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS") ?? ()
+            head.headers.set("access-control-allow-headers", "Content-Type,Authorization,Accept,X-Requested-With,Cache-Control,X-OpenCode-Directory,X-OpenCode-Directory-Encoding,Ngrok-Skip-Browser-Warning,CF-Access-Client-Id,CF-Access-Client-Secret,X-OpenChamber-Surface,X-OpenChamber-Provider,X-OpenChamber-Model,X-OpenChamber-Part-Shells,X-OpenChamber-Roots-Only,X-OpenChamber-Machine-Head,X-OpenChamber-Settings-Global") ?? ()
+            head.headers.set("access-control-expose-headers", "content-length,content-encoding,x-next-cursor,x-openchamber-error,x-file-encoding,x-openchamber-file-type") ?? ()
+            head.headers.set("access-control-max-age", "7200") ?? ()
+            head.headers.set("vary", "Origin, Access-Control-Request-Headers") ?? ()
+        } else if !browser_probe && head.headers.get("set-cookie").is_none() && (chat || desktop_request(_meta.route_id) || desktop_preflight(_meta.route_id)) && config.supervised.is_none() {
+            head.headers.set("access-control-allow-origin", "openchamber-ui://app") ?? ()
+            head.headers.set("cache-control", "no-store") ?? ()
+            // The session probe, URL grants and event stream use credentials: include. Admission
+            // rejects every Cookie on this origin and still requires the bearer.
+            if _meta.route_id == 3 || _meta.route_id == 904 || _meta.route_id == 1800 || _meta.route_id == 1997 ||
+                _meta.route_id == 407 || _meta.route_id == 2410 || _meta.route_id == 410 || _meta.route_id == 2132 {
+                head.headers.set("access-control-allow-credentials", "true") ?? ()
+            }
+            if desktop_preflight(_meta.route_id) {
+                let save = SETTINGS_SAVE && _meta.route_id == 901
+                head.headers.set("access-control-allow-methods", if save { "GET, PUT" } else { desktop_method(_meta.route_id) }) ?? ()
+                head.headers.set("access-control-allow-headers", if save || _meta.route_id == 910 || _meta.route_id == 2602 { "authorization,content-type" } else { "authorization" }) ?? ()
+            }
+        }
+        if machine_action(_meta.route_id) || node_satellite_route(_meta.route_id) || _meta.route_id == 654 || _meta.route_id == 13 || extension_route(_meta.route_id) || git_net_route(_meta.route_id) || background_route(_meta.route_id) || (_meta.route_id >= 290 && _meta.route_id <= 294) || review_route(_meta.route_id) || (_meta.route_id >= 300 && _meta.route_id <= 308) ||
+            _meta.route_id == 298 || _meta.route_id == 289 || _meta.route_id == 287 || agent_route(_meta.route_id) || repo_route(_meta.route_id) || git_diff_route(_meta.route_id) || _meta.route_id == 100 || index_route(_meta.route_id) || (_meta.route_id >= 165 && _meta.route_id <= 213) || _meta.route_id == 47 || _meta.route_id == 50 {
+            head.headers.set("cache-control", if _meta.route_id == 100 && status == 200 { "no-cache" } else { "no-store" }) ?? ()
+        }
+        if plugin_config_route(_meta.route_id) { head.headers.set("cache-control", "no-store") ?? () }
+        if (head.headers.get("content-type") ?? "").starts_with("text/event-stream") {
+            head.headers.set("cache-control", "no-cache, no-transform") ?? ()
+            head.headers.set("x-accel-buffering", "no") ?? ()
+        }
+    }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }
+        relay_strip(mut req,config)
+        url_strip(mut req)
+        if node_event_request(req) {
+            if request_folder(req).starts_with("/nodes/") { return node_event_subscribe(req,meta,config,pages) }
+            if node_event_own(req) && req.header("authorization") is .Some(auth) &&
+                !local_client_token(auth,config,pages) && device_key(auth,config,relayed(req,config)).is_none() {
+                let peer = hub(req,config) ?? return .Reply(problem(401,"Authentication required"))
+                return node_event_export(req,meta,config,pages,peer.client_id)
+            }
+        }
+        if meta.route_id == 1800 {
+            let scope = config.clone()
+            desktop_refresh(mut scope,pages)
+            return .Reply(session.with { mut current => url_issue(req, scope, mut current) })
+        }
+        let found = chat_scope(req, config, pages)
+        if found.refused is .Some(answer) { return .Reply(answer) }
+        let .Some(parent) = chat_parent(req, config, pages) else { return .Reply(problem(400, "Invalid parentID")) }
+        let waiting = if parent.is_empty() { found.waiting.clone() } else { parent }
+        // The pipe holds the answer of a read, or the change itself, until the folder is known.
+        let held = meta.route_id == 2 || meta.route_id == 10 || (meta.route_id >= 20 && meta.route_id <= 22) || meta.route_id == 32 || meta.route_id == 60
+        let detail_path = std.text.from_utf8_slice(req.path()) ?? ""
+        let published_detail = req.method() == http.Method.Get && detail_path.contains("/message/") && detail_path.contains("_published_")
+        if !waiting.is_empty() && (!held || published_detail) {
+            return .Reply(problem(503, "The folder of this chat is not known yet").with_header("Retry-After", "1"))
+        }
+        // A local reply bypasses the upstream pipe. Only serve it after
+        // its session has been placed in a currently authorized project.
+        if published_detail && config.managed && config.supervised.is_none() {
+            let owner = request_chat(req)
+            if !pages.with_mutex({ mut p => p.places.known.contains(owner) }) {
+                return .Reply(problem(404,"Session not found"))
+            }
+        }
+        let config = move found.config
+        desktop_refresh(mut config,pages)
+        if meta.route_id == 1597 {
+            if !valid_profile(config) { return .Reply(problem(503,"Private profile unavailable")) }
+            if refusal(config,config.root,false) is .Some(denied) { return .Reply(move denied) }
+            return events.with { mut feeds =>
+                if !ensure_feed(mut feeds,config.root) { return http.Outcome.Abort }
+                for feed in mut feeds {
+                    if config.upstream != 0 { feed.running = true }
+                    return desktop_join(mut feed.desk,meta.request_id,std.sys.Clock.now())
+                }
+                http.Outcome.Abort
+            }
+        }
+        if meta.route_id >= 871 && meta.route_id <= 873 {
+            return cards.with { mut c => cards_handle(mut c,config,meta,req,pages) }
+        }
+        if meta.route_id == 827 {
+            let request = limit_request(req)
+            let answer = pages.with_mutex { mut p => p.limits.runtime.receive(request,config.limit_token,limit_clock()) }
+            let .Immediate(reply) = answer else { return .Reply(problem(400,"Invalid outcome")) }
+            if reply.event.is_object() {
+                pages.with_mutex { mut p => p.routing_events.push(reply.event.encode()) }
+                queue.with_mutex { mut q => if q.notices.len() < 128 { q.notices.push(reply.event.clone()) } }
+            }
+            return .Reply(json(reply.status.to_u16(),reply.body.encode()))
+        }
+        let browser = pages.with_mutex { mut p =>
+            if p.calls.lookup(meta.conn_id.slot) is .Some(ticket) { ticket.browser } else { 0 }
+        }
+        if meta.route_id == 3 && config.open_ui {
+            return session.with { mut current => http.Outcome.Reply(issue_session(req, config, mut current)) }
+        }
+        if meta.route_id == 1760 { return notice_open(meta,pages) }
+        if meta.route_id == 407 || meta.route_id == 650 {
+            return browser_callbacks(meta,req,config,pages)
+        }
+        if passkey_route(meta.route_id) || meta.route_id == 47 || meta.route_id == 50 || meta.route_id == 209 {
+            let response = session.with { mut current =>
+                if meta.route_id == 47 { return login(req, config, mut current) }
+                if config.web_session && browser != 0 {
+                    let fields = request_headers(req) ?? return problem(400, "Invalid headers")
+                    if !restore_browser(fields, config, mut current, false) { return problem(401, "Authentication required") }
+                    let .Some(grant) = browser_grant(fields, current, false, std.sys.Clock.now()) else {
+                        return problem(401, "Authentication required")
+                    }
+                    if grant.id != browser { return problem(401, "Authentication required") }
+                }
+                if meta.route_id == 209 {
+                    if browser == 0 { return problem(401, "Authentication required") }
+                    if config.web_session && !config.open_ui && !forget_browser(config, current, browser) {
+                        return problem(503, "Sign-out unavailable")
+                    }
+                    expire_browsers(mut current, std.sys.Clock.now(), browser)
+                    return clear_cookie(config, json(200, r#"{"cleared":true}"#))
+                }
+                pages.with_mutex { mut p =>
+                    let result = passkey_request(req, config, mut current)
+                    for id in current.revoked { revoke_pages(mut p, id) }
+                    move result
+                }
+            }
+            let expired = session.with { mut current => std.mem.replace(mut current.revoked, []) }
+            for id in expired { reset_streams(id, peers, events, reg, pages) }
+            for id in expired { voice_revoke(voice, voice_sockets, id) }
+            preview_tick(previews,expired,false,config)
+            return .Reply(move response)
+        }
+        if meta.route_id >= 444 && meta.route_id <= 447 {
+            let reply = voice.with_mutex { mut h =>
+                if h.decoding || !h.streams.is_empty() { return problem(409, "Dictation in progress") }
+                pages.with_mutex { mut p =>
+                    if p.speech.busy { return problem(409, "Speech in progress") }
+                    change_model(config.profile.path, meta.route_id)
+                }
+            }
+            return .Reply(move reply)
+        }
+        if meta.route_id == SYSTEM_INFO {
+            return session.with { mut current => http.Outcome.Reply(system_info(req, config, pages, mut current)) }
+        }
+        if meta.route_id == 2621 { return .Reply(system_free_port()) }
+        if meta.route_id == 2623 { return heap_dump(req, config) }
+        if meta.route_id == SPACE_TITLE { return .Reply(space_title_reply(config)) }
+        if meta.route_id == 441 { return .Reply(dictation_status(req, config, pages)) }
+        if meta.route_id == 832 { return preview_upgrade(req,meta.request_id,browser,pages,config,previews) }
+        if meta.route_id == 442 { return upgrade(req, browser + 1) }
+        if meta.route_id == 49 {
+            return .Reply(file_home(config))
+        }
+        if meta.route_id == 174 {
+            if refusal(config, config.root, false) is .Some(answer) { return .Reply(answer) }
+            if config.upstream != 0 {
+                events.with { mut feeds =>
+                    if ensure_feed(mut feeds, config.root) {
+                        for feed in mut feeds { feed.running = true }
+                    }
+                }
+            }
+            if refusal(config, config.root, false) is .Some(answer) { return .Reply(answer) }
+        }
+        if meta.route_id == 58 || meta.route_id == 59 || meta.route_id == 174 {
+            let paired = node_status_own(req) && node_status_paired(req,config,pages)
+            if paired && hub(req,config).is_none() { return .Reply(problem(401,"Authentication required")) }
+            let nodes = !paired && node_viewer(req,config,browser != 0)
+            return pages.with_mutex { mut p => http.Outcome.Reply(status_snapshot(mut p, req, config, nodes, paired)) }
+        }
+        if meta.route_id == 1 {
+            let embedded = !config.embedded_dir.is_empty() && authorized(request_headers(req) ?? http.ClientHeaders.new(),config.token)
+            let (up, fault, shortage) = pages.with_mutex { mut p =>
+                ((config.managed && p.opencode.port != 0) || p.opencode.external_ready, p.opencode.error.clone(), p.opencode.shortage.clone())
+            }
+            return .Reply(http.Response.json(200, Health {
+                serverId: config.server_id.clone(),
+                timestamp: std.time.format_rfc3339(std.sys.Clock.wall()),
+                openchamberVersion: version.clone(),
+                openCodeRunning: up,
+                openCodePort: if embedded && up { .Some(pages.with_mutex { mut p => p.opencode.port }) } else { .None },
+                isOpenCodeReady: up,
+                openCodeSecureConnection: config.external_password,
+                openCodeAuthSource: if config.external_password { .Some("user-env") } else { .None },
+                openCodeWatchShortage: if config.managed { move shortage } else { .Null },
+                lastOpenCodeError: if fault.is_empty() { .None } else { .Some(fault) },
+            }))
+        }
+        let path = std.text.from_utf8_slice(req.path()) ?? ""
+        if connection_route(meta.route_id) { return connection_request(req, config) }
+        if (meta.route_id == 2 || meta.route_id == 1665) && machine_catalog(path) && req.header("x-openchamber-settings-global").is_some() {
+            let dirs = config.options.global_dirs
+            if !valid_profile(config) || dirs.is_empty() { return .Reply(problem(503, "Private profile unavailable")) }
+            // Warm the same machine location that will supply integrations and models.
+            let place = config.clone()
+            place.root = if dirs.len() > 2 { dirs[2].clone() } else { dirs[0].clone() }
+            let .Some(target) = catalog_target(path, req, place.root) else { return .Reply(problem(400, "Invalid catalog query")) }
+            let .Some(signed) = signed_request(place, target, .None) else { return .Reply(problem(503, "OpenCode unavailable")) }
+            return .Pipe { upstream: signed, flight: http.FlightId.new(1) }
+        }
+        if workspace_read(req, path) {
+            if refusal(config, config.root, false) is .Some(answer) { return .Reply(answer) }
+            let .Some(target) = workspace_target(req, path) else { return .Reply(problem(400, "Invalid workspace query")) }
+            let .Some(signed) = signed_request(config, target, .None) else { return .Reply(problem(503, "OpenCode unavailable")) }
+            return .Pipe { upstream: signed, flight: http.FlightId.new(1) }
+        }
+        if event_socket(meta.route_id) {
+            if refusal(config, config.root, false) is .Some(answer) { return .Reply(answer) }
+            let folder = if path == "/api/event/ws" { config.root.clone() } else { "" }
+            let launch = if config.queue_root.is_empty() { config.root.clone() } else { config.queue_root.clone() }
+            if config.managed && !folder.is_empty() {
+                pages.with_mutex { mut p => p.places.looked = 0 }
+            }
+            return events.with { mut feeds =>
+                if !ensure_feed(mut feeds, launch) { return http.Outcome.Abort }
+                for feed in mut feeds { return upgrade_events(mut feed, req, meta.conn_id.raw(), browser, folder) }
+                http.Outcome.Abort
+            }
+        }
+        if catalog(req, path) || meta.route_id == 32 || meta.route_id == 60 || proxy_route(req, path) {
+            if trust_guard(req, config) is .Some(answer) { return .Reply(answer) }
+        }
+        if catalog(req, path) { return catalog_read(req, config, path) }
+        if meta.route_id == 32 || meta.route_id == 60 {
+            let outcome = if meta.route_id == 32 { compact(req, config, pages, meta.conn_id.raw()) } else { mark_viewed(req, config) }
+            if config.managed && outcome is .Pipe { .. } { chat_watch(req, meta, path, config, pages, waiting) }
+            return move outcome
+        }
+        if ocgit.owns(path) {
+            return .Reply(problem(503, "Git worker unavailable"))
+        }
+        if octerminal.owns(path) {
+            return terminal(req, reg, config.root, browser)
+        }
+        if proxy_route(req, path) {
+            let outcome = if projection_route(meta.route_id) { projected_read(req, config, pages, meta.conn_id.raw()) }
+                else { proxy(req, config, path) }
+            let visible_deltas = path == "/api/event" && (req.header("x-openchamber-deltas") ?? "") == "visible"
+            if (config.managed || visible_deltas) && outcome is .Pipe { .. } { chat_watch(req, meta, path, config, pages, waiting) }
+            return move outcome
+        }
+        .Reply(http.Response.json(404, Failure { error: "Not found" }))
+    }
+}
+
+// A plan alone never exceeds the HTTP default of 1 MiB. The policy must name
+// the size too.
+priv fn large_body(limit: u64) -> http.RoutePolicy {
+    http.RoutePolicy { max_body: .Some(limit), body_plan: .Worker { max_bytes: .Some(limit) } }
+}
+
+priv fn owned_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
+    let write = http.BodyPlan.Worker { max_bytes: .Some(1048576) }
+    b.add_with_plan(http.Method.Post, "/api/openchamber/control", 182, write)?
+    b.add_with_plan(http.Method.Get, "/api/openchamber/render/later", 290, read)?
+    b.add_with_plan(http.Method.Get, "/api/openchamber/secret/fields", 291, read)?
+    b.add_with_plan(http.Method.Post, "/api/openchamber/render/answer", 292, .Worker { max_bytes: .Some(65536) })?
+    b.add_with_plan(http.Method.Post, "/api/openchamber/secret/answer", 293, .Worker { max_bytes: .Some(524288) })?
+    b.add_with_plan(http.Method.Post, "/api/openchamber/secret/forget-saved", 294, .Worker { max_bytes: .Some(4096) })?
+    b.add_with_plan(http.Method.Get, "/api/openchamber/secret/connection", 298, read)?
+    b.add_with_plan(http.Method.Get, "/api/extension-waits", 310, read)?
+    b.add_with_plan(http.Method.Delete, "/api/extension-waits/sessions/{id}", 311, read)?
+    b.add_with_plan(http.Method.Get, "/api/pr-watch", 312, read)?
+    b.add_with_plan(http.Method.Delete, "/api/pr-watch/sessions/{id}", 313, read)?
+    b.add_with_plan(http.Method.Delete, "/api/projects/{project}/scheduled-tasks/{task}", 405, read)?
+    b.add_with_plan(http.Method.Delete, "/api/projects/{project}/scheduled-tasks/{task}/loop-file", 406, read)?
+    b.add(http.Method.Get, "/api/openchamber/events", 407)?
+    b.add_with_plan(http.Method.Get, "/api/openchamber/scheduled-tasks/counts", 408, read)?
+    b.add_with_plan(http.Method.Get, "/api/openchamber/scheduled-tasks/status", 409, read)?
+    b.add_with_plan(http.Method.Get, "/api/openchamber/sessions/{id}/tool-events", 410, read)?
+    b.add_with_plan(http.Method.Get, "/api/projects/{project}/scheduled-tasks", 411, read)?
+    b.add_with_plan(http.Method.Patch, "/api/projects/{project}/scheduled-tasks/{task}/loop-file", 412, write)?
+    b.add_with_plan(http.Method.Post, "/api/projects/{project}/scheduled-tasks/{task}/run", 413, write)?
+    b.add_with_plan(http.Method.Post, "/api/projects/{project}/scheduled-tasks/targets/eligible", 414, write)?
+    b.add_with_plan(http.Method.Put, "/api/projects/{project}/scheduled-tasks", 415, write)?
+}
+
+/// Events the request handlers left for both streams.
+priv fn page_notices(mut p: Pages, mut out: Vec<str>) {
+    for event in std.mem.take(mut p.review_events) { out.push(event.clone()) }
+    for event in std.mem.take(mut p.routing_events) { out.push(event.clone()) }
+}
+
+/// OpenChamber's own events in a queue batch. The UI reads them on
+/// /api/openchamber/events. The batch also carries OpenCode session events,
+/// which stay on the global stream.
+priv fn control_frames(queued: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for frame in queued {
+        if frame.starts_with(r#"{"type":"openchamber:"#) { out.push(frame.clone()) }
+    }
+    out
+}

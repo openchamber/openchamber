@@ -1,0 +1,159 @@
+namespace server
+
+priv fn update_field(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
+priv fn update_text(v: std.json.Value, key: str) -> str { update_field(v,key).as_str() ?? "" }
+priv fn update_optional(s: str) -> std.json.Value { if s.is_empty() { .Null } else { .Str(s.clone()) } }
+
+priv fn update_string(v: std.json.Value) -> str {
+    if v.is_object() { return "[object Object]" }
+    if v.is_array() {
+        let parts: Vec<str> = []
+        for i in 0..v.len() {
+            let .Some(item) = v.at_view(i) else { continue }
+            parts.push(if item.is_null() { "" } else { update_string(item) })
+        }
+        return std.text.join(parts,",")
+    }
+    v.as_str() ?? v.encode()
+}
+
+priv fn update_label(v: std.json.Value, key: str) -> str {
+    let value = update_field(v,key)
+    if value.is_null() { "" } else { update_string(value).trim() }
+}
+
+// std.text.upper uses simple casing. Include full uppercase expansions for
+// BMP characters where JavaScript's charAt(0).toUpperCase() yields >1 unit.
+priv fn update_initial(first: str) -> str {
+    let expansions = " ßSS ŉʼN ǰJ̌ ΐΪ́ ΰΫ́ ևԵՒ ẖH̱ ẗT̈ ẘW̊ ẙY̊ ẚAʾ ὐΥ̓ ὒΥ̓̀ ὔΥ̓́ ὖΥ̓͂ ᾀἈΙ ᾁἉΙ ᾂἊΙ ᾃἋΙ ᾄἌΙ ᾅἍΙ ᾆἎΙ ᾇἏΙ ᾈἈΙ ᾉἉΙ ᾊἊΙ ᾋἋΙ ᾌἌΙ ᾍἍΙ ᾎἎΙ ᾏἏΙ ᾐἨΙ ᾑἩΙ ᾒἪΙ ᾓἫΙ ᾔἬΙ ᾕἭΙ ᾖἮΙ ᾗἯΙ ᾘἨΙ ᾙἩΙ ᾚἪΙ ᾛἫΙ ᾜἬΙ ᾝἭΙ ᾞἮΙ ᾟἯΙ ᾠὨΙ ᾡὩΙ ᾢὪΙ ᾣὫΙ ᾤὬΙ ᾥὭΙ ᾦὮΙ ᾧὯΙ ᾨὨΙ ᾩὩΙ ᾪὪΙ ᾫὫΙ ᾬὬΙ ᾭὭΙ ᾮὮΙ ᾯὯΙ ᾲᾺΙ ᾳΑΙ ᾴΆΙ ᾶΑ͂ ᾷΑ͂Ι ᾼΑΙ ῂῊΙ ῃΗΙ ῄΉΙ ῆΗ͂ ῇΗ͂Ι ῌΗΙ ῒΪ̀ ΐΪ́ ῖΙ͂ ῗΪ͂ ῢΫ̀ ΰΫ́ ῤΡ̓ ῦΥ͂ ῧΫ͂ ῲῺΙ ῳΩΙ ῴΏΙ ῶΩ͂ ῷΩ͂Ι ῼΩΙ ﬀFF ﬁFI ﬂFL ﬃFFI ﬄFFL ﬅST ﬆST ﬓՄՆ ﬔՄԵ ﬕՄԻ ﬖՎՆ ﬗՄԽ "
+    if first.len() == 1 { return std.text.ascii_upper_str(first) }
+    let offset = expansions.find(" $first") ?? return std.text.upper(first)
+    let start = offset + 1 + first.len()
+    let end = expansions.find_from(" ",start) ?? expansions.len()
+    expansions[start..end].clone()
+}
+
+priv fn update_capitalize(s: str, area: bool = false) -> str {
+    if s.is_empty() { return "" }
+    let end: u64 = 1
+    while end < s.len() && !s.is_char_boundary(end) { end += 1 }
+    let first = s[0..end].clone()
+    let tail = s[end..s.len()].clone()
+    let out = if end == 4 { first } else { update_initial(first) }
+    out.push(if area { tail.replace("-"," ") } else { tail })
+    out
+}
+
+priv fn update_bullet(v: std.json.Value) -> str {
+    let body = update_label(v,"text")
+    if body.is_empty() { return "" }
+    let area = update_label(v,"area")
+    let label = match area {
+        "ui" => "UI", "sdk" => "SDK", "vscode" => "VS Code", "mcp" => "MCP", "ssh" => "SSH",
+        "ios" => "iOS", "api" => "API", "cli" => "CLI", "pwa" => "PWA",
+        _ => update_capitalize(area,true),
+    }
+    let line = if area.is_empty() { update_capitalize(body) } else { "**$label:** $body" }
+    let pr = update_string(update_field(v,"pr"))
+    if update_digits(pr) { line.push(" [#$pr](https://github.com/openchamber/openchamber/pull/$pr)") }
+    line
+}
+
+priv struct UpdateNote {
+    version: str
+    data: std.json.Value
+    markdown: str
+}
+
+priv fn update_note(entry: std.json.Value, canary: bool, api: bool) -> Option<UpdateNote> {
+    let version = update_label(entry,"version")
+    if !(if canary { update_canary(version) } else { update_plain(version) }) { return .None }
+    let date = update_label(entry,"date")
+    let d = date.split("-")
+    if d.len() != 3 || d[0].len() != 4 || d[1].len() != 2 || d[2].len() != 2 ||
+        !update_digits(d[0]) || !update_digits(d[1]) || !update_digits(d[2]) { return .None }
+    let out = std.json.object()
+    out.push("version",.Str(version.clone()))
+    out.push("date",.Str(date.clone()))
+    let lines: Vec<str> = ["## [$version] - $date",""]
+    let art = if canary { "" } else { update_label(entry,"presentation") }
+    let units: u64 = 0
+    for c in art.chars() { units += if c > 65535 { 2 } else { 1 } }
+    if units > 0 && units <= 12000 && !art.contains("<") && !art.contains(">") && !art.contains("\n") && !art.contains("\r") {
+        out.push("presentation",.Str(art.clone()))
+        lines.push("<!--oc-art:$art-->")
+    }
+    for key in ["title","intro"] {
+        let s = if canary { "" } else { update_label(entry,key) }
+        out.push(key,update_optional(s))
+        if !s.is_empty() {
+            lines.push(if key == "title" { "**$s**" } else { s.clone() })
+            lines.push("")
+        }
+    }
+    let groups: Vec<std.json.Value> = []
+    let app = if canary { entry.clone() } else { update_field(entry,if api { "groups" } else { "app" }) }
+    if api && app.is_null() { return .None }
+    for key in ["new","improvements","fixes","sdk","misc"] {
+        if canary && key != "new" && key != "fixes" { continue }
+        let rows = update_field(app,key)
+        if !rows.is_array() { continue }
+        let bullets: Vec<std.json.Value> = []
+        for i in 0..rows.len() {
+            let .Some(row) = rows.at_view(i) else { continue }
+            let text = if canary { update_bullet(row) } else { update_string(row) }
+            if canary && text.is_empty() { continue }
+            if bullets.is_empty() {
+                let heading = if key == "sdk" { "SDK" } else { update_capitalize(key) }
+                lines.push("### $heading")
+                lines.push("")
+            }
+            lines.push("- $text")
+            bullets.push(.Str(text))
+        }
+        if bullets.is_empty() { continue }
+        lines.push("")
+        let group = std.json.object()
+        group.push("key",.Str(key.clone()))
+        group.push("bullets",.List { items: bullets.items })
+        groups.push(group.finish())
+    }
+    out.push("groups",.List { items: groups.items })
+    .Some(UpdateNote { version, data: out.finish(), markdown: std.text.join(lines,"\n").trim() })
+}
+
+priv fn update_notes(feed: std.json.Value, version: str, since: str, markdown: bool) -> Option<str> {
+    let canary = update_canary(version)
+    let rows = update_field(feed,if canary { "mirror" } else { "entries" })
+    let api = false
+    if !canary && rows.is_array() {
+        for i in 0..rows.len() {
+            if rows.at_view(i) is .Some(row) && update_field(row,"groups").is_object() {
+                api = true
+                break
+            }
+        }
+    }
+    if !rows.is_array() || (!canary && !api) { rows = update_field(feed,if canary { "nights" } else { "index" }) }
+    if !rows.is_array() { return .None }
+    let between = markdown || (!since.is_empty() && update_order(version,since) is .Greater)
+    let notes: Vec<UpdateNote> = []
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { continue }
+        let v = update_label(row,"version")
+        if between {
+            if !(update_order(v,since) is .Greater) || update_order(v,version) is .Greater { continue }
+        } else if v != version { continue }
+        let .Some(note) = update_note(row,canary,api) else { continue }
+        notes.push(note)
+    }
+    notes.sort_by { a,b => update_order(b.version,a.version) }
+    let parts: Vec<str> = []
+    for note in notes { parts.push(if markdown { note.markdown.clone() } else { note.data.encode() }) }
+    if markdown {
+        if parts.is_empty() { return .None }
+        return .Some(std.text.join(parts,"\n\n"))
+    }
+    let list = std.text.join(parts,",")
+    .Some("{\"releases\":[$list]}")
+}

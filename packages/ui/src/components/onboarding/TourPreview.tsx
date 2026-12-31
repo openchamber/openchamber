@@ -59,7 +59,7 @@ function DevicePreview({ phone, machines }: { phone: boolean; machines: boolean 
     {machines && <div className="tour-machines oc-surface-floating oc-glass-floating">
       <strong className="block font-semibold">{t('settings.machines.title')}</strong>
       {rows.map(([name, status]) => <div key={name} className="tour-machine">
-        <Icon name="server" className="shrink-0 text-muted-foreground" />
+        <Icon name="machine" className="shrink-0 text-muted-foreground" />
         <bdi>{name}</bdi>
         <span className="shrink-0 rounded-full bg-[var(--status-success)]" />
         <small className="ms-auto text-end text-muted-foreground">{status}</small>

@@ -209,14 +209,13 @@ For catalog readiness, generation, session and tool semantics, MCP, cancellation
   behaviour: `packages/core/src`, HTTP surface: `packages/server/src/handlers/*`,
   wire types: `packages/schema/src`, `packages/protocol/src/groups`.
 - Minimum supported version: `MINIMUM_OPENCODE_VERSION` in
-  `packages/web/server/lib/opencode/compatibility.ts`; raise it when OpenChamber
+  `packages/host-shared/lib/opencode/compatibility.ts`; raise it when OpenChamber
   starts depending on a route a newer tag added.
-- Pinned version: the `@opencode/*` devDependencies in
-  `packages/web/package.json` and `packages/electron/package.json` (`@opencode/server` and the packages the
-  bundled server imports, `packages/web/opencode-server`), the four native wrapper packages in `packages/web/package.json` `dependencies` (`@lydell/node-pty`, `@parcel/watcher`, `@ff-labs/fff-node`, `@opencode/pty`), and
-  `@opencode/client` and, where present, `@opencode/schema` in the root, ui, web and vscode
-  manifests. They move together,
-  including `opencode.url` in `flake.nix` (see the bump steps).
+- Blood and desktop share the `@opencode/server` pin in `packages/electron/package.json`.
+  Run `node scripts/check-opencode-pins.mjs` to compare it with Electron's plugin,
+  schema and util, root overrides, and client and schema pins in the root, UI,
+  host-shared and VS Code manifests. Mobile uses the shared UI client.
+  Update `opencode.url` in `flake.nix` and the Linux CLI digest with the same release.
 
 ## Version changes
 

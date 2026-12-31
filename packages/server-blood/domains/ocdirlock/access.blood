@@ -1,0 +1,28 @@
+namespace ocdirlock
+
+// The object at `path` as Windows stores it: not a link, exactly this name and
+// this kind, with an owner and access list that `owned` would accept.
+priv fn windows_access(path: str, directory: bool, exclusive: bool) -> bool {
+    if std.os.target() is .Windows {
+        if !windows_absolute(path) { return false }
+        return native_access(std.bytes.of_str(path), if directory { 1 } else { 0 }, if exclusive { 1 } else { 0 }) == 1
+    }
+    false
+}
+
+// For callers that hold only std.sys.Fs, which cannot open a directory on
+// Windows. `info` describes `path`, and on POSIX its mode under `mask` must be
+// `want`. Windows reports the same mode for every object, so there only the
+// user, SYSTEM and Administrators may have access.
+pub fn private_at(path: str, info: std.sys.Stat, mask: u16, want: u16) -> bool {
+    if std.os.target() is .Windows { return windows_access(path, info.kind is .Dir, true) }
+    (info.mode & mask) == want
+}
+
+// `owned` for a caller that has the result of lstat and no descriptor.
+pub fn owned_at(path: str, st: std.sys.CStat, refused: u16) -> bool {
+    if std.os.target() is .Windows {
+        return windows_access(path, std.sys.stat_meta(st).kind == .Dir, (refused & 0o044) != 0)
+    }
+    std.os.current_euid() == .Some(std.sys.stat_uid(st)) && (std.sys.stat_mode(st) & refused) == 0
+}

@@ -1,0 +1,210 @@
+namespace server
+
+// Only the hub can open the paired connection. Attach collects one durable
+// request at a time; the tool never holds the profile lock while awaiting it.
+@derive(std.Json)
+priv struct SquadMail {
+    pub id:str
+    pub action:str
+    pub input:std.json.Value
+    pub receipt:str
+    pub captured:Vec<str> = []
+    pub jobs:std.json.Value = .Null
+}
+
+@derive(std.Json)
+priv struct MailSlot {
+    pub id:str
+    pub request:str
+    pub expires:u64
+    pub durable:bool
+    pub files:bool = false
+    pub response:str = ""
+    pub index:u64 = 0
+    pub complete:bool = false
+}
+
+priv fn mail_worker(row:std.json.Value,root:str,pool:str) -> bool {
+    let link = squad_link(row)
+    let owner = field_text(link,"remoteOwner")
+    let time = queue_value(row,"time")
+    owner != "" && pool.starts_with("pool_") && field_text(link,"parentID") == pool &&
+        machine_turn_owned(row,owner) && field_text(link,"agentKey") != "" &&
+        field_text(queue_value(row,"location"),"directory") == root &&
+        queue_value(link,"movedTo").is_null() && queue_value(link,"reviewFlow").is_null() &&
+        time.is_object() && queue_value(time,"archived").is_null() && queue_value(time,"suspended").is_null() &&
+        field_text(row,"agent") == "build"
+}
+
+priv fn mail_current(dir:std.os.DirFd,turn:MachineTurn) -> bool needs { std.os.Libc } {
+    let name = "workflow-current-${machine_turn_key(turn.owner,turn.session)}.json"
+    turn.prompted && !turn.cancelled && result_raw(dir,name) == .Some(std.json.encode(turn.request))
+}
+
+priv fn mail_turn(dir:std.os.DirFd,owner:str,fence:str,row:std.json.Value,root:str) -> Option<MachineTurn>
+    needs { std.os.Libc } {
+    let raw = result_raw(dir,"workflow-turn-${machine_turn_key(owner,fence)}.json")?
+    let turn = std.json.decode<MachineTurn>(raw) ?? return .None
+    if turn.owner != owner || turn.request != fence || turn.directory != root || field_text(row,"id") != turn.session ||
+        !mail_worker(row,root,turn.run) || !squad_claim_matches(row,turn) || !mail_current(dir,turn) { return .None }
+    .Some(turn)
+}
+
+priv fn mail_name(turn:MachineTurn) -> str {
+    "workflow-mail-${machine_turn_key(turn.owner,turn.request)}.json"
+}
+
+priv fn mail_action(action:str) -> bool {
+    "report.send squad.message squad.messages squad.knowledge squad.status squad.result".split(" ").contains(action)
+}
+
+priv fn mail_files(config:Access) -> bool needs { std.sys.Fs,occapabilities.Idna } {
+    let env = config.policy ?? return false
+    let policy = env.policy()
+    policy.policyError.is_none() && policy.remoteMachineFiles
+}
+
+priv fn mail_exchange(config:Access,call:occaller.Call,row:std.json.Value,input:std.json.Value,fence:str) -> occaller.Reply
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,ocsquad.Files,occapabilities.Idna } {
+    let failed = occaller.finish(call,.Error(occaller.Failure { status:503,message:"No current squad answer from the hub. Check the claim and connection." }))
+    let owner = field_text(squad_link(row),"remoteOwner")
+    if !mail_action(call.action) || field_text(input,"squadId") != call.squad || field_text(row,"id") != call.session { return failed }
+    let id = "msg_${std.enc.hex_str(std.sys.Random.bytes(20) ?? return failed)}"
+    let mail = SquadMail { id:id.clone(),action:call.action.clone(),input:input.clone(),receipt:call.call_id.clone() }
+    if call.action == "report.send" {
+        let report = queue_value(input,"squad")
+        if queue_value(report,"artifacts").len() > 0 {
+            if !mail_files(config) {
+                return occaller.finish(call,.Error(occaller.Failure { status:403,message:"The administrator turned off sending files between machines" }))
+            }
+            mail.captured = ocsquad.capture_remote(config.profile.path,fence,input) ?? return occaller.finish(call,
+                .Error(occaller.Failure { status:400,message:"Check the staged squad file, its name and size. Max 4 MiB each, 5 MiB total." }))
+        }
+        if field_text(report,"state") == "waiting" {
+            mail.jobs = mail_jobs(queue_read(config,"/api/experimental/job?sessionID=${call.session}&descendants=true&status=running") ?? .Null)
+        }
+    }
+    let durable = call.action == "report.send" || call.action == "squad.message"
+    let expires = machine_time()+45000
+    let pending = std.json.encode(MailSlot { id:id.clone(),request:std.json.encode(mail),expires,durable,files:!mail.captured.is_empty() })
+    let sent = false
+    while machine_time() < expires {
+        if !dispatch_allowed(config) { return failed }
+        let pinned = ocdirlock.pin(config.profile.path) ?? return failed
+        {
+            let held = ocdirlock.hold(move pinned,false) ?? {
+                std.sys.Clock.sleep(std.time.Duration { ns:150000000 })
+                continue
+            }
+            defer held.close_quiet()
+            let turn = mail_turn(held.dir,owner,fence,row,config.root) ?? return failed
+            let name = mail_name(turn)
+            let raw = result_raw(held.dir,name) ?? return failed
+            let available = raw == "" || raw == "null"
+            if !available {
+                let slot = std.json.decode<MailSlot>(raw) ?? return failed
+                if slot.id == id && slot.complete {
+                    if !checkpoint(held.dir,config,name,raw,"null") { return failed }
+                    let result = std.json.Value.parse(slot.response) ?? return failed
+                    let status = queue_value(result,"status").as_u64() ?? return failed
+                    let page = queue_value(result,"page")
+                    if status == 200 && !page.is_null() {
+                        if !mail.captured.is_empty() && queue_flag(page,"accepted") { ocsquad.discard_staged(config.profile.path,fence,input) }
+                        return occaller.finish(call,.Success(page))
+                    }
+                    if status < 400 || status > 599 || status == 403 { return failed }
+                    return occaller.finish(call,.Error(occaller.Failure { status:status.to_u16(),message:page.as_str() ?? "Squad unavailable" }))
+                }
+                available = slot.expires <= machine_time() && (slot.complete || !slot.durable)
+            }
+            if available && !sent {
+                if !checkpoint(held.dir,config,name,raw,pending) { return failed }
+                sent = true
+            }
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns:150000000 })
+    }
+    failed
+}
+
+priv fn mail_slice(slot:MailSlot,offset:u64) -> http.Response {
+    if offset >= slot.request.len() || !slot.request.is_char_boundary(offset) { return problem(400,"Invalid squad offset") }
+    let end = slot.request.floor_char_boundary(std.num.min(offset+120000,slot.request.len()))
+    let chunk = squad_fields([("id",.Str(slot.id.clone())),("text",.Str(slot.request[offset..end].clone())),("last",.Bool(end == slot.request.len()))])
+    json(200,squad_fields([("armed",.Bool(true)),("mailbox",chunk)]).encode())
+}
+
+priv fn mail_pending(config:Access,dir:std.os.DirFd,turn:MachineTurn) -> Option<http.Response>
+    needs { std.os.Libc,std.sys.Clock,std.sys.Fs,occapabilities.Idna } {
+    let raw = result_raw(dir,mail_name(turn)) ?? return .Some(problem(503,"Squad mailbox unavailable"))
+    if raw == "" || raw == "null" { return .None }
+    let slot = std.json.decode<MailSlot>(raw) ?? return .Some(problem(503,"Squad mailbox unavailable"))
+    if slot.complete || !slot.durable && slot.expires <= machine_time() { return .None }
+    if slot.files && !mail_files(config) {
+        slot.request = ""
+        slot.response = r#"{"status":400,"page":"The administrator turned off sending files between machines"}"#
+        slot.complete = true
+        if !checkpoint(dir,config,mail_name(turn),raw,std.json.encode(slot)) { return .Some(problem(503,"Squad mailbox unavailable")) }
+        return .None
+    }
+    .Some(mail_slice(slot,0))
+}
+
+priv fn mail_append(mut slot:MailSlot,chunk:std.json.Value) -> bool {
+    let index = queue_value(chunk,"index").as_u64() ?? return false
+    let last = queue_value(chunk,"last").as_bool() ?? return false
+    let text = field_text(chunk,"text")
+    if index >= 256 || text == "" || text.len() > 120000 || index != 0 && slot.index != index || slot.complete { return false }
+    if index == 0 { slot.response = "" }
+    slot.response.push(text)
+    slot.index = index+1
+    slot.complete = last
+    if last { slot.request = "" }
+    true
+}
+
+priv fn mail_receive(config:Access,owner:str,action:str,input:std.json.Value) -> http.Response
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    let denied = machine_turn_error(403,"node_refused","No current claim for this squad")
+    let busy = problem(503,"Squad mailbox unavailable")
+    let session = field_text(input,"sessionId")
+    let fence = field_text(input,"fence")
+    if !lead_id(session) || fence == "" || field_text(input,"directory") != config.root || !dispatch_allowed(config) ||
+        duplex_settings(config).is_none() { return denied }
+    let pinned = ocdirlock.pin(config.profile.path) ?? return busy
+    let held = ocdirlock.hold(move pinned,false) ?? return busy
+    defer held.close_quiet()
+    let row = queue_target(config,session) ?? return busy
+    let turn = mail_turn(held.dir,owner,fence,row,config.root) ?? return denied
+    if turn.run != field_text(input,"runId") || turn.agent != field_text(input,"agentKey") || !timer_permitted(config,row) { return denied }
+    let id = field_text(input,"id")
+    if action == "workflow-agent.pool-notice" {
+        let kind = field_text(input,"kind")
+        let text = field_text(input,"text")
+        if !safe_id(id) || !id.starts_with("msg_") || id.len() < 12 || id.len() > 68 ||
+            id[4..id.len()].contains("_") || id.contains("-") || notice_units(text) > 64000 ||
+            (kind != "message" && kind != "knowledge") { return denied }
+        let meta = squad_fields([("source",.Str("openchamber-pool")),("poolId",.Str(turn.run.clone())),("kind",.Str(kind.clone()))])
+        let body = squad_fields([("metadata",meta),("id",.Str(id.clone())),("text",.Str(text)),("delivery",.Str("steer")),
+            ("description",.Str("Squad")),("resume",.Bool(kind == "message"))])
+        let result = execute(config,"/api/session/$session/synthetic",.Some(body.encode())) ?? return busy
+        if result.status == 409 && !timer_history(config,session,id,"synthetic",body) {
+            if !dispatch_allowed(config) || !squad_claim_matches(queue_target(config,session) ?? return busy,turn) { return denied }
+            let retry = execute(config,"/api/session/$session/synthetic",.Some(body.encode())) ?? return busy
+            if retry.status == 409 { return problem(409,"Squad message conflict") }
+            if retry.status >= 300 { return busy }
+        } else if result.status >= 300 && result.status != 409 { return busy }
+    } else {
+        let name = mail_name(turn)
+        let raw = result_raw(held.dir,name) ?? return busy
+        let slot = std.json.decode<MailSlot>(raw) ?? return denied
+        if slot.id != id || slot.complete { return denied }
+        if action == "workflow-agent.pool-read" {
+            if slot.files && !mail_files(config) { return denied }
+            return mail_slice(slot,queue_value(input,"offset").as_u64() ?? return denied)
+        }
+        if action != "workflow-agent.pool-reply" || !mail_append(mut slot,queue_value(input,"chunk")) { return denied }
+        if !checkpoint(held.dir,config,name,raw,std.json.encode(slot)) { return busy }
+    }
+    json(200,r#"{"accepted":true}"#)
+}

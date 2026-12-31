@@ -1,0 +1,158 @@
+namespace ocfiles
+
+@derive(Copy, std.Eq)
+pub enum ChangeError {
+    Outside, Denied, RootChanged, Missing, Exists, IntoItself, Permission, Failed,
+}
+
+priv fn change_os(code: i32) -> ChangeError {
+    if code == std.os.ENOENT { return .Missing }
+    if code == std.os.EPERM || code == std.os.EACCES { return .Permission }
+    .Failed
+}
+
+priv struct Slot {
+    path: str,
+    parent: str,
+    leaf: str,
+}
+
+// The final name stays unresolved. Changing a link must never reach its target.
+priv fn slot(root: str, path: str) -> Slot fails { ChangeError } {
+    if !ocdirlock.rooted(path) { fail .Outside }
+    let full = request(root, path) catch { _ => { fail .Outside } }
+    if full == root { return Slot { path: full.clone(), parent: "", leaf: "" } }
+    let parent = std.path.parent(full) ?? fail .Outside
+    let top = ocdirlock.top(full)
+    // std gives "C:" for an entry directly below C:/.
+    if parent.len() < top.len() { parent = top.clone() }
+    let start = if parent == top { top.len() } else { parent.len() + 1 }
+    Slot { path: full.clone(), parent, leaf: full[start..full.len()].clone() }
+}
+
+// Resolves links in the parent under the root boundary, then holds the folder open.
+priv fn hold(root: Root, at: Slot) -> std.os.DirFd needs { std.os.Libc } fails { ChangeError } {
+    try {
+        let dir = rooted(root)?
+        defer std.os.DirFd.close_quiet(move dir)
+        let target = walk(root.path, at.parent, mut dir)?
+        let held = ocdirlock.enter(dir, target.leaf)?
+        errdefer held.close_quiet()
+        ocdirlock.exact(held, target.path)?
+        held
+    } catch {
+        std.os.Errno { code } => { fail change_os(code) },
+        Error.OutsideRoot | Error.LinkLoop => { fail .Denied },
+        Error.Missing => { fail .Missing },
+        Error.Permission => { fail .Permission },
+        SaveError.RootChanged => { fail .RootChanged },
+        _ => { fail .Failed },
+    }
+}
+
+priv fn occupant(dir: std.os.DirFd, name: str) -> Option<std.sys.CStat> needs { std.os.Libc } fails { std.os.Errno } {
+    let info = dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW) catch {
+        std.os.Errno { code } => {
+            if code == std.os.ENOENT { return .None }
+            fail std.os.Errno { code }
+        },
+    }
+    .Some(info)
+}
+
+// Windows finds an entry by another case or an 8.3 alias too. Only the stored
+// name may be changed, as for reads.
+priv fn spelled(dir: std.os.DirFd, at: Slot, info: std.sys.CStat) -> bool needs { std.os.Libc } {
+    if !(std.os.target() is .Windows) { return true }
+    if !(std.sys.stat_meta(info).kind is .Symlink) { return ocdirlock.windows_path(at.path) == at.path }
+    // windows_path follows a link. The listing has the link's own name.
+    let fresh = dir.open_dir_at_nofollow(".") ?? return false
+    defer fresh.close_quiet()
+    let entries = fresh.list_dir() ?? return false
+    for entry in entries { if entry.name == at.leaf { return true } }
+    false
+}
+
+// Compared by identity: a link to the root or another case reaches the same entry.
+priv fn kept(root: Root, keep: str, info: std.sys.CStat) -> bool needs { std.os.Libc } fails { ChangeError } {
+    if keep.is_empty() { return false }
+    try {
+        let top = rooted(root)?
+        defer std.os.DirFd.close_quiet(move top)
+        let own = occupant(top, keep)? ?? return false
+        ocdirlock.same(own, info)
+    } catch {
+        std.os.Errno { code } => { fail change_os(code) },
+        SaveError.RootChanged => { fail .RootChanged },
+        _ => { fail .Failed },
+    }
+}
+
+/// Moves an entry within `root`. `path` values are absolute. Returns the requested destination.
+/// `keep` names an entry directly in `root` that may not move.
+pub fn rename(root: Root, old_path: str, new_path: str, keep: str = "") -> str needs { std.os.Libc } fails { ChangeError } {
+    let old = slot(root.path, old_path)?
+    let new = slot(root.path, new_path)?
+    // The root is the caller's grant. Moving it would leave the grant dangling.
+    if old.leaf.is_empty() {
+        if new.leaf.is_empty() { fail .Denied }
+        fail .IntoItself
+    }
+    try {
+        let from = hold(root, old)?
+        defer from.close_quiet()
+        if new.leaf.is_empty() {
+            let _ = from.fstatat(old.leaf, std.os.AT_SYMLINK_NOFOLLOW)?
+            fail ChangeError.Exists
+        }
+        // Containment of the destination comes before a missing source.
+        let to = hold(root, new)?
+        defer to.close_quiet()
+        if new.path.starts_with("${old.path}/") { fail ChangeError.IntoItself }
+        let source = from.fstatat(old.leaf, std.os.AT_SYMLINK_NOFOLLOW)?
+        if !spelled(from, old, source) { fail ChangeError.Missing }
+        if kept(root, keep, source)? { fail ChangeError.Denied }
+        if !storable(new.leaf) { fail ChangeError.Failed }
+        // The same inode is a case-only rename on a case-insensitive disk.
+        if occupant(to, new.leaf)? is .Some(entry) {
+            if !ocdirlock.same(entry, source) { fail ChangeError.Exists }
+        }
+        ocdirlock.rename_at(from, old.leaf, to, new.leaf)?
+    } catch {
+        std.os.Errno { code } => {
+            // Reached through an alias of the same folder. Windows refuses aliases
+            // above and gives this code for other reasons.
+            if code == std.os.EINVAL && !(std.os.target() is .Windows) { fail .IntoItself }
+            fail change_os(code)
+        },
+        _ => ?,
+    }
+    new.path
+}
+
+priv fn remove_at(root: Root, at: Slot, keep: str) needs { std.os.Libc } fails { ChangeError } {
+    let dir = hold(root, at)?
+    defer dir.close_quiet()
+    try {
+        let info = dir.fstatat(at.leaf, std.os.AT_SYMLINK_NOFOLLOW)?
+        if !spelled(dir, at, info) || kept(root, keep, info)? { fail ChangeError.Denied }
+        if std.sys.stat_meta(info).kind is .Dir { dir.remove_tree_at_bytes(std.bytes.of_str(at.leaf))? }
+        else { dir.unlink_at(at.leaf, 0)? }
+    } catch { std.os.Errno { code } => { fail change_os(code) }, _ => ? }
+}
+
+/// Removes a file, link or whole folder under `root`. A missing entry is already removed.
+/// `keep` names an entry directly in `root` that stays.
+pub fn remove(root: Root, path: str, keep: str = "") -> str needs { std.os.Libc } fails { ChangeError } {
+    let at = slot(root.path, path)?
+    // The root is the caller's grant.
+    if at.leaf.is_empty() { fail .Denied }
+    remove_at(root, at, keep) catch {
+        error => {
+            if error != ChangeError.Missing { fail error }
+            // Present under another spelling of a parent. Never report that as removed.
+            if !ocdirlock.windows_path(at.path).is_empty() { fail .Denied }
+        },
+    }
+    at.path
+}

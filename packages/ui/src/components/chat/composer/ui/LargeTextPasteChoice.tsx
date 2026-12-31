@@ -29,10 +29,10 @@ type LargeTextPasteChoiceProps = {
 };
 
 const buttonClassName = cn(
-    'px-3.5 py-1.5 rounded-full outline-none',
-    'text-sm font-medium text-foreground',
-    'hover:bg-[var(--interactive-hover)]',
-    'focus:bg-[var(--interactive-selection)] focus:text-[var(--interactive-selection-foreground)]',
+    'oc-control-focus min-h-7 px-2.5 py-1 rounded-md outline-none pointer-coarse:min-h-9 pointer-coarse:px-3.5',
+    'typography-ui-label font-medium text-[var(--oc-text-intermediate)]',
+    'hover:bg-interactive-hover hover:text-foreground',
+    'focus:bg-interactive-hover focus:text-foreground',
     'transition-colors duration-150',
 );
 
@@ -87,7 +87,7 @@ export const LargeTextPasteChoice: React.FC<LargeTextPasteChoiceProps> = ({ kind
                 'absolute inset-s-3 z-50',
                 expanded ? 'top-2' : 'bottom-full mb-2',
                 'flex items-center whitespace-nowrap',
-                'oc-glass-popover oc-glass-floating rounded-full',
+                'oc-glass-popover oc-glass-floating rounded-xl',
                 'p-1',
             )}
         >

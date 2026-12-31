@@ -1,0 +1,108 @@
+namespace core
+
+pub fn git_remote_defaults(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows: Vec<u64> = []
+    for line in c.text(c.arg(0))?.split("\n") {
+        let fields = gs_match(c, c.string(line)?, r"^refs/remotes/([^/]+)/HEAD refs/remotes/\1/([^ ]*)")?
+        if !git_present(c, fields)? { continue }
+        rows.push(core.napi.js_list(c.env, [core.napi.js_at(c.env, fields, 1)?, core.napi.js_at(c.env, fields, 2)?])?)
+    }
+    c.method(core.napi.js_global(c.env, "Object")?, "fromEntries", [core.napi.js_list(c.env, rows)?])?
+}
+
+pub fn git_branch_list(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let summary = c.arg(0)
+    let current = c.get(summary, "current")?
+    let detached = core.napi.js_truthy(c.env, c.get(summary, "detached")?)?
+    let all = c.get(summary, "all")?
+    let kept: Vec<u64> = []
+    let remote: Vec<u64> = []
+    let dropped = false
+    let duplicate = false
+    for i in 0..core.napi.js_len(c.env, all)? {
+        let name = core.napi.js_at(c.env, all, i)?
+        if detached && core.napi.js_same(c.env, name, current)? {
+            if !dropped { dropped = true; continue }
+            duplicate = true
+        }
+        if c.text(name)?.starts_with("remotes/") { remote.push(name) } else { kept.push(name) }
+    }
+    let map = c.get(summary, "branches")?
+    if detached {
+        map = c.method(core.napi.js_global(c.env, "Object")?, "assign", [c.object()?, map])?
+        if !duplicate { c.method(core.napi.js_global(c.env, "Reflect")?, "deleteProperty", [map, current])? }
+    }
+    let result = c.object()?
+    c.set(result, "local", core.napi.js_list(c.env, kept)?)?
+    c.set(result, "remote", core.napi.js_list(c.env, remote)?)?
+    c.set(result, "branches", map)?
+    result
+}
+
+pub fn git_fetch_plan(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let target = c.arg(0)
+    let args: Vec<u64> = []
+    for arg in ["fetch", "--no-tags", "--no-prune", "--no-prune-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--"] {
+        args.push(c.string(arg)?)
+    }
+    args.push(c.get(target, "remote")?)
+    let branch = c.text(c.get(target, "branch")?)?
+    let full = c.text(c.get(target, "fullRef")?)?
+    args.push(c.string("+refs/heads/$branch:$full")?)
+    core.napi.js_list(c.env, args)?
+}
+
+pub fn git_fetch_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let cache = c.arg(0)
+    let key = c.arg(1)
+    let after = c.arg(3)
+    let success = core.napi.js_truthy(c.env, c.arg(4))?
+    let record = c.object()?
+    c.set(record, "lastAttemptAt", c.method(core.napi.js_global(c.env, "Date")?, "now", [])?)?
+    c.set(record, "ttlMs", c.number(if success { 120000.0 } else { 60000.0 })?)?
+    c.set(record, "oid", after)?
+    c.method(cache, "delete", [key])?
+    if core.napi.js_f64(c.env, c.get(cache, "size")?)? >= 256.0 {
+        let oldest = c.get(c.method(c.method(cache, "keys", [])?, "next", [])?, "value")?
+        c.method(cache, "delete", [oldest])?
+    }
+    c.method(cache, "set", [key, record])?
+    let out = c.object()?
+    c.set(out, "updated", c.boolean(success && core.napi.js_truthy(c.env, after)? && !core.napi.js_same(c.env, after, c.arg(2))?))?
+    c.set(out, "oid", after)?
+    out
+}
+
+pub fn git_authority(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    let repo = c.get(c.arg(0), "repository")?
+    c.set(out, "repositoryId", c.get(repo, "repositoryId")?)?
+    c.set(out, "bindingRevision", c.get(c.arg(0), "revision")?)?
+    c.set(out, "configRevision", c.get(repo, "configRevision")?)?
+    out
+}
+
+pub fn git_authority_key(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let fields: Vec<u64> = []
+    for field in ["repositoryId", "bindingRevision", "configRevision"] { fields.push(c.get(c.arg(0), field)?) }
+    c.method(core.napi.js_global(c.env, "JSON")?, "stringify", [core.napi.js_list(c.env, fields)?])?
+}
+
+priv fn gr_stale(c: Call, error: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let code = git_optional(c, error, "code")?
+    core.napi.js_is(c.env, code, "STALE_BINDING")? || core.napi.js_is(c.env, code, "SOURCE_CONTROL_BINDING_STALE")?
+}
+
+pub fn git_stale_hydration(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let item = c.arg(0)
+    if core.napi.js_is_true(c.env, c.arg(1))? { return c.boolean(gr_stale(c, item)?) }
+    if core.napi.js_is(c.env, git_optional(c, item, "status")?, "failed")? {
+        for field in ["submodules", "lfs"] {
+            let rows = c.get(item, field)?
+            for i in 0..core.napi.js_len(c.env, rows)? {
+                if gr_stale(c, c.get(core.napi.js_at(c.env, rows, i)?, "error")?)? { return c.boolean(true) }
+            }
+        }
+    }
+    c.boolean(false)
+}

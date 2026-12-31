@@ -1,0 +1,87 @@
+namespace server
+
+priv fn routing_config_route(id: u32) -> bool { id == 1600 || id == 1601 }
+
+// Whether Auto can be offered. `.None` means routing.json needs repair.
+priv fn routing_auto_ready(config: Access, jev: bool) -> Option<bool> needs { std.sys.Fs, std.os.Libc } {
+    let raw = routing_config(config) ?? return .None
+    let ready = ocrouting.ready(raw) ?? return .None
+    .Some(jev && ready)
+}
+
+priv fn routing_state(config: Access, classification: str) -> Option<std.json.Value> needs { std.sys.Fs, std.os.Libc } {
+    let raw = routing_config(config) ?? return .None
+    let view = std.json.Value.parse(ocrouting.settings(raw) ?? return .None) ?? return .None
+    let auto = ocrouting.ready(raw) ?? return .None
+    let source = std.json.Value.parse(classification) ?? return .None
+    // As State.auto: a stand-in for an unusable pick is not asked, so do not promise it.
+    let pick = source.get("classification") ?? return .None
+    let picked = !(pick.get("effective") ?? .Null).is_null() && (pick.get("effective") ?? .Null) == (pick.get("selected") ?? .Null)
+    let out = std.json.object()
+    out.push("available", .Bool(true))
+    out.push("autoReady", .Bool(auto && picked))
+    // Name every field. An unexpected one could carry a credential.
+    for key in ["jevAvailable", "tokenPresent", "geminiKeyPresent", "geminiModel", "customEndpoint", "enterpriseMode",
+        "jevSource", "classifier", "classification"] {
+        out.push(key, source.get(key) ?? return .None)
+    }
+    out.push("config", view)
+    out.push("builtins", std.json.Value.parse(ocrouting.builtins()) ?? return .None)
+    .Some(out.finish())
+}
+
+priv fn routing_reply(config: Access, state: Option<std.json.Value>) -> http.Response needs { std.sys.Fs, std.os.Libc } {
+    if state is .Some(doc) { return json(200, doc.encode()) }
+    if !valid_profile(config) { return problem(503, "Private profile unavailable") }
+    problem(500, "Invalid routing.json")
+}
+
+/// The full answer of web's describe(). `classification` comes from
+/// classification_state and never contains a key.
+priv fn routing_describe(config: Access, classification: str) -> http.Response needs { std.sys.Fs, std.os.Libc } {
+    routing_reply(config, routing_state(config, classification))
+}
+
+/// The same answer after a write. on_tick sends the event once to each client of
+/// /api/openchamber/events and of the global WebSocket, as web does.
+priv fn routing_publish(config: Access, classification: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { std.sys.Fs, std.os.Libc } {
+    let state = routing_state(config, classification)
+    if state is .Some(doc) {
+        let fields = std.json.object()
+        for key in ["available", "autoReady", "jevAvailable", "tokenPresent", "jevSource"] {
+            fields.push(key, doc.get(key) ?? .Null)
+        }
+        let event = "{\"type\":\"openchamber:routing.updated\",\"properties\":${std.json.encode(fields.finish())}}"
+        pages.with_mutex { mut p => p.routing_events.push(event) }
+    }
+    routing_reply(config, state)
+}
+
+// Only the replacement takes the profile write mutex. Reads need no lock
+// because the new file is renamed into place.
+priv fn routing_request(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, writes: std.sync.Mutex<u64>) -> http.Response
+    needs { http.Client, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !valid_profile(config) { return problem(503, "Private profile unavailable") }
+    if refusal(config, config.root, false) is .Some(denied) { return denied }
+    let .Some(classification) = classification_state(config) else { return problem(503, "Classification settings unavailable") }
+    if meta.route_id == 1600 { return routing_describe(config, classification) }
+    let input: Option<std.json.Value> = .None
+    if (req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+        let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+        if body.is_object() { input = try body.get("config") }
+    }
+    let next = ocrouting.update(input) catch { ocrouting.Refusal { message } => return problem(400, message) }
+    let path = "${config.profile.path}/routing.json"
+    let saved = writes.with { mut _guard =>
+        let before = agent_file(path) ?? return false
+        agent_publish(config, meta, pages, AgentEdit { before, after: .Some(next) }, .None)
+    }
+    if !saved {
+        if !call_live(pages, meta) { return problem(401, "Unauthorized") }
+        return problem(500, "Could not save routing.json")
+    }
+    // A key saved meanwhile must not be announced as missing.
+    routing_publish(config, classification_state(config) ?? classification, pages)
+}

@@ -1,0 +1,164 @@
+namespace server
+
+// Before installedIds, a manifest could claim an identity only if no
+// other path claimed it and no recorded owner already held it.
+priv fn web_owners(doc: std.json.Value, paths: Vec<str>) -> Map<str,str> needs { std.sys.Fs } {
+    let owners = Map.new<str,str>()
+    let claims = Map.new<str,str>()
+    let reserved = Set.new<str>()
+    for path in paths {
+        let id = field_text(doc.get("installedIds") ?? .Null,path)
+        if id.is_empty() { id = field_text(builtin_entry(doc,"portableSources",path) ?? .Null,"id") }
+        if !id.is_empty() {
+            owners.insert(path.clone(),id.clone())
+            let _ = reserved.insert(id.clone())
+            continue
+        }
+        let .Some(raw) = local_read("$path/package.json") else { continue }
+        let manifest = std.json.Value.parse(raw) ?? continue
+        let spec = manifest.get("openchamber") ?? continue
+        let panel = builtin_entry(spec,"contributes","panel") ?? continue
+        id = field_text(panel,"id")
+        if id.is_empty() { continue }
+        if claims.contains(id) { let _ = reserved.insert(id.clone()) }
+        claims.insert(id.clone(),path.clone())
+    }
+    claims.for_each { id,path => if !reserved.contains(id) { owners.insert(path.clone(),id.clone()) } }
+    move owners
+}
+
+// The web registry also holds built-in identities and paths that may no
+// longer exist. Only stage complete packages with matching installation
+// owners. Preserve their namespaces, never permissions from mutable code.
+priv fn web_import(mut catalog: LocalCatalog, raw: str, mut staged: Vec<str>) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Random } {
+    let doc = std.json.Value.parse(raw) ?? return false
+    if !answer_unique(doc) { return false }
+    let paths = std.json.decode<Vec<str>>((doc.get("paths") ?? return false).encode()) ?? return false
+    let ids = web_owners(doc,paths)
+    let storage = doc.get("storageIds") ?? std.json.object().finish()
+    let .Object { values, .. } = storage.clone() else { return false }
+    let seen = Set.new<str>()
+    let shared = Set.new<str>()
+    for i in 0..values.len() {
+        let value = values.get(i).as_str() ?? continue
+        if !seen.insert(value.clone()) { let _ = shared.insert(value.clone()) }
+    }
+    let installed = Set.new<str>()
+    for path in paths {
+        let id = ids.get(path) ?? continue
+        if id.is_empty() || installed.contains(id) { continue }
+        let uuid = field_text(storage,id)
+        if shared.contains(uuid) || (!uuid.is_empty() && !web_path_storage(uuid)) { continue }
+        let .Some(row) = web_package(catalog,doc,path,id,uuid) else { continue }
+        let _ = installed.insert(id.clone())
+        staged.push(row.pin.directory.clone())
+        catalog.rows.push(row.clone())
+    }
+    true
+}
+
+// Older Git installations predate portableSources. Read their checked-out
+// revision locally without running Git or consulting a remote at startup.
+priv fn web_checkout(path: str) -> Option<str> needs { std.sys.Fs } {
+    let head = local_read("$path/.git/HEAD")?.trim()
+    if local_commit_id(head) { return .Some(head.clone()) }
+    if !head.starts_with("ref: refs/heads/") { return .None }
+    let name = head[5..].clone()
+    if !release_name(name) { return .None }
+    if local_read("$path/.git/$name") is .Some(value) { return .Some(value.trim()) }
+    for line in local_read("$path/.git/packed-refs")?.lines() {
+        if line.ends_with(" $name") && line.len() == 41 + name.len() && line.is_char_boundary(40) {
+            return .Some(line[0..40].clone())
+        }
+    }
+    .None
+}
+
+priv fn web_package(c: LocalCatalog, doc: std.json.Value, path: str, id: str, uuid: str) -> Option<LocalGuest>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Random } {
+    let kind = field_text(doc.get("sources") ?? .Null,path)
+    if kind == "zip" || kind == "git" {
+        if path != "${c.profile}/extensions/$id" { return .None }
+    } else if (!kind.is_empty() && kind != "path") || !separate(path,c.profile) ||
+        !separate(path,c.access.guest_state.path) { return .None }
+    let data = directory_package(path)?
+    let source = ReleaseSource {}
+    let original = path.clone()
+    if kind == "git" {
+        let link = builtin_entry(doc,"gitOrigins",path)?
+        let url = field_text(link,"url")
+        let name = field_text(link,"ref")
+        let .Ok(parsed) = release_source(url,"") else { return .None }
+        if parsed.url != url || !parsed.name.is_empty() || (!name.is_empty() && !release_name(name)) { return .None }
+        if builtin_entry(doc,"portableSources",path) is .Some(portable) {
+            let git = portable.get("source") ?? return .None
+            if field_text(portable,"id") != id || field_text(git,"type") != "git" ||
+                field_text(git,"url") != url || field_text(git,"ref") != name { return .None }
+            data.commit = field_text(git,"commit")
+        } else { data.commit = web_checkout(path)? }
+        if !local_commit_id(data.commit) { return .None }
+        source = ReleaseSource { url: url.clone(), name, identity: field_text(link,"gitIdentityId") }
+        original = url.clone()
+    } else if kind == "zip" {
+        // A web copy may predate portable archives. Identify its contents
+        // without extracting a second copy or trusting a supplied digest.
+        let parts: Vec<str> = [local_hash(data.manifest),local_hash(data.panel),
+            local_hash(data.service),std.json.encode(package_assets(data))]
+        data.archive = local_hash(std.json.encode(parts))
+        original = "zip:${data.archive}"
+    }
+    let pin = package_manifest(data,source.url)?
+    pin.directory = path.clone()
+    if pin.id != id || !local_check(pin) { return .None }
+    let data_dir = "${c.profile}/guest-data/$id"
+    if !local_absent(data_dir) && private_directory(data_dir).path.is_empty() { return .None }
+    if !local_absent("${c.profile}/guest-storage/$id.json.pending") { return .None }
+    let storage = if uuid.is_empty() {
+        let hex = std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)
+        "${hex[0..8]}-${hex[8..12]}-4${hex[13..16]}-8${hex[17..20]}-${hex[20..32]}"
+    } else { uuid.clone() }
+    let pending = builtin_entry(doc,"pendingSyncRemovals",id).is_some()
+    let enabled = !pending && builtin_entry(doc,"disabledGuests",id).is_none()
+    let release = stage_package(c.profile,data,source.url)?
+    .Some(LocalGuest { pin: release, assets: package_assets(data), storage, original, source, enabled, pending,
+        socket_home: c.access.socket_home.clone() })
+}
+
+// Web path installs use randomUUID. The profile is not an approval source.
+priv fn web_path_storage(value: str) -> bool {
+    if value.len() != 36 || value.byte(14) != '4' { return false }
+    let variant = value.byte(19)
+    if variant != '8' && variant != '9' && variant != 'a' && variant != 'b' { return false }
+    for i in 0..36 {
+        let c = value.byte(i)
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if c != '-' { return false }
+        } else if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+// guest_boot already matched each path against one verified release pin,
+// checked unique identities and rejected existing data. Admit only the
+// sparse web path format. Leave every imported panel disabled for local
+// confirmation, without turning a path install into a sync removal.
+priv fn web_path_installations(obj: std.json.Value, rows: Vec<LocalGuest>) -> bool {
+    let owners = obj.get("installedIds") ?? return false
+    let storage = obj.get("storageIds") ?? return false
+    if rows.is_empty() || owners.len() != rows.len() || storage.len() != rows.len() { return false }
+    let disabled = obj.get("disabledGuests") ?? .Null
+    let count: u64 = 0
+    for row in rows {
+        let pin = row.pin
+        if !pin.origin.is_empty() || !pin.archive.is_empty() || !pin.previous.is_empty() ||
+            field_text(owners,pin.directory) != pin.id || !web_path_storage(row.storage) ||
+            field_text(storage,pin.id) != row.storage { return false }
+        if disabled.get_view(pin.id) is .Some(flag) {
+            if flag.as_bool() != .Some(true) { return false }
+            count += 1
+        }
+    }
+    if count == 0 { return obj.len() == 3 && obj.get_view("disabledGuests").is_none() }
+    obj.len() == 4 && disabled.len() == count
+}

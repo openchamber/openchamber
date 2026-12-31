@@ -1,0 +1,88 @@
+namespace ocorchestrator
+
+priv fn legacy(scope: Scope) -> str {
+    match scope {
+        .Watch => "watch/watch.sqlite",
+        .Lead => "leads/history.sqlite",
+        .Squad => "pools.sqlite",
+    }
+}
+
+priv fn exists(path: str) -> bool needs { Native } fails { Error } {
+    provide { std.mem.Arena } {
+        let status = Native.present(cstr(path)?)
+        if status < 0 { fail .Open }
+        status == 1
+    }
+}
+
+pub fn present(dir: str, scope: Scope) -> bool needs { Native } fails { Error } {
+    if !ocdirlock.accepted(dir) { fail .Invalid }
+    exists("$dir/openchamber.sqlite")? || exists("$dir/${legacy(scope)}")?
+}
+
+// History projections must not create a profile or migrate a legacy journal.
+pub fn inspect<T>(dir: str, work: Db -> Result<T, Error>) -> Option<T> needs { Native } fails { Error } {
+    if !ocdirlock.accepted(dir) { fail .Invalid }
+    let path = "$dir/openchamber.sqlite"
+    if !exists(path)? { return .None }
+    let db = connect(path,0)?
+    defer db.close()
+    .Some(work(db)?)
+}
+
+pub fn Db.scalar(db: Db, sql: str) -> i64 needs { Native } fails { Error } {
+    let rows = db.all(sql, [])?
+    if rows.len() != 1 || rows[0].len() != 1 { fail .Invalid }
+    let .Integer(n) = rows[0][0] else { fail .Invalid }
+    n
+}
+
+priv fn version(db: Db) -> i64 needs { Native } fails { Error } {
+    let v = db.scalar("PRAGMA user_version")?
+    if v < 0 || v > 13 { fail .Unsupported }
+    v
+}
+
+priv fn upgrade(db: Db, dir: str) needs { Native } fails { Error } {
+    let v = version(db)?
+    if v == 13 { return }
+    if v == 0 {
+        exec(db, base())?
+        import_source(db, dir, .Watch)?
+        import_source(db, dir, .Lead)?
+        import_source(db, dir, .Squad)?
+    }
+    if v <= 1 { exec(db, directions())? }
+    if v < 3 { exec(db, "CREATE TABLE lead_objectives(owner TEXT PRIMARY KEY,brief TEXT NOT NULL)")? }
+    if v < 4 { exec(db, "ALTER TABLE lead_strategy ADD COLUMN windowStart INTEGER")? }
+    if v < 5 { exec(db, "ALTER TABLE lead_summaries ADD COLUMN basis TEXT")? }
+    if v < 6 { exec(db, "CREATE TABLE lead_publications(owner TEXT NOT NULL, anchor TEXT NOT NULL, mark INTEGER NOT NULL, PRIMARY KEY(owner,anchor))")? }
+    if v < 7 { exec(db, seven())? }
+    if v < 8 { exec(db, eight())? }
+    if v < 9 { exec(db, nine())? }
+    exec(db, """
+        CREATE TABLE IF NOT EXISTS board_marks(owner TEXT NOT NULL,item TEXT NOT NULL,through INTEGER NOT NULL,at INTEGER NOT NULL,PRIMARY KEY(owner,item));
+        PRAGMA user_version=13
+        """)?
+}
+
+pub fn open(dir: str) -> Db needs { Native } fails { Error } {
+    if !ocdirlock.accepted(dir) { fail .Invalid }
+    let db = connect("$dir/openchamber.sqlite", 1)?
+    errdefer db.close()
+    let mode = db.all("PRAGMA journal_mode=WAL", [])?
+    if mode.len() != 1 || mode[0].len() != 1 { fail .Database }
+    let .Text(value) = mode[0][0] else { fail .Database }
+    if value != "wal" { fail .Database }
+    if version(db)? != 13 {
+        db.transaction { tx => try upgrade(tx, dir) }?
+    }
+    db
+}
+
+test "reject relative directories" {
+    provide { Native } {
+        assert((try present(".", .Watch)).is_err())
+    }
+}

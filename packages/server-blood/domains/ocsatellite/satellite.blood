@@ -1,0 +1,177 @@
+namespace ocsatellite
+
+pub const FETCH_INTERVAL_MS: u64 = 600000
+pub const FRESH_FETCH_MS: u64 = 30000
+
+// The shape ocnodes reports to a hub.
+pub struct Status {
+    pub identity: str,
+    pub state: str,
+    pub directory: Option<str>,
+    pub commit: Option<str>,
+    pub prefix: str,
+}
+
+/// One followed project. A worker takes a copy, works on it and settles it.
+pub struct Entry {
+    pub project: Project,
+    pub id: u64 = 0,
+    pub directory: str = "",
+    pub state: str = "cloning",
+    pub error: str = "",
+    pub fetched_ms: u64 = 0,
+    pub prefix: Option<str> = .None,
+    pub registered: bool = false,
+    priv due_ms: u64 = 0,
+    priv running: bool = false,
+}
+
+pub struct Book {
+    pub registry: Registry = Registry {},
+    pub loaded: bool = false,
+    // One writer of the saved list at a time.
+    pub writing: bool = false,
+    priv entries: Vec<Entry> = [],
+    priv next: u64 = 1,
+}
+
+/// Follow what the hubs ask for now. Work on a dropped project finds that its
+/// entry is gone and stops. Asking again retries a failed project at once.
+pub fn Book.reconcile(mut b: Book, blocked: bool) {
+    let asked: Vec<Project> = if blocked { [] } else { wanted(b.registry) }
+    let next: Vec<Entry> = []
+    for entry in b.entries {
+        for p in asked { if p.identity == entry.project.identity { next.push(entry.clone()) } }
+    }
+    for p in asked {
+        let known = false
+        for entry in mut next {
+            if entry.project.identity != p.identity { continue }
+            known = true
+            entry.project = p.clone()
+            if entry.state == "failed" || entry.state == "needs_sign_in" { entry.due_ms = 0 }
+        }
+        if known { continue }
+        next.push(Entry { project: p.clone(), id: b.next, directory: b.registry.clones.lookup(p.identity) ?? "" })
+        b.next += 1
+    }
+    b.entries = next
+}
+
+pub fn Book.take(mut b: Book, now_ms: u64) -> Option<Entry> {
+    for entry in mut b.entries {
+        if entry.running || entry.due_ms > now_ms { continue }
+        entry.running = true
+        return .Some(entry.clone())
+    }
+    .None
+}
+
+pub fn Book.live(b: Book, id: u64) -> bool {
+    for entry in b.entries { if entry.id == id { return true } }
+    false
+}
+
+/// Show progress while the work goes on. False once nobody asks any more.
+pub fn Book.report(mut b: Book, done: Entry) -> bool {
+    for entry in mut b.entries {
+        if entry.id != done.id { continue }
+        entry.directory = done.directory.clone()
+        entry.state = done.state.clone()
+        entry.error = done.error.clone()
+        entry.fetched_ms = done.fetched_ms
+        entry.prefix = done.prefix.clone()
+        entry.registered = done.registered
+        return true
+    }
+    false
+}
+
+pub fn Book.settle(mut b: Book, done: Entry, now_ms: u64) {
+    if !b.report(done) { return }
+    for entry in mut b.entries {
+        if entry.id != done.id { continue }
+        entry.running = false
+        entry.due_ms = now_ms + FETCH_INTERVAL_MS
+    }
+}
+
+/// The project a folder belongs to. The caller still has to compare the
+/// checkouts, since another repository can live inside this one.
+pub fn Book.new() -> Book { Book {} }
+
+pub fn Book.holding(b: Book, path: str) -> Option<Entry> {
+    for entry in b.entries {
+        if !entry.directory.is_empty() && (path == entry.directory || path.starts_with("${entry.directory}/")) {
+            return .Some(entry.clone())
+        }
+    }
+    .None
+}
+
+/// A session starts from what is here. An old copy is refreshed meanwhile.
+pub fn Book.started(mut b: Book, id: u64, now_ms: u64) {
+    for entry in mut b.entries {
+        if entry.id == id && !entry.running && (entry.fetched_ms == 0 || now_ms >= entry.fetched_ms + FRESH_FETCH_MS) { entry.due_ms = 0 }
+    }
+}
+
+pub fn Book.rows(b: Book) -> Vec<Entry> { b.entries.clone() }
+
+pub fn Entry.fetched_at(e: Entry) -> Option<str> {
+    if e.fetched_ms == 0 { return .None }
+    .Some(std.time.format_rfc3339(std.time.Timestamp { ns: e.fetched_ms.to_i64() * 1000000 }))
+}
+
+pub fn Entry.status(e: Entry) -> Status {
+    Status { identity: e.project.identity.clone(), state: e.state.clone(), commit: .None, prefix: if e.prefix is .Some(at) { at.clone() } else { "" },
+        directory: if e.directory.is_empty() { .None } else { .Some(e.directory.clone()) } }
+}
+
+pub fn Entry.json(e: Entry) -> str {
+    let directory: Option<str> = if e.directory.is_empty() { .None } else { .Some(e.directory.clone()) }
+    let error: Option<str> = if e.error.is_empty() { .None } else { .Some(e.error.clone()) }
+    let prefix = if e.prefix is .Some(p) { ",\"prefix\":${std.json.encode(p)}" } else { "" }
+    "{\"identity\":${std.json.encode(e.project.identity)},\"directory\":${std.json.encode(directory)},\"state\":${std.json.encode(e.state)},\"fetchedAt\":${std.json.encode(e.fetched_at())},\"error\":${std.json.encode(error)}$prefix}"
+}
+
+/// Only the end of Git's text says what went wrong.
+pub fn Entry.failed(mut e: Entry, message: str) {
+    e.state = if sign_in_failure(message) { "needs_sign_in" } else { "failed" }
+    let lines = message.trim().split("\n")
+    let from: u64 = if lines.len() > 3 { lines.len() - 3 } else { 0 }
+    let text = std.text.join(lines.slice(from, lines.len()), "\n")
+    e.error = if text.len() > 500 { text[0..text.floor_char_boundary(500)].clone() } else { text }
+}
+
+priv fn sign_in_failure(message: str) -> bool {
+    let text = std.text.ascii_lower_str(message)
+    for part in ["authentication failed", "could not read username", "could not read password", "terminal prompts disabled",
+        "permission denied (publickey", "permission denied (keyboard-interactive", "host key verification failed", "repository not found",
+        "access denied", "requested url returned error: 401", "requested url returned error: 403", "invalid username or password",
+        "support for password authentication was removed"] {
+        if text.contains(part) { return true }
+    }
+    false
+}
+
+/// The folder a repository is cloned into, by its name.
+pub fn label_of(identity: str) -> str {
+    let name = ""
+    for part in identity.split("/") { if !part.is_empty() { name = part.clone() } }
+    let result = std.bytes.Bytes.new()
+    let dash = false
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c == '.' && result.is_empty() { continue }
+        if word(c) || c == '.' || c == '-' {
+            result.push_byte(c)
+            dash = false
+        } else if !dash {
+            result.push_byte('-')
+            dash = true
+        }
+    }
+    if result.is_empty() { return "project" }
+    result.to_str() ?? "project"
+}

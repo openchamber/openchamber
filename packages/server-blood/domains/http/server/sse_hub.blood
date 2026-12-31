@@ -1,0 +1,560 @@
+/// Shareable Server-Sent Events pub/sub fan-out seam (`SseHub`) with a zero-cost `SseHub.None` default
+/// layer and bounded, keyed in-memory implementations (`SseHub.Memory`, `SseHub.MemoryWithKey`).
+///
+/// **Single-reactor ownership:** [[ConnId]] values are reactor-local (`slot`/`gen`), so each
+/// in-memory `SseHub` instance belongs to **one** [[Reactor]] at a time. It is `shareable` so
+/// background workers or forked tasks can publish events to topics or specific [[ConnId]]s feeding
+/// that single reactor without touching the reactor thread; multi-shard servers must provide one
+/// `SseHub` instance per shard and fan out across shards explicitly. [[SseHub.claim_reactor]] /
+/// [[SseHub.release_reactor]] enforce single-reactor ownership fail-closed.
+///
+/// Covers [[DEFAULT_SSE_HUB_MAX_PENDING]], [[DEFAULT_SSE_HUB_MAX_TOPICS]],
+/// [[DEFAULT_SSE_HUB_MAX_TOPICS_PER_CONN]], [[SseHubConfig]], [[SseFrame]], [[SseFrame.data]],
+/// [[SseDelivery]], [[SseHub]], [[SseHub.None]], [[SseHub.Memory]], [[SseHub.MemoryWithKey]],
+/// [[flush_sse_hub]], [[flush_sse_hub_sockets]].
+namespace http
+
+/// Default per-connection pending frame cap for [[SseHub.Memory]] (`0` uses this default).
+pub const DEFAULT_SSE_HUB_MAX_PENDING: u64 = 256u64
+
+/// Default maximum number of distinct active topics for [[SseHub.Memory]] (`0` uses this default).
+pub const DEFAULT_SSE_HUB_MAX_TOPICS: u64 = 4096u64
+
+/// Default maximum concurrent topic subscriptions per connection for [[SseHub.Memory]] (`0` uses
+/// this default).
+pub const DEFAULT_SSE_HUB_MAX_TOPICS_PER_CONN: u64 = 64u64
+
+/// Capacity limits for [[SseHub.Memory]] and [[SseHub.MemoryWithKey]].
+/// Any field left at `0` selects its matching `DEFAULT_SSE_HUB_*` constant.
+@derive(Copy, std.Eq, std.Show)
+pub struct SseHubConfig {
+    /// Maximum queued undrained frames per connection (`0` uses [[DEFAULT_SSE_HUB_MAX_PENDING]]).
+    pub max_pending_per_conn: u64 = 0u64,
+    /// Maximum distinct active topics in the hub (`0` uses [[DEFAULT_SSE_HUB_MAX_TOPICS]]).
+    pub max_topics: u64 = 0u64,
+    /// Maximum concurrent topic subscriptions per connection (`0` uses
+    /// [[DEFAULT_SSE_HUB_MAX_TOPICS_PER_CONN]]).
+    pub max_topics_per_conn: u64 = 0u64,
+}
+
+/// One logical Server-Sent Events frame queued through [[SseHub]].
+@derive(std.Eq, std.Show)
+pub struct SseFrame {
+    pub event: str = "",
+    pub id: str = "",
+    pub data: str = "",
+}
+
+/// Creates a data-only [[SseFrame]] with empty `event` and `id`.
+pub fn SseFrame.data(move data: str) -> SseFrame {
+    SseFrame { data }
+}
+
+/// One queued delivery pairing a target live [[ConnId]] with its [[SseFrame]].
+@derive(std.Eq, std.Show)
+pub struct SseDelivery {
+    pub conn: ConnId,
+    pub frame: SseFrame,
+}
+
+/// Shareable pub/sub fan-out registry for live SSE connections managed by a single [[Reactor]].
+pub shareable service SseHub default SseHub.None {
+    /// Whether an active hub is wired (`false` for [[SseHub.None]], letting server loops skip
+    /// attaching a reactor wake descriptor when no hub can publish).
+    fn is_active() -> bool { true }
+    /// Subscribes `conn` to `topic` (idempotent if already subscribed). Returns `true` when
+    /// subscribed or already subscribed, and `false` if rejected by the hub's topic limits
+    /// (or under [[SseHub.None]]).
+    fn subscribe(conn: ConnId, topic: str) -> bool;
+    /// Removes `conn` from `topic` (no-op if not subscribed).
+    fn unsubscribe(conn: ConnId, topic: str);
+    /// Removes `conn` from every topic and drops its pending queued deliveries.
+    fn unsubscribe_all(conn: ConnId);
+    /// Queues `frame` for every connection currently subscribed to `topic` (returning how many
+    /// subscribers accepted the frame without exceeding their pending cap). When at least one
+    /// frame is accepted (`> 0`), signals the owning reactor's attached [[OffloadWake]]; callers
+    /// must not hold a tracked mutex when a wake handle is attached (matching [[OffloadWake.signal]]).
+    fn publish(topic: str, frame: SseFrame) -> u64;
+    /// Queues `frame` directly for `conn`, returning `false` if `conn`'s pending queue is full.
+    /// When `frame` is accepted (`true`), signals the owning reactor's attached [[OffloadWake]];
+    /// callers must not hold a tracked mutex when a wake handle is attached (matching
+    /// [[OffloadWake.signal]]).
+    fn push_to(conn: ConnId, frame: SseFrame) -> bool;
+    /// Drains all currently queued deliveries in FIFO order.
+    fn drain_pending() -> Vec<SseDelivery>;
+    /// Returns the number of connections currently subscribed to `topic`.
+    fn subscriber_count(topic: str) -> u64;
+    /// Claims exclusive consumer ownership of this hub for non-zero `reactor_id` with its
+    /// [[OffloadWake]] handle. Returns `true` if unclaimed or already owned by `reactor_id`, and
+    /// `false` if `reactor_id` is `0` or another reactor owns it (always releasing `wake` on
+    /// rejection; [[SseHub.None]] and the default implementation release `wake` and return `true`).
+    /// Re-claiming as the current owner with [[OffloadWake.none]] keeps any already attached wake
+    /// handle; passing a non-empty handle installs or replaces it (releasing any previous one) and
+    /// signals it when live deliveries are already queued. Call without holding a tracked mutex.
+    fn claim_reactor(_reactor_id: u64, move wake: OffloadWake) -> bool {
+        wake.release()
+        true
+    }
+    /// Releases consumer ownership previously claimed by `reactor_id` and any attached
+    /// [[OffloadWake]] handle (no-op if not owner). Call without holding a tracked mutex.
+    fn release_reactor(_reactor_id: u64) {}
+}
+
+/// Default no-op [[SseHub]] layer: ignores subscriptions/publishes and returns no deliveries.
+pub layer http.SseHub.None: SseHub {
+    @inline fn is_active() -> bool { false }
+    @inline fn subscribe(_conn: ConnId, _topic: str) -> bool { false }
+    @inline fn unsubscribe(_conn: ConnId, _topic: str) {}
+    @inline fn unsubscribe_all(_conn: ConnId) {}
+    @inline fn publish(_topic: str, _frame: SseFrame) -> u64 { 0u64 }
+    @inline fn push_to(_conn: ConnId, _frame: SseFrame) -> bool { false }
+    @inline fn drain_pending() -> Vec<SseDelivery> { [] }
+    @inline fn subscriber_count(_topic: str) -> u64 { 0u64 }
+    @inline fn release_reactor(_reactor_id: u64) {}
+}
+
+priv struct TopicSubs {
+    priv conns: Vec<ConnId>,
+    priv alive: Vec<u8>,
+    priv index: Map<u64, u64>,
+}
+
+priv struct SseHubState {
+    priv owner_reactor: u64,
+    priv wake: OffloadWake,
+    priv max_pending: u64,
+    priv max_topics: u64,
+    priv max_topics_per_conn: u64,
+    priv topics: std.SecureMap<str, TopicSubs>,
+    // Keyed by server-assigned reactor-local `ConnId.raw()`, not caller-chosen topic strings.
+    priv conn_topics: Map<u64, Vec<str>>,
+    priv queued_counts: Map<u64, u64>,
+    priv pending: Vec<SseDelivery>,
+    priv pending_seq: Vec<u64>,
+    priv drop_before: Map<u64, u64>,
+    priv dead_pending: u64,
+    priv next_seq: u64,
+}
+
+priv fn sse_hub_state_new(move topics: std.SecureMap<str, TopicSubs>, config: SseHubConfig) -> SseHubState {
+    let max_pending: u64 = if config.max_pending_per_conn == 0u64 { DEFAULT_SSE_HUB_MAX_PENDING } else { config.max_pending_per_conn }
+    let max_topics: u64 = if config.max_topics == 0u64 { DEFAULT_SSE_HUB_MAX_TOPICS } else { config.max_topics }
+    let max_topics_per_conn: u64 = if config.max_topics_per_conn == 0u64 { DEFAULT_SSE_HUB_MAX_TOPICS_PER_CONN } else { config.max_topics_per_conn }
+    SseHubState {
+        owner_reactor: 0u64,
+        wake: OffloadWake.none(),
+        max_pending,
+        max_topics,
+        max_topics_per_conn,
+        topics: move topics,
+        conn_topics: Map.new(),
+        queued_counts: Map.new(),
+        pending: Vec.new(),
+        pending_seq: Vec.new(),
+        drop_before: Map.new(),
+        dead_pending: 0u64,
+        next_seq: 0u64,
+    }
+}
+
+priv fn sse_hub_signal_and_release(move wake: OffloadWake) {
+    wake.signal()
+    wake.release()
+}
+
+priv fn sse_hub_close(move state: std.sync.Mutex<SseHubState>) {
+    let SseHubState { wake, .. } = std.sync.Mutex.into_inner<SseHubState>(move state)
+    wake.release()
+}
+
+priv fn sse_hub_enqueue(mut st: SseHubState, conn: ConnId, frame: SseFrame) -> bool {
+    let key: u64 = conn.raw()
+    let cur: u64 = st.queued_counts.get_cloned(key) ?? 0u64
+    if cur >= st.max_pending {
+        return false
+    }
+    let _ = st.queued_counts.put(key, cur + 1u64)
+    let seq: u64 = st.next_seq
+    st.next_seq += 1u64
+    st.pending.push(SseDelivery { conn, frame: frame.clone() })
+    st.pending_seq.push(seq)
+    true
+}
+
+priv fn sse_hub_compact_pending(mut st: SseHubState) {
+    let total: u64 = st.pending.len()
+    let keep: u64 = if st.dead_pending >= total { 0u64 } else { total - st.dead_pending }
+    if keep == 0u64 {
+        st.pending.clear()
+        st.pending_seq.clear()
+        st.drop_before.clear()
+        st.dead_pending = 0u64
+        st.next_seq = 0u64
+        return
+    }
+    let old_pending: Vec<SseDelivery> = std.mem.replace(mut st.pending, Vec.with_capacity(keep))
+    let old_seq: Vec<u64> = std.mem.replace(mut st.pending_seq, Vec.with_capacity(keep))
+    let i: u64 = 0u64
+    for d in move old_pending {
+        let seq: u64 = old_seq[i]
+        i += 1u64
+        let keep_row: bool = match st.drop_before.get_cloned(d.conn.raw()) {
+            .Some(cutoff) => seq >= cutoff,
+            .None => true,
+        }
+        if keep_row {
+            st.pending.push(move d)
+            st.pending_seq.push(seq)
+        }
+    }
+    st.drop_before.clear()
+    st.dead_pending = 0u64
+}
+
+priv fn sse_hub_remove_conn_from_topic(mut st: SseHubState, conn: ConnId, topic: str) -> bool {
+    let ti: u64 = st.topics.index_of_str_opt(topic) ?? return false
+    let key: u64 = conn.raw()
+    let found: bool = st.topics.values_view()[ti].index.contains(key)
+    if !found {
+        return false
+    }
+    let count: u64 = st.topics.values_view()[ti].index.len()
+    if count <= 1u64 {
+        let _ = st.topics.remove(topic)
+    } else {
+        st.topics.with_value_mut(ti, |mut ts: TopicSubs| {
+            if ts.index.remove(key) is .Some(pos) {
+                ts.alive[pos] = 0u8
+                let live: u64 = ts.index.len()
+                let total: u64 = ts.conns.len()
+                if total >= 64u64 && live * 2u64 <= total {
+                    let next_c: Vec<ConnId> = Vec.with_capacity(live)
+                    for i in 0u64..total {
+                        if ts.alive[i] != 0u8 {
+                            let c: ConnId = ts.conns[i]
+                            let _ = ts.index.put(c.raw(), next_c.len())
+                            next_c.push(c)
+                        }
+                    }
+                    ts.conns = move next_c
+                    ts.alive = Vec.filled<u8>(live, 1u8)
+                }
+            }
+        })
+        if st.topics.values_view()[ti].index.is_empty() {
+            let _ = st.topics.remove(topic)
+        }
+    }
+    true
+}
+
+priv fn sse_hub_remove_topic_from_conn(mut st: SseHubState, key: u64, topic: str) {
+    if st.conn_topics.remove(key) is .Some(tlist) {
+        if tlist.len() > 1u64 {
+            let kept: Vec<str> = Vec.with_capacity(tlist.len() - 1u64)
+            for t in move tlist {
+                if t != topic {
+                    kept.push(move t)
+                }
+            }
+            if kept.len() > 0u64 {
+                let _ = st.conn_topics.put(key, move kept)
+            }
+        }
+    }
+}
+
+priv fn sse_hub_mutex_with_key(key: std.crypto.SipKey, config: SseHubConfig) -> std.sync.Mutex<SseHubState> {
+    let topics: std.SecureMap<str, TopicSubs> = std.SecureMap.with_key<str, TopicSubs>(key)
+    std.sync.Mutex.new(sse_hub_state_new(move topics, config))
+}
+
+priv fn sse_hub_mutex_random(config: SseHubConfig) -> std.sync.Mutex<SseHubState> needs { std.sys.Random } fails { std.sys.IoError } {
+    let topics: std.SecureMap<str, TopicSubs> = std.SecureMap.new<str, TopicSubs>()?
+    std.sync.Mutex.new(sse_hub_state_new(move topics, config))
+}
+
+priv fn sse_hub_subscribe(state: std.sync.Mutex<SseHubState>, conn: ConnId, topic: str) -> bool {
+    std.sync.Mutex.with<SseHubState, bool>(state, |mut st: SseHubState| -> bool {
+        let key: u64 = conn.raw()
+        let existing: Option<u64> = st.topics.index_of_str_opt(topic)
+        if existing is .Some(ti) && st.topics.values_view()[ti].index.contains(key) {
+            return true
+        }
+        let conn_count: u64 = match st.conn_topics.get_view(key) {
+            .Some(tl) => tl.len(),
+            .None => 0u64,
+        }
+        if conn_count >= st.max_topics_per_conn {
+            return false
+        }
+        if existing is .None && st.topics.len() >= st.max_topics {
+            return false
+        }
+        match existing {
+            .Some(ti) => st.topics.with_value_mut(ti, |mut ts: TopicSubs| {
+                let pos: u64 = ts.conns.len()
+                ts.conns.push(conn)
+                ts.alive.push(1u8)
+                let _ = ts.index.put(key, pos)
+            }),
+            .None => {
+                let idx_map: Map<u64, u64> = Map.new()
+                let _ = idx_map.put(key, 0u64)
+                let _ = st.topics.put(topic.clone(), TopicSubs { conns: [conn], alive: [1u8], index: move idx_map })
+            },
+        }
+        let tlist: Vec<str> = match st.conn_topics.remove(key) {
+            .Some(list) => move list,
+            .None => Vec.new(),
+        }
+        tlist.push(topic.clone())
+        let _ = st.conn_topics.put(key, move tlist)
+        true
+    })
+}
+
+priv fn sse_hub_unsubscribe(state: std.sync.Mutex<SseHubState>, conn: ConnId, topic: str) {
+    std.sync.Mutex.with<SseHubState, ()>(state, |mut st: SseHubState| {
+        if sse_hub_remove_conn_from_topic(mut st, conn, topic) {
+            sse_hub_remove_topic_from_conn(mut st, conn.raw(), topic)
+        }
+    })
+}
+
+priv fn sse_hub_unsubscribe_all(state: std.sync.Mutex<SseHubState>, conn: ConnId) {
+    std.sync.Mutex.with<SseHubState, ()>(state, |mut st: SseHubState| {
+        let key: u64 = conn.raw()
+        let had_queued: u64 = st.queued_counts.remove(key) ?? 0u64
+        if st.conn_topics.remove(key) is .Some(tlist) {
+            for t in move tlist {
+                let _ = sse_hub_remove_conn_from_topic(mut st, conn, t)
+            }
+        }
+        if had_queued > 0u64 && st.pending.len() > 0u64 {
+            let _ = st.drop_before.put(key, st.next_seq)
+            st.dead_pending += had_queued
+            if st.dead_pending >= st.pending.len() / 2u64 {
+                sse_hub_compact_pending(mut st)
+            }
+        }
+    })
+}
+
+priv fn sse_hub_publish(state: std.sync.Mutex<SseHubState>, topic: str, frame: SseFrame) -> u64 {
+    let (sent, wake) =
+        std.sync.Mutex.with<SseHubState, (u64, OffloadWake)>(state, { mut st: SseHubState =>
+            match st.topics.index_of_str_opt(topic) {
+                .None => (0, OffloadWake.none()),
+                .Some(ti) => {
+                    let live = st.topics.values_view()[ti].index.len()
+                    let total = st.topics.values_view()[ti].conns.len()
+                    // sse_hub_enqueue does not touch st.topics, so ti and total stay valid across iterations.
+                    let sent: u64 = 0
+                    for i in 0..total {
+                        if live == total || st.topics.values_view()[ti].alive[i] != 0 {
+                            let c = st.topics.values_view()[ti].conns[i]
+                            if sse_hub_enqueue(mut st, c, frame) {
+                                sent += 1
+                            }
+                        }
+                    }
+                    let notify = if sent > 0 { st.wake.share() } else { OffloadWake.none() }
+                    (sent, move notify)
+                },
+            }
+        })
+    sse_hub_signal_and_release(move wake)
+    sent
+}
+
+priv fn sse_hub_push_to(state: std.sync.Mutex<SseHubState>, conn: ConnId, frame: SseFrame) -> bool {
+    let (ok, wake) =
+        std.sync.Mutex.with<SseHubState, (bool, OffloadWake)>(state, { mut st: SseHubState =>
+            let ok = sse_hub_enqueue(mut st, conn, frame)
+            let notify = if ok { st.wake.share() } else { OffloadWake.none() }
+            (ok, move notify)
+        })
+    sse_hub_signal_and_release(move wake)
+    ok
+}
+
+priv fn sse_hub_drain_pending(state: std.sync.Mutex<SseHubState>) -> Vec<SseDelivery> {
+    std.sync.Mutex.with<SseHubState, Vec<SseDelivery>>(state, |mut st: SseHubState| -> Vec<SseDelivery> {
+        if st.dead_pending > 0u64 {
+            sse_hub_compact_pending(mut st)
+        }
+        st.queued_counts.clear()
+        st.pending_seq.clear()
+        st.next_seq = 0u64
+        std.mem.replace(mut st.pending, Vec.new())
+    })
+}
+
+priv fn sse_hub_subscriber_count(state: std.sync.Mutex<SseHubState>, topic: str) -> u64 {
+    std.sync.Mutex.with<SseHubState, u64>(state, |mut st: SseHubState| -> u64 {
+        match st.topics.get_view_str(topic) {
+            .Some(ts) => ts.index.len(),
+            .None => 0u64,
+        }
+    })
+}
+
+priv fn sse_hub_claim_reactor(state: std.sync.Mutex<SseHubState>, reactor_id: u64, move wake: OffloadWake) -> bool {
+    if reactor_id == 0 {
+        wake.release()
+        return false
+    }
+    let incoming = move wake
+    let (ok, prev, notify) =
+        std.sync.Mutex.with<SseHubState, (bool, OffloadWake, OffloadWake)>(state, { mut st: SseHubState =>
+            if st.owner_reactor != 0 && st.owner_reactor != reactor_id {
+                (false, OffloadWake.none(), OffloadWake.none())
+            } else {
+                st.owner_reactor = reactor_id
+                if incoming is .None {
+                    (true, OffloadWake.none(), OffloadWake.none())
+                } else {
+                    let next = std.mem.replace<OffloadWake>(mut incoming, OffloadWake.none())
+                    let notify =
+                        if st.pending.len() > st.dead_pending { next.share() } else { OffloadWake.none() }
+                    let prev = std.mem.replace<OffloadWake>(mut st.wake, move next)
+                    (true, move prev, move notify)
+                }
+            }
+        })
+    // Release and signal wake handles strictly outside the mutex (lockdep invariant).
+    incoming.release()
+    prev.release()
+    sse_hub_signal_and_release(move notify)
+    ok
+}
+
+priv fn sse_hub_release_reactor(state: std.sync.Mutex<SseHubState>, reactor_id: u64) {
+    let prev =
+        std.sync.Mutex.with<SseHubState, OffloadWake>(state, { mut st: SseHubState =>
+            if reactor_id != 0 && st.owner_reactor == reactor_id {
+                st.owner_reactor = 0
+                std.mem.replace<OffloadWake>(mut st.wake, OffloadWake.none())
+            } else {
+                OffloadWake.none()
+            }
+        })
+    prev.release()
+}
+
+/// Bounded, HashDoS-resistant in-memory [[SseHub]] backed by a single mutex, a `std.SecureMap`
+/// seeded from [[std.sys.Random]], and a reverse `conn -> topics` index so
+/// [[SseHub.unsubscribe_all]] touches only the connection's own topics.
+///
+/// `config` caps queued undrained frames per connection, distinct active topics across the hub,
+/// and concurrent topic subscriptions per connection (each `0` selects the matching
+/// `DEFAULT_SSE_HUB_*` constant). [[SseHub.subscribe]] returns `false` without mutating state
+/// when either topic cap would be exceeded (re-subscribing to an already-subscribed topic remains
+/// idempotent and returns `true`). Callers should still call [[SseHub.unsubscribe_all]] for any
+/// connection subscribed outside an active SSE stream. Each instance serves a single [[Reactor]]
+/// (enforced by `claim_reactor` / `release_reactor`).
+///
+/// For deterministic tests or sandboxed environments without [[std.sys.Random]], use
+/// [[SseHub.MemoryWithKey]] with an explicit `std.crypto.SipKey`.
+pub layer http.SseHub.Memory(config: SseHubConfig): SseHub needs { std.sys.Random } fails { std.sys.IoError } {
+    let state: std.sync.Mutex<SseHubState> = sse_hub_mutex_random(config)?
+    defer sse_hub_close(move state)
+
+    fn subscribe(conn: ConnId, topic: str) -> bool { sse_hub_subscribe(state, conn, topic) }
+    fn unsubscribe(conn: ConnId, topic: str) { sse_hub_unsubscribe(state, conn, topic) }
+    fn unsubscribe_all(conn: ConnId) { sse_hub_unsubscribe_all(state, conn) }
+    fn publish(topic: str, frame: SseFrame) -> u64 { sse_hub_publish(state, topic, frame) }
+    fn push_to(conn: ConnId, frame: SseFrame) -> bool { sse_hub_push_to(state, conn, frame) }
+    fn drain_pending() -> Vec<SseDelivery> { sse_hub_drain_pending(state) }
+    fn subscriber_count(topic: str) -> u64 { sse_hub_subscriber_count(state, topic) }
+    fn claim_reactor(reactor_id: u64, move wake: OffloadWake) -> bool { sse_hub_claim_reactor(state, reactor_id, move wake) }
+    fn release_reactor(reactor_id: u64) { sse_hub_release_reactor(state, reactor_id) }
+}
+
+/// Like [[SseHub.Memory]], seeding the topic [[std.SecureMap]] with an explicit `SipKey`
+/// instead of drawing from [[std.sys.Random]] (pure and infallible; intended for deterministic
+/// tests or callers that manage their own key).
+pub layer http.SseHub.MemoryWithKey(key: std.crypto.SipKey, config: SseHubConfig): SseHub {
+    let state: std.sync.Mutex<SseHubState> = sse_hub_mutex_with_key(key, config)
+    defer sse_hub_close(move state)
+
+    fn subscribe(conn: ConnId, topic: str) -> bool { sse_hub_subscribe(state, conn, topic) }
+    fn unsubscribe(conn: ConnId, topic: str) { sse_hub_unsubscribe(state, conn, topic) }
+    fn unsubscribe_all(conn: ConnId) { sse_hub_unsubscribe_all(state, conn) }
+    fn publish(topic: str, frame: SseFrame) -> u64 { sse_hub_publish(state, topic, frame) }
+    fn push_to(conn: ConnId, frame: SseFrame) -> bool { sse_hub_push_to(state, conn, frame) }
+    fn drain_pending() -> Vec<SseDelivery> { sse_hub_drain_pending(state) }
+    fn subscriber_count(topic: str) -> u64 { sse_hub_subscriber_count(state, topic) }
+    fn claim_reactor(reactor_id: u64, move wake: OffloadWake) -> bool { sse_hub_claim_reactor(state, reactor_id, move wake) }
+    fn release_reactor(reactor_id: u64) { sse_hub_release_reactor(state, reactor_id) }
+}
+/// Drains all pending frames from [[SseHub]] into `r` through `t`, deduplicating and unsubscribing
+/// any connection whose push reports `Stale`, `Closed`, or `Overflow`. Retains the single-reactor
+/// claim on `r.id()` until the caller calls `SseHub.release_reactor(r.id())`; no-op if another
+/// reactor owns the hub (`!SseHub.claim_reactor(r.id(), OffloadWake.none())`). Passing
+/// [[OffloadWake.none]] preserves any wake handle already attached for `r.id()`.
+pub fn flush_sse_hub<T: Transport>(mut r: Reactor, mut t: T, now_ms: u64) needs { SseHub, std.sys.Poll } {
+    if !SseHub.claim_reactor(r.id, OffloadWake.none()) {
+        return
+    }
+    let deliveries: Vec<SseDelivery> = SseHub.drain_pending()
+    let evicted: Set<u64> = Set.new()
+    for d in move deliveries {
+        let SseDelivery { conn, frame } = move d
+        let key: u64 = conn.raw()
+        if evicted.contains(key) {
+            continue
+        }
+        match r.push_sse(mut t, conn, frame.event, frame.id, frame.data, now_ms) {
+            SsePush.Sent | SsePush.Queued => (),
+            SsePush.Stale | SsePush.Closed | SsePush.Overflow => {
+                if evicted.insert(key) {
+                    SseHub.unsubscribe_all(conn)
+                }
+            },
+        }
+    }
+}
+
+priv fn flush_sse_hub_with(reactor_id: u64, push: (ConnId, [u8]) -> SsePush) needs { SseHub } {
+    if !SseHub.claim_reactor(reactor_id, OffloadWake.none()) {
+        return
+    }
+    let deliveries: Vec<SseDelivery> = SseHub.drain_pending()
+    if deliveries.is_empty() { return }
+    let evicted: Set<u64> = Set.new()
+    let buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    for d in move deliveries {
+        let SseDelivery { conn, frame } = move d
+        let key: u64 = conn.raw()
+        if evicted.contains(key) {
+            continue
+        }
+        buf.clear()
+        http.sse_event(mut buf, frame.event, frame.id, frame.data)
+        match push(conn, buf.view_of()) {
+            .Sent | .Queued => ()
+            .Stale | .Closed | .Overflow => {
+                if evicted.insert(key) {
+                    SseHub.unsubscribe_all(conn)
+                }
+            }
+        }
+    }
+}
+
+priv fn flush_sse_hub_core<T: Transport>(mut r: Reactor, mut t: T, now_ms: u64) needs { SseHub, std.sys.Poll, SocketTransportOps } {
+    let rid = r.id
+    flush_sse_hub_with(rid) { conn, bytes =>
+        push_sse_raw_core(mut r, mut t, conn, bytes, now_ms)
+    }
+}
+
+/// Like [[flush_sse_hub]], writing frames through [[SocketTransport]].
+pub fn flush_sse_hub_sockets(mut r: Reactor, t: SocketTransport, now_ms: u64) needs { SseHub, std.sys.Net, std.sys.Poll } {
+    let none: NoTransport = NoTransport {}
+    provide { LiveSocketTransport(t) } {
+        flush_sse_hub_core(mut r, mut none, now_ms)
+    }
+}

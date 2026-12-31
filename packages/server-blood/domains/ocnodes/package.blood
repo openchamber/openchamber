@@ -1,0 +1,10 @@
+Package {
+    name: "ocnodes"
+    ffi: Ffi { symbols: [] }
+    deps: [
+        Dep { name: "ocsettings", caps: [.Fs] }
+        Dep { name: "ocpairing", caps: [.Clock], allow_ffi: true }
+        Dep { name: "ocsatellite", caps: [.Fs], allow_ffi: true }
+        Dep { name: "ocfiles", allow_ffi: true }
+    ]
+}

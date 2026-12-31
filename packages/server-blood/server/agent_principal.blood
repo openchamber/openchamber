@@ -1,0 +1,160 @@
+namespace server
+
+// Only the owner of the authenticated prompt can link a message to its client.
+// Invalidate the revision on any change, including restoration of a prior grant.
+priv service AgentOrigin {
+    fn lookup(instance:str, generation:str, session:str, message:str, execution:str) -> Option<AgentIdentity>;
+    fn finish(instance:str, generation:str, session:str, message:str, execution:str);
+}
+
+priv layer NoAgentOrigin: AgentOrigin {
+    fn lookup(_instance:str, _generation:str, _session:str, _message:str, _execution:str) -> Option<AgentIdentity> { .None }
+    fn finish(_instance:str, _generation:str, _session:str, _message:str, _execution:str) {}
+}
+
+priv struct AgentSample {
+    origin:AgentIdentity,
+    managed:ManagedExecution,
+    membership:SessionWitness,
+    unlocked:u64,
+    projection:str,
+    settings:std.json.Value,
+}
+
+priv service AgentEvidence {
+    fn observe(call:CoreCall, message:str) -> Option<AgentSample>;
+    fn inventory(instance:str, generation:str, session:str) -> Option<str>;
+}
+
+priv layer NativeAgentEvidence(config:Access): AgentEvidence needs { AgentOrigin, CoreChannel, ochandoff.Channel,
+    ocruntimebinding.Wire, ocsessionmembership.Wire, ocunlockedsource.Wire, ocprincipal.Native,
+    occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    fn observe(call:CoreCall, message:str) -> Option<AgentSample> {
+        if !ochandoff.has_membership() || !ochandoff.has_unlock() { return .None }
+        let managed = managed_execute(config,call,message)?
+        let origin = AgentOrigin.lookup(managed.instance,call.generation,call.session,message,call.execution)?
+        let unlocked = owned_unlocked_revision()?
+        let principal = provide { OwnedUnlocked, OwnedAccountSource(config.profile.path), OwnedAccountPolicy(config) } {
+            provide { oclivemembers.Adapter } { ocprincipal.resolve(config.profile.path,origin.bearer) }
+        }?
+        let id = ocpolicy.identity(principal)?
+        if !id.space.is_empty() || id.runtime != managed.runtime { return .None }
+        let target = ocauthority.Scope { owner:id.owner.clone(), machine:id.machine.clone(), runtime:id.runtime.clone(),
+            device:id.device.clone(), space:"", project:owned_project(config)?, directory:config.root.clone(),
+            session:call.session.clone(), model:"", action:call.action.clone() }
+        let binding = ocruntimebinding.membership()?
+        let projection = agent_projection(config,call)?
+        let revision = ((std.json.Value.parse(projection) ?? return .None).get("revision") ?? .Null).as_u64()?
+        let membership = SessionWitness { target, binding, revision }
+        let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+        defer dir.close_quiet()
+        if !valid_profile_dir(config,dir) { return .None }
+        let settings = std.json.Value.parse(result_raw(dir,"settings.json")?) ?? return .None
+        if ocruntimebinding.membership() != .Some(membership.binding.clone()) || agent_projection(config,call) != .Some(projection.clone()) || owned_unlocked_revision() != .Some(unlocked) ||
+            !managed_execute_current(config,call,managed) { return .None }
+        let last = AgentOrigin.lookup(managed.instance,call.generation,call.session,message,call.execution)?
+        if last.revision != origin.revision || last.bearer != origin.bearer { return .None }
+        .Some(AgentSample { origin, managed, membership, unlocked, projection, settings })
+    }
+
+    fn inventory(instance:str, generation:str, session:str) -> Option<str> {
+        live_roster(config,instance,generation,session)
+    }
+}
+
+// No bearer is stored in the admission. The native source must provide it
+// again on each check, even after an unlocked read.
+@derive(Eq)
+priv struct AgentProof {
+    membership:SessionWitness,
+    origin:u64,
+    client:str,
+    unlocked:u64,
+    revision:u64,
+    child_generation:u64,
+    pid:u64,
+    message:str,
+    execution:str,
+    frame:str,
+    projection:str,
+    settings:str,
+}
+
+priv fn agent_digest(value:str) -> str {
+    std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(value)))
+}
+
+priv fn agent_stamp(call:CoreCall, child_generation:u64, sample:AgentSample) -> Option<AgentProof> {
+    let m = sample.managed
+    let w = sample.membership
+    let target = w.target
+    if std.tasks.scope_cancelled() || child_generation == 0 || call.pid == 0 || sample.origin.revision == 0 ||
+        !sample.origin.bearer.starts_with("oc_client_") || sample.unlocked == 0 || m.revision != child_generation ||
+        m.instance.is_empty() || m.instance != w.binding.instance || w.binding.epoch == 0 || w.revision == 0 ||
+        m.generation != call.generation || w.binding.generation != call.generation || m.runtime != target.runtime ||
+        target.action != call.action || target.session != call.session || !target.space.is_empty() ||
+        !target.model.is_empty() || target.directory.is_empty() || !lead_id(call.session) ||
+        !managed_input(call) || !answer_unique(call.input) ||
+        !sample.settings.is_object() || !answer_unique(sample.settings) ||
+        (sample.settings.get("agentControlToolEnabled") ?? .Bool(true)) != .Bool(true) { return .None }
+    let f = m.frame
+    if !answer_unique(f) || field_text(f,"executionID") != call.execution || field_text(f,"id") != call.id ||
+        field_text(f,"sessionID") != call.session || field_text(f,"messageID") != m.message ||
+        field_text(f,"machine") != target.machine || field_text(f,"directory") != target.directory ||
+        field_text(f,"tool") != managed_tool(call) || field_text(f,"action") != call.action ||
+        f.get_view("poolFence").is_some() || (f.get("input") ?? .Null) != call.input { return .None }
+    .Some(AgentProof { membership:w.clone(), origin:sample.origin.revision, client:agent_digest(sample.origin.bearer),
+        unlocked:sample.unlocked, revision:m.revision, child_generation, pid:call.pid, message:m.message.clone(),
+        execution:call.execution.clone(), frame:agent_digest(f.encode()), projection:agent_digest(sample.projection),
+        settings:agent_digest(sample.settings.encode()) })
+}
+
+priv fn agent_begin(call:CoreCall, frame:std.json.Value, child:ocinvocation.Child) -> Option<AgentProof> needs { AgentEvidence } {
+    if child.pid.to_u64() != call.pid || !answer_unique(frame) { return .None }
+    let message = field_text(frame,"messageID")
+    let sample = AgentEvidence.observe(call,message)?
+    if sample.managed.frame != frame || sample.managed.frame.encode() != frame.encode() ||
+        sample.membership.target.machine != child.owner { return .None }
+    agent_stamp(call,child.generation,sample)
+}
+
+priv fn agent_end(move proof:AgentProof) needs { AgentOrigin } {
+    let binding = proof.membership.binding
+    AgentOrigin.finish(binding.instance,binding.generation,proof.membership.target.session,proof.message,proof.execution)
+}
+
+priv fn agent_sample(call:CoreCall, proof:AgentProof) -> Option<AgentSample> needs { AgentEvidence } {
+    let sample = AgentEvidence.observe(call,proof.message)?
+    if agent_stamp(call,proof.child_generation,sample)? != proof { return .None }
+    .Some(move sample)
+}
+
+priv layer AgentPrincipal(call:CoreCall, proof:AgentProof): AgentInitiator, ExecuteSource needs { AgentEvidence } {
+    fn current(instance:str, generation:str, session:str, message:str, execution:str) -> Option<AgentIdentity> {
+        if instance != proof.membership.binding.instance || generation != call.generation || session != call.session ||
+            message != proof.message || execution != proof.execution { return .None }
+        .Some(agent_sample(call,proof)?.origin.clone())
+    }
+    fn roster(instance:str, generation:str, session:str) -> Option<str> {
+        if call.action != "lead.team" || instance != proof.membership.binding.instance ||
+            generation != call.generation || session != call.session || agent_sample(call,proof).is_none() { return .None }
+        let result = AgentEvidence.inventory(instance,generation,session)?
+        let _ = agent_sample(call,proof)?
+        .Some(move result)
+    }
+    fn trusted_and_alive(child:ocinvocation.Child) -> bool {
+        child.generation == proof.child_generation && child.owner == proof.membership.target.machine &&
+            child.pid.to_u64() == proof.pid && agent_sample(call,proof).is_some()
+    }
+    fn scope_of(session:str) -> Option<ocinvocation.Scope> {
+        if session != call.session { return .None }
+        let target = agent_sample(call,proof)?.membership.target
+        .Some(ocinvocation.Scope { owner:target.machine.clone(), directory:target.directory.clone(), session:target.session.clone() })
+    }
+    fn cancelled(execution:ocinvocation.Execution) -> bool {
+        execution.session != call.session || execution.message != proof.message || execution.call_id != call.id ||
+            execution.tool != managed_tool(call) || execution.input != call.input || !execution.pool_fence.is_empty() ||
+            agent_sample(call,proof).is_none()
+    }
+    fn settings() -> Option<std.json.Value> { .Some(agent_sample(call,proof)?.settings.clone()) }
+}

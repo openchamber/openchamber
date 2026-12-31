@@ -1,0 +1,41 @@
+namespace server
+
+test "a collected result does not follow the port to another server" {
+    if !(std.os.target() is .Linux) { return }
+    let holders: Vec<str> = ["server-peer-b-identity","server-peer-c-identity"]
+    for holder in holders {
+        provide { std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, occapabilities.Idna, LoginGate, http.Client.Stub(http.ClientStubConfig.empty()) } {
+            std.sys.Fs.make_dir_all(temporary_prefix())?
+            let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+            let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-login")? }
+            defer home.close_quiet()
+            let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+            std.sys.Fs.rename(home.path(),path)?
+            defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+            let dir = std.os.DirFd.open_dir(path)?
+            defer dir.close_quiet()
+            std.os.fchmod(dir.raw_fd(),0o700)?
+            let folder = std.r#test.TempDir.with_prefix("login-project")?
+            defer folder.close_quiet()
+            let root = std.sys.Fs.resolve(folder.path())?
+            let config = Access { root:root.clone(),port:4321,token:"owner",upstream:4099,upstream_auth:"Basic fixture",managed:true,server_id:"server-hub-a-identity",
+                profile:profile(path,root),options:octrust.Options { home:path.clone(),global_dirs:[] },policy:.Some(occapabilities.PolicyEnv.capture()) }
+            create_book(path,r#"{"kind":"direct","url":"http://127.0.0.1:5001"}"#)?
+            http.ClientStubCtrl.on_get("/health",200,"{\"serverId\":\"$holder\"}")
+            http.ClientStubCtrl.on_get("/api/one",200,"{}")
+            let book = machine_book(config) ?? fail std.NotFound {}
+            let peer = MachinePeer { id:CREATE_NODE,server_id:"server-peer-b-identity",client_id:"client-b",port:5001,token:CREATE_TOKEN }
+            let own = holder == peer.server_id
+            let link = AgentLink { machine:AgentMachine { book,id:CREATE_NODE,name:"B" },peer,capabilities:[] }
+            for answer in [return_send(config,link,"/api/one",.None,1000)] {
+                if own { assert(answer is .Ok(_)) } else { assert(answer is .Err(reason) && reason.code == "server_mismatch") }
+            }
+            let sent: u64 = 0
+            for call in http.ClientStubCtrl.requests() {
+                if call.headers.get("Authorization").is_some() { sent += 1 }
+            }
+            let expected: u64 = if own { 1 } else { 0 }
+            assert(sent == expected)
+        }
+    }
+}

@@ -1,0 +1,331 @@
+namespace wfhost
+
+priv fn question_branch(body: std.json.Value) -> bool fails { Failure } {
+    for pc in 1..body.len() {
+        let item = slot(body,pc)?
+        if text(item,"op") != "branch" { continue }
+        let prior = slot(body,pc-1)?
+        let name = text(prior,"bind")
+        if text(prior,"op") == "ask" && name.starts_with(":operand") &&
+            text(slot(field(item,"args"),0)?,"name") == name { return true }
+    }
+    false
+}
+
+// An awaited condition is an IR temporary, not a guest declaration. The
+// guest saves its expression stack after the locals. Rebuild that exact
+// layout, including the selected arm, before consuming a new answer.
+priv fn verify_branch(request: std.json.Value, native: std.json.Value, records: std.json.Value, strings: std.json.Value,
+    bindings: std.json.Value, state: Continuation, saved: SavedCalls, indices: Vec<u64>, answers: Map<str,str>,
+    mut budget: u64) fails { Failure } {
+    let id = text(request,"runId")
+    let history: Vec<str> = []
+    for index in indices { history.push("{\"call\":${q("$id:$index")}}") }
+    let c = Layout { history:std.json.Value.parse(list(history)) ?? fail incompatible(),answers:answers.clone(),rows:[] }
+    let start = field(native,"start").as_u64() ?? fail incompatible()
+    layout_program(text(request,"script"),start,mut c,state)?
+    if !c.lanes.is_empty() || c.kind/2 != field(request,"steps").len() ||
+        c.at != indices.len() || c.pc != saved.frame_pc ||
+        program_stamp(c)? != saved.bytecode || !bindings.is_array() ||
+        bindings.len() != c.locals.len()+c.frozen.len() { fail incompatible() }
+    let expected = std.json.Value.parse(list(c.rows)) ?? fail incompatible()
+    for i in 0..bindings.len() {
+        let raw = if i < c.locals.len() { c.locals[i].clone() } else { c.frozen[i-c.locals.len()].clone() }
+        let item = std.json.Value.parse(raw) ?? fail incompatible()
+        let value = imported_value(expected,strings,item,0,mut budget)?
+        if imported_value(records,strings,slot(bindings,i)?,0,mut budget)? != value { fail incompatible() }
+    }
+}
+
+// The pinned compiler allocates all declarations in a block before visiting
+// child blocks. Iterator temporaries follow all declarations.
+priv fn structured_prefix(body: std.json.Value) -> bool fails { Failure } {
+    let structured = false
+    let unpacked = false
+    let operands = false
+    let names: Set<str> = Set.new()
+    for pc in 0..body.len() {
+        let item = slot(body,pc)?
+        let op = text(item,"op")
+        let name = text(item,"bind")
+        if name != "" && !names.insert(name.clone()) { structured = true }
+        if loop_header(op) || op == "branch" || op == "increment" || op == "try" { structured = true }
+        if name.starts_with(":parallel") { unpacked = true }
+        if name.starts_with(":operand") || name.starts_with(":saved") { operands = true }
+    }
+    structured || unpacked && !operands
+}
+
+// A closure moves its captured local into a Cell, including before the
+// declaration has run.
+priv fn unset(records: std.json.Value, value: std.json.Value) -> bool fails { Failure } {
+    let hole = "[\"x\",\"hole\"]"
+    if value.encode() == hole { return true }
+    if !value.is_array() || (value.at(0) ?? .Null).as_str() != .Some("r") { return false }
+    let row = slot(records,graph_ref(value)?)?
+    text(row,"t") == "Cell" && slot(field(row,"f"),0)?.encode() == hole
+}
+
+// The instructions after an opening row up to this end share its scope.
+priv fn scope_end(head: std.json.Value) -> Option<u64> fails { Failure } {
+    let kind = text(head,"op")
+    // A break or continue can be the last instruction of an if arm.
+    // Unlike the jump over an else it opens no lexical scope.
+    if has(head,"transfer") { return .None }
+    if !loop_header(kind) && kind != "branch" && kind != "jump" && kind != "try" { return .None }
+    let end = field(head,"target").as_u64() ?? fail incompatible()
+    // The protected block stops at the jump over its handler.
+    if kind == "try" {
+        if end == 0 { fail incompatible() }
+        end -= 1
+    }
+    .Some(end)
+}
+
+// An else arm and a handler both follow a jump. Only try targets a handler.
+priv fn handler_name(body: std.json.Value, scope: u64) -> str fails { Failure } {
+    for pc in 0..scope {
+        let item = slot(body,pc)?
+        if text(item,"op") == "try" && field(item,"target").as_u64() == .Some(scope) { return text(item,"bind") }
+    }
+    ""
+}
+
+// The native handler sees just the name and message. Match them against the
+// guest error object before its remaining fields disappear.
+priv fn verify_error(records: std.json.Value, strings: std.json.Value, saved: std.json.Value, raw: str) fails { Failure } {
+    let link = saved.clone()
+    if text(slot(records,graph_ref(link)?)?,"t") == "Cell" { link = cell_at(records,saved)? }
+    let row = linked(records,link,"ErrorObj")?
+    let expected = std.json.Value.parse(raw) ?? fail incompatible()
+    let kind = text(expected,"name")
+    if field(row,"p").encode() != "[\"i\",\"$kind.prototype\"]" { fail incompatible() }
+    let props = field(row,"o")
+    if !props.is_array() || props.len() > 6 || props.len()%3 != 0 { fail incompatible() }
+    let message = ""
+    for i in 0..props.len()/3 {
+        let key = member_name(strings,slot(props,i*3)?)?
+        if key == "message" { message = stored(strings,slot(props,i*3+1)?)?.as_str() ?? fail incompatible() }
+        else if key != "stack" { fail incompatible() }
+    }
+    if message != text(expected,"message") { fail incompatible() }
+}
+
+// True if pc already ran in the current pass through every scope around it.
+priv fn already_ran(body: std.json.Value, pc: u64, now: u64) -> bool fails { Failure } {
+    if pc >= now { return false }
+    for i in 0..pc {
+        let end = scope_end(slot(body,i)?)? ?? continue
+        if pc < end && now >= end { return false }
+    }
+    true
+}
+
+// Array destructuring keeps a partly consumed cursor and an error slot.
+priv fn verify_cursor(records: std.json.Value, strings: std.json.Value, saved: std.json.Value, count: u64,
+    source: str, mut budget: u64) fails { Failure } {
+    let fields = field(linked(records,saved,"Position")?,"f")
+    if fields.len() != 5 || slot(fields,0)?.as_u64() != .Some(count) ||
+        slot(fields,1)? != std.json.Value.Bool(false) || slot(fields,3)?.as_str() != .Some("values") ||
+        slot(fields,4)?.encode() != "[\"i\",\"Array.prototype\"]" ||
+        imported_value(records,strings,slot(fields,2)?,0,mut budget)? != source { fail incompatible() }
+}
+
+priv fn verify_unpacked(body: std.json.Value, pc: u64, records: std.json.Value, strings: std.json.Value,
+    saved: std.json.Value, state: Continuation, mut budget: u64) fails { Failure } {
+    let name = text(slot(body,pc)?,"bind")
+    if !already_ran(body,pc,state.pc)? {
+        // An earlier iteration can leave its cursor behind.
+        if saved.encode() != "[\"x\",\"hole\"]" { let _ = linked(records,saved,"Position")? }
+        return
+    }
+    let count: u64 = 0
+    while pc+1+count < body.len() {
+        let args = field(slot(body,pc+1+count)?,"args")
+        if args.len() != 1 || text(slot(args,0)?,"name") != name { break }
+        count += 1
+    }
+    let source = state.locals.get(name) ?? fail incompatible()
+    // Reading past the end marks the cursor finished at another offset.
+    if (std.json.Value.parse(source) ?? fail incompatible()).len() < count { fail incompatible() }
+    verify_cursor(records,strings,saved,count,source,mut budget)?
+}
+
+// A return through for...of saves its value while closing the iterators.
+// Index iteration owns no iterator that needs closing.
+priv fn closes_iterator(body: std.json.Value, pc: u64) -> bool fails { Failure } {
+    for i in 0..pc {
+        let item = slot(body,i)?
+        if text(item,"op") == "forOf" && (field(item,"target").as_u64() ?? fail incompatible()) > pc &&
+            text(slot(field(item,"args"),0)?,"kind") != "indices" { return true }
+    }
+    false
+}
+
+// A loop can return to a pipeline at or before the pending call.
+priv fn racing_pipeline(body: std.json.Value, pc: u64) -> bool fails { Failure } {
+    let start = pc+1
+    for i in 0..pc {
+        let item = slot(body,i)?
+        if loop_header(text(item,"op")) && (field(item,"target").as_u64() ?? fail incompatible()) > pc {
+            start = i
+            break
+        }
+    }
+    for i in start..body.len() {
+        let item = slot(body,i)?
+        if text(item,"op") != "pipeline" { continue }
+        if i != pc { return true }
+        // One external stage per lane cannot settle in a different order.
+        let stages = field(item,"args")
+        let calls: u64 = 0
+        for j in 0..stages.len() {
+            if text(slot(stages,j)?,"op") != "value" { calls += 1 }
+        }
+        if calls > 1 { return true }
+    }
+    false
+}
+
+priv fn check_position(item: std.json.Value, pc: u64, saved: std.json.Value, records: std.json.Value,
+    strings: std.json.Value, state: Continuation, stopped: u64, mut budget: u64) needs { Nesting, std.sys.Clock } fails { Failure } {
+    let active = pc < state.pc && state.pc < (field(item,"target").as_u64() ?? fail incompatible())
+    let index = state.counts.get(":for:$pc") ?? 0
+    if active != (index > 0) { fail incompatible() }
+    if !active && stopped == 0 && saved.encode() == "[\"x\",\"hole\"]" { return }
+    let position = saved.clone()
+    if has(item,"async") {
+        let wrapper = field(linked(records,saved,"CustomIter")?,"f")
+        if wrapper.len() != 4 || slot(wrapper,0)? != std.json.Value.Bool(false) ||
+            slot(wrapper,1)? != std.json.Value.Bool(false) ||
+            slot(wrapper,3)?.encode() != "[\"i\",\"%AsyncFromSyncIterator%.next\"]" { fail incompatible() }
+        let adapter = linked(records,slot(wrapper,2)?,"AsyncFromSyncIterator")?
+        if field(adapter,"p").encode() != "[\"i\",\"%AsyncFromSyncIterator%\"]" ||
+            field(adapter,"o").len() != 0 || field(adapter,"f").len() != 2 { fail incompatible() }
+        position = slot(field(adapter,"f"),0)?
+    }
+    let fields = field(linked(records,position,"Position")?,"f")
+    if fields.len() != 5 || slot(fields,1)? != std.json.Value.Bool(!active && stopped == 0) ||
+        slot(fields,3)?.as_str() != .Some("values") || slot(fields,4)?.encode() != "[\"i\",\"Array.prototype\"]" {
+        fail incompatible()
+    }
+    if !active && stopped == 0 { return }
+    let node = slot(field(item,"args"),0)?
+    let source = ""
+    if text(node,"kind") == "indices" {
+        let items = iterable(expr(field(node,"array"),state,mut budget)?)?
+        let keys: Vec<str> = []
+        for i in 0..items.len() { keys.push(q("$i")) }
+        source = list(keys)
+    } else { source = expr(node,state,mut budget)? }
+    if source != imported_value(records,strings,slot(fields,2)?,0,mut budget)? { fail incompatible() }
+    let consumed = if active { index } else { stopped }
+    let offset = consumed
+    if source.starts_with("\"") {
+        // Position measures UTF-16 code units; the native cursor counts scalars.
+        let values = iterable(source)?
+        if consumed > values.len() { fail incompatible() }
+        offset = 0
+        for i in 0..consumed { offset += units(as_js(values[i])?) }
+    }
+    if slot(fields,0)?.as_u64() != .Some(offset) { fail incompatible() }
+}
+
+priv fn verify_frame(body: std.json.Value, records: std.json.Value, strings: std.json.Value,
+    bindings: std.json.Value, state: Continuation, abandoned: Map<u64,u64>, mut budget: u64) needs { Nesting, std.sys.Clock } fails { Failure } {
+    // A returned helper promise ends the main frame before the call settles.
+    // The caller has checked the return and still checks the guest counters.
+    if bindings.is_null() { return }
+    if !bindings.is_array() { fail incompatible() }
+    let names: Set<str> = Set.new()
+    // For each opening instruction collect just its immediate declarations.
+    // Scope 0 denotes the script. Jump opens the else arm.
+    let local: u64 = 0
+    for scope in 0..body.len()+1 {
+        let end = body.len()
+        let pc = scope
+        let caught = ""
+        if scope > 0 {
+            let head = slot(body,scope-1)?
+            end = scope_end(head)? ?? continue
+            let kind = text(head,"op")
+            if kind == "forOf" { pc -= 1 }
+            if kind == "jump" { caught = handler_name(body,scope)? }
+        }
+        let active = scope <= state.pc && state.pc < end
+        // The guest declares the caught error ahead of the handler's locals.
+        if caught != "" && names.insert(caught.clone()) {
+            if active { verify_error(records,strings,slot(bindings,local)?,state.locals.get(caught) ?? fail incompatible())? }
+            local += 1
+        }
+        while pc < end {
+            let item = slot(body,pc)?
+            let op = text(item,"op")
+            if has(item,"transfer") { pc += 1; continue }
+            if op == "branch" || op == "jump" || op == "while" || op == "forOf" && pc+1 != scope {
+                let target = field(item,"target").as_u64() ?? fail incompatible()
+                if target <= pc { fail incompatible() }
+                pc = target
+                // Skip an else arm as well as the true arm.
+                if op == "branch" && text(slot(body,pc-1)?,"op") == "jump" && !has(slot(body,pc-1)?,"transfer") {
+                    pc = field(slot(body,pc-1)?,"target").as_u64() ?? fail incompatible()
+                }
+                continue
+            }
+            if op == "try" {
+                // Continue after both the protected block and its handler.
+                let handler = field(item,"target").as_u64() ?? fail incompatible()
+                if handler <= pc+1 { fail incompatible() }
+                pc = field(slot(body,handler-1)?,"target").as_u64() ?? fail incompatible()
+                if pc < handler { fail incompatible() }
+                continue
+            }
+            let name = text(item,"bind")
+            // The IR gives shadowed declarations distinct names. A later
+            // write (including a suspended assignment) owns no extra slot.
+            if name != "" && !name.starts_with(":row") && !name.starts_with(":source") &&
+                !name.starts_with(":parallel") && names.insert(name.clone()) {
+                let saved = slot(bindings,local)?
+                if active && pc < state.pc {
+                    let value = state.locals.get(name) ?? fail incompatible()
+                    if imported_value(records,strings,saved,0,mut budget)? != value { fail incompatible() }
+                }
+                if active && pc == state.pc && !unset(records,saved)? { fail incompatible() }
+                local += 1
+            }
+            pc += 1
+        }
+    }
+    // Temporaries follow in compilation order, one return slot at most.
+    let returns = false
+    for pc in 0..body.len() {
+        let head = slot(body,pc)?
+        if text(head,"bind").starts_with(":parallel") {
+            verify_unpacked(body,pc,records,strings,slot(bindings,local)?,state,mut budget)?
+            if slot(bindings,local+1)?.encode() != "[\"x\",\"hole\"]" { fail incompatible() }
+            local += 2
+            continue
+        }
+        if !returns && field(head,"ret") is .Bool(true) && closes_iterator(body,pc)? {
+            if slot(bindings,local)?.encode() != "[\"x\",\"hole\"]" { fail incompatible() }
+            returns = true
+            local += 1
+            continue
+        }
+        if text(head,"op") != "forOf" { continue }
+        check_position(head,pc,slot(bindings,local)?,records,strings,state,abandoned.get(pc) ?? 0,mut budget)?
+        local += 1
+        if text(slot(field(head,"args"),0)?,"kind") == "indices" { continue }
+        if slot(bindings,local)?.encode() != "[\"x\",\"hole\"]" { fail incompatible() }
+        local += 1
+        if !text(head,"bind").starts_with(":row") { continue }
+        let value = slot(field(slot(body,pc+1)?,"args"),0)?
+        if slot(field(value,"path"),0)?.as_str() != .Some("0") { continue }
+        // Array destructuring consumes one element through a second iterator.
+        let row = state.locals.get(text(head,"bind")) ?? fail incompatible()
+        verify_cursor(records,strings,slot(bindings,local)?,1,row,mut budget)?
+        if slot(bindings,local+1)?.encode() != "[\"x\",\"hole\"]" { fail incompatible() }
+        local += 2
+    }
+    if bindings.len() != local { fail incompatible() }
+}

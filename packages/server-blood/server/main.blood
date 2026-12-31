@@ -1,0 +1,997 @@
+namespace server
+
+priv fn windows_peer_identity(config: Access) -> Option<str> needs { std.sys.Fs, std.os.Libc, PushDisk } {
+    let profile = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+    defer profile.close_quiet()
+    if !valid_profile_dir(config,profile) { return .None }
+    let id = publication_signer(config,profile,"")
+    if id.is_empty() || !valid_profile_dir(config,profile) { return .None }
+    .Some(move id)
+}
+
+priv fn serve(wake: std.sync.Mutex<http.OffloadWake>, port: u16, settings: Access, children: std.sync.Mutex<Vec<ocprocess.Child>>, answers: std.sync.Mutex<AnswerOwner>,
+    todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    skills: std.sync.Shared<std.sync.Mutex<Skills>>, theme_change: std.sync.Shared<std.sync.Mutex<bool>>,
+    links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, output: std.sync.Shared<std.sync.Mutex<GitOutput>>,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, search: std.sync.Shared<std.sync.Mutex<SearchOwner>>)
+    needs { LoginIO, AccountGate, VoiceProcs, LaunchImage, GuestWait, IndexProcess, ExternalCore, DesktopChannel, DuplexIO, ModelCollation, ocorchestrator.Native, ocsquad.Files, PushDisk, PushWire, MoveWriters, WatchProbe, AutomationVM, BranchRead, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, SpaceIO, Transcribe, ModelFiles, AsrCancellation, SherpaCancellation, http.SseHub, http.Client, ocsearch.Native, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocsatellite.Native, ocpasskey.Native, ocuisecret.Native, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, http.WorkerHandler, std.sys.Process, std.os.Libc, pty.PtySys, octerminal.ProcessTable } fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
+    let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
+    defer { signals.close() ?? () }
+    let pool = http.WorkerPool.new(http.WorkerConfig { workers: 2, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
+    defer pool.release()
+    // A repository download can take a minute. It must not hold a normal worker.
+    let slow = http.WorkerPool.new(http.WorkerConfig { workers: 2, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
+    defer slow.release()
+    let usage = git_pool(4)?
+    defer usage.release()
+    let commands = http.WorkerPool.new(http.WorkerConfig { workers: 4, max_response_bytes: 50331648, offload: http.OffloadOptions { max_in_flight: 16 } })?
+    defer commands.release()
+    let transfers = git_pool(1)?
+    defer transfers.release()
+    let repositories = git_pool(2)?
+    defer repositories.release()
+    let cancels = git_pool(2)?
+    defer cancels.release()
+    let voices = git_pool(4)?
+    defer voices.release()
+    let desk = std.sync.Shared.new_mutex(HubDesk {})
+    defer desk.release_mutex()
+    let hub_ready = std.sync.Channel.unbounded<u64>()
+    defer hub_ready.release()
+    let cron_ready = std.sync.Channel.new<u8>(1)
+    defer cron_ready.release()
+    let pull_ready = std.sync.Channel.new<u8>(1)
+    defer pull_ready.release()
+    let guest_ready = std.sync.Channel.new<u8>(1)
+    defer guest_ready.release()
+    let squad_ready = std.sync.Channel.new<u8>(1)
+    defer squad_ready.release()
+    let quota_ready = std.sync.Channel.new<u8>(1)
+    defer quota_ready.release()
+    let agent_quota = std.sync.Mutex.new(ocquota.Registry.new())
+    defer { let _ = agent_quota.into_inner() }
+    let machines_ready = std.sync.Channel.new<u8>(1)
+    defer machines_ready.release()
+    // Taken before any request can start a run. A later time would make the
+    // timer treat a new run as one left over from the previous process.
+    let boot = machine_time()
+    let wildcard = settings.desktop_lan || settings.embedded_network || std.sys.Env.var("OPENCHAMBER_DOCKER_BIND") == .Some("1")
+    let foreground = std.sys.Env.var("OPENCHAMBER_FOREGROUND_BIND")
+    let host = foreground ?? if wildcard { "0.0.0.0" } else { "127.0.0.1" }
+    let .Some(.V4 { addr }) = http.parse_ip(host) else {
+        fail std.sys.IoError { kind: .Denied, path: "" }
+    }
+    let network = addr != http.LOOPBACK
+    if network {
+        let policy = occapabilities.policy()
+        if policy.networkAccessBlocked || policy.policyError.is_some() || !settings.web_session ||
+            settings.ui_password.trim().is_empty() || settings.dist.is_empty() || settings.durable.home.is_empty() ||
+            settings.jwt_override || settings.token.is_empty() || !valid_profile(settings) {
+            std.sys.Stdio.eprintln("Network access requires UI authentication, a persistent profile and permission from policy")
+            fail std.sys.IoError { kind: .Denied, path: "" }
+        }
+    }
+    let transport = http.ServerConfig {
+        addr,
+        port,
+        drain_ms: 2000,
+        tick_ms: .Some(10),
+    }
+    let embedded = !settings.embedded_dir.is_empty()
+    let (listener, handle): (http.BoundServer, http.ServerHandle) = if embedded {
+        provide { EmbeddedSockets } {
+            http.BoundServer.bind_unix("${settings.embedded_dir}/http", move transport)?
+        }
+    } else { http.BoundServer.bind(move transport)? }
+    defer handle.release()
+    let version = settings.version.clone()
+    let client = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
+    let config = settings.clone()
+    if network && foreground.is_some() && !embedded { config.foreground_host = host.clone() }
+    // Host validation, cookies and callbacks use the embedding server's TCP port.
+    config.port = if embedded { port } else { handle.port() }
+    defer relay_stop()
+    if !limit_bind(config) { std.sys.Stdio.eprintln("Limit callback unavailable") }
+    if !environment_bind(config) { std.sys.Stdio.eprintln("Agent shell callback unavailable") }
+    std.sys.Stdio.eprintln(if embedded { "Embedded HTTP ready" } else { "Listening on http://$host:${handle.port()}" })
+    pages.with_mutex { mut p => p.diagnostic_port = config.port }
+    if TUNNEL_ROUTES && docker_launch(config) && !tunnel_boot(config,pages) {
+        std.sys.Stdio.eprintln("Tunnel startup failed. Check enterprise policy, provider, mode and credentials.")
+    }
+    if config.upstream == config.port { config.upstream = 0 }
+    pages.with_mutex { mut p => p.preview.port = config.port; p.node_previews.network = network && !embedded }
+    let reg = octerminal.init(config.root)
+    let blocked = !config.ui_password.is_empty() && !config.jwt_override && valid_profile(config) &&
+        !ocpasskey.recover(config.profile.path, config.ui_password)
+    let line = wait_line()
+    defer line.release_mutex()
+    defer octerminal.release(move reg)
+    let bells = bells_new(.Some(handle.share()))
+    defer bells_release(move bells)
+    let voice = std.sync.Shared.new_mutex(VoiceHost {})
+    defer voice.release_mutex()
+    let uploads = std.sync.Channel.new<UploadJob>(UPLOAD_QUEUE)
+    defer uploads.close_drain(|move job: UploadJob| { upload_drop(move job, pages) })
+    let upload_root = ocfiles.Root.pin(config.root)
+    let upload_max = upload_limit(std.sys.Env.var("OPENCHAMBER_FS_UPLOAD_MAX_BYTES") ?? "")
+    provide { Managed(children), Routes(version, config, blocked, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), EnvironmentWorker(config, pages, reg), http.WorkerLane.FromPool(pool), http.LiteralLookup, http.PipeLane.Live(http.PipeConfig { client }), MovePipe(config), Projected(pages, config) } {
+        scope {
+            let previews = fork { preview_loop(pages,queue,bells) }
+            let lanes = fork { upload_lanes(uploads, config, upload_max, upload_root, pages) }
+            let decoder = fork {
+                if config.native_voice { decode_loop("${config.profile.path}/speech-models", voice, bells) }
+            }
+            let voices_kept = fork { if config.native_voice { voice_lanes(config, pages) } }
+            let workers = fork { pool.run() }
+            let speaking = fork { voices.run() }
+            let downloads = fork { slow.run() }
+            let running = fork { commands.run() }
+            let readings = fork { usage.run() }
+            let git_transfers = fork { transfers.run() }
+            let git_repositories = fork { repositories.run() }
+            let git_cancels = fork { cancels.run() }
+            let github_env = so_cli_env()
+            let github = fork {
+                provide { std.sys.Env.Fixed(github_env.clone()) } {
+                    hub_host(config,pages,desk,hub_ready,line,handle,queue,bells)
+                }
+            }
+            let environments = fork { environment_loop(config, pages, bells) }
+            let restarts = fork { opencode_loop(config, pages, children, handle, bells) }
+            let share_stop = std.sync.Channel.new<u8>(1)
+            defer share_stop.release()
+            let shares = fork { local_share_loop(config,pages,queue,answers,share_stop) }
+            let relays = fork { relay_loop(config,share_stop) }
+            // A wait can read a pull request with the account gh or glab is signed in to.
+            let agent_env = so_cli_env()
+            let duplex = fork {
+                provide { std.sys.Env.Fixed(agent_env.clone()) } { duplex_loop(config,children,pages,queue,agent_quota,answers,reg) }
+            }
+            // A provider can take seconds. Never hold up queue dispatch for a reading.
+            let monitoring = fork {
+                loop {
+                    let _ = quota_ready.recv() ?? break
+                    if queue.with_mutex({ mut q => q.stopped }) { break }
+                    local_quota_tick(config,pages,queue,agent_quota)
+                }
+            }
+            let spaces = fork {
+                if config.place_enabled { space_loop(config,pages) }
+            }
+            let pushes = fork { push_loop(config,queue,bells) }
+            let assistance = fork { assist_loop(config, queue, bells) }
+            let goals = fork { goal_loop(config, pages, queue, bells) }
+            let linear = linear_env()
+            let cards = fork { cards_loop(config, queue, pages, linear, bells) }
+            let context = fork { context_loop(config, queue, bells) }
+            let messages = fork { search_loop(config, search, pages, bells) }
+            let indexer = fork {
+                while !links.with_mutex({ mut owner => owner.stopped }) {
+                    children_tick(config, links)
+                    bells_rest(bells,.Children,links.with_mutex({ mut owner => owner.index.idle(std.sys.Clock.now() / 1000000) }),25000000)
+                }
+            }
+            let stopper = fork { git_stop_loop(line, handle, queue, bells) }
+            let refresh = fork {
+                let baseline = if valid_profile(config) { octhemes.fingerprint(config.profile.path) } else { "" }
+                let settings_watch = SettingsWatch {}
+                let next_theme_scan = std.sys.Clock.now() + 1000000000
+                while !queue.with_mutex({ mut q => q.stopped }) {
+                    skill_tick(config, skills)
+                    if std.sys.Clock.now() >= next_theme_scan {
+                        let current = if valid_profile(config) { octhemes.fingerprint(config.profile.path) } else { "" }
+                        if current != baseline {
+                            baseline = current
+                            theme_change.with_mutex { mut pending => pending = true }
+                        }
+                        settings_look(mut settings_watch, config, pages)
+                        next_theme_scan = std.sys.Clock.now() + 1000000000
+                    }
+                    let clock = std.sys.Clock.now()
+                    let left = if next_theme_scan > clock { next_theme_scan - clock } else { 0 }
+                    bells_rest(bells,.Skills,skills.with_mutex({ mut s => s.pending.is_none() }),10000000,left)
+                }
+            }
+            let event_stop = std.sync.Channel.new<u8>(1)
+            defer event_stop.release()
+            let node_streams = fork {
+                if node_event_host(config) { node_event_loop(config,pages,event_stop) }
+            }
+            let node_previews = fork {
+                if node_event_host(config) { node_preview_loop(config,pages,queue) }
+            }
+            let machine_env = std.sys.EnvMap.empty()
+            if std.os.target() is .Windows && std.sys.Env.var("SystemRoot") is .Some(root) {
+                machine_env = machine_env.set("SystemRoot",root) ?? std.sys.EnvMap.empty()
+            }
+            let machines = fork {
+                if config.supervised.is_none() && config.move_session.is_empty() && config.satellite.is_empty() &&
+                    !config.server_id.is_empty() && !config.token.is_empty() {
+                    provide { std.sys.Env.Fixed(machine_env.clone()) } {
+                        machine_watch(config,pages,queue,machines_ready)
+                    }
+                }
+            }
+            let status_stop = std.sync.Channel.new<u8>(1)
+            defer status_stop.release()
+            let machine_status = fork {
+                if config.supervised.is_none() && config.move_session.is_empty() && config.satellite.is_empty() &&
+                    !config.server_id.is_empty() && !config.token.is_empty() {
+                    machine_updates(config,pages,status_stop)
+                }
+            }
+            // A machine that is still cloning must not hold up the reports of others.
+            let node_satellites = fork {
+                if config.supervised.is_none() && config.move_session.is_empty() && config.satellite.is_empty() &&
+                    !config.server_id.is_empty() && !config.token.is_empty() {
+                    node_satellite_loop(config,pages,status_stop)
+                }
+            }
+            // A slow machine must not hold up chat, timers or squads.
+            let return_stop = std.sync.Channel.new<u8>(1)
+            defer return_stop.release()
+            let returns = fork { return_loop(config,pages,queue,return_stop) }
+            let sleep_stop = std.sync.Channel.new<u8>(1)
+            defer sleep_stop.release()
+            let sleeper = fork { lead_sleep_loop(config,pages,sleep_stop) }
+            // VM execution can block for seconds. Coalesce ticks without holding up chat delivery.
+            let cron = fork {
+                loop {
+                    let _ = cron_ready.recv() ?? break
+                    if queue.with_mutex({ mut q => q.stopped }) { break }
+                    automation_clock_pass(config,pages,children)
+                    workflow_pass(config,pages)
+                }
+            }
+            let subscriptions = fork {
+                loop {
+                    let _ = guest_ready.recv() ?? break
+                    if queue.with_mutex({ mut q => q.stopped }) { break }
+                    provide { TimerGate(config,pages) } { guest_wait_pass(config,pages) }
+                }
+            }
+            // Keep slow forge reads off both the timer and prompt paths.
+            let pulls = fork { provide { std.sys.Env.Fixed(agent_env.clone()) } {
+                let retry:Map<str,u64> = Map.new()
+                loop {
+                    let _ = pull_ready.recv() ?? break
+                    if queue.with_mutex({ mut q => q.stopped }) { break }
+                    provide { TimerGate(config,pages) } {
+                        local_pull_pass(config,pages,queue,mut retry,boot)
+                    }
+                    provide { StartupLease(config,children) } { automation_event_pass(config,pages) }
+                }
+            } }
+            // A worker history read must not hold up the prompt queue.
+            let scheduler = fork {
+                let squads:Map<str,Vec<ocsquad.Watched>> = Map.new()
+                loop {
+                    let _ = squad_ready.recv() ?? break
+                    if queue.with_mutex({ mut q => q.stopped }) { break }
+                    local_squad_tick(config,pages,queue,mut squads)
+                }
+            }
+            let dispatch = fork {
+                let next = boot
+                let away:Vec<str> = []
+                while !queue.with_mutex({ mut q => q.stopped }) {
+                    queue_tick(config, queue,pages)
+                    if config.writer_pin.path == "schedule.lock" && machine_time() >= next {
+                        if pages.with_mutex({ mut p => !p.cron_timers.is_empty() }) ||
+                            (std.sys.Fs.exists("${config.profile.path}/workflow-runs-native") ?? false) {
+                            let _ = cron_ready.try_send(1)
+                        }
+                        let _ = pull_ready.try_send(1)
+                        if config.local_guests { let _ = guest_ready.try_send(1) }
+                        local_timer_pass(config,pages,queue,boot,mut away)
+                        if queue.with_mutex({ mut q => q.team_due <= machine_time() }) {
+                            let _ = quota_ready.try_send(1)
+                        }
+                        local_team_tick(config,pages,queue)
+                        if queue.with_mutex({ mut q => q.squad_due <= machine_time() }) {
+                            let _ = squad_ready.try_send(1)
+                        }
+                        next = machine_time() + 1000
+                    }
+                    let quiet = queue.with_mutex { mut q => !queue_calls(q,queue_now()) }
+                    let clock = machine_time()
+                    let left = if config.writer_pin.path != "schedule.lock" { BELL_NS } else if next > clock { (next - clock) * 1000000 } else { 1000000 }
+                    bells_rest(bells,.Queue,quiet,50000000,left)
+                }
+            }
+            let warmer = fork {
+                while !queue.with_mutex({ mut q => q.stopped }) {
+                    if !warming_tick(config, pages) { bells_rest(bells,.Warming,!pages.with_mutex({ mut p => warming_calls(p,machine_time()) }),25000000) }
+                }
+            }
+            let switches = fork {
+                while !queue.with_mutex({ mut q => q.stopped }) {
+                    mcp_apps_tick(config, pages)
+                    let idle = pages.with_mutex { mut p => p.mcp_apps.due == 0 || std.sys.Clock.now() < p.mcp_apps.due }
+                    bells_rest(bells,.Apps,idle,100000000)
+                }
+            }
+            let shells = fork { shell_loop(config, pages, queue, bells) }
+            let folders = fork { chat_places_loop(config, pages, queue, bells) }
+            let inside = fork { space_inside_loop(config, pages, queue, handle, bells) }
+            defer {
+                DuplexIO.close(0)
+                commands.close()
+                voice.with_mutex { mut h => voice_stop(mut h) }
+                pages.with_mutex { mut p => speech_cancel(mut p) }
+                search.with_mutex { mut owner => search_stop(mut owner) }
+                links.with_mutex { mut owner => children_stop(mut owner) }
+                queue.with_mutex { mut q => queue_stop(mut q) }
+                cron_ready.close()
+                pull_ready.close()
+                guest_ready.close()
+                squad_ready.close()
+                quota_ready.close()
+                std.tasks.Task.cancel(move voices_kept)
+                event_stop.close()
+                machines_ready.close()
+                status_stop.close()
+                return_stop.close()
+                sleep_stop.close()
+                share_stop.close()
+                pool.close()
+                transfers.close()
+                repositories.close()
+                cancels.close()
+                voices.close()
+                usage.close()
+                FetchNative.skill_stop()
+                stop_models()
+                slow.close()
+                FetchNative.git_stop()
+                pages.with_mutex { mut p =>
+                    p.dispatch_closed = true
+                    p.opencode.stopped = true
+                }
+                bells_close(bells)
+                std.tasks.Task.join_ok<()>(move restarts)
+                std.tasks.Task.join_ok<()>(move duplex)
+                std.tasks.Task.join_ok<()>(move shares)
+                std.tasks.Task.join_ok<()>(move relays)
+                std.tasks.Task.join_ok<()>(move monitoring)
+                uploads.close()
+                std.tasks.Task.join_ok<()>(move lanes)
+                std.tasks.Task.join_ok<()>(move spaces)
+                std.tasks.Task.join_ok<()>(move previews)
+                std.tasks.Task.join_ok<()>(move decoder)
+                std.tasks.Task.join_ok<()>(move pushes)
+                std.tasks.Task.join_ok<()>(move assistance)
+                std.tasks.Task.join_ok<()>(move goals)
+                std.tasks.Task.join_ok<()>(move cards)
+                std.tasks.Task.join_ok<()>(move context)
+                std.tasks.Task.join_ok<()>(move messages)
+                std.tasks.Task.join_ok<()>(move indexer)
+                std.tasks.Task.join_ok<()>(move stopper)
+                std.tasks.Task.join_ok<()>(move refresh)
+                std.tasks.Task.join_ok<()>(move dispatch)
+                std.tasks.Task.join_ok<()>(move cron)
+                std.tasks.Task.join_ok<()>(move pulls)
+                std.tasks.Task.join_ok<()>(move subscriptions)
+                std.tasks.Task.join_ok<()>(move scheduler)
+                std.tasks.Task.join_ok<()>(move node_streams)
+                std.tasks.Task.join_ok<()>(move node_previews)
+                std.tasks.Task.join_ok<()>(move machines)
+                std.tasks.Task.join_ok<()>(move machine_status)
+                std.tasks.Task.join_ok<()>(move node_satellites)
+                std.tasks.Task.join_ok<()>(move returns)
+                std.tasks.Task.join_ok<()>(move sleeper)
+                std.tasks.Task.join_ok<()>(move warmer)
+                std.tasks.Task.join_ok<()>(move switches)
+                std.tasks.Task.join_ok<()>(move shells)
+                std.tasks.Task.join_ok<()>(move folders)
+                std.tasks.Task.join_ok<()>(move inside)
+                std.tasks.Task.join_ok<()>(move workers)
+                std.tasks.Task.join_ok<()>(move downloads)
+                std.tasks.Task.join_ok<()>(move running)
+                std.tasks.Task.join_ok<()>(move readings)
+                std.tasks.Task.join_ok<()>(move git_transfers)
+                std.tasks.Task.join_ok<()>(move git_repositories)
+                std.tasks.Task.join_ok<()>(move git_cancels)
+                std.tasks.Task.join_ok<()>(move speaking)
+                std.tasks.Task.join_ok<()>(move github)
+                std.tasks.Task.join_ok<()>(move environments)
+                pages.with_mutex { mut p => warming_stop(mut p.warming, config) }
+            }
+            provide { GitLane(voices,.Speech) } { provide { GitLane(transfers,.Network) } {
+                provide { GitLane(repositories,.Repository) } {
+                    provide { GitLane(cancels,.Cancel) } { provide { GitLane(usage,.Usage) } {
+                        provide { HubLane(desk,hub_ready,bells) } { provide { WaitLane(line,handle), WaitHead(line) } {
+                            provide { BrowserLane(config,pages) } {
+                                provide { WalkLane(pages,wake) } {
+                                    provide { LimitLane(config,pages) } {
+                                        provide { DownloadLane(slow) } {
+                                            provide { EnvironmentLane(commands) } {
+                                                provide { OpencodeLane(config,pages), StreamEnds(pages,line,handle,bells) } {
+                                                    if embedded { provide { EmbeddedSockets } { listener.run_unix_on_signals(signals)? } }
+                                                    else { provide { PeerPoll(pages) } { listener.run_on_signals(signals)? } }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } }
+                    } }
+                }
+            } }
+        }
+    }
+}
+
+priv fn parse_port(args: Vec<str>) -> Option<u16> {
+    if args.is_empty() { return .Some(0) }
+    if args.len() != 2 || args[0] != "--port" { return .None }
+    let n = std.num.parse_u64(args[1]) ?? 65536
+    if n > 65535 { return .None }
+    .Some(n.to_u16())
+}
+
+priv fn startup_refused(stage: str) -> u8 needs { std.sys.Stdio } {
+    if std.os.target() is .Windows { std.sys.Stdio.eprintln("Startup refused: $stage") }
+    78
+}
+
+// Tasks, waits and squads run on every server that owns its OpenCode. How the
+// browser signs in, or whether it has to, does not matter here.
+priv fn schedule_host(config: Access) -> bool {
+    schedule_core(config) && config.supervised.is_none() && config.satellite.is_empty() && config.move_session.is_empty()
+}
+
+// False means that another server already runs this profile's work.
+priv fn schedule_claim(mut config: Access, mut writers: Vec<ProfileWriter>) -> bool
+    needs { std.sys.Fs, std.sys.Random, std.os.Libc } {
+    if schedule_host(config) { writers.push_linear(writer_open(mut config,"schedule.lock") ?? return false) }
+    true
+}
+
+pub fn main() -> u8 {
+    provide { Heap } { let _ = Heap.fixed() }
+    provide { ExternalCore, DesktopChannel, DuplexIO, PushDisk, PushWire, MoveWriters, WatchProbe, PreviewIO, SpaceIO, Transcribe, ModelFiles, AsrCancellation, Sherpa, SherpaCancellation, LoginIO, AccountGate, SyncIO, KokoroPcm, ActionWire, ochandoff.Channel, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocsatellite.Native, ocsearch.Native, ocusage.Native, ModelCollation, VoiceProcesses } {
+        defer DuplexIO.close(0)
+        let args = std.os.args()
+        if args.len() == 1 && args[0].starts_with("Enter passphrase for key ") {
+            let phrase = std.sys.Env.var("OC_GIT_SSH_UNLOCK") ?? return 1
+            std.sys.Stdio.write_out("$phrase\n") ?? return 1
+            return 0
+        }
+        if !args.is_empty() && args[0] == "git-credential-openchamber" {
+            provide { FetchNative, GitSsh } { return sb_helper(args) }
+        }
+        if std.os.target() is .Windows {
+            if std.sys.Env.var("OPENCHAMBER_UPDATE_OWNER").is_some() ||
+                std.sys.Env.var("OPENCHAMBER_HANDOFF").is_some() { return startup_refused("unsupported owner") }
+            if !args.is_empty() && args[0] == "project" { return startup_refused("project grants") }
+        }
+        if !args.is_empty() && args[0] == "project" { return project_command(args) }
+        let embedded = args.len() == 4 && args[2] == "--embedded"
+        let .Some(port) = parse_port(if embedded { args.slice(0,2) } else { args.clone() }) else {
+            std.sys.Stdio.eprintln("Usage: openchamber-server [--port 0..65535]")
+            return 2
+        }
+        try {
+            // A second server on a profile that stays must stop here, before anything reads or writes it.
+            let holders = Vec.new_linear<ProfileWriter>()
+            defer holders.drain_with { move holder => writer_close(move holder) }
+            let durable = Durable {}
+            let pending_web: Option<PendingWeb> = .None
+            if durable_requested() {
+                match durable_open(directory(path_env("OPENCHAMBER_LOCAL_DIRECTORY") ?? "")) {
+                    .Ok(found) => durable = found.clone(),
+                    .Err(reason) => { std.sys.Stdio.eprintln("Profile unavailable: $reason"); return 78 },
+                }
+                let taken: Result<ProfileWriter, std.os.Errno> = try durable_lock(mut durable)
+                match move taken {
+                    .Ok(holder) => holders.push_linear(move holder),
+                    .Err(reason) => {
+                        std.sys.Stdio.eprintln(if reason.code == std.os.EAGAIN { "Another server already uses ${durable.profile.path}" }
+                            else { "Profile unavailable: ${durable.profile.path}/$DURABLE_LOCK is not a private file of yours" })
+                        return 78
+                    },
+                }
+                let .Some(web) = durable_web(durable.profile.path) else {
+                    std.sys.Stdio.eprintln("Profile unavailable: cannot verify web instances")
+                    return 78
+                }
+                if web != 0 {
+                    std.sys.Stdio.eprintln("Another server already uses ${durable.profile.path}: the web server with process $web")
+                    return 78
+                }
+                if durable_web_receipts(durable.profile.path).is_none() {
+                    pending_web = durable_pending(durable.profile.path)
+                    if pending_web.is_none() {
+                        std.sys.Stdio.eprintln("Profile unavailable: check and finish the message queue in web before switching servers")
+                        return 78
+                    }
+                }
+                provide { ocprocess.Native } {
+                    if durable_web_left(durable.profile.path) is .Some(reason) { std.sys.Stdio.eprintln(reason); return 78 }
+                }
+                for name in durable_ignored() { std.sys.Stdio.eprintln("Not passed to OpenCode: $name") }
+            }
+            let config = access(port, durable)
+            config.relay_proof = relay_proof_new()
+            if std.os.target() is .Windows {
+                config.windows_tool_host = DuplexIO.bundled(std.bytes.of_str(config.opencode_binary)) == 1
+            }
+            if embedded {
+                let socket_dir = wire_path(args[3])
+                if port == 0 || !durable_requested() || config.token.is_empty() ||
+                    std.sys.Env.var("OPENCHAMBER_LOCAL_DESKTOP_CHANNEL").is_some() ||
+                    private_directory(socket_dir).path.is_empty() { return startup_refused("embedded socket") }
+                config.embedded_dir = move socket_dir
+                config.embedded_network = std.sys.Env.var("OPENCHAMBER_EMBEDDED_NETWORK") == .Some("1")
+                config.embedded_updates = std.sys.Env.var("OPENCHAMBER_EMBEDDED_UPDATES") == .Some("1")
+                config.embedded_forward = std.sys.Env.var("OPENCHAMBER_EMBEDDED_FORWARD") == .Some("1")
+                config.embedded_guests = path_env("OPENCHAMBER_EMBEDDED_GUESTS") ?? ""
+                if !config.embedded_guests.is_empty() {
+                    provide { ImageData } {
+                        if !embedded_registry(config) { return startup_refused("embedded built-in registry") }
+                    }
+                }
+                if config.embedded_updates || config.embedded_forward {
+                    if DesktopChannel.open() != 1 {
+                        return startup_refused("embedded control channel")
+                    }
+                }
+                // A forward is a route of a linked machine. Use this
+                // profile's persistent identity, without starting a relay.
+                if config.embedded_forward && !(std.os.target() is .Windows) && valid_profile(config) {
+                    if node_store(config) is .Some(store) && store.hubs_allowed {
+                        let dir = push_profile_lock(config)
+                        if dir < 0 { return startup_refused("embedded machine profile") }
+                        defer PushDisk.unlock(dir)
+                        config.server_id = field_text(relay_call(dir,"bind",.Null),"id")
+                        if config.server_id.is_empty() { return startup_refused("embedded machine identity") }
+                    }
+                }
+            }
+            if durable_requested() && std.sys.Env.var("OPENCHAMBER_LOCAL_DIST").is_some() && config.dist.is_empty() {
+                std.sys.Stdio.eprintln("UI unavailable: use the installed dist outside the project and profile, under directories only you or root can modify")
+                return 78
+            }
+            config.image = account_launch(provide { ImageData } { read_image() })
+            if std.sys.Env.var("OPENCHAMBER_UPDATE_OWNER").is_some() {
+                if std.sys.Env.var("OPENCHAMBER_HANDOFF").is_some() || config.token.is_empty() { return 78 }
+                provide { LaunchImage } {
+                    config.update_manager = match LaunchImage.update_attach() {
+                        1 => "cli", 2 => "container", 3 => "foreground", 4 => "npm",
+                        _ => return 78,
+                    }
+                }
+            }
+            let requested_profile = path_env("OPENCHAMBER_LOCAL_PROFILE") ?? ""
+            let data = path_env("OPENCHAMBER_DATA_DIR") ?? ""
+            if std.sys.Env.var("OPENCHAMBER_LOCAL_DESKTOP_CHANNEL").is_some() {
+                if std.sys.Env.var("OPENCHAMBER_LOCAL_DESKTOP_CHANNEL") != .Some("3") ||
+                    !durable_requested() || !config.desktop_embedded || !desktop_window(config) ||
+                    config.dist.is_empty() || DesktopChannel.open() != 1 { return 78 }
+                config.desktop_channel = true
+                config.desktop_notify = std.sys.Env.var("OPENCHAMBER_DESKTOP_NOTIFY") == .Some("true")
+            }
+            if durable_requested() {
+                if !valid_profile(config) { return 78 }
+                requested_profile = durable.profile.path.clone()
+            }
+            if std.sys.Env.var("OPENCHAMBER_HANDOFF").is_some() {
+                if data.is_empty() || (!requested_profile.is_empty() && requested_profile != data) { return startup_refused("handoff profile") }
+                requested_profile = data.clone()
+            } else if !data.is_empty() && !standalone_profile(data) { return startup_refused("data directory") }
+            let before = supervised_paths(requested_profile, config.root)
+            match ochandoff.open(requested_profile) {
+                .Invalid => return startup_refused(if requested_profile.is_empty() { "profile not set" } else { "profile check" }),
+                .Absent => {},
+                .Owned => {
+                    defer ochandoff.close()
+                    let .Some(pins) = before else { return startup_refused("supervised paths") }
+                    if !supervised_current(pins, pins.data, config.root) || !ochandoff.live() ||
+                        config.managed || config.token.is_empty() { return startup_refused("supervised launch") }
+                    // A standalone proxy setting never attests an instance.
+                    config.upstream = 0
+                    config.upstream_auth = ""
+                    provide { ocrepo.Native, FetchNative, ocorchestrator.Native, ocsquad.Files, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocruntimebinding.Wire, ocsessionmembership.Wire, ocunlockedsource.Wire, ocprincipal.Native, CoreChannel, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+                        if ochandoff.has_managed_host() && (LaunchImage.check(1) != 1 || LaunchImage.delivery_attach() != 1) { return startup_refused("managed host") }
+                        if !attach_account_prompt() || !owned_binding_attach() { return startup_refused("runtime binding") }
+                        if ochandoff.has_unlock() && (!ochandoff.has_binding() ||
+                            !owned_unlocked_attach(9,ochandoff.generation())) { return startup_refused("unlocked source") }
+                        let member = ochandoff.has_membership()
+                        if member {
+                            let m = ocruntimebinding.membership() ?? return startup_refused("membership")
+                            if !ochandoff.has_binding() || m.generation != ochandoff.generation() ||
+                                !ocsessionmembership.attach(10,m.instance,m.generation,m.epoch) { return startup_refused("membership source") }
+                        }
+                        defer { if member { ocsessionmembership.reset() } }
+                        if ochandoff.has_managed_host() && !managed_placement() { return startup_refused("managed placement") }
+                        if !ochandoff.live() { return startup_refused("handoff ended") }
+                        provide { GuestFiles } { supervised_serve(mut config, pins)? }
+                    }
+                    return 0
+                },
+            }
+            if !requested_profile.is_empty() && (!standalone_profile(requested_profile) ||
+                supervised_paths(requested_profile, config.root).is_some()) { return startup_refused("supervised profile") }
+            let binary = path_env("OPENCHAMBER_LOCAL_OPENCODE_BINARY") ?? ""
+            if !external_open(mut config) {
+                std.sys.Stdio.eprintln("External OpenCode requires an allowed HTTP(S) origin with an explicit port or skip-start with OPENCODE_PORT")
+                return 78
+            }
+            defer { if config.external_core { external_close() } }
+            // Claim an optional inherited owner channel before spawning any children.
+            if !config.image.guests.is_empty() { config.action_provider = ActionWire.bind_provider() == 1 }
+            config.automation_root = fork_root(config.root)
+            let .Some(timer_roots) = timer_pins(config) else {
+                std.sys.Stdio.eprintln("Invalid timer directories")
+                return 2
+            }
+            config.timer_roots = timer_roots
+            let session_id = std.sys.Env.var("OPENCHAMBER_LOCAL_OWNER_MOVE") ?? ""
+            if !session_id.is_empty() {
+                if !safe_id(session_id) || !session_id.starts_with("ses_") || session_id.len() <= 4 ||
+                    config.upstream == 0 || !config.git_writes || config.managed || config.password_configured ||
+                    !config.dist.is_empty() || !config.satellite.is_empty() || config.token.is_empty() ||
+                    !valid_profile(config) || std.sys.Env.var("OPENCHAMBER_LOCAL_OWNER_FORK").is_some() { return 2 }
+                config.move_session = session_id.clone()
+            }
+            if std.sys.Env.var("OPENCHAMBER_LOCAL_OWNER_FORK") == .Some("1") && config.upstream != 0 &&
+                !config.managed && !config.password_configured && config.dist.is_empty() && config.satellite.is_empty() &&
+                !config.token.is_empty() && valid_profile(config) {
+                config.fork_root = fork_root(config.root)
+            }
+            if std.sys.Env.var("OPENCHAMBER_LOCAL_SESSION_WORK") == .Some("1") && config.upstream != 0 &&
+                !config.managed && !config.password_configured && config.dist.is_empty() && config.satellite.is_empty() &&
+                !config.token.is_empty() && valid_profile(config) && !config.git_writes && config.move_session.is_empty() {
+                config.session_work_root = fork_root(config.root)
+            }
+            if config.git_writes && valid_profile(config) {
+                configure_session_tree(mut config)
+                config.git_empty = std.sys.Env.var("OPENCHAMBER_LOCAL_GIT_EMPTY_SESSIONS") == .Some("1") &&
+                    std.sys.Env.var("OPENCHAMBER_LOCAL_OPENCODE_PORT").is_none() &&
+                    std.sys.Env.var("OPENCHAMBER_LOCAL_OPENCODE_BINARY").is_none() && config.upstream == 0
+                config.git_destination = path_env("OPENCHAMBER_LOCAL_GIT_DESTINATION") ?? ""
+                provide { ocrepo.Native } {
+                    config.git_origin = repo_bind(config.root)
+                    if !directory(config.git_destination).is_empty() { config.git_peer = repo_bind(config.git_destination) }
+                }
+            }
+            config.started = std.time.format_rfc3339(std.sys.Clock.wall())
+            let home = path_env("HOME") ?? ""
+            let diagnostics = ocdiagnostics.Journal.new()
+            let shortage: std.json.Value = .Null
+            let owned = if !binary.is_empty() {
+                if !managed_address(mut config) || !managed_allowed(config) {
+                    std.sys.Stdio.eprintln("Managed OpenCode requires a resolvable hostname, UI authentication and permission from network policy")
+                    return 78
+                }
+                if !valid_profile(config) || config.token.is_empty() || config.upstream != 0 ||
+                    !config.upstream_auth.is_empty() || std.sys.Env.var("OPENCHAMBER_LOCAL_OPENCODE_PORT").is_some() {
+                    std.sys.Stdio.eprintln("Invalid managed OpenCode configuration")
+                    return 2
+                }
+                // Run the descriptor sweep before listener, workers and PTYs exist.
+                if refusal(config, config.root, false).is_some() {
+                    std.sys.Stdio.eprintln("OpenCode project trust required")
+                    return 1
+                }
+                diagnostics.record(diagnostic_clock(),"managed launch",0,"")
+                let .Some(limits) = limit_install(mut config) else { return 78 }
+                let .Some(plugin) = environment_launch(mut config, move limits) else { return 78 }
+                plugin.hostname = config.opencode_hostname.clone()
+                if !team_plugin(config,mut plugin) { return 78 }
+                let .Some(switches) = switch_install(config) else {
+                    std.sys.Stdio.eprintln("Plugin switches could not be prepared")
+                    return 78
+                }
+                shortage = watch_launch(mut plugin)
+                let mark = opencode_mark(config, binary, plugin, switches)
+                let group = provide { ocprocess.Native, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+                    match move opencode_recover(mut config, mark) {
+                        .Ok(left) => move left,
+                        .Err(reason) => { std.sys.Stdio.eprintln(reason); return 78 },
+                    }
+                }
+                if group.is_empty() {
+                    let launched: Option<ocprocess.Child> = if mark.is_empty() || !duplex_prepare(mut plugin) { .None } else {
+                        try ocprocess.start(binary, "${config.profile.path}/opencode", 15000, plugin, switches, config.opencode_env, mark)
+                    }
+                    let .Some(child) = move launched else {
+                        std.sys.Stdio.eprintln("OpenCode launch failed")
+                        group.drain_with { move old => ocprocess.retire(move old) }
+                        return 1
+                    }
+                    if !managed_connect(config, mut child) {
+                        ocprocess.discard(move child)
+                        group.drain_with { move old => ocprocess.retire(move old) }
+                        return 1
+                    }
+                    group.push_linear(move child)
+                }
+                config.upstream = group[0].port()
+                config.move_pid = group[0].pid()
+                config.upstream_auth = opencode_auth(group[0])
+                config.managed = true
+                managed_fork_launch(mut config)
+                move group
+            } else { Vec.new_linear<ocprocess.Child>() }
+            config.assist_root = assist_pin(config)
+            let extensions = !config.image.guests.is_empty() || provide { ImageData } { ordinary_extensions(config) }
+            config.local_guests = extensions && !config.token.is_empty() && config.satellite.is_empty() &&
+                config.move_session.is_empty() && (ordinary_guests(config) || config.managed || config.upstream == 0) && guest_policy(config)
+            let children = std.sync.Mutex.new(move owned)
+            defer managed_close(config)
+            defer stop_owned(move children)
+            let todos = std.sync.Shared.new_mutex(todos_init(config))
+            defer todos.release_mutex()
+            defer { let _ = todos_stop(config, todos) }
+            // Acquire before reading the queue, so a second launcher cannot
+            // take over with a stale snapshot after the first one exits.
+            let writers = Vec.new_linear<ProfileWriter>()
+            defer writers.drain_with { move writer => writer_close(move writer) }
+            if !schedule_claim(mut config,mut writers) { return 78 }
+            config.schedule_origin = provide { ocrepo.Native } { schedule_origin(config) }
+            let skills = std.sync.Shared.new_mutex(Skills { reader: ocskills.Reader.new() })
+            defer skills.release_mutex()
+            let search = std.sync.Shared.new_mutex(search_init(config))
+            defer search.release_mutex()
+            let theme_change = std.sync.Shared.new_mutex(false)
+            defer theme_change.release_mutex()
+            let links = std.sync.Shared.new_mutex(children_init(config))
+            defer links.release_mutex()
+            let output = std.sync.Shared.new_mutex(GitOutput {})
+            defer output.release_mutex()
+            let state = pages_new(config.root)
+            state.diagnostics = move diagnostics
+            state.opencode = OpencodeLink { port: config.upstream, auth: config.upstream_auth.clone(), shortage: move shortage }
+            provide { GitSsh } { sb_ssh_start(config) }
+            defer { provide { GitSsh } { GitSsh.stop() } }
+            if valid_profile(config) {
+                state.warming = warming_start(config)
+                state.baseline = ocunread.Baseline.new(config.profile.path)
+                let reading = state.baseline.get((std.sys.Clock.wall().ns / 1000000).to_u64())
+                if reading.status != .Stored { std.sys.Stdio.eprintln("Unread baseline unavailable or not persisted") }
+            }
+            let pages = std.sync.Shared.new_mutex(move state)
+            defer pages.release_mutex()
+            let reports = std.sync.Shared.new_mutex(reports_new(config))
+            defer reports.release_mutex()
+            defer reports.with_mutex { mut state => state.history.stop() }
+            let db = orchestrator(config)
+            let timer = std.sync.Mutex.new(WatchTimer {})
+            defer {
+                provide { ocorchestrator.Native } { orchestrator_stop(move db, timer) }
+                let _ = timer.into_inner()
+            }
+            provide { GuestFiles, AutomationVM, ocorchestrator.Native, ocsquad.Files, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, ocgitlive.Native, ImageData, TunnelIO, BranchRead, FetchNative, ocrepo.Native, ocgitrefs.Locks, IndexProcess, ocpasskey.Native, ocuisecret.Native, http.LiteralLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+                if config.managed && (!ready(config) || !alive(children)) {
+                    std.sys.Stdio.eprintln("OpenCode readiness failed")
+                    return 1
+                }
+                if pending_web is .Some(pending) && !durable_reconcile(config,pending) {
+                    std.sys.Stdio.eprintln("Profile unavailable: check and finish the message queue in web before switching servers")
+                    return 78
+                }
+                // The Windows transport DLL predates machine binding. Reuse
+                // the profile's public signing identity without starting Relay.
+                if std.os.target() is .Windows && !config.durable.home.is_empty() &&
+                    config.server_id.is_empty() && !config.token.is_empty() && relay_owner_host(config) {
+                    if node_store(config) is .Some(store) && store.hubs_allowed {
+                        if windows_peer_identity(config) is .Some(id) { config.server_id = id.clone() }
+                        else if config.embedded_forward { return startup_refused("embedded machine identity") }
+                    }
+                }
+                let queue = std.sync.Shared.new_mutex(queue_init(config))
+                defer queue.release_mutex()
+                if config.managed {
+                    pages.with_mutex { mut p => p.diagnostics.record(diagnostic_clock(),"managed ready",0,"") }
+                    agent_moves_ready(config,queue,children)
+                    automation_ready(config,children)
+                    automation_clock_restore(config,pages,children,report_zone(reports))
+                }
+                provide { ProjectFiles, FileClone, ocskills.Names, octhemes.Transport, ocdiagnostics.Native, LaunchImage, http.SseHub.Memory(http.SseHubConfig {}), OpencodeClient(config, pages), MoveClient(config) } {
+                    let walks = walk_owner(config)
+                    defer { let _ = walks.into_inner() }
+                    let pending = std.sync.Channel.new<u64>(2)
+                    defer pending.close_drain(|move _ticket: u64| {})
+                    let wake = std.sync.Mutex.new(http.OffloadWake.none())
+                    defer wake.into_inner().release()
+                    let answers = std.sync.Mutex.new(AnswerOwner {})
+                    defer { let _ = answers.into_inner() }
+                    let account_turn: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+                    defer { let _ = account_turn.into_inner() }
+                    if !serve_with_store(walks, pending, wake, db, timer, account_turn, port, config, home, children, answers, todos, queue, skills, theme_change, links, output, pages, search, reports)? { return startup_refused("local answers or guests") }
+                }
+            }
+            // The host reads this code as a space that stopped itself for idleness.
+            if pages.with_mutex({ mut p => p.space_idle }) { SPACE_IDLE_EXIT } else { 0 }
+        } catch {
+            std.sys.IoError { kind, .. } => {
+                std.sys.Stdio.eprintln("Server I/O failed on port $port ($kind)")
+                1
+            }
+            http.WorkerLimitExceeded { .. } => {
+                std.sys.Stdio.eprintln("No HTTP worker available")
+                1
+            }
+            conflict => {
+                std.sys.Stdio.eprintln("Conflicting HTTP routes: $conflict")
+                1
+            }
+        }
+    }
+}
+
+priv fn serve_with_store(walks: std.sync.Mutex<WalkOwner>, pending: std.sync.Channel<u64>, wake: std.sync.Mutex<http.OffloadWake>,
+    db: std.sync.Mutex<Vec<ocorchestrator.Host>>, timer: std.sync.Mutex<WatchTimer>, account_turn: std.sync.Mutex<u64>,
+    port: u16, config: Access, home: str, children: std.sync.Mutex<Vec<ocprocess.Child>>, answers: std.sync.Mutex<AnswerOwner>,
+    todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    skills: std.sync.Shared<std.sync.Mutex<Skills>>, theme_change: std.sync.Shared<std.sync.Mutex<bool>>,
+    links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, output: std.sync.Shared<std.sync.Mutex<GitOutput>>,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, search: std.sync.Shared<std.sync.Mutex<SearchOwner>>,
+    reports: std.sync.Shared<std.sync.Mutex<Reports>>) -> bool
+    needs { PushDisk, PushWire, PreviewIO, SpaceIO, octhemes.Transport, Transcribe, ModelFiles, AsrCancellation, Sherpa, SherpaCancellation, LoginIO, AccountGate, SyncIO, KokoroPcm, VoiceProcs, GuestFiles, ActionWire, AutomationVM, ocorchestrator.Native, ocgitdiff.Native, ocgitlog.Native, ocgitrange.Native, ocgitlive.Native, ImageData, TunnelIO, BranchRead, FetchNative, ocrepo.Native, ocgitrefs.Locks, IndexProcess, ocsatellite.Native, ocusage.Native,
+        http.SseHub, http.Client, ocsearch.Native, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, std.sys.Net, std.sys.Unix, std.sys.Poll,
+        ProjectFiles, FileClone, ocskills.Names, ocdiagnostics.Native, LaunchImage, ModelCollation, MoveWriters, WatchProbe, ocsquad.Files, DesktopChannel, DuplexIO, ExternalCore,
+        std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks, std.sys.Dns,
+        std.sys.Process, std.os.Libc, pty.PtySys, octerminal.ProcessTable } fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
+    let reviews = std.sync.Shared.new_mutex(ReviewOwner {})
+    defer reviews.release_mutex()
+    let review_wake = std.sync.Channel.new<u8>(1)
+    defer review_wake.release()
+    defer { if TUNNEL_ROUTES { tunnel_shutdown() } }
+    let drafts = std.sync.Channel.new<DraftJob>(8)
+    defer drafts.release()
+    let checks = std.sync.Channel.new<DraftCheck>(8)
+    defer checks.release()
+    let refreshes = std.sync.Channel.new<u8>(1)
+    defer refreshes.release()
+    provide { WatchDatabase(db, timer), ReadWorker(walks, pending, reviews, review_wake, drafts, checks, refreshes, account_turn, config, home, todos, queue, skills, search, theme_change, links, output, pages, reports, linear_env(), so_cli_env()) } {
+        scope {
+            let chooser = fork { draft_loop(config,pages,drafts,checks) }
+            let preferred = fork { draft_checks(config,pages,checks) }
+            let fallback_check = fork { draft_checks(config,pages,checks) }
+            let refresh_reports = fork { machine_refresh(config,pages,refreshes) }
+            defer {
+                drafts.close()
+                checks.close()
+                refreshes.close()
+                std.tasks.Task.join_ok<()>(move chooser)
+                std.tasks.Task.join_ok<()>(move preferred)
+                std.tasks.Task.join_ok<()>(move fallback_check)
+                std.tasks.Task.join_ok<()>(move refresh_reports)
+            }
+            let account_stop = std.sync.Channel.new<u8>(1)
+            defer account_stop.release()
+            let account = fork { local_account_loop(config,pages,account_turn,account_stop) }
+            defer {
+                account_stop.close()
+                std.tasks.Task.join_ok<()>(move account)
+            }
+            let satellite_stop = std.sync.Channel.new<u8>(1)
+            defer satellite_stop.release()
+            // A forked lane cannot read the process environment, so it gets the part Git sign-ins use.
+            let satellite_env = so_cli_env()
+            let followed = fork { provide { std.sys.Env.Fixed(satellite_env.clone()) } { satellite_lanes(config,pages,satellite_stop) } }
+            defer {
+                satellite_stop.close()
+                std.tasks.Task.join_ok<()>(move followed)
+            }
+            let reviewing = fork {
+                if review_enabled(config) {
+                    let file = std.path.join(config.profile.path, project_state(config,config.root,REVIEWS))
+                    let active = std.sys.Fs.exists(file) ?? false
+                    loop {
+                        if !active { let _ = review_wake.recv() ?? break }
+                        pages.with_mutex { mut p => p.review_watching = true }
+                        review_tick(config,pages,reviews,queue)
+                        active = reviews.with_mutex { mut owner => review_pending(owner) }
+                        if !active {
+                            pages.with_mutex { mut p =>
+                                p.review_watching = false
+                                p.review_signals = []
+                            }
+                        }
+                        if active {
+                            match move review_wake.recv_timeout(250000000) {
+                                .Err(.Timeout) => (),
+                                .Ok(_) => (),
+                                _ => break,
+                            }
+                        }
+                    }
+                }
+            }
+            defer {
+                review_wake.close()
+                std.tasks.Task.join_ok<()>(move reviewing)
+            }
+            let first = fork { walk_loop(config,home,walks,pending,pages,wake) }
+            let second = fork { walk_loop(config,home,walks,pending,pages,wake) }
+            defer {
+                walks.with { mut owner => owner.stopped = true }
+                pending.close()
+                std.tasks.Task.join_ok<()>(move first)
+                std.tasks.Task.join_ok<()>(move second)
+            }
+            if config.local_guests || local_answer_listener(config) {
+                let access = config.clone()
+                let writer = writer_open(mut access,"wait.lock") ?? return false
+                defer writer_close(move writer)
+                let registry: Option<LocalCatalog> = if config.local_guests {
+                    let loaded = guest_boot(mut access,writer.dir)
+                    if loaded.is_none() && !config.image.guests.is_empty() { return false }
+                    loaded
+                } else { .None }
+                answers.with { mut owner => owner.writer = .Some((access.writer_pin.clone(),access.writer_generation.clone())) }
+                provide { LocalAnswerWorker(access, pages, answers) } {
+                    let .Some(catalog) = registry else {
+                        let fallback = config.clone()
+                        fallback.local_guests = false
+                        fallback.guest_failed = config.local_guests
+                        if config.local_guests { std.sys.Stdio.eprintln("Saved extensions could not be opened") }
+                        provide { NoGuestWait, SessionWorker(pages,fallback) } {
+                            serve(wake, port, fallback, children, answers, todos, queue, skills, theme_change, links, output, pages, search)?
+                        }
+                        return true
+                    }
+                    if config.image.guests.is_empty() {
+                        let missing = builtin_load(config,mut catalog.builtins)
+                        pages.with_mutex { mut p =>
+                            for id in missing { p.diagnostics.record(diagnostic_clock(),"built-in extension unavailable",0,id) }
+                        }
+                    }
+                    let slots = Vec.new_linear<ocservicehost.Host>()
+                    slots.push_linear(ocservicehost.Host.new(config.profile.path,config.root))
+                    let ready = local_publish(mut catalog,mut slots[0])
+                    let state = std.sync.Mutex.new(move catalog)
+                    let service_db = std.sync.Mutex.new(move slots)
+                    let guests = std.sync.Mutex.new(GuestOwner {})
+                    defer { let _ = guests.into_inner() }
+                    defer { let _ = state.into_inner() }
+                    defer { service_db.into_inner().drain_with { move host => host.shutdown() } }
+                    if !ready { return false }
+                    serve_guests(wake, state, service_db, guests, access, port, config, children, answers, todos, queue, skills,
+                        theme_change, links, output, pages, search)?
+                }
+            } else {
+                provide { NoGuestWait, SessionWorker(pages,config) } {
+                    serve(wake, port, config, children, answers, todos, queue, skills, theme_change, links, output, pages, search)?
+                }
+            }
+            true
+        }
+    }
+}
+
+priv fn serve_guests(wake: std.sync.Mutex<http.OffloadWake>, state: std.sync.Mutex<LocalCatalog>, service_db: std.sync.Mutex<Vec<ocservicehost.Host>>,
+    guests: std.sync.Mutex<GuestOwner>, access: Access, port: u16, config: Access, children: std.sync.Mutex<Vec<ocprocess.Child>>, answers: std.sync.Mutex<AnswerOwner>,
+    todos: std.sync.Shared<std.sync.Mutex<TodosOwner>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    skills: std.sync.Shared<std.sync.Mutex<Skills>>, theme_change: std.sync.Shared<std.sync.Mutex<bool>>,
+    links: std.sync.Shared<std.sync.Mutex<ChildrenOwner>>, output: std.sync.Shared<std.sync.Mutex<GitOutput>>,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, search: std.sync.Shared<std.sync.Mutex<SearchOwner>>)
+    needs { LoginIO, AccountGate, VoiceProcs, IndexProcess, PushDisk, PushWire, AutomationVM, BranchRead, ocrepo.Native, ImageData, TunnelIO, FetchNative, PreviewIO, SpaceIO, Transcribe, ModelFiles, AsrCancellation, SherpaCancellation, GuestFiles, ActionWire, http.SseHub, http.Client, ocsearch.Native, occapabilities.Idna, occlassify.Resolver, ocpairing.Native, ocsatellite.Native, ocpasskey.Native, ocuisecret.Native,
+        std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Random,
+        std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, http.WorkerHandler, std.sys.Process, std.os.Libc, pty.PtySys, octerminal.ProcessTable, MoveWriters, WatchProbe, ocorchestrator.Native, ocsquad.Files, DesktopChannel, DuplexIO, ExternalCore, ModelCollation, LaunchImage }
+    fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
+    provide { NativeGuestHost(state,service_db), NativeServiceHost(guests,service_db,state) } {
+        provide { GuestWorker(access,pages,guests,service_db), InstalledWait(config,guests,state,service_db) } {
+            provide { SessionWorker(pages,config) } {
+                if ACCOUNT_IMAGE {
+                    let active = open_account_guests(state,config)
+                    scope {
+                        let bridge = fork { if active { run_account_guests(guests,state,service_db) } }
+                        defer {
+                            if active { close_account_guests() }
+                            std.tasks.Task.join_ok<()>(move bridge)
+                        }
+                        serve(wake, port, config, children, answers, todos, queue, skills, theme_change, links, output, pages, search)?
+                    }
+                } else {
+                    serve(wake, port, config, children, answers, todos, queue, skills, theme_change, links, output, pages, search)?
+                }
+            }
+        }
+    }
+}

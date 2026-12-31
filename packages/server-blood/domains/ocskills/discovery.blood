@@ -1,0 +1,256 @@
+namespace ocskills
+
+pub struct Paths {
+    pub home: str
+    pub config: str
+    pub directory: str = ""
+    pub worktree: str = ""
+    pub configured: Vec<str> = []
+    pub cache: str = ""
+    pub machine_only: bool = false
+    pub config_only: bool = false
+    pub global_mcp: Vec<str> = []
+    pub claude_disabled: Option<bool> = .None
+}
+
+pub struct Reply {
+    pub status: u64 = 200
+    pub json: str
+}
+
+pub enum Upstream {
+    Answer(std.json.Value)
+    Failed
+    Late
+}
+
+priv struct Root {
+    path: str
+    scope: str
+    source: str = "opencode"
+    managed: bool = true
+    // Where the folder is stored. "" when that is unclear, which refuses it.
+    disk: str = ""
+}
+
+// The same file below the stored folder.
+priv fn real(root: Root, path: str) -> str {
+    if path == "." { return "." }
+    if root.disk.is_empty() || !(path == root.path || path.starts_with("${root.path}/")) { return "" }
+    "${root.disk}${path[root.path.len()..path.len()]}"
+}
+
+priv fn known(base: str, tail: str) -> str needs { std.os.Libc } { ocdirlock.placed(base, tail) ?? "" }
+
+priv struct Skill {
+    name: str
+    path: str
+    scope: str
+    source: str
+    description: str
+    id: str = ""
+    content: str = ""
+    managed: bool = false
+}
+
+priv fn quote(s: str) -> str { std.json.encode(s) }
+priv fn error(status: u64, message: str) -> Reply {
+    Reply { status, json: "{\"error\":${quote(message)}}" }
+}
+priv fn text(obj: std.json.Value, key: str) -> str { (obj.get(key) ?? .Null).as_str() ?? "" }
+
+priv fn absolute(path: str) -> bool { ocdirlock.below_root(path) }
+
+priv fn valid(p: Paths) -> bool {
+    if !absolute(p.home) || !absolute(p.config) { return false }
+    if !p.cache.is_empty() && !absolute(p.cache) { return false }
+    for path in p.configured { if !absolute(path) { return false } }
+    if !p.directory.is_empty() && !absolute(p.directory) { return false }
+    p.worktree.is_empty() || (absolute(p.worktree) &&
+        (p.directory == p.worktree || p.directory.starts_with("${p.worktree}/")))
+}
+
+priv fn external(mut roots: Vec<Root>, base: str, scope: str) needs { std.os.Libc } {
+    for source in ["claude", "agents"] {
+        roots.push(Root { path: "$base/.$source/skills", source: source.clone(), scope: scope.clone(), disk: known(base, ".$source/skills") })
+    }
+}
+
+priv fn roots(p: Paths) -> Vec<Root> needs { std.os.Libc } {
+    if p.config_only {
+        let local: Vec<Root> = [Root { path: "${p.config}/skills", scope: "user", disk: known(p.config, "skills") }]
+        if !p.directory.is_empty() && !p.machine_only && p.directory == p.worktree {
+            external(mut local,p.directory,"project")
+            local.push(Root { path:"${p.directory}/.opencode/skills", scope:"project", disk: known(p.directory, ".opencode/skills") })
+        }
+        return local
+    }
+    let result: Vec<Root> = []
+    external(mut result, p.home, "user")
+    let configs: Vec<str> = [p.config.clone()]
+    let current = p.directory.clone()
+    while !current.is_empty() {
+        external(mut result, current, "project")
+        let config = "$current/.opencode"
+        if !configs.contains(config) { configs.push(config) }
+        if p.worktree.is_empty() || current == p.worktree { break }
+        current = std.path.parent(current) ?? break
+    }
+    let home_config = "${p.home}/.opencode"
+    if !configs.contains(home_config) { configs.push(home_config.clone()) }
+    for config in configs {
+        for folder in ["skill", "skills"] {
+            result.push(Root {
+                path: "$config/$folder"
+                disk: if config == p.config { known(config, folder) } else { known(config[0..config.len() - 10].clone(), ".opencode/$folder") }
+                scope: if config == p.config || config == home_config { "user" } else { "project" }
+            })
+        }
+    }
+    for path in p.configured {
+        result.push(Root { path: path.clone(), scope: "project", managed: false, disk: path.clone() })
+    }
+    for (base, tail) in [(p.cache.clone(), "opencode/skills"), (p.home.clone(), ".cache/opencode/skills"),
+                         (p.home.clone(), "Library/Caches/opencode/skills")] {
+        if base.is_empty() { continue }
+        let dir = "$base/$tail"
+        let listing = ordered(known(base, tail), ".") ?? continue
+        for entry in listing.entries {
+            if entry.isDirectory && !entry.isSymbolicLink {
+                result.push(Root { path: "$dir/${entry.name}", scope: "user", managed: false, disk: entry.path.clone() })
+            }
+        }
+    }
+    result
+}
+
+priv fn owner(roots: Vec<Root>, path: str) -> Option<Root> {
+    if !absolute(path) || !path.ends_with("/SKILL.md") { return .None }
+    for root in roots {
+        if path.starts_with("${root.path}/") { return .Some(root.clone()) }
+    }
+    .None
+}
+
+priv fn document(root: str, path: str) -> occomposer.Markdown needs { std.os.Libc } fails { ocfiles.Error } {
+    let raw = ocfiles.read(root, path, 4194304)?
+    let content = std.text.from_utf8_lossy(raw)
+    let doc = occomposer.skill_markdown(content)
+    let description = text(doc.fields, "description")
+    // A clipped block scalar owns the newline immediately before the fence.
+    // Only restore it if the parser received a header without its last LF.
+    if !description.is_empty() && !description.ends_with("\n") && content.contains("\ndescription:") {
+        let block = false
+        let start = content.find("\n") ?? return doc
+        let offset = start + 1
+        while (try content.find_from("\n", offset)) is .Ok(end) {
+            let line = content[offset..end]
+            if line == "---" || line == "---\r" {
+                if block { return occomposer.skill_markdown("${content[0..offset]}\n${content[offset..content.len()]}") }
+                break
+            }
+            if !line.starts_with(" ") && !line.trim().is_empty() {
+                block = false
+                if line.starts_with("description:") {
+                    let value = line[12..line.len()].clone().trim()
+                    block = value == ">" || value == "|" || value.starts_with("> ") || value.starts_with("| ")
+                }
+            }
+            offset = end + 1
+        }
+    }
+    doc
+}
+
+// Node's withFileTypes traversal uses readdir order. A sorted listing can
+// change which instructions win when two folders declare the same name.
+priv fn enumerate(canonical: str, display: str) -> ocfiles.Listing needs { std.os.Libc } fails { std.os.Errno } {
+    let dir = ocdirlock.reach(canonical)?
+    defer std.os.DirFd.close_quiet(move dir)
+    let folder = dir.open_dir_at_nofollow(".")?
+    defer std.os.DirFd.close_quiet(move folder)
+    let entries: Vec<ocfiles.Entry> = []
+    for entry in folder.list_dir()? {
+        entries.push(ocfiles.Entry {
+            name: entry.name.clone(), path: std.path.join(display, entry.name)
+            isDirectory: entry.kind is .Dir, isFile: entry.kind is .File, isSymbolicLink: entry.kind is .Symlink
+        })
+    }
+    ocfiles.Listing { path: display.clone(), entries }
+}
+
+priv fn ordered(root: str, path: str) -> ocfiles.Listing needs { std.os.Libc } fails { ocfiles.Error } {
+    let canonical = ocfiles.canonical_directory(root, path)?
+    enumerate(canonical, if path == "." { root.clone() } else { path.clone() }) catch {
+        std.os.Errno { code } => {
+            if code == std.os.EPERM || code == std.os.EACCES { fail .Permission }
+            fail .Io
+        },
+    }
+}
+
+// Keep the first insertion position when a later root overrides a name.
+priv fn walk(root: Root, path: str, mut found: Map<str, Skill>, mut ancestors: Vec<str>, mut budget: u64)
+    needs { std.os.Libc } fails { ocfiles.Error }
+{
+    if ancestors.len() > 128 || budget == 0 { fail .TooLarge }
+    budget -= 1
+    let canonical = ocfiles.canonical_directory(root.disk, real(root, path)) ?? return
+    if ancestors.contains(canonical) { return }
+    let entries = enumerate(canonical, if path == "." { root.path.clone() } else { path.clone() }) ?? return
+    for entry in entries.entries {
+        if entry.name != "SKILL.md" || !(entry.isFile || entry.isSymbolicLink) { continue }
+        if entry.isSymbolicLink && (try ocfiles.stat(root.disk, real(root, entry.path))).is_err() { continue }
+        let doc = document(root.disk, real(root, entry.path)) ?? return
+        let name = text(doc.fields, "name").trim()
+        if !name.is_empty() {
+            found.insert(name.clone(), Skill {
+                name, path: entry.path.clone(), source: root.source.clone(), scope: root.scope.clone()
+                description: text(doc.fields, "description"), managed: root.managed
+            })
+        }
+        return
+    }
+    ancestors.push(canonical)
+    for entry in entries.entries {
+        if (entry.isDirectory || entry.isSymbolicLink) && !entry.name.starts_with(".") && entry.name != "node_modules" {
+            walk(root, entry.path, mut found, mut ancestors, mut budget)?
+        }
+    }
+    let _ = ancestors.pop() ?? ""
+}
+
+priv fn discover(all: Vec<Root>) -> Map<str, Skill> needs { std.os.Libc } fails { ocfiles.Error } {
+    let found: Map<str, Skill> = Map.new()
+    let budget: u64 = 32768
+    let ancestors: Vec<str> = []
+    for root in all { walk(root, ".", mut found, mut ancestors, mut budget)? }
+    found
+}
+
+priv fn remote(p: Paths, all: Vec<Root>, item: std.json.Value) -> Option<Skill> {
+    let name = text(item, "name").trim()
+    // OpenCode spells Windows paths with backslashes.
+    let path = ocdirlock.wire((item.get("path") ?? .Null).as_str() ?? text(item, "location"))
+    if name.is_empty() || path.is_empty() { return .None }
+    let description = text(item, "description")
+    if path == "<built-in>" || path.starts_with("/builtin/") || path.starts_with("skill://") {
+        if p.machine_only {
+            if (try name.find(":")) is .Ok(i) {
+                if i > 0 && !p.global_mcp.contains(name[0..i]) { return .None }
+            }
+        }
+        let id = text(item, "id").trim()
+        return .Some(Skill {
+            id: if id.is_empty() { name.clone() } else { id.clone() }
+            name, path: "<built-in>", scope: "user", source: "opencode"
+            description, content: text(item, "content")
+        })
+    }
+    let .Some(root) = owner(all, path) else { return .None }
+    if p.machine_only && (!root.managed || root.scope != "user") { return .None }
+    .Some(Skill {
+        name, path, scope: if root.managed { root.scope.clone() } else { "user" }
+        source: root.source.clone(), description, managed: root.managed
+    })
+}

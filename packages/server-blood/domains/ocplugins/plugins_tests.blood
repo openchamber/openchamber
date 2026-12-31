@@ -1,0 +1,49 @@
+namespace ocplugins
+
+test "references keep their kind and policy name" {
+    assert kind("./x.ts") == "path" && kind("github:o/r") == "git" && kind("opencode.*") == "control" && kind("@a/b@1") == "npm"
+    assert loadable("https://github.com/o/r") == .Some("git+https://github.com/o/r")
+    assert loadable("a b").is_none() && loadable("https://h.tld/r").is_none()
+    assert portable("@a/b@1.0.0") && !portable("./x") && !portable("o/r")
+    assert resource("@a/b@1.0.0", "/c/opencode.json", "/h") == .Some("plugin:@a/b")
+    assert resource("../x.ts", "/c/d/opencode.json", "/h") == .Some("plugin:/c/x.ts")
+    assert resource("file:///c/%2Fetc", "/c/opencode.json", "/h").is_none()
+}
+
+test "a write moves the legacy list and keeps unrelated settings" {
+    let doc = std.json.Value.parse(r#"{"plugin":[["a",{"n":1}]],"theme":"x","plugins":["b"]}"#)?
+    let layer = Layer { path: "/c/opencode.json", exists: true, doc }
+    let edit = remove([layer], encode_id("config", "user:b"), false)?
+    assert edit.doc.encode() == r#"{"theme":"x","plugins":[{"package":"a","options":{"n":1}}]}"#
+}
+
+test "a file URL is a path and never an npm package" {
+    let spec = "file:///c/plugin%20url/x.js"
+    assert kind(spec) == "path" && loadable(spec) == .Some(spec.clone())
+    assert expand(spec, "/h", "/b") == "/c/plugin url/x.js"
+    assert expand("file://localhost/c/x.js?a#b", "/h", "/b") == "/c/x.js"
+    assert expand("file://host/x.js", "/h", "/b") == "file://host/x.js"
+    assert resource(spec, "/c/opencode.json", "/h") == .Some("plugin:/c/plugin url/x.js")
+}
+
+test "an SSH address and the owner/repo shortcut are Git, not npm" {
+    for spec in ["git@github.com:acme/opencode-plugin.git", "me.x-y@host-1.example.org:repo", "acme/opencode-plugin",
+        "acme/opencode-plugin#main", "_a/.b"] {
+        assert "$spec ${kind(spec)}" == "$spec git"
+    }
+    for spec in ["foo", "@scope/foo@1.2.3", "a/b/c", "acme/x#", "acme/x#a b", ".a/b", "me@host:repo", "foo@1.2.3", "https://github.com/o/r"] {
+        assert "$spec ${kind(spec)}" == "$spec npm"
+    }
+    for spec in ["../local", "~/local"] { assert kind(spec) == "path" }
+}
+
+test "a file URL resolves to the path Node gives" {
+    for (spec, path) in [("file://", "/"), ("file:// ", "/"), ("file://?x", "/"), ("file://localhost", "/"), ("file://LOCALHOST/a", "/a"),
+        ("file:///a.js \t", "/a.js"), ("file:///a b.js", "/a b.js"), ("file:///a/%20", "/a/ "), ("file:///a\nb.js", "/ab.js"),
+        ("file:///a\\b.js", "/a/b.js"), ("file://\\a\\b.js", "/a/b.js"), ("file:///a%5Cb", "/a\\b"), ("file:///a?b\\c", "/a"),
+        ("file:///a/%2E./b.js", "/b.js"), ("file:///a/", "/a/"), ("file:///a/b/..", "/a/"), ("file:///..", "/"), ("file:///a//b.js", "/a//b.js"),
+        ("file://C:/a", "/C:/a"), ("file:///a%2Fb", "file:///a%2Fb"), ("file:///a%zz", "file:///a%zz"), ("file://./a", "file://./a")] {
+        assert "$spec ${expand(spec, "/h", "/b")}" == "$spec $path"
+    }
+    assert resource("file:///a/ ", "/c/opencode.json", "/h") == .Some("plugin:/a/")
+}

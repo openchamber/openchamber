@@ -1,0 +1,781 @@
+/// Non-blocking TLS 1.3 / ALPN server transport for [[Reactor]] and [[BoundServer.run_tls]].
+///
+/// Wraps accepted TCP sockets with [[tls.ServerHandshake]] -> [[tls.io.Stream]] -> [[tls.io.Wire]]
+/// and implements [[SocketTransportOps]] so [[Reactor]] stays transport-agnostic:
+/// - **Descriptor ownership invariant:** an accepted `std.os.Fd` is *never* closed inside `read`,
+///   `write`, `flush_pending`, or `shutdown_write` (even on handshake failure, timeout, ALPN
+///   rejection, or completed `close_notify`). Failed or half-closed peers stay alive as
+///   `TlsPeer.HalfClosed { fd, drained }` until `Reactor.release_with_reason` calls
+///   `Poll.deregister(fd)` and then `TlsSocketTransport.close(fd)` (or teardown calls
+///   `tls_server_transport_close`), preventing close-before-deregister races and zombie-FD closure.
+/// - `interest(fd, base)` adds `InterestFlag.Writable` whenever handshake bytes, TLS 1.3 `KeyUpdate` / partial
+///   record ciphertext, or a `close_notify` alert remain queued.
+/// - `deadline(fd)` exposes the active handshake or queued-ciphertext write deadline (`Handshake`,
+///   `Open.write_dl`, or `Draining.deadline_ms`) so `Reactor` wakes at `handshake_timeout_ms`
+///   and governs backpressured TLS writes by `Config.write_ms`.
+/// - `set_now(ms)` refreshes the monotonic millisecond clock immediately after `Reactor.wait_until`
+///   so connections accepted after idle receive a full handshake timeout.
+/// - `has_buffered_read(fd)` returns `true` whenever decrypted excess plaintext or a coalesced
+///   complete TLS record remains unread inside `tls.io.Stream`.
+/// - Only HTTP/1.1 framing is spoken by [[Reactor]]; negotiated ALPN values other than `None` or
+///   `Some("http/1.1")` fail closed before passing application bytes to the parser.
+/// - `shutdown_write(fd)` emits and drains `close_notify` (called by `Reactor` on clean closes);
+///   `close(fd)` aborts `tls.io.Stream` without synthesizing `close_notify` so abnormal aborts
+///   never authenticate truncated close-delimited bodies.
+namespace http
+
+priv const DEFAULT_TLS_HANDSHAKE_TIMEOUT_MS: u64 = 10_000u64
+priv const TLS_SEED_BYTES: u64 = 32u64
+priv const TLS_SEED_POOL_MAX_CONNS: u64 = 64u64
+priv const TLS_SEED_POOL_CAP: u64 = TLS_SEED_POOL_MAX_CONNS * TLS_SEED_BYTES
+priv const TLS_LINGER_MAX_BYTES: u64 = 65_536u64
+
+priv enum TlsPeer {
+    Empty,
+    Handshake {
+        hs: tls.ServerHandshake,
+        fd: std.os.Fd,
+        rx: std.bytes.Bytes,
+        tx: std.bytes.Bytes,
+        sent: u64,
+        deadline_ms: u64,
+    },
+    Open { stream: tls.io.Stream, rx_buf: std.bytes.Bytes, rx_at: u64, write_dl: Option<u64> },
+    /// Queued ciphertext / `close_notify` draining on `wire` before `half_close`; descriptor stays open until `close()`.
+    Draining { wire: tls.io.Wire, deadline_ms: u64 },
+    /// Write side shut down or peer failed/aborted; descriptor stays open until `Reactor` calls `close()`.
+    HalfClosed { fd: std.os.Fd, drained: u64 },
+}
+
+priv enum TakenPeer {
+    Missing,
+    Found { idx: u64, peer: TlsPeer },
+}
+
+priv enum HsDrive {
+    Waiting { hs: tls.ServerHandshake, fd: std.os.Fd, rx: std.bytes.Bytes, tx: std.bytes.Bytes, sent: u64 },
+    Open { stream: tls.io.Stream },
+    Failed { fd: std.os.Fd },
+}
+
+priv struct TlsServerState {
+    priv peers: Vec<TlsPeer>,
+    priv free: Vec<u64>,
+    priv by_fd: Map<i32, u64>,
+    priv seeds: std.bytes.Bytes,
+}
+
+/// Per-listener table of active TLS 1.3 connections used by [[BoundServer.run_tls]].
+/// Structurally linear via `tls.TlsServer` and `std.sync.Mutex`; release with
+/// `tls_server_transport_close`.
+priv struct TlsServerTransport {
+    priv server: tls.TlsServer,
+    priv listener: i32,
+    priv handshake_timeout_ms: u64,
+    priv write_ms: u64,
+    priv now_ms: std.sync.Atomic<u64>,
+    priv state: std.sync.Mutex<TlsServerState>,
+}
+
+priv fn tls_assert(ok: bool) requires ok {}
+
+priv fn tls_swap_peer(mut slot: TlsPeer, move next: TlsPeer) -> TlsPeer {
+    std.mem.replace<TlsPeer>(mut slot, move next)
+}
+
+priv fn tls_drop_peer(move peer: TlsPeer) needs { std.sys.Net } {
+    match move peer {
+        TlsPeer.Empty => (),
+        TlsPeer.Handshake { hs, fd, rx, tx, sent: _, deadline_ms: _ } => {
+            let _ = hs.abort()
+            rx.zeroize()
+            tx.zeroize()
+            std.sys.Net.close_quiet(move fd)
+        },
+        TlsPeer.Open { stream, rx_buf, rx_at: _, write_dl: _ } => {
+            rx_buf.zeroize()
+            stream.close()
+        },
+        TlsPeer.Draining { wire, deadline_ms: _ } => wire.close(),
+        TlsPeer.HalfClosed { fd, drained: _ } => std.sys.Net.close_quiet(move fd),
+    }
+}
+
+priv fn tls_server_transport_new(move server: tls.TlsServer, listener: i32, handshake_timeout_ms: u64, write_ms: u64, now_ms: u64) -> TlsServerTransport {
+    let eff: u64 = if handshake_timeout_ms == 0u64 { DEFAULT_TLS_HANDSHAKE_TIMEOUT_MS } else { handshake_timeout_ms }
+    let st: TlsServerState = TlsServerState {
+        peers: Vec.new_linear<TlsPeer>(),
+        free: Vec.new(),
+        by_fd: Map.new(),
+        // Pre-allocate full cap once so `push_bytes` never reallocates an unwiped backing buffer.
+        seeds: std.bytes.Bytes.with_capacity(TLS_SEED_POOL_CAP),
+    }
+    TlsServerTransport {
+        server,
+        listener,
+        handshake_timeout_ms: eff,
+        write_ms,
+        now_ms: std.sync.Atomic.new<u64>(now_ms),
+        state: std.sync.Mutex.new(move st),
+    }
+}
+
+priv fn tls_server_transport_close(move t: TlsServerTransport) needs { std.sys.Net } {
+    let TlsServerTransport { server, listener: _, handshake_timeout_ms: _, write_ms: _, now_ms: _, state } = move t
+    let TlsServerState { peers, free: _, by_fd: _, seeds } = std.sync.Mutex.into_inner<TlsServerState>(move state)
+    seeds.zeroize()
+    for peer in move peers {
+        tls_drop_peer(move peer)
+    }
+    server.close()
+}
+
+priv fn tls_update_write_dl(prev: Option<u64>, wants_write: bool, progressed: bool, now_ms: u64, write_ms: u64) -> Option<u64> {
+    if !wants_write {
+        Option.None
+    } else if progressed || prev is .None {
+        Option.Some(sat_add_ms(now_ms, write_ms))
+    } else {
+        prev
+    }
+}
+
+/// Refills the per-listener 32-byte handshake seed pool from `std.sys.Random` up to
+/// `TLS_SEED_POOL_CAP` (2 KiB, 64 fresh seeds). Called outside `TlsSocketTransport` so the
+/// layer itself only requires `std.sys.Net`.
+priv fn tls_server_transport_refill_seeds(t: TlsServerTransport, target_conns: u64) needs { std.sys.Random } fails { std.sys.IoError } {
+    let want_conns: u64 = if target_conns > TLS_SEED_POOL_MAX_CONNS { TLS_SEED_POOL_MAX_CONNS } else { target_conns }
+    let cap_bytes: u64 = want_conns * TLS_SEED_BYTES
+    let have: u64 = std.sync.Mutex.with<TlsServerState, u64>(t.state, |mut st: TlsServerState| -> u64 { st.seeds.len() })
+    if have >= cap_bytes {
+        return
+    }
+    let need: u64 = cap_bytes - have
+    let raw: Vec<u8> = try {
+        std.sys.Random.bytes(need)?
+    } catch {
+        std.os.Errno { code } => fail std.sys.io_of(code, "random"),
+    }
+    defer std.crypto.Wipe.wipe_in_place(mut raw)
+    if raw.len() < need {
+        fail std.sys.io_of(std.os.EIO, "short random seed")
+    }
+    let slice: [u8] = raw[0u64..need]
+    std.sync.Mutex.with<TlsServerState, ()>(t.state, |mut st: TlsServerState| {
+        if st.seeds.len() + need <= TLS_SEED_POOL_CAP {
+            st.seeds.push_bytes(slice)
+        }
+    })
+}
+
+priv fn tls_pop_seed(mut st: TlsServerState) -> Option<[u8; 32]> {
+    let len: u64 = st.seeds.len()
+    if len < TLS_SEED_BYTES {
+        return .None
+    }
+    let start: u64 = len - TLS_SEED_BYTES
+    let seed: [u8; 32] = [0u8; 32]
+    let view: [u8] = st.seeds.view_range(start, len)
+    for i in 0u64..TLS_SEED_BYTES {
+        seed[i] = view[i]
+    }
+    st.seeds.truncate_zeroize(start)
+    .Some(seed)
+}
+
+priv fn tls_insert_peer(mut st: TlsServerState, fd: i32, move peer: TlsPeer) needs { std.sys.Net } {
+    // Because descriptors are only ever closed inside `close(fd)` after `tls_drop_index`, a newly
+    // accepted descriptor number cannot collide with a live entry.
+    tls_assert(st.by_fd.get_cloned(fd) is .None)
+    if (try st.free.pop()).ok() is .Some(idx) {
+        let old: TlsPeer = tls_swap_peer(mut st.peers[idx], move peer)
+        tls_drop_peer(move old)
+        let _ = st.by_fd.put(fd, idx)
+    } else {
+        let idx: u64 = st.peers.len_linear()
+        st.peers.push(move peer)
+        let _ = st.by_fd.put(fd, idx)
+    }
+}
+
+priv fn tls_take_peer(mut st: TlsServerState, fd: i32) -> TakenPeer {
+    let .Some(idx) = st.by_fd.get_cloned(fd) else { return TakenPeer.Missing }
+    let peer: TlsPeer = tls_swap_peer(mut st.peers[idx], TlsPeer.Empty)
+    TakenPeer.Found { idx, peer }
+}
+
+priv fn tls_put_peer(mut st: TlsServerState, idx: u64, move peer: TlsPeer) needs { std.sys.Net } {
+    let old: TlsPeer = tls_swap_peer(mut st.peers[idx], move peer)
+    tls_drop_peer(move old)
+}
+
+priv fn tls_drop_index(mut st: TlsServerState, fd: i32, idx: u64) {
+    let _ = st.by_fd.remove(fd)
+    st.free.push(idx)
+}
+
+priv fn tls_alpn_allowed(stream: tls.io.Stream) -> bool {
+    match stream.alpn() {
+        .None => true,
+        .Some(proto) => proto == "http/1.1",
+    }
+}
+
+priv fn tls_hs_needs_recv(rx: std.bytes.Bytes) -> bool {
+    if rx.len() == 0u64 { return true }
+    let frame: Result<tls.Frame, tls.RuleBroken> = try {
+        Result.Ok(tls.record_frame(rx.view_of())?)
+    } catch {
+        err => Result.Err(err),
+    }
+    frame is .Ok(tls.Frame.Partial)
+}
+
+priv fn tls_hs_drain(fd: std.os.Fd, mut tx: std.bytes.Bytes, mut sent: u64) -> Flow needs { std.sys.Net } {
+    while sent < tx.len() {
+        let n: u64 = try {
+            std.sys.Net.send_from(fd, tx, sent)?
+        } catch {
+            fault => {
+                if fault.kind is .WouldBlock { return Flow.Blocked }
+                return Flow.Failed
+            },
+        }
+        if n == 0u64 { return Flow.Failed }
+        sent += n
+    }
+    if sent > 0u64 {
+        tx.zeroize()
+        sent = 0u64
+    }
+    Flow.Moved { n: 0u64 }
+}
+
+priv fn tls_drive_handshake(
+    move hs: tls.ServerHandshake,
+    move fd: std.os.Fd,
+    move rx0: std.bytes.Bytes,
+    move tx0: std.bytes.Bytes,
+    sent0: u64,
+    deadline_ms: u64,
+    now_ms: u64,
+) -> HsDrive needs { std.sys.Net } {
+    let rx: std.bytes.Bytes = move rx0
+    let tx: std.bytes.Bytes = move tx0
+    let sent: u64 = sent0
+    if now_ms >= deadline_ms {
+        let _ = hs.abort()
+        rx.zeroize()
+        tx.zeroize()
+        return HsDrive.Failed { fd }
+    }
+    loop (cur_hs: tls.ServerHandshake = move hs) {
+        let step_res: Result<tls.ServerProgress, tls.Error> = try {
+            Result.Ok(cur_hs.step(mut rx, mut tx)?)
+        } catch {
+            err => Result.Err(err),
+        }
+        match move step_res {
+            .Err(_) => {
+                let _ = tls_hs_drain(fd, mut tx, mut sent)
+                rx.zeroize()
+                tx.zeroize()
+                return HsDrive.Failed { fd }
+            },
+            .Ok(tls.ServerProgress.NeedMore { hs: next_hs }) => {
+                if tls_hs_drain(fd, mut tx, mut sent) is Flow.Failed {
+                    let _ = next_hs.abort()
+                    rx.zeroize()
+                    tx.zeroize()
+                    return HsDrive.Failed { fd }
+                }
+                if tls_hs_needs_recv(rx) {
+                    let rec: Result<u64, std.sys.IoError> = try {
+                        Result.Ok(std.sys.Net.recv_upto(fd, mut rx, tls.RECORD_HEADER_LEN + tls.RECORD_MAX_CIPHER)?)
+                    } catch {
+                        fault => Result.Err(fault),
+                    }
+                    match rec {
+                        .Ok(n) if n > 0u64 => continue(next_hs),
+                        .Ok(_) => {
+                            let _ = next_hs.abort()
+                            rx.zeroize()
+                            tx.zeroize()
+                            return HsDrive.Failed { fd }
+                        },
+                        .Err(fault) if fault.kind is .WouldBlock => {
+                            return HsDrive.Waiting { hs: next_hs, fd, rx, tx, sent }
+                        },
+                        .Err(_) => {
+                            let _ = next_hs.abort()
+                            rx.zeroize()
+                            tx.zeroize()
+                            return HsDrive.Failed { fd }
+                        },
+                    }
+                }
+                return HsDrive.Waiting { hs: next_hs, fd, rx, tx, sent }
+            },
+            .Ok(tls.ServerProgress.Established { session, peer }) => {
+                let wire: tls.io.Wire = tls.io.Wire.new(move fd)
+                if rx.len() > 0u64 {
+                    wire.queue_read(rx.view_of())
+                }
+                rx.zeroize()
+                if sent < tx.len() {
+                    wire.queue_write(tx.view_range(sent, tx.len()))
+                }
+                tx.zeroize()
+                let stream: tls.io.Stream = tls.io.Stream.from_session(move wire, move session, peer.alpn)
+                if !tls_alpn_allowed(stream) {
+                    let w: tls.io.Wire = stream.close_notify()
+                    let _ = w.flush()
+                    return HsDrive.Failed { fd: w.into_fd() }
+                }
+                if stream.flush() is tls.io.Flush.Failed { error: _ } {
+                    return HsDrive.Failed { fd: stream.into_fd() }
+                }
+                return HsDrive.Open { stream }
+            },
+        }
+    }
+}
+
+priv fn tls_drive_draining(move wire: tls.io.Wire, deadline_ms: u64, now_ms: u64, write_ms: u64) -> (TlsPeer, Flow) needs { std.sys.Net } {
+    let before: u64 = wire.pending_write()
+    match wire.flush() {
+        tls.io.Flush.Pending => {
+            let next_dl: u64 = if wire.pending_write() < before { sat_add_ms(now_ms, write_ms) } else { deadline_ms }
+            (TlsPeer.Draining { wire, deadline_ms: next_dl }, Flow.Blocked)
+        },
+        tls.io.Flush.Done => {
+            wire.half_close() ?? ()
+            (TlsPeer.HalfClosed { fd: wire.into_fd(), drained: 0u64 }, Flow.Moved { n: 0u64 })
+        },
+        tls.io.Flush.Failed { error: _ } => (TlsPeer.HalfClosed { fd: wire.into_fd(), drained: 0u64 }, Flow.Failed),
+    }
+}
+
+priv fn tls_drive_open_read(
+    move stream: tls.io.Stream,
+    move rx_buf: std.bytes.Bytes,
+    rx_at: u64,
+    write_dl: Option<u64>,
+    now_ms: u64,
+    write_ms: u64,
+    mut rx: std.bytes.Bytes,
+    spare: u64,
+) -> (TlsPeer, Flow) needs { std.sys.Net } {
+    if spare == 0u64 {
+        return (TlsPeer.Open { stream, rx_buf, rx_at, write_dl }, Flow.Moved { n: 0u64 })
+    }
+    if rx_at < rx_buf.len() {
+        let avail: u64 = rx_buf.len() - rx_at
+        let take: u64 = if avail < spare { avail } else { spare }
+        rx.push_bytes(rx_buf.view_range(rx_at, rx_at + take))
+        let next_at: u64 = rx_at + take
+        if next_at >= rx_buf.len() {
+            rx_buf.zeroize()
+            return (TlsPeer.Open { stream, rx_buf: std.bytes.Bytes.new(), rx_at: 0u64, write_dl }, Flow.Moved { n: take })
+        }
+        if next_at >= rx_buf.len() / 2u64 {
+            consume_zeroize(mut rx_buf, next_at)
+            return (TlsPeer.Open { stream, rx_buf, rx_at: 0u64, write_dl }, Flow.Moved { n: take })
+        }
+        return (TlsPeer.Open { stream, rx_buf, rx_at: next_at, write_dl }, Flow.Moved { n: take })
+    }
+    // Preserve backpressured outbound ciphertext if the peer half-closed via `close_notify`
+    // (RFC 8446 §6.1); `flush_pending` returns `Flow.Ended` once `wire.tx` drains.
+    if stream.peer_closed() && stream.wants_write() {
+        return (TlsPeer.Open { stream, rx_buf, rx_at, write_dl }, Flow.Blocked)
+    }
+    let before_p: u64 = stream.pending_write()
+    let before_sent: u64 = stream.sent_bytes()
+    let plain: std.bytes.Bytes = std.bytes.Bytes.new()
+    let (next_s, flow): (tls.io.Stream, tls.io.Flow) = stream.read(mut plain)
+    let progressed: bool = next_s.pending_write() < before_p || (before_p > 0u64 && next_s.sent_bytes() != before_sent)
+    let next_dl: Option<u64> = tls_update_write_dl(write_dl, next_s.wants_write(), progressed, now_ms, write_ms)
+    match flow {
+        tls.io.Flow.Moved { n } => {
+            if n <= spare {
+                rx.push_bytes(plain.view_of())
+                plain.zeroize()
+                (TlsPeer.Open { stream: next_s, rx_buf: std.bytes.Bytes.new(), rx_at: 0u64, write_dl: next_dl }, Flow.Moved { n })
+            } else {
+                rx.push_bytes(plain.view_range(0u64, spare))
+                (TlsPeer.Open { stream: next_s, rx_buf: move plain, rx_at: spare, write_dl: next_dl }, Flow.Moved { n: spare })
+            }
+        },
+        tls.io.Flow.Blocked => {
+            plain.zeroize()
+            (TlsPeer.Open { stream: next_s, rx_buf: std.bytes.Bytes.new(), rx_at: 0u64, write_dl: next_dl }, Flow.Blocked)
+        },
+        tls.io.Flow.Ended => {
+            plain.zeroize()
+            let res: Flow = if next_s.wants_write() { Flow.Blocked } else { Flow.Ended }
+            (TlsPeer.Open { stream: next_s, rx_buf: std.bytes.Bytes.new(), rx_at: 0u64, write_dl: next_dl }, res)
+        },
+        tls.io.Flow.Failed { error: _ } => {
+            plain.zeroize()
+            (TlsPeer.Open { stream: next_s, rx_buf: std.bytes.Bytes.new(), rx_at: 0u64, write_dl: next_dl }, Flow.Failed)
+        },
+    }
+}
+
+priv fn tls_drive_open_write(
+    move stream: tls.io.Stream,
+    move rx_buf: std.bytes.Bytes,
+    rx_at: u64,
+    write_dl: Option<u64>,
+    now_ms: u64,
+    write_ms: u64,
+    tx: std.bytes.Bytes,
+    from: u64,
+) -> (TlsPeer, Flow) needs { std.sys.Net } {
+    let before_p: u64 = stream.pending_write()
+    if from >= tx.len() {
+        let out: Flow = match stream.flush() {
+            tls.io.Flush.Done => Flow.Moved { n: 0u64 },
+            tls.io.Flush.Pending => Flow.Blocked,
+            tls.io.Flush.Failed { error: _ } => Flow.Failed,
+        }
+        let next_dl: Option<u64> = tls_update_write_dl(write_dl, stream.wants_write(), stream.pending_write() < before_p, now_ms, write_ms)
+        return (TlsPeer.Open { stream, rx_buf, rx_at, write_dl: next_dl }, out)
+    }
+    let (next_s, flow): (tls.io.Stream, tls.io.Flow) = stream.write(tx.view_range(from, tx.len()))
+    let out: Flow = match flow {
+        tls.io.Flow.Moved { n } => Flow.Moved { n },
+        tls.io.Flow.Blocked => Flow.Blocked,
+        tls.io.Flow.Ended => Flow.Ended,
+        tls.io.Flow.Failed { error: _ } => Flow.Failed,
+    }
+    let progressed: bool = (flow is tls.io.Flow.Moved { .. }) || next_s.pending_write() < before_p
+    let next_dl: Option<u64> = tls_update_write_dl(write_dl, next_s.wants_write(), progressed, now_ms, write_ms)
+    (TlsPeer.Open { stream: next_s, rx_buf, rx_at, write_dl: next_dl }, out)
+}
+
+priv layer TlsSocketTransport(tls: TlsServerTransport): SocketTransportOps needs { std.sys.Net } {
+    fn accept() -> Option<Accepted> {
+        // Reserve a fresh seed before calling accept() so an exhausted per-turn pool leaves the
+        // connection queued on the level-triggered listener instead of accepting and dropping it.
+        let .Some(seed) = std.sync.Mutex.with<TlsServerState, Option<[u8; 32]>>(tls.state, |mut st: TlsServerState| -> Option<[u8; 32]> {
+            tls_pop_seed(mut st)
+        }) else {
+            return .Some(Accepted.Empty)
+        }
+        defer std.mem.volatile_zero(mut seed)
+        let got: Accepted = provide { LiveSocketTransport(SocketTransport { listener: tls.listener }) } {
+            SocketTransportOps.accept() ?? Accepted.Empty
+        }
+        match got {
+            Accepted.Conn { fd } => {
+                let now_ms: u64 = tls.now_ms.load(std.sync.Ordering.Acquire)
+                let deadline_ms: u64 = sat_add_ms(now_ms, tls.handshake_timeout_ms)
+                let hs: tls.ServerHandshake = tls.server.handshake(seed)
+                let peer: TlsPeer = TlsPeer.Handshake {
+                    hs,
+                    fd: std.os.from_raw(fd),
+                    rx: std.bytes.Bytes.new(),
+                    tx: std.bytes.Bytes.new(),
+                    sent: 0u64,
+                    deadline_ms,
+                }
+                std.sync.Mutex.with<TlsServerState, ()>(tls.state, |mut st: TlsServerState| {
+                    tls_insert_peer(mut st, fd, move peer)
+                })
+                .Some(Accepted.Conn { fd })
+            },
+            other => {
+                // Return unused seed to the pre-allocated pool on Empty/Retry/Starved/Failed.
+                std.sync.Mutex.with<TlsServerState, ()>(tls.state, |mut st: TlsServerState| {
+                    if st.seeds.len() + TLS_SEED_BYTES <= TLS_SEED_POOL_CAP {
+                        st.seeds.push_bytes(seed)
+                    }
+                })
+                .Some(other)
+            },
+        }
+    }
+
+    fn read(fd: i32, mut rx: std.bytes.Bytes, spare: u64) -> Option<Flow> {
+        let now_ms: u64 = tls.now_ms.load(std.sync.Ordering.Acquire)
+        let flow: Flow = std.sync.Mutex.with<TlsServerState, Flow>(tls.state, |mut st: TlsServerState| -> Flow {
+            let TakenPeer.Found { idx, peer } = tls_take_peer(mut st, fd) else { return Flow.Ended }
+            match move peer {
+                TlsPeer.Empty => {
+                    tls_drop_index(mut st, fd, idx)
+                    Flow.Ended
+                },
+                TlsPeer.Handshake { hs, fd: sfd, rx: hrx, tx: htx, sent, deadline_ms } => {
+                    match tls_drive_handshake(move hs, move sfd, move hrx, move htx, sent, deadline_ms, now_ms) {
+                        HsDrive.Waiting { hs: nh, fd: nfd, rx: nrx, tx: ntx, sent: nsent } => {
+                            tls_put_peer(mut st, idx, TlsPeer.Handshake { hs: nh, fd: nfd, rx: nrx, tx: ntx, sent: nsent, deadline_ms })
+                            Flow.Blocked
+                        },
+                        HsDrive.Open { stream } => {
+                            let wdl: Option<u64> = tls_update_write_dl(Option.None, stream.wants_write(), false, now_ms, tls.write_ms)
+                            let (next_p, f) = tls_drive_open_read(move stream, std.bytes.Bytes.new(), 0u64, wdl, now_ms, tls.write_ms, mut rx, spare)
+                            tls_put_peer(mut st, idx, move next_p)
+                            f
+                        },
+                        HsDrive.Failed { fd: nfd } => {
+                            tls_put_peer(mut st, idx, TlsPeer.HalfClosed { fd: nfd, drained: 0u64 })
+                            Flow.Failed
+                        },
+                    }
+                },
+                TlsPeer.Open { stream, rx_buf, rx_at, write_dl } => {
+                    let (next_p, f) = tls_drive_open_read(move stream, move rx_buf, rx_at, write_dl, now_ms, tls.write_ms, mut rx, spare)
+                    tls_put_peer(mut st, idx, move next_p)
+                    f
+                },
+                TlsPeer.Draining { wire, deadline_ms } => {
+                    let (next_p, f) = tls_drive_draining(move wire, deadline_ms, now_ms, tls.write_ms)
+                    tls_put_peer(mut st, idx, move next_p)
+                    match f {
+                        Flow.Failed => Flow.Failed,
+                        _ => Flow.Blocked,
+                    }
+                },
+                TlsPeer.HalfClosed { fd: sfd, drained } => {
+                    let discard: std.bytes.Bytes = std.bytes.Bytes.new()
+                    defer discard.zeroize()
+                    let next_drained: u64 = drained
+                    let res: Flow = try {
+                        let n: u64 = std.sys.Net.recv_upto(sfd, mut discard, 4096u64)?
+                        if n == 0u64 {
+                            Flow.Ended
+                        } else {
+                            next_drained = sat_add_u64(next_drained, n)
+                            if next_drained >= TLS_LINGER_MAX_BYTES { Flow.Ended } else { Flow.Blocked }
+                        }
+                    } catch {
+                        fault => if fault.kind is .WouldBlock { Flow.Blocked } else { Flow.Ended },
+                    }
+                    tls_put_peer(mut st, idx, TlsPeer.HalfClosed { fd: sfd, drained: next_drained })
+                    res
+                },
+            }
+        })
+        .Some(flow)
+    }
+
+    fn write(fd: i32, tx: std.bytes.Bytes, from: u64) -> Option<Flow> {
+        let now_ms: u64 = tls.now_ms.load(std.sync.Ordering.Acquire)
+        let flow: Flow = std.sync.Mutex.with<TlsServerState, Flow>(tls.state, |mut st: TlsServerState| -> Flow {
+            let TakenPeer.Found { idx, peer } = tls_take_peer(mut st, fd) else { return Flow.Ended }
+            match move peer {
+                TlsPeer.Empty => {
+                    tls_drop_index(mut st, fd, idx)
+                    Flow.Ended
+                },
+                TlsPeer.Handshake { hs, fd: sfd, rx: hrx, tx: htx, sent, deadline_ms } => {
+                    match tls_drive_handshake(move hs, move sfd, move hrx, move htx, sent, deadline_ms, now_ms) {
+                        HsDrive.Waiting { hs: nh, fd: nfd, rx: nrx, tx: ntx, sent: nsent } => {
+                            tls_put_peer(mut st, idx, TlsPeer.Handshake { hs: nh, fd: nfd, rx: nrx, tx: ntx, sent: nsent, deadline_ms })
+                            Flow.Blocked
+                        },
+                        HsDrive.Open { stream } => {
+                            let wdl: Option<u64> = tls_update_write_dl(Option.None, stream.wants_write(), false, now_ms, tls.write_ms)
+                            let (next_p, f) = tls_drive_open_write(move stream, std.bytes.Bytes.new(), 0u64, wdl, now_ms, tls.write_ms, tx, from)
+                            tls_put_peer(mut st, idx, move next_p)
+                            f
+                        },
+                        HsDrive.Failed { fd: nfd } => {
+                            tls_put_peer(mut st, idx, TlsPeer.HalfClosed { fd: nfd, drained: 0u64 })
+                            Flow.Failed
+                        },
+                    }
+                },
+                TlsPeer.Open { stream, rx_buf, rx_at, write_dl } => {
+                    let (next_p, f) = tls_drive_open_write(move stream, move rx_buf, rx_at, write_dl, now_ms, tls.write_ms, tx, from)
+                    tls_put_peer(mut st, idx, move next_p)
+                    f
+                },
+                TlsPeer.Draining { wire, deadline_ms } => {
+                    let (next_p, f) = tls_drive_draining(move wire, deadline_ms, now_ms, tls.write_ms)
+                    tls_put_peer(mut st, idx, move next_p)
+                    f
+                },
+                TlsPeer.HalfClosed { fd: sfd, drained } => {
+                    tls_put_peer(mut st, idx, TlsPeer.HalfClosed { fd: sfd, drained })
+                    Flow.Ended
+                },
+            }
+        })
+        .Some(flow)
+    }
+
+    fn flush_pending(fd: i32) -> Flow {
+        let now_ms: u64 = tls.now_ms.load(std.sync.Ordering.Acquire)
+        std.sync.Mutex.with<TlsServerState, Flow>(tls.state, |mut st: TlsServerState| -> Flow {
+            let TakenPeer.Found { idx, peer } = tls_take_peer(mut st, fd) else { return Flow.Ended }
+            match move peer {
+                TlsPeer.Empty => {
+                    tls_drop_index(mut st, fd, idx)
+                    Flow.Ended
+                },
+                TlsPeer.Handshake { hs, fd: sfd, rx: hrx, tx: htx, sent, deadline_ms } => {
+                    match tls_drive_handshake(move hs, move sfd, move hrx, move htx, sent, deadline_ms, now_ms) {
+                        HsDrive.Waiting { hs: nh, fd: nfd, rx: nrx, tx: ntx, sent: nsent } => {
+                            let res: Flow = if nsent < ntx.len() { Flow.Blocked } else { Flow.Moved { n: 0u64 } }
+                            tls_put_peer(mut st, idx, TlsPeer.Handshake { hs: nh, fd: nfd, rx: nrx, tx: ntx, sent: nsent, deadline_ms })
+                            res
+                        },
+                        HsDrive.Open { stream } => {
+                            let wdl: Option<u64> = tls_update_write_dl(Option.None, stream.wants_write(), false, now_ms, tls.write_ms)
+                            let res: Flow = if stream.wants_write() { Flow.Blocked } else { Flow.Moved { n: 0u64 } }
+                            tls_put_peer(mut st, idx, TlsPeer.Open { stream, rx_buf: std.bytes.Bytes.new(), rx_at: 0u64, write_dl: wdl })
+                            res
+                        },
+                        HsDrive.Failed { fd: nfd } => {
+                            tls_put_peer(mut st, idx, TlsPeer.HalfClosed { fd: nfd, drained: 0u64 })
+                            Flow.Failed
+                        },
+                    }
+                },
+                TlsPeer.Open { stream, rx_buf, rx_at, write_dl } => {
+                    let before_p: u64 = stream.pending_write()
+                    let res: Flow = if stream.wants_write() {
+                        match stream.flush() {
+                            tls.io.Flush.Done => {
+                                if stream.peer_closed() && rx_at >= rx_buf.len() { Flow.Ended } else { Flow.Moved { n: 0u64 } }
+                            },
+                            tls.io.Flush.Pending => Flow.Blocked,
+                            tls.io.Flush.Failed { error: _ } => Flow.Failed,
+                        }
+                    } else if stream.peer_closed() && rx_at >= rx_buf.len() {
+                        Flow.Ended
+                    } else {
+                        Flow.Moved { n: 0u64 }
+                    }
+                    let next_dl: Option<u64> = tls_update_write_dl(write_dl, stream.wants_write(), stream.pending_write() < before_p, now_ms, tls.write_ms)
+                    tls_put_peer(mut st, idx, TlsPeer.Open { stream, rx_buf, rx_at, write_dl: next_dl })
+                    res
+                },
+                TlsPeer.Draining { wire, deadline_ms } => {
+                    let (next_p, f) = tls_drive_draining(move wire, deadline_ms, now_ms, tls.write_ms)
+                    tls_put_peer(mut st, idx, move next_p)
+                    f
+                },
+                TlsPeer.HalfClosed { fd: sfd, drained } => {
+                    tls_put_peer(mut st, idx, TlsPeer.HalfClosed { fd: sfd, drained })
+                    Flow.Moved { n: 0u64 }
+                },
+            }
+        })
+    }
+
+    fn shutdown_write(fd: i32) -> bool {
+        let now_ms: u64 = tls.now_ms.load(std.sync.Ordering.Acquire)
+        std.sync.Mutex.with<TlsServerState, ()>(tls.state, |mut st: TlsServerState| {
+            let TakenPeer.Found { idx, peer } = tls_take_peer(mut st, fd) else { return }
+            match move peer {
+                TlsPeer.Empty => tls_drop_index(mut st, fd, idx),
+                TlsPeer.Handshake { hs, fd: sfd, rx, tx, sent: _, deadline_ms: _ } => {
+                    let _ = hs.abort()
+                    rx.zeroize()
+                    tx.zeroize()
+                    tls_put_peer(mut st, idx, TlsPeer.HalfClosed { fd: sfd, drained: 0u64 })
+                },
+                TlsPeer.Open { stream, rx_buf, rx_at: _, write_dl } => {
+                    rx_buf.zeroize()
+                    let dl: u64 = write_dl ?? sat_add_ms(now_ms, tls.write_ms)
+                    let wire: tls.io.Wire = stream.close_notify()
+                    let (next_p, _f) = tls_drive_draining(move wire, dl, now_ms, tls.write_ms)
+                    tls_put_peer(mut st, idx, move next_p)
+                },
+                TlsPeer.Draining { wire, deadline_ms } => tls_put_peer(mut st, idx, TlsPeer.Draining { wire, deadline_ms }),
+                TlsPeer.HalfClosed { fd: sfd, drained } => tls_put_peer(mut st, idx, TlsPeer.HalfClosed { fd: sfd, drained }),
+            }
+        })
+        true
+    }
+
+    fn close(fd: i32) -> bool {
+        std.sync.Mutex.with<TlsServerState, ()>(tls.state, |mut st: TlsServerState| {
+            let TakenPeer.Found { idx, peer } = tls_take_peer(mut st, fd) else { return }
+            tls_drop_index(mut st, fd, idx)
+            tls_drop_peer(move peer)
+        })
+        true
+    }
+
+    fn is_live() -> bool { true }
+
+    fn interest(fd: i32, base: std.sys.Interest) -> std.sys.Interest {
+        std.sync.Mutex.with<TlsServerState, std.sys.Interest>(tls.state, |mut st: TlsServerState| -> std.sys.Interest {
+            let TakenPeer.Found { idx, peer } = tls_take_peer(mut st, fd) else { return base }
+            match move peer {
+                TlsPeer.Handshake { hs, fd: sfd, rx, tx, sent, deadline_ms } => {
+                    let b: std.sys.Interest = if sent < tx.len() { base.with(.Writable) } else { base }
+                    tls_put_peer(mut st, idx, TlsPeer.Handshake { hs, fd: sfd, rx, tx, sent, deadline_ms })
+                    b
+                },
+                TlsPeer.Open { stream, rx_buf, rx_at, write_dl } => {
+                    let b: std.sys.Interest = if stream.wants_write() {
+                        if stream.peer_closed() { std.sys.Interest.of(.Writable) } else { base.with(.Writable) }
+                    } else {
+                        base
+                    }
+                    tls_put_peer(mut st, idx, TlsPeer.Open { stream, rx_buf, rx_at, write_dl })
+                    b
+                },
+                TlsPeer.Draining { wire, deadline_ms } => {
+                    tls_put_peer(mut st, idx, TlsPeer.Draining { wire, deadline_ms })
+                    std.sys.Interest.of(.Writable)
+                },
+                TlsPeer.HalfClosed { fd: sfd, drained } => {
+                    tls_put_peer(mut st, idx, TlsPeer.HalfClosed { fd: sfd, drained })
+                    base
+                },
+                TlsPeer.Empty => base,
+            }
+        })
+    }
+
+    fn has_buffered_read(fd: i32) -> bool {
+        std.sync.Mutex.with<TlsServerState, bool>(tls.state, |mut st: TlsServerState| -> bool {
+            let TakenPeer.Found { idx, peer } = tls_take_peer(mut st, fd) else { return false }
+            match move peer {
+                TlsPeer.Open { stream, rx_buf, rx_at, write_dl } => {
+                    let more: bool = rx_at < rx_buf.len() || (!stream.peer_closed() && !stream.needs_recv())
+                    tls_put_peer(mut st, idx, TlsPeer.Open { stream, rx_buf, rx_at, write_dl })
+                    more
+                },
+                other => {
+                    tls_put_peer(mut st, idx, move other)
+                    false
+                },
+            }
+        })
+    }
+
+    fn deadline(fd: i32) -> Option<u64> {
+        std.sync.Mutex.with<TlsServerState, Option<u64>>(tls.state, |mut st: TlsServerState| -> Option<u64> {
+            let TakenPeer.Found { idx, peer } = tls_take_peer(mut st, fd) else { return Option.None }
+            match move peer {
+                TlsPeer.Handshake { hs, fd: sfd, rx, tx, sent, deadline_ms } => {
+                    tls_put_peer(mut st, idx, TlsPeer.Handshake { hs, fd: sfd, rx, tx, sent, deadline_ms })
+                    Option.Some(deadline_ms)
+                },
+                TlsPeer.Open { stream, rx_buf, rx_at, write_dl } => {
+                    tls_put_peer(mut st, idx, TlsPeer.Open { stream, rx_buf, rx_at, write_dl })
+                    write_dl
+                },
+                TlsPeer.Draining { wire, deadline_ms } => {
+                    tls_put_peer(mut st, idx, TlsPeer.Draining { wire, deadline_ms })
+                    Option.Some(deadline_ms)
+                },
+                other => {
+                    tls_put_peer(mut st, idx, move other)
+                    Option.None
+                },
+            }
+        })
+    }
+
+    fn set_now(ms: u64) {
+        tls.now_ms.store(ms, std.sync.Ordering.Release)
+    }
+}

@@ -1,0 +1,60 @@
+namespace core.wire
+
+pub extern service Stream {
+    fn endpoint(fd: i32) -> i32 = "oc_wire_endpoint"
+    fn recv(fd: i32, mut bytes: [u8]) -> i32 = "oc_wire_recv"
+    fn send(fd: i32, bytes: [u8]) -> i32 = "oc_wire_send"
+    fn abort(fd: i32) = "oc_wire_abort"
+    fn close(fd: i32) = "oc_wire_shut"
+}
+
+priv const STREAM_LIMIT: u64 = 1048576
+
+pub fn answer_open(fd: i32) -> i32 needs { Stream } {
+    Stream.endpoint(fd)
+}
+
+pub fn answer_abort(fd: i32) needs { Stream } {
+    Stream.abort(fd)
+}
+
+// Linux EINTR and EAGAIN both yield to the host event loop for 5 ms.
+priv fn retry_stream(n: i32) -> i32 {
+    if n == -4 || n == -11 { return 5 }
+    -1
+}
+
+// Keep the full last recv for dispatch's framing check, including any
+// trailing bytes. A half-closed peer is clean only between complete frames.
+pub fn answer_read(fd: i32, mut cursor: [u32], mut bytes: [u8]) -> i32 needs { Stream } {
+    if cursor.len() != 1 || bytes.len() != STREAM_LIMIT { return -1 }
+    loop (start: u64 = cursor[0].to_u64()) {
+        if start >= STREAM_LIMIT { return -1 }
+        let n = Stream.recv(fd, mut bytes[start..STREAM_LIMIT])
+        if n < 0 { return retry_stream(n) }
+        if n == 0 { return if start == 0 { -2 } else { -1 } }
+        let end = start + n.to_u64()
+        cursor[0] = end.to_u32()
+        for i in start..end {
+            if bytes[i] == 10 { return 0 }
+        }
+        continue(end)
+    }
+}
+
+pub fn answer_write(fd: i32, mut cursor: [u32], bytes: [u8]) -> i32 needs { Stream } {
+    if cursor.len() != 1 || bytes.len() > STREAM_LIMIT { return -1 }
+    loop (start: u64 = cursor[0].to_u64()) {
+        if start > bytes.len() { return -1 }
+        if start == bytes.len() { return 0 }
+        let n = Stream.send(fd, bytes[start..bytes.len()])
+        if n <= 0 { return retry_stream(n) }
+        let end = start + n.to_u64()
+        cursor[0] = end.to_u32()
+        continue(end)
+    }
+}
+
+pub fn answer_close(fd: i32) needs { Stream } {
+    Stream.close(fd)
+}

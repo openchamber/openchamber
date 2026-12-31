@@ -1,0 +1,8 @@
+mqSchedule.names mq_skill_names call
+mqSchedule.instructions mq_instructions call
+mqSchedule.resolveSkills mq_resolve_skills call
+mqSchedule.plan mq_instruction_plan call
+mqSchedule.text mq_instruction_text call
+mqSchedule.missingSkill mq_missing_skill call
+mqSchedule.slash mq_slash call
+mqSchedule.matchCommand mq_match_command call

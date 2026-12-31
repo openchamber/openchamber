@@ -1,0 +1,236 @@
+namespace ocwait
+
+@derive(Copy, Eq)
+pub enum Op { Start, List, Stop, GetWaits, GetPulls, DeleteWaits, DeletePulls }
+
+pub struct Context {
+    pub alarm_squads: Vec<AlarmMember> = [],
+    pub guest_ids: Vec<str> = [],
+    pub token: str = "",
+    pub inside_space: bool = false,
+    pub version: str = "",
+    pub owner: str = "",
+    pub automation: str = "",
+    pub baseline: std.json.Value = .Null,
+    pub provider: bool = false,
+    pub pull_owner: str = "",
+    pub baseline_at: Option<u64> = .None,
+    pub error: Option<ocdispatch.Reply> = .None,
+}
+
+priv fn valid_id(s: str) -> bool {
+    if s == "" || s.len() > 128 { return false }
+    for c in s.chars() {
+        if !(c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 95 || c == 45) { return false }
+    }
+    true
+}
+
+priv fn text(v: std.json.Value, key: str) -> str { ((v.get(key) ?? .Null).as_str() ?? "").trim() }
+priv fn num(v: std.json.Value, key: str) -> Option<u64> {
+    let n = (v.get(key) ?? .Null).as_f64() ?? return .None
+    if n < 0.0 || n > 9007199254740991.0 || n != n { return .None }
+    let whole = n.to_u64()
+    if whole.to_f64() != n { return .None }
+    .Some(whole)
+}
+priv fn q(s: str) -> str { std.json.encode(s) }
+priv fn ok(json: str) -> ocdispatch.Reply { ocdispatch.Reply { status: 200, json: json.clone() } }
+priv fn error(status: u16, msg: str) -> ocdispatch.Reply { ocdispatch.Reply { status, json: "{\"error\":${q(msg)}}" } }
+priv fn args(input: std.json.Value) -> std.json.Value {
+    let a = input.get("args") ?? .Null
+    if a is .Str(s) { return std.json.Value.parse(s) ?? a.clone() }
+    move a
+}
+
+priv fn view_wait(w: Wait, raw: bool) -> str {
+    let dir = if w.directory == "" { "null" } else { q(w.directory) }
+    let common = "\"sessionID\":${q(w.session)},\"directory\":$dir,\"startedAt\":${w.started}"
+    let status = if waking(w) { "waking" } else { "waiting" }
+    let item = "$common,\"waitId\":${q(w.id)},\"source\":\"${w.source}\",\"extension\":\"OpenChamber\",\"status\":\"$status\""
+    if w.source == "pr" {
+        let label = pull_status(w)
+        let number = w.pull.number
+        if raw { return "{$common,\"url\":${q(w.id)},\"number\":$number,\"title\":${q(w.pull.title)},\"status\":\"$label\"}" }
+        let title = "#$number ${w.pull.title}"
+        return "{$item,\"title\":${q(title.trim())},\"label\":\"$label\",\"args\":{\"url\":${q(w.id)}}}"
+    }
+    if w.source == "script" {
+        let history = ""
+        if w.runs is .Some(n) { history.push(",\"runCount\":$n") }
+        if w.last_run is .Some(n) { history.push(",\"lastRunAt\":$n") }
+        return "{$item,\"title\":\"Script\",\"label\":\"every ${minutes(w.minutes)}\",\"args\":{\"minutes\":${w.minutes},\"hours\":${w.hours},\"code\":${q(w.code)}}$history}"
+    }
+    if w.source == "alarm" {
+        return "{$item,\"title\":\"Alarm\",\"label\":${q(alarm_label(w))},\"args\":{\"note\":${q(w.note)},\"when\":${q(w.conditions)}}}"
+    }
+    let note = if w.note.is_empty() { "" } else { ",\"note\":${q(w.note)}" }
+    "{$item,\"title\":\"Timer\",\"label\":\"${w.minutes} min\",\"args\":{\"minutes\":${w.minutes}$note}}"
+}
+
+priv fn rows(j: Journal, session: str, op: Op) -> str {
+    let out: Vec<str> = []
+    let raw = op == .GetPulls || op == .DeletePulls
+    for pull in [true, false] {
+        if pull && (op == .GetWaits || op == .DeleteWaits) || !pull && raw { continue }
+        for w in j.entries {
+            if (session == "" || w.session == session) && (w.source == "pr") == pull { out.push(view_wait(w, raw)) }
+        }
+    }
+    "[${std.text.join(out, ",")}]"
+}
+
+pub fn Journal.apply(mut j: Journal, s: ocdispatch.Scope, op: Op, input: std.json.Value, context: Context) -> ocdispatch.Reply {
+    let action = op == .Start || op == .List || op == .Stop
+    if !s.allowed || s.cancelled || s.project == "" || s.project != j.project { return error(403, "Forbidden") }
+    if action && (s.caller != .Plugin || !valid_id(s.session) || s.session.len() < 4) {
+        let name = if op == .List { "wait.list" } else if op == .Start { "wait.start" } else { "wait.stop" }
+        return error(400, "$name must be called from a session")
+    }
+    if !action && s.caller != .Human { return error(403, "Forbidden") }
+    if context.error is .Some(e) { return e.clone() }
+    if op == .GetWaits { return ok("{\"revision\":${j.revision},\"waits\":${rows(j, "", op)}}") }
+    if op == .GetPulls { return ok("{\"revision\":${j.pulls},\"watches\":${rows(j, "", op)}}") }
+    if !owns(j,s) || s.session.len() < 4 { return error(400, "sessionID is invalid") }
+    if op == .List {
+        let catalog = if context.inside_space { "[]" } else { sources(context.version) }
+        return ok("{\"waiting\":${rows(j,s.session,op)},\"sources\":$catalog}")
+    }
+    if op == .Start {
+        let id = text(input,"waitId")
+        if id.is_empty() { return start(mut j,s,input,context) }
+        let candidate = j.clone()
+        let reply = start(mut candidate,s,input,context)
+        if reply.status != 200 { return reply }
+        let added = candidate.entries.get_view(candidate.entries.len()-1) ?? return error(500,"Wait not saved")
+        let same = if added.source == "pr" {
+            parse_url(id) is .Some(previous) && previous.key == added.pull.key
+        } else { added.id == id || id.starts_with("${added.id}/") }
+        if !same {
+            let old = std.json.object()
+            old.push("waitId",.Str(id))
+            let removed = stop(mut candidate,s,.Stop,old.finish())
+            if removed.status != 200 && removed.status != 404 { return removed }
+        }
+        j = move candidate
+        return reply
+    }
+    stop(mut j,s,op,input,context.guest_ids)
+}
+
+pub fn Journal.event(j: Journal, s: ocdispatch.Scope, pull: bool) -> Option<str> {
+    if !owns(j,s) { return .None }
+    if pull {
+        let all = rows(j,s.session,.GetPulls)
+        let last = "null"
+        for w in j.entries {
+            if w.session == s.session && w.source == "pr" { last = view_wait(w,true) }
+        }
+        return .Some("{\"type\":\"openchamber:pr-watch.updated\",\"properties\":{\"revision\":${j.pulls},\"sessionID\":${q(s.session)},\"watches\":$all,\"watch\":$last}}")
+    }
+    .Some("{\"type\":\"openchamber:extension-waits.updated\",\"properties\":{\"revision\":${j.revision},\"sessionID\":${q(s.session)},\"waits\":${rows(j,s.session,.GetWaits)}}}")
+}
+
+priv fn stop(mut j: Journal, s: ocdispatch.Scope, op: Op, input: std.json.Value,guests:Vec<str> = []) -> ocdispatch.Reply {
+    let id = if op == .DeletePulls { text(input,"url") } else if op == .DeleteWaits { (input.get("waitId") ?? .Null).as_str() ?? "" } else { text(input,"waitId") }
+    if op == .Stop && id == "" { id = text(input,"url") }
+    if op == .Stop && id == "" && (input.get("all") ?? .Null) != .Bool(true) {
+        let ids:Vec<str> = []
+        for w in j.entries { if w.session == s.session && w.source != "pr" { ids.push(w.id.clone()) } }
+        for guest in guests { ids.push(guest.clone()) }
+        for w in j.entries { if w.session == s.session && w.source == "pr" { ids.push(w.id.clone()) } }
+        if ids.len() > 1 { return error(400,"Choose waitId: ${std.text.join(ids,", ")} or pass all:true") }
+    }
+    let key = ""
+    if op == .DeletePulls && input.get_view("url").is_some() || op == .Stop && id != "" && !id.starts_with("wait_") {
+        let .Some(url) = parse_url(id) else { return bad_url() }
+        key = url.key.clone()
+    }
+    let rest: Vec<Wait> = []
+    let ext: u64 = 0
+    let pulls: u64 = 0
+    for w in j.entries {
+        let pull = w.source == "pr"
+        let wanted = id == "" || if pull { w.pull.key == key } else { w.id == id }
+        if w.session == s.session && wanted && (op == .Stop || (op == .DeletePulls) == pull) {
+            if pull { pulls += 1 } else { ext += 1 }
+        } else { rest.push(w.clone()) }
+    }
+    let n = pulls + ext
+    if id != "" && n == 0 && op != .DeletePulls { return error(404, "This session has no wait $id; wait.list names its waits") }
+    j.entries = move rest
+    if pulls > 0 { j.pulls += 1 }
+    if ext > 0 { j.revision += 1 }
+    let left = rows(j,s.session,op)
+    if op == .DeletePulls { return ok("{\"watching\":$left,\"stopped\":${pulls > 0}}") }
+    ok("{\"waiting\":$left,\"stopped\":$n}")
+}
+
+priv fn capacity(j: Journal, s: ocdispatch.Scope, token: str) -> Option<ocdispatch.Reply> {
+    let total = reserved(j,token,"") ?? return .Some(error(409,"Wait identity already used"))
+    let count = reserved(j,token,s.session) ?? return .Some(error(409,"Wait identity already used"))
+    for w in j.entries {
+        if w.token == token { return .Some(error(409, "Wait identity already used")) }
+        if w.source != "pr" {
+            total += 1
+            if w.session == s.session { count += 1 }
+        }
+    }
+    if count >= 20 { return .Some(error(409, "This session already waits on 20 things; stop one with wait.stop first")) }
+    if total >= 200 { return .Some(error(409, "OpenChamber already follows 200 waits; try again once some have ended")) }
+    .None
+}
+
+priv fn start(mut j: Journal, s: ocdispatch.Scope, input: std.json.Value, c: Context) -> ocdispatch.Reply {
+    if c.inside_space { return error(400, "Waits are not available inside an isolated space") }
+    if !valid_id(c.token) { return error(500, "Missing wait identity") }
+    let source = text(input,"source")
+    let a = args(input)
+    let w = Wait { id: "wait_${c.token}", token: c.token.clone(), session: s.session.clone(), directory: s.directory.clone(), source: source.clone(), started: s.now, due: s.now }
+    if source == "pr" {
+        if reserved(j,c.token,"").is_none() { return error(409,"Wait identity already used") }
+        for other in j.entries { if other.token == c.token { return error(409,"Wait identity already used") } }
+        return start_pull(mut j,mut w,a,input,c)
+    }
+    if source == "alarm" {
+        if capacity(j,s,c.token) is .Some(e) { return e.clone() }
+        return start_alarm(mut j,mut w,a,c.alarm_squads)
+    }
+    if source != "timer" && source != "script" {
+        if source.contains("/") { return error(404, "No extension offers the wait \"$source\" here; wait.list names the ones this session can start") }
+        return error(400, "source must be \"alarm\", \"timer\", \"script\", or \"<extension>/<wait>\" as wait.list names it")
+    }
+    if !(a is .Null) && !(a is .Object { .. }) { return error(400,"args must be an object") }
+    w.minutes = num(a,"minutes") ?? 0
+    let next = ""
+    if source == "timer" {
+        if capacity(j,s,c.token) is .Some(e) { return e.clone() }
+        if a.get_view("minutes").is_none() { return error(400,"Argument \"minutes\" is required") }
+        if (a.get("minutes") ?? .Null).as_f64().is_none() { return error(400,"Argument \"minutes\" must be a number") }
+        if a is .Object { keys, .. } {
+            for i in 0..keys.len() {
+                if keys[i] == "note" { w.note = field(a,"note").as_str() ?? return error(400,"Argument \"note\" must be a string") }
+                else if keys[i] != "minutes" { return error(400,"Unknown argument ${q(keys[i])}; this wait takes minutes, note") }
+            }
+        }
+        if w.minutes == 0 || w.minutes > 1440 { return error(400, "minutes must be a whole number from 1 to 1440") }
+        w.due += w.minutes * 60000
+        next = "A message arrives in this session in ${minutes(w.minutes)}. One wake ends the wait: call wait.start again only for something still pending that will not wake you itself. If a wake is already arranged, stop this timer with wait.stop and waitId \"${w.id}\". End your turn now if you have nothing else to do."
+    } else {
+        let request = j.prepare_script(s,input,c)
+        if request.status != 200 { return move request }
+        if c.automation == "" { return error(503,"Missing automation receipt") }
+        for other in j.entries {
+            if other.automation == c.automation { return error(409,"Automation already registered") }
+        }
+        w.automation = c.automation.clone()
+        w.code = text(a,"code")
+        w.hours = num(a,"hours") ?? 24
+        w.due += 60000
+        next = "The script runs every ${minutes(w.minutes)} for up to ${w.hours} h, and a message arrives in this session when it returns a wake. One wake ends the wait. End your turn now if you have nothing else to do; never wait with a sleep loop."
+    }
+    let result = ok("{\"waiting\":${view_wait(w,false)},\"next\":${q(next)}}")
+    j.entries.push(move w)
+    j.revision += 1
+    move result
+}

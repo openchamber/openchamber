@@ -1,14 +1,17 @@
+import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 
-if (!process.versions.bun) await import('../packages/web/scripts/register-server-sources.mjs');
-const { builtInExtensionSchema, builtInRegistrySchema, DEFAULT_BUILTIN_ROOT } = await import('../packages/web/server/lib/guests/builtins.js');
-const { inspectGuestPackage } = await import('../packages/web/server/lib/guests/catalog.js');
+import { builtInExtensionSchema, builtInRegistrySchema, validateBuiltIn } from '../packages/extensions/validate.mjs';
 
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
+// Blood packaging supplies its own output. A local build must not recreate a pruned workspace.
+const defaultBuiltInRoot = () => path.join(repoRoot, existsSync(path.join(repoRoot, 'packages/web/package.json'))
+  ? 'packages/web/server/built-in-extensions'
+  : 'packages/extensions/dist/built-in-extensions');
 const relativeFile = z.string().min(1).refine((value) => !value.includes('\\') && !value.includes('\0')
   && !path.isAbsolute(value) && value.split('/').every((part) => part && part !== '.' && part !== '..'));
 const sourceSchema = z.object({
@@ -33,7 +36,7 @@ const inside = async (root, relative) => {
   return resolved;
 };
 
-export const buildBuiltInExtensions = async ({ sourceRoot = path.join(repoRoot, 'packages/extensions'), outDir = DEFAULT_BUILTIN_ROOT } = {}) => {
+export const buildBuiltInExtensions = async ({ sourceRoot = path.join(repoRoot, 'packages/extensions'), outDir = defaultBuiltInRoot() } = {}) => {
   outDir = path.resolve(outDir);
   sourceRoot = await fs.realpath(sourceRoot);
   const source = sourceSchema.parse(JSON.parse(await fs.readFile(path.join(sourceRoot, 'registry.json'), 'utf8')));
@@ -81,8 +84,7 @@ export const buildBuiltInExtensions = async ({ sourceRoot = path.join(repoRoot, 
         await fs.mkdir(path.dirname(output), { recursive: true });
         await fs.writeFile(output, new Uint8Array(await result.outputs[0].arrayBuffer()));
       }
-      const inspected = await inspectGuestPackage(destination, { openchamberVersion: app.version });
-      if (!inspected.ok || inspected.guest.id !== entry.id) throw new Error(`Built-in package failed validation: ${entry.id}`);
+      await validateBuiltIn(staging, entry, app.version);
     }
     await fs.writeFile(path.join(staging, 'registry.json'), `${JSON.stringify(registry, null, 2)}\n`);
     // mkdtemp creates an owner-only directory; runtime may use a different UID.

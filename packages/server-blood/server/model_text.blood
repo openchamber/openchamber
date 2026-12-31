@@ -1,0 +1,537 @@
+namespace server
+
+// Keep catalog records private: settings can contain provider credentials.
+priv struct ModelChoice {
+    provider: str = ""
+    id: str = ""
+    variant: str = ""
+    source: str = ""
+}
+
+priv fn model_ref(raw: str, variant: str, source: str, embedded: bool = false) -> ModelChoice {
+    let value = raw.trim()
+    let slash = value.find("/") ?? return ModelChoice {}
+    if slash == 0 || slash + 1 == value.len() { return ModelChoice {} }
+    let provider = value[0..slash].clone()
+    let id = value[slash + 1..value.len()].clone()
+    let selected = variant.trim()
+    if embedded {
+        if provider.contains("#") { return ModelChoice {} }
+        let parts = id.split("#")
+        if parts.len() > 1 {
+            id = parts[0].clone()
+            selected = if parts.len() == 2 { parts[1].clone() } else { "" }
+        }
+        if selected.contains("#") { selected = "" }
+    }
+    ModelChoice { provider, id, variant: selected, source: source.clone() }
+}
+
+priv fn model_title(settings: std.json.Value) -> ModelChoice {
+    model_ref(field_text(settings,"titleModelOverride"),field_text(settings,"titleModelVariant"),"request",true)
+}
+
+priv fn model_wire(config: Access, path: str, body: Option<str>, ms: u64) -> (u16,std.json.Value) needs { http.Client } {
+    if config.upstream == 0 { return (503,.Null) }
+    let req = signed_request(config,path,body) ?? return (503,.Null)
+    let timeout = http.ClientTimeout { connect_ms: std.num.min(ms,3000), total_ms: ms, headers_ms: ms }
+    let reply = opencode_execute(req.with_timeout(timeout).with_max_response_bytes(67108864)) ?? return (502,.Null)
+    let data = std.json.Value.parse_bytes(reply.body) ?? return (502,.Null)
+    if reply.status == 403 && field_text(data,"code") == "opencode_trust_required" {
+        let dir = config.root
+        let refusal = std.json.object()
+        refusal.push("directory",.Str(dir.clone()))
+        refusal.push("code",.Str("opencode_trust_required"))
+        refusal.push("error",.Str("OpenCode is paused for $dir. Open the folder in OpenChamber and trust its configuration before trying again."))
+        return (403,refusal.finish())
+    }
+    if reply.status == 403 { return (403,std.json.Value.parse(r#"{"error":"Access denied"}"#) ?? .Null) }
+    if reply.status == 200 && path.starts_with("/api/experimental/generate/") {
+        let payload = data.get("data") ?? return (502,.Null)
+        if !payload.is_object() { return (502,.Null) }
+        return (200,payload)
+    }
+    (reply.status,data)
+}
+
+// Plugin readiness and clearing remembered skills require a complete list.
+priv fn location_rows(doc: std.json.Value, root: str) -> Option<std.json.Value> {
+    if (doc.get("partial") ?? .Bool(false)) != .Bool(false) ||
+        (doc.get("complete") ?? .Bool(true)) != .Bool(true) { return .None }
+    catalog_rows(doc,root)
+}
+
+// model.list and provider.list clients page the returned data, even when
+// OpenCode marks the envelope partial. A foreign location is never usable.
+priv fn catalog_rows(doc: std.json.Value, root: str) -> Option<std.json.Value> {
+    let dir = field_text(doc.get("location") ?? .Null,"directory")
+    if !dir.is_empty() && dir != root { return .None }
+    let rows = doc.get("data") ?? return .None
+    if !rows.is_array() { return .None }
+    .Some(move rows)
+}
+
+// A location that just started lists no plugins, and its catalogs are not complete yet.
+priv fn model_plugins(config: Access, require_ready: bool) -> (u16,std.json.Value) needs { http.Client, std.sys.Clock } {
+    let until = std.sys.Clock.now() / 1000000 + 5000
+    loop {
+        let now = std.sys.Clock.now() / 1000000
+        if now >= until {
+            if require_ready { return (503,.Null) }
+            break
+        }
+        let (status,plugins) = model_wire(config,"/api/plugin",.None,until - now)
+        if status == 403 { return (status,plugins) }
+        let rows = location_rows(plugins,config.root) ?? .Null
+        if require_ready && (status != 200 || !rows.is_array()) { return (503,.Null) }
+        if status != 200 || rows.len() != 0 { break }
+        std.sys.Clock.sleep(std.time.Duration { ns: 25000000 })
+    }
+    (200,.Null)
+}
+
+priv fn model_catalog(config: Access, require_ready: bool = false, allow_partial: bool = false) -> (u16,std.json.Value) needs { http.Client, std.sys.Clock } {
+    let (code,refused) = model_plugins(config,require_ready)
+    if code != 200 { return (code,refused) }
+    let (status,reply) = model_wire(config,"/api/model",.None,10000)
+    if status == 403 { return (status,reply) }
+    if status != 200 { return (200,.Null) }
+    let rows = if allow_partial { catalog_rows(reply,config.root) } else { location_rows(reply,config.root) }
+    (200,rows ?? .Null)
+}
+
+priv fn model_find(models: std.json.Value, choice: ModelChoice) -> std.json.Value {
+    for key in ["id","modelID"] {
+        for i in 0..models.len() {
+            let row = models.at_view(i) ?? continue
+            if field_text(row,"providerID") == choice.provider && field_text(row,key) == choice.id { return row.to_owned() }
+        }
+    }
+    .Null
+}
+
+priv fn model_public(row: std.json.Value) -> bool {
+    field_text(row,"providerID") == "opencode" && field_text(row.get("settings") ?? .Null,"apiKey") == "public"
+}
+
+priv fn model_usable(row: std.json.Value) -> bool {
+    if model_public(row) || (row.get("enabled") ?? .Null) == .Bool(false) || (row.get("status") ?? .Str("active")) != .Str("active") { return false }
+    let caps = row.get("capabilities") ?? .Null
+    for key in ["input","output"] {
+        let .Some(list) = caps.get_view(key) else { continue }
+        let ok = false
+        for i in 0..list.len() {
+            let item = list.at_view(i) ?? continue
+            if (item.as_str() ?? "").starts_with("text") { ok = true }
+        }
+        if !ok { return false }
+    }
+    true
+}
+
+priv fn model_tier(row: std.json.Value, id: str) -> u64 {
+    let family = field_text(row,"family")
+    let name = std.text.ascii_lower_str("$family $id").replace("_","-")
+    let tiers = ["flash-lite","flash","luna","haiku"]
+    for i in 0..tiers.len() { if name.contains(tiers[i]) { return i } }
+    4
+}
+
+priv fn model_preferred(models: std.json.Value, provider: str, id: str) -> ModelChoice {
+    let session = ModelChoice { provider: provider.clone(), id: id.clone(), source: "session-model" }
+    let row = model_find(models,session)
+    if !id.is_empty() && model_tier(row,if row.is_null() { id.clone() } else { field_text(row,"id") }) < 4 && model_usable(row) { return session }
+    let best: u64 = 4
+    let released: u64 = 0
+    let chosen = ""
+    for i in 0..models.len() {
+        let candidate = models.at_view(i) ?? continue
+        if field_text(candidate,"providerID") != provider || !model_usable(candidate) { continue }
+        let name = field_text(candidate,"id")
+        let tier = model_tier(candidate,name)
+        let date = ((candidate.get("time") ?? .Null).get("released") ?? .Null).as_u64() ?? 0
+        if tier < best || (tier < 4 && tier == best && date > released) {
+            best = tier
+            released = date
+            chosen = name
+        }
+    }
+    if !chosen.is_empty() { return ModelChoice { provider: provider.clone(), id: chosen, source: "session-provider-small" } }
+    if !model_public(row) { return session }
+    ModelChoice {}
+}
+
+priv fn model_configured(config: Access, settings: std.json.Value) -> (ModelChoice,std.json.Value) needs { http.Client } {
+    let (status,reply) = model_wire(config,"/api/agent/title",.None,10000)
+    if status == 403 { return (ModelChoice {},reply) }
+    if status != 200 || !(reply.get("data") ?? .Null).is_object() { return (ModelChoice { source:"discovery-failed" },.Null) }
+    let agent = (reply.get("data") ?? .Null).get("model") ?? .Null
+    let choice = ModelChoice { provider: field_text(agent,"providerID"), id: field_text(agent,"id"),
+        variant: field_text(agent,"variant").trim(), source: "config" }
+    let title = model_title(settings)
+    if choice.id.is_empty() || choice.provider != title.provider || choice.id != title.id { return (choice,.Null) }
+    // Managed title overrides are for titles alone. Recover the user's last document.
+    let (code,entries) = model_wire(config,"/api/config",.None,10000)
+    if code == 403 { return (ModelChoice {},entries) }
+    if code != 200 { return (ModelChoice { source:"discovery-failed" },.Null) }
+    if code == 200 {
+        for i in 0..entries.len() {
+            let entry = entries.at_view(entries.len() - 1 - i) ?? continue
+            if field_text(entry,"type") != "document" || (std.path.file_name(field_text(entry,"path")) ?? "") == "opencode.managed.json" { continue }
+            let agents = (entry.get("info") ?? .Null).get("agents") ?? .Null
+            let model = (agents.get("title") ?? .Null).get("model") ?? .Null
+            let raw = model.as_str() ?? ""
+            if model.is_object() {
+                let provider = field_text(model,"providerID")
+                let id = field_text(model,if model.get_view("modelID").is_some() { "modelID" } else { "model" })
+                raw = "$provider/$id"
+            }
+            let picked = model_ref(raw,field_text(model,"variant"),"config",true)
+            if !picked.id.is_empty() { return (picked,.Null) }
+        }
+    }
+    (ModelChoice {},.Null)
+}
+
+priv fn model_resolve(config: Access, settings: std.json.Value, input: std.json.Value, models: std.json.Value) -> (ModelChoice,std.json.Value) needs { http.Client } {
+    let mode = field_text(input,"selection")
+    let explicit = model_ref(field_text(input,"model"),field_text(input,"variant"),"request")
+    if mode != "configured-only" && !explicit.id.is_empty() && !model_public(model_find(models,explicit)) { return (explicit,.Null) }
+    if mode == "explicit-only" { return (ModelChoice {},.Null) }
+    if (settings.get("smallModelUseDefault") ?? .Null) == .Bool(false) {
+        let selected = model_ref(field_text(settings,"smallModelOverride"),field_text(settings,"smallModelVariant"),"settings")
+        if !selected.id.is_empty() && (mode == "configured-only" || !model_public(model_find(models,selected))) { return (selected,.Null) }
+    }
+    let (agent,denied) = model_configured(config,settings)
+    if !denied.is_null() || mode == "configured-only" { return (agent,denied) }
+    if !agent.id.is_empty() {
+        let row = model_find(models,agent)
+        if !model_public(row) && (row.get("enabled") ?? .Null) != .Bool(false) { return (agent,.Null) }
+    }
+    let provider = field_text(input,"preferredProviderID")
+    if !provider.is_empty() {
+        let picked = model_preferred(models,provider,field_text(input,"preferredModelID"))
+        if !picked.id.is_empty() { return (picked,.Null) }
+    }
+    let (status,reply) = model_wire(config,"/api/model/default",.None,10000)
+    if status == 403 { return (ModelChoice {},reply) }
+    let fallback = reply.get("data") ?? reply.clone()
+    let name = field_text(fallback,"providerID")
+    if status != 200 || name.is_empty() || model_public(fallback) || (!provider.is_empty() && name != provider) { return (ModelChoice {},.Null) }
+    (ModelChoice { provider: name, id: field_text(fallback,"id"), source: "default" },.Null)
+}
+
+priv fn model_variant(row: std.json.Value, choice: ModelChoice) -> str {
+    if row.is_null() || choice.variant.is_empty() { return choice.variant.clone() }
+    let variants = row.get("variants") ?? .Null
+    for i in 0..variants.len() {
+        if field_text(variants.at_view(i) ?? continue,"id") == choice.variant { return choice.variant.clone() }
+    }
+    ""
+}
+
+priv fn model_prefix(text: str, units: u64) -> str {
+    let left = units
+    let end: u64 = 0
+    for c in text.chars() {
+        let width: u64 = if c > 65535 { 2 } else { 1 }
+        if left < width { break }
+        left -= width
+        end += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    text[0..end].clone()
+}
+
+priv fn model_scan(text: str, limit: f64) -> (f64,u64) {
+    let tokens = 0.0
+    let units: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let start = i
+        let code = text.byte(i)
+        let cost = 0.0
+        let width: u64 = 0
+        if (code >= 65 && code <= 90) || (code >= 97 && code <= 122) {
+            while i < text.len() && text.byte(i) >= 65 && text.byte(i) <= 90 { i += 1 }
+            while i < text.len() && text.byte(i) >= 97 && text.byte(i) <= 122 { i += 1 }
+            cost = (i - start).to_f64() / 7.6
+            if cost < 1.0 { cost = 1.0 }
+        } else if code >= 48 && code <= 57 {
+            while i < text.len() && text.byte(i) >= 48 && text.byte(i) <= 57 { i += 1 }
+            cost = ((i - start + 2) / 3).to_f64()
+        } else if code <= 32 {
+            while i < text.len() && text.byte(i) <= 32 { i += 1 }
+            if i - start > 1 || code != 32 { cost = 1.0 }
+        } else if code < 128 {
+            while i < text.len() && text.byte(i) == code { i += 1 }
+            cost = (i - start).to_f64() / 16.0
+            if cost < 1.0 / 2.1 { cost = 1.0 / 2.1 }
+        } else {
+            width = if code >= 240 { 2 } else { 1 }
+            cost = if code < 226 || (code == 226 && text.byte(i + 1) < 186) { 0.25 } else { width.to_f64() / 1.8 }
+            i += if code < 224 { 2 } else if code < 240 { 3 } else { 4 }
+        }
+        if width == 0 { width = i - start }
+        if tokens + cost > limit { return (tokens + cost,units + (width.to_f64() * (limit - tokens) / cost).to_u64()) }
+        tokens += cost
+        units += width
+    }
+    (tokens,units)
+}
+
+priv fn model_fitting(text: str, around: str, char_budget: u64, token_cap: u64) -> u64 {
+    let size = action_units(text)
+    let chars = std.num.min(size,char_budget)
+    if token_cap == 0 || size + action_units(around) <= token_cap { return chars }
+    let (tokens,_) = model_scan(around,1.0e15)
+    let spent = tokens.to_u64().to_f64()
+    if spent < tokens { spent += 1.0 }
+    let slack = token_cap.to_f64() * 0.15
+    if slack > 2000.0 { slack = 2000.0 }
+    let remaining = token_cap.to_f64() + slack - spent
+    if remaining <= 0.0 { return 0 }
+    let (_,end) = model_scan(text,remaining)
+    std.num.min(chars,end)
+}
+
+priv fn model_limit(doc: std.json.Value, key: str) -> u64 {
+    let field = doc.get(key) ?? .Null
+    let n = field.as_u64() ?? (std.num.parse_u64(field.as_str() ?? "") ?? 0)
+    std.num.min(n,9007199254740991)
+}
+
+priv fn model_budget(row: std.json.Value, reserve: u64) -> (u64,u64) {
+    let limits = row.get("limit") ?? .Null
+    let context = model_limit(limits,"context")
+    let output = model_limit(limits,"output")
+    let cap = model_limit(limits,"input")
+    if context > 0 {
+        let answer = std.num.min((context + 3) / 4,if output > 0 { std.num.min(4000,output) } else { 4000 })
+        if cap == 0 || cap > context - answer { cap = context - answer }
+    }
+    let size: u64 = if context > 0 { context } else { 64000 }
+    let keep: u64 = if reserve > 0 { reserve } else { 4000 }
+    (4 * std.num.max(1000,size - std.num.min(size,keep)),cap)
+}
+
+priv fn model_local(row: std.json.Value) -> bool {
+    let settings = row.get("settings") ?? .Null
+    let endpoint = (settings.get("baseURL") ?? settings.get("endpoint") ?? .Null).as_str() ?? ""
+    let parts = std.text.ascii_lower_str(endpoint).split("://")
+    if parts.len() != 2 { return false }
+    let auth = parts[1].split("/")[0].split("@")
+    let host = auth[auth.len() - 1]
+    if host.starts_with("[") {
+        let ip = host.split("]")[0]
+        return ip == "[::" || ip == "[::1" || ip.starts_with("[fc") || ip.starts_with("[fd") ||
+            ip.starts_with("[fe8") || ip.starts_with("[fe9") || ip.starts_with("[fea") || ip.starts_with("[feb")
+    }
+    let name = host.split(":")[0]
+    if name.is_empty() { return false }
+    if !name.contains(".") || name == "0.0.0.0" { return true }
+    for suffix in [".localhost",".local",".lan",".internal",".home.arpa"] { if name.ends_with(suffix) { return true } }
+    let octets = name.split(".")
+    if octets.len() != 4 { return false }
+    for octet in octets { if (std.num.parse_u64(octet) ?? 256) > 255 { return false } }
+    let second = std.num.parse_u64(octets[1]) ?? return false
+    match octets[0] {
+        "10" | "127" => true, "172" => second >= 16 && second <= 31, "192" => second == 168,
+        "169" => second == 254, "100" => second >= 64 && second <= 127, _ => false,
+    }
+}
+
+priv fn model_nullable(n: u64) -> std.json.Value { if n == 0 { .Null } else { std.json.Value.from_u64(n) } }
+
+priv fn model_description(choice: ModelChoice, row: std.json.Value, reserve: u64) -> std.json.Value {
+    if choice.id.is_empty() { return .Null }
+    let limits = row.get("limit") ?? .Null
+    let context = model_limit(limits,"context")
+    let (chars,cap) = model_budget(row,reserve)
+    let result = std.json.object()
+    result.push("providerID",.Str(choice.provider.clone()))
+    result.push("modelID",.Str(choice.id.clone()))
+    result.push("source",.Str(choice.source.clone()))
+    let variant = model_variant(row,choice)
+    if !variant.is_empty() { result.push("variant",.Str(variant)) }
+    result.push("localEndpoint",.Bool(model_local(row)))
+    result.push("hasLogin",.Bool((row.get("enabled") ?? .Null) != .Bool(false)))
+    result.push("inputCharBudget",std.json.Value.from_u64(chars))
+    result.push("inputTokenCap",model_nullable(cap))
+    result.push("contextTokens",std.json.Value.from_u64(if context > 0 { context } else { 64000 }))
+    result.push("contextKnown",.Bool(context > 0))
+    result.push("outputTokens",model_nullable(reserve))
+    result.push("structuredOutput",.Null)
+    result.push("outputTokenLimit",model_nullable(model_limit(limits,"output")))
+    result.finish()
+}
+
+priv fn model_describe(config: Access, settings: std.json.Value, input: std.json.Value) -> (u16,std.json.Value)
+    needs { http.Client, std.sys.Clock, std.os.Libc } {
+    if config.upstream == 0 { return (200,.Null) }
+    let (status,models) = model_catalog(config)
+    if status != 200 { return (status,models) }
+    let (choice,denied) = model_resolve(config,settings,input,models)
+    if !denied.is_null() { return (403,denied) }
+    (200,model_description(choice,model_find(models,choice),model_limit(input,"outputReserveTokens")))
+}
+
+priv fn model_failure(status: u16, code: str = "", message: str = "") -> (u16,std.json.Value) {
+    let doc = std.json.object()
+    let generic = "The selected Small Model could not complete this action. Choose another model in Settings → Sessions → Small Model and try again."
+    doc.push("error",.Str(if message.is_empty() { generic } else { message.clone() }))
+    if !code.is_empty() { doc.push("code",.Str(code.clone())) }
+    (status,doc.finish())
+}
+
+priv fn model_overflow(status: u16, error: std.json.Value) -> bool {
+    if field_text(error,"reason") == "rate_limit" { return false }
+    if status == 413 || model_limit(error,"status") == 413 { return true }
+    let message = std.text.ascii_lower_str(field_text(error,"message")).replace("_"," ")
+    for deny in ["rate limit","too many requests","max tokens must be less than","please wait"] {
+        if message.contains(deny) { return false }
+    }
+    for phrase in ["prompt is too long","prompt too long","prompt exceeds max length","prompt 超长","too many tokens",
+        "input is too long for","configured input limit","maximum context length","context length exceeded",
+        "context window exceed","exceeds the context window","exceeded the context window","available context size",
+        "greater than the context length","context length is only","context window exceeded","model token limit",
+        "maximum input length","maximum allowed input length","number of input tokens exceeds","maximum prompt length is",
+        "tokens in request more than max","reduce the length of the messages","range of input length should be",
+        "token limit exceeded","request exceeds the maximum size","payload too large","request too large","request entity too large"] {
+        if message.contains(phrase) { return true }
+    }
+    false
+}
+
+priv fn model_json(raw: str) -> Option<str> {
+    let text = raw.trim()
+    if text.starts_with("```") && text.ends_with("```") && text.len() >= 6 {
+        let start: u64 = if text.starts_with("```json") { 7 } else { 3 }
+        if start > text.len() - 3 { return .None }
+        text = text[start..text.len() - 3].trim()
+    }
+    let _ = std.json.Value.parse(text) ?? return .None
+    .Some(text)
+}
+
+priv fn model_prompt(system: str, prompt: str, schema: str) -> str {
+    let parts: Vec<str> = []
+    for item in [system.clone(),prompt.clone(),schema.clone()] { if !item.is_empty() { parts.push(item.clone()) } }
+    std.text.join(parts,"\n\n")
+}
+
+priv fn model_generate(config: Access, settings: std.json.Value, input: std.json.Value) -> (u16,std.json.Value)
+    needs { http.Client, std.sys.Clock, std.os.Libc } {
+    let receipt = ModelReceipt {}
+    model_generate_observed(config,settings,input,mut receipt)
+}
+
+// Only the internal caller gets discovery and request state. A catalog
+// failure does not consume the same retry interval as provider work.
+priv struct ModelReceipt {
+    choice: Option<ModelChoice> = .None
+    requested: bool = false
+    catalog: bool = false
+    // The status and body of a provider refusal that model_failure(500) hides.
+    failure: Option<(u16,std.json.Value)> = .None
+}
+
+priv fn model_generate_observed(config: Access, settings: std.json.Value, input: std.json.Value, mut receipt: ModelReceipt) -> (u16,std.json.Value)
+    needs { http.Client, std.sys.Clock, std.os.Libc } {
+    let prompt = field_text(input,"prompt").trim()
+    if prompt.is_empty() { return model_failure(400) }
+    if config.upstream == 0 { return model_failure(404,"","No small model available — OpenCode is not reachable") }
+    let (status,models) = model_catalog(config)
+    if status != 200 { return (status,models) }
+    receipt.catalog = models.is_array()
+    let (choice,denied) = model_resolve(config,settings,input,models)
+    if !denied.is_null() { return (403,denied) }
+    if choice.source != "discovery-failed" { receipt.choice = .Some(choice.clone()) }
+    if choice.id.is_empty() {
+        if !field_text(input,"preferredProviderID").is_empty() { return model_failure(404,"","No small model available within the session provider") }
+        return model_failure(404,"","No small model available — OpenCode reports no default model")
+    }
+    let row = model_find(models,choice)
+    let variant = model_variant(row,choice)
+    if !field_text(input,"selection").is_empty() && (row.is_null() || !model_usable(row) || variant != choice.variant) {
+        return model_failure(404,"","The selected model or variant is unavailable")
+    }
+    let model = std.json.object()
+    model.push("id",.Str(choice.id.clone()))
+    model.push("providerID",.Str(choice.provider.clone()))
+    if !variant.is_empty() { model.push("variant",.Str(variant)) }
+    let selected = model.finish()
+    let name = "${choice.provider}/${choice.id}"
+    let system = field_text(input,"system").trim()
+    let schema = input.get("responseSchema") ?? .Null
+    let instruction = if schema.is_null() { "" } else { "Reply with JSON matching this schema and nothing else: ${schema.encode()}" }
+    let reserve = model_limit(input,"maxOutputTokens")
+    let limit = model_limit(row.get("limit") ?? .Null,"output")
+    let (chars,cap) = model_budget(row,if limit > 0 { std.num.min(limit,reserve) } else { reserve })
+    let fit = model_fitting(prompt,"$system$instruction",chars,cap)
+    let truncated = action_units(prompt) > fit
+    let clip = field_text(input,"onOverflow") != "error"
+    if truncated {
+        if !clip || fit == 0 { return model_failure(413,"context-too-small") }
+        prompt = "${model_prefix(prompt,fit)}…"
+    }
+    let full = model_prompt(system,prompt,instruction)
+    let budget = model_limit(input,"timeoutMs")
+    if budget == 0 { budget = std.num.min(900000,60000 + ((action_units(full) + 3) / 4) * 40) }
+    let until = std.sys.Clock.now() / 1000000 + budget
+    let retries: u64 = 0
+    let clips: u64 = 0
+    let invalid = false
+    loop {
+        let now = std.sys.Clock.now() / 1000000
+        let timeout = "$name did not finish within the ${(budget + 500) / 1000}s budget for this prompt size"
+        if now >= until { return model_failure(504,"generation-timeout",timeout) }
+        let request = std.json.object()
+        request.push("prompt",.Str(full.clone()))
+        request.push("model",selected)
+        receipt.requested = true
+        let (code,reply) = model_wire(config,"/api/experimental/generate/text",.Some(request.finish().encode()),until - now)
+        let after = std.sys.Clock.now() / 1000000
+        if after >= until { return model_failure(504,"generation-timeout",timeout) }
+        if code == 403 && field_text(reply,"code") == "opencode_trust_required" { return (403,reply) }
+        if code != 200 {
+            let tag = field_text(reply,"_tag")
+            if model_overflow(code,reply) {
+                let size = action_units(prompt)
+                if !clip || invalid || clips >= 3 || size < 200 { return model_failure(413,"context-too-small") }
+                prompt = "${model_prefix(prompt,size * 3 / 4)}…"
+                full = model_prompt(system,prompt,instruction)
+                truncated = true
+                clips += 1
+                retries = 0
+                continue
+            }
+            if (tag == "ModelNotFoundError" && field_text(reply,"providerID") == choice.provider && field_text(reply,"modelID") == choice.id) ||
+                (tag == "ServiceUnavailableError" && field_text(reply,"service") == "plugin") {
+                let delays: Vec<u64> = [500,1000,2000,4000,8000,16000]
+                if retries >= delays.len() { return model_failure(503,"small-model-unavailable","Model unavailable: $name") }
+                std.sys.Clock.sleep(std.time.Duration { ns: std.num.min(until - after,delays[retries]).to_i64() * 1000000 })
+                retries += 1
+                continue
+            }
+            receipt.failure = .Some((code,reply.clone()))
+            return model_failure(500)
+        }
+        let text = field_text(reply,"text").trim()
+        if !schema.is_null() {
+            if model_json(text) is .Some(parsed) { text = parsed }
+            else {
+                if invalid { return model_failure(422,"structured-output-unsupported") }
+                invalid = true
+                retries = 0
+                continue
+            }
+        }
+        let result = std.json.object()
+        result.push("text",.Str(text))
+        result.push("providerID",.Str(choice.provider.clone()))
+        result.push("modelID",.Str(choice.id.clone()))
+        result.push("source",.Str(choice.source.clone()))
+        if truncated { result.push("inputTruncated",.Bool(true)) }
+        return (200,result.finish())
+    }
+}

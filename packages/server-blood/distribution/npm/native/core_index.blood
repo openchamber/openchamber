@@ -1,0 +1,125 @@
+namespace core
+
+priv fn index_total(c: Call, tokens: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if missing_value(c, tokens)? { return c.undefined() }
+    let cache = c.get(tokens, "cache")?
+    c.number(delta_count(c, tokens, "input")? + delta_count(c, tokens, "output")? + delta_count(c, tokens, "reasoning")? +
+        delta_count(c, cache, "read")? + delta_count(c, cache, "write")?)?
+}
+
+pub fn core_index_tokens(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    index_total(c, c.arg(0))?
+}
+
+pub fn core_index_activity(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in ["idle", "updated"] {
+        let value = c.get(c.arg(0), key)?
+        if core.napi.js_truthy(c.env, value)? { return value }
+    }
+    c.get(c.arg(0), "created")?
+}
+
+priv fn index_archive(c: Call, id: u64, recorded: u64, overlay: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !missing_value(c, overlay)? && core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Object")?, "hasOwn", [overlay, id])?)? {
+        let value = c.get(overlay, c.text(id)?)?
+        if core.napi.js_type(c.env, value)? is .Undefined { return recorded }
+        return value
+    }
+    recorded
+}
+
+pub fn core_index_archive(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    index_archive(c, c.arg(0), c.arg(1), c.arg(2))?
+}
+
+priv fn index_default(c: Call, value: u64, fallback: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if missing_value(c, value)? { return fallback }
+    value
+}
+
+pub fn core_index_session(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let record = c.arg(0)
+    if missing_value(c, record)? { return c.null() }
+    let id = c.get(record, "id")?
+    let time = c.get(record, "time")?
+    let stored = event_field(c, time, "archived")?
+    let archived = index_archive(c, id, if core.napi.js_truthy(c.env, stored)? { stored } else { c.null() }, c.arg(2))?
+    let parent = c.call(c.arg(3), c.undefined(), [record])?
+    let metadata = c.get(record, "metadata")?
+    let oc = event_field(c, metadata, "openchamber")?
+    let hidden = work_on(c, metadata, "hidden")?
+    let located = event_field(c, c.get(record, "location")?, "directory")?
+    let directory = c.get(record, "directory")?
+    let lead = c.null()
+    if !core.napi.js_truthy(c.env, parent)? && !core.napi.js_truthy(c.env, archived)? && !hidden && !missing_value(c, event_field(c, oc, "lead")?)? {
+        lead = c.call(c.arg(5), c.undefined(), [located])?
+        if missing_value(c, lead)? { lead = c.call(c.arg(5), c.undefined(), [directory])? }
+        if missing_value(c, lead)? { lead = c.string("")? }
+    }
+    let out = draft_pick(c, record, ["id", "model"])?
+    let tokens = c.get(record, "tokens")?
+    c.set(out, "tokens", index_total(c, tokens)?)?
+    c.set(out, "cacheReadTokens", event_field(c, event_field(c, tokens, "cache")?, "read")?)?
+    c.set(out, "cost", c.get(record, "cost")?)?
+    c.set(out, "poolId", event_field(c, oc, "poolId")?)?
+    c.set(out, "parentID", parent)?
+    c.set(out, "walkLink", c.call(c.arg(4), c.undefined(), [c.arg(1), id])?)?
+    c.set(out, "kind", index_default(c, event_field(c, oc, "kind")?, c.null())?)?
+    c.set(out, "directory", index_default(c, located, index_default(c, directory, c.string("")?)?)?)?
+    c.set(out, "title", c.get(record, "title")?)?
+    for key in ["created", "updated", "idle"] { c.set(out, key, index_default(c, event_field(c, time, key)?, c.number(0.0)?)?)? }
+    c.set(out, "archived", archived)?
+    let pin = event_field(c, oc, "pinned")?
+    c.set(out, "pinned", c.boolean(!missing_value(c, pin)?))?
+    if !missing_value(c, pin)? { c.set(pin, "list", index_default(c, c.get(pin, "list")?, c.null())?)? }
+    c.set(out, "pin", index_default(c, pin, c.null())?)?
+    c.set(out, "inWork", c.boolean(core.napi.js_is(c.env, event_field(c, event_field(c, oc, "work")?, "state")?, "open")?))?
+    c.set(out, "hidden", c.boolean(hidden))?
+    c.set(out, "leadDirectory", lead)?
+    let mode = event_field(c, event_field(c, metadata, "permissions")?, "mode")?
+    c.set(out, "permissionMode", index_default(c, mode, c.null())?)?
+    out
+}
+
+pub fn core_index_list(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mode = c.text(c.arg(0))?
+    let out = c.arg(2)
+    for row in folder_rows(c, c.arg(1))? {
+        let id = c.get(row, "id")?
+        let directory = c.get(row, "directory")?
+        let parent = core.napi.js_truthy(c.env, c.get(row, "parentID")?)?
+        let archived = c.get(row, "archived")?
+        match mode {
+            "children" => {
+                if !parent || work_on(c, row, "hidden")? || core.napi.js_truthy(c.env, c.call(c.arg(3), c.undefined(), [id])?)? { continue }
+                let link = draft_pick(c, row, ["parentID", "directory", "kind"])?
+                c.set(link, "archived", c.boolean(!core.napi.js_same(c.env, archived, c.null())?))?
+                let _ = c.method(out, "set", [id, link])?
+            },
+            "inventory" => {
+                if event_text(c, directory)? { let _ = c.method(out, "set", [id, directory])? }
+            },
+            "roots" => {
+                if parent { continue }
+                let root = draft_pick(c, row, ["id", "title"])?
+                c.set(root, "location", draft_pick(c, row, ["directory"])?)?
+                let time = draft_pick(c, row, ["created", "updated"])?
+                c.set(time, "archived", index_default(c, archived, c.undefined())?)?
+                c.set(root, "time", time)?
+                let _ = c.method(out, "push", [root])?
+            },
+            _ => {
+                let lead = c.get(row, "leadDirectory")?
+                if mode == "fallback" {
+                    if work_on(c, row, "hidden")? || folder_has(c, c.arg(3), id)? || parent || folder_has(c, c.arg(4), id)? { continue }
+                    let _ = c.method(c.arg(4), "add", [id])?
+                } else if missing_value(c, lead)? || folder_has(c, c.arg(3), id)? { continue }
+                if missing_value(c, lead)? { continue }
+                let item = draft_pick(c, row, ["id"])?
+                c.set(item, "directory", lead)?
+                let _ = c.method(out, "push", [item])?
+            },
+        }
+    }
+    out
+}

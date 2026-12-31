@@ -1,0 +1,131 @@
+namespace core
+
+priv fn gh_ordinary_error(c: Call, message: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string(message)?])?
+    core.napi.js_throw(c.env, error)?
+}
+
+priv fn gh_normal_name(c: Call, name: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !(core.napi.js_type(c.env, name)? is .Text) { return "" }
+    gh_lower(c, c.method(name, "trim", [])?)?
+}
+
+priv fn gh_network_key(c: Call, item: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let host = gh_normal_name(c, c.get(item, "host")?)?
+    if host.is_empty() { host = "github.com" }
+    let owner = gh_normal_name(c, c.get(item, "owner")?)?
+    let repo = gh_normal_name(c, c.get(item, "repo")?)?
+    if owner.is_empty() || repo.is_empty() { return "" }
+    "$host::$owner/$repo"
+}
+
+pub fn gh_network_reader(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let cache = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    c.closure("github.network", core.napi.js_list(c.env, [c.arg(0), cache])?)?
+}
+
+pub fn gh_resolve_network(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = gh_saved(c, 0)?
+    let strict = gh_truth(c, gh_field(c, c.arg(3), "strictErrors")?)?
+    let frame = core.napi.js_list(c.env, [deps, gh_saved(c, 1)?, c.arg(0), c.boolean(strict)])?
+    c.set(frame, "fallback", c.null())?
+    let args = [c.arg(1), c.arg(2)]
+    gh_await(c, try c.method(deps, "resolveGitHubRepoFromDirectory", args), frame, "github.networkRemote", if strict { "" } else { "github.fallback" })?
+}
+
+pub fn gh_network_remote(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let repo = c.get(c.arg(0), "repo")?
+    if gh_missing(c, repo)? { return c.null() }
+    let client = gh_saved(c, 2)?
+    let identity = c.method(gh_saved(c, 0)?, "getOctokitCacheIdentity", [client])?
+    let name = gh_network_key(c, repo)?
+    c.set(c.receiver(), "repo", repo)?
+    if name.is_empty() { return gh_network_result(c, c.null())? }
+    if gh_truth(c, identity)? {
+        let key = c.string("$name::${gh_string(c, identity)?}")?
+        c.set(c.receiver(), "key", key)?
+        let cached = c.method(gh_saved(c, 1)?, "get", [key])?
+        if !gh_missing(c, cached)? && gh_now(c)? - core.napi.js_f64(c.env, c.get(cached, "fetchedAt")?)? < 300000.0 {
+            return gh_network_result(c, c.get(cached, "data")?)?
+        }
+    }
+    let query = c.object()?
+    gh_copy(c, query, repo, ["owner", "repo"])?
+    let service = gh_path(c, client, ["rest", "repos"])?
+    gh_await(c, try c.method(service, "get", [query]), c.receiver(), "github.metadata", "github.metadataError")?
+}
+
+pub fn gh_metadata_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let status = gh_field(c, c.arg(0), "status")?
+    if !gh_truth(c, gh_saved(c, 3)?)? && (core.napi.js_same(c.env, status, c.number(403.0)?)? || core.napi.js_same(c.env, status, c.number(404.0)?)?) { return gh_network_result(c, c.null())? }
+    core.napi.js_throw(c.env, c.arg(0))?
+    c.undefined()
+}
+
+pub fn gh_metadata(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = gh_or_null(c, gh_field(c, c.arg(0), "data")?)?
+    let key = c.get(c.receiver(), "key")?
+    if gh_truth(c, key)? {
+        let cache = gh_saved(c, 1)?
+        if core.napi.js_f64(c.env, c.get(cache, "size")?)? >= 200.0 && !gh_truth(c, c.method(cache, "has", [key])?)? {
+            let oldest = c.method(c.method(cache, "keys", [])?, "next", [])?
+            let _ = c.method(cache, "delete", [c.get(oldest, "value")?])?
+        }
+        let entry = c.object()?
+        c.set(entry, "data", data)?
+        c.set(entry, "fetchedAt", c.number(gh_now(c)?)?)?
+        let _ = c.method(cache, "set", [key, entry])?
+    }
+    gh_network_result(c, data)?
+}
+
+priv fn gh_validate_metadata(c: Call, data: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let fork = gh_field(c, data, "fork")?
+    if !gh_tag(c, data, "[object Object]")? || (!core.napi.js_same(c.env, fork, c.boolean(false))? && !core.napi.js_is_true(c.env, fork)?) { gh_ordinary_error(c, "GitHub returned invalid repository metadata")? }
+    let valid = false
+    for key in ["parent", "source"] {
+        let related = c.get(data, key)?
+        if gh_missing(c, related)? { continue }
+        let message = "GitHub returned invalid repository $key metadata"
+        if !gh_tag(c, related, "[object Object]")? { gh_ordinary_error(c, message)? }
+        for name in [gh_path(c, related, ["owner", "login"])?, c.get(related, "name")?] {
+            if !gh_tag(c, name, "[object String]")? || !gh_truth(c, c.method(name, "trim", [])?)? { gh_ordinary_error(c, message)? }
+        }
+        valid = true
+    }
+    if !valid && gh_truth(c, fork)? { gh_ordinary_error(c, "GitHub returned invalid fork metadata")? }
+}
+
+priv fn gh_network_result(c: Call, data: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gh_truth(c, gh_saved(c, 3)?)? { gh_validate_metadata(c, data)? }
+    let repo = c.get(c.receiver(), "repo")?
+    let canonical = c.method(gh_saved(c, 0)?, "canonicalRepository", [repo, data])?
+    let origin = gh_identity(c, canonical)?
+    c.set(origin, "source", c.string("origin")?)?
+    let renamed = !core.napi.js_same(c.env, repo, canonical)?
+    if renamed {
+        let old = c.object()?
+        gh_copy(c, old, repo, ["owner", "repo"])?
+        c.set(origin, "renamedFrom", old)?
+    }
+    let rows: Vec<u64> = [origin]
+    let seen = Set.new<str>()
+    let _ = seen.insert(gh_network_key(c, origin)?)
+    for key in ["parent", "source"] {
+        let related = gh_field(c, data, key)?
+        let owner = gh_path(c, related, ["owner", "login"])?
+        let name = gh_field(c, related, "name")?
+        if !gh_truth(c, owner)? || !gh_truth(c, name)? { continue }
+        let row = c.object()?
+        c.set(row, "owner", owner)?
+        c.set(row, "repo", name)?
+        c.set(row, "host", c.get(repo, "host")?)?
+        if !seen.insert(gh_network_key(c, row)?) { continue }
+        let url = c.get(related, "html_url")?
+        c.set(row, "url", if gh_truth(c, url)? { url } else { gh_repo_address(c, row)? })?
+        c.set(row, "source", c.string("upstream")?)?
+        rows.push(row)
+    }
+    if rows.len() == 1 && !renamed && gh_truth(c, data)? { return c.null() }
+    core.napi.js_list(c.env, rows)?
+}

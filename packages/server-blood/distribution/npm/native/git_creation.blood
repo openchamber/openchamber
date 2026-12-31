@@ -1,0 +1,81 @@
+namespace core
+
+pub fn git_client_authority(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let body = c.arg(0)
+    if !git_present(c, body)? { return c.undefined() }
+    for key in ["contributorFork", "changeRequestTransfer", "contributorTransferComplete"] {
+        if !(core.napi.js_type(c.env, c.get(body, key)?)? is .Undefined) { return c.boolean(true) }
+    }
+    let source = c.get(body, "changeRequestSource")?
+    if !core.napi.js_truthy(c.env, source)? { return source }
+    c.boolean(!(core.napi.js_type(c.env, c.get(body, "ensureRemoteUrl")?)? is .Undefined))
+}
+
+pub fn git_change_input(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let source = c.arg(1)
+    let head = c.text(c.get(source, "headRef")?)?
+    let kind = c.get(source, "classification")?
+    let change = !head.starts_with("refs/heads/")
+    let branch = ""
+    if change {
+        let fields = gs_match(c, c.string(head)?, r"^refs/changes/(\d{2})/([1-9]\d{0,9})/[1-9]\d{0,5}$")?
+        if !git_present(c, fields)? || !core.napi.js_truthy(c.env, c.arg(2))? || !core.napi.js_is(c.env, kind, "same-repository")? { return c.null() }
+        let number = c.text(core.napi.js_at(c.env, fields, 2)?)?
+        let suffix = c.text(core.napi.js_at(c.env, fields, 1)?)?
+        if !"0$number".ends_with(suffix) { return c.null() }
+        branch = "change-$number"
+    } else { branch = head[11..head.len()].clone() }
+    let result = c.object()?
+    let input = c.method(core.napi.js_global(c.env, "Object")?, "assign", [c.object()?, c.arg(0)])?
+    let name = c.get(source, "requestedRemoteName")?
+    let url = c.get(source, "remoteUrl")?
+    c.set(input, "changeRequestSource", c.undefined())?
+    c.set(input, "contributorFork", c.boolean(core.napi.js_is(c.env, kind, "contributor-fork")?))?
+    c.set(input, "changeRequestTransfer", c.boolean(true))?
+    c.set(input, "ensureRemoteName", name)?
+    c.set(input, "ensureRemoteUrl", if git_present(c, url)? { url } else { c.get(source, "endpoint")? })?
+    c.set(input, "expectedRevision", c.get(source, "headSha")?)?
+    if change { c.set(input, "branchName", c.string(branch)?)? }
+    let remote = c.text(name)?
+    let destination = "remotes/$remote/$branch"
+    if core.napi.js_truthy(c.env, c.arg(3))? {
+        c.set(input, "existingBranch", c.string(destination)?)?
+        c.set(input, "setUpstream", c.boolean(false))?
+    }
+    c.set(result, "destinationRef", c.string("refs/$destination")?)?
+    c.set(result, "input", input)?
+    result
+}
+
+pub fn git_change_credential(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let account = c.arg(0)
+    let context = c.arg(1)
+    if !git_present(c, account)? || !core.napi.js_same(c.env, c.get(account, "credentialId")?, c.get(context, "accountId")?)? ||
+        !core.napi.js_is(c.env, c.get(account, "status")?, "valid")? { return c.null() }
+    let revision = c.get(account, "credentialRevision")?
+    let user = c.get(account, "providerUserId")?
+    if !core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isSafeInteger", [revision])?)? ||
+        core.napi.js_f64(c.env, revision)? < 1.0 || !core.napi.js_truthy(c.env, user)? { return c.null() }
+    let object = core.napi.js_global(c.env, "Object")?
+    if !core.napi.js_is(c.env, c.call(c.get(c.get(object, "prototype")?, "toString")?, user, [])?, "[object String]")? { return c.null() }
+    let request = c.object()?
+    git_copy(c, request, context, ["provider", "instance"])?
+    git_copy(c, request, account, ["credentialId", "credentialRevision", "providerUserId"])?
+    request
+}
+
+pub fn git_enterprise_head(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let remote = c.arg(0)
+    let head = c.arg(1)
+    let host = c.get(remote, "host")?
+    if !core.napi.js_same(c.env, host, c.arg(2))? || !core.napi.js_same(c.env, host, c.get(head, "host")?)? { return c.boolean(false) }
+    let protocol = c.get(remote, "protocol")?
+    if !core.napi.js_is(c.env, protocol, "ssh")? && !(core.napi.js_is(c.env, protocol, "https")? &&
+        core.napi.js_same(c.env, c.get(remote, "port")?, c.get(head, "port")?)?) { return c.boolean(false) }
+    let paths: Vec<u64> = []
+    for endpoint in [remote, head] {
+        let path = git_replace(c, c.get(endpoint, "path")?, r"\.git$", "", c.string("")?)?
+        paths.push(c.method(path, "toLowerCase", [])?)
+    }
+    c.boolean(core.napi.js_same(c.env, paths[0], paths[1])?)
+}

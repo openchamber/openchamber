@@ -1,0 +1,15 @@
+namespace server
+
+priv fn owned_unlocked_attach(fd: i32, generation: str) -> bool
+    needs { ocruntimebinding.Wire, ocunlockedsource.Wire } {
+    ocunlockedsource.attach(fd, generation)
+}
+
+priv fn owned_unlocked_revision() -> Option<u64> needs { ocruntimebinding.Wire, ocunlockedsource.Wire } {
+    ocunlockedsource.revision()
+}
+
+priv layer OwnedUnlocked: ocaccountsource.Runtime needs { ocruntimebinding.Wire, ocunlockedsource.Wire } {
+    fn active_api() -> Option<str> { ocunlockedsource.active_api() }
+    fn members(account: str) -> Option<ocaccountsource.Unlocked> { ocunlockedsource.members(account) }
+}

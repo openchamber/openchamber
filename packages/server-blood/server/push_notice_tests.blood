@@ -1,0 +1,58 @@
+namespace server
+
+@derive(std.Json)
+priv struct OldPushTag { priv tag: str, priv nid: u64, priv phone: u64 }
+
+priv fn notice_told(raw: str) -> str {
+    match notice_fields(try std.json.Value.parse(raw)) { .Ok(_) => "ok", .Err(reason) => reason }
+}
+
+test "plugin notice fields keep web's order and texts" {
+    assert notice_told(r#"{"title":"T","extra":1}"#) == "ok"
+    assert notice_told("{}") == "title or body required"
+    assert notice_told("[]") == "Invalid input: expected object, received array"
+    assert notice_told(r#"{"title":null}"#) == "Invalid input: expected string, received null"
+    assert notice_told(r#"{"title":" ","body":3}"#) == "Too small: expected string to have >=1 characters"
+    assert notice_told(r#"{"showWhenFocused":1}"#) == "Invalid input: expected boolean, received number"
+    match notice_fields(.None) { .Ok(_) => assert false, .Err(reason) => assert reason == "Invalid input: expected object, received undefined" }
+}
+
+test "push rows from before plugin notices load, and the older reader accepts new rows" {
+    let doc = std.json.Value.parse(r#"{"ledger":{"last":5,"open":[{"tag":"ready-ses_a","nid":5,"phone":5}],"recent":[]}}"#) ?? .Null
+    let .Some(ledger) = push_ledger(doc) else {
+        assert false
+        return
+    }
+    assert ledger.open.len() == 1 && ledger.open[0].session.is_empty()
+    push_record(mut ledger,"plugin-x",true,"ses_a")
+    let old = std.json.decode<Vec<OldPushTag>>(std.json.encode(ledger.open)) ?? []
+    assert old.len() == 2 && old[1].tag == "plugin-x"
+}
+
+test "a session keeps its newest nine plugin tags before a new one, other kinds stay" {
+    let ledger = PushLedger {}
+    for i in 0..12 {
+        ledger.last += 1
+        push_record(mut ledger,"plugin-$i",true,"ses_a")
+    }
+    push_record(mut ledger,"ready-ses_a",true)
+    push_record(mut ledger,"plugin-other",true,"ses_b")
+    notice_room(mut ledger,"plugin-new","ses_a")
+    assert ledger.open.len() == 11
+    assert ledger.open[0].tag == "plugin-3" && ledger.open[8].tag == "plugin-11"
+    assert ledger.open[9].tag == "ready-ses_a" && ledger.open[10].tag == "plugin-other"
+    for i in 0..120 { push_record(mut ledger,"plugin-many$i",true,"ses_$i") }
+    notice_room(mut ledger,"plugin-new","ses_z")
+    let count: u64 = 0
+    for row in ledger.open { if row.tag.starts_with("plugin-") { count += 1 } }
+    assert count == 99
+}
+
+test "only a session OpenCode knows reaches the push" {
+    let notice = PushNotice { title: "Build", body: "Done", session: "ses_a" }
+    let unknown = notice_payload(notice,.None,"plugin-x",7,1,[]) ?? .Null
+    assert !unknown.encode().contains("ses_a") && push_text(push_get(unknown,"data"),"url") == "/"
+    let known = notice_payload(notice,try std.json.Value.parse(r#"{"title":"Chat"}"#),"plugin-x",7,1,[]) ?? .Null
+    assert push_text(push_get(known,"data"),"url") == "/?session=ses_a" && push_text(push_get(known,"data"),"sessionName") == "Chat"
+    assert push_text(known,"phoneBody") == "Build: Done"
+}

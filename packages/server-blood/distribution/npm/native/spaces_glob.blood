@@ -1,0 +1,43 @@
+namespace core
+
+pub fn guest_home_path(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let path = c.arg(0)
+    if core.napi.js_is(c.env, path, "~")? { return c.arg(1) }
+    if !remote_test(c, path, r"^~/")? { return path }
+    c.method(forge_replace(c, c.arg(1), r"[\\/]+$", "")?, "concat", [c.method(path, "slice", [c.number(1.0)?])?])?
+}
+
+pub fn guest_path_pattern(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pattern = c.arg(0)
+    let parts: Vec<u64> = [c.string("^")?]
+    let matches = c.method(pattern, "match", [wf_pattern(c, r"(?<![^/])\*\*/|\*\*|\*|\?|[^*?]+", "g")?])?
+    if core.napi.js_truthy(c.env, matches)? {
+        let size = core.napi.js_len(c.env, matches)?.to_u64()
+        for i in 0..size {
+            let token = core.napi.js_at(c.env, matches, i.to_u32())?
+            if core.napi.js_is(c.env, token, "**/")? { parts.push(c.string("(?:.*/)?")?) }
+            else if core.napi.js_is(c.env, token, "**")? {
+                if i+1 == size && i > 0 && remote_test(c, core.napi.js_at(c.env, matches, (i-1).to_u32())?, r"[^*]/$|^/$")? {
+                    parts.push(c.string("(?:/.*)?")?)
+                } else { parts.push(c.string(".*")?) }
+            } else if core.napi.js_is(c.env, token, "*")? { parts.push(c.string("[^/]*")?) }
+            else if core.napi.js_is(c.env, token, "?")? { parts.push(c.string("[^/]")?) }
+            else {
+                let literal = forge_replace(c, token, r"[.+^${}()|[\]\\]", r"\$&", "g")?
+                if i+2 == size && core.napi.js_is(c.env, core.napi.js_at(c.env, matches, (i+1).to_u32())?, "**")? {
+                    literal = forge_replace(c, literal, r"/$", "")?
+                }
+                parts.push(literal)
+            }
+        }
+    }
+    parts.push(c.string("$")?)
+    let source = c.method(core.napi.js_list(c.env, parts)?, "join", [c.string("")?])?
+    core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [source])?
+}
+
+pub fn guest_file_valid(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let path = c.arg(0)
+    let length = core.napi.js_f64(c.env, c.get(path, "length")?)?
+    c.boolean(length > 0.0 && length <= core.napi.js_f64(c.env, c.arg(1))? && !remote_test(c, path, r"[\x00\\]|(?:^|/)\.\.(?:/|$)")?)
+}

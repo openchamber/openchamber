@@ -1,0 +1,6 @@
+dispatch.findPrompt dispatch_find_prompt call
+dispatch.newAssignment dispatch_new_assignment call
+dispatch.firstAnswer dispatch_first_answer call
+dispatch.advance dispatch_advance call
+dispatch.retire dispatch_retire call
+dispatch.leftover dispatch_leftover call

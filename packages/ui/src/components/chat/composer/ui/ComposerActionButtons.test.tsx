@@ -101,6 +101,12 @@ describe('ComposerActionButtons', () => {
         expect(primaryActions).toBe(1);
     });
 
+    test('a draft that cannot be sent yet disables the disc during a run too', async () => {
+        const { buttons, primaryActions } = await renderActions({ canAbort: true, canSend: false, click: true });
+        expect(buttons[0]?.disabled).toBe(true);
+        expect(primaryActions).toBe(0);
+    });
+
     test('a running composer that cannot queue keeps the send arrow', async () => {
         const { buttons } = await renderActions({ canAbort: true, canQueueFollowUp: false });
         expect(buttons[0]?.markup).toContain('#oc-arrow-up');

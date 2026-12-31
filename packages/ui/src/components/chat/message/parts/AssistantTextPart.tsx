@@ -10,6 +10,7 @@ import { streamPerfCount, streamPerfObserve } from '@/stores/utils/streamDebug';
 import { GeneratedJsonResultCard } from './GeneratedJsonResultCard';
 import { parseGeneratedJsonResult } from './generatedJsonResult';
 import { useGuestLinkRules } from '@/lib/guests/links';
+import { useGuestInlineWidgetRules } from '@/lib/guests/inline-widgets';
 
 type PartWithText = Part & { text?: string; content?: string; value?: string; time?: { start?: number; end?: number } };
 
@@ -32,6 +33,7 @@ const AssistantTextPart: React.FC<AssistantTextPartProps> = ({
     range,
 }) => {
     const guestLinks = useGuestLinkRules();
+    const inlineWidgets = useGuestInlineWidgetRules();
     const partWithText = part as PartWithText;
     const rawText = typeof partWithText.text === 'string' ? partWithText.text : '';
     const contentText = typeof partWithText.content === 'string' ? partWithText.content : '';
@@ -112,6 +114,7 @@ const AssistantTextPart: React.FC<AssistantTextPartProps> = ({
                 enableFileReferences={isFinalized}
                 onShowPopup={onShowPopup}
                 guestLinks={part.type === 'text' ? guestLinks : null}
+                inlineWidgets={part.type === 'text' ? inlineWidgets : null}
             />
         </div>
     );

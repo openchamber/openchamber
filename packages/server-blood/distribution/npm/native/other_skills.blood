@@ -1,0 +1,71 @@
+namespace core
+
+priv fn catalog_text(c: Call, key: str, trim: bool) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.get(c.arg(0), key)?
+    if trim && !core.napi.js_truthy(c.env, value)? { return "" }
+    let kind = core.napi.js_type(c.env, value)?
+    if kind == .Undefined || kind == .Null { return "" }
+    let text = c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [value])?
+    if trim { c.text(c.method(text, "trim", [])?)? } else { c.text(text)? }
+}
+
+pub fn catalog_key(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let repo = catalog_text(c, "normalizedRepo", true)?
+    let branch = catalog_text(c, "ref", false)?
+    let folder = catalog_text(c, "subpath", false)?
+    let identity = catalog_text(c, "identityId", true)?
+    let suffix = if branch.is_empty() { "" } else { "#$branch" }
+    c.string("${repo}${suffix}::${folder}::$identity")?
+}
+
+pub fn catalog_entry(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let item = c.arg(0)
+    c.boolean(core.napi.js_type(c.env, item)? == .Object
+        && core.napi.js_type(c.env, c.get(item, "expiresAt")?)? == .Number
+        && core.napi.js_type(c.env, c.get(item, "value")?)? == .Object)
+}
+
+pub fn catalog_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entries = c.arg(0)
+    let key = c.arg(1)
+    let entry = c.method(entries, "get", [key])?
+    if !core.napi.js_truthy(c.env, entry)? { return c.null() }
+    if core.napi.js_f64(c.env, c.arg(2))? >= core.napi.js_f64(c.env, c.get(entry, "expiresAt")?)? {
+        let _ = c.method(entries, "delete", [key])?
+        return c.null()
+    }
+    c.get(entry, "value")?
+}
+
+pub fn catalog_save(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let valid = c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [c.arg(3)])?
+    let ttl = if core.napi.js_is_true(c.env, valid)? { core.napi.js_f64(c.env, c.arg(3))? } else { 10800000.0 }
+    let entry = c.object()?
+    c.set(entry, "expiresAt", c.number(core.napi.js_f64(c.env, c.arg(4))? + ttl)?)?
+    c.set(entry, "value", c.arg(2))?
+    let _ = c.method(c.arg(0), "set", [c.arg(1), entry])?
+    c.undefined()
+}
+
+pub fn catalog_drain(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let active = core.napi.js_f64(c.env, c.arg(0))?
+    while active < 2.0 && core.napi.js_len(c.env, c.arg(1))? > 0 {
+        let ready = c.method(c.arg(1), "shift", [])?
+        active += 1.0
+        let _ = c.call(ready, c.undefined(), [])?
+    }
+    c.number(active)?
+}
+
+pub fn catalog_meta(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let payload = c.arg(0)
+    if core.napi.js_type(c.env, payload)? != .Object { return c.null() }
+    let pushed = c.get(payload, "pushed_at")?
+    let stars = c.get(payload, "stargazers_count")?
+    let finite = c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [stars])?
+    let valid = core.napi.js_type(c.env, pushed)? == .Text && core.napi.js_truthy(c.env, pushed)?
+    let result = c.object()?
+    c.set(result, "stars", if core.napi.js_is_true(c.env, finite)? { stars } else { c.null() })?
+    c.set(result, "repoUpdatedAt", if valid { pushed } else { c.null() })?
+    result
+}

@@ -1,0 +1,1379 @@
+namespace server
+
+// Folders the owner opened besides the launch folder. `openchamber-server project allow` writes this file
+// after a typed answer, and project_confirm.blood when the owner opens, creates or clones a project. A
+// project that got into the list any other way is not in here.
+// A grant names the folder itself: another folder at the same path has to be confirmed again.
+priv const PROJECT_ACCESS: str = "project-access.json"
+priv const PROJECT_LIMIT: u64 = 256
+
+@derive(std.Json, Eq)
+priv struct FolderPin {
+    pub path: str = "",
+    pub inode: u64 = 0,
+    pub born: str = "",
+    // Zero when the birth time already tells folders apart. Device numbers change across reboots.
+    pub device: u64 = 0,
+}
+
+@derive(std.Json)
+priv struct ProjectGrants {
+    pub version: u64 = 1,
+    // The profile that asked. A copied file grants nothing in another profile.
+    pub profile: FolderPin = FolderPin {},
+    pub projects: Vec<FolderPin> = [],
+}
+
+priv fn folder_pin(path: str) -> Option<FolderPin> needs { std.sys.Fs, std.os.Libc } {
+    if directory(path).is_empty() { return .None }
+    let dir = std.os.DirFd.open_dir_nofollow(path) ?? return .None
+    defer dir.close_quiet()
+    let st = dir.fstatat(".", std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
+    if !ocdirlock.numbered(st) { return .None }
+    let pin = FolderPin { path: path.clone(), inode: std.sys.stat_ino(st) }
+    let born: Option<std.os.Timespec> = std.sys.stat_birth(st)
+    if std.os.target() is .Linux {
+        let zero: [u64; 14] = [0; 14]
+        let stx = std.os.StatxBuf { mask: 0, blksize: 0, attributes: 0, nlink: 0, uid: 0, gid: 0, mode: 0, pad0: 0, ino: 0, size: 0,
+            blocks: 0, attributes_mask: 0, atime_sec: 0, atime_nsec: 0, atime_pad: 0, btime_sec: 0, btime_nsec: 0, btime_pad: 0,
+            ctime_sec: 0, ctime_nsec: 0, ctime_pad: 0, mtime_sec: 0, mtime_nsec: 0, mtime_pad: 0, rdev_major: 0, rdev_minor: 0,
+            dev_major: 0, dev_minor: 0, spare: zero }
+        // STATX_INO | STATX_BTIME
+        let asked = try dir.statx_self(0x900, mut stx)
+        if asked.is_ok() && (stx.mask & 0x900) == 0x900 && stx.ino == pin.inode {
+            pin.born = "${stx.btime_sec}.${stx.btime_nsec}"
+        }
+    } else if born is .Some(at) { pin.born = "${at.sec}.${at.nsec}" }
+    if pin.born.is_empty() { pin.device = std.sys.stat_dev(st) }
+    .Some(pin)
+}
+
+// None when the file is damaged or is not a private file of this user. No file is no grants.
+priv fn project_grants(profile: str) -> Option<ProjectGrants> needs { std.sys.Fs, std.os.Libc } {
+    let file = "$profile/$PROJECT_ACCESS"
+    let st = match (try std.os.lstat(file)) {
+        .Ok(found) => found,
+        .Err(reason) => return if reason.code == std.os.ENOENT { .Some(ProjectGrants {}) } else { .None },
+    }
+    if std.sys.stat_meta(st).kind != .File || std.sys.stat_nlink(st) != 1 || (std.sys.stat_mode(st) & 0o7777) != 0o600 ||
+        std.os.current_euid() != .Some(std.sys.stat_uid(st)) { return .None }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(file, 262144) ?? return .None
+    let doc: ProjectGrants = std.json.decode(bytes.to_str() ?? return .None) ?? return .None
+    if doc.version != 1 || doc.projects.len() > PROJECT_LIMIT { return .None }
+    .Some(move doc)
+}
+
+// Confirmed folders that are still the same folders, read again for every request.
+priv fn project_paths(config: Access) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
+    let out: Vec<str> = []
+    if std.os.target() is .Windows { return out }
+    if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() ||
+        config.profile.path.is_empty() { return out }
+    let .Some(doc) = project_grants(config.profile.path) else { return out }
+    if doc.projects.is_empty() || !valid_profile(config) || folder_pin(config.profile.path) != .Some(doc.profile.clone()) { return out }
+    for grant in doc.projects {
+        if grant.path != config.root && separate(grant.path, config.profile.path) &&
+            folder_pin(grant.path) == .Some(grant.clone()) { out.push(grant.path.clone()) }
+    }
+    out
+}
+
+// The launch folder comes first.
+priv fn project_roots(config: Access) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
+    let out: Vec<str> = [config.root.clone()]
+    for path in project_paths(config) { out.push(path.clone()) }
+    out
+}
+
+priv fn terminal_project_route(id: u32) -> bool {
+    (id >= 5 && id <= 9) || id == 11 || id == 12 || (id >= 840 && id <= 842)
+}
+
+// Requests that work in a confirmed folder. Everything else keeps the launch folder: it holds state
+// or a lock that belongs to that folder alone.
+priv fn project_route(id: u32) -> bool {
+    if terminal_project_route(id) { return true }
+    if id == 100 || id == 2215 || node_bootstrap(id) || file_open_route(id) { return true }
+    if id >= 110 && id <= 117 || id == 130 { return true }
+    if id >= 178 && id <= 180 { return true }
+    if session_control_route(id) || id == 287 { return true }
+    if connection_route(id) || node_provider_route(id) || id == 184 || id == 185 || id == 188 || id == 189 || id == 190 { return true }
+    // Watches belong to the profile. The handler checks each saved folder itself.
+    if pull_watch_route(id) { return true }
+    // Owner-side reads only. A hub still sees just the launch checkout.
+    if id == 1920 || id == 1924 || id == 1925 { return true }
+    // Walkthroughs of the folder's own changes.
+    if id >= 610 && id <= 615 { return true }
+    match id {
+        2 | 4 | 10 | 48 | 60 | 61 | 90 | 91 | 92 | 93 | 144 | 148 | 149 | 843 | 1548 | 1549 | 1706 | 1707 | 1741 | 1743 | 1744 | 1780 | 2041 => true,
+        _ => (id >= 15 && id <= 32) || (id >= 38 && id <= 40) || (id >= 80 && id <= 85) || id == 89 || git_init_route(id) ||
+            id == 165 || id == 166 || id == 168,
+    }
+}
+
+// The folder a request names in its header or, without one, in its query.
+priv fn request_folder(req: http.Request) -> str {
+    if directory_present(req) {
+        // Fetch sends a ByteString. Read it exactly as directory_scope does at admission.
+        let fields = request_headers(req) ?? return ""
+        let raw = fields.get("x-opencode-directory") ?? return ""
+        if ocdirlock.rooted(raw) && fields.get("x-opencode-directory-encoding").is_none() { return ocdirlock.wire(raw) }
+        let path = ""
+        std.enc.push_percent_decode(mut path, raw) ?? return ""
+        return ocdirlock.wire(path)
+    }
+    let query = std.text.from_utf8_slice(req.query()) ?? return ""
+    for (name, value) in request_query(query) ?? return "" {
+        if name == "directory" || name == "location[directory]" { return value.clone() }
+    }
+    ""
+}
+
+// The same server for a request that names a confirmed folder, otherwise the launch folder.
+priv fn project_access(req: http.Request, config: Access) -> Access needs { std.sys.Fs, std.os.Libc } {
+    project_request_scope(req, config, request_folder(req))
+}
+
+// What a person does to a chat besides writing in it. The route table fixes the path.
+priv fn checkout_action(id: u32) -> bool {
+    id == 29 || id == 30 || id == 32 || id == 61 || id == 287 || (id >= 111 && id <= 117) || (id >= 178 && id <= 180) ||
+        (session_control_route(id) && !checkout_jobs(id))
+}
+
+// Background commands name the checkout and no chat. session_jobs checks the chat of each one.
+priv fn checkout_jobs(id: u32) -> bool { id == 2222 || id == 2223 }
+
+// A ready checkout can host a chat without becoming a general project root.
+// Core must independently place an existing chat here (see chat_home).
+priv fn checkout_request(req: http.Request, config: Access, folder: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if !config.managed || config.supervised.is_some() || !config.git_writes ||
+        !folder.starts_with("${config.profile.path}/worktrees/") { return false }
+    let path = std.text.from_utf8_slice(req.path()) ?? return false
+    let checkout_read = (req.method() == http.Method.Get && match req.route_id {
+        2 | 2250 | 2251 | 2254 | 2255 | 2256 | 2257 | 2258 | 2259 | 2260 => match path {
+            "/api/agent" | "/api/config" | "/api/command" | "/api/location" | "/api/form" |
+            "/api/permission/request" | "/api/mcp" | "/api/vcs" | "/api/shell" | "/api/debug/location" => true,
+            _ => false,
+        },
+        2252 | 2253 | 1665 => machine_catalog(path),
+        1780 => {
+            let selected = false
+            for (key,value) in parameters(req) ?? return false {
+                if value != folder || (key != "path" && key != "directory") { return false }
+                if key == "path" { selected = true }
+            }
+            selected
+        },
+        4 | 15 | 16 | 17 | 18 | 19 | 168 | 184 | 230 | 683 | 881 | 1723 | 2211 | 2212 | 2214 => true,
+        _ => false,
+    }) ||
+        (req.method() == http.Method.Post && req.route_id == 26 && path == "/api/git/projects") ||
+        (req.method() == http.Method.Post && req.route_id == 1782) || req.route_id == 1784 || req.route_id == 1785
+    let create = req.method() == http.Method.Post && req.route_id == 22 && path == "/api/session"
+    // The Files panel names the open checkout and no chat.
+    let save = checkout_change(req)
+    let id = request_chat(req)
+    if req.route_id == 1743 && req.method() == http.Method.Post {
+        let ask = ocknowledge.sync_request(req.body_bytes()) ?? return false
+        if ask.directory != folder || !work_id(ask.session) { return false }
+        id = ask.session.clone()
+    } else if req.route_id == 148 && req.method() == .Get {
+        for (key,value) in parameters(req) ?? return false {
+            if key == "sessionId" { id = value.clone() }
+        }
+        if !work_id(id) { return false }
+    } else if checkout_action(req.route_id) {
+        if !work_id(id) { return false }
+    } else if !checkout_read && !create && !save && !checkout_jobs(req.route_id) {
+        if !work_id(id) { return false }
+        let base = "/api/session/$id"
+        if req.method() == http.Method.Get {
+            if path != base && path != "$base/message" && path != "$base/inbox" &&
+                path != "/api/session-todos/$id" && path != "/api/experimental/session/$id/asset" { return false }
+        } else if req.method() != http.Method.Post ||
+            !((req.route_id == 27 && path == "$base/model") || (req.route_id == 31 && path == "$base/agent") ||
+                (req.route_id == 28 && path == "$base/prompt") || (req.route_id == 60 && path == "$base/view")) { return false }
+    }
+    checkout_open(config, folder, id, checkout_read, save || checkout_action(req.route_id) || checkout_jobs(req.route_id))
+}
+
+// Whether the folder is a ready worktree of the launch project now.
+priv fn checkout_open(config: Access, folder: str, id: str, checkout_read: bool, save: bool) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if !config.managed || config.supervised.is_some() || !config.git_writes ||
+        !folder.starts_with("${config.profile.path}/worktrees/") { return false }
+    let .Some(origin) = config.git_origin else { return false }
+    let tree = tree_identity(config,origin) ?? return false
+    if origin.root != config.root || (std.path.parent(folder) ?? "") != tree.root || resolved_path(folder) != folder ||
+        worktree_primary(folder) != config.root || !repo_missing("${tree.journal}.pending") { return false }
+    let .Some((admin,head)) = chat_checkout(tree,folder) else { return false }
+    let sealed = !repo_missing("$admin/openchamber-move")
+    let prefix = "${tree.journal}.move-"
+    // A fork or a subagent of the moved chat has no MOVE of its own. The one that made the checkout decides.
+    if sealed && !id.is_empty() && !repo_missing("$prefix$id") { return moved_checkout(tree,folder,id,admin,head) }
+    // Composer reads carry no session ID. A missing seal must not turn a
+    // recorded MOVE into an ordinary checkout.
+    for entry in std.sys.Fs.list(config.profile.path) ?? return false {
+        let file = "${config.profile.path}/${entry.name}"
+        if !file.starts_with(prefix) { continue }
+        let session = file[prefix.len()..file.len()].clone()
+        // A MOVE that is still writing its journal must not lose a save.
+        let pending = save && session.ends_with(".pending")
+        if pending { session = session[0..session.len() - 8].clone() }
+        if !work_id(session) { continue }
+        let rec = std.json.Value.parse(repo_text(file) ?? return false) ?? return false
+        if field_text(rec,"target") == folder {
+            return !pending && sealed && (checkout_read || save || !id.is_empty()) && moved_checkout(tree,folder,session,admin,head)
+        }
+    }
+    !sealed
+}
+
+priv fn moved_checkout(tree: TreeScope, folder: str, id: str, admin: str, head: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let origin = tree.origin
+    let journal = "${tree.journal}.move-$id"
+    if !repo_missing("$journal.pending") { return false }
+    let rec = std.json.Value.parse(repo_text(journal) ?? return false) ?? return false
+    let req = queue_value(rec,"request")
+    let claim = field_text(rec,"claim")
+    if !answer_unique(rec) || field_text(rec,"phase") != "done" || claim.len() != 64 ||
+        field_text(req,"owner") != tree.owner || field_text(req,"common") != origin.common_dir ||
+        field_text(req,"session") != id || field_text(rec,"source") != origin.root ||
+        field_text(rec,"target") != folder || field_text(rec,"directory") != folder ||
+        field_text(rec,"target_admin") != admin || field_text(rec,"head") != head { return false }
+    let seal = std.json.Value.parse(repo_text("$admin/openchamber-move") ?? return false) ?? return false
+    answer_unique(seal) && field_text(seal,"claim") == claim && field_text(seal,"admin") == admin &&
+        field_text(seal,"head") == head
+}
+
+priv fn chat_checkout(tree: TreeScope, folder: str) -> Option<(str,str)> needs { std.sys.Fs, std.os.Libc } {
+    let origin = tree.origin
+    let book = std.json.Value.parse(repo_text(tree.journal) ?? return .None) ?? return .None
+    if !answer_unique(book) || field_text(book,"owner") != tree.owner || field_text(book,"common") != origin.common_dir { return .None }
+    let entries = queue_value(book,"entries")
+    let admin = ""
+    let head = ""
+    for i in 0..entries.len() {
+        let entry = entries.at(i) ?? return .None
+        if field_text(entry,"path") != folder { continue }
+        if !admin.is_empty() || field_text(entry,"status") != "ready" { return .None }
+        admin = field_text(entry,"admin")
+        head = field_text(entry,"head")
+        if admin.is_empty() || head.is_empty() { return .None }
+    }
+    if (std.path.parent(admin) ?? "") != "${origin.common_dir}/worktrees" ||
+        (repo_text("$folder/.git") ?? "").trim() != "gitdir: $admin" ||
+        (repo_text("$admin/commondir") ?? "").trim() != "../.." { return .None }
+    let target = origin.clone()
+    target.root = folder.clone()
+    target.git_dir = admin.clone()
+    let stamp = refs_stamp(target)
+    if stamp.is_empty() || repo_text(tree_marker(tree,folder)) != .Some("${tree.owner}:$stamp") { return .None }
+    .Some((admin,head))
+}
+
+// Archive requests can name the chat in the JSON body alone. Pin that leaf
+// for the work gate. No automation or fork grant follows from the launch folder.
+priv fn project_request_scope(req: http.Request, config: Access, folder: str) -> Access needs { std.sys.Fs, std.os.Libc } {
+    if checkout_request(req, config, folder) {
+        let scope = project_scoped(config, folder)
+        if req.method() == .Get || req.route_id == 1743 || checkout_change(req) || req.route_id == 1700 || req.route_id == 1782 || req.route_id == 1785 ||
+            checkout_action(req.route_id) || checkout_jobs(req.route_id) {
+            scope.checkout_pin = folder_pin(folder)
+            if scope.checkout_pin.is_none() { return config.clone() }
+            // The queue asks about this checkout again before it sends. git_writes stays off.
+            if req.route_id >= 111 && req.route_id <= 117 { scope.git_origin = config.git_origin.clone() }
+            // The pin a goal is saved with, as in a project below.
+            if req.route_id == 61 && !owner_request(req, config) && browser_work(config) {
+                scope.automation_root = fork_root(folder)
+                scope.session_tree_root = Profile {}
+            }
+        }
+        return scope
+    }
+    if git_folder_scope(req.route_id, config, folder) is .Some(scope) { return scope.clone() }
+    if managed_chat_root(config, folder) && managed_chat_defaults(req) && valid_profile(config) && !directory(folder).is_empty() {
+        return project_scoped(config, folder)
+    }
+    let scope = project_for_folder(config, folder)
+    // A browser or a device also needs a pin to save a goal or take a chat over.
+    // Only pin a different root after project_for_folder accepted it.
+    let metadata = req.route_id == 61 && !owner_request(req, config) && scope.root != config.root && scope.root == folder
+    if browser_work(config) && (metadata || (browser_work_route(req.route_id) && managed_chat_name(config, scope.root))) {
+        scope.automation_root = fork_root(scope.root)
+        scope.session_tree_root = Profile {}
+    }
+    scope
+}
+
+// Git in a folder the owner opened: a confirmed project, or a checkout this
+// profile made. The worker binds the repository before anything runs.
+priv fn git_folder_route(id: u32) -> bool {
+    id == 4 || id == 13 || (id >= 80 && id <= 89) || (id >= 90 && id <= 93) || id == 144 || id == 145 || git_init_route(id) ||
+        (id >= 225 && id <= 227) || (id >= 235 && id <= 268) || tree_route(id) || id == 394 || (id >= 610 && id <= 615)
+}
+
+priv fn git_folder_scope(id: u32, config: Access, folder: str) -> Option<Access> needs { std.sys.Fs, std.os.Libc } {
+    if !config.git_writes || !config.queue_root.is_empty() || !git_folder_route(id) || folder == config.root ||
+        directory(folder).is_empty() { return .None }
+    let primary = if folder.starts_with("${config.profile.path}/worktrees/") { worktree_primary(folder) } else { folder.clone() }
+    if !project_roots(config).contains(primary) { return .None }
+    // Worktree routes run in the project and name the checkout.
+    let root = if tree_route(id) { primary.clone() } else { folder.clone() }
+    if root == config.root { return .Some(config.clone()) }
+    let scope = project_scoped(config, root)
+    scope.git_writes = true
+    scope.git_primary = primary
+    .Some(scope)
+}
+
+priv fn git_folder_bound(id: u32, mut config: Access) -> Option<http.Response>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Env, ocrepo.Native } {
+    if config.git_primary.is_empty() {
+        // The launch folder can get its repository after the server started.
+        if config.git_writes && config.git_origin.is_none() { config.git_origin = repo_bind(config.root) }
+        return .None
+    }
+    config.git_origin = repo_bind(config.root)
+    if config.git_primary != config.root {
+        let denied = problem(403, "Directory not authorized")
+        let primary = repo_bind(config.git_primary) ?? return .Some(denied)
+        let tree = tree_identity(config, primary) ?? return .Some(denied)
+        let owned = tree_owned(tree, config.root)
+        if owned.is_none() || owned != config.git_origin { return .Some(denied) }
+    }
+    // Reading needs no repository of ours. A change without one is refused.
+    if config.git_origin.is_none() && !repo_route(id) && !git_init_route(id) { config.git_writes = false }
+    .None
+}
+
+// The folder of a chat for work that no request started: a project, a dated chat or a worktree of the project.
+priv fn chat_work_scope(config: Access, folder: str, id: str) -> Option<Access> needs { std.sys.Fs, std.os.Libc } {
+    if folder.is_empty() { return .None }
+    let scope = project_for_folder(config, folder)
+    if scope.root == folder { return .Some(scope) }
+    if !checkout_open(config, folder, id, false, true) { return .None }
+    scope = project_scoped(config, folder)
+    scope.checkout_pin = folder_pin(folder)
+    if scope.checkout_pin.is_none() { return .None }
+    .Some(scope)
+}
+
+priv fn project_for_folder(config: Access, folder: str) -> Access needs { std.sys.Fs, std.os.Libc } {
+    if folder.is_empty() || folder == config.root || (!managed_chat_open(config, folder) && !project_paths(config).contains(folder)) { return config.clone() }
+    project_scoped(config, folder)
+}
+
+// Grants that belong to the launch folder do not follow.
+priv fn project_scoped(config: Access, folder: str) -> Access {
+    let scope = config.clone()
+    if folder == config.root { return scope }
+    scope.queue_root = config.root.clone()
+    scope.checkout_pin = .None
+    scope.root = folder.clone()
+    scope.git_live = GitGrant {}
+    scope.git_writes = false
+    scope.git_peer = .None
+    scope.git_origin = .None
+    scope.fork_root = Profile {}
+    scope.session_work_root = Profile {}
+    scope.assist_root = Profile {}
+    scope.automation_root = Profile {}
+    scope
+}
+
+priv fn project_refused(req: http.Request, config: Access, scope: Access) -> Option<http.Response> needs { std.sys.Fs, std.os.Libc } {
+    if scope.checkout_pin.is_some() && req.method() == .Get && (req.route_id == 683 || req.route_id == 881 || req.route_id == 1723 || req.route_id == 230) { return .None }
+    if scope.checkout_pin.is_some() && checkout_change(req) { return .None }
+    if scope.root == config.root || project_route(req.route_id) || (!scope.git_primary.is_empty() && git_folder_route(req.route_id)) { return .None }
+    if managed_chat_defaults(req) && (managed_chat_root(config, scope.root) || managed_chat_name(config, scope.root)) { return .None }
+    // The worktree batch is a read despite its POST body. git_batch restricts
+    // each row to the selected root, and project_scoped drops live Git access.
+    let read = (req.method() == .Get && match req.route_id {
+        13 | 154 | 155 | 230 | 683 | 881 | 1630 | 1670 | 1723 => true,
+        _ => false,
+    }) ||
+        (req.method() == .Post && req.route_id == 147)
+    if read && project_paths(config).contains(scope.root) { return .None }
+    if browser_work_route(req.route_id) && browser_work(scope) && managed_chat_name(config, scope.root) { return .None }
+    .Some(json(403, r#"{"error":"Only the folder this server was started in has this","code":"project_route_unavailable"}"#))
+}
+
+// A worker can start after a grant was revoked. A directory header already had to
+// match an open root at admission. Some query-only routes also accept subfolders.
+priv fn project_dispatch(req: http.Request, config: Access) -> ChatScope needs { std.sys.Fs, std.os.Libc } {
+    let named = request_folder(req)
+    // The query selects a checkout within the launch repository, not a
+    // different project. git_write_pinned verifies it through tree_scope.
+    if tree_route(req.route_id) && !directory_present(req) && !named.is_empty() {
+        return ChatScope { config: git_folder_scope(req.route_id, config, named) ?? config.clone(), refused: .None }
+    }
+    let scope = project_request_scope(req, config, named)
+    // The local sync client names both the checkout and the session in the
+    // body. Never replace a directory supplied in the header or query.
+    if req.route_id == 1743 && named.is_empty() && !directory_present(req) {
+        if ocknowledge.sync_request(req.body_bytes()) is .Some(ask) && ask.directory.starts_with("${config.profile.path}/worktrees/") {
+            scope = project_request_scope(req, config, ask.directory)
+        }
+    }
+    if named.is_empty() && browser_work(config) && (req.route_id == 307 || req.route_id == 308) {
+        let body = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
+        let folder = field_text(body, "directory")
+        if managed_chat_name(config, folder) { scope = project_request_scope(req, config, folder) }
+    }
+    let id = req.route_id
+    if !named.is_empty() && named != scope.root && (directory_present(req) || id == 683 || id == 1723 ||
+        (id >= 15 && id <= 18) || file_change_route(id) || git_route(id) || git_write_route(id) ||
+        (id >= 110 && id <= 117) || terminal_project_route(id)) {
+        return ChatScope { config: scope, refused: .Some(problem(403, "Directory not authorized")) }
+    }
+    let refused = project_refused(req, config, scope)
+    ChatScope { config: scope, refused }
+}
+
+// Which folder a chat works in. OpenCode answers for every chat in its database, so the folder decides.
+priv struct ChatPlace {
+    directory: str = "",
+    canonical_chat: bool = false,
+    // The main checkout when the folder is a linked worktree.
+    primary: str = "",
+    project: str = "",
+    gone: bool = false,
+}
+
+@derive(Eq)
+priv enum ChatHome { Unknown, Foreign, Absent, In(str) }
+
+// A read that has begun before the folder of its chat is known. The answer waits.
+priv struct ChatGate {
+    id: str,
+    // Empty when the request named no folder.
+    root: str,
+    meta: http.RequestMeta,
+    conn: http.ConnId,
+    head_only: bool = false,
+    until: u64 = 0,
+    bytes: u64 = 0,
+    full: bool = false,
+    held: Vec<http.PipeAction> = [],
+    // A change is not sent before the folder is known.
+    write: bool = false,
+    send: Option<ChatSend> = .None,
+}
+
+// A request for the pipe that starts between two of its turns.
+priv struct ChatSend {
+    conn: http.ConnId,
+    meta: http.RequestMeta,
+    upstream: http.ClientRequest,
+    flight: http.FlightId,
+    head_only: bool = false,
+    minor: u8 = 1,
+}
+
+// One list on its way. OpenCode fills its pages with the chats of every folder, and the interface takes a
+// page without rows that has a next one for a failure. So pages are read until the list is as long as asked.
+priv struct ChatList {
+    roots_only: bool = false,
+    // Empty when the request named no folder.
+    root: str = "",
+    meta: http.RequestMeta = http.RequestMeta {},
+    data_dir: str = "",
+    // Only the list of chats has pages. The list of running ones names no folders, so it waits for them.
+    paged: bool = false,
+    held: Option<http.PipeAction> = .None,
+    until: u64 = 0,
+    // The filters of the request, without the page and its size.
+    query: str = "",
+    wanted: u64 = 0,
+    // The page that is being read. Cut means that it ends with the last row there is room for.
+    cursor: str = "",
+    cut: bool = false,
+    // The cursor of the request goes towards the beginning of the list.
+    back: bool = false,
+    // Of the first page, the other way.
+    behind: str = "",
+    rows: Vec<str> = [],
+    seen: Set<str> = Set.new(),
+}
+
+priv enum ChatPage { Done(str), More(str), Later, Failed }
+
+priv struct ChatStreamFilter {
+    nodes: bool = false,
+    input: std.bytes.Bytes = std.bytes.Bytes.new(),
+    deltas: ocevents.Hold = ocevents.Hold.new(),
+    tracker: ocevents.Tracker = ocevents.Tracker.new(),
+    held: Vec<(str, str)> = [],
+    meta: http.RequestMeta = http.RequestMeta {},
+    conn: http.ConnId,
+    flight: http.FlightId = http.FlightId.new(1),
+    minor: u8 = 1,
+    // Bytes that came from OpenCode, shown or not, and when the last of them were gone through.
+    taken: u64 = 0,
+    heard: u64 = 0,
+    // When the first of them came, and the messages announced since. See stream_ends.blood.
+    opened: u64 = 0,
+    told: Vec<str> = [],
+    // Events that may be shown and wait for the reader, from `first` on. `offset` bytes of that one are sent.
+    out: Vec<str> = [],
+    first: u64 = 0,
+    offset: u64 = 0,
+    waiting: u64 = 0,
+    // The folders the last events were checked against. Those before `doubt` came earlier and are checked again.
+    roots: Vec<str> = [],
+    doubt: u64 = 0,
+    // The chats of the event at `first`, once it was read for that. A farewell needs no known folder.
+    read: bool = false,
+    chats: Vec<str> = [],
+    farewell: bool = false,
+    // The reader has room, but the folder of that chat is unknown. When to look again, and when to give up.
+    look: u64 = 0,
+    until: u64 = 0,
+    // The reader has room for the next piece.
+    due: bool = false,
+    // OpenCode has ended the stream.
+    ended: bool = false,
+    broken: bool = false,
+}
+
+// A question about a chat that OpenCode did not answer: when a waiting event may ask it again, and the pause before that.
+@derive(Copy)
+priv struct ChatRetry { at: u64, pause: u64 }
+
+priv struct ChatPlaces {
+    active_chats: Vec<str> = [],
+    // A chat entered a worktree whose events the feed does not pass yet.
+    entered: bool = false,
+    known: Map<str, ChatPlace> = Map.new(),
+    // The IDs of this host's chats, wherever their folder is. A deleted one leaves.
+    // The older half is dropped first.
+    hosted: Set<str> = Set.new(),
+    hosted_before: Set<str> = Set.new(),
+    // Until when OpenCode had no such chat.
+    absent: Map<str, u64> = Map.new(),
+    wanted: Set<str> = Set.new(),
+    retries: Map<str, ChatRetry> = Map.new(),
+    // OpenCode's own project id by launch or confirmed folder. It places chats of deleted worktrees.
+    projects: Map<str, str> = Map.new(),
+    // As of the last look, at most PROJECT_LOOK old. Events use it, requests read the file.
+    roots: Vec<str> = [],
+    looked: u64 = 0,
+    gates: Map<u64, ChatGate> = Map.new(),
+    lists: Map<u64, ChatList> = Map.new(),
+    // Messages accepted lately. A stopping server announces them first, see stream_ends.blood.
+    confirmed: Vec<Confirmed> = [],
+    sends: Vec<ChatSend> = [],
+    streams: Map<u64, ChatStreamFilter> = Map.new(),
+    // Something was learned since the last turn of the proxy.
+    fresh: bool = false,
+}
+
+priv const PROJECT_LOOK: u64 = 200000000
+priv const CHAT_WAIT: u64 = 5000000000
+priv const CHAT_PLACES: u64 = 8192
+priv const HOST_SESSIONS: u64 = 25000
+priv const CHAT_HELD: u64 = 16777216
+priv const CHAT_ROWS: u64 = 500
+// The pause doubles with every failure, from the first to the last.
+priv const CHAT_RETRY_FIRST: u64 = 250000000
+priv const CHAT_RETRY_LAST: u64 = 4000000000
+
+priv fn small_text(file: str) -> str needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(file, 4096) ?? return ""
+    (bytes.to_str() ?? return "").trim().clone()
+}
+
+// The main checkout of a linked worktree, if both ends point at each other.
+priv fn worktree_primary(path: str) -> str needs { std.sys.Fs } {
+    let pointer = small_text("$path/.git")
+    if !pointer.starts_with("gitdir: ") { return "" }
+    let admin = ocdirlock.wire(pointer[8..pointer.len()].trim().clone())
+    if !ocdirlock.absolute(admin) { return "" }
+    let trees = std.path.parent(admin) ?? return ""
+    let common = std.path.parent(trees) ?? return ""
+    if trees != "$common/worktrees" || !common.ends_with("/.git") || ocdirlock.wire(small_text("$admin/gitdir")) != "$path/.git" { return "" }
+    std.path.parent(common) ?? ""
+}
+
+priv fn inside(path: str, root: str) -> bool { path == root || path.starts_with("$root/") }
+
+// Open folders can contain each other. A chat belongs to the innermost one.
+priv fn project_nearest(roots: Vec<str>, path: str) -> str {
+    let best = ""
+    for root in roots { if root.len() > best.len() && inside(path, root) { best = root.clone() } }
+    best
+}
+
+priv fn host_session(places: ChatPlaces, id: str) -> bool { places.hosted.contains(id) || places.hosted_before.contains(id) }
+
+priv fn host_session_seen(mut places: ChatPlaces, id: str) {
+    if places.hosted.contains(id) { return }
+    if places.hosted.len() >= HOST_SESSIONS { places.hosted_before = std.mem.take(mut places.hosted) }
+    let _ = places.hosted.insert(id.clone())
+}
+
+priv fn host_session_gone(mut places: ChatPlaces, id: str) {
+    let _ = places.hosted.remove(id)
+    let _ = places.hosted_before.remove(id)
+}
+
+priv fn chat_learn(mut places: ChatPlaces, id: str, raw_folder: str, project: str) needs { std.sys.Fs, std.os.Libc } {
+    if id.is_empty() || raw_folder.is_empty() { return }
+    host_session_seen(mut places, id)
+    // Core can return C:/ on creation and C:\ after reloading the same chat.
+    let folder = ocdirlock.wire(raw_folder)
+    if std.os.target() is .Windows && !ocdirlock.absolute(folder) && !folder.starts_with("/spaces/") { folder = "" }
+    if !project.is_empty() && project != "global" && places.roots.contains(folder) && !places.projects.contains(project) {
+        places.projects.insert(project.clone(), folder.clone())
+    }
+    if places.known.get_view(id) is .Some(old) && old.directory == folder && !old.gone { return }
+    if places.known.len() >= CHAT_PLACES { places.known.clear() }
+    let place = ChatPlace { directory: folder.clone(), project: project.clone() }
+    if (std.path.file_name(folder) ?? "").starts_with("session-") { place.canonical_chat = !directory(folder).is_empty() }
+    let near = false
+    for root in places.roots { if inside(folder, root) { near = true } }
+    if !near && !folder.is_empty() {
+        place.primary = worktree_primary(folder)
+        place.gone = match (try std.os.lstat(folder)) { .Ok(_) => false, .Err(reason) => reason.code == std.os.ENOENT }
+    }
+    places.known.insert(id.clone(), move place)
+    let _ = places.wanted.remove(id)
+    let _ = places.absent.remove(id)
+    places.fresh = true
+}
+
+priv fn chat_learn_row(mut places: ChatPlaces, row: std.json.Value) -> str needs { std.sys.Fs, std.os.Libc } {
+    let id = field_text(row, "id")
+    chat_learn(mut places, id, field_text(row.get("location") ?? .Null, "directory"), field_text(row, "projectID"))
+    id
+}
+
+priv fn chat_home(places: ChatPlaces, config: Access, roots: Vec<str>, id: str, now: u64, named: str = "") -> ChatHome {
+    let .Some(place) = places.known.get_view(id) else {
+        if places.absent.lookup(id) is .Some(until) && now < until {
+            if named.starts_with("${config.profile.path}/worktrees/") { return .Foreign }
+            return .Absent
+        }
+        return .Unknown
+    }
+    // Admission checked the MOVE journal. Core must independently place
+    // the same session in that exact checkout, including on a cold read.
+    if named.starts_with("${config.profile.path}/worktrees/") {
+        if place.directory == named && place.primary == config.root && roots.contains(config.root) { return .In(named.clone()) }
+        return .Foreign
+    }
+    if (config.local_spaces || config.place_enabled) && place.directory.starts_with("/spaces/") { return .In(config.root.clone()) }
+    if place.canonical_chat && managed_chat_name(config, place.directory) { return .In(place.directory.clone()) }
+    let home = project_nearest(roots, place.directory)
+    if home.is_empty() && !place.primary.is_empty() { home = project_nearest(roots, place.primary) }
+    if !home.is_empty() { return .In(home) }
+    if place.gone && places.projects.lookup(place.project) is .Some(root) && roots.contains(root) { return .In(root) }
+    .Foreign
+}
+
+// Chats that other parts of the server may still remember from before a folder was closed.
+priv fn chat_closed(places: ChatPlaces, config: Access) -> Vec<str> {
+    let out: Vec<str> = []
+    if !config.managed { return out }
+    for id in places.known.keys_view() { if chat_home(places, config, places.roots, id, 0) == .Foreign { out.push(id.clone()) } }
+    out
+}
+
+// The chat in the path of a request.
+priv fn request_chat(req: http.Request) -> str {
+    if connection_route(req.route_id) || mcp_route(req.route_id) || (req.route_id >= 33 && req.route_id <= 35) { return "" }
+    // A move may name a session on the peer, not in this Core's history.
+    if req.route_id == 1940 || req.route_id == 1941 || req.route_id == 1943 { return "" }
+    for part in (std.text.from_utf8_slice(req.path()) ?? "").split("/") {
+        if part.starts_with("ses_") && safe_id(part) { return part.clone() }
+    }
+    ""
+}
+
+priv fn chat_foreign() -> http.Response {
+    json(403, r#"{"error":"This chat belongs to a folder that is not open here","code":"session_directory_not_authorized"}"#)
+}
+
+// OpenCode makes a child in the folder of its parent, whatever folder the request names. A chat can move, so
+// what is known about the parent is asked again. None when the body names no usable chat.
+priv fn chat_parent(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<str> {
+    if req.route_id != 22 || !config.managed || config.supervised.is_some() { return .Some("") }
+    let named = (std.json.Value.parse_bytes(req.body_bytes()) ?? .Null).get("parentID") ?? .Null
+    if named.is_null() { return .Some("") }
+    let id = named.as_str() ?? return .None
+    if !id.starts_with("ses_") || !safe_id(id) { return .None }
+    pages.with_mutex { mut p =>
+        let _ = p.places.known.remove(id)
+        let _ = p.places.absent.remove(id)
+        let _ = p.places.wanted.insert(id.clone())
+    }
+    .Some(id)
+}
+
+// Events of a dated chat or a moved one carry a folder that is no project root. True when it was added.
+priv fn chat_active(mut places: ChatPlaces, folder: str) -> bool {
+    if places.active_chats.contains(folder) { return false }
+    if places.active_chats.len() >= 128 { places.active_chats = places.active_chats.slice(1, 128) }
+    places.active_chats.push(folder.clone())
+    places.looked = 0
+    true
+}
+
+// What one request may use. `waiting` is the chat whose folder is not known yet.
+priv struct ChatScope {
+    config: Access,
+    waiting: str = "",
+    refused: Option<http.Response> = .None,
+}
+
+// The chat decides the folder when the request names none.
+priv fn chat_scope(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> ChatScope
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let dispatched = project_dispatch(req, config)
+    if dispatched.refused.is_some() { return dispatched }
+    let scope = move dispatched.config
+    if managed_chat_name(config, scope.root) {
+        pages.with_mutex { mut p => let _ = chat_active(mut p.places, scope.root) }
+    }
+    let id = request_chat(req)
+    if !config.managed || config.supervised.is_some() || id.is_empty() { return ChatScope { config: scope } }
+    let roots = project_roots(config)
+    let home = pages.with_mutex { mut p =>
+        if p.places.roots != roots { p.places.roots = roots.clone() }
+        let found = chat_home(p.places, config, roots, id, std.sys.Clock.now(), scope.root)
+        if found == .Unknown { let _ = p.places.wanted.insert(id.clone()) }
+        move found
+    }
+    match home {
+        .Unknown => ChatScope { config: scope, waiting: id },
+        // OpenCode says so itself.
+        .Absent => ChatScope { config: scope },
+        .Foreign => ChatScope { config: scope, refused: .Some(chat_foreign()) },
+        .In(root) => {
+            if !request_folder(req).is_empty() && root != scope.root { return ChatScope { config: scope, refused: .Some(chat_foreign()) } }
+            if request_folder(req).is_empty() && checkout_action(req.route_id) {
+                if chat_checkout_scope(req, config, pages, id) is .Some(away) { return ChatScope { config: away.clone() } }
+            }
+            let next = if scope.root == root && scope.checkout_pin.is_some() { scope.clone() }
+                else if req.route_id == 61 || managed_chat_name(config, root) { project_request_scope(req, config, root) } else { project_scoped(config, root) }
+            if next.root != root { return ChatScope { config: scope, refused: .Some(chat_foreign()) } }
+            let answer = project_refused(req, config, next)
+            ChatScope { config: next, refused: answer }
+        }
+    }
+}
+
+// The worktree a known chat works in, for a request that names no folder.
+priv fn chat_checkout_scope(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> Option<Access>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let folder = pages.with_mutex { mut p =>
+        let .Some(place) = p.places.known.get_view(id) else { return "" }
+        let named = place.directory.clone()
+        if chat_home(p.places, config, p.places.roots, id, std.sys.Clock.now(), named) == .In(named.clone()) { named } else { "" }
+    }
+    if folder.is_empty() || !checkout_request(req, config, folder) { return .None }
+    let scope = project_request_scope(req, config, folder)
+    if scope.checkout_pin.is_none() { return .None }
+    .Some(scope)
+}
+
+// Asked again right before a change is sent. The folder may have closed since the request came.
+priv fn chat_folder_open(req: http.Request, launch: Access, folder: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    project_roots(launch).contains(folder) || managed_chat_open(launch, folder) || checkout_request(req, launch, folder)
+}
+
+// For a worker, which may ask OpenCode itself.
+priv fn chat_scope_now(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Result<Access, http.Response>
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let id = request_chat(req)
+    // A chat can move, also from another OpenCode on the same history. Nothing is changed on an old answer.
+    if config.managed && !id.is_empty() && project_route(req.route_id) && req.method() != http.Method.Get && req.method() != http.Method.Head {
+        chat_ask(config, pages, id)
+    }
+    let found = chat_scope(req, config, pages)
+    if !found.waiting.is_empty() {
+        chat_ask(config, pages, found.waiting)
+        found = chat_scope(req, config, pages)
+        // The queue and other state of the launch folder accept requests while OpenCode restarts. They look
+        // at the folder of the chat themselves before anything reaches OpenCode.
+        if !found.waiting.is_empty() && project_route(req.route_id) { return .Err(problem(503, "OpenCode unavailable")) }
+    }
+    if found.refused is .Some(answer) { return .Err(answer) }
+    .Ok(found.config.clone())
+}
+
+priv fn chat_failed(mut places: ChatPlaces, id: str, now: u64) {
+    let pause = if places.retries.lookup(id) is .Some(last) { std.num.min(last.pause * 2, CHAT_RETRY_LAST) } else { CHAT_RETRY_FIRST }
+    if places.retries.len() >= CHAT_PLACES { places.retries.clear() }
+    places.retries.insert(id.clone(), ChatRetry { at: now + pause, pause })
+}
+
+// For an event, which can wait as long as OpenCode fails. A request gives up after CHAT_WAIT and asks without a pause.
+priv fn chat_want_event(mut places: ChatPlaces, id: str, now: u64) {
+    if places.retries.lookup(id) is .Some(last) && now < last.at { return }
+    chat_want(mut places, id)
+}
+
+priv fn chat_ask(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let reply = execute(config, "/api/session/$id", .None)
+    let row: std.json.Value = .Null
+    let absent = false
+    if reply is .Some(answer) {
+        // It says so itself when asked for the chat.
+        absent = answer.status >= 400 && answer.status < 500
+        if answer.status == 200 { row = (std.json.Value.parse_bytes(answer.body) ?? .Null).get("data") ?? .Null }
+    }
+    pages.with_mutex { mut p =>
+        let _ = p.places.wanted.remove(id)
+        let known = field_text(row, "id") == id
+        if reply is .Some(answer) && answer.status == 404 { host_session_gone(mut p.places, id) }
+        if known || (reply is .Some(answer) && answer.status == 404) { node_doubt_settled(mut p, id) }
+        if absent || known { let _ = p.places.retries.remove(id) } else { chat_failed(mut p.places, id, std.sys.Clock.now()) }
+        if absent {
+            if p.places.absent.len() >= CHAT_PLACES { p.places.absent.clear() }
+            p.places.absent.insert(id.clone(), now + 1000000000)
+            p.places.fresh = true
+        } else if known { let _ = chat_learn_row(mut p.places, row) }
+    }
+}
+
+// Answers what the reactor may not wait for.
+priv fn chat_places_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    bells: std.sync.Shared<Bells>)
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !places_asked(config) { return }
+    while !queue.with_mutex({ mut q => q.stopped }) {
+        let ids: Vec<str> = []
+        pages.with_mutex { mut p => for id in p.places.wanted.items_view() { if ids.len() < 16 { ids.push(id.clone()) } } }
+        for id in ids { chat_ask(config, pages, id) }
+        // An answer that did not come is wanted again at once, so work is always followed by a pause.
+        let quiet = ids.is_empty() && !pages.with_mutex({ mut p => places_calls(config,p) })
+        bells_rest(bells,.Places,quiet,25000000)
+    }
+}
+
+// Keeps the running chats that belong to the folders open here. Later when one of them has no known folder yet.
+priv fn chat_rows(mut places: ChatPlaces, config: Access, roots: Vec<str>, root: str, raw: str, now: u64) -> ChatPage {
+    let doc = std.json.Value.parse(raw) ?? return .Failed
+    let .Some(data) = doc.get_view("data") else { return .Failed }
+    places.roots = roots.clone()
+    let shown = std.json.object()
+    let waits = false
+    if data is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let id = keys.get(i).clone()
+            match chat_home(places, config, roots, id, now) {
+                .In(home) => if root.is_empty() || home == root { shown.push(id, values.get(i)) },
+                .Unknown => {
+                    let _ = places.wanted.insert(id.clone())
+                    waits = true
+                }
+                _ => {}
+            }
+        }
+    } else { return .Failed }
+    if waits { return .Later }
+    .Done(chat_answer(doc, ["data"], "\"data\":${shown.finish().encode()}"))
+}
+
+// The document of OpenCode with other values for the keys that are named.
+priv fn chat_answer(doc: std.json.Value, keys_to_skip: Vec<str>, body: str) -> str {
+    let out = "{$body"
+    if doc is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if !keys_to_skip.contains(keys.get(i)) { out.push(",${std.json.encode(keys.get(i))}:${values.get(i).encode()}") }
+        }
+    }
+    out.push("}")
+    out
+}
+
+priv fn chat_want(mut places: ChatPlaces, id: str) { let _ = places.wanted.insert(id.clone()) }
+
+// The cursor of OpenCode names its direction. One that cannot be read is refused there.
+priv fn chat_back(cursor: str) -> bool {
+    let plain = ""
+    std.enc.push_percent_decode(mut plain, cursor) ?? return false
+    let bytes = std.enc.base64_decode_vec_with(plain.replace("=", ""), .UrlNoPad, .Lenient) ?? return false
+    let doc = std.json.Value.parse_bytes(bytes) ?? return false
+    field_text(doc.get("anchor") ?? .Null, "direction") == "previous"
+}
+
+priv fn chat_query(list: ChatList, limit: u64) -> str {
+    let out = list.query.clone()
+    if !out.is_empty() { out.push("&") }
+    out.push("limit=$limit")
+    if !list.cursor.is_empty() {
+        out.push("&cursor=")
+        std.enc.push_percent(mut out, list.cursor, .Component)
+    }
+    out
+}
+
+// Takes the page that was read. More is the query of the next one.
+priv fn chat_page(mut places: ChatPlaces, mut list: ChatList, config: Access, roots: Vec<str>, raw: str, now: u64) -> ChatPage
+    needs { std.sys.Fs, std.os.Libc } {
+    let doc = std.json.Value.parse(raw) ?? return .Failed
+    let .Some(data) = doc.get_view("data") else { return .Failed }
+    if !data.is_array() { return .Failed }
+    places.roots = roots.clone()
+    let marks = doc.get("cursor") ?? .Null
+    let (ahead, behind) = if list.back { ("previous", "next") } else { ("next", "previous") }
+    let first = list.seen.is_empty()
+    if first {
+        list.behind = field_text(marks, behind)
+        if list.wanted == 0 { list.wanted = if data.len() == 0 { 50 } else { data.len() } }
+    }
+    let shown: Vec<str> = []
+    let ends: Vec<u64> = []
+    for i in 0..data.len() {
+        let row = data.at(i) ?? return .Failed
+        let id = chat_learn_row(mut places, row)
+        if chat_home(places, config, roots, id, now, list.root) is .In(home) && (list.root.is_empty() || home == list.root ||
+            (managed_chat_root(config, list.root) && managed_chat_name(config, home))) {
+            shown.push(row.encode())
+            ends.push(i + 1)
+        }
+    }
+    let next = field_text(marks, ahead)
+    // A single page can also contain rows from closed folders.
+    if first && shown.len() == data.len() && (next.is_empty() || !shown.is_empty()) { return .Done(raw.clone()) }
+    let room = list.wanted - std.num.min(list.wanted, list.rows.len())
+    if shown.len() > room && !first && !list.cut {
+        // Only OpenCode can name the place after a row, so it is asked for a page that ends there.
+        list.cut = true
+        return .More(chat_query(list, if list.back { data.len() + 1 - ends[ends.len() - room] } else { ends[room - 1] }))
+    }
+    if list.back {
+        for row in list.rows { shown.push(row.clone()) }
+        list.rows = move shown
+    } else { for row in shown { list.rows.push(row.clone()) } }
+    if !next.is_empty() && list.rows.len() < list.wanted {
+        if !list.seen.insert(next.clone()) { return .Failed }
+        list.cursor = next.clone()
+        list.cut = false
+        return .More(chat_query(list, std.num.max(list.wanted, CHAT_ROWS)))
+    }
+    let cursor = std.json.object()
+    if !list.behind.is_empty() { cursor.push(behind, .Str { value: list.behind.clone() }) }
+    if !next.is_empty() && !list.rows.is_empty() { cursor.push(ahead, .Str { value: next }) }
+    .Done(chat_answer(doc, ["data", "cursor"], "\"data\":[${std.text.join(list.rows, ",")}],\"cursor\":${cursor.finish().encode()}"))
+}
+
+// The chats an event is about. A new or moved chat brings its folder along.
+priv fn event_chats(mut places: ChatPlaces, payload: std.json.Value) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
+    let kind = field_text(payload, "type")
+    let data = payload.get("data") ?? payload.get("properties") ?? .Null
+    let info = data.get("info") ?? .Null
+    let ids = event_ids(payload)
+    if kind.starts_with("session.") && ids.len() == 1 {
+        for row in [data.clone(), info.clone()] {
+            chat_learn(mut places, ids[0], field_text(row.get("location") ?? .Null, "directory"), field_text(row, "projectID"))
+        }
+    }
+    ids
+}
+
+// The same chats, without learning from an event that may be old.
+priv fn event_ids(payload: std.json.Value) -> Vec<str> {
+    let kind = field_text(payload, "type")
+    let data = payload.get("data") ?? payload.get("properties") ?? .Null
+    let info = data.get("info") ?? .Null
+    let ids: Vec<str> = []
+    for id in [field_text(data, "sessionID"), field_text(data.get("form") ?? .Null, "sessionID"),
+        if kind.starts_with("session.") { field_text(info, "id") } else { "" }, if kind.starts_with("session.") { field_text(data, "id") } else { "" }] {
+        if id.starts_with("ses_") && !ids.contains(id) { ids.push(id.clone()) }
+    }
+    ids
+}
+
+priv fn event_payload(block: str) -> std.json.Value {
+    let data = ""
+    for line in block.lines() {
+        if !line.starts_with("data:") { continue }
+        if !data.is_empty() { data.push("\n") }
+        data.push(line[5..line.len()])
+    }
+    let raw = std.json.Value.parse(data.trim()) ?? return .Null
+    raw.get("payload") ?? raw.clone()
+}
+
+@derive(Copy, Eq)
+priv enum EventPass { Now, Later, Never }
+
+// OpenCode does not answer for a deleted chat any more, and its event names no folder. It may pass for a chat
+// that was never placed, because it holds nothing but the ID.
+priv fn event_farewell(payload: std.json.Value) -> bool {
+    let data = payload.get("data") ?? .Null
+    field_text(payload, "type") == "session.deleted" && payload.get_view("location").is_none() && data.len() == 1 &&
+        !field_text(data, "sessionID").is_empty()
+}
+
+// A worktree of this profile passes its events while its Git links lead to an open folder.
+priv fn event_checkout(config: Access, roots: Vec<str>, folder: str) -> bool needs { std.sys.Fs } {
+    !config.profile.path.is_empty() && folder.starts_with("${config.profile.path}/worktrees/") && roots.contains(worktree_primary(folder))
+}
+
+// Called only with a folder where Core placed the chat, now or before its move.
+priv fn event_entered(mut places: ChatPlaces, config: Access, folder: str) needs { std.sys.Fs } {
+    if places.active_chats.contains(folder) || !event_checkout(config, places.roots, folder) { return }
+    if chat_active(mut places, folder) { places.entered = true }
+}
+
+// Events of a chat with an unknown folder wait for it, in the order they came.
+priv fn event_pass(mut places: ChatPlaces, mut held: Vec<(str, str)>, config: Access, block: str, now: u64) -> EventPass
+    needs { std.sys.Fs, std.os.Libc } {
+    let payload = event_payload(block)
+    let ids = event_chats(mut places, payload)
+    let farewell = event_farewell(payload)
+    if field_text(payload, "type") == "session.deleted" { for id in ids { host_session_gone(mut places, id) } }
+    let wait = ""
+    for id in ids {
+        match chat_home(places, config, places.roots, id, now) {
+            .In(_) => {}
+            .Unknown => if !farewell {
+                chat_want_event(mut places, id, now)
+                wait = id.clone()
+            }
+            .Absent => if !farewell { return .Never }
+            .Foreign => return .Never,
+        }
+    }
+    // The move out of a worktree is announced there. After a restart nothing else names that folder,
+    // and earlier events of the chat may still be held.
+    if wait.is_empty() && !ids.is_empty() && field_text(payload, "type") == "session.moved" {
+        event_entered(mut places, config, field_text(payload.get("location") ?? .Null, "directory"))
+    }
+    for (id, _) in held { if ids.contains(id) { wait = id.clone() } }
+    if wait.is_empty() {
+        for id in ids { if places.known.lookup(id) is .Some(place) { event_entered(mut places, config, place.directory) } }
+        return .Now
+    }
+    // Without room the event is lost, which the interface repairs with its next read.
+    if held.len() >= 2048 { return .Never }
+    held.push((wait, block.clone()))
+    .Later
+}
+
+// Asks again for the folders that are still unknown.
+priv fn event_released(mut places: ChatPlaces, mut held: Vec<(str, str)>, config: Access, now: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let kept: Vec<(str, str)> = []
+    for (id, block) in std.mem.replace(mut held, []) {
+        match chat_home(places, config, places.roots, id, now) {
+            .Unknown => {
+                chat_want_event(mut places, id, now)
+                kept.push((id.clone(), block.clone()))
+            }
+            .In(_) => out.push(block.clone()),
+            .Absent => if event_farewell(event_payload(block)) { out.push(block.clone()) }
+            .Foreign => {}
+        }
+    }
+    held = move kept
+    out
+}
+
+// One upstream event stream, cut into whole events. stream_piece sends them on.
+priv fn stream_events(mut places: ChatPlaces, config: Access, id: u64, chunk: [u8], flight: http.FlightId, minor: u8, done: bool, now: u64)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let .Some(filter) = places.streams.remove(id) else { return }
+    filter.taken += chunk.len()
+    filter.flight = flight
+    filter.minor = minor
+    filter.ended = done
+    let at: u64 = 0
+    // The end of an event can lie across two chunks.
+    let i = filter.input.len() - std.num.min(filter.input.len(), 1)
+    filter.input.push_bytes(chunk)
+    while i + 1 < filter.input.len() {
+        if filter.input.view_of()[i] != 10 || filter.input.view_of()[i + 1] != 10 {
+            i += 1
+            continue
+        }
+        let block = std.text.from_utf8_slice(filter.input.view_of()[at..i + 2]) ?? ""
+        if block.is_empty() {
+            filter.broken = true
+            break
+        }
+        i += 2
+        at = i
+        stream_told(mut filter, block)
+        if (!config.managed && filter.deltas.enabled) || event_pass(mut places, mut filter.held, config, block, now) == .Now {
+            stream_put(mut places, mut filter, config, block, now)
+        }
+    }
+    if at != 0 {
+        let rest = std.bytes.Bytes.new()
+        rest.push_bytes(filter.input.view_of()[at..filter.input.len()])
+        filter.input = move rest
+    }
+    if filter.input.len() > CHAT_HELD { filter.broken = true }
+    // The external stream already exposes its raw bytes. Managed readers must
+    // never receive an incomplete block that hasn't passed folder admission.
+    if done && !config.managed && filter.deltas.enabled && !filter.broken && !filter.input.is_empty() {
+        let frames = filter.deltas.flush(now)
+        stream_append(mut filter, move frames)
+        let last = filter.input.to_str() ?? ""
+        if !last.is_empty() { stream_append(mut filter, [last]) }
+    }
+    // OpenCode can only go on now. A large event takes a while to go through.
+    filter.heard = std.sys.Clock.now()
+    if filter.opened == 0 { filter.opened = filter.heard }
+    places.streams.insert(id, move filter)
+}
+
+// The readers that have room now, see stream_waits.
+priv fn stream_ready(mut places: ChatPlaces) -> Vec<http.ConnId> {
+    let out: Vec<http.ConnId> = []
+    for filter in places.streams.values_view() { if filter.due { out.push(filter.conn) } }
+    out
+}
+
+// Marks a proxied read whose answer has to be checked before anyone sees it, and a change that has to wait
+// for the folder of its chat.
+priv fn chat_watch(req: http.Request, meta: http.RequestMeta, path: str, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, waiting: str)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let id = meta.conn_id.raw()
+    // A child needs the folder of the request to be that of its parent, named or not.
+    let root = if request_folder(req).is_empty() && meta.route_id != 22 { "" } else { config.root.clone() }
+    let list = ChatList { root: root.clone(), meta, paged: path == "/api/session" && req.method() != http.Method.Post }
+    if list.paged {
+        list.roots_only = req.header("x-openchamber-roots-only") == .Some("1")
+        if valid_profile(config) { list.data_dir = config.profile.path.clone() }
+        let kept: Vec<str> = []
+        for pair in (std.text.from_utf8_slice(req.query()) ?? "").split("&") {
+            if pair.starts_with("limit=") { list.wanted = std.num.parse_u64(pair[6..pair.len()]) ?? 0 }
+            else if pair.starts_with("cursor=") { list.back = chat_back(pair[7..pair.len()]) }
+            else if !pair.is_empty() && pair != "origin=own" { kept.push(pair.clone()) }
+        }
+        list.query = std.text.join(kept, "&")
+    }
+    pages.with_mutex { mut p =>
+        if path == "/api/event" || path == "/api/global/event" {
+            let filter = ChatStreamFilter { meta, conn: meta.conn_id }
+            filter.nodes = node_event_request(req) && node_event_host(config) && root.is_empty() && req.query().len == 0 &&
+                (owner_request(req,config) || (config.web_session && !config.open_ui && req.header("authorization").is_none() &&
+                p.calls.lookup(meta.conn_id.slot) is .Some(ticket) && ticket.browser != 0 && ticket.id == meta.request_id))
+            filter.deltas.enabled = path == "/api/event" && (req.header("x-openchamber-deltas") ?? "") == "visible"
+            p.places.streams.insert(id, move filter)
+        } else if list.paged || path == "/api/session/active" {
+            p.places.lists.insert(id, move list)
+        } else if !waiting.is_empty() {
+            p.places.gates.insert(id, ChatGate { id: waiting.clone(), root: root.clone(), meta, conn: meta.conn_id,
+                head_only: req.method() == http.Method.Head, until: std.sys.Clock.now() + CHAT_WAIT,
+                write: req.method() == http.Method.Post })
+        }
+    }
+}
+
+// Keeps a change back until chat_release knows its folder. False when it may go now.
+priv fn chat_park(mut places: ChatPlaces, mut upstream: Option<http.ClientRequest>, conn: http.ConnId, meta: http.RequestMeta,
+    flight: http.FlightId, head_only: bool, minor: u8) -> bool {
+    let .Some(gate) = places.gates.remove(conn.raw()) else { return false }
+    let parked = false
+    if gate.write && std.mem.replace(mut upstream, .None) is .Some(request) {
+        gate.send = .Some(ChatSend { conn, meta, upstream: move request, flight, head_only, minor })
+        parked = true
+    }
+    places.gates.insert(conn.raw(), move gate)
+    parked
+}
+
+// The folder of the chat, for a request that named none. None when that folder is not trusted.
+priv fn chat_forward(move send: ChatSend, config: Access, named: str, home: ChatHome) -> Option<ChatSend> needs { std.sys.Fs, std.os.Libc } {
+    let ChatSend { conn, meta, upstream, flight, head_only, minor } = move send
+    if named.is_empty() && home is .In(root) && root != config.root {
+        let scope = project_scoped(config, root)
+        if refusal(scope, root, false).is_some() { return .None }
+        upstream = upstream.with_header("x-opencode-directory", encoded_root(scope)) ?? return .None
+    }
+    .Some(ChatSend { conn, meta, upstream, flight, head_only, minor })
+}
+
+// Asks for the next page of a list. False when that cannot be done.
+priv fn chat_more(mut p: Pages, id: u64, move list: ChatList, query: str, config: Access, conn: http.ConnId, flight: http.FlightId, minor: u8) -> bool {
+    let scope = if list.root.is_empty() { config.clone() } else { project_scoped(config, list.root) }
+    let request = signed_request(scope, "/api/session?$query", .None) ?? return false
+    p.buffers.cancel(id)
+    if !p.buffers.begin(id, ocproxy.Projection { path: "/api/session", query: query.clone(), data_dir: list.data_dir.clone(), roots_only: list.roots_only }) { return false }
+    let _ = p.heads.remove(id)
+    p.places.sends.push(ChatSend { conn, meta: list.meta, flight, minor,
+        upstream: request.with_max_response_bytes(16777216).with_timeout(page_timeout()) })
+    p.places.lists.insert(id, move list)
+    true
+}
+
+priv fn chat_due(places: ChatPlaces, now: u64) -> bool {
+    for gate in places.gates.values_view() { if now >= gate.until { return true } }
+    for list in places.lists.values_view() { if list.held.is_some() && (places.fresh || now >= list.until) { return true } }
+    if !places.fresh { return false }
+    if places.gates.len() > 0 { return true }
+    for filter in places.streams.values_view() { if !filter.held.is_empty() { return true } }
+    false
+}
+
+// True when the answer has to wait for the folder of its chat.
+priv fn chat_hold(mut places: ChatPlaces, action: http.PipeAction) -> bool {
+    let (id, size): (u64, u64) = match action {
+        .OpenedHead { conn, .. } => (conn.raw(), 0),
+        .Chunk { conn, chunk, .. } => (conn.raw(), chunk.len()),
+        _ => return false,
+    }
+    let .Some(gate) = places.gates.remove(id) else { return false }
+    gate.bytes += size
+    gate.full = gate.full || gate.bytes > CHAT_HELD
+    if !gate.full { gate.held.push(action.clone()) }
+    places.gates.insert(id, move gate)
+    true
+}
+
+priv fn event_roots(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u64) -> Option<Vec<str>>
+    needs { std.sys.Fs, std.os.Libc } {
+    if pages.with_mutex({ mut p => p.places.looked != 0 && now - p.places.looked < PROJECT_LOOK }) { return .None }
+    let roots = project_roots(config)
+    let chats = pages.with_mutex { mut p =>
+        p.places.looked = now
+        p.places.roots = roots.clone()
+        p.places.active_chats.clone()
+    }
+    if !chats.is_empty() && valid_profile(config) {
+        let open = roots.clone()
+        for folder in chats {
+            // Its project may have been closed since.
+            if folder.starts_with("${config.profile.path}/worktrees/") && !event_checkout(config, open, folder) { continue }
+            if !directory(folder).is_empty() { roots.push(folder.clone()) }
+        }
+    }
+    .Some(roots)
+}
+
+// A project row in a settings update that neither the launch folder, an earlier row nor a grant explains.
+priv fn project_unconfirmed(config: Access, stored: str, update: std.json.Value, opened: Vec<str> = []) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let rows = update.get("projects") ?? return .None
+    let known = project_roots(config)
+    for path in opened { known.push(path.clone()) }
+    let old = (std.json.Value.parse(stored) ?? .Null).get("projects") ?? .Null
+    for i in 0..old.len() { known.push(field_text(old.at(i) ?? .Null, "path")) }
+    for i in 0..rows.len() {
+        let path = field_text(rows.at(i) ?? .Null, "path")
+        if !known.contains(path) { return .Some(path) }
+    }
+    .None
+}
+
+priv fn project_confirmation(path: str) -> http.Response {
+    json(403, "{\"error\":\"Confirm this folder on the machine itself first\",\"code\":\"project_confirmation_required\",\"directory\":${std.json.encode(path)}}")
+}
+
+// The profile the server of this environment would use.
+priv fn project_profile(root: str) -> Profile needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+    if durable_requested() { return (durable_open(root).ok() ?? Durable {}).profile.clone() }
+    profile(std.sys.Env.var("OPENCHAMBER_LOCAL_PROFILE") ?? "", root)
+}
+
+priv fn project_save(dir: std.os.DirFd, data: str) -> bool needs { std.os.Libc } {
+    let temp = ".project-access.new"
+    // The lock is held, so this can only be left over from a command that was killed.
+    let _ = try dir.unlink_at(temp, 0)
+    let fd = dir.open_at_bytes(std.bytes.of_str(temp), std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL, 0o600) ?? return false
+    let wrote = (try std.os.write_all(fd, data)).is_ok() && (try std.os.sync(fd)).is_ok()
+    std.os.close_quiet(move fd)
+    if !wrote || (try dir.rename_at_bytes(std.bytes.of_str(temp), dir, std.bytes.of_str(PROJECT_ACCESS))).is_err() {
+        let _ = try dir.unlink_at(temp, 0)
+        return false
+    }
+    (try dir.sync()).is_ok()
+}
+
+// project list | project allow FOLDER | project revoke FOLDER, with the environment of the server.
+priv fn project_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.os.Libc } {
+    let action = if args.len() > 1 { args[1].clone() } else { "" }
+    if !((action == "list" && args.len() == 2) || ((action == "allow" || action == "revoke") && args.len() == 3)) {
+        std.sys.Stdio.eprintln("Usage: openchamber-server project list | allow FOLDER | revoke FOLDER")
+        return 2
+    }
+    if std.sys.Env.var("OPENCHAMBER_HANDOFF").is_some() {
+        std.sys.Stdio.eprintln("A supervised server confirms folders through its own launcher")
+        return 78
+    }
+    let root = directory(std.sys.Env.var("OPENCHAMBER_LOCAL_DIRECTORY") ?? "")
+    let place = project_profile(root)
+    let .Some(own) = folder_pin(place.path) else {
+        std.sys.Stdio.eprintln("Profile unavailable. Run this with the environment of the server")
+        return 78
+    }
+    // One change at a time, also against a second terminal.
+    let dir = std.os.DirFd.open_dir_nofollow(place.path) ?? return 78
+    defer dir.close_quiet()
+    let turn = dir.open_at_bytes(std.bytes.of_str("project-access.lock"), std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_RDWR | std.os.O_CREAT, 0o600) ?? return 78
+    defer std.os.close_quiet(move turn)
+    let taken = try std.os.flock(turn, .ExclusiveNonBlocking)
+    if taken.is_err() {
+        std.sys.Stdio.eprintln("Another command is changing the confirmed folders")
+        return 75
+    }
+    let read = project_grants(place.path)
+    if read.is_none() && action != "revoke" {
+        std.sys.Stdio.eprintln("${place.path}/$PROJECT_ACCESS is damaged or not a private file of yours. Nothing is confirmed until it is removed")
+        return 78
+    }
+    let doc = read ?? ProjectGrants {}
+    if doc.profile != own { doc = ProjectGrants { profile: own.clone() } }
+    if action == "list" {
+        for grant in doc.projects {
+            let state = if folder_pin(grant.path) == .Some(grant.clone()) { "open" } else { "changed, confirm it again" }
+            std.sys.Stdio.write_out("${std.json.encode(grant.path)}\t$state\n") ?? return 1
+        }
+        return 0
+    }
+    let asked = args[2].clone()
+    let kept: Vec<FolderPin> = []
+    for grant in doc.projects { if grant.path != asked { kept.push(grant.clone()) } }
+    if action == "allow" {
+        let .Some(pin) = folder_pin(asked) else {
+            std.sys.Stdio.eprintln("Give the full path of an existing folder, without links")
+            return 2
+        }
+        if asked == root || !separate(asked, place.path) {
+            std.sys.Stdio.eprintln("This folder overlaps the profile or is already open")
+            return 2
+        }
+        if kept.len() >= PROJECT_LIMIT {
+            std.sys.Stdio.eprintln("At most $PROJECT_LIMIT folders can be confirmed")
+            return 2
+        }
+        if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(2) {
+            std.sys.Stdio.eprintln("Only a person at a terminal can confirm a folder")
+            return 2
+        }
+        std.sys.Stdio.eprintln("Everyone signed in to this OpenChamber will be able to read ${std.json.encode(asked)}, its chats, and run agents there.")
+        std.sys.Stdio.eprintln("Type yes to open it:")
+        let answer = std.bytes.Bytes.new()
+        while answer.len() < 64 && std.bytes.find_byte(answer.view_of(), 0, answer.len(), 10) == answer.len() {
+            if (std.sys.Stdio.read_in_max(mut answer, 64) ?? 0) == 0 { break }
+        }
+        if (answer.to_str() ?? "").trim() != "yes" {
+            std.sys.Stdio.eprintln("Nothing changed")
+            return 1
+        }
+        // The folder that was shown, not one that took its place meanwhile.
+        if folder_pin(asked) != .Some(pin.clone()) {
+            std.sys.Stdio.eprintln("The folder changed. Nothing was confirmed")
+            return 1
+        }
+        kept.push(pin)
+    } else if kept.len() == doc.projects.len() && read.is_some() {
+        std.sys.Stdio.eprintln("This folder was not confirmed")
+        return 1
+    }
+    if folder_pin(place.path) != .Some(own) { return 78 }
+    doc.projects = move kept
+    if !project_save(dir, std.json.encode(doc)) {
+        std.sys.Stdio.eprintln("The confirmed folders could not be saved")
+        return 1
+    }
+    std.sys.Stdio.eprintln(if action == "allow" { "Open: $asked" } else { "Closed: $asked" })
+    0
+}

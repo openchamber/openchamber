@@ -1,0 +1,228 @@
+namespace ocfilesearch
+
+// The limits of packages/web/server/lib/fs/git-directories.ts.
+priv const REPOSITORY_DEPTH: u64 = 3
+priv const REPOSITORY_FOLDERS: u64 = 3000
+priv const POINTER_BYTES: u64 = 65536
+
+/// Git repositories below a folder. `complete` is false when a folder that
+/// should have been read was not, including one behind a link out of the root.
+pub struct Repositories {
+    pub paths: Vec<str> = [],
+    pub complete: bool = true,
+}
+
+// `shown` keeps the links of the requested path. `real` has none.
+priv struct Spot { shown: str, real: str, depth: u64, layer: u64 }
+
+priv struct Hunt {
+    root: str,
+    top: str,
+    // The git directory shared by the requested folder and its worktrees.
+    common: Option<str> = .None,
+    rules: Rules,
+    // Repositories whose index was read. Most need none.
+    indexed: Vec<u64> = [],
+    walked: Set<str> = Set.new(),
+    left: u64 = REPOSITORY_FOLDERS,
+    found: Repositories = Repositories {},
+}
+
+priv fn skipped_folder(name: str) -> bool {
+    match name {
+        "node_modules" | "dist" | "build" | ".venv" | "target" | ".next" => true,
+        _ => false,
+    }
+}
+
+priv fn resolved(base: str, path: str) -> str {
+    std.path.normalize(if path.starts_with("/") { path.clone() } else { std.path.join(base, path) })
+}
+
+priv fn pointer_text(root: str, path: str) -> Option<str> needs { std.os.Libc } {
+    let bytes = ocfiles.read(root, path, POINTER_BYTES) ?? return .None
+    .Some(std.text.from_utf8(bytes) ?? return .None)
+}
+
+priv fn gitdir_line(text: str) -> Option<str> {
+    for line in text.split("\n") {
+        if !line.starts_with("gitdir:") { continue }
+        let value = line[7..line.len()].trim()
+        if !value.is_empty() { return .Some(value) }
+    }
+    .None
+}
+
+// The git directory of a checkout, as its `.git` entry names it. It can lie
+// outside the root, where nothing is read.
+priv fn git_directory(root: str, checkout: str) -> Option<str> needs { std.os.Libc } {
+    let marker = std.path.join(checkout, ".git")
+    let opened = try ocfiles.canonical_directory(root, marker)
+    match opened {
+        .Ok(path) => .Some(path.clone()),
+        .Err(.NotDirectory) => {
+            let .Some(text) = pointer_text(root, marker) else { return .None }
+            let .Some(target) = gitdir_line(text) else { return .None }
+            .Some(resolved(checkout, target))
+        }
+        _ => .None,
+    }
+}
+
+// Git keeps a linked worktree's data in <common>/worktrees/<name>. Outside the
+// root that name is the only evidence, inside it `commondir` decides.
+priv fn common_directory(root: str, git: str) -> Option<str> needs { std.os.Libc } {
+    let opened = try ocfiles.canonical_directory(root, git)
+    match opened {
+        .Ok(path) => {
+            let .Some(text) = pointer_text(root, std.path.join(path, "commondir")) else { return .Some(path.clone()) }
+            let target = resolved(path, text.trim())
+            let shared = try ocfiles.canonical_directory(root, target)
+            match shared {
+                .Ok(common) => .Some(common.clone()),
+                .Err(.OutsideRoot) => .Some(target),
+                _ => .None,
+            }
+        }
+        .Err(.OutsideRoot) => {
+            let holder = std.path.parent(git) ?? return .Some(git.clone())
+            if (std.path.file_name(holder) ?? "") != "worktrees" { return .Some(git.clone()) }
+            .Some(std.path.parent(holder) ?? git.clone())
+        }
+        _ => .None,
+    }
+}
+
+priv fn checkout_common(root: str, checkout: str) -> Option<str> needs { std.os.Libc } {
+    let .Some(git) = git_directory(root, checkout) else { return .None }
+    common_directory(root, git)
+}
+
+// A repository starts a fresh rule chain. Its index waits until a rule matches.
+priv fn enter_repository(mut hunt: Hunt, dir: str) -> u64 needs { std.os.Libc } {
+    let exclude = walk.Ignore.empty()
+    if checkout_common(hunt.root, dir) is .Some(common) {
+        exclude = local_rules(hunt.root, std.path.join(common, "info"), "exclude")
+    }
+    hunt.rules.repos.push(Repository { base: dir.clone(), index: git.index.Index.empty(), exclude })
+    let git_rules = local_rules(hunt.root, dir, ".gitignore")
+    hunt.rules.layers.push(Layer { dir: dir.clone(), parent: 0, repo: hunt.rules.repos.len(), git_rules,
+        ignore: walk.Ignore.empty(), rg: walk.Ignore.empty(), excluded_parent: false })
+    hunt.rules.layers.len()
+}
+
+priv fn load_index(mut hunt: Hunt, repo: u64) needs { std.os.Libc } {
+    if hunt.indexed.contains(repo) { return }
+    hunt.indexed.push(repo)
+    let base = hunt.rules.repos[repo - 1].base.clone()
+    let .Some(dir) = git_directory(hunt.root, base) else { return }
+    let bytes = ocfiles.read(hunt.root, std.path.join(dir, "index"), 134217728) ?? return
+    hunt.rules.repos[repo - 1].index = git.index.parse_with(bytes, git.index.Options { stages: .All }) ?? git.index.Index.empty()
+}
+
+// What the closest repository ignores and does not track. Git sees a link as a
+// file and never looks behind it.
+priv fn hidden_folder(mut hunt: Hunt, layer: u64, path: str, link: bool) -> bool needs { std.os.Libc } {
+    if layer == 0 || !ignored(hunt.rules, layer, path, !link) { return false }
+    let repo = hunt.rules.layers[layer - 1].repo
+    load_index(mut hunt, repo)
+    excluded(hunt.rules, layer, path, !link, false)
+}
+
+// The folders below `spot`, and whether it is a repository of its own.
+priv fn hunt_folder(mut hunt: Hunt, spot: Spot, mut next: Vec<Spot>, cancel: Cancel) -> bool
+    needs { std.os.Libc, std.sys.Clock } fails { Error }
+{
+    if hunt.walked.contains(spot.real) { return false }
+    hunt.walked.insert(spot.real.clone())
+    let top = spot.shown == hunt.top
+    let items = listing(hunt.root, spot.real) catch {
+        Error.File(reason) => {
+            if top { fail .File(reason) }
+            hunt.found.complete = false
+            return false
+        },
+        _ => ?,
+    }
+    hunt.left -= 1
+    let marked = false
+    let plain = false
+    for item in items.entries {
+        if item.name == ".git" {
+            marked = true
+            plain = item.isDirectory && !item.isSymbolicLink
+        }
+    }
+    if top && marked { hunt.common = checkout_common(hunt.root, spot.real) }
+    if !top && marked && !plain && hunt.common.is_some() && checkout_common(hunt.root, spot.real) == hunt.common { return false }
+    let repository = marked && !top
+    if spot.depth >= REPOSITORY_DEPTH { return repository }
+    let layer = if marked { enter_repository(mut hunt, spot.real) }
+        else if spot.layer != 0 { enter(mut hunt.rules, hunt.root, spot.real, spot.layer) } else { 0 }
+    for item in items.entries {
+        check_cancel(cancel)?
+        if item.name == ".git" || skipped_folder(item.name) { continue }
+        let link = item.isSymbolicLink
+        if !item.isDirectory && !link { continue }
+        if hidden_folder(mut hunt, layer, item.path, link) { continue }
+        let shown = std.path.join(spot.shown, item.name)
+        if !link {
+            next.push(Spot { shown, real: item.path.clone(), depth: spot.depth + 1, layer })
+            continue
+        }
+        let target = try ocfiles.canonical_directory(hunt.root, item.path)
+        match target {
+            .Ok(real) => next.push(Spot { shown, real: real.clone(), depth: spot.depth + 1, layer: 0 }),
+            .Err(.Missing) | .Err(.NotDirectory) | .Err(.LinkLoop) => {}
+            _ => { hunt.found.complete = false }
+        }
+    }
+    repository
+}
+
+/// Folders up to three levels below `path`, outside repositories first, then
+/// inside them, so the budget reaches every neighbour before any depth.
+pub fn repositories(root: str, path: str, cancel: Cancel) -> Repositories
+    needs { std.os.Libc, std.sys.Clock } fails { Error }
+{
+    let real = folder(root, path)?
+    let top = resolved(root, path)
+    let hunt = Hunt { root: root.clone(), top: top.clone(), rules: Rules { content: false } }
+    let outer: Vec<Spot> = [Spot { shown: top, real, depth: 0, layer: 0 }]
+    let inner: Vec<Spot> = []
+    for inside in [false, true] {
+        let at: u64 = 0
+        loop {
+            let count = if inside { inner.len() } else { outer.len() }
+            if at == count { break }
+            if hunt.left == 0 {
+                hunt.found.complete = false
+                break
+            }
+            let spot = if inside { inner[at].clone() } else { outer[at].clone() }
+            at += 1
+            let below: Vec<Spot> = []
+            let repository = hunt_folder(mut hunt, spot, mut below, cancel) catch {
+                // A slow disk leaves the rest unread, as the folder budget does.
+                Error.Deadline => {
+                    hunt.found.complete = false
+                    return hunt.found
+                },
+                _ => ?,
+            }
+            if repository { hunt.found.paths.push(spot.shown.clone()) }
+            for next in below {
+                if inside || repository { inner.push(next.clone()) } else { outer.push(next.clone()) }
+            }
+        }
+    }
+    hunt.found
+}
+
+pub fn Repositories.json(found: Repositories, path: str) -> str {
+    let rows: Vec<str> = []
+    for at in found.paths {
+        rows.push("{\"path\":${std.json.encode(at)},\"name\":${std.json.encode(std.path.file_name(at) ?? at.clone())}}")
+    }
+    "{\"path\":${std.json.encode(path)},\"repositories\":[${std.text.join(rows, ",")}],\"complete\":${found.complete}}"
+}

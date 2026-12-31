@@ -1,0 +1,5 @@
+core.leadRead lead_read call
+core.leadAnswers lead_answers call
+core.leadOpen lead_open call
+core.leadApply lead_apply call
+core.leadParse lead_parse call

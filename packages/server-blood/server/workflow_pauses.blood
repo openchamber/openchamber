@@ -1,0 +1,110 @@
+namespace server
+
+priv fn workflow_file_id(id:str) -> bool {
+    if !id.starts_with("wf_") || id.len() < 11 || id.len() > 43 { return false }
+    for i in 3..id.len() {
+        let b = id.byte(i)
+        if !(b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122) { return false }
+    }
+    true
+}
+
+// Main retains ownerPid while parked. F_SETOWN on a private descriptor
+// without O_ASYNC probes existence without sending a signal. Only ESRCH
+// proves an exit, including when a process start time cannot be read.
+priv fn pause_unowned(dir:std.os.DirFd,run:std.json.Value) -> bool needs { std.os.Libc } {
+    if run.get_view("ownerPid").is_none() { return run.get_view("ownerStartedAt").is_none() }
+    let pid = queue_value(run,"ownerPid").as_u64() ?? return false
+    if pid == 0 || pid > 2147483647 || std.os.target() is .Windows { return false }
+    let _ = std.os.Libc.fcntl(dir.borrow().raw_fd(),if std.os.macos() { 6 } else { 8 },pid.to_i32()) catch {
+        std.os.Errno { code } => return code == std.os.ESRCH,
+    }
+    false
+}
+
+// Under the profile writer lock, first publish an inert waiting journal,
+// then retire the source from main's listing before admitting any work.
+// The transfer name survives a crash between retirement and admission.
+priv fn workflow_pause(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,meta:http.RequestMeta,
+    dir:std.os.DirFd,id:str,session:str) -> bool
+    needs { std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,http.Client,AutomationVM } {
+    let file = "$id.json"
+    let raw = result_raw(dir,file,16777216) ?? return false
+    let transfer = result_raw(dir,"$id.transfer",16777216) ?? return false
+    if raw == "" {
+        if transfer == "" { return true }
+        file = "$id.transfer"
+        raw = transfer.clone()
+    } else if transfer != "" { return false }
+    let run = std.json.Value.parse(raw) ?? return false
+    let owner = field_text(run,"parentSessionId")
+    if field_text(run,"id") != id || field_text(run,"directory") != config.root || !work_id(owner) ||
+        (session != "" && session != owner) || field_text(run,"state") != "waiting" ||
+        !answer_unique(run) || !pause_unowned(dir,run) { return false }
+    let snapshot = result_raw(dir,"$id.state",16777216) ?? return false
+    if snapshot == "" { return false }
+    let scope = workflow_scope(config,owner) ?? return false
+    let pinned = config.clone()
+    pinned.session_work_root = config.automation_root.clone()
+    scope.caller = "host"
+    scope.saved_name = field_text(run,"savedName")
+    scope.source = field_text(run,"script")
+    let input = squad_fields([("run",run.clone()),("snapshot",.Str(snapshot.clone())),("recover",.Bool(true))])
+    let frame = ocflow.Frame {}
+    for _ in 0..2 {
+        provide { SessionWorkGate(pinned,meta,pages) } {
+            if !workflow_current(pinned,owner) { return false }
+        }
+        if !automation_live(config,pages,meta) ||
+            (scope.saved_name != "" && automation_script(config,scope.saved_name) != .Some(scope.source.clone())) ||
+            result_raw(dir,file,16777216) != .Some(raw.clone()) ||
+            result_raw(dir,"$id.state",16777216) != .Some(snapshot.clone()) || !pause_unowned(dir,run) { return false }
+        let reply = ocflow.complete(config.profile.path,scope,"restore",input,frame)
+        if reply.vm != "" {
+            let response = automation_vm(reply.vm) ?? return false
+            frame = ocflow.Frame { request:move reply.vm,response:move response }
+            continue
+        }
+        if reply.status != 200 || result_raw(dir,"$id.moved") != .Some("") { return false }
+        if file == "$id.json" {
+            ocdirlock.rename_at(dir,file,dir,"$id.transfer") ?? return false
+            dir.sync() ?? return false
+        }
+        if result_raw(dir,"$id.transfer",16777216) != .Some(raw.clone()) ||
+            result_raw(dir,"$id.state",16777216) != .Some(snapshot.clone()) ||
+            !automation_live(config,pages,meta) || !workflow_admit(config,id,owner) { return false }
+        ocdirlock.rename_at(dir,"$id.transfer",dir,"$id.moved") ?? return false
+        dir.sync() ?? return false
+        return true
+    }
+    false
+}
+
+priv fn workflow_pauses(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>,meta:http.RequestMeta,
+    query:std.json.Value) -> Option<http.Response>
+    needs { std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,http.Client,AutomationVM } {
+    let path = "${config.profile.path}/workflow-runs"
+    let pin = private_directory(path)
+    if pin.path == "" { return .None }
+    let root = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+    defer root.close_quiet()
+    let dir = root.open_dir_at_nofollow("workflow-runs") ?? return .None
+    defer dir.close_quiet()
+    let st = dir.borrow().fstat() ?? return .None
+    if std.sys.stat_dev(st) != pin.dev || std.sys.stat_ino(st) != pin.inode { return .None }
+    let target = field_text(query,"runId")
+    let session = field_text(query,"sessionId")
+    if target != "" {
+        if workflow_file_id(target) && !workflow_pause(config,pages,meta,dir,target,session) {
+            return .Some(problem(409,"Workflow pause unavailable"))
+        }
+    } else if meta.route_id == 321 {
+        let entries = std.sys.Fs.list(path) ?? return .None
+        for entry in entries {
+            let suffix = if entry.name.ends_with(".json") { 5 } else if entry.name.ends_with(".transfer") { 9 } else { continue }
+            let id = entry.name[0..entry.name.len()-suffix].clone()
+            if workflow_file_id(id) { let _ = workflow_pause(config,pages,meta,dir,id,session) }
+        }
+    }
+    .None
+}

@@ -1,0 +1,186 @@
+namespace oclead
+
+priv fn child_note() -> str {
+    std.text.join([
+        "The user does not interact with this session. Your parent agent started it as part of its own work and can reply with a follow-up message.",
+        "When you need a decision to proceed, ask your parent agent. Put the question in plain text in your answer, call openchamber_report with state \"needs-decision\" and the question, then end your turn. Do not use tools that wait for an answer, and do not draw openui-lang blocks with buttons or choices.",
+        "When an action is refused, do not get it done another way: say in your answer what was refused and why the work needs it.",
+        "session.list {peers:true} lists the other sessions your parent agent runs. Settle shared files, branches or machines with one of them directly through session.send.",
+        "What you start must wake you: run a long command as a background command of your shell tool, or use wait.start. A process you detach yourself (nohup, &, tmux) wakes nobody when it ends.",
+        std.text.join([
+            "End every turn by calling openchamber_report. With result delivery active, the owner may batch routine results. Decisions and failures bypass batching.",
+            "- done: the assignment is finished; what was done and the proof that it works. A finished step or a subagent's interim note is progress, and the wait you reported still stands.",
+            "- waiting: only when something you started will wake you (a background shell command, a subagent, wait.start). Name it and say how many minutes it should take. When what you reported waiting for before has come or is no longer needed, add waitOver: true; otherwise that wait goes on with its first estimate, also across a question and its answer.",
+            "Woken with nothing new while what you wait for still runs: end the turn at once, with no report and no other tool. Your wait stands, and every turn rereads your whole context.",
+            "Run several builds or checks as one background command that exits when all have ended, so they wake you once. Ask a subagent to answer once, when its work is finished.",
+            "At twice your first estimate stop polling: find out why it takes so long and report needs-decision or failed with the cause.",
+            "- needs-decision: put the question in plain text in the report. With result delivery active, the report can wake the parent agent when your turn ends so it can reply.",
+            "- failed: what stopped you.",
+            "Keep the report brief and to the point; put full details in your answer.",
+            "A dev server or another process you keep for later is not something you wait for. Report your status while it runs and stop it when you no longer need it.",
+        ],"\n"),
+    ],"\n\n")
+}
+
+priv fn lead_note(title: str, child: str, running: bool) -> str {
+    std.text.join([
+        "The user handed you the session \"$title\" ($child). It is one of your sessions now, as if you had created it with ownWork: it nests under you, the user no longer talks to it, and it cannot ask questions with tools.",
+        "Read it with session.messages, work out the result it was going for, and take that result to the end the way you run any strand: continue it with session.send and returnResult, or hand the rest to a new child. Ask the user only what its conversation leaves open by your usual rule. Add a strand to the brief and a track to the digest.",
+        if running { "It is running right now. Its answer comes to you when this turn of it ends, and every later answer of it the same way." } else { "It is not running right now. Every answer it gives from now on comes to you." },
+    ],"\n\n")
+}
+
+priv fn rules(original: std.json.Value) -> std.json.Value {
+    let next: Vec<std.json.Value> = []
+    let actions: Vec<str> = ["question","openchamber_secret","openchamber_report"]
+    for rule in rows(original) {
+        let action = text(rule,"action")
+        let effect = if action == "openchamber_report" { "allow" } else { "deny" }
+        if actions.contains(action) && text(rule,"resource") == "*" && text(rule,"effect") == effect { continue }
+        next.push(rule.clone())
+    }
+    for action in actions {
+        let effect = if action == "openchamber_report" { "allow" } else { "deny" }
+        next.push(parsed("{\"action\":\"$action\",\"resource\":\"*\",\"effect\":\"$effect\"}"))
+    }
+    parsed(std.json.encode(next))
+}
+
+priv fn restore(io: Request -> Reply, child: str, original: std.json.Value, failure: Reply) -> Reply {
+    if send(io,"permissions",child,original).status != 200 { return error(500,"Could not restore the session permissions") }
+    failure.clone()
+}
+
+// SEND persists a string cursor. An unreadable baseline must survive a
+// restart without becoming the empty cursor used for known empty history.
+priv fn time_prefix() -> str { "@lead-by-time:" }
+
+pub fn read_turn(mut live: ocdispatch.Live, records: std.json.Value, complete: bool, saved_turn: str) -> bool {
+    let prefix = time_prefix()
+    if !live.previous.starts_with(prefix) { return live.read(records,complete) }
+    live.turn = ""
+    live.outcome = ""
+    live.answer = ""
+    live.failure = ""
+    if !live.idle || !records.is_array() { return false }
+    let at = std.num.parse_u64(live.previous[prefix.len()..live.previous.len()]) ?? return false
+    let selected: Vec<std.json.Value> = []
+    let prior = ""
+    for item in rows(records) {
+        let kind = text(item,"type")
+        let created = field(field(item,"time"),"created").as_f64()
+        if selected.is_empty() {
+            if kind != "idle" { continue }
+            // A newer idle may have arrived after the SEND checkpoint but
+            // before acknowledgement. Confirm the saved turn first.
+            if saved_turn != "" && text(item,"id") != saved_turn { continue }
+            if (created ?? -1.0) < at.to_f64() || text(item,"id").starts_with(prefix) { return false }
+            selected.push(item.clone())
+        } else if kind == "idle" {
+            prior = text(item,"id")
+            if prior == "" { return false }
+            break
+        } else if kind == "assistant" && selected.len() == 1 && (created ?? -1.0) >= at.to_f64() {
+            selected.push(item.clone())
+        }
+    }
+    if selected.is_empty() || (selected.len() == 1 && !complete) { return false }
+    let previous = live.previous.clone()
+    live.previous = ""
+    let read = live.read(parsed(std.json.encode(selected)),true)
+    live.previous = previous
+    // The report names a real idle boundary. Match it against history,
+    // then bind this in-memory copy to the journal's time fence for tick.
+    if read && saved_turn == "" && (complete || prior != "") &&
+        field(live.report,"afterIdleId").as_str() == .Some(prior.clone()) &&
+        count(live.report,"at") > at && count(live.report,"at") <= count(field(selected[0],"time"),"created") {
+        live.report = put(live.report,"afterIdleId",.Str(live.previous.clone()))
+    }
+    read
+}
+
+priv fn register(io: Request -> Reply, s: Scope, owner: str, child: str, directory: str, baseline: std.json.Value, known: bool) -> Reply {
+    let saved = get(io,"dispatch",owner)
+    if saved.status != 200 { return saved }
+    let journal = ocdispatch.Journal.decode(saved.body.encode()) ?? return error(500,"Invalid dispatch journal")
+    let plan = ocdispatch.Plan.Dispatch { action: "session.send", target: child.clone(), directory: directory.clone(), parent: owner.clone(), payload: "{}", own: true, lead: false, delivery: true, implicit: false, wait: false, at: s.now }
+    let cursor: std.json.Value = if known { baseline.clone() } else { .Str("${time_prefix()}${s.now}") }
+    let receipt = parsed("{\"sessionId\":${quoted(child)},\"action\":\"send\",\"directory\":${quoted(directory)},\"promptDispatched\":true,\"dispatchedAsCommand\":false,\"baselineIdleRecordId\":${cursor.encode()}}")
+    let admission = journal.register(plan,receipt)
+    if admission.status != 200 { return error(admission.status,"Could not register result delivery") }
+    let follows = false
+    for entry in journal.pending() {
+        if entry.child == child && entry.parent == owner && entry.follow { follows = true }
+    }
+    if !follows { return error(503,"Result delivery unavailable") }
+    let entry = parsed("{\"sessionId\":${quoted(child)},\"parentSessionId\":${quoted(owner)},\"dispatchedAt\":${s.now}}")
+    if known { entry = put(entry,"afterIdleId",baseline) }
+    send(io,"saveDispatch",owner,put(entry,"journal",parsed(journal.encode())))
+}
+
+priv fn handover(s: Scope, input: std.json.Value, io: Request -> Reply) -> Reply {
+    if s.session != "" || s.caller != "user" { return error(403,"Only the user hands a session to a lead") }
+    let child = text(input,"sessionId")
+    let owner = text(input,"leadId")
+    if child == "" || owner == "" { return error(400,"sessionId and leadId are required") }
+    if child == owner { return error(400,"A lead cannot be handed to itself") }
+    let lead = get(io,"session",owner)
+    if lead.status != 200 { return lead }
+    if text(lead.body,"id") != owner || !marked(lead.body) || text(lead.body,"parentID") != "" { return error(409,"That session is not a lead") }
+    if !field(lead.body,"revert").is_null() { return error(409,"The lead has an undo waiting. Open the lead and finish or cancel it first.") }
+    let session = get(io,"session",child)
+    if session.status != 200 { return session }
+    if text(session.body,"id") != child { return error(404,"Session not found: $child") }
+    if marked(session.body) { return error(409,"A lead cannot be handed to another lead. Make it an ordinary session first.") }
+    let meta = field(field(session.body,"metadata"),"openchamber")
+    if !field(meta,"remoteOwner").is_null() {
+        let label = text(field(meta,"remoteOwner"),"hubLabel")
+        let machine = if label == "" { "another OpenChamber" } else { label.clone() }
+        return error(409,"A session on $machine runs this one. Take it over first.")
+    }
+    if field(meta,"parentID").as_str().is_some() { return error(409,"Another session runs this one. Take it over first.") }
+    if text(session.body,"parentID") != "" { return error(409,"A subagent session belongs to the session that started it") }
+    let page = send(io,"messages",child,parsed("{\"sessionID\":${quoted(child)},\"order\":\"desc\",\"limit\":100}"))
+    let baseline: std.json.Value = .Null
+    let known = page.status == 200 && field(page.body,"data").is_array()
+    if known {
+        for item in rows(field(page.body,"data")) {
+            if text(item,"type") == "idle" {
+                baseline = field(item,"id")
+                if text(item,"id") == "" || text(item,"id").starts_with(time_prefix()) { known = false }
+                break
+            }
+        }
+    }
+    let running = get(io,"busy",child).body.as_bool() ?? false
+    let original = session.body.get("permissions") ?? parsed("[]")
+    if !original.is_array() { return error(500,"Invalid session permissions") }
+    let updated = send(io,"permissions",child,rules(original))
+    if updated.status != 200 { return updated }
+    let changed = error(409,"The session changed just now: it became a lead or another session runs it")
+    let latest = get(io,"session",child)
+    if latest.status != 200 { return restore(io,child,original,latest) }
+    let current = field(field(latest.body,"metadata"),"openchamber")
+    if text(latest.body,"id") != child || marked(latest.body) || text(latest.body,"parentID") != "" || field(current,"parentID").as_str().is_some() || !field(current,"remoteOwner").is_null() { return restore(io,child,original,changed) }
+    let linked = send(io,"metadata",child,parsed("{\"openchamber\":{\"kind\":\"operator-child\",\"parentID\":${quoted(owner)}}}"))
+    if linked.status != 200 { return restore(io,child,original,linked) }
+    if !flag(linked.body,"changed") { return restore(io,child,original,changed) }
+    let title = text(session.body,"title")
+    if title == "" { title = child.clone() }
+    let wake = parsed("{\"sessionID\":${quoted(owner)},\"text\":${quoted(lead_note(title,child,running))},\"description\":${quoted("Handed over: $title")},\"metadata\":{\"source\":\"openchamber-lead-handover\",\"sessionID\":${quoted(child)},\"title\":${quoted(title)}},\"resume\":true}")
+    let admitted = send(io,"synthetic",owner,wake)
+    if admitted.status != 200 {
+        let check = get(io,"session",child)
+        let link = field(field(check.body,"metadata"),"openchamber")
+        if check.status != 200 || text(check.body,"id") != child || text(link,"parentID") != owner || text(link,"kind") != "operator-child" { return error(500,"Could not verify the session owner during rollback") }
+        let undone = send(io,"metadata",child,parsed("{\"openchamber\":{\"kind\":null,\"parentID\":null,\"report\":null}}"))
+        if undone.status != 200 || !flag(undone.body,"changed") { return error(500,"Could not unlink the session") }
+        return restore(io,child,original,admitted)
+    }
+    let note = parsed("{\"sessionID\":${quoted(child)},\"text\":${quoted(child_note())},\"description\":\"Part of another session's work\",\"metadata\":{\"source\":\"openchamber-operator-child\",\"parentSessionID\":${quoted(owner)}},\"resume\":false}")
+    let sent = send(io,"synthetic",child,note)
+    if sent.status != 200 { let _ = get(io,"noteFailed",child) }
+    let registered = register(io,s,owner,child,text(session.body,"directory"),baseline,known)
+    if registered.status != 200 { let _ = get(io,"registrationFailed",child) }
+    ok(parsed("{\"sessionId\":${quoted(child)},\"leadId\":${quoted(owner)}}"))
+}

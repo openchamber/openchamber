@@ -1,0 +1,182 @@
+namespace core
+
+priv fn api_status(c: Call, status: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    c.set(result, "status", c.string(status)?)?
+    result
+}
+
+// Differentiate a rejected grant from revocation of the caller's own device.
+pub fn core_api_answer(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let operation = c.text(c.arg(0))?
+    let code = core.napi.js_f64(c.env, c.arg(1))?
+    let body = c.arg(2)
+    let value = c.arg(3)
+    let error = event_field(c, body, "error")?
+    if code == 404.0 && core.napi.js_is(c.env, error, "auth_not_enabled")? { return api_status(c, "not_enabled")? }
+    let login = operation == "start" || operation == "poll"
+    let direct = operation == "claim" || operation == "verify" || operation == "redeem"
+    if code == 401.0 && !login && (!direct || core.napi.js_is(c.env, error, "token_revoked")?) {
+        return api_status(c, "revoked")?
+    }
+    if operation == "revoke" && code == 200.0 { return api_status(c, "revoked")? }
+    if operation == "claim" && code == 409.0 { return api_status(c, "claimed_by_other")? }
+    if operation == "wake" {
+        if code == 202.0 { return api_status(c, "ok")? }
+        if code == 404.0 { return api_status(c, "unknown")? }
+        if code == 429.0 { return api_status(c, "rate_limited")? }
+    }
+    if operation == "poll" {
+        if code == 202.0 { return api_status(c, "pending")? }
+        if code == 429.0 { return api_status(c, "slow_down")? }
+        if code == 400.0 {
+            let status = event_field(c, body, "status")?
+            for kind in ["denied", "expired", "invalid"] {
+                if core.napi.js_is(c.env, status, kind)? { return api_status(c, kind)? }
+            }
+        }
+    }
+    if code == 200.0 && core_record(c, value)? {
+        if operation == "poll" {
+            let approved = api_status(c, "approved")?
+            c.set(approved, "token", c.get(value, "token")?)?
+            c.set(approved, "deviceId", c.get(c.get(value, "device")?, "id")?)?
+            c.set(approved, "account", c.get(value, "account")?)?
+            return approved
+        }
+        let out = api_status(c, "ok")?
+        let field = match operation {
+            "start" => "start",
+            "heartbeat" => "answer",
+            "redeem" => "redemption",
+            "verify" => "verification",
+            "push" => "results",
+            _ => "",
+        }
+        if field.is_empty() {
+            return c.method(core.napi.js_global(c.env, "Object")?, "assign", [out, value])?
+        }
+        c.set(out, field, value)?
+        return out
+    }
+    let status = c.text(c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [c.arg(1)])?)?
+    let has_error = if core.napi.js_type(c.env, error)? is .Text { true } else { false }
+    if login || operation == "account" || operation == "revoke" || code >= 500.0 || code == 0.0 {
+        let failure = api_status(c, "unreachable")?
+        c.set(failure, "detail", if has_error { error } else { c.string("HTTP $status")? })?
+        return failure
+    }
+    let rejected = api_status(c, "rejected")?
+    c.set(rejected, "code", if has_error { error } else { c.string("http_$status")? })?
+    c.set(rejected, "httpStatus", c.arg(1))?
+    if core.napi.js_truthy(c.env, c.arg(4))? { c.set(rejected, "approvalUrl", c.arg(4))? }
+    rejected
+}
+
+pub fn core_account_device(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = c.arg(0)
+    let n = core.napi.js_global(c.env, "String")?
+    let host = c.call(n, c.undefined(), [name])?
+    let tail = c.method(host, "slice", [c.number(-6.0)?])?
+    let hostname = if core.napi.js_is(c.env, c.method(tail, "toLowerCase", [])?, ".local")? {
+        c.method(host, "slice", [c.number(0.0)?, c.number(-6.0)?])?
+    } else { host }
+    let platform = c.arg(1)
+    let out = c.object()?
+    let label = if core.napi.js_truthy(c.env, hostname)? {
+        c.method(hostname, "slice", [c.number(0.0)?, c.number(80.0)?])?
+    } else { c.string("OpenChamber")? }
+    c.set(out, "deviceName", label)?
+    let kind = if core.napi.js_is(c.env, c.arg(2), "desktop")? { "desktop" } else { "server" }
+    c.set(out, "kind", c.string(kind)?)?
+    let os = if core.napi.js_is(c.env, platform, "darwin")? { c.string("macos")? }
+        else if core.napi.js_is(c.env, platform, "win32")? { c.string("windows")? } else { platform }
+    c.set(out, "platform", os)?
+    c.set(out, "appVersion", c.method(c.arg(3), "slice", [c.number(0.0)?, c.number(40.0)?])?)?
+    out
+}
+
+pub fn core_push_targets(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let owner = c.arg(0)
+    let cached = c.arg(1)
+    let id = event_field(c, owner, "instanceId")?
+    if !core.napi.js_truthy(c.env, id)? { return c.null() }
+    if core_record(c, cached)? && core.napi.js_same(c.env, c.get(cached, "token")?, c.get(owner, "token")?)?
+        && core.napi.js_same(c.env, c.get(cached, "version")?, c.get(owner, "pushDevicesVersion")?)? {
+        let targets = c.get(cached, "targets")?
+        if core.napi.js_same(c.env, c.get(targets, "instanceId")?, id)? { return targets }
+    }
+    c.undefined()
+}
+
+pub fn core_owner(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entries = c.arg(0)
+    let owner = c.null()
+    for i in 0..core.napi.js_len(c.env, entries)?.to_u64() {
+        let candidate = core.napi.js_at(c.env, entries, i.to_u32())?
+        if !core.napi.js_same(c.env, c.get(candidate, "apiUrl")?, c.arg(1))? { continue }
+        if !core.napi.js_truthy(c.env, owner)? || core.napi.js_f64(c.env, c.get(candidate, "signedInAt")?)? < core.napi.js_f64(c.env, c.get(owner, "signedInAt")?)? {
+            owner = candidate
+        }
+    }
+    owner
+}
+
+pub fn core_lease(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let owner = c.arg(0)
+    if !core.napi.js_truthy(c.env, owner)? { return c.null() }
+    let machine = c.get(owner, "machine")?
+    let last = c.get(machine, "lastHeartbeatAt")?
+    if core.napi.js_same(c.env, last, c.null())? || core.napi.js_same(c.env, c.get(machine, "accessEpoch")?, c.null())? {
+        return c.null()
+    }
+    let now = c.call(c.arg(1), c.undefined(), [])?
+    let expires = core.napi.js_f64(c.env, last)? + 604800000.0
+    if core.napi.js_f64(c.env, now)? > expires { return c.null() }
+    let result = c.object()?
+    for key in ["accountId", "deviceId"] { c.set(result, key, c.get(owner, key)?)? }
+    for key in ["instanceId", "accessEpoch", "liveDeviceIds"] { c.set(result, key, c.get(machine, key)?)? }
+    c.set(result, "expiresAt", c.number(expires)?)?
+    result
+}
+
+pub fn core_should_claim(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let account = c.arg(0)
+    let machine = c.get(account, "machine")?
+    if !core.napi.js_same(c.env, c.get(machine, "relayServerId")?, c.arg(1))? { return c.boolean(true) }
+    let claim = c.get(machine, "relayClaim")?
+    if core.napi.js_is(c.env, claim, "claimed")? { return c.boolean(false) }
+    let last = c.arg(2)
+    if core.napi.js_is(c.env, claim, "conflict")? && core.napi.js_same(c.env, event_field(c, last, "token")?, c.get(account, "token")?)? {
+        let now = c.call(c.arg(3), c.undefined(), [])?
+        return c.boolean(core.napi.js_f64(c.env, now)? - core.napi.js_f64(c.env, c.get(last, "at")?)? >= 300000.0)
+    }
+    c.boolean(true)
+}
+
+pub fn core_after_beat(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.arg(0)
+    let entry = c.arg(1)
+    let status = c.get(result, "status")?
+    if core.napi.js_is(c.env, status, "revoked")? { return c.string("revoke")? }
+    let owner = c.call(c.arg(2), c.undefined(), [])?
+    if !core.napi.js_same(c.env, event_field(c, owner, "token")?, c.get(entry, "token")?)? { return c.string("again")? }
+    if !core.napi.js_is(c.env, status, "ok")? { return c.string("retry")? }
+    let id = c.get(c.get(c.get(result, "answer")?, "instance")?, "id")?
+    if !core.napi.js_same(c.env, c.get(c.get(entry, "machine")?, "instanceId")?, id)? { return c.string("changed")? }
+    c.string("renew")?
+}
+
+pub fn core_avatar_type(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for kind in ["image/png", "image/jpeg", "image/gif", "image/webp"] {
+        if core.napi.js_is(c.env, c.arg(0), kind)? { return c.boolean(true) }
+    }
+    c.boolean(false)
+}
+
+pub fn core_wake_time(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_same(c.env, c.arg(0), c.null())? { return c.null() }
+    if core.napi.js_f64(c.env, c.arg(1))? > 0.0 { return c.arg(2) }
+    if core.napi.js_f64(c.env, c.arg(2))? - core.napi.js_f64(c.env, c.arg(0))? >= 300000.0 { return c.null() }
+    c.arg(0)
+}

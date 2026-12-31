@@ -1,0 +1,90 @@
+namespace ocoauth
+
+priv fn hub() -> Scope {
+    Scope { auth: "fixture", directory: "%2Fa", integration: "provider", hub: true, local: true }
+}
+
+priv fn fixture() -> str {
+    """
+    {"data":{"mode":"auto","url":"https://example.invalid/?redirect_uri=http://127.0.0.1:1234/cb","attemptID":"attempt","time":{"expires":900000}}}
+    """
+}
+
+test "oauth.start, hub.start, hub.cancel, hub.cancelled-callback, mcp.unknown" {
+    let registry = Registry.new()
+    let scope = hub()
+    scope.hub = false
+    assert start(scope) is .Forward
+    scope.hub = true
+    scope.local = false
+    assert start(scope) is .Forward
+    scope.local = true
+    assert start(scope) is .Machine
+    let reply = registry.machine(scope, 200, fixture(), 1)
+    assert reply.status == 200 && reply.no_store
+    let data = field(std.json.Value.parse(reply.body)?, "data")
+    assert field(data, "machineCallback").as_bool() == .Some(true)
+    assert field(data, "paste").as_bool() == .Some(true)
+    assert text(data, "attemptID") == "attempt"
+    registry.cancel(scope, "attempt")
+    assert (try registry.claim(scope, "attempt", "{}", 2)) is .Err(.Gone)
+    scope.integration = "mcp_test"
+    assert start(scope) is .Lookup
+    assert lookup(404, "missing") is .Upstream
+}
+
+test "scoped one-shot machine callback rejects mismatches before claiming" {
+    let r = Registry.new()
+    let s = hub()
+    let body = fixture().replace("http://127.0.0.1:1234/cb", "http%3A%2F%2F127.0.0.1%3A1234%2Fcb%3Fx%3D1&state=a%2Bb")
+    assert r.machine(s, 201, body, 1).body.contains("machineCallback")
+    let url = "http://127.0.0.1:1234/cb?code=z&state=a%2Bb&x=1"
+    let good = "{\"code\":\"$url\"}"
+    let bad: Vec<str> = [good.replace("x=1", "x=2"), good.replace("1234", "1235"), good.replace("cb?", "cc?"),
+        good.replace("a%2Bb", "a+b"), good.replace("code=z", "code="), good.replace("code=z", "code=z&code=z"),
+        good.replace("x=1", "x=1&state=a%2Bb"), good.replace("x=1", "x=1#fragment"), good.replace("127.", "u@127.")]
+    for input in bad {
+        assert (try r.claim(s, "attempt", input, 2)) is .Err(.Mismatch)
+    }
+    let other = hub()
+    other.auth = "another"
+    r.cancel(other, "attempt")
+    assert (try r.claim(other, "attempt", good, 2)) is .Err(.Gone)
+    other = hub()
+    other.directory = "/a"
+    assert (try r.claim(other, "attempt", good, 2)) is .Err(.Gone)
+    other = hub()
+    other.integration = "other"
+    assert (try r.claim(other, "attempt", good, 2)) is .Err(.Gone)
+    let pending = r.claim(s, "attempt", good, 2)?
+    assert (try r.claim(s, "attempt", good, 2)) is .Err(.Gone)
+    assert pending.confirm(200, "{\"data\":{\"status\":\"pending\"}}")? == url
+    assert delivered(200) == 204 && delivered(302) == 502
+    let _ = r.machine(s, 200, body, 3)
+    let again = r.claim(s, "attempt", good, 4)?
+    assert (try again.confirm(200, "{\"data\":{\"status\":\"complete\"}}")) is .Err(.Gone)
+}
+
+test "machine expires at the cap, prunes before accepting more, hides upstream failures" {
+    let r = Registry.new()
+    let s = hub()
+    let bad: Vec<str> = ["http://localhost/cb", "https://localhost:1234/cb", "http://127.0.0.2:1234/cb",
+        "http://localhost:80/cb", "http://localhost:1234@elsewhere/cb", "http://localhost:1234/cb%23frag"]
+    for redirect in bad {
+        let body = fixture().replace("http://127.0.0.1:1234/cb", redirect)
+        assert r.machine(s, 200, body, 1).body == body
+    }
+    let failure = r.machine(s, 403, "private", 1)
+    assert failure.status == 403 && !failure.body.contains("private")
+    assert r.machine(s, 200, "bad json", 1).status == 502
+    for i in 0..256 {
+        s.auth = "subject$i"
+        assert r.machine(s, 200, fixture(), 1).body.contains("machineCallback")
+    }
+    assert r.machine(hub(), 200, fixture(), 2).body == fixture()
+    let code = "{\"code\":\"http://127.0.0.1:1234/cb?code=x\"}"
+    assert (try r.claim(s, "attempt", code, 600001)) is .Err(.Gone)
+    assert r.machine(hub(), 200, fixture(), 600001).body.contains("machineCallback")
+    assert r.machine(s, 200, fixture(), 600001).body.contains("machineCallback")
+    assert (try r.claim(s, "attempt", code, 900000)) is .Err(.Gone)
+}

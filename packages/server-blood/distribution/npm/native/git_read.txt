@@ -1,0 +1,7 @@
+git.creation git_creation call
+git.branchHistory git_branch_history call
+git.parentName git_parent_name call
+git.numstat git_numstat call
+git.statusResult git_status_result call
+git.newStats git_new_stats call
+git.newStatsPath git_new_stats_path call

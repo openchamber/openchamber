@@ -1,0 +1,129 @@
+namespace core
+
+// An escape can consume one UTF-16 code unit while a displayed cell can use
+// two. Do not normalize lone surrogates through UTF-8 at the Node boundary.
+@derive(Copy)
+priv struct TerminalCell {
+    ch: u16 = 32,
+    extra: Option<u16> = .None,
+}
+
+priv struct TerminalRow {
+    cells: Vec<TerminalCell>,
+    cursor: u64 = 0,
+}
+
+priv fn TerminalRow.flush(row: TerminalRow, mut out: Vec<u16>) {
+    for cell in row.cells {
+        out.push(cell.ch)
+        if cell.extra is .Some(extra) { out.push(extra) }
+    }
+}
+
+priv fn TerminalRow.erase(mut row: TerminalRow, params: [u16]) {
+    if params.len() > 1 { return }
+    let mode: u16 = if params.len() == 0 { 48 } else { params[0] }
+    if mode == 50 {
+        row.cells.clear()
+    } else if mode == 48 {
+        while row.cells.len() > row.cursor { let _ = row.cells.pop() ?? TerminalCell {} }
+    } else if mode == 49 {
+        for i in 0..std.num.min(row.cursor + 1, row.cells.len()) {
+            let _ = row.cells.replace(i, TerminalCell {}) ?? TerminalCell {}
+        }
+    }
+}
+
+priv fn term_control_end(input: [u16], offset: u64, mut row: TerminalRow) -> u64 {
+    let esc = input[offset] == 27
+    let i = offset + 1
+    if i == input.len() { return i }
+    let kind = if esc { input[i] } else { input[offset] }
+    if esc { i += 1 }
+    if kind == 91 || kind == 155 {
+        let params = i
+        while i < input.len() {
+            let b = input[i]
+            if b >= 64 && b <= 126 {
+                if b == 75 { row.erase(input[params..i]) }
+                return i + 1
+            }
+            i += 1
+        }
+    } else if kind == 93 || kind == 157 || kind == 80 || kind == 144 ||
+        kind == 88 || kind == 152 || kind == 94 || kind == 158 || kind == 95 || kind == 159 {
+        while i < input.len() {
+            let code = input[i]
+            i += 1
+            if code == 7 || code == 156 { return i }
+            if code == 27 && i < input.len() && input[i] == 92 { return i + 1 }
+        }
+    } else if esc {
+        while i < input.len() && input[i-1] >= 32 && input[i-1] <= 47 { i += 1 }
+    }
+    i
+}
+
+priv fn term_display(input: [u16]) -> Vec<u16> {
+    let row = TerminalRow { cells: [] }
+    let out = Vec.with_capacity<u16>(input.len())
+    let i: u64 = 0
+    while i < input.len() {
+        let code = input[i]
+        if code == 27 || (code >= 128 && code <= 159) {
+            i = term_control_end(input, i, mut row)
+            continue
+        }
+        i += 1
+        if code == 10 {
+            row.flush(mut out)
+            out.push(10)
+            row.cells.clear()
+            row.cursor = 0
+        } else if code == 13 {
+            row.cursor = 0
+        } else if code == 8 {
+            if row.cursor != 0 { row.cursor -= 1 }
+        } else if code == 9 || (code >= 32 && code != 127) {
+            if row.cells.len() < row.cursor {
+                row.cells.reserve(row.cursor - row.cells.len())
+                while row.cells.len() < row.cursor { row.cells.push(TerminalCell {}) }
+            }
+            let cell = TerminalCell { ch: code }
+            if code >= 55296 && code <= 56319 && i < input.len() {
+                cell.extra = .Some(input[i])
+                i += 1
+            }
+            if row.cursor == row.cells.len() {
+                row.cells.push(cell)
+            } else {
+                let _ = row.cells.replace(row.cursor, cell) ?? TerminalCell {}
+            }
+            row.cursor += 1
+        }
+    }
+    row.flush(mut out)
+    move out
+}
+
+pub fn terminal_text(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, c.arg(0))? != .Text {
+        core.napi.js_raise(c.env, "TypeError", "Expected terminal text")?
+        return c.undefined()
+    }
+    let buffer = core.napi.js_global(c.env, "Buffer")?
+    let utf16 = c.string("utf16le")?
+    let base64 = c.string("base64")?
+    let source = c.method(buffer, "from", [c.arg(0), utf16])?
+    let encoded = c.text(c.method(source, "toString", [base64])?)?
+    let bytes = std.enc.base64_decode_vec(encoded, .Standard) ?? []
+    let input = Vec.with_capacity<u16>(bytes.len() / 2)
+    for i in 0..bytes.len() / 2 {
+        input.push(bytes[i*2].to_u16() + bytes[i*2+1].to_u16() * 256)
+    }
+    let output = term_display(input)
+    let result = std.bytes.Bytes.with_capacity(output.len() * 2)
+    for ch in output { result.push_u16_le(ch) }
+    let payload = c.string(std.enc.base64_str(result.view_of(), .Standard))?
+    c.method(c.method(buffer, "from", [payload, base64])?, "toString", [utf16])?
+}

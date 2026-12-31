@@ -1,0 +1,54 @@
+namespace std;
+@target(os: "windows")
+priv shareable extern service OcdlNative {
+    fn trusted(handle: u64, exclusive: i32) -> i32 = "ocdl_trusted";
+    fn canonical(path: [u8], mut out: [u8]) -> i64 = "ocdl_canonical";
+    fn named(handle: u64, path: [u8]) -> i32 = "ocdl_named";
+    fn access(path: [u8], directory: i32, exclusive: i32) -> i32 = "ocdl_access";
+    fn temporary(mut out: [u8]) -> i64 = "ocdl_temporary";
+    fn rename(old_dir: u64, old: [u8], new_dir: u64, name: [u8], replace: i32) -> u32 = "ocdl_rename";
+    fn private_dir(dir: u64, name: [u8]) -> u32 = "ocdl_private_dir";
+    fn windows_directory(mut units: [u16]) -> u32 = "GetSystemWindowsDirectoryW";
+    fn installed(path: [u8], mut out: [u8]) -> i64 = "ocdl_installed";
+    fn program_data(mut out: [u8]) -> i64 = "ocdl_program_data";
+}
+/// Fixed symbol from ocdirlock. Windows only.
+pub fn std.os.ocdl_trusted(handle: u64, exclusive: i32) -> i32 {
+    provide { OcdlNative } { OcdlNative.trusted(handle, exclusive) }
+}
+/// Fixed symbol from ocdirlock. Windows only.
+pub fn std.os.ocdl_canonical(path: [u8], mut out: [u8]) -> i64 {
+    provide { OcdlNative } { OcdlNative.canonical(path, mut out) }
+}
+/// Fixed symbol from ocdirlock. Windows only.
+pub fn std.os.ocdl_named(handle: u64, path: [u8]) -> i32 {
+    provide { OcdlNative } { OcdlNative.named(handle, path) }
+}
+/// Fixed symbol from ocdirlock. Windows only.
+pub fn std.os.ocdl_access(path: [u8], directory: i32, exclusive: i32) -> i32 {
+    provide { OcdlNative } { OcdlNative.access(path, directory, exclusive) }
+}
+/// Fixed symbol from ocdirlock. Windows only.
+pub fn std.os.ocdl_temporary(mut out: [u8]) -> i64 {
+    provide { OcdlNative } { OcdlNative.temporary(mut out) }
+}
+/// Fixed symbol from ocdirlock. Windows only.
+pub fn std.os.ocdl_rename(old_dir: u64, old: [u8], new_dir: u64, name: [u8], replace: i32) -> u32 {
+    provide { OcdlNative } { OcdlNative.rename(old_dir, old, new_dir, name, replace) }
+}
+/// Fixed symbol from ocdirlock. Windows only.
+pub fn std.os.ocdl_private_dir(dir: u64, name: [u8]) -> u32 {
+    provide { OcdlNative } { OcdlNative.private_dir(dir, name) }
+}
+/// Fixed symbol from ocdirlock. Windows only.
+pub fn std.os.ocdl_windows_directory(mut units: [u16]) -> u32 {
+    provide { OcdlNative } { OcdlNative.windows_directory(mut units) }
+}
+/// Fixed symbol from ocdirlock. Windows only.
+pub fn std.os.ocdl_installed(path: [u8], mut out: [u8]) -> i64 {
+    provide { OcdlNative } { OcdlNative.installed(path, mut out) }
+}
+/// Fixed symbol from ocdirlock. Windows only.
+pub fn std.os.ocdl_program_data(mut out: [u8]) -> i64 {
+    provide { OcdlNative } { OcdlNative.program_data(mut out) }
+}

@@ -1,4 +1,26 @@
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
+import path from 'node:path';
+
+export async function checkWindowsFiles(root, arch, sums, directories) {
+  const entries = await fs.promises.readdir(root, { recursive: true, withFileTypes: true });
+  const actual = [];
+  for (const entry of entries) {
+    if (entry.isDirectory()) continue;
+    const file = path.join(entry.parentPath, entry.name);
+    if (!entry.isFile()) throw new Error(`Unexpected Windows runtime entry: ${file}`);
+    const relative = path.relative(root, file).split(path.sep).join('/');
+    if (!directories.some(dir => relative.startsWith(`${dir}/`)) && relative !== 'ui-server.sha256') continue;
+    if (/\.(exe|dll|node)$/i.test(relative) && readPeArchitecture(file) !== arch) {
+      throw new Error(`Expected Windows ${arch}: ${relative}`);
+    }
+    const hash = createHash('sha256');
+    for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
+    actual.push(`${hash.digest('hex')}  ${relative}`);
+  }
+  const expected = sums.replaceAll('\\', '/').trimEnd().split(/\r?\n/);
+  if (actual.sort().join('\n') !== expected.sort().join('\n')) throw new Error('Windows runtime differs from its manifest');
+}
 
 const PE_MACHINE = { x64: 0x8664, arm64: 0xaa64 };
 

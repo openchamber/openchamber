@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { writeFileAtomic } from '../../web/server/lib/opencode/atomic-write.js';
-import { appendManagedPolicies } from '../../web/server/lib/opencode/managed-plugin-config.js';
-import { SHELL_DESCRIPTION_PLUGIN } from '../../web/server/lib/opencode/shell-description-plugin.js';
-import { createPluginSwitchStore, type PluginSwitchRead } from '../../web/server/lib/opencode/plugin-switches.js';
+import { writeFileAtomic } from '../../host-shared/lib/opencode/atomic-write.js';
+import { appendManagedPolicies } from '../../host-shared/lib/opencode/managed-plugin-config.js';
+import { SHELL_DESCRIPTION_PLUGIN } from '../../host-shared/lib/opencode/shell-description-plugin.js';
+import { createPluginSwitchStore, type PluginSwitchRead } from '../../host-shared/lib/opencode/plugin-switches.js';
 
 type PluginSwitchApplyResult = { updated: boolean; requiresManualRestart: boolean };
 

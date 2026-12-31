@@ -1,0 +1,153 @@
+namespace server
+
+priv struct ScheduleCheck {
+    context:str = "",
+    digest:str = "",
+    reason:str = "",
+    unchanged:bool = false,
+    failed:bool = false,
+}
+
+// The web limit counts UTF-16 code units; keep whole characters at the cut.
+priv fn check_prefix(text:str,limit:u64) -> str {
+    let offset:u64 = 0
+    let units:u64 = 0
+    while offset < text.len() {
+        let next = std.text.decode_char(text,offset)
+        units += if next.c > 65535 { 2 } else { 1 }
+        if units > limit { break }
+        offset += next.len
+    }
+    text[0..offset].clone()
+}
+
+priv fn check_reason(detail:str) -> str {
+    let lines = detail.trim().split("\n")
+    let tail = std.text.join(lines.slice(lines.len()-std.num.min(5,lines.len()),lines.len()),"\n")
+    if check_prefix(tail,500) == tail { tail } else { "${check_prefix(tail,499)}…" }
+}
+
+priv fn check_result(task:std.json.Value,code:u64,stdout:str,stderr:str) -> ScheduleCheck {
+    let nothing = "The check found nothing to do"
+    let output = stdout[0..stdout.floor_char_boundary(std.num.min(stdout.len(),65536))].trim()
+    if code != 0 {
+        let detail = check_reason(if stderr.trim().is_empty() { output } else { stderr })
+        let reason = if code == 1 { nothing.clone() } else if code > 255 { "The check did not finish" }
+            else { "The check failed with exit code $code" }
+        if !detail.is_empty() { reason.push(": $detail") }
+        return ScheduleCheck { failed:code != 1,reason }
+    }
+    if output.is_empty() { return ScheduleCheck { reason:nothing } }
+    let exec = queue_value(task,"execution")
+    let digest = ""
+    if queue_flag(exec,"checkOnChange") {
+        let parts:Vec<std.json.Value> = [queue_value(exec,"check"),queue_value(task,"targetSessionId"),.Str(output.clone())]
+        digest = std.enc.hex_32(std.crypto.sha256(std.json.encode(parts)))
+        if digest == field_text(queue_value(task,"state"),"lastCheckDigest") {
+            return ScheduleCheck { unchanged:true,reason:"The check found the same as the last time the prompt was sent" }
+        }
+    }
+    let context = check_prefix(output,8000)
+    if context != output || stdout.len() > 65536 { context.push("\n[output cut off]") }
+    let fence = "```"
+    let ticks:u64 = 0
+    for c in context.chars() {
+        ticks = if c == 96 { ticks+1 } else { 0 }
+        if ticks == fence.len() { fence.push("`") }
+    }
+    ScheduleCheck { context:"Output of this task's check command:\n\n$fence\n$context\n$fence",digest }
+}
+
+// Drain both pipes even after reaching the display limit. Otherwise a command
+// writing a long diagnostic can block before it returns its exit code.
+priv fn check_read(mut child:std.sys.IoChild,mut kept:std.bytes.Bytes,err:bool) -> bool fails { std.sys.IoError } {
+    let part = std.bytes.Bytes.new()
+    let n = if err { child.read_stderr_within(mut part,10000000)? } else { child.read_stdout_within(mut part,10000000)? }
+    if kept.len() < 65537 { kept.push_bytes(part.view_of()[0..std.num.min(n,65537-kept.len())]) }
+    n == 0
+}
+
+priv fn check_command(task:std.json.Value,root:str,base:Vec<occapabilities.Variable> = []) -> ScheduleCheck needs { std.sys.Process,std.sys.Clock } {
+    let shell = occapabilities.found(base,"SHELL") ?? ""
+    let cmd = std.sys.command(if shell.is_empty() { "/bin/sh" } else { shell.clone() })
+    let env:Vec<str> = []
+    for (name,value) in environment_pairs(base) { env.push("$name=$value") }
+    cmd.env = .Some(env)
+    cmd.args = ["-c",field_text(queue_value(task,"execution"),"check")]
+    cmd.cwd = root.clone()
+    let opts = std.sys.SpawnOptions.piped()
+    opts.stdin = .Null
+    let expired = ScheduleCheck { failed:true,reason:"The check did not finish" }
+    let until = std.sys.Clock.now()+60000000000
+    let child = std.sys.spawn_io(cmd,opts) ?? return ScheduleCheck { failed:true,reason:"The check did not start" }
+    defer std.sys.IoChild.abort(move child)
+    let out = std.bytes.Bytes.new()
+    let err = std.bytes.Bytes.new()
+    let stdout_done = false
+    let stderr_done = false
+    while !stdout_done || !stderr_done {
+        if std.sys.Clock.now() >= until { return expired }
+        if !stdout_done {
+            stdout_done = check_read(mut child,mut out,false) catch {
+                std.sys.IoError { kind,.. } => if kind is .TimedOut { false } else { return expired },
+            }
+        }
+        if !stderr_done {
+            stderr_done = check_read(mut child,mut err,true) catch {
+                std.sys.IoError { kind,.. } => if kind is .TimedOut { false } else { return expired },
+            }
+        }
+    }
+    let now = std.sys.Clock.now()
+    if now >= until { return expired }
+    let .Some(exit) = child.wait_within(until-now) ?? return expired else { return expired }
+    let code:u64 = if exit is .Code { code } { code.to_u64() } else { 256 }
+    check_result(task,code,std.text.from_utf8_lossy(out.view_of()),std.text.from_utf8_lossy(err.view_of()))
+}
+
+priv fn schedule_checked_payload(payload:str,claim:std.json.Value) -> str {
+    let context = field_text(claim,"checkContext")
+    if context.is_empty() { return payload.clone() }
+    let item = std.json.Value.parse(payload) ?? return payload.clone()
+    let patch = std.json.object()
+    patch.push("text",.Str("${field_text(item,"text")}\n\n$context"))
+    lead_merge(item,patch.finish()).encode()
+}
+
+// Commit a claim before starting the process. A crash here ends the run
+// without replaying the command or delivering an unchecked prompt.
+priv fn schedule_check(config:Access,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,mut view:LocalSchedule,
+    mut candidate:ocschedule.Project,task:std.json.Value,key:ocqueue.Task,run:str,due:Option<u64>,confirmed:str) -> Option<http.Response>
+    needs { std.sys.Process,DispatchGate,std.sys.Fs,std.os.Libc,std.sys.Clock,occapabilities.Idna } {
+    if field_text(queue_value(task,"execution"),"check").is_empty() { return .None }
+    let changed = problem(409,"Project changed")
+    if !queue.with_mutex({ mut q =>
+        !timer_busy(q,key.project,key.id) && (due.is_some() || local_agreed(q,key,confirmed)) &&
+            loop_save(mut q,config,view,candidate,[])
+    }) { return .Some(changed) }
+    let loaded = local_schedule(config,key.project) ?? return .Some(changed)
+    if loaded.base.project.config != candidate.config || !local_current(config,loaded) { return .Some(changed) }
+    let result = check_command(task,config.root,config.shell_env)
+    let fresh = local_schedule(config,key.project) ?? return .Some(changed)
+    let claim = loop_tree_claim(fresh,key.id)
+    if field_text(claim,"run") != run || !queue_flag(claim,"checking") || !local_current(config,fresh) { return .Some(changed) }
+    view.base = fresh.base.clone()
+    view.scope.access.now = fresh.scope.access.now
+    candidate = fresh.base.project.clone()
+    if !result.reason.is_empty() {
+        let status:u16 = if result.failed { 422 } else { 200 }
+        let body = squad_fields([("status",.Str(if result.failed { "error" } else { "skipped" })),
+            ("error",.Str(result.reason.clone())),("unchanged",.Bool(result.unchanged))])
+        let step = candidate.settle(view.scope,key,run,due,ocdispatch.Reply { status,json:body.encode() })
+        if step.reply.status != status || !queue.with_mutex({ mut q =>
+            if !loop_save(mut q,config,view,candidate,step.events) { return false }
+            queue_use_slot(mut q,config,key,due ?? 0,machine_time())
+            true
+        }) { return .Some(changed) }
+        return .Some(json(status,step.reply.json.clone()))
+    }
+    let patch = squad_fields([("checking",.Null),("checkContext",.Str(result.context.clone())),
+        ("checkDigest",if result.digest.is_empty() { .Null } else { .Str(result.digest.clone()) })])
+    candidate.config = lead_merge(candidate.config,squad_fields([("nativeScheduleClaims",squad_fields([(key.id.clone(),patch)]))]))
+    .None
+}

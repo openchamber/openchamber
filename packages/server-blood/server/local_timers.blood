@@ -1,0 +1,376 @@
+namespace server
+
+priv fn local_timer_route(route:u32) -> bool {
+    (route >= 310 && route <= 313) || (route >= 405 && route <= 415 && route != 407)
+}
+
+// A connected OpenCode runs tasks and waits like one this server started.
+// Only the profile's writer lock decides which server owns them.
+priv fn schedule_core(config:Access) -> bool { config.managed || config.external_core }
+
+// PR watches and tool views have their own admission.
+priv fn schedule_route(route:u32) -> bool {
+    local_timer_route(route) && route != 312 && route != 313 && route != 410
+}
+
+priv fn timer_project(config:Access) -> Option<str> needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    if !valid_profile(config) || config.automation_root.path.is_empty() || fork_root(config.root) != config.automation_root ||
+        refusal(config,config.root,false).is_some() || !work_clean(config.profile.path) { return .None }
+    let policy = config.policy?
+    if policy.policy().policyError.is_some() { return .None }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("${config.profile.path}/settings.json",8388608) ?? return .None
+    let doc = std.json.Value.parse_bytes(raw) ?? return .None
+    let projects = doc.get_view("projects")?
+    let id = ocknowledge.project_id(config.root)
+    if !answer_unique(doc) || !projects.is_array() || id.is_empty() { return .None }
+    // Other projects may be listed. Exactly one row must name this folder,
+    // and no row may pair its ID or path with another project.
+    let found = false
+    for i in 0..projects.len() {
+        let row = projects.at_view(i)?
+        let same = field_text(row,"path") == config.root
+        if same != (field_text(row,"id") == id) || (same && found) { return .None }
+        if same { found = true }
+    }
+    if !found { return .None }
+    .Some(move id)
+}
+
+priv fn timer_store(config:Access) -> bool needs { std.sys.Fs,std.os.Libc } {
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    if !valid_profile_dir(config,dir) { return false }
+    let stored = child_spelling(dir,config.profile.path,"projects") catch {
+        std.os.Errno { code } => {
+            if code != std.os.ENOENT { return false }
+            "projects"
+        },
+    }
+    let projects = dir.open_dir_at_nofollow(stored) catch {
+        std.os.Errno { code } => {
+            if code != std.os.ENOENT { return false }
+            dir.mkdir_at_bytes(std.bytes.of_str("projects"),0o700) ?? return false
+            dir.sync() ?? return false
+            dir.open_dir_at_nofollow("projects") ?? return false
+        },
+    }
+    defer projects.close_quiet()
+    valid_profile_dir(config,dir)
+}
+
+priv fn timer_member(config:Access,mut view:LocalSchedule,id:str) -> bool
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    for t in view.context.targets { if t.id == id { return true } }
+    if view.context.targets.len() >= 32 { return false }
+    let (status,_) = timer_lookup(config,id)
+    // The domain refuses an archived or missing target with web's own answer.
+    if status == 404 { return true }
+    if status != 200 && status != 409 { return false }
+    view.context.targets.push(ocschedule.Target { id:id.clone(),project:view.source.id.clone(),directory:config.root.clone(),archived:status == 409 })
+    true
+}
+
+priv fn timer_edit(action:str) -> bool {
+    action == "schedule.create" || action == "schedule.update" || action == "schedule.toggle" || action == "schedule.delete"
+}
+
+priv fn timer_model(config:Access, previous:std.json.Value, input:std.json.Value) -> Option<http.Response>
+    needs { http.Client,std.sys.Clock } {
+    let choice = model_ref(field_text(input,"model"),"","")
+    if choice.id.is_empty() { return .None }
+    let stored = queue_value(previous,"execution")
+    if !queue_flag(stored,"useDefaults") && field_text(stored,"providerID") == choice.provider &&
+        field_text(stored,"modelID") == choice.id { return .None }
+    let (status,models) = model_catalog(config,true)
+    if status == 403 { return .Some(json(403,models.encode())) }
+    if status != 200 || !models.is_array() { return .Some(problem(503,"Model catalog unavailable")) }
+    if models.len() > 0 && model_find(models,choice).is_null() {
+        return .Some(problem(400,"unknown model: ${choice.provider}/${choice.id}"))
+    }
+    .None
+}
+
+priv fn timer_request(config:Access,mut view:LocalSchedule,req:http.Request,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    control:str,control_input:std.json.Value) -> http.Response
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,occapabilities.Idna } {
+    let denied = problem(403,"Local project access required")
+    let route = req.route_id
+    if route == 412 { return loop_toggle(config,mut view,req,queue) }
+    let edit = route == 182 && timer_edit(control)
+    if edit {
+        let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400,"Invalid JSON")
+        if !answer_unique(body) { return problem(400,"Invalid request") }
+    }
+    let input = if edit { control_input.clone() } else { std.json.Value.Null }
+    let id = field_text(input,"taskId").trim()
+    if route == 414 || route == 415 {
+        input = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400,"Invalid JSON")
+        if !input.is_object() || !answer_unique(input) { return problem(400,"Invalid request") }
+    }
+    if route == 415 { id = field_text(queue_value(input,"task"),"id") }
+    if route == 405 || route == 406 {
+        std.enc.push_percent_decode(mut id,req.param(1) ?? return denied) ?? return problem(400,"Invalid task ID")
+        if id.is_empty() || id.contains("\0") { return problem(400,"Invalid task ID") }
+    }
+    timer_apply(config,mut view,route,queue,control,id,input)
+}
+
+priv fn timer_apply(config:Access,mut view:LocalSchedule,route:u32,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    control:str,id:str,input:std.json.Value) -> http.Response
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,occapabilities.Idna } {
+    loop_armed(mut view)
+    let denied = problem(403,"Local project access required")
+    let edit = route == 182 && timer_edit(control)
+    let previous = std.json.Value.Null
+    let rows = queue_value(view.base.project.config,"scheduledTasks")
+    if rows.len() > 200 { return denied }
+    let write = route == 405 || route == 406 || route == 415 || edit
+    // A write recalculates every row. The timer pass may be late, so keep
+    // the occurrences it still owes. The first pass after a restart skips
+    // the ones missed while the server was down.
+    if write { local_owed(mut view) }
+    for i in 0..rows.len() {
+        let row = rows.at_view(i) ?? return denied
+        let selected = field_text(row,"id") == id
+        if (edit || route == 415) && selected { previous = row.to_owned() }
+        let target = field_text(row,"targetSessionId")
+        // A closed or deleted session stops its own task. The others, and
+        // deleting this one, still work.
+        if !target.is_empty() { let _ = timer_member(config,mut view,target) }
+        let path = field_text(row,"loopFile")
+        if !path.is_empty() {
+            let found = false
+            for f in view.base.loops { if f.path == path { found = true } }
+            if !found { return problem(409,"Loop changed") }
+        }
+    }
+    let op = match route {
+        182 if edit => control.clone(),
+        405 => "delete",
+        406 => "loop.delete",
+        414 => "eligible",
+        415 => "put",
+        _ => "list",
+    }
+    if route == 414 {
+        let candidates = queue_value(input,"candidates")
+        if candidates.is_array() && candidates.len() <= 500 {
+            for i in 0..candidates.len() {
+                let c = candidates.at_view(i) ?? return denied
+                let session_id = field_text(c,"sessionId").trim()
+                if field_text(c,"directory").trim() == config.root && !session_id.is_empty() && !timer_member(config,mut view,session_id) { return denied }
+            }
+        }
+    }
+    if edit {
+        // Control has no authority to modify loop files or their approvals.
+        if control == "schedule.toggle" && !field_text(previous,"loopFile").is_empty() { return denied }
+        if control == "schedule.create" {
+            view.context.fresh_id = "task_${std.enc.hex_str(std.sys.Random.bytes(16) ?? return problem(503,"Missing task identity"))}"
+        }
+        let target = field_text(input,"targetSessionId").trim()
+        if !target.is_empty() && !timer_member(config,mut view,target) { return denied }
+    }
+    if route == 415 {
+        let task = queue_value(input,"task")
+        if task.is_object() {
+            if !queue_value(task,"enabled").is_bool() || task.get_view("runsOn").is_some() ||
+                queue_flag(task,"syncEnabled") || queue_flag(task,"takenOver") || task.get_view("loopFile").is_some() ||
+                task.get_view("nativeScheduleClaims").is_some() { return denied }
+            if !id.is_empty() && !safe_id(id) { return denied }
+            let target = field_text(task,"targetSessionId").trim()
+            if !target.is_empty() && !timer_member(config,mut view,target) { return denied }
+            view.context.fresh_id = "task_${std.enc.hex_str(std.sys.Random.bytes(16) ?? return problem(503,"Missing task identity"))}"
+        }
+    }
+    // Removing a winning definition can expose an enabled personal file.
+    if route == 406 && view.base.shadowed { return problem(409,"Ambiguous loop definitions") }
+    if route == 406 && !config.git_writes { return denied }
+    let key = if control == "schedule.create" || id.is_empty() { view.context.fresh_id.clone() } else { id.clone() }
+    let candidate = view.base.project.clone()
+    let step = if op == "list" && (view.scope.access.caller == .Plugin || view.scope.access.caller == .Hub) {
+        view.context.scheduler = std.json.object().finish()
+        candidate.apply(view.scope,view.context,"schedule.list",id,input)
+    } else { candidate.apply(view.scope,view.context,op,id,input) }
+    if edit && step.reply.status == 200 {
+        if step.effect is .Write { .. } { return denied }
+        if timer_model(config,previous,input) is .Some(error) { return error }
+    }
+    if write && step.reply.status == 200 {
+        let next = queue_value(candidate.config,"scheduledTasks")
+        if next.len() > 200 { return problem(409,"Too many tasks") }
+        for i in 0..next.len() {
+            let row = next.at_view(i) ?? return denied
+            // A loop is enabled by its approved file, never by this write.
+            if !queue_flag(row,"enabled") || !field_text(row,"loopFile").is_empty() { continue }
+            if field_text(row,"id") != key {
+                let old = loop_row(rows,field_text(row,"id"))
+                if loop_shape(row,["state"]) != loop_shape(old,["state"]) { return denied }
+                continue
+            }
+            // Never save an enabled task that this server cannot run.
+            if local_fresh(row) {
+                let refused = loop_refusal(queue_value(row,"execution"),"task")
+                if !refused.is_empty() { return problem(403,refused) }
+            } else if local_target(config,mut view,row).is_none() {
+                return problem(403,"An enabled task needs an open session in this project with the same model, variant and agent")
+            }
+        }
+    }
+    if !local_current(config,view) {
+        if write && dispatch_allowed(config) && timer_project(config) == .Some(view.source.id.clone()) {
+            return problem(409,"Project changed")
+        }
+        return denied
+    }
+    if step.reply.status != 200 || route == 411 || route == 414 { return json(step.reply.status,step.reply.json.clone()) }
+    if control == "schedule.list" && view.scope.access.caller == .Hub && !id.is_empty() {
+        return json(200,step.reply.json.clone())
+    }
+    // An interrupted send blocks its task until the task is turned off or
+    // deleted, or its message is removed from the queue. The first step ends
+    // the claim, and the caller then repeats this request. After a crash in
+    // between, the timer pass ends the claim.
+    if write {
+        let off = !queue_flag(loop_row(queue_value(candidate.config,"scheduledTasks"),key),"enabled")
+        let aside:Option<QueueRun> = queue.with_mutex { mut q =>
+            if !queue_ready(q,config) || !local_current(config,view) { return .None }
+            local_set_aside(mut q,config,view,key,off)
+        }
+        if aside is .Some(run) {
+            view.again = local_doubt(config,queue,view,run)
+            return problem(409,"Schedule is not idle")
+        }
+    }
+    // Admission and the start of a send also own this mutex. A run that still
+    // waits in the queue was not sent, so its task can be edited, and pausing
+    // or deleting it cancels the run. A run with its own session blocks no
+    // edit. Any other claim, including a send in progress, blocks its task.
+    // Only the timer pass can claim the new alarm.
+    queue.with_mutex { mut q =>
+        if !queue_ready(q,config) || !local_current(config,view) { return problem(409,"Project changed") }
+        let claims = queue_value(view.base.project.config,"nativeScheduleClaims")
+        let waiting = if write { local_waiting(q,view,key) } else { Option<QueueRun>.None }
+        // A run that opens its own session keeps a copy of its task and goes
+        // on, as on web, whatever happens to the task.
+        let own = !view.base.project.kept_run(key).is_null()
+        let busy = write && waiting.is_none() && !own && (claims.get_view(key).is_some() || timer_busy(q,view.source.id,key))
+        if route == 408 || route == 409 || (route == 182 && !edit) {
+            // Every run of this server has a claim. A queued message without
+            // one belongs to somebody else, so its activity is unknown.
+            if route != 408 && timer_stray(q,view.source.id,claims) { return problem(503,"Scheduler activity unavailable") }
+            let running:u64 = 0
+            for i in 0..rows.len() {
+                let row = rows.at_view(i) ?? return denied
+                let task = field_text(row,"id")
+                if claims.get_view(task).is_some() && view.base.project.kept_run(task).is_null() &&
+                    field_text(queue_value(row,"state"),"lastStatus") == "running" { running += 1 }
+            }
+            // The run of a deleted task still counts.
+            if claims is .Object { keys,.. } {
+                for i in 0..keys.len() { if !view.base.project.kept_run(keys.get(i)).is_null() { running += 1 } }
+            }
+            let reply = ocschedule.summary(view.scope.owner,[candidate.clone()],route == 408,running,0)
+            if control == "schedule.list" && reply.status == 200 {
+                let listed = std.json.Value.parse(step.reply.json) ?? return problem(503,"Schedule unavailable")
+                let tasks = listed.get("tasks") ?? return problem(503,"Schedule unavailable")
+                return json(200,"{\"scheduler\":${reply.json},\"tasks\":${tasks.encode()}}")
+            }
+            return json(reply.status,reply.json.clone())
+        }
+        if !write || busy || step.effect is .Run { .. } { return problem(409,"Schedule is not idle") }
+        // The message goes first. After a crash in between, the timer pass
+        // finds the claim without its message and records it as cancelled.
+        let cancelled = if step.effect is .Cancel(_) { waiting } else { Option<QueueRun>.None }
+        if cancelled is .Some(run) && !queue_cancel_run(mut q,config,run) { return problem(409,"Schedule is not idle") }
+        let saved = ocprojectstore.commit(view.source,view.scope,view.base,candidate,step.effect)
+        if saved.status != 200 {
+            // Only a 500 may have saved the project.
+            if saved.status != 500 && cancelled is .Some(run) { let _ = queue_enqueue_run(mut q,config,run,machine_time()) }
+            return json(saved.status,saved.json.clone())
+        }
+        schedule_publish_committed(mut q.schedule_notices,step.events,std.sys.Clock.now())
+        json(200,step.reply.json.clone())
+    }
+}
+
+priv fn local_timer_http(req:http.Request, meta:http.RequestMeta, config:Access,
+    pages:std.sync.Shared<std.sync.Mutex<Pages>>, queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>, control:str = "",
+    control_input:std.json.Value = .Null) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, http.Client } {
+    if req.route_id == 410 { return problem(403,"A tool view needs a paired hub and a session.") }
+    let denied = problem(403,"Local project access required")
+    let scoped = req.route_id == 182 && (control == "schedule.list" || control == "schedule.status" || timer_edit(control))
+    if (req.route_id == 182 || !control.is_empty()) && !scoped { return denied }
+    if config.writer_pin.path != "schedule.lock" || req.query().len != 0 { return denied }
+    if req.route_id == 408 || req.route_id == 409 || control == "schedule.status" {
+        return timer_summary(req,meta,config,pages,queue)
+    }
+    let selected = timer_target(config,req,control_input) ?? return denied
+    let project = timer_project(selected) ?? return denied
+    let reply = timer_scoped(req,meta,selected,project,pages,queue,control,control_input)
+    if control != "schedule.list" || reply.status != 200 { return reply }
+    // Tasks belong to one project, the scheduler status to all of them.
+    let status = timer_summary(req,meta,config,pages,queue)
+    if status.status != 200 { return status }
+    let tasks = timer_body(reply).get("tasks") ?? return problem(503,"Schedule unavailable")
+    json(200,"{\"scheduler\":${timer_body(status).encode()},\"tasks\":${tasks.encode()}}")
+}
+
+// True when only the timer's own data differs: task state, claims and the
+// loop tasks it reads from unchanged files.
+priv fn timer_saved(a:ocprojectstore.Snapshot,b:ocprojectstore.Snapshot) -> bool {
+    if !loop_same(a.loops,b.loops) { return false }
+    if loop_shape(a.project.config,["scheduledTasks","nativeScheduleClaims"]) !=
+        loop_shape(b.project.config,["scheduledTasks","nativeScheduleClaims"]) { return false }
+    let before = queue_value(a.project.config,"scheduledTasks")
+    let after = queue_value(b.project.config,"scheduledTasks")
+    for i in 0..before.len() {
+        let row = before.at_view(i) ?? return false
+        let now = loop_row(after,field_text(row,"id"))
+        if field_text(row,"loopFile").is_empty() {
+            if loop_shape(row,["state"]) != loop_shape(now,["state"]) { return false }
+        } else if !now.is_null() && queue_flag(row,"enabled") != queue_flag(now,"enabled") { return false }
+    }
+    for i in 0..after.len() {
+        let row = after.at_view(i) ?? return false
+        if field_text(row,"loopFile").is_empty() && loop_row(before,field_text(row,"id")).is_null() { return false }
+    }
+    true
+}
+
+// The caller has selected a confirmed project. Every read and write below
+// is bound to its folder.
+priv fn timer_scoped(req:http.Request,meta:http.RequestMeta,config:Access,project:str,
+    pages:std.sync.Shared<std.sync.Mutex<Pages>>,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,control:str,
+    control_input:std.json.Value) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, http.Client } {
+    let denied = problem(403,"Local project access required")
+    let pinned = config.clone()
+    pinned.session_work_root = config.automation_root.clone()
+    provide { SessionWorkGate(pinned,meta,pages) } {
+        if !dispatch_allowed(pinned) || !timer_store(pinned) { return denied }
+        let route = req.route_id
+        let reads = route == 408 || route == 409 || route == 411 || route == 414 ||
+            (route == 182 && !timer_edit(control))
+        // Route 412 repeats itself after checking the model catalog.
+        let retries:u64 = if route == 412 { 0 } else { 4 }
+        loop {
+            let loaded = if reads { local_schedule(pinned,project) } else { local_released(pinned,project,queue) }
+            let view = loaded ?? return problem(503,"Schedule unavailable")
+            let base = view.base.clone()
+            let reply = timer_request(pinned,mut view,req,queue,control,control_input)
+            if retries == 0 || (reply.status != 403 && reply.status != 409) { return reply }
+            // The run was ended against the project this request had read, so
+            // nobody else's edit came in between.
+            if view.again { retries -= 1; continue }
+            // The timer pass can save the project during a request. Both
+            // refusals come before any write, so repeat the request, but only
+            // after such a save. A write that met another edit is refused.
+            if !dispatch_allowed(pinned) || timer_project(pinned) != .Some(project.clone()) { return reply }
+            let fresh = local_schedule(pinned,project) ?? return reply
+            if fresh.base.same_revision(base) || (!reads && !timer_saved(base,fresh.base)) { return reply }
+            retries -= 1
+        }
+    }
+}

@@ -1,0 +1,57 @@
+namespace ocrepo
+
+// The owner serializes calls on one queue per verified Git admin directory.
+pub struct Writes {
+    checkout: Checkout
+    issued: u64 = 0
+    settled: u64 = 0
+    running: bool = false
+    cancelled: Vec<u64> = []
+}
+
+pub enum Start { Wait, Reject, Run(Checkout) }
+
+pub fn Writes.new(checkout: Checkout) -> Writes { Writes { checkout: checkout.clone() } }
+
+pub fn Writes.enqueue(mut q: Writes) -> u64 {
+    q.issued += 1
+    q.issued
+}
+
+pub fn Writes.barrier(q: Writes) -> u64 { q.issued }
+pub fn Writes.visible(q: Writes, ticket: u64) -> bool { ticket <= q.settled }
+
+priv fn Writes.drain(mut q: Writes) {
+    while q.settled < q.issued && q.cancelled.contains(q.settled + 1) {
+        q.settled += 1
+    }
+    if q.settled == q.issued { q.cancelled.clear() }
+}
+
+// A running operation must be stopped and reaped by the owner before finish.
+pub fn Writes.cancel(mut q: Writes, ticket: u64) -> bool {
+    if ticket <= q.settled || ticket > q.issued || q.running && ticket == q.settled + 1 { return false }
+    if !q.cancelled.contains(ticket) { q.cancelled.push(ticket) }
+    q.drain()
+    true
+}
+
+pub fn Writes.begin(mut q: Writes, ticket: u64, authorized_root: str) -> Start needs { Native } {
+    if ticket <= q.settled || ticket > q.issued || q.cancelled.contains(ticket) { return .Reject }
+    if q.running || ticket != q.settled + 1 { return .Wait }
+    if q.checkout.root != authorized_root || !current(q.checkout) {
+        q.settled += 1
+        q.drain()
+        return .Reject
+    }
+    q.running = true
+    .Run(q.checkout.clone())
+}
+
+pub fn Writes.finish(mut q: Writes, ticket: u64) -> bool {
+    if !q.running || ticket != q.settled + 1 { return false }
+    q.running = false
+    q.settled += 1
+    q.drain()
+    true
+}

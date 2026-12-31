@@ -1,0 +1,32 @@
+// Linux fixture only. Stop the disposable child on either side of the
+// signing-key commit, without adding test branches to the controller.
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static _Thread_local int fail_sync;
+
+int fsync(int fd) {
+    int (*real_sync)(int) = dlsym(RTLD_NEXT, "fsync");
+    if (fail_sync) {
+        fail_sync = 0;
+        errno = EIO;
+        return -1;
+    }
+    return real_sync(fd);
+}
+
+int renameat(int from, const char *src, int to, const char *dest) {
+    int (*real_rename)(int, const char *, int, const char *) = dlsym(RTLD_NEXT, "renameat");
+    const char *fault = getenv("FIXTURE_FAULT");
+    if (!fault || strcmp(dest, "jwt-secret") != 0) return real_rename(from, src, to, dest);
+    if (!strcmp(fault, "before")) _exit(80);
+    if (!strcmp(fault, "reject")) { errno = EIO; return -1; }
+    int result = real_rename(from, src, to, dest);
+    if (!result && !strcmp(fault, "after")) _exit(81);
+    if (!result && !strcmp(fault, "sync")) fail_sync = 1;
+    return result;
+}

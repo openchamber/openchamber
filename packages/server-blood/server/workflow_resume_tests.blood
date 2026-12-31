@@ -1,0 +1,160 @@
+namespace server
+
+test "a pending workflow report wakes the existing input and waits for history after a lost receipt" {
+    let body = std.json.Value.parse(r#"{"id":"msg_a","text":"Review complete","description":"Review","metadata":{"runId":"wf_a"},"resume":true}"#)?
+    let raw = r#"{"type":"synthetic","id":"msg_a","sessionID":"ses_owner","delivery":"steer","payload":{"text":"Review complete","description":"Review","metadata":{"runId":"wf_a"}}}"#
+    assert local_inbox_matches(std.json.Value.parse(raw)?,"ses_owner",body)
+    assert workflow_handoff(.Inbox,queue_flag(body,"resume")) is .Steer
+    assert workflow_handoff(.Found,true) is .Ack
+    assert workflow_handoff(.Unknown,true) is .Wait
+    assert workflow_handoff(.Inbox,false) is .Ack
+    assert local_inbox_matches(std.json.Value.parse(raw.replace("steer","queue"))?,"ses_owner",body)
+    assert std.text.join(workflow_wake_modes("steer"),",") == "queue,steer"
+    assert std.text.join(workflow_wake_modes("queue"),",") == "steer"
+    assert workflow_wake_modes("").is_empty()
+    for token in ["ses_owner","msg_a","wf_a","Review complete","synthetic"] {
+        assert !local_inbox_matches(std.json.Value.parse(raw.replace(token,"other"))?,"ses_owner",body)
+    }
+}
+
+test "a queued call is refused for a machine that is off or removed but not for one that is only offline" {
+    let desk = std.json.Value.parse(r#"{"id":"0123456789ab","name":"Desk","agents":true}"#)?
+    assert workflow_unplaceable([desk.clone()],"desk") == ""
+    assert workflow_unplaceable([push_change(desk,"agents",.Null)],"0123456789ab") == ""
+    let off = push_change(desk,"agents",.Bool(false))
+    for name in ["Desk","0123456789ab"] {
+        assert workflow_unplaceable([off.clone()],name).starts_with("Agents are turned off for Desk.")
+    }
+    let removed = push_change(desk,"removal",.Str("pending"))
+    assert workflow_unplaceable([removed],"Desk") == "There is no machine called Desk. Machines: none"
+    let other = push_change(desk,"id",.Str("ba9876543210"))
+    assert workflow_unplaceable([desk.clone(),other],"desk").starts_with("Several machines are called desk;")
+    assert workflow_unplaceable([desk],"Mac") == "There is no machine called Mac. Machines: Desk"
+}
+
+test "a refused machine lets the script finish and its one report survives a restart, before and after the ticket" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host,std.os.Libc,DesktopChannel,PushDisk,ocsatellite.Native,occapabilities.Idna,HandlerTicket,AutomationVM } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(env.clone()) } { std.r#test.TempDir.with_prefix("oc-profile-refuse")? }
+        defer home.close_quiet()
+        let checkout = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("refuse-project")? }
+        defer checkout.close_quiet()
+        let root = std.sys.Fs.resolve(checkout.path())?
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+        for folder in ["objects","refs"] { std.sys.Fs.make_dir_all("$root/.git/$folder")? }
+        std.sys.write_text("$root/.git/HEAD","ref: refs/heads/main\n")?
+        let moved = "[remote \"origin\"]\n\turl = https://github.com/acme/moved.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
+        let open = std.sys.EnvMap.empty()
+        let shut = open.clone().set("OPENCHAMBER_ENTERPRISE_MODE","1")?
+        let allowed = provide { std.sys.Env.Fixed(move open) } { occapabilities.PolicyEnv.capture() }
+        let blocked = provide { std.sys.Env.Fixed(move shut) } { occapabilities.PolicyEnv.capture() }
+        let config = Access { root:root.clone(),port:4321,token:"owner",upstream:4099,upstream_auth:"Basic fixture",managed:true,
+            server_id:"server-hub-a",profile:profile(path,root),automation_root:fork_root(root),options:octrust.Options { home:path.clone(),global_dirs:[] },policy:.Some(allowed) }
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let book = r#"{"version":1,"nodes":[{"id":"0123456789ab","name":"B","agents":true,"serverId":"server-peer-b","source":"pairing","clientId":"client-b","routes":[{"kind":"direct","url":"http://127.0.0.1:5001"}]}]}"#
+        let node = "0123456789ab"
+        let off = book.replace("\"agents\":true","\"agents\":false")
+        std.sys.Fs.make_dir_all("$path/nodes")?
+        let nodes_dir = std.os.DirFd.open_dir("$path/nodes")?
+        defer nodes_dir.close_quiet()
+        std.os.fchmod(nodes_dir.raw_fd(),0o700)?
+        assert checkpoint(dir,config,"settings.json","","{\"agentWorkflowToolEnabled\":true,\"projects\":[{\"path\":${std.json.encode(root)}}]}")
+        assert checkpoint(nodes_dir,config,"nodes.json","",book)
+        assert checkpoint(nodes_dir,config,"credentials.json","","{\"$node\":{\"token\":\"oc_client_abcdefghijklmnopqrstuvwxyzabcdefghijklmnopq\"}}")
+        let none = r#"{"version":1,"nodes":[]}"#
+        let owner = "{\"data\":{\"id\":\"ses_owner\",\"location\":{\"directory\":${std.json.encode(root)}},\"time\":{\"created\":1,\"updated\":1}}}"
+        for (name,nodes,policy,git,ticket,reason) in [
+            ("a1",off.clone(),allowed,moved.clone(),false,"Agents are turned off for B. The person can turn them on in Settings > Machines."),
+            ("a2",none.clone(),allowed,moved.clone(),false,"There is no machine called B. Machines: none"),
+            ("a3",book.clone(),allowed,"",false,"This project has no git origin, so no machine can be matched to it"),
+            ("b1",off.clone(),allowed,moved.clone(),true,"Agents are turned off for B. The person can turn them on in Settings > Machines."),
+            ("b2",none.clone(),allowed,moved.clone(),true,"There is no machine called $node. Machines: none"),
+            ("b3",book.clone(),blocked,moved.clone(),true,"The administrator turned off other machines"),
+            ("b4",book.clone(),allowed,moved.clone(),true,"The project changed after the workflow chose this machine"),
+            ("b5",book.clone(),allowed,"",true,"This project has no git origin, so no machine can be matched to it")] {
+            config.policy = .Some(policy)
+            std.sys.write_text("$path/nodes/nodes.json",nodes)?
+            std.sys.write_text("$root/.git/config",git)?
+            let id = "wf_refused0$name"
+            let scope = ocflow.Scope { caller:"session",session:"ses_owner",directory:root.clone(),allowed:true,enabled:true,
+                policy:true,auto:"always",lead:false,worker:false,now:machine_time(),fresh:id.clone(),message:"msg_plan$name",
+                saved_name:"",source:"",catalog:"[]",approvals:[ocplacement.Approval { model:"fixture/local",target:node.clone() }],
+                machines:[ocplacement.Machine { id:node.clone(),route:"direct",identity:"github.com/acme/first",folders:["/work"],
+                    models:["fixture/local"],free:0,online:true,allowed:true,included:true,ready:true,squad:false }] }
+            let plan = std.json.Value.parse(r#"{"script":"return (await agent('Check')) ?? 'fallback'"}"#)?
+            let compile = ocflow.apply(path,scope,"workflow.run",plan)
+            let compiled = ocflow.Frame { request:compile.vm.clone(),response:r#"{"kind":"compiled","name":"check","description":"Check","phases":[],"args":{}}"# }
+            assert ocflow.complete(path,scope,"workflow.run",plan,compiled).status == 200
+            scope.caller = "host"
+            let input = squad_fields([("runId",.Str(id.clone()))])
+            let call = r#"{"kind":"park","snapshot":"image","changes":[],"calls":[{"op":"agent","call":"RUN:1","payload":{"prompt":"Check","occurrence":1,"options":{"model":"fixture/local","target":{"kind":"node","node":"B"}}}}]}"#.replace("RUN",id)
+            let parked = ocflow.Frame { request:ocflow.apply(path,scope,"tick",input).vm,response:move call }
+            assert ocflow.complete(path,scope,"tick",input,parked).status == 200
+            let queued = automation_run(config,id) ?? fail std.NotFound {}
+            if ticket {
+                scope.destinations.insert(field_text(queue_value(queued,"items").at(0)?,"key"),node.clone())
+                assert ocflow.apply(path,scope,"tick",input).body.contains("\"start\"")
+            }
+            let runs = std.os.DirFd.open_dir("$path/workflow-runs-native")?
+            defer runs.close_quiet()
+            assert checkpoint(runs,config,"$id.pending","",workflow_binding(config,queued))
+            let core:Vec<http.StubRoute> = [
+                http.StubRoute.text(.Get,.Exact { path:"/health" },200,r#"{"serverId":"server-peer-b"}"#),
+                http.StubRoute.text(.Get,.Exact { path:"/api/openchamber/node/status" },200,r#"{"v":1,"serverId":"server-peer-b","slots":{"total":1,"busy":0,"free":1}}"#),
+                http.StubRoute.text(.Get,.Exact { path:"/api/client-auth/clients" },200,r#"{"clients":[{"id":"client-b","clientKind":"hub"}]}"#),
+                http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_owner" },200,owner),
+                http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_owner/inbox" },200,r#"{"data":[]}"#),
+                http.StubRoute.text(.Post,.Exact { path:"/api/session/ses_owner/synthetic" },200,"{}"),
+            ]
+            let lost = core.clone()
+            lost.push(http.StubRoute.text(.Get,.Prefix { prefix:"/api/session/ses_owner/message/" },404,r#"{"_tag":"MessageNotFoundError"}"#))
+            let sent = ""
+            provide { http.Client.Stub(http.ClientStubConfig { routes:move lost }) } {
+                // No interpreter sits beside a test binary, so the pass stops
+                // after it saved the refusal. The next pass starts from disk.
+                workflow_resume(config,pages,id)
+                let going = automation_run(config,id) ?? fail std.NotFound {}
+                if field_text(going,"state") != "running" || field_text(queue_value(going,"items").at(0)?,"error") != reason {
+                    std.test.fail_msg("$name: ${going.encode()}")
+                }
+                let slice = ocflow.apply(path,scope,"tick",input)
+                let answers = queue_value(std.json.Value.parse(slice.vm)?,"answers")
+                assert answers.len() == 1 && queue_value(answers.at(0)?,"value").is_null()
+                let done = ocflow.Frame { request:slice.vm.clone(),response:r#"{"kind":"done","changes":[],"value":"fallback"}"# }
+                assert ocflow.complete(path,scope,"tick",input,done).status == 200
+                workflow_resume(config,pages,id)
+                for request in http.ClientStubCtrl.requests() {
+                    // Nothing may start on a machine that was refused.
+                    assert !request.url.ends_with(WORKFLOW_AGENT)
+                    if request.method != .Post { continue }
+                    assert sent == ""
+                    sent = match request.body { .Bytes(raw) => std.text.from_utf8_slice(raw)?, .Text(raw) => raw.clone(), .Json(raw) => raw.clone(), .Empty => "" }
+                }
+            }
+            let ended = automation_run(config,id) ?? fail std.NotFound {}
+            let item = queue_value(ended,"items").at(0)?
+            assert field_text(item,"error") == reason && field_text(item,"state") == "failed" && queue_value(item,"ticket").is_null()
+            assert field_text(ended,"state") == "completed" && queue_value(ended,"count").as_u64() == .Some(0)
+            assert field_text(ended,"result") == "\"fallback\"" && !queue_flag(ended,"delivered")
+            // The process stopped before it saw the report in history. The
+            // next one finds the report there and must not send it again.
+            let post = std.json.Value.parse(sent)?
+            assert field_text(post,"text").contains("Agents: 1 failed.") && field_text(post,"id") == field_text(ended,"message")
+            core.push(http.StubRoute.text(.Get,.Prefix { prefix:"/api/session/ses_owner/message/" },200,push_change(post,"type",.Str("synthetic")).encode()))
+            provide { http.Client.Stub(http.ClientStubConfig { routes:move core }) } {
+                workflow_resume(config,pages,id)
+                for request in http.ClientStubCtrl.requests() { assert request.method != .Post }
+            }
+            assert queue_flag(automation_run(config,id) ?? fail std.NotFound {},"delivered")
+            assert result_raw(runs,"$id.pending") == .Some("") && result_raw(runs,"$id.done") != .Some("")
+        }
+    }
+}

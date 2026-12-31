@@ -1,0 +1,98 @@
+namespace core
+
+pub fn account_sender_merge(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.arg(1)
+    if !share_account_row(c, row)? { return c.boolean(false) }
+    let account = c.get(row, "account")?
+    let state = c.arg(2)
+    let status = c.text(c.get(state, "status")?)?
+    let posted = core.napi.js_is_true(c.env, c.get(account, "posted")?)?
+    if status == "missing" {
+        let now = c.call(c.arg(3), c.undefined(), [])?
+        let expiry = sync_default(c, row, "expiresAt", c.get(c.arg(0), "expiresAt")?)?
+        let elapsed = core.napi.js_f64(c.env, now)? >= core.napi.js_f64(c.env, expiry)?
+        if !posted {
+            if elapsed { c.set(account, "attempted", c.boolean(false))? }
+        } else if elapsed {
+            c.set(row, "status", c.string("expired")?)?
+        } else {
+            c.set(row, "status", c.string("failed")?)?
+            c.set(row, "relayClosed", c.boolean(true))?
+            c.set(row, "error", c.string("The relay no longer has this page")?)?
+        }
+        return c.boolean(false)
+    }
+    if !posted {
+        c.set(account, "posted", c.boolean(true))?
+        c.set(row, "reached", c.boolean(true))?
+        c.set(row, "error", c.null())?
+    }
+    if status == "answered" {
+        if core.napi.js_truthy(c.env, c.get(state, "answer")?)? { return c.boolean(true) }
+        let time = c.get(state, "answeredAt")?
+        if pair_empty(c, time)? { time = c.call(c.arg(3), c.undefined(), [])? }
+        c.set(row, "status", c.string("answered")?)?
+        c.set(row, "answeredAt", time)?
+        c.set(row, "error", c.string("The relay no longer holds the answer")?)?
+    } else if status == "open" || status == "expired" || status == "cancelled" {
+        c.set(row, "status", c.get(state, "status")?)?
+    }
+    c.boolean(false)
+}
+
+pub fn account_sender_keys(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    for key in ["ownAccountId", "contactAccountId", "shareId", "pageKey", "context", "manifest"] {
+        let value = c.get(c.arg(0), key)?
+        if !core.napi.js_truthy(c.env, value)? { return c.null() }
+        c.set(result, key, value)?
+    }
+    c.set(result, "wrappedDeviceIds", c.get(c.arg(0), "wrappedDeviceIds")?)?
+    result
+}
+
+pub fn account_sender_batches(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let groups = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    for i in 0..core.napi.js_len(c.env, c.arg(0))?.to_u64() {
+        let row = c.get(core.napi.js_at(c.env, c.arg(0), i.to_u32())?, "recipient")?
+        let own = sync_default(c, c.get(row, "account")?, "ownAccountId", c.null())?
+        let id = c.call(c.arg(1), c.undefined(), [row])?
+        if !core.napi.js_truthy(c.env, own)? || !core.napi.js_truthy(c.env, id)? { continue }
+        let ids = c.method(groups, "get", [own])?
+        if account_missing(c, ids)? {
+            ids = core.napi.js_list(c.env, [])?
+            let _ = c.method(groups, "set", [own, ids])?
+        }
+        let _ = c.method(ids, "push", [id])?
+    }
+    groups
+}
+
+pub fn account_sender_hold(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.arg(0)
+    let result = c.arg(1)
+    let outcome = c.text(c.get(result, "outcome")?)?
+    let status = "confirm"
+    let error = c.null()
+    if outcome == "no-account" { status = "no-account" }
+    if outcome == "refused" {
+        status = "failed"
+        error = c.method(c.string("Their keys could not be trusted (")?, "concat", [c.get(result, "problem")?, c.string("): ")?, c.get(result, "message")?])?
+    }
+    c.set(row, "status", c.string(status)?)?
+    c.set(row, "error", error)?
+    c.undefined()
+}
+
+pub fn account_sender_sweep(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let status = c.text(sync_default(c, state, "status", c.string("missing")?)?)?
+    if status == "missing" {
+        let now = c.call(c.arg(2), c.undefined(), [])?
+        let elapsed = core.napi.js_f64(c.env, now)? >= transfer_number(c, c.arg(1), "deadline")?
+        return c.string(if elapsed { "drop" } else { "wait" })?
+    }
+    if status == "open" { return c.string("close")? }
+    if status == "answered" && core.napi.js_truthy(c.env, c.get(state, "answer")?)? { return c.string("verify")? }
+    c.string("drop")?
+}

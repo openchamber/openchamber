@@ -1,0 +1,207 @@
+namespace ocprojectstore
+
+priv const MAX_CONFIG: u64 = 8388608
+priv const MAX_MARKDOWN: u64 = 131072
+
+priv fn pin(dir: std.os.DirFd) -> Option<str> needs { std.os.Libc } {
+    let stat = dir.fstatat(".",std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
+    if !ocdirlock.numbered(stat) || !ocdirlock.owned(dir.borrow(),stat,0o022) { return .None }
+    .Some("${std.sys.stat_dev(stat)}:${std.sys.stat_ino(stat)}")
+}
+
+priv fn read(dir: std.os.DirFd, name: str, limit: u64) -> Option<str> needs { std.os.Libc } {
+    let flags = std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let fd = dir.open_at_bytes(std.bytes.of_str(name),flags,0) catch {
+        std.os.Errno { code } => {
+            if code == std.os.ENOENT { return .Some("") }
+            return .None
+        },
+    }
+    defer std.os.close_quiet(move fd)
+    let stat = fd.fstat() ?? return .None
+    let meta = std.sys.stat_meta(stat)
+    if meta.kind != .File || meta.len == 0 || meta.len > limit || std.sys.stat_nlink(stat) != 1 ||
+        !ocdirlock.owned(fd.borrow(),stat,0o7022) { return .None }
+    let bytes = std.bytes.Bytes.zeroed(meta.len+1)
+    let n: u64 = 0
+    while n <= meta.len {
+        let got = fd.read(mut bytes.slice_mut(n,meta.len+1)) ?? return .None
+        if got == 0 { break }
+        n += got
+    }
+    if n != meta.len { return .None }
+    try std.text.from_utf8_slice(bytes.view_of()[0..n])
+}
+
+priv fn same(dir: std.os.DirFd, name: str, fd: std.os.Fd) -> bool needs { std.os.Libc } {
+    let stat = dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW) ?? return false
+    let ours = fd.fstat() ?? return false
+    ocdirlock.same(stat,ours) && std.sys.stat_nlink(stat) == 1
+}
+
+priv fn exclusive(dir: std.os.DirFd, name: str) -> std.os.Fd needs { std.os.Libc } fails { std.os.Errno } {
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+    dir.open_at_bytes(std.bytes.of_str(name),flags,0o600)?
+}
+
+priv fn release(dir: std.os.DirFd, name: str, move fd: std.os.Fd) needs { std.os.Libc } {
+    if same(dir,name,fd) { dir.unlink_at(name,0) ?? () }
+    std.os.close_quiet(move fd)
+}
+
+// Cooperate with web's exclusive sibling lock. Only a lock whose owner has
+// exited is removed. A live or unreadable owner keeps it at any age.
+priv fn acquire(dir: std.os.DirFd, name: str, now: u64) -> std.os.Fd needs { std.sys.Fs, std.os.Libc } fails { std.os.Errno } {
+    create_lock(dir,name,now) catch {
+        std.os.Errno { code } => {
+            if code != std.os.EEXIST || !clear_dead(dir,name) { fail std.os.Errno { code } }
+            create_lock(dir,name,now)?
+        },
+    }
+}
+
+// A crash must never leave a lock without its owner, because nobody could
+// prove that owner dead. Write the owner first, then link the file in place.
+priv fn create_lock(dir: std.os.DirFd, name: str, now: u64) -> std.os.Fd needs { std.sys.Fs, std.os.Libc } fails { std.os.Errno } {
+    let (pid,nonce) = std.sys.Fs.temp_seed(name)
+    let owner = "{\"pid\":$pid,\"at\":$now}"
+    let draft = ".schedule-$pid-$nonce.lock"
+    let fd = exclusive(dir,draft)?
+    errdefer std.os.close_quiet(move fd)
+    let linked = try {
+        std.os.write_all(fd,owner)?
+        dir.link_at_bytes(std.bytes.of_str(draft),dir,std.bytes.of_str(name),0)?
+    }
+    dir.unlink_at(draft,0) ?? ()
+    let .Err(reason) = linked else { return fd }
+    if reason.code != std.os.EPERM && reason.code != std.os.ENOTSUP { fail reason }
+    // This file system has no hard links.
+    let plain = exclusive(dir,name)?
+    errdefer release(dir,name,move plain)
+    std.os.write_all(plain,owner)?
+    std.os.close_quiet(move fd)
+    plain
+}
+
+pub service ImportGuard {
+    fn current() -> bool;
+}
+
+priv layer OrdinaryWrite: ImportGuard {
+    fn current() -> bool { true }
+}
+
+priv fn replace_file(dir: std.os.DirFd, folder: str, name: str, original: str, next: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    provide { OrdinaryWrite } { replace_checked(dir,folder,name,original,next) }
+}
+
+// Which file a name holds and what it says. A save in place changes the text
+// and a replacement changes the file, so either one shows a newer save.
+priv fn seen(dir: std.os.DirFd, name: str) -> Option<(str,Option<str>)> needs { std.os.Libc } {
+    let st = dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
+    let time = std.sys.stat_mtime(st)
+    .Some(("${std.sys.stat_dev(st)}:${std.sys.stat_ino(st)}:${std.sys.stat_meta(st).len}:${time.sec}:${time.nsec}",read(dir,name,MAX_CONFIG)))
+}
+
+// Put the version in the draft back into place. Each swap hands over what was
+// public until then. If that is not the version the previous swap had put
+// there, somebody saved meanwhile and theirs is newer, so it goes back too.
+priv fn hand_back(dir: std.os.DirFd, ours: str, saved: str, draft: str, placed: (str,Option<str>)) needs { std.os.Libc } {
+    let last = placed.clone()
+    for _ in 0..64 {
+        let next = seen(dir,draft) ?? return
+        std.os.exchange(ours,saved) ?? return
+        let out = seen(dir,draft) ?? return
+        if out == last { return }
+        last = move next
+    }
+}
+
+// Another program can save after the last read. Swap both names in one step,
+// check what came out, and put a foreign version back. The random draft name
+// exists only in the pinned folder, so a moved path fails with ENOENT.
+priv fn swap_in(dir: std.os.DirFd, folder: str, name: str, draft: str, original: str) -> bool
+    needs { std.os.Libc } {
+    let (ours,saved) = ("$folder/$draft","$folder/$name")
+    let placed = seen(dir,draft) ?? return false
+    std.os.exchange(ours,saved) catch {
+        std.os.Errno { code } => {
+            if code != std.os.EINVAL && code != std.os.ENOSYS && code != std.os.ENOTSUP { return false }
+            // This file system cannot swap. A save right here is still lost.
+            if read(dir,name,MAX_CONFIG) != .Some(original.clone()) { return false }
+            return (try dir.rename_at_bytes(std.bytes.of_str(draft),dir,std.bytes.of_str(name))).is_ok()
+        },
+    }
+    if read(dir,draft,MAX_CONFIG) == .Some(original.clone()) {
+        dir.unlink_at(draft,0) ?? ()
+        return true
+    }
+    hand_back(dir,ours,saved,draft,placed)
+    dir.sync() ?? ()
+    false
+}
+
+priv fn tag(text: str) -> str { std.enc.hex_32(std.crypto.sha256(text))[0..16].clone() }
+
+// True for a text whose tag is one of these. An empty text is an absent file.
+priv fn tagged(text: Option<str>, tags: Vec<str>) -> bool {
+    let .Some(body) = text else { return false }
+    !body.is_empty() && tags.contains(tag(body))
+}
+
+// A process killed between the swaps leaves a foreign save in its draft. The
+// name of the draft says which file it belongs to and which two versions were
+// ours to drop, so the next holder of the lock can finish the return.
+priv fn return_saves(dir: std.os.DirFd, folder: str, name: str) needs { std.os.Libc } {
+    let mark = tag(name)
+    // A descriptor lists its folder only once, so take a new one.
+    let listing = ocdirlock.descend(folder) ?? return
+    defer listing.close_quiet()
+    if pin(listing) != pin(dir) { return }
+    let entries = listing.list_dir() ?? return
+    for entry in entries {
+        let draft = entry.name.clone()
+        if !draft.starts_with(".schedule-") || !draft.ends_with(".tmp") { continue }
+        let labels = draft[10..draft.len()-4].clone()
+        let parts = labels.split("-")
+        if parts.len() != 5 || parts[2] != mark { continue }
+        let drop: Vec<str> = [parts[3].clone(),parts[4].clone()]
+        if !tagged(read(dir,draft,MAX_CONFIG),drop) {
+            // Only while our version is still public. A later save wins.
+            // A file that is gone was removed later, so that counts as one too.
+            let placed = seen(dir,name) ?? ("",.None)
+            if !tagged(placed.1,[parts[4].clone()]) {
+                // Our text can become public again much later. Drop the tags,
+                // so that this older save never replaces that newer version.
+                dir.rename_at_bytes(std.bytes.of_str(draft),dir,std.bytes.of_str(".schedule-${parts[0]}-${parts[1]}.tmp")) ?? ()
+                continue
+            }
+            hand_back(dir,"$folder/$draft","$folder/$name",draft,placed)
+            dir.sync() ?? ()
+        }
+        if tagged(read(dir,draft,MAX_CONFIG),drop) { dir.unlink_at(draft,0) ?? () }
+    }
+}
+
+priv fn replace_checked(dir: std.os.DirFd, folder: str, name: str, original: str, next: str) -> bool needs { std.sys.Fs, std.os.Libc, ImportGuard } {
+    let (pid,nonce) = std.sys.Fs.temp_seed(name)
+    let temp = ".schedule-$pid-$nonce-${tag(name)}-${tag(original)}-${tag(next)}.tmp"
+    let fd = exclusive(dir,temp) ?? return false
+    let swapped = false
+    defer {
+        // After a swap even our own file can hold an edit made in place.
+        if swapped && read(dir,temp,MAX_CONFIG) != .Some(next.clone()) { std.os.close_quiet(move fd) }
+        else { release(dir,temp,move fd) }
+    }
+    std.os.write_all(fd,next) ?? return false
+    std.os.sync(fd) ?? return false
+    if !ImportGuard.current() || !same(dir,temp,fd) || read(dir,name,MAX_CONFIG) != .Some(original.clone()) { return false }
+    if original.is_empty() {
+        ocdirlock.rename_at(dir,temp,dir,name) ?? return false
+    } else {
+        swapped = true
+        if !swap_in(dir,folder,name,temp,original) { return false }
+    }
+    dir.sync() ?? return false
+    read(dir,name,MAX_CONFIG) == .Some(next.clone())
+}

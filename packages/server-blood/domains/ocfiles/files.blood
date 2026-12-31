@@ -1,0 +1,288 @@
+namespace ocfiles
+
+@derive(Copy, std.Eq)
+pub enum Error {
+    InvalidPath, OutsideRoot, Missing, NotDirectory, NotFile, Permission,
+    LinkLoop, NameTooLong, TooLarge, Io,
+}
+
+@derive(std.Json)
+pub struct Metadata {
+    pub path: str,
+    pub isFile: bool = true,
+    pub size: u64,
+    pub mtimeMs: f64,
+}
+
+@derive(std.Json)
+pub struct Entry {
+    pub name: str,
+    pub path: str,
+    pub isDirectory: bool,
+    pub isFile: bool,
+    pub isSymbolicLink: bool,
+}
+
+@derive(std.Json)
+pub struct Listing {
+    pub path: str,
+    pub entries: Vec<Entry>,
+}
+
+priv fn os_error(code: i32) -> Error {
+    if code == std.os.ENOENT { return .Missing }
+    if code == std.os.ENOTDIR { return .NotDirectory }
+    if code == std.os.EPERM || code == std.os.EACCES { return .Permission }
+    if code == std.os.ELOOP { return .LinkLoop }
+    if code == std.os.ENAMETOOLONG { return .NameTooLong }
+    if code == std.os.EINVAL { return .InvalidPath }
+    .Io
+}
+
+priv fn relative(root: str, absolute: str) -> str fails { Error } {
+    if absolute == root { return "" }
+    let prefix = if root.ends_with("/") { root.clone() } else { "$root/" }
+    if !absolute.starts_with(prefix) { fail .OutsideRoot }
+    absolute[prefix.len()..absolute.len()].clone()
+}
+
+priv fn request(root: str, path: str) -> str fails { Error } {
+    if !ocdirlock.absolute(root) || path.is_empty() || path.contains("\0") { fail .InvalidPath }
+    let full = ocdirlock.joined(root, path)
+    if full.is_empty() { fail .InvalidPath }
+    let _ = relative(root, full)?
+    full
+}
+
+// Each open receives just one name. Never reopen a validated absolute path.
+priv fn directory(path: str) -> std.os.DirFd needs { std.os.Libc } fails { std.os.Errno } { ocdirlock.reach(path)? }
+
+priv struct Target {
+    path: str,
+    leaf: str,
+    info: std.sys.CStat,
+}
+
+// Windows also finds a file by another case or an 8.3 alias such as GIT~1.
+// Callers filter by name, so only the stored name counts as present.
+priv fn stored(path: str) fails { std.os.Errno } {
+    if (std.os.target() is .Windows) && ocdirlock.windows_path(path) != path {
+        fail std.os.Errno { code: std.os.ENOENT }
+    }
+}
+
+priv fn prepend(mut pending: Vec<str>, path: str) {
+    let parts = path.split("/")
+    for i in 0..parts.len() {
+        pending.push(parts[parts.len() - 1 - i].clone())
+    }
+}
+
+// Resolve link components before interpreting any subsequent "..".
+priv fn walk(root: str, full: str, mut dir: std.os.DirFd) -> Target
+    needs { std.os.Libc } fails { std.os.Errno, Error }
+{
+    let pending: Vec<str> = []
+    prepend(mut pending, relative(root, full)?)
+    let current = root.clone()
+    let hops: u64 = 0
+    while !pending.is_empty() {
+        let name = pending.pop() ?? ""
+        if name.is_empty() || name == "." { continue }
+        if name == ".." {
+            if current == root { fail .OutsideRoot }
+            current = std.path.parent(current) ?? "/"
+            std.os.DirFd.close_quiet(std.mem.replace(mut dir, directory(current)?))
+            continue
+        }
+        let info = dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW)?
+        let kind = std.sys.stat_meta(info).kind
+        if kind is .Symlink {
+            // std cannot read a link through its parent handle on Windows.
+            if std.os.target() is .Windows { fail .LinkLoop }
+            hops += 1
+            if hops > 40 { fail .LinkLoop }
+            let buf = std.bytes.Bytes.zeroed(4096)
+            let n = std.os.readlinkat(dir, name, mut buf.slice_mut(0, 4096))?
+            if n == 4096 { fail .NameTooLong }
+            let link = std.text.from_utf8_slice(buf.view_of()[0..n]) catch {
+                std.Malformed { .. } => { fail .InvalidPath },
+            }
+            if link.starts_with("/") {
+                prepend(mut pending, relative(root, link)?)
+                current = root.clone()
+                std.os.DirFd.close_quiet(std.mem.replace(mut dir, directory(root)?))
+            } else {
+                prepend(mut pending, link)
+            }
+            continue
+        }
+        current = std.path.join(current, name)
+        if pending.is_empty() {
+            stored(current)?
+            return Target { path: current, leaf: name, info }
+        }
+        if !(kind is .Dir) { fail .NotDirectory }
+        let child = ocdirlock.enter(dir, name)?
+        std.os.DirFd.close_quiet(std.mem.replace(mut dir, move child))
+    }
+    stored(current)?
+    Target { path: current, leaf: ".", info: dir.fstatat(".", 0)? }
+}
+
+priv fn lookup(root: str, full: str) -> Target needs { std.os.Libc } fails { std.os.Errno, Error } {
+    let dir = directory(root)?
+    defer std.os.DirFd.close_quiet(move dir)
+    walk(root, full, mut dir)?
+}
+
+pub fn canonical_file(path: str) -> str needs { std.os.Libc } fails { Error } {
+    let top = ocdirlock.top(path)
+    if top.is_empty() || path.contains("\0") { fail .InvalidPath }
+    let full = if std.os.target() is .Windows { request(top, path)? } else { path.clone() }
+    let target = lookup(top, full) catch {
+        std.os.Errno { code } => { fail os_error(code) },
+        _ => ?,
+    }
+    if !(std.sys.stat_meta(target.info).kind is .File) { fail .NotFile }
+    target.path
+}
+
+// A canonical name has already been authorized. Reject replaced components.
+pub fn open_canonical(path: str) -> std.os.Fd needs { std.os.Libc } fails { Error } {
+    let top = ocdirlock.top(path)
+    if top.is_empty() || request(top, path)? != path { fail .InvalidPath }
+    let parent = std.path.parent(path) ?? fail .InvalidPath
+    // std gives "C:" for a file directly below C:/.
+    if parent.len() < top.len() { parent = top.clone() }
+    let start = if parent == top { top.len() } else { parent.len() + 1 }
+    let name = path[start..path.len()].clone()
+    try {
+        let dir = directory(parent)?
+        defer std.os.DirFd.close_quiet(move dir)
+        let kind = std.sys.stat_meta(dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW)?).kind
+        if kind is .Symlink { fail .LinkLoop }
+        if !(kind is .File) { fail .NotFile }
+        let fd = dir.open_at_bytes(std.bytes.of_str(name), std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_CLOEXEC, 0)?
+        errdefer std.os.close_quiet(move fd)
+        if !(std.sys.stat_meta(fd.fstat()?).kind is .File) { fail .NotFile }
+        if (std.os.target() is .Windows) && !ocdirlock.named(fd.borrow(), path) { fail .Missing }
+        fd
+    } catch { std.os.Errno { code } => { fail os_error(code) }, _ => ? }
+}
+
+pub fn stat(root: str, path: str) -> Metadata needs { std.os.Libc } fails { Error } {
+    let target = lookup(root, request(root, path)?) catch {
+        std.os.Errno { code } => { fail os_error(code) },
+        _ => ?,
+    }
+    let meta = std.sys.stat_meta(target.info)
+    if !(meta.kind is .File) { fail .NotFile }
+    let time = std.sys.stat_mtime(target.info)
+    Metadata { path: target.path.clone(), size: meta.len, mtimeMs: time.sec.to_f64() * 1000.0 + time.nsec.to_f64() / 1000000.0 }
+}
+
+priv fn list_at(root: str, full: str) -> Listing needs { std.os.Libc } fails { std.os.Errno, Error } {
+    let dir = directory(root)?
+    defer std.os.DirFd.close_quiet(move dir)
+    let target = walk(root, full, mut dir)?
+    if !(std.sys.stat_meta(target.info).kind is .Dir) { fail .NotDirectory }
+    let folder = dir.open_dir_at_nofollow(target.leaf)?
+    defer std.os.DirFd.close_quiet(move folder)
+    let entries: Vec<Entry> = []
+    for entry in folder.list_dir()? {
+        let path = std.path.join(full, entry.name)
+        let link = entry.kind is .Symlink
+        let nested = if link {
+            let resolved: Option<Target> = try lookup(root, path)
+            if resolved is .Some(value) { std.sys.stat_meta(value.info).kind is .Dir } else { false }
+        } else { entry.kind is .Dir }
+        entries.push(Entry { name: entry.name.clone(), path, isDirectory: nested, isFile: entry.kind is .File, isSymbolicLink: link })
+    }
+    entries.sort_by { a, b => a.name.cmp(b.name) }
+    Listing { path: full.clone(), entries }
+}
+
+pub fn list(root: str, path: str) -> Listing needs { std.os.Libc } fails { Error } {
+    let full = request(root, path)?
+    list_at(root, full) catch {
+        std.os.Errno { code } => {
+            if code == std.os.ENOENT && full.ends_with("/.opencode/plans") {
+                return Listing { path: full.clone(), entries: [] }
+            }
+            fail os_error(code)
+        },
+        _ => ?,
+    }
+}
+
+pub fn canonical_directory(root: str, path: str) -> str needs { std.os.Libc } fails { Error } {
+    let target = lookup(root, request(root, path)?) catch {
+        std.os.Errno { code } => { fail os_error(code) },
+        _ => ?,
+    }
+    if !(std.sys.stat_meta(target.info).kind is .Dir) { fail .NotDirectory }
+    target.path
+}
+
+// Probe ignore files and repository markers without following a final link.
+pub fn child_kind(root: str, path: str, name: str) -> std.sys.FileKind needs { std.os.Libc } fails { Error } {
+    if name.is_empty() || name.contains("/") || name.contains("\0") || name == "." || name == ".." {
+        fail .InvalidPath
+    }
+    if (std.os.target() is .Windows) && (name.contains("\\") || name.contains(":")) { fail .InvalidPath }
+    let full = request(root, path)?
+    try {
+        let parent = directory(full)?
+        defer parent.close_quiet()
+        std.sys.stat_meta(parent.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW)?).kind
+    } catch {
+        std.os.Errno { code } => { fail os_error(code) },
+    }
+}
+
+priv fn open_at(root: str, full: str) -> std.os.Fd needs { std.os.Libc } fails { std.os.Errno, Error } {
+    let dir = directory(root)?
+    defer std.os.DirFd.close_quiet(move dir)
+    let target = walk(root, full, mut dir)?
+    if !(std.sys.stat_meta(target.info).kind is .File) { fail .NotFile }
+    let flags = std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_CLOEXEC
+    let fd = dir.open_at_bytes(std.bytes.of_str(target.leaf), flags, 0)?
+    errdefer std.os.close_quiet(move fd)
+    let meta = std.sys.stat_meta(fd.fstat()?)
+    if !(meta.kind is .File) { fail .NotFile }
+    if (std.os.target() is .Windows) && !ocdirlock.named(fd.borrow(), target.path) { fail .Missing }
+    fd
+}
+
+pub fn open_regular(root: str, path: str) -> std.os.Fd needs { std.os.Libc } fails { Error } {
+    open_at(root, request(root, path)?) catch {
+        std.os.Errno { code } => { fail os_error(code) },
+        _ => ?,
+    }
+}
+
+priv fn bytes_at(root: str, full: str, max_bytes: u64) -> Vec<u8> needs { std.os.Libc } fails { std.os.Errno, Error } {
+    let fd = open_at(root, full)?
+    defer std.os.close_quiet(move fd)
+    read_descriptor(fd,max_bytes)?
+}
+
+pub fn read_descriptor(fd: std.os.Fd, max_bytes: u64) -> Vec<u8> needs { std.os.Libc } fails { std.os.Errno, Error } {
+    let meta = std.sys.stat_meta(fd.fstat()?)
+    if meta.len > max_bytes { fail .TooLarge }
+    let bytes: Vec<u8> = []
+    loop {
+        let step = std.num.min(max_bytes - bytes.len(), 65535) + 1
+        if bytes.read_from_fd_upto(fd, step)? == 0 { break }
+        if bytes.len() > max_bytes { fail .TooLarge }
+    }
+    bytes
+}
+
+pub fn read(root: str, path: str, max_bytes: u64) -> Vec<u8> needs { std.os.Libc } fails { Error } {
+    bytes_at(root, request(root, path)?, max_bytes) catch {
+        std.os.Errno { code } => { fail os_error(code) },
+        _ => ?,
+    }
+}

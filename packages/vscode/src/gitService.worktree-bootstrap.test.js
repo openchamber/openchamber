@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { configureProjectStartCommandSource } from '../../web/server/lib/opencode/project-start-command.js';
-import { worktreeBootstrapFailureMessage } from '../../web/server/lib/git/worktree-bootstrap-storage.js';
+import { configureProjectStartCommandSource } from '../../host-shared/lib/opencode/project-start-command.js';
+import { worktreeBootstrapFailureMessage } from '../../host-shared/lib/git/worktree-bootstrap-storage.js';
 
 mock.module('vscode', () => ({
   extensions: { getExtension: () => undefined },
@@ -124,6 +124,35 @@ describe('VS Code worktree bootstrap phases', () => {
         errorCode: 'BRANCH_NAME_CONFLICT',
         error: worktreeBootstrapFailureMessage('BRANCH_NAME_CONFLICT'),
       });
+    } finally {
+      if (previousXdgDataHome === undefined) delete process.env.XDG_DATA_HOME;
+      else process.env.XDG_DATA_HOME = previousXdgDataHome;
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it('runs a post-checkout hook from a relative core.hooksPath in the new worktree', async () => {
+    if (process.platform === 'win32') return;
+    const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-vscode-hook-')));
+    const previousXdgDataHome = process.env.XDG_DATA_HOME;
+    process.env.XDG_DATA_HOME = path.join(scratch, 'data');
+    try {
+      const repository = path.join(scratch, 'repo');
+      fs.mkdirSync(path.join(repository, '.hooks'), { recursive: true });
+      runGit(repository, ['init', '-b', 'main']);
+      runGit(repository, ['config', 'user.email', 'test@example.com']);
+      runGit(repository, ['config', 'user.name', 'Test']);
+      fs.writeFileSync(path.join(repository, '.hooks', 'post-checkout'), '#!/bin/sh\npwd > HOOK_RAN\n', { mode: 0o755 });
+      runGit(repository, ['add', '.']);
+      runGit(repository, ['commit', '-m', 'init']);
+      runGit(repository, ['config', 'core.hooksPath', '.hooks']);
+
+      const created = await createWorktree(repository, { mode: 'new', branchName: 'feature/hook', worktreeName: 'hook', returnAfterDirectoryCreated: true });
+      const deadline = Date.now() + 10_000;
+      while ((await getWorktreeBootstrapStatus(created.path)).status === 'pending' && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      expect(fs.readFileSync(path.join(created.path, 'HOOK_RAN'), 'utf8').trim()).toBe(created.path);
     } finally {
       if (previousXdgDataHome === undefined) delete process.env.XDG_DATA_HOME;
       else process.env.XDG_DATA_HOME = previousXdgDataHome;

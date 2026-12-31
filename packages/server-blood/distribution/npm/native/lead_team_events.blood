@@ -1,0 +1,134 @@
+namespace core
+
+priv fn team_parse(c: Call, state: u64, name: str, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.get(c.method(c.get(c.get(state, "api")?, name)?, "safeParse", [value])?, "data")?
+}
+
+priv fn team_page(c: Call, state: u64, page: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let key = c.get(page, "sessionId")?
+    let id = c.get(page, "callId")?
+    if core.napi.js_type(c.env, key)? != .Text || core.napi.js_type(c.env, id)? != .Text { return }
+    let held = c.get(state, "held")?
+    let requests = team_set(c, held, key)?
+    if lead_kind(c, page, "type", "waiting")? { c.lead_add(requests, id)? }
+    if lead_kind(c, page, "type", "settled")? { c.lead_delete(requests, id)? }
+    if !c.lead_flag(requests, "size")? { c.lead_delete(held, key)? }
+    team_reconcile(c, state, key)?
+}
+
+priv fn team_observe(c: Call, state: u64, event: u64, node: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let props = c.get(event, "properties")?
+    let id = event_field(c, props, "sessionID")?
+    if core.napi.js_type(c.env, id)? != .Text { return }
+    let key = id
+    let parent = c.undefined()
+    let remote = c.lead_truth(node)?
+    if remote {
+        key = c.string("${c.lead_str(node, "id")?}:${c.text(id)?}")?
+        parent = c.get(node, "parent")?
+        if missing_value(c, parent)? { parent = team_optional(c, state, "roster", "parent", [key])? }
+    }
+    let kind = c.lead_str(event, "type")?
+    let held = c.get(state, "held")?
+    if c.lead_flag(state, "recovery")? && (kind == "session.status" || kind == "session.deleted" || kind == "session.archived") { c.lead_add(c.get(state, "changed")?, key)? }
+    match kind {
+        "session.created" | "session.updated" => {
+            if !remote || !input_has(c, props, "info")? { return }
+            let created = kind == "session.created"
+            if !created && !c.lead_truth(parent)? { return }
+            let info = team_parse(c, state, if created { "info" } else { "usage" }, c.get(props, "info")?)?
+            if created && missing_value(c, parent)? && c.lead_flag(info, "parentID")? { parent = c.string("${c.lead_str(node, "id")?}:${c.lead_str(info, "parentID")?}")? }
+            if !c.lead_truth(parent)? { return }
+            let owner = team_owner(c, state, parent, c.undefined())?
+            if !c.lead_truth(owner)? || (!created && !c.lead_truth(info)?) { return }
+            let row = c.lead_dict(["nodeId", "sessionId", "parentSessionId"], [c.get(node, "id")?, id, parent])?
+            if created {
+                c.set(row, "title", event_field(c, info, "title")?)?
+                c.set(row, "born", event_field(c, event_field(c, info, "time")?, "created")?)?
+            }
+            c.set(row, "settled", c.boolean(false))?
+            if !created { for field in ["tokens", "cost"] { c.set(row, field, c.get(info, field)?)? } }
+            let _ = team_optional(c, state, "roster", "record", [owner, row])?
+            if !created { let _ = lead_invoke_optional(c, state, "stepped", [key])? }
+            return
+        },
+        "session.status" => {
+            if remote {
+                if !c.lead_truth(parent)? { return }
+                let owner = team_owner(c, state, parent, c.undefined())?
+                if !c.lead_truth(owner)? { team_forget(c, state, key)?; return }
+                let row = c.lead_dict(["nodeId", "sessionId", "parentSessionId", "settled"], [c.get(node, "id")?, id, parent, c.boolean(false)])?
+                let _ = team_optional(c, state, "roster", "record", [owner, row])?
+                let _ = team_optional(c, state, "roster", "observe", [key])?
+            }
+            if !lead_kind(c, c.get(props, "status")?, "type", "busy")? { team_forget(c, state, key)?; return }
+            c.lead_put(c.get(state, "busy")?, key, c.lead_dict(["id", "parent"], [id, parent])?)?
+        },
+        "session.deleted" | "session.archived" => {
+            team_forget(c, state, key)?
+            if remote && c.lead_truth(parent)? {
+                let owner = team_owner(c, state, parent, c.undefined())?
+                if c.lead_truth(owner)? { let _ = team_optional(c, state, "roster", "finish", [owner, key])? }
+            }
+            if !remote {
+                team_pause(c, state, id)?
+                if kind == "session.deleted" { let _ = c.method(c.get(state, "journal")?, "remove", [id])? }
+            }
+            return
+        },
+        "permission.asked" | "form.created" => {
+            let request = if input_has(c, props, "form")? { event_field(c, c.get(props, "form")?, "id")? } else { c.get(props, "id")? }
+            let requests = team_set(c, held, key)?
+            if core.napi.js_type(c.env, request)? == .Text { c.lead_add(requests, request)? }
+        },
+        "permission.replied" | "form.settled" => {
+            let request = if input_has(c, props, "formID")? { c.get(props, "formID")? } else { c.get(props, "requestID")? }
+            let requests = c.lead_at(held, key)?
+            if c.lead_truth(requests)? && core.napi.js_type(c.env, request)? == .Text { c.lead_delete(requests, request)? }
+            if !c.lead_flag(requests, "size")? { c.lead_delete(held, key)? }
+        },
+        _ => return,
+    }
+    team_reconcile(c, state, key)?
+}
+
+priv fn team_inbox(c: Call, state: u64, event: u64, node: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = event_field(c, team_parse(c, state, "inbox", event)?, "data")?
+    if !c.lead_truth(data)? { return }
+    let id = c.get(data, "sessionID")?
+    let inbox = c.get(data, "inboxID")?
+    let item = c.get(data, "item")?
+    let metadata = event_field(c, c.get(item, "payload")?, "metadata")?
+    if lead_kind(c, item, "type", "user")? {
+        let key = if c.lead_truth(node)? { c.string("${c.text(node)?}:${c.text(id)?}")? } else { id }
+        let owner = team_owner(c, state, key, c.undefined())?
+        if c.lead_truth(owner)? {
+            let parsed = team_parse(c, state, "sender", metadata)?
+            let sender = event_field(c, event_field(c, event_field(c, parsed, "openchamber")?, "promptedBy")?, "sessionID")?
+            let peer = c.lead_truth(sender)? && !c.lead_same(sender, owner)? && !c.lead_same(sender, key)? && c.lead_same(c.lead_at(c.get(state, "participants")?, key)?, owner)? && !c.lead_truth(node)? && c.lead_same(team_owner(c, state, sender, c.undefined())?, owner)?
+            let db = chat_db(c, state)?
+            let continuing = c.get(state, "continuing")?
+            let continued = c.lead_has(continuing, key)?
+            if peer {
+                let job = c.lead_sql(db, "get", "SELECT id FROM lead_assignments WHERE owner=? AND member=? AND superseded IS NULL ORDER BY sent DESC,rowid DESC LIMIT 1", [owner, key])?
+                let current = event_field(c, job, "id")?
+                if core.napi.js_type(c.env, current)? == .Text && !c.lead_same(current, inbox)? { c.lead_put(continuing, key, current)? }
+            } else { c.lead_delete(continuing, key)? }
+            let _ = c.lead_sql(db, "run", "UPDATE lead_assignments SET superseded=? WHERE member=? AND superseded IS NULL AND id<>?", [lead_now(c)?, key, inbox])?
+            if peer || continued || c.lead_flag(c.method(db, "get", [c.string("SELECT changes() AS count")?])?, "count")? {
+                let _ = lead_invoke_optional(c, state, "assignmentsChanged", [owner, key])?
+                if !peer { let _ = lead_invoke_optional(c, state, "changedOverview", [owner])? }
+            }
+        }
+    }
+    if c.lead_truth(node)? { return }
+    if lead_kind(c, item, "type", "synthetic")? && c.lead_flag(metadata, "openchamberLeadAnswer")? {
+        let reply = team_parse(c, state, "replySchema", c.get(metadata, "openchamberLeadAnswer")?)?
+        let journal = c.get(state, "journal")?
+        if c.lead_truth(reply)? && c.lead_truth(c.method(journal, "matches", [id, inbox, reply])?)? { let _ = c.method(journal, "confirm", [id, inbox])? }
+    }
+    let internal = c.get(state, "internal")?
+    if lead_kind(c, metadata, "source", "openchamber-strategy")? {
+        if !c.lead_has(c.get(state, "busy")?, id)? { c.lead_add(internal, id)? }
+    } else if c.lead_truth(c.method(internal, "delete", [id])?)? { team_reconcile(c, state, id)? }
+}

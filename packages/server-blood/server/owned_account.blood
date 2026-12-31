@@ -1,0 +1,18 @@
+namespace server
+
+priv layer OwnedAccountSource(profile: str): oclivemembers.Source
+    needs { std.sys.Fs, std.sys.Clock, ocruntimebinding.Wire, ocprincipal.Native, ocaccountsource.Runtime } {
+    fn binding() -> Option<oclivemembers.Binding> { owned_runtime_binding() }
+    fn lease() -> Option<oclivemembers.Owner> { ocaccountsource.lease(profile) }
+    fn members(account: str) -> Option<oclivemembers.Members> { ocaccountsource.members(profile, account) }
+}
+
+priv layer OwnedAccountPolicy(config: Access): ocprincipal.Policy needs { std.sys.Fs, occapabilities.Idna } {
+    fn allowed_kinds() -> Vec<str> {
+        let .Some(env) = config.policy else { return [] }
+        let policy = env.policy()
+        if policy.policyError.is_some() || policy.devicesBlocked { return [] }
+        if policy.remoteMachines { return ["mobile", "browser", "desktop"] }
+        ["mobile", "browser"]
+    }
+}

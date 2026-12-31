@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const [consumer, reference] = process.argv.slice(2);
+const require = createRequire(resolve(consumer, 'consumer.mjs'));
+const dir = await mkdtemp(join(tmpdir(), 'guest-catalog-'));
+async function exercise(file) {
+  const load = name => import(pathToFileURL(file(`lib/guests/${name}.js`)).href);
+  const catalog = await load('catalog');
+  const sdk = createRequire(file('lib/guests/catalog.js'));
+  const { guestToolAccentsSchema, parseManifestJson } = await import(pathToFileURL(sdk.resolve('@openchamber/sdk/schemas')).href);
+  const persist = await load('persist');
+  const assets = await load('package-assets');
+  assert.equal(catalog.resolveGuestServedFile, assets.resolveGuestServedFile);
+  const persistPath = persist.extensionsPersistPath(dir);
+  const root = join(dir, 'extension');
+  const manifest = join(root, 'package.json');
+  await mkdir(root, { recursive: true });
+  const panel = { id: 'my-extension', name: 'Plugin', icon: 'window', entry: 'index.html' };
+  const urls = { origin: 'https://tasks.example.org', identifier: 'number', item: ['/task/{id}'] };
+  const inlineWidgets = [{ name: 'Issue', description: 'Issue', args: ['id'], triggers: { urls }, widget: { parts: [{ text: '{id}' }] } }];
+  const save = contributes => writeFile(manifest, JSON.stringify({ version: '1.0.0', openchamber: { apiVersion: 1, contributes } }));
+  const toolAccents = [{ match: 'subagent', agent: 'input.agent' },
+    { match: 'deploy_*', value: 'input.target.env', tones: { production: 'warning' } }];
+  const labels = { apiVersion: 1, id: 'labels', name: 'Labels', icon: 'tools' };
+  const parse = rules => parseManifestJson(JSON.stringify({ ...labels, contributes: { toolAccents: rules } }));
+  assert.deepEqual(parse(toolAccents).manifest.contributes.toolAccents, toolAccents);
+  assert.equal(guestToolAccentsSchema.safeParse([]).success, false);
+  assert.equal(parse([]).code, 'invalid-tools');
+  await save({ panel, inlineWidgets, toolAccents });
+  await writeFile(join(root, 'index.html'), '<script src="panel.js"></script>');
+  assert.deepEqual(await catalog.inspectGuestPackage(root), { ok: false, code: 'missing-build' });
+  await writeFile(join(root, 'panel.js'), 'document.title = "Plugin"');
+  await persist.writeExtensionStore(persistPath, { paths: [root] });
+  const list = () => catalog.listInstalledGuests({ persistPath });
+  const [installed] = await list();
+  assert.equal(installed.id, panel.id);
+  const cached = await list();
+  assert.equal(await list(), cached);
+  assert.equal(await catalog.findInstalledGuest(panel.id, persistPath), cached[0]);
+  const before = catalog.toPublicGuest(installed);
+  assert.deepEqual(installed.toolAccents, toolAccents);
+  assert.equal(before.toolAccents, installed.toolAccents);
+  assert.equal(before.storageId, undefined);
+  assert.equal(before.inlineWidgets[0].widget, installed.inlineWidgets[0].widget);
+  assert.equal(before.capabilities.granted, installed.capabilityGrants);
+  const guest = { ...installed, capabilityGrants: ['inlineWidgets'] };
+  assert.equal(catalog.setGuestConfigurationNote(panel.id, 'Configure'), true);
+  const after = catalog.toPublicGuest(guest);
+  assert.equal(after.toolAccents, guest.toolAccents);
+  assert.equal(after.storageId, guest.storageId);
+  assert.equal(after.needsConfiguration, 'Configure');
+  await writeFile(manifest, 'malformed');
+  catalog.noteGuestPackageChanged(persistPath, panel.id);
+  const [unloaded] = await list();
+  assert.equal(unloaded.revision, 1);
+  assert(catalog.isGuestPackageUnloaded(root));
+  assert.equal(unloaded.inlineWidgets, catalog.lastLoadedGuestAt(root).inlineWidgets);
+  await save({ panel: { ...panel, id: 'new-owner' } });
+  catalog.invalidateGuestCatalog(persistPath);
+  assert.deepEqual(await list(), []);
+  assert.equal(catalog.lastLoadedGuestAt(root), null);
+  await save({ panel, toolAccents: [{ match: 'subagent', agent: 'output.agent' }] });
+  const invalid = await catalog.inspectGuestPackage(root);
+  assert.equal(invalid.code, 'invalid-manifest');
+  await save({ panel, toolAccents: [] });
+  const empty = await catalog.inspectGuestPackage(root);
+  assert.equal(empty.code, 'invalid-manifest');
+  await rm(dir, { recursive: true, force: true });
+  return { before, after: { ...after, storageId: !!after.storageId }, invalid, empty };
+}
+try {
+  assert.deepEqual(await exercise(path => require.resolve(`@openchamber/web/server/${path}`)), await exercise(path => resolve(reference, path)));
+  console.log('Guest package build checks, catalog invalidation, widget approval, public identity and owner changes match');
+} finally {
+  await rm(dir, { recursive: true, force: true });
+}

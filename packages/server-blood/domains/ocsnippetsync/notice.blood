@@ -1,0 +1,52 @@
+namespace ocsnippetsync
+
+@derive(std.Eq)
+pub struct Binding {
+    pub profile: str
+    pub config: str
+    pub account: str
+    pub generation: u64
+}
+
+pub struct Live {
+    pub binding: Binding
+    pub account_sync: bool
+    pub snippets: bool
+    pub deferred: bool
+}
+
+pub struct Notice {
+    binding: Binding
+}
+
+@derive(Copy, std.Eq)
+pub enum Action {
+    Pull
+    Dirty
+}
+
+@derive(Copy, std.Eq)
+pub enum Delivery {
+    Inactive
+    Rejected(Action)
+    Scheduled
+}
+
+priv fn active(owner: Binding, live: Live) -> bool {
+    live.account_sync && live.snippets && owner == live.binding &&
+        owner.generation != 0 && !owner.account.trim().is_empty() &&
+        owner.profile.starts_with("/") && owner.config.starts_with("/")
+}
+
+pub fn receive(status: u64, global_snippets_changed: bool, owner: Binding, live: Live) -> Option<Notice> {
+    if status != 200 || !global_snippets_changed || !active(owner, live) { return .None }
+    .Some(Notice { binding: owner.clone() })
+}
+
+/// Submit to the local snippets scheduler under the subscription owner's lock.
+pub fn Notice.dispatch(n: Notice, live: Live, submit: Action -> bool) -> Delivery {
+    if !active(n.binding, live) { return .Inactive }
+    if live.deferred && !submit(.Pull) { return .Rejected(.Pull) }
+    if !submit(.Dirty) { return .Rejected(.Dirty) }
+    .Scheduled
+}

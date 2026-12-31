@@ -1,0 +1,134 @@
+namespace server
+
+priv struct PageAnswer {
+    session: str,
+    call: str,
+    message: str,
+    title: str,
+    label: str,
+    summary: str,
+}
+
+priv struct PageAnswers {
+    due: u64 = 0,
+    limit: u64 = 0,
+    unlocked: u64 = 0,
+    pending: Vec<(PageAnswer,SessionWitness)> = [],
+}
+
+priv fn page_answer_read(mut batch: PageAnswers, session: str) {
+    let keep: Vec<(PageAnswer,SessionWitness)> = []
+    for (answer,witness) in batch.pending {
+        if answer.session != session { keep.push((answer.clone(),witness.clone())) }
+    }
+    batch.pending = move keep
+}
+
+priv fn page_answer_client(req: http.Request, fields: http.ClientHeaders) -> bool {
+    (req.route_id == 1548 || req.route_id == 1549) && req.method() == .Post &&
+        (fields.get("authorization") ?? "").starts_with("Bearer oc_client_")
+}
+
+priv fn page_answer_read_request(config: Access, req: http.Request, mut batch: PageAnswers) -> http.Response
+    needs { LaunchImage, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc,
+        ocunlockedsource.Wire, ocprincipal.Native, occapabilities.Idna, std.sys.Clock } {
+    let fields = request_headers(req) ?? return problem(400,"Invalid headers")
+    let session = req.param(0) ?? ""
+    if !work_id(session) || !req.body_bytes().is_empty() || req.query().len != 0 { return problem(400,"Invalid session") }
+    let unlocked = owned_unlocked_revision() ?? return problem(403,"Access denied")
+    if !authorized(fields,config.token) {
+        let parts = (fields.get("authorization") ?? "").split(" ")
+        if !page_answer_client(req,fields) || parts.len() != 2 { return problem(401,"Authentication required") }
+        let principal = provide { OwnedUnlocked, OwnedAccountSource(config.profile.path), OwnedAccountPolicy(config), oclivemembers.Adapter } {
+            ocprincipal.resolve(config.profile.path,parts[1])
+        } ?? return problem(403,"Access denied")
+        let id = ocpolicy.identity(principal) ?? return problem(403,"Access denied")
+        let binding = owned_runtime_binding() ?? return problem(403,"Access denied")
+        if !id.space.is_empty() || id.runtime != binding.runtime || id.machine != binding.machine {
+            return problem(403,"Access denied")
+        }
+        for (_,witness) in batch.pending {
+            if witness.target.session == session && witness.target.owner != id.owner {
+                return problem(403,"Access denied")
+            }
+        }
+    }
+    let project = owned_project(config) ?? return problem(403,"Access denied")
+    let member = ocruntimebinding.membership() ?? return problem(403,"Access denied")
+    let binding = owned_runtime_binding() ?? return problem(403,"Access denied")
+    let target = ocauthority.Scope { owner:"",device:"",machine:binding.machine.clone(),runtime:binding.runtime.clone(),
+        space:"",project,directory:config.root.clone(),session:session.clone(),model:"",action:"render.deliver" }
+    let witness = prompt_settled(config,target,member.generation) ?? return problem(403,"Access denied")
+    if !ochandoff.has_managed_host() || !ochandoff.live() || member.generation != ochandoff.generation() ||
+        !binding.space.is_empty() || witness.binding != member ||
+        owned_unlocked_revision() != .Some(unlocked) ||
+        LaunchImage.check(0) != 1 {
+        return problem(403,"Access denied")
+    }
+    page_answer_read(mut batch,session)
+    let key = if req.route_id == 1548 { "viewed" } else { "messageSent" }
+    json(200,squad_fields([("success",.Bool(true)),("sessionId",.Str(session)),(key,.Bool(true))]).encode())
+}
+
+priv fn page_answer_from(row: std.json.Value) -> PageAnswer {
+    let body = queue_value(row,"body")
+    let meta = queue_value(body,"metadata")
+    PageAnswer { session:field_text(row,"session"),call:field_text(meta,"callId"),
+        message:field_text(body,"id"),title:field_text(meta,"title"),label:field_text(meta,"label"),summary:field_text(row,"summary") }
+}
+
+priv fn page_answer_add(mut batch: PageAnswers, row: std.json.Value, witness: SessionWitness, unlocked: u64, now: u64) {
+    let answer = page_answer_from(row)
+    if batch.unlocked != unlocked { batch = PageAnswers { unlocked } }
+    if batch.pending.is_empty() { batch.limit = now + 10000 }
+    batch.due = std.num.min(batch.limit,now + 2000)
+    batch.pending.push((answer,witness.clone()))
+}
+
+priv fn page_answer_title(locale: str, newest: PageAnswer, count: u64) -> str {
+    let label = newest.label
+    let title = newest.title
+    let (one,many) = match locale {
+        "de" => ("$label hat auf „$title“ geantwortet","$count Antworten auf geteilte Seiten"),
+        "fr" => ("$label a répondu à « $title »","$count réponses aux pages partagées"),
+        "nl" => ("$label heeft “$title” beantwoord","$count antwoorden op gedeelde pagina’s"),
+        "zh-CN" => ("$label 回复了“$title”","共享页面收到 $count 条回复"),
+        "zh-TW" => ("$label 回覆了「$title」","分享頁面收到 $count 則回覆"),
+        "uk" => ("$label відповідає на «$title»","Відповідей на поширені сторінки: $count"),
+        "es" => ("$label respondió a «$title»","$count respuestas a páginas compartidas"),
+        "pt-BR" => ("$label respondeu a “$title”","$count respostas a páginas compartilhadas"),
+        "ko" => ("${label}님이 “$title”에 답했습니다","공유한 페이지에 답변 ${count}개"),
+        "pl" => ("$label odpowiada na „$title”","Odpowiedzi na udostępnione strony: $count"),
+        "ja" => ("$label さんが「$title」に回答しました","共有ページへの回答 $count 件"),
+        "tr" => ("$label, “$title” sayfasını yanıtladı","Paylaşılan sayfalara $count yanıt"),
+        "ar" => ("أجاب $label على «$title»","$count إجابات على الصفحات المشتركة"),
+        "he" => ("$label ענה/תה על „$title”","$count תשובות לדפים ששותפו"),
+        "it" => ("$label ha risposto a “$title”","$count risposte alle pagine condivise"),
+        "gl" => ("$label respondeu a «$title»","$count respostas a páxinas compartidas"),
+        _ => ("$label answered “$title”","$count answers to shared pages"),
+    }
+    if count == 1 { one } else { many }
+}
+
+priv fn page_answer_notice(answers: Vec<PageAnswer>, settings: std.json.Value, directory: str, visible: bool)
+    -> Option<(str,PushJob)> {
+    if answers.is_empty() || push_get(settings,"notifyOnCompletion") == .Bool(false) { return .None }
+    let newest = answers[answers.len()-1]
+    let labels: Vec<str> = []
+    for answer in answers {
+        if !labels.contains(answer.label) { labels.push(answer.label.clone()) }
+    }
+    let title = page_answer_title(notice_locale(field_text(settings,"locale")),newest,answers.len())
+    let body = notice_short(if answers.len() == 1 { newest.summary } else { std.text.join(labels,", ") },240)
+    let session = newest.session
+    let tag = "share-$session"
+    let away = field_text(settings,"notificationMode") != "always"
+    let toast = !push_yes(settings,"nativeNotificationsEnabled") || (away && visible)
+    let payload = squad_fields([("title",.Str(title.clone())),("body",.Str(body.clone())),("tag",.Str(tag.clone())),
+        ("kind",.Str("share-answer")),("sessionId",.Str(session.clone())),("directory",.Str(directory.clone())),
+        ("requireHidden",.Bool(away)),("showWhenFocused",.Bool(true)),("toastOnly",.Bool(toast)),
+        ("desktopNotificationDelivered",.Bool(false)),("desktopStdoutActive",.Bool(false))])
+    let notice = PushNotice { title,body,tag,session:session.clone(),url:"/?session=$session" }
+    let job = PushJob { kind:"share-answer",event:"share-answer:${newest.message}",session:session.clone(),notice:.Some(notice) }
+    .Some(("{\"type\":\"openchamber:notification\",\"properties\":${payload.encode()}}\n",job))
+}

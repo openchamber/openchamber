@@ -55,7 +55,7 @@ const openChanges = async (boardAccess: boolean | undefined, changesContext: Sou
     import('./useChangeRequestReview'),
     import('@/lib/i18n'),
     import('@/contexts/runtimeAPIContext'),
-    import('../../../../web/src/api/index'),
+    import('../../../browser/src/api/index'),
     import('@/lib/source-control/providers/registry'),
     import('@/lib/source-control/providers/descriptor.fixture'),
   ]);

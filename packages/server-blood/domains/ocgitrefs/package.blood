@@ -1,0 +1,8 @@
+Package {
+    name: "ocgitrefs"
+    deps: [Dep { name: "ocdirlock", allow_ffi: true }, Dep { name: "ocrepo", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["ocrefs_*"]
+        common: Link { c_sources: ["transaction.c"], libs: ["git2"] }
+    }
+}

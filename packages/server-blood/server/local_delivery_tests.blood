@@ -1,0 +1,163 @@
+namespace server
+
+test "a pending pull waits for Core readiness and clears its grant even after a refused POST" {
+    if !(std.os.target() is .Linux) { return }
+    let core = http.ClientStubConfig { routes:[
+        http.StubRoute.text(.Post,.Exact { path:"/api/session/ses_a/synthetic" },403,"{}")] }
+    provide { std.sys.Host,std.os.Libc,http.Client.Stub(move core) } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(env.clone()) } { std.r#test.TempDir.with_prefix("pull-profile")? }
+        defer home.close_quiet()
+        let repo = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("pull-root")? }
+        defer repo.close_quiet()
+        let root = std.sys.Fs.resolve(repo.path())?
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let child = Access { root:root.clone(),port:4321,token:"",upstream:1,upstream_auth:"Basic fixture",managed:true,
+            profile:profile(path,root),automation_root:fork_root(root),options:octrust.Options { home:path.clone(),global_dirs:[] } }
+        let binding = ScmBinding { provider:"github",instance:"github.com",directory:root.clone(),repositoryId:"repo_first",
+            primaryRemote:"origin",bindingRevision:1,accountId:"account_a",owner:"acme",repo:"app" }
+        let stamp = CardStamp { binding,revision:1,user:42,digest:"first" }
+        let post = ocwait.Post { session:"ses_a",token:"watch",message:"msg_reserved",json:"{}",local_reservation:true }
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        pages.with_mutex { mut p =>
+            p.opencode.port = child.upstream
+            p.opencode.auth = child.upstream_auth.clone()
+            p.local_wait_busy = true
+        }
+        assert local_pull_send(child,pages,"repo",post,stamp,false).is_none()
+        pages.with_mutex { mut p => p.pull_channel.epoch = 7 }
+        let .Some(reply) = local_pull_send(child,pages,"repo",post,stamp,false) else { assert false; return }
+        assert reply.status == 403
+        assert pages.with_mutex({ mut p => p.pull_channel.active.is_none() })
+        pages.with_mutex { mut p => p.opencode.port = 2 }
+        assert local_pull_send(child,pages,"repo",post,stamp,false).is_none()
+    }
+}
+
+test "a pull POST needs a ready child and can be admitted only once for the same grant and generation" {
+    let binding = ScmBinding { provider:"github",instance:"github.com",directory:"/app",repositoryId:"repo_first",
+        primaryRemote:"origin",bindingRevision:1,accountId:"account_a",owner:"acme",repo:"app" }
+    let stamp = CardStamp { binding,revision:1,user:42,digest:"first" }
+    let post = ocwait.Post { session:"ses_a",token:"watch",message:"msg_reserved",json:"{}",local_reservation:true }
+    let channel = PullChannel {}
+    assert !local_pull_begin(mut channel,"repo",post,stamp)
+    channel.epoch = 7
+    assert local_pull_begin(mut channel,"repo",post,stamp)
+    assert !local_pull_begin(mut channel,"repo",post,stamp)
+    assert !local_pull_consume(mut channel,8,"repo","watch","msg_reserved",stamp)
+    assert !local_pull_consume(mut channel,7,"repo","other","msg_reserved",stamp)
+    assert !local_pull_consume(mut channel,7,"repo","watch","msg_other",stamp)
+    assert !local_pull_consume(mut channel,7,"else","watch","msg_reserved",stamp)
+    let renewed = stamp.clone()
+    renewed.revision += 1
+    assert !local_pull_consume(mut channel,7,"repo","watch","msg_reserved",renewed)
+    assert local_pull_consume(mut channel,7,"repo","watch","msg_reserved",stamp)
+    assert !local_pull_consume(mut channel,7,"repo","watch","msg_reserved",stamp)
+    assert local_pull_begin(mut channel,"repo",post,renewed)
+    channel = PullChannel { epoch:8 }
+    assert !local_pull_consume(mut channel,8,"repo","watch","msg_reserved",renewed)
+    assert local_pull_begin(mut channel,"repo",post,renewed)
+    assert local_pull_consume(mut channel,8,"repo","watch","msg_reserved",renewed)
+}
+
+test "a pull admission binds the reserved post across restart and expires on acknowledgement" {
+    let j = ocwait.Journal.new("repo")
+    let s = ocdispatch.Scope { caller:.Plugin,session:"ses_a",directory:"/repo",project:"repo",allowed:true,now:10 }
+    let input = std.json.Value.parse(r#"{"source":"pr","args":{"url":"https://github.com/acme/app/pull/7"}}"#)?
+    let baseline = std.json.Value.parse(r#"{"number":7,"state":"open"}"#)?
+    let data = std.json.Value.parse(r#"{"number":7,"state":"merged"}"#)?
+    assert j.apply(s,.Start,input,ocwait.Context { token:"watch",provider:true,baseline,pull_owner:"owner" }).status == 200
+    assert j.observe(s,"watch",ocwait.Observation { requested:s.now,status:200,data })
+    let .Some(post) = j.tick(s,"watch","msg_reserved",true) else { assert false; return }
+    let .Some(saved) = ocwait.Journal.decode("repo",j.encode()) else { assert false; return }
+    let raw = "{\"pullAdmission\":true,\"session\":\"ses_a\",\"directory\":\"/repo\",\"body\":${post.json}}"
+    let frame = std.json.Value.parse(raw)?
+    let .Some(item) = local_pull_reserved(mut saved,"repo",frame,11) else { assert false; return }
+    assert item.token == "watch" && item.pull_owner == "owner"
+    assert local_pull_reserved(mut saved,"other",frame,11).is_none()
+    for changed in [raw.replace("ses_a","ses_b"),raw.replace("/repo","/else"),raw.replace("msg_reserved","msg_other"),
+        raw.replace("steer","queue"),raw.replace("merged","closed"),raw.replace("true","false")] {
+        assert local_pull_reserved(mut saved,"repo",std.json.Value.parse(changed)?,11).is_none()
+    }
+    assert saved.ack(s,post,200)
+    assert local_pull_reserved(mut saved,"repo",frame,11).is_none()
+}
+
+test "cleanup delay applies only to a merged matching branch outside the project list" {
+    let data = std.json.Value.parse(r#"{"state":"merged","head":"fix","headRepository":"ACME/app"}"#)?
+    let enabled = std.json.Value.parse(r#"{"mergedWorktreeCleanupEnabled":true,"projects":[{"path":"/app"}]}"#)?
+    let standalone = std.json.Value.parse(r#"{"mergedWorktreeCleanupEnabled":true,"projects":[{"path":"/app"},{"path":"/tree/sub"}]}"#)?
+    provide { std.sys.Host, std.os.Libc } {
+        assert local_cleanup_delay(enabled,"acme/app",data,"/tree","fix","/app") == 180000
+        assert local_cleanup_delay(.Null,"acme/app",data,"/tree","fix","/app") == 0
+        assert local_cleanup_delay(standalone,"acme/app",data,"/tree","fix","/app") == 0
+        assert local_cleanup_delay(enabled,"acme/app",data,"/tree","another","/app") == 0
+        assert local_cleanup_delay(enabled,"acme/app",data,"/tree","fix","/other") == 0
+        assert local_cleanup_delay(enabled,"",data,"/tree","fix","/app") == 0
+        assert local_cleanup_delay(enabled,"fork/app",data,"/tree","fix","/app") == 0
+    }
+}
+
+test "pull polling groups sessions and reaches overdue watches even after a slow read" {
+    let first = ocwait.Pending { source:"pr",session:"ses_a",directory:"/app",id:"https://github.com/acme/app/pull/42",
+        token:"first",due:1800000,automation:"",waking:false,reserved:false }
+    let sibling = first.clone()
+    sibling.id = "https://github.com/acme/app/pull/42/files?view=split#diff"
+    sibling.session = "ses_b"
+    sibling.token = "second"
+    let other = first.clone()
+    other.id = "https://github.com/acme/app/pull/43"
+    other.token = "third"
+    let retry:Map<str,u64> = Map.new()
+    let pending:Vec<ocwait.Pending> = [first.clone(),sibling.clone(),other.clone()]
+    assert local_pull_due(pending,"/app",mut retry,1) == first.id
+    assert local_pull_due(pending,"/app",mut retry,40001) == other.id
+    assert local_pull_due(pending,"/app",mut retry,40002) == first.id
+    assert local_pull_due(pending,"/app",mut retry,40003).is_empty()
+    sibling.token = "rearmed"
+    assert local_pull_due([sibling.clone()],"/app",mut retry,40004) == sibling.id
+    assert retry.len() == 1
+    sibling.waking = true
+    assert local_pull_due([sibling.clone()],"/app",mut retry,100000).is_empty()
+    assert retry.len() == 0
+    assert local_pull_due(pending,"/other",mut retry,100001).is_empty()
+}
+
+test "a pull alias must still name the bound host, provider and repository" {
+    let binding = ScmBinding { provider:"github",instance:"git.acme.com",directory:"/app",repositoryId:"repo_first",
+        primaryRemote:"origin",bindingRevision:1,accountId:"account_a",owner:"team",repo:"app" }
+    let stamp = CardStamp { binding,revision:1,user:42,digest:"first" }
+    assert local_pull_bound("https://git.acme.com/team/app/pull/3/files",stamp)
+    assert !local_pull_bound("https://git.acme.com.other/team/app/pull/3",stamp)
+    assert !local_pull_bound("https://git.acme.com:8443/team/app/pull/3",stamp)
+    assert !local_pull_bound("https://git.acme.com/team/other/pull/3",stamp)
+    assert !local_pull_bound("https://git.acme.com/team/app/-/merge_requests/3",stamp)
+    stamp.binding.provider = "gitlab"
+    stamp.binding.instance = "https://gitlab.com"
+    stamp.binding.owner = "group/sub"
+    assert local_pull_bound("https://gitlab.com/group/sub/app/-/merge_requests/12",stamp)
+    assert !local_pull_bound("http://gitlab.com/group/sub/app/-/merge_requests/12",stamp)
+    assert !local_pull_bound("https://gitlab.com/group/app/-/merge_requests/12",stamp)
+}
+
+test "a saved pull cannot transfer to another account or checkout when a grant changes" {
+    let binding = ScmBinding { provider:"github",instance:"github.com",directory:"/app",repositoryId:"repo_first",
+        primaryRemote:"origin",bindingRevision:1,accountId:"account_a",owner:"acme",repo:"app" }
+    let stamp = CardStamp { binding,revision:1,user:42,digest:"first" }
+    let owner = local_pull_owner(stamp)
+    stamp.digest = "renewed"
+    stamp.revision = 2
+    assert local_pull_owner(stamp) == owner
+    stamp.user = 43
+    assert local_pull_owner(stamp) != owner
+    stamp.user = 42
+    stamp.binding.accountId = "account_b"
+    assert local_pull_owner(stamp) != owner
+    stamp.binding.accountId = "account_a"
+    stamp.binding.repositoryId = "repo_second"
+    assert local_pull_owner(stamp) != owner
+}

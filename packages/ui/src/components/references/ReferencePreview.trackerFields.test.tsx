@@ -7,7 +7,7 @@ import type { TrackerItem, TrackerItemSummary } from '@/lib/api/types';
 import { I18nProvider } from '@/lib/i18n';
 import { acmeTrackerDescriptor } from '@/lib/trackers/descriptor.fixture';
 import { useTrackerRegistry } from '@/lib/trackers/registry';
-import { createWebAPIs } from '../../../../web/src/api';
+import { createWebAPIs } from '../../../browser/src/api';
 import { ReferencePreview } from './ReferencePreview';
 import type { CachedValue } from './referenceCache';
 

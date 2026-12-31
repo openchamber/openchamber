@@ -1,0 +1,203 @@
+namespace core
+
+pub fn ctl_open_path(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let path = c.arg(1)
+    let raw = c.arg(2)
+    let directory = c.arg(3)
+    if !c.ct(raw)? { return c.cerr(c.arg(0), 400.0, "path is required for file.open")? }
+    if c.ct(c.method(path, "isAbsolute", [raw])?)? { return c.method(path, "normalize", [raw])? }
+    if !c.ct(directory)? { return c.cerr(c.arg(0), 400.0, "path must be absolute when no session directory is known")? }
+    c.method(path, "resolve", [directory, raw])?
+}
+
+// Labels come from page titles, so only ASCII letters and digits reach the file name.
+pub fn ctl_slug(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let label = if ctl_nil(c, c.arg(0))? { "" } else { c.text(c.method(c.call(c.cg("String")?, c.undefined(), [c.arg(0)])?, "toLowerCase", [])?)? }
+    let text = ""
+    let gap = false
+    for i in 0..label.len() {
+        let byte = label.byte(i)
+        if (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) {
+            if gap && !text.is_empty() { text.push("-") }
+            if text.len() >= 48 { break }
+            text.push(label[i..i + 1])
+            gap = false
+        } else { gap = true }
+    }
+    if text.ends_with("-") { text = text[0..text.len() - 1].clone() }
+    c.string(if text.is_empty() { "page" } else { text })?
+}
+
+pub fn ctl_shot_name(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let stamp = c.method(c.method(c.arg(1), "toISOString", [])?, "replace", [c.cre("[:.]", "g")?, c.string("-")?])?
+    let extension = if c.cis(c.arg(2), "image/png")? { ".png" } else if c.cis(c.arg(2), "image/webp")? { ".webp" } else { ".jpg" }
+    c.string("${c.text(c.arg(0))?}-${c.text(stamp)?.replace("Z", "")}$extension")?
+}
+
+priv fn ctl_image_model(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = ctl_trim(c, value)?
+    if !c.ct(text)? { return text }
+    let name = c.text(text)?
+    let cut = name.find("/") catch { std.NotFound { .. } => 0 }
+    if cut == 0 || cut + 1 == name.len() { return c.undefined() }
+    c.co(["providerID", "id"], [c.string(name[0..cut].clone())?, c.string(name[cut + 1..name.len()].clone())?])?
+}
+
+priv fn ctl_image_count(c: Call, value: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !c.cgiven(value)? { return 1.0 }
+    let number = value
+    if ctl_is_text(c, value)? {
+        if !ctl_test(c, r"^\d+$", "", value)? { return 0.0 }
+        number = c.call(c.cg("Number")?, c.undefined(), [value])?
+    }
+    if !c.ct(c.method(c.cg("Number")?, "isInteger", [number])?)? { return 0.0 }
+    let count = core.napi.js_f64(c.env, number)?
+    if count > 4.0 { 0.0 } else { count }
+}
+
+priv fn ctl_image_sources(c: Call, value: u64) -> Option<Vec<u64>> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out: Vec<u64> = []
+    if !c.cgiven(value)? { return .Some(out) }
+    let items: Vec<u64> = []
+    if ctl_is_text(c, value)? { items.push(value) }
+    else if core.napi.js_is_array(c.env, value)? { items = c.citems(value)? }
+    else { return .None }
+    if items.len() > 8 { return .None }
+    for item in items {
+        let file = ctl_trim(c, item)?
+        if !c.ct(file)? { return .None }
+        out.push(file)
+    }
+    .Some(out)
+}
+
+priv fn ctl_resolved(c: Call, error: u64, path: u64, value: u64, directory: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.ct(c.method(path, "isAbsolute", [value])?)? { return value }
+    if !c.ct(directory)? { return c.cerr(error, 400.0, "${c.text(value)?} is relative and the session has no directory; pass an absolute path")? }
+    c.method(path, "resolve", [directory, value])?
+}
+
+pub fn ctl_image_plan(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = c.arg(0)
+    let settings = c.arg(1)
+    let input = c.arg(2)
+    if !core.napi.js_is_true(c.env, c.copt(settings, "agentImageToolEnabled")?)? { return c.cerr(error, 403.0, "The image tool is turned off in OpenChamber settings")? }
+    let model = ctl_image_model(c, c.get(settings, "agentImageModel")?)?
+    if !c.ct(model)? { return c.cerr(error, 409.0, "No image model is chosen. Ask the user to pick one in Settings > General > OpenChamber Tools > Image model")? }
+    let prompt = c.cfield(input, "prompt")?
+    if !c.ct(prompt)? { return c.cerr(error, 400.0, "prompt is required")? }
+    if c.clen(prompt)? > 8000 { return c.cerr(error, 400.0, "prompt is longer than 8000 characters")? }
+    let request = c.co(["model", "prompt"], [model, prompt])?
+    let count = ctl_image_count(c, c.get(input, "count")?)?
+    if !(count >= 1.0) { return c.cerr(error, 400.0, "count must be a whole number from 1 to 4")? }
+    if count > 1.0 { c.set(request, "n", c.number(count)?)? }
+    let aspect = c.cfield(input, "aspect")?
+    if c.ct(aspect)? && !ctl_test(c, r"^\d+(?:\.\d+)?:\d+(?:\.\d+)?$", "", aspect)? { return c.cerr(error, 400.0, "aspect is width:height, such as 16:9")? }
+    ctl_put(c, request, "aspect", aspect)?
+    let resolution = c.cfield(input, "resolution")?
+    if c.ct(resolution)? && !ctl_test(c, "^[0-9A-Za-z]{1,8}$", "", resolution)? { return c.cerr(error, 400.0, "resolution is a size tier such as 1K, 2K or 4K")? }
+    ctl_put(c, request, "resolution", resolution)?
+    let .Some(sources) = ctl_image_sources(c, c.get(input, "images")?)? else { return c.cerr(error, 400.0, "images is a list of at most 8 image file paths")? }
+    let directory = ctl_trim(c, c.arg(4))?
+    let requested = c.cfield(input, "path")?
+    if c.ct(requested)? { let _ = ctl_resolved(c, error, c.arg(3), requested, directory)? }
+    let files: Vec<u64> = []
+    for source in sources { files.push(ctl_resolved(c, error, c.arg(3), source, directory)?) }
+    let name = "${c.text(c.get(model, "providerID")?)?}/${c.text(c.get(model, "id")?)?}"
+    c.co(["request", "name", "files", "requested", "directory"], [request, c.string(name)?, core.napi.js_list(c.env, files)?, requested, directory])?
+}
+
+priv fn ctl_pad(c: Call, date: u64, part: str, width: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let number = core.napi.js_f64(c.env, c.method(date, part, [])?)?
+    if part == "getMonth" { number += 1.0 }
+    let text = c.cs(c.number(number)?)?
+    while text.len() < width { text = "0$text" }
+    text
+}
+
+pub fn ctl_image_target(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let path = c.arg(0)
+    let plan = c.arg(1)
+    let index = core.napi.js_f64(c.env, c.arg(3))?.to_u64()
+    let count = core.napi.js_f64(c.env, c.arg(4))?.to_u64()
+    let mime = c.arg(5)
+    let extension = if c.cis(mime, "image/jpeg")? { "jpg" } else if c.cis(mime, "image/gif")? { "gif" } else if c.cis(mime, "image/webp")? { "webp" } else { "png" }
+    let requested = c.get(plan, "requested")?
+    if !c.ct(requested)? {
+        let date = c.arg(6)
+        let day = "${ctl_pad(c, date, "getFullYear", 1)?}-${ctl_pad(c, date, "getMonth", 2)?}-${ctl_pad(c, date, "getDate", 2)?}"
+        let time = "${ctl_pad(c, date, "getHours", 2)?}-${ctl_pad(c, date, "getMinutes", 2)?}-${ctl_pad(c, date, "getSeconds", 2)?}-${ctl_pad(c, date, "getMilliseconds", 3)?}"
+        let suffix = if count > 1 { "-${index + 1}" } else { "" }
+        return c.method(path, "join", [c.arg(2), c.string("image-${day}T$time$suffix.$extension")?])?
+    }
+    let directory = c.get(plan, "directory")?
+    let absolute = c.ct(c.method(path, "isAbsolute", [requested])?)?
+    let file = if absolute { requested } else { c.method(path, "resolve", [directory, requested])? }
+    let parsed = c.method(path, "parse", [file])?
+    let written = c.text(c.get(parsed, "ext")?)?
+    let ext = if written.is_empty() { ".$extension" } else { written }
+    let suffix = if index > 0 { "-${index + 1}" } else { "" }
+    c.method(path, "join", [c.get(parsed, "dir")?, c.string("${c.text(c.get(parsed, "name")?)?}$suffix$ext")?])?
+}
+
+pub fn ctl_image_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = c.arg(0)
+    let tag = c.copt(c.arg(1), "_tag")?
+    let name = c.text(c.arg(2))?
+    let given = c.cfield(c.arg(1), "message")?
+    let message = if c.ct(given)? { given } else { c.string("Image generation failed")? }
+    if c.cis(tag, "ModelNotFoundError")? {
+        let text = c.text(c.method(message, "replace", [c.cre(r"[.\s]+$", "")?, c.string("")?])?)?
+        return c.cerr(error, 409.0, "$text. If this keeps happening, ask the user to choose another image model in Settings > General > OpenChamber Tools")?
+    }
+    if c.cis(tag, "UnsupportedModelError")? {
+        return c.cerr(error, 409.0, "$name cannot generate images. Ask the user to choose an image model in Settings > General > OpenChamber Tools")?
+    }
+    if c.cis(tag, "ProviderRequestError")? { return c.cerr(error, 502.0, "The provider refused: ${c.text(message)?}")? }
+    let code = if c.cis(tag, "InvalidRequestError")? { 400.0 } else if c.cis(tag, "ServiceUnavailableError")? { 503.0 } else { 502.0 }
+    c.cerr(error, code, c.text(message)?)?
+}
+
+pub fn ctl_image_output(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.arg(0)
+    let number = c.cg("Number")?
+    let out = c.co(["model", "images"], [c.arg(1), c.arg(2)])?
+    let cost = c.get(result, "cost")?
+    if c.ct(c.method(number, "isFinite", [cost])?)? { c.set(out, "cost", cost)? }
+    let tokens = c.get(result, "tokens")?
+    if !(core.napi.js_type(c.env, tokens)? is .Object) { return out }
+    let kept = c.object()?
+    let any = false
+    for key in ["input", "output"] {
+        let value = c.get(tokens, key)?
+        if c.ct(c.method(number, "isSafeInteger", [value])?)? && core.napi.js_f64(c.env, value)? >= 0.0 {
+            c.set(kept, key, value)?
+            any = true
+        }
+    }
+    if any { c.set(out, "tokens", kept)? }
+    out
+}
+
+pub fn ctl_image_paths(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = core.napi.js_list(c.env, [])?
+    let envelope = c.method(c.cg("JSON")?, "parse", [c.arg(0)]) catch { core.napi.Thrown { .. } => {
+        core.napi.js_catch(c.env)
+        return out
+    } }
+    if !core.napi.js_is_true(c.env, c.copt(envelope, "ok")?)? { return out }
+    for image in c.citems(c.copt(c.get(envelope, "data")?, "images")?)? {
+        let file = c.cfield(image, "path")?
+        if c.ct(file)? { ctl_push(c, out, file)? }
+    }
+    out
+}
+
+pub fn ctl_image_mime(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let head = c.text(c.method(c.arg(0), "toString", [c.string("hex")?, c.number(0.0)?, c.number(12.0)?])?)?
+    if head.len() >= 16 && head.starts_with("89504e47") { return c.string("image/png")? }
+    if head.starts_with("ffd8ff") { return c.string("image/jpeg")? }
+    if head.starts_with("474946383761") || head.starts_with("474946383961") { return c.string("image/gif")? }
+    if head.len() == 24 && head.starts_with("52494646") && head.ends_with("57454250") { return c.string("image/webp")? }
+    c.null()
+}

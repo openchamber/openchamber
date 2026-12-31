@@ -52,7 +52,10 @@ const harness = (fork: Session, overrides: Partial<ForkInheritanceDeps> = {}) =>
 
 describe('a fork of an agent\'s worker session', () => {
   test('is the user\'s own session: no link to the agent and the question tool back', async () => {
-    const fork = { ...forkWith({ openchamber: { kind: 'operator-child', parentID: 'ses_operator' } }), permissions: [{ action: 'question', resource: '*', effect: 'deny' as const }] };
+    const fork = { ...forkWith({ openchamber: {
+      kind: 'operator-child', parentID: 'ses_operator', authority: 'worker',
+      remoteOwner: { sessionId: 'ses_operator' }, turnSigns: { msg_source: 'done' },
+    } }), permissions: [{ action: 'question', resource: '*', effect: 'deny' as const }] };
     const { deps, patches, permissions } = harness(fork);
     await applyForkInheritance('ses_worker', fork, deps);
     expect(permissions).toEqual([['ses_fork', []]]);
@@ -86,6 +89,11 @@ describe('withoutSourceOwnedLinks', () => {
       openchamber: { kind: 'btw', originalSessionID: 'ses_parent', btwBoundaryMessageID: 'msg_1' },
     };
     expect(withoutSourceOwnedLinks(metadata)).toEqual({});
+  });
+
+  test('drops the sign of a reply the fork may not have', () => {
+    const metadata: Metadata = { openchamber: { turnSigns: { forMessageID: 'msg_a', at: 1, waits_reader: true }, goal: goal(false) } };
+    expect(withoutSourceOwnedLinks(metadata)).toEqual({ openchamber: { goal: goal(false) } });
   });
 
   test('drops the scheduled-run marker, so the fork can go into In work', () => {

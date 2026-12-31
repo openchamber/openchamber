@@ -1,0 +1,53 @@
+namespace ocsquad
+
+priv fn remote_restart() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native, Files } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("squad-placement")?
+    defer temp.close_quiet()
+    let dir = temp.join("private")?
+    let s = Scope { enabled:true, session:"owner", scheduler:false, directory:dir.clone(), pid:1, now:10,
+        nonce:"remote", receipt:"", fence:.None, machine:.None, temp:dir.clone() }
+    let place = json(r#"{"nodeId":"remote1","name":"Builder","directory":"/work","clientId":"hub","serverId":"builder"}"#)
+    {
+        let db = ocorchestrator.open(dir)?
+        defer db.close()
+        let create = json(r#"{"squad":{"goal":"Review","approvedModels":["fixture/local"],"roles":[{"name":"execute","target":{"kind":"node","node":"Builder"},"worker":"author","model":"fixture/local"}],"tasks":[{"key":"read","brief":"Read"},{"key":"revise","brief":"Revise"}]}}"#)
+        assert(apply(db,s,"squad.create",create)?.status == 200)
+        s.scheduler = true
+        s.nonce = "first"
+        let ticket = apply(db,s,"next",obj())?.body
+        assert(text(ticket,"node") == "Builder" && text(ticket,"agentKey") == "read")
+        put(mut ticket,"placed",place)
+        assert(apply(db,s,"place",ticket)?.body == .Bool(true))
+        assert(apply(db,s,"next",obj())?.body.is_null())
+    }
+    let db = ocorchestrator.open(dir)?
+    defer db.close()
+    let claim = latest_entry(apply(db,s,"reconnect",obj())?.body,"tickets")
+    assert(get(claim,"placed") == place && text(claim,"requestId") == "first")
+    put(mut claim,"sessionId","ses_remote")
+    let changed = json(claim.encode().replace("remote1","remote2"))
+    assert(apply(db,s,"remote",changed)?.body == .Bool(false))
+    assert(apply(db,s,"remote",claim)?.body == .Bool(true))
+    assert(apply(db,s,"remote",claim)?.body == .Bool(false))
+    let p = load(db,"pool_remote")?
+    let t = task(p,"read")
+    let a = get(t,"attempt")
+    assert(flag(a,"admitted") && text(a,"sessionId") == "ses_remote")
+    archive(mut p,mut t,a,11,"idle_first","")
+    put(mut t,"state","done")
+    save_task(mut p,t)
+    let response = ok(obj())
+    persist(db,mut p,mut response)?
+    s.nonce = "second"
+    let next = apply(db,s,"next",obj())?.body
+    assert(text(next,"agentKey") == "revise" && text(next,"sessionId") == "ses_remote")
+    assert(get(next,"placed") == place && text(next,"afterIdleId") == "idle_first")
+    assert(text(next,"requestId") == "second" && !flag(next,"admitted"))
+}
+
+test "a named worker retains its node over a restart and advances only on a fresh claim" {
+    provide { std.sys.Host, ocorchestrator.Native, Files } {
+        let result: Option<()> = try remote_restart()
+        assert(result.is_some())
+    }
+}

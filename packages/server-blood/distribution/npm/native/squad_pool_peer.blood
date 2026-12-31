@@ -1,0 +1,236 @@
+namespace core
+
+priv fn squad_port(c: Call, name: str, args: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.call(c.get(c.arg(0), name)?, c.undefined(), args)?
+}
+
+priv fn squad_id(c: Call, pool: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_port(c, "shownId", [c.get(pool, "poolId")?])?
+}
+
+priv fn squad_label(c: Call, pool: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    dispatch_default(c, c.get(pool, "title")?, c.get(pool, "goal")?)?
+}
+
+priv fn squad_stopped(c: Call, pool: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    pool_is(c, pool, "state", "stopping")? || pool_is(c, pool, "state", "stopped")?
+}
+
+pub fn squad_append_context(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let store = c.arg(1)
+    let pool = c.arg(2)
+    let item = c.arg(3)
+    let attempt = c.get(item, "attempt")?
+    if !squad_truth(c, attempt)? { return c.undefined() }
+    let owner = c.get(pool, "owner")?
+    if squad_same(c, item, squad_manager(c, pool)?)? {
+        let lines: Vec<str> = []
+        for row in squad_rows(c, c.method(store, "owned", [owner])?)? {
+            if squad_same(c, c.get(row, "poolId")?, c.get(pool, "poolId")?)? || squad_stopped(c, row)? { continue }
+            let goal = c.text(squad_compact(c, c.get(row, "goal")?, 120.0, true)?)?
+            let state = if pool_is(c, row, "state", "done")? { "finished" } else { "working" }
+            lines.push("${squad_read(c, row, "title")?} (${c.text(squad_id(c, row)?)?}): $goal · $state")
+        }
+        let roster = std.text.join(lines, "\n")
+        if !dispatch_flag(c, attempt, "sessionId")? || !pool_is(c, pool, "roster", roster)? {
+            c.set(attempt, "prompt", c.string("${squad_read(c, attempt, "prompt")?}\nOther squads of this team:\n$roster")?)?
+        }
+        c.set(pool, "roster", c.string(roster)?)?
+    }
+    let facts = c.method(store, "teamFacts", [owner])?
+    if other_length(c, facts)? > 0 {
+        let text = c.text(c.method(facts, "join", [c.string("\n")?])?)?
+        c.set(attempt, "prompt", c.string("${squad_read(c, attempt, "prompt")?}\nTeam facts:\n$text")?)?
+    }
+    c.undefined()
+}
+
+priv fn squad_pending_request(c: Call, pool: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for request in squad_rows(c, c.get(pool, "requests")?)? { if !dispatch_flag(c, request, "result")? { return request } }
+    c.undefined()
+}
+
+priv fn squad_route(c: Call, pool: u64, question: u64, stopping: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let sender = squad_manager(c, pool)?
+    let report = pref_get(c, pref_get(c, sender, "attempt")?, "report")?
+    if squad_truth(c, sender)? && !dispatch_flag(c, sender, "question")? && !dispatch_flag(c, report, "result")? && !dispatch_flag(c, report, "question")? &&
+        squad_truth(c, squad_pending_request(c, pool)?)? && pool_open(c, pool)? {
+        c.set(sender, "question", question)?
+        c.set(pool, "questionAttempt", c.get(sender, "attempts")?)?
+        c.set(pool, "peerQuestion", c.boolean(true))?
+    }
+    let id = squad_port(c, "createMessageId", [squad_now(c)?])?
+    squad_add(c, c.get(pool, "outbox")?, squad_obj(c, ["id", "kind", "text", "stoppingSquad"], [id, c.string("question")?, question, stopping])?)?
+}
+
+pub fn squad_route_lead(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_route(c, c.arg(1), c.arg(2), c.arg(3))?
+    c.undefined()
+}
+
+priv fn squad_routed(c: Call, message: u64, receipt: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let peer = c.get(message, "peer")?
+    if !squad_truth(c, peer)? { return }
+    let lead = c.string("lead")?
+    c.set(message, "to", squad_obj(c, ["agent"], [lead])?)?
+    c.set(message, "recipients", core.napi.js_list(c.env, [lead])?)?
+    c.set(message, "pending", core.napi.js_list(c.env, [])?)?
+    c.set(peer, "leadReceipt", receipt)?
+    squad_remove(c, peer, "answered")?
+}
+
+pub fn squad_mark_routed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_routed(c, c.arg(0), c.arg(1))?
+    c.undefined()
+}
+
+priv fn squad_update_ask(c: Call, pool: u64, target: u64, text: u64, machine: u64, sending: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = c.text(squad_label(c, pool)?)?
+    let title = c.text(squad_label(c, target)?)?
+    let node = c.text(machine)?
+    let reason = if sending { "The coordinator of \"$name\" runs on $node, which needs an OpenChamber update before it can message other squads. Squad \"$name\" needs something from \"$title\"" }
+        else { "Squad \"$name\" needs something from \"$title\", whose coordinator runs on $node, which needs an OpenChamber update before squads can message it" }
+    c.string("$reason: ${c.text(text)?}. Pass it on with squad.message {squadId:\"${c.text(squad_id(c, target)?)?}\", text}, or answer \"$name\" with squad.answer.")?
+}
+
+pub fn squad_update_question(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_update_ask(c, c.arg(1), c.arg(2), c.arg(3), c.arg(4), squad_truth(c, c.arg(5))?)?
+}
+
+priv fn squad_receipt(c: Call, pool: u64, machine: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.string("The coordinator of \"${c.text(squad_label(c, pool)?)?}\" runs on ${c.text(machine)?}, which needs an OpenChamber update; your request went to the lead.")?
+}
+
+pub fn squad_update_receipt(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_receipt(c, c.arg(0), c.arg(1))?
+}
+
+priv fn squad_machine(c: Call, pool: u64, task: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let attempt = c.get(task, "attempt")?
+    let profile = pref_get(c, attempt, "profile")?
+    if !squad_truth(c, profile)? { profile = pool_find(c, c.get(pool, "roles")?, "name", c.get(task, "role")?)? }
+    let placed = pref_get(c, attempt, "placed")?
+    if !squad_truth(c, attempt)? && squad_truth(c, profile)? { placed = c.get(squad_port(c, "resumeWorker", [pool, task, profile])?, "placed")? }
+    if squad_truth(c, placed)? { return placed }
+    let node = pref_get(c, squad_port(c, "parseNodeKey", [c.get(pool, "directory")?])?, "nodeId")?
+    let target = pref_get(c, profile, "target")?
+    if !squad_truth(c, node)? && pool_is(c, target, "kind", "node")? { node = c.get(target, "node")? }
+    if !squad_truth(c, node)? { return c.undefined() }
+    squad_obj(c, ["nodeId", "name"], [node, node])?
+}
+
+priv fn squad_peer_target(c: Call, store: u64, pool: u64, reference: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let owner = c.get(pool, "owner")?
+    let team = c.method(store, "owned", [owner])?
+    let by_id = pool_find(c, team, "poolId", squad_port(c, "storedId", [reference])?)?
+    let matched = by_id
+    if !squad_truth(c, matched)? {
+        let count: u64 = 0
+        for row in squad_rows(c, team)? {
+            if squad_same(c, c.get(row, "title")?, reference)? {
+                count += 1
+                matched = row
+            }
+        }
+        if count > 1 { return squad_error(c, "$count squads of your team are titled \"${c.text(reference)?}\". Use the ID from \"Other squads of this team\" in your instructions.")? }
+    }
+    let target = if squad_truth(c, matched)? { c.method(store, "get", [c.get(matched, "poolId")?])? } else { c.undefined() }
+    if !squad_truth(c, target)? || !squad_same(c, owner, c.get(target, "owner")?)? || squad_same(c, c.get(target, "poolId")?, c.get(pool, "poolId")?)? {
+        return squad_error(c, "No other squad of your team is \"${c.text(reference)?}\". Use an ID or exact title from \"Other squads of this team\" in your instructions.")?
+    }
+    target
+}
+
+priv fn squad_redirect(c: Call, target: u64, outgoing: u64, question: u64, receipt: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.arg(2)
+    squad_routed(c, outgoing, receipt)?
+    squad_add(c, c.get(pool, "messages")?, outgoing)?
+    let stopping = if pool_is(c, target, "state", "stopping")? { c.get(target, "poolId")? } else { c.undefined() }
+    squad_route(c, pool, question, stopping)?
+    let _ = c.call(c.arg(6), c.undefined(), [pool])?
+    receipt
+}
+
+priv fn squad_peer_unavailable(c: Call, target: u64, outgoing: u64, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = c.text(squad_label(c, c.arg(2))?)?
+    let title = c.text(squad_label(c, target)?)?
+    let text = c.text(c.arg(5))?
+    let closed = core.napi.js_type(c.env, c.get(target, "closedAt")?)? != .Undefined
+    let done = pool_is(c, target, "state", "done")?
+    let reason = if closed { "is permanently closed: $text. Answer \"$name\" with squad.answer." }
+        else if done { "has finished: $text. Reopen it with squad.enqueue {squadId:\"${c.text(id)?}\", outcome}, or answer \"$name\" with squad.answer." }
+        else { "is stopped: $text. Resume it with squad.resume {squadId:\"${c.text(id)?}\"} and pass this on, or answer \"$name\" with squad.answer." }
+    let state = if closed { "is closed for good" } else if done { "has finished" } else { "is stopped" }
+    let reopen = if closed { "" } else { "reopen it or " }
+    let question = c.string("Squad \"$name\" needs something from \"$title\", which $reason")?
+    let receipt = c.string("\"$title\" $state, so your request went to the lead, who will ${reopen}answer you. Go on with what does not depend on it.")?
+    squad_redirect(c, target, outgoing, question, receipt)?
+}
+
+priv fn squad_answered(c: Call, messages: u64, id: u64, incoming: bool) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let answer = false
+    for message in squad_rows(c, messages)? {
+        let peer = c.get(message, "peer")?
+        if !squad_same(c, pref_get(c, peer, "squadId")?, id)? || dispatch_flag(c, peer, "incoming")? != incoming || dispatch_flag(c, peer, "leadReceipt")? { continue }
+        if !dispatch_flag(c, peer, "answered")? { answer = true }
+        c.set(peer, "answered", c.boolean(true))?
+    }
+    answer
+}
+
+pub fn squad_peer_message(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.arg(2)
+    let sender = c.arg(3)
+    let text = c.arg(5)
+    if !squad_truth(c, sender)? || !squad_same(c, sender, squad_manager(c, pool)?)? {
+        return squad_error(c, "Members do not message other squads. Tell your coordinator what you need from that squad; if you cannot go on without it, report state:\"waiting\" with that in the summary.")?
+    }
+    let target = squad_peer_target(c, c.arg(1), pool, c.arg(4))?
+    let id = squad_id(c, target)?
+    let title = squad_label(c, target)?
+    let receiver = squad_manager(c, target)?
+    if !squad_truth(c, receiver)? { return squad_error(c, "\"${c.text(title)?}\" has no coordinator to message. Ask the lead with openchamber_report {state:\"needs-decision\",summary,question}.")? }
+    let sent = c.get(pool, "messages")?
+    let attempts = c.get(sender, "attempts")?
+    for message in squad_rows(c, sent)? {
+        let peer = c.get(message, "peer")?
+        if squad_same(c, pref_get(c, peer, "squadId")?, id)? && !dispatch_flag(c, peer, "incoming")? &&
+            squad_same(c, c.get(message, "senderAttempt")?, attempts)? && squad_same(c, c.get(message, "text")?, text)? {
+            return dispatch_default(c, c.get(peer, "leadReceipt")?, squad_public(c, message)?)?
+        }
+    }
+    if other_length(c, sent)? >= 1000 { return squad_error(c, "This squad has reached its message limit")? }
+    let from = c.get(sender, "key")?
+    let seq = c.number((other_length(c, sent)? + 1).to_f64())?
+    let now = squad_now(c)?
+    let peer = squad_obj(c, ["squadId", "title", "incoming"], [id, title, c.boolean(false)])?
+    let outgoing = squad_obj(c, ["id", "at", "text", "from", "to", "recipients", "senderTask", "senderAttempt", "pending", "peer"],
+        [seq, now, text, from, squad_obj(c, ["agent"], [id])?, core.napi.js_list(c.env, [id])?, from, attempts, core.napi.js_list(c.env, [])?, peer])?
+    if squad_stopped(c, target)? || pool_is(c, target, "state", "done")? { return squad_peer_unavailable(c, target, outgoing, id)? }
+    for sending in [false, true] {
+        let subject = if sending { pool } else { target }
+        let machine = squad_machine(c, subject, if sending { sender } else { receiver })?
+        if !squad_truth(c, machine)? { continue }
+        let node = c.get(machine, "nodeId")?
+        let supported = c.method(c.arg(7), "get", [node])?
+        if core.napi.js_type(c.env, supported)? == .Undefined { return core.napi.js_new(c.env, c.get(c.arg(0), "PeerCheck")?, [node])? }
+        if !squad_truth(c, supported)? {
+            let label = c.get(machine, "name")?
+            return squad_redirect(c, target, outgoing, squad_update_ask(c, pool, target, text, label, sending)?, squad_receipt(c, subject, label)?)?
+        }
+    }
+    let received = c.get(target, "messages")?
+    if other_length(c, received)? >= 1000 { return squad_error(c, "This squad has reached its message limit")? }
+    let source = squad_id(c, pool)?
+    let answer = c.boolean(squad_answered(c, sent, id, true)?)
+    let _ = squad_answered(c, received, source, false)?
+    c.set(peer, "answered", answer)?
+    squad_add(c, sent, outgoing)?
+    let key = c.get(receiver, "key")?
+    let incoming = squad_obj(c, ["squadId", "title", "incoming", "answered", "sourceId"], [source, squad_label(c, pool)?, c.boolean(true), answer, seq])?
+    squad_add(c, received, squad_obj(c, ["id", "at", "text", "from", "to", "recipients", "pending", "peer"],
+        [c.number((other_length(c, received)? + 1).to_f64())?, now, text, source, squad_obj(c, ["task"], [key])?, core.napi.js_list(c.env, [key])?, core.napi.js_list(c.env, [key])?, incoming])?)?
+    let _ = c.call(c.arg(6), c.undefined(), [pool])?
+    let _ = c.call(c.arg(6), c.undefined(), [target])?
+    squad_public(c, outgoing)?
+}

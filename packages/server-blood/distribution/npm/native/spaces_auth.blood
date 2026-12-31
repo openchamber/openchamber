@@ -1,0 +1,106 @@
+namespace core
+
+pub fn guest_auth_patch(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let guests = c.arg(0)
+    let id = c.text(c.arg(1))?
+    let current = c.get(guests, id)?
+    if core.napi.js_type(c.env, current)? == .Undefined { current = c.null() }
+    if core.napi.js_truthy(c.env, c.arg(3))? {
+        let valid = c.call(c.arg(3), c.undefined(), [current])?
+        if !core.napi.js_truthy(c.env, valid)? { return c.boolean(false) }
+    }
+    let next = c.call(c.arg(4), c.undefined(), [current])?
+    let patch = c.arg(2)
+    if core.napi.js_type(c.env, patch)? == .Function { patch = c.call(patch, c.undefined(), [current])? }
+    let pairs = c.method(core.napi.js_global(c.env, "Object")?, "entries", [patch])?
+    for i in 0..core.napi.js_len(c.env, pairs)?.to_u64() {
+        let pair = core.napi.js_at(c.env, pairs, i.to_u32())?
+        let key = core.napi.js_at(c.env, pair, 0)?
+        let value = core.napi.js_at(c.env, pair, 1)?
+        if core.napi.js_type(c.env, value)? == .Undefined { service_remove(c, next, key)? }
+        else { let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "set", [next, key, value])? }
+    }
+    let keep = false
+    for name in ["clientId", "clientSecret", "accessToken", "refreshToken", "extensionSettings"] {
+        if core.napi.js_truthy(c.env, c.get(next, name)?)? { keep = true; break }
+    }
+    if keep || core.napi.js_len(c.env, store_keys(c, c.get(next, "settings")?)?)? > 0 { c.set(guests, id, next)? }
+    else { service_remove(c, guests, c.arg(1))? }
+    c.boolean(true)
+}
+
+pub fn guest_auth_same(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, c.arg(0))? || !core.napi.js_truthy(c.env, c.arg(1))? { return c.boolean(false) }
+    for field in ["apiOrigin", "authorizeUrl", "tokenUrl"] {
+        let a = c.get(c.arg(0), field)?
+        let b = c.get(c.arg(1), field)?
+        if core.napi.js_same(c.env, a, b)? { continue }
+        if field == "apiOrigin" { return c.boolean(false) }
+        for value in [a, b] {
+            let kind = core.napi.js_type(c.env, value)?
+            if kind != .Null && kind != .Undefined { return c.boolean(false) }
+        }
+    }
+    c.boolean(true)
+}
+
+pub fn guest_auth_public(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let declared = c.arg(0)
+    let values = c.arg(1)
+    let visible = c.object()?
+    let secrets: Vec<u64> = []
+    let keys = store_keys(c, values)?
+    for i in 0..core.napi.js_len(c.env, keys)?.to_u64() {
+        let key = core.napi.js_at(c.env, keys, i.to_u32())?
+        let name = c.text(key)?
+        let value = c.get(values, name)?
+        let hidden = false
+        let published = false
+        for j in 0..core.napi.js_len(c.env, declared)?.to_u64() {
+            let field = core.napi.js_at(c.env, declared, j.to_u32())?
+            if !core.napi.js_same(c.env, c.get(field, "id")?, key)? { continue }
+            if core.napi.js_truthy(c.env, c.get(field, "secret")?)? { hidden = true }
+            else { published = true }
+        }
+        if published { c.set(visible, name, value)? }
+        if hidden && core.napi.js_truthy(c.env, value)? { secrets.push(key) }
+    }
+    let result = c.object()?
+    c.set(result, "settings", visible)?
+    c.set(result, "secretsSet", core.napi.js_list(c.env, secrets)?)?
+    result
+}
+
+pub fn guest_auth_links(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    for i in 0..core.napi.js_len(c.env, c.arg(0))?.to_u64() {
+        let key = core.napi.js_at(c.env, c.arg(0), i.to_u32())?
+        let name = c.text(key)?
+        let value = c.get(c.arg(1), name)?
+        if core.napi.js_type(c.env, value)? != .Text || !core.napi.js_truthy(c.env, value)? { continue }
+        if core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Object")?, "hasOwn", [c.arg(1), key])?)? {
+            c.set(result, name, value)?
+        }
+    }
+    result
+}
+
+pub fn guest_auth_pending(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pending = c.arg(0)
+    let keys = c.method(core.napi.js_global(c.env, "Array")?, "from", [c.method(pending, "keys", [])?])?
+    let now = core.napi.js_f64(c.env, c.arg(1))?
+    let result = c.null()
+    for i in 0..core.napi.js_len(c.env, keys)?.to_u64() {
+        let state = core.napi.js_at(c.env, keys, i.to_u32())?
+        let item = c.method(pending, "get", [state])?
+        if spaces_num(c, item, "expiresAt")? <= now {
+            let _ = c.method(pending, "delete", [state])?
+            continue
+        }
+        if !core.napi.js_same(c.env, c.get(item, "guestId")?, c.arg(2))? { continue }
+        if core.napi.js_type(c.env, c.arg(3))? != .Null && !core.napi.js_same(c.env, state, c.arg(3))? { continue }
+        let _ = c.method(pending, "delete", [state])?
+        result = item
+    }
+    result
+}

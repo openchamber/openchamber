@@ -1,0 +1,226 @@
+namespace server
+
+// The owner opening, creating or cloning a folder as a project confirms it. The interface marks that act
+// with `projectAdditions`. A list of projects without the mark confirms nothing, so a stale window,
+// a copied settings file or Account cannot open a folder. See project_paths for what a grant is worth.
+@derive(Eq)
+priv enum ProjectConfirmed { Done, Missing, Private, Full, Busy, Failed }
+
+// Servers whose folders are chosen by their launcher keep that choice.
+priv fn project_confirms(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if std.os.target() is .Windows { return false }
+    config.supervised.is_none() && config.move_session.is_empty() && config.satellite.is_empty() &&
+        !config.local_spaces && !config.place_enabled && config.queue_root.is_empty() && valid_profile(config)
+}
+
+// Changes the grants under the lock `project allow` takes. Nothing in the folder is read or run.
+priv fn project_grants_change(config: Access, add: Vec<str>, drop: Vec<str>) -> ProjectConfirmed
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !project_confirms(config) { return .Failed }
+    let dir = std.os.DirFd.open_dir_nofollow(config.profile.path) ?? return .Failed
+    defer dir.close_quiet()
+    let turn = dir.open_at_bytes(std.bytes.of_str("project-access.lock"), std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_RDWR | std.os.O_CREAT, 0o600) ?? return .Failed
+    defer std.os.close_quiet(move turn)
+    // The command holds it while a person reads its question.
+    let taken = false
+    for _ in 0..50 {
+        taken = (try std.os.flock(turn, .ExclusiveNonBlocking)).is_ok()
+        if taken { break }
+        std.sys.Clock.sleep(std.time.Duration { ns: 20000000 })
+    }
+    if !taken { return .Busy }
+    // A damaged file grants nothing, so there is nothing left to withdraw.
+    let .Some(doc) = project_grants(config.profile.path) else { return if add.is_empty() { .Done } else { .Failed } }
+    let own = folder_pin(config.profile.path) ?? return .Failed
+    if doc.profile != own { doc = ProjectGrants { profile: own.clone() } }
+    let kept: Vec<FolderPin> = []
+    for grant in doc.projects { if !add.contains(grant.path) && !drop.contains(grant.path) { kept.push(grant.clone()) } }
+    if add.is_empty() && kept.len() == doc.projects.len() { return .Done }
+    for path in add {
+        if path == config.root { continue }
+        if !separate(path, config.profile.path) { return .Private }
+        kept.push(folder_pin(path) ?? return .Missing)
+    }
+    if kept.len() > PROJECT_LIMIT { return .Full }
+    if !valid_profile(config) || folder_pin(config.profile.path) != .Some(own) { return .Failed }
+    doc.projects = move kept
+    if project_save(dir, std.json.encode(doc)) { .Done } else { .Failed }
+}
+
+priv fn project_confirm(config: Access, path: str) -> ProjectConfirmed needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    project_grants_change(config, [path.clone()], [])
+}
+
+priv fn project_withdraw(config: Access, path: str) -> ProjectConfirmed needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    project_grants_change(config, [], [path.clone()])
+}
+
+// Whether this server works in the folder now, for work that has waited.
+priv fn project_confirmed(config: Access, path: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let launch = if config.queue_root.is_empty() { config.root.clone() } else { config.queue_root.clone() }
+    if path == launch { return true }
+    let scope = config.clone()
+    scope.root = launch
+    scope.queue_root = ""
+    project_paths(scope).contains(path)
+}
+
+priv fn project_unopened(result: ProjectConfirmed) -> Option<http.Response> {
+    match result {
+        .Done => .None,
+        .Missing => .Some(problem(400, "Directory not found")),
+        .Private => .Some(json(403, r#"{"error":"This folder holds OpenChamber's own data or lies inside it. Choose another folder","code":"project_private"}"#)),
+        .Full => .Some(problem(409, "At most $PROJECT_LIMIT folders can be open as projects")),
+        .Busy => .Some(problem(503, "Another command is changing the open folders. Try again")),
+        .Failed => .Some(problem(500, "The folder could not be opened as a project")),
+    }
+}
+
+priv fn project_row(rows: std.json.Value, key: str, value: str) -> std.json.Value {
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        if field_text(row, key) == value { return row }
+    }
+    .Null
+}
+
+// A folder picked through a link is stored under its real path, which is what gets confirmed.
+priv fn project_resolved(update: std.json.Value) -> std.json.Value needs { std.sys.Fs } {
+    let added = update.get("projectAdditions") ?? return update.clone()
+    let rows = update.get("projects") ?? return update.clone()
+    let names: Map<str, str> = Map.new()
+    let paths: Map<str, str> = Map.new()
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        let id = field_text(row, "id")
+        let path = field_text(row, "path")
+        if added.get_view(id).is_none() || !ocdirlock.rooted(path) || path.contains("\0") { continue }
+        let real = resolved_path(path)
+        if real.is_empty() || real == path || real == "/" { continue }
+        names.insert(id, ocknowledge.project_id(real))
+        paths.insert(path, real)
+    }
+    if names.is_empty() { return update.clone() }
+    let out = std.json.object()
+    let .Object { keys, values } = update else { return update.clone() }
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        if key == "projects" {
+            let list: Vec<str> = []
+            let seen = Set.new<str>()
+            for at in 0..rows.len() {
+                let row = rows.at(at) ?? .Null
+                if paths.lookup(field_text(row, "path")) is .Some(real) {
+                    // The real folder can be in the list already.
+                    if !project_row(rows, "path", real).is_null() || !seen.insert(real.clone()) { continue }
+                    row = service_replace(service_replace(row, "path", .Some(.Str(real.clone()))), "id", .Some(.Str(ocknowledge.project_id(real))))
+                }
+                list.push(row.encode())
+            }
+            out.push(key.clone(), std.json.Value.parse("[${std.text.join(list, ",")}]") ?? .Null)
+        } else if key == "projectAdditions" {
+            let marks = std.json.object()
+            let seen = Set.new<str>()
+            if added is .Object { keys: ids, values: versions } {
+                for at in 0..ids.len() {
+                    let id = names.lookup(ids.get(at)) ?? ids.get(at).clone()
+                    if seen.insert(id.clone()) { marks.push(id, versions.get(at)) }
+                }
+            }
+            out.push(key.clone(), marks.finish())
+        } else if key == "activeProjectId" {
+            let id = values.get(i).as_str() ?? ""
+            out.push(key.clone(), .Str(names.lookup(id) ?? id.clone()))
+        } else if key == "lastDirectory" {
+            let path = values.get(i).as_str() ?? ""
+            out.push(key.clone(), .Str(paths.lookup(path) ?? path.clone()))
+        } else { out.push(key.clone(), values.get(i)) }
+    }
+    out.finish()
+}
+
+// The folders this update opens. A mark made before the last removal of the project no longer counts.
+priv fn project_opened(config: Access, stored: std.json.Value, update: std.json.Value) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
+    let out: Vec<str> = []
+    if !project_confirms(config) { return out }
+    let added = update.get("projectAdditions") ?? return out
+    let rows = update.get("projects") ?? return out
+    let old = stored.get("projects") ?? .Null
+    let observed = (stored.get("projectMembershipRevision") ?? .Null).as_u64() ?? 0
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? .Null
+        let path = field_text(row, "path")
+        let id = ocknowledge.project_id(path)
+        if field_text(row, "id") != id || path == config.root || out.contains(path) { continue }
+        let mark = (added.get(id) ?? .Null).as_u64() ?? continue
+        let last = (project_row(old, "path", path).get("membershipVersion") ?? .Null).as_u64() ?? 0
+        // The save itself refuses an old mark for a row that is not in the list.
+        if mark >= last && mark <= observed { out.push(path) }
+    }
+    out
+}
+
+// Folders the update takes out of the list, by the grants that exist, listed or not.
+priv fn project_closed(config: Access, saved: std.json.Value, update: std.json.Value) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
+    let out: Vec<str> = []
+    let doc = project_grants(config.profile.path) ?? return out
+    let rows = saved.get("projects") ?? .Null
+    let marks = update.get("projectRemovals") ?? .Null
+    let legacy = update.get("removedProjectIds") ?? .Null
+    for grant in doc.projects {
+        let id = ocknowledge.project_id(grant.path)
+        let named = marks.get_view(id).is_some()
+        for i in 0..legacy.len() { if (legacy.at(i) ?? .Null).as_str() == .Some(id.clone()) { named = true } }
+        if named && project_row(rows, "path", grant.path).is_null() { out.push(grant.path.clone()) }
+    }
+    out
+}
+
+// After the list was saved. Only a folder that made it into the list is confirmed.
+priv fn project_settled(config: Access, opened: Vec<str>, saved: std.json.Value, update: std.json.Value) -> Option<http.Response>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !project_confirms(config) { return .None }
+    let rows = saved.get("projects") ?? .Null
+    let add: Vec<str> = []
+    for path in opened { if !project_row(rows, "path", path).is_null() { add.push(path.clone()) } }
+    let drop = project_closed(config, saved, update)
+    if add.is_empty() && drop.is_empty() { return .None }
+    project_unopened(project_grants_change(config, add, drop))
+}
+
+// Opens one folder for POST /api/openchamber/directory and returns the saved settings. `path` exists and is
+// resolved. The caller has admitted the owner or a paired device, holds `writes` and has checked call_live.
+priv fn project_open(config: Access, mut state: ocsettings.Reader, path: str) -> Result<str, http.Response>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let failed = problem(500, "Failed to update working directory")
+    if directory(path).is_empty() { return .Err(problem(400, "Directory not found")) }
+    if path != config.root && !project_confirms(config) { return .Err(project_confirmation(path)) }
+    if !separate(path, config.profile.path) { return .Err(project_unopened(.Private) ?? failed) }
+    let options = ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone(), opened: [path.clone()] }
+    let settings = session_project_rows(config, mut state) ?? return .Err(failed)
+    let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
+    let id = ocknowledge.project_id(path)
+    let old = project_row(settings.get("projects") ?? .Null, "path", path)
+    let listed = if old.is_null() {
+        let row = std.json.object()
+        row.push("id", .Str(id.clone()))
+        row.push("path", .Str(path.clone()))
+        row.push("addedAt", std.json.Value.from_u64(now))
+        row.push("lastOpenedAt", std.json.Value.from_u64(now))
+        let revision = (settings.get("projectMembershipRevision") ?? .Null).as_u64() ?? 0
+        "\"projects\":[${row.finish().encode()}],\"projectAdditions\":{${std.json.encode(id)}:$revision},"
+    } else {
+        id = field_text(old, "id")
+        ""
+    }
+    let update = std.json.Value.parse("{$listed\"activeProjectId\":${std.json.encode(id)},\"lastDirectory\":${std.json.encode(path)}}") ?? return .Err(failed)
+    if !valid_profile(config) || !state.save(config.profile.dev, config.profile.inode, update, options, now, occomposer.profile_key,
+        false, { => false }) { return .Err(failed) }
+    let snap = state.read(options)
+    let saved = std.json.Value.parse(snap.json) ?? return .Err(failed)
+    if project_row(saved.get("projects") ?? .Null, "path", path).is_null() { return .Err(failed) }
+    if path != config.root {
+        if project_unopened(project_confirm(config, path)) is .Some(answer) { return .Err(answer) }
+    }
+    .Ok(snap.json.clone())
+}

@@ -1,34 +1,51 @@
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-// Bun still resolves bundled dependencies from the registry. Put the
-// unpublished SDK beside the emitted importers so Node resolves it locally.
-export function packRemoteWeb(run, checkout, output, revision) {
-  const staging = mkdtempSync(path.join(output, 'staging-'));
-  const pack = (workspace) => path.resolve(staging, run('bun', [
-    'pm', 'pack', '--ignore-scripts', '--quiet', '--destination', staging,
-  ], { cwd: path.join(checkout, 'packages', workspace), capture: true }));
+// The private npm package contains the native component and the UI from
+// the same build. Keep the revision check for retries over SSH.
+export function packRemoteWeb(run, checkout, output, revision, archive) {
+  const { version } = JSON.parse(readFileSync(path.join(checkout, 'package.json'), 'utf8'));
+  const target = path.join(output, `openchamber-web-${version}.tgz`);
+  if (existsSync(target)) throw new Error(`Move the previous archive before packing: ${target}`);
+  const env = { OPENCHAMBER_RUNTIME: 'blood' };
+  if (!archive) mkdirSync('/tmp/opencode', { recursive: true, mode: 0o700 });
+  const staging = archive ? null : mkdtempSync('/tmp/opencode/oc-dev-package-');
   try {
-    const sdk = pack('sdk');
-    const web = pack('web');
-    run('tar', ['-xzf', web, '-C', staging]);
-
-    const sdkDirectory = path.join(staging, 'package', 'build', 'node_modules', '@openchamber', 'sdk');
-    mkdirSync(sdkDirectory, { recursive: true });
-    run('tar', ['-xzf', sdk, '-C', sdkDirectory, '--strip-components=1']);
-    const manifestPath = path.join(staging, 'package', 'package.json');
-    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-    delete manifest.dependencies['@openchamber/sdk'];
-    manifest.ocDevRevision = revision;
-    writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-
-    const archive = path.join(output, `openchamber-web-${revision}.tgz`);
-    run('tar', ['--no-xattrs', '-czf', archive, '-C', staging, 'package'], { env: { COPYFILE_DISABLE: '1' } });
-    return archive;
+    const direct = archive ? path.resolve(archive) : path.join(staging, 'direct.tar.gz');
+    if (!archive) {
+      run('bun', ['run', 'build:web'], { cwd: checkout, env });
+      run('bun', ['run', 'pack:blood', direct], { cwd: checkout, env });
+    }
+    run('node', [path.join(checkout, 'packages/server-blood/distribution/npm/pack.mjs'),
+      version, direct, '--local', ...(revision ? [revision] : [])], { cwd: output });
+    return target;
   } finally {
-    rmSync(staging, { recursive: true, force: true });
+    if (staging) rmSync(staging, { recursive: true, force: true });
   }
+}
+
+function selectArchive(run, host, archive) {
+  const platform = run('ssh', ['-T', '--', host, 'uname -sm'], { capture: true, label: `Detect platform on ${host}` });
+  const arch = platform === 'Linux x86_64' ? 'x64' : /^Linux (aarch64|arm64)$/.test(platform) ? 'arm64' : null;
+  if (!arch) throw new Error(`Unsupported deployment target ${host}: ${platform}`);
+  const directory = statSync(archive).isDirectory();
+  const file = directory ? path.join(archive, `linux-${arch}.tgz`) : archive;
+  const hash = createHash('sha256');
+  const fd = openSync(file, 'r');
+  try {
+    const block = Buffer.alloc(1024 * 1024);
+    let size;
+    while ((size = readSync(fd, block)) > 0) hash.update(block.subarray(0, size));
+  } finally {
+    closeSync(fd);
+  }
+  const digest = hash.digest('hex');
+  if (directory && readFileSync(`${file}.sha256`, 'utf8').trim() !== digest) {
+    throw new Error(`Invalid SHA256 for ${file}`);
+  }
+  return { file, digest };
 }
 
 export function deployGlobalWeb(remotes, options, { run, step, quote, log }) {
@@ -58,22 +75,20 @@ export function deployGlobalWeb(remotes, options, { run, step, quote, log }) {
     if (checkout) {
       run('git', ['worktree', 'add', '--detach', checkout, revision]);
       step(`Building web package from ${revision}`, () => {
-        // The workspace's postinstall builds the SDK before the web build.
         run('bun', ['install', '--frozen-lockfile'], { cwd: checkout });
-        run('bun', ['run', '--cwd', 'packages/web', 'build'], {
-          cwd: checkout, env: { OPENCHAMBER_SKIP_BUNDLED_OPENCODE_SERVER: '0' },
-        });
         archive = packRemoteWeb(run, checkout, scratch, revision);
       });
     }
     const failed = [];
     for (const remote of remotes) {
-      const args = [rollback ? 'registry' : 'source', remote.port, remote.serviceScope ?? 'user',
-        remote.service ?? '', rollback ? `@openchamber/web@${rollback}` : '', revision,
-        remote.packageManager ?? ''];
-      const command = ['bash', '-c', installer, 'oc-dev-remote', ...args].map(quote).join(' ');
-      const stdin = archive ? openSync(path.resolve(archive), 'r') : 'ignore';
+      let stdin = 'ignore';
       try {
+        const selected = archive && selectArchive(run, remote.host, path.resolve(archive));
+        const args = [rollback ? 'registry' : 'source', remote.port, remote.serviceScope ?? 'user',
+          remote.service ?? '', rollback ? `@openchamber/web@${rollback}` : '', revision,
+          remote.packageManager ?? '', selected?.digest ?? ''];
+        const command = ['bash', '-c', installer, 'oc-dev-remote', ...args].map(quote).join(' ');
+        if (selected) stdin = openSync(selected.file, 'r');
         step(`Installing global OpenChamber on ${remote.host}`, () => run('ssh', [
           '-T', '--', remote.host, command,
         ], { stdin, label: `Global install on ${remote.host}` }));
@@ -81,7 +96,7 @@ export function deployGlobalWeb(remotes, options, { run, step, quote, log }) {
         failed.push(error.message);
         log.error(error.message);
       } finally {
-        if (archive) closeSync(stdin);
+        if (stdin !== 'ignore') closeSync(stdin);
       }
     }
     if (failed.length) {

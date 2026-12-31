@@ -1,0 +1,295 @@
+namespace ocquota
+
+pub struct Reply {
+    pub status: u16 = 200,
+    pub body: str,
+}
+
+pub struct Local {
+    pub claude: bool = false,
+    pub cursor: bool = false,
+    pub exe_dev: bool = false,
+    pub zenmux: bool = false,
+    pub zhipu: bool = false,
+    pub failed: Vec<str> = [],
+}
+
+// Keep only presence bits. A key, token, label or home path cannot enter the registry.
+priv struct Presence {
+    priv id: str,
+    priv key: bool = false,
+    priv trimmed: bool = false,
+    priv access: bool = false,
+    priv refresh: bool = false,
+    priv console: bool = false,
+    priv copilot: bool = false,
+}
+
+pub struct Snapshot {
+    priv entries: Vec<Presence>,
+    priv local: Local,
+}
+
+pub enum Discovery { Ready(Snapshot), Failed(str) }
+
+priv fn text(row: std.json.Value, field: str) -> str {
+    (row.get(field) ?? .Null).as_str() ?? ""
+}
+
+/// An OpenCode Console organization or workspace ID, safe to send as a header.
+pub fn organization(id: str) -> bool {
+    if id.len() <= 4 || !(id.starts_with("org_") || id.starts_with("wrk_")) { return false }
+    for i in 4..id.len() {
+        let b = id.byte(i)
+        if !(b >= 65 && b <= 90 || b >= 97 && b <= 122 || b >= 48 && b <= 57) { return false }
+    }
+    true
+}
+
+pub fn discovery(entries: std.json.Value, environment: Vec<str>, local: Local) -> Discovery {
+    if !entries.is_array() { return .Failed("") }
+    let rows: Vec<Presence> = []
+    for id in environment { rows.push(Presence { id: id.clone(), key: true, trimmed: true }) }
+    for i in 0..entries.len() {
+        let .Some(row) = entries.at_view(i) else { return .Failed("") }
+        let .Some(active) = (row.get("active") ?? .Null).as_bool() else { return .Failed("") }
+        if !active { continue }
+        let id = text(row, "integrationID")
+        let .Some(value) = row.get_view("value") else { return .Failed("") }
+        if id.is_empty() || !value.is_object() { return .Failed("") }
+        let kind = text(value, "type")
+        if kind == "key" {
+            let key = text(value, "key")
+            rows.push(Presence { id, key: !key.is_empty(), trimmed: !key.trim().is_empty() })
+        } else {
+            let raw = text(value, "access")
+            let access = !raw.trim().is_empty()
+            let meta = value.get("metadata") ?? .Null
+            rows.push(Presence {
+                id, access, copilot: !raw.is_empty(), refresh: !text(value, "refresh").trim().is_empty(),
+                console: access && text(meta, "server") == "https://opencode.ai/console"
+                    && organization(text(meta, "orgID").trim()),
+            })
+        }
+    }
+    .Ready(Snapshot { entries: rows, local: local.clone() })
+}
+
+priv fn Snapshot.find(s: Snapshot, id: str) -> Option<Presence> {
+    let n = s.entries.len()
+    for i in 0..n {
+        let row = s.entries[n - 1 - i]
+        if row.id == id { return .Some(row.clone()) }
+    }
+    .None
+}
+
+@derive(std.Json)
+pub struct Extension {
+    pub guestId: str,
+    pub name: str,
+    pub icon: str,
+    pub providers: Vec<str>,
+}
+
+pub struct Adapter {
+    pub id: str,
+    pub name: str,
+    pub aliases: Vec<str>,
+    pub guest: Option<Extension> = .None,
+}
+
+priv fn builtin(id: str, name: str, aliases: Vec<str>) -> Adapter {
+    Adapter { id: id.clone(), name: name.clone(), aliases: if aliases.is_empty() { [id.clone()] } else { aliases.clone() } }
+}
+
+priv fn builtins() -> Vec<Adapter> {
+    [
+        builtin("claude", "Claude", ["anthropic", "claude", "claude-agent", "claude-code"]),
+        builtin("cline-pass", "ClinePass", []),
+        builtin("codex", "Codex", ["openai", "codex", "chatgpt"]),
+        builtin("cursor", "Cursor", []),
+        builtin("deepinfra", "DeepInfra", ["deepinfra", "deep-infra", "deep_infra"]),
+        builtin("deepseek", "DeepSeek", []),
+        builtin("exe-dev", "exe.dev", []),
+        builtin("hyper", "Charm Hyper", []),
+        builtin("zai-coding-plan", "z.ai", ["zai-coding-plan", "zai", "z.ai"]),
+        builtin("zhipuai-coding-plan", "Zhipu AI Coding Plan", ["zhipuai-coding-plan", "zhipuai", "zhipu"]),
+        builtin("kimi-for-coding", "Kimi for Coding", ["kimi-code-plan-cn", "kimi-for-coding", "kimi", "kimi-code-plan-global"]),
+        builtin("openrouter", "OpenRouter", []),
+        builtin("nano-gpt", "NanoGPT", ["nano-gpt", "nanogpt", "nano_gpt"]),
+        builtin("github-copilot", "GitHub Copilot", ["github-copilot", "copilot"]),
+        builtin("github-copilot-addon", "GitHub Copilot Add-on", ["github-copilot", "copilot"]),
+        builtin("minimax-coding-plan", "MiniMax Coding Plan (minimax.io)", []),
+        builtin("minimax-cn-coding-plan", "MiniMax Coding Plan (minimaxi.com)", []),
+        builtin("ollama-cloud", "Ollama Cloud", ["ollama-cloud", "ollamacloud"]),
+        builtin("wafer", "Wafer.ai", ["wafer", "wafer-ai", "wafer_ai", "wafer.ai"]),
+        builtin("opencode-go", "OpenCode Go", ["opencode", "opencode-go"]),
+        builtin("opencode", "OpenCode Zen", []),
+        builtin("neuralwatt", "NeuralWatt", []),
+        builtin("kilo", "Kilo Code", ["kilo", "kilocode", "kilo-code"]),
+        builtin("zenmux", "ZenMux", []),
+        builtin("xai", "xAI", []),
+        builtin("mistral", "Mistral", []),
+    ]
+}
+
+priv fn configured(a: Adapter, s: Snapshot) -> bool {
+    if s.local.failed.contains(a.id) { return false }
+    if a.guest.is_some() && a.aliases.is_empty() { return true }
+    if a.id == "cursor" { return s.local.cursor }
+    if a.id == "exe-dev" { return s.local.exe_dev }
+    if a.id == "zenmux" { return s.local.zenmux }
+    if a.id == "zhipuai-coding-plan" && s.local.zhipu { return true }
+    for alias in a.aliases {
+        let .Some(p) = s.find(alias) else { continue }
+        if a.guest.is_some() { return true }
+        match a.id {
+            "claude" => return s.local.claude || (alias == "anthropic" || alias == "claude") && p.access,
+            "codex" => if p.access { return true },
+            "kimi-for-coding" => if p.trimmed { return true },
+            "opencode" | "opencode-go" => if p.trimmed || alias == "opencode" && p.console { return true },
+            "github-copilot" | "github-copilot-addon" => return p.copilot,
+            "kilo" => return p.trimmed || p.access,
+            "xai" => return p.access || p.refresh,
+            "hyper" | "cline-pass" | "ollama-cloud" => return p.trimmed,
+            _ => return p.key,
+        }
+    }
+    false
+}
+
+/// Whether the provider has a login this server knows of.
+pub fn ready(a: Adapter, input: Discovery) -> bool {
+    if input is .Ready(s) { return configured(a, s) }
+    false
+}
+
+pub struct Registry {
+    priv readings: Map<str, AccountState> = Map.new(),
+    priv reading: Map<str, bool> = Map.new(),
+    priv claiming: Vec<str> = [],
+    priv unsettled: Vec<Unsettled> = [],
+    priv adapters: Vec<Adapter>,
+    priv pending: Map<u64, Request>,
+    // Requests that joined a running read, and the reply they are owed.
+    priv waiting: Map<u64, u64>,
+    priv shared: Map<u64, Reply>,
+    priv next: u64 = 0,
+    priv latest: u64 = 0,
+    priv cached: Option<Cached> = .None,
+    priv delays: Map<str, u64>,
+    priv team_memo: Option<TeamMemo> = .None,
+    // The login each provider was last seen with, by provider ID.
+    priv chosen: Map<str, Chosen>,
+    priv looks: u64 = 0,
+    priv turns: u64 = 0,
+}
+
+// Only a digest of the login. `turn` changes with every change of it, so the first login chosen again is a new choice.
+priv struct Chosen {
+    priv mark: str,
+    priv turn: u64,
+    priv look: u64,
+}
+
+pub fn Registry.new() -> Registry {
+    Registry { adapters: builtins(), pending: Map.new(), waiting: Map.new(), shared: Map.new(), delays: Map.new(), chosen: Map.new() }
+}
+
+priv fn valid_guest(id: str) -> bool {
+    if id.is_empty() || id.len() > 28 { return false }
+    for i in 0..id.len() {
+        let b = id.byte(i)
+        if b >= 97 && b <= 122 { continue }
+        if i == 0 || !(b == 45 || b >= 48 && b <= 57) { return false }
+    }
+    true
+}
+
+pub fn Registry.reconcile(mut r: Registry, approved: Option<Vec<Extension>>) {
+    let .Some(list) = approved else { return }
+    let guests: Map<str, Extension> = Map.new()
+    for g in list {
+        if valid_guest(g.guestId) { guests.insert("ext-${g.guestId}", g.clone()) }
+    }
+    let order: Vec<str> = []
+    for a in r.adapters {
+        if a.guest.is_some() && guests.contains(a.id) { order.push(a.id.clone()) }
+    }
+    for id in guests.keys_view() {
+        if !order.contains(id) { order.push(id.clone()) }
+    }
+    r.adapters = builtins()
+    for id in order {
+        let .Some(g) = guests.lookup(id) else { continue }
+        r.adapters.push(Adapter { id: id.clone(), name: g.name.clone(), aliases: g.providers.clone(), guest: .Some(g) })
+    }
+}
+
+pub fn Registry.usage_page(r: Registry) -> Vec<Adapter> {
+    r.adapters.filter { a => a.id != "github-copilot-addon" }
+}
+
+pub fn Registry.extensions(r: Registry) -> Reply {
+    let items: Vec<str> = []
+    for a in r.adapters {
+        if a.guest is .Some(g) {
+            let item = std.json.object()
+            item.push("id", .Str(a.id.clone()))
+            item.push("name", .Str(g.name.clone()))
+            item.push("icon", .Str(g.icon.clone()))
+            item.push("guestId", .Str(g.guestId.clone()))
+            let ids: Vec<std.json.Value> = []
+            for id in g.providers { ids.push(.Str(id.clone())) }
+            item.push("providers", .List { items: ids.items })
+            items.push(std.json.encode(item.finish()))
+        }
+    }
+    Reply { body: "{\"extensions\":[${std.text.join(items, ",")}]}" }
+}
+
+priv fn error_reply(status: u16, error: str) -> Reply {
+    Reply { status, body: "{\"error\":${std.json.encode(error)}}" }
+}
+
+pub fn Registry.providers(r: Registry, input: Discovery) -> Reply {
+    match input {
+        .Failed(message) => error_reply(500, if message.is_empty() { "Failed to list quota providers" } else { message }),
+        .Ready(s) => {
+            let ids: Vec<str> = []
+            for a in r.adapters {
+                if configured(a, s) { ids.push(a.id.clone()) }
+            }
+            Reply { body: "{\"providers\":${std.json.encode(ids)}}" }
+        },
+    }
+}
+
+priv fn reset_error(status: u16, code: str, error: str) -> Reply {
+    Reply { status, body: "{\"code\":${std.json.encode(code)},\"error\":${std.json.encode(error)}}" }
+}
+
+// Answer before reading credentials: only these two providers have resets.
+pub fn resets_refusal(id: str) -> Option<Reply> {
+    if id == "claude" || id == "codex" { return .None }
+    .Some(reset_error(404, "UNSUPPORTED_PROVIDER", "Unsupported quota provider"))
+}
+
+// The list itself is held only by the provider. A connected Claude may use a
+// Claude Code login this server does not read, so neither "Not configured" nor
+// an expired session can be concluded from the OpenCode entry alone.
+pub fn limit_resets(id: str, input: Discovery) -> Reply {
+    if resets_refusal(id) is .Some(answer) { return answer }
+    if input is .Ready(s) {
+        let connected = false
+        for adapter in builtins() {
+            if adapter.id != id { continue }
+            for alias in adapter.aliases {
+                if s.find(alias) is .Some(p) && (id == "claude" || p.access) { connected = true }
+            }
+        }
+        if !connected { return reset_error(400, "NOT_CONFIGURED", "Not configured") }
+    }
+    reset_error(502, "RESETS_UNREADABLE", "Failed to read the limit resets")
+}

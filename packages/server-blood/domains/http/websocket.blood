@@ -1,0 +1,221 @@
+/// Minimal RFC 6455 WebSocket handshake and frame helpers for HTTP/1.1 upgrades:
+/// accept-key derivation (`websocket_accept_key`), unbounded-size safe frame encoding
+/// (`ws_encode_frame` / `ws_encode_frame_into`) and incremental frame decoding
+/// (`ws_decode_frame`). No sockets, timers or unsafe code live here.
+namespace http
+
+pub const WS_OPCODE_CONTINUATION: u8 = 0x0;
+pub const WS_OPCODE_TEXT: u8 = 0x1;
+pub const WS_OPCODE_BINARY: u8 = 0x2;
+pub const WS_OPCODE_CLOSE: u8 = 0x8;
+pub const WS_OPCODE_PING: u8 = 0x9;
+pub const WS_OPCODE_PONG: u8 = 0xa;
+
+priv const WS_ACCEPT_GUID: str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+/// Writes `base64(SHA1(key24 || GUID))` (28 bytes) into `accept_out` on the stack without
+/// heap allocation, given a validated 24-byte canonical standard base64 `Sec-WebSocket-Key`.
+priv fn ws_accept_from_key24_into(key24: [u8], mut accept_out: [u8; 28]) requires key24.len == 24u64 {
+    let joined: [u8; 60] = [0u8; 60]
+    for i: u64 in 0u64..24u64 { joined[i] = key24[i] }
+    for i: u64 in 0u64..36u64 { joined[24u64 + i] = WS_ACCEPT_GUID.byte(i) }
+    let digest: [u8; 20] = std.crypto.sha1(joined)
+    let _ = std.enc.base64_encode_into(digest, std.enc.Base64.Standard, mut accept_out)
+}
+
+/// Encodes a 16-byte client nonce into `key_out` (24 bytes) and writes the matching
+/// RFC 6455 §1.3 `Sec-WebSocket-Accept` value into `accept_out` (28 bytes) with zero heap
+/// allocations and no redundant base64 decode round-trip.
+priv fn ws_accept_from_nonce_into(nonce: [u8; 16], mut key_out: [u8; 24], mut accept_out: [u8; 28]) {
+    let joined: [u8; 60] = [0u8; 60]
+    let _ = std.enc.base64_encode_into(nonce, std.enc.Base64.Standard, mut joined)
+    for i: u64 in 0u64..24u64 { key_out[i] = joined[i] }
+    for i: u64 in 0u64..36u64 { joined[24u64 + i] = WS_ACCEPT_GUID.byte(i) }
+    let digest: [u8; 20] = std.crypto.sha1(joined)
+    let _ = std.enc.base64_encode_into(digest, std.enc.Base64.Standard, mut accept_out)
+}
+
+/// The RFC 6455 §1.3 `Sec-WebSocket-Accept` value for `client_key`:
+/// `base64(SHA1(client_key + GUID))`.
+///
+/// Trims optional leading and trailing HTTP whitespace (` ` and `\t`) and checks
+/// that the key is a canonical 24-character standard base64 encoding of 16 octets
+/// (RFC 6455 §4.1), returning `""` otherwise.
+pub fn http.websocket_accept_key(client_key: str) -> str {
+    let lo: u64 = 0u64
+    while lo < client_key.len && http.is_ows(client_key.byte(lo)) { lo += 1u64 }
+    let hi: u64 = client_key.len
+    while hi > lo && http.is_ows(client_key.byte(hi - 1u64)) { hi -= 1u64 }
+    if hi - lo != 24u64 { return "" }
+    let key = client_key[lo..hi]
+    let nonce: [u8; 16] = [0u8; 16]
+    let size: u64 = std.enc.base64_decode_into(key, std.enc.Base64.Standard, mut nonce) ?? return ""
+    if size != 16u64 { return "" }
+    let accept: [u8; 28] = [0u8; 28]
+    ws_accept_from_key24_into(key, mut accept)
+    std.bytes.to_str(accept) ?? ""
+}
+
+/// One decoded RFC 6455 frame: FIN, 4-bit opcode and unmasked payload bytes.
+@derive(std.Eq, std.Show)
+pub struct http.WsFrame {
+    pub fin: bool,
+    pub opcode: u8,
+    pub payload: Vec<u8>,
+    pub masked: bool = false,
+}
+
+/// Result of `ws_decode_frame`: not enough bytes yet, one complete frame and how many input
+/// bytes it consumed, a payload larger than the caller's cap, or an invalid header.
+@derive(std.Eq, std.Show)
+pub enum http.WsDecoded {
+    Incomplete,
+    Frame { frame: http.WsFrame, consumed: u64 },
+    TooLarge { len: u64, max: u64 },
+    Malformed,
+}
+
+/// Appends `src ^ key` (key repeated every 4 bytes) to `w`. Long inputs XOR against a 256-byte
+/// key pad with `push_xor`; every chunk starts at a multiple of 4, so the pad stays aligned.
+priv fn push_masked_spare(mut w: std.bytes.SpareWriter, src: [u8], key: [u8; 4]) {
+    let n: u64 = src.len
+    if n == 0u64 { return }
+    let at: u64 = 0u64
+    if n >= 32u64 {
+        let k0: u8 = key[0]
+        let k1: u8 = key[1]
+        let k2: u8 = key[2]
+        let k3: u8 = key[3]
+        let kvec: simd<u8, 32> = std.simd.u8x32.from_array([
+            k0, k1, k2, k3, k0, k1, k2, k3, k0, k1, k2, k3, k0, k1, k2, k3,
+            k0, k1, k2, k3, k0, k1, k2, k3, k0, k1, k2, k3, k0, k1, k2, k3,
+        ])
+        let pad: [u8; 256] = [0u8; 256]
+        for j: u64 in 0..8 { std.simd.u8x32.store(kvec, mut pad, j * 32u64) }
+        while n - at >= 256u64 {
+            w.push_xor(src[at..at + 256u64], pad[0..256])
+            at += 256u64
+        }
+        let rem: u64 = n - at
+        if rem > 0u64 {
+            w.push_xor(src[at..n], pad[0..rem])
+            at = n
+        }
+    }
+    while at < n {
+        w.push(src[at] ^ key[at & 3u64])
+        at += 1u64
+    }
+}
+
+/// Encodes one RFC 6455 frame. `mask` `Some(key)` masks the payload for a client frame;
+/// `None` writes an unmasked server frame.
+pub fn http.ws_encode_frame(fin: bool, opcode: u8, payload: [u8], mask: Option<[u8; 4]>) -> std.bytes.Bytes {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(payload.len + 14)
+    http.ws_encode_frame_into(mut out, fin, opcode, payload, mask)
+    out
+}
+
+/// Appends one RFC 6455 frame to `out`.
+pub fn http.ws_encode_frame_into(mut out: std.bytes.Bytes, fin: bool, opcode: u8, payload: [u8], mask: Option<[u8; 4]>) {
+    let b0: u8 = (if fin { 0x80u8 } else { 0u8 }) | (opcode & 0x0f)
+    out.push_byte(b0)
+    let masked: bool = mask is Option.Some { .. }
+    let mbit: u8 = if masked { 0x80u8 } else { 0u8 }
+    let n: u64 = payload.len
+    if n < 126u64 {
+        out.push_byte(mbit | n.to_u8())
+    } else if n <= 0xffffu64 {
+        out.push_byte(mbit | 126u8)
+        out.push_u16_be(n.to_u16())
+    } else {
+        out.push_byte(mbit | 127u8)
+        out.push_u64_be(n)
+    }
+    match mask {
+        Option.Some(key) => {
+            out.push_bytes(key)
+            let _ = out.write_spare(n, |mut w: std.bytes.SpareWriter| -> () {
+                push_masked_spare(mut w, payload, key)
+            })
+        },
+        Option.None => out.push_bytes(payload),
+    }
+}
+
+/// Decodes one RFC 6455 frame header and payload from `rx`. Never reads past `rx`; returns
+/// `Incomplete` when more bytes are needed, `TooLarge` when the declared payload exceeds
+/// `max_payload`, and `Malformed` for reserved bits/opcodes, invalid control frames, invalid
+/// Close status codes or invalid UTF-8 in Close reasons and unfragmented TEXT frames. It sees one
+/// frame, so the caller checks masking, fragment order, the total size, and UTF-8 across fragments.
+pub fn http.ws_decode_frame(rx: [u8], max_payload: u64) -> http.WsDecoded {
+    if rx.len < 2 { return WsDecoded.Incomplete }
+    let b0: u8 = rx[0]
+    let b1: u8 = rx[1]
+    if (b0 & 0x70) != 0 { return WsDecoded.Malformed }
+    let fin: bool = (b0 & 0x80) != 0
+    let opcode: u8 = b0 & 0x0f
+    if opcode > 0x0a || (opcode >= 0x03 && opcode <= 0x07) { return WsDecoded.Malformed }
+    let masked: bool = (b1 & 0x80) != 0
+    let len7: u8 = b1 & 0x7f
+    let at: u64 = 2
+    let plen: u64 = if len7 < 126 {
+        len7.to_u64()
+    } else if len7 == 126 {
+        if rx.len < 4 { return WsDecoded.Incomplete }
+        at = 4
+        (rx[2].to_u64() << 8) | rx[3].to_u64()
+    } else {
+        if rx.len < 10 { return WsDecoded.Incomplete }
+        let v: u64 = std.bytes.load_u64_be(rx, 2u64)
+        if (v >> 63) != 0 { return WsDecoded.Malformed }
+        at = 10
+        v
+    }
+    // RFC 6455 §5.2: the minimal length encoding is mandatory.
+    if len7 == 126u8 && plen < 126u64 { return WsDecoded.Malformed }
+    if len7 == 127u8 && plen <= 0xffffu64 { return WsDecoded.Malformed }
+    if opcode >= 0x08 && (!fin || plen > 125) { return WsDecoded.Malformed }
+    if opcode == 0x08 && plen == 1 { return WsDecoded.Malformed }
+    if plen > max_payload { return WsDecoded.TooLarge { len: plen, max: max_payload } }
+    let key: [u8; 4] = [0u8; 4]
+    if masked {
+        if rx.len < at + 4 { return WsDecoded.Incomplete }
+        key = [rx[at], rx[at + 1u64], rx[at + 2u64], rx[at + 3u64]]
+        at += 4
+    }
+    if at > rx.len || plen > rx.len - at { return WsDecoded.Incomplete }
+    let payload: Vec<u8> = Vec.with_capacity(plen)
+    if masked {
+        let _ = payload.write_spare_u8(plen, |mut w: std.bytes.SpareWriter| -> () {
+            push_masked_spare(mut w, rx[at..at + plen], key)
+        })
+    } else {
+        payload.push_bytes(rx[at..at + plen])
+    }
+    // RFC 6455 §7.4 (plus IANA-registered 1012-1014): valid Close status codes,
+    // and any reason text after the code must be valid UTF-8.
+    if opcode == 0x08 && plen >= 2u64 {
+        let code: u16 = (payload[0].to_u16() << 8) | payload[1].to_u16()
+        let code_ok: bool = (code >= 1000u16 && code <= 1003u16)
+            || (code >= 1007u16 && code <= 1014u16)
+            || (code >= 3000u16 && code <= 4999u16)
+        if !code_ok {
+            std.crypto.Wipe.wipe_in_place(mut payload)
+            return WsDecoded.Malformed
+        }
+        if plen > 2u64 && !std.bytes.is_valid_utf8(payload.view_of()[2..plen]) {
+            std.crypto.Wipe.wipe_in_place(mut payload)
+            return WsDecoded.Malformed
+        }
+    }
+    // RFC 6455 §5.6: an unfragmented TEXT payload must be valid UTF-8.
+    if opcode == 0x01 && fin && !std.bytes.is_valid_utf8(payload.view_of()) {
+        std.crypto.Wipe.wipe_in_place(mut payload)
+        return WsDecoded.Malformed
+    }
+    WsDecoded.Frame {
+        frame: WsFrame { fin, opcode, payload, masked },
+        consumed: at + plen,
+    }
+}

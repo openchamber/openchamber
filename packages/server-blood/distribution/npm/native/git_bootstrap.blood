@@ -1,0 +1,106 @@
+namespace core
+
+pub fn git_worktree_input(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let record = c.object()?
+    let existing = core.napi.js_is(c.env, c.get(input, "mode")?, "existing")?
+    c.set(record, "mode", c.string(if existing { "existing" } else { "new" })?)?
+    for key in ["branchName", "existingBranch", "ensureRemoteName", "ensureRemoteUrl", "upstreamRemote", "upstreamBranch", "expectedRevision", "startRef"] {
+        let value = c.get(input, key)?
+        let text = if core.napi.js_truthy(c.env, value)? { c.method(value, "toString", [])? } else { c.string("")? }
+        let trimmed = c.method(text, "trim", [])?
+        if key == "startRef" && !core.napi.js_truthy(c.env, trimmed)? { trimmed = c.string("HEAD")? }
+        c.set(record, key, trimmed)?
+    }
+    let fork = core.napi.js_is_true(c.env, c.get(input, "contributorFork")?)?
+    let change = core.napi.js_is_true(c.env, c.get(input, "changeRequestTransfer")?)?
+    let done = core.napi.js_is_true(c.env, c.get(input, "contributorTransferComplete")?)?
+    c.set(record, "fork", c.boolean(fork))?
+    c.set(record, "transferred", c.boolean(fork && done))?
+    c.set(record, "transferRequired", c.boolean(if existing { (fork || change) && !done } else { fork }))?
+    c.set(record, "setUpstream", c.boolean(core.napi.js_truthy(c.env, c.get(input, "setUpstream")?)?))?
+    record
+}
+
+pub fn git_worktree_errors(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let errors = c.arg(0)
+    let code = c.text(c.arg(1))?
+    let detail = c.text(c.arg(2))?
+    let message = match code {
+        "remote_name_collision" => "Remote $detail already exists with a different endpoint",
+        "contributor_transfer_unavailable" => "Contributor worktree transfer requires managed credentials",
+        "branch_exists" => "Branch already exists: $detail",
+        "branch_in_use" => "Branch is already checked out in $detail",
+        "invalid_remote_config" => "Both ensureRemoteName and ensureRemoteUrl are required together",
+        "contributor_upstream_forbidden" => "Contributor worktrees cannot configure upstream tracking",
+        "upstream_incomplete" => "upstreamRemote and upstreamBranch are required when setUpstream is true",
+        "remote_not_found" => "Remote not found: $detail",
+        _ => detail,
+    }
+    let error = c.object()?
+    c.set(error, "code", c.arg(1))?
+    c.set(error, "message", c.string(message)?)?
+    if core.napi.js_is_true(c.env, c.arg(3))? { c.set(error, "setupFailed", c.boolean(true))? }
+    c.method(errors, "push", [error])?
+}
+
+pub fn git_bootstrap_state(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.object()?
+    let error = c.arg(2)
+    if core.napi.js_type(c.env, error)? is .Text {
+        error = git_replace(c, c.method(error, "trim", [])?, r"[\0\r\n]+", "g", c.string(" ")?)?
+        error = git_replace(c, error, r"\s+", "g", c.string(" ")?)?
+        error = c.method(error, "slice", [c.number(0.0)?, c.number(4096.0)?])?
+    } else { error = c.null() }
+    c.set(value, "status", c.arg(0))?
+    c.set(value, "phase", c.arg(1))?
+    c.set(value, "error", if core.napi.js_truthy(c.env, error)? { error } else { c.null() })?
+    c.set(value, "updatedAt", c.method(core.napi.js_global(c.env, "Date")?, "now", [])?)?
+    if core.napi.js_truthy(c.env, c.arg(3))? { c.set(value, "hydration", c.arg(3))? }
+    if core.napi.js_truthy(c.env, c.arg(4))? { c.set(value, "errorCode", c.arg(4))? }
+    value
+}
+
+pub fn git_bootstrap_action(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    if !git_present(c, state)? { return c.string("absent")? }
+    let status = c.get(state, "status")?
+    if core.napi.js_is(c.env, status, "pending")? { return c.string("pending")? }
+    if !core.napi.js_is(c.env, status, "failed")? { return c.string("other")? }
+    let hydration = c.get(state, "hydration")?
+    if core.napi.js_truthy(c.env, hydration)? {
+        let result = c.get(hydration, "status")?
+        if !core.napi.js_is(c.env, result, "succeeded")? && !core.napi.js_is(c.env, result, "not-needed")? { return c.string("hydrate")? }
+    }
+    c.string("failed")?
+}
+
+pub fn git_worktree_slug(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.method(c.arg(0), "trim", [])?
+    let empty = c.string("")?
+    let dash = c.string("-")?
+    value = git_replace(c, value, "^refs/heads/", "", empty)?
+    value = git_replace(c, value, "^heads/", "", empty)?
+    value = git_replace(c, value, r"\s+", "g", dash)?
+    value = git_replace(c, value, "^/+|/+$", "g", empty)?
+    value = git_replace(c, value, "[^A-Za-z0-9._-]+", "g", dash)?
+    value = git_replace(c, value, "-+", "g", dash)?
+    value = git_replace(c, value, "^-+|-+$", "g", empty)?
+    let base = c.text(c.method(value, "slice", [c.number(0.0)?, c.number(80.0)?])?)?
+    let adjectives = "brave calm clever cosmic crisp curious eager gentle glowing happy hidden jolly kind lucky mighty misty neon nimble playful proud quick quiet shiny silent stellar sunny swift tidy witty".split(" ")
+    let nouns = "cabin cactus canyon circuit comet eagle engine falcon forest garden harbor island knight lagoon meadow moon mountain nebula orchid otter panda pixel planet river rocket sailor squid star tiger wizard wolf".split(" ")
+    let names: Vec<u64> = []
+    let math = core.napi.js_global(c.env, "Math")?
+    for i in 0..26 {
+        if i == 0 && !base.is_empty() {
+            names.push(c.string(base)?)
+            continue
+        }
+        let a = core.napi.js_f64(c.env, c.method(math, "random", [])?)? * 29.0
+        let b = core.napi.js_f64(c.env, c.method(math, "random", [])?)? * 31.0
+        let adjective = adjectives[a.to_u64() % 29]
+        let noun = nouns[b.to_u64() % 31]
+        names.push(c.string(if base.is_empty() { "$adjective-$noun" } else { "$base-$adjective-$noun" })?)
+    }
+    core.napi.js_list(c.env, names)?
+}

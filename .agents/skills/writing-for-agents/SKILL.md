@@ -90,6 +90,7 @@ For a behavior comparison, use fresh runs on the same realistic request before a
 | Measurement, hot-path cost, caching performance, and optimization evidence | `performance-engineering` |
 | Shared UI API, runtime boundaries and the five-runtime assessment | `ui-api-decoupling` |
 | WebSocket/SSE and private relay mechanics | `relay-transport` |
+| Blood backend: build, comparison with the old backend, migration | `blood-server` |
 | Electron native ownership and privilege boundary | `desktop-shell` |
 | UI tokens, primitives, icons, and animation styling | `theme-system` |
 | Visual language and interaction patterns: depth, surfaces, stability, sizing, composition, density | `openchamber-ui-guidance` |

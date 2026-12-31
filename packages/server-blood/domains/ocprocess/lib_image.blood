@@ -1,0 +1,354 @@
+namespace ocprocess
+
+// POSIX spawn_io replaces stdio but otherwise inherits every non-CLOEXEC descriptor.
+// The owner must open concurrent descriptors atomically with CLOEXEC.
+priv fn protect_descriptors() needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    // Windows spawn_io passes only the selected stdio handles through
+    // PROC_THREAD_ATTRIBUTE_HANDLE_LIST and fails if setting the list fails.
+    if std.os.target() is .Windows { return }
+    let path = if std.os.target() is .Linux { "/proc/self/fd" } else { "/dev/fd" }
+    let entries = std.sys.Fs.list(path) ?? fail .Spawn
+    for entry in entries {
+        let raw = std.num.parse_u64(entry.name) ?? fail .Spawn
+        if raw < 3 { continue }
+        if raw > 2147483647 { fail .Spawn }
+        let fd = raw.to_i32()
+        let get_fd: i32 = 1
+        let flags = std.os.Libc.fcntl(fd, get_fd, 0) catch {
+            std.os.Errno { code } => {
+                // The descriptor used to enumerate this directory is already closed.
+                if code == std.os.EBADF { continue }
+                fail .Spawn
+            }
+        }
+        if flags & std.os.FD_CLOEXEC == 0 {
+            let _ = std.os.Libc.fcntl(fd, std.os.F_SETFD, flags | std.os.FD_CLOEXEC) ?? fail .Spawn
+        }
+    }
+}
+
+pub linear struct Child {
+    // Empty when an earlier server started the process. Then `left` holds it.
+    priv process: Vec<std.sys.IoChild>,
+    priv left: Left,
+    priv launch: str,
+    priv lock: Option<ocdirlock.Held>,
+    priv bound: u16,
+    priv hostname: str = "127.0.0.1",
+    priv local_port: u16 = 0,
+    priv secret: str,
+    priv home: str,
+    priv output: std.bytes.Bytes,
+    priv offset: u64,
+    priv service: bool = false,
+}
+
+@derive(std.Json)
+priv struct Announcement { url: str }
+
+// Windows modes and owners are synthetic. `matches` checks the pinned handle.
+priv fn private_dir(info: std.sys.CStat) -> bool {
+    if std.sys.stat_meta(info).kind != .Dir { return false }
+    if std.os.target() is .Windows { return true }
+    let .Some(uid) = std.os.current_euid() else { return false }
+    std.sys.stat_uid(info) == uid && (std.sys.stat_mode(info) & 0o7777) == 0o700
+}
+
+// The filesystem root, then one name for each step below it.
+priv fn steps(path: str) -> Vec<str> fails { Error } {
+    if !ocdirlock.absolute(path) { fail .Profile }
+    split_steps(path, std.os.target() is .Windows)?
+}
+
+priv fn split_steps(path: str, windows: bool) -> Vec<str> fails { Error } {
+    let root = "/"
+    let rest = ""
+    if windows {
+        // Drive paths only. A colon in a name selects an alternate stream.
+        let clean = path.replace("\\", "/")
+        if clean.len() < 4 || clean.byte(1) != ':' || clean.byte(2) != '/' { fail .Profile }
+        root = clean[0..3].clone()
+        rest = clean[3..clean.len()].clone()
+        if rest.contains(":") { fail .Profile }
+    } else {
+        if path.len() < 2 { fail .Profile }
+        rest = path[1..path.len()].clone()
+    }
+    let names: Vec<str> = [root]
+    for name in rest.split("/") {
+        if name.is_empty() { fail .Profile }
+        names.push(name.clone())
+    }
+    names
+}
+
+priv fn pinned(parent: std.os.DirFd, name: str, before: std.sys.CStat) -> std.os.DirFd
+    needs { std.os.Libc } fails { Error } {
+    let dir = parent.open_dir_at_nofollow(name) ?? fail .Profile
+    errdefer dir.close_quiet()
+    if !matches(dir, before) { fail .Profile }
+    move dir
+}
+
+priv fn open_profile(path: str) -> ocdirlock.Held needs { std.os.Libc } fails { Error } {
+    let parts = steps(path)?
+    let parent = std.os.DirFd.open_dir(parts[0]) ?? fail .Profile
+    for i in 1..(parts.len() - 1) {
+        let next = parent.open_dir_at_nofollow(parts[i]) catch {
+            std.os.Errno { .. } => { parent.close_quiet(); fail .Profile }
+        }
+        parent.close_quiet()
+        parent = next
+    }
+    defer parent.close_quiet()
+    let root = parent.borrow().fstat() ?? fail .Profile
+    if !private_dir(root) || !ocdirlock.owned(parent.borrow(), root, 0o077) { fail .Profile }
+    let name = parts[parts.len() - 1]
+    ocdirlock.make_private(parent, name) catch {
+        std.os.Errno { code } => { if code != std.os.EEXIST { fail .Profile } }
+    }
+    let before = parent.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW) ?? fail .Profile
+    if !private_dir(before) { fail .Profile }
+    let dir = pinned(parent, name, before)?
+    ocdirlock.hold(move dir, false) ?? fail .Profile
+}
+
+priv fn matches(dir: std.os.DirFd, info: std.sys.CStat) -> bool needs { std.os.Libc } {
+    let now = dir.borrow().fstat() ?? return false
+    private_dir(now) && private_dir(info) && ocdirlock.same(now, info) &&
+        ocdirlock.owned(dir.borrow(), now, 0o077)
+}
+
+priv fn validate(lock: Option<ocdirlock.Held>, path: str) needs { std.sys.Fs, std.os.Libc } fails { Error } {
+    if lock is .Some(held) {
+        let actual = std.sys.Fs.resolve(path) ?? fail .Profile
+        let info = std.os.lstat(path) ?? fail .Profile
+        // Windows resolves to backslashes whichever separator the caller used.
+        let moved = if std.os.target() is .Windows {
+            actual.replace("\\", "/") != path.replace("\\", "/")
+        } else { actual != path }
+        if moved || !matches(held.dir, info) { fail .Profile }
+    }
+}
+
+priv fn release(move lock: Option<ocdirlock.Held>) needs { std.os.Libc } {
+    if move lock is .Some(held) { held.close_quiet() }
+}
+
+priv fn spawn(cmd: std.sys.Command, secret: str, move lock: Option<ocdirlock.Held>, launch: str = "") -> Child
+    needs { std.sys.Process, std.sys.Fs, std.os.Libc } fails { Error } {
+    errdefer release(move lock)
+    let options = std.sys.SpawnOptions.piped()
+    // Windows has no SIGTERM. `serve --stdio` exits when this pipe closes,
+    // including when the host dies.
+    if !(std.os.target() is .Windows) { options.stdin = .Null }
+    options.stderr = .Null
+    protect_descriptors()?
+    validate(lock, cmd.cwd)?
+    // Written before the process exists, so a server killed at any moment leaves none without a proof.
+    if !launch.is_empty() { owner_save(lock, cmd.cwd, secret, launch, 0)? }
+    // POSIX spawn changes directory before CLOEXEC takes effect. Use the
+    // pinned directory for chdir, retaining the canonical path for HOME.
+    let prepared = cmd.clone()
+    if std.os.target() is .Linux {
+        if lock is .Some(held) { prepared.cwd = "/proc/self/fd/${held.dir.raw_fd()}" }
+    }
+    let process = std.sys.spawn_io(prepared, options) ?? fail .Spawn
+    let group = Vec.new_linear<std.sys.IoChild>()
+    group.push_linear(move process)
+    Child { process: move group, left: Left {}, launch: launch.clone(), lock: move lock, bound: 0, secret: secret.clone(),
+        home: cmd.cwd.clone(), output: std.bytes.Bytes.new(), offset: 0 }
+}
+
+/// Ends a child that never became ready, at once. One that worked gets `stop`.
+pub fn discard(move c: Child) needs { std.sys.Process, std.os.Libc } {
+    let Child { process, left, lock, .. } = move c
+    if process.is_empty() { left_end(left, 0) }
+    process.drain_with { move child => std.sys.IoChild.abort(move child) }
+    release(move lock)
+}
+
+priv fn launch(cmd: std.sys.Command, secret: str, budget: u64, move lock: Option<ocdirlock.Held>) -> Child
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } fails { Error } {
+    settle(spawn(cmd, secret, move lock)?, budget)?
+}
+
+// Accepts only a clean drive directory: the value goes into the child's PATH.
+priv fn system_root(root: str) -> bool {
+    root.len() >= 4 && root.byte(1) == ':' && root.byte(2) == '\\' && !root.ends_with("\\") &&
+        !root.contains(";") && !root[2..root.len()].contains(":")
+}
+
+// The kernel's answer, so the host's environment cannot redirect the child's DLLs.
+priv fn windows_directory() -> str fails { Error } {
+    if !(std.os.target() is .Windows) { fail .Spawn }
+    // The slice passes its length as the UINT size, in one register on x64.
+    let units = Vec.filled<u16>(260, 0)
+    let count = ocdirlock.native_windows_directory(mut units.items.slice_mut(0, 260))
+    if count == 0 || count >= 260 { fail .Spawn }
+    units.truncate(count.to_u64())
+    let root = std.sys.utf16_to_utf8(units) ?? fail .Spawn
+    if !system_root(root) { fail .Spawn }
+    root
+}
+
+// Winsock and BCrypt fail to load without SystemRoot. User folders point into
+// the profile so the child never reads the real account's configuration.
+priv fn windows_env(root: str, profile: str) -> Vec<str> {
+    let home = profile.replace("/", "\\")
+    let system = "$root\\System32"
+    [
+        "SystemRoot=$root", "windir=$root", "SystemDrive=${root[0..2]}",
+        "ComSpec=$system\\cmd.exe", "PATHEXT=.COM;.EXE;.BAT;.CMD",
+        "PATH=$system;$root;$system\\Wbem;$system\\WindowsPowerShell\\v1.0",
+        "HOME=$home", "USERPROFILE=$home", "TEMP=$home", "TMP=$home", "TMPDIR=$home",
+        "APPDATA=$home\\AppData\\Roaming", "LOCALAPPDATA=$home\\AppData\\Local",
+        "XDG_DATA_HOME=$home\\data", "XDG_CONFIG_HOME=$home\\config",
+        "XDG_CACHE_HOME=$home\\cache", "XDG_STATE_HOME=$home\\state", "XDG_RUNTIME_DIR=$home",
+    ]
+}
+
+priv fn serve_args(windows: bool, hostname: str = "127.0.0.1") -> Vec<str> {
+    let args: Vec<str> = ["serve"]
+    if windows { args.push("--stdio") }
+    for arg in ["--hostname", hostname.clone(), "--port", "0"] { args.push(arg.clone()) }
+    args
+}
+
+// Windows compares environment names without case. Reserve the launcher
+// variables before adding saved settings or the user's environment.
+priv fn windows_managed(root: str, user: Vec<(str, str)>, plugin: RetryPlugin, config: str, secret: str) -> Vec<str> {
+    let system = "$root\\System32"
+    let env: Vec<str> = ["SystemRoot=$root", "windir=$root", "SystemDrive=${root[0..2]}", "ComSpec=$system\\cmd.exe"]
+    let taken = Set.new<str>()
+    for key in ["SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "NODE_OPTIONS", "NODE_PATH"] { let _ = taken.insert(key.clone()) }
+    let safe = plugin.clone()
+    safe.variables = []
+    for (name, value) in plugin.variables {
+        let upper = std.text.ascii_upper_str(name)
+        if upper == "HOME" || upper == "USERPROFILE" || upper == "PROGRAMDATA" || upper.starts_with("XDG_") ||
+            upper.starts_with("OPENCHAMBER_") || upper.starts_with("OPENCODE_") { continue }
+        safe.variables.push((name.clone(), value.clone()))
+    }
+    let (own, _) = variables("", safe, config, user, secret)
+    for line in own {
+        let at = line.find("=") ?? continue
+        let key = line[0..at].clone()
+        let upper = std.text.ascii_upper_str(key)
+        if upper == "PATH" || (key != upper && (upper.starts_with("OPENCHAMBER_") || upper.starts_with("OPENCODE_"))) { continue }
+        if taken.insert(upper.clone()) { env.push(line.clone()) }
+    }
+    let path = "$system;$root;$system\\Wbem;$system\\WindowsPowerShell\\v1.0"
+    for (name, value) in user {
+        if name == "PATH" { path.push(";$value") }
+    }
+    for (name, value) in plugin.variables {
+        if std.text.ascii_upper_str(name) == "PATH" && !value.is_empty() { path = "$value;$path" }
+    }
+    env.push("PATH=$path")
+    env
+}
+
+pub fn electron_launch(binary: str) -> bool {
+    (std.os.target() is .Linux) && binary.ends_with("/resources/opencode-server/launch")
+}
+
+/// Starts the child without waiting for its port, so the caller can give up between two calls of `listening`.
+/// `port` is 0 until `listening` returned true.
+/// `user` is the environment of an OpenCode that works in the user's own home. Without it the child gets
+/// a home of its own inside `profile`. `profile` is locked and is the working directory either way.
+/// `launch`, from `launch_mark`, leaves a proof in `profile` with which `claim` finds this process later.
+pub fn begin(binary: str, profile: str, plugin: RetryPlugin = RetryPlugin {}, config_file: str = "", user: Vec<(str, str)> = [], launch: str = "") -> Child
+    needs { std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc } fails { Error } {
+    let windows = std.os.target() is .Windows
+    if windows {
+        if !ocdirlock.absolute(binary) || !ocdirlock.absolute(profile) { fail .Invalid }
+    } else if !binary.starts_with("/") || !profile.starts_with("/") { fail .Invalid }
+    let random = std.sys.Random.bytes(32) ?? fail .Entropy
+    let secret = std.enc.hex_str(random)
+    let mac = std.os.target() is .MacOs
+    // Keep the supervised PID identical to the named pipe client. The
+    // ordinary Windows spawn already owns the job and stdin lease.
+    let direct = windows && !plugin.preload.is_empty()
+    if direct && !binary.replace("\\","/").ends_with("/opencode-server/launch.exe") { fail .Invalid }
+    let node = direct || ((std.os.target() is .Linux) && binary.ends_with("/serve.mjs")) ||
+        (mac && binary.ends_with("/opencode-server/serve.mjs"))
+    let folder = if direct { std.path.parent(binary.replace("\\","/")) ?? fail .Invalid } else { "" }
+    let cmd = std.sys.command(if direct { "$folder/node.exe" } else if node && (mac || binary.starts_with("/nix/store/")) {
+        let dir = std.path.parent(binary) ?? fail .Invalid
+        "$dir/node"
+    } else if node { "/usr/bin/node" } else { binary.clone() })
+    if node && !plugin.preload.is_empty() {
+        cmd.args.push("--import")
+        let source = if direct {
+            // CreateProcess limits the entire command line to 32767 UTF-16
+            // units. The pinned plugin sources together can exceed that.
+            let compressed:Vec<u8> = []
+            let _ = std.compress.gzip.compress_into(plugin.preload,mut compressed)
+            let data = std.enc.base64_str(compressed,.Standard)
+            "import {gunzipSync} from 'node:zlib';await import('data:text/javascript;base64,'+gunzipSync(Buffer.from('$data','base64')).toString('base64'))"
+        } else { plugin.preload.clone() }
+        cmd.args.push("data:text/javascript;base64,${std.enc.base64_str(std.bytes.of_str(source),.Standard)}")
+    }
+    if node { cmd.args.push(if direct { "$folder/serve.mjs" } else { binary.clone() }) }
+    if windows && plugin.hostname != "127.0.0.1" { fail .Invalid }
+    for arg in serve_args(windows, plugin.hostname) { cmd.args.push(arg.clone()) }
+    cmd.cwd = profile.clone()
+    if !windows {
+        let held = open_profile(profile)?
+        let (env, _) = variables(profile, plugin, config_file, user, secret)
+        if electron_launch(binary) && !plugin.preload.is_empty() {
+            // The Desktop launcher places all arguments after serve.mjs. Import
+            // before Core, then remove the option before Core starts children.
+            let source = "delete process.env.NODE_OPTIONS\n${plugin.preload}"
+            let option = "NODE_OPTIONS=--import=data:text/javascript;base64,${std.enc.base64_str(std.bytes.of_str(source),.Standard)}"
+            let replaced = false
+            for i in 0..env.len() {
+                if env[i] == "NODE_OPTIONS=" { env[i] = option.clone(); replaced = true }
+            }
+            if !replaced { env.push(move option) }
+        }
+        cmd.env = .Some(move env)
+        let child = spawn(cmd, secret, .Some(move held), launch)?
+        child.hostname = plugin.hostname.clone()
+        return move child
+    }
+    if !user.is_empty() {
+        cmd.env = .Some(windows_managed(windows_directory()?, user, plugin, config_file.replace("/", "\\"), secret))
+        return spawn(cmd, secret, .Some(open_profile(profile)?), launch)?
+    }
+    if !plugin.variables.is_empty() { fail .Invalid }
+    let env = windows_env(windows_directory()?, profile)
+    let (own, _) = variables(profile, plugin, config_file.replace("/", "\\"), user, secret)
+    for line in own {
+        if line.starts_with("OPENCODE_") || line.starts_with("OPENCHAMBER_") { env.push(line.clone()) }
+    }
+    cmd.env = .Some(move env)
+    spawn(cmd, secret, .Some(open_profile(profile)?), launch)?
+}
+
+pub fn stop(move c: Child) needs { std.sys.Process, std.os.Libc } {
+    let Child { process, left, lock, .. } = move c
+    defer release(move lock)
+    if process.is_empty() { left_end(left, 2000) }
+    process.drain_with { move child => stop_own(move child) }
+}
+
+priv fn stop_own(move process: std.sys.IoChild) needs { std.sys.Process } {
+    defer std.sys.IoChild.abort(move process)
+    let pid = process.pid()
+    if pid == 0 { return }
+    if std.os.target() is .Windows {
+        // The deferred abort ends the job, so descendants cannot outlive it.
+        let _ = end_lease(mut process)
+        return
+    }
+    std.sys.Process.kill(pid.to_u64(), std.os.SIGTERM) ?? return
+    let _ = process.wait_within(2000000000) ?? return
+}
+// Asks the child to leave and gives it 2 seconds.
+priv fn end_lease(mut process: std.sys.IoChild) -> bool needs { std.sys.Process } {
+    process.close_stdin()
+    let exit = process.wait_within(2000000000) ?? return false
+    exit.is_some()
+}

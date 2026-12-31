@@ -1,0 +1,154 @@
+namespace core
+
+priv fn nonempty(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? is .Text {
+        return core.napi.js_truthy(c.env, c.method(value, "trim", [])?)?
+    }
+    false
+}
+
+priv fn control_error(c: Call, ty: u64, message: str, code: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = core.napi.js_new(c.env, ty, [c.string(message)?, c.number(code)?])?
+    core.napi.js_throw(c.env, error)?
+    c.undefined()
+}
+
+pub fn core_dispatch_flags(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(1)
+    for key in ["wait", "returnResult", "ownWork", "lead", "answerNow"] {
+        let value = c.get(input, key)?
+        if core.napi.js_type(c.env, value)? is .Undefined { continue }
+        if core.napi.js_type(c.env, value)? is .Bool { continue }
+        return control_error(c, c.arg(2), "$key must be a boolean", 400.0)?
+    }
+    if core.napi.js_is_true(c.env, c.get(input, "answerNow")?)? && !core.napi.js_is(c.env, c.arg(0), "session.send")? {
+        return control_error(c, c.arg(2), "answerNow applies only to session.send", 400.0)?
+    }
+    if !core.napi.js_is_true(c.env, c.get(input, "lead")?)? { return c.boolean(false) }
+    if !core.napi.js_is(c.env, c.arg(0), "session.create")? {
+        return control_error(c, c.arg(2), "lead applies only to session.create. Only the user turns an existing session into a lead, from its menu", 400.0)?
+    }
+    if core.napi.js_is_true(c.env, c.get(input, "ownWork")?)? {
+        return control_error(c, c.arg(2), "lead cannot be combined with ownWork: a lead is a session the user follows and talks to; create it without ownWork", 400.0)?
+    }
+    c.boolean(true)
+}
+
+pub fn core_existing_branch(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let branch = c.get(c.arg(1), "existingBranch")?
+    if core.napi.js_type(c.env, branch)? is .Undefined { return c.undefined() }
+    if !nonempty(c, branch)? {
+        return control_error(c, c.arg(2), "existingBranch must be a non-empty branch name", 400.0)?
+    }
+    if !core.napi.js_is(c.env, c.arg(0), "session.create")? {
+        return control_error(c, c.arg(2), "existingBranch applies only to session.create or session.moveToWorktree", 400.0)?
+    }
+    if core.napi.js_type(c.env, c.get(c.arg(1), "pullRequest")?)? is .Undefined {
+        if !nonempty(c, c.get(c.arg(1), "worktree")?)? {
+            return control_error(c, c.arg(2), "existingBranch needs worktree: pass the folder name for the worktree that checks the branch out", 400.0)?
+        }
+    }
+    c.undefined()
+}
+
+priv fn default_answer(c: Call, field: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = c.get(field, "type")?
+    let value = c.get(field, "default")?
+    if core.napi.js_is(c.env, kind, "string")? && nonempty(c, value)? { return value }
+    if core.napi.js_is(c.env, kind, "boolean")? {
+        if core.napi.js_type(c.env, value)? is .Bool { return value }
+        return c.boolean(false)
+    }
+    if core.napi.js_is(c.env, kind, "integer")? || core.napi.js_is(c.env, kind, "number")? {
+        let finite = c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [value])?
+        if core.napi.js_is_true(c.env, finite)? { return value }
+    }
+    if core.napi.js_is(c.env, kind, "multiselect")? && core.napi.js_is_array(c.env, value)? && core.napi.js_len(c.env, value)? > 0 {
+        return c.method(core.napi.js_global(c.env, "Array")?, "from", [value])?
+    }
+    c.undefined()
+}
+
+priv fn form_visible(c: Call, clauses: u64, answer: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if missing_value(c, clauses)? { return true }
+    for i in 0..core.napi.js_len(c.env, clauses)?.to_u64() {
+        let clause = core.napi.js_at(c.env, clauses, i.to_u32())?
+        let previous = c.get(answer, c.text(c.get(clause, "key")?)?)?
+        if core.napi.js_type(c.env, previous)? is .Undefined { return false }
+        let expected = c.get(clause, "value")?
+        let hit = if core.napi.js_is_array(c.env, previous)? {
+            core.napi.js_f64(c.env, c.method(previous, "indexOf", [expected])?)? >= 0.0
+        } else { core.napi.js_same(c.env, previous, expected)? }
+        if hit != core.napi.js_is(c.env, c.get(clause, "op")?, "eq")? { return false }
+    }
+    true
+}
+
+pub fn core_form_answer(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let answer = c.object()?
+    let fields = c.arg(0)
+    if !core.napi.js_is_array(c.env, fields)? { return answer }
+    for i in 0..core.napi.js_len(c.env, fields)?.to_u64() {
+        let field = core.napi.js_at(c.env, fields, i.to_u32())?
+        let key = event_field(c, field, "key")?
+        if core.napi.js_type(c.env, key)? is .Text {
+            let name = c.text(key)?
+            let provided = if core.napi.js_own(c.env, c.arg(1), name)? { c.get(c.arg(1), name)? } else { c.undefined() }
+            if !core.napi.js_is(c.env, c.get(field, "type")?, "external")? {
+                if !form_visible(c, c.get(field, "when")?, answer)? { continue }
+                if core.napi.js_type(c.env, provided)? is .Undefined { provided = default_answer(c, field)? }
+            }
+            if core.napi.js_type(c.env, provided)? is .Undefined { continue }
+            c.set(answer, name, provided)?
+        }
+    }
+    answer
+}
+
+pub fn core_terminal(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = c.arg(5)
+    if !core.napi.js_is_true(c.env, event_field(c, c.arg(0), "agentTerminalToolEnabled")?)? {
+        return control_error(c, error, "The terminal tool is turned off in OpenChamber settings", 403.0)?
+    }
+    if missing_value(c, c.arg(1))? {
+        return control_error(c, error, "The terminal panel is not available on this server", 503.0)?
+    }
+    let runtime = c.call(c.arg(1), c.undefined(), [])?
+    if !core.napi.js_truthy(c.env, runtime)? {
+        return control_error(c, error, "The terminal panel is not available on this server", 503.0)?
+    }
+    let options = c.object()?
+    if core.napi.js_is(c.env, c.arg(2), "terminal.list")? {
+        let directory = c.get(c.arg(3), "directory")?
+        if !nonempty(c, directory)? { directory = c.arg(4) }
+        if !nonempty(c, directory)? {
+            return control_error(c, error, "terminal.list needs a folder: pass directory, because this call carries no session folder", 400.0)?
+        }
+        c.set(options, "directory", c.method(directory, "trim", [])?)?
+        let result = c.object()?
+        let listings = c.method(runtime, "listTerminals", [options])?
+        let terminals = core.napi.js_list(c.env, [])?
+        for i in 0..core.napi.js_len(c.env, listings)?.to_u64() {
+            let listing = core.napi.js_at(c.env, listings, i.to_u32())?
+            let copy = c.method(core.napi.js_global(c.env, "Object")?, "assign", [c.object()?, listing])?
+            c.set(copy, "terminalId", c.get(listing, "sessionId")?)?
+            c.method(terminals, "push", [copy])?
+        }
+        c.set(result, "terminals", terminals)?
+        return result
+    }
+    let session = c.get(c.arg(3), "terminalId")?
+    if !nonempty(c, session)? { session = c.get(c.arg(3), "sessionId")? }
+    if !nonempty(c, session)? {
+        return control_error(c, error, "terminalId is required; terminal.list names them", 400.0)?
+    }
+    let id = c.method(session, "trim", [])?
+    let limit = c.get(c.arg(3), "maxBytes")?
+    let valid = c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [limit])?
+    if core.napi.js_is_true(c.env, valid)? { c.set(options, "maxBytes", limit)? }
+    let item = c.method(runtime, "readTerminal", [id, options])?
+    if !core.napi.js_truthy(c.env, item)? {
+        return control_error(c, error, "No terminal with terminalId ${c.text(id)?}; terminal.list names this folder's terminals", 404.0)?
+    }
+    item
+}

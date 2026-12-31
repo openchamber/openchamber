@@ -95,6 +95,31 @@ describe('PdfArtifact', () => {
     expect(destroyed).toBe(1);
   });
 
+  for (const [device, userAgent, maxTouchPoints] of [
+    ['an iPhone', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148', 5],
+    ['an iPad', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)', 5],
+    ['a Mac', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)', 0],
+  ] as const) {
+    test(`${device} ${maxTouchPoints ? 'gets every page, though it reports a viewer that shows only the first' : 'keeps its own viewer'}`, async () => {
+      setPdfViewer(true);
+      const replaced = Object.entries({ userAgent, maxTouchPoints }).map(([name, value]) => {
+        const original = Object.getOwnPropertyDescriptor(browser.navigator, name);
+        Object.defineProperty(browser.navigator, name, { configurable: true, get: () => value });
+        return { name, original };
+      });
+      try {
+        await render(async () => ({ promise: Promise.resolve(fakeDocument(3)), destroy: async () => {} }));
+        expect(container?.querySelectorAll('[data-pdf-page]')).toHaveLength(maxTouchPoints ? 3 : 0);
+        expect(container?.querySelectorAll('iframe')).toHaveLength(maxTouchPoints ? 0 : 1);
+      } finally {
+        for (const { name, original } of replaced) {
+          if (original) Object.defineProperty(browser.navigator, name, original);
+          else Reflect.deleteProperty(browser.navigator, name);
+        }
+      }
+    });
+  }
+
   test('a PDF pdf.js cannot read says so and offers the download', async () => {
     setPdfViewer(false);
     const invalid = new Error('Invalid PDF structure.');
@@ -221,6 +246,57 @@ describe('PdfArtifact', () => {
       expect(container?.textContent).toContain('47%');
     }
   });
+
+  for (const [ending, type, touches] of [
+    ['one finger lifts', 'touchend', [{ clientX: 100, clientY: 200 }]],
+    ['the system cancels the touches', 'touchcancel', []],
+    ['a finger that started outside the page list lifts and the other moves', 'touchmove', [{ clientX: 100, clientY: 200 }]],
+    ['a third finger lands', 'touchstart', [{ clientX: 100, clientY: 200 }, { clientX: 300, clientY: 200 }, { clientX: 200, clientY: 400 }]],
+  ] as const) {
+    test(`a pinch draws the pages once at the width it settles on, when ${ending}`, async () => {
+      setPdfViewer(false);
+      const realObserver = globalThis.IntersectionObserver;
+      class VisibleObserver {
+        constructor(private readonly callback: (entries: Array<{ isIntersecting: boolean }>) => void) {}
+        observe() { queueMicrotask(() => this.callback([{ isIntersecting: true }])); }
+        disconnect() {}
+        unobserve() {}
+      }
+      Object.assign(globalThis, { IntersectionObserver: VisibleObserver });
+      try {
+        const drawn: number[] = [];
+        const doc: PdfDocument = {
+          numPages: 2,
+          getPage: async () => ({
+            getViewport: ({ scale }) => ({ width: 612 * scale, height: 792 * scale }),
+            render: ({ viewport }) => {
+              drawn.push(Math.round(viewport.width));
+              return { promise: Promise.resolve(), cancel: () => {} };
+            },
+          }),
+        };
+        await render(async () => ({ promise: Promise.resolve(doc), destroy: async () => {} }));
+        expect(drawn).toEqual([384, 384]);
+
+        const scroller = container?.querySelector<HTMLElement>('.overlay-scrollbar-container');
+        const pageWidth = () => Number.parseFloat(container?.querySelector<HTMLElement>('[data-pdf-page="0"]')?.style.width ?? '0');
+        const send = (kind: string, points: ReadonlyArray<{ clientX: number; clientY: number }>) => act(async () => {
+          scroller?.dispatchEvent(Object.assign(new Event(kind, { bubbles: true, cancelable: true }), { touches: points, changedTouches: points }));
+        });
+        const fingers = (distance: number) => [{ clientX: 100, clientY: 200 }, { clientX: 100 + distance, clientY: 200 }];
+
+        await send('touchstart', fingers(100));
+        for (const distance of [120, 140, 160, 200]) await send('touchmove', fingers(distance));
+        expect(pageWidth()).toBe(768);
+        expect(drawn).toEqual([384, 384]);
+
+        await send(type, touches);
+        expect(drawn).toEqual([384, 384, 768, 768]);
+      } finally {
+        Object.assign(globalThis, { IntersectionObserver: realObserver });
+      }
+    });
+  }
 
   test('a shorter replacement clamps scroll once, then Zoom In keeps the viewport anchor', async () => {
     setPdfViewer(false);

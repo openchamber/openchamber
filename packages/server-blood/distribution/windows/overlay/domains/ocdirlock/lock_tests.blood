@@ -1,0 +1,78 @@
+namespace ocdirlock
+
+priv fn shell(root: str, script: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("/bin/sh")
+    cmd.cwd = root.clone()
+    cmd.env = .Some(["PATH=/usr/bin:/bin"])
+    cmd.args = ["-ec", script.clone()]
+    let result: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    result.is_some()
+}
+
+priv fn busy(path: str, refused: u16) -> bool needs { std.os.Libc } {
+    let held = acquire(path, refused, false) catch {
+        Refused { .. } => return true,
+        std.os.Errno { .. } => { assert false; return false },
+    }
+    held.close_quiet()
+    false
+}
+
+test "one holder at a time and release makes the directory available" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("ocdirlock") catch {
+            std.sys.IoError { .. } => { assert false; return }
+        }
+        defer tmp.close_quiet()
+        let path = "${tmp.path()}/profile"
+        assert shell(tmp.path(), "mkdir -m 700 profile")
+        let held = acquire(path, 0o077, false) catch { _ => { assert false; return } }
+        let contended = busy(path, 0o077)
+        held.close_quiet()
+        assert contended
+        assert !busy(path, 0o077)
+        if !(std.os.target() is .Windows) {
+            assert !(std.sys.Fs.exists("$path/$LOCK") ?? true)
+        }
+    }
+}
+
+test "a store turn excludes another writer and refuses a different file under the same name" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("ocdirlock")?
+        defer tmp.close_quiet()
+        let dir = pin(tmp.path())?
+        defer dir.close_quiet()
+        let flags = std.os.O_CREAT | std.os.O_RDWR | std.os.O_CLOEXEC | std.os.o_nofollow()
+        let first = dir.open_at_bytes(std.bytes.of_str("pair.lock"), flags, 0o600)?
+        defer release(move first)
+        turn(dir, "pair.lock", first, false)?
+        let second = dir.open_at_bytes(std.bytes.of_str("pair.lock"), flags, 0o600)?
+        defer release(move second)
+        let busy: Option<()> = try turn(dir, "pair.lock", second, false)
+        assert busy.is_none()
+        let other = dir.open_at_bytes(std.bytes.of_str("session.lock"), flags, 0o600)?
+        defer release(move other)
+        turn(dir, "session.lock", other, false)?
+        let replacement = dir.open_at_bytes(std.bytes.of_str("new.lock"), flags, 0o600)?
+        defer release(move replacement)
+        let wrong: Option<()> = try turn(dir, "pair.lock", replacement, false)
+        assert wrong.is_none()
+    }
+}
+
+test "permissions outside the owner are refused by mask" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("ocdirlock") catch {
+            std.sys.IoError { .. } => { assert false; return }
+        }
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        assert shell(root, "mkdir -m 755 readable; mkdir -m 777 open; chmod 777 open")
+        assert !busy("$root/readable", 0o022)
+        assert busy("$root/readable", 0o077)
+        assert busy("$root/open", 0o022)
+        assert busy("$root/readable/", 0o022)
+        assert busy("readable", 0o022)
+    }
+}

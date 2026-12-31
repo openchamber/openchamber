@@ -1,0 +1,118 @@
+namespace core
+
+priv fn hub_key(c: Call, key: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !(core.napi.js_type(c.env, key)? is .Text) { return false }
+    c.text(key)?.starts_with("hub:")
+}
+
+priv fn hub_refused(c: Call, kind: u64, refuses: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, kind)? { return false }
+    core.napi.js_truthy(c.env, c.call(refuses, c.undefined(), [kind])?)?
+}
+
+pub fn account_hub_allowed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if hub_refused(c, c.arg(0), c.arg(2))? { return c.boolean(false) }
+    c.boolean(account_kind(c, "hub")? == hub_key(c, c.arg(1))?)
+}
+
+pub fn account_hub_id(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let client = c.arg(0)
+    if !core.napi.js_is(c.env, c.get(client, "clientKind")?, "hub")? { return c.null() }
+    let key = c.get(client, "dedupeKey")?
+    if !hub_key(c, key)? { return c.null() }
+    let text = c.text(key)?
+    c.string(text[4..text.len()].clone())?
+}
+
+pub fn account_hub_standing(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let client = sync_default(c, c.arg(0), "client", c.null())?
+    let kind = sync_default(c, client, "clientKind", c.null())?
+    if !core.napi.js_is(c.env, kind, "hub")? || !core.napi.js_truthy(c.env, c.get(c.arg(0), "hubServerId")?)? {
+        return c.string("revoked")?
+    }
+    c.string(if core.napi.js_truthy(c.env, c.get(client, "agentsOff")?)? { "agents_off" } else { "allowed" })?
+}
+
+priv fn hub_valid(id: str) -> bool {
+    if id.len() < 16 || id.len() > 128 { return false }
+    for ch in id.chars() {
+        if ch == 45 || ch == 95 || (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || (ch >= 48 && ch <= 57) { continue }
+        return false
+    }
+    true
+}
+
+priv fn hub_dedupe(c: Call, kind: u64, key: u64, server: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "ok", c.boolean(false))?
+    if core.napi.js_is(c.env, kind, "hub")? {
+        let id = if core.napi.js_type(c.env, server)? is .Text { c.text(server)? } else { "" }
+        if !hub_valid(id) {
+            c.set(out, "error", c.string("A hub names its own server id")?)?
+            return out
+        }
+        c.set(out, "dedupeKey", c.string("hub:$id")?)?
+    } else {
+        if hub_key(c, key)? {
+            c.set(out, "error", c.string("This dedupe key belongs to a hub")?)?
+            return out
+        }
+        c.set(out, "dedupeKey", key)?
+    }
+    c.set(out, "ok", c.boolean(true))?
+    out
+}
+
+pub fn account_hub_dedupe(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    hub_dedupe(c, c.get(input, "clientKind")?, c.get(input, "dedupeKey")?, c.get(input, "hubServerId")?)?
+}
+
+priv fn hub_text(c: Call, name: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.call(c.arg(3), c.undefined(), [sync_default(c, c.arg(0), name, c.null())?])?
+}
+
+pub fn account_hub_create(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = hub_text(c, "clientKind")?
+    let denied = hub_refused(c, kind, c.arg(1))?
+    let result = c.object()?
+    let answer = c.object()?
+    c.set(result, "ok", c.boolean(false))?
+    if denied {
+        let _ = c.method(core.napi.js_global(c.env, "Object")?, "assign", [answer, c.arg(2)])?
+    } else {
+        let dedupe = hub_dedupe(c, kind, hub_text(c, "dedupeKey")?, hub_text(c, "hubServerId")?)?
+        if core.napi.js_truthy(c.env, c.get(dedupe, "ok")?)? {
+            c.set(result, "ok", c.boolean(true))?
+            c.set(result, "clientKind", kind)?
+            c.set(result, "dedupeKey", c.get(dedupe, "dedupeKey")?)?
+            return result
+        }
+        c.set(answer, "error", c.get(dedupe, "error")?)?
+    }
+    c.set(result, "status", c.number(if denied { 403.0 } else { 400.0 })?)?
+    c.set(result, "answer", answer)?
+    result
+}
+
+pub fn account_lan_only(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let count = core.napi.js_len(c.env, c.arg(0))?
+    for i in 0..count.to_u64() {
+        let target = core.napi.js_at(c.env, c.arg(0), i.to_u32())?
+        if !core.napi.js_is(c.env, c.get(target, "type")?, "lan")? { return c.boolean(false) }
+    }
+    c.boolean(count > 0)
+}
+
+pub fn account_hub_exchange(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let client = c.arg(0)
+    let owner = core.napi.js_is(c.env, c.get(client, "clientKind")?, "desktop-local")?
+    let fields = c.object()?
+    c.set(fields, "label", c.arg(2))?
+    c.set(fields, "clientKind", c.get(c.arg(1), "clientKind")?)?
+    c.set(fields, "dedupeKey", c.get(c.arg(1), "dedupeKey")?)?
+    c.set(fields, "issuedBy", if owner { c.null() } else { c.get(client, "id")? })?
+    c.set(fields, "expiresAt", if owner { c.null() } else { c.get(client, "expiresAt")? })?
+    c.set(fields, "authMethod", if owner { c.string("desktop")? } else { c.get(client, "authMethod")? })?
+    fields
+}

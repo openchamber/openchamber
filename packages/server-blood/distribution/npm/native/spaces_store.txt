@@ -1,0 +1,3 @@
+spaces.storePayload guest_store_payload call
+spaces.storeIdentity guest_store_identity call
+spaces.storeNotify guest_store_notify call

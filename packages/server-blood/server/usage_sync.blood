@@ -1,0 +1,179 @@
+namespace server
+
+priv fn usage_path(source: ocusage.Source) -> str {
+    match source {
+        .Projects => "/api/project?archived=true",
+        .Sessions(id) => {
+            let path = "/api/session?limit=1000&project="
+            std.enc.push_percent(mut path, id, .Component)
+            path
+        },
+        .Cursor(cursor) => {
+            let path = "/api/session?cursor="
+            std.enc.push_percent(mut path, cursor, .Component)
+            path
+        },
+        .Owner(id) => if safe_id(id) { "/api/session/$id" } else { "" },
+        .Messages { session, cursor } => {
+            if !safe_id(session) { return "" }
+            let path = "/api/session/$session/message?limit=200"
+            if cursor.is_empty() { path.push("&order=asc") }
+            else {
+                path.push("&cursor=")
+                std.enc.push_percent(mut path,cursor,.Component)
+            }
+            path
+        },
+        .Log(id) => if safe_id(id) { "/api/experimental/session/$id/log" } else { "" },
+        .Stats(q) => {
+            let path = "/api/experimental/session/stats?tools=${q.tools}&to=${q.to}&project="
+            std.enc.push_percent(mut path, q.project, .Component)
+            path.push("&timezone=")
+            std.enc.push_percent(mut path, q.timezone, .Component)
+            if q.from is .Some(from) { path.push("&from=$from") }
+            path
+        },
+    }
+}
+
+// log.synced ends the snapshot, even if Core keeps the SSE connection open.
+// Drop message content and unrelated events before returning to the ledger.
+priv fn usage_log(req: http.ClientRequest, ms: u64) -> ocusage.Response needs { std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let stream = req.clone().with_header("accept","text/event-stream") ?? return .Error("Invalid log request")
+    let cfg = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
+    let prep = cfg.prepare_request(stream,.None,["127.0.0.1"]) ?? return .Error("Invalid log request")
+    let core = http.ClientReactorCore.open(cfg) ?? { prep.zeroize(); return .Error("Usage log unavailable") }
+    let handles = Vec.new_linear<http.BodyHandle>()
+    defer {
+        handles.drain_with { move body => let _ = core.submit_close(move body,true,std.sys.Clock.now()) }
+        core.shutdown()
+    }
+    let started = std.sys.Clock.now()
+    let _ = core.submit_open(move prep,started)
+    let parser = http.SseParser.new()
+    let events: Vec<str> = []
+    loop {
+        let _ = core.poll_once(.Some(50000000)) ?? return .Error("Usage log unavailable")
+        let pending = core.take_events()
+        let status: u16 = 200
+        let received: Option<http.ClientBodyChunk> = .None
+        pending.drain_with { move event =>
+            match move event {
+                .Opened { response, .. } => {
+                    let (code, _, body) = response.into_parts()
+                    status = code
+                    if code == 200 && !core.submit_read(body,65536,std.sys.Clock.now()).is_ok() { status = 502 }
+                    handles.push_linear(move body)
+                }
+                .ReadDone { chunk, .. } => received = .Some(move chunk),
+                .Closed { .. } | .OpenFailed { .. } | .ReadFailed { .. } => status = 502,
+            }
+        }
+        if std.sys.Clock.now() - started >= ms * 1000000 { return .Timeout("Usage request timed out") }
+        if status == 404 { return .Missing }
+        if status != 200 { return .Error("Usage log request failed") }
+        let .Some(chunk) = received else { continue }
+        let at: u64 = 0
+        while at < chunk.data.len() {
+            let event = parser.step(chunk.data,mut at) ?? return .Error("Invalid usage log")
+            let .Some(row) = event else { break }
+            let doc = std.json.Value.parse(row.data) ?? return .Error("Invalid usage event")
+            let kind = field_text(doc,"type")
+            if kind == "log.synced" { return .Json("[${std.text.join(events,",")}]") }
+            if kind == "session.created" || kind == "session.moved" || kind == "session.usage.recorded" {
+                events.push(row.data.clone())
+            }
+        }
+        if chunk.done { return .Error("Incomplete usage log") }
+        for body in handles {
+            if !core.submit_read(body,65536,std.sys.Clock.now()).is_ok() { return .Error("Usage log read failed") }
+        }
+    }
+}
+
+priv fn usage_fetch(config: Access, ask: ocusage.Request, roots: Vec<str>) -> ocusage.Response needs { http.Client, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let path = usage_path(ask.source)
+    if path.is_empty() { return .Error("Invalid usage request") }
+    let .Some(req) = signed_request(config, path, .None) else { return .Error("Invalid usage request") }
+    let ms = ask.timeout_ms
+    let request = req.with_max_response_bytes(16777216).with_timeout(http.ClientTimeout {
+        total_ms: ms, headers_ms: ms, idle_ms: ms
+    })
+    if ask.source is .Log(_) {
+        return usage_log(request,ms)
+    }
+    let reply = http.Client.execute(request) catch {
+        http.ClientError.Request { kind: http.RequestError.Timeout { .. }, .. } => return .Timeout("Usage request timed out"),
+        http.ClientError.Request { .. } | http.ClientError.Response { .. } => return .Error("Usage request failed"),
+    }
+    if reply.status == 404 && (ask.source is .Owner(_) || ask.source is .Messages { .. }) { return .Missing }
+    if reply.status != 200 { return .Error("Usage request failed") }
+    if ask.source is .Sessions(_) || ask.source is .Cursor(_) || ask.source is .Messages { .. } {
+        return .Json(std.text.from_utf8_slice(reply.body) ?? return .Error("Invalid session list"))
+    }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .Error("Invalid usage response")
+    if ask.source is .Stats(_) || ask.source is .Owner(_) {
+        let .Some(data) = doc.get_view("data") else { return .Error("Invalid usage stats") }
+        return .Json(data.encode())
+    }
+    // The global project catalogue can include folders outside this launcher.
+    if !doc.is_array() { return .Error("Invalid project list") }
+    let allowed: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for i in 0..doc.len() {
+        let .Some(row) = doc.at_view(i) else { return .Error("Invalid project list") }
+        let id = field_text(row, "id")
+        let path = field_text(row, "canonical")
+        if id.is_empty() || path.is_empty() || !seen.insert(id.clone()) { return .Error("Invalid project list") }
+        if roots.contains(path) { allowed.push(row.encode()) }
+    }
+    .Json("[${std.text.join(allowed, ",")}]")
+}
+
+priv fn usage_sync(reports: std.sync.Shared<std.sync.Mutex<Reports>>, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, ocusage.Native, http.Client } {
+    if !valid_profile(config) { return problem(503, "Temporary profile unavailable") }
+    if !call_live(pages, meta) { return problem(401, "Unauthorized") }
+    let roots = project_roots(config)
+    let generation = pages.with_mutex { mut p => p.usage_moves }
+    let (step, key) = reports.with_mutex { mut state =>
+        state.history.observe_moves(generation,machine_time().to_i64())
+        let first = state.history.begin(machine_time().to_i64(), true)
+        if first is .Join {
+            state.usage_seq += 1
+            state.usage_waiters.push(state.usage_seq)
+        }
+        (move first, state.usage_seq)
+    }
+    // Keep a joined caller's exact result across an immediate retry after failure.
+    if step is .Join {
+        while true {
+            let result = reports.with_mutex { mut state => state.usage_results.remove(key) }
+            if result is .Some(reply) {
+                step = .Done(reply.clone())
+                break
+            }
+            std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+        }
+    }
+    while step is .Fetch(ask) {
+        let live = valid_profile(config) && call_live(pages, meta) && project_roots(config) == roots
+        let response = if live { usage_fetch(config, ask, roots) } else { ocusage.Response.Error("Cancelled") }
+        let keep = live && valid_profile(config) && call_live(pages, meta) && project_roots(config) == roots
+        let current = pages.with_mutex { mut p => p.usage_moves }
+        step = reports.with_mutex { mut state =>
+            state.history.observe_moves(current,machine_time().to_i64())
+            let next = if keep { state.history.advance(ask.ticket, response, machine_time().to_i64()) }
+                else { state.history.cancel(ask.ticket) }
+            if next is .Done(reply) {
+                for id in state.usage_waiters { state.usage_results.insert(id, reply.clone()) }
+                state.usage_waiters.clear()
+            }
+            move next
+        }
+    }
+    if !valid_profile(config) || !call_live(pages, meta) { return problem(401, "Unauthorized") }
+    let .Done(reply) = step else { return problem(503, "Usage sync unavailable") }
+    json(reply.status, reply.body.clone())
+}

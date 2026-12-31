@@ -1,0 +1,175 @@
+namespace server
+
+priv fn session_ttl(name: str, unit: u64, fallback: u64) -> u64 needs { std.sys.Env } {
+    let value = std.num.parse_f64((std.sys.Env.var(name) ?? "").trim()) ?? return fallback
+    if !value.is_finite() || value <= 0.0 { return fallback }
+    let ms = value * unit.to_f64()
+    if ms > 315360000000.0 { return 0 }
+    (ms + 0.5).to_u64()
+}
+
+priv fn web_available(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+    config.supervised.is_none() && !config.jwt_override && !config.ui_password.is_empty() && !config.dist.is_empty() && valid_profile(config)
+}
+
+priv fn remember_browser(mut current: BrowserSession, cookie: str, value: ocuisecret.Session, wall: u64, now: u64) {
+    current.sequence += 1
+    current.active.push(BrowserGrant {
+        id: current.sequence, cookie: cookie.clone(), generation: value.generation.clone(),
+        exp: value.exp, until: now + (value.exp * 1000 - wall) * 1000000, claim: value.claim.clone(),
+    })
+}
+
+// Persist only the fingerprint. A restart can restore other signed cookies.
+priv fn forget_browser(config: Access, current: BrowserSession, id: u64) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocuisecret.Native } {
+    if !web_available(config) { return false }
+    for grant in current.active {
+        if grant.id != id { continue }
+        let pair = grant.cookie.split("=")
+        if pair.len() != 2 { return false }
+        ocuisecret.revokeSession(config.profile.path, pair[1], grant.exp, machine_time() / 1000) ?? return false
+        return valid_profile(config)
+    }
+    false
+}
+
+// Verify before consulting the connection registry, including on a cache hit.
+priv fn restore_browser(fields: http.ClientHeaders, config: Access, mut current: BrowserSession, websocket: bool) -> bool
+    needs { AccountGate, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, ocuisecret.Native } {
+    current.account_state = 0
+    // Relay admits the credentials of a device only.
+    if relay_carried(fields) { return true }
+    // request_headers drops a gateway's cookie beside a device key.
+    if fields.get("cookie").is_none() { return true }
+    if fields.get_all("cookie").len() != 1 || fields.get("authorization").is_some() { return false }
+    // Open loopback grants live only in browser_grant's in-memory registry.
+    if config.open_ui { return true }
+    if websocket && fields.get("origin").is_none() { return true }
+    if (!websocket || fields.get("sec-fetch-site").is_some()) && !browser_site(fields) { return true }
+    let name = "oc_ui_session_${config.port}="
+    let cookie = ""
+    for raw in (fields.get("cookie") ?? "").split(";") {
+        let pair = raw.trim()
+        if !pair.starts_with(name) { continue }
+        if !cookie.is_empty() { return false }
+        cookie = pair.clone()
+    }
+    if cookie.is_empty() { return true }
+    let now = std.sys.Clock.now()
+    expire_browsers(mut current, now)
+    let old = browser_grant(fields, current, websocket, now)
+    let wall = machine_time()
+    let value: Option<ocuisecret.Session> = if !current.blocked && web_available(config) {
+        try ocuisecret.verifySession(config.profile.path, config.ui_password, cookie[name.len()..cookie.len()].clone(), wall / 1000)
+    } else { .None }
+    if value is .Some(verified) && valid_profile(config) {
+        if verified.claim is .Some(claim) {
+            current.account_state = account_state(config, claim)
+            if current.account_state != 1 {
+                if current.account_state != 2 && old is .Some(grant) { expire_browsers(mut current, now, grant.id) }
+                return true
+            }
+        }
+        if old is .Some(grant) { return grant.generation == verified.generation }
+        for grant in current.active { if grant.cookie == cookie { return true } }
+        if browser_count(current) >= 128 { return false }
+        remember_browser(mut current, cookie, verified, wall, now)
+    } else if old is .Some(grant) {
+        expire_browsers(mut current, now, grant.id)
+    }
+    true
+}
+
+priv fn check_generation(config: Access, mut current: BrowserSession)
+    needs { AccountGate, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, ocuisecret.Native } {
+    let now = std.sys.Clock.now()
+    if config.open_ui || current.active.is_empty() || now < current.next_check { return }
+    current.next_check = now + 250000000
+    let generation = if web_available(config) {
+        ocuisecret.readBinding(config.profile.path, config.ui_password) ?? ""
+    } else { "" }
+    let wall = machine_time() / 1000
+    let dead: Vec<u64> = []
+    for grant in current.active {
+        if !grant.client.is_empty() { continue }
+        // Closes the open streams too. Asking also keeps the answer fresh.
+        let state = if grant.claim is .Some(claim) { account_state(config, claim) } else { 1 }
+        if grant.generation != generation || wall >= grant.exp || state == 0 || state == 3 { dead.push(grant.id) }
+    }
+    for id in dead { expire_browsers(mut current, now, id) }
+}
+
+priv fn issue_web(req: http.Request, fields: http.ClientHeaders, config: Access, mut current: BrowserSession, expected: str)
+    -> http.Response needs { std.sys.Clock, std.sys.Fs, std.sys.Random, std.os.Libc, ocuisecret.Native } {
+    if !web_available(config) { return problem(503, "Session unavailable") }
+    let input = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
+    let trusted = (input.get("trustDevice") ?? .Null) == .Bool(true)
+    let ttl = if trusted { config.trusted_ms } else { config.session_ms }
+    let lifetime = (ttl + 500) / 1000
+    if lifetime == 0 { return problem(503, "Session unavailable") }
+    let now = std.sys.Clock.now()
+    let wall = machine_time()
+    let session = ocuisecret.issueSession(config.profile.path, config.ui_password, wall / 1000, lifetime, expected)
+        ?? return problem(503, "Session unavailable")
+    if !valid_profile(config) { return problem(503, "Session unavailable") }
+    if browser_grant(fields, current, false, now) is .Some(old) && old.client.is_empty() {
+        if !forget_browser(config, current, old.id) { return problem(503, "Session unavailable") }
+        expire_browsers(mut current, now, old.id)
+    }
+    remember_browser(mut current, "oc_ui_session_${config.port}=${session.token}", session, wall, now)
+    current.retry = 0
+    json(200, r#"{"authenticated":true}"#).with_header("Set-Cookie",
+        web_cookie(config, session.token, ttl, wall, fields.get("x-forwarded-proto") == .Some("https")))
+}
+
+priv fn web_cookie(config: Access, token: str, ttl: u64, wall: u64, https: bool) -> str {
+    let age = ttl / 1000
+    let line = http.date_header(std.time.Timestamp { ns: (wall / 1000 + age).to_i64() * 1000000000 })
+    let expires = std.text.from_utf8_slice(line[6..35]) ?? ""
+    let secure = if https { "; Secure" } else { "" }
+    "oc_ui_session_${config.port}=$token; Path=/; HttpOnly; SameSite=Strict$secure; Max-Age=$age; Expires=$expires"
+}
+
+// A cookie never counts next to a relay proof. Whether the proof is right is
+// for relay_refused and local() to say: a wrong one is turned away there.
+priv fn relay_carried(fields: http.ClientHeaders) -> bool { fields.get(RELAY_PROOF).is_some() }
+
+priv const ACCOUNT_REMOVED: str = "oc_account_ended=browser_removed"
+
+// Why this browser is locked. A removed browser hears it once more after its
+// session cookie is gone, so the page can still say it after a reload.
+priv fn web_locked(fields: http.ClientHeaders, config: Access, session: BrowserSession) -> http.Response {
+    let removed = session.account_state == 3
+    let sent = false
+    let held = false
+    for pair in (fields.get("cookie") ?? "").split(";") {
+        if pair.trim() == ACCOUNT_REMOVED { sent = true }
+        if pair.trim().starts_with("oc_ui_session_${config.port}=") { held = true }
+    }
+    let ended = if removed || sent { r#","ended":"browser_removed""# } else { "" }
+    let locked = json(401, "{\"authenticated\":false,\"locked\":true,\"accountLogin\":{\"available\":${session.account_ready}$ended}}")
+        .with_header("X-OC-Browser-Probe", "1")
+    // A probe started before login can arrive after the password
+    // response. Never expire a cookie that the probe did not send.
+    if held { locked = clear_cookie(config, move locked) }
+    if !removed && !sent { return locked }
+    let secure = if fields.get("x-forwarded-proto") == .Some("https") { "; Secure" } else { "" }
+    let value = if removed { "$ACCOUNT_REMOVED; Path=/auth/session; HttpOnly; SameSite=Strict; Max-Age=600$secure" }
+        else { "oc_account_ended=; Path=/auth/session; HttpOnly; SameSite=Strict; Max-Age=0$secure" }
+    locked.with_added_header("Set-Cookie", value)
+}
+
+// The account this request's browser session belongs to.
+priv fn browser_claim(fields: http.ClientHeaders, session: BrowserSession) -> Option<ocuisecret.Claim> needs { std.sys.Clock } {
+    if fields.get("cookie").is_none() { return .None }
+    let grant = browser_grant(fields, session, false, std.sys.Clock.now())?
+    grant.claim.clone()
+}
+
+// The answer about this browser is on its way. Refusing now would sign it out.
+priv fn account_loading(fields: http.ClientHeaders, session: BrowserSession, path: str) -> Option<http.Response> {
+    if session.account_state != 2 || session.keyed.is_some() || fields.get("cookie").is_none() { return .None }
+    if path != "/auth/session" && path != "/auth/url-token" && !path.starts_with("/api/") { return .None }
+    .Some(json(503, r#"{"error":"not_ready","code":"account_access_loading","retryable":true}"#).with_header("Retry-After", "2"))
+}

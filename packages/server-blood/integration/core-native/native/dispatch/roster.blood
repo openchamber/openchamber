@@ -1,0 +1,140 @@
+namespace core.dispatch
+
+// Local observations only. The caller owns the read-only project query, the
+// live subscription and wait journal, and pins their identities across reads.
+// No execution frame or supervisor request supplies any of these fields.
+@derive(std.Json)
+pub struct LocalRow {
+    id: str
+    parent: Option<str>
+    kind: Option<str>
+    lead: bool
+    unavailable: bool
+    archived: bool
+    suspended: bool
+    title: Option<str>
+    model: Option<str>
+    tokens: u64
+    cost: f64
+    idle: Option<u64>
+    busy: Option<u64>
+}
+
+@derive(std.Json, Eq)
+pub struct Observation {
+    database: u64
+    live: RosterLive
+    waits: RosterWaits
+}
+
+@derive(std.Json)
+pub struct RosterRead {
+    instance: str
+    generation: str
+    directory: str
+    slot: u32
+    owner: str
+    revision: u64
+    rows: Vec<LocalRow>
+    before: Observation
+    after: Observation
+}
+
+priv fn roster_ids(ids: Vec<str>) -> Option<Set<str>> {
+    let seen: Set<str> = Set.new()
+    for id in ids {
+        if id.len() > 128 || !id_valid(id,false) || !seen.insert(id.clone()) { return .None }
+    }
+    .Some(seen)
+}
+
+priv fn optional_text(value: Option<str>) -> std.json.Value {
+    if value is .Some(s) { return .Str(s.clone()) }
+    .Null
+}
+
+priv fn optional_time(value: Option<u64>) -> std.json.Value {
+    if value is .Some(time) { return std.json.Value.from_u64(time) }
+    .Null
+}
+
+// A busy timestamp is a recovery marker. Only a live execution makes it
+// activity. Archived descendants still count towards the team's spend.
+priv fn roster_worker(row: LocalRow, active: bool, held: bool, job: Option<u64>) -> Option<std.json.Value> {
+    let live = active && !row.archived
+    if row.unavailable || (row.suspended && !live) || (live && row.busy.is_none()) ||
+        row.tokens > 9007199254740991 { return .None }
+    let result = std.json.object()
+    result.push("id",.Str(row.id.clone()))
+    result.push("parentID",optional_text(row.parent))
+    result.push("kind",optional_text(row.kind))
+    result.push("archived",.Bool(row.archived))
+    result.push("title",optional_text(row.title))
+    result.push("machine",.Null)
+    result.push("model",optional_text(row.model))
+    result.push("tokens",std.json.Value.from_u64(row.tokens))
+    result.push("cost",std.json.Value.parse(std.json.encode(row.cost)) ?? return .None)
+    result.push("idle",optional_time(row.idle))
+    result.push("known",.Bool(true))
+    result.push("live",if live { optional_time(row.busy) } else { .Null })
+    result.push("job",optional_time(job))
+    result.push("held",.Bool(held))
+    .Some(result.finish())
+}
+
+// The durable revision comes from the source, independently of the call slot.
+priv fn roster_projection(read: RosterRead) -> Option<str> {
+    let state = read.before.live
+    if !state.connected || !read.before.waits.complete || read.before != read.after ||
+        read.revision == 0 || read.revision > 9007199254740991 || read.before.waits.revision == 0 ||
+        read.before.waits.revision > 9007199254740991 || read.before.database > 9007199254740991 ||
+        state.activity > 9007199254740991 || read.rows.is_empty() || read.rows.len() > 5000 ||
+        !id_valid(read.owner,false) { return .None }
+    let active = roster_ids(state.active)?
+    let held = roster_ids(state.held)?
+    let jobs: Map<str,u64> = Map.new()
+    for job in state.jobs {
+        if job.id.len() > 128 || !id_valid(job.id,false) || job.started > 9007199254740991 { return .None }
+        let earliest = jobs.lookup(job.id) ?? job.started
+        jobs.insert(job.id.clone(),std.num.min(earliest,job.started))
+    }
+    let seen: Set<str> = Set.new()
+    let children: Map<str,Vec<u64>> = Map.new()
+    let branch: Vec<u64> = []
+    for i in 0..read.rows.len() {
+        let row = read.rows[i]
+        if row.id.len() > 128 || !id_valid(row.id,false) || !seen.insert(row.id.clone()) { return .None }
+        if row.id == read.owner {
+            if !row.lead || row.parent.is_some() || row.kind.is_some() || row.archived { return .None }
+            branch.push(i)
+        } else if row.parent is .Some(parent) {
+            let indices = children.remove(parent) ?? []
+            indices.push(i)
+            children.insert(parent.clone(),move indices)
+        }
+    }
+    if branch.is_empty() { return .None }
+    let members: Set<str> = Set.new()
+    let workers: Vec<std.json.Value> = []
+    let at: u64 = 0
+    while at < branch.len() {
+        let row = read.rows[branch[at]]
+        workers.push(roster_worker(row,active.contains(row.id),held.contains(row.id),jobs.lookup(row.id))?)
+        if !row.archived && row.parent == .Some(read.owner.clone()) && row.kind == .Some("operator-child") {
+            let _ = members.insert(row.id.clone())
+        }
+        if children.remove(row.id) is .Some(indices) {
+            for index in indices { branch.push(index) }
+        }
+        at += 1
+    }
+    let waits: Vec<std.json.Value> = []
+    for wait in read.before.waits.waits {
+        if text(wait,"parentSessionId") == read.owner && members.contains(text(wait,"sessionId")) {
+            waits.push(wait.clone())
+        }
+    }
+    let body = "{\"instance\":${std.json.encode(read.instance)},\"generation\":${std.json.encode(read.generation)},\"owner\":${std.json.encode(read.owner)},\"snapshot\":true,\"complete\":true,\"revision\":${read.revision},\"workers\":${std.json.encode(workers)},\"waits\":${std.json.encode(waits)}}"
+    if body.len() >= 1048000 { return .None }
+    .Some(body)
+}

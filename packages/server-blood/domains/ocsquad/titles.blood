@@ -1,0 +1,149 @@
+namespace ocsquad
+
+priv fn title_word(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '_' }
+
+priv fn identifier_end(s: str, i: u64) -> u64 {
+    if i > 0 && title_word(s.byte(i-1)) { return i }
+    let end = i
+    while end < s.len() && std.text.is_ascii_alpha(s.byte(end)) { end += 1 }
+    if end < s.len() && s.byte(end) == '_' && "ses squad pool wf msg run task sh".split(" ").contains(std.text.ascii_lower_str(s[i..end].clone())) {
+        end += 1
+        let last = i
+        while end < s.len() {
+            let c = s.byte(end)
+            if title_word(c) { last = end+1 }
+            else if c != '.' && c != '/' && c != '-' { break }
+            end += 1
+        }
+        return last
+    }
+    if i+36 > s.len() || i+36 < s.len() && title_word(s.byte(i+36)) { return i }
+    for j in 0..36 {
+        let c = s.byte(i+j)
+        if j == 8 || j == 13 || j == 18 || j == 23 {
+            if c != '-' { return i }
+        } else if !std.text.is_ascii_hexdigit(c) { return i }
+    }
+    i+36
+}
+
+priv fn without_ids(s: str) -> str {
+    let out = ""
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let end = identifier_end(s,i)
+        if end == i { i += 1; continue }
+        out.push(s[start..i])
+        out.push(" ")
+        start = end
+        i = end
+    }
+    out.push(s[start..s.len()])
+    out
+}
+
+priv fn title_edges(s: str) -> str {
+    let start = s.len()
+    let end: u64 = 0
+    let i: u64 = 0
+    for c in s.chars() {
+        let next = i + if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+        if std.text.is_alphanumeric(c) || c > 127 && !std.text.is_whitespace(c) &&
+            !(c >= 0x2000 && c <= 0x206f || c >= 0x3000 && c <= 0x303f || c >= 0xff01 && c <= 0xff65) {
+            start = std.num.min(start,i)
+            end = next
+        }
+        i = next
+    }
+    if end == 0 { return "" }
+    s[start..end].clone()
+}
+
+priv fn strip_label(s: str) -> str {
+    if !std.text.ascii_lower_str(s).starts_with("task") { return s.clone() }
+    let i: u64 = 4
+    let joined = i < s.len() && title_word(s.byte(i))
+    if !joined {
+        while i < s.len() && std.text.is_ascii_space(s.byte(i)) { i += 1 }
+        if i < s.len() && s.byte(i) == '#' { i += 1 }
+    }
+    while i < s.len() && std.text.is_ascii_digit(s.byte(i)) { i += 1 }
+    if joined && i < s.len() && title_word(s.byte(i)) { return s.clone() }
+    title_edges(s[i..s.len()])
+}
+
+priv fn finish_title(s: str) -> str {
+    let connectors = "a an the and or but nor so yet if when while because as at by for from in into of on onto per to via with without within about above across after against along among around before below between beyond during except over past since through throughout toward towards under until upon using including all і й та або чи а але проте однак що щоб якщо коли бо як у в на до з із зі від для за під над перед між поміж через після без по біля про при проти крім щодо серед об попри відповідно".split(" ")
+    let words = s.split(" ")
+    while words.len() > 1 && connectors.contains(std.text.lower(words[words.len()-1])) { let _ = words.pop() ?? return s.clone() }
+    title_edges(std.text.join(words," "))
+}
+
+priv fn readable_title(s: str, key: str) -> bool {
+    if s == key || units(s) > 160 { return false }
+    if std.text.ascii_lower_str(s).starts_with("task") {
+        let suffix = trimmed(s[4..s.len()])
+        let digits = suffix != ""
+        for i in 0..suffix.len() { if !std.text.is_ascii_digit(suffix.byte(i)) { digits = false; break } }
+        if digits { return false }
+    }
+    for c in without_ids(s).chars() { if std.text.is_alphanumeric(c) { return true } }
+    false
+}
+
+priv fn restored_title(saved: str, source: str, key: str, fallback: str) -> str {
+    let title = trimmed(saved)
+    let authored = readable_title(title,key)
+    if authored && finish_title(title) == title { return title }
+    let line = strip_label(title_edges(without_ids(source)))
+    if key != "" && line.starts_with(key) {
+        let rest = line[key.len()..line.len()].clone()
+        if rest == "" || std.text.is_ascii_space(rest.byte(0)) || ":.)]-".contains(rest[0..rest.floor_char_boundary(1)]) && rest.byte(0) < 128 {
+            line = strip_label(title_edges(rest))
+        }
+    }
+    for mark in ["\r","\n",",",";","!","?","。","！","？","；","，","：",". ",": "," - "," – "," — "] {
+        let end = line.find(mark) ?? continue
+        line = line[0..end].clone()
+    }
+    let words: Vec<str> = []
+    for word in title_edges(line.replace("\t"," ")).split(" ") { if word != "" { words.push(word.clone()) } }
+    let clause = std.text.join(words," ")
+    let cut = letters(clause) > 60
+    if !cut {
+        if authored { return title }
+        if clause == "" { return fallback.clone() }
+        let raw = trimmed(source)
+        for mark in ["/","\\","(","[","{"] { if raw.ends_with(mark) { return finish_title(clause) } }
+        return clause
+    }
+    let count: u64 = 0
+    let end: u64 = 0
+    let space: u64 = 0
+    for c in clause.chars() {
+        if c == 32 { space = end }
+        if count == 60 { break }
+        end += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+        count += 1
+    }
+    let prefix = title_edges(clause[0..if space == 0 { end } else { space }])
+    if authored && prefix != title { return title }
+    finish_title(prefix)
+}
+
+pub fn pool_name(p: std.json.Value) -> str {
+    let saved = text(p,"title")
+    restored_title(if saved == text(p,"poolId") { "" } else { saved },text(p,"goal"),"","Squad")
+}
+
+priv fn name_tasks(mut p: std.json.Value, mut list: Vec<std.json.Value>) {
+    put(mut p,"title",pool_name(p))
+    for t in mut list {
+        let key = text(t,"key")
+        let title = if has(p,"requests") && key == "coordinator" { "Squad coordinator" }
+            else { restored_title(text(t,"title"),text(t,"brief"),key,"Assigned work") }
+        put(mut t,"title",title)
+    }
+    put(mut p,"tasks",list)
+}

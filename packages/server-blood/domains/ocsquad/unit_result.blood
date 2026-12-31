@@ -1,0 +1,135 @@
+namespace ocsquad
+
+// Older manual squads have only individual verdicts. Do not present their
+// aggregate as the assessment of a coordinator.
+pub fn record_result(list: Vec<std.json.Value>) -> std.json.Value {
+    let result = obj()
+    let passed: u64 = 0
+    let at: u64 = 0
+    let evidence: Vec<str> = []
+    let remaining: Vec<str> = []
+    let questions: Vec<str> = []
+    for t in list {
+        let key = text(t,"key")
+        let state = text(t,"state")
+        let outcome = get(t,"outcome").as_str() ?? state.clone()
+        at = std.num.max(at,num(t,"finishedAt"))
+        if outcome == "pass" && state == "done" { passed += 1 }
+        else { remaining.push("$key: ${get(t,"summary").as_str() ?? get(t,"reason").as_str() ?? state.clone()}") }
+        if has(t,"question") { questions.push("$key: ${text(t,"question")}") }
+        if evidence.len() < 32 {
+            let lines: Vec<str> = []
+            if has(t,"summary") { lines.push(text(t,"summary")) }
+            for line in strings(t,"evidence") { lines.push(line.clone()) }
+            evidence.push(clip("$key ($outcome): ${std.text.join(lines,"; ")}",8000))
+        }
+    }
+    put(mut result,"source","records")
+    put(mut result,"at",at)
+    put(mut result,"conclusion",if passed == 0 { "not met" } else if passed == list.len() { "met" } else { "partly" })
+    put(mut result,"summary","$passed of ${list.len()} tasks passed. Based on task verdicts only. No squad-wide assessment was submitted.")
+    put(mut result,"evidence",evidence)
+    remaining.push("Integration has not been independently established by this summary.")
+    put(mut result,"remaining",clip(std.text.join(remaining,"\n"),8000))
+    if !questions.is_empty() { put(mut result,"decision",clip(std.text.join(questions,"\n"),8000)) }
+    result
+}
+
+priv fn unit_result(p: std.json.Value) -> std.json.Value {
+    if has(p,"result") { return get(p,"result") }
+    if has(p,"requests") || !"done stopped".split(" ").contains(text(p,"state")) { return .Null }
+    record_result(member_tasks(p))
+}
+
+priv fn assignment_result(p: std.json.Value, batch: u64) -> Response {
+    let out = pick(p,"title")
+    put(mut out,"squadId",shown(text(p,"poolId")))
+    put(mut out,"batch",batch)
+    put(mut out,"result",std.json.Value.Null)
+    if has(p,"requests") || has(p,"batches") {
+        for r in items(p,if has(p,"requests") { "requests" } else { "batches" }) {
+            if num(r,"batch") == batch { return ok(merge(out,pick(r,"outcome authority result"))) }
+        }
+    } else {
+        let group: Vec<std.json.Value> = []
+        let ended = true
+        for t in member_tasks(p) {
+            if !has(t,"batch") && has(t,"source") || std.num.max(num(t,"batch"),1) != batch { continue }
+            if !"done cancelled".split(" ").contains(text(t,"state")) { ended = false }
+            group.push(t.clone())
+        }
+        if !group.is_empty() {
+            put(mut out,"outcome",text(p,"goal"))
+            if has(p,"authority") { put(mut out,"authority",text(p,"authority")) }
+            if ended { put(mut out,"result",record_result(group)) }
+            return ok(out)
+        }
+    }
+    error(404,"No such squad assignment")
+}
+
+priv fn unit_status(p: std.json.Value, overview: std.json.Value, full: bool) -> Response {
+    let out = pick(overview,"squadId title goal state revision running blocked limit tokens cost spendMissing")
+    if !has(out,"squadId") {
+        out = merge(pick(p,"title goal state revision limit"),pick(projection(p,true),"squadId running blocked"))
+    }
+    let result = unit_result(p)
+    let reasons: Vec<str> = []
+    if has(p,"requests") {
+        let manager = task(p,"coordinator")
+        if has(manager,"question") { reasons.push(text(manager,"question")) }
+        if has(result,"decision") { reasons.push(text(result,"decision")) }
+        let a = get(manager,"attempt")
+        if has(a,"stallAt") && num(a,"stallAt") >= num(a,"progressAt") { reasons.push("Coordinator silent, claim still active") }
+    }
+    let list = member_tasks(p)
+    let ended: u64 = 0
+    let working: u64 = 0
+    let waiting: u64 = 0
+    let stalled: Vec<std.json.Value> = []
+    let queue: Vec<std.json.Value> = []
+    let details = items(overview,"tasks")
+    for t in items(p,"tasks") {
+        let stall = get(get(t,"attempt"),"providerStall")
+        if !stall.is_null() {
+            let row = pick(t,"key")
+            put(mut row,"state","stalled-on-provider")
+            stalled.push(merge(row,stall))
+        }
+    }
+    for t in list {
+        let state = text(t,"state")
+        if has(t,"question") && (!has(p,"requests") || reserved_for_lead(p,t)) { reasons.push(text(t,"question")) }
+        if state == "done" || state == "cancelled" || state == "blocked" && !flag(t,"continueAfterQuestion") { ended += 1 }
+        if member_working(get(t,"attempt")) { working += 1 }
+        let waiting_peer = parked(get(t,"attempt"))
+        if state == "queued" || state == "blocked" || waiting_peer { waiting += 1 }
+        if state == "queued" || waiting_peer {
+            let row = pick(t,"key title")
+            let detail = find(details,"key",text(t,"key"))
+            if waiting_peer { put(mut row,"why",text(detail,"parked")) }
+            let blockers = items(detail,"waitingFor")
+            let reasons: Vec<str> = []
+            for b in blockers {
+                let reason = text(b,"reason")
+                if reason == "resource" { reasons.push("Waiting for resource ${text(b,"name")}") }
+                else if reason == "dependency" { reasons.push("Waiting for ${text(b,"key")}") }
+                else { reasons.push(reason.clone()) }
+            }
+            if !reasons.is_empty() { put(mut row,"why",std.text.join(reasons,", ")) }
+            queue.push(move row)
+        }
+    }
+    let pace = obj()
+    put(mut pace,"planned",list.len())
+    put(mut pace,"ended",ended)
+    put(mut pace,"working",working)
+    put(mut pace,"waiting",waiting)
+    put(mut out,"pace",pace)
+    put(mut out,"queue",queue)
+    put(mut out,"stalled",stalled)
+    put(mut out,"needsLead",!reasons.is_empty())
+    if !reasons.is_empty() { put(mut out,"why",std.text.join(reasons,"\n")) }
+    if full { put(mut out,"result",result) }
+    ok(out)
+}

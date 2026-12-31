@@ -1,0 +1,98 @@
+namespace core
+
+priv fn gh_host_key(c: Call, host: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let normalized = c.call(c.arg(1), c.undefined(), [host])?
+    if !core.napi.js_truthy(c.env, normalized)? { return c.string("github.com")? }
+    normalized
+}
+
+priv fn gh_url_host(c: Call, url: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parsed = core.napi.js_new(c.env, core.napi.js_global(c.env, "URL")?, [c.string(gh_string(c, url)?)?])?
+    gh_host_key(c, c.get(parsed, "hostname")?)?
+}
+
+pub fn gh_error_host(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let url = gh_path(c, c.arg(2), ["request", "url"])?
+    if gh_missing(c, url)? { url = gh_path(c, c.arg(2), ["response", "url"])? }
+    if !core.napi.js_truthy(c.env, url)? { return c.string("github.com")? }
+    gh_url_host(c, url) catch { core.napi.Thrown {} => {
+        let _ = core.napi.js_catch(c.env)
+        c.string("github.com")?
+    } }
+}
+
+priv fn gh_header(c: Call, headers: u64, name: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, headers)? { return c.undefined() }
+    if core.napi.js_type(c.env, c.get(headers, "get")?)? is .Function { return c.method(headers, "get", [c.string(name)?])? }
+    c.get(headers, name)?
+}
+
+priv fn gh_rate(c: Call, error: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let status = gh_field(c, error, "status")?
+    if gh_missing(c, status)? { status = gh_path(c, error, ["response", "status"])? }
+    if core.napi.js_same(c.env, status, c.number(429.0)?)? { return true }
+    if !core.napi.js_same(c.env, status, c.number(403.0)?)? { return false }
+    let headers = gh_path(c, error, ["response", "headers"])?
+    let remaining = gh_header(c, headers, "x-ratelimit-remaining")?
+    if core.napi.js_is(c.env, remaining, "0")? || core.napi.js_same(c.env, remaining, c.number(0.0)?)? { return true }
+    if !gh_missing(c, gh_header(c, headers, "retry-after")?)? { return true }
+    gh_lower(c, c.string(gh_name(c, gh_field(c, error, "message")?)?)?)?.contains("rate limit")
+}
+
+pub fn gh_rate_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.boolean(gh_rate(c, c.arg(0))?) }
+
+priv fn gh_now(c: Call) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_f64(c.env, c.method(core.napi.js_global(c.env, "Date")?, "now", [])?)?
+}
+
+priv fn gh_retry(c: Call, headers: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let number = core.napi.js_global(c.env, "Number")?
+    for key in ["retry-after", "x-ratelimit-reset"] {
+        let header = gh_header(c, headers, key)?
+        if gh_missing(c, header)? { continue }
+        let seconds = c.call(number, c.undefined(), [header])?
+        let ms = core.napi.js_f64(c.env, seconds)? * 1000.0
+        let finite = seconds
+        if key == "x-ratelimit-reset" {
+            ms -= gh_now(c)?
+            finite = c.number(ms)?
+        }
+        if ms > 0.0 && core.napi.js_is_true(c.env, c.method(number, "isFinite", [finite])?)? {
+            if ms > 900000.0 { return 900000.0 }
+            return ms
+        }
+    }
+    60000.0
+}
+
+priv fn gh_until(c: Call, key: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let until = c.method(c.arg(0), "get", [key])?
+    if gh_missing(c, until)? { return 0.0 }
+    core.napi.js_f64(c.env, until)?
+}
+
+pub fn gh_note_rate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let retry = gh_retry(c, gh_path(c, c.arg(2), ["response", "headers"])?)?
+    let until = gh_now(c)? + retry
+    let host = c.arg(3)
+    if gh_missing(c, host)? { host = gh_error_host(c)? }
+    let key = gh_host_key(c, host)?
+    if until > gh_until(c, key)? {
+        c.method(c.arg(0), "set", [key, c.number(until)?])?
+        let seconds = c.method(core.napi.js_global(c.env, "Math")?, "round", [c.number(retry / 1000.0)?])?
+        let message = "[github] rate limited on ${c.text(key)?} — pausing GitHub PR status calls for ~${gh_string(c, seconds)?}s"
+        let _ = c.method(core.napi.js_global(c.env, "console")?, "warn", [c.string(message)?])?
+    }
+    c.undefined()
+}
+
+pub fn gh_note_if_rate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_rate(c, c.arg(2))? { return c.boolean(false) }
+    gh_note_rate(c)?
+    c.boolean(true)
+}
+
+pub fn gh_limited(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let until = gh_until(c, gh_host_key(c, c.arg(2))?)?
+    c.boolean(gh_now(c)? < until)
+}

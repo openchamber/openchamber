@@ -67,7 +67,7 @@ const ThreadControls: React.FC = () => {
 const render = async () => {
   const { I18nProvider } = await import('@/lib/i18n');
   const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
-  const { createWebAPIs } = await import('../../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../../browser/src/api/index');
   await act(async () => {
     root.render(
       <I18nProvider>

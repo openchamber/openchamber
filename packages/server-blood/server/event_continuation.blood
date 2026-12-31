@@ -1,0 +1,111 @@
+namespace server
+
+// Persist the activation before publishing a parked run. A crash can leave
+// an inert marker, but never a runnable journal with a renewed grant.
+priv fn event_binding(id:str, activation:str, index:u64, args:str,provider:str) -> str {
+    let value = "$id\0$activation\0$index\0$args"
+    if provider != "" { value.push("\0$provider") }
+    let digest = std.enc.hex_32(std.crypto.sha256(value))
+    if provider == "" { "event:$digest" } else { "event:$digest:$provider" }
+}
+
+priv fn event_admit(config:Access,profile:std.os.DirFd,timer:AutomationTimer,id:str,payload:std.json.Value,provider:str = "") -> bool
+    needs { std.sys.Fs,std.os.Libc } {
+    event_mark(config,profile,id,timer.activation,timer.index,"{\"trigger\":${payload.encode()}}",provider)
+}
+
+priv fn event_mark(config:Access,profile:std.os.DirFd,id:str,activation:str,index:u64,args:str,provider:str = "") -> bool
+    needs { std.sys.Fs,std.os.Libc } {
+    if activation.len() != 64 { return false }
+    let runs = profile.open_dir_at_nofollow("workflow-runs-native") ?? return false
+    defer runs.close_quiet()
+    let binding = event_binding(id,activation,index,args,provider)
+    let prior = result_raw(runs,"$id.pending") ?? return false
+    if prior != "" { return prior == binding }
+    checkpoint(runs,config,"$id.pending","",binding)
+}
+
+// The plugin preflights this grant and rechecks under the writer lock.
+// Neither a project history row nor the script fingerprint is a run grant.
+priv fn event_continuation(config:Access,id:str,history:bool = false,expected:Option<str> = .None) -> Option<std.json.Value> needs { std.os.Libc } {
+    if id.len() != 35 || !workflow_file_id(id) || !work_clean(config.profile.path) { return .None }
+    let profile = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+    defer profile.close_quiet()
+    if !writer_dir(config,profile) { return .None }
+    let runs = profile.open_dir_at_nofollow("workflow-runs-native") ?? return .None
+    defer runs.close_quiet()
+    let pending = result_raw(runs,"$id.pending")?
+    let grant = if history && pending == "" { result_raw(runs,"$id.done")? } else { pending.clone() }
+    if !grant.starts_with("event:") { return .None }
+    let row = std.json.Value.parse(result_raw(runs,"$id.json",16777216)?) ?? return .None
+    if pending == "" {
+        let state = field_text(row,"state")
+        if state != "completed" && state != "failed" && state != "stopped" { return .None }
+    }
+    let name = field_text(row,"saved")
+    let trigger = std.json.Value.parse(field_text(row,"trigger")) ?? return .None
+    let index = queue_value(trigger,"index").as_u64() ?? return .None
+    let kind = field_text(trigger,"kind")
+    if field_text(row,"id") != id || field_text(row,"directory") != config.root || !automation_name(name) ||
+        queue_value(row,"owner") != .Str("") || field_text(row,"format") != "ocflow-2" ||
+        (kind != "event" && kind != "cron" && kind != "webhook") ||
+        (kind != "webhook" && queue_value(row,"read_only") != .Bool(false)) { return .None }
+    let source = automation_script(config,name)?
+    if source != field_text(row,"script") { return .None }
+    let file = AutomationFile { directory:config.root.clone(),name, fingerprint:std.enc.hex_32(std.crypto.sha256(source)),catalog:.Null }
+    let entry = automation_row(result_raw(profile,"workflow-triggers.json")?,"workflows",file)?
+    let consent = clock_read_consent(config,profile,file,entry)?
+    let rule = clock_rules(consent)?.at(index) ?? return .None
+    let args = field_text(row,"args")
+    let parts = grant.split(":")
+    let provider = if parts.len() == 3 { parts[2].clone() } else { "" }
+    if expected is .Some(current) { if current != provider { return .None } }
+    if grant != event_binding(id,field_text(entry,"localClock"),index,args,provider) { return .None }
+    let payload = queue_value(std.json.Value.parse(args) ?? return .None,"trigger")
+    if field_text(payload,"kind") != kind { return .None }
+    if kind == "cron" {
+        if field_text(rule,"cron") == "" || field_text(rule,"cron") != field_text(payload,"cron") ||
+            queue_value(rule,"timezone") != queue_value(payload,"timezone") { return .None }
+    } else if kind == "webhook" {
+        // The policy can only tighten the rule, so a rule that asks for
+        // read-only agents never continues a run without that limit.
+        if field_text(rule,"webhook") == "" || field_text(rule,"webhook") != field_text(payload,"provider") ||
+            (queue_flag(rule,"readOnly") && queue_value(row,"read_only") != .Bool(true)) { return .None }
+    } else if field_text(rule,"event") == "" || field_text(rule,"event") != field_text(payload,"source") ||
+        queue_value(rule,"args") != queue_value(payload,"args") { return .None }
+    .Some(move row)
+}
+
+// Only a run that can still advance holds a slot. A replaced approval leaves
+// its old journal unable to continue, so it must not block later occurrences.
+priv fn event_open(config:Access,name:str) -> Option<u64> needs { std.sys.Fs,std.os.Libc } {
+    let entries = std.sys.Fs.list("${config.profile.path}/workflow-runs-native") ?? return .None
+    let open:u64 = 0
+    for entry in entries {
+        if !entry.name.ends_with(".pending") { continue }
+        let row = event_continuation(config,entry.name[0..entry.name.len()-8].clone()) ?? continue
+        let state = field_text(row,"state")
+        if field_text(row,"saved") == name && state != "completed" && state != "failed" && state != "stopped" { open += 1 }
+    }
+    .Some(open)
+}
+
+priv fn event_answer_current(config:Access,id:str,session:str,child:std.json.Value) -> bool needs { std.os.Libc } {
+    if !workflow_file_id(id) || !lead_id(session) || field_text(child,"id") != session ||
+        field_text(queue_value(child,"location"),"directory") != config.root { return false }
+    let row = event_continuation(config,id) ?? return false
+    if field_text(row,"state") != "running" { return false }
+    let items = queue_value(row,"items")
+    for i in 0..items.len() {
+        let item = items.at(i) ?? return false
+        if field_text(item,"session") != session { continue }
+        let ticket = queue_value(item,"ticket")
+        let request = queue_value(ticket,"request")
+        // This grant also authenticates the receipt after submit. The journal
+        // rejects a second write under the profile lock in ocflow.submit.
+        return field_text(ticket,"owner") == id && field_text(ticket,"source") == config.root &&
+            field_text(request,"run") == id && field_text(request,"key") == field_text(item,"key") &&
+            field_text(item,"state") == "running" && field_text(item,"schema") != "" && workflow_session(item) == session
+    }
+    false
+}

@@ -1,0 +1,62 @@
+namespace server
+
+priv fn resource_setup(action: str, running: bool, offered: str) -> str {
+    if action != "install_all" && action != "install_cli" && action != "start_desktop" &&
+        action != "start_colima" { return "invalid_request_body" }
+    if running { return "docker_setup_running" }
+    if action != offered { return "docker_setup_not_offered" }
+    "start"
+}
+
+// The owner supplies inspected, normalized records only. Current tools and
+// space volumes never enter the removal list, including orphaned work.
+@derive(std.Json)
+priv struct ResourceItem {
+    pub kind: str,
+    pub space: str,
+    pub bytes: u64,
+    pub used: bool,
+}
+
+priv fn resource_disk(items: Vec<ResourceItem>, pulling: bool, failure: std.json.Value) -> Option<str> {
+    if items.len() > 1024 { return .None }
+    let tools: u64 = 0
+    let spaces: u64 = 0
+    let free: u64 = 0
+    let image = "null"
+    let removes = false
+    let sizes = Map.new<str,u64>()
+    for item in items {
+        if item.bytes > 9007199254740991 { return .None }
+        match item.kind {
+            "volume" => {
+                if item.space.is_empty() { return .None }
+                spaces += item.bytes
+                let old = sizes.lookup(item.space) ?? 0
+                sizes.insert(item.space.clone(),old+item.bytes)
+            }
+            "tools" => tools += item.bytes
+            "old" => {
+                tools += item.bytes
+                if !item.used { free += item.bytes }
+            }
+            "image" => {
+                if image != "null" { return .None }
+                image = std.json.encode(item.bytes)
+                removes = !item.used
+                if removes { free += item.bytes }
+            }
+            "retired" => if !item.used { free += item.bytes }
+            "container" => {}
+            _ => return .None
+        }
+    }
+    if tools > 9007199254740991 || free > 9007199254740991 || spaces > 9007199254740991 { return .None }
+    let pairs: Vec<str> = []
+    for key in sizes.keys_view() {
+        let size = sizes.lookup(key) ?? return .None
+        pairs.push("${std.json.encode(key)}:$size")
+    }
+    let error = if image == "null" && !pulling { failure.encode() } else { "null" }
+    .Some("{\"imageBytes\":$image,\"imagePulling\":${std.json.encode(pulling)},\"imageFailure\":$error,\"toolsBytes\":$tools,\"spacesBytes\":$spaces,\"bytesBySpace\":{${std.text.join(pairs,",")}},\"freeBytes\":$free,\"freesImage\":${std.json.encode(removes)}}")
+}

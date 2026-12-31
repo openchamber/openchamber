@@ -1,0 +1,180 @@
+namespace ocflow
+
+test "a saved automatic target fails before admission with the agent call to change" {
+    let run = Run { id:"wf_00000012",owner:"ses_owner",directory:"/one",script:"return agent('Check')",
+        name:"check",description:"Check",phases:[],saved:"check",panel:false,created:1,state:"running",attempt:1 }
+    let payload = r#"{"prompt":"Check","occurrence":1,"options":{"target":{"kind":"auto","node":"old"}}}"#
+    let .Err(reason) = make_item(run,"agent","wf_00000012:1",std.json.Value.parse(payload)?,1) else { assert false; return }
+    assert reason == "Automatic machine choice is not available to agents. Name the machine or leave target out to run here. Change target in the workflow's agent() call."
+    assert make_item(run,"agent","wf_00000012:1",std.json.Value.parse(payload.replace("auto","local"))?,1).is_ok()
+    let .Err(other) = make_item(run,"agent","wf_00000012:1",std.json.Value.parse(payload.replace("auto"," local "))?,1) else { assert false; return }
+    assert other.contains("is unknown: use local or node")
+}
+
+test "a legacy machine refusal releases the permit and retries the pinned machine after ten seconds" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocflow-machine")?
+        defer tmp.close_quiet()
+        let root = tmp.join("profile")?
+        std.sys.Fs.create_dir_mode(root,0o700)?
+        let dir = private_dir(root) ?? fail std.NotFound {}
+        let remote = ocplacement.Machine { id:"abcdefabcdef",route:"direct",identity:"repo",folders:["/copy"],models:["fixture/local"],
+            free:0,online:true,allowed:true,included:false,ready:true,squad:false }
+        let host = Scope { caller:"host", session:"ses_owner", directory:"/one", allowed:true, enabled:true,
+            policy:true, auto:"never", lead:false, worker:false, now:10, fresh:"", message:"msg_result",
+            saved_name:"", source:"", catalog:"", approvals:[ocplacement.Approval { model:"fixture/local",target:remote.id.clone() },
+                ocplacement.Approval { model:"fixture/local",target:"local" }],
+            machines:[local_machine(["fixture/local"]),remote.clone()] }
+        let run = Run { id:"wf_00000013",owner:host.session.clone(),directory:host.directory.clone(),script:"return parallel(tasks)",
+            name:"check",description:"Check",phases:[],saved:"",panel:false,created:1,state:"running",attempt:1,advance_vm:false }
+        let payload = std.json.Value.parse(r#"{"prompt":"Check","occurrence":1,"options":{"model":"fixture/local","target":{"kind":"node","node":" Desk "}}}"#)?
+        let .Ok(item) = make_item(run,"agent","wf_00000013:1",payload,1) else { assert false; return }
+        assert item.node == "Desk"
+        host.destinations.insert(item.key.clone(),remote.id.clone())
+        run.items.push(item.clone())
+        for i in 2..11 {
+            run.items.push(Item { call:"wf_00000013:$i",key:"local$i",prompt:"Check",model:"fixture/local",ask:false,started:1,state:"queued" })
+        }
+        assert write("$dir/${run.id}.json",journal(run))
+        let query = std.json.Value.parse(r#"{"runId":"wf_00000013"}"#)?
+        let first = field(std.json.Value.parse(apply(root,host,"tick",query).body)?,"ticket")
+        assert text(first,"machine") == remote.id && text(first,"directory") == "/copy"
+        let id = text(field(first,"request"),"request_id")
+        let receipt = std.json.Value.parse("{\"runId\":\"wf_00000013\",\"requestId\":\"$id\"}")?
+        assert apply(root,host,"retry",receipt).status == 200
+        assert (load(dir,run.id) ?? fail std.NotFound {}).count == 0
+        assert apply(root,host,"reconnect",query).status == 200
+        host.destinations.insert(item.key.clone(),"123456789abc")
+        for _ in 0..8 {
+            assert apply(root,host,"tick",query).body.contains("\"machine\":\"local\"")
+        }
+        host.now = 10009
+        assert apply(root,host,"tick",query).body.contains("\"reconcile\"")
+        host.now = 10010
+        let next = field(std.json.Value.parse(apply(root,host,"tick",query).body)?,"ticket")
+        assert text(next,"machine") == remote.id && field(first,"request") == field(next,"request")
+        assert field(next,"generation").as_u64() == .Some(2)
+        let accepted = std.json.Value.parse("{\"runId\":\"wf_00000013\",\"requestId\":\"$id\",\"sessionId\":\"ses_remote\",\"baseline\":\"\"}")?
+        assert apply(root,host,"accepted",accepted).status == 200
+        assert apply(root,host,"retry",receipt).status == 409
+        let saved = load(dir,run.id) ?? fail std.NotFound {}
+        assert saved.count == 9 && saved.items[0].nodeId == remote.id && saved.items[0].session == "ses_remote"
+        assert saved.items[9].state == "queued" && saved.items[9].ticket.is_none()
+        assert apply(root,host,"tick",receipt).body.contains("\"attach\"")
+    }
+}
+
+test "eight live tickets survive reconnect and only one queued call takes the last start" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocflow-budget")?
+        defer tmp.close_quiet()
+        let root = tmp.join("profile")?
+        std.sys.Fs.create_dir_mode(root,0o700)?
+        let dir = private_dir(root) ?? fail std.NotFound {}
+        let host = Scope { caller:"host", session:"ses_owner", directory:"/one", allowed:true, enabled:true,
+            policy:true, auto:"never", lead:false, worker:false, now:10, fresh:"", message:"msg_result",
+            saved_name:"", source:"", catalog:"", approvals:[ocplacement.Approval { model:"fixture/local",target:"local" }],
+            machines:[local_machine(["fixture/local"])] }
+        let run = Run { id:"wf_00000011",owner:host.session.clone(),directory:host.directory.clone(),script:"return parallel(tasks)",
+            name:"check",description:"Check",phases:[],saved:"",panel:false,created:1,state:"running",attempt:2,count:191,advance_vm:false }
+        for i in 0..10 {
+            run.items.push(Item { call:"wf_00000011:$i",key:"job$i",prompt:"Check",model:"fixture/local",ask:false,started:1,state:"queued" })
+        }
+        assert write("$dir/${run.id}.json",journal(run))
+        let query = std.json.Value.parse(r#"{"runId":"wf_00000011"}"#)?
+        for i in 0..8 {
+            let reply = std.json.Value.parse(apply(root,host,"tick",query).body)?
+            assert text(reply,"type") == "start"
+            let id = text(field(field(reply,"ticket"),"request"),"request_id")
+            assert id == "wf_00000011:2:job$i"
+            let input = std.json.Value.parse("{\"runId\":\"wf_00000011\",\"requestId\":\"$id\",\"sessionId\":\"ses_child$i\",\"baseline\":\"\"}")?
+            assert apply(root,host,"accepted",input).status == 200
+        }
+        assert apply(root,host,"reconnect",query).status == 200
+        assert apply(root,host,"tick",query).body.contains("\"attach\"")
+        let idle = std.json.Value.parse(r#"{"runId":"wf_00000011","requestId":"wf_00000011:2:job0","sessionId":"ses_child0","idle":true,"complete":true,"records":[{"type":"idle","id":"idle1","outcome":"succeeded"},{"type":"assistant","content":[{"type":"text","text":"ok"}]}]}"#)?
+        assert apply(root,host,"idle",idle).status == 200
+        assert apply(root,host,"tick",query).body.contains("wf_00000011:2:job8")
+        assert apply(root,host,"idle",std.json.Value.parse(idle.encode().replace("job0","job1").replace("ses_child0","ses_child1"))?).status == 200
+        assert apply(root,host,"tick",query).body.contains("\"continue\"")
+        let saved = load(dir,run.id) ?? fail std.NotFound {}
+        assert saved.count == 200 && saved.items[9].state == "failed" && saved.items[9].ticket.is_none()
+    }
+}
+
+test "a final machine refusal answers null to the script while a busy or silent machine keeps the call queued" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocflow-refusal")?
+        defer tmp.close_quiet()
+        let root = tmp.join("profile")?
+        std.sys.Fs.create_dir_mode(root,0o700)?
+        let dir = private_dir(root) ?? fail std.NotFound {}
+        let desk = ocplacement.Machine { id:"abcdefabcdef",route:"direct",identity:"repo",folders:["/copy"],models:["fixture/local"],
+            free:0,online:true,allowed:true,included:false,ready:true,squad:false }
+        let host = Scope { caller:"host", session:"ses_owner", directory:"/one", allowed:true, enabled:true,
+            policy:true, auto:"never", lead:false, worker:false, now:10, fresh:"", message:"msg_result",
+            saved_name:"", source:"", catalog:"", approvals:[ocplacement.Approval { model:"fixture/local",target:desk.id.clone() },
+                ocplacement.Approval { model:"fixture/missing",target:desk.id.clone() }],
+            machines:[] }
+        let query = std.json.Value.parse(r#"{"runId":"wf_00000014"}"#)?
+        let run = Run { id:"wf_00000014",owner:host.session.clone(),directory:host.directory.clone(),script:"return (await agent('Check')) ?? 'fallback'",
+            name:"check",description:"Check",phases:[],saved:"",panel:false,created:1,state:"running",attempt:1,advance_vm:false }
+        run.items.push(Item { call:"wf_00000014:1",key:"one",label:"Check",prompt:"Check",model:"fixture/local",node:"Desk",ask:false,started:1,state:"queued" })
+        host.destinations.insert("one",desk.id.clone())
+        let off = desk.clone()
+        off.allowed = false
+        let missing = desk.clone()
+        missing.folders = []
+        let several = desk.clone()
+        several.folders = ["/copy","/other"]
+        let origin = desk.clone()
+        origin.identity = ""
+        for (machine,model,reason) in [(off,"fixture/local","Agents are turned off for Desk. The person can turn them on in Settings > Machines."),
+            (missing,"fixture/local","Desk does not have this project"),
+            (several,"fixture/local","Desk has this project in several folders, so an agent cannot pick one"),
+            (origin,"fixture/local","This project has no git origin, so no machine can be matched to it"),
+            (desk.clone(),"fixture/missing","The selected workflow model is unavailable")] {
+            run.items[0].model = model.clone()
+            assert write("$dir/${run.id}.json",journal(run))
+            host.machines = [machine.clone()]
+            assert apply(root,host,"tick",query).body.contains("\"continue\"")
+            // A second load is what a restarted server sees.
+            let going = load(dir,run.id) ?? fail std.NotFound {}
+            assert going.state == "running" && going.reason == "" && going.count == 0 && active(going) == 0
+            assert going.items[0].state == "failed" && going.items[0].error == reason && going.items[0].claim == ""
+            assert summary(going).contains("\"error\":${quoted(reason)}") && going.logs[0].contains("Check failed: ")
+            let next = apply(root,host,"tick",query)
+            let answers = field(std.json.Value.parse(next.vm)?,"answers")
+            assert answers.len() == 1 && field(answers.at(0)?,"value").is_null()
+            let done = Frame { request:next.vm.clone(),response:r#"{"kind":"done","changes":[],"value":"fallback"}"# }
+            assert complete(root,host,"tick",query,done).status == 200
+            let ended = load(dir,run.id) ?? fail std.NotFound {}
+            assert ended.state == "completed" && ended.result == "\"fallback\"" && ended.items[0].error == reason
+            assert apply(root,host,"tick",query).status == 409
+            let post = std.json.Value.parse(apply(root,host,"report",query).body)?
+            assert text(post,"text").contains("Agents: 1 failed.") && text(post,"text").contains("fallback")
+            let ack = std.json.Value.parse(r#"{"runId":"wf_00000014","id":"msg_result","status":200}"#)?
+            assert apply(root,host,"ack",ack).status == 200
+            assert apply(root,host,"report",query).status == 409
+        }
+        // After a capacity refusal the machine is pinned. Silence is
+        // temporary, a machine the host refuses is not.
+        run.items[0].model = "fixture/local"
+        assert write("$dir/${run.id}.json",journal(run))
+        host.machines = [desk.clone()]
+        let first = field(field(std.json.Value.parse(apply(root,host,"tick",query).body)?,"ticket"),"request")
+        let receipt = std.json.Value.parse("{\"runId\":\"wf_00000014\",\"requestId\":${quoted(text(first,"request_id"))}}")?
+        assert apply(root,host,"retry",receipt).status == 200
+        host.now = 10010
+        host.machines = []
+        host.destinations = Map.new()
+        assert apply(root,host,"tick",query).status == 503
+        let waiting = load(dir,run.id) ?? fail std.NotFound {}
+        assert waiting.state == "running" && waiting.items[0].state == "queued"
+        host.refused.insert("one","There is no machine called Desk. Machines: none")
+        assert apply(root,host,"tick",query).status == 200
+        let removed = load(dir,run.id) ?? fail std.NotFound {}
+        assert removed.state == "running" && removed.items[0].state == "failed" && removed.items[0].value == "null"
+        assert removed.items[0].error == "There is no machine called Desk. Machines: none"
+    }
+}

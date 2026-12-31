@@ -1,0 +1,3 @@
+spaces.serviceAllowed guest_service_allowed call
+spaces.serviceEnv guest_service_env call
+spaces.serviceSetting guest_service_setting call

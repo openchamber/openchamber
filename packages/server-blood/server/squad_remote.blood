@@ -1,0 +1,35 @@
+namespace server
+
+priv fn squad_claim_fields(turn:MachineTurn) -> std.json.Value {
+    squad_fields([("poolId",.Str(turn.run.clone())),("poolFence",.Str(turn.request.clone())),
+        ("agentKey",.Str(turn.agent.clone())),("coordinator",.Bool(turn.coordinator))])
+}
+
+priv fn squad_claim_matches(row:std.json.Value,turn:MachineTurn) -> bool {
+    let link = squad_link(row)
+    machine_turn_owned(row,turn.owner) && field_text(link,"poolId") == turn.run &&
+        field_text(link,"poolFence") == turn.request && field_text(link,"agentKey") == turn.agent &&
+        queue_flag(link,"coordinator") == turn.coordinator
+}
+
+// The same named worker may move between tasks within one pool. Only the
+// paired owner may advance its fence, and only at an idle boundary.
+priv fn squad_remote_follow(config:Access,row:std.json.Value,turn:MachineTurn) -> bool
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    let link = squad_link(row)
+    if !machine_turn_owned(row,turn.owner) || field_text(link,"poolId") != turn.run ||
+        field_text(row,"id") != turn.session { return false }
+    let permissions = squad_follow_rules(row.get("permissions") ?? queue_list([]))
+    if !permissions.is_array() { return false }
+    if squad_claim_matches(row,turn) && queue_value(row,"permissions") == permissions { return true }
+    if !(queue_idle(config,turn.session) is .Idle) { return false }
+    let patch = squad_fields([("openchamber",squad_claim_fields(turn))])
+    let metadata = lead_merge(queue_value(row,"metadata"),patch)
+    let update = squad_fields([("metadata",metadata),("permissions",permissions.clone())])
+    let req = signed_request(config,"/api/session/${turn.session}",.Some(update.encode()),false,true) ?? return false
+    if !dispatch_allowed(config) { return false }
+    let response = opencode_execute(req) ?? return false
+    if response.status >= 300 { return false }
+    let saved = queue_target(config,turn.session) ?? return false
+    squad_claim_matches(saved,turn) && queue_value(saved,"permissions") == permissions && timer_permitted(config,saved)
+}

@@ -1,0 +1,148 @@
+namespace server
+
+priv fn quota_claims(token: str) -> std.json.Value {
+    let parts = token.split(".")
+    if parts.len() < 2 { return .Null }
+    let raw = std.enc.base64_decode_vec_with(parts[1], .UrlNoPad, .Lenient) ?? return .Null
+    std.json.Value.parse_bytes(raw) ?? .Null
+}
+
+priv fn xai_login(entries: std.json.Value) -> QuotaLogin {
+    let row = quota_row(entries, "xai") ?? return QuotaLogin {}
+    let value = row.get("value") ?? .Null
+    if field_text(value, "type") != "oauth" { return QuotaLogin {} }
+    let login = quota_oauth(row)
+    // Missing expiry is distinct from an explicit zero.
+    let expires = value.get("expires") ?? .Str("")
+    login.expires = expires.as_f64() ?? (std.num.parse_f64((expires.as_str() ?? "").trim()) ?? -1.0)
+    login
+}
+
+priv fn xai_read(login: QuotaLogin, at: ocquota.At, ask: QuotaAsk -> QuotaHeard) -> ocquota.Response {
+    if login.key.is_empty() && login.refresh.is_empty() { return .Missing }
+    let deadline = at.ms.to_f64() + 120000.0
+    let claim = quota_claims(login.key).get("exp") ?? .Null
+    let exp = claim.as_f64() ?? (std.num.parse_f64((claim.as_str() ?? "").trim()) ?? -1.0)
+    // Core owns the rotating refresh token. Billing can only use fresh access.
+    if login.key.is_empty() || login.expires != -1.0 && login.expires <= deadline || exp != -1.0 && exp * 1000.0 <= deadline {
+        return .Failed("xAI access token expired — send a Grok message or re-authorize")
+    }
+    let response = ask(QuotaAsk {
+        url: "https://grok.com/grok_api_v2.GrokBuildBilling/GetGrokCreditsConfig", key: login.key.clone(),
+        body: .Some("\0\0\0\0\0"), grpc: true,
+        headers: [("Origin", "https://grok.com"), ("Referer", "https://grok.com/?_s=usage"), ("Accept", "*/*"),
+            ("Content-Type", "application/grpc-web+proto"), ("x-grpc-web", "1"), ("x-user-agent", "connect-es/2.1.1"),
+            ("User-Agent", "OpenChamber")]
+    })
+    if response.read is .Timeout { return .Timeout }
+    if response.read is .Answer { status, .. } { return ocquota.xai_usage(status, response.grpc_status, response.bytes, at) }
+    .Failed("Request failed")
+}
+
+priv fn cursor_credentials(doc: std.json.Value) -> QuotaLogin {
+    QuotaLogin { key: field_text(doc, "accessToken").trim(), refresh: field_text(doc, "refreshToken").trim() }
+}
+
+priv fn cursor_login(config: Access) -> QuotaLogin needs { std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) { return QuotaLogin {} }
+    cursor_credentials(quota_file("${config.profile.path}/quota/cursor.json"))
+}
+
+// Both the agent tool and the page can initiate a refresh. Publish only if
+// the same profile and exact credential are still present after the exchange.
+priv fn cursor_save(config: Access, login: QuotaLogin, access: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) { return false }
+    let folder = "${config.profile.path}/quota"
+    let dir = agent_dir(folder) ?? return false
+    defer dir.close_quiet()
+    let before = agent_file("$folder/cursor.json") ?? return false
+    let current = cursor_credentials(quota_json(before.raw ?? return false))
+    if current.key != login.key || current.refresh != login.refresh { return false }
+    let out = std.json.object()
+    out.push("accessToken", .Str(access.clone()))
+    out.push("refreshToken", .Str(login.refresh.clone()))
+    let stage = agent_stage(before.path) ?? return false
+    defer agent_discard(dir, stage)
+    let edit = AgentEdit { before, after: .Some(out.finish().encode()) }
+    if !agent_prepare(dir, edit, mut stage) || !valid_profile(config) || !agent_swap(dir, edit, mut stage) {
+        agent_restore(dir, edit, mut stage)
+        return false
+    }
+    stage.published = false
+    true
+}
+
+priv fn cursor_access(login: QuotaLogin, at: ocquota.At, ask: QuotaAsk -> QuotaHeard) -> Result<str, ocquota.Response> {
+    if login.key.is_empty() && login.refresh.is_empty() { return .Err(.Missing) }
+    let exp = (quota_claims(login.key).get("exp") ?? .Null).as_f64() ?? 0.0
+    if login.refresh.is_empty() || exp * 1000.0 > at.ms.to_f64() + 300000.0 { return .Ok(login.key.clone()) }
+    let data = std.json.object()
+    data.push("grant_type", .Str("refresh_token"))
+    data.push("client_id", .Str("KbZUR41cY7W6zRSdpSUJ7I7mLYBKOCmB"))
+    data.push("refresh_token", .Str(login.refresh.clone()))
+    let response = ask(QuotaAsk { url: "https://api2.cursor.sh/oauth/token", key: login.refresh.clone(), authorize: false,
+        body: .Some(data.finish().encode()), headers: [("Content-Type", "application/json")] })
+    if response.read is .Timeout { return .Err(.Timeout) }
+    let status = quota_status(response.read)
+    if status == 0 { return .Err(.Failed("Request failed")) }
+    let doc = quota_body(response.read)
+    if (doc.get("shouldLogout") ?? .Null) == .Bool(true) { return .Err(.Failed("Session expired - please sign in to Cursor again")) }
+    if status == 401 { return .Err(.Failed("Cursor session expired")) }
+    if status < 200 || status >= 300 { return .Err(.Failed("API error: $status")) }
+    let access = field_text(doc, "access_token").trim()
+    if access.is_empty() { return .Err(.Failed("Cursor refresh response did not include an access token")) }
+    .Ok(access)
+}
+
+priv fn cursor_call(token: str, method: str, body: str = "{}") -> QuotaAsk {
+    let headers: Vec<(str, str)> = [("Content-Type", "application/json")]
+    if method.starts_with("auth/") {
+        return QuotaAsk { url: "https://api2.cursor.sh/$method", key: token.clone(), headers }
+    }
+    headers.push(("Connect-Protocol-Version", "1"))
+    QuotaAsk { url: "https://api2.cursor.sh/aiserver.v1.DashboardService/$method", key: token.clone(), headers, body: .Some(body.clone()) }
+}
+
+priv fn cursor_summary_ask(token: str) -> Option<QuotaAsk> {
+    let subject = field_text(quota_claims(token), "sub").trim().split("|")
+    let id = subject[if subject.len() > 1 { 1 } else { 0 }].clone()
+    if id.is_empty() { return .None }
+    let cookie = "WorkosCursorSessionToken="
+    std.url.encode_component(mut cookie, id)
+    cookie.push("%3A%3A")
+    std.url.encode_component(mut cookie, token)
+    .Some(QuotaAsk { url: "https://cursor.com/api/usage-summary", key: token.clone(), authorize: false, headers: [("Cookie", cookie)] })
+}
+
+priv fn cursor_read(a: ocquota.Adapter, config: Access, login: QuotaLogin, at: ocquota.At, ask: QuotaAsk -> QuotaHeard)
+    -> ocquota.Response needs { std.sys.Fs, std.os.Libc } {
+    let token = match cursor_access(login, at, ask) {
+        .Ok(key) => key.clone(),
+        .Err(reason) => return reason.clone(),
+    }
+    if token != login.key && !cursor_save(config, login, token) { return .Failed("Failed to save Cursor credentials") }
+    let reads: Vec<ocquota.Read> = []
+    for method in ["GetCurrentPeriodUsage", "GetPlanInfo", "GetCreditGrantsBalance"] {
+        let response = ask(cursor_call(token, method))
+        reads.push(response.read.clone())
+        if reads.len() == 1 && (quota_status(response.read) < 200 || quota_status(response.read) >= 300) {
+            return ocquota.normalize(a, .Key, reads, at)
+        }
+    }
+    let usage = quota_body(reads[0])
+    if !usage.is_null() && (usage.get("enabled") ?? .Null) != .Bool(false) && (usage.get("planUsage") ?? .Null).is_null() {
+        let profile = ask(cursor_call(token, "auth/full_stripe_profile"))
+        let body = std.json.object()
+        let team = quota_body(profile.read).get("teamId") ?? .Null
+        let id = if team.is_str() { team.as_str() ?? "" } else if team.as_f64().is_some() && team.encode() != "0" { team.encode() } else { "" }
+        let scoped = !id.is_empty() && quota_status(profile.read) >= 200 && quota_status(profile.read) < 300
+        if scoped { body.push("teamId", .Str(id)) }
+        let request = body.finish().encode()
+        reads.push(ask(cursor_call(token, "auth/usage")).read.clone())
+        reads.push(ask(cursor_call(token, "GetHardLimit", request)).read.clone())
+        if scoped { reads.push(ask(cursor_call(token, "GetTeamSpend", request)).read.clone()) } else { reads.push(.Skipped) }
+        reads.push(ask(cursor_call(token, "GetMe")).read.clone())
+        if ocquota.cursor_needs_summary(reads[3]) && cursor_summary_ask(token) is .Some(summary) { reads.push(ask(summary).read.clone()) }
+    }
+    ocquota.normalize(a, .Key, reads, at)
+}

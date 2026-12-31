@@ -1,0 +1,149 @@
+namespace server
+
+priv fn update_route(id: u32) -> bool { id >= 801 && id <= 807 }
+
+priv fn update_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+        return .Reply(problem(400,"Ambiguous credentials"))
+    }
+    if valid { return .Proceed }
+    if req.route_id == 801 || req.route_id == 803 {
+        if hub(req,config) is .Some(peer) {
+            let path = std.text.from_utf8_slice(req.path()) ?? return .Reply(transit())
+            peer.guard(path,[config.root.clone()]) ?? return .Reply(transit())
+            return .Proceed
+        }
+    }
+    .Reply(problem(401,"Authentication required"))
+}
+
+priv layer StandaloneUpdates: UpdateInstaller needs { LaunchImage } {
+    fn run(args: Vec<str>) -> str {
+        if args.len() != 4 || args[0] != "npm" || args[1] != "install" || args[2] != "-g" ||
+            !(args[3].starts_with("@openchamber/native@") || args[3].starts_with("@openchamber/web@")) { return "Installation unavailable" }
+        if LaunchImage.update_submit(std.bytes.of_str(args[3])) == 1 { return "" }
+        "Failed to install update"
+    }
+}
+
+priv fn update_snapshot(path: str) -> std.json.Value needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path,8388608) ?? return .Null
+    std.json.Value.parse_bytes(bytes) ?? .Null
+}
+
+// External 1.x servers have no /api/info. An authentication failure on
+// /api/info must never select this fallback.
+priv fn update_legacy(config: Access) -> str needs { http.Client } {
+    let req = http.ClientRequest.get("http://127.0.0.1:${config.upstream}/global/health")
+        .with_timeout(http.ClientTimeout { connect_ms: 1000, total_ms: 5000, headers_ms: 5000 })
+        .with_max_response_bytes(1048576)
+    let signed = req.with_header("Authorization", config.upstream_auth) ?? return ""
+    signed = signed.with_header("Accept", "application/json") ?? return ""
+    let reply = http.Client.execute(signed) ?? return ""
+    if !reply.is_ok() { return "" }
+    let body = std.json.Value.parse_bytes(reply.body) ?? return ""
+    let healthy = update_field(body,"healthy")
+    if healthy != .Bool(true) && healthy != .Bool(false) { return "" }
+    let version = update_text(body,"version")
+    if version.starts_with("1.") && update_target(version) == version { version } else { "" }
+}
+
+priv fn embedded_update(install: bool, poll: bool) -> http.Response needs { DesktopChannel, std.sys.Clock } {
+    let reply = embedded_call(if install { "install" } else { "check" }, if poll { "status" } else { "" })
+        ?? return problem(503,"Desktop host disconnected")
+    if update_field(reply,"restartFailed") == .Bool(true) {
+        return json(503,r#"{"code":"DESKTOP_UPDATE_RESTART_FAILED","error":"Failed to restart after desktop update"}"#)
+    }
+    let info = update_field(reply,"info")
+    if !info.is_object() { return problem(500,"Desktop update failed") }
+    if !install {
+        let body = push_change(info,"packageManager",.Str("electron"))
+        return json(200,push_change(body,"updateOwner",.Str("electron-updater")).encode())
+    }
+    if update_field(info,"available") != .Bool(true) { return problem(400,"No update available") }
+    if update_text(info,"installBlocked") == "desktop-host" {
+        return json(409,r#"{"code":"DESKTOP_UPDATE_LOCAL_ONLY","error":"Update OpenChamber on the computer it runs on."}"#)
+    }
+    let body = std.json.Value.parse(r#"{"success":true,"message":"Desktop update downloaded, host will restart shortly","packageManager":"electron","updateOwner":"electron-updater","autoRestart":true,"restartManager":"electron-updater"}"#) ?? .Null
+    json(200,push_change(body,"version",update_field(info,"version")).encode())
+        .with_header("X-OpenChamber-Embedded-Restart",update_text(reply,"ticket"))
+}
+
+priv fn update_request(req: http.Request, config: Access) -> http.Response
+    needs { DesktopChannel, LaunchImage, http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let route = req.route_id
+    let .Some(params) = parameters(req) else { return problem(400,"Invalid query") }
+    let fields = std.json.object()
+    for (key,value) in params {
+        if (key == "directory" || key == "location[directory]") && value != config.root { return problem(403,"Directory not authorized") }
+        fields.push(key,.Str(value.clone()))
+    }
+    let query = fields.finish()
+    if !valid_profile(config) { return problem(503,"Private profile unavailable") }
+    let .Some(env) = config.policy else { return problem(503,"Policy unavailable") }
+    let policy = env.policy()
+    // A paired device reads versions like a signed-in browser. Installing stays with the owner.
+    let reading = route == 801 || route == 802 || route == 804 || route == 807
+    let remote = req.header("authorization").is_some() && !owner_request(req,config) && !(reading && device_request(req,config))
+    if remote && ((route != 801 && route != 803) || hub(req,config).is_none()) { return problem(401,"Authentication required") }
+    let host = UpdateRuntime {
+        version: config.version.clone(), enterprise_hub: remote && policy.enterpriseMode,
+        installation: if config.managed { "managed" } else { "external" },
+        pinned: policy.opencodeBinary.is_some() || policy.policyError.is_some(),
+        desktop: config.token.starts_with("oc_client_desktop_"),
+    }
+    let npm = config.update_manager == "npm" && config.cli_ui
+    if !host.desktop && !host.enterprise_hub && policy.policyError.is_none() && (!config.managed || npm) && config.supervised.is_none() {
+        host.manager = config.update_manager.clone()
+    }
+    let profile = config.profile.path
+    let feed: std.json.Value = .Null
+    if !host.enterprise_hub && (route <= 803 || route == 807) {
+        feed = update_snapshot("$profile/update-catalog.json")
+    }
+    if route == 801 || route == 803 {
+        host.channel = update_text(update_snapshot("$profile/settings.json"),"serverUpdateChannel")
+        host.failed = std.sys.Fs.exists("$profile/update-install.failed") ?? false
+        if npm {
+            feed = .Null
+            if host.manager == "npm" && (route == 803 || update_text(query,"appType") == "web") &&
+                !(route == 801 && host.failed && update_text(query,"updateStatus") == "true") {
+                let canary = host.channel == "canary" || (host.channel != "stable" && host.version.contains("-canary."))
+                let buf = std.bytes.Bytes.zeroed(1024)
+                let n = LaunchImage.update_tag(if canary { 1 } else { 0 },mut buf.slice_mut(0,1024))
+                feed = std.json.Value.parse_bytes(buf.slice_mut(0,n)) ?? .Null
+            }
+        }
+    }
+    let web = route == 801 && update_text(query,"appType").trim() == "web"
+    if config.embedded_updates && !host.enterprise_hub && (web || route == 803) {
+        return embedded_update(route == 803, update_text(query,"updateStatus") == "true")
+    }
+    let failed_poll = web && host.failed && update_text(query,"updateStatus") == "true"
+    let check_floor = (web || route == 803) && !host.desktop && !failed_poll && update_field(feed,"requirements").is_object()
+    if !host.enterprise_hub && config.upstream != 0 && (route == 804 || route == 807 || check_floor) {
+        if refusal(config,config.root,false) is .Some(answer) { return answer }
+        if info(config,3000) is .Some(reply) {
+            host.info_status = reply.status
+            let doc = std.json.Value.parse_bytes(reply.body) ?? .Null
+            if reply.is_ok() {
+                host.has_cli_version = update_field(doc,"version").is_str()
+                host.cli = update_text(doc,"version")
+            }
+            else {
+                host.info_error = update_text(doc,"error")
+                if host.info_error.is_empty() { host.info_error = http.reason(reply.status) }
+            }
+        }
+        if route != 807 && !config.managed && host.info_status != 401 && host.info_status != 403 &&
+            (host.cli.is_empty() || update_target(host.cli) != host.cli) {
+            host.cli = update_legacy(config)
+        }
+    }
+    if !valid_profile(config) { return problem(503,"Private profile unavailable") }
+    provide { StandaloneUpdates } {
+        let reply = update_dispatch(host,feed,route,query)
+        json(reply.status,move reply.body)
+    }
+}

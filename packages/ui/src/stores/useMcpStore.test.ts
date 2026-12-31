@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { opencodeClient } from '@/lib/opencode/client';
+import { OpencodeApiError, opencodeClient } from '@/lib/opencode/client';
 import type { McpServerStatus } from '@/lib/opencode/model';
 import { useMcpStore } from './useMcpStore';
 import { useDirectoryStore } from './useDirectoryStore';
@@ -301,7 +301,47 @@ describe('setEnabled', () => {
     await useMcpStore.getState().setEnabled('lab', true, DIRECTORY);
 
     expect(updates).toEqual([['lab', { disabled: false }, DIRECTORY]]);
-    expect(connects).toBe(0);
+    expect(useMcpStore.getState().getStatusForDirectory(DIRECTORY).lab?.status.status).toBe('connected');
+  });
+
+  test('quick off and on switches end as the last one says when OpenCode never sees the file change', async () => {
+    withConfig({});
+    useMcpConfigStore.setState({ updateMcp: async (name, config) => {
+      useMcpConfigStore.setState({
+        serversByDirectory: { [DIRECTORY]: [{ name, scope: 'user', type: 'local', command: ['lab'], disabled: config.disabled }] },
+      });
+      return { ok: true };
+    } });
+    server = { status: 'connected' };
+    const shown: Array<string | undefined> = [];
+    for (const enabled of [false, true, false, true]) {
+      await useMcpStore.getState().setEnabled('lab', enabled, DIRECTORY);
+      shown.push(useMcpStore.getState().getStatusForDirectory(DIRECTORY).lab?.status.status);
+    }
+
+    expect(shown).toEqual(['disabled', 'connected', 'disabled', 'connected']);
+  });
+
+  test('switching on a server OpenCode has not read from the file yet reports no failure', async () => {
+    withConfig({ disabled: true });
+    server = null;
+    spyOn(opencodeClient, 'connectMcpServer').mockImplementation(async () => {
+      throw new OpencodeApiError('mcp.connect', 'MCP server not found: lab', { status: 404 });
+    });
+    await useMcpStore.getState().setEnabled('lab', true, DIRECTORY);
+
+    expect(useMcpStore.getState().getDiagnosticForDirectory(DIRECTORY)).toEqual({});
+    expect(reads).toBe(1);
+  });
+
+  test('switching on reports a connection OpenCode refused after the write', async () => {
+    withConfig({ disabled: true });
+    server = { status: 'disabled' };
+    spyOn(opencodeClient, 'connectMcpServer').mockImplementation(async () => {
+      throw new OpencodeApiError('mcp.connect', 'unavailable', { status: 503 });
+    });
+
+    await expect(useMcpStore.getState().setEnabled('lab', true, DIRECTORY)).rejects.toThrow('unavailable');
   });
 
   test('switching on a server its config enables reconnects without a write', async () => {

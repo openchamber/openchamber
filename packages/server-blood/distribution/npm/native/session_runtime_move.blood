@@ -1,0 +1,101 @@
+namespace core
+
+priv fn sr_move_invalid(c: Call, message: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = c.object()?
+    c.set(error, "error", c.string(message)?)?
+    error
+}
+
+pub fn sr_move_input(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let result = c.object()?
+    for key in ["sessionId", "directory", "name", "existingBranch", "branchName", "startRef"] {
+        let value = wire_trim(c, input, key)?
+        if !event_text(c, value)? {
+            if key == "sessionId" { return sr_move_invalid(c, "sessionId is required")? }
+            if key == "directory" { return sr_move_invalid(c, "The session has no directory to move from")? }
+            if key == "name" { return sr_move_invalid(c, "worktree is required: a short folder name for the task")? }
+            continue
+        }
+        c.set(result, key, value)?
+    }
+    if sr_on(c, result, "existingBranch")? && (sr_on(c, result, "branchName")? || sr_on(c, result, "startRef")?) {
+        return sr_move_invalid(c, "existingBranch checks out that branch as it is; do not combine it with branch or startRef")?
+    }
+    let paths = Vec.new<u64>()
+    let seen = Set.new<str>()
+    let carry = c.get(input, "carry")?
+    let invalid = "carry is a list of file paths"
+    if !missing_value(c, carry)? && !core.napi.js_is_array(c.env, carry)? { return sr_move_invalid(c, invalid)? }
+    for path in folder_rows(c, carry)? {
+        if !delta_string(c, path)? { return sr_move_invalid(c, invalid)? }
+        let clean = c.method(path, "trim", [])?
+        if !event_text(c, clean)? { return sr_move_invalid(c, invalid)? }
+        if seen.insert(c.text(clean)?) { paths.push(clean) }
+    }
+    c.set(result, "paths", core.napi.js_list(c.env, paths)?)?
+    result
+}
+
+pub fn sr_start_ref(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let defaults = c.get(c.arg(0), "defaultBranches")?
+    let local = c.get(c.arg(0), "all")?
+    let keys = folder_keys(c, defaults)?
+    if !keys.is_empty() {
+        let remote = if core.napi.js_truthy(c.env, folder_object(c, "hasOwn", [defaults, c.string("origin")?])?)? { "origin" } else { c.text(keys[0])? }
+        let name = sr_text(c, defaults, remote)?
+        if !remote.is_empty() && !name.is_empty() {
+            if core.napi.js_truthy(c.env, c.method(local, "includes", [c.string(name)?])?)? { return c.string(name)? }
+            return c.string("remotes/$remote/$name")?
+        }
+    }
+    for name in ["main", "master"] {
+        if core.napi.js_truthy(c.env, c.method(local, "includes", [c.string(name)?])?)? { return c.string(name)? }
+    }
+    c.string("HEAD")?
+}
+
+pub fn sr_checkout(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let out = c.object()?
+    let existing = sr_on(c, input, "existingBranch")?
+    c.set(out, "mode", c.string(if existing { "existing" } else { "new" })?)?
+    c.set(out, "name", c.get(input, "name")?)?
+    if existing {
+        c.set(out, "existingBranch", c.get(input, "existingBranch")?)?
+        c.set(out, "setUpstream", c.boolean(true))?
+    } else {
+        c.set(out, "startRef", c.arg(1))?
+        if sr_on(c, input, "branchName")? { c.set(out, "branchName", c.get(input, "branchName")?)? }
+    }
+    for key in ["startCommand", "createCommand"] {
+        if sr_on(c, c.arg(2), key)? { c.set(out, key, c.get(c.arg(2), key)?)? }
+    }
+    out
+}
+
+pub fn sr_move_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    let tree = c.object()?
+    for key in ["name", "branch", "path"] { c.set(tree, key, c.get(c.arg(1), key)?)? }
+    let key = if sr_on(c, c.arg(2), "existingBranch")? { "existingBranch" } else { "startRef" }
+    c.set(tree, key, c.get(c.arg(2), key)?)?
+    c.set(out, "sessionId", c.get(c.arg(0), "sessionId")?)?
+    c.set(out, "directory", c.get(c.arg(3), "directory")?)?
+    c.set(out, "previousDirectory", c.get(c.arg(0), "directory")?)?
+    c.set(out, "worktree", tree)?
+    c.set(out, "changesMoved", c.boolean(!missing_value(c, c.arg(4))?))?
+    c.set(out, "carried", c.get(c.arg(0), "paths")?)?
+    if event_text(c, c.arg(5))? { c.set(out, "stashNotDropped", c.arg(5))? }
+    if sr_on(c, c.arg(3), "fallback")? { c.set(out, "startDirectoryFallback", c.get(c.arg(3), "fallback")?)? }
+    if activity_size(c, c.arg(6))? > 0 { c.set(out, "untrustedSetupCommandsSkipped", c.arg(6))? }
+    out
+}
+
+pub fn sr_stash(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for row in folder_rows(c, c.arg(0))? {
+        if core.napi.js_truthy(c.env, c.method(c.arg(1), "has", [c.get(row, "hash")?])?)? { continue }
+        if sr_text(c, row, "message")?.contains(c.text(c.arg(2))?) { return row }
+    }
+    c.null()
+}

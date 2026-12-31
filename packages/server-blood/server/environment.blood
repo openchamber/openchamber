@@ -1,0 +1,676 @@
+namespace server
+
+// Project variables on their way to processes, as in environment/runtime.ts,
+// environment/agent-shell.ts and environment/routes.ts of web.
+// 1745 PUT  /api/environment/projects/{project}
+// 1746 POST /api/environment/projects/{project}/reload
+// 1747 POST /api/openchamber/agent-shell-environment, from the managed OpenCode only
+priv const ENVIRONMENT_FILE: str = "environment.json"
+priv const SHELL_PLUGIN: str = "openchamber-agent-shell-env"
+priv const SHELL_BINDING: str = "openchamber-agent-shell-port.json"
+priv const RUN_NS: u64 = 15000000000
+priv const RUN_BYTES: u64 = 4194304
+priv const RUN_KEPT_MS: u64 = 300000
+
+priv fn environment_route(id: u32) -> bool { id >= 1745 && id <= 1747 }
+
+// These may wait for the project's command, so they have their own workers.
+priv fn environment_slow(id: u32) -> bool { id == 6 || id == 11 || id == 1746 || id == 1747 }
+
+priv fn environment_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    b.add_with_plan(http.Method.Put, "/api/environment/projects/{project}", 1745, .Worker { max_bytes: .Some(1048576) })?
+    b.add_with_plan(http.Method.Post, "/api/environment/projects/{project}/reload", 1746, .Worker { max_bytes: .Some(65536) })?
+    b.add_with_plan(http.Method.Post, "/api/openchamber/agent-shell-environment", 1747, .Worker { max_bytes: .Some(2097152) })?
+}
+
+priv fn environment_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if req.route_id != 1747 { return session_project_admit(req, fields, config, valid) }
+    if config.shell_token.len() < 32 || config.shell_token == config.token { return .Reply(problem(404, "Not found")) }
+    if fields.get("cookie").is_some() || fields.get("origin").is_some() || !authorized(fields, config.shell_token) {
+        return .Reply(problem(401, "Unauthorized"))
+    }
+    .Proceed
+}
+
+// Memory only. A run that began before an edit is not kept.
+priv struct EnvironmentRuns {
+    priv kept: Map<str, EnvironmentRun> = Map.new()
+    priv running: Set<str> = Set.new()
+    priv status: Map<str, str> = Map.new()
+    priv stale: Vec<EnvironmentJob> = []
+    priv edition: u64 = 0
+}
+
+priv struct EnvironmentRun {
+    at: u64
+    variables: Vec<occapabilities.Variable>
+}
+
+// `path` is the project, `root` the same place in the checkout at hand.
+priv struct EnvironmentSpot {
+    path: str
+    root: str
+}
+
+priv struct EnvironmentJob {
+    spot: EnvironmentSpot
+    command: str
+}
+
+priv fn environment_now() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1000000).to_u64() }
+
+priv fn environment_inside(path: str, root: str) -> bool { path == root || path.starts_with("$root/") }
+
+priv fn environment_load(config: Access) -> Option<occapabilities.EnvironmentFile> needs { std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) { return .None }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+    defer dir.close_quiet()
+    if !writer_dir(config, dir) { return .None }
+    try occapabilities.environment_file(result_raw(dir, ENVIRONMENT_FILE)?)
+}
+
+priv fn environment_entry(config: Access, file: occapabilities.EnvironmentFile, path: str) -> occapabilities.EnvironmentEntry
+    needs { std.sys.Fs } {
+    let .Some(key) = ocknowledge.environment_key(ocknowledge.Sources { profile: config.profile.path.clone(), root: path.clone(), now_ms: 0 })
+        else { return occapabilities.EnvironmentEntry { agents: false } }
+    file.project(key)
+}
+
+// The launch folder is a project here, and so is a listed project inside any
+// folder this server may work in. Being listed alone grants nothing.
+priv fn environment_projects(config: Access, folders: Vec<str>) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
+    let list: Vec<str> = [folders[0].clone()]
+    let rows = limit_settings(config).get("projects") ?? return list
+    for i in 0..rows.len() {
+        let path = std.path.normalize(field_text(rows.at(i) ?? continue, "path"))
+        if !list.contains(path) && (folders.find_index { root => environment_inside(path, root) }).is_some() { list.push(path) }
+    }
+    list
+}
+
+priv fn environment_deepest(spots: Vec<EnvironmentSpot>, dir: str) -> Option<EnvironmentSpot> {
+    let best: Option<EnvironmentSpot> = .None
+    let depth: u64 = 0
+    for spot in spots {
+        if spot.root.len() <= depth || !environment_inside(dir, spot.root) { continue }
+        depth = spot.root.len()
+        best = .Some(spot.clone())
+    }
+    best
+}
+
+priv fn environment_line(path: str) -> str needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 65536) ?? return ""
+    raw.to_str() ?? ""
+}
+
+// The primary checkout of a linked worktree. Its git dir must name the
+// worktree back, so a hand-written `.git` file claims nobody's variables.
+priv fn environment_primary(checkout: str) -> Option<str> needs { std.sys.Fs } {
+    let git = ""
+    for line in environment_line("$checkout/.git").lines() {
+        if git.is_empty() && line.starts_with("gitdir:") { git = line[7..line.len()].trim() }
+    }
+    if git.is_empty() { return .None }
+    if !git.starts_with("/") { git = "$checkout/$git" }
+    git = std.path.normalize(git)
+    let back = environment_line("$git/gitdir").trim()
+    if back.is_empty() { return .None }
+    if !back.starts_with("/") { back = "$git/$back" }
+    let linked = std.sys.Fs.resolve(std.path.normalize(back)) ?? return .None
+    let real = std.sys.Fs.resolve(checkout) ?? return .None
+    if linked != "$real/.git" || !(std.sys.Fs.exists(linked) ?? false) { return .None }
+    let at = git.find("/.git/worktrees/") ?? return .None
+    if at == 0 { return .None }
+    .Some(git[0..at].clone())
+}
+
+priv fn environment_direct(paths: Vec<str>, dir: str) -> Option<EnvironmentSpot> {
+    let spots: Vec<EnvironmentSpot> = []
+    for path in paths { spots.push(EnvironmentSpot { path: path.clone(), root: path.clone() }) }
+    environment_deepest(spots, dir)
+}
+
+// A confirmed folder that is a worktree belongs to the project Git ties it to.
+// Any other confirmed folder is a project of its own.
+priv fn environment_spot(config: Access, dir: str) -> Option<EnvironmentSpot> needs { std.sys.Fs, std.os.Libc } {
+    let launch = config.clone()
+    if !config.queue_root.is_empty() {
+        launch.root = config.queue_root.clone()
+        launch.queue_root = ""
+    }
+    let folders = project_roots(launch)
+    let projects = environment_projects(launch, folders)
+    if environment_direct(projects, dir) is .Some(direct) { return .Some(direct) }
+    for path in folders { if !projects.contains(path) { projects.push(path.clone()) } }
+    if environment_linked(projects, dir) is .Some(linked) { return .Some(linked) }
+    environment_direct(folders, dir)
+}
+
+priv fn environment_linked(projects: Vec<str>, dir: str) -> Option<EnvironmentSpot> needs { std.sys.Fs } {
+    let checkout = dir.clone()
+    loop {
+        let kind: Option<std.sys.Stat> = try std.sys.Fs.lstat("$checkout/.git")
+        if kind is .Some(info) {
+            if info.kind != .File { return .None }
+            break
+        }
+        let up = std.path.parent(checkout) ?? return .None
+        if up == checkout || up == "/" || up.is_empty() { return .None }
+        checkout = up
+    }
+    let primary = environment_primary(checkout)?
+    let linked: Vec<EnvironmentSpot> = []
+    for path in projects {
+        if environment_inside(path, primary) {
+            linked.push(EnvironmentSpot { path: path.clone(), root: "$checkout${path[primary.len()..path.len()]}" })
+        }
+    }
+    environment_deepest(linked, dir)
+}
+
+priv fn environment_pairs(list: Vec<occapabilities.Variable>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for item in list { if !item.value.contains("\0") { out.push((item.name.clone(), item.value.clone())) } }
+    out
+}
+
+priv fn environment_failed(reason: str, now: u64, code: str = "") -> str {
+    "{\"state\":\"failed\",\"reason\":\"$reason\",\"at\":$now${if code.is_empty() { "" } else { ",\"exitCode\":$code" }}}"
+}
+
+// Nothing of the output is logged or returned to a client, only the outcome.
+priv fn environment_spawn(root: str, command: str, base: Vec<occapabilities.Variable>, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> (str, Vec<occapabilities.Variable>) needs { std.sys.Process, std.sys.Clock } {
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", command.clone()]
+    let env: Vec<str> = []
+    for (name, value) in environment_pairs(base) { env.push("$name=$value") }
+    cmd.env = .Some(env)
+    cmd.cwd = root.clone()
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = .Null
+    options.stderr = .Null
+    let started = std.sys.Clock.now()
+    let child = std.sys.spawn_io(cmd, options) ?? return (environment_failed("spawn", environment_now()), [])
+    defer std.sys.IoChild.abort(move child)
+    let data = std.bytes.Bytes.new()
+    loop {
+        let spent = std.sys.Clock.now() - started
+        if spent >= RUN_NS || pages.with_mutex({ mut p => p.admission.closed || p.dispatch_closed }) { return (environment_failed("timeout", environment_now()), []) }
+        if data.len() > RUN_BYTES { return (environment_failed("output-too-large", environment_now()), []) }
+        let slice = std.num.min(RUN_NS - spent, 200000000)
+        let count = child.read_stdout_within(mut data, slice) catch {
+            std.sys.IoError { kind, .. } => {
+                if kind is .TimedOut { continue }
+                return (environment_failed("spawn", environment_now()), [])
+            }
+        }
+        if count == 0 { break }
+    }
+    let spent = std.sys.Clock.now() - started
+    let exit = child.wait_within(if spent >= RUN_NS { 1 } else { RUN_NS - spent }) ?? return (environment_failed("timeout", environment_now()), [])
+    let .Some(ended) = exit else { return (environment_failed("timeout", environment_now()), []) }
+    match ended {
+        .Code(0) => (),
+        .Code(code) => return (environment_failed("exit", environment_now(), "$code"), []),
+        _ => return (environment_failed("exit", environment_now(), "null"), []),
+    }
+    let .Some(found) = occapabilities.command_output(std.text.from_utf8_lossy(data.view_of()), base) else {
+        return (environment_failed("unrecognized-output", environment_now()), [])
+    }
+    ("{\"state\":\"applied\",\"count\":${found.len()},\"at\":${environment_now()}}", found)
+}
+
+// The UI password opens this server, so no command gets it, whoever saved it.
+// Applied after every source is merged, as stripUiPasswordEnv in web. Git gets
+// none either, unlike web: a hook is code of the repository.
+priv fn environment_sealed(list: Vec<occapabilities.Variable>) -> Vec<occapabilities.Variable> {
+    let out = list.clone()
+    out.retain { item =>
+        let name = std.text.ascii_lower_str(item.name)
+        name != "openchamber_ui_password" && name != "openchamber_ui_password_file"
+    }
+    out
+}
+
+// One run per checkout at a time. Others wait for it and share its result.
+priv fn environment_run(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, job: EnvironmentJob, again: bool)
+    -> Vec<occapabilities.Variable> needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let key = "${job.spot.path}\0${job.spot.root}"
+    let until = std.sys.Clock.now() + RUN_NS * 2
+    let edition: u64 = 0
+    loop {
+        let (step, value, held): (u8, u64, Vec<occapabilities.Variable>) = pages.with_mutex { mut p =>
+            if !again && p.environment.kept.get_view(key) is .Some(run) { return (2, 0, run.variables.clone()) }
+            if p.admission.closed || p.dispatch_closed { return (2, 0, []) }
+            if !p.environment.running.insert(key.clone()) { return (0, 0, []) }
+            (1, p.environment.edition, [])
+        }
+        if step == 2 { return held }
+        edition = value
+        if step == 1 { break }
+        if std.sys.Clock.now() >= until { return [] }
+        std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+    }
+    let user: Vec<occapabilities.Variable> = if environment_load(config) is .Some(file) { file.user.variables.clone() } else { [] }
+    let (status, found) = environment_spawn(job.spot.root, job.command, environment_sealed(occapabilities.overlay(config.shell_env, user)), pages)
+    pages.with_mutex { mut p =>
+        let _ = p.environment.running.remove(key)
+        if p.environment.edition == edition {
+            p.environment.status.insert(job.spot.path.clone(), status.clone())
+            p.environment.kept.insert(key.clone(), EnvironmentRun { at: environment_now(), variables: found.clone() })
+            while p.environment.kept.len() > 500 { let _ = p.environment.kept.shift_remove(p.environment.kept.keys_view()[0].clone()) }
+        }
+    }
+    found
+}
+
+// Work the server repeats by itself reads what is kept and never starts a run.
+priv fn environment_kept(pages: std.sync.Shared<std.sync.Mutex<Pages>>, job: EnvironmentJob, refresh: bool)
+    -> Option<Vec<occapabilities.Variable>> needs { std.sys.Clock } {
+    let key = "${job.spot.path}\0${job.spot.root}"
+    let now = environment_now()
+    pages.with_mutex { mut p =>
+        let .Some(run) = p.environment.kept.get_view(key) else { return .None }
+        let found = run.variables.clone()
+        let old = now >= run.at + RUN_KEPT_MS
+        if refresh && old && !p.environment.running.contains(key) && p.environment.stale.is_empty() { p.environment.stale.push(job.clone()) }
+        .Some(found)
+    }
+}
+
+priv fn environment_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, bells: std.sync.Shared<Bells>)
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    while !pages.with_mutex({ mut p => p.admission.closed || p.dispatch_closed }) {
+        let next: Option<EnvironmentJob> = pages.with_mutex { mut p => try p.environment.stale.pop() }
+        if next is .Some(job) { let _ = environment_run(config, pages, job, true) }
+        bells_rest(bells,.Environment,pages.with_mutex({ mut p => p.environment.stale.is_empty() }),50000000)
+    }
+}
+
+priv fn environment_joined(front: Vec<occapabilities.Variable>, over: Vec<occapabilities.Variable>) -> Vec<occapabilities.Variable> {
+    let out = front.clone()
+    for item in over { occapabilities.put(mut out, item.name, item.value) }
+    out
+}
+
+/// User variables, then the kept command output, then project variables.
+/// A broken file applies nothing: the process still starts.
+priv fn environment_variables(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, dir: str)
+    -> Vec<occapabilities.Variable> needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let .Some(file) = environment_load(config) else { return [] }
+    let user = file.user.variables.clone()
+    if !file.applies() { return user }
+    let .Some(spot) = environment_spot(config, dir) else { return user }
+    let entry = environment_entry(config, file, spot.path)
+    let kept: Vec<occapabilities.Variable> = if entry.command is .Some(command) {
+        environment_kept(pages, EnvironmentJob { spot, command: command.clone() }, false) ?? []
+    } else { [] }
+    environment_joined(environment_joined(user, kept), entry.variables)
+}
+
+/// Before work the user started. The first in a checkout waits for the command.
+priv fn environment_prime(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, dir: str)
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let .Some(file) = environment_load(config) else { return }
+    if !file.applies() { return }
+    let .Some(spot) = environment_spot(config, dir) else { return }
+    let .Some(command) = environment_entry(config, file, spot.path).command else { return }
+    let job = EnvironmentJob { spot, command: command.clone() }
+    if environment_kept(pages, job, true).is_none() { let _ = environment_run(config, pages, job, false) }
+}
+
+// The Git routes web wraps in runAsUserAction.
+priv fn environment_git_action(id: u32) -> bool {
+    id == 239 || id == 240 || (id >= 243 && id <= 246) || id == 248 || id == 255 || id == 257 || id == 258 || id == 260 || id == 266 || id == 268 ||
+        id == 272 || id == 274 || id == 275 || id == 280 || (id >= 282 && id <= 286)
+}
+
+// Names web keeps out of Git. The process adds its own names after these.
+priv fn environment_git_refused(name: str) -> bool {
+    let key = std.text.ascii_lower_str(name)
+    if key.starts_with("git_config") || key.ends_with("_pathspecs") && key.starts_with("git_") { return true }
+    let names: Vec<str> = ["home", "editor", "visual", "pager", "prefix", "ssh_askpass", "git_askpass", "git_editor", "git_exec_path",
+        "git_external_diff", "git_pager", "git_proxy_command", "git_sequence_editor", "git_ssh", "git_ssh_command", "git_template_dir",
+        "git_dir", "git_work_tree", "git_index_file", "git_object_directory", "git_alternate_object_directories", "git_common_dir", "git_namespace"]
+    names.contains(key)
+}
+
+priv fn environment_git(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, dir: str) -> std.bytes.Bytes
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let out = std.bytes.Bytes.new()
+    let own: Vec<occapabilities.Variable> = [occapabilities.Variable { name: "PATH", value: "/usr/bin:/bin" }]
+    for (name, value) in environment_pairs(environment_sealed(occapabilities.overlay(own, environment_variables(config, pages, dir)))) {
+        if !environment_git_refused(name) { out.push_str("$name=$value\0") }
+    }
+    out
+}
+
+// A shell must not read another start file because of a project variable.
+priv fn environment_terminal(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Vec<(str, str)>
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    environment_prime(config, pages, config.root)
+    let env = environment_pairs(environment_sealed(occapabilities.overlay(config.shell_env, environment_variables(config, pages, config.root))))
+    let own: Vec<str> = ["TERM", "COLORTERM", "COLORFGBG", "SHELL", "BASH_ENV", "ENV", "BASH_XTRACEFD", "NODE_CHANNEL_FD", "ELECTRON_RUN_AS_NODE"]
+    env.retain { pair => !own.contains(pair.0) }
+    env
+}
+
+priv fn environment_enterprise(config: Access) -> bool needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    let .Some(env) = config.policy else { return true }
+    env.policy().enterpriseMode
+}
+
+// Web drops a project whose path is gone or is no longer a directory. A symlink
+// or another directory in its place was never confirmed and stays refused.
+priv fn directory_gone(path: str) -> bool needs { std.os.Libc } {
+    let info = std.os.lstat(path) catch { std.os.Errno { code } => return code == std.os.ENOENT }
+    let kind = std.sys.stat_meta(info).kind
+    kind != std.sys.FileKind.Dir && kind != std.sys.FileKind.Symlink
+}
+
+// Command output and project variables only. The rest is in OpenCode already.
+priv fn environment_agent(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, dir: str) -> Vec<occapabilities.Variable>
+    needs { occapabilities.Idna, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    if dir.is_empty() || environment_enterprise(config) { return [] }
+    let .Some(file) = environment_load(config) else { return [] }
+    if !file.applies() { return [] }
+    let .Some(spot) = environment_spot(config, dir) else { return [] }
+    let entry = environment_entry(config, file, spot.path)
+    if !entry.agents { return [] }
+    let found: Vec<occapabilities.Variable> = []
+    if entry.command is .Some(command) {
+        let job = EnvironmentJob { spot: spot.clone(), command: command.clone() }
+        found = environment_kept(pages, job, true) ?? environment_run(config, pages, job, false)
+    }
+    // The run takes seconds. Agents may have been switched off meanwhile.
+    let .Some(after) = environment_load(config) else { return [] }
+    let .Some(now) = environment_spot(config, dir) else { return [] }
+    if now.path != spot.path || now.root != spot.root { return [] }
+    let current = environment_entry(config, after, spot.path)
+    if !current.agents || environment_enterprise(config) || current.command != entry.command { return [] }
+    environment_sealed(environment_joined(found, current.variables))
+}
+
+priv layer EnvironmentWorker(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reg: octerminal.Registry): http.WorkerHandler
+    needs { http.WorkerHandler, occapabilities.Idna, ocpairing.Native, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Process, pty.PtySys, octerminal.ProcessTable, std.os.Libc } {
+    fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        if !environment_slow(meta.route_id) && (meta.route_id != 5 || request_folder(req).starts_with("/nodes/")) {
+            return http.WorkerHandler.handle(meta, mut req, body)
+        }
+        if meta.cancelled { return .Abort }
+        if !pages.with_mutex({ mut p => host_enter(mut p.admission) }) { return .Reply(problem(503, "Server stopping")) }
+        defer pages.with_mutex { mut p => host_leave(mut p.admission) }
+        if !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }
+        if meta.route_id == 5 {
+            let scoped = project_dispatch(req,config)
+            if scoped.refused is .Some(answer) { return .Reply(answer) }
+            let auth = req.header("authorization") ?? ""
+            if auth.starts_with("Bearer oc_client_") && !local_client_token(auth,config,pages) &&
+                device_key(auth,config,relayed(req,config)).is_none() {
+                let peer = hub(req,config) ?? return .Reply(problem(401,"Authentication required"))
+                let root = config.root
+                let pairs = parameters(req) ?? return .Reply(transit())
+                if root.is_empty() || !directory_present(req) || request_folder(req) != root ||
+                    pairs.len() != 1 || pairs[0].0 != "cwd" || pairs[0].1 != root || directory(root).is_empty() {
+                    return .Reply(transit())
+                }
+                peer.guard("/api/terminal/sessions",[root.clone()]) ?? return .Reply(transit())
+                let result = octerminal.sessions(reg,root)
+                return .Reply(json(result.status,result.body))
+            }
+            return terminal(req,reg,scoped.config.root,0)
+        }
+        if meta.route_id == 1746 { return .Reply(environment_reload(req, meta, config, pages)) }
+        if meta.route_id == 1747 { return .Reply(environment_shell(req, config, pages)) }
+        let id = req.param(0) ?? ""
+        let folder = match octerminal.launch_directory(reg, req.body_bytes(), id) {
+            .Err(reply) => return .Reply(json(reply.status, reply.body)),
+            .Ok(path) => ocdirlock.admitted(path),
+        }
+        let scope = project_for_folder(config, folder)
+        if scope.root != folder || (directory_present(req) && request_folder(req) != folder) {
+            return .Reply(problem(403, "Directory not authorized"))
+        }
+        if directory(folder).is_empty() {
+            if directory_gone(folder) {
+                return .Reply(json(400, r#"{"error":"Invalid working directory","code":"TERMINAL_CWD_MISSING"}"#))
+            }
+            return .Reply(problem(403, "Directory not authorized"))
+        }
+        let env = environment_terminal(scope, pages)
+        if !call_live(pages, meta) { return .Reply(problem(401, "Authentication required")) }
+        // A project environment command can outlive a folder grant.
+        if project_for_folder(config, folder).root != folder { return .Reply(problem(403, "Directory not authorized")) }
+        terminal(req, reg, folder, 0, env)
+    }
+}
+
+// Their own pool, as DownloadLane has for repository downloads.
+priv layer EnvironmentLane(slow: http.WorkerPool): http.WorkerLane needs { http.WorkerLane, http.SseHub } {
+    fn is_active() -> bool { http.WorkerLane.is_active() }
+    fn is_closed() -> bool { http.WorkerLane.is_closed() }
+    fn max_response_bytes() -> u64 { http.WorkerLane.max_response_bytes() }
+    fn claim_reactor(id: u64, move wake: http.OffloadWake) -> bool {
+        let second = wake.share()
+        if !http.WorkerLane.claim_reactor(id, move wake) {
+            second.release()
+            return false
+        }
+        if (provide { http.WorkerLane.FromPool(slow) } { http.WorkerLane.claim_reactor(id, move second) }) { return true }
+        http.WorkerLane.release_reactor(id)
+        false
+    }
+    fn release_reactor(id: u64) {
+        provide { http.WorkerLane.FromPool(slow) } { http.WorkerLane.release_reactor(id) }
+        http.WorkerLane.release_reactor(id)
+    }
+    fn try_submit(id: u64, conn: http.ConnId, meta: http.RequestMeta, move req: http.Request, move body: http.CompletedBody)
+        -> Result<(), (http.Overloaded, http.Request)> {
+        if environment_slow(meta.route_id) {
+            return provide { http.WorkerLane.FromPool(slow) } { http.WorkerLane.try_submit(id, conn, meta, move req, move body) }
+        }
+        http.WorkerLane.try_submit(id, conn, meta, move req, move body)
+    }
+    fn in_flight() -> u64 {
+        http.WorkerLane.in_flight() + (provide { http.WorkerLane.FromPool(slow) } { http.WorkerLane.in_flight() })
+    }
+    fn drain_into(id: u64, mut out: Vec<http.OffloadResult<http.Outcome>>) -> u64 {
+        let count = http.WorkerLane.drain_into(id, mut out)
+        count + (provide { http.WorkerLane.FromPool(slow) } { http.WorkerLane.drain_into(id, mut out) })
+    }
+}
+
+priv fn environment_shell(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { occapabilities.Idna, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let bad = problem(400, "Invalid shell command")
+    if !session_project_json(req) { return bad }
+    let home = occapabilities.found(config.shell_env, "HOME") ?? ""
+    let ask = occapabilities.shell_request(std.text.from_utf8_slice(req.body_bytes()) ?? return bad, home) ?? return bad
+    json(200, occapabilities.shell_changes(ask, environment_agent(config, pages, ask.directory)))
+}
+
+priv fn environment_forget(pages: std.sync.Shared<std.sync.Mutex<Pages>>) {
+    pages.with_mutex { mut p =>
+        p.environment.edition += 1
+        p.environment.kept.clear()
+        p.environment.status.clear()
+        p.environment.stale.clear()
+    }
+}
+
+priv fn environment_reload(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let key = match environment_key(req, config) { .Ok(found) => found, .Err(answer) => return answer }
+    environment_forget(pages)
+    let .Some(file) = environment_load(config) else { return project_environment_view(req, config, pages) }
+    if file.project(key).command is .Some(command) {
+        let spot = EnvironmentSpot { path: config.root.clone(), root: config.root.clone() }
+        let _ = environment_run(config, pages, EnvironmentJob { spot, command: command.clone() }, true)
+    }
+    if !call_live(pages, meta) { return problem(401, "Authentication required") }
+    project_environment_view(req, config, pages)
+}
+
+// The worker holds `writes`, the lock Account sync takes for its whole round.
+// The file is compared again right before the rename.
+priv fn environment_save(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let key = match environment_key(req, config) { .Ok(found) => found, .Err(answer) => return answer }
+    let body = if session_project_json(req) { std.text.from_utf8_slice(req.body_bytes()) ?? "" } else { "" }
+    // The update is judged first, as in web, even when the file is broken.
+    let trial = occapabilities.environment_file("") catch { error => return json(500, error.json()) }
+    let _ = trial.patch(key, body) catch { error => return json(error.status(), error.json()) }
+    if space_secrets_refused(config, body) is .Some(answer) { return answer }
+    let broken = json(500, occapabilities.EnvironmentError.Unreadable.json())
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return broken
+    defer dir.close_quiet()
+    if !writer_dir(config, dir) { return broken }
+    for _ in 0..8 {
+        let raw = result_raw(dir, ENVIRONMENT_FILE) ?? return broken
+        let file = occapabilities.environment_file(raw) catch { error => return json(500, error.json()) }
+        let touches = file.patch(key, body) catch { error => return json(error.status(), error.json()) }
+        let text = file.text() ?? return problem(500, "Failed to save project environment")
+        if !call_live(pages, meta) { return problem(401, "Authentication required") }
+        if checkpoint(dir, config, ENVIRONMENT_FILE, raw, text) {
+            if touches { environment_forget(pages) }
+            return project_environment_view(req, config, pages)
+        }
+        // Another writer won. Anything else is a real failure.
+        if result_raw(dir, ENVIRONMENT_FILE) == .Some(raw.clone()) { break }
+    }
+    problem(500, "Failed to save project environment")
+}
+
+// The managed OpenCode starts before this server has a port, so its plugin
+// reads the port from a file that names this very launch.
+priv fn environment_launch(mut config: Access, move plugin: ocprocess.RetryPlugin) -> Option<ocprocess.RetryPlugin>
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Random } {
+    if config.satellite.is_empty() && config.move_session.is_empty() {
+        config.shell_token = std.enc.hex_str(std.sys.Random.bytes(32) ?? return .None)
+        config.shell_generation = std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)
+    }
+    environment_plugin(config, move plugin)
+}
+
+priv fn environment_plugin(config: Access, move plugin: ocprocess.RetryPlugin) -> Option<ocprocess.RetryPlugin>
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    if config.shell_generation.is_empty() { return .Some(plugin) }
+    if !plugin_folder(config, SHELL_PLUGIN, SHELL_SOURCE) { return .None }
+    let next = move plugin
+    let assets: Vec<str> = [std.json.encode("${config.profile.path}/$SHELL_PLUGIN")]
+    if !next.config.is_empty() { assets.push(std.json.encode("${config.profile.path}/$LIMIT_PLUGIN")) }
+    next.config = "{\"plugins\":[${std.text.join(assets, ",")}]}"
+    next.extra = ["OPENCHAMBER_AGENT_SHELL_TOKEN=${config.shell_token}", "OPENCHAMBER_AGENT_SHELL_GENERATION=${config.shell_generation}",
+        "OPENCHAMBER_AGENT_SHELL_BINDING=${config.profile.path}/$SHELL_BINDING"]
+    // One process serves every project, so it gets the user's variables only.
+    if !environment_enterprise(config) {
+        if environment_load(config) is .Some(file) { next.variables = environment_pairs(file.user.variables) }
+    }
+    .Some(next)
+}
+
+priv fn environment_bind(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if config.shell_generation.is_empty() { return true }
+    limit_save(config, SHELL_BINDING, "{\"port\":${config.port},\"generation\":\"${config.shell_generation}\"}")
+}
+
+// The hook of createAgentShellSetupCode without the Windows shell choice. Any
+// failure leaves the command's environment as OpenCode built it.
+//
+// It also keeps agent tools from writing in the profile's speech-models. The policy in opencode.managed.json does
+// the same, but an allow policy in the user's global configuration is read before it and wins. A hook comes after both.
+// OpenCode names a file by its text, relative to the session's folder or absolute, and the write then follows links.
+// A project can bring such a link with it, so the hook follows them first.
+priv const SHELL_SOURCE: str = r###"import { readFileSync, readlinkSync, statSync } from 'node:fs'
+import { dirname, join, parse, resolve, sep } from 'node:path'
+const folded = process.platform === 'win32' || process.platform === 'darwin'
+const spelled = (path) => folded ? path.toLowerCase() : path
+// Where a write to this path lands. Unlike realpath it also answers for a file that does not exist yet, even behind a
+// dangling link. What cannot be read as a link stays as written. No system follows more than 64 links.
+const landing = (path) => {
+  let { root: at } = parse(path)
+  const rest = path.slice(at.length).split(sep)
+  for (let links = 0; rest.length;) {
+    const name = rest.shift()
+    if (!name || name === '.') continue
+    if (name === '..') { at = dirname(at); continue }
+    const next = join(at, name)
+    let to
+    try { to = readlinkSync(next) } catch {}
+    if (to === undefined || ++links > 64) { at = next; continue }
+    const { root } = parse(to)
+    if (root) at = resolve(at, root)
+    rest.unshift(...to.slice(root.length).split(process.platform === 'win32' ? /[\\/]/ : sep))
+  }
+  return at
+}
+// One folder can have several names: a mount, a short Windows name, another letter case.
+const identity = (path) => {
+  try { const { dev, ino } = statSync(path, { bigint: true }); return ino ? dev + ':' + ino : '' } catch { return '' }
+}
+// The folder a session's relative paths start from. With OpenCode's machines flag, which a project can turn on, the cd
+// tool changes it without asking, and OpenCode tells plugins nothing. The hook is called inside the step, whose Effect
+// context has it. Read it before the first await. On another machine the names of local files start at the project.
+const folderOf = (location) => {
+  try {
+    const cwd = globalThis['~effect/Fiber/currentFiber']?.context?.mapUnsafe?.get('@opencode/Environment/CurrentWorkingDirectory')
+    if (cwd?.environment?.id === 'local' && typeof cwd.absolute === 'string') return cwd.absolute
+  } catch {}
+  return location?.directory ?? '/'
+}
+const inside = (path, folder) => spelled(path) === spelled(folder) || spelled(path).startsWith(spelled(folder) + sep)
+const reaches = (path, folder) => {
+  const target = landing(path), home = landing(folder), id = identity(home)
+  if (inside(path, folder) || inside(target, home)) return true
+  for (let at = target; id; at = dirname(at)) {
+    if (identity(at) === id) return true
+    if (at === dirname(at)) break
+  }
+  return false
+}
+const target = () => {
+  const { port, generation } = JSON.parse(readFileSync(process.env.OPENCHAMBER_AGENT_SHELL_BINDING, 'utf8'))
+  const token = process.env.OPENCHAMBER_AGENT_SHELL_TOKEN
+  if (!token || !generation || generation !== process.env.OPENCHAMBER_AGENT_SHELL_GENERATION || !Number.isInteger(port) || port < 1 || port > 65535) return null
+  return { url: 'http://127.0.0.1:' + port + '/api/openchamber/agent-shell-environment', token }
+}
+export default {
+  id: 'openchamber-agent-shell-env',
+  setup: async (ctx) => {
+    const binding = process.env.OPENCHAMBER_AGENT_SHELL_BINDING
+    if (binding && ctx.permission?.hook) {
+      const sealed = join(dirname(binding), 'speech-models')
+      await ctx.permission.hook('evaluate', (event) => {
+        if (event.action !== 'edit') return
+        const from = folderOf(ctx.location)
+        for (const resource of event.resources) {
+          if (!reaches(resolve(from, resource), sealed)) continue
+          event.effect = 'deny'
+          event.message = 'OpenChamber runs programs from this folder, so agents cannot write in it.'
+          return
+        }
+      })
+    }
+    if (ctx.shell?.hook) await ctx.shell.hook('create.before', async (invocation) => {
+      if (typeof invocation?.cwd !== 'string' || !invocation.env || typeof invocation.env !== 'object') return
+      try {
+        const to = target()
+        if (!to) return
+        const response = await fetch(to.url, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: 'Bearer ' + to.token },
+          body: JSON.stringify({ directory: invocation.cwd, base: ctx.location?.directory, env: invocation.env }),
+          signal: AbortSignal.timeout(20000),
+        })
+        if (!response.ok) return
+        const changes = (await response.json())?.env
+        if (!changes || typeof changes !== 'object') return
+        for (const [name, value] of Object.entries(changes)) if (typeof value === 'string') invocation.env[name] = value
+      } catch {}
+    })
+  },
+}
+"###

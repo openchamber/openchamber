@@ -21,8 +21,7 @@ const speechAddonPaths = (target) => SPEECH_NATIVE_PACKAGES.map(({ prefix, addon
 const readJson = (filePath) => JSON.parse(fs.readFileSync(filePath, 'utf8'));
 
 const resolveWrapperDir = (wrapper) => {
-  const electronRequire = createRequire(path.join(ELECTRON_ROOT, 'package.json'));
-  const webRequire = createRequire(electronRequire.resolve('@openchamber/web/package.json'));
+  const webRequire = createRequire(path.resolve(ELECTRON_ROOT, '../web/package.json'));
   return fs.realpathSync(path.dirname(webRequire.resolve(`${wrapper}/package.json`)));
 };
 

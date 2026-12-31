@@ -1,0 +1,1693 @@
+namespace server
+
+// One owner per private profile and authorized root. Network calls run outside
+// the mutex. Only the owner commits queue transitions and grants a Post.
+priv struct QueueOwner {
+    priv squad_due: u64 = 0
+    priv team_due: u64 = 0
+    priv projects: Vec<QueueOwner> = []
+    priv visible_revision: u64 = 0
+    priv schedule_notices: Vec<ScheduleNotice> = []
+    priv push_wanted: bool = false
+    priv push_jobs: Vec<PushJob> = []
+    priv push_clients: Vec<std.json.Value> = []
+    priv push_badges: Vec<str> = []
+    priv agent: AgentNotices = AgentNotices {}
+    priv assist: AssistState
+    priv notices: Vec<std.json.Value> = []
+    priv context_jobs: ContextJobs
+    priv queue: ocqueue.Queue
+    priv root: str
+    priv profile: str
+    priv ready: bool = false
+    priv online: bool = false
+    priv stopped: bool = false
+    priv dirty: bool = false
+    priv running: bool = false
+    priv probing: str = ""
+    priv invalidated: bool = false
+    priv due: Map<str, u64>
+    priv holds: Set<str>
+    priv known: Set<str>
+    // Sessions of confirmed timer projects outside the owner's root.
+    priv places: Map<str, str>
+    priv events: Vec<str>
+    priv public_items: Map<str, std.json.Value>
+    priv runs: Map<str, QueueRun>
+    priv delivered: Map<str, str>
+    priv web_receipts: Map<str, str> = Map.new()
+    priv uncertain: Set<str>
+    priv reserved: Set<str>
+    priv tickets: Map<str, ocqueue.Ticket>
+    priv posting: Set<str>
+}
+
+// Stored inside the domain's opaque item payload. The ordinary client parser
+// cannot produce a task, nor can an old reader mistake this for a prompt.
+@derive(std.Json)
+priv struct QueueRun {
+    pub key: ocqueue.Task
+    pub run_id: str
+    pub due: Option<u64>
+    pub session: str
+    pub item_id: str
+    pub message_id: str
+    pub payload: str
+}
+
+@derive(std.Json)
+priv struct QueueFile {
+    pub root: str
+    pub snapshot: str
+    pub before: str = ""
+    pub after: str = ""
+    pub guarded: Vec<str> = []
+}
+
+// A queued message carries its attachments, as on web.
+priv const QUEUE_BODY: u64 = 52428800
+
+// These hand the stored messages back with their attachments and remove them
+// from the queue, so the answer must reach the client at any size.
+priv fn queue_take_route(id: u32) -> bool { id == 112 || id == 115 }
+
+priv fn queue_answer(output: std.sync.Shared<std.sync.Mutex<GitOutput>>, meta: http.RequestMeta, move outcome: http.Outcome) -> http.Outcome {
+    if !queue_take_route(meta.route_id) { return outcome }
+    output.with_mutex { mut state => git_send(mut state, meta, false, move outcome, true) }
+}
+
+priv fn queue_now() -> u64 needs { std.sys.Clock } {
+    (std.sys.Clock.wall().ns / 1000000).to_u64()
+}
+
+priv fn queue_value(v: std.json.Value, key: str) -> std.json.Value {
+    v.get(key) ?? .Null
+}
+
+priv fn queue_flag(v: std.json.Value, key: str) -> bool {
+    queue_value(v, key).as_bool() == .Some(true)
+}
+
+priv fn queue_string(mut obj: std.json.ObjectBuilder, v: std.json.Value, key: str) {
+    let s = field_text(v, key).trim()
+    if !s.is_empty() { obj.push(key, .Str(s)) }
+}
+
+priv fn queue_list(values: Vec<std.json.Value>) -> std.json.Value {
+    let items: buf<std.json.Value> = std.buf.new()
+    for v in values { items.push(v.clone()) }
+    .List { items }
+}
+
+priv fn queue_prefix(s: str, limit: u64) -> str {
+    let end: u64 = 0
+    let count: u64 = 0
+    for c in s.chars() {
+        count += if c > 65535 { 2 } else { 1 }
+        if count > limit { break }
+        end += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    s[0..end].clone()
+}
+
+priv fn queue_key(key: str) -> bool {
+    key.len() >= 8 && key.len() <= 128 && safe_id(key)
+}
+
+priv fn queue_message(id: str) -> bool {
+    id.starts_with("msg_") && id.len() >= 12 && id.len() <= 68 && safe_id(id)
+        && !id.contains("-") && !id[4..id.len()].contains("_")
+}
+
+priv fn queue_attachment(v: std.json.Value, generated: str, projected: bool) -> Option<std.json.Value> {
+    let name = field_text(v, "filename").trim()
+    let mime = field_text(v, "mimeType").trim()
+    let url = field_text(v, "dataUrl")
+    if name.is_empty() || mime.is_empty() || url.is_empty() { return .None }
+    let obj = std.json.object()
+    let id = field_text(v, "id").trim()
+    obj.push("id", .Str(if id.is_empty() { generated.clone() } else { id }))
+    obj.push("filename", .Str(name))
+    obj.push("mimeType", .Str(mime))
+    let size = queue_value(v, "size").as_f64() ?? 0.0
+    obj.push("size", std.json.Value.from_u64(if size >= 0.0 && size <= 9007199254740991.0 { size.to_u64() } else { 0 }))
+    let source = field_text(v, "source")
+    obj.push("source", .Str(if source == "server" || source == "vscode" { source } else { "local" }))
+    queue_string(mut obj, v, "serverPath")
+    queue_string(mut obj, v, "agentPath")
+    if !projected {
+        obj.push("dataUrl", .Str(url))
+        let original = queue_value(v, "original")
+        let kind = field_text(original, "mimeType").trim()
+        let data = field_text(original, "dataUrl")
+        if !kind.is_empty() && !data.is_empty() {
+            let raw = std.json.object()
+            raw.push("mimeType", .Str(kind))
+            raw.push("dataUrl", .Str(data))
+            if queue_flag(original, "saveOnSend") { raw.push("saveOnSend", .Bool(true)) }
+            obj.push("original", raw.finish())
+        }
+    }
+    .Some(obj.finish())
+}
+
+// The text cites [filename]. When the composer renamed or compressed the file,
+// the path ends in another name, and sending it would lose the file on Edit.
+priv fn queue_wire_name(v: std.json.Value) -> str {
+    let name = field_text(v, "filename")
+    let path = field_text(v, "agentPath")
+    if path.is_empty() { return name }
+    let drive = path.len() > 2 && path.byte(1) == ':' && path.byte(2) == '\\' &&
+        ((path.byte(0) >= 'A' && path.byte(0) <= 'Z') || (path.byte(0) >= 'a' && path.byte(0) <= 'z'))
+    let windows = drive || path.starts_with(r"\\")
+    let end = path.len()
+    while end > 0 && (path.byte(end - 1) == '/' || (windows && path.byte(end - 1) == '\\')) { end -= 1 }
+    let begin = end
+    while begin > 0 && path.byte(begin - 1) != '/' && !(windows && path.byte(begin - 1) == '\\') { begin -= 1 }
+    if path[begin..end] == name { path } else { name }
+}
+
+priv enum QueueInput { Invalid(str) }
+
+// Only copy client-owned fields. Stored send payloads and public queue rows
+// use the same normalized fields, with context and attachment bytes omitted
+// from projections.
+priv fn queue_item(raw: std.json.Value, id: str, created: u64, key: Option<str>, projected: bool, task: Option<ocqueue.Task> = .None)
+    -> std.json.Value fails { QueueInput } {
+    if !raw.is_object() { fail .Invalid("item is required") }
+    let obj = std.json.object()
+    let provenance = queue_value(raw, "scheduledTask")
+    if task is .Some(t) {
+        if field_text(provenance, "projectId") != t.project || field_text(provenance, "taskId") != t.id
+            || raw.get_view("action").is_some() || raw.get_view("goal").is_some() || !queue_value(raw, "sendConfig").is_object() {
+            fail .Invalid("Invalid scheduled message")
+        }
+        let public_task = std.json.object()
+        public_task.push("projectId", .Str(t.project.clone()))
+        public_task.push("taskId", .Str(t.id.clone()))
+        obj.push("scheduledTask", public_task.finish())
+    } else if !provenance.is_null() { fail .Invalid("scheduledTask is server-owned") }
+    obj.push("id", .Str(id.clone()))
+    obj.push("createdAt", std.json.Value.from_u64(created))
+    if key is .Some(k) { obj.push("clientKey", .Str(k.clone())) }
+    let source = field_text(raw, "content")
+    let begin: u64 = 0
+    let end = source.len()
+    while begin < end && source.byte(begin) == 10 { begin += 1 }
+    while end > begin && source.byte(end - 1) == 10 { end -= 1 }
+    let content = source[begin..end].clone()
+    if content.len() > 200000 && queue_prefix(content, 200000).len() != content.len() {
+        fail .Invalid("item content is too long")
+    }
+    let text = if raw.get_view("text").is_some() { field_text(raw, "text") } else { content.clone() }
+    obj.push("content", .Str(content))
+    obj.push("text", .Str(text.clone()))
+    let files: Vec<std.json.Value> = []
+    let attachments = queue_value(raw, "attachments")
+    if attachments.is_array() {
+        for i in 0..attachments.len() {
+            let .Some(v) = attachments.at_view(i) else { fail .Invalid("invalid attachment") }
+            let .Some(file) = queue_attachment(v, "attachment-$id-$i", projected) else { fail .Invalid("invalid attachment") }
+            files.push(move file)
+        }
+    }
+    obj.push("attachments", queue_list(files))
+    let parts: Vec<std.json.Value> = []
+    let context = queue_value(raw, "context")
+    let preview = queue_prefix(field_text(raw, "contextPreview").trim(), 103)
+    if !projected && !preview.is_empty() { obj.push("contextPreview", .Str(preview.clone())) }
+    if context.is_array() {
+        for i in 0..context.len() {
+            let .Some(v) = context.at_view(i) else { fail .Invalid("invalid context part") }
+            let kind = field_text(v, "kind")
+            let part = std.json.object()
+            let body = field_text(v, "text")
+            part.push("kind", .Str(kind.clone()))
+            part.push("text", .Str(body.clone()))
+            if kind == "context" {
+                let metadata = queue_value(v, "metadata")
+                if !metadata.is_object() { fail .Invalid("invalid context part") }
+                if preview.is_empty() { preview = field_text(queue_value(metadata, "openchamberContext"), "text").trim() }
+                part.push("metadata", metadata)
+                queue_string(mut part, v, "instructions")
+            } else if kind == "synthetic" {
+                if queue_message(field_text(v, "id")) { queue_string(mut part, v, "id") }
+            } else if kind != "instruction" { fail .Invalid("invalid context part") }
+            if preview.is_empty() && kind != "instruction" { preview = body.trim() }
+            parts.push(part.finish())
+        }
+    }
+    if !projected { obj.push("context", queue_list(parts)) }
+    if projected && !preview.is_empty() {
+        let first = queue_prefix(preview.split("\n")[0], 100)
+        if first.len() < preview.len() { first.push("...") }
+        obj.push("contextPreview", .Str(first))
+    }
+    let sc = queue_value(raw, "sendConfig")
+    let selection = std.json.object()
+    let model = !field_text(sc, "providerID").trim().is_empty() && !field_text(sc, "modelID").trim().is_empty()
+    if model {
+        for name in ["providerID", "modelID", "agent", "variant"] { queue_string(mut selection, sc, name) }
+        for name in ["keepSessionAgent", "keepSessionModel"] {
+            if queue_flag(sc, name) { selection.push(name, .Bool(true)) }
+        }
+    } else if task.is_some() { queue_string(mut selection, sc, "agent") }
+    obj.push("sendConfig", selection.finish())
+    let empty = files.is_empty() && parts.is_empty()
+    if field_text(raw, "action") == "compact" {
+        if !empty || raw.get_view("goal").is_some() { fail .Invalid("compact action cannot carry message payload") }
+        obj.push("action", .Str("compact"))
+        if field_text(raw, "actionSelection") == "captured" {
+            if !model { fail .Invalid("compact action captured selection is missing") }
+            obj.push("actionSelection", .Str("captured"))
+        }
+    } else {
+        if empty && text.trim().is_empty() { fail .Invalid("item needs text, attachments, or context") }
+        if !model && (task.is_none() || sc.len() != 0 && (sc.len() != 1 || field_text(sc, "agent").trim().is_empty())) {
+            fail .Invalid("item sendConfig with providerID and modelID is required")
+        }
+    }
+    if raw.get_view("goal") is .Some(goal) {
+        if !goal.is_object() { fail .Invalid("invalid goal") }
+        let budget = queue_value(goal, "tokenBudget")
+        if !budget.is_null() && (budget.as_u64() ?? 0) == 0 { fail .Invalid("invalid goal tokenBudget") }
+        if text.trim().is_empty() { fail .Invalid("a goal needs message text") }
+        let record = std.json.object()
+        record.push("tokenBudget", budget)
+        queue_string(mut record, goal, "objective")
+        obj.push("goal", record.finish())
+    }
+    queue_string(mut obj, raw, "agentMention")
+    let skills = queue_value(raw, "skills")
+    let names: Vec<std.json.Value> = []
+    if skills.is_array() {
+        for i in 0..skills.len() {
+            let .Some(skill) = skills.at_view(i) else { continue }
+            let name = (skill.as_str() ?? "").trim()
+            if !name.is_empty() && !names.contains(.Str(name.clone())) { names.push(.Str(name)) }
+        }
+    }
+    if !names.is_empty() { obj.push("skills", queue_list(names)) }
+    obj.finish()
+}
+
+priv fn queue_projection(item: ocqueue.Item) -> Option<std.json.Value> {
+    if !item.manual && item.task is .Some(task) {
+        let run: QueueRun = std.json.decode(item.payload) ?? return .None
+        if run.key.project != task.project || run.key.id != task.id || run.run_id.trim().is_empty()
+            || run.item_id != item.id || run.message_id != item.message_id || item.client_key.is_some() { return .None }
+        let message = std.json.Value.parse(run.payload) ?? return .None
+        return try queue_item(message, item.id, item.created_ms, .None, true, item.task)
+    }
+    let raw = std.json.Value.parse(item.payload) ?? return .None
+    try queue_item(raw, item.id, item.created_ms, item.client_key, true, item.task)
+}
+
+priv fn queue_path(config: Access) -> str { "${config.profile.path}/${project_state(config, queue_home(config), "message-queue.blood.json")}" }
+
+priv fn queue_project(scope: Access) -> Access {
+    let config = scope.clone()
+    config.queue_launch = scope.queue_root.clone()
+    config.queue_root = ""
+    config
+}
+
+priv fn queue_folder(launch: Access, folder: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    managed_chat_open(launch, folder) || project_paths(launch).contains(folder) || checkout_open(launch, folder, "", false, true)
+}
+
+// The queue of another folder without a request that names it. A worktree lies inside the profile,
+// so its queue keeps the pin that lets it use the profile.
+priv fn queue_scoped(launch: Access, folder: str) -> Access needs { std.sys.Fs, std.os.Libc } {
+    let scope = project_scoped(launch, folder)
+    if checkout_open(launch, folder, "", false, true) {
+        scope.checkout_pin = folder_pin(folder)
+        scope.git_origin = launch.git_origin.clone()
+    }
+    queue_project(scope)
+}
+
+priv fn queue_authorized(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if config.queue_launch.is_empty() { return true }
+    if config.durable.home.is_empty() { return false }
+    let launch = config.clone()
+    launch.root = config.queue_launch.clone()
+    launch.queue_launch = ""
+    if config.checkout_pin.is_some() {
+        launch.checkout_pin = .None
+        launch.git_writes = true
+    }
+    queue_folder(launch, config.root)
+}
+
+priv fn queue_init(config: Access) -> QueueOwner needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let owner = queue_load(config)
+    if !config.durable.home.is_empty() {
+        for root in project_paths(config) {
+            let scoped = queue_project(project_scoped(config, root))
+            owner.projects.push(queue_load(scoped))
+        }
+        queue_restore_chats(mut owner, config)
+    }
+    owner
+}
+
+// Managed Chats and worktrees are not registered projects. Recover pending deliveries before
+// the first browser connects, but never treat a checkpoint as a folder grant.
+priv fn queue_restore_chats(mut owner: QueueOwner, config: Access) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !valid_profile(config) { return }
+    let profile = config.profile.path
+    for entry in std.sys.Fs.list(profile) ?? [] {
+        if !entry.name.starts_with("message-queue.blood.") || !entry.name.ends_with(".json") { continue }
+        let path = "$profile/${entry.name}"
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 536870912) ?? continue
+        let file: QueueFile = std.json.decode(bytes.to_str() ?? continue) ?? continue
+        if file.root == config.root || (!managed_chat_open(config, file.root) && !checkout_open(config, file.root, "", false, true)) { continue }
+        let scoped = queue_scoped(config, file.root)
+        if queue_path(scoped) != path { continue }
+        let child = queue_load(scoped)
+        if !child.public_items.is_empty() { owner.projects.push(move child) }
+    }
+}
+
+priv fn queue_load(config: Access) -> QueueOwner needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let now = queue_now()
+    let epoch = "${std.sys.Clock.wall().ns}"
+    let owner = QueueOwner {
+        assist: AssistState { jobs: Map.new(), stored: Map.new(), retire: Map.new() }
+        context_jobs: ContextJobs { waiting: [], busy: Set.new() }
+        queue: ocqueue.Queue.new(epoch, now)
+        root: config.root.clone()
+        profile: config.profile.path.clone()
+        due: Map.new()
+        holds: Set.new()
+        known: Set.new()
+        places: Map.new()
+        events: []
+        public_items: Map.new()
+        runs: Map.new()
+        delivered: Map.new()
+        uncertain: Set.new()
+        reserved: Set.new()
+        tickets: Map.new()
+        posting: Set.new()
+    }
+    if !valid_profile(config) { return owner }
+    let shared = std.json.Value.Null
+    if !config.durable.home.is_empty() {
+        shared = shared_queue(config.profile.path) ?? return owner
+        owner.web_receipts = durable_receipts(shared) ?? return owner
+        if !queue_recover(queue_path(config), shared) { return owner }
+    }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(queue_path(config), 536870912) catch {
+        std.sys.IoError { kind, .. } => {
+            if !(kind is .NotFound) { return owner }
+            std.bytes.Bytes.new()
+        }
+    }
+    let file: QueueFile = if bytes.len() == 0 && !(std.sys.Fs.exists(queue_path(config)) ?? true) {
+        QueueFile { root: config.root.clone(), snapshot: owner.queue.checkpoint() }
+    } else { std.json.decode(bytes.to_str() ?? return owner) ?? return owner }
+    if file.root != config.root { return owner }
+    let restored = ocqueue.Queue.restore(file.snapshot, epoch, now) ?? return owner
+    let imported = !shared.is_null() && (queue_import(mut restored, config.root, shared, file.guarded, file.after) ?? return owner)
+    if !shared.is_null() && queue_recover_imports(mut restored) { imported = true }
+    // The domain deliberately exposes only IDs for live projections. Rebuild
+    // the redacted projection from the private checkpoint once at startup.
+    let state = std.json.Value.parse(if imported { restored.checkpoint() } else { file.snapshot.clone() }) ?? return owner
+    // Both identifiers are unique within a session. Reject conflicting
+    // receipts even when one of the alternatives would match the journal.
+    let receipts = queue_value(state, "receipts")
+    let messages: Set<str> = Set.new()
+    for i in 0..receipts.len() {
+        let .Some(receipt) = receipts.at_view(i) else { return owner }
+        let session = field_text(receipt, "session")
+        let id = field_text(receipt, "id")
+        let message = field_text(receipt, "message_id")
+        let key = "$session:$id"
+        if owner.delivered.contains(key) || !messages.insert("$session:$message") { return owner }
+        owner.delivered.insert(move key, move message)
+    }
+    // An unreadable record must not pass for a task without one.
+    let doubts = queue_value(state, "doubts")
+    for i in 0..doubts.len() {
+        let .Some(d) = doubts.at_view(i) else { return owner }
+        let run: QueueRun = std.json.decode(field_text(queue_value(d, "item"), "payload")) ?? return owner
+        if run.session != field_text(d, "session") || run.message_id != field_text(queue_value(d, "item"), "message_id") { return owner }
+    }
+    let sessions = queue_value(state, "sessions")
+    for i in 0..sessions.len() {
+        let .Some(s) = sessions.at_view(i) else { return owner }
+        let place = field_text(s, "directory")
+        let _ = owner.known.insert(field_text(s, "id"))
+        if place != config.root { owner.places.insert(field_text(s, "id"), place.clone()) }
+        let rows = queue_value(s, "rows")
+        for j in 0..rows.len() {
+            let .Some(row) = rows.at_view(j) else { return owner }
+            if queue_flag(row, "cancelled") { continue }
+            let item: ocqueue.Item = std.json.decode(std.json.encode(queue_value(row, "item"))) ?? return owner
+            let .Some(view_item) = queue_projection(item) else { return owner }
+            // Only a scheduled run may name another folder. It stays inert
+            // unless the launcher confirms that folder again.
+            if place != config.root && (item.manual || item.task.is_none()) { return owner }
+            if owner.public_items.contains(item.id) { return owner }
+            if !item.manual && item.task.is_some() {
+                let run: QueueRun = std.json.decode(item.payload) ?? return owner
+                if run.session != field_text(s, "id") ||
+                    (place != config.root && run.key.project != ocknowledge.project_id(place)) { return owner }
+                if queue_flag(row, "uncertain") { let _ = owner.uncertain.insert(item.id.clone()) }
+                owner.runs.insert(item.id.clone(), move run)
+            }
+            owner.public_items.insert(item.id.clone(), move view_item)
+        }
+    }
+    if imported && !queue_store(config, restored) { return owner }
+    owner.queue = move restored
+    owner.visible_revision = owner.queue.revision()
+    owner.ready = true
+    owner
+}
+
+priv fn QueueOwner.available(q: QueueOwner, config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+    q.ready && !q.stopped && q.root == queue_home(config) && q.profile == config.profile.path && valid_profile(config)
+}
+
+priv fn queue_home(config: Access) -> str {
+    if config.queue_root.is_empty() { config.root.clone() } else { config.queue_root.clone() }
+}
+
+priv fn queue_store(config: Access, queue: ocqueue.Queue) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) { return false }
+    if !config.durable.home.is_empty() { return queue_publish(config, queue) }
+    let raw = std.json.encode(QueueFile { root: queue_home(config), snapshot: queue.checkpoint() })
+    if raw.len() > 536870912 { return false }
+    (try std.sys.Fs.write_atomic(queue_path(config), raw)).is_ok()
+}
+
+priv fn queue_public_items(q: QueueOwner, id: str) -> std.json.Value {
+    let items: Vec<std.json.Value> = []
+    for key in q.queue.ids(id) {
+        if q.public_items.lookup(key) is .Some(item) { items.push(move item) }
+    }
+    queue_list(items)
+}
+
+priv fn QueueOwner.session(q: QueueOwner, id: str) -> std.json.Value {
+    let obj = std.json.object()
+    obj.push("sessionId", .Str(id.clone()))
+    obj.push("directory", .Str(if q.known.contains(id) { q.places.lookup(id) ?? q.root.clone() } else { "" }))
+    obj.push("items", queue_public_items(q,id))
+    if q.queue.sending(id) is .Some(sending) { obj.push("sendingId", .Str(sending)) }
+    else { obj.push("sendingId", .Null) }
+    obj.finish()
+}
+
+priv fn QueueOwner.changed(mut q: QueueOwner, id: str) {
+    let session = std.json.encode(q.session(id))
+    q.visible_revision = std.num.max(q.visible_revision + 1, q.queue.revision())
+    q.events.push("{\"type\":\"openchamber:message-queue.updated\",\"properties\":{\"revision\":${q.visible_revision},\"session\":$session}}")
+}
+
+// Clients compare one revision for the whole server. Raise every folder to the
+// newest one, so its next change always sorts after what they already saw.
+priv fn queue_level(mut q: QueueOwner) {
+    for child in q.projects { q.visible_revision = std.num.max(q.visible_revision, child.visible_revision) }
+    for child in mut q.projects { child.visible_revision = q.visible_revision }
+}
+
+priv fn QueueOwner.prune(mut q: QueueOwner) {
+    let live: Set<str> = Set.new()
+    for s in q.queue.sessions() {
+        for key in q.queue.ids(s) { let _ = live.insert(key.clone()) }
+    }
+    let stale: Vec<str> = []
+    for key in q.public_items.keys_view() {
+        if !live.contains(key) { stale.push(key.clone()) }
+    }
+    for key in stale {
+        let _ = q.public_items.remove(key)
+        let _ = q.runs.remove(key)
+        let _ = q.uncertain.remove(key)
+        let _ = q.reserved.remove(key)
+        let _ = q.tickets.remove(key)
+        let _ = q.posting.remove(key)
+    }
+}
+
+priv fn queue_needs_feed(q: QueueOwner) -> bool {
+    if q.online || q.stopped { return false }
+    if q.ready && !q.public_items.is_empty() { return true }
+    for child in q.projects { if child.ready && !child.public_items.is_empty() { return true } }
+    false
+}
+
+priv fn queue_drain(mut q: QueueOwner, config: Access) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
+    let out = std.mem.replace(mut q.events, [])
+    for child in mut q.projects {
+        if child.events.is_empty() { continue }
+        let frames = std.mem.take(mut child.events)
+        if queue_folder(config, child.root) {
+            for frame in frames { out.push(frame.clone()) }
+        }
+    }
+    queue_level(mut q)
+    out
+}
+
+priv fn queue_connected(mut q: QueueOwner, online: bool) needs { std.sys.Clock } {
+    for child in mut q.projects { queue_connected(mut child, online) }
+    if !online { assist_disconnect(mut q); notice_gap(mut q) }
+    if !online { q.invalidated = true; q.reserved = Set.new() }
+    q.online = online
+    if online {
+        q.queue.reconnect()
+        for id in q.queue.sessions() { q.due.insert(id.clone(), queue_now() + 500) }
+    }
+}
+
+priv fn queue_hold(mut q: QueueOwner, id: str, held: bool) needs { std.sys.Clock } {
+    if held {
+        let _ = q.holds.insert(id.clone())
+        if q.queue.sending(id) is .Some(key) { let _ = q.reserved.remove(key) }
+    }
+    else {
+        let _ = q.holds.remove(id)
+        if !q.queue.ids(id).is_empty() { q.due.insert(id.clone(), queue_now() + 500) }
+    }
+}
+
+priv fn queue_stop(mut q: QueueOwner) {
+    q.stopped = true
+    for child in mut q.projects { child.stopped = true }
+}
+
+priv fn queue_ready(q: QueueOwner, config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+    !q.dirty && q.available(config)
+}
+
+priv fn queue_runs(q: QueueOwner) -> Vec<QueueRun> {
+    let runs: Vec<QueueRun> = []
+    if !q.ready || q.dirty || q.stopped { return runs }
+    for session in q.queue.sessions() {
+        for id in q.queue.ids(session) {
+            if q.runs.lookup(id) is .Some(run) { runs.push(move run) }
+        }
+    }
+    runs
+}
+
+priv fn queue_matches(q: QueueOwner, run: QueueRun) -> bool {
+    let .Some(saved) = q.runs.get_view(run.item_id) else { return false }
+    saved.key.project == run.key.project && saved.key.id == run.key.id && saved.run_id == run.run_id
+        && saved.session == run.session && saved.message_id == run.message_id && saved.due == run.due
+        && saved.payload == run.payload
+}
+
+priv fn queue_uncertain(q: QueueOwner, run: QueueRun) -> bool {
+    q.uncertain.contains(run.item_id) && queue_matches(q, run)
+}
+
+// Only a committed receipt is positive evidence. In particular, pruning,
+// cancellation and an interrupted reservation all leave delivery unproven.
+priv fn queue_delivered(q: QueueOwner, run: QueueRun) -> bool {
+    if !q.ready || q.dirty || q.stopped || !safe_id(run.session) { return false }
+    q.delivered.lookup("${run.session}:${run.item_id}") == .Some(run.message_id.clone())
+}
+
+// Only the standalone scheduler shares a Core with the move participant.
+// The caller holds the queue mutex until the enqueue has been persisted.
+priv fn local_enqueue_run(mut q: QueueOwner, config: Access, run: QueueRun, now: u64) -> bool
+    needs { MoveWriters, std.sys.Fs, std.os.Libc } {
+    move_schedule_allowed(config, run.session) && queue_enqueue_run(mut q, config, run, now)
+}
+
+// Host holds its writer lock across live grant checks and the corresponding
+// transition. No scheduled operation constructs an HTTP request here.
+priv fn queue_enqueue_run(mut q: QueueOwner, config: Access, run: QueueRun, now: u64) -> bool
+    needs { std.sys.Fs, std.os.Libc } {
+    if q.dirty || !q.available(config) || q.public_items.contains(run.item_id)
+        || refusal(config, config.root, false).is_some() { return false }
+    // One session cannot hold messages for two folders.
+    if !q.queue.ids(run.session).is_empty() && (q.places.lookup(run.session) ?? q.root.clone()) != config.root { return false }
+    let raw = std.json.Value.parse(run.payload) ?? return false
+    let item = ocqueue.Item {
+        id: run.item_id.clone()
+        created_ms: now
+        message_id: run.message_id.clone()
+        task: .Some(run.key.clone())
+        payload: std.json.encode(run)
+        command: field_text(raw, "text").starts_with("/")
+    }
+    let .Some(projection) = queue_projection(item) else { return false }
+    let next = q.queue.clone()
+    let added = next.enqueue(run.session, config.root, move item) ?? return false
+    if added != .Some(run.item_id.clone()) || !queue_store(config, next) { return false }
+    q.queue = move next
+    let _ = q.known.insert(run.session.clone())
+    if config.root == q.root { let _ = q.places.remove(run.session) }
+    else { q.places.insert(run.session.clone(), config.root.clone()) }
+    q.runs.insert(run.item_id.clone(), run.clone())
+    q.public_items.insert(run.item_id.clone(), move projection)
+    q.due.insert(run.session.clone(), now + 500)
+    q.changed(run.session)
+    true
+}
+
+priv fn queue_reserve_run(mut q: QueueOwner, config: Access, run: QueueRun, activity: ocqueue.Activity, now: u64)
+    -> Option<ocqueue.Ticket> needs { std.sys.Fs, std.os.Libc } {
+    if !(activity is .Idle) || q.dirty || !q.online || !q.available(config) || q.holds.contains(run.session)
+        || !queue_matches(q, run) || q.uncertain.contains(run.item_id) || refusal(config, config.root, false).is_some() { return .None }
+    let .Some(p) = q.queue.probe(run.session) else { return .None }
+    if p.id != run.item_id || p.directory != config.root { return .None }
+    let next = q.queue.clone()
+    let gate = ocqueue.Gate { now_ms: now, connected: true, held: false, activity }
+    let decision = next.reserve(p, gate) ?? return .None
+    let .Save(t) = decision else { return .None }
+    // A manual run starts next to an open record only after a confirmation.
+    // This save spends it, so the same confirmation never sends twice.
+    if run.due.is_none() { next.retry(run.key, run.run_id) }
+    if !queue_store(config, next) { return .None }
+    // Saving is the only durable right to advance this exact in-memory flight.
+    // A restart reconstructs uncertainty, never the transient permission.
+    q.queue = move next
+    let _ = q.uncertain.insert(t.id.clone())
+    let posted = q.queue.saved(t, now) ?? return .None
+    if !(posted is .Post(_)) { return .None }
+    let _ = q.reserved.insert(t.id.clone())
+    q.tickets.insert(t.id.clone(), t.clone())
+    q.changed(t.session)
+    .Some(t.clone())
+}
+
+priv fn queue_before_send(mut q: QueueOwner, config: Access, ticket: ocqueue.Ticket, check: QueueRun -> bool)
+    -> bool needs { std.sys.Fs, std.os.Libc } {
+    if !q.queue.permitted(ticket) || !q.reserved.remove(ticket.id) { return false }
+    let .Some(run) = q.runs.get_view(ticket.id) else { return false }
+    if q.dirty || !q.online || !q.available(config) || q.holds.contains(ticket.session)
+        || refusal(config, config.root, false).is_some() || !check(run) { return false }
+    q.posting.insert(ticket.id.clone())
+}
+
+priv fn queue_commit_run(mut q: QueueOwner, config: Access, move next: ocqueue.Queue, session: str, wake: u64)
+    -> bool needs { std.sys.Fs, std.os.Libc } {
+    if !queue_store(config, next) { return false }
+    q.queue = move next
+    q.prune()
+    q.changed(session)
+    if q.queue.ids(session).is_empty() { let _ = q.due.remove(session) }
+    else { q.due.insert(session.clone(), wake) }
+    true
+}
+
+priv fn queue_finish_run(mut q: QueueOwner, config: Access, ticket: ocqueue.Ticket, result: ocqueue.Completion, now: u64)
+    -> bool needs { std.sys.Fs, std.os.Libc } {
+    if q.dirty || !q.available(config) || !q.runs.contains(ticket.id) || !q.queue.permitted(ticket)
+        || result is .SaveFailed { return false }
+    if !q.posting.contains(ticket.id) && !(result is .TargetRefused) { return false }
+    if q.posting.contains(ticket.id) && result is .TargetRefused { return false }
+    let next = q.queue.clone()
+    let completion = if result is .Rejected { ocqueue.Completion.TargetRefused } else { result }
+    let _ = next.finish(ticket, completion, now) ?? return false
+    if !q.posting.contains(ticket.id) {
+        if q.runs.get_view(ticket.id) is .Some(run) { next.reopen(run.run_id) }
+    }
+    if result is .Accepted {
+        if q.runs.get_view(ticket.id) is .Some(run) { let _ = next.use_slot(run.key, run.due ?? 0, now) }
+    }
+    if !queue_commit_run(mut q, config, move next, ticket.session, now + 500) { return false }
+    if result is .Accepted {
+        q.delivered.insert("${ticket.session}:${ticket.id}", ticket.message_id.clone())
+    }
+    let _ = q.reserved.remove(ticket.id)
+    let _ = q.tickets.remove(ticket.id)
+    let _ = q.posting.remove(ticket.id)
+    true
+}
+
+// Give back a reservation whose request was never made. The run waits in the
+// queue as before, and a record it was to replace asks again.
+priv fn queue_release_run(mut q: QueueOwner, config: Access, ticket: ocqueue.Ticket, now: u64) -> bool
+    needs { std.sys.Fs, std.os.Libc } {
+    if q.dirty || !q.available(config) || q.posting.contains(ticket.id) { return false }
+    let .Some(run) = q.runs.lookup(ticket.id) else { return false }
+    let next = q.queue.clone()
+    next.unreserve(ticket) ?? return false
+    next.reopen(run.run_id)
+    if !queue_commit_run(mut q, config, move next, ticket.session, now + 500) { return false }
+    let _ = q.uncertain.remove(ticket.id)
+    let _ = q.reserved.remove(ticket.id)
+    let _ = q.tickets.remove(ticket.id)
+    true
+}
+
+priv fn queue_cancel_run(mut q: QueueOwner, config: Access, run: QueueRun) -> bool
+    needs { std.sys.Fs, std.os.Libc } {
+    if q.dirty || !q.available(config) || !queue_matches(q, run) || q.posting.contains(run.item_id)
+        || q.uncertain.contains(run.item_id) && q.queue.sending(run.session) != .Some(run.item_id.clone()) { return false }
+    let next = q.queue.clone()
+    next.cancel_task(run.key)
+    if q.tickets.lookup(run.item_id) is .Some(t) {
+        let outcome = next.finish(t, .TargetRefused, 0) ?? return false
+        if !(outcome is .Cancelled) { return false }
+        next.reopen(run.run_id)
+    }
+    queue_commit_run(mut q, config, move next, run.session, 0)
+}
+
+// Let the other messages of this chat go before a run that cannot be sent now.
+// The run stays unsent in the queue.
+priv fn queue_yield(mut q: QueueOwner, config: Access, run: QueueRun, now: u64) needs { std.sys.Fs, std.os.Libc } {
+    if q.dirty || !q.available(config) || !queue_matches(q, run) || queue_uncertain(q, run) ||
+        q.queue.sending(run.session).is_some() { return }
+    let order: Vec<str> = []
+    for id in q.queue.ids(run.session) { if id != run.item_id { order.push(id.clone()) } }
+    if order.is_empty() || q.queue.ids(run.session)[order.len()] == run.item_id { return }
+    order.push(run.item_id.clone())
+    let next = q.queue.clone()
+    next.reorder(run.session, order) ?? return
+    let _ = queue_commit_run(mut q, config, move next, run.session, now + 500)
+}
+
+// The runs of this task that left the queue with an unknown outcome.
+priv fn queue_doubts(q: QueueOwner, key: ocqueue.Task) -> Vec<QueueRun> {
+    let runs: Vec<QueueRun> = []
+    for item in q.queue.doubts(key) {
+        runs.push(std.json.decode<QueueRun>(item.payload) ?? continue)
+    }
+    runs
+}
+
+// The occurrence of a run that ended without a send. A sent run saves its own
+// together with the receipt. If this save fails, only an older project file
+// that comes back can still start the occurrence.
+priv fn queue_use_slot(mut q: QueueOwner, config: Access, key: ocqueue.Task, due: u64, now: u64)
+    needs { std.sys.Fs, std.os.Libc } {
+    if q.dirty || !q.available(config) { return }
+    let next = q.queue.clone()
+    if next.use_slot(key, due, now) && queue_store(config, next) { q.queue = move next }
+}
+
+priv fn queue_slot_used(q: QueueOwner, key: ocqueue.Task, due: u64, now: u64) -> bool {
+    if q.queue.slot_used(key, due, now) { return true }
+    for run in queue_doubts(q, key) {
+        if run.due == .Some(due) || queue_imported_slot(run, due, now) { return true }
+    }
+    false
+}
+
+priv fn queue_doubted(q: QueueOwner, run: QueueRun) -> bool {
+    for old in queue_doubts(q, run.key) { if old.message_id == run.message_id && old.session == run.session { return true } }
+    false
+}
+
+// The runs that Run now asks about, oldest first.
+priv fn queue_open_doubts(q: QueueOwner, key: ocqueue.Task) -> Vec<QueueRun> {
+    let runs: Vec<QueueRun> = []
+    for item in q.queue.open_doubts(key) {
+        runs.push(std.json.decode<QueueRun>(item.payload) ?? continue)
+    }
+    runs
+}
+
+// The send of this run started, is over and has no known outcome.
+priv fn queue_interrupted(q: QueueOwner, run: QueueRun) -> bool {
+    queue_uncertain(q, run) && !q.posting.contains(run.item_id) && !q.reserved.contains(run.item_id) &&
+        q.queue.sending(run.session) != .Some(run.item_id.clone())
+}
+
+// Free the queue from a run whose send was interrupted, and keep the run on
+// record. A send that is still in progress keeps its message.
+priv fn queue_set_aside(mut q: QueueOwner, config: Access, run: QueueRun, now: u64) -> bool
+    needs { std.sys.Fs, std.os.Libc } {
+    if q.dirty || !q.available(config) { return false }
+    if queue_doubted(q, run) { return true }
+    if !queue_uncertain(q, run) || q.posting.contains(run.item_id) { return false }
+    let next = q.queue.clone()
+    next.set_aside(run.session, run.item_id) ?? return false
+    let _ = next.use_slot(run.key, run.due ?? 0, now)
+    queue_commit_run(mut q, config, move next, run.session, now + 500)
+}
+
+priv fn queue_confirm(mut q: QueueOwner, config: Access, run: QueueRun, now: u64) -> bool
+    needs { std.sys.Fs, std.os.Libc } {
+    if q.dirty || !q.available(config) { return false }
+    let next = q.queue.clone()
+    next.confirm(run.session, run.message_id) ?? return false
+    let _ = next.use_slot(run.key, run.due ?? 0, now)
+    if !queue_commit_run(mut q, config, move next, run.session, now + 500) { return false }
+    q.delivered.insert("${run.session}:${run.item_id}", run.message_id.clone())
+    true
+}
+
+priv fn queue_recover_run(mut q: QueueOwner, config: Access, run: QueueRun, evidence: ocqueue.Evidence, now: u64)
+    -> bool needs { std.sys.Fs, std.os.Libc } {
+    let .Found(id) = evidence else { return false }
+    if id != run.message_id || q.dirty || !q.available(config) || !queue_uncertain(q, run) { return false }
+    let .Some(p) = q.queue.probe(run.session) else { return false }
+    if p.id != run.item_id || p.directory != config.root { return false }
+    // Evidence only. Never advance through HistoryAbsent to a new Post.
+    let next = q.queue.clone()
+    let gate = ocqueue.Gate { now_ms: now, connected: true, held: false, activity: .Idle }
+    let decision = next.reserve(p, gate) ?? return false
+    let .Save(t) = decision else { return false }
+    let saved = next.saved(t, now) ?? return false
+    if !(saved is .Inbox) { return false }
+    let recovered = next.observe(t, evidence, now) ?? return false
+    if !(recovered is .Recovered) { return false }
+    let _ = next.use_slot(run.key, run.due ?? 0, now)
+    if !queue_commit_run(mut q, config, move next, run.session, now + 500) { return false }
+    q.delivered.insert("${run.session}:${run.item_id}", run.message_id.clone())
+    true
+}
+
+priv fn queue_event(mut q: QueueOwner, config: Access, payload: std.json.Value, source: str)
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let event = field_text(payload,"type")
+    if event == "session.idle" || event == "session.execution.succeeded" || event == "session.execution.failed" ||
+        event == "session.execution.interrupted" || event == "session.deleted" {
+        q.team_due = 0
+    }
+    let location = field_text(queue_value(payload, "location"), "directory")
+    let folder = if location.is_empty() || location == "global" { source.clone() } else { location.clone() }
+    for child in mut q.projects {
+        if child.root != folder && folder != "global" { continue }
+        if !child.public_items.is_empty() && queue_folder(config, child.root) {
+            let scoped = queue_scoped(config, child.root)
+            queue_observe(mut child, scoped, payload, folder)
+        }
+    }
+    queue_observe(mut q, config, payload, folder)
+}
+
+priv fn queue_observe(mut q: QueueOwner, config: Access, payload: std.json.Value, directory: str)
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    if !q.ready || q.stopped { return }
+    let kind = field_text(payload, "type")
+    let data = payload.get("data") ?? queue_value(payload, "properties")
+    let id = field_text(data, "sessionID")
+    let info = queue_value(data, "info")
+    if id.is_empty() { id = field_text(info, if kind == "message.updated" { "sessionID" } else { "id" }) }
+    if id.is_empty() && kind == "session.deleted" { id = field_text(data, "id") }
+    if !q.known.contains(id) { return }
+    if directory == "global" {
+        // An unplaced event can wake a fresh Core probe, never delete another folder's row.
+        if !q.queue.ids(id).is_empty() { q.due.insert(id.clone(), queue_now() + 500) }
+        return
+    }
+    if !directory.is_empty() && directory != (q.places.lookup(id) ?? q.root.clone()) { return }
+    if kind == "session.deleted" {
+        q.queue.delete_session(id) ?? return
+        q.dirty = !queue_store(config, q.queue)
+        let _ = q.due.remove(id)
+        q.prune()
+        q.changed(id)
+        let _ = q.known.remove(id)
+        let _ = q.places.remove(id)
+        return
+    }
+    let now = queue_now()
+    if kind == "session.execution.interrupted" || kind == "session.idle" && queue_flag(data, "aborted") {
+        if q.queue.sending(id) is .Some(key) { let _ = q.reserved.remove(key) }
+        q.queue.abort(id, now) ?? return
+    }
+    if q.queue.ids(id).is_empty() { return }
+    let completed = kind == "message.updated" && field_text(info, "role") == "assistant"
+        && queue_value(queue_value(info, "time"), "completed").as_u64().is_some()
+    if kind == "session.execution.started" || kind == "session.retry.scheduled" || kind == "session.status" && field_text(queue_value(data, "status"), "type") != "idle" {
+        if q.probing == id { q.invalidated = true }
+        if q.queue.sending(id) is .Some(key) { let _ = q.reserved.remove(key) }
+        let _ = q.due.remove(id)
+    } else if kind == "session.execution.succeeded" || kind == "session.execution.failed" || kind == "session.execution.interrupted" || kind == "session.idle"
+        || kind == "session.status" || completed || kind == "session.compaction.ended" {
+        q.due.insert(id.clone(), now + 500)
+    }
+}
+
+priv enum QueueAction {
+    Add(ocqueue.Item)
+    TakeAll
+    Order(Vec<str>)
+    Clear
+    Take(str)
+    Cancel(str)
+    Remove(str)
+}
+
+priv fn queue_request(req: http.Request, directory: str, now: u64, nonce: str) -> QueueAction fails { QueueInput } {
+    let arg = req.param(1) ?? ""
+    match req.route_id {
+        112 => return .TakeAll,
+        114 => return .Clear,
+        115 => return .Take(arg.clone()),
+        116 => {
+            if !queue_key(arg) { fail .Invalid("clientKey is invalid") }
+            return .Cancel(arg.clone())
+        },
+        117 => return .Remove(arg.clone()),
+        111 | 113 => {},
+        _ => fail .Invalid("Invalid message queue route"),
+    }
+    let body = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? fail .Invalid("Invalid JSON"))
+    if req.route_id == 113 {
+        let ids = queue_value(body, "itemIds")
+        if !ids.is_array() { fail .Invalid("itemIds must be a list of ids") }
+        let order: Vec<str> = []
+        for i in 0..ids.len() {
+            let .Some(value) = ids.at_view(i) else { fail .Invalid("itemIds must be a list of ids") }
+            let id = value.as_str() ?? ""
+            if id.trim().is_empty() { fail .Invalid("itemIds must be a list of ids") }
+            order.push(move id)
+        }
+        return .Order(move order)
+    }
+    if ocknowledge.clean(field_text(body, "directory")).is_empty() { fail .Invalid("directory is required") }
+    if ocknowledge.clean(field_text(body, "directory")) != directory { fail .Invalid("Directory not authorized") }
+    let key: Option<str> = .None
+    if body.get_view("clientKey").is_some() {
+        let k = field_text(body, "clientKey")
+        if !queue_key(k) { fail .Invalid("clientKey is invalid") }
+        key = .Some(k)
+    }
+    let id = "queued-$now-$nonce"
+    let raw = queue_item(queue_value(body, "item"), id, now, key, false)?
+    let files = queue_value(raw, "attachments")
+    for i in 0..files.len() {
+        let .Some(file) = files.at_view(i) else { fail .Invalid("invalid attachment") }
+        if !field_text(file, "dataUrl").starts_with("data:") { fail .Invalid("invalid attachment") }
+    }
+    let compact = field_text(raw, "action") == "compact"
+    .Add(ocqueue.Item {
+        id: move id
+        message_id: "msg_${nonce}z"
+        created_ms: now
+        client_key: move key
+        compact
+        command: !compact && field_text(raw, "text").starts_with("/")
+        payload: std.json.encode(raw)
+    })
+}
+
+priv fn queue_apply(mut queue: ocqueue.Queue, id: str, directory: str, op: QueueAction, mut result: std.json.ObjectBuilder)
+    fails { ocqueue.Error } {
+    match op {
+        .Add(item) => {
+            let added = queue.enqueue(id, directory, item.clone())?
+            if added is .Some(key) { result.push("itemId", .Str(key.clone())) }
+            else { result.push("itemId", .Null) }
+        },
+        .TakeAll => {
+            let values: Vec<std.json.Value> = []
+            for item in queue.take_all(id)? {
+                values.push(std.json.Value.parse(item.payload) ?? fail .Corrupt)
+            }
+            result.push("items", queue_list(values))
+        },
+        .Order(ids) => queue.reorder(id, ids)?,
+        .Clear => {
+            // Anything else is left to the clearing itself.
+            for key in queue.ids(id) { queue.set_aside(id, key) catch { ocqueue.Error.Conflict | ocqueue.Error.Missing => continue, _ => ? } }
+            queue.clear(id)?
+        },
+        .Take(key) => {
+            let item = queue.take(id, key)?
+            result.push("item", std.json.Value.parse(item.payload) ?? fail .Corrupt)
+        },
+        .Cancel(key) => queue.cancel(id, key)?,
+        // A task's interrupted send stays on record. A send in progress is
+        // refused by both.
+        .Remove(key) => {
+            if !(try queue.set_aside(id, key)).is_ok() { queue.remove(id, key)? }
+        },
+    }
+}
+
+priv fn queue_change_apply(mut q: QueueOwner, config: Access, id: str, op: QueueAction, now: u64) -> http.Response
+    needs { std.sys.Fs, std.os.Libc } {
+    if !q.available(config) || q.dirty { return problem(503, "Message queue unavailable") }
+    if op is .Add(_) && q.places.contains(id) {
+        if !q.queue.ids(id).is_empty() { return problem(403, "Directory not authorized") }
+        let _ = q.places.remove(id)
+    }
+    let answer = std.json.object()
+    if op is .Cancel(key) && q.web_receipts.contains("$id:$key") { return problem(409, "message was already sent") }
+    if op is .Add(item) && item.client_key is .Some(key) && q.web_receipts.lookup("$id:$key") is .Some(sent) {
+        answer.push("itemId", .Str(sent.clone()))
+        answer.push("revision", std.json.Value.from_u64(q.visible_revision))
+        answer.push("session", q.session(id))
+        return json(200, std.json.encode(answer.finish()))
+    }
+    let next = q.queue.clone()
+    queue_apply(mut next, id, q.root, op, mut answer) catch {
+        ocqueue.Error.Missing => return problem(404, "queued message not found"),
+        ocqueue.Error.Invalid => return problem(400, "itemIds must list every queued message exactly once"),
+        ocqueue.Error.Conflict => {
+            if op is .Add(_) { return problem(409, "message queue is full") }
+            if op is .Take(key) && q.queue.sending(id) != .Some(key.clone()) {
+                return problem(409, "queued actions cannot be taken")
+            }
+            if op is .Cancel(k) {
+                let active = q.queue.sending(id) ?? ""
+                let item = q.public_items.lookup(active) ?? .Null
+                if field_text(item, "clientKey") != k { return problem(409, "message was already sent") }
+            }
+            return problem(409, "message is being sent")
+        },
+        ocqueue.Error.Corrupt | ocqueue.Error.Stale => return problem(500, "Failed to update message queue"),
+    }
+    let changed = next.revision() != q.queue.revision()
+    let previous = q.queue.sessions()
+    if changed {
+        // Never lose unresolved evidence through a client edit. Its owner may
+        // remove the message once no send is in progress, and the record stays.
+        for key in q.uncertain.items_view() {
+            let .Some(run) = q.runs.get_view(key) else { return problem(503, "Message queue unavailable") }
+            if !next.ids(run.session).contains(key) && (q.posting.contains(key) || !next.doubted(run.session, key)) {
+                return problem(409, "message is being sent")
+            }
+        }
+        let projection: Option<std.json.Value> = .None
+        if op is .Add(item) {
+            projection = queue_projection(item)
+            if projection.is_none() { return problem(500, "Failed to queue message") }
+        }
+        if !queue_store(config, next) { return problem(500, "Failed to save message queue") }
+        if op is .Add(item) && projection is .Some(value) {
+            let _ = q.known.insert(id.clone())
+            q.public_items.insert(item.id.clone(), move value)
+        }
+    }
+    // Early cancellation changes the process-local set without a revision.
+    q.queue = move next
+    if changed {
+        q.prune()
+        for old in previous {
+            if old != id && q.queue.ids(old).is_empty() {
+                q.changed(old)
+                let _ = q.due.remove(old)
+                let _ = q.known.remove(old)
+                let _ = q.places.remove(old)
+            }
+        }
+        q.changed(id)
+        if q.queue.ids(id).is_empty() { let _ = q.due.remove(id) }
+        else { q.due.insert(id.clone(), now + 500) }
+    }
+    answer.push("revision", std.json.Value.from_u64(q.visible_revision))
+    answer.push("session", q.session(id))
+    json(200, std.json.encode(answer.finish()))
+}
+
+// All reservations and completions use the same owner, including a completion
+// after revocation. A response to an in-flight post still needs its receipt.
+priv fn queue_in<T>(mut q: QueueOwner, config: Access, work: (mut QueueOwner) -> T)
+    -> Option<T> {
+    queue_level(mut q)
+    if q.root == config.root { return .Some(work(mut q)) }
+    for child in mut q.projects {
+        if child.root == config.root { return .Some(work(mut child)) }
+    }
+    .None
+}
+
+// The caller has checked that the folder is open. Its queue loads only once.
+priv fn queue_open(mut q: QueueOwner, config: Access) -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    for child in q.projects { if child.root == config.root { return true } }
+    let chat = managed_chat_name(config, config.root) || config.checkout_pin.is_some()
+    if chat && q.projects.len() >= PROJECT_LIMIT {
+        // A receipt-only owner can be reopened from its checkpoint.
+        // Completed chats must not consume the registered-project limit.
+        q.projects.retain { child =>
+            !(managed_chat_name(config, child.root) || inside(child.root, "${config.profile.path}/worktrees")) || child.running || child.dirty ||
+                !child.events.is_empty() || !child.queue.can_unload()
+        }
+    }
+    // Confirmed projects have a limit of their own.
+    if chat && q.projects.len() >= PROJECT_LIMIT * 2 { return false }
+    let child = queue_load(config)
+    queue_connected(mut child, q.online)
+    q.projects.push(move child)
+    queue_level(mut q)
+    true
+}
+
+// A scheduled run waits in the launch queue while messages for the same chat
+// wait in its own folder. Clients expect one entry for a chat.
+priv fn queue_joined(first: std.json.Value, second: std.json.Value) -> std.json.Value {
+    let items: Vec<std.json.Value> = []
+    for list in [queue_value(first, "items"), queue_value(second, "items")] {
+        for i in 0..list.len() { items.push(list.at(i) ?? .Null) }
+    }
+    let sending = queue_value(first, "sendingId")
+    let out = std.json.object()
+    out.push("sessionId", queue_value(first, "sessionId"))
+    out.push("directory", queue_value(first, "directory"))
+    out.push("items", queue_list(items))
+    out.push("sendingId", if sending.is_null() { queue_value(second, "sendingId") } else { sending })
+    out.finish()
+}
+
+// Clients read the launch folder once for the whole server. A paired computer
+// (limited) sees no other confirmed project here, as in its remaining requests.
+priv fn queue_snapshot(mut q: QueueOwner, config: Access, limited: bool) -> str
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let open: Vec<str> = []
+    if config.queue_launch.is_empty() && !limited {
+        open = project_paths(config)
+        // A project confirmed after startup may already have saved messages.
+        if !config.durable.home.is_empty() {
+            for path in open { let _ = queue_open(mut q, queue_project(project_scoped(config, path))) }
+        }
+    }
+    let sessions: Vec<std.json.Value> = []
+    for id in q.queue.sessions() {
+        if q.places.lookup(id) is .Some(place) { if !open.contains(place) { continue } }
+        sessions.push(q.session(id))
+    }
+    if config.queue_launch.is_empty() {
+        for child in q.projects {
+            // One unreadable file must not hide the messages of other folders.
+            // Requests for that folder itself still report the failure.
+            if !child.ready || !(open.contains(child.root) || managed_chat_open(config, child.root) ||
+                (!limited && checkout_open(config, child.root, "", false, true))) { continue }
+            for id in child.queue.sessions() {
+                let entry = child.session(id)
+                let known = for i in 0..sessions.len() {
+                    if field_text(sessions[i], "sessionId") != id || field_text(sessions[i], "directory") != child.root { continue }
+                    let joined = queue_joined(sessions[i], entry)
+                    sessions[i] = move joined
+                    break true
+                } else { false }
+                if !known { sessions.push(move entry) }
+            }
+        }
+    }
+    "{\"revision\":${q.visible_revision},\"sessions\":${std.json.encode(sessions)}}"
+}
+
+priv fn queue_api(req: http.Request, scope: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Outcome
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let config = queue_project(scope)
+    if !valid_profile(config) { return .Reply(problem(503, "Private profile unavailable")) }
+    let .Some(params) = parameters(req) else { return .Reply(problem(400, "Invalid query")) }
+    for (name, value) in params {
+        if name != "directory" && name != "location[directory]" { return .Reply(problem(400, "Invalid query")) }
+        if value != config.root { return .Reply(problem(403, "Directory not authorized")) }
+    }
+    if !config.queue_launch.is_empty() {
+        let opened = owner.with_mutex { mut q =>
+            if q.stopped || q.root != config.queue_launch || !queue_authorized(config) { return false }
+            queue_open(mut q, config)
+        }
+        if !opened { return .Reply(problem(403, "Directory not authorized")) }
+    }
+    if req.route_id == 110 {
+        let limited = req.header("authorization").is_some() && !owner_request(req, scope) && !device_request(req, scope)
+        let response = owner.with_mutex { mut root => queue_in(mut root, config) { mut q =>
+            if !queue_authorized(config) { return problem(403, "Directory not authorized") }
+            if !q.available(config) || q.dirty { return problem(503, "Message queue unavailable") }
+            json(200, queue_snapshot(mut q, config, limited))
+        } }
+        return .Reply(response ?? problem(503, "Message queue unavailable"))
+    }
+    let id = req.param(0) ?? ""
+    if id.len() < 4 || id.len() > 128 || !safe_id(id) { return .Reply(problem(400, "sessionId is invalid")) }
+    if req.route_id == 111 || req.route_id == 113 {
+        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return .Reply(problem(415, "Expected application/json"))
+        }
+    }
+    let now = queue_now()
+    let nonce = "${std.sys.Clock.wall().ns}${std.sys.Clock.now()}"
+    let op = queue_request(req, config.root, now, nonce) catch {
+        QueueInput.Invalid(message) => return .Reply(problem(if message == "Directory not authorized" { 403 } else { 400 }, message)),
+    }
+    if req.route_id == 111 {
+        if refusal(config, config.root, false) is .Some(denied) { return .Reply(denied) }
+    }
+    let response = owner.with_mutex { mut root => queue_in(mut root, config) { mut q =>
+        if !queue_authorized(config) { return problem(403, "Directory not authorized") }
+        queue_change_apply(mut q, config, id, op, now)
+    } }
+    .Reply(response ?? problem(503, "Message queue unavailable"))
+}
+
+priv fn queue_fetch(config: Access, path: str, body: Option<str>, ms: u64 = 15000) -> Option<http.ClientResponse>
+    needs { http.Client, std.sys.Fs, std.os.Libc } {
+    if config.upstream == 0 || !queue_authorized(config) { return .None }
+    if !config.session_tree_root.path.is_empty() && config.session_tree_root.path != config.root {
+        if !loop_tree_request(config,path,body) { return .None }
+    } else if !valid_profile(config) { return .None }
+    if refusal(config, config.root, false).is_some() { return .None }
+    let .Some(req) = signed_request(config, path, body) else { return .None }
+    try opencode_execute(req.with_max_response_bytes(16777216).with_timeout(http.ClientTimeout {
+        connect_ms: ms, headers_ms: ms, idle_ms: ms, total_ms: ms
+    }))
+}
+
+priv fn queue_read(config: Access, path: str, ms: u64 = 15000) -> Option<std.json.Value> needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let .Some(reply) = queue_fetch(config, path, .None, ms) else { return .None }
+    if reply.status != 200 { return .None }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .None
+    let directory = field_text(queue_value(doc, "location"), "directory")
+    if !directory.is_empty() && directory != config.root { return .None }
+    if doc.get_view("data").is_some() && doc.get_view("cursor").is_none() {
+        return try doc.get("data")
+    }
+    .Some(move doc)
+}
+
+priv fn queue_target(config: Access, id: str, ms: u64 = 15000) -> Option<std.json.Value> needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let .Some(session) = queue_read(config, "/api/session/$id", ms) else { return .None }
+    let location = field_text(queue_value(session, "location"), "directory")
+    let direct = field_text(session, "directory")
+    if field_text(session, "id") != id || queue_flag(queue_value(session, "metadata"), "hidden")
+        || location.is_empty() && direct.is_empty()
+        || !location.is_empty() && location != config.root || !direct.is_empty() && direct != config.root { return .None }
+    .Some(move session)
+}
+
+priv fn queue_idle(config: Access, id: str) -> ocqueue.Activity needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let .Some(active) = queue_read(config, "/api/session/active") else { return .Unknown }
+    if !active.is_object() { return .Unknown }
+    if active.get_view(id) is .Some(entry) {
+        if entry.is_object() { return .Busy }
+        return .Unknown
+    }
+    if queue_target(config, id).is_none() { return .Unknown }
+    let .Some(page) = queue_read(config, "/api/session/$id/message?limit=2") else { return .Unknown }
+    let rows = if page.is_array() { page } else { queue_value(page, "data") }
+    if !rows.is_array() { return .Unknown }
+    if rows.at_view(0) is .Some(last) {
+        if !last.is_object() { return .Unknown }
+        if field_text(last, "type") == "assistant" {
+            let time = queue_value(last, "time")
+            if queue_value(time, "completed").as_u64().is_none() {
+                return .Unfinished(queue_value(time, "created").as_u64())
+            }
+        }
+    }
+    .Idle
+}
+
+priv fn queue_evidence(config: Access, t: ocqueue.Ticket, history: bool, compact: bool) -> ocqueue.Evidence
+    needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let kind = if compact { "compaction" } else { "user" }
+    let path = "/api/session/${t.session}"
+    if !history {
+        let .Some(rows) = queue_read(config, "$path/inbox") else { return .Unavailable }
+        if !rows.is_array() { return .Unavailable }
+        for i in 0..rows.len() {
+            let .Some(row) = rows.at_view(i) else { return .Unavailable }
+            let id = field_text(row, "id")
+            let ty = field_text(row, "type")
+            if id.is_empty() || ty.is_empty() { return .Unavailable }
+            if id == t.message_id {
+                if ty == kind || !compact && ty == "prompt" { return .Found(id) }
+                return .Unavailable
+            }
+        }
+        return .InboxAbsent
+    }
+    let .Some(reply) = queue_fetch(config, "$path/message/${t.message_id}", .None) else { return .Unavailable }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .Unavailable
+    let directory = field_text(queue_value(doc, "location"), "directory")
+    if !directory.is_empty() && directory != config.root { return .Unavailable }
+    if reply.status == 404 && field_text(doc, "_tag") == "MessageNotFoundError" { return .HistoryAbsent }
+    if reply.status != 200 { return .Unavailable }
+    let row = doc.get("data") ?? doc.clone()
+    if field_text(row, "id") == t.message_id && field_text(row, "type") == kind { return .Found(t.message_id.clone()) }
+    .Unavailable
+}
+
+priv fn queue_next_ordinary(mut q: QueueOwner, config: Access, now: u64) -> Option<ocqueue.Probe>
+    needs { std.sys.Fs, std.os.Libc } {
+    if q.running || !q.ready || !q.online || q.stopped { return .None }
+    if q.dirty {
+        if !q.available(config) || !queue_store(config, q.queue) { return .None }
+        q.dirty = false
+    }
+    if q.due.len() == 0 { return .None }
+    for id in q.queue.sessions() {
+        if q.holds.contains(id) || (q.due.lookup(id) ?? std.u64.MAX) > now { continue }
+        if q.queue.probe(id) is .Some(probe) {
+            if q.runs.contains(probe.id) { continue }
+            let _ = q.due.remove(id)
+            q.running = true
+            q.probing = id.clone()
+            q.invalidated = false
+            return .Some(probe)
+        }
+        // A recovered head without delivery evidence waits for a user
+        // edit. That mutation will arm the session again.
+        let _ = q.due.remove(id)
+    }
+    .None
+}
+
+priv fn QueueOwner.arm(mut q: QueueOwner, id: str, decision: ocqueue.Decision, now: u64) {
+    if q.queue.ids(id).is_empty() { let _ = q.due.remove(id); return }
+    if decision is .Wait(delay) { q.due.insert(id.clone(), now + delay) }
+    else if !(decision is .Delivered || decision is .Blocked) { q.due.insert(id.clone(), now + 500) }
+}
+
+priv fn QueueOwner.claim(mut q: QueueOwner, config: Access, p: ocqueue.Probe, activity: ocqueue.Activity, now: u64)
+    -> Option<ocqueue.Ticket> needs { std.sys.Fs, std.os.Libc } {
+    q.probing = ""
+    if q.invalidated || !q.available(config) || q.dirty || !q.online || q.holds.contains(p.session) || p.directory != q.root
+        || q.due.contains(p.session) { return .None }
+    let before = q.queue.revision()
+    let gate = ocqueue.Gate { now_ms: now, connected: true, held: false, activity }
+    let outcome = q.queue.reserve(p, gate) ?? ocqueue.Decision.Wait(500)
+    let .Save(t) = outcome else {
+        if q.queue.revision() != before {
+            q.dirty = !queue_store(config, q.queue)
+            q.prune()
+            q.changed(p.session)
+        }
+        q.arm(p.session, outcome, now)
+        return .None
+    }
+    if !queue_store(config, q.queue) {
+        let failed = q.queue.finish(t, .SaveFailed, now) ?? ocqueue.Decision.Wait(2000)
+        q.arm(p.session, failed, now)
+        return .None
+    }
+    q.changed(p.session)
+    .Some(t.clone())
+}
+
+priv fn queue_can_send(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, t: ocqueue.Ticket)
+    -> bool needs { std.sys.Fs, std.os.Libc } {
+    let allowed = owner.with_mutex { mut root => queue_in(mut root, config) { mut q =>
+        q.online && !q.dirty && q.available(config) && !q.holds.contains(t.session) && q.queue.permitted(t)
+            && queue_authorized(config)
+    } }
+    allowed ?? false
+}
+
+priv fn queue_post(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, t: ocqueue.Ticket,
+    action: str, body: str) -> ocqueue.Completion needs { http.Client, std.sys.Fs, std.os.Libc } {
+    queue_attempt(config, owner, t, action, body) ?? .Rejected
+}
+
+@derive(Copy)
+priv enum QueueRefusal { SkillMissing }
+
+priv fn queue_attempt(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, t: ocqueue.Ticket,
+    action: str, body: str) -> ocqueue.Completion needs { http.Client, std.sys.Fs, std.os.Libc } fails { QueueRefusal } {
+    if !queue_can_send(config, owner, t) { return .Rejected }
+    let .Some(reply) = queue_fetch(config, "/api/session/${t.session}/$action", .Some(body.clone())) else { return .Ambiguous }
+    if reply.status < 200 || reply.status >= 300 {
+        if reply.status >= 500 || reply.status == 408 { return .Ambiguous }
+        if action == "prompt" && reply.status == 400 {
+            let error = std.json.Value.parse_bytes(reply.body) ?? return .Rejected
+            if field_text(error, "message").contains("Skill not found") { fail .SkillMissing }
+        }
+        return .Rejected
+    }
+    let mime = std.text.ascii_lower_str(reply.headers.get("content-type") ?? "")
+    if mime.contains("text/html") { return .Rejected }
+    if reply.status != 204 && reply.body.len() > 0 {
+        let result = std.json.Value.parse_bytes(reply.body) ?? return .Ambiguous
+        let data = result.get("data") ?? result.clone()
+        if action == "prompt" || action == "compact" {
+            let admitted = field_text(data, "id")
+            if !admitted.is_empty() && admitted != t.message_id { return .Ambiguous }
+        }
+    }
+    .Accepted
+}
+
+// A cold location can return a successful but empty catalog during activation.
+priv fn queue_catalog(config: Access, kind: str) -> Option<std.json.Value>
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let scope = "location%5Bdirectory%5D=${encoded_root(config)}"
+    let start = std.sys.Clock.now()
+    loop {
+        let elapsed = (std.sys.Clock.now() - start) / 1000000
+        if elapsed >= 5000 { return .None }
+        let .Some(plugins) = queue_read(config, "/api/plugin?$scope", 5000 - elapsed) else { return .None }
+        if plugins.is_array() && plugins.len() > 0 { break }
+        std.sys.Clock.sleep(std.time.Duration { ns: 25000000 })
+    }
+    queue_read(config, "/api/$kind?$scope")
+}
+
+priv fn queue_command(config: Access, text: str) -> Option<str> needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !text.starts_with("/") { return .Some("") }
+    let end = text.find(" ") ?? text.len()
+    if end <= 1 { return .Some("") }
+    let name = text[1..end].clone()
+    let .Some(commands) = queue_catalog(config, "command") else { return .None }
+    if !commands.is_array() { return .None }
+    let found = ""
+    let conflict = false
+    for i in 0..commands.len() {
+        let .Some(cmd) = commands.at_view(i) else { continue }
+        let candidate = field_text(cmd, "name")
+        if candidate == name { return .Some(candidate) }
+        if candidate.eq_ignore_ascii_case(name) {
+            if !found.is_empty() && found != candidate { conflict = true }
+            found = candidate
+        }
+    }
+    if conflict || found.is_empty() { return .Some("") }
+    let .Some(skills) = queue_read(config, "/api/skill?location%5Bdirectory%5D=${encoded_root(config)}") else { return .None }
+    if !skills.is_array() { return .None }
+    for i in 0..skills.len() {
+        let .Some(skill) = skills.at_view(i) else { continue }
+        let candidate = field_text(skill, "name")
+        if candidate == name || candidate.eq_ignore_ascii_case(name) && candidate != found { return .Some("") }
+    }
+    .Some(found)
+}
+
+priv fn queue_synthetic(part: std.json.Value, generated: str) -> str {
+    let body = std.json.object()
+    let key = field_text(part, "id")
+    body.push("id", .Str(if key.is_empty() { generated.clone() } else { key }))
+    body.push("text", .Str(field_text(part, "text")))
+    body.push("resume", .Bool(false))
+    if part.get_view("metadata") is .Some(metadata) { body.push("metadata", metadata) }
+    std.json.encode(body.finish())
+}
+
+priv fn queue_hint(mentions: Vec<str>, id: str) -> str {
+    let mentioned = std.text.join(mentions, ", ")
+    let hint = "The user explicitly mentioned these skills in their message: $mentioned. Use the corresponding skill tool when it is relevant to accomplishing the user's request."
+    "{\"id\":\"$id\",\"text\":${std.json.encode(hint)},\"resume\":false}"
+}
+
+priv fn queue_skills(config: Access, names: std.json.Value, command: bool, mut synthetic: Vec<str>, prefix: str, mut resolved: Vec<str>)
+    -> Vec<std.json.Value> needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let attached: Vec<std.json.Value> = []
+    if !names.is_array() || names.len() == 0 { return attached }
+    let list = if command { std.json.Value.Null } else { queue_catalog(config, "skill") ?? .Null }
+    let missing: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for i in 0..names.len() {
+        let .Some(name) = names.at_view(i) else { continue }
+        let value = name.as_str() ?? ""
+        let selected = ""
+        for j in 0..list.len() {
+            let .Some(skill) = list.at_view(j) else { continue }
+            let id = field_text(skill, "id")
+            if field_text(skill, "name") == value { selected = id; break }
+            if id == value { selected = id }
+        }
+        let mention = r"$"
+        mention.push(value)
+        if selected.is_empty() { missing.push(move mention) }
+        else if seen.insert(selected.clone()) {
+            resolved.push(move mention)
+            let skill = std.json.object()
+            skill.push("id", .Str(selected))
+            attached.push(skill.finish())
+        }
+    }
+    if !missing.is_empty() { synthetic.push(queue_hint(missing, "${prefix}s")) }
+    attached
+}
+
+priv fn queue_commit_revert(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, t: ocqueue.Ticket)
+    -> bool needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let .Some(record) = queue_target(config, t.session) else { return false }
+    queue_value(record, "revert").is_null() || queue_post(config, owner, t, "revert/commit", "{}") is .Accepted
+}
+
+priv fn queue_select(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, pages:std.sync.Shared<std.sync.Mutex<Pages>>,t: ocqueue.Ticket,
+    item: std.json.Value, compact: bool, prompt: str) -> bool needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    if compact && field_text(item, "actionSelection") != "captured" { return true }
+    let selection = queue_value(item, "sendConfig")
+    let model = std.json.object()
+    model.push("providerID", .Str(field_text(selection, "providerID")))
+    model.push("id", .Str(field_text(selection, "modelID")))
+    queue_string(mut model, selection, "variant")
+    let payload = "{\"model\":${std.json.encode(model.finish())}}"
+    if !compact && ocproxy.auto_selection(payload) {
+        let router = ocrouting.Router.new()
+        if !(router.note(t.session, payload) ?? false) || !queue_can_send(config, owner, t) { return false }
+        let selected: Option<ocrouting.Model> = .None
+        let stop = select_auto(config, mut router, t.session, prompt, mut selected, pages,{ => queue_can_send(config, owner, t) })
+        if stop.is_some() { return false }
+    } else if compact || !queue_flag(selection, "keepSessionModel") {
+        if !(queue_post(config, owner, t, "model", payload) is .Accepted) { return false }
+    }
+    let agent = field_text(selection, "agent")
+    if !compact && !agent.is_empty() && !queue_flag(selection, "keepSessionAgent") {
+        let body = "{\"agent\":${std.json.encode(agent)}}"
+        if !(queue_post(config, owner, t, "agent", body) is .Accepted) { return false }
+        let _ = knowledge(t.session, config, body, encoded_root(config),pages,{ => queue_can_send(config,owner,t) })
+    }
+    true
+}
+
+priv fn queue_submit(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, pages:std.sync.Shared<std.sync.Mutex<Pages>>,t: ocqueue.Ticket,
+    item: ocqueue.Item) -> ocqueue.Completion needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    if item.task.is_some() { return .TargetRefused }
+    let raw = std.json.Value.parse(item.payload) ?? return .Rejected
+    let goal = queue_value(raw, "goal")
+    // Nothing would continue the goal here. Keep it editable and never send it as a normal prompt.
+    if goal.is_object() && queue_goal_scope(config).is_none() { return .Rejected }
+    if item.compact {
+        if !queue_select(config, owner, pages,t, raw, true, "") { return .Rejected }
+        return queue_post(config, owner, t, "compact", "{\"id\":\"${t.message_id}\",\"delivery\":\"queue\"}")
+    }
+    let text = field_text(raw, "text")
+    let .Some(command) = queue_command(config, text) else { return .Rejected }
+    let body = std.json.object()
+    if command.is_empty() {
+        body.push("id", .Str(t.message_id.clone()))
+        body.push("text", .Str(text.clone()))
+        let mention = field_text(raw, "agentMention")
+        if !mention.is_empty() {
+            let agent = std.json.object()
+            agent.push("name", .Str(mention))
+            body.push("agents", queue_list([agent.finish()]))
+        }
+    } else {
+        let end = text.find(" ") ?? text.len()
+        body.push("name", .Str(command.clone()))
+        body.push("text", .Str(if end == text.len() { "" } else { text[end + 1..text.len()].clone() }))
+    }
+    let attachments = queue_value(raw, "attachments")
+    let files: Vec<std.json.Value> = []
+    for i in 0..attachments.len() {
+        let .Some(attachment) = attachments.at_view(i) else { return .Rejected }
+        let file = std.json.object()
+        let uri = field_text(attachment, "dataUrl")
+        if !uri.starts_with("data:") { return .Rejected }
+        file.push("uri", .Str(uri))
+        file.push("name", .Str(queue_wire_name(attachment)))
+        files.push(file.finish())
+    }
+    if !files.is_empty() { body.push("files", queue_list(files)) }
+    let synthetic: Vec<str> = []
+    let parts = queue_value(raw, "context")
+    let prefix = t.message_id[0..t.message_id.len() - 1].clone()
+    for i in 0..parts.len() {
+        let .Some(part) = parts.at_view(i) else { return .Rejected }
+        let instructions = field_text(part, "instructions")
+        if !instructions.is_empty() {
+            synthetic.push("{\"id\":\"${prefix}a${i}\",\"text\":${std.json.encode(instructions)},\"resume\":false}")
+        }
+        synthetic.push(queue_synthetic(part, "${prefix}b${i}"))
+    }
+    let resolved: Vec<str> = []
+    let skills = queue_skills(config, queue_value(raw, "skills"), !command.is_empty(), mut synthetic, prefix, mut resolved)
+    let plain = if skills.is_empty() { "" } else { std.json.encode(body.clone().finish()) }
+    if !skills.is_empty() { body.push("skills", queue_list(skills)) }
+    if goal.is_object() { synthetic.push(goal_intro(queue_value(goal, "tokenBudget").as_u64(), "${prefix}g")) }
+    let data = std.json.encode(body.finish())
+    if !queue_select(config, owner, pages,t, raw, false, data) { return .Rejected }
+    if !synthetic.is_empty() {
+        if !queue_commit_revert(config, owner, t) { return .Rejected }
+        if goal.is_object() && !queue_goal(config, owner, t, goal, text) { return .Rejected }
+        for entry in synthetic {
+            if !(queue_post(config, owner, t, "synthetic", entry) is .Accepted) { return .Rejected }
+        }
+    }
+    if !command.is_empty() { return queue_post(config, owner, t, "command", data) }
+    if resolved.is_empty() { return queue_post(config, owner, t, "prompt", data) }
+    queue_attempt(config, owner, t, "prompt", data) catch {
+        QueueRefusal.SkillMissing => {
+            if synthetic.is_empty() && !queue_commit_revert(config, owner, t) { return .Rejected }
+            if !(queue_post(config, owner, t, "synthetic", queue_hint(resolved, "${prefix}r")) is .Accepted) { return .Rejected }
+            queue_post(config, owner, t, "prompt", plain)
+        },
+    }
+}
+
+priv fn queue_dispatch(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, pages:std.sync.Shared<std.sync.Mutex<Pages>>,t: ocqueue.Ticket)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    let compact = owner.with_mutex({ mut root => queue_in(mut root, config) { mut q =>
+        field_text(q.public_items.lookup(t.id) ?? .Null, "action") == "compact"
+    } }) ?? return
+    let decision = owner.with_mutex({ mut root => queue_in(mut root, config) { mut q =>
+        q.queue.saved(t, queue_now()) ?? ocqueue.Decision.Cancelled
+    } }) ?? return
+    loop {
+        if decision is .Inbox || decision is .History {
+            let evidence = queue_evidence(config, t, decision is .History, compact)
+            let next = owner.with_mutex({ mut root => queue_in(mut root, config) { mut q =>
+                q.queue.observe(t, evidence, queue_now()) ?? ocqueue.Decision.Cancelled
+            } }) ?? return
+            decision = move next
+            continue
+        }
+        if decision is .Post(item) {
+            let result = queue_submit(config, owner, pages,t, item)
+            let next = owner.with_mutex({ mut root => queue_in(mut root, config) { mut q =>
+                q.queue.finish(t, result, queue_now()) ?? ocqueue.Decision.Cancelled
+            } }) ?? return
+            decision = move next
+        }
+        break
+    }
+    let _ = owner.with_mutex { mut root => queue_in(mut root, config) { mut q =>
+        q.dirty = !queue_store(config, q.queue)
+        q.prune()
+        q.changed(t.session)
+        q.arm(t.session, decision, queue_now())
+    } }
+}
+
+priv fn queue_probe(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>, pages:std.sync.Shared<std.sync.Mutex<Pages>>,p: ocqueue.Probe)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    defer { let _ = owner.with_mutex { mut root => queue_in(mut root, config) { mut q => q.running = false } } }
+    let activity = queue_idle(config, p.session)
+    let ticket = owner.with_mutex({ mut root => queue_in(mut root, config) { mut q =>
+        let claimed: Option<ocqueue.Ticket> = if queue_authorized(config) {
+            q.claim(config, p, activity, queue_now())
+        } else { .None }
+        claimed
+    } }) ?? return
+    if ticket is .Some(t) { queue_dispatch(config, owner, pages,t) }
+}
+
+priv fn queue_tick(config: Access, owner: std.sync.Shared<std.sync.Mutex<QueueOwner>>,pages:std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { std.tasks.Tasks, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    let primary = owner.with_mutex { mut q => queue_next_ordinary(mut q, config, queue_now()) }
+    let other: Option<ocqueue.Probe> = owner.with_mutex { mut q =>
+        for child in mut q.projects {
+            if !queue_calls(child, queue_now()) { continue }
+            let scoped = queue_scoped(config, child.root)
+            if !queue_authorized(scoped) {
+                child.due = Map.new()
+                continue
+            }
+            if queue_next_ordinary(mut child, scoped, queue_now()) is .Some(p) { return .Some(p.clone()) }
+        }
+        .None
+    }
+    if other is .Some(b) {
+        let scoped = queue_scoped(config, b.directory)
+        if primary is .Some(a) {
+            scope {
+                let second = fork { queue_probe(scoped, owner, pages,b) }
+                queue_probe(config, owner, pages,a)
+                std.tasks.Task.join_ok<()>(move second)
+            }
+        } else { queue_probe(scoped, owner, pages,b) }
+    } else if primary is .Some(a) { queue_probe(config, owner, pages,a) }
+}

@@ -1,0 +1,5 @@
+forges.flags forge_flags call
+forges.normalizeWrite forge_normalize_write call
+forges.assignees forge_assignees call
+forges.logins forge_logins call
+forges.confirmBase forge_confirm_base call

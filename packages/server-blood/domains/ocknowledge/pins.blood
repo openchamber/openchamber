@@ -1,0 +1,194 @@
+namespace ocknowledge
+
+pub struct Reply {
+    pub status: u64
+    pub json: str
+}
+
+pub enum Metadata {
+    Read { scope: Scope, json: str }
+    Missing
+    Failed(Option<str>)
+}
+
+pub enum PinError {
+    InvalidJson
+    TooLarge
+    NotObject
+    Required
+    InvalidCopy
+    WrongScope
+    Store(Option<str>)
+}
+
+priv fn problem(status: u64, message: str) -> Reply {
+    Reply { status, json: "{\"error\":${std.json.encode(message)}}" }
+}
+
+pub fn PinError.reply(e: PinError) -> Reply {
+    match e {
+        .InvalidJson => problem(400, "Invalid JSON")
+        .TooLarge => problem(413, "Request body too large")
+        .NotObject => problem(400, "Body must be an object")
+        .Required => problem(400, "sessionId, directory, kind, id and pinned are required")
+        .InvalidCopy => problem(400, "Invalid pin copy")
+        .WrongScope => problem(500, "Unable to update pin")
+        .Store(message) => problem(500, message ?? "Unable to update pin")
+    }
+}
+
+// Match ECMAScript trim, including BOM but not NEXT LINE.
+pub fn clean(value: str) -> str {
+    let start = value.len()
+    let end: u64 = 0
+    let pos: u64 = 0
+    for c in value.chars() {
+        let next = pos + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if c != 0xfeff && (c == 0x85 || !std.text.is_whitespace(c)) {
+            if start == value.len() { start = pos }
+            end = next
+        }
+        pos = next
+    }
+    if start >= end { return "" }
+    value[start..end].clone()
+}
+
+priv fn document(raw: str) -> std.json.Doc fails { PinError } {
+    std.json.Doc.parse_with(raw, std.json.ParseOptions { max_depth: raw.len() }) ?? fail .InvalidJson
+}
+
+priv fn member(raw: str, key: str) -> Option<str> {
+    let doc = document(raw) ?? return .None
+    let .Some(value) = doc.root().get(key) else { return .None }
+    .Some(std.text.from_utf8_slice(value.raw_bytes()) ?? return .None)
+}
+
+priv fn identifier(raw: str) -> str fails { PinError } {
+    if !raw.starts_with("\"") { return "" }
+    if needs_json(raw) { fail .Required }
+    let doc = document(raw)?
+    doc.root().as_str() ?? ""
+}
+
+priv fn name(raw: str, key: str) -> str fails { PinError } {
+    clean(identifier(member(raw, key) ?? "")?)
+}
+
+// Body and title stay quoted JSON tokens. Copies can carry UTF-16 escapes
+// which cannot round-trip through a UTF-8 string.
+priv struct Attachment {
+    priv kind: str
+    priv id: str
+    priv body: str
+    priv title: str
+}
+
+priv fn attachment(kind: str, id: str, raw: str) -> Attachment fails { PinError } {
+    let body = member(raw, "body") ?? fail .InvalidCopy
+    let title = member(raw, "title") ?? fail .InvalidCopy
+    if !body.starts_with("\"") || !title.starts_with("\"") { fail .InvalidCopy }
+    Attachment { kind: kind.clone(), id: id.clone(), body, title }
+}
+
+pub struct Pin {
+    pub session: str
+    pub directory: str
+    priv kind: str
+    priv id: str
+    priv pinned: bool
+    priv snapshot: Option<Attachment>
+}
+
+pub fn pin(body: str) -> Pin fails { PinError } {
+    if body.len() > 1048576 { fail .TooLarge }
+    if body.is_empty() { fail .Required }
+    let doc = document(body)?
+    let root = doc.root()
+    if root.is_array() { fail .NotObject }
+    if !root.is_object() { fail .InvalidJson }
+    let session = name(body, "sessionId")?
+    let directory = name(body, "directory")?
+    let id = name(body, "id")?
+    let kind = identifier(member(body, "kind") ?? "")?
+    let flag = member(body, "pinned") ?? ""
+    if session.is_empty() || directory.is_empty() || id.is_empty() ||
+        (kind != "note" && kind != "plan") || (flag != "true" && flag != "false") { fail .Required }
+    let snapshot: Option<Attachment> = .None
+    if member(body, "copy") is .Some(raw) { snapshot = .Some(attachment(kind, id, raw)?) }
+    Pin { session, directory, kind, id, pinned: flag == "true", snapshot }
+}
+
+priv struct Pins {
+    priv notes: Vec<str> = []
+    priv plans: Vec<str> = []
+    priv copies: Vec<Attachment> = []
+    priv had_copies: bool = false
+}
+
+priv fn ids(raw: str) -> Vec<str> fails { PinError } {
+    let doc = document(raw)?
+    let array = doc.root()
+    let result: Vec<str> = []
+    if !array.is_array() { return result }
+    let items = array.elems()
+    while items.next(array) is .Some(item) {
+        if !item.is_str() { continue }
+        if needs_json(item.raw_bytes()) { fail .Store(.None) }
+        let id = clean(item.as_str() ?? "")
+        if !id.is_empty() && !result.contains(id) { result.push(id) }
+    }
+    result
+}
+
+priv fn snapshots(raw: str) -> Vec<Attachment> fails { PinError } {
+    let doc = document(raw)?
+    let array = doc.root()
+    if !array.is_array() { fail .InvalidCopy }
+    let items = array.elems()
+    let copies: Vec<Attachment> = []
+    while items.next(array) is .Some(item) {
+        let json = std.text.from_utf8_slice(item.raw_bytes()) ?? fail .InvalidCopy
+        let kind = identifier(member(json, "kind") ?? "")?
+        if kind != "note" && kind != "plan" { fail .InvalidCopy }
+        let key = member(json, "id") ?? fail .InvalidCopy
+        if !key.starts_with("\"") { fail .InvalidCopy }
+        copies.push(attachment(kind, identifier(key)?, json)?)
+    }
+    copies
+}
+
+priv fn read_pins(raw: str) -> Pins fails { PinError } {
+    let pins = Pins {
+        notes: ids(member(raw, "notes") ?? "[]")?
+        plans: ids(member(raw, "plans") ?? "[]")?
+    }
+    if member(raw, "copies") is .Some(list) {
+        pins.copies = snapshots(list) catch {
+            PinError.InvalidCopy => return pins,
+            _ => ?,
+        }
+        pins.had_copies = true
+    }
+    pins
+}
+
+priv fn stored(owner: Scope, metadata: Metadata, writing: bool) -> str fails { PinError } {
+    match metadata {
+        .Read { scope, json } => {
+            if !same(owner, scope) { fail .WrongScope }
+            let doc = document(json) ?? fail .Store(.None)
+            if !doc.root().is_object() { fail .Store(.None) }
+            json.clone()
+        }
+        .Missing => {
+            if writing { fail .Store(.Some("session ${owner.session} was not found")) }
+            "{}"
+        }
+        .Failed(message) => fail .Store(message.clone())
+    }
+}
+
+priv fn pin_data(metadata: str) -> str {
+    member(member(metadata, "openchamber") ?? "{}", "project_context_pins") ?? "{}"
+}

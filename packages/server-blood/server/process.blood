@@ -1,0 +1,56 @@
+namespace server
+
+priv service Liveness {
+    fn running() -> bool;
+}
+
+priv layer Unmanaged: Liveness {
+    fn running() -> bool { true }
+}
+
+priv layer Managed(children: std.sync.Mutex<Vec<ocprocess.Child>>): Liveness needs { std.os.Libc } {
+    fn running() -> bool { alive(children) }
+}
+
+priv fn stop_owned(move children: std.sync.Mutex<Vec<ocprocess.Child>>) needs { std.sys.Process, std.sys.Fs, std.os.Libc } {
+    children.into_inner().drain_with { move child => ocprocess.retire(move child) }
+}
+
+priv fn alive(children: std.sync.Mutex<Vec<ocprocess.Child>>) -> bool needs { std.os.Libc } {
+    children.with { mut owned =>
+        owned.len() == 0 || (owned[0].running() ?? false)
+    }
+}
+
+priv fn info(config: Access, timeout: u64) -> Option<http.ClientResponse> needs { http.Client } {
+    let req = http.ClientRequest.get("http://127.0.0.1:${config.upstream}/api/info")
+        .with_timeout(http.ClientTimeout { connect_ms: 1000, total_ms: timeout, headers_ms: timeout })
+        .with_max_response_bytes(1048576)
+    let signed = req.with_header("Authorization", config.upstream_auth) ?? return .None
+    signed = signed.with_header("Accept", "application/json") ?? return .None
+    try opencode_execute(signed)
+}
+
+priv fn opencode_version(config: Access) -> http.Response needs { http.Client } {
+    let .Some(reply) = info(config, 3000) else {
+        return json(500, r#"{"version":null,"error":"Failed to read OpenCode version"}"#)
+    }
+    let data = std.json.Value.parse_bytes(reply.body) ?? .Null
+    if !reply.is_ok() {
+        let error = field_text(data, "error")
+        if error.is_empty() { error = http.reason(reply.status) }
+        if error.is_empty() { error = "Failed to read OpenCode version" }
+        return json(reply.status, "{\"version\":null,\"error\":${std.json.encode(error)}}")
+    }
+    let .Some(value) = data.get_view("version") else { return json(200, r#"{"version":null}"#) }
+    let .Some(raw) = value.as_str() else { return json(200, r#"{"version":null}"#) }
+    let version = if raw.starts_with("v") { raw[1..raw.len()].clone() } else { raw.clone() }
+    json(200, "{\"version\":${std.json.encode(version)}}")
+}
+
+priv fn ready(config: Access) -> bool needs { http.Client } {
+    let .Some(reply) = info(config, 5000) else { return false }
+    if reply.status != 200 { return false }
+    let data = std.json.Value.parse_bytes(reply.body) ?? return false
+    data.is_object()
+}

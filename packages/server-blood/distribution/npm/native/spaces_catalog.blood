@@ -1,0 +1,141 @@
+namespace core
+
+priv fn catalog_copy(c: Call, target: u64, src: u64, fields: [str], mode: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in fields {
+        let value = c.get(src, key)?
+        if mode == "defined" {
+            if core.napi.js_type(c.env, value)? == .Undefined { continue }
+        } else if !core.napi.js_truthy(c.env, value)? { continue }
+        if mode == "true" && !core.napi.js_is_true(c.env, value)? { continue }
+        if mode == "flag" { value = c.boolean(true) }
+        if mode == "list" {
+            if !core.napi.js_is_array(c.env, value)? || core.napi.js_len(c.env, value)? == 0 { continue }
+            value = c.method(value, "slice", [])?
+        }
+        c.set(target, key, value)?
+    }
+}
+
+priv fn catalog_rows(c: Call, out: u64, src: u64, props: [str]) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for field in props {
+        let rows = c.get(src, field)?
+        if !core.napi.js_is_array(c.env, rows)? || core.napi.js_len(c.env, rows)? == 0 { continue }
+        let values: Vec<u64> = []
+        for i in 0..core.napi.js_len(c.env, rows)?.to_u64() {
+            let item = core.napi.js_at(c.env, rows, i.to_u32())?
+            let copy = c.call(c.arg(2), c.undefined(), [item])?
+            if field == "blocks" || field == "fileEditors" {
+                let name = if field == "blocks" { "args" } else { "match" }
+                c.set(copy, name, c.method(c.get(item, name)?, "slice", [])?)?
+            }
+            values.push(copy)
+        }
+        c.set(out, field, core.napi.js_list(c.env, values)?)?
+    }
+}
+
+pub fn guest_catalog_package(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.arg(0)
+    let src = c.arg(1)
+    catalog_rows(c, out, src, ["blocks", "fileEditors"])?
+    catalog_copy(c, out, src, ["capabilities"], "list")?
+    catalog_copy(c, out, src, ["settings", "integration"], "value")?
+    catalog_copy(c, out, src, ["filesystem", "origins", "urlSchemes"], "list")?
+    catalog_rows(c, out, src, ["actions", "commands", "tools"])?
+    catalog_copy(c, out, src, ["toolAccents"], "value")?
+    let logos = c.get(src, "providerLogos")?
+    if core.napi.js_truthy(c.env, logos)? { c.set(out, "providerLogos", c.call(c.arg(2), c.undefined(), [logos])?)? }
+    if core.napi.js_truthy(c.env, c.arg(3))? { c.set(out, "iconPacks", c.arg(3))? }
+    catalog_copy(c, out, src, ["service", "sourceControl", "sessionEvents", "waits", "notifications", "tracker", "quota", "sessionControl"], "value")?
+    catalog_copy(c, out, src, ["instructions", "marks", "providerAccounts"], "flag")?
+    catalog_copy(c, out, src, ["mentions", "links", "inlineWidgets", "skills", "opencodePlugin"], "value")?
+    out
+}
+
+pub fn guest_catalog_public(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    let guest = c.arg(0)
+    for name in ["id", "name", "icon", "source"] { c.set(out, name, c.get(guest, name)?)? }
+    let path = c.get(guest, "path")?
+    c.set(out, "path", if core.napi.js_type(c.env, path)? == .Undefined { c.null() } else { path })?
+    c.set(out, "enabled", c.boolean(!core.napi.js_same(c.env, c.get(guest, "enabled")?, c.boolean(false))?))?
+    catalog_copy(c, out, guest, ["notifyEnabled"], "true")?
+    catalog_copy(c, out, guest, ["enterpriseBlocked", "folders"], "list")?
+    catalog_copy(c, out, guest, ["entry", "entryDock"], "value")?
+    catalog_copy(c, out, guest, ["entrySize"], "defined")?
+    catalog_copy(c, out, guest, ["entryMobile"], "true")?
+    catalog_copy(c, out, guest, ["backgroundEntry", "version"], "value")?
+    let revision = c.get(guest, "revision")?
+    if core.napi.js_type(c.env, revision)? == .Number && core.napi.js_f64(c.env, revision)? > 0.0 { c.set(out, "revision", revision)? }
+    let git = c.get(guest, "gitOrigin")?
+    if core.napi.js_is(c.env, c.get(guest, "source")?, "git")? && core.napi.js_truthy(c.env, git)? {
+        let origin = c.object()?
+        c.set(origin, "url", c.get(git, "url")?)?
+        catalog_copy(c, origin, git, ["ref"], "value")?
+        c.set(out, "origin", origin)?
+    }
+    let version = spaces_optional(c, c.get(guest, "update")?, "version")?
+    if core.napi.js_truthy(c.env, version)? {
+        let update = c.object()?
+        c.set(update, "version", version)?
+        c.set(out, "update", update)?
+    }
+    catalog_copy(c, out, guest, ["pageEntry", "pageTitle"], "value")?
+    catalog_copy(c, out, guest, ["pageMobile"], "true")?
+    catalog_copy(c, out, guest, ["statusEntry"], "value")?
+    let status = c.get(guest, "statusSource")?
+    if core.napi.js_truthy(c.env, status)? {
+        let source = c.object()?
+        for key in ["path", "interval"] { c.set(source, key, c.get(status, key)?)? }
+        c.set(out, "statusSource", source)?
+    }
+    catalog_copy(c, out, guest, ["statusTitle"], "value")?
+    let height = c.get(guest, "statusHeight")?
+    if core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isInteger", [height])?)? {
+        c.set(out, "statusHeight", height)?
+    }
+    catalog_copy(c, out, guest, ["statusDefaultExpanded", "statusRequiresProject"], "defined")?
+    if core.napi.js_truthy(c.env, c.arg(3))? { c.set(out, "attach", c.arg(3))? }
+    if core.napi.js_is(c.env, c.arg(3), "dialog")? { catalog_copy(c, out, guest, ["attachEntry"], "value")? }
+    catalog_copy(c, out, guest, ["settings"], "value")?
+    if core.napi.js_truthy(c.env, c.get(guest, "integration")?)? { c.set(out, "integration", c.arg(4))? }
+    catalog_copy(c, out, guest, ["filesystem", "origins", "urlSchemes"], "list")?
+    catalog_rows(c, out, guest, ["actions", "commands", "blocks", "fileEditors", "tools"])?
+    catalog_copy(c, out, guest, ["toolAccents"], "value")?
+    if core.napi.js_len(c.env, store_keys(c, c.arg(1))?)? > 0 {
+        c.set(out, "toolLinkSettings", c.call(c.arg(2), c.undefined(), [c.arg(1)])?)?
+    }
+    let logos = c.get(guest, "providerLogos")?
+    if core.napi.js_truthy(c.env, logos)? { c.set(out, "providerLogos", c.call(c.arg(2), c.undefined(), [logos])?)? }
+    catalog_copy(c, out, guest, ["iconPacks"], "value")?
+    out
+}
+
+pub fn guest_has_frame(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for field in ["entry", "backgroundEntry", "pageEntry", "statusEntry"] {
+        if core.napi.js_truthy(c.env, c.get(c.arg(0), field)?)? { return c.boolean(true) }
+    }
+    for field in ["fileEditors", "blocks"] {
+        let rows = c.get(c.arg(0), field)?
+        if core.napi.js_is_array(c.env, rows)? && core.napi.js_len(c.env, rows)? > 0 { return c.boolean(true) }
+    }
+    c.boolean(false)
+}
+
+pub fn guest_catalog_remember(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let memory = c.arg(0)
+    let root = c.arg(1)
+    let guest = c.arg(2)
+    let previous = c.method(memory, "get", [root])?
+    let unloaded = !core.napi.js_truthy(c.env, guest)?
+    if unloaded { guest = spaces_optional(c, previous, "guest")? }
+    if !core.napi.js_truthy(c.env, guest)? || !core.napi.js_same(c.env, c.get(guest, "id")?, c.arg(3))? {
+        let _ = c.method(memory, "delete", [root])?
+        return c.null()
+    }
+    let state = c.object()?
+    c.set(state, "guest", guest)?
+    c.set(state, "unloaded", c.boolean(unloaded))?
+    let _ = c.method(memory, "set", [root, state])?
+    guest
+}

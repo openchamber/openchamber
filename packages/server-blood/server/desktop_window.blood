@@ -1,0 +1,128 @@
+namespace server
+
+priv shareable extern service DesktopChannel {
+    fn open() -> i32 = "oclaunch_desktop_open"
+    fn send(buf: [u8]) -> i64 = "oclaunch_desktop_send"
+    fn recv(mut buf: [u8]) -> i64 = "oclaunch_desktop_recv"
+    fn claim() -> i32 = "oclaunch_embedded_claim"
+    fn release(complete: i32) = "oclaunch_embedded_release"
+}
+
+// The npm host uses the same verified parent descriptor as the window
+// service, exclusively in embedded mode. Bound both contention and frames.
+priv fn embedded_call(method: str, argument: str) -> Option<std.json.Value> needs { DesktopChannel, std.sys.Clock } {
+    let start = std.sys.Clock.now()
+    let pause = std.time.Duration { ns: 2000000 }
+    loop {
+        let claim = DesktopChannel.claim()
+        if claim == 1 { break }
+        if claim < 0 || std.sys.Clock.now() - start > 1000000000 { return .None }
+        std.sys.Clock.sleep(pause)
+    }
+    let complete: i32 = 0
+    defer { DesktopChannel.release(complete) }
+    let frame: Vec<str> = [method.clone(),argument.clone()]
+    let request = std.bytes.of_str("${std.json.encode(frame)}\n")
+    let sent: u64 = 0
+    let timeout: u64 = if method == "install" { 600000000000 } else if method == "forward" { 3000000000 } else { 60000000000 }
+    let reply = std.bytes.Bytes.zeroed(262144)
+    let used: u64 = 0
+    while std.sys.Clock.now() - start < timeout {
+        if sent < request.len() {
+            let n = DesktopChannel.send(request[sent..request.len()])
+            if n < 0 { return .None }
+            if n == 0 { std.sys.Clock.sleep(pause) }
+            sent += n.to_u64()
+            continue
+        }
+        let n = DesktopChannel.recv(mut reply.slice_mut(used,262144))
+        if n < 0 { return .None }
+        if n == 0 { std.sys.Clock.sleep(pause); continue }
+        used += n.to_u64()
+        let bytes = reply.view_range(0,used)
+        if bytes[used-1] == 10 {
+            let result = std.json.Value.parse_bytes(bytes) ?? return .None
+            complete = 1
+            return .Some(move result)
+        }
+        if used == reply.len() { return .None }
+    }
+    .None
+}
+
+priv struct WindowFrame {
+    pending_ack: bool = false,
+    used: u64 = 0,
+    bytes: std.bytes.Bytes = std.bytes.Bytes.new(),
+}
+
+priv struct WindowNotices {
+    enabled: bool = false,
+    out: std.bytes.Bytes = std.bytes.Bytes.new(),
+    sent: u64 = 0,
+}
+
+// Only server-composed notification frames enter this queue. When it fills,
+// leave delivery to the renderer on the ordinary event stream.
+priv fn desktop_notice(mut notices: WindowNotices, frame: str) -> str {
+    if !notices.enabled || frame.len() > 65536 || notices.out.len() + frame.len() + 1 > 524288 { return frame.clone() }
+    notices.out.push_str(frame)
+    notices.out.push_byte(10)
+    frame.replace(r#""desktopNotificationDelivered":false"#,r#""desktopNotificationDelivered":true"#)
+        .replace(r#""desktopStdoutActive":false"#,r#""desktopStdoutActive":true"#)
+}
+
+// Finish the previous window's frames before acknowledging its replacement.
+priv fn desktop_flush(mut notices: WindowNotices) -> i32 needs { DesktopChannel } {
+    if notices.out.is_empty() { return 1 }
+    let n = DesktopChannel.send(notices.out.view_range(notices.sent,notices.out.len()))
+    if n < 0 { return -1 }
+    notices.sent += n.to_u64()
+    if notices.sent < notices.out.len() { return 0 }
+    notices.sent = 0
+    notices.out.clear()
+    1
+}
+
+priv fn desktop_ack(mut frame: WindowFrame) -> bool needs { DesktopChannel } {
+    let n = DesktopChannel.send("1")
+    frame.pending_ack = n == 0
+    n >= 0
+}
+
+priv fn desktop_rotate(mut frame: WindowFrame, mut p: Pages, notify: bool) -> i32 needs { DesktopChannel } {
+    // Keep new notices behind the ACK even if the last old notice filled the pipe.
+    if frame.pending_ack {
+        if !desktop_ack(mut frame) { return -1 }
+        if frame.pending_ack { return 0 }
+    }
+    let flushed = desktop_flush(mut p.desktop_notices)
+    if flushed != 1 { return flushed }
+    if frame.bytes.is_empty() { for _ in 0..61 { frame.bytes.push_byte(0) } }
+    let n = DesktopChannel.recv(mut frame.bytes.slice_mut(frame.used,61))
+    if n < 0 { return -1 }
+    frame.used += n.to_u64()
+    if frame.used != 61 { return 0 }
+    let token = frame.bytes.to_str() ?? return -1
+    if !token.starts_with("oc_client_desktop_") || !safe_id(token) { return -1 }
+    frame.used = 0
+    frame.bytes.clear()
+    let changed = !p.desktop_token.is_empty()
+    p.desktop_token = token.clone()
+    p.desktop_notices.enabled = notify
+    if changed { 2 } else { 1 }
+}
+
+priv fn desktop_refresh(mut config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) {
+    if config.desktop_channel { config.token = pages.with_mutex { mut p => p.desktop_token.clone() } }
+}
+
+// Workers retain the launch config, but the window can rotate its token.
+priv fn local_client_token(auth: str, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool {
+    if config.desktop_channel {
+        return pages.with_mutex { mut p =>
+            !p.desktop_token.is_empty() && std.crypto.ct_eq(auth,"Bearer ${p.desktop_token}")
+        }
+    }
+    !config.token.is_empty() && std.crypto.ct_eq(auth,"Bearer ${config.token}")
+}

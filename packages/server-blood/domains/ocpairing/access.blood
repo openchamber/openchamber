@@ -1,0 +1,63 @@
+namespace ocpairing
+
+pub fn Store.authenticate(store: Store, token: str, relay: bool, approved_only: bool = false) -> Hub
+    needs { std.os.Libc, Native, std.sys.Clock } fails { Error, std.os.Errno }
+{
+    authenticate_with(store, token, relay, approved_only) { row => account_lease(row) }?
+}
+
+// `lease` answers for the account, which lives outside this store.
+priv fn authenticate_with(store: Store, token: str, relay: bool, approved_only: bool, lease: Map<str, std.json.Value> -> i32) -> Hub
+    needs { std.os.Libc, Native, std.sys.Clock } fails { Error, std.os.Errno }
+{
+    if !store.hubs_allowed || !valid_id(store.server_id) || !token.starts_with("oc_client_") || token.len() != 53 { fail .Unauthorized }
+    let dir = locked(store.profile)?
+    defer dir.close_quiet()
+    let rows = load(dir, CLIENTS)?
+    let hash = digest(token)?
+    let at = now()
+    for i in 0..rows.len() {
+        let row = rows[i].clone()
+        if !matches(text(row, "tokenHash"), hash) { continue }
+        if approved_only && (!flag(row,"usesRelay") || (row.get("localOnly") ?? .Null) != .Bool(false)) { fail .Unauthorized }
+        if closed_to(store, dir, row) { fail .Unauthorized }
+        let key = text(row, "dedupeKey")
+        if at <= 0 || !key.starts_with("hub:") || text(row, "clientKind") != "hub" || !admitted_by(row, rows, lease(row)) ||
+            !issuer_valid(store, rows, row, at) || !absent(row, "revokedAt") ||
+            flag(row, "denyHubAccess") || flag(row, "denyAccountAccess") ||
+            (!absent(row, "expiresAt") && timestamp(text(row, "expiresAt")) <= at) { fail .Unauthorized }
+        let hub = key[4..key.len()].clone()
+        if !valid_id(hub) || hub == store.server_id { fail .Unauthorized }
+        let switch = (row.get("agentsOff") ?? .Null).as_bool()
+        let client_id = text(row, "id")
+        let known = switch.is_some() && canonical_client_id(client_id)
+        if known && used(mut rows[i], relay, at) { save(dir, CLIENTS, rows)? }
+        return Hub { client_id, server_id: hub, agents_off: switch ?? false, agents_known: known,
+            label: text(row, "label"), method: trim(text(row, "authMethod")) }
+    }
+    fail .Unauthorized
+}
+
+/// The owner ends one client. See `remove`.
+pub fn Store.revoke(store: Store, client_id: str) -> bool
+    needs { std.os.Libc, Native, std.sys.Clock } fails { Error, std.os.Errno }
+{
+    store.remove(client_id, true)?.is_some()
+}
+
+pub fn Store.cancel(store: Store, pairing_id: str) -> bool
+    needs { std.os.Libc, Native, std.sys.Clock } fails { Error, std.os.Errno }
+{
+    let dir = locked(store.profile)?
+    defer dir.close_quiet()
+    let rows = load(dir, PAIRS)?
+    for i in 0..rows.len() {
+        if text(rows[i], "id") != trim(pairing_id) { continue }
+        if absent(rows[i], "cancelledAt") {
+            rows[i].insert("cancelledAt", .Str(iso(now())))
+            save(dir, PAIRS, rows)?
+        }
+        return true
+    }
+    false
+}

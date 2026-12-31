@@ -72,6 +72,7 @@ mock.module('@/sync/sync-context', () => ({
   useScopedBlockingForms: () => React.useSyncExternalStore(subscribePendingForms, () => pendingForms),
   useRecoveredQuestions: useDeferredQuestions,
   useSessions: () => [],
+  useSession: () => undefined,
 }));
 mock.module('@/components/icon/Icon', () => ({ Icon: () => null }));
 

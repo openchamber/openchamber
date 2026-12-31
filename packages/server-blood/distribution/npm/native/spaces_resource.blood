@@ -1,0 +1,71 @@
+namespace core
+
+priv fn resource_value(c: Call, sample: u64, key: str, scale: f64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = spaces_optional(c, sample, key)?
+    if config_missing(c, value)? { return -1.0 }
+    core.napi.js_f64(c.env, value)? / scale
+}
+
+priv fn resource_score(value: f64, maximum: f64) -> f64 {
+    if value < 0.0 { return 0.5 }
+    std.num.min(1.0, value / maximum)
+}
+
+priv fn resource_health(c: Call, sample: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let cpu = resource_value(c, sample, "cpuLoad", 1.0)?
+    let ram = resource_value(c, sample, "memoryAvailable", 1073741824.0)?
+    let disk = resource_value(c, sample, "diskFree", 1073741824.0)?
+    let short = disk >= 0.0 && disk < 8.0
+    let pressure = ram >= 0.0 && ram < 4.0
+    let busy = cpu >= 0.9
+    let unknown = cpu < 0.0 || ram < 0.0 || disk < 0.0
+    let tier: f64 = if short || pressure { 3.0 } else if busy { 2.0 } else if unknown { 1.0 } else { 0.0 }
+    let time: f64 = if cpu < 0.0 { 0.5 } else { 1.0 / (1.0 + cpu) }
+    let out = c.object()?
+    c.set(out, "tier", c.number(tier)?)?
+    c.set(out, "score", c.number(time * resource_score(ram, 16.0) * resource_score(disk, 32.0))?)?
+    c.set(out, "lowDisk", c.boolean(short))?
+    c.set(out, "busy", c.boolean(busy || pressure))?
+    c.set(out, "unknown", c.boolean(unknown))?
+    out
+}
+
+pub fn resource_headroom(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    resource_health(c, c.arg(0))?
+}
+
+pub fn resource_activity(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let sample = spaces_optional(c, c.arg(0), "resources")?
+    let health = resource_health(c, sample)?
+    let count = spaces_optional(c, c.arg(0), "running")?
+    if config_missing(c, count)? { count = spaces_optional(c, spaces_optional(c, c.arg(0), "slots")?, "busy")? }
+    let result = c.object()?
+    if core.napi.js_is_true(c.env, c.get(health, "lowDisk")?)? {
+        c.set(result, "kind", c.string("disk")?)?
+        c.set(result, "bytes", c.get(sample, "diskFree")?)?
+    } else if core.napi.js_is_true(c.env, c.get(health, "busy")?)? {
+        c.set(result, "kind", c.string("busy")?)?
+    } else if core.napi.js_truthy(c.env, count)? {
+        c.set(result, "kind", c.string("running")?)?
+        c.set(result, "count", count)?
+    } else {
+        let unknown = core.napi.js_is_true(c.env, c.get(health, "unknown")?)? || core.napi.js_type(c.env, count)? == .Undefined
+        c.set(result, "kind", c.string(if unknown { "unknown" } else { "idle" })?)?
+    }
+    result
+}
+
+pub fn resource_pending(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(c.receiver(), "outstanding", [core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?])?
+    slots_hold(c, c.receiver())?
+}
+
+pub fn resource_starts(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = slots_create(c)?
+    let state = c.arg(0)
+    let out = c.object()?
+    c.set(state, "outstanding", c.get(api, "outstanding")?)?
+    c.set(out, "reserve", c.closure("spaces.pendingStart", state)?)?
+    c.set(out, "outstanding", c.get(api, "outstanding")?)?
+    out
+}

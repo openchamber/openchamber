@@ -8,7 +8,8 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import process from "node:process"
 
 import { workingTreeFiles } from "./changed.mjs"
-import { SERVER_ROOT, apiPathsIn, matchRoute } from "./server-routes.mjs"
+import { BLOOD_ROOT, SERVER_ROOT, apiPathsIn, bloodPathsIn, matchRoute } from "./server-routes.mjs"
+import { useBlood } from "../workspace-runtime.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(HERE, "../..")
@@ -69,7 +70,9 @@ const main = () => {
   const missing = folders.filter((folder) => !existsSync(folder))
   if (missing.length) throw new Error(`No such folder: ${missing.join(", ")}`)
   const files = workingTreeFiles(REPO_ROOT)
-  const patterns = [...new Set(files.list(SERVER_ROOT).filter((file) => /\.[cm]?[jt]s$/.test(file) && !/\.test\./.test(file)).flatMap((file) => apiPathsIn(files.read(file) ?? "")))]
+  const patterns = [...new Set(useBlood || process.env.OPENCHAMBER_HMR_BLOOD
+    ? files.list(`${BLOOD_ROOT}server/`).filter((file) => file.endsWith(".blood") && !file.endsWith("_tests.blood")).flatMap((file) => bloodPathsIn(files.read(file) ?? ""))
+    : files.list(SERVER_ROOT).filter((file) => /\.[cm]?[jt]s$/.test(file) && !/\.test\./.test(file)).flatMap((file) => apiPathsIn(files.read(file) ?? "")))]
   const zones = readdirSync(join(HERE, "zones")).filter((file) => file.endsWith(".json")).map((file) => JSON.parse(readFileSync(join(HERE, "zones", file), "utf8")))
   const scenariosOf = new Map(zones.flatMap((zone) => zone.features.map((feature) => [`${zone.zone}.${feature.id}`, feature.scenarios.map((scenario) => `${zone.zone}.${feature.id}.${scenario.id}`)])))
   const target = join(HERE, "requests.json")

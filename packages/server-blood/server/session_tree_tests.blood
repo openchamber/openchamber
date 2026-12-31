@@ -1,0 +1,63 @@
+namespace server
+
+test "worktree release sees running children, archived inboxes and moves from other folders" {
+    provide { std.sys.Host } {
+        let config = Access { root: "/repo", token: "fixture", port: 1, upstream: 2, upstream_auth: "Basic synthetic" }
+        let empty = r#"{"data":[],"cursor":{"next":null}}"#
+        let inside = r#"{"id":"ses_a","location":{"directory":"/checkout/sub"}}"#
+        let outside = inside.replace("/checkout/sub","/checkout-two")
+        let waiting = r#"{"data":[{"type":"prompt"}]}"#
+        let moving = r#"{"data":[{"type":"move","payload":{"location":{"directory":"/checkout"}}}]}"#
+        for (row,inbox,busy,allowed) in [
+            (inside.clone(),"{\"data\":[]}",false,true),
+            (inside.clone(),waiting.clone(),false,false),
+            (outside.clone(),waiting.clone(),false,true),
+            (outside.clone(),moving,false,false),
+            (outside.clone(),r#"{"data":[],"cursor":"next"}"#,false,false),
+            (outside.clone(),"{\"data\":[]}",true,false),
+        ] {
+            let active = if busy { r#"{"data":{"ses_a":{}}}"# } else { r#"{"data":{}}"# }
+            let archived = "{\"data\":[$row],\"cursor\":{\"next\":null}}"
+            let stub = http.ClientStubConfig { routes: [
+                http.StubRoute.text(.Get,.Exact { path: "/api/session/active" },200,active),
+                http.StubRoute.text(.Get,.Exact { path: "/api/session/ses_a" },200,"{\"data\":$inside}"),
+                http.StubRoute.text(.Get,.Target { target: "/api/session?limit=500&archived=false" },200,empty),
+                http.StubRoute.text(.Get,.Target { target: "/api/session?limit=500&archived=true" },200,if busy { empty } else { archived }),
+                http.StubRoute.text(.Get,.Exact { path: "/api/session/ses_a/inbox" },200,inbox),
+            ] }
+            provide { http.Client.Stub(move stub) } {
+                assert tree_vacant(config,"/checkout",std.u64.MAX) == allowed
+            }
+        }
+    }
+}
+
+test "session tree needs both flags and a single local owner" {
+    let cfg = Access { root: "/tmp/root", token: "fixture", port: 1, upstream: 2 }
+    for work in [false,true] {
+        let flag: Option<str> = if work { .Some("1") } else { .None }
+        for git in [false,true] {
+            cfg.git_writes = git
+            assert(session_tree_enabled(cfg,flag) == (work && git))
+        }
+    }
+    for i in 0..8 {
+        let bad = cfg.clone()
+        if i == 0 { bad.managed = true }
+        if i == 1 { bad.upstream = 0 }
+        if i == 2 { bad.move_session = "ses_block" }
+        if i == 3 { bad.session_work_root.path = bad.root.clone() }
+        if i == 4 { bad.fork_root.path = bad.root.clone() }
+        if i == 5 { bad.password_configured = true }
+        if i == 6 { bad.satellite = "fixture" }
+        if i == 7 { bad.token = "" }
+        assert(!session_tree_enabled(bad,.Some("1")))
+    }
+}
+
+test "only explicit new worktrees with no extra options enter TREE" {
+    assert(session_tree_request(std.json.Value.parse(r#"{"worktree":"a","branch":"b","prompt":"hello"}"#)?))
+    for raw in [r#"{"worktree":"a"}"#, r#"{"branch":"b"}"#, r#"{"worktree":"a","branch":"b","startRef":"main"}"#] {
+        assert(!session_tree_request(std.json.Value.parse(raw)?))
+    }
+}

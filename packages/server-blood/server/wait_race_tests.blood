@@ -1,0 +1,196 @@
+namespace server
+
+priv struct RaceSet {
+    config:Access, pages:std.sync.Shared<std.sync.Mutex<Pages>>, queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+}
+
+priv fn race_url(number:u64) -> str { "https://enterprise.test/org/app/pull/$number" }
+
+priv fn race_read(config:Access,number:str,state:str,now:u64) -> Option<(CardStamp,ocwait.Observation)>
+    needs { ocrepo.Native,FetchNative,std.sys.Fs,std.os.Libc } {
+    let grant = card_grant(config,CardTarget { provider:"github",instance:"enterprise.test",account:"",owner:"org",repo:"app" })?
+    let data = std.json.Value.parse("{\"number\":$number,\"state\":\"$state\",\"title\":\"Fix\"}") ?? return .None
+    .Some((card_stamp(grant),ocwait.Observation { requested:now,status:200,data }))
+}
+
+priv layer RaceForge(state:str): PullForge needs { ocrepo.Native,FetchNative,std.sys.Fs,std.os.Libc } {
+    fn observe(config:Access,url:str,now:u64) -> Option<(CardStamp,ocwait.Observation)> {
+        race_read(config,std.path.file_name(url) ?? "",state,now)
+    }
+}
+
+priv fn race_wait(set:RaceSet,action:str,input:str) -> ocdispatch.Reply
+    needs { PullForge,GuestWait,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,
+        ocorchestrator.Native,ocrepo.Native,FetchNative } {
+    let call = occaller.Call { caller:.Agent,tool:"openchamber",action:action.clone(),session:"ses_a",directory:set.config.root.clone(),
+        input:std.json.Value.parse(input) ?? .Null }
+    local_agent_wait(set.config,ocknowledge.project_id(set.config.root),call,set.pages,set.queue)
+}
+
+priv fn race_start(set:RaceSet,number:u64) -> ocdispatch.Reply
+    needs { PullForge,GuestWait,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,
+        ocorchestrator.Native,ocrepo.Native,FetchNative } {
+    race_wait(set,"wait.start","{\"action\":\"wait.start\",\"source\":\"pr\",\"url\":\"${race_url(number)}\"}")
+}
+
+priv fn race_poll(set:RaceSet)
+    needs { PullForge,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,
+        ocrepo.Native,FetchNative } {
+    let retry:Map<str,u64> = Map.new()
+    local_pull_poll(set.config,set.pages,set.queue,mut retry,0)
+}
+
+// Runs one other action while the forge has not answered yet.
+priv layer RaceDuring(set:RaceSet,step:str,state:str): PullForge
+    needs { GuestWait,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,
+        ocorchestrator.Native,ocrepo.Native,FetchNative } {
+    fn observe(config:Access,url:str,now:u64) -> Option<(CardStamp,ocwait.Observation)> {
+        provide { RaceForge("open") } {
+            match step {
+                "poll" => race_poll(set),
+                "start" => { if race_start(set,8).status != 200 { return .None } },
+                "stop" => { if race_wait(set,"wait.stop",r#"{"action":"wait.stop","all":true}"#).status != 200 { return .None } },
+                "revoke" => {
+                    let path = "${config.profile.path}/settings.json"
+                    let raw = std.sys.Fs.read_text(path) ?? return .None
+                    let off = raw.replace("{\"projects\"","{\"agentControlToolEnabled\":false,\"projects\"")
+                    let _ = try std.sys.write_text(path,off)
+                },
+                _ => (),
+            }
+        }
+        race_read(config,std.path.file_name(url) ?? "",state,now)
+    }
+}
+
+// Another commit holds the store until the action has found it busy and waits.
+priv layer RaceHolder(set:RaceSet,waited:std.sync.Shared<std.sync.Mutex<bool>>): std.sys.Clock needs { std.sys.Clock } {
+    fn now() -> u64 { std.sys.Clock.now() }
+    fn wall() -> std.time.Timestamp { std.sys.Clock.wall() }
+    fn zone_offset(t:std.time.Timestamp) -> i64 fails { std.sys.IoError } { std.sys.Clock.zone_offset(t)? }
+    fn sleep(_d:std.time.Duration) {
+        waited.with_mutex { mut w => w = true }
+        set.pages.with_mutex { mut p => p.local_wait_busy = false }
+    }
+}
+
+// Pull numbers in the saved journal. A wake is marked with an exclamation.
+priv fn race_saved(set:RaceSet) -> str needs { std.os.Libc } {
+    let dir = std.os.DirFd.open_dir(set.config.profile.path) ?? return "missing"
+    defer dir.close_quiet()
+    let journal = local_wait_journal(dir,ocknowledge.project_id(set.config.root)) ?? return "unreadable"
+    let out:Vec<str> = []
+    for item in journal.pending() {
+        out.push("${std.path.file_name(item.id) ?? ""}${if item.waking { "!" } else { "" }}")
+    }
+    std.text.join(out," ")
+}
+
+priv fn race_repository(path:str,root:str) -> Option<std.json.Value> needs { std.sys.Fs,std.os.Libc,std.sys.Process } {
+    let cmd = std.sys.command("/bin/sh")
+    cmd.cwd = root.clone()
+    cmd.env = .Some(["PATH=/usr/bin:/bin","HOME=$path","GIT_CONFIG_NOSYSTEM=1"])
+    cmd.args = ["-ec",r#"umask 077
+git init -q -b main .
+git remote add origin https://enterprise.test/org/app.git
+mkdir "$HOME/repository-identities"
+: > "$HOME/source-control-bindings.json"
+: > "$HOME/source-control-auth.json"
+stat -c %.9W .git | awk -F. '{ printf "%.17g", $1 * 1000 + $2 / 1000000 }' > "$HOME/birth""#]
+    let _ = std.sys.Process.run(cmd) ?? return .None
+    let info = std.os.lstat("$root/.git") ?? return .None
+    let id = "repo_${fetch_digest("$root/.git\0${std.sys.stat_dev(info)}\0${std.sys.stat_ino(info)}")}"
+    let birth = std.sys.Fs.read_text("$path/birth") ?? return .None
+    std.sys.write_text("$path/repository-identities/${fetch_digest("$root/.git")}.json",
+        "{\"version\":1,\"repositoryId\":\"$id\",\"ino\":\"${std.sys.stat_ino(info)}\",\"birthtimeMs\":$birth}") ?? return .None
+    let repo = sb_context(id,repo_text("$root/.git/config")?)?
+    let body = std.json.Value.parse("{\"directory\":\"$root\",\"expectedRepositoryId\":\"$id\",\"expectedRevision\":0,\"operation\":\"add\",\"provider\":{\"provider\":\"github\",\"instance\":\"enterprise.test\",\"primaryRemote\":\"origin\",\"accountId\":\"account_a\"}}") ?? return .None
+    let row = match sb_edit(695,body,repo,.Null,.Null,"") { .Ok(value) => value, .Err(_) => return .None }
+    std.sys.write_text("$path/source-control-bindings.json","{\"version\":2,\"repositories\":{\"$id\":${row.encode()}}}") ?? return .None
+    std.sys.write_text("$path/source-control-auth.json",r#"{"version":3,"providers":{"github":{"instances":{"enterprise.test":{"activeCredentialId":"account_a","cliActive":false,"cliDisabled":false,"credentials":[{"credentialId":"account_a","providerUserId":"enterprise.test#7","revision":2,"scope":"repo","user":{"id":7,"login":"alice"},"source":"pat","status":"valid","accessToken":"oc-test-fixture","tokenType":"bearer","createdAt":1}]}}}}}"#) ?? return .None
+    .Some(row)
+}
+
+test "waits start, stop and list during a slow forge read without losing or repeating one" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host,std.os.Libc,std.tasks.PoolTasks,ocrepo.Native,FetchNative,occapabilities.Idna,ocorchestrator.Native,HandlerTicket,NoGuestWait } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(env.clone()) } { std.r#test.TempDir.with_prefix("race-profile")? }
+        defer home.close_quiet()
+        let repo = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("race-project")? }
+        defer repo.close_quiet()
+        let root = std.sys.Fs.resolve(repo.path())?
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+        assert race_repository(path,root).is_some()
+        let config = Access { root:root.clone(),port:4321,token:"owner",upstream:1,upstream_auth:"Basic fixture",managed:true,
+            profile:profile(path,root),automation_root:fork_root(root),session_work_root:fork_root(root),watch_owner:"ses_a",
+            options:octrust.Options { home:path.clone(),global_dirs:[] },policy:.Some(occapabilities.PolicyEnv.capture()) }
+        let writers = Vec.new_linear<ProfileWriter>()
+        defer writers.drain_with { move writer => writer_close(move writer) }
+        writers.push_linear(writer_open(mut config,"schedule.lock")?)
+        assert checkpoint(dir,config,"settings.json","","{\"projects\":[{\"id\":\"${ocknowledge.project_id(root)}\",\"path\":\"$root\"}]}")
+        let set = RaceSet { config,pages:std.sync.Shared.new_mutex(pages_new(root)),queue:std.sync.Shared.new_mutex(queue_load(config)) }
+        defer {
+            let RaceSet { pages,queue,.. } = move set
+            pages.release_mutex()
+            queue.release_mutex()
+        }
+        let core = http.ClientStubConfig { routes:[http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_a" },200,
+            "{\"data\":{\"id\":\"ses_a\",\"time\":{},\"location\":{\"directory\":\"$root\"},\"directory\":\"$root\"}}")] }
+        provide { http.Client.Stub(move core) } {
+            let all = r#"{"action":"wait.stop","all":true}"#
+            provide { RaceForge("open") } { assert race_start(set,7).status == 200 }
+            // A poll of the first wait is saved while the second one starts.
+            provide { RaceDuring(set,"poll","open") } { assert race_start(set,8).status == 200 }
+            assert race_saved(set) == "7 8"
+            // The same wait starts twice at once.
+            provide { RaceDuring(set,"start","open") } { assert race_start(set,8).status == 200 }
+            assert race_saved(set) == "7 8"
+            // A stop during a start ends the older waits only.
+            provide { RaceDuring(set,"stop","open") } { assert race_start(set,9).status == 200 }
+            assert race_saved(set) == "9"
+            // A stopped wait must not wake, whatever the forge answers.
+            provide { RaceDuring(set,"stop","merged") } { race_poll(set) }
+            assert race_saved(set) == ""
+            // A wait that starts during a poll neither hides its result nor gets it.
+            provide { RaceForge("open") } { assert race_start(set,7).status == 200 }
+            provide { RaceDuring(set,"start","merged") } { race_poll(set) }
+            assert race_saved(set) == "7! 8"
+
+            // Another commit holds the store. Only the list answers without it.
+            for action in ["start","list","stop"] {
+                set.pages.with_mutex { mut p => p.local_wait_busy = true }
+                let waited = std.sync.Shared.new_mutex(false)
+                defer waited.release_mutex()
+                let reply = provide { RaceHolder(set,waited) } {
+                    provide { RaceForge("open") } {
+                        if action == "start" { race_start(set,9) }
+                        else { race_wait(set,"wait.$action",if action == "stop" { all } else { "{}" }) }
+                    }
+                }
+                assert reply.status == 200
+                assert waited.with_mutex({ mut w => w }) == (action != "list")
+                assert race_saved(set) == (if action == "stop" { "" } else { "7! 8 9" })
+                assert set.pages.with_mutex({ mut p => p.local_wait_busy }) == (action == "list")
+                set.pages.with_mutex { mut p => p.local_wait_busy = false }
+            }
+
+            provide { RaceForge("open") } { assert race_start(set,7).status == 200 }
+            provide { RaceDuring(set,"revoke","merged") } { race_poll(set) }
+            assert race_saved(set) == "7"
+            provide { RaceForge("open") } {
+                let refused = race_start(set,8)
+                assert refused.status == 403
+            }
+            std.sys.write_text("$path/settings.json",std.sys.Fs.read_text("$path/settings.json")?.replace("\"agentControlToolEnabled\":false,",""))?
+            provide { RaceDuring(set,"revoke","open") } { assert race_start(set,8).status == 403 }
+            assert race_saved(set) == "7"
+        }
+    }
+}

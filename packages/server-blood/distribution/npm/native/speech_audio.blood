@@ -1,0 +1,107 @@
+namespace core
+
+priv fn Call.sp_num(c: Call, value: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_f64(c.env, value)?
+}
+priv fn Call.sp_len(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.sp_num(c.get(value, "length")?)?.to_u64()
+}
+priv fn Call.sp_sample(c: Call, i: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.sp_num(core.napi.js_at(c.env, c.arg(0), i.to_u32())?)?
+}
+priv fn speech_peak(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let peak = 0.0
+    for i in 0..c.sp_len(c.arg(0))? {
+        let v = c.sp_sample(i)?
+        peak = std.num.max(peak, if v < 0.0 { -v } else { v })
+        if peak >= 32767.0 { break }
+    }
+    c.number(peak)?
+}
+priv fn speech_frames(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let size = c.sp_num(c.arg(1))?
+    let length = c.sp_len(c.arg(0))?.to_f64()
+    let out: Vec<u64> = []
+    let start = 0.0
+    while size > 0.0 && start + size <= length {
+        let sum = 0.0
+        let index = start
+        while index < start + size {
+            let v = if index.floor() == index { c.sp_sample(index.to_u64())? } else { std.f64.NAN }
+            sum += v * v
+            index += 1.0
+        }
+        out.push(c.number((sum / size).sqrt())?)
+        start += size
+    }
+    core.napi.js_list(c.env, out)?
+}
+priv fn speech_floats(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let gain = c.sp_num(c.arg(1))?
+    for i in 0..c.sp_len(c.arg(0))? {
+        let v = c.sp_sample(i)? / 32768.0 * gain
+        c.set(c.arg(2), "$i", c.number(if v > 1.0 { 1.0 } else if v < -1.0 { -1.0 } else { v })?)?
+    }
+    c.arg(2)
+}
+priv fn speech_resample(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(1)
+    let length = c.sp_len(c.arg(0))?
+    let src: Vec<f64> = []
+    let carry = c.get(state, "carrySample")?
+    if length > 0 && !core.napi.js_same(c.env, carry, c.null())? { src.push(c.sp_num(carry)?) }
+    for i in 0..length { src.push(c.sp_sample(i)?) }
+    let out: Vec<u64> = []
+    if src.len() > 0 { c.set(state, "carrySample", c.number(src[src.len() - 1])?)? }
+    if src.len() >= 2 {
+        let end = (src.len() - 1).to_f64()
+        let pos = c.sp_num(c.get(state, "pos")?)?
+        let step = c.sp_num(c.get(state, "step")?)?
+        while pos >= 0.0 && pos < end && step > 0.0 {
+            let i = pos.to_u64()
+            let v = src[i] + (src[i+1] - src[i]) * (pos - i.to_f64())
+            out.push(c.number((v / 32768.0 * 32767.0 + 0.5).floor())?)
+            pos += step
+        }
+        c.set(state, "pos", c.number(std.num.max(0.0, pos - end))?)?
+    }
+    core.napi.js_list(c.env, out)?
+}
+priv fn speech_append(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let chunk = c.arg(1)
+    let size = c.sp_len(chunk)?
+    if size != 0 {
+        let backing = c.sp_num(c.get(c.get(chunk, "buffer")?, "byteLength")?)?
+        let keep = if backing > 2.0 * size.to_f64() { c.method(c.arg(2), "from", [chunk])? } else { chunk }
+        let _ = c.method(c.arg(0), "push", [keep])?
+    }
+    c.undefined()
+}
+priv fn speech_wav(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pcm = c.arg(0)
+    let rate = c.sp_num(c.arg(1))?
+    let size = c.sp_len(pcm)?.to_f64()
+    let wav = c.method(c.arg(2), "alloc", [c.number(44.0 + size)?])?
+    let tags: Vec<(f64, str)> = [(0.0,"RIFF"),(8.0,"WAVEfmt "),(36.0,"data")]
+    for (offset, tag) in tags {
+        let _ = c.method(wav, "write", [c.string(tag)?, c.number(offset)?])?
+    }
+    let fields: Vec<(f64, f64)> = [(4.0,36.0 + size),(16.0,16.0),(20.0,65537.0),(24.0,rate),(28.0,rate*2.0),(32.0,1048578.0),(40.0,size)]
+    for (offset, value) in fields {
+        let _ = c.method(wav, "writeUInt32LE", [c.number(value)?, c.number(offset)?])?
+    }
+    let _ = c.method(pcm, "copy", [wav, c.number(44.0)?])?
+    wav
+}
+priv fn speech_commit(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let session = c.arg(0)
+    let id = c.get(session, "segmentId")?
+    let payload = c.object()?
+    c.set(payload, "segmentId", id)?
+    c.set(payload, "previousSegmentId", c.get(session, "previousSegmentId")?)?
+    c.set(session, "previousSegmentId", id)?
+    c.set(session, "segmentId", c.arg(1))?
+    c.set(session, "chunks", core.napi.js_list(c.env, [])?)?
+    let _ = c.method(session, "emit", [c.string("committed")?, payload])?
+    id
+}

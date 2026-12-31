@@ -45,6 +45,7 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
   const saved = new Map<string, DispatchEntry>();
   const planned = new Map<string, Change>();
   let loadPromise: Promise<void> | undefined;
+  let loaded = false;
   let writePromise = Promise.resolve();
 
   const load = () => {
@@ -54,6 +55,7 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
           saved.set(entry.id, entry);
           entries.set(entry.id, structuredClone(entry));
         }
+        loaded = true;
       } catch (error) {
         loadPromise = undefined;
         throw error;
@@ -237,5 +239,5 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
     });
   };
 
-  return { load, register, noteSent, persist, flush: () => writePromise };
+  return { load, isLoaded: () => loaded, register, noteSent, persist, flush: () => writePromise };
 }

@@ -1,0 +1,40 @@
+namespace core
+
+// Args: turn, session id, turn key, outcome, usage, entry id, capped text and time.
+pub fn spaces_agent_report(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let turn = c.arg(0)
+    let outcome = c.arg(3)
+    let title = c.get(turn, "title")?
+    let fields = c.object()?
+    c.set(fields, "turn", c.arg(2))?
+    c.set(fields, "errorMessage", c.get(outcome, "errorMessage")?)?
+    c.set(fields, "usage", c.arg(4))?
+    let request = c.get(turn, "requestId")?
+    if core.napi.js_truthy(c.env, request)? { c.set(fields, "requestId", request)? }
+    for key in ["idleId", "context", "leftRunning", "answer"] {
+        let value = c.get(outcome, key)?
+        if core.napi.js_truthy(c.env, value)? { c.set(fields, key, value)? }
+    }
+    let metadata = c.object()?
+    c.set(metadata, "source", c.string("openchamber-session")?)?
+    c.set(metadata, "sessionID", c.arg(1))?
+    c.set(metadata, "state", c.get(outcome, "state")?)?
+    c.set(metadata, "outcome", fields)?
+    if core.napi.js_truthy(c.env, title)? { c.set(metadata, "title", title)? }
+    let recipient = c.object()?
+    c.set(recipient, "kind", c.string("workflow-agent")?)?
+    c.set(recipient, "runId", c.get(turn, "runId")?)?
+    c.set(recipient, "agentKey", c.get(turn, "agentKey")?)?
+    let entry = c.object()?
+    c.set(entry, "id", c.arg(5))?
+    c.set(entry, "hub", c.get(turn, "hub")?)?
+    c.set(entry, "recipient", recipient)?
+    c.set(entry, "sessionId", c.arg(1))?
+    c.set(entry, "text", c.arg(6))?
+    c.set(entry, "description", title)?
+    c.set(entry, "metadata", metadata)?
+    c.set(entry, "wake", c.boolean(false))?
+    c.set(entry, "at", c.arg(7))?
+    c.set(entry, "acked", c.boolean(false))?
+    entry
+}

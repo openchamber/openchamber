@@ -1,0 +1,137 @@
+namespace server
+
+// GET uses parseInt(value, 10), then clamps negative context to zero.
+priv fn gitdiff_lines(raw: str) -> u64 {
+    let text = ocknowledge.clean(raw)
+    let negative = text.starts_with("-")
+    let start: u64 = if negative || text.starts_with("+") { 1 } else { 0 }
+    let end = start
+    while end < text.len() && text.byte(end) >= '0' && text.byte(end) <= '9' { end += 1 }
+    if end == start { return 3 }
+    let count = std.num.parse_f64(text[start..end]) ?? return 3
+    if !count.is_finite() { return 3 }
+    if negative { return 0 }
+    if count > 2147483647.0 { return 2147483647 }
+    count.to_u64()
+}
+
+// POST uses Number(context) and accepts only nonnegative integral values.
+priv fn gitdiff_batch_lines(value: std.json.Value, nested: bool = false) -> u64 {
+    if value.is_null() { return 0 }
+    if value.is_array() {
+        if value.len() == 0 { return 0 }
+        if value.len() != 1 { return 3 }
+        let .Some(item) = value.at_view(0) else { return 3 }
+        return gitdiff_batch_lines(item, true)
+    }
+    if value.as_bool() is .Some(flag) {
+        if nested { return 3 }
+        return if flag { 1 } else { 0 }
+    }
+    let n = if value.as_str() is .Some(raw) {
+        let text = ocknowledge.clean(raw)
+        if text.is_empty() { return 0 }
+        if text.len() > 2 && text.starts_with("0") {
+            let radix: u8 = match std.text.ascii_lower(text.byte(1)) {
+                'x' => 16,
+                'o' => 8,
+                'b' => 2,
+                _ => 0,
+            }
+            if radix != 0 {
+                if std.num.digit_value(text.byte(2)) >= radix { return 3 }
+                return std.num.parse_u64_radix(text[2..text.len()], radix) ?? 3
+            }
+        }
+        std.num.parse_f64(text) ?? return 3
+    } else { value.as_f64() ?? return 3 }
+    if !n.is_finite() || n < 0.0 { return 3 }
+    if n > 2147483647.0 { return 2147483647 }
+    let count = n.to_u64()
+    if count.to_f64() == n { count } else { 3 }
+}
+
+priv fn gitdiff_batch(req: http.Request, root: str) -> http.Response
+    needs { std.sys.Fs, std.sys.Env, ocgitdiff.Native } {
+    if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+        return problem(415, "Expected application/json")
+    }
+    let invalid = "paths must be 1 to 1000 non-empty strings"
+    let raw = std.text.from_utf8_slice(req.body_bytes()) ?? return problem(400, invalid)
+    let body = std.json.Value.parse(raw) ?? return problem(400, invalid)
+    let .Some(items) = body.get_view("paths") else { return problem(400, invalid) }
+    if !items.is_array() || items.len() == 0 || items.len() > 1000 { return problem(400, invalid) }
+    let paths: Vec<str> = []
+    for i in 0..items.len() {
+        let .Some(item) = items.at_view(i) else { return problem(400, invalid) }
+        let path = item.as_str() ?? ""
+        if path.is_empty() { return problem(400, invalid) }
+        paths.push(path.clone())
+    }
+    let staged = (body.get("staged") ?? .Null).as_bool() == .Some(true)
+    let context = if body.get_view("context") is .Some(value) { gitdiff_batch_lines(value) } else { 3 }
+    if directory(root).is_empty() { return problem(403, "Directory not authorized") }
+    let reply = ocgitdiff.diffs(root, root, paths, staged, context)
+    json(reply.code.to_u16(), reply.body)
+}
+
+// Links and tools on Windows may name a drive path as c:\dir\name. References
+// and hashes stay untouched.
+priv fn git_query_value(key: str, value: str) -> str {
+    if key is "directory" | "location[directory]" | "path" | "previousPath" | "file" { return wire_path(value) }
+    value.clone()
+}
+
+priv fn gitdiff_api(req: http.Request, config: Access) -> http.Outcome
+    needs { std.sys.Fs, std.sys.Env, ocgitdiff.Native } {
+    let route = req.route_id
+    let batch = route == 82
+    if route < 80 || route > 82 || req.method() != (if batch { http.Method.Post } else { http.Method.Get }) {
+        return .Reply(problem(404, "Not found"))
+    }
+    let query = std.text.from_utf8_slice(req.query()) ?? return .Reply(problem(400, "Invalid query"))
+    let pairs = http.parse_query_pairs(query) ?? return .Reply(problem(400, "Invalid query"))
+    if pairs.len() > 16 { return .Reply(problem(400, "Invalid query")) }
+    let root = config.root
+    let seen = false
+    let location = false
+    let path_count: u64 = 0
+    let staged_count: u64 = 0
+    let previous: Vec<str> = []
+    let contexts: Vec<str> = []
+    let options = ocgitdiff.Query { path: "" }
+    for (key, raw) in pairs {
+        let value = git_query_value(key, raw)
+        if key == "directory" {
+            if seen || (!value.is_empty() && value != root) {
+                return .Reply(problem(403, "Directory not authorized"))
+            }
+            seen = true
+            if value.is_empty() { return .Reply(problem(400, "directory parameter is required")) }
+        } else if key == "location[directory]" {
+            if location || value != root { return .Reply(problem(403, "Directory not authorized")) }
+            location = true
+        } else if !batch {
+            if key == "path" {
+                path_count += 1
+                options.path = value.clone()
+            } else if key == "staged" {
+                staged_count += 1
+                options.staged = staged_count == 1 && value == "true"
+            } else if key == "previousPath" {
+                previous.push(value.clone())
+            } else if key == "context" {
+                contexts.push(value.clone())
+            }
+        }
+    }
+    if !seen { return .Reply(problem(400, "directory parameter is required")) }
+    if batch { return .Reply(gitdiff_batch(req, root)) }
+    if path_count != 1 || options.path.is_empty() { return .Reply(problem(400, "path parameter is required")) }
+    if directory(root).is_empty() { return .Reply(problem(403, "Directory not authorized")) }
+    options.previous = std.text.join(previous, ",")
+    options.context = gitdiff_lines(std.text.join(contexts, ","))
+    let reply = if route == 80 { ocgitdiff.diff(root, root, options) }
+        else { ocgitdiff.file_diff(root, root, options) }
+    .Reply(json(reply.code.to_u16(), reply.body))
+}

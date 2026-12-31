@@ -1,0 +1,53 @@
+namespace core
+
+pub fn core_publication(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let idle = c.undefined()
+    for i in 0..activity_size(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        if core.napi.js_is(c.env, c.get(row, "type")?, "session.idle")? {
+            idle = row
+            break
+        }
+    }
+    let props = event_field(c, idle, "properties")?
+    let owner = event_field(c, props, "sessionID")?
+    let out = c.object()?
+    c.set(out, "idle", idle)?
+    if event_text(c, owner)? && !core.napi.js_is_true(c.env, event_field(c, props, "aborted")?)? {
+        let wait = c.call(c.arg(1), c.undefined(), [owner, idle])?
+        if core.napi.js_truthy(c.env, wait)? {
+            c.set(out, "deferred", c.boolean(true))?
+        } else {
+            c.set(out, "reply", c.method(c.arg(2), "peekTurnReply", [owner])?)?
+        }
+    }
+    out
+}
+
+pub fn core_publication_event(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let payload = c.arg(1)
+    if core.napi.js_is_true(c.env, c.get(state, "deferred")?)? && core.napi.js_is(c.env, c.get(payload, "type")?, "session.status")? {
+        return c.undefined()
+    }
+    let directory = c.arg(2)
+    if !core.napi.js_truthy(c.env, directory)? { directory = event_field(c, c.get(payload, "properties")?, "directory")? }
+    if !core.napi.js_truthy(c.env, directory)? { directory = c.string("")? }
+    let verdict = c.method(c.arg(3), "processPayload", [payload, directory, c.get(state, "reply")?])?
+    if !missing_value(c, verdict)? { c.set(state, "verdict", verdict)? }
+    c.undefined()
+}
+
+pub fn core_pending_change(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let change = c.arg(0)
+    let props = c.object()?
+    let directory = c.get(change, "directory")?
+    c.set(props, "sessionID", c.get(change, "sessionId")?)?
+    c.set(props, "directory", if core.napi.js_truthy(c.env, directory)? { directory } else { c.null() })?
+    c.set(props, "pending", c.get(change, "pending")?)?
+    let out = c.object()?
+    c.set(out, "type", c.string("openchamber:session-assist")?)?
+    c.set(out, "properties", props)?
+    out
+}

@@ -1,0 +1,239 @@
+namespace server
+
+// What other windows learn after a request or an agent's call changed shared
+// state. Only an accepted change counts, so a refused client announces nothing.
+// Delivery checks each listener again: control_tick skips expired and revoked
+// streams, and publish_local skips sockets limited to one folder.
+
+priv const TREE_REPOSITORIES: u64 = 200
+priv const TREE_DIRECTORIES: u64 = 100
+
+priv struct TreeWatch {
+    directories: Vec<str> = [],
+    print: str = "",
+}
+
+priv struct SharedEvents {
+    trees: Map<str, TreeWatch> = Map.new(),
+    // Settings requests that already named their keys and client.
+    settings_told: u64 = 0,
+}
+
+priv fn request_notices(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, reply: http.Response)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let id = req.route_id
+    if id == 851 || id == 1653 {
+        if reply.status != 200 && reply.status != 204 || req.method() != http.Method.Put { return }
+        let raw = std.text.from_utf8_slice(req.body_bytes()) ?? return
+        let frame = local_settings_notice(raw,parameters(req) ?? []) ?? return
+        pages.with_mutex { mut p =>
+            p.shared_events.settings_told += 1
+            p.routing_events.push(frame)
+        }
+        return
+    }
+    if reply.status != 200 { return }
+    match id {
+        55 => if local_draft_notice(reply.body.as_bytes()) is .Some(frame) {
+            pages.with_mutex { mut p => p.routing_events.push(frame.clone()) }
+        },
+        56 => {
+            let doc = std.json.Value.parse_bytes(reply.body.as_bytes()) ?? return
+            if (doc.get("deleted") ?? .Null) != .Bool(true) { return }
+            let frame = "{\"type\":\"openchamber:session-drafts-changed\",\"properties\":{\"updatedAt\":${machine_time()}}}"
+            pages.with_mutex { mut p => p.routing_events.push(frame.clone()) }
+        },
+        301 | 303 => created_notice(pages,std.json.Value.parse_bytes(reply.body.as_bytes()) ?? return),
+        182 | 183 => {
+            let doc = std.json.Value.parse_bytes(req.body_bytes()) ?? return
+            let action = field_text(doc,"action")
+            // Other actions answer with whole transcripts. Do not read those again.
+            if !shared_action(action) { return }
+            call_notices(config,pages,action,doc.get("input") ?? .Null,std.json.Value.parse_bytes(reply.body.as_bytes()) ?? return)
+        },
+        4 | 143 => tree_notice(config,pages,request_folder(req),false),
+        25 | 26 | 147 => {
+            let doc = std.json.Value.parse_bytes(req.body_bytes()) ?? return
+            let rows = doc.get("directories") ?? return
+            let roots = git_batch_roots(config)
+            for i in 0..rows.len() {
+                let path = wire_path((rows.at(i) ?? .Null).as_str() ?? "")
+                if roots.contains(path) { tree_notice(config,pages,path,false) }
+            }
+        },
+        // Branch rename, integration, worktree create, title, pin, restore and removal, move.
+        242 | 266 | 267 | 268 | 272 | 274 | 275 | 282 | 285 | 286 | 288 => tree_notice(config,pages,request_folder(req),true),
+        _ => {},
+    }
+}
+
+priv fn shared_action(action: str) -> bool {
+    action == "session.create" || action == "session.fork" || action == "session.moveToWorktree" || action == "work.name"
+}
+
+priv fn agent_notices(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, call: occaller.Call, reply: occaller.Reply)
+    needs { std.sys.Fs, std.sys.Clock } {
+    if reply.status != 200 || !shared_action(call.action) { return }
+    // The other machine announces what it created.
+    if occaller.target(call.input) is .Ok(.Node(_)) { return }
+    call_notices(config,pages,call.action,call.input,std.json.Value.parse(reply.body) ?? return)
+}
+
+priv fn call_notices(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, action: str, input: std.json.Value, doc: std.json.Value)
+    needs { std.sys.Fs, std.sys.Clock } {
+    if (doc.get("ok") ?? .Bool(true)) != .Bool(true) { return }
+    let receipt = doc.get("data") ?? doc.clone()
+    if action == "session.moveToWorktree" || action == "work.name" || !field_text(input,"worktree").is_empty() {
+        tree_notice(config,pages,config.root,true)
+    }
+    if action == "session.create" || action == "session.fork" { created_notice(pages,receipt) }
+}
+
+priv fn created_notice(pages: std.sync.Shared<std.sync.Mutex<Pages>>, receipt: std.json.Value) needs { std.sys.Clock } {
+    let id = field_text(receipt,"sessionId")
+    let directory = field_text(receipt,"directory")
+    if !work_id(id) || directory.is_empty() || (receipt.get("partial") ?? .Null) == .Bool(true) { return }
+    let out = std.json.object()
+    out.push("sessionId",.Str(id))
+    out.push("directory",.Str(directory))
+    out.push("createdAt",std.json.Value.from_u64(machine_time()))
+    out.push("promptDispatched",.Bool((receipt.get("promptDispatched") ?? .Null) == .Bool(true)))
+    out.push("dispatchedAsCommand",.Bool((receipt.get("dispatchedAsCommand") ?? .Null) == .Bool(true)))
+    for key in ["projectId","title"] {
+        let value = field_text(receipt,key)
+        if !value.is_empty() { out.push(key,.Str(value)) }
+    }
+    let frame = "{\"type\":\"openchamber:session-created\",\"properties\":${out.finish().encode()}}"
+    pages.with_mutex { mut p => p.routing_events.push(frame.clone()) }
+}
+
+// The repository shared by a checkout and its linked worktrees.
+priv fn tree_common(folder: str) -> Option<str> needs { std.sys.Fs } {
+    let place = folder.clone()
+    for _ in 0..64 {
+        let marker = std.path.join(place,".git")
+        if (try std.sys.Fs.stat(marker)) is .Ok(info) {
+            if info.kind == .Dir { return try std.sys.Fs.resolve(marker) }
+            let pointer = std.sys.Fs.read_text(marker) ?? return .None
+            if !pointer.starts_with("gitdir: ") { return .None }
+            let admin = pointer[8..pointer.len()].trim()
+            if !admin.starts_with("/") { admin = std.path.join(place,admin) }
+            let link = std.sys.Fs.read_text(std.path.join(admin,"commondir")) ?? return try std.sys.Fs.resolve(admin)
+            let common = link.trim()
+            if !common.starts_with("/") { common = std.path.join(admin,common) }
+            return try std.sys.Fs.resolve(std.path.normalize(common))
+        }
+        let up = std.path.parent(place) ?? return .None
+        if up == place || up.is_empty() { return .None }
+        place = up.clone()
+    }
+    .None
+}
+
+// Registered worktrees and what each has checked out.
+priv fn tree_print(common: str) -> str needs { std.sys.Fs } {
+    let folder = std.path.join(common,"worktrees")
+    let rows = std.sys.Fs.list(folder) ?? return "none"
+    let names: Vec<str> = []
+    for row in rows { names.push(row.name.clone()) }
+    names.sort()
+    let out = "worktrees"
+    for name in names {
+        let head = std.sys.Fs.read_text("$folder/$name/HEAD") ?? ""
+        out.push("\n$name\t${head.trim()}")
+    }
+    out
+}
+
+// Reads notice a worktree made outside the app, e.g. in a terminal. A change
+// made here is announced even when nobody has read the repository yet.
+priv fn tree_notice(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, folder: str, changed: bool) needs { std.sys.Fs, std.sys.Clock } {
+    let place = if folder.is_empty() { config.root.clone() } else { folder.clone() }
+    let common = tree_common(place) ?? return
+    let print = tree_print(common)
+    pages.with_mutex { mut p =>
+        let known = p.shared_events.trees.remove(common) ?? TreeWatch {}
+        if !known.directories.contains(place) && known.directories.len() < TREE_DIRECTORIES { known.directories.push(place.clone()) }
+        let moved = !known.print.is_empty() && known.print != print
+        known.print = print.clone()
+        if changed || moved {
+            p.routing_events.push("{\"type\":\"openchamber:worktree-changed\",\"properties\":{\"directories\":${std.json.encode(known.directories)},\"at\":${machine_time()}}}")
+        }
+        if p.shared_events.trees.len() >= TREE_REPOSITORIES {
+            let oldest = p.shared_events.trees.keys_view()[0].clone()
+            let _ = p.shared_events.trees.remove(oldest)
+        }
+        p.shared_events.trees.insert(common.clone(),move known)
+    }
+}
+
+// Settings another process wrote, or a request that saved them on the side.
+priv struct SettingsWatch {
+    stamp: str = "",
+    settings: Map<str, str> = Map.new(),
+    preferences: Map<str, str> = Map.new(),
+    changed_settings: Vec<str> = [],
+    changed_preferences: Vec<str> = [],
+    told: u64 = 0,
+}
+
+priv fn settings_stamp(folder: str) -> str needs { std.os.Libc } {
+    let out = "files"
+    for name in ["settings.json","preferences.json"] {
+        let st = std.os.lstat("$folder/$name") catch { std.os.Errno { .. } => { out.push(":none"); continue } }
+        let time = std.sys.stat_mtime(st)
+        out.push(":${std.sys.stat_ino(st)}.${time.sec}.${time.nsec}.${std.sys.stat_meta(st).len}")
+    }
+    out
+}
+
+priv fn settings_fields(path: str, inner: str) -> Option<Map<str, str>> needs { std.sys.Fs } {
+    let doc = std.json.Value.parse(std.sys.Fs.read_text(path) ?? "{}") ?? return .None
+    if !inner.is_empty() { doc = doc.get(inner) ?? std.json.object().finish() }
+    let .Object { keys, values } = doc else { return .None }
+    let out: Map<str, str> = Map.new()
+    for i in 0..keys.len() { out.insert(keys.get(i).clone(),std.enc.hex_32(std.crypto.sha256(values.get(i).encode()))) }
+    .Some(out)
+}
+
+priv fn settings_diff(before: Map<str, str>, after: Map<str, str>, mut keys: Vec<str>) {
+    for key in after.keys_view() {
+        if before.lookup(key) != after.lookup(key) && !keys.contains(key) { keys.push(key.clone()) }
+    }
+    for key in before.keys_view() {
+        if !after.contains(key) && !keys.contains(key) { keys.push(key.clone()) }
+    }
+}
+
+// A request names its keys just after its files change. Wait for one more look
+// before announcing, so the window that saved does not hear its own change.
+priv fn settings_look(mut watch: SettingsWatch, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) { return }
+    let folder = config.profile.path
+    let told = pages.with_mutex { mut p => p.shared_events.settings_told }
+    let stamp = settings_stamp(folder)
+    if stamp != watch.stamp {
+        let settings = settings_fields("$folder/settings.json","") ?? return
+        let preferences = settings_fields("$folder/preferences.json","fields") ?? return
+        if !watch.stamp.is_empty() {
+            settings_diff(watch.settings,settings,mut watch.changed_settings)
+            settings_diff(watch.preferences,preferences,mut watch.changed_preferences)
+        }
+        watch.stamp = stamp
+        watch.settings = settings
+        watch.preferences = preferences
+        if told == watch.told { return }
+    }
+    if told != watch.told {
+        watch.told = told
+        watch.changed_settings.clear()
+        watch.changed_preferences.clear()
+        return
+    }
+    for (source,keys) in [("settings",std.mem.take(mut watch.changed_settings)),("preferences",std.mem.take(mut watch.changed_preferences))] {
+        if keys.is_empty() { continue }
+        let frame = "{\"type\":\"openchamber:settings-changed\",\"properties\":{\"source\":\"$source\",\"changedKeys\":${std.json.encode(keys)}}}"
+        pages.with_mutex { mut p => p.routing_events.push(frame.clone()) }
+    }
+}

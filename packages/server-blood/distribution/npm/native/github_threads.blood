@@ -1,0 +1,87 @@
+namespace core
+
+priv fn gh_saved(c: Call, i: u32) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_at(c.env, c.receiver(), i)?
+}
+
+priv fn gh_target_error(c: Call, factory: u64, message: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = c.call(factory, c.undefined(), [c.string(message)?, c.string("SOURCE_CONTROL_MUTATION_TARGET_INVALID")?, c.number(409.0)?])?
+    core.napi.js_throw(c.env, error)?
+}
+
+pub fn gh_read_review_thread(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let query = "query($$id: ID!) {\n  node(id: $$id) {\n    __typename\n    ... on PullRequestReviewThread { isResolved pullRequest { number repository { name owner { login } } } }\n  }\n}"
+    let variables = c.object()?
+    c.set(variables, "id", c.arg(1))?
+    let args = [c.string(query)?, variables]
+    let frame = core.napi.js_list(c.env, c.args)?
+    gh_await(c, try c.method(c.arg(0), "graphql", args), frame, "github.threadRead", "github.threadPartial")?
+}
+
+priv fn gh_thread(c: Call, data: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let node = gh_field(c, data, "node")?
+    let pull = gh_field(c, node, "pullRequest")?
+    let repo = gh_field(c, pull, "repository")?
+    let login = gh_path(c, repo, ["owner", "login"])?
+    let name = gh_field(c, repo, "name")?
+    let project = gh_saved(c, 2)?
+    let thread = core.napi.js_is(c.env, gh_field(c, node, "__typename")?, "PullRequestReviewThread")?
+    if thread && gh_missing(c, pull)? { core.napi.js_raise(c.env, "TypeError", "GitHub mutation field pullRequest is missing")? }
+    if !thread || !core.napi.js_same(c.env, c.get(pull, "number")?, gh_saved(c, 3)?)?
+        || !gh_tag(c, login, "[object String]")? || !gh_tag(c, name, "[object String]")?
+        || gh_lower(c, login)? != gh_lower(c, c.get(project, "owner")?)?
+        || gh_lower(c, name)? != gh_lower(c, c.get(project, "name")?)? {
+        gh_target_error(c, gh_saved(c, 4)?, "Review thread is not on this pull request")?
+    }
+    let out = c.object()?
+    c.set(out, "isResolved", c.get(node, "isResolved")?)?
+    out
+}
+
+pub fn gh_thread_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_thread(c, c.arg(0))? }
+
+pub fn gh_thread_partial(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_is_array(c.env, gh_field(c, c.arg(0), "errors")?)? { core.napi.js_throw(c.env, c.arg(0))? }
+    gh_thread(c, gh_field(c, c.arg(0), "data")?)?
+}
+
+priv fn gh_thread_write(c: Call, query: str, reply: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let variables = c.object()?
+    c.set(variables, "threadId", c.arg(1))?
+    if reply { c.set(variables, "body", c.arg(2))? }
+    let args = [c.string(query)?, variables]
+    let ok = if reply { "github.threadReply" } else { "github.threadState" }
+    let frame = core.napi.js_list(c.env, c.args)?
+    gh_await(c, try c.method(c.arg(0), "graphql", args), frame, ok, "github.threadError")?
+}
+
+pub fn gh_reply_to_review_thread(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_thread_write(c, r"mutation($threadId: ID!, $body: String!) { addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $threadId, body: $body }) { comment { id } } }", true)?
+}
+
+priv fn gh_resolve_field(c: Call, resolved: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_truthy(c.env, resolved)? { "resolveReviewThread" } else { "unresolveReviewThread" }
+}
+
+pub fn gh_set_review_thread_resolved(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let field = gh_resolve_field(c, c.arg(2))?
+    gh_thread_write(c, "mutation($$threadId: ID!) { $field(input: { threadId: $$threadId }) { thread { isResolved } } }", false)?
+}
+
+pub fn gh_thread_reply(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = gh_path(c, c.arg(0), ["addPullRequestReviewThreadReply", "comment", "id"])?
+    if !gh_tag(c, id, "[object String]")? { gh_invalid(c, "GitHub returned an invalid reply")? }
+    c.object()?
+}
+
+pub fn gh_thread_state(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let expected = gh_saved(c, 2)?
+    let state = gh_path(c, c.arg(0), [gh_resolve_field(c, expected)?, "thread", "isResolved"])?
+    if !core.napi.js_same(c.env, state, expected)? { gh_invalid(c, "GitHub returned an invalid thread state")? }
+    c.object()?
+}
+
+pub fn gh_thread_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_throw(c.env, c.call(gh_saved(c, 3)?, c.undefined(), [c.arg(0)])?)?
+    c.undefined()
+}

@@ -1,0 +1,77 @@
+namespace server
+
+// Holos reads Ukrainian letters only. English words are spelled by their
+// sound, as holos-english.ts does.
+priv fn holos_english(text: str) -> str needs { Sherpa } {
+    let out = ""
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        if !latin(text, i) { i += 1; continue }
+        let start = i
+        loop {
+            while latin(text, i) { i += 1 }
+            let mark: u64 = if i < text.len() && text.byte(i) == 39 { 1 } else if text[i..].starts_with("’") { 3 } else { 0 }
+            if mark == 0 || !latin(text, i + mark) { break }
+            i += mark
+        }
+        out.push(text[from..start])
+        out.push(ukrainian_sounds(holos_phones(text[start..i].clone())))
+        from = i
+    }
+    out.push(text[from..])
+    out
+}
+
+priv fn latin(text: str, i: u64) -> bool {
+    if i >= text.len() { return false }
+    let c = text.byte(i) | 32
+    c >= 97 && c <= 122
+}
+
+priv fn holos_phones(word: str) -> str needs { Sherpa } {
+    let codes: Vec<u32> = []
+    for _ in 0..4096 { codes.push(0) }
+    let size = Sherpa.word(std.bytes.of_str(word), mut codes.items.slice_mut(0, 4096))
+    let out = ""
+    for i in 0..size { std.text.push_scalar(mut out, codes[i]) }
+    out
+}
+
+priv fn ukrainian_sound(phones: str) -> str {
+    match phones {
+        "aɪ" => "ай", "aʊ" => "ау", "eɪ" => "ей", "oʊ" => "оу", "ɔɪ" => "ой", "dʒ" => "дж", "tʃ" => "ч",
+        "ju" => "ю", "jʊ" => "ю", "jə" => "я", "jɛ" => "є", "jɑ" => "я", "jæ" => "я",
+        "a" => "а", "ɑ" => "а", "ɐ" => "а", "æ" => "е", "ʌ" => "а", "ɔ" => "о", "ɒ" => "о", "o" => "о",
+        "ɛ" => "е", "e" => "е", "ə" => "е", "ɜ" => "ер", "ɚ" => "ер", "ɝ" => "ер", "ɪ" => "и", "ᵻ" => "и", "i" => "і", "u" => "у", "ʊ" => "у",
+        "b" => "б", "d" => "д", "f" => "ф", "ɡ" => "ґ", "g" => "ґ", "h" => "х", "j" => "й", "k" => "к", "l" => "л", "ɫ" => "л",
+        "m" => "м", "n" => "н", "ŋ" => "нґ", "p" => "п", "ɹ" => "р", "r" => "р", "ɾ" => "т", "s" => "с", "t" => "т", "v" => "в",
+        "w" => "в", "z" => "з", "ʃ" => "ш", "ʒ" => "ж", "θ" => "с", "ð" => "з", " " => " ",
+        _ => "",
+    }
+}
+
+priv fn ukrainian_sounds(phones: str) -> str {
+    let spaced = " $phones".replace("ː", "").replace("ˌ", "").replace("ŋɡ", "ŋ")
+        .replace("jˈ", "ˈj").replace("iən", "iɑn").replace("ʃən", "ʃɔn").replace(" ɪ", " i").replace(" ˈɪ", " ˈi")
+    let sounds: Vec<str> = []
+    for c in spaced[1..].chars() { let one = ""; std.text.push_scalar(mut one, c); sounds.push(one) }
+    let out = ""
+    let stressed = false
+    let i: u64 = 0
+    while i < sounds.len() {
+        if sounds[i] == "ˈ" { stressed = true; i += 1; continue }
+        let letters = if i + 1 < sounds.len() { ukrainian_sound("${sounds[i]}${sounds[i+1]}") } else { "" }
+        if letters.is_empty() { letters = ukrainian_sound(sounds[i]) } else { i += 1 }
+        i += 1
+        let vowel = for v in ["а", "е", "є", "и", "і", "ї", "о", "у", "ю", "я"] { if letters.starts_with(v) { break true } } else { false }
+        if stressed && vowel {
+            // Every vowel here takes two bytes in UTF-8.
+            out.push(letters[0..2])
+            out.push("\u{301}")
+            out.push(letters[2..])
+            stressed = false
+        } else { out.push(letters) }
+    }
+    out
+}

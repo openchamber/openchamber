@@ -1,0 +1,144 @@
+namespace octerminal
+
+test "command launch validates the directory, command and purpose and replays gzip only on request" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, ProcessTable } {
+        let reg = test_registry()
+        defer { release(move reg) }
+        assert(create_request(reg, r#"{"cwd":"/"}"#).status == 403)
+        assert(create_request(reg, r#"{"cwd":"/tmp","directory":"/"}"#).status == 400)
+        assert(create_request(reg, r#"{"cwd":"/tmp","cwd":"/tmp"}"#).status == 400)
+        assert(create_request(reg, r#"{"cwd":"/tmp","mode":"command","command":" "}"#).status == 400)
+        assert(create_request(reg, r#"{"cwd":"/tmp","command":"false"}"#).status == 400)
+        assert(create_request(reg, r#"{"cwd":"/tmp","purpose":{"type":"project-action","actionId":"x"}}"#).status == 400)
+        let command = "test -t 0 || exit 2; printf '%s\\n' \"$$COLORFGBG\"; printf '%05000d\\n' 42; printf 'last行'; exit 9"
+        let result = create_request(reg, "{\"cwd\":\"/tmp\",\"sessionId\":\"run\",\"mode\":\"command\",\"themeMode\":\"light\",\"command\":${std.json.encode(command)}}")
+        assert(result.status == 200 && result.body.contains("\"mode\":\"command\""))
+        assert(!sessions(reg).body.contains("last行"))
+        assert(restart(reg, "run", "{}").status == 400)
+        provide { std.sys.Clock.Test } {
+            for _ in 0..1000000 {
+                tick(reg)
+                if sessions(reg).body.contains("\"exited\"") { break }
+            }
+        }
+        assert(sessions(reg).body.contains("\"exited\""))
+        let first = connect(reg)
+        assert(read_frame(reg, first).contains("hello"))
+        send(reg, first, r#"{"v":3,"t":"attach","s":"run","z":1}"#)
+        let bytes = poll(reg, first) ?? []
+        assert(bytes.len() > 2 && bytes[0] == 2)
+        let plain = std.compress.gzip.decompress(bytes[1..bytes.len()], 65536) ?? []
+        let snapshot = std.text.from_utf8(plain) ?? ""
+        assert(snapshot.contains("last行") && snapshot.contains("0;15") && snapshot.contains("\"exitCode\":9"))
+        assert agent_list(reg,"/elsewhere").body == "{\"terminals\":[]}"
+        let list = agent_list(reg,"  /tmp  ").body
+        assert list.contains("\"terminalId\":\"run\"") && list.contains("\"sessionId\":\"run\"") && !list.contains("last行")
+        let read = agent_read(reg,"run",12.0).body
+        assert read.contains("\"exitCode\":9") && read.contains("\"text\":\"last行\"") && read.contains("\"truncated\":true")
+        assert !read.contains("terminalId") && agent_read(reg,"run",0.0).body.contains("42\\nlast行")
+        assert(!snapshot.contains("\"runtime\":") && snapshot.contains("\"ptyBackend\":\"pty\""))
+        disconnect(reg, first)
+        let second = connect(reg)
+        assert(read_frame(reg, second).contains("hello"))
+        send(reg, second, r#"{"v":3,"t":"attach","s":"run"}"#)
+        assert(read_frame(reg, second) == snapshot)
+    }
+}
+
+test "an attached client receives the exit frame of a finished command" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, ProcessTable } {
+        let reg = test_registry()
+        defer { release(move reg) }
+        assert(create_request(reg, r#"{"cwd":"/tmp","sessionId":"run","mode":"command","command":"exit 9"}"#).status == 200)
+        let client = connect(reg)
+        send(reg, client, r#"{"v":3,"t":"attach","s":"run"}"#)
+        let frame = read_frame(reg, client)
+        while !frame.is_empty() && !frame.contains("\"t\":\"exit\"") { frame = read_frame(reg, client) }
+        assert(frame.contains("\"exitCode\":9"))
+    }
+}
+
+test "active project action is adopted and never accepts a forged agent id" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, ProcessTable } {
+        let reg = test_registry()
+        defer { release(move reg) }
+        let first = create_request(reg, r#"{"cwd":"/tmp","sessionId":"a","mode":"command","command":"sleep 15","purpose":{"type":"project-action","actionId":"build","executionId":"one","agentSessionId":"fake"}}"#)
+        assert(first.status == 200 && !first.body.contains("fake"))
+        let second = create_request(reg, r#"{"cwd":"/tmp","sessionId":"b","mode":"command","command":"exit 5","purpose":{"type":"project-action","actionId":"build","executionId":"two"}}"#)
+        assert(first.body == second.body && second.body.contains("\"one\""))
+        assert(close(reg, "b").status == 404)
+        assert(close(reg, "a").status == 200)
+    }
+}
+
+test "a second admitted project has independent actions, restart directory and stop" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, ProcessTable } {
+        let reg = test_registry()
+        defer { release(move reg) }
+        let first = r#"{"cwd":"/tmp","sessionId":"a","mode":"command","command":"sleep 15","purpose":{"type":"project-action","actionId":"build","executionId":"one"}}"#
+        let second = r#"{"cwd":"/var","sessionId":"b","mode":"command","command":"sleep 15","purpose":{"type":"project-action","actionId":"build","executionId":"two"}}"#
+        assert(create_request(reg, first).status == 200)
+        assert(create_request(reg, second).status == 403)
+        assert(create_request(reg, second, [], "/var").body.contains("\"two\""))
+        assert(create_request(reg, r#"{"cwd":"/var","sessionId":"a"}"#, [], "/var").status == 400)
+        assert(!sessions(reg, "/var").body.contains("\"one\""))
+        assert(force_kill(reg, r#"{"cwd":"/var"}"#).body.contains("\"killedSessionIds\":[\"b\"]"))
+        assert(sessions(reg, "/tmp").body.contains("\"one\""))
+        assert(create(reg, "shell", 80, 24).status == 200)
+        assert(restart(reg, "shell", r#"{"cwd":"/var"}"#, [], "/var").status == 200)
+        assert(launch_directory(reg, "{}", "shell").ok() == .Some("/var"))
+        assert(restart(reg, "shell", "{}").status == 403)
+        assert(restart(reg, "shell", "{}", [], "/var").status == 200)
+        assert(sessions(reg, "/var").body.contains("\"shell\""))
+    }
+}
+
+test "restart preserves identity and subscriptions but resets history and reports appearance" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc, ProcessTable } {
+        let reg = test_registry()
+        defer { release(move reg) }
+        let client = connect(reg)
+        assert(read_frame(reg, client).contains("hello"))
+        assert(create_request(reg, r#"{"cwd":"/tmp","sessionId":"sh","shell":"sh"}"#).status == 200)
+        send(reg, client, r#"{"v":3,"t":"attach","s":"sh","z":1}"#)
+        assert(read_frame(reg, client).contains("snapshot"))
+        send(reg, client, r#"{"v":3,"t":"write","s":"sh","d":"printf 'old%s\\n' value\r"}"#)
+        let previous = ""
+        while !previous.contains("oldvalue") {
+            let frame = read_frame(reg, client)
+            assert(!frame.is_empty())
+            previous.push(frame)
+        }
+        assert(restart(reg, "sh", r#"{"cwd":"/"}"#).status == 403)
+        assert(restart(reg, "sh", r#"{"cols":0}"#).status == 400)
+        assert(restart(reg, "sh", r#"{"cols":105,"rows":27,"themeMode":"light"}"#).status == 200)
+        let event = read_frame(reg, client)
+        while event.contains("\"t\":\"output\"") { event = read_frame(reg, client) }
+        assert(event.contains("restarted"))
+        send(reg, client, r#"{"v":3,"t":"attach","s":"sh"}"#)
+        let snapshot = read_frame(reg, client)
+        assert(!snapshot.contains("oldvalue") && snapshot.contains("\"cols\":105"))
+        assert(appearance(reg, "sh", r##"{"themeMode":"dark","terminalBackground":"#123","terminalForeground":"rgb(250,1,16)"}"##).status == 200)
+        let cmd = "stty size; stty raw -echo; printf '\\033]10;?\\007\\033]11;?\\007\\033[?2031h\\033[?996n'; dd bs=1 count=59 2>/dev/null | od -An -tx1 -v; printf 'await%s' change; dd bs=1 count=9 2>/dev/null | od -An -tx1 -v; exit 0\r"
+        send(reg, client, "{\"v\":3,\"t\":\"write\",\"s\":\"sh\",\"d\":${std.json.encode(cmd)}}")
+        let text = ""
+        while !text.contains("awaitchange") {
+            let frame = read_frame(reg, client)
+            assert(!frame.is_empty())
+            text.push(std.json.Cursor.new(frame).str_or("d", "") ?? "")
+        }
+        assert(text.contains("27 105"))
+        assert(appearance(reg, "sh", r#"{"themeMode":"light"}"#).status == 200)
+        loop {
+            let frame = read_frame(reg, client)
+            assert(!frame.is_empty())
+            if frame.contains("\"t\":\"exit\"") { break }
+            text.push(std.json.Cursor.new(frame).str_or("d", "") ?? "")
+        }
+        let hex = text.replace(" ", "").replace("\n", "").replace("\r", "")
+        assert(hex.contains(std.enc.hex_str("\x1b]10;rgb:fafa/0101/1010\x1b\\")))
+        assert(hex.contains(std.enc.hex_str("\x1b]11;rgb:1111/2222/3333\x1b\\")))
+        assert(hex.contains(std.enc.hex_str("\x1b[?997;1n")))
+        assert(hex.contains(std.enc.hex_str("\x1b[?997;2n")))
+    }
+}

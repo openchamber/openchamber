@@ -1,0 +1,116 @@
+namespace core
+
+// Node owns every handle. No handle or environment pointer can be cached
+// across calls; even a nested callback gets its own fresh argument frame.
+pub struct Call {
+    pub env: u64,
+    pub args: Vec<u64>,
+    priv this: u64,
+    priv missing: u64,
+    priv callback: std.ffi.CFn<fn(u64, u64) -> u64>,
+}
+
+pub fn Call.arg(c: Call, i: u64) -> u64 { c.args.get_cloned(i) ?? c.missing }
+pub fn Call.receiver(c: Call) -> u64 { c.this }
+pub fn Call.undefined(c: Call) -> u64 { c.missing }
+pub fn Call.null(c: Call) -> u64 needs { core.napi.Napi } { core.napi.js_null(c.env) }
+pub fn Call.boolean(c: Call, b: bool) -> u64 needs { core.napi.Napi } { core.napi.js_bool(c.env, b) }
+
+pub fn Call.number(c: Call, n: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_number(c.env, n)?
+}
+
+pub fn Call.string(c: Call, s: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_text(c.env, s)?
+}
+
+pub fn Call.text(c: Call, v: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_str(c.env, v)?
+}
+
+pub fn Call.object(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_object(c.env)?
+}
+
+pub fn Call.get(c: Call, obj: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_get(c.env, obj, key)?
+}
+
+pub fn Call.set(c: Call, obj: u64, key: str, value: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_set(c.env, obj, key, value)?
+}
+
+pub fn Call.call(c: Call, func: u64, recv: u64, args: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_call(c.env, recv, func, args)?
+}
+
+pub fn Call.method(c: Call, obj: u64, name: str, args: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_method(c.env, obj, name, args)?
+}
+
+priv extern service Bridge {
+    @c_symbol("oc_npm_call") fn callback() -> std.ffi.CFn<fn(u64, u64) -> u64>
+    fn count(env: u64, info: u64, mut argc: u64, argv: u64, recv: u64, data: u64) -> i32 = "napi_get_cb_info"
+}
+
+priv fn function(env: u64, name: str, id: u64, callback: std.ffi.CFn<fn(u64, u64) -> u64>) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out: u64 = 0
+    core.napi.js_ok(env, core.napi.Napi.function(env, name, name.len(), callback, id, mut out))?
+    out
+}
+
+// Let V8 trace captures, including cycles between a listener and its owner.
+pub fn Call.closure(c: Call, name: str, captures: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = binding_id(name)
+    if id == 0 { core.napi.js_raise(c.env, "ReferenceError", "Unknown native callback: $name")? }
+    let receiver = core.napi.js_list(c.env, [captures])?
+    let bound = c.method(function(c.env, name, id, c.callback)?, "bind", [receiver])?
+    let length = binding_length(id)
+    if length != 0.0 {
+        let shape = c.object()?
+        c.set(shape, "value", c.number(length)?)?
+        let _ = c.method(core.napi.js_global(c.env, "Object")?, "defineProperty", [bound, c.string("length")?, shape])?
+    }
+    bound
+}
+
+priv fn enter(env: u64, info: u64) -> u64 needs { core.napi.Napi, Bridge } fails { core.napi.Thrown } {
+    let n: u64 = 0
+    core.napi.js_ok(env, Bridge.count(env, info, mut n, 0, 0, 0))?
+    let args = Vec.filled<u64>(n, 0)
+    let recv: u64 = 0
+    let id: u64 = 0
+    let count = n
+    core.napi.js_ok(env, core.napi.Napi.arguments(env, info, mut count, mut args.items.slice_mut(0, n), mut recv, mut id))?
+    let c = Call { env, args: move args, this: core.napi.js_at(env, recv, 0)?, missing: core.napi.js_undefined(env), callback: Bridge.callback() }
+    if !binding_async(id) { return dispatch(c, id)? }
+    let promise = core.napi.js_global(env, "Promise")?
+    let result = try dispatch(c, id)
+    match result {
+        .Ok(value) => c.method(promise, "resolve", [value])?,
+        .Err(_) => c.method(promise, "reject", [core.napi.js_catch(env)])?,
+    }
+}
+
+@c_fn("oc_npm_call")
+pub fn invoke(env: u64, info: u64) -> u64 {
+    provide { core.napi.Napi, Bridge } {
+        enter(env, info) catch { core.napi.Thrown {} => 0 }
+    }
+}
+
+@export("napi_module_get_api_version_v1")
+pub fn api_version() -> i32 { 9 }
+
+@export("napi_register_module_v1")
+pub fn init(env: u64, exports: u64) -> u64 {
+    if env == 0 { return invoke(env, 0) }
+    provide { core.napi.Napi, Bridge } {
+        try {
+            for name in binding_names() {
+                core.napi.js_set(env, exports, name, function(env, name, binding_id(name), Bridge.callback())?)?
+            }
+            core.napi.js_freeze(env, exports)?
+        } catch { core.napi.Thrown {} => 0 }
+    }
+}

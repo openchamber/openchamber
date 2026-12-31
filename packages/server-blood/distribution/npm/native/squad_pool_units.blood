@@ -1,0 +1,222 @@
+namespace core
+
+priv fn squad_rows(c: Call, rows: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out: Vec<u64> = []
+    if core.napi.js_truthy(c.env, rows)? {
+        for i in 0..core.napi.js_len(c.env, rows)? { out.push(core.napi.js_at(c.env, rows, i)?) }
+    }
+    out
+}
+
+priv fn squad_string(c: Call, value: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.text(c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [value])?)?
+}
+
+priv fn squad_read(c: Call, row: u64, field: str) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_string(c, pref_get(c, row, field)?)?
+}
+
+priv fn squad_clip(c: Call, text: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.string(text)?, "slice", [c.number(0.0)?, c.number(8000.0)?])?
+}
+
+priv fn squad_done(c: Call, task: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    pool_is(c, task, "state", "done")? || pool_is(c, task, "state", "cancelled")?
+}
+
+priv fn squad_team(c: Call, pool: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let members: Vec<u64> = []
+    let managed = dispatch_flag(c, pool, "requests")?
+    for task in squad_rows(c, c.get(pool, "tasks")?)? {
+        if dispatch_flag(c, task, "replyTo")? || (managed && pool_is(c, task, "key", "coordinator")?) { continue }
+        members.push(task)
+    }
+    members
+}
+
+pub fn squad_members(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_list(c.env, squad_team(c, c.arg(0))?)?
+}
+
+pub fn squad_coordinator(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_manager(c, c.arg(0))?
+}
+
+priv fn squad_manager(c: Call, pool: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !dispatch_flag(c, pool, "requests")? { return c.undefined() }
+    pool_find(c, c.get(pool, "tasks")?, "key", c.string("coordinator")?)?
+}
+
+pub fn squad_request(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_pending_request(c, c.arg(0))?
+}
+
+priv fn squad_lead(c: Call, pool: u64, item: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if dispatch_flag(c, item, "requireAcceptance")? { return true }
+    for task in squad_rows(c, c.get(pool, "tasks")?)? {
+        if dispatch_flag(c, task, "requireAcceptance")? && (core.napi.js_same(c.env, c.get(task, "key")?, c.get(item, "verifies")?)? ||
+            core.napi.js_same(c.env, c.get(task, "verifies")?, c.get(item, "key")?)?) { return true }
+    }
+    false
+}
+
+pub fn squad_reserved(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(squad_lead(c, c.arg(0), c.arg(1))?)
+}
+
+pub fn squad_result_text(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_render_result(c, c.arg(0))?
+}
+
+priv fn squad_render_result(c: Call, row: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let lines: Vec<str> = ["${squad_read(c, row, "conclusion")?}: ${squad_read(c, row, "summary")?}"]
+    for value in squad_rows(c, c.get(row, "evidence")?)? {
+        if core.napi.js_truthy(c.env, value)? { lines.push(c.text(value)?) }
+    }
+    for closure in squad_rows(c, c.get(row, "closures")?)? {
+        lines.push("Closed ${squad_read(c, closure, "key")?}: ${squad_read(c, closure, "reason")?}")
+    }
+    if dispatch_flag(c, row, "remaining")? { lines.push("Remaining: ${squad_read(c, row, "remaining")?}") }
+    if dispatch_flag(c, row, "decision")? { lines.push("Decision: ${squad_read(c, row, "decision")?}") }
+    c.string(std.text.join(lines, "\n"))?
+}
+
+priv fn squad_records(c: Call, tasks: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    let passed: u64 = 0
+    let at: f64 = 0.0
+    let pending: Vec<str> = []
+    let problems: Vec<str> = []
+    let evidence: Vec<u64> = []
+    for task in tasks {
+        let key = squad_read(c, task, "key")?
+        let state = c.get(task, "state")?
+        let summary = c.get(task, "summary")?
+        if pool_is(c, task, "state", "done")? && pool_is(c, task, "outcome", "pass")? { passed += 1 }
+        else {
+            let description = dispatch_default(c, summary, dispatch_default(c, c.get(task, "reason")?, state)?)?
+            problems.push("$key: ${squad_string(c, description)?}")
+        }
+        if dispatch_flag(c, task, "question")? { pending.push("$key: ${squad_read(c, task, "question")?}") }
+        if dispatch_flag(c, task, "finishedAt")? { at = std.num.max(at, core.napi.js_f64(c.env, c.get(task, "finishedAt")?)?) }
+        if evidence.len() >= 32 { continue }
+        let parts: Vec<str> = []
+        if core.napi.js_truthy(c.env, summary)? { parts.push(c.text(summary)?) }
+        for value in squad_rows(c, c.get(task, "evidence")?)? {
+            if core.napi.js_truthy(c.env, value)? { parts.push(c.text(value)?) }
+        }
+        let outcome = squad_string(c, dispatch_default(c, c.get(task, "outcome")?, state)?)?
+        evidence.push(squad_clip(c, "$key ($outcome): ${std.text.join(parts, "; ")}")?)
+    }
+    let conclusion = if passed == 0 { "not met" } else if problems.is_empty() { "met" } else { "partly" }
+    problems.push("Integration has not been independently established by this summary.")
+    c.set(out, "source", c.string("records")?)?
+    c.set(out, "at", c.number(at)?)?
+    c.set(out, "conclusion", c.string(conclusion)?)?
+    c.set(out, "summary", c.string("$passed of ${tasks.len()} tasks passed. Based on task verdicts only. No squad-wide assessment was submitted.")?)?
+    c.set(out, "evidence", core.napi.js_list(c.env, evidence)?)?
+    c.set(out, "remaining", squad_clip(c, std.text.join(problems, "\n"))?)?
+    c.set(out, "decision", if pending.is_empty() { c.undefined() } else { squad_clip(c, std.text.join(pending, "\n"))? })?
+    out
+}
+
+pub fn squad_compose_records(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_records(c, squad_rows(c, c.arg(0))?)?
+}
+
+pub fn squad_compose_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.arg(0)
+    if dispatch_flag(c, pool, "requests")? || !(pool_is(c, pool, "state", "done")? || pool_is(c, pool, "state", "stopped")?) { return c.undefined() }
+    squad_records(c, squad_team(c, pool)?)?
+}
+
+pub fn squad_batches(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.arg(0)
+    let groups = Map.new<u64, Vec<u64>>()
+    let order: Vec<u64> = []
+    for task in squad_team(c, pool)? {
+        if !dispatch_flag(c, task, "batch")? && dispatch_flag(c, task, "source")? { continue }
+        let batch = core.napi.js_f64(c.env, dispatch_default(c, c.get(task, "batch")?, c.number(1.0)?)?)?.to_u64()
+        if !groups.contains(batch) { order.push(batch) }
+        let group = groups.remove(batch) ?? []
+        group.push(task)
+        groups.insert(batch, move group)
+    }
+    let out: Vec<u64> = []
+    for batch in order {
+        let tasks = groups.remove(batch) ?? []
+        let row = c.object()?
+        let number = c.number(batch.to_f64())?
+        let saved = pool_find(c, c.get(pool, "batches")?, "batch", number)?
+        let ended = true
+        for task in tasks { if !squad_done(c, task)? { ended = false } }
+        c.set(row, "batch", number)?
+        c.set(row, "outcome", dispatch_default(c, pref_get(c, saved, "outcome")?, c.get(pool, "goal")?)?)?
+        c.set(row, "authority", dispatch_default(c, pref_get(c, saved, "authority")?, c.get(pool, "authority")?)?)?
+        c.set(row, "result", if ended { squad_records(c, tasks)? } else { c.undefined() })?
+        out.push(row)
+    }
+    core.napi.js_list(c.env, out)?
+}
+
+priv fn squad_why(c: Call, pool: u64, manager: u64, members: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let reasons: Vec<str> = []
+    let managed = core.napi.js_truthy(c.env, manager)?
+    if managed {
+        if dispatch_flag(c, manager, "question")? { reasons.push(squad_read(c, manager, "question")?) }
+        let result = c.get(pool, "result")?
+        if dispatch_flag(c, result, "decision")? { reasons.push(squad_read(c, result, "decision")?) }
+    }
+    for item in members {
+        if dispatch_flag(c, item, "question")? && (!managed || squad_lead(c, pool, item)?) { reasons.push(squad_read(c, item, "question")?) }
+    }
+    let claim = pref_get(c, manager, "attempt")?
+    if dispatch_flag(c, claim, "stallAt")? && core.napi.js_f64(c.env, c.get(claim, "stallAt")?)? >=
+        core.napi.js_f64(c.env, dispatch_default(c, c.get(claim, "progressAt")?, c.number(0.0)?)?)? {
+        reasons.push("Coordinator silent, claim still active")
+    }
+    if reasons.is_empty() { c.undefined() } else { c.string(std.text.join(reasons, "\n"))? }
+}
+
+pub fn squad_unit_status(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.arg(0)
+    let status = c.arg(1)
+    let members = squad_team(c, pool)?
+    let manager = squad_coordinator(c)?
+    let key = pref_get(c, manager, "key")?
+    let why = squad_why(c, pool, manager, members)?
+    let out = c.object()?
+    c.set(out, "squadId", c.arg(2))?
+    for field in ["title", "goal", "state", "revision"] { c.set(out, field, c.get(pool, field)?)? }
+    for field in ["running", "queued", "blocked"] { c.set(out, field, c.get(status, field)?)? }
+    c.set(out, "limit", c.get(pool, "limit")?)?
+    let queue: Vec<u64> = []
+    for row in squad_rows(c, c.get(status, "tasks")?)? {
+        if (pool_is(c, row, "state", "queued")? || dispatch_flag(c, row, "parked")?) && !dispatch_flag(c, row, "replyTo")? &&
+            !core.napi.js_same(c.env, c.get(row, "key")?, key)? { queue.push(pool_fields(c, row, ["key", "title", "why"])?) }
+    }
+    c.set(out, "queue", core.napi.js_list(c.env, queue)?)?
+    let stalled: Vec<u64> = []
+    for item in squad_rows(c, c.get(pool, "tasks")?)? {
+        let stall = pref_get(c, c.get(item, "attempt")?, "providerStall")?
+        if !core.napi.js_truthy(c.env, stall)? { continue }
+        let row = pool_fields(c, item, ["key"])?
+        c.set(row, "state", c.string("stalled-on-provider")?)?
+        stalled.push(c.method(core.napi.js_global(c.env, "Object")?, "assign", [row, stall])?)
+    }
+    c.set(out, "stalled", core.napi.js_list(c.env, stalled)?)?
+    let pace = c.object()?
+    let ended: u64 = 0
+    for item in members {
+        if squad_done(c, item)? || (pool_is(c, item, "state", "blocked")? && !dispatch_flag(c, item, "continueAfterQuestion")?) { ended += 1 }
+    }
+    c.set(pace, "planned", c.number(members.len().to_f64())?)?
+    c.set(pace, "ended", c.number(ended.to_f64())?)?
+    c.set(pace, "working", c.get(status, "running")?)?
+    c.set(pace, "waiting", c.get(status, "queued")?)?
+    c.set(out, "pace", pace)?
+    for field in ["tokens", "cost", "spendMissing"] { c.set(out, field, c.get(status, field)?)? }
+    c.set(out, "needsLead", c.boolean(core.napi.js_truthy(c.env, why)?))?
+    c.set(out, "why", why)?
+    out
+}

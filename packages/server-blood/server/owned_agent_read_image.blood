@@ -1,0 +1,192 @@
+namespace server
+
+priv fn agent_projection(config:Access,call:CoreCall) -> Option<str> needs { ocsessionmembership.Wire } {
+    let buf = std.bytes.Bytes.zeroed(65536)
+    let n = ocsessionmembership.Wire.agent(call.session,mut buf.slice_mut(0,65536))
+    // NativeAgentEvidence brackets this projection with exact live execution checks.
+    if ACCOUNT_IMAGE && n == 0 { n = ocsessionmembership.Wire.running(call.session,mut buf.slice_mut(0,65536)) }
+    if n == 0 || n >= 65536 { return .None }
+    let raw = std.text.from_utf8_slice(buf.slice_mut(0,n)) ?? return .None
+    let doc = std.json.Value.parse(raw) ?? return .None
+    if !answer_unique(doc) || field_text(doc,"id") != call.session || field_text(doc,"directory") != config.root ||
+        field_text(doc,"project") != ocknowledge.project_id(config.root) || !control_root(doc) { return .None }
+    let metadata = doc.get("metadata") ?? .Null
+    let meta = metadata.get("openchamber") ?? .Null
+    if (!metadata.is_null() && !metadata.is_object()) || (!meta.is_null() && !meta.is_object()) ||
+        !control_root(meta) || (metadata.get("hidden") ?? .Bool(false)) != .Bool(false) ||
+        !(meta.get("kind") ?? .Null).is_null() || !(meta.get("remoteOwner") ?? .Null).is_null() ||
+        call.action.starts_with("lead.") && (meta.get("lead") ?? .Null).is_null() { return .None }
+    .Some(move raw)
+}
+
+priv fn agent_observe(config:Access, mut host:OwnedHost, call:CoreCall, frame:std.json.Value, previous:Option<AgentRead>)
+    -> Option<AgentRead> needs { AgentInitiator, CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel,
+        ocruntimebinding.Wire, ocunlockedsource.Wire, ocsessionmembership.Wire, ocprincipal.Native,
+        occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    if !ochandoff.has_binding() || !ochandoff.has_managed_host() || !ochandoff.has_membership() ||
+        !ochandoff.has_unlock() || !issuer_bridge_bound(call) || !answer_unique(frame) ||
+        !managed_input(call) || field_text(frame,"tool") != managed_tool(call) ||
+        (frame.get("input") ?? .Null) != call.input || frame.get_view("poolFence").is_some() ||
+        !lead_id(call.session) || std.tasks.scope_cancelled() { return .None }
+    let message = field_text(frame,"messageID")
+    if !safe_id(message) || !message.starts_with("msg_") { return .None }
+    let dispatch = "${call.execution}:$message"
+    let fingerprint = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(frame.encode())))
+    if previous is .Some(prior) {
+        if host.active_window != dispatch || prior.read.dispatch != dispatch || prior.read.fingerprint != fingerprint ||
+            host.dispatch_source.current(prior.read.target) != .Some(prior.event.clone()) { return .None }
+    } else if !host.active_window.is_empty() || host.executions.len() >= 65536 ||
+        !host.executions.insert("${call.session}:$message:${call.id}") { return .None }
+    let generation = call.generation.clone()
+    let unlocked = owned_unlocked_revision()?
+    let membership = ocruntimebinding.membership()?
+    let instance = membership.instance.clone()
+    if generation != membership.generation || core_status(call,"Before") != "Accepted" { return .None }
+    let initiator = AgentInitiator.current(instance,generation,call.session,message,call.execution)?
+    if initiator.revision == 0 || !initiator.bearer.starts_with("oc_client_") { return .None }
+    provide { OwnedUnlocked, OwnedAccountSource(config.profile.path), OwnedAccountPolicy(config) } {
+        let principal = provide { oclivemembers.Adapter } { ocprincipal.resolve(config.profile.path,initiator.bearer) }?
+        let id = ocpolicy.identity(principal)?
+        if !id.space.is_empty() { return .None }
+        let target = ocauthority.Scope { owner:id.owner.clone(),machine:id.machine.clone(),runtime:id.runtime.clone(),
+            device:id.device.clone(),space:"",project:owned_project(config)?,directory:config.root.clone(),
+            session:call.session.clone(),model:"",action:call.action.clone() }
+        let _ = policy_capture(config,mut host.policy_cursor,target,generation)?
+        if ACCOUNT_IMAGE && (host.prompt_serial == 0 || host.prompt_unlock != unlocked ||
+            host.prompt_serial != host.policy_cursor.previous?.serial) { return .None }
+        if previous.is_none() && !policy_step(mut host.policy_cursor) { return .None }
+        let revision = host.policy_cursor.revision
+        let raw = agent_projection(config,call)?
+        let store = store_pin(config)?
+        let roster = agent_roster(instance,call)?
+        let row = window_record(target,dispatch,revision)
+        row.resource = fingerprint.clone()
+        let event = ocwindowissuer.Event { policy:row.policy.clone(),dispatch:dispatch.clone(),
+            origin:.Plugin { session:call.session.clone(),call:call.id.clone(),execution:call.execution.clone(),
+                action:call.action.clone(),pid:call.pid,generation:generation.clone() },
+            resource:.Invocation { session:call.session.clone(),call:call.id.clone(),execution:call.execution.clone() } }
+        let batch = IssuerBridgeBatch { event:event.clone(),call:.Some(call.clone()) }
+        let active = owned_dispatch_capture(mut host,batch,frame,core_status(call,"Before"))?
+        if previous is .Some(prior) {
+            if prior.event != active || prior.read.revision != revision || prior.read.unlocked != unlocked ||
+                prior.read.raw != raw || prior.read.store != store || prior.instance != instance ||
+                prior.principal_revision != initiator.revision || prior.roster != roster { return .None }
+        }
+        if policy_capture(config,mut host.policy_cursor,target,generation) != .Some(revision) ||
+            owned_unlocked_revision() != .Some(unlocked) || !ochandoff.live() { return .None }
+        provide { ocevidencesource.Records([row.clone()]) } {
+            let bound = ocevidencesource.bind(row,event)?
+            provide { issuer_bridge_core(batch), ocevidencesource.Current(.Some([bound])),
+                ocwindowissuer.Account(config.profile.path,initiator.bearer) } {
+                if previous is .Some(prior) {
+                    if host.window_issuer.is_empty() || ocauthority.current_snapshot(prior.read.lease,target,
+                        host.window_issuer[0].lookup(target)) != .Allowed { return .None }
+                    return .Some(prior.clone())
+                }
+                let pins = config.supervised?
+                let registry = private_directory("${pins.base.path}/runtime")
+                if registry.path.is_empty() { return .None }
+                if host.window_issuer.is_empty() { host.window_issuer.push(ocissuer.open(registry.path)?) }
+                if host.window_issuer[0].refresh(target) != .Allowed { return .None }
+                host.active_window = dispatch.clone()
+                let .Ok(lease) = ocauthority.admit_snapshot(target,host.window_issuer[0].lookup(target)) else {
+                    let _ = window_retire(mut host,target)
+                    return .None
+                }
+                let read = WindowRead { target,dispatch,fingerprint,generation,unlocked,revision,sessions:[],raw,store,lease }
+                return .Some(AgentRead { read,instance,principal_revision:initiator.revision,roster,event:active })
+            }
+        }
+    }
+}
+
+priv fn agent_execute(config:Access, writer:std.sync.Shared<std.sync.Mutex<OwnedHost>>, call:CoreCall, frame:std.json.Value,book:std.sync.Shared<std.sync.Mutex<PromptBook>>) -> bool
+    needs { CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel,
+        ocruntimebinding.Wire, ocunlockedsource.Wire, ocsessionmembership.Wire, ocprincipal.Native,
+        occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, ocsquad.Files } {
+    let candidate = writer.with_mutex { mut _host => managed_child(config,call,frame) }
+    let .Some(source) = candidate else { return writer.with_mutex { mut _host => core_refuse(call) } }
+    if !ACCOUNT_IMAGE {
+        return provide { NoAgentOrigin } { agent_authorize(config,writer,call,frame,source) }
+    }
+    provide { PromptOrigin(config,call,source.proof,book) } { agent_authorize(config,writer,call,frame,source) }
+}
+
+priv fn agent_authorize(config:Access, writer:std.sync.Shared<std.sync.Mutex<OwnedHost>>, call:CoreCall, frame:std.json.Value,source:ManagedChild) -> bool
+    needs { AgentOrigin, CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel,
+        ocruntimebinding.Wire, ocunlockedsource.Wire, ocsessionmembership.Wire, ocprincipal.Native,
+        occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, ocsquad.Files } {
+    provide { NativeAgentEvidence(config) } {
+        let admission = writer.with_mutex { mut _host => agent_begin(call,frame,source.child) }
+        let .Some(proof) = admission else { return writer.with_mutex { mut _host => core_refuse(call) } }
+        defer agent_end(move proof)
+        provide { AgentPrincipal(call,proof) } {
+            let registry = std.sync.Shared.new_mutex(executions_new())
+            defer registry.release_mutex()
+            defer registry.with_mutex { mut state => retire_active(mut state) }
+            let attached = writer.with_mutex { mut _host =>
+                agent_roster(source.proof.instance,call).is_some() &&
+                    registry.with_mutex({ mut state => attach_source(mut state,source.child,source.token) })
+            }
+            if !attached { return writer.with_mutex { mut _host => core_refuse(call) } }
+            agent_dispatch(config,writer,call,frame,registry,source.child,source.authorization,proof.client)
+        }
+    }
+}
+
+// The sole Next reader owns this call through Reply/Refuse. The registry and
+// child authorization must come from the trusted execute transport.
+priv fn agent_dispatch(config:Access, writer:std.sync.Shared<std.sync.Mutex<OwnedHost>>, call:CoreCall, frame:std.json.Value,
+    registry:std.sync.Shared<std.sync.Mutex<Executions>>, child:ocinvocation.Child, authorization:str, client:str) -> bool
+    needs { ExecuteSource, AgentInitiator, CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel,
+        ocruntimebinding.Wire, ocunlockedsource.Wire, ocsessionmembership.Wire, ocprincipal.Native,
+        occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocorchestrator.Native, ocsquad.Files } {
+    defer writer.with_mutex { mut host => host.dispatch_source.terminal(call.execution,call.session,call.id) }
+    let prepared = writer.with_mutex { mut host =>
+        let issued = agent_observe(config,mut host,call,frame,.None)
+        if !ochandoff.release_policy() {
+            if issued is .Some(pending) { let _ = window_retire(mut host,pending.read.target) }
+            host.policy_cursor.retired = true
+            return Option<AgentRead>.None
+        }
+        move issued
+    }
+    let .Some(pending) = prepared else { return writer.with_mutex { mut _host => core_refuse(call) } }
+    let result = if call.action == "render.page" {
+        writer.with_mutex { mut _host => page_result(config,pending,call,registry,child,authorization,client) }
+    } else { agent_result(config,pending,call,registry,child,authorization) }
+    writer.with_mutex { mut host =>
+        let read = pending.read
+        let current = result.is_some() && agent_observe(config,mut host,call,frame,.Some(pending.clone())).is_some() &&
+            agent_pins(config,pending,call) && policy_capture(config,mut host.policy_cursor,read.target,read.generation) == .Some(read.revision)
+        let retired = window_retire(mut host,read.target)
+        let released = ochandoff.release_policy()
+        if !released { host.policy_cursor.retired = true }
+        if !released || !retired || !current || !agent_pins(config,pending,call) || core_status(call,"Before") != "Accepted" {
+            return core_refuse(call)
+        }
+        let .Some(body) = result else { return core_refuse(call) }
+        let status = core_status(call,"Reply",",\"result\":$body")
+        let settled = host.dispatch_source.reply(call.execution,call.session,call.id,.None,status)
+        if settled && call.action == "render.page" { let _ = page_rpc("commit",call.execution) }
+        settled || status == "Changed"
+    }
+}
+priv fn managed_input(call:CoreCall) -> bool {
+    if ACCOUNT_IMAGE && call.action == "workflow.answer" {
+        return call.input.len() == 1 && queue_value(call.input,"answer").is_object()
+    }
+    if !ACCOUNT_IMAGE || call.action != "render.page" { return ocdispatchsource.read_input(call.action,call.input) }
+    let .Object { keys, .. } = call.input else { return false }
+    for i in 0..keys.len() {
+        if !"action html title share".split(" ").contains(keys.get(i)) { return false }
+    }
+    let share = call.input.get("share") ?? .Null
+    field_text(call.input,"action") == "render.page" && share.is_object() && !field_text(call.input,"html").trim().is_empty()
+}
+
+priv fn managed_tool(call:CoreCall) -> str {
+    if ACCOUNT_IMAGE && call.action == "workflow.answer" { return "openchamber_workflow_answer" }
+    if ACCOUNT_IMAGE && call.action == "render.page" { "openchamber_render" } else { "openchamber" }
+}
+

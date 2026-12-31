@@ -1,0 +1,5 @@
+spaces.authPatch guest_auth_patch call
+spaces.authSame guest_auth_same call
+spaces.authPublic guest_auth_public call
+spaces.authLinks guest_auth_links call
+spaces.authPending guest_auth_pending call

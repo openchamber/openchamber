@@ -24,19 +24,19 @@
  * prompts for safety.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cancel, intro, isCancel, log, outro, select, text } from '@clack/prompts';
-import { RELEASE_PACKAGE_FILES } from './bump-version.mjs';
-import { pointSdkAtArchive } from './lib/sdk-override.mjs';
+import { prepareVersionBump, RELEASE_PACKAGE_FILES } from './bump-version.mjs';
 import { installedWebCli } from './lib/installed-web-cli.mjs';
-import { deployGlobalWeb } from './lib/remote-web-package.mjs';
+import { deployGlobalWeb, packRemoteWeb } from './lib/remote-web-package.mjs';
 import { installElectronScript } from './lib/install-electron-script.mjs';
 import { rebuildServerVerdict, rebuildServerWarning, waitForIdleServer } from './lib/rebuild-server-guard.mjs';
 import { serviceBuildId } from '../packages/electron/server-service/build-id.mjs';
 import { probeRunningService } from '../packages/electron/server-service/probe.mjs';
+import { useBlood, useDesktopBlood } from './workspace-runtime.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -57,6 +57,7 @@ function printHelp() {
 
 Actions:
   build-deploy-web                 Build web package and deploy
+  pack-web                         Create a local npm package, optionally from --archive direct.tar.gz
   remote-deploy-web                Replace the existing global install on remote targets
   start-web-dev                    Start web development loop
   mobile-tools                     Mobile build/sync/deploy helper menu
@@ -75,7 +76,8 @@ Options:
   --deployment-mode <global|testing>
   --remote-id <id>                 Remote deployment id (repeat to share one build)
   --ref <git-ref>                   Source commit to build (default: bohdan/dev)
-  --archive <path>                 Reuse a packed remote source build of --ref
+  --archive <path>                 Remote: npm archive or directory of linux-{x64,arm64}.tgz and .sha256 for --ref
+                                   Local: use a native direct.tar.gz for this platform
   --rollback <version|latest>      Install that registry release without a source build
   --target <test-api|test-ui>      Compatibility alias for remote deployment selection
   --web-mode <hmr|hmr-react-scan|hmr-lan>
@@ -316,50 +318,37 @@ function globalBunDir() {
   return path.join(bunInstall, 'install', 'global');
 }
 
-function installedGlobalWebCli() {
-  return installedWebCli(globalBunDir());
-}
-
 function stopInstalledInstance(directory, port) {
   const cliPath = installedWebCli(directory);
   if (!cliPath) return;
-  run('node', [cliPath, 'stop', '--port', port], { cwd: directory, allowFail: true, label: `stop instance on ${port}` });
-}
-
-function startInstalledInstance(directory, port) {
-  const cliPath = installedWebCli(directory);
-  if (!cliPath) throw new Error(`OpenChamber CLI was not installed in ${directory}`);
-  run('node', [cliPath, '--port', port], {
-    cwd: directory,
-    env: {
-      OPENCHAMBER_UI_PASSWORD: process.env.OPENCHAMBER_PASSWORD || '',
-      OPENCHAMBER_HOST: '0.0.0.0',
-    },
-    label: `start instance on ${port}`,
+  const legacy = cliPath.endsWith('.js');
+  run(legacy ? 'node' : cliPath, [...(legacy ? [cliPath] : []), 'stop', '--port', port], {
+    cwd: directory, allowFail: true, label: `stop instance on ${port}`,
+    env: !legacy && port === TESTING_PORT ? { OPENCHAMBER_DATA_DIR: path.join(directory, 'profile') } : {},
   });
 }
 
-function packWorkspace(label, workspaceDir) {
-  // bun rewrites the workspace link to @openchamber/sdk; npm pack would ship `workspace:*`.
-  const packOutput = step(label, () => run('bun', ['pm', 'pack', '--destination', repoRoot], { cwd: path.join(repoRoot, workspaceDir), capture: true }));
-  // bun prints the archive as an absolute path (npm printed a bare file name).
-  const packageName = packOutput.split('\n').find((line) => line.trim().endsWith('.tgz'))?.trim();
-  if (!packageName) throw new Error(`Archive creation failed: bun pm pack did not print a .tgz file for ${workspaceDir}.`);
-  return path.isAbsolute(packageName) ? packageName : path.join(repoRoot, packageName);
-}
-
-/**
- * The web package depends on @openchamber/sdk at the app's version. Until that
- * version is on npm (it ships with the release), an install has to take the
- * SDK from a tarball built here, so both archives travel together and the
- * target's package.json gets an override pointing at the SDK tarball.
- */
-function packageWeb() {
-  step('Building SDK', () => run('bun', ['run', '--cwd', 'packages/sdk', 'build']));
-  const sdkFile = packWorkspace('Creating SDK package archive', 'packages/sdk');
-  step('Building web bundle', () => run('bun', ['run', '--cwd', 'packages/web', 'build']));
-  const webFile = packWorkspace('Creating web package archive', 'packages/web');
-  return { webFile, sdkFile };
+function startInstalledInstance(directory, port) {
+  // Bun skips dependency lifecycle scripts unless the user trusts them.
+  // Select only the component from the package we just built.
+  const root = path.join(directory, 'node_modules/@openchamber/web');
+  run('node', [path.join(root, 'select.mjs')], { cwd: directory });
+  const cliPath = installedWebCli(directory);
+  if (!cliPath) throw new Error(`OpenChamber CLI was not installed in ${directory}`);
+  if (directory === globalBunDir() && process.platform !== 'win32') {
+    const bin = run('bun', ['pm', 'bin', '-g'], { capture: true });
+    const link = path.join(bin, 'openchamber');
+    if (!existsSync(link)) symlinkSync(cliPath, link);
+    if (realpathSync(link) !== realpathSync(cliPath)) throw new Error(`Another executable owns ${link}`);
+  }
+  const env = { OPENCHAMBER_HOST: '127.0.0.1' };
+  if (process.env.OPENCHAMBER_PASSWORD) env.OPENCHAMBER_UI_PASSWORD = process.env.OPENCHAMBER_PASSWORD;
+  if (port === TESTING_PORT) env.OPENCHAMBER_DATA_DIR = path.join(directory, 'profile');
+  run(cliPath, ['start', '--port', port], {
+    cwd: repoRoot,
+    env,
+    label: `start instance on ${port}`,
+  });
 }
 
 async function selectRemoteDeployments(config, options) {
@@ -402,7 +391,16 @@ async function deployWeb(options, config) {
     throw new Error('Invalid deployment mode. Use global or testing. Use remote-deploy-web for configured remote deployments.');
   }
 
-  const { webFile: packageFile, sdkFile } = packageWeb();
+  const cache = path.join(os.homedir(), '.cache/openchamber/oc-dev');
+  mkdirSync(cache, { recursive: true, mode: 0o700 });
+  const output = mkdtempSync(path.join(cache, 'install-'));
+  let packageFile;
+  try {
+    packageFile = step('Building native web package', () => packRemoteWeb(run, repoRoot, output, undefined, options.archive));
+  } catch (error) {
+    rmSync(output, { recursive: true, force: true });
+    throw error;
+  }
 
   if (deploymentMode === 'testing') {
     const testingDir = path.join(os.homedir(), TESTING_DIR);
@@ -410,7 +408,6 @@ async function deployWeb(options, config) {
     step('Preparing testing install directory', () => {
       resetDirectory(testingDir);
       run('bun', ['init', '-y'], { cwd: testingDir });
-      pointSdkAtArchive(testingDir, sdkFile);
     });
     step('Installing testing package', () => run('bun', ['add', packageFile], { cwd: testingDir }));
     step(`Starting testing instance on ${TESTING_PORT}`, () => startInstalledInstance(testingDir, TESTING_PORT));
@@ -424,26 +421,12 @@ async function deployWeb(options, config) {
     run('bun', ['remove', '-g', '@openchamber/web'], { allowFail: true, label: 'remove @openchamber/web' });
     run('bun', ['remove', '-g', 'openchamber'], { allowFail: true, label: 'remove openchamber' });
   });
-  step('Installing package globally', () => {
-    // Only for this install: `openchamber update` later runs `bun add -g` on the
-    // same manifest and must resolve the published SDK, not this checkout's tarball.
-    // That update re-resolves the lockfile but keeps the SDK this deploy put on disk
-    // while the version number matches; `bun remove -g @openchamber/web` first clears it.
-    const restoreManifest = pointSdkAtArchive(globalBunDir(), sdkFile);
-    try {
-      run('bun', ['add', '-g', packageFile]);
-    } finally {
-      restoreManifest();
-    }
-  });
-  step(`Starting global instance on ${GLOBAL_PORT}`, () => {
-    const cliPath = installedGlobalWebCli();
-    if (!cliPath) throw new Error('Global OpenChamber CLI was not installed by bun add -g');
-    run('node', [cliPath, '--port', GLOBAL_PORT], { env: { OPENCHAMBER_UI_PASSWORD: process.env.OPENCHAMBER_PASSWORD || '', OPENCHAMBER_HOST: '0.0.0.0' } });
-  });
+  step('Installing package globally', () => run('bun', ['add', '-g', packageFile]));
+  step(`Starting global instance on ${GLOBAL_PORT}`, () => startInstalledInstance(globalBunDir(), GLOBAL_PORT));
 }
 
 async function startWebDev(options) {
+  const blood = useBlood || Boolean(process.env.OPENCHAMBER_HMR_BLOOD);
   const mode = await chooseValue(options.webMode, [
     { value: 'hmr', label: 'Web HMR' },
     { value: 'hmr-react-scan', label: 'Web HMR + React Scan' },
@@ -454,6 +437,7 @@ async function startWebDev(options) {
     run('bun', ['run', 'dev'], { env: { VITE_ENABLE_REACT_SCAN: '1' } });
   } else if (mode === 'hmr-lan') {
     log.info('Starting web HMR LAN/mobile loop. Open the LAN URL printed after startup.');
+    if (blood) return run('bun', ['scripts/dev-web-hmr.mjs', '--blood', '--lan-ui']);
     run('bun', ['run', 'dev'], { env: { OPENCHAMBER_HMR_HOST: '0.0.0.0' } });
   } else {
     run('bun', ['run', 'dev']);
@@ -557,6 +541,7 @@ async function chooseOpencodeConfigDir(options, config) {
 }
 
 async function startElectronApp(options, config) {
+  if (useDesktopBlood) return run('bun', ['run', 'electron:dev']);
   const env = devAppEnv(await chooseOpencodeConfigDir(options, config));
   prepareOpenCodeServer();
   run('bun', ['run', 'electron:dev'], { env });
@@ -567,7 +552,7 @@ function prepareOpenCodeServer() {
 }
 
 function buildElectronApp() {
-  prepareOpenCodeServer();
+  if (!useDesktopBlood) prepareOpenCodeServer();
   run('bun', ['run', 'electron:build'], { env: isMac ? {} : { CSC_IDENTITY_AUTO_DISCOVERY: 'false' } });
   const distDir = path.join(repoRoot, 'packages/electron/dist');
   if (!existsSync(distDir) || !isMac) return;
@@ -630,7 +615,7 @@ async function confirmServerReplacement(options) {
 
 async function installElectronApp(options) {
   if (!isMac) throw new Error('install-electron-app replaces /Applications/OpenChamber.app and runs on macOS only.');
-  prepareOpenCodeServer();
+  if (!useDesktopBlood) prepareOpenCodeServer();
   run('bun', ['run', 'electron:build', '--', '--dir']);
   const distDir = path.join(repoRoot, 'packages/electron/dist');
   const built = readdirSync(distDir)
@@ -709,6 +694,8 @@ async function createRelease(options) {
     }
   }
   if (!/^\d+\.\d+\.\d+(-[a-zA-Z0-9.]+)?$/.test(version)) throw new Error('Invalid version format. Use semver, e.g. 1.4.7 or 1.4.7-beta.1');
+  prepareVersionBump(version);
+  step('Checking OpenCode versions', () => run('node', ['scripts/check-opencode-pins.mjs']));
   // Turns changelog/unreleased.md into changelog/<version>.md dated today and
   // regenerates the outputs; fails when nothing was written for the release.
   step('Promoting the changelog', () => run('node', ['scripts/changelog/build.mjs', '--release', version]));
@@ -717,10 +704,11 @@ async function createRelease(options) {
   printReleaseNextSteps(version);
 }
 
+
 async function chooseAction(config) {
   const options = [
     { value: 'build-deploy-web', label: 'Build/Deploy web' },
-    { value: 'start-web-dev', label: 'Start web dev' },
+    { value: 'start-web-dev', label: useBlood ? 'Start Blood dev' : 'Start web dev' },
     { value: 'mobile-tools', label: 'Mobile tools' },
     { value: 'start-electron-app', label: 'Start Electron app' },
     { value: 'prepare-opencode-server', label: 'Prepare bundled OpenCode server' },
@@ -750,9 +738,11 @@ async function main() {
   const config = loadConfig();
   const interactive = !options.action;
   if (interactive) intro('OpenChamber dev');
-  let action = normalizeAction(options.action || await chooseAction(config));
-
+  const action = normalizeAction(options.action || await chooseAction(config));
   switch (action) {
+    case 'pack-web':
+      console.log(packRemoteWeb(run, repoRoot, repoRoot, undefined, options.archive));
+      break;
     case 'build-deploy-web':
       await deployWeb(options, config);
       break;

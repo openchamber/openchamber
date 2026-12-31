@@ -1,0 +1,44 @@
+namespace ocissuer
+
+test "a plugin wait belongs to the current execution on the local runtime" {
+    let target = ocauthority.Scope { owner: "owner", machine: "local", runtime: "runtime",
+        project: "project", directory: "/one", session: "one", action: "wait.start",
+        model: "", device: "device", space: "" }
+    let binding = Binding {
+        generation: "g1", epoch: 1, head: "head", dispatch: "dispatch",
+        origin: .Plugin { session: "one", call: "call", execution: "active", action: "wait.start", pid: 1, generation: "g1" },
+        resource: .Invocation { session: "one", call: "call", execution: "active" },
+    }
+    assert authorize(target, binding) == .Allowed
+    target.space = "remote"
+    assert authorize(target, binding) == .Denied
+    target.space = ""
+    binding.generation = "g2"
+    assert authorize(target, binding) == .Denied
+    binding.generation = "g1"
+    binding.resource = .Invocation { session: "one", call: "call", execution: "previous" }
+    assert authorize(target, binding) == .Denied
+}
+
+test "only recovery may import a bounded set with a project and its sessions" {
+    let target = ocauthority.Scope { owner: "owner", machine: "local", runtime: "runtime",
+        project: "project", directory: "/one", session: "one", action: "wait.import",
+        model: "", device: "device", space: "" }
+    let binding = Binding {
+        generation: "g1", epoch: 1, head: "head", dispatch: "dispatch",
+        origin: .Recovery, resource: .Import { checkpoint: "pin", session: "one", count: 32 },
+    }
+    assert authorize(target, binding) == .Allowed
+    binding.origin = .Window
+    assert authorize(target, binding) == .Denied
+    binding.origin = .Recovery
+    let invalid_counts: Vec<u64> = [0, 1, 33]
+    for count in invalid_counts {
+        binding.resource = .Import { checkpoint: "pin", session: "one", count }
+        assert authorize(target, binding) == .Denied
+    }
+    binding.resource = .Import { checkpoint: "pin", session: "", count: 1 }
+    assert authorize(target, binding) == .Denied
+    target.session = ""
+    assert authorize(target, binding) == .Allowed
+}

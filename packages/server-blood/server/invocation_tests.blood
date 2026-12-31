@@ -1,0 +1,68 @@
+namespace server
+
+@derive(Copy)
+priv struct InertSource {
+    trusted: bool = false
+    reads: u64 = 0
+    changed: bool = false
+    abort: bool = false
+}
+
+priv layer Inert(source: std.sync.Shared<std.sync.Mutex<InertSource>>): ExecuteSource {
+    fn trusted_and_alive(child: ocinvocation.Child) -> bool {
+        source.with_mutex { mut s => s.trusted && child.pid == 7 }
+    }
+    fn scope_of(session: str) -> Option<ocinvocation.Scope> {
+        source.with_mutex { mut s =>
+            s.reads += 1
+            .Some(ocinvocation.Scope { owner: "fixture", session: session.clone(),
+                directory: if s.changed && s.reads > 1 { "/elsewhere" } else { "/root" } })
+        }
+    }
+    fn cancelled(_execution: ocinvocation.Execution) -> bool {
+        source.with_mutex { mut s => s.abort && s.reads > 1 }
+    }
+    fn settings() -> Option<std.json.Value> {
+        try std.json.Value.parse(r#"{"defaultModel":"fixture/local"}"#)
+    }
+}
+
+test "private execute rechecks ownership, cancellation and generation, and consumes each frame once" {
+    let source = std.sync.Shared.new_mutex(InertSource {})
+    defer source.release_mutex()
+    let owner = std.sync.Mutex.new(executions_new())
+    defer { let _ = owner.into_inner() }
+    let child = ocinvocation.Child { owner: "fixture", generation: 1, pid: 7 }
+    let frame = ocinvocation.Execution { session: "ses_local", message: "msg_local", call_id: "one", tool: "openchamber",
+        input: std.json.Value.parse(r#"{"action":"models.list"}"#)? }
+    let token = "inert-fixture-not-a-production-token"
+    let auth = "Bearer $token"
+    provide { Inert(source) } {
+        assert(!owner.with({ mut state => attach_source(mut state, child, token) }))
+        source.with_mutex { mut s => s.trusted = true }
+        assert(execute_private(owner, child, frame, auth) is .Err(.Denied))
+        assert(owner.with({ mut state => attach_source(mut state, child, token) }))
+        let .Ok(reply) = execute_private(owner, child, frame, auth) else { assert(false); return }
+        assert(reply.body.contains("\"ok\":true") && reply.body.contains("fixture/local"))
+        assert(execute_private(owner, child, frame, auth) is .Err(.Denied))
+        frame.call_id = "two"
+        source.with_mutex { mut s => s.reads = 0; s.changed = true }
+        assert(execute_private(owner, child, frame, auth) is .Err(.Denied))
+        source.with_mutex { mut s => s.reads = 0; s.changed = false; s.abort = true }
+        frame.call_id = "three"
+        assert(execute_private(owner, child, frame, auth) is .Err(.Denied))
+        source.with_mutex { mut s => s.abort = false }
+        owner.with { mut state => retire_active(mut state) }
+        assert(!owner.with({ mut state => attach_source(mut state, child, token) }))
+        let replacement = ocinvocation.Child { owner: "fixture", generation: 2, pid: 7 }
+        assert(owner.with({ mut state => attach_source(mut state, replacement, token) }))
+        assert(execute_private(owner, child, frame, auth) is .Err(.Denied))
+        owner.with { mut state => retire_source(mut state, child) }
+        assert(execute_private(owner, replacement, frame, auth) is .Ok(_))
+        source.with_mutex { mut s => s.trusted = false }
+        frame.call_id = "four"
+        assert(execute_private(owner, replacement, frame, auth) is .Err(.Denied))
+        source.with_mutex { mut s => s.trusted = true }
+        assert(execute_private(owner, replacement, frame, auth) is .Err(.Denied))
+    }
+}

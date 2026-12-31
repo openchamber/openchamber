@@ -1,0 +1,96 @@
+namespace server
+
+priv fn action_answer(response: http.Response) -> Option<std.json.Value> {
+    if response.status != 200 { return .None }
+    let .Bytes(bytes) = response.body else { return .None }
+    let envelope = std.json.Value.parse_bytes(bytes) ?? return .None
+    if (envelope.get("status") ?? .Null).as_u64() != .Some(200) { return .None }
+    let value = std.json.Value.parse(field_text(envelope,"body")) ?? return .None
+    if !answer_unique(value) { return .None }
+    .Some(move value)
+}
+
+priv fn action_resolve(response: http.Response) -> http.Response {
+    let failed = problem(502,"MENTION_FAILED")
+    let data = action_answer(response) ?? return failed
+    let text = field_text(data,"text").trim()
+    if text.is_empty() || action_units(text) > 16000 { return failed }
+    json(200,"{\"text\":${std.json.encode(text)}}")
+}
+
+priv fn action_item(item: std.json.Value) -> Option<std.json.Value> {
+    let id = field_text(item,"id")
+    if id.is_empty() || action_units(id) > 256 { return .None }
+    let row = std.json.object()
+    row.push("id",.Str(id.clone()))
+    for key in ["title","subtitle"] {
+        if key == "subtitle" && item.get_view(key).is_none() { continue }
+        let label = field_text(item,key).trim()
+        if label.is_empty() || action_units(label) > 120 { return .None }
+        row.push(key,.Str(label.clone()))
+    }
+    if item.get_view("url").is_some() {
+        let url = field_text(item,"url")
+        if action_units(url) > 2048 || !(url.starts_with("https://") || url.starts_with("http://")) ||
+            url.contains("\\") || url.split("://")[1].split("/")[0].is_empty() { return .None }
+        for c in url.chars() { if c <= 32 || c == 127 { return .None } }
+        row.push("url",.Str(url.clone()))
+    }
+    .Some(row.finish())
+}
+
+priv fn action_group(answer: http.Response, row: ServiceSnapshot) -> Option<str> {
+    let data = action_answer(answer)?
+    let raw = data.get("items") ?? return .None
+    let items = std.json.decode<Vec<std.json.Value>>(raw.encode()) ?? return .None
+    let valid: Vec<std.json.Value> = []
+    for i in 0..std.num.min(items.len(),20) {
+        if action_item(items[i]) is .Some(item) { valid.push(item.clone()) }
+    }
+    if valid.is_empty() { return .None }
+    let label = field_text(row.descriptor.get("mentions") ?? .Null,"label").trim()
+    .Some("{\"guestId\":${std.json.encode(row.guest.id)},\"label\":${std.json.encode(label)},\"items\":${std.json.encode(valid)}}")
+}
+
+// Each SDK has its own generation. Never return earlier groups after a
+// concurrent disable, even if a different SDK took the entire timeout.
+priv fn action_list(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    guests: std.sync.Mutex<GuestOwner>, owner: std.sync.Mutex<ServiceOwner>, rows: Vec<ServiceSnapshot>,
+    cmd: ocguestservice.Command, input: ocguestservice.Input) -> http.Response
+    needs { ActionWire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, ServiceHost, occapabilities.Idna } {
+    let results: Vec<str> = []
+    let op = cmd.permit.op
+    for row in rows {
+        let record = service_installed(row) ?? return service_unavailable()
+        if !ocguestservice.visible(op,record) { continue }
+        if service_guard(meta,config,pages) is .Some(denied) { return denied }
+        let id = row.guest.id
+        if op is .Marks {
+            let .Some(lease) = ServiceHost.lease(config.profile.path,id,row.revision,false) else { continue }
+            if !config.action_provider { return service_unavailable() }
+            let key = local_hash(lease.token)
+            let marks = action_provider("marks",row,.Str(key.clone())) ?? return service_unavailable()
+            let list = std.json.decode<Vec<std.json.Value>>(marks.encode()) ?? return service_unavailable()
+            if list.len() > 200 { return service_unavailable() }
+            let .Some(now) = ServiceHost.lease(config.profile.path,id,row.revision,false) else { continue }
+            if now.instance != lease.instance || now.token != lease.token { continue }
+            for entry in list {
+                let target = entry.get("target") ?? return service_unavailable()
+                let mark = entry.get("mark") ?? return service_unavailable()
+                results.push("{\"guestId\":${std.json.encode(id)},\"target\":${target.encode()},\"mark\":${mark.encode()}}")
+            }
+        } else {
+            let .Some(search) = ocguestservice.search(cmd,record,input.body) else { continue }
+            let generation = guests.with { mut g => guest_epoch(g,id) }
+            let reply = action_call(config,meta,pages,guests,owner,generation,row,search,input,"")
+            if action_group(reply,row) is .Some(group) { results.push(group.clone()) }
+        }
+    }
+    guests.with { mut _g =>
+        if service_guard(meta,config,pages) is .Some(denied) { return denied }
+        let current = ServiceHost.catalog(config.profile.path,config.root) ?? return service_unavailable()
+        if std.json.encode(rows) != std.json.encode(current) { return problem(409,"Extension changed") }
+        let field = if op is .Marks { "marks" } else { "groups" }
+        json(200,"{\"$field\":[${std.text.join(results,",")}]}")
+    }
+}

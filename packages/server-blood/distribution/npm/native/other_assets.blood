@@ -1,0 +1,43 @@
+namespace core
+
+priv fn asset_hex(c: Call, length: f64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.text(c.method(c.arg(0), "toString", [c.string("hex")?, c.number(0.0)?, c.number(length)?])?)?
+}
+
+pub fn assets_image(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let tag = asset_hex(c, 12.0)?
+    if tag.starts_with("89504e470d0a1a0a") { return c.string("image/png")? }
+    if tag.starts_with("ffd8ff") { return c.string("image/jpeg")? }
+    if tag.len() == 24 && tag.starts_with("52494646") && tag.ends_with("57454250") { return c.string("image/webp")? }
+    c.null()
+}
+
+pub fn assets_font(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let tag = asset_hex(c, 4.0)?
+    if tag == "774f4632" { return c.string("font/woff2")? }
+    if tag == "774f4646" { return c.string("font/woff")? }
+    if tag == "4f54544f" { return c.string("font/otf")? }
+    if tag == "74727565" || tag == "00010000" { return c.string("font/ttf")? }
+    c.null()
+}
+
+pub fn assets_background(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let bg = c.get(c.arg(0), "background")?
+    if !pref_record(c, bg)? { return c.undefined() }
+    let image = c.get(bg, "image")?
+    if core.napi.js_type(c.env, image)? == .Text { return image }
+    c.undefined()
+}
+
+pub fn assets_with_background(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let bg = c.get(c.arg(0), "background")?
+    let result = c.object()?
+    if pref_record(c, bg)? {
+        for key in pref_keys(c, bg)? {
+            if key != "image" && key != "__proto__" { c.set(result, key, c.get(bg, key)?)? }
+        }
+    }
+    if core.napi.js_type(c.env, c.arg(1))? != .Undefined { c.set(result, "image", c.arg(1))? }
+    if pref_keys(c, result)?.is_empty() { return c.undefined() }
+    result
+}

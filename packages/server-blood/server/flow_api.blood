@@ -1,0 +1,292 @@
+namespace server
+
+// Serializes the journal with the host's scope checks and scheduling.
+priv struct FlowOwner { priv profile: str = "" }
+
+// Resolve only verified owners and authorized saved sources. A list grant
+// covers the whole pinned directory. No channel here is a public endpoint.
+priv shareable service FlowHost {
+    fn resolve(action: str, run: str, session: str, name: str) -> Option<ocflow.Scope>;
+    fn interpret(request: str) -> Option<str>;
+    fn committed(scope: ocflow.Scope, action: str, id: str, event: str);
+}
+
+priv layer ClosedFlowHost: FlowHost {
+    fn resolve(_action: str, _run: str, _session: str, _name: str) -> Option<ocflow.Scope> { .None }
+    fn interpret(_request: str) -> Option<str> { .None }
+    fn committed(_scope: ocflow.Scope, _action: str, _id: str, _event: str) {}
+}
+
+priv fn flow_route(id: u32) -> bool { id >= 320 && id <= 327 }
+
+priv fn flow_guard(meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> Option<http.Response> needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if workflow_tree(config) {
+        if !flow_route(meta.route_id) || config.session_tree_root != config.automation_root ||
+            !loop_tree_request(config,"/api/session/${config.watch_owner}",.None) {
+            return .Some(problem(403,"Workflow access denied"))
+        }
+    } else if !valid_profile(config) { return .Some(problem(503, "Workflow profile unavailable")) }
+    if refusal(config, config.root, false) is .Some(denied) { return .Some(denied) }
+    if meta.cancelled || !call_live(pages, meta) { return .Some(problem(401, "Authentication required")) }
+    .None
+}
+
+priv fn flow_action(req: http.Request) -> str {
+    match req.route_id {
+        320 => "delete",
+        321 => "list",
+        322 => "detail",
+        323 => "agent",
+        324 => {
+            let action = req.param(1) ?? ""
+            let actions: Vec<str> = ["approve","decline","stop","resume"]
+            if actions.contains(action) { action.clone() } else { "" }
+        },
+        325 => "answer",
+        326 => "rerun",
+        327 => "start",
+        _ => "",
+    }
+}
+
+// The web schema strips unknown properties. Build an allowlist instead of
+// passing through extra script, frame, scope, runId or host action fields.
+priv fn flow_input(req: http.Request, action: str, root: str) -> Result<std.json.Value,http.Response> {
+    let input = std.json.object()
+    let session = ""
+    let dirs: u64 = 0
+    let script_dir = false
+    let query = std.text.from_utf8_slice(req.query()) ?? return .Err(problem(400, "Invalid query"))
+    let pairs = request_query(query) ?? return .Err(problem(400, "Invalid query"))
+    for (key, raw) in pairs {
+        let value = raw.trim()
+        if key == "directory" || key == "location[directory]" {
+            if value == "" { return .Err(problem(400, "sessionId or directory is required")) }
+            if value != root { return .Err(problem(403, "Directory not authorized")) }
+            if key == "directory" { dirs += 1 }
+        } else if key == "sessionId" && action == "list" && session == "" && value != "" {
+            session = move value
+        } else if key == "scriptDirectory" && action == "detail" && !script_dir {
+            if value == "" { return .Err(problem(400, "scriptDirectory, when given, is a folder")) }
+            if value != root { return .Err(problem(403, "Directory not authorized")) }
+            script_dir = true
+        } else { return .Err(problem(400, "Invalid query")) }
+    }
+    if action == "list" {
+        if dirs > 100 || (dirs == 0 && session == "") { return .Err(problem(400, "sessionId or directory is required")) }
+        input.push("directory", .Str(root.clone()))
+        if session != "" { input.push("sessionId", .Str(move session)) }
+    } else if action != "start" {
+        let id = req.param(0) ?? ""
+        if !safe_id(id) || !id.starts_with("wf_") || id.len() < 11 || id.len() > 43 {
+            return .Err(problem(400, "Invalid workflow run"))
+        }
+        input.push("runId", .Str(id.clone()))
+        if action == "agent" { input.push("key", .Str((req.param(1) ?? "").clone())) }
+    }
+    let body = std.json.object().finish()
+    if req.body_bytes().len() > 0 {
+        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return .Err(problem(415, "Expected application/json"))
+        }
+        body = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? return .Err(problem(400, "Invalid JSON")))
+        if !body.is_object() { return .Err(problem(400, "Expected an object")) }
+    }
+    if action == "start" || action == "rerun" {
+        if body.get_view("scriptDirectory").is_some() {
+            let value = field_text(body, "scriptDirectory").trim()
+            if value == "" {
+                return .Err(problem(400, if action == "start" { "directory and name are required" } else { "scriptDirectory is a folder and args is JSON" }))
+            }
+            if value != root { return .Err(problem(403, "Directory not authorized")) }
+        }
+        if body.get_view("args").is_some() { input.push("args", body.get("args") ?? .Null) }
+    }
+    if action == "start" {
+        let directory = field_text(body, "directory").trim()
+        let name = field_text(body, "name").trim()
+        session = field_text(body, "sessionId").trim()
+        if directory == "" || name == "" || (session == "" && !(body.get("sessionId") ?? .Null).is_null()) {
+            return .Err(problem(400, "directory and name are required"))
+        }
+        if directory != root { return .Err(problem(403, "Directory not authorized")) }
+        input.push("directory", .Str(move directory))
+        input.push("name", .Str(move name))
+        if session != "" { input.push("sessionId", .Str(move session)) }
+    }
+    if action == "answer" {
+        let key = field_text(body, "key").trim()
+        let choice = body.get("choice") ?? .Null
+        let units: u64 = 0
+        for ch in key.chars() { units += if ch > 65535 { 2 } else { 1 } }
+        if units == 0 || units > 200 || (!choice.is_null() && !choice.is_str()) ||
+            (body.get_view("note").is_some() && !(body.get("note") ?? .Null).is_str()) {
+            return .Err(problem(400, "key is required, with a choice or a note"))
+        }
+        input.push("key", .Str(move key))
+        input.push("choice", choice)
+        if body.get_view("note").is_some() { input.push("note", body.get("note") ?? .Null) }
+    }
+    .Ok(input.finish())
+}
+
+priv fn flow_request(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut owner: FlowOwner) -> http.Response
+    needs { FlowHost, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let action = flow_action(req)
+    if action == "" { return problem(404, "Unknown workflow action: ${req.param(1) ?? ""}") }
+    let input = match flow_input(req, action, config.root) {
+        .Ok(v) => move v,
+        .Err(response) => return move response,
+    }
+    if flow_guard(meta, config, pages) is .Some(denied) { return denied }
+    let root = config.profile.path
+    if owner.profile == "" { owner.profile = root.clone() }
+    if owner.profile != root { return problem(403, "Workflow profile changed") }
+    let run = field_text(input, "runId")
+    let session = field_text(input, "sessionId")
+    let name = field_text(input, "name")
+    let unavailable = problem(503, "Workflow runtime unavailable")
+    let fresh = "wf_${std.enc.hex_str(std.sys.Random.bytes(16) ?? return unavailable)}"
+    let message = "msg_${std.enc.hex_str(std.sys.Random.bytes(16) ?? return unavailable)}"
+    let frame = ocflow.Frame {}
+    let identity = ""
+    // The domain treats session and directory as alternative filters.
+    // Never allow a session filter to widen the authorized directory.
+    let scoped = if action == "list" {
+        let query = std.json.object()
+        query.push("directory", .Str(config.root.clone()))
+        query.finish()
+    } else { move input }
+    for _ in 0..2 {
+        let .Some(scope) = FlowHost.resolve(action, run, session, name) else { return problem(403,"Workflow access denied") }
+        let event = scope.trusted && scope.session == "" && run != "" && scope.fresh == run &&
+            (action == "answer" || action == "detail" || action == "agent" || action == "stop")
+        let principal = if event { run.clone() } else { scope.session.clone() }
+        if scope.caller != "ui" || !scope.allowed || scope.directory != config.root ||
+            (session != "" && session != scope.session) || (action != "list" && scope.session == "" && !event) ||
+            (identity != "" && identity != principal) { return problem(403, "Workflow access denied") }
+        identity = move principal
+        if !event { scope.fresh = fresh.clone() }
+        scope.message = message.clone()
+        scope.now = machine_time()
+        if flow_guard(meta, config, pages) is .Some(denied) { return denied }
+        // Provision the private journal once in the host, before accepting
+        // requests. Even a domain read would otherwise create it on denial.
+        let store = std.sys.Fs.lstat("$root/workflow-runs-native") ?? return unavailable
+        if !(store.kind is .Dir) || !private_store("$root/workflow-runs-native",store,0o7777,0o700) { return unavailable }
+        if action == "answer" {
+            let .Some(host) = FlowHost.resolve("tick",run,scope.session,"") else { return problem(403,"Workflow access denied") }
+            if host.caller != "host" || !host.allowed || !host.enabled || !host.policy || host.worker || host.lead || host.trusted != event ||
+                (event && (host.fresh != run || host.saved_name != scope.saved_name)) ||
+                host.directory != config.root || host.session != scope.session || host.source != scope.source ||
+                flow_guard(meta,config,pages).is_some() { return problem(403,"Workflow access denied") }
+        }
+        let reply = ocflow.complete(root, scope, action, scoped, frame, action == "answer")
+        if reply.vm != "" {
+            if frame.request != "" || reply.vm.len() > 33554432 { return unavailable }
+            let .Some(response) = FlowHost.interpret(reply.vm) else { return unavailable }
+            frame = ocflow.Frame { request: move reply.vm, response: move response }
+            continue
+        }
+        if action == "list" && reply.status == 200 {
+            let doc = std.json.Value.parse(reply.body) ?? return unavailable
+            let rows = doc.get("runs") ?? return unavailable
+            let filtered: Vec<str> = []
+            let hooks = if config.supervised.is_none() && meta.route_id == 321 && session == "" && scope.session == "" {
+                flow_history_hooks(config) ?? std.json.Value.Null
+            } else { std.json.Value.Null }
+            for i in 0..rows.len() {
+                let row = rows.at(i) ?? return unavailable
+                let id = field_text(row,"parentSessionId")
+                if config.supervised.is_some() {
+                    if id == "" && session == "" && scope.session == "" &&
+                        event_continuation(config,field_text(row,"id"),true).is_some() { filtered.push(row.encode()) }
+                } else if id != "" {
+                    if workflow_tree(config) {
+                        let run = automation_run(config,field_text(row,"id")) ?? continue
+                        if field_text(run,"owner") != id || !workflow_bound(config,run) { continue }
+                    }
+                    if (scope.session == "" || id == scope.session) &&
+                        FlowHost.resolve("list","",id,"").is_some() { filtered.push(row.encode()) }
+                } else if hooks.is_array() && flow_history(config,scope,row,hooks) {
+                    filtered.push(row.encode())
+                }
+            }
+            return json(200, "{\"runs\":[${std.text.join(filtered,",")}]}")
+        }
+        if reply.status == 200 && reply.event != "" {
+            let id = if action == "start" || action == "rerun" { fresh.clone() } else { run.clone() }
+            FlowHost.committed(scope, action, id, reply.event)
+            if action == "start" || action == "rerun" || action == "approve" || action == "resume" {
+                automation_tick(config,pages,meta,scope,id)
+            }
+        }
+        return json(reply.status, move reply.body)
+    }
+    unavailable
+}
+
+// Read the local webhook registry once under the profile writer lock.
+// An unreadable registry cannot authorize any sessionless rows.
+priv fn flow_history_hooks(config: Access) -> Option<std.json.Value> needs { std.os.Libc } {
+    let profile = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+    defer profile.close_quiet()
+    if !writer_dir(config,profile) { return .None }
+    automation_store(result_raw(profile,"workflow-webhooks.json")?,"hooks")
+}
+
+// Only the live directory list grant can disclose a direct delivery. A
+// missing parent is not such a grant. Session queries never enter this path.
+priv fn flow_history(config: Access, scope: ocflow.Scope, row: std.json.Value, hooks: std.json.Value)
+    -> bool needs { std.os.Libc } {
+    if scope.caller != "ui" || !scope.allowed || !scope.enabled || !scope.policy ||
+        scope.trusted || scope.worker || scope.lead || scope.session != "" || scope.directory != config.root ||
+        field_text(row,"directory") != config.root || !(row.get("parentSessionId") ?? return false).is_null() { return false }
+    let id = field_text(row,"id")
+    let saved = field_text(row,"savedName")
+    if !safe_id(id) || !id.starts_with("wf_") || id.len() != 35 || !automation_name(saved) { return false }
+    let profile = std.os.DirFd.open_dir(config.profile.path) ?? return false
+    defer profile.close_quiet()
+    if !writer_dir(config,profile) { return false }
+    let journal = profile.open_dir_at_nofollow("workflow-runs-native") ?? return false
+    defer journal.close_quiet()
+    let raw = result_raw(journal,"$id.json") ?? return false
+    let kind = field_text(row.get("trigger") ?? .Null,"kind")
+    if kind == "cron" || kind == "event" {
+        return ocflow.clock_history(raw,row,config.root,automation_script(config,saved) ?? return false)
+    }
+    // A run with agents or questions left a receipt in this profile.
+    let receipt = result_raw(journal,"$id.pending") ?? return false
+    if receipt == "" { receipt = result_raw(journal,"$id.done") ?? return false }
+    if receipt.starts_with("event:") && ocflow.clock_history(raw,row,config.root,automation_script(config,saved) ?? "") { return true }
+    let proof = ocflow.direct_history(raw,row,config.root) ?? return false
+    // A terminal result can only follow the durable execution claim.
+    let claim = result_raw(journal,"$id.claim") ?? return false
+    if (result_raw(journal,"$id.offer") ?? return false) != id ||
+        (claim != id && !(claim == "" && field_text(row,"state") == "running")) { return false }
+    let file = AutomationFile { directory: config.root.clone(), name: saved.clone(), fingerprint: "", catalog: .Null }
+    let hook = automation_match(hooks,"hooks",file) ?? return false
+    if field_text(hook,"id") == "" { return false }
+    let seal = result_raw(journal,"$id.generation") ?? return false
+    // Reuse the pinned profile and project identities from admission. Never
+    // issue a host scope or evaluate the old or edited program on a read.
+    let identity = scope.clone()
+    identity.saved_name = saved.clone()
+    identity.delivery_id = proof.delivery.clone()
+    if std.crypto.ct_eq(seal,automation_seal(config,hook,identity,proof.digest)) { return true }
+
+    // Legacy deliveries and rotated keys cannot verify the original seal.
+    // Keep the previous exact-source requirement and independently require
+    // a receipt in this profile. A copied journal alone is insufficient.
+    if (automation_script(config,saved) ?? return false) != proof.script { return false }
+    let log = hook.get("log") ?? return false
+    for i in 0..log.len() {
+        let .Some(receipt) = log.at_view(i) else { return false }
+        if field_text(receipt,"outcome") == "started" && field_text(receipt,"via") == "direct" &&
+            field_text(receipt,"runId") == id && field_text(receipt,"deliveryId") == proof.provider_delivery &&
+            (receipt.get("at") ?? return false) == (row.get("createdAt") ?? return false) { return true }
+    }
+    false
+}

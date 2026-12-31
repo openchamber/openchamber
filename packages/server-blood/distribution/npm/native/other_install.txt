@@ -1,0 +1,3 @@
+catalog.commit catalog_commit call
+catalog.decision catalog_decision call
+catalog.installError catalog_install_error call

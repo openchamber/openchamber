@@ -1,0 +1,444 @@
+namespace ocpasskey
+
+@derive(Copy, std.Eq)
+pub enum Scope { Locked, Direct }
+@derive(Copy, std.Eq)
+pub enum Session { Anonymous, Local, Account }
+pub struct Context {
+    pub scope: Scope,
+    pub session: Session,
+    pub origin: str,
+    pub public_origin: str = "",
+    pub now_ms: u64,
+}
+
+pub enum Operation {
+    Status, List, Register(str), Confirm(std.json.Value), Authenticate, Verify(std.json.Value),
+    Rename(str, str), Revoke(str), Clear,
+}
+
+@derive(Copy, std.Eq)
+pub enum Action { Reply, Failed, AccountDenied, Login, Cleared(u64) }
+pub struct Reply {
+    pub status: u16,
+    pub body: str,
+    pub action: Action = .Reply,
+    pub invalidate_sessions: bool = false,
+    pub rotation_error: Option<ocuisecret.RotationError> = .None,
+}
+
+priv struct Pending {
+    id: str, register: bool, challenge: str, rp: str, origin: str, public_origin: str,
+    label: str, user: str, created: u64,
+}
+
+pub struct Runtime {
+    priv profile: str,
+    priv binding: str,
+    priv pending: Vec<Pending> = [],
+}
+
+pub fn Runtime.new(profile: str, binding: str) -> Runtime {
+    Runtime { profile: profile.clone(), binding: binding.clone() }
+}
+
+pub fn Runtime.cancel_registration(mut r: Runtime, request_id: str) {
+    r.pending = r.pending.filter { p => !p.register || p.id != request_id }
+}
+
+priv fn ok(body: str) -> Reply { Reply { status: 200, body: body.clone() } }
+priv fn error(code: u16, msg: str) -> Reply {
+    Reply { status: code, body: "{\"error\":${std.json.encode(msg)}}" }
+}
+
+priv fn locked_reply(op: Operation) -> Reply {
+    let message = match op {
+        .Status => return ok("{\"enabled\":false,\"hasPasskeys\":false,\"passkeyCount\":0,\"rpID\":null,\"tunnelLocked\":true}"),
+        .Authenticate | .Verify(_) => "Passkey login is disabled for tunnel scope",
+        .Register(_) | .Confirm(_) => "Passkey setup is disabled for tunnel scope",
+        .Clear => "Global sign-out is disabled for tunnel scope",
+        _ => "Passkey management is disabled for tunnel scope",
+    }
+    Reply { status: 403, body: "{\"error\":\"$message\",\"tunnelLocked\":true}" }
+}
+
+priv fn rp_id(origin: str) -> str {
+    let parts = origin.split("://")
+    if parts.len() != 2 || parts[1].is_empty() { return "" }
+    let address = parts[1].replace("[::1]", "ipv6!")
+    let pair = address.split(":")
+    if pair.len() > 2 || pair[0].is_empty() { return "" }
+    if pair.len() == 2 {
+        let port = std.num.parse_u64(pair[1]) ?? 0
+        if port == 0 || port > 65535 || "$port" != pair[1] { return "" }
+    }
+    let host = pair[0]
+    if host == "ipv6!" && parts[1].starts_with("[::1]") {
+        return if parts[0] == "https" || parts[0] == "http" { "::1" } else { "" }
+    }
+    for c in host.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '.') { return "" }
+    }
+    if parts[0] == "https" || (parts[0] == "http" && (host == "localhost" || host == "127.0.0.1")) { host.clone() } else { "" }
+}
+
+priv fn label(raw: str, fallback: str) -> str {
+    let out = ""
+    let space = false
+    let units: u64 = 0
+    let i: u64 = 0
+    for c in raw.chars() {
+        let start = i
+        i += if c > 65535 { 4 } else if c > 2047 { 3 } else if c > 127 { 2 } else { 1 }
+        if c == 65279 || (c != 133 && std.text.is_whitespace(c)) {
+            space = !out.is_empty()
+            continue
+        }
+        if space {
+            if units == 120 { break }
+            out.push(" ")
+            units += 1
+            space = false
+        }
+        units += if c > 65535 { 2 } else { 1 }
+        if units > 120 { break }
+        out.push(raw[start..i])
+    }
+    if out.is_empty() { fallback.clone() } else { out }
+}
+
+priv fn describe(k: Key) -> str {
+    let name = k.customLabel ?? k.label.clone()
+    "{\"id\":${std.json.encode(k.id)},\"label\":${std.json.encode(name)},\"customLabel\":${std.json.encode(k.customLabel)},\"createdAt\":${k.createdAt},\"lastUsedAt\":${std.json.encode(k.lastUsedAt)},\"deviceType\":${std.json.encode(k.deviceType)},\"backedUp\":${k.backedUp}}"
+}
+
+priv fn count(store: Store, rp: str) -> u64 {
+    let n: u64 = 0
+    for k in store.passkeys { if k.rpID == rp && !rp.is_empty() { n += 1 } }
+    n
+}
+
+priv fn manage(dir: std.os.DirFd, mut store: Store, rp: str, input: str, rename: Option<str>) -> Reply
+    needs { std.os.Libc, Native } fails { Error, std.os.Errno }
+{
+    let id = input.trim()
+    if id.is_empty() { return error(400, "Passkey ID is required") }
+    let updated = ""
+    let next: Vec<Key> = []
+    for k in store.passkeys {
+        if k.rpID != rp || k.id != id { next.push(k.clone()); continue }
+        if rename is .Some(raw) {
+            let key = k.clone()
+            let value = label(raw, "")
+            key.customLabel = if value.is_empty() { .None } else { .Some(value) }
+            updated = describe(key)
+            next.push(move key)
+        } else { updated = "revoked" }
+    }
+    if updated.is_empty() { return error(404, "Passkey not found for this host") }
+    store.passkeys = next
+    save(dir, store)?
+    if rename.is_some() { return ok("{\"renamed\":true,\"passkey\":$updated}") }
+    ok("{\"revoked\":true,\"passkeyCount\":${count(store, rp)}}")
+}
+
+priv fn Runtime.begin(mut r: Runtime, store: Store, ctx: Context, rp: str, register: bool, name: str) -> Reply
+    needs { Native } fails { Error }
+{
+    let descriptors: Vec<str> = []
+    for k in store.passkeys {
+        if k.rpID == rp {
+            if !register {
+                let xy: Option<Vec<u8>> = try { point(bytes(k.publicKey)?)? }
+                if xy.is_none() { continue }
+            }
+            descriptors.push("{\"type\":\"public-key\",\"id\":${std.json.encode(k.id)},\"transports\":${std.json.encode(k.transports)}}")
+        }
+    }
+    if !register && descriptors.is_empty() {
+        if count(store, rp) > 0 { return error(422, "No supported passkeys are registered for this host") }
+        return error(404, "No passkeys are registered for this host yet")
+    }
+    if r.pending.len() >= 1024 { return error(429, "Too many pending passkey requests") }
+    let id = token(16)?
+    let challenge = token(32)?
+    let extra = if rp_id(ctx.public_origin) == rp { ctx.public_origin.clone() } else { "" }
+    r.pending.push(Pending {
+        id: id.clone(), register, challenge: challenge.clone(), rp: rp.clone(), origin: ctx.origin.clone(),
+        public_origin: extra, user: store.userID.clone(), label: label(name, "This device"), created: ctx.now_ms,
+    })
+    let list = std.text.join(descriptors, ",")
+    let fields = if register {
+        "\"rp\":{\"name\":\"OpenChamber\",\"id\":\"$rp\"},\"user\":{\"name\":\"openchamber-ui\",\"displayName\":\"OpenChamber UI\",\"id\":${std.json.encode(store.userID)}},\"pubKeyCredParams\":[{\"type\":\"public-key\",\"alg\":-8},{\"type\":\"public-key\",\"alg\":-7},{\"type\":\"public-key\",\"alg\":-257}],\"attestation\":\"none\",\"authenticatorSelection\":{\"residentKey\":\"required\",\"requireResidentKey\":true,\"userVerification\":\"required\"},\"excludeCredentials\":[$list],\"extensions\":{\"credProps\":true}"
+    } else {
+        "\"rpId\":\"$rp\",\"userVerification\":\"required\",\"allowCredentials\":[$list]"
+    }
+    let hints = if register { ",\"hints\":[]" } else { "" }
+    ok("{\"requestId\":\"$id\",\"optionsJSON\":{\"challenge\":\"$challenge\",\"timeout\":60000,$fields$hints}}")
+}
+
+priv fn Runtime.finish(mut r: Runtime, dir: std.os.DirFd, mut store: Store, ctx: Context, rp: str, register: bool, body: std.json.Value) -> Reply
+    needs { std.os.Libc, Native } fails { Error, std.os.Errno }
+{
+    let request = text(body, "requestId")
+    let credential = body.get("response") ?? .Null
+    let id = text(credential, "id")
+    let found: Option<Pending> = .None
+    let keep: Vec<Pending> = []
+    for item in r.pending {
+        if item.register == register && item.id == request { found = .Some(item.clone()) }
+        else { keep.push(item.clone()) }
+    }
+    r.pending = keep
+    let index = store.passkeys.len()
+    for i in 0..store.passkeys.len() {
+        if store.passkeys[i].id == id && store.passkeys[i].rpID == rp { index = i }
+    }
+    if !register && index == store.passkeys.len() { return error(404, "That passkey is not registered for this OpenChamber instance") }
+    let .Some(p) = found else {
+        return error(400, if register { "Passkey setup has expired. Please try again." } else { "Passkey sign-in has expired. Please try again." })
+    }
+    if p.user != store.userID || p.rp != rp || p.origin != ctx.origin ||
+        (!p.public_origin.is_empty() && p.public_origin != ctx.public_origin) { fail .Invalid }
+    if register {
+        let key = registration(p, credential, ctx.now_ms)?
+        for existing in store.passkeys { if existing.id == key.id { fail .Invalid } }
+        store.passkeys.push(move key)
+        save(dir, store)?
+        return ok("{\"verified\":true,\"passkeyCount\":${count(store, rp)}}")
+    }
+    let next = assertion(p, credential, store.passkeys[index])?
+    store.passkeys[index].counter = next
+    store.passkeys[index].lastUsedAt = .Some(ctx.now_ms)
+    save(dir, store)?
+    if store.passkeys[index].accountId.is_some() {
+        let reply = error(403, "This passkey was added through an OpenChamber account; sign in with the account instead")
+        reply.action = .AccountDenied
+        return reply
+    }
+    Reply { status: 200, body: "", action: .Login }
+}
+
+priv fn status_reply(rp: str, n: u64) -> Reply {
+    ok("{\"enabled\":true,\"hasPasskeys\":${n > 0},\"passkeyCount\":$n,\"rpID\":\"$rp\"}")
+}
+
+// Status describes the trusted request authority, including HTTP LAN and
+// IPv6. Ceremony admission still uses the stricter rp_id policy.
+priv fn status_rp(origin: str) -> str needs { Native } {
+    let parts = origin.split("://")
+    if parts.len() != 2 || (parts[0] != "http" && parts[0] != "https") { return "" }
+    let authority = std.text.ascii_lower_str(parts[1])
+    if !authority.starts_with("[") { return rp_id("https://$authority") }
+    let end = authority.find("]") ?? return ""
+    let ip = authority[1..end].clone()
+    let suffix = authority[end + 1..authority.len()].clone()
+    if !suffix.is_empty() && (!suffix.starts_with(":") || rp_id("https://localhost$suffix") != "localhost") { return "" }
+    if Native.ipv6(ip) != 1 { return "" }
+    ip
+}
+
+priv fn read_count(profile: str, password: str, rp: str) -> u64 needs { std.os.Libc, Native, ocuisecret.Native } fails { Error, std.os.Errno } {
+    let held = locked(profile)?
+    defer held.close_quiet()
+    let dir = held.dir
+    let binding = ocuisecret.readBindingLocked(dir, password) catch {
+        ocuisecret.Error.Missing => {
+            // Before the first password login neither file exists. Never open
+            // an existing store without its signing generation.
+            let _ = dir.fstatat(FILE, std.os.AT_SYMLINK_NOFOLLOW) catch {
+                std.os.Errno { code } => {
+                    if code == std.os.ENOENT { return 0 }
+                    fail .Storage
+                },
+            }
+            fail .Storage
+        },
+        ocuisecret.Error.Invalid => fail .Storage,
+        ocuisecret.Error.Unavailable => fail .Storage,
+        std.os.Errno { .. } => fail .Storage,
+    }
+    let .Some(store) = read_store(dir)? else { return 0 }
+    if store.passwordBinding != binding { fail .Storage }
+    count(store, rp)
+}
+
+pub fn status_readonly(profile: str, password: str, ctx: Context) -> Reply needs { std.os.Libc, Native, ocuisecret.Native } {
+    if ctx.scope == .Locked { return locked_reply(.Status) }
+    if password.is_empty() { return ok("{\"enabled\":false,\"hasPasskeys\":false,\"passkeyCount\":0,\"rpID\":null}") }
+    let rp = status_rp(ctx.origin)
+    if rp.is_empty() { return error(400, "Unable to resolve a valid passkey origin for this request") }
+    let n: Option<u64> = try read_count(profile, password, rp)
+    let .Some(total) = n else { return error(503, "Passkey storage is unavailable") }
+    status_reply(rp, total)
+}
+
+priv fn recover_profile(profile: str, password: str) needs { std.os.Libc, Native, ocuisecret.Native } fails { Error, std.os.Errno } {
+    let held = locked(profile)?
+    defer held.close_quiet()
+    let dir = held.dir
+    ocuisecret.recoverLocked(dir, password) ?? fail .Storage
+}
+
+pub fn recover(profile: str, password: str) -> bool needs { std.os.Libc, Native, ocuisecret.Native } {
+    if password.is_empty() { return true }
+    let result: Option<()> = try recover_profile(profile, password)
+    result.is_some()
+}
+
+priv fn Runtime.execute(mut r: Runtime, dir: std.os.DirFd, mut store: Store, rp: str, ctx: Context, op: Operation) -> Reply
+    needs { std.os.Libc, Native } fails { Error, std.os.Errno }
+{
+    r.pending = r.pending.filter { p => ctx.now_ms >= p.created && ctx.now_ms - p.created < 300000 }
+    match op {
+        .Status => status_reply(rp, count(store, rp)),
+        .List => {
+            let rows: Vec<str> = []
+            for k in store.passkeys { if k.rpID == rp { rows.push(describe(k)) } }
+            ok("{\"passkeys\":[${std.text.join(rows, ",")}]}")
+        },
+        .Rename(id, name) => manage(dir, mut store, rp, id, .Some(name.clone()))?,
+        .Revoke(id) => manage(dir, mut store, rp, id, .None)?,
+        .Clear => fail .Storage, // Only the journaled reset may perform this operation.
+        .Register(name) => r.begin(store, ctx, rp, true, name)?,
+        .Authenticate => r.begin(store, ctx, rp, false, "")?,
+        .Confirm(body) => r.finish(dir, mut store, ctx, rp, true, body)?,
+        .Verify(body) => r.finish(dir, mut store, ctx, rp, false, body)?,
+    }
+}
+
+priv fn guard(ctx: Context, op: Operation, enabled: bool) -> Option<Reply> needs { Native } {
+    if ctx.scope == .Locked { return .Some(locked_reply(op)) }
+    if !enabled {
+        return .Some(match op {
+            .Status => ok("{\"enabled\":false,\"hasPasskeys\":false,\"passkeyCount\":0,\"rpID\":null}"),
+            .List => ok("{\"passkeys\":[]}"),
+            _ => error(400, "UI password not configured"),
+        })
+    }
+    match op {
+        .Status | .Authenticate | .Verify(_) => (),
+        _ => if ctx.session == .Anonymous { return .Some(error(401, "Authentication required")) },
+    }
+    if op is .Confirm(_) && ctx.session == .Account {
+        return .Some(error(403, "A passkey is a local way in; add it after signing in with the password"))
+    }
+    let rp = if op is .Status { status_rp(ctx.origin) } else { rp_id(ctx.origin) }
+    if rp.is_empty() { return .Some(error(400, "Unable to resolve a valid passkey origin for this request")) }
+    .None
+}
+
+priv fn reset_error(reason: ocuisecret.RotationError) -> Reply {
+    let reply = error(503, "Passkey storage is unavailable")
+    reply.invalidate_sessions = match reason {
+        .Refused | .Restored => false,
+        .Committed | .Uncertain => true,
+    }
+    reply.rotation_error = .Some(reason)
+    reply
+}
+
+priv fn Runtime.reset(mut r: Runtime, dir: std.os.DirFd, password: str) -> Reply
+    needs { std.os.Libc, Native, ocuisecret.Native, std.sys.Random } fails { Error, std.os.Errno }
+{
+    let recovery: Option<()> = try ocuisecret.recoverLocked(dir, password)
+    if recovery.is_none() { return reset_error(.Uncertain) }
+    let expected = ocuisecret.readBindingLocked(dir, password) catch {
+        ocuisecret.Error.Missing => {
+            if read_store(dir)?.is_some() { fail .Storage }
+            ""
+        },
+        ocuisecret.Error.Invalid => fail .Storage,
+        ocuisecret.Error.Unavailable => fail .Storage,
+        std.os.Errno { .. } => fail .Storage,
+    }
+    let n: u64 = 0
+    if !expected.is_empty() && read_store(dir)? is .Some(store) {
+        if store.passwordBinding != expected { fail .Storage }
+        n = store.passkeys.len()
+    }
+    let user = token(32)?
+    let binding = ocuisecret.rotateLocked(dir, password, expected) { next =>
+        std.json.encode(Store { version: 1, userID: user.clone(), passwordBinding: next.clone(), passkeys: [] })
+    } catch {
+        ocuisecret.RotationError.Refused => return reset_error(.Refused),
+        ocuisecret.RotationError.Restored => return reset_error(.Restored),
+        ocuisecret.RotationError.Committed => return reset_error(.Committed),
+        ocuisecret.RotationError.Uncertain => return reset_error(.Uncertain),
+    }
+    r.binding = binding
+    r.pending = []
+    Reply { status: 200, body: "", action: .Cleared(n), invalidate_sessions: true }
+}
+
+priv fn Runtime.checked(mut r: Runtime, ctx: Context, op: Operation, password: str) -> Reply
+    needs { std.os.Libc, Native, ocuisecret.Native, std.sys.Random } fails { Error, std.os.Errno }
+{
+    let held = locked(r.profile)?
+    defer held.close_quiet()
+    let dir = held.dir
+    if op is .Clear { return r.reset(dir, password)? }
+    // No anonymous request, including an assertion, may initiate recovery.
+    match op {
+        .Status | .List | .Authenticate | .Verify(_) => ocuisecret.requireReadyLocked(dir) ?? fail .Storage,
+        _ => ocuisecret.recoverLocked(dir, password) ?? fail .Storage,
+    }
+    let binding = if op is .Register(_) {
+        ocuisecret.ensureBindingLocked(dir, password) ?? fail .Storage
+    } else {
+        ocuisecret.readBindingLocked(dir, password) ?? fail .Storage
+    }
+    if binding != r.binding {
+        r.pending = []
+        r.binding = binding.clone()
+    }
+    let rp = if op is .Status { status_rp(ctx.origin) } else { rp_id(ctx.origin) }
+    let .Some(store) = read_store(dir)? else {
+        r.pending = []
+        // No key or pending challenge can match this in-memory empty store.
+        // Only registration is allowed to create the user handle and file.
+        let empty = Store { version: 1, userID: "", passwordBinding: binding.clone(), passkeys: [] }
+        if op is .Register(_) {
+            empty.userID = token(32)?
+            save(dir, empty)?
+        }
+        return r.execute(dir, mut empty, rp, ctx, op)?
+    }
+    if store.passwordBinding != binding { fail .Storage }
+    r.execute(dir, mut store, rp, ctx, op)?
+}
+
+priv fn invalid(op: Operation) -> Reply {
+    error(400, if op is .Confirm(_) { "Passkey registration could not be verified" } else { "Passkey sign-in could not be verified" })
+}
+
+pub fn Runtime.apply_checked(mut r: Runtime, ctx: Context, op: Operation, password: str) -> Reply
+    needs { std.os.Libc, Native, ocuisecret.Native, std.sys.Random }
+{
+    if password.is_empty() {
+        r.pending = []
+        r.binding = ""
+    }
+    if guard(ctx, op, !password.is_empty()) is .Some(reply) { return reply }
+    if op is .Register(_) && ctx.session != .Local {
+        return error(403, "A passkey is a local way in; add it after signing in with the password")
+    }
+    let result = r.checked(ctx, op, password) catch {
+        Error.Invalid => invalid(op),
+        Error.Storage => error(503, "Passkey storage is unavailable"),
+        std.os.Errno { .. } => error(503, "Passkey storage is unavailable"),
+    }
+    if result.invalidate_sessions {
+        r.pending = []
+        if result.status == 503 { r.binding = "" }
+    } else if result.status == 503 {
+        if op is .Clear {
+            if result.rotation_error.is_none() { return reset_error(.Refused) }
+            return result
+        }
+        r.pending = []
+    }
+    if op is .Verify(_) && result.action == .Reply && result.status < 500 { result.action = .Failed }
+    result
+}
+

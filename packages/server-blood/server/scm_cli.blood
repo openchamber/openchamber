@@ -1,0 +1,176 @@
+namespace server
+
+// None means inconclusive. Only an explicit logout or a 401 clears a switch.
+priv fn sc_cli_token(config: Access, provider: str, origin: str) -> Option<str>
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let home = gh_home(config)
+    if home.is_empty() || std.sys.Env.var("HOME") != .Some(home.clone()) { return .None }
+    let path = std.sys.Env.var("PATH") ?? "/usr/bin:/bin"
+    let lab = provider == "gitlab"
+    if !lab && provider != "gitea" { return .None }
+    let name = if lab { "glab" } else { "gt" }
+    let program = ""
+    for folder in path.split(":") {
+        if folder.starts_with("/") && (std.sys.Fs.exists("$folder/$name") ?? false) { program = "$folder/$name"; break }
+    }
+    if program.is_empty() { return .None }
+    let env: Vec<str> = ["PATH=$path","HOME=$home","NO_COLOR=1"]
+    for key in ["XDG_CONFIG_HOME","XDG_RUNTIME_DIR","DBUS_SESSION_BUS_ADDRESS","GLAB_CONFIG_DIR","GT_CONFIG_DIR"] {
+        if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
+    }
+    let cmd = std.sys.command(program)
+    cmd.env = .Some(env)
+    cmd.cwd = "/"
+    cmd.timeout_ns = 5000000000
+    let host = origin.replace("https://","").replace("http://","")
+    cmd.args = if lab { ["config","get","token","--host",host.clone()] } else { ["auth","token","--host",origin.clone(),"--no-input"] }
+    let output = std.sys.Process.run_status(cmd) ?? return .None
+    let token = output.stdout.trim()
+    if output.status == .Code(0) && sd_token(token) { return .Some(token) }
+    if !lab {
+        if output.status == .Code(4) {
+            for text in ["no account for","is not logged in on","no active account on","has no token"] {
+                if output.stderr.contains(text) { return .Some("") }
+            }
+        }
+        return .None
+    }
+    cmd.args = ["auth","status","--hostname",host,"--show-token"]
+    let status = std.sys.Process.run_status(cmd) ?? return .None
+    for stream in [status.stdout,status.stderr] {
+        for line in stream.lines() {
+            let start = line.find("Token") ?? continue
+            let tail = line[start..].clone()
+            if !tail.starts_with("Token:") && !tail.starts_with("Token found") { continue }
+            let colon = tail.find(":") ?? continue
+            let value = tail[colon+1..].trim()
+            if sd_token(value) && !value.replace("*","").is_empty() { return .Some(value) }
+        }
+        if stream.contains("has not been authenticated with glab") { return .Some("") }
+    }
+    .None
+}
+
+priv fn sc_cli_login(config: Access, state: SiState, origin: str) -> Option<std.json.Value>
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, http.Client } {
+    let token = sc_cli_token(config,state.provider,origin)?
+    if token.is_empty() { return .Some(.Null) }
+    let lab = state.provider == "gitlab"
+    let path = if lab { "/api/v4/user" } else { "/api/v1/user" }
+    let (status,who) = pat_get("$origin$path",sa_authorization(state.provider,"",token)?)?
+    if status == 401 { return .Some(.Null) }
+    if status != 200 { return .None }
+    let uid = (who.get("id") ?? .Null).as_u64()?
+    let login = field_text(who,if lab { "username" } else { "login" })
+    if uid == 0 || uid > 9007199254740991 || !scm_project_part(login) || login == token { return .None }
+    let row = std.json.object()
+    row.push("credentialId",.Str("${state.instance}#cli:$uid"))
+    row.push("providerUserId",.Str("${state.instance}#$uid"))
+    row.push("revision",std.json.Value.from_u64(1))
+    row.push("source",.Str("cli"))
+    row.push("status",.Str("valid"))
+    row.push("token",.Str(token))
+    let user = std.json.object()
+    user.push("id",std.json.Value.from_u64(uid))
+    user.push("login",.Str(login))
+    row.push("user",user.finish())
+    .Some(row.finish())
+}
+
+priv fn sc_cli_row(dir: std.os.DirFd, config: Access, provider: str, instance: str, account: str)
+    -> Option<std.json.Value> needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, http.Client } {
+    let state = si_open(result_raw(dir,"source-control-auth.json")?,provider,instance)?
+    if (state.item.get("cliDisabled") ?? .Null) != .Bool(false) || (state.item.get("cliActive") ?? .Null) != .Bool(true) { return .None }
+    let origin = sa_origin(provider,instance,config.port.to_u64(),config.upstream.to_u64())?
+    let row = sc_cli_login(config,state,origin)?
+    if field_text(row,"credentialId") != account { return .None }
+    .Some(row)
+}
+
+priv fn sc_cli_status(state: SiState, reply: ScmReply, row: std.json.Value, active: bool) -> ScmReply {
+    let failed = scm_error(503,"SOURCE_CONTROL_ACCOUNT_UNAVAILABLE")
+    let doc = std.json.Value.parse(reply.json) ?? return failed
+    let flags = std.json.object()
+    flags.push("available",.Bool(!row.is_null()))
+    flags.push("disabled",state.item.get("cliDisabled") ?? return failed)
+    flags.push("active",.Bool(active))
+    if !row.is_null() {
+        let rows = doc.get("accounts") ?? return failed
+        let people: Vec<std.json.Value> = []
+        for i in 0..rows.len() {
+            let person = rows.at(i) ?? return failed
+            if active { person = service_replace(person,"current",.Some(.Bool(false))) }
+            people.push(person)
+        }
+        let user = service_replace(row.get("user") ?? return failed,"provider",.Some(.Str(state.provider.clone())))
+        user = service_replace(user,"instance",.Some(.Str(state.instance.clone())))
+        flags.push("user",user)
+        let entry = std.json.object()
+        for key in ["credentialId","source","status","providerUserId"] { entry.push(key.clone(),row.get(key) ?? return failed) }
+        entry.push("id",row.get("credentialId") ?? return failed)
+        entry.push("user",user)
+        entry.push("credentialRevision",std.json.Value.from_u64(1))
+        entry.push("providerUserStatus",.Str("available"))
+        entry.push("current",.Bool(active))
+        people.push(entry.finish())
+        doc = service_replace(doc,"accounts",.Some(.List { items: people.items }))
+        if active {
+            doc = service_replace(doc,"connected",.Some(.Bool(true)))
+            doc = service_replace(doc,"status",.Some(.Str("connected")))
+            doc = service_replace(doc,"user",.Some(user))
+            doc = service_replace(doc,"scope",.None)
+        }
+    }
+    sa_ok(service_replace(doc,"cli",.Some(flags.finish())).encode())
+}
+
+priv fn sc_cli_offer(config: Access, state: SiState, origin: str, reply: ScmReply) -> ScmReply
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, http.Client } {
+    if reply.status != 200 { return reply.clone() }
+    let row: std.json.Value = if (state.item.get("cliDisabled") ?? .Null) == .Bool(false) { sc_cli_login(config,state,origin) ?? .Null } else { .Null }
+    sc_cli_status(state,reply,row,false)
+}
+
+priv fn sc_cli_action(route: u32, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, dir: std.os.DirFd, pin: Profile, state: SiState,
+    origin: str, body: std.json.Value, selected: str) -> ScmReply
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc, http.Client, std.sys.Env, std.sys.Process } {
+    let stale = scm_error(409,"SOURCE_CONTROL_BINDING_STALE")
+    let invalid = scm_error(400,"INVALID_SOURCE_CONTROL_AUTH")
+    let item = state.item.clone()
+    let disabled = (item.get("cliDisabled") ?? .Null).as_bool() ?? return invalid
+    let active = (item.get("cliActive") ?? .Null).as_bool() ?? return invalid
+    let reply = sa_ok("{}")
+    if route == 689 {
+        disabled = (body.get("disabled") ?? .Null).as_bool() ?? return invalid
+        if disabled { active = false }
+        item = service_replace(item,"cliDisabled",.Some(.Bool(disabled)))
+        let available = !disabled && !(sc_cli_login(config,state,origin) ?? .Null).is_null()
+        reply = sa_ok("{\"available\":$available,\"disabled\":$disabled}")
+    } else {
+        if disabled { return scm_error(401,"SOURCE_CONTROL_ACCOUNT_UNAVAILABLE") }
+        let row = sc_cli_login(config,state,origin) ?? {
+            if route == 685 {
+                let disconnected = service_replace(item,"activeCredentialId",.Some(.Null))
+                return sc_cli_status(state,si_status(state,disconnected,false,true),.Null,true)
+            }
+            return scm_error(503,"SOURCE_CONTROL_ACCOUNT_UNAVAILABLE")
+        }
+        let id = field_text(row,"credentialId")
+        if route == 687 {
+            if selected != id { return sa_ok(r#"{"removed":false}"#) }
+            active = false
+            reply = sa_ok(r#"{"removed":true}"#)
+        } else {
+            if route == 688 && id != field_text(body,"accountId") { return scm_error(404,"SOURCE_CONTROL_ACCOUNT_UNAVAILABLE") }
+            active = !row.is_null()
+            reply = sc_cli_status(state,si_status(state,item,false,true),row,active)
+        }
+    }
+    if reply.status != 200 { return reply }
+    item = service_replace(item,"cliActive",.Some(.Bool(active)))
+    let file = "source-control-auth.json"
+    if !sd_current(config,meta,pages,dir,pin,file,state.raw) { return stale }
+    if !sd_same(item,state.item) && !sa_commit(dir,config,file,state.raw,pat_encode(state,item) ?? return stale) { return stale }
+    reply
+}

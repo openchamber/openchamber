@@ -1,0 +1,246 @@
+namespace server
+
+priv fn plugin_word(s: str, extra: str, first: str = "") -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { continue }
+        if c >= 128 || !(if i == 0 { first } else { extra }).contains(s[i..i+1]) { return false }
+    }
+    true
+}
+
+// Intersection of the loadable and portable reference grammars.
+priv fn plugin_ref(spec: str) -> bool {
+    if spec.is_empty() || spec.len() > 1020 || spec.starts_with("opencode.") || spec.ends_with(".*") { return false }
+    if spec.contains(":") {
+        let parts = spec.split(":")
+        let hosts: Vec<str> = ["github","gitlab","bitbucket","gist"]
+        if parts.len() != 2 || !hosts.contains(std.text.ascii_lower_str(parts[0])) { return false }
+        let repo = parts[1].split("#")
+        if repo.len() > 2 || (repo.len() == 2 && !plugin_word(repo[1],"._/-","._/-")) { return false }
+        let names = repo[0].split("/")
+        return names.len() == 2 && plugin_word(names[0],"._-","._-") && plugin_word(names[1],"._-","._-") &&
+            spec.replace("/","%2F").len() <= 1020
+    }
+    let names = spec.split("/")
+    if spec.starts_with("@") {
+        if names.len() != 2 || !plugin_word(names[0][1..names[0].len()],"._-") { return false }
+    } else if names.len() != 1 { return false }
+    let parts = names[names.len()-1].split("@")
+    if parts.len() > 2 || !plugin_word(parts[0],"._-") { return false }
+    if parts.len() == 1 { return spec.len() <= 214 }
+    let version = parts[1]
+    if !plugin_word(version,".*^~+-","*^~") || spec.len()-version.len()-1 > 214 { return false }
+    plugin_word(version[version.len()-1..version.len()],"","*")
+}
+
+priv fn plugin_filename(name: str) -> bool {
+    if name.len() > 255 || name.contains("..") || name.contains(".tmp-") || !plugin_word(name,"._-") ||
+        std.text.ascii_lower_str(name) != name { return false }
+    let stem = name.split(".")[0]
+    let reserved: Vec<str> = ["con","prn","aux","nul"]
+    if reserved.contains(stem) || (stem.len() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) &&
+        stem.byte(3) >= '1' && stem.byte(3) <= '9') { return false }
+    name.ends_with(".js") || name.ends_with(".ts") || name.ends_with(".mjs") || name.ends_with(".cjs")
+}
+
+priv fn plugin_id(kind: str, name: str) -> str {
+    std.enc.base64_str(std.bytes.of_str("$kind:user:$name"),.UrlNoPad)
+}
+
+@derive(std.Json)
+priv struct PluginFileView {
+    id: str, fileName: str, absolutePath: str, resolvedPath: str,
+    scope: str = "user", kind: str = "file", switchState: str = "unavailable",
+}
+
+// The user's file as web reads it. None is a file this server must not rewrite.
+priv fn plugin_layer(file: AgentFile) -> Option<ocplugins.Layer> {
+    let doc = occomposer.parse_config(file.raw ?? "") ?? return .None
+    for key in ["plugin","plugins"] {
+        if doc.get_view(key) is .Some(list) { if list.is_array() && list.len() > 4096 { return .None } }
+    }
+    .Some(ocplugins.Layer { path:file.path.clone(), exists:file.raw.is_some(), doc })
+}
+
+// Machine paths and control directives stay in the file and out of the list.
+priv fn plugin_entries(layer: ocplugins.Layer) -> Vec<ocplugins.Entry> {
+    let result: Vec<ocplugins.Entry> = []
+    for entry in ocplugins.entries([layer.clone()]) { if plugin_ref(entry.item.spec) { result.push(entry.clone()) } }
+    result
+}
+
+priv fn plugin_entry_json(entry: ocplugins.Entry) -> str {
+    let spec = entry.item.spec
+    let out = std.json.object()
+    for (key,value) in [("id",entry.id.clone()),("spec",spec.clone()),("scope","user"),("kind","config"),
+        ("parsedKind",ocplugins.kind(spec)),("sourcePath",entry.path.clone()),("switchState","unavailable")] { out.push(key,.Str(value.clone())) }
+    out.push("legacy",.Bool(entry.item.legacy))
+    if !entry.item.options.is_null() { out.push("options",entry.item.options) }
+    out.finish().encode()
+}
+
+priv fn plugin_entry_edit(file: AgentFile, edit: ocplugins.Edit) -> Option<AgentEdit> {
+    let next = occomposer.edit_config(file.raw ?? "",edit.doc) ?? return .None
+    if next.len() > 5000000 { return .None }
+    .Some(AgentEdit { before:file.clone(), after:.Some(move next) })
+}
+
+priv fn plugin_pin(dir: std.os.DirFd, pin: Profile) -> bool needs { std.os.Libc } {
+    let info = dir.fstatat(".",std.os.AT_SYMLINK_NOFOLLOW) ?? return false
+    std.sys.stat_dev(info) == pin.dev && std.sys.stat_ino(info) == pin.inode
+}
+
+priv fn plugin_directory(dir: std.os.DirFd, base: Profile, mut pin: Profile, create: bool) -> bool
+    needs { std.sys.Fs, std.os.Libc } {
+    if !plugin_pin(dir,base) || private_directory(base.path) != base || !agent_absent(dir,"plugin") { return false }
+    if agent_absent(dir,"plugins") {
+        if !pin.path.is_empty() { return false }
+        if !create { return true }
+        dir.mkdir_at_bytes(std.bytes.of_str("plugins"),0o700) ?? return false
+        dir.sync() ?? return false
+    }
+    let current = private_directory("${base.path}/plugins")
+    if current.path.is_empty() { return false }
+    if pin.path.is_empty() { pin = current.clone() }
+    current == pin
+}
+
+priv fn plugin_clean(file: AgentFile) -> bool {
+    (file.mode & 0o7133) == 0 && (file.raw ?? "").len() <= 5000000
+}
+
+priv fn plugin_files(pin: Profile) -> Option<Vec<PluginFileView>> needs { std.os.Libc } {
+    let files: Vec<PluginFileView> = []
+    if pin.path.is_empty() { return .Some(move files) }
+    let dir = std.os.DirFd.open_dir(pin.path) ?? return .None
+    defer dir.close_quiet()
+    if !plugin_pin(dir,pin) { return .None }
+    let names: Vec<str> = []
+    let items = dir.list_dir() ?? return .None
+    if items.len() > 4096 { return .None }
+    for item in items {
+        if !plugin_filename(item.name) { continue }
+        let info = dir.fstatat(item.name,std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
+        if std.sys.stat_meta(info).kind != .File || std.sys.stat_nlink(info) != 1 ||
+            std.os.current_euid() != .Some(std.sys.stat_uid(info)) || (std.sys.stat_mode(info) & 0o7133) != 0 { return .None }
+        names.push(item.name.clone())
+    }
+    names.sort()
+    for name in names {
+        let path = "${pin.path}/$name"
+        files.push(PluginFileView { id:plugin_id("file",name), fileName:name.clone(), absolutePath:path.clone(), resolvedPath:path.clone() })
+    }
+    .Some(move files)
+}
+
+priv fn plugin_save(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    base: Profile, pin: Profile, edit: AgentEdit) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let failed = problem(409,"Plugin configuration changed")
+    let dir = std.os.DirFd.open_dir(pin.path) ?? return failed
+    defer dir.close_quiet()
+    let .Some(stage) = agent_stage(edit.before.path) else { return failed }
+    defer agent_discard(dir,stage)
+    if !plugin_pin(dir,pin) || !agent_prepare(dir,edit,mut stage) || !agent_live(config,meta,pages) ||
+        private_directory(base.path) != base || private_directory(pin.path) != pin ||
+        !agent_swap(dir,edit,mut stage) || private_directory(base.path) != base || private_directory(pin.path) != pin {
+        agent_restore(dir,edit,mut stage)
+        return failed
+    }
+    stage.published = false
+    json(200,r#"{"success":true,"requiresReload":false,"requiresManualRestart":true}"#)
+}
+
+priv fn managed_plugins(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut host: OwnedHost) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    let route = req.route_id
+    let base = host.local_config.clone()
+    let denied = problem(403,"Plugin configuration unavailable")
+    let invalid = problem(400,"Unsupported plugin configuration")
+    let missing = problem(404,"Plugin not found")
+    if !agent_live(config,meta,pages) || base.path.is_empty() { return denied }
+    let .Some(env) = config.policy else { return denied }
+    if route != 1270 && route != 1271 && route != 1275 && env.policy().enterpriseMode { return denied }
+    let owner = std.os.DirFd.open_dir(config.profile.path) ?? return denied
+    defer owner.close_quiet()
+    if !plugin_pin(owner,config.profile) { return denied }
+    let dir = std.os.DirFd.open_dir(base.path) ?? return denied
+    defer dir.close_quiet()
+    if !plugin_directory(dir,base,mut host.local_plugins,false) { return denied }
+    let body = std.json.Value.Null
+    if route == 1272 || route == 1273 || route == 1276 || route == 1277 {
+        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return problem(415,"Expected application/json")
+        }
+        body = std.json.Value.parse_bytes(req.body_bytes()) ?? return invalid
+        let .Object { keys, .. } = body else { return invalid }
+        if !answer_unique(body) { return invalid }
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            if key == "scope" && field_text(body,key) == "user" { continue }
+            if route == 1276 && key == "fileName" { continue }
+            if route >= 1276 && key == "content" { continue }
+            if route <= 1273 && (key == "spec" || key == "options") { continue }
+            return invalid
+        }
+    }
+    let id = req.param(0) ?? ""
+    if route <= 1274 {
+        let .Some(primary) = agent_file("${base.path}/opencode.json") else { return denied }
+        let .Some(other) = agent_file("${base.path}/opencode.jsonc") else { return denied }
+        if primary.raw.is_some() && other.raw.is_some() { return denied }
+        let file = if other.raw.is_some() { other } else { primary }
+        if !plugin_clean(file) { return denied }
+        let .Some(layer) = plugin_layer(file) else { return denied }
+        let entries = plugin_entries(layer)
+        if route == 1270 {
+            let .Some(files) = plugin_files(host.local_plugins) else { return denied }
+            let rows: Vec<str> = []
+            for entry in entries { rows.push(plugin_entry_json(entry)) }
+            return json(200,"{\"entries\":[${std.text.join(rows,",")}],\"files\":${std.json.encode(files)}}")
+        }
+        // Only references that mean the same on another device can be written here.
+        let spec = field_text(body,"spec").trim()
+        if (route == 1272 || body.get_view("spec").is_some()) && !plugin_ref(spec) { return invalid }
+        let found = false
+        for entry in entries {
+            if entry.id == id {
+                if route == 1271 { return json(200,plugin_entry_json(entry)) }
+                found = true
+            } else if entry.item.spec == spec { return problem(409,"Plugin already exists") }
+        }
+        if route != 1272 && !found { return missing }
+        let change = try {
+            if route == 1272 { ocplugins.keep_create(layer,body)? }
+            else if route == 1273 { ocplugins.keep_update(layer,id,body)? }
+            else { ocplugins.keep_remove(layer,id)? }
+        } catch { e => return plugin_config_error(e) }
+        let .Some(edit) = plugin_entry_edit(file,change) else { return invalid }
+        return plugin_save(config,meta,pages,base,base,edit)
+    }
+    let name = field_text(body,"fileName")
+    if route != 1276 {
+        let .Some(files) = plugin_files(host.local_plugins) else { return denied }
+        for file in files { if file.id == id { name = file.fileName.clone() } }
+        if name.is_empty() { return missing }
+    }
+    if !plugin_filename(name) { return invalid }
+    let after: Option<str> = .None
+    if route == 1276 || route == 1277 {
+        let content = (body.get("content") ?? .Null).as_str() ?? return invalid
+        if content.contains("\0") { return invalid }
+        after = .Some(move content)
+    }
+    if !plugin_directory(dir,base,mut host.local_plugins,route == 1276) { return denied }
+    let .Some(before) = agent_file("${host.local_plugins.path}/$name") else { return denied }
+    if !plugin_clean(before) { return denied }
+    if route == 1276 && before.raw.is_some() { return problem(409,"Plugin already exists") }
+    if route != 1276 && before.raw.is_none() { return missing }
+    if route == 1275 {
+        let .Some(content) = before.raw else { return missing }
+        return json(200,"{\"fileName\":${std.json.encode(name)},\"scope\":\"user\",\"content\":${std.json.encode(content)}}")
+    }
+    plugin_save(config,meta,pages,base,host.local_plugins,AgentEdit { before:before.clone(), after })
+}

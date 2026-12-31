@@ -1,0 +1,34 @@
+method	path	what a person notices
+DELETE	/api/config/external-opencode-plugin/global-config	Прибрати міст для зовнішнього OpenCode не виходить
+POST	/api/config/external-opencode-plugin/global-config	Увімкнути міст для зовнішнього OpenCode не виходить
+DELETE	/api/debug/location	Перезавантаження теки в OpenCode після змін не спрацьовує
+PUT	/api/environment	Зберегти змінні середовища для всіх проєктів не виходить
+GET	/api/environment/claude-sign-in	Не видно, чи збережені змінні впливають на вхід Claude
+GET	/api/experimental/blob/{}/content	Частина зображень з історії не завантажується
+GET	/api/experimental/flag	Вбудовані вікна MCP не дізнаються, чи вони ввімкнені
+GET	/api/experimental/generate/video/{}	Стан створюваного відео не оновлюється
+POST	/api/experimental/mcp/{}/app/call	Дії у вбудованих вікнах MCP не працюють
+POST	/api/experimental/mcp/{}/app/resource	Вбудовані вікна MCP не відкриваються
+GET	/api/experimental/session/stats	Верх сторінки Stats не завантажується
+DELETE	/api/experimental/session/{}/instructions/entries/{}	Вимкнений стиль відповідей лишається в сесії
+PUT	/api/experimental/session/{}/instructions/entries/{}	Стиль відповідей не застосовується до сесії
+POST	/api/fs/reverted-folders/remove	Після скасування ходу порожні теки, які створив агент, лишаються на диску
+GET	/api/openchamber/node/version	Для чату на іншій машині клієнт не дізнається її можливостей і вмикає старіші шляхи
+POST	/api/openchamber/nodes/{}/secret/answer	Надіслати секрет агенту на іншій машині не виходить
+GET	/api/openchamber/nodes/{}/secret/fields	Форма секрету для агента на іншій машині не відкривається
+POST	/api/openchamber/nodes/{}/secret/forget-saved	Забути збережений секрет на іншій машині не виходить
+GET	/api/openchamber/realtime-proxy/sse	Сервер із власними заголовками входу (проксі, Cloudflare Access) не отримує живих оновлень у десктопі
+POST	/api/plugin/check	Перевірка оновлень плагінів OpenCode падає
+POST	/api/plugin/update	Кнопка оновлення плагіна OpenCode падає
+POST	/api/provider/create/machine	Створити власного провайдера на іншій машині не виходить
+POST	/api/provider/discover-models	Кнопка пошуку моделей у формі власного провайдера падає
+POST	/api/provider/discover-models/machine	Пошук моделей провайдера на машині падає
+POST	/api/provider/edit-connection/machine	Змінити адресу провайдера на машині не виходить
+POST	/api/provider/edit/machine	Змінити назви провайдера на машині не виходить
+GET	/api/session/{}/diff	Зміни за останній хід не відкриваються
+DELETE	/api/session/{}/inbox/{}	Забрати вже надіслане, але ще не прочитане агентом повідомлення не виходить
+POST	/api/session/{}/move	Перенести сесію в інше дерево або забрати її під час видалення дерева не виходить
+GET	/api/session/{}/permission/{}	Запит дозволу, відкритий зі сповіщення чи після перепідключення, вважається вже розвʼязаним (404) або не показується
+DELETE	/api/shell/{}	Зупинити фонову команду не виходить
+GET	/api/shell/{}/output	Вивід фонової команди порожній або з помилкою
+GET	/api/skill	Список навичок для поля вводу не читається, навички не підставляються

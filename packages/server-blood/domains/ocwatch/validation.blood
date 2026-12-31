@@ -1,0 +1,174 @@
+namespace ocwatch
+
+// Control errors expose the JSON issue list as a string, including indentation.
+priv fn refused(issues: Vec<std.json.Value>) -> Reply {
+    bad(400,std.json.format_pretty(std.json.encode(issues)) ?? "Invalid watch parameters")
+}
+
+priv fn at_path(key: str, index: Option<u64> = .None) -> std.json.Value {
+    let tail = if index is .Some(i) { ",$i" } else { "" }
+    std.json.Value.parse("[${std.json.encode(key)}$tail]") ?? .Null
+}
+
+priv fn bounds(key: str, origin: str, small: bool, limit: u64) -> std.json.Value {
+    let adjective = if small { "small" } else { "big" }
+    let op = if small { ">=" } else { "<=" }
+    let expectation = match origin {
+        "string" => "string to have $op$limit characters",
+        "array" => "array to have $op$limit items",
+        _ => "$origin to be $op$limit",
+    }
+    let obj = std.json.object()
+    if origin != "int" { obj.push("origin",.Str(origin.clone())) }
+    obj.push("code",.Str("too_$adjective"))
+    obj.push(if small { "minimum" } else { "maximum" },num(limit))
+    if origin == "int" {
+        obj.push("note",.Str("Integers must be within the safe integer range."))
+        obj.push("origin",.Str(origin.clone()))
+    }
+    obj.push("inclusive",.Bool(true))
+    obj.push("path",at_path(key))
+    obj.push("message",.Str("Too $adjective: expected $expectation"))
+    obj.finish()
+}
+
+priv fn pattern_error(key: str, index: Option<u64>) -> std.json.Value {
+    let pattern = if key == "childIds" { "/^ses_[A-Za-z0-9_-]+$/" } else { "/^\\d+$/" }
+    let obj = std.json.object()
+    obj.push("origin",.Str("string"))
+    obj.push("code",.Str("invalid_format"))
+    obj.push("format",.Str("regex"))
+    obj.push("pattern",.Str(pattern.clone()))
+    obj.push("path",at_path(key,index))
+    obj.push("message",.Str("Invalid string: must match pattern $pattern"))
+    obj.finish()
+}
+
+priv fn received(value: Option<std.json.Value>) -> str {
+    let .Some(v) = value else { return "undefined" }
+    if v.is_null() { "null" } else if v.is_bool() { "boolean" } else if v.is_array() { "array" }
+        else if v.is_object() { "object" } else if v.as_str().is_some() { "string" } else { "number" }
+}
+
+priv fn type_error(path: std.json.Value, expected: str, actual: str) -> std.json.Value {
+    let obj = std.json.object()
+    obj.push("expected",.Str(expected.clone()))
+    if expected == "int" { obj.push("format",.Str("safeint")) }
+    obj.push("code",.Str("invalid_type"))
+    if actual == "NaN" { obj.push("received",.Str("NaN")) }
+    obj.push("path",path)
+    obj.push("message",.Str("Invalid input: expected $expected, received $actual"))
+    obj.finish()
+}
+
+priv fn whole_errors(key: str, n: f64, max: u64, mut issues: Vec<std.json.Value>) {
+    if n.abs() < 9007199254740992.0 && n.floor() != n {
+        issues.push(type_error(at_path(key),"int","number"))
+        return
+    }
+    if n > 9007199254740991.0 { issues.push(bounds(key,"int",false,9007199254740991)) }
+    if n < 1.0 || n > max.to_f64() { issues.push(bounds(key,"number",n < 1.0,if n < 1.0 { 1 } else { max })) }
+}
+
+priv fn string_errors(input: std.json.Value, key: str, max: u64, mut issues: Vec<std.json.Value>) {
+    let .Some(s) = field(input,key).as_str() else {
+        issues.push(type_error(at_path(key),"string",received(given(input,key))))
+        return
+    }
+    let size = units(trimmed(s))
+    if size == 0 || size > max { issues.push(bounds(key,"string",size == 0,if size == 0 { 1 } else { max })) }
+}
+
+priv fn child_errors(children: std.json.Value, mut issues: Vec<std.json.Value>) {
+    if !children.is_array() {
+        issues.push(type_error(at_path("childIds"),"array",received(.Some(children.clone()))))
+        return
+    }
+    if children.len() == 0 || children.len() > 200 {
+        issues.push(bounds("childIds","array",children.len() == 0,if children.len() == 0 { 1 } else { 200 }))
+        return
+    }
+    for i in 0..children.len() {
+        let value = children.at(i) ?? .Null
+        if value.as_str() is .Some(id) {
+            if !child_id(id) { issues.push(pattern_error("childIds",.Some(i))) }
+        } else { issues.push(type_error(at_path("childIds",.Some(i)),"string",received(.Some(value)))) }
+    }
+}
+
+priv fn config_error(input: std.json.Value) -> Reply {
+    let mode = text(input,"mode")
+    let issues: Vec<std.json.Value> = []
+    if mode != "batch" && mode != "immediate" && mode != "quota" {
+        let obj = std.json.object()
+        obj.push("code",.Str("invalid_union"))
+        obj.push("errors",std.json.Value.parse("[]") ?? .Null)
+        obj.push("note",.Str("No matching discriminator"))
+        obj.push("discriminator",.Str("mode"))
+        obj.push("options",std.json.Value.parse("[\"immediate\",\"batch\",\"quota\"]") ?? .Null)
+        obj.push("path",at_path("mode"))
+        obj.push("message",.Str("Invalid discriminator value. Expected 'immediate' | 'batch' | 'quota'"))
+        issues.push(obj.finish())
+        return refused(issues)
+    }
+    let quota = mode == "quota"
+    if !quota && given(input,"childIds") is .Some(children) { child_errors(children,mut issues) }
+    if mode == "batch" || (quota && input.get_view("minutes").is_some()) {
+        if field(input,"minutes").as_f64() is .Some(n) { whole_errors("minutes",n,1440,mut issues) }
+        else { issues.push(type_error(at_path("minutes"),"number",received(given(input,"minutes")))) }
+    }
+    if quota {
+        for key in ["providerId","window"] { string_errors(input,key,std.u64.MAX,mut issues) }
+        if given(input,"remainingPercent") is .Some(value) {
+            if value.as_f64() is .Some(n) {
+                if n < 0.0 || n > 100.0 { issues.push(bounds("remainingPercent","number",n < 0.0,if n < 0.0 { 0 } else { 100 })) }
+            } else { issues.push(type_error(at_path("remainingPercent"),"number",received(.Some(value)))) }
+        }
+        if given(input,"reset") is .Some(value) && !value.is_bool() {
+            issues.push(type_error(at_path("reset"),"boolean",received(.Some(value))))
+        }
+    }
+    let extra: Vec<str> = []
+    if input is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            if !"action watchId mode".split(" ").contains(key) && !config_fields(mode).contains(key) { extra.push(key.clone()) }
+        }
+    }
+    if !extra.is_empty() {
+        let names: Vec<str> = []
+        for key in extra { names.push(std.json.encode(key)) }
+        let obj = std.json.object()
+        obj.push("code",.Str("unrecognized_keys"))
+        obj.push("keys",std.json.Value.parse(std.json.encode(extra)) ?? .Null)
+        obj.push("path",std.json.Value.parse("[]") ?? .Null)
+        obj.push("message",.Str("Unrecognized key${if extra.len() == 1 { "" } else { "s" }}: ${std.text.join(names,", ")}"))
+        issues.push(obj.finish())
+    }
+    let mistyped = false
+    for entry in issues { if text(entry,"code") == "invalid_type" { mistyped = true } }
+    if quota && !mistyped && !flag(input,"reset") && input.get_view("remainingPercent").is_none() {
+        let obj = std.json.object()
+        obj.push("code",.Str("custom"))
+        obj.push("path",std.json.Value.parse("[]") ?? .Null)
+        obj.push("message",.Str("Choose reset or remainingPercent"))
+        issues.push(obj.finish())
+    }
+    if issues.is_empty() { bad(400,"Invalid watch configuration") } else { refused(issues) }
+}
+
+priv fn trimmed(s: str) -> str {
+    let start = s.len()
+    let end: u64 = 0
+    let pos: u64 = 0
+    for c in s.chars() {
+        let next = pos + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if c != 65279 && (c == 133 || !std.text.is_whitespace(c)) {
+            if start == s.len() { start = pos }
+            end = next
+        }
+        pos = next
+    }
+    if start >= end { return "" }
+    s[start..end].clone()
+}

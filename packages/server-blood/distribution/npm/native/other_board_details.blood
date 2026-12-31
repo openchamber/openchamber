@@ -1,0 +1,195 @@
+namespace core
+
+priv fn board_details(c: Call, attempts: Vec<u64>, reports: Vec<u64>, next: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "attempts", core.napi.js_list(c.env, attempts)?)?
+    c.set(out, "reports", core.napi.js_list(c.env, reports)?)?
+    c.set(out, "next", next)?
+    out
+}
+
+priv fn board_cut(c: Call, text: u64, limit: u64, more: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if other_length(c, text)? <= limit { return text }
+    let head = c.method(text, "slice", [c.number(0.0)?, c.number(limit.to_f64())?])?
+    board_cat(c, [head, c.string("\n[Cut at $limit characters. $more]")?])?
+}
+
+priv fn board_latest_lines(c: Call, lines: Vec<u64>, title: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let shown: Vec<u64> = [c.string(title)?]
+    if lines.len() > 20 { shown.push(c.string("${lines.len() - 20} earlier left out")?) }
+    for i in 0..lines.len() {
+        if i + 20 >= lines.len() { shown.push(lines[i]) }
+    }
+    board_join(c, shown, "\n")?
+}
+
+pub fn board_run_details(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let run = c.arg(0)
+    let agents = c.get(run, "agents")?
+    let questions = c.get(run, "questions")?
+    let attempts: Vec<u64> = []
+    let reports: Vec<u64> = []
+    let lines: Vec<u64> = []
+    for i in 0..other_length(c, agents)? {
+        let agent = core.napi.js_at(c.env, agents, i.to_u32())?
+        let key = c.get(agent, "key")?
+        let label = c.get(agent, "label")?
+        let line = dispatch_line(c, "- ", key)?
+        if core.napi.js_truthy(c.env, label)? && !core.napi.js_same(c.env, label, key)? {
+            line = board_cat(c, [line, c.string(" \"")?, board_clip(c, label, 80.0)?, c.string("\"")?])?
+        }
+        line = board_cat(c, [line, c.string(": ")?, c.get(agent, "state")?])?
+        if dispatch_flag(c, agent, "error")? { line = board_cat(c, [line, c.string(", ")?, board_said(c, agent, "error", 200.0)?])? }
+        lines.push(line)
+    }
+    if !lines.is_empty() { attempts.push(board_latest_lines(c, lines, "Agents:")?) }
+    let preview = c.get(run, "resultPreview")?
+    if core.napi.js_type(c.env, preview)? != .Undefined {
+        reports.push(dispatch_line(c, "Start of the result:\n", c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [preview])?)?)
+    }
+    for i in 0..other_length(c, questions)? {
+        let q = core.napi.js_at(c.env, questions, i.to_u32())?
+        if core.napi.js_type(c.env, c.get(q, "answeredAt")?)? == .Undefined { reports.push(dispatch_line(c, "Asks the user:\n", c.get(q, "question")?)?) }
+    }
+    let next = board_cat(c, [c.string("The whole result: workflow.result with runId ")?, c.get(run, "id")?, c.string(", and agent set to a key for one agent's answer.")?])?
+    board_details(c, attempts, reports, next)?
+}
+
+priv fn board_task_next(c: Call, squad: str, key: str, task: u64, history: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.text(c.get(c.arg(2), "state")?)?
+    let lead = "squadId $squad and squad:{key:\"$key\","
+    let closing = "lose it as it is with squad.resolve, ${lead}decision:\"close\",reason}. If other work waits for it, the refusal names that work."
+    let limit = dispatch_flag(c, task, "escalated")?
+    let n = board_num(c, c.get(task, "attempts")?)?.to_u64()
+    if state == "submitted" {
+        if pool_is(c, task, "outcome", "pass")? {
+            let retry = if limit { "or squad.resolve with squad:{key:\"$key\",attempt:$n,decision:\"retry\",reason} to return it." } else { "or squad.rework with the same fields to return it." }
+            return c.string("Next: squad.accept with ${lead}reason}, $retry")?
+        }
+        return c.string("Next: squad.rework with ${lead}reason}, or lead.board with judged:[\"$squad/$key\"] when nothing more is owed.")?
+    }
+    if limit { return c.string("Next: squad.resolve with ${lead}attempt:$n,decision:\"retry\" or \"cancel\",reason}. C$closing")? }
+    if pool_is(c, task, "state", "blocked")? {
+        let help = dispatch_flag(c, task, "continueAfterQuestion")? && core.napi.js_truthy(c.env, pref_get(c, history, "requestedHelp")?)?
+        let answer = if help { "attempt:$n,decision:\"approve\" or \"decline\",reason" } else { "answer" }
+        return c.string("Next: squad.answer with $lead$answer}. C$closing")?
+    }
+    if state == "needs decision" { return c.string("Next: squad.rework with ${lead}reason}, or c$closing")? }
+    c.null()
+}
+
+priv fn board_attempt_line(c: Call, row: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let line = dispatch_line(c, "- attempt ", c.get(row, "attempt")?)?
+    if dispatch_flag(c, row, "phase")? { line = board_cat(c, [line, c.string(", phase ")?, c.get(row, "phase")?])? }
+    let parts: Vec<u64> = [board_cat(c, [line, c.string(": ")?, board_or(c, row, "outcome", c.string("no verdict")?)?])?]
+    if dispatch_flag(c, row, "startedAt")? && dispatch_flag(c, row, "finishedAt")? { parts.push(board_duration(c, c.get(row, "startedAt")?, c.get(row, "finishedAt")?)?) }
+    let name = board_or(c, row, "worker", c.get(row, "sessionId")?)?
+    if core.napi.js_truthy(c.env, name)? { parts.push(name) }
+    if dispatch_flag(c, row, "machine")? { parts.push(dispatch_line(c, "on ", c.get(row, "machine")?)?) }
+    if dispatch_flag(c, row, "reason")? { parts.push(dispatch_line(c, "reason: ", board_said(c, row, "reason", 200.0)?)?) }
+    board_join(c, parts, ", ")?
+}
+
+pub fn board_task_details(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let squad = c.text(c.arg(0))?
+    let task = c.arg(1)
+    let key = c.text(c.get(task, "key")?)?
+    let more = "Read the rest with squad.result, squadId $squad and squad:{key:\"$key\"}."
+    let report = board_or(c, c.get(task, "attempt")?, "report", task)?
+    let update = pool_last(c, pref_get(c, c.get(task, "attempt")?, "updates")?)?
+    let history = c.get(task, "history")?
+    let last = pool_last(c, history)?
+    let attempts: Vec<u64> = []
+    let reports: Vec<u64> = []
+    if core.napi.js_is(c.env, pref_get(c, update, "state")?, "waiting")? && board_size(c, c.get(update, "waitingOn")?)? > 0 {
+        attempts.push(dispatch_line(c, "Waiting on: ", c.method(c.get(update, "waitingOn")?, "join", [c.string(", ")?])?)?)
+    }
+    let past: Vec<u64> = []
+    for i in 0..board_size(c, history)? { past.push(board_attempt_line(c, core.napi.js_at(c.env, history, i.to_u32())?)?) }
+    if !past.is_empty() { attempts.push(board_latest_lines(c, past, "Attempts so far:")?) }
+    if dispatch_flag(c, report, "summary")? { reports.push(dispatch_line(c, "Last report:\n", board_cut(c, c.get(report, "summary")?, 8000, more)?)?) }
+    for field in ["evidence", "findings"] {
+        let items = c.get(report, field)?
+        if board_size(c, items)? == 0 { continue }
+        let lines: Vec<u64> = [c.string(if field == "evidence" { "Evidence:" } else { "Findings:" })?]
+        for i in 0..other_length(c, items)? {
+            let item = core.napi.js_at(c.env, items, i.to_u32())?
+            if field == "evidence" { lines.push(dispatch_line(c, "- ", item)?) }
+            else { lines.push(board_cat(c, [c.string("- ")?, c.get(item, "id")?, c.string(": ")?, c.get(item, "title")?, c.string(". ")?, c.get(item, "detail")?])?) }
+        }
+        reports.push(board_cut(c, board_join(c, lines, "\n")?, 6000, more)?)
+    }
+    let count = board_size(c, c.get(report, "artifacts")?)?
+    if count > 0 { reports.push(c.string("Files attached: $count. $more")?) }
+    if dispatch_flag(c, task, "question")? { reports.push(dispatch_line(c, "Asked of you:\n", c.get(task, "question")?)?) }
+    let result = board_details(c, attempts, reports, board_task_next(c, squad, key, task, last)?)?
+    if pool_is(c, task, "state", "blocked")? && !core.napi.js_truthy(c.env, pref_get(c, last, "report")?)? {
+        c.set(result, "lastReply", board_optional(c, last, "lastReply")?)?
+    }
+    result
+}
+
+priv fn board_reported(c: Call, record: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.method(c.arg(5), "includes", [pref_get(c, record, "state")?])?)?
+}
+
+priv fn board_session_attempts(c: Call) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let attempts: Vec<u64> = []
+    let commands = pref_get(c, pref_get(c, c.arg(0), "wait")?, "on")?
+    if board_size(c, commands)? > 0 {
+        let lines: Vec<u64> = [c.string("Waiting on:")?]
+        for i in 0..other_length(c, commands)? {
+            let command = core.napi.js_at(c.env, commands, i.to_u32())?
+            let suffix = if dispatch_flag(c, command, "ended")? { " (ended)" } else { "" }
+            lines.push(board_cat(c, [c.string("- ")?, c.get(command, "id")?, c.string(": ")?, board_clip(c, c.get(command, "label")?, 160.0)?, c.string(suffix)?, board_stamp(c, ", last output ", c.get(command, "lastOutputAt")?)?])?)
+        }
+        attempts.push(board_join(c, lines, "\n")?)
+    }
+    let sent = c.arg(4)
+    let rows: Vec<u64> = []
+    for i in 0..other_length(c, sent)? {
+        let when = core.napi.js_at(c.env, sent, i.to_u32())?
+        rows.push(board_cat(c, [c.string("- ")?, board_duration(c, when, c.arg(1))?, c.string(" ago")?])?)
+    }
+    if !rows.is_empty() { attempts.push(board_latest_lines(c, rows, "Messages with work from you:")?) }
+    attempts
+}
+
+pub fn board_session_details(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let member = c.arg(0)
+    let item = c.arg(2)
+    let id = c.text(c.get(item, "id")?)?
+    let known = pref_get(c, member, "lastReport")?
+    let state = c.text(c.get(item, "state")?)?
+    let missing = state == "stopped" && (!board_reported(c, known)? ||
+        board_num(c, c.get(known, "at")?)? < board_num(c, c.get(member, "assignedAt")?)?)
+    let more = "Read the rest with session.messages and sessionId $id."
+    let rows = c.arg(3)
+    let count = other_length(c, rows)?
+    let reports: Vec<u64> = []
+    let size: u64 = if count == 0 { 1 } else { count }
+    for i in 0..size {
+        let row = if count == 0 { known } else { core.napi.js_at(c.env, rows, i.to_u32())? }
+        if !board_reported(c, row)? { continue }
+        let earlier = missing || !reports.is_empty()
+        let title = if earlier { "Earlier report, " } else { "Last report, " }
+        let age = board_duration(c, c.get(row, "at")?, c.arg(1))?
+        let text = c.get(row, if count == 0 { "summary" } else { "text" })?
+        let body = board_cut(c, text, if earlier { 1500 } else { 8000 }, more)?
+        reports.push(board_cat(c, [c.string(title)?, c.get(row, "state")?, c.string(", ")?, age, c.string(" ago:\n")?, body])?)
+    }
+    let next = match state {
+        "submitted" => c.string("Next: new work with session.send, or lead.board with judged:[\"$id\"], or session.archive when you need it no more.")?,
+        "needs decision" => c.string("Next: answer it with session.send and returnResult:true. What waits in the session itself is answered there.")?,
+        "stopped" => c.string("Next: session.send with what is still owed, or lead.board with judged:[\"$id\"] when nothing is.")?,
+        _ => c.null()
+    }
+    let result = board_details(c, board_session_attempts(c)?, reports, next)?
+    if missing {
+        let latest = core.napi.js_at(c.env, rows, 0)?
+        let assignment = pref_get(c, member, "assignmentId")?
+        let current = core.napi.js_truthy(c.env, assignment)? && core.napi.js_same(c.env, assignment, pref_get(c, pref_get(c, latest, "assignment")?, "id")?)?
+        c.set(result, "lastReply", if current { board_optional(c, latest, "lastReply")? } else { c.null() })?
+    }
+    result
+}

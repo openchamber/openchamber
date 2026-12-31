@@ -36,6 +36,7 @@ const collectGenerated = (dir, found) => {
 
 const collectBuiltInExtensions = () => {
   const serverDir = path.join(repoRoot, 'packages', 'web', 'server');
+  if (!existsSync(serverDir)) return [];
   return readdirSync(serverDir, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && BUILT_IN_EXTENSIONS.test(entry.name))
     .map((entry) => path.join(serverDir, entry.name));

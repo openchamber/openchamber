@@ -1,0 +1,21 @@
+path	what a person would notice
+packages/ui/src/components/chat/FormCard.tsx, FormDock.tsx, WebSearchConsent.tsx	Answering or cancelling a question already answered elsewhere (409) shows an error toast and keeps its typed draft, as on main; ours closed it silently
+packages/ui/src/components/chat/composer/input/ComposerSessionRows.tsx	While a chat is still opening, suggested replies can show for a moment although a quote waits in its draft
+packages/ui/src/components/chat/composer/input/saveAttachmentsHeldForSend.ts	With two files of the same name in one batch, upload progress may stay at the first file's end until the second passes it
+packages/ui/src/lib/opencode/client.ts	After a short Relay break the event stream starts anew and the chat reads its state again, as on main; ours continued from the last event (Last-Event-ID)
+packages/ui/src/sync/session-message-loader.ts, session-actions.ts	A just submitted draft may ask the server for its inbox before the chat exists and get 404, as on main
+packages/ui/src/stores/useSkillsStore.ts	While switching projects during a slow load, the skill list of the previous project can show for a moment
+packages/ui/src/lib/pairingHeaders.ts, connectionPayload.ts	On an old phone WebView without URL.parse a pairing link with connection headers fails to open; other links work
+packages/ui/browser/src/api/clientAuth.ts	If the server does not say whether Relay is available, the phone dialog offers it, as on main. The Blood server always says it
+packages/ui/src/lib/gitApi.ts, gitApiHttp.ts, gitApiHttp generation parsing	A malformed answer to commit or pull request text generation is reported in main's way
+packages/ui/browser/src/api/files.test.ts, packages/ui/src/sync/event-pipeline.test.ts, packages/ui/src/sync/__tests__/event-pipeline-resume.test.js	Nothing in the app: test-only changes that made three cases stable under Bun 1.5.0. Main fails them the same way
+packages/ui/src/components/sections/remote-instances/RelayConflictNotice.tsx	After a failed status read the relay conflict warning now stays on screen, as in main; ours hid it
+packages/ui/src/components/sections/openchamber/NotificationSettings.tsx	The error shown when background notifications cannot be enabled has main's shorter wording checks; the separate installed-PWA hint is gone
+packages/ui/src/components/sections/openchamber/WindowAppearanceSettings.test.tsx	Nothing visible: our extra test of window transparency and start notices is removed, the code equals main
+packages/mobile/android/app/src/main/java/com/openchamber/app/SharedIntentReader.java	Android share: a file whose app never answers is refused up to 0.5 s later, and the refusal may show the name from its address instead of its real name
+packages/ui/src/components/onboarding/LocalSetupScreen.tsx	the separate local setup screen is gone; main shows that setup in ChooserScreen
+packages/ui/src/components/chat/work-status/WorkStatusMcpSection.tsx	While an MCP server switches in one project, a server with the same name in another project also shows as busy; Retry keeps the label Failed while it works
+packages/ui/src/components/chat/message/parts/SecretRequestCard.tsx	Forget secret uses main's confirm button look
+packages/ui/src/components/chat/sharePages/RecipientRow.tsx	The copied check mark stays for main's time instead of 1.5 s
+packages/ui/src/components/chat/message/parts/toolRow/CopyToolOutputButton.tsx	The copied check mark stays for main's time instead of 1.2 s
+packages/ui/src/components/session/SessionDialogs.tsx	The undo message after deleting a day of chats no longer names the date; main has no such text

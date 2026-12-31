@@ -1,0 +1,41 @@
+namespace ocdispatch
+
+// Keep only accepted registrations that did not reach the primary checkpoint.
+// The host binds this delta to the exact snapshot used for admission.
+pub fn Journal.receipts(j: Journal, parent: str, child: str, at: u64) -> Option<Journal> {
+    let rows: Vec<Entry> = []
+    let found = false
+    for e in j.entries {
+        let current = e.parent == parent && e.child == child && e.message == ""
+        if !current && e.delivery_problem_at.is_none() { continue }
+        let row = e.clone()
+        if current {
+            row.delivery_problem_at = .Some(at)
+            found = true
+        }
+        rows.push(move row)
+    }
+    if !found { return .None }
+    .Some(Journal { entries: move rows, revision: j.revision })
+}
+
+pub fn Journal.restore_receipts(mut j: Journal, pending: Journal) -> bool {
+    for receipt in pending.entries {
+        if receipt.delivery_problem_at.is_none() || receipt.message != "" { return false }
+        let replaced = for row in mut j.entries {
+            if row.parent != receipt.parent || row.child != receipt.child || (!row.follow && row.cursor != receipt.cursor) { continue }
+            if row.message != "" { return false }
+            row = receipt.clone()
+            break true
+        } else { false }
+        if !replaced { j.entries.push(receipt.clone()) }
+    }
+    if j.entries.len() > 200 { return false }
+    j.revision = pending.revision
+    true
+}
+
+pub fn Journal.admitted(mut j: Journal) {
+    for e in mut j.entries { e.delivery_problem_at = .None }
+    j.revision = next_revision(j.revision)
+}

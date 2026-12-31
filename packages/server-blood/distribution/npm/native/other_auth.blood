@@ -1,0 +1,127 @@
+namespace core
+
+pub fn auth_url_allowed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let path = c.text(c.arg(0))?
+    let get = core.napi.js_is(c.env, c.arg(1), "GET")?
+    let socket = core.napi.js_truthy(c.env, c.arg(2))?
+    if core.napi.js_truthy(c.env, c.arg(3))? {
+        let guest = c.text(c.arg(3))?
+        return c.boolean(!socket && get && path.starts_with("/api/guests/${guest}/"))
+    }
+    if path.starts_with("/api/preview/proxy/") { return c.boolean(socket || get) }
+    if socket {
+        for known in ["/api/event/ws", "/api/global/event/ws", "/api/openchamber/realtime-proxy/ws", "/api/terminal/ws", "/api/dictation/ws", "/api/dev-tunnel"] {
+            if path == known { return c.boolean(true) }
+        }
+        return c.boolean(origin_test(c, path,
+            r"^(?:\/api\/guests\/[a-z][a-z0-9-]*\/surface\/ws|\/api\/spaces\/[0-9a-f]{12}\/(?:terminal\/ws|dev-tunnel|event\/ws|global\/event\/ws))$")?)
+    }
+    if !get { return c.boolean(false) }
+    for known in ["/api/event", "/api/global/event", "/api/openchamber/events", "/api/openchamber/realtime-proxy/sse", "/api/notifications/stream", "/api/fs/raw", "/api/guests"] {
+        if path == known { return c.boolean(true) }
+    }
+    for i in 0..other_length(c, c.arg(4))? {
+        if path.starts_with(c.text(core.napi.js_at(c.env, c.arg(4), i.to_u32())?)?) { return c.boolean(true) }
+    }
+    c.boolean(origin_test(c, path, r"^(?:\/api\/projects\/[^/]+\/icon$|\/api\/guests\/[a-z][a-z0-9-]*\/|\/api\/spaces\/[0-9a-f]{12}\/fs\/raw$)")?)
+}
+
+priv fn auth_ceil(c: Call, ms: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(core.napi.js_global(c.env, "Math")?, "ceil", [c.number(ms / 1000.0)?])?
+}
+
+pub fn auth_rate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let record = c.arg(0)
+    let now = core.napi.js_f64(c.env, c.arg(1))?
+    let limit = core.napi.js_f64(c.env, c.arg(2))?
+    let known = core.napi.js_truthy(c.env, record)?
+    let count = if known { core.napi.js_f64(c.env, c.get(record, "count")?)? } else { 0.0 }
+    let last = if known { core.napi.js_f64(c.env, c.get(record, "lastAttempt")?)? } else { 0.0 }
+    let until = if known { alarm_value(c, c.get(record, "lockedUntil")?)? } else { 0.0 }
+    let result = c.object()?
+    let locked = until > now
+    let expired = until > 0.0 && !locked
+    let fresh = !known || now - last > 300000.0
+    let start = !locked && !fresh && count >= limit
+    if start { until = now + 900000.0 }
+    let allowed = !locked && !start
+    c.set(result, "allowed", c.boolean(allowed))?
+    c.set(result, "expired", c.boolean(expired))?
+    if start { c.set(result, "lockUntil", c.number(until)?)? }
+    c.set(result, "remaining", c.number(if !allowed { 0.0 } else if fresh { limit } else { limit - count })?)?
+    c.set(result, "reset", auth_ceil(c, if !allowed { until } else if fresh { now + 300000.0 } else { last + 300000.0 })?)?
+    c.set(result, "retryAfter", auth_ceil(c, if allowed { 0.0 } else { until - now })?)?
+    result
+}
+
+pub fn auth_cookie(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let part = c.arg(0)
+    let expires = c.get(part, "expires")?
+    let tail = if core.napi.js_truthy(c.env, expires)? { c.method(c.string("; Expires=")?, "concat", [expires])? } else { c.string("")? }
+    let secure = if core.napi.js_truthy(c.env, c.get(part, "secure")?)? { "; Secure" } else { "" }
+    c.method(c.get(part, "name")?, "concat", [c.string("=")?, c.get(part, "value")?, c.string("; Path=")?, c.get(part, "path")?,
+        c.string("; HttpOnly; SameSite=")?, dispatch_default(c, c.get(part, "sameSite")?, c.string("Strict")?)?,
+        c.string("; Max-Age=")?, c.get(part, "maxAge")?, tail, c.string(secure)?])?
+}
+
+pub fn auth_browser(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let agent = c.text(c.arg(0))?
+    let browser = if agent.contains("Edg/") { "Edge" } else if agent.contains("Firefox/") { "Firefox" }
+        else if agent.contains("Chrome/") { "Chrome" } else if agent.contains("Safari/") { "Safari" } else { "Browser" }
+    let system = if agent.contains("iPhone") || agent.contains("iPad") { "iOS" } else if agent.contains("Android") { "Android" }
+        else if agent.contains("Mac OS X") { "macOS" } else if agent.contains("Windows") { "Windows" } else if agent.contains("Linux") { "Linux" } else { "" }
+    let result = c.object()?
+    c.set(result, "name", c.string(if system == "" { browser.clone() } else { "${browser} on ${system}" })?)?
+    c.set(result, "platform", if system == "" { c.string("web")? } else { c.method(c.string(system)?, "toLowerCase", [])? })?
+    result
+}
+
+pub fn auth_host(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let host = c.text(c.arg(0))?.trim()
+    let parts = other_match(c, host, r"^(?:\[([^\]]*)\]|(\[.*)|([^:]*))")?
+    let first = dispatch_default(c, core.napi.js_at(c.env, parts, 1)?, core.napi.js_at(c.env, parts, 2)?)?
+    c.method(dispatch_default(c, first, core.napi.js_at(c.env, parts, 3)?)?, "toLowerCase", [])?
+}
+
+pub fn auth_label(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, c.arg(0))? != .Text { return c.arg(1) }
+    let value = c.method(c.method(c.arg(0), "trim", [])?, "replace", [tunnel_pattern(c, r"\s+", "g")?, c.string(" ")?])?
+    if !core.napi.js_truthy(c.env, value)? { return c.arg(1) }
+    c.method(value, "slice", [c.number(0.0)?, c.number(120.0)?])?
+}
+
+pub fn auth_payload(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let account = c.arg(0)
+    let result = c.object()?
+    c.set(result, "type", c.string("ui-session")?)?
+    if !core.napi.js_truthy(c.env, account)? { return result }
+    c.set(result, "accountId", c.get(account, "accountId")?)?
+    c.set(result, "accessEpoch", c.get(account, "accessEpoch")?)?
+    let device = c.get(account, "browserDeviceId")?
+    if core.napi.js_truthy(c.env, device)? { c.set(result, "browserDeviceId", device)? }
+    result
+}
+
+pub fn auth_client(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let auth = c.arg(0)
+    let session = c.get(auth, "sessionToken")?
+    let client = c.get(auth, "client")?
+    let fallback = route_or(c, c.get(auth, "clientId")?, c.get(auth, "id")?)?
+    let raw = route_or(c, session, fallback)?
+    let token = "client:authenticated"
+    if core.napi.js_truthy(c.env, raw)? {
+        token = c.text(raw)?
+        if !token.starts_with("client:") && !token.starts_with("url:") { token = "client:${token}" }
+    }
+    let id = route_or(c, pref_get(c, client, "id")?, route_or(c, fallback, session)?)?
+    if core.napi.js_truthy(c.env, id)? {
+        let name = c.text(id)?
+        if name.starts_with("client:") { id = c.string(name[7..name.len()].clone())? }
+    } else { id = c.null() }
+    let result = c.object()?
+    c.set(result, "type", c.string("client")?)?
+    c.set(result, "token", c.string(token)?)?
+    c.set(result, "clientId", id)?
+    c.set(result, "client", route_or(c, client, c.null())?)?
+    result
+}

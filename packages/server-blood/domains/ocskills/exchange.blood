@@ -1,0 +1,19 @@
+namespace ocskills
+
+/// Swaps two names of one folder in a single step. Each file stays reachable, so what was under
+/// a name can be looked at before anything is removed. ENOENT if one of them is missing.
+pub fn exchange(dir: std.os.DirFd, one: str, other: str) needs { Names } fails { std.os.Errno } {
+    let fd = dir.raw_fd()
+    provide { std.mem.Arena } {
+        let a = std.ffi.CStr.from_str(one) ?? fail std.os.Errno { code: std.os.ENOENT }
+        let b = std.ffi.CStr.from_str(other) ?? fail std.os.Errno { code: std.os.ENOENT }
+        if std.os.target() is .Linux {
+            let _ = Names.linux(fd,a,fd,b,2)?
+        } else if std.os.target() is .MacOs {
+            let _ = Names.macos(fd,a,fd,b,2)?
+        } else { fail std.os.Errno { code: std.os.ENOSYS } }
+    }
+}
+
+/// The disk knows neither exchange nor rename_new, as some network disks.
+pub fn unsupported(code: i32) -> bool { code == std.os.EINVAL || code == std.os.ENOSYS || code == std.os.ENOTSUP }

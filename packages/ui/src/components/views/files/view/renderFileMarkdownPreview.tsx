@@ -1,3 +1,4 @@
+import { Banner } from '@/components/ui/banner';
 import { OverlayScrollbar } from '@/components/ui/OverlayScrollbar';
 import { MarkdownPreviewSearch } from '../../MarkdownPreviewSearch';
 import { MarkdownPreviewOutline } from '../../MarkdownPreviewOutline';
@@ -42,18 +43,15 @@ export function renderFileMarkdownPreview({ fileComments, fileDocument, fileEdit
                   fileContent={fileContent}
                 />
                 {fileContent.length > 500 * 1024 && (
-                  <div className="mb-3 rounded-md bg-status-warning/10 px-3 py-2 text-sm text-status-warning">
+                  <Banner tone="warning" className="mb-3">
                     {t('filesView.warning.largeFilePreviewLimited', { sizeKb: Math.round(fileContent.length / 1024) })}
-                  </div>
+                  </Banner>
                 )}
                 <ErrorBoundary
                   fallback={
-                    <div className="rounded-md bg-destructive/10 px-3 py-2">
-                      <div className="mb-1 font-medium text-destructive">{t('filesView.error.previewUnavailable')}</div>
-                      <div className="text-sm text-muted-foreground">
-                        {t('filesView.error.switchToEditMode')}
-                      </div>
-                    </div>
+                    <Banner tone="error" title={t('filesView.error.previewUnavailable')}>
+                      {t('filesView.error.switchToEditMode')}
+                    </Banner>
                   }
                 >
                   <div style={previewFontStyle}>

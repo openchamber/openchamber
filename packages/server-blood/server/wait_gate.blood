@@ -1,0 +1,54 @@
+namespace server
+
+// Forge reads are slow, so callers make them before taking the store.
+priv service PullForge {
+    fn observe(config:Access,url:str,now:u64) -> Option<(CardStamp,ocwait.Observation)>;
+}
+
+priv layer LivePullForge: PullForge
+    needs { std.sys.Env,std.sys.Process,ocrepo.Native,FetchNative,std.sys.Net,std.sys.Poll,std.sys.Dns,std.sys.TlsRoots,std.sys.Fs,std.sys.Clock,std.sys.Random,std.os.Libc } {
+    fn observe(config:Access,url:str,now:u64) -> Option<(CardStamp,ocwait.Observation)> {
+        provide { http.DnsLookup,http.ClientFetch(http.ClientFetchConfig {}) } {
+            pull_observed(config,url,now) { target => card_command(config,target) }
+        }
+    }
+}
+
+// Holders commit a file or hand one reserved wake to Core. A stop must not
+// overtake that wake, so it waits its turn instead of refusing.
+priv fn local_wait_lock(pages:std.sync.Shared<std.sync.Mutex<Pages>>) -> bool needs { std.sys.Clock } {
+    let until = std.sys.Clock.now() + 30000000000
+    loop {
+        if local_wait_enter(pages) { return true }
+        if pages.with_mutex({ mut p => p.admission.closed }) || std.sys.Clock.now() >= until { return false }
+        std.sys.Clock.sleep(std.time.Duration { ns:2000000 })
+    }
+}
+
+// A commit replaces the file. A reader that opened the old one sees it
+// unlinked and must open the new one.
+priv fn local_wait_snapshot(dir:std.os.DirFd,project:str) -> Option<(str,ocwait.Journal)> needs { std.os.Libc } {
+    for _ in 0..4 {
+        let raw = result_raw(dir,LOCAL_WAIT_JOURNAL) ?? continue
+        let journal = local_wait_journal(dir,project) ?? continue
+        if result_raw(dir,LOCAL_WAIT_JOURNAL) == .Some(raw.clone()) { return .Some((move raw,move journal)) }
+    }
+    .None
+}
+
+// Imported web waits are checked before the store is taken. Only the first
+// commit may replace them, and only while they are still the same.
+priv fn local_wait_unchecked(raw:str,journal:ocwait.Journal,seen:str,first:ocwait.Journal) -> bool {
+    raw.is_empty() && (!seen.is_empty() || journal.encode() != first.encode())
+}
+
+// False after a stop or a replacement that arrived during the forge read.
+priv fn local_pull_waiting(journal:ocwait.Journal,item:ocwait.Pending) -> bool {
+    for live in journal.pending() {
+        if live.token == item.token {
+            return live.source == "pr" && !live.waking && live.id == item.id && live.session == item.session &&
+                live.directory == item.directory && live.pull_owner == item.pull_owner
+        }
+    }
+    false
+}

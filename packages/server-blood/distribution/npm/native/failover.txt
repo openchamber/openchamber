@@ -1,0 +1,9 @@
+failover.model failover_model call
+failover.configured failover_configured call
+failover.reset failover_reset call
+failover.classify failover_classify call
+failover.note failover_note call
+failover.begin failover_begin call
+failover.choose failover_choose call
+failover.settle failover_settle call
+failover.notice failover_notice call

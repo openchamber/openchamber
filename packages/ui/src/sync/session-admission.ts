@@ -130,7 +130,7 @@ const waitUntilRecordedIn = (sessionId: string, directory: string) => waitForAdm
 }, (check) => useGlobalSessionsStore.subscribe((state, previous) => { if (state.entityById !== previous.entityById) check(); }));
 
 type AdmissionOwner = { indexed: boolean; isOpenCurrent?: () => boolean };
-const pending = new Map<string, { sessionIds: Map<string, AdmissionOwner>; request: Promise<string | null> }>();
+const pending = new Map<string, { sessionIds: Map<string, AdmissionOwner>; openers: Array<() => boolean>; request: Promise<string | null> }>();
 let generation = 0;
 subscribeRuntimeEndpointWillChange(() => { generation += 1; pending.clear(); });
 
@@ -149,9 +149,12 @@ const tryAdmitSession = (sessionId: string, directory: string, deliberate = fals
   };
   if (existing) {
     existing.sessionIds.set(sessionId, open);
+    if (deliberate) existing.openers.push(isOpenCurrent ?? (() => true));
     return existing.request;
   }
   const sessionIds = new Map([[sessionId, open]]);
+  const openers: Array<() => boolean> = [];
+  const wantsPrompt = () => deliberate || openers.some((isOpen) => isOpen());
   const currentSession = (canonical: string | null = null, sessionId?: string): string | null => {
     if (runtimeKey !== getRuntimeKey() || version !== generation) return null;
     for (const [id, owner] of sessionIds) {
@@ -170,7 +173,7 @@ const tryAdmitSession = (sessionId: string, directory: string, deliberate = fals
     if (!isVSCodeRuntime()) await ensureChatsRootDirectory();
     if (!currentSession()) return null;
     if (isSessionAdmitted(normalized)) return normalized;
-    if (!await requestOpenCodeTrust(normalized, { deliberate, background: !deliberate, throwOnError: true })) return null;
+    if (!await requestOpenCodeTrust(normalized, { deliberate, wantsPrompt, background: !wantsPrompt(), throwOnError: true })) return null;
     const admittedBy = (id: string) => isSessionAdmitted(normalized) || Boolean(nestedLineageProject(id, normalized));
     let currentId = currentSession();
     if (currentId === null) return null;
@@ -196,7 +199,7 @@ const tryAdmitSession = (sessionId: string, directory: string, deliberate = fals
     for (let ownerId: string | null = currentId; ownerId !== null; ownerId = currentSession()) {
       const id = ownerId;
       const ownsRegistration = (directory: string) => currentSession(normalizePath(directory), id) !== null;
-      const confirmed = normalizePath(await useProjectsStore.getState().adoptSessionProject(id, normalized, ownsRegistration, deliberate));
+      const confirmed = normalizePath(await useProjectsStore.getState().adoptSessionProject(id, normalized, ownsRegistration, wantsPrompt));
       if (!confirmed) {
         if (ownsRegistration(normalized)) return null;
         continue;
@@ -207,7 +210,7 @@ const tryAdmitSession = (sessionId: string, directory: string, deliberate = fals
     }
     return null;
   })().finally(() => { if (pending.get(key)?.request === request) pending.delete(key); });
-  pending.set(key, { sessionIds, request });
+  pending.set(key, { sessionIds, openers, request });
   return request;
 };
 

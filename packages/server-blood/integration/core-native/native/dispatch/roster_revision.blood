@@ -1,0 +1,159 @@
+namespace core.dispatch
+
+// Only the counter is durable. A new launcher claims it before any read,
+// fencing older readers even if their last observation hasn't changed.
+pub struct RosterSource {
+    priv held: u64
+    priv waits: Option<WaitSource>
+    priv identity: str
+    priv revision: u64
+    priv standing_revision: u64
+    priv last: str
+}
+
+priv fn roster_file(env: u64, fs: u64, path: u64, clock: bool) -> str
+    needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let opts = core.napi.js_object(env)?
+    core.napi.js_set(env,opts,"bigint",core.napi.js_bool(env,true))?
+    let stat = core.napi.js_method(env,fs,"lstatSync",[path,opts])?
+    let uid = core.napi.js_method(env,core.napi.js_global(env,"process")?,"geteuid",[])?
+    let dev = wait_stat(env,stat,"dev")?
+    let ino = wait_stat(env,stat,"ino")?
+    if dev == std.u64.MAX || ino == std.u64.MAX || wait_stat(env,stat,"nlink")? != 1 ||
+        wait_stat(env,stat,"uid")?.to_f64() != core.napi.js_f64(env,uid)? ||
+        !core.napi.js_is_true(env,core.napi.js_method(env,stat,"isFile",[])?)? ||
+        (clock && wait_stat(env,stat,"mode")? % 64 != 0) { return "" }
+    "$dev:$ino"
+}
+
+priv fn roster_files(env: u64, pinned: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let fs = core.napi.js_builtin(env,"node:fs")?
+    let db = roster_file(env,fs,core.napi.js_get(env,pinned,"database")?,false)?
+    let clock = roster_file(env,fs,core.napi.js_get(env,pinned,"path")?,true)?
+    if db.is_empty() || clock.is_empty() { return "" }
+    "$db:$clock"
+}
+
+priv fn counter(env: u64, db: u64, sql: str, args: [u64]) -> u64
+    needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let query = core.napi.js_method(env,db,"query",[core.napi.js_text(env,sql)?])?
+    let row = core.napi.js_method(env,query,"get",args)?
+    if !core.napi.js_truthy(env,row)? { return 0 }
+    let n = core.napi.js_f64(env,core.napi.js_get(env,row,"revision")?)?
+    if n < 1.0 || n > 9007199254740991.0 || n.to_u64().to_f64() != n { return 0 }
+    n.to_u64()
+}
+
+priv fn claim_clock(env: u64, pinned: u64, db: u64, fresh: bool, identity: str) -> u64
+    needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if roster_files(env,pinned)? != identity { return 0 }
+    if fresh {
+        let _ = core.napi.js_method(env,db,"exec",[core.napi.js_text(env,
+            "BEGIN; CREATE TABLE counter(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL); INSERT INTO counter VALUES(1,0); COMMIT")?])?
+    }
+    let sql = "UPDATE counter SET revision=revision+1 WHERE id=1 AND typeof(revision)='integer' AND revision BETWEEN 0 AND 9007199254740990 RETURNING revision"
+    counter(env,db,sql,[])?
+}
+
+priv fn clock_close(env: u64, db: u64) needs { core.napi.Napi } {
+    try { let _ = core.napi.js_method(env,db,"close",[])? } catch {
+        core.napi.Thrown {} => { let _ = core.napi.js_catch(env) }
+    }
+}
+
+pub fn RosterSource.bind(env: u64, state: u64, turns: u64, instance: str, generation: str, root: str)
+    -> Option<RosterSource> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let dispatch = !core.napi.js_own(env,state,"waitRuntime")?
+    let pinned = core.napi.js_object(env)?
+    for key in ["profile","instance","generation","root","database","book","Effect"] {
+        core.napi.js_set(env,pinned,key,core.napi.js_get(env,state,key)?)?
+    }
+    let dir = core.napi.js_get(env,pinned,"profile")?
+    let profile = core.napi.js_str(env,dir)?
+    let fs = core.napi.js_builtin(env,"node:fs")?
+    if profile.is_empty() || instance.is_empty() || generation.is_empty() || turns == 0 ||
+        core.napi.js_str(env,core.napi.js_method(env,fs,"realpathSync",[dir])?)? != profile ||
+        core.napi.js_str(env,core.napi.js_get(env,pinned,"database")?)? != "$profile/runtime.db" ||
+        core.napi.js_str(env,core.napi.js_get(env,pinned,"root")?)? != root ||
+        core.napi.js_str(env,core.napi.js_get(env,pinned,"instance")?)? != instance ||
+        core.napi.js_str(env,core.napi.js_get(env,pinned,"generation")?)? != generation ||
+        core.napi.js_u64(env,core.napi.js_get(env,pinned,"book")?)? != .Some(turns) { return .None }
+    let provider = core.napi.js_get(env,state,"waitRuntime")?
+    core.napi.js_set(env,pinned,"waitRuntime",provider)?
+    let path = core.napi.js_text(env,"$profile/roster-clock.sqlite")?
+    core.napi.js_set(env,pinned,"path",path)?
+    let fresh = !core.napi.js_truthy(env,core.napi.js_method(env,fs,"existsSync",[path])?)?
+    if fresh {
+        let fd = core.napi.js_method(env,fs,"openSync",[path,core.napi.js_text(env,"wx")?,core.napi.js_number(env,384.0)?])?
+        let _ = core.napi.js_method(env,fs,"closeSync",[fd])?
+    }
+    let identity = roster_files(env,pinned)?
+    if identity.is_empty() { return .None }
+    let ctor = core.napi.js_get(env,core.napi.js_import(env,"bun:sqlite")?,"Database")?
+    let db = core.napi.js_new(env,ctor,[path,core.napi.js_number(env,2.0)?])?
+    let held = core.napi.js_hold(env,pinned)?
+    let result: Option<RosterSource> = try {
+        let n = claim_clock(env,pinned,db,fresh,identity)?
+        core.napi.js_set(env,pinned,"clock",db)?
+        let waits: Option<WaitSource> = if dispatch || n == 0 { .None } else { WaitSource.bind(env,profile,instance,generation,provider)? }
+        if n == 0 || (!dispatch && waits.is_none()) {
+            .None
+        } else { .Some(RosterSource { held, waits, identity, revision: n, standing_revision: 0, last: "" }) }
+    } catch { core.napi.Thrown {} => {
+        let _ = core.napi.js_catch(env)
+        .None
+    } }
+    if result.is_none() {
+        core.napi.js_drop(env,held)
+        clock_close(env,db)
+    }
+    result
+}
+
+pub fn RosterSource.close(mut source: RosterSource, env: u64) needs { core.napi.Napi } {
+    if source.held == 0 { return }
+    if source.waits is .Some(wait) {
+        let bound = wait.clone()
+        bound.close(env)
+    }
+    try { clock_close(env,core.napi.js_get(env,core.napi.js_held(env,source.held)?,"clock")?) } catch {
+        core.napi.Thrown {} => { let _ = core.napi.js_catch(env) }
+    }
+    core.napi.js_drop(env,source.held)
+    source.held = 0
+}
+
+// Session, Job and Database are resolved after plugin installation. Pin
+// their actual handles together on the first attached read.
+priv fn current_source(env: u64, state: u64, source: RosterSource) -> Option<u64>
+    needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pinned = core.napi.js_held(env,source.held)?
+    if roster_files(env,pinned)? != source.identity { return .None }
+    for key in ["profile","instance","generation","root","database","book","Effect","waitRuntime"] {
+        if !core.napi.js_same(env,core.napi.js_get(env,state,key)?,core.napi.js_get(env,pinned,key)?)? { return .None }
+    }
+    for key in ["db","sessions","jobs","projectID"] {
+        let value = core.napi.js_get(env,state,key)?
+        if !core.napi.js_truthy(env,value)? { return .None }
+        if !core.napi.js_own(env,pinned,key)? { core.napi.js_set(env,pinned,key,value)? }
+        if !core.napi.js_same(env,value,core.napi.js_get(env,pinned,key)?)? { return .None }
+    }
+    let db = core.napi.js_get(env,pinned,"clock")?
+    if counter(env,db,"SELECT revision FROM counter WHERE id=1",[])? != source.revision { return .None }
+    .Some(pinned)
+}
+
+priv fn next_revision(env: u64, pinned: u64, mut source: RosterSource, key: str) -> Option<u64>
+    needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let hash = core.napi.js_method(env,core.napi.js_builtin(env,"node:crypto")?,"createHash",[core.napi.js_text(env,"sha256")?])?
+    let _ = core.napi.js_method(env,hash,"update",[core.napi.js_text(env,key)?])?
+    let digest = core.napi.js_str(env,core.napi.js_method(env,hash,"digest",[core.napi.js_text(env,"hex")?])?)?
+    if source.last != digest {
+        let sql = "UPDATE counter SET revision=revision+1 WHERE id=1 AND revision=? AND revision<9007199254740991 RETURNING revision"
+        let n = counter(env,core.napi.js_get(env,pinned,"clock")?,sql,[core.napi.js_number(env,source.revision.to_f64())?])?
+        if n != source.revision + 1 { return .None }
+        source.last = move digest
+        source.revision = n
+    }
+    .Some(source.revision)
+}

@@ -1,0 +1,89 @@
+namespace core
+
+pub fn lead_sleep_archive(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let deps = c.get(c.get(frame, "state")?, "deps")?
+    let quiet = c.get(deps, "quiet")?
+    let mark = if missing_value(c, quiet)? { c.undefined() } else { c.method(quiet, "mark", [c.get(frame, "id")?])? }
+    lead_next(c, frame, mark, "marked", "")?
+}
+
+priv fn sleep_signal(c: Call, deadline: u64, stopped: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(core.napi.js_global(c.env, "AbortSignal")?, "any", [core.napi.js_list(c.env, [deadline, stopped])?])?
+}
+
+priv fn sleep_outcome(c: Call, frame: u64, failed: bool, result: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.get(frame, "state")?
+    let deps = c.get(state, "deps")?
+    let id = c.get(frame, "id")?
+    let quiet = c.get(deps, "quiet")?
+    let stopped = failed || core.napi.js_is(c.env, result, "stopped")?
+    if stopped { c.lead_delete(c.get(state, "pending")?, id)? }
+    if (stopped || core.napi.js_is(c.env, result, "skipped")?) && !missing_value(c, quiet)? { let _ = c.method(quiet, "unmark", [id])? }
+    if failed { core.napi.js_throw(c.env, result)? }
+    if core.napi.js_is(c.env, result, "unacknowledged")? {
+        let _ = c.lead_invoke(deps, "warn", [c.string("[session-lead] OpenCode did not acknowledge a sleep compaction in time; it may still run")?])?
+    }
+    c.undefined()
+}
+
+priv fn sleep_archive_flow(c: Call, frame: u64, state: u64, phase: str, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.get(state, "api")?
+    let deps = c.get(state, "deps")?
+    let id = c.get(frame, "id")?
+    let dir = c.get(frame, "directory")?
+    let attempt = c.get(frame, "attempt")?
+    let stopped = c.get(c.get(attempt, "stop")?, "signal")?
+    if phase == "admit" {
+        if c.lead_truth(value)? { return c.undefined() }
+        let task = c.closure("lead.sleep.archive", frame)?
+        match try c.lead_invoke(deps, "runInArchiveQueue", [id, task]) {
+            .Ok(result) => return lead_next(c, frame, result, "outcome", "queueFailure")?,
+            .Err(_) => return sleep_outcome(c, frame, true, core.napi.js_catch(c.env))?,
+        }
+    }
+    if phase == "outcome" || phase == "queueFailure" { return sleep_outcome(c, frame, phase == "queueFailure", value)? }
+    if phase == "marked" { return lead_next(c, frame, sleep_request(c, frame, "")?, "session", "")? }
+    if phase == "session" {
+        c.set(frame, "session", sleep_parse(c, api, "session", value)?)?
+        return lead_next(c, frame, sleep_active(c, state, id)?, "busy", "")?
+    }
+    if phase == "busy" {
+        c.set(frame, "busy", value)?
+        return lead_next(c, frame, c.lead_invoke(deps, "readArchiveOverlay", [])?, "overlay", "")?
+    }
+    if phase == "overlay" {
+        let session = c.get(frame, "session")?
+        let recorded = index_default(c, event_field(c, c.get(session, "time")?, "archived")?, c.null())?
+        let archived = c.lead_invoke(api, "archivedWithOverlay", [id, recorded, value])?
+        if !missing_value(c, c.get(session, "revert")?)? || !missing_value(c, archived)? || c.lead_flag(frame, "busy")? { return c.string("skipped")? }
+        let signal = sleep_signal(c, c.lead_invoke(api, "requestDeadline", [])?, stopped)?
+        return lead_next(c, frame, c.lead_invoke(deps, "inboxEmpty", [id, dir, signal])?, "inbox", "")?
+    }
+    if phase == "inbox" {
+        if !c.lead_truth(value)? || !sleep_current(c, frame)? || c.lead_flag(stopped, "aborted")? { return c.string("skipped")? }
+        let input = c.lead_invoke(api, "createMessageId", [c.lead_invoke(deps, "now", [])?])?
+        if c.lead_flag(frame, "brief")? {
+            let at = c.lead_invoke(deps, "now", [])?
+            let digest = c.lead_invoke(api, "openDigest", [c.get(frame, "lead")?])?
+            c.lead_put(c.get(state, "pending")?, id, c.lead_dict(["at", "digest", "inputID"], [at, digest, input])?)?
+        }
+        let deadline = c.lead_invoke(api, "requestDeadline", [])?
+        c.set(frame, "deadline", deadline)?
+        let encoded = c.text(c.lead_invoke(api, "encodeURIComponent", [id])?)?
+        let body = c.lead_json(c.lead_dict(["id"], [input])?)?
+        let options = c.lead_dict(["method", "body", "signal"], [c.string("POST")?, body, sleep_signal(c, deadline, stopped)?])?
+        let request = c.lead_invoke(api, "request", [c.string("/api/session/$encoded/compact")?, dir, options, lead_step(c, frame, "sent")?])?
+        return lead_next(c, frame, request, "ack", "postFailure")?
+    }
+    if phase == "sent" {
+        c.set(attempt, "sent", c.boolean(true))?
+        return c.undefined()
+    }
+    if phase == "postFailure" {
+        if c.lead_flag(attempt, "sent")? && c.lead_flag(c.get(frame, "deadline")?, "aborted")? { return c.string("unacknowledged")? }
+        if !c.lead_flag(attempt, "sent")? && c.lead_flag(stopped, "aborted")? { return c.string("stopped")? }
+        core.napi.js_throw(c.env, value)?
+    }
+    c.string("acknowledged")?
+}

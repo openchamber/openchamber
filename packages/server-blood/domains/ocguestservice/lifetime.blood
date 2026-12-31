@@ -1,0 +1,65 @@
+namespace ocguestservice
+
+@derive(Copy)
+pub enum State { Stopped, Starting, Ready, Failed }
+@derive(Copy)
+pub enum Action { Spawn(u64), Join(u64), Send(u64), Refuse }
+
+// One instance per profile and installed guest. Host owns child, pipes,
+// request cancellation and socket handles keyed by the returned epoch.
+pub struct Runtime {
+    priv id: str,
+    priv revision: u64,
+    priv epoch: u64 = 0,
+    priv state: State = .Stopped,
+    priv delay: u64 = 5000,
+    priv retry: u64 = 0,
+    priv closed: bool = false,
+}
+
+pub fn Runtime.new(id: str, revision: u64) -> Runtime {
+    Runtime { id: id.clone(), revision }
+}
+
+pub fn Runtime.status(r: Runtime) -> State { r.state }
+
+pub fn Runtime.exited(mut r: Runtime, epoch: u64) -> bool {
+    if r.closed || r.epoch != epoch || !(r.state is .Ready) { return false }
+    r.state = .Stopped
+    true
+}
+
+pub fn Runtime.begin(mut r: Runtime, p: Permit, now: u64, background: bool) -> Action {
+    if r.closed || p.id != r.id || p.revision != r.revision ||
+        !(p.op is .Service || p.op is .Transfer || p.op is .Resolve || p.op is .Search) { return .Refuse }
+    if r.state is .Ready { return .Send(r.epoch) }
+    if r.state is .Starting { return .Join(r.epoch) }
+    if background && now < r.retry { return .Refuse }
+    r.epoch += 1
+    r.state = .Starting
+    .Spawn(r.epoch)
+}
+
+pub fn Runtime.ready(mut r: Runtime, epoch: u64) -> bool {
+    if r.closed || r.epoch != epoch || !(r.state is .Starting) { return false }
+    r.state = .Ready
+    r.delay = 5000
+    r.retry = 0
+    true
+}
+
+pub fn Runtime.failed(mut r: Runtime, epoch: u64, now: u64) -> bool {
+    if r.closed || r.epoch != epoch || !(r.state is .Starting || r.state is .Ready) { return false }
+    // The host discards a child that never became ready. A transport
+    // failure on an already running child stays visible as failed.
+    r.state = if r.state is .Starting { .Stopped } else { .Failed }
+    r.retry = std.num.min(now, std.u64.MAX - r.delay) + r.delay
+    r.delay = std.num.min(300000, r.delay * 2)
+    true
+}
+
+pub fn Runtime.unload(mut r: Runtime) -> u64 {
+    r.closed = true
+    r.state = .Stopped
+    r.epoch
+}

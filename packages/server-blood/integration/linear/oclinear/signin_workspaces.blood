@@ -1,0 +1,24 @@
+namespace oclinear
+
+// The owner passes its successful read. restore skips malformed credentials,
+// which would otherwise turn a partial read into a workspace removal.
+pub fn signin_workspaces(auth: str) -> Option<str> {
+    if auth.is_empty() { return .Some("[]") }
+    let doc = parse(auth)
+    if !doc.is_object() { return .None }
+    let workspaces = field(doc,"workspaces")
+    let source: Vec<std.json.Value> = if workspaces.is_array() { rows(workspaces) } else { [doc.clone()] }
+    for item in source {
+        if !item.is_object() || text(item,"accessToken") == "" { return .None }
+    }
+    let s = restore(auth,"","","","")
+    let entries: Vec<std.json.Value> = []
+    for row in s.accounts {
+        let entry = std.json.object()
+        entry.push("workspaceID",.Str(text(row,"workspaceId")))
+        entry.push("organization",.Str(text(field(row,"organization"),"name")))
+        entry.push("displayName",.Str(text(field(row,"user"),"displayName")))
+        entries.push(entry.finish())
+    }
+    .Some(list(entries).encode())
+}

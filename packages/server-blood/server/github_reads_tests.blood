@@ -1,0 +1,73 @@
+namespace server
+
+priv fn read_query(pairs: Vec<(str,str)>) -> Map<str,str> {
+    let query = Map.new<str,str>()
+    for (name,value) in [("instance","github.test"),("directory","/work/app"),("repositoryId","repo_1"),("accountId","acct"),
+        ("primaryRemote","origin"),("bindingRevision","1"),("number","8")] { query.insert(name.clone(),value.clone()) }
+    for (name,value) in pairs { query.insert(name.clone(),value.clone()) }
+    query
+}
+
+test "List filters scope GitHub searches and keep GitLab labels distinct from query parameters" {
+    let query = Map.new<str,str>()
+    for (name,value) in [("instance","github.test"),("directory","/work/app"),("repositoryId","repo_1"),("accountId","acct"),
+        ("primaryRemote","origin"),("bindingRevision","1"),("people","reviewRequested"),("state","closed"),
+        ("labels","[\"hot fix\",\"a&b\"]"),("query","bug&scope=all")] { query.insert(name.clone(),value.clone()) }
+    let b = state_grant("github","github.test").binding
+    let request = github_list_input(query,true) ?? fail std.NotFound {}
+    let url = github_request(b,"",request) ?? fail std.NotFound {}
+    assert url.url.starts_with("https://github.test/api/v3/search/issues?q=repo%3Ateam%2Fapp")
+    assert url.url.contains("is%3Aunmerged") && url.url.contains("review-requested%3A%40me")
+    assert !url.url.contains("&scope=")
+    query.insert("instance","https://gitlab.test")
+    let lab = state_grant("gitlab","https://gitlab.test").binding
+    let list = gl_query(query,.Null,lab,"pulls/list",false) ?? fail std.NotFound {}
+    assert list.viewer_review && list.filter.contains("labels=hot%20fix%2Ca%26b")
+    assert list.filter.contains("search=bug%26scope%3Dall")
+    query.insert("labels","[\"two,labels\"]")
+    assert gl_query(query,.Null,lab,"issues/list",false).is_none()
+}
+
+test "GitHub reads accept only their own options" {
+    let context = "/api/source-control/github/pulls/context"
+    let plain = hub_lookup(read_query([]),context,717)
+    assert(plain is .Some(q) && q.number == 8 && q.body.is_empty() && q.context.owner.is_empty())
+    let full = hub_lookup(read_query([("owner","team"),("repo","app"),("diff","1"),("checkDetails","1"),("timeline","1")]),context,717)
+    assert(full is .Some(q) && q.body.contains("diff") && q.body.contains("checkDetails") && q.context.repo == "app")
+    assert(hub_lookup(read_query([("diff","0")]),context,717).is_none())
+    assert(hub_lookup(read_query([("references","1")]),context,717).is_none())
+    assert(hub_lookup(read_query([("repo","app")]),context,717).is_none())
+    assert(hub_lookup(read_query([("owner","../x"),("repo","app")]),context,717).is_none())
+    assert(hub_lookup(read_query([("number","0")]),context,717).is_none())
+    let review = "/api/source-control/github/pr/review/state"
+    assert(hub_lookup(read_query([]),review,718).is_none())
+    assert(hub_lookup(read_query([("owner","team"),("repo","app")]),review,718).is_some())
+    assert(hub_lookup(read_query([("owner","team"),("repo","app"),("diff","1")]),review,718).is_none())
+}
+
+test "GitHub commit names stay inside one path segment" {
+    assert(hub_sha("0a1b"))
+    for value in ["","../x","abc/def","ABC","a?b"] { assert(!hub_sha(value)) }
+}
+
+test "GitLab mentions name the item, its project and the author" {
+    let g = state_grant("gitlab","http://127.0.0.1:4010")
+    let rows = state_doc(r#"[
+        {"id":2,"system":true,"body":"mentioned in merge request other!5","created_at":"2026-01-02T00:00:00Z","author":{"username":"ann"}},
+        {"id":1,"system":true,"body":"mentioned in issue #4","created_at":"2026-01-01T00:00:00Z"},
+        {"id":3,"system":true,"body":"mentioned in issue far/away#6 ✓","created_at":"2026-01-03T00:00:00Z"},
+        {"id":4,"system":true,"body":"mentioned in commit abc"},
+        {"id":5,"system":false,"body":"mentioned in issue #9"},
+        {"id":6,"system":true,"body":"mentioned in issue #0"},
+        {"id":7,"system":true,"body":"mentioned in issue ../x#7"}]"#)
+    let obj = std.json.object()
+    gl_references(mut obj,g.binding,rows)
+    let links = change_field(obj.finish(),"references")
+    assert(state_names(links,"repo") == "team/app,team/other,far/away")
+    assert(state_names(links,"kind") == "issue,pull,issue")
+    assert(field_text(links.at(1) ?? .Null,"url") == "http://127.0.0.1:4010/team/other/-/merge_requests/5")
+    assert(field_text(change_field(links.at(1) ?? .Null,"author"),"login") == "ann")
+    let empty = std.json.object()
+    gl_references(mut empty,g.binding,state_doc("[]"))
+    assert(empty.finish().len() == 0)
+}

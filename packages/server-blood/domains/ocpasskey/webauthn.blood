@@ -1,0 +1,145 @@
+namespace ocpasskey
+
+priv fn text(doc: std.json.Value, key: str) -> str {
+    (doc.get(key) ?? .Null).as_str() ?? ""
+}
+
+priv fn bytes(value: str) -> Vec<u8> fails { Error } {
+    if value.is_empty() || value.len() > 32768 { fail .Invalid }
+    let b = std.enc.base64_decode_vec(value, .UrlNoPad) ?? []
+    if std.enc.base64_str(b, .UrlNoPad) != value { fail .Invalid }
+    b
+}
+
+priv fn hash(data: [u8]) -> Vec<u8> needs { Native } fails { Error } {
+    let b = std.bytes.Bytes.zeroed(32)
+    if Native.hash(data, mut b.slice_mut(0, 32)) != 1 { fail .Storage }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+// WebAuthn limited verification: require the ordered prefix, including the
+// crossOrigin flag. Additional browser fields follow the comma.
+priv fn client_matches(raw: str, p: Pending, origin: str) -> bool {
+    if origin.is_empty() { return false }
+    let kind = if p.register { "create" } else { "get" }
+    let prefix = "{\"type\":\"webauthn.$kind\",\"challenge\":\"${p.challenge}\",\"origin\":${std.json.encode(origin)},\"crossOrigin\":false"
+    raw == "$prefix}" || raw.starts_with("$prefix,")
+}
+
+priv fn client_data(p: Pending, credential: std.json.Value) -> Vec<u8> fails { Error } {
+    if text(credential, "type") != "public-key" || text(credential, "id") != text(credential, "rawId") { fail .Invalid }
+    let response = credential.get("response") ?? .Null
+    let data = bytes(text(response, "clientDataJSON"))?
+    let raw = std.text.from_utf8_slice(data) catch { std.Malformed { .. } => fail .Invalid }
+    let kind = if p.register { "create" } else { "get" }
+    if !client_matches(raw, p, p.origin) && !client_matches(raw, p, p.public_origin) { fail .Invalid }
+    let doc: std.json.Value = std.json.decode(raw) catch { std.json.Bad { .. } => fail .Invalid }
+    if text(doc, "type") != "webauthn.$kind" || text(doc, "challenge") != p.challenge ||
+        (doc.get("crossOrigin") ?? .Null) != .Bool(false) ||
+        !client_matches(raw, p, text(doc, "origin")) { fail .Invalid }
+    data
+}
+
+// Accept only a definite-length CBOR map with the three fields required
+// for fmt=none. No nested data or allocations based on unchecked lengths.
+priv fn attested(b: Vec<u8>) -> Vec<u8> fails { Error } {
+    if b.is_empty() || b[0] != 0xa3 { fail .Invalid }
+    let pos: u64 = 1
+    let fmt = false
+    let statement = false
+    let data: Vec<u8> = []
+    for _i in 0..3 {
+        if pos >= b.len() || b[pos] < 0x61 || b[pos] > 0x68 { fail .Invalid }
+        let end = pos + 1 + (b[pos] - 0x60).to_u64()
+        if end >= b.len() { fail .Invalid }
+        let field = std.text.from_utf8(b.slice(pos + 1, end)) ?? ""
+        pos = end
+        if field == "fmt" && !fmt {
+            if pos + 5 > b.len() || (std.text.from_utf8(b.slice(pos, pos + 5)) ?? "") != "dnone" { fail .Invalid }
+            fmt = true
+            pos += 5
+        } else if field == "attStmt" && !statement && b[pos] == 0xa0 {
+            statement = true
+            pos += 1
+        } else if field == "authData" && data.is_empty() {
+            if pos + 3 > b.len() || (b[pos] != 0x58 && b[pos] != 0x59) { fail .Invalid }
+            let size = b[pos + 1].to_u64()
+            if b[pos] == 0x59 {
+                size = size * 256 + b[pos + 2].to_u64()
+                pos += 1
+            }
+            pos += 2
+            if size < 98 || pos + size > b.len() { fail .Invalid }
+            data = b.slice(pos, pos + size)
+            pos += size
+        } else { fail .Invalid }
+    }
+    if !fmt || !statement || data.is_empty() || pos != b.len() { fail .Invalid }
+    data
+}
+
+// Canonical CTAP2 COSE keys. Return only the material for the selected
+// OpenSSL import: Ed25519 (32), RSA-2048 with exponent 65537 (256), P-256 (64).
+priv fn point(key: Vec<u8>) -> Vec<u8> fails { Error } {
+    if key.len() == 42 && std.enc.hex_str(key.slice(0, 10)) == "a4010103272006215820" {
+        return key.slice(10, 42)
+    }
+    if key.len() == 272 && std.enc.hex_str(key.slice(0, 11)) == "a401030339010020590100" &&
+        std.enc.hex_str(key.slice(267, 272)) == "2143010001" {
+        return key.slice(11, 267)
+    }
+    if key.len() != 77 || std.enc.hex_str(key.slice(0, 10)) != "a5010203262001215820" ||
+        std.enc.hex_str(key.slice(42, 45)) != "225820" { fail .Invalid }
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(key.slice(10, 42))
+    out.push_bytes(key.slice(45, 77))
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn counter(data: Vec<u8>, p: Pending) -> u64 needs { Native } fails { Error } {
+    if data.len() < 37 || data.slice(0, 32) != hash(p.rp)? { fail .Invalid }
+    let flags = data[32]
+    // UP and UV, AT only on create, no extensions or reserved flags.
+    let required: u8 = if p.register { 0x45 } else { 5 }
+    if (flags & 0xe7) != required || (flags & 0x18) == 0x10 { fail .Invalid }
+    let count: u64 = 0
+    for i in 33..37 { count = count * 256 + data[i].to_u64() }
+    count
+}
+
+priv fn registration(p: Pending, credential: std.json.Value, now: u64) -> Key needs { Native } fails { Error } {
+    let _ = client_data(p, credential)?
+    let response = credential.get("response") ?? .Null
+    let data = attested(bytes(text(response, "attestationObject"))?)?
+    let count = counter(data, p)?
+    let len = data[53].to_u64() * 256 + data[54].to_u64()
+    if len == 0 || len > 1023 || data.len() <= 55 + len { fail .Invalid }
+    let id = std.enc.base64_str(data.slice(55, 55 + len), .UrlNoPad)
+    let key = data.slice(55 + len, data.len())
+    if id != text(credential, "id") || Native.valid(point(key)?) != 1 { fail .Invalid }
+    let transports: Vec<str> = std.json.decode(std.json.encode(response.get("transports") ?? .Null)) ?? []
+    Key {
+        id, publicKey: std.enc.base64_str(key, .UrlNoPad), rpID: p.rp.clone(),
+        counter: count, transports, createdAt: now, label: p.label.clone(),
+        deviceType: if (data[32] & 8) == 0 { "singleDevice" } else { "multiDevice" },
+        backedUp: (data[32] & 16) != 0,
+    }
+}
+
+priv fn assertion(p: Pending, credential: std.json.Value, key: Key) -> u64 needs { Native } fails { Error } {
+    let client = client_data(p, credential)?
+    let response = credential.get("response") ?? .Null
+    let handle = response.get("userHandle") ?? .Null
+    if handle != .Null && handle.as_str() != .Some(p.user.clone()) { fail .Invalid }
+    let data = bytes(text(response, "authenticatorData"))?
+    if data.len() != 37 || key.rpID != p.rp || key.id != text(credential, "id") { fail .Invalid }
+    let count = counter(data, p)?
+    if (count != 0 || key.counter != 0) && count <= key.counter { fail .Invalid }
+    let message = std.bytes.Bytes.new()
+    message.push_bytes(data)
+    message.push_bytes(hash(client)?)
+    let xy = point(bytes(key.publicKey)?)?
+    let signature = bytes(text(response, "signature"))?
+    if Native.verify(xy, message.view_of(), signature) != 1 { fail .Invalid }
+    count
+}

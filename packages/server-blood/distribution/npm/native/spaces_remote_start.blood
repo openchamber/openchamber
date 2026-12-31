@@ -1,0 +1,37 @@
+namespace core
+
+pub fn spaces_remote_start(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let options = c.arg(0)
+    let input = c.get(options, "input")?
+    let owned = core.napi.js_is_true(c.env, c.get(options, "owned")?)?
+    let caller = c.get(options, "parentSessionId")?
+    let prompt = core.napi.js_is_true(c.env, c.arg(1))?
+    let requested = c.get(input, "returnResult")?
+    let deliver = core.napi.js_is_true(c.env, requested)? || (owned && prompt && core.napi.js_type(c.env, requested)? == .Undefined)
+    let result = c.object()?
+    c.set(result, "deliver", c.boolean(deliver))?
+    if owned || deliver {
+        if !core.napi.js_truthy(c.env, caller)? {
+            c.set(result, "error", c.string("ownWork and returnResult on another machine need a calling session")?)?
+            return result
+        }
+        if deliver && !prompt {
+            c.set(result, "error", c.string("returnResult on another machine requires prompt")?)?
+            return result
+        }
+        let owner = c.object()?
+        c.set(owner, "sessionId", caller)?
+        if owned {
+            let authority = c.get(input, "authority")?
+            if core.napi.js_type(c.env, authority)? == .Text { c.set(owner, "authority", authority)? }
+            let rules = c.get(input, "teamRules")?
+            if core.napi.js_truthy(c.env, rules)? { c.set(owner, "teamRules", rules)? }
+        } else { c.set(owner, "ownWork", c.boolean(false))? }
+        if !deliver { c.set(owner, "returnResult", c.boolean(false))? }
+        if core.napi.js_is(c.env, c.get(options, "chosenBy")?, "auto")? {
+            c.set(owner, "chosenByAuto", c.boolean(true))?
+        }
+        c.set(result, "owner", owner)?
+    }
+    result
+}

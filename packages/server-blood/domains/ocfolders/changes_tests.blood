@@ -1,0 +1,30 @@
+namespace ocfolders
+
+test "reject the entire batch on malformed rows" {
+    assert((try parse(r#"{"changes":[]}"#)).is_err())
+    assert((try parse(r#"{"changes":[{"type":"delete","scopeKey":"x","folderIds":["a"]},{"type":"rename","name":" ","folderId":"b","scopeKey":"x"}]}"#)).is_err())
+    assert((try parse(r#"{"changes":[{"type":"assign","scopeKey":"x","folderId":"a","sessionIds":["s"],"from":{"s":42}}]}"#)).is_err())
+    assert((try parse(r#"{"changes":[{"type":"create","scopeKey":"x","folder":{"id":"a","name":"A","createdAt":1}}]}"#)).is_err())
+    assert((try parse(r#"{"changes":[{"type":"import","foldersMap":{"x":[{"id":"a","name":"A","createdAt":1,"sessionIds":[],"mergedFolderIds":null}]}}]}"#)).is_err())
+    assert((try checked("😀", 1)).is_err())
+    assert((try checked("😀", 2)).is_ok())
+}
+
+priv fn cycle() fails { Error } {
+    let s = empty()?
+    let batch = parse(r#"{"changes":[{"type":"import","foldersMap":{"x":[{"id":"a","name":"a","sessionIds":["s"],"createdAt":1,"parentId":"b"},{"id":"b","name":"b","sessionIds":["s"],"createdAt":2,"parentId":"a"}]}}]}"#)?
+    assert(apply_batch(mut s, batch, [], 10.0))
+    let folders = s.scopes.get("x") ?? []
+    assert(folders.len() == 2 && folders[0].parent.is_none() && folders[1].parent == .Some("a"))
+    assert(folders[0].members == ["s"] && folders[1].members.is_empty())
+    assert(!apply_batch(mut s, batch, [], 11.0))
+    let forget = parse(r#"{"changes":[{"type":"forget-scopes","scopeKeys":["x"]}]}"#)?
+    assert(!apply_batch(mut s, forget, ["x"], 12.0))
+    assert(apply_batch(mut s, forget, [], 13.0))
+    assert(!apply_batch(mut s, batch, [], 2592000013.0))
+    assert(apply_batch(mut s, batch, [], 2592000014.0))
+}
+
+test "break cycles, retain bound scopes and expire tombstones after thirty days" {
+    assert((try cycle()).is_ok())
+}

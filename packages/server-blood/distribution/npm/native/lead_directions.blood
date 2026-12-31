@@ -1,0 +1,143 @@
+namespace core
+
+pub fn lead_directions(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = draft_pick(c, c.arg(0), ["journal", "entries", "complete", "listPools", "createError"])?
+    c.set(state, "api", c.arg(1))?
+    c.set(state, "cache", lead_new(c, "Map")?)?
+    c.set(state, "empty", core.napi.js_list(c.env, [])?)?
+    let out = c.object()?
+    for key in ["read", "save", "validate", "inventory", "project", "observeDelegations", "reset", "activity", "member", "assigned", "reported", "inventoryChanged", "usageChanged"] {
+        let method = c.lead_dict(["state", "name"], [state, c.string(key)?])?
+        c.set(out, key, c.closure("lead.direction.method", method)?)?
+    }
+    c.set(out, "loadRemote", c.closure("lead.direction.load", state)?)?
+    c.set(out, "remoteTeam", c.closure("lead.direction.remote", state)?)?
+    out
+}
+
+priv fn direction_links(c: Call, state: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.lead_flag(state, "delegated")? { return c.lead_invoke(state, "delegated", [])? }
+    c.get(state, "empty")?
+}
+
+pub fn lead_direction_load(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let load = lead_invoke_optional(c, c.receiver(), "load", [])?
+    let promise = c.method(core.napi.js_global(c.env, "Promise")?, "resolve", [load])?
+    c.method(promise, "then", [c.closure("lead.direction.standing", c.undefined())?])?
+}
+
+pub fn lead_direction_remote(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !c.lead_flag(c.receiver(), "load")? { return c.null() }
+    let frame = c.lead_dict(["state", "owner", "isBusy"], [c.receiver(), c.arg(0), c.arg(1)])?
+    let promise = c.method(core.napi.js_global(c.env, "Promise")?, "resolve", [c.lead_invoke(c.receiver(), "load", [])?])?
+    c.method(promise, "then", [c.closure("lead.direction.standing", frame)?])?
+}
+
+pub fn lead_direction_standing(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if missing_value(c, c.receiver())? { return c.undefined() }
+    let state = c.get(c.receiver(), "state")?
+    let owner = c.get(c.receiver(), "owner")?
+    let agents = Vec.new<u64>()
+    for entry in folder_rows(c, direction_links(c, state)?)? {
+        if !c.lead_same(c.get(entry, "parentSessionId")?, owner)? || !c.lead_same(c.get(entry, "closedAt")?, c.null())? || c.lead_same(c.get(entry, "returnResult")?, c.boolean(false))? { continue }
+        let member = roster_key(c, entry)?
+        let session = c.get(entry, "sessionId")?
+        let node = c.get(entry, "nodeId")?
+        let sql = r"SELECT body FROM lead_facts WHERE owner=? AND json_extract(body,'$.sessionId')=? AND json_extract(body,'$.machineId')=? ORDER BY sequence DESC LIMIT 1"
+        let row = c.lead_sql(chat_db(c, state)?, "get", sql, [owner, session, node])?
+        let report = if c.lead_truth(row)? { c.lead_decode(c.get(c.get(state, "api")?, "evidenceSchema")?, c.get(row, "body")?)? } else { c.null() }
+        let last = c.lead_sql(chat_db(c, state)?, "get", "SELECT MAX(sent) AS sent FROM lead_assignments WHERE owner=? AND member=?", [owner, member])?
+        let sent = event_field(c, last, "sent")?
+        if missing_value(c, sent)? { sent = c.method(core.napi.js_global(c.env, "Date")?, "parse", [c.get(entry, "createdAt")?])? }
+        let agent = c.lead_dict(["sessionId", "machine"], [session, index_default(c, event_field(c, report, "machine")?, node)?])?
+        let status = if c.lead_truth(c.lead_invoke(c.receiver(), "isBusy", [member])?)? || !c.lead_truth(report)? || c.lead_num(report, "at")? <= core.napi.js_f64(c.env, sent)? { "working" } else if lead_kind(c, report, "state", "waiting")? { "waiting" } else { "stopped" }
+        c.set(agent, "state", c.string(status)?)?
+        if status == "waiting" { c.set(agent, "wait", c.get(report, "wait")?)? }
+        agents.push(agent)
+    }
+    core.napi.js_list(c.env, agents)?
+}
+
+priv fn direction_merge(c: Call, old: u64, track: u64, at: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let item = draft_pick(c, track, ["id", "title", "goal", "line"])?
+    for key in ["title", "goal", "line"] {
+        let value = index_default(c, c.get(track, key)?, event_field(c, old, key)?)?
+        if key != "goal" && missing_value(c, value)? { value = c.string("")? }
+        c.set(item, key, value)?
+    }
+    c.set(item, "closedAt", if input_has(c, track, "close")? { at } else { c.null() })?
+    c.set(item, "updatedAt", at)?
+    for field in ["results", "assignmentIds", "reportIds", "sessionIds", "poolIds"] {
+        let ids = lead_new(c, "Set")?
+        for id in draft_items(c, old, field)? { c.lead_add(ids, id)? }
+        if field == "sessionIds" && c.lead_flag(track, "sessionId")? { c.lead_add(ids, c.get(track, "sessionId")?)? }
+        for id in draft_items(c, track, field)? { c.lead_add(ids, id)? }
+        c.set(item, field, core.napi.js_list(c.env, c.lead_iter(ids)?)?)?
+    }
+    item
+}
+
+priv fn direction_records(c: Call, state: u64, owner: u64, digest: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let records = lead_new(c, "Map")?
+    let rows = c.lead_sql(chat_db(c, state)?, "all", "SELECT body FROM lead_directions WHERE owner=?", [owner])?
+    for row in folder_rows(c, rows)? {
+        let item = c.lead_decode(c.get(c.get(state, "api")?, "direction")?, c.get(row, "body")?)?
+        c.lead_put(records, c.get(item, "id")?, item)?
+    }
+    for track in draft_items(c, digest, "tracks")? {
+        let id = c.get(track, "id")?
+        let previous = c.lead_at(records, id)?
+        if !c.lead_truth(previous)? || c.lead_num(previous, "updatedAt")? < c.lead_num(digest, "updatedAt")? {
+            c.lead_put(records, id, direction_merge(c, previous, track, c.get(digest, "updatedAt")?)?)?
+        }
+    }
+    records
+}
+
+pub fn lead_direction_save(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let state = c.get(frame, "state")?
+    let owner = c.get(frame, "owner")?
+    let records = direction_records(c, state, owner, c.get(frame, "previous")?)?
+    let sql = r"INSERT INTO lead_directions VALUES(?,?,?) ON CONFLICT(owner,id) DO UPDATE SET body=excluded.body WHERE json_extract(lead_directions.body,'$.updatedAt')<=json_extract(excluded.body,'$.updatedAt')"
+    for track in draft_items(c, frame, "changes")? {
+        let id = c.get(track, "id")?
+        let item = direction_merge(c, c.lead_at(records, id)?, track, c.get(frame, "at")?)?
+        let _ = c.lead_sql(chat_db(c, state)?, "run", sql, [owner, id, c.lead_json(item)?])?
+    }
+    c.undefined()
+}
+
+priv fn direction_validate(c: Call, state: u64, owner: u64, digest: u64, changes: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ids = lead_new(c, "Set")?
+    for id in team_keys(c, direction_read(c, state, owner, digest)?)? { c.lead_add(ids, id)? }
+    let tracks = draft_items(c, changes, "tracks")?
+    for track in tracks { c.lead_add(ids, c.get(track, "id")?)? }
+    for question in draft_items(c, changes, "questions")? {
+        if c.lead_flag(question, "directionId")? && !c.lead_has(ids, c.get(question, "directionId")?)? { return c.lead_error(state, "createError", "Use a track id from this lead", 409.0)? }
+    }
+    let sessions = Vec.new<u64>()
+    let pools = Vec.new<u64>()
+    for track in tracks {
+        if c.lead_flag(track, "sessionId")? { sessions.push(c.get(track, "sessionId")?) }
+        for id in draft_items(c, track, "sessionIds")? { sessions.push(id) }
+        for id in draft_items(c, track, "poolIds")? { pools.push(id) }
+        for id in draft_items(c, track, "assignmentIds")? {
+            if !c.lead_truth(c.lead_sql(chat_db(c, state)?, "get", "SELECT 1 FROM lead_assignments WHERE owner=? AND id=?", [owner, id])?)? { return c.lead_error(state, "createError", "Use an assignmentId returned to this lead", 409.0)? }
+        }
+        for id in draft_items(c, track, "reportIds")? {
+            if !c.lead_truth(c.lead_sql(chat_db(c, state)?, "get", r"SELECT 1 FROM lead_facts WHERE owner=? AND id=? AND json_extract(body,'$.source')='session'", [owner, id])?)? { return c.lead_error(state, "createError", "Use a report id from this lead", 409.0)? }
+        }
+    }
+    if !sessions.is_empty() {
+        let owned = lead_new(c, "Set")?
+        for entry in c.lead_values(c.get(direction_inventory(c, state, owner)?, "workers")?)? { c.lead_add(owned, c.get(entry, "sessionId")?)? }
+        for id in sessions { if !c.lead_has(owned, id)? { return c.lead_error(state, "createError", "Link only descendants of this lead. Check session.list and retry.", 409.0)? } }
+    }
+    if !pools.is_empty() {
+        let owned = lead_new(c, "Set")?
+        for pool in folder_rows(c, c.lead_invoke(state, "listPools", [owner])?)? { c.lead_add(owned, c.get(pool, "poolId")?)? }
+        for id in pools { if !c.lead_has(owned, id)? { return c.lead_error(state, "createError", "Link only squads owned by this lead", 409.0)? } }
+    }
+    c.undefined()
+}

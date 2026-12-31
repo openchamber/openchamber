@@ -1,0 +1,1 @@
+core.acceptInput core_accept_input call

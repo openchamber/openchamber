@@ -1,0 +1,11 @@
+control.texts ctl_texts call
+control.textOrder ctl_text_order call
+control.listed ctl_listed call
+control.positive ctl_positive call
+control.listPlan ctl_list_plan call
+control.listPick ctl_list_pick call
+control.listPage ctl_list_page call
+control.ownSession ctl_own_session call
+control.reportRefusal ctl_report_refusal call
+control.reportPatch ctl_report_patch call
+control.reportReply ctl_report_reply call

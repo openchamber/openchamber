@@ -1,0 +1,53 @@
+namespace core
+
+pub fn core_todo_page(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let search = c.arg(0)
+    let boundary = c.get(search, "boundary")?
+    let cutoff = c.get(search, "through")?
+    if !missing_value(c, boundary)? && !missing_value(c, cutoff)? && core.napi.js_f64(c.env, cutoff)? >= core.napi.js_f64(c.env, boundary)? {
+        cutoff = c.null()
+    }
+    for row in folder_rows(c, c.arg(1))? {
+        if missing_value(c, row)? { continue }
+        let time = c.get(row, "time")?
+        if !missing_value(c, boundary)? && delta_count(c, time, "created")? >= core.napi.js_f64(c.env, boundary)? { continue }
+        let completed = c.get(time, "completed")?
+        if !missing_value(c, completed)? {
+            let at = core.napi.js_f64(c.env, completed)?
+            if !missing_value(c, cutoff)? && at <= core.napi.js_f64(c.env, cutoff)? { return c.null() }
+            let last = stream_number(c, c.get(search, "newest")?, 0.0)?
+            c.set(search, "newest", if at > last { completed } else { c.number(last)? })?
+        }
+        let content = c.get(row, "content")?
+        let count = activity_size(c, content)?
+        while count > 0 {
+            count -= 1
+            let part = core.napi.js_at(c.env, content, count.to_u32())?
+            if !core.napi.js_is(c.env, event_field(c, part, "type")?, "tool")? || !core.napi.js_is(c.env, c.get(part, "name")?, "todowrite")? { continue }
+            let call = c.get(part, "state")?
+            if !core.napi.js_is(c.env, event_field(c, call, "status")?, "completed")? { continue }
+            let todos = c.call(c.arg(2), c.undefined(), [event_field(c, c.get(call, "input")?, "todos")?])?
+            if !missing_value(c, todos)? { return todos }
+        }
+    }
+    c.undefined()
+}
+
+pub fn core_todo_commit(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let id = c.arg(1)
+    let before = c.arg(2)
+    let current = schedule_map(c, "records", "get")?
+    if !core.napi.js_same(c.env, event_field(c, current, "generation")?, event_field(c, before, "generation")?)? { return c.undefined() }
+    let todos = c.arg(4)
+    if missing_value(c, todos)? && !missing_value(c, before)? {
+        let row = delta_copy(c, before)?
+        todo_checkpoint(c, row, before, c.arg(5))?
+        let _ = c.method(c.get(state, "records")?, "set", [id, row])?
+        let _ = c.method(state, "persist", [])?
+    } else {
+        if missing_value(c, todos)? { todos = core.napi.js_list(c.env, [])? }
+        todo_write(c, id, c.arg(3), todos, c.arg(5))?
+    }
+    c.undefined()
+}

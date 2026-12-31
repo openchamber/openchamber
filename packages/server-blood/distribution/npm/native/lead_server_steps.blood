@@ -1,0 +1,141 @@
+namespace core
+
+priv fn server_read_lead(c: Call, state: u64, meta: u64, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.get(state, "api")?
+    if missing_value(c, id)? { return c.lead_invoke(api, "readLead", [meta])? }
+    c.lead_invoke(api, "readLead", [meta, event_field(c, server_indexed(c, state, id)?, "parentID")?])?
+}
+
+priv fn server_last(c: Call, data: u64, assignment: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let reply = c.string("")?
+    for record in draft_items(c, data, "data")? {
+        if lead_kind(c, record, "type", "user")? { return if c.lead_same(c.get(record, "id")?, assignment)? { reply } else { c.null() } }
+        if lead_kind(c, record, "type", "assistant")? && !c.lead_truth(reply)? {
+            let parts = Vec.new<u64>()
+            for part in draft_items(c, record, "content")? { if lead_kind(c, part, "type", "text")? { parts.push(c.get(part, "text")?) } }
+            reply = c.method(c.method(core.napi.js_list(c.env, parts)?, "join", [c.string("")?])?, "trim", [])?
+        }
+    }
+    c.null()
+}
+
+priv fn server_brief(c: Call, frame: u64, state: u64, id: u64, value: u64, phase: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = c.lead_str(frame, "name")?
+    let briefs = c.get(state, "briefs")?
+    let directory = c.get(frame, "directory")?
+    let b = c.get(frame, "b")?
+    match phase {
+        "directory" => {
+            if name == "file" && c.lead_same(value, c.null())? { return c.undefined() }
+            if name == "readLastReply" {
+                if c.lead_same(value, c.null())? { return c.null() }
+                let query = c.lead_dict(["sessionID", "order", "limit"], [id, c.string("desc")?, c.number(100.0)?])?
+                let list = c.method(c.get(server_client(c, state, value)?, "message")?, "list", [query, server_signal(c, c.undefined())?])?
+                return lead_next(c, frame, list, "last", "")?
+            }
+            let resolved = index_default(c, value, c.string("")?)?
+            c.set(frame, "directory", resolved)?
+            return lead_next(c, frame, server_metadata(c, state, id, resolved)?, "metadata", "")?
+        },
+        "last" => return server_last(c, value, b)?,
+        "metadata" => {
+            if name == "getSession" { return c.lead_dict(["id", "directory", "metadata", "parentID"], [id, directory, value, event_field(c, server_indexed(c, state, id)?, "parentID")?])? }
+            if !c.lead_truth(server_read_lead(c, state, value, c.undefined())?)? { return if name == "file" { c.undefined() } else { c.boolean(false) } }
+            if name == "refreshBriefEntry" {
+                let index = c.method(c.get(state, "journal")?, "index", [id])?
+                return lead_next(c, frame, c.lead_invoke(state, "syncBriefEntry", [id, directory, index])?, "updated", "")?
+            }
+            if c.lead_truth(b)? { return lead_invoke_optional(c, state, "onTeamRulesChanged", [id])? }
+            server_changed(c, state, id, true)?
+            return lead_next(c, frame, c.method(briefs, "read", [id])?, "objective", "")?
+        },
+        "objective" => {
+            if c.lead_truth(value)? && c.lead_truth(c.method(value, "trim", [])?)? { server_safe(c, state, "objective", id, value, c.undefined())? }
+            return lead_next(c, frame, c.lead_invoke(state, "syncBriefEntry", [id, directory])?, "ignore", "")?
+        },
+        "updated" => {
+            if !c.lead_truth(value)? { return c.boolean(false) }
+            return lead_next(c, frame, c.method(briefs, "read", [id])?, "trimmed", "")?
+        },
+        "trimmed" => return c.boolean(c.lead_truth(value)? && c.lead_truth(c.method(value, "trim", [])?)?),
+        "refreshed" | "refreshFailed" => {
+            if phase == "refreshFailed" { server_warn(c, "brief entry refresh failed: ${c.lead_str(value, "message")?}")? }
+            c.set(frame, "refreshed", c.boolean(phase == "refreshed" && c.lead_truth(value)?))?
+            let read = lead_next(c, frame, c.lead_invoke(state, "resolveSessionDirectory", [id])?, "sleep", "")?
+            return lead_next(c, frame, read, "compact", "noSummary")?
+        },
+        "sleep" => return c.method(c.get(state, "runtime")?, "sleepSummary", [id, index_default(c, value, c.string("")?)?])?,
+        _ => {
+            let summary = if phase == "compact" && c.lead_flag(frame, "refreshed")? { value } else { c.null() }
+            return c.method(b, "json", [c.lead_dict(["summary"], [summary])?])?
+        },
+    }
+}
+
+pub fn lead_server_step(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.get(c.receiver(), "frame")?
+    let phase = c.lead_str(c.receiver(), "phase")?
+    let value = c.arg(0)
+    if phase == "ignore" { return c.undefined() }
+    if phase == "watchWarning" { server_warn(c, "File watch unavailable: ${c.lead_str(value, "message")?}")?; return c.undefined() }
+    let state = c.get(frame, "state")?
+    let id = c.get(frame, "id")?
+    let api = c.get(state, "api")?
+    let b = c.get(frame, "b")?
+    let d = c.get(frame, "d")?
+    match phase {
+        "ready" => {
+            if c.lead_truth(value)? { return c.boolean(server_eligible(c, state, id)?) }
+            let result = lead_next(c, frame, server_metadata(c, state, id, c.string("")?)?, "lead", "")?
+            return c.method(result, "catch", [lead_step(c, frame, "missing")?])?
+        },
+        "lead" => return c.boolean(!c.lead_same(server_read_lead(c, state, value, id)?, c.null())?),
+        "missing" => {
+            if c.lead_truth(c.lead_invoke(api, "isSessionNotFound", [value])?)? { return c.boolean(false) }
+            core.napi.js_throw(c.env, value)?
+        },
+        "live" => return c.method(core.napi.js_global(c.env, "Object")?, "keys", [value])?,
+        "children" => return c.get(c.method(c.get(api, "children")?, "parse", [value])?, "sessions")?,
+        "inherited" => {
+            let update = c.lead_invoke(state, "updateMetadata", [id, c.lead_invoke(api, "inheritedFromParentPatch", [value])?, d])?
+            let drop = c.lead_invoke(api, "dropInheritedReportRule", [server_client(c, state, d)?, id])?
+            let both = c.method(core.napi.js_global(c.env, "Promise")?, "all", [core.napi.js_list(c.env, [update, drop])?])?
+            return lead_next(c, frame, both, "first", "")?
+        },
+        "first" => return core.napi.js_at(c.env, value, 0)?,
+        "inbox" | "delivered" | "messageFailed" => return server_inbox(c, frame, state, id, value, phase)?,
+        "briefEntry" => return c.lead_invoke(api, "leadBriefEntry", [c.get(state, "briefs")?, id])?,
+        "teamRules" => {
+            if !c.lead_truth(value)? { return c.null() }
+            c.set(frame, "rules", value)?
+            return lead_next(c, frame, c.lead_invoke(state, "isLead", [id])?, "rules", "")?
+        },
+        "rules" => return if c.lead_truth(value)? { c.get(frame, "rules")? } else { c.null() },
+        "recipients" => return server_nodes(c, state, id, true)?,
+        "approval" => {
+            if c.lead_same(event_field(c, value, "agentWorkflowAutoApprove")?, c.boolean(true))? { return c.boolean(true) }
+            if !c.lead_same(event_field(c, value, "agentWorkflowAutoApproveLeads")?, c.boolean(true))? { return c.boolean(false) }
+            return lead_next(c, frame, server_metadata(c, state, id, c.string("")?)?, "approved", "denied")?
+        },
+        "denied" => return c.boolean(false),
+        "approved" => return c.boolean(!c.lead_same(server_read_lead(c, state, value, c.undefined())?, c.null())?),
+        "owner" | "ownerMetadata" | "observed" => {
+            let full = index_default(c, b, c.boolean(false))?
+            if phase == "owner" && c.lead_truth(value)? { return lead_next(c, frame, server_metadata(c, state, id, c.string("")?)?, "ownerMetadata", "")? }
+            if phase == "ownerMetadata" {
+                let lead = server_read_lead(c, state, value, id)?
+                if c.lead_truth(lead)? { return c.lead_invoke(state, "readTeam", [id, c.get(lead, "digest")?, c.undefined(), full])? }
+            }
+            if phase == "observed" {
+                let own = c.method(c.get(api, "ownSessionsSchema")?, "parse", [value])?
+                let observed = c.lead_invoke(api, "observedTeam", [own, lead_now(c)?])?
+                return c.lead_invoke(state, "readTeam", [id, c.undefined(), observed, full])?
+            }
+            return lead_next(c, frame, server_list(c, state, id)?, "observed", "")?
+        },
+        "directory" | "last" | "metadata" | "objective" | "updated" | "trimmed" | "refreshed" | "refreshFailed" | "sleep" | "compact" | "noSummary" => return server_brief(c, frame, state, id, value, phase)?,
+        "selection" | "selected" | "records" | "published" | "locale" | "default" | "squads" | "facts" | "ensure" | "ensured" | "reloaded" | "projected" => return server_project_step(c, frame, state, id, value, phase)?,
+        _ => return server_recovery_step(c, frame, state, id, value, phase)?,
+    }
+    c.undefined()
+}

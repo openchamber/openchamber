@@ -1,0 +1,75 @@
+namespace ocdiagnostics
+
+@derive(Copy)
+priv struct Row {
+    priv parent: u64,
+    priv rss: u64,
+    priv named: bool,
+}
+
+priv fn process(line: str) -> Option<(u64,Row)> {
+    let fields = line.trim().replace("\t"," ").split(" ")
+    let numbers: Vec<u64> = []
+    let named = false
+    let command = false
+    for field in fields {
+        if field.is_empty() { continue }
+        if numbers.len() < 3 {
+            if !digits(field,19) { return .None }
+            numbers.push(std.num.parse_u64(field) ?? return .None)
+        } else {
+            command = true
+            if std.text.ascii_lower_str(field).contains("opencode") { named = true }
+        }
+    }
+    if !command { return .None }
+    .Some((numbers[0],Row { parent: numbers[1], rss: numbers[2], named }))
+}
+
+priv fn mb(kb: u64) -> u64 { kb/1024 + (if kb%1024 >= 512 { 1 } else { 0 }) }
+
+priv fn summary(text: str, root: u64, owner: u64) -> str {
+    if text.len() > 8388608 { return "null" }
+    let table: Map<u64,Row> = Map.new()
+    for line in text.lines() {
+        if process(line) is .Some(pair) {
+            let (pid,row) = pair
+            table.insert(pid,row)
+        }
+    }
+    let first = table.lookup(root) ?? return "null"
+    if !first.named && first.parent != owner { return "null" }
+    let children: Map<u64,Vec<u64>> = Map.new()
+    for pid in table.keys_view() {
+        let row = table.lookup(pid) ?? continue
+        let siblings = children.remove(row.parent) ?? []
+        siblings.push(pid)
+        children.insert(row.parent,move siblings)
+    }
+    let pending: Vec<u64> = [root]
+    let seen: Set<u64> = Set.new()
+    let rss: u64 = 0
+    while !pending.is_empty() {
+        let id = pending.pop() ?? break
+        if !seen.insert(id) { continue }
+        if id != root {
+            let item = table.lookup(id) ?? return "null"
+            if item.rss > std.u64.MAX-rss { return "null" }
+            rss += item.rss
+        }
+        if children.remove(id) is .Some(ids) {
+            for child in ids { pending.push(child) }
+        }
+    }
+    "{\"openCodeMb\":${mb(first.rss)},\"childProcesses\":${seen.len()-1},\"childMb\":${mb(rss)}}"
+}
+
+pub fn root_pid(info: std.json.Value) -> Option<u64> {
+    (info.get("pid") ?? .Null).as_u64()
+}
+
+pub fn load(locations: std.json.Value, info: std.json.Value, owner: u64, processes: str) -> str {
+    let count = if locations.is_array() { "${locations.len()}" } else { "null" }
+    let tree = if root_pid(info) is .Some(pid) { summary(processes,pid,owner) } else { "null" }
+    "{\"locations\":$count,\"processes\":$tree}"
+}

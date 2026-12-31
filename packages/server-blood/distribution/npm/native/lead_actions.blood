@@ -1,0 +1,209 @@
+namespace core
+
+pub fn lead_actions(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = c.object()?
+    for key in ["publish", "board", "userBoard", "getSession", "updateMetadata", "hasAvailableIcon", "briefs", "handOver", "createError", "journal", "answerAdmitted", "overview", "readPool", "readTeam", "refreshOverview", "strategy", "directions", "changedOverview", "now"] {
+        c.set(deps, key, c.get(c.arg(0), key)?)?
+    }
+    if !input_has(c, deps, "now")? { c.set(deps, "now", c.get(core.napi.js_global(c.env, "Date")?, "now")?)? }
+    c.set(deps, "api", c.arg(1))?
+    c.set(deps, "serialize", c.arg(2))?
+    c.lead_dict(["execute", "assign"], [c.closure("lead.execute", deps)?, c.closure("lead.assign", deps)?])?
+}
+
+pub fn lead_assign(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = c.receiver()
+    let db = c.method(c.get(deps, "journal")?, "database", [])?
+    let _ = c.lead_sql(db, "run", "INSERT OR IGNORE INTO lead_assignments(owner,id,member,direction,sent) VALUES(?,?,?,?,?)", [c.arg(0), c.arg(1), c.arg(2), c.arg(3), c.arg(4)])?
+    let directions = c.get(deps, "directions")?
+    if !missing_value(c, directions)? { let _ = c.method(directions, "assigned", [c.arg(0), c.arg(2), c.arg(1)])? }
+    let _ = c.lead_invoke(deps, "changedOverview", [c.arg(0)])?
+    c.undefined()
+}
+
+priv fn lead_fail(c: Call, frame: u64, message: str, status: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_error(c.get(frame, "deps")?, "createError", message, status)?
+}
+
+priv fn lead_changed(c: Call, deps: u64, id: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !missing_value(c, c.get(deps, "changedOverview")?)? { let _ = c.lead_invoke(deps, "changedOverview", [id])? }
+}
+
+priv fn lead_params(c: Call, frame: u64, schema: str, message: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let codec = c.get(c.get(frame, "api")?, schema)?
+    let parsed = c.method(codec, "safeParse", [c.get(frame, "input")?])?
+    if !c.lead_truth(c.get(parsed, "success")?)? { return lead_fail(c, frame, message, 400.0)? }
+    c.get(parsed, "data")?
+}
+
+priv fn lead_require(c: Call, frame: u64, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !c.lead_truth(id)? { return lead_fail(c, frame, "Call this from the lead session itself", 400.0)? }
+    c.set(frame, "id", id)?
+    c.lead_await(frame, c.lead_invoke(c.get(frame, "deps")?, "getSession", [id])?, "lead.session", "")?
+}
+
+pub fn lead_publish_start(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    lead_require(c, c.receiver(), c.get(c.receiver(), "context")?)?
+}
+
+priv fn lead_validate_fields(c: Call, frame: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = c.lead_invoke(c.get(frame, "api")?, "leadFieldError", [c.get(frame, "action")?, c.get(frame, "input")?, c.boolean(!lead_kind(c, frame, "action", "lead.decisions")?)])?
+    if c.lead_truth(error)? { let _ = lead_fail(c, frame, c.text(error)?, 400.0)? }
+}
+
+pub fn lead_execute(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = c.receiver()
+    let api = c.get(deps, "api")?
+    let input = c.arg(1)
+    let context = c.arg(2)
+    let frame = c.lead_dict(["deps", "api", "action", "input", "context", "anchor"], [deps, api, c.arg(0), input, context, c.arg(3)])?
+    c.set(frame, "wakes", c.arg(4))?
+    let action = c.text(c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [c.arg(0)])?)?
+    let user_only = match action {
+        "lead.boardView" => "Only the user reads this board",
+        "lead.poolDetails" => "Only the user reads squad details by session",
+        "lead.readReview" => "Only the user reads strategic reviews",
+        "lead.readBrief" => "Only the user reads a brief by session",
+        "lead.strategy" => "Only the user controls strategic review",
+        "lead.refreshOverview" => "Only the user refreshes the overview",
+        "lead.overview" => "Only the user reads the overview",
+        "lead.handover" => "Only the user hands a session to a lead",
+        "lead.answer" => "Only the user answers a lead's questions",
+        "lead.avatar" => "Only the user picks a lead's face",
+        _ => "",
+    }
+    if !user_only.is_empty() && c.lead_truth(context)? { return lead_fail(c, frame, user_only, 403.0)? }
+    if action == "lead.publish" {
+        if !c.lead_truth(c.arg(3))? || !c.lead_truth(context)? || input_has(c, input, "sessionId")? {
+            return lead_fail(c, frame, "Call lead.publish without a target from the lead itself", 403.0)?
+        }
+        return c.lead_invoke(deps, "serialize", [context, c.closure("lead.publishStart", frame)?])?
+    }
+    if action == "lead.board" {
+        if !c.lead_truth(context)? { return lead_fail(c, frame, "lead.board shows the work of the session that calls it, so it needs a calling session", 400.0)? }
+        return c.method(c.get(deps, "board")?, "execute", [context, input, c.arg(4)])?
+    }
+    if action == "lead.wake" || action == "lead.team" || action == "lead.decisions" { return lead_require(c, frame, context)? }
+    if action == "lead.digest" || action == "lead.brief" {
+        lead_validate_fields(c, frame)?
+        if action == "lead.digest" { c.set(frame, "params", lead_params(c, frame, "digest", "questions and suggestions are lists. Nothing was saved.")?)? }
+        return lead_require(c, frame, context)?
+    }
+    if action == "lead.boardView" || action == "lead.readReview" || action == "lead.readBrief" || action == "lead.overview" {
+        let id = c.get(input, "sessionId")?
+        return lead_require(c, frame, if core.napi.js_type(c.env, id)? == .Text { id } else { c.null() })?
+    }
+    let params = match action {
+        "lead.handover" => {
+            let data = lead_params(c, frame, "handover", "sessionId and leadId are required")?
+            return c.lead_invoke(deps, "handOver", [c.get(data, "sessionId")?, c.get(data, "leadId")?])?
+        },
+        "lead.poolDetails" => lead_params(c, frame, "pool", "Expected a lead and a squad")?,
+        "lead.strategy" => lead_params(c, frame, "strategy", "A sessionId and enabled boolean are required; locale must be a string")?,
+        "lead.refreshOverview" => lead_params(c, frame, "refresh", "sessionId is required and locale must be a string")?,
+        "lead.answer" => lead_params(c, frame, "answer", "sessionId is required; add and remove are lists of <id>@<at>")?,
+        "lead.avatar" => {
+            let colors = c.text(c.method(c.get(api, "LEAD_COLOR_KEYS")?, "join", [c.string(", ")?])?)?
+            let data = lead_params(c, frame, "avatar", "sessionId, at, icon and color (one of $colors, a #rrggbb color or null) are required")?
+            let icon = c.get(data, "icon")?
+            let reference = c.lead_invoke(api, "parseGuestIconRef", [icon])?
+            if !c.lead_truth(reference)? && !c.lead_truth(c.method(c.get(api, "LEAD_BOT_KEYS")?, "includes", [icon])?)? {
+                return lead_fail(c, frame, "Choose a built-in icon or an icon from an extension pack.", 400.0)?
+            }
+            c.set(frame, "ref", reference)?
+            data
+        },
+        _ => return lead_fail(c, frame, "Unsupported lead action: $action", 400.0)?,
+    }
+    c.set(frame, "params", params)?
+    lead_require(c, frame, c.get(params, "sessionId")?)?
+}
+
+pub fn lead_session(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let deps = c.get(frame, "deps")?
+    let api = c.get(frame, "api")?
+    let session = c.arg(0)
+    if !c.lead_truth(session)? {
+        let requested = c.text(c.get(frame, "id")?)?
+        return lead_fail(c, frame, "Session not found: $requested", 404.0)?
+    }
+    let metadata = c.get(session, "metadata")?
+    let lead = c.lead_invoke(api, "readLead", [metadata, c.get(session, "parentID")?])?
+    if !c.lead_truth(lead)? { return lead_fail(c, frame, "This session is not a lead. Only the user makes an existing session a lead, from its menu.", 409.0)? }
+    let id = c.get(session, "id")?
+    let directory = c.get(session, "directory")?
+    c.set(frame, "id", id)?
+    c.set(frame, "directory", directory)?
+    c.set(frame, "lead", lead)?
+    let action = c.text(c.get(frame, "action")?)?
+    let input = c.get(frame, "input")?
+    let params = c.get(frame, "params")?
+    let journal = c.get(deps, "journal")?
+    if action == "lead.wake" {
+        let wakes = c.get(frame, "wakes")?
+        if !c.lead_truth(wakes)? { return lead_fail(c, frame, "Team alarms are unavailable.", 503.0)? }
+        return c.lead_invoke(api, "changeWake", [id, input, c.get(deps, "board")?, wakes])?
+    }
+    if action == "lead.publish" {
+        let current = c.lead_invoke(api, "readLead", [c.get(session, "metadata")?, c.get(session, "parentID")?])?
+        if !c.lead_truth(current)? { return lead_fail(c, frame, "This session is no longer a lead", 409.0)? }
+        let text = c.get(input, "text")?
+        if core.napi.js_type(c.env, text)? != .Undefined && core.napi.js_type(c.env, text)? != .Text { return lead_fail(c, frame, "Pass the Markdown answer as a string in text.", 400.0)? }
+        return c.lead_invoke(deps, "publish", [id, directory, c.get(current, "at")?, c.get(frame, "anchor")?, text])?
+    }
+    if action == "lead.boardView" { return c.lead_invoke(deps, "userBoard", [id, c.lead_dict(["sessionId", "lists"], [id, c.get(input, "lists")?])?])? }
+    if action == "lead.team" { return c.lead_invoke(deps, "readTeam", [id, c.get(lead, "digest")?])? }
+    if action == "lead.poolDetails" {
+        return c.lead_invoke(deps, "readPool", [id, c.get(params, "poolId")?, c.get(params, "key")?, c.get(params, "selectedKey")?, c.get(params, "artifactId")?, c.get(params, "messages")?])?
+    }
+    if action == "lead.readReview" { return c.lead_dict(["sessionId", "review"], [id, c.lead_invoke(api, "readReview", [journal, id])?])? }
+    if action == "lead.readBrief" || action == "lead.brief" {
+        let method = if action == "lead.brief" { "readRaw" } else { "read" }
+        return c.lead_await(frame, c.method(c.get(deps, "briefs")?, method, [id])?, "lead.briefRead", "")?
+    }
+    if action == "lead.strategy" || action == "lead.refreshOverview" {
+        let compact = c.boolean(core.napi.js_is_true(c.env, c.get(input, "compact")?)?)
+        let locale = c.get(params, "locale")?
+        if action == "lead.strategy" { return c.lead_invoke(deps, "strategy", [id, directory, c.get(params, "enabled")?, metadata, compact, locale])? }
+        return c.lead_invoke(deps, "refreshOverview", [id, directory, metadata, compact, locale])?
+    }
+    if action == "lead.digest" { return lead_digest(c, frame)? }
+    if action == "lead.avatar" { return lead_avatar(c, frame)? }
+    if action == "lead.answer" { return lead_answer(c, frame)? }
+    let page = lead_params(c, frame, "pageInput", "before must be a positive sequence number")?
+    let before = c.get(page, "before")?
+    if action == "lead.overview" {
+        let mode = lead_params(c, frame, "overview", "Invalid Overview selection")?
+        let compact = c.get(mode, "compact")?
+        if c.lead_truth(compact)? && c.lead_truth(before)? { return c.method(journal, "page", [id, before])? }
+        return c.lead_invoke(deps, "overview", [id, metadata, before, compact, c.get(mode, "directionId")?, c.get(mode, "locale")?])?
+    }
+    lead_validate_fields(c, frame)?
+    let writing = for key in folder_rows(c, c.get(api, "decisionKeys")?)? {
+        if input_has(c, input, c.text(key)?)? { break true }
+    } else { false }
+    if !writing { return c.method(journal, "page", [id, before])? }
+    let prompt = "Send topic, decision and reason, or before alone to read a page."
+    let data = lead_params(c, frame, "decisionInput", prompt)?
+    if c.lead_truth(before)? { return lead_fail(c, frame, prompt, 400.0)? }
+    let direction = c.get(data, "directionId")?
+    if c.lead_truth(direction)? {
+        let tracks = c.method(c.get(deps, "directions")?, "read", [id, c.get(lead, "digest")?])?
+        if !c.lead_truth(c.method(tracks, "has", [direction])?)? { return lead_fail(c, frame, "Use a track id from this lead", 409.0)? }
+    }
+    let added = c.method(journal, "add", [id, data, c.lead_invoke(deps, "now", [])?])?
+    lead_changed(c, deps, id)?
+    added
+}
+
+pub fn lead_brief_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let id = c.get(frame, "id")?
+    if c.text(c.get(frame, "action")?)? == "lead.readBrief" { return c.lead_dict(["sessionId", "brief"], [id, c.arg(0)])? }
+    let file = index_default(c, c.arg(0), c.string("")?)?
+    let path = c.method(c.get(c.get(frame, "deps")?, "briefs")?, "pathOf", [id])?
+    let out = c.lead_dict(["sessionId", "file", "empty"], [id, path, c.boolean(!c.lead_truth(c.method(file, "trim", [])?)?)])?
+    let fill = c.lead_invoke(c.get(frame, "api")?, "briefFill", [file])?
+    c.method(core.napi.js_global(c.env, "Object")?, "assign", [out, fill])?
+}

@@ -1,0 +1,161 @@
+namespace server
+
+priv const NO_REPOSITORY: str = r#"{"error":"fatal: not a git repository (or any of the parent directories): .git\n"}"#
+
+priv fn walk_failed(status: u16, message: str) -> ocwalkthrough.Reply {
+    ocwalkthrough.Reply { status, body: "{\"error\":${std.json.encode(message)}}" }
+}
+
+priv fn walk_response(r: http.Response) -> ocwalkthrough.Reply {
+    let .Text(body) = r.body else { return walk_invalid() }
+    ocwalkthrough.Reply { status: r.status, body: body.clone() }
+}
+
+// Every read of a local source starts from the repository root, so a folder
+// without one fails before the diff, the model and the saved walkthrough.
+priv fn walk_repository(config: Access) -> Option<ocwalkthrough.Reply> needs { std.sys.Fs, std.sys.Env } {
+    let top = ocgit.toplevel(config.root,config.root)
+    if top.code != 200 { return .Some(ocwalkthrough.Reply { status: top.code.to_u16(), body: top.body.clone() }) }
+    let doc = std.json.Value.parse(top.body) ?? .Null
+    if doc.get_view("prefix").is_none() { return .Some(ocwalkthrough.Reply { status: 500, body: NO_REPOSITORY }) }
+    .None
+}
+
+priv fn walk_authority(config: Access) -> ocwalkthrough.Authority needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    let settings = assist_settings(config) ?? .Null
+    ocwalkthrough.Authority { root: config.root.clone(), directory: config.root.clone(), unreadable: walk_repository(config),
+        saved_model: field_text(settings,"walkthroughModelOverride"), variant: field_text(settings,"walkthroughModelVariant") }
+}
+
+// The Walkthrough Magic Prompt, a project's own text over the global one.
+priv fn walk_preferences(config: Access) -> Result<str,str> needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    let reader = ocsettings.Reader.new(config.profile.path)
+    let selected = ocmagic.Selector { directory: config.root.clone() }
+    let project = match magic_project(config,selected,mut reader) {
+        .Ok(value) => value.clone(),
+        .Err(_) => return .Err("Settings unavailable"),
+    }
+    let global = magic_state(agent_file("${config.profile.path}/magic-prompts.json"),false)
+    if !global.reason.is_empty() { return .Err(global.reason.clone()) }
+    let local = ocmagic.Scope {}
+    if !project.id.is_empty() {
+        let path = "${project.path}/${ocmagic.PROJECT_FILE}"
+        local = magic_state(agent_file(path),true)
+        if !local.reason.is_empty() { return .Err("Magic prompts in $path cannot be read: ${local.reason}") }
+    }
+    .Ok(field_text(ocmagic.effective(global,local),"walkthrough.instructions"))
+}
+
+// The same choice of model as every other small-model feature. Only the room
+// kept for the answer differs: a walkthrough is much longer than a title.
+priv fn walk_description(config: Access, t: ocwalkthrough.Ticket) -> ocwalkthrough.Collected
+    needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc } {
+    let data = ocwalkthrough.Collected {}
+    if t.operation != "load" && t.operation != "generate" { return data }
+    if refusal(config,config.root,false) is .Some(r) {
+        let answer = walk_response(r)
+        let doc = std.json.Value.parse(answer.body) ?? .Null
+        if field_text(doc,"code") == "opencode_trust_required" { data.trust_directory = field_text(doc,"directory") }
+        else { data.failure = .Some(answer) }
+        return data
+    }
+    match walk_preferences(config) {
+        .Ok(text) => { data.preferences = text.clone() },
+        .Err(reason) => { data.preference_error = reason.clone() },
+    }
+    if config.upstream == 0 { return data }
+    let settings = assist_settings(config) ?? return data
+    let input = std.json.object()
+    input.push("model",.Str(t.model.clone()))
+    input.push("variant",.Str(t.variant.clone()))
+    input.push("preferredProviderID",.Str(t.provider_id.clone()))
+    input.push("preferredModelID",.Str(t.model_id.clone()))
+    let (status,models) = model_catalog(config)
+    let (choice,denied) = if status == 200 { model_resolve(config,settings,input.finish(),models) } else { (ModelChoice {},models.clone()) }
+    if !denied.is_null() {
+        if field_text(denied,"code") == "opencode_trust_required" { data.trust_directory = field_text(denied,"directory") }
+        return data
+    }
+    let row = model_find(models,choice)
+    let limits = row.get("limit") ?? .Null
+    let context = model_limit(limits,"context")
+    let reserve = ocwalkthrough.output_tokens(if context > 0 { context } else { 64000 },model_limit(limits,"output"))
+    data.model = model_description(choice,row,reserve)
+    data
+}
+
+// What OpenCode said about a refused generation decides whether to ask again
+// without the schema. Statuses its client does not declare carry no details.
+priv fn walk_refused(code: u16, reply: std.json.Value) -> ocwalkthrough.Answer {
+    let known = match code { 400 | 401 | 404 | 422 | 502 | 503 => reply.is_object(), _ => false }
+    if !known { return ocwalkthrough.Answer { status: 500, message: if reply.is_null() { "" } else { "UnexpectedStatus: $code" } } }
+    let status = model_limit(reply,"status")
+    if status < 400 || status > 599 { status = 500 }
+    ocwalkthrough.Answer { status: status.to_u16(), code: field_text(reply,"code"), message: field_text(reply,"message"),
+        reason: (reply.get("reason") ?? .Null).as_str() }
+}
+
+priv fn walk_answer(config: Access, a: ocwalkthrough.Attempt) -> ocwalkthrough.Answer
+    needs { http.Client, std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let settings = assist_settings(config) ?? return ocwalkthrough.Answer { status: 503, message: "Settings unavailable" }
+    let input = std.json.object()
+    input.push("model",.Str(a.model.clone()))
+    input.push("variant",.Str(a.variant.clone()))
+    input.push("system",.Str(a.system.clone()))
+    input.push("prompt",.Str(a.prompt.clone()))
+    input.push("onOverflow",.Str("error"))
+    input.push("timeoutMs",std.json.Value.from_u64(a.timeout_ms))
+    input.push("maxOutputTokens",std.json.Value.from_u64(a.max_output_tokens))
+    if !a.response_schema.is_empty() { input.push("responseSchema",std.json.Value.parse(a.response_schema) ?? .Null) }
+    let receipt = ModelReceipt {}
+    let (status,doc) = model_generate_observed(config,settings,input.finish(),mut receipt)
+    if status == 200 { return ocwalkthrough.Answer { text: field_text(doc,"text") } }
+    if receipt.failure is .Some((code,reply)) { return walk_refused(code,reply) }
+    let answer = ocwalkthrough.Answer { status, code: field_text(doc,"code"), message: field_text(doc,"error") }
+    match answer.code {
+        "opencode_trust_required" => {
+            answer.code = "trust-required"
+            answer.directory = field_text(doc,"directory")
+        },
+        "context-too-small" => {
+            let (required,available) = a.room()
+            answer.message = "${a.model} refused the input because it is too long"
+            if required > available {
+                answer.message = "Input is too large for ${a.model}: $required characters exceeds the $available the model's context allows"
+                answer.required_chars = required
+                answer.available_chars = available
+            }
+        },
+        "structured-output-unsupported" => { answer.message = "${a.model} did not return JSON matching the requested schema" },
+        _ => {},
+    }
+    answer
+}
+
+// Cancelling ends the request itself, so nobody waits or pays for an answer
+// that will be thrown away.
+priv fn walk_ask(config: Access, a: ocwalkthrough.Attempt, walks: std.sync.Mutex<WalkOwner>) -> ocwalkthrough.Answer
+    needs { http.Client, std.sys.Fs, std.sys.Clock, std.os.Libc, std.tasks.Tasks } {
+    let answers = std.sync.Channel.new<ocwalkthrough.Answer>(1)
+    defer answers.release()
+    let result = ocwalkthrough.Answer { status: 503, message: "Walkthrough unavailable" }
+    let id = a.ticket.id
+    scope {
+        let asking = fork {
+            let found = walk_answer(config,a)
+            let _ = answers.try_send(move found)
+        }
+        loop {
+            match move answers.recv_timeout(250000000) {
+                .Ok(found) => {
+                    result = found.clone()
+                    break
+                },
+                .Err(.Timeout) => if !walks.with({ mut owner => !owner.stopped && owner.engine.wanted(id) }) { break },
+                _ => break,
+            }
+        }
+        std.tasks.Task.cancel(move asking)
+    }
+    result
+}

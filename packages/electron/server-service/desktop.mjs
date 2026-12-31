@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { PROCESS_TITLES, titleArg, titledExecutable } from '@openchamber/web/server/lib/process-title.js';
+import { PROCESS_TITLES, titleArg, titledExecutable } from '../../host-shared/lib/process-title.js';
 import { createServiceConnection } from './client.mjs';
 import { buildServiceLaunchEnv, launchKeyFor } from './launch.mjs';
 import { INHERITED_DESCRIPTORS_ENV, listInheritableDescriptors } from './inherited-descriptors.mjs';
@@ -187,7 +187,7 @@ export const createDesktopServerService = ({
     const connection = createServiceConnection({
       userDataDir: launch.userDataDir,
       buildId: launch.buildId,
-      launchKey: launchKeyFor(launch.settingsPath, launch.serverConfig),
+      launchKey: launchKeyFor(launch.settingsPath, launch.serverConfig, launch),
       spawnService: () => spawnServiceProcess({
         execPath: process.execPath,
         entryPath: launch.entryPath,
@@ -205,12 +205,12 @@ export const createDesktopServerService = ({
       log,
     });
     connecting = (async () => {
-      const info = await connection.connectOrStart();
+      const info = await connection.connectOrStart({ bloodToken: launch.bloodRoot ? clientToken : undefined });
       if (ending) {
         await finishEnding(connection);
         throw new Error('the app is quitting');
       }
-      await connection.trustClientToken(clientToken);
+      if (!launch.bloodRoot) await connection.trustClientToken(clientToken);
       current = connection;
       onSessionsNotifiedWithoutMain(await connection.takeSessionsNotifiedWithoutMain());
       await pushHostState();
@@ -286,6 +286,7 @@ export const createDesktopServerService = ({
   };
 
   const handle = {
+    nativeVoice: Boolean(launch.bloodRoot),
     getPort: () => port,
     getQuitRiskStatus: async () => {
       if (!current) throw new Error('the OpenChamber server is restarting');

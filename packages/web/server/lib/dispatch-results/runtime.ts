@@ -210,7 +210,7 @@ export function createDispatchResultsRuntime({
 
   const activityProbe = createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders, timeoutMs: FETCH_TIMEOUT_MS, fetchImpl, signal: undefined });
   const busyHere = (sessionId: string) => timers.has(sessionId) || ticking.has(sessionId);
-  const { load, register: saveRegistration, noteSent, persist, flush } = createDispatchResultStore({ filePath, entries, readFile, version: FILE_VERSION, maxEntries: MAX_ENTRIES, readRunning: activityProbe.fetchActiveSessionStatuses, busyHere });
+  const { load, isLoaded, register: saveRegistration, noteSent, persist, flush } = createDispatchResultStore({ filePath, entries, readFile, version: FILE_VERSION, maxEntries: MAX_ENTRIES, readRunning: activityProbe.fetchActiveSessionStatuses, busyHere });
 
   const openCodeRequest = async <Schema extends z.ZodType>(fetchPath: string, schema: Schema, { method = 'GET', body, query }: {
     method?: string;
@@ -748,6 +748,8 @@ export function createDispatchResultsRuntime({
     timers.stop();
   };
 
+  const pending = () => Array.from(entries.values()).sort((left, right) => left.dispatchedAt - right.dispatchedAt);
+
   return {
     load,
     prepareTakeover: createTakeoverReporter({
@@ -767,7 +769,9 @@ export function createDispatchResultsRuntime({
     stop,
     readWork,
     boundWait,
-    pending: () => Array.from(entries.values()).sort((left, right) => left.dispatchedAt - right.dispatchedAt),
+    pending,
+    // A synchronous roster read must never trigger load or its file recovery.
+    pendingForRoster: (profile: string) => profile === dataDir && isLoaded() && !stopped ? pending() : null,
     flush,
   };
 }

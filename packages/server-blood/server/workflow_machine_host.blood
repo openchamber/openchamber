@@ -1,0 +1,399 @@
+namespace server
+
+// Keep request ownership across restarts. A lost HTTP response must not
+// create another Core session or enqueue a second prompt.
+@derive(std.Json)
+priv struct MachineTurn {
+    pub owner:str
+    pub directory:str
+    pub session:str
+    pub run:str
+    pub agent:str
+    pub request:str
+    pub fingerprint:str
+    pub baseline:str
+    pub schema:str
+    pub coordinator:bool = false
+    pub prompted:bool = false
+    pub cancelled:bool = false
+    pub answer:str = ""
+}
+
+priv fn machine_turn_key(owner:str,request:str) -> str {
+    let address:Vec<str> = [owner.clone(),request.clone()]
+    std.enc.hex_32(std.crypto.sha256(std.json.encode(address)))
+}
+
+priv fn machine_turn_error(status:u16,code:str,message:str) -> http.Response {
+    json(status,squad_fields([("code",.Str(code.clone())),("error",.Str(message.clone()))]).encode())
+}
+
+priv fn machine_turn_id(input:std.json.Value,key:str) -> bool {
+    let value = field_text(input,key)
+    !value.is_empty() && notice_units(value) <= 200 && !value.contains("\0") && ocknowledge.clean(value) != ""
+}
+
+priv fn machine_turn_request(action:str,input:std.json.Value) -> bool {
+    if !input.is_object() || field_text(input,"directory").trim() == "" { return false }
+    if action == "workflow-agent.cancel-admission" { return machine_turn_id(input,"requestId") }
+    if action != "workflow-agent.start" && (!safe_id(field_text(input,"sessionId")) ||
+        !field_text(input,"sessionId").starts_with("ses_")) { return false }
+    if action == "workflow-agent.interrupt" || action == "workflow-agent.usage" { return true }
+    if !machine_turn_id(input,"runId") || !machine_turn_id(input,"agentKey") { return false }
+    if input.get_view("coordinator") is .Some(flag) && flag.as_bool().is_none() { return false }
+    if input.get_view("schema") is .Some(schema) && !ocflow.valid_schema(schema,0) { return false }
+    if action == "workflow-agent.attach" {
+        let .Some(after) = input.get_view("afterIdleId") else { return false }
+        return (after.is_null() || after.as_str().is_some()) &&
+            (input.get_view("requestId").is_none() || machine_turn_id(input,"requestId"))
+    }
+    if !machine_turn_id(input,"requestId") || queue_value(input,"text").as_str().is_none() { return false }
+    if input.get_view("team") is .Some(team) {
+        if queue_value(team,"authority").as_str().is_none() ||
+            (team.get_view("rules") is .Some(rules) && !rules.is_str()) { return false }
+    }
+    if action == "workflow-agent.follow-up" { return true }
+    if action != "workflow-agent.start" || queue_value(input,"title").as_str().is_none() || notice_units(field_text(input,"title")) > 200 { return false }
+    for key in ["agent","model"] {
+        if input.get_view(key) is .Some(value) && value.as_str().is_none() { return false }
+    }
+    for key in ["readOnly","requireSlot"] {
+        if input.get_view(key) is .Some(value) && value.as_bool().is_none() { return false }
+    }
+    if input.get_view("allowTools") is .Some(tools) {
+        if !tools.is_array() || tools.len() > 20 { return false }
+        for i in 0..tools.len() { if (tools.at(i) ?? .Null).as_str().is_none() { return false } }
+    }
+    true
+}
+
+priv fn machine_turn_owned(row:std.json.Value,owner:str) -> bool {
+    let link = squad_link(row)
+    let parent = field_text(link,"parentID")
+    let pool = queue_value(link,"poolId")
+    field_text(link,"kind") == "workflow-agent" && field_text(link,"remoteOwner") == owner &&
+        field_text(link,"parentKind") == "run" && queue_value(row,"parentID").is_null() &&
+        (if parent.starts_with("pool_") { field_text(link,"poolId") == parent && field_text(link,"poolFence") != "" }
+         else { pool.is_null() })
+}
+
+priv fn machine_turn_start(config:Access,mut turn:MachineTurn,input:std.json.Value,catalog:SelectionCatalog) -> Option<http.Response>
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    let ref = model_ref(field_text(input,"model"),"","request",true)
+    let name = if ref.provider == "" { "" } else { "${ref.provider}/${ref.id}" }
+    let args = squad_fields([("model",.Str(name)),("variant",.Str(ref.variant.clone())),
+        ("agent",.Str(field_text(input,"agent"))),("prompt",queue_value(input,"text"))])
+    let settings = limit_settings(config)
+    if !settings.is_object() || !answer_unique(settings) { return .Some(problem(503,"Settings unavailable")) }
+    // Squad workers must name their agent. Other starts can leave it to Core.
+    let selected = match session_options(config.root,settings,args,.Null,catalog.models,catalog.agents,!turn.run.starts_with("pool_")) {
+        .Ok(value) => move value,
+        .Err(status) => return .Some(machine_turn_error(status,"invalid_workflow_model","The workflow agent or model is unavailable.")),
+    }
+    let rules:Vec<std.json.Value> = []
+    if queue_flag(input,"readOnly") {
+        rules.push(squad_rule("*","deny"))
+        for tool in ["read","glob","grep"] { rules.push(squad_rule(tool,"allow")) }
+    }
+    for tool in ["question","openchamber_report","openchamber_workflow","openchamber_secret"] {
+        rules.push(squad_rule(tool,"deny"))
+    }
+    rules.push(squad_rule("openchamber_workflow_answer",if turn.schema == "" { "deny" } else { "allow" }))
+    let link = squad_fields([("kind",.Str("workflow-agent")),("parentKind",.Str("run")),("parentID",.Str(turn.run.clone())),
+        ("remoteOwner",.Str(turn.owner.clone())),("agentKey",.Str(turn.agent.clone()))])
+    let permissions = queue_list(rules)
+    if turn.run.starts_with("pool_") {
+        link = lead_merge(link,squad_claim_fields(turn))
+        if queue_flag(input,"readOnly") {
+            let agents = dispatch_get(config,"/api/agent") ?? return .Some(problem(503,"Agent unavailable"))
+            let .Ok(agent) = selection_entry(queue_value(agents,"data"),selected.agent) else { return .Some(problem(403,"Agent unavailable")) }
+            permissions = squad_rules(true,agent)
+            if !permissions.is_array() { return .Some(problem(403,"Agent permissions unavailable")) }
+        } else { permissions = squad_rules(false,.Null) }
+    } else if queue_flag(input,"readOnly") {
+        let limited = workflow_read_rules(config,selected.agent,turn.schema != "")
+        permissions = limited ?? return .Some(problem(503,"Agent permissions unavailable"))
+    }
+    let fields:Vec<(str,std.json.Value)> = [("id",.Str(turn.session.clone())),("title",queue_value(input,"title")),("permissions",permissions),
+        ("metadata",squad_fields([("openchamber",link)])),("location",squad_fields([("directory",.Str(config.root.clone()))]))]
+    if selected.agent != "" { fields.push(("agent",.Str(selected.agent.clone()))) }
+    if selected.model != "" {
+        let model = std.json.object()
+        model.push("providerID",.Str(selected.provider.clone()))
+        model.push("id",.Str(selected.model.clone()))
+        if selected.variant != "" { model.push("variant",.Str(selected.variant.clone())) }
+        fields.push(("model",model.finish()))
+    }
+    let body = squad_fields(fields)
+    if !dispatch_allowed(config) { return .Some(problem(403,"Dispatch unavailable")) }
+    let source = field_text(input,"forkFromSessionId")
+    if source != "" {
+        let denied = machine_turn_error(403,"node_refused","The source session cannot be forked.")
+        if !lead_id(source) || turn.run.starts_with("pool_") { return .Some(denied) }
+        let parent = queue_target(config,source) ?? return .Some(denied)
+        if !machine_turn_owned(parent,turn.owner) || field_text(squad_link(parent),"parentID") != turn.run ||
+            !timer_permitted(config,parent) || !(queue_idle(config,source) is .Idle) { return .Some(denied) }
+        let known = fork_inventory(config) ?? return .Some(denied)
+        if !known.contains(source) || !dispatch_allowed(config) { return .Some(denied) }
+        let created = execute(config,"/api/session/$source/fork",.Some("{}")) ?? return .Some(denied)
+        if created.status != 200 { return .Some(denied) }
+        let receipt = queue_value(std.json.Value.parse_bytes(created.body) ?? return .Some(denied),"data")
+        let id = field_text(receipt,"id")
+        if !lead_id(id) || known.contains(id) || id == source { return .Some(denied) }
+        let child = queue_target(config,id) ?? return .Some(denied)
+        if !queue_value(child,"parentID").is_null() || !dispatch_allowed(config) { return .Some(denied) }
+        let patch = std.json.object()
+        for key in ["title","metadata","permissions","agent","model"] {
+            if body.get_view(key).is_some() { patch.push(key,queue_value(body,key)) }
+        }
+        let update = signed_request(config,"/api/session/$id",.Some(patch.finish().encode()),false,true) ?? return .Some(denied)
+        let reply = opencode_execute(update.with_max_response_bytes(16777216)) ?? return .Some(denied)
+        if reply.status != 204 { return .Some(denied) }
+        turn.baseline = dispatch_baseline(config,id) ?? return .Some(denied)
+        turn.session = id.clone()
+        return .None
+    }
+    let reply = execute(config,"/api/session",.Some(body.encode())) ?? return .Some(problem(503,"Core unavailable"))
+    if reply.status == 200 || reply.status == 409 { return .None }
+    .Some(problem(reply.status,"Core refused the workflow session."))
+}
+
+priv fn machine_turn_usage(row:std.json.Value) -> std.json.Value {
+    let tokens = queue_value(row,"tokens")
+    if team_tokens(tokens).is_null() { return .Null }
+    let model = queue_value(row,"model")
+    let cache = queue_value(tokens,"cache")
+    let usage = squad_fields([("cost",queue_value(row,"cost")),("input",queue_value(tokens,"input")),
+        ("output",queue_value(tokens,"output")),("reasoning",queue_value(tokens,"reasoning")),
+        ("cacheRead",queue_value(cache,"read")),("cacheWrite",queue_value(cache,"write"))])
+    squad_fields([("model",.Str("${field_text(model,"providerID")}/${field_text(model,"id")}")),("usage",usage)])
+}
+
+// Project only the final answer and its idle boundary. The paired hub must
+// never receive tool inputs, reasoning, or replies from another turn.
+priv fn machine_turn_result(turn:MachineTurn,records:std.json.Value,row:std.json.Value,reason:str) -> http.Response {
+    let live = ocdispatch.Live { child:turn.session.clone(),owner:turn.owner.clone(),parent:turn.owner.clone(),
+        allowed:true,previous:turn.baseline.clone(),idle:true,turn:"",outcome:"",answer:"",message:"" }
+    if reason == "" && !live.read(records,true) { return json(200,r#"{"armed":true}"#) }
+    let text = if turn.answer != "" { turn.answer.clone() } else { live.answer.clone() }
+    let idle = squad_fields([("type",.Str("idle")),("id",.Str(live.turn.clone())),("outcome",.Str(live.outcome.clone()))])
+    let part = squad_fields([("type",.Str("text")),("text",.Str(text))])
+    let message = squad_fields([("type",.Str("assistant")),("content",queue_list([part]))])
+    let usage = squad_fields([("tokens",queue_value(row,"tokens")),("cost",queue_value(row,"cost"))])
+    let projected:Vec<std.json.Value> = [idle,message]
+    if turn.baseline != "" {
+        projected.push(squad_fields([("type",.Str("idle")),("id",.Str(turn.baseline.clone()))]))
+    }
+    let result = squad_fields([("turn",.Str("${turn.session}:${turn.baseline}")),("requestId",.Str(turn.request.clone())),
+        ("errorMessage",.Str(reason.clone())),("records",queue_list(projected)),("usage",usage)])
+    json(200,squad_fields([("armed",.Bool(reason == "")),("result",result)]).encode())
+}
+
+priv fn machine_turn_receipt(action:str,turn:MachineTurn) -> http.Response {
+    let after = if turn.baseline == "" { std.json.Value.Null } else { std.json.Value.Str(turn.baseline.clone()) }
+    let body = std.json.object()
+    if action == "workflow-agent.start" { body.push("sessionId",.Str(turn.session.clone())) }
+    body.push("afterIdleId",after)
+    json(200,body.finish().encode())
+}
+
+priv fn machine_turn_place(config:Access,id:str,key:str,label:str)
+    needs { http.Client,std.sys.Fs,std.os.Libc } {
+    let text = "Your working directory on this computer is ${std.json.encode(config.root)}. Work there and resolve relative paths from that directory. The agent that started you runs on $label. Hub paths, including /nodes/ directory keys, are not local paths here; find the corresponding files under your working directory."
+    let note = squad_fields([("id",.Str("msg_${std.enc.hex_32(std.crypto.sha256("place:$key"))}")),("text",.Str(text)),
+        ("description",.Str("Part of another session's work")),("delivery",.Str("steer")),("resume",.Bool(false)),
+        ("metadata",squad_fields([("source",.Str("openchamber-operator-child"))]))])
+    let _ = execute(config,"/api/session/$id/synthetic",.Some(note.encode()))
+}
+
+priv fn machine_turn_execute(config:Access,owner:str,action:str,input:std.json.Value,off:bool,pages:std.sync.Shared<std.sync.Mutex<Pages>>,label:str)
+    -> http.Response needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,std.sys.Clock } {
+    let invalid = machine_turn_error(400,"invalid_request","The workflow agent request is not valid")
+    let denied = machine_turn_error(403,"node_refused","The workflow session does not belong to this hub.")
+    let busy = problem(503,"Workflow admission unavailable")
+    if !machine_turn_request(action,input) { return invalid }
+    if field_text(input,"directory") != config.root { return denied }
+    if off && action != "workflow-agent.attach" { return machine_turn_error(403,"agents_off","Agents are off on this machine") }
+    let pinned = ocdirlock.pin(config.profile.path) ?? return busy
+    let held = ocdirlock.hold(move pinned,false) ?? return busy
+    defer held.close_quiet()
+    let session = field_text(input,"sessionId")
+    let request = field_text(input,"requestId")
+    let start = action == "workflow-agent.start"
+    let attach = action == "workflow-agent.attach"
+    let cancel = action == "workflow-agent.cancel-admission"
+    if !dispatch_allowed(config) { return denied }
+    if action == "workflow-agent.usage" || action == "workflow-agent.interrupt" {
+        let .Some(row) = queue_target(config,session) else {
+            if action == "workflow-agent.usage" && workflow_missing(config,session) { return json(200,r#"{"gone":true,"read":null}"#) }
+            return denied
+        }
+        if !machine_turn_owned(row,owner) { return denied }
+        if action == "workflow-agent.usage" {
+            return json(200,squad_fields([("gone",.Bool(false)),("read",machine_turn_usage(row))]).encode())
+        }
+        let reply = execute(config,"/api/session/$session/interrupt",.Some("{}")) ?? return busy
+        if reply.status >= 400 { return busy }
+        workflow_load(pages,session,false)
+        return json(200,r#"{"interrupted":true}"#)
+    }
+    let link = "workflow-current-${machine_turn_key(owner,session)}.json"
+    let current = result_raw(held.dir,link) ?? return busy
+    if attach && request == "" { request = std.json.decode<str>(current) ?? return denied }
+    let key = machine_turn_key(owner,request)
+    let name = "workflow-turn-$key.json"
+    let original = result_raw(held.dir,name) ?? return busy
+    // The hub reads its rules again for a repeated request. It is the same turn.
+    let fingerprint = std.enc.hex_32(std.crypto.sha256(agent_without(input,"team").encode()))
+    let turn = if original != "" {
+        std.json.decode<MachineTurn>(original) ?? return busy
+    } else {
+        if attach { return denied }
+        let baseline = if start || cancel { "" } else {
+            if !machine_turn_owned(queue_target(config,session) ?? return denied,owner) { return denied }
+            if !(queue_idle(config,session) is .Idle) { return busy }
+            dispatch_baseline(config,session) ?? return busy
+        }
+        MachineTurn { owner:owner.clone(),directory:config.root.clone(),session:if start { "ses_${key[0..26]}" } else { session.clone() },
+            run:field_text(input,"runId"),agent:field_text(input,"agentKey"),request:request.clone(),fingerprint:fingerprint.clone(),
+            coordinator:queue_flag(input,"coordinator"),baseline,schema:if input.get_view("schema").is_some() { queue_value(input,"schema").encode() } else { "" } }
+    }
+    if turn.owner != owner || turn.directory != config.root || turn.request != request { return denied }
+    let id = turn.session.clone()
+    if cancel {
+        turn.cancelled = true
+        if !checkpoint(held.dir,config,name,original,std.json.encode(turn)) { return busy }
+        if id != "" && machine_turn_owned(queue_target(config,id) ?? .Null,owner) {
+            let _ = execute(config,"/api/session/$id/interrupt",.Some("{}"))
+        }
+        workflow_load(pages,id,false)
+        return json(200,r#"{"cancelled":true}"#)
+    }
+    if turn.cancelled { return machine_turn_error(409,"workflow_admission_cancelled","The hub cancelled this workflow admission") }
+    if (!start && id != session) || turn.run != field_text(input,"runId") || turn.agent != field_text(input,"agentKey") { return denied }
+    if attach {
+        if !turn.prompted || turn.baseline != field_text(input,"afterIdleId") { return denied }
+        if off { return machine_turn_result(turn,.Null,.Null,"Agents are off on this machine") }
+        let .Some(row) = queue_target(config,id) else {
+            if !workflow_missing(config,id) { return busy }
+            return machine_turn_result(turn,.Null,.Null,"Session $id no longer exists on the machine")
+        }
+        if !machine_turn_owned(row,owner) { return denied }
+        if turn.run.starts_with("pool_") && !squad_claim_matches(row,turn) { return denied }
+        if turn.run.starts_with("pool_") {
+            if !mail_current(held.dir,turn) || !mail_worker(row,config.root,turn.run) ||
+                duplex_settings(config).is_none() || !timer_permitted(config,row) { return denied }
+            if mail_pending(config,held.dir,turn) is .Some(response) { return response }
+            let status = mail_activity(config,id) ?? return busy
+            if field_text(status,"activity") == "active" { return json(200,status.encode()) }
+            let history = dispatch_history(config,id,turn.baseline) ?? return busy
+            let result = mail_result(turn,history,row)
+            if !result.is_null() { workflow_load(pages,id,false) }
+            return json(200,lead_merge(status,squad_fields([("result",result)])).encode())
+        }
+        if !(queue_idle(config,id) is .Idle) { return json(200,r#"{"armed":true}"#) }
+        let records = dispatch_history(config,id,turn.baseline) ?? return busy
+        for i in 0..records.len() {
+            let record = records.at(i) ?? return busy
+            if field_text(record,"type") == "idle" && field_text(record,"id") != turn.baseline {
+                workflow_load(pages,id,false)
+                break
+            }
+        }
+        return machine_turn_result(turn,records,row,"")
+    }
+    if turn.fingerprint != fingerprint { return invalid }
+    if turn.prompted { return machine_turn_receipt(action,turn) }
+    if turn.schema != "" && !automation_enabled(config) {
+        return machine_turn_error(409,"workflow_schema_unavailable","This machine needs Workflows enabled to accept a workflow agent with a schema answer")
+    }
+    let fork = !queue_value(input,"forkFromSessionId").is_null()
+    if fork && (!start || !machine_turn_id(input,"forkFromSessionId")) { return invalid }
+    // Core allocates the fork ID. An ambiguous fork cannot be repeated.
+    if fork && original != "" && id == "" { return machine_turn_error(409,"node_refused","Could not confirm the workflow fork.") }
+    if fork && original == "" { turn.session = "" }
+    // No code: the hub repeats the same request. Check before reserving a fork,
+    // because a reserved fork without a session ID is refused for good.
+    let warming = problem(503,"OpenCode is still loading its models and agents")
+    let catalog: Option<SelectionCatalog> = if fork && original == "" { .Some(selection_catalog(config) ?? return warming) } else { .None }
+    let reserved = std.json.encode(turn)
+    if !checkpoint(held.dir,config,name,original,reserved) { return busy }
+    if catalog is .Some(ready) {
+        if machine_turn_start(config,mut turn,input,ready) is .Some(answer) { return answer }
+        let created = std.json.encode(turn)
+        if !checkpoint(held.dir,config,name,reserved,created) { return busy }
+        reserved = created.clone()
+        id = turn.session.clone()
+    }
+    let track = if start { queue_flag(input,"requireSlot") } else { turn.run.starts_with("pool_") }
+    if track { workflow_load(pages,id,true) }
+    defer { if track && !turn.prompted { workflow_load(pages,id,false) } }
+    if start && queue_target(config,id).is_none() {
+        if !workflow_missing(config,id) { return busy }
+        if fork { return machine_turn_error(409,"workflow_session_gone","The workflow fork no longer exists.") }
+        let ready = selection_catalog(config) ?? return warming
+        if machine_turn_start(config,mut turn,input,ready) is .Some(answer) { return answer }
+    }
+    let row = queue_target(config,id) ?? return busy
+    if !machine_turn_owned(row,owner) || field_text(squad_link(row),"parentID") != turn.run ||
+        !timer_permitted(config,row) { return denied }
+    if turn.run.starts_with("pool_") {
+        if !start && !squad_remote_follow(config,row,turn) { return denied }
+        if start && !squad_claim_matches(row,turn) { return denied }
+    } else if field_text(squad_link(row),"agentKey") != turn.agent { return denied }
+    let marker = "workflow-current-${machine_turn_key(owner,id)}.json"
+    let prior = result_raw(held.dir,marker) ?? return busy
+    if !checkpoint(held.dir,config,marker,prior,std.json.encode(request)) { return busy }
+    let text = field_text(input,"text")
+    if turn.schema != "" { text.push("\n\nUse openchamber_workflow_answer with parameters.answer matching this JSON schema. End your turn after acceptance.\n${turn.schema}") }
+    let prompt = squad_fields([("id",.Str("msg_$key")),("text",.Str(text))])
+    let post = ocwait.Post { session:id.clone(),message:"msg_$key",json:prompt.encode(),token:key.clone(),local_reservation:true }
+    if !timer_history(config,id,"msg_$key","user",prompt) {
+        if !(queue_idle(config,id) is .Idle) || !(local_wake_seen(config,post,prompt) is .Absent) ||
+            dispatch_baseline(config,id) != .Some(turn.baseline.clone()) || !dispatch_allowed(config) { return busy }
+        if turn.run.starts_with("pool_") && input.get_view("team") is .Some(team) {
+            let rules = queue_value(team,"rules").as_str()
+            let entries = ocknowledge.team(row).update(rules,.Some(field_text(team,"authority")))
+            if !team_write(config,id,entries) { return problem(503,TEAM_FAILED) }
+        }
+        if start { machine_turn_place(config,id,key,label) }
+        let reply = execute(config,"/api/session/$id/prompt",.Some(prompt.encode())) ?? return busy
+        if reply.status >= 500 { return busy }
+        if reply.status >= 400 { return machine_turn_error(409,"node_refused","Core refused the workflow prompt.") }
+    }
+    turn.prompted = true
+    if !checkpoint(held.dir,config,name,reserved,std.json.encode(turn)) { return busy }
+    machine_turn_receipt(action,turn)
+}
+
+priv fn workflow_machine_host(req:http.Request,meta:http.RequestMeta,config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> http.Response needs { ocpairing.Native,std.sys.Clock,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    let peer = hub(req,config) ?? return machine_turn_error(403,"hub_only","A paired hub is required")
+    let invalid = machine_turn_error(400,"invalid_request","The workflow agent request is not valid")
+    let raw = std.json.Value.parse_bytes(req.body_bytes()) ?? return invalid
+    if !answer_unique(raw) { return invalid }
+    let body = squad_unwrap(raw)
+    if body.is_null() { return invalid }
+    let input = queue_value(body,"input")
+    peer.guard(WORKFLOW_AGENT,[field_text(input,"directory")]) ?? return transit()
+    let label = "another computer"
+    if field_text(body,"action") == "workflow-agent.start" {
+        let clients = store_for(config).clients() ?? return problem(503,"Machine registration unavailable")
+        for client in clients {
+            if client.lookup("id") != .Some(.Str(peer.client_id.clone())) { continue }
+            let name = (client.lookup("label") ?? .Null).as_str() ?? ""
+            if name.trim() != "" { label = name.trim() }
+        }
+    }
+    provide { AnswerGate(meta,pages) } {
+        if field_text(body,"action").starts_with("workflow-agent.pool-") {
+            if !peer.agents_known || peer.agents_off { return machine_turn_error(403,"agents_off","Agents are off on this machine") }
+            return mail_receive(config,peer.client_id,field_text(body,"action"),input)
+        }
+        if field_text(body,"action") == "workflow-agent.team-rules" {
+            if !peer.agents_known || peer.agents_off { return machine_turn_error(403,"agents_off","Agents are off on this machine") }
+            return team_receive(config,peer,input)
+        }
+        machine_turn_execute(config,peer.client_id,field_text(body,"action"),input,!peer.agents_known || peer.agents_off,pages,label)
+    }
+}

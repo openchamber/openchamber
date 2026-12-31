@@ -44,7 +44,7 @@ test('hidden diff entries defer reads, retain completed content and refresh chan
   const { I18nProvider } = await import('@/lib/i18n');
   const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
   const { SyncProvider } = await import('@/sync/sync-context');
-  const { createWebAPIs } = await import('../../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../../browser/src/api/index');
   const { MultiFileDiffEntry } = await import('./DiffView');
   const base = createWebAPIs();
   let reads = 0;
@@ -97,7 +97,7 @@ test('status paths without file contents render what git records instead of an e
   const { I18nProvider } = await import('@/lib/i18n');
   const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
   const { SyncProvider } = await import('@/sync/sync-context');
-  const { createWebAPIs } = await import('../../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../../browser/src/api/index');
   const { GitPathUnavailableError } = await import('@/lib/api/git-path-diff');
   const { useGitStore } = await import('@/stores/useGitStore');
   const { MultiFileDiffEntry } = await import('./DiffView');

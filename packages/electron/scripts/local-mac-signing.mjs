@@ -5,16 +5,20 @@ function signingIdentities() {
   return result.status === 0 ? result.stdout : '';
 }
 
-export function localMacSigningArgs(env, args, identities = signingIdentities) {
+export function localMacSigningConfig(env, args, identities = signingIdentities) {
   if (env.CI || env.CSC_LINK || env.CSC_NAME || env.CSC_IDENTITY_AUTO_DISCOVERY === 'false'
     || args.some((arg) => /^(?:-c|--config)\.mac\.(?:identity|notarize)(?:=|$)/.test(arg))) {
-    return [];
+    return {};
   }
 
   const certificate = identities().match(/^\s*\d+\)\s+([A-Fa-f0-9]{40})\s+"Apple Development:/m);
-  const signing = [`-c.mac.identity=${certificate?.[1] ?? '-'}`, '-c.mac.notarize=false'];
+  const signing = { identity: certificate?.[1] ?? '-', notarize: false };
   if (!args.some((arg) => /^(?:-c|--config)\.mac\.timestamp(?:=|$)/.test(arg))) {
-    signing.push('-c.mac.timestamp=none');
+    signing.timestamp = 'none';
   }
   return signing;
+}
+
+export function localMacSigningArgs(env, args, identities) {
+  return Object.entries(localMacSigningConfig(env, args, identities)).map(([key, value]) => `-c.mac.${key}=${value}`);
 }

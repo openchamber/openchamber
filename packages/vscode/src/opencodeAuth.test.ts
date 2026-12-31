@@ -6,8 +6,8 @@ import type { AddressInfo } from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { createOpenCodeTrust } from '../../web/server/lib/opencode-trust/index.js';
-import { readOpenCodeUsageLimits } from '../../web/server/lib/opencode/auth.js';
+import { createOpenCodeTrust } from '../../host-shared/lib/opencode-trust/index.js';
+import { readOpenCodeUsageLimits } from '../../host-shared/lib/opencode/auth.js';
 import { configureOpenCodeCredentials, getProviderAuth, openCodeCredentialSource, readOpenCodeCredentials } from './opencodeAuth';
 
 // The reader and its projection are the web server's and tested there

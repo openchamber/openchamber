@@ -1,0 +1,207 @@
+namespace ocmemory
+
+pub struct Context {
+    pub profile: str
+    pub enabled: Option<bool>
+    pub now_ms: u64
+    pub scope: str = ""
+    pub project_id: str = ""
+    pub storage_id: str = ""
+}
+
+pub enum Operation {
+    Read
+    All
+    Edit(str, str)
+    Delete(str)
+    Undo
+}
+
+pub struct Reply {
+    pub status: u16
+    pub body: str
+    pub changed: bool = false
+}
+
+priv enum Fault {
+    Invalid(str)
+    Missing
+    Unavailable
+    Malformed
+    Overflow
+    Conflict
+    Partial
+}
+
+priv fn error(status: u16, message: str) -> Reply {
+    Reply { status, body: "{\"error\":${std.json.encode(message)}}" }
+}
+
+priv struct Target {
+    priv dir: str
+    priv limit: u64
+    priv now: f64
+}
+
+priv fn check_id(id: str) fails { Fault } {
+    if id.is_empty() || id == "." || id == ".." { fail .Invalid("projectId contains unsupported characters") }
+    for i in 0..id.len() {
+        let b = id.byte(i)
+        if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') ||
+            b == '.' || b == '-' || b == '_' || b == ':' { continue }
+        fail .Invalid("projectId contains unsupported characters")
+    }
+}
+
+priv fn project(ctx: Context) -> Target fails { Fault } {
+    let id = clean(ctx.project_id)
+    if id.is_empty() { fail .Invalid("projectId is required for project scope") }
+    check_id(id)?
+    let key = clean(ctx.storage_id)
+    if key.is_empty() { fail .Unavailable }
+    check_id(key)?
+    let stem = if key.len() <= 200 { key.clone() } else { "path_sha256_${std.enc.hex_32(std.crypto.sha256(key))}" }
+    Target { dir: "${ctx.profile}/projects/$stem", limit: 200, now: ctx.now_ms.to_f64() }
+}
+
+priv fn memory_path(t: Target) -> str {
+    "${t.dir}/memory.json"
+}
+
+// The private profile and its ancestors are fixed for the duration of a call.
+priv fn load(path: str) -> Option<std.json.Value> needs { std.sys.Fs } fails { Fault } {
+    let prefix = ""
+    for part in path.split("/") {
+        if part.is_empty() { continue }
+        prefix.push("/$part")
+        let stat = std.sys.Fs.lstat(prefix) catch {
+            std.sys.IoError { kind: .NotFound, .. } => return .None,
+            std.sys.IoError { .. } => fail .Unavailable,
+        }
+        if stat.kind is .Symlink { fail .Unavailable }
+    }
+    let data = std.sys.Fs.read_regular_bounded_nofollow(path, 16777216) ?? fail .Unavailable
+    let raw = data.to_str() ?? fail .Malformed
+    let doc = std.json.Doc.parse_with(raw, std.json.ParseOptions { max_depth: 1024 }) ?? fail .Malformed
+    .Some(doc.to_value())
+}
+
+priv fn read_entries(t: Target, writing: bool) -> Vec<Entry> needs { std.sys.Fs } fails { Fault } {
+    let .Some(doc) = load(memory_path(t))? else { return [] }
+    let list = field(doc, "entries")
+    if !list.is_array() { fail .Malformed }
+    if writing && t.limit == 60 && list.len() > 60 && sanitize(list, 61, t.now).len() > 60 { fail .Overflow }
+    sanitize(list, t.limit, t.now)
+}
+
+priv fn document(rows: str) -> str {
+    "{\"version\":1,\"entries\":$rows}"
+}
+
+priv fn save(path: str, json: str) needs { std.sys.Fs } fails { Fault } {
+    let formatted = std.json.format_pretty(json) ?? fail .Unavailable
+    if formatted.len() > 16777216 { fail .Unavailable }
+    std.sys.write_text(path, formatted) ?? fail .Unavailable
+}
+
+priv fn edit(body: str) -> std.json.Value fails { Fault } {
+    let patch = std.json.decode<std.json.Value>(body) ?? fail .Invalid("Body must be an object")
+    if !patch.is_object() { fail .Invalid("Body must be an object") }
+    for key in ["title", "body"] {
+        if patch.get_view(key) is .Some(v) && !v.is_str() { fail .Invalid("$key must be a string") }
+    }
+    if patch.get_view("type").is_some() && !valid(text(patch, "type")) {
+        fail .Invalid("type must be fact, preference, or reference")
+    }
+    if patch.get_view("title").is_none() && patch.get_view("body").is_none() && patch.get_view("type").is_none() {
+        fail .Invalid("title, body or type is required")
+    }
+    let n = units(clean(text(patch, "body")))
+    if n > 2000 { fail .Invalid("body holds at most 2000 characters, and this one is $n") }
+    if patch.get_view("title").is_some() && clean(clip(text(patch, "title"), 60)).is_empty() { fail .Invalid("title is required") }
+    if patch.get_view("body").is_some() && clean(clip(text(patch, "body"), 2000)).is_empty() { fail .Invalid("body is required") }
+    patch
+}
+
+priv fn mutate(t: Target, raw: str, patch: Option<std.json.Value>, matcher: regex.Matcher) -> Reply needs { std.sys.Fs } fails { Fault } {
+    let id = clean(raw)
+    if id.is_empty() { fail .Invalid("memoryId is required") }
+    let current = read_entries(t, true)?
+    let entries: Vec<Entry> = []
+    let result = ""
+    for item in current {
+        if item.id != id {
+            entries.push(item.clone())
+            continue
+        }
+        let .Some(p) = patch else {
+            result = "\"deleted\":true"
+            continue
+        }
+        let updated = item.clone()
+        updated.updated = std.num.max(t.now, item.updated)
+        if p.get_view("title").is_some() { updated.title = clean(clip(text(p, "title"), 60)) }
+        if p.get_view("body").is_some() { updated.body = clean(clip(text(p, "body"), 2000)) }
+        if p.get_view("type").is_some() { updated.kind = text(p, "type") }
+        result = "\"entry\":${entry_json(updated, matcher)}"
+        entries.push(updated)
+    }
+    if result.is_empty() { fail .Missing }
+    let rows = render(entries, matcher)
+    save(memory_path(t), document(rows))?
+    Reply { status: 200, body: "{$result,\"entries\":$rows}", changed: true }
+}
+
+priv fn all(global: Target, local: Option<Target>, matcher: regex.Matcher) -> Reply needs { std.sys.Fs } {
+    let g = try read_entries(global, false)
+    let global_failed = g.is_err()
+    let project_failed = false
+    let personal = render(g.ok() ?? [], matcher)
+    let project_rows = "[]"
+    let pd = "null"
+    if local is .Some(t) {
+        let p = try read_entries(t, false)
+        project_failed = p.is_err()
+        project_rows = render(p.ok() ?? [], matcher)
+        pd = preview(t)
+    }
+    let body = "{\"global\":$personal,\"project\":$project_rows,\"globalFailed\":$global_failed,\"projectFailed\":$project_failed"
+    body.push(",\"dream\":{\"global\":${preview(global)},\"project\":$pd}}")
+    Reply { status: 200, body }
+}
+
+priv fn run(ctx: Context, op: Operation) -> Reply needs { std.sys.Fs } fails { Fault } {
+    if !ocdirlock.below_root(ctx.profile) { fail .Unavailable }
+    let global = Target { dir: ctx.profile.clone(), limit: 60, now: ctx.now_ms.to_f64() }
+    let matcher = detector()?
+    if op is .All {
+        if clean(ctx.project_id).is_empty() { return all(global, .None, matcher) }
+        return all(global, .Some(project(ctx)?), matcher)
+    }
+    let target = if ctx.scope == "global" { global.clone() }
+        else if ctx.scope == "project" { project(ctx)? }
+        else { fail .Invalid("scope must be global or project") }
+    match op {
+        .All => fail .Unavailable,
+        .Read => Reply { status: 200, body: document(render(read_entries(target, false)?, matcher)) },
+        .Edit(id, body) => mutate(target, id, .Some(edit(body)?), matcher)?,
+        .Delete(id) => mutate(target, id, .None, matcher)?,
+        .Undo => undo(target, matcher)?,
+    }
+}
+
+pub fn apply(ctx: Context, op: Operation) -> Reply needs { std.sys.Fs } {
+    if ctx.enabled.is_none() { return error(503, "Agent memory availability is unknown") }
+    if ctx.enabled == .Some(false) {
+        return Reply { status: 404, body: r#"{"error":"Agent memory is disabled","disabled":true}"# }
+    }
+    run(ctx, op) catch { fault => match fault {
+        .Invalid(message) => error(400, message),
+        .Missing => error(404, "Memory not found"),
+        .Malformed => error(500, "Stored agent memory is malformed"),
+        .Overflow => error(500, "The memory file exceeds the global limit; saving would remove entries"),
+        .Unavailable => error(500, "Agent memory is unavailable"),
+        .Conflict => error(409, "There is no dreaming pass to undo"),
+        .Partial => Reply { status: 500, body: r#"{"error":"Failed to save the dreaming pass after restoring memory"}"#, changed: true },
+    } }
+}

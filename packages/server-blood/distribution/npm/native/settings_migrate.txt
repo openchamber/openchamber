@@ -1,0 +1,7 @@
+settings.upgrade settings_upgrade call
+settings.legacyProject settings_legacy_project call
+settings.reconcile settings_reconcile call
+settings.refuse settings_refuse call
+settings.active settings_active call
+settings.tunnelTokens settings_tunnel_tokens call
+settings.visibleModels settings_visible_models call

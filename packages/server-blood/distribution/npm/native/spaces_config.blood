@@ -1,0 +1,103 @@
+namespace core
+
+priv fn config_missing(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = core.napi.js_type(c.env, value)?
+    kind == .Null || kind == .Undefined
+}
+
+priv fn config_flag(c: Call, key: str, fallback: bool) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for source in [c.arg(0), c.arg(1)] {
+        let value = spaces_optional(c, source, key)?
+        if core.napi.js_type(c.env, value)? == .Bool { return core.napi.js_is_true(c.env, value)? }
+    }
+    fallback
+}
+
+priv fn config_value(c: Call, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = setup_text(c, c.get(c.arg(0), key)?, 0.0)?
+    if core.napi.js_truthy(c.env, input)? { return input }
+    setup_text(c, spaces_optional(c, c.arg(1), key)?, 0.0)?
+}
+
+pub fn config_task(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.arg(0)
+    let existing = c.arg(1)
+    let api = c.arg(2)
+    if core.napi.js_type(c.env, value)? != .Object { core.napi.js_raise(c.env, "Error", "task is required")? }
+    let id = setup_text(c, c.get(value, "id")?, 0.0)?
+    if !config_missing(c, existing)? {
+        let prior = setup_text(c, c.get(existing, "id")?, 0.0)?
+        if core.napi.js_truthy(c.env, id)? && !core.napi.js_same(c.env, prior, id)? {
+            core.napi.js_raise(c.env, "Error", "task.id is immutable")?
+        }
+        id = prior
+    }
+    if !core.napi.js_truthy(c.env, id)? { id = c.call(c.get(api, "createId")?, c.undefined(), [])? }
+    let name = setup_text(c, c.get(value, "name")?, 80.0)?
+    if !core.napi.js_truthy(c.env, name)? { core.napi.js_raise(c.env, "Error", "task.name is required")? }
+    let task = c.object()?
+    c.set(task, "id", id)?
+    c.set(task, "name", name)?
+    c.set(task, "enabled", c.boolean(config_flag(c, "enabled", true)?))?
+    c.set(task, "schedule", c.method(api, "schedule", [c.get(value, "schedule")?, spaces_optional(c, existing, "schedule")?])?)?
+    let raw = c.get(value, "targetSessionId")?
+    let target = setup_text(c, raw, 0.0)?
+    if !config_missing(c, raw)? && !core.napi.js_is(c.env, raw, "")? &&
+        !core.napi.js_is_true(c.env, c.method(c.get(api, "target")?, "test", [target])?)? {
+        core.napi.js_raise(c.env, "Error", "targetSessionId is invalid")?
+    }
+    let has_target = core.napi.js_truthy(c.env, target)?
+    c.set(task, "execution", c.method(api, "execution", [c.get(value, "execution")?, if has_target { target } else { c.null() }])?)?
+    let branch = c.get(value, "baseBranch")?
+    if core.napi.js_type(c.env, branch)? != .Null && !core.napi.js_is(c.env, branch, "")? {
+        branch = config_value(c, "baseBranch")?
+        task_limit(c, "baseBranch", spaces_num(c, branch, "length")?.to_u64(), 200)?
+        if core.napi.js_is_true(c.env, c.method(c.get(api, "invalidBranch")?, "test", [branch])?)? {
+            core.napi.js_raise(c.env, "Error", "baseBranch is invalid: a branch name cannot contain spaces or control characters")?
+        }
+    }
+    let prior = spaces_optional(c, existing, "state")?
+    let state = c.method(api, "state", [c.get(value, "state")?, prior])?
+    let created = spaces_optional(c, prior, "createdAt")?
+    if config_missing(c, created)? { created = c.get(state, "createdAt")? }
+    c.set(state, "createdAt", if config_missing(c, created)? { c.arg(3) } else { created })?
+    if core.napi.js_is_true(c.env, c.arg(4))? || config_missing(c, c.get(state, "updatedAt")?)? {
+        c.set(state, "updatedAt", c.arg(3))?
+    }
+    c.set(task, "state", state)?
+    let file = config_value(c, "loopFile")?
+    if core.napi.js_truthy(c.env, file)? { c.set(task, "loopFile", file)? }
+    if config_flag(c, "runInWorktree", false)? { c.set(task, "runInWorktree", c.boolean(true))? }
+    if core.napi.js_truthy(c.env, branch)? { c.set(task, "baseBranch", branch)? }
+    if !config_flag(c, "cleanupWorktree", true)? { c.set(task, "cleanupWorktree", c.boolean(false))? }
+    if has_target { c.set(task, "targetSessionId", target)? }
+    let runs = c.get(value, "runsOn")?
+    let sync = c.get(value, "syncEnabled")?
+    if core.napi.js_type(c.env, runs)? == .Text { c.set(task, "runsOn", runs)? }
+    if core.napi.js_type(c.env, sync)? == .Bool { c.set(task, "syncEnabled", sync)? }
+    if core.napi.js_is_true(c.env, c.get(value, "takenOver")?)? { c.set(task, "takenOver", c.boolean(true))? }
+    task
+}
+
+pub fn config_rows(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let tasks = c.arg(0)
+    let rows: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, tasks)?.to_u64() {
+        let task = core.napi.js_at(c.env, tasks, i.to_u32())?
+        let id = c.get(task, "id")?
+        let prior = c.method(c.arg(1), "get", [id])?
+        if core.napi.js_type(c.env, prior)? != .Object || core.napi.js_is_true(c.env, c.method(c.arg(2), "has", [id])?)? {
+            rows.push(task)
+            continue
+        }
+        if core.napi.js_same(c.env, id, c.arg(3))? {
+            prior = c.call(c.arg(5), c.undefined(), [prior])?
+            if core.napi.js_is_true(c.env, c.arg(4))? {
+                for key in ["enabled", "runsOn", "syncEnabled", "takenOver"] { c.set(prior, key, c.get(task, key)?)? }
+            }
+            c.set(prior, "state", c.get(task, "state")?)?
+        }
+        rows.push(prior)
+    }
+    core.napi.js_list(c.env, rows)?
+}

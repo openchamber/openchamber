@@ -1,0 +1,62 @@
+namespace core
+
+priv fn wf_pattern(c: Call, pattern: str, flags: str = "") -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string(pattern)?, c.string(flags)?])?
+}
+
+priv fn wf_slice(c: Call, source: u64, start: f64, end: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(source, "slice", [c.number(start)?, c.number(end)?])?
+}
+
+priv fn wf_message(c: Call, message: u64, source: u64, offset: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let newline = wf_pattern(c, r"\r\n|[\r\n\u2028\u2029]")?
+    let size = spaces_num(c, source, "length")?
+    let pos = std.num.max(0.0, std.num.min(size, offset))
+    let lines = c.method(wf_slice(c, source, 0.0, pos)?, "split", [newline])?
+    let n = core.napi.js_len(c.env, lines)?
+    let column = spaces_num(c, core.napi.js_at(c.env, lines, n-1)?, "length")? + 1.0
+    let tail = wf_slice(c, source, pos - column + 1.0, size)?
+    let line = core.napi.js_at(c.env, c.method(tail, "split", [newline, c.number(1.0)?])?, 0)?
+    let start = std.num.max(0.0, column - 121.0)
+    let excerpt = c.method(wf_slice(c, line, start, start + 260.0)?, "trim", [])?
+    let left = if start > 0.0 { "…" } else { "" }
+    let right = if spaces_num(c, line, "length")? > start + 260.0 { "…" } else { "" }
+    let col = column.to_u64()
+    let title = c.string(" (line $n, column $col)")?
+    if left == "" && right == "" && !core.napi.js_truthy(c.env, excerpt)? {
+        return c.method(message, "concat", [title])?
+    }
+    c.method(message, "concat", [title, c.string("\n$n | $left")?, excerpt, c.string(right)?])?
+}
+
+pub fn workflow_diagnostic(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    wf_message(c, c.arg(0), c.arg(1), core.napi.js_f64(c.env, c.arg(2))?)?
+}
+
+pub fn workflow_located(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let message = c.arg(0)
+    let source = c.arg(1)
+    let start = core.napi.js_f64(c.env, c.arg(2))?
+    let prefix = c.arg(3)
+    let size = spaces_num(c, prefix, "length")?
+    let first = core.napi.js_at(c.env, c.method(message, "split", [wf_pattern(c, r"\n +at ")?, c.number(1.0)?])?, 0)?
+    let empty = c.string("")?
+    let reason = c.method(first, "replace", [wf_pattern(c, "^(SyntaxError|Error): ")?, empty])?
+    let body = c.method(reason, "replace", [c.string(" Code must be plain JavaScript written as a program body.")?, empty])?
+    let code = c.method(prefix, "concat", [c.method(source, "slice", [c.arg(2)])?])?
+    let newline = wf_pattern(c, r"\r\n|[\r\n\u2028\u2029]", "g")?
+    let starts: Vec<f64> = [0.0]
+    while core.napi.js_truthy(c.env, c.method(newline, "exec", [code])?)? {
+        starts.push(spaces_num(c, newline, "lastIndex")?)
+    }
+    let frame = wf_pattern(c, r"<program>:(\d+):(\d+)", "g")?
+    loop {
+        let hit = c.method(frame, "exec", [message])?
+        if !core.napi.js_truthy(c.env, hit)? { return body }
+        let line = std.num.parse_u64(c.text(core.napi.js_at(c.env, hit, 1)?)?) ?? 0
+        let column = std.num.parse_u64(c.text(core.napi.js_at(c.env, hit, 2)?)?) ?? 0
+        if line == 0 || line > starts.len() { continue }
+        let pos = starts[line-1] + column.to_f64() - 1.0
+        if pos >= size { return wf_message(c, body, source, start + pos - size)? }
+    }
+}

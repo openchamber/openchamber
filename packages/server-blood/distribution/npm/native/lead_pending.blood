@@ -1,0 +1,140 @@
+namespace core
+
+priv fn lj_reply(c: Call, api: u64, topic: u64, decision: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_dict(["authority", "id", "at", "topic", "decision", "reason", "messageId"], [c.string("user")?, c.lead_invoke(api, "randomUUID", [])?, c.arg(4), topic, decision, c.null(), c.arg(2)])?
+}
+
+priv fn lj_choice(c: Call, answer: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    index_default(c, c.get(answer, "answer")?, c.get(answer, "note")?)?
+}
+
+priv fn lj_suggestion(c: Call, item: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.string(if c.lead_truth(c.get(item, "accepted")?)? { "Accepted" } else { "Declined" })?
+}
+
+pub fn lj_stage(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let api = c.get(state, "api")?
+    let digest = c.lead_invoke(api, "openDigest", [c.arg(1)])?
+    let decisions = Vec.new<u64>()
+    let seen = Set.new<str>()
+    for answer in draft_items(c, c.arg(3), "answers")? {
+        let key = lead_key(c, answer)?
+        let card = for question in draft_items(c, digest, "questions")? {
+            if c.lead_same(lead_key(c, question)?, key)? { break question }
+        } else { c.undefined() }
+        let choice = c.get(answer, "answer")?
+        let valid = for option in draft_items(c, card, "options")? {
+            if c.lead_same(c.get(option, "label")?, choice)? { break true }
+        } else { !c.lead_truth(choice)? }
+        if !valid || !c.lead_truth(card)? || !seen.insert(c.text(key)?) || !c.lead_same(c.get(card, "title")?, c.get(answer, "question")?)? {
+            return c.lead_error(state, "error", "This question changed. Read the current digest before answering.", 409.0)?
+        }
+        let value = lj_reply(c, api, c.get(card, "title")?, index_default(c, lj_choice(c, answer)?, c.string("")?)?)?
+        c.set(value, "question", c.get(card, "question")?)?
+        c.set(value, "directionId", c.get(card, "directionId")?)?
+        c.set(value, "questionRevision", key)?
+        c.set(value, "note", c.get(answer, "note")?)?
+        decisions.push(value)
+    }
+    for suggestion in draft_items(c, c.arg(3), "suggestions")? {
+        let item = c.get(suggestion, "item")?
+        if !lead_contains(c, event_field(c, digest, "suggestions")?, item)? {
+            return c.lead_error(state, "error", "This suggestion changed. Read the current digest again.", 409.0)?
+        }
+        decisions.push(lj_reply(c, api, item, lj_suggestion(c, suggestion)?)?)
+    }
+    let _ = c.lead_sql(lj_open(c)?, "run", "INSERT INTO lead_pending_answers(owner,id,body) VALUES(?,?,?)", [c.arg(0), c.arg(2), c.lead_json(core.napi.js_list(c.env, decisions)?)?])?
+    c.undefined()
+}
+
+pub fn lj_pending(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = c.get(c.get(c.receiver(), "api")?, "text")?
+    let rows = c.method(lj_open(c)?, "all", [c.string("SELECT owner,id FROM lead_pending_answers")?])?
+    let out = Vec.new<u64>()
+    for row in folder_rows(c, rows)? {
+        let owner = c.method(text, "parse", [c.get(row, "owner")?])?
+        let id = c.method(text, "parse", [c.get(row, "id")?])?
+        out.push(c.lead_dict(["owner", "id"], [owner, id])?)
+    }
+    core.napi.js_list(c.env, out)?
+}
+
+priv fn lj_read_pending(c: Call, db: u64, state: u64, owner: u64, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.lead_sql(db, "get", "SELECT body FROM lead_pending_answers WHERE owner=? AND id=?", [owner, id])?
+    if !c.lead_truth(row)? { return c.null() }
+    lj_body(c, c.get(state, "api")?, row, "decisions")?
+}
+
+pub fn lj_decisions(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    lj_read_pending(c, lj_open(c)?, c.receiver(), c.arg(0), c.arg(1))?
+}
+
+pub fn lj_matches(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pending = lj_decisions(c)?
+    if !c.lead_truth(pending)? { return c.boolean(false) }
+    let rows = folder_rows(c, pending)?
+    let answers = draft_items(c, c.arg(2), "answers")?
+    let suggestions = draft_items(c, c.arg(2), "suggestions")?
+    if rows.len() != answers.len() + suggestions.len() { return c.boolean(false) }
+    for i in 0..rows.len() {
+        let row = rows[i]
+        let revision = c.get(row, "questionRevision")?
+        let topic = c.get(row, "topic")?
+        let decision = c.get(row, "decision")?
+        if i < answers.len() {
+            let answer = answers[i]
+            if !c.lead_same(revision, lead_key(c, answer)?)? || !c.lead_same(topic, c.get(answer, "question")?)?
+                || !c.lead_same(decision, lj_choice(c, answer)?)? || !c.lead_same(c.get(row, "note")?, c.get(answer, "note")?)? { return c.boolean(false) }
+        } else {
+            let item = suggestions[i - answers.len()]
+            if c.lead_truth(revision)? || !c.lead_same(topic, c.get(item, "item")?)? || !c.lead_same(decision, lj_suggestion(c, item)?)? { return c.boolean(false) }
+        }
+    }
+    c.boolean(true)
+}
+
+pub fn lj_confirmed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.lead_sql(lj_open(c)?, "get", r"SELECT 1 FROM lead_decisions WHERE owner=? AND json_extract(body,'$.messageId')=?", [c.arg(0), c.arg(1)])?
+    c.boolean(!c.lead_same(row, c.null())?)
+}
+
+priv fn lj_delete_pending(c: Call, db: u64, owner: u64, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_sql(db, "run", "DELETE FROM lead_pending_answers WHERE owner=? AND id=?", [owner, id])?
+}
+
+pub fn lj_discard(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    lj_delete_pending(c, lj_open(c)?, c.arg(0), c.arg(1))?
+}
+
+pub fn lj_confirm(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    lj_transaction(c, "lead.commitPending")?
+}
+
+pub fn lj_commit_pending(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let db = c.get(frame, "db")?
+    let owner = c.get(frame, "owner")?
+    let id = c.get(frame, "input")?
+    let pending = lj_read_pending(c, db, c.get(frame, "state")?, owner, id)?
+    if c.lead_truth(pending)? {
+        for row in folder_rows(c, pending)? { lj_insert(c, db, owner, row)? }
+        let _ = lj_delete_pending(c, db, owner, id)?
+    }
+    c.undefined()
+}
+
+pub fn lj_remove(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    lj_transaction(c, "lead.removeOwner")?
+}
+
+pub fn lj_remove_owner(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let db = c.get(c.receiver(), "db")?
+    let owner = c.get(c.receiver(), "owner")?
+    let _ = c.lead_sql(db, "run", "INSERT OR IGNORE INTO pool_artifact_revocations(pool) SELECT id FROM pools WHERE owner=?", [owner])?
+    let _ = c.lead_sql(db, "run", "DELETE FROM pool_artifacts WHERE pool IN (SELECT id FROM pools WHERE owner=?)", [owner])?
+    for table in ["board_marks", "lead_assignments", "lead_publications", "lead_chat_replies", "lead_seen_input", "lead_objectives", "lead_directions", "lead_workers", "lead_intervals", "lead_decisions", "lead_pending_answers", "lead_facts", "lead_quota_cursors", "lead_clocks", "lead_summaries", "lead_pool_rows", "lead_strategy", "lead_reviews"] {
+        let _ = c.lead_sql(db, "run", "DELETE FROM $table WHERE owner=?", [owner])?
+    }
+    c.undefined()
+}

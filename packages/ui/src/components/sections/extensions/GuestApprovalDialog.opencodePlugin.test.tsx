@@ -28,7 +28,13 @@ const waiting: InstalledGuest = {
   capabilities: { requested: ['opencodePlugin'], granted: [] },
 };
 
-describe('the approval dialog for an extension that ships an OpenCode plugin', () => {
+const linkOnly: InstalledGuest = {
+  id: 'deploy-log', name: 'Deploy Log', icon: 'rocket', source: 'path', enabled: true, version: '1.0.0', marks: true,
+  service: { runtime: 'host', granted: false },
+  capabilities: { requested: ['service', 'marks'], granted: [] },
+};
+
+describe('the approval dialog for an extension that ships an OpenCode plugin or shows marks', () => {
   let win: Window;
   let root: Root;
   let previous: Array<readonly [string, PropertyDescriptor | undefined]>;
@@ -62,6 +68,21 @@ describe('the approval dialog for an extension that ships an OpenCode plugin', (
       <GuestApprovalDialog guest={guest} busy={false} onApprove={() => {}} onDecline={() => {}} onDismiss={() => {}} />
     </I18nProvider>,
   ));
+
+  test('asks for the marks as their own row and says what a click opens', async () => {
+    await render(null);
+    await render(linkOnly);
+    const withoutPanel = document.body.textContent ?? '';
+    expect(withoutPanel).toContain('Show marks in the sidebar');
+    expect(withoutPanel).toContain('Small icons with a tooltip on the sessions and worktrees it names.');
+    expect(withoutPanel).toContain('A click opens the link it gives.');
+    expect(withoutPanel).not.toContain('A click opens its panel.');
+
+    await render({ ...linkOnly, entry: 'panel/index.html' });
+    const withPanel = document.body.textContent ?? '';
+    expect(withPanel).toContain('A click opens its panel.');
+    expect(withPanel).not.toContain('A click opens the link it gives.');
+  });
 
   test('asks for the plugin as its own row, with the line that it runs inside OpenCode', async () => {
     await render(null);

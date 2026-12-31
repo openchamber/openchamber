@@ -48,7 +48,7 @@ const mountBody = async (root: string, project: Project, listed = true) => {
   const { SyncProvider } = await import('@/sync/sync-context');
   const sdk = OpenCode.make({ baseUrl: 'http://working-repositories.test', fetch: () => new Promise<Response>(() => undefined) });
   const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
-  const { createWebAPIs } = await import('../../../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../../../browser/src/api/index');
   const { terminateWorkerPoolsForTests } = await import('@/contexts/DiffWorkerProvider');
   const { getRuntimeKey } = await import('@/lib/runtime-switch');
   const { buildDiffFileFingerprint, reviewedFilesScopeKey } = await import('@/lib/reviewedFiles');

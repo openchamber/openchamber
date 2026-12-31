@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -8,7 +8,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '..', '..', '..', '..', '..');
 
 export const SETTINGS_REGISTRY_SNAPSHOT_PATHS = [
-  'packages/web/server/lib/settings/settings-registry.json',
+  ...(existsSync(resolve(repoRoot, 'packages/web/package.json')) ? ['packages/web/server/lib/settings/settings-registry.json'] : []),
   'packages/vscode/src/settings-registry.json',
 ] as const;
 

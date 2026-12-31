@@ -1,0 +1,143 @@
+namespace core
+
+priv fn cs_browser_target(c: Call, d: u64, action: str, input: u64, out: u64, dest: bool, required: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ref_key = if dest { "to" } else { "ref" }
+    let selector_key = if dest { "toSelector" } else { "selector" }
+    let allow_text = action == "browser.click" || action == "browser.hover"
+    let text = if allow_text { c.cs_read(input, "text")? } else { "" }
+    let reference = c.cs_read(input, ref_key)?
+    let selector = c.cs_read(input, selector_key)?
+    if !reference.is_empty() {
+        let valid = reference.starts_with("e") && reference.len() >= 2 && reference.len() <= 7
+        for i in 1..reference.len() { if reference.byte(i) < '0' || reference.byte(i) > '9' { valid = false } }
+        if !valid { let _ = c.cs_error(d, "$ref_key must be a ref from browser.snapshot, such as e12", 400.0)? }
+    }
+    if required && reference.is_empty() && selector.is_empty() && text.is_empty() {
+        let names = if allow_text { "$ref_key, $selector_key or text" } else { "$ref_key or $selector_key" }
+        let _ = c.cs_error(d, "$action requires $names", 400.0)?
+    }
+    c.cs_put_text(out, ref_key, reference)?
+    c.cs_put_text(out, selector_key, selector)?
+    c.cs_put_text(out, "text", text)?
+}
+
+pub fn cs_browser(c: Call, d: u64, f: u64, action: str, input: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    let tab = c.cs_read(input, "tabId")?
+    if c.cs_length(tab)? > 128.0 { return c.cs_error(d, "tabId must be an id from browser.snapshot tabs", 400.0)? }
+    c.cs_put_text(out, "tabId", tab)?
+    if action == "browser.open" || action == "browser.resize" {
+        let viewport = c.cs_read(input, "viewport")?
+        if viewport.is_empty() {
+            if action == "browser.resize" { return c.cs_error(d, "viewport is required for browser.resize", 400.0)? }
+        } else if !cs_one(["mobile", "tablet", "desktop", "fill"], viewport) { return c.cs_error(d, "viewport must be mobile, tablet, desktop, or fill", 400.0)? }
+        c.cs_put_text(out, "viewport", viewport)?
+        if action == "browser.open" {
+            let url = c.cs_read(input, "url")?
+            if url.is_empty() { return c.cs_error(d, "url is required for browser.open", 400.0)? }
+            let parsed = c.method(core.napi.js_global(c.env, "URL")?, "parse", [c.string(url)?])?
+            if c.cs_nil(parsed)? { return c.cs_error(d, "url must be an absolute http(s) URL", 400.0)? }
+            if !cs_one(["http:", "https:"], c.cs_read(parsed, "protocol")?) { return c.cs_error(d, "url must use http or https", 400.0)? }
+            c.set(out, "url", c.get(parsed, "href")?)?
+        }
+    }
+    if action != "browser.dialog" && c.cs_has(input, "dialog")? {
+        let dialog = c.get(input, "dialog")?
+        if !core.napi.js_is(c.env, dialog, "accept")? && !core.napi.js_is(c.env, dialog, "dismiss")? { return c.cs_error(d, "dialog must be accept or dismiss", 400.0)? }
+        c.set(out, "dialog", dialog)?
+    }
+    if cs_one(["browser.click", "browser.hover", "browser.inspect", "browser.select", "browser.type", "browser.drag", "browser.upload"], action) {
+        cs_browser_target(c, d, action, input, out, false, true)?
+    }
+    let value = c.get(input, "value")?
+    let has_value = core.napi.js_type(c.env, value)? is .Text
+    match action {
+        "browser.capture" => c.cs_put_text(out, "label", c.cs_read(input, "label")?)?,
+        "browser.snapshot" => c.cs_put_text(out, "selector", c.cs_read(input, "selector")?)?,
+        "browser.drag" => cs_browser_target(c, d, action, input, out, true, true)?,
+        "browser.type" => {
+            if !has_value { return c.cs_error(d, "value is required for browser.type", 400.0)? }
+            c.set(out, "value", value)?
+            c.set(out, "submit", c.boolean(c.cs_true(input, "submit")?))?
+        },
+        "browser.select" => {
+            let label = c.get(input, "label")?
+            let has_label = core.napi.js_type(c.env, label)? is .Text
+            if has_label == has_value { return c.cs_error(d, "browser.select requires exactly one of label or value", 400.0)? }
+            if has_label { c.set(out, "label", label)? } else { c.set(out, "value", value)? }
+        },
+        "browser.scroll" => {
+            let dir = c.cs_read(input, "direction")?
+            cs_browser_target(c, d, action, input, out, false, dir.is_empty())?
+            if !dir.is_empty() && !cs_one(["up", "down", "top", "bottom"], dir) { return c.cs_error(d, "direction must be up, down, top, or bottom", 400.0)? }
+            c.cs_put_text(out, "direction", dir)?
+        },
+        "browser.press" => {
+            let key = c.cs_read(input, "key")?
+            if key.is_empty() || c.cs_length(key)? > 40.0 { return c.cs_error(d, "key is required, such as Enter, Escape, Tab or Meta+a", 400.0)? }
+            c.set(out, "key", c.string(key)?)?
+            cs_browser_target(c, d, action, input, out, false, false)?
+        },
+        "browser.dialog" => {
+            let accept = c.get(input, "accept")?
+            if !(core.napi.js_type(c.env, accept)? is .Bool) || (c.cs_has(input, "value")? && !has_value) { return c.cs_error(d, "accept is required for browser.dialog: true to accept, false to dismiss", 400.0)? }
+            c.set(out, "accept", accept)?
+            if has_value { c.set(out, "value", value)? }
+        },
+        "browser.wait" => {
+            let text = c.cs_read(input, "text")?
+            if text.is_empty() { cs_browser_target(c, d, action, input, out, false, true)? } else { c.set(out, "text", c.string(text)?)? }
+            if c.cs_true(input, "gone")? { c.set(out, "gone", c.boolean(true))? }
+            if c.cs_has(input, "timeoutMs")? {
+                let number = core.napi.js_global(c.env, "Number")?
+                let timeout = c.call(number, c.undefined(), [c.get(input, "timeoutMs")?])?
+                if !c.lead_truth(c.method(number, "isFinite", [timeout])?)? || core.napi.js_f64(c.env, timeout)? < 0.0 { return c.cs_error(d, "timeoutMs must be a number of milliseconds", 400.0)? }
+                let math = core.napi.js_global(c.env, "Math")?
+                c.set(out, "timeoutMs", c.method(math, "min", [c.number(15000.0)?, c.method(math, "round", [timeout])?])?)?
+            }
+        },
+        "browser.upload" => {
+            if !c.lead_truth(c.get(d, "browserUploads")?)? { return c.cs_error(d, "Uploads are not available on this server", 503.0)? }
+            c.set(f, "parameters", out)?
+            let request = c.lead_dict(["paths", "directory"], [c.get(input, "paths")?, c.get(f, "directory")?])?
+            return c.cs_then(f, c.lead_invoke(d, "uploadFiles", [request])?, "upload")?
+        },
+        _ => {},
+    }
+    cs_browser_request(c, d, f, action, out)?
+}
+
+priv fn cs_browser_request(c: Call, d: u64, f: u64, action: str, out: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let timeout = if action == "browser.open" || action == "browser.upload" { 45000.0 } else { 20000.0 }
+    let opts = c.lead_dict(["signal", "timeoutMs", "context"], [c.get(f, "signal")?, c.number(timeout)?, c.cs_copy(f, ["directory", "sessionId"])?])?
+    let result = c.method(c.get(d, "browserControl")?, "request", [c.string(action)?, out, opts])?
+    if action == "browser.capture" { return c.cs_then(f, result, "capture")? }
+    result
+}
+
+pub fn cs_browser_next(c: Call, d: u64, f: u64, step: str, result: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if step == "upload" {
+        let out = c.get(f, "parameters")?
+        c.set(out, "upload", c.method(c.get(d, "browserUploads")?, "put", [result])?)?
+        return cs_browser_request(c, d, f, "browser.upload", out)?
+    }
+    if step == "capture" {
+        let input = c.get(f, "input")?
+        let context = c.get(f, "directory")?
+        let directory = c.cs_or(c.cs_string(c.cs_read(input, "directory")?)?, context)?
+        if !c.lead_truth(directory)? { return c.cs_error(d, "directory is required to save a screenshot", 400.0)? }
+        let remote = c.cs_true(result, "machineCapture")?
+        if remote && !c.lead_truth(c.get(f, "context")?)? { return c.cs_error(d, "A capture needs the session folder", 400.0)? }
+        let machine = if remote { c.cs_or(context, c.undefined())? } else { c.undefined() }
+        let request = c.lead_dict(["machineSessionDirectory", "directory", "base64", "mime", "label"], [machine, directory, c.cs_optional(result, "base64")?, c.cs_optional(result, "mime")?, c.get(input, "label")?])?
+        c.set(f, "capture", result)?
+        return c.cs_then(f, c.lead_invoke(d, "writeScreenshot", [request])?, "saved")?
+    }
+    let path = c.text(c.get(result, "path")?)?
+    let out = c.lead_dict(["path", "hint"], [c.string(path)?, c.string("Write ![]($path) in your reply to show this image to the user; it is rendered under your message.")?])?
+    for key in ["url", "title", "viewport", "width", "height"] {
+        let value = c.cs_optional(c.get(f, "capture")?, key)?
+        c.set(out, key, if c.cs_nil(value)? { c.null() } else { value })?
+    }
+    out
+}

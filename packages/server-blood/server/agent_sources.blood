@@ -1,0 +1,252 @@
+namespace server
+
+@derive(Eq)
+priv struct AgentFile {
+    path: str
+    raw: Option<str> = .None
+    dev: u64 = 0
+    inode: u64 = 0
+    mode: u16 = 0
+}
+
+// A definition under the name web shows, and the file its links lead to.
+@derive(Eq)
+priv struct AgentEntry {
+    path: str
+    file: AgentFile
+    // Set when the last name is a link itself. Web deletes that link.
+    link: str = ""
+    link_inode: u64 = 0
+}
+
+priv struct AgentSources {
+    snap: ocagentconfig.Snapshot
+    files: Vec<AgentEntry> = []
+    // Agent files and folders that could not be read, as "$prefix$file".
+    unread: Vec<str> = []
+    budget: u64 = 16777216
+    entries: u64 = 0
+}
+
+// Missing ancestors are allowed for a new definition. A symlink, unreadable
+// directory or non-directory component is never an absent layer.
+priv fn agent_parent(path: str) -> bool needs { std.os.Libc } {
+    if !ocdirlock.below_root(path) { return false }
+    let levels = ocdirlock.levels(path)
+    let last = ""
+    for i in 0..levels.len() - 1 {
+        let st = std.os.lstat(levels[i]) catch { std.os.Errno { code } => return code == std.os.ENOENT && agent_stored(last) }
+        if std.sys.stat_meta(st).kind != .Dir { return false }
+        last = levels[i].clone()
+    }
+    agent_stored(last)
+}
+
+priv fn agent_file(path: str) -> Option<AgentFile> needs { std.os.Libc, std.sys.Fs } {
+    if !agent_parent(path) { return .None }
+    let file = AgentFile { path: path.clone() }
+    let st = std.os.lstat(path) catch {
+        std.os.Errno { code } => {
+            if code == std.os.ENOENT { return .Some(file) }
+            return .None
+        },
+    }
+    if !agent_mine(path, st) { return .None }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 16777216) ?? return .None
+    let now = std.os.lstat(path) ?? return .None
+    if !ocdirlock.same(st, now) { return .None }
+    file.raw = .Some(bytes.to_str() ?? return .None)
+    file.dev = std.sys.stat_dev(st)
+    file.inode = std.sys.stat_ino(st)
+    file.mode = std.sys.stat_mode(st)
+    .Some(file)
+}
+
+// The path without links. A link may lead only to its own config folder or
+// project, given as root, and never into Git's files. agent_file then refuses
+// any link that appears on the resolved path.
+priv fn agent_follow(root: str, path: str) -> Option<str> needs { std.sys.Fs } {
+    let target = std.sys.Fs.resolve(path) ?? return .None
+    if target != path && (!"$target/".starts_with("$root/") || "$target/".contains("/.git/")) { return .None }
+    .Some(target)
+}
+
+priv fn agent_entry(root: str, path: str) -> Option<AgentEntry> needs { std.os.Libc, std.sys.Fs } {
+    let .Some(target) = agent_follow(root, path) else { return .None }
+    let .Some(file) = agent_file(target) else { return .None }
+    let entry = AgentEntry { path: path.clone(), file }
+    if target == path { return .Some(entry) }
+    let parent = std.path.parent(path) ?? return .None
+    let .Some(dir) = agent_follow(root, parent) else { return .None }
+    let place = "$dir${path[parent.len()..path.len()]}"
+    if place == target { return .Some(entry) }
+    let st = std.os.lstat(place) ?? return .None
+    if std.sys.stat_meta(st).kind != .Symlink { return .None }
+    entry.link = place
+    entry.link_inode = std.sys.stat_ino(st)
+    .Some(entry)
+}
+
+priv fn agent_read(mut src: AgentSources, root: str, path: str) -> Option<AgentEntry> needs { std.os.Libc, std.sys.Fs } {
+    for item in src.files { if item.path == path { return .Some(item.clone()) } }
+    let .Some(entry) = agent_entry(root, path) else { return .None }
+    agent_keep(mut src, entry)
+}
+
+priv fn agent_keep(mut src: AgentSources, entry: AgentEntry) -> Option<AgentEntry> {
+    if entry.file.raw is .Some(raw) {
+        if raw.len() > src.budget { return .None }
+        src.budget -= raw.len()
+    }
+    src.files.push(entry.clone())
+    .Some(entry.clone())
+}
+
+// As in web, an unread file is known by its file name. A folder, or a link that
+// may lead to one, can hold any name below it.
+priv fn agent_unread(src: AgentSources) -> bool {
+    let name = src.snap.name
+    for item in src.unread { if item == "$name.md" || name.starts_with("$item/") { return true } }
+    false
+}
+
+// Nothing readable defines this agent, and an unread file may, under a declared
+// name. "Built in" would be a guess, except for the agents OpenCode always has.
+priv fn agent_unproven(src: AgentSources) -> bool {
+    if src.unread.is_empty() { return false }
+    for name in ["build", "plan", "general", "explore"] { if name == src.snap.name { return false } }
+    let found = std.json.Value.parse(ocagentconfig.plan(src.snap, .Config).body) ?? return true
+    field_text(found, "source") == "none"
+}
+
+// One unreadable entry is noted in src.unread and the scan goes on. False is
+// for a scan that is not complete: the folder itself, a limit or a race.
+// open holds the folders being read, so that a link back to one ends there.
+// A link that leads back to itself defines no agent.
+priv fn agent_scan(mut src: AgentSources, root: str, dir: str, prefix: str, mut selected: ocagentconfig.Markdown, mut open: Vec<str>)
+    -> bool needs { std.os.Libc, std.sys.Fs } {
+    let .Some(target) = agent_follow(root, dir) else { return occomposer.link_loop(root, dir) }
+    if open.contains(target) { return true }
+    if open.len() > 64 || !agent_parent(target) { return false }
+    let st = std.os.lstat(target) catch { std.os.Errno { code } => return code == std.os.ENOENT }
+    if std.sys.stat_meta(st).kind != .Dir { return false }
+    let entries = std.sys.Fs.list(target) ?? return false
+    src.entries += entries.len()
+    if src.entries > 4096 { return false }
+    let names: Vec<str> = []
+    for entry in entries { names.push(entry.name.clone()) }
+    names.sort()
+    open.push(target.clone())
+    let pos = names.len()
+    while pos > 0 {
+        pos -= 1
+        let file = names[pos]
+        let path = "$dir/$file"
+        let info = std.os.lstat("$target/$file") ?? return false
+        let linked = std.sys.stat_meta(info).kind == .Symlink
+        if linked && occomposer.link_loop(root, "$target/$file") { continue }
+        if linked {
+            let .Some(end) = agent_follow(root, "$target/$file") else {
+                src.unread.push("$prefix$file")
+                continue
+            }
+            info = std.os.lstat(end) catch {
+                std.os.Errno { code } => {
+                    if code != std.os.ENOENT { src.unread.push("$prefix$file") }
+                    continue
+                },
+            }
+        }
+        if std.sys.stat_meta(info).kind == .Dir {
+            let .Some(inner) = agent_follow(root, path) else { return false }
+            if (try std.sys.Fs.list(inner)).is_err() {
+                src.unread.push("$prefix$file")
+                continue
+            }
+            if !agent_scan(mut src, root, path, "$prefix$file/", mut selected, mut open) { return false }
+        } else if file.ends_with(".md") {
+            let .Some(found) = agent_entry(root, path) else {
+                src.unread.push("$prefix$file")
+                continue
+            }
+            let .Some(item) = agent_keep(mut src, found) else { return false }
+            let .Some(raw) = item.file.raw else { return false }
+            let md = occomposer.skill_markdown(raw)
+            let name = field_text(md.fields, "name")
+            if name.is_empty() { name = "$prefix${file[0..file.len() - 3]}" }
+            if name != src.snap.name { continue }
+            if selected.raw.is_some() { src.snap.extra_definitions = true }
+            else { selected = ocagentconfig.Markdown { path: path.clone(), raw: .Some(raw.clone()) } }
+        }
+    }
+    let _ = open.pop() ?? ""
+    true
+}
+
+priv fn agent_md(mut src: AgentSources, root: str, dir: str) -> Option<ocagentconfig.Markdown> needs { std.os.Libc, std.sys.Fs } {
+    let selected = ocagentconfig.Markdown { path: "${ocdirlock.placed(dir, "agents") ?? return .None}/${src.snap.name}.md" }
+    for folder in ["agents", "agent", "modes", "mode"] {
+        let open: Vec<str> = []
+        if !agent_scan(mut src, root, ocdirlock.placed(dir, folder) ?? return .None, "", mut selected, mut open) { return .None }
+    }
+    if agent_unread(src) { return .None }
+    if selected.raw.is_none() {
+        // Without an entry in files a write to a link like that is refused.
+        if occomposer.link_loop(root, selected.path) { return .Some(selected) }
+        let .Some(candidate) = agent_read(mut src, root, selected.path) else { return .None }
+        selected.raw = candidate.file.raw.clone()
+    }
+    .Some(selected)
+}
+
+priv fn agent_layer(entry: AgentEntry) -> Option<ocagentconfig.Layer> {
+    let doc = std.json.object().finish()
+    if entry.file.raw is .Some(raw) {
+        let .Some(value) = occomposer.parse_config(raw) else { return .None }
+        doc = value.clone()
+    }
+    .Some(ocagentconfig.Layer { path: entry.path.clone(), doc })
+}
+
+// trust_options has already checked the target CLI's CONFIG_DIR override.
+priv fn entity_config_dir(config: Access) -> str {
+    let dirs = config.options.global_dirs
+    if dirs.len() > 2 { dirs[2].clone() } else { dirs[0].clone() }
+}
+
+priv fn agent_sources(config: Access, name: str, project: bool) -> Option<AgentSources> needs { std.os.Libc, std.sys.Fs } {
+    let user = entity_config_dir(config)
+    let src = AgentSources { snap: ocagentconfig.Snapshot { name: name.clone(), trusted: true,
+        user_md: ocagentconfig.Markdown {}, user: ocagentconfig.Layer {} } }
+    let .Some(md) = agent_md(mut src, user, user) else { return .None }
+    src.snap.user_md = md.clone()
+    let .Some(base) = agent_read(mut src, user, "$user/opencode.json") else { return .None }
+    let .Some(extra) = agent_read(mut src, user, "$user/opencode.jsonc") else { return .None }
+    let .Some(layer) = agent_layer(if base.file.raw.is_none() && extra.file.raw.is_some() { extra } else { base }) else { return .None }
+    src.snap.user = layer.clone()
+    if base.file.raw.is_some() && extra.file.raw.is_some() {
+        let .Some(overlay) = agent_layer(extra) else { return .None }
+        src.snap.overlay = overlay.clone()
+    }
+    if project {
+        let base_dir = ocdirlock.placed(config.root, ".opencode") ?? return .None
+        let .Some(local) = agent_md(mut src, config.root, base_dir) else { return .None }
+        src.snap.project_md = local.clone()
+        for key in ["$base_dir/opencode.json", "$base_dir/opencode.jsonc", "${config.root}/opencode.json", "${config.root}/opencode.jsonc"] {
+            let .Some(entry) = agent_read(mut src, config.root, key) else { return .None }
+            if entry.file.raw.is_some() || src.snap.project.path.is_empty() {
+                let .Some(item) = agent_layer(entry) else { return .None }
+                src.snap.project = item.clone()
+                if entry.file.raw.is_some() { break }
+            }
+        }
+    }
+    if !config.options.config_path.is_empty() {
+        // A file named on its own has no folder to keep its links in.
+        let path = config.options.config_path
+        let .Some(entry) = agent_read(mut src, path, path) else { return .None }
+        let .Some(custom) = agent_layer(entry) else { return .None }
+        src.snap.custom = custom.clone()
+    }
+    .Some(src)
+}

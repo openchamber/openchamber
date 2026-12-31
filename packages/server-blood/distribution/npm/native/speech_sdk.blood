@@ -1,0 +1,61 @@
+namespace core
+
+priv fn speech_mime(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.sp_absent(c.arg(0))? { return c.string("audio/mpeg")? }
+    let mime = c.text(c.method(c.arg(0),"toLowerCase",[])?)?.split(";")[0].trim()
+    if c.sp_yes(c.arg(1))? {
+        return c.string(match mime {
+            "audio/ogg" => "ogg", "audio/wav" | "audio/wave" => "wav",
+            "audio/mpeg" | "audio/mp3" => "mp3", "audio/mp4" => "mp4", "audio/flac" => "flac", _ => "webm",
+        })?
+    }
+    match mime {
+        "audio/mpeg" | "audio/mp3" => c.string("audio/mpeg")?,
+        "audio/wav" | "audio/x-wav" | "audio/wave" | "audio/vnd.wave" => c.string("audio/wav")?,
+        "audio/x-flac" => c.string("audio/flac")?,
+        "audio/ogg" | "audio/opus" | "audio/flac" | "audio/aac" | "audio/mp4" | "audio/webm" => c.string(mime)?,
+        _ => c.null(),
+    }
+}
+priv fn speech_client_options(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let stt = c.sp_yes(c.arg(1))?
+    let base = c.call(c.arg(2),c.undefined(),[c.get(input,"baseURL")?])?
+    let url = c.get(base,"value")?
+    if c.sp_yes(c.get(base,"error")?)? { core.napi.js_raise(c.env,"Error",c.text(c.get(base,"error")?)?)? }
+    if stt && !c.sp_yes(url)? { core.napi.js_raise(c.env,"Error","Custom server URL is required")? }
+    let end = c.call(c.arg(3),c.undefined(),[c.get(input,"endpointPath")?])?
+    let path = c.get(end,"value")?
+    if c.sp_yes(c.get(end,"error")?)? { core.napi.js_raise(c.env,"Error",c.text(c.get(end,"error")?)?)? }
+    if c.sp_yes(path)? && !c.sp_yes(url)? { core.napi.js_raise(c.env,"Error","A custom endpoint path needs a custom server URL")? }
+    let provider = c.get(input,"providerKey")?
+    let key = if c.sp_absent(provider)? || (stt && !c.sp_yes(provider)?) { c.get(input,"apiKey")? } else { provider }
+    if !c.sp_yes(url)? && !c.sp_yes(key)? { return c.null() }
+    let out = c.object()?
+    let opts = c.object()?
+    c.set(opts,"redirect",c.string("manual")?)?
+    c.set(out,"fetchOptions",opts)?
+    c.set(out,"apiKey",if c.sp_yes(key)? { key } else { c.string("not-required")? })?
+    if c.sp_yes(provider)? { c.set(out,"logLevel",c.string("off")?)? }
+    if c.sp_yes(url)? { c.set(out,"baseURL",url)? }
+    if c.sp_yes(path)? {
+        let rewrite = c.object()?
+        c.set(rewrite,"endpointPath",path)?
+        c.set(rewrite,"defaultPath",c.string(if stt { "/audio/transcriptions" } else { "/audio/speech" })?)?
+        c.set(out,"fetch",c.call(c.arg(4),c.undefined(),[rewrite])?)?
+    }
+    out
+}
+priv fn speech_key(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for id in ["openai","codex","chatgpt"] {
+        let value = c.get(c.arg(0),id)?
+        if !c.sp_yes(value)? { continue }
+        if core.napi.js_type(c.env,value)? == .Text { return value }
+        for name in ["access","token"] {
+            let token = c.get(value,name)?
+            if c.sp_yes(token)? { return token }
+        }
+        break
+    }
+    c.null()
+}

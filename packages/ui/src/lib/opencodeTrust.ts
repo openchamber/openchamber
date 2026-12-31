@@ -27,7 +27,7 @@ const refusalSchema = z.object({ code: z.literal(OPENCODE_TRUST_REQUIRED), direc
 export type OpenCodeTrustItem = z.infer<typeof itemSchema>;
 type OpenCodeTrustAssessment = z.infer<typeof assessmentSchema>;
 
-export type OpenCodeTrustChoice = 'trust' | 'skip';
+export type OpenCodeTrustChoice = 'trust' | 'skip' | 'cancel';
 type OpenCodeTrustOutcome = 'saved' | 'failed' | 'changed' | 'skipped';
 
 type PendingOpenCodeTrustRequest = {
@@ -38,7 +38,8 @@ type PendingOpenCodeTrustRequest = {
 
 let pendingRequest: PendingOpenCodeTrustRequest | null = null;
 const listeners = new Set<() => void>();
-const inFlight = new Map<string, { request: Promise<boolean>; spellings: Set<string>; owners: Map<() => boolean, boolean> }>();
+type TrustOwner = { isCurrent: () => boolean; wantsPrompt: () => boolean };
+const inFlight = new Map<string, { request: Promise<boolean>; spellings: Set<string>; owners: TrustOwner[] }>();
 const declined = new Set<string>();
 const paused = new Map<string, string>();
 let promptQueue: Promise<unknown> = Promise.resolve();
@@ -63,7 +64,7 @@ export const settleOpenCodeTrust = (choice: OpenCodeTrustChoice): Promise<OpenCo
 
 subscribeRuntimeEndpointWillChange(() => {
   runtimeGeneration += 1;
-  void pendingRequest?.settle('skip');
+  void pendingRequest?.settle('cancel');
   inFlight.clear();
   declined.clear();
   paused.clear();
@@ -138,9 +139,9 @@ const askForTrust = (requestedDirectory: string, assessment: OpenCodeTrustAssess
       directory: current.directory,
       items: current.items,
       settle: async (choice) => {
-        if (choice === 'skip') {
+        if (choice !== 'trust') {
           declined.add(`${current.directory}\n${current.fingerprint}`);
-          if (!activation) pauseFolder(current.directory, spellings);
+          if (choice === 'skip' && !activation) pauseFolder(current.directory, spellings);
           pendingRequest = null;
           emitChange();
           resolve(false);
@@ -150,6 +151,7 @@ const askForTrust = (requestedDirectory: string, assessment: OpenCodeTrustAssess
         try {
           answer = await recordTrust(requestedDirectory, current, activation);
         } catch (error) {
+          if (generation !== runtimeGeneration) return 'skipped';
           console.warn('[opencode-trust] Failed to save the answer:', error);
           return 'failed';
         }
@@ -174,7 +176,8 @@ const alwaysCurrent = () => true;
 
 export const requestOpenCodeTrust = (directory: string, {
   deliberate, background = false, throwOnError = false, alias, activation = false, isCurrent = alwaysCurrent,
-}: { deliberate: boolean; activation?: boolean; background?: boolean; throwOnError?: boolean; alias?: string; isCurrent?: () => boolean }): Promise<boolean> => {
+  wantsPrompt = () => deliberate,
+}: { deliberate: boolean; activation?: boolean; background?: boolean; throwOnError?: boolean; alias?: string; isCurrent?: () => boolean; wantsPrompt?: () => boolean }): Promise<boolean> => {
   const generation = runtimeGeneration;
   const ownsRequest = () => generation === runtimeGeneration && isCurrent();
   if (!ownsRequest()) return Promise.resolve(false);
@@ -188,14 +191,15 @@ export const requestOpenCodeTrust = (directory: string, {
     },
   );
   const requestKey = activation ? `${directory}\nactivation` : directory;
+  const owner: TrustOwner = { isCurrent, wantsPrompt };
   const existing = inFlight.get(requestKey);
   if (existing) {
     if (alias) existing.spellings.add(alias);
-    if (deliberate || !existing.owners.has(isCurrent)) existing.owners.set(isCurrent, deliberate);
+    existing.owners.push(owner);
     return resultForCaller(existing.request);
   }
   const spellings = new Set([directory, ...(alias ? [alias] : [])]);
-  const owners = new Map([[isCurrent, deliberate]]);
+  const owners = [owner];
   const stillDeclined = (resolved: string): false => {
     if (paused.has(resolved) && [...spellings].some((spelling) => !paused.has(spelling))) {
       pauseFolder(resolved, spellings);
@@ -205,11 +209,10 @@ export const requestOpenCodeTrust = (directory: string, {
   };
   const currentIntent = () => {
     if (generation !== runtimeGeneration) return null;
-    if (owners.size === 1 && owners.has(alwaysCurrent)) return deliberate ? 'deliberate' : 'background';
     let hasBackgroundOwner = false;
-    for (const [current, wantsPrompt] of owners) {
+    for (const { isCurrent: current, wantsPrompt } of owners) {
       if (!current()) continue;
-      if (wantsPrompt) return 'deliberate';
+      if (wantsPrompt()) return 'deliberate';
       hasBackgroundOwner = true;
     }
     return hasBackgroundOwner ? 'background' : null;

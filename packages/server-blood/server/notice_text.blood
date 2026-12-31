@@ -1,0 +1,244 @@
+namespace server
+
+// Titles and texts of agent notices, as web's template-runtime.ts,
+// ready-notice.ts and message.ts build them.
+
+priv fn notice_units(text: str) -> u64 {
+    let units: u64 = 0
+    for c in text.chars() { units += if c > 65535 { 2 } else { 1 } }
+    units
+}
+
+// Limits count UTF-16 units, as on web.
+priv fn notice_short(text: str, limit: u64) -> str {
+    if notice_units(text) <= limit { return text.clone() }
+    "${queue_prefix(text,limit)}..."
+}
+
+priv fn notice_phone(prefix: str, text: str) -> str {
+    let detail = notice_short(plain_trim(text),250)
+    if detail.is_empty() || prefix.is_empty() { detail } else { "$prefix: $detail" }
+}
+
+priv fn notice_locale(value: str) -> str {
+    let wanted = std.text.ascii_lower_str(plain_trim(value)).replace("_","-")
+    if wanted.is_empty() { return "en" }
+    let tags = NOTICE_LOCALES.split(" ")
+    for tag in tags { if std.text.ascii_lower_str(tag) == wanted { return tag.clone() } }
+    for tag in tags { if wanted.starts_with("${std.text.ascii_lower_str(tag)}-") { return tag.clone() } }
+    "en"
+}
+
+// "build-agent" is "Build Agent". Only the first letter changes.
+priv fn notice_words(raw: str, breaks: str, versions: bool = false) -> str {
+    let tokens: Vec<str> = []
+    let word = ""
+    for c in raw.trim().chars() {
+        if breaks.contains(std.text.from_scalar(c)) || (breaks.contains(" ") && plain_space(c)) {
+            if !word.is_empty() { tokens.push(std.mem.replace(mut word,"")) }
+        } else { std.text.push_char(mut word,c) }
+    }
+    if !word.is_empty() { tokens.push(word) }
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < tokens.len() {
+        let token = tokens[i].clone()
+        i += 1
+        // "4-6" in a model id is version 4.6.
+        if versions && i < tokens.len() && plain_number(token) && plain_number(tokens[i]) {
+            token = "$token.${tokens[i]}"
+            i += 1
+        }
+        let first = std.text.decode_char(token,0)
+        out.push("${std.text.upper(token[0..first.len])}${token[first.len..token.len()]}")
+    }
+    std.text.join(out," ")
+}
+
+priv fn notice_agent(step: NoticeStep) -> str {
+    if step.agent.is_empty() { "Agent" } else { notice_words(step.agent,"-_ ") }
+}
+
+priv fn notice_fill(template: str, values: Map<str,str>) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < template.len() {
+        let open = template.find_from("{",i) ?? break
+        let end = open + 1
+        while end < template.len() && (std.text.is_ascii_alnum(template.byte(end)) || template.byte(end) == 95) { end += 1 }
+        if end == open + 1 || end == template.len() || template.byte(end) != 125 {
+            out.push(template[i..open+1])
+            i = open + 1
+            continue
+        }
+        out.push(template[i..open])
+        out.push(values.lookup(template[open+1..end].clone()) ?? "")
+        i = end + 1
+    }
+    out.push(template[i..template.len()])
+    out
+}
+
+priv fn notice_folder(path: str) -> str {
+    let parts = path.split("/")
+    while parts.len() > 0 {
+        let last = parts.pop() ?? break
+        if !last.is_empty() { return last }
+    }
+    ""
+}
+
+priv fn notice_same(path: str, other: str) -> bool {
+    std.text.trim_matches("x$path","/") == std.text.trim_matches("x$other","/")
+}
+
+priv fn notice_project(config: Access, settings: std.json.Value) -> str needs { ocrepo.Native } {
+    for chats in [chats_root(config),"${config.options.home}/.config/openchamber/chats"] {
+        if config.root == chats || config.root.starts_with("$chats/") { return "Chats" }
+    }
+    let rows = push_get(settings,"projects")
+    let places: Vec<str> = [config.root.clone()]
+    // A worktree goes by the project of its main checkout.
+    if ocrepo.bind(config.root) is .Some(repo) && repo.common_dir.ends_with("/.git") {
+        places.push(repo.common_dir[0..repo.common_dir.len()-5].clone())
+    }
+    for place in places {
+        for i in 0..rows.len() {
+            let row = rows.at(i) ?? continue
+            if push_text(row,"path").is_empty() || !notice_same(push_text(row,"path"),place) { continue }
+            let label = push_text(row,"label").trim()
+            return if label.is_empty() { notice_folder(place) } else { label }
+        }
+    }
+    notice_folder(config.root)
+}
+
+priv fn notice_branch(config: Access) -> str needs { std.sys.Fs, ocrepo.Native } {
+    let .Some(repo) = ocrepo.bind(config.root) else { return "" }
+    let head = (std.sys.Fs.read_text("${repo.git_dir}/HEAD") ?? return "").trim()
+    if head.starts_with("ref: refs/heads/") { head[16..head.len()].clone() } else { "HEAD" }
+}
+
+priv fn notice_parts(content: std.json.Value) -> str {
+    let parts: Vec<str> = []
+    for i in 0..content.len() {
+        let part = content.at(i) ?? continue
+        if push_text(part,"type") != "text" { continue }
+        let text = push_text(part,"text")
+        if text.is_empty() { text = push_text(part,"content") }
+        if !text.is_empty() { parts.push(text) }
+    }
+    plain_trim(std.text.join(parts,"\n"))
+}
+
+priv fn notice_reply(config: Access, session: str, message: str) -> str needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let .Some(page) = queue_read(config,"/api/session/$session/message?limit=5",3000) else { return "" }
+    let rows = if page.is_array() { page } else { push_get(page,"data") }
+    let stopped = std.json.Value.Null
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? continue
+        if push_text(row,"type") != "assistant" { continue }
+        if !message.is_empty() && push_text(row,"id") == message { return notice_parts(push_get(row,"content")) }
+        if stopped.is_null() && push_text(row,"finish") == "stop" { stopped = row }
+    }
+    notice_parts(push_get(stopped,"content"))
+}
+
+priv fn notice_template(templates: std.json.Value, kind: str, title: str, message: str) -> (str,str) {
+    let entry = push_get(templates,kind)
+    let own_title = push_text(entry,"title")
+    let own_message = push_text(entry,"message")
+    (if plain_trim(own_title).is_empty() { title.clone() } else { own_title }, if plain_trim(own_message).is_empty() { message.clone() } else { own_message })
+}
+
+priv fn notice_compose(config: Access, event: NoticeEvent, session: std.json.Value, settings: std.json.Value, owner: str) -> PushNotice
+    needs { http.Client, std.sys.Fs, std.os.Libc, ocrepo.Native } {
+    let texts = notice_texts(notice_locale(push_text(settings,"locale")))
+    let templates = push_get(settings,"notificationTemplates")
+    let turn = event.kind == "ready" || event.kind == "error"
+    // Web fills in the agent and model only for a finished turn.
+    let step = if event.kind == "ready" { event.step.clone() } else { NoticeStep {} }
+    // What stays when a template resolves to nothing.
+    let title = ""
+    let body = ""
+    let key = event.kind.clone()
+    let preset = "{last_message}"
+    match event.kind {
+        "ready" => {
+            title = notice_fill(texts.ready_title,notice_one("agent_name",notice_agent(step)))
+            let model = if step.model.is_empty() { "Assistant" } else { notice_words(step.model,"-_",true) }
+            body = notice_fill(texts.ready_message,notice_one("model_name",model))
+            preset = texts.ready_message.clone()
+            key = if !owner.is_empty() && !push_get(templates,"subtask").is_null() { "subtask" } else { "completion" }
+        },
+        "error" => { title = texts.error_title.clone(); body = texts.error_body.clone() },
+        "question" => {
+            let head = std.text.ascii_lower_str(event.header)
+            title = if notice_pair(head,"plan","mode") { texts.plan_title.clone() } else if notice_pair(head,"build","agent") { texts.build_title.clone() }
+                else if event.header.is_empty() { texts.question_title.clone() } else { event.header.clone() }
+            body = if event.text.is_empty() { texts.question_body.clone() } else { event.text.clone() }
+        },
+        _ => {
+            title = texts.permission_title.clone()
+            body = if event.text.is_empty() { texts.permission_body.clone() } else { event.text.clone() }
+            key = "question"
+        },
+    }
+    let default_title = match event.kind { "ready" => texts.ready_title, "error" => texts.error_title, "question" => texts.question_title, _ => texts.permission_title }
+    let (head,text) = notice_template(templates,key,default_title,preset)
+    let last = if !turn { if event.kind == "permission" { body.clone() } else if event.text.is_empty() { event.header.clone() } else { event.text.clone() } }
+        else {
+            let raw = if event.text.is_empty() { notice_reply(config,event.session,event.step.id) } else { event.text.clone() }
+            let limit = push_get(settings,"maxLastMessageLength").as_f64() ?? 250.0
+            notice_short(plain_text(raw),if limit <= 0.0 { 250 } else if limit >= 1000.0 { 1000 } else { limit.to_u64() })
+        }
+    let name = push_text(session,"title")
+    let values = notice_one("session_name",name)
+    values.insert("last_message",last.clone())
+    values.insert("agent_name",notice_agent(step))
+    values.insert("model_name",if step.model.is_empty() { "Assistant" } else { notice_words(step.model,"-_") })
+    values.insert("session_id",push_text(session,"id"))
+    values.insert("worktree",config.root.clone())
+    if "$head$text".contains("{project_name}") { values.insert("project_name",notice_project(config,settings)) }
+    if "$head$text".contains("{branch}") { values.insert("branch",notice_branch(config)) }
+    let shown = notice_fill(head,values)
+    if !shown.is_empty() { title = shown }
+    let told = notice_fill(text,values)
+    if !told.is_empty() && (!text.contains("{last_message}") || !plain_trim(last).is_empty()) { body = told }
+    let target = if turn && !session.is_null() { notice_target(event.step.id,session) } else { "" }
+    let id = push_text(session,"id")
+    let url = if id.is_empty() { "/" } else if target.is_empty() { "/?session=$id" } else { "/?session=$id&message=$target" }
+    let phone = match event.kind { "ready" => notice_phone("",last), "error" => notice_phone("Error",last), _ => event.phone.clone() }
+    PushNotice { title, body, tag: "${event.kind}-${event.session}", session: id, phone, url, message: target, name, cause: event.cause.clone() }
+}
+
+priv fn notice_one(key: str, value: str) -> Map<str,str> {
+    let values: Map<str,str> = Map.new()
+    values.insert(key.clone(),value.clone())
+    values
+}
+
+// A side chat shows its reply inside the original chat, so the link opens
+// the chat and not the message.
+priv fn notice_target(message: str, session: std.json.Value) -> str {
+    let link = notice_link(session)
+    if !safe_id(message) || (push_text(link,"kind") == "btw" && !push_text(link,"originalSessionID").is_empty()) { return "" }
+    message.clone()
+}
+
+// "Plan mode", with any space or none between the words.
+priv fn notice_pair(text: str, first: str, second: str) -> bool {
+    let from: u64 = 0
+    while from < text.len() {
+        let at = text.find_from(first,from) ?? return false
+        let i = at + first.len()
+        while i < text.len() {
+            let next = std.text.decode_char(text,i)
+            if !plain_space(next.c) { break }
+            i += next.len
+        }
+        if text[i..text.len()].starts_with(second) { return true }
+        from = at + 1
+    }
+    false
+}

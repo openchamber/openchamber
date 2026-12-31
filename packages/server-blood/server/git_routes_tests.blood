@@ -1,0 +1,122 @@
+namespace server
+
+// Real HTTP bytes through the real admission, folder rule and handlers.
+priv layer GitRoutesApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, person: str): http.App
+    needs { IndexProcess, http.Client, occapabilities.Idna, ocpairing.Native, ocrepo.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/api/git/blame", 89)?
+        b.add(http.Method.Post, "/api/vcs/init", 2630)?
+    }
+    fn handle(mut req: http.Request) -> http.Response {
+        let meta = http.RequestMeta { request_id: 7, conn_id: http.ConnId { slot: 1, gen: 1 }, route_id: req.route_id }
+        let scope = project_dispatch(req, config)
+        if admission(req, scope.config, BrowserSession {}) is .Reply(answer) { return answer }
+        if scope.refused is .Some(answer) { return answer }
+        if req.route_id == 89 { return git_blame(req, meta, scope.config, config.profile.path, pages) }
+        let .Reply(answer) = git_init(req, meta, scope.config, person, pages) else { return problem(500, "Unexpected outcome") }
+        answer
+    }
+}
+
+priv fn blame_of(root: str, path: str) -> http.TestReq {
+    let name = ""
+    std.enc.push_percent(mut name, path, .Component)
+    http.TestReq.get("/api/git/blame?directory=$root&path=$name").host("localhost:4321").bearer(TEST_TOKEN)
+}
+
+priv fn shell(root: str, home: str, script: str) needs { std.sys.Process, std.test.Asserts } {
+    let cmd = std.sys.command("/bin/sh")
+    cmd.cwd = root.clone()
+    cmd.env = .Some(["PATH=/usr/bin:/bin", "HOME=$home", "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=Олена",
+        "GIT_AUTHOR_EMAIL=test@example.invalid", "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.invalid",
+        "GIT_AUTHOR_DATE=1700000000 +0000", "GIT_COMMITTER_DATE=1700000000 +0000"])
+    cmd.args = ["-ec", "umask 077; $script"]
+    let done: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    if done.is_none() { std.test.fail_msg(script) }
+}
+
+test "blame names the commit of every line and refuses what is not a file of the project" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, IndexProcess, ocrepo.Native, occapabilities.Idna, ocpairing.Native, http.Client.Stub(http.ClientStubConfig { routes: [] }) } {
+        let config = file_fixture("git-blame")?
+        let root = config.root.clone()
+        let home = config.profile.path.clone()
+        let outside = "/tmp/opencode/git-blame-outside"
+        shell("/tmp", home, "rm -rf $root $outside; mkdir -p $root $outside; echo secret > $outside/secret.txt")
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        live(pages)
+        provide { GitRoutesApp(config, pages, "/home/person") } {
+            std.sys.write_text("$root/new.txt", "new\n")?
+            // A folder without a repository is a failure. One without a commit is an answer.
+            sent(blame_of(root, "new.txt"), 500, "not a git repository")
+            shell(root, home, "git init -q -b main")
+            sent(blame_of(root, "new.txt"), 200, r#"{"kind":"untracked"}"#)
+            shell(root, home, "mkdir src '..config'; printf 'one\\ntwo\\n' > src/a.txt; printf 'x\\n' > '..config/a [b].txt'; git add src ..config; git commit -qm перший; printf 'one\\nTWO\\n' > src/a.txt; git commit -qam second; printf 'one\\nTWO\\nthree' > src/a.txt")
+            sent(blame_of(root, "src/a.txt"), 200, "\"lines\":[0,1,-1],\"text\":\"one\\nTWO\\nthree\"}")
+            sent(blame_of(root, "$root/src/a.txt"), 200, "\"author\":\"Олена\",\"authorTime\":1700000000,\"summary\":\"перший\"")
+            sent(blame_of(root, "..config/a [b].txt"), 200, "\"lines\":[0]")
+            shell(root, home, "ln -s $outside linked; ln -s src inside; ln -s src/a.txt leaf; head -c 1000001 /dev/zero > big; cp big $outside/big; git add big; printf 'a\\0b\\n' > binary; : > empty; printf 'caf\\351\\r\\nb\\r\\n' > legacy; yes '' | head -n 50000 > full; yes '' | head -n 50001 > dense; git add binary empty legacy full dense; git commit -qm more; rm -f gone; echo gone > gone; git add gone; git commit -qm gone; rm gone")
+            sent(blame_of(root, "inside/a.txt"), 200, "\"lines\":[0,1,-1]")
+            for path in ["../git-blame-outside/secret.txt", "$outside/secret.txt", "linked/secret.txt", "linked/big", "leaf", "gone", "src", "src/none.txt"] {
+                sent(blame_of(root, path), 404, r#"{"error":"File not found in repository"}"#)
+            }
+            sent(blame_of(root, "big"), 200, r#"{"kind":"too-large"}"#)
+            sent(blame_of(root, "dense"), 200, r#"{"kind":"too-large"}"#)
+            sent(blame_of(root, "full"), 200, r#"{"kind":"blame""#)
+            sent(blame_of(root, "binary"), 200, "\"lines\":[0],\"text\":\"a\\u0000b\\n\"")
+            sent(blame_of(root, "empty"), 200, r#"{"kind":"blame","commits":[],"lines":[],"text":""}"#)
+            sent(blame_of(root, "legacy"), 200, "\"text\":\"café\\r\\nb\\r\\n\"")
+            // The answer must not describe lines a filter moved, and a read must not start the monitor.
+            shell(root, home, "git config filter.sorted.clean sort; git config core.fsmonitor 'touch $outside/ran; false'; printf 'src/a.txt filter=sorted\\n' > .gitattributes; printf 'b\\na\\n' > src/a.txt")
+            sent(blame_of(root, "src/a.txt"), 200, r#"{"kind":"converted"}"#)
+            assert !std.sys.Fs.exists("$outside/ran")?
+            // Nobody without a sign-in, and no folder the server was not opened in.
+            assert http.call_req(http.TestReq.get("/api/git/blame?directory=$root&path=src/a.txt").host("localhost:4321")).status == 401
+            assert http.call_req(blame_of(root, "src/a.txt").header("origin", "https://example.invalid")).status == 403
+            assert http.call_req(blame_of(outside, "secret.txt")).status == 403
+            sent(http.TestReq.get("/api/git/blame?directory=$root").host("localhost:4321").bearer(TEST_TOKEN), 400, "directory and path parameters are required")
+        }
+    }
+}
+
+priv fn init_in(folder: str) -> http.TestReq {
+    let encoded = ""
+    std.enc.push_percent(mut encoded, folder, .Component)
+    http.TestReq.post("/api/vcs/init").host("localhost:4321").bearer(TEST_TOKEN).header("x-opencode-directory", encoded)
+}
+
+test "Initialize Git reaches OpenCode only for a folder of the project that may change" {
+    if !(std.os.target() is .Linux) { return }
+    let conflict = r#"{"_tag":"ConflictError","message":"Project already has version control"}"#
+    let core = http.ClientStubConfig { routes: [
+        http.StubRoute.text(.Post, .Exact { path: "/api/vcs/init" }, 409, conflict),
+    ] }
+    provide { std.sys.Host, std.os.Libc, IndexProcess, ocrepo.Native, occapabilities.Idna, ocpairing.Native, http.Client.Stub(move core) } {
+        let config = file_fixture("git-init")?
+        let root = config.root.clone()
+        config.upstream = 1
+        config.upstream_auth = "Basic fixture"
+        config.options = octrust.Options { home: "/tmp/opencode/git-init-home", global_dirs: [] }
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        live(pages)
+        provide { GitRoutesApp(config, pages, "/home/person") } {
+            sent(init_in(root), 403, "Git writes not authorized")
+        }
+        config.git_writes = true
+        provide { GitRoutesApp(config, pages, "/home/person") } {
+            // OpenCode's own answer reaches the button.
+            sent(init_in(root), 409, conflict)
+            let bare = http.TestReq.post("/api/vcs/init").host("localhost:4321")
+            sent(bare.bearer(TEST_TOKEN), 400, r#"{"_tag":"InvalidRequestError","message":"Choose a project directory before initializing Git.","field":"location"}"#)
+            assert http.call_req(http.TestReq.post("/api/vcs/init").host("localhost:4321").header("x-opencode-directory", root)).status == 401
+            assert http.call_req(init_in(root).header("origin", "https://example.invalid")).status == 403
+            for folder in ["/tmp/opencode", "$root/sub", "/", "/home/person"] { assert http.call_req(init_in(folder)).status == 403 }
+            sent(http.TestReq.post("/api/vcs/init?location%5Bdirectory%5D=/tmp/opencode").host("localhost:4321").bearer(TEST_TOKEN), 403, "Directory not authorized")
+        }
+        provide { GitRoutesApp(config, pages, root) } {
+            sent(init_in(root), 400, "Git is not initialized in the home directory: a repository there covers every file you own.")
+        }
+    }
+}

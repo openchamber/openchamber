@@ -3,7 +3,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { buildBuiltInExtensions } from './build-builtin-extensions.mjs';
-import { readBuiltInRegistry } from '../packages/web/server/lib/guests/builtins.js';
+import { validateRegistry } from '../packages/extensions/validate.mjs';
+const { version } = await Bun.file(new URL('../package.json', import.meta.url)).json();
+const readBuiltInRegistry = (root) => validateRegistry(root, version);
 
 const roots = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map((root) => fs.rm(root, { recursive: true, force: true }))); });

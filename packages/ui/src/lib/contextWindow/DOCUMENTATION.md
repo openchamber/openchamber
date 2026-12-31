@@ -27,7 +27,9 @@ with the owner's runtime; the web opens a same-origin popup with
   from the panel's state what to do (`toggleContextPanel`) joins that list;
   an entry point that writes or reads panel state any other way talks to the
   main window's hidden copy. A forwarded call returns null, because a tab id
-  it would return belongs to the other window.
+  it would return belongs to the other window. `showSharedContextPanels`
+  is not routed: the rail of the window that holds the panel calls it, and a
+  detached main window has no such rail.
 - The owner queues forwarded actions until its panel window says
   `panel-hello`, and again after `panel-gone` while a panel window reloads,
   so a click during startup or a reload is not lost. A panel window that
@@ -70,6 +72,16 @@ with the owner's runtime; the web opens a same-origin popup with
   (`open-session`), because the transcript is the owner's; the extension's
   call settles when the owner answers (`session-opened`), with the owner's
   error when it could not open the session.
+- Before the owner sends or queues a message with comments, it asks the panel
+  window to save the comment edits open there (`save-comment-edits`) and takes
+  the saved texts from the answer (`comment-edits-saved`), because the shared
+  storage may arrive later. A refusal, such as an emptied edit, holds the send.
+  A closed panel window is not asked, and one that does not start
+  (`comment-edits-saving`) in `COMMENT_EDITS_ANSWER_MS` does not block the send.
+  The request expires shortly before that (`expiresAt`): a panel window that was
+  frozen must not save after the send, since its older comments would overwrite
+  the newer ones in shared storage. Once started it gets longer, because an image it attaches is read by the owner
+  first.
 - The panel window's zone layout is its own. It persists placement, zone
   sizes and its tabs in `openchamber.context-window.v1` (`storage.ts`), never
   in `ui-store`, so `followZonePlacementOfOtherWindows` never carries its

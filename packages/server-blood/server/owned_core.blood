@@ -1,0 +1,262 @@
+namespace server
+
+priv shareable extern service CoreChannel {
+    fn exchange(input: [u8], mut out: [u8]) -> u64 = "occore_exchange"
+}
+
+priv struct CoreCall {
+    pid: u64,
+    generation: str,
+    binding: str,
+    execution: str,
+    id: str,
+    action: str,
+    session: str,
+    input: std.json.Value,
+    registered: Option<ocissuer.Channel> = .None,
+}
+
+priv fn core_exchange(request: str) -> Option<std.json.Value> needs { CoreChannel, ochandoff.Channel } {
+    if !ochandoff.live() || request.len() >= 1048576 { return .None }
+    let buf = std.bytes.Bytes.zeroed(1048576)
+    let size = CoreChannel.exchange(std.bytes.of_str(request), mut buf.slice_mut(0, 1048576))
+    if size == 0 || size >= 1048576 || !ochandoff.live() { return .None }
+    let raw = std.text.from_utf8_slice(buf.slice_mut(0, size)) ?? return .None
+    let doc = std.json.Value.parse(opencode_text(raw)) ?? return .None
+    if !answer_unique(doc) { return .None }
+    .Some(move doc)
+}
+
+priv fn core_status(call: CoreCall, kind: str, suffix: str = "") -> str needs { CoreChannel, ochandoff.Channel } {
+    if !ochandoff.core_current(call.pid, call.generation) { return "" }
+    let .Some(reply) = core_exchange("{\"kind\":\"$kind\",${call.binding}$suffix}") else { return "" }
+    if !ochandoff.core_current(call.pid, call.generation) { return "" }
+    reply.as_str() ?? ""
+}
+
+priv fn core_refuse(call: CoreCall) -> bool needs { CoreChannel, ochandoff.Channel } {
+    let status = core_status(call, "Refuse")
+    status == "Cancelled" || status == "Changed"
+}
+
+priv fn core_prepare(config: Access, mut host: OwnedHost, call: CoreCall, frame: std.json.Value)
+    -> Option<(Permission,u64,str)> needs { CoreChannel, ochandoff.Channel, std.sys.Fs, std.os.Libc } {
+    let message = field_text(frame, "messageID")
+    let key = "${call.session}:$message:${field_text(frame, "id")}"
+    let tool = match call.action {
+        "wait.start" | "wait.stop" | "wait.list" => "openchamber",
+        "render.page" => "openchamber_render",
+        "secret.request" => "openchamber_secret",
+        _ => return .None,
+    }
+    if !safe_id(message) || !safe_id(call.session) || !message.starts_with("msg_") ||
+        host.executions.len() >= 65536 || !host.executions.insert(key.clone()) ||
+        field_text(frame, "directory") != config.root || field_text(frame, "tool") != tool ||
+        !call.input.is_object() || (call.input.get("action") ?? .Str(call.action.clone())) != .Str(call.action.clone()) ||
+        (tool == "openchamber" && (host.waits.is_empty() || host.waits[0].broken)) { return .None }
+    let target = owned_scope(config,call.action,call.session,"")?
+    let status = core_status(call,"Before")
+    if !host.dispatch_source.before(frame,target,status) { return .None }
+    let policy = owned_observation(config,call.action,call.session)?
+    let batch = issuer_bridge_dispatch(config,host,call,frame,policy)?
+    let active = owned_dispatch_capture(mut host,batch,frame,status)?
+    let permit = owned_admit(config, call.action, call.session)?
+    if permit.target != batch.event.policy.scope || permit.target.machine != field_text(frame, "machine") ||
+        (tool == "openchamber" && !waits_bound(host.waits[0].file, permit.target)) ||
+        core_status(call, "Before") != "Accepted" { return .None }
+    .Some((permit,active.revision,active.dispatch.clone()))
+}
+
+priv fn core_commit(config: Access, mut host: OwnedHost, call: CoreCall, permit: Permission, frame: std.json.Value,
+    revision: u64, dispatch: str, read: Option<PullRead>) -> bool
+    needs { ocorchestrator.Native, ocrepo.Native, FetchNative, CoreChannel, ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let prior = host.dispatch_source.current(permit.target) ?? return core_refuse(call)
+    if prior.revision != revision || prior.dispatch != dispatch { return core_refuse(call) }
+    let before = core_status(call,"Before")
+    if !host.dispatch_source.before(frame,permit.target,before) { return core_refuse(call) }
+    let policy = owned_observation(config,call.action,call.session) ?? return core_refuse(call)
+    let batch = issuer_bridge_dispatch(config,host,call,frame,policy) ?? return core_refuse(call)
+    let current = owned_dispatch_capture(mut host,batch,frame,before) ?? return core_refuse(call)
+    if prior != current { return core_refuse(call) }
+    if batch.event.policy.scope != permit.target { return core_refuse(call) }
+    defer ochandoff.finish()
+    if !owned_current(config, permit) { return core_refuse(call) }
+    if call.action == "render.page" || call.action == "secret.request" {
+        return core_register(config, mut host, call)
+    }
+    if host.waits.is_empty() || host.waits[0].broken ||
+        !waits_bound(host.waits[0].file, permit.target) { return core_refuse(call) }
+    let scope = owned_dispatch(permit, .Plugin)
+    let seed = std.enc.hex_str(std.sys.Random.bytes(16) ?? return core_refuse(call))
+    let token = "${seed[0..8]}-${seed[8..12]}-4${seed[13..16]}-8${seed[17..20]}-${seed[20..32]}"
+    let ctx = ocwait.Context { token, owner: std.enc.hex_32(std.crypto.sha256(config.profile.path)) }
+    let next = host.waits[0].journal.clone()
+    let result = if read is .Some(pr) {
+        if !card_valid(config,pr.stamp) { return core_refuse(call) }
+        ctx.pull_owner = local_pull_owner(pr.stamp)
+        let receipt = ocdispatch.Reply { status: 200, json: pr.data.encode() }
+        provide { ocwait.ClosedAutomation, octracked.Receipt(scope.session,ctx.token,pr.url,receipt) } {
+            next.start(scope, call.input, ctx)
+        }
+    } else if call.action == "wait.start" && field_text(call.input,"source").trim() == "alarm" {
+        alarm_register(config,scope,call.input,mut ctx)
+        next.apply(scope,.Start,call.input,ctx)
+    } else if call.action == "wait.start" {
+        provide { ocwait.ClosedAutomation, ocwait.ClosedTrackedItems } {
+            next.start(scope, call.input, ctx)
+        }
+    } else {
+        next.apply(scope, if call.action == "wait.stop" { .Stop } else { .List }, call.input, ctx)
+    }
+    if result.status != 200 || result.json.len() > 1040000 { return core_refuse(call) }
+    let status = core_status(call, "Before")
+    if status != "Accepted" { return status == "Changed" }
+    if call.action != "wait.list" && !waits_save(config, mut host.waits[0], move next) { return core_refuse(call) }
+    let ack = core_status(call, "Reply", ",\"result\":${result.json}")
+    let settled = host.dispatch_source.reply(call.execution,call.session,call.id,.None,ack)
+    settled || ack == "Changed"
+}
+
+priv fn core_register(config: Access, mut host: OwnedHost, call: CoreCall) -> bool
+    needs { CoreChannel, ochandoff.Channel, std.sys.Fs, std.sys.Clock } {
+    let key = ocanswers.Key { session: call.session.clone(), call: call.id.clone() }
+    let slot = "${call.session}:${call.id}"
+    if host.receivers.contains(slot) || host.receivers.len() >= 512 { return core_refuse(call) }
+    let kind = "File"
+    if call.action == "render.page" {
+        let html = field_text(call.input, "html")
+        let ui = field_text(call.input, "ui")
+        if html.trim().is_empty() == ui.trim().is_empty() || call.input.get_view("share").is_some() ||
+            (call.input.get("answerLater") ?? .Bool(false)) != .Bool(false) { return core_refuse(call) }
+        kind = if (call.input.get("awaitAnswer") ?? .Bool(false)) == .Bool(true) { "Live" } else { "Draw" }
+    }
+    if core_status(call, "Before") != "Accepted" || !owned_answers(config, mut host) { return core_refuse(call) }
+    let wait: ocanswers.Wait = if kind == "File" { .File } else if kind == "Live" { .Live } else { .Draw }
+    if !host.answers[0].wait(key, wait) { return core_refuse(call) }
+    let status = core_status(call, "Reply", ",\"wait\":\"$kind\"")
+    let channel: ocissuer.Channel = if kind == "Live" { .Page } else if kind == "Draw" { .Draw } else { .File }
+    if !host.dispatch_source.reply(call.execution,call.session,call.id,.Some(channel),status) {
+        host.answers[0].cancel(key)
+        return status == "Changed"
+    }
+    let receiver = call.clone()
+    receiver.registered = .Some(channel)
+    receiver.input = .Null
+    host.receivers.insert(slot.clone(), move receiver)
+    true
+}
+
+priv fn core_terminal(mut host: OwnedHost, event: std.json.Value) {
+    let session = field_text(event, "session")
+    let id = field_text(event, "call")
+    let slot = "$session:$id"
+    host.dispatch_source.terminal(field_text(event,"executionID"),session,id)
+    let .Some(call) = host.receivers.lookup(slot) else { return }
+    if call.execution != field_text(event, "executionID") || call.id != id || call.session != session { return }
+    let _ = host.receivers.remove(slot)
+    host.answers[0].cancel(ocanswers.Key { session, call: id })
+}
+
+// The timer and HTTP answer handlers serialize all fd 5 traffic under the writer.
+
+// fd 8 owns Session.Service. No session or model is selected by a tool input.
+priv fn paired_request(config:Access,run:str,item:std.json.Value,op:str) -> Option<std.json.Value>
+    needs { LaunchImage,ochandoff.Channel,ocruntimebinding.Wire,GuestWait,AutomationLease,std.os.Libc } {
+    let id = workflow_session(item)
+    let model = model_ref(field_text(item,"model"),"","request",true)
+    let choice = std.json.object()
+    choice.push("id",.Str(model.id.clone()))
+    choice.push("providerID",.Str(model.provider.clone()))
+    if model.variant != "" { choice.push("variant",.Str(model.variant.clone())) }
+    let rules:Vec<std.json.Value> = []
+    for name in ["question","openchamber_report","openchamber_workflow","openchamber_secret"] {
+        rules.push(squad_rule(name,"deny"))
+    }
+    rules.push(squad_rule("openchamber_workflow_answer",if field_text(item,"schema") == "" { "deny" } else { "allow" }))
+    let link = squad_fields([("kind",.Str("workflow-agent")),("parentKind",.Str("run")),("parentID",.Str(run.clone()))])
+    let agent = field_text(item,"agent")
+    let child = squad_fields([("id",.Str(id.clone())),("title",queue_value(item,"label")),
+        ("agent",.Str(if agent == "" { "build" } else { agent.clone() })),("model",choice.finish()),
+        ("permissions",queue_list(rules)),("metadata",squad_fields([("openchamber",link)])),
+        ("location",squad_fields([("directory",.Str(config.root.clone()))]))])
+    let request = squad_fields([("kind",.Str("Workflow")),("sessionID",.Str(id)),("op",.Str(op.clone())),
+        ("child",child),("prompt",if op == "advance" { workflow_assignment(item) } else { .Null })])
+    if !paired_event_current(config,run) { return .None }
+    prompt_exchange(config,request)
+}
+
+priv fn paired_outcome(action:str,session:str,reason:str = "",records:std.json.Value = .Null,row:std.json.Value = .Null) -> Option<std.json.Value> {
+    .Some(squad_fields([("action",.Str(action.clone())),("session",.Str(session.clone())),("reason",.Str(reason.clone())),
+        ("records",records.clone()),("row",row.clone())]))
+}
+
+priv fn paired_core(config:Access,scope:ocflow.Scope,item:std.json.Value,stopping:bool) -> Option<std.json.Value>
+    needs { LaunchImage,ochandoff.Channel,ocruntimebinding.Wire,GuestWait,AutomationLease,std.sys.Fs,std.os.Libc } {
+    if !ACCOUNT_IMAGE || config.supervised.is_none() || !paired_ticket(scope,item) { return .None }
+    let assigned = field_text(item,"session")
+    if stopping && assigned == "" { return paired_outcome("cancelled","") }
+    if field_text(item,"fork") != "" || model_ref(field_text(item,"model"),"","request",true).provider == "" {
+        return paired_outcome("rejected",assigned,"The workflow assignment is unavailable on this host.")
+    }
+    let op = if stopping { "stop" } else if assigned == "" { "create" } else { "advance" }
+    let result = paired_request(config,scope.fresh,item,op)?
+    if field_text(result,"status") != "" {
+        return paired_outcome(if stopping { "cancelled" } else { "rejected" },assigned,"Core could not verify the workflow session or its history.")
+    }
+    let row = queue_value(result,"row")
+    let records = queue_value(result,"records")
+    let id = workflow_session(item)
+    if !records.is_array() || field_text(row,"id") != id || field_text(squad_link(row),"parentID") != scope.fresh { return .None }
+    if stopping { return paired_outcome("cancelled",assigned) }
+    if assigned == "" && records.len() == 0 { return paired_outcome("accepted",id) }
+    if records.len() == 0 { return .None }
+    let prompt = workflow_assignment(item)
+    if assigned == "" || !timer_same(records.at_view(records.len()-1)?,field_text(prompt,"id"),"user",prompt) {
+        return paired_outcome("rejected",assigned,"The workflow prompt does not match the assignment.")
+    }
+    for i in 0..records.len()-1 {
+        let kind = field_text(records.at_view(i)?,"type")
+        if kind == "user" || (kind == "idle" && i != 0) {
+            return paired_outcome("rejected",assigned,"The workflow session contains another turn.")
+        }
+    }
+    if field_text(records.at_view(0)?,"type") != "idle" { return .None }
+    paired_outcome("idle",id,"",records,row)
+}
+
+priv fn paired_answer(config:Access,call:CoreCall,frame:std.json.Value) -> bool
+    needs { CoreChannel,LaunchImage,ochandoff.Channel,ocruntimebinding.Wire,GuestWait,AutomationLease,std.sys.Fs,std.os.Libc,std.sys.Clock } {
+    let proof = managed_execute(config,call,field_text(frame,"messageID")) ?? return core_refuse(call)
+    if proof.frame != frame || core_status(call,"Before") != "Accepted" { return core_refuse(call) }
+    let pin = ocdirlock.pin(config.profile.path) ?? return core_refuse(call)
+    let held = ocdirlock.hold(move pin,false) ?? return core_refuse(call)
+    defer held.close_quiet()
+    if !writer_dir(config,held.dir) { return core_refuse(call) }
+    let entries = std.sys.Fs.list("${config.profile.path}/workflow-runs-native") ?? return core_refuse(call)
+    for entry in entries {
+        if !entry.name.ends_with(".pending") { continue }
+        let run = entry.name[0..entry.name.len()-8].clone()
+        let journal = event_continuation(config,run) ?? continue
+        let items = queue_value(journal,"items")
+        for i in 0..items.len() {
+            let item = items.at_view(i) ?? return core_refuse(call)
+            if field_text(item,"session") != call.session { continue }
+            let scope = paired_event_scope(config,journal,run)
+            if !paired_ticket(scope,item) || field_text(item,"schema") == "" ||
+                field_text(workflow_assignment(item),"id") != field_text(frame,"userMessageID") { return core_refuse(call) }
+            let result = paired_request(config,run,item,"owner") ?? return core_refuse(call)
+            let row = queue_value(result,"row")
+            if !event_answer_current(config,run,call.session,row) || !managed_execute_current(config,call,proof) ||
+                core_status(call,"Before") != "Accepted" || !paired_event_current(config,run) { return core_refuse(call) }
+            scope.worker = true
+            scope.caller = "session"
+            scope.session = call.session.clone()
+            scope.worker_owner = run.clone()
+            let reply = ocflow.apply(config.profile.path,scope,"workflow.answer",call.input)
+            if reply.status != 200 { return core_refuse(call) }
+            let status = core_status(call,"Reply",",\"result\":${reply.body}")
+            return status == "Accepted" || status == "Changed"
+        }
+    }
+    core_refuse(call)
+}

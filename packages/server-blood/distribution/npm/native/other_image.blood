@@ -1,0 +1,214 @@
+namespace core
+
+priv fn image_read(c: Call, at: u64, method: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_f64(c.env, c.method(c.arg(0), method, [c.number(at.to_f64())?])?)?.to_u64()
+}
+
+priv fn image_tag(c: Call, at: u64, size: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.text(c.method(c.arg(0), "toString", [c.string("latin1")?, c.number(at.to_f64())?, c.number((at + size).to_f64())?])?)?
+}
+
+priv fn image_range(c: Call, at: u64, end: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.arg(0), "subarray", [c.number(at.to_f64())?, c.number(end.to_f64())?])?
+}
+
+priv fn image_hex(c: Call, hex: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.arg(1), "from", [c.string(hex)?, c.string("hex")?])?
+}
+
+priv fn image_keep(c: Call, mut parts: Vec<u64>, piece: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if parts.len() >= 65536 { let _ = theme_zip_error(c, "Too many picture parts")? }
+    parts.push(piece)
+}
+
+priv fn image_combine(c: Call, parts: Vec<u64>) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.arg(1), "concat", [core.napi.js_list(c.env, parts)?])?
+}
+
+priv fn image_orientation(c: Call, start: u64, end: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if start + 14 > end { return 0 }
+    let order = image_tag(c, start, 2)?
+    if order != "II" && order != "MM" { return 0 }
+    let short = if order == "II" { "readUInt16LE" } else { "readUInt16BE" }
+    let table = start + image_read(c, start + 4, if order == "II" { "readUInt32LE" } else { "readUInt32BE" })?
+    if table + 2 > end { return 0 }
+    for i in 0..image_read(c, table, short)? {
+        let entry = table + 2 + i * 12
+        if entry + 12 > end { return 0 }
+        if image_read(c, entry, short)? == 274 {
+            let value = image_read(c, entry + 8, short)?
+            return if value >= 2 && value <= 8 { value } else { 0 }
+        }
+    }
+    0
+}
+
+priv fn image_tiff(c: Call, orientation: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let tiff = image_hex(c, "4d4d002a00000008000101120003000000010000000000000000")?
+    let _ = c.method(tiff, "writeUInt8", [c.number(orientation.to_f64())?, c.number(19.0)?])?
+    tiff
+}
+
+priv fn image_png(c: Call, length: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parts: Vec<u64> = []
+    let orientation: u64 = 0
+    let at: u64 = 8
+    loop {
+        if at + 12 > length { return theme_zip_error(c, "Unreadable PNG")? }
+        let end = at + 12 + image_read(c, at, "readUInt32BE")?
+        let tag = image_tag(c, at + 4, 4)?
+        if end > length || (at == 8 && tag != "IHDR") { return theme_zip_error(c, "Unreadable PNG")? }
+        match tag {
+            "IHDR" | "PLTE" | "IDAT" | "IEND" | "tRNS" | "cHRM" | "gAMA" | "iCCP" | "sBIT" | "sRGB" |
+            "cICP" | "mDCV" | "cLLI" | "bKGD" | "pHYs" | "acTL" | "fcTL" | "fdAT" => {
+                image_keep(c, mut parts, image_range(c, at, end)?)?
+            }
+            "eXIf" => {
+                if orientation == 0 { orientation = image_orientation(c, at + 8, end - 4)? }
+            }
+            _ => {}
+        }
+        if tag == "IEND" { break }
+        at = end
+    }
+    let out: Vec<u64> = [image_range(c, 0, 8)?]
+    for i in 0..parts.len() {
+        if i == 1 && orientation != 0 {
+            let body = image_combine(c, [image_hex(c, "65584966")?, image_tiff(c, orientation)?])?
+            let crc = image_hex(c, "00000000")?
+            let _ = c.method(crc, "writeUInt32BE", [c.call(c.arg(2), c.undefined(), [body])?])?
+            out.push(image_hex(c, "0000001a")?)
+            out.push(body)
+            out.push(crc)
+        }
+        out.push(parts[i])
+    }
+    image_combine(c, out)?
+}
+
+priv fn image_webp(c: Call, length: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let limit = 8 + theme_zip_int(c, 4, true)?
+    if limit > length { return theme_zip_error(c, "Unreadable WebP")? }
+    let parts: Vec<u64> = []
+    let extended: Vec<u64> = []
+    let orientation: u64 = 0
+    let at: u64 = 12
+    let has_header = false
+    while at < limit {
+        if at + 8 > limit { return theme_zip_error(c, "Unreadable WebP")? }
+        let size = theme_zip_int(c, at + 4, true)?
+        let data = at + 8
+        let end = data + size
+        if end > limit { return theme_zip_error(c, "Unreadable WebP")? }
+        let tag = image_tag(c, at, 4)?
+        let next = end + size % 2
+        match tag {
+            "EXIF" => {
+                if orientation == 0 {
+                    let start = if image_tag(c, data, 6)? == "Exif\0\0" { data + 6 } else { data }
+                    orientation = image_orientation(c, start, end)?
+                }
+            }
+            "VP8X" | "ICCP" | "ANIM" | "ANMF" | "ALPH" | "VP8 " | "VP8L" => {
+                let part = if next > limit { image_combine(c, [image_range(c, at, end)?, image_hex(c, "00")?])? } else { image_range(c, at, next)? }
+                if tag == "VP8X" {
+                    has_header = true
+                    if size > 0 {
+                        part = c.method(c.arg(1), "from", [part])?
+                        extended.push(part)
+                    }
+                }
+                image_keep(c, mut parts, part)?
+            }
+            _ => {}
+        }
+        at = next
+    }
+    if !has_header { orientation = 0 }
+    for part in extended {
+        let flags = core.napi.js_f64(c.env, c.method(part, "readUInt8", [c.number(8.0)?])?)?.to_u64()
+        let masked = flags - flags % 16 + flags % 4
+        if orientation != 0 { masked += 8 }
+        let _ = c.method(part, "writeUInt8", [c.number(masked.to_f64())?, c.number(8.0)?])?
+    }
+    if orientation != 0 {
+        parts.push(image_hex(c, "455849461a000000")?)
+        parts.push(image_tiff(c, orientation)?)
+    }
+    let header = c.method(c.arg(1), "from", [image_range(c, 0, 12)?])?
+    let out: Vec<u64> = [header]
+    let total: u64 = 4
+    for part in parts { total += other_length(c, part)?; out.push(part) }
+    let _ = c.method(header, "writeUInt32LE", [c.number(total.to_f64())?, c.number(4.0)?])?
+    image_combine(c, out)?
+}
+
+priv fn image_scan(c: Call, start: u64, length: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let at = start
+    loop {
+        let next = core.napi.js_f64(c.env, c.method(c.arg(0), "indexOf", [c.number(255.0)?, c.number(at.to_f64())?])?)?
+        if next < 0.0 { return length }
+        at = next.to_u64()
+        if at + 1 >= length { return at }
+        let code = image_read(c, at + 1, "readUInt8")?
+        if code == 0 || (code >= 208 && code <= 215) { at += 2 }
+        else if code == 255 { at += 1 }
+        else { return at }
+    }
+}
+
+priv fn image_jpeg(c: Call, length: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parts: Vec<u64> = []
+    let at: u64 = 2
+    let scanned = false
+    let orientation: u64 = 0
+    loop {
+        if at + 2 > length || image_read(c, at, "readUInt8")? != 255 { return theme_zip_error(c, "Unreadable JPEG")? }
+        let marker = image_read(c, at + 1, "readUInt8")?
+        if marker == 255 { at += 1; continue }
+        if marker == 217 && scanned { break }
+        if marker == 217 || at + 4 > length { return theme_zip_error(c, "Unreadable JPEG")? }
+        let size = image_read(c, at + 2, "readUInt16BE")?
+        let end = at + 2 + size
+        if size < 2 || end > length { return theme_zip_error(c, "Unreadable JPEG")? }
+        let data = at + 4
+        if marker == 218 {
+            scanned = true
+            end = image_scan(c, end, length)?
+            image_keep(c, mut parts, image_range(c, at, end)?)?
+            if end + 1 >= length { break }
+        } else if marker == 224 {
+            if size >= 16 && image_tag(c, data, 5)? == "JFIF\0" {
+                image_keep(c, mut parts, image_combine(c, [image_hex(c, "ffe00010")?, image_range(c, data, data + 12)?, image_hex(c, "0000")?])?)?
+            }
+        } else if marker == 225 {
+            if orientation == 0 && image_tag(c, data, 6)? == "Exif\0\0" { orientation = image_orientation(c, data + 6, end)? }
+        } else if (marker == 226 && image_tag(c, data, 12)? == "ICC_PROFILE\0") ||
+            (marker == 238 && size == 14 && image_tag(c, data, 5)? == "Adobe") ||
+            (marker != 254 && (marker < 224 || marker > 239)) {
+            image_keep(c, mut parts, image_range(c, at, end)?)?
+        }
+        at = end
+    }
+    let out: Vec<u64> = [image_range(c, 0, 2)?]
+    if orientation != 0 {
+        out.push(image_hex(c, "ffe10022457869660000")?)
+        out.push(image_tiff(c, orientation)?)
+    }
+    for part in parts { out.push(part) }
+    out.push(image_hex(c, "ffd9")?)
+    image_combine(c, out)?
+}
+
+pub fn theme_strip_image(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let length = other_length(c, c.arg(0))?
+    let clean = if length >= 8 && image_read(c, 0, "readUInt32BE")? == 0x89504e47 && image_read(c, 4, "readUInt32BE")? == 0x0d0a1a0a {
+        image_png(c, length)?
+    } else if length >= 3 && image_read(c, 0, "readUInt16BE")? == 0xffd8 && image_read(c, 2, "readUInt8")? == 255 {
+        image_jpeg(c, length)?
+    } else if length >= 12 && image_tag(c, 0, 4)? == "RIFF" && image_tag(c, 8, 4)? == "WEBP" {
+        image_webp(c, length)?
+    } else { return theme_zip_error(c, "Unknown picture type")? }
+    if core.napi.js_is_true(c.env, c.method(clean, "equals", [c.arg(0)])?)? { return c.arg(0) }
+    clean
+}

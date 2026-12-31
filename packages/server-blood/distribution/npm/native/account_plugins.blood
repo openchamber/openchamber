@@ -1,0 +1,31 @@
+namespace core
+
+pub fn account_plugin_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let op = c.arg(0)
+    if !core.napi.js_is(c.env, c.get(op, "scope")?, "global")? {
+        return tree_result(c, "rejected", "Invalid plugin scope")?
+    }
+    if !core.napi.js_same(c.env, c.get(op, "expectedRevision")?, c.arg(1))? {
+        return tree_result(c, "changed", "")?
+    }
+    let put = core.napi.js_is(c.env, c.get(op, "type")?, "put")?
+    if !put && core.napi.js_truthy(c.env, c.arg(3))? {
+        return tree_result(c, "deferred", "This plugin has machine-local options")?
+    }
+    let result = tree_result(c, "applied", "")?
+    c.set(result, "revision", if put { c.arg(2) } else { c.null() })?
+    result
+}
+
+pub fn account_plugin_merge(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let local = c.get(c.arg(0), "local")?
+    let remote = c.get(c.arg(0), "remote")?
+    if pair_empty(c, c.get(local, "item")?)? { return sync_decision(c, "take-remote")? }
+    if pair_empty(c, c.get(remote, "item")?)? { return sync_decision(c, "take-local")? }
+    let left = transfer_number(c, local, "t")?
+    let right = transfer_number(c, remote, "t")?
+    if left > right || (left == right && c.text(c.get(local, "device")?)? >= c.text(c.get(remote, "device")?)?) {
+        return sync_decision(c, "take-local")?
+    }
+    sync_decision(c, "take-remote")?
+}

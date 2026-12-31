@@ -86,7 +86,7 @@ const normalizeContextTargetSessionId = (value: string | null | undefined): stri
 );
 
 export const contextPanelModeKeepsTargetDirectory = (mode: ContextPanelMode): boolean => {
-  return mode === 'terminal' || mode === 'chat' || mode === 'pr' || mode === 'diff' || mode === 'walkthrough' || isPluginContextPanelMode(mode);
+  return mode === 'file' || mode === 'terminal' || mode === 'chat' || mode === 'pr' || mode === 'diff' || mode === 'walkthrough' || isPluginContextPanelMode(mode);
 };
 
 const contextPanelModeKeepsTargetSession = (mode: ContextPanelMode): boolean => isPluginContextPanelMode(mode);

@@ -2,13 +2,15 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { bloodLaunchIdentity } from './blood.mjs';
 
 const PREFIX = 'OPENCHAMBER_SERVICE_';
 const envSnapshotSchema = z.record(z.string(), z.string());
 const DEFAULT_LEASE_GRACE_MS = 10_000;
 
-export const launchKeyFor = (settingsPath, config) => crypto.createHash('sha256')
-  .update(JSON.stringify([path.resolve(settingsPath), config.bindHost, config.uiPassword ?? '', config.lanActive]))
+export const launchKeyFor = (settingsPath, config, launch) => crypto.createHash('sha256')
+  .update(JSON.stringify([path.resolve(settingsPath), config.bindHost, config.uiPassword ?? '', config.lanActive,
+    ...(launch?.bloodRoot ? [bloodLaunchIdentity(launch.bloodRoot, launch.opencodeCwd), config.lanBlockedReason ?? null] : [])]))
   .digest('hex').slice(0, 16);
 
 const writeEnvSnapshot = (runDir, snapshot) => {
@@ -37,6 +39,8 @@ export const buildServiceLaunchEnv = (baseEnv, launch, runDir) => ({
   [`${PREFIX}SETTINGS_PATH`]: launch.settingsPath,
   [`${PREFIX}APP_VERSION`]: launch.appVersion,
   [`${PREFIX}BUILD_ID`]: launch.buildId,
+  [`${PREFIX}BLOOD_ROOT`]: launch.bloodRoot || '',
+  [`${PREFIX}LOGIN_AGENT`]: launch.loginAgent ? '1' : '0',
   [`${PREFIX}PACKAGED`]: launch.packaged ? '1' : '0',
   [`${PREFIX}RESOURCES_PATH`]: launch.resourcesPath || '',
   [`${PREFIX}DIST_DIR`]: launch.distDir,
@@ -61,6 +65,8 @@ export const readServiceLaunch = (env) => {
     settingsPath: read('SETTINGS_PATH'),
     appVersion: read('APP_VERSION'),
     buildId: read('BUILD_ID'),
+    bloodRoot: read('BLOOD_ROOT') || null,
+    loginAgent: read('LOGIN_AGENT') === '1',
     packaged: read('PACKAGED') === '1',
     resourcesPath: read('RESOURCES_PATH'),
     distDir: read('DIST_DIR'),

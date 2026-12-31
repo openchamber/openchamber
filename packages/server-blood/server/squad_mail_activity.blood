@@ -1,0 +1,63 @@
+namespace server
+
+// Keep job paths, environment and output on the executing machine.
+priv fn mail_jobs(jobs:std.json.Value) -> std.json.Value {
+    if !jobs.is_array() { return .Null }
+    let rows:Vec<std.json.Value> = []
+    for i in 0..jobs.len() {
+        let job = jobs.at(i) ?? return .Null
+        let row = std.json.object()
+        for key in ["id","kind","command","sessionID","childSessionID"] {
+            if queue_value(job,key).is_str() { row.push(key,queue_value(job,key)) }
+        }
+        if queue_flag(job,"lost") { row.push("lost",.Bool(true)) }
+        rows.push(row.finish())
+    }
+    queue_list(rows)
+}
+
+priv fn mail_activity(config:Access,id:str) -> Option<std.json.Value>
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc } {
+    let jobs = mail_jobs(queue_read(config,"/api/experimental/job?sessionID=$id&descendants=true&status=running")?)
+    if !jobs.is_array() { return .None }
+    let active = dispatch_active(config)?.get_view(id).is_some()
+    let activity = if active { "active" } else { "idle" }
+    let latest = std.json.Value.Null
+    if jobs.len() > 0 {
+        let response = queue_read(config,"/api/shell") ?? .Null
+        let shells = if response.is_array() { response.clone() } else { queue_value(response,"data") }
+        for i in 0..shells.len() {
+            let output = squad_output(shells.at(i) ?? continue,jobs,id)
+            if (queue_value(output,"at").as_u64() ?? 0) > (queue_value(latest,"at").as_u64() ?? 0) { latest = move output }
+        }
+        if !active {
+            for i in 0..jobs.len() { if !queue_flag(jobs.at(i) ?? continue,"lost") { activity = "job"; break } }
+        }
+    }
+    .Some(squad_fields([("armed",.Bool(true)),("activity",.Str(activity)),("jobs",jobs),("lastOutput",latest)]))
+}
+
+// A worker can wake several times on one claim. Forward only the most
+// recent completed turn; the workflow reader normally selects the first.
+priv fn mail_result(turn:MachineTurn,history:std.json.Value,row:std.json.Value) -> std.json.Value {
+    let latest:Vec<std.json.Value> = []
+    let ended = false
+    for i in 0..history.len() {
+        let record = history.at(i) ?? return .Null
+        let kind = field_text(record,"type")
+        if kind == "idle" {
+            if ended || field_text(record,"id") == turn.baseline { break }
+            ended = true
+        }
+        if ended { latest.push(move record) }
+    }
+    let live = ocdispatch.Live { child:turn.session.clone(),owner:turn.owner.clone(),parent:turn.owner.clone(),
+        allowed:true,previous:"",idle:true,turn:"",outcome:"",answer:"",message:"" }
+    if !live.read(queue_list(latest),true) { return .Null }
+    let idle = squad_fields([("type",.Str("idle")),("id",.Str(live.turn.clone())),("outcome",.Str(live.outcome.clone()))])
+    let part = squad_fields([("type",.Str("text")),("text",.Str(live.answer.clone()))])
+    let message = squad_fields([("type",.Str("assistant")),("content",queue_list([part]))])
+    let usage = squad_fields([("tokens",queue_value(row,"tokens")),("cost",queue_value(row,"cost"))])
+    squad_fields([("turn",.Str("${turn.session}:${turn.baseline}")),("requestId",.Str(turn.request.clone())),
+        ("errorMessage",.Str("")),("records",queue_list([idle,message])),("usage",usage)])
+}

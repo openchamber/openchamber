@@ -1,0 +1,519 @@
+namespace server
+
+// OpenCode stands in here with one session. It keeps the metadata it is given
+// and the messages it admits, so a second continuation can be counted.
+priv struct GoalCoreState {
+    priv root: str,
+    priv metadata: str,
+    priv messages: Vec<str> = [],
+    priv active: str = "{}",
+    priv jobs: str = "[]",
+    priv archived: bool = false,
+    priv verdict: str = r#"{"all_done":false,"remaining":true,"needs_user":false}"#,
+    priv prompt_status: u16 = 200,
+    priv patch_status: u16 = 204,
+    // What was written, in order, and the last synthetic message.
+    priv writes: Vec<str> = [],
+    priv note: str = "",
+    priv prompts: Vec<str> = [],
+    priv audits: u64 = 0,
+    // Runs once, right before the named request is answered.
+    priv trap: str = "",
+    priv trapped: str = "",
+    priv skip: u64 = 0,
+}
+
+priv const GOAL_ID: str = "ses_goal"
+
+priv fn goal_core_answer(mut s: GoalCoreState, req: http.ClientRequest) -> (u16,str) {
+    let path = req.url[(req.url.find("/api/") ?? 0)..req.url.len()].clone()
+    let body = match req.body {
+        .Json { data } | .Text { data } => data.clone(),
+        _ => "",
+    }
+    if req.method == .Patch {
+        s.writes.push("goal")
+        if s.patch_status != 204 { return (s.patch_status,"{}") }
+        s.metadata = queue_value(std.json.Value.parse(body) ?? .Null,"metadata").encode()
+        return (204,"")
+    }
+    if path == "/api/session/$GOAL_ID/prompt" {
+        s.prompts.push(body.clone())
+        s.writes.push("prompt")
+        let named = field_text(std.json.Value.parse(body) ?? .Null,"id")
+        let admitted = if named.is_empty() { "msg_new" } else { named }
+        if s.prompt_status == 200 { s.messages.push("{\"id\":\"msg_z${s.prompts.len()}\",\"type\":\"user\",\"text\":\"go\",\"time\":{\"created\":900}}") }
+        return (s.prompt_status,if s.prompt_status == 200 { "{\"data\":{\"id\":\"$admitted\"}}" } else { "{}" })
+    }
+    for name in ["model","synthetic"] {
+        if path != "/api/session/$GOAL_ID/$name" { continue }
+        s.writes.push(name.clone())
+        if name == "synthetic" { s.note = body.clone() }
+        return (200,r#"{"data":{}}"#)
+    }
+    if path == "/api/experimental/generate/text" {
+        s.audits += 1
+        return (200,"{\"data\":{\"text\":${std.json.encode(s.verdict)}}}")
+    }
+    let time = if s.archived { r#"{"created":1,"archived":5}"# } else { r#"{"created":1}"# }
+    let row = "{\"id\":\"$GOAL_ID\",\"title\":\"T\",\"time\":$time,\"location\":{\"directory\":${std.json.encode(s.root)}},\"metadata\":${s.metadata}}"
+    if path == "/api/session/$GOAL_ID" { return (200,"{\"data\":$row}") }
+    if path.starts_with("/api/session?") { return (200,"{\"data\":[$row]}") }
+    if path == "/api/session/active" { return (200,"{\"data\":${s.active}}") }
+    if path.starts_with("/api/experimental/job?") { return (200,"{\"data\":${s.jobs}}") }
+    if path.starts_with("/api/session/$GOAL_ID/message?") {
+        let rows: Vec<str> = []
+        for i in 0..s.messages.len() { rows.push(s.messages[s.messages.len() - 1 - i].clone()) }
+        return (200,"{\"data\":[${std.text.join(rows,",")}]}")
+    }
+    if path == "/api/model" {
+        return (200,"{\"location\":{\"directory\":${std.json.encode(s.root)}},\"data\":[{\"id\":\"local\",\"providerID\":\"fixture\",\"name\":\"Local\",\"enabled\":true,\"status\":\"active\",\"capabilities\":{\"input\":[\"text\"],\"output\":[\"text\"]},\"limit\":{\"context\":100000,\"output\":4000},\"time\":{\"released\":1},\"cost\":[]}]}")
+    }
+    if path == "/api/model/default" { return (200,r#"{"data":{"id":"local","providerID":"fixture"}}"#) }
+    if path == "/api/agent" || path == "/api/plugin" { return (200,"{\"location\":{\"directory\":${std.json.encode(s.root)}},\"data\":[{\"id\":\"build\"}]}") }
+    (404,r#"{"_tag":"NotFoundError"}"#)
+}
+
+priv layer GoalCore(core: std.sync.Mutex<GoalCoreState>, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Client needs { http.Client, http.ClientStubCtrl } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        core.with { mut s =>
+            if !s.trap.is_empty() && req.url.contains(s.trap) && s.skip > 0 { s.skip -= 1 }
+            else if !s.trap.is_empty() && req.url.contains(s.trap) {
+                s.trap = ""
+                let event = std.json.Value.parse(s.trapped) ?? .Null
+                pages.with_mutex { mut p => goal_observe(mut p,event) }
+            }
+            let (status,body) = goal_core_answer(mut s,req)
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.add_route(http.StubRoute { matcher: .Any, reply: .Ok { status, body: std.bytes.of_str(body) } })
+            http.Client.open(req)?
+        }
+    }
+    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } {
+        http.Client.read_body(mut handle,max_bytes)?
+    }
+    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } { http.Client.close_body(move handle)? }
+    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse,http.ClientError>> {
+        http.Client.execute_all(reqs,max_in_flight)
+    }
+}
+
+priv fn goal_fixture(extra: str = "", status: str = "active") -> str {
+    "{\"keep\":1,\"openchamber\":{\"other\":2,\"goal\":{\"id\":\"g\",\"status\":\"$status\",\"objective\":\"Do both parts\",\"createdAt\":10$extra}}}"
+}
+
+priv fn goal_reply(id: str, extra: str = "\"finish\":\"stop\"", tokens: u64 = 100) -> str {
+    "{\"id\":\"$id\",\"type\":\"assistant\",\"time\":{\"created\":50,\"completed\":60},\"tokens\":{\"input\":$tokens,\"output\":0},\"model\":{\"providerID\":\"fixture\",\"id\":\"local\"},\"content\":[{\"type\":\"text\",\"text\":\"Part one is done.\"}],$extra}"
+}
+
+priv fn goal_event(kind: str, extra: str = "") -> str {
+    "{\"type\":\"$kind\",\"data\":{\"sessionID\":\"$GOAL_ID\"$extra}}"
+}
+
+priv const GOAL_STOP: str = r#"{"type":"session.execution.interrupted","data":{"sessionID":"ses_goal","reason":"user"}}"#
+
+priv fn goal_bench(settings: str, metadata: str, messages: Vec<str>,
+    work: (Access,std.sync.Mutex<GoalCoreState>,std.sync.Shared<std.sync.Mutex<Pages>>,std.sync.Shared<std.sync.Mutex<QueueOwner>>,std.sync.Shared<std.sync.Mutex<GoalOwner>>) -> () fails E)
+    needs { std.sys.Host, std.os.Libc } fails { E, std.sys.IoError, std.os.Errno, std.NotFound } {
+    std.sys.Fs.make_dir_all(temporary_prefix())?
+    let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix()) ?? std.sys.EnvMap.empty()
+    let home = provide { std.sys.Env.Fixed(env.clone()) } { std.r#test.TempDir.with_prefix("goal-profile")? }
+    defer home.close_quiet()
+    let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+    std.sys.Fs.rename(home.path(),path)?
+    defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+    let repo = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("goal-root")? }
+    defer repo.close_quiet()
+    {
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+    }
+    let root = std.sys.Fs.resolve(repo.path())?
+    std.sys.write_text("${path}/settings.json",settings)?
+    let config = Access { root: root.clone(), port: 4321, token: "", upstream: 1, upstream_auth: "Basic fixture", managed: true,
+        profile: profile(path,root), automation_root: fork_root(root), options: octrust.Options { home: path.clone(), global_dirs: [] } }
+    assert(valid_profile(config))
+    let core = std.sync.Mutex.new(GoalCoreState { root, metadata: metadata.clone(), messages: messages.clone() })
+    defer { let _ = core.into_inner() }
+    let pages = std.sync.Shared.new_mutex(pages_new(config.root))
+    defer pages.release_mutex()
+    pages.with_mutex { mut p =>
+        p.connected = true
+        p.goal_watching = true
+    }
+    let queue = std.sync.Shared.new_mutex(queue_init(config))
+    defer queue.release_mutex()
+    let owner = std.sync.Shared.new_mutex(GoalOwner { scheduler: ocgoals.Scheduler.new() })
+    defer owner.release_mutex()
+    work(config,core,pages,queue,owner)?
+}
+
+// Applies the events, then runs everything that is due within the next two minutes.
+priv fn goal_run(config: Access, core: std.sync.Mutex<GoalCoreState>, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, owner: std.sync.Shared<std.sync.Mutex<GoalOwner>>, events: Vec<str>) -> u64
+    needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, occapabilities.Idna, occlassify.Resolver } {
+    pages.with_mutex { mut p => for raw in events { goal_observe(mut p,std.json.Value.parse(raw) ?? .Null) } }
+    let due = owner.with_mutex { mut o =>
+        goal_drain(mut o,pages,machine_time())
+        o.scheduler.due(machine_time() + 120000)
+    }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } { provide { GoalCore(core,pages) } {
+        for ticket in due { goal_tick(config,pages,queue,owner,ticket) }
+    } }
+    due.len()
+}
+
+priv fn goal_now(core: std.sync.Mutex<GoalCoreState>) -> ocgoals.Goal {
+    core.with { mut s => ocgoals.parse(std.json.Value.parse(s.metadata) ?? .Null) ?? ocgoals.Goal { id: "" } }
+}
+
+priv fn goal_sent(core: std.sync.Mutex<GoalCoreState>) -> (u64,u64) { core.with { mut s => (s.prompts.len(),s.audits) } }
+
+test "a finished turn is checked once and continued once, with the session's own model" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
+        goal_bench("{}",goal_fixture(",\"tokenBudget\":1000"),[goal_reply("msg_a")]) { config, core, pages, queue, owner =>
+            let idle = goal_event("session.execution.succeeded")
+            let ran = goal_run(config,core,pages,queue,owner,[idle.clone(),goal_event("session.idle"),idle.clone()])
+            assert(ran == 1)
+            assert(goal_sent(core) == (1,1))
+            let sent = core.with { mut s => std.json.Value.parse(s.prompts[0]) ?? .Null }
+            assert(sent.len() == 1)
+            let text = field_text(sent,"text")
+            assert(text.contains("<objective>\nDo both parts\n</objective>\n\nBudget:\n- Tokens used: 100\n- Token budget: 1000\n- Tokens remaining: 900\n\nWork autonomously"))
+            assert(text.contains("does not ask for.\n- Keep the full objective intact") && text.contains("stays open and in progress.\n\nYour final message"))
+            let goal = goal_now(core)
+            assert(goal.turns == 1 && goal.used == 100 && goal.provider == "fixture" && goal.model == "local")
+            assert(core.with({ mut s => s.metadata.contains("\"keep\":1") && s.metadata.contains("\"other\":2") }))
+            // The echo of its own save and a repeated end of the old turn.
+            let echo = core.with { mut s => "{\"type\":\"session.metadata.updated\",\"data\":{\"sessionID\":\"$GOAL_ID\",\"metadata\":${s.metadata}}}" }
+            let _ = goal_run(config,core,pages,queue,owner,[echo,idle])
+            assert(goal_sent(core) == (1,1))
+        }?
+    }
+}
+
+test "a paused, settled, deleted, hidden or disabled goal reads no model and sends nothing" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
+        let idle = goal_event("session.idle")
+        let cases: Vec<(str,str,str)> = [
+            ("{}",goal_fixture("","paused"),idle.clone()),
+            ("{}",goal_fixture("","complete"),idle.clone()),
+            ("{}",goal_fixture("","blocked"),idle.clone()),
+            ("{}",goal_fixture("","budgetLimited"),idle.clone()),
+            ("{}","{}",idle.clone()),
+            ("{}",goal_fixture().replace("\"keep\":1","\"hidden\":true"),idle.clone()),
+            ("{}",goal_fixture().replace("\"other\":2","\"kind\":\"workflow-agent\",\"parentID\":\"ses_x\""),idle.clone()),
+            (r#"{"sessionGoalEnabled":false}"#,goal_fixture(),idle.clone()),
+            ("{}",goal_fixture(),goal_event("session.deleted")),
+        ]
+        for (settings,metadata,last) in cases {
+            goal_bench(settings,metadata,[goal_reply("msg_a")]) { config, core, pages, queue, owner =>
+                let _ = goal_run(config,core,pages,queue,owner,[idle.clone(),last.clone()])
+                if goal_sent(core) != (0,0) { std.test.fail_msg("$settings $metadata") }
+                assert(core.with({ mut s => s.metadata == metadata }))
+            }?
+        }
+    }
+}
+
+test "a stop at any point before the send ends the run and keeps the goal paused" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
+        let stops: Vec<(str,u64)> = [("/session/active",0),("/job?",0),("/job?",1),("/message?",0),("/generate/text",0),("/session/ses_goal",1),("/session/ses_goal",2),("/message?",1)]
+        for (trap,skip) in stops {
+            goal_bench("{}",goal_fixture(",\"turnsUsed\":3"),[goal_reply("msg_a")]) { config, core, pages, queue, owner =>
+                core.with { mut s =>
+                    s.trap = trap.clone()
+                    s.skip = skip
+                    s.trapped = GOAL_STOP.clone()
+                }
+                let _ = goal_run(config,core,pages,queue,owner,[goal_event("session.idle")])
+                assert(core.with({ mut s => s.trap.is_empty() }))
+                let _ = goal_run(config,core,pages,queue,owner,[])
+                let goal = goal_now(core)
+                if goal_sent(core).0 != 0 || goal.status != "paused" || goal.reason != "paused after abort" || goal.turns != 3 {
+                    std.test.fail_msg("$trap $skip: ${goal_sent(core).0} ${goal.status} ${goal.reason} ${goal.turns}")
+                }
+                assert(goal_run(config,core,pages,queue,owner,[]) == 0)
+            }?
+        }
+    }
+}
+
+test "limits, budget and a failed turn settle the goal without paying for a check" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
+        let failed = "\"finish\":\"error\",\"error\":{\"type\":\"provider.auth\",\"message\":\"no\"}"
+        for (settings,extra,reply,status,reason) in [
+            ("{}",",\"turnsUsed\":20",goal_reply("msg_a"),"blocked","auto-continuation limit reached"),
+            (r#"{"sessionGoalMaxAutoTurns":2}"#,",\"turnsUsed\":2",goal_reply("msg_a"),"blocked","auto-continuation limit reached"),
+            ("{}",",\"tokenBudget\":100",goal_reply("msg_a"),"budgetLimited","token budget reached"),
+            ("{}","",goal_reply("msg_a",failed),"blocked","provider.auth"),
+            ("{}","",goal_reply("msg_a",failed.replace("provider.auth","aborted")),"paused","paused after abort"),
+        ] {
+            goal_bench(settings,goal_fixture(extra),[reply.clone()]) { config, core, pages, queue, owner =>
+                let _ = goal_run(config,core,pages,queue,owner,[goal_event("session.execution.failed")])
+                let goal = goal_now(core)
+                if goal_sent(core) != (0,0) || goal.status != status || goal.reason != reason { std.test.fail_msg("$reason: ${goal.status} ${goal.reason}") }
+                // One notice for a settled goal, none for a pause.
+                assert(queue.with_mutex({ mut q => q.agent.turns.len() }) == (if status == "paused" { 0 } else { 1 }))
+                assert(goal_run(config,core,pages,queue,owner,[goal_event("session.idle")]) == 1 && goal_sent(core) == (0,0))
+            }?
+        }
+    }
+}
+
+test "the verdict completes or blocks a goal, and two missing checks stop it" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
+        for (verdict,status,reason) in [
+            (r#"```json {"all_done":true,"remaining":false,"needs_user":false} ```"#,"complete","verified by audit"),
+            (r#"{"all_done":false,"remaining":true,"needs_user":true}"#,"blocked","waiting for user input"),
+        ] {
+            goal_bench("{}",goal_fixture(),[goal_reply("msg_a")]) { config, core, pages, queue, owner =>
+                core.with { mut s => s.verdict = verdict.clone() }
+                let _ = goal_run(config,core,pages,queue,owner,[goal_event("session.idle")])
+                let goal = goal_now(core)
+                assert(goal_sent(core) == (0,1) && goal.status == status && goal.reason == reason)
+            }?
+        }
+        goal_bench("{}",goal_fixture(),[goal_reply("msg_a")]) { config, core, pages, queue, owner =>
+            core.with { mut s => s.verdict = "I cannot say" }
+            let _ = goal_run(config,core,pages,queue,owner,[goal_event("session.idle")])
+            assert(goal_sent(core) == (1,1) && goal_now(core).streak == 1)
+            core.with { mut s => s.messages.push(goal_reply("msg_zz")) }
+            let _ = goal_run(config,core,pages,queue,owner,[goal_event("session.idle")])
+            assert(goal_sent(core) == (1,2) && goal_now(core).reason == "progress audit unavailable")
+        }?
+    }
+}
+
+test "a refused continuation is not repeated and running work postpones the check" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
+        goal_bench("{}",goal_fixture(),[goal_reply("msg_a")]) { config, core, pages, queue, owner =>
+            core.with { mut s => s.prompt_status = 500 }
+            let _ = goal_run(config,core,pages,queue,owner,[goal_event("session.idle")])
+            assert(goal_sent(core) == (1,1))
+            assert(goal_run(config,core,pages,queue,owner,[]) == 0)
+        }?
+        goal_bench("{}",goal_fixture(),[goal_reply("msg_a")]) { config, core, pages, queue, owner =>
+            core.with { mut s => s.jobs = "[{\"id\":\"j\",\"kind\":\"shell\",\"sessionID\":\"$GOAL_ID\",\"status\":\"running\",\"time\":{\"started\":${machine_time()}}}]" }
+            let _ = goal_run(config,core,pages,queue,owner,[goal_event("session.idle")])
+            assert(goal_sent(core) == (0,0))
+            core.with { mut s => s.jobs = "[]" }
+            assert(goal_run(config,core,pages,queue,owner,[]) == 1 && goal_sent(core) == (1,1))
+        }?
+    }
+}
+
+test "a chat outside every project continues, though no window has opened it" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
+        goal_bench("{}",goal_fixture(),[goal_reply("msg_a")]) { config, core, pages, queue, owner =>
+            let leaf = "${chats_root(config)}/2026-12-31/session-one"
+            assert(managed_chat_create(config,leaf))
+            core.with { mut s => s.root = leaf.clone() }
+            goal_unseen(pages,"data: ${goal_event("session.execution.succeeded")}",1)
+            assert(goal_run(config,core,pages,queue,owner,[]) == 1)
+            assert(goal_sent(core) == (1,1) && goal_now(core).turns == 1)
+        }?
+    }
+}
+
+// Runs the loop as the server does and stops it as a shutdown does.
+priv fn goal_serve(config: Access, core: std.sync.Mutex<GoalCoreState>, pages: std.sync.Shared<std.sync.Mutex<Pages>>, prompts: u64, ms: u64)
+    needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, occapabilities.Idna, occlassify.Resolver } {
+    let queue = std.sync.Shared.new_mutex(queue_init(config))
+    defer queue.release_mutex()
+    let bells = bells_new(.None)
+    defer bells_release(move bells)
+    pages.with_mutex { mut p => p.opencode.starts += 1 }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } { provide { GoalCore(core,pages) } {
+        scope {
+            let running = fork { goal_loop(config,pages,queue,bells) }
+            let until = std.sys.Clock.now() + ms * 1000000
+            while std.sys.Clock.now() < until && (prompts == 0 || goal_sent(core).0 < prompts) { std.sys.Clock.sleep(std.time.Duration { ns: 20000000 }) }
+            queue.with_mutex { mut q => queue_stop(mut q) }
+            bells_close(bells)
+            std.tasks.Task.join_ok<()>(move running)
+        }
+    } }
+}
+
+test "a restarted server picks up an active goal once and only while it holds the profile lock" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
+        goal_bench("{}",goal_fixture(",\"turnsUsed\":1"),[goal_reply("msg_a")]) { config, core, pages, _queue, _owner =>
+            goal_serve(config,core,pages,0,3600)
+            assert(goal_sent(core) == (0,0))
+            let held = config.clone()
+            let lock = writer_open(mut held,"schedule.lock") ?? { assert(false); return }
+            defer writer_close(move lock)
+            goal_serve(held,core,pages,1,12000)
+            assert(goal_sent(core) == (1,1) && goal_now(core).turns == 2)
+            goal_serve(held,core,pages,0,4500)
+            assert(goal_sent(core) == (1,1) && goal_now(core).turns == 2)
+        }?
+    }
+}
+
+priv fn goal_tell(config: Access, core: std.sync.Mutex<GoalCoreState>, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { std.sys.Host, std.os.Libc, ocrepo.Native } {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } { provide { GoalCore(core,pages) } {
+        while queue.with_mutex({ mut q => notice_next(mut q,machine_time()) }) is .Some(event) { notice_run(config,event,queue) }
+    } }
+}
+
+test "each end of a goal gives one notice in the user's language, and each setting is kept" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver, ocrepo.Native } {
+        let done = r#"{"all_done":true,"remaining":false,"needs_user":false}"#
+        let native = r#""locale":"uk","nativeNotificationsEnabled":true"#
+        // Settings, goal, link, visible window, then what a window and a phone get.
+        let cases: Vec<(str,str,str,bool,str,str)> = [
+            ("{$native}","","",false,"Ціль завершена|Do both parts","goal_complete"),
+            ("{$native}",",\"tokenBudget\":1","",false,"Бюджет цілі вичерпано|Do both parts — token budget reached","goal_budget"),
+            ("{$native}",",\"turnsUsed\":20","",false,"Ціль заблокована|Do both parts — auto-continuation limit reached","goal_blocked"),
+            (r#"{"nativeNotificationsEnabled":true}"#,"","",false,"Goal complete|Do both parts","goal_complete"),
+            ("{$native,\"notifyOnCompletion\":false}","","",false,"",""),
+            (r#"{"locale":"uk"}"#,"","",false,"","goal_complete"),
+            ("{$native}","","",true,"",""),
+            ("{$native,\"notificationMode\":\"always\"}","","",true,"Ціль завершена|Do both parts","goal_complete"),
+            ("{$native}","",",\"poolId\":\"pool_a\"",false,"",""),
+            ("{$native,\"notifyOnSubtasks\":false}","",",\"kind\":\"operator-child\",\"parentID\":\"ses_lead\"",false,"",""),
+            ("{$native}","",",\"kind\":\"operator-child\",\"parentID\":\"ses_lead\"",false,"Ціль завершена|Do both parts","goal_complete"),
+        ]
+        for (settings,extra,link,visible,window,phone) in cases {
+            goal_bench(settings,goal_fixture(extra).replace("\"other\":2","\"other\":2$link"),[goal_reply("msg_a")]) { config, core, pages, queue, owner =>
+                core.with { mut s => s.verdict = done.clone() }
+                queue.with_mutex { mut q =>
+                    q.push_wanted = true
+                    if visible { q.push_clients = [std.json.Value.parse("{\"visible\":true,\"updatedAt\":${machine_time()}}") ?? .Null] }
+                }
+                let _ = goal_run(config,core,pages,queue,owner,[goal_event("session.idle")])
+                let _ = goal_run(config,core,pages,queue,owner,[goal_event("session.idle")])
+                goal_tell(config,core,pages,queue)
+                let (frames,jobs) = queue.with_mutex { mut q => (q.agent.frames.clone(),q.push_jobs.len()) }
+                let shown = ""
+                if frames.len() == 1 {
+                    let props = queue_value(std.json.Value.parse(frames[0]) ?? .Null,"properties")
+                    assert(field_text(props,"kind") == "goal" && field_text(props,"tag") == "goal-$GOAL_ID")
+                    shown = "${field_text(props,"title")}|${field_text(props,"body")}"
+                }
+                let pushed = queue.with_mutex { mut q => if q.push_jobs.is_empty() { "" } else { q.push_jobs[0].kind.clone() } }
+                if shown != window || pushed != phone || frames.len() > 1 || jobs > 1 { std.test.fail_msg("$settings $extra $link: $shown / $pushed") }
+            }?
+        }
+    }
+}
+
+// OpenCode with many goals. The small model answers for the last one only.
+priv const GOAL_CROWD: u64 = 24
+
+priv struct GoalCrowdState {
+    priv root: str,
+    priv hung: u64 = 0,
+    priv answered: u64 = 0,
+    // Open checks of the first session, and the most there were at once.
+    priv open: u64 = 0,
+    priv peak: u64 = 0,
+}
+
+priv layer GoalCrowd(crowd: std.sync.Mutex<GoalCrowdState>): http.Client needs { http.Client, http.ClientStubCtrl, std.sys.Clock } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        let path = req.url[(req.url.find("/api/") ?? 0)..req.url.len()].clone()
+        let sent = match req.body { .Json { data } | .Text { data } => data.clone(), _ => "" }
+        if path == "/api/experimental/generate/text" && sent.contains("Wait forever") {
+            let first = sent.contains("Wait forever 0<") || sent.contains("Wait forever 0\\n")
+            crowd.with { mut c =>
+                c.hung += 1
+                if first {
+                    c.open += 1
+                    c.peak = std.num.max(c.peak,c.open)
+                }
+            }
+            while !std.tasks.scope_cancelled() { std.sys.Clock.sleep(std.time.Duration { ns: 10000000 }) }
+            if first {
+                // A closed request takes a moment to end.
+                std.sys.Clock.sleep(std.time.Duration { ns: 900000000 })
+                crowd.with { mut c => c.open -= 1 }
+            }
+        }
+        crowd.with { mut c =>
+            let place = "{\"directory\":${std.json.encode(c.root)}}"
+            let rows: Vec<str> = []
+            for i in 0..GOAL_CROWD {
+                let work = if i + 1 == GOAL_CROWD { "Answer" } else { "Wait forever $i" }
+                rows.push("{\"id\":\"ses_crowd$i\",\"time\":{\"created\":1},\"location\":$place,\"metadata\":${goal_fixture().replace("Do both parts",work)}}")
+            }
+            let body = "{\"data\":[]}"
+            if path.starts_with("/api/session?") { body = "{\"data\":[${std.text.join(rows,",")}]}" }
+            else if path == "/api/session/active" { body = "{\"data\":{}}" }
+            else if path.contains("/message?") { body = "{\"data\":[${goal_reply("msg_a")}]}" }
+            else if path.starts_with("/api/session/ses_crowd") {
+                let at = std.num.parse_u64(path["/api/session/ses_crowd".len()..path.len()]) ?? 0
+                body = "{\"data\":${rows[at]}}"
+            } else if path == "/api/model" || path == "/api/plugin" {
+                body = "{\"location\":$place,\"data\":[{\"id\":\"local\",\"providerID\":\"fixture\",\"limit\":{\"context\":100000,\"output\":4000}}]}"
+            } else if path == "/api/experimental/generate/text" {
+                if sent.contains("Answer</") || sent.contains("\\nAnswer\\n") { c.answered += 1 }
+                body = r#"{"data":{"text":"{\"all_done\":true,\"remaining\":false,\"needs_user\":false}"}}"#
+            }
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.add_route(http.StubRoute { matcher: .Any, reply: .Ok { status: if req.method == .Patch { 204 } else { 200 }, body: std.bytes.of_str(body) } })
+            http.Client.open(req)?
+        }
+    }
+    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } {
+        http.Client.read_body(mut handle,max_bytes)?
+    }
+    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } { http.Client.close_body(move handle)? }
+    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse,http.ClientError>> {
+        http.Client.execute_all(reqs,max_in_flight)
+    }
+}
+
+priv fn goal_crowd(config: Access, crowd: std.sync.Mutex<GoalCrowdState>, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> u64
+    needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, occapabilities.Idna, occlassify.Resolver } {
+    let queue = std.sync.Shared.new_mutex(queue_init(config))
+    defer queue.release_mutex()
+    let bells = bells_new(.None)
+    defer bells_release(move bells)
+    let stopped: u64 = 0
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } { provide { GoalCrowd(crowd) } {
+        scope {
+            let running = fork { goal_loop(config,pages,queue,bells) }
+            let until = std.sys.Clock.now() + 20000000000
+            while std.sys.Clock.now() < until && crowd.with({ mut c => c.answered == 0 || c.hung + 1 < GOAL_CROWD }) {
+                std.sys.Clock.sleep(std.time.Duration { ns: 20000000 })
+            }
+            // Stop and Resume in one go start a second check of the same session.
+            pages.with_mutex { mut p =>
+                goal_signal(mut p,"ses_crowd0",.Abort)
+                goal_signal(mut p,"ses_crowd0",.Changed,.Some(ocgoals.Goal { id: "g", objective: "Wait forever 0", reason: "resumed" }))
+            }
+            bells_ring(bells,.Goals)
+            let again = std.sys.Clock.now() + 10000000000
+            while std.sys.Clock.now() < again && crowd.with({ mut c => c.hung < GOAL_CROWD }) {
+                std.sys.Clock.sleep(std.time.Duration { ns: 20000000 })
+            }
+            stopped = std.sys.Clock.now()
+            queue.with_mutex { mut q => queue_stop(mut q) }
+            bells_close(bells)
+            std.tasks.Task.join_ok<()>(move running)
+            stopped = std.sys.Clock.now() - stopped
+        }
+    } }
+    stopped
+}
+
+test "checks that never answer hold up no other goal and no shutdown, and a session has one at a time" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks, occapabilities.Idna, occlassify.Resolver } {
+        goal_bench("{}",goal_fixture(),[]) { config, _core, pages, _queue, _owner =>
+            let held = config.clone()
+            let lock = writer_open(mut held,"schedule.lock") ?? { assert(false); return }
+            defer writer_close(move lock)
+            let crowd = std.sync.Mutex.new(GoalCrowdState { root: config.root.clone() })
+            let stopping = goal_crowd(held,crowd,pages)
+            let end = crowd.into_inner()
+            assert(end.hung == GOAL_CROWD && end.answered == 1)
+            assert(end.peak == 1)
+            assert(stopping < 5000000000)
+        }?
+    }
+}

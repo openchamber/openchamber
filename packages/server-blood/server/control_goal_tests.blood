@@ -1,0 +1,33 @@
+namespace server
+
+test "control goal replaces accounting and retains unrelated session fields" {
+    let row = std.json.Value.parse(r#"{"metadata":{"other":true,"openchamber":{"keep":7,"goal":{"auditFailStreak":4}}}}"#) ?? .Null
+    let goal = ocgoals.Goal { id:"new", objective:"example", budget:.Some(1000), created:123, updated:123 }
+    let data = goal_metadata(row,goal)
+    assert(ocgoals.parse(data) == .Some(goal.clone()))
+    assert((data.get("other") ?? .Null) == .Bool(true))
+    let oc = data.get("openchamber") ?? .Null
+    assert((oc.get("keep") ?? .Null).as_u64() == .Some(7))
+    let intro = std.json.Value.parse(goal_intro(goal.budget)) ?? .Null
+    assert((intro.get("resume") ?? .Null) == .Bool(false))
+    assert(field_text(intro,"text").contains("of 1000 tokens"))
+    assert(!goal_intro(.None).contains("A token budget"))
+}
+
+test "goal budget validation precedes any create or send effect" {
+    for op in [ocsession.Op.Create,ocsession.Op.Send] {
+        for body in [r#"{"prompt":"example","goalTokenBudget":1000}"#,r#"{"goal":true}"#,
+            r#"{"prompt":"example","goal":true,"goalTokenBudget":999}"#,
+            r#"{"prompt":"example","goal":true,"goalTokenBudget":100000001}"#] {
+            let step = ocsession.start(ocsession.Input { op, directory:"/fixture", id:"ses_fixture", body:body.clone(), now:123 })
+            assert(step is .Done(_))
+            if step is .Done(reply) { assert(reply.status == 400) }
+        }
+        let limits: Vec<u64> = [1000,100000000]
+        for n in limits {
+            let body = "{\"prompt\":\"example\",\"goal\":true,\"goalTokenBudget\":$n}"
+            let step = ocsession.start(ocsession.Input { op, directory:"/fixture", id:"ses_fixture", body, now:123 })
+            assert(step is .Call { .. })
+        }
+    }
+}

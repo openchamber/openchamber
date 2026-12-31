@@ -1,0 +1,28 @@
+namespace server
+
+test "raw and translated events coalesce until completion" {
+    let raw = std.json.Value.parse(r#"{"type":"session.compaction.ended","data":{"sessionID":"ses_a"}}"#)?
+    let wire = std.json.Value.parse(r#"{"type":"session.compacted","properties":{"directory":"/r","sessionID":"ses_a"}}"#)?
+    assert(context_event(raw, "/r", "/r") == .Some("ses_a"))
+    assert(context_event(wire, "", "/r") == .Some("ses_a"))
+    assert(context_event(wire, "/other", "/other").is_none())
+    let jobs = ContextJobs { waiting: [], busy: Set.new() }
+    context_add(mut jobs, "ses_a")
+    context_add(mut jobs, "ses_a")
+    assert(context_take(mut jobs) == .Some("ses_a"))
+    context_add(mut jobs, "ses_a")
+    context_add(mut jobs, "ses_b")
+    assert(context_take(mut jobs) == .Some("ses_b"))
+    assert(context_take(mut jobs).is_none())
+    context_finish(mut jobs, "ses_a")
+    context_add(mut jobs, "ses_a")
+    assert(context_take(mut jobs) == .Some("ses_a"))
+}
+
+test "ECMAScript time clipping, leap day and extended years" {
+    assert(context_iso(-1.5) == .Some("1969-12-31T23:59:59.999Z"))
+    assert(context_iso(951782400123.0) == .Some("2000-02-29T00:00:00.123Z"))
+    assert(context_iso(-8640000000000000.0) == .Some("-271821-04-20T00:00:00.000Z"))
+    assert(context_iso(8640000000000000.0) == .Some("+275760-09-13T00:00:00.000Z"))
+    assert(context_iso(8640000000000001.0).is_none())
+}

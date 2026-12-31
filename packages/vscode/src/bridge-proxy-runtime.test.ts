@@ -218,6 +218,21 @@ describe('VS Code API proxy Git initialization', () => {
   });
 });
 
+describe('VS Code API proxy local file routes', () => {
+  test('hands them the session folder decoded from its header', async () => {
+    const folders: Array<string | null> = [];
+    await handleProxyBridgeMessage(
+      { id: 'find_name', type: 'api:proxy', payload: { method: 'GET', path: '/api/fs/find-by-name?name=setup.md', headers: { 'X-OpenCode-Directory': encodeURIComponent('/home/张三/proj'), 'x-opencode-directory-encoding': 'uri' } } },
+      ctx,
+      { ...deps, tryHandleLocalFsProxy: async (_method: string, _path: string, directory: string | null) => {
+        folders.push(directory);
+        return { status: 200, headers: {}, bodyText: '{"paths":[]}' };
+      } },
+    );
+    assert.deepEqual(folders, ['/home/张三/proj']);
+  });
+});
+
 describe('VS Code API proxy during a worktree removal', () => {
   test('holds a request for a folder of the worktree being removed until the removal settles', async () => {
     const originalFetch = globalThis.fetch;
@@ -275,7 +290,7 @@ describe('VS Code API proxy folder trust', () => {
     const { mkdir, mkdtemp, realpath, rm, writeFile } = await import('node:fs/promises');
     const os = await import('node:os');
     const path = await import('node:path');
-    const { createOpenCodeTrust } = await import('../../web/server/lib/opencode-trust/index.js');
+    const { createOpenCodeTrust } = await import('../../host-shared/lib/opencode-trust/index.js');
     const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'vscode-opencode-trust-')));
     const repo = path.join(root, 'repo');
     await mkdir(path.join(repo, '.opencode', 'plugins'), { recursive: true });
@@ -322,7 +337,7 @@ describe('VS Code API proxy folder trust', () => {
     const { mkdtemp, realpath, rm, writeFile } = await import('node:fs/promises');
     const os = await import('node:os');
     const path = await import('node:path');
-    const { createOpenCodeTrust } = await import('../../web/server/lib/opencode-trust/index.js');
+    const { createOpenCodeTrust } = await import('../../host-shared/lib/opencode-trust/index.js');
     const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'vscode-opencode-trust-mcp-')));
     const configure = (disabled: boolean) => writeFile(path.join(root, 'opencode.json'), JSON.stringify({
       mcp: { servers: { probe: { type: 'local', command: ['fixture'], disabled } } },
@@ -374,7 +389,7 @@ describe('VS Code API proxy folder trust', () => {
     const { mkdir, mkdtemp, realpath, rm, writeFile } = await import('node:fs/promises');
     const os = await import('node:os');
     const path = await import('node:path');
-    const { createOpenCodeTrust } = await import('../../web/server/lib/opencode-trust/index.js');
+    const { createOpenCodeTrust } = await import('../../host-shared/lib/opencode-trust/index.js');
     const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'vscode-opencode-trust-move-')));
     const repo = path.join(root, 'repo');
     const plain = path.join(root, 'plain');

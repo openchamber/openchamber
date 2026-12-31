@@ -1,0 +1,147 @@
+namespace server
+
+priv struct SbCandidate {
+    name: str
+    fingerprint: str
+    identity: str
+    expires: u64
+}
+
+priv fn sb_candidate_identity(path: str) -> Option<str> needs { std.os.Libc } {
+    let info = std.os.lstat(path) ?? return .None
+    if std.sys.stat_meta(info).kind != .File || !private_mode(path,info,0o077) { return .None }
+    .Some("${std.sys.stat_dev(info)}:${std.sys.stat_ino(info)}")
+}
+
+priv fn sb_discover(profile: str, mut candidates: Map<str,SbCandidate>, phrase: str = "", home: str = "") -> Option<str>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Random } {
+    let root = if home.is_empty() { "$profile/.ssh" } else { "$home/.ssh" }
+    if repo_missing(root) { return .Some(r#"{"status":"discovered","candidates":[],"truncated":false}"#) }
+    if directory(root).is_empty() || (std.sys.Fs.resolve(root) ?? return .None) != root { return .None }
+    let dir = std.os.DirFd.open_dir(root) ?? return .None
+    defer dir.close_quiet()
+    let names: Vec<str> = []
+    let others: Vec<str> = []
+    for entry in std.sys.Fs.list(root) ?? return .None {
+        let name = entry.name
+        if name.starts_with("id_") && !name.ends_with(".pub") || name == "identity" { names.push(name.clone()) }
+        else { others.push(name.clone()) }
+    }
+    for name in others { names.push(name.clone()) }
+    let truncated = names.len() > 128
+    if truncated { names = names.slice(0,128) }
+    names.sort()
+    let started = std.sys.Clock.now()
+    let entries: Vec<str> = []
+    for name in names {
+        if name.len() > 128 || name.starts_with(".") || name.starts_with("-") || name.starts_with("_") ||
+            name.ends_with(".pub") || !ocgitnet.valid_id(name.replace(".","_")) { continue }
+        let path = "$root/$name"
+        let identity = sb_candidate_identity(path) ?? continue
+        let contents = result_raw(dir,name,131072) ?? continue
+        if !contents.contains("PRIVATE KEY-----") { continue }
+        let row = service_replace(.Null,"privateKeyPath",.Some(.Str(path.clone())))
+        let fp = sb_key_fingerprint(profile,row,phrase)?
+        if std.sys.Clock.now()-started > 10000000000 { return .None }
+        if !fp.starts_with("SHA256:") {
+            entries.push("{\"label\":\"$name\",\"capability\":{\"status\":\"unavailable\",\"reason\":\"$fp\"}}")
+            continue
+        }
+        let id = "ssh_candidate_${std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)}"
+        if candidates.len() >= 256 {
+            let first = candidates.keys_view()[0].clone()
+            let _ = candidates.remove(first)
+        }
+        candidates.insert(id.clone(),SbCandidate { name: name.clone(), fingerprint: fp.clone(), identity, expires: started+300000000000 })
+        entries.push("{\"label\":\"$name\",\"candidateId\":\"$id\",\"fingerprint\":\"$fp\",\"capability\":{\"status\":\"ready\"}}")
+    }
+    .Some("{\"status\":\"discovered\",\"candidates\":[${std.text.join(entries,",")}],\"truncated\":$truncated}")
+}
+
+priv fn sb_import(config: Access, body: std.json.Value, mut candidates: Map<str,SbCandidate>) -> Option<str>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Random, http.Client } {
+    let id = field_text(body,"candidateId")
+    let expired = r#"{"status":"rejected","reason":"candidate-expired"}"#
+    let changed = r#"{"status":"rejected","reason":"candidate-changed"}"#
+    let candidate = candidates.lookup(id) ?? return .Some(expired)
+    if candidate.expires <= std.sys.Clock.now() { return .Some(expired) }
+    if field_text(body,"expectedFingerprint") != candidate.fingerprint {
+        return .Some(r#"{"status":"rejected","reason":"fingerprint-mismatch"}"#)
+    }
+    let profile = config.profile.path
+    let root = "${config.git_live.home}/.ssh"
+    let path = "$root/${candidate.name}"
+    if (std.sys.Fs.resolve(path) ?? return .Some(changed)) != path ||
+        sb_candidate_identity(path) != .Some(candidate.identity.clone()) { return .Some(changed) }
+    let source = std.os.DirFd.open_dir(root) ?? return .Some(changed)
+    defer source.close_quiet()
+    let key = result_raw(source,candidate.name,131072) ?? return .Some(changed)
+    let dir = std.os.DirFd.open_dir(profile) ?? return .None
+    defer dir.close_quiet()
+    let file = "git-ssh-credentials.json"
+    let original = result_raw(dir,file)?
+    let keys = sb_keys(profile)?
+    if keys.len() >= 256 { return .Some(r#"{"status":"rejected","reason":"inventory-full"}"#) }
+    let folder = "git-ssh-private-keys"
+    let store = "$profile/$folder"
+    if repo_missing(store) { dir.mkdir_at_bytes(std.bytes.of_str(folder),0o700) ?? return .None }
+    if private_directory(store).path.is_empty() { return .None }
+    let owned = std.os.DirFd.open_dir(store) ?? return .None
+    defer owned.close_quiet()
+    let record = "ssh_${std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)}"
+    let name = "$record.key"
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let fd = owned.open_at_bytes(std.bytes.of_str(name),flags,0o600) ?? return .None
+    defer std.os.close_quiet(move fd)
+    let ours = fd.fstat() ?? return .None
+    let keep = false
+    defer {
+        if !keep {
+            let current: Option<std.sys.CStat> = try owned.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW)
+            if current is .Some(stat) { if ocdirlock.same(ours,stat) { owned.unlink_at(name,0) ?? () } }
+        }
+    }
+    std.os.write_all(fd,key) ?? return .None
+    std.os.sync(fd) ?? return .None
+    let row = std.json.object()
+    row.push("id",.Str(record.clone()))
+    row.push("privateKeyPath",.Str("$store/$name"))
+    row.push("fingerprint",.Str(candidate.fingerprint.clone()))
+    let item = row.finish()
+    let phrase = field_text(body,"passphrase")
+    let derived = sb_key_fingerprint(profile,item)?
+    let protected = derived == "encrypted-or-unverifiable"
+    if protected && !phrase.is_empty() { derived = sb_key_fingerprint(profile,item,phrase)? }
+    if !derived.starts_with("SHA256:") {
+        let _ = candidates.remove(id)
+        return .Some(r#"{"status":"rejected","reason":"candidate-unavailable"}"#)
+    }
+    if derived != candidate.fingerprint || sb_candidate_identity(path) != .Some(candidate.identity.clone()) {
+        let _ = candidates.remove(id)
+        return .Some(changed)
+    }
+    let credential = "cred_${std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)}"
+    defer {
+        if protected && !keep { sb_phrase_rollback(config,credential,phrase) }
+    }
+    if protected {
+        if !git_current(config) || !sb_phrase_save(config,credential,phrase) { return .None }
+        item = service_replace(item,"passphraseCredentialId",.Some(.Str(credential.clone())))
+        if !sb_key_check(profile,item,.Some(config.clone()))?.is_empty() { return .None }
+    }
+    let entries: Vec<std.json.Value> = []
+    for i in 0..keys.len() { entries.push(keys.at(i) ?? return .None) }
+    entries.push(item)
+    let list = std.json.Value.List { items: entries.items }
+    let next = "{\"version\":1,\"keys\":${list.encode()}}"
+    if !git_current(config) || !sa_commit(dir,config,file,original,next) {
+        keep = (result_raw(dir,file) ?? next).contains(record)
+        return .None
+    }
+    keep = true
+    let _ = candidates.remove(id)
+    let inventory = std.json.Value.parse(sb_inventory(profile,.Some(config.clone()))?) ?? return .None
+    let credentials = inventory.get("credentials") ?? return .None
+    let selected = credentials.at(keys.len()) ?? return .None
+    .Some("{\"status\":\"imported\",\"credentials\":${credentials.encode()},\"selectedCredential\":${selected.encode()}}")
+}

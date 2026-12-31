@@ -1,0 +1,116 @@
+namespace core
+
+priv fn gh_bad_input(c: Call, factory: u64, message: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_throw(c.env, c.call(factory, c.undefined(), [c.string(message)?])?)?
+}
+
+// Snapshot the digest fields separately: replacing a property on input must
+// not retarget a later digest, but the original array identities are public.
+priv fn gh_normalized(c: Call, input: u64, fields: u64, digest: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let keys = c.method(core.napi.js_global(c.env, "Object")?, "assign", [c.object()?, fields])?
+    let frame = core.napi.js_list(c.env, [digest, keys])?
+    let out = c.object()?
+    c.set(out, "input", input)?
+    c.set(out, "digest", c.closure("github.digest", frame)?)?
+    out
+}
+
+pub fn gh_digest(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let record = c.object()?
+    c.set(record, "target", c.arg(0))?
+    c.method(core.napi.js_global(c.env, "Object")?, "assign", [record, gh_saved(c, 1)?])?
+    c.call(gh_saved(c, 0)?, c.undefined(), [record])?
+}
+
+pub fn gh_normalize_review_dismiss(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.get(c.arg(0), "reviewId")?
+    let number = core.napi.js_global(c.env, "Number")?
+    let id = c.string("")?
+    if gh_tag(c, raw, "[object String]")? || core.napi.js_is_true(c.env, c.method(number, "isSafeInteger", [raw])?)? {
+        id = c.method(c.string(gh_string(c, raw)?)?, "trim", [])?
+    }
+    if gh_missing(c, gh_match(c, id, r"^[1-9]\d{0,15}$")?)? { gh_bad_input(c, c.arg(3), "reviewId is invalid")? }
+    let flag = c.get(c.arg(0), "dismissed")?
+    if !(core.napi.js_type(c.env, flag)? is .Undefined) && !core.napi.js_is_true(c.env, flag)? {
+        gh_bad_input(c, c.arg(3), "GitHub reviews cannot be undismissed")?
+    }
+    let message = c.get(c.arg(0), "message")?
+    if !gh_tag(c, message, "[object String]")? || !core.napi.js_truthy(c.env, c.method(message, "trim", [])?)? {
+        gh_bad_input(c, c.arg(3), "body is required")?
+    }
+    let limit = c.get(c.arg(2), "commentMaxLength")?
+    if core.napi.js_f64(c.env, c.get(message, "length")?)? > core.napi.js_f64(c.env, limit)? { gh_bad_input(c, c.arg(3), "body is too long")? }
+    let input = c.object()?
+    c.set(input, "reviewId", c.call(number, c.undefined(), [id])?)?
+    c.set(input, "message", message)?
+    gh_normalized(c, input, input, c.arg(1))?
+}
+
+priv fn gh_project(c: Call, project: u64, key: str, number: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let query = c.object()?
+    c.set(query, "owner", c.get(project, "owner")?)?
+    c.set(query, "repo", c.get(project, "name")?)?
+    c.set(query, key, number)?
+    query
+}
+
+priv fn gh_review_request(c: Call, number: u64, success: str, failure: str, dismiss: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = core.napi.js_list(c.env, c.args)?
+    let pulls = gh_path(c, c.arg(0), ["rest", "pulls"])?
+    let query = gh_project(c, c.arg(1), "pull_number", number)?
+    c.set(query, "review_id", c.arg(3))?
+    if dismiss { c.set(query, "message", c.arg(4))? }
+    let method = if dismiss { "dismissReview" } else { "getReview" }
+    gh_await(c, try c.method(pulls, method, [query]), frame, success, failure)?
+}
+
+pub fn gh_resolve_review_dismiss_target(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.get(c.arg(2), "number")?
+    if gh_missing(c, raw)? { raw = c.undefined() }
+    let number = c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [raw])?
+    gh_review_request(c, number, "github.dismissTarget", "github.dismissFailure", false)?
+}
+
+pub fn gh_perform_review_dismiss(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_review_request(c, c.arg(2), "github.emptyResult", "", true)?
+}
+
+pub fn gh_reconcile_review_dismiss(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_review_request(c, c.arg(2), "github.dismissResult", "", false)?
+}
+
+pub fn gh_empty_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.object()? }
+
+priv fn gh_valid_review(c: Call, review: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_tag(c, review, "[object Object]")? && core.napi.js_same(c.env, c.get(review, "id")?, gh_saved(c, 3)?)?
+}
+
+pub fn gh_dismiss_target(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_valid_review(c, gh_field(c, c.arg(0), "data")?)? {
+        gh_target_error(c, gh_saved(c, 4)?, "Review is not on this pull request")?
+    }
+    let out = c.object()?
+    c.set(out, "providerTarget", c.object()?)?
+    c.set(out, "target", gh_saved(c, 2)?)?
+    out
+}
+
+pub fn gh_dismiss_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_same(c.env, gh_status_of(c)?, c.number(404.0)?)? {
+        gh_target_error(c, gh_saved(c, 4)?, "Review is not on this pull request")?
+    }
+    core.napi.js_throw(c.env, c.arg(0))?
+    c.undefined()
+}
+
+priv fn gh_completion(c: Call, done: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "state", c.string(if done { "succeeded" } else { "outcome-unknown" })?)?
+    if done { c.set(out, "result", c.object()?)? }
+    out
+}
+
+pub fn gh_dismiss_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let review = gh_field(c, c.arg(0), "data")?
+    gh_completion(c, gh_valid_review(c, review)? && core.napi.js_is(c.env, c.get(review, "state")?, "DISMISSED")?)?
+}

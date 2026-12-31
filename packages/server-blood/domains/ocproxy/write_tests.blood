@@ -1,0 +1,67 @@
+namespace ocproxy
+
+test "manual selection is forwarded but the local router marker never reaches OpenCode" {
+    let auto = r#"{"model":{"providerID":"openchamber","id":"auto"}}"#
+    assert auto_selection(auto)
+    assert auto_selection(r#"{"model":{"providerID":"openchamber","modelID":"auto"}}"#)
+    assert post(1234, "/a", Read { path: "/api/session/ses_1/model" }, auto).is_none()
+    let body = r#"{"model":{"providerID":"fixture","id":"model"}}"#
+    assert !auto_selection(body)
+    let .Some(p) = post(1234, "/a", Read { path: "/api/session/ses_1/model" }, body) else { assert false; return }
+    assert p.body == body
+    assert post(1234, "/a", Read { path: "/api/session/ses_1/model" },
+        r#"{"model":{"providerID":"openchamber","id":"model","id":"auto"}}"#).is_none()
+}
+
+test "create pins the directory even if the SDK omits location" {
+    let .Some(p) = post(1234, "/a", Read { path: "/api/session" }, r#"{"title":"test"}"#) else { assert false; return }
+    assert p.url == "http://127.0.0.1:1234/api/session"
+    assert std.json.Cursor.new(p.body).field("location")?.field("directory")?.as_str()? == "/a"
+    assert std.json.Cursor.new(p.body).field("title")?.as_str()? == "test"
+    let .Some(auto) = post(1234, "/a", Read { path: "/api/session" },
+        r#"{"location":{"directory":"/a"},"model":{"providerID":"openchamber","id":"auto"}}"#) else { assert false; return }
+    assert auto.body == r#"{"location":{"directory":"/a"}}"#
+    assert post(1234, "/a", Read { path: "/api/session" }, r#"{"location":{"directory":"/a"}}"#).is_some()
+    for body in [r#"{"location":{"directory":"/b"}}"#, r#"{"location":{"directory":"/a","directory":"/b"}}"#,
+        r#"{"location":{"directory":"/a"},"loc\u0061tion":{"directory":"/b"}}"#,
+        r#"{"location":{"directory":"/a","workspace":"b"}}"#, "{}{}", "[]", ""] {
+        assert post(1234, "/a", Read { path: "/api/session" }, body).is_none()
+    }
+}
+
+test "prompt text is required and optional message IDs pass through unchanged" {
+    for body in [r#"{"text":"a"}"#, r#"{"id":null,"text":""}"#, r#"{"id":"msg_2","text":"a\nb"}"#] {
+        let .Some(p) = post(1234, "/a", Read { path: "/api/session/ses_1/prompt" }, body) else { assert false; return }
+        assert p.body == body
+    }
+    for bad in ["{}", r#"{"id":"msg_1"}"#, r#"{"text":null}"#, r#"{"text":123}"#,
+        r#"{"text":"ok","id":42}"#, r#"{"text":"ok","id":"ses_1"}"#, r#"{"text":"a","text":"b"}"#] {
+        assert post(1234, "/a", Read { path: "/api/session/ses_1/prompt" }, bad).is_none()
+    }
+}
+
+test "session writes keep the configured origin and reject alternate destinations" {
+    let body = r#"{"id":"msg_1","text":"a","files":[{"uri":"data:text/plain;base64,YQ=="}]}"#
+    let .Some(p) = post(1234, "/a", Read { path: "/api/session/ses_1/prompt" }, body) else { assert false; return }
+    assert p.url == "http://127.0.0.1:1234/api/session/ses_1/prompt"
+    assert p.body == body
+    for bad in [r#"{"id":"msg_1","text":"a","location":{"directory":"/b"}}"#,
+        r#"{"id":"msg_1","text":"a","files":[{"uri":"file:///b/file"}]}"#, r#"{"text":"a","id":"msg_1","id":"msg_2"}"#] {
+        assert post(1234, "/a", Read { path: "/api/session/ses_1/prompt" }, bad).is_none()
+    }
+    assert !writable("/api/session/../prompt")
+    assert !writable("/api/session/ses_1%2F..%2Fses_2/prompt")
+    assert !writable("/api/session/ses_1/move")
+    assert post(1234, "/a", Read { path: "/api/session/ses_1/interrupt", query: "resume=false" }, "").is_some()
+    let .Some(stop) = post(1234, "/a", Read { path: "/api/session/ses_1/interrupt" }, "{}") else { assert false; return }
+    assert stop.body == "{}"
+    assert post(1234, "/a", Read { path: "/api/session/ses_1/interrupt", query: "directory=%2Fb" }, "").is_none()
+}
+
+test "a message carries large attachments while other session writes stay small" {
+    let pad = "A".repeat(2097152)
+    let body = "{\"text\":\"a\",\"files\":[{\"uri\":\"data:video/mp4;base64,$pad\",\"name\":\"v.mp4\"}]}"
+    let .Some(p) = post(1234, "/a", Read { path: "/api/session/ses_1/prompt" }, body) else { assert false; return }
+    assert p.body.len() == body.len()
+    assert post(1234, "/a", Read { path: "/api/session" }, "{\"title\":\"$pad\"}").is_none()
+}

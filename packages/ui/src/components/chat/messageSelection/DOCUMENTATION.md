@@ -14,7 +14,7 @@ The selection itself is `@/stores/useMessageSelectionStore`. Ending it when the 
 - A dismissed save dialog or share sheet keeps the selection. A toast appears only if there is a clipboard result to report. A failed clipboard-only export also keeps the selection so it can be retried.
 - A running dictation outlives the selection. While the composer's recording is active, the composer stays mounted and hidden behind the bar, and the bar shows the recording with `DictationStatusControls`, the same row the read-only banner shows; its check inserts the transcript into the draft. On a phone the two export buttons drop their words while a recording shows, so everything fits one row. While the composer is behind the bar, Escape ends the selection and leaves the recording running, Enter does not finish it, and the dictation shortcut finishes it as an insert even with auto-send on, as the bar's check does. A selection in another column changes nothing for this composer.
 - Joined Markdown binds nothing across messages: each message's reference links and images become inline ones, its definitions are dropped, and its footnotes get a prefix of their own. Each text part is isolated on its own, as the transcript renders each part on its own.
-- The image draws each unit the way the transcript shows it: a prompt in the user bubble, an answer through `renderMarkdownForExport` (UI blocks included once that renderer draws them), with the model's name under it.
+- The image draws each unit the way the transcript shows it: a prompt in the user bubble, an answer through `renderMarkdownForExport` (UI blocks included once that renderer draws them, and inline widgets by the rules of the chat the bar stands in), with the model's name under it.
 
 ## Decisions
 

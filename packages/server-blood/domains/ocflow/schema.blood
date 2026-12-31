@@ -1,0 +1,108 @@
+namespace ocflow
+
+pub fn valid_schema(schema: std.json.Value, depth: u64) -> bool {
+    if depth > 12 || !only(schema,["type","properties","required","additionalProperties","enum","items"]) { return false }
+    let kinds: Vec<str> = ["object","array","string","number","boolean","null"]
+    let kind = text(schema,"type")
+    if !kinds.contains(kind) { return false }
+    if schema.get_view("enum") is .Some(values) {
+        if !values.is_array() || values.len() == 0 { return false }
+    }
+    if schema.get_view("items") is .Some(items) {
+        if kind != "array" || !valid_schema(items,depth+1) { return false }
+    }
+    let properties = field(schema,"properties")
+    if schema.get_view("properties").is_some() {
+        if kind != "object" || !properties.is_object() { return false }
+        if properties is .Object { keys, .. } {
+            for i in 0..keys.len() {
+                if !valid_schema(field(properties,keys.get(i)),depth+1) { return false }
+            }
+        }
+    }
+    if schema.get_view("additionalProperties") is .Some(extra) {
+        if kind != "object" || !extra.is_bool() { return false }
+    }
+    if schema.get_view("required") is .Some(required) {
+        let .Some(names) = strings(required,100,200) else { return false }
+        for name in names { if properties.get_view(name).is_none() { return false } }
+    }
+    true
+}
+
+pub fn matches_schema(schema: std.json.Value, value: std.json.Value) -> bool {
+    if schema.get_view("enum") is .Some(values) {
+        let found = false
+        for i in 0..values.len() { if (values.at(i) ?? .Null) == value { found = true } }
+        if !found { return false }
+    }
+    match text(schema,"type") {
+        "string" => value.is_str(),
+        "boolean" => value.is_bool(),
+        "null" => value.is_null(),
+        "number" => value.is_number(),
+        "array" => {
+            if !value.is_array() { return false }
+            if schema.get_view("items") is .Some(items) {
+                for i in 0..value.len() { if !matches_schema(items,value.at(i) ?? .Null) { return false } }
+            }
+            true
+        },
+        "object" => {
+            let .Object { keys, .. } = value else { return false }
+            let props = field(schema,"properties")
+            for name in (strings(field(schema,"required"),100,200) ?? []) {
+                if value.get_view(name).is_none() { return false }
+            }
+            for i in 0..keys.len() {
+                let key = keys.get(i).clone()
+                if props.get_view(key) is .Some(spec) {
+                    if !matches_schema(spec,field(value,key)) { return false }
+                } else if field(schema,"additionalProperties").as_bool() == .Some(false) { return false }
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+// The authenticated child session selects its slot, never a body runId.
+priv fn submit(dir: str, s: Scope, v: std.json.Value) -> Reply needs { std.sys.Fs } {
+    let denied = error(403,"openchamber_workflow_answer is only for a workflow agent whose prompt asks for a schema answer")
+    if !s.worker { return move denied }
+    let entries = std.sys.Fs.list(dir) ?? return error(500,"Could not read workflow runs")
+    let slot: Option<Run> = .None
+    for entry in entries {
+        if !entry.name.ends_with(".json") { continue }
+        let .Some(r) = load(dir,entry.name[0..entry.name.len()-5]) else { return error(500,"Could not read workflow runs") }
+        if r.state != "running" || r.directory != s.directory { continue }
+        if r.owner == "" {
+            if !s.trusted || s.worker_owner != r.id { continue }
+        } else if s.worker_owner != "" && s.worker_owner != r.owner { continue }
+        for item in r.items {
+            if item.session != s.session || item.schema == "" || item.ticket.is_none() { continue }
+            if slot.is_some() { return move denied }
+            slot = .Some(r.clone())
+        }
+    }
+    let .Some(r) = slot else { return move denied }
+    let i: u64 = 0
+    while i < r.items.len() && r.items[i].session != s.session { i += 1 }
+    if i == r.items.len() { return move denied }
+    if r.owner == "" && r.items[i].submitted != "" { return error(409,"The workflow answer was already accepted") }
+    let schema = std.json.Value.parse(r.items[i].schema) ?? return error(500,"Invalid answer schema")
+    let raw = v.get("answer") ?? return error(400,"answer is required: your answer as a JSON object")
+    let choices: Vec<std.json.Value> = []
+    if text(schema,"type") != "object" && raw.get_view("value").is_some() { choices.push(field(raw,"value")) }
+    if raw.as_str() is .Some(encoded) {
+        if (try std.json.Value.parse(encoded)) is .Ok(parsed) { choices.push(move parsed) }
+    }
+    choices.push(raw.clone())
+    for value in choices {
+        if matches_schema(schema,value) {
+            r.items[i].submitted = value.encode()
+            return save(dir,r,ok("{\"accepted\":true,\"note\":\"Accepted as your answer. End your turn now; nothing else you write is read.\"}"))
+        }
+    }
+    error(400,"The answer does not match the schema")
+}

@@ -1,0 +1,447 @@
+namespace server
+
+// A profile that outlives the server, in the place web gives it: OPENCHAMBER_DATA_DIR, otherwise
+// ~/.config/openchamber. OpenCode then runs in the user's own home, so its sign-ins, settings and
+// history are the ones every other OpenCode of this user has. Only OPENCHAMBER_LOCAL_PERSISTENT=1
+// asks for it. Every other launch keeps the disposable rules of profile() and never reads HOME for this.
+priv const DURABLE_LOCK: str = "server.lock"
+
+@derive(Eq)
+priv struct Durable {
+    pub profile: Profile = Profile {},
+    pub home: str = "",
+    pub config: str = "",
+    pub data: str = "",
+    pub cache: str = "",
+    pub state: str = "",
+    // Held from before the first write until exit.
+    pub lock: Profile = Profile {},
+}
+
+priv fn durable_requested() -> bool needs { std.sys.Env } {
+    std.sys.Env.var("OPENCHAMBER_LOCAL_PERSISTENT").is_some()
+}
+
+priv fn durable_plain(path: str) -> bool {
+    if std.os.target() is .Windows { return ocdirlock.below_root(path) }
+    path.starts_with("/") && path != "/" && !path.contains("\0") && std.path.normalize(path) == path
+}
+
+// Nobody else may be able to replace a folder on the way to the profile.
+priv fn durable_owned(st: std.sys.CStat) -> bool needs { std.os.Libc } {
+    let uid = std.sys.stat_uid(st)
+    std.sys.stat_meta(st).kind == .Dir && (uid == 0 || std.os.current_euid() == .Some(uid)) &&
+        (std.sys.stat_mode(st) & 0o022) == 0
+}
+
+// Walks without following links and names the first folder that is refused. Missing folders are
+// created for this user only, as web does, and only below a folder that passed.
+priv fn durable_walk(path: str, create: bool) -> Option<str> needs { std.os.Libc } {
+    durable_tree(path, create, false)
+}
+
+priv fn durable_tree(path: str, create: bool, installed: bool) -> Option<str> needs { std.os.Libc } {
+    let windows = std.os.target() is .Windows
+    let dir = ocdirlock.start(path) ?? return .Some(ocdirlock.top(path))
+    if windows && !ocdirlock.windows_guarded(dir.borrow(), false) {
+        dir.close_quiet()
+        return .Some(ocdirlock.top(path))
+    }
+    let here = if windows { path[0..2].clone() } else { "" }
+    let refused: Option<str> = .None
+    let sticky_store = false
+    for part in ocdirlock.names(path) {
+        if part.is_empty() { continue }
+        here.push("/$part")
+        if create {
+            let made = if (try ocdirlock.make_private(dir, part)) is .Err(reason) { reason.code == std.os.EEXIST } else { true }
+            if !made {
+                refused = .Some(here.clone())
+                break
+            }
+        }
+        let opened: Option<std.os.DirFd> = try dir.open_dir_at_nofollow(part)
+        let .Some(next) = move opened else {
+            refused = .Some(here.clone())
+            break
+        }
+        dir.close_quiet()
+        dir = move next
+        let held = if (try dir.fstatat(".", std.os.AT_SYMLINK_NOFOLLOW)) is .Ok(st) {
+            if windows {
+                ocdirlock.named(dir.borrow(), here) && ocdirlock.windows_guarded(dir.borrow(), here == path)
+            } else if installed && !create && here == "/nix/store" && path.starts_with("/nix/store/") &&
+                std.sys.stat_uid(st) == 0 && (std.sys.stat_mode(st) & 0o7777) == 0o1775 {
+                // Sticky protects the root-owned output in a multi-user Nix store.
+                sticky_store = true
+                true
+            } else { durable_owned(st) && (!sticky_store || std.sys.stat_uid(st) == 0) }
+        } else { false }
+        if !held {
+            refused = .Some(here.clone())
+            break
+        }
+    }
+    dir.close_quiet()
+    refused
+}
+
+priv fn durable_folder(name: str, fallback: str) -> str needs { std.sys.Env } {
+    let value = path_env(name) ?? ""
+    // The XDG rule: a relative value is ignored.
+    if durable_plain(value) { value } else { fallback.clone() }
+}
+
+// The reason is for the person who started the server.
+priv fn durable_open(root: str) -> Result<Durable, str> needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
+    if std.sys.Env.var("OPENCHAMBER_LOCAL_PERSISTENT") != .Some("1") { return .Err("OPENCHAMBER_LOCAL_PERSISTENT can only be 1") }
+    for name in ["OPENCHAMBER_HANDOFF", "OPENCHAMBER_LOCAL_OPENCODE_PORT", "OPENCHAMBER_LOCAL_OPENCODE_AUTHORIZATION",
+        "OPENCHAMBER_LOCAL_DISPOSABLE_OPENCODE"] {
+        if std.sys.Env.var(name).is_some() { return .Err("$name belongs to a disposable launch") }
+    }
+    let home = if std.os.target() is .Windows { path_env("USERPROFILE") ?? "" }
+        else { std.sys.Fs.resolve(std.sys.Env.var("HOME") ?? "") ?? "" }
+    if !durable_plain(home) { return .Err("HOME is not a folder") }
+    let named = path_env("OPENCHAMBER_DATA_DIR") ?? ""
+    let path = if named.is_empty() { "$home/.config/openchamber" } else { named }
+    if !durable_plain(path) { return .Err("OPENCHAMBER_DATA_DIR must be a full path without a trailing slash") }
+    let asked = path_env("OPENCHAMBER_LOCAL_PROFILE") ?? ""
+    if !asked.is_empty() && asked != path { return .Err("OPENCHAMBER_LOCAL_PROFILE names another folder than $path") }
+    // Disposable and supervised profiles live here and may be removed after a run.
+    if path.starts_with(temporary_prefix()) || path == "/tmp" || path.starts_with("/tmp/") || path.starts_with("/private/tmp/") {
+        return .Err("$path is a temporary folder")
+    }
+    if path == home || home.starts_with("$path/") { return .Err("$path would contain the home folder") }
+    if !separate(path, root) { return .Err("The project folder and $path must not contain each other") }
+    if durable_walk(home, false) is .Some(bad) { return .Err("Others can write to $bad, or it is not yours") }
+    if durable_walk(path, true) is .Some(bad) { return .Err("$bad is a link, or it is not yours, or others can write to it") }
+    let pin = private_directory(path)
+    if pin.path.is_empty() && (std.os.target() is .Windows) { return .Err("Only you, SYSTEM and Administrators may have access to $path") }
+    if pin.path.is_empty() { return .Err("Only you may have access to $path. Run: chmod 700 '$path'") }
+    if !standalone_profile(path) { return .Err("$path belongs to a supervised server") }
+    .Ok(Durable {
+        profile: pin, home: home.clone(),
+        config: durable_folder("XDG_CONFIG_HOME", "$home/.config"),
+        data: durable_folder("XDG_DATA_HOME", "$home/.local/share"),
+        cache: durable_folder("XDG_CACHE_HOME", "$home/.cache"),
+        state: durable_folder("XDG_STATE_HOME", "$home/.local/state"),
+    })
+}
+
+// Web registers before looking for server.lock. This also covers older web servers.
+// A process that started after its folder was made only got the number of one that is gone.
+priv fn durable_web(profile: str) -> Option<u64> needs { std.sys.Fs, std.os.Libc } {
+    if !(std.os.target() is .Linux) { return .Some(0) }
+    let rows = std.sys.Fs.list("$profile/run/instances") catch {
+        std.sys.IoError { kind, .. } => { return if kind is .NotFound { .Some(0) } else { .None } }
+    }
+    let boot: i64 = 0
+    for line in (std.sys.Fs.read_text("/proc/stat") ?? "").lines() {
+        if line.starts_with("btime ") { boot = std.num.parse_i64(line[6..line.len()].trim()) ?? 0 }
+    }
+    for row in rows {
+        let pid = std.num.parse_u64(row.name.split("-")[0]) ?? continue
+        let made = std.os.lstat("$profile/run/instances/${row.name}") ?? continue
+        let owner = std.os.lstat("/proc/$pid") ?? continue
+        if std.sys.stat_uid(owner) != std.sys.stat_uid(made) { continue }
+        let line = std.sys.Fs.read_text("/proc/$pid/stat") ?? continue
+        // The name of the program is in brackets and may contain anything.
+        let fields = line.split(")")
+        let tail = fields[fields.len() - 1].trim().split(" ")
+        if tail.len() < 20 { continue }
+        let ticks = std.num.parse_i64(tail[19]) ?? continue
+        // Linux reports a start in hundredths of a second and the boot time in whole seconds.
+        if boot + ticks / 100 <= std.sys.stat_mtime(made).sec + 2 { return .Some(pid) }
+    }
+    .Some(0)
+}
+
+// Web does not persist Blood's admission state or delivery receipts. Never
+// turn an unknown or outstanding send into an apparently empty queue.
+priv fn durable_web_receipts(profile: str) -> Option<Map<str, str>> needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$profile/message-queue.json", 536870912) catch {
+        std.sys.IoError { kind, .. } => { return if kind is .NotFound { .Some(Map.new()) } else { .None } }
+    }
+    let doc = std.json.Value.parse_bytes(raw.view_of()) ?? return .None
+    durable_receipts(doc)
+}
+
+priv fn durable_receipts(doc: std.json.Value) -> Option<Map<str, str>> {
+    let delivered: Map<str, str> = Map.new()
+    let sessions = queue_value(doc, "sessions")
+    if durable_number(doc, "version") != 1 || queue_value(doc, "revision").as_u64().is_none() ||
+        !sessions.is_object() || sessions.len() > 50 { return .None }
+    let .Object { keys, values } = sessions else { return .None }
+    for i in 0..keys.len() {
+        let rows = queue_value(values[i], "items")
+        if !safe_id(keys[i]) || keys[i].len() < 4 || keys[i].len() > 128 ||
+            field_text(values[i], "directory").trim().is_empty() || !rows.is_array() ||
+            rows.len() == 0 || rows.len() > 20 { return .None }
+        for j in 0..rows.len() {
+            let .Some(row) = rows.at_view(j) else { return .None }
+            if row.get_view("promptId").is_some() || !row.is_object() { return .None }
+        }
+    }
+    if doc.len() == 3 { return .Some(delivered) }
+    let receipts = queue_value(doc, "receipts")
+    if doc.len() != 4 || !receipts.is_array() || receipts.len() > 500 { return .None }
+    for i in 0..receipts.len() {
+        let .Some(row) = receipts.at_view(i) else { return .None }
+        let session = field_text(row, "session")
+        let key = field_text(row, "key")
+        let id = field_text(row, "id")
+        if !safe_id(session) || !queue_key(key) || id.is_empty() || delivered.contains("$session:$key") { return .None }
+        delivered.insert("$session:$key", move id)
+    }
+    .Some(delivered)
+}
+
+priv struct PendingWeb {
+    priv raw: std.bytes.Bytes
+}
+
+priv fn durable_pending(profile: str) -> Option<PendingWeb> needs { std.sys.Fs } {
+    if !(std.os.target() is .Linux) { return .None }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$profile/message-queue.json", 536870912) ?? return .None
+    let doc = std.json.Value.parse_bytes(raw.view_of()) ?? return .None
+    let sessions = queue_value(doc, "sessions")
+    if durable_number(doc, "version") != 1 || !sessions.is_object() || sessions.len() == 0 || sessions.len() > 50 { return .None }
+    .Some(PendingWeb { raw })
+}
+
+// Earlier queue files could omit the directory. Only a live lookup in
+// the launch project may assign one; the active UI folder is not proof.
+priv fn durable_directories(config: Access, doc: std.json.Value) -> Option<std.json.Value>
+    needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let .Object { keys, values } = queue_value(doc, "sessions") else { return .None }
+    let sessions = std.json.object()
+    for i in 0..keys.len() {
+        let id = keys[i]
+        if !safe_id(id) || id.len() < 4 || id.len() > 128 { return .None }
+        if !field_text(values[i], "directory").is_empty() {
+            sessions.push(id, values[i].clone())
+            continue
+        }
+        if values[i].len() != 1 || values[i].get_view("items").is_none() || queue_target(config,id).is_none() { return .None }
+        let entry = std.json.object()
+        entry.push("directory", .Str(config.root.clone()))
+        entry.push("items", queue_value(values[i], "items"))
+        sessions.push(id, entry.finish())
+    }
+    let out = std.json.object()
+    let .Object { keys: names, values: fields } = doc else { return .None }
+    for i in 0..names.len() {
+        if names[i] != "sessions" { out.push(names[i], fields[i].clone()) }
+    }
+    out.push("sessions", sessions.finish())
+    .Some(out.finish())
+}
+
+// The profile lock spans the history read and the atomic replacement. No
+// dispatch is allowed until every queue owner can load the same receipt.
+priv fn durable_reconcile(config: Access, pending: PendingWeb) -> bool needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let path = "${config.profile.path}/message-queue.json"
+    if !config.managed { return false }
+    let doc = std.json.Value.parse_bytes(pending.raw.view_of()) ?? return false
+    let next = durable_directories(config, doc) ?? return false
+    if ocqueue.web_prompt(next) is .Some(prompt) {
+        let id = prompt.session
+        if prompt.directory != config.root || queue_target(config,id).is_none() { return false }
+        let row = queue_read(config,"/api/session/$id/message/${prompt.message}") ?? return false
+        next = prompt.settle(row) ?? return false
+    }
+    if durable_receipts(next).is_none() || !valid_profile(config) { return false }
+    let current = std.sys.Fs.read_regular_bounded_nofollow(path, 536870912) ?? return false
+    if current.view_of() != pending.raw.view_of() { return false }
+    let encoded = std.json.encode(next)
+    encoded.len() <= 536870912 && queue_write(config, path, encoded)
+}
+
+// Web writes down every OpenCode it starts, with the boot and the start time of the process and of the server.
+// One whose server is gone is ended as web itself does when it cannot go on with it. Call with the lock held.
+priv fn durable_web_left(profile: str) -> Option<str> needs { ocprocess.Native, std.sys.Process, std.sys.Stdio, std.sys.Fs, std.os.Libc } {
+    if !(std.os.target() is .Linux) { return .None }
+    for scope in std.sys.Fs.list("$profile/managed-opencode") ?? [] {
+        let folder = "$profile/managed-opencode/${scope.name}"
+        for row in std.sys.Fs.list(folder) ?? [] {
+            if !row.name.ends_with(".json") { continue }
+            let raw = std.sys.Fs.read_regular_bounded_nofollow("$folder/${row.name}", 65536) ?? continue
+            let doc = std.json.Value.parse_bytes(raw.view_of()) ?? continue
+            let known = field_text(doc, "identity")
+            let pid = durable_number(doc, "pid")
+            let owner = durable_number(doc, "ownerPid")
+            if pid < 2 || known.is_empty() || field_text(doc, "scope") != folder || ocprocess.identity(pid) != known { continue }
+            let started = field_text(doc, "ownerIdentity")
+            // The VS Code extension keeps its OpenCode here without ownerIdentity. Web leaves such a record alone too.
+            if owner < 2 || started.is_empty() { continue }
+            if ocprocess.identity(owner) == started {
+                return .Some("Another server already uses $profile: the web server with process $owner")
+            }
+            std.sys.Stdio.eprintln("Stopping an OpenCode left by the web server: process $pid")
+            if !ocprocess.end_known(pid, known) { return .Some("An OpenCode left by the web server does not stop: process $pid") }
+        }
+    }
+    .None
+}
+
+priv fn durable_number(doc: std.json.Value, name: str) -> u64 {
+    let .Some(value) = doc.get_view(name) else { return 0 }
+    std.num.parse_u64(std.json.encode(value)) ?? 0
+}
+
+priv fn durable_lock(mut place: Durable) -> ProfileWriter needs { std.os.Libc } fails { std.os.Errno } {
+    let dir = std.os.DirFd.open_dir(place.profile.path)?
+    errdefer dir.close_quiet()
+    let folder = dir.fstatat(".", std.os.AT_SYMLINK_NOFOLLOW)?
+    if std.sys.stat_dev(folder) != place.profile.dev || std.sys.stat_ino(folder) != place.profile.inode { fail std.os.Errno { code: std.os.EINVAL } }
+    let flags = std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_RDWR | std.os.O_CREAT
+    let fd = dir.open_at_bytes(std.bytes.of_str(DURABLE_LOCK), flags, 0o600)?
+    errdefer std.os.close_quiet(move fd)
+    let st = fd.fstat()?
+    let pin = Profile { path: DURABLE_LOCK.clone(), dev: std.sys.stat_dev(st), inode: std.sys.stat_ino(st) }
+    if !writer_stat(st, pin) || !ocdirlock.owned(fd.borrow(), st, 0o077) { fail std.os.Errno { code: std.os.EINVAL } }
+    std.os.flock(fd, .ExclusiveNonBlocking)?
+    if !writer_stat(dir.fstatat(DURABLE_LOCK, std.os.AT_SYMLINK_NOFOLLOW)?, pin) { fail std.os.Errno { code: std.os.EINVAL } }
+    place.lock = move pin
+    ProfileWriter { dir, fd }
+}
+
+priv fn durable_profile(place: Durable, root: str) -> Profile needs { std.sys.Fs, std.os.Libc } {
+    let path = place.profile.path
+    if !separate(path, root) || !standalone_profile(path) || private_directory(path) != place.profile { return Profile {} }
+    let held = std.os.lstat("$path/$DURABLE_LOCK") ?? return Profile {}
+    if !writer_stat(held, place.lock) { return Profile {} }
+    place.profile.clone()
+}
+
+// Some state belongs to one project folder. A disposable profile only ever sees one folder, one that
+// stays sees every project of the user, so there each project gets a name of its own.
+priv fn project_key(root: str) -> str { std.enc.hex_32(std.crypto.sha256(root))[0..16].clone() }
+
+priv fn project_state(config: Access, root: str, name: str) -> str {
+    if config.durable.home.is_empty() || !name.ends_with(".json") { return name.clone() }
+    "${name[0..name.len() - 5]}.${project_key(root)}.json"
+}
+
+// The profile of this launch as it is now, with the rules of its kind.
+priv fn profile_now(config: Access, root: str) -> Profile needs { std.sys.Fs, std.os.Libc } {
+    // Managed chat requests use the launch folder for the profile separation check.
+    // A queue owner keeps the same launch folder in queue_launch so that
+    // its data file can be keyed by the chat leaf instead of the launch root.
+    let launch = if config.queue_root.is_empty() { config.queue_launch.clone() } else { config.queue_root.clone() }
+    if root == config.root && !launch.is_empty() && (managed_chat_name(config, root) || managed_chat_root(config, root) ||
+        (config.checkout_pin.is_some() && config.checkout_pin == folder_pin(root) && worktree_primary(root) == launch)) {
+        if directory(root).is_empty() { return Profile {} }
+        if config.durable.profile.path.is_empty() { return profile(config.profile.path, launch) }
+        return durable_profile(config.durable, launch)
+    }
+    // Git in a checkout inside this profile is checked against its project. git_folder_bound proves whose it is.
+    let project = if !config.git_primary.is_empty() && root == config.root && root.starts_with("${config.profile.path}/worktrees/") &&
+        worktree_primary(root) == config.git_primary { config.git_primary.clone() } else { root.clone() }
+    if config.durable.profile.path.is_empty() { return profile(config.profile.path, project) }
+    durable_profile(config.durable, project)
+}
+
+// Only the interface shipped with this server, in folders nobody else can write to.
+priv fn durable_dist(dist: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let exe = builtin_exe() ?? return false
+    let base = std.path.parent(std.path.parent(exe) ?? return false) ?? return false
+    dist == "$base/dist" && durable_tree(dist, false, true).is_none()
+}
+
+// The user's own choices for OpenCode, which web passes on too. Every other OPENCODE_* name stays with this
+// server: it selects or guards the process, names a private file of a running OpenCode, or adds settings the
+// project check does not see.
+priv const DURABLE_OPENCODE: [str; 17] = [
+    "OPENCODE_API_KEY",
+    "OPENCODE_CONFIG_PROJECT_DISABLE", "OPENCODE_DISABLE_PROJECT_CONFIG",
+    "OPENCODE_DISABLE_CLAUDE_CODE", "OPENCODE_DISABLE_CLAUDE_CODE_PROMPT", "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS",
+    "OPENCODE_DISABLE_FFF", "OPENCODE_DISABLE_FILEWATCHER", "OPENCODE_FILEWATCHER_DISABLE",
+    "OPENCODE_DISABLE_FREE_MODELS", "OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_MODELS_PATH", "OPENCODE_MODELS_URL",
+    "OPENCODE_CLAUDE_PATH", "OPENCODE_FLAGS", "OPENCODE_GIT_BASH_PATH", "OPENCODE_LOG_LEVEL",
+]
+
+priv fn durable_choice(name: str) -> bool {
+    for i in 0..DURABLE_OPENCODE.len() { if DURABLE_OPENCODE[i] == name { return true } }
+    false
+}
+
+// What web hands to its OpenCode, without the names that belong to this server or would point
+// OpenCode at settings the project check does not see. Empty for a disposable launch.
+priv fn durable_environment(place: Durable) -> Vec<(str, str)> needs { std.sys.Env } {
+    if place.home.is_empty() { return [] }
+    durable_variables(place.home, std.sys.Env.vars())
+}
+
+priv fn durable_variables(home: str, inherited: Vec<(str, str)>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = [("HOME", home.clone()), ("OPENCODE_CLIENT", "openchamber")]
+    let windows = std.os.target() is .Windows
+    for (raw, value) in inherited {
+        let upper = std.text.ascii_upper_str(raw)
+        let name = if windows { upper.clone() } else { raw.clone() }
+        // A secret spelled in another letter case is still a secret.
+        if name == "HOME" || name == "LD_LIBRARY_PATH" || upper.starts_with("OPENCHAMBER_") ||
+            (upper.starts_with("OPENCODE_") && !durable_choice(name)) { continue }
+        if windows {
+            if name.is_empty() || name.contains("=") || name == "NODE_OPTIONS" || name == "NODE_PATH" { continue }
+            if name.starts_with("XDG_") && name.ends_with("_HOME") {
+                let path = ocdirlock.admitted(value)
+                if durable_plain(path) { out.push((name.clone(), path)) }
+                continue
+            }
+            if name == "PATH" {
+                let parts: Vec<str> = []
+                for part in value.split(";") {
+                    if ocdirlock.absolute(ocdirlock.wire(part)) { parts.push(part.clone()) }
+                }
+                if !parts.is_empty() { out.push(("PATH", std.text.join(parts, ";"))) }
+                continue
+            }
+        }
+        if name.starts_with("XDG_") && name.ends_with("_HOME") && !durable_plain(value) { continue }
+        if name != "PATH" { out.push((name.clone(), value.clone())); continue }
+        // An empty or relative entry would run programs out of the project.
+        let parts: Vec<str> = []
+        for part in value.split(":") { if part.starts_with("/") { parts.push(part.clone()) } }
+        if !parts.is_empty() { out.push(("PATH", std.text.join(parts, ":"))) }
+    }
+    out
+}
+
+priv fn durable_ignored() -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    for name in ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT", "OPENCODE_DB"] {
+        if !(std.sys.Env.var(name) ?? "").is_empty() { out.push(name.clone()) }
+    }
+    out
+}
+
+priv enum ChatFolder { Known(str), Absent, Unknown }
+
+// Where OpenCode keeps a chat.
+priv fn chat_folder(config: Access, id: str) -> ChatFolder needs { http.Client } {
+    let .Some(reply) = execute(config, "/api/session/$id", .None) else { return .Unknown }
+    if reply.status == 404 { return .Absent }
+    if reply.status != 200 { return .Unknown }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .Unknown
+    let data = queue_value(doc, "data")
+    let named = field_text(data, "directory")
+    let folder = field_text(queue_value(data, "location"), "directory")
+    if folder.is_empty() { folder = named.clone() }
+    if field_text(data, "id") != id || folder.is_empty() || (!named.is_empty() && named != folder) { return .Unknown }
+    .Known(folder)
+}
+
+// OpenCode makes a child chat in the folder of its parent, whatever folder the request names.
+priv fn durable_parent(req: http.Request, config: Access) -> Option<http.Response> needs { http.Client } {
+    if config.durable.home.is_empty() { return .None }
+    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return .None
+    let .Some(id) = queue_value(body, "parentID").as_str() else { return .None }
+    if !id.starts_with("ses_") || !safe_id(id) { return .Some(problem(400, "Invalid parentID")) }
+    match chat_folder(config, id) {
+        // OpenCode says so itself.
+        .Absent => .None,
+        .Unknown => .Some(problem(503, "OpenCode unavailable")),
+        .Known(folder) => if folder == config.root { .None } else { .Some(problem(403, "This chat belongs to another project folder")) },
+    }
+}

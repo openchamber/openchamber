@@ -1,0 +1,120 @@
+namespace core
+
+priv fn dispatch_subagent(c: Call, job: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is(c.env, c.get(job, "kind")?, "subagent")?
+}
+
+priv fn dispatch_busy(c: Call, live: u64, job: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let child = c.get(job, "childSessionID")?
+    !dispatch_subagent(c, job)? || !core.napi.js_truthy(c.env, child)? || core.napi.js_is_true(c.env, c.method(live, "has", [child])?)?
+}
+
+pub fn dispatch_background(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let live = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [c.arg(1)])?
+    let jobs = c.arg(2)
+    let size = other_length(c, jobs)?
+    // Propagate live descendants upward; a cycle alone never establishes activity.
+    while true {
+        let before = c.get(live, "size")?
+        for i in 0..size {
+            let job = core.napi.js_at(c.env, jobs, i.to_u32())?
+            if dispatch_busy(c, live, job)? { let _ = c.method(live, "add", [c.get(job, "sessionID")?])? }
+        }
+        if core.napi.js_same(c.env, before, c.get(live, "size")?)? { break }
+    }
+    let kept: Vec<u64> = []
+    for i in 0..size {
+        let job = core.napi.js_at(c.env, jobs, i.to_u32())?
+        if core.napi.js_same(c.env, c.arg(0), c.get(job, "sessionID")?)? || dispatch_busy(c, live, job)? { kept.push(job) }
+    }
+    core.napi.js_list(c.env, kept)?
+}
+
+priv fn dispatch_work_item(c: Call, kind: str, id: u64, label: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.object()?
+    c.set(row, "kind", c.string(kind)?)?
+    c.set(row, "id", id)?
+    c.set(row, "label", label)?
+    row
+}
+
+priv fn dispatch_line(c: Call, prefix: str, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.string(prefix)?, "concat", [value])?
+}
+
+pub fn dispatch_work(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let owner = c.get(state, "sessionId")?
+    let jobs = c.get(state, "background")?
+    let items: Vec<u64> = []
+    let lines: Vec<u64> = []
+    let covered = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    for i in 0..other_length(c, jobs)? {
+        let job = core.napi.js_at(c.env, jobs, i.to_u32())?
+        let session = c.get(job, "sessionID")?
+        let _ = c.method(covered, "add", [c.get(job, "childSessionID")?])?
+        if !core.napi.js_is_true(c.env, c.method(c.get(state, "active")?, "has", [session])?)? {
+            let _ = c.method(covered, "add", [session])?
+        }
+        let kind = c.get(job, "kind")?
+        let command = c.get(job, "command")?
+        if core.napi.js_truthy(c.env, command)? {
+            let display = c.call(c.arg(1), c.undefined(), [command])?
+            lines.push(c.method(kind, "concat", [c.string(": ")?, display])?)
+        } else { lines.push(kind) }
+        if !core.napi.js_same(c.env, session, owner)? || dispatch_subagent(c, job)? { continue }
+        let label = command
+        if core.napi.js_type(c.env, label)? == .Undefined { label = c.get(job, "title")? }
+        if core.napi.js_type(c.env, label)? == .Undefined { label = kind }
+        let category = if core.napi.js_is(c.env, kind, "shell")? { "shell" } else { "job" }
+        items.push(dispatch_work_item(c, category, c.get(job, "id")?, label)?)
+    }
+    let agents = c.get(state, "agents")?
+    for i in 0..other_length(c, agents)? {
+        let row = core.napi.js_at(c.env, agents, i.to_u32())?
+        items.push(row)
+        if !core.napi.js_is_true(c.env, c.method(covered, "has", [c.get(row, "id")?])?)? {
+            lines.push(dispatch_line(c, "subagent: ", c.get(row, "label")?)?)
+        }
+    }
+    for field in ["waits", "pulls"] {
+        let rows = c.get(state, field)?
+        for i in 0..other_length(c, rows)? {
+            let row = core.napi.js_at(c.env, rows, i.to_u32())?
+            if field == "waits" && !core.napi.js_same(c.env, c.get(row, "sessionID")?, owner)? { continue }
+            let title = c.get(row, "title")?
+            let source = if field == "waits" { c.get(row, "source")? } else { title }
+            lines.push(dispatch_line(c, "wait: ", source)?)
+            let label = source
+            if field == "waits" && core.napi.js_truthy(c.env, title)? {
+                label = if core.napi.js_truthy(c.env, source)? { c.method(source, "concat", [c.string(": ")?, title])? } else { title }
+            }
+            items.push(dispatch_work_item(c, "wait", c.get(row, "waitId")?, label)?)
+        }
+    }
+    let answer = c.get(state, "answer")?
+    let runs = c.get(state, "runs")?
+    for i in 0..other_length(c, runs)? {
+        let run = core.napi.js_at(c.env, runs, i.to_u32())?
+        let name = c.get(run, "name")?
+        match c.text(c.get(run, "state")?)? {
+            "completed" | "stopped" | "failed" | "declined" => continue,
+            "running" => lines.push(dispatch_line(c, "workflow: ", name)?),
+            "waiting" | "awaiting-approval" => { answer = c.boolean(true) },
+            _ => {},
+        }
+        items.push(dispatch_work_item(c, "workflow", c.get(run, "id")?, name)?)
+    }
+    let children = c.get(state, "children")?
+    for i in 0..other_length(c, children)? {
+        let id = core.napi.js_at(c.env, children, i.to_u32())?
+        lines.push(dispatch_line(c, "session: ", id)?)
+        items.push(dispatch_work_item(c, "session", id, c.string("")?)?)
+    }
+    let result = c.object()?
+    c.set(result, "running", core.napi.js_list(c.env, lines)?)?
+    c.set(result, "waitsOnAnswer", answer)?
+    c.set(result, "items", core.napi.js_list(c.env, items)?)?
+    c.set(result, "jobs", c.get(state, "listed")?)?
+    result
+}

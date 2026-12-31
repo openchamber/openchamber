@@ -9,8 +9,9 @@ import { useChangeRequestReviewContext } from '@/components/review/useChangeRequ
 import { diffLineSource } from '@/lib/diff/selectedDiffLines';
 import { textLineSource } from '@/lib/commentAnchor';
 import type { DiffCommentOrigin } from '@/lib/diffCommentOrigin';
+import type { FileCommentPlace, UnfinishedCommentStore } from '@/lib/unfinishedComments';
 import { useLiveRowReport } from '@/hooks/useStackedLiveRows';
-import { extractSelectedCode } from './diffSelection';
+import { extractSelectedCode, isSameSelection } from './diffSelection';
 import type { DiffAnnotation } from './types';
 
 interface DiffCommentsInput {
@@ -21,6 +22,7 @@ interface DiffCommentsInput {
   commentLabel?: string;
   language: string;
   commentOrigin: DiffCommentOrigin | undefined;
+  keptComment?: { store: UnfinishedCommentStore<SelectedLineRange>; place: FileCommentPlace };
   enableComments: boolean;
   isMobile: boolean;
   diffInstanceRef: RefObject<PierreFileDiff<DiffAnnotation> | null>;
@@ -35,6 +37,7 @@ export const useDiffComments = ({
   commentLabel,
   language,
   commentOrigin,
+  keptComment,
   enableComments,
   isMobile,
   diffInstanceRef,
@@ -49,6 +52,7 @@ export const useDiffComments = ({
     fileLabel: commentLabel || fileName || 'unknown',
     origin: commentOrigin,
     language,
+    kept: keptComment,
     getCodeForRange: (range) => extractSelectedCode(original, modified, incomingFileDiff, range),
     toStoreRange: (range) => ({
       startLine: range.start,
@@ -64,7 +68,6 @@ export const useDiffComments = ({
       ? null
       : commentLineSources[range.side === 'deletions' ? 'deletions' : 'additions']),
     contentVersion: commentLineSources,
-    onSelectionMoved: (range) => moveSelectionRef.current(range),
   });
 
   const {
@@ -72,8 +75,10 @@ export const useDiffComments = ({
     selection,
     setSelection,
     commentText,
+    commentImages,
     setCommentText,
     editingDraftId,
+    hasUnfinished,
     saveComment,
     cancel,
     startEdit,
@@ -83,7 +88,8 @@ export const useDiffComments = ({
     (_fileName: string, unsaved: boolean) => onUnsavedCommentChange?.(unsaved),
     [onUnsavedCommentChange],
   );
-  useLiveRowReport(fileName ?? '', commentText.length > 0, onUnsavedCommentChange ? reportUnsavedComment : undefined);
+  useLiveRowReport(fileName ?? '', hasUnfinished, onUnsavedCommentChange ? reportUnsavedComment : undefined);
+  const unfinishedLine = hasUnfinished && selection ? Math.max(selection.start, selection.end) : null;
   const fileDrafts = useMemo(() => diffDrafts.filter((draft) => !isWholeFileComment(draft)), [diffDrafts]);
 
   const review = useChangeRequestReviewContext();
@@ -138,7 +144,6 @@ export const useDiffComments = ({
   }, [cancel, fileName, incomingFileDiff, modified, original, review, selectionCrossesSides, selectionSide]);
 
   const selectionRef = useRef<SelectedLineRange | null>(null);
-  const moveSelectionRef = useRef<(range: SelectedLineRange) => void>(() => {});
   const editingDraftIdRef = useRef<string | null>(null);
   const commentTextRef = useRef('');
   const isApplyingSelectionRef = useRef(false);
@@ -174,11 +179,13 @@ export const useDiffComments = ({
     if (isMobile && prevSelection && range && range.side === prevSelection.side) {
       const start = Math.min(prevSelection.start, range.start);
       const end = Math.max(prevSelection.end, range.end);
-      setSelection({ ...range, start, end });
+      const extended = { ...range, start, end };
+      setSelection(extended);
+      lastAppliedSelectionRef.current = extended;
     } else {
       setSelection(range);
+      lastAppliedSelectionRef.current = range;
     }
-    lastAppliedSelectionRef.current = range;
 
     if (range) {
       if (!editingDraftIdRef.current) {
@@ -202,16 +209,8 @@ export const useDiffComments = ({
       isApplyingSelectionRef.current = false;
     }
   }, [diffInstanceRef]);
-  const selectionMovedRef = useRef(false);
   useEffect(() => {
-    moveSelectionRef.current = (range) => {
-      selectionMovedRef.current = true;
-      setSelection(range);
-    };
-  }, [setSelection]);
-  useEffect(() => {
-    if (!selectionMovedRef.current || !selection) return;
-    selectionMovedRef.current = false;
+    if (!selection || isSameSelection(selection, lastAppliedSelectionRef.current)) return;
     paintSelection(selection);
   }, [paintSelection, selection]);
 
@@ -238,11 +237,13 @@ export const useDiffComments = ({
     selection,
     setSelection,
     commentText,
+    commentImages,
     setCommentText,
     editingDraftId,
     startEdit,
     deleteDraft,
     fileDrafts,
+    unfinishedLine,
     review,
     reviewUnavailable,
     reviewItems,

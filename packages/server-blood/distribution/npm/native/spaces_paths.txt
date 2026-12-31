@@ -1,0 +1,8 @@
+spaces.nodeKey paths_node_key call
+spaces.keyOnNode paths_qualify call
+spaces.parseNodeKey paths_parse_key call
+spaces.nodesRoot paths_nodes call
+spaces.spaceKey paths_spaces call
+spaces.adaptSession paths_session call
+spaces.adaptEvent paths_event call
+spaces.eventDirectory paths_event_directory call

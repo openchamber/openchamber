@@ -1,0 +1,455 @@
+namespace ocqueue
+
+test "web crash before receipt settles only the exact admitted prompt" {
+    let doc = std.json.Value.parse(r#"{"version":1,"revision":7,"receipts":[],"sessions":{"ses_profile":{"directory":"/project","items":[{"id":"queued-original","text":"crash","clientKey":"client-crash","promptId":"msg_00000000a"}]}}}"#) ?? .Null
+    let .Some(prompt) = web_prompt(doc) else { assert(false); return }
+    assert(prompt.settle(std.json.Value.parse(r#"{"type":"user","id":"msg_00000000b","text":"crash"}"#) ?? .Null).is_none())
+    let row = std.json.Value.parse(r#"{"type":"user","id":"msg_00000000a","sessionID":"ses_profile"}"#) ?? .Null
+    let next = prompt.settle(row) ?? .Null
+    assert(std.json.encode(next) == r#"{"version":1,"revision":8,"sessions":{},"receipts":[{"session":"ses_profile","key":"client-crash","id":"queued-original"}]}"#)
+    assert(web_prompt(next).is_none())
+}
+
+priv fn sample(id: str) -> Item {
+    return Item {
+        id: id.clone()
+        created_ms: 10
+        message_id: "msg_00000000$id"
+        client_key: .Some("client-$id")
+        payload: r#"{"text":"same","sendConfig":{"providerID":"p","modelID":"m"},"attachments":[{"dataUrl":"data:text/plain,abc"}]}"#
+    }
+}
+
+priv fn gate(now: u64) -> Gate {
+    return Gate { now_ms: now, connected: true, held: false, activity: .Idle }
+}
+
+test "rollback exposes queued files until the reservation is saved, never an ambiguous post" {
+    let q = Queue.new("first", 1)
+    let _ = q.enqueue("ses_work", "/work", sample("first"))?
+    let _ = q.enqueue("ses_work", "/work", sample("second"))?
+    let (private, shared) = q.portable()
+    assert Queue.restore(private, "early", 2)?.sessions().is_empty()
+    assert std.json.encode(shared).contains("data:text/plain,abc")
+    let .Some(probe) = q.probe("ses_work") else { assert false; return }
+    let .Save(ticket) = q.reserve(probe, gate(2000))? else { assert false; return }
+    let (pending, hidden) = q.portable()
+    assert hidden.len() == 0
+    let resumed = Queue.restore(pending, "again", 3000)?
+    let .Some(check) = resumed.probe("ses_work") else { assert false; return }
+    let .Save(recovery) = resumed.reserve(check, gate(4000))? else { assert false; return }
+    assert recovery.message_id == ticket.message_id
+    assert resumed.saved(recovery, 4000)? is .Inbox
+    assert resumed.observe(recovery, .Found(ticket.message_id.clone()), 4001)? is .Recovered
+    let (_, remaining) = resumed.portable()
+    assert remaining.get("ses_work")?.get("items")?.len() == 1
+}
+
+test "revision starts at load time and never regresses across edits, repeated loads or clock rollback" {
+    let fresh = Queue.new("one", 1700000000000)
+    assert(fresh.revision() == 1700000000000)
+    let empty = fresh.checkpoint()
+    let later = Queue.restore(empty, "two", 1700000000100)?
+    assert(later.revision() == 1700000000100 && later.sessions().is_empty())
+    let _ = later.enqueue("ses1", "/a", sample("a"))?
+    assert(later.revision() == 1700000000101)
+    let disk = later.checkpoint()
+    let earlier = Queue.restore(disk, "three", 1699999999000)?
+    assert(earlier.revision() == 1700000000101 && earlier.ids("ses1") == ["a"])
+    let again = Queue.restore(earlier.checkpoint(), "four", 1699999998000)?
+    assert(again.revision() == earlier.revision())
+    let _ = again.enqueue("ses1", "/a", sample("a"))?
+    assert(again.revision() == earlier.revision())
+    again.remove("ses1", "a")?
+    assert(again.revision() == 1700000000102)
+    let reopened = Queue.restore(again.checkpoint(), "five", 0)?
+    assert(reopened.revision() == 1700000000102 && reopened.sessions().is_empty())
+}
+
+test "removing the second item invalidates the probe but leaves the first deliverable after idle" {
+    let initial = Queue.new("boot", 100)
+    for id in ["a", "b"] { let _ = initial.enqueue("ses1", "/a", sample(id))? }
+    let q = Queue.restore(initial.checkpoint(), "reload", 99)?
+    assert(q.revision() == 102 && q.ids("ses1") == ["a", "b"])
+    let .Some(before) = q.probe("ses1") else { assert(false); return }
+    q.remove("ses1", "b")?
+    assert(q.revision() == 103 && q.ids("ses1") == ["a"] && q.sending("ses1").is_none())
+    assert((try q.reserve(before, gate(110))) is .Err(.Stale))
+    let .Some(current) = q.probe("ses1") else { assert(false); return }
+    let busy = gate(111)
+    busy.activity = .Busy
+    assert(q.reserve(current, busy)? is .Blocked)
+    assert(q.revision() == 103 && q.sending("ses1").is_none())
+    let ticket = start(mut q, 112)?
+    assert(ticket.id == "a" && q.revision() == 104)
+    assert(q.saved(ticket, 113)? is .Post(_))
+    assert(q.permitted(ticket))
+    assert(q.finish(ticket, .Accepted, 114)? is .Delivered)
+    assert(q.revision() == 105 && q.sessions().is_empty())
+}
+
+priv fn start(mut q: Queue, now: u64) -> Ticket fails { Error } {
+    let .Some(p) = q.probe("ses1") else { fail .Missing }
+    let .Save(t) = q.reserve(p, gate(now))? else { fail .Conflict }
+    return t
+}
+
+test "cancel before or after enqueue, in flight conflict and durable delivery receipt" {
+    let q = Queue.new("boot", 10)
+    assert q.can_unload()
+    q.cancel("ses1", "client-early")?
+    assert !q.can_unload()
+    assert(q.enqueue("ses1", "/a", sample("sibling"))? == .Some("sibling"))
+    assert(q.enqueue("ses2", "/b", sample("early"))?.is_some())
+    assert(q.enqueue("ses1", "/a", sample("early"))?.is_none())
+    let _ = q.enqueue("ses1", "/a", sample("late"))?
+    let duplicate = sample("other")
+    duplicate.client_key = .Some("client-late")
+    assert(q.enqueue("ses1", "/a", move duplicate)? == .Some("late"))
+    q.cancel("ses1", "client-late")?
+    assert(q.ids("ses1") == ["sibling"])
+    let t = start(mut q, 20)?
+    assert((try q.cancel("ses1", "client-sibling")) is .Err(.Conflict))
+    assert((try q.take("ses1", "sibling")) is .Err(.Conflict))
+    assert((try q.remove("ses1", "sibling")) is .Err(.Conflict))
+    assert(q.take_all("ses1")?.is_empty())
+    assert((try q.finish(t, .Accepted, 20)) is .Err(.Stale))
+    assert(q.saved(t, 20)? is .Post(_))
+    assert((try q.saved(t, 20)) is .Err(.Stale))
+    assert(q.finish(t, .Accepted, 20)? is .Delivered)
+    assert((try q.finish(t, .Rejected, 21)) is .Err(.Stale))
+    assert((try q.cancel("ses1", "client-sibling")) is .Err(.Conflict))
+    let restored = Queue.restore(q.checkpoint(), "next", 30)?
+    assert(restored.enqueue("ses1", "/a", sample("sibling"))? == .Some("sibling"))
+    assert(restored.probe("ses1").is_none())
+    assert(restored.ids("ses2") == ["early"])
+}
+
+test "complete permutation, stale idle reads, move, take and clear during delivery" {
+    let q = Queue.new("boot", 10)
+    for id in ["a", "b", "c"] { let _ = q.enqueue("ses1", "/a", sample(id))? }
+    let .Some(p) = q.probe("ses1") else { assert(false); return }
+    let before = q.checkpoint()
+    assert((try q.reorder("ses1", ["b", "b", "c"])) is .Err(.Invalid))
+    assert((try q.reorder("ses1", ["a", "b"])) is .Err(.Invalid))
+    assert((try q.reorder("ses1", ["a", "b", "x"])) is .Err(.Invalid))
+    assert(before == q.checkpoint())
+    q.reorder("ses1", ["b", "c", "a"])?
+    assert((try q.reserve(p, gate(25))) is .Err(.Stale))
+    let .Some(old) = q.probe("ses1") else { assert(false); return }
+    q.relocate("ses1", "/b")?
+    assert((try q.reserve(old, gate(25))) is .Err(.Stale))
+    let t = start(mut q, 25)?
+    assert(t.id == "b" && t.directory == "/b" && q.probe("ses1").is_none())
+    q.reorder("ses1", ["a", "b", "c"])?
+    let .Post(item) = q.saved(t, 25)? else { assert(false); return }
+    assert(item.id == "b" && q.permitted(t))
+    let taken = q.take_all("ses1")?
+    assert(taken.len() == 2 && taken[0].id == "a" && taken[1].id == "c")
+    assert(taken[0].payload == sample("a").payload)
+    let _ = q.enqueue("ses1", "/b", sample("d"))?
+    q.clear("ses1")?
+    assert(q.ids("ses1") == ["b"])
+    assert(q.finish(t, .Accepted, 30)? is .Delivered)
+    assert(q.ids("ses1").is_empty())
+}
+
+priv fn recovery(compact: bool) fails { Error } {
+    let q = Queue.new("one", 10)
+    let first = sample("a")
+    first.compact = compact
+    let _ = q.enqueue("ses1", "/a", move first)?
+    let _ = q.enqueue("ses1", "/a", sample("b"))?
+    let old = start(mut q, 20)?
+    let disk = q.checkpoint()
+    assert(q.saved(old, 20)? is .Post(_))
+    assert(q.finish(old, .Ambiguous, 21)? is .Wait(2000))
+    let next = Queue.restore(disk, "two", 30)?
+    let t = start(mut next, 30)?
+    assert((try next.finish(old, .Accepted, 31)) is .Err(.Stale))
+    assert(next.saved(t, 31)? is .Inbox)
+    assert((try next.observe(t, .Found("msg_00000000wrong"), 31)) is .Err(.Invalid))
+    assert((try next.observe(t, .HistoryAbsent, 31)) is .Err(.Stale))
+    for history in [true, false] {
+        let reader = next.clone()
+        if history {
+            assert(reader.observe(t, .InboxAbsent, 32)? is .History)
+            assert((try reader.observe(t, .InboxAbsent, 32)) is .Err(.Stale))
+        }
+        assert(reader.observe(t, .Found(old.message_id.clone()), 33)? is .Recovered)
+        assert(reader.ids("ses1") == ["b"])
+        let b = start(mut reader, 34)?
+        let .Post(item) = reader.saved(b, 34)? else { fail .Conflict }
+        assert(item.id == "b")
+    }
+}
+
+test "lost response across restart settles from inbox or history before any second post" {
+    for compact in [true, false] { recovery(compact)? }
+}
+
+test "idle gates, abort boundary, failed checkpoint, retry and unavailable evidence" {
+    let q = Queue.new("one", 100)
+    let _ = q.enqueue("ses1", "/a", sample("a"))?
+    let .Some(p) = q.probe("ses1") else { assert(false); return }
+    let g = gate(1000)
+    g.connected = false
+    assert(q.reserve(p, g)? is .Blocked)
+    g.connected = true
+    g.held = true
+    assert(q.reserve(p, g)? is .Blocked)
+    g.held = false
+    for status in [Activity.Busy, Activity.Unfinished(.None), Activity.Unfinished(.Some(100))] {
+        g.activity = status
+        assert(q.reserve(p, g)? is .Blocked)
+    }
+    g.activity = .Unknown
+    assert(q.reserve(p, g)? is .Wait(2000))
+    q.abort("ses1", 1000)?
+    g.activity = .Unfinished(.Some(99))
+    g.now_ms = 2999
+    assert(q.reserve(p, g)? is .Wait(1))
+    g.now_ms = 3000
+    let .Save(t) = q.reserve(p, g)? else { assert(false); return }
+    assert(q.finish(t, .SaveFailed, 3000)? is .Wait(2000))
+    assert((try q.saved(t, 3000)) is .Err(.Stale))
+    let .Some(waiting) = q.probe("ses1") else { assert(false); return }
+    assert(q.reserve(waiting, gate(4999))? is .Wait(1))
+    let next = start(mut q, 5000)?
+    assert(q.saved(next, 5000)? is .Post(_))
+    assert(q.finish(next, .Ambiguous, 5000)? is .Wait(4000))
+    q.reconnect()
+    let read = start(mut q, 5001)?
+    assert(q.saved(read, 5001)? is .Inbox)
+    assert(q.observe(read, .Unavailable, 5001)? is .Wait(2000))
+    let last = start(mut q, 7001)?
+    assert(q.saved(last, 7001)? is .Inbox)
+    assert(q.observe(last, .InboxAbsent, 7001)? is .History)
+    let .Post(item) = q.observe(last, .HistoryAbsent, 7001)? else { assert(false); return }
+    assert(item.message_id == next.message_id && item.payload == sample("a").payload)
+    assert(q.finish(last, .Accepted, 7002)? is .Delivered)
+}
+
+test "unconfirmed compact gives up on attempt ten, ordinary rejection keeps retrying" {
+    let q = Queue.new("one", 0)
+    let item = sample("x")
+    item.compact = true
+    let _ = q.enqueue("ses1", "/a", move item)?
+    let _ = q.enqueue("ses1", "/a", sample("y"))?
+    assert((try q.take("ses1", "x")) is .Err(.Conflict))
+    let t = start(mut q, 0)?
+    assert(q.saved(t, 0)? is .Post(_))
+    assert(q.finish(t, .Ambiguous, 0)? is .Wait(2000))
+    for n in 1..10 {
+        let now = n * 60000
+        let read = start(mut q, now)?
+        assert(q.saved(read, now)? is .Inbox)
+        let answer = q.observe(read, .Unavailable, now)?
+        if n == 9 { assert(answer is .Dropped) }
+        else if n >= 5 { assert(answer is .Wait(60000)) }
+        else { assert(answer is .Wait(_)) }
+    }
+    assert(q.ids("ses1") == ["y"])
+    for n in 10..22 {
+        let now = n * 60000
+        let attempt = start(mut q, now)?
+        assert(q.saved(attempt, now)? is .Post(_))
+        assert(q.finish(attempt, .Rejected, now)? is .Wait(_))
+    }
+    assert(q.ids("ses1") == ["y"])
+}
+
+test "scheduled deduplication, cancellation during routing and final guard refusal" {
+    let q = Queue.new("one", 10)
+    let task = Task { project: "proj", id: "task" }
+    let scheduled = sample("schedule")
+    scheduled.task = .Some(task.clone())
+    let _ = q.enqueue("ses1", "/a", scheduled.clone())?
+    assert((try q.enqueue("ses2", "/b", scheduled.clone())) is .Err(.Conflict))
+    assert((try q.take("ses1", "schedule")) is .Err(.Conflict))
+    assert(q.take_all("ses1")?.is_empty())
+    let t = start(mut q, 20)?
+    assert(q.saved(t, 20)? is .Post(_))
+    q.cancel_task(task)
+    assert(!q.permitted(t))
+    assert(Queue.restore(q.checkpoint(), "two", 30)?.ids("ses1").is_empty())
+    assert(q.finish(t, .Rejected, 25)? is .Cancelled)
+    let _ = q.enqueue("ses1", "/a", move scheduled)?
+    let again = start(mut q, 40)?
+    assert(q.saved(again, 40)? is .Post(_))
+    assert(q.finish(again, .TargetRefused, 40)? is .Dropped)
+}
+
+test "capacity protects active sessions, deletion invalidates tickets, malformed restore fails" {
+    let q = Queue.new("one", 10)
+    for i in 0..21 { let _ = q.enqueue("ses1", "/a", sample("$i"))? }
+    let ids = q.ids("ses1")
+    assert(ids.len() == 20 && ids[0] == "1" && ids[19] == "20")
+    let t = start(mut q, 20)?
+    for i in 2..52 { let _ = q.enqueue("ses$i", "/a", sample("other"))? }
+    assert(q.ids("ses2").is_empty() && q.ids("ses51").len() == 1)
+    assert(q.saved(t, 20)? is .Post(_))
+    q.delete_session("ses1")?
+    assert((try q.finish(t, .Accepted, 30)) is .Err(.Stale))
+    let bad = sample("bad")
+    bad.client_key = .Some("short")
+    assert((try q.enqueue("ses1", "/a", move bad)) is .Err(.Invalid))
+    assert((try Queue.restore("{}", "two", 30)) is .Err(.Corrupt))
+    assert((try Queue.restore(q.checkpoint().replace("ses51", "ses50"), "two", 30)) is .Err(.Corrupt))
+}
+
+test "a command with a lost response cannot be replayed by two negative reads" {
+    let q = Queue.new("one", 0)
+    let item = sample("command")
+    item.command = true
+    let _ = q.enqueue("ses1", "/a", move item)?
+    let t = start(mut q, 1)?
+    assert(q.saved(t, 1)? is .Post(_))
+    assert(q.finish(t, .Ambiguous, 1)? is .Wait(2000))
+    let again = Queue.restore(q.checkpoint(), "two", 2)?
+    assert(again.sessions() == ["ses1"])
+    let probe = start(mut again, 2)?
+    assert(again.saved(probe, 2)? is .Inbox)
+    assert(again.observe(probe, .InboxAbsent, 2)? is .History)
+    assert(again.observe(probe, .HistoryAbsent, 2)? is .Wait(2000))
+    assert(!again.permitted(probe))
+    again.cancel("ses1", "client-command")?
+    assert(again.sessions().is_empty())
+}
+
+priv fn moved_command(ambiguous: bool) fails { Error } {
+    let q = Queue.new("one", 0)
+    let command = sample("command")
+    command.command = true
+    let _ = q.enqueue("ses1", "/old", move command)?
+    let _ = q.enqueue("ses1", "/old", sample("next"))?
+    if ambiguous {
+        let sent = start(mut q, 1)?
+        assert(q.saved(sent, 1)? is .Post(_))
+        assert(q.finish(sent, .Ambiguous, 1)? is .Wait(2000))
+        q.reconnect()
+    }
+    let old = start(mut q, 10)?
+    q.relocate("ses1", "/new")?
+    let _ = q.checkpoint()
+    assert(q.saved(old, 11)? is .Wait(2000))
+    assert(!q.permitted(old))
+    for restart in [false, true] {
+        let again = if restart { Queue.restore(q.checkpoint(), "two", 12)? } else { q.clone() }
+        let current = start(mut again, 2011)?
+        assert(current.directory == "/new" && current.id == "command")
+        if ambiguous {
+            assert(again.saved(current, 2011)? is .Inbox)
+            assert(again.observe(current, .Found(current.message_id.clone()), 2012)? is .Recovered)
+        } else {
+            assert(again.saved(current, 2011)? is .Post(_))
+            assert(again.finish(current, .Accepted, 2012)? is .Delivered)
+        }
+        let next = start(mut again, 2013)?
+        assert(next.directory == "/new" && next.id == "next")
+        assert(again.saved(next, 2013)? is .Post(_))
+    }
+}
+
+test "move before post restores the previous command admission state across restart" {
+    for ambiguous in [false, true] { moved_command(ambiguous)? }
+}
+
+test "an interrupted send leaves the queue on record and never comes back as unsent" {
+    let q = Queue.new("one", 10)
+    let task = Task { project: "p", id: "t" }
+    let item = Item { id: "run1", created_ms: 1, message_id: "msg_000000000001", payload: "{}", task: .Some(task.clone()) }
+    assert(q.enqueue("ses1", "/one", item.clone())? is .Some(_))
+    // A message that is not reserved yet is proven unsent. It has its own way out.
+    assert((try q.set_aside("ses1", "run1")) is .Err(.Conflict))
+    let t = start(mut q, 20)?
+    assert(q.saved(t, 20)? is .Post(_))
+    assert((try q.set_aside("ses1", "run1")) is .Err(.Conflict))
+    let again = Queue.restore(q.checkpoint(), "two", 30)?
+    again.set_aside("ses1", "run1")?
+    assert(again.ids("ses1").is_empty() && again.doubts(task).len() == 1)
+    assert(again.doubted("ses1", "run1") && !again.doubted("ses2", "run1") && !q.doubted("ses1", "run1"))
+    let last = Queue.restore(again.checkpoint(), "three", 40)?
+    assert(last.doubts(task).len() == 1 && last.doubts(Task { project: "p", id: "other" }).is_empty())
+    assert((try last.enqueue("ses1", "/one", item.clone())) is .Err(.Conflict))
+    // A later occurrence is another message.
+    let next = Item { id: "run2", created_ms: 2, message_id: "msg_000000000002", payload: "{}", task: .Some(task.clone()) }
+    assert(last.enqueue("ses1", "/one", next)? is .Some(_))
+    assert((try last.confirm("ses1", "msg_000000000002")) is .Err(.Missing))
+    last.confirm("ses1", "msg_000000000001")?
+    assert(last.doubts(task).is_empty())
+    assert((try last.enqueue("ses1", "/one", item)) is .Err(.Conflict))
+    // A checkpoint from before this field still opens.
+    let old = q.checkpoint().replace(",\"doubts\":[]", "")
+    assert(!old.contains("doubts"))
+    assert(Queue.restore(old, "four", 50)?.ids("ses1").len() == 1)
+}
+
+test "a reservation given back is unsent again, also after a restart" {
+    let q = Queue.new("one", 10)
+    let task = Task { project: "p", id: "t" }
+    let item = Item { id: "run1", created_ms: 1, message_id: "msg_000000000001", payload: "{}", task: .Some(task.clone()) }
+    assert(q.enqueue("ses1", "/one", item)? is .Some(_))
+    // More rounds than a refused target gets attempts, and no delay between them.
+    for _ in 0..12 {
+        let t = start(mut q, 20)?
+        assert(q.saved(t, 20)? is .Post(_))
+        q.unreserve(t)?
+        assert(!q.permitted(t) && (try q.unreserve(t)) is .Err(.Stale))
+        assert(q.ids("ses1").len() == 1 && q.sending("ses1").is_none())
+    }
+    // Nothing is uncertain, so a restart sends it instead of asking.
+    let again = Queue.restore(q.checkpoint(), "two", 30)?
+    assert((try again.set_aside("ses1", "run1")) is .Err(.Conflict))
+    let t = start(mut again, 20)?
+    assert(again.saved(t, 40)? is .Post(_))
+    // A cancellation during the reservation still removes it.
+    again.cancel_task(task)
+    again.unreserve(t)?
+    assert(again.ids("ses1").is_empty())
+}
+
+test "a confirmed repeat closes the record, and an unsent one opens it again" {
+    let q = Queue.new("one", 10)
+    let task = Task { project: "p", id: "t" }
+    let item = Item { id: "run1", created_ms: 1, message_id: "msg_000000000001", payload: "{}", task: .Some(task.clone()) }
+    assert(q.enqueue("ses1", "/one", item.clone())? is .Some(_))
+    let _ = start(mut q, 20)?
+    let next = Queue.restore(q.checkpoint(), "two", 30)?
+    next.set_aside("ses1", "run1")?
+    next.retry(Task { project: "p", id: "other" }, "b")
+    assert(next.open_doubts(task).len() == 1)
+    next.retry(task, "b")
+    let last = Queue.restore(next.checkpoint(), "three", 40)?
+    // The record stays, and its message can never be queued again.
+    assert(last.open_doubts(task).is_empty() && last.doubts(task).len() == 1)
+    assert((try last.enqueue("ses1", "/one", item)) is .Err(.Conflict))
+    last.reopen("c")
+    assert(last.open_doubts(task).is_empty())
+    last.reopen("b")
+    assert(last.open_doubts(task).len() == 1)
+    // A record from before this field is open.
+    let old = last.checkpoint().replace(",\"retried\":null", "")
+    assert(!old.contains("retried"))
+    assert(Queue.restore(old, "four", 50)?.open_doubts(task).len() == 1)
+}
+
+test "a used slot and the ones before it stay used, also after a restart" {
+    let q = Queue.new("one", 10)
+    let task = Task { project: "p", id: "t" }
+    let other = Task { project: "p", id: "other" }
+    assert(!q.slot_used(task, 1000000, 1000500) && !q.use_slot(task, 0, 1000500))
+    assert(q.use_slot(task, 1000000, 1000500) && !q.use_slot(task, 1000000, 1000900))
+    let next = Queue.restore(q.checkpoint(), "two", 30)?
+    assert(next.slot_used(task, 1000000, 1000500) && next.slot_used(task, 400000, 1000500))
+    assert(!next.slot_used(task, 1600000, 1600000) && !next.slot_used(other, 1000000, 1000500))
+    assert(!next.use_slot(task, 400000, 1000500) && next.use_slot(task, 1600000, 1600000))
+    assert(next.slot_used(task, 1000000, 1600000) && next.slot_used(task, 1600000, 1600000))
+    // The clock was set back by more than a minute: its slots start again.
+    assert(next.slot_used(task, 1600000, 700000) && !next.slot_used(task, 700000, 700000))
+    assert(next.use_slot(task, 700000, 700000) && !next.slot_used(task, 1300000, 1300000))
+    // A checkpoint from before this field still opens.
+    let old = Queue.new("one", 10).checkpoint().replace(",\"slots\":[]", "")
+    assert(!old.contains("slots"))
+    assert(!Queue.restore(old, "three", 40)?.slot_used(task, 1000000, 1000500))
+}

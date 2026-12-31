@@ -1,0 +1,103 @@
+namespace core
+
+priv fn setup_text(c: Call, value: u64, limit: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? != .Text { return c.string("")? }
+    let text = c.method(value, "trim", [])?
+    if limit <= 0.0 { return text }
+    c.method(text, "slice", [c.number(0.0)?, c.number(limit)?])?
+}
+
+priv fn setup_strings(c: Call, input: u64, mode: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = core.napi.js_list(c.env, [])?
+    if !core.napi.js_is_array(c.env, input)? { return result }
+    let command = mode == "command"
+    for i in 0..core.napi.js_len(c.env, input)?.to_u64() {
+        let item = core.napi.js_at(c.env, input, i.to_u32())?
+        let value = setup_text(c, item, if command { 4000.0 } else { 0.0 })?
+        if !core.napi.js_truthy(c.env, value)? { continue }
+        if mode == "platform" {
+            value = c.method(value, "toLowerCase", [])?
+            if !core.napi.js_is(c.env, value, "linux")? && !core.napi.js_is(c.env, value, "macos")? &&
+                !core.napi.js_is(c.env, value, "windows")? { continue }
+        }
+        if !command && core.napi.js_is_true(c.env, c.method(result, "includes", [value])?)? { continue }
+        let _ = c.method(result, "push", [value])?
+        if command && core.napi.js_len(c.env, result)? == 50 { break }
+    }
+    result
+}
+
+pub fn setup_commands(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    setup_strings(c, c.arg(0), "command")?
+}
+
+pub fn setup_ids(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    setup_strings(c, c.arg(0), "id")?
+}
+
+priv fn setup_list(c: Call, starters: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let values = c.arg(0)
+    if !core.napi.js_is_array(c.env, values)? { return core.napi.js_list(c.env, [])? }
+    let seen = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    let rows: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, values)?.to_u64() {
+        let input = core.napi.js_at(c.env, values, i.to_u32())?
+        if !projected_object(c, input)? { continue }
+        let name = setup_text(c, c.get(input, "name")?, if starters { 0.0 } else { 80.0 })?
+        if !core.napi.js_truthy(c.env, name)? { continue }
+        let row = c.object()?
+        let key = c.undefined()
+        if starters {
+            let kind = c.get(input, "type")?
+            if !core.napi.js_is(c.env, kind, "command")? && !core.napi.js_is(c.env, kind, "skill")? { continue }
+            key = c.method(kind, "concat", [c.string(":")?, name])?
+            c.set(row, "type", kind)?
+            c.set(row, "name", name)?
+        } else {
+            key = setup_text(c, c.get(input, "id")?, 0.0)?
+            let command = setup_text(c, c.get(input, "command")?, 4000.0)?
+            if !core.napi.js_truthy(c.env, key)? || !core.napi.js_truthy(c.env, command)? { continue }
+            c.set(row, "id", key)?
+            c.set(row, "name", name)?
+            c.set(row, "command", command)?
+            let icon = setup_text(c, c.get(input, "icon")?, 0.0)?
+            c.set(row, "icon", if core.napi.js_truthy(c.env, icon)? { icon } else { c.null() })?
+            if core.napi.js_is_true(c.env, c.get(input, "autoOpenUrl")?)? { c.set(row, "autoOpenUrl", c.boolean(true))? }
+            for field in ["openUrl", "desktopOpenSshForward"] {
+                let text = setup_text(c, c.get(input, field)?, if field == "openUrl" { 2000.0 } else { 300.0 })?
+                if core.napi.js_truthy(c.env, text)? { c.set(row, field, text)? }
+            }
+            let platforms = setup_strings(c, c.get(input, "platforms")?, "platform")?
+            if core.napi.js_len(c.env, platforms)? > 0 { c.set(row, "platforms", platforms)? }
+            if core.napi.js_is(c.env, c.get(input, "runIn")?, "parent")? { c.set(row, "runIn", c.string("parent")?)? }
+        }
+        if core.napi.js_is_true(c.env, c.method(seen, "has", [key])?)? { continue }
+        let _ = c.method(seen, "add", [key])?
+        rows.push(row)
+    }
+    core.napi.js_list(c.env, rows)?
+}
+
+pub fn setup_actions(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    setup_list(c, false)?
+}
+
+pub fn setup_starters(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    setup_list(c, true)?
+}
+
+pub fn setup_plans(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = setup_text(c, c.arg(0), 0.0)?
+    let normalized = c.method(value, "replaceAll", [c.string("\\")?, c.string("/")?])?
+    if core.napi.js_is_true(c.env, c.method(normalized, "startsWith", [c.string("/")?])?)? ||
+        core.napi.js_is_true(c.env, c.method(c.arg(1), "test", [normalized])?)? { return c.null() }
+    let parts = c.method(normalized, "split", [c.string("/")?])?
+    let kept: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, parts)?.to_u64() {
+        let part = core.napi.js_at(c.env, parts, i.to_u32())?
+        if core.napi.js_is(c.env, part, "..")? { return c.null() }
+        if core.napi.js_truthy(c.env, part)? && !core.napi.js_is(c.env, part, ".")? { kept.push(part) }
+    }
+    let result = c.method(core.napi.js_list(c.env, kept)?, "join", [c.string("/")?])?
+    if core.napi.js_truthy(c.env, result)? { result } else { c.null() }
+}

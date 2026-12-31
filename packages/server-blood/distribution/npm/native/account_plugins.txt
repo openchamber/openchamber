@@ -1,0 +1,2 @@
+account.pluginResult account_plugin_result call
+account.pluginMerge account_plugin_merge call

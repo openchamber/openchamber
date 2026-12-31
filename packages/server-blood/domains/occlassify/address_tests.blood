@@ -1,0 +1,31 @@
+namespace occlassify
+
+test "an address serializes the way the web server stores it" {
+    assert address(" HTTP://ExAmple.com:80 ")? == "http://example.com/"
+    assert address("https://a.example/v1/../v2/./x?q=1#frag")? == "https://a.example/v2/x?q=1"
+    assert address("http://0x7f.1:8080/a b")? == "http://127.0.0.1:8080/a%20b"
+    assert address("http://[::1]:11434/v1")? == "http://[::1]:11434/v1"
+    assert address("http://a/шлях?q=é")? == "http://a/%D1%88%D0%BB%D1%8F%D1%85?q=%C3%A9"
+    assert address("http://BÜCHER.example")? == "http://xn--bcher-kva.example/"
+    assert (try address("not a url")) == .Err(AddressError.Invalid)
+    assert (try address("ftp://a")) == .Err(AddressError.Scheme)
+    assert (try address("https://u:p@a")) == .Err(AddressError.Userinfo)
+}
+
+test "an origin drops what the web origin drops and never reads a name as the host" {
+    let cases: Vec<(str, str)> = [
+        ("http://127.1/v1", "http://127.0.0.1"),
+        ("http://[0:0:0:0:0:0:0:1]:80/", "http://[::1]"),
+        ("http:/host.test", "http://host.test"),
+        ("HTTPS://user:pw@Host.Test:8443/v1?x#y", "https://host.test:8443"),
+        ("https://BÜCHER.example", "https://xn--bcher-kva.example"),
+        ("http://good.test@evil.test", "http://evil.test"),
+        ("http://0xffffffff", "http://255.255.255.255"),
+        ("http://0x", "http://0.0.0.0"),
+        ("http://0x1ffffffffg", "http://0x1ffffffffg"),
+    ]
+    for (raw, wanted) in cases { assert origin(raw) { name => if name == "BÜCHER.example" { "xn--bcher-kva.example" } else { "" } } == .Some(wanted.clone()) }
+    for raw in ["", "host.test", "ftp://host.test", "http://", "http://a b", "http://host.test:65536", "http://0x1ffffffff", "http://1.0x100000000.", "http://0x1ffffffff.1", "\u{a0}http://host.test"] {
+        assert (origin(raw) { _ => "" }).is_none()
+    }
+}

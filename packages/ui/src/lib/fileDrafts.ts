@@ -6,6 +6,7 @@ import { rebaseMovedPath, subscribeToFilePathMoves } from '@/lib/filePathMoves';
 
 export type FileDraft = {
   runtimeKey: string;
+  directory?: string;
   path: string;
   draft: string;
   lineEnding: '\n' | '\r\n';
@@ -29,7 +30,7 @@ export const useFileDraftsStore = create<FileDraftsState>()(() => ({ drafts: {},
 let autoSaver: FileDraftSaver | null = null;
 const fileWrites = new Map<string, Promise<unknown>>();
 
-const comparablePath = (path: string): string => {
+export const comparablePath = (path: string): string => {
   const slashed = path.replace(/\\/g, '/');
   return /^[A-Za-z]:\//.test(slashed) ? slashed.toLowerCase() : slashed;
 };

@@ -1,0 +1,286 @@
+namespace core
+
+pub fn fgp_config(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let descriptor = c.get(c.arg(0), "descriptor")?
+    let config = fg_pick(c, descriptor, ["id", "label"])?
+    let auth = c.get(descriptor, "authMethods")?
+    let cli = forge_field(c, auth, "cli")?
+    let pat = forge_field(c, auth, "pat")?
+    let enabled = core.napi.js_truthy(c.env, c.get(c.arg(0), "cli")?)? && core.napi.js_truthy(c.env, cli)?
+    let service = enabled && forge_word(c, cli, "kind")? == "service"
+    let ssh = false
+    let username = false
+    for field in fg_items(c, c.get(descriptor, "settings")?)? {
+        if forge_word(c, field, "type")? == "username" { username = true }
+        if forge_word(c, field, "key")? == "sshUrl" { ssh = true }
+    }
+    if ssh && !core.napi.js_is_true(c.env, c.arg(1))? {
+        let label = forge_word(c, descriptor, "label")?
+        core.napi.js_raise(c.env, "TypeError", "$label SSH URL requires a normalizer and a parser")?
+    }
+    c.set(config, "ssh", c.boolean(ssh))?
+    c.set(config, "username", c.boolean(username))?
+    c.set(config, "cli", c.boolean(enabled))?
+    c.set(config, "pat", c.boolean(!core.napi.js_same(c.env, pat, c.boolean(false))?))?
+    c.set(config, "service", c.boolean(service))?
+    c.set(config, "only", c.boolean(service && !core.napi.js_truthy(c.env, pat)?))?
+    config
+}
+
+priv fn fgp_identity(c: Call, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "provider", c.get(c.arg(0), "id")?)?
+    c.set(out, "instance", c.arg(1))?
+    if git_present(c, id)? { c.set(out, "accountId", id)? }
+    out
+}
+
+priv fn fgp_user(c: Call, user: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = fg_copy(c, user)?
+    c.set(out, "provider", c.get(c.arg(0), "id")?)?
+    c.set(out, "instance", c.arg(1))?
+    out
+}
+
+priv fn fgp_cli_id(c: Call, user: u64, cli: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let origin = c.text(c.arg(1))?
+    let id = fg_string(c, c.get(user, "id")?)?
+    c.string(if cli { "$origin#cli:$id" } else { "$origin#$id" })?
+}
+
+priv fn fgp_login(c: Call, user: u64, cli: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let login = forge_field(c, user, "login")?
+    if !git_present(c, login)? && !cli { login = forge_field(c, user, "username")? }
+    if git_present(c, login)? { login } else { c.string("")? }
+}
+
+pub fn fgp_account(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let config = c.arg(0)
+    let instance = c.arg(2)
+    let requested = c.arg(3)
+    let enabled = fg_yes(c, config, "cli")?
+    let switched = enabled && (fg_yes(c, config, "only")? || fg_yes(c, instance, "cliActive")?) && !fg_yes(c, instance, "cliDisabled")?
+    let origin = c.text(c.arg(1))?
+    let explicit = core.napi.js_truthy(c.env, requested)?
+    let cli = enabled && forge_text(c, requested)?.starts_with("$origin#cli:")
+    let id = if explicit { requested } else { c.get(instance, "activeAccountId")? }
+    let account = c.null()
+    let exists = false
+    for item in fg_items(c, c.get(instance, "accounts")?)? {
+        if !core.napi.js_same(c.env, c.get(item, "id")?, id)? { continue }
+        exists = true
+        if fg_yes(c, config, "pat")? && forge_word(c, item, "status")? != "invalid" { account = item }
+        break
+    }
+    let out = c.object()?
+    c.set(out, "exists", c.boolean(exists))?
+    c.set(out, "cli", c.boolean(cli))?
+    c.set(out, "current", c.boolean(switched))?
+    c.set(out, "account", account)?
+    c.set(out, "login", fgp_login(c, forge_field(c, account, "user")?, false)?)?
+    out
+}
+
+priv fn fgp_view(c: Call, item: u64, accounts: u64, current: bool, cli: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let user = if cli { item } else { c.get(item, "user")? }
+    let id = if cli { fgp_cli_id(c, user, true)? } else { c.get(item, "id")? }
+    let uid = if cli { fgp_cli_id(c, user, false)? } else { c.get(item, "providerUserId")? }
+    let available = cli
+    if !cli {
+        for candidate in fg_items(c, accounts)? {
+            if core.napi.js_same(c.env, uid, c.get(candidate, "providerUserId")?)? && forge_word(c, candidate, "status")? == "valid" {
+                available = true
+                break
+            }
+        }
+    }
+    let view = c.object()?
+    c.set(view, "id", id)?
+    c.set(view, "credentialId", id)?
+    c.set(view, "credentialRevision", if cli { c.number(1.0)? } else { c.get(item, "credentialRevision")? })?
+    c.set(view, "providerUserId", uid)?
+    c.set(view, "providerUserStatus", c.string(if available { "available" } else { "unavailable" })?)?
+    c.set(view, "user", fgp_user(c, user)?)?
+    if !cli { c.set(view, "scope", c.get(item, "scope")?)? }
+    c.set(view, "current", c.boolean(current))?
+    c.set(view, "source", if cli { c.string("cli")? } else { c.get(item, "source")? })?
+    c.set(view, "status", c.string(if !cli && forge_word(c, item, "status")? == "invalid" { "invalid" } else { "valid" })?)?
+    view
+}
+
+pub fn fgp_status(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let config = c.arg(0)
+    let instance = c.arg(2)
+    let selected = c.arg(3)
+    let login = c.arg(4)
+    let result = c.arg(5)
+    let listing = core.napi.js_is(c.env, result, "list")?
+    let cli = fg_yes(c, config, "cli")?
+    let switched = if listing { cli && fg_yes(c, instance, "cliActive")? } else { fg_yes(c, selected, "current")? }
+    let active = if switched { c.null() } else { c.get(selected, "account")? }
+    let id = if listing { c.get(instance, "activeAccountId")? } else { forge_field(c, active, "id")? }
+    let accounts = c.get(instance, "accounts")?
+    let views: Vec<u64> = []
+    if listing || fg_yes(c, config, "pat")? {
+        for item in fg_items(c, accounts)? {
+            let current = !switched && core.napi.js_same(c.env, id, c.get(item, "id")?)?
+            views.push(fgp_view(c, item, accounts, current, false)?)
+        }
+    }
+    if listing { return core.napi.js_list(c.env, views)? }
+    let usable = forge_word(c, login, "status")? == "usable"
+    let user = forge_field(c, login, "user")?
+    if usable { views.push(fgp_view(c, user, accounts, switched, true)?) }
+    let out = fgp_identity(c, c.null())?
+    let failed = git_present(c, result)? && core.napi.js_own(c.env, result, "failure")?
+    let connected = !failed && (git_present(c, active)? || (usable && switched))
+    let state = if connected { "connected" } else { "disconnected" }
+    c.set(out, "status", if failed { c.get(result, "failure")? } else { c.string(state)? })?
+    c.set(out, "connected", c.boolean(connected))?
+    if failed { c.set(out, "message", c.get(result, "message")?)? }
+    if connected {
+        if git_present(c, active)? { user = c.get(result, "user")? }
+        c.set(out, "user", fgp_user(c, user)?)?
+        if git_present(c, active)? { c.set(out, "scope", c.get(active, "scope")?)? }
+    }
+    c.set(out, "accounts", core.napi.js_list(c.env, views)?)?
+    if cli && !failed {
+        let block = c.object()?
+        c.set(block, "available", c.boolean(usable))?
+        c.set(block, "disabled", c.get(instance, "cliDisabled")?)?
+        c.set(block, "active", c.boolean(switched))?
+        if usable { c.set(block, "user", fgp_user(c, c.get(login, "user")?)?)? }
+        c.set(out, "cli", block)?
+    }
+    out
+}
+
+pub fn fgp_session(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let instance = c.arg(2)
+    let requested = c.arg(3)
+    let item = c.arg(4)
+    let cli = core.napi.js_is_true(c.env, c.arg(5))?
+    let user = forge_field(c, item, "user")?
+    if !git_present(c, item)? || (cli && !git_present(c, user)?) || (!cli && !core.napi.js_truthy(c.env, c.get(item, "token")?)?) {
+        let label = forge_word(c, c.arg(0), "label")?
+        let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string("$label is not connected")?])?
+        c.set(error, "status", c.number(401.0)?)?
+        c.set(error, "sourceControlAccountUnavailable", c.boolean(true))?
+        if core.napi.js_truthy(c.env, requested)? { c.set(error, "sourceControlIdentity", fgp_identity(c, requested)?)? }
+        core.napi.js_throw(c.env, error)?
+    }
+    let session = c.object()?
+    c.set(session, "instance", c.arg(1))?
+    c.set(session, "accountId", if cli { fgp_cli_id(c, user, true)? } else { c.get(item, "id")? })?
+    c.set(session, "credentialRevision", if cli { c.number(1.0)? } else { c.get(item, "credentialRevision")? })?
+    c.set(session, "providerUserId", if cli { fgp_cli_id(c, user, false)? } else { c.get(item, "providerUserId")? })?
+    c.set(session, "secretKind", c.string(if cli { "cli" } else { "pat" })?)?
+    c.set(session, "persisted", c.boolean(!cli))?
+    let data = fg_pick(c, item, ["token"])?
+    c.set(data, "login", fgp_login(c, user, cli)?)?
+    if cli { c.set(data, "user", user)? }
+    if fg_yes(c, c.arg(0), "ssh")? { c.set(data, "sshUrl", c.get(instance, "sshUrl")?)? }
+    let _ = c.method(c.arg(6), "set", [session, data])?
+    fg_freeze(c, session)?
+}
+
+pub fn fgp_event(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let credential = c.arg(2)
+    let id = c.get(credential, "credentialId")?
+    let out = c.object()?
+    c.set(out, "account", fgp_identity(c, id)?)?
+    c.set(out, "user", c.arg(3))?
+    c.set(out, "credential", fg_pick(c, credential, ["credentialRevision", "providerUserId"])?)?
+    if git_present(c, c.arg(4))? {
+        let renews: Vec<u64> = []
+        for item in fg_items(c, c.arg(4))? {
+            if !core.napi.js_same(c.env, c.get(item, "id")?, id)? &&
+                core.napi.js_same(c.env, c.get(item, "providerUserId")?, c.get(credential, "providerUserId")?)? {
+                renews.push(fgp_identity(c, c.get(item, "id")?)?)
+            }
+        }
+        c.set(out, "renews", core.napi.js_list(c.env, renews)?)?
+    }
+    out
+}
+
+pub fn fgp_credential(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !git_present(c, c.arg(0))? { return c.null() }
+    let out = fg_pick(c, c.arg(0), ["credentialId", "credentialRevision", "providerUserId", "status", "source", "user"])?
+    c.set(out, "secret", c.get(c.arg(0), "token")?)?
+    out
+}
+
+priv fn fgp_response(c: Call, status: f64, text: str, code: str, provider: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let body = c.object()?
+    c.set(body, "error", c.string(text)?)?
+    if !code.is_empty() { c.set(body, "code", c.string(code)?)? }
+    if git_present(c, provider)? { c.set(body, "provider", provider)? }
+    let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string(text)?])?
+    c.set(error, "sourceControlResponse", fgo_reply(c, status, body)?)?
+    core.napi.js_throw(c.env, error)?
+}
+
+pub fn fgp_check(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let label = forge_word(c, c.arg(0), "label")?
+    let origin = c.text(c.arg(1))?
+    let value = c.arg(3)
+    match c.text(c.arg(2))? {
+        "connect" => {
+            if !fg_yes(c, c.arg(0), "pat")? { fgp_response(c, 501.0, "$label does not accept tokens", "", c.null())? }
+            if fg_yes(c, c.arg(0), "username")? && !core.napi.js_truthy(c.env, value)? { fgp_response(c, 400.0, "username is required", "", c.null())? }
+        },
+        "version" => {
+            if !fg_yes(c, value, "supported")? {
+                let message = forge_word(c, value, "message")?
+                let version = forge_word(c, value, "version")?
+                if message.is_empty() {
+                    message = if version.is_empty() { "$label is not supported" } else { "$label $version is not supported" }
+                }
+                fgp_response(c, 400.0, message, "UNSUPPORTED_PROVIDER_VERSION", c.null())?
+            }
+        },
+        "owner" => {
+            if git_present(c, value)? {
+                let owner = forge_word(c, value, "label")?
+                fgp_response(c, 409.0, "$origin belongs on the $owner card", "SOURCE_CONTROL_INSTANCE_OTHER_PROVIDER", c.get(value, "id")?)?
+            }
+        },
+        "activate" => fgp_response(c, 404.0, "$label account not found", "", c.null())?,
+        "activateCli" => fgp_response(c, 404.0, "$label CLI account not found", "", c.null())?,
+        "ssh" => fgp_response(c, 400.0, "$label does not take an SSH URL", "", c.null())?,
+        "invalidSsh" => {
+            let message = forge_word(c, value, "message")?
+            fgp_response(c, 400.0, if message.is_empty() { "Invalid SSH URL" } else { message }, "INVALID_SSH_URL", c.null())?
+        },
+        "id" => return fgp_cli_id(c, value, true)?,
+        "isCli" => return c.boolean(fg_yes(c, c.arg(0), "cli")? && forge_text(c, value)?.starts_with("$origin#cli:")),
+        "identity" => return fgp_identity(c, value)?,
+        _ => core.napi.js_raise(c.env, "TypeError", "Missing provider authentication dependency")?,
+    }
+    c.undefined()
+}
+
+pub fn fgp_capability(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let supported = core.napi.js_is_true(c.env, c.arg(1))?
+    let methods = c.object()?
+    c.set(methods, "device", c.arg(3))?
+    let pat = c.arg(3)
+    if supported && fg_yes(c, c.arg(0), "pat")? {
+        pat = c.object()?
+        c.set(pat, "available", c.boolean(true))?
+    }
+    c.set(methods, "pat", pat)?
+    let cli = c.arg(3)
+    if fg_yes(c, c.arg(0), "cli")? {
+        cli = c.object()?
+        let usable = supported && core.napi.js_truthy(c.env, c.arg(2))?
+        c.set(cli, "available", c.boolean(usable))?
+        if !usable { c.set(cli, "reason", c.string("cli-unavailable")?)? }
+    }
+    c.set(methods, "cli", cli)?
+    let out = c.object()?
+    c.set(out, "authentication", c.boolean(supported))?
+    c.set(out, "authenticationMethods", methods)?
+    out
+}

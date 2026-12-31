@@ -1,0 +1,5 @@
+speech.base speech_base call
+speech.endpoint speech_endpoint call
+speech.status speech_status call
+speech.ids speech_ids call
+speech.echoes speech_echoes call

@@ -1,0 +1,146 @@
+namespace ochandoff
+
+// Writer side. One reader for a freshly bound channel; discard on any
+// protocol error. No command can change grants or supply policy evidence.
+pub struct Reader {
+    priv generation: str,
+    priv last: u64 = 0,
+    priv held: bool = false,
+    priv scope: Option<ocauthority.Scope> = .None,
+    priv valid: bool = true,
+}
+
+pub enum Query {
+    Identity,
+    Single(ocauthority.Scope),
+    Batch(Vec<ocauthority.Scope>),
+    Endpoint(ocauthority.Scope),
+    Finish,
+}
+
+@derive(std.Json)
+priv struct SingleRequest { generation: str, request: str, scope: Target }
+@derive(std.Json)
+priv struct BatchRequest { generation: str, request: str, op: str, targets: Vec<Target> }
+
+priv fn hex_id(id: str) -> bool {
+    if id.len() != 32 { return false }
+    for c in id.chars() {
+        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+pub fn reader(generation: str) -> Option<Reader> {
+    if !hex_id(generation) { return .None }
+    .Some(Reader { generation: generation.clone() })
+}
+
+priv fn target(row: Target) -> ocauthority.Scope {
+    ocauthority.Scope {
+        owner: row.owner.clone(), machine: row.machine.clone(), runtime: row.runtime.clone(),
+        project: row.project.clone(), directory: row.directory.clone(), session: row.session.clone(),
+        action: row.action.clone(), model: row.model.clone(), device: row.device.clone(), space: row.space.clone(),
+    }
+}
+
+priv fn prefix(r: Reader) -> str {
+    "{\"generation\":\"${r.generation}\",\"request\":\"${r.last}\","
+}
+
+pub fn Reader.receive(mut r: Reader, line: str) -> Option<Query> {
+    if !r.valid { return .None }
+    r.valid = false
+    if r.held {
+        if r.scope is .Some(s) {
+            if line == "${prefix(r)}\"op\":\"endpoint\",\"scope\":${std.json.encode(encode_target(s))}}" {
+                r.valid = true
+                return .Some(.Endpoint(s.clone()))
+            }
+        }
+        if line != "${prefix(r)}\"finish\":true}" { return .None }
+        r.held = false
+        r.scope = .None
+        r.valid = true
+        return .Some(.Finish)
+    }
+    if r.last == std.u64.MAX || line.len() > 33000 { return .None }
+    r.last += 1
+    if line == "${prefix(r)}\"op\":\"identity\"}" {
+        r.valid = true
+        return .Some(.Identity)
+    }
+    r.held = true
+    if line.starts_with("${prefix(r)}\"scope\":") {
+        let q = std.json.decode<SingleRequest>(line) ?? return .None
+        if std.json.encode(q) != line || std.json.encode(q.scope).len() > 32768 { return .None }
+        let scope = target(q.scope)
+        if !ocauthority.complete(scope) { return .None }
+        r.scope = .Some(scope.clone())
+        r.valid = true
+        return .Some(.Single(move scope))
+    }
+    if !line.starts_with("${prefix(r)}\"op\":\"lookup_all\",\"targets\":") { return .None }
+    let b = std.json.decode<BatchRequest>(line) ?? return .None
+    if b.targets.is_empty() || b.targets.len() > 32 || std.json.encode(b) != line ||
+        std.json.encode(b.targets).len() > 32768 { return .None }
+    let scopes: Vec<ocauthority.Scope> = []
+    let first = target(b.targets[0])
+    if first.session != "" || first.action != "wait.import" || first.model != "" { return .None }
+    for t in b.targets {
+        let s = target(t)
+        let expected = first.clone()
+        expected.session = s.session.clone()
+        if !ocauthority.complete(s) || s != expected || scopes.contains(s) { return .None }
+        scopes.push(move s)
+    }
+    r.valid = true
+    .Some(.Batch(move scopes))
+}
+
+priv fn verdict(d: ocauthority.Decision) -> str {
+    match d { .Allowed => "allowed", .Denied => "denied", .Unknown => "unknown" }
+}
+
+priv fn evidence(s: ocauthority.Snapshot) -> Evidence {
+    Evidence { scope: encode_target(s.scope), revision: s.revision.clone(), settings: verdict(s.settings),
+        trust: verdict(s.trust), isolation: verdict(s.isolation), membership: verdict(s.membership), grant: verdict(s.grant) }
+}
+
+pub fn Reader.identity(r: Reader, id: Option<ocauthority.Identity>) -> str {
+    let raw = "null"
+    if id is .Some(i) {
+        raw = std.json.encode(Principal { owner: i.owner.clone(), machine: i.machine.clone(), runtime: i.runtime.clone(),
+            device: i.device.clone(), space: i.space.clone() })
+    }
+    "${prefix(r)}\"identity\":$raw}\n"
+}
+
+pub fn Reader.endpoint(r: Reader, peer: Option<Endpoint>) -> str {
+    let raw = "null"
+    if peer is .Some(e) {
+        if r.scope is .Some(t) {
+            if addressable(t) && e.generation == r.generation && e.machine == t.machine && e.runtime == t.runtime &&
+                e.directory == t.directory && e.session == t.session {
+                raw = std.json.encode(e)
+            }
+        }
+    }
+    "${prefix(r)}\"endpoint\":$raw}\n"
+}
+
+pub fn Reader.single(r: Reader, s: Option<ocauthority.Snapshot>) -> str {
+    let raw = "null"
+    if s is .Some(row) { raw = std.json.encode(evidence(row)) }
+    "${prefix(r)}\"snapshot\":$raw}\n"
+}
+
+pub fn Reader.batch(r: Reader, snapshots: Option<Vec<ocauthority.Snapshot>>) -> str {
+    let raw = "null"
+    if snapshots is .Some(values) {
+        let rows: Vec<Evidence> = []
+        for s in values { rows.push(evidence(s)) }
+        raw = std.json.encode(rows)
+    }
+    "${prefix(r)}\"snapshots\":$raw}\n"
+}

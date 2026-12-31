@@ -1,0 +1,116 @@
+namespace octrust
+
+pub struct Options {
+    pub home: str
+    pub global_dirs: Vec<str>
+    pub config_path: str = ""
+    pub config_content: str = ""
+}
+
+@derive(std.Json)
+pub struct Item {
+    pub kind: str
+    pub source: str
+    pub name: str = ""
+    pub detail: str = ""
+}
+
+pub struct Report {
+    pub scan: ocprojects.Assessment
+    pub items: Vec<Item>
+    pub activation_items: Vec<Item>
+    pub disabled_mcp: Vec<str>
+    pub disabled_fingerprints: Map<str, str>
+}
+
+priv struct Finding {
+    pub item: Item
+    pub hash: Option<str> = .None
+    pub recorded: Option<str> = .None
+    pub disabled: bool = false
+}
+
+priv fn finding(move item: Item) -> Finding {
+    Finding { item }
+}
+
+priv fn configured_path(path: str) -> str needs { std.sys.Fs } fails { Invalid } {
+    if !accepted(path) { fail Invalid {} }
+    if kind(path)?.is_none() { return normalized(path) }
+    real(path)?
+}
+
+priv fn collect(mut scan: Scan, cwd: str, home: str, globals: Vec<str>, options: Options) needs { std.sys.Fs } fails { Invalid } {
+    let levels = globals.clone()
+    if !home.is_empty() {
+        levels.push(home.clone())
+        levels.push(std.path.join(home, ".opencode"))
+    }
+    for dir in levels {
+        documents(mut scan, cwd, dir, true, if globals.contains(dir) { dir } else { "" })?
+        if dir != home { agents(mut scan, cwd, dir, true)? }
+    }
+    if !options.config_path.is_empty() {
+        if !accepted(options.config_path) { fail Invalid {} }
+        document(mut scan, cwd, options.config_path, true, "")?
+    }
+    if !options.config_content.is_empty() {
+        document_rules(mut scan, jsonc(options.config_content)?, "", true)
+    }
+    let level = cwd.clone()
+    loop {
+        let resolved = if scan.alias { real(level)? } else { level.clone() }
+        if resolved == home { break }
+        if !globals.contains(resolved) {
+            let dir = std.path.join(level, ".opencode")
+            if kind(dir)? is .Some(.Dir) {
+                plugins(dir, cwd, mut scan.findings)?
+                documents(mut scan, cwd, dir, false, if level == cwd { cwd } else { "" })?
+                agents(mut scan, cwd, dir, false)?
+            }
+            documents(mut scan, cwd, level, false, if level == cwd { cwd } else { "" })?
+        }
+        let next = parent(level)
+        if next == level { break }
+        level = move next
+    }
+}
+
+priv fn inspect(directory: str, options: Options) -> Report needs { std.sys.Fs } fails { Invalid } {
+    if !accepted(directory) || directory.contains("\u{0}") { fail Invalid {} }
+    let cwd = normalized(directory)
+    if !(kind(cwd)? is .Some(.Dir)) { fail Invalid {} }
+    let resolved = real(cwd)?
+    let repo = repository(resolved)?
+    let home = if options.home.is_empty() { "" } else { configured_path(options.home)? }
+    let globals: Vec<str> = []
+    for dir in options.global_dirs { globals.push(configured_path(dir)?) }
+    let state = Scan { alias: cwd != resolved }
+    if !globals.contains(resolved) { collect(mut state, cwd, home, globals, options)? }
+    let location = ocprojects.Location { requested: cwd.clone(), canonical: resolved.clone() }
+    let opening = fingerprint(state, location, repo, .Opening)?
+    let activation = fingerprint(state, location, repo, .Activation)?
+    let recorded = fingerprint(state, location, repo, .Recorded)?
+    let disabled_fingerprints: Map<str, str> = Map.new()
+    let disabled_mcp: Vec<str> = []
+    for f in state.findings {
+        if !f.disabled || disabled_mcp.contains(f.item.name) { continue }
+        let .Some(key) = fingerprint(state, location, repo, .Server(f.item.name.clone()))? else { fail Invalid {} }
+        disabled_fingerprints.insert(f.item.name.clone(), move key)
+        disabled_mcp.push(f.item.name.clone())
+    }
+    if real(cwd)? != resolved { fail Invalid {} }
+    let scan = ocprojects.Assessment { location, repository: repo.key, opening, activation, recorded }
+    let items: Vec<Item> = []
+    let activation_items: Vec<Item> = []
+    for f in move state.findings {
+        if !f.disabled { items.push(f.item.clone()) }
+        activation_items.push(f.item)
+    }
+    Report { scan, items, activation_items, disabled_mcp, disabled_fingerprints }
+}
+
+/// None means no safe assessment. Never turn it into an empty fingerprint.
+pub fn assess(directory: str, options: Options) -> Option<Report> needs { std.sys.Fs } {
+    try { .Some(inspect(directory, options)?) } catch { Invalid { .. } => .None }
+}

@@ -1,0 +1,127 @@
+namespace core
+
+pub fn Call.mq_record(c: Call, v: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, v)? is .Object { return !core.napi.js_is_array(c.env, v)? }
+    false
+}
+
+pub fn Call.mq_read(c: Call, v: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    match core.napi.js_type(c.env, v)? {
+        .Undefined | .Null => c.undefined(),
+        _ => c.get(v, key)?,
+    }
+}
+
+pub fn Call.mq_text(c: Call, v: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, v)? is .Text { return c.text(v)? }
+    ""
+}
+
+pub fn Call.mq_field(c: Call, v: u64, key: str) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.mq_read(v, key)?
+    if core.napi.js_type(c.env, raw)? is .Text { return c.text(c.method(raw, "trim", [])?)? }
+    ""
+}
+
+pub fn Call.mq_rows(c: Call, v: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = Vec.new<u64>()
+    if core.napi.js_is_array(c.env, v)? {
+        for i in 0..core.napi.js_len(c.env, v)?.to_u64() { rows.push(core.napi.js_at(c.env, v, i.to_u32())?) }
+    }
+    rows
+}
+
+pub fn Call.mq_match(c: Call, v: u64, pattern: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let regex = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string(pattern)?])?
+    c.lead_truth(c.method(regex, "test", [v])?)?
+}
+
+pub fn Call.mq_error(c: Call, message: str, key: str, status: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string(message)?])?
+    c.set(error, key, c.number(status)?)?
+    core.napi.js_throw(c.env, error)?
+    c.undefined()
+}
+
+pub fn Call.mq_optional(c: Call, input: u64, out: u64, names: [str], flags: [str]) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in names {
+        let value = c.mq_field(input, key)?
+        if !value.is_empty() { c.set(out, key, c.string(value)?)? }
+    }
+    for key in flags {
+        if core.napi.js_is_true(c.env, c.get(input, key)?)? { c.set(out, key, c.boolean(true))? }
+    }
+}
+
+pub fn mq_config(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    if !c.mq_record(input)? { return c.null() }
+    let out = c.object()?
+    c.mq_optional(input, out, ["providerID", "modelID"], [])?
+    if !c.lead_truth(c.get(out, "providerID")?)? || !c.lead_truth(c.get(out, "modelID")?)? { return c.null() }
+    c.mq_optional(input, out, ["agent", "variant"], ["keepSessionModel", "keepSessionAgent"])?
+    out
+}
+
+pub fn mq_switches(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let cfg = c.arg(0)
+    c.boolean(c.lead_truth(c.arg(1))? || (!c.lead_truth(c.get(cfg, "keepSessionModel")?)? && (!c.lead_truth(c.arg(2))? || (c.lead_truth(c.get(cfg, "providerID")?)? && c.lead_truth(c.get(cfg, "modelID")?)?))))
+}
+
+pub fn mq_provenance(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.arg(0)
+    if !c.mq_record(value)? { return c.null() }
+    let project = c.mq_field(value, "projectId")?
+    let task = c.mq_field(value, "taskId")?
+    if project.is_empty() || task.is_empty() { core.napi.js_raise(c.env, "TypeError", "invalid scheduledTask provenance")? }
+    let out = c.lead_dict(["projectId", "taskId"], [c.string(project)?, c.string(task)?])?
+    c.mq_optional(value, out, [], ["scheduled"])?
+    c.mq_optional(value, out, ["taskName"], [])?
+    out
+}
+
+pub fn mq_metadata(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let schedule = c.lead_dict(["id"], [c.get(c.arg(0), "taskId")?])?
+    let name = c.get(c.arg(0), "taskName")?
+    if c.lead_truth(name)? { c.set(schedule, "name", name)? }
+    c.lead_dict(["source", "schedule"], [c.string("openchamber-schedule")?, schedule])?
+}
+
+pub fn mq_attachment(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.arg(0)
+    if !c.mq_record(value)? { return c.null() }
+    let file = c.mq_field(value, "filename")?
+    let mime = c.mq_field(value, "mimeType")?
+    let data = c.get(value, "dataUrl")?
+    if file.is_empty() || mime.is_empty() || c.mq_text(data)?.is_empty() { return c.null() }
+    let raw = c.get(value, "size")?
+    let size = if c.lead_truth(c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [raw])?)? && core.napi.js_f64(c.env, raw)? >= 0.0 {
+        c.method(core.napi.js_global(c.env, "Math")?, "floor", [raw])?
+    } else { c.number(0.0)? }
+    let id = c.mq_field(value, "id")?
+    let key = if id.is_empty() { c.call(c.arg(1), c.undefined(), [])? } else { c.string(id)? }
+    let source = c.get(value, "source")?
+    let kind = if core.napi.js_is(c.env, source, "server")? || core.napi.js_is(c.env, source, "vscode")? { source } else { c.string("local")? }
+    let out = c.lead_dict(["id", "filename", "mimeType", "size", "source", "dataUrl"], [key, c.string(file)?, c.string(mime)?, size, kind, data])?
+    c.mq_optional(value, out, ["serverPath", "agentPath"], [])?
+    let original = c.get(value, "original")?
+    if c.mq_record(original)? {
+        let format = c.mq_field(original, "mimeType")?
+        let url = c.get(original, "dataUrl")?
+        if !format.is_empty() && !c.mq_text(url)?.is_empty() {
+            let copy = c.lead_dict(["mimeType", "dataUrl"], [c.string(format)?, url])?
+            c.mq_optional(original, copy, [], ["saveOnSend"])?
+            c.set(out, "original", copy)?
+        }
+    }
+    out
+}
+
+pub fn mq_wire_name(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let file = c.get(c.arg(0), "filename")?
+    let path = c.get(c.arg(0), "agentPath")?
+    if !c.lead_truth(path)? { return file }
+    let base = if c.mq_match(path, r"^(?:[A-Za-z]:\\|\\\\)")? { c.arg(1) } else { c.arg(2) }
+    if c.lead_same(c.call(base, c.undefined(), [path])?, file)? { return path }
+    file
+}

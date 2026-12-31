@@ -1,0 +1,9 @@
+Package {
+    name: "octree"
+    deps: [
+        Dep { name: "ocdirlock", allow_ffi: true }
+        Dep { name: "ocworktrees", caps: [.Env, .Fs] }
+        Dep { name: "ocrepo", allow_ffi: true }
+        Dep { name: "ocknowledge" }
+    ]
+}

@@ -247,3 +247,26 @@ export const windowRouteEvent = (route) => {
   if (route.extension) return ['openchamber:open-extension', route.extension];
   return route.trackerItem ? ['openchamber:open-tracker-item', route.trackerItem] : ['openchamber:open-session', route];
 };
+
+const PENDING_CLICK_TTL_MS = 60_000;
+
+/** A clicked target waits here until the main window asks for it; a page that asks later than that has moved on. */
+export const createPendingClick = ({ getMainWindow, now }) => {
+  let pending = null;
+  return {
+    hold: (target) => {
+      pending = { target, at: now() };
+    },
+    take: (browserWindow) => {
+      const main = getMainWindow();
+      if (!browserWindow || !main || browserWindow.id !== main.id) return null;
+      const held = pending;
+      pending = null;
+      return held && now() - held.at < PENDING_CLICK_TTL_MS ? held.target : null;
+    },
+    liveMainWindow: () => {
+      const main = getMainWindow();
+      return main && !main.isDestroyed() ? main : null;
+    },
+  };
+};

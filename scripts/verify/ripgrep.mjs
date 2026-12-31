@@ -25,6 +25,7 @@ const download = async (url) => {
 }
 
 export const fetchRipgrep = async (toolsDir) => {
+  if (process.env.OPENCHAMBER_VERIFY_RG) return process.env.OPENCHAMBER_VERIFY_RG
   const platform = `${process.platform}-${process.arch}`
   const target = TARGETS[platform]
   if (!target) throw new Error(`The verify stand has no ripgrep for ${platform}`)

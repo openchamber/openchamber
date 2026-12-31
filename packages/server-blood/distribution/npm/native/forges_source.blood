@@ -1,0 +1,188 @@
+namespace core
+
+pub fn forge_disk(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let path = forge_text(c, c.arg(0))?
+    if path.is_empty() { return c.boolean(false) }
+    let drive = core.napi.js_truthy(c.env, forge_match(c, c.arg(0), "^[a-zA-Z]:")?)?
+    if drive && path.len() > 2 && (path.byte(2) == '\\' || (path.byte(2) == '/' && core.napi.js_is(c.env, c.arg(1), "win32")?)) {
+        return c.boolean(true)
+    }
+    let colon = path.find(":") ?? path.len()
+    let slash = path.find("/") ?? path.len()
+    c.boolean(colon == path.len() || slash < colon || core.napi.js_truthy(c.env, forge_match(c, c.arg(0), "^[fF][iI][lL][eE]://")?)?)
+}
+
+priv fn remote_normalized(c: Call, text: u64, full: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let url = c.method(core.napi.js_global(c.env, "URL")?, "parse", [text])?
+    let empty = c.string("")?
+    if core.napi.js_truthy(c.env, url)? {
+        c.set(url, "username", empty)?
+        c.set(url, "password", empty)?
+        c.set(url, "hostname", c.method(c.get(url, "hostname")?, "toLowerCase", [])?)?
+        if !full {
+            c.set(url, "search", empty)?
+            c.set(url, "hash", empty)?
+        }
+        return git_replace(c, c.method(url, "toString", [])?, "/$", "", empty)?
+    }
+    if !full && c.text(text)?.contains("://") { return empty }
+    let parts = forge_match(c, text, r"^([^@/:\s]+)@([^:/\s]+):(.+)$")?
+    if !core.napi.js_truthy(c.env, parts)? {
+        if full { return text }
+        return git_replace(c, text, "[?#].*$", "", empty)?
+    }
+    let host = c.method(c.get(parts, "2")?, "toLowerCase", [])?
+    let tail = c.get(parts, "3")?
+    if !full { tail = git_replace(c, tail, "[?#].*$", "", empty)? }
+    c.method(c.get(parts, "1")?, "concat", [c.string("@")?, host, c.string(":")?, tail])?
+}
+
+pub fn forge_remote(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    remote_normalized(c, c.arg(0), core.napi.js_is_true(c.env, c.arg(1))?)?
+}
+
+pub fn forge_redact(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = git_replace(c, c.arg(0), r#"[a-z][a-z0-9+.-]*://[^\s<>"']+"#, "gi", c.arg(1))?
+    text = git_replace(c, text, r"([a-z][a-z0-9+.-]*://)([^\s/@]+)@", "gi", c.string(r"$1")?)?
+    git_replace(c, text, r"\b(authorization|private-token|oauth-token)\s*[:=]\s*(?:(?:bearer|basic|token)\s+)?[^\s,;]+", "gi", c.string(r"$1=[redacted]")?)?
+}
+
+priv fn forge_exact(c: Call, raw: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let list = c.arg(0)
+    for i in 0..core.napi.js_len(c.env, list)? {
+        let entry = core.napi.js_at(c.env, list, i)?
+        if !core.napi.js_same(c.env, c.get(entry, "kind")?, c.arg(1))? { continue }
+        let endpoint = c.get(entry, "endpoint")?
+        if core.napi.js_same(c.env, c.get(endpoint, "fingerprint")?, c.call(c.arg(4), c.undefined(), [raw])?)? &&
+           core.napi.js_same(c.env, c.get(endpoint, "displayUrl")?, remote_normalized(c, c.method(raw, "trim", [])?, false)?)? {
+            return entry
+        }
+    }
+    c.undefined()
+}
+
+pub fn forge_grant(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let saved = core.napi.js_is_true(c.env, c.arg(6))?
+    let raw = c.arg(2)
+    if saved {
+        let entry = forge_exact(c, raw)?
+        if core.napi.js_truthy(c.env, entry)? { return entry }
+    }
+    let suffix = ".git/info/lfs"
+    if !core.napi.js_is(c.env, c.arg(1), "lfs")? || !c.text(raw)?.ends_with(suffix) ||
+        !core.napi.js_truthy(c.env, forge_match(c, c.arg(3), "^[hH][tT][tT][pP][sS]://")?)? { return c.undefined() }
+    let remote = c.text(remote_normalized(c, c.method(c.arg(3), "trim", [])?, false)?)?
+    if remote.is_empty() || remote.ends_with(".git") ||
+       !core.napi.js_same(c.env, c.call(c.arg(4), c.undefined(), [c.string("$remote$suffix")?])?, c.call(c.arg(4), c.undefined(), [raw])?)? {
+        return c.undefined()
+    }
+    let previous = forge_exact(c, git_replace(c, raw, r"\.git/info/lfs$", "", c.string("/info/lfs")?)?)?
+    if !saved || !core.napi.js_truthy(c.env, previous)? { return previous }
+    if !core.napi.js_is(c.env, c.get(previous, "readiness")?, "ready")? { return c.null() }
+    if core.napi.js_is(c.env, c.get(previous, "mode")?, "managed")? {
+        let id = c.get(previous, "credentialId")?
+        if !core.napi.js_truthy(c.env, id)? || !core.napi.js_truthy(c.env, c.call(c.arg(5), c.undefined(), [id, raw])?)? { return c.null() }
+    }
+    previous
+}
+
+pub fn forge_linked(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    if !core.napi.js_is_true(c.env, c.get(input, "linked")?)? || core.napi.js_truthy(c.env, c.get(input, "primaryRemote")?)? { return c.null() }
+    let out = c.object()?
+    for name in ["directory", "provider", "instance", "accountId"] {
+        let field = c.call(c.arg(1), c.undefined(), [c.get(input, name)?, c.string(name)?, c.arg(2)])?
+        if name == "provider" && !core.napi.js_truthy(c.env, c.call(c.arg(3), c.undefined(), [field])?)? {
+            core.napi.js_throw(c.env, c.call(c.arg(2), c.undefined(), [c.string("Source control provider is invalid")?])?)?
+        }
+        if name == "instance" { field = c.call(c.arg(4), c.undefined(), [c.get(out, "provider")?, field])? }
+        c.set(out, name, field)?
+    }
+    out
+}
+
+priv fn forge_flow_error(c: Call, code: str, message: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string("OAuth flow $message")?])?
+    c.set(error, "code", c.string(code)?)?
+    core.napi.js_throw(c.env, error)?
+}
+
+priv fn forge_flow_number(c: Call, value: u64, integer: bool) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let check = if integer { "isInteger" } else { "isFinite" }
+    if core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, check, [value])?)? {
+        return core.napi.js_f64(c.env, value)?
+    }
+    0.0
+}
+
+pub fn forge_oauth(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let action = c.text(c.arg(0))?
+    let entries = c.arg(1)
+    let input = c.arg(2)
+    if action == "init" {
+        for i in 4..7 {
+            if forge_flow_number(c, c.arg(i), i == 4)? < 1.0 {
+                forge_flow_error(c, "INVALID_SOURCE_CONTROL_OAUTH_FLOW", "is invalid")?
+            }
+        }
+        return c.undefined()
+    }
+    let pending = c.string("pending")?
+    if action == "release" {
+        let item = c.method(entries, "get", [input])?
+        if !core.napi.js_is(c.env, forge_field(c, item, "state")?, "acquired")? { return c.boolean(false) }
+        if core.napi.js_f64(c.env, c.get(item, "expiresAt")?)? <= core.napi.js_f64(c.env, c.call(c.arg(3), c.undefined(), [])?)? {
+            let _ = c.method(entries, "delete", [input])?
+            return c.boolean(false)
+        }
+        c.set(item, "state", pending)?
+        return c.boolean(true)
+    }
+    let data = c.object()?
+    if action == "register" {
+        for field in ["provider", "instance", "deviceCode", "clientId"] {
+            let value = c.get(input, field)?
+            if forge_text(c, value)?.is_empty() {
+                forge_flow_error(c, "INVALID_SOURCE_CONTROL_OAUTH_FLOW", "is invalid")?
+            }
+            c.set(data, field, value)?
+        }
+    }
+    let now = core.napi.js_f64(c.env, c.call(c.arg(3), c.undefined(), [])?)?
+    let rows = c.method(core.napi.js_global(c.env, "Array")?, "from", [entries])?
+    for i in 0..core.napi.js_len(c.env, rows)? {
+        let pair = core.napi.js_at(c.env, rows, i)?
+        if core.napi.js_f64(c.env, c.get(core.napi.js_at(c.env, pair, 1)?, "expiresAt")?)? <= now {
+            let _ = c.method(entries, "delete", [core.napi.js_at(c.env, pair, 0)?])?
+        }
+    }
+    let out = c.object()?
+    if action == "register" {
+        if core.napi.js_f64(c.env, c.get(entries, "size")?)? >= core.napi.js_f64(c.env, c.arg(4))? {
+            forge_flow_error(c, "SOURCE_CONTROL_OAUTH_FLOW_CAPACITY", "capacity reached")?
+        }
+        let ttl = forge_flow_number(c, c.get(input, "expiresIn")?, false)? * 1000.0
+        if ttl <= 0.0 { ttl = core.napi.js_f64(c.env, c.arg(6))? }
+        let expires = c.number(now + std.num.max(1.0, std.num.min(ttl, core.napi.js_f64(c.env, c.arg(5))?)))?
+        let id = c.call(c.arg(7), c.undefined(), [])?
+        while core.napi.js_is_true(c.env, c.method(entries, "has", [id])?)? { id = c.call(c.arg(7), c.undefined(), [])? }
+        c.set(data, "state", pending)?
+        c.set(data, "expiresAt", expires)?
+        let _ = c.method(entries, "set", [id, data])?
+        c.set(out, "flowId", id)?
+        c.set(out, "expiresAt", expires)?
+    } else {
+        let item = c.method(entries, "get", [c.get(input, "flowId")?])?
+        if !core.napi.js_truthy(c.env, item)? ||
+            !core.napi.js_same(c.env, c.get(item, "provider")?, c.get(input, "provider")?)? ||
+            !core.napi.js_same(c.env, c.get(item, "instance")?, c.get(input, "instance")?)? {
+            forge_flow_error(c, "SOURCE_CONTROL_OAUTH_FLOW_UNAVAILABLE", "is unavailable")?
+        }
+        if !core.napi.js_same(c.env, c.get(item, "state")?, pending)? {
+            forge_flow_error(c, "SOURCE_CONTROL_OAUTH_FLOW_BUSY", "is busy")?
+        }
+        c.set(item, "state", c.string("acquired")?)?
+        for name in ["deviceCode", "clientId", "expiresAt"] { c.set(out, name, c.get(item, name)?)? }
+    }
+    out
+}

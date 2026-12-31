@@ -1,0 +1,99 @@
+namespace server
+
+priv fn fr_patches(diff: str) -> Map<str,str> {
+    let patches = Map.new<str,str>()
+    let text = "\n$diff"
+    for section in text.split("\ndiff --git ") {
+        let name = ""
+        for line in section.lines() {
+            if line.starts_with("@@ ") { break }
+            if line.starts_with("+++ b/") { name = line[6..].clone().split("\t")[0].clone(); break }
+            if line.starts_with("rename to ") { name = line[10..].clone() }
+            else if line.starts_with("copy to ") { name = line[8..].clone() }
+            else if line.starts_with("--- a/") { name = line[6..].clone().split("\t")[0].clone() }
+            else if line.starts_with("a/") {
+                let at = line.find(" b/") ?? continue
+                name = line[at+3..].clone()
+            }
+        }
+        if name.is_empty() { continue }
+        let patch = "diff --git $section"
+        if !patch.ends_with("\n") { patch.push("\n") }
+        patches.insert(name,patch)
+    }
+    patches
+}
+
+priv fn fr_files(files: std.json.Value, diff: str) -> Option<std.json.Value> {
+    let items: buf<std.json.Value> = std.buf.new()
+    let patches = fr_patches(diff)
+    for i in 0..files.len() {
+        let file = files.at(i) ?? return .None
+        let path = field_text(file,"filename")
+        if path.is_empty() { return .None }
+        let obj = std.json.object()
+        obj.push("path",.Str(path.clone()))
+        let status = match field_text(file,"status") {
+            "added" => "added",
+            "deleted" | "removed" => "removed",
+            "renamed" => "renamed",
+            _ => "modified",
+        }
+        obj.push("status",.Str(status))
+        for key in ["additions","deletions","changes"] {
+            if (file.get(key) ?? .Null).as_u64() is .Some(count) { obj.push(key,std.json.Value.from_u64(count)) }
+        }
+        if patches.lookup(path) is .Some(patch) { obj.push("patch",.Str(patch)) }
+        items.push(obj.finish())
+    }
+    .Some(.List { items })
+}
+
+priv fn fr_commits(rows: std.json.Value) -> Option<std.json.Value> {
+    if !rows.is_array() || rows.len() > 50 { return .None }
+    let items: buf<std.json.Value> = std.buf.new()
+    for i in 0..rows.len() {
+        let row = rows.at(rows.len()-1-i) ?? return .None
+        let commit = row.get("commit") ?? .Null
+        if field_text(row,"sha").is_empty() { continue }
+        let obj = std.json.object()
+        gl_copy(mut obj,row,"sha","sha")
+        obj.push("headline",.Str(field_text(commit,"message").split("\n")[0].clone()))
+        obj.push("authorName",(commit.get("author") ?? .Null).get("name") ?? .Null)
+        obj.push("committedAt",(commit.get("committer") ?? .Null).get("date") ?? (row.get("created") ?? .Null))
+        obj.push("url",row.get("html_url") ?? .Null)
+        items.push(obj.finish())
+    }
+    .Some(.List { items })
+}
+
+priv fn fr_references(g: ScmGrant, n: u64, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<std.json.Value>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let rows = fr_collect(g,"/issues/$n/timeline",dir,config,meta,pages)?
+    let items: buf<std.json.Value> = std.buf.new()
+    let seen = Set.new<str>()
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return .None
+        let target = row.get("ref_issue") ?? .Null
+        let kind = field_text(row,"type")
+        if kind != "issue_ref" && kind != "pull_ref" && kind != "comment_ref" { continue }
+        let url = field_text(target,"html_url")
+        let number = gl_id(target,"number")
+        if !url.starts_with("${g.binding.instance}/") || number == 0 || !seen.insert(url.clone()) { continue }
+        let pull = kind == "pull_ref" || (kind == "comment_ref" && (url.contains("/pulls/") || !(target.get("pull_request") ?? .Null).is_null()))
+        let obj = std.json.object()
+        obj.push("url",.Str(url))
+        obj.push("number",std.json.Value.from_u64(number))
+        obj.push("kind",.Str(if pull { "pull" } else { "issue" }))
+        gl_copy(mut obj,target,"title","title")
+        gl_copy(mut obj,target.get("repository") ?? .Null,"full_name","repo")
+        let note = if kind == "comment_ref" { row.get("ref_comment") ?? .Null } else { std.json.Value.Null }
+        obj.push("createdAt",note.get("created_at") ?? (row.get("created_at") ?? .Null))
+        let user = fr_person(note.get("user") ?? (row.get("user") ?? .Null))
+        if !user.is_null() { obj.push("author",user) }
+        items.push(obj.finish())
+    }
+    if items.len() == 0 { return .None }
+    .Some(.List { items })
+}

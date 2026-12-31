@@ -1,0 +1,250 @@
+namespace server
+
+// Project reads are a fresh projection. Never reuse the Sync owner's pin or cache.
+priv fn project_skill_read(req:http.Request, meta:http.RequestMeta, config:Access,
+    pages:std.sync.Shared<std.sync.Mutex<Pages>>, base:Profile) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let denied = problem(403,"Project required")
+    let .Some(params) = parameters(req) else { return denied }
+    let supporting = req.route_id == 170 || req.route_id == 173
+    if params.len() != 1 || params[0] != ("directory",config.root.clone()) ||
+        (!supporting && !directory_present(req)) || req.header("cookie").is_some() ||
+        req.header("x-openchamber-settings-global").is_some() || !agent_live(config,meta,pages) ||
+        base.path.is_empty() || private_directory(base.path) != base { return denied }
+    let paths = ocskills.Paths { home:config.options.home.clone(), config:base.path.clone(),
+        directory:config.root.clone(), worktree:config.root.clone(), config_only:true }
+    let result = if req.route_id == 168 {
+        let reader = ocskills.Reader.new()
+        let query = reader.begin(paths)
+        reader.list(query,.Failed,std.sys.Clock.now() / 1000000)
+    } else {
+        let name = ""
+        std.enc.push_percent_decode(mut name,req.param(0) ?? "") ?? return problem(400,"Invalid skill name")
+        let file:Option<str> = .None
+        if supporting {
+            let path = ""
+            std.enc.push_percent_decode(mut path,req.param(1) ?? "") ?? return problem(400,"Invalid file")
+            file = .Some(move path)
+        }
+        ocskills.read(paths,.Failed,name,file,.None)
+    }
+    if !agent_live(config,meta,pages) || private_directory(base.path) != base { return denied }
+    json(result.status.to_u16(),move result.json)
+}
+
+priv fn project_skill_live(config:Access, meta:http.RequestMeta, pages:std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    project_skill_current(config) && call_live(pages,meta)
+}
+
+// Supporting-file and rename requests have no targetPath. Only accept the exact local
+// winner of the same disk projection used by GET. An upstream can override it.
+priv fn project_skill_selected(config:Access, name:str) -> str needs { std.sys.Fs, std.os.Libc } {
+    if config.upstream != 0 || config.managed || config.options.global_dirs.is_empty() { return "" }
+    let .Some(extra) = ocmcp.skill_paths(mcp_paths(config,true)) else { return "" }
+    if !extra.is_empty() { return "" }
+    let paths = ocskills.Paths { home:config.options.home.clone(), config:config.options.global_dirs[0].clone(),
+        directory:config.root.clone(), worktree:config.root.clone(), config_only:config.supervised.is_some() }
+    let result = ocskills.read(paths,.Failed,name,.None,.None)
+    if result.status != 200 { return "" }
+    let doc = std.json.Value.parse(result.json) ?? return ""
+    if (doc.get("exists") ?? .Null).as_bool() == .Some(false) { return "missing" }
+    let md = (doc.get("sources") ?? .Null).get("md") ?? return ""
+    if field_text(md,"scope") != "project" || field_text(md,"name") != name { return "" }
+    field_text(md,"path")
+}
+
+// A rename that never replaces what another process has put under the new name.
+priv fn skill_move(parent:std.os.DirFd, from:str, to:str) -> bool needs { ocskills.Names, std.os.Libc } {
+    if (try ocskills.rename_new(parent,from,to)) is .Err(e) {
+        return ocskills.unsupported(e.code) && (try parent.rename_at_bytes(std.bytes.of_str(from),parent,std.bytes.of_str(to))).is_ok()
+    }
+    true
+}
+
+priv fn project_skill_rename(parent:std.os.DirFd, dir:std.os.DirFd, pin:Profile, name:str,
+    next:str, edit:AgentEdit, current:() -> bool) -> bool needs { ocskills.Names, std.sys.Fs, std.os.Libc } {
+    let .Some(raw) = edit.after else { return false }
+    // The folder of a skill edited outside this server can have another name.
+    let base = std.path.parent(pin.path) ?? return false
+    let folder = pin.path[base.len() + 1..pin.path.len()].clone()
+    let old_header = "---\nname: ${std.json.encode(name)}\n"
+    if !raw.starts_with(old_header) || !portable_skill(next) || !agent_absent(parent,next) { return false }
+    let next_text = "---\nname: ${std.json.encode(next)}\n${raw[old_header.len()..raw.len()]}"
+    let change = AgentEdit { before:edit.before.clone(), after:.Some(next_text) }
+    let .Some(stage) = agent_stage(edit.before.path) else { return false }
+    defer agent_discard(dir,stage)
+    if !current() || skill_directory(pin.path) != pin || !agent_prepare(dir,change,mut stage) { return false }
+    let mine = stage.next
+    if !current() || !agent_absent(parent,next) || !skill_swap(dir,change,mut stage) ||
+        !current() || skill_directory(pin.path) != pin || !agent_absent(parent,next) ||
+        !skill_move(parent,folder,next) {
+        skill_restore(dir,change,mut stage,mine)
+        return false
+    }
+    let moved = Profile { path:"$base/$next", dev:pin.dev, inode:pin.inode }
+    if !current() || skill_directory(moved.path) != moved || !(try parent.sync()).is_ok() {
+        if skill_directory(moved.path) == moved && agent_absent(parent,folder) && skill_move(parent,next,folder) {
+            skill_restore(dir,change,mut stage,mine)
+        }
+        return false
+    }
+    stage.published = false
+    true
+}
+
+priv fn project_skill_file(path:str) -> bool {
+    if path.len() > 1024 || path.split("/").len() > 16 || path.contains("\\") || path.contains("\0") { return false }
+    for part in path.split("/") {
+        if part.is_empty() || part.starts_with(".") || part.len() > 255 || part.trim() != part ||
+            part.eq_ignore_ascii_case("SKILL.md") || part.eq_ignore_ascii_case("node_modules") { return false }
+    }
+    true
+}
+
+priv fn project_skill_write(req:http.Request, meta:http.RequestMeta, config:Access,
+    pages:std.sync.Shared<std.sync.Mutex<Pages>>, lease:() -> bool) -> http.Response
+    needs { ocskills.Names, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let denied = problem(403,"Project permission required")
+    let .Some(params) = parameters(req) else { return denied }
+    let deleting = req.route_id == 662
+    let creating = req.route_id == 660
+    let id = ""
+    let named = false
+    for (key,value) in params {
+        if deleting && key == "installationId" {
+            named = true
+            id = value.trim()
+        }
+    }
+    if !directory_present(req) || !lease() || !project_skill_live(config,meta,pages) ||
+        (!named && params.len() != (if deleting { 3 } else { 1 })) ||
+        !params.contains(("directory",config.root.clone())) { return denied }
+    if named && (id.is_empty() || params.len() != 4) { return problem(400,"Invalid skill installation") }
+    let name = ""
+    std.enc.push_percent_decode(mut name,req.param(0) ?? "") ?? return problem(400,"Invalid skill name")
+    if !portable_skill(name) { return problem(400,"Invalid skill name") }
+    let supporting = req.route_id == 663 || req.route_id == 664
+    let body = if deleting || req.route_id == 664 { std.json.Value.Null } else {
+        std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400,"Invalid skill")
+    }
+    let source = ""
+    let renaming = req.route_id == 661 && body.get_view("renameTo").is_some()
+    let next = field_text(body,"renameTo").trim()
+    if renaming && (!skill_fields(body,["renameTo"]) || !portable_skill(next)) { return problem(400,"Invalid skill name") }
+    let selected = if supporting || renaming { project_skill_selected(config,name) } else { "" }
+    for candidate in ["opencode","agents","claude"] {
+        let path = "${config.root}/.$candidate/skills/$name/SKILL.md"
+        if (creating && field_text(body,"scope") == "project" && field_text(body,"source") == candidate) ||
+            (deleting && params.contains(("scope","project")) && params.contains(("source",candidate.clone()))) ||
+            (req.route_id == 661 && field_text(body,"targetPath") == path) || selected == path {
+            source = candidate.clone()
+        }
+    }
+    if source.is_empty() { return denied }
+    if creating {
+        // Location was resolved above. Only pass document fields to the shared editor.
+        if !skill_fields(body,["name","description","instructions","scope","source","disableModelInvocation","supportingFiles"]) {
+            return problem(400,"Unsupported skill")
+        }
+        let fields = std.json.object()
+        for key in ["name","description","instructions","disableModelInvocation","supportingFiles"] {
+            if body.get_view(key) is .Some(value) { fields.push(key,value.to_owned()) }
+        }
+        body = fields.finish()
+    }
+    let folder = "${config.root}/.$source/skills/$name"
+    if !agent_parent("$folder/SKILL.md") { return denied }
+    // A deletion takes the whole folder and never reads SKILL.md.
+    let before = if deleting { AgentFile { path:"$folder/SKILL.md" } } else { agent_file("$folder/SKILL.md") ?? return denied }
+    if (if deleting { !(try std.os.lstat(folder)).is_ok() } else { !creating && before.raw.is_none() }) { return problem(if id.is_empty() { 404 } else { 500 },"Skill not found") }
+    if creating && before.raw.is_some() { return problem(409,"Skill already exists") }
+    let child_path = ""
+    let edits:Vec<AgentEdit> = if deleting { [] } else if renaming {
+        if name == next { return json(200,r#"{"success":true}"#) }
+        let empty = std.json.object()
+        let .Some(edit) = managed_skill_edit(name,before,empty.finish(),661) else { return problem(400,"Unsupported skill") }
+        [edit]
+    } else if supporting {
+        std.enc.push_percent_decode(mut child_path,req.param(1) ?? "") ?? return problem(400,"Invalid file")
+        if !project_skill_file(child_path) { return problem(400,"Invalid file") }
+        let .Some(file) = agent_file("$folder/$child_path") else { return denied }
+        if file.raw.is_some() && (file.mode & 0o7333) != 0o200 { return denied }
+        let content:Option<str> = .None
+        if req.route_id == 663 {
+            if !skill_fields(body,["content"]) { return problem(400,"Invalid file") }
+            let text = (body.get("content") ?? .Null).as_str() ?? return problem(400,"Invalid file")
+            if text.contains("\0") { return problem(400,"Invalid file") }
+            content = .Some(move text)
+        } else if file.raw.is_none() { return problem(404,"File not found") }
+        [AgentEdit { before:move file, after:move content }]
+    } else {
+        let .Some(edit) = managed_skill_edit(name,before,body,req.route_id) else { return problem(400,"Unsupported skill") }
+        skill_changes(folder,body,req.route_id,edit) ?? return problem(400,"Unsupported skill file")
+    }
+    let owner = std.os.DirFd.open_dir(config.profile.path) ?? return denied
+    defer owner.close_quiet()
+    if !skill_pinned(owner,config.profile) || !project_skill_live(config,meta,pages) || !lease() { return denied }
+    let dir = std.os.DirFd.open_dir(config.root) ?? return denied
+    defer std.os.DirFd.close_quiet(move dir)
+    if !skill_pinned(dir,project_skill_pin(config.root)) { return denied }
+    for part in [".$source","skills"] {
+        if creating && agent_absent(dir,part) {
+            if !project_skill_live(config,meta,pages) || !lease() { return denied }
+            dir.mkdir_at_bytes(std.bytes.of_str(part),0o700) ?? return problem(409,"Skill directory changed")
+            dir.sync() ?? return problem(503,"Skill directory unavailable")
+        }
+        let child = dir.open_dir_at_nofollow(part) ?? return denied
+        std.os.DirFd.close_quiet(std.mem.replace(mut dir,move child))
+        let st = dir.fstatat(".",std.os.AT_SYMLINK_NOFOLLOW) ?? return denied
+        if (std.sys.stat_mode(st) & 0o022) != 0 || std.os.current_euid() != .Some(std.sys.stat_uid(st)) ||
+            !agent_absent(dir,".openchamber-installed") { return denied }
+    }
+    let base = project_skill_pin("${config.root}/.$source/skills")
+    if base.path.is_empty() || !skill_pinned(dir,base) || !project_skill_live(config,meta,pages) || !lease() { return denied }
+    if creating {
+        let refused = skill_build(dir,name,folder,edits) { =>
+            project_skill_live(config,meta,pages) && lease() &&
+            project_skill_pin(base.path) == base && agent_absent(dir,".openchamber-installed")
+        }
+        return if refused is .Some((code,text)) { problem(code,text) } else { json(200,r#"{"success":true}"#) }
+    }
+    let target = dir.open_dir_at_nofollow(name) ?? return denied
+    defer target.close_quiet()
+    let pin = skill_directory(folder)
+    if pin.path.is_empty() || !skill_pinned(target,pin) { return denied }
+    let ok = if renaming {
+        if project_skill_selected(config,next) != "missing" || project_skill_selected(config,name) != selected {
+            return problem(409,"Skill conflict")
+        }
+        project_skill_rename(dir,target,pin,name,next,edits[0]) { =>
+            project_skill_live(config,meta,pages) && lease() &&
+            project_skill_pin(base.path) == base && agent_absent(dir,".openchamber-installed")
+        }
+    } else if deleting {
+        let .Some(mark) = skill_mark(target) else { return problem(500,"Invalid installed skill marker") }
+        if !skill_claimed(target,id,mark,source,base.path) { return problem(500,"The installed skill changed") }
+        let .Some(record) = skill_forget(config.profile,name,source,config.root,mark,id) else {
+            return problem(500,"Invalid installed skill provenance")
+        }
+        skill_remove(dir,target,pin,name,mark,record) { =>
+            project_skill_live(config,meta,pages) && lease() &&
+            project_skill_pin(base.path) == base && agent_absent(dir,".openchamber-installed")
+        }
+    } else {
+        skill_publish(folder,edits) { =>
+            project_skill_live(config,meta,pages) && lease() &&
+            project_skill_pin(base.path) == base && agent_absent(dir,".openchamber-installed") &&
+            skill_directory(folder) == pin &&
+            (!supporting || (agent_file(before.path) == .Some(before.clone()) && project_skill_selected(config,name) == selected))
+        }
+    }
+    if !ok { return problem(409,"Skill changed") }
+    json(200,r#"{"success":true}"#)
+}
+
+priv fn project_skill_pin(path:str) -> Profile needs { std.sys.Fs, std.os.Libc } {
+    if directory(path).is_empty() { return Profile {} }
+    let st = std.os.lstat(path) ?? return Profile {}
+    Profile { path:path.clone(), dev:std.sys.stat_dev(st), inode:std.sys.stat_ino(st) }
+}

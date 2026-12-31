@@ -1,0 +1,12 @@
+namespace server
+
+test "OpenCode gets the user's own settings and none of the server's" {
+    let given: Vec<(str, str)> = [("HOME", "/other"), ("OPENCODE_API_KEY", "k"), ("OPENCODE_LOG_LEVEL", "DEBUG"), ("LANG", "C"),
+        ("OPENCHAMBER_UI_PASSWORD", "s"), ("OPENCHAMBER_UI_PASSWORD_FILE", "s"), ("openchamber_ui_password", "s"),
+        ("OpenChamber_Ui_Password_File", "s"), ("OPENCODE_PASSWORD", "s"), ("opencode_server_password", "s"),
+        ("OPENCODE_SERVER_PASSWORD_FILE", "s"), ("OPENCODE_JWT_SECRET", "s"), ("OPENCODE_PORT", "s"), ("OPENCODE_BINARY", "s"),
+        ("OPENCODE_CONFIG", "s"), ("OPENCODE_CONFIG_DIR", "s"), ("OPENCODE_CONFIG_CONTENT", "s"), ("OPENCODE_DB", "s"),
+        ("OPENCODE_PTY_BIN", "s"), ("OPENCODE_RIPGREP_PATH", "s"), ("OPENCODE_SESSION_ID", "s"), ("OPENCODE_API_KEY_FILE", "s")]
+    let out = durable_variables("/home/me", given)
+    assert out == [("HOME", "/home/me"), ("OPENCODE_CLIENT", "openchamber"), ("OPENCODE_API_KEY", "k"), ("OPENCODE_LOG_LEVEL", "DEBUG"), ("LANG", "C")]
+}

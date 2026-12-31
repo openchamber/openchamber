@@ -1,0 +1,134 @@
+namespace core
+
+priv fn gh_or_null(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gh_missing(c, value)? { c.null() } else { value }
+}
+
+priv fn gh_viewer_review(c: Call, pull: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let reviews = gh_path(c, pull, ["reviews", "nodes"])?
+    if !gh_array(c, reviews)? { return c.null() }
+    for item in gh_values(c, reviews)? {
+        if core.napi.js_is_true(c.env, gh_field(c, item, "viewerDidAuthor")?)? { return item }
+    }
+    c.null()
+}
+
+pub fn gh_pending_review(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let client = c.get(c.arg(2), "octokit")?
+    let args = [c.arg(1), gh_query_vars(c, c.arg(2))?]
+    gh_await(c, try c.method(client, "graphql", args), c.undefined(), "github.pendingResult", "")?
+}
+
+pub fn gh_pending_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let review = gh_viewer_review(c, gh_path(c, c.arg(0), ["repository", "pullRequest"])?)?
+    if gh_missing(c, review)? { return c.null() }
+    let out = c.object()?
+    c.set(out, "id", c.get(review, "id")?)?
+    c.set(out, "commit", gh_or_null(c, gh_path(c, review, ["commit", "oid"])?)?)?
+    out
+}
+
+pub fn gh_review_state(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.object()?
+    c.set(frame, "schema", c.arg(0))?
+    c.set(frame, "document", c.arg(1))?
+    c.set(frame, "client", c.get(c.arg(2), "octokit")?)?
+    c.set(frame, "variables", gh_query_vars(c, c.arg(2))?)?
+    c.set(frame, "pages", core.napi.js_list(c.env, [])?)?
+    gh_review_page(c, frame, c.null())?
+}
+
+priv fn gh_review_page(c: Call, frame: u64, cursor: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let variables = gh_identity(c, c.get(frame, "variables")?)?
+    c.set(variables, "after", cursor)?
+    let client = c.get(frame, "client")?
+    let args = [c.get(frame, "document")?, variables]
+    gh_await(c, try c.method(client, "graphql", args), frame, "github.reviewPage", "")?
+}
+
+pub fn gh_review_page_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let value = gh_path(c, c.arg(0), ["repository", "pullRequest"])?
+    if !gh_truth(c, value)? {
+        let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string("GitHub pull request was not found")?])?
+        c.set(error, "status", c.number(404.0)?)?
+        core.napi.js_throw(c.env, error)?
+    }
+    let pull = c.method(c.get(frame, "schema")?, "parse", [value])?
+    let pages = c.get(frame, "pages")?
+    c.method(pages, "push", [pull])?
+    let info = gh_path(c, pull, ["reviewThreads", "pageInfo"])?
+    let more = c.get(info, "hasNextPage")?
+    if gh_truth(c, more)? && core.napi.js_len(c.env, pages)? < 10 {
+        return gh_review_page(c, frame, gh_or_null(c, c.get(info, "endCursor")?)?)?
+    }
+    let first = core.napi.js_at(c.env, pages, 0)?
+    let sides = Map.new<str, u64>()
+    let threads: Vec<u64> = []
+    for page in gh_values(c, pages)? {
+        for thread in gh_values(c, gh_path(c, page, ["reviewThreads", "nodes"])?)? {
+            if gh_missing(c, thread)? { continue }
+            let mapped = gh_thread_dto(c, thread, mut sides)?
+            if !gh_missing(c, mapped)? { threads.push(mapped) }
+        }
+    }
+    let out = c.object()?
+    c.set(out, "connected", c.boolean(true))?
+    c.set(out, "viewerIsAuthor", c.get(first, "viewerDidAuthor")?)?
+    c.set(out, "headSha", c.get(first, "headRefOid")?)?
+    c.set(out, "draft", gh_draft_dto(c, gh_viewer_review(c, first)?, sides)?)?
+    c.set(out, "threads", core.napi.js_list(c.env, threads)?)?
+    c.set(out, "truncated", more)?
+    out
+}
+
+priv fn gh_position_dto(c: Call, source: u64, side: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    gh_copy(c, out, source, ["id", "path"])?
+    c.set(out, "side", side)?
+    let file = core.napi.js_is(c.env, c.get(source, "subjectType")?, "FILE")?
+    c.set(out, "line", if file { c.null() } else { gh_or_null(c, c.get(source, "line")?)? })?
+    c.set(out, "startLine", gh_or_null(c, c.get(source, "startLine")?)?)?
+    out
+}
+
+priv fn gh_thread_dto(c: Call, thread: u64, mut sides: Map<str, u64>) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let left = core.napi.js_is(c.env, c.get(thread, "diffSide")?, "LEFT")?
+    let side = c.string(if left { "old" } else { "new" })?
+    let comments: Vec<u64> = []
+    for comment in gh_values(c, gh_path(c, thread, ["comments", "nodes"])?)? {
+        if gh_missing(c, comment)? { continue }
+        sides.insert(c.text(c.get(comment, "id")?)?, side)
+        if core.napi.js_is(c.env, c.get(comment, "state")?, "PENDING")? { continue }
+        let row = c.object()?
+        gh_copy(c, row, comment, ["id", "body", "createdAt", "url"])?
+        c.set(row, "author", gh_author(c, c.get(comment, "author")?, true)?)?
+        comments.push(row)
+    }
+    if comments.is_empty() { return c.null() }
+    let out = gh_position_dto(c, thread, side)?
+    let resolved = c.get(thread, "isResolved")?
+    c.set(out, "resolved", resolved)?
+    c.set(out, "outdated", c.get(thread, "isOutdated")?)?
+    c.set(out, "canReply", c.get(thread, "viewerCanReply")?)?
+    c.set(out, "canResolve", c.get(thread, if gh_truth(c, resolved)? { "viewerCanUnresolve" } else { "viewerCanResolve" })?)?
+    c.set(out, "comments", core.napi.js_list(c.env, comments)?)?
+    out
+}
+
+priv fn gh_draft_dto(c: Call, pending: u64, sides: Map<str, u64>) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gh_missing(c, pending)? { return c.null() }
+    let out = c.object()?
+    gh_copy(c, out, pending, ["id", "body"])?
+    let comments: Vec<u64> = []
+    for comment in gh_values(c, gh_path(c, pending, ["comments", "nodes"])?)? {
+        if gh_missing(c, comment)? { continue }
+        let side = sides.lookup(c.text(c.get(comment, "id")?)?) ?? c.string("new")?
+        let row = gh_position_dto(c, comment, side)?
+        c.set(row, "body", c.get(comment, "body")?)?
+        c.set(row, "author", gh_author(c, c.get(comment, "author")?, true)?)?
+        comments.push(row)
+    }
+    c.set(out, "comments", core.napi.js_list(c.env, comments)?)?
+    out
+}

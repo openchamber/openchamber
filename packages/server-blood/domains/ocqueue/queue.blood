@@ -1,0 +1,522 @@
+namespace ocqueue
+
+@derive(Copy)
+pub enum Error {
+    Invalid
+    Conflict
+    Missing
+    Stale
+    Corrupt
+}
+
+@derive(std.Json)
+pub struct Task {
+    pub project: str
+    pub id: str
+}
+
+/// Captured by the server adapter. The payload includes the original send
+/// configuration, attachments and context, including their stable ids.
+@derive(std.Json)
+pub struct Item {
+    pub id: str
+    pub created_ms: u64
+    pub message_id: str
+    pub payload: str
+    pub client_key: Option<str> = .None
+    pub task: Option<Task> = .None
+    pub compact: bool = false
+    pub command: bool = false
+    // Older senders recorded no upstream ID. A user can still take the
+    // complete message back into the composer, but it must not auto-send.
+    pub manual: bool = false
+}
+
+@derive(std.Json)
+priv struct Row {
+    pub item: Item
+    pub uncertain: bool
+    pub cancelled: bool
+}
+
+@derive(std.Json)
+priv struct Session {
+    pub id: str
+    pub directory: str
+    pub rows: Vec<Row>
+}
+
+@derive(std.Json)
+priv struct Receipt {
+    pub session: str
+    pub id: str
+    pub message_id: str
+    pub key: Option<str>
+}
+
+/// A task's message whose request may or may not have gone out. It is out of
+/// the queue for good. Only its exact message in the history settles it.
+@derive(std.Json)
+priv struct Doubt {
+    pub session: str
+    pub item: Item
+    /// The run that was sent instead, after the user confirmed it. Such a
+    /// record no longer blocks its task.
+    pub retried: Option<str> = .None
+}
+
+/// The last scheduled occurrence that a task has used up, and when.
+@derive(std.Json)
+priv struct Slot {
+    pub task: Task
+    pub due: u64
+    pub at: u64
+}
+
+@derive(std.Json)
+priv struct State {
+    pub version: u64
+    pub revision: u64
+    pub sessions: Vec<Session>
+    pub receipts: Vec<Receipt>
+    pub doubts: Vec<Doubt> = []
+    pub slots: Vec<Slot> = []
+}
+
+pub struct Queue {
+    priv epoch: str
+    priv started_ms: u64
+    priv state: State
+    priv cancelled: Vec<str>
+    priv flights: Map<str, Flight>
+    priv retries: Map<str, Retry>
+    priv aborts: Map<str, u64>
+}
+
+pub fn Queue.new(epoch: str, started_ms: u64) -> Queue {
+    return Queue {
+        epoch: epoch.clone()
+        started_ms: started_ms
+        state: State { version: 1, revision: started_ms, sessions: [], receipts: [], doubts: [], slots: [] }
+        cancelled: []
+        flights: Map.new()
+        retries: Map.new()
+        aborts: Map.new()
+    }
+}
+
+pub fn Queue.revision(q: Queue) -> u64 { return q.state.revision }
+
+/// An early cancellation is process-local and must survive until its enqueue.
+pub fn Queue.can_unload(q: Queue) -> bool { q.state.sessions.is_empty() && q.cancelled.is_empty() }
+pub fn Queue.checkpoint(q: Queue) -> str { return std.json.encode(q.state) }
+
+/// Re-arm these sessions after startup and upstream reconnect.
+pub fn Queue.sessions(q: Queue) -> Vec<str> {
+    let ids: Vec<str> = []
+    for session in q.state.sessions { ids.push(session.id.clone()) }
+    return ids
+}
+
+priv fn token(s: str, min_len: u64) -> bool {
+    if s.len() < min_len || s.len() > 128 { return false }
+    for c in s.chars() {
+        if !(c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 95 || c == 45) {
+            return false
+        }
+    }
+    return true
+}
+
+priv fn valid_id(id: str) -> bool {
+    if !id.starts_with("msg_") || id.len() < 12 || id.len() > 68 { return false }
+    for i in 4..id.len() {
+        let c = id.byte(i)
+        if !(c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57) { return false }
+    }
+    return true
+}
+
+priv fn valid(item: Item) -> bool {
+    if item.client_key is .Some(k) {
+        if !token(k, 8) { return false }
+    }
+    if item.task is .Some(task) {
+        if item.compact || task.project.trim().is_empty() || task.id.trim().is_empty() { return false }
+    }
+    return !item.id.trim().is_empty() && valid_id(item.message_id)
+        && !(item.compact && item.command) && !item.payload.trim().is_empty()
+}
+
+priv fn matches_task(item: Item, task: Task) -> bool {
+    let .Some(t) = item.task else { return false }
+    return t.project == task.project && t.id == task.id
+}
+
+priv fn index(q: Queue, session: str) -> Option<u64> {
+    for i in 0..q.state.sessions.len() {
+        if q.state.sessions[i].id == session { return .Some(i) }
+    }
+    return .None
+}
+
+priv fn locate(s: Session, id: str) -> Option<u64> {
+    for i in 0..s.rows.len() {
+        if s.rows[i].item.id == id { return .Some(i) }
+    }
+    return .None
+}
+
+pub fn Queue.ids(q: Queue, session: str) -> Vec<str> {
+    let ids: Vec<str> = []
+    if index(q, session) is .Some(i) {
+        for row in q.state.sessions[i].rows { ids.push(row.item.id.clone()) }
+    }
+    return ids
+}
+
+pub fn Queue.sending(q: Queue, session: str) -> Option<str> {
+    let .Some(f) = q.flights.get_view(session) else { return .None }
+    return .Some(f.ticket.id.clone())
+}
+
+priv fn locked(q: Queue, session: str, id: str) -> bool {
+    let .Some(f) = q.flights.get_view(session) else { return false }
+    return f.ticket.id == id
+}
+
+priv fn remove_row(mut rows: Vec<Row>, id: str) {
+    rows.retain { row => row.item.id != id }
+}
+
+priv fn keep_locked(mut rows: Vec<Row>, active: Option<str>, keep_actions: bool) {
+    rows.retain { row =>
+        keep_actions && (row.item.compact || row.item.task.is_some()) || active == .Some(row.item.id.clone())
+    }
+}
+
+priv fn discard(mut q: Queue, i: u64, j: u64) {
+    let s = q.state.sessions[i].id.clone()
+    let id = q.state.sessions[i].rows[j].item.id.clone()
+    remove_row(mut q.state.sessions[i].rows, id)
+    if q.state.sessions[i].rows.is_empty() {
+        q.state.sessions.retain { entry => entry.id != s }
+        let _ = q.retries.remove(s)
+    }
+    q.state.revision += 1
+}
+
+priv fn existing(q: Queue, session: str, item: Item) -> Option<str> fails { Error } {
+    for r in q.state.receipts {
+        if r.session != session { continue }
+        if item.client_key.is_some() && r.key == item.client_key { return .Some(r.id.clone()) }
+        if r.id == item.id || r.message_id == item.message_id { fail .Conflict }
+    }
+    for d in q.state.doubts {
+        if d.session == session && (d.item.id == item.id || d.item.message_id == item.message_id) { fail .Conflict }
+    }
+    for s in q.state.sessions {
+        for row in s.rows {
+            if s.id == session {
+                if item.client_key.is_some() && row.item.client_key == item.client_key { return .Some(row.item.id.clone()) }
+                if row.item.id == item.id || row.item.message_id == item.message_id { fail .Conflict }
+            }
+            if item.task is .Some(task) {
+                // A rollback can enqueue another occurrence while the old
+                // one is private. Both are inert. Still refuse a live run.
+                if matches_task(row.item, task) && !(item.manual && row.item.manual) { fail .Conflict }
+            }
+        }
+    }
+    return .None
+}
+
+pub fn Queue.restore(snapshot: str, epoch: str, started_ms: u64) -> Queue fails { Error } {
+    let decoded: Option<State> = try std.json.decode(snapshot)
+    let .Some(state) = decoded else { fail .Corrupt }
+    if state.version != 1 || state.sessions.len() > 50 || state.revision >= 9007199254740991 { fail .Corrupt }
+    let q = Queue.new(epoch, started_ms)
+    for r in state.receipts {
+        if !token(r.session, 4) || r.id.trim().is_empty() || !valid_id(r.message_id) { fail .Corrupt }
+        if r.key is .Some(k) {
+            if !token(k, 8) { fail .Corrupt }
+        }
+    }
+    q.state.receipts = state.receipts.clone()
+    q.state.slots = state.slots.clone()
+    for d in state.doubts {
+        if !token(d.session, 4) || !valid(d.item) || d.item.task.is_none() { fail .Corrupt }
+        let duplicate = try existing(q, d.session, d.item)
+        if !(duplicate is .Ok(.None)) { fail .Corrupt }
+        q.state.doubts.push(d.clone())
+    }
+    for s in state.sessions {
+        if !token(s.id, 4) || s.directory.trim().is_empty() || index(q, s.id).is_some()
+            || s.rows.is_empty() || s.rows.len() > 20 { fail .Corrupt }
+        let i = q.state.sessions.len()
+        q.state.sessions.push(Session { id: s.id.clone(), directory: s.directory.clone(), rows: [] })
+        for row in s.rows {
+            if !valid(row.item) || row.cancelled && row.item.task.is_none() { fail .Corrupt }
+            let duplicate = try existing(q, s.id, row.item)
+            if !(duplicate is .Ok(.None)) { fail .Corrupt }
+            if !row.cancelled { q.state.sessions[i].rows.push(row.clone()) }
+        }
+    }
+    q.state.sessions.retain { s => !s.rows.is_empty() }
+    q.state.revision = std.num.max(q.state.revision, state.revision)
+    return q
+}
+
+priv fn evict(mut q: Queue) fails { Error } {
+    let oldest: Option<u64> = .None
+    for i in 0..q.state.sessions.len() {
+        if q.flights.contains(q.state.sessions[i].id) { continue }
+        let protected = false
+        for row in q.state.sessions[i].rows {
+            if row.item.manual || row.uncertain { protected = true }
+        }
+        if protected { continue }
+        if oldest is .Some(j) {
+            if q.state.sessions[i].rows[0].item.created_ms >= q.state.sessions[j].rows[0].item.created_ms { continue }
+        }
+        oldest = .Some(i)
+    }
+    let .Some(i) = oldest else { fail .Conflict }
+    let id = q.state.sessions[i].id.clone()
+    q.state.sessions.retain { s => s.id != id }
+    let _ = q.retries.remove(id)
+}
+
+/// None means a preceding cancel consumed this enqueue.
+pub fn Queue.enqueue(mut q: Queue, session: str, directory: str, move item: Item) -> Option<str> fails { Error } {
+    if !token(session, 4) || directory.trim().is_empty() || !valid(item) { fail .Invalid }
+    if item.client_key is .Some(k) {
+        let handle = "$session:$k"
+        if q.cancelled.contains(handle) {
+            q.cancelled.retain { h => h != handle }
+            return .None
+        }
+    }
+    if existing(q, session, item)? is .Some(id) { return .Some(id.clone()) }
+    let id = item.id.clone()
+    let at = index(q, session)
+    if at is .Some(i) {
+        if q.state.sessions[i].rows.len() == 20 {
+            if item.task.is_some() { fail .Conflict }
+            let first = q.state.sessions[i].rows[0].item.id.clone()
+            let j: u64 = if locked(q, session, first) { 1 } else { 0 }
+            if q.state.sessions[i].rows[j].item.manual || q.state.sessions[i].rows[j].uncertain { fail .Conflict }
+            let old = q.state.sessions[i].rows[j].item.id.clone()
+            remove_row(mut q.state.sessions[i].rows, old)
+        }
+        q.state.sessions[i].directory = directory.trim()
+    } else {
+        if q.state.sessions.len() == 50 {
+            if item.task.is_some() { fail .Conflict }
+            evict(mut q)?
+        }
+        q.state.sessions.push(Session { id: session.clone(), directory: directory.trim(), rows: [] })
+    }
+    let n = at ?? (q.state.sessions.len() - 1)
+    q.state.sessions[n].rows.push(Row { item: move item, uncertain: false, cancelled: false })
+    q.state.revision += 1
+    return .Some(id)
+}
+
+pub fn Queue.reorder(mut q: Queue, session: str, ids: Vec<str>) fails { Error } {
+    if !token(session, 4) { fail .Invalid }
+    let .Some(i) = index(q, session) else { return }
+    if q.state.sessions[i].rows.len() != ids.len() { fail .Invalid }
+    let order: Vec<u64> = []
+    for id in ids {
+        let .Some(j) = locate(q.state.sessions[i], id) else { fail .Invalid }
+        if order.contains(j) { fail .Invalid }
+        order.push(j)
+    }
+    let rows: Vec<Row> = []
+    for j in order { rows.push(q.state.sessions[i].rows[j].clone()) }
+    q.state.sessions[i].rows = move rows
+    q.state.revision += 1
+}
+
+pub fn Queue.remove(mut q: Queue, session: str, id: str) fails { Error } {
+    if !token(session, 4) { fail .Invalid }
+    if locked(q, session, id) { fail .Conflict }
+    let .Some(i) = index(q, session) else { return }
+    if locate(q.state.sessions[i], id) is .Some(j) { discard(mut q, i, j) }
+}
+
+pub fn Queue.cancel(mut q: Queue, session: str, key: str) fails { Error } {
+    if !token(session, 4) || !token(key, 8) { fail .Invalid }
+    for r in q.state.receipts {
+        if r.session == session && r.key == .Some(key.clone()) { fail .Conflict }
+    }
+    if index(q, session) is .Some(i) {
+        for j in 0..q.state.sessions[i].rows.len() {
+            if q.state.sessions[i].rows[j].item.client_key == .Some(key.clone()) {
+                let id = q.state.sessions[i].rows[j].item.id.clone()
+                q.remove(session, id)?
+                return
+            }
+        }
+    }
+    let handle = "$session:$key"
+    if q.cancelled.contains(handle) { return }
+    if q.cancelled.len() == 500 { q.cancelled = q.cancelled.slice(1, 500) }
+    q.cancelled.push(move handle)
+}
+
+pub fn Queue.cancel_task(mut q: Queue, task: Task) {
+    for i in 0..q.state.sessions.len() {
+        for j in 0..q.state.sessions[i].rows.len() {
+            if !matches_task(q.state.sessions[i].rows[j].item, task) { continue }
+            if locked(q, q.state.sessions[i].id, q.state.sessions[i].rows[j].item.id) {
+                q.state.sessions[i].rows[j].cancelled = true
+                q.state.revision += 1
+            } else {
+                discard(mut q, i, j)
+            }
+            return
+        }
+    }
+}
+
+/// Take an uncertain task message out of the queue without calling it sent or
+/// unsent. An attempt that is still running keeps its row.
+pub fn Queue.set_aside(mut q: Queue, session: str, id: str) fails { Error } {
+    if locked(q, session, id) { fail .Conflict }
+    let .Some(i) = index(q, session) else { fail .Missing }
+    let .Some(j) = locate(q.state.sessions[i], id) else { fail .Missing }
+    if !q.state.sessions[i].rows[j].uncertain || q.state.sessions[i].rows[j].item.task.is_none() { fail .Conflict }
+    q.state.doubts.push(Doubt { session: session.clone(), item: q.state.sessions[i].rows[j].item.clone(), retried: .None })
+    discard(mut q, i, j)
+}
+
+pub fn Queue.doubted(q: Queue, session: str, id: str) -> bool {
+    for d in q.state.doubts { if d.session == session && d.item.id == id { return true } }
+    return false
+}
+
+pub fn Queue.doubts(q: Queue, task: Task) -> Vec<Item> {
+    let items: Vec<Item> = []
+    for d in q.state.doubts {
+        if matches_task(d.item, task) { items.push(d.item.clone()) }
+    }
+    return items
+}
+
+/// The records that still need the user's word, oldest first.
+pub fn Queue.open_doubts(q: Queue, task: Task) -> Vec<Item> {
+    let items: Vec<Item> = []
+    for d in q.state.doubts {
+        if matches_task(d.item, task) && d.retried.is_none() { items.push(d.item.clone()) }
+    }
+    return items
+}
+
+/// Save this together with the reservation of the run that is sent instead.
+pub fn Queue.retry(mut q: Queue, task: Task, run: str) {
+    for i in 0..q.state.doubts.len() {
+        if matches_task(q.state.doubts[i].item, task) && q.state.doubts[i].retried.is_none() {
+            q.state.doubts[i].retried = .Some(run.clone())
+        }
+    }
+}
+
+/// The run that was to be sent instead is proven unsent.
+pub fn Queue.reopen(mut q: Queue, run: str) {
+    for i in 0..q.state.doubts.len() {
+        if q.state.doubts[i].retried == .Some(run.clone()) { q.state.doubts[i].retried = .None }
+    }
+}
+
+/// Call only after the history returned this exact message.
+pub fn Queue.confirm(mut q: Queue, session: str, message: str) fails { Error } {
+    for d in q.state.doubts {
+        if d.session != session || d.item.message_id != message { continue }
+        q.state.receipts.push(Receipt { session: session.clone(), id: d.item.id.clone(), message_id: message.clone(), key: .None })
+        q.state.doubts.retain { o => o.session != session || o.item.message_id != message }
+        q.state.revision += 1
+        return
+    }
+    fail .Missing
+}
+
+/// Remember that the occurrence `due` of this task is over, so an older copy
+/// of its schedule cannot start it again. Save it together with the change that
+/// ended it. A due time from before a clock was set back gives way to the
+/// current one, a minute aside. True when something changed.
+pub fn Queue.use_slot(mut q: Queue, task: Task, due: u64, now: u64) -> bool {
+    if due == 0 { return false }
+    for i in 0..q.state.slots.len() {
+        let s = q.state.slots[i].task.clone()
+        if s.project != task.project || s.id != task.id { continue }
+        if due == q.state.slots[i].due || due < q.state.slots[i].due && now + 60000 >= q.state.slots[i].at { return false }
+        q.state.slots[i].due = due
+        q.state.slots[i].at = now
+        return true
+    }
+    q.state.slots.push(Slot { task: task.clone(), due, at: now })
+    return true
+}
+
+/// True when this occurrence is over. So is every earlier one, because a task
+/// uses its occurrences in order, unless the clock was set back since.
+pub fn Queue.slot_used(q: Queue, task: Task, due: u64, now: u64) -> bool {
+    for s in q.state.slots {
+        if s.task.project == task.project && s.task.id == task.id { return due == s.due || due < s.due && now + 60000 >= s.at }
+    }
+    return false
+}
+
+pub fn Queue.take(mut q: Queue, session: str, id: str) -> Item fails { Error } {
+    if !token(session, 4) { fail .Invalid }
+    let .Some(i) = index(q, session) else { fail .Missing }
+    let .Some(j) = locate(q.state.sessions[i], id) else { fail .Missing }
+    if locked(q, session, id) || q.state.sessions[i].rows[j].item.compact
+        || q.state.sessions[i].rows[j].item.task.is_some() { fail .Conflict }
+    let item = q.state.sessions[i].rows[j].item.clone()
+    discard(mut q, i, j)
+    return item
+}
+
+pub fn Queue.take_all(mut q: Queue, session: str) -> Vec<Item> fails { Error } {
+    if !token(session, 4) { fail .Invalid }
+    let .Some(i) = index(q, session) else { return [] }
+    let taken: Vec<Item> = []
+    for row in q.state.sessions[i].rows {
+        if !row.item.compact && row.item.task.is_none() && !locked(q, session, row.item.id) {
+            taken.push(row.item.clone())
+        }
+    }
+    if !taken.is_empty() {
+        let active = q.sending(session)
+        keep_locked(mut q.state.sessions[i].rows, active, true)
+        q.state.sessions.retain { s => !s.rows.is_empty() }
+        q.state.revision += 1
+    }
+    return taken
+}
+
+pub fn Queue.clear(mut q: Queue, session: str) fails { Error } {
+    if !token(session, 4) { fail .Invalid }
+    let .Some(i) = index(q, session) else { return }
+    let active = q.sending(session)
+    keep_locked(mut q.state.sessions[i].rows, active, false)
+    q.state.sessions.retain { s => !s.rows.is_empty() }
+    let _ = q.retries.remove(session)
+    q.state.revision += 1
+}
+
+pub fn Queue.relocate(mut q: Queue, session: str, directory: str) fails { Error } {
+    if !token(session, 4) || directory.trim().is_empty() { fail .Invalid }
+    let .Some(i) = index(q, session) else { return }
+    q.state.sessions[i].directory = directory.trim()
+    q.state.revision += 1
+}
+
+pub fn Queue.delete_session(mut q: Queue, session: str) fails { Error } {
+    let _ = q.flights.remove(session)
+    let _ = q.aborts.remove(session)
+    q.clear(session)?
+}

@@ -1,0 +1,27 @@
+namespace ocaccountsource
+
+// Only the trusted writer that observed the unlock may produce this value.
+// Digests cover the exact private store bytes belonging to that observation.
+@derive(std.Json)
+pub struct Unlocked {
+    pub account: str,
+    pub api: str,
+    pub generation: str,
+    pub accounts_sha256: str,
+    pub keys_sha256: str,
+    pub incarnation: str,
+    pub seq: u64,
+    pub keys: oclivemembers.Members,
+}
+
+@derive(std.Json)
+priv struct Profile {
+    id: str,
+    email: str,
+}
+
+priv fn verify_identity(entry: Entry, bound: oclivemembers.Binding, _epoch: u64) -> Option<()> needs { ocruntimebinding.Wire } {
+    if !ocruntimebinding.matches(entry.machine.instanceId?, bound.generation) { return .None }
+    .Some(())
+}
+

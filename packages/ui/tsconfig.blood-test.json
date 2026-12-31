@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.test.json",
+  "compilerOptions": { "tsBuildInfoFile": "./.tsbuild/blood-test.tsbuildinfo" },
+  "exclude": [
+    "src/lib/browser/sandboxStorage.test.ts",
+    "src/sync/session-actions.test.ts"
+  ],
+  "references": [{ "path": "./tsconfig.build.json" }]
+}

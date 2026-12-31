@@ -1,0 +1,52 @@
+namespace ocsnippetsync
+
+priv fn fixture() -> Live {
+    Live {
+        binding: Binding { profile: "/data", config: "/config", account: "a", generation: 1 },
+        account_sync: true, snippets: true, deferred: false
+    }
+}
+
+test "failed writes, local edits and disabled subscriptions never schedule" {
+    let live = fixture()
+    let owner = live.binding.clone()
+    assert receive(200, false, owner, live).is_none()
+    let errors: Vec<u64> = [400, 404, 409, 500]
+    for status in errors { assert receive(status, true, owner, live).is_none() }
+    live.account_sync = false
+    assert receive(200, true, owner, live).is_none()
+    live.account_sync = true
+    live.snippets = false
+    assert receive(200, true, owner, live).is_none()
+}
+
+test "queued notices cannot cross owner or policy changes" {
+    let live = fixture()
+    let owner = live.binding.clone()
+    let .Some(n) = receive(200, true, owner, live) else { assert false; return }
+    for i in 0..6 {
+        let current = fixture()
+        match i {
+            0 => { current.binding.profile = "/other" }
+            1 => { current.binding.config = "/other" }
+            2 => { current.binding.account = "b" }
+            3 => { current.binding.generation = 2 }
+            4 => { current.account_sync = false }
+            _ => { current.snippets = false }
+        }
+        assert receive(200, true, owner, current).is_none()
+        assert n.dispatch(current, { _ => true }) == .Inactive
+    }
+}
+
+test "retry uses fresh deferred status and requires local acceptance in order" {
+    let live = fixture()
+    let .Some(n) = receive(200, true, live.binding, live) else { assert false; return }
+    assert n.dispatch(live, { _ => false }) == .Rejected(.Dirty)
+    live.deferred = true
+    assert n.dispatch(live, { _ => false }) == .Rejected(.Pull)
+    assert n.dispatch(live, { action => action == .Pull }) == .Rejected(.Dirty)
+    assert n.dispatch(live, { _ => true }) == .Scheduled
+    live.deferred = false
+    assert n.dispatch(live, { action => action == .Dirty }) == .Scheduled
+}

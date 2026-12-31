@@ -1,0 +1,128 @@
+namespace core
+
+priv fn dispatch_is_live(c: Call, id: u64, rows: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for i in 0..other_length(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        if core.napi.js_same(c.env, id, c.get(row, "id")?)? || core.napi.js_same(c.env, id, c.get(row, "alias")?)? { return true }
+    }
+    false
+}
+
+pub fn dispatch_live(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(dispatch_is_live(c, c.get(c.arg(0), "id")?, c.arg(1))?)
+}
+
+pub fn dispatch_bound(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let requested = c.arg(0)
+    let rows = c.arg(1)
+    let specified = core.napi.js_truthy(c.env, requested)? && other_length(c, requested)? != 0
+    let missing: Vec<u64> = []
+    let result = c.object()?
+    if specified {
+        for i in 0..other_length(c, requested)? {
+            let id = core.napi.js_at(c.env, requested, i.to_u32())?
+            if !dispatch_is_live(c, id, rows)? { missing.push(id) }
+        }
+    }
+    if missing.len() > 0 {
+        let error = c.call(c.arg(2), c.undefined(), [core.napi.js_list(c.env, missing)?, rows])?
+        c.set(result, "error", error)?
+        return result
+    }
+    let unique = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    for i in 0..other_length(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        let id = c.get(row, "id")?
+        if specified && !dispatch_contains(c, requested, id)? && !dispatch_contains(c, requested, c.get(row, "alias")?)? { continue }
+        let item = c.object()?
+        for field in ["kind", "id", "label", "file", "directory", "lastOutputAt"] {
+            let value = c.get(row, field)?
+            if (field == "file" || field == "directory") && !core.napi.js_truthy(c.env, value)? { continue }
+            if field == "lastOutputAt" && core.napi.js_type(c.env, value)? == .Undefined { continue }
+            c.set(item, field, value)?
+        }
+        let key = c.method(c.get(row, "kind")?, "concat", [c.string(":")?, id])?
+        let _ = c.method(unique, "set", [key, item])?
+    }
+    c.set(result, "items", c.method(core.napi.js_global(c.env, "Array")?, "from", [c.method(unique, "values", [])?])?)?
+    result
+}
+
+priv fn dispatch_different(c: Call, before: u64, after: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, before)? || !core.napi.js_truthy(c.env, after)? ||
+        other_length(c, before)? == 0 || other_length(c, after)? == 0 { return false }
+    let seen = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    for i in 0..other_length(c, before)? {
+        let _ = c.method(seen, "add", [c.get(core.napi.js_at(c.env, before, i.to_u32())?, "id")?])?
+    }
+    for i in 0..other_length(c, after)? {
+        let id = c.get(core.napi.js_at(c.env, after, i.to_u32())?, "id")?
+        if core.napi.js_is_true(c.env, c.method(seen, "has", [id])?)? { return false }
+    }
+    true
+}
+
+pub fn dispatch_episode(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let prior = c.arg(0)
+    let next = c.arg(1)
+    let state = c.text(c.get(next, "state")?)?
+    if state == "done" || state == "failed" { return c.null() }
+    let over = core.napi.js_truthy(c.env, c.get(next, "waitOver")?)?
+    let episode = if over { c.null() } else { pref_get(c, prior, "episode")? }
+    if state == "needs-decision" {
+        if core.napi.js_truthy(c.env, episode)? { return episode }
+        return c.null()
+    }
+    if !dispatch_different(c, pref_get(c, prior, "waitingOn")?, c.get(next, "waitingOn")?)? {
+        if core.napi.js_truthy(c.env, episode)? {
+            let result = pref_copy(c, episode)?
+            c.set(result, "reports", c.number(small_number(c, c.get(episode, "reports")?)? + 1.0)?)?
+            return result
+        }
+        if !over && core.napi.js_is(c.env, pref_get(c, prior, "state")?, "waiting")? { return c.null() }
+    }
+    let result = c.object()?
+    c.set(result, "since", c.get(next, "at")?)?
+    c.set(result, "first", c.get(next, "minutes")?)?
+    c.set(result, "reports", c.number(1.0)?)?
+    result
+}
+
+pub fn dispatch_evidence(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let item = c.arg(0)
+    let id = c.get(item, "id")?
+    let kind = c.text(c.get(item, "kind")?)?
+    let jobs = c.get(c.arg(1), "jobs")?
+    let notices = c.get(c.arg(1), "notices")?
+    let result = c.object()?
+    if kind == "subagent" {
+        for i in 0..other_length(c, jobs)? {
+            let row = core.napi.js_at(c.env, jobs, i.to_u32())?
+            if core.napi.js_same(c.env, id, c.get(row, "sessionID")?)? && core.napi.js_is(c.env, c.get(row, "status")?, "running")? {
+                c.set(result, "lost", row)?
+                return result
+            }
+        }
+    }
+    for i in 0..other_length(c, notices)? {
+        let row = core.napi.js_at(c.env, notices, i.to_u32())?
+        let found = match kind {
+            "shell" | "job" => core.napi.js_same(c.env, id, c.get(row, "jobID")?)? || core.napi.js_same(c.env, id, c.get(row, "shellID")?)?,
+            "subagent" => core.napi.js_is(c.env, c.get(row, "source")?, "subagent")? && core.napi.js_same(c.env, id, c.get(row, "childID")?)?,
+            "session" => core.napi.js_is(c.env, c.get(row, "source")?, "openchamber-session")? && core.napi.js_same(c.env, id, c.get(row, "sessionID")?)?,
+            _ => false,
+        }
+        if found { c.set(result, "notice", row)?; return result }
+    }
+    for i in 0..other_length(c, jobs)? {
+        let row = core.napi.js_at(c.env, jobs, i.to_u32())?
+        if kind == "subagent" && !core.napi.js_is(c.env, c.get(row, "kind")?, "subagent")? { continue }
+        let field = if kind == "subagent" { "childSessionID" } else { "id" }
+        if core.napi.js_same(c.env, id, c.get(row, field)?)? {
+            if !core.napi.js_is(c.env, c.get(row, "status")?, "running")? { c.set(result, "job", row)?; return result }
+            break
+        }
+    }
+    c.set(result, "shell", c.method(c.get(c.arg(1), "shells")?, "get", [id])?)?
+    result
+}

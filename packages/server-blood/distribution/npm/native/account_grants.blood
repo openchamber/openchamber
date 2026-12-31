@@ -1,0 +1,93 @@
+namespace core
+
+priv fn grant_result(c: Call, status: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    c.set(result, "status", c.string(status)?)?
+    result
+}
+
+priv fn grant_text(c: Call, source: u64, name: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.get(source, name)?
+    if !(core.napi.js_type(c.env, value)? is .Text) { return c.null() }
+    let text = c.method(value, "trim", [])?
+    if !core.napi.js_truthy(c.env, text)? { return c.null() }
+    text
+}
+
+priv fn grant_machines(c: Call) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let policy = c.arg(2)
+    if account_missing(c, policy)? { return true }
+    core.napi.js_truthy(c.env, c.call(policy, c.undefined(), [])?)?
+}
+
+pub fn account_grant_request(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let grant = c.get(input, "grant")?
+    if !(core.napi.js_type(c.env, grant)? is .Text) { return grant_result(c, "invalid_grant")? }
+    let prefix = "oc_grant_"
+    let size = core.napi.js_f64(c.env, c.get(grant, "length")?)?
+    if size <= prefix.len().to_f64() || size > 128.0 || !c.text(grant)?.starts_with(prefix) {
+        return grant_result(c, "invalid_grant")?
+    }
+    let kind = grant_text(c, input, "clientKind")?
+    if !account_missing(c, c.arg(1))? && hub_refused(c, kind, c.arg(1))? {
+        return grant_result(c, "no_access")?
+    }
+    if core.napi.js_is(c.env, kind, "hub")? && !grant_machines(c)? {
+        return grant_result(c, "machine_access_off")?
+    }
+    let resolution = hub_dedupe(c, kind, grant_text(c, input, "dedupeKey")?, grant_text(c, input, "hubServerId")?)?
+    if !core.napi.js_truthy(c.env, c.get(resolution, "ok")?)? { return grant_result(c, "invalid_grant")? }
+    let request = grant_result(c, "verify")?
+    c.set(request, "dedupeKey", c.get(resolution, "dedupeKey")?)?
+    request
+}
+
+priv fn grant_kind(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is(c.env, value, "desktop")? || core.napi.js_is(c.env, value, "mobile")? || core.napi.js_is(c.env, value, "hub")?
+}
+
+pub fn account_grant_verified(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let verified = c.arg(1)
+    let status = c.text(c.get(verified, "status")?)?
+    if status == "refused" { return verified }
+    if status != "ok" { return grant_result(c, status)? }
+    if !core.napi.js_is(c.env, c.get(verified, "access")?, "owner")? { return grant_result(c, "no_access")? }
+    let device = c.get(verified, "device")?
+    let kind = c.get(device, "kind")?
+    if !core.napi.js_is(c.env, kind, "mobile")? && !core.napi.js_is(c.env, kind, "desktop")? && !core.napi.js_is(c.env, kind, "browser")? && !grant_machines(c)? {
+        return grant_result(c, "machine_access_off")?
+    }
+    let account = c.get(c.get(verified, "account")?, "id")?
+    let id = c.get(device, "id")?
+    let fields = c.object()?
+    let name = grant_text(c, input, "deviceName")?
+    if !core.napi.js_truthy(c.env, name)? { name = grant_text(c, device, "name")? }
+    let label = grant_text(c, input, "clientLabel")?
+    if !core.napi.js_truthy(c.env, label)? { label = name }
+    if !core.napi.js_truthy(c.env, label)? { label = c.string("Account device")? }
+    c.set(fields, "fallbackLabel", label)?
+    let asked = grant_text(c, input, "clientKind")?
+    if !grant_kind(c, asked)? { asked = grant_text(c, device, "kind")? }
+    if !grant_kind(c, asked)? { asked = c.string("mobile")? }
+    c.set(fields, "clientKind", asked)?
+    let key = c.arg(3)
+    if !core.napi.js_truthy(c.env, key)? { key = c.string("account:${c.text(account)?}:${c.text(id)?}")? }
+    c.set(fields, "dedupeKey", key)?
+    c.set(fields, "authMethod", c.string("account-grant")?)?
+    c.set(fields, "deviceName", name)?
+    let platform = grant_text(c, input, "devicePlatform")?
+    if !core.napi.js_truthy(c.env, platform)? { platform = grant_text(c, device, "platform")? }
+    c.set(fields, "devicePlatform", platform)?
+    c.set(fields, "deviceModel", c.get(input, "deviceModel")?)?
+    c.set(fields, "appVersion", c.get(input, "appVersion")?)?
+    c.set(fields, "usesRelay", c.boolean(core.napi.js_is_true(c.env, c.get(input, "usesRelay")?)?))?
+    c.set(fields, "accountId", account)?
+    c.set(fields, "accountDeviceId", id)?
+    c.set(fields, "accountDeviceKind", kind)?
+    c.set(fields, "proofDeviceId", id)?
+    let result = grant_result(c, "create")?
+    c.set(result, "input", fields)?
+    result
+}

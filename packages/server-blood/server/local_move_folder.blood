@@ -1,0 +1,80 @@
+namespace server
+
+// Resolve ambiguity before creating a worktree. The Git transaction can last
+// longer than the sidebar snapshot, so check the selected folder again on commit.
+priv fn move_folder_plan(config: Access, call: occaller.Call, id: str) -> Result<std.json.Value,ocdispatch.Reply>
+    needs { std.sys.Fs, ModelCollation } {
+    let explicit = call.input.get_view("folder").is_some()
+    let folder = queue_value(call.input,"folder")
+    if explicit && folder.is_null() { return .Ok(.Null) }
+    let name = context_trim(field_text(call.input,"folder"))
+    if explicit && name.is_empty() { return .Err(dispatch_failure(400,"folder must be a folder id or name, or null")) }
+    let failure = dispatch_failure(500,"Failed to read sidebar folders")
+    let snapshot = ocfolders.read(config.profile.path) ?? return .Err(failure)
+    let doc = std.json.Value.parse(snapshot.json) ?? return .Err(failure)
+    let rows = queue_value(queue_value(doc,"foldersMap"),config.root)
+    let match_id = ""
+    let label = name.clone()
+    let count: u64 = 0
+    for member in [id.clone(),call.session.clone()] {
+        for i in 0..rows.len() {
+            let row = rows.at(i) ?? return .Err(failure)
+            let key = field_text(row,"id")
+            let title = field_text(row,"name")
+            if explicit {
+                if key == name { return .Ok(squad_fields([("id",.Str(key)),("name",.Str(title))])) }
+                if search_lower(context_trim(title)) != search_lower(name) { continue }
+            } else {
+                let members = std.json.decode<Vec<str>>(queue_value(row,"sessionIds").encode()) ?? return .Err(failure)
+                if !members.contains(member) { continue }
+            }
+            count += 1
+            match_id = key.clone()
+            label = title.clone()
+        }
+        if explicit || count != 0 { break }
+    }
+    if count > 1 { return .Err(dispatch_failure(400,"Multiple sidebar folders match \"$name\". Pass the folder id from folder.list")) }
+    if !explicit && count == 0 { return .Ok(.Null) }
+    .Ok(squad_fields([("id",.Str(match_id)),("name",.Str(label)),("explicit",.Bool(explicit))]))
+}
+
+priv fn move_folder_commit(config: Access, session: str, path: str, plan: std.json.Value, mut q: QueueOwner) -> std.json.Value
+    needs { ModelCollation, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let failed = squad_fields([("folderError",.Str("The session moved but its sidebar folder could not be updated."))])
+    if path.is_empty() { return failed }
+    let snapshot = ocfolders.read(config.profile.path) ?? return failed
+    let rows = queue_value(queue_value(std.json.Value.parse(snapshot.json) ?? return failed,"foldersMap"),config.root)
+    let id = field_text(plan,"id")
+    let label = field_text(plan,"name")
+    let found = false
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return failed
+        let key = field_text(row,"id")
+        let title = field_text(row,"name")
+        if !field_text(plan,"id").is_empty() {
+            if key != id { continue }
+        } else if search_lower(context_trim(title)) != search_lower(label) { continue }
+        if found { return failed }
+        id = key.clone()
+        label = title.clone()
+        found = true
+    }
+    let changes: Vec<std.json.Value> = []
+    let root = std.json.Value.Str(config.root.clone())
+    let now = machine_time()
+    if !found {
+        if !id.is_empty() { return if queue_flag(plan,"explicit") { failed } else { .Null } }
+        let uuid = std.Uuid.v4() ?? return failed
+        id = uuid.text()
+        let item = squad_fields([("id",.Str(id.clone())),("name",.Str(label.clone())),("parentId",.Null),("createdAt",std.json.Value.from_u64(now))])
+        changes.push(squad_fields([("type",.Str("create")),("scopeKey",root.clone()),("folder",item)]))
+    }
+    let member = "worktree:$path"
+    changes.push(squad_fields([("type",.Str("unassign")),("scopeKey",root.clone()),("sessionIds",queue_list([.Str(session.clone())]))]))
+    changes.push(squad_fields([("type",.Str("assign")),("scopeKey",root),("folderId",.Str(id.clone())),("sessionIds",queue_list([.Str(member)]))]))
+    let batch = ocfolders.parse(squad_fields([("changes",queue_list(changes))]).encode()) ?? return failed
+    let saved = ocfolders.apply(config.profile.path,batch,now,[]) ?? return failed
+    folder_notice(mut q.events,saved)
+    squad_fields([("folder",squad_fields([("id",.Str(id)),("name",.Str(label))]))])
+}

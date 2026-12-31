@@ -1,0 +1,120 @@
+namespace octerminal
+
+priv fn publish(mut clients: Vec<Client>, id: str, json: str) {
+    for c in mut clients {
+        if c.ids.contains(id) { enqueue(mut c, json) }
+    }
+}
+
+priv fn output(mut t: Terminal, mut clients: Vec<Client>, end: u64) needs { std.sys.Clock } {
+    if end == 0 { return }
+    let data = std.text.from_utf8_lossy(t.output.view_range(0, end))
+    t.output.consume(end)
+    let visible = replay(mut t.replay, mut t.input, data)
+    t.history.push(visible)
+    if t.history.len() > 524288 {
+        t.discarded = true
+        let offset = t.history.len() - 524288
+        while !t.history.is_char_boundary(offset) { offset += 1 }
+        t.history = t.history[offset..t.history.len()].clone()
+    }
+    t.sequence += 1
+    t.active = std.sys.Clock.now()
+    let extra = if visible == data { "" } else { ",\"r\":${std.json.encode(visible)}" }
+    publish(mut clients, t.id, "{\"t\":\"output\",${identity(t)},\"d\":${std.json.encode(data)}$extra}")
+}
+
+// ConPTY can deliver the last lines after the shell has exited. The PTY driver
+// reports EOF once that output is drained. POSIX cannot wait for EOF, because a
+// background job may hold the slave open.
+priv fn finished(mut child: pty.Pty, count: u64) -> bool needs { pty.PtySys } {
+    if std.os.windows() { return child.is_eof() && child.try_wait().is_some() }
+    count == 0 && child.try_wait().is_some()
+}
+
+// Windows reports Ctrl-C as a plain exit code, and clients expect that number.
+priv fn exit_parts(status: pty.ExitStatus) -> (Option<u32>, Option<u32>) {
+    if std.os.windows() && status.signal() == .Some(2) { return (.Some(3221225786), .None) }
+    (status.code(), status.signal())
+}
+
+priv fn drain(mut t: Terminal, mut clients: Vec<Client>) needs { pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Process, ProcessTable } {
+    let .Some(child) = t.child.take() else { return }
+    if !t.input.is_empty() {
+        let n = child.write_some(t.input.view_of()) catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => 0,
+            std.sys.IoError { .. } => {
+                t.input.clear()
+                for c in mut clients {
+                    if c.ids.contains(t.id) { report(mut c, t.id, "WRITE_FAILED", "Failed to write to terminal", false) }
+                }
+                0
+            },
+        }
+        t.input.consume(n)
+    }
+    let failed = false
+    let n = child.read_within(mut t.output, std.time.Duration { ns: 0 }) catch {
+        std.sys.IoError { kind: .TimedOut, .. } => 0,
+        std.sys.IoError { kind: .WouldBlock, .. } => 0,
+        std.sys.IoError { .. } => {
+            failed = true
+            0
+        },
+    }
+    if !failed && !finished(mut child, n) {
+        let end = std.bytes.utf8_safe_prefix_len(t.output.view_of(), t.output.len())
+        output(mut t, mut clients, end)
+        let old = std.mem.replace(mut t.child, .Some(child))
+        let .Some(stale) = move old else { return }
+        let _ = stale.kill_and_close()
+        return
+    }
+    let sid = child.process_id().raw()
+    let status = if failed { child.kill_and_close() } else { child.close() }
+    cleanup_jobs(sid)
+    let end = t.output.len()
+    output(mut t, mut clients, end)
+    t.exited = true
+    let (code, signal) = exit_parts(status)
+    t.code = code
+    t.signal = signal
+    t.sequence += 1
+    publish(mut clients, t.id, "{\"t\":\"exit\",${identity(t)},${outcome(t)}}")
+}
+
+priv fn pump(mut state: State) needs { pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Process, ProcessTable } {
+    for i in 0..state.terminals.len() {
+        if state.terminals[i].exited { continue }
+        drain(mut state.terminals[i], mut state.clients)
+        if state.terminals[i].exited { state.changes += 1 }
+    }
+}
+
+/// True when no process of a terminal is running, so nothing can arrive between ticks.
+pub fn idle(reg: Registry) -> bool {
+    reg.inner.with_mutex { mut state =>
+        for t in state.terminals { if !t.exited { return false } }
+        true
+    }
+}
+
+pub fn tick(reg: Registry) needs { pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Process, ProcessTable } {
+    let expired = reg.inner.with_mutex { mut state =>
+        pump(mut state)
+        let time = std.sys.Clock.now()
+        let retired = Vec.new_linear<Terminal>()
+        let i = state.terminals.len()
+        while i > 0 {
+            i -= 1
+            let last = state.terminals[i].active
+            if time <= last || time - last < 1800000000000 { continue }
+            if (state.clients.any { c => c.ids.contains(state.terminals[i].id) }) { continue }
+            let .Some(t) = state.terminals.try_remove(i) else { continue }
+            retired.push_linear(move t)
+            state.changes += 1
+        }
+        move retired
+    }
+    expired.drain_with { move t => terminate(move t) }
+}

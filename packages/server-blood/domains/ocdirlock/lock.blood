@@ -1,0 +1,121 @@
+namespace ocdirlock
+
+// Windows cannot lock a directory handle. This file is the lock there and is
+// never deleted. POSIX locks a second descriptor of the directory itself.
+priv const LOCK: str = ".openchamber.lock"
+
+// The path, owner, permissions or identity are not acceptable, or another
+// writer holds the lock. Filesystem errors stay std.os.Errno.
+@derive(Copy)
+pub struct Refused {}
+
+// Release `lock` after closing `dir`.
+pub linear struct Held {
+    pub dir: std.os.DirFd,
+    pub lock: std.os.Fd,
+}
+
+// `refused` holds the POSIX group and other bits that must be clear. Windows
+// modes are synthetic, so it reads the owner and DACL of the open handle: any
+// refused read bit forbids all access by other accounts, otherwise only changes.
+pub fn owned(fd: std.os.BorrowedFd, st: std.sys.CStat, refused: u16) -> bool {
+    if std.os.target() is .Windows {
+        let exclusive: i32 = if (refused & 0o044) != 0 { 1 } else { 0 }
+        let result = std.os.with_win32_handle(fd) { handle => native_trusted(handle, exclusive) }
+        return result == .Some(1)
+    }
+    std.os.current_euid() == .Some(std.sys.stat_uid(st)) && (std.sys.stat_mode(st) & refused) == 0
+}
+
+// Windows file IDs can use 128 bits. Missing IDs never match there.
+pub fn same(a: std.sys.CStat, b: std.sys.CStat) -> bool {
+    let left = std.sys.stat_meta(a)
+    let right = std.sys.stat_meta(b)
+    if std.os.target() is .Windows {
+        if left.inode == 0 && left.inode_hi == 0 { return false }
+    }
+    std.sys.stat_dev(a) == std.sys.stat_dev(b) && left.inode == right.inode && left.inode_hi == right.inode_hi
+}
+
+pub fn pin(path: str) -> std.os.DirFd needs { std.os.Libc } fails { std.os.Errno } {
+    let fd = std.os.open(path, std.os.o_directory() | std.os.o_nofollow() | std.os.O_CLOEXEC, 0)?
+    std.os.DirFd.from_raw(std.os.into_raw(move fd))
+}
+
+// Opens what callers lock with std.os.flock. Close it with `release`.
+pub fn lock_target(dir: std.os.DirFd) -> std.os.Fd needs { std.os.Libc } fails { std.os.Errno } {
+    if !(std.os.target() is .Windows) {
+        return dir.open_at_bytes(std.bytes.of_str("."), std.os.O_CLOEXEC | std.os.o_nofollow(), 0)?
+    }
+    let flags = std.os.O_RDWR | std.os.O_CREAT | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let fd = dir.open_at_bytes(std.bytes.of_str(LOCK), flags, 0o600)?
+    errdefer std.os.close_quiet(move fd)
+    let st = fd.fstat()?
+    if std.sys.stat_meta(st).kind != .File || std.sys.stat_nlink(st) != 1 {
+        fail std.os.Errno { code: std.os.EINVAL }
+    }
+    move fd
+}
+
+// Windows may release a closed handle's lock late. Unlock it explicitly.
+pub fn release(move lock: std.os.Fd) needs { std.os.Libc } {
+    if std.os.target() is .Windows { std.os.flock(lock, .Unlock) ?? () }
+    std.os.close_quiet(move lock)
+}
+
+// A same-user process can rename the lock file while its handle is open.
+priv fn current(dir: std.os.DirFd, lock: std.os.Fd) -> bool needs { std.os.Libc } fails { std.os.Errno } {
+    if !(std.os.target() is .Windows) { return true }
+    same(lock.fstat()?, dir.fstatat(LOCK, std.os.AT_SYMLINK_NOFOLLOW)?)
+}
+
+priv fn locked(dir: std.os.DirFd, wait: bool) -> std.os.Fd needs { std.os.Libc } fails { Refused, std.os.Errno } {
+    let lock = lock_target(dir)?
+    errdefer release(move lock)
+    if wait {
+        std.os.flock(lock, .Exclusive) ?? fail Refused {}
+    } else {
+        std.os.flock(lock, .ExclusiveNonBlocking) ?? fail Refused {}
+    }
+    if !current(dir, lock)? { fail Refused {} }
+    move lock
+}
+
+// Takes ownership of `dir` and closes it when the lock is unavailable.
+pub fn hold(move dir: std.os.DirFd, wait: bool) -> Held needs { std.os.Libc } fails { Refused, std.os.Errno } {
+    errdefer dir.close_quiet()
+    let lock = locked(dir, wait)?
+    Held { dir, lock }
+}
+
+priv fn trusted_dir(path: str, refused: u16) -> std.os.DirFd needs { std.os.Libc } fails { Refused, std.os.Errno } {
+    if !absolute(path) { fail Refused {} }
+    let dir = pin(path)?
+    errdefer dir.close_quiet()
+    let st = dir.borrow().fstat()?
+    if !owned(dir.borrow(), st, refused) { fail Refused {} }
+    move dir
+}
+
+pub fn acquire(path: str, refused: u16, wait: bool) -> Held needs { std.os.Libc } fails { Refused, std.os.Errno } {
+    let dir = trusted_dir(path, refused)?
+    hold(move dir, wait)?
+}
+
+pub fn Held.close_quiet(move held: Held) needs { std.os.Libc } {
+    let Held { dir, lock } = move held
+    dir.close_quiet()
+    release(move lock)
+}
+
+// Signing, sign-out and pairing use distinct locks so a long-running profile
+// operation cannot block an unrelated request on the event loop.
+pub fn turn(dir: std.os.DirFd, name: str, fd: std.os.Fd, wait: bool)
+    needs { std.os.Libc } fails { Refused, std.os.Errno } {
+    let st = fd.fstat()?
+    if std.sys.stat_meta(st).kind != .File || std.sys.stat_nlink(st) != 1 ||
+        !owned(fd.borrow(), st, 0o022) { fail Refused {} }
+    if wait { std.os.flock(fd, .Exclusive) ?? fail Refused {} }
+    else { std.os.flock(fd, .ExclusiveNonBlocking) ?? fail Refused {} }
+    if !same(st, dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW)?) { fail Refused {} }
+}

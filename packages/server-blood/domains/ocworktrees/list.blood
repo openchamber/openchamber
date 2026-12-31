@@ -1,0 +1,180 @@
+namespace ocworktrees
+
+pub struct Worktree {
+    pub admin: str = ""
+    pub path: str
+    pub head: str
+    pub branch: str
+    pub locked: bool
+    pub prunable: bool
+    pub title: str = ""
+    pub pinned_at: u64 = 0
+    pub pin_list: str = ""
+    pub integrate_checkout: bool = false
+    pub contributor_revision: Option<u64> = .None
+}
+
+pub struct Listing { pub rows: Vec<Worktree> }
+
+pub fn Listing.json(listing: Listing) -> str {
+    let w = std.json.Writer.new()
+    w.begin_array()
+    for row in listing.rows {
+        w.begin_object()
+        w.field_str("head", row.head)
+        let parts = row.path.split("/")
+        w.field_str("name", parts[parts.len() - 1])
+        w.field_str("branch", row.branch)
+        w.field_str("path", row.path)
+        w.field_bool("prunable", row.prunable)
+        if !row.title.is_empty() { w.field_str("title", row.title) }
+        if row.pinned_at > 0 {
+            w.field_u64("pinnedAt", row.pinned_at)
+            if !row.pin_list.is_empty() { w.field_str("pinList", row.pin_list) }
+        }
+        if row.integrate_checkout { w.field_bool("integrateCheckout", true) }
+        if row.contributor_revision is .Some(revision) {
+            w.key("provenance")
+            w.begin_object()
+            w.field_str("kind", "contributor-fork")
+            w.field_u64("revision", revision)
+            w.field_str("trust", "untrusted")
+            w.field_str("push", "destination-selection-required")
+            w.end_object()
+        }
+        w.end_object()
+    }
+    w.end_array()
+    std.json.Writer.finish(move w)
+}
+
+priv fn primary(repo: git.Repo, fallback: str) -> str {
+    for path in [repo.git_dir.clone(), repo.common_dir.clone()] {
+        if path.ends_with("/.git") && path.len() > 5 { return path[0..path.len() - 5].clone() }
+        let split = path.find("/.git/worktrees/") ?? 0
+        if split > 0 { return path[0..split].clone() }
+    }
+    fallback.clone()
+}
+
+pub fn primary_root(root: str, directory: str) -> str needs { std.sys.Fs, std.sys.Env } fails { Error } {
+    if directory != root && (!directory.starts_with("$root/") || std.path.normalize(directory) != directory || directory.contains("\0")) {
+        fail .InvalidRoot
+    }
+    let .Some(repo) = repository(root)? else { return directory.clone() }
+    primary(repo, directory)
+}
+
+priv fn title(description: str) -> str {
+    for line in description.lines() {
+        let value = line.trim()
+        if value.is_empty() { continue }
+        let units: u64 = 0
+        let offset: u64 = 0
+        for c in value.chars() {
+            units += if c > 65535 { 2 } else { 1 }
+            if units > 120 { break }
+            offset += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+        }
+        return value[0..offset].clone()
+    }
+    ""
+}
+
+priv fn returning_branch(admin: str) -> str needs { std.sys.Fs } {
+    for file in ["rebase-merge/head-name", "rebase-apply/head-name", "BISECT_START"] {
+        let value = (text("$admin/$file") ?? "").trim()
+        if value.starts_with("refs/heads/") { return value[11..value.len()].clone() }
+        if file == "BISECT_START" && !value.is_empty() {
+            let hash = value.len() >= 40 && value.len() <= 64
+            for i in 0..value.len() {
+                let c = value.byte(i)
+                if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { hash = false }
+            }
+            if !hash { return value }
+        }
+    }
+    ""
+}
+
+priv fn decorate(mut row: Worktree, admin: str, config: Vec<Setting>) needs { std.sys.Fs } {
+    let own = if row.branch.is_empty() && !row.prunable { returning_branch(admin) } else { row.branch.clone() }
+    if own.is_empty() { return }
+    for item in config {
+        if item.section != "branch" || item.name != own { continue }
+        if item.key == "description" {
+            let label = title(item.value)
+            if !label.is_empty() { row.title = label }
+        } else if item.key == "openchamberpinned" {
+            let parts = item.value.replace("\t", " ").replace("\n", " ").split(" ").filter { x => !x.is_empty() }
+            if parts.is_empty() { continue }
+            let at = std.num.parse_u64(parts[0]) ?? 0
+            if at > 0 {
+                row.pinned_at = at
+                row.pin_list = parts.get_cloned(1) ?? ""
+            }
+        }
+    }
+}
+
+priv fn checkout(repo: git.Repo, locked: bool, prunable: bool, config: Vec<Setting>) -> Worktree needs { std.sys.Fs } fails { Error } {
+    let branch = git.refs.head_branch(repo) catch { _ => { fail .Read } }
+    let oid = git.refs.resolve_head(repo) catch { _ => { fail .Read } }
+    let format = repo.object_format() catch { _ => { fail .Read } }
+    let head = if oid is .Some(id) { id.short_hex(format.hex_len()) } else {
+        let zero = ""
+        for _ in 0..format.hex_len() { zero.push("0") }
+        zero
+    }
+    let row = Worktree { path: repo.root.clone(), admin: repo.git_dir.clone(), head, branch: branch ?? "", locked, prunable }
+    decorate(mut row, repo.git_dir, config)
+    row
+}
+
+pub fn list(root: str) -> Listing needs { std.sys.Fs, std.sys.Env } fails { Error } {
+    read_registry(root, true)?
+}
+
+/// Let the caller's reachability service distinguish missing files from offline mounts.
+pub fn registry(root: str) -> Listing needs { std.sys.Fs, std.sys.Env } fails { Error } {
+    read_registry(root, false)?
+}
+
+priv fn read_registry(root: str, probe: bool) -> Listing needs { std.sys.Fs, std.sys.Env } fails { Error } {
+    let .Some(repo) = repository(root)? else { return Listing { rows: [] } }
+    let config = settings(repo)?
+    let common = repo.common_dir
+    let linked: Vec<Worktree> = []
+    let registry = "$common/worktrees"
+    if exists(registry)? {
+        let entries = std.sys.Fs.list(registry) catch { std.sys.IoError { .. } => { fail .Read } }
+        for entry in entries {
+            let admin = "$registry/${entry.name}"
+            if !exists("$admin/gitdir")? { continue }
+            let pointer = text("$admin/gitdir")?.trim()
+            if pointer.is_empty() || pointer.contains("\0") { fail .Read }
+            let file = ocdirlock.joined(admin, ocdirlock.wire(pointer))
+            // A checkout on a Windows share cannot be opened here. Keep the others.
+            if file.is_empty() { continue }
+            let path = std.path.parent(file) catch { NotFound => { fail .Read } }
+            let locked = exists("$admin/locked")?
+            let prunable = probe && !locked && !exists(file)?
+            let tree = git.Repo { root: path, git_dir: admin, common_dir: common.clone(), prefix: "" }
+            linked.push(checkout(tree, locked, prunable, config)?)
+        }
+    }
+    linked.sort_by { a, b => a.path.cmp(b.path) }
+    let rows: Vec<Worktree> = []
+    let bare = repo.bare
+    for setting in config {
+        if setting.section == "core" && setting.key == "bare" {
+            bare = enabled(setting.value)
+        }
+    }
+    if !bare {
+        let tree = git.Repo { root: primary(repo, common), git_dir: common.clone(), common_dir: common.clone(), prefix: "" }
+        rows.push(checkout(tree, false, false, config)?)
+    }
+    for row in linked { rows.push(row.clone()) }
+    Listing { rows }
+}

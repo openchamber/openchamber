@@ -6,6 +6,8 @@
   bun2nix,
   callPackage,
   nodejs,
+  nodejs_24,
+  blood,
   git,
   openssh,
   python3,
@@ -49,8 +51,10 @@ let
       let
         name = baseNameOf (toString path);
       in
-      !lib.elem name [
+      !(lib.hasSuffix "/packages/web" path) &&
+      !(lib.hasSuffix "/nix" path || name == "flake.nix") && !lib.elem name [
         "node_modules"
+        "ui-dist.sha256"
         "dist"
         "build"
         ".tmp"
@@ -62,11 +66,18 @@ let
       ];
   };
 
-  bunCache = callPackage ./bun-cache.nix { inherit bun2nix; } src;
+  manifests = lib.cleanSourceWith {
+    inherit src;
+    filter = path: type: type == "directory" ||
+      lib.elem (baseNameOf path) [ "package.json" "bun.lock" "bunfig.toml" ] ||
+      lib.hasInfix "/bun-patches/" path;
+  };
+  bunCache = callPackage ./bun-cache.nix { inherit bun2nix; } manifests;
 
   bunDeps = stdenv.mkDerivation {
     pname = "openchamber-bun-deps";
-    inherit version src;
+    inherit version;
+    src = manifests;
 
     nativeBuildInputs = [
       bun
@@ -94,61 +105,32 @@ let
     dontFixup = true;
   };
 
-  # Shared build: deps + sdk/web build + the runtime layout that both the
-  # server CLI and the desktop app consume.
-  openchamberCore = stdenv.mkDerivation {
-    pname = "openchamber-core";
-    inherit version src;
-
-    nativeBuildInputs = [
-      bun
-      nodejs
-    ];
-
-    configurePhase = ''
-      cp -a "${bunDeps}"/. .
-      chmod -R u+w .
-      # The build sandbox has no /usr/bin/env, so point .bin scripts at the
-      # store node/bun before running the build.
-      patchShebangs node_modules
-      for dir in packages/*/node_modules; do
-        [ -d "$dir" ] && patchShebangs "$dir"
-      done
-    '';
-
-    buildPhase = ''
-      # Same two commands as the Dockerfile builder stage. The server imports
-      # @openchamber/sdk at runtime, so its dist output must exist.
-      # Nix ships opencodeCli on runtimePath and builds offline, so skip
-      # fetching the npm-bundled OpenCode server's Claude Agent SDK tarball.
-      bun run --cwd packages/sdk build
-      OPENCHAMBER_SKIP_BUNDLED_OPENCODE_SERVER=1 bun run build:web
-    '';
-
-    installPhase = ''
-      appRoot="$out/lib/openchamber"
-      mkdir -p "$appRoot/packages/web" "$appRoot/packages/sdk"
-
-      # Runtime layout copied from the Dockerfile runtime stage.
-      cp package.json "$appRoot/package.json"
-      cp -a node_modules "$appRoot/node_modules"
-      if [ -d packages/web/node_modules ]; then
-        cp -a packages/web/node_modules "$appRoot/packages/web/node_modules"
-      fi
-      cp packages/web/package.json "$appRoot/packages/web/package.json"
-      cp -a packages/web/build "$appRoot/packages/web/build"
-      cp -a packages/web/dist "$appRoot/packages/web/dist"
-      cp packages/sdk/package.json "$appRoot/packages/sdk/package.json"
-      cp -a packages/sdk/dist "$appRoot/packages/sdk/dist"
-    '';
-
-    passthru = {
-      inherit bunDeps src;
+  ui = stdenv.mkDerivation {
+    pname = "openchamber-blood-ui";
+    inherit version;
+    src = lib.cleanSourceWith {
+      inherit src;
+      filter = path: _:
+        !(lib.hasInfix "/packages/server-blood/" path && !(lib.hasSuffix "/distribution" path ||
+          lib.hasSuffix "/distribution/build-ui.sh" path));
     };
-
-    # node_modules must stay pristine (Docker parity); fixup hooks only
-    # rewrite and reject things here.
+    nativeBuildInputs = [ nodejs_24 ];
+    configurePhase = ''
+      cp -a ${bunDeps}/. .
+      chmod -R u+w .
+    '';
+    buildPhase = "bash packages/server-blood/distribution/build-ui.sh";
+    installPhase = ''
+      mkdir "$out"
+      mv dist ui-dist.sha256 "$out/"
+      mv packages/sdk/dist "$out/sdk"
+      cd "$out"
+      sha256sum --strict --quiet -c ui-dist.sha256
+    '';
     dontFixup = true;
+  };
+  openchamberCore = callPackage (if stdenv.hostPlatform.isDarwin then ./darwin-server.nix else ./linux-server.nix) {
+    inherit version src bunDeps blood ui;
   };
 in
 stdenv.mkDerivation {
@@ -163,16 +145,12 @@ stdenv.mkDerivation {
 
   installPhase = ''
     mkdir -p "$out/bin"
-    makeWrapper "${bun}/bin/bun" "$out/bin/openchamber" \
-      --run "cd ${openchamberCore}/lib/openchamber" \
-      --add-flags "packages/web/build/bin/cli.js" \
-      --prefix PATH : "${runtimePath}" \
-      --set NODE_ENV production \
-      --set LANG C.UTF-8
+    makeWrapper "${openchamberCore}/bin/openchamber" "$out/bin/openchamber" \
+      --prefix PATH : "${runtimePath}" --set LANG C.UTF-8
   '';
 
   passthru = {
-    inherit bunDeps src;
+    inherit bunDeps src ui;
     core = openchamberCore;
   };
 

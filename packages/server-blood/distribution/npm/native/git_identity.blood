@@ -1,0 +1,134 @@
+namespace core
+
+priv fn gi_allowed(key: str) -> bool {
+    match key {
+        "id" | "name" | "userName" | "userEmail" | "account" | "transport" | "sshCredentialId" |
+        "signCommits" | "signingKey" | "color" | "icon" => true,
+        _ => false,
+    }
+}
+
+pub fn git_profile_field(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(gi_allowed(c.text(c.arg(0))?))
+}
+
+priv fn gi_text(c: Call, value: u64, required: bool, limit: f64 = 512.0) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_type(c.env, value)? is .Text && core.napi.js_f64(c.env, c.get(value, "length")?)? <= limit &&
+        (!required || core.napi.js_truthy(c.env, c.method(value, "trim", [])?)?)
+}
+
+priv fn gi_account(c: Call, raw: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !git_present(c, raw)? || !core.napi.js_is_true(c.env, c.call(c.arg(3), c.undefined(), [raw])?)? { return c.null() }
+    let keys = c.method(core.napi.js_global(c.env, "Object")?, "keys", [raw])?
+    if core.napi.js_len(c.env, keys)? != 3 { return c.null() }
+    for key in ["provider", "instance", "accountId"] {
+        if !gi_text(c, c.get(raw, key)?, true)? { return c.null() }
+    }
+    let provider = c.get(raw, "provider")?
+    if !core.napi.js_is_true(c.env, c.call(c.arg(4), c.undefined(), [provider])?)? { return c.null() }
+    let extended = core.napi.js_is_true(c.env, c.call(c.arg(5), c.undefined(), [provider])?)?
+    let id = c.get(raw, "accountId")?
+    let account = c.object()?
+    c.set(account, "provider", provider)?
+    c.set(account, "instance", c.method(c.get(raw, "instance")?, "trim", [])?)?
+    c.set(account, "accountId", if extended { id } else { c.method(id, "trim", [])? })?
+    account
+}
+
+pub fn git_profile(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let source = c.arg(0)
+    let strict = core.napi.js_is_true(c.env, c.arg(1))?
+    let error = "Invalid public Git identity profile"
+    if strict {
+        if !core.napi.js_is_true(c.env, c.call(c.arg(3), c.undefined(), [source])?)? { core.napi.js_raise(c.env, "TypeError", error)? }
+        let keys = c.method(core.napi.js_global(c.env, "Object")?, "keys", [source])?
+        for i in 0..core.napi.js_len(c.env, keys)? {
+            if !gi_allowed(c.text(core.napi.js_at(c.env, keys, i)?)?) { core.napi.js_raise(c.env, "TypeError", error)? }
+        }
+        if !(core.napi.js_type(c.env, c.arg(2))? is .Undefined) && !core.napi.js_same(c.env, c.get(source, "id")?, c.arg(2))? {
+            core.napi.js_raise(c.env, "TypeError", error)?
+        }
+    }
+    let out = c.object()?
+    for key in ["id", "name", "userName", "userEmail"] {
+        let value = c.get(source, key)?
+        if strict {
+            if !gi_text(c, value, true, if key == "id" { 200.0 } else { 512.0 })? { core.napi.js_raise(c.env, "TypeError", error)? }
+            value = c.method(value, "trim", [])?
+        } else if key == "name" && !gi_text(c, value, true)? { value = c.get(source, "userName")? }
+        c.set(out, key, value)?
+    }
+    let sign = c.get(source, "signCommits")?
+    if strict && !(core.napi.js_type(c.env, sign)? is .Undefined) && !(core.napi.js_type(c.env, sign)? is .Bool) {
+        core.napi.js_raise(c.env, "TypeError", error)?
+    }
+    for key in ["signingKey", "color", "icon"] {
+        let value = c.get(source, key)?
+        if strict && git_present(c, value)? && !gi_text(c, value, false)? { core.napi.js_raise(c.env, "TypeError", error)? }
+    }
+    let raw = c.get(source, "account")?
+    let account = gi_account(c, raw)?
+    if strict && git_present(c, raw)? && !git_present(c, account)? { core.napi.js_raise(c.env, "TypeError", "Invalid Git identity account")? }
+    c.set(out, "account", account)?
+    let mode = c.get(source, "transport")?
+    let kind = if core.napi.js_type(c.env, mode)? is .Text { c.text(mode)? } else { "" }
+    if kind != "system" && kind != "anonymous" && kind != "account" && kind != "ssh" {
+        if strict && !(core.napi.js_type(c.env, mode)? is .Undefined) { core.napi.js_raise(c.env, "TypeError", "Invalid Git identity transport")? }
+        kind = "system"
+    }
+    let key_id = c.get(source, "sshCredentialId")?
+    if strict && git_present(c, key_id)? {
+        if !(core.napi.js_type(c.env, key_id)? is .Text) { core.napi.js_raise(c.env, "TypeError", error)? }
+        key_id = c.method(key_id, "trim", [])?
+    } else if !strict && !gi_text(c, key_id, true)? { key_id = c.null() }
+    if kind == "account" && !git_present(c, account)? {
+        if strict { core.napi.js_raise(c.env, "TypeError", "An account transport requires an account")? }
+        kind = "system"
+    }
+    if kind == "ssh" && !core.napi.js_truthy(c.env, key_id)? {
+        if strict { core.napi.js_raise(c.env, "TypeError", "An SSH transport requires a managed key")? }
+        kind = "system"
+    }
+    c.set(out, "transport", c.string(kind)?)?
+    if kind == "ssh" { c.set(out, "sshCredentialId", key_id)? }
+    else if strict && core.napi.js_truthy(c.env, key_id)? { core.napi.js_raise(c.env, "TypeError", "Only an SSH transport names a managed key")? }
+    if core.napi.js_type(c.env, sign)? is .Bool || (strict && core.napi.js_own(c.env, source, "signCommits")?) {
+        c.set(out, "signCommits", sign)?
+    }
+    for key in ["signingKey", "color", "icon"] {
+        let value = c.get(source, key)?
+        if strict && core.napi.js_own(c.env, source, key)? {
+            c.set(out, key, if git_present(c, value)? { c.method(value, "trim", [])? } else { value })?
+        } else if !strict && (core.napi.js_type(c.env, value)? is .Null || gi_text(c, value, false)?) {
+            c.set(out, key, value)?
+        }
+    }
+    out
+}
+
+pub fn git_profile_state(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    if !core.napi.js_is_true(c.env, c.call(c.arg(1), c.undefined(), [input])?)? { return c.null() }
+    let keys = c.method(core.napi.js_global(c.env, "Object")?, "keys", [input])?
+    let profiles = c.get(input, "profiles")?
+    if core.napi.js_len(c.env, keys)? != 1 || !core.napi.js_is_array(c.env, profiles)? || core.napi.js_len(c.env, profiles)? > 256 {
+        return c.null()
+    }
+    let ids = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    let rows: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, profiles)? {
+        let row = core.napi.js_at(c.env, profiles, i)?
+        if !core.napi.js_is_true(c.env, c.call(c.arg(1), c.undefined(), [row])?)? { return c.null() }
+        for key in ["id", "userName", "userEmail"] {
+            let value = c.get(row, key)?
+            if !(core.napi.js_type(c.env, value)? is .Text) || !core.napi.js_truthy(c.env, value)? { return c.null() }
+        }
+        let id = c.get(row, "id")?
+        if core.napi.js_is_true(c.env, c.method(ids, "has", [id])?)? { return c.null() }
+        c.method(ids, "add", [id])?
+        rows.push(row)
+    }
+    let state = c.object()?
+    c.set(state, "profiles", core.napi.js_list(c.env, rows)?)?
+    state
+}

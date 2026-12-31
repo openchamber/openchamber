@@ -200,6 +200,10 @@ describe('useMobileViewportPin', () => {
                 editorRef: React.createRef(),
             });
             return (
+                <>
+                {surface.isDraftScreen && <div className="oc-draft-center" ref={node => {
+                    if (node) node.getBoundingClientRect = () => new dom.DOMRect(0, 56, 390, 400);
+                }} />}
                 <div data-composer-slot ref={(slot) => {
                     if (slot) slot.getBoundingClientRect = () => new dom.DOMRect(slotLeft, FORM_BOTTOM - formHeight, slotWidth, formHeight);
                 }}>
@@ -223,6 +227,7 @@ describe('useMobileViewportPin', () => {
                         </form>
                     </div>
                 </div>
+                </>
             );
         };
 
@@ -398,7 +403,7 @@ describe('useMobileViewportPin', () => {
 
     test('settles the phone draft screen pin the same way', async () => {
         setup({ maxTouchPoints: 5, standalone: false });
-        const { form, unmount } = await mountComposer(120, {
+        const { form, setFocused, unmount } = await mountComposer(120, {
             isMobile: true,
             isDraftScreen: true,
             isFocused: true,
@@ -407,6 +412,8 @@ describe('useMobileViewportPin', () => {
         viewport.height = SCREEN_HEIGHT - KEYBOARD_HEIGHT;
         holdStill(2000);
         expect(form.style.top).toBe(`${SCREEN_HEIGHT - KEYBOARD_HEIGHT - 120}px`);
+        const welcome = form.closest('[data-composer-slot]')?.previousElementSibling;
+        expect(welcome?.getAttribute('style')).toContain(`max-height: ${SCREEN_HEIGHT - KEYBOARD_HEIGHT - 120 - 56}px`);
         expect(frames.size).toBe(0);
 
         // Safari pans the visual viewport without telling anyone.
@@ -414,6 +421,9 @@ describe('useMobileViewportPin', () => {
         runCheck();
         expect(form.style.top).toBe(`${SCREEN_HEIGHT - KEYBOARD_HEIGHT - 120 + 30}px`);
         expect(frames.size).toBe(1);
+        expect(welcome?.getAttribute('style')).toContain(`max-height: ${SCREEN_HEIGHT - KEYBOARD_HEIGHT - 120 - 56 + 30}px`);
+        await setFocused(false);
+        expect(welcome?.getAttribute('style') ?? '').not.toContain('max-height');
         await unmount();
     });
 

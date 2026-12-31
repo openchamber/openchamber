@@ -1,0 +1,95 @@
+namespace core
+
+priv fn gh_create_step(c: Call, check: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let source = gh_nested(c, "providerTarget", "sourceProject")?
+    if check && !gh_truth(c, source)? { return gh_unknown_outcome(c)? }
+    let _ = gh_needed(c, source, "sourceProject")?
+    let head = if check { gh_nested(c, "target", "head")? } else { gh_need(c, "head")? }
+    let base = if check { gh_nested(c, "target", "base")? } else { gh_need(c, "base")? }
+    let same = gh_project_eq(c, source, gh_req(c, "project")?)?
+    gh_put(c, "same", c.boolean(same))?
+    gh_put(c, "head", head)?
+    gh_put(c, "base", base)?
+    let query = gh_mut_route(c)?
+    if check { c.set(query, "state", c.string("all")?)? } else { c.set(query, "title", gh_need(c, "title")?)? }
+    c.set(query, "head", if same && !check { head } else { c.string("${c.text(c.get(source, "owner")?)?}:${gh_string(c, head)?}")? })?
+    c.set(query, "base", base)?
+    if check { c.set(query, "per_page", c.number(100.0)?)? }
+    else { for key in ["body", "draft"] { gh_write_optional(c, query, key)? } }
+    gh_next(c, gh_rest(c, "pulls", if check { "list" } else { "create" }, query)?, "createdPull")?
+}
+pub fn gh_created_pull(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = gh_field(c, c.arg(0), "data")?
+    let check = gh_mut_mode(c, "reconcile")?
+    let rows = if check { gh_dep(c, "requireProviderArray", [data, c.string("GitHub returned an invalid pull request list")?])? } else { core.napi.js_list(c.env, [data])? }
+    let found: Vec<u64> = []
+    for item in gh_values(c, rows)? {
+        let error = if check { "GitHub returned an invalid pull request" } else { "GitHub returned an invalid created pull request" }
+        let pr = gh_mut_pr(c, item, c.string(error)?, gh_req(c, "octokit")?)?
+        if gh_eq(c, gh_req(c, "head")?, gh_path(c, pr, ["head", "ref"])?)? && gh_eq(c, gh_req(c, "base")?, gh_path(c, pr, ["base", "ref"])?)? && gh_project_eq(c, gh_mut_side(c, pr, "base")?, gh_req(c, "project")?)? && gh_project_eq(c, gh_mut_side(c, pr, "head")?, gh_nested(c, "providerTarget", "sourceProject")?)? { found.push(pr) }
+    }
+    if found.len() != 1 {
+        if check { return gh_unknown_outcome(c)? }
+        gh_invalid(c, "GitHub returned a created pull request with an unexpected target")?
+    }
+    let number = c.get(found[0], "number")?
+    gh_put(c, "number", number)?
+    gh_put(c, "defaultBranch", gh_path(c, found[0], ["base", "repo", "default_branch"])?)?
+    if !gh_truth(c, gh_req(c, "same")?)? { return gh_stack_result(c, c.undefined())? }
+    if check { return gh_stack_list(c, number, "github.stackChecked", "github.stackSkip")? }
+    gh_stack_parent(c)?
+}
+priv fn gh_stack_result(c: Call, stacked: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = gh_obj(c, "number", gh_req(c, "number")?)?
+    if gh_defined(c, stacked)? { c.set(result, "stacked", stacked)? }
+    gh_mut_completion(c, result)?
+}
+pub fn gh_stack_skip(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_stack_result(c, c.undefined())? }
+pub fn gh_stack_added(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_stack_result(c, c.boolean(true))? }
+pub fn gh_stack_failed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_stack_result(c, c.boolean(false))? }
+priv fn gh_stack_list(c: Call, number: u64, next: str, err: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let query = gh_project(c, gh_req(c, "project")?, "pull_request", number)?
+    gh_await(c, try c.method(gh_req(c, "octokit")?, "request", [c.string("GET /repos/{owner}/{repo}/stacks")?, query]), c.receiver(), next, err)?
+}
+pub fn gh_stack_checked(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = gh_field(c, c.arg(0), "data")?
+    if !gh_array(c, rows)? { return gh_stack_skip(c)? }
+    for row in gh_values(c, rows)? { if gh_plain(c, row)? && gh_int(c, c.get(row, "number")?)? { return gh_stack_added(c)? } }
+    gh_stack_parent(c)?
+}
+priv fn gh_stack_parent(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let branch = gh_req(c, "defaultBranch")?
+    let base = gh_req(c, "base")?
+    if !gh_truth(c, branch)? || gh_eq(c, base, branch)? { return gh_stack_skip(c)? }
+    let query = gh_mut_route(c)?
+    c.set(query, "state", c.string("open")?)?
+    c.set(query, "head", c.string("${c.text(c.get(query, "owner")?)?}:${gh_string(c, base)?}")?)?
+    c.set(query, "per_page", c.number(5.0)?)?
+    gh_await(c, try gh_rest(c, "pulls", "list", query), c.receiver(), "github.stackParent", "github.stackSkip")?
+}
+pub fn gh_stack_parent_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = gh_field(c, c.arg(0), "data")?
+    if gh_array(c, rows)? {
+        for pr in gh_values(c, rows)? {
+            if !gh_plain(c, pr)? || gh_eq(c, c.get(pr, "number")?, gh_req(c, "number")?)? || !gh_eq(c, gh_path(c, pr, ["head", "ref"])?, gh_req(c, "base")?)? || !gh_project_eq(c, gh_mut_side(c, pr, "head")?, gh_req(c, "project")?)? { continue }
+            let number = c.get(pr, "number")?
+            gh_put(c, "parent", number)?
+            return gh_stack_list(c, number, "github.stackFound", "github.stackFailed")?
+        }
+    }
+    gh_stack_skip(c)?
+}
+pub fn gh_stack_found(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = gh_field(c, c.arg(0), "data")?
+    let stack = if gh_array(c, rows)? { c.get(rows, "0")? } else { c.null() }
+    let query = gh_mut_route(c)?
+    let path = "POST /repos/{owner}/{repo}/stacks"
+    let ids = gh_array_empty(c)?
+    if gh_plain(c, stack)? && gh_int(c, c.get(stack, "number")?)? {
+        c.set(query, "stack_number", c.get(stack, "number")?)?
+        path = "$path/{stack_number}/add"
+    } else { gh_push(c, ids, gh_req(c, "parent")?)? }
+    gh_push(c, ids, gh_req(c, "number")?)?
+    c.set(query, "pull_requests", ids)?
+    gh_await(c, try c.method(gh_req(c, "octokit")?, "request", [c.string(path)?, query]), c.receiver(), "github.stackAdded", "github.stackFailed")?
+}

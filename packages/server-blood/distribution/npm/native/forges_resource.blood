@@ -1,0 +1,246 @@
+namespace core
+
+pub fn fgt_status(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let status = forge_field(c, c.arg(0), "status")?
+    if git_present(c, status)? { return status }
+    forge_field(c, forge_field(c, c.arg(0), "response")?, "status")?
+}
+
+priv fn fgt_fail(c: Call, message: str, status: f64, code: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_throw(c.env, fge_error(c, message, status, code)?)?
+}
+
+pub fn fgt_query(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let options = c.arg(0)
+    let pulls = core.napi.js_is_true(c.env, c.arg(1))?
+    let labels: Vec<u64> = []
+    let wanted = fg_items(c, c.get(options, "labels")?)?
+    for label in wanted {
+        if !fgx_string(c, label)? { fgt_fail(c, "A label name must be a string", 400.0, "INVALID_SOURCE_CONTROL_READ_CONTEXT")? }
+        if !c.text(label)?.contains(",") { labels.push(label) }
+    }
+    let state = forge_word(c, options, "state")?
+    let people = forge_word(c, options, "people")?
+    let query = c.get(options, "query")?
+    let simple = pulls && wanted.len() == 0 && !core.napi.js_truthy(c.env, query)? &&
+        (people == "any" || !git_present(c, c.get(options, "people")?)?) && state != "merged"
+    let search = pulls && people == "reviewRequested"
+    let out = c.object()?
+    let args = c.object()?
+    if !simple { c.set(args, "type", c.string(if pulls { "pulls" } else { "issues" })?)? }
+    c.set(args, "state", c.string(match state { "closed" | "merged" => "closed", "all" => "all", _ => "open" })?)?
+    if simple { c.set(args, "sort", c.string("recentupdate")?)? }
+    else {
+        c.set(args, "q", query)?
+        if search {
+            c.set(args, "owner", c.undefined())?
+            c.set(args, "review_requested", c.boolean(true))?
+        }
+        let joined = c.method(core.napi.js_list(c.env, labels)?, "join", [c.string(",")?])?
+        fg_if(c, args, "labels", joined)?
+    }
+    c.set(out, "login", c.string(match people { "assigned" => "assigned_by", "created" => "created_by", _ => "" })?)?
+    c.set(out, "query", args)?
+    c.set(out, "search", c.boolean(search))?
+    c.set(out, "simple", c.boolean(simple))?
+    out
+}
+
+pub fn fgt_filter(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let wanted = fg_items(c, c.arg(1))?
+    let items: Vec<u64> = []
+    for row in fg_items(c, c.arg(0))? {
+        if git_present(c, c.arg(2))? {
+            let repo = forge_field(c, row, "repository")?
+            if !fg_plain(c, repo)? { continue }
+            let id = c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [c.get(repo, "id")?])?
+            if !core.napi.js_same(c.env, id, c.arg(2))? { continue }
+        }
+        if core.napi.js_is_true(c.env, c.arg(3))? && git_present(c, forge_field(c, row, "pull_request")?)? { continue }
+        let keep = true
+        for name in wanted {
+            let found = false
+            for label in fg_items(c, forge_field(c, row, "labels")?)? {
+                if core.napi.js_same(c.env, forge_field(c, label, "name")?, name)? { found = true }
+            }
+            if !found { keep = false }
+        }
+        if keep { items.push(row) }
+    }
+    core.napi.js_list(c.env, items)?
+}
+
+pub fn fgt_coordinates(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let repo = c.arg(1)
+    let request = c.arg(2)
+    let source = c.arg(3)
+    let project = c.get(repo, "project")?
+    let target = fg_pick(c, c.arg(0), ["repositoryId", "bindingRevision", "primaryRemote"])?
+    c.set(target, "project", fg_pick(c, project, ["id", "owner", "name"])?)?
+    let provider = c.object()?
+    if git_present(c, source)? {
+        c.set(provider, "sourceRepoId", c.get(c.get(source, "raw")?, "id")?)?
+        c.set(provider, "sourceOwner", c.get(c.get(source, "project")?, "owner")?)?
+    }
+    c.set(provider, "repoId", c.get(c.get(repo, "raw")?, "id")?)?
+    for key in ["owner", "name"] { c.set(provider, key, c.get(project, key)?)? }
+    for key in ["number", "head", "base", "headSha"] {
+        let value = c.get(request, key)?
+        if !fgx_absent(c, value)? { c.set(target, key, value)? }
+    }
+    if !git_present(c, source)? { c.set(provider, "number", c.get(request, "number")?)? }
+    let out = c.object()?
+    c.set(out, "providerTarget", provider)?
+    c.set(out, "target", target)?
+    out
+}
+
+pub fn fgt_expected(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in ["number", "head", "base", "headSha"] {
+        let value = c.get(c.arg(0), key)?
+        if !fgx_absent(c, value)? && !core.napi.js_same(c.env, value, c.get(c.arg(1), key)?)? {
+            let label = c.text(c.arg(2))?
+            let error = fge_error(c, "$label pull request $key changed", 409.0, "SOURCE_CONTROL_MUTATION_TARGET_MISMATCH")?
+            if git_present(c, c.arg(3))? { error = c.call(c.arg(3), c.undefined(), [error])? }
+            core.napi.js_throw(c.env, error)?
+        }
+    }
+    c.undefined()
+}
+
+pub fn fgt_choices(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mode = c.text(c.arg(0))?
+    let label = c.text(c.arg(1))?
+    let rows = fg_items(c, c.arg(2))?
+    let out: Vec<u64> = []
+    if mode == "ids" {
+        for name in fg_items(c, c.arg(3))? {
+            let found = false
+            for row in rows {
+                if fg_plain(c, row)? && core.napi.js_same(c.env, c.get(row, "name")?, name)? && forge_integer(c, c.get(row, "id")?)? {
+                    out.push(c.get(row, "id")?)
+                    found = true
+                    break
+                }
+            }
+            if !found {
+                let text = fg_string(c, name)?
+                fgt_fail(c, "$label label \"$text\" does not exist in this repository", 422.0, "")?
+            }
+        }
+    } else {
+        for row in rows {
+            let name = forge_word(c, row, "name")?
+            if mode == "branches" {
+                if name.is_empty() { fgt_fail(c, "$label returned an invalid branch", 0.0, "")? }
+                out.push(c.string(name)?)
+            } else if fg_plain(c, row)? && !name.is_empty() {
+                let item = fg_pick(c, row, ["name"])?
+                let color = forge_word(c, row, "color")?
+                if !color.is_empty() { c.set(item, "color", git_replace(c, c.string(color)?, "^#", "", c.string("")?)?)? }
+                out.push(item)
+            }
+        }
+    }
+    core.napi.js_list(c.env, out)?
+}
+
+pub fn fgt_reviewers(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let label = c.text(c.arg(0))?
+    let current: Vec<u64> = []
+    let known = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    for i in 1..3 {
+        for user in fg_items(c, c.arg(i))? {
+            let id = forge_field(c, user, "id")?
+            let login = forge_field(c, user, "login")?
+            if forge_integer(c, id)? && fgx_string(c, login)? {
+                let _ = c.method(known, "set", [c.string(fg_string(c, id)?)?, login])?
+                if i == 1 { current.push(login) }
+            }
+        }
+    }
+    let wanted: Vec<u64> = []
+    let add: Vec<u64> = []
+    let remove: Vec<u64> = []
+    let reviewed: Vec<u64> = []
+    let before = core.napi.js_list(c.env, current)?
+    for id in fg_items(c, c.arg(3))? {
+        let login = c.method(known, "get", [id])?
+        if !core.napi.js_truthy(c.env, login)? {
+            let text = fg_string(c, id)?
+            fgt_fail(c, "$label user $text cannot review in this repository", 422.0, "")?
+        }
+        wanted.push(login)
+        if !core.napi.js_is_true(c.env, c.method(before, "includes", [login])?)? { add.push(login) }
+    }
+    let after = core.napi.js_list(c.env, wanted)?
+    for login in current {
+        if core.napi.js_is_true(c.env, c.method(after, "includes", [login])?)? { continue }
+        remove.push(login)
+        for review in fg_items(c, c.arg(4))? {
+            if !fg_plain(c, review)? || fg_yes(c, review, "dismissed")? { continue }
+            if core.napi.js_same(c.env, forge_field(c, c.get(review, "user")?, "login")?, login)? &&
+                core.napi.js_is_true(c.env, c.method(c.arg(5), "has", [c.get(review, "state")?])?)? {
+                reviewed.push(login)
+                break
+            }
+        }
+    }
+    if reviewed.len() > 0 {
+        let names = c.text(c.method(core.napi.js_list(c.env, reviewed)?, "join", [c.string(", ")?])?)?
+        fgt_fail(c, "$names already reviewed this pull request; $label keeps reviewers who reviewed", 400.0, "GITEA_REVIEWER_HAS_REVIEWED")?
+    }
+    let result = c.object()?
+    c.set(result, "add", core.napi.js_list(c.env, add)?)?
+    c.set(result, "remove", core.napi.js_list(c.env, remove)?)?
+    result
+}
+
+pub fn fgt_outcome(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mode = c.text(c.arg(0))?
+    let raw = c.arg(1)
+    let expected = c.arg(2)
+    let ok = false
+    let rejected = false
+    let result = c.object()?
+    let key = ""
+    match mode {
+        "change-request-merge" => { key = "merged" },
+        "change-request-ready" => { key = "ready" },
+        "change-request-draft" => { key = "draft" },
+        "issue-state" | "change-request-state" => {
+            let state = if fg_yes(c, raw, "merged")? { c.string("merged")? } else { forge_field(c, raw, "state")? }
+            ok = core.napi.js_same(c.env, state, expected)?
+            rejected = core.napi.js_is(c.env, state, "open")? || core.napi.js_is(c.env, state, "closed")?
+            c.set(result, "state", expected)?
+        },
+        "change-request-update" => (),
+        "issue-labels" | "change-request-labels" | "change-request-reviewers" => {
+            let people = mode == "change-request-reviewers"
+            let rows = forge_field(c, raw, if people { "requested_reviewers" } else { "labels" })?
+            if people && fg_plain(c, raw)? && core.napi.js_same(c.env, rows, c.null())? { rows = core.napi.js_list(c.env, [])? }
+            ok = core.napi.js_is_array(c.env, rows)? && core.napi.js_len(c.env, rows)? == core.napi.js_len(c.env, expected)?
+            if ok {
+                for row in fg_items(c, rows)? {
+                    let value = if people { c.string(fg_string(c, forge_field(c, row, "id")?)?)? } else { forge_field(c, row, "name")? }
+                    if !core.napi.js_is_true(c.env, c.method(expected, "includes", [value])?)? { ok = false }
+                }
+            }
+        },
+        _ => (),
+    }
+    if !key.is_empty() {
+        ok = if key == "merged" { forge_word(c, raw, "state")? == "merged" } else { fg_yes(c, raw, "draft")? == (key == "draft") }
+        rejected = true
+        c.set(result, key, c.boolean(true))?
+    }
+    let out = c.object()?
+    c.set(out, "state", c.string(if ok { "succeeded" } else if rejected { "failed" } else { "outcome-unknown" })?)?
+    if !ok && rejected {
+        result = c.object()?
+        c.set(result, "failureStatus", c.number(409.0)?)?
+        c.set(result, "failureCode", c.string("SOURCE_CONTROL_MUTATION_NOT_APPLIED")?)?
+    }
+    if ok || rejected { c.set(out, "result", result)? }
+    out
+}

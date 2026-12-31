@@ -1,0 +1,63 @@
+namespace server
+
+priv fn image_admission(req: http.Request, fields: http.ClientHeaders, config: Access, session: BrowserSession, owned: bool)
+    -> Option<http.ExchangeHeadVerdict> needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if account_access_admit(req,fields,config,session,std.text.from_utf8_slice(req.path()) ?? "") is .Some(verdict) { return .Some(verdict) }
+    if provision_admit(req,fields,config,session) is .Some(verdict) { return .Some(verdict) }
+    if owned && config.supervised.is_some() && (req.route_id == 330 || req.route_id == 332 ||
+        (flow_route(req.route_id) && managed_local(req.route_id))) {
+        return .Some(hook_admit(req,fields,config))
+    }
+    if req.route_id >= 1270 && req.route_id <= 1278 {
+        if !owned || config.supervised.is_none() || !authorized(fields,config.token) || fields.get("cookie").is_some() ||
+            directory_present(req) || req.query().len != 0 { return .Some(.Reply(problem(403,"Global plugins required"))) }
+        return .Some(.Proceed)
+    }
+    if req.route_id >= 660 && req.route_id <= 664 && !owned && config.supervised.is_none() {
+        if !config.move_session.is_empty() { return .Some(.Reply(problem(403,"Exclusive move launcher"))) }
+        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+            return .Some(.Reply(problem(400,"Ambiguous credentials")))
+        }
+        if !authorized(fields,config.token) && !browser_authorized(fields,session,false) {
+            return .Some(.Reply(if hub(req,config).is_some() { problem(403,"Owner access required") } else { problem(401,"Authentication required") }))
+        }
+        if req.route_id != 662 && req.route_id != 664 && !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return .Some(.Reply(problem(415,"Expected application/json")))
+        }
+        return .Some(.Proceed)
+    }
+    if req.route_id >= 660 && req.route_id <= 664 {
+        if !authorized(fields,config.token) || fields.get("cookie").is_some() { return .Some(.Reply(problem(403,"Owner required"))) }
+        if directory_present(req) {
+            if owned != config.supervised.is_some() || !project_skill_current(config) { return .Some(.Reply(problem(403,"Project permission required"))) }
+        } else if req.route_id >= 663 || !owned || config.supervised.is_none() { return .Some(.Reply(problem(403,"Project required"))) }
+        let .Some(env) = config.policy else { return .Some(.Reply(problem(503,"Policy unavailable"))) }
+        if env.policy().enterpriseMode { return .Some(.Reply(problem(403,"Configuration changes are disabled"))) }
+        if req.route_id != 662 && req.route_id != 664 && !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return .Some(.Reply(problem(415,"JSON required")))
+        }
+        return .Some(.Proceed)
+    }
+    if managed_search(req.route_id) {
+        if !owned || config.supervised.is_none() || !authorized(fields,config.token) || fields.get("cookie").is_some() ||
+            directory_present(req) || (std.text.from_utf8_slice(req.query()) ?? "") != "scope=machine" {
+            return .Some(.Reply(problem(403,"Machine settings required")))
+        }
+        return .Some(.Proceed)
+    }
+    .None
+}
+
+priv fn image_login_admission(req: http.Request, fields: http.ClientHeaders, config: Access) -> Option<http.ExchangeHeadVerdict> {
+    let sync_route = req.route_id >= 1360 && req.route_id <= 1371
+    if !sync_route && (req.route_id < 630 || req.route_id > 646) && req.route_id != 2665 { return .None }
+    if sync_route && config.image.api.is_empty() && !config.image.dev_sync { return .Some(.Reply(accounts_unavailable())) }
+    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+        return .Some(.Reply(problem(400,"Ambiguous credentials")))
+    }
+    if fields.get("upgrade").is_some() || !config.move_session.is_empty() ||
+        config.supervised.is_some() || !config.satellite.is_empty() { return .Some(.Reply(problem(403,"Access denied"))) }
+    if !sync_route && req.method() == .Post && fields.get("content-type") is .Some(kind) &&
+        !kind.split(";")[0].trim().eq_ignore_ascii_case("application/json") { return .Some(.Reply(problem(415,"Expected application/json"))) }
+    .Some(.Proceed)
+}

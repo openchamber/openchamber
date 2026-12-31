@@ -1,0 +1,197 @@
+namespace server
+
+priv fn fr_person(row: std.json.Value) -> std.json.Value {
+    if field_text(row,"login").is_empty() { return .Null }
+    let obj = std.json.object()
+    gl_copy(mut obj,row,"login","login")
+    gl_copy(mut obj,row,"avatar_url","avatarUrl")
+    obj.finish()
+}
+
+priv fn fr_thread(row: std.json.Value, draft: bool) -> Option<std.json.Value> {
+    let obj = std.json.object()
+    let id = gl_id(row,"id")
+    if id == 0 || field_text(row,"path").is_empty() { return .None }
+    obj.push("id",.Str("$id"))
+    gl_copy(mut obj,row,"path","path")
+    let added = gl_id(row,"position") > 0
+    obj.push("side",.Str(if added { "new" } else { "old" }))
+    obj.push("line",row.get(if added { "position" } else { "original_position" }) ?? .Null)
+    obj.push("startLine",.Null)
+    let author = fr_person(row.get("user") ?? .Null)
+    let body = (row.get("body") ?? .Null).as_str()?
+    if draft {
+        obj.push("body",.Str(body))
+        obj.push("author",author)
+    } else {
+        obj.push("resolved",.Bool(!(row.get("resolver") ?? .Null).is_null()))
+        obj.push("canReply",.Bool(false))
+        obj.push("canResolve",.Bool(false))
+        let note = std.json.object()
+        note.push("author",author)
+        note.push("body",.Str(body))
+        note.push("id",.Str("$id"))
+        gl_copy(mut note,row,"created_at","createdAt")
+        gl_copy(mut note,row,"html_url","url")
+        let items: buf<std.json.Value> = std.buf.new()
+        items.push(note.finish())
+        obj.push("comments",.List { items })
+    }
+    .Some(obj.finish())
+}
+
+priv fn fr_review_context(mut obj: std.json.ObjectBuilder, g: ScmGrant, rows: std.json.Value, requested: std.json.Value, url: str) {
+    let reviewers = fr_people(g,requested)
+    let order: Vec<(str,u64)> = []
+    for i in 0..rows.len() { order.push((field_text(rows.at(i) ?? .Null,"submitted_at"),i)) }
+    order.sort_by { a,b => if a.0 == b.0 { a.1.cmp(b.1) } else { a.0.cmp(b.0) } }
+    let users = Map.new<str,std.json.Value>()
+    let states = Map.new<str,str>()
+    let summaries: Vec<std.json.Value> = []
+    let verdicts: buf<std.json.Value> = std.buf.new()
+    let malformed = false
+    for entry in order {
+        let row = rows.at(entry.1) ?? .Null
+        let id = gl_id(row,"id")
+        let state = if (row.get("dismissed") ?? .Null) == .Bool(true) { "dismissed" } else {
+            match field_text(row,"state") {
+                "APPROVED" => "approved",
+                "REQUEST_CHANGES" => "changes_requested",
+                "COMMENT" => "commented",
+                "PENDING" => "pending",
+                "DISMISSED" => "dismissed",
+                "REQUEST_REVIEW" => continue,
+                _ => "",
+            }
+        }
+        if state.is_empty() || id == 0 {
+            malformed = true
+            continue
+        }
+        let raw = row.get("user") ?? .Null
+        let summary = std.json.object()
+        summary.push("id",.Str("$id"))
+        summary.push("state",.Str(state.clone()))
+        summary.push("author",fr_person(raw))
+        summary.push("submittedAt",row.get("submitted_at") ?? .Null)
+        summaries.push(summary.finish())
+        if state == "pending" { continue }
+        let user = fr_user(g,raw)
+        if user is .Some(person) {
+            let key = field_text(person,"id")
+            users.insert(key.clone(),person.clone())
+            let prior = states.lookup(key) ?? ""
+            if state != "commented" || (prior != "approved" && prior != "changes_requested") {
+                states.insert(key,if state == "dismissed" { "pending" } else { state.clone() })
+            }
+        }
+        if state == "approved" || state == "changes_requested" {
+            let verdict = std.json.object()
+            verdict.push("state",.Str(state.clone()))
+            let link = field_text(row,"html_url")
+            verdict.push("url",.Str(if link.starts_with("$url#") { link } else { url.clone() }))
+            verdict.push("createdAt",row.get("submitted_at") ?? .Null)
+            if user is .Some(person) { verdict.push("author",person) }
+            verdicts.push(verdict.finish())
+        }
+    }
+    for i in 0..reviewers.len() {
+        let person = reviewers.at(i) ?? .Null
+        let key = field_text(person,"id")
+        if !users.contains(key) { users.insert(key,person.clone()) }
+    }
+    obj.push("reviewers",reviewers)
+    obj.push("verdicts",.List { items: verdicts })
+    if malformed && summaries.is_empty() { return }
+    let listed: buf<std.json.Value> = std.buf.new()
+    for i in 0..summaries.len() { listed.push(summaries[summaries.len()-1-i].clone()) }
+    obj.push("reviews",.List { items: listed })
+    let tracked: buf<std.json.Value> = std.buf.new()
+    for key in users.keys_view() {
+        let status = std.json.object()
+        status.push("user",users.lookup(key) ?? .Null)
+        status.push("state",.Str(states.lookup(key) ?? "pending"))
+        tracked.push(status.finish())
+    }
+    obj.push("reviewerStates",.List { items: tracked })
+}
+
+priv fn fr_context(g: ScmGrant, q: Map<str,str>, project: std.json.Value, raw: std.json.Value, row: std.json.Value,
+    item: std.json.Value, review: bool, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<ScmReply>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let n = gl_id(row,"number")
+    let url = field_text(item,"url")
+    let sha = field_text(item,"headSha")
+    let rows = fr_collect(g,"/pulls/$n/reviews",dir,config,meta,pages)?
+    let obj = std.json.object()
+    let notes: Vec<std.json.Value> = []
+    let inline: buf<std.json.Value> = std.buf.new()
+    let draft = std.json.Value.Null
+    for i in 0..rows.len() {
+        let r = rows.at(i) ?? return .None
+        let id = gl_id(r,"id")
+        let pending = field_text(r,"state") == "PENDING"
+        if pending && !fr_mine(g,r.get("user") ?? .Null) { continue }
+        if !review && !field_text(r,"body").trim().is_empty() { notes.push(fr_comment(g,r,url,true,false)?) }
+        if !(review && pending) && gl_id(r,"comments_count") == 0 { continue }
+        if review && !pending && (r.get("stale") ?? .Null) == .Bool(true) { continue }
+        if id == 0 { return .None }
+        let comments = fr_get(g,"/pulls/$n/reviews/$id/comments",dir,config,meta,pages)?
+        if !comments.is_array() { return .None }
+        let unpublished: buf<std.json.Value> = std.buf.new()
+        for j in 0..comments.len() {
+            let note = comments.at(j) ?? return .None
+            if !review {
+                if fr_comment(g,note,url,false,true) is .Some(mapped) { inline.push(mapped) }
+            } else if pending { unpublished.push(fr_thread(note,true)?) }
+            else if !sha.is_empty() && field_text(note,"commit_id") == sha { inline.push(fr_thread(note,false)?) }
+        }
+        if review && pending {
+            let d = std.json.object()
+            d.push("id",.Str("$id"))
+            d.push("body",.Str(field_text(r,"body")))
+            d.push("comments",.List { items: unpublished })
+            draft = d.finish()
+        }
+    }
+    if review {
+        obj.push("connected",.Bool(true))
+        obj.push("viewerIsAuthor",.Bool(fr_mine(g,row.get("user") ?? .Null)))
+        obj.push("draft",draft)
+        obj.push("threads",.List { items: inline })
+        obj.push("headSha",.Str(sha))
+        obj.push("truncated",.Bool(false))
+        return .Some(gl_ok(obj.finish()))
+    }
+    let comments = fr_comments(g,fr_get(g,"/issues/$n/comments",dir,config,meta,pages)?,url)?
+    for i in 0..comments.len() { notes.push(comments.at(i) ?? return .None) }
+    notes.sort_by { a,b => field_text(a,"createdAt").cmp(field_text(b,"createdAt")) }
+    let sorted: buf<std.json.Value> = std.buf.new()
+    for note in notes { sorted.push(note.clone()) }
+    obj.push("identity",fr_identity(g).finish())
+    obj.push("project",project)
+    obj.push("changeRequest",item)
+    obj.push("issueComments",.List { items: sorted })
+    obj.push("reviewComments",.List { items: inline })
+    fr_review_context(mut obj,g,rows,row.get("requested_reviewers") ?? .Null,url)
+    let permissions = raw.get("permissions") ?? .Null
+    if (permissions.get("push") ?? .Null).as_bool() is .Some(push) { obj.push("branchWriteAccess",.Bool(push && g.writable)) }
+    if (permissions.get("admin") ?? .Null).as_bool() is .Some(admin) {
+        obj.push("canDismissReviews",.Bool(admin && g.writable && field_text(item,"state") == "open"))
+    }
+    obj.push("ci",fr_ci(g,sha,dir,config,meta,pages)?)
+    let diff = if q.contains("diff") { fr_get(g,"/pulls/$n.diff",dir,config,meta,pages)?.as_str()? } else { "" }
+    let files = if q.contains("diff") { fr_collect(g,"/pulls/$n/files",dir,config,meta,pages)? } else { std.json.Value.Null }
+    obj.push("files",fr_files(files,diff)?)
+    obj.push("diff",.Str(diff))
+    if q.contains("timeline") {
+        let commits = fr_page(g,"/pulls/$n/commits?files=false&verification=false",1,50,dir,config,meta,pages)?
+        obj.push("commits",fr_commits(commits.doc)?)
+        obj.push("commitsComplete",.Bool(!commits.more))
+        if q.contains("references") {
+            if fr_references(g,n,dir,config,meta,pages) is .Some(refs) { obj.push("references",refs) }
+        }
+    }
+    .Some(gl_ok(obj.finish()))
+}

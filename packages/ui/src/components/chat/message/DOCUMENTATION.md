@@ -10,12 +10,28 @@ turn projection and scroll-follow policy.
 
 ## Invariants
 
-- A sent non-image attachment keeps its tile unless the same file has a
+- A sent attachment other than an image or video keeps its tile unless the same file has a
   visible prose chip that opens it. Both bodies check the rendered chip
   against the text clamp and the sticky header's scroll cutoff. If a focused
   tile is replaced, its chip takes focus. Later files with the same name keep
   their tiles because the chip opens the first matching file.
+- A message containing only matching attachment citations shows the tiles
+  alone. Any other text keeps the citations in place. Context cards survive
+  either way.
+- The video viewer uses the picture viewer's dialog, back and focus behavior.
+  Phone controls respect the safe areas. The optional footer receives the
+  active player ref so seeking and frame selection share the playback clock.
+  Closing removes the player and releases its media URL. Download uses the
+  platform file saver and Share requires file sharing support.
 - A dispatched session's transcript row shows the status its child reported, which describes where the work stands; if the child made no report, the row shows how the turn ended.
+- A subagent report and its folded line use the title template from the chat
+  machine's active `subagent` tool rule. The status comes first, then the title,
+  then the task description unless the title already shows it. Matching text is
+  not enough to drop the task: `review` stays beside the agent `reviewer`. An
+  empty title keeps the default label: the task, or without one the agent's
+  display name. A template's `{input.agent}` still prints the agent id.
+  The report keeps its own status icon and answer even if the rule supplies a
+  custom tool body.
 - Quote highlights use the CSS Custom Highlight API without modifying rendered
   Markdown. Each column publishes and removes only its own marks; named browser
   highlights merge all owners because several columns can share a document.
@@ -34,6 +50,9 @@ turn projection and scroll-follow policy.
   mount virtualized rows. Page frames and lazy Markdown can appear later, so
   resolution waits for them. Long answers advance through their mounted slices
   after releasing the first-row navigation hold to avoid competing scrolls.
+- A press outside a popover whose comment is being edited, on its own mark or on
+  another one saves the change, since pressing Send is such a press. A refused save keeps the editor open; Escape
+  discards.
 - Desktop mark popovers wait for a resting pointer and remain open across the
   corridor between mark and popover. Position checks cross portals reliably.
   Touch taps ending a selection leave it to the selection menu. Page marks use
@@ -51,6 +70,13 @@ turn projection and scroll-follow policy.
   selection in the `/btw` panel records the session alone: that panel shows
   another session's messages inside the column, and its message would not
   belong to the session the note names (`noteOrigin` in `selectionOwner.ts`).
+  On a remote-machine session, "Add to notes" uses the matched hub project from
+  `useMachineHubProject` (the same mapping the side panel uses); if no hub
+  project matches, it shows an unavailable message instead of saying the
+  session has no project. A remote selection is saved as selected: the Small
+  Model request would run on the hub, whose settings can pick another provider
+  than the one the session uses. A remote selection over the note length limit
+  is refused with the reason, because nothing shortens it first.
 - A selection spanning long-answer rows belongs to the row where it starts.
   Quote anchors count the entire message text across slices. Page anchors count
   the page's own text and retain the source message and render-part identity.
@@ -109,6 +135,9 @@ turn projection and scroll-follow policy.
   upload and its note have type `text/plain`. Check the path marker or the
   short prefix OpenCode retains before decoding a matching note, so the chat
   shows the text upload once and skips decoding its full contents.
+- Both transcript engines derive a sent video's size during display
+  normalization. Inline videos use the base64 length and padding. Path notes
+  carry the original byte count because the encoded note itself is tiny.
 - Message comparison includes assistant error identity, tool output, synthetic
   shell-action state, pending inbox state and compaction summaries, so
   error-only, delivery-only and streamed changes reach memoized rows.
@@ -455,6 +484,10 @@ they copy native deep links. Web copies its own address. VS Code supplies no
 message link because its private OpenCode sessions may be absent from desktop.
 The sidebar's Copy session link follows the same rule through the same builder
 (`lib/sessionLinkForm.ts`, `buildSessionTargetLink`), and VS Code hides it.
+
+`useCopyMessageLink` returns whether the link was copied, and the pressed button
+confirms it. A menu closes on the press and cannot, so `copyMessageLinkAction`
+and the footer's sheet confirm with a toast.
 
 ### Why dynamic diff previews use unified and not split layout
 

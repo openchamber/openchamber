@@ -1,0 +1,110 @@
+import type { Pool } from './contracts.js';
+import type { PoolPlan } from './store.js';
+export interface LiveUsage {
+    tokens?: number | undefined;
+    cost?: number | undefined;
+    updatedAt?: number | undefined;
+}
+type Row = ReturnType<typeof poolStatus>['tasks'][number];
+type AddedRow = 'parked' | 'working' | 'why' | 'reasons';
+export type AcceptedTaskStatus = Omit<Row, AddedRow> & Partial<Pick<Row, AddedRow>>;
+export type AcceptedPoolStatus = Omit<ReturnType<typeof poolStatus>, 'tasks'> & {
+    tasks: AcceptedTaskStatus[];
+};
+export type UsageOf = (sessionId: string, nodeId: string | null) => LiveUsage | null;
+export declare function poolStatus(pool: Pool, plans: PoolPlan[], usageOf: UsageOf, now: number): {
+    squadId: string;
+    now: number;
+    limit: number;
+    free: number;
+    queued: number;
+    claimable: number;
+    oldestQueuedAt: number | undefined;
+    tokens: number;
+    cost: number;
+    spendMissing: boolean;
+    tasks: {
+        key: string;
+        title: string | undefined;
+        role: string;
+        state: "blocked" | "cancelled" | "done" | "queued" | "running" | "stalled-on-provider";
+        attempts: number;
+        accepted: boolean | undefined;
+        outcome: "blocked" | "fail" | "partial" | "pass" | "ready" | undefined;
+        phaseIndex: number | undefined;
+        reworks: number | undefined;
+        verifies: string | undefined;
+        escalated: boolean | undefined;
+        requireAcceptance: boolean | undefined;
+        replyTo: string | undefined;
+        replyAttempt: number | undefined;
+        queuedAt: number | undefined;
+        startedAt: number | undefined;
+        finishedAt: number | undefined;
+        dependsOn: string[];
+        resources: string[];
+        dependencyConditions: Record<string, "accepted" | "pass" | "result"> | undefined;
+        brief: string;
+        summary: string | undefined;
+        acceptance: string | undefined;
+        question: string | undefined;
+        truncated: true | undefined;
+        spent: {
+            tokens: number;
+            cost: number;
+            missing: boolean;
+        };
+        worker: string | undefined;
+        progress: {
+            state: "done" | "failed" | "needs-decision" | "progress" | "waiting" | "stalled-on-provider" | undefined;
+            summary: string;
+        } | undefined;
+        reported: boolean | undefined;
+        stopping: "cancel" | "close" | "finish" | "retry" | undefined;
+        sessionId: string | undefined;
+        context: string | undefined;
+        model: string | undefined;
+        machine: string | undefined;
+        claimedAt: number | undefined;
+        progressAt: number | undefined;
+        waitSince: number | undefined;
+        lastOutputAt: number | undefined;
+        waitingOn: string[] | undefined;
+        starting: boolean | undefined;
+        runningMinutes: number | undefined;
+        waitingFor: import("./queue.js").Blocker[] | undefined;
+        parked: string | undefined;
+        working: boolean;
+        why: string | undefined;
+        reasons: import("zod").infer<typeof import("./queue-reasons.js").reasonSchema>[] | undefined;
+    }[];
+    startedAt: number | undefined;
+    issues: number;
+    updatedAt: number;
+    goal: string;
+    state: "done" | "paused" | "running" | "stopped" | "stopping";
+    revision: number;
+    title: string | undefined;
+    closedAt: number | undefined;
+    outcome: "blocked" | "fail" | "partial" | "pass" | "ready" | undefined;
+    summary: string | undefined;
+    followUps: {
+        key: string;
+        title: string | undefined;
+        followUp: {
+            squadId: string;
+            key: string;
+            attempt: number;
+            findingId: string;
+        };
+    }[];
+    accepted: number;
+    total: number;
+    done: number;
+    running: number;
+    blocked: number;
+    questions: {
+        key: string;
+        question: string;
+    }[];
+};

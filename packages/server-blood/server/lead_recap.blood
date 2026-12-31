@@ -1,0 +1,106 @@
+namespace server
+
+priv fn recap_current(config: Access, start: std.json.Value) -> bool
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let owner = config.watch_owner.clone()
+    let raw = panel_checkpoint(config) ?? return false
+    let file = result_file(config,raw) ?? return false
+    if file.fork_pending || file.quarantined.contains(owner) { return false }
+    let session = lead_record(config,owner) ?? return false
+    queue_value(queue_value(squad_link(session),"lead"),"at") == start && dispatch_allowed(config)
+}
+
+priv fn recap_language(prose: str) -> str {
+    let code = say_language(prose,true)
+    if code == "pt" { return "pt-BR" }
+    if code == "zh" { return "zh-CN" }
+    if "de fr nl uk es ko pl ja tr ar he it gl en".split(" ").contains(code) { code } else { "" }
+}
+
+priv fn recap_choice(choice: ModelChoice) -> str {
+    let key: Vec<str> = [choice.provider.clone(),choice.id.clone(),choice.variant.clone()]
+    std.json.encode(key)
+}
+
+priv fn recap_response(status: u16, result: std.json.Value, receipt: ModelReceipt) -> oclead.Reply {
+    let out = std.json.object()
+    out.push("requested",.Bool(receipt.requested))
+    if receipt.choice is .Some(choice) {
+        out.push("choice",.Str(recap_choice(choice)))
+        if choice.id.is_empty() { out.push("reason",.Str("not-configured")) }
+        else if receipt.catalog && (status == 404 || receipt.requested && (status != 200 || field_text(result,"text").trim() == "")) {
+            out.push("reason",.Str("no-response"))
+        }
+    }
+    if status == 200 { out.push("text",.Str(field_text(result,"text"))) }
+    if status == 403 && field_text(result,"code") == "opencode_trust_required" { out.push("trust",.Bool(true)) }
+    oclead.Reply { status,body:out.finish() }
+}
+
+priv fn recap_io(config: Access, db: ocorchestrator.Db, start: std.json.Value, req: oclead.Request) -> oclead.Reply
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, ocorchestrator.Native } {
+    let owner = config.watch_owner.clone()
+    let failed = lead_error(503)
+    if req.session != owner || !dispatch_allowed(config) { return lead_error(409) }
+    if req.op == "join" {
+        std.sys.Clock.sleep(std.time.Duration { ns:250000000 })
+        if !dispatch_allowed(config) { return lead_error(409) }
+        return lead_ok(std.json.Value.from_u64(machine_time()))
+    }
+    if req.op == "language" { return lead_ok(.Str(recap_language(oclead.recap_prose(req.data.as_str() ?? "")))) }
+    if req.op == "userLanguage" {
+        let (code,page) = model_wire(config,"/api/session/$owner/message?type=user&order=desc&limit=12",.None,10000)
+        if code != 200 { return lead_ok(.Str("")) }
+        let rows = queue_value(page,"data")
+        for i in 0..std.num.min(rows.len(),12) {
+            let row = rows.at(i) ?? continue
+            if (row.get("sessionID") ?? .Str(owner.clone())) != .Str(owner.clone()) { continue }
+            let language = recap_language(oclead.user_prose(row))
+            if language != "" { return lead_ok(.Str(language)) }
+        }
+        return lead_ok(.Str(""))
+    }
+    if req.op == "publication" {
+        let id = req.data.as_str() ?? return failed
+        if !safe_id(id) || id == "." || id == ".." { return failed }
+        if (oclead.chat_exists(db,owner) ?? false) {
+            let local = oclead.chat_message(db,owner,id) ?? return failed
+            if !local.is_null() { return lead_ok(local) }
+        }
+        let message = dispatch_get(config,"/api/session/$owner/message/$id") ?? return failed
+        if (message.get("sessionID") ?? .Str(owner.clone())) != .Str(owner.clone()) { return failed }
+        return lead_ok(message)
+    }
+    if req.op == "choice" || req.op == "generate" {
+        let settings = assist_settings(config) ?? return failed
+        if req.op == "choice" {
+            let mode = std.json.Value.parse(r#"{"selection":"configured-only"}"#) ?? return failed
+            let (choice,denied) = model_resolve(config,settings,mode,.Null)
+            if !denied.is_null() || choice.source == "discovery-failed" { return lead_ok(.Str("")) }
+            return lead_ok(.Str(recap_choice(choice)))
+        }
+        if !recap_current(config,start) { return lead_error(409) }
+        let receipt = ModelReceipt {}
+        let (status,result) = model_generate_observed(config,settings,req.data,mut receipt)
+        if !recap_current(config,start) { return lead_error(409) }
+        return recap_response(status,result,receipt)
+    }
+    if req.op == "session" { return lead_ok(lead_record(config,owner) ?? return failed) }
+    if req.op != "metadata" { return failed }
+    // Take the dispatch writer only for the metadata read/merge/write.
+    let lock = work_owner(config) ?? return failed
+    defer release_results(move lock)
+    if lock.file.fork_pending || lock.file.quarantined.contains(owner) { return lead_error(409) }
+    let current = lead_record(config,owner) ?? return failed
+    if queue_value(queue_value(squad_link(current),"lead"),"at") != start { return lead_error(409) }
+    let patch = std.json.object()
+    patch.push("metadata",lead_merge(queue_value(current,"metadata"),req.data))
+    let write = signed_request(config,"/api/session/$owner",.Some(patch.finish().encode()),false,true) ?? return failed
+    if !dispatch_allowed(config) { return lead_error(409) }
+    let result = opencode_execute(write.with_max_response_bytes(16777216)) ?? return failed
+    if result.status != 204 && result.status != 200 { return failed }
+    let after = lead_record(config,owner) ?? return failed
+    let expected = queue_value(queue_value(queue_value(req.data,"openchamber"),"lead"),"summary")
+    if queue_value(queue_value(squad_link(after),"lead"),"summary") != expected { return failed }
+    lead_ok(.Null)
+}

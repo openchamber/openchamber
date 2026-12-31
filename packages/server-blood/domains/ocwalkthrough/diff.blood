@@ -1,0 +1,280 @@
+namespace ocwalkthrough
+
+pub struct Changes {
+    pub staged: str = ""
+    pub working: str = ""
+    pub untracked: Vec<str> = []
+    pub patch: str = ""
+}
+
+priv struct Digest {
+    pub ids: Vec<str> = []
+    pub hunks: Vec<str> = []
+    pub files: Vec<str> = []
+    pub generated: u64 = 0
+    pub aliases: Map<str,str> = Map.new()
+    pub paths: Map<str,str> = Map.new()
+    pub places: Map<str,Place> = Map.new()
+    pub fingerprint: Vec<Fingerprint> = []
+}
+
+// Where a hunk stands in the digest: its file, then its order inside that file.
+@derive(Copy)
+priv struct Place { pub file: u64, pub line: u64 }
+
+@derive(std.Json)
+priv struct Fingerprint { pub path: str, pub status: str, pub hunkIds: Vec<str> }
+
+priv fn generated(path: str) -> bool {
+    let segments = path.split("/")
+    let name = segments[segments.len()-1].clone()
+    let locks: Vec<str> = ["bun.lock","bun.lockb","package-lock.json","npm-shrinkwrap.json","yarn.lock","pnpm-lock.yaml",
+        "composer.lock","Gemfile.lock","Pipfile.lock","poetry.lock","uv.lock","Cargo.lock","go.sum","mix.lock","pubspec.lock",
+        "flake.lock","gradle.lockfile","packages.lock.json","deno.lock"]
+    if locks.contains(name) || name.ends_with(".snap") || "/$path".contains("/__snapshots__/") { return true }
+    if lower("/$path").contains("/generated/") { return true }
+    let base = lower(name)
+    for suffix in [".min.js",".min.css",".js.map",".css.map",".pb.go",".pb.ts",".pb.js","_pb2.py","_pb2_grpc.py",".pb.cc",".pb.h"] {
+        if base.ends_with(suffix) { return true }
+    }
+    for marker in [".generated.",".gen."] {
+        let pos = base.find(marker) ?? base.len()
+        if pos + marker.len() < base.len() { return true }
+    }
+    false
+}
+
+priv struct Name { pub key: str = "", pub shown: str = "" }
+
+priv fn git_name(s: str, prefix: bool) -> Name {
+    let quoted = s.starts_with("\"") && s.ends_with("\"") && s.len() > 1
+    let token = if quoted { s[1..s.len()-1].clone() } else { s.clone() }
+    let key = if prefix && (token.starts_with("a/") || token.starts_with("b/")) { token[2..token.len()].clone() } else { token.clone() }
+    if key.contains("�") { return Name { shown: "\"$key\"", key } }
+    if !quoted { return Name { shown: key.clone(), key } }
+    let data = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < key.len() {
+        let b = key.byte(i)
+        i += 1
+        if b != 92 || i == key.len() {
+            data.push_byte(b)
+            continue
+        }
+        let code = key.byte(i)
+        i += 1
+        if code >= 48 && code <= 55 && i+1 < key.len() {
+            let a = key.byte(i)
+            let z = key.byte(i+1)
+            if a >= 48 && a <= 55 && z >= 48 && z <= 55 {
+                data.push_byte(((code-48)%4)*64 + (a-48)*8 + (z-48))
+                i += 2
+                continue
+            }
+        }
+        data.push_byte(match code {
+            97 => 7, 98 => 8, 116 => 9, 110 => 10, 118 => 11, 102 => 12, 114 => 13, _ => code,
+        })
+    }
+    Name { shown: data.to_str() ?? "\"$key\"", key }
+}
+
+priv struct File {
+    pub path: Name = Name {}
+    pub old: str = ""
+    pub status: str = "modified"
+    pub binary: bool = false
+    pub legacy: bool = false
+    pub scope: str
+    pub header: str
+    pub parts: Vec<Part> = []
+}
+
+priv struct Part {
+    pub header: str
+    pub old: u64
+    pub old_end: u64
+    pub start: u64
+    pub end: u64
+    pub lines: Vec<str> = []
+    pub added: u64 = 0
+    pub deleted: u64 = 0
+}
+
+priv fn span(s: str, sign: str) -> Option<(u64,u64)> {
+    if !s.starts_with(sign) { return .None }
+    let nums = s[1..s.len()].clone().split(",")
+    if nums.len() > 2 { return .None }
+    let start = std.num.parse_u64(nums[0]) ?? return .None
+    let count: u64 = if nums.len() == 1 { 1 } else { std.num.parse_u64(nums[1]) ?? return .None }
+    let extra = std.num.max(1,count) - 1
+    if std.u64.MAX - start < extra { return .None }
+    .Some((start,start+extra))
+}
+
+priv fn part(line: str) -> Option<Part> {
+    if !line.starts_with("@@") { return .None }
+    let words: Vec<str> = []
+    for w in line.replace("\t"," ").split(" ") {
+        if w != "" { words.push(w.clone()) }
+        if words.len() == 4 { break }
+    }
+    if words.len() < 4 || words[0] != "@@" || !words[3].starts_with("@@") { return .None }
+    let (a,b) = span(words[1],"-") ?? return .None
+    let (c,d) = span(words[2],"+") ?? return .None
+    .Some(Part { header: line.clone(), old: a, old_end: b, start: c, end: d })
+}
+
+priv fn file_header(header: Vec<str>, scope: str) -> File {
+    let f = File { header: std.text.join(header,"\n"), scope: scope.clone() }
+    let names = header[0][11..header[0].len()].clone()
+    let split = names.find(" b/") ?? names.len()
+    split = names.find(" \"b/") ?? split
+    if names.starts_with("a/") && names.len() >= 5 && names.len()%2 == 1 {
+        let half = names.len()/2
+        if names.is_char_boundary(half) && names[half..names.len()] == " b/${names[2..half]}" { split = half }
+    }
+    if split < names.len() {
+        let a = git_name(names[0..split].clone(),true)
+        let b = git_name(names[split+1..names.len()].clone(),true)
+        if a.key != b.key { f.old = a.shown.clone() }
+        f.legacy = b.key.contains("\\") && b.shown != b.key && b.shown != "\"${b.key}\"" && !b.shown.contains("�")
+        f.path = move b
+    }
+    let from = ""
+    let to = ""
+    for line in header {
+        if line.starts_with("new file mode") { f.status = "added" }
+        if line.starts_with("deleted file mode") { f.status = "deleted" }
+        if line.starts_with("rename from") { f.status = "renamed" }
+        if line.starts_with("Binary files ") || line.starts_with("GIT binary patch") { f.binary = true }
+        for marker in ["rename from ","copy from "] {
+            if line.starts_with(marker) { from = line[marker.len()..line.len()].clone() }
+        }
+        for marker in ["rename to ","copy to "] {
+            if line.starts_with(marker) { to = line[marker.len()..line.len()].clone() }
+        }
+    }
+    if from != "" && to != "" {
+        f.old = git_name(from,false).shown
+        f.path = git_name(to,false)
+        f.legacy = false
+    }
+    move f
+}
+
+priv fn section(mut files: Vec<File>, patch: str, scope: str) {
+    if patch.trim() == "" { return }
+    let lines = patch.replace("\r\n","\n").split("\n")
+    let i: u64 = 0
+    while i < lines.len() {
+        if !lines[i].starts_with("diff --git ") {
+            i += 1
+            continue
+        }
+        let start = i
+        i += 1
+        while i < lines.len() && !lines[i].starts_with("diff --git ") && part(lines[i]).is_none() { i += 1 }
+        let file = file_header(lines.slice(start,i),scope)
+        while i < lines.len() && !lines[i].starts_with("diff --git ") {
+            let .Some(h) = part(lines[i]) else { break }
+            i += 1
+            while i < lines.len() && !lines[i].starts_with("diff --git ") && part(lines[i]).is_none() {
+                if lines[i].starts_with("+") { h.added += 1 }
+                if lines[i].starts_with("-") { h.deleted += 1 }
+                h.lines.push(lines[i].clone())
+                i += 1
+            }
+            file.parts.push(move h)
+        }
+        if file.path.shown != "" { files.push(move file) }
+    }
+}
+
+priv fn legacy(f: File, files: Vec<File>) -> str {
+    if !f.legacy { return "" }
+    for other in files {
+        if other.path.key == f.path.key {
+            if other.old != "" || other.status == "renamed" || other.path.shown != f.path.shown { return "" }
+        } else {
+            for name in [other.path.shown.clone(),other.old.clone(),other.path.key.clone()] {
+                if name == f.path.key || name == f.path.shown { return "" }
+            }
+        }
+    }
+    ",\"legacyPath\":${q(f.path.key)}"
+}
+
+priv fn append_file(mut d: Digest, f: File, compatibility: str, mut seen: Set<str>) {
+    let path = q(f.path.shown)
+    let old = if f.old == "" { "null" } else { q(f.old) }
+    let scope = q(f.scope)
+    let key = q(f.path.key)
+    let skip = generated(f.path.key)
+    let ids: Vec<str> = []
+    let parts: Vec<str> = []
+    let counts: Map<str,u64> = Map.new()
+    for h in f.parts {
+        let body = std.text.join(h.lines,"\n")
+        let patch = "${h.header}\n$body"
+        let hash = git_hash(patch)
+        let short = hash[0..8].clone()
+        let n = (counts.get(short) ?? 0) + 1
+        counts.insert(short.clone(),n)
+        let suffix = if n > 1 { "-$n" } else { "" }
+        let id = "${f.scope}:${f.path.key}:$short$suffix"
+        if seen.insert(id.clone()) { d.ids.push(id.clone()) }
+        ids.push(id.clone())
+        let counts_json = "\"added\":${h.added},\"deleted\":${h.deleted}"
+        let full = "${f.header}\n$patch\n"
+        d.hunks.push("{\"id\":${q(id)},\"path\":$path,\"fileKey\":$key$compatibility,\"oldPath\":$old,\"status\":\"${f.status}\",\"scope\":$scope,\"header\":${q(h.header)},\"newStart\":${h.start},$counts_json,\"patch\":${q(full)}}")
+        if skip { continue }
+        let alias = "h${d.aliases.len()+1}"
+        d.aliases.insert(alias.clone(),id.clone())
+        d.paths.insert(id.clone(),f.path.shown.clone())
+        d.places.insert(id.clone(),Place { file: d.files.len(), line: parts.len() })
+        parts.push("{\"alias\":\"$alias\",\"header\":${q(h.header)},\"oldLines\":\"${h.old}-${h.old_end}\",\"newLines\":\"${h.start}-${h.end}\",$counts_json,\"patch\":${q(body)}}")
+    }
+    d.fingerprint.push(Fingerprint { path: f.path.shown.clone(), status: f.status.clone(), hunkIds: ids })
+    if skip {
+        d.generated += 1
+        return
+    }
+    let row = "{\"path\":$path"
+    if f.old != "" { row.push(",\"oldPath\":$old") }
+    row.push(",\"status\":\"${f.status}\"")
+    if f.scope != "branch" && !f.scope.starts_with("pr:") { row.push(",\"scope\":$scope") }
+    if f.binary { row.push(",\"binary\":true") }
+    row.push(",\"hunks\":${list(parts)}}")
+    d.files.push(move row)
+}
+
+// A UTF-16 surrogate pair sorts between U+D7FF and U+E000. At the
+// first differing byte only EE/EF versus F0..F4 reverses UTF-8 order.
+priv fn path_order(a: str, b: str) -> Ordering {
+    for i in 0..std.num.min(a.len(),b.len()) {
+        let x = a.byte(i)
+        let y = b.byte(i)
+        if x == y { continue }
+        if (x == 238 || x == 239) && y >= 240 || (y == 238 || y == 239) && x >= 240 { return y.cmp(x) }
+        return x.cmp(y)
+    }
+    a.len().cmp(b.len())
+}
+
+priv fn digest(src: Source, changes: Changes) -> Digest {
+    let files: Vec<File> = []
+    if src.scope == "all" || src.scope == "staged" { section(mut files,changes.staged,"staged") }
+    if src.scope == "all" || src.scope == "working" {
+        let patches: Vec<str> = []
+        if changes.working.trim() != "" { patches.push(changes.working.clone()) }
+        for p in changes.untracked { if p.trim() != "" { patches.push(p.clone()) } }
+        section(mut files,std.text.join(patches,"\n"),"working")
+    }
+    if src.scope == "branch" || src.scope == "commit" || src.scope.starts_with("pr:") { section(mut files,changes.patch,src.scope) }
+    let d = Digest {}
+    let seen: Set<str> = Set.new()
+    for f in files { append_file(mut d,f,legacy(f,files),mut seen) }
+    d.fingerprint.sort_by { a,b => path_order(a.path,b.path) }
+    move d
+}

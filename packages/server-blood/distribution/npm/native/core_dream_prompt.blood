@@ -1,0 +1,50 @@
+namespace core
+
+priv fn dream_lines(c: Call, rows: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let lines = Vec.new<u64>()
+    for row in folder_rows(c, rows)? {
+        let out = c.object()?
+        c.set(out, "memoryId", c.get(row, "id")?)?
+        for key in ["type", "title", "body"] { c.set(out, key, c.get(row, key)?)? }
+        let date = core.napi.js_new(c.env, core.napi.js_global(c.env, "Date")?, [c.get(row, "updatedAt")?])?
+        let iso = c.method(date, "toISOString", [])?
+        c.set(out, "updated", c.method(iso, "slice", [c.number(0.0)?, c.number(10.0)?])?)?
+        c.set(out, "flagged", c.boolean(work_on(c, row, "flagged")?))?
+        lines.push(folder_json(c, out)?)
+    }
+    if lines.is_empty() { return c.string("(empty)")? }
+    c.method(core.napi.js_list(c.env, lines)?, "join", [c.string("\n")?])?
+}
+
+pub fn core_dream_prompt(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let index = c.get(input, "index")?
+    let project = c.get(input, "project")?
+    let global = c.get(input, "global")?
+    let budget = delta_count(c, index, "budget")?.to_u64()
+    let omitted = delta_count(c, index, "omitted")?.to_u64()
+    let text = "Tidy the agent memory below. This runs in the background: nobody reads this session, so never ask anything, and act only through the openchamber_memory tool. Do not save new entries: memory.save with a memoryId rewrites an entry, memory.delete removes one.\n\nDecide by evidence, whoever wrote an entry:"
+    text.push("\n- Project entries: check the files, commands, flags and decisions they name against the project (code, AGENTS.md, skills, module docs, git log). Delete an entry the project's code or agent docs already state, one about work that is finished, a one-off task state, or one a newer entry or the project contradicts. A thing gone from the code is a hint, not proof: a decision can outlive renamed code.")
+    text.push("\n- The user's entries cannot be checked against code: only merge duplicates and drop what a newer entry contradicts.")
+    text.push("\n- An entry nothing contradicts and nothing else holds stays, as it is.")
+    text.push("\n- Merge entries that say the same thing or overlap: rewrite the one that stays, by its memoryId (title at most 60 characters, no date; body at most 2000 characters, keeping every detail that is still true), then delete the others.")
+    text.push("\n- Rewrite an entry whose details went out of date with what is true now.\n- Leave flagged entries alone.")
+    text.push("\n- Sessions get every title in ${budget} characters, and ")
+    if omitted > 0 {
+        text.push("${omitted} titles do not fit now. Merge related entries into topical ones until every title fits: the one that stays gets a title naming the topic and a body keeping every detail that is still true. Never delete what is still true just to fit.")
+    } else {
+        text.push("all of them fit now. Keep entries that only touch the same topic apart: each title naming one thing is what tells a session which entry to read.")
+    }
+    if !missing_value(c, project)? {
+        text.push("\n- Note the project entries that belong in the project's agent docs instead: a rule, a recipe, a gotcha or a decision about this codebase that every agent and teammate working here should know, when the project keeps agent instructions (AGENTS.md, skills, module docs) and they do not hold it yet. Not people, business, private setups or how the user likes to work: those stay in memory. Leave these entries as they are; the user moves them.")
+    }
+    text.push("\n\nEnd your reply with one line and nothing after it: DREAM {\"project\": P, \"global\": G, \"toDocs\": [ids]}, where P and G are how many entries of that scope you deleted because you folded them into another, and toDocs lists the memoryIds of the project entries that belong in the agent docs.\n")
+    let result = c.string(text)?
+    if !missing_value(c, project)? {
+        result = c.method(result, "concat", [c.string("\n## Project memory (scope \"project\", project at ")?, c.get(input, "directory")?, c.string(")\n\n")?, dream_lines(c, project)?])?
+    }
+    if !missing_value(c, global)? {
+        result = c.method(result, "concat", [c.string("\n## The user's memory (scope \"global\")\n\n")?, dream_lines(c, global)?])?
+    }
+    result
+}

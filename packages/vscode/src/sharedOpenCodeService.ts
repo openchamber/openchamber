@@ -6,11 +6,11 @@ import { promisify } from 'node:util';
 import { OpenCode } from '@opencode/client';
 import { fallback, headers } from '@opencode/client/service';
 import { z } from 'zod';
-import { requireOpenCodeV2, type OpenCodeCliLaunch } from '../../web/server/lib/opencode/compatibility.js';
-import { isEnterpriseMode } from '../../web/server/lib/enterprise-mode.js';
-import { sharedOpenCodeServiceEnvironment } from '../../web/server/lib/opencode/shared-service.js';
-import { isLoopbackBindHost } from '../../web/server/lib/security/bind-host.js';
-import { parseJsonFileText } from '../../web/server/lib/shared/json-values.js';
+import { requireOpenCodeV2, type OpenCodeCliLaunch } from '../../host-shared/lib/opencode/compatibility.js';
+import { isEnterpriseMode } from '../../host-shared/lib/enterprise-mode.js';
+import { sharedOpenCodeServiceEnvironment } from '../../host-shared/lib/opencode/shared-service.js';
+import { isLoopbackBindHost } from '../../host-shared/lib/security/bind-host.js';
+import { parseJsonFileText } from '../../host-shared/lib/shared/json-values.js';
 
 const registrationSchema = z.object({
   url: z.string().url(),

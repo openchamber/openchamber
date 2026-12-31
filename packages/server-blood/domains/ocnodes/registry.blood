@@ -1,0 +1,482 @@
+namespace ocnodes
+
+@derive(std.Json)
+priv struct Registry {
+    version: u64,
+    nodes: Vec<std.json.Value>,
+    importedDesktopHosts: Vec<str> = [],
+}
+
+@derive(std.Json)
+priv struct WindowSecrets {
+    clientToken: str = "",
+    requestHeaders: Map<str, str> = Map.new(),
+    sshAuth: Map<str, std.json.Value> = Map.new(),
+}
+
+@derive(std.Json)
+priv struct Last {
+    icon: std.json.Value = .Null,
+    version: str,
+    platform: str,
+    capabilities: Vec<str>,
+}
+
+@derive(std.Json)
+priv struct Window {
+    hostId: str,
+    url: str,
+    apiUrl: str = "",
+    relay: Map<str, std.json.Value> = Map.new(),
+    ssh: Map<str, std.json.Value> = Map.new(),
+}
+
+@derive(std.Json)
+priv struct Permission {
+    storageId: str,
+    allowed: bool,
+}
+
+@derive(std.Json)
+priv struct Node {
+    id: str,
+    name: str,
+    serverId: str,
+    clientId: str,
+    source: str,
+    auto: bool,
+    agents: bool = true,
+    addedAt: str,
+    lastSeenAt: Option<str>,
+    last: Option<Last>,
+    routes: Vec<std.json.Value>,
+    satellite: Vec<std.json.Value>,
+    fileKey: Option<RelayKey> = .None,
+    windows: Vec<Window> = [],
+    extensionChatPermissions: Map<str, Permission> = Map.new(),
+    hubLink: Option<str> = .None,
+    removal: Option<str> = .None,
+}
+
+@derive(std.Json)
+priv struct Route {
+    kind: str,
+    label: str,
+    url: Option<str> = .None,
+}
+
+@derive(std.Json)
+priv struct RelayKey {
+    kty: str,
+    crv: str,
+    x: str,
+    y: str,
+}
+
+@derive(std.Json)
+priv struct Relay {
+    relayUrl: str,
+    serverId: str,
+    hostEncPubJwk: RelayKey,
+}
+
+@derive(std.Json)
+priv struct Direct {
+    url: str,
+    headers: Map<str, str> = Map.new(),
+}
+
+@derive(std.Json)
+priv struct Ssh {
+    destination: str,
+    port: u64,
+    command: Option<str> = .None,
+}
+
+priv fn bounded(value: str, min: u64, max: u64) -> bool {
+    let length: u64 = 0
+    for _ in value.chars() { length += 1 }
+    length >= min && length <= max
+}
+
+priv fn host(url: str, relay: bool) -> Option<str> {
+    let parts = std.text.ascii_lower_str(url).split("://")
+    if parts.len() < 2 { return .None }
+    let scheme = parts[0].clone()
+    if relay {
+        if (scheme != "ws" && scheme != "wss") || url.contains("#") { return .None }
+    } else if scheme != "http" && scheme != "https" { return .None }
+    let authority = parts[1].split("/")[0].split("?")[0].split("#")[0].clone()
+    if authority.is_empty() || authority.contains("@") || authority.contains("\\") { return .None }
+    for c in authority.chars() {
+        if c <= 32 || c == 127 { return .None }
+    }
+    let end = if authority.starts_with("[") {
+        let close = authority.find("]") ?? return .None
+        if close <= 1 || !authority[1..close].contains(":") { return .None }
+        close + 1
+    } else {
+        authority.find(":") ?? authority.len()
+    }
+    if end == 0 { return .None }
+    if end == authority.len() { return .Some(authority) }
+    if authority.byte(end) != 58 { return .None }
+    let name = authority[0..end].clone()
+    if end + 1 == authority.len() { return .Some(name) }
+    let port: u64 = 0
+    for i in end + 1..authority.len() {
+        let digit = authority.byte(i)
+        if digit < 48 || digit > 57 { return .None }
+        port = port * 10 + digit.to_u64() - 48
+        if port > 65535 { return .None }
+    }
+    let default_port: u64 = if scheme == "http" || scheme == "ws" { 80 } else { 443 }
+    if port == default_port { return .Some(name) }
+    .Some("$name:$port")
+}
+
+priv fn route(raw: std.json.Value) -> Option<Route> {
+    let json = std.json.encode(raw)
+    let fields = std.json.decode<Map<str, std.json.Value>>(json) ?? return .None
+    let kind = (fields.get("kind") ?? .Null).as_str() ?? return .None
+    if kind == "direct" {
+        let entry = std.json.decode<Direct>(json) ?? return .None
+        let .Some(label) = host(entry.url, false) else { return .None }
+        return .Some(Route { kind: "direct", label, url: .Some(entry.url.clone()) })
+    }
+    if kind == "ssh" {
+        if fields.lookup("command") == .Some(.Null) { return .None }
+        let entry = std.json.decode<Ssh>(json) ?? return .None
+        if !bounded(entry.destination, 1, 300) || entry.port == 0 || entry.port > 65535 { return .None }
+        if entry.command is .Some(command) {
+            if !bounded(command, 1, 300) { return .None }
+        }
+        return .Some(Route { kind: "ssh", label: "${entry.destination} → 127.0.0.1:${entry.port}" })
+    }
+    if kind == "forward" && bounded((fields.get("hostId") ?? .Null).as_str() ?? "", 1, 200) {
+        return .Some(Route { kind: "ssh", label: "SSH" })
+    }
+    if kind == "relay" {
+        let entry = std.json.decode<Relay>(json) ?? return .None
+        let key = entry.hostEncPubJwk.clone()
+        if key.kty != "EC" || key.crv != "P-256" || key.x.is_empty() || key.y.is_empty() || !bounded(entry.serverId, 1, 200) { return .None }
+        let .Some(label) = host(entry.relayUrl, true) else { return .None }
+        return .Some(Route { kind: "relay", label: "relay $label" })
+    }
+    .None
+}
+
+@derive(std.Json)
+priv struct Binding {
+    identity: str,
+    cloneUrl: str,
+    files: Vec<str>,
+    sourceDirectory: str,
+    sourcePrefix: str,
+    removing: bool = false,
+}
+
+@derive(std.Json)
+pub struct Refusal {
+    pub path: str,
+    pub reason: str,
+}
+
+pub struct Delivery {
+    pub identity: str,
+    pub delivered: bool,
+    pub refused: Vec<Refusal> = [],
+    pub kept: Vec<str> = [],
+}
+
+@derive(std.Json)
+priv struct ProjectView {
+    identity: str,
+    files: Vec<str>,
+    state: str = "unknown",
+    directory: Option<str> = .None,
+    fetchedAt: Option<str> = .None,
+    error: Option<str> = .None,
+    refusedFiles: Vec<Refusal> = [],
+    keptFiles: Vec<str> = [],
+}
+
+priv fn projects(node: Node, reports: Vec<Report>, deliveries: Vec<Delivery>) -> Vec<ProjectView> {
+    let rows: Vec<ProjectView> = []
+    for raw in node.satellite {
+        let entry = std.json.decode<Binding>(std.json.encode(raw)) ?? continue
+        if !bounded(entry.identity, 3, 500) || !bounded(entry.cloneUrl, 3, 2000) ||
+            !bounded(entry.sourceDirectory, 0, 4096) || entry.files.len() > 100 { continue }
+        let valid = true
+        for file in entry.files {
+            if !bounded(file, 1, 1000) { valid = false }
+        }
+        if !valid { continue }
+        let view = ProjectView { identity: entry.identity.clone(), files: entry.files.clone() }
+        for report in reports {
+            if report.identity != entry.identity { continue }
+            view.directory = report.directory.clone()
+            view.error = report.error.clone()
+            view.fetchedAt = report.fetchedAt.clone()
+            view.state = report.state.clone()
+            if report.state == "ready" && !entry.files.is_empty() {
+                view.state = "sending_files"
+                for delivery in deliveries {
+                    if delivery.identity != entry.identity { continue }
+                    if delivery.delivered {
+                        view.state = "ready"
+                        view.keptFiles = delivery.kept.clone()
+                    } else if !delivery.refused.is_empty() {
+                        view.state = "files_refused"
+                        view.refusedFiles = delivery.refused.clone()
+                    }
+                    break
+                }
+            }
+            break
+        }
+        if entry.removing { view.state = "removing" }
+        rows.push(view)
+    }
+    rows
+}
+
+@derive(Copy)
+pub enum Reach { Online, Unreachable, NeedsUpdate, Refused }
+
+pub struct Observation {
+    pub icon: Option<str> = .None,
+    pub platform: str = "",
+    pub id: str,
+    pub server_id: str,
+    pub client_id: str,
+    pub checked_ms: u64,
+    pub route_key: str = "",
+    pub reach: Reach,
+    pub route: Option<str> = .None,
+    pub error: Option<str> = .None,
+    pub error_code: Option<str> = .None,
+    pub slots: Option<Slots> = .None,
+    pub running: Option<u64> = .None,
+    pub resources: Resources = Resources {},
+    pub version: str = "",
+    pub agents_off: Vec<str> = [],
+    pub capabilities: Vec<str> = [],
+    pub models: Option<Vec<str>> = .None,
+    pub projects: Option<Vec<std.json.Value>> = .None,
+    // Unread is None. A machine too old to name its roots reads as empty.
+    pub chats_roots: Option<Vec<str>> = .None,
+    pub reports: Vec<Report> = [],
+    pub deliveries: Vec<Delivery> = [],
+    pub probing: bool = false,
+}
+
+pub struct Live {
+    pub now_ms: u64,
+    pub hidden_sources: Vec<str> = [],
+    pub reported: bool = false,
+    pub observations: Vec<Observation> = [],
+}
+
+@derive(std.Json)
+priv struct View {
+    icon: Option<str> = .None,
+    id: str,
+    name: str,
+    serverId: str,
+    source: str,
+    linked: bool,
+    removal: Option<str>,
+    auto: bool,
+    agents: bool,
+    addedAt: str,
+    lastSeenAt: Option<str>,
+    last: Option<Last>,
+    routes: Vec<Route> = [],
+    reach: str = "checking",
+    route: Option<str> = .None,
+    error: Option<str> = .None,
+    errorCode: Option<str> = .None,
+    slots: Option<Slots> = .None,
+    running: Option<u64> = .None,
+    activity: std.json.Value = .Null,
+    models: Option<Vec<str>> = .None,
+    projects: Option<Vec<std.json.Value>> = .None,
+    satellite: Vec<ProjectView>,
+    checkedAt: Option<str> = .None,
+}
+
+priv fn current(node: Node, live: Live) -> Option<Observation> {
+    let result: Option<Observation> = .None
+    let latest: u64 = 0
+    for row in live.observations {
+        if row.id != node.id || row.server_id != node.serverId || row.client_id != node.clientId { continue }
+        if row.checked_ms < latest || row.checked_ms > live.now_ms || row.checked_ms > 9223372036854 { continue }
+        latest = row.checked_ms
+        result = .Some(row.clone())
+    }
+    result
+}
+
+priv fn render(node: Node, live: Live, token: bool, mut demand: Vec<str>) -> View {
+    let linked = !node.clientId.is_empty() && !node.serverId.is_empty()
+    let view = View {
+        id: node.id.clone(), serverId: node.serverId.clone(), name: node.name.clone(),
+        source: node.source.clone(), linked, removal: node.removal.clone(),
+        auto: node.auto, agents: node.agents, addedAt: node.addedAt.clone(),
+        lastSeenAt: node.lastSeenAt.clone(), last: node.last.clone(), satellite: projects(node, [], []),
+        activity: activity(Resources {}, .None),
+    }
+    if node.last is .Some(last) {
+        view.icon = ocsettings.machine_icon(last.icon)
+        if view.icon.is_none() {
+            let clean = last.clone()
+            clean.icon = .Null
+            view.last = .Some(move clean)
+        }
+    }
+    let pending = node.removal.is_some()
+    let observed = current(node, live)
+    if !linked {
+        if observed is .Some(row) {
+            view.error = row.error.clone()
+            view.errorCode = row.error_code.clone()
+            if view.error.is_some() { view.reach = "unreachable" }
+        }
+        if node.hubLink.is_some() { view.reach = "needs_update" }
+        return view
+    }
+    let relay = false
+    for raw in node.routes {
+        if route(raw) is .Some(entry) {
+            if entry.kind == "relay" { relay = true }
+            view.routes.push(entry)
+        }
+    }
+    if pending { return view }
+    if !token {
+        view.reach = "refused"
+        view.errorCode = .Some("node_refused")
+        view.error = .Some("The hub holds no token for this machine")
+        return view
+    }
+    let .Some(row) = observed else {
+        if relay { demand.push(node.id.clone()) }
+        return view
+    }
+    if relay && !row.probing && (row.route.is_none() || row.route == .Some("relay")) && live.now_ms - row.checked_ms >= 10000 {
+        demand.push(node.id.clone())
+    }
+    let stamp = std.time.format_rfc3339(std.time.Timestamp { ns: row.checked_ms.to_i64() * 1000000 })
+    let fraction = "${1000 + row.checked_ms % 1000}"
+    view.checkedAt = .Some("${stamp[0..19]}.${fraction[1..4]}Z")
+    view.error = row.error.clone()
+    view.errorCode = row.error_code.clone()
+    view.reach = match row.reach {
+        .Online => "online",
+        .Unreachable => "unreachable",
+        .NeedsUpdate => "needs_update",
+        .Refused => "refused",
+    }
+    if row.reach is .Online {
+        if row.icon.is_some() { view.icon = row.icon.clone() }
+        view.slots = row.slots
+        view.running = row.running
+        if view.running.is_none() && row.slots is .Some(old) { view.running = .Some(old.busy) }
+        if !live.reported || live.now_ms - row.checked_ms <= 30000 {
+            view.activity = activity(row.resources, view.running)
+        }
+        view.models = row.models.clone()
+        view.satellite = projects(node, row.reports, row.deliveries)
+    }
+    if row.reach is .Online || row.reach is .NeedsUpdate {
+        view.route = if row.route == .Some("forward") { .Some("ssh") } else { row.route.clone() }
+    }
+    view.projects = row.projects.clone()
+    view
+}
+
+priv fn read(profile: str, path: str, fallback: str) -> str needs { std.os.Libc } fails { ocfiles.Error } {
+    let bytes = ocfiles.read(profile, path, 16777216) catch {
+        ocfiles.Error.Missing => return fallback.clone(),
+        _ => ?,
+    }
+    std.text.from_utf8(bytes) ?? fail ocfiles.Error.Io
+}
+
+priv fn coordinate(value: str) -> bool {
+    if value.len() != 43 { return false }
+    for c in value.chars() {
+        if !(c >= 65 && c <= 90) && !(c >= 97 && c <= 122) && !(c >= 48 && c <= 57) && c != 95 && c != 45 { return false }
+    }
+    true
+}
+
+priv fn valid(node: Node) -> bool {
+    if node.id.len() != 12 || !bounded(node.name, 1, 80) || node.source.is_empty() { return false }
+    for c in node.id.chars() {
+        if !(c >= 48 && c <= 57) && !(c >= 97 && c <= 102) { return false }
+    }
+    if node.fileKey is .Some(key) {
+        if key.kty != "EC" || key.crv != "P-256" || !coordinate(key.x) || !coordinate(key.y) { return false }
+    }
+    for window in node.windows {
+        if window.hostId.is_empty() { return false }
+    }
+    for id in node.extensionChatPermissions.keys_view() {
+        if id.is_empty() || id.len() > 64 || id.byte(0) < 97 || id.byte(0) > 122 { return false }
+        for c in id.chars() {
+            if !(c >= 97 && c <= 122) && !(c >= 48 && c <= 57) && c != 45 { return false }
+        }
+        let permission = node.extensionChatPermissions.get(id) ?? return false
+        if !bounded(permission.storageId, 1, 128) { return false }
+    }
+    (node.removal.is_none() || node.removal == .Some("pending")) &&
+        (node.hubLink.is_none() || node.hubLink == .Some("needs_update"))
+}
+
+pub fn list(request: Request, live: Live) -> Reply
+    needs { std.os.Libc, ocpairing.Native, std.sys.Clock }
+{
+    if denied(request, true) is .Some(reply) { return reply }
+    let failure = Reply { status: 500, body: r#"{"error":"The machines registry could not be read","code":"nodes_failed"}"# }
+    let profile = request.store.profile.clone()
+    let raw = read(profile, "nodes/nodes.json", r#"{"version":1,"nodes":[]}"#) ?? return failure
+    let registry = std.json.decode<Registry>(raw) ?? return failure
+    if registry.version != 1 { return failure }
+    let secrets = read(profile, "nodes/credentials.json", "{}") ?? return failure
+    let credentials = std.json.decode<Map<str, Map<str, std.json.Value>>>(secrets) ?? return failure
+    let tokens = Set.new<str>()
+    for id in credentials.keys_view() {
+        let credential = credentials.get(id) ?? return failure
+        if credential.lookup("windows") is .Some(raw_windows) {
+            let _ = std.json.decode<Map<str, WindowSecrets>>(std.json.encode(raw_windows)) ?? return failure
+        }
+        if credential.lookup("token") is .Some(value) {
+            let token = value.as_str() ?? return failure
+            if !token.starts_with("oc_client_") { return failure }
+            let _ = tokens.insert(id.clone())
+        }
+    }
+    let nodes: Vec<View> = []
+    let demand: Vec<str> = []
+    for item in registry.nodes {
+        // The registry permits absent optional keys, but only last and lastSeenAt are nullable.
+        let .Object { keys, values } = item else { continue }
+        let last = false
+        let seen = false
+        let malformed = for i in 0..keys.len() {
+            if keys[i] == "last" { last = true }
+            if keys[i] == "lastSeenAt" { seen = true }
+            if (keys[i] == "fileKey" || keys[i] == "removal" || keys[i] == "hubLink") && values[i] == .Null {
+                break true
+            }
+        } else { false }
+        if malformed || !last || !seen { continue }
+        let node = std.json.decode<Node>(std.json.encode(item)) ?? continue
+        if valid(node) && !live.hidden_sources.contains(node.source) {
+            nodes.push(render(node, live, tokens.contains(node.id), mut demand))
+        }
+    }
+    Reply { status: 200, body: "{\"nodes\":${std.json.encode(nodes)}}", demand }
+}

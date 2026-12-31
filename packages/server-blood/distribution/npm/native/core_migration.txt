@@ -1,0 +1,3 @@
+core.migrationMissing core_migration_missing call
+core.migrationCopy core_migration_copy call
+core.migrationCursor core_migration_cursor call

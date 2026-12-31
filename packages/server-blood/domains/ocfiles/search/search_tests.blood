@@ -1,0 +1,276 @@
+namespace ocfilesearch
+
+priv fn fixture() needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc }
+    fails { std.sys.IoError, std.os.Errno, Error }
+{
+    let temp = std.r#test.TempDir.with_prefix("ocfilesearch")?
+    defer temp.close_quiet()
+    let root = temp.join("work")?
+    for sub in [".git/info", "src/deep", "src/node_modules", "dist", ".config", "vendor/.git"] {
+        std.sys.Fs.make_dir_all("$root/$sub")?
+    }
+    std.sys.write_text("$root/.git/info/exclude", "secret.txt\n")?
+    std.sys.write_text("$root/.gitignore", "*.log\n/src/**/drop?.txt\n")?
+    std.sys.write_text("$root/src/.gitignore", "!keep.log\n")?
+    std.sys.write_text("$root/vendor/.gitignore", "vendor.txt\n")?
+    for path in ["src/deep/drop1.txt", "src/skip.log", "src/secret.txt", "src/node_modules/pkg",
+                 "src/keep.log", "dist/file.TS", ".config/hidden", "vendor/free.log", "vendor/vendor.txt"] {
+        std.sys.write_text("$root/$path", "needle")?
+    }
+    std.sys.write_text("$root/src/deep/line", "  😀 Needle needle\r\nNext\n")?
+    std.sys.write_text("$root/data", "needle\0binary")?
+    std.sys.write_text(temp.join("outside")?, "needle")?
+    std.os.symlink("../outside", "$root/leak")?
+    std.os.symlink("src", "$root/alias")?
+    std.os.symlink(".", "$root/cycle")?
+    check_walk(root)?
+    check_content(root)?
+    check_scope(root)?
+    check_interrupt(root)?
+    check_limits(root)?
+    check_order(root)?
+    check_names(root)?
+    check_repositories(root)?
+}
+
+priv fn check_scope(root: str) needs { std.os.Libc, std.sys.Clock } fails { Error } {
+    let cancel = Cancel.new()
+    let names = Options { query: "line" }
+    let content = Options { query: "needle" }
+    for path in ["src", "$root/src", "alias"] {
+        let files = search(root, path, names, cancel)?
+        assert(files.files.len() == 1 && files.files[0].relativePath == "deep/line")
+        let matches = find_in_files(root, path, content, cancel)?
+        assert(matches.matches.len() == 2 && matches.matches[0].relativePath == "deep/line")
+        let display = std.path.join(std.path.join(root, path), "deep/line")
+        assert(matches.matches[0].path == display && files.files[0].path == display)
+    }
+    for path in ["missing", "data", "leak", "../outside"] {
+        let expected: ocfiles.Error = if path == "missing" { .Missing } else if path == "data" { .NotDirectory } else { .OutsideRoot }
+        let files = try search(root, path, names, cancel)
+        let matches = try find_in_files(root, path, content, cancel)
+        assert(files is .Err(.File(a)) && a == expected)
+        assert(matches is .Err(.File(b)) && b == expected)
+    }
+}
+
+priv fn check_walk(root: str) needs { std.os.Libc, std.sys.Clock } fails { Error } {
+    let cancel = Cancel.new()
+    let filtered = list(root, "alias", true, cancel)?
+    assert(filtered.entries.len() == 4)
+    assert(filtered.entries[2].path == "$root/alias/keep.log")
+    assert(list(root, "src", false, cancel)?.entries.len() == 6)
+    let found = search(root, ".", Options { query: "" }, cancel)?
+    assert(found.files.len() == 5)
+    let ranked = search(root, ".", Options { query: "fTs", limit: .Some(1) }, cancel)?
+    assert(ranked.files[0].relativePath == "dist/file.TS")
+    assert(ranked.files[0].extension == .Some("ts"))
+    assert(search(root, ".", Options { query: "hidden" }, cancel)?.files.is_empty())
+    assert(search(root, ".", Options { query: "hidden", include_hidden: true }, cancel)?.files.len() == 1)
+    assert(search(root, ".", Options { query: "skip", respect_gitignore: false }, cancel)?.files.len() == 1)
+    let escape = try search(root, "leak", Options { query: "" }, cancel)
+    assert(escape is .Err(.File(.OutsideRoot)))
+    let outside = try list(root, "..", true, cancel)
+    assert(outside is .Err(.File(.OutsideRoot)))
+}
+
+priv fn check_content(root: str) needs { std.os.Libc, std.sys.Clock } fails { Error } {
+    let cancel = Cancel.new()
+    let result = find_in_files(root, "alias", Options { query: "needle" }, cancel)?
+    assert(result.matches.len() == 2 && result.stopped.is_none())
+    assert(result.matches[0].path == "$root/alias/deep/line")
+    assert(result.matches[0].line == 1 && result.matches[0].column == 6)
+    assert(result.matches[0].text == "😀 Needle needle")
+    assert(result.matches[0].ranges[0][0] == 3 && result.matches[0].ranges[1][1] == 16)
+    let limited = find_in_files(root, ".", Options { query: "N[a-z]+", regex: true, limit: .Some(0) }, cancel)?
+    assert(limited.matches.len() == 1 && limited.stopped == .Some("limit"))
+    let escaped = try find_in_files(root, "../", Options { query: "outside" }, cancel)
+    assert(escaped is .Err(.File(.OutsideRoot)))
+    let invalid = try find_in_files(root, ".", Options { query: "[", regex: true }, cancel)
+    assert(invalid is .Err(.InvalidPattern(_)))
+    let blank = try find_in_files(root, ".", Options { query: "  " }, cancel)
+    assert(blank is .Err(.InvalidQuery))
+}
+
+priv fn check_interrupt(root: str) needs { std.os.Libc, std.sys.Clock } fails { Error } {
+    let cancel = Cancel.new()
+    let opts = Options { query: "needle" }
+    let scan = start_scan(root, ".", opts, false, cancel)?
+    assert(next_file(mut scan, root, opts, cancel)?.is_some())
+    cancel.abort()
+    let next = try next_file(mut scan, root, opts, cancel)
+    assert(next is .Err(.Cancelled))
+    let content = try find_in_files(root, ".", opts, cancel)
+    assert(content is .Err(.Cancelled))
+    let files = try search(root, ".", opts, Cancel.with_timeout(0))
+    assert(files is .Err(.Deadline))
+    let partial = find_in_files(root, ".", opts, Cancel.with_timeout(0))?
+    assert(partial.stopped == .Some("deadline"))
+}
+
+priv fn check_limits(root: str) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { std.sys.IoError, Error } {
+    let cancel = Cancel.new()
+    std.sys.Fs.make_dir_all("$root/limits")?
+    std.sys.write_text("$root/limits/a", std.text.repeat("x\n", 505))?
+    std.sys.write_text("$root/limits/b", std.text.repeat("x", 64))?
+    std.sys.write_text("$root/limits/.ignore", "a\nb\n")?
+    std.sys.write_text("$root/limits/.rgignore", "!b\n")?
+    let single = find_in_files(root, "limits", Options { query: "x" }, cancel)?
+    assert(single.matches.len() == 1 && single.matches[0].ranges.len() == 32)
+    let unlimited = Options { query: "x", respect_gitignore: false, limit: .Some(10000) }
+    let capped = find_in_files(root, "limits", unlimited, cancel)?
+    assert(capped.matches.len() == 500 && capped.stopped == .Some("limit"))
+    let normal = find_in_files(root, "limits", Options { query: "x", respect_gitignore: false }, cancel)?
+    assert(normal.matches.len() == 200 && normal.stopped == .Some("limit"))
+    let oversized = try find_in_files(root, ".", Options { query: std.text.repeat("😀", 513) }, cancel)
+    assert(oversized is .Err(.InvalidQuery))
+    let plain = search(root, "limits", Options { query: "" }, cancel)?
+    assert(plain.files.len() == 2)
+    let missing = try search(root, "missing", Options { query: "" }, cancel)
+    assert(missing is .Err(.File(.Missing)))
+}
+
+priv fn check_order(root: str) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { std.sys.IoError, Error } {
+    let cancel = Cancel.new()
+    std.sys.Fs.make_dir_all("$root/order")?
+    for i in 10..60 { std.sys.write_text("$root/order/tie$i", "")? }
+    let options = Options { query: "tie", limit: .Some(3) }
+    let first = search(root, "order", options, cancel)?
+    assert(first.files.len() == 3 && first.files[0].name == "tie10" && first.files[2].name == "tie12")
+    // A caller's order decides ties, also across the pruned pages.
+    let last = search_by(root, "order", options, cancel, { a, b => a.rank(b) ?? b.rel.cmp(a.rel) })?
+    assert(last.files.len() == 3 && last.files[0].name == "tie59" && last.files[2].name == "tie57")
+}
+
+priv fn check_names(root: str) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { std.sys.IoError, Error } {
+    for name in ["line", "deep/line", "a b.ts", "line "] { assert(file_name_query(name)) }
+    for name in ["", " ", "*.ts", "..", "/etc/passwd", "../line", "src//line", "./line", "C:/line", "src/", "a\\b", std.text.repeat("x", 256)] {
+        assert(!file_name_query(name))
+    }
+    let cancel = Cancel.new()
+    let all = names(root, ".", cancel)?
+    assert(named(all, root, "line") == ["$root/src/deep/line"])
+    assert(named(all, root, "deep/line") == ["$root/src/deep/line"])
+    // Git lists hidden files, links and node_modules unless a rule ignores them.
+    assert(named(all, root, "hidden").len() == 1 && named(all, root, "leak").len() == 1 && named(all, root, "pkg").len() == 1)
+    // Ignored, excluded and nested repository files stay out.
+    for name in ["skip.log", "secret.txt", "drop1.txt", "free.log", "vendor.txt", "ine"] { assert(named(all, root, name).is_empty()) }
+    let inside = names(root, "src", cancel)?
+    assert(inside.contains("deep/line") && !inside.contains("skip.log"))
+    std.sys.Fs.make_dir_all("$root/many")?
+    for i in 10..31 {
+        std.sys.Fs.make_dir_all("$root/many/$i")?
+        std.sys.write_text("$root/many/$i/same", "")?
+    }
+    let same = named(names(root, "many", cancel)?, "$root/many", "same")
+    assert(same.len() == 20 && same[0] == "$root/many/10/same" && same[19] == "$root/many/29/same")
+    let late = try names(root, ".", Cancel.with_timeout(0))
+    assert(late is .Err(.Deadline))
+    let plain = "$root-plain"
+    std.sys.Fs.make_dir_all(plain)?
+    std.sys.write_text("$plain/line", "")?
+    let unlisted = try names(plain, ".", cancel)
+    assert(unlisted is .Err(.Failed))
+    assert(names(plain, ".", cancel, true)? == ["line"])
+    assert(names("$root/src", "deep", cancel, true)? == ["drop1.txt", "line"])
+    check_enclosing(root, all, cancel)?
+    check_parent_rules(root, cancel)?
+    // A click drops files that are gone and keeps those it may not check.
+    let listed: Vec<str> = ["src/line", "src/deep/line", "src/deep", "leak"]
+    assert(live_named(root, listed, root, "line", cancel)? == ["$root/src/deep/line"])
+    assert(live_named(root, listed, root, "deep", cancel)?.is_empty())
+    assert(live_named(root, listed, root, "leak", cancel)?.len() == 1)
+}
+
+// Listing and both searches of a project folder use the repository's rules too.
+priv fn check_parent_rules(root: str, cancel: Cancel) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { std.sys.IoError, Error } {
+    let src = "$root/src"
+    let shown: Vec<str> = []
+    for entry in list(src, ".", true, cancel)?.entries { shown.push(entry.name.clone()) }
+    assert(shown == [".gitignore", "deep", "keep.log", "node_modules"])
+    assert(list(src, ".", false, cancel)?.entries.len() == 6)
+    // The project's own negation wins over the rule above it.
+    assert(search(src, ".", Options { query: "keep" }, cancel)?.files.len() == 1)
+    for name in ["skip", "secret", "drop"] { assert(search(src, ".", Options { query: name.clone() }, cancel)?.files.is_empty()) }
+    assert(search(src, ".", Options { query: "skip", respect_gitignore: false }, cancel)?.files.len() == 1)
+    let needle = Options { query: "needle" }
+    let before = find_in_files(src, ".", needle, cancel)?
+    assert(before.matches.len() == 2 && before.matches[1].relativePath == "keep.log")
+    std.sys.write_text("$root/.ignore", "/src/keep.log\n")?
+    let after = find_in_files(src, ".", needle, cancel)?
+    assert(after.matches.len() == 1 && after.matches[0].relativePath == "deep/line")
+    std.sys.Fs.remove("$root/.ignore")?
+    // The folder has no repository, so nothing above it counts.
+    let plain = "$root-plain"
+    std.sys.write_text("$plain/.gitignore", "line\n")?
+    assert(list(plain, ".", true, cancel)?.entries.len() == 2)
+    assert(search(plain, ".", Options { query: "line" }, cancel)?.files.len() == 1)
+}
+
+// The project is a folder of the repository.
+priv fn check_enclosing(root: str, all: Vec<str>, cancel: Cancel) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { std.sys.IoError, Error } {
+    let headless = try names("$root/src", ".", cancel)
+    assert(headless is .Err(.Failed))
+    std.sys.write_text("$root/.git/HEAD", "ref: refs/heads/main\n")?
+    let below = names("$root/src/deep", ".", cancel)?
+    assert(below == names(root, "src/deep", cancel)? && below == ["line"])
+    let inside = names("$root/src", ".", cancel)?
+    assert(inside == names(root, "src", cancel)? && inside.contains("keep.log") && inside.len() < all.len())
+    assert(names("$root/src", "deep", cancel)? == below)
+    // A broken marker of its own never hands the project to the repository above.
+    let own = try names("$root/vendor", ".", cancel)
+    assert(own is .Ok(files) && files == [".gitignore", "free.log"])
+    check_linked(root, cancel)?
+}
+
+// The project is a linked worktree. Its Git directories are outside the root.
+priv fn check_linked(root: str, cancel: Cancel) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { std.sys.IoError, Error } {
+    let linked = "$root-linked"
+    let admin = "$root/.git/worktrees/linked"
+    std.sys.Fs.make_dir_all("$linked/sub")?
+    for path in ["line", "secret.txt", "sub/line", "sub/secret.txt"] { std.sys.write_text("$linked/$path", "")? }
+    std.sys.write_text("$linked/.git", "gitdir: $admin\n")?
+    // Git refuses a pointer to nowhere, so its files are not listed as untracked.
+    let dangling = try names(linked, ".", cancel)
+    assert(dangling is .Err(.Failed))
+    std.sys.Fs.make_dir_all(admin)?
+    std.sys.write_text("$admin/commondir", "../..\n")?
+    std.sys.write_text("$admin/HEAD", "ref: refs/heads/linked\n")?
+    assert(names(linked, ".", cancel)? == ["line", "sub/line"])
+    assert(names(linked, "sub", cancel)? == ["line"])
+}
+
+priv fn check_repositories(base: str) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } fails { std.sys.IoError, std.os.Errno, Error } {
+    let cancel = Cancel.new()
+    let root = "$base-repositories"
+    for sub in [".git/worktrees/two", "lib/.git", "lib/one/.git", "lib/cache/.git", "tmp/x/.git", "two", "far", "a/b/c/.git",
+                "a/b/c/d/.git", "node_modules/x/.git", "plain/tmp/.git"] { std.sys.Fs.make_dir_all("$root/$sub")? }
+    std.sys.write_text("$root/.gitignore", "/tmp/\n")?
+    std.sys.write_text("$root/lib/.gitignore", "cache/\n")?
+    std.sys.write_text("$root/plain/.gitignore", "tmp/\n")?
+    std.sys.write_text("$root/.git/worktrees/two/commondir", "../..\n")?
+    std.sys.write_text("$root/two/.git", "gitdir: ../.git/worktrees/two\n")?
+    std.sys.write_text("$root/far/.git", "gitdir: /elsewhere/.git/worktrees/far\n")?
+    let found = repositories(root, ".", cancel)?
+    assert(found.complete && found.paths == ["$root/far", "$root/lib", "$root/a/b/c", "$root/lib/one"])
+    // Started from a folder that is no repository, its rules do not apply.
+    assert(repositories(root, "plain", cancel)?.paths == ["$root/plain/tmp"])
+    std.os.symlink("..", "$root/far/out")?
+    std.os.symlink("../lib", "$root/plain/lib")?
+    let linked = repositories(root, "plain", cancel)?
+    assert(linked.complete && linked.paths == ["$root/plain/lib", "$root/plain/tmp", "$root/plain/lib/one"])
+    std.os.symlink("/", "$root/plain/out")?
+    let partial = repositories(root, "plain", cancel)?
+    assert(!partial.complete && partial.paths == linked.paths)
+    let late = repositories(root, ".", Cancel.with_timeout(0))?
+    assert(!late.complete)
+    let outside = try repositories(root, "../", cancel)
+    assert(outside is .Err(.File(.OutsideRoot)))
+}
+
+test "search honors nested repository rules, cancellation, aliases and UTF-16 ranges" {
+    provide { std.sys.Host, std.os.Libc } {
+        let done: Option<()> = try fixture()
+        assert(done.is_some())
+    }
+}

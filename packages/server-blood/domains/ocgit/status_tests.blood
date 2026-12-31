@@ -1,0 +1,93 @@
+namespace ocgit
+
+priv fn check_boundary() needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.json.Bad } {
+    let temp = std.r#test.TempDir.with_prefix("ocgit")?
+    defer temp.close_quiet()
+    check_repo(temp.join("project")?)?
+}
+
+priv fn check_repo(root: str) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.json.Bad } {
+    std.sys.Fs.make_dir_all("$root/.git/refs/heads")?
+    std.sys.Fs.make_dir_all("$root/.git/objects")?
+    std.sys.write_text("$root/.git/HEAD", "ref: refs/heads/main\n")?
+    std.sys.Fs.make_dir_all("$root/subdir")?
+    std.sys.write_text("$root/outside-subdir", "private\n")?
+    assert(check(root).body == r#"{"isGitRepository":true}"#)
+    assert(toplevel(root, "$root/subdir").body.contains("\"prefix\":\"subdir\""))
+    assert(toplevel(root, "$root/../outside").code == 403)
+    assert(toplevel(root, "${root}2").code == 403)
+    assert(branches(root).code == 200)
+    let heads = Map.new<str, Option<Vec<str>>>()
+    heads.insert("origin", .Some(["new"]))
+    assert(branches_live(root, heads).body.contains("remotes/origin/new"))
+    let child = status("$root/subdir", false)
+    assert(child.code == 200)
+    let payload = std.json.Cursor.new(child.body)
+    assert(!payload.field("isGitRepository")?.as_bool()?)
+    assert(!child.body.contains("outside-subdir"))
+    let full = status(root, false)
+    assert(full.code == 200)
+    let data = std.json.Cursor.new(full.body)
+    assert(data.field("unborn")?.as_bool()?)
+    assert(data.field("diffStats")?.field("working")?.field("outside-subdir")?.field("insertions")?.as_u64()? == 1)
+    std.sys.write_text("$root/.git/index", "invalid")?
+    let broken = status(root, true)
+    assert(broken.code == 500 && broken.body.contains("GIT_REPOSITORY_UNREADABLE"))
+    assert(batch_entry(root, .Denied { error: "Forbidden", code: .None }, false).contains("\"code\":null"))
+    assert(batch_entry(root, .Root(root.clone()), false).contains("GIT_REPOSITORY_UNREADABLE"))
+}
+
+priv fn check_bare() needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let temp = std.r#test.TempDir.with_prefix("ocgit")?
+    defer temp.close_quiet()
+    let root = temp.join("project")?
+    for dir in ["$root/.git/refs/heads", "$root/.git/objects", "$root/.git/worktrees/one", "$root/one"] {
+        std.sys.Fs.make_dir_all(dir)?
+    }
+    std.sys.write_text("$root/.git/HEAD", "ref: refs/heads/main\n")?
+    std.sys.write_text("$root/.git/config", "[core]\n\trepositoryformatversion = 0\n\tbare = true\n")?
+    std.sys.write_text("$root/.git/worktrees/one/HEAD", "ref: refs/heads/one\n")?
+    std.sys.write_text("$root/.git/worktrees/one/commondir", "../..\n")?
+    std.sys.write_text("$root/.git/worktrees/one/gitdir", "$root/one/.git\n")?
+    std.sys.write_text("$root/one/.git", "gitdir: $root/.git/worktrees/one\n")?
+    for folder in [root.clone(), "$root/.git"] {
+        assert(check(folder).body == r#"{"isGitRepository":true}"#)
+        let answer = status(folder, false)
+        assert(answer.code == 500 && answer.body.contains("GIT_REPOSITORY_UNREADABLE"))
+        assert(answer.body.contains("no working tree"))
+        assert(batch_entry(folder, .Root(folder.clone()), true).contains("no working tree"))
+    }
+    assert(status("$root/one", false).code == 200)
+    std.sys.Fs.make_dir_all("$root/plain/objects")?
+    assert(check("$root/plain").body == r#"{"isGitRepository":false}"#)
+}
+
+test "a repository without a working tree says so and its worktrees still read" {
+    provide { std.sys.Host } {
+        let result: Option<()> = try check_bare()
+        assert(result.is_some())
+    }
+}
+
+test "batch validates before deduplication and preserves first occurrence" {
+    let .Some(batch) = parse_batch(r#"{"directories":[" a ","b","a"],"mode":"light"}"#) else {
+        assert(false)
+        return
+    }
+    assert(batch.light && batch.directories.len() == 2 && batch.directories[0] == "a")
+    assert(parse_batch(r#"{"directories":["a"],"mode":null}"#).is_none())
+    assert(parse_batch(r#"{"directories":["a"," "]}"#).is_none())
+    assert(parse_batch(r#"{"directories":[1]}"#).is_none())
+    let names: Vec<str> = []
+    for _ in 0..200 { names.push("a") }
+    assert(parse_batch("{\"directories\":${std.json.encode(names)}}").is_some())
+    names.push("a")
+    assert(parse_batch("{\"directories\":${std.json.encode(names)}}").is_none())
+}
+
+test "status stays at the requested root and distinguishes a broken index from an empty repository" {
+    provide { std.sys.Host } {
+        let result: Option<()> = try check_boundary()
+        assert(result.is_some())
+    }
+}

@@ -1,0 +1,119 @@
+namespace core
+
+pub fn frame_storm(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let times = c.arg(0)
+    let now = core.napi.js_f64(c.env, c.arg(1))?
+    let _ = c.method(times, "push", [c.arg(1)])?
+    while frame_len(c, times)? > 0 && now - core.napi.js_f64(c.env, frame_at(c, times, 0)?)? > 60000.0 {
+        let _ = c.method(times, "shift", [])?
+    }
+    c.boolean(frame_len(c, times)? > 10)
+}
+
+pub fn frame_address(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let host = c.text(c.arg(0))?
+    let shown = if host == "0.0.0.0" || host == "::" || host == "[::]" { "localhost" }
+        else if host.contains(":") { "[$host]" }
+        else { host }
+    let port = c.text(c.method(c.arg(1), "toString", [])?)?
+    c.string("http://$shown:$port")?
+}
+
+pub fn frame_tunnel_label(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for i in 0..3 {
+        if !core.napi.js_same(c.env, c.arg(0), c.arg(i + 1))? { continue }
+        let index = i
+        return c.string(if index == 0 { "Quick Tunnel" } else if index == 1 { "Managed Local Tunnel" } else { "Managed Remote Tunnel" })?
+    }
+    c.string("Tunnel")?
+}
+
+priv fn frame_env(c: Call, env: u64, name: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let direct = c.get(env, name)?
+    if frame_textual(c, direct)? { return direct }
+    let pairs = frame_entries(c, env)?
+    for i in 0..frame_len(c, pairs)? {
+        let pair = frame_at(c, pairs, i)?
+        if c.text(frame_at(c, pair, 0)?)?.lower() != name.lower() { continue }
+        let value = frame_at(c, pair, 1)?
+        if frame_textual(c, value)? { return value }
+        break
+    }
+    c.string("")?
+}
+
+pub fn frame_env_value(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    frame_env(c, c.arg(0), c.text(c.arg(1))?)?
+}
+
+priv fn frame_under(c: Call, root: u64, parts: [str]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !frame_truth(c, root)? { return c.string("")? }
+    let args: Vec<u64> = [root]
+    for part in parts { args.push(c.string(part)?) }
+    c.method(c.arg(2), "join", args)?
+}
+
+pub fn frame_toolchain(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let env = c.arg(0)
+    let home = c.arg(1)
+    let profile = frame_env(c, env, "USERPROFILE")?
+    if !frame_truth(c, profile)? { profile = home }
+    let roaming = frame_env(c, env, "APPDATA")?
+    if !frame_truth(c, roaming)? { roaming = frame_under(c, profile, ["AppData", "Roaming"])? }
+    let local = frame_env(c, env, "LOCALAPPDATA")?
+    if !frame_truth(c, local)? { local = frame_under(c, profile, ["AppData", "Local"])? }
+    let programs = frame_env(c, env, "ProgramFiles")?
+    if !frame_truth(c, programs)? { programs = c.string("C:\\Program Files")? }
+    let data = frame_env(c, env, "ProgramData")?
+    if !frame_truth(c, data)? { data = c.string("C:\\ProgramData")? }
+    let scoop = frame_env(c, env, "SCOOP")?
+    let shared = frame_env(c, env, "SCOOP_GLOBAL")?
+    let found: Vec<u64> = [
+        frame_path(c, roaming, ["npm"])?, frame_path(c, programs, ["nodejs"])?,
+        frame_under(c, frame_env(c, env, "ProgramFiles(x86)")?, ["nodejs"])?,
+        frame_path(c, local, ["Programs", "nodejs"])?, frame_env(c, env, "PNPM_HOME")?, frame_path(c, local, ["pnpm"])?,
+        frame_under(c, frame_env(c, env, "BUN_INSTALL")?, ["bin"])?, frame_path(c, profile, [".bun", "bin"])?,
+        frame_under(c, frame_env(c, env, "VOLTA_HOME")?, ["bin"])?, frame_path(c, local, ["Volta", "bin"])?,
+        frame_path(c, local, ["Yarn", "bin"])?, frame_path(c, local, ["Yarn", "Data", "global", "node_modules", ".bin"])?,
+        frame_under(c, scoop, ["shims"])?, frame_path(c, profile, ["scoop", "shims"])?, frame_under(c, shared, ["shims"])?,
+        frame_path(c, data, ["chocolatey", "bin"])?, frame_path(c, local, ["Microsoft", "WindowsApps"])?,
+        frame_path(c, profile, [".opencode", "bin"])?, frame_path(c, profile, [".local", "bin"])?
+    ]
+    let seen: Vec<str> = []
+    let kept: Vec<u64> = []
+    for value in found {
+        let path = c.method(value, "trim", [])?
+        let key = c.text(c.method(path, "toLowerCase", [])?)?
+        if key.is_empty() || seen.contains(key) { continue }
+        seen.push(key)
+        let exists = c.method(c.arg(3), "existsSync", [path]) catch {
+            core.napi.Thrown { .. } => {
+                let _ = core.napi.js_catch(c.env)
+                continue
+            }
+        }
+        if frame_truth(c, exists)? { kept.push(path) }
+    }
+    c.method(core.napi.js_list(c.env, kept)?, "join", [c.get(c.arg(2), "delimiter")?])?
+}
+
+priv fn frame_path(c: Call, root: u64, parts: [str]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let args: Vec<u64> = [root]
+    for part in parts { args.push(c.string(part)?) }
+    c.method(c.arg(2), "join", args)?
+}
+
+pub fn frame_document(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let path = c.arg(2)
+    let decoded = c.call(frame_global(c, "decodeURIComponent")?, c.undefined(), [c.arg(1)]) catch {
+        core.napi.Thrown { .. } => {
+            let _ = core.napi.js_catch(c.env)
+            return c.null()
+        }
+    }
+    if frame_truth(c, c.method(decoded, "includes", [c.string("\0")?])?)? { return c.null() }
+    let file = c.method(path, "join", [c.arg(0), decoded])?
+    let name = c.method(path, "basename", [file])?
+    if !core.napi.js_same(c.env, c.method(path, "dirname", [file])?, c.arg(0))? { return c.null() }
+    if frame_match(c, name, r"^(?!\.)[^/\\:\0]+\.html$")? { name } else { c.null() }
+}

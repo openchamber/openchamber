@@ -1,0 +1,100 @@
+namespace server
+
+// Keep recovery failures independent of the live SSE connection.
+priv struct Recovery {
+    pub core: http.ClientReactorCore,
+    pub handles: Vec<http.BodyHandle>,
+    pub read: ocsync.Read,
+    pub committed: bool = false,
+}
+
+priv const RECOVERY_ID: u64 = std.u64.MAX - 1
+
+priv fn close_refresh(move r: Recovery) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    r.handles.drain_with { move body => let _ = r.core.submit_close(move body, true, std.sys.Clock.now()) }
+    r.core.shutdown()
+}
+
+priv fn stop_refresh(mut e: Events, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let old = std.mem.replace(mut e.recovery, Vec.new_linear<Recovery>())
+    old.drain_with { move r =>
+        pages.with_mutex { mut p =>
+            p.buffers.cancel(RECOVERY_ID)
+            let _ = p.activity.finish(r.read, .None)
+        }
+        close_refresh(move r)
+    }
+}
+
+priv fn refresh_feed(mut p: Pages, read: ocsync.Read, data: [u8], done: bool, now: u64) -> (bool, bool) needs { std.sys.Fs, std.sys.Clock } {
+    let progress = p.buffers.feed(RECOVERY_ID, data, done)
+    let committed = false
+    if progress is .Ready {
+        let (_, stored) = filter_active(mut p.buffers, mut p.quiet, mut p.activity, read, RECOVERY_ID, now / 1000000)
+        committed = stored
+        // Windows still show what they knew before the connection was lost.
+        if committed { p.routing_events.push(r#"{"type":"openchamber:session-statuses-ready","properties":{}}"#) }
+    }
+    (progress is .More, committed)
+}
+
+priv fn advance_refresh(mut r: Recovery, pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u64) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    let _ = r.core.poll_once(.Some(0)) ?? return false
+    let batch = r.core.take_events()
+    let more = true
+    batch.drain_with { move event =>
+        match move event {
+            .Opened { response, .. } => {
+                let (status, headers, body) = response.into_parts()
+                more = status == 200 && (headers.get("content-type") ?? "").starts_with("application/json") &&
+                    r.core.submit_read(body, 65536, now).is_ok()
+                r.handles.push_linear(move body)
+            }
+            .ReadDone { chunk, .. } => {
+                let (left, committed) = pages.with_mutex { mut p =>
+                    let result = refresh_feed(mut p, r.read, chunk.data, chunk.done, now)
+                    if result.1 { node_window_notice(mut p,"{\"type\":\"$STATUSES_READY\",\"properties\":{}}") }
+                    result
+                }
+                more = left
+                if committed { r.committed = true }
+                if more { for body in r.handles { more = r.core.submit_read(body, 65536, now).is_ok() } }
+            }
+            .Closed { .. } | .OpenFailed { .. } | .ReadFailed { .. } => more = false,
+        }
+    }
+    more
+}
+
+priv fn refresh(mut e: Events, pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: Access, now: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    if e.refresh_at != 0 && now >= e.refresh_at {
+        e.refresh_at = now + e.refresh_delay
+        if refusal(config, config.root, false).is_some() { return }
+        let req = opencode_send(config, pages, signed_request(config, "/api/session/active", .None) ?? return) ?? return
+        let cfg = e.core.config()
+        let prep = cfg.prepare_request(req.with_timeout(page_timeout()).with_max_response_bytes(16777216), .None, ["127.0.0.1"]) ?? return
+        let core = http.ClientReactorCore.open(cfg) ?? { prep.zeroize(); return }
+        let read = pages.with_mutex { mut p =>
+            if !p.buffers.begin(RECOVERY_ID, ocproxy.Projection { path: "/api/session/active" }) { return Option<ocsync.Read>.None }
+            .Some(p.activity.begin())
+        }
+        let .Some(snapshot) = read else { prep.zeroize(); core.shutdown(); return }
+        let _ = core.submit_open(move prep, now)
+        e.refresh_at = 0
+        e.recovery.push_linear(Recovery { core, handles: Vec.new_linear<http.BodyHandle>(), read: snapshot })
+    }
+    let more = true
+    let retry = false
+    for r in mut e.recovery {
+        more = advance_refresh(mut r, pages, now)
+        retry = !more && !r.committed
+    }
+    if !more { stop_refresh(mut e, pages) }
+    if retry {
+        e.refresh_at = now + e.refresh_delay
+        e.refresh_delay = std.num.min(e.refresh_delay * 2, 15000000000)
+    }
+}

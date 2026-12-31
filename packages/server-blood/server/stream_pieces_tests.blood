@@ -1,0 +1,196 @@
+namespace server
+
+priv fn stream_of(sizes: Vec<(str, u64)>) -> str {
+    let text = ""
+    for (id, size) in sizes { text.push("data: {\"type\":\"x\",\"data\":{\"sessionID\":\"$id\",\"text\":\"${std.text.repeat("y", size)}\"}}\n\n") }
+    text
+}
+
+// Asks as refill does, for a reader with room.
+priv fn stream_room(mut places: ChatPlaces, mut filter: ChatStreamFilter, config: Access, now: u64) -> Option<std.bytes.Bytes> {
+    filter.due = true
+    stream_piece(mut places, mut filter, config, now)
+}
+
+priv fn stream_rest(mut places: ChatPlaces, mut filter: ChatStreamFilter, config: Access) -> str {
+    let got = ""
+    loop {
+        let .Some(piece) = stream_room(mut places, mut filter, config, 0) else { return "broken" }
+        if piece.len() == 0 { return got }
+        assert piece.len() <= STREAM_PIECE
+        got.push(piece.to_str() ?? "not text")
+    }
+}
+
+priv fn stream_places() -> ChatPlaces {
+    let places = ChatPlaces { roots: ["/a", "/b"] }
+    for (id, folder) in [("ses_a", "/a"), ("ses_b", "/b"), ("ses_no", "/c")] { places.known.insert(id.clone(), ChatPlace { directory: folder.clone() }) }
+    places.streams.insert(7, ChatStreamFilter { conn: http.ConnId { slot: 7, gen: 1 } })
+    places
+}
+
+test "relay SSE retains the folder check across a delayed delta and drains at the deadline" {
+    provide { std.sys.Host, std.os.Libc } {
+        let config = Access { port: 0, token: "", root: "/a", upstream: 0, managed: true }
+        let places = stream_places()
+        let .Some(filter) = places.streams.remove(7) else { assert false; return }
+        filter.deltas.enabled = true
+        places.streams.insert(7, move filter)
+        let first = "data: {\"type\":\"session.reasoning.delta\",\"data\":{\"sessionID\":\"ses_b\",\"assistantMessageID\":\"m\",\"delta\":\"a\"}}\n\n"
+        let second = first.replace("\"a\"", "\"b\"")
+        let raw = "$first$second"
+        stream_events(mut places, config, 7, raw, http.FlightId.new(1), 1, false, 1)
+        let .Some(reader) = places.streams.remove(7) else { assert false; return }
+        let chunk = stream_room(mut places, mut reader, config, 1) ?? std.bytes.Bytes.new()
+        assert (chunk.to_str() ?? "") == first
+        places.streams.insert(7, move reader)
+        assert stream_look(places) == .Some(40000001)
+        assert !stream_waits(mut places, 7, 40000000)
+        assert stream_waits(mut places, 7, 40000001)
+        places.roots = ["/a"]
+        let .Some(delayed) = places.streams.remove(7) else { assert false; return }
+        let blocked = stream_room(mut places, mut delayed, config, 40000001) ?? std.bytes.Bytes.new()
+        assert blocked.is_empty() && delayed.waiting == 0 && delayed.deltas.deadline() == 0
+    }
+}
+
+test "a large event goes out in pieces and nothing of a closed folder with it" {
+    provide { std.sys.Host, std.os.Libc } {
+        let places = stream_places()
+        let config = Access { port: 0, token: "", root: "/a", upstream: 0, managed: true }
+        let raw = stream_of([("ses_a", 600000), ("ses_no", 300000), ("ses_b", 5), ("ses_a", 70000)])
+        let bytes: [u8] = raw
+        let at: u64 = 0
+        // Chunks that also end between the two line breaks of an event.
+        let first = stream_of([("ses_a", 600000)]).len()
+        for end in [first - 1, first, bytes.len() - 1, bytes.len()] {
+            stream_events(mut places, config, 7, bytes[at..end], http.FlightId.new(1), 1, false, 0)
+            at = end
+        }
+        assert stream_waits(mut places, 7, 0) && stream_due(places)
+        let .Some(filter) = places.streams.remove(7) else { assert false; return }
+        assert stream_rest(mut places, mut filter, config) == stream_of([("ses_a", 600000), ("ses_b", 5), ("ses_a", 70000)])
+        assert filter.waiting == 0 && filter.out.is_empty() && !filter.due
+        places.streams.insert(7, move filter)
+        assert !stream_waits(mut places, 7, 0) && !stream_due(places)
+    }
+}
+
+test "a folder that closes takes its waiting events along" {
+    provide { std.sys.Host, std.os.Libc } {
+        let config = Access { port: 0, token: "", root: "/a", upstream: 0, managed: true }
+        for begun in [false, true] {
+            let places = stream_places()
+            let raw = stream_of(if begun { [("ses_b", 200000), ("ses_a", 5)] } else { [("ses_a", 5), ("ses_b", 200000), ("ses_a", 6)] })
+            stream_events(mut places, config, 7, raw, http.FlightId.new(1), 1, false, 0)
+            let .Some(filter) = places.streams.remove(7) else { assert false; return }
+            if begun { assert stream_piece(mut places, mut filter, config, 0).is_some() }
+            places.roots = ["/a"]
+            let want = if begun { "broken" } else { stream_of([("ses_a", 5), ("ses_a", 6)]) }
+            assert stream_rest(mut places, mut filter, config) == want
+        }
+    }
+}
+
+priv fn stream_taken(mut places: ChatPlaces) -> ChatStreamFilter {
+    places.streams.remove(7) ?? ChatStreamFilter { conn: http.ConnId { slot: 7, gen: 1 }, broken: true }
+}
+
+test "a forgotten chat pauses its reader until the folder is known again" {
+    provide { std.sys.Host, std.os.Libc } {
+        let config = Access { port: 0, token: "", root: "/a", upstream: 0, managed: true }
+        let raw = stream_of([("ses_a", 100000), ("ses_b", 5), ("ses_a", 6)])
+        let places = stream_places()
+        stream_events(mut places, config, 7, raw, http.FlightId.new(1), 1, false, 0)
+        let filter = stream_taken(mut places)
+        let got = (stream_piece(mut places, mut filter, config, 0) ?? std.bytes.Bytes.new()).to_str() ?? ""
+        assert got.len() == STREAM_PIECE
+        places.known.clear()
+        places.roots = ["/a"]
+        // Half of the first event is out. Nothing more goes before its folder is known, and the reader only looks now and then.
+        assert stream_rest(mut places, mut filter, config) == "" && places.wanted.contains("ses_a") && !filter.broken
+        places.streams.insert(7, move filter)
+        assert stream_look(places) == .Some(STREAM_LOOK)
+        assert stream_waits(mut places, 7, STREAM_LOOK - 1) && !stream_due(places)
+        assert stream_waits(mut places, 7, STREAM_LOOK) && stream_due(places)
+        filter = stream_taken(mut places)
+        chat_learn(mut places, "ses_a", "/a", "")
+        got.push(stream_rest(mut places, mut filter, config))
+        assert got == stream_of([("ses_a", 100000)]) && places.wanted.contains("ses_b")
+        // The folders change once more during the pause.
+        chat_learn(mut places, "ses_b", "/b", "")
+        places.roots = ["/a", "/b"]
+        places.known.insert("ses_a", ChatPlace { directory: "/c" })
+        got.push(stream_rest(mut places, mut filter, config))
+        assert got == stream_of([("ses_a", 100000), ("ses_b", 5)])
+        assert filter.waiting == 0 && filter.out.is_empty() && filter.look == 0
+    }
+}
+
+test "an event whose folder cannot be confirmed does not go out" {
+    provide { std.sys.Host, std.os.Libc } {
+        let config = Access { port: 0, token: "", root: "/a", upstream: 0, managed: true }
+        let gone = "data: {\"type\":\"session.deleted\",\"data\":{\"sessionID\":\"ses_b\"}}\n\n"
+        let named = "data: {\"type\":\"session.deleted\",\"data\":{\"sessionID\":\"ses_b\",\"title\":\"t\"}}\n\n"
+        let moved = "data: {\"type\":\"session.updated\",\"data\":{\"sessionID\":\"ses_b\",\"location\":{\"directory\":\"/a\"}}}\n\n"
+        for (raw, absent, want) in [(stream_of([("ses_b", 5)]), false, ""), (moved, false, ""), (gone.clone(), false, gone.clone()),
+            (stream_of([("ses_b", 5), ("ses_b", 6)]), true, ""), (gone.clone(), true, gone),
+            (named.clone(), false, ""), (named, true, "")] {
+            let places = stream_places()
+            stream_events(mut places, config, 7, raw, http.FlightId.new(1), 1, false, 0)
+            let filter = stream_taken(mut places)
+            assert filter.out.len() > 0
+            places.known.clear()
+            places.roots = ["/a"]
+            if absent { places.absent.insert("ses_b", 10) }
+            assert stream_rest(mut places, mut filter, config) == want
+            // The stream ends only when no answer came in time.
+            assert stream_room(mut places, mut filter, config, CHAT_WAIT - 1).is_some()
+            assert stream_room(mut places, mut filter, config, CHAT_WAIT).is_none() == (want.is_empty() && !absent)
+        }
+    }
+}
+
+test "a reader without room does not start its pause" {
+    provide { std.sys.Host, std.os.Libc } {
+        let config = Access { port: 0, token: "", root: "/a", upstream: 0, managed: true }
+        let raw = stream_of([("ses_a", 5)])
+        let places = stream_places()
+        stream_events(mut places, config, 7, raw, http.FlightId.new(1), 1, false, 0)
+        let filter = stream_taken(mut places)
+        places.known.clear()
+        places.roots = ["/a"]
+        // Events that arrive ask for a piece too. However late, they set no time to look and do not end the stream.
+        for now in [1u64, 2 * CHAT_WAIT] {
+            assert (stream_piece(mut places, mut filter, config, now) ?? std.bytes.Bytes.new()).len() == 0
+            assert filter.look == 0 && filter.until == 0 && !filter.broken && places.wanted.contains("ses_a")
+        }
+        // The five seconds start with the room.
+        let from = 2 * CHAT_WAIT
+        assert stream_room(mut places, mut filter, config, from).is_some() && filter.look == from + STREAM_LOOK
+        assert stream_room(mut places, mut filter, config, from + CHAT_WAIT - 1).is_some()
+        // An event that arrives during the pause does not start the time again. refill looks at once.
+        assert stream_piece(mut places, mut filter, config, from + CHAT_WAIT - 1).is_some()
+        assert filter.look == 0 && filter.until == from + CHAT_WAIT
+        places.streams.insert(7, move filter)
+        assert stream_waits(mut places, 7, from + CHAT_WAIT - 1) && stream_due(places)
+        filter = stream_taken(mut places)
+        assert stream_room(mut places, mut filter, config, from + CHAT_WAIT).is_none()
+    }
+}
+
+test "folders that change without a forgotten chat pause nobody" {
+    provide { std.sys.Host, std.os.Libc } {
+        let config = Access { port: 0, token: "", root: "/a", upstream: 0, managed: true }
+        let raw = stream_of([("ses_a", 5), ("ses_b", 5)])
+        for same in [false, true] {
+            let places = stream_places()
+            stream_events(mut places, config, 7, raw, http.FlightId.new(1), 1, false, 0)
+            let filter = stream_taken(mut places)
+            // Without a change nothing is asked, even of a forgotten chat.
+            if same { places.known.clear() } else { places.roots = ["/b", "/a"] }
+            assert stream_rest(mut places, mut filter, config) == raw
+            assert places.wanted.is_empty() && stream_look(places).is_none()
+        }
+    }
+}

@@ -1,0 +1,324 @@
+namespace ocsettings
+
+test "behavior edits cannot overwrite unrelated preferences or partially apply invalid input" {
+    let change = std.json.Value.parse(r#"{"responseStyleEnabled":true,"globalBehaviorPrompt":"brief"}"#) ?? .Null
+    assert behavior_update(change) == .Some(change.clone())
+    let snapshot = r#"{"themeId":"dark","globalBehaviorPrompt":"brief","responseStyleEnabled":true}"#
+    assert behavior_view(snapshot) == .Some(r#"{"globalBehaviorPrompt":"brief","responseStyleEnabled":true}"#)
+    assert behavior_update(std.json.Value.parse(snapshot) ?? .Null).is_none()
+    assert behavior_update(std.json.Value.parse(r#"{"globalBehaviorPrompt":"brief","responseStyleEnabled":"yes"}"#) ?? .Null).is_none()
+}
+
+priv fn symlink_case(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = std.path.join(root, "profile")
+    std.sys.Fs.make_dir_all(dir)?
+    let reader = Reader.new(dir)
+    let settings = std.path.join(dir, "settings.json")
+    let preferences = std.path.join(dir, "preferences.json")
+    let other = std.path.join(root, "other")
+    let link = std.path.join(dir, "next")
+    std.sys.write_text(other, "{\"pwaAppName\":\"foreign\",\"version\":1,\"fields\":{\"themeId\":{\"value\":\"foreign\"}}}")?
+    std.sys.Fs.symlink(other, settings)?
+    std.sys.Fs.symlink(other, preferences)?
+    let rejected = reader.read(Options {})
+    assert rejected.settings == .Unavailable
+    assert rejected.preferences == .Unavailable
+    assert !rejected.json.contains("foreign")
+    std.sys.Fs.remove(settings)?
+    std.sys.Fs.remove(preferences)?
+    std.sys.write_text(settings, "{\"pwaAppName\":\"local\"}")?
+    std.sys.write_text(preferences, "{\"version\":1,\"fields\":{\"themeId\":{\"value\":\"safe\"}}}")?
+    let accepted = reader.read(Options {})
+    assert accepted.settings == .Valid && accepted.preferences == .Valid
+    assert text(parsed(accepted), "pwaAppName") == "local"
+    assert text(parsed(accepted), "themeId") == "safe"
+    for path in [settings, preferences] {
+        std.sys.Fs.symlink(other, link)?
+        std.sys.Fs.rename(link, path)?
+        let swapped = reader.read(Options {})
+        assert swapped.settings == .Unavailable
+        assert swapped.json == accepted.json
+    }
+    assert reader.read(Options {}).preferences == .Unavailable
+}
+
+test "reject external symlinks on first open and on atomic replacement of either accepted file" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("ocsettings-") catch { std.sys.IoError { .. } => { assert false; return } }
+        defer temp.close_quiet()
+        symlink_case(temp.path()) catch { std.sys.IoError { .. } => { assert false } }
+    }
+}
+
+priv fn write(name: str, source: str) needs { std.sys.Fs } {
+    std.sys.write_text("/$name.json", source) catch { std.sys.IoError { .. } => { assert false } }
+}
+
+priv fn parsed(reader_result: Snapshot) -> std.json.Value {
+    std.json.Value.parse(reader_result.json) ?? .Null
+}
+
+test "missing files serve display defaults and no credentials" {
+    provide { std.sys.MemFs } {
+        let reader = Reader.new("/data")
+        let result = reader.read(Options {})
+        assert result.settings == .Missing
+        assert result.preferences == .Missing
+        let doc = std.json.Value.parse(result.json) ?? .Null
+        assert text(doc, "inputHistoryScope") == "session"
+        assert text(doc, "lightThemeId") == "openchamber-light"
+        assert field(doc, "inputHistoryLimit").encode() == "40"
+        assert field(doc, "hasDesktopUiPassword") == .Bool(false)
+        assert field(doc, "notifyOnCompletion") == .Bool(true)
+        assert field(doc, "pinnedDirectories").encode() == "[]"
+    }
+}
+
+test "a valid profile owns the whole profile, invalid sources keep independent snapshots" {
+    provide { std.sys.MemFs } {
+        let reader = Reader.new("/")
+        write("settings", "{\"defaultModel\":\" p/old \",\"locale\":\"uk\",\"messageSearchEnabled\":false}")
+        let first = reader.read(Options {})
+        assert first.settings == .Valid
+        assert text(parsed(first), "defaultModel") == "p/old"
+        write("preferences", "{\"version\":1,\"fields\":{\"themeId\":{\"value\":\"A\",\"surfaces\":{\"mobile\":{\"value\":\"B\"}}},\"defaultModel\":{\"updatedAt\":9},\"messageSearchEnabled\":{\"value\":true}}}")
+        let next = reader.read(Options { surface: "mobile", outbound_proxy: true })
+        assert next.preferences == .Valid
+        let doc = parsed(next)
+        assert text(doc, "themeId") == "B"
+        assert field(doc, "locale").is_null()
+        assert field(doc, "messageSearchEnabled") == .Bool(false)
+        assert field(doc, "outboundProxySupported") == .Bool(false)
+        write("settings", "{\"messageSearchEnabled\":true}")
+        write("preferences", "{\"version\":1,\"fields\":{\"themeId\":{\"surfaces\":{\"watch\":{\"value\":\"bad\"}}}}}")
+        let broken = reader.read(Options {})
+        assert broken.preferences == .Invalid
+        assert text(parsed(broken), "themeId") == "A"
+        assert field(parsed(broken), "messageSearchEnabled") == .Bool(true)
+        write("settings", "{\"messageSearchEnabled\":false,\"inputHistoryLimit\":0}")
+        write("preferences", "{\"version\":1,\"fields\":{\"locale\":{\"value\":\"uk\"}}}")
+        let recovered = reader.read(Options {})
+        assert recovered.settings == .Invalid
+        assert recovered.preferences == .Valid
+        assert text(parsed(recovered), "locale") == "uk"
+        assert field(parsed(recovered), "messageSearchEnabled") == .Bool(true)
+    }
+}
+
+test "malformed files do not become accepted settings or replace a valid source" {
+    provide { std.sys.MemFs } {
+        let reader = Reader.new("/")
+        write("settings", "\u{feff}{\"themeId\":\"kept\"}")
+        assert reader.read(Options {}).settings == .Valid
+        for raw in ["{", "[]", "false", "null", "{\"queueModeEnabled\":1}", "{\"locale\":\"bad\"}", "{\"inputHistoryLimit\":1.5}"] {
+            write("settings", raw)
+            let result = reader.read(Options {})
+            assert result.settings == .Invalid
+            assert text(parsed(result), "themeId") == "kept"
+        }
+        write("settings", "\u{0} \n\u{0}")
+        assert reader.read(Options {}).settings == .Blank
+        assert (std.sys.Fs.read_text("/settings.json") ?? "") == "\u{0} \n\u{0}"
+    }
+}
+
+test "surface reads skip unpublished migrations while base reads apply them" {
+    provide { std.sys.MemFs } {
+        let reader = Reader.new("/")
+        write("settings", "{\"locale\":\"fr\",\"notifyOnQuestion\":false}")
+        write("preferences", "{")
+        let web = reader.read(Options { surface: "web" })
+        assert web.preferences == .Invalid
+        let doc = parsed(web)
+        assert text(doc, "locale") == "fr"
+        assert field(doc, "notifyOnQuestion") == .Bool(false)
+        for key in ["notifyOnCompletion", "notificationTemplates", "lightThemeId", "darkThemeId"] {
+            assert doc.get_view(key).is_none()
+        }
+        let base = parsed(reader.read(Options {}))
+        assert text(base, "darkThemeId") == "openchamber-dark"
+        assert field(base, "notifyOnCompletion") == .Bool(true)
+        write("preferences", "{\"version\":1,\"fields\":{}}")
+        let repaired = parsed(reader.read(Options { surface: "web" }))
+        assert field(repaired, "notifyOnCompletion") == .Bool(true)
+        assert repaired.get_view("locale").is_none()
+    }
+}
+
+test "deep unknown fields preserve accepted values and malformed nested JSON fails validation" {
+    provide { std.sys.MemFs } {
+        let reader = Reader.new("/")
+        let prefix = "{\"locale\":\"uk\",\"messageSearchEnabled\":false,\"extra\":"
+        let suffix = "}"
+        for _ in 0..130 {
+            prefix.push("[")
+            suffix = "]$suffix"
+        }
+        write("settings", "${prefix}0$suffix")
+        let web = reader.read(Options { surface: "web" })
+        assert web.settings == .Valid
+        assert text(parsed(web), "locale") == "uk"
+        assert field(parsed(web), "messageSearchEnabled") == .Bool(false)
+        write("settings", "${prefix}0,$suffix")
+        let broken = reader.read(Options {})
+        assert broken.settings == .Invalid
+        assert text(parsed(broken), "locale") == "uk"
+    }
+}
+
+test "redact nested and legacy credentials, ignore forged availability fields" {
+    provide { std.sys.MemFs } {
+        let reader = Reader.new("/")
+        write("settings", "{\"desktopUiPassword\":\" secret \",\"namedTunnelToken\":\"secret\",\"managedRemoteTunnelToken\":null,\"managedRemoteTunnelPresetTokens\":{\"a\":\"secret\"},\"namedTunnelPresets\":[{\"id\":\"a\",\"name\":\"A\",\"token\":\"secret\",\"hostname\":\"https://user:secret@HOST.net/path\"}],\"hasManagedRemoteTunnelToken\":true,\"unknown\":\"secret\",\"notificationTemplates\":{\"completion\":{\"title\":\"done\",\"other\":\"secret\"}},\"favoriteModels\":[{\"providerID\":\"p\",\"modelID\":\"m\",\"key\":\"secret\"}],\"agentWorkflowFeatureAvailable\":false}")
+        let result = reader.read(Options {})
+        assert result.settings == .Valid
+        assert !result.json.contains("secret")
+        let doc = parsed(result)
+        assert field(doc, "hasDesktopUiPassword") == .Bool(true)
+        assert field(doc, "hasManagedRemoteTunnelToken") == .Bool(false)
+        assert field(doc, "agentWorkflowFeatureAvailable") == .Bool(true)
+        assert text(field(doc, "managedRemoteTunnelPresets").at(0) ?? .Null, "hostname") == "host.net"
+    }
+}
+
+test "legacy fields migrate without writing, first project becomes active and membership follows its path" {
+    provide { std.sys.MemFs } {
+        let reader = Reader.new("/")
+        let raw = "{\"themeId\":\"night\",\"themeVariant\":\"dark\",\"queueModeEnabled\":false,\"savePastedImagesAsFiles\":true,\"gitChangesViewMode\":\"flat\",\"agentControlToolEnabled\":false,\"namedTunnelToken\":\"abc\",\"projects\":[{\"id\":\"old\",\"path\":\"/a\",\"label\":\" A \",\"labelSource\":\"auto\"},{\"id\":\"two\",\"path\":\"/a\"}],\"collapsedProjects\":[\"old\"],\"projectRemovalVersions\":{\"path_L2E\":5,\"bad\":55}}"
+        write("settings", raw)
+        let doc = parsed(reader.read(Options {}))
+        assert text(doc, "darkThemeId") == "night"
+        assert text(doc, "gitChangesViewMode") == "tree"
+        assert text(doc, "followUpBehavior") == "steer"
+        assert text(doc, "attachmentSaveMode") == "pasted-images"
+        assert field(doc, "agentScheduleToolEnabled") == .Bool(false)
+        assert field(doc, "hasManagedRemoteTunnelToken") == .Bool(true)
+        assert text(doc, "activeProjectId") == "path_L2E"
+        assert field(doc, "projectMembershipRevision").encode() == "5"
+        assert field(doc, "projects").len() == 1
+        let project = field(doc, "projects").at(0) ?? .Null
+        assert field(project, "sidebarCollapsed") == .Bool(true)
+        assert field(project, "membershipVersion").encode() == "5"
+        assert (std.sys.Fs.read_text("/settings.json") ?? "") == raw
+    }
+}
+
+test "a section keeps its waits-for-you filter when it is saved" {
+    let sections = r#"[{"id":"mine","kind":"custom","name":"Mine","filter":{"states":["waiting-on-you","running","other"],"exclude":{"states":["waiting-on-you"]}}}]"#
+    let saved = records("sidebarSections", std.json.Value.parse(sections) ?? .Null) ?? .Null
+    let filter = field(saved.at(0) ?? .Null, "filter")
+    assert field(filter, "states").encode() == r#"["waiting-on-you","running"]"#
+    assert field(field(filter, "exclude"), "states").encode() == r#"["waiting-on-you"]"#
+}
+
+priv fn budget_key(key: str) -> bool { key == "sessionGoalDefaultBudget" || key == "themeVariant" }
+
+test "a goal budget below 1 is ignored, and a stored one does not block other settings" {
+    let half = std.json.Value.parse(r#"{"sessionGoalDefaultBudget":0.5,"themeVariant":"dark"}"#)?
+    let stored = r#"{"sessionGoalDefaultBudget":50000}"#
+    let kept = r#"{"version":1,"fields":{"sessionGoalDefaultBudget":{"value":50000,"updatedAt":1}}}"#
+    let (next, prefs) = merge_settings(stored, kept, half, Options {}, 2, budget_key)?
+    assert next == r#"{"sessionGoalDefaultBudget":50000,"themeVariant":"dark"}"#
+    assert field(field(std.json.Value.parse(prefs)?, "fields"), "sessionGoalDefaultBudget").encode() == r#"{"value":50000,"updatedAt":1}"#
+    provide { std.sys.MemFs } {
+        let old = r#"{"sessionGoalDefaultBudget":0.5}"#
+        let profile = r#"{"version":1,"fields":{"sessionGoalDefaultBudget":{"value":0.5,"updatedAt":1}}}"#
+        write("settings", old)
+        write("preferences", profile)
+        let reader = Reader.new("/")
+        let result = reader.read(Options {})
+        assert result.settings == .Valid && result.preferences == .Valid
+        assert parsed(result).get_view("sessionGoalDefaultBudget").is_none()
+        let change = std.json.Value.parse(r#"{"sessionGoalDefaultBudget":75000.9,"themeVariant":"dark"}"#)?
+        let (replaced, _) = merge_settings(old, profile, change, Options {}, 2, budget_key)?
+        assert replaced == r#"{"sessionGoalDefaultBudget":75000,"themeVariant":"dark"}"#
+        write("settings", r#"{"sessionGoalDefaultBudget":0}"#)
+        assert reader.read(Options {}).settings == .Invalid
+    }
+}
+
+priv fn some_profile(key: str) -> bool {
+    key.starts_with("sessionCost") || key == "smallModelOverride" || key == "smallModelVariant" || key == "attachmentSaveMode" || budget_key(key)
+}
+
+priv fn usable_text(raw: str) -> str { usable_update(std.json.Value.parse(raw) ?? .Null, some_profile).encode() }
+
+test "one bad field is left out and the rest of the update is saved" {
+    for bad in [r#""sessionGoalDefaultBudget":0"#, r#""sessionGoalDefaultBudget":"5""#, r#""lastDirectory":42"#, r#""activeProjectId":"""#,
+        r#""projects":"all""#, r#""projectRemovals":[]"#, r#""skillCatalogs":{}"#, r#""agentWorkflowAutoApprove":"yes""#,
+        r#""desktopUiPassword":42"#, r#""nodeAgentSlots":3"#, r#""unknown":true"#, r#""agentWorkflowFeatureAvailable":true"#] {
+        assert usable_text("{$bad,\"themeVariant\":\"dark\"}") == r#"{"themeVariant":"dark"}"#
+    }
+    assert usable_text(r#"{"savePastedImagesAsFiles":false}"#) == r#"{"attachmentSaveMode":"none"}"#
+    assert usable_text(r#"{"savePastedImagesAsFiles":true,"attachmentSaveMode":"all"}"#) == r#"{"attachmentSaveMode":"all"}"#
+}
+
+test "a usable setting of another owner and a bad catalog row still refuse the update" {
+    for raw in [r#"{"themeVariant":"dark","agentWorkflowAutoApprove":true}"#, r#"{"desktopUiPassword":"secret"}"#,
+        r#"{"desktopLanAccessEnabled":true}"#, r#"{"themeVariant":"dark","themeVariant":"light"}"#] {
+        assert !accepts_update(usable_update(std.json.Value.parse(raw) ?? .Null, some_profile), Options {}, some_profile)
+    }
+    let rows = std.json.Value.parse(r#"{"skillCatalogs":[{"id":"a","label":"A","source":"o/r"},{"id":"b"}]}"#)?
+    assert !local_update(usable_update(rows, some_profile), false, some_profile)
+}
+
+test "settings of the machine, its tunnel and its agents are saved and read back" {
+    let wanted = r#"{"opencodeBinary":"/opt/opencode","useGlobalOpenCodeService":false,"securityScopedBookmarks":["b"],"pinnedDirectories":["/work"],"desktopKeepAwakeEnabled":true,"desktopMinimizeToTrayEnabled":true,"desktopMacMenuBarEnabled":false,"desktopLinuxNativeFrame":true,"githubClientId":"gh","githubScopes":"repo","gitlabClientId":"gl","defaultGitIdentityId":"work","permissionDefaultMode":"safety","agentScheduleToolEnabled":false,"agentWebToolEnabled":false,"browserProvider":"builtin","agentNotifyToolEnabled":false,"agentUsageToolEnabled":false,"agentTerminalToolEnabled":false,"agentActionsToolEnabled":false,"agentImageToolEnabled":false,"agentSecretToolEnabled":false,"agentMemoryToolEnabled":false,"agentMemoryDreamingEnabled":true,"agentMemoryDreamingVariant":"high","agentKnowledgeToolEnabled":false,"leadsAutoCompact":true,"isolatedSpacesEnabled":true,"isolatedSpacesSshHost":"dev@host","autoDeleteEnabled":true,"autoDeleteAfterDays":30,"machinePreviewDomain":"dev.example.com","sessionRetentionOnlyArchived":true,"sessionRetentionIncludeInWork":true,"sessionRetentionAction":"delete","mergedWorktreeCleanupEnabled":true,"worktreeArchiveOnDoneEnabled":true,"openInAppId":"zed","sttProvider":"openai-compatible","sttOpencodeModel":"p/m","sttServerUrl":"https://stt.example.com","sttEndpointPath":"/v1","sttKeyProvider":"p","sttModel":"whisper","sttLocalModel":"small","tunnelProvider":"ngrok","tunnelMode":"managed-local","tunnelHttpsPort":8443,"tunnelBootstrapTtlMs":120000,"tunnelSessionTtlMs":600000,"managedLocalTunnelConfigPath":"/etc/tunnel.yml","managedRemoteTunnelHostname":"dev.example.com","managedRemoteTunnelSelectedPresetId":"one","agentImageModel":"p/m","agentMemoryDreamingModel":"p/m","isolatedSpacesIdleStop":{"enabled":true,"hours":4}}"#
+    provide { std.sys.MemFs } {
+        for key in keys_of(std.json.Value.parse(wanted)?) {
+            let value = field(std.json.Value.parse(wanted)?, key)
+            let change = std.json.object()
+            change.push(key, value)
+            let update = usable_update(change.finish(), some_profile)
+            if !accepts_update(update, Options {}, some_profile) { std.test.fail_msg("$key refused") }
+            let (next, _) = merge_settings("{}", "", update, Options {}, 7, some_profile)?
+            write("settings", next)
+            let reader = Reader.new("/")
+            let shown = parsed(reader.read(Options {}))
+            if field(shown, key) != value { std.test.fail_msg("$key: ${field(shown, key).encode()}") }
+        }
+        // The token is kept and never shown.
+        let update = std.json.Value.parse(r#"{"managedRemoteTunnelToken":" fixture-token "}"#)?
+        assert accepts_update(usable_update(update, some_profile), Options {}, some_profile)
+        let (kept, _) = merge_settings("{}", "", update, Options {}, 7, some_profile)?
+        assert kept == r#"{"managedRemoteTunnelToken":"fixture-token"}"#
+        write("settings", kept)
+        let reader = Reader.new("/")
+        let shown = parsed(reader.read(Options {}))
+        assert field(shown, "hasManagedRemoteTunnelToken") == .Bool(true) && !shown.encode().contains("fixture-token")
+    }
+    // What web refuses is left out here too, and an empty choice clears the stored one.
+    for raw in [r#"{"permissionDefaultMode":"everything"}"#, r#"{"tunnelHttpsPort":70000}"#, r#"{"openInAppId":""}"#, r#"{"agentWebToolEnabled":"no"}"#,
+        r#"{"sessionRetentionAction":"drop"}"#, r#"{"isolatedSpacesSshHost":"-oProxyCommand=x"}"#] { assert usable_text(raw) == "{}" }
+    let (cleared, _) = merge_settings(r#"{"defaultGitIdentityId":"work","themeVariant":"dark"}"#, "",
+        std.json.Value.parse(r#"{"defaultGitIdentityId":""}"#)?, Options {}, 7, some_profile)?
+    assert cleared == r#"{"themeVariant":"dark"}"#
+}
+
+test "an empty small model clears the stored choice" {
+    let old = r#"{"smallModelOverride":"p/m","smallModelVariant":"high","themeVariant":"dark"}"#
+    let update = std.json.Value.parse(r#"{"smallModelOverride":"","smallModelVariant":null}"#)?
+    let (next, prefs) = merge_settings(old, "", usable_update(update, some_profile), Options {}, 7, some_profile)?
+    assert next == r#"{"themeVariant":"dark"}"#
+    assert !prefs.contains("p/m") && !prefs.contains("high")
+}
+
+test "a cost warning at or above the critical amount changes neither stored amount" {
+    let old = r#"{"sessionCostWarnThreshold":3,"sessionCostCriticalThreshold":9}"#
+    for (raw, expected) in [(r#"{"sessionCostWarnThreshold":9,"themeVariant":"dark"}"#, r#"{"sessionCostWarnThreshold":3,"sessionCostCriticalThreshold":9,"themeVariant":"dark"}"#),
+        (r#"{"sessionCostWarnThreshold":8}"#, r#"{"sessionCostWarnThreshold":8,"sessionCostCriticalThreshold":9}"#)] {
+        let (next, _) = merge_settings(old, "", std.json.Value.parse(raw)?, Options {}, 7, some_profile)?
+        assert next == expected
+    }
+    let (fresh, _) = merge_settings("{}", "", std.json.Value.parse(r#"{"sessionCostWarnThreshold":30}"#)?, Options {}, 7, some_profile)?
+    assert fresh == "{}"
+}
+
+test "notification templates are saved as sent" {
+    let raw = r#"{"notificationTemplates":{"completion":{"title":"Done","message":"{last_message}"}}}"#
+    let (next, prefs) = merge_settings("{}", "", usable_update(std.json.Value.parse(raw)?, notice_key), Options {}, 7, notice_key)?
+    assert next == raw
+    assert field(field(std.json.Value.parse(prefs)?, "fields"), "notificationTemplates").get_view("value").is_some()
+}
+
+priv fn notice_key(key: str) -> bool { key == "notificationTemplates" }

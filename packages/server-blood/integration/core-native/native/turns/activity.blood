@@ -1,0 +1,89 @@
+namespace core.turns
+
+// One book per managed launch. The listener precedes prompt admission.
+// A missed transition cannot be repaired by the next unrelated event.
+priv struct Activity {
+    revision: u64
+    pending: Map<str, str>
+    lost: bool
+}
+
+priv struct Change { kind: str, request: str, session: str }
+
+priv fn update_activity(mut state: Activity, change: Change) {
+    if state.lost { return }
+    if state.revision >= 9007199254740991 || change.kind == "" || change.kind == "worktree.resolved" {
+        state.lost = true
+        return
+    }
+    state.revision += 1
+    let opening = change.kind == "permission.asked" || change.kind == "form.created"
+    if !opening && change.kind != "permission.replied" && change.kind != "form.replied" && change.kind != "form.cancelled" { return }
+    let session = change.session
+    if change.request.is_empty() || session.len() > 128 || !valid_id(session, "ses_") {
+        state.lost = true
+        return
+    }
+    if opening {
+        if state.pending.contains(change.request) || state.pending.len() >= SEEN_LIMIT { state.lost = true; return }
+        state.pending.insert(change.request.clone(), session.clone())
+    } else if state.pending.remove(change.request) != .Some(session.clone()) {
+        state.lost = true
+    }
+}
+
+priv fn field(env: u64, obj: u64, name: str) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = core.napi.js_get(env, obj, name)?
+    if core.napi.js_type(env, value)? != .Text { return "" }
+    core.napi.js_str(env, value)?
+}
+
+// Never stringify an event: form answers and permission arguments are private.
+priv fn transition(env: u64, event: u64) -> Change needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = field(env, event, "type")?
+    let reply = match kind {
+        "permission.asked" | "form.created" => false,
+        "permission.replied" | "form.replied" | "form.cancelled" => true,
+        _ => return Change { kind, request: "", session: "" },
+    }
+    let data = core.napi.js_get(env, event, "data")?
+    if kind == "form.created" { data = core.napi.js_get(env, data, "form")? }
+    let key = "id"
+    if reply {
+        let tag = core.napi.js_type(env, core.napi.js_get(env, data, "requestID")?)?
+        if tag != .Null && tag != .Undefined { key = "requestID" }
+    }
+    Change { kind, request: field(env, data, key)?, session: field(env, data, "sessionID")? }
+}
+
+priv fn observe_activity(env: u64, book: u64, event: u64) needs { core.napi.Napi } {
+    let change = try { transition(env, event)? } catch {
+        core.napi.Thrown {} => {
+            let _ = core.napi.js_catch(env)
+            Change { kind: "", request: "", session: "" }
+        }
+    }
+    let rows = std.hot.box_take<Book>(book)
+    update_activity(mut rows.activity, change)
+    std.hot.box_put(book, move rows)
+}
+
+pub fn activity_read(book: u64) -> Option<(u64, Vec<str>)> {
+    if book == 0 { return .None }
+    let rows = std.hot.box_take<Book>(book)
+    let result = activity_snapshot(rows.activity)
+    std.hot.box_put(book, move rows)
+    result
+}
+
+priv fn activity_snapshot(state: Activity) -> Option<(u64, Vec<str>)> {
+    if state.lost { return .None }
+    let seen: Set<str> = Set.new()
+    let held: Vec<str> = []
+    for key in state.pending.keys_view() {
+        let session = state.pending.get(key) ?? return .None
+        if seen.insert(session.clone()) { held.push(session) }
+    }
+    held.sort()
+    .Some((state.revision, held))
+}

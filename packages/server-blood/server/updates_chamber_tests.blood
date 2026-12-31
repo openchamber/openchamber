@@ -1,0 +1,52 @@
+namespace server
+
+priv layer NativePin: UpdateInstaller {
+    fn run(args: Vec<str>) -> str {
+        assert(args == ["npm","install","-g","@openchamber/native@1.2.0"])
+        ""
+    }
+}
+
+priv layer RegistryPin: UpdateInstaller {
+    fn run(args: Vec<str>) -> str {
+        assert(args == ["npm","install","-g","@openchamber/web@2.11.3-canary.20261230.1"])
+        ""
+    }
+}
+
+test "registry installs use the server channel and enforce the Core floor" {
+    let feed = std.json.Value.parse(r#"{"tags":{"canary":"2.11.3-canary.20261230.1"},"requirements":{"2.11.3-canary.20261230.1":">=2.2.4"}}"#) ?? .Null
+    let query = std.json.Value.parse(r#"{"version":"9.9.9","currentVersion":"9.9.9","channel":"stable"}"#) ?? .Null
+    let host = UpdateRuntime { version:"2.11.2", manager:"npm", channel:"canary", cli:"2.2.3" }
+    provide { RegistryPin } {
+        assert(update_dispatch(host,feed,801,.Null).body.contains("npm install -g @openchamber/web@canary"))
+        assert(update_dispatch(host,feed,803,query).status == 409)
+        host.cli = "2.2.4"
+        assert(update_dispatch(host,feed,803,query).status == 200)
+        host.enterprise_hub = true
+        assert(update_dispatch(host,feed,803,query).status == 403)
+    }
+}
+
+test "only the selected native release reaches the installer" {
+    let feed = std.json.Value.parse(r#"{"tags":{"latest":"1.2.0"},"file":"/untrusted"}"#) ?? .Null
+    let query = std.json.Value.parse(r#"{"currentVersion":"9.9.9","version":"2.0.0"}"#) ?? .Null
+    let host = UpdateRuntime { version:"1.0.0", manager:"cli" }
+    provide { NativePin } {
+        assert(update_dispatch(host,feed,803,query).status == 200)
+        host.manager = "manual"
+        assert(update_dispatch(host,feed,803,query).status == 409)
+        host.manager = "foreground"
+        assert(update_dispatch(host,feed,803,query).status == 409)
+    }
+}
+
+test "channel order and OpenCode release floors" {
+    assert(update_order("2.0.0-canary.2.10","2.0.0-canary.2.9") is .Greater)
+    assert(update_order("2.0.0-canary.2.10","2.0.0-canary.2.9","status") is .Equal)
+    assert(update_order("v2.2.4-rc.3","2.2.4","release") is .Equal)
+    assert(update_order("2.2.4","2.2.4-rc.3","status") is .Greater)
+    assert(update_target("  v3.1.0-beta.2 ") == "3.1.0-beta.2")
+    assert(update_target("1.2.3;exit").is_empty())
+    assert(!update_canary("1.2.3-canary.4."))
+}

@@ -1,0 +1,148 @@
+namespace core
+
+priv fn gh_names(c: Call, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.get(c.arg(0), key)?
+    if key != "labels" && gh_missing(c, value)? { value = core.napi.js_list(c.env, [])? }
+    c.call(c.arg(3), c.undefined(), [value, c.string(key)?, c.arg(1)])?
+}
+
+priv fn gh_in(c: Call, list: u64, name: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_truthy(c.env, c.method(list, "includes", [name])?)?
+}
+
+pub fn gh_normalize_labels(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.object()?
+    if (core.napi.js_type(c.env, c.get(c.arg(0), "add")?)? is .Undefined) && (core.napi.js_type(c.env, c.get(c.arg(0), "remove")?)? is .Undefined) {
+        c.set(input, "labels", gh_names(c, "labels")?)?
+        return gh_normalized(c, input, input, c.arg(2))?
+    }
+    let add = gh_names(c, "add")?
+    let remove = gh_names(c, "remove")?
+    for name in gh_values(c, add)? {
+        if gh_in(c, remove, name)? { gh_bad_input(c, c.arg(4), "labels are invalid")? }
+    }
+    c.set(input, "addLabels", add)?
+    c.set(input, "removeLabels", remove)?
+    gh_normalized(c, input, gh_label_change(c, input)?, c.arg(2))?
+}
+
+priv fn gh_label_change(c: Call, input: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let add = c.get(input, "addLabels")?
+    let remove = c.get(input, "removeLabels")?
+    if !core.napi.js_truthy(c.env, add)? || !core.napi.js_truthy(c.env, remove)? {
+        core.napi.js_raise(c.env, "TypeError", "GitHub label change is missing")?
+    }
+    let out = c.object()?
+    c.set(out, "add", add)?
+    c.set(out, "remove", remove)?
+    out
+}
+
+pub fn gh_label_change_of(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_label_change(c, c.arg(0))? }
+
+priv fn gh_difference(c: Call, list: u64, exclude: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let values: Vec<u64> = []
+    for item in gh_values(c, list)? { if !gh_in(c, exclude, item)? { values.push(item) } }
+    core.napi.js_list(c.env, values)?
+}
+
+pub fn gh_change_from_set(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "add", gh_difference(c, c.arg(1), c.arg(0))?)?
+    c.set(out, "remove", gh_difference(c, c.arg(0), c.arg(1))?)?
+    out
+}
+
+pub fn gh_labels_match(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let labels = c.get(c.arg(1), "labels")?
+    if !(core.napi.js_type(c.env, labels)? is .Undefined) { return c.call(c.arg(2), c.undefined(), [c.arg(0), labels])? }
+    let change = gh_label_change(c, c.arg(1))?
+    for name in gh_values(c, c.get(change, "add")?)? { if !gh_in(c, c.arg(0), name)? { return c.boolean(false) } }
+    for name in gh_values(c, c.get(change, "remove")?)? { if gh_in(c, c.arg(0), name)? { return c.boolean(false) } }
+    c.boolean(true)
+}
+
+pub fn gh_issue_label_names(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let issues = gh_path(c, c.arg(0), ["rest", "issues"])?
+    let query = gh_project(c, c.arg(1), "issue_number", c.arg(2))?
+    c.set(query, "per_page", c.number(100.0)?)?
+    gh_await(c, try c.method(issues, "listLabelsOnIssue", [query]), c.undefined(), "github.labelNames", "")?
+}
+
+priv fn gh_label_data(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = gh_field(c, c.arg(0), "data")?
+    if !core.napi.js_is_array(c.env, data)? { gh_invalid(c, "GitHub returned an invalid label list")? }
+    data
+}
+
+pub fn gh_label_names(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let names: Vec<u64> = []
+    for label in gh_values(c, gh_label_data(c)?)? {
+        let name = gh_field(c, label, "name")?
+        if !gh_tag(c, name, "[object String]")? { return c.null() }
+        names.push(name)
+    }
+    core.napi.js_list(c.env, names)?
+}
+
+pub fn gh_write_issue_labels(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.object()?
+    c.set(frame, "client", c.arg(0))?
+    c.set(frame, "rejected", c.arg(4))?
+    c.set(frame, "issue", gh_project(c, c.arg(1), "issue_number", c.arg(2))?)?
+    let labels = c.get(c.arg(3), "labels")?
+    if !(core.napi.js_type(c.env, labels)? is .Undefined) { return gh_write_label(c, frame, "setLabels", labels)? }
+    let change = gh_label_change(c, c.arg(3))?
+    let add = c.get(change, "add")?
+    c.set(frame, "remove", c.get(change, "remove")?)?
+    c.set(frame, "index", core.napi.js_bigint(c.env, 0)?)?
+    c.set(frame, "changed", c.boolean(false))?
+    if core.napi.js_len(c.env, add)? > 0 { return gh_write_label(c, frame, "addLabels", add)? }
+    gh_remove_next(c, frame)?
+}
+
+priv fn gh_write_label(c: Call, frame: u64, method: str, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let query = c.method(core.napi.js_global(c.env, "Object")?, "assign", [c.object()?, c.get(frame, "issue")?])?
+    let remove = method == "removeLabel"
+    c.set(query, if remove { "name" } else { "labels" }, value)?
+    let args = core.napi.js_list(c.env, [c.get(frame, "client")?, c.string(method)?, query])?
+    let operation = c.closure("github.labelOperation", args)?
+    let rejected = c.get(frame, "rejected")?
+    let ok = if remove { "github.labelRemoved" } else { "github.labelsAdded" }
+    let err = if remove { "github.labelFailure" } else { "" }
+    gh_await(c, try c.call(rejected, c.undefined(), [operation]), frame, ok, err)?
+}
+
+pub fn gh_label_operation(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let issues = gh_path(c, gh_saved(c, 0)?, ["rest", "issues"])?
+    c.method(issues, c.text(gh_saved(c, 1)?)?, [gh_saved(c, 2)?])?
+}
+
+priv fn gh_remove_next(c: Call, frame: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let remove = c.get(frame, "remove")?
+    let index = core.napi.js_u64(c.env, c.get(frame, "index")?)? ?? 0
+    if index >= core.napi.js_len(c.env, remove)?.to_u64() { return c.object()? }
+    c.set(frame, "index", core.napi.js_bigint(c.env, index + 1)?)?
+    gh_write_label(c, frame, "removeLabel", core.napi.js_at(c.env, remove, index.to_u32())?)?
+}
+
+pub fn gh_labels_added(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_label_data(c)?
+    if gh_missing(c, c.get(c.receiver(), "remove")?)? { return c.object()? }
+    gh_label_removed(c)?
+}
+
+pub fn gh_label_removed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.set(c.receiver(), "changed", c.boolean(true))?
+    gh_remove_next(c, c.receiver())?
+}
+
+pub fn gh_label_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_same(c.env, gh_field(c, c.arg(0), "status")?, c.number(404.0)?)? { return gh_remove_next(c, c.receiver())? }
+    if !core.napi.js_is_true(c.env, c.get(c.receiver(), "changed")?)? { core.napi.js_throw(c.env, c.arg(0))? }
+    let options = c.object()?
+    c.set(options, "cause", c.arg(0))?
+    let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string("GitHub changed only part of the labels")?, options])?
+    core.napi.js_throw(c.env, error)?
+    c.undefined()
+}

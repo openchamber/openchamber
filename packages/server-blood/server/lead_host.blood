@@ -1,0 +1,310 @@
+namespace server
+
+// Supplied only by an isolated execution host. Review and sleep state
+// never come from the tool input or an HTTP header.
+priv service LeadAux {
+    fn request(req: oclead.Request) -> oclead.Reply;
+}
+
+priv fn lead_error(code: u16) -> oclead.Reply {
+    oclead.Reply { status: code, body: .Str(if code == 403 { "Forbidden" } else { "Lead unavailable" }) }
+}
+
+priv fn lead_ok(value: std.json.Value) -> oclead.Reply {
+    oclead.Reply { status: 200, body: value.clone() }
+}
+
+priv fn lead_merge(base: std.json.Value, patch: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    if base is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if patch.get_view(keys.get(i)).is_none() { out.push(keys.get(i), values.get(i)) }
+        }
+    }
+    if patch is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            let value = values.get(i)
+            if value.is_null() { continue }
+            if value.is_object() { out.push(key, lead_merge(base.get(key) ?? .Null, value)) }
+            else { out.push(key, value) }
+        }
+    }
+    out.finish()
+}
+
+priv fn lead_id(id: str) -> bool { id.len() > 4 && id.len() <= 128 && id.starts_with("ses_") && safe_id(id) }
+
+priv fn lead_panel_action(action: str) -> bool {
+    "lead.boardView lead.readReview lead.overview lead.refreshOverview lead.poolDetails".split(" ").contains(action)
+}
+
+// Overview and boardView arrive together. Neither may hold the profile
+// writer lock across a Core round trip. The dispatch checkpoint is replaced
+// atomically, so validate the same pinned file again before returning.
+priv fn panel_checkpoint(config: Access) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+    defer dir.close_quiet()
+    if !valid_profile_dir(config,dir) { return .None }
+    let raw = result_raw(dir,project_state(config,config.root,RESULTS))?
+    let (file,receipts) = registration_snapshot(config,dir,raw)?
+    if receipts.is_empty() { return .Some(move raw) }
+    .Some(std.json.encode(file))
+}
+
+priv fn lead_panel_read(config: Access, action: str, input: std.json.Value) -> oclead.Reply
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, ocorchestrator.Native, ocsquad.Files, std.sys.Random, std.sys.Clock } {
+    let failed = lead_error(503)
+    let denied = lead_error(403)
+    if lead_admit(config,"user",action,input,"") != 200 || !lead_panel_action(action) || !dispatch_allowed(config) { return denied }
+    let owner = config.watch_owner.clone()
+    let .Some(session) = dispatch_session(config,owner) else { return denied }
+    if session.archived || !session.parent.is_empty() || queue_value(queue_value(squad_link(session.row),"lead"),"at").as_f64().is_none() {
+        return denied
+    }
+    let raw = panel_checkpoint(config) ?? return failed
+    let file = result_file(config,raw) ?? return failed
+    if file.fork_pending || file.quarantined.contains(owner) { return denied }
+    let scope = oclead.Scope { caller:"user",authorized:true,session:owner.clone(),now:machine_time() }
+    let db = ocorchestrator.open(config.profile.path) ?? return failed
+    defer db.close()
+    let reply = if action == "lead.readReview" { oclead.read_review(db,scope) ?? return failed }
+        else if action == "lead.overview" && input.get_view("before").is_some() { oclead.board_overview(db,scope,config.root,input) ?? return failed }
+        else {
+            let host = squad_local_host(config,owner,[])
+            if action == "lead.poolDetails" {
+                let team = squad_scope(host,false) ?? return failed
+                team.session = owner.clone()
+                let details = team_read(db,team,input,false) ?? return failed
+                oclead.Reply { status:details.status,body:std.json.Value.parse(details.json) ?? return failed }
+            } else {
+                let inventory = local_team_roster(config,file.journal) ?? .Null
+                let roster = team_roster(host,inventory,[]) ?? .Null
+                let runs = ocflow.board_runs(config.profile.path,config.root,owner,"") ?? .Null
+                if action == "lead.boardView" { oclead.board(db,scope,config.root,input,roster,runs) ?? return failed }
+                else {
+                    let start = queue_value(queue_value(squad_link(session.row),"lead"),"at")
+                    oclead.overview(db,scope,config.root,input,session.row,roster,runs,action == "lead.refreshOverview") { req =>
+                        recap_io(config,db,start,req)
+                    } ?? return failed
+                }
+            }
+        }
+    let .Some(after) = dispatch_session(config,owner) else { return denied }
+    let mark = if action == "lead.refreshOverview" { "at" } else { "" }
+    let initial = queue_value(squad_link(session.row),"lead")
+    let current = queue_value(squad_link(after.row),"lead")
+    if after.archived || !after.parent.is_empty() || (if mark == "" { current != initial } else { queue_value(current,mark) != queue_value(initial,mark) }) ||
+        !dispatch_allowed(config) { return denied }
+    if action == "lead.refreshOverview" {
+        if !recap_current(config,queue_value(initial,"at")) { return denied }
+    } else if panel_checkpoint(config) != .Some(raw) { return failed }
+    reply
+}
+
+priv fn lead_record(config: Access, id: str) -> Option<std.json.Value>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let .Some(current) = dispatch_session(config, id) else { return .None }
+    if current.archived || (id == config.watch_owner && !current.parent.is_empty()) ||
+        (!current.parent.is_empty() && current.parent != config.watch_owner) { return .None }
+    let row = std.json.object()
+    for key in ["id", "metadata", "permissions", "revert", "title"] {
+        if current.row.get_view(key).is_some() { row.push(key, current.row.get(key) ?? .Null) }
+    }
+    row.push("directory", .Str(config.root.clone()))
+    .Some(row.finish())
+}
+
+priv fn lead_note(config: Access, id: str, data: std.json.Value) -> oclead.Reply needs { http.Client } {
+    let body = std.json.object()
+    for key in ["id", "text", "description", "metadata", "delivery", "resume"] {
+        if data.get_view(key).is_some() { body.push(key, queue_value(data,key)) }
+    }
+    let .Some(reply) = execute(config, "/api/session/$id/synthetic", .Some(body.finish().encode())) else { return lead_error(503) }
+    // Core already admitted this ID and only its answer was lost.
+    if reply.status == 409 && !field_text(data, "id").is_empty() { return lead_ok(.Null) }
+    if reply.status < 200 || reply.status >= 300 { return lead_error(503) }
+    lead_ok(.Null)
+}
+
+priv fn lead_io(config: Access, mut lock: ResultOwner, mut records: Map<str, std.json.Value>, req: oclead.Request)
+    -> oclead.Reply needs { LeadAux, DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let id = req.session.clone()
+    let denied = lead_error(403)
+    let failed = lead_error(503)
+    if !lead_id(id) || lock.file.quarantined.contains(id) || !dispatch_allowed(config) { return denied }
+    let path = "/api/session/$id"
+    if req.op == "session" {
+        let .Some(row) = lead_record(config, id) else { return failed }
+        records.insert(id.clone(), row.clone())
+        return lead_ok(row)
+    }
+    if req.op == "messages" {
+        let url = "$path/message?limit=100"
+        let cursor = field_text(req.data, "cursor")
+        if cursor.is_empty() { url.push("&order=desc") } else {
+            url.push("&cursor=")
+            std.enc.push_percent(mut url, cursor, .Component)
+        }
+        let .Some(page) = dispatch_get(config, url) else { return failed }
+        let rows = page.get("data") ?? .Null
+        if !rows.is_array() { return failed }
+        for i in 0..rows.len() {
+            let .Some(row) = rows.at_view(i) else { return failed }
+            if (row.get("sessionID") ?? .Str(id.clone())) != .Str(id.clone()) { return failed }
+        }
+        return lead_ok(page)
+    }
+    if req.op == "inbox" {
+        let .Some(page) = dispatch_get(config,"$path/inbox") else { return failed }
+        let rows = page.get("data") ?? .Null
+        if !rows.is_array() || !(page.get("cursor") ?? .Null).is_null() { return failed }
+        return lead_ok(rows)
+    }
+    if req.op == "busy" {
+        let .Some(active) = dispatch_active(config) else { return failed }
+        return lead_ok(.Bool(active.get_view(id).is_some()))
+    }
+    if req.op == "dispatch" { return lead_ok(std.json.Value.parse(lock.file.journal.encode()) ?? return failed) }
+    if req.op == "saveDispatch" {
+        let journal = ocdispatch.Journal.decode((req.data.get("journal") ?? .Null).encode()) ?? return failed
+        lock.file.journal = move journal
+        if !dispatch_allowed(config) || !save_results(mut lock, config) { return failed }
+        return lead_ok(.Null)
+    }
+    if req.op == "permissions" || req.op == "metadata" || req.op == "synthetic" {
+        let .Some(expected) = records.get_view(id) else { return denied }
+        let .Some(row) = lead_record(config, id) else { return failed }
+        if row != expected || !dispatch_allowed(config) { return lead_error(409) }
+        if req.op == "synthetic" {
+            return lead_note(config, id, req.data)
+        }
+        let key = req.op.clone()
+        let old = row.get(key) ?? .Null
+        let next = if key == "permissions" { req.data.clone() } else { lead_merge(old, req.data) }
+        let response = std.json.object()
+        response.push("changed", .Bool(next != old))
+        if next != old {
+            let body = std.json.object()
+            body.push(key, next)
+            let .Some(write) = signed_request(config, path, .Some(body.finish().encode()), false, true) else { return failed }
+            if !dispatch_allowed(config) { return denied }
+            let result = opencode_execute(write.with_max_response_bytes(16777216)) ?? return failed
+            if result.status != 204 && result.status != 200 { return failed }
+            let .Some(after) = lead_record(config, id) else { return failed }
+            if (after.get(key) ?? .Null) != next { return failed }
+            records.insert(id.clone(), after)
+        }
+        return lead_ok(response.finish())
+    }
+    if req.op != "review" && req.op != "saveReview" && req.op != "noteFailed" && req.op != "registrationFailed" &&
+        id != config.watch_owner { return denied }
+    let result = LeadAux.request(req)
+    if !dispatch_allowed(config) { return denied }
+    if result.status == 200 && req.op == "review" && field_text(result.body, "owner") != config.watch_owner { return denied }
+    result
+}
+
+// The execution host supplies the caller and anchor. A supervised read has
+// only a pinned record and roster; it must never enter the writable host.
+priv fn lead_admit(config: Access, caller: str, action: str, input: std.json.Value, anchor: str) -> u16 {
+    if config.supervised.is_some() || !config.lead_private || !lead_id(config.watch_owner) { return 403 }
+    if caller == "runtime" {
+        return if action == "reconcile" && input.is_null() && anchor.is_empty() { 200 } else { 403 }
+    }
+    if !input.is_object() || !answer_unique(input) { return 403 }
+    if caller == "session" {
+        if !anchor.starts_with("msg_") || !safe_id(anchor) ||
+            !"lead.brief lead.decisions lead.digest lead.team lead.publish lead.board lead.wake".split(" ").contains(action) ||
+            input.get_view("target").is_some() || input.get_view("sessionId").is_some() { return 403 }
+        return 200
+    }
+    if !anchor.is_empty() { return 403 }
+    if caller == "user" {
+        if lead_panel_action(action) {
+            return if field_text(input,"sessionId") == config.watch_owner { 200 } else { 403 }
+        }
+        if action != "lead.handover" || field_text(input,"action") != action ||
+            field_text(input,"leadId") != config.watch_owner || !lead_id(field_text(input,"sessionId")) ||
+            input.len() != 3 { return 403 }
+        return 200
+    }
+    if caller != "callback" || (action != "lead-review" && action != "lead-compaction") ||
+        !lead_id(field_text(input,"sessionID")) ||
+        (action == "lead-compaction" && field_text(input,"sessionID") != config.watch_owner) { return 403 }
+    let limit: u64 = if action == "lead-review" { 32768 } else { 16384 }
+    if input.encode().len() > limit { return 413 }
+    200
+}
+
+priv fn lead_run(config: Access, db: std.sync.Mutex<Vec<ocorchestrator.Host>>, caller: str, action: str,
+    input: std.json.Value, anchor: str) -> oclead.Reply
+    needs { LeadAux, DispatchGate, http.Client, std.sys.Fs, std.os.Libc, ocorchestrator.Native, ocsquad.Files, std.sys.Random, std.sys.Clock } {
+    let status = lead_admit(config,caller,action,input,anchor)
+    if status != 200 { return lead_error(status) }
+    if !dispatch_allowed(config) { return lead_error(403) }
+    // Reconciliation can briefly own the journal between consecutive tool calls.
+    // Wait only before admission, never replay a publication or a judgment.
+    let lock = if caller == "runtime" { result_owner(config) ?? return lead_error(503) }
+        else { work_owner(config) ?? return lead_error(503) }
+    defer release_results(move lock)
+    if lock.file.fork_pending || lock.file.quarantined.contains(config.watch_owner) { return lead_error(503) }
+    let records: Map<str, std.json.Value> = Map.new()
+    let seed = std.enc.hex_str(std.sys.Random.bytes(16) ?? return lead_error(503))
+    let scope = oclead.Scope { caller: caller.clone(), authorized: true, anchor: anchor.clone(), now: machine_time(),
+        session: if caller == "session" { config.watch_owner.clone() } else { "" },
+        nonce: "${seed[0..8]}-${seed[8..12]}-4${seed[13..16]}-8${seed[17..20]}-${seed[20..32]}" }
+    db.with { mut slots =>
+        if slots.is_empty() || !dispatch_allowed(config) { return lead_error(403) }
+        let mode: ocorchestrator.Access = if action == "reconcile" { .Existing } else { .Create }
+        let result = slots[0].access(.Lead, mode) { conn =>
+            if action == "lead.board" || action == "lead.wake" {
+                let .Some(session) = dispatch_session(config,config.watch_owner) else { return .Ok(lead_error(403)) }
+                if !local_team_allowed(session,action) { return .Ok(lead_error(403)) }
+                let lead = session.parent.is_empty() && queue_value(queue_value(squad_link(session.row),"lead"),"at").as_f64().is_some()
+                let host = squad_local_host(config,config.watch_owner,[])
+                let raw = local_team_roster(config,lock.file.journal) ?? .Null
+                let roster = team_roster(host,raw,[]) ?? .Null
+                if action == "lead.wake" {
+                    if !lead || !dispatch_allowed(config) { return .Ok(lead_error(403)) }
+                    return try oclead.change_wake(conn,scope,config.root,input,roster)
+                }
+                let item = field_text(input,"item").trim()
+                let runs = ocflow.board_runs(config.profile.path,config.root,config.watch_owner,item) ?? .Null
+                let history = std.json.Value.Null
+                if lead_id(item) && !lock.file.quarantined.contains(item) {
+                    if dispatch_session(config,item) is .Some(child) && child.parent == config.watch_owner && !child.archived {
+                        let page = dispatch_get(config,"/api/session/$item/message?limit=100&order=desc") ?? .Null
+                        let after = dispatch_session(config,item) ?? return .Ok(lead_error(403))
+                        if after.parent != child.parent || after.archived { return .Ok(lead_error(403)) }
+                        history = queue_value(page,"data")
+                    }
+                }
+                if !dispatch_allowed(config) { return .Ok(lead_error(403)) }
+                return try oclead.board(conn,scope,config.root,input,roster,runs,history,lead)
+            }
+            if action == "reconcile" {
+                let owners = try oclead.owners(conn)
+                let .Ok(ids) = owners else { return .Err(ocorchestrator.Error.Database) }
+                if !ids.contains(config.watch_owner) { return .Ok(lead_ok(.Null)) }
+                return try oclead.reconcile(conn, config.watch_owner) { request =>
+                    lead_io(config, mut lock, mut records, request)
+                }
+            }
+            try oclead.apply(conn, scope, action, input) { request =>
+                if request.op == "inventory" && request.session == config.watch_owner && action == "lead.team" {
+                    let .Some(raw) = local_team_roster(config,lock.file.journal) else { return lead_error(503) }
+                    let (pid,_) = std.sys.Fs.temp_seed(config.watch_owner)
+                    let host = SquadHost { owner:config.watch_owner.clone(),config:config.clone(),approved:[],pid:pid.to_u64() }
+                    let .Some(team) = squad_scope(host,false) else { return lead_error(503) }
+                    team.session = config.watch_owner.clone()
+                    let view = control_inventory(conn,host,team,raw) ?? return lead_error(503)
+                    return lead_ok(view)
+                }
+                lead_io(config, mut lock, mut records, request)
+            }
+        } ?? return lead_error(503)
+        if result is .Some(reply) { return reply.clone() }
+        lead_ok(.Null)
+    }
+}

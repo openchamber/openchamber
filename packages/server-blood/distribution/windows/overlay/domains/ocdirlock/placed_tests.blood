@@ -1,0 +1,58 @@
+namespace ocdirlock
+
+test "a folder name matches one entry in ASCII case only" {
+    // PROJEC~1 is how an 8.3 alias would look. A listing never offers one.
+    let cases: Vec<(Vec<str>, str)> = [(["a", "Projects"], "Projects"), (["projects", "projects.old"], "projects"),
+        (["projects folder"], ""), (["PROJEC~1"], ""), (["Projects", "projects"], ""), (["projects "], "")]
+    for (entries, expected) in cases { assert (listed(entries, "projects") ?? "") == expected }
+    let code: i32 = 0
+    let _ = listed(["Logs", "LOGS"], "logs") catch { std.os.Errno { code: got } => { code = got; "" } }
+    assert code == std.os.EINVAL
+    let _ = listed(["log"], "logs") catch { std.os.Errno { code: got } => { code = got; "" } }
+    assert code == std.os.ENOENT
+}
+
+test "folders the server names are found in another case on Windows only" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("ocdirlock") catch { std.sys.IoError { .. } => { assert false; return } }
+        defer tmp.close_quiet()
+        let root = admitted(tmp.path())
+        assert (try std.sys.Fs.make_dir_all("$root/.Agents/Loops")).is_ok()
+        let dir = descend(root) catch { std.os.Errno { .. } => { assert false; return } }
+        defer dir.close_quiet()
+        let windows = std.os.target() is .Windows
+        assert (try placed(root, ".agents/loops")).ok() == .Some(if windows { "$root/.Agents/Loops" } else { "$root/.agents/loops" })
+        assert (try own("$root/.agents")).ok() == .Some(if windows { "$root/.Agents" } else { "$root/.agents" })
+        assert (try settled(dir, root, ".agents")).ok() == .Some(if windows { ".Agents" } else { ".agents" })
+        // The spelling of a confirmed root is never corrected.
+        assert (try placed(root, "none/loops")).ok() == .Some("$root/none/loops")
+        assert refuses("$root/.agents/loops")
+        assert (try vacant(dir, ".agents")).is_err() == windows && (try vacant(dir, "none")).is_ok()
+        assert (try exact(dir, root)).is_ok() && (try exact(dir, "$root/x")).is_err() == windows
+    }
+}
+
+priv fn refuses(path: str) -> bool needs { std.os.Libc } {
+    let dir = descend(path) catch { std.os.Errno { .. } => return true }
+    dir.close_quiet()
+    false
+}
+
+test "a prepared folder is created below existing exact ones" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("ocdirlock") catch { std.sys.IoError { .. } => { assert false; return } }
+        defer tmp.close_quiet()
+        let root = admitted(tmp.path())
+        for path in ["$root/a/b", "$root/a/b", "$root/a"] {
+            let dir = prepared(path) catch { std.os.Errno { .. } => { assert false; return } }
+            defer dir.close_quiet()
+            let st = dir.borrow().fstat() catch { std.os.Errno { .. } => { assert false; return } }
+            assert exclusive_mode(dir.borrow(), st, 0o700)
+        }
+        if std.os.target() is .Windows { return }
+        assert (try std.os.symlink("$root/a", "$root/link")).is_ok()
+        let dir = prepared("$root/link/c") catch { std.os.Errno { .. } => return }
+        dir.close_quiet()
+        assert false
+    }
+}

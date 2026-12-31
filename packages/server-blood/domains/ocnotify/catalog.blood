@@ -1,0 +1,171 @@
+namespace ocnotify
+
+pub struct Access {
+    pub profile: str,
+    pub root: str,
+    pub owner: bool,
+}
+
+@derive(Eq)
+pub enum Instances { Fixed(str), User { label: str, placeholder: str } }
+
+@derive(Eq, Copy)
+pub enum Scheme { Basic, Bearer, Token, None }
+
+@derive(Eq)
+pub struct Guest {
+    pub id: str,
+    pub name: str,
+    pub enabled: bool,
+    pub notifications_service: bool,
+    pub requested: Vec<str>,
+    pub granted: Vec<str>,
+    pub label: str,
+    pub instances: Instances,
+    pub scheme: Scheme,
+    pub scopes: Vec<str> = [],
+    pub create_path: str = "",
+}
+
+pub struct Reply {
+    pub status: u16,
+    pub body: str,
+}
+
+pub struct Store {
+    priv profile: str,
+    priv root: str,
+    priv path: str,
+    priv registered: Map<str, Guest>,
+    priv pending: Map<str, Pending>,
+}
+
+pub fn Store.new(profile: str, root: str) -> Store {
+    Store { profile: profile.clone(), root: root.clone(), path: std.path.join(profile, "notification-channels.json"), registered: Map.new(), pending: Map.new() }
+}
+
+priv fn safe(path: str) -> bool {
+    ocdirlock.absolute(path)
+}
+
+priv fn allowed(store: Store, access: Access) -> bool {
+    access.owner && access.profile == store.profile && access.root == store.root && safe(store.profile) && safe(store.root)
+}
+
+priv fn failure(status: u16, code: str, message: str) -> Reply {
+    Reply { status, body: "{\"error\":${std.json.encode(message)},\"code\":${std.json.encode(code)}}" }
+}
+
+priv fn denied() -> Reply { failure(403, "FORBIDDEN", "Access denied.") }
+priv fn unknown() -> Reply { failure(404, "CHANNEL_UNKNOWN", "This notification channel is not available: the extension is paused, removed, or not approved.") }
+priv fn corrupt() -> Reply { failure(500, "INVALID_NOTIFICATION_CHANNELS_STORE", "Notification channel accounts could not be read.") }
+priv fn write_failed() -> Reply { failure(500, "INTERNAL_ERROR", "Notification channel accounts could not be saved.") }
+priv fn removed(value: bool) -> Reply { Reply { status: 200, body: "{\"removed\":${std.json.encode(value)}}" } }
+
+priv fn eligible(g: Guest) -> bool {
+    if !g.enabled || !g.notifications_service || !g.granted.contains("service") || !sized(g.id, 28) { return false }
+    for cap in g.requested {
+        if !g.granted.contains(cap) { return false }
+    }
+    true
+}
+
+priv fn description(g: Guest) -> std.json.Value {
+    let instances = std.json.object()
+    match g.instances {
+        .Fixed(origin) => {
+            instances.push("kind", .Str("fixed"))
+            instances.push("origin", .Str(origin.clone()))
+        },
+        .User { label, placeholder } => {
+            instances.push("kind", .Str("user"))
+            instances.push("label", .Str(label.clone()))
+            if !placeholder.is_empty() { instances.push("placeholder", .Str(placeholder.clone())) }
+        },
+    }
+    let token = std.json.object()
+    let scheme = match g.scheme { .Basic => "basic", .Bearer => "bearer", .Token => "token", .None => "none" }
+    token.push("scheme", .Str(scheme))
+    token.push("username", .Bool(g.scheme == .Basic))
+    let scopes: Vec<std.json.Value> = []
+    for s in g.scopes { scopes.push(.Str(s.clone())) }
+    token.push("scopes", .List { items: scopes.items })
+    if !g.create_path.is_empty() { token.push("createPath", .Str(g.create_path.clone())) }
+    let channel = std.json.object()
+    channel.push("label", .Str(g.label.clone()))
+    channel.push("instances", instances.finish())
+    channel.push("token", token.finish())
+    channel.finish()
+}
+
+pub fn Store.reconcile(mut store: Store, guests: Vec<Guest>) -> Reply needs { std.sys.Fs } {
+    if !safe(store.profile) || !safe(store.root) { return denied() }
+    let next: Map<str, Guest> = Map.new()
+    for g in guests {
+        if eligible(g) { next.insert("ext-${g.id}", g.clone()) }
+    }
+    for id in store.registered.keys_view() {
+        if next.lookup(id) != store.registered.lookup(id) { let _ = store.pending.remove(id) }
+    }
+    store.registered = next
+    let .Some(rows) = load(store.path) else { return corrupt() }
+    let changed = false
+    for id in store.registered.keys_view() {
+        let .Some(g) = store.registered.get_view(id) else { continue }
+        let .Fixed(origin) = g.instances else { continue }
+        let .Some(row) = rows.lookup(id) else { continue }
+        if row.status == "valid" && row.instance != origin {
+            row.status = "invalid"
+            row.reason = "instance-changed"
+            rows.insert(id.clone(), move row)
+            changed = true
+        }
+    }
+    if changed && !save(store.path, rows) { return write_failed() }
+    Reply { status: 200, body: "{}" }
+}
+
+pub fn Store.list(store: Store, access: Access) -> Reply needs { std.sys.Fs } {
+    if !allowed(store, access) { return denied() }
+    let .Some(rows) = load(store.path) else { return corrupt() }
+    let channels: Vec<std.json.Value> = []
+    for id in store.registered.keys_view() {
+        let .Some(g) = store.registered.get_view(id) else { continue }
+        let out = std.json.object()
+        out.push("providerId", .Str(id.clone()))
+        out.push("guestId", .Str(g.id.clone()))
+        out.push("name", .Str(g.name.clone()))
+        out.push("channel", description(g))
+        if rows.get_view(id) is .Some(row) {
+            if echoed(row.token, [row.id.clone(), row.login.clone() ?? "", row.name.clone(), row.reason.clone()]) { return corrupt() }
+            out.push("account", encode_record(row, false))
+        } else {
+            out.push("account", .Null)
+        }
+        channels.push(out.finish())
+    }
+    Reply { status: 200, body: "{\"channels\":${std.json.encode(channels)}}" }
+}
+
+priv fn forget(mut store: Store, id: str) -> Reply needs { std.sys.Fs } {
+    let _ = store.pending.remove(id)
+    let .Some(rows) = load(store.path) else { return corrupt() }
+    let had = rows.shift_remove(id).is_some()
+    if !save(store.path, rows) { return write_failed() }
+    removed(had)
+}
+
+pub fn Store.deactivate(mut store: Store, guest_id: str, uninstall: bool) -> Reply needs { std.sys.Fs } {
+    if !safe(store.profile) || !safe(store.root) { return denied() }
+    let id = "ext-$guest_id"
+    let _ = store.registered.shift_remove(id)
+    let _ = store.pending.remove(id)
+    if uninstall { return forget(mut store, id) }
+    removed(false)
+}
+
+pub fn Store.disconnect(mut store: Store, access: Access, id: str) -> Reply needs { std.sys.Fs } {
+    if !allowed(store, access) { return denied() }
+    if !store.registered.contains(id) { return unknown() }
+    forget(mut store, id)
+}

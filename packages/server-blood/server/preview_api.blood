@@ -1,0 +1,131 @@
+namespace server
+
+priv struct PreviewAnswer {
+    at: u64,
+    json: str,
+}
+
+priv struct PreviewState {
+    port: u16 = 0,
+    until: u64 = 0,
+    rows: Vec<PreviewListener> = [],
+    answers: Map<str,PreviewAnswer> = Map.new(),
+    targets: Map<str,u16> = Map.new(),
+    pending: Vec<str> = [],
+    running: Map<str,bool> = Map.new(),
+}
+
+priv fn preview_key(row: PreviewListener) -> str { "${row.port}:${row.pid ?? 0}" }
+
+priv fn preview_store(mut s: PreviewState, rows: Vec<PreviewListener>, at: u64) {
+    if s.until > at+3000000000 { return }
+    s.until = at+3000000000
+    s.rows = rows.clone()
+    let answers = Map.new<str,PreviewAnswer>()
+    let targets = Map.new<str,u16>()
+    for row in rows {
+        let key = preview_key(row)
+        if s.answers.lookup(key) is .Some(answer) { answers.insert(key.clone(),answer) }
+        targets.insert(key,row.port.to_u16())
+    }
+    s.targets = targets
+    s.answers = answers
+}
+
+priv fn preview_list(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: Access) -> Option<Vec<PreviewListener>>
+    needs { std.sys.Clock, std.sys.Fs, PreviewIO } {
+    let now = std.sys.Clock.now()
+    let cached: Option<Vec<PreviewListener>> = pages.with_mutex { mut p =>
+        if p.preview.until > now { return .Some(p.preview.rows.clone()) }
+        .None
+    }
+    if cached.is_some() { return cached }
+    let own = pages.with_mutex { mut p => p.preview.port }
+    if own == 0 { return .None }
+    let rows = preview_scan(own.to_u64(),opencode_here(config, pages).upstream.to_u64()) ?? return .None
+    pages.with_mutex { mut p => preview_store(mut p.preview,rows,now) }
+    .Some(rows)
+}
+
+priv fn preview_render(rows: Vec<PreviewListener>, answers: Map<str,PreviewAnswer>) -> str {
+    let items: Vec<str> = []
+    for row in rows {
+        let item = "{\"port\":${row.port},\"url\":\"http://localhost:${row.port}/\",\"pid\":${std.json.encode(row.pid)},\"command\":${std.json.encode(row.command)}"
+        if !row.directory.is_empty() { item.push(",\"directory\":${std.json.encode(row.directory)}") }
+        if answers.get_view(preview_key(row)) is .Some(a) { item.push(",\"page\":${a.json}") }
+        item.push("}")
+        items.push(item)
+    }
+    "{\"servers\":[${std.text.join(items,",")}]}"
+}
+
+priv fn preview_http(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: Access, meta: http.RequestMeta) -> http.Response
+    needs { std.sys.Clock, std.sys.Fs, PreviewIO } {
+    let rows = preview_list(pages,config) ?? return json(503,r#"{"error":"Port discovery is unavailable","reason":"no-listener-source"}"#)
+    let now = std.sys.Clock.now()
+    let wanted: Vec<str> = []
+    pages.with_mutex { mut p =>
+        for row in rows {
+            let key = preview_key(row)
+            if !p.preview.targets.contains(key) { continue }
+            if p.preview.answers.get_view(key) is .Some(a) && now < a.at+20000000000 { continue }
+            if !p.preview.running.contains(key) {
+                p.preview.running.insert(key.clone(),true)
+                p.preview.pending.push(key.clone())
+            }
+            wanted.push(key)
+        }
+    }
+    while std.sys.Clock.now() < now+800000000 && !wanted.is_empty() {
+        let busy = pages.with_mutex { mut p =>
+            for key in wanted { if p.preview.running.contains(key) { return true } }
+            false
+        }
+        if !busy || !call_live(pages,meta) { break }
+        std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+    }
+    let answers = pages.with_mutex { mut p => p.preview.answers.clone() }
+    json(200,preview_render(rows,answers))
+}
+
+priv fn preview_loop(pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
+    needs { std.sys.Clock, PreviewIO } {
+        let active: Vec<PreviewProbe> = []
+        let buf = std.bytes.Bytes.zeroed(65536)
+        while !queue.with_mutex({ mut q => q.stopped }) {
+            let now = std.sys.Clock.now()
+            while active.len() < 6 {
+                let job: Option<(str,u16)> = pages.with_mutex { mut p =>
+                    while !p.preview.pending.is_empty() {
+                        let key = p.preview.pending[0].clone()
+                        p.preview.pending = p.preview.pending.slice(1,p.preview.pending.len())
+                        if p.preview.targets.lookup(key) is .Some(port) { return .Some((key,port)) }
+                        let _ = p.preview.running.remove(key)
+                    }
+                    .None
+                }
+                let .Some((key,port)) = job else { break }
+                let probe = PreviewProbe { key, wire: PreviewWire { port }, deadline: now+10000000000 }
+                preview_request(mut probe,"/")
+                active.push(probe)
+            }
+            let next: Vec<PreviewProbe> = []
+            while !active.is_empty() {
+                let probe = active.pop() ?? break
+                let current = pages.with_mutex { mut p => p.preview.targets.contains(probe.key) }
+                let value: Option<str> = if current { preview_step(mut probe,now,mut buf) } else { .Some("null") }
+                if value is .Some(body) {
+                    PreviewIO.close(probe.wire.fd)
+                    pages.with_mutex { mut p =>
+                        let _ = p.preview.running.remove(probe.key)
+                        if current && p.preview.targets.contains(probe.key) {
+                            p.preview.answers.insert(probe.key.clone(),PreviewAnswer { at: now, json: body.clone() })
+                        }
+                    }
+                } else { next.push(probe) }
+            }
+            active = next
+            bells_rest(bells,.Preview,active.is_empty() && pages.with_mutex({ mut p => p.preview.pending.is_empty() }),5000000)
+        }
+        for probe in active { PreviewIO.close(probe.wire.fd) }
+}

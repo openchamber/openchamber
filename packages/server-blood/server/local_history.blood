@@ -1,0 +1,50 @@
+namespace server
+
+// Each Core page can cross a cancellation, a move or a change of ownership.
+priv fn local_agent_history(config: Access, call: occaller.Call, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, directory: str)
+    -> occaller.Reply needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let op: ocsession.Op = if call.action == "session.messages" { .Messages } else { .Status }
+    // Keep profile and gate checks at launch. Only the verified owner's Core rows move.
+    let target = config.clone()
+    target.root = directory.clone()
+    let step = ocsession.start(ocsession.Input { op, id:id.clone(), directory:directory.clone(),
+        body:call.input.encode(), now:0 })
+    let until = std.sys.Clock.now() + HISTORY_NS
+    let missing = occaller.finish(call,.Error(occaller.Failure { status:404,message:"Session not found: $id",code:"session_not_found" }))
+    let unavailable = dispatch_finish(call,dispatch_failure(503,"Session unavailable"))
+    if directory.is_empty() || (directory != config.root && (id != call.session || call.action != "session.messages")) { return missing }
+    for _ in 0..HISTORY_PAGES + 3 {
+        if std.sys.Clock.now() >= until { return unavailable }
+        if !work_id(id) { return missing }
+        if !dispatch_allowed(config) { return unavailable }
+        let owner = work_owner(config) ?? return unavailable
+        let blocked = owner.file.fork_pending || owner.file.quarantined.contains(id)
+        release_results(move owner)
+        if blocked || !dispatch_allowed(config) { return unavailable }
+        let current = history_session(config,id,directory)
+        if current.status == 404 { return missing }
+        if current.status != 200 { return unavailable }
+        let doc = std.json.object()
+        doc.push("data",std.json.Value.parse(current.body) ?? return unavailable)
+        let .Some(session) = dispatch_row(target,id,doc.finish()) else { return missing }
+        if (!session.parent.is_empty() && session.parent != call.session && id != call.session) ||
+            pages.with_mutex({ mut p => p.buffers.hidden_ids().contains(id) }) { return missing }
+        if step is .Done(reply) {
+            let result = dispatch_finish(call,ocdispatch.Reply { status:reply.status,json:reply.body.clone() })
+            if result.body.len() >= 1048576 {
+                return dispatch_finish(call,dispatch_failure(413,"Request fewer messages with limit and offset"))
+            }
+            return result
+        }
+        let .Call { call:request,continuation } = move step else { return unavailable }
+        if request.id != id || request.directory != directory { return missing }
+        let data = match request.kind {
+            .Read => session.row.clone(),
+            .Status => history_snapshot(config,id) ?? return unavailable,
+            .Messages => history_page(config,request,directory) ?? return unavailable,
+            _ => return unavailable,
+        }
+        step = ocsession.resume(continuation,ocsession.Reply { status:200,body:data.encode() })
+    }
+    unavailable
+}

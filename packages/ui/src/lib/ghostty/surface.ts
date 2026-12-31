@@ -4,6 +4,7 @@ import { observeTerminalViewport } from './hiddenBitmap';
 import { CapturedTerminalKeys, isTerminalAltGraphText } from './keyboardOwnership';
 import { sendTerminalKeyTap } from './keyTap';
 import { sendMouseReports } from './mouseReports';
+import { isMacPlatform, isTerminalPasteShortcut } from '../terminalInput';
 import {
   GhosttyTerminalCore,
   type GhosttyScrollbar,
@@ -26,7 +27,6 @@ const MAX_TERMINAL_FONT_SIZE = 32;
 const SELECTION_MULTI_CLICK_INTERVAL_MS = 500;
 const TOUCH_MOUSE_COMPAT_WINDOW_MS = 1000;
 
-const isMacPlatform = (platform: string): boolean => /mac|iphone|ipad|ipod/i.test(platform);
 const TERMINAL_GLYPH_FALLBACKS =
   '"Symbols Nerd Font Mono", "Symbols Nerd Font", "JetBrainsMono Nerd Font", ' +
   '"JetBrainsMono NF", "FiraCode Nerd Font", "Hack Nerd Font", "MesloLGS NF", ' +
@@ -299,32 +299,13 @@ function terminalRestingInputValue(userAgent: string): string {
   return /Android/i.test(userAgent) ? ' ' : '';
 }
 
-interface TerminalCopyEventResult {
-  readonly preventDefault: boolean;
-  readonly claimWriteFallback: boolean;
-}
-
 function applyTerminalCopyEvent(
   selection: string,
   clipboardData: { setData: (type: string, data: string) => void } | null | undefined,
-): TerminalCopyEventResult {
-  if (selection.length === 0 || !clipboardData) {
-    return { preventDefault: false, claimWriteFallback: false };
-  }
+): boolean {
+  if (selection.length === 0 || !clipboardData) return false;
   clipboardData.setData('text/plain', selection);
-  return { preventDefault: true, claimWriteFallback: true };
-}
-
-export function isTerminalPasteShortcut(
-  event: Pick<KeyboardEvent, 'ctrlKey' | 'key' | 'metaKey' | 'shiftKey'>,
-  platform = navigator.platform,
-) {
-  const key = event.key.toLowerCase();
-  if (key === 'insert' && !isMacPlatform(platform)) {
-    return event.shiftKey && !event.ctrlKey && !event.metaKey;
-  }
-  if (key !== 'v') return false;
-  return isMacPlatform(platform) ? event.metaKey : event.ctrlKey && event.shiftKey;
+  return true;
 }
 
 export function isTerminalMacAppShortcut(
@@ -445,11 +426,6 @@ export interface TerminalMouseDataResolution {
   readonly nextMotionData: string;
 }
 
-interface TerminalMouseTrackingState {
-  readonly tracking: boolean;
-  readonly motionData: string;
-}
-
 export interface TerminalWheelRows {
   readonly rows: number;
   readonly remainder: number;
@@ -464,17 +440,6 @@ export function resolveTerminalMouseData(
   return {
     send: data.length > 0 && (action !== 'motion' || data !== previousMotionData),
     nextMotionData,
-  };
-}
-
-function resolveTerminalMouseTrackingState(
-  previousTracking: boolean,
-  tracking: boolean,
-  motionData: string,
-): TerminalMouseTrackingState {
-  return {
-    tracking,
-    motionData: previousTracking === tracking ? motionData : '',
   };
 }
 
@@ -578,7 +543,6 @@ export interface GhosttyTerminalSurfaceOptions {
   readonly onResize: (cols: number, rows: number) => void;
   readonly onSelectionChange?: () => void;
   readonly onMiddleClickPaste?: () => void;
-  readonly beforeKey?: (event: KeyboardEvent) => boolean;
   readonly onLinkActivate?: (text: string, event: MouseEvent) => void;
   readonly onContextMenu?: (event: MouseEvent) => void;
 }
@@ -743,11 +707,7 @@ export class GhosttyTerminalSurface {
     context.fillStyle = `rgb(${options.theme.background.r}, ${options.theme.background.g}, ${options.theme.background.b})`;
     context.fillRect(0, 0, canvas.width, canvas.height);
     const fontSize = terminalFontSize(options.font?.size);
-    try {
-      await ensureTerminalSymbolsFont();
-    } catch {
-      // Metrics fall back to whichever faces are already available.
-    }
+    await ensureTerminalSymbolsFont();
     const fontFamily = await loadTerminalFontFamily(options.font?.family, fontSize);
     const metrics = measureGhosttyCell(context, fontSize, fontFamily);
     const grid = terminalGridSize(mount.clientWidth, mount.clientHeight, metrics, CONTENT_PADDING);
@@ -972,18 +932,6 @@ export class GhosttyTerminalSurface {
       : { start: this.selectionEndScreen, end: this.selectionAnchorScreen };
   }
 
-  getSelectionEndClientRect(): { readonly right: number; readonly bottom: number } | null {
-    const position = this.getSelectionPosition();
-    if (!position) return null;
-    const viewportEnd = this.core.screenPointToViewport(position.end.x, position.end.y);
-    if (!viewportEnd) return null;
-    const bounds = this.canvas.getBoundingClientRect();
-    return {
-      right: bounds.left + CONTENT_PADDING + (viewportEnd.x + 1) * this.metrics.width,
-      bottom: bounds.top + this.originY + (viewportEnd.y + 1) * this.metrics.height,
-    };
-  }
-
   clearSelection(): void {
     this.clearPrimedCopy();
     this.core.clearSelection();
@@ -996,17 +944,6 @@ export class GhosttyTerminalSurface {
     this.options.onSelectionChange?.();
     this.forceFullRender = true;
     this.requestRender();
-  }
-
-  scrollToBottom(): void {
-    this.core.scrollToBottom();
-    this.forceFullRender = true;
-    this.scrollbarDirty = true;
-    this.requestRender();
-  }
-
-  isAtBottom(): boolean {
-    return this.core.isViewportActive();
   }
 
   refresh(): void {
@@ -1065,17 +1002,10 @@ export class GhosttyTerminalSurface {
     }
     this.removeEvents();
     this.core.dispose();
-    if (
-      this.canvas.parentElement === this.mount ||
-      this.input.parentElement === this.mount ||
-      this.preedit.parentElement === this.mount ||
-      this.scrollbar.parentElement === this.mount
-    ) {
-      this.canvas.remove();
-      this.input.remove();
-      this.preedit.remove();
-      this.scrollbar.remove();
-    }
+    this.canvas.remove();
+    this.input.remove();
+    this.preedit.remove();
+    this.scrollbar.remove();
   }
 
   private readonly onKeyDown = (event: KeyboardEvent) => {
@@ -1083,7 +1013,7 @@ export class GhosttyTerminalSurface {
     this.restoreRestingCaret();
     this.updateLinkModifier(event);
     if (this.capturedKeys.consumePress(event)) return;
-    if (isTerminalAltGraphText(event) || this.options.beforeKey?.(event) === false) {
+    if (isTerminalAltGraphText(event)) {
       this.suppressedKeyCodes.add(event.code);
       return;
     }
@@ -1263,14 +1193,12 @@ export class GhosttyTerminalSurface {
     const fieldText = this.input.value === this.restingInputValue ? '' : this.input.value;
     const selection = this.hasSelection() ? this.getSelection() : fieldText;
     this.primeCopy(selection);
-    const result = applyTerminalCopyEvent(selection, event.clipboardData);
-    if (result.preventDefault) event.preventDefault();
-    if (result.claimWriteFallback) {
-      this.copyShortcutToken += 1;
-      if (this.clearSelectionAfterCopy) {
-        this.clearSelectionAfterCopy = false;
-        this.clearSelection();
-      }
+    if (!applyTerminalCopyEvent(selection, event.clipboardData)) return;
+    event.preventDefault();
+    this.copyShortcutToken += 1;
+    if (this.clearSelectionAfterCopy) {
+      this.clearSelectionAfterCopy = false;
+      this.clearSelection();
     }
   };
 
@@ -2055,13 +1983,8 @@ export class GhosttyTerminalSurface {
 
   private synchronizeMouseTrackingState(): boolean {
     const tracking = this.core.isMouseAnyEventTracking();
-    const state = resolveTerminalMouseTrackingState(
-      this.mouseAnyEventTracking,
-      tracking,
-      this.lastMouseMotionData,
-    );
-    this.mouseAnyEventTracking = state.tracking;
-    this.lastMouseMotionData = state.motionData;
+    if (tracking !== this.mouseAnyEventTracking) this.lastMouseMotionData = '';
+    this.mouseAnyEventTracking = tracking;
     return tracking;
   }
 

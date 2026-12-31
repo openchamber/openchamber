@@ -3,6 +3,8 @@
 # Usage: curl -fsSL https://raw.githubusercontent.com/btriapitsyn/openchamber/main/scripts/install.sh | bash
 
 set -euo pipefail
+# The persistent Linux server refuses group-writable UI files and parents.
+umask g-w,o-w
 
 PACKAGE_NAME="@openchamber/web"
 BIN_NAME="openchamber"
@@ -101,7 +103,7 @@ detect_package_manager() {
 # Flags that approve the dependency builds pnpm 10+ blocks; pnpm 11+ stops to
 # ask about them in a terminal. `--allow-build` exists since pnpm 10.4.0; older
 # versions reject it, and pnpm 9 and older run the builds without approval.
-# Keep the list in sync with packages/web/server/lib/package-manager.js.
+# The public package selects its native CLI during preinstall.
 get_pnpm_allow_build_flags() {
   local version major minor
   version=$(pnpm --version 2>/dev/null || true)
@@ -109,7 +111,7 @@ get_pnpm_allow_build_flags() {
     major=${BASH_REMATCH[1]}
     minor=${BASH_REMATCH[2]}
     if [ "$major" -gt 10 ] || { [ "$major" -eq 10 ] && [ "$minor" -ge 4 ]; }; then
-      echo " --allow-build=msgpackr-extract --allow-build=node-pty"
+      echo " --allow-build=msgpackr-extract --allow-build=node-pty --allow-build=$PACKAGE_NAME"
     fi
   fi
 }
@@ -121,7 +123,12 @@ get_install_command() {
     pnpm) echo "pnpm add -g$(get_pnpm_allow_build_flags) $PACKAGE_NAME" ;;
     yarn) echo "yarn global add $PACKAGE_NAME" ;;
     bun) echo "bun add -g $PACKAGE_NAME" ;;
-    npm) echo "npm install -g $PACKAGE_NAME" ;;
+    npm)
+      if [[ $(npm --version) =~ ^([0-9]+)\. ]] && (( BASH_REMATCH[1] >= 12 )); then
+        echo "npm install -g --allow-scripts=$PACKAGE_NAME $PACKAGE_NAME"
+      else
+        echo "npm install -g $PACKAGE_NAME"
+      fi ;;
     *) echo "" ;;
   esac
 }

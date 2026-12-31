@@ -4,10 +4,10 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import type { SessionDraft } from '@/stores/useSessionDraftsStore';
-import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useGitBranchLabel } from '@/stores/useGitStore';
 import { formatProjectLabel } from '../utils';
 import { TimelineProjectIcon, TimelineProjectName } from '../sessions/SessionTimelineRowBody';
+import { useTimelineRowProject } from '../sessions/useTimelineRowProject';
 import { useZoneProjectNames } from '../sessions/useZoneProjectNames';
 import { isRowBoxClick } from '../sessions/rowBoxClick';
 import { sessionDetailedRowPaddingLeft, sessionTreeRowPaddingLeft } from '../sessions/sessionTreeGeometry';
@@ -15,6 +15,7 @@ import { useSessionDraftRow } from './useSessionDraftRow';
 
 type Props = {
   draft: SessionDraft;
+  projectId: string | null;
   depth: number;
   detailed: boolean;
   mixed: boolean;
@@ -23,15 +24,12 @@ type Props = {
   setSessionSwitcherOpen: (open: boolean) => void;
 };
 
-export function SessionDraftRow({ draft, depth, detailed: detailedRequested, mixed, alwaysShowActions, mobileVariant, setSessionSwitcherOpen }: Props): React.ReactNode {
+export function SessionDraftRow({ draft, projectId, depth, detailed: detailedRequested, mixed, alwaysShowActions, mobileVariant, setSessionSwitcherOpen }: Props): React.ReactNode {
   const { t } = useI18n();
   const { selected, firstLine, attachmentCount, label, open, discard: discardDraft } = useSessionDraftRow(draft, () => {
     if (mobileVariant) setSessionSwitcherOpen(false);
   });
-  const project = useProjectsStore(React.useCallback(
-    (state) => (detailedRequested && mixed && draft.projectId ? state.projects.find((entry) => entry.id === draft.projectId) ?? null : null),
-    [detailedRequested, mixed, draft.projectId],
-  ));
+  const project = useTimelineRowProject(detailedRequested && mixed, projectId);
   const projectNamed = useZoneProjectNames();
   const branch = useGitBranchLabel(detailedRequested ? draft.directory : null);
   const detailed = detailedRequested && Boolean(project || branch || (firstLine && attachmentCount > 0));
@@ -63,7 +61,7 @@ export function SessionDraftRow({ draft, depth, detailed: detailedRequested, mix
         role="button"
         tabIndex={0}
         className={cn(
-          '@container relative flex min-w-0 flex-1 items-center gap-1 focus-visible:outline-none',
+          '@container relative flex min-w-0 flex-1 items-center gap-1 oc-control-focus outline-none',
           !alwaysShowActions && '[--oc-actions-reserve:0.625rem]',
         )}
         aria-label={t('sessions.sidebar.draft.openAria', { label })}
@@ -78,7 +76,7 @@ export function SessionDraftRow({ draft, depth, detailed: detailedRequested, mix
           dir="auto"
           className={cn(
             'oc-ui-start-align min-w-0 flex-1 truncate typography-ui-label italic',
-            selected ? 'text-interactive-selection-foreground' : 'oc-title-rest',
+            selected ? 'font-medium text-interactive-selection-foreground' : 'oc-title-rest',
             !alwaysShowActions && 'group-hover/draft:oc-actions-mask group-has-[:focus-visible]/draft:oc-actions-mask',
           )}
         >
@@ -94,7 +92,7 @@ export function SessionDraftRow({ draft, depth, detailed: detailedRequested, mix
       </div>
       {detailed ? (
         <div className="flex h-4 w-full min-w-0 items-center gap-1">
-          {project ? <TimelineProjectIcon project={project} label={projectNamed ? null : formatProjectLabel(project.label?.trim() || project.path)} /> : null}
+          {project ? <TimelineProjectIcon project={project} label={projectNamed ? null : formatProjectLabel(project.label?.trim() || project.path || '')} /> : null}
           {project && projectNamed ? <TimelineProjectName project={project} separated={false} /> : null}
           <Icon name="edit" className="h-3 w-3 flex-shrink-0 text-muted-foreground" />
           {branch ? <span dir="ltr" className="min-w-0 truncate typography-micro text-muted-foreground">{branch}</span> : null}
@@ -111,7 +109,7 @@ export function SessionDraftRow({ draft, depth, detailed: detailedRequested, mix
             <button
               type="button"
               className={cn(
-                'inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                'inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground oc-control-focus outline-none',
                 alwaysShowActions ? 'h-6 w-6' : 'h-4 w-4',
               )}
               aria-label={t('sessions.sidebar.draft.discard')}

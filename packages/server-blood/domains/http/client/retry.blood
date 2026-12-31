@@ -1,0 +1,438 @@
+/// `pkg/schedule`-backed HTTP client retry middleware with idempotency gating, `Retry-After`
+/// delta-seconds and HTTP-date hints, and a single monotonic deadline budget.
+///
+/// Drives `schedule.Schedule` / `schedule.Driver` directly via `std.sys.Clock`
+/// without duplicating backoff math or calling `Clock.sleep` for `0`-ns delays.
+namespace http
+
+/// Default maximum `Retry-After` delay accepted by [[RetryConfig]] and [[BackoffOptions]] (60 s).
+priv const CLIENT_DEFAULT_MAX_RETRY_AFTER_NS: u64 = schedule.MIN
+/// Default maximum `Retry-After` delay in milliseconds (derived from the 60 s nanosecond default).
+priv const CLIENT_DEFAULT_MAX_RETRY_AFTER_MS: u64 = CLIENT_DEFAULT_MAX_RETRY_AFTER_NS / 1_000_000u64
+
+/// Retry configuration consumed by `execute_with_retry` and `execute_with_retry_and_redirects`.
+///
+/// Intentionally omits `Copy` because `schedule.Schedule` holds its inline AST (> 64 bytes).
+/// `deadline_ns`, when `Some`, is the single total monotonic nanosecond budget measured from the
+/// start of the first attempt across all retries (and all redirect hops in the combined helper).
+pub struct RetryConfig {
+    pub schedule: schedule.Schedule,
+    pub seed: u64 = 0u64,
+    pub retry_non_idempotent: bool = false,
+    pub respect_retry_after: bool = true,
+    pub max_retry_after_ns: u64 = CLIENT_DEFAULT_MAX_RETRY_AFTER_NS,
+    pub deadline_ns: Option<u64> = Option<u64>.None,
+}
+
+/// Options for [[RetryConfig.backoff]], composing exponential backoff directly over `pkg/schedule`.
+///
+/// `attempts` counts the total number of request attempts including the initial request, so `0`
+/// and `1` perform no retries (`schedule.never()`). `max_delay_ms` caps each computed backoff
+/// delay before `Retry-After` (`0` caps backoff delays at `0` ms). When `jitter` is `true`, each
+/// capped delay is randomized with `schedule.Jitter.Full` (`[0, min(base * 2^step, max_delay)]`)
+/// using the deterministic RNG seeded by `seed`; when `false`, exact capped exponential delays are
+/// emitted. `deadline_ms`, `base_ms`, `max_delay_ms`, and `max_retry_after_ms` convert via
+/// saturating `schedule.ms`. `Retry-After` hints apply outside backoff capping/jitter and clamp to
+/// `max_retry_after_ms` when `respect_retry_after` is `true`.
+@derive(std.Eq, std.Show, Copy)
+pub struct BackoffOptions {
+    pub attempts: u64 = 3u64,
+    pub base_ms: u64 = 100u64,
+    pub max_delay_ms: u64 = 30_000u64,
+    pub deadline_ms: Option<u64> = Option<u64>.None,
+    pub seed: u64 = 0u64,
+    pub max_retry_after_ms: u64 = CLIENT_DEFAULT_MAX_RETRY_AFTER_MS,
+    pub jitter: bool = true,
+    pub retry_non_idempotent: bool = false,
+    pub respect_retry_after: bool = true,
+}
+
+/// Builds a [[RetryConfig]] backed by `pkg/schedule` (`exponential`, `capped`, optional
+/// `schedule.Jitter.Full`, and `with_recurs`).
+///
+/// `options.attempts` is the total attempt budget including the initial request (`<= 1` yields `0`
+/// retries). Millisecond fields convert via saturating `schedule.ms` so large values never wrap.
+pub fn RetryConfig.backoff(options: BackoffOptions) -> RetryConfig {
+    let sched: schedule.Schedule = if options.attempts <= 1u64 {
+        schedule.never()
+    } else {
+        let retries: u64 = options.attempts - 1u64
+        // Composes at most 5 AST nodes and 0 slots (within `schedule.MAX_NODES` / `MAX_SLOTS`)
+        // with `Jitter.Full`, so `ScheduleError` cannot occur.
+        try {
+            let base: schedule.Schedule = schedule.exponential(schedule.ms(options.base_ms))
+            let capped: schedule.Schedule = base.capped(schedule.ms(options.max_delay_ms))?
+            let shaped: schedule.Schedule = if options.jitter {
+                capped.jittered(schedule.Jitter.Full)?
+            } else {
+                capped
+            }
+            shaped.with_recurs(retries)?
+        } catch {
+            schedule.Error { .. } => schedule.never(),
+        }
+    }
+    let deadline_ns: Option<u64> = match options.deadline_ms {
+        .None => Option<u64>.None,
+        .Some(ms) => Option<u64>.Some(schedule.ms(ms)),
+    }
+    RetryConfig {
+        schedule: sched,
+        seed: options.seed,
+        retry_non_idempotent: options.retry_non_idempotent,
+        respect_retry_after: options.respect_retry_after,
+        max_retry_after_ns: schedule.ms(options.max_retry_after_ms),
+        deadline_ns,
+    }
+}
+
+/// Whether `m` is an idempotent HTTP method (`GET`, `HEAD`, `OPTIONS`, `PUT`, `DELETE`, `TRACE`).
+/// Returns `false` for `POST`, `PATCH`, and `CONNECT`.
+pub fn is_idempotent_method(m: Method) -> bool {
+    Method.is_idempotent(m)
+}
+
+/// Canonical table of HTTP response status codes eligible for automatic retry:
+/// `408` (Request Timeout), `425` (Too Early), `429` (Too Many Requests),
+/// `500` (Internal Server Error), `502` (Bad Gateway), `503` (Service Unavailable),
+/// and `504` (Gateway Timeout).
+///
+/// Unified with `ClientError.is_retryable` (which delegates `ResponseError.Status` here) so
+/// `pkg/http` has a single status table. `408`/`425`/`429` are spec-defined retryable
+/// rejections (RFC 9110 §15.5.9, RFC 8470 §5.2, RFC 6585 §4) and `500`/`502`/`503`/`504`
+/// cover transient server and gateway failures. This predicate checks status alone; pair it
+/// with `Method.is_idempotent` for non-idempotent requests (as `execute_with_retry` does
+/// unless `RetryConfig.retry_non_idempotent` is `true`).
+pub fn is_retryable_status(status: u16) -> bool {
+    status == 408u16
+        || status == 425u16
+        || status == 429u16
+        || status == 500u16
+        || status == 502u16
+        || status == 503u16
+        || status == 504u16
+}
+
+/// Whether `err` is safe to retry for its recorded `method`.
+///
+/// Delegates directly to `ClientError.is_retryable` (pre-wire failures retry for all
+/// methods; in-flight failures `Transport`, `BodyRead`, and `Header`/`Idle`/`Total` timeouts
+/// require `method.is_idempotent()`; `ResponseError.Status` delegates to
+/// `is_retryable_status`; permanent variants `InvalidUrl`, `InvalidHeader`, `Insecure`,
+/// `Downgrade`, `BadRedirect`, `TooManyRedirects`, `Tls`, `Cancelled`, `BodyTooLarge`,
+/// `Decode`, and `Malformed` return `false`).
+pub fn is_retryable_error(err: ClientError) -> bool {
+    err.is_retryable()
+}
+
+/// Parses a `Retry-After` header value as a strict trimmed ASCII non-negative integer number of
+/// seconds. Returns `None` for empty strings, signs, non-digit characters, HTTP-dates, or values
+/// that overflow `u64`.
+pub fn parse_retry_after_secs(raw: str) -> Option<u64> {
+    let n: u64 = raw.len()
+    let start: u64 = 0u64
+    while start < n && std.text.is_ascii_space(raw.byte(start)) {
+        start += 1u64
+    }
+    let end: u64 = n
+    while end > start && std.text.is_ascii_space(raw.byte(end - 1u64)) {
+        end -= 1u64
+    }
+    if start == end {
+        return .None
+    }
+    let acc: u64 = 0u64
+    let i: u64 = start
+    while i < end {
+        let b: u8 = raw.byte(i)
+        if b < '0' || b > '9' {
+            return .None
+        }
+        let digit: u64 = (b - 48u8).to_u64()
+        if acc > (std.u64.MAX - digit) / 10u64 {
+            return .None
+        }
+        acc = acc * 10u64 + digit
+        i += 1u64
+    }
+    Option.Some(acc)
+}
+
+/// Parses a `Retry-After` header value as RFC 9110 section 10.2.3 `delay-seconds` or `HTTP-date`
+/// (via [[http.parse_date_at]], covering `std.time.Timestamp`'s `1677..=2262` year range),
+/// returning the unclamped nanosecond delay or `None` when unparseable. Reads `Clock.wall` only
+/// when `raw` is not a valid `u64` integer and its OWS-trimmed form is at least 24 bytes starting
+/// with an ASCII letter; past dates yield `0`, and future differences use unsigned wrapping
+/// subtraction so wide signed spans never overflow `i64`.
+priv fn client_retry_after_delay_ns(raw: str) -> Option<u64> needs { std.sys.Clock } {
+    if parse_retry_after_secs(raw) is .Some(secs_val) {
+        return .Some(schedule.secs(secs_val))
+    }
+    let v0: u64 = 0
+    let v1: u64 = 0
+    trim_ows(raw, 0, raw.len(), mut v0, mut v1)
+    let trimmed = raw[v0..v1]
+    if trimmed.len() < 24 || !std.text.is_ascii_alpha(trimmed.byte(0)) { return .None }
+    let now = std.sys.Clock.wall()
+    let .Some(target) = http.parse_date_at(trimmed, now) else { return .None }
+    if target.ns <= now.ns {
+        .Some(0)
+    } else {
+        .Some(target.ns.to_u64().wrapping_sub(now.ns.to_u64()))
+    }
+}
+
+/// Resolves the `Retry-After` delay hint in nanoseconds for a `429` or `503` response, clamped to
+/// `max_ns`, or `None` when disabled, inapplicable, absent, or malformed.
+priv fn client_retry_after_hint_headers_ns(
+    status: u16,
+    headers: ClientHeaders,
+    respect: bool,
+    max_ns: u64,
+) -> Option<u64> needs { std.sys.Clock } {
+    if !respect || (status != 429 && status != 503) { return .None }
+    let .Some(raw) = headers.get("Retry-After") else { return .None }
+    let .Some(ns) = client_retry_after_delay_ns(raw) else { return .None }
+    .Some(std.num.min<u64>(ns, max_ns))
+}
+
+/// Resolves the `Retry-After` delay hint in nanoseconds for a buffered `ClientResponse`.
+priv fn client_retry_after_hint_ns(
+    resp: ClientResponse,
+    respect: bool,
+    max_ns: u64,
+) -> Option<u64> needs { std.sys.Clock } {
+    client_retry_after_hint_headers_ns(resp.status, resp.headers, respect, max_ns)
+}
+
+/// Computes the next retry delay without sleeping so streaming callers can close discarded
+/// response bodies (releasing pooled sockets) before waiting. Returns `None` when retries or
+/// `abs_deadline_ns` are exhausted.
+priv fn client_retry_next_delay_ns(
+    mut driver: schedule.Driver,
+    mut rng: std.rand.Rng,
+    delay_hint_ns: Option<u64>,
+    abs_deadline_ns: Option<u64>,
+) -> Option<u64> needs { std.sys.Clock } {
+    let now: u64 = std.sys.Clock.now()
+    let word: u64 = std.rand.Rng.next(mut rng)
+    match schedule.Driver.step(mut driver, now, word, delay_hint_ns) {
+        schedule.Step.Done => Option.None,
+        schedule.Step.Continue { delay_ns, .. } => {
+            match abs_deadline_ns {
+                .None => (),
+                .Some(deadline) => {
+                    let remaining: u64 = std.u64.saturating_sub(deadline, now)
+                    if remaining == 0u64 || delay_ns >= remaining {
+                        return Option.None
+                    }
+                },
+            }
+            Option.Some(delay_ns)
+        },
+    }
+}
+
+priv fn client_retry_wait(
+    mut driver: schedule.Driver,
+    mut rng: std.rand.Rng,
+    delay_hint_ns: Option<u64>,
+    abs_deadline_ns: Option<u64>,
+) -> bool needs { std.sys.Clock } {
+    match client_retry_next_delay_ns(mut driver, mut rng, delay_hint_ns, abs_deadline_ns) {
+        .None => false,
+        .Some(delay_ns) => {
+            if delay_ns > 0u64 {
+                std.sys.Clock.sleep(std.time.nanos(delay_ns))
+            }
+            true
+        },
+    }
+}
+
+priv fn client_cap_phase_timeout_ms(phase_ms: u64, cap_ms: u64) -> u64 {
+    if phase_ms == 0u64 || phase_ms > cap_ms { cap_ms } else { phase_ms }
+}
+
+/// Caps every `ClientTimeout` phase to `remaining_ns` (converted to milliseconds with ceiling
+/// rounding and without overflowing near `std.u64.MAX` so a positive sub-millisecond remainder
+/// stays `1` ms instead of `0`, which disables a phase timeout). A disabled phase (`0`) is set
+/// to the cap; a tighter non-zero phase is kept.
+priv fn client_cap_timeout(timeout: ClientTimeout, remaining_ns: u64) -> ClientTimeout {
+    let cap_ms: u64 = if remaining_ns <= 1u64 {
+        1u64
+    } else {
+        ((remaining_ns - 1u64) / 1_000_000u64) + 1u64
+    }
+    ClientTimeout {
+        connect_ms: client_cap_phase_timeout_ms(timeout.connect_ms, cap_ms),
+        headers_ms: client_cap_phase_timeout_ms(timeout.headers_ms, cap_ms),
+        total_ms: client_cap_phase_timeout_ms(timeout.total_ms, cap_ms),
+        idle_ms: client_cap_phase_timeout_ms(timeout.idle_ms, cap_ms),
+    }
+}
+
+priv fn client_remaining_deadline_ns(
+    req: ClientRequest,
+    deadline: u64,
+) -> u64 needs { std.sys.Clock } fails { ClientError } {
+    let now: u64 = std.sys.Clock.now()
+    let remaining_ns: u64 = std.u64.saturating_sub(deadline, now)
+    if remaining_ns == 0u64 {
+        fail ClientError.Request {
+            method: req.method,
+            url: req.url.clone(),
+            kind: RequestError.Timeout { phase: TimeoutPhase.Total },
+        }
+    }
+    remaining_ns
+}
+
+priv fn client_execute_capped(
+    req: ClientRequest,
+    abs_deadline_ns: Option<u64>,
+) -> ClientResponse needs { http.Client, std.sys.Clock } fails { ClientError } {
+    match abs_deadline_ns {
+        .None => Client.execute(req)?,
+        .Some(deadline) => {
+            let remaining_ns: u64 = client_remaining_deadline_ns(req, deadline)?
+            let timeout: ClientTimeout = client_cap_timeout(req.timeout, remaining_ns)
+            if timeout == req.timeout {
+                Client.execute(req)?
+            } else {
+                let cloned: ClientRequest = client_mw_clone_request(req)
+                // Recheck after cloning so a large body/header copy cannot exhaust the outer
+                // deadline and still dispatch with a stale transport timeout.
+                let post_clone_ns: u64 = try { client_remaining_deadline_ns(req, deadline)? } catch {
+                    err => {
+                        client_request_zeroize(mut cloned)
+                        fail err
+                    },
+                }
+                let fresh_timeout: ClientTimeout = client_cap_timeout(req.timeout, post_clone_ns)
+                let attempt_req: ClientRequest = cloned.with_timeout(fresh_timeout)
+                defer client_request_zeroize(mut attempt_req)
+                Client.execute(attempt_req)?
+            }
+        },
+    }
+}
+
+priv fn client_retry_abs_deadline(deadline_ns: Option<u64>, started: u64) -> Option<u64> {
+    match deadline_ns {
+        .None => Option.None,
+        .Some(dur) => Option.Some(sat_add_u64(started, dur)),
+    }
+}
+
+/// Whether `req` may be repeated at all: never a `TRACE` carrying a body or credentials, and a
+/// non-idempotent method only when `retry_non_idempotent` is set.
+priv fn client_retry_permitted(req: ClientRequest, retry_non_idempotent: bool) -> bool {
+    let trace_unsafe: bool = req.method is Method.Trace
+        && (!req.body.is_empty()
+            || req.headers.contains("authorization")
+            || req.headers.contains("proxy-authorization")
+            || req.headers.contains("cookie"))
+    !trace_unsafe && (is_idempotent_method(req.method) || retry_non_idempotent)
+}
+
+/// Shared retry loop anchored at `started_ns` with an optional precomputed absolute monotonic
+/// `abs_deadline_ns`. Reused by `execute_with_retry_and_redirects` so retries across multiple
+/// redirect hops share one deadline budget.
+///
+/// Retries require `!trace_unsafe` and `(is_idempotent_method(req.method) || retry_non_idempotent)`,
+/// so non-idempotent methods (`POST`, `PATCH`, `CONNECT`) are never retried automatically
+/// (including pre-wire errors and retryable statuses) unless `retry_non_idempotent` is `true`.
+/// Eligible responses delegate to `is_retryable_status`; eligible errors delegate to
+/// `client_error_is_retryable(err, retry_non_idempotent)` (identical to `is_retryable_error`
+/// when `false`, and also permitting transient in-flight request errors when the caller opts in
+/// with `retry_non_idempotent: true`).
+priv fn client_execute_with_retry_until(
+    req: ClientRequest,
+    sched: schedule.Schedule,
+    seed: u64,
+    retry_non_idempotent: bool,
+    respect_retry_after: bool,
+    max_retry_after_ns: u64,
+    started_ns: u64,
+    abs_deadline_ns: Option<u64>,
+) -> ClientResponse needs { http.Client, std.sys.Clock } fails { ClientError } {
+    let driver: schedule.Driver = schedule.Schedule.start_at(sched, started_ns)
+    let rng: std.rand.Rng = std.rand.seeded(seed)
+    let can_retry: bool = client_retry_permitted(req, retry_non_idempotent)
+    loop {
+        let outcome = try client_execute_capped(req, abs_deadline_ns)
+        match move outcome {
+            .Ok(resp) => {
+                if !can_retry || !is_retryable_status(resp.status) {
+                    break resp
+                }
+                let hint: Option<u64> = client_retry_after_hint_ns(resp, respect_retry_after, max_retry_after_ns)
+                if !client_retry_wait(mut driver, mut rng, hint, abs_deadline_ns) {
+                    break resp
+                }
+                client_response_zeroize(mut resp)
+            },
+            .Err(err) => {
+                if !can_retry || !client_error_is_retryable(err, retry_non_idempotent) {
+                    fail err
+                }
+                if !client_retry_wait(mut driver, mut rng, Option.None, abs_deadline_ns) {
+                    fail err
+                }
+                client_error_zeroize(move err)
+            },
+        }
+    }
+}
+
+/// Executes `req` via `http.Client`, retrying eligible responses
+/// (`408`/`425`/`429`/`500`/`502`/`503`/`504`, per `is_retryable_status`) and transient
+/// errors (per `ClientError.is_retryable` / `is_retryable_error`) according to `config.schedule`.
+///
+/// Non-idempotent methods (`POST`, `PATCH`, `CONNECT`) are never retried (neither responses
+/// nor pre-wire/in-flight errors) unless `config.retry_non_idempotent` is `true`, in which case
+/// retryable statuses and transient pre-wire/in-flight request errors (`Transport`,
+/// `BodyRead`, and `Header`/`Idle`/`Total` timeouts) are retried while permanent errors
+/// remain non-retryable. `TRACE` requests carrying a non-empty body or
+/// `Authorization`/`Proxy-Authorization`/`Cookie` headers are never retried automatically
+/// (RFC 9110 §9.3.8). On `429`/`503` responses with a valid `Retry-After` header (delta-seconds or
+/// RFC 9110 section 5.6.7 HTTP-date parsed via [[http.parse_date_at]] in `1677..=2262` against
+/// `std.sys.Clock.wall()`, with past dates yielding `0`) when `config.respect_retry_after` is
+/// `true`, passes the nanosecond delay clamped to `config.max_retry_after_ns` as `delay_hint_ns`.
+///
+/// When `config.deadline_ns` is `Some(dur)`, captures one absolute deadline
+/// `started + dur` (saturating) before the first attempt. Before every attempt dispatch
+/// (including attempt 0 and right after waking from a retry sleep), re-reads `std.sys.Clock.now()`;
+/// if `now >= deadline` (`remaining == 0`), fails with `RequestError.Timeout { phase: TimeoutPhase.Total }`
+/// without dispatching. Otherwise caps each phase of the attempt's `ClientTimeout` to the
+/// remaining budget (rounded up to at least `1` ms so a sub-millisecond remainder never disables
+/// a phase with `0`, capping disabled `0` phases and preserving tighter non-zero phases) on a
+/// per-attempt copy without mutating `req`. Before every retry sleep, if `remaining == 0` or
+/// `delay_ns >= remaining`, stops retrying immediately without sleeping and returns the last
+/// response (or fails with the last error). Skips `Clock.sleep` when `delay_ns == 0`.
+pub fn execute_with_retry(
+    req: ClientRequest,
+    move config: RetryConfig,
+) -> ClientResponse needs { http.Client, std.sys.Clock } fails { ClientError } {
+    let RetryConfig {
+        schedule: sched,
+        seed,
+        retry_non_idempotent,
+        respect_retry_after,
+        max_retry_after_ns,
+        deadline_ns,
+    } = move config
+    let started: u64 = std.sys.Clock.now()
+    let abs_deadline: Option<u64> = client_retry_abs_deadline(deadline_ns, started)
+    client_execute_with_retry_until(
+        req,
+        sched,
+        seed,
+        retry_non_idempotent,
+        respect_retry_after,
+        max_retry_after_ns,
+        started,
+        abs_deadline,
+    )?
+}

@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "extensions": [
+    { "id": "openchamber-builtin-shelf", "directory": "shelf", "files": ["index.html", "shelf.js"], "build": [] }
+  ]
+}

@@ -1,0 +1,42 @@
+namespace ocsettings
+
+priv fn relay_roundtrip() needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let temp = std.r#test.TempDir.with_prefix("ocsettings-relay")?
+    defer temp.close_quiet()
+    relay_reopen(temp.path())?
+}
+
+priv fn relay_reopen(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let options = Options { home: path.clone(), cwd: path.clone() }
+    let first = Reader.new(path)
+    let url = "ws://127.0.0.1:8001/ws"
+    assert first.read(options).settings == .Missing
+    let enabled = std.json.Value.parse(r#"{"enabled":true,"relayUrl":"ws://127.0.0.1:8001/ws"}"#) ?? .Null
+    let updated = relay_edit("{}",.Null,enabled) ?? ""
+    std.sys.write_text("$path/settings.json",updated)?
+    let second = Reader.new(path)
+    assert second.read(options).settings == .Valid
+    assert second.relay().enabled && second.relay().url == url
+    let off = std.json.Value.parse(r#"{"enabled":false,"relayUrl":"ws://127.0.0.1:8001/ws"}"#) ?? .Null
+    std.sys.write_text("$path/settings.json",relay_edit(updated,enabled,off) ?? "")?
+    assert first.read(options).settings == .Valid
+    assert !first.relay().enabled && first.relay().url == url
+}
+
+test "relay survives reopening a private profile" {
+    provide { std.sys.Host } {
+        assert (try relay_roundtrip()).is_ok()
+    }
+}
+
+test "relay enable and disable preserve unrelated settings and reject a stale choice" {
+    let enabled = std.json.Value.parse(r#"{"enabled":true,"relayUrl":"ws://127.0.0.1:8001/ws"}"#) ?? .Null
+    let off = std.json.Value.parse(r#"{"enabled":false}"#) ?? .Null
+    let data = relay_edit(" { \"other\":9007199254740993 }",.Null,enabled) ?? ""
+    assert data.contains("\"other\":9007199254740993")
+    assert (try relay_edit(data,.Null,off)).is_err()
+    let next = relay_edit(data,enabled,off) ?? ""
+    assert next.contains("\"enabled\":false")
+    assert !next.contains("127.0.0.1")
+    assert (relay_edit("{}",.Null,off) ?? "") == r#"{"privateRelay":{"enabled":false}}"#
+}

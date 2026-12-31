@@ -1,5 +1,7 @@
 export const imageViewerI18n = {
   en: {
+    'chat.videoViewer.share.ready': "The video is ready. Press Share again.",
+    'chat.videoViewer.share.failed': "Couldn't share the video.",
     'chat.imageViewer.annotation.toggle': "Annotate",
     'chat.imageViewer.annotation.select': "Select",
     'chat.imageViewer.annotation.pen': "Pen",
@@ -47,6 +49,8 @@ export const imageViewerI18n = {
     'chat.imageViewer.tooLarge': "This picture is too large to preview",
   },
   ar: {
+    'chat.videoViewer.share.ready': "الفيديو جاهز. اضغط على مشاركة مرة أخرى.",
+    'chat.videoViewer.share.failed': "تعذرت مشاركة الفيديو.",
     'chat.imageViewer.annotation.toggle': "إضافة تعليقات",
     'chat.imageViewer.annotation.select': "تحديد",
     'chat.imageViewer.annotation.pen': "قلم",
@@ -94,6 +98,8 @@ export const imageViewerI18n = {
     'chat.imageViewer.tooLarge': "هذه الصورة أكبر من أن تُعرض",
   },
   de: {
+    'chat.videoViewer.share.ready': "Das Video ist bereit. Tippe erneut auf Teilen.",
+    'chat.videoViewer.share.failed': "Das Video konnte nicht geteilt werden.",
     'chat.imageViewer.annotation.toggle': "Beschriften",
     'chat.imageViewer.annotation.select': "Auswählen",
     'chat.imageViewer.annotation.pen': "Stift",
@@ -141,6 +147,8 @@ export const imageViewerI18n = {
     'chat.imageViewer.tooLarge': "Dieses Bild ist zu groß für die Vorschau",
   },
   es: {
+    'chat.videoViewer.share.ready': "El vídeo está listo. Pulsa Compartir otra vez.",
+    'chat.videoViewer.share.failed': "No se pudo compartir el vídeo.",
     'chat.imageViewer.annotation.toggle': "Anotar",
     'chat.imageViewer.annotation.select': "Seleccionar",
     'chat.imageViewer.annotation.pen': "Lápiz",
@@ -188,6 +196,8 @@ export const imageViewerI18n = {
     'chat.imageViewer.tooLarge': "Esta imagen es demasiado grande para la vista previa",
   },
   fr: {
+    'chat.videoViewer.share.ready': "La vidéo est prête. Appuyez de nouveau sur Partager.",
+    'chat.videoViewer.share.failed': "Impossible de partager la vidéo.",
     'chat.imageViewer.annotation.toggle': "Annoter",
     'chat.imageViewer.annotation.select': "Sélectionner",
     'chat.imageViewer.annotation.pen': "Crayon",
@@ -235,6 +245,8 @@ export const imageViewerI18n = {
     'chat.imageViewer.tooLarge': "Cette image est trop grande pour l’aperçu",
   },
   gl: {
+    'chat.videoViewer.share.ready': "O vídeo está listo. Preme Compartir outra vez.",
+    'chat.videoViewer.share.failed': "Non se puido compartir o vídeo.",
     'chat.imageViewer.annotation.toggle': "Anotar",
     'chat.imageViewer.annotation.select': "Seleccionar",
     'chat.imageViewer.annotation.pen': "Lapis",
@@ -282,6 +294,8 @@ export const imageViewerI18n = {
     'chat.imageViewer.tooLarge': "Esta imaxe é grande de máis para a vista previa",
   },
   he: {
+    'chat.videoViewer.share.ready': "הסרטון מוכן. יש להקיש שוב על שיתוף.",
+    'chat.videoViewer.share.failed': "לא ניתן היה לשתף את הסרטון.",
     'chat.imageViewer.annotation.toggle': "הוספת סימונים",
     'chat.imageViewer.annotation.select': "בחירה",
     'chat.imageViewer.annotation.pen': "עט",
@@ -329,6 +343,8 @@ export const imageViewerI18n = {
     'chat.imageViewer.tooLarge': "התמונה הזו גדולה מדי לתצוגה מקדימה",
   },
   it: {
+    'chat.videoViewer.share.ready': "Il video è pronto. Tocca di nuovo Condividi.",
+    'chat.videoViewer.share.failed': "Impossibile condividere il video.",
     'chat.imageViewer.annotation.toggle': "Annota",
     'chat.imageViewer.annotation.select': "Seleziona",
     'chat.imageViewer.annotation.pen': "Penna",
@@ -376,6 +392,8 @@ export const imageViewerI18n = {
     'chat.imageViewer.tooLarge': "Questa immagine è troppo grande per l’anteprima",
   },
   ja: {
+    'chat.videoViewer.share.ready': "動画の準備ができました。もう一度「共有」を押してください。",
+    'chat.videoViewer.share.failed': "動画を共有できませんでした。",
     'chat.imageViewer.annotation.toggle': "書き込む",
     'chat.imageViewer.annotation.select': "選択",
     'chat.imageViewer.annotation.pen': "ペン",
@@ -423,6 +441,8 @@ export const imageViewerI18n = {
     'chat.imageViewer.tooLarge': "この画像は大きすぎてプレビューできません",
   },
   ko: {
+    'chat.videoViewer.share.ready': "동영상이 준비되었습니다. 공유를 다시 누르세요.",
+    'chat.videoViewer.share.failed': "동영상을 공유하지 못했습니다.",
     'chat.imageViewer.annotation.toggle': "주석 달기",
     'chat.imageViewer.annotation.select': "선택",
     'chat.imageViewer.annotation.pen': "펜",
@@ -470,6 +490,8 @@ export const imageViewerI18n = {
     'chat.imageViewer.tooLarge': "이 이미지는 너무 커서 미리 볼 수 없습니다",
   },
   nl: {
+    'chat.videoViewer.share.ready': "De video is klaar. Tik nog een keer op Delen.",
+    'chat.videoViewer.share.failed': "De video kon niet worden gedeeld.",
     'chat.imageViewer.annotation.toggle': "Annoteren",
     'chat.imageViewer.annotation.select': "Selecteren",
     'chat.imageViewer.annotation.pen': "Pen",
@@ -517,6 +539,8 @@ export const imageViewerI18n = {
     'chat.imageViewer.tooLarge': "Deze afbeelding is te groot voor een voorbeeld",
   },
   pl: {
+    'chat.videoViewer.share.ready': "Film jest gotowy. Naciśnij ponownie Udostępnij.",
+    'chat.videoViewer.share.failed': "Nie udało się udostępnić filmu.",
     'chat.imageViewer.annotation.toggle': "Dodaj adnotacje",
     'chat.imageViewer.annotation.select': "Zaznacz",
     'chat.imageViewer.annotation.pen': "Pióro",
@@ -564,6 +588,8 @@ export const imageViewerI18n = {
     'chat.imageViewer.tooLarge': "Ten obraz jest za duży, aby go wyświetlić",
   },
   'pt-BR': {
+    'chat.videoViewer.share.ready': "O vídeo está pronto. Toque em Compartilhar de novo.",
+    'chat.videoViewer.share.failed': "Não foi possível compartilhar o vídeo.",
     'chat.imageViewer.annotation.toggle': "Anotar",
     'chat.imageViewer.annotation.select': "Selecionar",
     'chat.imageViewer.annotation.pen': "Caneta",
@@ -611,6 +637,8 @@ export const imageViewerI18n = {
     'chat.imageViewer.tooLarge': "Esta imagem é grande demais para a pré-visualização",
   },
   tr: {
+    'chat.videoViewer.share.ready': "Video hazır. Paylaş düğmesine tekrar dokunun.",
+    'chat.videoViewer.share.failed': "Video paylaşılamadı.",
     'chat.imageViewer.annotation.toggle': "İşaretle",
     'chat.imageViewer.annotation.select': "Seç",
     'chat.imageViewer.annotation.pen': "Kalem",
@@ -658,6 +686,8 @@ export const imageViewerI18n = {
     'chat.imageViewer.tooLarge': "Bu görsel önizleme için çok büyük",
   },
   uk: {
+    'chat.videoViewer.share.ready': "Відео готове. Натисніть кнопку «Поділитися» ще раз.",
+    'chat.videoViewer.share.failed': "Не вдалося поділитися відео.",
     'chat.imageViewer.annotation.toggle': "Додати позначки",
     'chat.imageViewer.annotation.select': "Вибрати",
     'chat.imageViewer.annotation.pen': "Перо",
@@ -705,6 +735,8 @@ export const imageViewerI18n = {
     'chat.imageViewer.tooLarge': "Це зображення завелике для перегляду",
   },
   'zh-CN': {
+    'chat.videoViewer.share.ready': "视频已准备好。请再次点按“分享”。",
+    'chat.videoViewer.share.failed': "无法分享视频。",
     'chat.imageViewer.annotation.toggle': "标注",
     'chat.imageViewer.annotation.select': "选择",
     'chat.imageViewer.annotation.pen': "画笔",
@@ -752,6 +784,8 @@ export const imageViewerI18n = {
     'chat.imageViewer.tooLarge': "这张图片太大，无法预览",
   },
   'zh-TW': {
+    'chat.videoViewer.share.ready': "影片已準備好。請再點一次「分享」。",
+    'chat.videoViewer.share.failed': "無法分享影片。",
     'chat.imageViewer.annotation.toggle': "標註",
     'chat.imageViewer.annotation.select': "選取",
     'chat.imageViewer.annotation.pen': "畫筆",

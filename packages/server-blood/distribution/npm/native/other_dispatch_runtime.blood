@@ -1,0 +1,214 @@
+namespace core
+
+priv fn dispatch_entries(c: Call, entries: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(core.napi.js_global(c.env, "Array")?, "from", [c.method(entries, "values", [])?])?
+}
+
+pub fn dispatch_select(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = dispatch_entries(c, c.arg(0))?
+    let selected: Vec<u64> = []
+    let active = c.arg(2)
+    let children = core.napi.js_truthy(c.env, active)?
+    for i in 0..other_length(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        let id = c.get(row, "sessionId")?
+        if children {
+            if dispatch_flag(c, row, "remoteOwner")? || !core.napi.js_same(c.env, c.get(row, "parentSessionId")?, c.arg(1))? { continue }
+            if dispatch_flag(c, row, "follow")? && !core.napi.js_is_true(c.env, c.method(active, "has", [id])?)? &&
+                !dispatch_flag(c, row, "held")? && !dispatch_flag(c, row, "watching")? && !dispatch_flag(c, row, "waiting")? { continue }
+            selected.push(id)
+        } else if core.napi.js_same(c.env, id, c.arg(1))? { selected.push(row) }
+    }
+    core.napi.js_list(c.env, selected)?
+}
+
+pub fn dispatch_reconcile(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let entries = c.arg(1)
+    let kept = c.undefined()
+    let changed: Vec<u64> = []
+    for i in 0..other_length(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        let id = c.get(row, "id")?
+        let owner = c.call(c.arg(4), c.undefined(), [row])?
+        if !core.napi.js_same(c.env, owner, c.arg(2))? {
+            if !dispatch_flag(c, row, "follow")? || core.napi.js_truthy(c.env, c.call(c.arg(5), c.undefined(), [row])?)? { continue }
+            let _ = c.method(entries, "delete", [id])?
+            changed.push(id)
+            let _ = c.call(c.arg(7), c.undefined(), [row])?
+            continue
+        }
+        if dispatch_flag(c, row, "lastMessage")? { continue }
+        if core.napi.js_truthy(c.env, kept)? {
+            if dispatch_flag(c, row, "asked")? { changed.push(c.get(kept, "id")?) }
+            let _ = c.call(c.arg(6), c.undefined(), [kept, c.get(row, "asked")?])?
+            let _ = c.method(entries, "delete", [id])?
+            changed.push(id)
+            continue
+        }
+        if !dispatch_flag(c, row, "follow")? {
+            if core.napi.js_is_true(c.env, c.arg(3))? { continue }
+            c.set(row, "follow", c.boolean(true))?
+            changed.push(id)
+        }
+        kept = row
+    }
+    core.napi.js_list(c.env, changed)?
+}
+
+pub fn dispatch_outstanding(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.arg(0)
+    let work = c.arg(1)
+    let turn = core.napi.js_is_true(c.env, c.arg(2))?
+    let watching = !turn && !dispatch_flag(c, row, "held")?
+    let known = core.napi.js_truthy(c.env, work)?
+    let busy = known && other_length(c, c.get(work, "running")?)? > 0
+    let since = c.arg(3)
+    let options = c.arg(4)
+    let id = c.get(row, "id")?
+    let result = c.object()?
+    let check = c.get(options, "waitCheckMs")?
+    let now = c.get(options, "now")?
+    if watching && (!known || busy) {
+        let _ = c.method(since, "delete", [id])?
+        c.set(result, "hold", check)?
+    } else if dispatch_flag(c, work, "waitsOnAnswer")? && !watching {
+        c.set(result, "notice", c.string("")?)?
+        c.set(result, "blocked", c.boolean(true))?
+    } else if !known || (!busy && turn) { c.set(result, "notice", c.string("")?)? }
+    else if !busy {
+        let start = c.method(since, "get", [id])?
+        if core.napi.js_type(c.env, start)? == .Undefined { start = c.call(now, c.undefined(), [])? }
+        let _ = c.method(since, "set", [id, start])?
+        let left = core.napi.js_f64(c.env, start)? + core.napi.js_f64(c.env, c.get(options, "waitGraceMs")?)? - core.napi.js_f64(c.env, c.call(now, c.undefined(), [])?)?
+        if left > 0.0 { c.set(result, "hold", c.number(left)?)? }
+        else { c.set(result, "notice", c.get(options, "nothing")?)? }
+    } else {
+        let _ = c.method(since, "delete", [id])?
+        let start = pref_get(c, c.get(row, "held")?, "since")?
+        if core.napi.js_type(c.env, start)? == .Undefined { start = c.call(now, c.undefined(), [])? }
+        let left = core.napi.js_f64(c.env, start)? + core.napi.js_f64(c.env, c.get(options, "limit")?)? - core.napi.js_f64(c.env, c.call(now, c.undefined(), [])?)?
+        if left > 0.0 {
+            c.set(result, "hold", c.method(core.napi.js_global(c.env, "Math")?, "min", [c.number(left)?, check])?)?
+        } else {
+            c.set(result, "notice", c.call(c.get(options, "still")?, c.undefined(), [c.get(work, "running")?])?)?
+            c.set(result, "watch", c.boolean(true))?
+        }
+    }
+    result
+}
+
+pub fn dispatch_hold(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.arg(0)
+    let prior = c.get(row, "held")?
+    let held = c.object()?
+    let since = pref_get(c, prior, "since")?
+    if core.napi.js_type(c.env, since)? == .Undefined { since = c.call(c.arg(3), c.undefined(), [])? }
+    let bodies = dispatch_default(c, pref_get(c, prior, "bodies")?, core.napi.js_list(c.env, [])?)?
+    let more: Vec<u64> = []
+    for i in 0..other_length(c, c.arg(1))? {
+        let turn = core.napi.js_at(c.env, c.arg(1), i.to_u32())?
+        more.push(c.call(c.arg(4), c.undefined(), [c.get(turn, "outcome")?, c.get(row, "sessionId")?])?)
+    }
+    c.set(held, "since", since)?
+    c.set(held, "bodies", c.method(bodies, "concat", [core.napi.js_list(c.env, more)?])?)?
+    c.set(row, "held", held)?
+    c.set(row, "afterIdleId", c.arg(2))?
+    pref_drop(c, row, "watching")?
+    c.undefined()
+}
+
+pub fn dispatch_register(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let row = c.object()?
+    c.set(row, "id", c.arg(1))?
+    for key in ["parentSessionId", "sessionId", "dispatchedAt"] { c.set(row, key, c.get(input, key)?)? }
+    c.set(row, "awaitingTurn", c.boolean(true))?
+    if dispatch_flag(c, input, "remoteOwner")? {
+        c.set(row, "remoteOwner", c.method(c.arg(2), "parse", [c.get(input, "remoteOwner")?])?)?
+    } else if dispatch_flag(c, input, "handoff")? {
+        let provider = pool_fields(c, input, ["handoff"])?
+        c.set(provider, "attempt", c.number(0.0)?)?
+        c.set(provider, "progress", c.get(input, "dispatchedAt")?)?
+        c.set(row, "provider", provider)?
+    }
+    for key in ["follow", "chosenByAuto"] {
+        if dispatch_flag(c, input, key)? { c.set(row, key, c.boolean(true))? }
+    }
+    if dispatch_flag(c, input, "prompt")? { c.set(row, "asked", core.napi.js_list(c.env, [c.get(input, "prompt")?])?)? }
+    let cursor = c.get(input, "afterIdleId")?
+    let kind = core.napi.js_type(c.env, cursor)?
+    if kind == .Null || (kind == .Text && core.napi.js_truthy(c.env, cursor)?) { c.set(row, "afterIdleId", cursor)? }
+    row
+}
+
+pub fn dispatch_pending_event(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = dispatch_entries(c, c.arg(0))?
+    let id = c.arg(1)
+    let action = c.text(c.arg(2))?
+    let changed: Vec<u64> = []
+    for i in 0..other_length(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        if action == "delete" {
+            if dispatch_flag(c, row, "remoteOwner")? || !core.napi.js_same(c.env, c.get(row, "parentSessionId")?, id)? { continue }
+            let key = c.get(row, "id")?
+            let _ = c.method(c.arg(0), "delete", [key])?
+            changed.push(key)
+            continue
+        }
+        if !core.napi.js_same(c.env, c.get(row, "sessionId")?, id)? { continue }
+        if dispatch_flag(c, row, "remoteOwner")? && dispatch_flag(c, row, "follow")? &&
+            !core.napi.js_same(c.env, c.call(c.arg(5), c.undefined(), [row])?, c.arg(3))? { return c.boolean(true) }
+        let at = core.napi.js_f64(c.env, c.arg(4))?
+        let report = dispatch_default(c, c.get(row, "reportAt")?, c.number(0.0)?)?
+        let turn = dispatch_default(c, pref_get(c, c.get(row, "episode")?, "openTurn")?, c.number(0.0)?)?
+        if at > core.napi.js_f64(c.env, report)? && at > core.napi.js_f64(c.env, turn)? && at > core.napi.js_f64(c.env, c.get(row, "dispatchedAt")?)? { return c.boolean(true) }
+    }
+    if action == "delete" { return core.napi.js_list(c.env, changed)? }
+    c.boolean(false)
+}
+
+pub fn dispatch_group(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let minted = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    let changed: Vec<u64> = []
+    for i in 0..other_length(c, rows)? {
+        let row = c.get(core.napi.js_at(c.env, rows, i.to_u32())?, "entry")?
+        let remote = dispatch_flag(c, row, "remoteOwner")?
+        if dispatch_flag(c, row, "messageId")? && (!remote || dispatch_flag(c, row, "closing")?) { continue }
+        let parent = c.get(row, "parentSessionId")?
+        let id = c.method(minted, "get", [parent])?
+        if core.napi.js_type(c.env, id)? == .Undefined {
+            id = c.call(c.arg(1), c.undefined(), [c.call(c.arg(2), c.undefined(), [])?])?
+            let _ = c.method(minted, "set", [parent, id])?
+        }
+        if !dispatch_flag(c, row, "messageId")? { c.set(row, "messageId", id)? }
+        if remote { c.set(row, "closing", c.boolean(true))? }
+        changed.push(c.get(row, "id")?)
+    }
+    core.napi.js_list(c.env, changed)?
+}
+
+pub fn dispatch_legacy(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = c.arg(0)
+    let turns = c.arg(1)
+    let flags = c.arg(2)
+    let deps = c.arg(3)
+    let target = dispatch_default(c, pref_get(c, c.method(turns, "at", [c.number(-1.0)?])?, "idleId")?, c.get(entry, "afterIdleId")?)?
+    let now = c.call(c.get(deps, "now")?, c.undefined(), [])?
+    c.set(entry, "messageId", c.call(c.get(deps, "createMessageId")?, c.undefined(), [now])?)?
+    if core.napi.js_truthy(c.env, target)? { c.set(entry, "targetIdleId", target)? }
+    pref_drop(c, entry, "watching")?
+    if dispatch_flag(c, flags, "watch")? { c.set(entry, "watching", c.boolean(true))? }
+    let notice = c.get(flags, "notice")?
+    let message = c.call(c.get(deps, "combinedOutcome")?, c.undefined(), [turns, entry, notice])?
+    c.set(message, "sessionId", c.get(entry, "sessionId")?)?
+    c.set(message, "title", c.arg(4))?
+    let blocked = dispatch_flag(c, flags, "blocked")?
+    let wakes = core.napi.js_truthy(c.env, notice)? || blocked || core.napi.js_truthy(c.env, c.call(c.get(deps, "owesAnswerNow")?, c.undefined(), [entry, turns])?)?
+    c.set(message, "wakesLead", if wakes { c.boolean(true) } else { c.undefined() })?
+    let cause = if blocked { c.string("asks")? } else { c.call(c.get(deps, "heldCause")?, c.undefined(), [entry, turns, flags])? }
+    c.set(message, "cause", cause)?
+    c.set(entry, "outgoing", c.call(c.get(deps, "buildDispatchResultMessage")?, c.undefined(), [message])?)?
+    c.undefined()
+}

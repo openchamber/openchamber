@@ -1,0 +1,395 @@
+namespace server
+
+// Project the two web stores into a single ephemeral transport decision.
+// Neither the raw records nor credential references enter the journal.
+priv fn fetch_store(path: str, version: u64)
+    -> Option<std.json.Value> needs { std.sys.Fs, std.os.Libc } {
+    if !repo_missing("$path.lock") { return .None }
+    if repo_missing(path) { return .Some(.Null) }
+    let info = std.os.lstat(path) ?? return .None
+    if !private_mode(path, info, 0o077) { return .None }
+    let raw = repo_text(path) ?? return .None
+    let doc = std.json.Value.parse(raw) ?? return .None
+    if !answer_unique(doc) || doc.len() != 2 || (doc.get("version") ?? .Null).as_u64() != .Some(version) { return .None }
+    .Some(doc)
+}
+
+priv fn fetch_revision(record: std.json.Value) -> Option<u64> {
+    let n = (record.get("revision") ?? .Null).as_u64() ?? return .None
+    if n < 1 || n > 9007199254740991 { return .None }
+    .Some(n)
+}
+
+priv fn fetch_provenance(path: str, worktree: str, mut policy: FetchPolicy)
+    -> Option<std.json.Value> needs { std.sys.Fs, std.os.Libc } {
+    let doc = fetch_store(path,1) ?? return .None
+    if contributor_index(doc).is_none() { return .None }
+    fetch_project_provenance(doc,worktree,mut policy)
+}
+
+priv fn fetch_project_provenance(doc: std.json.Value, worktree: str, mut policy: FetchPolicy)
+    -> Option<std.json.Value> {
+    if doc.is_null() { return .Some(.Null) }
+    let rows = doc.get("records") ?? return .None
+    if !rows.is_array() || rows.len() > 512 { return .None }
+    let seen = Set.new<str>()
+    let selected = std.json.Value.Null
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return .None
+        let key = field_text(row,"worktreeId")
+        let repository = field_text(row,"repositoryId")
+        let revision = fetch_revision(row) ?? return .None
+        let fork = row.get("provenance") ?? return .None
+        let directory = field_text(row,"gitDirectory")
+        if key.is_empty() || repository.is_empty() || !seen.insert(key.clone()) ||
+            !(row.len() == 4 && row.get_view("gitDirectory").is_none() || row.len() == 5 && path_allowed(directory)) { return .None }
+        if key == worktree {
+            if repository != policy.target.repository ||
+                (!directory.is_empty() && directory != policy.contributor.checkout.git_dir) { return .None }
+            // A cleared fork is ordinary, but clearing it invalidates a
+            // pending plan even if the remote and branch did not change.
+            policy.pin.push(":worktree:${fetch_digest(std.json.encode(row))}")
+        }
+        if fork.is_null() { continue }
+        if fork.len() != 14 || field_text(fork,"kind") != "contributor-fork" ||
+            !field_text(fork,"sourceRef").starts_with("refs/heads/") ||
+            (fork.get("bindingRevision") ?? .Null).as_u64().is_none() ||
+            (fork.get("setupCommand") ?? .Null).as_str().is_none() { return .None }
+        for name in ["remoteName","endpointFingerprint","sourceSha","sourceProjectId","targetProjectId",
+            "provider","instance","accountId","primaryRemote","projectId"] {
+            if field_text(fork,name).is_empty() { return .None }
+        }
+        if key != worktree {
+            if directory == policy.contributor.checkout.git_dir { return .None }
+            continue
+        }
+        policy.contributor.provenance = .Some(revision)
+        selected = fork.clone()
+    }
+    .Some(selected)
+}
+
+priv fn fetch_matches(row: std.json.Value, url: str, digest: str) -> bool {
+    row.len() == 2 && field_text(row,"displayUrl") == url && field_text(row,"fingerprint") == digest
+}
+
+// A provider match classifies a public candidate only. It never authorizes
+// transport. Account ownership requires a live account resolver.
+priv fn fetch_primary(providers: std.json.Value, urls: Map<str,str>, fork: std.json.Value) -> Option<str> {
+    let matched = ""
+    let seen = Set.new<str>()
+    for i in 0..providers.len() {
+        let provider = providers.at(i) ?? return .None
+        let id = field_text(provider,"provider")
+        let instance = field_text(provider,"instance")
+        let account = field_text(provider,"accountId")
+        let remote = field_text(provider,"primaryRemote")
+        if !fork.is_null() && (field_text(provider,"readiness") != "ready" || !urls.contains(remote)) { continue }
+        let fields: u64 = if provider.get_view("repository").is_some() { 7 } else { 6 }
+        if provider.len() != fields || id.is_empty() || instance.is_empty() || account.is_empty() ||
+            remote.is_empty() || !seen.insert("$id\0$instance\0$remote") || field_text(provider,"readiness") != "ready" { return .None }
+        let url = urls.lookup(remote) ?? return .None
+        if !fetch_matches(provider.get("endpoint") ?? .Null,url,fetch_digest(url)) {
+            if !fork.is_null() { continue }
+            return .None
+        }
+        if remote == field_text(fork,"primaryRemote") && account == field_text(fork,"accountId") &&
+            id == field_text(fork,"provider") && instance == field_text(fork,"instance") { matched = remote.clone() }
+    }
+    .Some(matched)
+}
+
+// Validate the decoded path like web safeEndpointPath. Never use the
+// decoded string as a transport URL or to compute a fingerprint.
+priv fn stored_git_path(path: str) -> bool {
+    let decoded = ""
+    std.enc.push_percent_decode(mut decoded,path) ?? return false
+    if decoded.contains("\0") || decoded.contains("\r") || decoded.contains("\n") { return false }
+    let found = false
+    let trailing = false
+    for part in decoded.split("/") {
+        if part.is_empty() {
+            trailing = found
+            continue
+        }
+        if trailing || part == "." || part == ".." { return false }
+        found = true
+    }
+    found
+}
+
+priv fn stored_git_alnum(c: u32) -> bool {
+    c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+}
+
+priv fn stored_git_scp(url: str) -> bool {
+    let pair = url.split(":")
+    if pair.len() != 2 || pair[1].starts_with("-") || pair[1].contains("\\") { return false }
+    for c in pair[1].chars() {
+        if c <= 32 { return false }
+    }
+    let login = pair[0].split("@")
+    if login.len() > 2 || login[0].is_empty() { return false }
+    let host = login[login.len()-1]
+    // Web accepts SSH aliases, not just DNS names. Only the ends must be
+    // alphanumeric. The username and host share the same interior alphabet.
+    if host.is_empty() || !stored_git_alnum(host.byte(0).to_u32()) ||
+        !stored_git_alnum(host.byte(host.len()-1).to_u32()) { return false }
+    for i in 0..login.len() {
+        for c in login[i].chars() {
+            if !(stored_git_alnum(c) || c == '.' || c == '-' || c == '_') { return false }
+        }
+    }
+    stored_git_path(pair[1])
+}
+
+// Stored endpoints describe other repositories too. Only fetch_config
+// can supply a live transport endpoint.
+priv fn stored_git_endpoint(endpoint: std.json.Value) -> bool {
+    let url = field_text(endpoint,"displayUrl")
+    let digest = field_text(endpoint,"fingerprint")
+    if endpoint.len() != 2 || digest.len() > 128 || !ocgitnet.valid_id(digest) || url.len() > 4096 ||
+        url.trim() != url || url.contains("\0") || url.contains("\r") || url.contains("\n") ||
+        url.contains("?") || url.contains("#") { return false }
+    let split = url.find("://") ?? return stored_git_scp(url)
+    let scheme = std.text.ascii_lower_str(url[0..split].clone())
+    if scheme != "https" && scheme != "http" && scheme != "ssh" { return false }
+    let tail = url[split+3..].clone()
+    let slash = tail.find("/") ?? return false
+    let login = tail[0..slash].clone().split("@")
+    if login.len() > 2 || (login.len() == 2 && (scheme != "ssh" || login[0].contains(":"))) { return false }
+    let host = login[login.len()-1]
+    if host.is_empty() || host.contains("\\") { return false }
+    let parsed = http.parse_url("https://$host/") ?? return false
+    !parsed.host.is_empty() && stored_git_path(tail[slash..])
+}
+
+priv fn stored_git_grant(entry: std.json.Value, auxiliary: bool) -> bool {
+    let mode = field_text(entry,"mode")
+    let readiness = field_text(entry,"readiness")
+    if readiness != "ready" && readiness != "confirmation-required" &&
+        (auxiliary || readiness != "config-changed") { return false }
+    let fields: u64 = if auxiliary { 4 } else { 5 }
+    if mode == "managed" {
+        if entry.len() != fields + 1 || field_text(entry,"credentialId").is_empty() { return false }
+    } else if entry.len() != fields || (mode != "system" && mode != "anonymous") { return false }
+    let key = if auxiliary { "endpoint" } else { "fetch" }
+    let endpoint = entry.get(key) ?? return false
+    if !stored_git_endpoint(endpoint) || (mode == "anonymous" && !field_text(endpoint,"displayUrl").starts_with("https://")) { return false }
+    if auxiliary { return field_text(entry,"kind") == "submodule" || field_text(entry,"kind") == "lfs" }
+    !field_text(entry,"name").is_empty() && stored_git_endpoint(entry.get("push") ?? .Null)
+}
+
+priv fn stored_git_provider(provider: std.json.Value) -> bool {
+    let id = field_text(provider,"provider")
+    if id.is_empty() || id.len() > 32 || id.byte(0) < 97 || id.byte(0) > 122 { return false }
+    for c in id.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') { return false }
+    }
+    if field_text(provider,"instance").is_empty() || field_text(provider,"accountId").is_empty() ||
+        field_text(provider,"primaryRemote").is_empty() { return false }
+    if provider.get_view("repository") is .Some(repo) {
+        if provider.len() != 7 || repo.len() != 2 || field_text(repo,"name").is_empty() ||
+            field_text(repo,"owner").is_empty() { return false }
+    } else if provider.len() != 6 { return false }
+    let readiness = field_text(provider,"readiness")
+    let endpoint = provider.get("endpoint") ?? return false
+    if readiness != "ready" && readiness != "confirmation-required" &&
+        readiness != "account-unavailable" && readiness != "config-changed" { return false }
+    (endpoint.is_null() && readiness != "ready") || stored_git_endpoint(endpoint)
+}
+
+// Match web parseBindingStore before treating a missing key as revision 0.
+// Validation must not compare another repository's grants to this checkout.
+priv fn stored_git_record(id: str, row: std.json.Value) -> bool {
+    let revision = fetch_revision(row) ?? return false
+    if id.is_empty() || row.len() != 2 { return false }
+    let binding = row.get("binding") ?? return false
+    if binding.is_null() { return true }
+    let remotes = binding.get("remotes") ?? return false
+    let providers = binding.get("providers") ?? return false
+    let auxiliary = binding.get("auxiliary") ?? return false
+    if binding.len() != 7 || field_text(binding,"repositoryId") != id ||
+        fetch_revision(binding) != .Some(revision) || field_text(binding,"configRevision").is_empty() ||
+        !remotes.is_array() || !providers.is_array() || !auxiliary.is_array() || auxiliary.len() > 256 ||
+        (field_text(binding,"state") != "bound" && field_text(binding,"state") != "needs-attention") { return false }
+    let names = Set.new<str>()
+    for i in 0..remotes.len() {
+        let entry = remotes.at(i) ?? return false
+        if !stored_git_grant(entry,false) || !names.insert(field_text(entry,"name")) { return false }
+    }
+    let extras = Set.new<str>()
+    for i in 0..auxiliary.len() {
+        let entry = auxiliary.at(i) ?? return false
+        let endpoint = entry.get("endpoint") ?? return false
+        if !stored_git_grant(entry,true) || !extras.insert("${field_text(entry,"kind")}\0${field_text(endpoint,"fingerprint")}") { return false }
+    }
+    let identities = Set.new<str>()
+    for i in 0..providers.len() {
+        let entry = providers.at(i) ?? return false
+        let key = "${field_text(entry,"provider")}\0${field_text(entry,"instance")}\0${field_text(entry,"primaryRemote")}"
+        if !stored_git_provider(entry) || !identities.insert(key) { return false }
+    }
+    true
+}
+
+priv fn fetch_grants(path: str, urls: Map<str,str>, fork: std.json.Value, mut policy: FetchPolicy)
+    -> bool needs { std.sys.Fs, std.os.Libc } {
+    let doc = fetch_store(path,2) ?? return false
+    if doc.is_null() { return true }
+    let repositories = doc.get("repositories") ?? return false
+    let .Object { keys, values } = repositories else { return false }
+    for i in 0..keys.len() {
+        if !stored_git_record(keys.get(i),values.get(i)) { return false }
+    }
+    let row = repositories.get(policy.target.repository) ?? return true
+    fetch_project_grants(row,urls,fork,mut policy)
+}
+
+priv fn fetch_project_grants(row: std.json.Value, urls: Map<str,str>, fork: std.json.Value, mut policy: FetchPolicy)
+    -> bool {
+    // A valid update to an unrelated repository cannot revoke this plan.
+    policy.pin.push(":repository:${fetch_digest(std.json.encode(row))}")
+    policy.target.binding = fetch_revision(row) ?? return false
+    let binding = row.get("binding") ?? return false
+    if binding.is_null() { return true }
+    let remotes = binding.get("remotes") ?? return false
+    let providers = binding.get("providers") ?? return false
+    let auxiliary = binding.get("auxiliary") ?? return false
+    if remotes.len() > 64 || providers.len() > 64 || auxiliary.len() > 256 { return false }
+    // Auxiliary grants are display metadata, never a transport fallback.
+    // The full row already participates in the pending operation pin.
+    for i in 0..auxiliary.len() {
+        let extra = auxiliary.at(i) ?? return false
+        let point = extra.get("endpoint") ?? return false
+        let display = field_text(point,"displayUrl")
+        if !fetch_matches(point,display,fetch_digest(display)) { return false }
+    }
+    if (auxiliary.len() > 0 || policy.target.remote != "origin") &&
+        field_text(binding,"configRevision") != policy.target.config { return false }
+    policy.public_binding = .None
+    let publish = providers.len() == 0 && field_text(binding,"state") == "bound"
+    let primary = fetch_primary(providers,urls,fork) ?? return false
+    if fork.is_null() && field_text(binding,"configRevision") == policy.target.config {
+        for i in 0..providers.len() {
+            let provider = providers.at(i) ?? return false
+            if field_text(provider,"provider") != "gerrit" ||
+                field_text(provider,"primaryRemote") != policy.target.remote { continue }
+            let identity = service_replace(service_replace(provider,"endpoint",.None),"readiness",.None)
+            let point = provider.get("endpoint") ?? return false
+            policy.review_remote = sb_provider(identity,point).is_some()
+        }
+    }
+    let ready = false
+    for i in 0..remotes.len() {
+        let entry = remotes.at(i) ?? return false
+        let name = field_text(entry,"name")
+        let mode = field_text(entry,"mode")
+        let .Some(url) = urls.lookup(name) else {
+            publish = false
+            continue
+        }
+        let digest = fetch_digest(url)
+        if field_text(entry,"readiness") != "ready" ||
+            !fetch_matches(entry.get("fetch") ?? .Null,url,digest) ||
+            !fetch_matches(entry.get("push") ?? .Null,url,digest) {
+            publish = false
+            continue
+        }
+        if mode == "managed" { publish = false }
+        if name == policy.target.remote {
+            if mode == "anonymous" && !url.starts_with("https://") { return false }
+            if mode == "managed" {
+                if field_text(binding,"configRevision") != policy.target.config { return false }
+                policy.credential_id = field_text(entry,"credentialId")
+            }
+            policy.target.mode = mode.clone()
+            ready = true
+        }
+        if mode == "managed" && !fork.is_null() {
+            let target = policy.target.clone()
+            target.mode = mode.clone()
+            target.remote = name.clone()
+            target.display = url.clone()
+            target.fingerprint = digest.clone()
+            let classification = if digest == field_text(fork,"endpointFingerprint") { "contributor-fork" }
+                else if name == primary { "bound-repository" } else { "other" }
+            policy.contributor.candidates.push(ocgitnet.Candidate { target, classification })
+        }
+    }
+    if publish && field_text(binding,"configRevision") == policy.target.config {
+        let .Some(value) = fetch_inherited(binding,urls,mut policy,mut ready) else { return false }
+        policy.public_binding = .Some(value)
+    }
+    policy.metadata_only = !ready
+    ready || !fork.is_null() || policy.public_binding.is_some()
+}
+
+// Only called for a complete ready binding with no provider credentials.
+// Web chooses origin, then the first ready grant. An explicit row always
+// takes precedence, and inheritance is presentation-only for contributors.
+priv fn fetch_inherited(binding: std.json.Value, urls: Map<str,str>, mut policy: FetchPolicy, mut ready: bool) -> Option<str> {
+    let remotes = binding.get("remotes") ?? return .None
+    if remotes.len() == 0 { return .Some(std.json.encode(binding)) }
+    let parent = remotes.at(0) ?? return .None
+    let granted = Set.new<str>()
+    let entries: Vec<str> = []
+    for i in 0..remotes.len() {
+        let entry = remotes.at(i) ?? return .None
+        let name = field_text(entry,"name")
+        if name == "origin" { parent = entry.clone() }
+        if !granted.insert(name) { return .None }
+        entries.push(std.json.encode(entry))
+    }
+    let mode = field_text(parent,"mode")
+    let endpoint = parent.get("fetch") ?? return .None
+    let host = field_text(endpoint,"displayUrl").split("/").get_cloned(2) ?? return .None
+    let missing: Vec<str> = []
+    for name in urls.keys_view() {
+        if !granted.contains(name) { missing.push(name.clone()) }
+    }
+    missing.sort()
+    for name in missing {
+        let url = urls.lookup(name) ?? return .None
+        if mode != "system" && !(mode == "anonymous" && url.starts_with("https://$host/")) { continue }
+        let point = "{\"displayUrl\":${std.json.encode(url)},\"fingerprint\":\"${fetch_digest(url)}\"}"
+        entries.push("{\"name\":${std.json.encode(name)},\"fetch\":$point,\"push\":$point,\"mode\":\"$mode\",\"readiness\":\"ready\",\"inherited\":true}")
+        if name == policy.target.remote && policy.contributor.provenance == .Some(0) {
+            policy.target.mode = mode.clone()
+            ready = true
+        }
+    }
+    let .Object { keys, values } = binding else { return .None }
+    let result = std.json.object()
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        if key == "remotes" {
+            result.push(key,std.json.Value.parse("[${std.text.join(entries,",")}]") ?? return .None)
+        } else { result.push(key,values.get(i)) }
+    }
+    .Some(std.json.encode(result.finish()))
+}
+
+// Each field of a published transport grant must match the pinned config.
+// Account projections stay with SCM; no credential IDs cross this boundary.
+priv fn fetch_public(policy: FetchPolicy, context: bool) -> Option<str> {
+    let t = policy.target
+    let names: Vec<str> = []
+    for key in policy.urls.keys_view() { names.push(key.clone()) }
+    names.sort()
+    let entries: Vec<str> = []
+    for name in names {
+        let url = policy.urls.lookup(name) ?? return .None
+        // web fingerprints canonicalize the host and omit default ports.
+        // Never publish a different spelling as a verified endpoint.
+        let host = url.split("/").get_cloned(2) ?? return .None
+        if host != std.text.ascii_lower_str(host) || (url.starts_with("https://") && host.ends_with(":443")) ||
+            (url.starts_with("http://") && host.ends_with(":80")) { return .None }
+        let point = "{\"displayUrl\":${std.json.encode(url)},\"fingerprint\":\"${fetch_digest(url)}\"}"
+        entries.push("{\"name\":${std.json.encode(name)},\"fetch\":$point,\"push\":$point}")
+    }
+    let repo = "{\"supported\":true,\"repositoryId\":${std.json.encode(t.repository)},\"configRevision\":${std.json.encode(t.config)},\"bare\":false,\"remotes\":[${std.text.join(entries,",")}]}"
+    if context { return .Some(repo) }
+    let binding = policy.public_binding ?? return .None
+    .Some("{\"repository\":$repo,\"revision\":${t.binding},\"binding\":$binding}")
+}

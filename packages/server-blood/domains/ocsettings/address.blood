@@ -1,0 +1,46 @@
+namespace ocsettings
+
+priv fn host_part(s: str, max: u64) -> bool {
+    if s.is_empty() || s.len() > max { return false }
+    let first = true
+    for c in s.chars() {
+        let alnum = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+        if !alnum && (first || (c != '-' && c != '.' && c != '_')) { return false }
+        first = false
+    }
+    true
+}
+
+priv fn ssh_destination(s: str) -> bool {
+    if s.is_empty() { return true }
+    let parts = s.split("@")
+    if parts.len() > 2 || s.len() > 320 || (parts.len() == 2 && !host_part(parts[0], 64)) { return false }
+    let addr = parts[parts.len() - 1].split(":")
+    if !host_part(addr[0], 253) || addr.len() > 2 { return false }
+    if addr.len() == 1 { return true }
+    let port = addr[1]
+    if port.is_empty() || port.starts_with("0") || port.len() > 5 { return false }
+    for c in port.chars() { if c < '0' || c > '9' { return false } }
+    true
+}
+
+// A configured proxy is public only if it is an HTTP(S) origin with no userinfo.
+priv fn proxy_origin(raw: str) -> Option<str> {
+    let s = std.text.ascii_lower_str(trim(raw))
+    if s.is_empty() { return .Some("") }
+    if s.len() > 2048 { return .None }
+    let parts = s.split("://")
+    if parts.len() != 2 || (parts[0] != "http" && parts[0] != "https") { return .None }
+    let path = parts[1].split("/")
+    if path.len() > 2 || (path.len() == 2 && !path[1].is_empty()) { return .None }
+    let addr = path[0].split(":")
+    if addr.len() > 2 || !host_part(addr[0], 2048) { return .None }
+    let origin = "${parts[0]}://${addr[0]}"
+    if addr.len() == 2 && !addr[1].is_empty() {
+        for c in addr[1].chars() { if c < '0' || c > '9' { return .None } }
+        let port = std.num.parse_u64(addr[1]) ?? return .None
+        if port > 65535 { return .None }
+        if port != (if parts[0] == "https" { 443 } else { 80 }) { origin.push(":$port") }
+    }
+    .Some(origin)
+}

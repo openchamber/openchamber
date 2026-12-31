@@ -13,5 +13,6 @@
     "noEmit": true,
     "types": ["node", "electron"]
   },
-  "include": ["*.mjs", "*.cjs", "scripts/**/*.mjs", "scripts/**/*.cjs"]
+  "include": ["*.mjs", "*.cjs", "scripts/**/*.mjs", "scripts/**/*.cjs"],
+  "references": [{ "path": "../ui/tsconfig.build.json" }]
 }

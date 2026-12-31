@@ -1,0 +1,139 @@
+namespace server
+
+priv fn dispatch_checkpoint(config: Access, mut owner: ResultOwner, entry: ocdispatch.Pending, p: ocdispatch.Provider) -> bool
+    needs { std.sys.Fs, std.os.Libc } {
+    owner.file.journal.track(entry.parent,entry.child,.Some(p.clone())) && save_results(mut owner,config)
+}
+
+priv fn provider_current(config: Access, parent: str, child: str, running: bool) -> bool
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let target = dispatch_session(config,parent) ?? return false
+    let worker = dispatch_session(config,child) ?? return false
+    let active = dispatch_active(config) ?? return false
+    !target.archived && !worker.archived && worker.parent == parent &&
+        active.get_view(child).is_some() == running && dispatch_allowed(config)
+}
+
+// Model output per session, from Core's live events.
+priv fn output_heard(mut heard: Map<str,u64>, payload: std.json.Value, now: u64) {
+    match field_text(payload,"type") {
+        "session.text.delta" | "session.reasoning.delta" | "session.tool.input.delta" | "session.tool.called" |
+        "session.tool.progress" | "session.tool.success" | "session.tool.failed" => (),
+        _ => return,
+    }
+    let id = field_text(queue_value(payload,"data"),"sessionID")
+    let known = heard.lookup(id).is_some()
+    let last = heard.get(id) ?? 0
+    if id.is_empty() || now < last+1000 { return }
+    if !known && heard.len() >= 256 {
+        let old: Vec<str> = []
+        heard.for_each { key, at => if at+1200000 < now { old.push(key.clone()) } }
+        for key in old { let _ = heard.remove(key) }
+    }
+    heard.insert(id,now)
+}
+
+// The scheduler samples Core's current step. Only the content fingerprint is
+// retained. A changing retry timestamp must not postpone the series ceiling.
+priv fn dispatch_silence(config: Access, mut owner: ResultOwner, entry: ocdispatch.Pending, state: ocdispatch.Provider,
+    child: DispatchSession, active: std.json.Value, pending: Vec<ocdispatch.Pending>, heard: u64) -> bool
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let id = entry.child
+    let page = dispatch_get(config,"/api/session/$id/message?order=desc&limit=1") ?? return true
+    let head = queue_value(page,"data").at(0) ?? return true
+    if field_text(head,"type").is_empty() || (head.get("sessionID") ?? .Str(id.clone())) != .Str(id.clone()) { return true }
+    let now = machine_time()
+    let p = state.clone()
+    let changed = p.observe(head,now)
+    if p.heard(heard,now) { changed = true }
+    if changed && !dispatch_checkpoint(config,mut owner,entry,p) { return false }
+    if entry.held || !p.due(now,child.report) { return true }
+    for nested in pending {
+        if nested.parent == id && nested.follow && active.get_view(nested.child).is_some() { return true }
+    }
+    let rows = dispatch_history(config,id,entry.cursor) ?? return true
+    if (rows.at(0) ?? .Null) != head { return true }
+    let probe = ocsquad.unanswered(id,rows,p.progress,now)
+    if probe.is_null() { return true }
+    let jobs = dispatch_get(config,"/api/experimental/job?sessionID=$id&descendants=true&status=running") ?? return true
+    let running = jobs.get("data") ?? jobs.clone()
+    if !running.is_array() { return true }
+    let page_shells = dispatch_get(config,"/api/shell") ?? return true
+    let shells = page_shells.get("data") ?? page_shells.clone()
+    if !shells.is_array() { return true }
+    let busy = running.len() != 0
+    for i in 0..shells.len() {
+        let shell = shells.at(i) ?? return true
+        if field_text(shell,"status") == "running" && field_text(queue_value(shell,"metadata"),"sessionID") == id { busy = true }
+    }
+    let own: Set<str> = Set.new()
+    let _ = own.insert(id.clone())
+    let asked = dispatch_asked(config,own) ?? return true
+    if asked { busy = true }
+    if busy {
+        p.progress = now
+        p.clear_stall()
+        return dispatch_checkpoint(config,mut owner,entry,p)
+    }
+    if !provider_current(config,entry.parent,id,true) { return true }
+    let latest = dispatch_session(config,id) ?? return true
+    let check = dispatch_get(config,"/api/session/$id/message?order=desc&limit=1") ?? return true
+    if latest.report != child.report || latest.parent != entry.parent || latest.archived ||
+        (queue_value(check,"data").at(0) ?? .Null) != head { return true }
+    if p.since == 0 {
+        p.since = queue_value(probe,"since").as_u64() ?? return true
+        p.at = now
+        p.error = field_text(probe,"error")
+        p.reason = ocsquad.stall_reason(probe)
+        p.continuation = field_text(probe,"continuation")
+        if !dispatch_checkpoint(config,mut owner,entry,p) { return false }
+    }
+    if dispatch_allowed(config) { let _ = execute(config,"/api/session/$id/interrupt",.Some("{}")) }
+    true
+}
+
+priv fn dispatch_replacement(config: Access, mut owner: ResultOwner, live: ocdispatch.Live, child: DispatchSession,
+    p: ocdispatch.Provider) -> Option<str> needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    if !provider_current(config,live.parent,live.child,false) { return .None }
+    if p.attempt == 0 { return .Some(live.child.clone()) }
+    let scope = ocdispatch.Scope { caller:.Plugin,session:live.parent.clone(),target:live.child.clone(),
+        directory:config.root.clone(),project:"",allowed:true,now:live.now }
+    let model = if p.model.is_empty() { queue_value(child.row,"model") } else { std.json.Value.parse(p.model) ?? return .None }
+    let args = squad_fields([("title",.Str(child.title.clone())),("authority",.Str(p.authority.clone()))])
+    dispatch_create(config,scope,args,true,false,false,mut owner,"",false,model)
+}
+
+priv fn dispatch_resume(config: Access, mut owner: ResultOwner, entry: ocdispatch.Pending, state: ocdispatch.Provider,
+    child: DispatchSession, active: std.json.Value) -> bool
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let id = entry.child
+    let p = state.clone()
+    let landed = active.get_view(id).is_some()
+    if !landed {
+        let rows = dispatch_history(config,id,entry.cursor) ?? return true
+        for i in 0..rows.len() {
+            let row = rows.at(i) ?? return true
+            if field_text(row,"id") == p.prompt { landed = true; break }
+        }
+    }
+    if !landed {
+        let prompt = "Your model step was interrupted. Continue from where you left off. Verify what already exists before doing anything again. Never repeat an outward or irreversible act if you find evidence of it."
+        let agent = if p.agent.is_empty() { field_text(child.row,"agent") } else { p.agent.clone() }
+        if p.previous != id {
+            prompt = "${p.assignment}\n\n${p.continuation}"
+        }
+        if !provider_current(config,entry.parent,id,false) { return true }
+        let _ = team_sync(config,child.row)
+        let origin = squad_fields([("sessionID",.Str(entry.parent.clone()))])
+        let oc = squad_fields([("promptedBy",origin)])
+        let meta = squad_fields([("openchamber",oc)])
+        let body = squad_fields([("text",.Str(prompt)),("id",.Str(p.prompt.clone())),("agent",.Str(agent)),("metadata",meta)])
+        let sent = execute(config,"/api/session/$id/prompt",.Some(body.encode())) ?? return true
+        if sent.status != 200 && sent.status != 204 { return true }
+    }
+    p.progress = machine_time()
+    p.previous = ""
+    p.prompt = ""
+    p.continuation = ""
+    dispatch_checkpoint(config,mut owner,entry,p)
+}

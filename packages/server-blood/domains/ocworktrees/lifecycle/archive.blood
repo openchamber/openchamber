@@ -1,0 +1,217 @@
+namespace octree
+
+@derive(std.Json)
+priv struct Record {
+    path: str
+    branch: str = ""
+    title: str = ""
+    archivedAt: u64 = 0
+    sessionIds: Vec<str> = []
+}
+
+@derive(std.Json)
+priv struct Archive {
+    id: str
+    ref: str
+    commit: str
+    head: str
+    path: str
+    branch: str
+    title: str
+    archivedAt: u64
+    sessionIds: Vec<str>
+    branchExists: bool
+}
+
+priv struct Trees { head: str, index: str, files: str }
+
+priv fn object_id(s: str) -> bool {
+    if s.len() != 40 && s.len() != 64 { return false }
+    for c in s.chars() {
+        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+priv fn archive_id(b: std.json.Value) -> str fails { Failure } {
+    let id = value(b,"id").trim()
+    if !token(id,80,false) { fail problem("Invalid worktree archive id") }
+    id
+}
+
+priv fn work_state(root: str, staged: bool, run: (Command) -> Option<Output>) -> Trees fails { Failure } {
+    let head = verify(root,"HEAD",run)?
+    if !object_id(head) { fail problem("Worktree has no HEAD commit") }
+    let index = if staged { git(root,["write-tree"],run)?.trim() } else { "" }
+    let _ = checked(Command { root: root.clone(), temporary: true, args: ["read-tree",head.clone()] },run)?
+    // Keep every path known to HEAD or the index tracked while adding disk
+    // contents. A staged deletion may still have an ignored version on disk.
+    if staged && index != verify(root,"$head^{tree}",run)? {
+        let entries = git(root,["ls-tree","-r","-z",index.clone()],run)?
+        let _ = checked(Command { root: root.clone(), temporary: true, args: ["update-index","-z","--index-info"], input: entries },run)?
+    }
+    let _ = checked(Command { root: root.clone(), temporary: true, args: ["add","-A"] },run)?
+    let files = checked(Command { root: root.clone(), temporary: true, args: ["write-tree"] },run)?.trim()
+    if !object_id(files) || (staged && !object_id(index)) { fail problem("Invalid worktree state") }
+    Trees { head, index, files }
+}
+
+priv fn commit_tree(root: str, trees: Trees, message: str, run: (Command) -> Option<Output>) -> str fails { Failure } {
+    let args: Vec<str> = ["commit-tree",trees.files.clone(),"-p",trees.head.clone()]
+    if !trees.index.is_empty() && trees.index != verify(root,"${trees.head}^{tree}",run)? {
+        let parent = checked(Command { root: root.clone(), identity: true,
+            args: ["commit-tree",trees.index.clone(),"-p",trees.head.clone(),"-m","OpenChamber staged changes"] },run)?.trim()
+        if !object_id(parent) { fail problem("Failed to write staged parent") }
+        args.push("-p")
+        args.push(parent)
+    }
+    args.push("-m")
+    args.push(message.clone())
+    let commit = checked(Command { root: root.clone(), args, identity: true },run)?.trim()
+    if !object_id(commit) { fail problem("Failed to write snapshot commit") }
+    commit
+}
+
+priv fn snapshot(co: ocrepo.Checkout, b: std.json.Value, run: (Command) -> Option<Output>) -> ocrepo.Reply fails { Failure } {
+    let name = value(b,"ref").trim()
+    let parts = name.split("/")
+    if !name.starts_with("refs/openchamber/runs/") || parts.len() != 5 || !token(parts[3],255,true) || !token(parts[4],255,true) {
+        fail problem("Invalid snapshot ref")
+    }
+    let trees = work_state(co.root,false,run)?
+    let commit = commit_tree(co.root,trees,"OpenChamber run snapshot",run)?
+    let _ = git(co.root,["update-ref",name.clone(),commit.clone()],run)?
+    ok("{\"ref\":${q(name)},\"commit\":${q(commit)},\"head\":${q(trees.head)}}")
+}
+
+priv fn entry(id: str, commit: str, head: str, rec: Record, found: bool) -> Archive {
+    Archive { id: id.clone(), ref: "refs/openchamber/archive/$id", commit: commit.clone(), head: head.clone(),
+        path: rec.path.clone(), branch: rec.branch.clone(), title: rec.title.clone(), archivedAt: rec.archivedAt,
+        sessionIds: rec.sessionIds.clone(), branchExists: found }
+}
+
+priv fn archive(ctx: Context, target: ocrepo.Checkout, row: ocworktrees.Worktree, b: std.json.Value, book: Book,
+    run: (Command) -> Option<Output>) -> ocrepo.Reply needs { std.sys.Fs, std.sys.Env, ocrepo.Native } fails { Failure } {
+    let id = archive_id(b)?
+    let path = target.root.clone()
+    let unsupported_module = Failure { status: 409, code: "WORKTREE_ARCHIVE_SUBMODULE", message: "Worktree submodules require a separate archive" }
+    if present("${target.git_dir}/modules")? || present("$path/.gitmodules")? {
+        fail unsupported_module
+    }
+    let ids = field(b,"sessionIds")
+    let sessions: Vec<str> = []
+    if ids.is_array() {
+        for i in 0..ids.len() {
+            let .Some(item) = ids.at_view(i) else { continue }
+            if item.as_str() is .Some(s) && !s.is_empty() { sessions.push(s.clone()) }
+        }
+    }
+    let rec = Record { path: path.clone(), branch: row.branch.clone(), archivedAt: ctx.now_ms, sessionIds: sessions,
+        title: if row.title.is_empty() { label(value(b,"title")) } else { row.title.clone() } }
+    let trees = work_state(path,true,run)?
+    if trees.head != row.head { fail changed() }
+    // Embedded repositories need no .gitmodules. A gitlink records only
+    // the nested HEAD, so neither its objects nor its edits are backed up.
+    for tree in [trees.files.clone(),trees.index.clone()] {
+        let modes = git(path,["ls-tree","-r","--format=%(objectmode)",tree.clone()],run)?
+        if modes.lines().contains("160000") { fail unsupported_module }
+    }
+    let commit = commit_tree(path,trees,"OpenChamber worktree archive\n\n${std.json.encode(rec)}",run)?
+    let result = entry(id,commit,trees.head,rec,!row.branch.is_empty())
+    let _ = git(path,["update-ref",result.ref.clone(),commit.clone(),""],run)?
+    // Keep the ref on any uncertain outcome. A failed cleanup must never
+    // strand staged content in an unreachable object.
+    let partial = Failure { code: "WORKTREE_ARCHIVE_PARTIAL", message: "The worktree is archived but its folder could not be removed" }
+    if !ocrepo.current(ctx.checkout) || !ocrepo.current(target) { fail partial }
+    let live = registered(target) ?? fail partial
+    let again = work_state(path,true,run) ?? fail partial
+    if live.locked || live.branch != row.branch || again.head != trees.head || again.index != trees.index || again.files != trees.files { fail partial }
+    let removed = run(Command { root: ctx.directory.clone(), args: ["worktree","remove","--force","--",path.clone()] }) ?? fail partial
+    if removed.code != 0 { fail partial }
+    save(ctx,book,path,.None)?
+    ok(std.json.encode(result))
+}
+
+priv fn archives(root: str, run: (Command) -> Option<Output>) -> Vec<Archive> fails { Failure } {
+    let prefix = "refs/openchamber/archive/"
+    let subject = "OpenChamber worktree archive"
+    let refs = git(root,["for-each-ref","--format=%(refname)%00%(objectname)%00%(parent)%00%(contents)%00",prefix.clone()],run)?
+    let parts = refs.split("\0")
+    let i: u64 = 0
+    let result: Vec<Archive> = []
+    while i + 3 < parts.len() {
+        let name = parts[i].trim()
+        let commit = parts[i+1].trim()
+        let head = parts[i+2].split(" ").get_cloned(0) ?? ""
+        let message = parts[i+3].trim()
+        i += 4
+        if !name.starts_with(prefix) || !object_id(commit) || !object_id(head) || !message.starts_with(subject) { continue }
+        let id = name[prefix.len()..name.len()].clone()
+        if !token(id,80,false) { continue }
+        let rec: Record = std.json.decode(message[subject.len()..message.len()].trim()) ?? continue
+        if rec.path.is_empty() { continue }
+        let found = !rec.branch.is_empty() && !verify(root,"refs/heads/${rec.branch}",run)?.is_empty()
+        result.push(entry(id,commit,head,rec,found))
+    }
+    result.sort_by { a, b => b.archivedAt.cmp(a.archivedAt) }
+    result
+}
+
+priv fn blocked(message: str) -> Failure {
+    Failure { status: 409, code: "WORKTREE_ARCHIVE_NOT_APPLIED", message: message.clone() }
+}
+
+priv fn restore(ctx: Context, item: Archive, book: Book, run: (Command) -> Option<Output>) -> ocrepo.Reply fails { Failure } {
+    let root = ctx.directory.clone()
+    if !ready(book,ctx.checkout) { fail blocked("The worktree did not finish setting up, so its archived changes were not applied. The archive is kept.") }
+    if !git(root,["status","--porcelain","--ignore-submodules=none"],run)?.is_empty() {
+        fail blocked("The worktree has uncommitted changes. The archive is kept.")
+    }
+    let message = git(root,["show","-s","--format=%B",item.commit.clone()],run)?
+    let data = std.json.Value.parse(message["OpenChamber worktree archive".len()..message.len()].trim()) ?? fail blocked("Invalid archive")
+    if data.get_view("submodules").is_some() { fail blocked("Submodule archives require a separate restore") }
+    let parents = git(root,["rev-parse","${item.commit}^@"],run)?.lines()
+    let staged = parents.len() > 1
+    let conflicts = false
+    if staged && verify(root,"HEAD",run)? == item.head {
+        // A two-tree checkout restores the disk version without resetting
+        // over local edits, then the second parent restores just the index.
+        let _ = git(root,["read-tree","-m","-u","HEAD",item.commit.clone()],run) ?? fail blocked("The archived changes could not be applied. The archive is kept.")
+        let _ = git(root,["read-tree",parents[1].clone()],run) ?? fail blocked("The staged changes could not be applied. The archive is kept.")
+    } else if staged {
+        let applied = send(Command { root: root.clone(), identity: true,
+            args: ["-c","apply.whitespace=nowarn","stash","apply","--quiet","--index",item.commit.clone()] },run)?
+        if applied.code != 0 { fail blocked("The archived changes could not be applied. The archive is kept.") }
+    } else if verify(root,"${item.commit}^{tree}",run)? != verify(root,"${item.head}^{tree}",run)? {
+        let picked = send(Command { root: root.clone(), identity: true,
+            args: ["cherry-pick","--no-commit",item.commit.clone()] },run)?
+        if picked.code == 0 {
+            let _ = git(root,["reset","--quiet"],run)?
+        } else {
+            if git(root,["ls-files","--unmerged"],run)?.trim().is_empty() { fail blocked("The archived changes could not be applied. The archive is kept.") }
+            conflicts = true
+        }
+    }
+    let _ = git(root,["update-ref","-d",item.ref.clone(),item.commit.clone()],run)?
+    ok("{\"id\":${q(item.id)},\"conflicts\":$conflicts}")
+}
+
+priv fn archived(ctx: Context, op: Operation, b: std.json.Value, book: Book, run: (Command) -> Option<Output>) -> ocrepo.Reply
+    needs { std.sys.Fs, std.sys.Env } fails { Failure } {
+    let rows = archives(ctx.directory,run)?
+    if op is .Archives { return ok("{\"archives\":${std.json.encode(rows)}}") }
+    let id = archive_id(b) catch {
+        Failure { message, .. } => {
+            if op is .Restore { fail blocked(message) }
+            fail problem(message)
+        }
+    }
+    for row in rows {
+        if row.id != id { continue }
+        if op is .Restore { return restore(ctx,row,book,run)? }
+        let _ = git(ctx.directory,["update-ref","-d",row.ref.clone(),row.commit.clone()],run)?
+        let deleted = yes(b,"deleteBranch") && row.branchExists && remove_branch(ctx.directory,row.branch,run)?
+        return ok("{\"id\":${q(id)},\"branchDeleted\":$deleted}")
+    }
+    fail Failure { status: 404, code: "WORKTREE_ARCHIVE_NOT_FOUND", message: "Worktree archive not found" }
+}

@@ -1,0 +1,85 @@
+namespace ocproxy
+
+test "roots use projected archive times and keep remotely owned sessions" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/profile")?
+        std.sys.write_text("/profile/sessions-archive.json", r#"{"saved":42,"restored":null}"#)?
+        let state = State.new()
+        let page = r#"{"data":[{"id":"root"},{"id":"saved","parentID":"root"},{"id":"restored","parentID":"root","time":{"archived":1}},{"id":"job","metadata":{"openchamber":{"kind":"workflow-agent","parentID":"root"}}},{"id":"local","metadata":{"openchamber":{"kind":"operator-child","parentID":"root"}}},{"id":"remote","metadata":{"openchamber":{"kind":"operator-child","parentID":"root","remoteOwner":{"hub":"a","hubLabel":"","sessionId":"b"}}}}],"cursor":{"next":"more"}}"#
+        let req = Projection { path: "/api/session", query: "limit=6", data_dir: "/profile", roots_only: true }
+        let doc = std.json.Value.parse(project(mut state, req, page) ?? "")?
+        let rows = doc.get("data")?
+        assert rows.len() == 3 && text(rows.at(0)?, "id") == "root"
+        assert text(rows.at(1)?, "id") == "saved" && text(rows.at(2)?, "id") == "remote"
+        assert text(doc.get("cursor")?, "next") == "more"
+    }
+}
+
+test "list learns hidden IDs for active snapshots and overlays only the supplied archive" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/profile")?
+        std.sys.write_text("/profile/sessions-archive.json", r#"{"ses_one":42,"ses_two":null}"#)?
+        assert archived_override("/profile", "ses_one")
+        assert archived_override("/profile", "ses_two")
+        assert !archived_override("/profile", "ses_three")
+        let state = State.new()
+        let page = r#"{"data":[{"id":"ses_one","time":{"created":1}},{"id":"hidden","metadata":{"hidden":true}},{"id":"ses_two","time":{"archived":1}}],"cursor":{"next":"abc"}}"#
+        let .Some(s) = project(mut state, Projection { path: "/api/session", data_dir: "/profile" }, page) else { assert false; return }
+        let result = std.json.Value.parse(s)?
+        assert result.get("data")?.len() == 2
+        assert result.get("data")?.at(0)?.get("time")?.get("archived")?.as_u64() == .Some(42)
+        assert !s.contains("hidden")
+        assert s.contains("abc")
+        for query in ["limit=4", "limit=%34&limit=2", "limit=4e0", "limit=0x4", "limit=9007199254740991"] {
+            let request = Projection { path: "/api/session", query: query.clone() }
+            let short = std.json.Value.parse(project(mut state, request, page) ?? "")?
+            assert short.get("cursor")?.encode() == "{}"
+            assert short.get("data")?.len() == 2
+        }
+        for query in ["limit=3", "limit=2", "limit=3.5", "limit=0", "limit=9007199254740992", "limit=wrong"] {
+            let request = Projection { path: "/api/session", query: query.clone() }
+            assert (project(mut state, request, page) ?? "").contains("abc")
+        }
+        let request = Projection { path: "/api/session", query: "limit=4" }
+        for raw in [r#"{"cursor":{"next":null},"data":[]}"#, r#"{"cursor":{"next":"keep"},"data":{}}"#, "[]"] {
+            assert project(mut state, request, raw) == .Some(raw.clone())
+        }
+        assert !s.contains("\"archived\":1")
+        let active_body = r#"{"data":{"hidden":{},"ses_one":{}}}"#
+        assert project(mut state, Projection { path: "/api/session/active" }, active_body) == .Some(r#"{"data":{"ses_one":{}}}"#)
+        let fresh = State.new()
+        assert project(mut fresh, Projection { path: "/api/session/active" }, active_body) == .Some(active_body)
+        let item = r#"{"data":{"id":"ses_one"}}"#
+        assert project(mut state, Projection { path: "/api/session/ses_one" }, item) == .Some(item.clone())
+        let detail = Projection { path: "/api/session/ses_one", data_dir: "/profile" }
+        assert project(mut state, detail, item) == .Some(r#"{"data":{"id":"ses_one","time":{"archived":42}}}"#)
+    }
+}
+
+test "message shells keep tool inputs, exceptions, and JS character counts" {
+    provide { std.sys.MemFs } {
+        let state = State.new()
+        let page = r#"{"data":[{"native":"drop","content":[{"type":"tool","name":"read","state":{"status":"completed","metadata":{"output":"drop","a":1},"content":[{"type":"text","text":"😀ab"}]}},{"type":"tool","name":"edit","state":{"status":"completed","content":[{"type":"text","text":"kept"}]}}]}]}"#
+        let request = Projection { path: "/api/session/ses_1/message", shells: "v1" }
+        let .Some(result) = project(mut state, request, page) else { assert false; return }
+        assert result.contains("\"chars\":4")
+        assert !result.contains("drop")
+        assert result.contains("kept")
+        assert result.contains("\"a\":1")
+        request.shells = "v1, read"
+        assert (project(mut state, request, page) ?? "").contains("😀ab")
+        request.shells = "v2"
+        assert project(mut state, request, page) == .Some(page)
+    }
+}
+
+test "tool envelopes retain card results and mark failed actions" {
+    let ok = std.json.Value.parse(r#"{"status":"completed","content":[{"type":"text","text":"{\"schemaVersion\":1,\"ok\":true,\"action\":\"workflow.run\"}"}]}"#)?
+    assert shell_state(ok, "openchamber_workflow", []) == ok
+    let failed = std.json.Value.parse(r#"{"status":"error","content":[{"type":"text","text":"{\"schemaVersion\":1,\"ok\":false,\"action\":\"workflow.run\"}"}],"error":"failure"}"#)?
+    let compact = shell_state(failed, "execute", [])
+    assert text(compact, "error") == "failure"
+    let marker = compact.get("metadata")?.get("openchamberContentShell")?
+    assert text(marker.get("envelope")?, "action") == "workflow.run"
+    assert marker.get("envelope")?.get("ok")?.as_bool() == .Some(false)
+}

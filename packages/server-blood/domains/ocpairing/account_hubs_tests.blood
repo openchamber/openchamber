@@ -1,0 +1,92 @@
+namespace ocpairing
+
+priv const HUB_SERVER: str = "server-hub-a-identity"
+
+priv fn hub_device(kind: str) -> VerifiedDevice {
+    VerifiedDevice { account:"owner",device:"device-hub-0001",kind:kind.clone(),name:"studio",platform:"linux" }
+}
+
+// The account answers 1 for a device it still lists, 2 while it is asked and 3 once it ended.
+priv fn enter(store: Store, token: str, answer: i32) -> Option<Hub> needs { std.os.Libc, Native, std.sys.Clock } {
+    let peer = authenticate_with(store,token,false,false) { row =>
+        if text(row,"accountId") == "owner" && text(row,"proofDeviceId") == "device-hub-0001" { answer } else { 0 }
+    } catch {
+        Error.Unauthorized => return .None,
+        Error.Invalid | Error.Policy | Error.Transit | Error.Io | Error.Corrupt => return .None,
+        std.os.Errno { .. } => return .None,
+    }
+    .Some(peer)
+}
+
+priv fn enters(store: Store, token: str, answer: i32 = 1) -> bool needs { std.os.Libc, Native, std.sys.Clock } { enter(store,token,answer).is_some() }
+
+// "" for access given, otherwise why it was refused.
+priv fn refusal(store: Store, dev: u64, inode: u64, kind: str, hub: str) -> str needs { std.os.Libc, Native, std.sys.Clock } {
+    let _ = store.issue_hub(dev,inode,hub_device(kind),hub,"Hub",false) catch {
+        Error.Policy => return "switch",
+        Error.Unauthorized => return "owner",
+        Error.Invalid => return "invalid",
+        Error.Transit | Error.Io | Error.Corrupt => return "io",
+        std.os.Errno { .. } => return "io",
+    }
+    ""
+}
+
+test "a machine of the account enters only while the account holds and nothing here refuses it" {
+    provide { std.sys.Host, std.os.Libc, Native } {
+        let home = std.r#test.TempDir.with_prefix("oc-account-hubs")?
+        defer home.close_quiet()
+        let path = std.sys.Fs.resolve(home.path())?
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+        let fd = dir.open_at_bytes(std.bytes.of_str("."),std.os.o_directory() | std.os.O_CLOEXEC,0)?
+        defer std.os.close_quiet(move fd)
+        let facts = fd.fstat()?
+        let dev = std.sys.stat_dev(facts)
+        let inode = std.sys.stat_ino(facts)
+        let store = Store { profile:path,server_id:"server-this-identity",hubs_allowed:true,devices_allowed:true,machines_allowed:true }
+        let first = store.issue_hub(dev,inode,hub_device("server"),HUB_SERVER,"Hub",false)?
+        assert !std.json.encode(first.client).contains("tokenHash")
+        // This process has no account owner.
+        let unowned: Option<Hub> = try store.authenticate(first.clientToken,false)
+        assert unowned.is_none() && !store.account_waiting(first.clientToken)
+
+        {
+            let .Some(peer) = enter(store,first.clientToken,1) else { assert false; return }
+            assert peer.server_id == HUB_SERVER && peer.method == "account-grant"
+            // It never passes for a person's device.
+            let window: Option<Device> = try store.device(first.clientToken,false)
+            assert window.is_none()
+
+            // A running check refuses until it is done.
+            assert !enters(store,first.clientToken,2)
+            // The account signed out here, or the device left the account.
+            assert !enters(store,first.clientToken,3)
+
+            // A renewal ends the token before it and keeps the switch for agents.
+            let _ = store.set_agents_off(peer.client_id,true)?
+            let second = store.issue_hub(dev,inode,hub_device("server"),HUB_SERVER,"Hub",false)?
+            assert second.replacedClientIds == [peer.client_id.clone()]
+            assert !enters(store,first.clientToken)
+            assert enter(store,second.clientToken,1) is .Some(renewed) && renewed.agents_off
+
+            // The switch closes both an issued token and a new grant.
+            let ended = store.allow_machines(false)?
+            assert ended.len() == 1 && !enters(store,second.clientToken)
+            assert refusal(store,dev,inode,"server",HUB_SERVER) == "switch"
+            let _ = store.allow_machines(true)?
+
+            // The owner removed this computer: the account cannot bring it back,
+            // under its own name or another one.
+            let third = store.issue_hub(dev,inode,hub_device("desktop"),HUB_SERVER,"Hub",false)?
+            let .Some(held) = enter(store,third.clientToken,1) else { assert false; return }
+            assert store.revoke(held.client_id)?
+            assert !enters(store,third.clientToken)
+            for server in [HUB_SERVER.clone(),"server-hub-b-identity"] {
+                assert refusal(store,dev,inode,"desktop",server) == "owner"
+            }
+            assert refusal(store,dev,inode,"server",store.server_id) == "invalid"
+        }
+    }
+}

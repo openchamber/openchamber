@@ -1,0 +1,6 @@
+core.linkedCheckout core_linked_checkout call
+core.taskName core_task_name call
+core.branchName core_branch_name call
+core.driveMoves core_drive_moves call
+core.bootstrapResult core_bootstrap_result call
+core.worktreeInput core_worktree_input call

@@ -1,0 +1,168 @@
+namespace core
+
+priv fn walk_trimmed(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if walk_text(c, value)? { c.method(value, "trim", [])? } else { c.string("")? }
+}
+
+priv fn walk_source(c: Call, kind: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let source = c.object()?
+    c.set(source, "kind", c.string(kind)?)?
+    source
+}
+
+priv fn walk_repository(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let owner = pref_get(c, value, "owner")?
+    let repo = pref_get(c, value, "repo")?
+    if !walk_text(c, owner)? || !walk_text(c, repo)? { return c.null() }
+    if other_length(c, owner)? > 0 &&
+        !walk_test(c, owner, r"^[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*(?:\/[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*)*$", "")? { return c.null() }
+    if !walk_test(c, repo, "^[a-zA-Z0-9_.-]+$", "")? { return c.null() }
+    let result = c.object()?
+    c.set(result, "owner", owner)?
+    c.set(result, "repo", repo)?
+    result
+}
+
+priv fn walk_lowercase(c: Call, raw: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.get(raw, "hash")?
+    c.call(c.get(value, "toLowerCase")?, value, [])?
+}
+
+pub fn walk_parse_source(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.arg(0)
+    if !walk_object(c, raw)? { return c.string("source is required")? }
+    let kind = c.get(raw, "kind")?
+    if core.napi.js_is(c.env, kind, "working-tree")? {
+        let scope = c.get(raw, "scope")?
+        if !walk_text(c, scope)? { scope = c.string("all")? }
+        if !core.napi.js_truthy(c.env, walk_choice(c, scope, ["all", "staged", "working"], "")?)? {
+            return walk_join(c, [c.string("Unknown working-tree scope \"")?, scope, c.string("\"")?])?
+        }
+        let source = walk_source(c, "working-tree")?
+        c.set(source, "scope", scope)?
+        return source
+    }
+    if core.napi.js_is(c.env, kind, "branch")? {
+        let base = walk_trimmed(c, c.get(raw, "baseRef")?)?
+        let head = walk_trimmed(c, c.get(raw, "headRef")?)?
+        if !core.napi.js_truthy(c.env, base)? || !core.napi.js_truthy(c.env, head)? { return c.string("branch sources require baseRef and headRef")? }
+        let source = walk_source(c, "branch")?
+        c.set(source, "baseRef", base)?
+        c.set(source, "headRef", head)?
+        return source
+    }
+    if core.napi.js_is(c.env, kind, "pr")? {
+        let numbers = core.napi.js_global(c.env, "Number")?
+        let number = c.call(numbers, c.undefined(), [c.get(raw, "number")?])?
+        if !core.napi.js_is_true(c.env, c.method(numbers, "isInteger", [number])?)? || core.napi.js_f64(c.env, number)? <= 0.0 {
+            return c.string("pr sources require a positive number")?
+        }
+        let source = walk_source(c, "pr")?
+        c.set(source, "number", number)?
+        let revision = c.get(raw, "revision")?
+        let pinned = core.napi.js_type(c.env, revision)? != .Undefined
+        if pinned && (!walk_text(c, revision)? || !walk_test(c, revision, "^[0-9a-f]{40}$", "i")?) {
+            return c.string("pr sources require a full revision SHA")?
+        }
+        let repository = c.get(raw, "sourceRepo")?
+        if core.napi.js_type(c.env, repository)? != .Undefined {
+            let valid = walk_repository(c, repository)?
+            if !core.napi.js_truthy(c.env, valid)? { return c.string("pr sources require a valid repository")? }
+            c.set(source, "sourceRepo", valid)?
+        }
+        if pinned { c.set(source, "revision", c.method(revision, "toLowerCase", [])?)? }
+        if core.napi.js_is_true(c.env, c.get(raw, "linked")?)? { c.set(source, "linked", c.boolean(true))? }
+        return source
+    }
+    if core.napi.js_is(c.env, kind, "commit")? {
+        let refusal = "commit sources require a full commit hash"
+        if !walk_test(c, walk_join(c, [c.get(raw, "hash")?])?, "^(?:[0-9a-f]{40}|[0-9a-f]{64})$", "i")? { return c.string(refusal)? }
+        let lower = try walk_lowercase(c, raw)
+        let .Ok(normalized) = lower else {
+            let _ = core.napi.js_catch(c.env)
+            return c.string(refusal)?
+        }
+        let source = walk_source(c, "commit")?
+        c.set(source, "hash", normalized)?
+        return source
+    }
+    let shown = c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [kind])?
+    walk_join(c, [c.string("Unknown source kind \"")?, shown, c.string("\"")?])?
+}
+
+pub fn walk_source_key(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let source = c.arg(0)
+    if pool_is(c, source, "kind", "working-tree")? { return walk_join(c, [c.string("working-tree:")?, c.get(source, "scope")?])? }
+    if pool_is(c, source, "kind", "branch")? {
+        return walk_join(c, [c.string("branch:")?, c.get(source, "baseRef")?, c.string("...")?, c.get(source, "headRef")?])?
+    }
+    if pool_is(c, source, "kind", "commit")? { return walk_join(c, [c.string("commit:")?, c.get(source, "hash")?])? }
+    let key = c.string("pr:")?
+    let repo = c.get(source, "sourceRepo")?
+    if core.napi.js_truthy(c.env, repo)? {
+        let path = c.call(c.arg(1), c.undefined(), [c.get(repo, "owner")?, c.get(repo, "repo")?])?
+        key = walk_join(c, [key, path, c.string(":")?])?
+    }
+    key = walk_join(c, [key, c.get(source, "number")?])?
+    let revision = c.get(source, "revision")?
+    if core.napi.js_truthy(c.env, revision)? { key = walk_join(c, [key, c.string("@")?, revision])? }
+    key
+}
+
+priv fn walk_refusal(c: Call, status: f64, message: str, code: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    let fields = c.object()?
+    c.set(fields, "statusCode", c.number(status)?)?
+    if code != "" { c.set(fields, "code", c.string(code)?)? }
+    c.set(result, "message", c.string(message)?)?
+    c.set(result, "fields", fields)?
+    result
+}
+
+pub fn walk_context_refusal(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let source = c.arg(0)
+    let offers = c.arg(1)
+    if !core.napi.js_truthy(c.env, c.get(offers, "patch")?)? {
+        return walk_refusal(c, 422.0, "This source control provider does not offer change request walkthroughs", "UNSUPPORTED_WALKTHROUGH_PROVIDER")?
+    }
+    let repo = c.get(source, "sourceRepo")?
+    if core.napi.js_truthy(c.env, repo)? && pool_is(c, repo, "owner", "")? && !core.napi.js_truthy(c.env, c.get(offers, "topLevel")?)? {
+        return walk_refusal(c, 400.0, "pr sources require a valid repository", "")?
+    }
+    if core.napi.js_type(c.env, c.get(source, "revision")?)? != .Undefined && !core.napi.js_truthy(c.env, c.get(offers, "revisions")?)? {
+        return walk_refusal(c, 400.0, "This source control provider does not keep change request revisions", "INVALID_SOURCE_CONTROL_READ_CONTEXT")?
+    }
+    c.null()
+}
+
+pub fn walk_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = c.arg(0)
+    let kind = core.napi.js_type(c.env, error)?
+    if kind != .Object && kind != .Function { error = c.undefined() }
+    let status = pref_get(c, error, "statusCode")?
+    let seen = core.napi.js_type(c.env, status)?
+    if seen == .Undefined || seen == .Null { status = pref_get(c, error, "status")? }
+    let code = pref_get(c, error, "code")?
+    let answer = c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [status])?
+    if !core.napi.js_truthy(c.env, answer)? {
+        let binding = core.napi.js_is(c.env, code, "INVALID_SOURCE_CONTROL_BINDING")? || core.napi.js_is(c.env, code, "INVALID_SOURCE_CONTROL_READ_CONTEXT")?
+        answer = c.number(if binding { 400.0 } else if core.napi.js_is(c.env, code, "UNSUPPORTED_SOURCE_CONTROL_REPOSITORY")? { 422.0 } else { 500.0 })?
+    }
+    let message = pref_get(c, error, "message")?
+    let body = c.object()?
+    c.set(body, "error", if core.napi.js_truthy(c.env, message)? { message } else { c.arg(1) })?
+    for field in ["code", "model"] {
+        let value = pref_get(c, error, field)?
+        if core.napi.js_truthy(c.env, value)? { c.set(body, field, value)? }
+    }
+    if core.napi.js_is(c.env, code, "trust-required")? { c.set(body, "directory", c.get(error, "directory")?)? }
+    let numbers = core.napi.js_global(c.env, "Number")?
+    for field in ["requiredChars", "availableChars"] {
+        let value = pref_get(c, error, field)?
+        if core.napi.js_is_true(c.env, c.method(numbers, "isFinite", [value])?)? { c.set(body, field, value)? }
+    }
+    let result = c.object()?
+    c.set(result, "status", answer)?
+    c.set(result, "body", body)?
+    result
+}

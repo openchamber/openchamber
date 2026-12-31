@@ -1,0 +1,240 @@
+namespace ocwarming
+
+@derive(Copy, Eq)
+pub enum Load { Missing, Present, Corrupt, Unavailable }
+
+@derive(std.Json)
+priv struct Stored {
+    priv directory: str,
+    priv warmUntil: Option<f64>,
+}
+
+@derive(Copy)
+priv struct Activity {
+    priv busy: bool,
+    priv idle: Option<u64> = .None,
+}
+
+@derive(Copy, Eq)
+priv enum Stage { Rest, Session, Plugins, Models, Ping }
+
+priv struct Entry {
+    priv directory: str,
+    priv until: Option<f64> = .None,
+    priv interval: f64 = 240000.0,
+    priv last: Option<u64> = .None,
+    priv anchor: Option<u64> = .None,
+    priv stage: Stage = .Rest,
+    priv due: f64 = 0.0,
+    priv pending: u64 = 0,
+    priv sent_ping: u64 = 0,
+    priv probe: Option<u64> = .None,
+    priv checking: u64 = 0,
+    priv model: str = "",
+    priv provider: str = "",
+    priv plugins_until: u64 = 0,
+}
+
+pub struct Runtime {
+    pub loaded: Load = .Missing,
+    priv dir: str,
+    priv enabled: bool = false,
+    priv minutes: u64 = 60,
+    priv revision: u64,
+    priv token: u64 = 0,
+    priv sessions: Map<str, Entry>,
+    priv activity: Map<str, Activity>,
+    priv changes: Vec<Event> = [],
+    priv stopped: bool = false,
+    priv dirty: bool = false,
+}
+
+priv fn Runtime.load(mut r: Runtime, path: str, now: u64) -> Load needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, std.u64.MAX) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .Missing,
+        std.sys.IoError { .. } => return .Unavailable,
+    }
+    let doc = std.json.Doc.parse_bytes_with(bytes.view_of(), std.json.ParseOptions { max_depth: bytes.len() }) ?? return .Corrupt
+    restore(mut r, doc.root(), now)
+}
+
+priv fn restore(mut r: Runtime, root: std.json.DocNode, now: u64) -> Load {
+    if !root.is_object() { return .Corrupt }
+    if root.get("minutes") is .Some(v) { r.minutes = step(v.to_value()) ?? 60 }
+    if root.get("enabled") is .Some(v) { r.enabled = v.as_bool() ?? false }
+    let .Some(sessions) = root.get("sessions") else { return .Present }
+    if !r.enabled || !sessions.is_object() { return .Present }
+    let fields = sessions.fields()
+    while fields.next(sessions) is .Some(item) {
+        let id = item.key_str()
+        let .Some(dir) = item.value.get("directory") else { continue }
+        let directory = dir.as_str() ?? ""
+        if !valid(id) || directory.is_empty() || isolated(directory) { continue }
+        let until: Option<f64> = if item.value.get("warmUntil") is .Some(t) { t.as_f64() } else { .None }
+        let entry = Entry { directory, until }
+        if until.is_none() || (until ?? 0.0) > now.to_f64() { entry.probe = .Some(now + 30000) }
+        r.sessions.insert(id, move entry)
+    }
+    .Present
+}
+
+pub fn Runtime.start(data_dir: str, now_ms: u64) -> Runtime needs { std.sys.Fs } {
+    let r = Runtime { dir: data_dir.clone(), revision: now_ms, sessions: Map.new(), activity: Map.new() }
+    let path = std.path.join(data_dir, "session-warming.json")
+    let loaded = r.load(path, now_ms)
+    r.loaded = loaded
+    if loaded == .Corrupt {
+        let backup = "$path.corrupt-$now_ms"
+        if !(std.sys.Fs.exists(backup) ?? true) { std.sys.Fs.rename(path, backup) ?? () }
+    }
+    r
+}
+
+priv fn stored_json(r: Runtime) -> str {
+    let sessions: Map<str, Stored> = Map.new()
+    for id in r.sessions.keys_view() {
+        if r.sessions.get_view(id) is .Some(e) {
+            sessions.insert(id.clone(), Stored { directory: e.directory.clone(), warmUntil: e.until })
+        }
+    }
+    "{\"enabled\":${r.enabled},\"minutes\":${r.minutes},\"sessions\":${std.json.encode(sessions)}}"
+}
+
+pub fn Runtime.flush(mut r: Runtime) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !r.dirty { return }
+    let json = stored_json(r)
+    std.sys.Fs.make_dir_all(r.dir)?
+    std.sys.write_text(std.path.join(r.dir, "session-warming.json"), json)?
+    r.dirty = false
+}
+
+pub fn Runtime.stop(mut r: Runtime) needs { std.sys.Fs } fails { std.sys.IoError } {
+    r.stopped = true
+    r.flush()?
+}
+
+pub fn Runtime.snapshot(r: Runtime) -> Snapshot {
+    let sessions: Vec<Session> = []
+    for id in r.sessions.keys_view() {
+        if r.sessions.get_view(id) is .Some(e) {
+            sessions.push(Session { sessionId: id.clone(), warmUntil: e.until })
+        }
+    }
+    Snapshot { revision: r.revision, enabled: r.enabled, minutes: r.minutes, sessions }
+}
+
+pub fn Runtime.is_warm(r: Runtime, id: str, lifetime_ms: u64, now_ms: u64) -> bool {
+    let .Some(entry) = r.sessions.get_view(id) else { return false }
+    let .Some(until) = entry.until else { return false }
+    now_ms.to_f64() < until + lifetime_ms.to_f64()
+}
+
+pub fn Runtime.drain(mut r: Runtime) -> Vec<Event> {
+    std.mem.take(mut r.changes)
+}
+
+priv fn commit(mut r: Runtime) {
+    r.dirty = true
+    r.revision += 1
+    let properties = r.snapshot()
+    r.changes.push(Event { properties })
+}
+
+priv fn forget(mut r: Runtime, id: str) {
+    if r.sessions.shift_remove(id).is_some() { commit(mut r) }
+}
+
+priv fn resume(mut e: Entry, idle: Option<u64>) {
+    e.stage = .Session
+    e.pending = 0
+    e.due = 0.0
+    if idle.is_some() { e.last = idle }
+    e.anchor = idle
+}
+
+priv fn start_window(mut e: Entry, now: u64, minutes: u64, idle: Option<u64>) {
+    e.until = .Some((now + minutes * 60000).to_f64())
+    resume(mut e, idle)
+}
+
+priv fn arm(mut e: Entry, due: f64) {
+    e.pending = 0
+    e.due = due
+    e.stage = if due < (e.until ?? 0.0) { .Ping } else { .Rest }
+}
+
+priv fn select(mut r: Runtime, id: str, dir: str, now: u64) {
+    if r.sessions.contains(id) { return }
+    let e = Entry { directory: dir.clone() }
+    if r.activity.lookup(id) is .Some(a) {
+        if !a.busy { start_window(mut e, now, r.minutes, a.idle) }
+    } else { e.probe = .Some(now) }
+    r.sessions.insert(id.clone(), move e)
+    commit(mut r)
+}
+
+priv fn ids(r: Runtime) -> Vec<str> {
+    let ids: Vec<str> = []
+    for id in r.sessions.keys_view() { ids.push(id.clone()) }
+    ids
+}
+
+priv fn resize(mut r: Runtime, n: u64, now: u64) {
+    if n == r.minutes { return }
+    let shift = (n.to_f64() - r.minutes.to_f64()) * 60000.0
+    r.minutes = n
+    for id in ids(r) {
+        let e = r.sessions.get(id) ?? continue
+        let .Some(old) = e.until else { continue }
+        e.until = .Some(old + shift)
+        if old + shift > now.to_f64() && e.stage == .Rest && e.probe.is_none() {
+            if old <= now.to_f64() { resume(mut e, .None) }
+            else {
+                let at = std.num.max(now.to_f64(), (e.last ?? now).to_f64() + e.interval)
+                arm(mut e, at)
+            }
+        }
+        r.sessions.insert(id.clone(), move e)
+    }
+    commit(mut r)
+}
+
+pub fn Runtime.event(mut r: Runtime, payload: std.json.Value, now_ms: u64) {
+    if r.stopped || !r.enabled { return }
+    let kind = text(payload, "type")
+    if kind == "server.connected" {
+        r.activity = Map.new()
+        for id in ids(r) {
+            let e = r.sessions.get(id) ?? continue
+            // Reissue only a reservation that never reached the transport.
+            if e.stage == .Ping && e.pending != e.sent_ping { e.pending = 0 }
+            e.probe = .Some(now_ms)
+            e.checking = 0
+            r.sessions.insert(id.clone(), move e)
+        }
+        return
+    }
+    let props = field(payload, "properties")
+    let id = text(props, "sessionID")
+    if !valid(id) { return }
+    if kind == "session.deleted" {
+        let _ = r.activity.remove(id)
+        forget(mut r, id)
+        return
+    }
+    if kind != "session.status" { return }
+    let status = text(field(props, "status"), "type")
+    if status != "busy" && status != "retry" && status != "idle" { return }
+    let busy = status != "idle"
+    let a = Activity { busy, idle: if busy { .None } else { .Some(now_ms) } }
+    if r.activity.lookup(id) is .Some(previous) {
+        if previous.busy == busy { return }
+        if busy { a.idle = previous.idle }
+    }
+    r.activity.insert(id.clone(), move a)
+    let existing = r.sessions.get(id) ?? return
+    let e = Entry { directory: existing.directory.clone() }
+    if !busy { start_window(mut e, now_ms, r.minutes, .Some(now_ms)) }
+    r.sessions.insert(id, move e)
+    commit(mut r)
+}

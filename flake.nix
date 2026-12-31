@@ -13,7 +13,7 @@
     # compiles, then exits on start with "Export named 'extension' not found
     # in module 'ws'" (its ws workaround, anomalyco/opencode#61518), so keep
     # nixpkgs on Bun 1.4.4 or newer.
-    opencode.url = "github:anomalyco/opencode/v2.6.7";
+    opencode.url = "github:anomalyco/opencode/v2.7.0";
   };
 
   outputs =
@@ -72,15 +72,10 @@
                     # through v2.3.2 all changed dependencies after the last
                     # refresh. Keyed by tag and system; a missing entry falls
                     # back to upstream's. The hash also follows nixpkgs' Bun,
-                    # so a nixpkgs update in flake.lock can change it.
+                    # so a nixpkgs update in flake.lock can change it. Empty while
+                    # the pinned tag's own hashes are right, as in v2.7.0.
                     hash =
-                      {
-                        "v2.6.7" = {
-                          aarch64-darwin = "sha256-QGGy3GdzrT2s5ZjiMLWMZRwyxoDhfC3foXtwqhb5kcQ=";
-                          aarch64-linux = "sha256-g2bsH3xaUUNgqKTRsEZBaoGyFwaI4y/VxrCE25p6YQU=";
-                          x86_64-linux = "sha256-sEpEq1jjM71fbwWG5+zAj7if8V97k7hrPAZiTOAGBcA=";
-                        };
-                      }.${opencodeTag}.${system}
+                      { }.${opencodeTag}.${system}
                         or (builtins.fromJSON (builtins.readFile "${opencode}/nix/hashes.json")).nodeModules.${system};
                   };
                 }).overrideAttrs
@@ -101,14 +96,16 @@
               );
         in
         (rec {
+          blood = pkgs.callPackage ./nix/blood.nix { };
           openchamber = pkgs.callPackage ./nix/package.nix {
-            inherit self version;
+            inherit self version blood;
             bun2nix = bun2nix.packages.${system}.default;
             opencodeCli = opencode-cli;
           };
           openchamber-desktop = pkgs.callPackage ./nix/gui.nix {
             inherit self version;
             notifier = if pkgs.stdenv.hostPlatform.isLinux then pkgs.callPackage ./nix/notifier.nix { inherit self version; } else null;
+            windowBlur = self.packages.${system}.openchamber-window-blur or null;
             opencodeCli = opencode-cli;
             src = openchamber.passthru.src;
             openchamberCore = openchamber.passthru.core;
@@ -119,11 +116,46 @@
         }
         // nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
           openchamber-notifier = pkgs.callPackage ./nix/notifier.nix { inherit self version; };
+          openchamber-window-blur = pkgs.callPackage ./nix/window-blur.nix { inherit self version; };
         })
         // {
           # The pinned OpenCode CLI that OpenChamber's Nix packages run, exposed
           # on its own so hosts can use the same 2.x build as the system opencode.
           opencode-cli = opencode-cli;
+        }
+      );
+
+      checks = nixpkgs.lib.genAttrs systems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          inherit (self.packages.${system}.openchamber) src;
+          inputs = pkgs.callPackage ./nix/native-inputs.nix { inherit src; inherit (self.packages.${system}) blood; };
+        in
+        {
+          blood-ui = self.packages.${system}.openchamber.ui;
+          # Darwin embeds the server and owner CDHashes in the CLI.
+          blood-cli = if pkgs.stdenv.hostPlatform.isDarwin then self.packages.${system}.openchamber.core else pkgs.stdenv.mkDerivation {
+            pname = "openchamber-blood-cli";
+            inherit version src;
+            nativeBuildInputs = [ pkgs.go pkgs.jq ];
+            buildInputs = [ pkgs.libsodium ];
+            buildPhase = ''
+              export HOME="$TMPDIR"
+              export LIBRARY_PATH="${pkgs.lib.getDev pkgs.libsodium}/lib:${pkgs.lib.getLib pkgs.libsodium}/lib"
+              mkdir cli
+              bash packages/server-blood/integration/cli-native-package/build.sh "$PWD/cli"
+              test "$(cli/openchamber-native --version)" = "${version}"
+            '';
+            installPhase = ''
+              install -Dm755 cli/openchamber-native "$out/bin/openchamber-native"
+              install -Dm755 cli/oc-session-cli "$out/libexec/oc-session-cli"
+            '';
+          };
+          blood-packages = inputs.packages;
+          blood-voice = inputs.voice;
+          blood-bun = inputs.bun;
+          blood-core-cache = inputs.coreCache;
         }
       );
 
@@ -151,6 +183,7 @@
         {
           default = pkgs.mkShell {
             packages = with pkgs; [
+              self.packages.${system}.blood
               bun
               nodejs
               git

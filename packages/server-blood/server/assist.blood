@@ -1,0 +1,306 @@
+namespace server
+
+priv struct AssistJob {
+    priv id: str
+    priv serial: u64
+    priv armed: u64
+    priv due: u64
+    // When the job may run if nobody is asked first.
+    priv quiet: u64 = 0
+    priv remove: str = ""
+    priv revert: bool = false
+    priv renew: bool = false
+    priv recap: bool = true
+    priv suggestion: bool = true
+    priv classified: str = ""
+}
+
+// What the classifier said about one completed answer. Kept so a repeated event
+// about the same answer does not send the conversation again.
+priv struct AssistVerdict {
+    priv id: str
+    priv message: str
+    priv recap: bool
+    priv suggestion: bool
+    // Only a yes to `waits_reader`. False again once the sign was dealt with.
+    priv waits: bool = false
+}
+
+priv struct AssistState {
+    priv serial: u64 = 0
+    priv jobs: Map<str, AssistJob>
+    priv stored: Map<str, str>
+    // None clears both fields on committed revert, even after a restart.
+    priv retire: Map<str, Option<str>>
+    priv asked: Vec<AssistVerdict> = []
+    priv compacted: Vec<AssistRenewal> = []
+}
+
+// The folder whose sessions get recaps and suggestions. A managed launch has them
+// without the rest of session work: its routes, control actions, walkthroughs and
+// context recovery read session_work_root, which stays empty there.
+priv fn assist_pin(config: Access) -> Profile needs { std.sys.Fs, std.os.Libc } {
+    if !config.session_work_root.path.is_empty() { return config.session_work_root.clone() }
+    if !config.managed || config.token.is_empty() || !config.satellite.is_empty() || !config.move_session.is_empty() ||
+        !valid_profile(config) { return Profile {} }
+    fork_root(config.root)
+}
+
+priv fn assist_pending(mut q: QueueOwner, id: str, pending: bool) {
+    let props = "{\"sessionID\":${std.json.encode(id)},\"directory\":${std.json.encode(q.root)},\"pending\":$pending}"
+    q.events.push("{\"type\":\"openchamber:session-assist\",\"properties\":$props}")
+}
+
+priv fn assist_cancel(mut q: QueueOwner, id: str) {
+    if q.assist.jobs.remove(id).is_some() { assist_pending(mut q, id, false) }
+}
+
+priv fn assist_disconnect(mut q: QueueOwner) {
+    let jobs = std.mem.replace(mut q.assist.jobs, Map.new())
+    for id in jobs.keys_view() { assist_pending(mut q, id, false) }
+}
+
+priv fn assist_settings(config: Access) -> Option<std.json.Value> needs { std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) { return .None }
+    let reader = ocsettings.Reader.new(config.profile.path)
+    let snapshot = reader.read(ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() })
+    for status in [snapshot.settings, snapshot.preferences] {
+        if status != ocsettings.Status.Valid && status != ocsettings.Status.Missing { return .None }
+    }
+    try std.json.Value.parse(snapshot.json)
+}
+
+priv fn assist_enabled(settings: std.json.Value, field: str) -> bool {
+    settings.is_object() && context_field(settings, field) != .Bool(false)
+}
+
+priv fn assist_event(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, payload: std.json.Value)
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let kind = field_text(payload, "type")
+    if !kind.starts_with("session.") && kind != "message.updated" { return }
+    let data = payload.get("data") ?? context_field(payload, "properties")
+    if kind == "session.execution.interrupted" && field_text(data, "reason") == "shutdown" { return }
+    let info = context_field(data, "info")
+    let status = match kind {
+        "session.status" => field_text(context_field(data, "status"), "type"),
+        "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" | "session.idle" => "idle",
+        "session.retry.scheduled" | "session.execution.started" => "busy",
+        "session.archived" | "session.deleted" | "session.revert.staged" => "cancel",
+        "session.revert.committed" => "revert",
+        "session.compaction.ended" | "session.compaction.failed" => "compacted",
+        "message.updated" if field_text(info, "role") == "user" => "user",
+        "session.inbox.enqueued" if field_text(context_field(data, "item"), "type") == "user" => "user",
+        _ => return,
+    }
+    if status.is_empty() { return }
+    for directory in [field_text(context_field(payload, "location"), "directory"), field_text(data, "directory"), field_text(info, "directory")] {
+        if !directory.is_empty() && directory != config.root { return }
+    }
+    let id = field_text(data, "sessionID")
+    if id.is_empty() { id = field_text(info, "sessionID") }
+    if !work_id(id) { return }
+    let settings: std.json.Value = if status == "idle" { assist_settings(config) ?? .Null } else { .Null }
+    let armed = machine_time()
+    let quiet = std.sys.Clock.now() / 1000000 + 60000
+    queue.with_mutex { mut q =>
+        if q.stopped || !q.online { return }
+        if status == "compacted" {
+            assist_compacted(mut q, id)
+            return
+        }
+        if status == "idle" {
+            assist_settled(mut q, id)
+            if !assist_wanted(settings) {
+                assist_cancel(mut q, id)
+                return
+            }
+            if !q.assist.jobs.contains(id) {
+                if q.assist.jobs.len() >= 1024 { return }
+                if assist_enabled(settings, "sessionRecapEnabled") || assist_enabled(settings, "sessionSuggestionEnabled") {
+                    assist_pending(mut q, id, true)
+                }
+            }
+            q.assist.serial += 1
+            let serial = q.assist.serial
+            q.assist.jobs.insert(id.clone(), AssistJob { id: id.clone(), serial, armed, due: 0, quiet })
+            return
+        }
+        if status == "user" {
+            assist_answered(mut q, id)
+            let fallback = context_field(payload, "created").as_u64() ?? 0
+            let created = context_field(context_field(info, "time"), "created").as_u64() ?? fallback
+            if q.assist.jobs.get_view(id) is .Some(job) && created >= job.armed { assist_cancel(mut q, id) }
+            return
+        }
+        assist_cancel(mut q, id)
+        if kind != "session.revert.staged" { assist_forget(mut q, id) }
+        let stored = q.assist.stored.remove(id)
+        if status == "revert" {
+            q.assist.retire.insert(id.clone(), .None)
+        } else if stored.is_some() && status != "cancel" && !q.assist.retire.contains(id) {
+            q.assist.retire.insert(id.clone(), stored)
+        }
+    }
+}
+
+priv fn assist_next(mut q: QueueOwner, now: u64) -> Option<AssistJob> {
+    if !q.online || q.stopped { return .None }
+    if q.assist.retire.keys_view().len() > 0 {
+        let id = q.assist.retire.keys_view()[0].clone()
+        let remove = q.assist.retire.remove(id)?
+        return .Some(AssistJob { id, serial: 0, armed: 0, due: 0, revert: remove.is_none(), remove: remove ?? "" })
+    }
+    if assist_renewal(q) is .Some(due) {
+        return .Some(AssistJob { id: due.id.clone(), serial: due.serial, armed: 0, due: 0, renew: true })
+    }
+    for id in q.assist.jobs.keys_view() {
+        let job = q.assist.jobs.get_view(id)?
+        if job.due <= now { return q.assist.jobs.lookup(id) }
+    }
+    .None
+}
+
+priv fn assist_current(q: QueueOwner, job: AssistJob) -> bool {
+    if !q.online || q.stopped { return false }
+    if job.revert || !job.remove.is_empty() { return true }
+    if job.renew { return (assist_renewal(q) ?? AssistRenewal { id: "" }).serial == job.serial }
+    let .Some(live) = q.assist.jobs.get_view(job.id) else { return false }
+    live.serial == job.serial
+}
+
+// Keep checking the event generation inside work_apply, including its final
+// pre-PATCH check. Never hold the feed mutex across an upstream request.
+priv layer AssistGate(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, job: AssistJob):
+    DispatchGate needs { std.sys.Fs, std.os.Libc } {
+    fn current() -> bool {
+        !config.assist_root.path.is_empty() && fork_root(config.root) == config.assist_root &&
+            work_clean(config.profile.path) && queue.with_mutex({ mut q => assist_current(q, job) })
+    }
+}
+
+priv fn assist_session(config: Access, id: str) -> Option<std.json.Value>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    if !context_available(config, id) { return .None }
+    let reply = work_read(config, id)
+    if reply.status != 200 { return .None }
+    let row = std.json.Value.parse(reply.body) ?? return .None
+    if !context_field(context_field(row, "time"), "archived").is_null() ||
+        !context_field(context_field(row, "revert"), "messageID").is_null() { return .None }
+    .Some(move row)
+}
+
+priv fn assist_patch(row: std.json.Value, value: str, clear: bool) -> str {
+    let previous = context_field(context_field(context_field(row, "metadata"), "openchamber"), "assist")
+    let recap = plain_trim(field_text(previous, "recap"))
+    let patch = "{\"assist\":$value"
+    if clear {
+        patch.push(",\"lastRecap\":null")
+    } else if !recap.is_empty() {
+        let time = context_field(previous, "generatedAt")
+        let stamp = if time.as_f64().is_some() { time.encode() } else { "0" }
+        patch.push(",\"lastRecap\":{\"recap\":${std.json.encode(recap)},\"generatedAt\":$stamp}")
+    }
+    "$patch}"
+}
+
+priv fn assist_save(config: Access, id: str, value: str, row: std.json.Value, clear: bool) -> bool
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    assist_write(config, id, assist_patch(row, value, clear), row) == 200
+}
+
+// Saves a change of the session's own namespace if nobody changed the row it
+// was made from. 409 means somebody did.
+priv fn assist_write(config: Access, id: str, patch: str, row: std.json.Value) -> u16
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let lock = work_owner(config) ?? return 503
+    defer release_results(move lock)
+    if lock.file.fork_pending || lock.file.quarantined.contains(id) || !dispatch_allowed(config) { return 403 }
+    let input = ocsession.Input { op: .SetMetadata, id: id.clone(), directory: config.root.clone(),
+        body: "{\"patch\":{\"openchamber\":$patch}}", now: machine_time() }
+    let .Call { continuation, .. } = ocsession.start(input) else { return 502 }
+    let previous = row.encode()
+    let next = ocsession.resume(continuation, ocsession.Reply { status: 200, body: previous.clone() })
+    let .Call { call, continuation: finish } = next else { return 502 }
+    if call.kind != .Update || call.id != id || call.directory != config.root { return 502 }
+    let .Done(saved) = ocsession.resume(finish, work_write(config, call, previous)) else { return 502 }
+    saved.status
+}
+
+priv fn assist_run(config: Access, job: AssistJob) -> Option<str>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let id = job.id.clone()
+    if job.renew {
+        assist_renew(config, id)
+        return .None
+    }
+    if job.revert { assist_reverted(config, id) }
+    let row = assist_session(config, id)?
+    if job.revert || !job.remove.is_empty() {
+        let oc = context_field(context_field(row, "metadata"), "openchamber")
+        let assist = context_field(oc, "assist")
+        if job.revert {
+            if !assist.is_null() || !context_field(oc, "lastRecap").is_null() {
+                let _ = assist_save(config, id, "null", row, true)
+            }
+        } else if field_text(assist, "forMessageID") == job.remove {
+            let _ = assist_save(config, id, "null", row, false)
+        }
+        return .None
+    }
+    let settings = assist_settings(config)?
+    let recap = job.recap && assist_enabled(settings, "sessionRecapEnabled")
+    let suggestion = job.suggestion && assist_enabled(settings, "sessionSuggestionEnabled")
+    if (!recap && !suggestion) || dispatch_active(config)?.get_view(id).is_some() { return .None }
+    let context = assist_context(config, id)?
+    if !job.classified.is_empty() && job.classified != context.last { return .None }
+    let result = assist_generate(config, settings, context, recap, suggestion)?
+    if dispatch_active(config)?.get_view(id).is_some() { return .None }
+    let tail = assist_page(config, id, "limit=8&order=desc")?
+    if assist_latest(tail)? != context.last { return .None }
+    let fresh = assist_session(config, id)?
+    let enabled = assist_settings(config)?
+    let a = if assist_enabled(enabled, "sessionRecapEnabled") { result.recap.clone() } else { "" }
+    if !assist_enabled(enabled, "sessionSuggestionEnabled") { result.answer = AssistReplies {} }
+    if a.is_empty() && result.answer.quote.is_empty() && result.answer.replies.is_empty() { return .None }
+    let first = result.answer.replies.get_cloned(0) ?? ""
+    let text = "{\"recap\":${std.json.encode(a)},\"suggestion\":${std.json.encode(first)},\"replies\":${std.json.encode(result.answer.replies)},\"quote\":${std.json.encode(result.answer.quote)},\"asked\":${result.answer.asked},\"forMessageID\":${std.json.encode(context.last)},\"generatedAt\":${machine_time()}}"
+    if !assist_save(config, id, text, fresh, !a.is_empty()) { return .None }
+    .Some(context.last.clone())
+}
+
+priv fn assist_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    if config.assist_root.path.is_empty() { return }
+    while !queue.with_mutex({ mut q => q.stopped }) {
+        let now = std.sys.Clock.now() / 1000000
+        let next = queue.with_mutex { mut q => assist_next(mut q, now) }
+        let .Some(job) = next else {
+            bells_rest(bells,.Assist,!queue.with_mutex({ mut q => assist_calls(q,std.sys.Clock.now() / 1000000) }),100000000)
+            continue
+        }
+        if !job.revert && !job.renew && job.remove.is_empty() && job.due == 0 {
+            let allowed = provide { AssistGate(config, queue, job) } { assist_classify(config, queue, job) }
+            queue.with_mutex { mut q =>
+                if !assist_current(q, job) { return }
+                if allowed is .Some(updated) && (updated.recap || updated.suggestion) {
+                    q.assist.jobs.insert(job.id.clone(), updated.clone())
+                } else { assist_cancel(mut q, job.id) }
+            }
+            continue
+        }
+        let saved = provide { AssistGate(config, queue, job) } { assist_run(config, job) }
+        if job.renew {
+            queue.with_mutex { mut q => if assist_current(q, job) { assist_forget(mut q, job.id) } }
+            continue
+        }
+        if job.revert || !job.remove.is_empty() { continue }
+        queue.with_mutex { mut q =>
+            let current = assist_current(q, job)
+            if saved is .Some(message) {
+                if current { q.assist.stored.insert(job.id.clone(), message.clone()) }
+                else if !q.assist.retire.contains(job.id) { q.assist.retire.insert(job.id.clone(), .Some(message.clone())) }
+            }
+            if current { assist_cancel(mut q, job.id) }
+        }
+    }
+}

@@ -1,0 +1,43 @@
+namespace ocdirlock
+
+// A file that an administrator installs for the whole machine.
+pub enum Installed {
+    Absent,
+    // It cannot be read, or someone else can change or replace it.
+    Refused,
+    Text(str),
+}
+
+// The largest file that ocdl_installed reads.
+priv const INSTALLED_LIMIT: u64 = 1048576
+
+// Reads `path` when only SYSTEM and Administrators can change it or replace it
+// and its folders. No link is followed. Windows only, always Refused elsewhere.
+pub fn installed(path: str) -> Installed {
+    if std.os.target() is .Windows {
+        if !windows_absolute(path) { return .Refused }
+        let sizes: Vec<u64> = [65536, INSTALLED_LIMIT]
+        for capacity in sizes {
+            let data = std.bytes.Bytes.zeroed(capacity)
+            let size = native_installed(std.bytes.of_str(path), mut data.slice_mut(0, capacity))
+            if size == -1 { return .Absent }
+            if size <= 0 { return .Refused }
+            if size.to_u64() <= capacity {
+                let text = std.text.from_utf8_slice(data.view_range(0, size.to_u64())) ?? return .Refused
+                return .Text(move text)
+            }
+        }
+    }
+    .Refused
+}
+
+// The machine's ProgramData folder, whatever the environment says. "" outside
+// Windows and on any failure.
+pub fn program_data() -> str {
+    if std.os.target() is .Windows {
+        let data = std.bytes.Bytes.zeroed(PATH_LIMIT)
+        let size = native_program_data(mut data.slice_mut(0, PATH_LIMIT))
+        return windows_text(size, move data)
+    }
+    ""
+}

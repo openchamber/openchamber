@@ -1,0 +1,235 @@
+namespace oclead
+
+// Old line digests use a base-36 FNV-1a of JS UTF-16 code units.
+priv fn legacy_id(title: str) -> str {
+    let hash: u64 = 2166136261
+    for c in title.chars() {
+        let unit = c.to_u64()
+        if unit >= 65536 {
+            unit -= 65536
+            hash = ((hash ^ (55296 + unit / 1024)) * 16777619) % 4294967296
+            unit = 56320 + unit % 1024
+        }
+        hash = ((hash ^ unit) * 16777619) % 4294967296
+    }
+    let digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+    let result = ""
+    loop {
+        let i = hash % 36
+        result = "${digits[i..i+1]}$result"
+        hash /= 36
+        if hash == 0 { break }
+    }
+    "q-$result"
+}
+
+priv fn stored_digest(value: std.json.Value) -> std.json.Value {
+    let at = field(value,"updatedAt")
+    if at.as_f64().is_none() { return .Null }
+    let qs = rows(field(value,"questions"))
+    let tracks = rows(field(value,"tracks"))
+    if !field(value,"questions").is_array() {
+        for item in rows(field(value,"needsYou")) {
+            let title = item.as_str() ?? text(item,"question")
+            let options: Vec<std.json.Value> = []
+            for label in strings(field(item,"options")) { options.push(put(.Null,"label",.Str(label.clone()))) }
+            let card = parsed("{\"id\":${quoted(legacy_id(title))},\"title\":${quoted(title)},\"question\":\"\",\"about\":\"\",\"options\":${std.json.encode(options)},\"at\":${at.encode()}}")
+            if text(item,"recommended") != "" { card = put(card,"recommended",field(item,"recommended")) }
+            qs.push(move card)
+        }
+    }
+    if !field(value,"tracks").is_array() {
+        for line in strings(field(value,"now")) {
+            tracks.push(parsed("{\"id\":\"s-${tracks.len() + 1}\",\"title\":\"\",\"line\":${quoted(line)}}"))
+        }
+    }
+    let news: Vec<std.json.Value> = []
+    for row in rows(field(value,"news")) {
+        if row.as_str().is_some() { news.push(parsed("{\"text\":${row.encode()},\"at\":${at.encode()}}")) }
+        else { news.push(row.clone()) }
+    }
+    parsed("{\"questions\":${std.json.encode(qs)},\"tracks\":${std.json.encode(tracks)},\"news\":${std.json.encode(news)},\"suggestions\":${std.json.encode(strings(field(value,"suggestions")))},\"updatedAt\":${at.encode()}}")
+}
+
+priv fn folded(s: str) -> str needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let value = normalized(s,false)
+    if value == "" { return "" }
+    let capacity = value.len() * 4
+    let out = std.bytes.Bytes.zeroed(capacity)
+    let size = ocorchestrator.Native.lower(value,mut out.slice_mut(0,capacity))
+    if size < 0 { fail .Invalid }
+    std.text.from_utf8_slice(out.view_of()[0..size.to_u64()]) ?? fail .Invalid
+}
+
+priv fn validate_links(db: ocorchestrator.Db, owner: str, lead: std.json.Value, questions: Vec<std.json.Value>, tracks: Vec<std.json.Value>, io: Request -> Reply) -> Reply needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    for q in questions {
+        let direction = text(q,"directionId")
+        if direction != "" && !ids(tracks).contains(direction) && !direction_exists(db,owner,lead,direction)? { return error(409,"Use a track id from this lead") }
+    }
+    for t in tracks {
+        for id in strings(field(t,"assignmentIds")) {
+            if db.all("SELECT 1 FROM lead_assignments WHERE owner=? AND id=?",[.Text(owner.clone()),.Text(id.clone())])?.is_empty() { return error(409,"Use an assignmentId returned to this lead") }
+        }
+        for id in strings(field(t,"reportIds")) {
+            if db.all("SELECT 1 FROM lead_facts WHERE owner=? AND id=? AND json_extract(body,'$.source')='session'",[.Text(owner.clone()),.Text(id.clone())])?.is_empty() { return error(409,"Use a report id from this lead") }
+        }
+        let sessions = strings(field(t,"sessionIds"))
+        if text(t,"sessionId") != "" { sessions.push(text(t,"sessionId")) }
+        let pools = strings(field(t,"poolIds"))
+        if sessions.is_empty() && pools.is_empty() { continue }
+        let inventory = get(io,"inventory",owner)
+        if inventory.status != 200 { return inventory }
+        if text(inventory.body,"owner") != owner { return error(403,"Forbidden") }
+        let members = ids(rows(field(inventory.body,"workers")))
+        for id in sessions {
+            if !members.contains(id) || id == owner { return error(409,"Link only descendants of this lead. Check session.list and retry.") }
+        }
+        for id in pools {
+            if !strings(field(inventory.body,"poolIds")).contains(id) { return error(409,"Link only squads owned by this lead") }
+        }
+    }
+    ok(.Null)
+}
+
+priv fn store_tracks(db: ocorchestrator.Db, s: Scope, previous: std.json.Value, changeset: Vec<std.json.Value>) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    for change in changeset {
+        let id = text(change,"id")
+        let prior = db.all("SELECT body FROM lead_directions WHERE owner=? AND id=?",[.Text(s.session.clone()),.Text(id.clone())])?
+        let old: std.json.Value = .Null
+        if !prior.is_empty() { old = std.json.Value.parse(string_cell(prior[0],0)?) ?? fail .Invalid }
+        else {
+            for item in rows(field(previous,"tracks")) { if text(item,"id") == id { old = item.clone() } }
+        }
+        let record = std.json.object()
+        record.push("id",.Str(id.clone()))
+        for key in ["title","line","goal"] {
+            let value = change.get(key) ?? field(old,key)
+            if !value.is_null() { record.push(key,value) }
+        }
+        for key in ["results","assignmentIds","reportIds","sessionIds","poolIds"] {
+            let combined = strings(field(old,key))
+            for item in [old.clone(),change.clone()] {
+                if key == "sessionIds" && text(item,"sessionId") != "" && !combined.contains(text(item,"sessionId")) { combined.push(text(item,"sessionId")) }
+                for value in strings(field(item,key)) { if !combined.contains(value) { combined.push(value.clone()) } }
+            }
+            record.push(key,parsed(std.json.encode(combined)))
+        }
+        record.push("updatedAt",number(s.now))
+        record.push("closedAt",if flag(change,"close") { number(s.now) } else { .Null })
+        db.run("INSERT INTO lead_directions VALUES(?,?,?) ON CONFLICT(owner,id) DO UPDATE SET body=excluded.body WHERE json_extract(lead_directions.body,'$.updatedAt')<=json_extract(excluded.body,'$.updatedAt')",[.Text(s.session.clone()),.Text(id),.Text(record.finish().encode())])?
+    }
+}
+
+priv fn open_digest(db: ocorchestrator.Db, owner: str, stored: std.json.Value, keys: Vec<str>) -> Reply needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let result = std.json.object()
+    result.push("sessionId",.Str(owner.clone()))
+    result.push("empty",.Bool(stored.is_null()))
+    let body = stored.clone()
+    if !body.is_null() {
+        let open: Vec<std.json.Value> = []
+        for q in rows(field(stored,"questions")) { if !answered(q,keys) { open.push(q.clone()) } }
+        body = put(.Null,"questions",parsed(std.json.encode(open)))
+        body = put(body,"suggestions",field(stored,"suggestions"))
+        body = put(body,"updatedAt",field(stored,"updatedAt"))
+    }
+    result.push("digest",body)
+    let reports: Vec<std.json.Value> = []
+    for row in db.all("SELECT json_object('reportId',id,'sessionId',json_extract(body,'$.sessionId'),'machineId',json_extract(body,'$.machineId'),'assignmentId',json_extract(body,'$.assignment.id'),'at',json_extract(body,'$.at')) FROM lead_facts WHERE owner=? AND json_extract(body,'$.source')='session' ORDER BY sequence DESC LIMIT 40",[.Text(owner.clone())])? {
+        reports.push(std.json.Value.parse(string_cell(row,0)?) ?? fail .Invalid)
+    }
+    if !reports.is_empty() { result.push("reports",parsed(std.json.encode(reports))) }
+    ok(result.finish())
+}
+
+priv fn digest(db: ocorchestrator.Db, s: Scope, lead: std.json.Value, input: std.json.Value, io: Request -> Reply) -> Reply needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let bad = unknown("lead.digest",input,"questions suggestions")
+    if bad != "" { return error(400,bad) }
+    let stored = stored_digest(field(lead,"digest"))
+    let keys = strings(field(lead,"answered"))
+    let write = false
+    for key in ["questions","tracks","suggestions"] {
+        let v = field(input,key)
+        if v.is_null() { continue }
+        if !v.is_array() && v.as_str().is_none() { return invalid("questions and suggestions are lists") }
+        write = true
+    }
+    // Older leads still send news. Overview writes its own summary now.
+    let retired = if field(input,"news").is_null() { "" }
+        else { "News was ignored. Overview summarizes changes automatically. Send news to Chat with lead.publish." }
+    if !write {
+        if retired != "" { return ok(parsed("{\"sessionId\":${quoted(s.session)},\"note\":${quoted(retired)}}")) }
+        return open_digest(db,s.session,stored,keys)?
+    }
+    let file = get(io,"brief",s.session)
+    if file.status != 200 { return file }
+    if text(file.body,"body").trim().is_empty() { return error(409,"This lead has no brief yet. Write the Markdown file at the path returned by lead.brief first, then send the digest again. Nothing was saved.") }
+    let qc = changes(field(input,"questions"),true)
+    if qc.status != 200 { return qc }
+    let tc = changes(field(input,"tracks"),false,rows(field(stored,"tracks")))
+    if tc.status != 200 { return tc }
+    let updates = rows(tc.body)
+    let links = validate_links(db,s.session,lead,rows(qc.body),updates,io)?
+    if links.status != 200 { return links }
+    let qs = revise(rows(field(stored,"questions")),rows(qc.body),true,s.now,keys)
+    if qs.status != 200 { return qs }
+    let questions: Vec<std.json.Value> = []
+    let removed: Vec<str> = []
+    for q in rows(qs.body) {
+        if answered(q,keys) { removed.push(text(q,"id")) } else { questions.push(q.clone()) }
+    }
+    if questions.len() > 12 { return error(409,"That would leave ${questions.len()} open questions; the queue takes at most 12. Close the ones that no longer need the user. Nothing was saved.") }
+    let ts = revise(rows(field(stored,"tracks")),updates,false,s.now,keys)
+    if ts.status != 200 { return ts }
+    let tracks = rows(ts.body)
+    if tracks.len() > 20 { return error(409,"That would leave ${tracks.len()} tracks; the digest takes at most 20. Close the finished ones: ${std.text.join(ids(tracks),", ")}. Nothing was saved.") }
+    let suggestions: Vec<str> = []
+    let dismissed: Vec<str> = []
+    let dropped: Vec<str> = []
+    for value in strings(field(lead,"dismissed")) { dismissed.push(folded(value)?) }
+    let supplied = !field(input,"suggestions").is_null()
+    let values = section(if supplied { field(input,"suggestions") } else { field(stored,"suggestions") })
+    if !values.is_array() { return invalid("suggestions must be a list of strings") }
+    for value in rows(values) {
+        let line = clean(value.as_str() ?? return invalid("suggestions must be a list of strings"))
+        if line == "" { continue }
+        if supplied && too_long(line,300) { return long("A line of suggestions",line,300) }
+        if !dismissed.contains(folded(line)?) { suggestions.push(line) }
+        else if supplied { dropped.push(line) }
+    }
+    if supplied && suggestions.len() + dropped.len() > 3 { return invalid("suggestions takes at most 3 items; keep only what matters most") }
+    let body = parsed("{\"questions\":${std.json.encode(questions)},\"tracks\":${std.json.encode(tracks)},\"suggestions\":${std.json.encode(suggestions)},\"updatedAt\":${s.now},\"needsYou\":null,\"now\":null}")
+    // Saved news stays as it was: nothing here adds to it or trims it.
+    if field(stored,"news").len() > 0 { body = put(body,"news",field(stored,"news")) }
+    let patch = put(.Null,"digest",body)
+    if !keys.is_empty() { patch = put(patch,"answered",parsed("[]")) }
+    let current = get(io,"session",s.session)
+    if current.status != 200 { return current }
+    if text(current.body,"id") != s.session || lead_of(current.body).encode() != lead.encode() { return error(409,"The user turned this session back into an ordinary one just now. Nothing was saved.") }
+    let written = send(io,"metadata",s.session,put(.Null,"openchamber",put(.Null,"lead",patch)))
+    if written.status != 200 { return written }
+    if field(written.body,"changed").as_bool() == .Some(false) { return error(409,"The user turned this session back into an ordinary one just now. Nothing was saved.") }
+    if !updates.is_empty() {
+        db.transaction { tx => try store_tracks(tx,s,stored,updates) }?
+    }
+    if !updates.is_empty() || qc.body.len() > 0 { event(io,s.session,"overview") }
+    if s.anchor != "" {
+        let known: Vec<str> = []
+        for q in rows(field(stored,"questions")) { known.push(card_key(q)) }
+        for q in questions {
+            if !known.contains(card_key(q)) { stage(db,Ticket { owner: s.session.clone(), anchor: card_anchor(s.anchor,card_key(q)), mark: field(lead,"at").as_f64() ?? fail .Invalid })? }
+        }
+    }
+    let result = parsed("{\"sessionId\":${quoted(s.session)},\"saved\":true,\"questions\":${std.json.encode(ids(questions))}}")
+    let notes: Vec<str> = []
+    if retired != "" { notes.push(retired) }
+    if !removed.is_empty() {
+        result = put(result,"answeredRemoved",parsed(std.json.encode(removed)))
+        notes.push("The user answered the questions in answeredRemoved, so they left the queue; their answers reached you in a message.")
+    }
+    if !dropped.is_empty() {
+        result = put(result,"droppedFromSuggestions",parsed(std.json.encode(dropped)))
+        notes.push("The user dismissed the suggestions in droppedFromSuggestions before, so they were left out. Do not offer them again.")
+    }
+    if !notes.is_empty() { result = put(result,"note",.Str(std.text.join(notes," "))) }
+    ok(result)
+}

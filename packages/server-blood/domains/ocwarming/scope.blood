@@ -1,0 +1,197 @@
+namespace ocwarming
+
+@derive(Copy, Eq)
+pub enum ScopeError { Denied, Corrupt, Unavailable }
+
+/// One private profile with exactly one authorized local OpenCode directory.
+pub struct Scoped {
+    priv owner: Runtime,
+    priv file: str,
+    priv root: str,
+    priv root_inode: u64,
+    priv profile_inode: u64,
+    priv saved: Option<str>,
+}
+
+priv fn directory_inode(path: str) -> u64 needs { std.sys.Fs } fails { ScopeError } {
+    if !ocdirlock.below_root(path) { fail .Denied }
+    let inode: u64 = 0
+    for prefix in ocdirlock.levels(path) {
+        let info = std.sys.Fs.lstat(prefix) ?? fail .Unavailable
+        if !(info.kind is .Dir) { fail .Denied }
+        inode = info.inode
+    }
+    inode
+}
+
+priv fn read_state(dir: str, file: str) -> Option<str> needs { std.sys.Fs } fails { ScopeError } {
+    let path = std.path.join(dir, file)
+    let info = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None,
+        std.sys.IoError { .. } => fail .Unavailable,
+    }
+    if !(info.kind is .File) { fail .Denied }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 16777216) ?? fail .Unavailable
+    .Some(raw.to_str() ?? fail .Corrupt)
+}
+
+// Inspect the whole source before applying the web reader's enabled and ID filters.
+priv fn authorize_rows(rows: std.json.DocNode, root: str) fails { ScopeError } {
+    if !rows.is_object() { fail .Corrupt }
+    let fields = rows.fields()
+    let seen: Set<str> = Set.new()
+    while fields.next(rows) is .Some(row) {
+        let id = row.key_str()
+        if !valid(id) || !seen.insert(id) || !row.value.is_object() { fail .Corrupt }
+        let members = row.value.fields()
+        let found = false
+        while members.next(row.value) is .Some(member) {
+            if member.key_str() != "directory" { continue }
+            if found { fail .Corrupt }
+            let .Some(dir) = member.value.as_str() else { fail .Corrupt }
+            if dir != root { fail .Denied }
+            found = true
+        }
+        if !found { fail .Corrupt }
+    }
+}
+
+priv fn restore_scoped(mut r: Runtime, raw: str, root: str, now: u64) fails { ScopeError } {
+    let doc = std.json.Doc.parse_bytes(raw) ?? fail .Corrupt
+    let value = doc.root()
+    if !value.is_object() { fail .Corrupt }
+    let fields = value.fields()
+    let found = false
+    while fields.next(value) is .Some(field) {
+        if field.key_str() != "sessions" { continue }
+        if found { fail .Corrupt }
+        authorize_rows(field.value, root)?
+        found = true
+    }
+    let loaded = restore(mut r, value, now)
+    if loaded != .Present { fail .Corrupt }
+    r.loaded = loaded
+}
+
+// The rows of a file shared by all projects that belong to root beyond doubt. A row with another or an
+// unclear folder is left out, never reported. Nothing in a damaged file is beyond doubt.
+priv fn own_rows(raw: str, root: str) -> Option<str> {
+    let doc = std.json.Doc.parse_bytes(raw) ?? return .None
+    let value = doc.root()
+    if !value.is_object() { return .None }
+    let tables: u64 = 0
+    let top = value.fields()
+    while top.next(value) is .Some(field) { if field.key_str() == "sessions" { tables += 1 } }
+    let kept: Map<str, Stored> = Map.new()
+    let seen: Set<str> = Set.new()
+    if value.get("sessions") is .Some(rows) && tables == 1 && rows.is_object() {
+        let fields = rows.fields()
+        while fields.next(rows) is .Some(row) {
+            let id = row.key_str()
+            if !seen.insert(id.clone()) {
+                let _ = kept.shift_remove(id)
+                continue
+            }
+            if !valid(id) || !row.value.is_object() { continue }
+            let named: u64 = 0
+            let members = row.value.fields()
+            while members.next(row.value) is .Some(member) { if member.key_str() == "directory" { named += 1 } }
+            let .Some(dir) = row.value.get("directory") else { continue }
+            if named != 1 || dir.as_str() != .Some(root.clone()) { continue }
+            let until: Option<f64> = if row.value.get("warmUntil") is .Some(t) { t.as_f64() } else { .None }
+            kept.insert(id.clone(), Stored { directory: root.clone(), warmUntil: until })
+        }
+    }
+    let enabled = if value.get("enabled") is .Some(v) { v.as_bool() ?? false } else { false }
+    let minutes = if value.get("minutes") is .Some(v) { step(v.to_value()) ?? 60 } else { 60 }
+    .Some("{\"enabled\":$enabled,\"minutes\":$minutes,\"sessions\":${std.json.encode(kept)}}")
+}
+
+/// `file` holds the state of root alone. While it does not exist, the rows of root in `shared` are used.
+/// The first change writes `file`. `shared` is only read.
+pub fn Runtime.start_scoped(data_dir: str, now_ms: u64, root: str, file: str = "session-warming.json", shared: str = "") -> Scoped needs { std.sys.Fs } fails { ScopeError } {
+    if isolated(root) || trim(root) != root { fail .Denied }
+    let root_inode = directory_inode(root)?
+    let profile_inode = directory_inode(data_dir)?
+    let saved = read_state(data_dir, file)?
+    let owner = Runtime { dir: data_dir.clone(), revision: now_ms, sessions: Map.new(), activity: Map.new() }
+    if saved is .Some(raw) { restore_scoped(mut owner, raw, root, now_ms)? }
+    else if !shared.is_empty() && shared != file {
+        let common = read_state(data_dir, shared) catch {
+            ScopeError.Corrupt => Option<str>.None,
+            ScopeError.Denied | ScopeError.Unavailable => fail .Unavailable,
+        }
+        if common is .Some(raw) && own_rows(raw, root) is .Some(rows) { restore_scoped(mut owner, rows, root, now_ms)? }
+    }
+    Scoped { owner, file: file.clone(), root: root.clone(), root_inode, profile_inode, saved }
+}
+
+// A changed file belongs to a new owner. Never overwrite it from stale memory.
+priv fn verify_scope(s: Scoped) needs { std.sys.Fs } fails { ScopeError } {
+    if directory_inode(s.root)? != s.root_inode || directory_inode(s.owner.dir)? != s.profile_inode { fail .Denied }
+    if read_state(s.owner.dir, s.file)? != s.saved { fail .Denied }
+}
+
+pub fn Scoped.snapshot(s: Scoped) -> Snapshot needs { std.sys.Fs } fails { ScopeError } {
+    verify_scope(s)?
+    s.owner.snapshot()
+}
+
+pub fn Scoped.put(mut s: Scoped, route: Route, body: std.json.Value, now: u64, save: Global -> Option<std.json.Value>) -> Response needs { std.sys.Fs } fails { ScopeError } {
+    verify_scope(s)?
+    if route is .Session(_) {
+        let dir = trim(text(body, "directory"))
+        if !dir.is_empty() && !isolated(dir) && dir != s.root { fail .Denied }
+    }
+    s.owner.put(route, body, now) { change => save(change) }
+}
+
+pub fn Scoped.event(mut s: Scoped, payload: std.json.Value, now_ms: u64) {
+    s.owner.event(payload, now_ms)
+}
+
+pub fn Scoped.due(s: Scoped, now_ms: u64) -> bool { s.owner.due(now_ms) }
+
+pub fn Scoped.next(mut s: Scoped, now_ms: u64) -> Option<Request> {
+    s.owner.next(now_ms)
+}
+
+pub fn Scoped.current(s: Scoped, req: Request) -> bool {
+    s.owner.current(req)
+}
+
+pub fn Scoped.dispatch(mut s: Scoped, req: Request, now_ms: u64) -> bool needs { std.sys.Fs } fails { ScopeError } {
+    verify_scope(s)?
+    if !s.owner.current(req) { return false }
+    let .Some(entry) = s.owner.sessions.get_view(req.id) else { return false }
+    if entry.directory != s.root || request(req.id, entry, req.token, req.active) != req { fail .Denied }
+    s.owner.dispatch(req, now_ms)
+}
+
+pub fn Scoped.reply(mut s: Scoped, req: Request, status: u64, body: str, config_layers: std.json.Value, now_ms: u64) -> bool {
+    s.owner.reply(req, status, body, config_layers, now_ms)
+}
+
+pub fn Scoped.drain(mut s: Scoped) -> Vec<Event> needs { std.sys.Fs } fails { ScopeError } {
+    if !s.owner.changes.is_empty() { verify_scope(s)? }
+    s.owner.drain()
+}
+
+pub fn Scoped.is_warm(s: Scoped, id: str, lifetime_ms: u64, now_ms: u64) -> bool {
+    s.owner.is_warm(id, lifetime_ms, now_ms)
+}
+
+pub fn Scoped.flush(mut s: Scoped) needs { std.sys.Fs } fails { ScopeError } {
+    if !s.owner.dirty { return }
+    verify_scope(s)?
+    let data = stored_json(s.owner)
+    if data.len() > 16777216 { fail .Unavailable }
+    std.sys.write_text(std.path.join(s.owner.dir, s.file), data) ?? fail .Unavailable
+    s.saved = .Some(data)
+    s.owner.dirty = false
+}
+
+pub fn Scoped.stop(mut s: Scoped) needs { std.sys.Fs } fails { ScopeError } {
+    s.owner.stopped = true
+    s.flush()?
+}

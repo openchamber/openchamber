@@ -1,0 +1,395 @@
+namespace server
+
+// The worker holds the profile's metadata lock as well as this owner.
+priv struct SessionWorkOwner {
+    priv profile: str = "",
+    priv upstream: u16 = 0,
+}
+
+// Create (301), fork (303) and send (306) stay with the disposable launcher.
+priv fn browser_work_route(id: u32) -> bool {
+    id == 300 || id == 302 || id == 304 || id == 305 || id == 307 || id == 308
+}
+
+// Whether browsers may use this server at all. Without a UI password the grant
+// from the open page stands in for a sign-in, and admission still checks it. A
+// password that was set but cannot be used never opens the server.
+priv fn browser_served(config: Access) -> bool {
+    config.web_session && (config.open_ui || !config.ui_password.is_empty())
+}
+
+// A browser with a live grant or a paired device of a server that started its own
+// OpenCode. Git writes lock the repository, not the profile, so they can be on
+// at the same time.
+priv fn browser_work(config: Access) -> bool {
+    config.managed && browser_served(config) && config.supervised.is_none() &&
+        config.satellite.is_empty() && config.move_session.is_empty() && !config.automation_root.path.is_empty()
+}
+
+// The lane calls this when it takes the request, so waiting for a worker counts
+// too. The ticket ends with the request, a sign-out, a revoked key or a stop.
+priv fn archive_keep(pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta) {
+    if meta.route_id != 307 { return }
+    pages.with_mutex { mut p =>
+        let .Some(ticket) = p.calls.lookup(meta.conn_id.slot) else { return }
+        if ticket.id == meta.request_id { p.archiving.insert(meta.conn_id.raw(), ticket) }
+    }
+}
+
+priv fn archive_done(pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta) {
+    if meta.route_id != 307 { return }
+    pages.with_mutex { mut p => let _ = p.archiving.remove(meta.conn_id.raw()) }
+}
+
+// As on web, an archive goes on after its browser went away. Any other request
+// ends with its connection.
+priv fn archive_live(pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta) -> bool needs { std.sys.Clock } {
+    pages.with_mutex { mut p =>
+        if p.admission.closed { return false }
+        let .Some(ticket) = p.archiving.lookup(meta.conn_id.raw()) else { return false }
+        if ticket.id != meta.request_id { return false }
+        if ticket.until == 0 || std.sys.Clock.now() < ticket.until { return true }
+        let _ = p.archiving.remove(meta.conn_id.raw())
+        false
+    }
+}
+
+priv fn work_error(status: u16, message: str) -> http.Response {
+    json(status, "{\"error\":${std.json.encode(message)}}")
+}
+
+priv fn work_id(id: str) -> bool {
+    id.starts_with("ses_") && id.len() > 4 && safe_id(id)
+}
+
+// This launcher has no overlay migration service. Even a dangling symlink
+// must block a conditional delete rather than look like an empty overlay.
+priv fn work_clean(profile: str) -> bool needs { std.os.Libc } {
+    for file in ["sessions-archive.json", "sessions-metadata.json"] {
+        let absent = try std.os.lstat("$profile/$file")
+        if absent is .Err(err) && err.code == std.os.ENOENT { continue }
+        return false
+    }
+    true
+}
+
+priv layer SessionWorkGate(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>):
+    DispatchGate needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    fn current() -> bool {
+        let pin = config.session_work_root
+        let live = fork_root(config.root)
+        !pin.path.is_empty() && pin.path == live.path && pin.dev == live.dev && pin.inode == live.inode &&
+            work_clean(config.profile.path) && call_live(pages, meta)
+    }
+}
+
+priv fn work_dispatch(config: Access, op: ocsession.Op, id: str, data: std.json.Value) -> http.Response
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let create = op == .Create
+    let fork = op == .Fork
+    if fork && (config.fork_root.path.is_empty() || config.fork_root.path != config.session_work_root.path ||
+        config.fork_root.dev != config.session_work_root.dev || config.fork_root.inode != config.session_work_root.inode) {
+        return work_error(403, "Fork unavailable")
+    }
+    let input = std.json.object()
+    if !create { input.push("sessionId", .Str(id.clone())) }
+    let .Object { keys, .. } = data else { return work_error(400, "Expected an object") }
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        if key == "directory" { continue }
+        let text = field_text(data, key).trim()
+        if key == "prompt" {
+            if text.starts_with("/") || !(data.get(key) ?? .Null).is_str() { return work_error(400, "Invalid prompt") }
+        } else if key == "messageId" && fork {
+            if !text.starts_with("msg_") || text.len() <= 4 || !safe_id(text) { return work_error(400, "Invalid message") }
+        } else if key == "title" && create {
+            if text.is_empty() { continue }
+        } else { return work_error(501, "Unsupported send option") }
+        input.push(key, .Str(text))
+    }
+    let action = if create { "session.create" } else if fork { "session.fork" } else { "session.send" }
+    let call = occaller.Call { caller: .Human("local"), action, directory: config.root.clone(), input: input.finish() }
+    let title = field_text(call.input, "title")
+    let result = dispatch_local(config, call, true)
+    if !create || title.is_empty() || result.status != 200 { return json(result.status, move result.json) }
+    // The write already happened. A receipt without the title is still valid.
+    let receipt = std.json.Value.parse(result.json) ?? .Null
+    let .Object { keys: names, values } = receipt else { return json(result.status, move result.json) }
+    let out = std.json.object()
+    for i in 0..names.len() {
+        if names.get(i) != "title" { out.push(names.get(i), values.get(i)) }
+    }
+    out.push("title", .Str(title))
+    json(200, out.finish().encode())
+}
+
+priv fn work_failure(status: u16, message: str) -> ocsession.Reply {
+    ocsession.Reply { status, body: "{\"error\":${std.json.encode(message)}}" }
+}
+
+// Kinds the app lists and archives together with their parent. Any other mark
+// keeps its protection.
+priv fn listed_kind(kind: std.json.Value) -> bool {
+    let known: Vec<str> = ["operator-child", "workflow-agent", "review", "btw", "scheduled"]
+    kind.is_null() || known.contains(kind.as_str() ?? "")
+}
+
+// A session an agent created may propose a workflow (dispatch_row), so the
+// person can also open and approve it there.
+priv fn flow_child(id: str, oc: std.json.Value, action: str) -> bool {
+    let parent = field_text(oc,"parentID")
+    action == "workflow.run" && field_text(oc,"kind") == "operator-child" && safe_id(parent) && parent != id
+}
+
+// Background writers only touch sessions that stand alone. With `related_work`
+// the person at the browser also reaches subsessions and listed kinds.
+priv fn work_read(config: Access, id: str, action: str = "") -> ocsession.Reply
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let denied = work_failure(403, "Session unavailable.")
+    let error = work_failure(502, "Session service unavailable")
+    if !work_id(id) || !dispatch_allowed(config) { return denied }
+    let .Some(reply) = execute(config, "/api/session/$id", .None) else { return error }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return error
+    if reply.status == 404 && field_text(doc, "_tag") == "SessionNotFoundError" {
+        return work_failure(404, "Session is unavailable.")
+    }
+    if reply.status != 200 || (doc.get("partial") ?? .Bool(false)) != .Bool(false) ||
+        (doc.get("complete") ?? .Bool(true)) != .Bool(true) { return error }
+    let row = doc.get("data") ?? return error
+    let time = row.get("time") ?? .Null
+    let archived = time.get("archived") ?? .Null
+    let metadata = row.get("metadata") ?? .Null
+    let oc = metadata.get("openchamber") ?? .Null
+    if field_text(row, "id") != id || !time.is_object() || (!archived.is_null() && (archived.as_u64() ?? 0) == 0) ||
+        (!metadata.is_null() && !metadata.is_object()) || (!oc.is_null() && !oc.is_object()) { return error }
+    if field_text(row.get("location") ?? .Null, "directory") != config.root ||
+        (row.get("directory") ?? .Str(config.root.clone())) != .Str(config.root.clone()) ||
+        (metadata.get("hidden") ?? .Bool(false)) != .Bool(false) { return denied }
+    let kind = oc.get("kind") ?? .Null
+    if config.related_work {
+        if !listed_kind(kind) { return denied }
+    } else if !(row.get("parentID") ?? .Null).is_null() || !(oc.get("remoteOwner") ?? .Null).is_null() { return denied }
+    else if !flow_child(id,oc,action) && ((!kind.is_null() && !scheduled_action(kind,action)) ||
+        !(oc.get("parentID") ?? .Null).is_null()) { return denied }
+    ocsession.Reply { status: 200, body: row.encode() }
+}
+
+priv fn work_write(config: Access, call: ocsession.Call, previous: str) -> ocsession.Reply
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let failed = work_failure(502, "Session update failed")
+    let remove = call.kind == .Remove
+    if remove || call.kind == .Archive {
+        let .Some(active) = dispatch_active(config) else { return failed }
+        if active.get_view(call.id).is_some() { return work_failure(409, "Session is active") }
+    }
+    let fresh = work_read(config, call.id)
+    if fresh.status != 200 { return fresh }
+    if call.kind != .Archive && fresh.body != previous { return work_failure(409, "Session changed") }
+    if call.body.len() > 1048576 { return work_failure(413, "Session metadata too large") }
+    let body: Option<str> = if remove { .None } else { .Some(call.body.clone()) }
+    let .Some(req) = signed_request(config, "/api/session/${call.id}", body, remove, !remove) else { return failed }
+    if !dispatch_allowed(config) { return work_failure(403, "Session unavailable.") }
+    let reply = opencode_execute(req.with_max_response_bytes(16777216)) ?? return failed
+    if reply.status == 404 && remove {
+        let doc = std.json.Value.parse_bytes(reply.body) ?? return failed
+        if field_text(doc, "_tag") == "SessionNotFoundError" { return work_failure(404, "Session is unavailable.") }
+    }
+    if reply.status != 204 { return failed }
+    ocsession.Reply { status: 204, body: "" }
+}
+
+// A recap that is being saved holds the store for a moment. Wait for it before
+// the first write instead of failing the click. Nothing is sent while waiting.
+priv fn work_owner(config: Access, wait_ns: u64 = 2000000000) -> ResultOwner
+    needs { DispatchGate, std.sys.Fs, std.os.Libc, std.sys.Clock } fails { std.os.Errno } {
+    let until = std.sys.Clock.now() + wait_ns
+    loop {
+        let owner = result_owner(config) catch {
+            std.os.Errno { code } => {
+                if code != std.os.EAGAIN || std.sys.Clock.now() >= until || !dispatch_allowed(config) { fail std.os.Errno { code } }
+                std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+                continue
+            }
+        }
+        return move owner
+    }
+}
+
+priv fn work_apply(config: Access, input: ocsession.Input, data: std.json.Value, normalized: std.json.Value = .Null) -> http.Response
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let archived: Vec<str> = []
+    work_run(config, input, data, normalized, mut archived)
+}
+
+// `archived` gets every session OpenCode confirmed, also when a later one ends the request.
+priv fn work_run(config: Access, input: ocsession.Input, data: std.json.Value, normalized: std.json.Value, mut archived: Vec<str>, chat_patch: bool = false) -> http.Response
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let step = ocsession.start(input)
+    if step is .Done(reply) { return json(reply.status, reply.body.clone()) }
+    if input.op == .Create || input.op == .Send || input.op == .Fork {
+        return work_dispatch(config, input.op, input.id, data)
+    }
+    let lock = work_owner(config) ?? return work_error(503, "Session store unavailable")
+    defer release_results(move lock)
+    if lock.file.fork_pending { return work_error(503, "Fork cleanup required") }
+    if input.op == .Archive || input.op == .Unarchive {
+        let ids = data.get("ids") ?? .Null
+        for i in 0..ids.len() {
+            let id = ((ids.at(i) ?? .Null).as_str() ?? "").trim()
+            if !work_id(id) || lock.file.quarantined.contains(id) { return work_error(403, "Session unavailable.") }
+            let status = work_read(config, id).status
+            if status != 200 && status != 404 { return work_error(status, "Session unavailable.") }
+        }
+    }
+    let previous = ""
+    for _ in 0..501 {
+        if !dispatch_allowed(config) { return work_error(403, "Session unavailable.") }
+        if step is .Done(reply) { return json(reply.status, reply.body.clone()) }
+        let .Call { call, continuation } = step else { break }
+        if call.directory != config.root || !work_id(call.id) || lock.file.quarantined.contains(call.id) {
+            return work_error(403, "Session unavailable.")
+        }
+        let result = match call.kind {
+            .Read => work_read(config, call.id),
+            .Link | .Unlink => {
+                if normalized.is_null() { return work_error(403, "Linking is not available on this server") }
+                ocsession.Reply { status: 200, body: normalized.encode() }
+            },
+            .Update | .Archive | .Remove => work_write(config, call, previous),
+            .Extension => return work_error(403, "Extension is unavailable."),
+            _ => return work_error(501, "Unsupported session operation"),
+        }
+        if call.kind == .Read {
+            if chat_patch && result.status == 200 && !chat_metadata_patch(data, std.json.Value.parse(result.body) ?? .Null) {
+                return work_error(403, "Session ownership is protected")
+            }
+            previous = result.body.clone()
+        }
+        if call.kind == .Archive && input.op == .Archive && result.status == 204 { archived.push(call.id.clone()) }
+        step = ocsession.resume(continuation, result)
+    }
+    work_error(502, "Invalid session operation")
+}
+
+priv fn check_work_owner(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut owner: SessionWorkOwner, browser: bool = false) -> Option<http.Response>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    // The browser app sends no directory header for a local project. This
+    // server has one project, and work_read compares every session with it.
+    // Admission checked the cookie or the device key, call_live that it still holds.
+    let allowed = if browser { !owner_request(req, config) && req.header("cookie").is_some() != req.header("authorization").is_some() }
+        else { owner_request(req, config) && req.header("cookie").is_none() && directory_present(req) }
+    if !allowed || !valid_profile(config) || !call_live(pages, meta) {
+        return .Some(work_error(403, if browser { "Browser session required" } else { "Owner and directory required" }))
+    }
+    if owner.profile.is_empty() {
+        owner.profile = config.profile.path.clone()
+        owner.upstream = config.upstream
+    }
+    if owner.profile != config.profile.path || owner.upstream != config.upstream { return .Some(work_error(403, "Profile changed")) }
+    .None
+}
+
+priv fn unread_patch(req: http.Request) -> bool {
+    let data = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? .Null)
+    ((data.get("patch") ?? .Null).get("openchamber") ?? .Null).get_view("markedUnread").is_some()
+}
+
+// Marks of the person's own (pins, done, a work name, a goal) are free, as in
+// a conditional write. A fork can discard the source's links, never claim
+// another owner.
+priv fn chat_metadata_patch(data: std.json.Value, row: std.json.Value) -> bool {
+    let patch = data.get("patch") ?? .Null
+    let oc = patch.get("openchamber") ?? return false
+    if patch.len() != 1 { return false }
+    let links: Vec<str> = ["btwSessionID", "reviewSessionID", "lead", "report", "movedTo", "chosenByAuto", "turnSigns",
+        "kind", "parentID", "authority", "remoteOwner", "originalSessionID", "btwBoundaryMessageID"]
+    if take_over_patch(oc, row) { return true }
+    let fork = (row.get("fork") ?? .Null).is_object()
+    // The UI deletes the namespace when the last inherited link goes away.
+    // A concurrent edit must not lose any other metadata.
+    if oc.is_null() {
+        let current = (row.get("metadata") ?? .Null).get("openchamber") ?? .Null
+        let .Object { keys, .. } = current else { return false }
+        for i in 0..keys.len() {
+            if !links.contains(keys.get(i)) { return false }
+        }
+        return fork
+    }
+    let .Object { keys, values } = oc else { return false }
+    if keys.len() == 0 { return false }
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        if key == "goal" && !values.get(i).is_object() && !values.get(i).is_null() { return false }
+        if key == "reviewFlow" { return false }
+        if !links.contains(key) { continue }
+        // Closing the work answers what its last turn asked the person.
+        if key == "turnSigns" && values.get(i).is_null() && field_text(oc.get("work") ?? .Null, "state") == "done" { continue }
+        if !values.get(i).is_null() || !fork { return false }
+    }
+    true
+}
+
+priv fn session_work_request(req: http.Request, meta: http.RequestMeta, launch: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut owner: SessionWorkOwner) -> http.Response
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let browser = (meta.route_id == 61 || browser_work_route(meta.route_id)) && browser_work(launch)
+    let config = launch.clone()
+    if browser {
+        config.session_work_root = launch.automation_root.clone()
+        config.related_work = true
+    }
+    if check_work_owner(req,meta,config,pages,mut owner,browser) is .Some(error) { return error }
+    let op: ocsession.Op = match meta.route_id {
+        61 => .SetMetadata,
+        300 => .GetMetadata,
+        301 => .Create,
+        302 => .Delete,
+        303 => .Fork,
+        304 => .Links,
+        305 => .Compare,
+        306 => .Send,
+        307 => .Archive,
+        308 => .Unarchive,
+        _ => return work_error(404, "Not found"),
+    }
+    let id = req.param(0) ?? ""
+    if op != .Create && op != .Archive && op != .Unarchive && !work_id(id) { return work_error(400, "Invalid session") }
+    let body = "{}"
+    if op == .GetMetadata || browser {
+        let .Some(params) = parameters(req) else { return work_error(400, "Invalid query") }
+        for (key, value) in params {
+            if key != "directory" || value != config.root { return work_error(403, "Directory not authorized") }
+        }
+    } else if req.query().len != 0 { return work_error(400, "Invalid query") }
+    if op != .GetMetadata {
+        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return work_error(415, "Expected application/json")
+        }
+        body = std.text.from_utf8_slice(req.body_bytes()) ?? return work_error(400, "Invalid JSON")
+    }
+    let data = request_body(std.json.Value.parse(body) ?? return work_error(400, "Invalid JSON"))
+    if data.get_view("directory") is .Some(dir) && dir.as_str() != .Some(config.root.clone()) {
+        return work_error(403, "Directory not authorized")
+    }
+    // This host has no takeover service. A metadata edit cannot turn an
+    // ordinary session into a trusted worker, lead or remote-owned session.
+    if op == .Compare {
+        let patch = data.get("patch") ?? .Null
+        if patch.get_view("hidden").is_some() { return work_error(403, "Session visibility is protected") }
+        if patch.get_view("openchamber") is .Some(oc) {
+            if !oc.is_object() { return work_error(403, "Session ownership is protected") }
+            for key in ["kind", "parentID", "authority", "remoteOwner", "lead", "report", "reviewFlow", "movedTo"] {
+                if oc.get_view(key).is_some() { return work_error(403, "Session ownership is protected") }
+            }
+        }
+    }
+    let input = ocsession.Input { op, id, directory: config.root.clone(), body, now: machine_time() }
+    provide { SessionWorkGate(config, meta, pages) } {
+        if !dispatch_allowed(config) { return work_error(403, "Session unavailable.") }
+        let archived: Vec<str> = []
+        let answer = work_run(config, input, data, .Null, mut archived, meta.route_id == 61)
+        for done in archived { shell_order(pages, config, done) }
+        answer
+    }
+}

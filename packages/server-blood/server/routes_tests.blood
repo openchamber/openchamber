@@ -1,0 +1,201 @@
+namespace server
+
+test "paired dispatch distinguishes the current desktop window from a hub" {
+    let config = Access { port: 4321, token: "oc_client_launch", root: "", upstream: 0, desktop_channel: true }
+    let pages = std.sync.Shared.new_mutex(pages_new())
+    defer pages.release_mutex()
+    pages.with_mutex { mut p => p.desktop_token = "oc_client_desktop_first" }
+    assert local_client_token("Bearer oc_client_desktop_first",config,pages)
+    pages.with_mutex { mut p => p.desktop_token = "oc_client_desktop_next" }
+    assert !local_client_token("Bearer oc_client_desktop_first",config,pages)
+    assert !local_client_token("Bearer oc_client_launch",config,pages)
+    assert !local_client_token("Bearer oc_client_peer",config,pages)
+    assert local_client_token("Bearer oc_client_desktop_next",config,pages)
+}
+
+test "health and desktop preflights are live before OpenCode is ready" {
+    let config = Access { port: 4321, token: "oc_client_desktop_first", root: "", upstream: 0, web_session: true, ui_password: "test" }
+    provide { PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } {
+        let reg = octerminal.init("")
+        defer octerminal.release(move reg)
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let todos = std.sync.Shared.new_mutex(todos_init(config))
+        defer todos.release_mutex()
+        let queue = std.sync.Shared.new_mutex(queue_init(config))
+        defer queue.release_mutex()
+        let theme_change = std.sync.Shared.new_mutex(false)
+        defer theme_change.release_mutex()
+        let links = std.sync.Shared.new_mutex(children_init(config))
+        defer links.release_mutex()
+        let output = std.sync.Shared.new_mutex(GitOutput {})
+        defer output.release_mutex()
+        let voice = std.sync.Shared.new_mutex(VoiceHost {})
+        defer voice.release_mutex()
+        let uploads = std.sync.Channel.new<UploadJob>(1)
+        defer uploads.close_drain(|move job: UploadJob| { upload_drop(move job, pages) })
+        let bells = bells_new(.None)
+        defer bells_release(move bells)
+        let skills = std.sync.Shared.new_mutex(Skills { reader: ocskills.Reader.new() })
+        defer skills.release_mutex()
+        provide { http.SseHub.None, Routes("1.2.3", config, false, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), Unmanaged } {
+            let app = http.TestServer.new()?
+            let res = app.call(http.TestReq.get("/health?probe=1").host("localhost:4321"))
+            assert res.status == 200
+            let body = std.text.from_utf8_slice(res.body)?
+            assert body.contains("\"isOpenCodeReady\":false")
+            assert body.contains("\"openCodeWatchShortage\":null")
+            assert body.contains("\"openchamberVersion\":\"1.2.3\"")
+            assert app.call(http.TestReq.get("/missing").host("localhost:4321")).status == 404
+            assert app.call(http.TestReq.get("/api/github").host("localhost:4321")).status == 404
+            for path in ["/api/git/status", "/api/terminal/ws", "/api/terminal/shells", "/api/fs/find-by-name", "/api/session", "/auth/session",
+                "/api/config/plugins", "/api/config/mcp-apps", "/api/behavior/agents-md", "/api/config/skills/catalog",
+                "/api/diagnostics/opencode-load", "/api/diagnostics/local-files"] {
+                assert app.call(http.TestReq.get(path).host("localhost:4321")).status == 401
+            }
+            assert app.call(http.TestReq.get("/api/dictation/status").host("localhost:4321")).status == 404
+            for path in ["/api/model", "/api/config/skills", "/api/source-control/binding?directory=/another", "/api/fs/git-dirs"] {
+                let request = http.TestReq.get(path).host("localhost:4321").header("x-opencode-directory","%2Funknown")
+                assert app.call(request).status == 401
+            }
+            for name in ["authorization", "origin", "x-opencode-directory"] {
+                let request = http.TestReq.get("/api/git/status").host("localhost:4321")
+                    .header(name, "one").header(name, "two")
+                assert app.call(request).status == 403
+            }
+            // Results for a paired hub. Neither an anonymous caller nor the
+            // desktop page may read them, and a preflight must not invite it.
+            let ack = "$OUTBOX_PATH/ack"
+            assert app.call(http.TestReq.get(OUTBOX_PATH).host("localhost:4321")).status == 401
+            assert app.call(http.TestReq.post(ack).host("localhost:4321").json("{\"ids\":[]}")).status == 401
+            for path in [OUTBOX_PATH.clone(),ack] {
+                let answer = app.call(http.TestReq.options(path).host("localhost:4321").header("origin","openchamber-ui://app")
+                    .header("access-control-request-method","GET"))
+                assert answer.status != 200 && !answer.headers.contains(("access-control-allow-origin", "openchamber-ui://app"))
+            }
+            // The router never falls back to OPTIONS /api/*path once a path has
+            // its own leaf, so each one must repeat the wildcard's answer.
+            for path in ["/api/info", "/api/location", "/api/config", "/api/model", "/api/model/default", "/api/agent", "/api/command",
+                "/api/mcp", "/api/form", "/api/permission/request", "/api/shell", "/api/vcs", "/api/plugin", "/api/integration"] {
+                for (origin, method, status) in [("openchamber-ui://app", "GET", 200u16), ("openchamber-ui://app", "POST", 403),
+                    ("https://example.invalid", "GET", 403)] {
+                    let answer = app.call(http.TestReq.options(path).host("localhost:4321").header("origin",origin)
+                        .header("access-control-request-method",method)
+                        .header("access-control-request-headers","authorization,x-opencode-directory"))
+                    assert answer.status == status
+                    if status == 200 {
+                        assert answer.headers.contains(("access-control-allow-origin", "openchamber-ui://app"))
+                        assert answer.headers.contains(("access-control-allow-methods", "GET"))
+                        assert answer.headers.contains(("access-control-allow-headers", "authorization,x-opencode-directory"))
+                    }
+                }
+                let request = http.TestReq.get(path).host("localhost:4321")
+                assert app.call(request.header("origin","openchamber-ui://app")).status == 401
+                assert app.call(http.TestReq.get(path).host("localhost:4321").header("origin","https://example.invalid")).status == 403
+            }
+            for (path, method, asked) in [("/api/dictation/models/supertonic-3/download", "POST", "authorization,content-type"),
+                ("/api/dictation/models/holos-uk-v1/download", "POST", "authorization"), ("/api/dictation/models/holos-uk-v1", "DELETE", "authorization")] {
+                let answer = app.call(http.TestReq.options(path).host("localhost:4321").header("origin","openchamber-ui://app")
+                    .header("access-control-request-method",method).header("access-control-request-headers",asked))
+                assert answer.status == 200 && answer.headers.contains(("access-control-allow-methods", method.clone()))
+                let allowed = for (name, value) in answer.headers { if name == "access-control-allow-headers" && value.contains(asked) { break true } } else { false }
+                assert allowed
+            }
+            pages.with_mutex { mut p =>
+                assert host_enter(mut p.admission)
+                p.admission.closed = true
+                assert !host_enter(mut p.admission)
+                assert host_stopping(p.admission) is .Some(.Continue)
+            }
+            for path in ["/health", "/api/extension-waits", "/api/openchamber/scheduled-tasks/status", "/api/openchamber/render/later"] {
+                assert app.call(http.TestReq.get(path).host("localhost:4321")).status == 503
+            }
+            pages.with_mutex { mut p =>
+                host_leave(mut p.admission)
+                assert host_stopping(p.admission) is .Some(.Stop)
+            }
+        }
+    }
+}
+
+test "health is live with an inert watch shortage" {
+    let health = Health { timestamp: "", openchamberVersion: "1.2.3" }
+    let cases: Vec<(i32, str, str)> = [
+        (1, "128\n", r#"{"missing":"instances","limit":128}"#),
+        (1, "", r#"{"missing":"instances","limit":null}"#),
+        (2, "128", r#"{"missing":"files"}"#),
+        (0, "", "null"),
+    ]
+    for (code, limit, expected) in cases {
+        let plugin = ocprocess.RetryPlugin {}
+        health.openCodeWatchShortage = watch_notice(mut plugin, code, limit)
+        assert std.json.encode(health).contains("\"openCodeWatchShortage\":$expected")
+        assert plugin.extra.contains("OPENCODE_FILEWATCHER_DISABLE=1") == (code != 0)
+    }
+    let saved = ocprocess.RetryPlugin { variables: [("OPENCODE_EXPERIMENTAL_DISABLE_FILEWATCHER", "TrUe")] }
+    assert watch_disabled(saved)
+    saved.variables.push(("OPENCODE_DISABLE_FILEWATCHER", "0"))
+    assert !watch_disabled(saved)
+    saved.variables = [("OPENCODE_DISABLE_FILEWATCHER", "TrUe")]
+    assert watch_disabled(saved)
+    saved.variables.push(("OPENCODE_FILEWATCHER_DISABLE", "0"))
+    assert !watch_disabled(saved)
+}
+
+test "queue, wait, lead and review updates reach each live control stream once" {
+    provide { std.sys.Host, std.os.Libc } {
+        provide { http.SseHub.Memory(http.SseHubConfig {}) } {
+            std.sys.Fs.make_dir_all(temporary_prefix())?
+            let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+            let temp = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("events")? }
+            defer temp.close_quiet()
+            let path = "${temporary_prefix()}oc-profile-${std.path.file_name(temp.path())?}"
+            std.sys.Fs.rename(temp.path(),path)?
+            defer { let _ = try std.sys.Fs.rename(path,temp.path()) }
+            let config = Access { root: "/p", port: 4321, token: "owner", upstream: 0, profile: profile(path,"/p") }
+            let pages = pages_new("/p")
+            // A browser, a paired device, a device past its deadline and a replaced connection.
+            for id in 1..=4 {
+                let conn = http.ConnId { slot: id.to_u32(), gen: 1 }
+                pages.browser_commands.beats.insert(id,ControlBeat { opened: 0, conn, due: std.u64.MAX, interval: 1000, context_revision: 0 })
+                pages.calls.insert(conn.slot,CallTicket { id: if id == 4 { 9 } else { id }, browser: if id == 1 { 1 } else { 0 }, until: if id == 3 { 1 } else { 0 } })
+            }
+            let queue = notice_probe()
+            let foreign = notice_probe()
+            foreign.root = "/other"
+            assert queue_commit_run(mut foreign,config,ocqueue.Queue.new("1",0),"ses_foreign",0)
+            queue.projects.push(move foreign)
+            assert queue_commit_run(mut queue,config,ocqueue.Queue.new("1",0),"ses_sent",0)
+            assist_pending(mut queue,"ses_sent",true)
+            queue.events.push(r#"{"created":1,"id":"evt_1","type":"session.step.started","data":{"sessionID":"ses_sent"}}"#)
+            let scope = ocdispatch.Scope { caller: .Human, allowed: true, session: "ses_sent", directory: "/p", project: "/p", now: 1 }
+            for pull in [false,true] { queue.events.push(ocwait.Journal.new("/p").event(scope,pull) ?? "") }
+            queue.events.push(r#"{"type":"openchamber:node-extension-waits.updated","properties":{}}"#)
+            queue.events.push(r#"{"type":"openchamber:lead-overview-changed","properties":{"sessionId":"ses_sent"}}"#)
+            pages.review_events.push(r#"{"type":"openchamber:auto-review.updated","properties":{}}"#)
+            pages.routing_events.push(r#"{"type":"openchamber:limit-failover","properties":{}}"#)
+            let batch = queue_drain(mut queue,config)
+            assert batch.len() == 7
+            let notices = control_frames(batch)
+            page_notices(mut pages,mut notices)
+            control_tick(mut pages,notices,[],"/p")
+            let sent = http.SseHub.drain_pending()
+            assert sent.len() == 16
+            for slot in [1u64,2] {
+                let kinds: Vec<str> = []
+                for item in sent {
+                    if item.conn.slot.to_u64() != slot { continue }
+                    let event = std.json.Value.parse(item.frame.data)?
+                    kinds.push(field_text(event,"type"))
+                    assert !item.frame.data.contains("ses_foreign")
+                }
+                assert kinds == ["openchamber:message-queue.updated","openchamber:session-assist","openchamber:extension-waits.updated",
+                    "openchamber:pr-watch.updated","openchamber:node-extension-waits.updated","openchamber:lead-overview-changed","openchamber:auto-review.updated","openchamber:limit-failover"]
+            }
+            let rest = control_frames(queue_drain(mut queue,config))
+            page_notices(mut pages,mut rest)
+            control_tick(mut pages,rest,[],"/p")
+            assert http.SseHub.drain_pending().is_empty()
+        }
+    }
+}

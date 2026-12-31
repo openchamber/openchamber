@@ -1,0 +1,149 @@
+namespace core
+
+priv fn pool_waiting_on(c: Call, attempt: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    !dispatch_flag(c, attempt, "report")? && !squad_unset(c, attempt, "waitSince")? && pool_is(c, pool_last(c, c.get(attempt, "updates")?)?, "state", "waiting")?
+}
+
+priv fn pool_wait_changed(c: Call, previous: u64, next: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !dispatch_flag(c, previous, "length")? || !dispatch_flag(c, next, "length")? { return false }
+    for i in 0..other_length(c, previous)? {
+        let value = core.napi.js_at(c.env, previous, i.to_u32())?
+        if core.napi.js_is_true(c.env, c.method(next, "includes", [value])?)? { return false }
+    }
+    true
+}
+
+pub fn pool_report_progress(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let attempt = c.arg(0)
+    let report = c.arg(1)
+    let now = c.method(core.napi.js_global(c.env, "Date")?, "now", [])?
+    c.set(attempt, "progressAt", now)?
+    pref_drop(c, attempt, "stallAt")?
+    let waiting = pool_is(c, report, "state", "waiting")?
+    if !waiting || dispatch_flag(c, report, "waitOver")? || pool_wait_changed(c,
+        pref_get(c, pool_last(c, c.get(attempt, "updates")?)?, "waitingOn")?, c.get(report, "waitingOn")?)? {
+        pref_drop(c, attempt, "waitSince")?
+        pref_drop(c, attempt, "lastOutputAt")?
+    }
+    if waiting {
+        c.set(attempt, "waitSince", dispatch_default(c, c.get(attempt, "waitSince")?, now)?)?
+    }
+    c.undefined()
+}
+
+priv fn pool_quiet(c: Call, attempt: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let stalls = alarm_value(c, c.get(attempt, "stalls")?)?
+    if stalls >= 3.0 { return 7200000.0 }
+    if stalls >= 2.0 { return 3600000.0 }
+    if stalls >= 1.0 { return 1800000.0 }
+    900000.0
+}
+
+priv fn pool_stall_text(c: Call, pool: u64, item: u64, attempt: u64, elapsed: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let location = if dispatch_flag(c, attempt, "sessionId")? { "local" } else { "pending placement" }
+    let place = c.text(dispatch_default(c, pref_get(c, c.get(attempt, "placed")?, "name")?, c.string(location)?)?)?
+    let id = c.text(pools_replace(c, c.get(pool, "poolId")?, "^pool_", "squad_")?)?
+    let minutes = (elapsed / 60000.0).to_u64()
+    if squad_same(c, item, squad_manager(c, pool)?)? {
+        return c.string("Squad $id: coordinator silent on $place for $minutes minutes. The claim remains active. Check squad.status before intervening.")?
+    }
+    let session = c.text(dispatch_default(c, c.get(attempt, "sessionId")?, c.string("awaiting admission")?)?)?
+    let key = squad_key(c, item)?
+    let advice = if dispatch_flag(c, attempt, "report")? { "" }
+        else { " If the worker cannot continue, squad.resolve with squad:{key:\"$key\",attempt:${squad_read(c, item, "attempts")?},decision:\"retry\" or \"cancel\",reason} stops it." }
+    c.string("Squad $id, task $key on $place ($session): no observed progress for $minutes minutes. Check squad.status and the worker before intervening. A long command or lost connection can explain the silence. The claim remains active.$advice")?
+}
+
+priv fn pool_provider_stall(c: Call, entry: u64, attempt: u64, now: f64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let probe = c.arg(6)
+    if core.napi.js_type(c.env, probe)? != .Object || !dispatch_flag(c, attempt, "admitted")? || dispatch_flag(c, attempt, "report")? || dispatch_flag(c, attempt, "resolution")? { return false }
+    let at = pool_number(c, entry, "at")?
+    if now - at < pool_number(c, c.arg(7), "timeout")? { return false }
+    if !dispatch_flag(c, attempt, "providerStall")? {
+        let stall = squad_assign(c, c.object()?, probe)?
+        squad_put(c, stall, "since", std.num.max(at, pool_number(c, probe, "since")?))?
+        c.set(attempt, "providerStall", stall)?
+    }
+    true
+}
+
+pub fn pool_stall(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.arg(0)
+    let entry = c.arg(1)
+    let now = core.napi.js_f64(c.env, c.arg(2))?
+    let item = squad_by_fence(c, pool, c.get(entry, "fence")?)?
+    let attempt = pref_get(c, item, "attempt")?
+    let paused = pool_is(c, pool, "state", "paused")?
+    if !squad_truth(c, attempt)? || dispatch_flag(c, attempt, "delivered")? || !squad_same(c, c.get(pool, "pid")?, c.arg(4))? ||
+        (!paused && !pool_is(c, pool, "state", "running")?) { return c.boolean(false) }
+    let at = std.num.max(pool_number(c, entry, "at")?, pool_number(c, attempt, "progressAt")?)
+    squad_put(c, entry, "at", at)?
+    if paused { return c.number(now + 900000.0)? }
+    let waiting = pool_waiting_on(c, attempt)?
+    if dispatch_flag(c, attempt, "parked")? || (waiting && squad_nonempty(c, squad_update(c, attempt)?, "waitingOn")?) { return c.boolean(false) }
+    let busy = squad_truth(c, c.arg(3))?
+    let probe = c.arg(6)
+    if busy || core.napi.js_is(c.env, probe, "retry")? {
+        if busy && dispatch_flag(c, c.arg(7), "probes")? { c.set(entry, "at", c.arg(2))? }
+        return c.number(now + 60000.0)?
+    }
+    if pool_provider_stall(c, entry, attempt, now)? { return c.get(pool, "directory")? }
+    if dispatch_flag(c, attempt, "providerStall")? { return c.boolean(false) }
+    if waiting { return c.number(now + 60000.0)? }
+    let known = !squad_unset(c, attempt, "stallAt")?
+    let last = pool_number(c, attempt, "stallAt")?
+    if known && at - last > pool_quiet(c, attempt)? { squad_remove(c, attempt, "stalls")? }
+    let deadline = at + pool_quiet(c, attempt)?
+    if deadline > now { return c.number(std.num.min(deadline, now + 60000.0))? }
+    if known && last >= at { return c.boolean(false) }
+    c.set(attempt, "stallAt", c.arg(2))?
+    squad_put(c, attempt, "stalls", pool_number(c, attempt, "stalls")? + 1.0)?
+    squad_put(c, attempt, "progressAt", at)?
+    let id = c.call(c.arg(5), c.undefined(), [c.arg(2)])?
+    squad_add(c, c.get(pool, "outbox")?, squad_obj(c, ["id", "key", "kind", "text"], [id, c.get(item, "key")?, c.string("stall")?,
+        pool_stall_text(c, pool, item, attempt, now - at)?])?)?
+    c.boolean(true)
+}
+
+pub fn pool_revived(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.arg(0)
+    let manager = squad_manager(c, pool)?
+    let attempt = pref_get(c, manager, "attempt")?
+    if !squad_truth(c, attempt)? || !squad_same(c, c.get(attempt, "fence")?, c.get(c.arg(1), "fence")?)? || squad_unset(c, attempt, "stallAt")? { return c.boolean(false) }
+    c.set(attempt, "progressAt", c.get(c.arg(1), "at")?)?
+    squad_remove(c, attempt, "stallAt")?
+    squad_drop_stalls(c, pool, c.get(manager, "key")?)?
+    c.boolean(true)
+}
+
+pub fn pool_checkpoint(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.arg(0)
+    let tasks = c.get(pool, "tasks")?
+    let discard = core.napi.js_is_true(c.env, c.arg(2))?
+    let notes = c.get(pool, "outbox")?
+    if discard && !core.napi.js_truthy(c.env, pool_find(c, notes, "kind", c.string("stall")?)?)? { return c.boolean(false) }
+    for i in 0..other_length(c, tasks)? {
+        let attempt = c.get(core.napi.js_at(c.env, tasks, i.to_u32())?, "attempt")?
+        if !core.napi.js_truthy(c.env, attempt)? { continue }
+        let entry = c.method(c.arg(1), "get", [c.get(attempt, "fence")?])?
+        if !core.napi.js_truthy(c.env, entry)? { continue }
+        let prior = dispatch_default(c, c.get(attempt, "progressAt")?, c.get(attempt, "claimedAt")?)?
+        if alarm_value(c, c.get(entry, "at")?)? > alarm_value(c, prior)? { c.set(attempt, "progressAt", c.get(entry, "at")?)? }
+    }
+    if !discard { return c.undefined() }
+    let keep: Vec<u64> = []
+    let count = other_length(c, notes)?
+    for i in 0..count {
+        let note = core.napi.js_at(c.env, notes, i.to_u32())?
+        if pool_is(c, note, "kind", "stall")? {
+            let attempt = pref_get(c, pool_find(c, tasks, "key", c.get(note, "key")?)?, "attempt")?
+            if !core.napi.js_truthy(c.env, attempt)? || pool_waiting_on(c, attempt)? || dispatch_flag(c, attempt, "delivered")? { continue }
+            let stamp = c.get(attempt, "stallAt")?
+            if core.napi.js_type(c.env, stamp)? == .Undefined || alarm_value(c, stamp)? < alarm_value(c, c.get(attempt, "progressAt")?)? { continue }
+        }
+        keep.push(note)
+    }
+    let changed = keep.len() != count
+    c.set(pool, "outbox", core.napi.js_list(c.env, keep)?)?
+    c.boolean(changed)
+}

@@ -1,0 +1,197 @@
+namespace ocworktrees
+
+@derive(std.Json)
+pub struct Remote {
+    pub name: str
+    pub fetchUrl: str
+    pub pushUrl: str
+}
+
+@derive(std.Json)
+pub struct Address { pub url: Option<str> }
+
+priv fn disk_path(value: str) -> bool {
+    if value.is_empty() { return false }
+    if std.text.ascii_lower_str(value).starts_with("file://") || (value.len() >= 3 && value.byte(1) == 58 && value.byte(2) == 92) { return true }
+    let colon = value.find(":") ?? value.len()
+    colon == value.len() || (value.find("/") ?? value.len()) < colon
+}
+
+priv fn authority(raw: str, scheme: str) -> str {
+    let parts = raw.split("@")
+    let host = std.text.ascii_lower_str(parts[parts.len() - 1])
+    if host.is_empty() || host.contains(" ") || host.contains("\\") { return "" }
+    let port = if host.starts_with("[") { host.find("]:") ?? host.len() } else { host.find(":") ?? host.len() }
+    if port == host.len() { return host }
+    let sep = if host.starts_with("[") { port + 1 } else { port }
+    if sep == 0 { return "" }
+    let number = host[sep + 1..host.len()]
+    if !number.is_empty() && (std.num.parse_u64(number) ?? 65536) > 65535 { return "" }
+    if number.is_empty() || (scheme == "https" && number == "443") || (scheme == "http" && number == "80") {
+        return host[0..sep].clone()
+    }
+    host
+}
+
+priv fn scheme_name(value: str) -> bool {
+    if value.is_empty() { return false }
+    for i in 0..value.len() {
+        let c = std.text.ascii_lower(value.byte(i))
+        if !(c >= 97 && c <= 122 || i > 0 && (c >= 48 && c <= 57 || c == 43 || c == 45 || c == 46)) { return false }
+    }
+    true
+}
+
+priv fn encode_path(path: str, opaque: bool) -> str {
+    let hex = "0123456789ABCDEF"
+    let bytes = std.bytes.Bytes.new()
+    for i in 0..path.len() {
+        let c = path.byte(i)
+        if c >= 127 || (!opaque && (c == 32 || c == 34 || c == 60 || c == 62 || c == 96 || c == 123 || c == 125)) {
+            bytes.push_byte(37)
+            bytes.push_byte(hex.byte(c.to_u64() / 16))
+            bytes.push_byte(hex.byte(c.to_u64() % 16))
+        } else {
+            bytes.push_byte(c)
+        }
+    }
+    bytes.to_str() ?? ""
+}
+
+// URL removes dot segments (including encoded dots) before display strips
+// one final slash. Empty interior segments and existing escapes are significant.
+priv fn display_path(path: str) -> str {
+    if path.is_empty() { return "" }
+    let parts = path.split("/")
+    let kept: Vec<str> = []
+    for i in 1..parts.len() {
+        let part = parts[i]
+        let dots = part.replace("%2e", ".").replace("%2E", ".")
+        if dots == "." || dots == ".." {
+            if dots == ".." && !kept.is_empty() { let _ = kept.pop() ?? "" }
+            if i + 1 == parts.len() { kept.push("") }
+        } else {
+            kept.push(part.clone())
+        }
+    }
+    let normalized = "/${std.text.join(kept, "/")}"
+    let end = if normalized.ends_with("/") { normalized.len() - 1 } else { normalized.len() }
+    encode_path(normalized[0..end].clone(), false)
+}
+
+// Only sanitized addresses can cross the package boundary. Never return the input
+// as a fallback for a malformed authority or a nested transport helper URL.
+priv fn redact(raw: str) -> str {
+    let value = raw.trim()
+    for c in value.chars() { if c < 32 || c == 127 { return "" } }
+    let end = std.num.min(value.find("?") ?? value.len(), value.find("#") ?? value.len())
+    let url = value[0..end]
+    if (try url.find("://")) is .Ok(colon) {
+        let scheme = std.text.ascii_lower_str(url[0..colon].clone())
+        if !scheme_name(scheme) { return "" }
+        let rest = url[colon + 3..url.len()]
+        let slash = rest.find("/") ?? rest.len()
+        let host = authority(rest[0..slash].clone(), scheme)
+        if host.is_empty() && !(scheme == "file" && slash == 0) { return "" }
+        let path = rest[slash..rest.len()]
+        if path.contains("://") { return "" }
+        let tail = display_path(path.clone())
+        return "$scheme://$host$tail"
+    }
+    if url.contains("::") { return "" }
+    let at = url.find("@") ?? url.len()
+    if at < url.len() && at < (url.find("/") ?? url.len()) {
+        let prefix = url[0..at]
+        let rest = url[at + 1..url.len()]
+        let colon = rest.find(":") ?? rest.len()
+        if prefix.contains(":") || rest.contains("@") || colon == 0 || colon == rest.len() || rest[0..colon].contains("/") { return "" }
+        let host = std.text.ascii_lower_str(rest[0..colon].clone())
+        return "$prefix@$host${rest[colon..rest.len()]}"
+    }
+    if (try url.find(":")) is .Ok(colon) {
+        let prefix = url[0..colon].clone()
+        if scheme_name(prefix) {
+            let stop = if url.ends_with("/") { url.len() - 1 } else { url.len() }
+            let tail = encode_path(url[colon + 1..stop].clone(), true)
+            return "${std.text.ascii_lower_str(prefix)}:$tail"
+        }
+    }
+    url.clone()
+}
+
+priv fn rewrite(config: Vec<Setting>, url: str, key: str) -> Option<str> {
+    let best: u64 = 0
+    let replacement: Option<str> = .None
+    for setting in config {
+        if setting.section == "url" && setting.key == key && setting.value.len() > best && url.starts_with(setting.value) {
+            best = setting.value.len()
+            replacement = .Some("${setting.name}${url[best..url.len()]}")
+        }
+    }
+    replacement
+}
+
+priv fn configured(config: Vec<Setting>, name: str) -> Option<Remote> {
+    let fetch: Vec<str> = []
+    let push: Vec<str> = []
+    for item in config {
+        if item.section != "remote" || item.name != name { continue }
+        if item.key == "url" { fetch.push(item.value.clone()) }
+        if item.key == "pushurl" { push.push(item.value.clone()) }
+    }
+    // Git lists an empty fetch column for a push-only remote, but get-url
+    // falls back to the configured remote name.
+    let source = if fetch.is_empty() { "" } else { rewrite(config, fetch[0], "insteadof") ?? fetch[0].clone() }
+    let destination = source.clone()
+    if push.is_empty() {
+        for value in fetch {
+            destination = rewrite(config, value, "pushinsteadof") ?? (rewrite(config, value, "insteadof") ?? value.clone())
+            if disk_path(destination) { return .None }
+        }
+    } else {
+        for value in push {
+            destination = rewrite(config, value, "insteadof") ?? value.clone()
+            if disk_path(destination) { return .None }
+        }
+    }
+    if disk_path(source) { return .None }
+    .Some(Remote { name: name.clone(), fetchUrl: redact(source), pushUrl: redact(destination) })
+}
+
+pub fn remotes(root: str) -> Vec<Remote> needs { std.sys.Fs, std.sys.Env } fails { Error } {
+    let .Some(repo) = repository(root)? else { return [] }
+    let config = settings(repo)?
+    let names: Vec<str> = []
+    for item in config {
+        if item.section == "remote" && !item.name.is_empty() && !names.contains(item.name) {
+            names.push(item.name.clone())
+        }
+    }
+    names.sort()
+    let result: Vec<Remote> = []
+    for name in names {
+        if configured(config, name) is .Some(remote) { result.push(remote) }
+    }
+    result
+}
+
+pub fn remote_url(root: str, name: str) -> Address needs { std.sys.Fs, std.sys.Env } fails { Error } {
+    let empty = Address { url: .None }
+    let .Some(repo) = repository(root)? else { return empty }
+    let key = if name.is_empty() { "origin" } else { name.clone() }
+    let config = settings(repo)?
+    let found = false
+    for item in config {
+        if item.section != "remote" || item.name != key { continue }
+        found = true
+        if item.key == "url" {
+            let value = redact(rewrite(config, item.value, "insteadof") ?? item.value.clone())
+            if value.is_empty() { return empty }
+            return Address { url: .Some(value) }
+        }
+    }
+    if !found { return empty }
+    let fallback = redact(key)
+    if fallback.is_empty() { return empty }
+    Address { url: .Some(fallback) }
+}

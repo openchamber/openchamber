@@ -2,10 +2,39 @@ import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { readLayout } from "./layout-reader.mjs"
-import "../../../packages/web/scripts/register-server-sources.mjs"
+import registry from "../../../packages/vscode/src/settings-registry.json" with { type: "json" }
 
-const { parsePreferencesDocument, flattenPreferences, instancePartOf } =
-  await import("../../../packages/web/server/lib/settings/settings-files.js")
+const profileKey = key => registry.fields[key]?.scope === "profile"
+const record = value => value !== null && typeof value === "object" && !Array.isArray(value)
+
+export function desktopSettings(instance, profile) {
+  const invalid = () => { throw new Error("Cannot read the desktop preferences") }
+  if (!record(instance) || profile?.version !== 1 || !record(profile.fields)) invalid()
+  const config = Object.fromEntries(Object.entries(instance).filter(([key]) => !profileKey(key)))
+  for (const [key, entry] of Object.entries(profile.fields)) {
+    if (!record(entry)) invalid()
+    if (!("value" in entry || "surfaces" in entry)) continue
+    if (!("value" in entry) && !record(entry.surfaces)) invalid()
+    if (record(entry.surfaces)) {
+      for (const [surface, field] of Object.entries(entry.surfaces)) {
+        if (!["desktop", "web", "mobile", "vscode"].includes(surface) || !record(field) || !("value" in field)) invalid()
+      }
+    }
+    if (!profileKey(key) || !appearance.includes(key)) continue
+    const field = entry.surfaces?.desktop ?? entry
+    if ("value" in field) config[key] = field.value
+  }
+  return config
+}
+
+// Persist only the sanitized effective values, never the source profile or its other surfaces.
+export function seedSettings(settings) {
+  const fields = {}
+  for (const [key, value] of Object.entries(settings)) {
+    if (profileKey(key)) fields[key] = { value, updatedAt: 1 }
+  }
+  return { "settings.json": settings, "preferences.json": { version: 1, fields } }
+}
 
 const pick = (obj, keys) => Object.fromEntries(keys.filter(k => Object.hasOwn(obj, k)).map(k => [k, obj[k]]))
 export const appearance = `theme themeId themeVariant lightThemeId darkThemeId useSystemTheme locale
@@ -84,9 +113,8 @@ export function preferences(dataset) {
   const directory = join(homedir(), ".config/openchamber")
   const load = file => JSON.parse(readFileSync(join(directory, file), "utf8"))
   const instance = load("settings.json")
-  const profile = parsePreferencesDocument(readFileSync(join(directory, "preferences.json"), "utf8"))
-  if (!profile.ok) throw new Error("Cannot read the desktop preferences")
-  const config = { ...instancePartOf(instance), ...flattenPreferences(profile.fields, "desktop") }
+  const profile = JSON.parse(readFileSync(join(directory, "preferences.json"), "utf8").replace(/^\uFEFF/, ""))
+  const config = desktopSettings(instance, profile)
   const nodes = load("nodes/nodes.json").nodes
   const machines = nodes.map((node, i) => ({ id: node.id, name: `Machine ${i + 1}`, connected: false }))
   const source = readLayout()

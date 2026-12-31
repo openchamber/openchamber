@@ -1,0 +1,24 @@
+namespace core
+
+pub fn own_strip(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let url = c.arg(0)
+    let at = c.method(url, "indexOf", [c.string("?")?])?
+    let offset = core.napi.js_f64(c.env, at)?
+    if offset < 0.0 { return url }
+    let data = c.method(url, "slice", [c.number(offset + 1.0)?])?
+    let fields = core.napi.js_new(c.env, c.arg(1), [data])?
+    let key = c.string("origin")?
+    if !core.napi.js_is(c.env, c.method(fields, "get", [key])?, "own")? { return url }
+    let _ = c.method(fields, "delete", [key])?
+    let query = c.method(fields, "toString", [])?
+    let path = c.method(url, "slice", [c.number(0.0)?, at])?
+    if !core.napi.js_truthy(c.env, query)? { return path }
+    c.method(path, "concat", [c.string("?")?, query])?
+}
+
+pub fn own_wants(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_is_true(c.env, c.arg(0))? { return c.boolean(true) }
+    if !core.napi.js_truthy(c.env, c.arg(1))? { return c.boolean(false) }
+    let result = c.call(c.arg(1), c.undefined(), [c.arg(2)])?
+    c.method(result, "catch", [c.arg(3)])?
+}

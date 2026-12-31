@@ -1,0 +1,140 @@
+namespace server
+
+// Gerrit's projectUpstream only resolves the primary project. scm_execute
+// has already checked the live checkout, binding and account under the lock.
+priv fn gerrit_upstream(g: ScmGrant) -> ScmReply {
+    ScmReply { status: 200, json: up_reply(g.binding,"null") }
+}
+
+priv fn gr_project(b: ScmBinding) -> str {
+    if b.owner.is_empty() { b.repo.clone() } else { "${b.owner}/${b.repo}" }
+}
+
+priv fn gr_project_valid(b: ScmBinding) -> bool {
+    for part in gr_project(b).split("/") {
+        if !scm_project_part(part) { return false }
+    }
+    !b.repo.contains("/") && !b.repo.is_empty()
+}
+
+priv fn gr_encoded(text: str) -> str {
+    let result = ""
+    std.enc.push_percent(mut result,text,.Component)
+    result
+}
+
+priv fn gr_json(body: str) -> Option<std.json.Value> {
+    let raw = if body.starts_with(")]}'\n") { body[5..].clone() } else { body.clone() }
+    let doc = std.json.Value.parse(raw) ?? return .None
+    if !answer_unique(doc) { return .None }
+    .Some(move doc)
+}
+
+priv fn gr_ref(number: u64, revision: u64) -> str {
+    let suffix = number % 100
+    let prefix = if suffix < 10 { "0$suffix" } else { "$suffix" }
+    "refs/changes/$prefix/$number/$revision"
+}
+
+priv fn gr_person(g: ScmGrant, raw: std.json.Value, compact: bool = false) -> std.json.Value {
+    let id = gl_id(raw,"_account_id")
+    if id == 0 { return .Null }
+    let login = field_text(raw,"username")
+    if login.is_empty() { login = field_text(raw,"name") }
+    if login.is_empty() { login = "$id" }
+    let obj = if compact { std.json.object() } else { fr_identity(g) }
+    if compact { obj.push("login",.Str(login)) } else {
+        obj.push("id",.Str("$id"))
+        obj.push("username",.Str(login))
+        gl_copy(mut obj,raw,"name","name")
+        gl_copy(mut obj,raw,"email","email")
+    }
+    let avatars = raw.get("avatars") ?? .Null
+    gl_copy(mut obj,avatars.at(0) ?? .Null,"url","avatarUrl")
+    obj.finish()
+}
+
+priv fn gr_time(text: str) -> std.json.Value {
+    if text.len() < 19 || !text.is_char_boundary(19) { return .Null }
+    let date = text[..19].clone().replace(" ","T")
+    let parts = text.split(".")
+    let frac = if parts.len() > 1 { "${parts[1]}000" } else { "000" }
+    if !frac.is_char_boundary(3) { return .Null }
+    .Str("$date.${frac[..3]}Z")
+}
+
+priv fn gr_repository(g: ScmGrant, main: str = "") -> std.json.Value {
+    let b = g.binding
+    let project = gr_project(b)
+    let repo = fr_identity(g)
+    repo.push("id",.Str(project.clone()))
+    repo.push("owner",.Str(b.owner.clone()))
+    repo.push("name",.Str(b.repo.clone()))
+    repo.push("url",.Str("${b.instance}/admin/repos/$project"))
+    repo.push("cloneUrl",.Str("${b.instance}/a/$project"))
+    repo.push("remoteName",.Str(b.primaryRemote.clone()))
+    if !main.is_empty() { repo.push("defaultBranch",.Str(main.clone())) }
+    repo.finish()
+}
+
+priv fn gr_change(g: ScmGrant, raw: std.json.Value) -> Option<std.json.Value> {
+    let b = g.binding
+    let project = gr_project(b)
+    let number = gl_id(raw,"_number")
+    let title = field_text(raw,"subject")
+    let base = field_text(raw,"branch")
+    if number == 0 || title.is_empty() || base.is_empty() || field_text(raw,"project") != project { return .None }
+    let state = match field_text(raw,"status") {
+        "NEW" => "open", "ABANDONED" => "closed", "MERGED" => "merged", _ => return .None,
+    }
+    let result = fr_identity(g)
+    result.push("id",.Str("$project#$number"))
+    result.push("project",gr_repository(g))
+    result.push("number",std.json.Value.from_u64(number))
+    result.push("title",.Str(title))
+    result.push("base",.Str(base))
+    result.push("url",.Str("${b.instance}/c/$project/+/$number"))
+    result.push("state",.Str(state.clone()))
+    result.push("draft",.Bool((raw.get("work_in_progress") ?? .Null) == .Bool(true)))
+    if (raw.get("is_private") ?? .Null) == .Bool(true) { result.push("private",.Bool(true)) }
+    gl_copy(mut result,raw,"topic","topic")
+    let author = gr_person(g,raw.get("owner") ?? .Null)
+    if !author.is_null() { result.push("author",author) }
+    let sha = field_text(raw,"current_revision")
+    let revision = (raw.get("revisions") ?? .Null).get(sha) ?? .Null
+    let index = gl_id(revision,"_number")
+    if index == 0 { index = gl_id(raw,"current_revision_number") }
+    if index > 0 {
+        result.push("revisionNumber",std.json.Value.from_u64(index))
+        result.push("headLabel",.Str("Patchset $index"))
+    }
+    result.push("head",.Str(gr_ref(number,if index == 0 { 1 } else { index })))
+    if sha.len() == 40 && hub_sha(sha) {
+        result.push("headSha",.Str(sha))
+        let message = field_text(revision.get("commit") ?? .Null,"message")
+        if !message.is_empty() {
+            let first = message.find("\n") ?? message.len()
+            result.push("body",.Str(message[first..].trim()))
+        }
+    }
+    if state == "open" {
+        if (raw.get("submittable") ?? .Null).as_bool() is .Some(allowed) {
+            result.push("mergeable",.Bool(allowed))
+            result.push("mergeableState",.Str(if allowed { "clean" } else { "blocked" }))
+        }
+    }
+    let tags = raw.get("hashtags") ?? .Null
+    let labels: buf<std.json.Value> = std.buf.new()
+    for i in 0..tags.len() {
+        let tag = (tags.at(i) ?? .Null).as_str() ?? continue
+        let label = std.json.object()
+        label.push("name",.Str(tag))
+        labels.push(label.finish())
+    }
+    result.push("labels",.List { items: labels })
+    for key in ["created","updated"] {
+        let date = gr_time(field_text(raw,key))
+        if !date.is_null() { result.push("${key}At",date) }
+    }
+    .Some(result.finish())
+}

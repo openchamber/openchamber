@@ -1,0 +1,169 @@
+namespace server
+
+priv fn sb_provider_key(entry: std.json.Value) -> str {
+    "${field_text(entry,"provider")}\0${field_text(entry,"instance")}\0${field_text(entry,"primaryRemote")}"
+}
+
+priv fn sb_identity(entry: std.json.Value) -> bool {
+    for key in ["provider","instance","primaryRemote","accountId"] {
+        if !contributor_id(field_text(entry,key)) { return false }
+    }
+    true
+}
+
+priv fn sb_provider(input: std.json.Value, point: std.json.Value) -> Option<std.json.Value> {
+    if !sb_identity(input) || input.len() != (if input.get_view("repository").is_some() { 5 } else { 4 }) { return .None }
+    let provider = field_text(input,"provider")
+    let instance = field_text(input,"instance")
+    let origin = sa_origin(provider,instance,0,0)?
+    let url = field_text(point,"displayUrl")
+    let path = ""
+    if url.starts_with("$origin/") { path = url[origin.len()+1..].clone() }
+    else {
+        let host = origin.split("/").get_cloned(2)?.split(":").get_cloned(0)?
+        if url.starts_with("ssh://") {
+            let parts = url.split("/")
+            if parts.len() < 4 || parts[2].split(":")[0] != host { return .None }
+            path = std.text.join(parts.slice(3,parts.len()),"/")
+        } else {
+            let pair = url.split(":")
+            if pair.len() != 2 || !(pair[0] == host || pair[0].ends_with("@$host")) { return .None }
+            path = pair[1].clone()
+        }
+    }
+    if provider == "gerrit" && url.starts_with("$origin/") && path.starts_with("a/") { path = path[2..].clone() }
+    if path.ends_with(".git") { path = path[0..path.len()-4].clone() }
+    let parts = path.split("/")
+    if parts.len() < 2 && provider != "gerrit" { return .None }
+    for part in parts { if !scm_project_part(part) { return .None } }
+    let name = parts[parts.len()-1]
+    let owner = std.text.join(parts.slice(0,parts.len()-1),"/")
+    if input.get_view("repository") is .Some(requested) {
+        if requested.len() != 2 || field_text(requested,"name") != name || field_text(requested,"owner") != owner { return .None }
+    }
+    let entry = service_replace(input,"repository",.None)
+    if !owner.is_empty() {
+        let project = std.json.object()
+        project.push("owner",.Str(owner.clone()))
+        project.push("name",.Str(name.clone()))
+        entry = service_replace(entry,"repository",.Some(project.finish()))
+    }
+    entry = service_replace(entry,"endpoint",.Some(point.clone()))
+    .Some(service_replace(entry,"readiness",.Some(.Str("ready"))))
+}
+
+priv fn sb_providers(body: std.json.Value, repo: std.json.Value, binding: std.json.Value)
+    -> Result<std.json.Value,ScmReply> {
+    let invalid = scm_error(400,"INVALID_SOURCE_CONTROL_BINDING")
+    let stale = scm_error(409,"SOURCE_CONTROL_BINDING_STALE")
+    let operation = field_text(body,"operation")
+    let add = operation == "add"
+    let remove = operation == "remove"
+    if (!add && !remove && operation != "replace") || body.len() != (if add || remove { 5 } else { 6 }) { return .Err(invalid) }
+    let target = body.get("target") ?? .Null
+    if !add && (target.len() != 4 || !sb_identity(target)) { return .Err(invalid) }
+    let entries = binding.get("providers") ?? .Null
+    let index = entries.len()
+    let old = std.json.Value.Null
+    for i in 0..entries.len() {
+        let item = entries.at(i) ?? return .Err(invalid)
+        if !add && sb_provider_key(item) == sb_provider_key(target) && field_text(item,"accountId") == field_text(target,"accountId") {
+            index = i
+            old = item
+        }
+    }
+    if !add && old.is_null() { return .Err(stale) }
+    let selected = std.json.Value.Null
+    if !remove {
+        let input = body.get("provider") ?? return .Err(invalid)
+        let name = field_text(input,"primaryRemote")
+        let point = sb_remote(repo,name).get("fetch") ?? return .Err(invalid)
+        selected = sb_provider(input,point) ?? return .Err(invalid)
+        let pinned = old.get("endpoint") ?? .Null
+        if !pinned.is_null() && field_text(old,"primaryRemote") == name {
+            selected = sb_provider(service_replace(input,"repository",.None),pinned) ?? return .Err(invalid)
+        }
+    }
+    let updated: Vec<std.json.Value> = []
+    for i in 0..entries.len() {
+        let entry = entries.at(i) ?? return .Err(invalid)
+        if i == index {
+            if !remove { updated.push(selected.clone()) }
+        } else {
+            if !remove && sb_provider_key(entry) == sb_provider_key(selected) { return .Err(stale) }
+            updated.push(entry)
+        }
+    }
+    if add { updated.push(selected) }
+    .Ok(service_replace(binding,"providers",.Some(.List { items: updated.items })))
+}
+
+priv fn sb_transport(route: u32, body: std.json.Value, repo: std.json.Value, binding: std.json.Value,
+    auxiliary: std.json.Value, credential: str) -> Result<std.json.Value,ScmReply> {
+    let invalid = scm_error(400,"INVALID_SOURCE_CONTROL_BINDING")
+    let stale = scm_error(409,"SOURCE_CONTROL_BINDING_STALE")
+    let unsupported = scm_error(501,"RUNTIME_UNSUPPORTED")
+    let extra = route == 699
+    let remove = route == 698 || (extra && field_text(body,"operation") == "remove")
+    let size: u64 = if extra { 10 } else { 7 }
+    let name = field_text(body,if extra { "parentRemote" } else { "remote" })
+    let remote = sb_remote(repo,name)
+    let kind = field_text(body,"kind")
+    let fingerprint = field_text(body,"expectedEndpointFingerprint")
+    let selected = remote.clone()
+    if !contributor_id(name) { return .Err(invalid) }
+    if remote.is_null() { return .Err(stale) }
+    if extra {
+        if (!remove && field_text(body,"operation") != "configure") || (kind != "submodule" && kind != "lfs") ||
+            !contributor_id(field_text(body,"path")) || fingerprint.is_empty() { return .Err(invalid) }
+        let inherited = sb_inherit(binding,repo)
+        let parent = sb_remote(service_replace(binding,"remotes",.Some(.List { items: inherited.items })),name)
+        if sb_hash(remote,"fetch") != field_text(body,"expectedParentFingerprint") ||
+            field_text(parent,"readiness") != "ready" { return .Err(stale) }
+        if field_text(auxiliary,"fingerprint") != fingerprint { return .Err(stale) }
+        selected = service_replace(.Null,"endpoint",.Some(auxiliary.clone()))
+        selected = service_replace(selected,"kind",.Some(.Str(kind.clone())))
+    } else if field_text(body,"expectedFetchFingerprint") != sb_hash(remote,"fetch") ||
+        field_text(body,"expectedPushFingerprint") != sb_hash(remote,"push") { return .Err(stale) }
+    if remove {
+        if body.len() != size { return .Err(invalid) }
+    } else {
+        let mode = field_text(body,"transport")
+        if mode == "anonymous" {
+            if body.len() != size+1 { return .Err(invalid) }
+            let point = if extra { auxiliary.clone() } else { remote.get("fetch") ?? .Null }
+            if !field_text(point,"displayUrl").starts_with("https://") { return .Err(unsupported) }
+        } else if mode == "system" {
+            if body.len() != size+2 || (body.get("unverifiedConfirmed") ?? .Null) != .Bool(true) { return .Err(invalid) }
+        } else if mode == "https" || mode == "ssh" {
+            if body.len() != size+2 || credential.is_empty() { return .Err(invalid) }
+            selected = service_replace(selected,"credentialId",.Some(.Str(credential.clone())))
+            mode = "managed"
+        }
+        else { return .Err(invalid) }
+        selected = service_replace(selected,"mode",.Some(.Str(mode.clone())))
+        selected = service_replace(selected,"readiness",.Some(.Str("ready")))
+    }
+    let key = if extra { "auxiliary" } else { "remotes" }
+    let entries = binding.get(key) ?? .Null
+    let updated: Vec<std.json.Value> = []
+    let found = false
+    for i in 0..entries.len() {
+        let entry = entries.at(i) ?? return .Err(invalid)
+        let matches = if extra { field_text(entry,"kind") == kind && sb_hash(entry,"endpoint") == fingerprint }
+            else { field_text(entry,"name") == name }
+        if !matches { updated.push(entry) }
+        else {
+            found = true
+            if !remove { updated.push(selected.clone()) }
+            else if !extra && (sb_hash(entry,"fetch") != sb_hash(remote,"fetch") || sb_hash(entry,"push") != sb_hash(remote,"push")) {
+                return .Err(stale)
+            }
+        }
+    }
+    if !found {
+        if remove || (extra && entries.len() >= 256) { return .Err(stale) }
+        updated.push(selected)
+    }
+    .Ok(service_replace(binding,key,.Some(.List { items: updated.items })))
+}

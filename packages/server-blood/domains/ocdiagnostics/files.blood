@@ -1,0 +1,157 @@
+namespace ocdiagnostics
+
+pub shareable extern service Native {
+    fn local(seconds: i64) -> i64 = "oc_diag_local"
+}
+
+pub struct Snapshot {
+    priv events: Vec<Event>,
+    priv coverage: Vec<str> = [],
+}
+
+priv fn Snapshot.cover(mut s: Snapshot, source: str, status: str, more: str = "") {
+    s.coverage.push("{\"source\":${q(source)},\"status\":${q(status)}$more}")
+}
+
+pub fn Journal.snapshot(mut j: Journal, now: u64) -> Snapshot {
+    prune(mut j,now)
+    let s = Snapshot { events: j.entries.slice(j.head,j.entries.len()) }
+    if j.omitted > 0 { s.cover("server journal","truncated",",\"omitted\":${j.omitted}") }
+    else { s.cover("server journal",if s.events.is_empty() { "empty" } else { "read" }) }
+    move s
+}
+
+priv fn rejected_level(line: str) -> str {
+    let end: u64 = 0
+    if line.starts_with("[") {
+        end = line.find("]") ?? return ""
+        if end < 2 || end > 41 { return "" }
+        end += 1
+    } else {
+        while end < line.len() && line.byte(end) > 32 { end += 1 }
+        if end == 0 || end > 40 { return "" }
+    }
+    if end >= line.len() || line.byte(end) > 32 { return "" }
+    let rest = std.text.ascii_lower_str(left(line[end..line.len()]))
+    if rest.starts_with("[warn]") { return "warn" }
+    if rest.starts_with("[error]") { return "error" }
+    ""
+}
+
+priv fn Snapshot.ingest(mut s: Snapshot, source: str, bytes: [u8], truncated: bool) needs { Native } {
+    let offsets: Vec<u64> = []
+    if !truncated { offsets.push(0) }
+    for i in 0..bytes.len { if bytes[i] == 10 { offsets.push(i+1) } }
+    let skip = if offsets.len() > 4000 { offsets.len()-4000 } else { 0 }
+    let before = s.events.len()
+    let filtered: u64 = 0
+    let warnings: u64 = 0
+    let errors: u64 = 0
+    let bursts: Map<str,u64> = Map.new()
+    for i in skip..offsets.len() {
+        let start = offsets[i]
+        let end = if i+1 < offsets.len() { offsets[i+1]-1 } else { bytes.len }
+        if end > start && bytes[end-1] == 13 && end < bytes.len { end -= 1 }
+        let line = std.text.from_utf8_slice(bytes[start..end]) ?? { filtered += 1; continue }
+        if line.trim().is_empty() { continue }
+        let .Some(event) = classify(line,source) else {
+            filtered += 1
+            let level = rejected_level(line)
+            if level == "warn" { warnings += 1 }
+            if level == "error" { errors += 1 }
+            continue
+        }
+        if event.action == "error: http request failed" || event.action == "warning: upstream event stream failed" {
+            let key = "${event.source} ${event.action} ${event.detail}"
+            if bursts.lookup(key) is .Some(index) {
+                let prev = s.events[index].clone()
+                if event.at >= prev.at && event.at-prev.at <= 600000 {
+                    prev.count += 1
+                    prev.span = event.at-prev.at
+                    let _ = s.events.replace(index,move prev) ?? continue
+                    continue
+                }
+            }
+            bursts.insert(move key,s.events.len())
+        }
+        s.events.push(move event)
+    }
+    let extra = ",\"omitted\":$skip,\"filtered\":$filtered"
+    if warnings > 0 { extra.push(",\"warnings\":$warnings") }
+    if errors > 0 { extra.push(",\"errors\":$errors") }
+    let status = if truncated || skip > 0 { "truncated" } else if before < s.events.len() { "read" }
+        else if filtered > 0 { "filtered" } else { "empty" }
+    s.cover(source,status,extra)
+}
+
+priv fn Snapshot.file(mut s: Snapshot, dir: std.os.DirFd, source: str, name: str)
+    needs { std.os.Libc, Native } fails { std.os.Errno } {
+    let st = dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW)?
+    if std.sys.stat_meta(st).kind != .File || std.sys.stat_nlink(st) != 1 {
+        s.cover(source,"nonregular",",\"omitted\":0,\"filtered\":0")
+        return
+    }
+    let fd = dir.open_at_bytes(std.bytes.of_str(name),std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow(),0)?
+    defer std.os.close_quiet(move fd)
+    let opened = fd.fstat()?
+    let meta = std.sys.stat_meta(opened)
+    if meta.kind != .File || std.sys.stat_nlink(opened) != 1 ||
+        !ocdirlock.same(st,opened) {
+        s.cover(source,"unreadable")
+        return
+    }
+    let size = std.num.min(meta.len,524288)
+    let offset = meta.len-size
+    if offset > 0 && (try fd.lseek(offset.to_i64(),0)) != .Ok(offset) {
+        s.cover(source,"unreadable")
+        return
+    }
+    let data = std.bytes.Bytes.zeroed(size)
+    let n: u64 = 0
+    while n < size {
+        let count = fd.read(mut data.slice_mut(n,size))?
+        if count == 0 { break }
+        n += count
+    }
+    s.ingest(source,data.view_of()[0..n],offset > 0)
+}
+
+priv fn folder(path: str) -> Option<std.os.DirFd> needs { std.os.Libc } {
+    if !ocdirlock.below_root(path) { return .None }
+    try ocdirlock.descend(path)
+}
+
+priv fn Snapshot.collect(mut s: Snapshot, path: str, source: str, names: Vec<str>) needs { std.os.Libc, Native } {
+    let .Some(dir) = folder(path) else { s.cover(source,"unavailable"); return }
+    defer dir.close_quiet()
+    let entries = dir.list_dir() ?? { s.cover(source,"unavailable"); return }
+    let matched = false
+    for name in names {
+        for entry in entries {
+            if entry.name != name { continue }
+            matched = true
+            s.file(dir,source,name) ?? s.cover(source,"unreadable")
+            break
+        }
+    }
+    if !matched { s.cover(source,"missing") }
+}
+
+pub fn Snapshot.files(mut s: Snapshot, profile: str, port: u16, startup_home: str) -> str needs { std.os.Libc, Native } {
+    if port > 0 && !profile.is_empty() {
+        // "" is refused below.
+        s.collect(ocdirlock.placed(profile,"logs") ?? "","web",["openchamber-$port.log"])
+    }
+    if !startup_home.is_empty() {
+        s.collect("$startup_home/Library/Logs/OpenChamber","startup",["startup.err.log","startup.log"])
+    }
+    s.collect(profile,"update",["update-install.log"])
+    let position: u64 = 0
+    for event in mut s.events { event.position = position; position += 1 }
+    s.events.sort_by { a,b => if a.at == b.at { a.position.cmp(b.position) } else { a.at.cmp(b.at) } }
+    let skip = if s.events.len() > 8000 { s.events.len()-8000 } else { 0 }
+    if skip > 0 { s.cover("file events","truncated",",\"omitted\":$skip") }
+    let rows: Vec<str> = []
+    for i in skip..s.events.len() { rows.push(event_json(s.events[i])) }
+    "{\"events\":[${std.text.join(rows,",")}],\"coverage\":[${std.text.join(s.coverage,",")}]}"
+}

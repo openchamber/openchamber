@@ -1,0 +1,286 @@
+namespace server
+
+// Only a live local 332 approval creates the private half of a schedule.
+// A synced fingerprint, a copied receipt or a previous activation alone
+// cannot rearm it. The launcher can rotate the desktop token at restart.
+priv struct AutomationTimer {
+    index: u64
+    name: str
+    fingerprint: str
+    rule: std.json.Value
+    description: str
+    phases: Vec<str>
+    clock: AutomationDeadline
+    activation: str = ""
+    epoch: str = ""
+    restored: bool = false
+}
+
+priv struct AutomationDeadline {
+    due: u64
+    calendar: Option<ocschedule.WorkflowClock> = .None
+}
+
+@derive(std.Json)
+priv struct ClockConsent {
+    binding: str
+    nonce: str
+    rule: str
+    description: str
+    phases: Vec<str>
+}
+
+priv fn clock_consent_path(config: Access, name: str) -> str {
+    let key = std.enc.hex_32(std.crypto.sha256("${config.root}\0$name"))
+    "workflow-clock-$key.local"
+}
+
+priv fn clock_binding(config: Access, name: str, fingerprint: str) -> str {
+    let root = config.automation_root
+    let profile = config.profile
+    let version = if config.supervised.is_some() { "managed-v1" } else { "v1" }
+    let parts: Vec<str> = [version,config.server_id.clone(),profile.path.clone(),"${profile.dev}:${profile.inode}",
+        config.root.clone(),"${root.dev}:${root.inode}",name.clone(),fingerprint.clone()]
+    std.enc.hex_32(std.crypto.sha256(std.json.encode(parts)))
+}
+
+priv fn clock_consent(config: Access, profile: std.os.DirFd, file: AutomationFile, enabled: bool)
+    -> Option<str> needs { std.sys.Random, std.sys.Fs, std.os.Libc } {
+    let path = clock_consent_path(config,file.name)
+    let before = result_raw(profile,path)?
+    let next = "off"
+    if enabled && !config.server_id.is_empty() {
+        let nonce = std.enc.hex_str(std.sys.Random.bytes(32) ?? return .None)
+        let phases = std.json.decode<Vec<str>>((file.catalog.get("phases") ?? return .None).encode()) ?? return .None
+        next = std.json.encode(ClockConsent { binding: clock_binding(config,file.name,file.fingerprint), nonce,
+            rule: (file.catalog.get("triggers") ?? return .None).encode(), description: field_text(file.catalog,"description"), phases })
+    }
+    if next == "off" && before == "" { return .Some("") }
+    if !checkpoint(profile,config,path,before,next) { return .None }
+    .Some(if next == "off" { "" } else { std.enc.hex_32(std.crypto.sha256(next)) })
+}
+
+priv fn clock_rules(receipt: ClockConsent) -> Option<std.json.Value> {
+    let rules = std.json.Value.parse(receipt.rule) ?? return .None
+    // Older receipts contain the single cron rule at index zero.
+    if rules.is_object() && field_text(rules,"cron") != "" { return try std.json.Value.parse("[${receipt.rule}]") }
+    if !rules.is_array() || rules.len() == 0 || rules.len() > 10 { return .None }
+    .Some(move rules)
+}
+
+priv fn clock_read_consent(config: Access, profile: std.os.DirFd, file: AutomationFile, entry: std.json.Value)
+    -> Option<ClockConsent> needs { std.os.Libc } {
+    let activation = field_text(entry,"localClock")
+    if config.server_id.is_empty() || activation.len() != 64 || field_text(entry,"approved") != file.fingerprint { return .None }
+    let raw = result_raw(profile,clock_consent_path(config,file.name))?
+    if activation != std.enc.hex_32(std.crypto.sha256(raw)) { return .None }
+    let record = std.json.decode<ClockConsent>(raw) ?? return .None
+    if record.nonce.len() != 64 || record.binding != clock_binding(config,file.name,file.fingerprint) { return .None }
+    .Some(move record)
+}
+
+priv fn clock_commit(config: Access, dir: std.os.DirFd, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    file: AutomationFile, approvals: str, entry: std.json.Value, timers: Vec<AutomationTimer>, enabled: bool)
+    -> bool needs { std.sys.Random, std.sys.Fs, std.os.Libc } {
+    let activation = if enabled || field_text(entry,"localClock") != "" {
+        clock_consent(config,dir,file,enabled) ?? return false
+    } else { "" }
+    let updated = service_replace(entry,"localClock",if activation == "" { .None } else { .Some(.Str(activation.clone())) })
+    let epoch = if enabled && activation == "" { std.enc.hex_str(std.sys.Random.bytes(16) ?? return false) } else { "" }
+    let next = automation_upsert(approvals,"workflows",updated) ?? return false
+    if !checkpoint(dir,config,"workflow-triggers.json",approvals,next) { return false }
+    pages.with_mutex { mut state =>
+        state.cron_timers.retain { current => current.name != file.name }
+        for clock in timers {
+            let armed = clock.clone()
+            armed.activation = activation.clone()
+            armed.epoch = epoch.clone()
+            state.cron_timers.push(move armed)
+        }
+    }
+    true
+}
+
+priv fn automation_clock_restore(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    children: std.sync.Mutex<Vec<ocprocess.Child>>, zone: str)
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    if !automation_owner(config) || !config.satellite.is_empty() || config.writer_pin.path != "schedule.lock" ||
+        !writer_current(config) { return }
+    provide { StartupLease(config,children) } { clock_restore(config,pages,zone) }
+}
+
+priv fn clock_restore(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, zone: str)
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc, AutomationLease } {
+    if config.server_id.is_empty() || !AutomationLease.current() || !work_clean(config.profile.path) { return }
+    let fd = std.os.open(config.profile.path,std.os.o_directory() | std.os.o_nofollow() | std.os.O_CLOEXEC,0) ?? return
+    defer std.os.close_quiet(move fd)
+    std.os.flock(fd,.ExclusiveNonBlocking) ?? return
+    let stat = fd.fstat() ?? return
+    if std.sys.stat_dev(stat) != config.profile.dev || std.sys.stat_ino(stat) != config.profile.inode { return }
+    let profile = std.os.DirFd.open_dir(config.profile.path) ?? return
+    defer profile.close_quiet()
+    if !writer_dir(config,profile) { return }
+    let rows = automation_store(result_raw(profile,"workflow-triggers.json") ?? return,"workflows") ?? return
+    for i in 0..rows.len() {
+        let entry = automation_checked(rows.at(i) ?? continue,"workflows") ?? continue
+        if field_text(entry,"directory") != config.root || field_text(entry,"localClock") == "" { continue }
+        let file = AutomationFile { directory: config.root.clone(), name: field_text(entry,"name"),
+            fingerprint: field_text(entry,"approved"), catalog: .Null }
+        let receipt = clock_read_consent(config,profile,file,entry) ?? continue
+        if std.enc.hex_32(std.crypto.sha256(automation_script(config,file.name) ?? continue)) != file.fingerprint { continue }
+        let rules = clock_rules(receipt) ?? continue
+        let catalog = std.json.object()
+        catalog.push("triggers",rules)
+        catalog.push("phases",std.json.Value.parse(std.json.encode(receipt.phases)) ?? continue)
+        catalog.push("description",.Str(receipt.description.clone()))
+        file.catalog = catalog.finish()
+        // Compute from current wall time; do not replay slots missed offline.
+        let timers = automation_arm(file,zone) ?? continue
+        pages.with_mutex { mut state =>
+            state.cron_timers.retain { current => current.name != file.name }
+            for timer in timers {
+                let armed = timer.clone()
+                armed.activation = field_text(entry,"localClock")
+                armed.restored = true
+                state.cron_timers.push(move armed)
+            }
+        }
+    }
+}
+
+priv fn automation_arm(file: AutomationFile, zone: str) -> Option<Vec<AutomationTimer>> needs { std.sys.Fs, std.sys.Clock } {
+    let rules = file.catalog.get("triggers") ?? return .None
+    let phases = std.json.decode<Vec<str>>((file.catalog.get("phases") ?? return .None).encode()) ?? return .None
+    let timers: Vec<AutomationTimer> = []
+    let now = machine_time()
+    for i in 0..rules.len() {
+        let rule = rules.at(i) ?? return .None
+        if field_text(rule,"event") != "" && (rule.get("args") ?? .Null).is_object() {
+            timers.push(AutomationTimer { index: i, name: file.name.clone(), fingerprint: file.fingerprint.clone(),
+                description: field_text(file.catalog,"description"), phases: phases.clone(), rule: move rule,
+                clock: AutomationDeadline { due: now } })
+            continue
+        }
+        if field_text(rule,"cron") == "" { continue }
+        let name = field_text(rule,"timezone")
+        let local = name == "" || name == "system" || name == "default" || name == "local"
+        let clock = ocschedule.WorkflowClock.arm(field_text(rule,"cron"),if local { zone } else { name },now)?
+        timers.push(AutomationTimer { index: i, name: file.name.clone(), fingerprint: file.fingerprint.clone(),
+            description: field_text(file.catalog,"description"), phases: phases.clone(), rule: move rule,
+            clock: AutomationDeadline { due: clock.due, calendar: .Some(move clock) } })
+    }
+    .Some(move timers)
+}
+
+priv fn automation_clock_pass(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    children: std.sync.Mutex<Vec<ocprocess.Child>>)
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc, occapabilities.Idna, AutomationVM } {
+    if !writer_current(config) || !automation_owner(config) { return }
+    provide { StartupLease(config,children) } { clock_pass(config,pages) }
+}
+
+priv service ClockScript {
+    fn catalog(config: Access, name: str) -> Option<AutomationFile>;
+    fn run(request: str) -> Option<str>;
+}
+
+priv layer ClockVM: ClockScript needs { AutomationVM, std.os.Libc } {
+    fn catalog(config: Access, name: str) -> Option<AutomationFile> { automation_file(config,name,true) }
+    fn run(request: str) -> Option<str> { automation_vm(request) }
+}
+
+priv fn clock_fire(config: Access, profile: std.os.DirFd, approvals: str, entry: std.json.Value,
+    index: u64, at: u64, outcome: str, detail: str) needs { std.sys.Fs, std.os.Libc } {
+    let fire = squad_fields([("at",std.json.Value.from_u64(at)),("index",std.json.Value.from_u64(index)),
+        ("outcome",.Str(outcome.clone())),(if outcome == "started" { "runId" } else { "reason" },.Str(detail.clone()))])
+    let next = automation_upsert(approvals,"workflows",service_replace(entry,"lastFire",.Some(move fire))) ?? return
+    let _ = checkpoint(profile,config,"workflow-triggers.json",approvals,next)
+}
+
+priv fn clock_pass(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc, AutomationVM, AutomationLease } {
+    provide { ClockVM } { clock_step(config,pages) }
+}
+
+priv fn clock_step(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc, ClockScript, AutomationLease } {
+    let now = machine_time()
+    let pending = pages.with_mutex { mut state =>
+        for timer in state.cron_timers {
+            if timer.clock.calendar.is_some() && timer.clock.due != 0 && timer.clock.due <= now { return true }
+        }
+        false
+    }
+    if !pending { return }
+    let fd = std.os.open(config.profile.path,std.os.o_directory() | std.os.o_nofollow() | std.os.O_CLOEXEC,0) ?? return
+    defer std.os.close_quiet(move fd)
+    std.os.flock(fd,.ExclusiveNonBlocking) ?? return
+    let profile = std.os.DirFd.open_dir(config.profile.path) ?? return
+    defer profile.close_quiet()
+    let stat = fd.fstat() ?? return
+    if !writer_dir(config,profile) || std.sys.stat_dev(stat) != config.profile.dev ||
+        std.sys.stat_ino(stat) != config.profile.inode { return }
+    let selected: Option<AutomationTimer> = pages.with_mutex { mut state =>
+        if state.admission.closed { return .None }
+        for timer in mut state.cron_timers {
+            if timer.clock.due == 0 || timer.clock.due > now { continue }
+            let .Some(calendar) = timer.clock.calendar.clone() else { continue }
+            let current = timer.clone()
+            let _ = calendar.poll(now,true)
+            timer.clock = AutomationDeadline { due: calendar.due, calendar: .Some(move calendar) }
+            return .Some(move current)
+        }
+        .None
+    }
+    let .Some(timer) = selected else { return }
+    if !AutomationLease.current() || !work_clean(config.profile.path) { return }
+    let approvals = result_raw(profile,"workflow-triggers.json") ?? return
+    let file = AutomationFile { directory: config.root.clone(), name: timer.name.clone(),
+        fingerprint: timer.fingerprint.clone(), catalog: .Null }
+    let entry = automation_row(approvals,"workflows",file) ?? return
+    let source = automation_script(config,timer.name) ?? ""
+    if field_text(entry,"approved") != timer.fingerprint || std.enc.hex_32(std.crypto.sha256(source)) != timer.fingerprint ||
+        timer.activation != field_text(entry,"localClock") ||
+        (timer.activation != "" && clock_read_consent(config,profile,file,entry).is_none()) {
+        pages.with_mutex { mut state => state.cron_timers.retain { other => other.name != timer.name } }
+        return
+    }
+    let run = ocflow.ClockRun { index: timer.index, name: timer.name.clone(), source, directory: config.root.clone(),
+        fingerprint: timer.fingerprint.clone(), due: timer.clock.due, now, rule: timer.rule.clone(),
+        description: timer.description.clone(), phases: timer.phases.clone() }
+    let initial = ocflow.clock_run(config.profile.path,run,ocflow.Frame {})
+    if initial.status != 202 || initial.vm == "" { return }
+    let checked = ClockScript.catalog(config,timer.name) ?? return
+    if checked.fingerprint != timer.fingerprint { return }
+    let limit = queue_value(checked.catalog,"concurrency").as_u64() ?? 1
+    let open = event_open(config,timer.name) ?? return
+    if open >= limit {
+        let noun = if open == 1 { "run is" } else { "runs are" }
+        clock_fire(config,profile,approvals,entry,timer.index,now,"skipped",
+            "$open $noun still open, and meta.concurrency allows $limit")
+        return
+    }
+    let id = run.id()
+    let journal = profile.open_dir_at_nofollow("workflow-runs-native") ?? return
+    defer journal.close_quiet()
+    // Reserve before interpreting. A failed or uncertain occurrence never
+    // runs twice, and this marker is not a startup execution credential.
+    if (result_raw(journal,"$id.clock") ?? return) != "" ||
+        !checkpoint(journal,config,"$id.clock","",id) { return }
+    let output = ClockScript.run(initial.vm) ?? return
+    if !AutomationLease.current() || pages.with_mutex({ mut p => p.admission.closed }) ||
+        (automation_script(config,timer.name) ?? return) != run.source ||
+        (result_raw(profile,"workflow-triggers.json") ?? return) != approvals { return }
+    if field_text(std.json.Value.parse(output) ?? return,"kind") == "park" {
+        let args = queue_value(queue_value(std.json.Value.parse(initial.vm) ?? return,"args"),"trigger")
+        if !event_admit(config,profile,timer,id,args) {
+            clock_fire(config,profile,approvals,entry,timer.index,now,"failed",
+                "This launch cannot keep a scheduled run waiting for agents or answers")
+            return
+        }
+    }
+    let result = ocflow.clock_run(config.profile.path,run,ocflow.Frame { request: move initial.vm, response: move output })
+    if result.status != 200 { return }
+    clock_fire(config,profile,approvals,entry,timer.index,now,"started",id)
+    if result.event != "" { local_page_events(pages,[result.event.clone()]) }
+}

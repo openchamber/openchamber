@@ -1,0 +1,591 @@
+#define _GNU_SOURCE
+#include <arpa/inet.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/file.h>
+#include "../darwin-process/process.h"
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+#include "owner.h"
+#include "output.h"
+
+static _Noreturn void fail(const char *message) {
+    oc_error(1, message);
+    exit(1);
+}
+
+#include "config.h"
+#include "registry.h"
+#include "password.h"
+
+static bool protected_ui(void) {
+    return getenv("OPENCHAMBER_LOCAL_UI_PASSWORD") != NULL;
+}
+
+static void random_text(char *out, size_t count) {
+    const char chars[] = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
+    const unsigned size = sizeof chars - 1;
+    for (size_t i = 0; i < count;) {
+        unsigned char byte;
+        if (oc_random(&byte, 1)) fail("Cannot generate local credentials");
+        if (byte < 256 / size * size) out[i++] = chars[byte % size];
+    }
+    out[count] = 0;
+}
+
+static void launch_settings(void) {
+    bool persistent = getenv("OPENCHAMBER_LOCAL_PERSISTENT") != NULL;
+    if (persistent && (!owner || global_npm)) {
+        if (global_npm && (setenv("OPENCHAMBER_LOCAL_PROFILE",data_dir,1) ||
+            setenv("OPENCHAMBER_GLOBAL_NPM","1",1))) fail("Cannot configure the npm owner");
+        char cwd[PATH_MAX], installed[PATH_MAX], dist[PATH_MAX], token[49];
+        if (!getenv("OPENCHAMBER_LOCAL_DIRECTORY")) {
+            if (!getcwd(cwd, sizeof cwd)) fail("Cannot resolve project directory");
+            // A login shell starts in HOME. Never grant the entire home or
+            // the private profile as a workspace.
+            const char *home = getenv("HOME");
+            if (home && !strcmp(home, cwd)) {
+                if (snprintf(cwd, sizeof cwd, "%s/.local/share/openchamber/chats", home) >= PATH_MAX)
+                    fail("Home directory path too long");
+                owned_tree(cwd, true, "Cannot create a private chats directory");
+            }
+            if (setenv("OPENCHAMBER_LOCAL_DIRECTORY", cwd, 1)) fail("Cannot resolve project directory");
+        }
+        if (!getenv("OPENCHAMBER_LOCAL_DIST") &&
+            (snprintf(installed, sizeof installed, "%s/../dist", bindir) >= PATH_MAX ||
+             !realpath(installed, dist) || setenv("OPENCHAMBER_LOCAL_DIST", dist, 1)))
+            fail("Cannot locate the installed UI distribution");
+        if (!getenv("OPENCHAMBER_LOCAL_TOKEN")) {
+            random_text(token, 48);
+            if (setenv("OPENCHAMBER_LOCAL_TOKEN", token, 1)) fail("Cannot configure local credentials");
+        }
+        if (setenv("OPENCHAMBER_LOCAL_CLI_UI", "1", 1)) fail("Cannot configure local UI");
+        if (setenv("OPENCHAMBER_LOCAL_DICTATION", "native", 1)) fail("Cannot configure dictation");
+    }
+}
+
+static void select_password(const char *value) {
+    if (value ? setenv("OPENCHAMBER_LOCAL_UI_PASSWORD", value, 1) : unsetenv("OPENCHAMBER_LOCAL_UI_PASSWORD"))
+        fail("Cannot configure UI password");
+}
+
+static Password prepare_password(const char *file, const char *arg, const char *fallback,
+                                 const Record *previous, char generated[17]) {
+    const char *value = arg ? arg : fallback;
+    char buf[65537];
+    if (file) {
+        int fd = open(file, O_RDONLY|O_CLOEXEC|O_NONBLOCK);
+        struct stat st;
+        if (fd < 0 || fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size < 0 ||
+            st.st_size >= (off_t)sizeof buf || read(fd, buf, sizeof buf) != st.st_size ||
+            memchr(buf, 0, st.st_size)) fail("OPENCHAMBER_UI_PASSWORD_FILE must name a readable password file.");
+        close(fd);
+        buf[st.st_size] = 0;
+        value = buf;
+        size_t len = password_text(&value);
+        if (!len) fail("OPENCHAMBER_UI_PASSWORD_FILE contains a blank password.");
+        buf[value - buf + len] = 0;
+    } else if (!arg && previous && previous->version == recoverable_launch) {
+        value = resume_password(previous);
+    } else if (value) {
+        const char *check = value;
+        if (!password_text(&check)) {
+            if (!arg) fail("OPENCHAMBER_UI_PASSWORD is blank. Set a password or unset the variable.");
+            if (!*generated) random_text(generated, 16);
+            value = generated;
+        }
+    } else if (previous && previous->version == protected_launch) {
+        fail("Restart of an older instance requires --ui-password or OPENCHAMBER_UI_PASSWORD");
+    }
+    Password password = {.file = file, .sealed = -1};
+    if (value) {
+        password.value = strdup(value);
+        if (!password.value) fail("Cannot prepare UI password");
+        if (!file) seal_password(&password);
+    }
+    select_password(password.value);
+    return password;
+}
+
+static void validate_dist(void) {
+#ifdef __APPLE__
+    const char temporary[] = "/private/tmp/opencode/";
+#else
+    const char temporary[] = "/tmp/opencode/";
+#endif
+    const char *dist = getenv("OPENCHAMBER_LOCAL_DIST");
+    char canonical[PATH_MAX];
+    struct stat st;
+    if (!dist || !realpath(dist, canonical) || strcmp(dist, canonical) ||
+        stat(dist, &st) || !S_ISDIR(st.st_mode) || access(dist, X_OK))
+        fail("Expected an absolute canonical web distribution directory");
+    if (getenv("OPENCHAMBER_LOCAL_PERSISTENT")) {
+        char installed[PATH_MAX];
+        if (snprintf(installed, sizeof installed, "%s/../dist", bindir) >= PATH_MAX ||
+            lstat(installed, &st) || !S_ISDIR(st.st_mode) || !realpath(installed, canonical) || strcmp(dist, canonical))
+            fail("Use the web distribution installed with this server");
+        check_tree(dist, false, true, "UI unavailable: install outside shared writable directories such as /tmp");
+        if (snprintf(installed, sizeof installed, "%s/index.html", dist) >= PATH_MAX ||
+            lstat(installed, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 || access(installed, R_OK))
+            fail("UI unavailable: missing or unreadable dist/index.html");
+    } else if (strncmp(dist, temporary, sizeof temporary - 1)) {
+        fail("Disposable profiles require a web distribution under /tmp/opencode/");
+    }
+}
+
+static void validate_launch(int port, int previous) {
+    // Keep explicit browser ports aligned with web/bin/lib/cli-network.ts.
+    static const int unsafe[] = {
+        1,7,9,11,13,15,17,19,20,21,22,23,25,37,42,43,53,69,77,79,87,95,101,102,103,104,
+        109,110,111,113,115,117,119,123,135,137,139,143,161,179,389,427,465,512,513,514,515,
+        526,530,531,532,540,548,554,556,563,587,601,636,989,990,993,995,1719,1720,1723,
+        2049,3659,4045,5060,5061,6000,6566,6665,6666,6667,6668,6669,6697,10080
+    };
+    for (size_t i = 0; i < sizeof unsafe / sizeof *unsafe; ++i) {
+        if (port != unsafe[i]) continue;
+        char message[320];
+        snprintf(message, sizeof message, "OpenChamber serve cannot use port %d. Port %d is browser-unsafe "
+            "(ERR_UNSAFE_PORT) and is not supported for OpenChamber UI at http://127.0.0.1:%d/. "
+            "Use a safe port such as 3000, 5173, 8080, or a high ephemeral port.", port, port, port);
+        oc_error(2, message);
+    }
+    const char *dir = getenv("OPENCHAMBER_LOCAL_DIRECTORY");
+    const char *token = getenv("OPENCHAMBER_LOCAL_TOKEN");
+    const char *host = getenv("OPENCHAMBER_HOST");
+    if (!dir || *dir != '/' || !token || strlen(token) < 32 || access(launcher, X_OK) ||
+        access(server, X_OK) || (host && strcmp(host, "127.0.0.1")) ||
+        getenv("OPENCHAMBER_UI_PASSWORD") || getenv("OPENCHAMBER_UI_PASSWORD_FILE") ||
+        getenv("OPENCHAMBER_HANDOFF") || getenv("OPENCHAMBER_UPDATE_OWNER"))
+        fail("Expected local loopback configuration");
+    if (getenv("OPENCHAMBER_LOCAL_PERSISTENT") && (!owner || global_npm)) validate_dist();
+    if (protected_ui()) {
+        if (owner && !global_npm) fail("The npm update owner does not support local UI passwords");
+        if (!*getenv("OPENCHAMBER_LOCAL_UI_PASSWORD") ||
+            (!getenv("OPENCHAMBER_LOCAL_PERSISTENT") && strlen(getenv("OPENCHAMBER_LOCAL_UI_PASSWORD")) < 32) ||
+            getenv("OPENCHAMBER_LOCAL_BROWSER_SESSION") || getenv("OPENCODE_JWT_SECRET"))
+            fail("Expected a local UI password of at least 32 bytes without session overrides");
+        if (!getenv("OPENCHAMBER_LOCAL_PERSISTENT")) validate_dist();
+    }
+    if (chdir(dir)) fail("Cannot enter project directory");
+    if (previous > 0 && !original_directory(previous)) fail("Restart requires the original project directory");
+}
+
+static int available_port(int port) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0), reuse = 1;
+    struct sockaddr_in addr = {.sin_family=AF_INET, .sin_addr.s_addr=htonl(INADDR_LOOPBACK), .sin_port=htons(port)};
+    socklen_t len = sizeof addr;
+    if (fd < 0 || setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof reuse))
+        fail("Cannot check local port");
+    int rc = bind(fd, (struct sockaddr *)&addr, len);
+    if (rc && errno != EADDRINUSE) fail("Cannot bind local port");
+    if (!rc && getsockname(fd, (struct sockaddr *)&addr, &len)) fail("Cannot resolve local port");
+    close(fd);
+    return rc ? 0 : ntohs(addr.sin_port);
+}
+
+static void ensure_empty(int port) {
+    const char *suffix[] = {"pid", "json"};
+    for (int i = 0; i < 2; ++i) {
+        char path[64];
+        struct stat s;
+        snprintf(path, sizeof path, "openchamber-%d.%s", port, suffix[i]);
+        if (!fstatat(registry, path, &s, AT_SYMLINK_NOFOLLOW) || errno != ENOENT)
+            fail("Port already registered");
+    }
+}
+
+static int launch(int port, const LocalEnv *env, const Password *password) {
+    ensure_empty(port);
+    int output = log_file(port, true), gate[2];
+    int project = open(".", O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+    struct timespec now;
+    if (project < 0 || oc_pipe(gate, 0) || clock_gettime(CLOCK_REALTIME, &now))
+        fail("Cannot prepare launch");
+    Record rec = {
+        .version=password->value ? recoverable_launch : 2, .pending=1, .port=port, .root=file_id(profile), .registry=file_id(registry),
+        .project=file_id(project), .log=file_id(output), .offset=lseek(output, 0, SEEK_END),
+        .started=(long long)now.tv_sec * 1000 + now.tv_nsec / 1000000
+    };
+    rec.env = *env;
+    if (password->file) strcpy(rec.password_file, password->file);
+    else memcpy(rec.key, password->key, sizeof rec.key);
+    close(project);
+    if (rec.offset < 0) fail("Cannot seek local log");
+    char number[16];
+    snprintf(number, sizeof number, "%d", port);
+#ifdef __APPLE__
+    pin_image(&rec);
+    int pair[2], listener = control_socket(port, true);
+    if (listener < 0 || socketpair(AF_UNIX, SOCK_STREAM, 0, pair) || !oc_bounded(pair[0]))
+        fail("Cannot prepare daemon control");
+#endif
+    int pid = fork();
+    if (pid < 0) fail("Cannot fork local server");
+    if (!pid) {
+        close(gate[1]);
+        char ready;
+        // EOF if the CLI dies before committing the recovery record.
+        if (read(gate[0], &ready, 1) != 1 || ready != 'Y') _exit(125);
+        int input = open("/dev/null", O_RDONLY);
+        if (setsid() < 0 || dup2(input, 0) < 0 || dup2(output, 1) < 0 || dup2(output, 2) < 0)
+            _exit(126);
+#ifdef __APPLE__
+        if (dup2(listener, oc_listener) < 0 || dup2(pair[1], oc_input) < 0 ||
+            oc_close_from(oc_input + 1) || setenv("OPENCHAMBER_CLI_CONTROL", "1", 1)) _exit(126);
+#else
+        if (password->sealed >= 0 && dup2(password->sealed, restart_fd) < 0) _exit(126);
+        if (oc_close_from(password->sealed >= 0 ? restart_fd + 1 : 3)) _exit(126);
+#endif
+        restore_local(&rec.env);
+        execl(launcher, launcher, "--port", number, NULL);
+        _exit(127);
+    }
+    close(gate[0]);
+    if (password->sealed >= 0) close(password->sealed);
+    close(output);
+    rec.pid = pid;
+    rec.ticks = start_ticks(pid);
+    int fd = oc_exit_watch(pid);
+    if (!rec.ticks || fd < 0) fail("Cannot identify new process");
+    journal(&rec);
+    if (write(gate[1], "Y", 1) != 1) fail("Cannot release launch gate");
+    close(gate[1]);
+#ifdef __APPLE__
+    close(listener);
+    close(pair[1]);
+    // Let the launcher verify its manifest before sending a box larger
+    // than the socket buffer. An interrupted handoff fails before startup.
+    struct pollfd handshake = {pair[0], POLLIN, 0};
+    char ready;
+    size_t size = password->box_size;
+    if (poll(&handshake, 1, 30000) > 0 && oc_transfer(pair[0], &ready, 1, 0) &&
+        ready == 'Y' && oc_transfer(pair[0], &size, sizeof size, 1) && size)
+        oc_transfer(pair[0], password->box, size, 1);
+    close(pair[0]);
+#endif
+    bool ok = finish_start(&rec, fd);
+    close(fd);
+    if (!ok) waitpid(pid, NULL, 0);
+    return ok ? pid : 0;
+}
+
+static bool stop(Running *item) {
+#ifdef __APPLE__
+    int fd = control_request(&item->record, 'S');
+    if (fd < 0) return false;
+    close(fd);
+#else
+    if (!matches(&item->record) ||
+        (pidfd_send_signal(item->fd, SIGTERM, NULL, 0) && errno != ESRCH)) return false;
+#endif
+    for (int i = 0; i < 500; ++i) {
+        oc_tick();
+        if (exited(item->fd, 20)) {
+            forget(&item->record);
+            close(item->fd);
+            return true;
+        }
+    }
+    return false;
+}
+
+static int compare_ports(const void *a, const void *b) {
+    const Running *x = a, *y = b;
+    return x->record.port - y->record.port;
+}
+
+static int compare_started(const void *a, const void *b) {
+    const Running *x = a, *y = b;
+    if (x->record.started == y->record.started) return compare_ports(a, b);
+    return x->record.started < y->record.started ? -1 : 1;
+}
+
+static size_t discover(Running **items, int target) {
+    DIR *dir = fdopendir(dup(profile));
+    if (!dir) fail("Cannot scan local instances");
+    size_t count = 0;
+    struct dirent *entry;
+    for (;;) {
+        errno = 0;
+        entry = readdir(dir);
+        if (!entry) {
+            if (errno) fail("Cannot list local instances");
+            break;
+        }
+        int port;
+        char name[64];
+        if (sscanf(entry->d_name, ".cli-%5d", &port) != 1 || port < 1 || port > 65535 ||
+            (target >= 0 && target != port)) continue;
+        snprintf(name, sizeof name, ".cli-%d.state", port);
+        if (strcmp(entry->d_name, name)) continue;
+        if (count >= SIZE_MAX / sizeof **items) fail("Too many local instances");
+        Running *next = realloc(*items, (count + 1) * sizeof **items);
+        if (!next) fail("Too many local instances");
+        *items = next;
+        next[count++].record.port = port;
+    }
+    closedir(dir);
+    size_t alive = 0;
+    for (size_t i = 0; i < count; ++i) {
+        Record record;
+        int fd = lookup((*items)[i].record.port, &record);
+        if (fd >= 0) (*items)[alive++] = (Running){.record=record, .fd=fd};
+    }
+    return alive;
+}
+
+static int parse_port(const char *s) {
+    const char *original = s;
+    if (!s || (*s == '-' && (!s[1] || strspn(s+1, "0123456789") != strlen(s+1))))
+        oc_error(2, "Missing value for --port.");
+    size_t len = trimmed(&s);
+    if (!len) oc_error(2, "Missing value for --port.");
+    long port = strtol(s, NULL, 10);
+    size_t sign = *s == '-';
+    if (len == sign || strspn(s + sign, "0123456789") != len - sign) {
+        char *error;
+        if (asprintf(&error, "Invalid port value: %s", original) < 0) fail("Out of memory");
+        oc_error(2, error);
+    }
+    if (port < 1 || port > 65535) {
+        char error[80];
+        snprintf(error, sizeof error, "Invalid port value: %ld", port);
+        oc_error(2, error);
+    }
+    return (int)port;
+}
+
+static int parse_lines(const char *s) {
+    long n = s ? strtol(s, NULL, 10) : 0;
+    return n > 0 && n <= INT_MAX ? (int)n : 200;
+}
+
+int main(int argc, char **argv) {
+    umask(077);
+#ifdef __APPLE__
+    unsetenv("OPENCHAMBER_CLI_CONTROL");
+    if (argc == 5 && !strcmp(argv[1], "--session-accepted"))
+        return accepted(atoi(argv[2]), atoi(argv[3]), atoi(argv[4])) ? 0 : 1;
+#endif
+    bool json = false, quiet = false, all = false, follow = true, foreground = false, daemon = false;
+    const char *bind_host = "127.0.0.1";
+    int target = -1, lines = 200;
+    const char *cmd = NULL, *password = NULL;
+    char generated[17] = "";
+    for (int i = 1; i < argc; ++i) {
+        if (!strcmp(argv[i], "--json")) json = true;
+        if (!strcmp(argv[i], "--quiet") || !strcmp(argv[i], "-q")) quiet = true;
+    }
+    oc_output_init(json, quiet);
+    // The dev launcher owns the process and waits for its listening line.
+    // Keep its PID, session and stderr instead of registering a daemon.
+    if (argc == 3 && !strcmp(argv[1], "--dev-server")) {
+        int port = parse_port(argv[2]);
+        if (!protected_ui() || getenv("OPENCHAMBER_LOCAL_PERSISTENT"))
+            fail("Development requires a disposable profile and a local UI password");
+        paths();
+        validate_launch(port, 0);
+        char number[16];
+        snprintf(number, sizeof number, "%d", port);
+        execl(launcher, launcher, "--port", number, NULL);
+        fail("Cannot start development server");
+    }
+    // Internal snapshot for the sibling session helper. Reuse lifecycle
+    // validation under both locks without changing public status output.
+    if ((argc == 2 || argc == 3) && !strcmp(argv[1], "--session-owners")) {
+        int port = argc == 3 ? parse_port(argv[2]) : -1;
+        resolve_data_dir();
+        paths();
+        Running *live = NULL;
+        size_t count = discover(&live, port);
+        if (count > 1) qsort(live, count, sizeof *live, compare_ports);
+        putchar('[');
+        for (size_t i = 0; i < count; ++i) {
+            const Record *r = &live[i].record;
+            printf("%s{\"port\":%d,\"pid\":%d,\"identity\":\"%llu:%llu:%llu:%llu:%llu\"%s}",
+                   i ? "," : "", r->port, r->pid, r->ticks,
+                   (unsigned long long)r->root.dev, (unsigned long long)r->root.ino,
+                   (unsigned long long)r->registry.dev, (unsigned long long)r->registry.ino,
+                   r->version >= protected_launch ? ",\"protected\":true" : "");
+        }
+        puts("]");
+        return 0;
+    }
+    for (int i = 1; i < argc; ++i) {
+        const char *arg = argv[i];
+        if (!strcmp(arg, "--foreground")) { foreground = true; continue; }
+        if (!strcmp(arg, "--daemon")) { daemon = true; continue; }
+        if (!strcmp(arg, "--json") || !strcmp(arg, "--quiet") || !strcmp(arg, "-q")) continue;
+        if (!strcmp(arg, "--version") || !strcmp(arg, "-v")) {
+            puts(json ? "{\"version\":\"" OC_VERSION "\"}" : OC_VERSION);
+            return 0;
+        }
+        if (!strcmp(arg, "--help") || !strcmp(arg, "-h") || !strcmp(arg, "help")) {
+            const char *help = "Usage: openchamber [command] [options]\n\n"
+                "Commands: start, serve, status, restart, stop, logs, session, schedule, models, projects\n\n"
+                "  -p, --port <port>       Local port (default: 3000)\n"
+                "  --foreground           Run serve under a process supervisor\n"
+                "  --host <IPv4>           Foreground address (default: 127.0.0.1). Network access requires a UI password.\n"
+                "  --ui-password [value]   Protect browser access. Omit the value to generate a password.\n"
+                "  --json                  Print JSON\n  -q, --quiet              Print only the result\n"
+                "  -v, --version           Show version\n  -h, --help              Show help\n\n"
+                "OPENCHAMBER_UI_PASSWORD sets the browser password. OPENCHAMBER_UI_PASSWORD_FILE takes precedence.";
+            if (json) { fputs("{\"help\":", stdout); oc_quote(help, strlen(help)); puts("}"); }
+            else puts(help);
+            return 0;
+        }
+        if (!strcmp(arg, "--ui-password")) {
+            password = i+1 < argc && argv[i+1][0] != '-' ? argv[++i] : "";
+            continue;
+        }
+        if (!strncmp(arg, "--ui-password=", 14)) { password = arg + 14; continue; }
+        if (!strcmp(arg, "--host") || !strncmp(arg, "--host=", 7)) {
+            bind_host = arg[6] ? arg + 7 : argv[++i];
+            struct in_addr address;
+            if (bind_host && !strcmp(bind_host, "localhost")) bind_host = "127.0.0.1";
+            if (!bind_host || inet_pton(AF_INET, bind_host, &address) != 1)
+                oc_error(2, "Expected an IPv4 address for --host");
+            continue;
+        }
+        if (!strcmp(arg, "--port") || !strcmp(arg, "-p")) target = parse_port(argv[++i]);
+        else if (!strncmp(arg, "--port=", 7)) target = parse_port(arg + 7);
+        else if (!strcmp(arg, "--plain")) oc_plain();
+        else if (!strcmp(arg, "--no-follow")) follow = false;
+        else if (!strcmp(arg, "--all")) all = true;
+        else if (!strcmp(arg, "--lines")) lines = parse_lines(i+1 < argc && argv[i+1][0] != '-' ? argv[++i] : NULL);
+        else if (!strncmp(arg, "--lines=", 8)) lines = parse_lines(arg + 8);
+        else if (!cmd && (!strcmp(arg, "session") || !strcmp(arg, "schedule") || !strcmp(arg, "models") || !strcmp(arg, "projects"))) {
+            char path[PATH_MAX];
+            char *self = cli_path();
+            if (!self || strlen(self) >= sizeof path) fail("Cannot locate native CLI");
+            strcpy(path, self);
+            char *base = strrchr(path, '/');
+            const char helper[] = "/../libexec/oc-session-cli";
+            if (!base || base - path + sizeof helper > sizeof path) fail("Invalid CLI path");
+            memcpy(base, helper, sizeof helper);
+            execv(path, argv);
+            fail("Cannot start session CLI");
+        }
+        else if (!cmd && *arg != '-') cmd = arg;
+        else oc_error(2, "Unsupported local option");
+    }
+    bool start = !cmd || !strcmp(cmd, "start") || !strcmp(cmd, "serve");
+    if (foreground && (daemon || !cmd || strcmp(cmd, "serve")))
+        oc_error(2, "Use --foreground with serve and without --daemon");
+    bool custom_host = strcmp(bind_host, "127.0.0.1") != 0;
+    if (custom_host && !foreground) oc_error(2, "Use --host with serve --foreground");
+    if (unsetenv("OPENCHAMBER_FOREGROUND_BIND")) fail("Cannot clear foreground address");
+    bool restart = cmd && !strcmp(cmd, "restart");
+    bool show_logs = cmd && !strcmp(cmd, "logs");
+    if (!start && !restart && !show_logs && strcmp(cmd, "stop") && strcmp(cmd, "status"))
+        oc_unknown(cmd, NULL);
+    if (!show_logs && (all || !follow || lines != 200)) oc_error(2, "Expected logs command");
+    resolve_data_dir();
+    paths();
+    const char *fallback = getenv("OPENCHAMBER_UI_PASSWORD");
+    if (!fallback) fallback = getenv("OPENCHAMBER_LOCAL_UI_PASSWORD");
+    const char *file = getenv("OPENCHAMBER_UI_PASSWORD_FILE");
+    char absolute[PATH_MAX];
+    if (start || restart) {
+        if (file) {
+            char cwd[PATH_MAX];
+            if (!*file || strlen(file) >= PATH_MAX) fail("Invalid OPENCHAMBER_UI_PASSWORD_FILE");
+            if (*file != '/') {
+                if (!getcwd(cwd, sizeof cwd) || snprintf(absolute, sizeof absolute, "%s/%s", cwd, file) >= PATH_MAX)
+                    fail("Cannot resolve OPENCHAMBER_UI_PASSWORD_FILE");
+                file = absolute;
+            }
+        }
+        unsetenv("OPENCHAMBER_UI_PASSWORD");
+        unsetenv("OPENCHAMBER_UI_PASSWORD_FILE");
+        launch_settings();
+    }
+    Running *instances = NULL;
+    size_t n = discover(&instances, show_logs || start ? -1 : target);
+    if (n > 1) qsort(instances, n, sizeof *instances, show_logs && !all ? compare_started : compare_ports);
+    if (start) {
+        Password selected = prepare_password(file, password, fallback, NULL, generated);
+        int port = target < 0 ? 3000 : target;
+        validate_launch(port, 0);
+        int existing = 0;
+        for (size_t i = 0; i < n; ++i)
+            if (instances[i].record.port == port) existing = instances[i].record.pid;
+        // The server checks network policy before binding the exact interface.
+        // A loopback port probe cannot determine availability on that interface.
+        if (!custom_host && port && (existing || !available_port(port))) {
+            if (target >= 0) {
+                char error[128];
+                if (existing) snprintf(error, sizeof error, "OpenChamber is already running on port %d (PID: %d)", port, existing);
+                else snprintf(error, sizeof error, "Port %d is already in use by another process.", port);
+                fail(error);
+            }
+            oc_reassigned(existing);
+            port = 0;
+        }
+        oc_starting(port, protected_ui());
+        if (!custom_host && !port) {
+            port = available_port(0);
+            if (!port) fail("No local port available");
+        }
+        if (foreground) {
+            if (*generated) fail("Set an explicit UI password for foreground mode");
+            if (custom_host && !protected_ui()) fail("Network access requires a UI password");
+            if (setenv("OPENCHAMBER_FOREGROUND_BIND", bind_host, 1)) fail("Cannot set foreground address");
+            // The supervisor owns this PID, its logs and restart policy. The
+            // profile locks and password recovery descriptor close on exec.
+            char number[16];
+            snprintf(number, sizeof number, "%d", port);
+            execl(launcher, launcher, "--port", number, NULL);
+            fail("Cannot start foreground server");
+        }
+        LocalEnv env = {0};
+        capture_local(&env);
+        int pid = launch(port, &env, &selected);
+        if (!pid) fail("Local server failed to start. Check the server log.");
+        oc_started(port, pid, protected_ui(), *generated ? generated : NULL);
+        return 0;
+    }
+    OcInstance *items = calloc(n ? n : 1, sizeof *items);
+    if (!items) fail("Cannot prepare local instance list");
+    for (size_t i = 0; i < n; ++i) {
+        Record *rec = &instances[i].record;
+        items[i] = (OcInstance){.port=rec->port, .pid=rec->pid, .to_port=rec->port,
+                                .password=rec->version >= protected_launch};
+        if (restart) {
+            instances[i].password = prepare_password(*rec->password_file ? rec->password_file : file,
+                                                     password, fallback, rec, generated);
+            items[i].password = protected_ui();
+            validate_launch(rec->port, rec->pid);
+            if (rec->version == 1) capture_local(&rec->env);
+        }
+    }
+    if (show_logs) {
+        close(profile);
+        close(registry);
+        oc_logs(data_dir, items, n, target, all, follow, lines ? lines : 200);
+    } else if (!strcmp(cmd, "status")) oc_status(items, n);
+    else {
+        oc_begin(restart);
+        for (size_t i = 0; i < n; ++i) {
+            oc_progress(restart, items[i].port, items[i].pid);
+            if (restart) select_password(instances[i].password.value);
+            if (!stop(&instances[i])) items[i].error = "Could not stop local server";
+            else if (restart && !launch(items[i].port, &instances[i].record.env, &instances[i].password))
+                items[i].error = "Could not restart local server";
+            oc_result(restart, items[i]);
+        }
+        oc_finish(restart, items, n, target, *generated && n ? generated : NULL);
+    }
+    return 0;
+}

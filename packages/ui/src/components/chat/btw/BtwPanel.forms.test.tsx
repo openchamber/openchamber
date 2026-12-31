@@ -13,7 +13,7 @@ import { I18nProvider } from '@/lib/i18n';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { ThemeSystemContext, type ThemeContextValue } from '@/contexts/theme-system-context';
 import { getDefaultTheme } from '@/lib/theme/themes';
-import { createWebAPIs } from '../../../../../web/src/api/index';
+import { createWebAPIs } from '../../../../browser/src/api/index';
 import { ChatColumnSessionContext } from '../chatColumnSession';
 import { resetFormDrafts } from '../formDrafts';
 import type { BtwPanelState } from './useBtwPanelState';
@@ -46,8 +46,6 @@ const themeContext: ThemeContextValue = {
   importTheme: unexpectedThemeChange,
   deleteImportedTheme: unexpectedThemeChange,
   customThemeIds: [],
-  isSystemPreference: false,
-  setSystemPreference: unexpectedThemeChange,
   themeMode: 'light',
   setThemeMode: unexpectedThemeChange,
   lightThemeId: theme.metadata.id,

@@ -1,0 +1,327 @@
+namespace core
+
+priv fn route_present(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = core.napi.js_type(c.env, value)?
+    kind != .Undefined && kind != .Null
+}
+
+priv fn route_or(c: Call, value: u64, fallback: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_truthy(c.env, value)? { value } else { fallback }
+}
+
+priv fn route_same(c: Call, a: u64, b: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_same(c.env, c.get(a, "providerID")?, c.get(b, "providerID")?)? &&
+        core.napi.js_same(c.env, c.get(a, "modelID")?, c.get(b, "modelID")?)?
+}
+
+priv fn route_rank(c: Call, category: u64, builtins: u64) -> i64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, c.get(category, "builtin")?)? { return -1 }
+    let id = c.get(category, "id")?
+    for i in 0..other_length(c, builtins)? {
+        if core.napi.js_same(c.env, c.get(core.napi.js_at(c.env, builtins, i.to_u32())?, "id")?, id)? { return i.to_i64() }
+    }
+    -1
+}
+
+// Keeps the previous model's prompt cache only when its category is stronger than the chosen one.
+pub fn route_hold(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let builtins = c.arg(1)
+    let chosen = c.get(input, "chosen")?
+    let current = c.get(input, "current")?
+    if !core.napi.js_truthy(c.env, chosen)? || !core.napi.js_truthy(c.env, current)? { return c.null() }
+    let rank = route_rank(c, chosen, builtins)?
+    if rank < 0 { return c.null() }
+    let fallback = c.get(c.get(input, "fallback")?, "model")?
+    if route_same(c, dispatch_default(c, c.get(chosen, "model")?, fallback)?, current)? { return c.null() }
+    let composer = route_or(c, c.get(input, "composerAgent")?, c.null())?
+    let agent = route_or(c, c.get(chosen, "agent")?, composer)?
+    let held = c.null()
+    let best: i64 = -1
+    let rows = c.get(input, "categories")?
+    for i in 0..other_length(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        let level = route_rank(c, row, builtins)?
+        if level <= best { continue }
+        if !route_same(c, dispatch_default(c, c.get(row, "model")?, fallback)?, current)? { continue }
+        if !core.napi.js_same(c.env, route_or(c, c.get(row, "agent")?, composer)?, agent)? { continue }
+        held = row
+        best = level
+    }
+    if best > rank { held } else { c.null() }
+}
+
+pub fn route_warm(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ttl = 300000.0
+    let warming = c.arg(0)
+    if !core.napi.js_truthy(c.env, warming)? { return c.number(ttl)? }
+    let duration = 1800000.0
+    let raw = if core.napi.js_type(c.env, warming)? == .Object { c.get(warming, "duration")? } else { c.undefined() }
+    if core.napi.js_truthy(c.env, raw)? {
+        let text = c.text(c.method(c.method(raw, "trim", [])?, "toLowerCase", [])?)?
+        let parts = other_match(c, text, r"^(\d+(?:\.\d+)?)\s*([a-z]+)$")?
+        if core.napi.js_truthy(c.env, parts)? {
+            let unit = match c.text(core.napi.js_at(c.env, parts, 2)?)? {
+                "ms" | "millis" | "millisecond" | "milliseconds" => 1.0,
+                "s" | "second" | "seconds" => 1000.0,
+                "m" | "minute" | "minutes" => 60000.0,
+                "h" | "hour" | "hours" => 3600000.0,
+                _ => 0.0,
+            }
+            let count = c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [core.napi.js_at(c.env, parts, 1)?])?
+            let total = c.number(core.napi.js_f64(c.env, count)? * unit)?
+            let finite = core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [total])?)?
+            if finite && core.napi.js_f64(c.env, total)? > 0.0 { duration = core.napi.js_f64(c.env, total)? }
+        }
+    }
+    c.number(duration + ttl)?
+}
+
+priv fn route_usable(c: Call, keys: u64, source: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let key = match source {
+        "zen-promo" => "zenPromotionActive",
+        "zen-key" => "zenKey",
+        "openrouter" => "openrouterKey",
+        "vercel" => "vercelKey",
+        "gemini" => "geminiKey",
+        "typesafe" => "typesafeKey",
+        "custom" => "customEndpoint",
+        _ => return source == "off",
+    }
+    core.napi.js_truthy(c.env, c.get(keys, key)?)?
+}
+
+pub fn route_classifier(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let keys = c.arg(0)
+    let ids = c.arg(1)
+    let selected = c.get(keys, "selected")?
+    if !route_present(c, selected)? { selected = c.string(if route_usable(c, keys, "typesafe")? { "typesafe" } else { "off" })? }
+    let name = c.text(selected)?
+    let effective = c.null()
+    if name != "off" {
+        if route_usable(c, keys, name)? { effective = selected } else {
+            for source in ["typesafe", "custom", "openrouter", "vercel", "zen-key"] {
+                if route_usable(c, keys, source)? { effective = c.string(source)?; break }
+            }
+        }
+    }
+    let rows: Vec<u64> = []
+    for i in 0..other_length(c, ids)? {
+        let id = core.napi.js_at(c.env, ids, i.to_u32())?
+        let row = c.object()?
+        c.set(row, "id", id)?
+        c.set(row, "usable", c.boolean(route_usable(c, keys, c.text(id)?)?))?
+        rows.push(row)
+    }
+    let result = c.object()?
+    c.set(result, "selected", selected)?
+    c.set(result, "effective", effective)?
+    c.set(result, "sources", core.napi.js_list(c.env, rows)?)?
+    result
+}
+
+priv fn route_legacy_source(c: Call, source: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, source)? == .Null { return true }
+    let id = c.text(source)?
+    id == "zen-promo" || id == "zen-key" || id == "typesafe"
+}
+
+pub fn route_legacy(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    if !route_legacy_source(c, c.get(state, "selected")?)? || !route_legacy_source(c, c.get(state, "effective")?)? { return c.null() }
+    let sources = c.get(state, "sources")?
+    let rows: Vec<u64> = []
+    for i in 0..other_length(c, sources)? {
+        let row = core.napi.js_at(c.env, sources, i.to_u32())?
+        if route_legacy_source(c, c.get(row, "id")?)? { rows.push(row) }
+    }
+    let result = pref_copy(c, state)?
+    c.set(result, "sources", core.napi.js_list(c.env, rows)?)?
+    result
+}
+
+pub fn route_endpoint(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let source = c.text(c.arg(0))?
+    let keys = c.arg(1)
+    let names = c.arg(2)
+    let headers = c.object()?
+    let result = c.object()?
+    if source == "custom" {
+        let endpoint = c.get(keys, "customEndpoint")?
+        let key = c.get(endpoint, "key")?
+        if core.napi.js_truthy(c.env, key)? { c.set(headers, "authorization", c.method(c.string("Bearer ")?, "concat", [key])?)? }
+        c.set(result, "url", c.get(endpoint, "url")?)?
+        c.set(result, "model", c.get(endpoint, "model")?)?
+        c.set(result, "headers", headers)?
+        let format = c.get(endpoint, "format")?
+        if core.napi.js_truthy(c.env, format)? { c.set(result, "format", format)? }
+        return result
+    }
+    let url = "ZEN_JEV_API_URL"
+    let model = "ZEN_JEV_MODEL"
+    let key = ""
+    match source {
+        "typesafe" => { url = "JEV_API_URL"; model = "JEV_MODEL"; key = "typesafeKey" }
+        "openrouter" => { url = "OPENROUTER_JEV_API_URL"; model = "OPENROUTER_JEV_MODEL"; key = "openrouterKey" }
+        "vercel" => { url = "VERCEL_JEV_API_URL"; model = "VERCEL_JEV_MODEL"; key = "vercelKey" }
+        "gemini" => { url = "GEMINI_DECISIONS_API_URL"; model = "GEMINI_DECISIONS_MODEL" }
+        "zen-key" => { model = "ZEN_JEV_PAID_MODEL"; key = "zenKey" }
+        _ => {}
+    }
+    let gemini = source == "gemini"
+    if key != "" { c.set(headers, "authorization", c.method(c.string("Bearer ")?, "concat", [c.get(keys, key)?])?)? }
+    if gemini { c.set(headers, "x-goog-api-key", c.get(keys, "geminiKey")?)? }
+    if url == "ZEN_JEV_API_URL" { c.set(headers, "x-opencode-client", c.get(names, "ZEN_CLIENT_ID")?)? }
+    let id = c.get(names, model)?
+    c.set(result, "url", c.get(names, url)?)?
+    c.set(result, "model", if gemini { dispatch_default(c, c.get(keys, "geminiModel")?, id)? } else { id })?
+    c.set(result, "headers", headers)?
+    if gemini { c.set(result, "format", c.string("gemini")?)? }
+    result
+}
+
+priv fn route_category(c: Call, id: u64, builtin: u64, entry: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.object()?
+    c.set(row, "id", id)?
+    c.set(row, "builtin", c.boolean(route_present(c, builtin)?))?
+    c.set(row, "enabled", c.boolean(!core.napi.js_is_true(c.env, pref_get(c, entry, "disabled")?)?))?
+    for key in ["name", "description"] { c.set(row, key, dispatch_default(c, pref_get(c, entry, key)?, pref_get(c, builtin, key)?)?)? }
+    for key in ["model", "variant", "agent"] { c.set(row, key, dispatch_default(c, pref_get(c, entry, key)?, c.null())?)? }
+    row
+}
+
+pub fn route_effective(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let file = c.arg(0)
+    let builtins = c.arg(1)
+    let overrides = dispatch_default(c, pref_get(c, file, "categories")?, c.object()?)?
+    let rows: Vec<u64> = []
+    for i in 0..other_length(c, builtins)? {
+        let builtin = core.napi.js_at(c.env, builtins, i.to_u32())?
+        let id = c.get(builtin, "id")?
+        let entry = c.get(overrides, c.text(id)?)?
+        if core.napi.js_truthy(c.env, entry)? {
+            if !dispatch_flag(c, entry, "builtin")? || dispatch_flag(c, entry, "deleted")? { continue }
+        }
+        rows.push(route_category(c, id, builtin, entry)?)
+    }
+    for id in pref_keys(c, overrides)? {
+        let entry = c.get(overrides, id)?
+        if !dispatch_flag(c, entry, "builtin")? { rows.push(route_category(c, c.string(id)?, c.undefined(), entry)?) }
+    }
+    let result = c.object()?
+    c.set(result, "enabled", dispatch_default(c, pref_get(c, file, "enabled")?, c.boolean(false))?)?
+    let fallback = pref_get(c, file, "fallback")?
+    if core.napi.js_truthy(c.env, fallback)? {
+        let copy = c.object()?
+        c.set(copy, "model", c.get(fallback, "model")?)?
+        c.set(copy, "variant", dispatch_default(c, c.get(fallback, "variant")?, c.null())?)?
+        fallback = copy
+    } else { fallback = c.null() }
+    c.set(result, "fallback", fallback)?
+    let defaults = c.arg(2)
+    c.set(result, "minConfidence", dispatch_default(c, pref_get(c, file, "minConfidence")?, c.get(defaults, "DEFAULT_MIN_CONFIDENCE")?)?)?
+    c.set(result, "preserveCache", dispatch_default(c, pref_get(c, file, "preserveCache")?, c.get(defaults, "DEFAULT_PRESERVE_CACHE")?)?)?
+    let safety = c.object()?
+    c.set(safety, "enabled", c.boolean(false))?
+    c.set(safety, "threshold", c.get(defaults, "DEFAULT_SAFETY_THRESHOLD")?)?
+    c.set(result, "safetyNet", dispatch_default(c, pref_get(c, file, "safetyNet")?, safety)?)?
+    c.set(result, "categories", core.napi.js_list(c.env, rows)?)?
+    result
+}
+
+priv fn route_copy(c: Call, from: u64, to: u64, keys: Vec<str>) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in keys {
+        let value = c.get(from, key)?
+        if core.napi.js_truthy(c.env, value)? { c.set(to, key, value)? }
+    }
+}
+
+pub fn route_stored(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let config = c.arg(0)
+    let builtins = c.arg(1)
+    let rows = c.get(config, "categories")?
+    let entries = c.object()?
+    for i in 0..other_length(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        let id = c.get(row, "id")?
+        let builtin = pool_find(c, builtins, "id", id)?
+        let known = core.napi.js_truthy(c.env, builtin)?
+        let native = core.napi.js_truthy(c.env, c.get(row, "builtin")?)?
+        if native != known { continue }
+        let entry = c.object()?
+        c.set(entry, "builtin", c.boolean(native))?
+        let disabled = !core.napi.js_truthy(c.env, c.get(row, "enabled")?)?
+        if native && disabled { c.set(entry, "disabled", c.boolean(true))? }
+        for key in ["name", "description"] {
+            let value = c.get(row, key)?
+            if !native || !core.napi.js_same(c.env, value, c.get(builtin, key)?)? { c.set(entry, key, value)? }
+        }
+        if !native && disabled { c.set(entry, "disabled", c.boolean(true))? }
+        route_copy(c, row, entry, ["model", "variant", "agent"])?
+        if !native || pref_keys(c, entry)?.len() > 1 { c.set(entries, c.text(id)?, entry)? }
+    }
+    for i in 0..other_length(c, builtins)? {
+        let id = c.get(core.napi.js_at(c.env, builtins, i.to_u32())?, "id")?
+        if core.napi.js_truthy(c.env, pool_find(c, rows, "id", id)?)? { continue }
+        let entry = c.object()?
+        c.set(entry, "builtin", c.boolean(true))?
+        c.set(entry, "deleted", c.boolean(true))?
+        c.set(entries, c.text(id)?, entry)?
+    }
+    let result = c.object()?
+    c.set(result, "version", c.number(1.0)?)?
+    for key in ["enabled", "minConfidence", "preserveCache", "safetyNet"] { c.set(result, key, c.get(config, key)?)? }
+    let fallback = c.get(config, "fallback")?
+    if core.napi.js_truthy(c.env, fallback)? {
+        let copy = c.object()?
+        c.set(copy, "model", c.get(fallback, "model")?)?
+        route_copy(c, fallback, copy, ["variant"])?
+        c.set(result, "fallback", copy)?
+    }
+    if !pref_keys(c, entries)?.is_empty() { c.set(result, "categories", entries)? }
+    result
+}
+
+pub fn route_issue(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let levels = c.arg(1)
+    for i in 0..other_length(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        let id = c.get(row, "id")?
+        for j in 0..i {
+            if core.napi.js_same(c.env, c.get(core.napi.js_at(c.env, rows, j.to_u32())?, "id")?, id)? {
+                return c.method(c.string("Duplicate category id ")?, "concat", [id])?
+            }
+        }
+        let variant = c.get(row, "variant")?
+        if !core.napi.js_truthy(c.env, variant)? { continue }
+        if core.napi.js_is_true(c.env, c.method(levels, "includes", [variant])?)? { continue }
+        if !core.napi.js_truthy(c.env, other_match(c, c.text(variant)?, r"^[\w.-]+$")?)? {
+            return c.method(c.string("Invalid variant for ")?, "concat", [id])?
+        }
+    }
+    c.undefined()
+}
+
+priv fn route_merge_command(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? != .Text { return false }
+    let flags = r"(?:\s+--?[\w-]+(?:=[^\s;&|]+|\s+(?!pr\s|mr\s|merge\s|api\s)[^\s;&|-][^\s;&|]*)?)*"
+    let start = r#"(?:^|[;&|\n(`"'/]\s*|\s)(?:gh"#
+    let pattern = std.text.join([start, r"\s+pr\s+merge|glab", r"\s+mr\s+merge|hub", r"\s+merge|gh",
+        r"\s+api\s+(?:[^\s;&|]+\s+)*?[^\s;&|]*\/(?:pulls|merge_requests)\/\d+\/merge)(?![\w-])"], flags)
+    core.napi.js_truthy(c.env, other_match(c, c.text(value)?, pattern)?)?
+}
+
+pub fn route_merge(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let action = c.arg(0)
+    let kind = c.text(c.get(action, "type")?)?
+    let data = c.get(action, "metadata")?
+    if kind == "bash" { return c.boolean(route_merge_command(c, c.get(data, "command")?)?) }
+    if kind == "edit" || kind == "webfetch" { return c.boolean(false) }
+    if route_merge_command(c, c.get(data, "code")?)? { return c.boolean(true) }
+    let tool = c.get(data, "tool")?
+    let name = if core.napi.js_type(c.env, tool)? == .Text && core.napi.js_truthy(c.env, tool)? { c.text(tool)? } else { kind }
+    let lower = c.text(c.method(c.string(name)?, "toLowerCase", [])?)?
+    c.boolean(core.napi.js_truthy(c.env, other_match(c, lower,
+        r"merge_?(?:pull|merge)_?request|(?:pull|merge)_?request_?merge|(?:^|[_.-])merge_?(?:pr|mr)(?:$|[_.-])")?)?)
+}

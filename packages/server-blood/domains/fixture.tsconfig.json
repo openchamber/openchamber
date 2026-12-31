@@ -1,0 +1,10 @@
+{
+  "compilerOptions": {
+    "paths": {
+      "psychoscript": ["../../web/node_modules/psychoscript/dist/index.js", "../../../node_modules/.bun/node_modules/psychoscript/dist/index.js"],
+      "*": ["../../../node_modules/.bun/node_modules/*"],
+      "@openchamber/*": ["../../*/src/index.ts"],
+      "@openchamber/sdk/schemas": ["../../sdk/src/schemas.ts"]
+    }
+  }
+}

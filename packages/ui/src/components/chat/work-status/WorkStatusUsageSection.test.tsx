@@ -21,7 +21,7 @@ const loadUsageSection = async () => (await import('./WorkStatusUsageSection')).
 const isRemoteLogo = (url: URL) => url.origin === 'https://models.dev' && url.pathname.startsWith('/logos/');
 
 const withWebRuntime = async (node: React.ReactNode) => {
-  const { createWebAPIs } = await import('../../../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../../../browser/src/api/index');
   return <RuntimeAPIContext.Provider value={createWebAPIs()}><I18nProvider>{node}</I18nProvider></RuntimeAPIContext.Provider>;
 };
 
@@ -228,7 +228,7 @@ test('provider folds are independent, remembered, and leave the active headline 
           target.dispatchEvent(new window.MouseEvent('mouseover', { bubbles: true }));
           row?.dispatchEvent(new window.MouseEvent('mouseenter'));
           target.dispatchEvent(new window.MouseEvent('mousemove', { bubbles: true }));
-          jest.advanceTimersByTime(300);
+          jest.advanceTimersByTime(400);
         });
       } finally {
         jest.useRealTimers();
@@ -744,5 +744,31 @@ test("picking relative reset times turns the row's clock time into a countdown",
     useUIStore.setState(previousUI);
     useQuotaStore.setState(previousQuota);
     useConfigStore.setState({ currentProviderId: previousProvider });
+  }
+});
+
+test('a long folded provider name can shrink so it truncates before the value', async () => {
+  const { root, container, close } = mountUsage();
+  const WorkStatusUsageSection = await loadUsageSection();
+  const previousQuota = useQuotaStore.getState();
+  const previousUI = useUIStore.getState();
+  const load = spyOn(useQuotaStore.getState(), 'ensureLoadedForRuntime').mockImplementation(async () => {});
+  try {
+    useUIStore.setState({ workStatusExpandedSections: { usage: true } });
+    useQuotaStore.setState({ savedDropdownProviderIds: ['ext-codebuddy-usage'] });
+    seedScope({
+      extensionProviders: [{ id: 'ext-codebuddy-usage', name: 'CodeBuddy Usage', icon: 'cup', guestId: 'codebuddy-usage', providers: [] }],
+      results: [usageAnswer('ext-codebuddy-usage', 'CodeBuddy Usage')],
+    });
+    await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection directory={null} />)));
+    const name = Array.from(container.querySelectorAll('span')).find((candidate) => candidate.textContent === 'CodeBuddy Usage');
+    expect(name).toBeDefined();
+    expect(name?.className).toContain('min-w-0');
+    expect(name?.className).not.toContain('shrink-0');
+  } finally {
+    await close();
+    load.mockRestore();
+    useUIStore.setState(previousUI);
+    useQuotaStore.setState(previousQuota);
   }
 });

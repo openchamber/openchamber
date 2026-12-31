@@ -1,0 +1,37 @@
+namespace core
+
+priv fn squad_now(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(core.napi.js_global(c.env, "Date")?, "now", [])?
+}
+
+priv fn squad_replace(c: Call, value: u64, pattern: str, flags: str, replacement: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let regex = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string(pattern)?, c.string(flags)?])?
+    c.method(value, "replace", [regex, c.string(replacement)?])?
+}
+
+priv fn squad_compact(c: Call, text: u64, size: f64, points: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let clean = squad_replace(c, text, r"\s+", "g", " ")?
+    let input = if points { c.method(core.napi.js_global(c.env, "Array")?, "from", [clean])? } else { clean }
+    let head = c.method(input, "slice", [c.number(0.0)?, c.number(size)?])?
+    if points { c.method(head, "join", [c.string("")?])? } else { head }
+}
+
+priv fn squad_error(c: Call, message: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_raise(c.env, "Error", message)?
+    c.undefined()
+}
+
+pub fn squad_check_publisher(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, c.arg(1))? || !core.napi.js_same(c.env, c.arg(1), squad_coordinator(c)?)? {
+        return squad_error(c, "Members do not publish team facts. Put the fact in knowledge in your report; your coordinator decides whether the whole team needs it.")?
+    }
+    c.undefined()
+}
+
+pub fn squad_team_line(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = c.arg(1)
+    let delta = core.napi.js_f64(c.env, squad_now(c)?)? - pool_number(c, entry, "at")?
+    let minutes = (std.num.max(0.0, delta) / 60000.0).to_u64()
+    let line = "${c.text(c.arg(0))?} (${squad_read(c, entry, "title")?}, $minutes min ago): ${squad_read(c, entry, "text")?}"
+    squad_compact(c, c.string(line)?, 300.0, true)?
+}

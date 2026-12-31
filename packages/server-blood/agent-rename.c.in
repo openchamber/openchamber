@@ -1,0 +1,18 @@
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <string.h>
+
+// Private fixture only. Fail the next config rename after prompt publication.
+int renameat(int from, const char *src, int to, const char *dest) {
+    static int armed;
+    int (*publish)(int, const char *, int, const char *) = dlsym(RTLD_NEXT, "renameat");
+    if (armed && !strcmp(dest, "opencode.jsonc")) {
+        armed = 0;
+        errno = EIO;
+        return -1;
+    }
+    int result = publish(from, src, to, dest);
+    if (!result && !strcmp(dest, "prompt.txt") && strstr(src, ".new")) armed = 1;
+    return result;
+}

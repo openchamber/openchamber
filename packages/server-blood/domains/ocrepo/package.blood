@@ -1,0 +1,9 @@
+Package {
+    name: "ocrepo"
+    deps: [Dep { name: "ocknowledge" }]
+    ffi: Ffi {
+        symbols: ["ocrepo_*"]
+        common: Link { c_sources: ["native.c"], libs: ["git2"] }
+        windows: Link { c_sources: ["tree_use.c"], libs: ["ntdll"] }
+    }
+}

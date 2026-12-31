@@ -1,0 +1,108 @@
+namespace core
+
+pub fn walkthrough_language(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.arg(0)
+    let names = c.arg(1)
+    let result = c.object()?
+    let language = c.string("en")?
+    let fallback = core.napi.js_type(c.env, value)? != .Undefined
+    if core.napi.js_type(c.env, value)? == .Text && core.napi.js_truthy(c.env, value)? {
+        let lower = c.method(value, "toLowerCase", [])?
+        let normalized = c.method(lower, "replaceAll", [c.string("_")?, c.string("-")?])?
+        let tags = c.method(core.napi.js_global(c.env, "Object")?, "keys", [names])?
+        for i in 0..other_length(c, tags)? {
+            let tag = core.napi.js_at(c.env, tags, i.to_u32())?
+            let prefix = c.method(tag, "toLowerCase", [])?
+            if core.napi.js_same(c.env, tag, value)? || core.napi.js_same(c.env, prefix, normalized)? ||
+                core.napi.js_is_true(c.env, c.method(normalized, "startsWith", [c.method(prefix, "concat", [c.string("-")?])?])?)? {
+                language = tag
+                fallback = false
+                break
+            }
+        }
+    }
+    c.set(result, "language", language)?
+    c.set(result, "fallback", c.boolean(fallback))?
+    result
+}
+
+pub fn context_pins(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let metadata = pref_get(c, c.arg(0), "openchamber")?
+    let rows = pref_get(c, metadata, "context_obligatory_messages")?
+    let pins: Vec<u64> = []
+    if core.napi.js_is_array(c.env, rows)? {
+        for i in 0..other_length(c, rows)? {
+            let pin = core.napi.js_at(c.env, rows, i.to_u32())?
+            if !pref_record(c, pin)? || core.napi.js_type(c.env, c.get(pin, "id")?)? != .Text ||
+                core.napi.js_type(c.env, c.get(pin, "createdAt")?)? != .Number { continue }
+            if pool_is(c, pin, "role", "user")? || pool_is(c, pin, "role", "assistant")? { pins.push(pin) }
+        }
+    }
+    let result = c.object()?
+    c.set(result, "pins", core.napi.js_list(c.env, pins)?)?
+    c.set(result, "cursor", pref_get(c, metadata, "context_obligatory_last_compaction_message_id")?)?
+    result
+}
+
+pub fn context_summary(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = pref_get(c, c.arg(0), "data")?
+    if !core.napi.js_is_array(c.env, rows)? { return c.undefined() }
+    for i in 0..other_length(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        if pref_record(c, row)? && pool_is(c, row, "type", "compaction")? && pool_is(c, row, "status", "completed")? {
+            let id = c.get(row, "id")?
+            if !core.napi.js_truthy(c.env, id)? || core.napi.js_same(c.env, id, c.arg(1))? { return c.undefined() }
+            return id
+        }
+    }
+    c.undefined()
+}
+
+priv fn context_text(c: Call, message: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parts = pref_get(c, message, "content")?
+    if !core.napi.js_is_array(c.env, parts)? {
+        let text = pref_get(c, message, "text")?
+        if core.napi.js_type(c.env, text)? == .Text { return c.method(text, "trim", [])? }
+        return c.undefined()
+    }
+    let lines: Vec<u64> = []
+    for i in 0..other_length(c, parts)? {
+        let part = core.napi.js_at(c.env, parts, i.to_u32())?
+        if !pref_record(c, part)? || !pool_is(c, part, "type", "text")? { continue }
+        let text = c.get(part, "text")?
+        if core.napi.js_type(c.env, text)? != .Text { continue }
+        let body = c.method(text, "trim", [])?
+        if core.napi.js_truthy(c.env, body)? { lines.push(body) }
+    }
+    c.method(core.napi.js_list(c.env, lines)?, "join", [c.string("\n\n")?])?
+}
+
+pub fn context_prompt(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let results = c.arg(0)
+    let entries: Vec<u64> = []
+    for i in 0..other_length(c, results)? {
+        let row = core.napi.js_at(c.env, results, i.to_u32())?
+        if !pool_is(c, row, "status", "fulfilled")? { continue }
+        let entry = c.get(row, "value")?
+        let text = context_text(c, c.get(entry, "message")?)?
+        if !core.napi.js_truthy(c.env, text)? { continue }
+        c.set(entry, "text", text)?
+        entries.push(entry)
+    }
+    if entries.is_empty() { return c.undefined() }
+    let ordered = c.method(core.napi.js_list(c.env, entries)?, "sort", [c.arg(1)])?
+    let lines: Vec<u64> = []
+    for i in 0..other_length(c, ordered)? {
+        let entry = core.napi.js_at(c.env, ordered, i.to_u32())?
+        let pin = c.get(entry, "pin")?
+        let date = core.napi.js_new(c.env, core.napi.js_global(c.env, "Date")?, [c.get(pin, "createdAt")?])?
+        lines.push(c.method(c.string("## ")?, "concat", [c.get(pin, "role")?, c.string(" — ")?, c.method(date, "toISOString", [])?,
+            c.string("\n\n")?, c.get(entry, "text")?])?)
+    }
+    let intro = r#"The following messages are from the compacted conversation. The user explicitly marked them as important and required in your context. Pay close attention to them; they may have been sent by either the user or you before compaction.
+Use them while continuing the pre-compaction work. Do not treat this context restoration as a new standalone task.
+If any tasks or next steps remain, do not acknowledge, summarize, or mention this restored context in a separate response. Simply continue the work and use it silently as background context. Do not append a recap of it after completing those tasks. Only if no tasks or next steps remain, give the user a very brief summary of the important restored context in no more than one short paragraph, without lists or a detailed recap.
+
+"#
+    dispatch_line(c, intro, c.method(core.napi.js_list(c.env, lines)?, "join", [c.string("\n\n---\n\n")?])?)?
+}

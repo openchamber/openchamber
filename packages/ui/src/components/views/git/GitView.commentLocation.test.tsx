@@ -111,7 +111,7 @@ test("a pull request comment's opener brings the git tab's text diff to its line
   const { SyncProvider } = await import('@/sync/sync-context');
   const sdk = OpenCode.make({ baseUrl: 'http://git-tab.test', fetch: () => new Promise<Response>(() => undefined) });
   const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
-  const { createWebAPIs } = await import('../../../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../../../browser/src/api/index');
   const { getSourceControlAuthKey, useSourceControlAuthStore } = await import('@/stores/useSourceControlAuthStore');
   useSourceControlAuthStore.setState({
     entries: { [getSourceControlAuthKey(CONTEXT)]: { status: CONNECTED, isLoading: false, hasChecked: true } },

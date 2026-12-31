@@ -1,5 +1,5 @@
 import React, { act } from 'react';
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, setSystemTime, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import type { GitStatus } from '@/lib/api/types';
 import { changed, createRepositoriesServer, status } from '@/components/views/git/repositoriesServer.fixture';
@@ -41,7 +41,7 @@ const mountRail = async (options: { root: string; nested?: string[]; statuses: A
   const { SyncProvider } = await import('@/sync/sync-context');
   const sdk = OpenCode.make({ baseUrl: 'http://context-rail.test', fetch: () => new Promise<Response>(() => undefined) });
   const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
-  const { createWebAPIs } = await import('../../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../../browser/src/api/index');
   const { useContextWindowStore } = await import('@/lib/contextWindow/store');
   const { useGitStore } = await import('@/stores/useGitStore');
   const { sessionEvents } = await import('@/lib/sessionEvents');
@@ -158,6 +158,9 @@ test('a refresh hint reads each repository once whether the rail is alone or bes
   expect(await readsOfApiFor(rootHint)).toBe(1);
 
   expect(await readsOfApiFor(() => rail.show({ rail: true, panel: false }))).toBe(0);
+  // The badge starts its next round of the other repositories 30 s after the last one.
+  cleanups.push(() => { setSystemTime(); });
+  setSystemTime(Date.now() + 30_000);
   expect(await readsOfApiFor(rootHint)).toBe(1);
 
   await rail.show({ rail: false, panel: false });

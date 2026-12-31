@@ -1,20 +1,21 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { mkdirSync, realpathSync, rmSync, writeFileSync, copyFileSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { tmpdir, loadavg, homedir } from 'node:os'
+import { loadavg, homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
 import { setTimeout as wait } from 'node:timers/promises'
 import { reservePort } from '../cdp.mjs'
 import { createServer } from 'node:http'
+import { ready, serverEnvironment } from './server.mjs'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 export const repo = resolve(here, '../../..')
 const quote = JSON.stringify
 
 export function capacity() {
-  const disk = Number(execFileSync('/bin/df', ['-g', tmpdir()], { encoding: 'utf8' }).trim().split('\n').at(-1).split(/\s+/)[3])
+  const disk = Number(execFileSync('/bin/df', ['-g', '/tmp'], { encoding: 'utf8' }).trim().split('\n').at(-1).split(/\s+/)[3])
   const load = loadavg()[0]
   const free = Number(execFileSync('/usr/bin/memory_pressure', ['-Q'], { encoding: 'utf8' }).match(/(\d+)%/)?.[1])
   const swap = Number(execFileSync('/usr/sbin/sysctl', ['-n', 'vm.swapusage'], { encoding: 'utf8' }).match(/used =\s*([\d.]+)M/)?.[1])
@@ -32,6 +33,7 @@ export function packageWindow(root) {
   mkdirSync(app)
   writeFileSync(join(app, 'package.json'), JSON.stringify({ name: 'nsh-bench', version: '1.0.0', main: 'window.cjs' }))
   copyFileSync(join(here, 'window.cjs'), join(app, 'window.cjs'))
+  copyFileSync(join(here, 'requests.cjs'), join(app, 'requests.cjs'))
   const preload = readFileSync(join(repo, 'packages/electron/preload.cjs'), 'utf8')
   const token = "readArgValue('--openchamber-client-token')"
   if (!preload.includes(token)) throw new Error('preload')
@@ -74,7 +76,7 @@ export async function verifyIsolation(root) {
   }
 }
 
-function policy(root, executable, remote, local) {
+export function policy(root, executable, remote, local, blood) {
   const app = resolve(executable, '../../..')
   const helper = local ? `(literal ${quote(executable)})` : `(subpath ${quote(app)})`
   return `(version 1)
@@ -82,11 +84,11 @@ function policy(root, executable, remote, local) {
     (deny network* (with no-log))
     (allow network-outbound (remote ip "localhost:${remote}"))
     ${local ? `(allow network-bind network-inbound (local ip "localhost:${local}"))` : ''}
-    (deny file-write* (require-not (subpath ${quote(root)})) (with no-log))
+    (deny file-write* (require-not (subpath ${quote(blood?.profile ?? root)})) (with no-log))
     (allow file-write* (literal "/dev/null") (literal "/dev/urandom"))
     (deny file-read* (subpath ${quote(homedir())}) (with no-log))
     (allow file-read-metadata (literal ${quote(homedir())}) (literal ${quote(resolve(repo, '..'))}))
-    (allow file-read* (subpath ${quote(root)}) (subpath ${quote(repo)}) (literal ${quote(executable)}))
+    (allow file-read* (subpath ${quote(root)}) (subpath ${quote(blood?.base ?? repo)}) (literal ${quote(executable)}))
     (deny process-exec (with no-log))
     (allow process-exec ${helper})`
 }
@@ -151,28 +153,35 @@ function launch(root, executable, args, env, remote, local) {
   }
 }
 
-export async function desktop({ root, executable, stream, storage, machines, dist, stage, owned }) {
-  const origin = new URL(stream.url)
-  if (origin.hostname !== '127.0.0.1' || origin.protocol !== 'http:' || !origin.port || !stream.password) throw new Error('fixture')
+export async function desktop({ root, profile, directory, blood, executable, stream, storage, machines, dist, stage, owned }) {
   const port = await reservePort()
   const home = join(root, 'home')
   const env = {
     HOME: home, TMPDIR: root, USERPROFILE: home, PATH: '/usr/bin:/bin', SHELL: '/usr/bin/false',
     LANG: 'en_US.UTF-8', XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local/share'),
     XDG_CACHE_HOME: join(home, '.cache'), XDG_STATE_HOME: join(home, '.local/state'),
-    OPENCHAMBER_DATA_DIR: join(root, 'data'), OPENCHAMBER_RUNTIME: 'desktop',
+    OPENCHAMBER_DATA_DIR: profile, OPENCHAMBER_RUNTIME: 'desktop',
     OPENCHAMBER_DESKTOP_USER_DATA_DIR: join(root, 'userData'),
   }
   mkdirSync(env.OPENCHAMBER_DESKTOP_USER_DATA_DIR, { recursive: true })
-  const settings = JSON.parse(readFileSync(join(root, 'data/settings.json'), 'utf8'))
+  const settings = JSON.parse(readFileSync(join(profile, 'settings.json'), 'utf8'))
   if (!Array.isArray(settings.projects)) throw new Error('settings')
   stage('server')
-  const server = launch(root, realpathSync(process.execPath), ['--conditions=openchamber-source', join(here, 'server.mjs')], {
-    ...env, OPENCODE_HOST: origin.origin, OPENCODE_PORT: origin.port, OPENCODE_SKIP_START: 'true',
-    OPENCHAMBER_SKIP_OPENCODE_START: 'true', OPENCODE_SERVER_PASSWORD: stream.password,
-  }, origin.port, port)
-  owned.push(server)
-  const token = await server.call('boot', { port }, 60000)
+  const local = serverEnvironment({ root, profile, directory, dist, stream, version: blood.version })
+  const rules = policy(root, blood.executable, local.OPENCHAMBER_LOCAL_OPENCODE_PORT, port, { base: blood.base, profile })
+  const server = spawn('/usr/bin/sandbox-exec', ['-p', rules, blood.executable, '--port', String(port)], {
+    cwd: root, env: { ...env, ...local }, stdio: ['ignore', 'ignore', 'pipe'], detached: true,
+  })
+  const ended = once(server, 'exit').catch(() => [])
+  owned.push({ async close() {
+    if (!server.pid || server.exitCode !== null || server.signalCode) return
+    server.kill('SIGTERM')
+    await Promise.race([ended, wait(5000, undefined, { ref: false })])
+    if (server.exitCode === null && !server.signalCode) server.kill('SIGKILL')
+    await ended
+  } })
+  await ready(server, port)
+  const token = local.OPENCHAMBER_LOCAL_TOKEN
   stage('window')
   // Seatbelt cannot be initialized twice. Helpers inherit the enclosing
   // sandbox-exec profile, including its port, write and exec restrictions.

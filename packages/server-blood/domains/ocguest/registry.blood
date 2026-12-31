@@ -1,0 +1,283 @@
+namespace ocguest
+
+@derive(Copy)
+pub enum Op {
+    List, Install, Upload, Remove, Pending, Keep, Update, Check,
+    Capabilities, Enabled, Folders, Notify, Frame, File, GrantedFile,
+}
+
+pub enum Authority { Denied, Ui, Scoped(str) }
+
+@derive(std.Json)
+pub struct Guest {
+    pub id: str,
+    pub frame: bool,
+    pub bundled: bool,
+    pub git: bool,
+    pub requested: Vec<str>,
+    pub granted: Vec<str>,
+    pub blocked: Vec<str>,
+    pub schemes: Vec<str>,
+    pub storage: str = "",
+}
+
+pub struct Request {
+    pub op: Op,
+    pub auth: Authority = .Denied,
+    pub id: str = "",
+    pub body: str = "{}",
+    pub path: str = "",
+    pub now: u64 = 0,
+    pub grant: str = "",
+    pub inline_frame: bool = false,
+    pub octets: bool = false,
+    pub size: u64 = 0,
+    pub limit: u64 = 52428800,
+    pub settings: str = "",
+    pub home: str = "",
+}
+
+@derive(std.Json)
+pub struct Reply {
+    pub status: u16,
+    pub body: str,
+}
+
+@derive(Copy)
+pub enum Event { Quiet, Changed, Activated, Deactivated, Removed, Package }
+
+pub struct Command {
+    pub op: Op,
+    pub id: str,
+    pub body: str,
+    pub path: str = "",
+    pub event: Event = .Quiet,
+}
+
+priv struct Ticket { token: str, id: str, expires: u64 }
+pub struct Registry { priv tickets: Vec<Ticket> }
+
+pub fn Registry.new() -> Registry { Registry { tickets: [] } }
+
+pub fn Registry.retire(mut r: Registry, id: str) {
+    r.tickets = r.tickets.filter { t => t.id != id }
+}
+
+priv fn valid(token: str) -> bool {
+    if token.len() != 32 { return false }
+    for c in token.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') { return false }
+    }
+    true
+}
+
+priv fn expiry(now: u64) -> u64 { std.num.min(now, std.u64.MAX - 43200000) + 43200000 }
+
+pub fn Registry.resolve(r: Registry, grant: str, now: u64) -> Option<str> {
+    if !valid(grant) { return .None }
+    for t in r.tickets {
+        if t.token == grant && t.expires > now { return .Some(t.id.clone()) }
+    }
+    .None
+}
+
+priv fn error(status: u16, code: str) -> Result<Command,Reply> {
+    .Err(Reply { status, body: if code.is_empty() { "" } else { "{\"error\":${std.json.encode(code)}}" } })
+}
+
+priv fn mint(mut r: Registry, req: Request) -> Result<Command,Reply> {
+    if req.inline_frame { return .Ok(Command { op: .Frame, id: req.id.clone(), body: "{\"inline\":true}" }) }
+    if !valid(req.grant) || r.resolve(req.grant, req.now).is_some() { return error(500, "Failed to grant extension frame") }
+    let active = r.tickets.filter { t => t.expires > req.now }
+    if active.len() >= 512 { active = active.slice(1, active.len()) }
+    let expires = expiry(req.now)
+    active.push(Ticket { token: req.grant.clone(), id: req.id.clone(), expires })
+    r.tickets = move active
+    .Ok(Command { op: .Frame, id: req.id.clone(), body: "{\"grant\":\"${req.grant}\",\"expiresAt\":$expires}" })
+}
+
+priv fn file(mut r: Registry, req: Request, guest: Option<Guest>) -> Result<Command,Reply> {
+    if req.op is .GrantedFile {
+        let .Some(id) = r.resolve(req.grant, req.now) else { return error(403, "") }
+        if id != req.id { return error(403, "") }
+        for t in mut r.tickets {
+            if t.token == req.grant { t.expires = expiry(req.now) }
+        }
+    } else {
+        match req.auth {
+            .Denied => return error(403, ""),
+            .Scoped(id) => if id != req.id { return error(403, "") },
+            .Ui => {},
+        }
+    }
+    let .Some(g) = guest else { return error(404, "") }
+    if g.id != req.id || !panel(g.id) || req.path.contains("\\") || req.path.contains("\0") { return error(404, "") }
+    for part in req.path.split("/") {
+        if part.is_empty() || part == "." || part == ".." { return error(404, "") }
+    }
+    .Ok(Command { op: req.op, id: g.id.clone(), path: req.path.clone(), body: "" })
+}
+
+priv fn subset(a: Vec<str>, b: Vec<str>) -> bool {
+    for item in a { if !b.contains(item) { return false } }
+    true
+}
+
+priv fn same(a: Vec<str>, b: Vec<str>) -> bool { subset(a, b) && subset(b, a) }
+
+priv fn length(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() { n += if c > 65535 { 2 } else { 1 } }
+    n
+}
+
+priv fn panel(id: str) -> bool {
+    if id.is_empty() || id.byte(0) < 97 || id.byte(0) > 122 { return false }
+    for c in id.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') { return false }
+    }
+    true
+}
+
+priv fn invalid() -> Result<Command,Reply> { error(400, "invalid-request") }
+
+priv fn text(v: std.json.Value, key: str) -> str {
+    let .Some(x) = v.get_view(key) else { return "" }
+    (x.as_str() ?? "").trim()
+}
+
+priv fn strings(v: std.json.Value, key: str) -> Option<Vec<str>> {
+    let .Some(x) = v.get_view(key) else { return .None }
+    (try std.json.decode<Vec<str>>(x.encode())).ok()
+}
+
+// ECMAScript trim includes BOM and excludes NEXT LINE (U+0085).
+priv fn trim_folder(s: str) -> str {
+    let start = s.len()
+    let end: u64 = 0
+    let offset: u64 = 0
+    for c in s.chars() {
+        let next = offset + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if c != 0xfeff && (c == 0x85 || !std.text.is_whitespace(c)) {
+            if start == s.len() { start = offset }
+            end = next
+        }
+        offset = next
+    }
+    if end == 0 { return "" }
+    s[start..end].clone()
+}
+
+priv fn folders(v: std.json.Value) -> bool {
+    let .Some(list) = strings(v, "folders") else { return false }
+    if list.len() > 16 { return false }
+    for item in list {
+        let s = trim_folder(item)
+        if s.contains("\0") || !(ocdirlock.accepted(s) || s.starts_with("~/") || s == "~") { return false }
+        if length(s) > 512 { return false }
+    }
+    true
+}
+
+priv fn approval(g: Guest, body: std.json.Value, cmd: Command) -> Result<Command,Reply> {
+    if g.bundled { return error(400, "bundled") }
+    let .Some(grants) = strings(body, "granted") else { return invalid() }
+    if body.get_view("urlSchemes").is_some() {
+        let .Some(schemes) = strings(body, "urlSchemes") else { return invalid() }
+        if schemes.len() > 8 { return invalid() }
+        for s in schemes { if length(s) > 64 { return invalid() } }
+    }
+    for cap in g.blocked {
+        if grants.contains(cap) {
+            return .Err(Reply { status: 403, body: "{\"error\":\"enterprise-mode\",\"capabilities\":${std.json.encode(g.blocked)}}" })
+        }
+    }
+    let result = cmd.clone()
+    result.event = .Deactivated
+    if !grants.is_empty() {
+        if grants.len() != g.requested.len() || !same(grants, g.requested) { return invalid() }
+        if grants.contains("urlSchemes") {
+            let .Some(shown) = strings(body, "urlSchemes") else { return error(409, "stale-approval") }
+            if !same(shown, g.schemes) { return error(409, "stale-approval") }
+        }
+        result.event = .Activated
+    }
+    .Ok(result)
+}
+
+pub fn Registry.plan(mut r: Registry, req: Request, guest: Option<Guest>) -> Result<Command,Reply> {
+    if (req.op is .File) || (req.op is .GrantedFile) { return file(mut r, req, guest) }
+    if !(req.auth is .Ui) { return error(403, "forbidden") }
+    if req.body.len() > 16384 { return error(413, "too-large") }
+    let cmd = Command { op: req.op, id: req.id.clone(), body: req.body.clone() }
+    let .Ok(body) = try std.json.decode<std.json.Value>(req.body) else { return invalid() }
+    match req.op {
+        .List => return .Ok(cmd),
+        .Pending => return preferences(req, cmd, body, ""),
+        .Check => {
+            if !(body is .Object { .. }) { return invalid() }
+            if body.get_view("force") is .Some(force) && force.as_bool().is_none() { return invalid() }
+            return .Ok(cmd)
+        },
+        .Install | .Upload => {
+            if req.op is .Install {
+                let path = text(body, "path")
+                let url = text(body, "url")
+                let bad = if body.get_view("url") is .Some(u) && u.as_str().is_some() { "invalid-url" } else { "invalid-path" }
+                if path.is_empty() == url.is_empty() || (body.get_view("path").is_some() && body.get_view("url").is_some()) { return error(400, bad) }
+                if body.get_view("replace") is .Some(x) && x.as_bool().is_none() { return error(400, bad) }
+                let identity = text(body, "gitIdentityId")
+                if body.get_view("gitIdentityId").is_some() && (identity.is_empty() || length(identity) > 128) { return error(400, bad) }
+            }
+            if body.get_view("folders").is_some() && !folders(body) { return error(400, "invalid-folders") }
+            if req.op is .Upload {
+                if !req.octets { return error(415, "unsupported-media-type") }
+                if req.size > req.limit { return error(413, "too-large") }
+            }
+            cmd.event = .Package
+            return .Ok(cmd)
+        },
+        .Keep => {
+            if !panel(req.id) { return error(404, "not-found") }
+            cmd.event = .Activated
+            return preferences(req, cmd, body, "")
+        },
+        .Remove => {
+            if !panel(req.id) { return error(404, "not-found") }
+            cmd.event = .Removed
+            return .Ok(cmd)
+        },
+        _ => {},
+    }
+    let .Some(g) = guest else { return error(404, "not-found") }
+    if req.id != g.id || !panel(req.id) { return error(404, "not-found") }
+    match req.op {
+        .Frame => {
+            if !g.frame { return error(404, "not-found") }
+            return mint(mut r, req)
+        },
+        .Update => {
+            if !g.git { return error(400, "not-git") }
+            cmd.event = .Package
+        },
+        .Capabilities => return approval(g, body, cmd),
+        .Folders => {
+            if !folders(body) { return invalid() }
+            cmd.event = .Changed
+            return preferences(req, cmd, body, "")
+        },
+        .Enabled | .Notify => {
+            let .Some(value) = body.get_view("enabled") else { return invalid() }
+            let .Some(enabled) = value.as_bool() else { return invalid() }
+            if req.op is .Enabled {
+                cmd.event = if enabled { .Activated } else { .Deactivated }
+            } else {
+                if enabled && (!g.requested.contains("notify") || !subset(g.requested, g.granted)) { return error(403, "NOT_GRANTED") }
+                cmd.event = .Changed
+            }
+            return preferences(req, cmd, body, g.storage)
+        },
+        _ => return invalid(),
+    }
+    .Ok(cmd)
+}

@@ -1,0 +1,55 @@
+namespace core
+
+priv fn watcher_options(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let options = c.object()?
+    for key in ["spaceId", "nodeId"] {
+        let value = event_field(c, c.arg(1), key)?
+        c.set(options, key, if missing_value(c, value)? { c.null() } else { value })?
+    }
+    options
+}
+
+priv fn watcher_active(c: Call) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.call(c.arg(2), c.undefined(), [])?)?
+}
+
+pub fn core_watch_event(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !watcher_active(c)? { return c.undefined() }
+    let raw = c.get(c.arg(1), "payload")?
+    if core.napi.js_type(c.env, raw)? != .Object { return c.undefined() }
+    let inner = c.get(raw, "payload")?
+    let payload = if core.napi.js_type(c.env, inner)? == .Object { inner } else { raw }
+    let wire = c.get(c.arg(0), "onWirePayload")?
+    if !missing_value(c, wire)? {
+        let _ = c.call(wire, c.undefined(), [payload, watcher_options(c)?])?
+        if !watcher_active(c)? { return c.undefined() }
+    }
+    let translated = c.call(c.arg(3), c.undefined(), [payload])?
+    let handle = c.get(c.arg(0), "onPayload")?
+    for row in folder_rows(c, translated)? {
+        if !watcher_active(c)? { break }
+        let _ = c.call(handle, c.undefined(), [row, watcher_options(c)?])?
+    }
+    c.undefined()
+}
+
+pub fn core_watch_status(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !watcher_active(c)? { return c.undefined() }
+    let status = c.arg(1)
+    let kind = c.text(c.get(status, "type")?)?
+    let console = core.napi.js_global(c.env, "console")?
+    if kind == "connect" {
+        let _ = c.method(console, "log", [c.string("[PushWatcher] connected")?])?
+        return c.call(c.arg(3), c.undefined(), [])?
+    }
+    if kind == "error" || kind == "initial-error" {
+        let error = c.get(status, "error")?
+        let message = event_field(c, event_field(c, error, "error")?, "message")?
+        if missing_value(c, message)? { message = event_field(c, error, "message")? }
+        if missing_value(c, message)? { message = error }
+        let _ = c.method(console, "warn", [c.string("[PushWatcher] disconnected")?, message])?
+    } else if kind != "disconnect" { return c.undefined() }
+    let disconnect = c.get(c.arg(0), "onDisconnect")?
+    if !missing_value(c, disconnect)? { let _ = c.call(disconnect, c.undefined(), [])? }
+    c.undefined()
+}

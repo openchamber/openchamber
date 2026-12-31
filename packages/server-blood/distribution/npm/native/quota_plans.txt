@@ -1,0 +1,7 @@
+quota.kimi quota_kimi call
+quota.zen quota_zen call
+quota.plan quota_plan call
+quota.openai quota_openai call
+quota.cooldown quota_cooldown call
+quota.active quota_active call
+quota.clear quota_clear call

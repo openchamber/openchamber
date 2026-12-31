@@ -1,0 +1,164 @@
+namespace oclinear
+
+// The transport owns TLS and deadlines. All Linear operations use POST.
+pub struct Request {
+    pub url: str
+    pub body: str
+    pub content_type: str = "application/json"
+    pub authorization: str = ""
+    pub public_file_urls_expire_in: str = ""
+}
+
+pub struct Response {
+    pub status: u64
+    pub body: str = ""
+}
+
+pub struct Reply {
+    pub status: u64 = 200
+    pub body: str
+    pub html: bool = false
+}
+
+pub struct Tunnel {
+    pub url: str = ""
+    pub provider: str = ""
+    pub mode: str = ""
+}
+
+pub struct State {
+    // None means the tunnel owner is busy. An empty URL means no tunnel.
+    pub tunnel: Option<Tunnel> = .Some(Tunnel {})
+    pub now_ms: u64 = 0
+    pub settings: std.json.Value = .Null
+    pub env: std.json.Value = .Null
+    pub accounts: Vec<std.json.Value> = []
+    pub active: str = ""
+    pub mapping: std.json.Value = .Null
+    pub records: std.json.Value = .Null
+    pub malformed_mapping: bool = false
+    pub malformed_records: bool = false
+    pub pending: std.json.Value = .Null
+    pub receipts: Vec<Request> = []
+    pub entropy: Vec<u8> = []
+    pub missing: std.json.Value = .Null
+    pub stopped: bool = false
+    pub auth_changed: bool = false
+    pub mapping_changed: bool = false
+    pub records_changed: bool = false
+    pub preferences_changed: bool = false
+}
+
+priv enum Failure { Offline, Invalid(str), User(str), Remote(str) }
+priv fn parse(raw: str) -> std.json.Value { std.json.Value.parse(raw) ?? .Null }
+priv fn field(v: std.json.Value, k: str) -> std.json.Value { v.get(k) ?? .Null }
+priv fn text(v: std.json.Value, k: str) -> str { (field(v,k).as_str() ?? "").trim() }
+priv fn flag(v: std.json.Value, k: str) -> bool { field(v,k).as_bool() ?? false }
+priv fn number(n: u64) -> std.json.Value { parse("$n") }
+priv fn nullable(s: str) -> std.json.Value { if s == "" { .Null } else { .Str(s.clone()) } }
+priv fn fallback(s: str, other: str) -> str { if s == "" { other.clone() } else { s.clone() } }
+priv fn rows(v: std.json.Value) -> Vec<std.json.Value> {
+    let items: Vec<std.json.Value> = []
+    if v.is_array() {
+        for i in 0..v.len() { items.push(v.at(i) ?? .Null) }
+    }
+    items
+}
+priv fn nodes(v: std.json.Value) -> Vec<std.json.Value> { rows(field(v,"nodes")) }
+priv fn list(items: Vec<std.json.Value>) -> std.json.Value { parse(std.json.encode(items)) }
+priv fn keys_of(v: std.json.Value) -> Vec<str> {
+    let names: Vec<str> = []
+    if v is .Object { keys, .. } {
+        for i in 0..keys.len() { names.push(keys.get(i).clone()) }
+    }
+    names
+}
+
+// Replace a key without moving it. Session pruning uses insertion order.
+priv fn change(v: std.json.Value, key: str, value: std.json.Value, remove: bool) -> std.json.Value {
+    let out = std.json.object()
+    for k in keys_of(v) {
+        if k != key { out.push(k, field(v,k)) }
+        else if !remove { out.push(k, value) }
+    }
+    if !remove && v.get_view(key).is_none() { out.push(key, value) }
+    out.finish()
+}
+priv fn put(v: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {
+    change(v,key,value,false)
+}
+priv fn one(k: str, v: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    out.push(k, v)
+    out.finish()
+}
+priv fn connected(k: str, v: std.json.Value) -> Reply {
+    Reply { body: put(one("connected",.Bool(true)),k,v).encode() }
+}
+priv fn offline() -> Reply { Reply { body: r#"{"connected":false}"# } }
+priv fn error_reply(status: u64, message: str, code: str) -> Reply {
+    let out = std.json.object()
+    out.push("error",.Str(message.clone()))
+    if code != "" { out.push("code",.Str(code.clone())) }
+    Reply { status, body: out.finish().encode() }
+}
+
+priv fn run(mut s: State, action: str, input: std.json.Value, generic: bool, send: Request -> Response) -> Reply fails { Failure } {
+    match action {
+        "auth.start" => start(mut s,input,generic,send)?,
+        "auth.status" => status(mut s,generic,send)?,
+        "auth.activate" => activate(mut s,input,generic)?,
+        "auth.disconnect" => disconnect(mut s,generic,send),
+        "list" => issues(mut s,input,generic,send)?,
+        "get" => issue(mut s,input,false,generic,send)?,
+        "updateState" => issue(mut s,input,true,generic,send)?,
+        "states" => workflow(mut s,input,generic,send)?,
+        "mapping.get" => mapping(mut s,input,false,generic,send)?,
+        "mapping.set" => mapping(mut s,input,true,generic,send)?,
+        "preferences.get" => preferences(mut s,input,false)?,
+        "preferences.set" => preferences(mut s,input,true)?,
+        "sessionStatus.post" => post(mut s,input,generic,send)?,
+        "liveSummaries" => summaries(mut s,input,send)?,
+        _ => error_reply(404,"This tracker does not support this action","UNSUPPORTED"),
+    }
+}
+
+priv fn dispatch(mut s: State, action: str, input: str, generic: bool, send: Request -> Response) -> Reply {
+    let code = if generic { "INVALID" } else { "" }
+    run(mut s,action,parse(input),generic,send) catch {
+        Failure.Offline => offline(),
+        Failure.Invalid(msg) => error_reply(400,msg,code),
+        Failure.User(msg) => error_reply(if generic || action == "states" || action == "updateState" { 400 } else { 500 },msg,code),
+        Failure.Remote(msg) => error_reply(500,msg,""),
+    }
+}
+
+pub fn tracker(mut s: State, action: str, input: str, send: Request -> Response) -> Reply {
+    dispatch(mut s,action,input,true,send)
+}
+
+// GET input is a JSON object of first, decoded query parameters.
+pub fn route(mut s: State, method: str, path: str, input: str, send: Request -> Response) -> Option<Reply> {
+    let action = match "$method $path" {
+        "GET /linear/oauth/callback" => { return .Some(callback(mut s,parse(input),send)) },
+        "GET /api/linear/auth/status" => "auth.status",
+        "POST /api/linear/auth/start" => "auth.start",
+        "POST /api/linear/auth/activate" => "auth.activate",
+        "DELETE /api/linear/auth" => "auth.disconnect",
+        "GET /api/linear/issues/list" => "list",
+        "GET /api/linear/issues/get" => "get",
+        "GET /api/linear/issues/states" => "states",
+        "POST /api/linear/issues/update" => "updateState",
+        "GET /api/linear/mapping" => "mapping.get",
+        "PUT /api/linear/mapping" => "mapping.set",
+        "GET /api/linear/preferences" => "preferences.get",
+        "PUT /api/linear/preferences" => "preferences.set",
+        "POST /api/linear/session-status" => "sessionStatus.post",
+        _ => { return .None },
+    }
+    if method == "POST" || method == "PUT" {
+        if input.len() > 16384 { return .Some(error_reply(413,"request entity too large","")) }
+        if input != "" && (try std.json.Value.parse(input)).is_err() { return .Some(error_reply(400,"Invalid JSON","")) }
+    }
+    .Some(dispatch(mut s,action,input,false,send))
+}

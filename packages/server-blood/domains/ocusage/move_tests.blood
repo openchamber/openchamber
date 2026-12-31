@@ -1,0 +1,105 @@
+namespace ocusage
+
+priv fn moved_neighbor() needs { Native } fails { Failure } {
+    let at: i64 = 1793707200000
+    let key = "2026-11-03"
+    let session = Session { id: "s", time: Created { created: at - 500 }, parentID: .Some("parent") }
+    let item = Move { source: "a", destination: "b", session }
+    let h = empty_history("UTC")
+    let answers: Map<str, i64> = Map.new()
+    answers.insert(key.clone(), at - 150)
+    let state = State { canonical: "/a", name: Label { value: .None }, cursor: Position { value: .Some(1793664000000.0) },
+        read: .Some(Reading { to: at - 200, answeredAt: answers }) }
+    h.projects.insert("a",state.clone())
+    h.projects.insert("b",state.clone())
+    let model = Descriptor { providerID: "p", id: "m" }
+    let entries: Vec<Charge> = [
+        Charge { kind: .Prompt, time: at - 500, settled: at - 500 },
+        Charge { kind: .Step, time: at - 400, settled: at - 300, model: .Some(model.clone()), cost: 0.1 },
+        Charge { kind: .Step, time: at - 300, settled: at - 100, model: .Some(model.clone()), cost: 0.2 },
+        Charge { kind: .Step, time: at - 100, settled: at - 50, model: .Some(model.clone()), cost: 0.3 },
+    ]
+    // Two recorded steps, only the first billed. A deleted neighbour using
+    // the same model owns the remaining 0.25 and must stay on the source.
+    let kept = empty_day()
+    kept.steps = 3.0
+    kept.sessions = 1.0
+    kept.subagents = 1.0
+    kept.prompts = 1.0
+    kept.models.push(Model { providerID: "p", modelID: "m", variant: Label { value: .None }, steps: 3.0,
+        tokens: zero(), cost: 0.35 })
+    let rows: Map<str, Day> = Map.new()
+    rows.insert("a", kept.clone())
+    h.days.insert(key.clone(),move rows)
+    transfer(mut h,item,entries,Bounds {},at)?
+    let .Some(day) = h.days.get_view(key) else { fail .Invalid }
+    let .Some(left) = day.get_view("a") else { fail .Invalid }
+    let .Some(right) = day.get_view("b") else { fail .Invalid }
+    assert(left.sessions == 1.0 && left.subagents == 0.0 && left.steps == 1.0 && left.prompts == 1.0)
+    assert(left.models[0].cost > 0.24999 && left.models[0].cost < 0.25001)
+    assert(right.sessions == 0.0 && right.subagents == 1.0 && right.prompts == 0.0 && right.steps == 3.0)
+    assert(right.models[0].cost > 0.59999 && right.models[0].cost < 0.60001)
+    let back = Move { source: "b", destination: "a", session: item.session.clone() }
+    let bounds = h.sessionBounds.get("s") ?? fail .Invalid
+    transfer(mut h,back,entries,bounds,at + 1)?
+    let .Some(after) = h.days.get_view(key) else { fail .Invalid }
+    assert(!after.contains("b"))
+    let .Some(restored) = after.get_view("a") else { fail .Invalid }
+    assert(restored.steps == 4.0 && restored.models[0].cost > 0.84999 && restored.models[0].cost < 0.85001)
+}
+
+test "a moved subagent takes only settled spending from a deleted neighbour and can move back before stats refresh" {
+    provide { Native } {
+        assert((try moved_neighbor()).is_ok())
+    }
+}
+
+priv fn pending_move(mut r: Runtime, now: i64) -> Request needs { Native, std.sys.Fs } fails { Failure } {
+    let catalog = request(r.begin(now,true))?
+    let projects = r#"[{"id":"a","canonical":"/repo"},{"id":"b","canonical":"/other"}]"#
+    let first = request(r.advance(catalog.ticket,.Json(projects),now))?
+    let second = request(r.advance(first.ticket,.Json(r#"{"data":[],"cursor":{}}"#),now))?
+    let moved = r#"{"data":[{"id":"s","time":{"created":1793707199000}},{"id":"t","time":{"created":1793707199000}}],"cursor":{}}"#
+    request(r.advance(second.ticket,.Json(moved),now))?
+}
+
+priv fn resume_transfer() needs { Native, std.sys.Fs, std.sys.Env } fails { Failure, std.sys.IoError } {
+    let tmp = std.r#test.TempDir.with_prefix("ocusage")?
+    defer tmp.close_quiet()
+    let dir = tmp.join("profile")?
+    let now: i64 = 1793707300000
+    let r = Runtime.new(dir,"UTC",now)
+    sync(mut r,2,true)?
+    let h = load(dir,"UTC",.None)?.history
+    h.sessionProjects.insert("t","a")
+    assert(lock(dir,1) == 1)
+    save(dir,h)?
+    assert(lock(dir,0) == 0)
+    let first = pending_move(mut r,now)?
+    assert(first.source is .Messages { session, .. } && session == "s")
+    let body = r#"{"data":[{"type":"assistant","time":{"created":1793707199000},"model":{"providerID":"p","id":"m"},"cost":0.5}],"cursor":{}}"#
+    let log = request(r.advance(first.ticket,.Json(body),now))?
+    let second = request(r.advance(log.ticket,.Json("[]"),now + 15000))?
+    assert(second.source is .Messages { session, .. } && session == "t")
+    r.stop()
+    let saved = load(dir,"UTC",.None)?.history
+    assert(saved.sessionProjects.lookup("s") == .Some("b") && saved.sessionProjects.lookup("t") == .Some("a"))
+    let .Some(rows) = saved.days.get_view("2026-11-03") else { fail .Invalid }
+    assert(rows.get_view("b") is .Some(b) && b.steps == 1.0)
+    assert(rows.get_view("a") is .Some(a) && a.steps == 1.0)
+    let resume = Runtime.new(dir,"UTC",now)
+    let next = pending_move(mut resume,now + 20000)?
+    assert(next.source is .Messages { session, .. } && session == "t")
+    resume.event("session.moved",now + 20001)
+    assert(resume.advance(next.ticket,.Missing,now + 20002) is .Done(reply) && reply.status == 502)
+    let retry = pending_move(mut resume,now + 20003)?
+    assert(retry.source is .Messages { session, .. } && session == "t")
+    resume.stop()
+}
+
+test "a transfer checkpoint survives interruption and discards a late response after another move" {
+    provide { std.sys.Host, Native } {
+        let result: Option<()> = try resume_transfer()
+        assert(result.is_some())
+    }
+}

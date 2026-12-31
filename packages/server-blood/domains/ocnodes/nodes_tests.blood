@@ -1,0 +1,212 @@
+namespace ocnodes
+
+priv fn fixture() -> Local {
+    Local {
+        name: "test", version: "1", platform: "linux", capabilities: ["node.satellite.v1"],
+        cores: 12, memory_bytes: 17179869184, now_ms: 61000,
+        sessions: [
+            Session { id: "a", state: "busy", child: false },
+            Session { id: "b", state: "retry", child: false },
+            Session { id: "c", state: "busy", child: true },
+            Session { id: "d", state: "idle", child: false },
+        ],
+        holds: [Hold { at_ms: 1000 }, Hold { at_ms: 1001 }, Hold { at_ms: 60000, session: .Some("a") }],
+        models: ["one/a", "two/b"], hidden: ["two/b"], agents_off: ["remote-server-id"],
+        satellites: [Satellite { row: ocsatellite.Status {
+            identity: "repo", state: "ready", prefix: "", directory: .Some("/project"), commit: .Some("private"),
+        } }],
+    }
+}
+
+test "only current root sessions and unsettled reservations consume slots" {
+    let local = fixture()
+    let result = slots(local)
+    assert(result.total == 4 && result.busy == 3 && result.free == 1)
+    local.total = .Some(1)
+    assert(slots(local).free == 1 && running(local) == 2)
+    local.now_ms = 61001
+    assert(slots(local).busy == 2)
+    local.sessions = []
+    assert(slots(local).busy == 1)
+}
+
+priv fn callers() needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc, ocpairing.Native }
+    fails { std.sys.IoError, std.os.Errno, ocpairing.Error, std.json.Bad }
+{
+    let temp = std.r#test.TempDir.with_prefix("ocnodes-auth")?
+    defer temp.close_quiet()
+    exercise_callers(temp.path())?
+}
+
+priv fn exercise_callers(profile: str) needs { std.sys.Clock, std.os.Libc, ocpairing.Native }
+    fails { std.os.Errno, ocpairing.Error, std.json.Bad }
+{
+    let store = ocpairing.Store { profile: profile.clone(), server_id: "server-identifier", hubs_allowed: true }
+    let request = Request { store: store.clone(), caller: .Missing }
+    let local = fixture()
+    assert(status(request, local).status == 401)
+    request.caller = .Paired("oc_client_absent", false)
+    assert(status(request, local).status == 401)
+    let invite = store.issue(ocpairing.Options {})?
+    let grant = store.redeem(ocpairing.Redemption {
+        pairingId: invite.id.clone(), secret: invite.secret.clone(), clientKind: "hub", hubServerId: "remote-server-id",
+    })?
+    request.caller = .Paired(grant.clientToken.clone(), false)
+    local.icon = .Some("docker")
+    let reply = status(request, local)
+    assert(reply.status == 200 && !reply.body.contains("private"))
+    let result = std.json.decode<Status>(reply.body)?
+    assert result.icon == .Some("docker")
+    assert(result.serverId == store.server_id && result.models == ["one/a"])
+    assert(result.satellite.len() == 1 && result.satellite[0].identity == "repo")
+    assert(result.agentsOff == ["remote-server-id"])
+    let live = Live { now_ms: 1 }
+    assert(list(request, live).status == 403)
+    for path in ["/nodes/abc", "\\spaces\\foreign"] {
+        request.directories = ["/local", path.clone()]
+        assert(status(request, local).status == 400 && list(request, live).status == 400)
+    }
+    request.directories = []
+    request.store.hubs_allowed = false
+    assert(status(request, local).status == 401)
+    request.store.hubs_allowed = true
+    let hub = store.authenticate(grant.clientToken, false)?
+    assert(store.revoke(hub.client_id)?)
+    assert(status(request, local).status == 401 && list(request, live).status == 401)
+}
+
+test "a real pairing is rechecked on status, transit, policy change and revocation" {
+    provide { std.sys.Host, std.os.Libc, ocpairing.Native } {
+        let result: Option<()> = try callers()
+        assert(result.is_some())
+    }
+}
+
+priv const DATA: str = r#"{"version":1,"nodes":[{"id":"bad"},{"id":"0123456789ab","name":"desk","serverId":"remote","source":"manual","clientId":"client","auto":true,"addedAt":"yesterday","lastSeenAt":"today","last":{"version":"1","platform":"linux","capabilities":[],"private":true},"routes":[{"kind":"direct","url":"https://EXAMPLE.org:443/path","headers":{"Authorization":"private"}},{"kind":"forward","hostId":"private"},{"kind":"bogus"}],"satellite":[{"identity":"repo","files":[".env"],"cloneUrl":"private","sourceDirectory":"private","sourcePrefix":""}]},{"id":"123456789abc","name":"window","serverId":"","clientId":"","source":"desktop","auto":false,"addedAt":"today","lastSeenAt":null,"last":null,"routes":[],"satellite":[],"hubLink":"needs_update"}]}"#
+
+@derive(std.Json)
+priv struct Output {
+    nodes: Vec<View>,
+}
+
+priv fn registry_cases() needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc, ocpairing.Native }
+    fails { std.sys.IoError, std.json.Bad }
+{
+    let temp = std.r#test.TempDir.with_prefix("ocnodes-list")?
+    defer temp.close_quiet()
+    exercise_registry(temp.path())?
+}
+
+priv fn exercise_registry(profile: str) needs { std.sys.Fs, std.sys.Clock, std.os.Libc, ocpairing.Native }
+    fails { std.sys.IoError, std.json.Bad }
+{
+    let dir = "$profile/nodes"
+    let store = ocpairing.Store { profile: profile.clone(), server_id: "server-identifier", hubs_allowed: true }
+    let request = Request { store, caller: .Owner }
+    let live = Live { now_ms: 12000 }
+    assert(list(request, live).body == r#"{"nodes":[]}"#)
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.write_text("$dir/nodes.json", DATA)?
+    let missing = list(request, live)
+    assert(missing.body.contains("node_refused") && !missing.body.contains("private"))
+    std.sys.write_text("$dir/credentials.json", r#"{"0123456789ab":{"token":"oc_client_private"}}"#)?
+    let reply = list(request, live)
+    let rows = std.json.decode<Output>(reply.body)?.nodes
+    assert(reply.demand.is_empty() && !reply.body.contains("private"))
+    assert(rows.len() == 2 && rows[0].agents && rows[0].routes.len() == 2)
+    assert(rows[0].routes[0].label == "example.org" && rows[0].routes[1].kind == "ssh")
+    assert(rows[0].reach == "checking" && rows[0].models.is_none())
+    assert(!rows[1].linked && rows[1].reach == "needs_update")
+    let sample = Observation {
+        id: "0123456789ab", client_id: "client", server_id: "remote", checked_ms: 2000, reach: .Online,
+        route: .Some("relay"), slots: .Some(slots(fixture())), models: .Some(["one/a"]),
+        reports: [Report { identity: "repo", state: "ready", prefix: "", directory: .Some("/repo"), fetchedAt: .None, error: .None }],
+    }
+    let relay = DATA.replace(r#"{"kind":"bogus"}"#, r#"{"kind":"relay","relayUrl":"wss://relay.test","serverId":"remote","hostEncPubJwk":{"kty":"EC","crv":"P-256","x":"x","y":"y"}}"#)
+    std.sys.write_text("$dir/nodes.json", relay.replace("relay.test", "relay.test:99999"))?
+    assert(list(request, live).demand.is_empty())
+    std.sys.write_text("$dir/nodes.json", relay)?
+    assert(list(request, live).demand == ["0123456789ab"])
+    live.observations = [sample.clone()]
+    live.hidden_sources = ["desktop"]
+    let online = list(request, live)
+    assert(online.demand.len() == 1 && online.body.contains("sending_files"))
+    let views = std.json.decode<Output>(online.body)?.nodes
+    assert(views.len() == 1 && views[0].reach == "online" && views[0].models.is_some())
+    assert online.body.contains(r#""activity":{"kind":"running","count":3}"#)
+    live.reported = true
+    live.now_ms = 32001
+    assert list(request,live).body.contains(r#""activity":{"kind":"unknown"}"#)
+    live.reported = false
+    live.now_ms = 12000
+    std.sys.write_text("$dir/nodes.json", DATA)?
+    assert(list(request, live).demand.is_empty())
+    std.sys.write_text("$dir/nodes.json", relay)?
+    live.now_ms = 11999
+    assert(list(request, live).demand.is_empty())
+    sample.checked_ms = 3000
+    sample.reach = .Refused
+    live.observations.push(sample)
+    let refused = std.json.decode<Output>(list(request, live).body)?.nodes
+    assert(refused[0].reach == "refused" && refused[0].models.is_none() && refused[0].slots.is_none())
+    std.sys.write_text("$dir/nodes.json", DATA.replace("\"client\"", "\"replacement\""))?
+    assert(list(request, live).body.contains("checking"))
+    std.sys.write_text("$dir/credentials.json", "{")?
+    assert(list(request, live).status == 500)
+    request.store.hubs_allowed = false
+    assert(list(request, live).status == 403 && status(request, fixture()).status == 200)
+}
+
+test "reported machine icons follow a verified client and retain the offline fallback" {
+    let registry = std.json.decode<Registry>(DATA.replace(r#""private":true"#,r#""icon":"laptop""#))?
+    let node = std.json.decode<Node>(registry.nodes[1].encode())?
+    let demand: Vec<str> = []
+    let live = Live { now_ms: 20, reported: true }
+    assert render(node,live,true,mut demand).icon == .Some("laptop")
+    let observation = Observation { id: node.id.clone(), client_id: "stale", server_id: node.serverId.clone(),
+        reach: .Online, checked_ms: 10, icon: .Some("cloud") }
+    live.observations = [observation.clone()]
+    assert render(node,live,true,mut demand).icon == .Some("laptop")
+    observation.client_id = node.clientId.clone()
+    live.observations = [observation.clone()]
+    assert render(node,live,true,mut demand).icon == .Some("cloud")
+    observation.reach = .Unreachable
+    live.observations = [observation.clone()]
+    assert render(node,live,true,mut demand).icon == .Some("laptop")
+}
+
+test "the registry projects public routes and only uses live state for the current client" {
+    provide { std.sys.Host, std.os.Libc, ocpairing.Native } {
+        let result: Option<()> = try registry_cases()
+        assert(result.is_some())
+    }
+}
+
+priv fn icon_roundtrip() needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc }
+    fails { std.sys.IoError, std.os.Errno, std.json.Bad, std.NotFound } {
+    let temp = std.r#test.TempDir.with_prefix("ocsettings-icon")?
+    defer temp.close_quiet()
+    let dir = std.os.DirFd.open_dir_nofollow(temp.path())?
+    defer dir.close_quiet()
+    let st = dir.fstatat(".",std.os.AT_SYMLINK_NOFOLLOW)?
+    let dev = std.sys.stat_dev(st)
+    let inode = std.sys.stat_ino(st)
+    let options = ocsettings.Options { home:temp.path().clone(),cwd:temp.path().clone() }
+    let detector = ocsettings.Reader.new(temp.path())
+    assert detector.read(options).settings == .Missing
+    detector.seed_icon(dev,inode,"server",options,1,{ _ => false })
+    let writer = ocsettings.Reader.new(temp.path())
+    assert std.json.Value.parse(writer.read(options).json)?.get("nodeIcon")? == .Str("server")
+    let update = std.json.Value.parse(r#"{"nodeIcon":"docker"}"#)?
+    assert writer.save(dev,inode,update,options,2,{ _ => false },false,{ => false })
+    detector.seed_icon(dev,inode,"tower",options,3,{ _ => false })
+    let reopened = ocsettings.Reader.new(temp.path())
+    assert std.json.Value.parse(reopened.read(options).json)?.get("nodeIcon")? == .Str("docker")
+}
+
+test "late hardware detection cannot overwrite a saved machine icon" {
+    provide { std.sys.Host, std.os.Libc } {
+        let saved: Option<()> = try icon_roundtrip()
+        assert saved.is_some()
+    }
+}

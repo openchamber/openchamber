@@ -1,0 +1,76 @@
+namespace core
+
+priv fn isolated_matches(c: Call, value: u64, pattern: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let regex = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string(pattern)?])?
+    core.napi.js_truthy(c.env, c.method(regex, "test", [value])?)?
+}
+
+pub fn isolated_tools_version(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if isolated_matches(c, c.arg(0), r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")? { return c.arg(0) }
+    let value = c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [c.arg(0)])?
+    isolated_error(c, c.arg(2), "invalid_tools_version", "${c.text(c.arg(1))?} needs an exact version such as 1.2.3, got '${c.text(value)?}'")?
+}
+
+pub fn isolated_tools_source(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let packed = core.napi.js_is_array(c.env, c.arg(0))?
+    let revision = c.arg(2)
+    if !isolated_matches(c, revision, r"^[A-Za-z0-9._-]{0,64}$")? {
+        return isolated_error(c, c.arg(3), "invalid_tools_revision", "A tools revision may hold only letters, digits, dots, dashes and underscores, 64 at most")?
+    }
+    let packages = c.object()?
+    if !packed { c.set(packages, "@openchamber/web", c.arg(0))? }
+    for name in ["@opencode/cli", "@opencode/plugin"] { c.set(packages, name, c.arg(1))? }
+    c.set(packages, "bun", c.string("1.4.4")?)?
+    c.set(packages, "pnpm", c.string("12.11.2")?)?
+    let canonical = c.object()?
+    let kind = c.string(if packed { "packed" } else { "registry" })?
+    c.set(canonical, "kind", kind)?
+    if packed { c.set(canonical, "tarballs", c.arg(0))? }
+    c.set(canonical, "packages", packages)?
+    c.set(canonical, "revision", revision)?
+    let manifest = c.object()?
+    c.set(manifest, "name", c.string("openchamber-space-tools")?)?
+    c.set(manifest, "private", c.boolean(true))?
+    if packed {
+        let deps = c.object()?
+        for package in ["web", "sdk"] {
+            c.set(deps, "@openchamber/$package", c.string("file:/tmp/openchamber-fill/openchamber-$package.tgz")?)?
+        }
+        let _ = c.method(core.napi.js_global(c.env, "Object")?, "assign", [deps, packages])?
+        c.set(manifest, "dependencies", deps)?
+        let overrides = c.object()?
+        c.set(overrides, "@openchamber/sdk", c.string(r"$@openchamber/sdk")?)?
+        c.set(manifest, "overrides", overrides)?
+    } else { c.set(manifest, "dependencies", packages)? }
+    let source = c.object()?
+    c.set(source, "kind", kind)?
+    let description = if packed { "development build" } else {
+        let string = core.napi.js_global(c.env, "String")?
+        let web = c.text(c.call(string, c.undefined(), [c.arg(0)])?)?
+        let cli = c.text(c.call(string, c.undefined(), [c.arg(1)])?)?
+        "web $web, opencode $cli"
+    }
+    c.set(source, "description", c.string(description)?)?
+    c.set(source, "canonical", canonical)?
+    c.set(source, "packageJson", c.method(core.napi.js_global(c.env, "JSON")?, "stringify", [manifest])?)?
+    c.set(source, "files", c.arg(4))?
+    c.method(core.napi.js_global(c.env, "Object")?, "freeze", [source])?
+}
+
+pub fn isolated_fill_header(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entries: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, c.arg(0))?.to_u64() {
+        let item = core.napi.js_at(c.env, c.arg(0), i.to_u32())?
+        let name = c.get(item, "name")?
+        let bytes = c.get(item, "bytes")?
+        if !isolated_matches(c, name, r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")? ||
+            !core.napi.js_truthy(c.env, c.method(c.arg(1), "isBuffer", [bytes])?)? {
+            return isolated_error(c, c.arg(2), "invalid_tools_file", "A tools file needs a plain name without slashes and its bytes as a Buffer")?
+        }
+        let entry = c.object()?
+        c.set(entry, "name", name)?
+        c.set(entry, "bytes", c.get(bytes, "length")?)?
+        entries.push(entry)
+    }
+    core.napi.js_list(c.env, entries)?
+}

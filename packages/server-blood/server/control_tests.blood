@@ -1,0 +1,76 @@
+namespace server
+
+test "only unscoped CLI owners list saved destinations and Chats" {
+    let doc = std.json.Value.parse(r#"{"projects":[{"path":"/a","label":" A "},{"path":"/b"}]}"#)?
+    let config = Access { root:"/other", port:4321, token:"", upstream:0, upstream_auth:"",
+        cli_ui:true, profile:Profile { path:"/profile" }, options:octrust.Options { home:"/home", global_dirs:[] } }
+    let call = occaller.Call { caller:.Human("local"), action:"projects.list", input:.Null, directory:"" }
+    assert owner_project_list(call,config,true)
+    assert !owner_project_list(call,config,false)
+    call.caller = .Cli("local")
+    assert owner_project_list(call,config,false)
+    let rows = project_rows(doc,config.root,chats_root(config))
+    assert rows.encode() == r#"[{"id":"path_L2E","path":"/a","label":"A"},{"id":"path_L2I","path":"/b","label":"b"},{"id":"openchamber:chats","path":"/profile/chats","label":"Chats"}]"#
+    assert call_projects(doc,config.root).len() == 0
+    assert call_projects(doc,"/a").len() == 1
+    config.cli_ui = false
+    assert !owner_project_list(call,config,false)
+    config.cli_ui = true
+    call.directory = "/other"
+    assert !owner_project_list(call,config,false)
+    call.directory = ""
+    call.caller = .Hub("peer")
+    assert !owner_project_list(call,config,true)
+    call.caller = .Agent
+    assert !owner_project_list(call,config,true)
+    call.caller = .Worker
+    assert !owner_project_list(call,config,true)
+}
+
+test "a partial send or a receipt from another session never confirms the prompt" {
+    let raw = r#"{"data":{"id":"msg_ok","sessionID":"ses_here"}}"#
+    assert control_ack(std.json.Value.parse(raw)?,"ses_here") == .Some("msg_ok")
+    for ack in [raw.replace("ses_here","ses_other"),
+        r#"{"partial":true,"data":{"id":"msg_ok"}}"#,
+        r#"{"data":{"complete":false,"id":"msg_ok"}}"#,
+        r#"{"sessionID":"ses_other","data":{"id":"msg_ok","sessionID":"ses_here"}}"#] {
+        assert control_ack(std.json.Value.parse(ack)?,"ses_here").is_none()
+    }
+}
+
+test "offline machines show last capabilities without claiming a route or a project" {
+    let nodes = std.json.Value.parse(r#"[{"id":"a","agents":true,"linked":true,"reach":"checking","last":{"platform":"linux","capabilities":["git.read","bad id"]}},{"id":"b","linked":true,"agents":true,"removal":"pending"},{"id":"c","linked":false,"agents":true}]"#)?
+    let rows = cold_machines(nodes)
+    assert rows.len() == 1
+    let row = rows.at(0) ?? .Null
+    assert field_text(row,"id") == "a" && field_text(row,"reach") == "unreachable"
+    assert (row.get("capabilities") ?? .Null).encode() == r#"["git.read"]"#
+    assert row.get("route")?.is_null() && row.get("hasProject")?.is_null()
+}
+
+test "a team snapshot keeps archived descendants but refuses a partial or mixed roster" {
+    let raw = r#"{"instance":"i","generation":"g","owner":"ses_root","complete":true,"snapshot":true,"revision":1,"waits":[],"workers":[{"id":"ses_root"},{"id":"ses_child","archived":true}]}"#
+    let snapshot = roster_snapshot("i","g","ses_root",std.json.Value.parse(raw)?) ?? ""
+    assert snapshot.contains("ses_child")
+    for changed in [raw.replace("ses_child","ses_root"),raw.replace("archived","delegated"),
+        raw.replace("\"complete\":true","\"complete\":false"),raw.replace("\"g\"","\"other\"")] {
+        assert roster_snapshot("i","g","ses_root",std.json.Value.parse(changed)?).is_none()
+    }
+}
+
+test "page titles prefer explicit text and notifications count Unicode characters after trimming" {
+    let html = "<h1>Fallback</h1><title> A &amp; <b>B</b> </title>"
+    assert render_title(.Null,html) == "A & B"
+    assert render_title(std.json.Value.parse(r#"{"title":"  Saved  "}"#)?,html) == "Saved"
+    assert render_title(.Null,"<TITLE> </TITLE><h2>Draft</h2>") == "Draft"
+    let (text,count) = notice_text("  A 🌍  ")
+    assert text == "A 🌍" && count == 3
+}
+
+test "a linked pull request retains its thread identity across a comment permalink" {
+    let link = std.json.Value.parse(r#"{"url":"https://github.com/example/project/pull/42#discussion_r123","kind":"change","title":"Review"}"#)?
+    let .Ok(saved) = control_link(link,true,1) else { assert false; return }
+    let entry = saved.get("entry") ?? .Null
+    assert field_text(entry,"id") == "example/project#42" && field_text(entry,"kind") == "pull"
+    assert control_link(.Null,false,1).is_err()
+}

@@ -1,0 +1,93 @@
+namespace core
+
+priv fn squad_protect(c: Call, pool: u64, task: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !dispatch_flag(c, pool, "requests")? { return }
+    let profile = pool_find(c, c.get(pool, "roles")?, "name", c.get(task, "role")?)?
+    let reserved = pool_is(c, profile, "worker", "coordinator")? || squad_depends(c, task, c.string("coordinator")?)?
+    for key in ["key", "role", "worker", "verifies"] { if pool_is(c, task, key, "coordinator")? { reserved = true } }
+    if reserved { let _ = squad_error(c, "The coordinator has its own session and cannot be assigned member work.")? }
+}
+
+pub fn squad_protect_coordinator(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_protect(c, c.arg(0), c.arg(1))?
+    c.undefined()
+}
+
+pub fn squad_validate_assignments(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.arg(0)
+    let count = squad_team(c, pool)?.len()
+    let roles = squad_rows(c, c.get(pool, "roles")?)?
+    if count > 200 || roles.len() > 32 { return squad_error(c, "A squad holds 200 tasks in all, finished ones included, and 32 roles; this would make $count and ${roles.len()}. Put new work in a new squad with squad.create.")? }
+    let names: Vec<str> = []
+    for role in roles {
+        if !squad_includes(c, c.get(pool, "approvedModels")?, c.get(role, "model")?)? { return squad_error(c, "Model not approved: ${squad_read(c, role, "model")?}")? }
+        names.push(squad_read(c, role, "name")?)
+    }
+    let manager = squad_coordinator(c)?
+    let tasks = squad_rows(c, c.get(pool, "tasks")?)?
+    for task in tasks {
+        let role = squad_read(c, task, "role")?
+        if !names.contains(role) { return squad_error(c, "Unknown role: $role. Roles here: ${std.text.join(names, ", ")}. Add one with squad.configure roles:[{name,model}].")? }
+        if !squad_same(c, task, manager)? { squad_protect(c, pool, task)? }
+        let key = c.get(task, "verifies")?
+        if squad_truth(c, key)? {
+            let original = c.method(c.arg(1), "get", [key])?
+            if !pool_is(c, task, "state", "cancelled")? {
+                for other in tasks {
+                    if squad_same(c, task, other)? || pool_is(c, other, "state", "cancelled")? || !squad_same(c, key, c.get(other, "verifies")?)? { continue }
+                    let action = if dispatch_flag(c, pool, "requests")? { "openchamber_report" } else { "squad.enqueue" }
+                    return squad_error(c, "\"${squad_read(c, original, "title")?}\" (${c.text(key)?}) has two checks: \"${squad_read(c, task, "title")?}\" (${squad_read(c, task, "key")?}) and \"${squad_read(c, other, "title")?}\" (${squad_read(c, other, "key")?}). Repeat $action with only one verifies entry for this task.")?
+                }
+            }
+            if dispatch_flag(c, original, "verifies")? { return squad_error(c, "Verify the original work directly")? }
+        }
+        let seen = Set.new<str>()
+        for phase in squad_rows(c, c.get(task, "phases")?)? {
+            if !seen.insert(squad_read(c, phase, "name")?) { return squad_error(c, "Phase names must be unique")? }
+        }
+    }
+    c.undefined()
+}
+
+priv fn squad_started(c: Call, task: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    pool_number(c, task, "attempts")? > 0.0 || dispatch_flag(c, task, "attempt")? || core.napi.js_type(c.env, c.get(task, "startedAt")?)? != .Undefined || pool_is(c, task, "state", "done")?
+}
+
+priv fn squad_editable(c: Call, task: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    pool_fields(c, task, ["title", "brief", "role", "dependsOn", "dependencyConditions", "verifies"])?
+}
+
+pub fn squad_plan_change(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.arg(0)
+    let input = c.arg(1)
+    let key = c.get(input, "key")?
+    let name = c.text(key)?
+    let revising = dispatch_flag(c, pool, "requests")? && core.napi.js_is(c.env, c.arg(2), "coordinator")?
+    if revising && squad_truth(c, c.method(c.arg(3), "has", [key])?)? { return squad_error(c, "Send only one task for $name.")? }
+    let _ = c.method(c.arg(3), "add", [key])?
+    c.set(input, "title", squad_title(c, input, false)?)?
+    let deps = c.get(input, "dependsOn")?
+    let conditions = dispatch_default(c, c.get(input, "dependencyConditions")?, c.object()?)?
+    let keys = c.method(core.napi.js_global(c.env, "Object")?, "keys", [conditions])?
+    c.set(input, "dependsOn", squad_unique(c, c.method(deps, "concat", [keys])?)?)?
+    squad_protect(c, pool, input)?
+    let tasks = c.get(pool, "tasks")?
+    let prior = pool_find(c, tasks, "key", key)?
+    if squad_truth(c, prior)? {
+        if !revising {
+            let parsed = c.method(c.arg(4), "parse", [prior])?
+            if !squad_truth(c, c.call(c.arg(5), c.undefined(), [parsed, input])?)? { return squad_error(c, "Conflicting task key: $name")? }
+            return c.undefined()
+        }
+        if squad_lead(c, pool, prior)? { return squad_error(c, "The lead decides $name and its checks. Ask the lead.")? }
+        if squad_started(c, prior)? || pool_is(c, prior, "state", "cancelled")? { return squad_error(c, "Cannot replace $name: tell its author with squad.message or use a decision.")? }
+        let verified = c.get(prior, "verifies")?
+        if squad_truth(c, verified)? && !squad_same(c, verified, c.get(input, "verifies")?)? {
+            let author = pool_find(c, tasks, "key", verified)?
+            if squad_truth(c, author)? && squad_started(c, author)? { return squad_error(c, "$name must still verify ${c.text(verified)?} because its author has started.")? }
+        }
+    }
+    let fields = squad_editable(c, input)?
+    if squad_truth(c, prior)? && squad_truth(c, c.call(c.arg(5), c.undefined(), [squad_editable(c, prior)?, fields])?)? { return c.undefined() }
+    squad_obj(c, ["prior", "input", "fields"], [prior, input, fields])?
+}

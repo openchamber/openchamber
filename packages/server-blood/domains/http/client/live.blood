@@ -1,0 +1,865 @@
+/// Live `http.Client` adapter layer (`ClientFetch`) backed by `fetch_once_timed_with_client`,
+/// with issuer-checked, generation-stamped `BodyHandle` slots matching `Client.Stub`.
+/// `ClientTimeout` is enforced per phase (`connect_ms` for DNS/dial/TLS, `headers_ms` for
+/// request send and response head, `idle_ms` for each body read), each capped by `total_ms`,
+/// falling back to `CLIENT_FETCH_NO_TIMEOUT_MS` when both the active phase and `total_ms` are
+/// `0`, and reporting the expiring `TimeoutPhase`.
+///
+/// Fails closed by default (`allow_http: false`, `allow_private_ips: false`; single-hop, so
+/// higher-level `http.Client` middleware handles redirects). Loads TLS trust anchors lazily
+/// through `std.sys.TlsRoots` on the first `https://` request and never holds its internal mutex
+/// while running the exchange or loading roots.
+///
+/// Pass `ClientFetchConfig` directly to `provide { ClientFetch(config) }`; the transport policy
+/// is fixed for the lifetime of that `provide` scope.
+namespace http
+
+/// Fallback deadline in milliseconds used when both the active phase and `total_ms` are `0`
+/// (disabled). Matches `std.os.timeout_ms`'s 2,000,000-second clamp so `fetch_once_timed_with_client` does
+/// not interpret `0` as an immediate timeout or pass an oversized `timespec` to OS pollers.
+pub const CLIENT_FETCH_NO_TIMEOUT_MS: u64 = 2_000_000_000u64;
+
+/// Transport policy bundle for `ClientFetch` with fail-closed defaults.
+@derive(std.Eq, std.Show, Copy)
+pub struct ClientFetchConfig {
+    /// Permits cleartext `http://` requests when `true` (`false` fails with `RequestError.Insecure`).
+    pub allow_http: bool = false,
+    /// Permits dialing non-global RFC 6890 addresses when `true` (`false` refuses private IPs).
+    pub allow_private_ips: bool = false,
+}
+
+/// Fail-closed default configuration (`allow_http: false`, `allow_private_ips: false`).
+pub fn ClientFetchConfig.default() -> ClientFetchConfig {
+    ClientFetchConfig {}
+}
+
+/// Returns a copy of `config` with `allow_http` updated.
+pub fn ClientFetchConfig.with_allow_http(config: ClientFetchConfig, allow_http: bool) -> ClientFetchConfig {
+    ClientFetchConfig {
+        allow_http,
+        allow_private_ips: config.allow_private_ips,
+    }
+}
+
+/// Inspection service paired with `ClientFetch` inside `provide { ClientFetch(config) }`.
+pub service ClientFetchCtrl {
+    /// Number of response body handles currently open under this adapter instance.
+    fn open_body_count() -> u64;
+    /// The unique non-zero issuer ID minted for this adapter instance.
+    fn issuer_id() -> u64;
+}
+
+priv fn client_fetch_parse_url(method: Method, url: str) -> Url fails { ClientError } {
+    try {
+        http.parse_url(url)?
+    } catch {
+        http.BadUrl { url: bad } => fail ClientError.Request {
+            method,
+            url: url.clone(),
+            kind: RequestError.InvalidUrl { detail: "bad url: $bad" },
+        },
+    }
+}
+
+priv fn client_fetch_headers_str(req: ClientRequest) -> str fails { ClientError } {
+    let entries: [ClientHeader] = req.headers.entries()
+    let count: u64 = entries.len()
+    let has_ct: bool = req.headers.contains("Content-Type")
+    let cap: u64 = if !has_ct { 64u64 } else { 0u64 }
+    for i in 0u64..count {
+        cap += entries[i].name.len + entries[i].value.len() + 4u64
+    }
+    let out: str = std.text.with_capacity(cap)
+    for i in 0u64..count {
+        let name: str = entries[i].name
+        out.push(name)
+        out.push(": ")
+        try {
+            std.text.push_utf8(mut out, entries[i].value.view_of())?
+        } catch {
+            std.Malformed { at } => {
+                let bad_byte: u8 = if at < entries[i].value.len() { entries[i].value[at] } else { 0u8 }
+                fail ClientError.Request {
+                    method: req.method,
+                    url: req.url.clone(),
+                    kind: RequestError.InvalidHeader {
+                        err: InvalidHeader.BadValueByte { name: name.clone(), at, byte: bad_byte },
+                    },
+                }
+            },
+        }
+        out.push("\r\n")
+    }
+    if !has_ct {
+        match req.body.default_content_type() {
+            .Some(ct) => {
+                out.push("Content-Type: ")
+                out.push(ct)
+                out.push("\r\n")
+            },
+            .None => (),
+        }
+    }
+    out
+}
+
+priv fn client_fetch_error_url(req_url: str, fallback_url: str) -> str {
+    if req_url.len() > 0u64 { req_url.clone() } else { fallback_url.clone() }
+}
+
+priv fn client_fetch_is_connect_io(err: std.sys.IoError) -> bool {
+    match err.kind {
+        std.sys.IoKind.Other { code } =>
+            code == std.os.ECONNREFUSED
+                || code == std.os.EHOSTUNREACH
+                || code == std.os.ENETUNREACH
+                || code == std.os.EADDRNOTAVAIL,
+        _ => false,
+    }
+}
+
+priv fn client_fetch_tls_alert_kind(code: u8) -> TlsErrorKind {
+    match code {
+        0u8 => TlsErrorKind.Closed,
+        48u8 => TlsErrorKind.UnknownCa,
+        45u8 => TlsErrorKind.Expired,
+        42u8 | 43u8 | 44u8 | 46u8 | 116u8 => TlsErrorKind.BadCert,
+        112u8 => TlsErrorKind.HostnameMismatch,
+        40u8 | 70u8 | 71u8 | 120u8 => TlsErrorKind.Handshake,
+        _ => TlsErrorKind.Protocol,
+    }
+}
+
+priv fn client_fetch_tls_rule_kind(rule: tls.Rule) -> TlsErrorKind {
+    match rule {
+        tls.Rule.VersionDowngrade
+            | tls.Rule.NoApplicationProtocol
+            | tls.Rule.NoCommonSuite
+            | tls.Rule.NoCommonSignature
+            | tls.Rule.NoCommonGroup
+            | tls.Rule.UnrecognizedName
+            | tls.Rule.BadKeyShare
+            | tls.Rule.BadSignatureScheme
+            | tls.Rule.BadCertificateVerify
+            | tls.Rule.BadFinished
+            | tls.Rule.UnsupportedPsk
+            | tls.Rule.SecondHelloRetry => TlsErrorKind.Handshake,
+        tls.Rule.ChainTooLarge => TlsErrorKind.BadCert,
+        tls.Rule.BadRecord
+            | tls.Rule.RecordOverflow
+            | tls.Rule.BadRecordMac
+            | tls.Rule.SeqOverflow
+            | tls.Rule.UnexpectedMessage
+            | tls.Rule.KeyBoundary
+            | tls.Rule.Decode
+            | tls.Rule.IllegalParameter
+            | tls.Rule.UnsupportedExtension
+            | tls.Rule.MissingExtension
+            | tls.Rule.Renegotiation
+            | tls.Rule.BadChangeCipherSpec
+            | tls.Rule.InternalError => TlsErrorKind.Protocol,
+    }
+}
+
+priv fn client_fetch_tls_io_kind(kind: std.sys.IoKind) -> TlsErrorKind {
+    match kind {
+        .UnexpectedEof => .Closed,
+        .BrokenPipe | .Other { .. } =>
+            if http.internal.io_kind_is_peer_closed(kind) { .Closed } else { .Handshake },
+        .TimedOut
+            | .NotFound
+            | .Denied
+            | .Exists
+            | .NotDir
+            | .IsDir
+            | .Invalid
+            | .NotEmpty
+            | .WouldBlock => .Handshake,
+    }
+}
+
+// Mirrors `http.tls.map_tls_error` (`pkg/http/tls/native_tls.blood`) because `http.tls` depends on `http`.
+priv fn client_fetch_tls_kind(err: tls.Error) -> TlsErrorKind {
+    match err {
+        tls.Error.Cert { fault, depth: _ } => match fault {
+            tls.CertError.Expired | tls.CertError.NotYetValid => TlsErrorKind.Expired,
+            tls.CertError.UnknownIssuer => TlsErrorKind.UnknownCa,
+            tls.CertError.NameMismatch | tls.CertError.NameConstraints => TlsErrorKind.HostnameMismatch,
+            tls.CertError.BadEncoding
+                | tls.CertError.NotVersion3
+                | tls.CertError.UnsupportedKey
+                | tls.CertError.UnsupportedSignature
+                | tls.CertError.BadSignature
+                | tls.CertError.NotCa
+                | tls.CertError.CaAsLeaf
+                | tls.CertError.PathLenExceeded
+                | tls.CertError.ChainTooDeep
+                | tls.CertError.KeyUsage
+                | tls.CertError.ExtendedKeyUsage
+                | tls.CertError.UnknownCriticalExtension
+                | tls.CertError.ConstraintBudget
+                | tls.CertError.SignatureBudget => TlsErrorKind.BadCert,
+        },
+        tls.Error.Alert { code, at: _ } => client_fetch_tls_alert_kind(code),
+        tls.Error.Protocol { rule, at: _ } => client_fetch_tls_rule_kind(rule),
+        tls.Error.Truncated { at: _ } => TlsErrorKind.Closed,
+        tls.Error.Io { fault } => client_fetch_tls_io_kind(fault.kind),
+    }
+}
+
+/// Maps every `http.FetchError` variant exhaustively onto `ClientError`, tagging the result
+/// with the active request's `method` and `url`.
+///
+/// `FetchError.Timeout` and `std.sys.IoKind.TimedOut` report `RequestError.Timeout` with `phase`
+/// (the phase that expired). `FetchError.Reply` and `FetchError.TooLarge` do not carry the HTTP
+/// status code, so they report `status: 0` on `ClientError.Response`.
+priv fn map_fetch_error_with_phase(method: Method, url: str, err: FetchError, phase: TimeoutPhase) -> ClientError {
+    match err {
+        FetchError.BadUrl { url: bad } => ClientError.Request {
+            method,
+            url: client_fetch_error_url(url, bad),
+            kind: RequestError.InvalidUrl { detail: "bad url: $bad" },
+        },
+        FetchError.Insecure { url: bad } => ClientError.Request {
+            method,
+            url: client_fetch_error_url(url, bad),
+            kind: RequestError.Insecure,
+        },
+        FetchError.Downgrade { url: target } => ClientError.Request {
+            method,
+            url: url.clone(),
+            kind: RequestError.Downgrade { target: target.clone() },
+        },
+        FetchError.BadRedirect { why } => ClientError.Request {
+            method,
+            url: url.clone(),
+            kind: RequestError.BadRedirect { detail: why.clone() },
+        },
+        FetchError.TooManyRedirects { max } => ClientError.Request {
+            method,
+            url: url.clone(),
+            kind: RequestError.TooManyRedirects { max },
+        },
+        FetchError.NoAddress { host } => ClientError.Request {
+            method,
+            url: url.clone(),
+            kind: RequestError.Dns { host: host.clone(), detail: "no address found" },
+        },
+        FetchError.BadAddress { addr } => ClientError.Request {
+            method,
+            url: url.clone(),
+            kind: RequestError.Dns { host: "", detail: "not a canonical address: $addr" },
+        },
+        FetchError.UnsupportedAddress { addr } => ClientError.Request {
+            method,
+            url: url.clone(),
+            kind: RequestError.Connect { detail: "address family not supported: $addr" },
+        },
+        FetchError.PrivateAddress { host, addr } => ClientError.Request {
+            method,
+            url: url.clone(),
+            kind: RequestError.Connect { detail: "private address $addr for $host is not allowed" },
+        },
+        FetchError.Timeout {} => ClientError.Request {
+            method,
+            url: url.clone(),
+            kind: RequestError.Timeout { phase },
+        },
+        FetchError.Cancelled {} => ClientError.Request {
+            method,
+            url: url.clone(),
+            kind: RequestError.Cancelled,
+        },
+        FetchError.Network { err: io } => {
+            let kind: RequestError = match io.kind {
+                std.sys.IoKind.TimedOut => RequestError.Timeout { phase },
+                _ => if client_fetch_is_connect_io(io) {
+                    RequestError.Connect { detail: std.text.show(io) }
+                } else {
+                    RequestError.Transport { detail: std.text.show(io) }
+                },
+            }
+            ClientError.Request { method, url: url.clone(), kind }
+        },
+        FetchError.Tls { err: tls_err } => ClientError.Request {
+            method,
+            url: url.clone(),
+            kind: RequestError.Tls {
+                kind: client_fetch_tls_kind(tls_err),
+                detail: std.text.show(tls_err),
+            },
+        },
+        FetchError.Reply { err: bad } => ClientError.Response {
+            method,
+            url: url.clone(),
+            status: 0u16,
+            headers: ClientHeaders.new(),
+            body: [],
+            kind: ResponseError.Malformed { detail: "bad reply at byte ${bad.at}" },
+        },
+        FetchError.TooLarge { err: big } => ClientError.Response {
+            method,
+            url: url.clone(),
+            status: 0u16,
+            headers: ClientHeaders.new(),
+            body: [],
+            kind: ResponseError.BodyTooLarge { seen: big.len, max: big.max },
+        },
+        FetchError.Short {} => ClientError.Request {
+            method,
+            url: url.clone(),
+            kind: RequestError.BodyRead { detail: "connection ended before reply completed" },
+        },
+    }
+}
+
+/// Maps every `http.FetchError` variant onto `ClientError` with `TimeoutPhase.Total` for timeout
+/// errors, tagging the result with the active request's `method` and `url`.
+priv fn map_fetch_error_for(method: Method, url: str, err: FetchError) -> ClientError {
+    map_fetch_error_with_phase(method, url, err, TimeoutPhase.Total)
+}
+
+/// Maps every `http.FetchError` variant exhaustively onto `ClientError` using `Method.Get` and
+/// the error's own URL when present (otherwise `""`).
+priv fn map_fetch_error(err: FetchError) -> ClientError {
+    map_fetch_error_for(Method.Get, "", err)
+}
+
+priv fn client_fetch_malformed_headers(method: Method, url: str, status: u16, detail: str) -> ClientError {
+    ClientError.Response {
+        method,
+        url: url.clone(),
+        status,
+        headers: ClientHeaders.new(),
+        body: [],
+        kind: ResponseError.Malformed { detail: detail.clone() },
+    }
+}
+
+@cold
+priv fn client_fetch_parse_header_err(raw: [u8], at: u64, method: Method, url: str, status: u16) -> ClientHeaders
+    fails { ClientError } {
+    let total: u64 = raw.len()
+    let end: u64 = http.line_end_of(raw, at, total)
+    if end == total || end + 1u64 >= total {
+        fail client_fetch_malformed_headers(method, url, status, "response header line missing CRLF terminator")
+    }
+    if end == at {
+        fail client_fetch_malformed_headers(method, url, status, "unexpected empty line in response headers")
+    }
+    let colon = std.bytes.find_byte(raw, at, end, ':')
+    if colon == at || colon >= end {
+        fail client_fetch_malformed_headers(method, url, status, "response header line missing name or colon")
+    }
+    let v0: u64 = 0u64; let v1: u64 = 0u64
+    trim_ows(raw, colon + 1u64, end, mut v0, mut v1)
+    let name = std.text.from_utf8_lossy(raw[at..colon])
+    let bad = scan_nibble_not_32(raw, at, colon, TCHAR_LOW32, TCHAR_HIGH32, TCHAR_LOW, TCHAR_HIGH)
+    let tmp: ClientHeaders = ClientHeaders.new()
+    try {
+        // `name` may hold `U+FFFD`, so the refused byte comes from `raw`.
+        if bad < colon { fail InvalidHeader.BadNameByte { name, at: bad - at, byte: raw[bad] } }
+        tmp.append_bytes(name, raw[v0..v1])?
+    } catch {
+        err => {
+            let msg: str = std.text.show(err)
+            fail client_fetch_malformed_headers(method, url, status, "invalid response header: $msg")
+        },
+    }
+    tmp
+}
+
+@overflow(wrap)
+priv fn client_fetch_parse_headers(raw: [u8], method: Method, url: str, status: u16) -> ClientHeaders
+    fails { ClientError } {
+    let total: u64 = raw.len()
+    let cap_est: u64 = if total == 0u64 { 0u64 } else { std.num.min<u64>(64u64, total / 24u64 + 4u64) }
+    let out: ClientHeaders = client_headers_with_cap(cap_est)
+    let at: u64 = 0u64
+    while at < total {
+        let colon: u64 = scan_nibble_not_32(raw, at, total, TCHAR_LOW32, TCHAR_HIGH32, TCHAR_LOW, TCHAR_HIGH)
+        if colon == at || colon >= total || raw[colon] != ':' {
+            return client_fetch_parse_header_err(raw, at, method, url, status)?
+        }
+        let end: u64 = scan_field_value_inner(raw, colon + 1, total)
+        if end + 1 >= total || raw[end] != '\r' || raw[end + 1] != '\n' {
+            return client_fetch_parse_header_err(raw, at, method, url, status)?
+        }
+        let v0: u64 = 0u64; let v1: u64 = 0u64
+        trim_ows(raw, colon + 1, end, mut v0, mut v1)
+        client_headers_push_validated(mut out, std.text.from_utf8_lossy(raw[at..colon]), raw[v0..v1])
+        at = end + 2u64
+    }
+    out
+}
+
+/// Parses CRLF-terminated `Name: value\r\n` response header lines (as returned in
+/// `http.Reply.headers`) into a validated `ClientHeaders`, preserving insertion order,
+/// original ASCII casing, and duplicate header names while trimming optional surrounding HTTP
+/// whitespace (`SP` / `HTAB`) from values.
+pub fn from_fetch_headers(raw: str) -> ClientHeaders fails { ClientError } {
+    client_fetch_parse_headers(raw, Method.Get, "", 0u16)?
+}
+
+priv struct ClientFetchBodySlot {
+    priv live: bool,
+    priv gen: u32,
+    priv method: Method,
+    priv url: str,
+    priv body: Vec<u8>,
+    priv cursor: u64,
+}
+
+priv struct ClientFetchState {
+    priv cap: BodyMintCap,
+    priv roots: Option<std.sync.Shared<tls.TrustStore>>,
+    priv slots: Vec<ClientFetchBodySlot>,
+    priv free_list: Vec<u32>,
+    priv open_count: u64,
+}
+
+priv fn client_fetch_state_new() -> ClientFetchState {
+    ClientFetchState {
+        cap: next_client_issuer(),
+        roots: Option.None,
+        slots: [],
+        free_list: [],
+        open_count: 0u64,
+    }
+}
+
+priv fn client_fetch_cap(store: std.sync.Mutex<ClientFetchState>) -> BodyMintCap {
+    std.sync.Mutex.with<ClientFetchState, BodyMintCap>(store, |mut st: ClientFetchState| -> BodyMintCap { st.cap })
+}
+
+priv fn client_fetch_load_roots(
+    store: std.sync.Mutex<ClientFetchState>,
+    method: Method,
+    url: str,
+) -> std.sync.Shared<tls.TrustStore> needs { std.sys.TlsRoots } fails { ClientError } {
+    let cached: Option<std.sync.Shared<tls.TrustStore>> =
+        std.sync.Mutex.with<ClientFetchState, Option<std.sync.Shared<tls.TrustStore>>>(store, |mut st: ClientFetchState| -> Option<std.sync.Shared<tls.TrustStore>> {
+            match st.roots {
+                .Some(r) => Option.Some(std.sync.Shared.share<tls.TrustStore>(r)),
+                .None => Option.None,
+            }
+        })
+    match move cached {
+        .Some(shared) => return shared
+        .None => ()
+    }
+
+    let loaded: tls.TrustStore = try {
+        tls.TrustStore.system()?
+    } catch {
+        err => fail map_fetch_error_for(method, url, FetchError.Tls { err }),
+    }
+    let fresh = std.sync.Shared.new<tls.TrustStore>(move loaded)
+    let returned = std.sync.Shared.share<tls.TrustStore>(fresh)
+    let pending: Option<std.sync.Shared<tls.TrustStore>> = Option.Some(fresh)
+    let unused: Option<std.sync.Shared<tls.TrustStore>> =
+        std.sync.Mutex.with<ClientFetchState, Option<std.sync.Shared<tls.TrustStore>>>(store, |mut st: ClientFetchState| -> Option<std.sync.Shared<tls.TrustStore>> {
+            if st.roots is .None {
+                let take = std.mem.replace<Option<std.sync.Shared<tls.TrustStore>>>(mut pending, Option.None)
+                std.mem.replace<Option<std.sync.Shared<tls.TrustStore>>>(mut st.roots, move take)
+            } else {
+                Option.None
+            }
+        })
+    if move pending is .Some(extra0) { std.sync.Shared.release<tls.TrustStore>(move extra0) }
+    if move unused is .Some(extra) { std.sync.Shared.release<tls.TrustStore>(move extra) }
+    returned
+}
+
+priv fn client_fetch_state_shutdown(move store: std.sync.Mutex<ClientFetchState>) {
+    let st = std.sync.Mutex.into_inner<ClientFetchState>(move store)
+    client_fetch_state_drop(move st)
+}
+
+priv fn client_fetch_state_drop(move st: ClientFetchState) {
+    let ClientFetchState { roots, .. } = st
+    if move roots is .Some(shared) { std.sync.Shared.release<tls.TrustStore>(move shared) }
+}
+
+priv fn client_fetch_alloc_slot(mut st: ClientFetchState, method: Method, url: str, move body: Vec<u8>) -> Option<(BodyMintCap, u32, u32)> {
+    let reused: Option<u32> = if st.free_list.len() > 0u64 {
+        try {
+            Option.Some(st.free_list.pop()?)
+        } catch {
+            NotFound {} => Option.None,
+        }
+    } else {
+        Option.None
+    }
+    match reused {
+        .Some(slot_u32) => {
+            let idx: u64 = slot_u32.to_u64()
+            let gen: u32 = st.slots[idx].gen
+            let entry: ClientFetchBodySlot = ClientFetchBodySlot {
+                live: true,
+                gen,
+                method,
+                url: url.clone(),
+                body,
+                cursor: 0u64,
+            }
+            st.slots.set(idx, move entry) ?? ()
+            st.open_count += 1u64
+            Option.Some((st.cap, slot_u32, gen))
+        },
+        .None => {
+            let idx: u64 = st.slots.len()
+            if idx >= std.u32.MAX.to_u64() {
+                std.crypto.Wipe.wipe_in_place(mut body)
+                return .None
+            }
+            let slot_u32: u32 = idx.to_u32()
+            let gen: u32 = 1u32
+            let entry: ClientFetchBodySlot = ClientFetchBodySlot {
+                live: true,
+                gen,
+                method,
+                url: url.clone(),
+                body,
+                cursor: 0u64,
+            }
+            st.slots.push(move entry)
+            st.open_count += 1u64
+            Option.Some((st.cap, slot_u32, gen))
+        },
+    }
+}
+
+priv fn client_fetch_read_locked(
+    mut st: ClientFetchState,
+    issuer: u64,
+    slot: u32,
+    gen: u32,
+    max_bytes: u64,
+    cancelled: bool,
+) -> Result<ClientBodyChunk, ClientError> {
+    let valid_issuer: bool = issuer != 0u64 && issuer == st.cap.id()
+    let idx: u64 = slot.to_u64()
+    let valid_slot: bool = valid_issuer && idx < st.slots.len() && st.slots[idx].live && st.slots[idx].gen == gen
+    if cancelled {
+        let error: ClientError = if valid_slot {
+            client_fetch_cancelled(st.slots[idx].method, st.slots[idx].url)
+        } else {
+            client_fetch_cancelled(Method.Get, "")
+        }
+        return Result<ClientBodyChunk, ClientError>.Err { error }
+    }
+    if !valid_issuer {
+        return Result<ClientBodyChunk, ClientError>.Err {
+            error: invalid_body_handle_error(Method.Get, "", "body handle belongs to a different http.Client provider"),
+        }
+    }
+    if !valid_slot {
+        return Result<ClientBodyChunk, ClientError>.Err {
+            error: invalid_body_handle_error(Method.Get, "", "body handle is invalid or already closed"),
+        }
+    }
+    let total: u64 = st.slots[idx].body.len()
+    let cur: u64 = st.slots[idx].cursor
+    let rem: u64 = if cur < total { total - cur } else { 0u64 }
+    let take: u64 = if max_bytes < rem { max_bytes } else { rem }
+    if take > 0u64 {
+        let data: Vec<u8> = Vec.with_capacity_u8(take)
+        data.push_bytes(st.slots[idx].body.view_of()[cur..cur + take])
+        let next_cur: u64 = cur + take
+        st.slots[idx].cursor = next_cur
+        let done: bool = next_cur >= total
+        return Result<ClientBodyChunk, ClientError>.Ok {
+            value: ClientBodyChunk { data, done },
+        }
+    }
+    Result<ClientBodyChunk, ClientError>.Ok {
+        value: ClientBodyChunk { data: [], done: cur >= total },
+    }
+}
+
+priv fn client_fetch_close_locked(mut st: ClientFetchState, issuer: u64, slot: u32, gen: u32) -> Option<ClientError> {
+    if issuer == 0u64 || issuer != st.cap.id() {
+        return .Some(invalid_body_handle_error(Method.Get, "", "body handle belongs to a different http.Client provider"))
+    }
+    let idx: u64 = slot.to_u64()
+    if idx >= st.slots.len() || !st.slots[idx].live || st.slots[idx].gen != gen {
+        return .Some(invalid_body_handle_error(Method.Get, "", "body handle is invalid or already closed"))
+    }
+    std.crypto.Wipe.wipe_in_place(mut st.slots[idx].body)
+    let next_gen: u32 = if st.slots[idx].gen == std.u32.MAX { 1u32 } else { st.slots[idx].gen + 1u32 }
+    let cleared: ClientFetchBodySlot = ClientFetchBodySlot {
+        live: false,
+        gen: next_gen,
+        method: Method.Get,
+        url: "",
+        body: [],
+        cursor: 0u64,
+    }
+    st.slots.set(idx, move cleared) ?? ()
+    st.free_list.push(slot)
+    if st.open_count > 0u64 {
+        st.open_count -= 1u64
+    }
+    Option.None
+}
+
+priv fn client_fetch_cancelled(method: Method, url: str) -> ClientError {
+    ClientError.Request { method, url: url.clone(), kind: RequestError.Cancelled }
+}
+
+priv fn client_fetch_check_cancel(method: Method, url: str) fails { ClientError } {
+    if std.tasks.scope_cancelled() { fail client_fetch_cancelled(method, url) }
+}
+
+priv fn client_fetch_open(
+    store: std.sync.Mutex<ClientFetchState>,
+    cfg: ClientFetchConfig,
+    req: ClientRequest,
+) -> OpenedResponse
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    fails { ClientError } {
+    client_fetch_check_cancel(req.method, req.url)?
+    let parsed: Url = client_fetch_parse_url(req.method, req.url)?
+    let headers: str = client_fetch_headers_str(req)?
+    defer std.text.zeroize(mut headers)
+    let client: Option<tls.Client> = if parsed.scheme is Scheme.Https {
+        client_fetch_check_cancel(req.method, req.url)?
+        let loaded = try {
+            client_fetch_load_roots(store, req.method, req.url)?
+        } catch {
+            err => {
+                client_fetch_check_cancel(req.method, req.url)?
+                fail err
+            },
+        }
+        if std.tasks.scope_cancelled() {
+            std.sync.Shared.release<tls.TrustStore>(move loaded)
+            fail client_fetch_cancelled(req.method, req.url)
+        }
+        try { fetch_client_shared_for_url(parsed, move loaded, "http/1.1")? } catch {
+            err => fail map_fetch_error_for(req.method, req.url, err),
+        }
+    } else {
+        Option.None
+    }
+    defer fetch_client_close(move client)
+    let reader = Reader.new(req.max_response_bytes, req.method is .Head)
+    defer {
+        reader.plain.zeroize()
+        reader.body.zeroize()
+    }
+    let reply: Reply = try {
+        fetch_once_timed_with_client(
+            parsed,
+            req.method,
+            headers,
+            req.body,
+            req.timeout,
+            cfg.allow_http,
+            cfg.allow_private_ips,
+            client,
+            mut reader,
+        )?
+    } catch {
+        FetchTimedError { err, phase } => {
+            client_fetch_check_cancel(req.method, req.url)?
+            fail map_fetch_error_with_phase(req.method, req.url, err, phase)
+        },
+    }
+    let Reply { status, body: reply_body, .. } = move reply
+    if std.tasks.scope_cancelled() {
+        std.crypto.Wipe.wipe_in_place(mut reply_body)
+        fail client_fetch_cancelled(req.method, req.url)
+    }
+    let resp_headers: ClientHeaders = try {
+        client_fetch_parse_headers(reader_header_lines(reader), req.method, req.url, status)?
+    } catch {
+        err => {
+            std.crypto.Wipe.wipe_in_place(mut reply_body)
+            client_fetch_check_cancel(req.method, req.url)?
+            fail err
+        },
+    }
+    let alloc: Option<(BodyMintCap, u32, u32)> = Option.None
+    std.sync.Mutex.with<ClientFetchState, ()>(store, |mut st: ClientFetchState| {
+        alloc = client_fetch_alloc_slot(mut st, req.method, req.url, move reply_body)
+    })
+    match alloc {
+        .Some((cap, slot, gen)) => OpenedResponse.new(status, move resp_headers, BodyHandle.mint(cap, slot, gen)),
+        .None => fail ClientError.Request {
+            method: req.method,
+            url: req.url.clone(),
+            kind: RequestError.Transport { detail: "client body slot table exhausted" },
+        },
+    }
+}
+
+priv fn client_fetch_read(
+    store: std.sync.Mutex<ClientFetchState>,
+    issuer: u64,
+    slot: u32,
+    gen: u32,
+    max_bytes: u64,
+) -> ClientBodyChunk fails { ClientError } {
+    let cancelled: bool = std.tasks.scope_cancelled()
+    let outcome: Result<ClientBodyChunk, ClientError> = Result<ClientBodyChunk, ClientError>.Ok {
+        value: ClientBodyChunk { data: [], done: true },
+    }
+    std.sync.Mutex.with<ClientFetchState, ()>(store, |mut st: ClientFetchState| {
+        outcome = client_fetch_read_locked(mut st, issuer, slot, gen, max_bytes, cancelled)
+    })
+    match outcome {
+        .Ok(value) => value,
+        .Err(error) => fail error,
+    }
+}
+
+priv fn client_fetch_close(
+    store: std.sync.Mutex<ClientFetchState>,
+    cap: BodyMintCap,
+    move handle: BodyHandle,
+) fails { ClientError } {
+    let .Some((slot, gen)) = BodyHandle.unpack(cap, move handle) else {
+        fail invalid_body_handle_error(Method.Get, "", "body handle belongs to a different http.Client provider")
+    }
+    let err_opt: Option<ClientError> = Option.None
+    std.sync.Mutex.with<ClientFetchState, ()>(store, |mut st: ClientFetchState| {
+        err_opt = client_fetch_close_locked(mut st, cap.id(), slot, gen)
+    })
+    match err_opt {
+        .None => (),
+        .Some(err) => fail err,
+    }
+}
+
+priv fn client_fetch_read_handle(
+    store: std.sync.Mutex<ClientFetchState>,
+    handle: BodyHandle,
+    max_bytes: u64,
+) -> ClientBodyChunk fails { ClientError } {
+    let cap: BodyMintCap = client_fetch_cap(store)
+    let .Some((slot, gen)) = BodyHandle.parts(cap, handle) else {
+        client_fetch_check_cancel(Method.Get, "")?
+        fail invalid_body_handle_error(Method.Get, "", "body handle belongs to a different http.Client provider")
+    }
+    client_fetch_read(store, cap.id(), slot, gen, max_bytes)?
+}
+
+priv fn client_fetch_execute_one(
+    store: std.sync.Mutex<ClientFetchState>,
+    cfg: ClientFetchConfig,
+    cap: BodyMintCap,
+    req: ClientRequest,
+    kept_bytes: u64,
+) -> ClientResponse
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    fails { ClientError } {
+    // `fetch_once` buffers the whole body, so it must not be allowed more than the batch has room for.
+    let room: u64 = client_batch_room(kept_bytes)
+    let opened: OpenedResponse = if req.max_response_bytes > room {
+        client_fetch_check_cancel(req.method, req.url)?
+        let capped: ClientRequest = client_mw_clone_request(req)
+        defer client_request_zeroize(mut capped)
+        capped.max_response_bytes = room
+        try {
+            client_fetch_open(store, cfg, capped)?
+        } catch {
+            err => fail client_batch_room_error(req, room, move err),
+        }
+    } else {
+        client_fetch_open(store, cfg, req)?
+    }
+    client_batch_drain_opened(
+        req,
+        move opened,
+        kept_bytes,
+        |slot, gen, ask| try client_fetch_read(store, cap.id(), slot, gen, ask),
+        |move body| { client_fetch_close(store, cap, move body) ?? () },
+    )?
+}
+
+/// Runs the batch one request at a time: `ClientFetch` has no `Tasks` and no reactor to overlap
+/// exchanges on.
+priv fn client_fetch_execute_all(
+    store: std.sync.Mutex<ClientFetchState>,
+    cfg: ClientFetchConfig,
+    reqs: [ClientRequest],
+) -> Vec<Result<ClientResponse, ClientError>>
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let cap: BodyMintCap = client_fetch_cap(store)
+    client_batch_run_seq(reqs, |req, kept_bytes| try client_fetch_execute_one(store, cfg, cap, req, kept_bytes))
+}
+
+/// Live `http.Client` and `ClientFetchCtrl` adapter over a single-hop HTTP/1.1 exchange.
+///
+/// Each `provide { ClientFetch(config) }` creates isolated state with a unique non-zero issuer ID
+/// and the fixed transport policy from `config` (use `ClientFetchConfig.default()` for fail-closed
+/// `allow_http: false`, `allow_private_ips: false`), released when the `provide` scope exits.
+/// Automatic redirects are disabled (`max_redirects: 0`). `ClientTimeout` is enforced per phase:
+/// `connect_ms` covers DNS, dial, and TLS handshake; `headers_ms` covers request send and the
+/// response head; `idle_ms` covers each body read; each is capped by `total_ms`. When both the
+/// active phase and `total_ms` are `0`, `CLIENT_FETCH_NO_TIMEOUT_MS` applies. Timeouts report the
+/// expiring `TimeoutPhase`.
+pub layer ClientFetch(config: ClientFetchConfig): Client, ClientFetchCtrl needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let store: std.sync.Mutex<ClientFetchState> = std.sync.Mutex.new<ClientFetchState>(client_fetch_state_new())
+    defer client_fetch_state_shutdown(move store)
+
+    fn open(req: ClientRequest) -> OpenedResponse fails { ClientError } {
+        client_fetch_open(store, config, req)?
+    }
+    fn read_body(mut handle: BodyHandle, max_bytes: u64) -> ClientBodyChunk fails { ClientError } {
+        client_fetch_read_handle(store, handle, max_bytes)?
+    }
+    fn close_body(move handle: BodyHandle) fails { ClientError } {
+        let cap: BodyMintCap = client_fetch_cap(store)
+        client_fetch_close(store, cap, move handle)?
+    }
+    fn execute_all(reqs: [ClientRequest], max_in_flight: u64) -> Vec<Result<ClientResponse, ClientError>> {
+        let _ = max_in_flight
+        client_fetch_execute_all(store, config, reqs)
+    }
+    fn open_body_count() -> u64 {
+        std.sync.Mutex.with<ClientFetchState, u64>(store, |mut st: ClientFetchState| -> u64 {
+            st.open_count
+        })
+    }
+    fn issuer_id() -> u64 {
+        std.sync.Mutex.with<ClientFetchState, u64>(store, |mut st: ClientFetchState| -> u64 {
+            st.cap.id()
+        })
+    }
+}
+
+/// Zero-argument live `http.Client` layer backed by [[Client.Reactor]] (leader-follower polling,
+/// streaming response bodies, keep-alive pooling, and per-phase timeouts) using fail-closed
+/// [[ClientReactorConfig.default]] (`allow_http: false`, `allow_private_ips: false`).
+/// Use [[Client.Reactor]] directly when customizing transport policy or inspecting
+/// [[ClientReactorCtrl]], or [[ClientFetch]] for a single-hop buffered request without `Tasks`.
+pub layer http.Client.Live: Client needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks } {
+    let config: ClientReactorConfig = ClientReactorConfig.default()
+    let hub: std.sync.Mutex<ReactorHub> = reactor_hub_new()
+    defer reactor_hub_shutdown(move hub)
+
+    fn open(req: ClientRequest) -> OpenedResponse fails { ClientError } {
+        reactor_open(hub, config, req)?
+    }
+    fn read_body(mut handle: BodyHandle, max_bytes: u64) -> ClientBodyChunk fails { ClientError } {
+        reactor_read_body(hub, config, mut handle, max_bytes)?
+    }
+    fn close_body(move handle: BodyHandle) fails { ClientError } {
+        reactor_close_body(hub, config, move handle)?
+    }
+    fn execute_all(reqs: [ClientRequest], max_in_flight: u64) -> Vec<Result<ClientResponse, ClientError>> {
+        reactor_execute_all(hub, config, reqs, max_in_flight)
+    }
+}
+
+/// Standalone program-root bundle supplying [[http.Client.Live]] together with `std.sys.Host`,
+/// `std.tasks.PoolTasks`, and [[http.DnsLookup]] (fail-closed defaults).
+///
+/// Because this bundle includes `std.sys.Host`, it may only be provided at a program root
+/// (`main`) or a `test`. Helpers should declare `needs { http.Client }`, and callers that
+/// already provide host/task/DNS layers (or mock them with `SimNet`) should use
+/// [[http.Client.Live]] directly.
+pub bundle http.Client.Host = { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Live }

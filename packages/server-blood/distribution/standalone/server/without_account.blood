@@ -1,0 +1,58 @@
+namespace server
+
+// The standalone image has no Account owner, prompt channel or guest bridge.
+priv const ACCOUNT_IMAGE: bool = false
+priv fn image_admission(_req: http.Request, _fields: http.ClientHeaders, _config: Access, _session: BrowserSession, _owned: bool)
+    -> Option<http.ExchangeHeadVerdict> { .None }
+priv fn image_login_admission(_req: http.Request, _fields: http.ClientHeaders, _config: Access)
+    -> Option<http.ExchangeHeadVerdict> { .None }
+priv fn attach_account_prompt() -> bool { true }
+priv fn prompt_exchange(_config:Access,_body:std.json.Value) -> Option<std.json.Value> { .None }
+priv fn disabled_account(path: str, _config: Access) -> Option<http.Response> {
+    if account_off(path, false, false) { return .Some(accounts_unavailable()) }
+    .None
+}
+priv fn account_policy_reply(_req: http.Request, _fields: http.ClientHeaders, _session: BrowserSession,
+    _path: str, _config: Access) -> Option<http.Response> { .None }
+priv fn open_account_guests(_state: std.sync.Mutex<LocalCatalog>, _config: Access) -> bool { false }
+priv fn run_account_guests(_guests: std.sync.Mutex<GuestOwner>, _state: std.sync.Mutex<LocalCatalog>,
+    _db: std.sync.Mutex<Vec<ocservicehost.Host>>) {}
+priv fn close_account_guests() {}
+priv fn local_account_loop(_config: Access, _pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    _turn: std.sync.Mutex<u64>, _stop: std.sync.Channel<u8>) {}
+
+priv fn configure_session_tree(mut config: Access) {}
+priv fn session_tree_profile(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } { valid_profile(config) }
+priv fn native_account_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+}
+priv fn image_skill_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+}
+priv fn image_sync_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+}
+
+priv fn image_account_request(_req: http.Request, _meta: http.RequestMeta, _config: Access,
+    _pages: std.sync.Shared<std.sync.Mutex<Pages>>, _writes: std.sync.Mutex<u64>, _reader: std.sync.Mutex<ocsettings.Reader>)
+    -> Option<http.Outcome> { .None }
+
+priv struct ConsentBook {}
+priv struct AccountMachines {}
+priv fn account_machine_route(_id: u32) -> bool { false }
+priv fn account_machines_request(_req: http.Request, _meta: http.RequestMeta, _config: Access, _pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response {
+    accounts_unavailable()
+}
+priv fn account_redeem(_req: http.Request, _config: Access, _pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut _ended: Vec<str>) -> http.Response {
+    accounts_unavailable()
+}
+priv fn account_machines_tick(_config: Access, _pages: std.sync.Shared<std.sync.Mutex<Pages>>) {}
+priv fn account_renew(_config: Access, _pages: std.sync.Shared<std.sync.Mutex<Pages>>, _meta: http.RequestMeta, _id: str, _server: str) -> bool { false }
+priv struct ProvisionBook {}
+// Nobody signs in here with an account, so a cookie that claims one is refused.
+priv struct AccountLoginState {}
+priv fn account_state(_config: Access, _claim: ocuisecret.Claim) -> i32 { 0 }
+priv fn image_guard(_req: http.Request, _config: Access, _pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    _writes: std.sync.Mutex<u64>, _reader: std.sync.Mutex<ocsettings.Reader>) -> Option<http.Outcome> { .None }
+
+priv fn web_skill_write(_req: http.Request, _meta: http.RequestMeta, _config: Access, _pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    _writes: std.sync.Mutex<u64>, _skills: std.sync.Shared<std.sync.Mutex<Skills>>) -> http.Response {
+    problem(404,"Not found")
+}

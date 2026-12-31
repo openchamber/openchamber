@@ -1,0 +1,34 @@
+--- std/sys/pal/win/fs.blood
++++ std/sys/pal/win/fs.blood
+@@ -485,7 +485,4 @@
+-/// Indirect calls into dynamically resolved `ntdll.dll` exports (`NtCreateFile`,
+-/// `NtSetInformationFile`, and `RtlNtStatusToDosError`, cached once in `RtRoot[ROOT_WIN_NT_*]`
+-/// via `std.rt.win_nt_resolve`).
++/// Fixed Windows ABI calls. The runtime still checks export availability.
+ @target(os: "windows")
+ priv shareable extern service WinNtSys {
+-    @indirect fn nt_create_file(
+-        fp: u64,
++    fn nt_create_file(
+@@ -503,3 +500,2 @@
+-    ) -> u32;
+-    @indirect fn nt_set_information_file(
+-        fp: u64,
++    ) -> u32 = "blood_win_nt_create_file";
++    fn nt_set_information_file(
+@@ -511,2 +507,2 @@
+-    ) -> u32;
+-    @indirect fn rtl_ntstatus_to_dos_error(fp: u64, status: u32) -> u32;
++    ) -> u32 = "blood_win_nt_set_information_file";
++    fn rtl_ntstatus_to_dos_error(status: u32) -> u32 = "blood_win_rtl_ntstatus_to_dos_error";
+--- std/sys/pal/win/fs/open.blood
++++ std/sys/pal/win/fs/open.blood
+@@ -212 +212 @@
+-        let dos: u32 = provide { WinNtSys } { WinNtSys.rtl_ntstatus_to_dos_error(rtl_fp, status) }
++        let dos: u32 = provide { WinNtSys } { WinNtSys.rtl_ntstatus_to_dos_error(status) }
+@@ -276 +275,0 @@
+-                    nt_fp,
+--- std/sys/pal/win/fs/mutate.blood
++++ std/sys/pal/win/fs/mutate.blood
+@@ -189 +188,0 @@
+-                        set_info_fp,

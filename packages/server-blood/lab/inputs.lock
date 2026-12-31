@@ -1,0 +1,15 @@
+# name sha256 url : every downloaded build input for Linux x64. The npm packages come from bun.lock, Blood packages from package.lock.
+blood 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz
+go 174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91 https://dl.google.com/go/go1.27.5.linux-amd64.tar.gz
+node e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17 https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.xz
+bun 94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-linux-x64.zip
+sherpa 12ea991d3532b9f0780071e52d706ff744b3badacd54600652ea667e9a98c7ab https://registry.npmjs.org/sherpa-onnx-linux-x64/-/sherpa-onnx-linux-x64-2.0.4.tgz
+espeak 3606d2bf55b3d7e6f1a0685e5d1a83c24f96197ada93b849a4dbfe7b34baf0d9 https://codeload.github.com/csukuangfj/espeak-ng/tar.gz/ed530aa113046142eb5115cf2fc9157854d0ffe1
+piper 706e25a3e185f6ef331b1aff349ce517e329f440267ea3ead58cb65403ed283f https://codeload.github.com/csukuangfj/piper-phonemize/tar.gz/5f92f0be450da6d26bf0321f814411b1369f1e49
+header 584fab7e0a2e5efc2655fcf181f5949bf2fb506fbec0994c042cdf57b3ed277b https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/4d40f91e0ddedf4bc7937aee5a2ca5862785a745/sherpa-onnx/c-api/c-api.h
+transcribe bf3057dfcc8f30fb6a65037429923876ac93822a171c4ad92f56b2a7b1fd0b96 https://codeload.github.com/anomalyco/transcribe.cpp/tar.gz/e5570b1e4584eacfb075d245366dc22a940e0f6e
+deb f3efef28fa7d8c0bd0b92cc4ab1a7e504de9f0bf382c2a5596f6cb9f84267da4 https://snapshot.ubuntu.com/ubuntu/20261230T000000Z/pool/main/libg/libgit2/libgit2-1.7_1.7.2+ds-1ubuntu3.3_amd64.deb
+deb 152b89eccbe8d31e5a7171b2aa9b2c3a5d985ab225c1dc8687ff63c118fce6a8 https://snapshot.ubuntu.com/ubuntu/20261230T000000Z/pool/main/libg/libgit2/libgit2-dev_1.7.2+ds-1ubuntu3.3_amd64.deb
+deb e2e970c931277795609d6163f94cba38cd30945f1035195a00b934bb042e90aa https://snapshot.ubuntu.com/ubuntu/20261230T000000Z/pool/main/h/http-parser/libhttp-parser2.9_2.9.4-6build1_amd64.deb
+deb bd3e8cd6ab8cf731d8a8a15333831b9081a94ebefe22236fc8713975fe7a6d3a https://snapshot.ubuntu.com/ubuntu/20261230T000000Z/pool/main/libs/libsodium/libsodium-dev_1.0.18-1ubuntu0.24.04.1_amd64.deb
+deb c3008467513498b6db729b142ea01d766379797e67f9b9348c131d132678253c https://snapshot.ubuntu.com/ubuntu/20261230T000000Z/pool/main/libs/libssh2/libssh2-1t64_1.11.0-4.1ubuntu0.24.04.4_amd64.deb

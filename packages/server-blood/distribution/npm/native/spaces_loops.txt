@@ -1,0 +1,5 @@
+spaces.loopActive loop_active call
+spaces.loopAdopt loop_adopt call
+spaces.loopGuard loop_guard call
+spaces.loopAllowed loop_allowed call
+spaces.loopHold loop_hold call

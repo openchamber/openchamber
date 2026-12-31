@@ -1,0 +1,4 @@
+lead.strategy lead_strategy call
+lead.strategy.method lead_strategy_method call
+lead.strategy.review lead_strategy_review async
+lead.strategy.step lead_strategy_step call

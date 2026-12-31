@@ -1,0 +1,131 @@
+namespace core
+
+priv fn dispatch_flag(c: Call, row: u64, key: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_truthy(c.env, pref_get(c, row, key)?)?
+}
+
+priv fn dispatch_clear(c: Call, row: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !dispatch_flag(c, row, "follow")? { return false }
+    for key in ["awaitingTurn", "messageId", "targetIdleId", "held", "outgoing", "watching", "checkIn"] {
+        if dispatch_flag(c, row, key)? { return false }
+    }
+    true
+}
+
+pub fn dispatch_settled(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(dispatch_clear(c, c.arg(0))?)
+}
+
+priv fn dispatch_same_pair(c: Call, left: u64, right: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if dispatch_flag(c, left, "lastMessage")? { return false }
+    for key in ["sessionId", "parentSessionId"] {
+        if !core.napi.js_same(c.env, c.get(left, key)?, c.get(right, key)?)? { return false }
+    }
+    core.napi.js_same(c.env, pref_get(c, c.get(left, "remoteOwner")?, "hub")?, pref_get(c, c.get(right, "remoteOwner")?, "hub")?)?
+}
+
+priv fn dispatch_find_pair(c: Call, rows: u64, target: u64, follow: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for i in 0..other_length(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        if (!follow || dispatch_flag(c, row, "follow")?) && dispatch_same_pair(c, row, target)? { return row }
+    }
+    c.undefined()
+}
+
+pub fn dispatch_pair(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    dispatch_find_pair(c, c.arg(0), c.arg(1), core.napi.js_is_true(c.env, c.arg(2))?)?
+}
+
+priv fn dispatch_equal(c: Call, equal: u64, left: u64, right: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.call(equal, c.undefined(), [left, right])?)?
+}
+
+pub fn dispatch_claim(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let next = c.arg(1)
+    let entry = c.arg(2)
+    let local = c.arg(3)
+    let running = c.arg(4)
+    let prior = dispatch_find_pair(c, rows, entry, true)?
+    let result = c.object()?
+    let freed = core.napi.js_list(c.env, [])?
+    let follower = entry
+    if core.napi.js_truthy(c.env, prior)? {
+        follower = prior
+        let id = c.get(prior, "id")?
+        if !core.napi.js_is_true(c.env, c.method(local, "has", [id])?)? {
+            follower = pref_copy(c, prior)?
+            c.set(follower, "awaitingTurn", c.boolean(true))?
+            let _ = c.method(next, "set", [id, follower])?
+        }
+    } else {
+        let size = other_length(c, rows)?
+        let needed = size.to_f64() - core.napi.js_f64(c.env, c.arg(5))? + 1.0
+        if needed > 0.0 {
+            if core.napi.js_type(c.env, running)? == .Undefined { return c.string("read-activity")? }
+            if !core.napi.js_truthy(c.env, running)? { return c.null() }
+            let idle: Vec<u64> = []
+            for i in 0..size {
+                let row = core.napi.js_at(c.env, rows, i.to_u32())?
+                if !dispatch_clear(c, row)? || dispatch_flag(c, row, "waiting")? { continue }
+                let session = c.get(row, "sessionId")?
+                if core.napi.js_truthy(c.env, c.method(core.napi.js_global(c.env, "Reflect")?, "get", [running, session])?)? { continue }
+                if core.napi.js_truthy(c.env, c.call(c.arg(6), c.undefined(), [session])?)? { continue }
+                if dispatch_equal(c, c.arg(7), c.method(local, "get", [c.get(row, "id")?])?, row)? { idle.push(row) }
+            }
+            if idle.len().to_f64() < needed { return c.null() }
+            let ordered = c.method(core.napi.js_list(c.env, idle)?, "sort", [c.arg(8)])?
+            freed = c.method(ordered, "slice", [c.number(0.0)?, c.number(needed)?])?
+            for i in 0..other_length(c, freed)? {
+                let row = core.napi.js_at(c.env, freed, i.to_u32())?
+                let _ = c.method(next, "delete", [c.get(row, "id")?])?
+            }
+        }
+        let _ = c.method(next, "set", [c.get(entry, "id")?, entry])?
+    }
+    c.set(result, "follower", follower)?
+    c.set(result, "freed", freed)?
+    result
+}
+
+priv fn dispatch_preferred(c: Call, row: u64, current: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, current)? { return true }
+    for key in ["follow", "messageId"] {
+        let present = dispatch_flag(c, row, key)?
+        if present != dispatch_flag(c, current, key)? { return present }
+    }
+    core.napi.js_f64(c.env, c.get(row, "dispatchedAt")?)? < core.napi.js_f64(c.env, c.get(current, "dispatchedAt")?)?
+}
+
+pub fn dispatch_commit(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let disk = c.arg(0)
+    let next = c.arg(1)
+    let changes = c.arg(2)
+    for i in 0..other_length(c, changes)? {
+        let change = core.napi.js_at(c.env, changes, i.to_u32())?
+        let id = c.get(change, "id")?
+        if !dispatch_equal(c, c.arg(3), c.method(disk, "get", [id])?, c.get(change, "before")?)? {
+            core.napi.js_raise(c.env, "Error", "Dispatch result changed in another server")?
+        }
+        let after = c.get(change, "after")?
+        if core.napi.js_truthy(c.env, after)? { let _ = c.method(next, "set", [id, after])? }
+        else { let _ = c.method(next, "delete", [id])? }
+    }
+    let rows = c.method(core.napi.js_global(c.env, "Array")?, "from", [c.method(disk, "values", [])?])?
+    let current = c.undefined()
+    for i in 0..other_length(c, changes)? {
+        let change = core.napi.js_at(c.env, changes, i.to_u32())?
+        let after = c.get(change, "after")?
+        if dispatch_flag(c, c.get(change, "before")?, "follow")? || !dispatch_flag(c, after, "follow")? { continue }
+        current = c.undefined()
+        for j in 0..other_length(c, rows)? {
+            let row = core.napi.js_at(c.env, rows, j.to_u32())?
+            if !core.napi.js_is_true(c.env, c.method(next, "has", [c.get(row, "id")?])?)? { continue }
+            if dispatch_same_pair(c, row, after)? && dispatch_preferred(c, row, current)? { current = row }
+        }
+        if core.napi.js_truthy(c.env, current)? && !core.napi.js_same(c.env, c.get(current, "id")?, c.get(change, "id")?)? {
+            return current
+        }
+    }
+    c.undefined()
+}

@@ -1,0 +1,2 @@
+account.tunnelDiagnosis account_tunnel_diagnosis call
+account.tunnelProfile account_tunnel_profile call

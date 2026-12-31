@@ -1,0 +1,195 @@
+namespace octhemes
+
+priv const LIMIT: u64 = 524288
+
+pub struct Store {
+    priv profile: str
+    priv last: Map<str, std.json.Value>
+}
+
+pub fn Store.new(profile: str) -> Store {
+    Store { profile: profile.clone(), last: Map.new() }
+}
+
+priv fn directory(profile: str, create: bool) -> std.os.DirFd needs { std.os.Libc } fails { Error, std.os.Errno } {
+    if !ocdirlock.below_root(profile) { fail .Io }
+    let root = ocdirlock.descend(profile)?
+    defer root.close_quiet()
+    let stored = ocdirlock.settled(root, profile, "themes") catch {
+        std.os.Errno { code } => {
+            if code != std.os.ENOENT || !create { fail std.os.Errno { code } }
+            "themes"
+        },
+    }
+    if create {
+        ocdirlock.make_private(root, stored) catch {
+            std.os.Errno { code } => { if code != std.os.EEXIST { fail .Io } },
+        }
+    }
+    root.open_dir_at_nofollow(stored)?
+}
+
+priv fn names(dir: std.os.DirFd) -> Vec<str> needs { std.os.Libc } fails { std.os.Errno } {
+    let files: Vec<str> = []
+    for entry in dir.list_dir()? {
+        if entry.kind == .File { files.push(entry.name.clone()) }
+    }
+    // The first valid entry in directory order wins duplicate IDs.
+    files
+}
+
+// A crash between linkat and unlinkat leaves two names for the published file.
+// Both must be in this directory. A read never removes a temporary file.
+priv fn local_file(dir: std.os.DirFd, name: str, st: std.sys.CStat) -> bool needs { std.os.Libc } {
+    if std.sys.stat_nlink(st) == 1 { return true }
+    if std.sys.stat_nlink(st) != 2 || !name.starts_with("imported-vscode-") { return false }
+    for i in 0..64 {
+        let tmp = dir.fstatat(".$name.$i.tmp", std.os.AT_SYMLINK_NOFOLLOW) ?? continue
+        if ocdirlock.same(tmp, st) { return true }
+    }
+    false
+}
+
+priv fn read_file(dir: std.os.DirFd, name: str) -> str needs { std.os.Libc } fails { Error, std.os.Errno } {
+    let fd = dir.open_at_bytes(std.bytes.of_str(name), std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow(), 0)?
+    defer std.os.close_quiet(move fd)
+    let st = fd.fstat()?
+    let meta = std.sys.stat_meta(st)
+    if meta.kind != .File || !local_file(dir, name, st) { fail .Io }
+    if meta.len > LIMIT { fail .Size }
+    let bytes = std.bytes.Bytes.zeroed(meta.len + 1)
+    let n: u64 = 0
+    while n <= meta.len {
+        let count = fd.read(mut bytes.slice_mut(n, meta.len + 1))?
+        if count == 0 { break }
+        n += count
+    }
+    if n != meta.len { fail .Io }
+    std.text.from_utf8_slice(bytes.view_of()[0..n]) ?? ""
+}
+
+pub fn Store.list(mut store: Store) -> Listing needs { std.os.Libc } fails { Error } {
+    let dir = directory(store.profile, false) catch {
+        std.os.Errno { code } => {
+            if code != std.os.ENOENT { fail .Io }
+            store.last = Map.new()
+            return Listing { themes: [] }
+        },
+        _ => ?,
+    }
+    defer dir.close_quiet()
+    let seen: Set<str> = Set.new()
+    let current: Map<str, std.json.Value> = Map.new()
+    let themes: Vec<std.json.Value> = []
+    for name in names(dir) ?? fail .Io {
+        if !std.text.ascii_lower_str(name).ends_with(".json") { continue }
+        let raw = read_file(dir, name) ?? ""
+        let doc = normalize(std.json.Value.parse(raw) ?? .Null) ?? store.last.get(name) ?? continue
+        current.insert(name.clone(), doc.clone())
+        if seen.insert(theme_id(doc)) { themes.push(with_revisions(dir, doc)) }
+    }
+    store.last = current
+    Listing { themes }
+}
+
+priv fn publish(dir: std.os.DirFd, name: str, contents: str) needs { std.os.Libc } fails { Error, std.os.Errno } {
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+    for i in 0..64 {
+        let tmp = ".$name.$i.tmp"
+        let fd = dir.open_at_bytes(std.bytes.of_str(tmp), flags, 0o600) catch {
+            std.os.Errno { code } => {
+                if code == std.os.EEXIST { continue }
+                fail .Io
+            },
+        }
+        defer std.os.close_quiet(move fd)
+        errdefer dir.unlink_at(tmp, 0) ?? ()
+        std.os.write_all(fd, contents)?
+        std.os.sync(fd)?
+        dir.link_at_bytes(std.bytes.of_str(tmp), dir, std.bytes.of_str(name), 0) catch {
+            std.os.Errno { code } => {
+                if code != std.os.EEXIST { fail .Io }
+                if (read_file(dir, name) ?? "") != contents { fail .Conflict }
+            },
+        }
+        dir.unlink_at(tmp, 0)?
+        dir.sync()?
+        return
+    }
+    fail .Io
+}
+
+pub fn Store.save(mut store: Store, body: std.json.Value) -> Saved needs { std.os.Libc } fails { Error } {
+    let theme = imported(body)?
+    let contents = std.json.format_pretty(theme.encode()) ?? fail .Invalid
+    contents.push("\n")
+    if contents.len() > LIMIT { fail .Size }
+    let dir = directory(store.profile, true) ?? fail .Io
+    defer dir.close_quiet()
+    publish(dir, "${theme_id(theme)}.json", contents) catch {
+        std.os.Errno { .. } => fail .Io,
+        _ => ?,
+    }
+    Saved { theme }
+}
+
+priv fn protect_assets(mut shared: Set<str>, doc: std.json.Value) {
+    for key in ["image", "ui", "code"] {
+        let _ = shared.insert(std.text.lower(asset_name(doc, key)))
+    }
+}
+
+pub fn Store.delete(mut store: Store, id: str) -> bool needs { std.os.Libc } fails { Error } {
+    if clean(id).is_empty() || units(clean(id)) > 256 || id.contains("\0") || id.contains("/") || id.contains("\\") || id == "." || id == ".." { fail .Invalid }
+    let dir = directory(store.profile, false) catch {
+        std.os.Errno { code } => {
+            if code == std.os.ENOENT { return false }
+            fail .Io
+        },
+        _ => ?,
+    }
+    defer dir.close_quiet()
+    let files = names(dir) ?? fail .Io
+    let target = ""
+    let failed = false
+    let shared: Set<str> = Set.new()
+    for name in files {
+        if !std.text.ascii_lower_str(name).ends_with(".json") { continue }
+        let raw = read_file(dir, name) catch {
+            std.os.Errno { code } => {
+                if code != std.os.ENOENT { failed = true }
+                continue
+            },
+            Error.Size => {
+                // Still visible through list's cache, but never a delete target.
+                if store.last.get_view(name) is .Some(cached) { protect_assets(mut shared, cached) }
+                continue
+            },
+            Error.Io => {
+                failed = true
+                continue
+            },
+            _ => ?,
+        }
+        let doc = normalize(std.json.Value.parse(raw) ?? .Null) ?? store.last.get(name) ?? continue
+        if !name.ends_with(".json") || theme_id(doc) != id {
+            protect_assets(mut shared, doc)
+            continue
+        }
+        if !target.is_empty() { fail .Conflict }
+        target = name.clone()
+    }
+    if target.is_empty() {
+        if failed { fail .Io }
+        return false
+    }
+    dir.unlink_at(target, 0) ?? fail .Io
+    let _ = store.last.remove(target)
+    if !failed {
+        for name in files {
+            if package_asset(name, id) && !shared.contains(std.text.lower(name)) { dir.unlink_at(name, 0) ?? () }
+        }
+    }
+    dir.sync() ?? fail .Io
+    true
+}

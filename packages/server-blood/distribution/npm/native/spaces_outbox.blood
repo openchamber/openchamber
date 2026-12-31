@@ -1,0 +1,70 @@
+namespace core
+
+priv fn outbox_strip(c: Call, entry: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let task = c.get(c.get(entry, "metadata")?, "outcome")?
+    if !projected_object(c, task)? || !core.napi.js_is(c.env, c.get(task, "kind")?, "pool-request")? { return }
+    let captured = c.string("captured")?
+    if !core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Reflect")?, "has", [task, captured])?)? { return }
+    service_remove(c, task, captured)?
+    let input = c.get(task, "input")?
+    if projected_object(c, input)? { c.set(input, "artifacts", c.null())? }
+}
+
+pub fn outbox_collect(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let records = c.arg(0)
+    let hub = c.arg(1)
+    let cursor = c.arg(2)
+    let strip = core.napi.js_is_true(c.env, c.arg(3))?
+    let options = c.arg(4)
+    let page = core.napi.js_truthy(c.env, options)?
+    let count = core.napi.js_len(c.env, records)?.to_u64()
+    let start: u64 = 0
+    if core.napi.js_type(c.env, cursor)? != .Null {
+        for i in 0..count {
+            let row = core.napi.js_at(c.env, records, i.to_u32())?
+            if core.napi.js_same(c.env, c.get(row, "hub")?, hub)? && core.napi.js_same(c.env, c.get(row, "id")?, cursor)? {
+                start = i + 1
+                break
+            }
+        }
+    }
+    let selected: Vec<u64> = []
+    let bytes: f64 = 0.0
+    let total: u64 = 0
+    let last = c.null()
+    let next = c.null()
+    for i in start..count {
+        let row = core.napi.js_at(c.env, records, i.to_u32())?
+        if !core.napi.js_same(c.env, c.get(row, "hub")?, hub)? || core.napi.js_is_true(c.env, c.get(row, "acked")?)? { continue }
+        if strip { outbox_strip(c, row)? }
+        if page {
+            bytes = bytes + core.napi.js_f64(c.env, c.method(options, "size", [row])?)?
+            if total >= 1000 || bytes > spaces_num(c, options, "limit")? {
+                next = last
+                break
+            }
+            last = c.get(row, "id")?
+        }
+        selected.push(row)
+        total = total + 1
+    }
+    let out = c.object()?
+    c.set(out, "entries", core.napi.js_list(c.env, selected)?)?
+    c.set(out, "next", next)?
+    out
+}
+
+pub fn outbox_confirm(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let records = c.arg(0)
+    let total: f64 = 0.0
+    for i in 0..core.napi.js_len(c.env, records)?.to_u64() {
+        let row = core.napi.js_at(c.env, records, i.to_u32())?
+        if !core.napi.js_same(c.env, c.get(row, "hub")?, c.arg(1))? || core.napi.js_is_true(c.env, c.get(row, "acked")?)? { continue }
+        if !core.napi.js_is_true(c.env, c.method(c.arg(2), "has", [c.get(row, "id")?])?)? { continue }
+        outbox_strip(c, row)?
+        c.set(row, "acked", c.boolean(true))?
+        c.set(row, "ackedAt", c.call(c.arg(3), c.undefined(), [])?)?
+        total = total + 1.0
+    }
+    c.number(total)?
+}

@@ -1,0 +1,361 @@
+namespace server
+
+priv const FILE_LIMIT: u64 = 8388608
+
+priv fn file_route(id: u32) -> bool { (id >= 15 && id <= 18) || search_route(id) || directory_stat_route(id) || discovery_route(id) }
+
+priv fn search_route(id: u32) -> bool { id == 165 || id == 166 || id == 843 }
+
+// Names of one folder, reused for the many paths a single message mentions.
+priv struct NameListing { until: u64, paths: Option<Vec<str>> }
+priv struct NameIndex { rows: Map<str, NameListing> = Map.new() }
+
+priv fn search_problem(error: ocfilesearch.Error, route: u32, path: str) -> http.Response {
+    match error {
+        .File(reason) => file_error(reason, route, path, false),
+        .InvalidQuery => problem(400, "A search query is required"),
+        .InvalidPattern(message) => json(400, "{\"error\":${std.json.encode(message)},\"reason\":\"invalid-pattern\"}"),
+        .Deadline => problem(504, "File search timed out"),
+        .Cancelled | .Failed => problem(500, "File search failed"),
+    }
+}
+
+// Equal scores and lengths follow the web's localeCompare.
+priv fn search_order(a: str, b: str) -> Ordering needs { ModelCollation } {
+    let result = ModelCollation.compare(a, b)
+    if result == 2 || result == 0 { a.cmp(b) } else { result.cmp(0) }
+}
+
+// Number.parseInt accepts surrounding text: "20 files" is 20 and "-5" is 1.
+priv fn file_search_limit(text: str) -> Option<u64> {
+    let value = text.trim()
+    let negative = value.starts_with("-")
+    let at: u64 = if negative || value.starts_with("+") { 1 } else { 0 }
+    let start = at
+    let limit: u64 = 0
+    while at < value.len() && value.byte(at) >= 48 && value.byte(at) <= 57 {
+        limit = std.num.min(limit * 10 + (value.byte(at) - 48).to_u64(), 1000)
+        at += 1
+    }
+    if at == start { return .None }
+    .Some(if negative { 1 } else { limit })
+}
+
+priv fn search_files(route: u32, root: str, path: str, options: ocfilesearch.Options, cancel: ocfilesearch.Cancel) -> http.Response
+    needs { std.os.Libc, std.sys.Clock, ModelCollation } {
+    if route == 1780 { return git_dirs_reply(root, path, cancel) }
+    if route == 165 {
+        let found = ocfilesearch.search_by(root, path, options, cancel, { a, b => a.rank(b) ?? search_order(a.rel, b.rel) }) catch {
+            error => return search_problem(error, route, path),
+        }
+        return json(200, found.json())
+    }
+    let found = ocfilesearch.find_in_files(root, path, options, cancel) catch { error => return search_problem(error, route, path) }
+    json(200, found.json())
+}
+
+// Two workers serve every read. A search whose client left must free its
+// worker at once, or typing in a large project blocks the whole server.
+priv fn watched_search(meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, root: str, path: str,
+    options: ocfilesearch.Options) -> http.Outcome
+    needs { std.os.Libc, std.sys.Clock, std.tasks.Tasks, ModelCollation } {
+    let cancel = ocfilesearch.Cancel.new()
+    let started = std.sync.WaitFlag.new()
+    defer started.close()
+    let done = std.sync.WaitFlag.new()
+    defer done.close()
+    let response: http.Response = scope {
+        let watcher = fork {
+            started.notify_all()
+            while !done.wait_timeout(5000000) {
+                if !call_live(pages, meta) {
+                    cancel.abort()
+                    break
+                }
+            }
+        }
+        // A scan never parks, so with every core busy the watcher would first
+        // run after it. Waiting here hands this thread's turn to the watcher.
+        let _ = started.wait_timeout(100000000)
+        let result = search_files(meta.route_id, root, path, options, cancel)
+        done.notify_all()
+        std.tasks.Task.join_ok<()>(move watcher)
+        move result
+    }
+    if !call_live(pages, meta) { return .Abort }
+    .Reply(move response)
+}
+
+priv fn list_names(mut index: NameIndex, config: Access, path: str, base: str) needs { std.os.Libc, std.sys.Clock } {
+    let _ = index.rows.shift_remove(base)
+    let paths: Option<Vec<str>> = try ocfilesearch.names(config.root, path, ocfilesearch.Cancel.with_timeout(5000),
+        managed_chat_name(config, config.root))
+    if index.rows.len() >= 8 {
+        let oldest = index.rows.keys_view()[0].clone()
+        let _ = index.rows.shift_remove(oldest)
+    }
+    index.rows.insert(base.clone(), NameListing { until: std.sys.Clock.now() + 30000000000, paths })
+}
+
+// None when the folder could not be listed.
+priv fn listed_names(index: NameIndex, root: str, base: str, name: str, live: bool) -> Option<Vec<str>>
+    needs { std.os.Libc, std.sys.Clock } {
+    let .Some(row) = index.rows.get_view(base) else { return .None }
+    let .Some(paths) = row.paths else { return .None }
+    if !live { return .Some(ocfilesearch.named(paths, base, name)) }
+    let found: Option<Vec<str>> = try ocfilesearch.live_named(root, paths, base, name, ocfilesearch.Cancel.with_timeout(5000))
+    found
+}
+
+// A failed listing also stays for its 30 seconds. Holding the lock makes
+// concurrent lookups share one listing. A click asks for files that still
+// exist and lists again when the shared listing knows none.
+priv fn find_by_name(config: Access, path: str, base: str, name: str, live: bool, names: std.sync.Mutex<NameIndex>) -> http.Response
+    needs { std.os.Libc, std.sys.Clock } {
+    names.with { mut index =>
+        let now = std.sys.Clock.now()
+        let fresh = if index.rows.get_view(base) is .Some(row) { row.until > now } else { false }
+        if !fresh { list_names(mut index, config, path, base) }
+        let found = listed_names(index, config.root, base, name, live)
+        if live && fresh && (found is .None || found == .Some([])) {
+            list_names(mut index, config, path, base)
+            found = listed_names(index, config.root, base, name, live)
+        }
+        let .Some(paths) = found else { return problem(500, "Could not list the workspace files") }
+        json(200, "{\"paths\":${std.json.encode(paths)}}")
+    }
+}
+
+priv fn search_request(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, names: std.sync.Mutex<NameIndex>) -> http.Outcome
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.tasks.Tasks, ModelCollation } {
+    let root = config.root
+    let by_name = meta.route_id == 843
+    let .Some(pairs) = parameters(req) else { return .Reply(problem(400, "Invalid query")) }
+    if refusal(config, root, false) is .Some(denied) { return .Reply(denied) }
+    let base = root.clone()
+    let name = ""
+    let live = false
+    let options = ocfilesearch.Options { query: "" }
+    for (key, value) in pairs {
+        if key == "directory" {
+            let requested = value.trim()
+            if requested.is_empty() { continue }
+            base = ocfiles.canonical_directory(root, requested) catch {
+                error => return .Reply(file_error(error, meta.route_id, value, false)),
+            }
+            if requested != root && refusal(config, requested, false) is .Some(denied) { return .Reply(denied) }
+        } else if by_name {
+            if key == "live" {
+                live = value == "true"
+                continue
+            }
+            if key != "name" { return .Reply(problem(400, "Invalid query")) }
+            name = value.clone()
+        } else if key == "query" { options.query = value.clone() }
+        else if key == "includeHidden" { options.include_hidden = value == "true" }
+        else if key == "respectGitignore" { options.respect_gitignore = value != "false" }
+        else if key == "regex" { options.regex = value == "true" }
+        else if key == "limit" { options.limit = file_search_limit(value) }
+        else if key != "optional" && key != "download" { return .Reply(problem(400, "Invalid query")) }
+    }
+    if by_name && !ocfilesearch.file_name_query(name) {
+        return .Reply(problem(400, "A plain file name or a relative path suffix is required"))
+    }
+    let path = if base == root { "." } else { base[root.len() + 1..base.len()].clone() }
+    if by_name { return .Reply(find_by_name(config, path, base, name, live, names)) }
+    watched_search(meta, pages, root, path, options)
+}
+
+priv fn file_error(error: ocfiles.Error, route: u32, path: str, optional: bool) -> http.Response {
+    if (route == 165 || route == 15 || route == 1780) && error == ocfiles.Error.Missing {
+        return json(404, r#"{"error":"Directory not found","reason":"not-found"}"#)
+    }
+    if route == 166 && error == ocfiles.Error.Missing { return problem(400, "Directory not found") }
+    if route == 166 && error == ocfiles.Error.NotDirectory { return problem(400, "Specified path is not a directory") }
+    if optional && route == 16 && (error == ocfiles.Error.Missing || error == ocfiles.Error.NotDirectory ||
+        error == ocfiles.Error.NameTooLong || error == ocfiles.Error.InvalidPath) {
+        return json(200, "{\"path\":${std.json.encode(path)},\"exists\":false}")
+    }
+    if optional && route == 17 && error == ocfiles.Error.Missing { return text_file("") }
+    match error {
+        .OutsideRoot | .LinkLoop => problem(403, "Path outside authorized directory"),
+        .Missing => problem(404, "File not found"),
+        .Permission => {
+            let kind = if route == 15 || route == 165 || route == 166 || route == 1706 || route == 1780 { "directory" } else { "file" }
+            json(403, "{\"error\":\"Access to $kind denied\",\"reason\":\"os-permission\"}")
+        }
+        .NotFile => problem(400, "Specified path is not a file"),
+        .NotDirectory => json(400, r#"{"error":"Specified path is not a directory","reason":"not-directory"}"#),
+        .InvalidPath | .NameTooLong => problem(400, "Invalid path"),
+        .TooLarge => problem(413, "File too large"),
+        .Io => problem(500, "Failed to read file"),
+    }
+}
+
+priv fn text_file(text: str) -> http.Response {
+    http.Response { status: 200, content_type: "text/plain; charset=utf-8", headers: "", body: .Text(text.clone()) }
+}
+
+// The embedding host strips this field on ingress and adds it only after
+// matching the opaque grant, operation and exact canonical file name.
+priv fn embedded_file(req: http.Request, config: Access, path: str) -> bool {
+    !config.embedded_dir.is_empty() && !path.is_empty() &&
+        req.header("x-openchamber-embedded-file") == .Some(std.enc.hex_str(std.bytes.of_str(path)))
+}
+
+// One authorized canonical name. A link put in its place since is refused.
+priv fn opened_file(route: u32, path: str, optional: bool) -> http.Response needs { std.os.Libc } {
+    let fd = ocfiles.open_canonical(path) catch { error => return file_error(error, route, path, optional) }
+    defer std.os.close_quiet(move fd)
+    if route == 16 {
+        let info = fd.fstat() ?? return file_error(.Io, 16, path, optional)
+        let time = std.sys.stat_mtime(info)
+        return http.Response.json(200, ocfiles.Metadata { path: path.clone(), size: std.sys.stat_meta(info).len,
+            mtimeMs: time.sec.to_f64() * 1000.0 + time.nsec.to_f64() / 1000000.0 })
+    }
+    let bytes = ocfiles.read_descriptor(fd, TEXT_LIMIT) catch {
+        std.os.Errno { .. } => return file_error(.Io, 17, path, optional),
+        error => return file_error(error, 17, path, optional),
+    }
+    let text = ocfiles.decode(bytes)
+    if text.text.len() > TEXT_LIMIT { return file_error(.TooLarge, 17, path, false) }
+    text_file(text.text).with_header("X-File-Encoding", text.encoding)
+}
+
+// With allowOutsideWorkspace the owner and a paired device read any file the
+// system lets this server read, as on the web server. Another computer's hub
+// has no terminal here and keeps to the project.
+priv fn leaves_project(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, path: str) -> bool
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if path.is_empty() || path.contains("\0") || embedded_file(req, config, path) { return false }
+    let at = normalized_path(path)
+    let root = config.root
+    if at == root || at.starts_with(if root.ends_with("/") { root.clone() } else { "$root/" }) { return false }
+    // Admission let in only live keys. The one it can pass on without a grant is a hub's.
+    let auth = req.header("authorization") ?? ""
+    !auth.starts_with("Bearer oc_client_") || local_client_token(auth, config, pages) ||
+        device_key(auth, config, relayed(req, config)).is_some()
+}
+
+priv fn file_request(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if req.route_id != 16 && req.route_id != 17 { return files(req, config) }
+    let pairs = parameters(req) ?? return problem(400, "Invalid query")
+    let path = ""
+    let outside = false
+    let optional = false
+    for (name, value) in pairs {
+        if name == "path" { path = read_path(value, config.options.home) }
+        else if name == "allowOutsideWorkspace" { outside = value == "true" }
+        else if name == "optional" { optional = value == "true" }
+        else if name == "directory" && value != config.root { return problem(403, "Directory not authorized") }
+    }
+    if !outside || !leaves_project(req, config, pages, path) { return files(req, config) }
+    let name = ocfiles.canonical_file(normalized_path(path)) catch { error => return file_error(error, req.route_id, path, optional) }
+    opened_file(req.route_id, name, optional)
+}
+
+priv fn files(req: http.Request, config: Access) -> http.Response needs { std.os.Libc, std.sys.Clock } {
+    let root = config.root
+    let .Some(pairs) = parameters(req) else { return problem(400, "Invalid query") }
+    let path = ""
+    let optional = false
+    let respect = false
+    for (name, value) in pairs {
+        if name == "path" { path = value.clone() }
+        else if name == "optional" { optional = value == "true" }
+        else if name == "download" { continue }
+        else if name == "directory" {
+            if value != root { return problem(403, "Directory not authorized") }
+        } else if name == "respectGitignore" { respect = value == "true" }
+        // The project folder is the limit here. file_request answers for the rest of the disk.
+        else if name != "allowOutsideWorkspace" && name != "outsideFileGrant" { return problem(400, "Invalid query") }
+    }
+    path = if req.route_id == 15 { wire_path(file_path(path, config.options.home)) } else { read_path(path, config.options.home) }
+    if path.is_empty() || path.contains("\0") { return problem(400, "Path is required") }
+    if (req.route_id == 16 || req.route_id == 17) && embedded_file(req,config,path) {
+        return opened_file(req.route_id, path, optional)
+    }
+    if req.route_id == 15 && respect {
+        let listed = ocfilesearch.list(root, path, true, ocfilesearch.Cancel.new()) catch { error => return search_problem(error, 15, path) }
+        return http.Response.json(200, listed)
+    }
+    try {
+        match req.route_id {
+            15 => http.Response.json(200, ocfiles.list(root, path)?),
+            16 => http.Response.json(200, ocfiles.stat(root, path)?),
+            17 => {
+                let result = ocfiles.read_text(root, path, TEXT_LIMIT)?
+                if result.text.len() > TEXT_LIMIT { return file_error(.TooLarge, 17, path, false) }
+                text_file(result.text).with_header("X-File-Encoding", result.encoding)
+            }
+            _ => problem(404, "Not found"),
+        }
+    } catch { error => file_error(error, req.route_id, path, optional) }
+}
+
+priv fn mime(path: str) -> str {
+    let parts = path.split(".")
+    if parts.len() < 2 { return "application/octet-stream" }
+    match std.text.ascii_lower_str(parts[parts.len() - 1]) {
+        "html" | "htm" => "text/html",
+        "xhtml" => "application/xhtml+xml",
+        "css" => "text/css",
+        "js" | "mjs" => "application/javascript",
+        "json" => "application/json",
+        "wasm" => "application/wasm",
+        "xml" => "application/xml",
+        "txt" | "mmd" => "text/plain",
+        "md" => "text/markdown",
+        "pdf" => "application/pdf",
+        "csv" => "text/csv",
+        "tsv" => "text/tab-separated-values",
+        "woff2" => "font/woff2",
+        "woff" => "font/woff",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        "eot" => "application/vnd.ms-fontobject",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "aac" => "audio/aac",
+        "wav" => "audio/wav",
+        "flac" => "audio/flac",
+        "ogg" | "oga" | "opus" => "audio/ogg",
+        "weba" => "audio/webm",
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "ogv" => "video/ogg",
+        "mkv" => "video/x-matroska",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        "bmp" => "image/bmp",
+        "avif" => "image/avif",
+        _ => "application/octet-stream",
+    }
+}
+
+priv fn attachment(path: str) -> str {
+    let name = std.path.file_name(path) ?? "file"
+    let ascii = std.bytes.Bytes.new()
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if b >= 32 && b <= 126 && b != 34 && b != 92 { ascii.push_byte(b) }
+    }
+    let fallback = if ascii.is_empty() { "file" } else { ascii.to_str() ?? "file" }
+    let encoded = ""
+    std.enc.push_percent(mut encoded, name, .Component)
+    "Content-Disposition: attachment; filename=\"$fallback\"; filename*=UTF-8''$encoded\r\n"
+}
+
+priv fn decimal(text: str) -> bool {
+    for i in 0..text.len() {
+        if text.byte(i) < 48 || text.byte(i) > 57 { return false }
+    }
+    true
+}

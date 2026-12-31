@@ -1,0 +1,133 @@
+namespace server
+
+priv fn git_route(id: u32) -> bool {
+    id == 4 || id == 13 || (id >= 23 && id <= 26) || (id >= 143 && id <= 147) || git_diff_route(id)
+}
+
+priv fn git_diff_route(id: u32) -> bool { (id >= 80 && id <= 89) || (id >= 90 && id <= 93) }
+
+// The UI puts the first repository in the query. Every row still needs its own
+// grant, including when that first repository is a confirmed second folder.
+priv fn git_batch_roots(config: Access) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
+    if config.queue_root.is_empty() { return project_roots(config) }
+    let launch = config.clone()
+    launch.root = config.queue_root.clone()
+    launch.queue_root = ""
+    project_roots(launch)
+}
+
+priv fn git_batch(req: http.Request, config: Access) -> http.Response needs { FetchNative, std.sys.Fs, std.sys.Env, std.os.Libc } {
+    let root = config.root
+    let .Some(query) = parameters(req) else { return problem(400, "Invalid query") }
+    for (name, value) in query {
+        if name != "directory" { return problem(400, "Invalid query") }
+        if value != root { return problem(403, "Directory not authorized") }
+    }
+    if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+        return problem(415, "Expected application/json")
+    }
+    let body = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+    if req.route_id != 25 {
+        let batch = ocworktrees.parse_batch(body) catch {
+            ocworktrees.BatchError.Missing => return problem(400, "directories array is required"),
+            ocworktrees.BatchError.Limit => return problem(400, "At most 200 directories may be read at once"),
+        }
+        let roots: Vec<str> = [root.clone()]
+        if req.route_id != 147 { roots = git_batch_roots(config) }
+        let result = "{\"projects\":["
+        for key in batch.directories {
+            if !result.ends_with("[") { result.push(",") }
+            let canonical = wire_path(key)
+            let allowed = roots.contains(canonical) && !directory(canonical).is_empty()
+            if req.route_id == 147 {
+                let listing: Option<ocworktrees.Listing> = .None
+                if allowed && (try ocworktrees.list(root)) is .Ok(rows) { listing = contributor_listing(config,rows.clone()) }
+                result.push(ocworktrees.project_worktrees(key, listing))
+            } else {
+                // Chats is a collection, never a checkout. Do not inspect its files.
+                if managed_chat_root(config, canonical) && valid_profile(config) && !directory(canonical).is_empty() {
+                    result.push("{\"directory\":${std.json.encode(key)},\"isGitRepository\":false")
+                    if batch.status { result.push(",\"status\":${ocgit.non_repository_status().body}") }
+                    if batch.root { result.push(",\"root\":null") }
+                    result.push("}")
+                } else {
+                    // project_dispatch verified the selected worktree. A second
+                    // row still needs its own grant.
+                    let selected = req.route_id == 26 && canonical == root && !config.queue_root.is_empty() &&
+                        root.starts_with("${config.profile.path}/worktrees/")
+                    let readable = allowed || selected || managed_chat_open(config, canonical)
+                    result.push(ocworktrees.project(key, if readable { .Some(canonical.clone()) } else { .None }, batch))
+                }
+            }
+        }
+        result.push("]}")
+        return json(200, move result)
+    }
+    let .Some(batch) = ocgit.parse_batch(body) else { return json(400, ocgit.invalid_batch().body.clone()) }
+    let roots = git_batch_roots(config)
+    let result = ""
+    for key in batch.directories {
+        let canonical = wire_path(key)
+        let grant = if roots.contains(canonical) && !directory(canonical).is_empty() { ocgit.Access.Root(canonical.clone()) }
+            else { ocgit.Access.Denied { error: "Directory not authorized", code: .None } }
+        result.push(ocgit.batch_entry(key, grant, batch.light))
+    }
+    http.Response { status: 200, content_type: "application/x-ndjson",
+        headers: "Cache-Control: no-store, no-transform\r\nX-Accel-Buffering: no\r\n", body: .Text(move result) }
+}
+
+priv fn git_status(req: http.Request, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> http.Response needs { FetchNative, std.sys.Fs, std.sys.Env, std.sys.Clock, std.os.Libc, ocgitlive.Native, std.tasks.Tasks } {
+    let root = config.root
+    if req.route_id == 25 || req.route_id == 26 || req.route_id == 147 { return git_batch(req, config) }
+    let .Some(pairs) = parameters(req, true) else { return problem(400, "Invalid query") }
+    let seen = false
+    let light = false
+    let live = false
+    let selected = false
+    let remote = "origin"
+    for (key, value) in pairs {
+        if key == "directory" {
+            if seen || value != root || root.is_empty() { return problem(403, "Directory not authorized") }
+            seen = true
+        } else if key == "remote" && req.route_id == 146 {
+            if !value.is_empty() { remote = value.clone() }
+        } else if key == "remote" && req.route_id == 13 {
+            if selected { return problem(400, "Invalid query") }
+            selected = true
+            live = value == "live"
+        } else if key == "mode" {
+            light = value == "light"
+        } else if key != "afterIndexWrites" {
+            return problem(400, "Invalid query")
+        }
+    }
+    if !seen { return problem(400, "directory parameter is required") }
+    if directory(root).is_empty() { return problem(403, "Directory not authorized") }
+    if req.route_id == 4 && managed_chat_root(config, root) { return json(200, ocgit.non_repository_status().body.clone()) }
+    if live { return git_live(config, meta, pages) }
+    if req.route_id >= 143 {
+        return try {
+            match req.route_id {
+                143 => {
+                    let listing = contributor_listing(config,ocworktrees.list(root)?) ?? return contributor_error()
+                    json(200, listing.json())
+                },
+                144 => json(200, "{\"root\":${std.json.encode(ocworktrees.primary_root(root, root)?)}}"),
+                145 => json(200, std.json.encode(ocworktrees.remotes(root)?)),
+                _ => json(200, std.json.encode(ocworktrees.remote_url(root, remote)?)),
+            }
+        } catch {
+            ocworktrees.Error.InvalidRoot | ocworktrees.Error.Read | ocworktrees.Error.Config =>
+                problem(500, "Failed to read Git repository"),
+        }
+    }
+    let result = match req.route_id {
+        13 => ocgit.branches(root),
+        23 => ocgit.check(root),
+        24 => ocgit.toplevel(root, root),
+        _ => ocgit.status(root, light),
+    }
+    json(result.code.to_u16(), result.body)
+}
+

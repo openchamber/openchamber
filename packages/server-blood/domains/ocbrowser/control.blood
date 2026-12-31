@@ -1,0 +1,17 @@
+namespace ocbrowser
+
+pub fn control_reply(call: occaller.Call, outcome: Outcome) -> occaller.Reply {
+    if outcome.status == 200 { return occaller.finish(call,.Success(outcome.data.clone())) }
+    occaller.finish(call,.Error(occaller.Failure { status: outcome.status, message: outcome.error.clone() }))
+}
+
+/// Only for admitted calls routed to the builtin provider.
+pub fn Broker.control(mut b: Broker, call: occaller.Call, now: u64, aborted: bool)
+    -> Result<Ticket, occaller.Reply> needs { Events, Files, Url } {
+    let command = Command { action: call.action.clone(), input: call.input.clone(),
+        directory: call.directory.clone(), session: call.session.clone() }
+    match b.start(command,now,aborted) {
+        .Ok(ticket) => .Ok(ticket),
+        .Err(reason) => .Err(control_reply(call,reason)),
+    }
+}

@@ -1,0 +1,68 @@
+namespace ocpairing
+
+// Keep the public projection independent of the stored row. In particular,
+// neither a future store field nor a creation secret can enter this response.
+@derive(std.Json)
+pub struct Pending {
+    pub id: str,
+    pub createdAt: str,
+    pub expiresAt: str,
+    pub usedAt: Option<str> = .None,
+    pub cancelledAt: Option<str> = .None,
+    pub clientId: Option<str>,
+    pub label: str,
+    pub fingerprint: str,
+    pub allowedClientKinds: Vec<str>,
+    pub createdByClientId: Option<str>,
+    pub usesRelay: bool,
+    pub localOnly: bool,
+}
+
+priv fn pending_kinds(row: Map<str, std.json.Value>) -> Vec<str> {
+    let kinds: Vec<str> = []
+    let entries: Vec<std.json.Value> = std.json.decode(std.json.encode(row.get("allowedClientKinds") ?? .Null)) ?? []
+    for item in entries {
+        let kind = trim(item.as_str() ?? "")
+        if (kind == "mobile" || kind == "desktop" || kind == "hub") && !kinds.contains(kind) {
+            kinds.push(kind)
+        }
+    }
+    if kinds.is_empty() { return ["mobile", "desktop"] }
+    kinds
+}
+
+priv fn pending_rows(profile: str) -> Vec<Pending>
+    needs { std.os.Libc, Native, std.sys.Clock } fails { Error, std.os.Errno }
+{
+    let held = locked(profile)?
+    defer held.close_quiet()
+    let rows = load(held, PAIRS)?
+    let at = now()
+    if at <= 0 { fail .Io }
+    let result: Vec<Pending> = []
+    for row in rows {
+        let expires = timestamp(trim(text(row, "expiresAt")))
+        if expires <= at || text(row, "secretHash").is_empty() ||
+            !absent(row, "usedAt") || !absent(row, "cancelledAt") { continue }
+        let name = label(text(row, "label"))
+        result.push(Pending {
+            id: text(row, "id"),
+            createdAt: text(row, "createdAt"),
+            expiresAt: iso(expires),
+            clientId: optional(text(row, "clientId")).as_str(),
+            label: if name.is_empty() { "Pair new device" } else { name },
+            fingerprint: trim(text(row, "fingerprint")),
+            allowedClientKinds: pending_kinds(row),
+            createdByClientId: optional(text(row, "createdByClientId")).as_str(),
+            usesRelay: flag(row, "usesRelay"),
+            localOnly: flag(row, "localOnly"),
+        })
+    }
+    result
+}
+
+pub fn Store.pending(store: Store) -> Vec<Pending>
+    needs { std.os.Libc, Native, std.sys.Clock } fails { Error }
+{
+    pending_rows(store.profile) catch { std.os.Errno { .. } => fail .Io, _ => ? }
+}

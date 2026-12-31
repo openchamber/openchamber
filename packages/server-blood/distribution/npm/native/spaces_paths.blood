@@ -1,0 +1,129 @@
+namespace core
+
+priv fn paths_slashes(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(value, "replaceAll", [c.string("\\")?, c.string("/")?])?
+}
+
+priv fn paths_key(c: Call, node: u64, raw: u64, strict: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !strict && (core.napi.js_type(c.env, raw)? != .Text || !core.napi.js_truthy(c.env, raw)?) { return raw }
+    if !core.napi.js_is_true(c.env, c.method(wf_pattern(c, r"^[0-9a-f]{12}$")?, "test", [node])?)? {
+        if strict { core.napi.js_raise(c.env, "TypeError", "A machine id is 12 lowercase hex characters")? }
+        return raw
+    }
+    let path = paths_slashes(c, raw)?
+    let root = c.method(c.string("/nodes/")?, "concat", [node])?
+    if remote_test(c, path, r"^[A-Z]:(?:/|$)")? { return c.method(root, "concat", [c.string("/")?, path])? }
+    if !core.napi.js_is_true(c.env, c.method(path, "startsWith", [c.string("/")?])?)? {
+        if strict { core.napi.js_raise(c.env, "TypeError", "A machine path is absolute")? }
+        return raw
+    }
+    if core.napi.js_is(c.env, path, "/")? { return root }
+    c.method(root, "concat", [path])?
+}
+
+pub fn paths_node_key(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    paths_key(c, c.arg(0), c.arg(1), true)?
+}
+
+pub fn paths_qualify(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    paths_key(c, c.arg(0), c.arg(1), false)?
+}
+
+priv fn paths_parse(c: Call, path: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pattern = wf_pattern(c, r"^/nodes/([0-9a-f]{12})(?:(/.*)|@settings)?$")?
+    let hit = c.method(pattern, "exec", [path])?
+    if !core.napi.js_truthy(c.env, hit)? { return c.null() }
+    let tail = core.napi.js_at(c.env, hit, 2)?
+    if !core.napi.js_truthy(c.env, tail)? { tail = c.string("/")? }
+    if remote_test(c, tail, r"^/[a-z]:(?:/|$)")? { tail = c.method(tail, "slice", [c.number(1.0)?])? }
+    let result = c.object()?
+    c.set(result, "nodeId", core.napi.js_at(c.env, hit, 1)?)?
+    c.set(result, "path", tail)?
+    result
+}
+
+pub fn paths_parse_key(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    paths_parse(c, paths_slashes(c, c.arg(0))?)?
+}
+
+priv fn paths_under(c: Call, path: u64, root: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is(c.env, path, root)? || core.napi.js_is_true(c.env, c.method(path, "startsWith", [c.string("$root/")?])?)?
+}
+
+pub fn paths_nodes(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(paths_under(c, paths_slashes(c, c.arg(0))?, "/nodes")?)
+}
+
+pub fn paths_spaces(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(paths_under(c, paths_slashes(c, c.arg(0))?, "/spaces")?)
+}
+
+priv fn paths_has(c: Call, obj: u64, key: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Reflect")?, "has", [obj, c.string(key)?])?)?
+}
+
+priv fn paths_directory(c: Call, source: u64, project: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let copy = c.call(c.arg(2), c.undefined(), [source])?
+    if paths_has(c, source, "directory")? {
+        let directory = paths_key(c, c.arg(0), c.get(source, "directory")?, false)?
+        c.set(copy, "directory", directory)?
+        if project && core.napi.js_type(c.env, directory)? == .Text {
+            c.set(copy, "id", c.call(c.arg(3), c.undefined(), [directory])?)?
+        }
+    }
+    copy
+}
+
+priv fn paths_record(c: Call, source: u64, force: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !projected_object(c, source)? { return source }
+    let has_location = paths_has(c, source, "location")?
+    if !force && !has_location { return source }
+    let copy = c.call(c.arg(2), c.undefined(), [source])?
+    if !has_location { return copy }
+    let location = c.get(source, "location")?
+    if !projected_object(c, location)? {
+        c.set(copy, "location", location)?
+        return copy
+    }
+    let next = paths_directory(c, location, false)?
+    let project = c.get(location, "project")?
+    if projected_object(c, project)? { c.set(next, "project", paths_directory(c, project, true)?)? }
+    c.set(copy, "location", next)?
+    copy
+}
+
+pub fn paths_session(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    paths_record(c, c.arg(1), false)?
+}
+
+pub fn paths_event(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let source = c.arg(1)
+    if !projected_object(c, source)? { return source }
+    let out = paths_record(c, source, true)?
+    let data = c.get(source, "data")?
+    if !projected_object(c, data)? { return out }
+    let copy = paths_record(c, data, true)?
+    let info = c.get(data, "info")?
+    let kind = c.get(source, "type")?
+    if core.napi.js_type(c.env, info)? != .Undefined {
+        for event in ["session.created", "session.updated", "session.moved", "session.metadata.updated"] {
+            if core.napi.js_is(c.env, kind, event)? {
+                c.set(copy, "info", paths_record(c, info, false)?)?
+                break
+            }
+        }
+    }
+    c.set(out, "data", copy)?
+    out
+}
+
+pub fn paths_event_directory(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if projected_object(c, c.arg(0))? {
+        let location = c.get(c.arg(0), "location")?
+        if projected_object(c, location)? {
+            let directory = c.get(location, "directory")?
+            if core.napi.js_type(c.env, directory)? == .Text { return directory }
+        }
+    }
+    c.string("")?
+}

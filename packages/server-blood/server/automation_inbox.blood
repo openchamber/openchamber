@@ -1,0 +1,251 @@
+namespace server
+
+// Decides what a relay collect reply means for this machine and which events
+// the relay may forget. It never contacts the relay, starts a run or reads a
+// key. A transport has to supply the reply and send the ack.
+priv const INBOX_HOOKS: str = "workflow-webhooks.json"
+priv const INBOX_QUEUE: u64 = 20
+
+// Unavailable means the key could not be used. Only Invalid proves that the
+// event itself is unreadable, so only Invalid may be acknowledged.
+priv enum InboxSeal { Opened(Vec<u8>), Invalid, Unavailable }
+
+priv shareable service InboxKey {
+    fn open(aad: str, blob: str) -> InboxSeal;
+}
+
+priv layer ClosedInboxKey: InboxKey {
+    fn open(_aad: str, _blob: str) -> InboxSeal { .Unavailable }
+}
+
+priv struct InboxEvent {
+    id: str
+    hook: str
+    blob: str
+}
+
+priv struct InboxMail {
+    headers: http.ClientHeaders
+    at: u64
+    received_at: u64
+}
+
+priv struct InboxBatch {
+    settled: Vec<str> = []
+    held: u64 = 0
+    waiting: u64 = 0
+}
+
+priv fn inbox_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 128 { return false }
+    for i in 0..id.len() {
+        if id.byte(i) <= 32 || id.byte(i) >= 127 { return false }
+    }
+    true
+}
+
+// A malformed reply is a failed collect, not an empty mailbox.
+priv fn inbox_events(raw: str) -> Option<Vec<InboxEvent>> {
+    let doc = std.json.Value.parse(raw) ?? return .None
+    let .Some(rows) = doc.get_view("events") else { return .None }
+    if !rows.is_array() { return .None }
+    let events: Vec<InboxEvent> = []
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { return .None }
+        let event = InboxEvent { id: field_text(row,"id"), hook: field_text(row,"hookId"), blob: field_text(row,"blob") }
+        if !inbox_id(event.id) || !inbox_id(event.hook) { return .None }
+        events.push(move event)
+    }
+    .Some(move events)
+}
+
+// Plaintext layout from webhooks/envelope.ts: u32 big-endian head length,
+// JSON head, then the original request body.
+priv fn inbox_mail(plain: [u8]) -> Option<InboxMail> {
+    if plain.len() < 4 { return .None }
+    let size: u64 = 0
+    for i in 0..4 { size = size * 256 + plain[i].to_u64() }
+    if size > plain.len() - 4 { return .None }
+    let head = std.json.Value.parse_bytes(plain[4..4 + size]) ?? return .None
+    if (head.get("v") ?? .Null).as_u64() != .Some(1) { return .None }
+    let .Object { keys, values } = head.get("headers") ?? .Null else { return .None }
+    let headers = http.ClientHeaders.new()
+    for i in 0..keys.len() {
+        let value = values.get(i).as_str()?
+        // Two spellings of one name would leave the signed identity ambiguous.
+        if headers.contains(keys.get(i)) { return .None }
+        headers.append(keys.get(i),value) ?? return .None
+    }
+    .Some(InboxMail { headers: move headers, at: 4 + size, received_at: (head.get("receivedAt") ?? .Null).as_u64()? })
+}
+
+priv fn inbox_ack(ids: Vec<str>) -> str {
+    if ids.is_empty() { return "" }
+    "{\"ids\":${std.json.encode(ids)}}"
+}
+
+// One write holds both the visible log entry and the mark that makes a
+// repeated event settle again without another decision. Web reads the same
+// "relay:" marks. Only a filtered event also marks its provider delivery.
+priv fn inbox_record(raw: str, hook: std.json.Value, event: InboxEvent, facts: std.json.Value,
+    outcome: str, reason: str, now: u64) -> Option<str> {
+    let .Object { keys, values } = hook.get("seen") ?? .Null else { return .None }
+    let mark = "relay:${event.id}"
+    let delivery = if outcome == "filtered" { field_text(facts,"deliveryId") } else { "" }
+    let seen = std.json.object()
+    for i in 0..keys.len() {
+        let at = values.get(i).as_u64()?
+        if keys.get(i) != mark && keys.get(i) != delivery && i + 9998 >= keys.len() && at > now - 604800000 {
+            seen.push(keys.get(i),values.get(i))
+        }
+    }
+    if delivery != "" { seen.push(delivery,std.json.Value.from_u64(now)) }
+    seen.push(mark,std.json.Value.from_u64(now))
+    let log = hook.get("log") ?? return .None
+    let rows: Vec<str> = []
+    for i in 0..log.len() {
+        if i + 19 >= log.len() { rows.push((log.at(i) ?? return .None).encode()) }
+    }
+    let entry = std.json.object()
+    entry.push("at",std.json.Value.from_u64(now))
+    entry.push("via",.Str("relay"))
+    for key in ["event","deliveryId"] {
+        if field_text(facts,key) != "" { entry.push(key,.Str(field_text(facts,key))) }
+    }
+    entry.push("outcome",.Str(outcome.clone()))
+    if reason != "" { entry.push("reason",.Str(reason.clone())) }
+    rows.push(entry.finish().encode())
+    let history = std.json.Value.parse("[${std.text.join(rows,",")}]") ?? return .None
+    let next = service_replace(service_replace(hook,"seen",.Some(seen.finish())),"log",.Some(move history))
+    automation_upsert(raw,"hooks",next)
+}
+
+// Room for each hook of this project. An empty string means there is nothing
+// to collect. `pending` is the map a mailbox sync returned.
+priv fn inbox_want(config: Access, pending: std.json.Value) -> Option<str> needs { std.os.Libc } {
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+    defer dir.close_quiet()
+    if !writer_dir(config,dir) { return .None }
+    let hooks = automation_store(result_raw(dir,INBOX_HOOKS)?,"hooks")?
+    let approvals = result_raw(dir,"workflow-triggers.json")?
+    let want = std.json.object()
+    let any = false
+    for i in 0..hooks.len() {
+        let .Some(row) = hooks.at_view(i) else { return .None }
+        if field_text(row,"directory") != config.root { continue }
+        let id = field_text(row,"id")
+        let count = (pending.get(id) ?? .Null).as_u64() ?? 0
+        let p = AutomationFile { directory: config.root.clone(), name: field_text(row,"name"), fingerprint: "", catalog: .Null }
+        let queued = (automation_row(approvals,"workflows",p)?.get("queue") ?? .Null).len()
+        if count == 0 || queued >= INBOX_QUEUE { continue }
+        want.push(id,std.json.Value.from_u64(INBOX_QUEUE - queued))
+        any = true
+    }
+    if !any { return .Some("") }
+    .Some("{\"want\":${want.finish().encode()}}")
+}
+
+// Takes the profile lock itself, so never call it from a route that holds it.
+// A settled id is durable before it is returned. Losing the ack only makes
+// the relay offer the same id again.
+priv fn inbox_collect(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta,
+    server: str, reply: str) -> Option<InboxBatch>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, AutomationVM, InboxKey } {
+    if server.is_empty() || !automation_live(config,pages,meta) || automation_blocked(config) { return .None }
+    let events = inbox_events(reply)?
+    let fd = std.os.open(config.profile.path,std.os.o_directory() | std.os.o_nofollow() | std.os.O_CLOEXEC,0) ?? return .None
+    defer std.os.close_quiet(move fd)
+    std.os.flock(fd,.ExclusiveNonBlocking) ?? return .None
+    let st = fd.fstat() ?? return .None
+    if std.sys.stat_dev(st) != config.profile.dev || std.sys.stat_ino(st) != config.profile.inode { return .None }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+    defer dir.close_quiet()
+    if !writer_dir(config,dir) { return .None }
+    let batch = InboxBatch {}
+    // A private counter keeps collected events from using up the minute that
+    // direct deliveries share. Past its limit, events wait on the relay.
+    let channel = HookOwner {}
+    for event in events {
+        if batch.settled.contains(event.id) { continue }
+        let outcome = inbox_event(config,pages,meta,dir,server,event,mut channel) ?? ""
+        if outcome == "" { batch.waiting += 1 }
+        else if outcome == "held" { batch.held += 1 }
+        else { batch.settled.push(event.id.clone()) }
+    }
+    .Some(move batch)
+}
+
+priv fn inbox_event(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta,
+    dir: std.os.DirFd, server: str, event: InboxEvent, mut channel: HookOwner) -> Option<str>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, AutomationVM, InboxKey } {
+    let raw = result_raw(dir,INBOX_HOOKS)?
+    // A missing store proves nothing about the hook. Leave the event alone.
+    if raw == "" { return .None }
+    let rows = automation_store(raw,"hooks")?
+    let name = ""
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { return .None }
+        if !std.crypto.ct_eq(field_text(row,"id"),event.hook) { continue }
+        // Another project of this profile owns the event.
+        if field_text(row,"directory") != config.root { return .None }
+        name = field_text(row,"name")
+    }
+    if name == "" { return .Some("unknown") }
+    let p = AutomationFile { directory: config.root.clone(), name: move name, fingerprint: "", catalog: .Null }
+    let hook = automation_row(raw,"hooks",p)?
+    let seen = hook.get("seen") ?? return .None
+    if seen.get_view("relay:${event.id}").is_some() { return .Some("duplicate") }
+
+    let outcome = ""
+    let reason = ""
+    let facts = std.json.object().finish()
+    // The associated data binds the blob to this server, hook and event id.
+    let plain: Vec<u8> = match InboxKey.open("$server.${event.hook}.${event.id}",event.blob) {
+        .Opened(bytes) => bytes,
+        .Invalid => [],
+        .Unavailable => return .None,
+    }
+    if inbox_mail(plain.view_of()) is .Some(mail) {
+        let body = plain.view_of()[mail.at..plain.len()]
+        if body.len() > 1048576 {
+            outcome = "too-large"
+            reason = "The body is over 1048576 bytes"
+        } else {
+            // The closed host makes a start impossible, not just unused.
+            let response: Option<http.Response> = provide { ClosedFlowHost } {
+                automation_accept(event.hook,mail.headers,body,true,mail.received_at,config,pages,meta,mut channel)
+            }
+            let .Some(answer) = response else { return .None }
+            let text = if answer.body is .Text(value) { value.clone() } else { return .None }
+            let decision = std.json.Value.parse(text) ?? return .None
+            outcome = field_text(decision,"outcome")
+            reason = field_text(decision,"reason")
+            if outcome == "held" || outcome == "unknown" { return .Some(move outcome) }
+            // Anything else, such as rate-limited or failed, stays on the relay.
+            let terminal: Vec<str> = ["ping","duplicate","filtered","refused","outdated","off"]
+            if !terminal.contains(outcome) { return .None }
+            // Name the event only after its signature was checked.
+            let verified: Vec<str> = ["ping","duplicate","filtered"]
+            if verified.contains(outcome) {
+                let file = automation_file(config,p.name)?
+                let rules = file.catalog.get("triggers") ?? return .None
+                let rule = rules.at(webhook_index(rules)?) ?? return .None
+                facts = inbox_facts(webhook_facts(rule,mail.headers,webhook_body(mail.headers,body)?))
+            }
+        }
+    } else {
+        outcome = "failed"
+        reason = "The event could not be opened"
+    }
+    if !automation_live(config,pages,meta) || automation_blocked(config) { return .None }
+    let next = inbox_record(raw,hook,event,facts,outcome,reason,machine_time())?
+    if !checkpoint(dir,config,INBOX_HOOKS,raw,next) { return .None }
+    .Some(move outcome)
+}
+
+priv fn inbox_facts(info: WebhookFacts) -> std.json.Value {
+    let facts = std.json.object()
+    facts.push("event",.Str(if info.action == "" { info.event.clone() } else { "${info.event}.${info.action}" }))
+    facts.push("deliveryId",.Str(info.delivery.clone()))
+    facts.finish()
+}

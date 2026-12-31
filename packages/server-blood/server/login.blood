@@ -1,0 +1,236 @@
+namespace server
+
+// Only the secret pinned to this profile can establish the signing generation.
+// The domain reads it and the passkey store under the same directory lock.
+priv fn passkey_status(req: http.Request, config: Access) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocpasskey.Native, ocuisecret.Native } {
+    if config.password_configured && (config.ui_password.is_empty() || config.jwt_override || !valid_profile(config)) {
+        return problem(503, "Passkey storage is unavailable")
+    }
+    let host = req.header("host") ?? return problem(400, "Invalid host")
+    let ctx = ocpasskey.Context { scope: .Direct, session: .Anonymous, origin: "http://$host", now_ms: machine_time() }
+    let result = ocpasskey.status_readonly(config.profile.path, config.ui_password, ctx)
+    if config.password_configured && !valid_profile(config) { return problem(503, "Passkey storage is unavailable") }
+    json(result.status, move result.body)
+}
+
+priv fn reset_streams(browser: u64, peers: std.sync.Mutex<Vec<Peer>>, events: std.sync.Mutex<Vec<Events>>,
+    reg: octerminal.Registry, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { std.sys.Net, SpaceIO, SherpaCancellation } {
+    peers.with { mut list =>
+        let old = std.mem.replace(mut list, Vec.new_linear<Peer>())
+        old.drain_with { move peer =>
+            if peer.browser == browser { close_peer(move peer, reg) }
+            else { list.push_linear(move peer) }
+        }
+    }
+    events.with { mut feeds =>
+        for feed in mut feeds { revoke_browser(mut feed, browser) }
+    }
+    pages.with_mutex { mut p => revoke_pages(mut p, browser) }
+}
+
+priv fn revoke_browser(mut feed: Events, browser: u64) needs { std.sys.Net } {
+    let pending: Vec<u64> = []
+    feed.waiting.for_each { id, sub => if sub.browser == browser { pending.push(id) } }
+    for id in pending { let _ = feed.waiting.remove(id) }
+    let old = std.mem.replace(mut feed.sockets, Vec.new_linear<Peer>())
+    old.drain_with { move peer =>
+        if peer.browser == browser { std.sys.Net.close_quiet(move peer.fd) }
+        else { feed.sockets.push_linear(move peer) }
+    }
+}
+
+priv struct BrowserGrant {
+    priv id: u64,
+    priv cookie: str,
+    priv until: u64,
+    exp: u64 = 0,
+    generation: str = "",
+    // Set for a device key instead of the cookie: its client and the digest of
+    // its header. The id then closes the device's streams like a browser's.
+    client: str = "",
+    key: str = "",
+    // Set when the owner's account opened this session.
+    claim: Option<ocuisecret.Claim> = .None,
+}
+
+@derive(Copy)
+priv struct Registration {
+    priv browser: u64,
+    priv until: u64,
+}
+
+priv struct BrowserSession {
+    priv keys: Option<ocpasskey.Runtime> = .None,
+    priv registrations: Map<str, Registration> = Map.new(),
+    priv active: Vec<BrowserGrant> = [],
+    priv sequence: u64 = 0,
+    priv revoked: Vec<u64> = [],
+    priv blocked: bool = false,
+    pub retry: u64 = 0,
+    next_check: u64 = 0,
+    url_keys: Map<str, UrlKey> = Map.new(),
+    // Set only while the request that carries the key is being admitted.
+    keyed: Option<UrlPass> = .None,
+    // The account session of the request being admitted, see account_state.
+    account_state: i32 = 0,
+    account_ready: bool = false,
+}
+
+priv fn browser_sessions(blocked: bool) -> std.sync.Mutex<BrowserSession> {
+    std.sync.Mutex.new(BrowserSession { blocked })
+}
+
+priv fn browser_grant(fields: http.ClientHeaders, session: BrowserSession, websocket: bool, now: u64) -> Option<BrowserGrant> {
+    if fields.get("authorization") is .Some(auth) {
+        if fields.get("cookie").is_some() || fields.get_all("authorization").len() != 1 { return .None }
+        let key = std.enc.hex_32(std.crypto.sha256(auth))
+        for grant in session.active { if !grant.client.is_empty() && now < grant.until && std.crypto.ct_eq(grant.key, key) { return .Some(grant.clone()) } }
+        return .None
+    }
+    if session.blocked || fields.get_all("cookie").len() != 1 || relay_carried(fields) { return .None }
+    // Chrome omits Fetch Metadata on WS. local() already checked exact Host and Origin.
+    if websocket && fields.get("origin").is_none() { return .None }
+    if (!websocket || fields.get("sec-fetch-site").is_some()) && !browser_site(fields) { return .None }
+    let found: Option<BrowserGrant> = .None
+    for pair in (fields.get("cookie") ?? "").split(";") {
+        for grant in session.active {
+            if grant.client.is_empty() && now < grant.until && std.crypto.ct_eq(pair.trim(), grant.cookie) {
+                if found.is_some() { return .None }
+                found = .Some(grant.clone())
+            }
+        }
+    }
+    found
+}
+
+priv fn device_session(session: BrowserSession, id: u64) -> bool {
+    for grant in session.active { if grant.id == id { return !grant.client.is_empty() } }
+    false
+}
+
+priv fn browser_count(session: BrowserSession) -> u64 {
+    let count: u64 = 0
+    for grant in session.active { if grant.client.is_empty() { count += 1 } }
+    count
+}
+
+// Runs for each request before admission, like restore_browser.
+priv fn restore_device(fields: http.ClientHeaders, config: Access, mut current: BrowserSession)
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let auth = fields.get("authorization") ?? return
+    if !auth.starts_with("Bearer oc_client_") || fields.get("cookie").is_some() || fields.get_all("authorization").len() != 1 { return }
+    let relay = relay_proved(fields, config)
+    let device = device_key(auth, config, relay)
+    // A key refused over Relay keeps its direct session. relay_refused answers this request.
+    if relay && device.is_none() { return }
+    remember_device(auth, move device, mut current)
+}
+
+priv fn remember_device(auth: str, move verified: Option<ocpairing.Device>, mut current: BrowserSession) needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let key = std.enc.hex_32(std.crypto.sha256(auth))
+    let old: u64 = 0
+    for grant in current.active { if std.crypto.ct_eq(grant.key, key) { old = grant.id } }
+    let .Some(device) = verified else {
+        if old != 0 { expire_browsers(mut current, now, old) }
+        return
+    }
+    if old != 0 { return }
+    let wall = machine_time().to_i64()
+    let until = if device.until == 0 { std.u64.MAX } else { now + std.num.max(device.until - wall, 0).to_u64() * 1000000 }
+    current.sequence += 1
+    current.active.push(BrowserGrant { id: current.sequence, cookie: "", until, client: device.client_id, key })
+}
+
+priv fn expire_devices(mut current: BrowserSession, clients: Vec<str>, now: u64) {
+    let ids: Vec<u64> = []
+    for grant in current.active { if !grant.client.is_empty() && clients.contains(grant.client) { ids.push(grant.id) } }
+    for id in ids { expire_browsers(mut current, now, id) }
+}
+
+priv fn browser_authorized(fields: http.ClientHeaders, session: BrowserSession, websocket: bool) -> bool needs { std.sys.Clock } {
+    session.keyed.is_some() || browser_grant(fields, session, websocket, std.sys.Clock.now()).is_some()
+}
+
+priv fn expire_browsers(mut current: BrowserSession, now: u64, revoke: u64 = 0, all: bool = false) {
+    let dead: Vec<u64> = []
+    for grant in current.active {
+        // Signing out everywhere ends sessions. Device keys are revoked one by one.
+        if (all && grant.client.is_empty()) || grant.id == revoke || now >= grant.until { dead.push(grant.id) }
+    }
+    if !dead.is_empty() {
+        current.active = current.active.filter { grant => !dead.contains(grant.id) }
+        for id in dead { current.revoked.push(id) }
+    }
+    let stale: Vec<str> = []
+    current.registrations.for_each { id, entry =>
+        if all || dead.contains(entry.browser) || now >= entry.until { stale.push(id.clone()) }
+    }
+    if !stale.is_empty() {
+        let keys = std.mem.replace(mut current.keys, .None)
+        if move keys is .Some(runtime) {
+            for id in stale { runtime.cancel_registration(id) }
+            current.keys = .Some(move runtime)
+        }
+        for id in stale { let _ = current.registrations.remove(id) }
+    }
+    if all { current.keys = .None }
+}
+
+priv fn clear_cookie(config: Access, move response: http.Response) -> http.Response {
+    if config.web_session && !config.open_ui {
+        return response.with_header("Set-Cookie", "oc_ui_session_${config.port}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT")
+    }
+    response.with_header("Set-Cookie", "oc_local_${config.port}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0")
+}
+
+priv fn login(req: http.Request, config: Access, mut current: BrowserSession) -> http.Response
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc, ocuisecret.Native } {
+    let now = std.sys.Clock.now()
+    if now < current.retry { return problem(429, "Please wait before trying again") }
+    let input = std.json.Value.parse_bytes(req.body_bytes()) ?? .Null
+    let candidate = field_text(input, "password")
+    let matched = if config.web_session { ocuisecret.matchesPassword(candidate, config.ui_password) }
+        else { std.crypto.ct_eq(candidate, config.ui_password) }
+    if config.ui_password.is_empty() || !matched {
+        current.retry = now + 1000000000
+        if config.web_session { return clear_cookie(config, problem(401, "Invalid credentials")) }
+        return problem(401, "Incorrect password")
+    }
+    let answer = issue_session(req, config, mut current)
+    if answer.status != 200 || (input.get("issueClientToken") ?? .Null) != .Bool(true) { return move answer }
+    // The key ends when the session it came with would.
+    let failed = "Could not save the device"
+    let store = device_store(config) ?? return problem(503, failed)
+    let kind = field_text(input, "clientKind").trim()
+    if store.refuses(kind) || (kind == "hub" && !store.hubs_allowed) { return policy_refusal() }
+    let key = match ocpairing.dedupe_key(kind, field_text(input, "dedupeKey"), field_text(input, "hubServerId")) {
+        .Ok(value) => value,
+        .Err(message) => return problem(400, message),
+    }
+    let ttl = if (input.get("trustDevice") ?? .Null) == .Bool(true) { config.trusted_ms } else { config.session_ms }
+    let grant = store.create(ocpairing.NewClient { label: field_text(input, "clientLabel"), kind, key, method: "password",
+        until: (machine_time() + ttl).to_i64() }) ?? return problem(500, failed)
+    expire_devices(mut current, grant.replacedClientIds, now)
+    answer.body = .Text("{\"authenticated\":true,\"clientToken\":${std.json.encode(grant.clientToken)},\"client\":${std.json.encode(grant.client)}${server_id_field(config)}}")
+    move answer
+}
+
+priv fn issue_session(req: http.Request, config: Access, mut current: BrowserSession, expected: str = "") -> http.Response
+    needs { std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc, ocuisecret.Native } {
+    let fields = request_headers(req) ?? return problem(400, "Invalid headers")
+    let now = std.sys.Clock.now()
+    expire_browsers(mut current, now)
+    if current.blocked || browser_count(current) >= 128 { return problem(503, "Session unavailable") }
+    if config.web_session && !config.open_ui { return issue_web(req, fields, config, mut current, expected) }
+    let random = std.sys.Random.bytes(32) ?? return problem(503, "Session unavailable")
+    if browser_grant(fields, current, false, now) is .Some(old) && old.client.is_empty() { expire_browsers(mut current, now, old.id) }
+    current.retry = 0
+    current.sequence += 1
+    let cookie = "oc_local_${config.port}=${std.enc.hex_str(random)}"
+    current.active.push(BrowserGrant { id: current.sequence, cookie: cookie.clone(), until: now + 1800000000000 })
+    let body = if config.open_ui { r#"{"authenticated":true,"disabled":true}"# } else { r#"{"authenticated":true}"# }
+    json(200, body).with_header("Set-Cookie", "$cookie; Path=/; HttpOnly; SameSite=Strict; Max-Age=1800")
+}

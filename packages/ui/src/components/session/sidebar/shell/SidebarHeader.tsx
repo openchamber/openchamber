@@ -118,7 +118,7 @@ export function SidebarHeader(props: Props): React.ReactNode {
   const timeGrouping = showProjectDisplayControls && sidebarGrouping === 'time';
   const isSingleProjectMode = showProjectDisplayControls && projectDisplayMode === 'single' && !timeGrouping;
 
-  const checkMark = <Icon name="check" className="h-4 w-4 text-primary" />;
+  const checkMark = <Icon name="check" className="h-4 w-4 text-foreground" />;
   const choiceSubmenu = <T extends string>(
     { labelKey, icon }: { labelKey: I18nKey; icon: IconName },
     options: readonly (readonly [T, I18nKey])[],
@@ -203,7 +203,7 @@ export function SidebarHeader(props: Props): React.ReactNode {
         setShowSubagentSessions(!showSubagentSessions);
         void updateDesktopSettings({ sidebarShowSubagentSessions: !showSubagentSessions });
       })}
-      {hasMachines ? toggleItem({ labelKey: 'sessions.sidebar.header.displayMode.showOtherMachines', icon: 'server' }, showOtherMachines, toggleSidebarMachines) : null}
+      {hasMachines ? toggleItem({ labelKey: 'sessions.sidebar.header.displayMode.showOtherMachines', icon: 'machine' }, showOtherMachines, toggleSidebarMachines) : null}
       {toggleItem({ labelKey: 'sessions.sidebar.header.displayMode.groupWorktreeSessions', icon: 'worktree' }, groupWorktreeSessions, () => {
         setGroupWorktreeSessions(!groupWorktreeSessions);
         void updateDesktopSettings({ sidebarGroupWorktreeSessions: !groupWorktreeSessions });

@@ -10,12 +10,12 @@ import { useUIStore } from '@/stores/useUIStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { cn } from '@/lib/utils';
 import { toast } from '@/components/ui';
+import { ButtonFeedback } from '@/components/ui/button';
 import { Icon } from "@/components/icon/Icon";
 import { PROJECT_NOTE_BODY_MAX_LENGTH } from '@/lib/projectContextApi';
 import { useProjectContextStore } from '@/stores/useProjectContextStore';
 import { summarizeSelectionForNotes } from '@/lib/smallModel';
-import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
-import { useSpaceProjectDirectory } from '@/lib/spaces/spaces-store';
+import { useSelectionProjectRef } from './useSelectionProjectRef';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useElementSize } from '@/hooks/useElementSize';
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -497,7 +497,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
       return;
     }
     if (!selectedText) return;
-    void playReading(selectedText, { summarize: false });
+    void playReading(selectedText, { summarize: false, fromUserGesture: true });
     hideMenu();
     window.getSelection()?.removeAllRanges();
   }, [hideMenu, isReading, playReading, selectedText, stopReading]);
@@ -630,16 +630,12 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
   }, [hideMenu]);
 
   const selectionDirectory = effectiveDirectory ?? currentSessionDirectory ?? '';
-  const spaceProjectDirectory = useSpaceProjectDirectory(selectionDirectory);
-  const currentProjectRef = React.useMemo(() => {
-    const resolved = resolveProjectForSessionDirectory(projects, availableWorktreesByProject, selectionDirectory, spaceProjectDirectory);
-    return resolved ? { id: resolved.id, path: resolved.path } : null;
-  }, [availableWorktreesByProject, projects, selectionDirectory, spaceProjectDirectory]);
+  const { currentProjectRef, isRemoteSession } = useSelectionProjectRef(projects, availableWorktreesByProject, selectionDirectory, currentSessionId);
 
   const handleAddToNotes = React.useCallback(async () => {
     if (!selectedText || !currentProjectRef) {
       if (!currentProjectRef) {
-        toast.error(t('chat.textSelection.toast.noProject'));
+        toast.error(t(isRemoteSession ? 'chat.textSelection.toast.remoteNotesUnavailable' : 'chat.textSelection.toast.noProject'));
       }
       return;
     }
@@ -648,8 +644,12 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     notesSelectionRef.current = started;
     try {
       setIsAddingToNotes(true);
-      const noteText = await summarizeSelectionForNotes(selectedTextMarkdown || selectedText, currentSessionId);
-      const insight = normalizeDistilledInsight(noteText);
+      const selection = selectedTextMarkdown || selectedText;
+      const insight = isRemoteSession ? selection.trim() : normalizeDistilledInsight(await summarizeSelectionForNotes(selection, currentSessionId));
+      if (insight.length > PROJECT_NOTE_BODY_MAX_LENGTH) {
+        toast.error(t('chat.textSelection.toast.addToNotesFailed'), { description: t('chat.textSelection.toast.addToNotesTooLong', { limit: PROJECT_NOTE_BODY_MAX_LENGTH }) });
+        return;
+      }
       if (!insight) {
         toast.error(t('chat.textSelection.toast.addToNotesFailed'));
         return;
@@ -673,7 +673,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     } finally {
       setIsAddingToNotes(false);
     }
-  }, [currentProjectRef, currentSessionId, hideMenu, nestedTranscript, selectedMessageId, selectedText, selectedTextMarkdown, t]);
+  }, [currentProjectRef, currentSessionId, hideMenu, isRemoteSession, nestedTranscript, selectedMessageId, selectedText, selectedTextMarkdown, t]);
 
   const { selectionActions, runSelectionAction } = useGuestSelectionActions({
     entries: guestActions, sessionId: currentSessionId, messageId: selectedMessageId,
@@ -866,8 +866,8 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
               className={cn(
                 'px-3.5 py-1.5 rounded-full',
                 'text-sm font-medium',
-                'text-foreground',
-                'hover:bg-[var(--interactive-hover)]',
+                'text-muted-foreground',
+                'hover:text-foreground focus-visible:text-foreground',
                 'transition-colors duration-150'
               )}
               type="button"
@@ -885,8 +885,8 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
                   className={cn(
                     'px-3.5 py-1.5 rounded-full',
                     'text-sm font-medium',
-                    'text-foreground',
-                    'hover:bg-[var(--interactive-hover)]',
+                    'text-muted-foreground',
+                    'hover:text-foreground focus-visible:text-foreground',
                     'transition-colors duration-150'
                   )}
                   type="button"
@@ -910,14 +910,13 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
                     className={cn(
                       'flex items-center gap-1.5 px-3.5 py-1.5 rounded-full',
                       'text-sm font-medium',
-                      'text-foreground',
-                      'hover:bg-[var(--interactive-hover)] disabled:opacity-60 disabled:cursor-not-allowed',
+                      'text-muted-foreground',
+                      'hover:text-foreground focus-visible:text-foreground disabled:opacity-60 disabled:cursor-not-allowed',
                       'transition-colors duration-150'
                     )}
                     type="button"
                   >
-                    {isAddingToNotes ? <Icon name="loader-4" className="h-4 w-4 animate-spin" /> : null}
-                    <span className="whitespace-nowrap">{t('chat.textSelection.actions.addToNotes')}</span>
+                    <ButtonFeedback state={isAddingToNotes ? 'pending' : null}>{t('chat.textSelection.actions.addToNotes')}</ButtonFeedback>
                   </button>
                 </span>
               </HoverTooltip>
@@ -934,8 +933,8 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
                   'flex items-center rounded-full',
                   entry.action.display === 'icon' ? 'h-8 w-8 justify-center' : 'gap-1.5 px-3.5 py-1.5',
                   'text-sm font-medium',
-                  'text-foreground',
-                  'hover:bg-[var(--interactive-hover)]',
+                  'text-muted-foreground',
+                  'hover:text-foreground focus-visible:text-foreground',
                   'transition-colors duration-150'
                 )}
                 type="button"
@@ -958,8 +957,8 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
                   onClick={handleReadAloud}
                   className={cn(
                     'flex h-8 w-8 items-center justify-center rounded-full',
-                    isReading ? 'text-[var(--primary-text)]' : 'text-foreground',
-                    'hover:bg-[var(--interactive-hover)]',
+                    isReading ? 'text-[var(--primary-text)]' : 'text-muted-foreground',
+                    'hover:text-foreground focus-visible:text-foreground',
                     'transition-colors duration-150'
                   )}
                   aria-label={readAloudLabel}

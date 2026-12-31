@@ -1,0 +1,174 @@
+namespace ocwait
+
+priv fn minutes(n: u64) -> str { if n == 1 { "1 minute" } else { "$n minutes" } }
+
+priv fn supports(version: str, minor: u64) -> bool {
+    let parts = version.split(".")
+    if parts.len() < 3 { return false }
+    let major = std.num.parse_u64(parts[0]) ?? return false
+    let second = std.num.parse_u64(parts[1]) ?? return false
+    major > 2 || major == 2 && second >= minor
+}
+
+priv fn units(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() { n += if c > 65535 { 2 } else { 1 } }
+    n
+}
+
+priv fn clip(s: str, limit: u64, dots: bool) -> str {
+    if units(s) <= limit { return s.clone() }
+    let n: u64 = 0
+    let i: u64 = 0
+    for c in s.chars() {
+        n += if c > 65535 { 2 } else { 1 }
+        if n > limit || dots && n == limit { break }
+        i += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    let out = s[0..i].clone()
+    if dots { out.push("…") }
+    move out
+}
+
+priv fn wrap(code: str) -> str {
+    std.text.join([
+        "let __openchamberResult;",
+        "try {",
+        "  __openchamberResult = await (async (state) => {",
+        code.clone(),
+        "  })(state?.s ?? null);",
+        "} catch (__openchamberError) {",
+        "  return { done: true, state: { s: state?.s ?? null, error: String(__openchamberError?.stack ?? __openchamberError).slice(0, 2000) || \"it threw an empty value\" } };",
+        "}",
+        "const __openchamberState = __openchamberResult !== null && typeof __openchamberResult === \"object\" && \"state\" in __openchamberResult ? __openchamberResult.state : (state?.s ?? null);",
+        "const __openchamberWake = typeof __openchamberResult === \"string\" ? __openchamberResult : __openchamberResult?.wake;",
+        "if (typeof __openchamberWake === \"string\" && __openchamberWake.trim()) return { done: true, state: { s: __openchamberState, wake: __openchamberWake.trim() } };",
+        "return { state: { s: __openchamberState } };",
+    ],"\n")
+}
+
+pub fn Journal.prepare_script(j: Journal, s: ocdispatch.Scope, input: std.json.Value, c: Context) -> ocdispatch.Reply {
+    if s.caller != .Plugin || !owns(j,s) || s.session.len() < 4 || c.inside_space { return error(403,"Forbidden") }
+    if !valid_id(c.owner) { return error(503,"Missing automation owner") }
+    if c.error is .Some(e) { return e.clone() }
+    if !valid_id(c.token) { return error(500,"Missing wait identity") }
+    let quota = capacity(j,s,c.token)
+    if quota is .Some(e) { return e.clone() }
+    let version = c.version.clone()
+    let a = args(input)
+    if text(input,"source") != "script" { return error(400,"Expected a script") }
+    let code = text(a,"code")
+    if code == "" { return error(400,"code is required") }
+    if units(code) > 8000 { return error(400,"code is longer than 8000 characters") }
+    let m = num(a,"minutes") ?? 0
+    let h = if a.get_view("hours").is_none() { 24 } else { num(a,"hours") ?? 0 }
+    if (a.get("minutes") ?? .Null).as_f64().is_none() { return error(400,"minutes must be a number") }
+    if m == 0 || m > 1440 { return error(400,"minutes must be a whole number from 1 to 1440") }
+    if a.get_view("hours").is_some() && (a.get("hours") ?? .Null).as_f64().is_none() { return error(400,"hours must be a number") }
+    if h == 0 || h > 168 { return error(400,"hours must be a whole number from 1 to 168") }
+    if a is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let k = keys[i]
+            if k != "minutes" && k != "hours" && k != "code" { return error(400,"Unknown argument ${q(k)}; a script takes code, minutes and hours") }
+        }
+    }
+    if version == "" { return error(400,"Script waits need OpenCode, which could not be asked its version") }
+    if !supports(version,4) { return error(400,"Script waits need OpenCode 2.4.0 or newer; this one is $version") }
+    let name = "OpenChamber script wait ${c.owner}"
+    let expires = if h == 1 { "in 1 hour" } else { "in $h hours" }
+    let timeout = if supports(version,6) { ",\"timeout\":\"30 seconds\"" } else { "" }
+    ok("{\"sessionID\":${q(s.session)},\"name\":${q(name)},\"trigger\":{\"type\":\"every\",\"every\":\"${minutes(m)}\"},\"action\":{\"type\":\"code\",\"code\":${q(wrap(code))}},\"expires\":\"$expires\"$timeout}")
+}
+
+priv fn script_body(w: Wait, message: str) -> str {
+    let label = "every ${minutes(w.minutes)}"
+    let subject = "Script ($label)"
+    let shown = w.summary.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;")
+    let first = clip(w.summary.split("\n")[0],160,false)
+    let outcome = if w.ended { "ended" } else { "fired" }
+    let description = if w.ended { "$subject ended: $first" } else { "$subject: $first" }
+    let lines = if w.ended {
+        "$subject ended without firing: $shown.\nNothing will wake you for it any more. Go on without it, or fix the script and start it again."
+    } else {
+        "$subject fired. What your script returned:\n$shown\nThe wait is over. Act on it; start another wait only for something still pending that will not wake you itself, never to watch a subagent or session that reports back."
+    }
+    let body = "<openchamber-wait source=\"script\" wait=\"${w.id}\" outcome=\"$outcome\">\n$lines\n</openchamber-wait>"
+    let meta = "{\"source\":\"openchamber-wait\",\"waitId\":${q(w.id)},\"extension\":null,\"type\":\"script\",\"title\":\"Script\",\"label\":\"$label\",\"outcome\":\"$outcome\",\"minutes\":${w.minutes},\"subject\":\"$subject\",\"summary\":${q(w.summary)}}"
+    "{\"id\":${q(message)},\"text\":${q(body)},\"description\":${q(description)},\"metadata\":$meta,\"delivery\":\"steer\",\"resume\":true}"
+}
+
+priv fn check_script(mut w: Wait, status: u16, v: std.json.Value, now: u64) {
+    let state = v.get("state") ?? .Null
+    let kind = text(v,"status")
+    if status == 404 { w.summary = "its automation was deleted in OpenCode" }
+    else if status != 200 || kind == "" {
+        let since = w.failing ?? now
+        w.failing = .Some(since)
+        if now >= since && now - since >= 21600000 { w.summary = "every check of it failed for six hours" }
+    } else {
+        w.failing = .None
+        let thrown = (state.get("error") ?? .Null) is .Str(_)
+        if thrown || text(v,"lastOutcome") == "failed" {
+            let reason = if thrown { text(state,"error") } else { text(v,"lastOutput") }
+            if reason == "" { reason = "it gave no error text" }
+            w.summary = clip("the script failed: $reason",500,true)
+        } else if kind == "done" {
+            let value = text(state,"wake")
+            if value != "" { w.summary = clip(value,2000,true).trim(); w.due = now; return }
+            w.summary = "its time ran out without the script waking the session"
+        } else {
+            if num(v,"runCount") is .Some(n) { w.runs = .Some(n) }
+            if num(v,"lastRunAt") is .Some(n) { w.last_run = .Some(n) }
+        }
+    }
+    w.ended = w.summary != ""
+    w.due = if w.ended { now } else { now + 60000 }
+}
+
+pub struct Observation {
+    pub requested: u64,
+    pub status: u16,
+    pub data: std.json.Value,
+    pub removed: bool = false,
+    pub resumed: u64 = 0,
+    pub grace_ms: u64 = 0,
+}
+
+pub fn Journal.observe(mut j: Journal, s: ocdispatch.Scope, token: str, result: Observation) -> bool {
+    if !owns(j,s) || result.requested > s.now || result.resumed > s.now || result.grace_ms > 86400000 { return false }
+    for w in mut j.entries {
+        if w.session != s.session || w.directory != s.directory || w.token != token || waking(w) { continue }
+        if result.requested < w.started || result.requested < w.observed { return false }
+        if w.source == "script" {
+            if result.requested < w.due { return false }
+            if result.status == 200 {
+                if result.data.get_view("id").is_some() && text(result.data,"id") != w.automation { return false }
+                if result.data.get_view("sessionID").is_some() && text(result.data,"sessionID") != w.session { return false }
+            }
+            check_script(mut w,result.status,result.data,s.now)
+            w.observed = result.requested
+            if waking(w) { j.revision += 1 }
+            return true
+        }
+        if w.source != "pr" { return false }
+        if result.status == 200 && result.data.get_view("number").is_some() && (num(result.data,"number") ?? 0) != w.pull.number { return false }
+        let p = w.pull.clone()
+        if result.status == 200 && read_pull(mut p,result.data) {
+            let removed = p.state == "open" && queue_update(mut w,result.data,false)
+            w.events = changes(w.pull,p,result.removed || removed)
+            pull_details(mut w,p,result.data)
+            w.observed = result.requested
+            w.due = s.now + 1800000
+            if std.json.encode(w.pull) == std.json.encode(p) && w.events.is_empty() { return true }
+            w.pull = move p
+        } else {
+            w.due = std.num.max(w.due,result.resumed + 1800000)
+            if s.now < w.due { return true }
+            w.events = ["unreadable"]
+        }
+        if !w.events.is_empty() { w.due = if w.events.contains("merged") { s.now + result.grace_ms } else { s.now } }
+        j.pulls += 1
+        return true
+    }
+    false
+}

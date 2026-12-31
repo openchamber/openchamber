@@ -1,0 +1,109 @@
+namespace core
+
+priv fn publication_step(c: Call, row: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    !lead_kind(c, row, "type", "idle")? && !lead_kind(c, row, "type", "system")? && !lead_kind(c, row, "type", "skill")?
+}
+
+priv fn publication_answer(c: Call, api: u64, anchor: u64, answer: u64, end: u64, later: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !c.lead_truth(end)? { return c.undefined() }
+    if !lead_kind(c, anchor, "type", "assistant")? || (!later && !lead_kind(c, end, "outcome", "succeeded")?) { return c.null() }
+    if !lead_kind(c, answer, "type", "assistant")? || c.lead_truth(c.get(answer, "error")?)? || !lead_kind(c, answer, "finish", "stop")? || !c.lead_truth(event_field(c, c.get(answer, "time")?, "completed")?)? { return c.null() }
+    let parts = c.method(c.get(api, "parts")?, "parse", [c.get(answer, "content")?])?
+    let visible = false
+    for part in folder_rows(c, parts)? {
+        if lead_kind(c, part, "type", "tool")? { return c.null() }
+        let text = c.get(part, "text")?
+        if lead_kind(c, part, "type", "text")? && c.lead_truth(text)? && c.lead_truth(c.method(text, "trim", [])?)? { visible = true }
+    }
+    if visible { c.get(answer, "id")? } else { c.null() }
+}
+
+pub fn lead_publication_target(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let end = c.undefined()
+    let answer = c.undefined()
+    let later = false
+    for row in folder_rows(c, c.arg(1))? {
+        if c.lead_same(c.get(row, "id")?, c.arg(2))? { return publication_answer(c, c.arg(0), row, answer, end, later)? }
+        if lead_kind(c, row, "type", "idle")? {
+            end = row
+            answer = c.undefined()
+            later = false
+        } else {
+            if publication_step(c, row)? { answer = row }
+            if c.lead_truth(c.lead_invoke(c.arg(0), "isTurnInput", [row])?)? { later = true }
+        }
+    }
+    c.null()
+}
+
+pub fn lead_publications(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.lead_dict(["api", "journal", "client", "directoryOf", "update", "remind", "changed", "replay"], [c.arg(0), c.arg(1), c.arg(2), c.arg(3), c.arg(4), c.arg(5), c.arg(6), c.arg(7)])?
+    c.set(state, "owners", c.get(c.arg(1), "publications")?)?
+    c.set(state, "stop", lead_new(c, "AbortController")?)?
+    c.set(state, "running", lead_new(c, "Set")?)?
+    c.set(state, "again", lead_new(c, "Set")?)?
+    c.lead_dict(["idle", "recover", "stop"], [c.closure("lead.pubIdle", state)?, c.closure("lead.pubRecover", state)?, c.closure("lead.pubStop", state)?])?
+}
+
+pub fn lead_pub_stop(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.get(c.receiver(), "stop")?, "abort", [])?
+}
+
+pub fn lead_pub_recover(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let rows = c.method(chat_db(c, state)?, "all", [c.string("SELECT DISTINCT owner FROM lead_publications")?])?
+    for row in folder_rows(c, rows)? {
+        let owner = c.method(c.get(c.get(state, "api")?, "text")?, "parse", [c.get(row, "owner")?])?
+        let _ = c.method(c.get(state, "owners")?, "add", [owner])?
+        publication_idle(c, state, owner)?
+    }
+    c.undefined()
+}
+
+pub fn lead_pub_idle(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    publication_idle(c, c.receiver(), c.arg(0))?
+    c.undefined()
+}
+
+priv fn publication_idle(c: Call, state: u64, owner: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !c.lead_truth(c.method(c.get(state, "owners")?, "has", [owner])?)? { return }
+    let running = c.get(state, "running")?
+    if c.lead_truth(c.method(running, "has", [owner])?)? {
+        let _ = c.method(c.get(state, "again")?, "add", [owner])?
+        return
+    }
+    let _ = c.method(running, "add", [owner])?
+    let frame = c.lead_dict(["flow", "state", "owner", "signal"], [c.string("lead.pubFlow")?, state, owner, c.get(c.get(state, "stop")?, "signal")?])?
+    let job = c.call(c.closure("lead.pubSettle", frame)?, c.undefined(), [])?
+    let handled = c.method(job, "catch", [lead_step(c, frame, "failure")?])?
+    let _ = c.method(handled, "finally", [lead_step(c, frame, "finally")?])?
+}
+
+priv fn publication_rows(c: Call, frame: u64, api: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.lead_sql(c.get(frame, "db")?, "all", "SELECT * FROM lead_publications WHERE owner=?", [c.get(frame, "owner")?])?
+    folder_rows(c, c.method(c.get(api, "rows")?, "parse", [rows])?)?
+}
+
+pub fn lead_pub_settle(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let state = c.get(frame, "state")?
+    let api = c.get(state, "api")?
+    c.set(frame, "db", chat_db(c, state)?)?
+    let pending = Vec.new<u64>()
+    let prefix = c.text(c.get(api, "REPLY_PREFIX")?)?
+    let requests = publication_rows(c, frame, api)?
+    for row in requests {
+        let anchor = c.get(row, "anchor")?
+        let name = c.text(anchor)?
+        if name.starts_with(prefix) { continue }
+        if name.starts_with("[") {
+            let card = c.lead_decode(c.get(api, "card")?, anchor)?
+            c.set(row, "messageId", core.napi.js_at(c.env, card, 1)?)?
+            c.set(row, "key", core.napi.js_at(c.env, card, 2)?)?
+        }
+        pending.push(row)
+    }
+    c.set(frame, "replay", c.boolean(pending.len() != requests.len()))?
+    c.set(frame, "pending", core.napi.js_list(c.env, pending)?)?
+    lead_next(c, frame, c.lead_invoke(state, "directoryOf", [c.get(frame, "owner")?])?, "directory", "")?
+}

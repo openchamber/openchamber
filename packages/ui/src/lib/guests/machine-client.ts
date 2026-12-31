@@ -1,5 +1,5 @@
-import { guestFramePolicy, HostRequestError, isStartSessionResult, resolveHostRequestErrorCode, type GuestMessage, type GuestServiceRequest, type GuestStorageRequest, type GuestStorageResult, type HostRequestErrorCode, type ServiceStatus } from '@openchamber/sdk';
-import { guestMessageSchema, guestStorageResultSchema, parseHostMessage } from '@openchamber/sdk/schemas';
+import { guestFramePolicy, HostRequestError, isStartSessionResult, resolveHostRequestErrorCode, type GuestMessage, type GuestServiceRequest, type GuestStorageRequest, type GuestStorageResult, type HostRequestErrorCode, type JsonValue, type ServiceStatus } from '@openchamber/sdk';
+import { guestInlineWidgetSchema, guestMessageSchema, guestStorageResultSchema, parseHostMessage } from '@openchamber/sdk/schemas';
 import { z } from 'zod';
 
 import { useI18nStore } from '@/lib/i18n';
@@ -8,7 +8,7 @@ import { runtimeFetch } from '@/lib/runtime-fetch';
 
 import { readKeptGuestDocument } from './frame-url.ts';
 import { parseGuestCatalogJson } from './parse.ts';
-import type { InstalledGuest } from './types.ts';
+import type { GuestInstallation, InstalledGuest } from './types.ts';
 
 const DOCUMENT_ORIGIN = 'https://extension.invalid';
 
@@ -179,7 +179,11 @@ export const loadMachineGuestAsset = (nodeId: string, guestId: string, path: str
 type MachineCall =
   | { call: 'service'; payload: GuestServiceRequest }
   | { call: 'storage'; payload: GuestStorageRequest }
-  | { call: 'service-status' };
+  | { call: 'service-status' }
+  | { call: 'inline-widget-content'; payload: MachineInlineWidget }
+  | { call: 'inline-widget-action'; payload: MachineInlineWidget & { path: string; body?: JsonValue } };
+
+type MachineInlineWidget = { name: string; args: Record<string, string>; installation: GuestInstallation };
 
 type MachineAnswer<Result> = { ok: true; result: Result } | { ok: false; code: HostRequestErrorCode; message: string };
 
@@ -226,6 +230,12 @@ export const machineGuestService = (nodeId: string, guestId: string, payload: Gu
 
 export const machineGuestServiceStatus = (nodeId: string, guestId: string): Promise<MachineAnswer<{ status: ServiceStatus }>> =>
   callMachineGuest(nodeId, guestId, { call: 'service-status' }, serviceStatusSchema);
+
+export const machineInlineWidgetContent = (nodeId: string, guestId: string, payload: MachineInlineWidget) =>
+  callMachineGuest(nodeId, guestId, { call: 'inline-widget-content', payload }, z.object({ widget: guestInlineWidgetSchema }));
+
+export const machineInlineWidgetAction = (nodeId: string, guestId: string, payload: MachineInlineWidget & { path: string; body?: JsonValue }) =>
+  callMachineGuest(nodeId, guestId, { call: 'inline-widget-action', payload }, z.object({ ok: z.literal(true) }));
 
 export const machineGuestStorage = (nodeId: string, guestId: string, payload: GuestStorageRequest): Promise<MachineAnswer<GuestStorageResult>> =>
   callMachineGuest(nodeId, guestId, { call: 'storage', payload }, guestStorageResultSchema);

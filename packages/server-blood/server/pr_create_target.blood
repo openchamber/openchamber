@@ -1,0 +1,19 @@
+namespace server
+
+// Only provider metadata can expand the binding. Keep the original grant
+// for every network call; use this view only for response checks and receipts.
+priv fn pr_create_target(g: ScmGrant, expected: std.json.Value, parent: std.json.Value, id: u64) -> Option<ScmGrant> {
+    let b = g.binding
+    let owner = field_text(expected,"owner")
+    let name = field_text(expected,"name")
+    if b.owner == owner && b.repo == name { return .Some(g.clone()) }
+    if id == 0 || id == g.projectId || gl_id(parent,"id") != id { return .None }
+    let raw = if b.provider == "gitlab" { up_gitlab_project(b,parent)? } else { up_gitea_project(b,parent)? }
+    let project = std.json.Value.parse(raw) ?? return .None
+    if field_text(project,"owner") != owner || field_text(project,"name") != name { return .None }
+    let target = g.clone()
+    target.binding.owner = field_text(project,"owner")
+    target.binding.repo = field_text(project,"name")
+    target.projectId = id
+    .Some(target)
+}

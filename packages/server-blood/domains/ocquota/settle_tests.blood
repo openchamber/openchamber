@@ -1,0 +1,105 @@
+namespace ocquota
+
+priv fn settled(id: str, attempts: Vec<Attempt>) -> std.json.Value {
+    let a = builtin(id, id, [])
+    std.json.Value.parse(local_sample(a, 5, settle(a, attempts, noon())).body) ?? .Null
+}
+
+priv fn bound(reads: Vec<Read>, grant: Grant = .Key) -> Attempt {
+    Attempt { reads: reads.clone(), grant, bound: true }
+}
+
+priv fn failure(doc: std.json.Value) -> str { text(doc, "error") }
+
+test "usage rows keep every provider when one fails, times out or is unconfirmed" {
+    let rows = std.json.Value.parse(r#"[
+        {"integrationID":"wafer","active":true,"value":{"type":"key","key":"fixture"}},
+        {"integrationID":"openrouter","active":true,"value":{"type":"key","key":"fixture"}},
+        {"integrationID":"hyper","active":true,"value":{"type":"key","key":"fixture"}},
+        {"integrationID":"kilo","active":true,"value":{"type":"key","key":"fixture"}},
+        {"integrationID":"opencode","active":true,"value":{"type":"key","key":"fixture"}}
+    ]"#)?
+    let page = ok_read(r#"{"items":[{"provider":"opencode","model":"fixture","totalRequests":2}]}"#)
+    let zen = ZenReads { daily: [page.clone()], weekly: [page.clone()], monthly: [page.clone()], budgets: .Failed }
+    let known: Vec<Adapter> = []
+    let samples: Map<str, Reply> = Map.new()
+    for a in builtins() {
+        let attempt = match a.id {
+            "wafer" => bound([ok_read(r#"{"current_period_used_percent":25}"#)]),
+            "openrouter" => bound([status_read(503)]),
+            "hyper" => bound([Read.Timeout]),
+            // A personal balance read without the selected organization.
+            "kilo" => Attempt { reads: [ok_read(r#"{"balance":9}"#)] },
+            "opencode" => Attempt { zen: .Some(zen.clone()), bound: true },
+            _ => continue,
+        }
+        samples.insert(a.id.clone(), local_sample(a, 5, settle(a, [attempt], noon())))
+        known.push(a.clone())
+    }
+    let reply = local_usage(known, "", discovery(rows, [], Local {}), 5, samples)
+    let list = pick(std.json.Value.parse(reply.body)?, "providers")
+    assert(list.len() == 5)
+    for i in 0..list.len() {
+        let row = list.at(i)?
+        match text(row, "providerId") {
+            "wafer" => assert(value_at(window_of(row, "5h"), "usedPercent") == 25.0),
+            "openrouter" => assert(failure(row) == "API error: 503"),
+            "hyper" => assert(failure(row) == "Request timed out"),
+            "kilo" => assert(failure(row) == UNAVAILABLE && pick(row, "usage").is_null()),
+            "opencode" => assert(value_at(pick(window_of(row, "daily"), "value"), "count") == 2.0),
+            _ => assert(false),
+        }
+    }
+}
+
+test "a refusal never continues on another domain" {
+    let kimi = settled("kimi-for-coding", [
+        bound([status_read(401), ok_read(r#"{"data":{"available_balance":4.5}}"#)]),
+        bound([ok_read(r#"{"usage":{"limit":100,"used":10}}"#)]),
+    ])
+    assert(failure(kimi) == "API error: 401" && pick(kimi, "usage").is_null())
+    let plan = ok_read(r#"{"model_remains":[{"model_name":"general","current_interval_remaining_percent":60}]}"#)
+    let china = settled("minimax-cn-coding-plan", [bound([status_read(403), plan.clone()])])
+    assert(failure(china) == "API returned no usable quota data")
+    // The international plan has both addresses on one host.
+    let world = settled("minimax-coding-plan", [bound([status_read(403), plan])])
+    assert(value_at(window_of(world, "5h"), "usedPercent") == 40.0)
+}
+
+test "OpenCode Go moves to its own key only as the web does" {
+    let none = ok_read(r#"{"product":"zen","access":null}"#)
+    let usage = ok_read(r#"{"usage":{"weekly":{"percent":30,"resetsAt":"2026-01-02T00:00:00Z"}}}"#)
+    let expired = Read.Answer { status: 401, body: r#"{"error":{"code":"api_key_expired"}}"# }
+    let console = bound([none], .Console)
+    let key = bound([Read.Skipped, usage])
+    key.label = "Work"
+    let moved = settled("opencode-go", [console.clone(), key.clone()])
+    assert(value_at(window_of(moved, "weekly"), "usedPercent") == 30.0 && text(moved, "accountLabel") == "Work")
+    assert(failure(settled("opencode-go", [console.clone()])) == "Not configured")
+    let both = settled("opencode-go", [bound([Read.Timeout], .Console), bound([Read.Skipped, expired.clone()])])
+    assert(failure(both) == "Request timed out")
+    assert(failure(settled("opencode-go", [bound([Read.Skipped, expired])])) == GO_EXPIRED)
+    // A server error on the Console key is not a refusal, so the Go key stays unused.
+    let broken = settled("opencode-go", [bound([Read.Skipped, status_read(500)], .ConsoleKey), key.clone()])
+    assert(failure(broken) == "OpenCode Go usage API returned HTTP 500")
+    // An unconfirmed Console login does not fall through to another account.
+    let loose = settled("opencode-go", [Attempt { reads: [Read.Failed], grant: .Console }, key])
+    assert(failure(loose) == UNAVAILABLE)
+}
+
+test "Codex keeps its label, expiry text and reported cooldown" {
+    let usage = ok_read(r#"{"account_id":"two","email":"two@example.com","rate_limit":{"primary_window":{"used_percent":5,"limit_window_seconds":18000}}}"#)
+    let login = bound([usage])
+    login.label = "Saved"
+    login.account = "one"
+    assert(text(settled("codex", [login.clone()]), "accountLabel") == "two@example.com")
+    login.account = "two"
+    assert(text(settled("codex", [login]), "accountLabel") == "Saved")
+    let old = bound([status_read(401)])
+    old.expired = true
+    assert(failure(settled("codex", [old])).starts_with("OpenAI access token expired"))
+    let limited = bound([status_read(429)])
+    limited.retry = .Some(9000)
+    assert(settle(builtin("codex", "Codex", []), [limited], noon()) is .RateLimited(.Some(9000)))
+    assert(settle(builtin("codex", "Codex", []), [], noon()) is .Missing)
+}

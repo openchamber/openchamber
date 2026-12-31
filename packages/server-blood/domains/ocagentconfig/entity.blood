@@ -1,0 +1,179 @@
+namespace ocagentconfig
+
+priv fn get(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
+priv fn text(v: std.json.Value, key: str) -> str { get(v, key).as_str() ?? "" }
+priv fn keys(v: std.json.Value) -> Vec<str> {
+    let result: Vec<str> = []
+    if v is .Object { keys: names, .. } {
+        for i in 0..names.len() { result.push(names.get(i).clone()) }
+    }
+    result
+}
+
+priv fn set(v: std.json.Value, key: str, move value: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    for k in keys(v) {
+        if k != key { out.push(k, get(v, k)) }
+    }
+    if !value.is_null() { out.push(key, value) }
+    out.finish()
+}
+
+priv fn action(key: str) -> str {
+    match key {
+        "write" => "edit",
+        "patch" => "edit",
+        "task" => "subagent",
+        "bash" => "shell",
+        _ => key.clone(),
+    }
+}
+
+priv fn rule(mut list: Vec<std.json.Value>, name: str, resource: str, effect: str) {
+    if effect != "ask" && effect != "allow" && effect != "deny" { return }
+    let entry = std.json.object()
+    entry.push("action", .Str(name.clone()))
+    entry.push("resource", .Str(resource.clone()))
+    entry.push("effect", .Str(effect.clone()))
+    list.push(entry.finish())
+}
+
+priv fn rules(mut list: Vec<std.json.Value>, value: std.json.Value) {
+    if value.as_str() is .Some(effect) { rule(mut list, "*", "*", effect) }
+    if value.is_array() {
+        for i in 0..value.len() {
+            let item = value.at(i) ?? .Null
+            let .Some(name) = get(item, "action").as_str() else { continue }
+            let .Some(resource) = get(item, "resource").as_str() else { continue }
+            rule(mut list, name, resource, text(item, "effect"))
+        }
+    }
+    for k in keys(value) {
+        let item = get(value, k)
+        if item.as_str() is .Some(effect) { rule(mut list, action(k), "*", effect) }
+        for resource in keys(item) { rule(mut list, action(k), resource, text(item, resource)) }
+    }
+}
+
+priv fn permissions(s: Snapshot, entity: std.json.Value) -> std.json.Value {
+    let global: Vec<std.json.Value> = []
+    for doc in [s.user.doc.clone(), s.overlay.doc.clone(), s.project.doc.clone(), s.custom.doc.clone()] {
+        let tools = get(doc, "tools")
+        for key in keys(tools) {
+            if get(tools, key).as_bool() is .Some(enabled) {
+                rule(mut global, action(key), "*", if enabled { "allow" } else { "deny" })
+            }
+        }
+        let legacy = get(doc, "permission")
+        if !legacy.is_array() { rules(mut global, legacy) }
+        rules(mut global, get(doc, "permissions"))
+    }
+    let agent: Vec<std.json.Value> = []
+    rules(mut agent, get(entity, "permissions"))
+    let effective: Vec<std.json.Value> = []
+    for r in global { effective.push(set(r, "source", .Str("global"))) }
+    for r in agent { effective.push(set(r, "source", .Str("agent"))) }
+    let out = std.json.object()
+    out.push("global", .List { items: global.items })
+    out.push("agent", .List { items: agent.items })
+    out.push("effective", .List { items: effective.items })
+    out.finish()
+}
+
+priv fn model(raw: std.json.Value, fallback: str) -> str {
+    let value = raw.as_str() ?? ""
+    let variant = fallback.trim()
+    if raw.is_object() {
+        let provider = text(raw, "providerID").trim()
+        let id = (get(raw, "modelID").as_str() ?? text(raw, "model")).trim()
+        value = "$provider/$id"
+        variant = text(raw, "variant").trim()
+    }
+    let parts = value.trim().split("#")
+    let base = parts[0]
+    let slash = base.find("/") ?? return ""
+    if slash == 0 || slash + 1 == base.len() { return "" }
+    if parts.len() > 1 { variant = parts[1].trim() }
+    if variant.is_empty() || variant.contains("#") || parts.len() > 2 { return base.clone() }
+    "$base#$variant"
+}
+
+priv fn canonical(raw: std.json.Value, prompt: str) -> std.json.Value {
+    let out = std.json.object()
+    if !prompt.is_empty() { out.push("system", .Str(prompt.clone())) }
+    else if get(raw, "system").as_str().is_some() { out.push("system", get(raw, "system")) }
+    else if get(raw, "prompt").as_str().is_some() { out.push("system", get(raw, "prompt")) }
+    if get(raw, "description").as_str().is_some() { out.push("description", get(raw, "description")) }
+    let selected = model(get(raw, "model"), text(raw, "variant"))
+    if !selected.is_empty() { out.push("model", .Str(selected)) }
+    let mode = text(raw, "mode")
+    if mode == "primary" || mode == "subagent" || mode == "all" { out.push("mode", .Str(mode)) }
+    if get(raw, "hidden").as_bool().is_some() { out.push("hidden", get(raw, "hidden")) }
+    let color = text(raw, "color").trim()
+    if !color.is_empty() {
+        let valid = color.len() == 7 && color.starts_with("#")
+        for i in 1..color.len() {
+            let c = color.byte(i)
+            if !(c >= '0' && c <= '9' || c >= 'A' && c <= 'F' || c >= 'a' && c <= 'f') { valid = false }
+        }
+        out.push("color", .Str(if valid { color.clone() } else { "#aaaaaa" }))
+    }
+    for k in ["steps", "maxSteps"] {
+        if get(raw, k).as_f64().is_some() {
+            out.push("steps", get(raw, k))
+            break
+        }
+    }
+    for k in ["disabled", "disable"] {
+        if get(raw, k).as_bool().is_some() {
+            out.push("disabled", get(raw, k))
+            break
+        }
+    }
+    let req = get(raw, "request")
+    let headers = get(req, "headers")
+    let body = get(raw, "options")
+    for k in ["temperature", "top_p"] {
+        if get(raw, k).as_f64().is_some() { body = set(body, k, get(raw, k)) }
+    }
+    let native = get(req, "body")
+    let merged = std.json.object()
+    for k in keys(body) { if (try native.get(k)).is_err() { merged.push(k, get(body, k)) } }
+    for k in keys(native) { merged.push(k, get(native, k)) }
+    let request = std.json.object()
+    if headers.is_object() && headers.len() > 0 { request.push("headers", headers) }
+    let data = merged.finish()
+    if data.len() > 0 { request.push("body", data) }
+    let normalized = request.finish()
+    if normalized.len() > 0 { out.push("request", normalized) }
+    if (try raw.get("permissions")).is_ok() || (try raw.get("permission")).is_ok() {
+        let list: Vec<std.json.Value> = []
+        if (try raw.get("permissions")) is .Ok(native_rules) {
+            rules(mut list, native_rules)
+        } else if !get(raw, "permission").is_array() {
+            rules(mut list, get(raw, "permission"))
+        }
+        out.push("permissions", .List { items: list.items })
+    }
+    out.finish()
+}
+
+priv fn update(current: std.json.Value, patch: std.json.Value) -> std.json.Value {
+    let next = current.clone()
+    for k in keys(patch) {
+        let value = get(patch, k)
+        if k == "permission" || k == "permissions" {
+            let list: Vec<std.json.Value> = []
+            rules(mut list, value)
+            next = set(next, "permissions", if list.is_empty() { .Null } else { .List { items: list.items } })
+        } else if k == "variant" && value.is_null() {
+            next = set(next, "model", .Str(text(next, "model").split("#")[0].clone()))
+        } else if (k == "temperature" || k == "top_p") && value.is_null() {
+            let req = get(next, "request")
+            next = set(next, "request", set(req, "body", set(get(req, "body"), k, .Null)))
+        } else {
+            next = set(next, if k == "prompt" { "system" } else { k }, value.clone())
+        }
+    }
+    canonical(next, "")
+}

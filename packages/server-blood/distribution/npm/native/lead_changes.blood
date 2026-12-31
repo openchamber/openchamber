@@ -1,0 +1,167 @@
+namespace core
+
+priv fn lead_update(c: Call, frame: u64, decide: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_invoke(c.get(frame, "deps")?, "updateMetadata", [c.get(frame, "id")?, c.closure(decide, frame)?, c.get(frame, "directory")?])?
+}
+
+priv fn lead_stale(c: Call, frame: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    lead_fail(c, frame, "The user turned this session back into an ordinary one just now. Nothing was saved.", 409.0)?
+}
+
+priv fn lead_patch(c: Call, key: str, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let lead = c.lead_dict([key.clone()], [value])?
+    c.lead_dict(["openchamber"], [c.lead_dict(["lead"], [lead])?])?
+}
+
+priv fn lead_avatar(c: Call, frame: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let icon = c.get(frame, "ref")?
+    if c.lead_truth(icon)? {
+        let check = c.lead_invoke(c.get(frame, "deps")?, "hasAvailableIcon", [c.get(icon, "extensionId")?, c.get(icon, "packId")?, c.get(icon, "iconId")?])?
+        return c.lead_await(frame, check, "lead.icon", "lead.noCatalog")?
+    }
+    c.lead_await(frame, lead_update(c, frame, "lead.avatarPatch")?, "lead.avatarSaved", "")?
+}
+
+pub fn lead_no_catalog(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    lead_fail(c, c.receiver(), "The extension icon catalog is unavailable. Nothing was saved.", 503.0)?
+}
+
+pub fn lead_icon(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    if !c.lead_truth(c.arg(0))? { return lead_fail(c, frame, "This extension icon is unavailable for leads. Nothing was saved.", 400.0)? }
+    c.lead_await(frame, lead_update(c, frame, "lead.avatarPatch")?, "lead.avatarSaved", "")?
+}
+
+pub fn lead_avatar_patch(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let api = c.get(frame, "api")?
+    let params = c.get(frame, "params")?
+    let stored = c.lead_invoke(api, "readLead", [c.arg(0)])?
+    if !c.lead_same(event_field(c, stored, "at")?, c.get(params, "at")?)? { return c.null() }
+    c.set(frame, "written", c.boolean(true))?
+    let color = index_default(c, c.get(params, "color")?, c.get(api, "LEAD_NO_COLOR")?)?
+    lead_patch(c, "avatar", c.lead_dict(["icon", "color"], [c.get(params, "icon")?, color])?)?
+}
+
+pub fn lead_avatar_saved(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    if !input_has(c, frame, "written")? { return lead_fail(c, frame, "This session stopped being that lead just now. Nothing was saved.", 409.0)? }
+    let params = c.get(frame, "params")?
+    let avatar = c.lead_dict(["icon", "color"], [c.get(params, "icon")?, c.get(params, "color")?])?
+    c.lead_dict(["sessionId", "avatar"], [c.get(frame, "id")?, avatar])?
+}
+
+priv fn lead_answer(c: Call, frame: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = c.get(frame, "deps")?
+    let params = c.get(frame, "params")?
+    let id = c.get(frame, "id")?
+    let message = c.get(params, "messageId")?
+    let confirm = c.lead_truth(c.get(params, "confirm")?)?
+    if c.lead_truth(message)? {
+        if confirm { return lead_confirm_answer(c, frame)? }
+        if input_has(c, params, "remove")? {
+            if c.lead_truth(c.method(c.get(deps, "journal")?, "confirmed", [id, message])?)? { return lead_confirm_answer(c, frame)? }
+            return c.lead_await(frame, c.lead_invoke(deps, "answerAdmitted", [id, c.get(frame, "directory")?, message])?, "lead.admitted", "")?
+        }
+    } else if confirm || c.lead_truth(c.get(params, "reply")?)? { return lead_fail(c, frame, "A reply needs its messageId", 400.0)? }
+    lead_write_answer(c, frame)?
+}
+
+priv fn lead_confirm_answer(c: Call, frame: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = c.get(frame, "deps")?
+    let id = c.get(frame, "id")?
+    let message = c.get(c.get(frame, "params")?, "messageId")?
+    let journal = c.get(deps, "journal")?
+    let _ = c.method(journal, "confirm", [id, message])?
+    lead_changed(c, deps, id)?
+    c.lead_dict(["sessionId", "confirmed"], [id, c.method(journal, "confirmed", [id, message])?])?
+}
+
+pub fn lead_admitted(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.lead_truth(c.arg(0))? { return lead_confirm_answer(c, c.receiver())? }
+    lead_write_answer(c, c.receiver())?
+}
+
+priv fn lead_answer_cleanup(c: Call, frame: u64, cause: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let params = c.get(frame, "params")?
+    let message = c.get(params, "messageId")?
+    if c.lead_truth(message)? && c.lead_truth(c.get(params, "reply")?)? {
+        let _ = c.method(c.get(c.get(frame, "deps")?, "journal")?, "discard", [c.get(frame, "id")?, message])?
+    }
+    core.napi.js_throw(c.env, cause)?
+    c.undefined()
+}
+
+pub fn lead_answer_failed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    lead_answer_cleanup(c, c.receiver(), c.arg(0))?
+}
+
+priv fn lead_write_answer(c: Call, frame: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    match try lead_update(c, frame, "lead.answerPatch") {
+        .Err(_) => lead_answer_cleanup(c, frame, core.napi.js_catch(c.env))?,
+        .Ok(result) => c.lead_await(frame, result, "lead.answerSaved", "lead.answerFailed")?,
+    }
+}
+
+pub fn lead_answer_patch(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let deps = c.get(frame, "deps")?
+    let api = c.get(frame, "api")?
+    let current = c.lead_invoke(api, "readLead", [c.arg(0)])?
+    if !c.lead_truth(current)? { return c.null() }
+    let params = c.get(frame, "params")?
+    let id = c.get(frame, "id")?
+    let journal = c.get(deps, "journal")?
+    let message = c.get(params, "messageId")?
+    let reply = c.get(params, "reply")?
+    let remove = c.get(params, "remove")?
+    if c.lead_truth(message)? && c.lead_truth(remove)? {
+        if c.lead_truth(c.method(journal, "confirmed", [id, message])?)? { return c.null() }
+        let pending = folder_rows(c, c.method(journal, "pendingDecisions", [id, message])?)?
+        let filtered = Vec.new<u64>()
+        for key in folder_rows(c, remove)? {
+            for row in pending {
+                if c.lead_same(key, c.get(row, "questionRevision")?)? {
+                    filtered.push(key)
+                    break
+                }
+            }
+        }
+        remove = core.napi.js_list(c.env, filtered)?
+    }
+    let add = c.get(params, "add")?
+    if c.lead_truth(reply)? {
+        if c.lead_truth(message)? { let _ = c.method(journal, "stage", [id, current, message, reply, c.lead_invoke(deps, "now", [])?])? }
+        let keys = Vec.new<u64>()
+        for row in folder_rows(c, c.get(reply, "answers")?)? { keys.push(lead_key(c, row)?) }
+        add = core.napi.js_list(c.env, keys)?
+    }
+    let answered = c.lead_invoke(api, "answeredAfter", [current, add, remove])?
+    c.set(frame, "answered", answered)?
+    let old = folder_rows(c, c.get(current, "answered")?)?
+    let next = folder_rows(c, answered)?
+    if next.len() == old.len() {
+        let same = true
+        for i in 0..next.len() { if !c.lead_same(next[i], old[i])? { same = false } }
+        if same { return c.null() }
+    }
+    lead_patch(c, "answered", answered)?
+}
+
+pub fn lead_answer_saved(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let id = c.get(frame, "id")?
+    let deps = c.get(frame, "deps")?
+    let params = c.get(frame, "params")?
+    if c.lead_truth(c.get(c.arg(0), "changed")?)? {
+        if (try lead_changed(c, deps, id)) is .Err(_) { return lead_answer_cleanup(c, frame, core.napi.js_catch(c.env))? }
+    }
+    let message = c.get(params, "messageId")?
+    if c.lead_truth(message)? && c.lead_truth(c.get(params, "remove")?)? {
+        let journal = c.get(deps, "journal")?
+        if c.lead_truth(c.method(journal, "confirmed", [id, message])?)? { return c.lead_dict(["sessionId", "confirmed"], [id, c.boolean(true)])? }
+        let _ = c.method(journal, "discard", [id, message])?
+    }
+    if !input_has(c, frame, "answered")? { return lead_stale(c, frame)? }
+    c.lead_dict(["sessionId", "answered"], [id, c.get(frame, "answered")?])?
+}

@@ -1,0 +1,272 @@
+namespace server
+
+// Only the manifest, service and SDK panel assets cross into the private
+// snapshot. Never execute the mutable working tree after approval.
+priv struct PackageBytes {
+    manifest: str, panel: str, service: str, commit: str = "", archive: str = "",
+    assets: Map<str,Vec<u8>> = Map.new(),
+}
+
+priv fn uploaded_package(raw: [u8]) -> Option<PackageBytes> {
+    let files = octhemes.fixed_files(raw,["package.json","index.html","service.mjs"],8388608,
+        { name => panel_asset(name) }) ?? return .None
+    let manifest = std.text.from_utf8(files.remove("package.json")?) ?? return .None
+    let panel = std.text.from_utf8(files.remove("index.html")?) ?? return .None
+    let service = std.text.from_utf8(files.remove("service.mjs")?) ?? return .None
+    .Some(PackageBytes { manifest, panel, service, assets: move files,
+        archive: std.enc.hex_32(std.crypto.sha256(raw)) })
+}
+
+priv fn directory_package(path: str) -> Option<PackageBytes> needs { std.sys.Fs } {
+    if directory(path).is_empty() { return .None }
+    .Some(PackageBytes { manifest: local_read("$path/package.json")?, assets: directory_assets(path)?,
+        panel: local_read("$path/index.html")?, service: local_read("$path/service.mjs")? })
+}
+
+priv fn download_package(config: Access, source: ReleaseSource) -> Option<PackageBytes>
+    needs { FetchNative, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    if !release_https(source.url) || !guest_policy(config) { return .None }
+    let repo = ocskills.repository(source.url) ?? return .None
+    if repo.address() != source.url && repo.address() != "${source.url}.git" { return .None }
+    repo.branch = source.name.clone()
+    let identity: std.json.Value = if source.identity.is_empty() { .Null } else { .Str(source.identity.clone()) }
+    let account = skill_identity(config,identity,source.url,"") ?? return .None
+    let d = skill_download(config,repo,account,"extension",20,1) ?? return .None
+    defer skill_close(d)
+    let bytes = std.bytes.Bytes.zeroed(40)
+    if d.handle == 0 || FetchNative.skill_commit(d.handle,mut bytes.slice_mut(0,40)) != 0 { return .None }
+    let names: Vec<str> = ["package.json","index.html","service.mjs"]
+    for entry in d.entries {
+        if panel_asset(entry.path) {
+            if names.len() >= 1024 { return .None }
+            names.push(entry.path.clone())
+        }
+    }
+    let wanted: Vec<str> = []
+    for path in names {
+        for entry in d.entries {
+            if entry.path != path { continue }
+            if entry.mode != "100644" && entry.mode != "100755" { return .None }
+            wanted.push(entry.oid.clone())
+            break
+        }
+    }
+    if wanted.len() != names.len() || !guest_policy(config) { return .None }
+    skill_need(config,d,wanted) ?? return .None
+    let files: Vec<str> = []
+    let assets = Map.new<str,Vec<u8>>()
+    for i in 0..names.len() {
+        let data = (skill_blob(d,wanted[i],names[i]) ?? return .None)?
+        if data.len() > 8388608 { return .None }
+        if i < 3 { files.push(data.to_str() ?? return .None) }
+        else { assets.insert(names[i].clone(),std.bytes.Bytes.into_vec(move data)) }
+    }
+    if !guest_policy(config) { return .None }
+    .Some(PackageBytes { manifest: files[0].clone(), panel: files[1].clone(), service: files[2].clone(),
+        commit: bytes.to_str() ?? return .None, assets: move assets })
+}
+
+priv fn package_manifest(data: PackageBytes, url: str) -> Option<LocalPin> {
+    let doc = std.json.Value.parse(data.manifest) ?? return .None
+    if !answer_unique(doc) { return .None }
+    let spec = doc.get("openchamber") ?? return .None
+    let contrib = spec.get("contributes") ?? return .None
+    let panel = contrib.get("panel") ?? return .None
+    let id = field_text(panel,"id")
+    if id.starts_with("openchamber-builtin-") { return .None }
+    let title = field_text(panel,"name")
+    let icon = field_text(panel,"icon")
+    if title.trim().is_empty() || !action_name(icon) { return .None }
+    let reserved: Vec<str> = ["upload","updates","marks","mentions","sync-removals","constructor","prototype"]
+    if !action_name(id) || reserved.contains(id) {
+        return .None
+    }
+    let pin = LocalPin { id, title, icon, directory: "", version: field_text(doc,"version"), allowed: true,
+        manifest: local_hash(data.manifest), panel: local_hash(data.panel), entry: local_hash(data.service),
+        origin: url.clone(), commit: data.commit.clone(), archive: data.archive.clone() }
+    if contrib.get_view("integration") is .Some(integration) { pin.account = dynamic_account(integration)? }
+    if contrib.get_view("toolAccents") is .Some(rules) { pin.tool_accents = accent_rules(rules)? }
+    if contrib.get_view("inlineWidgets") is .Some(widgets) { pin.inline_widgets = widget_declarations(widgets)? }
+    if contrib.get_view("waits") is .Some(waits) {
+        pin.wait_specs = wait_declarations(waits)?
+        pin.wake = true
+    }
+    if contrib.get_view("settings") is .Some(settings) {
+        pin.settings = std.json.decode<Vec<LocalSection>>(settings.encode()) ?? return .None
+    }
+    if contrib.get_view("capabilities") is .Some(caps) {
+        if caps.encode() != r#"["notify"]"# { return .None }
+        pin.notify = true
+    }
+    .Some(move pin)
+}
+
+priv fn package_leaf(profile: str, path: str) -> Option<str> {
+    let prefix = "$profile/guest-release-"
+    if !path.starts_with(prefix) { return .None }
+    let tail = path[prefix.len()..path.len()].clone()
+    if tail.len() != 40 || !local_commit_id(tail) { return .None }
+    .Some("guest-release-$tail")
+}
+
+priv fn package_drop(profile: str, path: str) needs { std.os.Libc } {
+    let .Some(name) = package_leaf(profile,path) else { return }
+    let root = std.os.DirFd.open_dir(profile) ?? return
+    defer root.close_quiet()
+    root.remove_tree_at_bytes(std.bytes.of_str(name)) ?? ()
+}
+
+priv fn stage_package(profile: str, data: PackageBytes, url: str) -> Option<LocalPin>
+    needs { std.sys.Fs, std.sys.Random, std.os.Libc } {
+    let pin = package_manifest(data,url)?
+    let root = std.os.DirFd.open_dir(profile) ?? return .None
+    defer root.close_quiet()
+    let name = "guest-release-${std.enc.hex_str(std.sys.Random.bytes(20) ?? return .None)}"
+    root.mkdir_at_bytes(std.bytes.of_str(name),0o700) ?? return .None
+    let keep = false
+    defer { if !keep { root.remove_tree_at_bytes(std.bytes.of_str(name)) ?? () } }
+    let dir = root.open_dir_at_nofollow(name) ?? return .None
+    defer dir.close_quiet()
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+    for (file,body) in [("package.json",data.manifest.clone()),("index.html",data.panel.clone()),("service.mjs",data.service.clone())] {
+        let fd = dir.open_at_bytes(std.bytes.of_str(file),flags,0o600) ?? return .None
+        defer std.os.close_quiet(move fd)
+        std.os.write_all(fd,std.bytes.of_str(body)) ?? return .None
+        std.os.sync(fd) ?? return .None
+    }
+    for path in data.assets.keys_view() {
+        if !write_panel_asset(dir,path,data.assets.get_view(path)?) { return .None }
+    }
+    dir.sync() ?? return .None
+    root.sync() ?? return .None
+    pin.directory = "$profile/$name"
+    if !local_check(pin) { return .None }
+    keep = true
+    .Some(move pin)
+}
+
+priv fn package_newer(old: LocalPin, next: LocalPin) -> bool {
+    if old.id != next.id || old.origin != next.origin || old.commit == next.commit { return false }
+    let before = release_parts(old.version) ?? return false
+    let after = release_parts(next.version) ?? return false
+    for i in 0..3 {
+        if before[i] != after[i] { return after[i] > before[i] }
+    }
+    false
+}
+
+priv fn dynamic_check(mut c: LocalCatalog) -> ocguest.Outcome
+    needs { FetchNative, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    let updates = std.json.object()
+    for item in mut c.rows {
+        if item.source.url.is_empty() { continue }
+        if remote_package(c.access,item.source) is .Ok(data) {
+            item.offered = ""
+            if stage_package(c.profile,data,item.source.url) is .Some(next) {
+                defer package_drop(c.profile,next.directory)
+                if package_newer(item.pin,next) { item.offered = next.version.clone() }
+            }
+        }
+        if !item.offered.is_empty() {
+            let summary = std.json.object()
+            summary.push("version",.Str(item.offered.clone()))
+            updates.push(item.pin.id,summary.finish())
+        }
+    }
+    .Updates(updates.finish())
+}
+
+priv fn dynamic_install(mut c: LocalCatalog, mut host: ocservicehost.Host, cmd: ocguest.Command, upload: [u8]) -> ocguest.Outcome
+    needs { FetchNative, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna } {
+    let update = cmd.op is .Update
+    let body = if update { std.json.object().finish() } else { std.json.Value.parse(cmd.body) ?? return .Failed }
+    let source = ReleaseSource {}
+    let archive_url = ""
+    let path = ocdirlock.wire(field_text(body,"path").trim())
+    if update {
+        for item in c.rows { if item.pin.id == cmd.id { source = item.source.clone() } }
+        if source.url.is_empty() { return package_error(400,"not-git") }
+    } else if body.get_view("url").is_some() {
+        let raw = field_text(body,"url").trim()
+        let url = raw[0..(raw.find("#") ?? raw.len())].clone()
+        if release_zip(url) { archive_url = url.clone() }
+        else {
+            source = match release_source(raw,field_text(body,"gitIdentityId").trim()) {
+                .Ok(value) => value.clone(),
+                .Err(code) => return package_error(400,code),
+            }
+        }
+    }
+    let data = if cmd.op is .Upload {
+        uploaded_package(upload) ?? return package_error(400,"extract-failed")
+    } else if !archive_url.is_empty() {
+        remote_zip(c.access,archive_url) ?? return package_error(400,"extract-failed")
+    } else if source.url.is_empty() {
+        if !separate(path,c.profile) || !separate(path,c.access.guest_state.path) { return package_error(400,"invalid-path") }
+        if std.text.ascii_lower_str(path).ends_with(".zip") && resolved_path(path) == path {
+            let bytes = std.sys.Fs.read_regular_bounded_nofollow(path,67108864) ?? return package_error(400,"invalid-path")
+            uploaded_package(bytes.view_of()) ?? return package_error(400,"extract-failed")
+        } else { directory_package(path) ?? return package_error(400,"invalid-path") }
+    } else {
+        match remote_package(c.access,source) {
+            .Ok(value) => value.clone(),
+            .Err(code) => return package_error(400,code),
+        }
+    }
+    let doc = std.json.Value.parse(data.manifest) ?? return package_error(400,"invalid-manifest")
+    let spec = (doc.get("openchamber") ?? .Null).get("contributes") ?? .Null
+    if field_text(spec.get("panel") ?? .Null,"id").starts_with("openchamber-builtin-") {
+        return package_error(400,"reserved-id")
+    }
+    let pin = stage_package(c.profile,data,source.url) ?? return package_error(400,"invalid-manifest")
+    // A lost checkpoint acknowledgement may already have published the
+    // replacement. Only discard staging when we know it was not committed.
+    let staged = pin.directory.clone()
+    let keep = false
+    defer { if !keep && !c.closed { package_drop(c.profile,staged) } }
+    let rows = c.rows.clone()
+    let index = rows.len()
+    for i in 0..rows.len() {
+        if source.url.is_empty() && rows[i].original == path && rows[i].pin.id != pin.id {
+            return package_conflict("id-taken",pin.id)
+        }
+        if rows[i].pin.id == pin.id { index = i; break }
+    }
+    let replaced = index < rows.len()
+    if replaced && !pin.archive.is_empty() && rows[index].pin.archive.is_empty() {
+        return package_conflict("id-taken",pin.id)
+    }
+    if update {
+        if !replaced || pin.id != cmd.id || !package_newer(rows[index].pin,pin) {
+            return package_error(400,"update-failed")
+        }
+    } else if replaced && (body.get("replace") ?? .Null).as_bool() != .Some(true) {
+        let same = !pin.archive.is_empty() || (if source.url.is_empty() { rows[index].original == path } else { !rows[index].source.url.is_empty() })
+        return package_conflict(if same { "already-installed" } else { "id-taken" },pin.id)
+    }
+    let folders: Vec<str> = if replaced { rows[index].folders.clone() } else { [] }
+    if body.get_view("folders") is .Some(list) {
+        folders.clear()
+        for name in (std.json.decode<Vec<str>>(list.encode()) ?? return package_error(400,"invalid-folders")) {
+            if ocdirlock.wire(name) != c.root { return package_error(403,"forbidden") }
+            folders.push(c.root.clone())
+        }
+    }
+    let storage = if replaced { rows[index].storage.clone() } else { local_install_storage(c,pin.id) ?? return .Failed }
+    let original = if !pin.archive.is_empty() { "zip:${pin.archive}" } else if source.url.is_empty() { path.clone() } else { source.url.clone() }
+    let row = LocalGuest { pin: pin.clone(), assets: package_assets(data), storage, original, source, folders, socket_home: c.access.socket_home.clone() }
+    let old = ""
+    if replaced {
+        old = rows[index].pin.directory.clone()
+        if update { row.enabled = rows[index].enabled }
+        rows[index] = row.clone()
+    } else { rows.push(row.clone()) }
+    if !guest_policy(c.access) { return package_error(403,"enterprise-mode") }
+    if !local_commit(mut c,mut host,move rows,pin.id,replaced) {
+        if replaced && !c.closed { return package_error(400,"swap-failed") }
+        return .Failed
+    }
+    keep = true
+    if replaced { package_drop(c.profile,old) }
+    .Published { guest: local_row(row).descriptor.clone(), replaced: replaced && !update }
+}

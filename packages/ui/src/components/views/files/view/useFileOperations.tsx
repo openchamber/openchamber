@@ -5,28 +5,32 @@ import { useI18n } from '@/lib/i18n';
 import { normalizePath, getDisplayPath, getParentDirectoryPath } from './fileViewPaths';
 import { createWorkspaceFile } from '../createWorkspaceFile';
 import { moveWorkspacePath } from '../moveWorkspacePath';
+import { closeDeletedPath, isPathAtOrUnder } from '../closeDeletedPath';
 import { type useFileDirectory } from './useFileDirectory';
 import { type useFileDocument } from './useFileDocument';
 import { type useFileLayout } from './useFileLayout';
 import { type useFileScope } from './useFileScope';
 import { type useFileTabs } from './useFileTabs';
-import { discardFileDraftsUnder } from '@/lib/fileDrafts';
+import { type FilesViewProps } from './fileViewTypes';
+import { notifyFileTreeChanged } from '@/lib/fileTreeChanges';
+import { useFilesViewTabsStore } from '@/stores/useFilesViewTabsStore';
 
-export function useFileOperations({ fileDirectory, fileDocument, layout, scope, tabs, files, isMobile, t }: {
+export function useFileOperations({ fileDirectory, fileDocument, layout, scope, tabs, files, isMobile, onFileDeleted, t }: {
   fileDirectory: Pick<ReturnType<typeof useFileDirectory>, 'refreshDirectory'>;
   fileDocument: Pick<ReturnType<typeof useFileDocument>, 'setDesktopImageSrc' | 'setFileContent' | 'setFileError' | 'setLoadedFilePath'>;
   layout: Pick<ReturnType<typeof useFileLayout>, 'setShowMobilePageContent'>;
   scope: Pick<ReturnType<typeof useFileScope>, 'panelRoot' | 'root'>;
-  tabs: Pick<ReturnType<typeof useFileTabs>, 'removeOpenPathsByPrefix' | 'selectedFile' | 'setSelectedPath'>;
+  tabs: Pick<ReturnType<typeof useFileTabs>, 'selectedFile'>;
   files: ReturnType<typeof useRuntimeAPIs>['files'];
   isMobile: boolean;
+  onFileDeleted: FilesViewProps['onFileDeleted'];
   t: ReturnType<typeof useI18n>['t'];
 }) {
   const { refreshDirectory } = fileDirectory;
   const { setDesktopImageSrc, setFileContent, setFileError, setLoadedFilePath } = fileDocument;
   const { setShowMobilePageContent } = layout;
   const { panelRoot, root } = scope;
-  const { removeOpenPathsByPrefix, selectedFile, setSelectedPath } = tabs;
+  const { selectedFile } = tabs;
   const dialogInputRef = React.useRef<HTMLInputElement>(null);
   const [activeDialog, setActiveDialog] = React.useState<'createFile' | 'createFolder' | 'rename' | 'delete' | null>(null);
   const [dialogData, setDialogData] = React.useState<{ path: string; name?: string; type?: 'file' | 'directory' } | null>(null);
@@ -150,6 +154,7 @@ export function useFileOperations({ fileDirectory, fileDocument, layout, scope, 
         const result = await moveWorkspacePath(files, { tabs: panelRoot, files: root }, oldPath, newPath);
         if (result === 'moved') {
           toast.success(t('sidebarFilesTree.toast.renamedSuccessfully'));
+          notifyFileTreeChanged({ directory: root, paths: [oldPath, newPath], byUser: true });
           await refreshDirectory(parentDir);
           finishDialogOperation();
         } else if (result === 'conflict') {
@@ -181,23 +186,19 @@ export function useFileOperations({ fileDirectory, fileDocument, layout, scope, 
         .then(async (result) => {
           if (result.success) {
             toast.success(t('sidebarFilesTree.toast.deletedSuccessfully'));
-            await refreshDirectory(parentDir);
-            if (root) {
-              removeOpenPathsByPrefix(root, deletedPath);
-              discardFileDraftsUnder(deletedPath);
-            }
-            if (selectedFile?.path === deletedPath || selectedFile?.path.startsWith(`${deletedPath}/`)) {
-              if (root) {
-                setSelectedPath(root, null);
-              }
+            closeDeletedPath({ tabs: panelRoot, files: root }, deletedPath);
+            if (selectedFile && isPathAtOrUnder(selectedFile.path, deletedPath)) {
               setFileContent('');
               setFileError(null);
               setDesktopImageSrc('');
               setLoadedFilePath(null);
-              if (isMobile) {
+              if (isMobile && !useFilesViewTabsStore.getState().byRoot[root]?.selectedPath) {
                 setShowMobilePageContent(false);
               }
+              onFileDeleted?.();
             }
+            notifyFileTreeChanged({ directory: root, paths: [deletedPath], byUser: true });
+            await refreshDirectory(parentDir);
           }
           finishDialogOperation();
         })
@@ -207,7 +208,7 @@ export function useFileOperations({ fileDirectory, fileDocument, layout, scope, 
     }
 
     done();
-  }, [activeDialog, dialogData, dialogInputValue, files, panelRoot, refreshDirectory, isMobile, removeOpenPathsByPrefix, root, selectedFile?.path, setSelectedPath, t]);
+  }, [activeDialog, dialogData, dialogInputValue, files, panelRoot, refreshDirectory, isMobile, onFileDeleted, root, selectedFile?.path, t]);
 
   return { dialogInputRef, activeDialog, dialogData, dialogInputValue, setDialogInputValue, isDialogSubmitting, canCreateFile, canCreateFolder, canRename, canDelete, handleOpenDialog, handleCloseDialog, handleDialogSubmit };
 }

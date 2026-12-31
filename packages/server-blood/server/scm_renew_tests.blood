@@ -1,0 +1,133 @@
+namespace server
+
+priv layer SdClock: std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 400001000000 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) {}
+}
+
+priv fn sd_sample(provider: str, second: bool) -> std.json.Value {
+    let uid = if second { "2" } else { "1" }
+    let key = "occred:v1:$provider:01234567-0123-4123-a123-0123456789a$uid:r1"
+    let user = std.json.Value.parse("{\"id\":$uid,\"login\":\"test$uid\"}") ?? .Null
+    let raw = sd_store(provider == "github",key,"test-$uid","api",user,1,"test+$uid",400000)
+    let state = sd_view(raw,provider) ?? return .Null
+    sd_find(state,key)
+}
+
+test "GitLab renews inside five minutes and retains the account identity" {
+    provide { SdClock, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let row = sd_sample("gitlab",false)
+        assert !sd_due(row,100000)
+        assert sd_due(row,100001)
+        assert sd_due(row,400001)
+        assert !sd_due(sd_sample("github",false),400001)
+        http.ClientStubCtrl.on_post("/oauth/token",200,r#"{"access_token":"test-after","refresh_token":"test-next","expires_in":7200}"#)
+        let .Updated { row: next } = sd_exchange(row,"fixture") else { assert false; return }
+        assert field_text(next,"token") == "test-after"
+        assert field_text(next,"refreshToken") == "test-next"
+        assert field_text(next,"credentialId") == field_text(row,"credentialId")
+        assert !sd_due(next,machine_time())
+        assert sd_checked(next,"gitlab").is_some()
+        assert http.ClientStubCtrl.request_count() == 1
+    }
+}
+
+test "GitLab rotation preserves a selected PAT, CLI settings and unrelated instances" {
+    provide { SdClock, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let oauth = sd_sample("gitlab",false)
+        let pat = service_replace(sd_sample("gitlab",true),"source",.Some(.Str("pat")))
+        pat = service_replace(service_replace(pat,"refreshToken",.None),"expiresAt",.None)
+        pat = service_replace(pat,"scope",.Some(.Str("")))
+        let active = field_text(pat,"credentialId")
+        let initial = SdAccounts { rows: [oauth.clone(),pat.clone()], active: active.clone() }
+        let raw = sd_encode(initial,false).replace("\"cliDisabled\":false","\"cliDisabled\":true")
+            .replace("\"instances\":{","\"instances\":{\"https://other.test\":{\"credentials\":[],\"activeCredentialId\":null,\"cliDisabled\":false,\"cliActive\":false},")
+        let state = sd_view(raw,"gitlab") ?? fail std.NotFound {}
+        assert !sd_due(pat,machine_time()) && sd_due(oauth,machine_time())
+        http.ClientStubCtrl.on_post("/oauth/token",200,r#"{"access_token":"after","refresh_token":"rotated","expires_in":7200}"#)
+        let .Updated { row } = sd_exchange(state.rows[0],"fixture") else { assert false; return }
+        let _ = state.rows.replace(0,row)?
+        let next = sd_merge(raw,"gitlab",state,false) ?? fail std.NotFound {}
+        let reopened = sd_view(next,"gitlab") ?? fail std.NotFound {}
+        assert reopened.active == active && sd_same(sd_find(reopened,active),pat)
+        assert field_text(reopened.rows[0],"refreshToken") == "rotated"
+        assert si_open(next,"gitlab","https://other.test").is_some()
+        assert next.contains("\"cliDisabled\":true")
+        let status = sd_accounts("gitlab",reopened,true)
+        assert status.json.contains("\"source\":\"pat\"") && !status.json.contains("rotated")
+    }
+}
+
+test "GitLab keeps an unrotated refresh token and drops the stale expiry" {
+    provide { SdClock, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let row = sd_sample("gitlab",false)
+        http.ClientStubCtrl.on_post("/oauth/token",200,r#"{"access_token":"test-after"}"#)
+        let .Updated { row: next } = sd_exchange(row,"fixture") else { assert false; return }
+        assert field_text(next,"refreshToken") == field_text(row,"refreshToken")
+        assert next.get_view("expiresAt").is_none()
+        assert sd_checked(next,"gitlab").is_some()
+    }
+}
+
+test "An invalid account cannot renew and the fallback is provider-local" {
+    provide { SdClock, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        for provider in ["github","gitlab"] {
+            let a = sd_sample(provider,false)
+            let b = sd_sample(provider,true)
+            let key = field_text(a,"credentialId")
+            let state = SdAccounts { rows: [a.clone(),b.clone()], active: key.clone() }
+            let next = sd_without(state,key,true)
+            assert next.active == field_text(b,"credentialId")
+            assert sd_view(sd_encode(next,provider == "github"),provider).is_some()
+            let invalid = sd_find(next,key)
+            assert !sd_due(invalid,500000)
+            assert sd_exchange(invalid,"fixture") is .Failed
+        }
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+}
+
+test "A provider outage does not revoke the current account" {
+    provide { SdClock, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let a = sd_sample("gitlab",false)
+        let b = sd_sample("gitlab",true)
+        let state = SdAccounts { rows: [a.clone(),b.clone()], active: field_text(a,"credentialId") }
+        http.ClientStubCtrl.on_post("/oauth/token",503,"{}")
+        http.ClientStubCtrl.on_get("/api/v4/user",503,"{}")
+        assert sd_exchange(a,"fixture") is .Offline
+        let .Some((offline,_)) = sd_probe_user(false,"test-1") else { assert false; return }
+        assert offline
+        let reply = sd_accounts("gitlab",state,true,offline)
+        assert !reply.json.contains("test-1") && !reply.json.contains("test+1")
+        let doc = std.json.Value.parse(reply.json) ?? .Null
+        assert field_text(doc,"status") == "temporarily-unavailable"
+        assert (doc.get("connected") ?? .Null).as_bool() == .Some(false)
+        let accounts = doc.get("accounts") ?? .Null
+        assert accounts.len() == 2
+        for i in 0..accounts.len() { assert field_text(accounts.at(i) ?? .Null,"status") == "valid" }
+    }
+}
+
+test "GitLab distinguishes rejected renewal from malformed success" {
+    provide { SdClock, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post("/oauth/token",400,r#"{"error":"invalid_grant"}"#)
+        assert sd_exchange(sd_sample("gitlab",false),"fixture") is .Rejected
+    }
+    provide { SdClock, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post("/oauth/token",200,r#"{"access_token":"test-after","expires_in":0}"#)
+        assert sd_exchange(sd_sample("gitlab",false),"fixture") is .Failed
+    }
+}
+
+test "Web object order is accepted without dropping unknown fields" {
+    let row = sd_sample("gitlab",false)
+    let key = field_text(row,"credentialId")
+    let reordered = service_replace(row,"credentialId",.Some(.Str(key.clone())))
+    let state = SdAccounts { rows: [reordered], active: key }
+    let raw = sd_encode(state,false)
+    assert sd_view(raw,"gitlab").is_some()
+    assert sd_view(raw.replace("\"revision\":1","\"revision\":1,\"other\":true"),"gitlab").is_none()
+    assert sd_view(raw.replace("\"revision\":1","\"revision\":1,\"revision\":1"),"gitlab").is_none()
+}

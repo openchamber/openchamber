@@ -1,0 +1,84 @@
+namespace core
+
+pub fn git_default_port(protocol: str) -> str {
+    match protocol {
+        "http" => "80",
+        "https" => "443",
+        "ssh" => "22",
+        _ => "",
+    }
+}
+
+pub fn git_valid_path(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let path = c.text(c.arg(0))?
+    c.boolean(!path.is_empty() && git_segments(path))
+}
+
+pub fn git_env_blocked(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let key = c.text(c.arg(0))?
+    let blocked = match key {
+        "GIT_ASKPASS" | "SSH_ASKPASS" | "SSH_ASKPASS_REQUIRE" | "GIT_CONFIG_COUNT" | "GIT_ALLOW_PROTOCOL" |
+        "GIT_CONFIG" | "GIT_CONFIG_PARAMETERS" | "GIT_CONFIG_GLOBAL" | "GIT_CONFIG_NOSYSTEM" |
+        "GIT_SSH" | "GIT_SSH_COMMAND" | "GIT_SSH_VARIANT" | "GIT_PROXY_COMMAND" | "SSH_AUTH_SOCK" |
+        "OPENCHAMBER_GIT_SSH_KEY" | "OPENCHAMBER_GIT_SSH_PASSPHRASE" | "OPENCHAMBER_GIT_SSH_EXECUTABLE" |
+        "GIT_SSL_CERT" | "GIT_SSL_KEY" | "GIT_SSL_CAINFO" | "GIT_SSL_CAPATH" | "GIT_SSL_CIPHER_LIST" |
+        "GIT_SSL_VERSION" | "GIT_SSL_NO_VERIFY" | "GIT_SSL_CERT_PASSWORD_PROTECTED" |
+        "SSL_CERT_FILE" | "SSL_CERT_DIR" | "SSLKEYLOGFILE" | "HTTP_PROXY" | "HTTPS_PROXY" | "ALL_PROXY" |
+        "NO_PROXY" | "http_proxy" | "https_proxy" | "all_proxy" | "no_proxy" | "NETRC" | "GIT_TRACE" |
+        "GIT_TRACE2" | "GIT_CURL_VERBOSE" | "GIT_REDIRECT_STDERR" => true,
+        _ => key.starts_with("GIT_CONFIG_KEY_") || key.starts_with("GIT_CONFIG_VALUE_") ||
+            key.starts_with("GIT_TRACE_") || key.starts_with("GIT_TRACE2_") || key.starts_with("CURL_"),
+    }
+    c.boolean(blocked)
+}
+
+priv fn git_reset(key: str) -> Option<str> {
+    let normalized = std.text.ascii_lower_str(key)
+    let parts = normalized.split(".")
+    let last = parts[parts.len() - 1]
+    if normalized.starts_with("http.") {
+        return match last {
+            "proxy" | "sslcainfo" | "sslcapath" | "sslcert" | "sslcerttype" | "sslkey" |
+            "sslkeytype" | "extraheader" | "cookiefile" => .Some(""),
+            "sslverify" => .Some("true"),
+            "sslcertpasswordprotected" | "savecookies" | "followredirects" | "emptyauth" | "sslautoclientcert" => .Some("false"),
+            "delegation" => .Some("none"),
+            _ => .None,
+        }
+    }
+    if normalized.starts_with("credential.") {
+        return match last {
+            "helper" | "askpass" | "username" => .Some(""),
+            "interactive" | "usehttppath" => .Some("false"),
+            _ => .None,
+        }
+    }
+    .None
+}
+
+pub fn git_config_entries(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let endpoint = c.text(c.arg(0))?
+    let entries: Vec<u64> = []
+    for prefix in ["http", "http.$endpoint"] {
+        for suffix in ["proxy", "sslVerify", "followRedirects", "extraHeader", "cookieFile", "saveCookies",
+                       "emptyAuth", "delegation", "sslAutoClientCert"] {
+            if prefix == "http" && suffix == "followRedirects" { continue }
+            let value = git_reset("http.$suffix") ?? ""
+            entries.push(core.napi.js_list(c.env, [c.string("$prefix.$suffix")?, c.string(value)?])?)
+        }
+        if prefix == "http" {
+            for name in ["credential.username", "credential.interactive", "submodule.recurse", "fetch.recurseSubmodules"] {
+                let value = if name == "credential.username" { "" } else { "false" }
+                entries.push(core.napi.js_list(c.env, [c.string(name)?, c.string(value)?])?)
+            }
+        }
+    }
+    let keys = c.arg(1)
+    for i in 0..core.napi.js_len(c.env, keys)? {
+        let key = core.napi.js_at(c.env, keys, i)?
+        if git_reset(c.text(key)?) is .Some(value) {
+            entries.push(core.napi.js_list(c.env, [key, c.string(value)?])?)
+        }
+    }
+    core.napi.js_list(c.env, entries)?
+}

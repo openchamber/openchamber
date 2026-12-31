@@ -1,0 +1,51 @@
+namespace server
+
+// A goal reports its own end once, as web's notifications/goal-notice.ts.
+priv fn goal_title(locale: str, status: str) -> str {
+    let (complete,budget,blocked) = match locale {
+        "de" => ("Ziel abgeschlossen","Budget des Ziels erreicht","Ziel blockiert"),
+        "fr" => ("Objectif terminé","Budget de l'objectif atteint","Objectif bloqué"),
+        "nl" => ("Goal voltooid","Budget van goal bereikt","Goal geblokkeerd"),
+        "zh-CN" => ("目标已完成","目标已达预算","目标已阻塞"),
+        "zh-TW" => ("目標已完成","目標已達預算","目標已受阻"),
+        "uk" => ("Ціль завершена","Бюджет цілі вичерпано","Ціль заблокована"),
+        "es" => ("Objetivo completado","Presupuesto del objetivo alcanzado","Objetivo bloqueado"),
+        "pt-BR" => ("Objetivo concluído","Orçamento do objetivo atingido","Objetivo bloqueado"),
+        "ko" => ("목표 완료됨","목표 예산 도달","목표 차단됨"),
+        "pl" => ("Cel ukończony","Budżet celu wyczerpany","Cel zablokowany"),
+        "ja" => ("ゴール完了","ゴールの予算上限に到達","ゴールがブロック中"),
+        "tr" => ("Hedef tamamlandı","Hedef bütçesine ulaşıldı","Hedef engellendi"),
+        "ar" => ("الهدف مكتمل","بلغ الهدف ميزانيته","الهدف محظور"),
+        "he" => ("היעד הושלם","תקציב היעד נוצל","היעד חסום"),
+        "it" => ("Obiettivo completato","Budget dell'obiettivo raggiunto","Obiettivo bloccato"),
+        "gl" => ("Obxectivo completado","Orzamento do obxectivo alcanzado","Obxectivo bloqueado"),
+        _ => ("Goal complete","Goal budget reached","Goal blocked"),
+    }
+    match status { "goal_complete" => complete, "goal_budget" => budget, _ => blocked }
+}
+
+priv fn goal_settled(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, root: str, id: str, goal: ocgoals.Goal) needs { std.sys.Clock } {
+    let header = match goal.status { "complete" => "goal_complete", "budgetLimited" => "goal_budget", "blocked" => "goal_blocked", _ => return }
+    let reason = if goal.reason == "verified by audit" || goal.reason == "reported by agent" { "" } else { goal.reason.clone() }
+    let text = model_prefix(goal.objective,140)
+    if !text.is_empty() && !reason.is_empty() { text.push(" — ") }
+    text.push(reason)
+    let now = machine_time()
+    queue.with_mutex { mut q =>
+        if q.stopped || q.agent.turns.len() >= 256 { return }
+        q.agent.seq += 1
+        q.agent.turns.push(NoticeEvent { kind: "goal", event: "goal:$id:${goal.id}:$now", session: id.clone(), directory: root.clone(),
+            at: now, seq: q.agent.seq, header, text: model_prefix(text,240) })
+    }
+}
+
+priv fn goal_notice(config: Access, event: NoticeEvent, settings: std.json.Value, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let .Some(session) = queue_target(config,event.session,2000) else { return }
+    if !push_text(notice_link(session),"poolId").is_empty() { return }
+    if push_get(settings,"notifyOnSubtasks") == .Bool(false) && !notice_owner(session).is_empty() { return }
+    let title = goal_title(notice_locale(push_text(settings,"locale")),event.header)
+    let phone = if event.text.is_empty() { title.clone() } else { notice_phone(title,event.text) }
+    notice_send(event,settings,PushNotice { title, body: event.text.clone(), phone, session: event.session.clone(),
+        tag: "goal-${event.session}", url: "/?session=${event.session}" },queue)
+}

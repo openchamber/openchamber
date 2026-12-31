@@ -1,0 +1,145 @@
+namespace core
+
+priv fn rewrite_matches(c: Call, frames: u64, depth: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let paths = c.arg(2)
+    for i in 0..core.napi.js_len(c.env, paths)?.to_u64() {
+        let path = core.napi.js_at(c.env, paths, i.to_u32())?
+        if core.napi.js_len(c.env, path)?.to_u64() != depth { continue }
+        let matched = true
+        for j in 0..depth {
+            let frame = core.napi.js_at(c.env, frames, j.to_u32())?
+            let expected = core.napi.js_at(c.env, path, j.to_u32())?
+            let key = if core.napi.js_type(c.env, frame)? == .Null { c.string("*")? } else { frame }
+            if !core.napi.js_same(c.env, expected, key)? { matched = false; break }
+        }
+        if matched { return true }
+    }
+    false
+}
+
+priv fn rewrite_scalar(c: Call, text: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.method(c.arg(5), "test", [c.string(text)?])?)?
+}
+
+pub fn spaces_rewrite_fields(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let frames = c.get(state, "frames")?
+    let depth = core.napi.js_len(c.env, frames)?.to_u64()
+    let role = c.text(c.get(state, "role")?)?
+    let expect = c.text(c.get(state, "expect")?)?
+    let raw = c.text(c.get(state, "raw")?)?
+    let scalar = c.text(c.get(state, "scalar")?)?
+    let escaped = core.napi.js_is_true(c.env, c.get(state, "escaped")?)?
+    let failed = core.napi.js_is_true(c.env, c.get(state, "failed")?)?
+    let unicode = spaces_num(c, state, "unicode")?
+    let length = spaces_num(c, state, "length")?
+    let limit = spaces_num(c, state, "limit")?
+    let out = ""
+    let text = c.text(c.arg(1))?
+    for ch in text.chars() {
+        if !role.is_empty() {
+            if !escaped && unicode == 0.0 && ch == 34 {
+                if role == "key" {
+                    if depth > 0 && core.napi.js_type(c.env, core.napi.js_at(c.env, frames, (depth-1).to_u32())?)? != .Null {
+                        let key = c.call(c.arg(4), c.undefined(), [c.string(raw)?])?
+                        let _ = c.method(frames, "pop", [])?
+                        let _ = c.method(frames, "push", [if config_missing(c, key)? { c.string("")? } else { key }])?
+                    }
+                    expect = "colon"
+                } else {
+                    expect = if depth == 0 { "done" } else { "comma" }
+                }
+                if role == "capture" {
+                    let decoded = c.call(c.arg(4), c.undefined(), [c.string(raw)?])?
+                    if config_missing(c, decoded)? {
+                        failed = true
+                        out.push("\"")
+                        out.push(raw)
+                        out.push("\"")
+                    } else {
+                        let result = c.call(c.arg(3), c.undefined(), [decoded])?
+                        c.set(state, "rewritten", result)?
+                        out.push(c.text(c.method(core.napi.js_global(c.env, "JSON")?, "stringify", [result])?)?)
+                    }
+                } else { out.push("\"") }
+                raw = ""
+                role = ""
+                length = 0.0
+                continue
+            }
+            let regular = !escaped && unicode == 0.0 && ch != 92
+            if unicode > 0.0 {
+                unicode = unicode - 1.0
+                if !(ch >= 48 && ch <= 57 || ch >= 65 && ch <= 70 || ch >= 97 && ch <= 102) { failed = true }
+            } else if escaped {
+                escaped = false
+                if ch == 117 { unicode = 4.0 }
+                else if !(ch == 34 || ch == 92 || ch == 47 || ch == 98 || ch == 102 || ch == 110 || ch == 114 || ch == 116) { failed = true }
+            } else if ch == 92 { escaped = true }
+            else if ch < 32 { failed = true }
+            if role != "pass" {
+                std.text.push_char(mut raw, ch)
+                length = length + (if ch > 65535 { 2.0 } else { 1.0 })
+            }
+            if role != "capture" { std.text.push_char(mut out, ch) }
+            else if regular && length > limit {
+                failed = true
+                role = "pass"
+                out.push("\"")
+                out.push(raw)
+                raw = ""
+            }
+            continue
+        }
+        let space = ch == 32 || ch == 9 || ch == 10 || ch == 13
+        let structural = ch == 34 || ch == 123 || ch == 91 || ch == 125 || ch == 93 || ch == 58 || ch == 44
+        if !space && !structural {
+            if scalar.is_empty() && expect != "value" && expect != "array" { failed = true }
+            std.text.push_char(mut scalar, ch)
+            std.text.push_char(mut out, ch)
+            continue
+        }
+        if !scalar.is_empty() {
+            if !rewrite_scalar(c, scalar)? { failed = true }
+            scalar = ""
+            expect = if depth == 0 { "done" } else { "comma" }
+        }
+        let value = expect == "value" || expect == "array"
+        if ch == 34 {
+            if expect == "key" || expect == "object" { role = "key" }
+            else {
+                if !value { failed = true }
+                if !failed && rewrite_matches(c, frames, depth)? { role = "capture"; continue }
+                role = "pass"
+            }
+        } else if ch == 123 || ch == 91 {
+            if !value { failed = true }
+            let _ = c.method(frames, "push", [if ch == 91 { c.null() } else { c.string("")? }])?
+            depth = depth + 1
+            expect = if ch == 91 { "array" } else { "object" }
+        } else if ch == 125 || ch == 93 {
+            let frame = c.method(frames, "pop", [])?
+            let array = core.napi.js_type(c.env, frame)? == .Null
+            if depth == 0 || array != (ch == 93) || !(expect == "comma" || (array && expect == "array") || (!array && expect == "object")) { failed = true }
+            if depth > 0 { depth = depth - 1 }
+            expect = if depth == 0 { "done" } else { "comma" }
+        } else if ch == 58 {
+            if expect != "colon" { failed = true }
+            expect = "value"
+        } else if ch == 44 {
+            if expect != "comma" { failed = true }
+            let object = depth > 0 && core.napi.js_type(c.env, core.napi.js_at(c.env, frames, (depth-1).to_u32())?)? != .Null
+            expect = if object { "key" } else { "value" }
+        }
+        std.text.push_char(mut out, ch)
+    }
+    c.set(state, "role", c.string(role)?)?
+    c.set(state, "expect", c.string(expect)?)?
+    c.set(state, "raw", c.string(raw)?)?
+    c.set(state, "scalar", c.string(scalar)?)?
+    c.set(state, "escaped", c.boolean(escaped))?
+    c.set(state, "failed", c.boolean(failed))?
+    c.set(state, "unicode", c.number(unicode)?)?
+    c.set(state, "length", c.number(length)?)?
+    c.string(out)?
+}

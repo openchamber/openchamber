@@ -1,0 +1,537 @@
+namespace server
+
+// Notices about the agent's own turns: ready, error, question and permission.
+// Same rules as web's notifications/runtime.ts. The event feed only records
+// what happened. notice_loop reads OpenCode and settings, then hands a frame
+// to the open windows and a job to the push worker.
+priv const NOTICE_COOLDOWN: u64 = 5000
+priv const NOTICE_ASK_DELAY: u64 = 500
+priv const NOTICE_MEMORY: u64 = 500
+
+// The newest assistant message of a running turn.
+priv struct NoticeStep {
+    priv id: str = "",
+    priv agent: str = "",
+    priv model: str = "",
+}
+
+priv struct NoticeEvent {
+    priv kind: str,
+    priv event: str,
+    priv session: str,
+    priv directory: str,
+    priv at: u64,
+    // Order against views and turn starts. See AgentNotices.cleared.
+    priv seq: u64,
+    priv step: NoticeStep = NoticeStep {},
+    // The form or permission request behind a question.
+    priv cause: str = "",
+    priv header: str = "",
+    priv text: str = "",
+    priv phone: str = "",
+}
+
+priv struct AgentNotices {
+    priv shared: LocalShareBatch = LocalShareBatch {},
+    // An open window could show a notice.
+    priv watched: bool = false,
+    priv seq: u64 = 0,
+    priv steps: Map<str,NoticeStep> = Map.new(),
+    // Sequence number of the last view, sent message, turn start or deletion.
+    priv cleared: Map<str,u64> = Map.new(),
+    priv turns: Vec<NoticeEvent> = [],
+    priv review_through: Map<str,u64> = Map.new(),
+    // At most one waiting question and one permission per session.
+    priv asks: Map<str,NoticeEvent> = Map.new(),
+    // Requests already answered or announced, as "session:request".
+    priv handled: Map<str,u64> = Map.new(),
+    priv last: Map<str,u64> = Map.new(),
+    priv frames: Vec<str> = [],
+    priv completed: Map<str,u64> = Map.new(),
+}
+
+priv fn notice_keep<T>(mut entries: Map<str,T>, limit: u64) {
+    while entries.len() > limit {
+        let oldest = entries.keys_view()[0].clone()
+        let _ = entries.shift_remove(oldest)
+    }
+}
+
+priv fn notice_cleared(mut q: QueueOwner, id: str) {
+    q.agent.seq += 1
+    let _ = q.agent.cleared.shift_remove(id)
+    q.agent.cleared.insert(id.clone(),q.agent.seq)
+    notice_keep(mut q.agent.cleared,NOTICE_MEMORY)
+}
+
+priv fn notice_handled(mut q: QueueOwner, id: str, cause: str) {
+    let key = "$id:$cause"
+    let _ = q.agent.handled.shift_remove(key)
+    q.agent.handled.insert(key,0)
+    notice_keep(mut q.agent.handled,5000)
+}
+
+// The feed lost its connection. A step it did not see may be the newest.
+priv fn notice_gap(mut q: QueueOwner) { q.agent.steps = Map.new() }
+
+priv fn notice_step(mut q: QueueOwner, id: str, data: std.json.Value) {
+    let step = NoticeStep { id: push_text(data,"assistantMessageID").trim(), agent: push_text(data,"agent").trim(),
+        model: push_text(push_get(data,"model"),"id").trim() }
+    if step.id.is_empty() { return }
+    if q.agent.steps.shift_remove(id) is .Some(known) {
+        // The end of a step names neither agent nor model.
+        if known.id == step.id && step.agent.is_empty() && step.model.is_empty() { step = known }
+    }
+    q.agent.steps.insert(id.clone(),step)
+    notice_keep(mut q.agent.steps,NOTICE_MEMORY)
+}
+
+priv fn notice_settled(mut q: QueueOwner, id: str, kind: str, cause: str) {
+    let tag = "$kind-$id"
+    if !cause.is_empty() { notice_handled(mut q,id,cause) }
+    if q.agent.asks.lookup(tag) is .Some(ask) && (cause.is_empty() || ask.cause == cause) { let _ = q.agent.asks.remove(tag) }
+    if q.push_wanted && q.push_jobs.len() < 128 {
+        q.push_jobs.push(PushJob { event: "", session: id.clone(), kind: "settled", notice: .Some(PushNotice { title: "", tag, cause: cause.clone() }) })
+    }
+}
+
+priv fn notice_ask(mut q: QueueOwner, move ask: NoticeEvent) {
+    let tag = "${ask.kind}-${ask.session}"
+    let _ = q.agent.asks.shift_remove(tag)
+    q.agent.asks.insert(tag,ask)
+    notice_keep(mut q.agent.asks,NOTICE_MEMORY)
+}
+
+priv fn notice_question(mut event: NoticeEvent, form: std.json.Value) {
+    let field = push_get(form,"fields").at(0) ?? .Null
+    let text = push_text(field,"description").trim()
+    event.cause = push_text(form,"id")
+    event.header = push_text(form,"title").trim()
+    event.text = if text.is_empty() { push_text(field,"title").trim() } else { text }
+    event.phone = notice_phone("Question",if event.text.is_empty() { event.header } else { event.text })
+}
+
+priv fn notice_permission(mut event: NoticeEvent, data: std.json.Value) {
+    let action = push_text(data,"action").trim()
+    let resource = ((push_get(data,"resources").at(0) ?? .Null).as_str() ?? "").trim()
+    let message = push_text(data,"message")
+    // The safety net's own note says nothing about the request.
+    if notice_hold(message) { message = "" }
+    message = message.trim()
+    event.cause = push_text(data,"id").trim()
+    event.text = if !message.is_empty() { message } else if !action.is_empty() && !resource.is_empty() { "$action: $resource" } else { action.clone() }
+    let prefix = match action { "bash" => "Wants to run", "edit" => "Wants to edit", "read" => "Wants to read", _ => "" }
+    event.phone = if !prefix.is_empty() && !resource.is_empty() { notice_phone(prefix,resource) } else { notice_phone("Wants permission",event.text) }
+}
+
+priv fn notice_hold(message: str) -> bool {
+    if message == "Held by safety net" { return true }
+    let start = "Held by safety net · "
+    if !message.starts_with(start) || message.len() == start.len() { return false }
+    for i in start.len()..message.len() {
+        let c = message.byte(i)
+        if !(c >= 97 && c <= 122) && c != 95 { return false }
+    }
+    true
+}
+
+// Use the same placement as the directory stream. queue_target verifies
+// the session ID and folder before fetching the reply.
+priv fn notice_directory(root: str, payload: std.json.Value, directory: str, placement: str) -> str {
+    if directory == root { return directory.clone() }
+    let kind = field_text(payload,"type")
+    if !kind.starts_with("session.execution.") && !kind.starts_with("session.step.") && kind != "session.idle" { return "" }
+    if directory == "global" { placement.clone() } else { directory.clone() }
+}
+
+priv fn notice_observe(mut q: QueueOwner, payload: std.json.Value, now: u64, folder: str = "") {
+    if q.stopped { return }
+    let kind = push_text(payload,"type")
+    let data = push_get(payload,"data")
+    let form = push_get(data,"form")
+    let id = push_text(if kind == "form.created" { form } else { data },"sessionID").trim()
+    // OpenCode gives a form that belongs to no session the id "global".
+    if !work_id(id) && !(id == "global" && kind.starts_with("form.")) { return }
+    match kind {
+        "session.step.started" | "session.step.ended" | "session.step.failed" => { notice_step(mut q,id,data); return },
+        "session.execution.interrupted" => {
+            if push_text(data,"reason").trim() != "shutdown" { let _ = q.agent.steps.shift_remove(id) }
+            return
+        },
+        "session.execution.started" => {
+            let _ = q.agent.steps.shift_remove(id)
+            notice_cleared(mut q,id)
+            return
+        },
+        "session.deleted" => {
+            notice_cleared(mut q,id)
+            if q.push_wanted && q.push_jobs.len() < 128 { q.push_jobs.push(PushJob { event: "", session: id.clone(), kind: "deleted" }) }
+            return
+        },
+        "form.replied" | "form.cancelled" => { notice_settled(mut q,id,"question",push_text(data,"id").trim()); return },
+        "permission.replied" => { notice_settled(mut q,id,"permission",push_text(data,"requestID").trim()); return },
+        _ => {},
+    }
+    q.agent.seq += 1
+    let event = NoticeEvent { kind: "", event: push_text(payload,"id"), session: id.clone(), at: now, seq: q.agent.seq,
+        directory: if folder.is_empty() { push_text(push_get(payload,"location"),"directory").trim() } else { folder.clone() } }
+    let wanted = q.push_wanted || q.agent.watched
+    match kind {
+        "session.execution.succeeded" | "session.idle" | "session.execution.failed" => {
+            // Replaying the same terminal event after a gap must not consume
+            // the next turn's step, even after the ready cooldown has elapsed.
+            if !event.event.is_empty() {
+                let key = "$id:${event.event}"
+                if q.agent.completed.contains(key) { return }
+                q.agent.completed.insert(key,now)
+                notice_keep(mut q.agent.completed,NOTICE_MEMORY)
+            }
+            event.step = q.agent.steps.shift_remove(id) ?? NoticeStep {}
+            event.kind = if kind == "session.execution.failed" { "error" } else { "ready" }
+            if event.kind == "error" {
+                let error = push_get(data,"error")
+                event.text = (error.as_str() ?? push_text(error,"message")).trim()
+            }
+            if wanted && q.agent.turns.len() < 256 { q.agent.turns.push(event) }
+        },
+        "form.created" => {
+            notice_question(mut event,form)
+            event.kind = "question"
+            if wanted && !event.cause.trim().is_empty() { notice_ask(mut q,event) }
+        },
+        "permission.asked" => {
+            notice_permission(mut event,data)
+            event.kind = "permission"
+            if wanted && !event.cause.is_empty() && !q.agent.handled.contains("$id:${event.cause}") { notice_ask(mut q,event) }
+        },
+        _ => {},
+    }
+}
+
+priv fn notice_next(mut q: QueueOwner, now: u64) -> Option<NoticeEvent> {
+    if !q.agent.turns.is_empty() {
+        let first = q.agent.turns.get_cloned(0)
+        q.agent.turns = q.agent.turns.slice(1,q.agent.turns.len())
+        return first
+    }
+    for tag in q.agent.asks.keys_view() {
+        let ask = q.agent.asks.lookup(tag) ?? continue
+        if now >= ask.at && now - ask.at < NOTICE_ASK_DELAY { continue }
+        return q.agent.asks.shift_remove(tag.clone())
+    }
+    .None
+}
+
+// The user has already seen the chat, moved on or answered.
+priv fn notice_stale(q: QueueOwner, event: NoticeEvent) -> bool {
+    if event.kind == "ready" && (q.agent.review_through.lookup(event.session) ?? 0) >= event.at { return true }
+    if (q.agent.cleared.lookup(event.session) ?? 0) >= event.seq { return true }
+    !event.cause.is_empty() && q.agent.handled.contains("${event.session}:${event.cause}")
+}
+
+priv fn notice_loop(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, bells: std.sync.Shared<Bells>)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, ocrepo.Native } {
+    while !queue.with_mutex({ mut q => q.stopped }) {
+        let now = machine_time()
+        let next = queue.with_mutex { mut q => notice_next(mut q,now) }
+        if next is .Some(event) {
+            notice_run(config,event,queue)
+            continue
+        }
+        bells_rest(bells,.Notice,!queue.with_mutex({ mut q => notice_calls(q,machine_time()) }),50000000)
+    }
+}
+
+priv fn notice_link(session: std.json.Value) -> std.json.Value { push_get(push_get(session,"metadata"),"openchamber") }
+
+// The session this one works for. A child sent from another machine has an
+// owner, though its parent is not here.
+priv fn notice_owner(session: std.json.Value, parent: bool = false) -> str {
+    let direct = push_text(session,"parentID")
+    if !direct.is_empty() { return direct }
+    let link = notice_link(session)
+    let kind = push_text(link,"kind")
+    if kind != "workflow-agent" && kind != "operator-child" { return "" }
+    let remote = push_get(link,"remoteOwner")
+    if kind == "operator-child" && !push_text(remote,"hub").is_empty() && !push_text(remote,"sessionId").is_empty() && push_get(remote,"hubLabel").is_str() {
+        return if parent { "" } else { push_text(remote,"sessionId") }
+    }
+    push_text(link,"parentID")
+}
+
+// A workflow agent's parent is its run, not the chat that started it.
+priv fn notice_working(config: Access, id: str, active: std.json.Value) -> bool needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let .Object { keys, .. } = active else { return false }
+    let until = std.sys.Clock.now() + 2000000000
+    for i in 0..keys.len() {
+        let current = keys.get(i).clone()
+        if current == id { continue }
+        for depth in 0..8 {
+            if std.sys.Clock.now() >= until { return false }
+            let .Some(child) = queue_read(config,"/api/session/$current",2000) else { break }
+            let link = notice_link(child)
+            let run = push_text(link,"kind") == "workflow-agent" && push_text(link,"parentKind") == "run"
+            let direct = push_text(child,"parentID")
+            let parent = if run { "" } else { notice_owner(child,true) }
+            if parent == id {
+                if depth == 0 || direct.is_empty() { return true }
+                break
+            }
+            if parent.is_empty() { break }
+            current = parent
+        }
+    }
+    false
+}
+
+// A turn that ended to wait for its own subagents is not finished. With `since`,
+// neither is one that waits for a command it started less than half an hour ago.
+priv fn notice_paused(config: Access, id: str, since: u64 = std.u64.MAX) -> bool needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let active = queue_read(config,"/api/session/active",2000) ?? std.json.Value.Null
+    if !active.is_object() { active = .Null }
+    let jobs = queue_read(config,"/api/experimental/job?sessionID=$id&descendants=true&status=running",2000) ?? .Null
+    let now = machine_time()
+    for i in 0..jobs.len() {
+        let job = jobs.at(i) ?? continue
+        let kind = push_text(job,"kind")
+        if push_text(job,"status") != "running" { continue }
+        let started = push_get(push_get(job,"time"),"started").as_u64() ?? 0
+        if kind == "shell" && (started < since || now >= started + 1800000) { continue }
+        let child = push_text(job,"childSessionID")
+        if kind == "subagent" && !child.is_empty() && active.get_view(child).is_none() { continue }
+        if kind == "image" && now > started + 1860000 { continue }
+        return true
+    }
+    notice_working(config,id,active)
+}
+
+priv fn notice_run(launch: Access, event: NoticeEvent, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, ocrepo.Native } {
+    if queue.with_mutex({ mut q => notice_stale(q,event) }) { return }
+    // Notification reads use the same live grant as the chat itself, even
+    // when the profile has no durable per-project message queue.
+    let .Some(config) = chat_work_scope(launch,event.directory,event.session) else { return }
+    // A file that cannot be read may hold "notifications off".
+    let .Some(settings) = assist_settings(config) else { return }
+    let off = match event.kind { "ready" | "review" | "goal" => "notifyOnCompletion", "error" => "notifyOnError", _ => "notifyOnQuestion" }
+    if push_get(settings,off) == .Bool(false) { return }
+    if event.kind == "review" {
+        let texts = review_texts(notice_locale(push_text(settings,"locale")))
+        let (title,body) = match event.header {
+            "clean" => (texts.clean,texts.clean_body),
+            "disputed" => (texts.disputed,texts.disputed_body),
+            "limit" => (texts.limit,texts.limit_body),
+            "failed" => (texts.failed,notice_short(event.text,240)),
+            _ => return,
+        }
+        let phone = if body.is_empty() { title.clone() } else { notice_phone(title,body) }
+        let notice = PushNotice { title, body, phone, session: event.session.clone(), tag: "review-${event.session}",
+            url: "/?session=${event.session}" }
+        notice_send(event,settings,notice,queue)
+        return
+    }
+    if event.kind == "goal" {
+        goal_notice(config,event,settings,queue)
+        return
+    }
+    let turn = event.kind == "ready" || event.kind == "error"
+    // Its text comes from the conversation, so nothing is read for a notice nobody gets.
+    if turn && !queue.with_mutex({ mut q => notice_reaches(q,settings) }) { return }
+    if event.kind == "ready" && notice_paused(config,event.session) { return }
+    let session = std.json.Value.Null
+    if event.session != "global" {
+        // The feed learns of a hidden session from its record, so an unreadable
+        // record keeps the notice back.
+        let .Some(found) = queue_target(config,event.session,2000) else { return }
+        session = found
+        if !push_text(notice_link(session),"poolId").is_empty() { return }
+    }
+    let owner = notice_owner(session)
+    if event.kind == "ready" {
+        if !owner.is_empty() && push_get(settings,"notifyOnSubtasks") == .Bool(false) { return }
+        // The goal reports its own end.
+        if push_text(push_get(notice_link(session),"goal"),"status") == "active" { return }
+    }
+    if event.kind == "error" && !owner.is_empty() && !push_yes(settings,"notifyOnSubagentErrors") { return }
+    if turn {
+        let key = "${event.kind}-${event.session}"
+        let soon = queue.with_mutex { mut q =>
+            if notice_stale(q,event) { return true }
+            let last = q.agent.last.shift_remove(key) ?? 0
+            let repeated = last != 0 && event.at < last + NOTICE_COOLDOWN
+            q.agent.last.insert(key.clone(),if repeated { last } else { event.at })
+            notice_keep(mut q.agent.last,NOTICE_MEMORY)
+            repeated
+        }
+        if soon { return }
+    }
+    let notice = notice_compose(config,event,session,settings,owner)
+    if config.root != launch.root && !project_paths(launch).contains(config.root) { return }
+    notice_send(event,settings,notice,queue)
+}
+
+// The last look at what the user did, the frame and the push share one lock.
+priv fn notice_send(event: NoticeEvent, settings: std.json.Value, notice: PushNotice, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+    needs { std.sys.Clock } {
+    let away = push_text(settings,"notificationMode") != "always"
+    let now = machine_time()
+    queue.with_mutex { mut q =>
+        if q.stopped || notice_stale(q,event) { return }
+        if (event.kind == "review" || event.kind == "goal") && away && notice_visible(q,now) { return }
+        if !event.cause.is_empty() && event.kind == "permission" { notice_handled(mut q,event.session,event.cause) }
+        if push_yes(settings,"nativeNotificationsEnabled") && !(away && notice_visible(q,now)) {
+            if q.agent.frames.len() < 128 { q.agent.frames.push(notice_window(event,notice,away)) }
+        }
+        if q.push_wanted && q.push_jobs.len() < 128 {
+            let kind = if event.kind == "goal" { event.header.clone() } else { event.kind.clone() }
+            q.push_jobs.push(PushJob { event: event.event.clone(), session: event.session.clone(), kind, notice: .Some(notice.clone()) })
+        }
+    }
+}
+
+// Windows take a notice only with the setting on, phones and browsers only once registered.
+priv fn notice_reaches(q: QueueOwner, settings: std.json.Value) -> bool {
+    q.push_wanted || push_yes(settings,"nativeNotificationsEnabled")
+}
+
+priv fn notice_visible(q: QueueOwner, now: u64) -> bool {
+    for row in q.push_clients {
+        if push_yes(row,"visible") && now <= (push_get(row,"updatedAt").as_u64() ?? 0) + 30000 { return true }
+    }
+    false
+}
+
+priv fn notice_window(event: NoticeEvent, notice: PushNotice, away: bool) -> str {
+    let out = std.json.object()
+    out.push("title",.Str(notice.title.clone()))
+    out.push("body",.Str(notice.body.clone()))
+    out.push("tag",.Str(if event.kind == "permission" { "permission-${event.session}:${event.cause}" } else { "${event.kind}-${event.session}" }))
+    out.push("kind",.Str(event.kind.clone()))
+    if !notice.session.is_empty() { out.push("sessionId",.Str(notice.session.clone())) }
+    if !notice.message.is_empty() { out.push("messageId",.Str(notice.message.clone())) }
+    if !event.directory.is_empty() { out.push("directory",.Str(event.directory.clone())) }
+    out.push("requireHidden",.Bool(away))
+    out.push("desktopNotificationDelivered",.Bool(false))
+    out.push("desktopStdoutActive",.Bool(false))
+    "{\"type\":\"openchamber:notification\",\"properties\":${out.finish().encode()}}"
+}
+
+// Removes the phone notices of answered requests and viewed subagents.
+priv fn notice_clear(config: Access, wanted: Vec<PushTag>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+    needs { PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, ocuisecret.Native, ocpairing.Native, occapabilities.Idna } {
+    if wanted.is_empty() { return }
+    let dir = push_lock(config)
+    if dir < 0 { return }
+    defer PushDisk.unlock(dir)
+    let doc = push_load(dir,false) ?? return
+    let ledger = push_ledger(doc) ?? return
+    let keep: Vec<PushTag> = []
+    let gone: Vec<PushTag> = []
+    for row in ledger.open {
+        let hit = false
+        for pick in wanted {
+            // A pick without a tag means every notice of its session. A newer
+            // notice under the same tag stays.
+            let named = if pick.tag.is_empty() { notice_tag_session(row) == pick.session } else { pick.tag == row.tag }
+            if named && (pick.nid == 0 || pick.nid == row.nid) &&
+                (pick.cause.is_empty() || row.cause.is_empty() || pick.cause == row.cause) { hit = true }
+        }
+        if hit { gone.push(row.clone()) } else { keep.push(row.clone()) }
+    }
+    if gone.is_empty() { return }
+    let tags: Vec<str> = []
+    for row in gone {
+        push_cleared(mut ledger,row.tag,row.nid)
+        if row.phone > 0 { tags.push("${row.tag}@${row.phone}") }
+    }
+    ledger.open = move keep
+    let badge = queue.with_mutex { mut q =>
+        let left: Vec<str> = []
+        for tag in q.push_badges {
+            let cleared = false
+            for row in gone { if row.tag == tag { cleared = true } }
+            if !cleared { left.push(tag.clone()) }
+        }
+        q.push_badges = move left
+        q.push_badges.len()
+    }
+    let updated = push_save_ledger(doc,ledger) ?? return
+    if !push_put(dir,updated) || tags.is_empty() || queue.with_mutex({ mut q => q.stopped }) { return }
+    let phones = push_current(config,updated,machine_time(),true)
+    let owner = std.json.object()
+    owner.push("currentClaim",.Bool(true))
+    owner.push("background",.Bool(true))
+    owner.push("tokensBySession",phones)
+    owner.push("deadlineAt",std.json.Value.from_u64(machine_time()+5000))
+    let batch = push_fanout(config,dir,updated,owner.finish(),push_clear_payload(tags,badge))
+    if batch.result.dropped > 0 {
+        let pruned = push_cleanup(updated,.Null,phones,batch)
+        let left = push_wanted(pruned)
+        if push_put(dir,pruned) { queue.with_mutex { mut q => q.push_wanted = left } }
+    }
+}
+
+priv fn notice_after(config: Access, job: PushJob, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+    needs { PushDisk, PushWire, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, ocuisecret.Native, ocpairing.Native, occapabilities.Idna } {
+    if job.kind == "settled" {
+        let .Some(notice) = job.notice else { return }
+        notice_clear(config,[PushTag { tag: notice.tag.clone(), nid: 0, phone: 0, cause: notice.cause.clone() }],queue)
+        return
+    }
+    if job.kind == "turn" {
+        notice_clear(config,[PushTag { tag: "question-${job.session}", nid: 0, phone: 0 }, PushTag { tag: "permission-${job.session}", nid: 0, phone: 0 }],queue)
+        return
+    }
+    if job.kind == "deleted" {
+        notice_clear(config,[PushTag { tag: "", nid: 0, phone: 0, session: job.session.clone() }],queue)
+        return
+    }
+    if job.event == "view" { notice_clear(config,notice_descendants(config,job.session),queue) }
+}
+
+priv fn notice_tag_session(row: PushTag) -> str {
+    if !row.session.is_empty() { return row.session.clone() }
+    for prefix in ["ready-","error-"] {
+        if row.tag.starts_with(prefix) { return row.tag[prefix.len()..row.tag.len()].clone() }
+    }
+    ""
+}
+
+// Viewing a chat also clears its subagents' notices, and those of sessions
+// that no longer exist.
+priv fn notice_descendants(config: Access, id: str) -> Vec<PushTag>
+    needs { PushDisk, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let dir = push_lock(config)
+    if dir < 0 { return [] }
+    let doc = push_load(dir,false) ?? std.json.Value.Null
+    // Reading OpenCode must not hold up a registration.
+    PushDisk.unlock(dir)
+    let ledger = push_ledger(doc) ?? return []
+    let until = std.sys.Clock.now() + 2000000000
+    let parents: Map<str,str> = Map.new()
+    let missing: Set<str> = Set.new()
+    let found: Vec<PushTag> = []
+    for row in ledger.open {
+        // A question of no session goes with the next view of any chat.
+        if row.tag == "question-global" { found.push(row.clone()); continue }
+        let first = notice_tag_session(row)
+        if first == id || !work_id(first) { continue }
+        let current = first.clone()
+        for _depth in 0..32 {
+            if current.is_empty() || current == id || std.sys.Clock.now() >= until { break }
+            if !parents.contains(current) {
+                let parent = ""
+                if queue_fetch(config,"/api/session/$current",.None,2000) is .Some(reply) {
+                    if reply.status == 404 { let _ = missing.insert(current.clone()) }
+                    let body = std.json.Value.parse_bytes(reply.body) ?? .Null
+                    let child = body.get("data") ?? body.clone()
+                    if reply.status == 200 && push_text(child,"id") == current { parent = notice_owner(child,true) }
+                }
+                parents.insert(current.clone(),parent)
+            }
+            current = parents.lookup(current) ?? ""
+        }
+        if current == id || missing.contains(first) { found.push(row.clone()) }
+    }
+    found
+}

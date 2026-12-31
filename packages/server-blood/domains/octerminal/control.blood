@@ -1,0 +1,82 @@
+namespace octerminal
+
+// Keeps terminals a client still shows, but has not attached, from idle cleanup.
+pub fn touch(reg: Registry, body: [u8]) -> Reply needs { std.sys.Clock } {
+    let ids: Vec<str> = []
+    if !body.is_empty() {
+        let parsed: Option<std.json.Doc> = try std.json.Doc.parse_bytes(body)
+        let .Some(doc) = parsed else { return error_reply(400, "Invalid terminal request") }
+        let root = doc.root()
+        if root.get("sessionIds") is .Some(list) {
+            if list.is_array() {
+                let items = list.elems()
+                while items.next(list) is .Some(item) {
+                    if item.as_str() is .Some(id) { ids.push(id.clone()) }
+                }
+            }
+        }
+    }
+    let touched: u64 = 0
+    reg.inner.with_mutex { mut state =>
+        for id in ids {
+            let .Some(i) = state.terminals.find_index { t => t.id == id } else { continue }
+            state.terminals[i].active = std.sys.Clock.now()
+            touched += 1
+        }
+    }
+    Reply { status: 200, body: "{\"touched\":$touched}" }
+}
+
+priv fn kill(move t: Terminal) needs { pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Process, ProcessTable } {
+    let Terminal { child, .. } = t
+    let .Some(p) = move child else { return }
+    let sid = p.process_id().raw()
+    let _ = p.kill_and_close()
+    cleanup_jobs(sid)
+}
+
+// A session ID wins over a directory. With neither, every terminal is killed.
+pub fn force_kill(reg: Registry, body: [u8]) -> Reply
+    needs { pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Process, ProcessTable } {
+    let wanted = ""
+    let cwd = ""
+    if !body.is_empty() {
+        let parsed: Option<std.json.Doc> = try std.json.Doc.parse_bytes(body)
+        let .Some(doc) = parsed else { return error_reply(400, "Invalid terminal request") }
+        let root = doc.root()
+        if !root.is_object() { return error_reply(400, "Invalid terminal request") }
+        // A malformed selector must not widen the request to every terminal.
+        if root.get("sessionId") is .Some(value) {
+            if !value.is_null() {
+                wanted = value.as_str() ?? return error_reply(400, "Invalid terminal request")
+            }
+        }
+        if root.get("cwd") is .Some(value) {
+            if !value.is_null() {
+                cwd = value.as_str() ?? return error_reply(400, "Invalid terminal request")
+            }
+        }
+    }
+    let ids: Vec<str> = []
+    let killed = reg.inner.with_mutex { mut state =>
+        let removed = Vec.new_linear<Terminal>()
+        let i: u64 = 0
+        while i < state.terminals.len() {
+            let id = state.terminals[i].id.clone()
+            if !wanted.is_empty() && id != wanted { i += 1; continue }
+            if wanted.is_empty() && !cwd.is_empty() && !same_directory(state, cwd, state.terminals[i].cwd) { i += 1; continue }
+            for c in mut state.clients {
+                if c.ids.remove(id) { report(mut c, id, "KILLED", "Terminal was killed", true) }
+            }
+            let .Some(t) = state.terminals.try_remove(i) else { break }
+            removed.push_linear(move t)
+            ids.push(std.json.encode(id))
+        }
+        if !ids.is_empty() { state.changes += 1 }
+        move removed
+    }
+    killed.drain_with { move t => kill(move t) }
+    let count = ids.len()
+    let entries = std.text.join(ids, ",")
+    Reply { status: 200, body: "{\"success\":true,\"killedCount\":$count,\"killedSessionIds\":[$entries]}" }
+}

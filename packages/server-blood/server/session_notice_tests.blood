@@ -1,0 +1,88 @@
+namespace server
+
+priv fn notice_probe() -> QueueOwner {
+    QueueOwner { assist: AssistState { jobs: Map.new(), stored: Map.new(), retire: Map.new() }, context_jobs: ContextJobs { waiting: [], busy: Set.new() },
+        queue: ocqueue.Queue.new("1",0), root: "/p", profile: "/q", due: Map.new(), holds: Set.new(), known: Set.new(), places: Map.new(), events: [],
+        public_items: Map.new(), runs: Map.new(), delivered: Map.new(), uncertain: Set.new(), reserved: Set.new(), tickets: Map.new(), posting: Set.new() }
+}
+
+priv fn notice_told_event(mut q: QueueOwner, raw: str, now: u64) { notice_observe(mut q,std.json.Value.parse(raw) ?? .Null,now) }
+
+test "a question waits half a second, an answer cancels it, a newer one replaces it" {
+    let q = notice_probe()
+    q.agent.watched = true
+    let ask = r#"{"type":"form.created","id":"evt_1","data":{"form":{"id":"frm_1","sessionID":"ses_a","fields":[{"title":"Pick"}]}}}"#
+    notice_told_event(mut q,ask,1000)
+    assert notice_next(mut q,1499).is_none()
+    notice_told_event(mut q,r#"{"type":"form.replied","data":{"id":"frm_other","sessionID":"ses_a"}}"#,1100)
+    assert q.agent.asks.len() == 1
+    notice_told_event(mut q,ask.replace("frm_1","frm_2"),1400)
+    assert notice_next(mut q,1899).is_none()
+    let next = notice_next(mut q,1900)
+    assert next.is_some() && (next ?? NoticeEvent { kind: "", event: "", session: "", directory: "", at: 0, seq: 0 }).cause == "frm_2"
+    notice_told_event(mut q,ask,3000)
+    notice_told_event(mut q,r#"{"type":"form.cancelled","data":{"id":"frm_1","sessionID":"ses_a"}}"#,3100)
+    assert notice_next(mut q,9000).is_none()
+}
+
+test "a finished turn is stale once the chat was viewed or a new turn began" {
+    let q = notice_probe()
+    q.agent.watched = true
+    notice_told_event(mut q,r#"{"type":"session.step.started","data":{"sessionID":"ses_a","assistantMessageID":"msg_1","agent":"build","model":{"id":"m-4-6"}}}"#,1)
+    notice_told_event(mut q,r#"{"type":"session.step.ended","data":{"sessionID":"ses_a","assistantMessageID":"msg_1","finish":"stop"}}"#,2)
+    notice_told_event(mut q,r#"{"type":"session.execution.succeeded","id":"evt_1","data":{"sessionID":"ses_a"}}"#,3)
+    let done = notice_next(mut q,3) ?? NoticeEvent { kind: "", event: "", session: "", directory: "", at: 0, seq: 0 }
+    assert done.kind == "ready" && done.step.id == "msg_1" && done.step.agent == "build" && done.step.model == "m-4-6"
+    assert !notice_stale(q,done)
+    assert push_clear_queue(mut q,"ses_a") && notice_stale(q,done)
+    notice_told_event(mut q,r#"{"type":"session.execution.failed","id":"evt_2","data":{"sessionID":"ses_a","error":{"message":"no"}}}"#,4)
+    let failed = notice_next(mut q,4) ?? done.clone()
+    assert failed.kind == "error" && failed.text == "no" && !notice_stale(q,failed)
+    notice_told_event(mut q,r#"{"type":"session.execution.started","data":{"sessionID":"ses_a"}}"#,5)
+    assert notice_stale(q,failed)
+}
+
+test "a repeated completion after reconnect leaves the new assistant step intact" {
+    let q = notice_probe()
+    q.agent.watched = true
+    let end = std.json.Value.parse(r#"{"type":"session.execution.succeeded","id":"evt_a","data":{"sessionID":"ses_a"}}"#) ?? .Null
+    notice_observe(mut q,end,1,"/other")
+    assert q.agent.turns.len() == 1 && q.agent.turns[0].directory == "/other"
+    notice_gap(mut q)
+    notice_told_event(mut q,r#"{"type":"session.step.started","data":{"sessionID":"ses_a","assistantMessageID":"msg_new"}}"#,7000)
+    notice_observe(mut q,end,8000,"/other")
+    assert q.agent.turns.len() == 1
+    notice_told_event(mut q,r#"{"type":"session.execution.succeeded","id":"evt_b","data":{"sessionID":"ses_a"}}"#,9000)
+    assert q.agent.turns.len() == 2 && q.agent.turns[1].step.id == "msg_new"
+}
+
+test "nothing is kept when nobody could see it" {
+    let q = notice_probe()
+    notice_told_event(mut q,r#"{"type":"session.execution.succeeded","id":"evt_1","data":{"sessionID":"ses_a"}}"#,3)
+    notice_told_event(mut q,r#"{"type":"permission.asked","id":"evt_2","data":{"id":"per_1","sessionID":"ses_a","action":"bash"}}"#,3)
+    assert notice_next(mut q,9000).is_none()
+}
+
+test "a turn notice needs a registered device or notices turned on" {
+    let q = notice_probe()
+    q.agent.watched = true
+    assert !notice_reaches(q,std.json.Value.parse("{}") ?? .Null)
+    assert !notice_reaches(q,std.json.Value.parse(r#"{"nativeNotificationsEnabled":false}"#) ?? .Null)
+    assert notice_reaches(q,std.json.Value.parse(r#"{"nativeNotificationsEnabled":true}"#) ?? .Null)
+    q.push_wanted = true
+    assert notice_reaches(q,std.json.Value.parse(r#"{"nativeNotificationsEnabled":false}"#) ?? .Null)
+}
+
+test "locales and templates resolve as on web" {
+    assert notice_locale("uk") == "uk" && notice_locale("DE_at") == "de" && notice_locale("pt-br") == "pt-BR"
+    assert notice_locale("zh") == "en" && notice_locale("") == "en"
+    let values = notice_one("agent_name","Build")
+    assert notice_fill("{agent_name} {missing}{ x} {agent_name",values) == "Build { x} {agent_name"
+    assert notice_words("gpt-5-6-sol","-_",true) == "Gpt 5.6 Sol" && notice_words("gpt-5-6-sol","-_") == "Gpt 5 6 Sol"
+    assert notice_hold("Held by safety net · file_loss") && !notice_hold("Held by safety net · X") && !notice_hold("Held by safety net · ")
+}
+
+test "Markdown becomes one plain line" {
+    assert plain_text("# Done\n\n- **one** `a_b`\n- [two](https://x.test)\n```js\nx\n```\nsnake_case *ok*") == "Done one a_b two snake_case ok"
+    assert plain_text("> quote\n\n1. first\n   - inner\n***\n2 * 3") == "quote 1. first inner 2 * 3"
+}

@@ -1,0 +1,117 @@
+namespace core
+
+priv fn strategy_check(c: Call, state: u64, owner: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = strategy_status(c, state, owner)?
+    let running = c.get(state, "running")?
+    if !c.lead_flag(row, "enabled")? || c.lead_has(running, owner)? || !c.lead_truth(c.lead_invoke(state, "eligible", [owner])?)? { return }
+    let pending = event_field(c, strategy_read(c, state, owner)?, "pending")?
+    if !c.lead_truth(pending)? && (c.lead_flag(row, "nextReviewInMs")? || !c.lead_has(c.get(state, "active")?, owner)?) { return }
+    let retry = c.get(state, "retry")?
+    lead_clear_timer(c, c.lead_at(retry, owner)?)?
+    c.lead_delete(retry, owner)?
+    let controller = lead_new(c, "AbortController")?
+    c.lead_put(running, owner, controller)?
+    let frame = strategy_frame(c, state, owner)?
+    c.set(frame, "controller", controller)?
+    c.set(frame, "signal", c.get(controller, "signal")?)?
+    c.set(frame, "before", row)?
+    c.set(frame, "pending", pending)?
+    let request = c.call(c.closure("lead.strategy.review", frame)?, c.undefined(), [])?
+    let result = c.method(request, "catch", [lead_step(c, frame, "failure")?])?
+    let done = c.method(result, "finally", [lead_step(c, frame, "finish")?])?
+    let _ = c.method(done, "catch", [lead_step(c, frame, "warn")?])?
+}
+
+priv fn strategy_current(c: Call, frame: u64, delivery: bool) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.get(frame, "state")?
+    let owner = c.get(frame, "owner")?
+    if c.lead_flag(c.get(frame, "signal")?, "aborted")? || !c.lead_truth(c.lead_invoke(state, "eligible", [owner])?)? { return false }
+    let row = strategy_read(c, state, owner)?
+    status_number(c, row, "enabled")? == 1.0 && (!delivery || c.lead_same(c.get(row, "pending")?, c.get(frame, "expected")?)?)
+}
+
+priv fn strategy_deliver(c: Call, frame: u64, staged: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.get(c.get(frame, "state")?, "api")?
+    let parsed = c.lead_decode(c.get(api, "pending")?, staged)?
+    let message = c.get(parsed, "messageId")?
+    let payload = draft_pick(c, parsed, ["reviewId", "recommendations"])?
+    c.set(frame, "payload", payload)?
+    c.set(frame, "advice", c.lead_json(payload)?)?
+    c.set(frame, "expected", staged)?
+    let rotate = if c.lead_truth(message)? { c.undefined() } else { lead_step(c, frame, "rotate")? }
+    let options = c.lead_dict(["isCurrent", "send", "rotateId"], [lead_step(c, frame, "current")?, lead_step(c, frame, "send")?, rotate])?
+    let result = c.lead_invoke(api, "sendSyntheticWithConflictRecovery", [index_default(c, message, c.get(payload, "reviewId")?)?, options])?
+    lead_next(c, frame, result, "delivered", "")?
+}
+
+pub fn lead_strategy_review(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    if c.lead_flag(frame, "pending")? { return strategy_deliver(c, frame, c.get(frame, "pending")?)? }
+    let goal = c.lead_invoke(c.get(frame, "state")?, "brief", [c.get(frame, "owner")?])?
+    lead_next(c, frame, goal, "goal", "")?
+}
+
+priv fn strategy_selected(c: Call, frame: u64, state: u64, owner: u64, selected: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !c.lead_truth(selected)? {
+        let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string("Lead model unavailable")?])?
+        c.set(error, "statusCode", c.number(404.0)?)?
+        core.napi.js_throw(c.env, error)?
+    }
+    let target = delta_copy(c, selected)?
+    let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "deleteProperty", [target, c.string("records")?])?
+    let end = c.lead_invoke(state, "now", [])?
+    let inputs = c.lead_invoke(state, "inputs", [owner])?
+    let activity = c.lead_invoke(state, "activity", [owner])?
+    let context = c.lead_invoke(c.get(state, "api")?, "reviewContext", [c.get(state, "journal")?, owner, c.get(frame, "goal")?, inputs, end, activity, c.get(selected, "records")?])?
+    c.set(frame, "target", target)?
+    c.set(frame, "context", context)?
+    c.set(frame, "end", end)?
+    strategy_tx(c, frame, "begin")?
+    c.lead_add(c.get(state, "reviewing")?, owner)?
+    let _ = lead_invoke_optional(c, state, "changed", [owner])?
+    lead_next(c, frame, c.lead_invoke(state, "consult", [target, context, c.get(frame, "signal")?])?, "consulted", "")?
+}
+
+priv fn strategy_consulted(c: Call, frame: u64, state: u64, owner: u64, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !strategy_current(c, frame, false)? { return c.undefined() }
+    let api = c.get(state, "api")?
+    let report = c.method(c.get(frame, "context")?, "accept", [value])?
+    let recommendations = c.get(report, "recommendations")?
+    let prior = event_field(c, strategy_read(c, state, owner)?, "advice")?
+    let repeated = c.lead_truth(prior)? && c.lead_same(c.lead_json(c.get(c.lead_decode(c.get(api, "previous")?, prior)?, "recommendations")?)?, c.lead_json(recommendations)?)?
+    let at = c.lead_invoke(state, "now", [])?
+    let id = c.lead_invoke(api, "createMessageId", [at])?
+    let advice = if activity_size(c, recommendations)? > 0 { c.lead_json(c.lead_dict(["reviewId", "recommendations"], [id, recommendations])?)? } else { c.null() }
+    c.set(frame, "at", at)?
+    c.set(frame, "id", id)?
+    c.set(frame, "report", report)?
+    c.set(frame, "prior", if c.lead_truth(advice)? { index_default(c, prior, c.null())? } else { c.null() })?
+    c.set(frame, "staged", if repeated { c.null() } else { advice })?
+    strategy_tx(c, frame, "save")?
+    if !c.lead_truth(advice)? || repeated { return c.undefined() }
+    strategy_deliver(c, frame, advice)?
+}
+
+priv fn strategy_failure(c: Call, frame: u64, state: u64, owner: u64, cause: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !strategy_current(c, frame, false)? { return }
+    let api = c.get(state, "api")?
+    let status = event_field(c, cause, "statusCode")?
+    let unavailable = c.lead_same(status, c.number(404.0)?)? || c.lead_same(status, c.number(503.0)?)?
+    let error = if c.lead_truth(c.lead_invoke(api, "getTrustRefusal", [cause])?)? { "trust" } else if unavailable { "unavailable" } else { "failed" }
+    let waiting = c.lead_flag(strategy_read(c, state, owner)?, "pending")?
+    let reason = if waiting { c.string("delivery")? } else if c.lead_truth(c.lead_invoke(api, "noResponse", [cause])?)? { c.string("no-response")? } else { c.null() }
+    c.set(frame, "error", c.string(error)?)?
+    c.set(frame, "reason", reason)?
+    strategy_tx(c, frame, "storeFailure")?
+    if waiting { c.lead_put(c.get(state, "retry")?, owner, lead_timer(c, lead_step(c, strategy_frame(c, state, owner)?, "retry")?, 60000.0)?)? }
+}
+
+priv fn strategy_finish(c: Call, frame: u64, state: u64, owner: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let running = c.get(state, "running")?
+    if !c.lead_same(c.lead_at(running, owner)?, c.get(frame, "controller")?)? { return }
+    c.lead_delete(running, owner)?
+    let finished = c.method(c.get(state, "reviewing")?, "delete", [owner])?
+    let after = strategy_status(c, state, owner)?
+    if c.lead_truth(finished)? || index_diff(c, c.get(frame, "before")?, after, ["reason", "error"])? { let _ = lead_invoke_optional(c, state, "changed", [owner])? }
+    if c.lead_flag(frame, "pending")? && !c.lead_flag(after, "error")? && !c.lead_flag(after, "nextReviewInMs")? { strategy_check(c, state, owner)? }
+}

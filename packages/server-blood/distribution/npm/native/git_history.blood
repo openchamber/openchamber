@@ -1,0 +1,76 @@
+namespace core
+
+pub fn git_summaries(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows: Vec<u64> = []
+    for line in c.text(c.arg(0))?.replace("\r\n", "\n").split("\n") {
+        let fields = line.split("\t")
+        if fields.len() < 2 || fields[0].is_empty() || fields[1].is_empty() { continue }
+        let row = c.object()?
+        c.set(row, "sha", c.string(fields[0].clone())?)?
+        c.set(row, "short", c.string(fields[1].clone())?)?
+        c.set(row, "subject", c.string(if fields.len() > 2 { fields[2].clone() } else { "" })?)?
+        rows.push(row)
+    }
+    let output = c.object()?
+    c.set(output, "commits", core.napi.js_list(c.env, rows)?)?
+    output
+}
+
+pub fn git_patch_contains(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let prefix = std.text.ascii_lower_str(c.text(c.arg(1))?)
+    let pattern = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?,
+        [c.string(r"^-\s+([0-9a-fA-F]{40,64})$")?])?
+    for line in c.text(c.arg(0))?.replace("\r\n", "\n").split("\n") {
+        let found = c.method(pattern, "exec", [c.string(line)?])?
+        if git_present(c, found)? {
+            let hash = c.text(core.napi.js_at(c.env, found, 1)?)?
+            if std.text.ascii_lower_str(hash).starts_with(prefix) { return c.boolean(true) }
+        }
+    }
+    c.boolean(false)
+}
+
+pub fn git_config_retry(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let message = std.text.ascii_lower_str(c.text(c.arg(0))?)
+    if !message.contains("could not lock config file") { return c.number(0.0)? }
+    let attempt = core.napi.js_f64(c.env, c.arg(1))?
+    let delay = if attempt == 0.0 { 50.0 } else if attempt == 1.0 { 100.0 }
+                else if attempt == 2.0 { 200.0 } else if attempt == 3.0 { 400.0 }
+                else if attempt == 4.0 { 800.0 } else { 0.0 }
+    c.number(delay)?
+}
+
+pub fn git_unpicked(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let planned = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    let landed = core.napi.js_list(c.env, [])?
+    for index in 1..3 {
+        for line in c.text(c.arg(index))?.split("\n") {
+            if line.is_empty() { continue }
+            let fields = line.split("\0")
+            let entry = c.object()?
+            let identity = c.method(c.method(c.string(line)?, "split", [c.string("\0")?])?, "slice", [c.number(1.0)?])?
+            while core.napi.js_len(c.env, identity)? < 3 { c.method(identity, "push", [c.string("")?])? }
+            let author = c.method(identity, "slice", [c.number(0.0)?, c.number(3.0)?])?
+            c.set(entry, "identity", c.method(identity, "join", [c.string("\0")?])?)?
+            c.set(entry, "author", c.method(author, "join", [c.string("\0")?])?)?
+            if index == 1 { c.method(planned, "set", [c.string(fields[0].clone())?, entry])? }
+            else { c.method(landed, "push", [entry])? }
+        }
+    }
+    let pending = c.arg(0)
+    for field in ["identity", "author"] {
+        let rest: Vec<u64> = []
+        for i in 0..core.napi.js_len(c.env, pending)? {
+            let sha = core.napi.js_at(c.env, pending, i)?
+            let wanted = git_optional(c, c.method(planned, "get", [sha])?, field)?
+            for j in 0..core.napi.js_len(c.env, landed)? {
+                if core.napi.js_same(c.env, wanted, c.get(core.napi.js_at(c.env, landed, j)?, field)?)? {
+                    c.method(landed, "splice", [c.number(j.to_f64())?, c.number(1.0)?])?
+                    break
+                }
+            } else { rest.push(sha) }
+        }
+        pending = core.napi.js_list(c.env, rest)?
+    }
+    pending
+}

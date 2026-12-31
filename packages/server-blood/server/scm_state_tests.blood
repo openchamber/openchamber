@@ -1,0 +1,174 @@
+namespace server
+
+priv fn state_doc(raw: str) -> std.json.Value { std.json.Value.parse(raw) ?? .Null }
+
+priv fn state_grant(provider: str, instance: str) -> ScmGrant {
+    ScmGrant {
+        binding: ScmBinding { provider: provider.clone(), instance: instance.clone(), directory: "/work/app", repositoryId: "repo_1",
+            primaryRemote: "origin", bindingRevision: 1, accountId: "acct", owner: "team", repo: "app" }
+        credentialRevision: 1
+        providerUserId: "$instance#9"
+        projectId: 13
+        ready: true
+        writable: true
+    }
+}
+
+priv fn state_names(rows: std.json.Value, key: str) -> str {
+    let names: Vec<str> = []
+    for i in 0..rows.len() { names.push(field_text(rows.at(i) ?? .Null,key)) }
+    std.text.join(names,",")
+}
+
+test "GitLab file notes become review comments and verdicts stay separate" {
+    let g = state_grant("gitlab","http://127.0.0.1:4010")
+    let rows = state_doc(r#"[
+        {"id":1,"body":"plain","author":{"id":9,"username":"me"}},
+        {"id":2,"body":"line","author":{"id":8,"username":"ann"},"position":{"new_path":"a.ts","new_line":4}},
+        {"id":3,"body":"gone","position":{"old_path":"b.ts","old_line":7}},
+        {"id":4,"system":true,"body":"Approved this merge request","author":{"id":8,"username":"ann"},"created_at":"2026-01-02T00:00:00Z"},
+        {"id":5,"system":true,"body":"changed the description"}]"#)
+    let .Some(notes) = gl_notes(g,rows,"http://127.0.0.1:4010/team/app/-/merge_requests/8") else { assert(false); return }
+    assert(state_names(notes.issue,"id") == "1")
+    assert(state_names(notes.review,"id") == "2,3")
+    assert(state_names(notes.review,"path") == "a.ts,b.ts")
+    assert(gl_id(notes.review.at(1) ?? .Null,"line") == 7)
+    assert(state_names(notes.verdicts,"state") == "approved")
+    assert(change_field(notes.issue.at(0) ?? .Null,"canUpdate") == .Bool(true))
+    assert(change_field(notes.review.at(0) ?? .Null,"canUpdate") == .Bool(false))
+}
+
+test "GitLab lists show a fork request that a write still refuses" {
+    let g = state_grant("gitlab","http://127.0.0.1:4010")
+    let project = state_doc(r#"{"id":"13","url":"http://127.0.0.1:4010/team/app"}"#)
+    let raw = r#"{"iid":8,"title":"Fix","state":"opened","draft":false,"web_url":"http://127.0.0.1:4010/team/app/-/merge_requests/8","source_project_id":77,"target_project_id":13,"source_branch":"topic","target_branch":"main"}"#
+    let row = state_doc(raw)
+    assert(gl_item(g,project,row,true,.Null,true).is_some())
+    assert(gl_item(g,project,row,true).is_none())
+}
+
+test "GitLab branch lookup skips a fork with the same branch name" {
+    let g = state_grant("gitlab","http://127.0.0.1:4010")
+    let open = state_doc(r#"[
+        {"iid":1,"state":"opened","source_branch":"topic","source_project_id":77,"target_project_id":13},
+        {"iid":2,"state":"opened","source_branch":"topic","source_project_id":13,"target_project_id":13}]"#)
+    assert(gl_id(gl_branch_request(g,open,"topic",true) ?? .Null,"iid") == 2)
+    let past = state_doc(r#"[
+        {"iid":3,"state":"opened","source_branch":"topic","source_project_id":13,"target_project_id":13},
+        {"iid":4,"state":"merged","source_branch":"topic","source_project_id":77,"target_project_id":13}]"#)
+    assert(gl_branch_request(g,past,"topic",false) == .Some(.Null))
+    assert(gl_branch_request(g,open,"other",true).is_none())
+}
+
+test "GitLab stack reads from the base to the top" {
+    let row = state_doc(r#"{"iid":2,"state":"opened","source_branch":"b","target_branch":"a"}"#)
+    let below: Vec<std.json.Value> = [state_doc(r#"{"iid":1,"state":"opened","source_branch":"a","target_branch":"main"}"#)]
+    let above: Vec<std.json.Value> = [state_doc(r#"{"iid":3,"state":"opened","source_branch":"c","target_branch":"b"}"#)]
+    let stack = gl_stack("main",row,below,above)
+    assert(field_text(stack,"base") == "main" && change_field(stack,"number").is_null())
+    assert(state_names(change_field(stack,"layers"),"head") == "a,b,c")
+    assert(gl_stack("main",row,[],[]).is_null())
+}
+
+test "GitLab reviews tell nobody from unknown" {
+    let g = state_grant("gitlab","http://127.0.0.1:4010")
+    assert((gl_approvals(state_doc(r#"{"approved_by":[]}"#)) ?? .Null).len() == 0)
+    assert(gl_approvals(state_doc(r#"{"approved_by":[]}"#)).is_some())
+    assert(gl_approvals(state_doc("{}")).is_none())
+    assert(gl_approvals(state_doc(r#"{"approved_by":[{"user":{}}]}"#)).is_none())
+    let rows = state_doc(r#"[{"state":"requested_changes","user":{"id":8,"username":"ann"}},{"state":"unapproved","user":{"id":7,"username":"bob"}}]"#)
+    assert(state_names(gl_reviewer_states(g,rows) ?? .Null,"state") == "changes_requested,pending")
+}
+
+test "GitLab threads mark the opener and an outdated position" {
+    let rows = state_doc(r#"[{"id":"t1","notes":[
+        {"id":1,"body":"a","resolvable":true,"resolved":true,"position":{"new_path":"a","head_sha":"old"}},
+        {"id":2,"body":"b","resolvable":true,"resolved":false}]},
+        {"id":"t2","individual_note":true,"notes":[{"id":3,"body":"c"}]}]"#)
+    let notes = gl_thread_notes(rows,"new") ?? .Null
+    assert(notes.len() == 3)
+    let first = change_field(notes.at(0) ?? .Null,"discussionThread")
+    assert(change_field(first,"first") == .Bool(true) && change_field(first,"outdated") == .Bool(true))
+    assert(change_field(first,"resolved") == .Bool(false))
+    assert(change_field(change_field(notes.at(1) ?? .Null,"discussionThread"),"first") == .Bool(false))
+    assert(change_field(notes.at(2) ?? .Null,"discussionThread").is_null())
+}
+
+test "GitHub half read checks never prove success" {
+    let good = state_doc(r#"{"check_runs":[{"id":1,"name":"unit","status":"completed","conclusion":"success"}]}"#)
+    let none = state_doc(r#"{"statuses":[]}"#)
+    assert(field_text(hub_summary(hub_checks(good,none)),"state") == "success")
+    assert(field_text(hub_summary(hub_checks(good,.Null)),"state") == "unknown")
+    assert(hub_summary(hub_checks(.Null,none)).is_null())
+    let bad = state_doc(r#"{"statuses":[{"state":"error","context":"lint"}]}"#)
+    assert(field_text(hub_summary(hub_checks(.Null,bad)),"state") == "failure")
+}
+
+test "GitHub counts only the latest run of a check" {
+    let runs = state_doc(r#"{"check_runs":[
+        {"id":1,"name":"unit","status":"completed","conclusion":"failure","started_at":"2026-01-01T00:00:00Z","app":{"id":5}},
+        {"id":2,"name":"unit","status":"completed","conclusion":"success","started_at":"2026-01-01T01:00:00Z","app":{"id":5}},
+        {"id":3,"name":"unit","status":"in_progress","started_at":"2026-01-01T02:00:00Z","app":{"id":6}}]}"#)
+    let summary = hub_summary(hub_checks(runs,state_doc(r#"{"statuses":[]}"#)))
+    assert(field_text(summary,"state") == "pending")
+    assert(gl_id(summary,"total") == 2 && gl_id(summary,"success") == 1 && gl_id(summary,"inProgress") == 1)
+    assert(field_text(summary,"startedAt") == "2026-01-01T02:00:00Z")
+}
+
+test "GitHub job links carry the run and the job" {
+    let ids = hub_job("https://github.test/team/app/actions/runs/44/job/55?pr=8")
+    assert(ids.run == 44 && ids.job == 55)
+    assert(hub_job("https://github.test/team/app/actions/runs/44").job == 0)
+    assert(hub_job("https://ci.example/build/1").run == 0)
+    let jobs = state_doc(r#"[{"id":55,"name":"unit","html_url":"https://github.test/x","conclusion":"failure","steps":[{"name":"test","number":2,"conclusion":"failure"}]}]"#)
+    let job = hub_workflow(ids,"unit","https://github.test/y",jobs)
+    assert(field_text(job,"jobId") == "55" && change_field(job,"steps").len() == 1)
+    assert(field_text(hub_workflow(ids,"unit","https://github.test/y",.Null),"url") == "https://github.test/y")
+}
+
+test "GitHub context keeps an approval after a comment and drops a dismissed one" {
+    let g = state_grant("github","github.test")
+    let user = r#"{"id":4,"login":"ann"}"#
+    let pull = state_doc(r#"{"number":8,"title":"Fix","state":"open","html_url":"https://github.test/team/app/pull/8","user":USER,
+        "head":{"ref":"topic","sha":"abc","repo":{"name":"app","owner":{"login":"fork"},"html_url":"https://github.test/fork/app","clone_url":"https://github.test/fork/app.git"}},
+        "base":{"ref":"main"},"mergeable":null,"mergeable_state":"unknown","requested_reviewers":[{"login":"cat"}]}"#.replace("USER",user))
+    let reviews = state_doc(r#"{"latestOpinionatedReviews":{"pageInfo":{"hasNextPage":false},"nodes":[]},"latestReviews":{"pageInfo":{"hasNextPage":false},"nodes":[]},"reviews":{"nodes":[
+        {"databaseId":1,"state":"APPROVED","author":{"login":"ann"},"body":"","url":"u","createdAt":"2026-01-01T00:00:00Z"},
+        {"databaseId":2,"state":"COMMENTED","author":{"login":"ann"},"body":"","url":"u","createdAt":"2026-01-02T00:00:00Z"},
+        {"databaseId":3,"state":"APPROVED","author":{"login":"bob"},"body":"","url":"u","createdAt":"2026-01-01T00:00:00Z"},
+        {"databaseId":4,"state":"DISMISSED","author":{"login":"bob"},"body":"","url":"u","createdAt":"2026-01-03T00:00:00Z"}]}}"#)
+    let empty = state_doc("[]")
+    let comments = state_doc(r#"[{"id":6,"body":"hm","html_url":"https://github.test/team/app/pull/8#r6","path":"a.ts","line":3,"user":null}]"#)
+    let c = HubContext { pull, issue_comments: empty.clone(), review_comments: comments, files: empty, runs: .Null, statuses: .Null,
+        reviews, stack: .Null, diff: "", details: false, jobs: [], annotations: [], fetched: 5 }
+    let context = hub_context(g.binding,8,c) ?? .Null
+    let change = change_field(context,"changeRequest")
+    assert(field_text(change_field(change,"headProject"),"owner") == "fork")
+    assert(field_text(change,"mergeableState") == "unknown" && change_field(change,"mergeable").is_null())
+    assert(change_field(context,"ci").is_null() && context.get_view("stack").is_none())
+    assert(gl_id(change_field(context,"reviewComments").at(0) ?? .Null,"line") == 3)
+    assert(state_names(change_field(context,"reviewerStates"),"state") == "approved,pending,pending")
+    assert(state_names(change_field(context,"reviews"),"id") == "4,2,1,3")
+    c.reviews = .Null
+    let partial = hub_context(g.binding,8,c) ?? .Null
+    assert(partial.get_view("reviews").is_none() && change_field(partial,"reviewers").len() == 1)
+    c.files = .Null
+    assert(hub_context(g.binding,8,c).is_none())
+}
+
+test "GitHub review state joins pages and rejects an unfinished read" {
+    let page = r#"{"viewerDidAuthor":false,"headRefOid":"abc","reviews":{"nodes":[{"id":"R","viewerDidAuthor":true,"body":"","comments":{"nodes":[{"id":"C","body":"x","path":"a","line":2}]}}]},
+        "reviewThreads":{"pageInfo":{"hasNextPage":MORE},"nodes":[{"id":"T","path":"a","line":2,"diffSide":"LEFT","subjectType":"LINE","isOutdated":false,"isResolved":true,"viewerCanReply":true,"viewerCanResolve":false,"viewerCanUnresolve":true,
+        "comments":{"nodes":[{"id":"C","state":"PENDING","body":"x","createdAt":"t","url":"u"},{"id":"D","state":"SUBMITTED","body":"y","createdAt":"t","url":"u"}]}}]}}"#
+    let more = state_doc(page.replace("MORE","true"))
+    let last = state_doc(page.replace("MORE","false"))
+    let state = hub_review_state([more.clone(),last]) ?? .Null
+    let threads = change_field(state,"threads")
+    assert(threads.len() == 2 && change_field(state,"truncated") == .Bool(false))
+    let thread = threads.at(0) ?? .Null
+    assert(field_text(thread,"side") == "old" && change_field(thread,"canResolve") == .Bool(true))
+    assert(state_names(change_field(thread,"comments"),"id") == "D")
+    let drafts = change_field(change_field(state,"draft"),"comments")
+    assert(field_text(drafts.at(0) ?? .Null,"side") == "old")
+    assert(hub_review_state([more]).is_none())
+}

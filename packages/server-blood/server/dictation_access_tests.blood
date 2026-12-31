@@ -1,0 +1,57 @@
+namespace server
+
+priv layer DictationGate(config: Access): http.Exchange
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/api/dictation/status", 441)?
+        b.add(http.Method.Post, "/api/dictation/tts/speak", 443)?
+        b.add(http.Method.Delete, "/api/dictation/models/parakeet-uk-v3-int8", 446)?
+        b.add(http.Method.Post, "/api/dictation/models/{id}/download", 2600)?
+    }
+    fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        admission(req, config, BrowserSession { active: [BrowserGrant { id: 1, cookie: "owner=session", until: std.u64.MAX }] })
+    }
+    fn handle(_meta: http.RequestMeta, mut _req: http.Request, _body: http.CompletedBody) -> http.Outcome { .Reply(http.Response.text(200, "")) }
+}
+
+priv fn dictation_status_of(config: Access, move req: http.TestReq, signed: bool) -> u16
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.test.Asserts } {
+    provide { DictationGate(config) } {
+        let app = http.TestServer.new() ?? return 0
+        let call = req.host("localhost:4321").header("origin", "http://localhost:4321").header("sec-fetch-site", "same-origin")
+        app.call(if signed { call.header("cookie", "owner=session") } else { call }).status
+    }
+}
+
+test "a server started by npm or the CLI speaks and listens with its own OpenCode, after a sign-in only" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
+        let root = "/tmp/opencode/dictation-access"
+        let home = "/tmp/opencode/oc-profile-dictation-access"
+        std.sys.Fs.make_dir_all(root)?
+        std.sys.Fs.make_dir_all(home)?
+        let dir = std.os.DirFd.open_dir(home)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(), 0o700)?
+        let config = Access { root: root.clone(), port: 4321, token: "fixture-token-of-at-least-32-characters", upstream: 1, managed: true,
+            native_voice: true, cli_ui: true, dist: "/dist", web_session: true, ui_password: "fixture", profile: profile(home, root),
+            policy: .Some(occapabilities.PolicyEnv.capture()) }
+        let status = "/api/dictation/status"
+        let speak = "/api/dictation/tts/speak"
+        assert dictation_status_of(config, http.TestReq.get(status), true) == 200
+        assert dictation_status_of(config, http.TestReq.post(speak).json("{}"), true) == 200
+        assert dictation_status_of(config, http.TestReq.get(status), false) == 401
+        assert dictation_status_of(config, http.TestReq.post(speak).json("{}"), false) == 401
+        assert dictation_status_of(config, http.TestReq.get(status).bearer("a-token-of-somebody-else-entirely"), false) == 401
+        let download = "/api/dictation/models/holos-uk-v1/download"
+        assert dictation_status_of(config, http.TestReq.post(download).json("{}"), true) == 200
+        assert dictation_status_of(config, http.TestReq.post(download).json("{}"), false) == 401
+        // Moving Parakeet to the local inbox still belongs to the desktop window.
+        assert dictation_status_of(config, http.TestReq.delete("/api/dictation/models/parakeet-uk-v3-int8"), true) == 403
+        // Without the launcher's word there is still no local voice.
+        config.native_voice = false
+        assert dictation_status_of(config, http.TestReq.get(status), true) == 404
+        config.native_voice = true
+        config.cli_ui = false
+        assert dictation_status_of(config, http.TestReq.get(status), true) == 404
+    }
+}

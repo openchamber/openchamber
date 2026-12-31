@@ -1,0 +1,105 @@
+namespace core
+
+pub fn lead_overview(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = delta_copy(c, c.arg(0))?
+    c.set(state, "api", c.arg(1))?
+    c.set(state, "flights", lead_new(c, "Map")?)?
+    c.set(state, "recent", lead_new(c, "Map")?)?
+    if !c.lead_flag(state, "now")? { c.set(state, "now", c.get(core.napi.js_global(c.env, "Date")?, "now")?)? }
+    if !c.lead_flag(state, "generate")? { c.set(state, "generate", c.get(c.arg(1), "generateSmallModelText")?)? }
+    let out = c.object()?
+    for key in ["overview", "ensureSummary", "refreshOverview", "recordReport", "syncPools", "poolInput", "inputs", "cancel", "stop"] {
+        let method = c.lead_dict(["state", "name"], [state, c.string(key)?])?
+        let target = if key == "ensureSummary" || key == "refreshOverview" { "lead.overview.start" } else { "lead.overview.sync" }
+        c.set(out, key, c.closure(target, method)?)?
+    }
+    out
+}
+
+priv fn overview_fact(c: Call, db: u64, owner: u64, fact: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.lead_sql(db, "run", "INSERT INTO lead_facts(owner,id,body) VALUES(?,?,?) ON CONFLICT(owner,id) DO NOTHING", [owner, c.get(fact, "id")?, c.lead_json(fact)?])?
+}
+
+priv fn overview_changed(c: Call, db: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_num(c.method(db, "get", [c.string("SELECT changes() AS inserted")?])?, "inserted")? == 1.0
+}
+
+priv fn overview_report(c: Call, state: u64, owner: u64, message: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let meta = c.get(message, "metadata")?
+    let origin = c.get(meta, "origin")?
+    let fact = c.lead_dict(["id", "at", "source", "sessionId", "state"], [c.arg(1), c.lead_invoke(state, "now", [])?, c.string("session")?, c.get(meta, "sessionID")?, index_default(c, c.get(meta, "status")?, c.get(meta, "state")?)?])?
+    c.set(fact, "text", c.lead_invoke(c.get(state, "api")?, "dispatchResultBody", [c.get(message, "text")?])?)?
+    c.set(fact, "title", c.get(meta, "title")?)?
+    c.set(fact, "machine", event_field(c, origin, "name")?)?
+    c.set(fact, "machineId", event_field(c, origin, "id")?)?
+    for key in ["assignment", "wait", "lastReply"] { c.set(fact, key, c.get(meta, key)?)? }
+    let db = chat_db(c, state)?
+    overview_fact(c, db, owner, fact)?
+    c.boolean(overview_changed(c, db)?)
+}
+
+pub fn lead_overview_write(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let state = c.get(frame, "state")?
+    let db = chat_db(c, state)?
+    let owner = c.get(frame, "owner")?
+    if input_has(c, frame, "attempted")? { return overview_failure(c, frame, db, owner)? }
+    if c.lead_flag(frame, "events")? {
+        let schema = c.get(c.get(state, "api")?, "evidenceSchema")?
+        for entry in draft_items(c, frame, "events")? {
+            let item = delta_copy(c, entry)?
+            c.set(item, "source", c.string("quota")?)?
+            c.set(item, "id", c.string("quota:${c.lead_str(entry, "id")?}")?)?
+            c.set(item, "text", c.method(c.get(entry, "text")?, "slice", [c.number(0.0)?, c.number(1000.0)?])?)?
+            overview_fact(c, db, owner, c.method(schema, "parse", [item])?)?
+        }
+        let _ = c.lead_sql(db, "run", "INSERT OR REPLACE INTO lead_quota_cursors(owner,cursor) VALUES(?,?)", [owner, c.get(frame, "cursor")?])?
+        return c.undefined()
+    }
+    for id in team_keys(c, c.get(frame, "stored")?)? { let _ = c.lead_sql(db, "run", "DELETE FROM lead_pool_rows WHERE owner=? AND id=?", [owner, id])? }
+    for pool in draft_items(c, frame, "changes")? {
+        let id = c.string("pool:${c.lead_str(pool, "poolId")?}:${lead_string(c, c.get(pool, "revision")?)?}")?
+        let queue = draft_pick(c, pool, ["done", "total", "running", "blocked"])?
+        let title = if c.lead_flag(pool, "title")? { c.get(pool, "title")? } else { c.get(pool, "goal")? }
+        let text = "${lead_string(c, c.get(pool, "done")?)?}/${lead_string(c, c.get(pool, "total")?)?} done, ${lead_string(c, c.get(pool, "running")?)?} running, ${lead_string(c, c.get(pool, "blocked")?)?} blocked"
+        let item = c.lead_dict(["id", "at", "source", "poolId", "state", "title", "queue", "text"], [id, c.lead_invoke(state, "now", [])?, c.string("pool")?, c.get(pool, "poolId")?, c.get(pool, "state")?, title, queue, c.string(text)?])?
+        overview_fact(c, db, owner, item)?
+    }
+    for pool in folder_rows(c, c.method(c.get(frame, "changes")?, "reverse", [])?)? {
+        let _ = c.lead_sql(db, "run", "INSERT INTO lead_pool_rows(owner,id,body) VALUES(?,?,?) ON CONFLICT(owner,id) DO UPDATE SET body=excluded.body", [owner, c.get(pool, "poolId")?, c.lead_json(pool)?])?
+    }
+    c.undefined()
+}
+
+priv fn overview_pools(c: Call, state: u64, owner: u64, update: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.get(state, "api")?
+    let single = c.lead_truth(update)?
+    let pools = if single { core.napi.js_list(c.env, [c.method(c.get(api, "poolSchema")?, "parse", [update])?])? } else { c.method(c.get(api, "pools")?, "parse", [c.lead_invoke(state, "listPools", [owner])?])? }
+    let db = chat_db(c, state)?
+    let rows = if single { c.lead_sql(db, "all", "SELECT id,body FROM lead_pool_rows WHERE owner=? AND id=?", [owner, c.get(update, "poolId")?])? } else { c.lead_sql(db, "all", "SELECT id,body FROM lead_pool_rows WHERE owner=?", [owner])? }
+    let stored = lead_new(c, "Map")?
+    for row in folder_rows(c, rows)? { c.lead_put(stored, c.get(row, "id")?, c.get(row, "body")?)? }
+    let changes = Vec.new<u64>()
+    for pool in folder_rows(c, pools)? {
+        let id = c.get(pool, "poolId")?
+        if !c.lead_same(c.lead_at(stored, id)?, c.lead_json(pool)?)? { changes.push(pool) }
+        c.lead_delete(stored, id)?
+    }
+    let changed = !changes.is_empty() || c.lead_flag(stored, "size")?
+    if changed {
+        let frame = c.lead_dict(["state", "owner", "stored", "changes"], [state, owner, stored, core.napi.js_list(c.env, changes)?])?
+        let _ = c.method(db, "transaction", [c.closure("lead.overview.write", frame)?])?
+    }
+    c.lead_dict(["pools", "changed"], [pools, c.boolean(changed)])?
+}
+
+priv fn overview_pool_input(c: Call, state: u64, owner: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    match try overview_pools(c, state, owner, c.undefined()) {
+        .Ok(result) => return c.lead_dict(["pools", "stale"], [c.get(result, "pools")?, c.boolean(false)])?,
+        .Err(_) => { let _ = core.napi.js_catch(c.env) },
+    }
+    let items = Vec.new<u64>()
+    let schema = c.get(c.get(state, "api")?, "poolSchema")?
+    for row in folder_rows(c, c.lead_sql(chat_db(c, state)?, "all", "SELECT body FROM lead_pool_rows WHERE owner=? ORDER BY rowid DESC", [owner])?)? { items.push(c.lead_decode(schema, c.get(row, "body")?)?) }
+    c.lead_dict(["pools", "stale"], [core.napi.js_list(c.env, items)?, c.boolean(true)])?
+}

@@ -1,0 +1,99 @@
+namespace core
+
+priv fn context_observe(c: Call, state: u64, options: u64, api: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let lead = c.get(state, "lead")?
+    let delegated = Vec.new<u64>()
+    for i in 2..c.args.len() { delegated.push(c.arg(i)) }
+    let _ = c.method(lead, "observeDelegations", delegated)?
+    let compact = c.lead_dict(["events", "indexed", "quiet", "readSettings", "client"], [c.arg(0), context_callback(c, state, "indexed")?, c.get(options, "quiet")?, c.get(options, "readInstanceSettings")?, context_callback(c, state, "client")?])?
+    let _ = c.lead_invoke(api, "startAgentCompaction", [compact])?
+    let _ = c.method(lead_context_index(c, options)?, "onUsage", [c.get(lead, "usageChanged")?])?
+    let _ = c.method(c.lead_invoke(options, "index", [])?, "subscribe", [context_callback(c, state, "change")?])?
+    let frame = delta_copy(c, state)?
+    c.set(frame, "parent", c.arg(1))?
+    c.method(c.arg(0), "subscribeEvent", [context_callback(c, frame, "event")?, c.lead_dict(["remotes"], [c.boolean(true)])?])?
+}
+
+priv fn context_change(c: Call, state: u64, change: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let lead = c.get(state, "lead")?
+    let _ = c.method(lead, "inventoryChanged", [change])?
+    let before = event_field(c, change, "before")?
+    let after = event_field(c, change, "after")?
+    if c.lead_truth(before)? && c.lead_truth(after)? && c.lead_flag(before, "leadDirectory")? != c.lead_flag(after, "leadDirectory")? {
+        let refresh = c.lead_invoke(state, "refresh", [c.get(after, "id")?])?
+        let _ = c.method(refresh, "catch", [lead_step(c, state, "leadWarning")?])?
+    }
+    let changed = !c.lead_truth(change)?
+    for key in ["parentID", "leadDirectory", "archived"] {
+        if !c.lead_same(event_field(c, before, key)?, event_field(c, after, key)?)? { changed = true }
+    }
+    if changed {
+        let id = index_default(c, event_field(c, after, "id")?, event_field(c, before, "id")?)?
+        let _ = c.method(lead, "indexChanged", [id, event_field(c, before, "parentID")?])?
+    }
+}
+
+priv fn context_event(c: Call, state: u64, api: u64, input: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let lead = c.get(state, "lead")?
+    let node = index_default(c, c.get(input, "nodeId")?, c.undefined())?
+    let payload = c.get(input, "payload")?
+    let record = c.lead_truth(c.lead_invoke(api, "isRecord", [payload])?)?
+    if record && lead_kind(c, payload, "type", "experimental.job.updated")? { let _ = c.method(lead, "job", [payload, node])? }
+    if record && lead_kind(c, payload, "type", "session.inbox.enqueued")? { let _ = c.method(lead, "onInbox", [payload, node])? }
+    if !c.lead_truth(node)? { return }
+    if record && lead_kind(c, payload, "type", "openchamber:node-stream")? {
+        let props = c.get(payload, "properties")?
+        if lead_kind(c, props, "state", "disconnected")? { let _ = c.method(lead, "dropNode", [node])? }
+        if lead_kind(c, props, "state", "connected")? {
+            let _ = c.method(lead, "connectedNode", [node])?
+            let _ = c.call(context_callback(c, state, "refreshMachine")?, c.undefined(), [node])?
+        }
+    }
+    for event in c.lead_iter(c.lead_invoke(input, "translated", [])?)? {
+        let kind = c.lead_str(event, "type")?
+        let allowed: Vec<str> = ["session.created", "session.updated", "session.status", "session.deleted", "session.archived", "permission.asked", "permission.replied", "form.created", "form.settled"]
+        if !allowed.contains(kind) { continue }
+        let props = c.get(event, "properties")?
+        let id = c.get(props, "sessionID")?
+        if !c.lead_truth(c.lead_invoke(api, "isString", [id])?)? { continue }
+        if kind == "session.created" {
+            let ancestor = event_field(c, c.get(props, "info")?, "parentID")?
+            if c.lead_truth(c.lead_invoke(api, "isString", [ancestor])?)? { let _ = c.method(lead, "remoteAncestor", [node, ancestor, c.lead_invoke(state, "parent", [node, ancestor])?])? }
+        }
+        let _ = c.method(lead, "observeRemote", [event, node, c.lead_invoke(state, "parent", [node, id])?])?
+    }
+}
+
+pub fn lead_context_wait(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.get(c.receiver(), "state")?
+    let options = c.get(state, "options")?
+    if lead_kind(c, c.receiver(), "name", "readWaits")? {
+        let results = c.lead_invoke(options, "dispatchResults", [])?
+        return lead_next(c, state, c.method(results, "load", [])?, "pending", "")?
+    }
+    let frame = delta_copy(c, state)?
+    c.set(frame, "node", c.arg(0))?
+    lead_next(c, frame, c.method(lead_context_index(c, options)?, "whenReady", [])?, "ready", "")?
+}
+
+pub fn lead_context_step(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.get(c.receiver(), "frame")?
+    let options = c.get(state, "options")?
+    let phase = c.lead_str(c.receiver(), "phase")?
+    if phase == "pending" { return c.method(c.lead_invoke(options, "dispatchResults", [])?, "pending", [])? }
+    if phase == "leadWarning" || phase == "remoteWarning" {
+        let warning = if phase == "leadWarning" { "[session-knowledge] Could not refresh team instructions after a lead change" } else { "[session-knowledge] Could not refresh remote team instructions" }
+        let _ = c.method(core.napi.js_global(c.env, "console")?, "warn", [c.string(warning)?])?
+        if phase == "leadWarning" { return c.undefined() }
+    }
+    if phase == "ready" {
+        if !c.lead_truth(c.arg(0))? { return c.undefined() }
+        let leads = c.method(lead_context_index(c, options)?, "leads", [])?
+        let iterator = c.method(core.napi.js_global(c.env, "Reflect")?, "get", [leads, c.get(core.napi.js_global(c.env, "Symbol")?, "iterator")?])?
+        c.set(state, "iterator", c.call(iterator, leads, [])?)?
+    }
+    let next = c.method(c.get(state, "iterator")?, "next", [])?
+    if c.lead_flag(next, "done")? { return c.undefined() }
+    let id = c.get(c.get(next, "value")?, "id")?
+    lead_next(c, state, c.lead_invoke(state, "refresh", [id, c.get(state, "node")?])?, "next", "remoteWarning")?
+}

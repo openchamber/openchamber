@@ -1,0 +1,6 @@
+account.shareTest account_share_test call
+account.shareValidateAction account_share_validate_action call
+account.sharePending account_share_pending call
+account.shareMerge account_share_merge call
+account.shareRows account_share_rows call
+account.sharePollGroups account_share_poll_groups call

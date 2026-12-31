@@ -1,0 +1,8 @@
+machineWork.rewritePaths mw_rewrite_paths call
+machineWork.outsideSources mw_outside_sources call
+machineWork.journalFinish mw_journal_finish call
+machineWork.journalLocked mw_journal_locked call
+machineWork.journalCheckout mw_journal_checkout call
+machineWork.writeId mw_write_id call
+machineWork.moveStep mw_move_step call
+machineWork.checkoutRefusal mw_checkout_refusal call

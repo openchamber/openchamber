@@ -1,0 +1,269 @@
+/// Declarative HTTP API contract, attribute markers, and composable route-table trait backing
+/// `@derive(http.Api)` (codegen runtime helpers live under `http.internal`).
+///
+/// Every `@derive(http.Api)` service lowers transparently onto ordinary Rung 2 Blood:
+/// - `struct {T}.Http {}` (empty protocol owner struct grouping all generated HTTP companions and preserving `priv` service visibility).
+/// - `struct {T}.Http.Routes` + `fn {T}.Http.Routes.register` + `impl http.ApiTable for {T}.Http.Routes`
+///   (companion structs remain affine until `std.meta.Item.Struct` gains an explicit `copy: bool`
+///   flag).
+/// - `enum {T}.Http.Route` (typed path + query route descriptor with one PascalCase variant per op).
+/// - `struct {T}.Http.Url` + `fn {T}.Http.Url.of` + `fn {T}.Http.Url.<op>` (prefix-aware RFC 3986 reverse URL
+///   builders; `of`, `copy`, `clone`, and `to_owned` are reserved).
+/// - `struct {T}.Http.Client` (`base: str`) + `fn {T}.Http.Client.<op>`: typed Option B client over
+///   [[Call]] with `fails { http.ClientError }`. Server [[Response]] operations return the
+///   unfiltered [[ClientResponse]]; `@http.request` parameters are omitted; when `@http.raw_body`
+///   accompanies `@http.body` or `@http.form`, only the raw body parameter is taken and sent
+///   verbatim with the corresponding default `Content-Type` unless overridden by `@http.headers`;
+///   `@http.mount` operations return the mounted child base URL `str` with no `needs`/`fails`;
+///   `@http.head` operations must return `()`, `With<()>`, or `http.Response` (RFC 9110 §9.3.2),
+///   and when an explicit `Cookie` header and `@http.cookies` name the same cookie, the typed
+///   cookie replaces that entry.
+/// - `fn {T}.Http.contract() -> http.ApiContract` (canonical descriptor feeding [[ApiContract.openapi]]).
+/// - `fn {T}.Http.handle(mut r: http.At<{T}.Http.Routes>) -> http.Response needs { {T} }` (mounted dispatcher).
+/// - `layer {T}.Http.App: http.App needs { {T} }` (standalone Rung 2 adapter).
+///
+/// Covers [[get]], [[post]], [[put]], [[patch]], [[delete]], [[head]], [[options]],
+/// [[query]], [[connect]], [[trace]], [[mount]], [[query_params]], [[query_struct]], [[last_wins]],
+/// [[headers]], [[cookies]], [[body]], [[form]], [[raw_body]], [[request]], [[ParamIn]],
+/// [[ParamContract]], [[EndpointContract]], [[ApiContract]], [[ApiTable]], [[Api.Attrs]], [[Api]].
+namespace http
+
+// ── Attribute marker traits (operation level) ───────────────────────────────────────────────
+
+/// Operation-level `GET` route marker for `@derive(http.Api)`: `@http.get(path: "/{id}")`.
+pub trait get {}
+
+/// Operation-level `POST` route marker for `@derive(http.Api)`: `@http.post(path: "/", status: 201)`.
+pub trait post {}
+
+/// Operation-level `PUT` route marker for `@derive(http.Api)`: `@http.put(path: "/{id}")`.
+pub trait put {}
+
+/// Operation-level `PATCH` route marker for `@derive(http.Api)`: `@http.patch(path: "/{id}")`.
+pub trait patch {}
+
+/// Operation-level `DELETE` route marker for `@derive(http.Api)`: `@http.delete(path: "/{id}")`.
+pub trait delete {}
+
+/// Operation-level `HEAD` route marker for `@derive(http.Api)`: `@http.head(path: "/{id}")`.
+pub trait head {}
+
+/// Operation-level `OPTIONS` route marker for `@derive(http.Api)`: `@http.options(path: "/")`.
+pub trait options {}
+
+/// Operation-level `QUERY` route marker for `@derive(http.Api)`: `@http.query(path: "/search")`.
+pub trait query {}
+
+/// Operation-level `CONNECT` route marker for `@derive(http.Api)`: `@http.connect(path: "/tunnel")`.
+pub trait connect {}
+
+/// Operation-level `TRACE` route marker for `@derive(http.Api)`: `@http.trace(path: "/echo")`.
+pub trait trace {}
+
+/// Operation-level subtree mount marker for `@derive(http.Api)`:
+/// `@http.mount(path: "/api/v1/orgs/{org}/todos")`.
+pub trait mount {}
+
+// Operation-level parameter binding markers. Non-default parameter sources sit on the operation
+// itself keyed by parameter name, keeping `fn` signatures clean.
+
+/// Binds operation parameter(s) to query-string keys: `@http.query_params(tags: "tag", q)`.
+/// Bare flags (or `""`) use the parameter's own name. Accepts `T`, `Option<T>`, or `Vec<T>`.
+pub trait query_params {}
+
+/// Marks `@derive(http.Query)` struct parameter(s): `@http.query_struct(page)`.
+pub trait query_struct {}
+
+/// Keeps the last repeated query value on scalar or `Option<T>` parameter(s): `@http.last_wins(q)`.
+pub trait last_wins {}
+
+/// Binds operation parameter(s) to request headers: `@http.headers(tenant: "X-Tenant", accept)`.
+/// Bare flags (or `""`) use the parameter's own name. Accepts `T` or `Option<T>`.
+pub trait headers {}
+
+/// Binds operation parameter(s) to request cookies: `@http.cookies(sid: "session_id", pref)`.
+/// Bare flags (or `""`) use the parameter's own name. Accepts `T` or `Option<T>`.
+pub trait cookies {}
+
+/// Marks the JSON request body parameter decoded via [[body_value]] (`422` on invalid JSON):
+/// `@http.body(payload)`.
+pub trait body {}
+
+/// Marks the `application/x-www-form-urlencoded` body parameter decoded via [[Query]]:
+/// `@http.form(creds)`.
+pub trait form {}
+
+/// Marks the raw unparsed request body bytes parameter (`[u8]` borrow or owned `Vec<u8>`). May be
+/// paired with `body` or `form` (for example HMAC webhook verification): `@http.raw_body(raw)`.
+pub trait raw_body {}
+
+/// Marks a Rung 2 escape-hatch parameter (`view`/`mut` [[Request]] or [[RequestHead]]):
+/// `@http.request(req)`.
+pub trait request {}
+
+// ── Contract descriptor types ───────────────────────────────────────────────────────────────
+
+/// Wire location of a documented parameter on an [[EndpointContract]].
+@derive(Copy, Eq, Show)
+pub enum ParamIn {
+    Path,
+    Query,
+    Header,
+    Cookie,
+    Body,
+    Form,
+    RawBody,
+}
+
+/// Canonical metadata for one extracted wire parameter on an [[EndpointContract]].
+@derive(Eq, Show)
+pub struct ParamContract {
+    pub name: str,
+    pub wire_name: str,
+    pub location: ParamIn,
+    pub type_name: str,
+    pub required: bool,
+    pub wildcard: bool = false,
+}
+
+/// Canonical metadata for one leaf HTTP endpoint emitted by `@derive(http.Api)`.
+@derive(Eq, Show)
+pub struct EndpointContract {
+    pub operation: str,
+    pub method: Method,
+    pub path: str,
+    pub status: u16 = 200u16,
+    pub summary: str = "",
+    pub is_public: bool = false,
+    pub max_body: Option<u64> = Option<u64>.None,
+    pub route_kind: RouteKind = RouteKind.Reply,
+    pub body_plan: BodyPlan = BodyPlan.Buffer {},
+    pub encoding: ParamEncoding = ParamEncoding.Strict,
+    pub params: Vec<ParamContract> = [],
+    pub response_type: str = "",
+    pub errors: Vec<str> = [],
+}
+
+/// Projects `ep` onto the existing [[Endpoint]] summary row used by [[openapi]].
+pub fn EndpointContract.to_endpoint(ep: EndpointContract) -> Endpoint {
+    let row: Endpoint = route_summary(ep.method, ep.path, ep.summary).with_status(ep.status)
+    match ep.max_body {
+        .Some(limit) => row.with_max_body(limit),
+        .None => row,
+    }
+}
+
+/// Canonical contract descriptor for a `@derive(http.Api)` service (including merged mounted APIs).
+@derive(Eq, Show)
+pub struct ApiContract {
+    pub name: str,
+    pub prefix: str = "/",
+    pub summary: str = "",
+    pub endpoints: Vec<EndpointContract> = [],
+}
+
+/// Returns each endpoint in `c` projected to [[Endpoint]] for [[openapi]].
+pub fn ApiContract.to_endpoints(c: ApiContract) -> Vec<Endpoint> {
+    [ep.to_endpoint() for ep in c.endpoints]
+}
+
+/// Renders a summary-level OpenAPI JSON document for `c` using [[openapi]] (via [[ApiContract.to_endpoints]]).
+pub fn ApiContract.openapi(c: ApiContract) -> str {
+    let rows: Vec<Endpoint> = c.to_endpoints()
+    http.openapi(rows)
+}
+
+/// Looks up the first endpoint in `c` whose `operation` matches `name`.
+pub fn ApiContract.find(c: ApiContract, name: str) -> Option<EndpointContract> {
+    for ep in c.endpoints {
+        if ep.operation == name {
+            return .Some(ep.clone())
+        }
+    }
+    .None
+}
+
+// ── Composable route-table trait ────────────────────────────────────────────────────────────
+
+/// Contract implemented by every `@derive(http.Api)` route-table struct `{T}.Http.Routes` (and by
+/// hand-written Rung 2 sub-routers mounted inside a Rung 3 `@derive(http.Api)` root via `@http.mount`).
+///
+/// **Parity invariant:** for every `b` whose `b.current_param_count()` equals `param_offset`,
+/// `layout(base_id, param_offset)` must return the exact same `(table, next_id)` that
+/// `register(mut b, base_id)` returns when registration succeeds.
+pub trait ApiTable {
+    /// Computes this table's route-ID and parameter-offset layout starting at `(base_id, param_offset)`
+    /// with zero heap allocation, returning `(table, next_id)`.
+    fn layout(base_id: u32, param_offset: u8) -> (Self, u32)
+
+    /// Registers every leaf route (and mounted subtree) into `b` starting at `base_id`, returning
+    /// `(table, next_id)`.
+    fn register(mut b: RouterBuilder, base_id: u32) -> (Self, u32) fails { RouteConflict }
+
+    /// Appends every flattened [[EndpointContract]] under `prefix` into `out`.
+    fn push_endpoints(prefix: str, mut out: Vec<EndpointContract>)
+}
+
+// ── Derived trait declaration ───────────────────────────────────────────────────────────────
+
+/// Attribute keys accepted inside `@http.Api(...)` on a `service`.
+pub struct Api.Attrs {
+    /// Static path prefix prepended to every route and mount (no `{param}` captures).
+    pub prefix: str = "/",
+    /// Human-readable service description (defaults to the first line of the `///` doc comment).
+    pub description: str = "",
+}
+
+/// Transparent single-derive HTTP API over a pure Blood `service`.
+@deriver(
+    derive_api,
+    attrs: Api.Attrs,
+    outputs: [
+        "struct {T}.Http",
+        "struct {T}.Http.Routes",
+        "enum {T}.Http.Route",
+        "struct {T}.Http.Url",
+        "fn {T}.Http.Routes.register",
+        "impl http.ApiTable for {T}.Http.Routes",
+        "fn {T}.Http.Url.of",
+        "fn {T}.Http.contract",
+        "fn {T}.Http.handle",
+        "layer {T}.Http.App",
+        "struct {T}.Http.Client",
+        "fn {T}.Http.Url.{op}",
+        "fn {T}.Http.Client.{op}",
+    ],
+    uses: [
+        get, post, put, patch, delete, head, options, query, connect, trace, mount,
+        query_params, query_struct, last_wins, headers, cookies, body, form, raw_body, request,
+        ApiTable, ApiContract, EndpointContract, ParamContract, ParamIn, http.internal.ParamMode, http.internal.PathMode,
+        App, At, Response, Answered,
+        RouterBuilder, RouteKind, ParamEncoding, BodyPlan, Method,
+        std.Vec,
+        http.internal.query_write_req, http.internal.query_write_opt, http.internal.query_write_vec,
+        http.internal.u32_sat_add, http.internal.u8_sat_add, http.internal.current_param_count, http.internal.require_zero_params,
+        http.internal.register_leaf, http.internal.register_mount, http.internal.layout_mount,
+        http.internal.new_params, http.internal.new_errors,
+        http.internal.push_endpoint, http.internal.push_param, http.internal.push_error, http.internal.mount_endpoints,
+        http.internal.make_contract, http.internal.make_endpoint, http.internal.make_param, http.internal.opt_u64,
+        http.internal.url_new, http.internal.url_lit, http.internal.url_param, http.internal.url_wildcard, http.internal.url_query_struct, http.internal.url_append_query,
+        http.internal.url_join, http.internal.url_join_mount,
+        http.internal.unmatched, http.internal.match_offset, http.internal.in_range,
+        http.internal.take_at, http.internal.unpack_at, http.internal.into_request, http.internal.swap_table, http.internal.req_head, http.internal.req_body_bytes,
+        http.internal.path_param, http.internal.query_pairs, http.internal.query_req, http.internal.query_opt, http.internal.query_vec, http.internal.query_struct,
+        http.internal.header_req, http.internal.header_opt, http.internal.cookie_req, http.internal.cookie_opt,
+        http.internal.body_json, http.internal.body_form, http.internal.body_raw_vec,
+        http.internal.response_empty, http.internal.response_text, http.internal.response_bytes, http.internal.response_json,
+        http.internal.with_empty, http.internal.with_text, http.internal.with_bytes, http.internal.with_json,
+        http.internal.error_response,
+        Call, ClientRequest, ClientResponse,
+        http.internal.client_mount_base, http.internal.client_request,
+        http.internal.client_header_req, http.internal.client_header_opt,
+        http.internal.client_cookie_req, http.internal.client_cookie_opt,
+        http.internal.client_body_json, http.internal.client_body_form, http.internal.client_body_slice, http.internal.client_body_vec,
+        http.internal.client_send,
+        http.internal.client_recv_empty, http.internal.client_recv_text, http.internal.client_recv_bytes, http.internal.client_recv_json,
+        http.internal.client_recv_with_empty, http.internal.client_recv_with_text, http.internal.client_recv_with_bytes, http.internal.client_recv_with_json,
+    ],
+)
+pub trait Api {}

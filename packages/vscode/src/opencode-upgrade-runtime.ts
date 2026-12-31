@@ -1,6 +1,6 @@
 import type { OpenCodeManager } from './opencode';
-import { readEnterprisePolicy } from '../../web/server/lib/enterprise-mode.js';
-import { resolveNpmRegistryRequest } from '../../web/server/lib/npm/npm-registry-config.js';
+import { readEnterprisePolicy } from '../../host-shared/lib/enterprise-mode.js';
+import { resolveNpmRegistryRequest } from '../../host-shared/lib/npm/npm-registry-config.js';
 
 type UpgradeCapability = {
   supported: boolean;

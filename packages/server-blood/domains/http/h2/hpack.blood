@@ -1,0 +1,2189 @@
+/// HPACK, RFC 7541. A decoder lives as long as its connection, including
+/// across stream errors. Names and values are octets: a malformed HTTP field
+/// can still be a perfectly legal dynamic-table entry.
+namespace http
+
+pub struct H2Field {
+    pub name: Vec<u8>,
+    pub value: Vec<u8>,
+    pub never_index: bool = false,
+}
+
+@inline(always)
+priv fn hpack_vec_copy(src: [u8]) -> Vec<u8> {
+    if src.len() == 0u64 { return [] }
+    let v: Vec<u8> = Vec.with_capacity_u8(src.len())
+    v.push_bytes(src)
+    v
+}
+
+@inline
+pub fn H2Field.new(name: [u8], value: [u8]) -> H2Field {
+    H2Field { name: hpack_vec_copy(name), value: hpack_vec_copy(value) }
+}
+
+pub fn H2Field.named(f: H2Field, name: str) -> bool { std.bytes.eq(f.name.view_of(), name) }
+
+/// Classification codes cached on each HPACK dynamic-table entry.
+pub const H2_GK_OTHER: u8 = 0
+pub const H2_GK_METHOD_POST: u8 = 1
+pub const H2_GK_METHOD_OTHER: u8 = 2
+pub const H2_GK_SCHEME_VALID: u8 = 3
+pub const H2_GK_SCHEME_BAD: u8 = 4
+pub const H2_GK_AUTHORITY_VALID: u8 = 5
+pub const H2_GK_AUTHORITY_BAD: u8 = 6
+pub const H2_GK_PATH: u8 = 7
+pub const H2_GK_CONTENT_TYPE_GRPC: u8 = 8
+pub const H2_GK_CONTENT_TYPE_PROTO: u8 = 9
+pub const H2_GK_CONTENT_TYPE_BAD: u8 = 10
+pub const H2_GK_TE_TRAILERS: u8 = 11
+pub const H2_GK_TE_BAD: u8 = 12
+pub const H2_GK_GRPC_ENCODING: u8 = 13
+pub const H2_GK_GRPC_ACCEPT_ENCODING: u8 = 14
+pub const H2_GK_GRPC_TIMEOUT: u8 = 15
+pub const H2_GK_USER_AGENT: u8 = 16
+pub const H2_GK_SKIPPED_TRANSPORT: u8 = 17
+pub const H2_GK_CONTENT_LENGTH: u8 = 18
+
+/// Decoded gRPC request head. Standard indexed fields are classified in one pass with
+/// no Vec<H2Field> allocation; custom metadata (if any) is materialized in custom_fields.
+pub struct H2GrpcHead {
+    pub path: str = "",
+    pub custom_fields: Vec<H2Field> = [],
+    /// Dynamic-table entry generation and ring slot when :path came from an indexed entry.
+    pub path_gen: u64 = 0,
+    pub timeout_ns: u64 = 0,
+    pub stream: u32 = 0,
+    pub path_slot: u32 = 0,
+    /// 0=missing, 1=application/grpc, 2=application/grpc+proto, 3=bad/duplicate.
+    pub content_type_kind: u8 = 0,
+    /// 0=none/identity, 1=gzip, 2=unsupported/malformed (kept if seen first), 3=duplicate.
+    pub grpc_encoding_kind: u8 = 0,
+    /// 0=ok, 1=h2_protocol, 2=h2_enhance_calm, 3=grpc_unimpl_method,
+    /// 4=grpc_invalid_path, 5=grpc_unimpl_ct, 6=grpc_internal_dup_ct,
+    /// 7=grpc_unimpl_enc, 8=grpc_invalid_timeout, 9=grpc_bad_pseudo,
+    /// 10=grpc_internal_dup_enc (`H2_GRPC_ERR_INTERNAL_DUP_ENC`).
+    pub status_err_kind: u8 = 0,
+    pub end_stream: bool = false,
+    pub path_valid: bool = false,
+    /// True iff exactly one :method == POST.
+    pub method_ok: bool = false,
+    /// True iff 0 or 1 valid :scheme (RFC 9113 requires :scheme on HTTP/2 requests).
+    pub scheme_ok: bool = false,
+    /// True iff 0 or 1 valid :authority.
+    pub authority_ok: bool = false,
+    pub accepts_gzip: bool = false,
+    pub has_timeout: bool = false,
+    /// True if any non-standard/non-user-agent metadata header is present.
+    pub has_custom_meta: bool = false,
+    pub user_agent_only: bool = false,
+}
+
+pub const H2_GRPC_ERR_OK: u8 = 0
+pub const H2_GRPC_ERR_H2_PROTOCOL: u8 = 1
+pub const H2_GRPC_ERR_H2_ENHANCE_CALM: u8 = 2
+pub const H2_GRPC_ERR_UNIMPL_METHOD: u8 = 3
+pub const H2_GRPC_ERR_INVALID_PATH: u8 = 4
+pub const H2_GRPC_ERR_UNIMPL_CT: u8 = 5
+pub const H2_GRPC_ERR_INTERNAL_DUP_CT: u8 = 6
+pub const H2_GRPC_ERR_UNIMPL_ENC: u8 = 7
+pub const H2_GRPC_ERR_INVALID_TIMEOUT: u8 = 8
+pub const H2_GRPC_ERR_BAD_PSEUDO: u8 = 9
+pub const H2_GRPC_ERR_INTERNAL_DUP_ENC: u8 = 10
+
+/// The first matching value as UTF-8. Iterate the fields for duplicate or opaque values.
+pub fn h2_text(fields: Vec<H2Field>, name: str) -> str fails { NotFound, std.Malformed } {
+    for f in fields {
+        if f.named(name) { return std.bytes.to_str(f.value.view_of())? }
+    }
+    fail NotFound {}
+}
+
+@inline(always)
+priv fn hpack_size(f: H2Field) -> u64 { 32 + f.name.len() + f.value.len() }
+
+pub const H2_MAX_LIST: u64 = 65_536
+pub const H2_MAX_FIELDS: u64 = 128
+priv const HPACK_LIMIT: u64 = 4096
+/// Allow two default-size field lists of burst work. Each compressed byte decoded pays for
+/// 64 more bytes of dynamic names copied into new entries (a two-byte literal covers 128).
+priv const HPACK_NAME_BURST: u64 = 2 * H2_MAX_LIST
+priv const HPACK_NAME_RATIO: u64 = 64
+
+@derive(Copy)
+priv enum HpackNameUse { Unindexed, Incremental }
+
+@derive(Copy)
+priv enum HpackClassification { Eager, Deferred }
+
+priv struct HpackEntry {
+    priv field: H2Field,
+    priv entry_size: u64,
+    priv gen: u64,
+    priv meta: HpackMeta = HpackMeta {},
+    priv cached_path: str = "",
+    priv classified: bool = true,
+}
+
+@derive(Copy)
+priv struct HpackMeta {
+    priv h2_valid_name: bool = false,
+    priv h2_valid_value: bool = true,
+    priv h2_forbidden: bool = false,
+    priv is_pseudo: bool = false,
+    priv grpc_kind: u8 = H2_GK_OTHER,
+    priv path_cacheable: bool = false,
+    priv path_valid: bool = false,
+    priv path_h2_ok: bool = false,
+    priv path_star: bool = false,
+    priv accepts_gzip: bool = false,
+    priv method_post: bool = false,
+    priv method_token_ok: bool = false,
+    priv method_head: bool = false,
+    priv method_connect: bool = false,
+    priv method_options: bool = false,
+    priv scheme_valid: bool = false,
+    priv authority_valid: bool = false,
+    priv host_ok: bool = false,
+    priv encoding_kind: u8 = 0,
+    priv timeout_ns: u64 = 0,
+    priv timeout_valid: bool = false,
+    priv expect_kind: u8 = 0,
+    priv cl_valid: bool = false,
+    priv cl_value: u64 = 0,
+}
+
+pub struct Hpack {
+    priv entries: Vec<Option<HpackEntry>> = [],
+    priv head: u64 = 0,
+    priv count: u64 = 0,
+    priv used: u64 = 0,
+    priv capacity: u64 = HPACK_LIMIT,
+    priv gen_next: u64 = 1,
+    priv name_credit: u64 = HPACK_NAME_BURST,
+    priv huff_name: std.bytes.Bytes = std.bytes.Bytes.new(),
+    priv huff_val: std.bytes.Bytes = std.bytes.Bytes.new(),
+}
+
+/// Create an empty HPACK decoder with the default 4,096-byte dynamic table limit.
+pub fn Hpack.new() -> Hpack { Hpack {} }
+
+@inline(always)
+priv fn hpack_state_sig(hp: Hpack) -> (u64, u64, u64) {
+    (hp.gen_next, hp.count, hp.capacity)
+}
+
+/// `ListTooLarge` leaves the compression context synchronized. `Compression` and `WorkLimit`
+/// are terminal: the caller must discard this context and close its connection.
+@derive(Copy, Eq, Show)
+pub enum HpackError { Compression, ListTooLarge, WorkLimit }
+
+/// Bound both one block and repeated small blocks on the same connection. Credit from an
+/// ordinary block can be saved only up to the burst; ignored and rejected blocks pay too.
+@inline
+priv fn hpack_begin_block(mut hp: Hpack, wire_len: u64) {
+    let saved = std.num.min<u64>(hp.name_credit, HPACK_NAME_BURST)
+    hp.name_credit = saved.saturating_add(wire_len.saturating_mul(HPACK_NAME_RATIO))
+}
+
+/// Credit one cleanly completed stream (4,096 bytes of dynamic-name work, capped at the
+/// 128 KiB burst). Call once per cleanly completed stream, never per block or on reset or
+/// rejected streams. Does not resynchronize a decoder after a terminal `Compression` or
+/// `WorkLimit`; callers must still discard it.
+@inline(always)
+pub fn Hpack.credit_stream(mut hp: Hpack) {
+    if hp.name_credit < HPACK_NAME_BURST {
+        hp.name_credit = std.num.min<u64>(HPACK_NAME_BURST, hp.name_credit + HPACK_LIMIT)
+    }
+}
+
+@cold
+priv fn hpack_int_slow(src: [u8], mut at: u64, init: u64) -> u64 fails { HpackError } {
+    let n: u64 = init
+    for i in 0u64..5u64 {
+        if at >= src.len() { fail HpackError.Compression }
+        let b: u8 = src[at]
+        at += 1u64
+        n += (b & 127u8).to_u64() << (7u64 * i)
+        if n > 0xffff_ffffu64 { fail HpackError.Compression }
+        if b < 128u8 { return n }
+    }
+    fail HpackError.Compression
+}
+
+/// The prefix saturates at mask; at most five continuation octets are
+/// needed for the 32-bit integers supported here (RFC 7541 §5.1).
+@inline(always)
+priv fn hpack_int(src: [u8], mut at: u64, mask: u8) -> u64 fails { HpackError } {
+    if at >= src.len() { fail HpackError.Compression }
+    let n: u64 = (src[at] & mask).to_u64()
+    at += 1u64
+    if n < mask.to_u64() { return n }
+    hpack_int_slow(src, mut at, n)?
+}
+
+/// Exact upper bound on decoded RFC 7541 Huffman output bytes (shortest code is 5 bits).
+@inline(always)
+@overflow(wrap)
+priv fn hpack_huff_bound(n: u64) -> u64 {
+    (n * 8u64) / 5u64
+}
+
+/// Canonical lookup for RFC 7541 Appendix B codes of length 13..=30 bits.
+/// Fails `Compression` on EOS (30 leading one bits). Returns `0` when `nbits` is
+/// too short to finish the code; otherwise sets `sym` and returns the bit length.
+@inline(always)
+@overflow(wrap)
+priv fn hpack_huff_decode_long(bits: u64, nbits: u64, mut sym: u8) -> u64 fails { HpackError } {
+    let top32: u32 = (bits >> 32u64).to_u32()
+    if top32 >= 0xffff_fffcu32 { fail HpackError.Compression }
+    let idx: u64 = 0u64
+    if top32 >= HPACK_HUFF_LONG_LIM[idx + 7u64] { idx += 8u64 }
+    if top32 >= HPACK_HUFF_LONG_LIM[idx + 3u64] { idx += 4u64 }
+    if top32 >= HPACK_HUFF_LONG_LIM[idx + 1u64] { idx += 2u64 }
+    if top32 >= HPACK_HUFF_LONG_LIM[idx] { idx += 1u64 }
+    let clen: u64 = HPACK_HUFF_LONG_LEN[idx].to_u64()
+    if nbits < clen { return 0u64 }
+    let code: u32 = (bits >> (64u64 - clen)).to_u32()
+    let slot: u64 = HPACK_HUFF_LONG_OFF[idx].to_u64() + (code - HPACK_HUFF_LONG_FIRST[idx]).to_u64()
+    sym = HPACK_HUFF_LONG_SYM[slot]
+    clen
+}
+
+@inline(always) @overflow(wrap)
+priv fn hpack_huff_mask_bits(bits: u64, nbits: u64) -> u64 {
+    if nbits == 0u64 { 0u64 } else { bits & (0xffff_ffff_ffff_ffffu64 << (64u64 - nbits)) }
+}
+
+@inline(always) @overflow(wrap)
+priv fn hpack_huff_check_pad(bits: u64, nbits: u64) fails { HpackError } {
+    if nbits > 7u64 || (nbits > 0u64 && (bits >> (64u64 - nbits)) != ((1u64 << nbits) - 1u64)) {
+        fail HpackError.Compression
+    }
+}
+
+@inline(always) @overflow(wrap)
+priv fn hpack_huff_step4(
+    src: [u8], mut i: u64, mut bits: u64, mut nbits: u64, mut tmp: [u8; 72], mut tn: u64,
+) fails { HpackError } {
+    bits = bits | (std.bytes.load_u64_be(src, i) >> nbits)
+    let adv: u64 = (63u64 - nbits) >> 3u64
+    i += adv
+    nbits += adv << 3u64
+    let e0: u32 = HPACK_HUFF_FAST[bits >> 52u64]
+    if e0 == 0u32 {
+        let sym: u8 = 0u8
+        let clen: u64 = hpack_huff_decode_long(bits, nbits, mut sym)?
+        tmp[tn] = sym
+        tn += 1u64
+        bits = bits << clen
+        nbits -= clen
+        return
+    }
+    let b0: u64 = ((e0 >> 16u32) & 0xfu32).to_u64()
+    let pack: u64 = (e0 & 0xffffu32).to_u64()
+    let sh: u64 = ((e0 >> 20u32) & 0x1fu32).to_u64()
+    bits = bits << b0; nbits -= b0
+    let e1: u32 = HPACK_HUFF_FAST[bits >> 52u64]
+    if e1 != 0u32 {
+        let b1: u64 = ((e1 >> 16u32) & 0xfu32).to_u64()
+        pack = pack | ((e1 & 0xffffu32).to_u64() << sh)
+        sh += ((e1 >> 20u32) & 0x1fu32).to_u64()
+        bits = bits << b1; nbits -= b1
+        let e2: u32 = HPACK_HUFF_FAST[bits >> 52u64]
+        if e2 != 0u32 {
+            let b2: u64 = ((e2 >> 16u32) & 0xfu32).to_u64()
+            pack = pack | ((e2 & 0xffffu32).to_u64() << sh)
+            sh += ((e2 >> 20u32) & 0x1fu32).to_u64()
+            bits = bits << b2; nbits -= b2
+            let e3: u32 = HPACK_HUFF_FAST[bits >> 52u64]
+            if e3 != 0u32 {
+                let b3: u64 = ((e3 >> 16u32) & 0xfu32).to_u64()
+                pack = pack | ((e3 & 0xffffu32).to_u64() << sh)
+                sh += ((e3 >> 20u32) & 0x1fu32).to_u64()
+                bits = bits << b3; nbits -= b3
+            }
+        }
+    }
+    std.bytes.store_u64_le_slice(mut tmp, tn, pack)
+    tn += sh >> 3u64
+}
+
+@inline(always) @overflow(wrap)
+priv fn hpack_huff_tail_step(
+    src: [u8], n: u64, mut i: u64, mut bits: u64, mut nbits: u64, mut sym: u8,
+) -> bool fails { HpackError } {
+    while i < n && nbits <= 56u64 {
+        bits = bits | (src[i].to_u64() << (56u64 - nbits))
+        nbits += 8u64
+        i += 1u64
+    }
+    if nbits < 5u64 { return false }
+    let e: u32 = HPACK_HUFF_FAST[bits >> 52u64]
+    let clen: u64 = if e != 0u32 {
+        let l0: u64 = ((e >> 25u32) & 0xfu32).to_u64()
+        if l0 > nbits { return false }
+        sym = (e & 0xffu32).to_u8()
+        l0
+    } else {
+        let l: u64 = hpack_huff_decode_long(bits, nbits, mut sym)?
+        if l == 0u64 { return false }
+        l
+    }
+    bits = bits << clen
+    nbits -= clen
+    true
+}
+
+/// Decodes RFC 7541 Appendix B Huffman-coded `src` into `w` (which must hold at least
+/// `hpack_huff_bound(src.len())` spare bytes). EOS is rejected, and a trailing partial
+/// code must be 1..=7 one bits.
+@overflow(wrap)
+priv fn hpack_huffman_write(src: [u8], mut w: std.bytes.SpareWriter) fails { HpackError } {
+    let n: u64 = src.len()
+    if n == 0u64 { return }
+    let tmp: [u8; 72] = [0u8; 72]
+    let tn: u64 = 0u64; let i: u64 = 0u64; let bits: u64 = 0u64; let nbits: u64 = 0u64
+    if n >= 8u64 {
+        let lim8: u64 = n - 8u64
+        while i <= lim8 {
+            if tn >= 56u64 {
+                w.push_bytes(tmp[0u64..32u64])
+                w.push_bytes(tmp[32u64..tn])
+                tn = 0u64
+            }
+            hpack_huff_step4(src, mut i, mut bits, mut nbits, mut tmp, mut tn)?
+        }
+        bits = hpack_huff_mask_bits(bits, nbits)
+    }
+    let sym: u8 = 0u8
+    while hpack_huff_tail_step(src, n, mut i, mut bits, mut nbits, mut sym)? {
+        tmp[tn] = sym
+        tn += 1u64
+        if tn >= 64u64 {
+            w.push_bytes(tmp[0u64..32u64])
+            w.push_bytes(tmp[32u64..tn])
+            tn = 0u64
+        }
+    }
+    hpack_huff_check_pad(bits, nbits)?
+    if tn > 32u64 {
+        w.push_bytes(tmp[0u64..32u64])
+        w.push_bytes(tmp[32u64..tn])
+    } else if tn > 0u64 {
+        w.push_bytes(tmp[0u64..tn])
+    }
+}
+
+/// Validates one Huffman-encoded literal without allocating or materializing octets.
+@overflow(wrap)
+priv fn hpack_huffman_check(src: [u8]) fails { HpackError } {
+    let n: u64 = src.len()
+    let i: u64 = 0u64
+    let bits: u64 = 0u64
+    let nbits: u64 = 0u64
+    if n >= 8u64 {
+        let lim8: u64 = n - 8u64
+        while i <= lim8 {
+            bits = bits | (std.bytes.load_u64_be(src, i) >> nbits)
+            let adv: u64 = (63u64 - nbits) >> 3u64
+            i += adv
+            nbits += adv << 3u64
+            let e0: u32 = HPACK_HUFF_FAST[bits >> 52u64]
+            if e0 == 0u32 {
+                let sym: u8 = 0u8
+                let clen: u64 = hpack_huff_decode_long(bits, nbits, mut sym)?
+                bits = bits << clen
+                nbits -= clen
+                continue
+            }
+            let b0: u64 = ((e0 >> 16u32) & 0xfu32).to_u64()
+            bits = bits << b0; nbits -= b0
+            let e1: u32 = HPACK_HUFF_FAST[bits >> 52u64]
+            if e1 != 0u32 {
+                let b1: u64 = ((e1 >> 16u32) & 0xfu32).to_u64()
+                bits = bits << b1; nbits -= b1
+                let e2: u32 = HPACK_HUFF_FAST[bits >> 52u64]
+                if e2 != 0u32 {
+                    let b2: u64 = ((e2 >> 16u32) & 0xfu32).to_u64()
+                    bits = bits << b2; nbits -= b2
+                    let e3: u32 = HPACK_HUFF_FAST[bits >> 52u64]
+                    if e3 != 0u32 {
+                        let b3: u64 = ((e3 >> 16u32) & 0xfu32).to_u64()
+                        bits = bits << b3; nbits -= b3
+                    }
+                }
+            }
+        }
+        bits = hpack_huff_mask_bits(bits, nbits)
+    }
+    let sym: u8 = 0u8
+    while hpack_huff_tail_step(src, n, mut i, mut bits, mut nbits, mut sym)? {}
+    hpack_huff_check_pad(bits, nbits)?
+}
+
+/// Decodes a short Huffman string (`1 <= src.len() <= 40`, at most 64 output bytes) into
+/// `tmp[0..returned_len]` without `write_spare` setup overhead.
+@overflow(wrap)
+priv fn hpack_huff_small_buf(src: [u8], mut tmp: [u8; 72]) -> u64 fails { HpackError } {
+    let n: u64 = src.len()
+    let tn: u64 = 0u64; let i: u64 = 0u64; let bits: u64 = 0u64; let nbits: u64 = 0u64
+    if n >= 8u64 {
+        let lim8: u64 = n - 8u64
+        while i <= lim8 {
+            hpack_huff_step4(src, mut i, mut bits, mut nbits, mut tmp, mut tn)?
+        }
+        bits = hpack_huff_mask_bits(bits, nbits)
+    }
+    let sym: u8 = 0u8
+    while hpack_huff_tail_step(src, n, mut i, mut bits, mut nbits, mut sym)? {
+        tmp[tn] = sym
+        tn += 1u64
+    }
+    hpack_huff_check_pad(bits, nbits)?
+    tn
+}
+
+priv fn hpack_huffman(src: [u8]) -> Vec<u8> fails { HpackError } {
+    let n: u64 = src.len()
+    if n == 0u64 { return [] }
+    if n <= 40u64 {
+        let tmp: [u8; 72] = [0u8; 72]
+        let tn: u64 = hpack_huff_small_buf(src, mut tmp)?
+        return hpack_vec_copy(tmp[0u64..tn])
+    }
+    let out: Vec<u8> = []
+    let _ = out.write_spare_u8(hpack_huff_bound(n), |mut w: std.bytes.SpareWriter| -> () {
+        hpack_huffman_write(src, mut w)?
+    })
+    out
+}
+
+/// Bounds of one HPACK string at `at`: its start, its end and whether its octets are Huffman
+/// coded. The caller's `at` advances past the string.
+@inline(always)
+priv fn hpack_string_bounds(src: [u8], mut at: u64, mut coded: bool) -> (u64, u64) fails { HpackError } {
+    if at >= src.len() { fail HpackError.Compression }
+    coded = src[at] >= 128u8
+    let n: u64 = hpack_int(src, mut at, 127u8)?
+    if n > src.len() - at { fail HpackError.Compression }
+    let start: u64 = at
+    at += n
+    (start, start + n)
+}
+
+priv fn hpack_string(src: [u8], mut at: u64) -> Vec<u8> fails { HpackError } {
+    let coded: bool = false
+    let (start, end) = hpack_string_bounds(src, mut at, mut coded)?
+    if coded { return hpack_huffman(src[start..end])? }
+    hpack_vec_copy(src[start..end])
+}
+
+/// Skips one HPACK string, validating its length and Huffman padding without allocating.
+@cold
+priv fn hpack_skip_string(src: [u8], mut at: u64) fails { HpackError } {
+    let coded: bool = false
+    let (start, end) = hpack_string_bounds(src, mut at, mut coded)?
+    if coded { hpack_huffman_check(src[start..end])? }
+}
+
+/// Wipes one field's owned name and value allocations across full capacity (leaving static
+/// zero-capacity entries untouched without allocating) and resets both lengths to 0.
+priv fn hpack_zeroize_field(mut f: H2Field) {
+    std.crypto.Wipe.wipe_in_place(mut f.name)
+    std.crypto.Wipe.wipe_in_place(mut f.value)
+}
+
+/// Wipes an HPACK dynamic-table entry's field buffers and cached `:path` copy.
+priv fn hpack_zeroize_entry(mut e: HpackEntry) {
+    hpack_zeroize_field(mut e.field)
+    std.text.zeroize(mut e.cached_path)
+}
+
+priv fn hpack_evict(mut hp: Hpack, spare: u64) {
+    while hp.count > 0 && hp.used + spare > hp.capacity {
+        let idx = hp.head
+        let old: Option<HpackEntry> = std.mem.take(mut hp.entries[idx])
+        match move old {
+            .Some(entry) => {
+                hp.used -= entry.entry_size
+                hpack_zeroize_entry(mut entry)
+            },
+            .None => (),
+        }
+        let mask: u64 = hp.entries.len() - 1u64
+        hp.head = (hp.head + 1u64) & mask
+        hp.count -= 1
+    }
+}
+
+/// Wipes every live dynamic-table entry and the reusable Huffman buffers, resetting the ring.
+priv fn hpack_zeroize(mut hp: Hpack) {
+    let mask_len: u64 = hp.entries.len()
+    if mask_len > 0u64 && hp.count > 0u64 {
+        let mask: u64 = mask_len - 1u64
+        for k in 0u64..hp.count {
+            let idx: u64 = (hp.head + k) & mask
+            let old: Option<HpackEntry> = std.mem.take(mut hp.entries[idx])
+            match move old {
+                .Some(entry) => hpack_zeroize_entry(mut entry),
+                .None => (),
+            }
+        }
+    }
+    hp.head = 0u64
+    hp.count = 0u64
+    hp.used = 0u64
+    hp.huff_name.zeroize()
+    hp.huff_val.zeroize()
+}
+
+/// Relays out the live ring slots in oldest-to-newest order into a fresh ring of double size.
+@cold
+priv fn hpack_ring_grow(mut hp: Hpack) {
+    let old_cap = hp.entries.len()
+    let new_cap = if old_cap == 0 { 8 } else { old_cap * 2 }
+    let next: Vec<Option<HpackEntry>> = Vec.with_capacity(new_cap)
+    for _i in 0..new_cap { next.push(Option<HpackEntry>.None) }
+    if old_cap > 0 {
+        let mask: u64 = old_cap - 1u64
+        for k in 0..hp.count {
+            let idx = (hp.head + k) & mask
+            let item: Option<HpackEntry> = std.mem.take(mut hp.entries[idx])
+            next[k] = move item
+        }
+    }
+    hp.entries = move next
+    hp.head = 0
+}
+
+@inline
+priv fn hpack_cached_path(meta: HpackMeta, value: [u8]) -> str {
+    if meta.path_cacheable { std.bytes.to_str(value) ?? "" } else { "" }
+}
+
+/// Inserts an entry whose `cost` is already known to fit in `hp.capacity` after eviction,
+/// taking ownership of `f` and `cached_path` without cloning.
+priv fn hpack_insert_fit(
+    mut hp: Hpack,
+    move f: H2Field,
+    cost: u64,
+    meta: HpackMeta,
+    move cached_path: str,
+    classification: HpackClassification,
+) -> u32 {
+    if hp.count == hp.entries.len() { hpack_ring_grow(mut hp) }
+    let mask: u64 = hp.entries.len() - 1u64
+    let tail: u64 = (hp.head + hp.count) & mask
+    let gen: u64 = hp.gen_next
+    hp.gen_next = if hp.gen_next == std.u64.MAX { 1u64 } else { hp.gen_next + 1u64 }
+    hp.entries[tail] = Option.Some { value: HpackEntry {
+        field: move f, entry_size: cost, gen, meta, cached_path: move cached_path,
+        classified: classification is .Eager,
+    } }
+    hp.count += 1
+    hp.used += cost
+    tail.to_u32()
+}
+
+@inline(always)
+priv fn hpack_insert_owned(mut hp: Hpack, move f: H2Field, cost: u64, classification: HpackClassification) {
+    if classification is .Eager {
+        let meta: HpackMeta = hpack_classify(f.name.view_of(), f.value.view_of())
+        let cp: str = hpack_cached_path(meta, f.value.view_of())
+        let _ = hpack_insert_fit(mut hp, move f, cost, meta, move cp, classification)
+    } else {
+        let _ = hpack_insert_fit(mut hp, move f, cost, HpackMeta {}, "", classification)
+    }
+}
+
+priv fn hpack_entry_name(mut hp: Hpack, n: u64, name_use: HpackNameUse) -> Vec<u8> fails { HpackError } {
+    if n <= HPACK_STATIC_LEN {
+        return hpack_static_name_vec(n - 1)
+    }
+    let row: u64 = n - HPACK_STATIC_LEN
+    if row > hp.count { fail .Compression }
+    let idx: u64 = (hp.head + hp.count - row) & (hp.entries.len() - 1)
+    if hp.entries[idx] is .Some(entry) {
+        if name_use is .Incremental {
+            let len = entry.field.name.len()
+            if len > hp.name_credit { fail .WorkLimit }
+            hp.name_credit -= len
+        }
+        return hpack_vec_copy(entry.field.name.view_of())
+    }
+    fail .Compression
+}
+
+priv fn hpack_entry(hp: Hpack, n: u64, name_only: bool) -> H2Field fails { HpackError } {
+    if n == 0u64 { fail HpackError.Compression }
+    if n <= HPACK_STATIC_LEN {
+        let name: Vec<u8> = hpack_static_name_vec(n - 1u64)
+        let value: Vec<u8> = if name_only { [] } else { hpack_static_value_vec(n - 1u64) }
+        return H2Field { name: move name, value: move value }
+    }
+    let row: u64 = n - HPACK_STATIC_LEN
+    if row > hp.count { fail HpackError.Compression }
+    let idx: u64 = (hp.head + hp.count - row) & (hp.entries.len() - 1u64)
+    if hp.entries[idx] is .Some(entry) {
+        if name_only { return H2Field { name: hpack_vec_copy(entry.field.name.view_of()), value: [] } }
+        return entry.field.clone()
+    }
+    fail HpackError.Compression
+}
+
+/// Decode an incremental-indexing literal without changing the dynamic table. Copying a
+/// dynamic name debits `hp.name_credit` before the caller evicts or inserts any entry.
+priv fn hpack_literal_decode(mut hp: Hpack, src: [u8], mut at: u64) -> H2Field fails { HpackError } {
+    let name_idx: u64 = hpack_int(src, mut at, 63)?
+    let name_vec: Vec<u8> = if name_idx == 0 {
+        hpack_string(src, mut at)?
+    } else {
+        hpack_entry_name(mut hp, name_idx, .Incremental)?
+    }
+    let val_vec: Vec<u8> = hpack_string(src, mut at)?
+    H2Field { name: move name_vec, value: move val_vec }
+}
+
+@cold
+priv fn hpack_decode_size_update(mut hp: Hpack, src: [u8], mut at: u64, size: u64, mut updates: u64) fails { HpackError } {
+    if size != 0u64 || updates == 2u64 { fail HpackError.Compression }
+    let cap: u64 = hpack_int(src, mut at, 31u8)?
+    if cap > HPACK_LIMIT || (updates != 0u64 && cap < hp.capacity) { fail HpackError.Compression }
+    hp.capacity = cap
+    hpack_evict(mut hp, 0u64)
+    updates += 1u64
+}
+
+@cold
+priv fn hpack_sync_remaining(
+    mut hp: Hpack,
+    src: [u8],
+    mut at: u64,
+    classification: HpackClassification,
+) fails { HpackError } {
+    while at < src.len() {
+        let tag: u8 = src[at]
+        if (tag & 0xe0u8) == 0x20u8 {
+            fail HpackError.Compression
+        } else if tag >= 128u8 {
+            let n: u64 = hpack_int(src, mut at, 127u8)?
+            if n == 0u64 || n > HPACK_STATIC_LEN + hp.count { fail HpackError.Compression }
+        } else if tag < 64u8 {
+            let name: u64 = hpack_int(src, mut at, 15u8)?
+            if name == 0u64 {
+                hpack_skip_string(src, mut at)?
+            } else if name > HPACK_STATIC_LEN + hp.count {
+                fail HpackError.Compression
+            }
+            hpack_skip_string(src, mut at)?
+        } else {
+            let f = hpack_literal_decode(mut hp, src, mut at)?
+            let cost: u64 = hpack_size(f)
+            hpack_evict(mut hp, cost)
+            if cost <= hp.capacity {
+                hpack_insert_owned(mut hp, move f, cost, classification)
+            }
+        }
+    }
+}
+
+/// Decode one complete field block. Even when the list exceeds local limits
+/// finish decoding to keep the dynamic table synchronized, unless doing so exceeds the
+/// connection's dynamic-name work limit and fails `WorkLimit`. Standalone callers should
+/// call [[Hpack.credit_stream]] once per cleanly completed stream.
+pub fn Hpack.decode(mut hp: Hpack, src: [u8]) -> Vec<H2Field> fails { HpackError } {
+    hp.decode_limits(src, H2_MAX_FIELDS, H2_MAX_LIST)?
+}
+
+/// [[Hpack.decode]] under caller limits: at most `max_fields` fields and `max_list` bytes
+/// (RFC 7541 §4.1 field size accounting), still updating the dynamic table when over unless
+/// the separate dynamic-name work limit is exceeded.
+pub fn Hpack.decode_limits(mut hp: Hpack, src: [u8], max_fields: u64, max_list: u64) -> Vec<H2Field> fails { HpackError } {
+    hpack_decode_limits(mut hp, src, max_fields, max_list, .Eager)?
+}
+
+/// Internal HPACK decoder; H2Conn defers classification because `h2_meta` validates
+/// every decoded field and gRPC indexing lazily populates `HpackEntry.meta` if ever read.
+priv fn hpack_decode_limits(
+    mut hp: Hpack,
+    src: [u8],
+    max_fields: u64,
+    max_list: u64,
+    classification: HpackClassification,
+) -> Vec<H2Field> fails { HpackError } {
+    let at: u64 = 0u64
+    let updates: u64 = 0u64
+    let size: u64 = 0u64
+    let slen: u64 = src.len()
+    hpack_begin_block(mut hp, slen)
+    let fields: Vec<H2Field> = Vec.with_capacity(std.num.min<u64>(16u64, max_fields))
+    while at < slen {
+        let tag: u8 = src[at]
+        if fields.len() >= max_fields && (tag & 0xe0) != 0x20 { break }
+        if tag >= 128u8 {
+            let n: u64 = if tag != 255u8 {
+                at += 1u64
+                (tag & 127u8).to_u64()
+            } else {
+                hpack_int(src, mut at, 127u8)?
+            }
+            let f: H2Field = if n >= 1u64 && n <= HPACK_STATIC_LEN {
+                let si: u64 = n - 1u64
+                H2Field { name: hpack_static_name_vec(si), value: hpack_static_value_vec(si) }
+            } else {
+                hpack_entry(hp, n, false)?
+            }
+            size += hpack_size(f)
+            if size > max_list { break }
+            fields.push(move f)
+        } else if (tag & 0xe0u8) == 0x20u8 {
+            hpack_decode_size_update(mut hp, src, mut at, size, mut updates)?
+        } else {
+            let name_use: HpackNameUse = if tag >= 64 { .Incremental } else { .Unindexed }
+            let name_idx: u64 = if name_use is .Incremental {
+                let raw: u8 = tag & 63u8
+                at += 1u64
+                if raw < 63u8 { raw.to_u64() } else { hpack_int_slow(src, mut at, 63u64)? }
+            } else {
+                let raw: u8 = tag & 15u8
+                at += 1u64
+                if raw < 15u8 { raw.to_u64() } else { hpack_int_slow(src, mut at, 15u64)? }
+            }
+            let name_vec: Vec<u8> = if name_idx == 0u64 {
+                hpack_string(src, mut at)?
+            } else {
+                hpack_entry_name(mut hp, name_idx, name_use)?
+            }
+            let val_vec: Vec<u8> = hpack_string(src, mut at)?
+            let f: H2Field = H2Field {
+                name: move name_vec,
+                value: move val_vec,
+                never_index: name_use is .Unindexed && (tag & 16) != 0,
+            }
+            let cost: u64 = hpack_size(f)
+            size += cost
+            let over: bool = size > max_list
+            if name_use is .Incremental {
+                if over {
+                    hpack_evict(mut hp, cost)
+                    if cost <= hp.capacity {
+                        hpack_insert_owned(mut hp, move f, cost, classification)
+                    }
+                    break
+                } else {
+                    hpack_evict(mut hp, cost)
+                    if cost <= hp.capacity {
+                        hpack_insert_owned(mut hp, f.clone(), cost, classification)
+                    }
+                    fields.push(move f)
+                }
+            } else if over {
+                break
+            } else {
+                fields.push(move f)
+            }
+        }
+    }
+    if at < slen || size > max_list {
+        hpack_sync_remaining(mut hp, src, mut at, classification)?
+        fail .ListTooLarge
+    }
+    fields
+}
+
+@cold
+priv fn hpack_w_int_cont(mut w: std.bytes.SpareWriter, init_left: u64) {
+    let left: u64 = init_left
+    while left >= 128u64 {
+        w.push(128u8 | (left & 127u64).to_u8())
+        left = left >> 7u64
+    }
+    w.push(left.to_u8())
+}
+
+@inline(always)
+priv fn hpack_w_int(mut w: std.bytes.SpareWriter, tag: u8, mask: u8, n: u64) {
+    if n < mask.to_u64() {
+        w.push(tag | n.to_u8())
+        return
+    }
+    w.push(tag | mask)
+    hpack_w_int_cont(mut w, n - mask.to_u64())
+}
+
+priv fn hpack_put_int(mut out: std.bytes.Bytes, tag: u8, mask: u8, n: u64) {
+    let _ = out.write_spare(11u64, |mut w: std.bytes.SpareWriter| -> () {
+        hpack_w_int(mut w, tag, mask, n)
+    })
+}
+
+priv fn hpack_put_str(mut out: std.bytes.Bytes, bytes: [u8]) {
+    let _ = out.write_spare(11u64 + bytes.len(), |mut w: std.bytes.SpareWriter| -> () {
+        hpack_w_int(mut w, 0u8, 127u8, bytes.len())
+        if bytes.len() > 0u64 { w.push_bytes(bytes) }
+    })
+}
+
+/// Builds a static read-only `buf<u8>` at compile time (zero runtime allocation; COW on write).
+priv fn hpack_const_buf(s: str) -> buf<u8> {
+    let b: buf<u8> = std.buf.new<u8>()
+    for i in 0u64..s.len() { b.push(s.byte(i)) }
+    b
+}
+
+priv fn hpack_const_names() -> Vec<buf<u8>> {
+    let out: Vec<buf<u8>> = Vec.with_capacity<buf<u8>>(61u64)
+    for i in 0u64..61u64 { out.push(hpack_const_buf(hpack_static_name(i))) }
+    out
+}
+
+priv fn hpack_const_values() -> Vec<buf<u8>> {
+    let out: Vec<buf<u8>> = Vec.with_capacity<buf<u8>>(16u64)
+    for i in 0u64..16u64 { out.push(hpack_const_buf(hpack_static_value(i))) }
+    out
+}
+
+priv const HPACK_STATIC_NAME_BUFS: Vec<buf<u8>> = hpack_const_names()
+priv const HPACK_STATIC_VAL_BUFS: Vec<buf<u8>> = hpack_const_values()
+
+/// Zero-allocation static `Vec<u8>` for RFC 7541 Appendix A entry `idx` (COW-isolated on write).
+@inline(always)
+priv fn hpack_static_name_vec(idx: u64) -> Vec<u8> {
+    if idx < 61u64 { std.Vec<u8> { items: HPACK_STATIC_NAME_BUFS[idx] } } else { [] }
+}
+
+@inline(always)
+priv fn hpack_static_value_vec(idx: u64) -> Vec<u8> {
+    if idx < 16u64 { std.Vec<u8> { items: HPACK_STATIC_VAL_BUFS[idx] } } else { [] }
+}
+
+/// First static name index for `name`, or 0 when absent.
+priv fn hpack_name_index(name: [u8]) -> u64 {
+    let n: u64 = name.len()
+    if n == 0 { return 0 }
+    match name[0] {
+        ':' => match n {
+            5 => if std.bytes.load_u32_le(name, 0) == 0x7461703au32 && name[4] == 104u8 { 4 } else { 0 },
+            7 => if std.bytes.load_u32_le(name, 0) == 0x74656d3au32 && std.bytes.load_u16_le(name, 4) == 0x6f68u16 && name[6] == 100u8 { 2 }
+                else if std.bytes.load_u32_le(name, 0) == 0x6863733au32 && std.bytes.load_u16_le(name, 4) == 0x6d65u16 && name[6] == 101u8 { 6 }
+                else if std.bytes.load_u32_le(name, 0) == 0x6174733au32 && std.bytes.load_u16_le(name, 4) == 0x7574u16 && name[6] == 115u8 { 8 } else { 0 },
+            10 => if std.bytes.load_u64_le(name, 0) == 0x69726f687475613au64 && std.bytes.load_u16_le(name, 8) == 0x7974u16 { 1 } else { 0 },
+            _ => 0,
+        },
+        'a' => match n {
+            3 => if std.bytes.load_u16_le(name, 0) == 0x6761u16 && name[2] == 101u8 { 21 } else { 0 },
+            5 => if std.bytes.load_u32_le(name, 0) == 0x6f6c6c61u32 && name[4] == 119u8 { 22 } else { 0 },
+            6 => if std.bytes.load_u32_le(name, 0) == 0x65636361u32 && std.bytes.load_u16_le(name, 4) == 0x7470u16 { 19 } else { 0 },
+            13 => if std.bytes.load_u64_le(name, 0) == 0x722d747065636361u64 && std.bytes.load_u32_le(name, 8) == 0x65676e61u32 && name[12] == 115u8 { 18 }
+                else if std.bytes.load_u64_le(name, 0) == 0x7a69726f68747561u64 && std.bytes.load_u32_le(name, 8) == 0x6f697461u32 && name[12] == 110u8 { 23 } else { 0 },
+            14 => if std.bytes.load_u64_le(name, 0) == 0x632d747065636361u64 && std.bytes.load_u32_le(name, 8) == 0x73726168u32 && std.bytes.load_u16_le(name, 12) == 0x7465u16 { 15 } else { 0 },
+            15 => if std.bytes.load_u64_le(name, 0) == 0x652d747065636361u64 && std.bytes.load_u32_le(name, 8) == 0x646f636eu32 && std.bytes.load_u16_le(name, 12) == 0x6e69u16 && name[14] == 103u8 { 16 }
+                else if std.bytes.load_u64_le(name, 0) == 0x6c2d747065636361u64 && std.bytes.load_u32_le(name, 8) == 0x75676e61u32 && std.bytes.load_u16_le(name, 12) == 0x6761u16 && name[14] == 101u8 { 17 } else { 0 },
+            27 => if std.bytes.eq(name, "access-control-allow-origin") { 20 } else { 0 },
+            _ => 0,
+        },
+        'c' => match n {
+            6 => if std.bytes.load_u32_le(name, 0) == 0x6b6f6f63u32 && std.bytes.load_u16_le(name, 4) == 0x6569u16 { 32 } else { 0 },
+            12 => if std.bytes.load_u64_le(name, 0) == 0x2d746e65746e6f63u64 && std.bytes.load_u32_le(name, 8) == 0x65707974u32 { 31 } else { 0 },
+            13 => if std.bytes.load_u64_le(name, 0) == 0x6f632d6568636163u64 && std.bytes.load_u32_le(name, 8) == 0x6f72746eu32 && name[12] == 108u8 { 24 }
+                else if std.bytes.load_u64_le(name, 0) == 0x2d746e65746e6f63u64 && std.bytes.load_u32_le(name, 8) == 0x676e6172u32 && name[12] == 101u8 { 30 } else { 0 },
+            14 => if std.bytes.load_u64_le(name, 0) == 0x2d746e65746e6f63u64 && std.bytes.load_u32_le(name, 8) == 0x676e656cu32 && std.bytes.load_u16_le(name, 12) == 0x6874u16 { 28 } else { 0 },
+            16 => if std.bytes.load_u64_le(name, 0) == 0x2d746e65746e6f63u64 && std.bytes.load_u64_le(name, 8) == 0x676e69646f636e65u64 { 26 }
+                else if std.bytes.load_u64_le(name, 0) == 0x2d746e65746e6f63u64 && std.bytes.load_u64_le(name, 8) == 0x65676175676e616cu64 { 27 }
+                else if std.bytes.load_u64_le(name, 0) == 0x2d746e65746e6f63u64 && std.bytes.load_u64_le(name, 8) == 0x6e6f697461636f6cu64 { 29 } else { 0 },
+            19 => if std.bytes.eq(name, "content-disposition") { 25 } else { 0 },
+            _ => 0,
+        },
+        'd' => if n == 4 && std.bytes.load_u32_le(name, 0) == 0x65746164u32 { 33 } else { 0 },
+        'e' => match n {
+            4 => if std.bytes.load_u32_le(name, 0) == 0x67617465u32 { 34 } else { 0 },
+            6 => if std.bytes.load_u32_le(name, 0) == 0x65707865u32 && std.bytes.load_u16_le(name, 4) == 0x7463u16 { 35 } else { 0 },
+            7 => if std.bytes.load_u32_le(name, 0) == 0x69707865u32 && std.bytes.load_u16_le(name, 4) == 0x6572u16 && name[6] == 115u8 { 36 } else { 0 },
+            _ => 0,
+        },
+        'f' => if n == 4 && std.bytes.load_u32_le(name, 0) == 0x6d6f7266u32 { 37 } else { 0 },
+        'h' => if n == 4 && std.bytes.load_u32_le(name, 0) == 0x74736f68u32 { 38 } else { 0 },
+        'i' => match n {
+            8 => if std.bytes.load_u64_le(name, 0) == 0x686374616d2d6669u64 { 39 }
+                else if std.bytes.load_u64_le(name, 0) == 0x65676e61722d6669u64 { 42 } else { 0 },
+            13 => if std.bytes.load_u64_le(name, 0) == 0x2d656e6f6e2d6669u64 && std.bytes.load_u32_le(name, 8) == 0x6374616du32 && name[12] == 104u8 { 41 } else { 0 },
+            17 => if std.bytes.eq(name, "if-modified-since") { 40 } else { 0 },
+            19 => if std.bytes.eq(name, "if-unmodified-since") { 43 } else { 0 },
+            _ => 0,
+        },
+        'l' => match n {
+            4 => if std.bytes.load_u32_le(name, 0) == 0x6b6e696cu32 { 45 } else { 0 },
+            8 => if std.bytes.load_u64_le(name, 0) == 0x6e6f697461636f6cu64 { 46 } else { 0 },
+            13 => if std.bytes.load_u64_le(name, 0) == 0x646f6d2d7473616cu64 && std.bytes.load_u32_le(name, 8) == 0x65696669u32 && name[12] == 100u8 { 44 } else { 0 },
+            _ => 0,
+        },
+        'm' => if n == 12 && std.bytes.load_u64_le(name, 0) == 0x77726f662d78616du64 && std.bytes.load_u32_le(name, 8) == 0x73647261u32 { 47 } else { 0 },
+        'p' => match n {
+            18 => if std.bytes.eq(name, "proxy-authenticate") { 48 } else { 0 },
+            19 => if std.bytes.eq(name, "proxy-authorization") { 49 } else { 0 },
+            _ => 0,
+        },
+        'r' => match n {
+            5 => if std.bytes.load_u32_le(name, 0) == 0x676e6172u32 && name[4] == 101u8 { 50 } else { 0 },
+            7 => if std.bytes.load_u32_le(name, 0) == 0x65666572u32 && std.bytes.load_u16_le(name, 4) == 0x6572u16 && name[6] == 114u8 { 51 }
+                else if std.bytes.load_u32_le(name, 0) == 0x72666572u32 && std.bytes.load_u16_le(name, 4) == 0x7365u16 && name[6] == 104u8 { 52 } else { 0 },
+            11 => if std.bytes.load_u64_le(name, 0) == 0x66612d7972746572u64 && std.bytes.load_u16_le(name, 8) == 0x6574u16 && name[10] == 114u8 { 53 } else { 0 },
+            _ => 0,
+        },
+        's' => match n {
+            6 => if std.bytes.load_u32_le(name, 0) == 0x76726573u32 && std.bytes.load_u16_le(name, 4) == 0x7265u16 { 54 } else { 0 },
+            10 => if std.bytes.load_u64_le(name, 0) == 0x6b6f6f632d746573u64 && std.bytes.load_u16_le(name, 8) == 0x6569u16 { 55 } else { 0 },
+            25 => if std.bytes.eq(name, "strict-transport-security") { 56 } else { 0 },
+            _ => 0,
+        },
+        't' => if n == 17 && std.bytes.eq(name, "transfer-encoding") { 57 } else { 0 },
+        'u' => if n == 10 && std.bytes.load_u64_le(name, 0) == 0x6567612d72657375u64 && std.bytes.load_u16_le(name, 8) == 0x746eu16 { 58 } else { 0 },
+        'v' => match n {
+            3 => if std.bytes.load_u16_le(name, 0) == 0x6976u16 && name[2] == 97u8 { 60 } else { 0 },
+            4 => if std.bytes.load_u32_le(name, 0) == 0x79726176u32 { 59 } else { 0 },
+            _ => 0,
+        },
+        'w' => if n == 16 && std.bytes.load_u64_le(name, 0) == 0x687475612d777777u64 && std.bytes.load_u64_le(name, 8) == 0x6574616369746e65u64 { 61 } else { 0 },
+        _ => 0,
+    }
+}
+
+/// Static index of the exact (name, value) pair, or 0 when none matches. Duplicate names
+/// choose the first matching value's wire index, matching RFC 7541 Appendix A order.
+@inline(always)
+priv fn hpack_static_pair(name_idx: u64, value: [u8]) -> u64 {
+    let vlen: u64 = value.len()
+    if name_idx == 2u64 {
+        if vlen == 3u64 && std.bytes.load_u16_le(value, 0u64) == 0x4547u16 && value[2u64] == 84u8 { return 2u64 }
+        if vlen == 4u64 && std.bytes.load_u32_le(value, 0u64) == 0x5453_4f50u32 { return 3u64 }
+        return 0u64
+    }
+    if name_idx == 4u64 {
+        if vlen == 1u64 && value[0u64] == 47u8 { return 4u64 }
+        if vlen == 11u64 && std.bytes.load_u64_le(value, 0u64) == 0x682e_7865_646e_692fu64
+            && std.bytes.load_u16_le(value, 8u64) == 0x6d74u16 && value[10u64] == 108u8 { return 5u64 }
+        return 0u64
+    }
+    if name_idx == 6u64 {
+        if vlen == 4u64 && std.bytes.load_u32_le(value, 0u64) == 0x7074_7468u32 { return 6u64 }
+        if vlen == 5u64 && std.bytes.load_u32_le(value, 0u64) == 0x7074_7468u32 && value[4u64] == 115u8 { return 7u64 }
+        return 0u64
+    }
+    if name_idx == 8u64 {
+        if vlen != 3u64 { return 0u64 }
+        let p: u16 = std.bytes.load_u16_le(value, 0u64)
+        let c: u8 = value[2u64]
+        if p == 0x3032u16 {
+            if c == 48u8 { return 8u64 }
+            if c == 52u8 { return 9u64 }
+            if c == 54u8 { return 10u64 }
+        } else if p == 0x3033u16 {
+            if c == 52u8 { return 11u64 }
+        } else if p == 0x3034u16 {
+            if c == 48u8 { return 12u64 }
+            if c == 52u8 { return 13u64 }
+        } else if p == 0x3035u16 && c == 48u8 {
+            return 14u64
+        }
+        return 0u64
+    }
+    if name_idx == 16u64 {
+        if vlen == 13u64 && std.bytes.load_u64_le(value, 0u64) == 0x6564_202c_7069_7a67u64
+            && std.bytes.load_u32_le(value, 8u64) == 0x7461_6c66u32 && value[12u64] == 101u8 { return 16u64 }
+        return 0u64
+    }
+    if vlen == 0u64 { name_idx } else { 0u64 }
+}
+
+/// Encodes `fields` as a stateless HPACK block (no dynamic-table size update, never indexing
+/// literal values), suitable for precomputing invariant HTTP/2 static response headers.
+pub fn hpack_encode_stateless(fields: Vec<H2Field>, mut out: std.bytes.Bytes) {
+    hpack_encode(fields, false, mut out)
+}
+
+/// Appends a single never-indexed `date` header field (RFC 7541 Appendix A static index 33).
+@inline
+pub fn hpack_encode_date(value: [u8], mut out: std.bytes.Bytes) {
+    let vlen: u64 = value.len()
+    let _ = out.write_spare(13u64 + vlen, |mut w: std.bytes.SpareWriter| -> () {
+        w.push(31u8)
+        w.push(18u8)
+        hpack_w_int(mut w, 0u8, 127u8, vlen)
+        if vlen > 0u64 { w.push_bytes(value) }
+    })
+}
+
+/// The encoder declares a zero-sized dynamic table in its first block, so
+/// even a peer that later shrinks its table to zero is always respected.
+/// Static pairs cost one byte. Never index literal fields, including secrets.
+priv fn hpack_encode(fields: Vec<H2Field>, first: bool, mut out: std.bytes.Bytes) {
+    let max_add: u64 = if first { 1u64 } else { 0u64 }
+    for f in fields {
+        max_add += 22u64 + f.name.len() + f.value.len()
+    }
+    let _ = out.write_spare(max_add, |mut w: std.bytes.SpareWriter| -> () {
+        if first { w.push(0x20u8) }
+        for f in fields {
+            let nb: [u8] = f.name.view_of()
+            let vb: [u8] = f.value.view_of()
+            let name: u64 = hpack_name_index(nb)
+            let pair: u64 = if name == 0u64 || f.never_index { 0u64 } else { hpack_static_pair(name, vb) }
+            if pair > 0u64 {
+                w.push(128u8 | pair.to_u8())
+            } else {
+                if name == 0u64 {
+                    w.push(16u8)
+                    hpack_w_int(mut w, 0u8, 127u8, nb.len())
+                    if nb.len() > 0u64 { w.push_bytes(nb) }
+                } else if name < 15u64 {
+                    w.push(16u8 | name.to_u8())
+                } else {
+                    w.push(31u8)
+                    w.push((name - 15u64).to_u8())
+                }
+                hpack_w_int(mut w, 0u8, 127u8, vb.len())
+                if vb.len() > 0u64 { w.push_bytes(vb) }
+            }
+        }
+    })
+}
+
+/// RFC 7541 Appendix A: 61 static entries. Matched by index so no const array of
+/// non-Copy str values is ever materialized on the stack.
+priv const HPACK_STATIC_LEN: u64 = 61
+
+@inline(always)
+priv fn hpack_static_name(idx: u64) -> str {
+    match idx {
+        0 => ":authority",
+        1 => ":method",
+        2 => ":method",
+        3 => ":path",
+        4 => ":path",
+        5 => ":scheme",
+        6 => ":scheme",
+        7 => ":status",
+        8 => ":status",
+        9 => ":status",
+        10 => ":status",
+        11 => ":status",
+        12 => ":status",
+        13 => ":status",
+        14 => "accept-charset",
+        15 => "accept-encoding",
+        16 => "accept-language",
+        17 => "accept-ranges",
+        18 => "accept",
+        19 => "access-control-allow-origin",
+        20 => "age",
+        21 => "allow",
+        22 => "authorization",
+        23 => "cache-control",
+        24 => "content-disposition",
+        25 => "content-encoding",
+        26 => "content-language",
+        27 => "content-length",
+        28 => "content-location",
+        29 => "content-range",
+        30 => "content-type",
+        31 => "cookie",
+        32 => "date",
+        33 => "etag",
+        34 => "expect",
+        35 => "expires",
+        36 => "from",
+        37 => "host",
+        38 => "if-match",
+        39 => "if-modified-since",
+        40 => "if-none-match",
+        41 => "if-range",
+        42 => "if-unmodified-since",
+        43 => "last-modified",
+        44 => "link",
+        45 => "location",
+        46 => "max-forwards",
+        47 => "proxy-authenticate",
+        48 => "proxy-authorization",
+        49 => "range",
+        50 => "referer",
+        51 => "refresh",
+        52 => "retry-after",
+        53 => "server",
+        54 => "set-cookie",
+        55 => "strict-transport-security",
+        56 => "transfer-encoding",
+        57 => "user-agent",
+        58 => "vary",
+        59 => "via",
+        60 => "www-authenticate",
+        _ => "",
+    }
+}
+
+@inline(always)
+priv fn hpack_static_value(idx: u64) -> str {
+    match idx {
+        1 => "GET",
+        2 => "POST",
+        3 => "/",
+        4 => "/index.html",
+        5 => "http",
+        6 => "https",
+        7 => "200",
+        8 => "204",
+        9 => "206",
+        10 => "304",
+        11 => "400",
+        12 => "404",
+        13 => "500",
+        15 => "gzip, deflate",
+        _ => "",
+    }
+}
+
+/// gRPC/HTTP classification of one (name, value) pair, computed once per dynamic entry.
+@inline
+priv fn hpack_grpc_kind(name: [u8], value: [u8]) -> u8 {
+    let n: u64 = name.len
+    if n == 0u64 { return H2_GK_OTHER }
+    let b0: u8 = name[0]
+    if b0 == ':' {
+        if n == 5u64 && std.bytes.eq(name, b":path") { return H2_GK_PATH }
+        if n == 7u64 {
+            if std.bytes.eq(name, b":method") {
+                return if std.bytes.eq(value, b"POST") { H2_GK_METHOD_POST } else { H2_GK_METHOD_OTHER }
+            }
+            if std.bytes.eq(name, b":scheme") {
+                return if h2_scheme_bytes_ok(value) { H2_GK_SCHEME_VALID } else { H2_GK_SCHEME_BAD }
+            }
+        }
+        if n == 10u64 && std.bytes.eq(name, b":authority") {
+            return if h2_authority_bytes_ok(value) { H2_GK_AUTHORITY_VALID } else { H2_GK_AUTHORITY_BAD }
+        }
+        return H2_GK_OTHER
+    }
+    if b0 == 'g' && n >= 5u64 && std.bytes.starts_with(name, b"grpc-") {
+        if n == 13u64 && std.bytes.eq(name, b"grpc-encoding") { return H2_GK_GRPC_ENCODING }
+        if n == 20u64 && std.bytes.eq(name, b"grpc-accept-encoding") { return H2_GK_GRPC_ACCEPT_ENCODING }
+        if n == 12u64 && std.bytes.eq(name, b"grpc-timeout") { return H2_GK_GRPC_TIMEOUT }
+        return H2_GK_SKIPPED_TRANSPORT
+    }
+    match n {
+        2u64 => if b0 == 't' && name[1] == 'e' {
+            if value.len == 8u64 && (std.bytes.eq(value, b"trailers") || std.bytes.eq_ignore_ascii_case(value, 0, 8u64, "trailers")) {
+                return H2_GK_TE_TRAILERS
+            }
+            return H2_GK_TE_BAD
+        },
+        4u64 => if b0 == 'h' && std.bytes.eq(name, b"host") { return H2_GK_SKIPPED_TRANSPORT },
+        7u64 => if b0 == 'u' && std.bytes.eq(name, b"upgrade") { return H2_GK_SKIPPED_TRANSPORT },
+        10u64 => if b0 == 'u' && std.bytes.eq(name, b"user-agent") {
+            return H2_GK_USER_AGENT
+        } else if (b0 == 'c' && std.bytes.eq(name, b"connection")) || (b0 == 'k' && std.bytes.eq(name, b"keep-alive")) {
+            return H2_GK_SKIPPED_TRANSPORT
+        },
+        12u64 => if b0 == 'c' && std.bytes.eq(name, b"content-type") {
+            let ct = h2_content_type_kind(value)
+            if ct == 1u8 { return H2_GK_CONTENT_TYPE_GRPC }
+            if ct == 2u8 { return H2_GK_CONTENT_TYPE_PROTO }
+            return H2_GK_CONTENT_TYPE_BAD
+        },
+        14u64 => if b0 == 'c' && std.bytes.eq(name, b"content-length") { return H2_GK_CONTENT_LENGTH },
+        16u64 => if b0 == 'p' && std.bytes.eq(name, b"proxy-connection") { return H2_GK_SKIPPED_TRANSPORT },
+        17u64 => if b0 == 't' && std.bytes.eq(name, b"transfer-encoding") { return H2_GK_SKIPPED_TRANSPORT },
+        _ => (),
+    }
+    H2_GK_OTHER
+}
+
+/// Single-pass check for common unreserved ASCII gRPC paths (`/pkg.Svc/Method`, containing only
+/// `/`, `.`, `_`, `-`, `A-Z`, `a-z`, `0-9` with exactly two slashes). Every byte accepted here is
+/// guaranteed visible ASCII, valid RFC 3986 URI (no `%`), and valid `h2_value`.
+priv const HPACK_GRPC_PATH_CHARS: std.bytes.ByteSet = std.bytes.ByteSet.from_bitmap([0x03ffe00000000000u64, 0x07fffffe87fffffeu64, 0u64, 0u64])
+
+@inline
+priv fn hpack_simple_grpc_path_ok(value: [u8]) -> bool {
+    let n: u64 = value.len
+    if n < 4u64 || value[0] != '/' || value[1] == '/' || value[n - 1u64] == '/' { return false }
+    if n >= 24u64 {
+        if HPACK_GRPC_PATH_CHARS.find_first_not(value, 1u64) is Option.Some(_) { return false }
+        let s1: u64 = std.bytes.find_byte(value, 2u64, n, 47u8)
+        if s1 >= n { return false }
+        return std.bytes.find_byte(value, s1 + 1u64, n, 47u8) >= n
+    }
+    let slashes: u64 = 1u64
+    for i in 1u64..n {
+        let b: u8 = value[i]
+        if b == '/' {
+            slashes += 1u64
+            if slashes > 2u64 { return false }
+        } else {
+            let lo: u8 = b | 0x20u8
+            let ok: bool = (lo >= 'a' && lo <= 'z') || (b >= '0' && b <= '9')
+                || b == '.' || b == '_' || b == '-'
+            if !ok { return false }
+        }
+    }
+    slashes == 2u64
+}
+
+priv fn hpack_classify(name: [u8], value: [u8]) -> HpackMeta {
+    let is_pseudo: bool = name.len > 0u64 && name[0] == ':'
+    let kind: u8 = hpack_grpc_kind(name, value)
+    if kind == H2_GK_OTHER {
+        let valid_name: bool = if is_pseudo { false } else { h2_name(name) }
+        let valid_value: bool = h2_value(value)
+        let expect_kind: u8 = if name.len == 6u64 && name[0] == 'e' && std.bytes.eq(name, b"expect") {
+            if std.bytes.eq_ignore_ascii_case(value, 0, value.len, "100-continue") { 1u8 } else { 2u8 }
+        } else { 0u8 }
+        return HpackMeta {
+            h2_valid_name: valid_name, h2_valid_value: valid_value,
+            h2_forbidden: false, is_pseudo: is_pseudo, grpc_kind: H2_GK_OTHER,
+            expect_kind: expect_kind,
+        }
+    }
+    if kind == H2_GK_PATH && hpack_simple_grpc_path_ok(value) {
+        return HpackMeta {
+            h2_valid_name: false, h2_valid_value: true,
+            h2_forbidden: false, is_pseudo: true, grpc_kind: H2_GK_PATH,
+            path_cacheable: true, path_valid: true, path_h2_ok: true,
+        }
+    }
+    let valid_name: bool = if is_pseudo {
+        false
+    } else if kind == H2_GK_SKIPPED_TRANSPORT {
+        h2_name(name)
+    } else {
+        true
+    }
+    let valid_value: bool = if kind == H2_GK_TE_TRAILERS || kind == H2_GK_METHOD_POST || kind == H2_GK_SCHEME_VALID
+        || (kind == H2_GK_CONTENT_TYPE_PROTO && value.len == 22u64)
+        || (kind == H2_GK_CONTENT_TYPE_GRPC && value.len == 16u64) {
+        true
+    } else {
+        h2_value(value)
+    }
+    let forbidden: bool = if kind == H2_GK_TE_BAD {
+        true
+    } else if kind == H2_GK_SKIPPED_TRANSPORT {
+        h2_forbidden_name(name, value)
+    } else {
+        false
+    }
+    let path_valid: bool = false
+    let path_h2_ok: bool = false
+    let path_star: bool = false
+    let path_cacheable: bool = false
+    if kind == H2_GK_PATH {
+        path_valid = h2_grpc_path_bytes_ok(value)
+        path_star = std.bytes.eq(value, b"*")
+        path_h2_ok = path_star
+            || (value.len > 0u64 && value[0] == '/' && target_bytes_ok(value, 1, value.len))
+        path_cacheable = path_valid || h2_path_cache_ok(value)
+    }
+    let accepts: bool = kind == H2_GK_GRPC_ACCEPT_ENCODING && h2_accepts_gzip_value(value)
+    let method_post: bool = false
+    let method_token_ok: bool = false
+    let method_head: bool = false
+    let method_connect: bool = false
+    let method_options: bool = false
+    if kind == H2_GK_METHOD_POST {
+        method_post = true
+        method_token_ok = true
+    } else if kind == H2_GK_METHOD_OTHER {
+        method_token_ok = value.len > 0u64 && token_end(value, 0, value.len) == value.len
+        method_head = std.bytes.eq(value, b"HEAD")
+        method_connect = std.bytes.eq(value, b"CONNECT")
+        method_options = std.bytes.eq(value, b"OPTIONS")
+    }
+    let scheme_valid: bool = kind == H2_GK_SCHEME_VALID
+    let authority_valid: bool = kind == H2_GK_AUTHORITY_VALID
+    let host_ok: bool = kind == H2_GK_SKIPPED_TRANSPORT && name.len == 4u64 && std.bytes.eq(name, b"host") && h2_authority_bytes_ok(value)
+    let encoding_kind: u8 = if kind == H2_GK_GRPC_ENCODING { h2_encoding_kind(value) } else { 0u8 }
+    let timeout_ns: u64 = 0u64
+    let timeout_valid: bool = false
+    if kind == H2_GK_GRPC_TIMEOUT {
+        match h2_timeout_ns(value) {
+            .Some { value: ns } => {
+                timeout_ns = ns
+                timeout_valid = true
+            },
+            .None => (),
+        }
+    }
+    let cl_valid: bool = false
+    let cl_value: u64 = 0u64
+    if kind == H2_GK_CONTENT_LENGTH {
+        let parsed: Option<u64> = try {
+            Option.Some { value: (content_length(value, 0, value.len)?) }
+        } catch {
+            std.Malformed { .. } | std.Overflow { .. } => Option.None,
+        }
+        match parsed {
+            .Some { value: n } => {
+                cl_valid = true
+                cl_value = n
+            },
+            .None => (),
+        }
+    }
+    HpackMeta {
+        h2_valid_name: valid_name, h2_valid_value: valid_value,
+        h2_forbidden: forbidden, is_pseudo: is_pseudo, grpc_kind: kind,
+        path_cacheable: path_cacheable, path_valid: path_valid,
+        path_h2_ok: path_h2_ok, path_star: path_star, accepts_gzip: accepts,
+        method_post: method_post, method_token_ok: method_token_ok,
+        method_head: method_head, method_connect: method_connect,
+        method_options: method_options, scheme_valid: scheme_valid,
+        authority_valid: authority_valid, host_ok: host_ok,
+        encoding_kind: encoding_kind, timeout_ns: timeout_ns,
+        timeout_valid: timeout_valid, expect_kind: 0u8,
+        cl_valid: cl_valid, cl_value: cl_value,
+    }
+}
+
+/// Precomputed classification for the 61 RFC 7541 Appendix A static entries: indexed static
+/// headers never re-run field validation or value parsing on the decode hot path.
+@inline(always)
+priv fn hpack_static_meta(n: u64) -> HpackMeta {
+    match n {
+        3u64 => HpackMeta { h2_valid_value: true, is_pseudo: true, grpc_kind: H2_GK_METHOD_POST, method_post: true, method_token_ok: true },
+        6u64 | 7u64 => HpackMeta { h2_valid_value: true, is_pseudo: true, grpc_kind: H2_GK_SCHEME_VALID, scheme_valid: true },
+        2u64 => HpackMeta { h2_valid_value: true, is_pseudo: true, grpc_kind: H2_GK_METHOD_OTHER, method_token_ok: true },
+        1u64 => HpackMeta { h2_valid_value: true, is_pseudo: true, grpc_kind: H2_GK_AUTHORITY_BAD },
+        4u64 | 5u64 => HpackMeta { h2_valid_value: true, is_pseudo: true, grpc_kind: H2_GK_PATH, path_h2_ok: true },
+        8u64 | 9u64 | 10u64 | 11u64 | 12u64 | 13u64 | 14u64 => HpackMeta { h2_valid_value: true, is_pseudo: true, grpc_kind: H2_GK_OTHER },
+        28u64 => HpackMeta { h2_valid_name: true, h2_valid_value: true, grpc_kind: H2_GK_CONTENT_LENGTH },
+        31u64 => HpackMeta { h2_valid_name: true, h2_valid_value: true, grpc_kind: H2_GK_CONTENT_TYPE_BAD },
+        35u64 => HpackMeta { h2_valid_name: true, h2_valid_value: true, grpc_kind: H2_GK_OTHER, expect_kind: 2 },
+        38u64 => HpackMeta { h2_valid_name: true, h2_valid_value: true, grpc_kind: H2_GK_SKIPPED_TRANSPORT },
+        57u64 => HpackMeta { h2_valid_name: true, h2_valid_value: true, h2_forbidden: true, grpc_kind: H2_GK_SKIPPED_TRANSPORT },
+        58u64 => HpackMeta { h2_valid_name: true, h2_valid_value: true, grpc_kind: H2_GK_USER_AGENT },
+        _ => if n >= 15u64 && n <= 61u64 {
+            HpackMeta { h2_valid_name: true, h2_valid_value: true, grpc_kind: H2_GK_OTHER }
+        } else {
+            HpackMeta {}
+        },
+    }
+}
+
+priv struct H2GrpcScan {
+    priv stream: u32,
+    priv authority_slot: u32 = 0,
+    priv path_slot: u32 = 0,
+    priv end_stream: bool,
+    priv over: bool = false,
+    priv h2_bad: bool = false,
+    priv regular_seen: bool = false,
+    priv method_count: u8 = 0u8,
+    priv method_token_ok: bool = true,
+    priv method_post_seen: bool = true,
+    priv method_head: bool = false,
+    priv method_connect: bool = false,
+    priv method_options: bool = false,
+    priv scheme_count: u8 = 0u8,
+    priv scheme_h2_ok: bool = true,
+    priv scheme_visible: bool = true,
+    priv authority_count: u8 = 0u8,
+    priv authority_valid: bool = true,
+    priv authority_visible: bool = true,
+    priv path_count: u8 = 0u8,
+    priv path_h2_ok: bool = true,
+    priv path_star: bool = false,
+    priv path_ok: bool = true,
+    priv host_seen: bool = false,
+    priv stored: u8 = 0u8,
+    priv cl_seen: bool = false,
+    priv expect_kind: u8 = 0u8,
+    priv ct_count: u8 = 0u8,
+    priv ct_kind: u8 = 0u8,
+    priv enc_count: u8 = 0u8,
+    priv enc_kind: u8 = 0u8,
+    priv accepts_gzip: bool = false,
+    priv timeout_count: u8 = 0u8,
+    priv timeout_bad: bool = false,
+    priv pseudo_bad: bool = false,
+    priv has_custom_meta: bool = false,
+    priv user_agent_seen: bool = false,
+    priv field_count: u64 = 0,
+    priv authority_gen: u64 = 0,
+    priv path_gen: u64 = 0,
+    priv timeout_ns: u64 = 0,
+    priv cl_value: Option<u64> = .None,
+    priv path_str: str = "",
+    priv custom_fields: Vec<H2Field> = [],
+}
+
+@inline(always)
+priv fn h2_grpc_scan_new(stream: u32, end_stream: bool) -> H2GrpcScan {
+    H2GrpcScan { stream: stream, end_stream: end_stream }
+}
+
+/// Materialize a dynamic :authority value into `scratch` before an insertion evicts its entry.
+priv fn h2_grpc_scan_keep_authority(mut s: H2GrpcScan, hp: Hpack, mut scratch: std.bytes.Bytes) {
+    if s.stored != 3 { return }
+    let slot: u64 = s.authority_slot.to_u64()
+    if slot < hp.entries.len() {
+        match hp.entries[slot] {
+            .Some(entry) => if entry.gen == s.authority_gen {
+                scratch.clear()
+                scratch.push_bytes(entry.field.value.view_of())
+                s.stored = 1
+            },
+            .None => (),
+        }
+    }
+}
+
+/// Materialize a dynamic :path value into the scan's owned path before an insertion can evict
+/// its entry, so an adversarial block cannot outlive the connection's dynamic-table entry.
+priv fn h2_grpc_scan_keep_path(mut s: H2GrpcScan, hp: Hpack) {
+    if s.path_gen == 0 { return }
+    let slot: u64 = s.path_slot.to_u64()
+    if slot < hp.entries.len() {
+        match hp.entries[slot] {
+            .Some(entry) => if entry.gen == s.path_gen {
+                s.path_str = entry.cached_path.clone()
+            },
+            .None => (),
+        }
+    }
+    s.path_gen = 0
+    s.path_slot = 0
+}
+
+/// Validate and classify one header field into the scan state. Shared by the zero-copy
+/// HPACK fast decoder and the field-list fallback for fragmented/padded blocks. All value
+/// rescans come from the precomputed [[HpackMeta]] cached on the entry (or static index).
+priv fn h2_grpc_scan_field(
+    mut s: H2GrpcScan,
+    name: [u8],
+    value: [u8],
+    meta: HpackMeta,
+    entry_gen: u64,
+    entry_slot: u32,
+    hp: Hpack,
+    mut scratch: std.bytes.Bytes,
+) {
+    let kind: u8 = meta.grpc_kind
+    if !meta.h2_valid_value { s.h2_bad = true }
+    if meta.is_pseudo {
+        if s.regular_seen { s.h2_bad = true }
+        if kind == H2_GK_METHOD_POST || kind == H2_GK_METHOD_OTHER {
+            if s.method_count < 2u8 { s.method_count += 1u8 }
+            if s.method_count > 1u8 { s.h2_bad = true }
+            if !meta.method_token_ok { s.method_token_ok = false }
+            if !meta.method_post { s.method_post_seen = false }
+            if s.method_count == 1 {
+                if meta.method_head { s.method_head = true }
+                if meta.method_connect { s.method_connect = true }
+                if meta.method_options { s.method_options = true }
+            }
+            return
+        }
+        if kind == H2_GK_SCHEME_VALID || kind == H2_GK_SCHEME_BAD {
+            if s.scheme_count < 2u8 { s.scheme_count += 1u8 }
+            if s.scheme_count > 1u8 { s.h2_bad = true }
+            if s.scheme_count == 1 {
+                s.scheme_h2_ok = meta.scheme_valid
+                s.scheme_visible = meta.scheme_valid
+            }
+            return
+        }
+        if kind == H2_GK_AUTHORITY_VALID || kind == H2_GK_AUTHORITY_BAD {
+            if s.authority_count < 2u8 { s.authority_count += 1u8 }
+            if s.authority_count > 1u8 { s.h2_bad = true }
+            if s.authority_count == 1 {
+                s.authority_valid = meta.authority_valid
+                s.authority_visible = meta.authority_valid
+                if !meta.authority_valid { s.h2_bad = true }
+                if s.stored == 2 {
+                    if !h2_bytes_eq_ignore_ascii_case(value, scratch.view_of()) { s.h2_bad = true }
+                } else if s.stored == 0 {
+                    if entry_gen != 0 {
+                        s.authority_gen = entry_gen
+                        s.authority_slot = entry_slot
+                        s.stored = 3
+                    } else {
+                        scratch.clear()
+                        scratch.push_bytes(value)
+                        s.stored = 1
+                    }
+                }
+            }
+            return
+        }
+        if kind == H2_GK_PATH {
+            if s.path_count < 2u8 { s.path_count += 1u8 }
+            if s.path_count > 1u8 {
+                s.h2_bad = true
+                s.path_ok = false
+            }
+            if s.path_count == 1u8 {
+                s.path_star = meta.path_star
+                if !meta.path_h2_ok { s.path_h2_ok = false }
+                s.path_ok = meta.path_valid
+                if meta.path_cacheable {
+                    if entry_gen != 0 {
+                        s.path_gen = entry_gen
+                        s.path_slot = entry_slot
+                    } else {
+                        s.path_str = std.bytes.to_str(value) ?? ""
+                    }
+                }
+            }
+            return
+        }
+        s.pseudo_bad = true
+        s.h2_bad = true
+        return
+    }
+    s.regular_seen = true
+    if !meta.h2_valid_name { s.h2_bad = true }
+    if meta.h2_forbidden { s.h2_bad = true }
+    if kind == H2_GK_OTHER {
+        if meta.expect_kind == 2 {
+            s.expect_kind = 2
+        } else if meta.expect_kind == 1 && s.expect_kind == 0 {
+            s.expect_kind = 1
+        }
+        if !s.h2_bad && meta.h2_valid_name && !meta.h2_forbidden {
+            s.has_custom_meta = true
+            s.custom_fields.push(H2Field.new(name, value))
+        }
+        return
+    }
+    if kind == H2_GK_USER_AGENT {
+        s.user_agent_seen = true
+        return
+    }
+    if kind == H2_GK_CONTENT_TYPE_GRPC || kind == H2_GK_CONTENT_TYPE_PROTO || kind == H2_GK_CONTENT_TYPE_BAD {
+        if s.ct_count < 2u8 { s.ct_count += 1u8 }
+        if s.ct_count == 1u8 {
+            if kind == H2_GK_CONTENT_TYPE_GRPC { s.ct_kind = 1 }
+            else if kind == H2_GK_CONTENT_TYPE_PROTO { s.ct_kind = 2 }
+            else { s.ct_kind = 3 }
+        } else {
+            s.ct_kind = 3
+        }
+        return
+    }
+    if kind == H2_GK_TE_TRAILERS || kind == H2_GK_TE_BAD {
+        if kind == H2_GK_TE_BAD { s.h2_bad = true }
+        return
+    }
+    if kind == H2_GK_GRPC_ENCODING {
+        if s.enc_count < 2u8 { s.enc_count += 1u8 }
+        if s.enc_count == 1u8 { s.enc_kind = meta.encoding_kind } else if s.enc_kind != 2 { s.enc_kind = 3 }
+        return
+    }
+    if kind == H2_GK_GRPC_ACCEPT_ENCODING {
+        if meta.accepts_gzip { s.accepts_gzip = true }
+        return
+    }
+    if kind == H2_GK_GRPC_TIMEOUT {
+        if s.timeout_count < 2u8 { s.timeout_count += 1u8 }
+        if s.timeout_count == 1u8 {
+            if meta.timeout_valid { s.timeout_ns = meta.timeout_ns } else { s.timeout_bad = true }
+        }
+        return
+    }
+    if kind == H2_GK_CONTENT_LENGTH {
+        if s.cl_seen { s.h2_bad = true }
+        s.cl_seen = true
+        if meta.cl_valid { s.cl_value = Option.Some { value: meta.cl_value } } else { s.h2_bad = true }
+        return
+    }
+    if kind == H2_GK_SKIPPED_TRANSPORT {
+        if std.bytes.eq(name, b"host") {
+            if s.host_seen { s.h2_bad = true }
+            s.host_seen = true
+            if !meta.host_ok { s.h2_bad = true }
+            if s.stored == 1 {
+                if !h2_bytes_eq_ignore_ascii_case(value, scratch.view_of()) { s.h2_bad = true }
+            } else if s.stored == 3 {
+                let matched: bool = false
+                let slot: u64 = s.authority_slot.to_u64()
+                if slot < hp.entries.len() {
+                    match hp.entries[slot] {
+                        .Some(entry) => if entry.gen == s.authority_gen {
+                            matched = h2_bytes_eq_ignore_ascii_case(value, entry.field.value.view_of())
+                        },
+                        .None => (),
+                    }
+                }
+                if !matched { s.h2_bad = true }
+            } else if s.stored == 0 {
+                scratch.clear()
+                scratch.push_bytes(value)
+                s.stored = 2
+            }
+        }
+        return
+    }
+}
+
+@inline
+priv fn h2_grpc_scan_finish(move s: H2GrpcScan) -> (H2GrpcHead, H2Meta) {
+    let method_ok = s.method_count == 1 && s.method_post_seen
+    let h2_bad = s.h2_bad
+        || s.method_count != 1 || !s.method_token_ok
+        || (s.authority_count == 0 && !s.host_seen)
+        || (if s.method_connect {
+            !(s.authority_count > 0 && s.scheme_count == 0 && s.path_count == 0)
+        } else {
+            s.scheme_count != 1 || !s.scheme_h2_ok || s.path_count != 1 || !s.path_h2_ok
+                || (s.path_star && !s.method_options)
+        })
+    let scheme_ok = s.scheme_count <= 1 && (s.scheme_count == 0 || (s.scheme_h2_ok && s.scheme_visible))
+    let authority_ok = s.authority_count <= 1 && (s.authority_count == 0 || (s.authority_valid && s.authority_visible))
+    let path_valid = s.path_count == 1 && s.path_ok
+    let err: u8 = if s.over {
+        H2_GRPC_ERR_H2_ENHANCE_CALM
+    } else if h2_bad {
+        H2_GRPC_ERR_H2_PROTOCOL
+    } else if s.pseudo_bad {
+        H2_GRPC_ERR_BAD_PSEUDO
+    } else if !method_ok {
+        H2_GRPC_ERR_UNIMPL_METHOD
+    } else if !scheme_ok || !authority_ok {
+        H2_GRPC_ERR_BAD_PSEUDO
+    } else if !path_valid || s.path_count != 1 {
+        H2_GRPC_ERR_INVALID_PATH
+    } else if s.ct_count > 1 {
+        H2_GRPC_ERR_INTERNAL_DUP_CT
+    } else if s.ct_count == 0 || (s.ct_kind != 1 && s.ct_kind != 2) {
+        H2_GRPC_ERR_UNIMPL_CT
+    } else if s.enc_kind == 2 {
+        H2_GRPC_ERR_UNIMPL_ENC
+    } else if s.enc_count > 1 {
+        H2_GRPC_ERR_INTERNAL_DUP_ENC
+    } else if s.timeout_count > 1 || s.timeout_bad {
+        H2_GRPC_ERR_INVALID_TIMEOUT
+    } else {
+        H2_GRPC_ERR_OK
+    }
+    let expect: H2Expectation = if s.expect_kind == 1 { .Continue } else if s.expect_kind == 2 { .Unsupported } else { .None }
+    let meta = H2Meta {
+        length: s.cl_value, head_only: s.method_head,
+        connect: s.method_connect, expect: expect,
+    }
+    let head = H2GrpcHead {
+        stream: s.stream, end_stream: s.end_stream,
+        path: move s.path_str, path_gen: s.path_gen, path_slot: s.path_slot,
+        path_valid: path_valid,
+        method_ok: method_ok, scheme_ok: scheme_ok, authority_ok: authority_ok,
+        content_type_kind: s.ct_kind, grpc_encoding_kind: s.enc_kind,
+        accepts_gzip: s.accepts_gzip, has_timeout: s.timeout_count > 0,
+        timeout_ns: s.timeout_ns, has_custom_meta: s.has_custom_meta,
+        custom_fields: move s.custom_fields,
+        user_agent_only: s.user_agent_seen && !s.has_custom_meta,
+        status_err_kind: err,
+    }
+    (head, meta)
+}
+
+@inline
+priv fn hpack_grpc_scan_unindexed(
+    mut scan: H2GrpcScan,
+    name: [u8],
+    value: [u8],
+    max_list: u64,
+    mut list_size: u64,
+    hp: Hpack,
+    mut scratch: std.bytes.Bytes,
+) {
+    list_size += 32u64 + name.len + value.len
+    if list_size > max_list {
+        scan.over = true
+        return
+    }
+    scan.field_count += 1u64
+    let meta: HpackMeta = hpack_classify(name, value)
+    h2_grpc_scan_field(mut scan, name, value, meta, 0u64, 0u32, hp, mut scratch)
+}
+
+/// Appends RFC 7541 Appendix B Huffman-decoded bytes of `src` to `out`, returning the
+/// number of bytes written. Leaves `out` unchanged on error.
+@inline(always)
+pub fn hpack_huffman_decode(src: [u8], mut out: std.bytes.Bytes) -> u64 fails { HpackError } {
+    let n: u64 = src.len()
+    if n == 0u64 { return 0u64 }
+    if n <= 40u64 {
+        let tmp: [u8; 72] = [0u8; 72]
+        let tn: u64 = hpack_huff_small_buf(src, mut tmp)?
+        if tn > 0u64 { out.push_bytes(tmp[0u64..tn]) }
+        return tn
+    }
+    out.write_spare(hpack_huff_bound(n), |mut w: std.bytes.SpareWriter| -> () {
+        hpack_huffman_write(src, mut w)?
+    })
+}
+
+@inline(always)
+priv fn hpack_huffman_into_bytes(src: [u8], mut out: std.bytes.Bytes) fails { HpackError } {
+    out.clear()
+    let _ = hpack_huffman_decode(src, mut out)?
+}
+
+@cold
+priv fn hpack_grpc_insert_literal(
+    mut hp: Hpack,
+    src: [u8],
+    mut at: u64,
+    max_list: u64,
+    mut list_size: u64,
+    mut scan: H2GrpcScan,
+    mut scratch: std.bytes.Bytes,
+) fails { HpackError } {
+    let f = hpack_literal_decode(mut hp, src, mut at)?
+    let cost: u64 = hpack_size(f)
+    list_size += cost
+    if list_size > max_list { scan.over = true }
+    let meta: HpackMeta = if scan.over { HpackMeta {} } else { hpack_classify(f.name.view_of(), f.value.view_of()) }
+    if !scan.over {
+        h2_grpc_scan_keep_authority(mut scan, hp, mut scratch)
+        h2_grpc_scan_keep_path(mut scan, hp)
+    }
+    hpack_evict(mut hp, cost)
+    if cost <= hp.capacity {
+        let cp: str = hpack_cached_path(meta, f.value.view_of())
+        let classification: HpackClassification = if scan.over { .Deferred } else { .Eager }
+        let slot: u32 = hpack_insert_fit(mut hp, move f, cost, meta, move cp, classification)
+        if !scan.over {
+            scan.field_count += 1u64
+            match hp.entries[slot.to_u64()] {
+                .Some(entry) => h2_grpc_scan_field(mut scan, entry.field.name.view_of(), entry.field.value.view_of(), entry.meta, entry.gen, slot, hp, mut scratch),
+                .None => (),
+            }
+        }
+    } else if !scan.over {
+        scan.field_count += 1u64
+        h2_grpc_scan_field(mut scan, f.name.view_of(), f.value.view_of(), meta, 0u64, 0u32, hp, mut scratch)
+    }
+}
+
+/// Decode directly into a gRPC head, sharing the ordinary decoder's dynamic-name work
+/// allowance and compression synchronization after the field list is rejected.
+priv fn hpack_grpc_decode(mut hp: Hpack, src: [u8], max_fields: u64, max_list: u64, stream: u32, end_stream: bool, mut scratch: std.bytes.Bytes) -> (H2GrpcHead, H2Meta) fails { HpackError } {
+    let at: u64 = 0u64
+    let updates: u64 = 0u64
+    let list_size: u64 = 0u64
+    let slen: u64 = src.len()
+    hpack_begin_block(mut hp, slen)
+    let scan = h2_grpc_scan_new(stream, end_stream)
+    let huff_name: std.bytes.Bytes = move hp.huff_name
+    let huff_val: std.bytes.Bytes = move hp.huff_val
+    hp.huff_name = std.bytes.Bytes.new()
+    hp.huff_val = std.bytes.Bytes.new()
+    defer {
+        if huff_name.cap() > 16_384u64 { huff_name.zeroize(); hp.huff_name = std.bytes.Bytes.new() } else { hp.huff_name = move huff_name }
+        if huff_val.cap() > 16_384u64 { huff_val.zeroize(); hp.huff_val = std.bytes.Bytes.new() } else { hp.huff_val = move huff_val }
+    }
+    while at < slen {
+        let tag: u8 = src[at]
+        if scan.over || (scan.field_count >= max_fields && (tag & 0xe0) != 0x20) {
+            scan.over = true
+            hpack_sync_remaining(mut hp, src, mut at, .Deferred)?
+            break
+        }
+        if tag >= 128u8 {
+            let n: u64 = if tag != 255u8 {
+                at += 1u64
+                (tag & 127u8).to_u64()
+            } else {
+                hpack_int(src, mut at, 127u8)?
+            }
+            if n == 0u64 { fail HpackError.Compression }
+            if n <= HPACK_STATIC_LEN {
+                if n == 3u64 {
+                    list_size += 43u64
+                    if list_size > max_list { scan.over = true }
+                    if !scan.over {
+                        scan.field_count += 1u64
+                        if scan.regular_seen { scan.h2_bad = true }
+                        if scan.method_count < 2u8 { scan.method_count += 1u8 }
+                        if scan.method_count > 1u8 { scan.h2_bad = true }
+                    }
+                } else if n == 6u64 || n == 7u64 {
+                    list_size += if n == 6u64 { 43u64 } else { 44u64 }
+                    if list_size > max_list { scan.over = true }
+                    if !scan.over {
+                        scan.field_count += 1u64
+                        if scan.regular_seen { scan.h2_bad = true }
+                        if scan.scheme_count < 2u8 { scan.scheme_count += 1u8 }
+                        if scan.scheme_count > 1u8 { scan.h2_bad = true }
+                    }
+                } else {
+                    let name: str = hpack_static_name(n - 1u64)
+                    let value: str = hpack_static_value(n - 1u64)
+                    list_size += 32u64 + name.len() + value.len()
+                    if list_size > max_list { scan.over = true }
+                    if !scan.over {
+                        scan.field_count += 1u64
+                        let meta: HpackMeta = hpack_static_meta(n)
+                        h2_grpc_scan_field(mut scan, name, value, meta, 0u64, 0u32, hp, mut scratch)
+                    }
+                }
+            } else {
+                let row: u64 = n - HPACK_STATIC_LEN
+                if row > hp.count { fail HpackError.Compression }
+                let idx: u64 = (hp.head + hp.count - row) & (hp.entries.len() - 1u64)
+                if hp.entries[idx] is .Some(e0) && !e0.classified {
+                    if std.mem.take(mut hp.entries[idx]) is .Some(ec) {
+                        let m: HpackMeta = hpack_classify(ec.field.name.view_of(), ec.field.value.view_of())
+                        let cp: str = hpack_cached_path(m, ec.field.value.view_of())
+                        hp.entries[idx] = .Some(HpackEntry { field: move ec.field, entry_size: ec.entry_size, gen: ec.gen, meta: m, cached_path: move cp, classified: true })
+                    }
+                }
+                if hp.entries[idx] is .Some(entry) {
+                    list_size += entry.entry_size
+                    if list_size > max_list { scan.over = true }
+                    if !scan.over {
+                        scan.field_count += 1u64
+                        h2_grpc_scan_field(mut scan, entry.field.name.view_of(), entry.field.value.view_of(), entry.meta, entry.gen, idx.to_u32(), hp, mut scratch)
+                    }
+                } else {
+                    fail HpackError.Compression
+                }
+            }
+        } else if (tag & 0xe0u8) == 0x20u8 {
+            hpack_decode_size_update(mut hp, src, mut at, list_size, mut updates)?
+        } else if tag < 64u8 {
+            let name_idx: u64 = hpack_int(src, mut at, 15u8)?
+            if name_idx == 0u64 {
+                let name_coded: bool = false
+                let (ns, ne) = hpack_string_bounds(src, mut at, mut name_coded)?
+                if name_coded { hpack_huffman_into_bytes(src[ns..ne], mut huff_name)? }
+                let val_coded: bool = false
+                let (vs, ve) = hpack_string_bounds(src, mut at, mut val_coded)?
+                if val_coded { hpack_huffman_into_bytes(src[vs..ve], mut huff_val)? }
+                let nv: [u8] = if name_coded { huff_name.view_of() } else { src[ns..ne] }
+                let vv: [u8] = if val_coded { huff_val.view_of() } else { src[vs..ve] }
+                hpack_grpc_scan_unindexed(mut scan, nv, vv, max_list, mut list_size, hp, mut scratch)
+            } else if name_idx <= HPACK_STATIC_LEN {
+                let sname: str = hpack_static_name(name_idx - 1u64)
+                let val_coded: bool = false
+                let (vs, ve) = hpack_string_bounds(src, mut at, mut val_coded)?
+                if val_coded { hpack_huffman_into_bytes(src[vs..ve], mut huff_val)? }
+                let vv: [u8] = if val_coded { huff_val.view_of() } else { src[vs..ve] }
+                hpack_grpc_scan_unindexed(mut scan, sname, vv, max_list, mut list_size, hp, mut scratch)
+            } else {
+                let row: u64 = name_idx - HPACK_STATIC_LEN
+                if row > hp.count { fail HpackError.Compression }
+                let idx: u64 = (hp.head + hp.count - row) & (hp.entries.len() - 1u64)
+                let val_coded: bool = false
+                let (vs, ve) = hpack_string_bounds(src, mut at, mut val_coded)?
+                if val_coded { hpack_huffman_into_bytes(src[vs..ve], mut huff_val)? }
+                let vv: [u8] = if val_coded { huff_val.view_of() } else { src[vs..ve] }
+                match hp.entries[idx] {
+                    .Some(entry) => hpack_grpc_scan_unindexed(mut scan, entry.field.name.view_of(), vv, max_list, mut list_size, hp, mut scratch),
+                    .None => fail HpackError.Compression,
+                }
+            }
+        } else {
+            hpack_grpc_insert_literal(mut hp, src, mut at, max_list, mut list_size, mut scan, mut scratch)?
+        }
+    }
+    h2_grpc_scan_finish(move scan)
+}
+
+/// Cached :path string for a dynamic HPACK entry, cloned only on a connection's path-cache miss.
+pub fn H2Conn.grpc_path_cached(c: H2Conn, slot: u32, gen: u64) -> Option<str> {
+    let n: u64 = c.decoder.entries.len()
+    if slot.to_u64() >= n { return Option.None }
+    match c.decoder.entries[slot.to_u64()] {
+        .Some(entry) => if entry.gen == gen {
+            Option.Some { value: entry.cached_path.clone() }
+        } else {
+            Option.None
+        },
+        .None => Option.None,
+    }
+}
+
+/// RFC 7541 Appendix B 12-bit canonical 2-symbol lookup table.
+/// Entry = sym0 | (sym1 << 8) | (total_bits << 16) | (cnt_bits << 20) | (len0 << 25),
+/// where cnt_bits is 8 (1 symbol) or 16 (2 symbols), and 0 marks a >=13-bit code (prefix >= 0xffc).
+priv const HPACK_HUFF_FAST: [u32; 4096] = [
+    185217072, 185217072, 185217072, 185217072, 185217328, 185217328, 185217328, 185217328, 185217584, 185217584, 185217584, 185217584, 185229616, 185229616, 185229616, 185229616,
+    185230128, 185230128, 185230128, 185230128, 185230640, 185230640, 185230640, 185230640, 185231664, 185231664, 185231664, 185231664, 185233200, 185233200, 185233200, 185233200,
+    185234224, 185234224, 185234224, 185234224, 185234480, 185234480, 185234480, 185234480, 185278512, 185278512, 185279792, 185279792, 185281840, 185281840, 185282096, 185282096,
+    185282352, 185282352, 185283376, 185283376, 185283632, 185283632, 185283888, 185283888, 185284144, 185284144, 185284400, 185284400, 185284656, 185284656, 185284912, 185284912,
+    185285936, 185285936, 185286960, 185286960, 185294640, 185294640, 185295408, 185295408, 185295920, 185295920, 185296432, 185296432, 185296688, 185296688, 185296944, 185296944,
+    185297968, 185297968, 185298224, 185298224, 185298480, 185298480, 185298992, 185298992, 185299504, 185299504, 185300272, 185300272, 185350704, 185352752, 185353008, 185353264,
+    185353520, 185353776, 185354032, 185354288, 185354544, 185354800, 185355056, 185355312, 185355568, 185355824, 185356080, 185356336, 185356592, 185356848, 185357104, 185357360,
+    185357616, 185357872, 185358128, 185358640, 185362992, 185363248, 185364784, 185366064, 185366320, 185366576, 185366832, 185367088, 176488496, 176488496, 176488496, 176488496,
+    185217073, 185217073, 185217073, 185217073, 185217329, 185217329, 185217329, 185217329, 185217585, 185217585, 185217585, 185217585, 185229617, 185229617, 185229617, 185229617,
+    185230129, 185230129, 185230129, 185230129, 185230641, 185230641, 185230641, 185230641, 185231665, 185231665, 185231665, 185231665, 185233201, 185233201, 185233201, 185233201,
+    185234225, 185234225, 185234225, 185234225, 185234481, 185234481, 185234481, 185234481, 185278513, 185278513, 185279793, 185279793, 185281841, 185281841, 185282097, 185282097,
+    185282353, 185282353, 185283377, 185283377, 185283633, 185283633, 185283889, 185283889, 185284145, 185284145, 185284401, 185284401, 185284657, 185284657, 185284913, 185284913,
+    185285937, 185285937, 185286961, 185286961, 185294641, 185294641, 185295409, 185295409, 185295921, 185295921, 185296433, 185296433, 185296689, 185296689, 185296945, 185296945,
+    185297969, 185297969, 185298225, 185298225, 185298481, 185298481, 185298993, 185298993, 185299505, 185299505, 185300273, 185300273, 185350705, 185352753, 185353009, 185353265,
+    185353521, 185353777, 185354033, 185354289, 185354545, 185354801, 185355057, 185355313, 185355569, 185355825, 185356081, 185356337, 185356593, 185356849, 185357105, 185357361,
+    185357617, 185357873, 185358129, 185358641, 185362993, 185363249, 185364785, 185366065, 185366321, 185366577, 185366833, 185367089, 176488497, 176488497, 176488497, 176488497,
+    185217074, 185217074, 185217074, 185217074, 185217330, 185217330, 185217330, 185217330, 185217586, 185217586, 185217586, 185217586, 185229618, 185229618, 185229618, 185229618,
+    185230130, 185230130, 185230130, 185230130, 185230642, 185230642, 185230642, 185230642, 185231666, 185231666, 185231666, 185231666, 185233202, 185233202, 185233202, 185233202,
+    185234226, 185234226, 185234226, 185234226, 185234482, 185234482, 185234482, 185234482, 185278514, 185278514, 185279794, 185279794, 185281842, 185281842, 185282098, 185282098,
+    185282354, 185282354, 185283378, 185283378, 185283634, 185283634, 185283890, 185283890, 185284146, 185284146, 185284402, 185284402, 185284658, 185284658, 185284914, 185284914,
+    185285938, 185285938, 185286962, 185286962, 185294642, 185294642, 185295410, 185295410, 185295922, 185295922, 185296434, 185296434, 185296690, 185296690, 185296946, 185296946,
+    185297970, 185297970, 185298226, 185298226, 185298482, 185298482, 185298994, 185298994, 185299506, 185299506, 185300274, 185300274, 185350706, 185352754, 185353010, 185353266,
+    185353522, 185353778, 185354034, 185354290, 185354546, 185354802, 185355058, 185355314, 185355570, 185355826, 185356082, 185356338, 185356594, 185356850, 185357106, 185357362,
+    185357618, 185357874, 185358130, 185358642, 185362994, 185363250, 185364786, 185366066, 185366322, 185366578, 185366834, 185367090, 176488498, 176488498, 176488498, 176488498,
+    185217121, 185217121, 185217121, 185217121, 185217377, 185217377, 185217377, 185217377, 185217633, 185217633, 185217633, 185217633, 185229665, 185229665, 185229665, 185229665,
+    185230177, 185230177, 185230177, 185230177, 185230689, 185230689, 185230689, 185230689, 185231713, 185231713, 185231713, 185231713, 185233249, 185233249, 185233249, 185233249,
+    185234273, 185234273, 185234273, 185234273, 185234529, 185234529, 185234529, 185234529, 185278561, 185278561, 185279841, 185279841, 185281889, 185281889, 185282145, 185282145,
+    185282401, 185282401, 185283425, 185283425, 185283681, 185283681, 185283937, 185283937, 185284193, 185284193, 185284449, 185284449, 185284705, 185284705, 185284961, 185284961,
+    185285985, 185285985, 185287009, 185287009, 185294689, 185294689, 185295457, 185295457, 185295969, 185295969, 185296481, 185296481, 185296737, 185296737, 185296993, 185296993,
+    185298017, 185298017, 185298273, 185298273, 185298529, 185298529, 185299041, 185299041, 185299553, 185299553, 185300321, 185300321, 185350753, 185352801, 185353057, 185353313,
+    185353569, 185353825, 185354081, 185354337, 185354593, 185354849, 185355105, 185355361, 185355617, 185355873, 185356129, 185356385, 185356641, 185356897, 185357153, 185357409,
+    185357665, 185357921, 185358177, 185358689, 185363041, 185363297, 185364833, 185366113, 185366369, 185366625, 185366881, 185367137, 176488545, 176488545, 176488545, 176488545,
+    185217123, 185217123, 185217123, 185217123, 185217379, 185217379, 185217379, 185217379, 185217635, 185217635, 185217635, 185217635, 185229667, 185229667, 185229667, 185229667,
+    185230179, 185230179, 185230179, 185230179, 185230691, 185230691, 185230691, 185230691, 185231715, 185231715, 185231715, 185231715, 185233251, 185233251, 185233251, 185233251,
+    185234275, 185234275, 185234275, 185234275, 185234531, 185234531, 185234531, 185234531, 185278563, 185278563, 185279843, 185279843, 185281891, 185281891, 185282147, 185282147,
+    185282403, 185282403, 185283427, 185283427, 185283683, 185283683, 185283939, 185283939, 185284195, 185284195, 185284451, 185284451, 185284707, 185284707, 185284963, 185284963,
+    185285987, 185285987, 185287011, 185287011, 185294691, 185294691, 185295459, 185295459, 185295971, 185295971, 185296483, 185296483, 185296739, 185296739, 185296995, 185296995,
+    185298019, 185298019, 185298275, 185298275, 185298531, 185298531, 185299043, 185299043, 185299555, 185299555, 185300323, 185300323, 185350755, 185352803, 185353059, 185353315,
+    185353571, 185353827, 185354083, 185354339, 185354595, 185354851, 185355107, 185355363, 185355619, 185355875, 185356131, 185356387, 185356643, 185356899, 185357155, 185357411,
+    185357667, 185357923, 185358179, 185358691, 185363043, 185363299, 185364835, 185366115, 185366371, 185366627, 185366883, 185367139, 176488547, 176488547, 176488547, 176488547,
+    185217125, 185217125, 185217125, 185217125, 185217381, 185217381, 185217381, 185217381, 185217637, 185217637, 185217637, 185217637, 185229669, 185229669, 185229669, 185229669,
+    185230181, 185230181, 185230181, 185230181, 185230693, 185230693, 185230693, 185230693, 185231717, 185231717, 185231717, 185231717, 185233253, 185233253, 185233253, 185233253,
+    185234277, 185234277, 185234277, 185234277, 185234533, 185234533, 185234533, 185234533, 185278565, 185278565, 185279845, 185279845, 185281893, 185281893, 185282149, 185282149,
+    185282405, 185282405, 185283429, 185283429, 185283685, 185283685, 185283941, 185283941, 185284197, 185284197, 185284453, 185284453, 185284709, 185284709, 185284965, 185284965,
+    185285989, 185285989, 185287013, 185287013, 185294693, 185294693, 185295461, 185295461, 185295973, 185295973, 185296485, 185296485, 185296741, 185296741, 185296997, 185296997,
+    185298021, 185298021, 185298277, 185298277, 185298533, 185298533, 185299045, 185299045, 185299557, 185299557, 185300325, 185300325, 185350757, 185352805, 185353061, 185353317,
+    185353573, 185353829, 185354085, 185354341, 185354597, 185354853, 185355109, 185355365, 185355621, 185355877, 185356133, 185356389, 185356645, 185356901, 185357157, 185357413,
+    185357669, 185357925, 185358181, 185358693, 185363045, 185363301, 185364837, 185366117, 185366373, 185366629, 185366885, 185367141, 176488549, 176488549, 176488549, 176488549,
+    185217129, 185217129, 185217129, 185217129, 185217385, 185217385, 185217385, 185217385, 185217641, 185217641, 185217641, 185217641, 185229673, 185229673, 185229673, 185229673,
+    185230185, 185230185, 185230185, 185230185, 185230697, 185230697, 185230697, 185230697, 185231721, 185231721, 185231721, 185231721, 185233257, 185233257, 185233257, 185233257,
+    185234281, 185234281, 185234281, 185234281, 185234537, 185234537, 185234537, 185234537, 185278569, 185278569, 185279849, 185279849, 185281897, 185281897, 185282153, 185282153,
+    185282409, 185282409, 185283433, 185283433, 185283689, 185283689, 185283945, 185283945, 185284201, 185284201, 185284457, 185284457, 185284713, 185284713, 185284969, 185284969,
+    185285993, 185285993, 185287017, 185287017, 185294697, 185294697, 185295465, 185295465, 185295977, 185295977, 185296489, 185296489, 185296745, 185296745, 185297001, 185297001,
+    185298025, 185298025, 185298281, 185298281, 185298537, 185298537, 185299049, 185299049, 185299561, 185299561, 185300329, 185300329, 185350761, 185352809, 185353065, 185353321,
+    185353577, 185353833, 185354089, 185354345, 185354601, 185354857, 185355113, 185355369, 185355625, 185355881, 185356137, 185356393, 185356649, 185356905, 185357161, 185357417,
+    185357673, 185357929, 185358185, 185358697, 185363049, 185363305, 185364841, 185366121, 185366377, 185366633, 185366889, 185367145, 176488553, 176488553, 176488553, 176488553,
+    185217135, 185217135, 185217135, 185217135, 185217391, 185217391, 185217391, 185217391, 185217647, 185217647, 185217647, 185217647, 185229679, 185229679, 185229679, 185229679,
+    185230191, 185230191, 185230191, 185230191, 185230703, 185230703, 185230703, 185230703, 185231727, 185231727, 185231727, 185231727, 185233263, 185233263, 185233263, 185233263,
+    185234287, 185234287, 185234287, 185234287, 185234543, 185234543, 185234543, 185234543, 185278575, 185278575, 185279855, 185279855, 185281903, 185281903, 185282159, 185282159,
+    185282415, 185282415, 185283439, 185283439, 185283695, 185283695, 185283951, 185283951, 185284207, 185284207, 185284463, 185284463, 185284719, 185284719, 185284975, 185284975,
+    185285999, 185285999, 185287023, 185287023, 185294703, 185294703, 185295471, 185295471, 185295983, 185295983, 185296495, 185296495, 185296751, 185296751, 185297007, 185297007,
+    185298031, 185298031, 185298287, 185298287, 185298543, 185298543, 185299055, 185299055, 185299567, 185299567, 185300335, 185300335, 185350767, 185352815, 185353071, 185353327,
+    185353583, 185353839, 185354095, 185354351, 185354607, 185354863, 185355119, 185355375, 185355631, 185355887, 185356143, 185356399, 185356655, 185356911, 185357167, 185357423,
+    185357679, 185357935, 185358191, 185358703, 185363055, 185363311, 185364847, 185366127, 185366383, 185366639, 185366895, 185367151, 176488559, 176488559, 176488559, 176488559,
+    185217139, 185217139, 185217139, 185217139, 185217395, 185217395, 185217395, 185217395, 185217651, 185217651, 185217651, 185217651, 185229683, 185229683, 185229683, 185229683,
+    185230195, 185230195, 185230195, 185230195, 185230707, 185230707, 185230707, 185230707, 185231731, 185231731, 185231731, 185231731, 185233267, 185233267, 185233267, 185233267,
+    185234291, 185234291, 185234291, 185234291, 185234547, 185234547, 185234547, 185234547, 185278579, 185278579, 185279859, 185279859, 185281907, 185281907, 185282163, 185282163,
+    185282419, 185282419, 185283443, 185283443, 185283699, 185283699, 185283955, 185283955, 185284211, 185284211, 185284467, 185284467, 185284723, 185284723, 185284979, 185284979,
+    185286003, 185286003, 185287027, 185287027, 185294707, 185294707, 185295475, 185295475, 185295987, 185295987, 185296499, 185296499, 185296755, 185296755, 185297011, 185297011,
+    185298035, 185298035, 185298291, 185298291, 185298547, 185298547, 185299059, 185299059, 185299571, 185299571, 185300339, 185300339, 185350771, 185352819, 185353075, 185353331,
+    185353587, 185353843, 185354099, 185354355, 185354611, 185354867, 185355123, 185355379, 185355635, 185355891, 185356147, 185356403, 185356659, 185356915, 185357171, 185357427,
+    185357683, 185357939, 185358195, 185358707, 185363059, 185363315, 185364851, 185366131, 185366387, 185366643, 185366899, 185367155, 176488563, 176488563, 176488563, 176488563,
+    185217140, 185217140, 185217140, 185217140, 185217396, 185217396, 185217396, 185217396, 185217652, 185217652, 185217652, 185217652, 185229684, 185229684, 185229684, 185229684,
+    185230196, 185230196, 185230196, 185230196, 185230708, 185230708, 185230708, 185230708, 185231732, 185231732, 185231732, 185231732, 185233268, 185233268, 185233268, 185233268,
+    185234292, 185234292, 185234292, 185234292, 185234548, 185234548, 185234548, 185234548, 185278580, 185278580, 185279860, 185279860, 185281908, 185281908, 185282164, 185282164,
+    185282420, 185282420, 185283444, 185283444, 185283700, 185283700, 185283956, 185283956, 185284212, 185284212, 185284468, 185284468, 185284724, 185284724, 185284980, 185284980,
+    185286004, 185286004, 185287028, 185287028, 185294708, 185294708, 185295476, 185295476, 185295988, 185295988, 185296500, 185296500, 185296756, 185296756, 185297012, 185297012,
+    185298036, 185298036, 185298292, 185298292, 185298548, 185298548, 185299060, 185299060, 185299572, 185299572, 185300340, 185300340, 185350772, 185352820, 185353076, 185353332,
+    185353588, 185353844, 185354100, 185354356, 185354612, 185354868, 185355124, 185355380, 185355636, 185355892, 185356148, 185356404, 185356660, 185356916, 185357172, 185357428,
+    185357684, 185357940, 185358196, 185358708, 185363060, 185363316, 185364852, 185366132, 185366388, 185366644, 185366900, 185367156, 176488564, 176488564, 176488564, 176488564,
+    218837024, 218837024, 218837280, 218837280, 218837536, 218837536, 218849568, 218849568, 218850080, 218850080, 218850592, 218850592, 218851616, 218851616, 218853152, 218853152,
+    218854176, 218854176, 218854432, 218854432, 218898464, 218899744, 218901792, 218902048, 218902304, 218903328, 218903584, 218903840, 218904096, 218904352, 218904608, 218904864,
+    218905888, 218906912, 218914592, 218915360, 218915872, 218916384, 218916640, 218916896, 218917920, 218918176, 218918432, 218918944, 218919456, 218920224, 210108448, 210108448,
+    210108448, 210108448, 210108448, 210108448, 210108448, 210108448, 210108448, 210108448, 210108448, 210108448, 210108448, 210108448, 210108448, 210108448, 210108448, 210108448,
+    218837029, 218837029, 218837285, 218837285, 218837541, 218837541, 218849573, 218849573, 218850085, 218850085, 218850597, 218850597, 218851621, 218851621, 218853157, 218853157,
+    218854181, 218854181, 218854437, 218854437, 218898469, 218899749, 218901797, 218902053, 218902309, 218903333, 218903589, 218903845, 218904101, 218904357, 218904613, 218904869,
+    218905893, 218906917, 218914597, 218915365, 218915877, 218916389, 218916645, 218916901, 218917925, 218918181, 218918437, 218918949, 218919461, 218920229, 210108453, 210108453,
+    210108453, 210108453, 210108453, 210108453, 210108453, 210108453, 210108453, 210108453, 210108453, 210108453, 210108453, 210108453, 210108453, 210108453, 210108453, 210108453,
+    218837037, 218837037, 218837293, 218837293, 218837549, 218837549, 218849581, 218849581, 218850093, 218850093, 218850605, 218850605, 218851629, 218851629, 218853165, 218853165,
+    218854189, 218854189, 218854445, 218854445, 218898477, 218899757, 218901805, 218902061, 218902317, 218903341, 218903597, 218903853, 218904109, 218904365, 218904621, 218904877,
+    218905901, 218906925, 218914605, 218915373, 218915885, 218916397, 218916653, 218916909, 218917933, 218918189, 218918445, 218918957, 218919469, 218920237, 210108461, 210108461,
+    210108461, 210108461, 210108461, 210108461, 210108461, 210108461, 210108461, 210108461, 210108461, 210108461, 210108461, 210108461, 210108461, 210108461, 210108461, 210108461,
+    218837038, 218837038, 218837294, 218837294, 218837550, 218837550, 218849582, 218849582, 218850094, 218850094, 218850606, 218850606, 218851630, 218851630, 218853166, 218853166,
+    218854190, 218854190, 218854446, 218854446, 218898478, 218899758, 218901806, 218902062, 218902318, 218903342, 218903598, 218903854, 218904110, 218904366, 218904622, 218904878,
+    218905902, 218906926, 218914606, 218915374, 218915886, 218916398, 218916654, 218916910, 218917934, 218918190, 218918446, 218918958, 218919470, 218920238, 210108462, 210108462,
+    210108462, 210108462, 210108462, 210108462, 210108462, 210108462, 210108462, 210108462, 210108462, 210108462, 210108462, 210108462, 210108462, 210108462, 210108462, 210108462,
+    218837039, 218837039, 218837295, 218837295, 218837551, 218837551, 218849583, 218849583, 218850095, 218850095, 218850607, 218850607, 218851631, 218851631, 218853167, 218853167,
+    218854191, 218854191, 218854447, 218854447, 218898479, 218899759, 218901807, 218902063, 218902319, 218903343, 218903599, 218903855, 218904111, 218904367, 218904623, 218904879,
+    218905903, 218906927, 218914607, 218915375, 218915887, 218916399, 218916655, 218916911, 218917935, 218918191, 218918447, 218918959, 218919471, 218920239, 210108463, 210108463,
+    210108463, 210108463, 210108463, 210108463, 210108463, 210108463, 210108463, 210108463, 210108463, 210108463, 210108463, 210108463, 210108463, 210108463, 210108463, 210108463,
+    218837043, 218837043, 218837299, 218837299, 218837555, 218837555, 218849587, 218849587, 218850099, 218850099, 218850611, 218850611, 218851635, 218851635, 218853171, 218853171,
+    218854195, 218854195, 218854451, 218854451, 218898483, 218899763, 218901811, 218902067, 218902323, 218903347, 218903603, 218903859, 218904115, 218904371, 218904627, 218904883,
+    218905907, 218906931, 218914611, 218915379, 218915891, 218916403, 218916659, 218916915, 218917939, 218918195, 218918451, 218918963, 218919475, 218920243, 210108467, 210108467,
+    210108467, 210108467, 210108467, 210108467, 210108467, 210108467, 210108467, 210108467, 210108467, 210108467, 210108467, 210108467, 210108467, 210108467, 210108467, 210108467,
+    218837044, 218837044, 218837300, 218837300, 218837556, 218837556, 218849588, 218849588, 218850100, 218850100, 218850612, 218850612, 218851636, 218851636, 218853172, 218853172,
+    218854196, 218854196, 218854452, 218854452, 218898484, 218899764, 218901812, 218902068, 218902324, 218903348, 218903604, 218903860, 218904116, 218904372, 218904628, 218904884,
+    218905908, 218906932, 218914612, 218915380, 218915892, 218916404, 218916660, 218916916, 218917940, 218918196, 218918452, 218918964, 218919476, 218920244, 210108468, 210108468,
+    210108468, 210108468, 210108468, 210108468, 210108468, 210108468, 210108468, 210108468, 210108468, 210108468, 210108468, 210108468, 210108468, 210108468, 210108468, 210108468,
+    218837045, 218837045, 218837301, 218837301, 218837557, 218837557, 218849589, 218849589, 218850101, 218850101, 218850613, 218850613, 218851637, 218851637, 218853173, 218853173,
+    218854197, 218854197, 218854453, 218854453, 218898485, 218899765, 218901813, 218902069, 218902325, 218903349, 218903605, 218903861, 218904117, 218904373, 218904629, 218904885,
+    218905909, 218906933, 218914613, 218915381, 218915893, 218916405, 218916661, 218916917, 218917941, 218918197, 218918453, 218918965, 218919477, 218920245, 210108469, 210108469,
+    210108469, 210108469, 210108469, 210108469, 210108469, 210108469, 210108469, 210108469, 210108469, 210108469, 210108469, 210108469, 210108469, 210108469, 210108469, 210108469,
+    218837046, 218837046, 218837302, 218837302, 218837558, 218837558, 218849590, 218849590, 218850102, 218850102, 218850614, 218850614, 218851638, 218851638, 218853174, 218853174,
+    218854198, 218854198, 218854454, 218854454, 218898486, 218899766, 218901814, 218902070, 218902326, 218903350, 218903606, 218903862, 218904118, 218904374, 218904630, 218904886,
+    218905910, 218906934, 218914614, 218915382, 218915894, 218916406, 218916662, 218916918, 218917942, 218918198, 218918454, 218918966, 218919478, 218920246, 210108470, 210108470,
+    210108470, 210108470, 210108470, 210108470, 210108470, 210108470, 210108470, 210108470, 210108470, 210108470, 210108470, 210108470, 210108470, 210108470, 210108470, 210108470,
+    218837047, 218837047, 218837303, 218837303, 218837559, 218837559, 218849591, 218849591, 218850103, 218850103, 218850615, 218850615, 218851639, 218851639, 218853175, 218853175,
+    218854199, 218854199, 218854455, 218854455, 218898487, 218899767, 218901815, 218902071, 218902327, 218903351, 218903607, 218903863, 218904119, 218904375, 218904631, 218904887,
+    218905911, 218906935, 218914615, 218915383, 218915895, 218916407, 218916663, 218916919, 218917943, 218918199, 218918455, 218918967, 218919479, 218920247, 210108471, 210108471,
+    210108471, 210108471, 210108471, 210108471, 210108471, 210108471, 210108471, 210108471, 210108471, 210108471, 210108471, 210108471, 210108471, 210108471, 210108471, 210108471,
+    218837048, 218837048, 218837304, 218837304, 218837560, 218837560, 218849592, 218849592, 218850104, 218850104, 218850616, 218850616, 218851640, 218851640, 218853176, 218853176,
+    218854200, 218854200, 218854456, 218854456, 218898488, 218899768, 218901816, 218902072, 218902328, 218903352, 218903608, 218903864, 218904120, 218904376, 218904632, 218904888,
+    218905912, 218906936, 218914616, 218915384, 218915896, 218916408, 218916664, 218916920, 218917944, 218918200, 218918456, 218918968, 218919480, 218920248, 210108472, 210108472,
+    210108472, 210108472, 210108472, 210108472, 210108472, 210108472, 210108472, 210108472, 210108472, 210108472, 210108472, 210108472, 210108472, 210108472, 210108472, 210108472,
+    218837049, 218837049, 218837305, 218837305, 218837561, 218837561, 218849593, 218849593, 218850105, 218850105, 218850617, 218850617, 218851641, 218851641, 218853177, 218853177,
+    218854201, 218854201, 218854457, 218854457, 218898489, 218899769, 218901817, 218902073, 218902329, 218903353, 218903609, 218903865, 218904121, 218904377, 218904633, 218904889,
+    218905913, 218906937, 218914617, 218915385, 218915897, 218916409, 218916665, 218916921, 218917945, 218918201, 218918457, 218918969, 218919481, 218920249, 210108473, 210108473,
+    210108473, 210108473, 210108473, 210108473, 210108473, 210108473, 210108473, 210108473, 210108473, 210108473, 210108473, 210108473, 210108473, 210108473, 210108473, 210108473,
+    218837053, 218837053, 218837309, 218837309, 218837565, 218837565, 218849597, 218849597, 218850109, 218850109, 218850621, 218850621, 218851645, 218851645, 218853181, 218853181,
+    218854205, 218854205, 218854461, 218854461, 218898493, 218899773, 218901821, 218902077, 218902333, 218903357, 218903613, 218903869, 218904125, 218904381, 218904637, 218904893,
+    218905917, 218906941, 218914621, 218915389, 218915901, 218916413, 218916669, 218916925, 218917949, 218918205, 218918461, 218918973, 218919485, 218920253, 210108477, 210108477,
+    210108477, 210108477, 210108477, 210108477, 210108477, 210108477, 210108477, 210108477, 210108477, 210108477, 210108477, 210108477, 210108477, 210108477, 210108477, 210108477,
+    218837057, 218837057, 218837313, 218837313, 218837569, 218837569, 218849601, 218849601, 218850113, 218850113, 218850625, 218850625, 218851649, 218851649, 218853185, 218853185,
+    218854209, 218854209, 218854465, 218854465, 218898497, 218899777, 218901825, 218902081, 218902337, 218903361, 218903617, 218903873, 218904129, 218904385, 218904641, 218904897,
+    218905921, 218906945, 218914625, 218915393, 218915905, 218916417, 218916673, 218916929, 218917953, 218918209, 218918465, 218918977, 218919489, 218920257, 210108481, 210108481,
+    210108481, 210108481, 210108481, 210108481, 210108481, 210108481, 210108481, 210108481, 210108481, 210108481, 210108481, 210108481, 210108481, 210108481, 210108481, 210108481,
+    218837087, 218837087, 218837343, 218837343, 218837599, 218837599, 218849631, 218849631, 218850143, 218850143, 218850655, 218850655, 218851679, 218851679, 218853215, 218853215,
+    218854239, 218854239, 218854495, 218854495, 218898527, 218899807, 218901855, 218902111, 218902367, 218903391, 218903647, 218903903, 218904159, 218904415, 218904671, 218904927,
+    218905951, 218906975, 218914655, 218915423, 218915935, 218916447, 218916703, 218916959, 218917983, 218918239, 218918495, 218919007, 218919519, 218920287, 210108511, 210108511,
+    210108511, 210108511, 210108511, 210108511, 210108511, 210108511, 210108511, 210108511, 210108511, 210108511, 210108511, 210108511, 210108511, 210108511, 210108511, 210108511,
+    218837090, 218837090, 218837346, 218837346, 218837602, 218837602, 218849634, 218849634, 218850146, 218850146, 218850658, 218850658, 218851682, 218851682, 218853218, 218853218,
+    218854242, 218854242, 218854498, 218854498, 218898530, 218899810, 218901858, 218902114, 218902370, 218903394, 218903650, 218903906, 218904162, 218904418, 218904674, 218904930,
+    218905954, 218906978, 218914658, 218915426, 218915938, 218916450, 218916706, 218916962, 218917986, 218918242, 218918498, 218919010, 218919522, 218920290, 210108514, 210108514,
+    210108514, 210108514, 210108514, 210108514, 210108514, 210108514, 210108514, 210108514, 210108514, 210108514, 210108514, 210108514, 210108514, 210108514, 210108514, 210108514,
+    218837092, 218837092, 218837348, 218837348, 218837604, 218837604, 218849636, 218849636, 218850148, 218850148, 218850660, 218850660, 218851684, 218851684, 218853220, 218853220,
+    218854244, 218854244, 218854500, 218854500, 218898532, 218899812, 218901860, 218902116, 218902372, 218903396, 218903652, 218903908, 218904164, 218904420, 218904676, 218904932,
+    218905956, 218906980, 218914660, 218915428, 218915940, 218916452, 218916708, 218916964, 218917988, 218918244, 218918500, 218919012, 218919524, 218920292, 210108516, 210108516,
+    210108516, 210108516, 210108516, 210108516, 210108516, 210108516, 210108516, 210108516, 210108516, 210108516, 210108516, 210108516, 210108516, 210108516, 210108516, 210108516,
+    218837094, 218837094, 218837350, 218837350, 218837606, 218837606, 218849638, 218849638, 218850150, 218850150, 218850662, 218850662, 218851686, 218851686, 218853222, 218853222,
+    218854246, 218854246, 218854502, 218854502, 218898534, 218899814, 218901862, 218902118, 218902374, 218903398, 218903654, 218903910, 218904166, 218904422, 218904678, 218904934,
+    218905958, 218906982, 218914662, 218915430, 218915942, 218916454, 218916710, 218916966, 218917990, 218918246, 218918502, 218919014, 218919526, 218920294, 210108518, 210108518,
+    210108518, 210108518, 210108518, 210108518, 210108518, 210108518, 210108518, 210108518, 210108518, 210108518, 210108518, 210108518, 210108518, 210108518, 210108518, 210108518,
+    218837095, 218837095, 218837351, 218837351, 218837607, 218837607, 218849639, 218849639, 218850151, 218850151, 218850663, 218850663, 218851687, 218851687, 218853223, 218853223,
+    218854247, 218854247, 218854503, 218854503, 218898535, 218899815, 218901863, 218902119, 218902375, 218903399, 218903655, 218903911, 218904167, 218904423, 218904679, 218904935,
+    218905959, 218906983, 218914663, 218915431, 218915943, 218916455, 218916711, 218916967, 218917991, 218918247, 218918503, 218919015, 218919527, 218920295, 210108519, 210108519,
+    210108519, 210108519, 210108519, 210108519, 210108519, 210108519, 210108519, 210108519, 210108519, 210108519, 210108519, 210108519, 210108519, 210108519, 210108519, 210108519,
+    218837096, 218837096, 218837352, 218837352, 218837608, 218837608, 218849640, 218849640, 218850152, 218850152, 218850664, 218850664, 218851688, 218851688, 218853224, 218853224,
+    218854248, 218854248, 218854504, 218854504, 218898536, 218899816, 218901864, 218902120, 218902376, 218903400, 218903656, 218903912, 218904168, 218904424, 218904680, 218904936,
+    218905960, 218906984, 218914664, 218915432, 218915944, 218916456, 218916712, 218916968, 218917992, 218918248, 218918504, 218919016, 218919528, 218920296, 210108520, 210108520,
+    210108520, 210108520, 210108520, 210108520, 210108520, 210108520, 210108520, 210108520, 210108520, 210108520, 210108520, 210108520, 210108520, 210108520, 210108520, 210108520,
+    218837100, 218837100, 218837356, 218837356, 218837612, 218837612, 218849644, 218849644, 218850156, 218850156, 218850668, 218850668, 218851692, 218851692, 218853228, 218853228,
+    218854252, 218854252, 218854508, 218854508, 218898540, 218899820, 218901868, 218902124, 218902380, 218903404, 218903660, 218903916, 218904172, 218904428, 218904684, 218904940,
+    218905964, 218906988, 218914668, 218915436, 218915948, 218916460, 218916716, 218916972, 218917996, 218918252, 218918508, 218919020, 218919532, 218920300, 210108524, 210108524,
+    210108524, 210108524, 210108524, 210108524, 210108524, 210108524, 210108524, 210108524, 210108524, 210108524, 210108524, 210108524, 210108524, 210108524, 210108524, 210108524,
+    218837101, 218837101, 218837357, 218837357, 218837613, 218837613, 218849645, 218849645, 218850157, 218850157, 218850669, 218850669, 218851693, 218851693, 218853229, 218853229,
+    218854253, 218854253, 218854509, 218854509, 218898541, 218899821, 218901869, 218902125, 218902381, 218903405, 218903661, 218903917, 218904173, 218904429, 218904685, 218904941,
+    218905965, 218906989, 218914669, 218915437, 218915949, 218916461, 218916717, 218916973, 218917997, 218918253, 218918509, 218919021, 218919533, 218920301, 210108525, 210108525,
+    210108525, 210108525, 210108525, 210108525, 210108525, 210108525, 210108525, 210108525, 210108525, 210108525, 210108525, 210108525, 210108525, 210108525, 210108525, 210108525,
+    218837102, 218837102, 218837358, 218837358, 218837614, 218837614, 218849646, 218849646, 218850158, 218850158, 218850670, 218850670, 218851694, 218851694, 218853230, 218853230,
+    218854254, 218854254, 218854510, 218854510, 218898542, 218899822, 218901870, 218902126, 218902382, 218903406, 218903662, 218903918, 218904174, 218904430, 218904686, 218904942,
+    218905966, 218906990, 218914670, 218915438, 218915950, 218916462, 218916718, 218916974, 218917998, 218918254, 218918510, 218919022, 218919534, 218920302, 210108526, 210108526,
+    210108526, 210108526, 210108526, 210108526, 210108526, 210108526, 210108526, 210108526, 210108526, 210108526, 210108526, 210108526, 210108526, 210108526, 210108526, 210108526,
+    218837104, 218837104, 218837360, 218837360, 218837616, 218837616, 218849648, 218849648, 218850160, 218850160, 218850672, 218850672, 218851696, 218851696, 218853232, 218853232,
+    218854256, 218854256, 218854512, 218854512, 218898544, 218899824, 218901872, 218902128, 218902384, 218903408, 218903664, 218903920, 218904176, 218904432, 218904688, 218904944,
+    218905968, 218906992, 218914672, 218915440, 218915952, 218916464, 218916720, 218916976, 218918000, 218918256, 218918512, 218919024, 218919536, 218920304, 210108528, 210108528,
+    210108528, 210108528, 210108528, 210108528, 210108528, 210108528, 210108528, 210108528, 210108528, 210108528, 210108528, 210108528, 210108528, 210108528, 210108528, 210108528,
+    218837106, 218837106, 218837362, 218837362, 218837618, 218837618, 218849650, 218849650, 218850162, 218850162, 218850674, 218850674, 218851698, 218851698, 218853234, 218853234,
+    218854258, 218854258, 218854514, 218854514, 218898546, 218899826, 218901874, 218902130, 218902386, 218903410, 218903666, 218903922, 218904178, 218904434, 218904690, 218904946,
+    218905970, 218906994, 218914674, 218915442, 218915954, 218916466, 218916722, 218916978, 218918002, 218918258, 218918514, 218919026, 218919538, 218920306, 210108530, 210108530,
+    210108530, 210108530, 210108530, 210108530, 210108530, 210108530, 210108530, 210108530, 210108530, 210108530, 210108530, 210108530, 210108530, 210108530, 210108530, 210108530,
+    218837109, 218837109, 218837365, 218837365, 218837621, 218837621, 218849653, 218849653, 218850165, 218850165, 218850677, 218850677, 218851701, 218851701, 218853237, 218853237,
+    218854261, 218854261, 218854517, 218854517, 218898549, 218899829, 218901877, 218902133, 218902389, 218903413, 218903669, 218903925, 218904181, 218904437, 218904693, 218904949,
+    218905973, 218906997, 218914677, 218915445, 218915957, 218916469, 218916725, 218916981, 218918005, 218918261, 218918517, 218919029, 218919541, 218920309, 210108533, 210108533,
+    210108533, 210108533, 210108533, 210108533, 210108533, 210108533, 210108533, 210108533, 210108533, 210108533, 210108533, 210108533, 210108533, 210108533, 210108533, 210108533,
+    252457018, 252457274, 252457530, 252469562, 252470074, 252470586, 252471610, 252473146, 252474170, 252474426, 243728442, 243728442, 243728442, 243728442, 243728442, 243728442,
+    243728442, 243728442, 243728442, 243728442, 243728442, 243728442, 243728442, 243728442, 243728442, 243728442, 243728442, 243728442, 243728442, 243728442, 243728442, 243728442,
+    252457026, 252457282, 252457538, 252469570, 252470082, 252470594, 252471618, 252473154, 252474178, 252474434, 243728450, 243728450, 243728450, 243728450, 243728450, 243728450,
+    243728450, 243728450, 243728450, 243728450, 243728450, 243728450, 243728450, 243728450, 243728450, 243728450, 243728450, 243728450, 243728450, 243728450, 243728450, 243728450,
+    252457027, 252457283, 252457539, 252469571, 252470083, 252470595, 252471619, 252473155, 252474179, 252474435, 243728451, 243728451, 243728451, 243728451, 243728451, 243728451,
+    243728451, 243728451, 243728451, 243728451, 243728451, 243728451, 243728451, 243728451, 243728451, 243728451, 243728451, 243728451, 243728451, 243728451, 243728451, 243728451,
+    252457028, 252457284, 252457540, 252469572, 252470084, 252470596, 252471620, 252473156, 252474180, 252474436, 243728452, 243728452, 243728452, 243728452, 243728452, 243728452,
+    243728452, 243728452, 243728452, 243728452, 243728452, 243728452, 243728452, 243728452, 243728452, 243728452, 243728452, 243728452, 243728452, 243728452, 243728452, 243728452,
+    252457029, 252457285, 252457541, 252469573, 252470085, 252470597, 252471621, 252473157, 252474181, 252474437, 243728453, 243728453, 243728453, 243728453, 243728453, 243728453,
+    243728453, 243728453, 243728453, 243728453, 243728453, 243728453, 243728453, 243728453, 243728453, 243728453, 243728453, 243728453, 243728453, 243728453, 243728453, 243728453,
+    252457030, 252457286, 252457542, 252469574, 252470086, 252470598, 252471622, 252473158, 252474182, 252474438, 243728454, 243728454, 243728454, 243728454, 243728454, 243728454,
+    243728454, 243728454, 243728454, 243728454, 243728454, 243728454, 243728454, 243728454, 243728454, 243728454, 243728454, 243728454, 243728454, 243728454, 243728454, 243728454,
+    252457031, 252457287, 252457543, 252469575, 252470087, 252470599, 252471623, 252473159, 252474183, 252474439, 243728455, 243728455, 243728455, 243728455, 243728455, 243728455,
+    243728455, 243728455, 243728455, 243728455, 243728455, 243728455, 243728455, 243728455, 243728455, 243728455, 243728455, 243728455, 243728455, 243728455, 243728455, 243728455,
+    252457032, 252457288, 252457544, 252469576, 252470088, 252470600, 252471624, 252473160, 252474184, 252474440, 243728456, 243728456, 243728456, 243728456, 243728456, 243728456,
+    243728456, 243728456, 243728456, 243728456, 243728456, 243728456, 243728456, 243728456, 243728456, 243728456, 243728456, 243728456, 243728456, 243728456, 243728456, 243728456,
+    252457033, 252457289, 252457545, 252469577, 252470089, 252470601, 252471625, 252473161, 252474185, 252474441, 243728457, 243728457, 243728457, 243728457, 243728457, 243728457,
+    243728457, 243728457, 243728457, 243728457, 243728457, 243728457, 243728457, 243728457, 243728457, 243728457, 243728457, 243728457, 243728457, 243728457, 243728457, 243728457,
+    252457034, 252457290, 252457546, 252469578, 252470090, 252470602, 252471626, 252473162, 252474186, 252474442, 243728458, 243728458, 243728458, 243728458, 243728458, 243728458,
+    243728458, 243728458, 243728458, 243728458, 243728458, 243728458, 243728458, 243728458, 243728458, 243728458, 243728458, 243728458, 243728458, 243728458, 243728458, 243728458,
+    252457035, 252457291, 252457547, 252469579, 252470091, 252470603, 252471627, 252473163, 252474187, 252474443, 243728459, 243728459, 243728459, 243728459, 243728459, 243728459,
+    243728459, 243728459, 243728459, 243728459, 243728459, 243728459, 243728459, 243728459, 243728459, 243728459, 243728459, 243728459, 243728459, 243728459, 243728459, 243728459,
+    252457036, 252457292, 252457548, 252469580, 252470092, 252470604, 252471628, 252473164, 252474188, 252474444, 243728460, 243728460, 243728460, 243728460, 243728460, 243728460,
+    243728460, 243728460, 243728460, 243728460, 243728460, 243728460, 243728460, 243728460, 243728460, 243728460, 243728460, 243728460, 243728460, 243728460, 243728460, 243728460,
+    252457037, 252457293, 252457549, 252469581, 252470093, 252470605, 252471629, 252473165, 252474189, 252474445, 243728461, 243728461, 243728461, 243728461, 243728461, 243728461,
+    243728461, 243728461, 243728461, 243728461, 243728461, 243728461, 243728461, 243728461, 243728461, 243728461, 243728461, 243728461, 243728461, 243728461, 243728461, 243728461,
+    252457038, 252457294, 252457550, 252469582, 252470094, 252470606, 252471630, 252473166, 252474190, 252474446, 243728462, 243728462, 243728462, 243728462, 243728462, 243728462,
+    243728462, 243728462, 243728462, 243728462, 243728462, 243728462, 243728462, 243728462, 243728462, 243728462, 243728462, 243728462, 243728462, 243728462, 243728462, 243728462,
+    252457039, 252457295, 252457551, 252469583, 252470095, 252470607, 252471631, 252473167, 252474191, 252474447, 243728463, 243728463, 243728463, 243728463, 243728463, 243728463,
+    243728463, 243728463, 243728463, 243728463, 243728463, 243728463, 243728463, 243728463, 243728463, 243728463, 243728463, 243728463, 243728463, 243728463, 243728463, 243728463,
+    252457040, 252457296, 252457552, 252469584, 252470096, 252470608, 252471632, 252473168, 252474192, 252474448, 243728464, 243728464, 243728464, 243728464, 243728464, 243728464,
+    243728464, 243728464, 243728464, 243728464, 243728464, 243728464, 243728464, 243728464, 243728464, 243728464, 243728464, 243728464, 243728464, 243728464, 243728464, 243728464,
+    252457041, 252457297, 252457553, 252469585, 252470097, 252470609, 252471633, 252473169, 252474193, 252474449, 243728465, 243728465, 243728465, 243728465, 243728465, 243728465,
+    243728465, 243728465, 243728465, 243728465, 243728465, 243728465, 243728465, 243728465, 243728465, 243728465, 243728465, 243728465, 243728465, 243728465, 243728465, 243728465,
+    252457042, 252457298, 252457554, 252469586, 252470098, 252470610, 252471634, 252473170, 252474194, 252474450, 243728466, 243728466, 243728466, 243728466, 243728466, 243728466,
+    243728466, 243728466, 243728466, 243728466, 243728466, 243728466, 243728466, 243728466, 243728466, 243728466, 243728466, 243728466, 243728466, 243728466, 243728466, 243728466,
+    252457043, 252457299, 252457555, 252469587, 252470099, 252470611, 252471635, 252473171, 252474195, 252474451, 243728467, 243728467, 243728467, 243728467, 243728467, 243728467,
+    243728467, 243728467, 243728467, 243728467, 243728467, 243728467, 243728467, 243728467, 243728467, 243728467, 243728467, 243728467, 243728467, 243728467, 243728467, 243728467,
+    252457044, 252457300, 252457556, 252469588, 252470100, 252470612, 252471636, 252473172, 252474196, 252474452, 243728468, 243728468, 243728468, 243728468, 243728468, 243728468,
+    243728468, 243728468, 243728468, 243728468, 243728468, 243728468, 243728468, 243728468, 243728468, 243728468, 243728468, 243728468, 243728468, 243728468, 243728468, 243728468,
+    252457045, 252457301, 252457557, 252469589, 252470101, 252470613, 252471637, 252473173, 252474197, 252474453, 243728469, 243728469, 243728469, 243728469, 243728469, 243728469,
+    243728469, 243728469, 243728469, 243728469, 243728469, 243728469, 243728469, 243728469, 243728469, 243728469, 243728469, 243728469, 243728469, 243728469, 243728469, 243728469,
+    252457046, 252457302, 252457558, 252469590, 252470102, 252470614, 252471638, 252473174, 252474198, 252474454, 243728470, 243728470, 243728470, 243728470, 243728470, 243728470,
+    243728470, 243728470, 243728470, 243728470, 243728470, 243728470, 243728470, 243728470, 243728470, 243728470, 243728470, 243728470, 243728470, 243728470, 243728470, 243728470,
+    252457047, 252457303, 252457559, 252469591, 252470103, 252470615, 252471639, 252473175, 252474199, 252474455, 243728471, 243728471, 243728471, 243728471, 243728471, 243728471,
+    243728471, 243728471, 243728471, 243728471, 243728471, 243728471, 243728471, 243728471, 243728471, 243728471, 243728471, 243728471, 243728471, 243728471, 243728471, 243728471,
+    252457049, 252457305, 252457561, 252469593, 252470105, 252470617, 252471641, 252473177, 252474201, 252474457, 243728473, 243728473, 243728473, 243728473, 243728473, 243728473,
+    243728473, 243728473, 243728473, 243728473, 243728473, 243728473, 243728473, 243728473, 243728473, 243728473, 243728473, 243728473, 243728473, 243728473, 243728473, 243728473,
+    252457066, 252457322, 252457578, 252469610, 252470122, 252470634, 252471658, 252473194, 252474218, 252474474, 243728490, 243728490, 243728490, 243728490, 243728490, 243728490,
+    243728490, 243728490, 243728490, 243728490, 243728490, 243728490, 243728490, 243728490, 243728490, 243728490, 243728490, 243728490, 243728490, 243728490, 243728490, 243728490,
+    252457067, 252457323, 252457579, 252469611, 252470123, 252470635, 252471659, 252473195, 252474219, 252474475, 243728491, 243728491, 243728491, 243728491, 243728491, 243728491,
+    243728491, 243728491, 243728491, 243728491, 243728491, 243728491, 243728491, 243728491, 243728491, 243728491, 243728491, 243728491, 243728491, 243728491, 243728491, 243728491,
+    252457073, 252457329, 252457585, 252469617, 252470129, 252470641, 252471665, 252473201, 252474225, 252474481, 243728497, 243728497, 243728497, 243728497, 243728497, 243728497,
+    243728497, 243728497, 243728497, 243728497, 243728497, 243728497, 243728497, 243728497, 243728497, 243728497, 243728497, 243728497, 243728497, 243728497, 243728497, 243728497,
+    252457078, 252457334, 252457590, 252469622, 252470134, 252470646, 252471670, 252473206, 252474230, 252474486, 243728502, 243728502, 243728502, 243728502, 243728502, 243728502,
+    243728502, 243728502, 243728502, 243728502, 243728502, 243728502, 243728502, 243728502, 243728502, 243728502, 243728502, 243728502, 243728502, 243728502, 243728502, 243728502,
+    252457079, 252457335, 252457591, 252469623, 252470135, 252470647, 252471671, 252473207, 252474231, 252474487, 243728503, 243728503, 243728503, 243728503, 243728503, 243728503,
+    243728503, 243728503, 243728503, 243728503, 243728503, 243728503, 243728503, 243728503, 243728503, 243728503, 243728503, 243728503, 243728503, 243728503, 243728503, 243728503,
+    252457080, 252457336, 252457592, 252469624, 252470136, 252470648, 252471672, 252473208, 252474232, 252474488, 243728504, 243728504, 243728504, 243728504, 243728504, 243728504,
+    243728504, 243728504, 243728504, 243728504, 243728504, 243728504, 243728504, 243728504, 243728504, 243728504, 243728504, 243728504, 243728504, 243728504, 243728504, 243728504,
+    252457081, 252457337, 252457593, 252469625, 252470137, 252470649, 252471673, 252473209, 252474233, 252474489, 243728505, 243728505, 243728505, 243728505, 243728505, 243728505,
+    243728505, 243728505, 243728505, 243728505, 243728505, 243728505, 243728505, 243728505, 243728505, 243728505, 243728505, 243728505, 243728505, 243728505, 243728505, 243728505,
+    252457082, 252457338, 252457594, 252469626, 252470138, 252470650, 252471674, 252473210, 252474234, 252474490, 243728506, 243728506, 243728506, 243728506, 243728506, 243728506,
+    243728506, 243728506, 243728506, 243728506, 243728506, 243728506, 243728506, 243728506, 243728506, 243728506, 243728506, 243728506, 243728506, 243728506, 243728506, 243728506,
+    277348390, 277348390, 277348390, 277348390, 277348390, 277348390, 277348390, 277348390, 277348390, 277348390, 277348390, 277348390, 277348390, 277348390, 277348390, 277348390,
+    277348394, 277348394, 277348394, 277348394, 277348394, 277348394, 277348394, 277348394, 277348394, 277348394, 277348394, 277348394, 277348394, 277348394, 277348394, 277348394,
+    277348396, 277348396, 277348396, 277348396, 277348396, 277348396, 277348396, 277348396, 277348396, 277348396, 277348396, 277348396, 277348396, 277348396, 277348396, 277348396,
+    277348411, 277348411, 277348411, 277348411, 277348411, 277348411, 277348411, 277348411, 277348411, 277348411, 277348411, 277348411, 277348411, 277348411, 277348411, 277348411,
+    277348440, 277348440, 277348440, 277348440, 277348440, 277348440, 277348440, 277348440, 277348440, 277348440, 277348440, 277348440, 277348440, 277348440, 277348440, 277348440,
+    277348442, 277348442, 277348442, 277348442, 277348442, 277348442, 277348442, 277348442, 277348442, 277348442, 277348442, 277348442, 277348442, 277348442, 277348442, 277348442,
+    344588321, 344588321, 344588321, 344588321, 344588322, 344588322, 344588322, 344588322, 344588328, 344588328, 344588328, 344588328, 344588329, 344588329, 344588329, 344588329,
+    344588351, 344588351, 344588351, 344588351, 378208295, 378208295, 378208299, 378208299, 378208380, 378208380, 411828259, 411828286, 0, 0, 0, 0,
+]
+priv const HPACK_HUFF_LONG_LIM: [u32; 16] = [
+    0xfff00000u32, 0xfff80000u32, 0xfffe0000u32, 0xfffe6000u32, 0xfffee000u32, 0xffff4800u32, 0xffffb000u32, 0xffffea00u32,
+    0xfffff600u32, 0xfffff800u32, 0xfffffbc0u32, 0xfffffe20u32, 0xfffffff0u32, 0xfffffffcu32, 0xfffffffcu32, 0xfffffffcu32,
+]
+priv const HPACK_HUFF_LONG_LEN: [u8; 16] = [13u8, 14u8, 15u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8, 27u8, 28u8, 30u8, 30u8, 30u8]
+priv const HPACK_HUFF_LONG_FIRST: [u32; 16] = [
+    0x00001ff8u32, 0x00003ffcu32, 0x00007ffcu32, 0x0007fff0u32, 0x000fffe6u32, 0x001fffdcu32, 0x003fffd2u32, 0x007fffd8u32,
+    0x00ffffeau32, 0x01ffffecu32, 0x03ffffe0u32, 0x07ffffdeu32, 0x0fffffe2u32, 0x3ffffffcu32, 0x00000000u32, 0x00000000u32,
+]
+priv const HPACK_HUFF_LONG_OFF: [u8; 16] = [0u8, 6u8, 8u8, 11u8, 14u8, 22u8, 35u8, 61u8, 90u8, 102u8, 106u8, 121u8, 140u8, 169u8, 0u8, 0u8]
+priv const HPACK_HUFF_LONG_SYM: [u8; 172] = [
+    0u8, 36u8, 64u8, 91u8, 93u8, 126u8, 94u8, 125u8, 60u8, 96u8, 123u8, 92u8, 195u8, 208u8, 128u8, 130u8,
+    131u8, 162u8, 184u8, 194u8, 224u8, 226u8, 153u8, 161u8, 167u8, 172u8, 176u8, 177u8, 179u8, 209u8, 216u8, 217u8,
+    227u8, 229u8, 230u8, 129u8, 132u8, 133u8, 134u8, 136u8, 146u8, 154u8, 156u8, 160u8, 163u8, 164u8, 169u8, 170u8,
+    173u8, 178u8, 181u8, 185u8, 186u8, 187u8, 189u8, 190u8, 196u8, 198u8, 228u8, 232u8, 233u8, 1u8, 135u8, 137u8,
+    138u8, 139u8, 140u8, 141u8, 143u8, 147u8, 149u8, 150u8, 151u8, 152u8, 155u8, 157u8, 158u8, 165u8, 166u8, 168u8,
+    174u8, 175u8, 180u8, 182u8, 183u8, 188u8, 191u8, 197u8, 231u8, 239u8, 9u8, 142u8, 144u8, 145u8, 148u8, 159u8,
+    171u8, 206u8, 215u8, 225u8, 236u8, 237u8, 199u8, 207u8, 234u8, 235u8, 192u8, 193u8, 200u8, 201u8, 202u8, 205u8,
+    210u8, 213u8, 218u8, 219u8, 238u8, 240u8, 242u8, 243u8, 255u8, 203u8, 204u8, 211u8, 212u8, 214u8, 221u8, 222u8,
+    223u8, 241u8, 244u8, 245u8, 246u8, 247u8, 248u8, 250u8, 251u8, 252u8, 253u8, 254u8, 2u8, 3u8, 4u8, 5u8,
+    6u8, 7u8, 8u8, 11u8, 12u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 23u8, 24u8, 25u8,
+    26u8, 27u8, 28u8, 29u8, 30u8, 31u8, 127u8, 220u8, 249u8, 10u8, 13u8, 22u8,
+]

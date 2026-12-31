@@ -1,0 +1,54 @@
+namespace server
+
+test "two failed dispatch writes recover one accepted follower after restart without replaying a prompt" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("receipts")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let root = "${temporary_prefix()}receipt-project"
+        let config = Access { port:0,token:"",root:root.clone(),upstream:1,profile:profile(path,root),managed:true,server_id:"test" }
+        assert(valid_profile(config))
+        let scope = ocdispatch.Scope { caller:.Plugin,session:"ses_parent",directory:root.clone(),project:"repo",allowed:true,now:10 }
+        let plan = ocdispatch.plan(scope,"session.create",std.json.Value.parse(r#"{"prompt":"do","ownWork":true}"#)?)
+        let receipt = std.json.Value.parse("{\"sessionId\":\"ses_child\",\"directory\":${std.json.encode(root)},\"promptDispatched\":true,\"dispatchedAsCommand\":false,\"baselineIdleRecordId\":\"idle_before\"}")?
+        {
+            let first = result_owner(config)?
+            defer release_results(move first)
+            assert(first.file.journal.register(plan,receipt).status == 200)
+            assert(first.file.journal.track("ses_parent","ses_child",.Some(ocdispatch.Provider { assignment:"do",progress:10 })))
+            // Obstruct just the primary path after Core accepted the prompt.
+            std.sys.Fs.make_dir_all("$path/$RESULTS")?
+            assert(!save_results(mut first,config) && !save_results(mut first,config))
+            assert(defer_registration(first,config,"ses_parent","ses_child",10))
+            std.sys.Fs.rename("$path/$RESULTS","$path/obstruction")?
+        }
+        let members: Set<str> = Set.new()
+        assert(members.insert("ses_child"))
+        let saved = {
+            let restart = result_owner(config)?
+            defer release_results(move restart)
+            let waits = restart.file.journal.standing("ses_parent",members) ?? fail std.NotFound {}
+            let row = waits.get("waits")?.at(0)?
+            assert(queue_flag(row,"deliveryProblem") && queue_value(row,"dispatchedAt").as_u64() == .Some(10))
+            let delta = restart.receipts.clone()
+            assert(save_results(mut restart,config))
+            assert(result_raw(restart.dir,RECEIPTS) == .Some(""))
+            // Simulate process loss between journal rename and delta removal.
+            assert(checkpoint(restart.dir,config,RECEIPTS,"",delta))
+            restart.original.clone()
+        }
+        let recovered = result_owner(config)?
+        defer release_results(move recovered)
+        assert(recovered.original == saved)
+        let entries = recovered.file.journal.pending()
+        assert(entries.len() == 1 && entries[0].cursor == "idle_before")
+        let p = entries[0].provider ?? fail std.NotFound {}
+        assert(p.assignment == "do" && p.prompt == "")
+        let waits = recovered.file.journal.standing("ses_parent",members) ?? fail std.NotFound {}
+        assert(waits.get("waits")?.len() == 0)
+    }
+}

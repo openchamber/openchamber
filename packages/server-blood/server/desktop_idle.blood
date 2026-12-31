@@ -1,0 +1,122 @@
+namespace server
+
+// Quit can run after the last work stream closes. Read Core on the worker
+// and keep both session samples across the independent background job read.
+priv fn idle_core(config: Access, path: str, jobs: bool = false) -> Option<std.json.Value>
+    needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let .Some(reply) = queue_fetch(config,path,.None,1500) else { return .None }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? .Null
+    if jobs && reply.status == 404 && doc.get_view("_tag").is_none() { return try std.json.Value.parse("[]") }
+    if reply.status != 200 || (doc.get("partial") ?? .Bool(false)) != .Bool(false) ||
+        (doc.get("complete") ?? .Bool(true)) != .Bool(true) || doc.get_view("cursor").is_some() { return .None }
+    .Some(doc.get("data") ?? doc.clone())
+}
+
+priv fn idle_sessions(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<ocdesk.Sessions>
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let .Some(active) = idle_core(config,"/api/session/active") else { return .None }
+    let .Object { keys, .. } = active else { return .None }
+    let rows: Vec<ocdesk.Session> = []
+    for i in 0..keys.len() {
+        let id = keys.get(i).clone()
+        if !safe_id(id) || !(active.get(id) ?? .Null).is_object() { return .None }
+        rows.push(ocdesk.Session { id: id.clone(), busy_phase: true })
+    }
+    for path in ["/api/permission/request","/api/form"] {
+        let .Some(items) = idle_core(config,path) else { return .None }
+        if !items.is_array() { return .None }
+        for i in 0..items.len() {
+            let .Some(item) = items.at_view(i) else { return .None }
+            let id = field_text(item,"sessionID")
+            if !safe_id(id) { return .None }
+            rows.push(ocdesk.Session { id, permissions: path == "/api/permission/request", forms: path == "/api/form" })
+        }
+    }
+    let snapshot = pages.with_mutex { mut p => p.activity.sessions_json(machine_time(),ocsync.Query {}) }
+    let doc = std.json.Value.parse(snapshot) ?? return .None
+    let pending = doc.get("pending") ?? return .None
+    let .Object { keys: ids, .. } = pending else { return .None }
+    for j in 0..ids.len() {
+        let id = ids.get(j).clone()
+        let open = (pending.get(id) ?? .Null).get("pages") ?? return .None
+        let calls: Vec<str> = []
+        for i in 0..open.len() { calls.push(field_text(open.at(i) ?? .Null,"id")) }
+        if !calls.is_empty() { rows.push(ocdesk.Session { id: id.clone(), pages: calls }) }
+    }
+    .Some(ocdesk.Sessions { readable: true, rows })
+}
+
+priv fn idle_queue(q: QueueOwner, mut input: ocdesk.Snapshot) {
+    if !q.ready || q.stopped { input.catalogs_loaded = false }
+    if !q.assist.jobs.is_empty() { input.assist = true }
+    if !q.runs.is_empty() { input.scheduled = .Some(true) }
+    if !q.queue.can_unload() || !q.posting.is_empty() || !q.tickets.is_empty() { input.queue = true }
+    for child in q.projects { idle_queue(child,mut input) }
+}
+
+priv fn idle_workflow(config: Access) -> Option<bool> needs { std.sys.Fs, std.os.Libc } {
+    let path = "${config.profile.path}/workflow-runs-native"
+    if !(std.sys.Fs.exists(path) ?? return .None) { return .Some(false) }
+    if private_directory(path).path.is_empty() { return .None }
+    let entries = std.sys.Fs.list(path) ?? return .None
+    for entry in entries {
+        if !entry.name.ends_with(".pending") { continue }
+        let id = entry.name[0..entry.name.len()-8].clone()
+        if !workflow_file_id(id) { continue }
+        let .Some(run) = automation_run(config,id) else {
+            let .Some(raw) = repo_text("$path/$id.pending") else { return .None }
+            if !raw.starts_with("event:") { return .None }
+            // A question waits for the person, and a replaced approval cannot run.
+            let row = event_continuation(config,id) ?? continue
+            let state = field_text(row,"state")
+            if state == "running" || state == "stopping" { return .Some(true) }
+            continue
+        }
+        if !queue_flag(run,"delivered") { return .Some(true) }
+    }
+    .Some(false)
+}
+
+priv fn idle_reply(before: ocdesk.Sessions, jobs: Option<Vec<str>>, mut input: ocdesk.Snapshot) -> http.Response {
+    let count = ocdesk.count(before,jobs,input.sessions)
+    if jobs is .Some(ids) { input.jobs = .Some(!ids.is_empty()) }
+    if !before.readable { input.sessions.readable = false }
+    for row in before.rows { input.sessions.rows.push(row.clone()) }
+    let state = ocdesk.idle(input).name()
+    json(200,"{\"state\":\"$state\",\"count\":${std.json.encode(count)}}")
+}
+
+priv fn desktop_idle(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>) -> http.Response
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let unknown = json(200,r#"{"state":"unknown","count":null}"#)
+    if !valid_profile(config) || config.upstream == 0 { return unknown }
+    let (generation,terminal_busy,goal) = pages.with_mutex { mut p =>
+        let ticket = p.calls.lookup(meta.conn_id.slot)
+        (p.opencode.starts,if ticket is .Some(t) { t.terminal_busy } else { true },p.goal_busy)
+    }
+    let .Some(before) = idle_sessions(config,pages) else { return unknown }
+    let jobs: Option<Vec<str>> = .None
+    if idle_core(config,"/api/experimental/job?status=running",true) is .Some(rows) {
+        jobs = desktop_jobs(rows,machine_time(),true)
+    }
+    let .Some(after) = idle_sessions(config,pages) else { return unknown }
+    if pages.with_mutex({ mut p => p.opencode.starts != generation }) { return unknown }
+    let workflow = idle_workflow(config)
+    let input = ocdesk.Snapshot {
+        sessions: after, catalogs_loaded: workflow.is_some(), assist: false,
+        running_terminal_modes: .Some(if terminal_busy { [""] } else { [] }),
+        scheduled: .Some(false), workflow: workflow ?? false, goal, queue: false, review: false, jobs: .None
+    }
+    queue.with_mutex { mut q => idle_queue(q,mut input) }
+    if review_enabled(config) {
+        reviews.with_mutex { mut owner =>
+            if owner.store.is_some() { input.review = review_pending(owner) }
+            else {
+                let path = std.path.join(config.profile.path,project_state(config,config.root,REVIEWS))
+                if std.sys.Fs.exists(path) ?? true { input.catalogs_loaded = false }
+            }
+        }
+    }
+    idle_reply(before,jobs,mut input)
+}

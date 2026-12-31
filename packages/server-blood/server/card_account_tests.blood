@@ -1,0 +1,251 @@
+namespace server
+
+priv fn pull_account_target(host: str, repo: str) -> CardTarget {
+    CardTarget { provider: "github", instance: host.clone(), account: "", owner: "org", repo: repo.clone(), wait: true }
+}
+
+priv fn pull_account_row(host: str, id: str, user: u64) -> str {
+    "{\"credentialId\":\"$id\",\"providerUserId\":\"$host#$user\",\"revision\":1,\"scope\":\"repo\",\"user\":{\"id\":$user,\"login\":\"user$user\"},\"source\":\"pat\",\"status\":\"valid\",\"accessToken\":\"oc-test-$host-$id\",\"tokenType\":\"bearer\",\"createdAt\":1}"
+}
+
+priv fn pull_account_store(active: str) -> str {
+    let one = "enterprise.test"
+    let two = "other.test"
+    "{\"version\":3,\"providers\":{\"github\":{\"instances\":{\"$one\":{\"activeCredentialId\":\"$active\",\"cliActive\":false,\"cliDisabled\":false,\"credentials\":[${pull_account_row(one,"account_a",7)},${pull_account_row(one,"account_b",8)}]},\"$two\":{\"activeCredentialId\":\"account_c\",\"cliActive\":false,\"cliDisabled\":false,\"credentials\":[${pull_account_row(two,"account_c",9)}]}}}}}"
+}
+
+priv fn pull_account_save(path: str, text: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    std.sys.write_text(path,text)?
+    identity_mode(path,0o600)?
+}
+
+priv fn pull_account_item(config: Access, owner: str) -> ocwait.Pending {
+    ocwait.Pending { source:"pr",session:"ses_a",directory:config.root.clone(),id:race_url(7),token:"watch",
+        due:0,automation:"",waking:false,reserved:false,pull_owner:owner.clone() }
+}
+
+// race_repository binds the project to account_a.
+priv fn pull_account_config(home: str) -> Access needs { std.sys.Fs, std.os.Libc, ocrepo.Native, std.sys.Process } fails { std.sys.IoError, std.os.Errno, std.NotFound } {
+    let root = "${temporary_prefix()}root-${std.path.file_name(home)?}"
+    std.sys.Fs.make_dir_all(root)?
+    identity_mode(root,0o700)?
+    let _ = race_repository(home,root) ?? fail std.NotFound {}
+    pull_account_save("$home/settings.json","{\"projects\":[{\"id\":\"${ocknowledge.project_id(root)}\",\"path\":\"$root\"}]}")?
+    pull_account_save("$home/source-control-auth.json",pull_account_store("account_a"))?
+    identity_access(home,root)
+}
+
+test "a wait without a binding reads with the account that is current on the PR's host, and no other token" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, ocrepo.Native, FetchNative } {
+        let home = identity_profile("open-account")?
+        defer { let _ = try std.sys.Fs.remove_tree(home) }
+        let config = pull_account_config(home)?
+        defer { let _ = try std.sys.Fs.remove_tree(config.root) }
+        let auth = "$home/source-control-auth.json"
+        std.sys.Fs.remove("$home/source-control-bindings.json")?
+        for (host,user,id) in [("enterprise.test",7u64,"account_a"),("other.test",9,"account_c")] {
+            let grant = card_grant(config,pull_account_target(host,"any")) ?? fail std.NotFound {}
+            assert grant.user == user && grant.token == "oc-test-$host-$id"
+            let batch = octracked.wait_batch("https://$host/org/any/pull/7") ?? fail std.NotFound {}
+            provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+                let _ = pull_result(grant,batch,1)
+                let calls = http.ClientStubCtrl.requests()
+                assert calls.len() > 0
+                for call in calls {
+                    assert call.url == "https://$host/api/graphql" && call.headers.get("Authorization") == .Some("Bearer ${grant.token}")
+                }
+            }
+        }
+        assert card_grant(config,pull_account_target("nowhere.test","app")).is_none()
+        assert card_grant(config,pull_account_target("github.com","app")).is_none()
+        // The sidebar still reads only through a binding.
+        let plain = pull_account_target("enterprise.test","app")
+        plain.wait = false
+        assert card_grant(config,plain).is_none()
+
+        // A saved wait follows the current account, also in a new process.
+        let item = pull_account_item(config,"")
+        let first = local_pull_stamp(config,item) ?? fail std.NotFound {}
+        assert first.user == 7 && card_valid(config,first) && local_pull_identity(config,config.root,first) == .Some("")
+        pull_account_save(auth,pull_account_store("account_b"))?
+        let second = local_pull_stamp(identity_access(home,config.root),item) ?? fail std.NotFound {}
+        assert second.user == 8 && !card_valid(config,first)
+        pull_account_save(auth,pull_account_store("account_b").replace("\"status\":\"valid\"","\"status\":\"invalid\""))?
+        assert local_pull_stamp(config,item).is_none()
+        // What was read before the sign-out is still delivered.
+        assert local_pull_permit(config,item).is_some()
+        std.sys.Fs.remove(auth)?
+        assert local_pull_stamp(config,item).is_none()
+        pull_account_save(auth,pull_account_store("account_a"))?
+        pull_account_save("$home/settings.json","{\"projects\":[]}")?
+        assert local_pull_stamp(config,item).is_none()
+    }
+}
+
+test "a bound project reads only with its account, and a broken binding never falls back to the current one" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, ocrepo.Native, FetchNative } {
+        let home = identity_profile("bound-account")?
+        defer { let _ = try std.sys.Fs.remove_tree(home) }
+        let config = pull_account_config(home)?
+        defer { let _ = try std.sys.Fs.remove_tree(config.root) }
+        let auth = "$home/source-control-auth.json"
+        let store = "$home/source-control-bindings.json"
+        let bound = std.sys.Fs.read_text(store)?
+        pull_account_save(auth,pull_account_store("account_b"))?
+        for repo in ["app","elsewhere"] {
+            let grant = card_grant(config,pull_account_target("enterprise.test",repo)) ?? fail std.NotFound {}
+            assert grant.user == 7 && grant.binding.accountId == "account_a" && grant.binding.repo == repo
+        }
+        // Another host has no binding here.
+        assert (card_grant(config,pull_account_target("other.test","app")) ?? fail std.NotFound {}).user == 9
+        let owner = local_pull_owner(card_stamp(card_grant(config,pull_account_target("enterprise.test","app")) ?? fail std.NotFound {}))
+        let item = pull_account_item(config,owner)
+        assert !owner.is_empty() && local_pull_stamp(config,item).is_some()
+
+        let unread = item.clone()
+        unread.waking = true
+        unread.unreadable = true
+        let moved = bound.replace("account_a","account_b")
+        for raw in [moved,"{\"version\":2,\"repositories\":{}}"] {
+            pull_account_save(store,raw)?
+            assert card_grant(config,pull_account_target("enterprise.test","app")).is_some()
+            assert local_pull_stamp(config,item).is_none() && local_pull_permit(config,item).is_none()
+            assert local_pull_permit(config,unread).is_some()
+        }
+        let open = pull_account_item(config,"")
+        for raw in ["{","{\"version\":2,\"repositories\":[]}",bound.replace("\"ready\"","\"account-unavailable\""),
+            bound.replace("\"revision\":1","\"revision\":\"x\""),bound.replace("\"configRevision\":\"","\"configRevision\":\"x")] {
+            assert raw != bound
+            pull_account_save(store,raw)?
+            for repo in ["app","elsewhere"] { assert card_grant(config,pull_account_target("enterprise.test",repo)).is_none() }
+            assert local_pull_stamp(config,item).is_none() && local_pull_stamp(config,open).is_none()
+        }
+        pull_account_save(store,bound)?
+        std.sys.write_text("$store.lock","")?
+        assert local_pull_stamp(config,open).is_none()
+        std.sys.Fs.remove("$store.lock")?
+        identity_mode(store,0o644)?
+        assert local_pull_stamp(config,open).is_none()
+        identity_mode(store,0o600)?
+        assert local_pull_stamp(config,item).is_some()
+        // Signing the bound account out does not hand the read to account_b.
+        pull_account_save(auth,pull_account_store("account_b").replace("account_a","account_z"))?
+        assert local_pull_stamp(config,item).is_none() && local_pull_stamp(config,open).is_none()
+    }
+}
+
+// Lets the 30 minutes pass for every saved wait.
+priv fn pull_account_overdue(config: Access) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.NotFound } {
+    let path = "${config.profile.path}/$LOCAL_WAIT_JOURNAL"
+    let raw = std.sys.Fs.read_text(path)?
+    let at = raw.find("\"due\":")? + 6
+    let end = at
+    while raw.byte(end) >= 48 && raw.byte(end) <= 57 { end += 1 }
+    std.sys.write_text(path,"${raw[0..at]}1${raw[end..]}")?
+}
+
+test "a binding made after the start takes the wait over, and changing it later ends the wait unread" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host,std.os.Libc,std.tasks.PoolTasks,ocrepo.Native,FetchNative,occapabilities.Idna,ocorchestrator.Native,HandlerTicket,NoGuestWait } {
+        let home = identity_profile("late-binding")?
+        defer { let _ = try std.sys.Fs.remove_tree(home) }
+        let config = pull_account_config(home)?
+        let root = config.root.clone()
+        defer { let _ = try std.sys.Fs.remove_tree(root) }
+        let store = "$home/source-control-bindings.json"
+        let bound = std.sys.Fs.read_text(store)?
+        config = Access { root:root.clone(),port:4321,token:"owner",upstream:1,upstream_auth:"Basic fixture",managed:true,
+            profile:profile(home,root),automation_root:fork_root(root),session_work_root:fork_root(root),watch_owner:"ses_a",
+            options:octrust.Options { home:home.clone(),global_dirs:[] },policy:.Some(occapabilities.PolicyEnv.capture()) }
+        let writers = Vec.new_linear<ProfileWriter>()
+        defer writers.drain_with { move writer => writer_close(move writer) }
+        writers.push_linear(writer_open(mut config,"schedule.lock")?)
+        let dir = std.os.DirFd.open_dir(home)?
+        defer dir.close_quiet()
+        let set = RaceSet { config,pages:std.sync.Shared.new_mutex(pages_new(root)),queue:std.sync.Shared.new_mutex(queue_load(config)) }
+        defer {
+            let RaceSet { pages,queue,.. } = move set
+            pages.release_mutex()
+            queue.release_mutex()
+        }
+        let core = http.ClientStubConfig { routes:[http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_a" },200,
+            "{\"data\":{\"id\":\"ses_a\",\"time\":{},\"location\":{\"directory\":\"$root\"},\"directory\":\"$root\"}}")] }
+        provide { http.Client.Stub(move core) } {
+            let project = ocknowledge.project_id(root)
+            for start in ["",bound.clone()] {
+                // Without a binding the wait has no owner. A binding gives it one.
+                if start.is_empty() { std.sys.Fs.remove(store)? } else { pull_account_save(store,start)? }
+                provide { AccountForge("open") } {
+                    assert race_start(set,7).status == 200
+                    assert local_pull_pinned((local_wait_journal(dir,project) ?? fail std.NotFound {}).pending()[0]) == !start.is_empty()
+                    pull_account_save(store,bound)?
+                    race_poll(set)
+                    assert local_pull_pinned((local_wait_journal(dir,project) ?? fail std.NotFound {}).pending()[0])
+                }
+                pull_account_save(store,bound.replace("account_a","account_b"))?
+                provide { AccountForge("merged") } { race_poll(set) }
+                assert race_saved(set) == "7"
+                pull_account_overdue(set.config)?
+                provide { AccountForge("merged") } { race_poll(set) }
+                let item = (local_wait_journal(dir,project) ?? fail std.NotFound {}).pending()[0]
+                assert item.waking && item.unreadable && local_pull_permit(set.config,item).is_some()
+                provide { AccountForge("merged") } { assert race_wait(set,"wait.stop",r#"{"action":"wait.stop","all":true}"#).status == 200 }
+            }
+            // An account that signs out later ends the wait the same way.
+            std.sys.Fs.remove(store)?
+            provide { AccountForge("open") } { assert race_start(set,7).status == 200 }
+            std.sys.Fs.remove("$home/source-control-auth.json")?
+            pull_account_overdue(set.config)?
+            provide { AccountForge("merged") } {
+                race_poll(set)
+                if race_saved(set) != "7!" { std.test.fail_msg("saved ${race_saved(set)}") }
+                let refused = race_start(set,8)
+                if refused.status != 400 { std.test.fail_msg("start ${refused.status} ${refused.json}") }
+                assert refused.json.contains("GitHub account connected for enterprise.test")
+            }
+        }
+    }
+}
+
+priv layer AccountForge(state:str): PullForge needs { ocrepo.Native,FetchNative,std.sys.Fs,std.os.Libc } {
+    fn observe(config:Access,url:str,now:u64) -> Option<(CardStamp,ocwait.Observation)> {
+        let grant = card_grant(config,pull_account_target("enterprise.test","app"))?
+        let data = std.json.Value.parse("{\"number\":${std.path.file_name(url) ?? "0"},\"state\":\"$state\",\"title\":\"Fix\"}") ?? return .None
+        .Some((card_stamp(grant),ocwait.Observation { requested:now,status:200,data }))
+    }
+}
+
+test "a CLI account is read only while it is the current one, and web's fallback stays on the same host" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, ocrepo.Native, FetchNative } {
+        let home = identity_profile("cli-account")?
+        defer { let _ = try std.sys.Fs.remove_tree(home) }
+        let config = pull_account_config(home)?
+        defer { let _ = try std.sys.Fs.remove_tree(config.root) }
+        std.sys.Fs.remove("$home/source-control-bindings.json")?
+        let auth = "$home/source-control-auth.json"
+        let active = pull_account_store("account_a").replace("\"cliActive\":false","\"cliActive\":true")
+        pull_account_save(auth,active)?
+        std.sys.Fs.make_dir_all("$home/bin")?
+        std.sys.Fs.make_dir_all("$home/.config/gh")?
+        std.sys.write_text("$home/.config/gh/hosts.yml","enterprise.test:\n    user: cli\n    oauth_token: x\n")?
+        std.sys.write_text("$home/bin/gh","#!/bin/sh\necho \"oc-test-cli-$$GH_HOST\"\n")?
+        identity_mode("$home/bin/gh",0o700)?
+        let env = std.sys.EnvMap.empty().set("HOME",home)?.set("PATH","$home/bin:/usr/bin:/bin")?
+        provide { std.sys.Env.Fixed(move env), http.Client.Stub(http.ClientStubConfig.empty()) } {
+            let grant = card_command(config,pull_account_target("enterprise.test","app")) ?? fail std.NotFound {}
+            assert grant.token == "oc-test-cli-enterprise.test"
+            // Only a read that may run gh gets this account.
+            assert card_current(config,pull_account_target("enterprise.test","app")).is_none()
+            let stamp = card_stamp(grant)
+            assert card_valid(config,stamp) && local_pull_stamp(config,pull_account_item(config,"")) == .Some(stamp.clone())
+            // gh knows nothing about this host.
+            let other = card_command(config,pull_account_target("other.test","app")) ?? fail std.NotFound {}
+            assert other.token == "oc-test-other.test-account_c"
+            pull_account_save(auth,pull_account_store("account_a"))?
+            assert !card_valid(config,stamp)
+        }
+    }
+}

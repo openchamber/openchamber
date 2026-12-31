@@ -1,0 +1,129 @@
+namespace server
+
+// Keep authorization outside the serializable grant and mutation receipts.
+priv struct ScmAccess {
+    grant: ScmGrant
+    authorization: str
+    base: str
+}
+
+priv fn sa_origin(provider: str, instance: str, port: u64, upstream: u64) -> Option<str> {
+    let github = provider == "github"
+    if !github && provider != "gitlab" && provider != "gerrit" && provider != "forgejo" && provider != "gitea" { return .None }
+    let origin = if github { "https://$instance" } else { instance.clone() }
+    if origin != std.text.ascii_lower_str(origin) || !fetch_endpoint("$origin/check") ||
+        origin.split("/").len() != 3 || (github && instance.contains(":")) { return .None }
+    if origin.starts_with("http://127.0.0.1:") {
+        let number = std.num.parse_u64(origin[17..]) ?? return .None
+        if number < 1024 || number == port || number == upstream { return .None }
+    }
+    .Some(origin)
+}
+
+priv fn sa_base(provider: str, origin: str) -> str {
+    if provider == "github" {
+        if origin == "https://github.com" { "https://api.github.com" } else { "$origin/api/v3" }
+    } else if provider == "gerrit" { "$origin/a" } else { origin.clone() }
+}
+
+priv fn sa_authorization(provider: str, login: str, token: str) -> Option<str> {
+    if !sd_token(token) { return .None }
+    if provider == "gerrit" {
+        if !scm_project_part(login) { return .None }
+        return .Some("Basic ${std.enc.base64_str(std.bytes.of_str("$login:$token"),.Standard)}")
+    }
+    if provider == "gitea" || provider == "forgejo" { return .Some("token $token") }
+    if provider == "github" || provider == "gitlab" { return .Some("Bearer $token") }
+    .None
+}
+
+priv fn sa_file(provider: str, instance: str) -> str {
+    if provider == "github" && instance == "github.com" { "github-auth.json" } else { "source-control-auth.json" }
+}
+
+priv fn sa_row_access(b: ScmBinding, origin: str, row: std.json.Value) -> Option<ScmAccess> {
+    let revision = fetch_revision(row)?
+    let user = row.get("user") ?? return .None
+    let uid = (user.get("id") ?? .Null).as_u64()?
+    let login = field_text(user,"login")
+    let actor = field_text(row,"providerUserId")
+    if uid == 0 || uid > 9007199254740991 || actor != "${b.instance}#$uid" || !scm_project_part(login) ||
+        field_text(row,"status") != "valid" || field_text(row,"credentialId") != b.accountId ||
+        !(b.accountId.starts_with("occred:v1:${b.provider}:") ||
+            ((b.provider == "github" || b.provider == "gitlab" || b.provider == "gitea") &&
+                field_text(row,"source") == "cli" && revision == 1 &&
+                b.accountId == "${b.instance}#cli:$uid")) { return .None }
+    let key = if b.provider == "github" { "accessToken" } else { "token" }
+    let authorization = sa_authorization(b.provider,login,field_text(row,key))?
+    // Project ids are provider data, never inferred from user ids.
+    let grant = ScmGrant { binding: b.clone(), credentialRevision: revision, providerUserId: actor,
+        projectId: 0, ready: true, writable: true }
+    .Some(ScmAccess { grant, authorization, base: sa_base(b.provider,origin) })
+}
+
+priv fn sa_bound(b: ScmBinding, repo: std.json.Value, store: std.json.Value) -> Option<ScmBinding> {
+    if b.repositoryId != field_text(repo,"repositoryId") || b.bindingRevision == 0 { return .None }
+    let row = (store.get("repositories") ?? .Null).get(b.repositoryId) ?? return .None
+    if fetch_revision(row) != .Some(b.bindingRevision) { return .None }
+    let binding = row.get("binding") ?? return .None
+    if field_text(binding,"configRevision") != field_text(repo,"configRevision") { return .None }
+    let entries = binding.get("providers") ?? return .None
+    let point = sb_remote(repo,b.primaryRemote).get("fetch") ?? return .None
+    for i in 0..entries.len() {
+        let entry = entries.at(i) ?? return .None
+        if field_text(entry,"provider") != b.provider || field_text(entry,"instance") != b.instance ||
+            field_text(entry,"primaryRemote") != b.primaryRemote { continue }
+        if field_text(entry,"accountId") != b.accountId || field_text(entry,"readiness") != "ready" ||
+            !sd_same(entry.get("endpoint") ?? .Null,point) { return .None }
+        let identity = service_replace(service_replace(entry,"endpoint",.None),"readiness",.None)
+        let expected = sb_provider(identity,point)?
+        let project = expected.get("repository") ?? .Null
+        let resolved = b.clone()
+        resolved.owner = field_text(project,"owner")
+        resolved.repo = field_text(project,"name")
+        if project.is_null() && b.provider == "gerrit" {
+            let path = field_text(point,"displayUrl").replace(":","/").split("/")
+            let name = path[path.len()-1]
+            resolved.repo = if name.ends_with(".git") { name[0..name.len()-4].clone() } else { name.clone() }
+        }
+        if resolved.repo.is_empty() || ((!b.repo.is_empty() || !b.owner.is_empty()) && b != resolved) { return .None }
+        return .Some(resolved)
+    }
+    .None
+}
+
+priv fn sa_account(dir: std.os.DirFd, config: Access, raw: str, provider: str, instance: str, account: str)
+    -> Option<std.json.Value> needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, http.Client } {
+    if account.contains("#cli:") {
+        if provider != "github" { return .None }
+        return gh_cli_row(dir,config,instance,account)
+    }
+    let rows = si_open(raw,provider,instance)?.item.get("credentials") ?? return .None
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return .None
+        if field_text(row,"credentialId") == account { return .Some(row) }
+    }
+    .None
+}
+
+priv fn scm_access(dir: std.os.DirFd, config: Access, b: ScmBinding) -> Option<ScmAccess>
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Clock, std.sys.Process, http.Client } {
+    if config.scm_fixture || !config.scm_identity.is_empty() || !writer_dir(config,dir) || b.directory != config.root ||
+        !repo_missing("${config.profile.path}/scm-local-account.json") { return .None }
+    let origin = sa_origin(b.provider,b.instance,config.port.to_u64(),config.upstream.to_u64())?
+    let file = sa_file(b.provider,b.instance)
+    if !repo_missing("${config.profile.path}/$file.lock") { return .None }
+    let raw = result_raw(dir,file)?
+    let bindings = "source-control-bindings.json"
+    let snapshot = result_raw(dir,bindings)?
+    let resolved = sa_bound(b,sb_repository(config)?,sb_store(snapshot)?)?
+    // gt and glab serve only the forge API. Git shares sa_account with gh.
+    let row = if b.provider != "github" && b.accountId.contains("#cli:") {
+        sc_cli_row(dir,config,b.provider,b.instance,b.accountId)?
+    } else { sa_account(dir,config,raw,b.provider,b.instance,b.accountId)? }
+    let access = sa_row_access(resolved,origin,row)?
+    if !repo_missing("${config.profile.path}/$bindings.lock") || result_raw(dir,bindings) != .Some(snapshot) ||
+        result_raw(dir,file) != .Some(raw.clone()) ||
+        !repo_missing("${config.profile.path}/$file.lock") || !writer_dir(config,dir) { return .None }
+    .Some(access)
+}

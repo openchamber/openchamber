@@ -1,0 +1,261 @@
+namespace server
+
+// The real pairing and Relay handlers over the real host. Nothing listens on
+// this port, so Relay is unreachable in every case and still has to switch on.
+priv const RELAY_AT: str = "ws://127.0.0.1:1/ws"
+
+priv layer RelayDesk(config: Access): http.Exchange
+    needs { PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let rate: std.sync.Mutex<Rate> = std.sync.Mutex.new(Rate {})
+    let reader: std.sync.Mutex<ocsettings.Reader> = settings_reader(config)
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        device_routes(mut b)?
+        b.add(http.Method.Post,"/api/client-auth/pairing/sessions",42)?
+        b.add(http.Method.Post,"/api/client-auth/pairing/redeem",43)?
+        b.add(http.Method.Delete,"/api/client-auth/clients/{id}",44)?
+        b.add(http.Method.Delete,"/api/client-auth/pairing/sessions/{id}",45)?
+        b.add(http.Method.Get,"/api/openchamber/relay/status",1740)?
+        b.add(http.Method.Post,"/api/openchamber/relay/enable",1795)?
+        b.add(http.Method.Post,"/api/openchamber/relay/disable",1796)?
+        b.add(http.Method.Post,"/api/openchamber/relay/reset-identity",1797)?
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if meta.route_id == 1740 || (meta.route_id >= 1795 && meta.route_id <= 1797) {
+            return .Reply(relay_request(req,config,reader,config.port))
+        }
+        let ended: Vec<str> = []
+        .Reply(relay_pairing(req,config,rate,mut ended,config.port))
+    }
+}
+
+priv fn relay_bench(name: str, pin: str, enterprise: bool, work: (Access) -> () fails E)
+    needs { std.sys.Host, std.os.Libc, PushDisk, occapabilities.Idna } fails { E, std.sys.IoError, std.os.Errno, std.Malformed, std.NotFound } {
+    std.sys.Fs.make_dir_all(temporary_prefix())?
+    let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+    let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-$name")? }
+    defer home.close_quiet()
+    let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+    std.sys.Fs.rename(home.path(),path)?
+    defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+    let dir = std.os.DirFd.open_dir(path)?
+    defer dir.close_quiet()
+    std.os.fchmod(dir.raw_fd(),0o700)?
+    let folder = std.r#test.TempDir.with_prefix("relay-project")?
+    defer folder.close_quiet()
+    let root = std.sys.Fs.resolve(folder.path())?
+    let mode = std.sys.EnvMap.empty()
+    if enterprise { mode = mode.set("OPENCHAMBER_ENTERPRISE_MODE","1")? }
+    if !pin.is_empty() { mode = mode.set("OPENCHAMBER_RELAY_URL",pin)? }
+    let policy = provide { std.sys.Env.Fixed(move mode) } { occapabilities.PolicyEnv.capture() }
+    let config = Access { root: root.clone(),port:4321,token:"owner",upstream:4099,server_id:"server-hub-a-identity",version:"test",relay_proof:"r".repeat(43),
+        relay_pin:pin.clone(),profile:profile(path,root),policy:.Some(policy) }
+    assert valid_profile(config)
+    std.sys.write_text("$path/settings.json","{\"privateRelay\":{\"enabled\":false,\"relayUrl\":\"$RELAY_AT\"}}")?
+    let saved = dir.open_at_bytes(std.bytes.of_str("settings.json"),std.os.O_CLOEXEC,0)?
+    defer std.os.close_quiet(move saved)
+    std.os.fchmod(saved.borrow().raw_fd(),0o600)?
+    defer relay_stop()
+    work(config)?
+}
+
+priv fn relay_ask(path: str, body: str) -> http.TestReq { http.TestReq.post(path).host("localhost:4321").bearer("owner").body_json(body) }
+
+priv fn relay_known(config: Access) -> str needs { std.sys.Fs } {
+    let .Ok(id) = relay_identity(config,.Null) else { return "" }
+    id
+}
+
+priv fn relay_doc(answer: http.TestRes) -> std.json.Value {
+    std.json.Value.parse_bytes(answer.body.view_of()) ?? .Null
+}
+
+// Whether settings and the running host agree that Relay is on, or off.
+priv fn relay_is(config: Access, on: bool) -> bool needs { PushDisk, std.sys.Fs, occapabilities.Idna } {
+    let state = ocsettings.Reader.new(config.profile.path)
+    let .Some(saved) = relay_load(config,mut state) else { return false }
+    let .Ok(id) = relay_identity(config,saved.key) else { return false }
+    let at = RelayPlace { url:relay_address_for(saved,occapabilities.RelayPolicy { enterprise:false,url:occapabilities.relay_address(config.relay_pin) }),
+        revision:relay_revision(),enabled:saved.enabled,key:saved.key.clone() }
+    saved.enabled == on && relay_running(config,at,id) == on
+}
+
+priv fn relay_kinds(doc: std.json.Value) -> str {
+    let out: Vec<str> = []
+    let list = doc.get("server") ?? doc
+    let rows = list.get("candidates") ?? .Null
+    for i in 0..rows.len() { out.push(field_text(rows.at(i) ?? .Null,"type")) }
+    std.text.join(out," ")
+}
+
+priv const RELAY_INVITE: str = r#"{"includeRelay":true,"allowedClientKinds":["mobile"]}"#
+
+test "an invitation through Relay switches it on, also after its last device was revoked" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, PushDisk, occapabilities.Idna, ocpairing.Native, std.tasks.Tasks = std.tasks.PoolTasks } {
+        relay_bench("relay-on","",false) { config => provide { RelayDesk(config) } {
+            let app = http.TestServer.new()?
+            assert relay_is(config,false)
+            let bare = relay_doc(app.call(relay_ask("/api/client-auth/pairing/sessions",r#"{"allowedClientKinds":["mobile"]}"#)))
+            assert relay_kinds(bare) == "lan" && relay_is(config,false)
+            for _ in 0..2 {
+                let answer = app.call(relay_ask("/api/client-auth/pairing/sessions",RELAY_INVITE))
+                assert answer.status == 201
+                let doc = relay_doc(answer)
+                assert relay_kinds(doc) == "lan relay" && relay_is(config,true)
+                let pairing = doc.get("pairing") ?? .Null
+                assert (pairing.get("usesRelay") ?? .Null) == .Bool(true) && (pairing.get("localOnly") ?? .Null) == .Bool(false)
+                let way = (((doc.get("server") ?? .Null).get("candidates") ?? .Null).at(1)) ?? .Null
+                assert field_text(way,"relayUrl") == RELAY_AT && (way.get("priority") ?? .Null).as_u64() == .Some(30)
+                assert field_text(way,"serverId") == relay_known(config) && !field_text(way,"serverId").is_empty()
+                assert relay_server_id(way.get("hostEncPubJwk") ?? .Null).is_some()
+                let redeemed = app.call(http.TestReq.post("/api/client-auth/pairing/redeem").host("localhost:4321").body_json(
+                    "{\"pairingId\":\"${field_text(pairing,"id")}\",\"secret\":\"${field_text(pairing,"secret")}\",\"clientKind\":\"mobile\"}"))
+                assert redeemed.status == 200 && relay_is(config,true)
+                let grant = relay_doc(redeemed)
+                let id = field_text(grant.get("client") ?? .Null,"id")
+                let shown = app.call(http.TestReq.get("/api/client-auth/connection/candidates").host("localhost:4321").bearer(field_text(grant,"clientToken")))
+                assert shown.status == 200 && relay_kinds(relay_doc(shown)) == "relay"
+                assert app.call(http.TestReq.delete("/api/client-auth/clients/$id").host("localhost:4321").bearer("owner")).status == 200
+                assert relay_is(config,false)
+            }
+        } }?
+    }
+}
+
+test "Relay follows its invitations and an owner's choice is checked against them" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, PushDisk, occapabilities.Idna, ocpairing.Native, std.tasks.Tasks = std.tasks.PoolTasks } {
+        relay_bench("relay-need","",false) { config => provide { RelayDesk(config) } {
+            let app = http.TestServer.new()?
+            let doc = relay_doc(app.call(relay_ask("/api/client-auth/pairing/sessions",RELAY_INVITE)))
+            let id = field_text(doc.get("pairing") ?? .Null,"id")
+            // A device for the local network keeps Relay off and does not learn its address.
+            let near = relay_doc(app.call(relay_ask("/api/client-auth/pairing/sessions",r#"{"includeRelay":false,"allowedClientKinds":["mobile"]}"#)))
+            let pairing = near.get("pairing") ?? .Null
+            let grant = relay_doc(app.call(http.TestReq.post("/api/client-auth/pairing/redeem").host("localhost:4321").body_json(
+                "{\"pairingId\":\"${field_text(pairing,"id")}\",\"secret\":\"${field_text(pairing,"secret")}\",\"clientKind\":\"mobile\"}")))
+            let hidden = app.call(http.TestReq.get("/api/client-auth/connection/candidates").host("localhost:4321").bearer(field_text(grant,"clientToken")))
+            assert hidden.status == 200 && relay_kinds(relay_doc(hidden)) == ""
+            // Switched off by hand, it returns with the next check: the invitation is still good.
+            assert app.call(relay_ask("/api/openchamber/relay/disable","{}")).status == 200
+            assert relay_is(config,false)
+            relay_reconcile(config,config.port)
+            assert relay_is(config,true)
+            let before = relay_known(config)
+            assert app.call(relay_ask("/api/openchamber/relay/reset-identity","{}")).status == 200
+            assert relay_is(config,true) && relay_known(config) != before
+            // A revocation that came through Relay leaves the host up for its own answer.
+            let gone = http.TestReq.delete("/api/client-auth/pairing/sessions/$id").host("localhost:4321").bearer("owner")
+            assert app.call(gone.header("x-openchamber-relay-proof",relay_proof(config))).status == 200
+            assert relay_is(config,true)
+            relay_reconcile(config,config.port)
+            assert relay_is(config,false)
+        } }?
+    }
+}
+
+test "a refused invitation leaves Relay off, and only the administrator's relay runs under policy" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, PushDisk, occapabilities.Idna, ocpairing.Native, std.tasks.Tasks = std.tasks.PoolTasks } {
+        relay_bench("relay-policy","",true) { config => provide { RelayDesk(config) } {
+            let app = http.TestServer.new()?
+            told(app.call(relay_ask("/api/client-auth/pairing/sessions",RELAY_INVITE)),403,"enterprise_mode")
+            assert relay_is(config,false)
+            told(app.call(relay_ask("/api/openchamber/relay/enable","{}")),403,"enterprise_mode")
+            told(app.call(http.TestReq.get("/api/client-auth/pairing/transports").host("localhost:4321").bearer("owner")),200,"\"relayAvailable\":false")
+        } }?
+        relay_bench("relay-pinned","ws://127.0.0.1:2/ws",true) { config => provide { RelayDesk(config) } {
+            let app = http.TestServer.new()?
+            told(app.call(relay_ask("/api/client-auth/pairing/sessions",RELAY_INVITE)),201,"\"relayUrl\":\"ws://127.0.0.1:2/ws\"")
+            assert relay_is(config,true)
+            told(app.call(relay_ask("/api/openchamber/relay/enable","{\"relayUrl\":\"$RELAY_AT\"}")),403,"enterprise_mode")
+        } }?
+        relay_bench("relay-refused","",false) { config => provide { RelayDesk(config) } {
+            let app = http.TestServer.new()?
+            let owned = config.clone()
+            owned.server_id = ""
+            provide { RelayDesk(owned) } {
+                let refused = http.TestServer.new()?
+                told(refused.call(relay_ask("/api/client-auth/pairing/sessions",r#"{"includeRelay":true,"allowedClientKinds":["hub"]}"#)),400,"no identity")
+            }
+            assert relay_is(config,false)
+            // Neither a stranger nor a device can switch it on.
+            assert app.call(http.TestReq.post("/api/client-auth/pairing/sessions").host("localhost:4321").body_json(RELAY_INVITE)).status == 401
+            assert relay_is(config,false)
+            // A broken identity: no Relay, and nothing is left switched on.
+            std.sys.write_text("${config.profile.path}/relay-identity.json","{")?
+            let doc = relay_doc(app.call(relay_ask("/api/client-auth/pairing/sessions",RELAY_INVITE)))
+            assert relay_kinds(doc) == "lan"
+            assert !(ocsettings_on(config))
+        } }?
+    }
+}
+
+priv fn ocsettings_on(config: Access) -> bool needs { std.sys.Fs } {
+    let state = ocsettings.Reader.new(config.profile.path)
+    let .Some(saved) = relay_load(config,mut state) else { return true }
+    saved.enabled
+}
+
+// Asks the host to prepare for an address, which checks it without a connection.
+test "settings and the host take the same relay addresses" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, PushDisk, occapabilities.Idna, ocpairing.Native, std.tasks.Tasks = std.tasks.PoolTasks } {
+        relay_bench("relay-address","",false) { config =>
+            let wrong: Vec<str> = []
+            for (address,good) in [(RELAY_DEFAULT,true),("wss://relay.company.test/ws",true),("  wss://relay.company.test/ws ",true),
+                ("wss://relay.company.test",true),("wss://relay.company.test:9443/ws?room=a",true),("WSS://Relay.Company.Test/ws",true),
+                ("ws://localhost:1/ws",true),("ws://127.0.0.1/ws",true),("ws://192.168.1.5:8080/ws",true),("wss://[::1]:9443/ws",true),
+                ("wss://user:word@relay.company.test/ws",true),("",false),("relay.company.test/ws",false),("https://relay.company.test/ws",false),
+                ("http://127.0.0.1:1/ws",false),("wss://",false),("wss://bad host/ws",false),("wss://relay.company.test:70000/ws",false)] {
+                let known = occapabilities.relay_address(address)
+                let id = ""
+                if known is .Some(url) {
+                    let dir = push_profile_lock(config)
+                    if dir < 0 { fail std.NotFound {} }
+                    defer PushDisk.unlock(dir)
+                    id = field_text(relay_call(dir,"host-prepare",relay_input(url,"",relay_revision(),config.version)),"id")
+                }
+                if known.is_some() != good || id.is_empty() == good { wrong.push("$address: known ${known.is_some()}, host ${!id.is_empty()}") }
+            }
+            if !wrong.is_empty() { std.test.fail_msg(std.text.join(wrong,"\n")) }
+        }?
+    }
+}
+
+test "inviting, revoking, switching off and a new identity at once agree in the end" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, PushDisk, occapabilities.Idna, ocpairing.Native, std.tasks.Tasks = std.tasks.PoolTasks } {
+        relay_bench("relay-race","",false) { config => provide { RelayDesk(config) } {
+            let app = http.TestServer.new()?
+            let store = device_store(config) ?? fail std.NotFound {}
+            for round in 0..12 {
+                let last = store.issue(ocpairing.Options { uses_relay:true,kinds:["mobile"] }) catch {
+                    ocpairing.Error.Policy => { std.test.fail_msg("$round policy"); return },
+                    ocpairing.Error.Unauthorized | ocpairing.Error.Transit | ocpairing.Error.Invalid => { std.test.fail_msg("$round invalid"); return },
+                    ocpairing.Error.Io | ocpairing.Error.Corrupt => { std.test.fail_msg("$round io"); return },
+                    std.os.Errno { code } => { std.test.fail_msg("$round errno $code"); return },
+                }
+                relay_reconcile(config,config.port)
+                assert relay_is(config,true)
+                let reader = settings_reader(config)
+                defer { let _ = reader.into_inner() }
+                scope {
+                    let other = fork {
+                        if round % 3 == 0 { let _ = app.call(http.TestReq.delete("/api/client-auth/pairing/sessions/${last.id}").host("localhost:4321").bearer("owner")) }
+                        else { let _ = app.call(relay_ask(if round % 3 == 1 { "/api/openchamber/relay/disable" } else { "/api/openchamber/relay/reset-identity" },"{}")) }
+                    }
+                    let answer = app.call(relay_ask("/api/client-auth/pairing/sessions",RELAY_INVITE))
+                    std.tasks.Task.join_ok<()>(move other)
+                    assert answer.status == 201 && relay_kinds(relay_doc(answer)) == "lan relay"
+                }
+                // Only the owner's switch may still differ, until the check that runs every minute.
+                if round % 3 == 1 { relay_reconcile(config,config.port) }
+                assert relay_is(config,true)
+                for left in store.pending() ?? [] { let _ = store.cancel(left.id) ?? false }
+                relay_reconcile(config,config.port)
+                assert relay_is(config,false)
+            }
+        } }?
+    }
+}

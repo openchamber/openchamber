@@ -1,0 +1,8 @@
+trackers.key tk_account_key call
+trackers.view tk_view call
+trackers.withHealth tk_with_health call
+trackers.upgrade tk_upgrade call
+trackers.edit tk_edit call
+trackers.settle tk_settle call
+trackers.health tk_health call
+trackers.sameTarget tk_same_target call

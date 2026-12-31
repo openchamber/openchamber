@@ -1,0 +1,57 @@
+namespace core
+
+priv fn git_commit_counts(c: Call, raw: str) -> Map<str, u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let stats: Map<str, u64> = Map.new()
+    let tokens = raw.split("\0")
+    let i: u64 = 0
+    while i < tokens.len() {
+        let fields = tokens[i].split("\t")
+        i += 1
+        if fields.len() < 3 { continue }
+        let plus = std.num.parse_u64(fields[0]) ?? 0
+        let minus = std.num.parse_u64(fields[1]) ?? 0
+        let path = std.text.join(fields.slice(2, fields.len()), "\t")
+        if path.is_empty() {
+            if i + 1 >= tokens.len() { break }
+            path = tokens[i + 1].clone()
+            i += 2
+        }
+        let row = c.object()?
+        c.set(row, "insertions", c.number(plus.to_f64())?)?
+        c.set(row, "deletions", c.number(minus.to_f64())?)?
+        c.set(row, "isBinary", c.boolean(fields[0] == "-"))?
+        stats.insert(move path, row)
+    }
+    stats
+}
+
+pub fn git_changed_files(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let results: Vec<u64> = []
+    let commit = git_present(c, c.arg(1))?
+    let stats = git_commit_counts(c, if commit { c.text(c.arg(1))? } else { "" })?
+    let tokens = c.text(c.arg(0))?.split("\0")
+    let i: u64 = 0
+    while i < tokens.len() {
+        let status = tokens[i].trim()
+        i += 1
+        if status.is_empty() { continue }
+        let letter = status[0..1].clone()
+        let renamed = letter == "R" || letter == "C"
+        let old = if renamed && i < tokens.len() && !tokens[i].is_empty() { c.string(tokens[i])? } else { c.undefined() }
+        if renamed { i += 1 }
+        let path = if i < tokens.len() { tokens[i].clone() } else { "" }
+        i += 1
+        if path.is_empty() && !commit { continue }
+        let row = c.object()?
+        c.set(row, "path", c.string(path)?)?
+        if commit {
+            let counts = stats.lookup(path) ?? c.undefined()
+            if path.is_empty() || !git_present(c, counts)? { core.napi.js_raise(c.env, "Error", "Incomplete commit file statistics")? }
+            git_copy(c, row, counts, ["insertions", "deletions", "isBinary"])?
+            c.set(row, "changeType", c.string(letter)?)?
+        } else { c.set(row, "status", c.string(letter)?)? }
+        if !commit || git_present(c, old)? { c.set(row, "previousPath", old)? }
+        results.push(row)
+    }
+    core.napi.js_list(c.env, results)?
+}

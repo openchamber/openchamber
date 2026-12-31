@@ -1,0 +1,188 @@
+namespace core
+
+priv fn projection_sum(c: Call, totals: [u64], work: u64, incomplete: bool, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let missing: f64 = 0.0
+    let sum: f64 = 0.0
+    let known = false
+    for entry in totals {
+        let value = event_field(c, entry, key)?
+        if missing_value(c, value)? { missing += 1.0 }
+        else { known = true; sum += core.napi.js_f64(c.env, value)? }
+    }
+    if c.lead_truth(work)? {
+        let gaps = c.get(work, "missing")?
+        for id in team_keys(c, gaps)? {
+            if c.lead_has(c.lead_at(gaps, id)?, c.string(key)?)? && input_has(c, c.lead_at(c.get(work, "scoped")?, id)?, key)? { missing += 1.0 }
+        }
+    }
+    let coverage = if !known { "unknown" } else if incomplete || missing > 0.0 { "partial" } else { "complete" }
+    c.lead_dict(["value", "missing", "coverage"], [if known { c.number(sum)? } else { c.null() }, c.number(missing)?, c.string(coverage)?])?
+}
+
+priv fn projection_session(c: Call, key: u64, worker: u64, active: u64, work: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = draft_pick(c, worker, ["sessionId", "title", "machine"])?
+    let id = c.get(worker, "sessionId")?
+    let machine = if c.lead_same(key, id)? { c.null() } else { c.method(key, "slice", [c.number(0.0)?, c.number(0.0 - c.lead_num(id, "length")? - 1.0)?])? }
+    c.set(row, "machineId", machine)?
+    c.set(row, "active", c.boolean(c.lead_has(active, key)?))?
+    let wait = c.lead_at(c.get(work, "waits")?, key)?
+    let local = c.undefined()
+    let remote = c.undefined()
+    if c.lead_truth(wait)? {
+        let since = c.get(wait, "since")?
+        if c.lead_truth(machine)? {
+            let set = lead_new(c, "Set")?
+            c.lead_add(set, key)?
+            for child in draft_items(c, wait, "children")? {
+                if c.lead_has(c.arg(4), child)? { remote = c.string("subagent")?; break }
+                c.lead_add(set, child)?
+            }
+            if !c.lead_truth(remote)? && c.lead_truth(c.arg(7))? { remote = c.method(c.arg(7), "remoteWait", [set, since])? }
+        } else {
+            let children = Vec.new<u64>()
+            for child in draft_items(c, wait, "children")? { if !c.text(child)?.contains(":") { children.push(child) } }
+            local = c.lead_dict(["since", "children"], [since, core.napi.js_list(c.env, children)?])?
+        }
+    }
+    c.set(row, "remoteWait", remote)?
+    c.set(row, "wait", local)?
+    row
+}
+
+priv fn projection_unknown(c: Call, unknown: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let count: f64 = 0.0
+    for key in c.lead_iter(unknown)? { if c.text(key)?.contains(":") { count += 1.0 } }
+    c.number(count)?
+}
+
+priv fn projection_coverage(c: Call, coverage: u64, gaps: u64, size: f64, elapsed: f64, incomplete: bool, closed: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let unknown = c.lead_num(gaps, "unknownActive")?
+    let agents = if closed { "complete" } else if unknown == 0.0 { c.lead_str(coverage, "agents")? } else if unknown == size { "unknown" } else { "partial" }
+    let time = if incomplete || unknown > 0.0 || c.lead_flag(gaps, "missingTime")? { if elapsed == 0.0 { "unknown" } else { "partial" } } else { "complete" }
+    c.set(coverage, "activeAgents", c.string(agents)?)?
+    c.set(coverage, "activeMs", c.string(time)?)?
+}
+
+priv fn projection_activity(c: Call, data: u64, previous: u64, timed: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let workers = c.get(data, "workers")?
+    let unknown = c.get(data, "unknown")?
+    let active = c.get(data, "active")?
+    let untimed = c.get(data, "untimed")?
+    for member in c.lead_iter(c.get(data, "changed")?)? {
+        let key = history_key(c, member)?
+        let worker = c.lead_at(workers, key)?
+        let entry = if c.lead_same(key, c.arg(0))? { c.get(data, "lead")? } else { worker }
+        if c.lead_has(timed, key)? { c.lead_delete(untimed, key)? }
+        else if c.lead_truth(entry)? && !c.lead_same(c.get(entry, "tokens")?, c.number(0.0)?)? { c.lead_add(untimed, key)? }
+        if !c.lead_truth(worker)? { continue }
+        let live = c.lead_has(c.arg(4), key)?
+        if live { c.lead_add(active, key)? } else { c.lead_delete(active, key)? }
+        if !live && !c.lead_flag(worker, "settled")? && !c.lead_truth(c.call(c.arg(5), c.undefined(), [key])?)? { c.lead_add(unknown, key)? }
+        else { c.lead_delete(unknown, key)? }
+    }
+    let gaps = delta_copy(c, c.get(previous, "gaps")?)?
+    c.set(gaps, "missingTime", c.get(untimed, "size")?)?
+    c.set(gaps, "unknownActive", c.get(unknown, "size")?)?
+    c.set(gaps, "unknownRemoteActive", projection_unknown(c, unknown)?)?
+    let coverage = delta_copy(c, c.get(previous, "coverage")?)?
+    projection_coverage(c, coverage, gaps, c.lead_num(workers, "size")?, core.napi.js_f64(c.env, c.arg(3))?, c.lead_flag(gaps, "indexIncomplete")? || c.lead_flag(gaps, "leadMissing")?, false)?
+    let stats = delta_copy(c, previous)?
+    c.set(stats, "activeAgents", c.get(active, "size")?)?
+    c.set(stats, "activeMs", c.arg(3))?
+    c.set(stats, "gaps", gaps)?
+    c.set(stats, "coverage", coverage)?
+    stats
+}
+
+priv fn projection_scope(c: Call, frame: u64, keys: u64, item: u64, work: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = c.get(frame, "data")?
+    let lead = c.get(data, "lead")?
+    let workers = c.get(data, "workers")?
+    let specific = c.lead_truth(item)?
+    let closed = !missing_value(c, event_field(c, item, "closedAt")?)?
+    let timed = c.get(frame, "timed")?
+    let observed = if specific { lead_new(c, "Set")? } else { timed }
+    let linked = c.arg(2)
+    let missing_links: f64 = 0.0
+    let elapsed = core.napi.js_f64(c.env, c.arg(3))?
+    if specific {
+        let pools = c.get(item, "poolIds")?
+        let selected = Vec.new<u64>()
+        for pool in folder_rows(c, linked)? { if c.lead_truth(c.method(pools, "includes", [c.get(pool, "poolId")?])?)? { selected.push(pool) } }
+        linked = core.napi.js_list(c.env, selected)?
+        missing_links = activity_size(c, pools)?.to_f64() - selected.len().to_f64()
+        let until = if closed { c.lead_num(item, "closedAt")? } else { c.lead_num(frame, "now")? }
+        elapsed = 0.0
+        let end: f64 = 0.0
+        let pool_keys = lead_new(c, "Set")?
+        for id in folder_rows(c, pools)? { c.lead_add(pool_keys, c.string("pool:${c.text(id)?}")?)? }
+        for interval in draft_items(c, work, "times")? {
+            let member = c.get(interval, "member")?
+            let key = history_key(c, member)?
+            c.lead_add(observed, key)?
+            if !c.lead_has(keys, key)? && !c.lead_has(pool_keys, member)? { continue }
+            let stop = std.num.min(c.lead_num(interval, "ended")?, until)
+            elapsed += std.num.max(0.0, stop - std.num.max(c.lead_num(interval, "started")?, end))
+            end = std.num.max(end, stop)
+        }
+    }
+    let index_incomplete = !c.lead_truth(c.lead_invoke(c.get(frame, "state")?, "complete", [])?)?
+    let active = lead_new(c, "Set")?
+    let unknown = lead_new(c, "Set")?
+    let missing = lead_new(c, "Set")?
+    let ids = lead_new(c, "Set")?
+    let totals = Vec.new<u64>()
+    if !specific && c.lead_truth(lead)? { totals.push(lead) }
+    let zero = c.number(0.0)?
+    for key in c.lead_iter(keys)? {
+        let worker = c.lead_at(workers, key)?
+        if c.lead_truth(worker)? { c.lead_add(ids, c.get(worker, "sessionId")?)? }
+        let scoped = if specific { c.lead_at(c.get(work, "scoped")?, key)? } else { c.undefined() }
+        totals.push(index_default(c, scoped, worker)?)
+        if !closed {
+            let live = c.lead_has(c.arg(4), key)?
+            if (if c.lead_truth(scoped)? { c.lead_has(c.get(work, "active")?, key)? } else { live }) { c.lead_add(active, key)? }
+            if (!c.lead_truth(scoped)? || c.lead_has(c.get(work, "unsettled")?, key)?) && !live && !c.lead_flag(worker, "settled")? && !c.lead_truth(c.call(c.arg(5), c.undefined(), [key])?)? { c.lead_add(unknown, key)? }
+        }
+        if !c.lead_has(observed, key)? && !c.lead_same(event_field(c, worker, "tokens")?, zero)? { c.lead_add(missing, key)? }
+    }
+    if !specific {
+        c.set(data, "unknown", unknown)?
+        c.set(data, "active", active)?
+        c.set(data, "untimed", missing)?
+        if c.lead_truth(lead)? && !c.lead_has(timed, c.arg(0))? && !c.lead_same(c.get(lead, "tokens")?, zero)? { c.lead_add(missing, c.arg(0))? }
+    } else {
+        for id in draft_items(c, item, "sessionIds")? { if !c.lead_has(ids, id)? { missing_links += 1.0 } }
+    }
+    let size = c.lead_num(keys, "size")?
+    let incomplete = index_incomplete || !c.lead_truth(lead)? || missing_links > 0.0 || (specific && size == 0.0 && activity_size(c, linked)? == 0)
+    let tokens = projection_sum(c, totals, work, incomplete, "tokens")?
+    let cost = projection_sum(c, totals, work, incomplete, "cost")?
+    let cache = projection_sum(c, totals, work, incomplete, "cacheReadTokens")?
+    let free: f64 = 0.0
+    for entry in totals { if c.lead_same(event_field(c, entry, "cost")?, zero)? { free += 1.0 } }
+    let gaps = c.lead_dict(["indexIncomplete", "leadMissing", "missingLinks", "unknownActive", "unknownRemoteActive", "missingTime"], [c.boolean(index_incomplete), c.boolean(!c.lead_truth(lead)?), c.number(missing_links)?, c.get(unknown, "size")?, projection_unknown(c, unknown)?, c.get(missing, "size")?])?
+    c.set(gaps, "missingTokens", c.get(tokens, "missing")?)?
+    c.set(gaps, "missingCost", c.get(cost, "missing")?)?
+    c.set(gaps, "usageSessions", c.number(totals.len().to_f64())?)?
+    c.set(gaps, "cacheReadTokens", c.get(cache, "value")?)?
+    c.set(gaps, "missingCacheRead", c.get(cache, "missing")?)?
+    c.set(gaps, "zeroCostSessions", c.number(free)?)?
+    let agents = if !incomplete { "complete" } else if size == 0.0 { "unknown" } else { "partial" }
+    let coverage = c.lead_dict(["agents"], [c.string(agents)?])?
+    projection_coverage(c, coverage, gaps, size, elapsed, incomplete, closed)?
+    c.set(coverage, "tokens", c.get(tokens, "coverage")?)?
+    c.set(coverage, "cost", c.get(cost, "coverage")?)?
+    let stats = c.lead_dict(["agents", "activeAgents", "activeMs", "tokens", "cost", "gaps", "coverage"], [c.number(size)?, c.get(active, "size")?, c.number(elapsed)?, c.get(tokens, "value")?, c.get(cost, "value")?, gaps, coverage])?
+    let sessions = Vec.new<u64>()
+    if specific {
+        let ordered = lead_new(c, "Set")?
+        let membership = c.lead_at(c.get(data, "membership")?, c.get(item, "id")?)?
+        for group in [active, keys, c.get(membership, "direct")?] { for key in c.lead_iter(group)? { c.lead_add(ordered, key)? } }
+        for key in c.lead_iter(ordered)? {
+            let worker = c.lead_at(workers, key)?
+            if c.lead_truth(worker)? { sessions.push(projection_session(c, key, worker, active, work)?) }
+        }
+    }
+    c.lead_dict(["stats", "pools", "sessions"], [stats, linked, core.napi.js_list(c.env, sessions)?])?
+}

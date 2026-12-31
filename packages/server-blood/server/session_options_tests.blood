@@ -1,0 +1,79 @@
+namespace server
+
+priv fn parsed(text: str) -> std.json.Value { std.json.Value.parse(text) ?? .Null }
+
+priv fn select_test(input: str, prior: str = "null", extra: str = "", agents: str = "") -> Result<ControlSelection,u16> {
+    let doc = parsed(r#"{"projects":[{"path":"/root","defaultModel":"test/fixture","defaultAgent":"build"}]}"#)
+    let models = parsed("[{\"providerID\":\"test\",\"id\":\"fixture\",\"variants\":[{\"id\":\"blue\"}]},{\"providerID\":\"test\",\"id\":\"other\"}$extra]")
+    let list = parsed("[{\"id\":\"build\",\"mode\":\"primary\"},{\"id\":\"custom\",\"mode\":\"primary\"}$agents]")
+    session_options("/root",doc,parsed(input),parsed(prior),models,list)
+}
+
+test "send inherits only omitted options and resets variant when switching models" {
+    let prior = r#"{"model":{"providerID":"test","id":"fixture","variant":"blue"},"agent":"custom"}"#
+    let .Ok(changed) = select_test(r#"{"prompt":"a","model":"test/other"}"#,prior) else { assert false; return }
+    assert changed.model == "other" && changed.agent == "custom" && changed.variant.is_empty()
+    let .Ok(agent) = select_test(r#"{"prompt":"a","agent":"build"}"#,prior) else { assert false; return }
+    assert agent.model == "fixture" && agent.agent == "build" && agent.variant == "blue"
+    assert select_test(r#"{"prompt":"a","variant":"unknown"}"#,prior) is .Err(400)
+}
+
+test "create projects the exact upstream model and public receipt" {
+    let .Ok(choice) = select_test(r#"{"prompt":"go","model":"test/fixture","variant":"blue","agent":"custom"}"#) else { assert false; return }
+    assert control_model(choice) == parsed(r#"{"providerID":"test","id":"fixture","variant":"blue"}"#)
+    let receipt = std.json.object()
+    control_choice(mut receipt,choice)
+    assert receipt.finish() == parsed(r#"{"model":{"providerID":"test","modelID":"fixture"},"agent":"custom","variant":"blue"}"#)
+    let .Ok(empty) = select_test(r#"{"variant":"blue","agent":"build"}"#) else { assert false; return }
+    assert empty.model == "fixture" && empty.agent.is_empty() && empty.variant == "blue"
+    let .Ok(only) = select_test(r#"{"agent":"build"}"#) else { assert false; return }
+    assert only.model.is_empty() && only.agent.is_empty()
+}
+
+test "catalog refuses unknown, disabled, ambiguous and incomplete selections" {
+    for input in [r#"{"model":"test/missing"}"#,r#"{"model":"test/other","variant":"blue"}"#,
+        r#"{"prompt":"a","agent":"missing"}"#,r#"{"agent":"missing"}"#,r#"{"model":"openchamber/auto"}"#] {
+        assert select_test(input) is .Err(400)
+    }
+    assert select_test(r#"{"model":"test/off"}"#,"null",r#",{"providerID":"test","id":"off","enabled":false}"#) is .Err(400)
+    assert select_test(r#"{"model":"test/other"}"#,"null",r#",{"providerID":"test","id":"other"}"#) is .Err(503)
+    for extra in [r#",{"id":"bad","mode":"subagent"}"#,r#",{"id":"bad","mode":"primary","hidden":true}"#] {
+        assert select_test(r#"{"agent":"bad"}"#,"null","",extra) is .Err(400)
+    }
+    for raw in [r#"{"data":[]}"#,r#"{"data":[{}],"partial":true}"#,r#"{"data":[{}],"complete":false}"#,
+        r#"{"data":[{}],"next":"more"}"#,r#"{"data":[{}],"cursor":{"next":"more"}}"#,r#"{"data":[{"id":"ok","id":"bad"}]}"#] {
+        assert !selection_listing(parsed(raw))
+    }
+}
+
+test "named agent binding precedes project default only for a new selection" {
+    let extra = r#",{"id":"test","mode":"primary","model":{"providerID":"test","id":"other"}}"#
+    let input = r#"{"prompt":"a","agent":"test"}"#
+    let .Ok(first) = select_test(input,"null","",extra) else { assert false; return }
+    assert first.model == "other" && first.agent == "test"
+    let prior = r#"{"model":{"providerID":"test","id":"fixture","variant":"blue"},"agent":"custom"}"#
+    let .Ok(next) = select_test(input,prior,"",extra) else { assert false; return }
+    assert next.model == "fixture" && next.variant == "blue" && next.agent == "test"
+    assert select_test(input,r#"{"model":{"providerID":"test","id":"gone"}}"#,"",extra) is .Err(503)
+}
+
+test "only a caller that allows it leaves an unnamed agent and model to Core" {
+    let models = parsed(r#"[{"providerID":"test","id":"fixture","variants":[{"id":"blue"}]}]"#)
+    let agents = parsed(r#"[{"id":"build","mode":"primary"}]"#)
+    let bare = parsed(r#"{"projects":[{"path":"/root"}]}"#)
+    let named = parsed(r#"{"prompt":"a","model":"test/fixture"}"#)
+    assert session_options("/root",bare,named,.Null,models,agents) is .Err(503)
+    let .Ok(choice) = session_options("/root",bare,named,.Null,models,agents,true) else { assert false; return }
+    assert choice.agent == "" && choice.provider == "test" && choice.model == "fixture"
+    let prompt = parsed(r#"{"prompt":"a"}"#)
+    for text in [r#"{"projects":[{"path":"/root"}]}"#,r#"{"defaultModel":"openchamber/auto","projects":[{"path":"/root"}]}"#] {
+        let .Ok(open) = session_options("/root",parsed(text),prompt,.Null,models,agents,true) else { assert false; return }
+        assert open.agent == "" && open.model == ""
+    }
+    let saved = parsed(r#"{"defaultModel":"test/fixture","defaultVariant":"blue","defaultAgent":"build","projects":[{"path":"/root"}]}"#)
+    let .Ok(kept) = session_options("/root",saved,prompt,.Null,models,agents,true) else { assert false; return }
+    assert kept.agent == "build" && kept.model == "fixture" && kept.variant == "blue"
+    for text in [r#"{"prompt":"a","agent":"missing"}"#,r#"{"prompt":"a","model":"test/missing"}"#,r#"{"prompt":"a","model":"openchamber/auto"}"#] {
+        assert session_options("/root",bare,parsed(text),.Null,models,agents,true) is .Err(400)
+    }
+}

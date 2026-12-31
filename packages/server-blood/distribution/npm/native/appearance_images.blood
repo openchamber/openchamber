@@ -1,0 +1,166 @@
+namespace core
+
+priv fn appearance_colored(c: Call, svg: u64, color: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let start = c.method(svg, "search", [c.cre("<svg\\b", "i")?])?
+    if core.napi.js_f64(c.env, start)? < 0.0 { return svg }
+    let end = core.napi.js_f64(c.env, c.method(svg, "indexOf", [c.string(">")?, start])?)?
+    if end < 0.0 { return svg }
+    let split = c.number(end + 1.0)?
+    let style = c.string("<style data-openchamber-theme-icon=\"1\">:root{color:")?
+    c.method(c.method(svg, "slice", [c.number(0.0)?, split])?, "concat",
+        [style, color, c.string("!important;}</style>")?, c.method(svg, "slice", [split])?])?
+}
+
+pub fn appearance_svg_color(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    appearance_colored(c, c.arg(0), c.arg(1))?
+}
+
+priv fn appearance_extension(mime: str) -> str {
+    match mime {
+        "image/png" => "png", "image/jpeg" => "jpg", "image/svg+xml" => "svg", "image/webp" => "webp", "image/x-icon" => "ico",
+        _ => "",
+    }
+}
+
+priv fn appearance_mime(name: str) -> str {
+    match name {
+        "png" => "image/png", "jpg" => "image/jpeg", "svg" => "image/svg+xml", "webp" => "image/webp", "ico" => "image/x-icon",
+        _ => "",
+    }
+}
+
+priv fn appearance_known_mime(c: Call, value: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mime = c.text(c.method(settings_trim(c, value)?, "toLowerCase", [])?)?
+    if mime == "image/jpg" { return "image/jpeg" }
+    if appearance_extension(mime) == "" { "" } else { mime }
+}
+
+priv fn appearance_refused(c: Call, message: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.cfg_one("error", c.string(message)?)?
+}
+
+priv fn appearance_data_url(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pattern = c.cre(r"^data:([^;,]+);base64,([A-Za-z0-9+/=\s]+)$", "i")?
+    c.method(settings_trim(c, value)?, "match", [pattern])?
+}
+
+priv fn appearance_bytes(c: Call, found: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.cg("Buffer")?, "from", [core.napi.js_at(c.env, found, 2)?, c.string("base64")?])?
+}
+
+pub fn appearance_icon_upload(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !settings_text(c, c.arg(0))? { return appearance_refused(c, "dataUrl is required")? }
+    let found = appearance_data_url(c, c.arg(0))?
+    if !c.ct(found)? { return appearance_refused(c, "Invalid dataUrl format")? }
+    let mime = appearance_known_mime(c, core.napi.js_at(c.env, found, 1)?)?
+    if mime != "image/png" && mime != "image/jpeg" && mime != "image/svg+xml" {
+        return appearance_refused(c, "Icon must be PNG, JPEG, or SVG")?
+    }
+    let bytes = appearance_bytes(c, found)?
+    let size = c.clen(bytes)?
+    if size == 0 { return appearance_refused(c, "Icon content is empty")? }
+    if size > 5242880 { return appearance_refused(c, "Icon exceeds size limit (5 MB)")? }
+    c.co(["mime", "bytes"], [c.string(mime)?, bytes])?
+}
+
+pub fn appearance_logo_upload(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let found = appearance_data_url(c, c.arg(0))?
+    if !c.ct(found)? { return appearance_refused(c, "dataUrl must be a base64 data URL")? }
+    let mime = c.method(settings_trim(c, core.napi.js_at(c.env, found, 1)?)?, "toLowerCase", [])?
+    if !c.ct(c.method(c.arg(1), "has", [mime])?)? { return appearance_refused(c, "Logo must be PNG, JPEG, WebP or SVG")? }
+    let bytes = appearance_bytes(c, found)?
+    let size = c.clen(bytes)?
+    if size == 0 { return appearance_refused(c, "Logo is empty")? }
+    if size > 1048576 { return appearance_refused(c, "Logo exceeds size limit (1 MB)")? }
+    c.co(["mime", "bytes"], [mime, bytes])?
+}
+
+/// Every file an icon can be in, the one its metadata names first.
+pub fn appearance_icon_files(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let base = c.text(c.arg(0))?
+    let first = appearance_extension(appearance_known_mime(c, c.arg(1))?)
+    let out: Vec<u64> = []
+    if first != "" { out.push(c.string("$base.$first")?) }
+    for name in ["png", "jpg", "svg", "webp", "ico"] { if name != first { out.push(c.string("$base.$name")?) } }
+    core.napi.js_list(c.env, out)?
+}
+
+pub fn appearance_icon_mime(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let file = c.text(c.arg(0))?.split(".")
+    let name = c.text(c.method(c.string(file[file.len() - 1])?, "toLowerCase", [])?)?
+    let mime = appearance_mime(name)
+    if mime == "" { c.null() } else { c.string(mime)? }
+}
+
+priv fn appearance_first(c: Call, query: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.copt(query, key)?
+    settings_trim(c, if core.napi.js_is_array(c.env, value)? { core.napi.js_at(c.env, value, 0)? } else { value })?
+}
+
+/// Colors an icon for the requested theme. Null means it is served as stored.
+pub fn appearance_icon_theme(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let asked = appearance_first(c, c.arg(1), "iconColor")?
+    let theme = c.text(c.method(appearance_first(c, c.arg(1), "theme")?, "toLowerCase", [])?)?
+    let valid = c.ct(c.method(c.cre("^#(?:[\\da-fA-F]{3}|[\\da-fA-F]{4}|[\\da-fA-F]{6}|[\\da-fA-F]{8})$", "")?, "test", [asked])?)?
+    let color = if valid { asked } else if theme == "light" { c.string("#111111")? } else if theme == "dark" { c.string("#f5f5f5")? } else { c.null() }
+    if !c.ct(color)? { return color }
+    appearance_colored(c, c.method(c.arg(0), "toString", [c.string("utf8")?])?, color)?
+}
+
+priv fn appearance_skipped(part: str) -> bool {
+    match part {
+        "test" | "tests" | "fixture" | "fixtures" | "mock" | "mocks" | "example" | "examples" | "doc" | "docs" | "vendor" | "third_party" => true,
+        _ => part.len() > 1 && part.starts_with("."),
+    }
+}
+
+/// None for a file that is not a usable favicon.
+priv fn appearance_score(c: Call, entry: u64) -> Option<f64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let path = c.get(entry, "relativePath")?
+    if !c.ct(path)? { return .None }
+    let parts = c.text(c.method(path, "toLowerCase", [])?)?.replace("\\", "/").split("/")
+    let name = parts[parts.len() - 1]
+    if !name.starts_with("favicon.") { return .None }
+    let kind = name[8..name.len()].clone()
+    let score: f64 = match kind {
+        "svg" => 50.0, "png" => 40.0, "webp" => 30.0, "ico" => 20.0, "jpg" | "jpeg" => 10.0,
+        _ => return .None,
+    }
+    let depth: f64 = 0.0
+    let public = false
+    for part in parts {
+        if appearance_skipped(part) { return .None }
+        if part != "" { depth += 1.0 }
+        public = public || part == "public" || part == "static" || part == "assets"
+    }
+    if depth == 1.0 { score += 40.0 } else if public { score += 30.0 }
+    score -= std.num.min(depth * 5.0, 25.0)
+    .Some(score - std.num.min(c.clen(path)?.to_f64() * 0.1, 10.0))
+}
+
+pub fn appearance_favicon(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let best = c.undefined()
+    let top: f64 = -1000.0
+    for entry in c.citems(c.arg(0))? {
+        let .Some(score) = appearance_score(c, entry)? else { continue }
+        if score > top {
+            top = score
+            best = entry
+        }
+    }
+    best
+}
+
+pub fn appearance_set_icon(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out: Vec<u64> = []
+    for project in c.citems(c.arg(0))? {
+        if !core.napi.js_same(c.env, c.get(project, "id")?, c.arg(1))? {
+            out.push(project)
+            continue
+        }
+        let copy = c.ccopy(project)?
+        c.set(copy, "iconImage", c.arg(2))?
+        out.push(copy)
+    }
+    core.napi.js_list(c.env, out)?
+}

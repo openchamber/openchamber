@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { literalPathspec } from '../../web/server/lib/git/directory-entry.js';
+import { literalPathspec } from '../../host-shared/lib/git/directory-entry.js';
 import { readSubmoduleState, resolveGitPathTarget, type GitPathUnavailable, type GitRunner, type GitSubmoduleState } from './gitPathDiff';
 
 export async function getGitDiff(

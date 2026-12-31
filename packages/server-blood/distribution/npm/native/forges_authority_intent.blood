@@ -1,0 +1,189 @@
+namespace core
+
+priv fn fba_revision(c: Call, value: u64, min: f64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !fgm_safe(c, c.get(value, "expectedRevision")?, min)? { fba_invalid(c, "expectedRevision is required")? }
+}
+
+priv fn fba_exact(c: Call, item: u64, keys: [str]) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in keys {
+        let value = c.get(item, key)?
+        if !core.napi.js_same(c.env, fba_text(c, value, key)?, value)? { fba_invalid(c, "$key is invalid")? }
+    }
+}
+
+pub fn fba_intent(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let kind = c.text(c.arg(1))?
+    let operation = forge_word(c, input, "operation")?
+    let keys: Vec<str> = ["directory", "expectedRepositoryId", "expectedRevision"]
+    if kind == "provider" {
+        keys.push("operation")
+        if operation != "add" { keys.push("target") }
+        if operation != "remove" { keys.push("provider") }
+        if (operation != "add" && operation != "replace" && operation != "remove") || !fgm_shape(c, input, keys, [])? {
+            fba_invalid(c, "Provider binding mutation is invalid")?
+        }
+        fba_exact(c, input, ["expectedRepositoryId"])?
+        fba_revision(c, input, 0.0)?
+        return input
+    }
+    keys.push("expectedConfigRevision")
+    if kind == "reset" || kind == "set" {
+        keys.push(if kind == "reset" { "confirmed" } else { "binding" })
+        if !fgm_shape(c, input, keys, [])? || (kind == "reset" && !fg_yes(c, input, "confirmed")?) {
+            fba_invalid(c, if kind == "set" { "Whole source control binding replacement is invalid" } else { "Explicit confirmation is required to reset a source control binding" })?
+        }
+        let revision = c.get(input, "expectedRevision")?
+        if !forge_integer(c, revision)? || core.napi.js_f64(c.env, revision)? < 0.0 { fba_invalid(c, "expectedRevision is required")? }
+        if kind == "set" && !fgm_shape(c, c.get(input, "binding")?, ["providers", "remotes", "state"], ["auxiliary"])? { fba_invalid(c, "binding is required")? }
+        return input
+    }
+    let aux = kind == "auxiliary"
+    let configure = if aux { operation == "configure" } else { kind == "configure" }
+    let transport = forge_word(c, input, "transport")?
+    let extra: Vec<str> = []
+    let valid = true
+    if configure {
+        extra.push("transport")
+        if transport == "system" { extra.push("unverifiedConfirmed") }
+        else if transport == "https" { extra.push("credentialAccount") }
+        else if transport == "ssh" { extra.push("sshCredentialId") }
+        else if transport != "anonymous" { valid = false }
+    }
+    let message = "Explicit confirmation of unverified System Git is required"
+    if aux {
+        for key in ["operation", "parentRemote", "expectedParentFingerprint", "kind", "path", "expectedEndpointFingerprint"] { keys.push(key.clone()) }
+        let what = forge_word(c, input, "kind")?
+        if !valid || (!configure && operation != "remove") || !fgm_shape(c, input, keys, extra)? ||
+            (what != "submodule" && what != "lfs") || !core.napi.js_is_true(c.env, c.arg(2))? { fba_invalid(c, "Git auxiliary binding intent is invalid")? }
+        fba_revision(c, input, 1.0)?
+        fba_exact(c, input, ["expectedRepositoryId", "expectedConfigRevision", "parentRemote", "expectedParentFingerprint", "expectedEndpointFingerprint"])?
+        let path = fba_text(c, c.get(input, "path")?, "path")?
+        if !core.napi.js_same(c.env, path, c.get(input, "path")?)? || fgs_length(c, path)? > 4096.0 ||
+            git_present(c, forge_match(c, path, r"[\x00-\x1f\x7f\\]|^/|^[A-Za-z]:/|^\.\.(?:/|$)|/\.\./")?)? { fba_invalid(c, "path is invalid")? }
+        if configure && transport == "system" && !fg_yes(c, input, "unverifiedConfirmed")? { fba_invalid(c, message)? }
+        let _ = fba_text(c, c.get(input, "directory")?, "directory")?
+    } else {
+        for key in ["expectedFetchFingerprint", "expectedPushFingerprint", "remote"] { keys.push(key.clone()) }
+        for key in extra { keys.push(key.clone()) }
+        if !valid || !fgm_shape(c, input, keys, [])? {
+            fba_invalid(c, if configure { "Git transport binding intent is invalid" } else { "Git transport binding removal intent is invalid" })?
+        }
+        if configure && transport == "system" && !fg_yes(c, input, "unverifiedConfirmed")? { fba_invalid(c, message)? }
+        fba_exact(c, input, ["expectedRepositoryId", "expectedConfigRevision", "expectedFetchFingerprint", "expectedPushFingerprint", "remote"])?
+        fba_revision(c, input, if configure { 0.0 } else { 1.0 })?
+    }
+    input
+}
+
+pub fn fba_match(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let expected = c.arg(0)
+    let current = c.arg(1)
+    if !git_present(c, current)? { return c.boolean(false) }
+    let aux = core.napi.js_is_true(c.env, c.arg(2))?
+    let key = if aux { "parentRemote" } else { "remote" }
+    if !core.napi.js_same(c.env, c.get(expected, key)?, c.get(current, "name")?)? { return c.boolean(false) }
+    let fetch = forge_field(c, c.get(current, "fetch")?, "fingerprint")?
+    if aux { return c.boolean(core.napi.js_same(c.env, fetch, c.get(expected, "expectedParentFingerprint")?)?) }
+    let push = forge_field(c, c.get(current, "push")?, "fingerprint")?
+    c.boolean(core.napi.js_same(c.env, fetch, c.get(expected, "expectedFetchFingerprint")?)? &&
+        core.napi.js_same(c.env, push, c.get(expected, "expectedPushFingerprint")?)?)
+}
+
+pub fn fba_present(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let reference = c.arg(0)
+    let account = c.arg(1)
+    let unavailable = c.object()?
+    c.set(unavailable, "status", c.string("unavailable")?)?
+    if !git_present(c, account)? { return unavailable }
+    let out = c.object()?
+    c.set(out, "status", c.string("available")?)?
+    c.set(out, "transport", c.get(reference, "transport")?)?
+    if forge_word(c, reference, "transport")? == "ssh" {
+        let value = c.get(account, "fingerprint")?
+        if !fgx_string(c, value)? || !git_present(c, forge_match(c, value, "^SHA256:[A-Za-z0-9+/]{43}=?$")?)? { return unavailable }
+        c.set(out, "fingerprint", value)?
+        return out
+    }
+    for key in ["credentialId", "credentialRevision", "providerUserId"] {
+        if !core.napi.js_same(c.env, c.get(account, key)?, c.get(reference, key)?)? { return unavailable }
+    }
+    let instance = c.text(c.arg(2))?
+    let provider = c.get(reference, "provider")?
+    let source = forge_word(c, account, "source")?
+    let id = forge_field(c, c.get(account, "user")?, "id")?
+    let login = forge_field(c, c.get(account, "user")?, "login")?
+    let user = c.get(account, "providerUserId")?
+    let text = forge_text(c, user)?
+    if text.is_empty() || fgs_length(c, user)? > 512.0 || text.trim() != text || git_present(c, forge_match(c, user, r"[\0\r\n]")?)? ||
+        forge_word(c, account, "status")? != "valid" || (source != "oauth" && source != "pat" && source != "cli") { return unavailable }
+    if core.napi.js_is_true(c.env, c.call(c.arg(3), c.undefined(), [provider])?)? && fgx_string(c, id)? {
+        if c.text(id)?.is_empty() || fgs_length(c, id)? > 256.0 { return unavailable }
+    } else if !forge_integer(c, id)? || core.napi.js_f64(c.env, id)? < 0.0 { return unavailable }
+    let suffix = fg_string(c, id)?
+    if !core.napi.js_is_true(c.env, c.call(c.arg(4), c.undefined(), [login])?)? || text != "$instance#$suffix" { return unavailable }
+    c.set(out, "provider", provider)?
+    c.set(out, "instance", c.arg(2))?
+    c.set(out, "source", c.string(source)?)?
+    c.set(out, "username", login)?
+    c.set(out, "providerUserId", user)?
+    out
+}
+
+pub fn fba_credential(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let account = c.arg(1)
+    let reference = c.arg(0)
+    let instance = forge_word(c, reference, "instance")?
+    let secret = forge_field(c, account, "secret")?
+    if !core.napi.js_same(c.env, forge_field(c, account, "credentialId")?, c.get(reference, "accountId")?)? ||
+        forge_word(c, account, "status")? != "valid" || !fgm_safe(c, c.get(account, "credentialRevision")?, 1.0)? ||
+        !forge_word(c, account, "providerUserId")?.starts_with("$instance#") || forge_text(c, secret)?.is_empty() ||
+        git_present(c, forge_match(c, secret, r"[\r\n\0]")?)? { fba_invalid(c, "Selected credential account is unavailable")? }
+    let out = fg_pick(c, reference, ["provider", "instance"])?
+    for key in ["credentialId", "credentialRevision", "providerUserId"] { c.set(out, key, c.get(account, key)?)? }
+    c.call(c.arg(2), c.undefined(), [out])?
+}
+
+priv fn fba_stale(c: Call, message: str, current: u64, attention: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = fge_error(c, message, 409.0, "SOURCE_CONTROL_BINDING_STALE")?
+    c.set(error, "current", current)?
+    if attention { c.set(error, "reason", c.string("needs-attention")?)? }
+    core.napi.js_throw(c.env, error)?
+}
+
+pub fn fba_transport(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let current = c.arg(1)
+    let remote = c.arg(2)
+    let grant = c.arg(3)
+    if !git_present(c, remote)? || !git_present(c, grant)? { fba_stale(c, "Git transport remote binding changed", current, false)? }
+    if forge_word(c, grant, "readiness")? != "ready" { fba_stale(c, "Git transport remote binding needs attention", current, true)? }
+    let kind = forge_word(c, input, "endpointKind")?
+    let endpoint = c.get(remote, kind)?
+    let url = forge_field(c, endpoint, "rawUrl")?
+    let fingerprint = forge_field(c, endpoint, "fingerprint")?
+    if !core.napi.js_truthy(c.env, url)? || !core.napi.js_truthy(c.env, fingerprint)? ||
+        !core.napi.js_same(c.env, fingerprint, forge_field(c, c.get(grant, kind)?, "fingerprint")?)? { fba_stale(c, "Git transport endpoint changed", current, false)? }
+    let credential = c.get(grant, "credentialId")?
+    let mode = forge_word(c, grant, "mode")?
+    if mode == "managed" && !core.napi.js_truthy(c.env, credential)? { fba_stale(c, "Managed Git transport credential is missing", current, false)? }
+    if mode == "anonymous" {
+        if kind == "push" { fgt_fail(c, "Anonymous Git transport is read-only", 400.0, "INVALID_REQUEST")? }
+        if forge_word(c, c.call(c.arg(4), c.undefined(), [url])?, "protocol")? != "https" {
+            fgt_fail(c, "Anonymous Git transport requires HTTPS", 501.0, "RUNTIME_UNSUPPORTED")?
+        }
+    }
+    let out = fg_pick(c, input, ["directory", "repositoryId", "bindingRevision", "configRevision", "transportRevision", "remote", "endpointKind"])?
+    c.set(out, "endpoint", url)?
+    c.set(out, "endpointFingerprint", fingerprint)?
+    c.set(out, "transportMode", c.string(mode)?)?
+    if core.napi.js_truthy(c.env, credential)? { c.set(out, "credentialId", credential)? }
+    let providers: Vec<u64> = []
+    for item in fg_items(c, forge_field(c, c.get(current, "binding")?, "providers")?)? {
+        if core.napi.js_same(c.env, c.get(item, "primaryRemote")?, c.get(input, "remote")?)? && forge_word(c, item, "readiness")? == "ready" {
+            providers.push(c.get(item, "provider")?)
+        }
+    }
+    if providers.len() > 0 { c.set(out, "primaryOf", core.napi.js_list(c.env, providers)?)? }
+    fg_freeze(c, out)?
+}

@@ -1,0 +1,142 @@
+namespace server
+
+// Metadata resolution must still work when a grant is stale or absent.
+// It supplies no raw endpoint or transport authority to network operations.
+priv fn sb_point(raw: str) -> Option<std.json.Value> {
+    let url = raw.clone()
+    if url.contains("://") {
+        let parts = url.split("/")
+        if parts.len() < 4 { return .None }
+        let login = parts[2].split("@")
+        if login.len() > 1 && (parts[0] != "ssh:" || login.len() != 2 || login[0].contains(":")) { return .None }
+        let host = std.text.ascii_lower_str(login[login.len()-1])
+        if (parts[0] == "https:" && host.ends_with(":443")) { host = host[0..host.len()-4].clone() }
+        if (parts[0] == "http:" && host.ends_with(":80")) { host = host[0..host.len()-3].clone() }
+        url = "${parts[0]}//$host/${std.text.join(parts.slice(3,parts.len()),"/")}"
+        if url.ends_with("/") { url = url[0..url.len()-1].clone() }
+    } else {
+        if !stored_git_scp(url) { return .None }
+        let pair = url.split(":")
+        let login = pair[0].split("@")
+        if login.len() == 2 { url = "${login[0]}@${std.text.ascii_lower_str(login[1])}:${pair[1]}" }
+    }
+    let point = std.json.object()
+    point.push("displayUrl",.Str(url.clone()))
+    point.push("fingerprint",.Str(fetch_digest(url)))
+    let result = point.finish()
+    if !stored_git_endpoint(result) { return .None }
+    .Some(result)
+}
+
+priv fn sb_context(id: str, raw: str) -> Option<std.json.Value> {
+    let names: Vec<str> = []
+    let urls = Map.new<str,str>()
+    let pushes = Map.new<str,str>()
+    let section = ""
+    let remote = ""
+    for row in raw.lines() {
+        let line = row.trim()
+        if line.is_empty() || line.starts_with("#") || line.starts_with(";") { continue }
+        if line.contains("\\") || line.contains("\0") { return .None }
+        if line.starts_with("[") {
+            section = line.clone()
+            remote = ""
+            if line.starts_with("[remote \"") && line.ends_with("\"]") && line.len() > 11 {
+                remote = line[9..line.len()-2].clone()
+                if !ocgitnet.valid_id(remote) || remote.starts_with("-") || names.contains(remote) || names.len() >= 64 { return .None }
+                names.push(remote.clone())
+            } else if line.starts_with("[lfs \"https://") && line.ends_with("\"]") {
+                // git-lfs caches the negotiated access mode for each endpoint.
+                // This cache never selects a URL or grants a credential.
+                if sb_point(line[6..line.len()-2]).is_none() { return .None }
+            } else if line != "[core]" && line != "[user]" && line != "[credential]" && line != "[openchamber]" &&
+                line != "[lfs]" && line != "[filter \"lfs\"]" && !line.starts_with("[branch \"") && !line.starts_with("[submodule \"") { return .None }
+            continue
+        }
+        if section.is_empty() { return .None }
+        if section.starts_with("[lfs \"") && line != "access = basic" && line != "access = none" { return .None }
+        if remote.is_empty() { continue }
+        let eq = line.find("=") ?? return .None
+        let key = std.text.ascii_lower_str(line[0..eq].trim())
+        let value = line[eq+1..].trim()
+        if key == "url" && !urls.contains(remote) { urls.insert(remote.clone(),value.clone()) }
+        else if key == "pushurl" && !pushes.contains(remote) { pushes.insert(remote.clone(),value.clone()) }
+        else if key != "fetch" && key != "push" && key != "tagopt" && key != "lfsurl" { return .None }
+    }
+    names.sort()
+    let rows: Vec<str> = []
+    let entries: Vec<std.json.Value> = []
+    for name in names {
+        let url = urls.lookup(name)?
+        let push = pushes.lookup(name) ?? url.clone()
+        if !url.contains(":") && !push.contains(":") { continue }
+        let a = sb_point(url)?
+        let b = sb_point(push)?
+        let fetch = field_text(a,"fingerprint")
+        let send = field_text(b,"fingerprint")
+        rows.push("{\"name\":\"$name\",\"fetch\":\"$fetch\",\"push\":\"$send\"}")
+        let entry = std.json.object()
+        entry.push("name",.Str(name.clone()))
+        entry.push("fetch",a)
+        entry.push("push",b)
+        entries.push(entry.finish())
+    }
+    let revision = fetch_digest("repository-config-v2\0$id\0[${std.text.join(rows,",")}]")
+    let result = std.json.object()
+    result.push("supported",.Bool(true))
+    result.push("bare",.Bool(false))
+    result.push("repositoryId",.Str(id.clone()))
+    result.push("configRevision",.Str(revision))
+    result.push("remotes",.List { items: entries.items })
+    .Some(result.finish())
+}
+
+priv fn sb_repository(config: Access) -> Option<std.json.Value>
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative } {
+    let checkout = config.git_origin?
+    if !config.git_writes || !config.git_store || !git_current(config) || repo_bind(config.root) != config.git_origin ||
+        checkout.common_dir != "${config.root}/.git" || checkout.git_dir != checkout.common_dir { return .None }
+    let dir = checkout.common_dir
+    let provenance = contributor_checkout(config,checkout)?
+    if provenance.revision != 0 { return .None }
+    let id = contributor_repository(dir,config.profile.path)?
+    sb_context(id,repo_text("$dir/config") ?? return .None)
+}
+
+priv fn sb_remote(doc: std.json.Value, name: str) -> std.json.Value {
+    let remotes = doc.get("remotes") ?? return .Null
+    for i in 0..remotes.len() {
+        let item = remotes.at(i) ?? return .Null
+        if field_text(item,"name") == name { return item }
+    }
+    .Null
+}
+
+priv fn sb_hash(entry: std.json.Value, key: str) -> str {
+    field_text(entry.get(key) ?? .Null,"fingerprint")
+}
+
+priv fn sb_ready(binding: std.json.Value, repo: std.json.Value) -> std.json.Value {
+    if binding.is_null() { return .Null }
+    let result = binding.clone()
+    let state = "bound"
+    for key in ["providers","remotes","auxiliary"] {
+        let entries = binding.get(key) ?? .Null
+        let next: Vec<std.json.Value> = []
+        for i in 0..entries.len() {
+            let entry = entries.at(i) ?? .Null
+            if key != "auxiliary" && field_text(entry,"readiness") == "ready" {
+                let provider = key == "providers"
+                let remote = sb_remote(repo,field_text(entry,if provider { "primaryRemote" } else { "name" }))
+                if remote.is_null() || sb_hash(entry,if provider { "endpoint" } else { "fetch" }) != sb_hash(remote,"fetch") ||
+                    (!provider && sb_hash(entry,"push") != sb_hash(remote,"push")) {
+                    entry = service_replace(entry,"readiness",.Some(.Str("config-changed")))
+                }
+            }
+            if field_text(entry,"readiness") != "ready" { state = "needs-attention" }
+            next.push(entry)
+        }
+        result = service_replace(result,key,.Some(.List { items: next.items }))
+    }
+    service_replace(result,"state",.Some(.Str(state.clone())))
+}

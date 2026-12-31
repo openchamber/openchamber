@@ -1,0 +1,60 @@
+namespace ocgitrange
+
+test "a missing repository returns an error instead of trapping on NULL" {
+    provide { Native } {
+        assert((try range_files("/dev/null", Query { base: "main", head: "HEAD" })) is .Err(.Read))
+        assert(!linked("/dev/null"))
+        assert((commit_summaries("/dev/null", []) ?? "") == r#"{"commits":[]}"#)
+    }
+}
+
+test "only a checkout that moved is read again, and not forever" {
+    let live = Query { base: "main", head: "topic", worktree: true }
+    assert(disturbed(live, .Moved, 1) && disturbed(live, .Changed, 3))
+    assert(!disturbed(live, .Moved, 4))
+    assert(!disturbed(live, .NotCheckedOut, 1) && !disturbed(live, .Budget, 1))
+    assert(!disturbed(Query { base: "main", head: "topic" }, .Changed, 1))
+}
+
+test "paths stay inside the checkout" {
+    assert(candidate("/repo", "../repo2/file").is_none())
+    assert(candidate("/repo", ".git/config").is_none())
+    assert(candidate("/repo", "a\0b").is_none())
+    assert((candidate("/repo", "/repo/src/../[a].ts") ?? "") == "[a].ts")
+}
+
+test "the reflog names the source of a branch" {
+    let zero = "0000000"
+    let steps: Vec<Step> = [
+        Step { hash: zero.clone(), subject: "commit: change" },
+        Step { hash: zero.clone(), subject: "branch: Created from origin/main" },
+    ]
+    assert(creation(steps) == "origin/main")
+    assert(!rebased(steps))
+    assert(creation([Step { hash: zero.clone(), subject: "branch: Created from HEAD" }]) == "")
+    assert(creation([Step { hash: zero.clone(), subject: "branch: Created from 1234abc" }]) == "")
+    assert(creation([Step { hash: zero.clone(), subject: "branch: Created from HEADER" }]) == "HEADER")
+    assert(rebased([Step { hash: zero.clone(), subject: "rebase (finish): refs/heads/x onto 1234abc" }]))
+}
+
+test "a finished rebase names its target" {
+    assert((onto("rebase (finish): refs/heads/x onto 1234abc") ?? "") == "1234abc")
+    assert((onto("rebase -i (finish): refs/heads/x onto 1234abc") ?? "") == "1234abc")
+    assert(onto("rebase (start): checkout 1234abc").is_none())
+    assert(onto("rebase (finish): returning to refs/heads/x").is_none())
+}
+
+test "header fixes leave hunks alone" {
+    let spaced = "diff --git a/a b b/a b\n--- a/a b\n+++ b/a b\n@@ -1 +1 @@\n--- x y\n+++ x y\n"
+    assert(headers(spaced.clone()) == "diff --git a/a b b/a b\n--- a/a b\t\n+++ b/a b\t\n@@ -1 +1 @@\n--- x y\n+++ x y\n")
+    let empty = "diff --git a/e b/e\nnew file mode 100644\nindex 0000000..e69de29\n--- /dev/null\n+++ b/e\n"
+    let plain = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-a\n+b\n"
+    assert(headers("$empty$plain") == "diff --git a/e b/e\nnew file mode 100644\nindex 0000000..e69de29\n$plain")
+    assert(headers("") == "")
+}
+
+test "a quoted patch respects its byte limit" {
+    let value = "🌿\n\"\0\\"
+    assert((quote(value, 100) ?? "") == std.json.encode(value))
+    assert((try quote(value, 8)) is .Err(.Budget))
+}

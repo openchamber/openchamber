@@ -1,0 +1,4 @@
+squadPool.taskEnding squad_task_ending call
+squadPool.rememberEnding squad_remember_ending call
+squadPool.rememberEndings squad_remember_endings call
+squadPool.batchResult squad_batch_result call

@@ -1,0 +1,69 @@
+namespace core
+
+pub fn git_linked_title(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.text(c.arg(0))?.replace("\r\n", "\n").split("\n")
+    if rows.len() < 3 || rows[0].is_empty() || rows[1].is_empty() || rows[0] == rows[1] ||
+        rows[2].is_empty() || rows[2] == "HEAD" { return c.null() }
+    let branch = rows[2]
+    c.string("branch.$branch.openchamberTitleSession")?
+}
+
+pub fn git_blame(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let source = c.text(c.arg(1))?.replace("\r\n", "\n").split("\n")
+    let count = source.len()
+    if count > 0 && source[count - 1].is_empty() { count -= 1 }
+    let keys: Map<str, u64> = Map.new()
+    let commits: Vec<u64> = []
+    let lines: Vec<u64> = []
+    let current = c.number(-1.0)?
+    let item = c.null()
+    let pattern = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?,
+        [c.string(r"^([0-9a-f]{40}(?:[0-9a-f]{24})?) \d+ \d+")?])?
+    for line in c.text(c.arg(0))?.replace("\r\n", "\n").split("\n") {
+        if line.starts_with("\t") {
+            if lines.len() >= count || source[lines.len()] != line[1..line.len()] { return c.null() }
+            lines.push(current)
+            continue
+        }
+        if line.len() >= 44 {
+            let header = c.method(pattern, "exec", [c.string(line)?])?
+            if git_present(c, header)? {
+                let id = core.napi.js_at(c.env, header, 1)?
+                let hash = c.text(id)?
+                if hash.replace("0", "").is_empty() {
+                    item = c.null()
+                    current = c.number(-1.0)?
+                } else {
+                    let index = keys.lookup(hash) ?? commits.len()
+                    if index == commits.len() {
+                        keys.insert(move hash, index)
+                        item = c.object()?
+                        c.set(item, "hash", id)?
+                        c.set(item, "author", c.string("")?)?
+                        c.set(item, "authorTime", c.number(0.0)?)?
+                        c.set(item, "summary", c.string("")?)?
+                        commits.push(item)
+                    }
+                    current = c.number(index.to_f64())?
+                    item = commits[index]
+                }
+                continue
+            }
+        }
+        if !git_present(c, item)? { continue }
+        if line.starts_with("author ") || line.starts_with("summary ") {
+            let key = if line.starts_with("author ") { "author" } else { "summary" }
+            let raw = c.string(line[key.len() + 1..line.len()].clone())?
+            c.set(item, key, c.call(c.arg(2), c.undefined(), [raw])?)?
+        } else if line.starts_with("author-time ") {
+            let raw = c.string(line[12..line.len()].clone())?
+            c.set(item, "authorTime", c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [raw])?)?
+        }
+    }
+    if lines.len() != count { return c.null() }
+    let out = c.object()?
+    c.set(out, "kind", c.string("blame")?)?
+    c.set(out, "commits", core.napi.js_list(c.env, commits)?)?
+    c.set(out, "lines", core.napi.js_list(c.env, lines)?)?
+    out
+}

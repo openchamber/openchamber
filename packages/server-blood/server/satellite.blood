@@ -1,0 +1,316 @@
+namespace server
+
+// Projects this machine keeps ready for the hubs that added it. A hub names
+// repositories. The folder, the sign-in and the settings entry are ours.
+// Nothing here removes a checkout: a hub can only stop following it.
+priv const SATELLITES: str = "satellites.json"
+priv const SATELLITE_ACCESS: str = "satellite-access.json"
+priv const SATELLITE_LANES: u64 = 4
+
+priv fn satellite_on(config: Access) -> bool {
+    config.supervised.is_none() && config.move_session.is_empty() && !config.profile.path.is_empty() &&
+        !config.server_id.is_empty() && !config.token.is_empty()
+}
+
+priv fn satellite_blocked(config: Access) -> bool needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    let env = config.policy ?? return true
+    let policy = env.policy()
+    policy.policyError.is_some() || !policy.remoteMachines
+}
+
+priv fn satellite_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !satellite_on(config) { return .Reply(problem(404, "Not found")) }
+    if valid {
+        return .Reply(json(403, r#"{"error":"Only another OpenChamber that added this one as a machine may do this","code":"hub_only"}"#))
+    }
+    if fields.get("authorization").is_none() || fields.get("cookie").is_some() { return .Reply(problem(401, "Client authentication required")) }
+    if satellite_blocked(config) { return .Reply(policy_refusal()) }
+    let peer = hub(req, config) ?? return .Reply(problem(401, "Client authentication required"))
+    if req.query().len != 0 || directory_present(req) { return .Reply(transit()) }
+    peer.guard("/api/openchamber/node/satellite/projects", [config.root.clone()]) ?? return .Reply(transit())
+    .Proceed
+}
+
+// Clones finish in the background. The answer shows them as they start.
+priv fn satellite_put(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { occapabilities.Idna, ocpairing.Native, ocsatellite.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if satellite_blocked(config) { return policy_refusal() }
+    let peer = hub(req, config) ?? return problem(401, "Client authentication required")
+    let invalid = json(400, r#"{"error":"Name each project by its repository identity and clone address","code":"invalid_request"}"#)
+    if !session_project_json(req) { return invalid }
+    let raw = std.text.from_utf8_slice(req.body_bytes()) ?? return invalid
+    let projects = ocsatellite.request(raw) catch {
+        ocsatellite.Error.Refused(identity) => {
+            let text = "The clone address of $identity does not lead to that repository"
+            return json(400, "{\"error\":${std.json.encode(text)},\"code\":\"invalid_clone_url\"}")
+        }
+        ocsatellite.Error.Invalid | ocsatellite.Error.InvalidUrl => return invalid,
+    }
+    if !satellite_save(config, pages, peer.server_id, projects) { return problem(500, "The satellite list could not be saved") }
+    let rows: Vec<str> = []
+    pages.with_mutex { mut p =>
+        p.satellites.reconcile(false)
+        for entry in p.satellites.rows() { rows.push(entry.json()) }
+    }
+    json(200, "{\"satellite\":[${std.text.join(rows, ",")}]}")
+}
+
+priv fn satellite_file(config: Access, name: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let dir = std.os.DirFd.open_dir_nofollow(config.profile.path) ?? return .None
+    defer dir.close_quiet()
+    result_raw(dir, name, 16777216)
+}
+
+priv fn satellite_store(config: Access, name: str, before: str, next: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if before == next { return true }
+    let dir = std.os.DirFd.open_dir_nofollow(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    valid_profile_dir(config, dir) && sa_commit(dir, config, name, before, next)
+}
+
+// Several clones and a request can save at once. Each edit starts from the
+// list the previous one saved.
+priv fn satellite_turn(pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { std.sys.Clock } {
+    while !pages.with_mutex({ mut p =>
+        if p.satellites.writing { return false }
+        p.satellites.writing = true
+        true
+    }) { std.sys.Clock.sleep(NATIVE_WAIT) }
+}
+
+priv fn satellite_save(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, hub_id: str = "",
+    projects: Vec<ocsatellite.Project> = [], identity: str = "", directory_path: str = "") -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    satellite_turn(pages)
+    defer { pages.with_mutex { mut p => p.satellites.writing = false } }
+    let raw = satellite_file(config, SATELLITES) ?? return false
+    let list = ocsatellite.registry(raw)
+    if !hub_id.is_empty() { list.bind(hub_id, projects) }
+    if !identity.is_empty() { list.clones.insert(identity.clone(), directory_path.clone()) }
+    let changed = !hub_id.is_empty() || !identity.is_empty()
+    if changed && !satellite_store(config, SATELLITES, raw, std.json.encode(list)) { return false }
+    pages.with_mutex { mut p =>
+        p.satellites.registry = list.clone()
+        p.satellites.loaded = true
+    }
+    true
+}
+
+// Folders of followed projects that requests may name, each pinned as the
+// folder this server found or cloned. They stay open after a hub lets go, like
+// the project itself.
+priv fn satellite_grants(config: Access) -> Option<(str, ProjectGrants)> needs { std.sys.Fs, std.os.Libc } {
+    let raw = satellite_file(config, SATELLITE_ACCESS)?
+    let here = folder_pin(config.profile.path)?
+    if raw.is_empty() { return .Some((raw, ProjectGrants { profile: here })) }
+    let doc: ProjectGrants = std.json.decode(raw) ?? return .None
+    if doc.version != 1 || doc.profile != here { return .None }
+    .Some((raw, move doc))
+}
+
+priv fn satellite_paths(config: Access) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
+    let out: Vec<str> = []
+    if !satellite_on(config) || repo_missing("${config.profile.path}/$SATELLITE_ACCESS") { return out }
+    let .Some((_, doc)) = satellite_grants(config) else { return out }
+    for pin in doc.projects {
+        if pin.path != config.root && folder_pin(pin.path) == .Some(pin.clone()) { out.push(pin.path.clone()) }
+    }
+    out
+}
+
+priv fn satellite_open(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, paths: Vec<str>) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    satellite_turn(pages)
+    defer { pages.with_mutex { mut p => p.satellites.writing = false } }
+    let .Some((raw, doc)) = satellite_grants(config) else { return false }
+    for path in paths {
+        let pin = folder_pin(path) ?? return false
+        if doc.projects.contains(pin) { continue }
+        doc.projects = doc.projects.filter { old => old.path != path }
+        doc.projects.push(pin)
+    }
+    satellite_store(config, SATELLITE_ACCESS, raw, std.json.encode(doc))
+}
+
+priv fn satellite_alive(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: u64) -> bool {
+    pages.with_mutex { mut p => !p.admission.closed && p.satellites.live(id) }
+}
+
+// A slow repository must not hold up the others.
+priv fn satellite_lanes(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, stop: std.sync.Channel<u8>)
+    needs { std.tasks.Tasks, occapabilities.Idna, ocsatellite.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc,
+        std.sys.Clock, http.Client } {
+    if !satellite_on(config) { return }
+    scope {
+        let tasks = Vec.new_linear<std.tasks.Task<(),std.tasks.NoError>>()
+        for lane in 0..SATELLITE_LANES { tasks.push_linear(fork { satellite_loop(config, pages, stop, lane == 0) }) }
+        tasks.drain_with { move task => std.tasks.Task.join_ok<()>(move task) }
+    }
+}
+
+priv fn satellite_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, stop: std.sync.Channel<u8>, first: bool)
+    needs { occapabilities.Idna, ocsatellite.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc,
+        std.sys.Clock, http.Client } {
+    let next_check: u64 = 0
+    let blocked = true
+    loop {
+        match move stop.recv_timeout(250000000) {
+            .Err(.Timeout) => (),
+            _ => return,
+        }
+        if first && std.sys.Clock.now() >= next_check {
+            next_check = std.sys.Clock.now() + 2000000000
+            let now = satellite_blocked(config)
+            let loaded = pages.with_mutex { mut p => p.satellites.loaded } || satellite_save(config, pages)
+            if loaded && now != blocked {
+                blocked = now
+                pages.with_mutex { mut p => p.satellites.reconcile(now) }
+            }
+        }
+        let .Some(entry) = pages.with_mutex({ mut p => p.satellites.take(machine_time()) }) else { continue }
+        let done = satellite_work(config, pages, entry)
+        pages.with_mutex { mut p => p.satellites.settle(done, machine_time()) }
+    }
+}
+
+priv fn satellite_work(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, taken: ocsatellite.Entry) -> ocsatellite.Entry
+    needs { ocsatellite.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let entry = taken.clone()
+    if satellite_checkout(config, pages, mut entry) is .Some(message) {
+        entry.failed(message)
+        return entry
+    }
+    let _ = pages.with_mutex { mut p => p.satellites.report(entry) }
+    match (ocsatellite.refresh(entry.directory, entry.project.identity) { ask => satellite_git(config, pages, entry.id, ask) }) {
+        .Ok(prefix) => {
+            entry.state = "ready"
+            entry.error = ""
+            entry.prefix = .Some(prefix.clone())
+            entry.fetched_ms = machine_time()
+        }
+        .Err(message) => entry.failed(message),
+    }
+    entry
+}
+
+priv fn satellite_top(path: str) -> str needs { std.sys.Process, std.sys.Clock, std.os.Libc } {
+    (sb_command(path, satellite_program(), ["rev-parse", "--show-toplevel"]) ?? "").trim()
+}
+
+priv fn satellite_root(config: Access) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let state = ocsettings.Reader.new(config.profile.path)
+    let settings = session_project_rows(config, mut state)?
+    let root = field_text(settings, "nodeProjectsRoot").trim()
+    if root.is_empty() { root = "~/projects" }
+    if root == "~" || root.starts_with("~/") {
+        if config.options.home.is_empty() { return .None }
+        root = "${config.options.home}${root[1..root.len()]}"
+    }
+    if !path_rooted(root) { root = std.path.join(config.root, root) }
+    std.sys.Fs.make_dir_all(root) ?? return .None
+    let real = resolved_path(root)
+    if real.is_empty() { return .None }
+    .Some(real)
+}
+
+// Find the project's folder or make it. Some means why it cannot be used.
+priv fn satellite_checkout(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut entry: ocsatellite.Entry) -> Option<str>
+    needs { ocsatellite.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let identity = entry.project.identity
+    let prefix = entry.project.prefix
+    let tail = if prefix.is_empty() { "" } else { "/$prefix" }
+    let top = ""
+    let place = ""
+    if !entry.directory.is_empty() && !directory(entry.directory).is_empty() {
+        top = satellite_top(entry.directory)
+        if top.is_empty() { top = entry.directory.clone() }
+        place = "$top$tail"
+    }
+    let state = ocsettings.Reader.new(config.profile.path)
+    let settings = session_project_rows(config, mut state) ?? return .Some("The settings could not be read")
+    let rows = settings.get("projects") ?? .Null
+    if place.is_empty() {
+        for i in 0..rows.len() {
+            let path = resolved_path(field_text(rows.at_view(i) ?? continue, "path"))
+            if path.is_empty() || ocsatellite.origin_identity(path) != .Some(identity.clone()) { continue }
+            top = satellite_top(path)
+            if top.is_empty() { top = path.clone() }
+            place = if prefix.is_empty() { path } else { "$top$tail" }
+            break
+        }
+    }
+    if place.is_empty() {
+        let root = satellite_root(config) ?? return .Some("The projects folder is unavailable")
+        let label = ocsatellite.label_of(identity)
+        for n in 1..10001 {
+            let mark = if n == 1 { "" } else { "-$n" }
+            let leaf = "$label$mark"
+            let path = "$root/$leaf"
+            if repo_missing(path) {
+                entry.state = "cloning"
+                entry.error = ""
+                let _ = pages.with_mutex { mut p => p.satellites.report(entry) }
+                if satellite_clone(config, pages, entry, root, leaf) is .Some(message) { return .Some(message) }
+            } else if resolved_path(path) != path || ocsatellite.origin_identity(path) != .Some(identity.clone()) ||
+                satellite_top(path) != path { continue }
+            top = path.clone()
+            break
+        }
+        if top.is_empty() { return .Some("No free folder for this project") }
+        place = "$top$tail"
+    }
+    // A link inside the repository must not lead the project elsewhere.
+    if directory(place).is_empty() || !inside(place, top) {
+        return .Some(if prefix.is_empty() { "The project folder is unavailable" } else { "The repository has no folder $prefix" })
+    }
+    if !satellite_alive(pages, entry.id) { return .Some("Stopped") }
+    if entry.directory != place {
+        entry.directory = place.clone()
+        let _ = satellite_save(config, pages, "", [], identity, place)
+    }
+    if !satellite_open(config, pages, [top, place.clone()]) { return .Some("The project folder could not be opened") }
+    if !entry.registered {
+        if !satellite_register(config, mut state, place, ocsatellite.label_of(identity)) { return .Some("The project could not be added to the settings") }
+        entry.registered = true
+    }
+    .None
+}
+
+// Clone beside the final name and publish a finished checkout only. A failed
+// or stopped clone leaves nothing behind.
+priv fn satellite_clone(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, entry: ocsatellite.Entry, root: str, leaf: str) -> Option<str>
+    needs { FetchNative, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let failed = "The project folder could not be created"
+    let dir = std.os.DirFd.open_dir_nofollow(root) ?? return .Some(failed)
+    defer dir.close_quiet()
+    let stage = ".openchamber-clone-${std.enc.hex_str(std.sys.Random.bytes(8) ?? return .Some(failed))}"
+    dir.mkdir_at_bytes(std.bytes.of_str(stage), 0o700) ?? return .Some(failed)
+    let published = false
+    defer { if !published { dir.remove_tree_at_bytes(std.bytes.of_str(stage)) ?? () } }
+    let message = ocsatellite.clone_into("$root/$stage", entry.project.cloneUrl) { ask => satellite_git(config, pages, entry.id, ask) }
+    if !message.is_empty() { return .Some(message) }
+    if !satellite_alive(pages, entry.id) { return .Some("Stopped") }
+    ocdirlock.rename_new_at(dir, stage, dir, leaf) ?? return .Some(failed)
+    published = true
+    .None
+}
+
+priv fn satellite_register(config: Access, mut state: ocsettings.Reader, path: str, label: str) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let settings = session_project_rows(config, mut state) ?? return false
+    let rows = settings.get("projects") ?? .Null
+    for i in 0..rows.len() { if field_text(rows.at_view(i) ?? continue, "path") == path { return true } }
+    let now = machine_time()
+    let id = ocknowledge.project_id(path)
+    let row = squad_fields([("id", .Str(id.clone())), ("path", .Str(path.clone())), ("label", .Str(label.clone())),
+        ("addedAt", std.json.Value.from_u64(now))])
+    let revision = (settings.get("projectMembershipRevision") ?? .Null).as_u64() ?? 0
+    let update = std.json.Value.parse("{\"projects\":[${row.encode()}],\"projectAdditions\":{${std.json.encode(id)}:$revision}}") ?? return false
+    let options = ocsettings.Options { home: config.profile.path.clone(), cwd: path.clone() }
+    if !valid_profile(config) || !state.save(config.profile.dev, config.profile.inode, update, options, now, occomposer.profile_key,
+        false, { => false }) { return false }
+    let saved = (session_project_rows(config, mut state) ?? return false).get("projects") ?? return false
+    for i in 0..saved.len() { if field_text(saved.at_view(i) ?? continue, "path") == path { return true } }
+    false
+}

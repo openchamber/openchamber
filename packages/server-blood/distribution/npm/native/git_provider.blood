@@ -1,0 +1,178 @@
+namespace core
+
+pub fn git_invalid_capability(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let caps = c.get(c.arg(0), "capabilities")?
+    let merge = c.get(caps, "merge")?
+    if core.napi.js_truthy(c.env, merge)? {
+        let methods = c.get(merge, "methods")?
+        if core.napi.js_is_true(c.env, c.method(methods, "includes", [c.string("submit")?])?)? &&
+            core.napi.js_len(c.env, methods)? != 1 {
+            return c.string("merge method list: submit must be the only method")?
+        }
+    }
+    for key in ["reviewModel", "revisions", "draftConversion", "createVia", "discussions", "reviewDismiss", "reviewUndismiss"] {
+        let value = c.get(caps, key)?
+        if core.napi.js_same(c.env, value, c.undefined())? { continue }
+        let valid = match key {
+            "reviewModel" => core.napi.js_is(c.env, value, "votes")? || core.napi.js_is(c.env, value, "verdict")?,
+            "createVia" => core.napi.js_is(c.env, value, "api")? || core.napi.js_is(c.env, value, "push")?,
+            "reviewDismiss" => core.napi.js_is(c.env, value, "own")? || core.napi.js_is(c.env, value, "others")?,
+            "reviewUndismiss" => core.napi.js_is_true(c.env, value)?,
+            _ => core.napi.js_same(c.env, value, c.boolean(true))? || core.napi.js_same(c.env, value, c.boolean(false))?,
+        }
+        if !valid {
+            return c.string(match key {
+                "reviewModel" => "review model",
+                "draftConversion" => "draft conversion capability",
+                "createVia" => "create method",
+                "reviewDismiss" => "review dismissal capability",
+                "reviewUndismiss" => "review undismiss capability",
+                _ => "$key capability",
+            })?
+        }
+    }
+    if core.napi.js_truthy(c.env, c.get(caps, "discussions")?)? {
+        if core.napi.js_truthy(c.env, c.get(caps, "referencePicker")?)? {
+            let urls = c.get(c.get(c.arg(0), "presentation")?, "urls")?
+            let discussion = c.get(urls, "discussion")?
+            if git_present(c, discussion)? && core.napi.js_truthy(c.env, c.get(discussion, "length")?)? { return c.null() }
+        }
+        return c.string("discussions capability: it needs the reference picker and discussion URLs")?
+    }
+    c.null()
+}
+
+priv fn git_present(c: Call, v: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    !core.napi.js_same(c.env, v, c.undefined())? && !core.napi.js_same(c.env, v, c.null())?
+}
+
+priv fn git_copy(c: Call, out: u64, src: u64, keys: [str]) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in keys { c.set(out, key, c.get(src, key)?)? }
+}
+
+priv fn git_section(c: Call, out: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.object()?
+    c.set(out, key, value)?
+    value
+}
+
+priv fn git_list_copy(c: Call, out: u64, src: u64, key: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let array = core.napi.js_global(c.env, "Array")?
+    c.set(out, key, c.method(array, "from", [c.get(src, key)?])?)?
+}
+
+priv fn git_auth(c: Call, out: u64, d: u64, view: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let auth = git_section(c, out, "auth")?
+    let src = c.get(d, "authMethods")?
+    let names: Vec<u64> = []
+    for name in ["device", "pat", "cli"] {
+        if core.napi.js_truthy(c.env, c.get(src, name)?)? { names.push(c.string(name)?) }
+    }
+    c.set(auth, "methods", core.napi.js_list(c.env, names)?)?
+    git_copy(c, auth, view, ["cliTransport"])?
+    let cli = c.get(src, "cli")?
+    if core.napi.js_truthy(c.env, cli)? {
+        let tool = c.get(cli, "tool")?
+        if core.napi.js_truthy(c.env, tool)? { c.set(auth, "cliName", tool)? }
+        if core.napi.js_is(c.env, c.get(cli, "kind")?, "service")? {
+            git_copy(c, git_section(c, auth, "login")?, cli, ["kind", "hint"])?
+        }
+    }
+    let token = c.get(view, "token")?
+    if core.napi.js_truthy(c.env, token)? {
+        let dest = git_section(c, auth, "token")?
+        git_list_copy(c, dest, token, "scopes")?
+        if core.napi.js_truthy(c.env, c.get(token, "createPath")?)? { git_copy(c, dest, token, ["createPath"])? }
+    }
+}
+
+priv fn git_features(c: Call, out: u64, d: u64, view: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let urls = git_section(c, out, "urls")?
+    let paths = c.get(view, "urls")?
+    for key in ["changeRequest", "issue"] { git_list_copy(c, urls, paths, key)? }
+    let source = c.get(view, "features")?
+    let features = git_section(c, out, "features")?
+    c.method(core.napi.js_global(c.env, "Object")?, "assign", [features, source])?
+    git_list_copy(c, features, source, "changeRequestTemplates")?
+    let caps = c.get(d, "capabilities")?
+    for key in ["changeRequestPatch", "reviews"] {
+        c.set(features, key, c.boolean(core.napi.js_is_true(c.env, c.get(caps, key)?)?))?
+    }
+    let dest = git_section(c, out, "capabilities")?
+    let threads = git_section(c, dest, "reviewThreads")?
+    let support = c.get(caps, "reviewThreads")?
+    for key in ["start", "reply", "resolve"] {
+        c.set(threads, key, c.boolean(git_present(c, support)? && core.napi.js_is_true(c.env, c.get(support, key)?)?))?
+    }
+    if core.napi.js_truthy(c.env, c.get(paths, "resolve")?)? { git_copy(c, urls, paths, ["resolve"])? }
+    let dismiss = c.get(caps, "reviewDismiss")?
+    if !core.napi.js_same(c.env, dismiss, c.undefined())? { c.set(dest, "reviewDismiss", dismiss)? }
+    if core.napi.js_is_true(c.env, c.get(caps, "reviewUndismiss")?)? { c.set(dest, "reviewUndismiss", c.boolean(true))? }
+    for key in ["reviewModel", "revisions", "createVia", "discussions"] {
+        let value = c.get(caps, key)?
+        if core.napi.js_same(c.env, value, c.undefined())? { continue }
+        if key == "createVia" {
+            c.set(features, "createByPush", c.boolean(core.napi.js_is(c.env, value, "push")?))?
+        } else {
+            c.set(features, key, value)?
+        }
+        if key == "discussions" && core.napi.js_truthy(c.env, c.get(paths, "discussion")?)? {
+            git_list_copy(c, urls, paths, "discussion")?
+        }
+    }
+    for key in ["commit", "user"] {
+        if core.napi.js_truthy(c.env, c.get(paths, key)?)? { git_list_copy(c, urls, paths, key)? }
+    }
+}
+
+pub fn git_publish_descriptor(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let d = c.arg(0)
+    let view = c.get(d, "presentation")?
+    let out = c.object()?
+    git_copy(c, out, d, ["id", "label"])?
+    c.set(out, "order", c.arg(1))?
+    let terms = git_section(c, out, "terminology")?
+    let names = c.get(d, "terminology")?
+    git_copy(c, terms, names, ["changeRequest"])?
+    let prefix = c.get(d, "referencePrefix")?
+    for key in ["changeRequest", "issue"] { c.set(terms, "${key}Prefix", c.get(prefix, key)?)? }
+    git_copy(c, terms, view, ["sharedNumberSpace", "abbreviation", "promptNoun"])?
+    git_copy(c, terms, names, ["ci"])?
+    c.method(core.napi.js_global(c.env, "Object")?, "assign", [git_section(c, out, "icon")?, c.get(view, "icon")?])?
+    let repo = git_section(c, out, "repository")?
+    let path = c.get(d, "repositoryPath")?
+    c.set(repo, "nestedNamespaces", c.boolean(!core.napi.js_is(c.env, path, "owner/name")?))?
+    if core.napi.js_is(c.env, path, "path")? { c.set(repo, "pathStyle", path)? }
+    let instances = git_section(c, out, "instances")?
+    let src = c.get(d, "instance")?
+    c.set(instances, "format", c.get(src, "form")?)?
+    let first = core.napi.js_at(c.env, c.get(src, "defaultInstances")?, 0)?
+    c.set(instances, "defaultInstance", if git_present(c, first)? { first } else { c.null() })?
+    git_list_copy(c, instances, src, "defaultInstances")?
+    let info = c.get(view, "instances")?
+    git_copy(c, instances, info, ["multiple", "allowLoopbackHttp", "allowPort"])?
+    git_list_copy(c, instances, info, "reserved")?
+    git_copy(c, instances, info, ["placeholder"])?
+    let legacy = c.get(d, "instances")?
+    if git_present(c, legacy)? {
+        let flow = c.get(legacy, "legacyFlow")?
+        if core.napi.js_truthy(c.env, flow)? { git_copy(c, git_section(c, instances, "legacyFlow")?, flow, ["instance", "kind"])? }
+    }
+    git_auth(c, out, d, view)?
+    let fields: Vec<u64> = []
+    let settings = c.get(d, "settings")?
+    for i in 0..core.napi.js_len(c.env, settings)? {
+        let field = core.napi.js_at(c.env, settings, i)?
+        let item = c.object()?
+        c.set(item, "id", c.get(field, "key")?)?
+        c.set(item, "kind", c.get(field, "type")?)?
+        git_copy(c, item, field, ["secret"])?
+        fields.push(item)
+    }
+    c.set(git_section(c, out, "settings")?, "fields", core.napi.js_list(c.env, fields)?)?
+    git_features(c, out, d, view)?
+    if core.napi.js_truthy(c.env, c.arg(2))? {
+        git_copy(c, git_section(c, out, "extension")?, c.arg(2), ["guestId", "name", "version"])?
+    }
+    out
+}

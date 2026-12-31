@@ -1,0 +1,6 @@
+catalog.authError catalog_auth_error call
+catalog.gitConfig catalog_git_config call
+catalog.gitBlocked catalog_git_blocked call
+catalog.cloneArgs catalog_clone_args call
+catalog.validName catalog_valid_name call
+catalog.scanItem catalog_scan_item call

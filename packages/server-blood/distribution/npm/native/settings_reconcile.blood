@@ -1,0 +1,111 @@
+namespace core
+
+priv fn settings_json(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.cg("JSON")?, "stringify", [value])?
+}
+
+priv fn settings_surface(c: Call, field: u64, name: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.copt(c.copt(field, "surfaces")?, name)?
+}
+
+priv fn settings_moved(c: Call, before: u64, after: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    !core.napi.js_same(c.env, settings_json(c, c.copt(before, "value")?)?, settings_json(c, c.copt(after, "value")?)?)?
+}
+
+priv fn settings_named(c: Call, keys: [u64], name: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in keys { if c.cis(key, name)? { return true } }
+    false
+}
+
+// A palette picked for one surface also becomes the theme that surface shows.
+priv fn settings_surface_themes(c: Call, fields: u64, before: u64, keys: [u64], now: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let changed = false
+    let variant = "${c.cs(c.copt(c.get(fields, "themeVariant")?, "value")?)?}ThemeId"
+    let single = variant == "lightThemeId" || variant == "darkThemeId"
+    for surface in ["desktop", "web", "mobile", "vscode"] {
+        let picked: Vec<str> = []
+        for key in ["lightThemeId", "darkThemeId"] {
+            let own = settings_surface(c, c.get(fields, key)?, surface)?
+            if settings_named(c, keys, key)? && c.ct(own)? && settings_moved(c, settings_surface(c, c.get(before, key)?, surface)?, own)? {
+                picked.push(key.clone())
+            }
+        }
+        let system = c.get(fields, "useSystemTheme")?
+        let follows = c.copt(settings_surface(c, system, surface)?, "value")?
+        if ctl_nil(c, follows)? { follows = c.copt(system, "value")? }
+        let fixed = single && core.napi.js_same(c.env, follows, c.boolean(false))?
+        let chosen = if picked.len() == 1 && !fixed { picked[0] } else if picked.contains(variant) { variant } else { "" }
+        if chosen == "" { continue }
+        let theme = c.get(fields, "themeId")?
+        if ctl_nil(c, theme)? {
+            theme = c.cfg_one("updatedAt", c.number(0.0)?)?
+            c.set(fields, "themeId", theme)?
+        }
+        let surfaces = c.get(theme, "surfaces")?
+        if ctl_nil(c, surfaces)? {
+            surfaces = c.object()?
+            c.set(theme, "surfaces", surfaces)?
+        }
+        let value = c.copt(settings_surface(c, c.get(fields, chosen)?, surface)?, "value")?
+        c.set(surfaces, surface, c.co(["value", "updatedAt"], [value, now])?)?
+        changed = true
+    }
+    changed
+}
+
+priv fn settings_shared_theme(c: Call, fields: u64, before: u64, keys: [u64]) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let theme = c.get(fields, "themeId")?
+    let changed = false
+    for key in ["lightThemeId", "darkThemeId"] {
+        if !settings_named(c, keys, key)? || !settings_moved(c, c.get(before, key)?, c.get(fields, key)?)? { continue }
+        if !core.napi.js_own(c.env, theme, "value")? { continue }
+        c.cdelete(theme, "value")?
+        changed = true
+    }
+    let surfaces = c.get(theme, "surfaces")?
+    let empty = ctl_nil(c, surfaces)? || c.cfg_keys(surfaces)?.len() == 0
+    if !core.napi.js_own(c.env, theme, "value")? && empty { c.cdelete(fields, "themeId")? }
+    changed
+}
+
+/// Folds an outside edit of settings.json into the preferences. Returns null
+/// when the edit touches the profile and preferences.json cannot be read.
+pub fn settings_reconcile(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = c.arg(0)
+    let doc = c.arg(1)
+    let fields = c.arg(2)
+    let before = c.arg(3)
+    let stored = c.citems(c.arg(5))?
+    let now = c.arg(7)
+    let edits: Vec<u64> = []
+    for key in c.citems(c.arg(4))? {
+        let name = c.text(key)?
+        if !c.ct(c.method(deps, "isProfileSettingsKey", [key])?)? || !core.napi.js_own(c.env, doc, name)? { continue }
+        let known = c.copt(c.get(fields, name)?, "value")?
+        if !c.ct(c.method(deps, "isDeepStrictEqual", [settings_at(c, doc, key)?, known])?)? { edits.push(key) }
+    }
+    if edits.len() > 0 && c.ct(c.arg(6))? { return c.null() }
+    let picked = c.object()?
+    for key in edits { settings_put(c, picked, key, settings_at(c, doc, key)?)? }
+    let themed = settings_named(c, edits, "themeId")?
+    if themed && core.napi.js_same(c.env, c.get(doc, "useSystemTheme")?, c.boolean(false))? { c.set(picked, "useSystemTheme", c.boolean(false))? }
+    let changed = false
+    let values = c.method(deps, "sanitizeSettingsUpdate", [picked])?
+    for key in c.cfg_keys(values)? {
+        let value = settings_at(c, values, key)?
+        if c.cgiven(value)? { settings_put(c, fields, key, c.co(["value", "updatedAt"], [value, now])?)? }
+        else if core.napi.js_own(c.env, fields, c.text(key)?)? { c.cdelete(fields, c.text(key)?)? }
+        else { continue }
+        changed = true
+    }
+    let palette = settings_named(c, edits, "lightThemeId")? || settings_named(c, edits, "darkThemeId")?
+    if c.ct(c.get(fields, "themeId")?)? && !themed && palette {
+        c.cdelete(fields, "themeId")?
+        changed = true
+    }
+    if !settings_named(c, stored, "themeId")? {
+        if c.ct(c.get(fields, "themeId")?)? && !themed && settings_shared_theme(c, fields, before, stored)? { changed = true }
+        if settings_surface_themes(c, fields, before, stored, now)? { changed = true }
+    }
+    c.co(["fields", "changed"], [fields, c.boolean(changed)])?
+}

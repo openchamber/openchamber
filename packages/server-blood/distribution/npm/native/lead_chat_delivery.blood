@@ -1,0 +1,117 @@
+namespace core
+
+pub fn chat_replay(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_invoke(c.receiver(), "serialize", [c.arg(0), lead_step(c, chat_frame(c)?, "deliver")?])?
+}
+
+priv fn chat_deliver(c: Call, frame: u64, state: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let db = chat_db(c, state)?
+    let owner = c.get(frame, "owner")?
+    let rows = c.lead_sql(db, "all", "SELECT r.body,p.mark FROM lead_chat_replies r JOIN lead_publications p ON r.owner=p.owner AND p.anchor=? || r.id WHERE r.owner=? ORDER BY r.rowid", [c.string("reply:")?, owner])?
+    let batch = Vec.new<u64>()
+    for row in folder_rows(c, rows)? {
+        let message = chat_stored(c, c.get(state, "api")?, row)?
+        batch.push(c.lead_dict(["message", "mark"], [message, c.get(row, "mark")?])?)
+    }
+    if input_has(c, frame, "message")? { batch.push(draft_pick(c, frame, ["message", "mark"])?) }
+    if batch.is_empty() { return c.boolean(false) }
+    c.set(frame, "db", db)?
+    c.set(frame, "batch", core.napi.js_list(c.env, batch)?)?
+    c.set(frame, "sent", core.napi.js_list(c.env, [])?)?
+    let update = c.lead_invoke(state, "update", [owner, lead_step(c, frame, "patch")?, c.get(frame, "directory")?])?
+    lead_next(c, frame, update, "updated", "")?
+}
+
+priv fn chat_patch(c: Call, frame: u64, state: u64, current: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let lead = c.lead_invoke(c.get(state, "api")?, "readLead", [current])?
+    let mark = event_field(c, lead, "at")?
+    if input_has(c, frame, "message")? {
+        if !c.lead_same(c.get(frame, "mark")?, mark)? { return c.lead_error(state, "error", "This session stopped being that lead. Nothing was published.", 409.0)? }
+        let _ = c.method(c.get(frame, "db")?, "transaction", [lead_step(c, frame, "insert")?])?
+    }
+    let published = c.object()?
+    let replies = c.object()?
+    let sent = c.get(frame, "sent")?
+    for row in draft_items(c, frame, "batch")? {
+        if !c.lead_same(c.get(row, "mark")?, mark)? { continue }
+        let message = c.get(row, "message")?
+        let id = c.text(c.get(message, "id")?)?
+        let at = c.get(c.get(message, "time")?, "created")?
+        c.set(published, id, c.boolean(true))?
+        c.set(replies, id, c.lead_dict(["text", "at"], [chat_text(c, message)?, at])?)?
+        let _ = c.method(sent, "push", [message])?
+    }
+    if activity_size(c, sent)? == 0 { return c.null() }
+    c.lead_dict(["openchamber"], [c.lead_dict(["leadPublished", "leadReplies"], [published, replies])?])?
+}
+
+priv fn chat_finish(c: Call, frame: u64, state: u64, turn: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let db = c.get(frame, "db")?
+    let owner = c.get(frame, "owner")?
+    let dir = c.get(frame, "directory")?
+    let _ = c.method(db, "transaction", [lead_step(c, frame, "cleanup")?])?
+    if !c.lead_truth(c.lead_sql(db, "get", "SELECT 1 FROM lead_publications WHERE owner=?", [owner])?)? {
+        let _ = c.method(c.get(c.get(state, "journal")?, "publications")?, "delete", [owner])?
+    }
+    let sent = c.get(frame, "sent")?
+    for row in folder_rows(c, sent)? { chat_announce(c, state, owner, dir, row)? }
+    let latest = c.method(sent, "at", [c.number(-1.0)?])?
+    let deferred = c.get(state, "deferred")?
+    let resume = c.method(deferred, "get", [owner])?
+    let _ = c.method(deferred, "delete", [owner])?
+    let success = lead_kind(c, turn, "outcome", "succeeded")?
+    if c.lead_truth(latest)? && (input_has(c, frame, "message")? || (c.lead_truth(turn)? && (success || !c.lead_truth(c.get(turn, "outcome")?)?))) {
+        let _ = lead_invoke_optional(c, state, "notify", [owner, c.get(latest, "id")?, chat_text(c, latest)?])?
+        if !c.lead_truth(resume)? && success { let _ = lead_invoke_optional(c, state, "recovered", [owner, dir])? }
+    }
+    if c.lead_truth(resume)? { let _ = c.call(resume, c.undefined(), [])? }
+    c.boolean(true)
+}
+
+pub fn chat_flow(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.get(c.receiver(), "frame")?
+    let phase = c.text(c.get(c.receiver(), "phase")?)?
+    let state = c.get(frame, "state")?
+    let owner = c.get(frame, "owner")?
+    let db = c.get(frame, "db")?
+    let message = c.get(frame, "message")?
+    match phase {
+        "history" => chat_scan(c, frame, state, c.arg(0))?,
+        "inbox" => chat_inbox(c, frame, state, c.arg(0))?,
+        "queued" => chat_queue(c, frame, state, c.arg(0))?,
+        "deliver" => chat_deliver(c, frame, state)?,
+        "patch" => chat_patch(c, frame, state, c.arg(0))?,
+        "insert" => {
+            let id = c.get(message, "id")?
+            let _ = c.lead_sql(db, "run", "INSERT INTO lead_chat_replies VALUES(?,?,?,?)", [owner, c.get(frame, "anchor")?, id, c.lead_json(message)?])?
+            c.method(c.get(state, "journal")?, "stagePublication", [owner, c.string("reply:${c.text(id)?}")?, c.get(frame, "mark")?])?
+        },
+        "updated" => {
+            if c.lead_truth(message)? { return chat_finish(c, frame, state, c.undefined())? }
+            let last = c.method(c.get(frame, "batch")?, "at", [c.number(-1.0)?])?
+            let id = c.get(c.get(last, "message")?, "id")?
+            let client = c.lead_invoke(state, "client", [c.get(frame, "directory")?])?
+            let turn = c.lead_invoke(c.get(state, "api")?, "replyTurn", [client, owner, id, chat_signal(c)?])?
+            lead_next(c, frame, turn, "turn", "")?
+        },
+        "turn" => chat_finish(c, frame, state, c.arg(0))?,
+        "cleanup" => {
+            for row in draft_items(c, frame, "batch")? {
+                let id = c.text(c.get(c.get(row, "message")?, "id")?)?
+                let _ = c.lead_sql(db, "run", "DELETE FROM lead_publications WHERE owner=? AND anchor=?", [owner, c.string("reply:$id")?])?
+            }
+            c.undefined()
+        },
+        _ => {
+            let id = c.get(message, "id")?
+            if phase == "retry" {
+                let row = c.lead_sql(db, "get", "SELECT 1 FROM lead_publications WHERE owner=? AND anchor=?", [owner, c.string("reply:${c.text(id)?}")?])?
+                if !c.lead_truth(row)? { core.napi.js_throw(c.env, c.arg(0))? }
+            }
+            if phase == "retry" || !c.lead_truth(c.arg(0))? {
+                return c.lead_dict(["pending", "messageId", "instruction"], [c.boolean(true), id, c.string("The reply is saved. OpenChamber will retry delivery. Do not send it again.")?])?
+            }
+            c.lead_dict(["published", "messageId"], [c.boolean(true), id])?
+        },
+    }
+}

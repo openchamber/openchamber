@@ -1,0 +1,105 @@
+namespace oclead
+
+priv struct Filters {
+    ids: regex.Matcher
+    tools: regex.Matcher
+    literal: regex.Matcher
+    path: regex.Matcher
+    package_name: regex.Matcher
+    instructions: regex.Matcher
+    end: regex.Matcher
+}
+
+priv fn pattern(source: str) -> regex.Matcher fails { ocorchestrator.Error } {
+    let rule = regex.parse_runtime(source) ?? fail .Invalid
+    regex.Matcher.from_parsed(rule,budget: .Runtime) ?? fail .Invalid
+}
+
+priv fn filters() -> Filters fails { ocorchestrator.Error } {
+    Filters {
+        ids: pattern(r"(?i)\b(ses|squad|pool|wf|msg|sh|run|task|job)_[\w-]+")?,
+        tools: pattern(r#"\b\w+(:[\["{]|\{)|\b(lead|squad|workflow|session|pool|wait|watch|schedule|memory|machines|models)\.\w+\b|\b[a-z]{2,}([A-Z][a-z0-9]+)+\b|`"#)?,
+        literal: pattern(r#"[\[{]\s*"|\{[^{}]*\w\s*:\s*[^{}\s][^{}]*\}"#)?,
+        path: pattern(r#"(?i)(^|[\s("'“‘:=`])[~.]?/[\w.\x80-\xff-]|[/\\][\w.\x80-\xff-]+\.[a-z][a-z0-9]*($|[\s,;:!?)"'”’`]|\.(\s|$))"#)?,
+        package_name: pattern(r"\bpackages/[\w-]+")?,
+        instructions: pattern(r"(?i)^\s*(ignore (all |previous )|needs you:)")?,
+        end: pattern(r#"[.!?]("|”|’|»|\))*(\s|$)|。|！|？"#)?,
+    }
+}
+
+priv fn leak(f: Filters, raw: str) -> str {
+    if regex.find_at(f.ids,raw,0).is_some() { return "an internal ID" }
+    if regex.find_at(f.tools,raw,0).is_some() { return "tool words" }
+    if regex.find_at(f.literal,raw,0).is_some() { return "JSON brackets" }
+    if regex.find_at(f.path,raw,0).is_some() { return "a file path" }
+    ""
+}
+
+priv fn clean_words(f: Filters, raw: str) -> str {
+    let result = ""
+    let pos: u64 = 0
+    while regex.find_at(f.ids,raw,pos) is .Some(span) {
+        result.push(raw[pos..span.lo])
+        pos = span.hi
+    }
+    result.push(raw[pos..raw.len()])
+    let words: Vec<str> = []
+    for token in result.replace("\t"," ").split(" ") {
+        let word = token.trim()
+        if word == "" { continue }
+        if word.starts_with("~/") && !words.is_empty() && words[words.len()-1] == "under" {
+            let _ = words.pop() ?? ""
+            continue
+        }
+        if regex.find_at(f.path,word,0).is_some() { continue }
+        if regex.find_at(f.package_name,word,0) is .Some(span) {
+            let suffix = word[span.hi..word.len()]
+            if !suffix.starts_with("/") && (!suffix.starts_with(".") || suffix == ".") {
+                word = "${word[0..span.lo]}the ${word[span.lo+9..span.hi]} package$suffix"
+            }
+        }
+        words.push(move word)
+    }
+    std.text.join(words," ")
+}
+
+priv fn excerpt(f: Filters, raw: str, limit: u64) -> str {
+    let lines: Vec<str> = []
+    for line in raw.lines() {
+        let safe = clean_words(f,line)
+        if safe != "" && leak(f,safe) == "" && regex.find_at(f.instructions,safe,0).is_none() { lines.push(move safe) }
+    }
+    let value = std.text.join(lines," ")
+    if units(value) <= limit && !value.ends_with("…") { return value }
+    if limit < 14 { return "" }
+    let room = std.num.max(limit,16) - 16
+    let ends: Vec<u64> = [0]
+    let pos: u64 = 0
+    while regex.find_at(f.end,value,pos) is .Some(span) {
+        pos = span.hi
+        ends.push(pos)
+    }
+    let tail = ""
+    if pos == value.len() && ends.len() > 1 {
+        let last = value[ends[ends.len()-2]..pos].trim()
+        if units(last) <= room { tail = " $last" }
+    }
+    let head = ""
+    for end in ends {
+        let prefix = value[0..end].trim()
+        if units(prefix) + units(tail.trim()) > room { break }
+        head = move prefix
+    }
+    "$head [Text omitted]$tail".trim()
+}
+
+priv fn excerpts(f: Filters, lines: Vec<str>, room: u64) -> str {
+    if lines.is_empty() { return "" }
+    let limit = std.num.max(3,(room + 1) / lines.len()) - 3
+    let parts: Vec<str> = []
+    for line in lines {
+        let safe = excerpt(f,line,limit)
+        if safe != "" { parts.push("- $safe") }
+    }
+    std.text.join(parts,"\n")
+}

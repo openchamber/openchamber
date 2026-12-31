@@ -1,0 +1,94 @@
+namespace ocbrowser
+
+@derive(Copy)
+pub enum Origin { Local, Hub(bool) }
+
+pub struct Reply {
+    pub status: u16
+    pub json: std.json.Value = .Null
+    pub download: Option<Vec<u8>> = .None
+    pub completion: Option<Completion> = .None
+}
+
+priv fn blocked() -> str {
+    "The administrator turned off sending project files to other machines: files that git ignores stay on the computer they are on."
+}
+
+priv fn reply(status: u16, key: str, value: std.json.Value) -> Reply {
+    let obj = std.json.object()
+    obj.push(key,value)
+    Reply { status, json: obj.finish() }
+}
+
+priv fn refuse(status: u16, message: str) -> Reply { reply(status,"error",.Str(message.clone())) }
+
+pub fn post_limit(path: str) -> u64 {
+    match path {
+        "/api/browser-control/claim" => 4096,
+        "/api/browser-control/active" => 4096,
+        "/api/browser-control/result" => 2 * 1024 * 1024,
+        "/api/browser-control/capture-result" => 48 * 1024 * 1024,
+        _ => 0,
+    }
+}
+
+priv fn matches(b: Broker, id: str, body: std.json.Value) -> bool {
+    let .Some(p) = b.pending.get_view(id) else { return false }
+    !p.session.is_empty() && p.session == raw(body,"sessionId") && p.action == raw(body,"action")
+}
+
+priv fn finish(p: Pending, body: std.json.Value, remote: bool, restricted: bool) -> Outcome needs { Files } {
+    if field(body,"ok").as_bool() != .Some(true) {
+        if restricted { return bad(blocked()) }
+        let error = raw(body,"error")
+        return bad(if error.is_empty() { "Browser action failed" } else { error.clone() })
+    }
+    let data = field(body,"data")
+    if p.action == "browser.capture" { return capture(p,data,remote) }
+    Outcome { status: 200, data }
+}
+
+pub fn Broker.post(mut b: Broker, path: str, json: str, origin: Origin) -> Reply needs { Files, Events } {
+    let limit = post_limit(path)
+    if limit == 0 { return refuse(404,"Not found") }
+    if json.len() > limit { return refuse(413,"Request entity too large") }
+    let body = std.json.Value.parse(json) ?? return refuse(400,"A JSON body is required")
+    if path == "/api/browser-control/active" {
+        let id = text(body,"connectionId")
+        let old = text(body,"previousConnectionId")
+        if id.is_empty() || (old.is_empty() && !field(body,"previousConnectionId").is_null()) {
+            return refuse(400,"connectionId is required")
+        }
+        let preferred = active(mut b,id,old)
+        if preferred.is_empty() { return refuse(409,"No open connection with that id can drive a page") }
+        return reply(200,"preferredConnectionId",.Str(preferred))
+    }
+    let claiming = path == "/api/browser-control/claim"
+    if !claiming && !body.is_object() && !(body is .List(_)) { return refuse(400,"A JSON body is required") }
+    let id = text(body,"requestId")
+    if id.is_empty() { return refuse(400,"requestId is required") }
+    if origin is .Hub(_) && !matches(b,id,body) {
+        return refuse(403,"This request does not belong to this browser session.")
+    }
+    if claiming { return reply(200,"granted",.Bool(claim(mut b,id))) }
+    let remote = origin is .Hub(_) && raw(body,"action") == "browser.capture"
+    let restricted = remote && (origin is .Hub(false))
+    let error_only = field(body,"ok").as_bool() == .Some(false) && body.get_view("data").is_none()
+    if remote && !error_only && (restricted || path != "/api/browser-control/capture-result") { return refuse(403,blocked()) }
+    let .Some(p) = b.pending.remove(id) else { return reply(200,"matched",.Bool(false)) }
+    let response = reply(200,"matched",.Bool(true))
+    response.completion = .Some(Completion { id, outcome: finish(p,body,remote,restricted) })
+    move response
+}
+
+pub fn Broker.get(mut b: Broker, path: str, origin: Origin, now: u64) -> Reply {
+    let parts = path.split("/")
+    if parts.len() != 6 || !path.starts_with("/api/browser-control/uploads/") { return refuse(404,"Not found") }
+    if origin is .Hub(false) { return refuse(403,blocked()) }
+    prune(mut b,now)
+    let missing = "No such upload, or it expired"
+    let index = std.num.parse_u64(parts[5]) ?? return refuse(404,missing)
+    let .Some(entry) = b.uploads.get_view(parts[4]) else { return refuse(404,missing) }
+    let .Some(bytes) = entry.files.get_cloned(index) else { return refuse(404,missing) }
+    Reply { status: 200, download: .Some(bytes) }
+}

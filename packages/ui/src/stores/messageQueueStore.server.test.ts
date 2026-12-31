@@ -370,6 +370,44 @@ describe("server-owned message queue", () => {
     expect(selectInputHistoryEntries({ ...useInputHistoryStore.getState(), scope: 'session' }, { ...historyTarget, runtimeKey: activeRuntimeKey })).toEqual([]);
   });
 
+  test("a lost enqueue receipt retries the same captured submission without restoring a second draft", async () => {
+    const accepted = new Map<string, ServerItem>()
+    respond = ({ body }) => {
+      if (!accepted.has(body.clientKey)) {
+        accepted.set(body.clientKey, serverItem("srv-1", body.item.content))
+        throw new TypeError("connection reset after commit")
+      }
+      return json({ revision: 1, session: session([...accepted.values()]), itemId: "srv-1" })
+    }
+    await useMessageQueueStore.getState().addToQueue(target, {
+      content: "follow up", sendConfig: { providerID: "p", modelID: "m" },
+    })
+    expect(calls).toHaveLength(2)
+    expect(calls[0]?.body.clientKey).toBeTruthy()
+    expect(calls[1]).toEqual(calls[0])
+    expect(useMessageQueueStore.getState().queuedMessages[key]?.map(item => item.id)).toEqual(["srv-1"])
+    const history = selectInputHistoryEntries({ ...useInputHistoryStore.getState(), scope: "session" }, target)
+    expect(history.filter(entry => entry.text === "follow up")).toHaveLength(1)
+  })
+
+  test("two lost replies recover the matching client key, not another row with identical content", async () => {
+    respond = ({ method }) => {
+      if (method === "POST") throw new TypeError("lost reply")
+      return json({ revision: 3, sessions: [session([
+        serverItem("other", "same", { clientKey: "unrelated" }),
+        serverItem("accepted", "same", { clientKey: calls[0]?.body.clientKey }),
+      ])] })
+    }
+    const submission = useMessageQueueStore.getState().addToQueue(target, {
+      content: "same", sendConfig: { providerID: "p", modelID: "m" },
+    })
+    const pending = useMessageQueueStore.getState().queuedMessages[key]![0]!
+    const receipt = useMessageQueueStore.getState().capturePendingQueueItem(target, pending.id)
+    await submission
+    expect(await receipt?.itemId).toBe("accepted")
+    expect(calls.map(call => call.method)).toEqual(["POST", "POST", "GET"])
+  })
+
   test("a rejected queue acceptance records no history", async () => {
     const historyTarget = { runtimeKey: 'runtime-a', directory: '/repo', sessionId: 'history-rejected' };
     respond = () => new Response('rejected', { status: 500 });
@@ -378,6 +416,21 @@ describe("server-owned message queue", () => {
     })).rejects.toThrow();
     expect(selectInputHistoryEntries({ ...useInputHistoryStore.getState(), scope: 'session' }, historyTarget)).toEqual([]);
   });
+
+  test("a denied enqueue does not retry and a disconnected runtime cannot replay into its replacement", async () => {
+    const enqueue = () => useMessageQueueStore.getState().addToQueue(target, {
+      content: "private follow up", sendConfig: { providerID: "p", modelID: "m" },
+    })
+    respond = () => new Response("denied", { status: 403 })
+    await expect(enqueue()).rejects.toThrow()
+    expect(calls.filter(call => call.method === "POST")).toHaveLength(1)
+    respond = () => {
+      activateRuntime("runtime-b")
+      throw new TypeError("disconnected")
+    }
+    await expect(enqueue()).rejects.toThrow()
+    expect(calls.filter(call => call.method === "POST")).toHaveLength(2)
+  })
 
   test("addToQueue hands the captured context to the server, and a take brings it back", async () => {
     const context = [

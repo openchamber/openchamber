@@ -1,0 +1,71 @@
+namespace ocwatch
+
+priv fn begin(db: ocorchestrator.Db, raw: str, usage: str = "null") -> Reply
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let ctx = Context { owner:"ses_owner",now:1000,state:.Active,lead:.Some(false),nonce:"test",
+        usage:std.json.Value.parse(usage) ?? fail .Invalid }
+    apply(db,ctx,.Start,std.json.Value.parse(raw) ?? fail .Invalid)?
+}
+
+priv fn reason(reply: Reply) -> str { text(std.json.Value.parse(reply.json) ?? .Null,"error") }
+
+priv fn start_defaults() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("watch-start")?
+    defer temp.close_quiet()
+    let db = ocorchestrator.open(temp.join("private")?)?
+    defer db.close()
+    for raw in ["{}", r#"{"mode":null,"minutes":null}"#] {
+        let made = begin(db,raw)?
+        let row = std.json.Value.parse(made.json) ?? fail .Invalid
+        assert(made.status == 200 && text(row,"mode") == "batch" && field(row,"minutes") == num(5))
+    }
+    let window = r#"{"remainingPercent":50,"resetAt":2000000000000}"#
+    let one = "{\"ok\":true,\"fetchedAt\":5,\"usage\":{\"windows\":{\"5h\":$window}}}"
+    let quota = std.json.Value.parse(begin(db,r#"{"providerId":"p","reset":true}"#,one)?.json) ?? fail .Invalid
+    assert(text(quota,"mode") == "quota" && text(quota,"window") == "5h" && field(quota,"minutes") == num(5))
+    let two = one.replace("\"5h\":","\"7d\":$window,\"5h\":")
+    let asked = begin(db,r#"{"providerId":"p","reset":true}"#,two)?
+    assert(asked.status == 400 && reason(asked) == "Choose a usage window: 7d, 5h")
+    let down = begin(db,r#"{"providerId":"p","reset":true}"#,r#"{"ok":false,"error":"Not configured"}"#)?
+    assert(down.status == 503 && reason(down) == "Not configured")
+    // The refusal survives an explicit window instead of becoming a generic one.
+    let off = begin(db,r#"{"providerId":"p","window":"5h","reset":true}"#,r#"{"status":403,"error":"Usage is off"}"#)?
+    assert(off.status == 403 && reason(off) == "Usage is off")
+}
+
+test "watch.start fills omitted fields and names the usage windows to choose from" {
+    provide { std.sys.Host, ocorchestrator.Native } {
+        let result: Option<()> = try start_defaults()
+        assert(result.is_some())
+    }
+}
+
+priv fn start_refusals() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("watch-refuse")?
+    defer temp.close_quiet()
+    let db = ocorchestrator.open(temp.join("private")?)?
+    defer db.close()
+    for (raw,wanted) in [
+        (r#"{"minutes":1.5}"#, "Invalid input: expected int, received number"),
+        (r#"{"childIds":[]}"#, "Too small: expected array to have >=1 items"),
+        (r#"{"mode":"immediate","minutes":5}"#, "Unrecognized key: \"minutes\""),
+        (r#"{"mode":"quota"}"#, "Invalid input: expected string, received undefined|Invalid input: expected string, received undefined"),
+        (r#"{"mode":"quota","providerId":"p","window":"5h"}"#, "Choose reset or remainingPercent"),
+        (r#"{"mode":"batch","minutes":2000,"childIds":["bad"]}"#,
+            "Invalid string: must match pattern /^ses_[A-Za-z0-9_-]+$/|Too big: expected number to be <=1440"),
+    ] {
+        let reply = begin(db,raw)?
+        let issues = std.json.Value.parse(reason(reply)) ?? fail .Invalid
+        let messages: Vec<str> = []
+        for i in 0..issues.len() { messages.push(text(issues.at(i) ?? .Null,"message")) }
+        assert(reply.status == 400 && std.text.join(messages,"|") == wanted)
+    }
+    assert(list(db,"ses_owner")?.is_empty())
+}
+
+test "watch.start names every field it refuses" {
+    provide { std.sys.Host, ocorchestrator.Native } {
+        let result: Option<()> = try start_refusals()
+        assert(result.is_some())
+    }
+}

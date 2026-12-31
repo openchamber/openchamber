@@ -1,0 +1,270 @@
+namespace core
+
+priv fn fge_error(c: Call, message: str, status: f64, code: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string(message)?])?
+    if status > 0.0 { c.set(error, "status", c.number(status)?)? }
+    if !code.is_empty() { c.set(error, "code", c.string(code)?)? }
+    error
+}
+
+priv fn fge_reject(c: Call, message: str, code: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = fge_error(c, message, 400.0, code)?
+    c.set(error, "sourceControlNotReached", c.boolean(true))?
+    core.napi.js_throw(c.env, error)?
+}
+
+priv fn fge_throw(c: Call, error: u64, attempts: u64, kind: str, not_reached: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.set(error, "kind", c.string(kind)?)?
+    c.set(error, "sourceControlOutbound", attempts)?
+    c.set(error, "sourceControlNotReached", c.boolean(not_reached))?
+    core.napi.js_throw(c.env, error)?
+}
+
+priv fn fge_malformed(c: Call, detail: str, attempts: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let label = forge_word(c, c.arg(0), "label")?
+    let error = fge_error(c, "$label answered something OpenChamber cannot use: $detail", 502.0, "MALFORMED_PROVIDER_RESPONSE")?
+    fge_throw(c, error, attempts, "provider-error", false)?
+}
+
+pub fn fgp_proxy_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let label = forge_word(c, c.arg(0), "label")?
+    let code = c.text(c.arg(1))?
+    if code == "disposed" {
+        return fge_error(c, "$label is no longer available", 404.0, "SOURCE_CONTROL_PROVIDER_UNAVAILABLE")?
+    }
+    let detail = c.text(c.arg(2))?
+    let not_reached = code == "SERVICE_FAILED" || code == "NO_SERVICE" || code == "DISABLED"
+    let kind = if not_reached { "temporarily-unavailable" } else if code == "REQUEST_FAILED" { "unreachable" } else { "provider-error" }
+    let error = fge_error(c, "$label could not answer ($code): $detail", 0.0, "")?
+    fge_throw(c, error, c.arg(3), kind, not_reached)?
+    c.undefined()
+}
+
+pub fn fgp_proxy_grant(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let descriptor = c.arg(0)
+    let request = c.arg(1)
+    let format = c.get(c.get(descriptor, "extension")?, "token")?
+    let basic = forge_word(c, format, "scheme")? == "basic"
+    let token = c.get(request, "token")?
+    let login = c.get(request, "login")?
+    if !git_present(c, c.arg(3))? {
+        if core.napi.js_truthy(c.env, token)? && basic && !core.napi.js_is_true(c.env, c.call(c.arg(2), c.undefined(), [login])?)? {
+            let label = forge_word(c, descriptor, "label")?
+            fge_reject(c, "$label signs in with a username, and this account has none it can send", "SOURCE_CONTROL_USERNAME_REQUIRED")?
+        }
+        return c.undefined()
+    }
+    let options = c.arg(3)
+    let credential = c.null()
+    if core.napi.js_truthy(c.env, token)? {
+        if !git_present(c, format)? { core.napi.js_raise(c.env, "TypeError", "Cannot read properties of undefined (reading 'header')")? }
+        credential = fg_pick(c, request, ["token"])?
+        for key in ["header", "scheme"] { c.set(credential, key, c.get(format, key)?)? }
+        if basic { c.set(credential, "login", login)? }
+    }
+    let grant = fg_pick(c, options, ["guestId"])?
+    let origin = core.napi.js_new(c.env, core.napi.js_global(c.env, "URL")?, [c.get(request, "instance")?])?
+    c.set(grant, "origin", c.get(origin, "origin")?)?
+    c.set(grant, "credential", credential)?
+    c.set(grant, "deadline", c.get(options, "deadline")?)?
+    let methods = if fg_yes(c, request, "tokenless")? { core.napi.js_list(c.env, [])? }
+        else if forge_word(c, options, "method")? == "mutation.perform" { c.get(options, "methods")? }
+        else { c.get(options, "readOnly")? }
+    c.set(grant, "methods", methods)?
+    grant
+}
+
+pub fn fgp_proxy_answer(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let method = c.text(c.arg(1))?
+    let request = c.arg(2)
+    let attempts = c.arg(3)
+    let reply = c.arg(4)
+    let schemas = c.arg(5)
+    if !core.napi.js_same(c.env, c.get(reply, "status")?, c.number(200.0)?)? {
+        let status = fg_string(c, c.get(reply, "status")?)?
+        fge_malformed(c, "HTTP $status", attempts)?
+    }
+    let parsed = c.call(c.arg(6), c.undefined(), [c.get(reply, "body")?])?
+    if !git_present(c, parsed)? { fge_malformed(c, "not JSON", attempts)? }
+    if !fg_yes(c, parsed, "success")? { fge_malformed(c, "not a source-control answer", attempts)? }
+    let envelope = c.get(parsed, "data")?
+    if !fg_yes(c, envelope, "ok")? {
+        let failure = c.get(envelope, "error")?
+        let error = fge_error(c, forge_word(c, failure, "message")?, 0.0, "")?
+        let status = c.get(failure, "status")?
+        let code = c.get(failure, "code")?
+        let changed = fg_yes(c, request, "tokenless")? && git_present(c, c.get(request, "user")?)? &&
+            core.napi.js_is(c.env, code, "ACCOUNT_CHANGED")?
+        if changed { status = c.number(401.0)? }
+        if !fgx_absent(c, status)? { c.set(error, "status", status)? }
+        if !fgx_absent(c, code)? { c.set(error, "code", code)? }
+        if core.napi.js_same(c.env, status, c.number(401.0)?)? {
+            let confirmed = changed
+            for attempt in fg_items(c, attempts)? {
+                if core.napi.js_same(c.env, c.get(attempt, "status")?, status)? { confirmed = true }
+            }
+            if !confirmed { fge_malformed(c, "a 401 the forge did not give", attempts)? }
+            fge_throw(c, error, attempts, "invalid-token", false)?
+        }
+        fge_throw(c, error, attempts, "provider-error", false)?
+    }
+    let schema = c.get(c.get(schemas, "data")?, method)?
+    let result = c.method(schema, "safeParse", [c.get(envelope, "data")?])?
+    if !fg_yes(c, result, "success")? { fge_malformed(c, "$method does not match its schema", attempts)? }
+    let out = fg_pick(c, result, ["data"])?
+    c.set(out, "outbound", attempts)?
+    out
+}
+
+pub fn fgp_proxy_user(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let user = c.arg(0)
+    let id = forge_field(c, user, "id")?
+    let login = fgp_login(c, user, false)?
+    if !core.napi.js_truthy(c.env, login)? ||
+        (!fgm_safe(c, id, 1.0)? && (forge_text(c, id)?.is_empty() || fgs_length(c, id)? > 256.0)) { return c.null() }
+    let out = fg_pick(c, user, ["id"])?
+    c.set(out, "login", login)?
+    out
+}
+
+pub fn fgp_proxy_input(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let descriptor = c.arg(0)
+    let caps = c.get(descriptor, "capabilities")?
+    let label = forge_word(c, descriptor, "label")?
+    let input = c.arg(1)
+    if core.napi.js_is_true(c.env, c.arg(2))? {
+        if !fgx_absent(c, c.get(input, "votes")?)? && forge_word(c, caps, "reviewModel")? != "votes" {
+            fge_reject(c, "$label reviews with a verdict, not votes", "INVALID_SOURCE_CONTROL_MUTATION_CONTEXT")?
+        }
+        let out = fg_copy(c, input)?
+        let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "deleteProperty", [out, c.string("digest")?])?
+        return fga_copy(c, out)?
+    }
+    let revision = c.get(input, "revision")?
+    if !fgx_absent(c, revision)? {
+        let code = "INVALID_SOURCE_CONTROL_READ_CONTEXT"
+        if !fg_yes(c, caps, "revisions")? { fge_reject(c, "$label does not read change request revisions", code)? }
+        if !fgx_string(c, revision)? || !git_present(c, forge_match(c, revision, "^[0-9a-fA-F]{40}$")?)? {
+            fge_reject(c, "revision must be a commit SHA", code)?
+        }
+    }
+    fga_copy(c, input)?
+}
+
+priv fn fge_endpoint(c: Call, source: u64, instance: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let url = core.napi.js_global(c.env, "URL")?
+    let endpoint = c.method(url, "parse", [c.get(source, "endpoint")?])?
+    if !git_present(c, endpoint)? { return false }
+    let origin = core.napi.js_new(c.env, url, [instance])?
+    if !core.napi.js_same(c.env, c.get(endpoint, "origin")?, c.get(origin, "origin")?)? { return false }
+    let protocol = forge_word(c, endpoint, "protocol")?
+    if protocol != "https:" && !(protocol == "http:" && fg_yes(c, c.get(c.get(c.arg(0), "presentation")?, "instances")?, "allowLoopbackHttp")?) { return false }
+    for key in ["username", "password", "search", "hash"] {
+        if !forge_word(c, endpoint, key)?.is_empty() { return false }
+    }
+    let path = c.call(c.arg(4), c.undefined(), [c.get(endpoint, "pathname")?])?
+    if !git_present(c, path)? { return false }
+    let project = c.get(source, "sourceProject")?
+    let owner = forge_word(c, project, "owner")?
+    let name = forge_word(c, project, "name")?
+    let clean = git_replace(c, git_replace(c, path, "^/", "", c.string("")?)?, r"\.git$", "", c.string("")?)?
+    c.text(clean)? == "$owner/$name"
+}
+
+pub fn fgp_proxy_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let args = c.arg(2)
+    let reply = c.arg(3)
+    let data = c.get(reply, "data")?
+    let attempts = c.get(reply, "outbound")?
+    let instance = c.get(c.get(args, "session")?, "instance")?
+    match c.text(c.arg(1))? {
+        "changeRequestStatus" => {
+            let identity = c.get(data, "identity")?
+            if !core.napi.js_same(c.env, c.get(identity, "provider")?, c.get(c.arg(0), "id")?)? ||
+                !core.napi.js_same(c.env, c.get(identity, "instance")?, instance)? {
+                fge_malformed(c, "a status for another provider or instance", attempts)?
+            }
+        },
+        "reviewState" => {
+            let caps = c.get(c.get(c.arg(0), "capabilities")?, "reviewThreads")?
+            let out = fg_copy(c, data)?
+            let threads: Vec<u64> = []
+            for thread in fg_items(c, c.get(data, "threads")?)? {
+                let writable = fgs_thread_id(c, c.get(thread, "id")?)?
+                let row = fg_copy(c, thread)?
+                c.set(row, "canReply", c.boolean(writable && fg_yes(c, caps, "reply")? && fg_yes(c, thread, "canReply")?))?
+                c.set(row, "canResolve", c.boolean(writable && fg_yes(c, caps, "resolve")? && fg_yes(c, thread, "canResolve")?))?
+                threads.push(row)
+            }
+            c.set(out, "threads", core.napi.js_list(c.env, threads)?)?
+            return out
+        },
+        "resolveChangeRequestSource" => {
+            let expected = c.method(c.get(args, "expectedHeadSha")?, "toLowerCase", [])?
+            let target = c.get(c.get(data, "targetProject")?, "id")?
+            let same = core.napi.js_same(c.env, c.get(c.get(data, "sourceProject")?, "id")?, target)?
+            if !core.napi.js_same(c.env, target, c.get(c.get(args, "project")?, "id")?)? ||
+                !core.napi.js_same(c.env, expected, c.get(data, "headSha")?)? ||
+                (forge_word(c, data, "classification")? == "same-repository") != same || !fge_endpoint(c, data, instance)? {
+                fge_malformed(c, "the change request source does not match what was asked", attempts)?
+            }
+            let out = fg_pick(c, args, ["context"])?
+            for key in ["sourceProject", "targetProject", "classification", "headSha", "headRef", "endpoint"] { c.set(out, key, c.get(data, key)?)? }
+            c.set(out, "requestedRemoteName", c.get(args, "requestedRemoteName")?)?
+            return fg_freeze(c, out)?
+        },
+        _ => (),
+    }
+    data
+}
+
+priv fn fge_match(c: Call, expected: u64, actual: u64, keys: [str], optional: bool) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in keys {
+        if optional && (!git_present(c, expected)? || !core.napi.js_own(c.env, expected, key)?) { continue }
+        if !core.napi.js_same(c.env, c.get(expected, key)?, c.get(actual, key)?)? { return false }
+    }
+    true
+}
+
+pub fn fgp_proxy_target(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let args = c.arg(1)
+    let context = c.get(args, "context")?
+    let expected = c.get(context, "target")?
+    let resolved = c.get(c.arg(2), "data")?
+    let target = c.get(resolved, "target")?
+    if !fge_match(c, context, target, ["repositoryId", "bindingRevision", "primaryRemote"], false)? ||
+        !fge_match(c, c.get(expected, "project")?, c.get(target, "project")?, ["id", "owner", "name"], true)? ||
+        !fge_match(c, expected, target, ["number", "head", "base", "headSha"], true)? {
+        fge_malformed(c, "a mutation target other than the one asked for", c.get(c.arg(2), "outbound")?)?
+    }
+    let replay = c.get(args, "replayOf")?
+    let sha = c.get(c.get(args, "input")?, "expectedHeadSha")?
+    if !git_present(c, replay)? && !fgx_absent(c, sha)? && !core.napi.js_same(c.env, sha, c.get(target, "headSha")?)? {
+        let label = forge_word(c, c.arg(0), "label")?
+        core.napi.js_throw(c.env, fge_error(c, "$label change request head changed", 409.0, "SOURCE_CONTROL_MUTATION_TARGET_MISMATCH")?)?
+    }
+    if git_present(c, replay)? && forge_word(c, args, "kind")? != "change-request-create" &&
+        !core.napi.js_is_true(c.env, c.call(c.arg(3), c.undefined(), [fga_copy(c, target)?, fga_copy(c, c.get(replay, "target")?)?])?)? {
+        core.napi.js_throw(c.env, fge_error(c, "Source control mutation idempotency key was already used with different input", 409.0, "SOURCE_CONTROL_MUTATION_CONFLICT")?)?
+    }
+    resolved
+}
+
+pub fn fgp_proxy_classify(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = c.arg(0)
+    if core.napi.js_truthy(c.env, forge_field(c, error, "sourceControlNotReached")?)? { return c.string("failed")? }
+    let attempts = forge_field(c, error, "sourceControlOutbound")?
+    if core.napi.js_truthy(c.env, forge_field(c, error, "sourceControlServiceLogin")?)? || !core.napi.js_is_array(c.env, attempts)? {
+        return c.string("outcome-unknown")?
+    }
+    for row in fg_items(c, attempts)? {
+        if !git_present(c, row)? {
+            let name = fg_string(c, row)?
+            core.napi.js_raise(c.env, "TypeError", "Cannot read properties of $name (reading 'method')")?
+        }
+        if forge_word(c, row, "method")? == "GET" { continue }
+        let status = c.get(row, "status")?
+        if !fgm_safe(c, status, 400.0)? || core.napi.js_f64(c.env, status)? >= 500.0 { return c.string("outcome-unknown")? }
+    }
+    c.string("failed")?
+}

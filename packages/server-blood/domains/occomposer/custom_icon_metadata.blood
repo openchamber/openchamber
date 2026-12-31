@@ -1,0 +1,118 @@
+namespace occomposer
+
+pub struct IconDocuments {
+    pub settings: str
+    pub preferences: str = ""
+}
+
+pub struct IconSource {
+    pub dir: str
+    pub root: str
+    pub settings: str
+    pub preferences: str
+}
+
+// Keep unrelated settings byte-for-byte, including opaque numeric literals.
+priv fn icon_replace(source: str, key: str, value: str) -> str fails { Error } {
+    let bom: u64 = if source.starts_with("\u{feff}") { 3 } else { 0 }
+    let bytes = source[bom..source.len()].clone()
+    let doc = std.json.Doc.parse_with(bytes, std.json.ParseOptions { max_depth: 1024 }) ?? fail Error {}
+    let root = doc.root()
+    let fields = root.fields()
+    let delimiter = std.json.skip_ws(bytes, 0)
+    let start = delimiter + 1
+    let end = start
+    let found = false
+    let empty = true
+    while fields.next(root) is .Some(entry) {
+        empty = false
+        let at = std.json.skip_ws(bytes, delimiter + 1)
+        let .Some(span) = std.json.scan_string_span(bytes, at, .Replace) else { fail Error {} }
+        let colon = std.json.skip_ws(bytes, span.end)
+        let offset = std.json.skip_ws(bytes, colon + 1)
+        let next = offset + entry.value.raw_bytes().len()
+        delimiter = std.json.skip_ws(bytes, next)
+        if !entry.key_eq(key) { continue }
+        if found { fail Error {} }
+        found = true
+        start = offset
+        end = next
+    }
+    let out = source[0..bom + start].clone()
+    if !found { out.push("${std.json.encode(key)}:") }
+    out.push(value)
+    if !found && !empty { out.push(",") }
+    out.push(source[bom + end..source.len()])
+    if out.len() > 16777216 { fail Error {} }
+    let _ = parse_doc(out)?
+    out
+}
+
+priv fn logo_documents(source: IconSource, id: str, logo: std.json.Value, now: u64) -> IconDocuments
+    needs { std.sys.Fs } fails { Error } {
+    let key = "customProviderLogos"
+    let logos = put(profile_value(source, key) ?? fail Error {}, id, logo.clone())
+    if !logo.is_null() && (logos.len() > 256 || id == "__proto__") { fail Error {} }
+    value_documents(source, key, logos, now)?
+}
+
+/// The stored value of one profile setting, `.Null` when it was never saved.
+/// `.None` means a document could not be read.
+pub fn profile_value(source: IconSource, key: str) -> Option<std.json.Value> {
+    let legacy = parse_doc(source.settings) ?? return .None
+    if source.preferences.is_empty() { return .Some(field(legacy, key)) }
+    let profile = parse_doc(source.preferences) ?? return .None
+    .Some(field(field(field(profile, "fields"), key), "value"))
+}
+
+pub fn profile_documents(source: IconSource, key: str, value: std.json.Value, now: u64) -> Option<IconDocuments> needs { std.sys.Fs } {
+    try value_documents(source, key, value, now)
+}
+
+priv fn value_documents(source: IconSource, key: str, value: std.json.Value, now: u64) -> IconDocuments
+    needs { std.sys.Fs } fails { Error } {
+    let legacy = parse_doc(source.settings)?
+    let profile = if source.preferences.is_empty() { seed_profile(legacy, now) } else { parse_doc(source.preferences)? }
+    let fields = field(profile, "fields")
+    let updated = put(fields, key, entry(field(fields, key), value, now))
+    let settings = icon_replace(source.settings, key, value.encode())?
+    if !source.preferences.is_empty() { backup_hidden(source.dir, legacy, fields, parse_doc(settings)?)? }
+    let preferences = icon_replace(if source.preferences.is_empty() { profile.encode() } else { source.preferences }, "fields", updated.encode())?
+    IconDocuments { settings, preferences }
+}
+
+priv fn project_icon_documents(old: str, path: str, image: std.json.Value, home: str, root: str) -> IconDocuments fails { Error } {
+    let projects = field(parse_doc(old)?, "projects")
+    let items: Vec<std.json.Value> = []
+    let found = false
+    for i in 0..projects.len() {
+        let row = projects.at(i) ?? fail Error {}
+        let raw = text(row, "path").trim()
+        if raw.len() >= 2 && ((raw.starts_with("\"") && raw.ends_with("\"")) || (raw.starts_with("'") && raw.ends_with("'"))) {
+            raw = raw[1..raw.len() - 1].trim()
+        }
+        let resolved = if raw == "~" { ocdirlock.normalized(home) }
+            else if raw.starts_with("~/") || raw.starts_with("~\\") { std.path.join(home, raw[2..raw.len()].clone()) }
+            else if ocdirlock.rooted(raw) { raw.clone() } else { std.path.join(root, raw) }
+        if found || raw.is_empty() || text(row, "id").trim().is_empty() || ocdirlock.normalized(resolved) != path {
+            items.push(move row)
+            continue
+        }
+        found = true
+        let next = std.json.object()
+        for key in keys_of(row) {
+            if key != "iconImage" { next.push(key, field(row, key)) }
+        }
+        next.push("iconImage", image)
+        items.push(next.finish())
+    }
+    if !found { fail Error {} }
+    let list: std.json.Value = .List { items: items.items }
+    IconDocuments { settings: icon_replace(old, "projects", list.encode())? }
+}
+
+pub fn icon_documents(source: IconSource, id: str, path: str, image: std.json.Value, now: u64)
+    -> Option<IconDocuments> needs { std.sys.Fs } {
+    if path.is_empty() { return try logo_documents(source, id, image, now) }
+    try project_icon_documents(source.settings, path, image, source.dir, source.root)
+}

@@ -1,0 +1,317 @@
+namespace server
+
+// Made with account-core: generateEcdsaPair, browserLoginMessage and ecdsaSign.
+priv const STEP_ENC: str = "BKzE2z7tiYxLmzltim1eDaGU1bJnMfCFrHn2POu9LbZ_stx2mzGCwn7vfjTGKlyegh1ae5bX21bjnlgt4F37cgc"
+priv const STEP_SIGN: str = "BMXbKgSVxPV1ydnwOIHn_leXx3bXHv44jGvG1DS1B5yFvMPupe_hgvG0GfYm0HC2e6ec814cSIZjA3IoBM0_lhQ"
+priv const STEP_OTHER: str = "BPFVBp0kII6T6Wx5sOGGxe_COybkmpaWgeUbJ5mvuwEVM2zaJUXy3qWFLUcn2cgqMErpkz66xwsn6lydo-P7Sr0"
+priv const STEP_CHALLENGE: str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"
+priv const STEP_GOOD: str = "7Wl_bddlw4t6xcy4L_N34pfRwiTTN0Bi_-HiRejzv_V_7XuGvjWTy6aNAM5KgjaXUdpHjCbC_aIcbqW6n6E-pg"
+priv const STEP_WRONG: str = "Ipmawk0fkjzthpZD_ATDfU5FBRShpUX0Pd0rDfzeckGKoYMWg3hzKOylfCMRSNGJnnLKYejz09Wgr0MroQD9vg"
+priv const STEP_LATE: str = "wPVK77wKJUv-bcWPCRRGSQBZNV_7cM6eK2BQuKn-vr6cKtjAX9F_YMsG4PamlcUFWKAP3T0qU22t4PnVeNEMQg"
+priv const STEP_EDGE: str = "c-LzsGNMJwqDruQ2AfVlowCazPdwB6Btcn9lxngcTiHmfDrENd2PP2wPyinPJJIteDDiGpJkb6perH6qjwO6rQ"
+priv const STEP_MACHINE: str = "6fLzBqV1zxxCglUEJZa7he8MWuxJgA-c7HzJkH5jl5eg1ObNAcncDGpFufKQZNtE7i0Lkrko6BBXkl8lBgRcbA"
+priv const STEP_KEY: str = "pUILHJ_G9yF4uufyzVHQZnNMtreT_RmgWYutNgAwr_k"
+priv const STEP_FORMS: str = "U6WBtNQQoPHHK4iTg20QUZaiabQdhD58KMso2sjrORThdiJKNF65XgrFaM0Py0bD-Hbsz7X-Z2GGNmD_IRYn5A qXUEcjHR1NU9nFpzBMmA2Fv9tPgM5YnVfTUdirQh5TfKcMIIwxDyIbNX18lFJEBoHJ7_t0HA_qwIemu8NMbVPw HX8Z9q2Gr0UV-VFDEpiqQ5kEKiMoOKTSBcGZWioudOpIDEeoa9-EhrD5VIcN9zqYthLqU9qLgyYMczqDfYBT3g W8gzTbdZ7F5c4infE00_TtkO4ldYipRm4e3lI9c9r4EA04S9_n7Qib4lnuuU_YIgsTSApa711RIpQMNf0WHQZg AA6ptPKbi1LUnWkEK2G2iljwJZUDrRkIAOUNx72hDw1mxvMjOAFGxx-lKKXEDem8K0KLFiL01LM8QLoFLUcMOw"
+priv const STEP_AT: u64 = 1800000000000
+
+priv struct StepWorld {
+    now: u64 = STEP_AT,
+    current: bool = true,
+    lapse_on: str = "",
+    cancel_on: str = "",
+    expire_on: str = "",
+    expire_by: u64 = BROWSER_STEP_MS,
+    members: str = "absent",
+    unavailable: str = "",
+    status: str = "pending",
+    challenge: str = "null",
+    vouched: bool = true,
+    issues: bool = true,
+    offline: bool = false,
+    issued: u64 = 0,
+    saved: Vec<str> = [],
+    dropped: Vec<str> = [],
+    calls: Vec<str> = [],
+}
+
+// What a slow service lets happen while its answer is on the way.
+priv fn step_event(world: std.sync.Shared<std.sync.Mutex<StepWorld>>, pages: std.sync.Shared<std.sync.Mutex<Pages>>, name: str) {
+    let cancel = world.with_mutex { mut w =>
+        if w.lapse_on == name { w.current = false }
+        if w.expire_on == name { w.now += w.expire_by }
+        w.cancel_on == name
+    }
+    if cancel { pages.with_mutex { mut p => p.account_login.steps.list.clear() } }
+}
+
+priv layer StepHost(world: std.sync.Shared<std.sync.Mutex<StepWorld>>, pages: std.sync.Shared<std.sync.Mutex<Pages>>): BrowserHost {
+    fn now() -> u64 { world.with_mutex { mut w => w.now } }
+    fn current(_account: str, _epoch: u64) -> bool { world.with_mutex { mut w => w.current } }
+    fn members(_step: BrowserStep, fresh: bool) -> BrowserMembers {
+        if fresh { step_event(world, pages, "members") }
+        world.with_mutex { mut w =>
+            let devices: Vec<BrowserMember> = [BrowserMember { id: "laptop", sign: STEP_OTHER.clone(), revoked: false }]
+            if w.members != "absent" {
+                devices.push(BrowserMember { id: "browser", sign: if w.members == "other" { STEP_OTHER.clone() } else { STEP_SIGN.clone() }, revoked: w.members == "revoked" })
+            }
+            BrowserMembers { unavailable: w.unavailable.clone(), keyspace: "acct:one", incarnation: "inc_one", devices }
+        }
+    }
+    fn call(step: BrowserStep, method: str, path: str, _body: str) -> BrowserAnswer {
+        step_event(world, pages, method)
+        world.with_mutex { mut w =>
+            w.calls.push("$method $path ${step.token}")
+            if w.offline { return BrowserAnswer { status: 0, body: "" } }
+            if method == "DELETE" { return BrowserAnswer { status: 200, body: r#"{"status":"cancelled"}"# } }
+            if method == "GET" {
+                if w.status == "gone" { return BrowserAnswer { status: 404, body: "{}" } }
+                return BrowserAnswer { status: 200, body: "{\"status\":\"${w.status}\",\"challenge\":${w.challenge}}" }
+            }
+            if path.ends_with("/reveal") { return BrowserAnswer { status: 409, body: r#"{"error":"reveal_set"}"# } }
+            BrowserAnswer { status: 201, body: r#"{"expiresAt":1800000600}"# }
+        }
+    }
+    fn save(step: BrowserStep) -> bool { world.with_mutex { mut w => w.saved.push(step.key.clone()) }; true }
+    fn drop(_account: str, key: str) { world.with_mutex { mut w => w.dropped.push(key.clone()) } }
+    fn revision(_account: str) -> u64 { 1 }
+    fn vouch(_account: str, _device: str, _since: u64) -> bool { world.with_mutex { mut w => w.vouched } }
+    fn issue(_step: BrowserStep) -> Option<Vec<str>> {
+        world.with_mutex { mut w =>
+            if !w.issues { return Option.None }
+            w.issued += 1
+            Option.Some(["oc_ui_session=signed"])
+        }
+    }
+}
+
+priv fn step_start(key: str) -> BrowserStepStart {
+    BrowserStepStart { claim: ocuisecret.Claim { account: "acc", epoch: 3, browser: "browser" }, tunnel: false, return_path: "/s?a=1",
+        origin: "http://localhost:4321", instance: "machine", api: "http://127.0.0.1:1", device: BrowserDevice { id: "browser", token: "oc_app_SECRET", key_id: key.clone() } }
+}
+
+priv fn step_keys() -> str { "{\"encPub\":\"$STEP_ENC\",\"signPub\":\"$STEP_SIGN\"}" }
+priv fn step_proof(sig: str, at: u64) -> str { "{\"at\":$at,\"sig\":\"$sig\"}" }
+priv const STEP_ENROL: str = r#"{"id":"enrolment_000000001","enrolNonce":"AAAA","tag":"BBBB","commit":"CCCC"}"#
+
+priv struct StepRun {
+    world: std.sync.Shared<std.sync.Mutex<StepWorld>>,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    cookie: str,
+}
+
+priv fn step_call(run: StepRun, op: BrowserOp, body: str = "") -> BrowserReply needs { ocpasskey.Native, std.sys.Random } {
+    let input = std.json.Value.parse(body) ?? .Null
+    provide { StepHost(run.world, run.pages) } { browser_step(run.pages, op, "a=b; ${run.cookie}", input, false) }
+}
+
+priv fn step_has(reply: BrowserReply, status: u16, part: str) needs { std.test.Asserts } {
+    assert reply.status == status
+    assert reply.body.contains(part)
+    // The browser device token never reaches the client.
+    assert !reply.body.contains("oc_app_")
+    for line in reply.cookies { assert !line.contains("oc_app_") }
+}
+
+priv fn step_run(move world: StepWorld, key: str = "") -> StepRun needs { std.sys.Clock, std.sys.Random, std.test.Asserts } {
+    let run = StepRun { world: std.sync.Shared.new(std.sync.Mutex.new(move world)), pages: std.sync.Shared.new(std.sync.Mutex.new(pages_new())), cookie: "" }
+    let line = run.pages.with_mutex { mut p => browser_step_open(mut p.account_login.steps, step_start(key), true) } ?? ""
+    assert line.ends_with("; Path=/auth/account/browser; HttpOnly; SameSite=Strict; Max-Age=900; Secure")
+    run.cookie = line.split(";")[0].clone()
+    run.pages.with_mutex { mut p => p.account_login.steps.list[0].created = STEP_AT }
+    move run
+}
+
+priv fn step_end(move run: StepRun) {
+    let StepRun { world, pages, .. } = move run
+    world.release_mutex()
+    pages.release_mutex()
+}
+
+priv fn step_ready(move world: StepWorld) -> StepRun needs { std.sys.Clock, std.sys.Random, ocpasskey.Native, std.test.Asserts } {
+    let run = step_run(StepWorld { members: "member", ..world }, STEP_KEY)
+    run.pages.with_mutex { mut p =>
+        p.account_login.steps.list[0].enc = STEP_ENC.clone()
+        p.account_login.steps.list[0].sign = STEP_SIGN.clone()
+        p.account_login.steps.list[0].challenge = STEP_CHALLENGE.clone()
+    }
+    move run
+}
+
+test "a new browser enrols, waits for approval and gets a session" {
+    provide { std.sys.Host, ocpasskey.Native } {
+        let run = step_run(StepWorld {})
+        defer step_end(move run)
+        step_has(step_call(run, .Read), 200, r#"{"state":"keys","accountId":"acc"}"#)
+        step_has(step_call(run, .Keys, step_keys()), 200, r#""state":"enrol","keyspace":"acct:one","deviceId":"browser","ended":null"#)
+        assert run.world.with_mutex { mut w => w.saved.clone() } == [STEP_KEY.clone()]
+        step_has(step_call(run, .Enrol, STEP_ENROL), 200, r#""state":"waiting","enrolmentId":"enrolment_000000001","expiresAt":1800000600000,"challenge":null,"revealed":false"#)
+        run.world.with_mutex { mut w => w.challenge = r#"{"nonce":"DDDD","deviceId":"laptop"}"# }
+        step_has(step_call(run, .Read), 200, "\"challenge\":{\"nonce\":\"DDDD\",\"approverSignPub\":\"$STEP_OTHER\"}")
+        step_has(step_call(run, .Reveal, r#"{"secret":"EEEE"}"#), 200, "waiting")
+        run.world.with_mutex { mut w => { w.status = "approved" } }
+        step_has(step_call(run, .Read), 200, r#""challenge":null,"revealed":true"#)
+        run.world.with_mutex { mut w => { w.members = "member" } }
+        step_has(step_call(run, .Read), 200, r#""state":"prove","keyspace":"acct:one","incarnation":"inc_one","instanceId":"machine","deviceId":"browser","challenge":""#)
+        run.pages.with_mutex { mut p => p.account_login.steps.list[0].challenge = STEP_CHALLENGE.clone() }
+        let done = step_call(run, .Prove, step_proof(STEP_GOOD, STEP_AT))
+        step_has(done, 200, r#"{"state":"done","returnPath":"/s?a=1"}"#)
+        assert done.cookies == ["oc_ui_session=signed", "oc_account_browser=; Path=/auth/account/browser; HttpOnly; SameSite=Strict; Max-Age=0"]
+        step_has(step_call(run, .Read), 404, "expired")
+    }
+}
+
+test "a proof opens a session only for its key, machine, time and first attempt" {
+    provide { std.sys.Host, ocpasskey.Native } {
+        for sig in STEP_FORMS.split(" ") {
+            let run = step_ready(StepWorld {})
+            defer step_end(move run)
+            step_has(step_call(run, .Prove, step_proof(sig, STEP_AT)), 200, "done")
+        }
+        let edge = step_ready(StepWorld {})
+        defer step_end(move edge)
+        step_has(step_call(edge, .Prove, step_proof(STEP_EDGE, STEP_AT - 300000)), 200, "done")
+        for sig in [STEP_WRONG, STEP_MACHINE, "AAAA"] {
+            let run = step_ready(StepWorld {})
+            defer step_end(move run)
+            step_has(step_call(run, .Prove, step_proof(sig, STEP_AT)), 200, r#"{"state":"ended","reason":"refused"}"#)
+            step_has(step_call(run, .Prove, step_proof(STEP_GOOD, STEP_AT)), 404, "expired")
+            assert run.world.with_mutex { mut w => w.issued } == 0
+        }
+        let late = step_ready(StepWorld {})
+        defer step_end(move late)
+        step_has(step_call(late, .Prove, step_proof(STEP_LATE, STEP_AT - 300001)), 200, "refused")
+        // An unreachable service keeps the step, but the challenge is spent.
+        let spent = step_ready(StepWorld { unavailable: "unknown" })
+        defer step_end(move spent)
+        step_has(step_call(spent, .Prove, step_proof(STEP_GOOD, STEP_AT)), 200, r#"{"state":"unavailable","reason":"unknown"}"#)
+        spent.world.with_mutex { mut w => { w.unavailable = "" } }
+        step_has(step_call(spent, .Prove, step_proof(STEP_GOOD, STEP_AT)), 400, "bad_proof")
+        step_has(step_call(spent, .Read), 200, "prove")
+        assert spent.world.with_mutex { mut w => w.issued } == 0
+    }
+}
+
+test "Cancel, expiry, a lapsed lease or a removal during the proof issues no session" {
+    provide { std.sys.Host, ocpasskey.Native } {
+        let cases: Vec<(StepWorld, str)> = [
+            (StepWorld { cancel_on: "members" }, "cancelled"), (StepWorld { expire_on: "members" }, "refused"),
+            (StepWorld { lapse_on: "members" }, "signed_out"), (StepWorld { vouched: false }, "removed"),
+            (StepWorld { expire_on: "members", expire_by: 1 }, "expired"),
+        ]
+        for item in cases {
+            let run = step_ready(item.0.clone())
+            defer step_end(move run)
+            if item.0.expire_by == 1 { run.pages.with_mutex { mut p => { p.account_login.steps.list[0].created = STEP_AT + 1 - BROWSER_STEP_MS } } }
+            step_has(step_call(run, .Prove, step_proof(STEP_GOOD, STEP_AT)), 200, "{\"state\":\"ended\",\"reason\":\"${item.1}\"}")
+            assert run.world.with_mutex { mut w => w.issued } == 0
+        }
+        let failed = step_ready(StepWorld { issues: false })
+        defer step_end(move failed)
+        step_has(step_call(failed, .Prove, step_proof(STEP_GOOD, STEP_AT)), 200, "unavailable")
+        for members in ["revoked", "other"] {
+            let run = step_ready(StepWorld {})
+            defer step_end(move run)
+            run.world.with_mutex { mut w => { w.members = members.clone() } }
+            step_has(step_call(run, .Prove, step_proof(STEP_GOOD, STEP_AT)), 200, "removed")
+            assert run.world.with_mutex { mut w => w.dropped.clone() } == [STEP_KEY.clone()]
+        }
+    }
+}
+
+test "an enrolment that returns to an ended step is withdrawn" {
+    provide { std.sys.Host, ocpasskey.Native } {
+        let cases: Vec<(StepWorld, str)> = [(StepWorld { cancel_on: "POST" }, "cancelled"),
+            (StepWorld { expire_on: "POST" }, "expired"), (StepWorld { lapse_on: "POST" }, "signed_out")]
+        for item in cases {
+            let run = step_run(item.0.clone())
+            defer step_end(move run)
+            step_has(step_call(run, .Keys, step_keys()), 200, "enrol")
+            step_has(step_call(run, .Enrol, STEP_ENROL), 200, "{\"state\":\"ended\",\"reason\":\"${item.1}\"}")
+            assert run.world.with_mutex { mut w => w.calls.clone() } == ["POST /v1/keys/enrolments oc_app_SECRET",
+                "DELETE /v1/keys/enrolments/enrolment_000000001 oc_app_SECRET"]
+        }
+        let run = step_run(StepWorld {})
+        defer step_end(move run)
+        step_has(step_call(run, .Keys, step_keys()), 200, "enrol")
+        step_has(step_call(run, .Enrol, STEP_ENROL), 200, "waiting")
+        step_has(step_call(run, .Cancel), 200, r#"{"state":"ended","reason":"cancelled"}"#)
+        assert run.world.with_mutex { mut w => w.calls.get_cloned(w.calls.len() - 1) } == .Some("DELETE /v1/keys/enrolments/enrolment_000000001 oc_app_SECRET")
+        step_has(step_call(run, .Cancel), 404, "expired")
+    }
+}
+
+test "every step request needs its own cookie, a live lease and the stored key" {
+    provide { std.sys.Host, ocpasskey.Native } {
+        for op in [BrowserOp.Read, .Cancel, .Keys, .Enrol, .Reveal, .Prove] {
+            for cookie in ["", "oc_account_browser=", "oc_account_browser=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"] {
+                let run = step_ready(StepWorld {})
+                defer step_end(move run)
+                run.cookie = cookie.clone()
+                step_has(step_call(run, op, step_keys()), 404, r#"{"state":"ended","reason":"expired"}"#)
+                assert run.world.with_mutex { mut w => w.calls.len() } == 0
+            }
+            let old = step_ready(StepWorld { now: STEP_AT + BROWSER_STEP_MS })
+            defer step_end(move old)
+            step_has(step_call(old, op, step_keys()), 404, "expired")
+            // The lease comes before the token: nothing reaches the service.
+            let lapsed = step_ready(StepWorld { current: false })
+            defer step_end(move lapsed)
+            lapsed.pages.with_mutex { mut p => p.account_login.steps.list[0].enrolment = "enrolment_000000001" }
+            step_has(step_call(lapsed, op, step_keys()), 200, "signed_out")
+            step_has(step_call(lapsed, op, step_keys()), 404, "expired")
+            assert lapsed.world.with_mutex { mut w => w.calls.len() } == 0
+        }
+        let posing = step_run(StepWorld { members: "member" }, STEP_KEY)
+        defer step_end(move posing)
+        step_has(step_call(posing, .Keys, "{\"encPub\":\"$STEP_ENC\",\"signPub\":\"$STEP_OTHER\"}"), 200, "refused")
+        step_has(step_call(posing, .Read), 404, "expired")
+        let known = step_run(StepWorld { members: "member" }, STEP_KEY)
+        defer step_end(move known)
+        step_has(step_call(known, .Keys, step_keys()), 200, "prove")
+        assert known.world.with_mutex { mut w => w.saved.len() + w.calls.len() } == 0
+        let bad = step_run(StepWorld {})
+        defer step_end(move bad)
+        step_has(step_call(bad, .Keys, "{\"encPub\":\"$STEP_ENC\",\"signPub\":\"AAAA\"}"), 400, "bad_keys")
+        step_has(step_call(bad, .Enrol, STEP_ENROL), 400, "bad_enrolment")
+        step_has(step_call(bad, .Reveal, r#"{"secret":"EEEE"}"#), 400, "bad_reveal")
+        step_has(step_call(bad, .Prove, step_proof(STEP_GOOD, STEP_AT)), 400, "bad_proof")
+    }
+}
+
+test "an ended enrolment names why and an unreachable service keeps the step" {
+    provide { std.sys.Host, ocpasskey.Native } {
+        for status in ["denied", "expired", "failed", "cancelled", "gone"] {
+            let run = step_run(StepWorld {})
+            defer step_end(move run)
+            step_has(step_call(run, .Keys, step_keys()), 200, "enrol")
+            step_has(step_call(run, .Enrol, STEP_ENROL), 200, "waiting")
+            run.world.with_mutex { mut w => { w.status = status.clone() } }
+            step_has(step_call(run, .Read), 200, if status == "gone" { "\"ended\":null" } else { "\"ended\":\"$status\"" })
+            step_has(step_call(run, .Read), 200, "\"ended\":null")
+        }
+        for reason in ["needs_setup", "not_ready", "unknown"] {
+            let run = step_run(StepWorld { unavailable: reason.clone() })
+            defer step_end(move run)
+            step_has(step_call(run, .Keys, step_keys()), 200, "\"state\":\"unavailable\",\"reason\":\"$reason\"")
+        }
+        let run = step_run(StepWorld {})
+        defer step_end(move run)
+        step_has(step_call(run, .Keys, step_keys()), 200, "enrol")
+        run.world.with_mutex { mut w => { w.offline = true } }
+        step_has(step_call(run, .Enrol, STEP_ENROL), 502, r#"{"state":"unavailable","reason":"unknown"}"#)
+        run.world.with_mutex { mut w => { w.offline = false } }
+        step_has(step_call(run, .Enrol, STEP_ENROL), 200, "waiting")
+    }
+}
+
+test "at most 64 steps are kept and the oldest leaves first" {
+    provide { std.sys.Host } {
+        let steps = BrowserSteps {}
+        let first = browser_step_open(mut steps, step_start(""), false) ?? ""
+        for _ in 0..64 { assert browser_step_open(mut steps, step_start(""), false).is_some() }
+        assert steps.list.len() == 64 && browser_at(steps, browser_step_id(first)).is_none()
+        steps.list[5].created = 0
+        assert browser_step_open(mut steps, step_start(""), false).is_some()
+        assert steps.list.len() == 64
+    }
+}

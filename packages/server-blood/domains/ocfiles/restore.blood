@@ -1,0 +1,69 @@
+namespace ocfiles
+
+@derive(Copy, std.Eq)
+pub enum Restore { Clear, Collision, Unknown }
+
+// Whether a real folder holds nothing at all. A listing leaves out names that
+// are not UTF-8, so it cannot answer this.
+priv fn empty_directory(path: str) -> bool needs { std.os.Libc } fails { std.os.Errno } {
+    let dir = directory(path)?
+    defer std.os.DirFd.close_quiet(move dir)
+    let folder = dir.open_dir_at_nofollow(".")?
+    defer std.os.DirFd.close_quiet(move folder)
+    let cursor = std.os.DirCursor.new()
+    let buf = std.bytes.Bytes.new()
+    cursor.next(folder, mut buf, 32768)?.is_none()
+}
+
+priv fn linked(root: str, path: str) -> bool needs { std.os.Libc } {
+    let at = path.clone()
+    while at.len() > root.len() {
+        let parent = std.path.parent(at) ?? return true
+        let name = std.path.file_name(at) ?? return true
+        let kind: Option<std.sys.FileKind> = try child_kind(root, parent, name)
+        if kind is .Some(.Symlink) { return true }
+        at = parent
+    }
+    false
+}
+
+/// What restoring a file to the absolute path `target` could destroy. A folder
+/// with anything in it would lose that, and a link in the way would carry the
+/// write somewhere else. Nothing is read outside `root`.
+pub fn restore_state(root: str, target: str) -> Restore needs { std.os.Libc } {
+    let parent = std.path.parent(target) ?? return .Unknown
+    let name = std.path.file_name(target) ?? return .Unknown
+    let opened = try canonical_directory(root, parent)
+    match opened {
+        .Ok(real) => { if real != parent { return .Collision } }
+        .Err(.OutsideRoot) => return .Collision,
+        .Err(.Missing) => return .Clear,
+        // A file in the way of a folder has nothing below it to lose.
+        .Err(.NotDirectory) => return if linked(root, parent) { .Collision } else { .Clear },
+        _ => return .Unknown,
+    }
+    let kind = try child_kind(root, parent, name)
+    match kind {
+        .Ok(.Dir) => {}
+        .Ok(_) | .Err(.Missing) => return .Clear,
+        _ => return .Unknown,
+    }
+    let empty: Option<bool> = try empty_directory(target)
+    match empty {
+        .Some(true) => .Clear,
+        .Some(false) => .Collision,
+        .None => .Unknown,
+    }
+}
+
+/// A key that finds overlapping paths on disks that ignore case. Blood has no
+/// Unicode normalization, and a decomposed name could hide an overlap, so such
+/// a name has no key.
+pub fn restore_key(path: str) -> Option<str> {
+    for c in path.chars() {
+        if (c >= 0x300 && c <= 0x36f) || (c >= 0x1100 && c <= 0x11ff) || (c >= 0x1ab0 && c <= 0x1aff) ||
+            (c >= 0x1dc0 && c <= 0x1dff) || (c >= 0x20d0 && c <= 0x20ff) || c == 0x3099 || c == 0x309a ||
+            (c >= 0xfe20 && c <= 0xfe2f) { return .None }
+    }
+    .Some(std.text.lower(path))
+}

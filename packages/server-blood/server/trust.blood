@@ -1,0 +1,174 @@
+namespace server
+
+priv fn trust_route(id: u32) -> bool { id >= 38 && id <= 40 }
+
+// OpenCode reads administrator configuration from here.
+priv fn machine_config() -> str needs { std.sys.Env } {
+    if std.os.target() is .Windows { return "${path_env("ProgramData") ?? "C:/ProgramData"}/opencode" }
+    "/etc/opencode"
+}
+
+// These describe the target CLI, never the environment of the server user.
+// ocprocess sets HOME and XDG_CONFIG_HOME and clears every config override.
+priv fn trust_options(root: str, profile: str, managed: bool) -> octrust.Options needs { std.sys.Env, std.os.Libc } {
+    let home = "$profile/opencode"
+    if managed {
+        return octrust.Options { home: home.clone(), global_dirs: ["$home/config/opencode", machine_config()] }
+    }
+    let target = path_env("OPENCHAMBER_LOCAL_OPENCODE_HOME") ?? ocdirlock.placed(root, "home") ?? "$root/home"
+    let xdg = path_env("OPENCHAMBER_LOCAL_OPENCODE_XDG_CONFIG_HOME") ?? ocdirlock.placed(target, ".config") ?? "$target/.config"
+    let extra = path_env("OPENCHAMBER_LOCAL_OPENCODE_CONFIG_DIR") ?? ""
+    let path = path_env("OPENCHAMBER_LOCAL_OPENCODE_CONFIG") ?? ""
+    let globals: Vec<str> = [ocdirlock.placed(xdg, "opencode") ?? "$xdg/opencode", machine_config()]
+    if !extra.is_empty() { globals.push(extra.clone()) }
+    for location in [target.clone(), xdg, extra, path.clone()] {
+        if location.is_empty() { continue }
+        if !ocdirlock.absolute(location) ||
+            !(location == root || location.starts_with("$root/") ||
+                (!profile.is_empty() && (location == profile || location.starts_with("$profile/")))) {
+            return octrust.Options { home: "", global_dirs: [] }
+        }
+    }
+    octrust.Options { home: target.clone(), global_dirs: globals, config_path: path.clone(),
+        config_content: std.sys.Env.var("OPENCHAMBER_LOCAL_OPENCODE_CONFIG_CONTENT") ?? "" }
+}
+
+@derive(std.Json)
+priv struct Recorded {
+    pub fingerprints: Vec<str>,
+}
+
+@derive(std.Json)
+priv struct TrustStore {
+    pub version: u64 = 1,
+    pub repositories: Map<str, Recorded>,
+    pub seeded: bool = false,
+}
+
+priv fn load_store(config: Access) -> Option<TrustStore> needs { std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) { return .None }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("${config.profile.path}/opencode-trust.json", 8388608) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound { return .Some(TrustStore { repositories: Map.new() }) }
+            return .None
+        }
+    }
+    let doc: TrustStore = std.json.decode(bytes.to_str() ?? return .None) ?? return .None
+    if doc.version != 1 { return .None }
+    .Some(move doc)
+}
+
+priv fn answers(doc: TrustStore, repo: str) -> ocprojects.Approvals {
+    let keys: Vec<str> = if doc.repositories.get_view(repo) is .Some(entry) { entry.fingerprints.clone() } else { [] }
+    ocprojects.Approvals { repository: repo.clone(), fingerprints: keys }
+}
+
+priv fn checked_path(config: Access, path: str) -> Option<str> needs { std.sys.Fs } {
+    let root = config.root
+    if root.is_empty() || !ocdirlock.absolute(path) ||
+        !(path == root || path.starts_with("$root/")) || directory(root).is_empty() { return .None }
+    let canonical = resolved_path(path)
+    if canonical.is_empty() { return .None }
+    if !(canonical == root || canonical.starts_with("$root/")) || directory(canonical).is_empty() { return .None }
+    .Some(move canonical)
+}
+
+priv fn assessment(config: Access, path: str) -> Option<octrust.Report> needs { std.sys.Fs } {
+    let .Some(canonical) = checked_path(config, path) else { return .None }
+    if config.options.home.is_empty() { return .None }
+    let .Some(report) = octrust.assess(path, config.options) else { return .None }
+    if report.scan.location.requested != path || report.scan.location.canonical != canonical { return .None }
+    .Some(move report)
+}
+
+priv fn refusal(config: Access, requested: str, activation: bool, server_name: str = "") -> Option<http.Response>
+    needs { std.sys.Fs, std.os.Libc } {
+    let .Some(canonical) = checked_path(config, requested) else { return .Some(problem(403, "Directory not authorized")) }
+    let doc = load_store(config) ?? TrustStore { repositories: Map.new() }
+    for path in [requested.clone(), canonical.clone()] {
+        let .Some(report) = assessment(config, path) else { return .Some(problem(403, "Could not assess project configuration")) }
+        let scan = report.scan
+        let approvals = answers(doc, scan.repository)
+        let trust = ocprojects.evaluate(scan.location, .Some(scan.clone()), approvals, [])
+        let disabled = activation && report.disabled_mcp.contains(server_name)
+        let allowed = trust.opening
+        if disabled {
+            allowed = trust.activation
+            if report.disabled_fingerprints.get_view(server_name) is .Some(key) {
+                if !key.is_empty() && approvals.fingerprints.contains(key) { allowed = true }
+            }
+        }
+        if !allowed {
+            let extra = if disabled { ",\"activation\":true" } else { "" }
+            return .Some(json(403, "{\"error\":\"OpenCode is paused for this folder until you trust the plugins and commands in its configuration\",\"code\":\"opencode_trust_required\",\"directory\":${std.json.encode(path)}$extra}"))
+        }
+        if canonical == requested { break }
+    }
+    .None
+}
+
+priv fn trust_guard(req: http.Request, config: Access) -> Option<http.Response> needs { std.sys.Fs, std.os.Libc } {
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    if req.method() == http.Method.Get && (projection_route(req.route_id) || path == "/api/event" ||
+        path == "/api/global/event" || path.ends_with("/message") || path.contains("/message/")) { return .None }
+    if req.route_id == 22 {
+        let .Some(pairs) = parameters(req) else { return .Some(problem(400, "Invalid query")) }
+        for (name, value) in pairs {
+            if (name == "directory" || name == "location[directory]") && value != config.root {
+                if refusal(config, value, false) is .Some(answer) { return .Some(answer) }
+            }
+        }
+    }
+    let integration = req.param(0) ?? ""
+    if req.route_id == 33 && integration.starts_with("mcp_") {
+        return refusal(config, config.root, true, integration[4..integration.len()])
+    }
+    refusal(config, config.root, false)
+}
+
+priv fn trust_request(req: http.Request, config: Access) -> http.Response needs { std.sys.Fs, std.os.Libc } {
+    let .Some(pairs) = parameters(req) else { return problem(400, "Invalid query") }
+    let path = ""
+    let activation = false
+    for (name, value) in pairs {
+        if name == "directory" { path = value.clone() }
+        else if name == "activation" { activation = value == "true" }
+        else { return problem(400, "Invalid query") }
+    }
+    let shown: Option<str> = .None
+    if req.route_id == 39 {
+        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return problem(415, "Expected application/json")
+        }
+        let input = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? .Null)
+        path = field_text(input, "directory")
+        let .Some(fp) = input.get_view("fingerprint") else { return problem(400, "directory and fingerprint are required") }
+        if !fp.is_null() {
+            let .Some(text) = fp.as_str() else { return problem(400, "Invalid fingerprint") }
+            shown = .Some(text.clone())
+        }
+    }
+    if path.is_empty() { return problem(400, "directory is required") }
+    let config = if path != config.root && project_paths(config).contains(path) { project_scoped(config, path) } else { config.clone() }
+    let .Some(store) = load_store(config) else { return problem(503, "Trust store unavailable") }
+    let .Some(report) = assessment(config, path) else { return problem(403, "Could not assess project configuration") }
+    let scan = report.scan
+    let old = answers(store, scan.repository)
+    let status: u16 = 200
+    if req.route_id != 38 {
+        let changed = if req.route_id == 40 { Option.Some(ocprojects.withdraw(scan, old)) }
+            else { ocprojects.approve(scan, shown, activation, old, []) }
+        if changed is .Some(next) {
+            let _ = store.repositories.put(scan.repository.clone(), Recorded { fingerprints: next.fingerprints.clone() })
+            if !valid_profile(config) { return problem(503, "Trust store unavailable") }
+            let data = std.json.encode(store)
+            std.sys.Fs.write_atomic("${config.profile.path}/opencode-trust.json", data) ?? return problem(500, "Trust update failed")
+        } else { status = 409 }
+    }
+    let result = ocprojects.evaluate(scan.location, .Some(scan.clone()), answers(store, scan.repository), [])
+    let error = if status == 409 { "\"error\":\"The configuration changed since it was shown\"," } else { "" }
+    let trusted = if activation { result.activation } else { result.opening }
+    let fingerprint = if activation { std.json.encode(scan.activation) } else { std.json.encode(scan.opening) }
+    let items = if activation { std.json.encode(report.activation_items) } else { std.json.encode(report.items) }
+    json(status, "{$error\"directory\":${std.json.encode(path)},\"trusted\":$trusted,\"fingerprint\":$fingerprint,\"items\":$items}")
+}

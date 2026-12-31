@@ -1,0 +1,236 @@
+namespace core
+
+pub fn ghc_email(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mode = c.text(c.arg(0))?
+    let cache = c.arg(1)
+    let key = c.arg(2)
+    let data = c.arg(3)
+    if mode == "choose" {
+        let first = c.null()
+        if core.napi.js_is_array(c.env, data)? {
+            for row in gh_values(c, data)? {
+                if gh_missing(c, row)? || !gc_flag(c, row, "verified")? || !gc_flag(c, row, "email")? { continue }
+                if gc_flag(c, row, "primary")? { return c.get(row, "email")? }
+                if gh_missing(c, first)? { first = c.get(row, "email")? }
+            }
+        }
+        return first
+    }
+    if gc_text(c, key)?.is_empty() { return c.boolean(false) }
+    let now = core.napi.js_f64(c.env, c.method(core.napi.js_global(c.env, "Date")?, "now", [])?)?
+    if mode == "skip" {
+        let expiry = c.method(cache, "get", [key])?
+        if gh_missing(c, expiry)? { return c.boolean(false) }
+        if core.napi.js_f64(c.env, expiry)? > now { return c.boolean(true) }
+        c.method(cache, "delete", [key])?
+        return c.boolean(false)
+    }
+    let status = gh_field(c, data, "status")?
+    if (core.napi.js_same(c.env, status, c.number(403.0)?)? || core.napi.js_same(c.env, status, c.number(404.0)?)?) && !gh_rate(c, data)? {
+        if core.napi.js_f64(c.env, c.get(cache, "size")?)? >= 64.0 {
+            let oldest = c.method(c.method(cache, "keys", [])?, "next", [])?
+            c.method(cache, "delete", [c.get(oldest, "value")?])?
+        }
+        c.method(cache, "set", [key, c.number(now + 900000.0)?])?
+    }
+    c.undefined()
+}
+
+priv fn ga_mapped(c: Call, f: u64, host: u64, rows: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let identity = ga_identity(c, host)?
+    let mapped: Vec<u64> = []
+    let api = c.get(f, "api")?
+    for row in gh_values(c, rows)? { mapped.push(c.method(api, "mapAccount", [row, identity])?) }
+    core.napi.js_list(c.env, mapped)?
+}
+
+priv fn ga_status_start(c: Call, f: u64, host: u64, cloud: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.set(f, "cliUser", c.null())?
+    c.set(f, "current", c.boolean(false))?
+    c.set(f, "available", c.boolean(false))?
+    c.set(f, "disabled", c.boolean(false))?
+    c.set(f, "user", c.null())?
+    c.set(f, "logins", core.napi.js_list(c.env, [])?)?
+    c.set(f, "auth", c.null())?
+    if cloud { return ga_next(c, f, "status.auth", "getGitHubAuthForHost", [host])? }
+    ga_next(c, f, "status.trust", "isTrustedGitHubHostOrStored", [host])?
+}
+
+priv fn ga_cli_row(c: Call, host: u64, user: u64, current: bool, usable: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = c.text(host)?
+    let suffix = gh_string(c, c.get(user, "id")?)?
+    let id = c.string("${name}#cli:${suffix}")?
+    let row = ga_one(c, "id", id)?
+    c.set(row, "credentialId", id)?
+    c.set(row, "credentialRevision", c.number(1.0)?)?
+    c.set(row, "providerUserId", c.string("${name}#${suffix}")?)?
+    c.set(row, "providerUserStatus", c.string("available")?)?
+    c.set(row, "user", user)?
+    c.set(row, "current", c.boolean(current))?
+    c.set(row, "source", c.string("cli")?)?
+    c.set(row, "status", c.string("valid")?)?
+    c.set(row, "usable", c.boolean(usable))?
+    row
+}
+
+priv fn ga_body(c: Call, f: u64, host: u64, rows: u64, cloud: bool, reset: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let body = ga_identity(c, host)?
+    let user = c.get(f, "user")?
+    let auth = c.get(f, "auth")?
+    let connected = gc_truth(c, user)?
+    let cli = c.object()?
+    gc_copy(c, cli, f, ["available", "disabled"])?
+    let current = gc_flag(c, f, "current")?
+    c.set(cli, "active", c.boolean(current))?
+    let cli_user = c.get(f, "cliUser")?
+    let identity = ga_identity(c, host)?
+    if gc_truth(c, cli_user)? { c.set(cli, "user", gh_map_person(c, if cloud && current && connected { user } else { cli_user }, identity)?)? }
+    if !reset {
+        for row in gh_values(c, rows)? {
+            if !cloud || current {
+                let selected = !cloud && connected && !current && gc_match(c, row, "id", gh_field(c, auth, "accountId")?)?
+                c.set(row, "current", c.boolean(selected))?
+            }
+        }
+        let logins = gh_values(c, c.get(f, "logins")?)?
+        if logins.is_empty() && gc_truth(c, cli_user)? {
+            c.method(rows, "push", [ga_cli_row(c, host, cli_user, current, false)?])?
+        }
+        for entry in logins {
+            let chosen = current && gc_norm(c, c.get(entry, "login")?)? == gc_norm(c, c.get(cli_user, "login")?)?
+            let profile = if chosen { cli_user } else { c.get(entry, "user")? }
+            c.method(rows, "push", [ga_cli_row(c, host, profile, chosen, true)?])?
+        }
+    }
+    c.set(body, "status", c.string(if connected { "connected" } else { "disconnected" })?)?
+    c.set(body, "connected", c.boolean(connected))?
+    c.set(body, "accounts", ga_mapped(c, f, host, rows)?)?
+    if connected {
+        c.set(body, "user", gh_map_person(c, user, identity)?)?
+        if !current && !gh_missing(c, auth)? && gc_flag(c, auth, "scope")? { gc_copy(c, body, auth, ["scope"])? }
+    }
+    c.set(body, "cli", cli)?
+    ga_done(c, body)?
+}
+
+priv fn ga_unavailable(c: Call, message: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let err = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string(message)?])?
+    c.set(err, "kind", c.string("temporarily-unavailable")?)?
+    core.napi.js_throw(c.env, err)?
+}
+
+priv fn ga_enterprise(c: Call, f: u64, host: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gc_flag(c, f, "active")? {
+        let user = c.get(f, "cliUser")?
+        c.set(f, "user", user)?
+        if gc_truth(c, user)? {
+            c.set(f, "current", c.boolean(true))?
+            c.set(f, "available", c.boolean(true))?
+        }
+        return ga_next(c, f, "status.end", "getGitHubAuthAccountsForHost", [host])?
+    }
+    if gc_flag(c, f, "available")? { c.set(f, "cliUser", c.method(c.get(f, "api")?, "storedGhLoginUser", [host])?)? }
+    ga_next(c, f, "status.enterprise", "getGitHubAuthForHost", [host])?
+}
+
+priv fn ga_select(c: Call, f: u64, host: u64, cloud: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !cloud { return ga_enterprise(c, f, host)? }
+    let cli = gc_flag(c, f, "active")? && !gc_flag(c, f, "disabled")? && gc_flag(c, f, "cliUser")?
+    c.set(f, "current", c.boolean(cli))?
+    let auth = c.get(f, "auth")?
+    let token = if cli { c.get(f, "token")? } else { gh_field(c, auth, "accessToken")? }
+    if !gc_truth(c, token)? { return ga_body(c, f, host, c.get(f, "rows")?, true, false)? }
+    let id = if cli { c.string("")? } else { c.get(auth, "accountId")? }
+    ga_next(c, f, "status.user", "summary", [token, id, host])?
+}
+
+priv fn ga_logins(c: Call, f: u64, host: u64, cloud: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gc_flag(c, f, "active")? && !gc_flag(c, f, "disabled")? { return ga_next(c, f, "status.logins", "readGhCliLogins", [host, c.get(f, "api")?])? }
+    ga_select(c, f, host, cloud)?
+}
+
+priv fn ga_status(c: Call, f: u64, host: u64, cloud: bool, step: str, v: u64, failed: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.get(f, "api")?
+    let rejected = false
+    if failed {
+        if step != "status.cliUser" && step != "status.user" { core.napi.js_throw(c.env, v)? }
+        let status = gh_field(c, v, "status")?
+        rejected = core.napi.js_same(c.env, status, c.number(401.0)?)?
+        let unsettled = (core.napi.js_type(c.env, status)? is .Undefined) || core.napi.js_f64(c.env, c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [status])?)? >= 500.0 || gh_rate(c, v)?
+        if step == "status.cliUser" {
+            if gc_flag(c, f, "active")? && unsettled { ga_unavailable(c, "GitHub host did not answer")? }
+        } else {
+            let auth = c.get(f, "auth")?
+            let current = gc_flag(c, f, "current")?
+            if rejected {
+                if !current && gc_truth(c, auth)? { return ga_next(c, f, "status.invalidate", "event", [c.string("invalidated")?, ga_event(c, host, c.get(auth, "accountId")?)?])? }
+                return ga_next(c, f, "status.reset", "getGitHubAuthAccountsForHost", [host])?
+            }
+            if unsettled && (!cloud || current || !gc_truth(c, gh_field(c, auth, "user")?)?) { ga_unavailable(c, "GitHub host did not answer")? }
+        }
+    }
+    if step == "status.auth" {
+        c.set(f, "auth", v)?
+        return ga_next(c, f, "status.rows", "getGitHubAuthAccountsForHost", [host])?
+    }
+    if step == "status.trust" || step == "status.rows" {
+        if cloud { c.set(f, "rows", v)? }
+        else if !gc_truth(c, v)? {
+            c.set(f, "available", c.method(api, "hasStoredGhLogin", [host])?)?
+            return ga_body(c, f, host, core.napi.js_list(c.env, [])?, false, false)?
+        }
+        return ga_next(c, f, "status.disabled", "isGhCliDisabledForHost", [host])?
+    }
+    if step == "status.disabled" {
+        c.set(f, "disabled", v)?
+        return ga_next(c, f, "status.active", "isGhCliActiveForHost", [host])?
+    }
+    if step == "status.active" {
+        c.set(f, "active", v)?
+        let disabled = gc_flag(c, f, "disabled")?
+        if !cloud && !disabled { c.set(f, "available", c.method(api, "hasStoredGhLogin", [host])?)? }
+        if cloud && disabled {
+            c.set(f, "available", c.method(api, "hasCloudLogin", [])?)?
+            if gc_truth(c, v)? { return ga_next(c, f, "status.off", "setGhCliActiveForHost", [host, c.boolean(false)])? }
+            return ga_select(c, f, host, true)?
+        }
+        return ga_next(c, f, "status.selector", "getGhCliLoginForHost", [host])?
+    }
+    if step == "status.selector" {
+        if !cloud && (!gc_flag(c, f, "active")? || gc_flag(c, f, "disabled")?) { return ga_enterprise(c, f, host)? }
+        return ga_next(c, f, "status.token", "readGhCliToken", [host, v])?
+    }
+    if step == "status.token" {
+        if gc_flag(c, f, "active")? && !gc_flag(c, v, "answered")? && !gc_flag(c, v, "missing")? { ga_unavailable(c, "GitHub CLI did not answer")? }
+        let token = c.get(v, "token")?
+        c.set(f, "token", token)?
+        if cloud { c.set(f, "available", c.boolean(!gh_missing(c, token)?))? }
+        if !gh_missing(c, token)? { return ga_next(c, f, "status.cliUser", "summary", [token, c.string("")?, host])? }
+    }
+    if step == "status.cliUser" || step == "status.token" {
+        if !failed && step == "status.cliUser" { c.set(f, "cliUser", v)? }
+        if gc_flag(c, f, "active")? && (step == "status.token" || rejected) { return ga_next(c, f, "status.off", "setGhCliActiveForHost", [host, c.boolean(false)])? }
+        return ga_logins(c, f, host, cloud)?
+    }
+    if step == "status.off" {
+        if !cloud { return ga_status_start(c, f, host, false)? }
+        return ga_logins(c, f, host, true)?
+    }
+    if step == "status.logins" {
+        c.set(f, "logins", v)?
+        return ga_select(c, f, host, cloud)?
+    }
+    if step == "status.enterprise" {
+        if !gc_truth(c, v)? { return ga_next(c, f, "status.end", "getGitHubAuthAccountsForHost", [host])? }
+        c.set(f, "auth", v)?
+        return ga_next(c, f, "status.user", "summary", [c.get(v, "accessToken")?, c.get(v, "accountId")?, host])?
+    }
+    if step == "status.user" {
+        if !failed { c.set(f, "user", v)? } else if cloud { c.set(f, "user", gh_field(c, c.get(f, "auth")?, "user")?)? }
+        if cloud { return ga_body(c, f, host, c.get(f, "rows")?, true, false)? }
+        return ga_next(c, f, "status.end", "getGitHubAuthAccountsForHost", [host])?
+    }
+    if step == "status.invalidate" { return ga_next(c, f, "status.invalid", "markGitHubAuthAccountInvalidForHost", [host, c.get(c.get(f, "auth")?, "accountId")?, c.string("unauthorized")?])? }
+    if step == "status.invalid" { return ga_next(c, f, if cloud { "status.reset" } else { "status.end" }, "getGitHubAuthAccountsForHost", [host])? }
+    ga_body(c, f, host, v, cloud, step == "status.reset")?
+}

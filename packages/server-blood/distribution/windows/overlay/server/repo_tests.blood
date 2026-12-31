@@ -1,0 +1,102 @@
+namespace server
+
+priv const REPO_HEAD: str = "ref: refs/heads/main\n"
+priv const REPO_CONFIG: str = "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tignorecase = true\n"
+
+priv fn set_mode(path: str, mode: u32) -> bool needs { std.os.Libc } {
+    if std.os.target() is .Windows { return true }
+    let fd = std.os.open(path, std.os.O_CLOEXEC, 0) ?? return false
+    defer std.os.close_quiet(move fd)
+    (try std.os.fchmod(fd.borrow().raw_fd(), mode)).is_ok()
+}
+
+// A umask of 002 would make every fixture writable for the group.
+priv fn repo_put(path: str, text: str) needs { std.sys.Fs, std.os.Libc } {
+    let parent = std.path.parent(path) ?? ""
+    std.sys.Fs.make_dir_all(parent) catch { std.sys.IoError { .. } => { assert false } }
+    std.sys.write_text(path, text) catch { std.sys.IoError { .. } => { assert false } }
+    assert set_mode(parent, 0o755) && set_mode(path, 0o644)
+}
+
+// A repository with one linked worktree, written the way Git stores them.
+priv fn repo_fixture(root: str) needs { std.sys.Fs, std.os.Libc } {
+    repo_put("$root/main/.git/HEAD", REPO_HEAD)
+    repo_put("$root/main/.git/config", REPO_CONFIG)
+    for dir in ["objects", "refs/heads"] { std.sys.Fs.make_dir_all("$root/main/.git/$dir") ?? () }
+    repo_put("$root/main/.git/worktrees/side/HEAD", "ref: refs/heads/side\n")
+    repo_put("$root/main/.git/worktrees/side/commondir", "../..\n")
+    repo_put("$root/main/.git/worktrees/side/gitdir", "$root/side/.git\n")
+    repo_put("$root/side/.git", "gitdir: $root/main/.git/worktrees/side\n")
+    assert set_mode("$root/main", 0o755)
+}
+
+test "a repository binds only through its own Git directory" {
+    provide { std.sys.Host, std.os.Libc, ocrepo.Native } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-repo") catch { std.sys.IoError { .. } => { assert false; return } }
+        defer tmp.close_quiet()
+        let root = ocdirlock.admitted(std.sys.Fs.resolve(tmp.path()) ?? "")
+        repo_fixture(root)
+        let .Some(main) = repo_bind("$root/main") else { assert false; return }
+        assert main.git_dir == "$root/main/.git" && main.common_dir == main.git_dir
+        let .Some(side) = repo_bind("$root/side") else { assert false; return }
+        assert side.git_dir == "$root/main/.git/worktrees/side" && side.common_dir == main.common_dir
+        assert !refs_stamp(main).is_empty() && refs_stamp(main) != refs_stamp(side) && refs_stamp(main) == refs_stamp(main)
+        let admin = side.git_dir
+        for pointer in ["gitdir: ../main/.git/worktrees/side", "gitdir:$admin", "gitdir:  $admin", "gitdir: $admin/", "gitdir: $root/none", ""] {
+            repo_put("$root/side/.git", "$pointer\n")
+            assert repo_bind("$root/side").is_none()
+        }
+        repo_put("$root/side/.git", "gitdir: $admin")
+        assert repo_bind("$root/side") == .Some(side.clone())
+        repo_put("$admin/gitdir", "$root/other/.git\n")
+        assert repo_bind("$root/side").is_none()
+        repo_put("$admin/gitdir", "$root/side/.git\n")
+        repo_put("$root/main/.git/config", "${REPO_CONFIG}[include]\n\tpath = x\n")
+        assert repo_bind("$root/main").is_none() && repo_bind("$root/side").is_none()
+        repo_put("$root/main/.git/config", REPO_CONFIG)
+        assert repo_bind("$root/main") == .Some(main.clone()) && repo_bind("$root/none").is_none()
+        if std.os.target() is .Windows { return }
+        for path in ["$root/main/.git", admin.clone()] {
+            for mode in [0o720u32, 0o702] {
+                assert set_mode(path, mode)
+                assert repo_bind("$root/side").is_none() && refs_stamp(side).is_empty()
+            }
+            assert set_mode(path, 0o755)
+        }
+        assert repo_bind("$root/side") == .Some(side)
+        // POSIX binds a shared checkout folder and refuses to write refs there.
+        assert set_mode("$root/main", 0o777)
+        assert repo_bind("$root/main") == .Some(main.clone()) && refs_stamp(main).is_empty()
+    }
+}
+
+test "the search index is counted and removed only as plain files of the user" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-index") catch { std.sys.IoError { .. } => { assert false; return } }
+        defer tmp.close_quiet()
+        let root = ocdirlock.admitted(std.sys.Fs.resolve(tmp.path()) ?? "")
+        std.sys.Fs.make_dir_all("$root/mixed/message-search.sqlite-shm") ?? ()
+        assert search_index_files(root, false) == .Some(0)
+        for dir in [root.clone(), "$root/mixed"] {
+            repo_put("$dir/message-search.sqlite", "12345")
+            repo_put("$dir/message-search.sqlite-wal", "123")
+            repo_put("$dir/other", "x")
+        }
+        // Nothing is deleted when one of the three is not a file.
+        assert search_index_files("$root/mixed", true).is_none()
+        assert std.sys.Fs.exists("$root/mixed/message-search.sqlite") ?? false
+        assert search_index_files(root, false) == .Some(8) && search_index_files(root, true) == .Some(8)
+        assert search_index_files(root, false) == .Some(0)
+        assert std.sys.Fs.exists("$root/other") ?? false
+    }
+}
+
+test "a worktree folder setting is shown as an absolute path" {
+    if std.os.target() is .Windows {
+        assert repo_display("C:/a/b", "../c") == .Some("C:/a/c") && repo_display("C:/a", "d:\\x\\y") == .Some("D:/x/y")
+        assert repo_display("C:/a", "\\\\srv\\share").is_none() && repo_display("C:/a", "/x").is_none()
+        return
+    }
+    assert repo_display("/a/b", "../c/") == .Some(std.path.normalize("/a/b/../c/"))
+    assert repo_display("/a", "/x//y") == .Some("/x/y") && repo_display("/a", "b\\c") == .Some("/a/b\\c")
+}

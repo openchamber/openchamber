@@ -1,0 +1,333 @@
+namespace core
+
+priv fn plugin_reply(c: Call, res: u64, status: u64, body: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let target = if status == 200 { res } else { c.method(res, "status", [c.number(status.to_f64())?])? }
+    let _ = c.method(target, "json", [body])?
+    c.undefined()
+}
+
+priv fn plugin_refuse(c: Call, res: u64, status: u64, message: str, code: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let body = c.cfg_one("error", c.string(message)?)?
+    if code != "" { c.set(body, "code", c.string(code)?)? }
+    plugin_reply(c, res, status, body)?
+}
+
+priv fn plugin_applied(c: Call, message: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.co(["success", "message"], [c.boolean(true), c.string(message)?])?
+}
+
+priv fn plugin_call(c: Call, name: str, args: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.call(c.get(c.arg(0), name)?, c.undefined(), args)?
+}
+
+priv fn plugin_missing(c: Call, label: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = core.napi.js_new(c.env, c.cg("Error")?, [c.string("Plugin $label not found")?])?
+    c.set(error, "code", c.string("NOT_FOUND")?)?
+    core.napi.js_throw(c.env, error)?
+}
+
+priv fn plugin_prefix(c: Call, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.get(plugin_call(c, "decodePluginId", [id])?, "prefix")?
+}
+
+priv fn plugin_remote(c: Call, req: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.ct(plugin_call(c, "isHubRequest", [req])?)? || c.text(c.get(req, "path")?)?.starts_with("/api/config/machine-plugins")
+}
+
+priv fn plugin_switchable(c: Call, item: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.ct(plugin_call(c, "isPluginSwitchAvailable", [])?)? { return item }
+    let copy = c.ccopy(item)?
+    c.set(copy, "switchState", c.string("unavailable")?)?
+    copy
+}
+
+// Paired machines see only references they can resolve themselves, and never the stored options.
+priv fn plugin_visible(c: Call, items: u64, req: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let remote = plugin_remote(c, req)?
+    let rows = Vec.new<u64>()
+    for item in c.cfg_rows(items)? {
+        if !remote {
+            rows.push(plugin_switchable(c, item)?)
+            continue
+        }
+        let spec = c.get(item, "spec")?
+        if !c.ct(spec)? || !c.ct(plugin_call(c, "isPortablePluginRef", [spec])?)? { continue }
+        let copy = c.ccopy(item)?
+        c.cdelete(copy, "options")?
+        rows.push(plugin_switchable(c, copy)?)
+    }
+    rows
+}
+
+pub fn core_plugin_source(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !plugin_remote(c, c.arg(1))? { return c.boolean(false) }
+    let _ = plugin_refuse(c, c.arg(2), 403, "Open plugin source on the machine that stores it.", "")?
+    c.boolean(true)
+}
+
+pub fn core_plugin_route(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let action = c.text(c.arg(1))?
+    let req = c.arg(2)
+    let res = c.arg(3)
+    let dir = c.arg(4)
+    let store = c.get(c.arg(0), "pluginSwitchStore")?
+    if action == "list" {
+        let entries = core.napi.js_list(c.env, plugin_visible(c, plugin_call(c, "listPluginEntries", [dir, store])?, req)?)?
+        let files = Vec.new<u64>()
+        for file in c.cfg_rows(plugin_call(c, "listPluginDirFiles", [dir, store])?)? { files.push(plugin_switchable(c, file)?) }
+        return plugin_reply(c, res, 200, c.co(["entries", "files"], [entries, core.napi.js_list(c.env, files)?])?)?
+    }
+    let id = c.get(c.get(req, "params")?, "id")?
+    let body = c.get(req, "body")?
+    if action == "switchFile" {
+        let prefix = plugin_prefix(c, id)?
+        if !c.cis(prefix, "file")? && !c.cis(prefix, "package")? && !c.cis(prefix, "legacyPackage")? && !c.cis(prefix, "legacy")? {
+            return plugin_refuse(c, res, 404, "Plugin file not found", "")?
+        }
+    } else if action.ends_with("Entry") {
+        if action != "createEntry" && !c.cis(plugin_prefix(c, id)?, "config")? { plugin_missing(c, "entry")? }
+    } else if action != "createFile" && !c.cis(plugin_prefix(c, id)?, "file")? { plugin_missing(c, "file")? }
+    match action {
+        "getEntry" => {
+            let entry = plugin_call(c, "getPluginEntry", [id, dir, store])?
+            if !c.ct(entry)? { return plugin_refuse(c, res, 404, "Plugin entry not found", "")? }
+            let visible = plugin_visible(c, core.napi.js_list(c.env, [entry])?, req)?
+            if visible.len() == 0 { return plugin_refuse(c, res, 404, "Plugin entry not found", "")? }
+            return plugin_reply(c, res, 200, visible[0])?
+        }
+        "switchEntry" | "switchFile" => {
+            let enabled = c.cfg_opt(body, "enabled")?
+            if !(core.napi.js_type(c.env, enabled)? is .Bool) { return plugin_refuse(c, res, 400, "enabled must be a boolean", "INVALID_STATE")? }
+            if !c.ct(plugin_call(c, "isPluginSwitchAvailable", [])?)? {
+                return plugin_refuse(c, res, 409, "Plugin switches apply only to the OpenCode OpenChamber starts", "SWITCH_UNAVAILABLE")?
+            }
+            let change = if action == "switchEntry" { "setPluginEntryEnabled" } else { "setPluginFileEnabled" }
+            let result = plugin_call(c, change, [id, enabled, dir, store])?
+            let state = if c.ct(enabled)? { "enabled" } else { "disabled" }
+            return c.co(["message", "result"], [c.string("Plugin $state.")?, result])?
+        }
+        "readFile" => {
+            let file = plugin_call(c, "readPluginDirFile", [id, dir])?
+            if !c.ct(file)? { return plugin_refuse(c, res, 404, "Plugin file not found", "")? }
+            return plugin_reply(c, res, 200, file)?
+        }
+        _ => {}
+    }
+    let done = "entry created"
+    match action {
+        "createEntry" => {
+            let entry = c.co(["spec", "options", "scope"], [c.cfg_opt(body, "spec")?, c.cfg_opt(body, "options")?, c.cfg_opt(body, "scope")?])?
+            let _ = plugin_call(c, "createPluginEntry", [entry, dir])?
+        }
+        "updateEntry" => {
+            let entry = c.co(["spec", "options"], [c.cfg_opt(body, "spec")?, c.cfg_opt(body, "options")?])?
+            let _ = plugin_call(c, "updatePluginEntry", [id, entry, dir, plugin_call(c, "isHubRequest", [req])?])?
+            done = "entry updated"
+        }
+        "deleteEntry" => {
+            let _ = plugin_call(c, "deletePluginEntry", [id, dir])?
+            done = "entry deleted"
+        }
+        "createFile" => {
+            let name = c.cfg_opt(body, "fileName")?
+            let scope = c.cfg_opt(body, "scope")?
+            let label = if c.ct(scope)? { c.cs(scope)? } else { "user" }
+            let title = if c.ct(name)? { c.cs(name)? } else { "" }
+            let key = plugin_call(c, "encodePluginId", [c.string("file")?, c.string("$label:$title")?])?
+            if !c.cis(plugin_prefix(c, key)?, "file")? { plugin_missing(c, "file")? }
+            let file = c.co(["fileName", "content", "scope"], [name, c.cfg_opt(body, "content")?, scope])?
+            let _ = plugin_call(c, "writePluginDirFile", [file, dir])?
+            done = "file created"
+        }
+        "updateFile" => {
+            let existing = plugin_call(c, "readPluginDirFile", [id, dir])?
+            if !c.ct(existing)? { return plugin_refuse(c, res, 404, "Plugin file not found", "")? }
+            let file = c.co(["fileName", "content", "scope"], [c.get(existing, "fileName")?, c.cfg_opt(body, "content")?, c.get(existing, "scope")?])?
+            let _ = plugin_call(c, "writePluginDirFile", [file, dir, c.cfg_one("overwrite", c.boolean(true))?])?
+            done = "file updated"
+        }
+        _ => {
+            let _ = plugin_call(c, "deletePluginDirFile", [id, dir])?
+            done = "file deleted"
+        }
+    }
+    plugin_reply(c, res, 200, plugin_applied(c, "Plugin $done.")?)?
+}
+
+pub fn core_plugin_switched(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let change = c.arg(1)
+    let body = c.method(c.cg("Object")?, "assign", [plugin_applied(c, c.text(c.get(change, "message")?)?)?, c.get(change, "result")?])?
+    if c.ct(c.arg(2))? {
+        c.set(body, "requiresReload", c.boolean(false))?
+        c.set(body, "requiresManualRestart", c.boolean(true))?
+    }
+    plugin_reply(c, c.arg(0), 200, body)?
+}
+
+pub fn core_plugin_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let action = c.text(c.arg(0))?
+    let res = c.arg(1)
+    let error = c.arg(2)
+    let (route, fallback) = match action {
+        "list" => ("GET /api/config/plugins] Failed:", "Failed to list plugins"),
+        "registry" => ("GET /api/config/plugins/registry]", "Failed to query npm registry"),
+        "getEntry" => ("GET /api/config/plugins/entry/:id] Failed:", "Failed to get plugin entry"),
+        "createEntry" => ("POST /api/config/plugins/entry] Failed:", "Failed to create plugin entry"),
+        "updateEntry" => ("PATCH /api/config/plugins/entry/:id] Failed:", "Failed to update plugin entry"),
+        "deleteEntry" => ("DELETE /api/config/plugins/entry/:id] Failed:", "Failed to delete plugin entry"),
+        "switchEntry" => ("PUT /api/config/plugins/entry/:id/enabled] Failed:", "Failed to change plugin state"),
+        "switchFile" => ("PUT /api/config/plugins/file/:id/enabled] Failed:", "Failed to change plugin state"),
+        "readFile" => ("GET /api/config/plugins/file/:id] Failed:", "Failed to read plugin file"),
+        "createFile" => ("POST /api/config/plugins/file] Failed:", "Failed to create plugin file"),
+        "updateFile" => ("PUT /api/config/plugins/file/:id] Failed:", "Failed to update plugin file"),
+        _ => ("DELETE /api/config/plugins/file/:id] Failed:", "Failed to delete plugin file"),
+    }
+    let code = c.cfg_opt(error, "code")?
+    if action != "list" && action != "registry" && core.napi.js_type(c.env, code)? is .Text {
+        let value = c.text(code)?
+        let body = c.cfg_one("error", c.get(error, "message")?)?
+        let write = action.ends_with("Entry") && action != "getEntry"
+        let file = action == "createFile" || action == "updateFile" || action == "deleteFile"
+        if action.starts_with("switch") && (value == "SWITCH_UNAVAILABLE" || value == "SWITCH_OVERRIDDEN") {
+            c.set(body, "code", code)?
+            return plugin_reply(c, res, 409, body)?
+        }
+        if value == "STORED_OPTIONS" || (write && (value == "ENTRY_EXISTS" || value == "EEXIST")) || (file && (value == "FILE_EXISTS" || value == "EEXIST")) {
+            return plugin_reply(c, res, 409, body)?
+        }
+        if value == "NOT_FOUND" || value == "ENOENT" { return plugin_reply(c, res, 404, body)? }
+        if value == "INVALID_FILENAME" || value == "INVALID_SCOPE" || value == "INVALID_SPEC" || value == "UNLOADABLE_SPEC" || value == "EINVAL" {
+            c.set(body, "code", code)?
+            return plugin_reply(c, res, 400, body)?
+        }
+    }
+    let _ = c.method(c.cg("console")?, "error", [c.string("[API:$route")?, error])?
+    plugin_refuse(c, res, 500, fallback, "")?
+}
+
+pub fn core_plugin_specs(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.arg(0)
+    let candidates = c.cfg_rows(if core.napi.js_is_array(c.env, raw)? { raw } else { core.napi.js_list(c.env, [raw])? })?
+    let unique = core.napi.js_new(c.env, c.cg("Set")?, [])?
+    let exact = false
+    for value in candidates {
+        if !(core.napi.js_type(c.env, value)? is .Text) { continue }
+        exact = true
+        let _ = c.method(unique, "add", [value])?
+    }
+    if !exact {
+        for part in c.text(c.arg(1))?.split(",") {
+            if part.is_empty() { continue }
+            let _ = c.method(unique, "add", [c.call(c.arg(2), c.undefined(), [c.string(part)?])?])?
+        }
+        let _ = c.method(unique, "delete", [c.string("")?])?
+    }
+    c.method(c.cg("Array")?, "from", [unique])?
+}
+
+pub fn core_plugin_lookup(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let names = core.napi.js_new(c.env, c.cg("Set")?, [])?
+    let rows = Vec.new<u64>()
+    for spec in c.cfg_rows(c.arg(1))? {
+        let kind = plugin_call(c, "parsedKindForSpec", [spec])?
+        let parsed = c.undefined()
+        if c.cis(kind, "npm")? {
+            parsed = plugin_call(c, "parseNpmSpec", [spec])?
+            if c.ct(c.method(c.cg("Reflect")?, "has", [parsed, c.string("malformed")?])?)? { kind = c.string("malformed")? }
+            else { let _ = c.method(names, "add", [c.get(parsed, "name")?])? }
+        }
+        rows.push(c.co(["spec", "kind", "parsed"], [spec, kind, parsed])?)
+    }
+    c.co(["rows", "names"], [core.napi.js_list(c.env, rows)?, c.method(c.cg("Array")?, "from", [names])?])?
+}
+
+priv fn plugin_paths(c: Call, dir: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let paths = core.napi.js_new(c.env, c.cg("Map")?, [])?
+    for entry in c.cfg_rows(plugin_call(c, "listPluginEntries", [dir, c.get(c.arg(0), "pluginSwitchStore")?])?)? {
+        let path = c.get(entry, "resolvedPath")?
+        if !c.ct(path)? { continue }
+        let spec = c.get(entry, "spec")?
+        let known = c.method(paths, "get", [spec])?
+        if c.cgiven(known)? { let _ = c.method(known, "push", [path])? }
+        else { let _ = c.method(paths, "set", [spec, core.napi.js_list(c.env, [path])?])? }
+    }
+    paths
+}
+
+priv fn plugin_path_row(c: Call, spec: u64, configured: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let paths = if c.cgiven(configured)? { c.cfg_rows(configured)? } else { [] }
+    if paths.len() == 0 {
+        let home = plugin_call(c, "homedir", [])?
+        let base = if c.ct(c.arg(1))? { c.arg(1) } else { home }
+        let options = c.co(["homedir", "cwd"], [home, base])?
+        paths = [c.get(plugin_call(c, "parsePathSpec", [spec, options])?, "absolutePath")?]
+    }
+    let kind = "path-ok"
+    let shown = paths[0]
+    for path in paths {
+        let state = c.text(plugin_call(c, "probe", [path])?)?
+        if state == "path-missing" && kind != "path-missing" || state == "path-unreadable" && kind == "path-ok" {
+            kind = state
+            shown = path
+        }
+    }
+    c.co(["kind", "spec", "absolutePath"], [c.string(kind)?, spec, shown])?
+}
+
+priv fn plugin_npm_row(c: Call, spec: u64, parsed: u64, info: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = c.get(parsed, "name")?
+    if !c.ct(info)? {
+        core.napi.js_raise(c.env, "TypeError", "")?
+        return c.undefined()
+    }
+    if !c.ct(c.get(info, "ok")?)? {
+        let status = c.get(info, "status")?
+        if core.napi.js_same(c.env, status, c.number(404.0)?)? {
+            return c.co(["kind", "spec", "name", "error"], [c.string("npm-missing-package")?, spec, name, c.get(info, "error")?])?
+        }
+        let message = if c.cis(status, "network")? { c.get(info, "error")? } else { c.string("Registry returned ${c.cs(status)?}")? }
+        return c.co(["kind", "spec", "error"], [c.string("npm-network")?, spec, message])?
+    }
+    let current = c.get(parsed, "version")?
+    let latest = c.get(info, "latest")?
+    let versions = c.get(info, "versions")?
+    let exact = !(core.napi.js_type(c.env, current)? is .Null) && c.ct(plugin_call(c, "isExactSemver", [current])?)?
+    let missing = exact && !c.ct(c.method(versions, "includes", [current])?)?
+    let row = c.co(["kind", "spec", "name", "currentVersion", "latestVersion", "versions"],
+        [c.string(if missing { "npm-missing-version" } else { "npm-ok" })?, spec, name, current, latest, versions])?
+    if !missing { c.set(row, "hasUpdate", c.boolean(exact && !core.napi.js_same(c.env, current, latest)?))? }
+    row
+}
+
+pub fn core_plugin_registry(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let configured = c.undefined()
+    let results = Vec.new<u64>()
+    for row in c.cfg_rows(c.arg(2))? {
+        let spec = c.get(row, "spec")?
+        match c.text(c.get(row, "kind")?)? {
+            "malformed" => results.push(c.co(["kind", "spec", "error"], [c.string("npm-malformed")?, spec, c.string("Spec syntax is malformed")?])?),
+            "control" => {}
+            "git" => results.push(c.co(["kind", "spec"], [c.string("git-ok")?, spec])?),
+            "path" => {
+                let text = c.text(spec)?
+                let known = c.undefined()
+                if text.starts_with("./") || text.starts_with("../") {
+                    if !c.cgiven(configured)? {
+                        configured = plugin_paths(c, c.arg(1)) catch { core.napi.Thrown { .. } => {
+                            let error = core.napi.js_catch(c.env)
+                            let _ = c.method(c.cg("console")?, "warn", [c.string("[API:GET /api/config/plugins/registry] Failed to read configured plugin paths:")?, error])?
+                            core.napi.js_new(c.env, c.cg("Map")?, [])?
+                        } }
+                    }
+                    known = c.method(configured, "get", [spec])?
+                }
+                results.push(plugin_path_row(c, spec, known)?)
+            }
+            _ => {
+                let parsed = c.get(row, "parsed")?
+                results.push(plugin_npm_row(c, spec, parsed, c.method(c.arg(3), "get", [c.cfg_opt(parsed, "name")?])?)?)
+            }
+        }
+    }
+    core.napi.js_list(c.env, results)?
+}

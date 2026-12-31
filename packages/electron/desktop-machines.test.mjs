@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { createNodeRegistry } from '@openchamber/web/server/lib/nodes/registry.js';
+import { createNodeRegistry } from '../host-shared/lib/nodes/registry.js';
 
 import { createDesktopMachines } from './desktop-machines.mjs';
 import { ElectronSshManager } from './ssh-manager.mjs';
@@ -59,6 +59,46 @@ test('a v2.9.0 profile keeps its remote instances as machines, and settings.json
   expect(machines.readHosts().map((host) => host.id)).toEqual(['host-relay', 'ssh-1']);
   expect(machines.readHosts()[1]).toMatchObject({ url: 'http://127.0.0.1:41999/', clientToken: 'oc_client_ssh2' });
   expect(fs.readFileSync(settingsFilePath, 'utf8')).toBe(before);
+});
+
+test('existing and newly paired computers appear before desktop sign-in and keep their hub identity afterwards', async () => {
+  const { settingsFilePath, machines } = profile();
+  const registry = createNodeRegistry({ directory: path.join(path.dirname(settingsFilePath), 'nodes') });
+  const relay = v290Settings.desktopHosts[1];
+  const { node } = await registry.add({ name: 'My machine', source: 'pairing', serverId: 'srv-home',
+    routes: [{ kind: 'relay', ...relay.relay }], clientId: 'hub-client', token: 'oc_client_hub', last: null });
+  const restarted = createDesktopMachines({ settingsFilePath });
+  const expected = [{ id: node.id, serverId: node.serverId, name: node.name, addresses: [] }];
+  expect(machines.readWindowChoices()).toEqual({ hosts: [], unpairedWindows: expected });
+  expect(restarted.readWindowChoices().unpairedWindows).toEqual(expected);
+  await machines.writeHosts([v290Settings.desktopHosts[0]]);
+  const entry = { ...relay, nodeId: node.id, serverId: node.serverId };
+  await expect(restarted.attachWindow({ ...entry, serverId: 'other' })).rejects.toThrow();
+  await expect(restarted.attachWindow({ ...entry, relay: { ...relay.relay, serverId: 'other' } })).rejects.toThrow();
+  await restarted.attachWindow(entry);
+  await expect(machines.attachWindow({ ...entry, id: 'duplicate' })).rejects.toThrow();
+  expect(machines.readWindowChoices().unpairedWindows).toEqual([]);
+  expect(machines.readHosts()).toHaveLength(2);
+  expect(machines.readHosts().find((host) => host.id === relay.id)).toMatchObject({ nodeId: node.id, label: node.name, clientToken: relay.clientToken });
+  expect(await registry.tokenOf(node.id)).toBe('oc_client_hub');
+  expect(await registry.list()).toMatchObject([{ id: node.id, name: node.name, clientId: node.clientId, agents: node.agents, source: node.source }]);
+  await machines.writeHosts([]);
+  expect(restarted.readWindowChoices().unpairedWindows).toEqual([]);
+  await expect(restarted.attachWindow(entry)).rejects.toThrow();
+});
+
+test('an SSH machine follows the server that issued its token, whoever answers at the port afterwards', async () => {
+  const { machines, manager } = profile();
+  await machines.importFromSettings(v290Settings);
+  await machines.writeHosts(machines.readHosts().map((host) => (host.id === 'ssh-1' ? { ...host, serverId: 'box' } : host)));
+
+  await manager.updateHostRuntime('ssh-1', 'build', 'http://127.0.0.1:41999/', 'oc_client_new', 'box-again');
+
+  expect(machines.readHosts().find((host) => host.id === 'ssh-1')).toMatchObject({ clientToken: 'oc_client_new', serverId: 'box-again' });
+
+  await manager.updateHostRuntime('ssh-1', 'build', 'http://127.0.0.1:41999/', 'oc_client_newer', { toString: 1, valueOf: 1 });
+
+  expect(machines.readHosts().find((host) => host.id === 'ssh-1')).toMatchObject({ clientToken: 'oc_client_newer', serverId: 'box-again' });
 });
 
 test('removing an SSH machine sends a window that started on it back to this computer', async () => {
@@ -124,3 +164,36 @@ test('asks the hub to link a machine once its SSH forward is ready, not when its
   expect(ready).toEqual(['ssh-1']);
 });
 
+
+test('a changed SSH address leaves the other ways to the same machine and its hub access alone', async () => {
+  const { settingsFilePath, machines, manager } = profile();
+  const registry = createNodeRegistry({ directory: path.join(path.dirname(settingsFilePath), 'nodes') });
+  const instance = (sshCommand) => ({ id: 'ssh-1', nickname: 'box', sshCommand, auth: { openchamberPassword: { enabled: true, store: 'settings', value: 'invented' } } });
+  await machines.writeHosts([
+    { id: 'direct', label: 'box', url: 'https://box.example/', serverId: 'srv-box', clientToken: 'token-direct' },
+    { id: 'other', label: 'other', url: 'https://other.example/', serverId: 'srv-other', clientToken: 'token-other' },
+  ]);
+  await manager.setInstances({ instances: [instance('ssh box')] });
+  await manager.updateHostRuntime('ssh-1', 'box', 'http://127.0.0.1:1', 'token-ssh', 'srv-box');
+  const before = machines.readHosts();
+  const nodeId = before.find((host) => host.id === 'direct').nodeId;
+  expect(before.find((host) => host.id === 'ssh-1')).toMatchObject({ nodeId, serverId: 'srv-box', clientToken: 'token-ssh' });
+  await registry.add({
+    name: 'box', serverId: 'srv-box', source: 'desktop', routes: [{ kind: 'direct', url: 'https://box.example' }, { kind: 'forward', hostId: 'ssh-1' }],
+    clientId: 'hub-client', token: 'oc_client_hub', last: null,
+  }, { recordId: nodeId });
+
+  await manager.setInstances({ instances: [{ ...instance('ssh box'), localForward: { preferredLocalPort: 45_555 }, nickname: 'renamed' }] });
+  expect(machines.readHosts().find((host) => host.id === 'ssh-1')).toMatchObject({ serverId: 'srv-box', clientToken: 'token-ssh' });
+
+  await manager.setInstances({ instances: [instance('ssh elsewhere')] });
+  const after = machines.readHosts();
+  expect(after.map((host) => host.id)).toEqual(['direct', 'ssh-1', 'other']);
+  const moved = after.find((host) => host.id === 'ssh-1');
+  expect([moved.serverId, moved.clientToken]).toEqual([undefined, undefined]);
+  expect(after.find((host) => host.id === 'direct')).toMatchObject({ nodeId, serverId: 'srv-box', clientToken: 'token-direct' });
+  expect(await registry.tokenOf(nodeId)).toBe('oc_client_hub');
+  const [linked] = await registry.list();
+  expect(linked.routes.map((route) => route.kind)).toEqual(['direct']);
+  expect(manager.readInstances().instances[0].auth.openchamberPassword.value).toBe('invented');
+});

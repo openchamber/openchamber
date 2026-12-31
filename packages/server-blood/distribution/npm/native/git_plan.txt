@@ -1,0 +1,7 @@
+git.planText git_plan_text call
+git.planReview git_plan_review call
+git.planRefspec git_plan_refspec call
+git.planTransport git_plan_transport call
+git.planBundle git_plan_bundle call
+git.planSelection git_plan_selection call
+git.planMapping git_plan_mapping call

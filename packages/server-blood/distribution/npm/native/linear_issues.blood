@@ -1,0 +1,241 @@
+namespace core
+
+priv fn ln_lower(c: Call, text: str) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.text(c.method(c.string(text)?, "toLowerCase", [])?)?
+}
+
+priv fn ln_identifier(c: Call, text: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_truthy(c.env, other_match(c, text, "^[A-Za-z][A-Za-z0-9]*-[0-9]+$")?)?
+}
+
+pub fn ln_ref(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = ln_str(c, c.arg(0))?
+    if raw.is_empty() { return c.null() }
+    let text = ln_lower(c, raw)?
+    let url = other_match(c, text, "linear[.]app/(?:[^/]+/)?issue/([a-z][a-z0-9]*-[0-9]+)")?
+    let id = core.napi.js_truthy(c.env, other_match(c, text, "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")?)?
+    let value = if core.napi.js_truthy(c.env, url)? { core.napi.js_at(c.env, url, 1)? }
+        else if id || ln_identifier(c, raw)? { c.string(text)? } else { return c.null() }
+    let result = c.object()?
+    c.set(result, "kind", c.string(if id { "id" } else { "identifier" })?)?
+    c.set(result, "value", if id { value } else { c.method(value, "toUpperCase", [])? })?
+    result
+}
+
+pub fn ln_wanted(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ids = Set.new<str>()
+    let out: Vec<u64> = []
+    for value in ln_rows(c, c.arg(0))? {
+        let upper = c.method(c.string(ln_str(c, value)?)?, "toUpperCase", [])?
+        let text = c.text(upper)?
+        if ln_identifier(c, text)? && ids.insert(move text) { out.push(upper) }
+        if out.len() == 50 { break }
+    }
+    core.napi.js_list(c.env, out)?
+}
+
+priv fn ln_priority_name(n: f64) -> str {
+    if n == 0.0 { return "none" }
+    if n == 1.0 { return "urgent" }
+    if n == 2.0 { return "high" }
+    if n == 3.0 { return "medium" }
+    if n == 4.0 { return "low" }
+    ""
+}
+
+priv fn ln_one(c: Call, key: str, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, key, value)?
+    out
+}
+
+pub fn ln_filter(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let filter = c.object()?
+    let status = ln_field(c, input, "status")?
+    let state = match status {
+        "all" => "",
+        "backlog" => "{\"type\":{\"eq\":\"backlog\"}}",
+        "todo" => "{\"type\":{\"eq\":\"unstarted\"}}",
+        "started" => "{\"type\":{\"eq\":\"started\"},\"name\":{\"neqIgnoreCase\":\"In Review\"}}",
+        "inReview" => "{\"name\":{\"eqIgnoreCase\":\"In Review\"}}",
+        "completed" => "{\"type\":{\"eq\":\"completed\"}}",
+        "canceled" => "{\"type\":{\"eq\":\"canceled\"},\"name\":{\"neqIgnoreCase\":\"Duplicate\"}}",
+        "duplicate" => "{\"or\":[{\"type\":{\"eq\":\"duplicate\"}},{\"name\":{\"eqIgnoreCase\":\"Duplicate\"}}]}",
+        _ => "{\"type\":{\"nin\":[\"completed\",\"canceled\",\"duplicate\"]}}",
+    }
+    if !state.is_empty() { c.set(filter, "state", c.method(core.napi.js_global(c.env, "JSON")?, "parse", [c.string(state)?])?)? }
+    let who = ln_field(c, input, "assignee")?
+    if who == "me" || who == "created" {
+        c.set(filter, if who == "me" { "assignee" } else { "creator" }, ln_one(c, "isMe", ln_one(c, "eq", c.boolean(true))?)?)?
+    }
+    let team = ln_field(c, input, "teamId")?
+    if !team.is_empty() { c.set(filter, "team", ln_one(c, "id", ln_one(c, "eq", c.string(team)?)?)?)? }
+    let priority = ln_field(c, input, "priority")?
+    for i in 0..5 { if priority == ln_priority_name(i.to_f64()) { c.set(filter, "priority", ln_one(c, "eq", c.number(i.to_f64())?)?)? } }
+    let variables = ln_one(c, "first", c.number(50.0)?)?
+    if !pref_keys(c, filter)?.is_empty() { c.set(variables, "filter", filter)? }
+    let cursor = ln_field(c, input, "cursor")?
+    let term = ln_field(c, input, "query")?
+    if !cursor.is_empty() { c.set(variables, "after", c.string(cursor)?)? }
+    if !term.is_empty() { c.set(variables, "term", c.string(term)?)? }
+    variables
+}
+
+priv fn ln_valid(c: Call, row: u64, keys: [str], all: bool) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !pref_record(c, row)? { return false }
+    for key in keys { if ln_field(c, row, key)?.is_empty() == all { return !all } }
+    all
+}
+
+priv fn ln_related(c: Call, v: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let keys = ["id", "identifier", "title", "url"]
+    if !ln_valid(c, v, keys, true)? { return c.null() }
+    let out = ln_trimmed(c, v, keys)?
+    for key in ["state", "assignee", "team"] {
+        let row = c.get(v, key)?
+        let fields = match key {
+            "state" => ["id", "name", "type"],
+            "team" => ["id", "key", "name"],
+            _ => ["name", "displayName", "avatarUrl"],
+        }
+        c.set(out, key, if ln_valid(c, row, fields, key == "team")? { ln_trimmed(c, row, fields)? } else { c.null() })?
+    }
+    let priority = c.get(v, "priority")?
+    let valid = core.napi.js_type(c.env, priority)? == .Number && !ln_priority_name(core.napi.js_f64(c.env, priority)?).is_empty()
+    c.set(out, "priority", if valid { priority } else { c.null() })?
+    c.set(out, "updatedAt", linear_string(c, v, "updatedAt", c.null())?)?
+    out
+}
+
+priv fn ln_nodes(c: Call, v: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    ln_rows(c, pref_get(c, v, "nodes")?)?
+}
+
+priv fn ln_more(c: Call, v: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    ln_true(c, pref_get(c, v, "pageInfo")?, "hasNextPage")?
+}
+
+priv fn ln_summary(c: Call, v: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = ln_related(c, v)?
+    if !pref_record(c, out)? { return c.null() }
+    let labels: Vec<u64> = []
+    let source = c.get(v, "labels")?
+    let rows = if pref_record(c, source)? { ln_nodes(c, source)? } else { ln_rows(c, source)? }
+    for row in rows {
+        if !ln_valid(c, row, ["id", "name"], true)? { continue }
+        let label = ln_trimmed(c, row, ["id", "name"])?
+        let hex = other_match(c, ln_lower(c, ln_field(c, row, "color")?)?, "^#?([a-f0-9]{6})$")?
+        let color = if core.napi.js_truthy(c.env, hex)? { c.string("#${c.text(core.napi.js_at(c.env, hex, 1)?)?}")? } else { c.null() }
+        c.set(label, "color", color)?
+        labels.push(label)
+    }
+    c.set(out, "labels", core.napi.js_list(c.env, labels)?)?
+    c.set(out, "parent", ln_related(c, c.get(v, "parent")?)?)?
+    let children = c.get(v, "children")?
+    let nodes = ln_nodes(c, children)?
+    let progress = c.null()
+    if !nodes.is_empty() {
+        let done: u64 = 0
+        for row in nodes {
+            let kind = ln_field(c, pref_get(c, row, "state")?, "type")?
+            if kind == "completed" || kind == "canceled" || kind == "duplicate" { done += 1 }
+        }
+        progress = ln_one(c, "total", c.number(nodes.len().to_f64())?)?
+        c.set(progress, "done", c.number(done.to_f64())?)?
+        c.set(progress, "more", c.boolean(ln_more(c, children)?))?
+    }
+    c.set(out, "subIssueProgress", progress)?
+    out
+}
+
+priv fn ln_numeric(c: Call, v: u64, key: str) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = linear_number(c, pref_get(c, v, key)?)?
+    if core.napi.js_type(c.env, value)? == .Number { return core.napi.js_f64(c.env, value)? }
+    0.0
+}
+
+pub fn ln_details(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let v = c.arg(0)
+    let out = ln_summary(c, v)?
+    if !pref_record(c, out)? { return c.null() }
+    let description = c.get(v, "description")?
+    c.set(out, "description", if core.napi.js_type(c.env, description)? == .Text { description } else { c.null() })?
+    let comments: Vec<u64> = []
+    for row in ln_nodes(c, c.get(v, "comments")?)? {
+        if !ln_valid(c, row, ["id"], true)? { continue }
+        let comment = ln_trimmed(c, row, ["id", "createdAt"])?
+        let body = c.get(row, "body")?
+        c.set(comment, "body", if core.napi.js_type(c.env, body)? == .Text { body } else { c.string("")? })?
+        let user = c.get(row, "user")?
+        c.set(comment, "user", if ln_valid(c, user, ["name", "displayName"], false)? { ln_trimmed(c, user, ["name", "displayName", "avatarUrl"])? } else { c.null() })?
+        comments.push(comment)
+    }
+    c.set(out, "comments", core.napi.js_list(c.env, comments)?)?
+    let source = c.get(v, "subIssues")?
+    let rows = ln_nodes(c, source)?
+    rows.sort_by { a, b =>
+        let delta = ln_numeric(c, a, "subIssueSortOrder")? - ln_numeric(c, b, "subIssueSortOrder")?
+        if delta < 0.0 { .Less } else if delta > 0.0 { .Greater } else { .Equal }
+    }?
+    let children: Vec<u64> = []
+    for row in rows {
+        let item = ln_related(c, row)?
+        if pref_record(c, item)? { children.push(item) }
+    }
+    c.set(out, "subIssues", core.napi.js_list(c.env, children)?)?
+    c.set(out, "subIssuesMore", c.boolean(ln_more(c, source)?))?
+    out
+}
+
+pub fn ln_page(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let connection = c.arg(0)
+    let items: Vec<u64> = []
+    for row in ln_nodes(c, connection)? {
+        let item = ln_summary(c, row)?
+        if pref_record(c, item)? { items.push(item) }
+    }
+    let out = ln_one(c, "connected", c.boolean(true))?
+    c.set(out, "issues", core.napi.js_list(c.env, items)?)?
+    c.set(out, "cursor", linear_string(c, pref_get(c, connection, "pageInfo")?, "endCursor", c.null())?)?
+    c.set(out, "hasMore", c.boolean(ln_more(c, connection)?))?
+    out
+}
+
+pub fn ln_live(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.arg(0)
+    let state = pref_get(c, row, "state")?
+    if !ln_valid(c, row, ["identifier"], true)? || !ln_valid(c, state, ["type"], true)? { return c.null() }
+    let out = ln_trimmed(c, row, ["identifier"])?
+    c.set(out, "title", c.string(ln_field(c, row, "title")?)?)?
+    c.set(out, "state", ln_trimmed(c, state, ["name", "type"])?)?
+    out
+}
+
+priv fn ln_rank(kind: str) -> f64 {
+    match kind {
+        "triage" => 0.0, "backlog" => 1.0, "unstarted" => 2.0, "started" => 3.0,
+        "completed" => 4.0, "canceled" => 5.0, _ => 99.0,
+    }
+}
+
+pub fn ln_compare(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let a = c.arg(0)
+    let b = c.arg(1)
+    let order = ln_rank(ln_field(c, a, "type")?) - ln_rank(ln_field(c, b, "type")?)
+    if order != 0.0 { return c.number(order)? }
+    let delta = ln_numeric(c, a, "position")? - ln_numeric(c, b, "position")?
+    if delta != 0.0 { return c.number(delta)? }
+    c.method(c.get(a, "name")?, "localeCompare", [c.get(b, "name")?])?
+}
+
+pub fn ln_states(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let states: Vec<u64> = []
+    for row in ln_nodes(c, pref_get(c, c.arg(0), "states")?)? {
+        if !ln_valid(c, row, ["id", "name"], true)? { continue }
+        let state = ln_trimmed(c, row, ["id", "name", "type"])?
+        c.set(state, "position", c.number(ln_numeric(c, row, "position")?)?)?
+        states.push(state)
+    }
+    c.method(core.napi.js_list(c.env, states)?, "sort", [c.closure("linear.compare", c.undefined())?])?
+}

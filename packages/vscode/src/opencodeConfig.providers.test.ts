@@ -13,7 +13,7 @@ import {
 } from './opencodeConfig';
 import { removeProviderFromAllLayers } from './providerRemoval';
 import { getProviderDiscoveryEndpoint } from './model-discovery';
-import { validateCustomProviderConfig } from '../../web/server/lib/opencode/providers.js';
+import { validateCustomProviderConfig } from '../../host-shared/lib/opencode/providers.js';
 import { OPENCODE_CONFIG_DIR } from './opencodeConfigPaths';
 
 let projectDir: string;

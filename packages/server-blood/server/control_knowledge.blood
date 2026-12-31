@@ -1,0 +1,84 @@
+namespace server
+
+// Project-context streams are bearer-only. Recheck the ticket at delivery
+// and never queue a plan for a future connection.
+priv fn knowledge_show(pages:std.sync.Shared<std.sync.Mutex<Pages>>, frame:str) -> bool needs { http.SseHub, std.sys.Clock } {
+    pages.with_mutex { mut p =>
+        if p.admission.closed { return false }
+        let now = std.sys.Clock.now()
+        let sent = false
+        p.browser_commands.beats.for_each { request, beat =>
+            if p.calls.lookup(beat.conn.slot) is .Some(ticket) && ticket.id == request && ticket.browser == 0 &&
+                (ticket.until == 0 || ticket.until > now) && http.SseHub.push_to(beat.conn,http.SseFrame.data(frame.clone())) {
+                sent = true
+            }
+        }
+        sent
+    }
+}
+
+priv fn control_knowledge(call:occaller.Call, launch:Access, meta:http.RequestMeta,
+    pages:std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { ProjectFiles, http.SseHub, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let config = project_scoped(launch,knowledge_root(launch))
+    if managed_chat_name(launch,launch.root) { config.queue_root = launch.queue_root.clone() }
+    if !valid_profile(config) { return call_error(call,503,"Private profile unavailable") }
+    let fresh = ocsettings.Reader.new(config.profile.path)
+    let snapshot = fresh.read(ocsettings.Options {})
+    if snapshot.settings == .Invalid || snapshot.settings == .Unavailable ||
+        snapshot.preferences == .Invalid || snapshot.preferences == .Unavailable {
+        return call_error(call,503,"Settings unavailable")
+    }
+    let settings = std.json.Value.parse(snapshot.json) ?? return call_error(call,503,"Settings unavailable")
+    if (settings.get("agentKnowledgeToolEnabled") ?? .Null) == .Bool(false) {
+        return call_error(call,403,"The project knowledge tool is turned off in OpenChamber settings")
+    }
+    for key in ["projectId","directory"] {
+        if call.input.get_view(key).is_some() && field_text(call.input,key).trim().is_empty() {
+            return call_error(call,400,"$key must be a non-empty string")
+        }
+    }
+    let id = ocknowledge.project_id(config.root)
+    let project = field_text(call.input,"projectId").trim()
+    if !project.is_empty() && project != id { return call_error(call,404,"Project not found: $project") }
+    if project.is_empty() && field_text(call.input,"directory").trim().is_empty() && call.directory.is_empty() {
+        return call_error(call,400,"An absolute project or calling-session directory is required")
+    }
+    let scope = project_context_scope(config)
+    if scope.is_empty() { return call_error(call,403,"Project storage unavailable") }
+    let input = std.json.encode(ProjectCall { route:182, root:"", rootDev:0, rootInode:0, writable:false,
+        verifiedSession:"", checkout:ocknowledge.checkout_id(config.root), profile:config.profile.path.clone(),
+        dev:config.profile.dev, inode:config.profile.inode, scope:scope.clone(), item:call.action.clone(), body:std.json.encode(call.input) })
+    let size:u64 = 16777216
+    let out = std.bytes.Bytes.zeroed(size)
+    if !call_live(pages,meta) { return problem(401,"Unauthorized") }
+    let result = ProjectFiles.apply(input,mut out.slice_mut(0,size))
+    let count = result % 100000000
+    let code = result / 100000000
+    if count == 0 || count > size || code < 200 || code > 599 || !call_live(pages,meta) ||
+        project_context_scope(config) != scope { return call_error(call,503,"Project storage unavailable") }
+    let raw = std.text.from_utf8_slice(out.slice_mut(0,count)) ?? return call_error(call,503,"Invalid response")
+    if code >= 400 { return json(code.to_u16(),move raw) }
+    let response = std.json.Value.parse(raw) ?? return call_error(call,503,"Invalid response")
+    let reply = std.json.object()
+    reply.push("projectId",.Str(id.clone()))
+    if call.action == "knowledge.show" {
+        let plan = field_text(response,"id")
+        let event = squad_fields([("projectId",.Str(id.clone())),("planId",.Str(plan.clone())),("title",.Str(field_text(response,"title"))),
+            ("directory",.Str(config.root.clone())),("sessionId",if call.session.is_empty() { .Null } else { .Str(call.session.clone()) })])
+        let viewers = pages.with_mutex { mut p =>
+            if p.admission.closed { return 0 }
+            plan_show(mut p.tool_streams,call.session,event,std.sys.Clock.now())
+        }
+        let here = knowledge_show(pages,"{\"type\":\"openchamber:plan-open-request\",\"properties\":${event.encode()}}")
+        if !here && viewers == 0 { return call_error(call,503,"No OpenChamber window is connected to show the plan") }
+        reply.push("planId",.Str(plan))
+        reply.push("shown",.Bool(true))
+    } else {
+        if call.action != "knowledge.list" { project_context_changed(pages,id) }
+        for key in ["notes","todos","plans","note","todo","plan","warning","deleted"] {
+            if response.get_view(key) is .Some(value) { reply.push(key,value.to_owned()) }
+        }
+    }
+    call_data(call,reply.finish())
+}

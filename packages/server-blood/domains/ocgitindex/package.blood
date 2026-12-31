@@ -1,0 +1,5 @@
+Package {
+    name: "ocgitindex"
+    deps: [Dep { name: "ocrepo", allow_ffi: true }]
+    ffi: Ffi { symbols: [] }
+}

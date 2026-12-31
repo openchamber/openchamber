@@ -1,0 +1,6 @@
+namespace occlassify
+
+/// Whether Auto may send conversation text: only to the source the user picked
+/// themselves, or to the administrator's pin. Another key that merely works, the
+/// one `target` falls back to, is no such choice.
+pub fn State.auto(s: State) -> bool { s.jev() && s.effective == s.selected }

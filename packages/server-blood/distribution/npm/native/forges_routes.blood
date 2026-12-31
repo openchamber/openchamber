@@ -1,0 +1,181 @@
+namespace core
+
+pub fn frr_enabled(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let node = c.arg(0)
+    for key in c.text(c.arg(1))?.split(".") { node = forge_field(c, node, key)? }
+    c.boolean(core.napi.js_truthy(c.env, node)?)
+}
+
+priv fn frr_number(c: Call, value: u64, strict: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if strict {
+        let text = c.string(forge_text(c, value)?.trim())?
+        if !git_present(c, forge_match(c, text, "^[1-9][0-9]*$")?)? { return c.null() }
+        let n = c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [text])?
+        if fgm_safe(c, n, 1.0)? { return n }
+        return c.null()
+    }
+    let n = c.method(core.napi.js_global(c.env, "Number")?, "parseInt", [value, c.number(10.0)?])?
+    if forge_integer(c, n)? && core.napi.js_f64(c.env, n)? > 0.0 { n } else { c.null() }
+}
+
+priv fn frr_filters(c: Call, q: u64, out: u64, discussions: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = forge_word(c, q, "state")?.trim()
+    let people = forge_word(c, q, "people")?.trim()
+    let extra = if discussions { "unanswered" } else { "merged" }
+    if state != "closed" && state != "all" && state != extra { state = "open" }
+    if people != "assigned" && people != "created" && people != "reviewRequested" { people = "any" }
+    c.set(out, "state", c.string(state)?)?
+    c.set(out, "people", c.string(people)?)?
+    let raw = forge_field(c, q, "label")?
+    let list = fg_items(c, raw)?
+    if fgx_string(c, raw)? { list.push(raw) }
+    let names: Vec<str> = []
+    let labels: Vec<u64> = []
+    for item in list {
+        let label = forge_text(c, item)?.trim()
+        if label.is_empty() || names.contains(label) { continue }
+        let text = c.string(label)?
+        if fgs_length(c, text)? > 256.0 { continue }
+        names.push(label)
+        labels.push(text)
+        if labels.len() == 20 { break }
+    }
+    if labels.len() > 0 { c.set(out, "labels", core.napi.js_list(c.env, labels)?)? }
+}
+
+priv fn frr_sha(c: Call, descriptor: u64, raw: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if fgx_absent(c, raw)? || core.napi.js_is(c.env, raw, "")? { return c.undefined() }
+    let capabilities = forge_field(c, descriptor, "capabilities")?
+    let code = "INVALID_SOURCE_CONTROL_READ_CONTEXT"
+    if !core.napi.js_truthy(c.env, forge_field(c, capabilities, "revisions")?)? {
+        fgt_fail(c, "This source control provider does not keep change request revisions", 400.0, code)?
+    }
+    let sha = c.string(forge_text(c, raw)?.trim().lower())?
+    if !git_present(c, forge_match(c, sha, "^[0-9a-f]{40}$")?)? { fgt_fail(c, "revision must be a full commit SHA", 400.0, code)? }
+    sha
+}
+
+pub fn frr_revision(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    frr_sha(c, c.arg(0), c.arg(1))?
+}
+
+priv fn frr_bad(c: Call, text: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    fg_only(c, "error", c.string(text)?)?
+}
+
+pub fn frr_params(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let method = c.text(c.arg(0))?
+    let q = c.arg(1)
+    let out = c.object()?
+    let owner = forge_word(c, q, "owner")?.trim()
+    let repo = forge_word(c, q, "repo")?.trim()
+    let dir = forge_word(c, q, "directory")?.trim()
+    let kind = forge_word(c, q, "kind")?.trim()
+    let complete = !repo.is_empty() && (!owner.is_empty() || core.napi.js_is_true(c.env, c.arg(3))?)
+    let incomplete = !complete && (!owner.is_empty() || !repo.is_empty())
+    let project = c.undefined()
+    if complete {
+        project = c.object()?
+        c.set(project, "owner", c.string(owner)?)?
+        c.set(project, "name", c.string(repo)?)?
+    }
+    let params = c.object()?
+    c.set(out, "directory", c.string(dir)?)?
+    c.set(out, "params", params)?
+    if method == "changeRequestStatus" {
+        let branch = forge_word(c, q, "branch")?.trim()
+        if dir.is_empty() || branch.is_empty() { c.set(out, "late", c.string("directory and branch are required")?)? }
+        let force = forge_word(c, q, "force")?
+        c.set(params, "branch", c.string(branch)?)?
+        c.set(params, "force", c.boolean(force == "1" || force == "true"))?
+    } else if method == "listLabels" || method == "listReviewerCandidates" || method == "projectBranches" {
+        if !complete {
+            return frr_bad(c, if method == "projectBranches" { "owner and repo are required" } else { "a complete project selector is required" })?
+        }
+        c.set(params, "project", project)?
+        if method == "listReviewerCandidates" {
+            let role = forge_word(c, q, "role")?.trim()
+            if !role.is_empty() {
+                if role != "reviewer" && role != "assignee" { return frr_bad(c, "role must be assignee or reviewer")? }
+                c.set(params, "role", c.string(role)?)?
+            }
+        }
+    } else if method == "references" || method == "listIssues" || method == "listChangeRequests" {
+        let query = forge_word(c, q, "query")?.trim()
+        if method == "references" {
+            if dir.is_empty() || (kind != "issue" && kind != "pull" && kind != "discussion") { return frr_bad(c, "directory and kind (issue, pull or discussion) are required")? }
+            c.set(params, "kind", c.string(kind)?)?
+            frr_filters(c, q, params, kind == "discussion")?
+            c.set(params, "query", c.string(query)?)?
+            let cursor = forge_word(c, q, "cursor")?.trim()
+            c.set(params, "cursor", if cursor.is_empty() { c.null() } else { c.string(cursor)? })?
+        } else {
+            let page = frr_number(c, forge_field(c, q, "page")?, false)?
+            c.set(params, "page", if git_present(c, page)? { page } else { c.number(1.0)? })?
+            c.set(params, "query", if query.is_empty() { c.undefined() } else { c.string(query)? })?
+            frr_filters(c, q, params, kind == "discussion")?
+        }
+    } else if method == "reviewState" || method == "referenceDetail" || method == "getIssue" || method == "issueComments" {
+        let n = frr_number(c, forge_field(c, q, "number")?, true)?
+        if method == "reviewState" || method == "referenceDetail" {
+            if dir.is_empty() || !complete || !git_present(c, n)? { return frr_bad(c, "directory, owner, repo and number are required")? }
+            c.set(params, "project", project)?
+            c.set(params, "number", n)?
+            if method == "referenceDetail" {
+                c.set(params, "host", c.string(forge_word(c, q, "host")?.trim())?)?
+                c.set(params, "kind", c.string(if kind == "discussion" { "discussion" } else { "item" })?)?
+                c.set(params, "includeReferences", c.boolean(forge_word(c, q, "references")? == "1"))?
+            }
+        } else {
+            if incomplete || !git_present(c, n)? { return frr_bad(c, "valid number and complete project selector are required")? }
+            c.set(params, "number", n)?
+            c.set(params, "project", project)?
+            c.set(params, "includeReferences", c.boolean(method == "getIssue" && forge_word(c, q, "references")? == "1"))?
+        }
+    } else if method == "referenceStatuses" {
+        let pulls = forge_word(c, q, "pulls")?.trim()
+        if dir.is_empty() || pulls.is_empty() { return frr_bad(c, "directory and pulls (owner/repo#number, comma separated) are required")? }
+        c.set(params, "pulls", c.string(pulls)?)?
+    } else if method == "readUpload" {
+        let secret = c.string(forge_word(c, c.arg(4), "secret")?.trim())?
+        let file = forge_word(c, c.arg(4), "filename")?
+        if !complete || !git_present(c, forge_match(c, secret, "^[A-Za-z0-9_-]{16,8192}$")?)? ||
+            file.is_empty() || file == "." || file == ".." || file.contains("/") || file.contains("\\") {
+            return frr_bad(c, "a project selector and an upload path are required")?
+        }
+        c.set(params, "project", project)?
+        c.set(params, "secret", secret)?
+        c.set(params, "filename", c.string(file)?)?
+    } else if method == "changeRequestContext" {
+        if incomplete { return frr_bad(c, "complete project selector is required")? }
+        let revision = frr_sha(c, c.arg(2), forge_field(c, q, "revision")?)?
+        let number = frr_number(c, forge_field(c, q, "number")?, false)?
+        if !git_present(c, number)? { c.set(out, "after", c.string("number is required")?)? }
+        c.set(params, "number", number)?
+        c.set(params, "includeDiff", c.boolean(forge_word(c, q, "diff")? == "1"))?
+        c.set(params, "includeCIDetails", c.boolean(forge_word(c, q, "checkDetails")? == "1"))?
+        c.set(params, "includeTimeline", c.boolean(forge_word(c, q, "timeline")? == "1"))?
+        c.set(params, "includeReferences", c.boolean(forge_word(c, q, "references")? == "1"))?
+        c.set(params, "project", project)?
+        if git_present(c, revision)? { c.set(params, "revision", revision)? }
+    }
+    out
+}
+
+pub fn frr_type(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mime = ""
+    for part in forge_text(c, c.arg(0))?.split(";") {
+        mime = part.trim().lower()
+        break
+    }
+    if git_present(c, forge_match(c, c.string(mime)?, "^(image/(png|jpeg|gif|webp|avif)|video/(mp4|webm|quicktime))$")?)? { return c.string(mime)? }
+    if !mime.is_empty() && mime != "application/octet-stream" { return c.null() }
+    let ext = ""
+    for part in c.text(c.arg(1))?.split(".") { ext = part.lower() }
+    if ext == "jpg" { ext = "jpeg" }
+    if ext == "png" || ext == "jpeg" || ext == "gif" || ext == "webp" || ext == "avif" { return c.string("image/$ext")? }
+    if ext == "mp4" || ext == "m4v" { return c.string("video/mp4")? }
+    if ext == "mov" { return c.string("video/quicktime")? }
+    if ext == "webm" { return c.string("video/webm")? }
+    c.null()
+}

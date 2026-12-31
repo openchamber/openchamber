@@ -1,0 +1,89 @@
+namespace core
+
+priv fn mq_model(c: Call, source: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = c.mq_field(source, "defaultModel")?
+    let slash = name.find("/") ?? 0
+    if slash == 0 || slash + 1 == name.len() { return c.null() }
+    c.lead_dict(["providerID", "modelID"], [c.string(name[0..slash].clone())?, c.string(name[(slash + 1)..name.len()].clone())?])?
+}
+
+priv fn mq_find_model(c: Call, catalog: u64, model: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let fallback = c.null()
+    if !c.lead_truth(model)? { return fallback }
+    let id = c.get(model, "modelID")?
+    for entry in c.mq_rows(catalog)? {
+        if !c.lead_same(c.get(entry, "providerID")?, c.get(model, "providerID")?)? { continue }
+        if c.lead_same(c.get(entry, "id")?, id)? { return entry }
+        if !c.lead_truth(fallback)? && c.lead_same(c.get(entry, "modelID")?, id)? { fallback = entry }
+    }
+    fallback
+}
+
+priv fn mq_runnable(c: Call, catalog: u64, model: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !c.lead_truth(model)? { return false }
+    if !c.lead_truth(catalog)? || core.napi.js_len(c.env, catalog)? == 0 { return true }
+    if c.lead_truth(c.call(c.arg(1), c.undefined(), [model])?)? || c.lead_truth(c.call(c.arg(2), c.undefined(), [catalog, c.get(model, "providerID")?])?)? { return true }
+    let entry = mq_find_model(c, catalog, model)?
+    c.lead_truth(entry)? && !c.lead_same(c.get(entry, "enabled")?, c.boolean(false))?
+}
+
+pub fn mq_selection_of(c: Call, input: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    for key in ["providerID", "modelID", "variant", "agent"] {
+        let value = c.mq_read(input, key)?
+        c.set(out, key, if c.lead_same(value, c.undefined())? { c.null() } else { value })?
+    }
+    out
+}
+
+pub fn mq_selection(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { mq_selection_of(c, c.arg(0))? }
+
+pub fn mq_defaults(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let global = c.get(c.arg(0), "settings")?
+    let project = c.get(c.arg(0), "project")?
+    let catalog = c.get(c.arg(0), "catalog")?
+    let local = mq_model(c, project)?
+    let base = mq_model(c, global)?
+    let scoped = mq_runnable(c, catalog, local)? || (c.lead_truth(local)? && !mq_runnable(c, catalog, base)?)
+    let model = if scoped { local } else { base }
+    let out = mq_selection_of(c, model)?
+    let agent = c.mq_field(project, "defaultAgent")?
+    if agent.is_empty() { agent = c.mq_field(global, "defaultAgent")? }
+    if !agent.is_empty() { c.set(out, "agent", c.string(agent)?)? }
+    if !c.lead_truth(model)? { return out }
+    let variant = if scoped { c.mq_field(project, "defaultVariant")? } else { "" }
+    if variant.is_empty() && (!scoped || c.mq_field(project, "defaultModel")? == c.mq_field(global, "defaultModel")?) { variant = c.mq_field(global, "defaultVariant")? }
+    if !variant.is_empty() {
+        let entry = mq_find_model(c, catalog, model)?
+        let valid = !c.lead_truth(entry)?
+        for v in c.mq_rows(c.mq_read(entry, "variants")?)? { if c.mq_is(v, "id", variant)? { valid = true } }
+        if valid { c.set(out, "variant", c.string(variant)?)? }
+    }
+    out
+}
+
+pub fn mq_agent_lookup(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let agents = c.mq_read(c.arg(0), "data")?
+    if !core.napi.js_is_array(c.env, agents)? { return c.null() }
+    let found = false
+    for agent in c.mq_rows(agents)? {
+        if !c.mq_record(agent)? || !(core.napi.js_type(c.env, c.get(agent, "id")?)? is .Text) { return c.null() }
+        if c.lead_same(c.get(agent, "id")?, c.arg(1))? { found = true }
+    }
+    c.boolean(found || (c.lead_truth(c.arg(2))? && core.napi.js_len(c.env, agents)? == 0))
+}
+
+pub fn mq_shells(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let owners = Vec.new<u64>()
+    let seen = Set.new<str>()
+    for row in c.mq_rows(c.arg(0))? {
+        if core.napi.js_f64(c.env, c.get(row, "startedAt")?)? < core.napi.js_f64(c.env, c.arg(1))? { continue }
+        let owner = c.get(row, "sessionID")?
+        if seen.insert(c.text(owner)?) { owners.push(owner) }
+    }
+    core.napi.js_list(c.env, owners.view_of())?
+}
+
+pub fn mq_active_goal(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(c.mq_is(c.mq_read(c.mq_read(c.arg(0), "openchamber")?, "goal")?, "status", "active")?)
+}

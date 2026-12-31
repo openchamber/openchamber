@@ -1,0 +1,153 @@
+namespace ocgitrefs
+
+priv struct Failure {
+    message: str
+    status: u16 = 500
+    applied: bool = false
+}
+
+priv fn ok(body: str) -> ocrepo.Reply { ocrepo.Reply { status: 200, body: body.clone() } }
+priv fn success() -> ocrepo.Reply { ok(r#"{"success":true}"#) }
+priv fn q(s: str) -> str { std.json.encode(s) }
+priv fn safe(s: str) -> bool { !s.is_empty() && !s.starts_with("-") && !s.contains("\0") }
+priv fn force(body: std.json.Value) -> bool { field(body, "force") is .Bool(true) }
+
+priv fn send(cmd: Command, run: (Command) -> Option<Output>) -> Output fails { Failure } {
+    for arg in cmd.args {
+        if arg.contains("\0") { fail Failure { message: "Invalid Git argument", status: 400 } }
+    }
+    run(cmd) ?? fail Failure { message: "Git operation interrupted", status: 503 }
+}
+
+priv fn exec(root: str, args: Vec<str>, run: (Command) -> Option<Output>) -> Output fails { Failure } {
+    send(Command { root: root.clone(), args: args.clone() }, run)?
+}
+
+priv fn diagnostic(result: Output) -> str {
+    if !result.err.is_empty() { return "${result.out}${result.err}" }
+    if !result.out.is_empty() { return result.out.clone() }
+    "Git command failed"
+}
+
+priv fn checked(result: Output) -> str fails { Failure } {
+    if result.code != 0 { fail Failure { message: diagnostic(result) } }
+    result.out.clone()
+}
+
+priv fn git(root: str, args: Vec<str>, run: (Command) -> Option<Output>) -> str fails { Failure } {
+    checked(exec(root, args, run)?)?
+}
+
+priv fn verify(root: str, name: str, run: (Command) -> Option<Output>) -> str fails { Failure } {
+    let result = exec(root, ["rev-parse","--verify","--quiet","--end-of-options",name.clone()], run)?
+    if result.code == 1 { return "" }
+    checked(result)?.trim()
+}
+
+priv fn under(root: str, path: str) -> bool {
+    path == root || (path.starts_with("$root/") && std.path.normalize(path) == path)
+}
+
+pub fn apply(ctx: Context, op: Operation, body: std.json.Value, run: (Command) -> Option<Output>) -> ocrepo.Reply
+    needs { ocrepo.Native, std.sys.Fs, Locks } {
+    let root = ctx.checkout.root.clone()
+    if ctx.directory.is_empty() { return error_reply(400, "directory parameter is required") }
+    if !under(root, ctx.directory) { return error_reply(403, "Directory is not authorized") }
+    if !ocrepo.current(ctx.checkout) { return error_reply(409, "Repository changed") }
+    if validate(op, body) is .Some(reply) { return reply }
+    let integration = match op {
+        .Plan | .Conflicts | .IntegrateDetails | .CherryPickStatus | .Run | .Abort | .Continue => true,
+        _ => false
+    }
+    if integration && directory(op, "", body) != ctx.directory { return error_reply(403, "Directory is not authorized") }
+    try {
+        match op {
+            .Create | .Rename | .Delete | .Checkout => branch(root, op, body, run)?,
+            .Stashes | .FileCounts | .Stash | .Apply | .Pop | .Drop => stash(ctx, op, body, run)?,
+            .ChangeId => change_id(ctx, body, run)?,
+            .Plan | .Conflicts | .IntegrateDetails | .CherryPickStatus | .Run | .Abort | .Continue => integrate(ctx, op, body, run)?,
+            _ => sequence(ctx.checkout, op, body, run)?
+        }
+    } catch {
+        Failure { message, status, applied } => {
+            if op is .Pop {
+                return ocrepo.Reply { status, body: "{\"error\":${q(message)},\"applied\":$applied}" }
+            }
+            if op is .ChangeId { return change_error(500, "CHANGE_ID_FAILED", "Failed to add a Change-Id") }
+            error_reply(if integration && status == 500 { 400 } else { status }, message)
+        }
+    }
+}
+
+priv fn holder(root: str, name: str, run: (Command) -> Option<Output>) -> str fails { Failure } {
+    let path = ""
+    let found = ""
+    for row in git(root, ["worktree","list","--porcelain","-z"], run)?.split("\0") {
+        if row.starts_with("worktree ") { path = ocdirlock.wire(row[9..row.len()].clone()) }
+        if row == "branch refs/heads/$name" {
+            if !found.is_empty() { fail Failure { message: "Branch $name is checked out in more than one checkout ($found, $path). Switch all but one to another branch and try again." } }
+            found = path.clone()
+        }
+    }
+    found
+}
+
+priv fn branch(root: str, op: Operation, body: std.json.Value, run: (Command) -> Option<Output>) -> ocrepo.Reply fails { Failure } {
+    let name = text(body, "branch")
+    match op {
+        .Create => {
+            name = text(body, "name")
+            let start = text(body, "startPoint")
+            if start.is_empty() { start = "HEAD" }
+            if !safe(name) || !safe(start) { return error_reply(500, "Invalid branch name") }
+            let _ = git(root, ["checkout","-b",name.clone(),start,"--"], run)?
+        },
+        .Rename => {
+            let old = text(body, "oldName")
+            name = text(body, "newName")
+            if !safe(old) || !safe(name) { return error_reply(500, "Invalid branch name") }
+            let taken = holder(root, name, run)?
+            if !taken.is_empty() { return error_reply(409, "Branch $name is already checked out in $taken") }
+            if !verify(root, "refs/heads/$name", run)?.is_empty() {
+                return error_reply(409, "A branch named $name already exists")
+            }
+            let _ = git(root, ["branch","-m",old.clone(),name.clone()], run)?
+            let remote = exec(root, ["config","--get","branch.$name.remote"], run)?.out.trim()
+            if !remote.is_empty() && exec(root, ["config","--get","branch.$name.merge"], run)?.out.trim() == "refs/heads/$old" {
+                let _ = exec(root, ["branch","--set-upstream-to=$remote/$name",name.clone()], run)?
+            }
+        },
+        .Delete => {
+            if name.starts_with("refs/heads/") { name = name[11..name.len()].clone() }
+            if !safe(name) { return error_reply(400, "Invalid branch name") }
+            let check = exec(root, ["check-ref-format","refs/heads/$name"], run)?
+            if check.code == 1 { return error_reply(400, "Invalid branch name") }
+            let _ = checked(check)?
+            let _ = git(root, ["branch",if force(body) { "-D" } else { "-d" },"--",name.clone()], run)?
+            return success()
+        },
+        _ => {
+            name = name.trim()
+            if !safe(name) { return error_reply(500, "Invalid branch name: $name") }
+            let args: Vec<str> = ["checkout",name.clone(),"--"]
+            if verify(root, "refs/heads/$name", run)?.is_empty() {
+                let remote_ref = if name.starts_with("remotes/") { name[8..name.len()].clone() } else { name.clone() }
+                for remote in git(root, ["remote"], run)?.lines() {
+                    if !remote_ref.starts_with("$remote/") { continue }
+                    let local = remote_ref[remote.len()+1..remote_ref.len()].clone()
+                    if local == "HEAD" || !safe(local) { break }
+                    if verify(root, "refs/remotes/$remote_ref", run)?.is_empty() {
+                        return error_reply(409, "Fetch the remote branch before checkout")
+                    }
+                    name = local.clone()
+                    args = if verify(root, "refs/heads/$name", run)?.is_empty() {
+                        ["checkout","-b",local,"--track","refs/remotes/$remote_ref"]
+                    } else { ["checkout",local,"--"] }
+                    break
+                }
+            }
+            let _ = git(root, args, run)?
+        }
+    }
+    ok("{\"success\":true,\"branch\":${q(name)}}")
+}

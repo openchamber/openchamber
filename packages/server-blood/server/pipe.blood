@@ -1,0 +1,576 @@
+namespace server
+
+priv struct Delivery {
+    pub meta: http.RequestMeta,
+    pub flight: http.FlightId,
+    pub minor: u8,
+}
+
+@derive(Copy)
+priv struct BrowserPipe {
+    priv browser: u64,
+    priv conn: http.ConnId,
+}
+
+priv struct Pages {
+    priv render_port: u16 = 0,
+    // The Core whose agents have openchamber_secret now.
+    priv secret_port: u16 = 0,
+    // Where each open connection came from, see secret_channel.blood.
+    priv peers: PeerBook = PeerBook {},
+    // When each session last sent model output, in wall milliseconds.
+    priv heard: Map<str,u64> = Map.new(),
+    priv published: Map<u64,(str,str)> = Map.new(),
+    priv shell_requests: Set<u64> = Set.new(),
+    priv tunnel: Option<TunnelOwner> = .Some(TunnelOwner {}),
+    local_events: Map<u64, LocalEvents> = Map.new(),
+    shared_events: SharedEvents = SharedEvents {},
+    priv desktop_token: str = "",
+    priv desktop_notices: WindowNotices = WindowNotices {},
+    priv label_key: Vec<u8> = [],
+    priv notice_window: NoticeWindow = NoticeWindow {},
+    priv tree_releasing: bool = false,
+    priv device_flows: Map<str,ScmDeviceFlow> = Map.new(),
+    priv device_polls: Set<str> = Set.new(),
+    priv space_jobs: Vec<SpaceJob> = [],
+    priv dispatch_closed: bool = false,
+    priv cron_timers: Vec<AutomationTimer> = [],
+    priv machine_live: MachineLive = MachineLive {},
+    priv satellites: ocsatellite.Book = ocsatellite.Book.new(),
+    priv node_satellites: NodeSatellites = NodeSatellites {},
+    priv workflow_holds: Vec<ocnodes.Hold> = [],
+    priv node_marks: Map<u64,str> = Map.new(),
+    priv tracker: Option<TrackerOwner> = .Some(TrackerOwner {}),
+    priv linear_events: Vec<str> = [],
+    priv card_job: Option<CardJob> = .None,
+    priv cards_changed: bool = false,
+    priv usage_moves: u64 = 0,
+    priv limits: Limits = Limits {},
+    priv environment: EnvironmentRuns = EnvironmentRuns {},
+    priv browser_commands: BrowserCommands = BrowserCommands {},
+    priv mcp_apps: McpApps = McpApps {},
+    priv diagnostics: ocdiagnostics.Journal = ocdiagnostics.Journal.new(),
+    priv diagnostic_port: u16 = 0,
+    priv diagnostic_routes: Map<u64,(str,str)> = Map.new(),
+    priv android_requests: Set<u64> = Set.new(),
+    priv chat_grants: occhatassets.Grants = occhatassets.Grants.new(),
+    priv chat_streams: Map<u64, ChatStream> = Map.new(),
+    priv speech: SpeechLease = SpeechLease {},
+    priv voice_files: VoiceFiles = VoiceFiles {},
+    priv node_events: NodeEvents = NodeEvents {},
+    priv node_previews: NodePreviews = NodePreviews {},
+    priv tool_streams: Map<u64, ToolStream> = Map.new(),
+    priv notice_streams: Map<u64, NoticeStream> = Map.new(),
+    // Merge frames wait for the reactor to check window visibility before delivery.
+    priv merge_notices: Vec<(str,bool)> = [],
+    // For the event WebSocket, where windows read notices.
+    priv notice_frames: Vec<str> = [],
+    priv admission: HostAdmission = HostAdmission {},
+    priv opencode: OpencodeLink = OpencodeLink {},
+    priv local_wait_busy: bool = false,
+    priv pull_channel: PullChannel = PullChannel {},
+    priv review_events: Vec<str> = [],
+    priv review_signals: Vec<(str, ocgoals.Event)> = [],
+    priv review_watching: bool = false,
+    priv goal_signals: Vec<GoalSignal> = [],
+    priv goal_watching: bool = false,
+    // A goal waits for its next check or is being checked.
+    priv goal_busy: bool = false,
+    // Unlike review events these also go to /api/openchamber/events.
+    priv routing_events: Vec<str> = [],
+    priv preview: PreviewState = PreviewState {},
+    priv indexing: SearchInbox = SearchInbox {},
+    priv warming: Warming = Warming {},
+    priv lead_sleep: LeadSleep = LeadSleep {},
+    priv calls: Map<u32, CallTicket> = Map.new(),
+    // Archive requests by connection. Unlike `calls` these outlive the
+    // connection, so a closed tab does not leave half of the list behind.
+    priv archiving: Map<u64, CallTicket> = Map.new(),
+    // Revoked or replaced clients whose streams the next tick closes.
+    priv ended_clients: Vec<str> = [],
+    priv account_ready: bool = false,
+    // Account sessions by the id their requests and streams carry.
+    priv account_claims: Map<u64, ocuisecret.Claim> = Map.new(),
+    priv account_login: AccountLoginState = AccountLoginState {},
+    priv consent: ConsentBook = ConsentBook {},
+    priv account_machines: AccountMachines = AccountMachines {},
+    priv provision: ProvisionBook = ProvisionBook {},
+    // Upload sockets taken from the reactor and not closed yet.
+    priv uploads_open: u64 = 0,
+    // When the last request that can change something was answered.
+    priv written_at: u64 = 0,
+    priv walk_joins: WalkJoins = WalkJoins {},
+    priv global_memory_changed: bool = false,
+    priv guests_changed: bool = false,
+    // For the replayed global stream, see space_events.blood.
+    priv space_frames: Vec<str> = [],
+    priv space_making: Option<SpaceMaking> = .None,
+    // A space came up, so its own control stream can be followed now.
+    priv space_started: bool = false,
+    // Inside a space: chats whose mode is not settled, and the stop for idleness.
+    priv space_chats: Vec<SpaceChat> = [],
+    priv space_idle: bool = false,
+    priv shell_orders: Vec<ShellOrder> = [],
+    priv places: ChatPlaces = ChatPlaces {},
+    pub quiet: occompact.Quiet,
+    pub compacting: Map<u64, str>,
+    pub active: Map<u64, ocsync.Read>,
+    pub activity: ocsync.Directory,
+    pub connected: bool = false,
+    pub streams: Map<u64, BrowserPipe>,
+    pub revoked: Map<u64, http.ConnId>,
+    pub profiled: Set<u64>,
+    pub baseline: ocunread.Baseline,
+    pub plain: Set<u64>,
+    pub buffers: ocproxy.Buffers,
+    pub heads: Map<u64, http.PipeAction>,
+    pub deliveries: Map<u64, Delivery>,
+    pub ready: Map<u64, http.ConnId>,
+}
+
+priv fn pages_new(root: str = "") -> Pages {
+    Pages { quiet: occompact.Quiet.new(), compacting: Map.new(), active: Map.new(), profiled: Set.new(),
+        activity: ocsync.Directory.new("local", root, 1),
+        streams: Map.new(), revoked: Map.new(), baseline: ocunread.Baseline.new(""), plain: Set.new(),
+        buffers: ocproxy.Buffers.new(), heads: Map.new(), deliveries: Map.new(), ready: Map.new() }
+}
+
+priv fn compact(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: u64) -> http.Outcome
+    needs { std.sys.Fs, std.sys.Clock } {
+    if directory(config.root).is_empty() { return .Reply(problem(403, "Directory not authorized")) }
+    let session = req.param(0) ?? ""
+    let body = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+    if !safe_id(session) || req.query().len > 0 || body.trim() != "{}" {
+        return .Reply(problem(400, "Invalid compact request"))
+    }
+    let .Some(upstream) = signed_request(config, "/api/session/$session/compact", .Some("{}")) else {
+        return .Reply(problem(503, "OpenCode unavailable"))
+    }
+    let now = std.sys.Clock.now() / 1000000
+    pages.with_mutex { mut p =>
+        if p.quiet.begin(session) is .Some(read) {
+            // Without the unread store, never synthesize a viewed baseline.
+            let _ = p.quiet.mark(move read, .None, now)
+        }
+        p.compacting.insert(id, session.clone())
+    }
+    .Pipe { upstream, flight: http.FlightId.new(1) }
+}
+
+// The same request sent by a worker, which also closes what the pipe closes for the reactor.
+priv fn compact_here(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: u64) -> http.Outcome
+    needs { std.sys.Fs, std.sys.Clock, http.Client } {
+    let plan = compact(req, config, pages, id)
+    let .Pipe { upstream, .. } = move plan else { return .Reply(problem(400, "Invalid compact request")) }
+    let result: Option<http.ClientResponse> = try http.Client.execute(upstream)
+    let status: u16 = if result is .Some(reply) { reply.status } else { 0 }
+    pages.with_mutex { mut p =>
+        if p.compacting.remove(id) is .Some(session) { p.quiet.close(session, status != 0, status) }
+    }
+    let .Some(reply) = move result else { return .Reply(problem(502, "OpenCode did not answer")) }
+    upstream_response(move reply)
+}
+
+priv fn revoke_pages(mut p: Pages, browser: u64) needs { SpaceIO, SherpaCancellation } {
+    if browser != 0 { SpaceIO.revoke(browser) }
+    if p.speech.browser == browser { speech_cancel(mut p) }
+    let slots: Vec<u32> = []
+    p.calls.for_each { slot, ticket => if ticket.browser == browser { slots.push(slot) } }
+    for slot in slots {
+        let .Some(ticket) = p.calls.remove(slot) else { continue }
+        // Projected drains this queue even on an idle server. Abort closes
+        // the exact connection generation and the reactor unsubscribes it.
+        if p.browser_commands.beats.remove(ticket.id) is .Some(beat) {
+            p.revoked.insert(beat.conn.raw(), beat.conn)
+        }
+        if p.notice_streams.remove(ticket.id) is .Some(stream) {
+            p.revoked.insert(stream.conn.raw(), stream.conn)
+        }
+    }
+    let kept: Vec<u64> = []
+    p.archiving.for_each { conn, ticket => if ticket.browser == browser { kept.push(conn) } }
+    for conn in kept { let _ = p.archiving.remove(conn) }
+    let ids: Vec<u64> = []
+    p.streams.for_each { id, stream => if stream.browser == browser { ids.push(id) } }
+    for id in ids {
+        let .Some(stream) = p.streams.remove(id) else { continue }
+        p.clear(id)
+        p.revoked.insert(id, stream.conn)
+    }
+}
+
+priv fn Pages.clear(mut p: Pages, id: u64) {
+    let _ = p.node_marks.remove(id)
+    let _ = p.published.remove(id)
+    let _ = p.streams.remove(id)
+    let _ = p.revoked.remove(id)
+    if p.compacting.remove(id) is .Some(session) { p.quiet.close(session, false, 0) }
+    if p.active.remove(id) is .Some(read) { let _ = p.activity.finish(read, .None) }
+    let _ = p.profiled.remove(id)
+    let _ = p.plain.remove(id)
+    p.buffers.cancel(id)
+    let _ = p.heads.remove(id)
+    let _ = p.deliveries.remove(id)
+    let _ = p.ready.remove(id)
+    let _ = p.places.gates.remove(id)
+    let _ = p.places.lists.remove(id)
+    let _ = p.places.streams.remove(id)
+}
+
+priv fn Pages.emit(mut p: Pages, mut out: Vec<http.PipeAction>) {
+    let queue = move p.ready
+    p.ready = Map.new()
+    for conn in queue.values_view() {
+        let id = conn.raw()
+        let .Some(d) = p.deliveries.remove(id) else { continue }
+        let .Some(piece) = p.buffers.take(id) else { continue }
+        out.push(.Chunk { conn, meta: d.meta, flight: d.flight, minor: d.minor, chunk: move piece.bytes, done: piece.done })
+        if !piece.done { p.deliveries.insert(id, move d) }
+    }
+}
+
+// This answer goes out as it came. A buffer left here would answer it a second time, and an
+// unfinished read of the running chats would look current. The sign-in stays, so a revoke still ends it.
+priv fn Pages.pass_on(mut p: Pages, id: u64) {
+    let _ = p.node_marks.remove(id)
+    let _ = p.published.remove(id)
+    p.buffers.cancel(id)
+    let _ = p.places.lists.remove(id)
+    let _ = p.profiled.remove(id)
+    if p.active.remove(id) is .Some(read) { let _ = p.activity.finish(read, .None) }
+}
+
+priv fn Pages.filter(mut p: Pages, move action: http.PipeAction, mut out: Vec<http.PipeAction>, now: u64, config: Access) -> Option<http.ConnId>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocorchestrator.Native } {
+    match move action {
+        .OpenedHead { conn, meta, status, headers, head_only, minor, has_body } => {
+            let id = conn.raw()
+            if p.compacting.remove(id) is .Some(session) { p.quiet.close(session, true, status) }
+            let kind = headers.get("content-type") ?? ""
+            if !kind.starts_with("text/event-stream") { let _ = p.places.streams.remove(id) }
+            // Live strips Content-Length. Keep validator-bearing plain details
+            // byte-for-byte, including details larger than the projection budget.
+            if p.plain.remove(id) && headers.get("etag").is_some() {
+                p.buffers.cancel(id)
+            }
+            let page = !head_only && has_body && status >= 200 && status < 300 &&
+                kind.split(";")[0].trim().eq_ignore_ascii_case("application/json")
+            if !page || !p.buffers.has(id) { p.pass_on(id) }
+            if p.buffers.has(id) {
+                for key in ["etag", "content-length", "content-encoding", "last-modified", "content-md5", "digest"] {
+                    headers.remove(key)
+                }
+                headers.set("cache-control", "no-store") ?? ()
+                p.heads.insert(id, .OpenedHead { conn, meta, status, headers, head_only, minor, has_body })
+            } else {
+                // Its body goes out as it is. Left here, the buffer would answer a second time.
+                p.buffers.cancel(id)
+                // Not every reader is a browser, but every event stream is filtered to its end.
+                if !(p.streams.contains(id) || p.places.streams.contains(id)) || !has_body { p.clear(id) }
+                out.push(.OpenedHead { conn, meta, status, headers, head_only, minor, has_body })
+            }
+        }
+        .Chunk { conn, meta, flight, chunk, done, minor } => {
+            let id = conn.raw()
+            if p.places.streams.contains(id) {
+                stream_events(mut p.places, config, id, chunk.view_of(), flight, minor, done, now * 1000000)
+                return stream_send(mut p, id, conn, mut out, config, now * 1000000)
+            }
+            if !p.buffers.has(id) {
+                out.push(.Chunk { conn, meta, flight, chunk, done, minor })
+                return .None
+            }
+            // A delayed upstream must not turn a replaced profile into a trusted archive.
+            let profiled = done && p.profiled.remove(id)
+            if profiled && !valid_profile(config) {
+                std.crypto.Wipe.wipe_in_place(mut chunk)
+                p.clear(id)
+                out.push(.OpenFailed { conn, meta, status: 503, head_only: false })
+                return .None
+            }
+            let progress = p.buffers.feed(id, chunk.view_of(), done)
+            std.crypto.Wipe.wipe_in_place(mut chunk)
+            if progress == ocproxy.Progress.More { return .None }
+            let ok = progress == ocproxy.Progress.Ready
+            if ok && p.published.remove(id) is .Some((owner,query)) {
+                ok = p.buffers.transform(id) { raw => published_page(config,owner,query,raw) }
+            }
+            if ok && p.places.lists.remove(id) is .Some(list) {
+                let places = std.mem.replace(mut p.places, ChatPlaces {})
+                let more = ""
+                let later: Option<str> = .None
+                ok = p.buffers.transform(id) { raw =>
+                    let roots = project_roots(config)
+                    let answer = if list.paged { chat_page(mut places, mut list, config, roots, raw, now * 1000000) }
+                        else { chat_rows(mut places, config, roots, list.root, raw, now * 1000000) }
+                    match answer {
+                        .Done(page) => .Some(page),
+                        .Later => {
+                            later = .Some(raw.clone())
+                            .Some("")
+                        }
+                        .More(query) => {
+                            more = query.clone()
+                            .Some("")
+                        }
+                        .Failed => .None,
+                    }
+                }
+                p.places = move places
+                if ok && later is .Some(raw) {
+                    p.buffers.cancel(id)
+                    if list.until == 0 { list.until = now * 1000000 + CHAT_WAIT }
+                    list.held = .Some(.Chunk { conn, meta, flight, chunk: std.bytes.of_str(raw), done, minor })
+                    p.places.lists.insert(id, move list)
+                    return .None
+                }
+                if ok && !more.is_empty() {
+                    if profiled { let _ = p.profiled.insert(id) }
+                    if chat_more(mut p, id, move list, more, config, conn, flight, minor) { return .None }
+                    ok = false
+                }
+            }
+            if ok && p.node_marks.remove(id) is .Some(marks) {
+                ok = p.buffers.transform(id) { raw =>
+                    let doc = std.json.Value.parse(raw) ?? return .None
+                    if !doc.is_object() { return .Some(raw.clone()) }
+                    .Some(chat_answer(doc, ["nodes"], "\"nodes\":$marks"))
+                }
+            }
+            if ok && profiled {
+                let reading = p.baseline.get((std.sys.Clock.wall().ns / 1000000).to_u64())
+                if reading.since is .Some(since) {
+                    ok = p.buffers.transform(id) { raw => unread_page(raw, since) }
+                }
+            }
+            if ok && p.active.remove(id) is .Some(read) {
+                let (projected, _) = filter_active(mut p.buffers, mut p.quiet, mut p.activity, read, id, now)
+                ok = projected
+            }
+            if ok && p.heads.remove(id) is .Some(head) {
+                out.push(move head)
+                p.deliveries.insert(id, Delivery { meta, flight, minor })
+            } else {
+                p.clear(id)
+                out.push(.OpenFailed { conn, meta, status: 502, head_only: false })
+                if !done { return .Some(conn) }
+            }
+        }
+        .Abort { conn } => {
+            p.clear(conn.raw())
+            out.push(.Abort { conn })
+        }
+        .OpenFailed { conn, meta, status, head_only } => {
+            p.clear(conn.raw())
+            out.push(.OpenFailed { conn, meta, status, head_only })
+        }
+    }
+    .None
+}
+
+// Lets the answers go whose chat is placed now. Returns connections to end.
+priv fn chat_release(mut p: Pages, mut out: Vec<http.PipeAction>, now: u64, config: Access) -> Vec<http.ConnId>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocorchestrator.Native } {
+    let stops: Vec<http.ConnId> = []
+    let fresh = p.places.fresh
+    p.places.fresh = false
+    let lists: Vec<u64> = []
+    for id in p.places.lists.keys_view() { lists.push(id) }
+    for id in lists {
+        let .Some(list) = p.places.lists.remove(id) else { continue }
+        let held: Option<http.PipeAction> = .None
+        if fresh || now >= list.until { held = std.mem.replace(mut list.held, .None) }
+        let late = now >= list.until
+        let meta = list.meta
+        p.places.lists.insert(id, move list)
+        let .Some(action) = move held else { continue }
+        // Without the folder the answer would lack a chat that runs, which looks like a finished one.
+        if !late && p.buffers.begin(id, ocproxy.Projection { path: "/api/session/active" }) {
+            if p.filter(move action, mut out, now / 1000000, config) is .Some(conn) { stops.push(conn) }
+        } else if action is .Chunk { conn, .. } {
+            p.clear(id)
+            out.push(.OpenFailed { conn, meta, status: 503, head_only: false })
+        }
+    }
+    if p.places.gates.len() > 0 {
+        let roots = project_roots(config)
+        let ids: Vec<u64> = []
+        for id in p.places.gates.keys_view() { ids.push(id) }
+        for id in ids {
+            let .Some(gate) = p.places.gates.remove(id) else { continue }
+            let home = chat_home(p.places, config, roots, gate.id, now, gate.root)
+            if home == .Unknown && !gate.full && now < gate.until {
+                // An answer that did not come is asked for again.
+                chat_want(mut p.places, gate.id)
+                p.places.gates.insert(id, move gate)
+                continue
+            }
+            let open = !gate.full && (home == .Absent || (if home is .In(root) { gate.root.is_empty() || gate.root == root } else { false }))
+            if !open {
+                p.clear(id)
+                out.push(.OpenFailed { conn: gate.conn, meta: gate.meta, status: if gate.full { 502 } else if home == .Unknown { 503 } else { 403 }, head_only: gate.head_only })
+                stops.push(gate.conn)
+                continue
+            }
+            if std.mem.replace(mut gate.send, .None) is .Some(send) {
+                // OpenCode says itself that there is no such chat.
+                if chat_forward(move send, config, gate.root, home) is .Some(ready) { p.places.sends.push(move ready) }
+                else {
+                    p.clear(id)
+                    out.push(.OpenFailed { conn: gate.conn, meta: gate.meta, status: 403, head_only: gate.head_only })
+                    stops.push(gate.conn)
+                }
+                continue
+            }
+            for action in gate.held { if p.filter(action.clone(), mut out, now / 1000000, config) is .Some(conn) { stops.push(conn) } }
+        }
+    }
+    let streams: Vec<u64> = []
+    for id in p.places.streams.keys_view() { streams.push(id) }
+    for id in streams {
+        let .Some(filter) = p.places.streams.remove(id) else { continue }
+        if !filter.held.is_empty() {
+            for block in event_released(mut p.places, mut filter.held, config, now) {
+                if event_pass(mut p.places, mut filter.held, config, block, now) == .Now { stream_put(mut p.places, mut filter, config, block, now) }
+            }
+        }
+        // They go out once the reader has room, see refill.
+        p.places.streams.insert(id, move filter)
+    }
+    stops
+}
+
+// Sends the next piece of an event stream. Returns the connection when the stream has to end.
+priv fn stream_send(mut p: Pages, id: u64, conn: http.ConnId, mut out: Vec<http.PipeAction>, config: Access, now: u64) -> Option<http.ConnId> {
+    if p.places.streams.remove(id) is .Some(filter) {
+        if stream_piece(mut p.places, mut filter, config, now) is .Some(piece) {
+            let done = filter.ended && filter.out.is_empty()
+            if piece.len() > 0 || done {
+                out.push(.Chunk { conn, meta: filter.meta, flight: filter.flight, chunk: std.bytes.Bytes.into_vec(move piece), done, minor: filter.minor })
+            }
+            if !done { p.places.streams.insert(id, move filter) }
+            return .None
+        }
+    }
+    p.clear(id)
+    out.push(.Abort { conn })
+    .Some(conn)
+}
+
+// Keep Live responsible for every socket, including while a JSON head is held.
+priv layer Projected(pages: std.sync.Shared<std.sync.Mutex<Pages>>, config: Access): http.PipeLane needs { http.PipeLane, std.sys.Fs, std.os.Libc, std.sys.Clock, ocorchestrator.Native } {
+    fn is_active() -> bool { http.PipeLane.is_active() }
+    fn claim_reactor(r: u64) -> bool { http.PipeLane.claim_reactor(r) }
+    fn release_reactor(r: u64, mut poll: std.sys.Poller) {
+        pages.with_mutex { mut p =>
+            // Admitted workers can outlive the reactor during shutdown.
+            let admission = p.admission
+            let link = std.mem.replace(mut p.opencode, OpencodeLink {})
+            p = pages_new()
+            p.admission = admission
+            p.opencode = move link
+            // The new state has no tickets. Unmarked, a running upload takes that for a sign-out.
+            p.dispatch_closed = true
+        }
+        http.PipeLane.release_reactor(r, mut poll)
+    }
+    fn next_deadline_ns(r: u64) -> Option<u64> {
+        if pages.with_mutex({ mut p => p.ready.len() > 0 || p.revoked.len() > 0 || stream_due(p.places) || chat_due(p.places, std.sys.Clock.now()) }) { return .Some(0) }
+        let next = http.PipeLane.next_deadline_ns(r)
+        let .Some(look) = pages.with_mutex({ mut p => stream_look(p.places) }) else { return next }
+        if next is .Some(own) { .Some(std.num.min(own, look)) } else { .Some(look) }
+    }
+    fn enqueue(r: u64, conn: http.ConnId, meta: http.RequestMeta, move upstream: http.ClientRequest,
+        flight: http.FlightId, head_only: bool, minor: u8) -> bool {
+        let request: Option<http.ClientRequest> = .Some(move upstream)
+        let parked = pages.with_mutex { mut p =>
+            if p.calls.lookup(conn.slot) is .Some(ticket) && ticket.id == meta.request_id && ticket.browser != 0 {
+                p.streams.insert(conn.raw(), BrowserPipe { browser: ticket.browser, conn })
+            }
+            chat_park(mut p.places, mut request, conn, meta, flight, head_only, minor)
+        }
+        if parked { return true }
+        let ok = if move request is .Some(first) && opencode_send(config, pages, move first) is .Some(next) {
+            http.PipeLane.enqueue(r, conn, meta, move next, flight, head_only, minor)
+        } else { false }
+        if !ok { pages.with_mutex { mut p => p.clear(conn.raw()) } }
+        ok
+    }
+    fn cancel(r: u64, conn: http.ConnId) {
+        pages.with_mutex { mut p => p.clear(conn.raw()) }
+        http.PipeLane.cancel(r, conn)
+    }
+    fn step(r: u64, mut poll: std.sys.Poller, ready: [std.sys.PollEvent], now: u64, mut out: Vec<http.PipeAction>) -> bool {
+        let actions: Vec<http.PipeAction> = []
+        let more = http.PipeLane.step(r, mut poll, ready, now, mut actions)
+        let stops: Vec<http.ConnId> = []
+        let sends: Vec<ChatSend> = []
+        pages.with_mutex { mut p =>
+            p.emit(mut out)
+            let revoked = std.mem.replace(mut p.revoked, Map.new())
+            for conn in revoked.values_view() {
+                stops.push(conn)
+                out.push(.Abort { conn })
+            }
+            for conn in stream_ready(mut p.places) {
+                if !revoked.contains(conn.raw()) && stream_send(mut p, conn.raw(), conn, mut out, config, now) is .Some(ended) { stops.push(ended) }
+            }
+            for action in move actions {
+                if action is .Chunk { conn, .. } && revoked.contains(conn.raw()) { continue }
+                if action is .OpenedHead { conn, .. } && revoked.contains(conn.raw()) { continue }
+                if chat_hold(mut p.places, action) { continue }
+                if p.filter(move action, mut out, now / 1000000, config) is .Some(conn) { stops.push(conn) }
+            }
+            for conn in chat_release(mut p, mut out, now, config) { stops.push(conn) }
+            sends = std.mem.replace(mut p.places.sends, [])
+        }
+        for send in move sends {
+            let ChatSend { conn, meta, upstream, flight, head_only, minor } = move send
+            let ok = if opencode_send(config, pages, move upstream) is .Some(next) {
+                http.PipeLane.enqueue(r, conn, meta, move next, flight, head_only, minor)
+            } else { false }
+            if !ok {
+                pages.with_mutex { mut p => p.clear(conn.raw()) }
+                out.push(.OpenFailed { conn, meta, status: 503, head_only })
+            }
+        }
+        for conn in stops { http.PipeLane.finish_conn(r, mut poll, conn, true, now) }
+        more
+    }
+    fn refill(r: u64, mut poll: std.sys.Poller, ready: [http.ConnId], now: u64, mut aborts: Vec<http.ConnId>) -> bool {
+        // OpenCode is not read further for a reader that has events waiting here.
+        let free: Vec<http.ConnId> = []
+        pages.with_mutex { mut p => for conn in ready { if !stream_waits(mut p.places, conn.raw(), now) { free.push(conn) } } }
+        let more = http.PipeLane.refill(r, mut poll, free.view_of(), now, mut aborts)
+        pages.with_mutex { mut p =>
+            for conn in ready {
+                if p.buffers.ready(conn.raw()) { let _ = p.ready.put(conn.raw(), conn) }
+            }
+            for conn in aborts { p.clear(conn.raw()) }
+            more || p.ready.len() > 0 || stream_due(p.places)
+        }
+    }
+    fn finish_conn(r: u64, mut poll: std.sys.Poller, conn: http.ConnId, abort: bool, now: u64) {
+        pages.with_mutex { mut p => p.clear(conn.raw()) }
+        http.PipeLane.finish_conn(r, mut poll, conn, abort, now)
+    }
+}
+
+priv fn filter_active(mut buffers: ocproxy.Buffers, mut quiet: occompact.Quiet, mut activity: ocsync.Directory,
+    read: ocsync.Read, id: u64, now: u64) -> (bool, bool) needs { std.sys.Clock } {
+    let snapshot: Option<Vec<str>> = .None
+    let ok = buffers.transform(id) { raw =>
+        let body = std.json.Value.parse(raw) ?? return .None
+        let visible = quiet.filter_active(body, now)
+        if (visible.get("complete") ?? .Null) != .Bool(false) && (visible.get("partial") ?? .Null) != .Bool(true) &&
+            visible.get_view("data") is .Some(data) && data is .Object { keys, .. } {
+            let ids: Vec<str> = []
+            for i in 0..keys.len() { ids.push(keys.get(i).clone()) }
+            snapshot = .Some(move ids)
+        }
+        .Some(std.json.encode(visible))
+    }
+    if !ok { snapshot = .None }
+    let committed = activity.finish_at(read, snapshot, (std.sys.Clock.wall().ns / 1000000).to_u64())
+    (ok, committed.is_some())
+}

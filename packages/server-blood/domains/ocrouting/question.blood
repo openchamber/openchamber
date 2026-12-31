@@ -1,0 +1,159 @@
+namespace ocrouting
+
+pub struct Turn {
+    pub user: str = ""
+    pub assistant: str = ""
+}
+
+// ECMAScript String.trim includes BOM and excludes NEXT LINE.
+priv fn strip(s: str, left: bool, right: bool) -> str {
+    let start = if left { s.len() } else { 0 }
+    let end = if right { 0 } else { s.len() }
+    let pos: u64 = 0
+    for c in s.chars() {
+        let next = pos + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if c != 65279 && (c == 133 || !std.text.is_whitespace(c)) {
+            if start == s.len() { start = pos }
+            if right { end = next } else { break }
+        }
+        pos = next
+    }
+    if start >= end { return "" }
+    s[start..end].clone()
+}
+
+priv fn trim(s: str) -> str { strip(s, true, true) }
+
+priv fn units(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() { n += if c > 65535 { 2 } else { 1 } }
+    n
+}
+
+priv fn cut(s: str, limit: u64) -> u64 {
+    let n: u64 = 0
+    let offset: u64 = 0
+    for c in s.chars() {
+        n += if c > 65535 { 2 } else { 1 }
+        if n > limit { break }
+        offset += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    offset
+}
+
+priv fn excerpt(s: str, answer: bool) -> str {
+    let size = units(s)
+    if size <= 600 { return s.clone() }
+    let head = s[0..cut(s, if answer { 300 } else { 600 })].clone()
+    let prefix = strip(head, false, true)
+    if !answer { return "$prefix […]" }
+    let tail = s[cut(s, size - 300)..s.len()].clone()
+    "$prefix […] ${strip(tail, true, false)}"
+}
+
+priv fn history(turns: Vec<Turn>) -> str {
+    let entries: Vec<str> = []
+    let first = if turns.len() > 3 { turns.len() - 3 } else { 0 }
+    for i in first..turns.len() {
+        let turn = turns[i].clone()
+        if !turn.user.is_empty() {
+            entries.push("{\"role\":\"user\",\"text\":${std.json.encode(excerpt(turn.user, false))}}")
+        }
+        if !turn.assistant.is_empty() {
+            entries.push("{\"role\":\"assistant\",\"text\":${std.json.encode(excerpt(turn.assistant, true))}}")
+        }
+    }
+    "[${std.text.join(entries, ",")}]"
+}
+
+priv fn attachment_hint(files: std.json.Value) -> str {
+    if !files.is_array() { return "" }
+    let count: u64 = 0
+    let labels: Vec<str> = []
+    let extensions = "avif bmp gif heic heif ico jpeg jpg png svg webp".split(" ")
+    for i in 0..files.len() {
+        let .Some(file) = files.at_view(i) else { continue }
+        if !file.is_object() { return "" }
+        for key in ["name", "uri"] {
+            let value = field(file, key)
+            if value != .Null && !value.is_str() { return "" }
+        }
+        let uri = text(file, "uri")
+        let name = text(file, "name")
+        if uri.starts_with("data:") {
+            if !uri.starts_with("data:image/") { continue }
+        } else {
+            let parts = std.text.ascii_lower_str(name).split(".")
+            if parts.len() < 2 || (parts.len() == 2 && parts[0].is_empty()) || !extensions.contains(parts[parts.len() - 1]) { continue }
+        }
+        count += 1
+        if !name.is_empty() && labels.len() < 3 { labels.push(name.clone()) }
+    }
+    if count == 0 { return "" }
+    let label = if count == 1 { "an image" } else { "$count images" }
+    let suffix = if labels.is_empty() { "" } else { ": ${std.text.join(labels, ", ")}" }
+    "\n\n[The user attached $label$suffix]"
+}
+
+priv fn form_value(value: std.json.Value) -> str {
+    if value == .Null { return "" }
+    if value.is_object() { return "[object Object]" }
+    if value.is_str() { return value.as_str() ?? "" }
+    std.json.encode(value)
+}
+
+// Object.values orders canonical array indices numerically before other
+// names. "01" and the reserved upper bound 2^32 - 1 are ordinary names.
+priv fn answer_keys(answer: std.json.Value) -> Vec<str> {
+    let indices: Vec<u64> = []
+    let others: Vec<str> = []
+    for key in names(answer) {
+        let index = std.num.parse_u64(key) ?? std.u64.MAX
+        if index < 4294967295 && key == "$index" { indices.push(index) }
+        else { others.push(key.clone()) }
+    }
+    if indices.is_empty() { return others }
+    indices.sort()
+    let ordered: Vec<str> = []
+    for index in indices { ordered.push("$index") }
+    for key in others { ordered.push(key.clone()) }
+    ordered
+}
+
+priv fn request_text(body: std.json.Value) -> str {
+    let answer = field(body, "answer")
+    if answer.is_object() {
+        let lines: Vec<str> = []
+        for key in answer_keys(answer) {
+            let value = field(answer, key)
+            if value.is_array() {
+                for i in 0..value.len() { lines.push(form_value(value.at(i) ?? .Null)) }
+            } else { lines.push(form_value(value)) }
+        }
+        return trim(std.text.join(lines, "\n"))
+    }
+    let name = trim(text(body, "name"))
+    let raw = field(body, "text")
+    if raw != .Null && !raw.is_str() { return "" }
+    let args = trim(raw.as_str() ?? "")
+    if name.is_empty() { return args }
+    if args.is_empty() { return "/$name" }
+    "/$name $args"
+}
+
+priv fn question_for(categories: Vec<Category>, turns: Vec<Turn>, body: std.json.Value) -> str {
+    let instructions = std.text.join([
+        "Pick the task category that best describes this coding request, judging the reasoning it demands rather than the length of the reply it asks for.",
+        "A request that wants a one-line answer to a hard debugging or design question is still hard; a long but mechanical edit is still trivial.",
+        "The thing to classify is `request`, the latest user message. Read `history` (earlier conversation, oldest first) only to understand what `request` refers to, then judge the reasoning `request` itself demands. Do not let the difficulty of work already done in `history` raise or lower the category.",
+        "A bare approval such as \"go\", \"yes\", \"approve\", or \"do it\" authorises the work just described in history: classify it as the category that work demands, not as trivial.",
+    ], "\n")
+    let criteria = std.json.object()
+    for c in categories { criteria.push(c.id, .Str(c.description.clone())) }
+    let input = request_text(body)
+    let hint = attachment_hint(field(body, "files"))
+    let request = if input.is_empty() { trim(hint) } else { "$input$hint" }
+    let state = "{\"history\":${history(turns)},\"request\":${std.json.encode(request)}}"
+    let choice = "{\"type\":\"choice\",\"instructions\":${std.json.encode(instructions)},\"criteria\":${std.json.encode(criteria.finish())}}"
+    "{\"state\":$state,\"questions\":{\"category\":$choice}}"
+}

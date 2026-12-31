@@ -182,9 +182,11 @@ test("stopping only the API preserves Vite and its descendants in the same stand
   }
 })
 
-test("the guardian reaps a stand after its runner is killed without a JS exit handler", { timeout: 30_000 }, async () => {
+for (const location of ["temporary", "Blood"]) test(`the guardian reaps a ${location} stand after its runner is killed without a JS exit handler`, { timeout: 30_000 }, async () => {
   const checkout = temp("verify-owner-checkout-")
-  const root = temp("oc-verify-")
+  const parent = location === "Blood" ? join(checkout, ".cache/openchamber/verify-stands") : realpathSync(tmpdir())
+  mkdirSync(parent, { recursive: true })
+  const root = mkdtempSync(join(parent, "oc-verify-"))
   const module = pathToFileURL(join(import.meta.dirname, "processes.mjs")).href
   const launcher = spawn(process.execPath, ["--input-type=module", "-e", `
     import {createStandProcesses} from ${JSON.stringify(module)}
@@ -193,7 +195,7 @@ test("the guardian reaps a stand after its runner is killed without a JS exit ha
     const child=spawn(process.execPath,['-e',${JSON.stringify(idle)}],{cwd:${JSON.stringify(root)},detached:true,stdio:['ignore','pipe','ignore']})
     child.stdout.once('data',()=>{owner.track(child,{label:'API'});console.log(JSON.stringify({pid:child.pid}))})
     setInterval(()=>{},1000)
-  `], { stdio: ["ignore", "pipe", "pipe"] })
+  `], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, HOME: checkout, USERPROFILE: checkout } })
   let childPid
   let watcher
   let guardianPid

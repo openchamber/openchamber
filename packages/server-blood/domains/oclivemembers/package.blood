@@ -1,0 +1,7 @@
+Package {
+    name: "oclivemembers"
+    deps: [
+        Dep { name: "ocpolicy", caps: [.Fs,.Random] }
+        Dep { name: "ocprincipal", caps: [.Fs,.Clock,.Random], allow_ffi: true }
+    ]
+}

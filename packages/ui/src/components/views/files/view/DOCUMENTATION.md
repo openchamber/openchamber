@@ -27,6 +27,9 @@ functions.
 
 ## Invariants
 
+- A buffered media preview over the size limit still renders `MediaArtifact`
+  in the error slot. Download uses the selected file's read options. Other
+  read failures keep the retry action.
 - Position memory retains coordinates only, without editor instances or file
   contents. Editor positions are read before DOM teardown collapses offsets;
   preview cleanup keeps the last scroll event's coordinates.
@@ -37,20 +40,45 @@ functions.
 - Markdown preview containers accept programmatic focus without entering the
   tab order, so their scoped find shortcut works after opening or clicking them.
   The find controls mount with the row even when their trigger moves into More.
+- The active file's find shortcut is claimed while focus is in its visible
+  context panel, including the tab and header, as well as in the editor or
+  preview. Editable panel controls and hidden file panels leave it unclaimed,
+  and source search opens only while the source editor is mounted. Pressing it
+  again from the header returns focus to the search field that is already open.
 - Mobile line comments collapse native text selection while the comment bar is
   open because the system copy/paste toolbar would cover it. The line-range
   decoration preserves the selected range; desktop keeps native selection.
+- Unfinished comments of every kind belong to the file, not to `FilesView`:
+  `useFileComments` reads them from `lib/unfinishedComments` by runtime and
+  path, so they survive a file switch, a closed tab and an unmounted view, and
+  follow a rename. Changing the workspace root does not touch them.
 - Git gutters accept an empty baseline only for a status-listed new file.
   Ignored and untracked-by-HEAD files can also return an empty original and must
   not appear wholly added. Refetch keys include the file's own status and branch,
   so unrelated status refreshes do not reload the baseline.
+- Line blame (Settings → Git, off by default) runs only on computers: phones,
+  tablets and VS Code get neither the note nor the setting. The server returns
+  the exact text Git blamed, and the note shows only when that text equals the
+  saved text the editor holds (byte order mark and line endings aside). Any other answer
+  names nobody, because a file rewritten on disk with the same line count would
+  put an author on someone else's line. Text reloaded from disk drops the blame
+  at once; the user's own edits and saves keep it, mapped through the edits,
+  until the new one arrives, so the note does not blink on autosave.
+- Line blame is read only while the loaded file's source editor is on screen.
+  It is read again when the saved text, HEAD commit, branch, ahead/behind or
+  the file's status entry changes, and when an agent command finishes in the
+  repository. A commit made in an outside terminal shows after the next Git
+  status read.
 - Shiki token colors replace Lezer colors when enabled, while Lezer's language
   remains for indentation and folding. Competing highlighters cannot both color
   the same source.
 - Phone search clears match options unavailable in its compact find bar, so a
   desktop option cannot silently narrow results without a way to change it.
 - A file's freshness baseline advances only after an observed read. Unsaved
-  text or draw.io edits and failed reads leave it pending. Text that becomes
+  text or draw.io edits and failed reads leave it pending. A changed text file
+  of any size it can open is replaced in place, which keeps the editor, its undo
+  history and an open comment. Only a failed read of a file over 200,000 bytes
+  reloads it in full, so the error shows instead of old text. Text that becomes
   binary takes the full reload path so binary guards run before rendering.
 - Known binaries never load as UTF-8 because a later autosave could corrupt
   them. A text file the server reads in `unknown` encoding (`X-File-Encoding`)
@@ -71,6 +99,10 @@ functions.
   context-panel tab shows a dot while text waits.
 - A rename or move carries the text to the new path (`lib/fileDrafts` follows
   `filePathMoves`), and deleting a file or folder drops the text inside it.
+- A delete, from the open file's menu or the sidebar tree, goes through
+  `closeDeletedPath`: it drops the unsaved text first, so nothing asks and
+  Auto-save cannot write the file back, then closes every file tab at or below
+  the path and selects the file the active tab names.
 - Only a closed tab drops its text, so every user close path goes through
   `closeFilesKeepingDrafts`: the tab strip's close button, its Close others /
   left / right / all menu, the close shortcut and the editor's own close. A
@@ -91,6 +123,8 @@ functions.
   the canvas frame and cannot wait in a store, so a switch away from an edited
   canvas still asks first; guarded save or discard permits one navigation
   without reopening the prompt.
+- Save, progress and the saved check share one toolbar slot. It stays reserved
+  while empty so the neighbouring actions do not move.
 - Hooks run unconditionally in the order shown in `FilesView`, including mode
   defaults before pending navigation.
 - State, refs, effect dependencies, editor keys and lazy preview lifetimes
@@ -107,6 +141,12 @@ functions.
   read or write. Moving an operation does not change its authority.
 
 ## Decisions
+
+### Why blame has its own route client and not a `GitAPI` method
+
+Only the source editor on web and desktop reads blame, and both reach the same
+OpenChamber route. A `GitAPI` method would ask VS Code for an implementation
+that no view there calls.
 
 ### Why unsaved text waits per file and does not prompt on a switch
 

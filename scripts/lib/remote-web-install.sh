@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 022
 
 mode=$1
 port=$2
@@ -14,7 +15,8 @@ fail() { printf '%s\n' "$*" >&2; exit 1; }
 
 [ "$(uname -s)" = Linux ] || fail 'Remote deployment requires Linux'
 case "$(uname -m)" in
-  x86_64|aarch64|arm64) ;;
+  x86_64) arch=x64; machine=62 ;;
+  aarch64|arm64) arch=arm64; machine=183 ;;
   *) fail "Unsupported architecture: $(uname -m)" ;;
 esac
 printf 'Remote platform: %s %s\n' "$(uname -s)" "$(uname -m)"
@@ -58,8 +60,8 @@ if [ -z "$manager" ]; then
     fi
   fi
   case "$selected" in
-    "$bun_package"/*) manager=bun ;;
-    "$npm_package"/*) manager=npm ;;
+    "$bun_package"/*|"$bun_package"-linux-*/*) manager=bun ;;
+    "$npm_package"/*|"$npm_package"-linux-*/*) manager=npm ;;
     *) fail 'Cannot identify the global OpenChamber command; set packageManager for this target' ;;
   esac
 fi
@@ -92,13 +94,31 @@ flock -n 9 || fail 'Another oc-dev install is running on this host'
 
 if [ "$mode" = source ]; then
   # Keep the tarball available to subsequent Bun global operations.
-  incoming=$(mktemp "$cache/incoming.XXXXXX")
-  trap 'rm -f "$incoming"' EXIT
+  stage=$(mktemp -d "$cache/incoming.XXXXXX")
+  trap 'rm -rf "$stage"' EXIT
+  incoming="$stage/archive.tgz"
   cat > "$incoming"
-  tar -xOzf "$incoming" package/package.json |
-    EXPECTED_REVISION="$revision" node -e 'const p = JSON.parse(require("fs").readFileSync(0, "utf8")); if (p.name !== "@openchamber/web" || p.ocDevRevision !== process.env.EXPECTED_REVISION) process.exit(1)' ||
-    fail 'Archive does not match the requested OpenChamber source revision'
-  archive="$cache/$revision.tgz"
+  [ "$(sha256sum < "$incoming" | cut -d' ' -f1)" = "$8" ] || fail 'Archive SHA256 mismatch'
+  tar --no-same-owner -xzf "$incoming" -C "$stage"
+  component="$stage/package/node_modules/@openchamber/web-linux-$arch"
+  version=$(node -e '
+    const [file, revision, arch] = process.argv.slice(1);
+    const p = require(file);
+    if (p.name !== "@openchamber/web" || p.ocDevRevision !== revision ||
+        process.arch !== arch || !p.bundledDependencies?.includes(`@openchamber/web-linux-${arch}`)) process.exit(1);
+    console.log(p.version);
+  ' "$stage/package/package.json" "$revision" "$arch") ||
+    fail "Archive does not match $revision on linux-$arch. Supply --archive with the target packages directory."
+  (
+    node "$stage/package/select.mjs"
+    cd "$component"
+    sha256sum --strict --quiet -c SHA256SUMS
+    for binary in bin/openchamber libexec/server; do
+      [ "$(od -An -tu2 -j18 -N2 "$binary" | tr -d ' ')" = "$machine" ] || fail "Wrong architecture: $binary"
+    done
+    [ "$(bin/openchamber --version)" = "$version" ] || fail 'Native CLI version mismatch'
+  )
+  archive="$cache/$revision-$8.tgz"
   mv -f "$incoming" "$archive"
   source=$archive
 fi
@@ -108,6 +128,12 @@ export PACKAGE_MANIFEST="$package_dir/package.json"
 if [ "$mode" = source ]; then
   [ "$(node -p 'require(process.env.PACKAGE_MANIFEST).ocDevRevision')" = "$revision" ] ||
     fail 'The installed package does not match the requested source revision'
+fi
+if [ "$manager" = bun ] && { [ "$mode" = source ] || [ -f "$package_dir/select.mjs" ]; }; then
+  node "$package_dir/select.mjs"
+  link="$(bun pm bin -g)/openchamber"
+  if [ ! -e "$link" ]; then ln -s "$package_dir/bin/openchamber.exe" "$link"; fi
+  [ "$link" -ef "$package_dir/bin/openchamber.exe" ] || fail "Unexpected global command: $link"
 fi
 installed_version=$(node -p 'require(process.env.PACKAGE_MANIFEST).version')
 printf 'Installed OpenChamber %s\n' "$installed_version"
@@ -124,6 +150,9 @@ fi
 "${restart[@]}"
 group=$("${systemctl_cmd[@]}" show -p ControlGroup --value "$service")
 expected_package=$(readlink -f "$package_dir")
+if [ -x "$package_dir/bin/openchamber.exe" ]; then
+  expected_package=$(dirname "$(dirname "$(readlink -f "$package_dir/bin/openchamber.exe")")")
+fi
 
 running_installed_package() {
   local listener pid argument
@@ -133,6 +162,7 @@ running_installed_package() {
     pid=${pid%%,*}
     [ -r "/proc/$pid/cmdline" ] || continue
     grep -Fq ":$group" "/proc/$pid/cgroup" || continue
+    if [[ "$(readlink -f "/proc/$pid/exe")" == "$expected_package/"* ]]; then return 0; fi
     while IFS= read -r -d '' argument; do
       if [[ "$argument" == /* && "$(readlink -f "$argument")" == "$expected_package/"* ]]; then
         return 0

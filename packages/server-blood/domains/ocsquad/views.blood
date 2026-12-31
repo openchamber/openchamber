@@ -1,0 +1,325 @@
+namespace ocsquad
+
+priv fn lower(s: str) -> str needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if s == "" { return "" }
+    let cap = s.len()*4
+    let out = std.bytes.Bytes.zeroed(cap)
+    let n = ocorchestrator.Native.lower(s,mut out.slice_mut(0,cap))
+    if n < 0 { fail .Invalid }
+    std.text.from_utf8_slice(out.view_of()[0..n.to_u64()]) ?? fail .Invalid
+}
+priv fn publish(db: ocorchestrator.Db, mut p: std.json.Value, t: std.json.Value, lines: Vec<str>) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if lines.is_empty() { return }
+    let id = text(p,"poolId")
+    let author = obj()
+    let source = if t.is_null() { "owner" } else { text(t,"key") }
+    let session = if t.is_null() { text(p,"owner") } else if has(t,"attempt") { text(get(t,"attempt"),"sessionId") } else { text(t,"sessionId") }
+    put(mut author,"source",source)
+    put(mut author,"sessionId",session)
+    if !t.is_null() { put(mut author,"attempt",num(t,"attempts")) }
+    for line in lines {
+        let body = trimmed(line)
+        db.run("""
+            INSERT INTO pool_facts(pool,seq,body,author,search)
+            VALUES(?,(SELECT coalesce(max(seq),0)+1 FROM pool_facts WHERE pool=?),?,?,?)
+            ON CONFLICT(pool,body) DO NOTHING
+            """,[.Text(id.clone()),.Text(id.clone()),.Text(body.clone()),.Text(author.encode()),.Text(lower("$source\n$body")?)])?
+    }
+    let rows = db.all("SELECT max(seq) FROM pool_facts WHERE pool=?",[.Text(id.clone())])?
+    let .Integer(newest) = rows[0][0] else { fail .Invalid }
+    put(mut p,"knowledgeNewest",newest)
+}
+priv fn facts(db: ocorchestrator.Db, id: str, raw: std.json.Value, recent: bool) -> std.json.Value needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let limit = if recent { 50 } else if has(raw,"limit") { num(raw,"limit") } else { 20 }
+    let after = num(raw,"after")
+    let rows = if recent {
+        db.all("SELECT seq,author,body FROM pool_facts WHERE pool=? ORDER BY seq DESC LIMIT 50",[.Text(id.clone())])?
+    } else {
+        db.all("SELECT seq,author,body FROM pool_facts WHERE pool=? AND seq>? AND instr(search,?)>0 ORDER BY seq LIMIT ?",
+            [.Text(id.clone()),.Integer(after.to_i64()),.Text(lower(trimmed(text(raw,"query")))?),.Integer(limit.to_i64()+1)])?
+    }
+    let entries: Vec<std.json.Value> = []
+    let used: u64 = 0
+    let newest: u64 = 0
+    for row in rows {
+        let .Integer(seq) = row[0] else { fail .Invalid }
+        let .Text(author) = row[1] else { fail .Invalid }
+        let .Text(body) = row[2] else { fail .Invalid }
+        if seq <= 0 { fail .Invalid }
+        if newest == 0 { newest = seq.to_u64() }
+        let entry = json(author)
+        if !valid_key(text(entry,"source")) { fail .Invalid }
+        put(mut entry,"id",seq)
+        put(mut entry,"text",body)
+        entry = pick(entry,"source text sessionId attempt id")
+        used += units(entry.encode())+1
+        if entries.len() == limit || recent && used > 15900 || !recent && used > 64000 && !entries.is_empty() { break }
+        entries.push(move entry)
+        after = seq.to_u64()
+    }
+    let page = obj()
+    if recent {
+        let ordered: Vec<std.json.Value> = []
+        for i in 0..entries.len() { ordered.push(entries[entries.len()-1-i].clone()) }
+        put(mut page,"facts",ordered)
+        put(mut page,"newest",newest)
+        put(mut page,"omitted",newest-entries.len())
+    } else {
+        put(mut page,"facts",entries)
+        put(mut page,"after",after)
+        put(mut page,"hasMore",entries.len() < rows.len())
+    }
+    page
+}
+priv fn page(mut out: std.json.Value, field: str, list: Vec<std.json.Value>, raw: std.json.Value, messages: bool) {
+    let after = num(raw,"after")
+    let limit = if has(raw,"limit") { num(raw,"limit") } else if messages { 20 } else { 200 }
+    let entries: Vec<std.json.Value> = []
+    let used: u64 = 0
+    for i in 0..list.len() {
+        if i < after { continue }
+        used += units(list[i].encode())
+        if entries.len() == limit || !messages && used > 256000 && !entries.is_empty() { break }
+        entries.push(list[i].clone())
+    }
+    let cursor = after+entries.len()
+    let more = cursor < list.len()
+    put(mut out,field,entries)
+    put(mut out,"after",cursor)
+    put(mut out,"hasMore",more)
+    if !messages { put(mut out,"truncated",more) }
+}
+priv fn status_task(t: std.json.Value, full: bool, now: u64) -> std.json.Value {
+    let out = if full { omit(t,"attempt machine") } else {
+        pick(t,"key title role state attempts accepted outcome phaseIndex reworks verifies escalated requireAcceptance replyTo replyAttempt queuedAt startedAt finishedAt dependsOn resources dependencyConditions worker model sessionId")
+    }
+    let a = get(t,"attempt")
+    let history = items(t,"history")
+    if !history.is_empty() { out = merge(out,pick(history[history.len()-1],"worker context")) }
+    let spent = merge(json(r#"{"tokens":0,"cost":0,"missing":false}"#),pick(get(t,"spent"),"tokens cost missing"))
+    if !has(t,"spent") && has(t,"sessionId") || has(a,"sessionId") { put(mut spent,"missing",true) }
+    put(mut out,"spent",spent)
+    put(mut out,"working",member_working(a))
+    if parked(a) {
+        let since = num(a,"waitSince")
+        let minutes = if has(a,"waitSince") && now > since { (now-since)/60000 } else { 0 }
+        let why = "parked, needs: ${text(latest_entry(a,"updates"),"summary")} ($minutes min)"
+        put(mut out,"parked",why)
+        put(mut out,"why",why)
+    }
+    if !a.is_null() {
+        out = merge(omit(out,"context sessionId"),pick(a,"worker sessionId claimedAt progressAt waitSince lastOutputAt"))
+        out = merge(out,pick(get(a,"profile"),"model"))
+        if !has(a,"sessionId") { put(mut out,"starting",true) }
+        if has(a,"report") { put(mut out,"reported",true) }
+        if has(a,"resolution") { put(mut out,"stopping",text(get(a,"resolution"),"decision")) }
+        let claimed = num(a,"claimedAt")
+        if has(a,"claimedAt") { put(mut out,"runningMinutes",if now > claimed { (now-claimed)/60000 } else { 0 }) }
+        let updates = items(a,"updates")
+        if !updates.is_empty() {
+            let last = updates[updates.len()-1]
+            if has(a,"waitSince") { out = merge(out,pick(last,"waitingOn waitingFor")) }
+            let progress = if full { last.clone() } else { pick(last,"state") }
+            if !full {
+                let summary = text(last,"summary")
+                put(mut progress,"summary",clip(summary,240))
+                if units(summary) > 240 { put(mut out,"truncated",true) }
+            }
+            put(mut out,"progress",progress)
+        }
+    }
+    if full { put(mut out,"truncated",false) }
+    else {
+        for k in ["brief","summary","acceptance","question"] {
+            if !has(t,k) { continue }
+            let body = text(t,k)
+            put(mut out,k,clip(body,240))
+            if units(body) > 240 { put(mut out,"truncated",true) }
+        }
+    }
+    out
+}
+priv fn results(mut out: std.json.Value, list: Vec<std.json.Value>, raw: std.json.Value) -> Response {
+    let key = text(raw,"key")
+    if key == "" {
+        let names: Vec<str> = []
+        for t in list { names.push(text(t,"key")) }
+        put(mut out,"keys",names)
+        page(mut out,"tasks",list,raw,false)
+        if flag(out,"hasMore") {
+            put(mut out,"read","Read full reports and evidence with squad.result and squad:{key,attempt?}. For pages use squad:{after:0,limit:5} and continue with the returned after while hasMore.")
+        }
+        return ok(out)
+    }
+    let t = find(list,"key",key)
+    if t.is_null() { return error(404,"Task not found in this squad") }
+    if has(raw,"attempt") {
+        let attempt = num(raw,"attempt")
+        for row in items(t,"history") {
+            if num(row,"attempt") != attempt { continue }
+            let entry = merge(pick(t,"key title role brief authority acceptance attempts"),pick(row,"worker model machine sessionId startedAt finishedAt spent context attempt outcome"))
+            entry = merge(entry,pick(get(row,"report"),"summary evidence findings artifacts"))
+            append(mut entry,"history",row)
+            append(mut out,"tasks",entry)
+            put<u64>(mut out,"after",1)
+            put(mut out,"hasMore",false)
+            return ok(out)
+        }
+        return error(404,"No report for this attempt")
+    }
+    page(mut out,"history",items(t,"history"),raw,false)
+    if flag(out,"hasMore") {
+        put(mut out,"read","Continue squad.result with the same key and the returned after for more attempts.")
+    }
+    put(mut t,"history",get(out,"history"))
+    out = omit(out,"history")
+    append(mut out,"tasks",t)
+    ok(out)
+}
+priv fn overview(db: ocorchestrator.Db, p: std.json.Value, s: Scope, owner: bool, full: bool, raw: std.json.Value) -> Response needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let unit = only(raw,"view") && text(raw,"view") == "unit"
+    if full && !unit && (!only(raw,"key attempt after limit all") || !range(raw,"attempt",1,9007199254740991) ||
+        has(raw,"attempt") && (!has(raw,"key") || has(raw,"after") || has(raw,"limit")) || has(raw,"key") && !valid_text(text(raw,"key"),96)) { return bad("Invalid result query") }
+    let out = projection(p,true)
+    let pools = active(db)?
+    let list: Vec<std.json.Value> = []
+    let claimable: u64 = 0
+    let oldest: u64 = 0
+    let missing = false
+    let tokens: u64 = 0
+    let cost: f64 = 0.0
+    for t in items(p,"tasks") {
+        let row = status_task(t,full,s.now)
+        let spent = get(row,"spent")
+        missing = missing || flag(spent,"missing")
+        tokens += num(spent,"tokens")
+        cost += get(spent,"cost").as_f64() ?? 0.0
+        if text(t,"state") == "queued" {
+            let waiting = blockers(p,t,pools,owner)
+            put(mut row,"waitingFor",waiting)
+            if !has(t,"replyTo") && !(has(p,"requests") && text(t,"key") == "coordinator") {
+                if waiting.is_empty() { claimable += 1 }
+                if has(t,"queuedAt") && (oldest == 0 || num(t,"queuedAt") < oldest) { oldest = num(t,"queuedAt") }
+            }
+        }
+        list.push(move row)
+    }
+    let limit = num(p,"limit")
+    let running = num(out,"running")
+    put(mut out,"now",s.now)
+    put(mut out,"limit",limit)
+    put(mut out,"free",if running >= limit { 0 } else { limit-running })
+    put(mut out,"claimable",claimable)
+    if oldest > 0 { put(mut out,"oldestQueuedAt",oldest) }
+    put(mut out,"tokens",tokens)
+    put(mut out,"cost",cost)
+    put(mut out,"spendMissing",missing)
+    if unit && owner {
+        put(mut out,"tasks",list)
+        return unit_status(p,out,full)
+    }
+    if owner && (!full || raw.len() == 0 || flag(raw,"all")) {
+        let result = unit_result(p)
+        if !result.is_null() { put(mut out,"result",result) }
+    }
+    if owner && (!full || raw.len() == 0) {
+        let roles = items(p,"roles")
+        if !full { for role in mut roles { role = pick(role,"name worker model limit") } }
+        put(mut out,"roles",roles)
+        put(mut out,"approvedModels",get(p,"approvedModels"))
+        put(mut out,"knowledge",facts(db,text(p,"poolId"),obj(),true)?)
+    }
+    if full { return results(mut out,list,raw) }
+    put(mut out,"tasks",list)
+    ok(out)
+}
+priv fn view(db: ocorchestrator.Db, s: Scope, mut p: std.json.Value, key: str, action: str, raw: std.json.Value) -> Response needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let full = action == "squad.result"
+    if full && only(raw,"batch") && has(raw,"batch") && (key == "" || key == "coordinator" && has(p,"requests")) {
+        if !range(raw,"batch",1,9007199254740991) { return bad("Invalid batch") }
+        return assignment_result(p,num(raw,"batch"))
+    }
+    if !range(raw,"after",0,9007199254740991) || !range(raw,"limit",1,if full { 200 } else { 50 }) { return bad("Invalid page") }
+    if full { return overview(db,p,s,key == "",true,raw)? }
+    if action == "squad.status" {
+        let response = overview(db,p,s,key == "",false,raw)?
+        if response.status == 200 {
+            let peers: Vec<std.json.Value> = []
+            for m in items(p,"messages") { if has(m,"peer") { peers.push(public_message(m)) } }
+            put(mut response.body,"peerMessages",peers)
+        }
+        return response
+    }
+    if action == "squad.messages" {
+        if !only(raw,"after limit") { return bad("Invalid message query") }
+        let list = items(p,"messages")
+        for m in mut list { m = public_message(m) }
+        let out = obj()
+        page(mut out,"messages",list,raw,true)
+        return ok(out)
+    }
+    let sender = task(p,key)
+    let open = "running paused".split(" ").contains(text(p,"state"))
+    if action == "squad.message" {
+        if has(raw,"peer") { return send_peer(db,mut p,key,raw,s)? }
+        if key == "" && only(raw,"text") && valid_text(text(raw,"text"),4000) {
+            if !open { return bad("This squad is closing or finished") }
+            let instruction = trimmed(text(raw,"text"))
+            let to = obj()
+            if has(p,"requests") {
+                let manager = task(p,"coordinator")
+                if text(manager,"state") == "blocked" {
+                    put(mut manager,"state","queued")
+                    put(mut manager,"queuedAt",s.now)
+                    save_task(mut p,manager)
+                }
+                put(mut to,"task","coordinator")
+            } else {
+                append(mut p,"instructions",val(instruction))
+                let active: Vec<str> = []
+                for t in items(p,"tasks") {
+                    if has(t,"attempt") && !has(get(t,"attempt"),"report") { active.push(text(t,"key")) }
+                }
+                if !active.is_empty() { put(mut to,"tasks",active) }
+            }
+            if to.len() > 0 {
+                let issue = send_instruction(mut p,s,to,instruction)
+                if issue != "" { return bad(issue) }
+            }
+            reconcile_manager(mut p,s)
+            let response = ok(json(r#"{"recorded":true}"#))
+            persist(db,mut p,mut response)?
+            return response
+        }
+        let before = get(p,"messages").len()
+        let response = message(mut p,sender,raw,s)
+        if response.status == 200 && get(p,"messages").len() != before {
+            if !open { return bad("This squad is closing or finished") }
+            persist(db,mut p,mut response)?
+        }
+        return response
+    }
+    if !only(raw,"knowledge query after limit team key") || !valid_lines(raw,"knowledge",32) ||
+        has(raw,"query") && (get(raw,"query").as_str().is_none() || letters(trimmed(text(raw,"query"))) > 512) { return bad("Invalid knowledge query") }
+    let response = ok(.Null)
+    let lines = strings(raw,"knowledge")
+    if has(raw,"team") || has(raw,"key") {
+        if key != "coordinator" || !has(p,"requests") { return bad("Only the coordinator can publish team facts") }
+        if !flag(raw,"team") || !valid_key(text(raw,"key")) || lines.len() != 1 { return bad("A team fact is one text under a key") }
+        team_fact(db,p,text(raw,"key"),trimmed(lines[0]),s.now)?
+        return ok(json(r#"{"recorded":true}"#))
+    }
+    if !lines.is_empty() {
+        if !open { return bad("This squad is closing or finished") }
+        if !sender.is_null() {
+            let a = get(sender,"attempt")
+            put(mut a,"progressAt",s.now)
+            put(mut sender,"attempt",a)
+            save_task(mut p,sender)
+        }
+        publish(db,mut p,sender,lines)?
+        persist(db,mut p,mut response)?
+    }
+    response.body = facts(db,text(p,"poolId"),raw,false)?
+    response
+}

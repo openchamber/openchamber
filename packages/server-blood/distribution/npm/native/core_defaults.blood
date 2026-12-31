@@ -1,0 +1,120 @@
+namespace core
+
+pub fn core_proxy_timeout(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = server_text(c, c.arg(0))?
+    if event_text(c, raw)? {
+        let number = core.napi.js_global(c.env, "Number")?
+        let parsed = c.call(number, c.undefined(), [raw])?
+        let value = core.napi.js_f64(c.env, parsed)?
+        if value >= 0.0 && value <= 2147483647.0 && core.napi.js_is_true(c.env, c.method(number, "isInteger", [parsed])?)? { return parsed }
+        if core.napi.js_truthy(c.env, c.arg(1))? {
+            let shown = c.text(folder_json(c, raw)?)?
+            let _ = c.method(c.arg(1), "warn", [c.string("[config] Ignoring OPENCHAMBER_PROXY_TIMEOUT_MS=$shown: must be an integer from 0 to 2147483647 milliseconds (0 removes the deadline); keeping the 4-minute default")?])?
+        }
+    }
+    c.number(240000.0)?
+}
+
+priv fn defaults_port(c: Call, raw: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, raw)? { return c.null() }
+    let value = c.call(core.napi.js_global(c.env, "parseInt")?, c.undefined(), [raw, c.number(10.0)?])?
+    if core.napi.js_f64(c.env, value)? > 0.0 && core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [value])?)? { return value }
+    c.null()
+}
+
+priv fn defaults_host(c: Call, raw: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !event_text(c, raw)? { return c.null() }
+    let url = c.method(core.napi.js_global(c.env, "URL")?, "parse", [raw])?
+    let reason = "not a valid URL"
+    if !missing_value(c, url)? {
+        let protocol = c.get(url, "protocol")?
+        if !core.napi.js_is(c.env, protocol, "http:")? && !core.napi.js_is(c.env, protocol, "https:")? {
+            let scheme = c.text(folder_json(c, protocol)?)?
+            reason = "must use http or https scheme (got $scheme)"
+        } else {
+            let port = defaults_port(c, server_or(c, c.get(url, "port")?, c.call(c.arg(3), c.undefined(), [raw])?)?)?
+            if missing_value(c, port)? { reason = "must include an explicit port (example: http://hostname:4096)" }
+            else if !core.napi.js_is(c.env, c.get(url, "pathname")?, "/")? || event_text(c, c.get(url, "search")?)? || event_text(c, c.get(url, "hash")?)? { reason = "must not include path, query, or hash" }
+            else {
+                let out = c.object()?
+                c.set(out, "origin", c.get(url, "origin")?)?
+                c.set(out, "port", port)?
+                return out
+            }
+        }
+    }
+    let shown = c.text(folder_json(c, raw)?)?
+    let _ = c.method(c.arg(1), "warn", [c.string("[config] Ignoring OPENCODE_HOST=$shown: $reason")?])?
+    c.null()
+}
+
+pub fn core_env_config(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let env = c.arg(0)
+    let port = c.null()
+    for key in ["OPENCODE_PORT", "OPENCHAMBER_OPENCODE_PORT", "OPENCHAMBER_INTERNAL_PORT"] {
+        let value = event_field(c, env, key)?
+        if core.napi.js_truthy(c.env, value)? { port = defaults_port(c, value)?; break }
+    }
+    let host = defaults_host(c, server_text(c, event_field(c, env, "OPENCODE_HOST")?)?)?
+    let raw = event_field(c, env, "OPENCHAMBER_OPENCODE_HOSTNAME")?
+    let name = c.string("127.0.0.1")?
+    if core.napi.js_type(c.env, raw)? is .Text {
+        let trimmed = server_text(c, raw)?
+        let shown = c.text(folder_json(c, raw)?)?
+        if !event_text(c, trimmed)? {
+            let _ = c.method(c.arg(1), "warn", [c.string("[config] Ignoring OPENCHAMBER_OPENCODE_HOSTNAME=$shown: empty after trimming")?])?
+        } else if core.napi.js_truthy(c.env, c.call(c.arg(2), c.undefined(), [trimmed])?)? { name = trimmed }
+        else {
+            let _ = c.method(c.arg(1), "error", [c.string("[config] Rejecting OPENCHAMBER_OPENCODE_HOSTNAME=$shown: must be a valid hostname or IP address (for example 127.0.0.1, 0.0.0.0, localhost, [::1]); falling back to 127.0.0.1 (loopback only)")?])?
+        }
+    }
+    let out = c.object()?
+    c.set(out, "configuredOpenCodePort", port)?
+    c.set(out, "configuredOpenCodeHost", host)?
+    c.set(out, "effectivePort", server_or(c, event_field(c, host, "port")?, port)?)?
+    c.set(out, "configuredOpenCodeHostname", name)?
+    out
+}
+
+pub fn core_warm_paths(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let paths = core.napi.js_list(c.env, [])?
+    let last = c.arg(1)
+    if core.napi.js_is(c.env, c.arg(2), "restorable")? { let _ = c.method(paths, "push", [last])? }
+    for project in folder_rows(c, c.arg(0))? {
+        let path = event_field(c, project, "path")?
+        if !event_text(c, path)? { continue }
+        if !missing_value(c, last)? && (core.napi.js_same(c.env, path, last)? || lead_contains(c, paths, path)?) { continue }
+        let _ = c.method(paths, "push", [path])?
+    }
+    paths
+}
+
+pub fn core_directory_state(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let mode = c.text(c.arg(1))?
+    let value = c.arg(2)
+    if mode == "refresh" {
+        if core.napi.js_truthy(c.env, c.get(state, "refreshing")?)? || !(core.napi.js_f64(c.env, value)? - delta_count(c, state, "refreshedAt")? >= 5000.0) { return c.boolean(false) }
+        c.set(state, "refreshedAt", value)?
+        return c.boolean(true)
+    }
+    if mode == "alternate" {
+        if core.napi.js_same(c.env, c.get(state, "current")?, c.arg(3))? { c.set(state, "current", value)? }
+        return c.undefined()
+    }
+    if !core.napi.js_same(c.env, c.get(state, "selection")?, c.arg(3))? { return c.undefined() }
+    if mode == "note" {
+        let paths = Vec.new<u64>()
+        paths.push(value)
+        for old in folder_rows(c, c.get(state, "warmed")?)? {
+            if !core.napi.js_same(c.env, old, value)? { paths.push(old) }
+        }
+        c.set(state, "warmed", core.napi.js_list(c.env, paths)?)?
+        c.set(state, "current", value)?
+    } else {
+        c.set(state, "warmed", value)?
+        let first = core.napi.js_at(c.env, value, 0)?
+        if mode == "warm" || event_text(c, first)? { c.set(state, "current", server_or(c, first, c.null())?)? }
+    }
+    c.undefined()
+}

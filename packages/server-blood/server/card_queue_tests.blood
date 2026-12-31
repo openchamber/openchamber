@@ -1,0 +1,22 @@
+namespace server
+
+test "a failed reason preserves the removal cursor but a failed timeline cannot establish an empty baseline" {
+    let cursor = r#"{"id":"R7","createdAt":"2026-11-03T11:00:00Z"}"#
+    let history = std.json.Value.parse(r#"{"timelineItems":{"nodes":[EVENT]}}"#.replace("EVENT",cursor.replace("}",",\"reason\":\"partial\"}")))?
+    let empty = std.json.Value.parse(r#"{"timelineItems":{"nodes":[]}}"#)?
+    let errors = std.json.Value.parse(r#"[{"path":["repository","queueRemoval7","timelineItems","nodes",0,"reason"]}]"#)?
+    assert (card_removal(7,history,errors) ?? .Null).encode() == cursor
+    assert card_removal(7,empty,errors).is_none()
+    assert card_removal(8,empty,errors) == .Some(.Null)
+    let unscoped = std.json.Value.parse(r#"[{"message":"partial"}]"#)?
+    assert card_removal(7,empty,unscoped).is_none()
+    assert field_text(card_removal(7,history,unscoped) ?? .Null,"reason") == "partial"
+    for event in [cursor.clone(),cursor.replace("}",",\"reason\":17}")] {
+        let row = std.json.Value.parse(r#"{"timelineItems":{"nodes":[EVENT]}}"#.replace("EVENT",event))?
+        assert (card_removal(7,row,.Null) ?? .Null).encode() == cursor
+    }
+    for event in ["null",cursor.replace("R7",""),cursor.replace("2026","bad"),"$cursor,$cursor"] {
+        let row = std.json.Value.parse(r#"{"timelineItems":{"nodes":[EVENT]}}"#.replace("EVENT",event))?
+        assert card_removal(7,row,.Null).is_none()
+    }
+}

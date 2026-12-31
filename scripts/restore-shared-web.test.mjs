@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const restoreScript = fileURLToPath(new URL('../.github/actions/restore-shared-web/restore.sh', import.meta.url));
+const restoreOutputs = path.join(path.dirname(restoreScript), 'restore-outputs.sh');
 const webVersion = '2.10.1-canary.20261216.1';
 const webFiles = [
   'packages/web/dist/index.html',
@@ -22,7 +23,7 @@ function write(root, file, contents) {
   writeFileSync(destination, contents);
 }
 
-function fixture(t, files = webFiles) {
+function fixture(t, files = webFiles, { blood = false, corruptUI = false } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'oc shared web '));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const producer = path.join(root, 'producer');
@@ -31,28 +32,41 @@ function fixture(t, files = webFiles) {
   const archive = path.join(artifact, 'web.tar');
 
   for (const file of files) write(producer, file, `built ${file}`);
+  if (blood) {
+    const manifest = files.map(file => `${createHash('sha256').update(`built ${file}`).digest('hex')}  ${file}\n`).join('');
+    write(producer, 'ui-dist.sha256', manifest);
+    if (corruptUI) write(producer, 'dist/index.html', 'different UI');
+  }
   mkdirSync(artifact);
-  execFileSync('tar', ['-cf', archive, ...files], { cwd: producer });
+  execFileSync('tar', ['-cf', archive, ...(blood ? ['dist', 'ui-dist.sha256'] : files)], { cwd: producer });
   const checksum = createHash('sha256').update(readFileSync(archive)).digest('hex');
   write(artifact, 'web.sha256', `${checksum}  web.tar\n`);
 
-  write(consumer, 'packages/web/package.json', JSON.stringify({ version: webVersion }));
-  write(consumer, 'packages/web/dist/stale.js', 'stale output');
+  write(consumer, blood ? 'package.json' : 'packages/web/package.json', JSON.stringify({ version: webVersion }));
+  write(consumer, blood ? 'dist/stale.js' : 'packages/web/dist/stale.js', 'stale output');
   write(consumer, 'packages/sdk/dist/index.js', 'runner SDK');
-  execFileSync('git', ['init', '-q'], { cwd: consumer });
-  execFileSync('git', [
-    '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
-    'commit', '--allow-empty', '--no-verify', '--no-gpg-sign', '-qm', 'Fixture',
-  ], { cwd: consumer });
-  const source = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: consumer, encoding: 'utf8' }).trim();
+  let source;
+  if (blood) {
+    symlinkSync(fileURLToPath(new URL('.', import.meta.url)), path.join(consumer, 'scripts'), 'junction');
+    source = 'a'.repeat(40);
+  } else {
+    execFileSync('git', ['init', '-q'], { cwd: consumer });
+    execFileSync('git', [
+      '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+      'commit', '--allow-empty', '--no-verify', '--no-gpg-sign', '-qm', 'Fixture',
+    ], { cwd: consumer });
+    source = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: consumer, encoding: 'utf8' }).trim();
+  }
   write(artifact, 'source', `${source}\r\n`);
   write(artifact, 'version', `${webVersion}\r\n`);
 
   write(root, 'bash-env', 'sha256sum() { return 127; }\n');
-  const restore = (expected = checksum) => spawnSync('bash', [restoreScript, artifact, expected], {
+  const restore = (expected = checksum) => spawnSync('bash', blood
+    ? [restoreOutputs, artifact, expected, source]
+    : [restoreScript, artifact, expected], {
     cwd: consumer,
     encoding: 'utf8',
-    env: { ...process.env, BASH_ENV: path.join(root, 'bash-env') },
+    env: { ...process.env, OPENCHAMBER_RUNTIME: 'web', BASH_ENV: path.join(root, 'bash-env') },
   });
   return { artifact, archive, consumer, restore };
 }
@@ -67,6 +81,27 @@ test('restores the portable build without GNU sha256sum and keeps the consumer S
   }
   assert.equal(existsSync(path.join(consumer, 'packages/web/dist/stale.js')), false);
   assert.equal(readFileSync(path.join(consumer, 'packages/sdk/dist/index.js'), 'utf8'), 'runner SDK');
+});
+
+const bloodFiles = ['index.html', 'mobile.html', 'mini-chat.html', 'sw.js', 'share-document.js']
+  .map(name => `dist/${name}`);
+
+test('restores the Blood UI without the web workspace', (t) => {
+  const { consumer, restore } = fixture(t, bloodFiles, { blood: true });
+  const result = restore();
+  assert.equal(result.status, 0, result.stderr);
+  for (const file of bloodFiles) assert.equal(readFileSync(path.join(consumer, file), 'utf8'), `built ${file}`);
+  assert.ok(existsSync(path.join(consumer, 'ui-dist.sha256')));
+  assert.equal(existsSync(path.join(consumer, 'packages/web')), false);
+  assert.equal(existsSync(path.join(consumer, 'dist/stale.js')), false);
+});
+
+test('rejects a Blood UI that differs from its manifest before replacing local output', (t) => {
+  const { consumer, restore } = fixture(t, bloodFiles, { blood: true, corruptUI: true });
+  const result = restore();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Blood UI files differ/);
+  assert.equal(readFileSync(path.join(consumer, 'dist/stale.js'), 'utf8'), 'stale output');
 });
 
 const invalidArtifacts = [

@@ -1,0 +1,3 @@
+core.publication core_publication call
+core.publicationEvent core_publication_event call
+core.pendingChange core_pending_change call

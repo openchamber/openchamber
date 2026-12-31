@@ -1,0 +1,10 @@
+lead.intervalIndex lead_interval_index call
+lead.intervals.snapshot lead_interval_snapshot call
+lead.intervals.refresh lead_interval_refresh call
+lead.intervals.size lead_interval_size call
+lead.intervals.has lead_interval_has call
+lead.intervals.of lead_interval_values call
+lead.directionDependencies lead_dependencies call
+lead.track lead_history_track call
+lead.invalidate lead_invalidate call
+lead.directionEvidence lead_direction_evidence call

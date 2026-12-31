@@ -1,0 +1,112 @@
+namespace core
+
+priv fn missing_value(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    match core.napi.js_type(c.env, value)? {
+        .Null => true,
+        .Undefined => true,
+        _ => false,
+    }
+}
+
+priv fn machine_value(c: Call, row: u64, key: str, fallback: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = event_field(c, row, key)?
+    if missing_value(c, value)? { fallback } else { value }
+}
+
+priv fn machine_routes(c: Call, endpoints: u64, server: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let routes = Vec.new<u64>()
+    let lan = event_field(c, endpoints, "lanUrl")?
+    if core.napi.js_truthy(c.env, lan)? {
+        let route = c.object()?
+        c.set(route, "kind", c.string("direct")?)?
+        c.set(route, "label", c.string("lan")?)?
+        c.set(route, "url", lan)?
+        c.set(route, "sig", machine_value(c, endpoints, "lanSig", c.null())?)?
+        routes.push(route)
+    }
+    let relay = event_field(c, endpoints, "relayRoute")?
+    if core.napi.js_truthy(c.env, relay)? && core.napi.js_truthy(c.env, server)? {
+        let route = c.object()?
+        c.set(route, "kind", c.string("relay")?)?
+        c.set(route, "relayUrl", c.get(relay, "relayUrl")?)?
+        c.set(route, "serverId", server)?
+        c.set(route, "hostEncPubJwk", c.get(relay, "hostEncPubJwk")?)?
+        c.set(route, "sig", c.get(relay, "sig")?)?
+        routes.push(route)
+    }
+    core.napi.js_list(c.env, routes)?
+}
+
+@derive(Copy)
+priv struct AccountMachine {
+    priv value: u64,
+    priv instance: bool,
+    priv online: bool,
+    priv seen: f64,
+}
+
+priv fn machine_row(c: Call, device: u64, host: u64, now: f64) -> AccountMachine needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.object()?
+    let id = c.get(device, "id")?
+    let instance = machine_value(c, host, "id", c.null())?
+    let server = machine_value(c, host, "relayServerId", c.null())?
+    let endpoints = event_field(c, host, "endpoints")?
+    let seen = machine_value(c, host, "lastSeenAt", c.get(device, "lastSeenAt")?)?
+    let timestamp = if missing_value(c, seen)? { 0.0 } else { core.napi.js_f64(c.env, seen)? }
+    let online = if missing_value(c, host)? { !missing_value(c, seen)? && now - timestamp < 900.0 }
+        else { core.napi.js_is_true(c.env, c.get(host, "online")?)? }
+    let kind = c.get(device, "kind")?
+    let surface = if core.napi.js_is(c.env, kind, "browser")? || core.napi.js_is(c.env, kind, "mobile")? || core.napi.js_is(c.env, kind, "desktop")? {
+        kind
+    } else { c.string("server")? }
+    let name = event_field(c, host, "name")?
+    for key in ["name", "model", "platform", "kind"] {
+        if !missing_value(c, name)? { break }
+        name = c.get(device, key)?
+    }
+    let relay = if core.napi.js_truthy(c.env, event_field(c, endpoints, "relay")?)? { "connected" }
+        else if core.napi.js_truthy(c.env, server)? { "claimed" } else { "none" }
+    c.set(row, "source", c.string("account")?)?
+    c.set(row, "id", id)?
+    c.set(row, "instanceId", instance)?
+    c.set(row, "serverId", server)?
+    c.set(row, "name", name)?
+    c.set(row, "surface", surface)?
+    c.set(row, "platform", machine_value(c, host, "platform", c.get(device, "platform")?)?)?
+    c.set(row, "version", machine_value(c, host, "version", c.get(device, "appVersion")?)?)?
+    c.set(row, "online", c.boolean(online))?
+    c.set(row, "lastSeenAt", seen)?
+    c.set(row, "relay", c.string(relay)?)?
+    c.set(row, "current", c.boolean(core.napi.js_same(c.env, id, c.arg(2))?))?
+    c.set(row, "routes", machine_routes(c, endpoints, server)?)?
+    AccountMachine { value: row, instance: !missing_value(c, instance)?, online, seen: timestamp }
+}
+
+pub fn core_machines(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ms = c.method(core.napi.js_global(c.env, "Date")?, "now", [])?
+    let now = c.method(core.napi.js_global(c.env, "Math")?, "floor", [c.number(core.napi.js_f64(c.env, ms)? / 1000.0)?])?
+    let seconds = core.napi.js_f64(c.env, now)?
+    let by_id = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    for i in 0..core.napi.js_len(c.env, c.arg(0))?.to_u64() {
+        let host = core.napi.js_at(c.env, c.arg(0), i.to_u32())?
+        let _ = c.method(by_id, "set", [c.get(host, "deviceId")?, host])?
+    }
+    let machines = Vec.new<AccountMachine>()
+    for i in 0..core.napi.js_len(c.env, c.arg(1))?.to_u64() {
+        let device = core.napi.js_at(c.env, c.arg(1), i.to_u32())?
+        let id = c.get(device, "id")?
+        let host = c.method(by_id, "get", [id])?
+        let _ = c.method(by_id, "delete", [id])?
+        machines.push(machine_row(c, device, host, seconds)?)
+    }
+    machines.sort_by { a, b =>
+        if a.instance != b.instance { if a.instance { .Less } else { .Greater } }
+        else if a.online != b.online { if a.online { .Less } else { .Greater } }
+        else if a.seen > b.seen { .Less }
+        else if a.seen < b.seen { .Greater }
+        else { .Equal }
+    }
+    let rows = Vec.new<u64>()
+    for machine in machines { rows.push(machine.value) }
+    core.napi.js_list(c.env, rows)?
+}

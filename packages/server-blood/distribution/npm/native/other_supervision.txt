@@ -1,0 +1,4 @@
+pools.record pool_report_progress call
+pools.stall pool_stall call
+pools.checkpoint pool_checkpoint call
+pools.revived pool_revived call

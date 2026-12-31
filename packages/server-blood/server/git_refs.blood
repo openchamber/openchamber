@@ -1,0 +1,198 @@
+namespace server
+
+priv fn refs_op(id: u32) -> ocgitrefs.Operation {
+    match id {
+        240 => .Create, 241 => .Delete, 242 => .Rename, 243 => .Checkout, 244 => .CheckoutCommit,
+        245 => .CherryPick, 246 => .RevertCommit, 247 => .Reset, 248 => .ChangeId, 249 => .Stashes,
+        250 => .FileCounts, 251 => .Stash, 252 => .Apply, 253 => .Pop, 254 => .Drop, 255 => .Merge,
+        256 => .AbortMerge, 257 => .ContinueMerge, 258 => .Rebase, 259 => .AbortRebase,
+        260 => .ContinueRebase, 261 => .ConflictDetails, 262 => .Plan, 263 => .Conflicts,
+        264 => .IntegrateDetails, 265 => .CherryPickStatus, 266 => .Run, 267 => .Abort, _ => .Continue,
+    }
+}
+
+// The domain owns the sequencer. This separate binding records identities
+// that cannot be reconstructed from a client state or a worktree name.
+@derive(std.Json)
+priv struct RefBinding {
+    owner: str
+    scratch: str
+    temporary: str
+    destination: str
+}
+
+priv fn refs_stamp(co: ocrepo.Checkout) -> str needs { std.os.Libc } {
+    let value = ""
+    for path in [co.root.clone(), co.git_dir.clone(), co.common_dir.clone()] {
+        let id = repo_directory(path)
+        if id.is_empty() { return "" }
+        value.push("${std.json.encode(path)}:$id;")
+    }
+    std.enc.hex_32(std.crypto.sha256(value))
+}
+
+priv fn refs_peer(config: Access, co: ocrepo.Checkout) -> bool needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
+    if directory(co.root).is_empty() || refs_stamp(co).is_empty() || repo_bind(co.root) != .Some(co.clone()) { return false }
+    let access = config.clone()
+    access.root = co.root.clone()
+    refusal(access, co.root, false).is_none()
+}
+
+priv struct RefTicket {
+    co: ocrepo.Checkout
+    queue: ocrepo.Writes
+    ticket: u64
+}
+
+// Additional queues are scoped to this transaction. The common flock
+// excludes all other runtimes until each checkout has been reconciled.
+priv fn refs_begin(mut tickets: Vec<RefTicket>, co: ocrepo.Checkout) -> bool needs { ocrepo.Native } {
+    for item in tickets { if item.co.git_dir == co.git_dir { return item.co == co } }
+    let queue = ocrepo.Writes.new(co)
+    let ticket = queue.enqueue()
+    let .Run(bound) = queue.begin(ticket, co.root) else {
+        let _ = queue.cancel(ticket)
+        return false
+    }
+    tickets.push(RefTicket { co: bound.clone(), queue, ticket })
+    true
+}
+
+priv fn refs_finish(mut tickets: Vec<RefTicket>, ctx: ocgitrefs.Context) -> bool
+    needs { std.sys.Fs, std.sys.Env, std.os.Libc, ocrepo.Native } {
+    let stable = true
+    for item in mut tickets {
+        let co = item.co.clone()
+        let removed = co.root == ctx.scratch && repo_missing(co.root) && repo_missing(co.git_dir) && repo_missing(ctx.journal)
+        if !removed && (repo_bind(co.root) != .Some(co.clone()) || ocgit.status(co.root, false).code != 200) {
+            stable = false
+        } else if !item.queue.finish(item.ticket) { stable = false }
+    }
+    stable
+}
+
+priv fn refs_registered(ctx: ocgitrefs.Context, scratch: ocrepo.Checkout) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let owner = refs_stamp(ctx.checkout)
+    let temporary = refs_stamp(scratch)
+    if owner.is_empty() || temporary.is_empty() || scratch.common_dir != ctx.checkout.common_dir { return false }
+    let destination = if ctx.destination is .Some(peer) { refs_stamp(peer) } else { "" }
+    let value = std.json.encode(RefBinding { owner: "$owner${ctx.provenance_pin}", scratch: scratch.root.clone(), temporary, destination })
+    repo_text("${ctx.journal}.owner") == .Some(value)
+}
+
+priv fn refs_register(ctx: ocgitrefs.Context, scratch: ocrepo.Checkout) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let path = "${ctx.journal}.owner"
+    if !repo_missing(path) { return false }
+    let destination = if ctx.destination is .Some(peer) { refs_stamp(peer) } else { "" }
+    let data = RefBinding { owner: "${refs_stamp(ctx.checkout)}${ctx.provenance_pin}", scratch: scratch.root.clone(), temporary: refs_stamp(scratch), destination }
+    std.sys.Fs.write_atomic(path, std.json.encode(data)) ?? return false
+    refs_registered(ctx, scratch)
+}
+
+priv fn refs_run(p: std.ffi.MutPtr<u8>, cmd: ocgitrefs.Command, ctx: ocgitrefs.Context, config: Access,
+    meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, deadline: u64, mut tickets: Vec<RefTicket>)
+    -> Option<ocgitrefs.Output> needs { FetchNative, IndexProcess, std.sys.Clock, std.sys.Fs, std.os.Libc, ocrepo.Native } {
+    let .Some(origin) = config.git_origin else { return .None }
+    if !ocrepo.current(origin) || !valid_profile(config) ||
+        refs_provenance(config,origin,ctx.destination) != .Some(ctx.provenance_pin.clone()) { return .None }
+    let bound = origin.clone()
+    if ctx.destination is .Some(peer) {
+        if !refs_peer(config, peer) { return .None }
+        if cmd.root == peer.root { bound = peer.clone() }
+    }
+    if !ctx.scratch.is_empty() && !repo_missing(ctx.scratch) {
+        let .Some(tmp) = repo_bind(ctx.scratch) else { return .None }
+        let binding = ctx.clone()
+        binding.checkout = origin.clone()
+        if !refs_registered(binding, tmp) || !refs_begin(mut tickets, tmp) ||
+            contributor_checkout(config,tmp) != .Some(ContributorPin {}) { return .None }
+        if cmd.root == tmp.root { bound = tmp.clone() }
+    } else if ctx.temporary.is_some() { return .None }
+    if cmd.root != bound.root { return .None }
+    let request = ocgitindex.Command { root: cmd.root.clone(), args: cmd.args.clone(), input: cmd.input.clone() }
+    let .Some(output) = git_command(p, request, bound, config, meta, pages, deadline, cmd.author) else { return .None }
+    if cmd.args.get_cloned(0) == .Some("worktree") && cmd.args.get_cloned(1) == .Some("add") && output.code == 0 {
+        let .Some(tmp) = repo_bind(ctx.scratch) else { return .None }
+        if tmp.common_dir != origin.common_dir || !refs_begin(mut tickets, tmp) ||
+            contributor_checkout(config,tmp) != .Some(ContributorPin {}) || !refs_register(ctx, tmp) { return .None }
+    }
+    .Some(ocgitrefs.Output { code: output.code, out: output.out.clone(), err: output.err.clone() })
+}
+
+priv fn refs_dispatch(p: std.ffi.MutPtr<u8>, cmd: ocgitrefs.Command, ctx: ocgitrefs.Context, config: Access,
+    meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, deadline: u64, extra: std.sync.Mutex<Vec<RefTicket>>)
+    -> Option<ocgitrefs.Output> needs { FetchNative, IndexProcess, std.sys.Clock, std.sys.Fs, std.os.Libc, ocrepo.Native } {
+    extra.with { mut items => refs_run(p, cmd, ctx, config, meta, pages, deadline, mut items) }
+}
+
+priv fn refs_apply(bound: ocrepo.Checkout, body: std.json.Value, config: Access, home: str, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, deadline: u64) -> http.Response
+    needs { FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env } {
+    let op = refs_op(meta.route_id)
+    let path = ocgitrefs.directory(op, config.root, body)
+    let details = op is .IntegrateDetails || op is .CherryPickStatus
+    if path.is_empty() { return problem(400, "directory parameter is required") }
+    if !details && path != config.root { return problem(403, "Directory not authorized") }
+    let key = std.enc.hex_32(std.crypto.sha256(bound.common_dir))
+    let journal = "${config.profile.path}/integration-$key.json"
+    let marker = "$journal.owner"
+    let ctx = ocgitrefs.Context { checkout: bound.clone(), directory: path.clone(), journal: journal.clone(),
+        now_iso: std.time.format_rfc3339(std.sys.Clock.wall()),
+        release_allowed: config.git_empty && !config.managed && config.upstream == 0 && config.upstream_auth.is_empty() }
+    let changed = problem(409, "Integration checkout changed")
+    ctx.provenance_pin = refs_provenance(config,bound,.None) ?? return contributor_error()
+    if meta.route_id >= 262 {
+        if refs_stamp(bound).is_empty() || !repo_missing("$journal.pending") { return changed }
+        if !config.git_destination.is_empty() {
+            let .Some(peer) = config.git_peer else { return problem(403, "Destination not authorized") }
+            if peer.common_dir != bound.common_dir || peer.root == bound.root { return problem(403, "Destination not authorized") }
+            if !refs_peer(config, peer) { return changed }
+            ctx.destination = .Some(peer.clone())
+            ctx.provenance_pin = refs_provenance(config,bound,ctx.destination) ?? return contributor_error()
+        }
+        if !repo_missing(journal) {
+            let .Some(raw) = repo_text(journal) else { return changed }
+            let record = std.json.Value.parse(raw) ?? return changed
+            let state = record.get("state") ?? return changed
+            if field_text(state, "repoRoot") != bound.root { return problem(403, "Integration not authorized") }
+            let tmp = field_text(state, "tempWorktreePath")
+            if !tmp.starts_with("${config.profile.path}/integration-$key-") || (std.path.parent(tmp) ?? "") != config.profile.path ||
+                directory(tmp).is_empty() { return changed }
+            let .Some(co) = repo_bind(tmp) else { return changed }
+            if !refs_registered(ctx, co) || field_text(record, "admin") != co.git_dir ||
+                contributor_checkout(config,co) != .Some(ContributorPin {}) { return changed }
+            ctx.scratch = tmp.clone()
+            ctx.temporary = .Some(co.clone())
+            if details {
+                if path != tmp { return problem(403, "Temporary checkout not authorized") }
+                ctx.checkout = co.clone()
+            }
+        } else {
+            if details { return problem(403, "Temporary checkout not authorized") }
+            if !repo_missing(marker) { return changed }
+            if op is .Run {
+                let (pid, nonce) = std.sys.Fs.temp_seed(journal)
+                ctx.scratch = "${config.profile.path}/integration-$key-$pid-$nonce"
+                if !repo_missing(ctx.scratch) { return changed }
+            }
+        }
+    }
+    let extra = std.sync.Mutex.new(Vec.new<RefTicket>())
+    defer { let _ = extra.into_inner() }
+    if ctx.destination is .Some(peer) && !extra.with({ mut items => refs_begin(mut items, peer) }) { return changed }
+    let reply = provide { std.mem.Arena } {
+        let value = std.ffi.CStr.from_str(home) ?? return changed
+        let p = IndexProcess.new(value) ?? return problem(503, "Git process unavailable")
+        let response = ocgitrefs.apply(ctx, op, body) { cmd =>
+            refs_dispatch(p, cmd, ctx, config, meta, pages, deadline, extra)
+        }
+        if IndexProcess.free(p) == 0 { return problem(500, "Git cleanup failed") }
+        move response
+    }
+    if !extra.with({ mut items => refs_finish(mut items, ctx) }) { return changed }
+    if refs_provenance(config,bound,ctx.destination) != .Some(ctx.provenance_pin.clone()) { return changed }
+    if !ctx.scratch.is_empty() && repo_missing(journal) && repo_missing(ctx.scratch) && !repo_missing(marker) {
+        std.sys.Fs.remove(marker) ?? return changed
+    }
+    repo_result(move reply)
+}

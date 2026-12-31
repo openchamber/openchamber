@@ -1,0 +1,90 @@
+namespace core
+
+priv fn event_field(c: Call, value: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core_record(c, value)? { return c.get(value, key)? }
+    c.undefined()
+}
+
+priv fn event_text(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? is .Text { return core.napi.js_truthy(c.env, value)? }
+    false
+}
+
+// Use the runtime JSON parser for exact JavaScript number and surrogate handling.
+pub fn core_parse_sse(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, c.arg(0))? { return c.null() }
+    let rows = Vec.new<str>()
+    for row in c.text(c.arg(0))?.split("\n") {
+        if row.starts_with("data:") { rows.push(row[5..row.len()].clone()) }
+    }
+    if rows.is_empty() { return c.null() }
+    let text = c.method(c.string(std.text.join(rows, "\n"))?, "trim", [])?
+    let json = core.napi.js_global(c.env, "JSON")?
+    let parsed = c.method(json, "parse", [text]) catch {
+        core.napi.Thrown {} => {
+            let _ = core.napi.js_catch(c.env)
+            return c.null()
+        }
+    }
+    let nested = event_field(c, parsed, "payload")?
+    let wrapped = if core.napi.js_type(c.env, nested)? is .Object { true } else { false }
+    let payload = if wrapped { nested } else { parsed }
+    let id = event_field(c, payload, "id")?
+    if wrapped && !event_text(c, id)? { id = c.get(parsed, "id")? }
+    let directory = if wrapped { c.get(parsed, "directory")? } else { c.undefined() }
+    if !event_text(c, directory)? {
+        directory = event_field(c, event_field(c, payload, "location")?, "directory")?
+    }
+    let out = c.object()?
+    c.set(out, "eventId", if event_text(c, id)? { id } else { c.null() })?
+    c.set(out, "directory", if event_text(c, directory)? { directory } else { c.null() })?
+    c.set(out, "payload", payload)?
+    out
+}
+
+pub fn core_heartbeat(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let aware = !core.napi.js_same(c.env, c.arg(0), c.null())?
+    let interval = c.arg(1)
+    if aware {
+        let number = core.napi.js_global(c.env, "Number")?
+        let requested = c.call(number, c.undefined(), [c.arg(0)])?
+        if core.napi.js_is_true(c.env, c.method(number, "isFinite", [requested])?)? {
+            let math = core.napi.js_global(c.env, "Math")?
+            let lower = c.method(math, "max", [requested, interval])?
+            let upper = c.method(math, "max", [interval, c.number(30000.0)?])?
+            interval = c.method(math, "min", [lower, upper])?
+        }
+    }
+    let result = c.object()?
+    c.set(result, "intervalMs", interval)?
+    c.set(result, "upstreamAware", c.boolean(aware))?
+    result
+}
+
+pub fn core_ring_push(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let queue = c.arg(0)
+    let entry = c.arg(1)
+    let limit = core.napi.js_f64(c.env, c.arg(2))?
+    let capacity = core.napi.js_f64(c.env, c.arg(3))?
+    let evict = c.arg(4)
+    let size = core.napi.js_f64(c.env, c.get(queue, "bytes")?)?
+    let items = c.get(queue, "items")?
+    let count = core.napi.js_len(c.env, items)?.to_u64()
+    while count > 0 {
+        if count.to_f64() < limit && size + core.napi.js_f64(c.env, c.get(entry, "bytes")?)? <= capacity { break }
+        let first = core.napi.js_at(c.env, items, 0)?
+        let _ = c.call(evict, c.undefined(), [first])?
+        size -= core.napi.js_f64(c.env, c.get(first, "bytes")?)?
+        let _ = c.method(items, "shift", [])?
+        c.set(queue, "bytes", c.number(size)?)?
+        count -= 1
+    }
+    if limit == 0.0 || core.napi.js_f64(c.env, c.get(entry, "bytes")?)? > capacity {
+        let _ = c.call(evict, c.undefined(), [entry])?
+    } else {
+        let _ = c.method(items, "push", [entry])?
+        size += core.napi.js_f64(c.env, c.get(entry, "bytes")?)?
+        c.set(queue, "bytes", c.number(size)?)?
+    }
+    c.undefined()
+}

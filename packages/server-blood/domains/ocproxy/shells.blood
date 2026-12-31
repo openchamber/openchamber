@@ -1,0 +1,127 @@
+namespace ocproxy
+
+// The UI reports JS string length, including both UTF-16 units of astral characters.
+priv fn units(s: str) -> u64 {
+    let count: u64 = 0
+    for c in s.chars() { count += if c > 65535 { 2 } else { 1 } }
+    count
+}
+
+priv fn envelope_summary(name: str, content: std.json.Value) -> Option<std.json.Value> {
+    if (name != "execute" && !name.starts_with("openchamber")) || content.len() != 1 { return .None }
+    let .Some(item) = content.at_view(0) else { return .None }
+    if text(item, "type") != "text" { return .None }
+    let raw = text(item, "text")
+    if units(raw) > 262144 { return .None }
+    let head = raw.trim()
+    if !head[0..head.floor_char_boundary(std.num.min(head.len(), 48))].contains("schemaVersion") { return .None }
+    let outer = std.json.Value.parse(raw) ?? .Null
+    let inner = if outer.as_str() is .Some(s) { std.json.Value.parse(s) ?? .Null } else { outer }
+    let .Some(ok) = inner.get_view("ok") else { return .None }
+    let .Some(action) = inner.get_view("action") else { return .None }
+    if !ok.is_bool() || text(inner, "action").is_empty() { return .None }
+    let result = std.json.object()
+    result.push("ok", ok)
+    result.push("action", action)
+    .Some(result.finish())
+}
+
+priv fn shell_state(state: std.json.Value, name: str, keep: Vec<str>) -> std.json.Value {
+    let status = text(state, "status")
+    if (status != "completed" && status != "error") || keep.contains(name) { return state.clone() }
+    let content = state.get("content") ?? .Null
+    let metadata = state.get("metadata") ?? .Null
+    if (!content.is_array() || content.len() == 0) && metadata.get_view("output").is_none() { return state.clone() }
+    let marker = std.json.object()
+    if envelope_summary(name, content) is .Some(summary) {
+        let action = text(summary, "action")
+        if (summary.get("ok") ?? .Null).as_bool() == .Some(true) &&
+            (action == "workflow.run" || action == "image.generate") { return state.clone() }
+        marker.push("envelope", summary)
+    }
+    let chars: u64 = 0
+    if content is .List { items } {
+        for i in 0..items.len() {
+            let item = items.get(i)
+            if text(item, "type") == "text" { chars += units(text(item, "text")) }
+        }
+    }
+    marker.push("chars", std.json.Value.from_u64(chars))
+    let kept = omit(metadata, ["output", "openchamberContentShell"])
+    kept.push("openchamberContentShell", marker.finish())
+    let out = omit(state, ["content", "metadata"])
+    out.push("content", std.json.Value.parse(r#"[{"type":"text","text":""}]"#) ?? .Null)
+    out.push("metadata", kept.finish())
+    out.finish()
+}
+
+priv fn shell_part(part: std.json.Value, keep: Vec<str>) -> std.json.Value {
+    let kind = text(part, "type")
+    if kind != "tool" && kind != "text" && kind != "reasoning" { return part.clone() }
+    if kind == "tool" && part.get_view("state") is .Some(state) {
+        let out = omit(part, ["native", "state"])
+        out.push("state", shell_state(state, text(part, "name"), keep))
+        return out.finish()
+    }
+    let out = omit(part, ["native"])
+    out.finish()
+}
+
+priv fn shell_message(message: std.json.Value, keep: Vec<str>) -> std.json.Value {
+    if !message.is_object() { return message.clone() }
+    let out = omit(message, ["native", "snapshot", "rawFinish", "content"])
+    if message.get_view("content") is .Some(content) {
+        if content is .List { items } {
+            let parts: buf<std.json.Value> = std.buf.new()
+            for i in 0..items.len() { parts.push(shell_part(items.get(i), keep)) }
+            out.push("content", .List { items: parts })
+        } else { out.push("content", content) }
+    }
+    out.finish()
+}
+
+priv fn cold_limit(data: std.json.Value, query: str) -> u64 {
+    if data.len() <= 100 { return data.len() }
+    let limit = false
+    for pair in query.split("&") {
+        if pair == "limit=200" { limit = true }
+        else if pair.starts_with("cursor=") || pair.starts_with("type=") ||
+            (pair.starts_with("order=") && pair != "order=desc") { return data.len() }
+    }
+    if !limit { return data.len() }
+    let prompts: u64 = 0
+    let boundary = data.len()
+    for i in 0..data.len() {
+        let .Some(item) = data.at_view(i) else { return data.len() }
+        let kind = text(item, "type")
+        if kind.is_empty() || text(item, "id").is_empty() { return data.len() }
+        if prompts == 10 && kind != "synthetic" && boundary == data.len() { boundary = i }
+        if kind == "user" { prompts += 1 }
+    }
+    std.num.max(boundary, 100)
+}
+
+priv fn shell_page(root: std.json.Value, request: Projection) -> std.json.Value {
+    let tokens = request.shells.split(",")
+    if tokens.is_empty() || tokens[0].trim() != "v1" { return root.clone() }
+    let keep: Vec<str> = ["subagent", "task", "edit", "write", "patch"]
+    for i in 1..tokens.len() {
+        let name = tokens[i].trim()
+        if !name.is_empty() { keep.push(name) }
+    }
+    let .Some(data) = root.get_view("data") else { return root.clone() }
+    if !data.is_array() { return root.clone() }
+    let n = if keep.contains("cold-window") { cold_limit(data, request.query) } else { data.len() }
+    let messages: buf<std.json.Value> = std.buf.new()
+    for i in 0..n {
+        if data.at_view(i) is .Some(message) { messages.push(shell_message(message, keep)) }
+    }
+    let page = replace(root, "data", .List { items: messages })
+    if n == data.len() { return page }
+    let .Some(last) = data.at_view(n - 1) else { return page }
+    let id = std.json.encode(text(last, "id"))
+    let token = "{\"id\":$id,\"order\":\"desc\",\"direction\":\"next\"}"
+    let next = std.enc.base64_str(token, .UrlNoPad)
+    let cursor = replace(root.get("cursor") ?? .Null, "next", .Str { value: next })
+    replace(replace(page, "cursor", cursor), "openchamberColdWindow", .Bool { value: true })
+}

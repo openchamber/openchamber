@@ -1,0 +1,19 @@
+namespace occapabilities
+
+test "a policy file that cannot be used closes everything and an absent one nothing" {
+    provide { std.sys.Host, Idna } {
+        let env = fixture_env()
+        let refused = account_policy_of("policy.json", .Broken("refused"), env)
+        assert refused.policy.enterpriseMode && refused.policy.policyError == .Some("refused")
+        assert refused.policy.devicesBlocked && !refused.policy.workflows.enabled
+        assert !refused.accountSync && !refused.accountSyncSecrets && hides(.Broken("refused"), env)
+        let absent = account_policy_of("", .Absent, env)
+        assert !absent.policy.enterpriseMode && absent.policy.policyError.is_none()
+        assert absent.accountSync && absent.accountSyncSecrets && !hides(.Absent, env)
+        let local = ClassifierPin { url: "https://env.example", key: "env-key" }
+        let shut = classifier_policy_of(.Broken("refused"), env, local)
+        assert shut.enterprise && shut.pin.is_none()
+        let free = classifier_policy_of(.Absent, env, local)
+        assert !free.enterprise && free.pin is .Some(p) && p.url == "https://env.example"
+    }
+}

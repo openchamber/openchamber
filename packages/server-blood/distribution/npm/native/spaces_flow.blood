@@ -1,0 +1,80 @@
+namespace core
+
+pub fn flow_close_code(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let code = core.napi.js_f64(c.env, c.arg(0))?
+    if (code >= 1000.0 && code <= 1014.0 && code != 1004.0 && code != 1005.0 && code != 1006.0) ||
+        (code >= 3000.0 && code <= 4999.0) { return c.arg(0) }
+    c.number(1000.0)?
+}
+
+priv fn flow_is(c: Call, side: u64, label: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is(c.env, c.get(side, "state")?, label)?
+}
+
+priv fn flow_pause(c: Call, endpoint: u64, paused: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if flow_is(c, endpoint, "closed")? || core.napi.js_is_true(c.env, c.get(endpoint, "paused")?)? == paused { return }
+    c.set(endpoint, "paused", c.boolean(paused))?
+    let _ = c.method(c.get(endpoint, "socket")?, if paused { "pause" } else { "resume" }, [])?
+}
+
+priv fn flow_stop(c: Call, pipe: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if flow_is(c, pipe, "closed")? { return }
+    c.set(pipe, "state", c.string("closed")?)?
+    c.set(pipe, "queue", core.napi.js_list(c.env, [])?)?
+    c.set(pipe, "bytes", c.number(0.0)?)?
+    let _ = c.method(pipe, "disarm", [])?
+    flow_pause(c, c.get(pipe, "from")?, false)?
+}
+
+priv fn flow_finish(c: Call, pipe: u64, ending: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    flow_stop(c, pipe)?
+    let target = c.get(pipe, "to")?
+    if !flow_is(c, target, "open")? { return }
+    c.set(target, "state", c.string("closing")?)?
+    flow_pause(c, target, false)?
+    let _ = c.method(target, "close", [ending])?
+}
+
+pub fn flow_event(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pipe = c.arg(0)
+    let action = c.text(c.arg(1))?
+    let from = c.get(pipe, "from")?
+    let target = c.get(pipe, "to")?
+    let queue = c.get(pipe, "queue")?
+    let ready = c.undefined()
+    if action == "end" {
+        if flow_is(c, from, "closed")? { return ready }
+        c.set(from, "state", c.string("closed")?)?
+        let _ = c.method(from, "disarm", [])?
+        flow_stop(c, c.arg(3))?
+        if !flow_is(c, pipe, "open")? { return ready }
+        c.set(pipe, "state", c.string("draining")?)?
+        c.set(pipe, "ending", c.arg(2))?
+        if core.napi.js_len(c.env, queue)? == 0 { flow_finish(c, pipe, c.arg(2))? }
+        return ready
+    }
+    if flow_is(c, pipe, "closed")? { return ready }
+    if action == "push" {
+        if !flow_is(c, pipe, "open")? { return ready }
+        let bytes = spaces_num(c, pipe, "bytes")? + core.napi.js_f64(c.env, c.arg(3))?
+        c.set(pipe, "bytes", c.number(bytes)?)?
+        if bytes > spaces_num(c, pipe, "limit")? {
+            let _ = c.method(target, "drop", [c.string("fell too far behind")?])?
+            return ready
+        }
+        let _ = c.method(queue, "push", [c.arg(2)])?
+        if bytes >= spaces_num(c, pipe, "high")? { flow_pause(c, from, true)? }
+        if core.napi.js_len(c.env, queue)? == 1 { return c.arg(2) }
+        return ready
+    }
+    if action == "error" {
+        flow_finish(c, pipe, c.arg(2))?
+        return ready
+    }
+    let _ = c.method(queue, "shift", [])?
+    c.set(pipe, "bytes", c.number(spaces_num(c, pipe, "bytes")? - core.napi.js_f64(c.env, c.arg(3))?)?)?
+    if core.napi.js_len(c.env, queue)? > 0 { return core.napi.js_at(c.env, queue, 0)? }
+    flow_pause(c, from, false)?
+    if flow_is(c, pipe, "draining")? { flow_finish(c, pipe, c.get(pipe, "ending")?)? }
+    ready
+}

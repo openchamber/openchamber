@@ -1,0 +1,22 @@
+namespace core.prompt
+
+test "a workflow retry cannot adopt another run's session or a changed grant" {
+    let fields = r#""id":"ses_1","location":{"directory":"/p"},"metadata":{"openchamber":{"kind":"workflow-agent","parentKind":"run","parentID":"wf_original"}},"agent":"build","permissions":[{"action":"openchamber_workflow_answer","effect":"allow","resource":"*"}],"model":{"providerID":"fixture","id":"local"}"#
+    let child = std.json.Value.parse("{$fields}")?
+    let projected = "{$fields,\"projectID\":\"p\",\"time\":{}}"
+    assert matches_child(std.json.Value.parse(projected)?,child,"p")
+    for (from,to) in [("wf_original","wf_other"),("allow","deny"),("fixture","another"),("ses_1","ses_2"),
+        ("/p","/other"),("build","plan"),("{}",r#"{"archived":1}"#)] {
+        assert !matches_child(std.json.Value.parse(projected.replace(from,to))?,child,"p")
+    }
+    assert !matches_child(std.json.Value.parse(projected)?,child,"other")
+}
+
+test "a workflow command cannot cross a managed restart" {
+    let launch = std.json.Value.parse(r#"{"instance":"a","generation":"g","root":"/p"}"#)?
+    let raw = r#"{"instance":"a","generation":"g","directory":"/p","body":{"sessionID":"ses_1","child":{"id":"ses_1","location":{"directory":"/p"},"metadata":{"openchamber":{"kind":"workflow-agent","parentKind":"run","parentID":"wf_1"}}}}}"#
+    assert workflow_request(launch,std.json.Value.parse(raw)?)
+    for (from,to) in [(r#""a""#,r#""b""#),(r#""g""#,r#""h""#),("/p","/q"),("run","session")] {
+        assert !workflow_request(launch,std.json.Value.parse(raw.replace(from,to))?)
+    }
+}

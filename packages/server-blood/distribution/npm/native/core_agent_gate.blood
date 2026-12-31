@@ -1,0 +1,47 @@
+namespace core
+
+pub fn core_agent_gate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.arg(1)
+    let ty = c.arg(2)
+    if core.napi.js_is(c.env, c.arg(0), "standing")? {
+        if core.napi.js_is(c.env, value, "revoked")? { return control_error(c, ty, "Hub access was revoked on this computer", 403.0)? }
+        if core.napi.js_is(c.env, value, "agents_off")? {
+            let policy = c.arg(3)
+            let details = draft_pick(c, policy, ["code"])?
+            let error = core.napi.js_new(c.env, ty, [c.get(policy, "error")?, c.number(403.0)?, details])?
+            core.napi.js_throw(c.env, error)?
+        }
+    } else {
+        let key = if folder_has(c, c.arg(3), c.arg(4))? { "agentScheduleToolEnabled" } else { "agentControlToolEnabled" }
+        if !core.napi.js_truthy(c.env, value)? || core.napi.js_same(c.env, c.get(value, key)?, c.boolean(false))? {
+            return control_error(c, ty, "The agent tool is turned off on this machine", 403.0)?
+        }
+    }
+    c.undefined()
+}
+
+pub fn core_assignment_start(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_truthy(c.env, c.get(c.arg(1), "hubCaller")?)? { return c.null() }
+    match c.text(c.arg(0))? {
+        "session.create" | "session.send" | "session.fork" => {
+            let out = c.object()?
+            c.set(out, "owner", c.call(c.arg(3), c.undefined(), [c.get(c.arg(1), "contextSessionId")?])?)?
+            c.set(out, "sent", c.call(c.arg(2), c.undefined(), [])?)?
+            out
+        },
+        _ => c.null(),
+    }
+}
+
+pub fn core_assignment_finish(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let lead = c.arg(1)
+    let owner = c.get(c.arg(0), "owner")?
+    if !event_text(c, owner)? || missing_value(c, lead)? || !core.napi.js_truthy(c.env, c.method(lead, "eligible", [owner])?)? { return c.undefined() }
+    let receipt = c.get(c.method(c.arg(2), "safeParse", [c.arg(3)])?, "data")?
+    if missing_value(c, receipt)? { return c.undefined() }
+    let node = c.call(c.arg(4), c.undefined(), [c.get(receipt, "directory")?])?
+    let id = c.get(receipt, "sessionId")?
+    if !missing_value(c, node)? { id = c.method(c.get(node, "nodeId")?, "concat", [c.string(":")?, id])? }
+    let _ = c.method(lead, "assign", [owner, c.get(receipt, "assignmentId")?, id, c.null(), c.get(c.arg(0), "sent")?])?
+    c.undefined()
+}

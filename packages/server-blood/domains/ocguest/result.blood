@@ -1,0 +1,67 @@
+namespace ocguest
+
+// Host-supplied payloads must be public SDK projections. Raw package records
+// contain paths, service configuration and credential targets.
+pub enum Outcome {
+    Catalog { guests: std.json.Value, plugins: std.json.Value },
+    Updates(std.json.Value),
+    Published { guest: std.json.Value, replaced: bool },
+    Removed,
+    Rejected(Reply),
+    Failed,
+}
+
+pub struct Completion { pub reply: Reply, pub event: Event }
+
+priv fn quiet(status: u16, body: str) -> Completion {
+    Completion { reply: Reply { status, body: body.clone() }, event: .Quiet }
+}
+
+priv fn failed(op: Op) -> Completion {
+    let message = match op {
+        .List => "Failed to list guests",
+        .Install => "Failed to install guest",
+        .Upload => "Failed to install uploaded guest",
+        .Remove => "Failed to uninstall guest",
+        .Update => "Failed to update guest",
+        .Check => "Failed to check guest updates",
+        .Enabled => "Failed to update guest enabled state",
+        .Folders => "Failed to update guest folders",
+        .Notify => "Failed to update guest notification preference",
+        .Capabilities => "Failed to record guest capabilities",
+        .Frame => "Failed to grant extension frame",
+        _ => "registry-unavailable",
+    }
+    quiet(500, "{\"error\":\"$message\"}")
+}
+
+pub fn finish(cmd: Command, outcome: Outcome) -> Completion {
+    match outcome {
+        .Rejected(reply) => {
+            if reply.status < 400 || reply.status > 599 { return failed(cmd.op) }
+            quiet(reply.status, reply.body)
+        },
+        .Failed => failed(cmd.op),
+        .Removed => {
+            if !(cmd.op is .Remove) { return failed(cmd.op) }
+            Completion { reply: Reply { status: 204, body: "" }, event: .Removed }
+        },
+        .Catalog { guests, plugins } => {
+            if !(cmd.op is .List) || !guests.encode().starts_with("[") { return failed(cmd.op) }
+            quiet(200, "{\"guests\":${guests.encode()},\"opencodePlugins\":${plugins.encode()}}")
+        },
+        .Updates(value) => {
+            if !(cmd.op is .Check) || !(value is .Object { .. }) { return failed(cmd.op) }
+            quiet(200, "{\"updates\":${value.encode()}}")
+        },
+        .Published { guest, replaced } => {
+            let install = (cmd.op is .Install) || (cmd.op is .Upload)
+            let id = text(guest, "id")
+            if (cmd.event is .Quiet) || (cmd.op is .Remove) || !panel(id) || (!install && cmd.id != id) {
+                return failed(cmd.op)
+            }
+            let status: u16 = if install && !replaced { 201 } else { 200 }
+            Completion { reply: Reply { status, body: "{\"guest\":${guest.encode()}}" }, event: cmd.event }
+        },
+    }
+}

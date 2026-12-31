@@ -16,12 +16,11 @@ export type ExistingRepositorySummary = {
   remotes: ExistingRepositoryRemote[];
   primaryRemote: ExistingRepositoryRemote | null;
   author: GitIdentitySummary | null;
-  authorIsLocal: boolean;
 };
 
 type ExistingRepositoryAPIs = {
   sourceControl: Pick<SourceControlAPI, 'repositoryContext'>;
-  git: Pick<GitAPI, 'getCurrentGitIdentity' | 'hasLocalIdentity'>;
+  git: Pick<GitAPI, 'getCurrentGitIdentity'>;
 };
 
 const choosePrimaryRemote = (remotes: ExistingRepositoryRemote[]): ExistingRepositoryRemote | null =>
@@ -53,10 +52,7 @@ export const useExistingRepositorySummary = (
             https: [remote.fetch, remote.push].every((endpoint) => endpoint.displayUrl.startsWith('https://')),
             ssh: [remote.fetch, remote.push].every((endpoint) => isSshRemoteUrl(endpoint.displayUrl)),
           }));
-          const [author, authorIsLocal] = await Promise.all([
-            git.getCurrentGitIdentity ? git.getCurrentGitIdentity(directory).catch(() => null) : Promise.resolve(null),
-            git.hasLocalIdentity?.(directory).catch(() => false) ?? Promise.resolve(false),
-          ]);
+          const author = git.getCurrentGitIdentity ? await git.getCurrentGitIdentity(directory).catch(() => null) : null;
           if (cancelled || runtimeKey !== getRuntimeKey()) return;
           setSummary({
             directory,
@@ -65,7 +61,6 @@ export const useExistingRepositorySummary = (
             remotes,
             primaryRemote: choosePrimaryRemote(remotes),
             author: author?.userName || author?.userEmail ? author : null,
-            authorIsLocal: authorIsLocal === true,
           });
         } catch {
           if (!cancelled) setSummary(null);

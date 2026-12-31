@@ -1,0 +1,10 @@
+sessionRoutes.projectDefaults srt_project_defaults call
+sessionRoutes.agentModel srt_agent_model call
+sessionRoutes.savedVariant srt_saved_variant call
+sessionRoutes.defaults srt_defaults call
+sessionRoutes.check srt_check call
+sessionRoutes.goal srt_goal call
+sessionRoutes.batch srt_batch call
+sessionRoutes.created srt_created call
+sessionRoutes.createdEvent srt_created_event call
+sessionRoutes.existing srt_existing call

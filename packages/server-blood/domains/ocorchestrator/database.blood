@@ -1,0 +1,125 @@
+namespace ocorchestrator
+
+@derive(Copy)
+pub enum Scope { Watch, Lead, Squad }
+@derive(Copy)
+pub enum Error { Open, Busy, Database, Invalid, Unsupported, Cancelled }
+pub enum Value { Null, Integer(i64), Real(f64), Text(str), Blob(Vec<u8>) }
+pub linear struct Db { priv handle: std.ffi.MutPtr<u8> }
+
+pub shareable extern service Native {
+    fn lower(text: [u8], mut out: [u8]) -> i32 = "ocorch_lower"
+    fn present(path: std.ffi.CStr) -> i32 = "ocorch_present"
+    fn valid(p: std.ffi.MutPtr<u8>) -> i32 = "ocorch_valid"
+    fn connect(path: std.ffi.CStr, create: i32) -> std.ffi.MutPtr<u8> = "ocorch_open"
+    fn close(db: std.ffi.MutPtr<u8>) -> i32 = "sqlite3_close_v2"
+    fn exec(db: std.ffi.MutPtr<u8>, sql: std.ffi.CStr) -> i32 = "ocorch_exec"
+    fn prepare(db: std.ffi.MutPtr<u8>, sql: std.ffi.CStr) -> std.ffi.MutPtr<u8> = "ocorch_prepare"
+    fn code(db: std.ffi.MutPtr<u8>) -> i32 = "sqlite3_errcode"
+    fn finish(s: std.ffi.MutPtr<u8>) -> i32 = "sqlite3_finalize"
+    fn count(s: std.ffi.MutPtr<u8>) -> i32 = "sqlite3_bind_parameter_count"
+    fn null_value(s: std.ffi.MutPtr<u8>, i: i32) -> i32 = "sqlite3_bind_null"
+    fn number(s: std.ffi.MutPtr<u8>, i: i32, v: i64) -> i32 = "sqlite3_bind_int64"
+    fn decimal(s: std.ffi.MutPtr<u8>, i: i32, v: f64) -> i32 = "sqlite3_bind_double"
+    fn bind(s: std.ffi.MutPtr<u8>, i: i32, blob: i32, data: [u8]) -> i32 = "ocorch_bind"
+    fn step(s: std.ffi.MutPtr<u8>) -> i32 = "sqlite3_step"
+    fn columns(s: std.ffi.MutPtr<u8>) -> i32 = "sqlite3_column_count"
+    fn kind(s: std.ffi.MutPtr<u8>, i: i32) -> i32 = "sqlite3_column_type"
+    fn integer(s: std.ffi.MutPtr<u8>, i: i32) -> i64 = "sqlite3_column_int64"
+    fn real(s: std.ffi.MutPtr<u8>, i: i32) -> f64 = "sqlite3_column_double"
+    fn size(s: std.ffi.MutPtr<u8>, i: i32) -> i32 = "sqlite3_column_bytes"
+    fn copy_bytes(s: std.ffi.MutPtr<u8>, i: i32, mut out: [u8]) -> i32 = "ocorch_copy"
+}
+
+priv fn cstr(text: str) -> std.ffi.CStr needs { std.mem.Arena } fails { Error } {
+    std.ffi.CStr.from_str(text) catch { std.Malformed { .. } => { fail .Invalid } }
+}
+
+priv fn connect(path: str, create: i32) -> Db needs { Native } fails { Error } {
+    provide { std.mem.Arena } {
+        let handle = Native.connect(cstr(path)?, create)
+        if Native.valid(handle) == 0 { fail .Open }
+        Db { handle }
+    }
+}
+
+pub fn Db.close(move db: Db) needs { Native } {
+    let Db { handle } = move db
+    let _ = Native.close(handle)
+}
+
+priv fn checked(code: i32) fails { Error } {
+    if code == 5 || code == 6 { fail .Busy }
+    if code != 0 { fail .Database }
+}
+
+priv fn exec(db: Db, sql: str) needs { Native } fails { Error } {
+    provide { std.mem.Arena } { checked(Native.exec(db.handle, cstr(sql)?))? }
+}
+
+priv fn cell(s: std.ffi.MutPtr<u8>, i: i32) -> Value needs { Native } fails { Error } {
+    let kind = Native.kind(s, i)
+    if kind == 5 { return .Null }
+    if kind == 1 { return .Integer(Native.integer(s, i)) }
+    if kind == 2 { return .Real(Native.real(s, i)) }
+    let n = Native.size(s, i).to_u64()
+    let data = std.bytes.Bytes.zeroed(n)
+    if Native.copy_bytes(s, i, mut data.slice_mut(0, n)) != 1 { fail .Database }
+    if kind == 4 { return .Blob(std.bytes.Bytes.into_vec(move data)) }
+    .Text(data.to_str() catch { std.Malformed { .. } => { fail .Invalid } })
+}
+
+priv fn statement(db: Db, sql: str, args: Vec<Value>) -> std.ffi.MutPtr<u8> needs { Native } fails { Error } {
+    provide { std.mem.Arena } {
+        let s = Native.prepare(db.handle, cstr(sql)?)
+        if Native.valid(s) == 0 {
+            checked(Native.code(db.handle))?
+            fail .Invalid
+        }
+        errdefer { let _ = Native.finish(s) }
+        if Native.count(s).to_u64() != args.len() { fail .Invalid }
+        for j in 0..args.len() {
+            let i = (j + 1).to_i32()
+            let rc = match args[j] {
+                .Null => Native.null_value(s, i),
+                .Integer(v) => Native.number(s, i, v),
+                .Real(v) => Native.decimal(s, i, v),
+                .Text(v) => Native.bind(s, i, 0, v),
+                .Blob(v) => Native.bind(s, i, 1, v),
+            }
+            checked(rc)?
+        }
+        s
+    }
+}
+
+pub fn Db.all(db: Db, sql: str, args: Vec<Value>) -> Vec<Vec<Value>> needs { Native } fails { Error } {
+    let s = statement(db, sql, args)?
+    defer { let _ = Native.finish(s) }
+    let rows: Vec<Vec<Value>> = []
+    loop {
+        let rc = Native.step(s)
+        if rc == 101 { break }
+        if rc != 100 { checked(rc)? }
+        let row: Vec<Value> = []
+        for i in 0..Native.columns(s).to_u64() { row.push(cell(s, i.to_i32())?) }
+        rows.push(move row)
+    }
+    rows
+}
+
+pub fn Db.run(db: Db, sql: str, args: Vec<Value>) needs { Native } fails { Error } {
+    let s = statement(db, sql, args)?
+    defer { let _ = Native.finish(s) }
+    if Native.columns(s) != 0 { fail .Invalid }
+    let rc = Native.step(s)
+    if rc != 101 { checked(rc)? }
+}
+
+pub fn Db.transaction<T>(db: Db, work: Db -> Result<T, Error>) -> T needs { Native } fails { Error } {
+    exec(db, "BEGIN IMMEDIATE")?
+    errdefer { exec(db, "ROLLBACK") ?? () }
+    let result = work(db)?
+    exec(db, "COMMIT")?
+    result
+}

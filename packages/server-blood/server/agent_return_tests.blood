@@ -1,0 +1,333 @@
+namespace server
+
+priv layer ReturnGate: DispatchGate { fn current() -> bool { true } }
+
+// Core stands in here. It answers as OpenCode does and records what reached
+// it, so a repeated delivery can be told from a second message.
+priv layer ReturnCore(posts: std.sync.Shared<std.sync.Mutex<Vec<str>>>, conflicts: std.sync.Shared<std.sync.Mutex<u64>>): http.Client needs { http.Client } {
+    fn open(req:http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        if req.method == .Post && req.url.ends_with("/synthetic") {
+            let sent = match req.body { .Json(raw) => raw.clone(), .Text(raw) => raw.clone(), .Bytes(raw) => std.text.from_utf8_slice(raw) ?? "", .Empty => "" }
+            posts.with_mutex { mut all => all.push(sent.clone()) }
+            let busy = conflicts.with_mutex { mut left => if left == 0 { false } else { left -= 1; true } }
+            if busy {
+                let next = req.clone()
+                next.url.push("/busy")
+                return http.Client.open(next)?
+            }
+        }
+        http.Client.open(req)?
+    }
+    fn read_body(mut handle:http.BodyHandle,max_bytes:u64) -> http.ClientBodyChunk fails { http.ClientError } {
+        http.Client.read_body(mut handle,max_bytes)?
+    }
+    fn close_body(move handle:http.BodyHandle) fails { http.ClientError } { http.Client.close_body(move handle)? }
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64) -> Vec<Result<http.ClientResponse,http.ClientError>> {
+        http.Client.execute_all(reqs,max_in_flight)
+    }
+}
+
+priv const RETURN_NODE: str = "abcdef012345"
+priv const RETURN_HUB: str = "hub-server-id-01"
+
+priv fn return_profile(path: str, id: str, root: str) -> Access needs { std.sys.Fs,std.os.Libc,std.sys.Env } {
+    Access { port:4321,token:"",root:root.clone(),upstream:1,upstream_auth:"Basic fixture",managed:true,server_id:id.clone(),
+        profile:profile(path,root),options:octrust.Options { home:path.clone(),global_dirs:[] } }
+}
+
+// Two profiles on disk: the hub's and the machine's.
+priv fn return_pair(work: (Access,Access) -> () fails E) needs { std.sys.Host,std.os.Libc }
+    fails { E, std.sys.IoError, std.os.Errno } {
+    std.sys.Fs.make_dir_all(temporary_prefix())?
+    let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix()) ?? std.sys.EnvMap.empty()
+    let one = provide { std.sys.Env.Fixed(env.clone()) } { std.r#test.TempDir.with_prefix("oc-profile-hub")? }
+    defer one.close_quiet()
+    let two = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-node")? }
+    defer two.close_quiet()
+    // A disposable profile is recognised by its name.
+    let first = "${temporary_prefix()}oc-profile-${std.path.file_name(one.path()) ?? "hub"}"
+    let second = "${temporary_prefix()}oc-profile-${std.path.file_name(two.path()) ?? "node"}"
+    std.sys.Fs.rename(one.path(),first)?
+    defer { let _ = try std.sys.Fs.rename(first,one.path()) }
+    std.sys.Fs.rename(two.path(),second)?
+    defer { let _ = try std.sys.Fs.rename(second,two.path()) }
+    let project = std.r#test.TempDir.with_prefix("return-project")?
+    defer project.close_quiet()
+    let root = std.sys.Fs.resolve(project.path())?
+    let nodes = "$first/nodes"
+    std.sys.Fs.make_dir_all(nodes)?
+    for path in [first.clone(),second.clone(),nodes] {
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+    }
+    let hub = return_profile(first,RETURN_HUB,root)
+    let node = return_profile(second,"machine-server-01",root)
+    assert(valid_profile(hub) && valid_profile(node))
+    provide { ReturnGate } { assert(dispatch_allowed(hub)) }
+    work(hub,node)?
+}
+
+priv fn return_result(child: str, parent: str, hub: str, id: str, final: bool = false) -> std.json.Value fails { std.NotFound } {
+    let owner = ocdispatch.Remote { hub:hub.clone(),label:"Hub",session:parent.clone() }
+    let post = ocdispatch.Post { parent:owner.key(),child:child.clone(),turn:"idle",message:id.clone(),json:squad_fields([
+        ("id",.Str(id.clone())),("text",.Str("<openchamber-session sessionID=\"$child\" state=\"completed\" status=\"done\" title=\"Build\">\nAnswer $id\n</openchamber-session>")),
+        ("description",.Str("Build")),("resume",.Bool(true)),
+        ("metadata",std.json.Value.parse("{\"source\":\"openchamber-session\",\"sessionID\":\"$child\",\"state\":\"completed\",\"status\":\"done\",\"title\":\"Build\"}") ?? .Null)]).encode() }
+    ocdispatch.outbox_entry(owner,post,true,final,"2026-12-31T00:00:00.000Z") ?? fail std.NotFound {}
+}
+
+priv fn return_seed(node: Access, entries: Vec<std.json.Value>) -> bool needs { std.sys.Fs,std.os.Libc } {
+    let dir = std.os.DirFd.open_dir(node.profile.path) ?? return false
+    defer dir.close_quiet()
+    for entry in entries { if !outbox_put(node,dir,entry,1798675200000) { return false } }
+    true
+}
+
+priv fn return_started(hub: Access, child: str, parent: str) -> bool needs { std.sys.Fs,std.os.Libc,std.sys.Clock } {
+    let row = ocnodes.Delegation { session:child.clone(),node:RETURN_NODE.clone(),parent:parent.clone(),title:"Build" }
+    let now = machine_time()
+    return_change(hub) { mut book => book.add(row,now) }
+}
+
+priv fn return_body(reply: http.Response) -> str {
+    match reply.body { .Text(text) => text.clone(), _ => "" }
+}
+
+// What the paired hub reads over HTTP. `lost` drops the acknowledgement.
+priv fn return_ask(node: Access, hub: str, lost: bool, path: str, body: Option<str>) -> Result<std.json.Value,occaller.Failure>
+    needs { std.sys.Fs,std.os.Libc,std.sys.Clock } {
+    let reply = if body is .Some(raw) {
+        if lost { return .Err(agent_issue(503,"lost","node_unreachable")) }
+        outbox_ack(node,hub,std.bytes.of_str(raw))
+    } else {
+        let parts = path.split("?")
+        outbox_list(node,hub,if parts.len() == 2 { parts[1].clone() } else { "" },true,true)
+    }
+    agent_answer(reply.status.to_u64(),std.json.Value.parse(return_body(reply)) ?? .Null)
+}
+
+priv layer ReturnNode(node: Access, lost: bool): ReturnPeer needs { std.sys.Fs,std.os.Libc,std.sys.Clock } {
+    fn ask(path: str, body: Option<str>) -> Result<std.json.Value,occaller.Failure> { return_ask(node,RETURN_HUB,lost,path,body) }
+}
+
+priv fn return_collect(hub: Access, node: Access, lost: bool) -> bool
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,ocorchestrator.Native } {
+    // Each collection opens its own database handle, as after a restart.
+    let db = orchestrator(hub)
+    let timer = std.sync.Mutex.new(WatchTimer {})
+    defer { orchestrator_stop(move db,timer); let _ = timer.into_inner() }
+    provide { ReturnNode(node,lost) } { return_stored(hub,RETURN_NODE,"island",db,timer) }
+}
+
+priv fn return_stub(root: str) -> http.ClientStubConfig {
+    let plain = r#"{"data":{"id":"ID","title":"Parent","time":{},"location":{"directory":"ROOT"}}}"#.replace("ROOT",root)
+    let lead = r#"{"data":{"id":"ses_lead","title":"Lead","time":{},"location":{"directory":"ROOT"},"metadata":{"openchamber":{"lead":{"at":1}}}}}"#.replace("ROOT",root)
+    http.ClientStubConfig { routes:[
+        http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_parent" },200,plain.replace("ID","ses_parent")),
+        http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_late" },200,plain.replace("ID","ses_late").replace("\"time\":{}","\"time\":{\"archived\":5}")),
+        http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_lead" },200,lead),
+        http.StubRoute.text(.Get,.Exact { path:"/api/session/ses_gone" },404,r#"{"_tag":"SessionNotFoundError"}"#),
+        http.StubRoute.text(.Post,.Exact { path:"/api/session/ses_parent/synthetic" },200,"{}"),
+        http.StubRoute.text(.Post,.Exact { path:"/api/session/ses_parent/synthetic/busy" },409,"{}"),
+        http.StubRoute.text(.Post,.Exact { path:"/api/session/ses_late/synthetic" },200,"{}"),
+    ] }
+}
+
+priv fn return_held(node: Access, hub: str) -> Vec<str> needs { std.sys.Fs,std.os.Libc } {
+    let page = std.json.Value.parse(return_body(outbox_list(node,hub,"",true,true))) ?? .Null
+    let rows = queue_value(page,"entries")
+    let out: Vec<str> = []
+    for i in 0..rows.len() { out.push(field_text(rows.at(i) ?? .Null,"id")) }
+    out
+}
+
+test "a result reaches its parent under one ID after a lost acknowledgement and a restart of both sides" {
+    provide { std.sys.Host,std.os.Libc,ocorchestrator.Native,ReturnGate } {
+        return_pair() { hub,node =>
+            let empty: Vec<str> = []
+            let posts = std.sync.Shared.new_mutex(move empty)
+            defer posts.release_mutex()
+            let none: u64 = 0
+            let conflicts = std.sync.Shared.new_mutex(none)
+            defer conflicts.release_mutex()
+            provide { http.Client.Stub(return_stub(hub.root)) } { provide { ReturnCore(posts,conflicts) } {
+                assert(return_started(hub,"ses_child","ses_parent"))
+                assert(return_seed(node,[return_result("ses_child","ses_parent",RETURN_HUB,"msg_00000001")?]))
+                assert(!return_collect(hub,node,true))
+                assert(return_held(node,RETURN_HUB) == ["msg_00000001"])
+                assert(return_collect(hub,node,false) && return_held(node,RETURN_HUB).is_empty())
+                assert(return_collect(hub,node,false))
+                let sent = posts.with_mutex { mut all => all.clone() }
+                // OpenCode keeps one message per ID, so both posts must match.
+                assert(sent.len() == 2 && sent[0] == sent[1])
+                let body = std.json.Value.parse(sent[0]) ?? fail std.NotFound {}
+                assert(field_text(body,"id") == "msg_00000001" && queue_flag(body,"resume"))
+                assert(field_text(body,"text").contains("machine=\"island\"") && field_text(body,"text").contains("Answer msg_00000001"))
+                // Its owner can still get later answers.
+                let book = return_book(hub) ?? fail std.NotFound {}
+                assert(book.expects(RETURN_NODE))
+            } }
+        }?
+    }
+}
+
+test "a lead gets a remote report on its board once, and a repeated delivery changes no row" {
+    provide { std.sys.Host,std.os.Libc,ocorchestrator.Native,ReturnGate } {
+        return_pair() { hub,node =>
+            let empty: Vec<str> = []
+            let posts = std.sync.Shared.new_mutex(move empty)
+            defer posts.release_mutex()
+            let none: u64 = 0
+            let conflicts = std.sync.Shared.new_mutex(none)
+            defer conflicts.release_mutex()
+            provide { http.Client.Stub(return_stub(hub.root)) } { provide { ReturnCore(posts,conflicts) } {
+                assert(return_started(hub,"ses_child","ses_lead"))
+                assert(return_seed(node,[return_result("ses_child","ses_lead",RETURN_HUB,"msg_00000001")?]))
+                for lost in [true,true,false] { assert(return_collect(hub,node,lost) != lost) }
+                let db = ocorchestrator.open(hub.profile.path) ?? fail std.NotFound {}
+                defer db.close()
+                let events = db.all("SELECT json_extract(payload,'$.machineId'),json_extract(payload,'$.state') FROM watch_events WHERE owner='ses_lead'",[]) ?? fail std.NotFound {}
+                assert(events.len() == 1)
+                assert(events[0][0] is .Text(id) && id == RETURN_NODE)
+                assert(events[0][1] is .Text(state) && state == "done")
+                assert(posts.with_mutex({ mut all => all.is_empty() }))
+                let team = return_roster(hub,"ses_lead")
+                assert(team.len() == 1 && field_text(team[0],"machine") == RETURN_NODE && field_text(team[0],"parentID") == "ses_lead")
+            } }
+        }?
+    }
+}
+
+test "a result is held back until the record of its own parent exists, and never blocks another" {
+    provide { std.sys.Host,std.os.Libc,ocorchestrator.Native,ReturnGate } {
+        return_pair() { hub,node =>
+            let empty: Vec<str> = []
+            let posts = std.sync.Shared.new_mutex(move empty)
+            defer posts.release_mutex()
+            let none: u64 = 0
+            let conflicts = std.sync.Shared.new_mutex(none)
+            defer conflicts.release_mutex()
+            provide { http.Client.Stub(return_stub(hub.root)) } { provide { ReturnCore(posts,conflicts) } {
+                assert(return_started(hub,"ses_child","ses_parent") && return_started(hub,"ses_orphan","ses_gone"))
+                assert(return_started(hub,"ses_old","ses_late"))
+                assert(return_seed(node,[return_result("ses_child","ses_lead",RETURN_HUB,"msg_00000001",true)?,
+                    return_result("ses_early","ses_parent",RETURN_HUB,"msg_00000002")?,
+                    return_result("ses_orphan","ses_gone",RETURN_HUB,"msg_00000003")?,
+                    return_result("ses_old","ses_late",RETURN_HUB,"msg_00000004",true)?]))
+                assert(return_collect(hub,node,false))
+                assert(return_held(node,RETURN_HUB) == ["msg_00000001","msg_00000002"])
+                let sent = posts.with_mutex { mut all => all.clone() }
+                assert(sent.len() == 1 && sent[0].contains("msg_00000004") && sent[0].contains("\"resume\":false"))
+                let book = return_book(hub) ?? fail std.NotFound {}
+                assert(book.find(RETURN_NODE,"ses_child").is_some())
+                assert(book.find(RETURN_NODE,"ses_orphan").is_none() && book.find(RETURN_NODE,"ses_old").is_none())
+                assert(return_started(hub,"ses_early","ses_parent") && return_collect(hub,node,false))
+                assert(return_held(node,RETURN_HUB) == ["msg_00000001"])
+            } }
+        }?
+    }
+}
+
+test "one conflict is retried under the same ID and a lasting one leaves the result on the machine" {
+    provide { std.sys.Host,std.os.Libc,ocorchestrator.Native,ReturnGate } {
+        return_pair() { hub,node =>
+            let empty: Vec<str> = []
+            let posts = std.sync.Shared.new_mutex(move empty)
+            defer posts.release_mutex()
+            let few: u64 = 3
+            let conflicts = std.sync.Shared.new_mutex(few)
+            defer conflicts.release_mutex()
+            provide { http.Client.Stub(return_stub(hub.root)) } { provide { ReturnCore(posts,conflicts) } {
+                assert(return_started(hub,"ses_child","ses_parent"))
+                assert(return_seed(node,[return_result("ses_child","ses_parent",RETURN_HUB,"msg_00000001")?]))
+                assert(return_collect(hub,node,false) && return_held(node,RETURN_HUB).len() == 1)
+                assert(return_collect(hub,node,false) && return_held(node,RETURN_HUB).is_empty())
+                assert(posts.with_mutex({ mut all => all.len() }) == 4)
+            } }
+        }?
+    }
+}
+
+test "another hub sees nothing, acknowledges nothing, and an invalid request changes nothing" {
+    provide { std.sys.Host,std.os.Libc } {
+        return_pair() { _hub,node =>
+            assert(return_seed(node,[return_result("ses_child","ses_parent",RETURN_HUB,"msg_00000001")?]))
+            assert(return_held(node,"other-server-id-1").is_empty())
+            let ids = r#"{"ids":["msg_00000001"]}"#
+            assert(return_body(outbox_ack(node,"other-server-id-1",std.bytes.of_str(ids))) == r#"{"acknowledged":0}"#)
+            for raw in ["{}",r#"{"ids":[1]}"#,r#"{"ids":[""]}"#,r#"{"ids":[],"ids":["msg_00000001"]}"#] {
+                assert(outbox_ack(node,RETURN_HUB,std.bytes.of_str(raw)).status == 400)
+            }
+            for query in ["after=","after=ses_1","after=msg_00000001&hub=x","hub=x"] {
+                assert(outbox_list(node,RETURN_HUB,query,true,true).status == 400)
+            }
+            // The owner turned this hub's agents off: the reason, not the answer.
+            let refused = return_body(outbox_list(node,RETURN_HUB,"",false,true))
+            assert(refused.contains("turned off agent tools") && !refused.contains("Answer msg_"))
+            assert(return_held(node,RETURN_HUB) == ["msg_00000001"])
+        }?
+    }
+}
+
+test "only a live pairing reaches the outbox, and a revoked one is refused at once" {
+    provide { std.sys.Host,std.os.Libc,ocpairing.Native,occapabilities.Idna } {
+        return_pair() { _hub,node =>
+            let config = node.clone()
+            config.token = "owner"
+            config.policy = .Some(occapabilities.PolicyEnv.capture())
+            assert(return_seed(config,[return_result("ses_child","ses_parent",RETURN_HUB,"msg_00000001")?]))
+            let store = store_for(config)
+            let invite = store.issue(ocpairing.Options {}) ?? fail std.NotFound {}
+            let grant = store.redeem(ocpairing.Redemption { pairingId:invite.id.clone(),secret:invite.secret.clone(),clientKind:"hub",hubServerId:RETURN_HUB.clone() }) ?? fail std.NotFound {}
+            let peer = hub_bearer("Bearer ${grant.clientToken}",config) ?? fail std.NotFound {}
+            assert(peer.server_id == RETURN_HUB && return_held(config,peer.server_id).len() == 1)
+            assert(outbox_route(OUTBOX_LIST) && machine_receiver(OUTBOX_LIST) && machine_receiver(OUTBOX_ACK) && machine_action(OUTBOX_ACK))
+            assert(!machine_project(OUTBOX_LIST) && !machine_project(OUTBOX_ACK))
+            for auth in ["","Bearer owner","Bearer oc_client_${grant.clientToken[10..52]}x"] { assert(hub_bearer(auth,config).is_none()) }
+            assert(store.revoke(peer.client_id) ?? false)
+            assert(hub_bearer("Bearer ${grant.clientToken}",config).is_none())
+        }?
+    }
+}
+
+test "the hub shows its own owner for a machine session and never one the machine names" {
+    let book = ocnodes.Delegations { rows:[] }
+    book.add(ocnodes.Delegation { session:"ses_child",node:RETURN_NODE.clone(),parent:"ses_parent" },1798675200000)
+    let row = std.json.Value.parse(r#"{"id":"ses_child","metadata":{"openchamber":{"kind":"operator-child","parentID":"ses_forged","remoteOwner":{"hub":"h","hubLabel":"","sessionId":"ses_forged"},"report":{"state":"done"}}}}"#)?
+    let link = squad_link(return_record_view(book,RETURN_NODE,row))
+    assert field_text(link,"parentID") == "ses_parent" && link.get_view("remoteOwner").is_none() && link.get_view("report").is_some()
+    assert return_record_view(book,"ffffffffffff",row) == row
+    let local = std.json.Value.parse(r#"{"id":"ses_child","metadata":{"openchamber":{"kind":"operator-child","parentID":"ses_x"}}}"#)?
+    assert return_record_view(book,RETURN_NODE,local) == local
+}
+
+test "a merged list keeps both cursors, so no session of either computer is skipped or repeated" {
+    let local = std.json.Value.parse(r#"{"sessions":[{"id":"ses_a","updated":9},{"id":"ses_b","updated":5}],"cursor":null,"directory":"/p"}"#)?
+    let away: Vec<std.json.Value> = [std.json.Value.parse(r#"{"id":"ses_y","updated":1}"#)?,std.json.Value.parse(r#"{"id":"ses_x","updated":7}"#)?]
+    let first = return_merge(local,away,("",""),2) ?? fail std.NotFound {}
+    let rows = queue_value(first,"sessions")
+    assert field_text(rows.at(0)?,"id") == "ses_a" && field_text(rows.at(1)?,"id") == "ses_x"
+    let cursor = return_cursor(field_text(first,"cursor")) ?? fail std.NotFound {}
+    assert cursor.0 == "ses_a" && cursor.1 == "ses_x"
+    let rest = std.json.Value.parse(r#"{"sessions":[{"id":"ses_b","updated":5}],"cursor":null}"#)?
+    let last = return_merge(rest,away,cursor,2) ?? fail std.NotFound {}
+    assert queue_value(last,"sessions").encode() == r#"[{"id":"ses_b","updated":5},{"id":"ses_y","updated":1}]"#
+    assert queue_value(last,"cursor").is_null()
+    assert return_merge(rest,away,("","ses_missing"),2).is_none() && return_cursor("mine:!").is_none()
+}
+
+test "a remote request names its owner, and a create body carries only what this computer decided" {
+    let peer = ocpairing.Hub { client_id:"c",server_id:RETURN_HUB.clone(),agents_off:false,agents_known:true }
+    let work = ReturnWork { own:true,returns:false,prompt:"Outcome: x",authority:"y",parent:"ses_parent" }
+    let body = return_request(work,std.json.Value.parse(r#"{"prompt":"raw","directory":"/p"}"#)?)
+    let .Ok(.Some(seen)) = remote_request(body,peer,"Desk") else { assert false; return }
+    assert seen.own && !seen.returns && seen.authority == "y" && seen.owner.hub == RETURN_HUB && field_text(body,"prompt") == "Outcome: x"
+    assert RemoteWork.parent(seen) == seen.owner.key()
+    let once = return_request(ReturnWork { own:false,returns:true,prompt:"p",authority:"",parent:"ses_parent" },std.json.object().finish())
+    let .Ok(.Some(single)) = remote_request(once,peer,"Desk") else { assert false; return }
+    assert !single.own && single.returns && RemoteWork.parent(single) == ""
+    for raw in [r#"{"remoteOwner":{}}"#,r#"{"remoteOwner":{"sessionId":"ses_a/b"}}"#,r#"{"remoteOwner":{"sessionId":"ses_a","ownWork":1}}"#,r#"{"remoteOwner":"ses_a"}"#] {
+        assert remote_request(std.json.Value.parse(raw)?,peer,"").is_err()
+    }
+}

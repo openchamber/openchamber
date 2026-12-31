@@ -133,7 +133,7 @@ export const startControlServer = async ({ userDataDir, getInfo, handlers, onMai
         if (!observer) onMainAttached?.(session);
         return undefined;
       }
-      if (message.t === 'req') return void serveRequest(socket, message, handlers);
+      if (message.t === 'req') return void serveRequest(socket, message, handlers, mains.has(session) ? session : null);
       if (message.t === 'res') return requester.settle(message);
       return undefined;
     }, (error) => {
@@ -168,8 +168,12 @@ export const startControlServer = async ({ userDataDir, getInfo, handlers, onMai
   const newestMain = () => [...mains].at(-1) ?? null;
 
   return {
-    endpoint,
     hasMain: () => mains.size > 0,
+    notifyMain: (main, data) => {
+      if (!mains.has(main) || main.socket.destroyed) return false;
+      sendMessage(main.socket, { t: 'event', name: 'notification', data });
+      return true;
+    },
     broadcast: (name, data) => {
       for (const main of mains) sendMessage(main.socket, { t: 'event', name, data: data ?? null });
     },

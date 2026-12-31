@@ -1,0 +1,120 @@
+namespace core
+
+priv fn md_send(c: Call, state: u64, status: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.get(state, "res")?, "sendStatus", [c.number(status)?])?
+}
+priv fn md_response(c: Call, state: u64, status: f64, data: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let res = c.get(state, "res")?
+    if status != 200.0 { let _ = c.method(res, "status", [c.number(status)?])? }
+    c.method(res, "json", [data])?
+}
+priv fn md_error(c: Call, state: u64, status: f64, text: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let obj = c.object()?
+    c.set(obj, "error", c.string(text)?)?
+    md_response(c, state, status, obj)?
+}
+priv fn md_schema(c: Call, state: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    md_parsed(c, c.get(c.get(state, "services")?, key)?, c.get(c.get(state, "req")?, "body")?)?
+}
+pub fn md_setup(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.object()?
+    c.set(state, "services", c.arg(0))?
+    c.set(state, "action", c.arg(1))?
+    c.set(state, "req", c.arg(2))?
+    c.set(state, "res", c.arg(3))?
+    if core.napi.js_is(c.env, c.arg(1), "create")? {
+        let input = md_schema(c, state, "machineProviderCreate")?
+        if !md_yes(c, input)? { return md_error(c, state, 400.0, "Use a new provider ID and enter its credentials directly.")? }
+        c.set(state, "input", input)?
+    }
+    let pending = md_apply(c, c.closure("models.resolve", state)?, [])?
+    let routed = md_then(c, state, pending, "models.route")?
+    let result = md_then(c, state, routed, "models.routeResult")?
+    c.method(result, "catch", [c.closure("models.routeFailure", state)?])?
+}
+pub fn md_resolve(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { md_service(c, c.receiver(), "resolve", [c.get(c.receiver(), "req")?])? }
+pub fn md_route(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let req = c.get(state, "req")?
+    let dir = c.get(c.arg(0), "directory")?
+    let action = c.text(c.get(state, "action")?)?
+    if !md_yes(c, dir)? && !core.napi.js_is(c.env, c.get(c.get(req, "query")?, "machineOnly")?, "1")? { return md_send(c, state, 404.0)? }
+    c.set(state, "directory", dir)?
+    if action == "labels" {
+        let id = c.get(c.get(req, "params")?, "providerId")?
+        let view = md_service(c, state, "machineProviderLabels", [if md_defined(c, id)? { id } else { c.string("")? }, dir])?
+        if !md_yes(c, view)? { return md_send(c, state, 404.0)? }
+        return md_response(c, state, 200.0, view)?
+    }
+    if action == "discover" {
+        let input = md_schema(c, state, "machineDiscoveryRequest")?
+        if !md_yes(c, input)? { return md_error(c, state, 400.0, "Use an HTTP(S) provider address and literal credentials for remote discovery.")? }
+        c.set(state, "pending", c.boolean(true))?
+        return md_service(c, state, "discoverMachineProviderModels", [input, dir])?
+    }
+    if action == "create" {
+        c.set(state, "pending", c.boolean(true))?
+        return md_service(c, state, "createMachineProvider", [c.get(state, "input")?, md_service(c, state, "clientFor", [dir])?, dir])?
+    }
+    if md_policy(c, state)? { return md_send(c, state, 403.0)? }
+    let endpoint = md_schema(c, state, "endpointEdit")?
+    let connection = core.napi.js_is(c.env, c.get(req, "path")?, "/api/provider/edit-connection/machine")?
+    if md_yes(c, endpoint)? && connection {
+        c.set(state, "input", endpoint)?
+        c.set(state, "client", md_service(c, state, "clientFor", [dir])?)?
+        c.set(state, "pending", c.boolean(true))?
+        return md_then(c, state, md_service(c, state, "readProjects", [])?, "models.routeEndpoint")?
+    }
+    let labels = md_schema(c, state, "providerLabelEdit")?
+    if !md_yes(c, labels)? || (!connection && md_yes(c, c.get(labels, "header")?)?) { return md_send(c, state, 400.0)? }
+    let id = c.get(labels, "providerID")?
+    if md_yes(c, md_service(c, state, "isMachineEndpointChanging", [id])?)? { return md_send(c, state, 409.0)? }
+    let changed = md_service(c, state, "machineProviderLabels", [id, dir, labels])?
+    md_send(c, state, if md_yes(c, changed)? { 204.0 } else { 409.0 })?
+}
+pub fn md_route_endpoint(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    md_service(c, state, "changeMachineProviderEndpoint", [c.get(state, "input")?, c.get(state, "directory")?, c.get(state, "client")?, c.arg(0)])?
+}
+pub fn md_route_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    if !md_yes(c, c.get(state, "pending")?)? { return c.arg(0) }
+    let action = c.text(c.get(state, "action")?)?
+    if action == "discover" { return md_response(c, state, 200.0, c.arg(0))? }
+    let response = c.object()?
+    if action == "create" {
+        if !md_yes(c, c.arg(0))? { return md_error(c, state, 409.0, "This provider ID is already in use.")? }
+        c.set(response, "providerId", c.get(c.get(state, "input")?, "providerID")?)?
+        return md_response(c, state, 200.0, response)?
+    }
+    if core.napi.js_is(c.env, c.arg(0), "saved")? { return md_send(c, state, 204.0)? }
+    c.set(response, "code", c.arg(0))?
+    md_response(c, state, if core.napi.js_is(c.env, c.arg(0), "forbidden")? { 403.0 } else { 409.0 }, response)?
+}
+pub fn md_route_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let action = c.text(c.get(state, "action")?)?
+    let services = c.get(state, "services")?
+    if action == "discover" {
+        let info = md_parsed(c, c.get(services, "status")?, c.arg(0))?
+        let code = if md_yes(c, info)? { core.napi.js_f64(c.env, c.get(info, "statusCode")?)? } else { 502.0 }
+        if code == 401.0 { return md_error(c, state, 422.0, "The provider rejected the credentials. Enter its API key and try again.")? }
+        return md_error(c, state, code, "Could not discover models on the selected machine.")?
+    }
+    if action == "create" {
+        let response = c.object()?
+        let retired = md_service(c, state, "rolledBack", [c.arg(0)])?
+        if md_policy(c, state)? {
+            c.set(response, "error", c.get(services, "ENTERPRISE_MODE_ERROR")?)?
+            c.set(response, "code", c.string("enterprise_mode")?)?
+            c.set(response, "attemptRetired", retired)?
+            return md_response(c, state, 403.0, response)?
+        }
+        if md_yes(c, md_service(c, state, "removed", [c.arg(0)])?)? { return md_error(c, state, 410.0, "This save attempt is no longer current. Save again to start a new attempt.")? }
+        c.set(response, "error", c.string("Could not create the provider configuration on the selected machine.")?)?
+        c.set(response, "attemptRetired", retired)?
+        return md_response(c, state, 400.0, response)?
+    }
+    if !core.napi.js_own(c.env, state, "directory")? { core.napi.js_throw(c.env, c.arg(0))? }
+    md_send(c, state, 409.0)?
+}

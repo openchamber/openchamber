@@ -1,0 +1,79 @@
+namespace server
+
+test "a pending report survives a profile reopen but a changed claim or file policy prevents its release" {
+    provide { std.sys.Host,std.os.Libc,occapabilities.Idna } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("mail")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let root = "${temporary_prefix()}mail-project"
+        let config = Access { port:0,token:"",root:root.clone(),upstream:1,profile:profile(path,root),managed:true,server_id:"test" }
+        let turn = MachineTurn { owner:"hub",directory:root.clone(),run:"pool_a",agent:"one",session:"ses_abc",request:"req",
+            fingerprint:"hash",baseline:"",schema:"",prompted:true }
+        let marker = "workflow-current-${machine_turn_key(turn.owner,turn.session)}.json"
+        let name = "workflow-turn-${machine_turn_key(turn.owner,turn.request)}.json"
+        let slot = MailSlot { id:"msg_mail",request:"report",expires:1,durable:true }
+        {
+            let dir = ocdirlock.pin(path)?
+            defer dir.close_quiet()
+            assert checkpoint(dir,config,marker,"",std.json.encode(turn.request))
+            assert checkpoint(dir,config,name,"",std.json.encode(turn))
+            assert checkpoint(dir,config,mail_name(turn),"",std.json.encode(slot))
+        }
+        let dir = ocdirlock.pin(path)?
+        defer dir.close_quiet()
+        let link = std.json.Value.parse(r#"{"kind":"workflow-agent","parentKind":"run","parentID":"pool_a","remoteOwner":"hub"}"#)?
+        let row = squad_fields([("id",.Str("ses_abc")),("agent",.Str("build")),("time",std.json.object().finish()),
+            ("location",squad_fields([("directory",.Str(root.clone()))])),
+            ("metadata",squad_fields([("openchamber",lead_merge(link,squad_claim_fields(turn)))]))])
+        assert mail_turn(dir,"hub","req",row,root).is_some()
+        assert mail_turn(dir,"other","req",row,root).is_none()
+        let page = mail_pending(config,dir,turn) ?? fail std.NotFound {}
+        assert page.status == 200
+        let prior = std.json.encode(slot)
+        slot.files = true
+        assert checkpoint(dir,config,mail_name(turn),prior,std.json.encode(slot))
+        assert mail_pending(config,dir,turn).is_none()
+        let saved = std.json.decode<MailSlot>(result_raw(dir,mail_name(turn)) ?? fail std.NotFound {})?
+        assert saved.request == "" && saved.complete && saved.response.contains("administrator")
+        assert checkpoint(dir,config,marker,std.json.encode(turn.request),std.json.encode("next"))
+        assert mail_turn(dir,"hub","req",row,root).is_none()
+    }
+}
+
+test "a wake returns the newest completed answer and no tool internals or shell paths" {
+    let turn = MachineTurn { owner:"hub",directory:"/repo",run:"pool_a",agent:"one",session:"ses_abc",request:"req",
+        fingerprint:"hash",baseline:"previous",schema:"",prompted:true }
+    let history = std.json.Value.parse(r#"[{"type":"idle","id":"latest","outcome":"succeeded"},{"type":"assistant","content":[{"type":"reasoning","text":"private"},{"type":"text","text":"done"}]},{"type":"idle","id":"first","outcome":"succeeded"},{"type":"assistant","content":[{"type":"text","text":"waiting"}]},{"type":"idle","id":"previous","outcome":"succeeded"}]"#)?
+    let records = queue_value(mail_result(turn,history,.Null),"records")
+    assert field_text(records.at(0)?,"id") == "latest" && records.encode().contains("done")
+    assert !records.encode().contains("private") && !records.encode().contains("waiting")
+    let jobs = mail_jobs(std.json.Value.parse(r#"[{"id":"job_1","kind":"shell","file":"/private/path","output":"private"}]"#)?)
+    assert field_text(jobs.at(0)?,"id") == "job_1" && !jobs.encode().contains("private")
+}
+
+test "a partial squad reply restarts at zero and never joins out of order or after completion" {
+    let slot = MailSlot { id:"msg_mail",request:"pending",expires:1,durable:true }
+    let first = std.json.Value.parse(r#"{"index":0,"text":"first","last":false}"#)?
+    let second = std.json.Value.parse(r#"{"index":1,"text":" end","last":true}"#)?
+    assert !mail_append(mut slot,second)
+    assert mail_append(mut slot,first)
+    let restored = std.json.decode<MailSlot>(std.json.encode(slot))?
+    assert mail_append(mut restored,std.json.Value.parse(r#"{"index":0,"text":"новий","last":false}"#)?)
+    assert mail_append(mut restored,second)
+    assert restored.complete && restored.response == "новий end" && restored.request == ""
+    assert !mail_append(mut restored,first)
+}
+
+test "only a paired pool worker in the current folder gets remote tool routing" {
+    let row = std.json.Value.parse(r#"{"id":"ses_one","agent":"build","time":{},"location":{"directory":"/work"},"metadata":{"openchamber":{"kind":"workflow-agent","parentKind":"run","parentID":"pool_one","poolId":"pool_one","agentKey":"read","remoteOwner":"hub","poolFence":"attempt"}}}"#)?
+    assert mail_worker(row,"/work","pool_one")
+    assert !mail_worker(row,"/other","pool_one")
+    assert !mail_worker(row,"/work","pool_two")
+    assert !mail_worker(std.json.Value.parse(row.encode().replace("\"hub\"","null"))?,"/work","pool_one")
+    assert !mail_worker(push_change(row,"time",std.json.Value.parse(r#"{"archived":1}"#)?),"/work","pool_one")
+    assert !mail_action("squad.stop") && !mail_action("squad.create")
+}

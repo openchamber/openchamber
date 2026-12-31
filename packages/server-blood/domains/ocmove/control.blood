@@ -1,0 +1,365 @@
+namespace ocmove
+
+pub struct Scope {
+    pub tree: octree.Context
+    pub source: ocrepo.Checkout
+    pub directory: str
+    pub session: str
+    pub owner: str
+    pub journal: str
+    pub default_ref: str
+    pub skipped: Vec<str> = []
+}
+
+@derive(std.Json, Eq)
+priv struct Request {
+    owner: str
+    common: str
+    session: str
+    name: str
+    branch: str
+    start: str
+    existing: str
+    paths: Vec<str>
+}
+
+@derive(std.Json)
+priv struct Record {
+    request: Request
+    source: str
+    root: str
+    admin: str
+    source_head: str
+    source_ref: str
+    target: str
+    target_admin: str
+    branch: str
+    name: str
+    head: str
+    start: str
+    claim: str
+    directory: str = ""
+    fallback: str = ""
+    phase: str = "created"
+    files: Vec<File> = []
+}
+
+priv struct Failure { status: u16 = 500, message: str }
+priv fn denied() -> Failure { Failure { status: 403, message: "Move not authorized" } }
+priv fn bad(message: str) -> Failure { Failure { status: 400, message: message.clone() } }
+priv fn conflict() -> Failure { Failure { status: 409, message: "The checkout or carried files changed. Check both worktrees before retrying." } }
+priv fn problem() -> Failure { Failure { message: "Failed to move the session into the worktree" } }
+priv fn unsupported() -> Failure { Failure { status: 501, message: "Unsupported worktree move" } }
+priv fn field(b: std.json.Value, key: str) -> std.json.Value { b.get(key) ?? .Null }
+priv fn text(b: std.json.Value, key: str) -> str { ocknowledge.clean(field(b,key).as_str() ?? "") }
+
+priv fn request(scope: Scope, call: occaller.Call) -> Request fails { Failure } {
+    let b = call.input.clone()
+    let id = text(b,"sessionId")
+    if id.is_empty() { id = call.session.clone() }
+    if id.is_empty() { fail bad("sessionId is required") }
+    if call.action != "session.moveToWorktree" || scope.owner.is_empty() || scope.owner != scope.tree.owner ||
+        scope.owner != scope.tree.live_owner || scope.session != id || scope.tree.contributor { fail denied() }
+    if !text(b,"directory").is_empty() && !text(b,"projectId").is_empty() { fail bad("Provide only one of projectId or directory") }
+    let name = text(b,"worktree")
+    if name.is_empty() { fail bad("worktree is required: a short folder name for the task") }
+    let branch = text(b,"branch")
+    let start = text(b,"startRef")
+    let existing = text(b,"existingBranch")
+    if !existing.is_empty() && (!branch.is_empty() || !start.is_empty()) {
+        fail bad("existingBranch checks out that branch as it is; do not combine it with branch or startRef")
+    }
+    let carry = field(b,"carry")
+    if !carry.is_null() && !carry.is_array() { fail bad("carry is a list of file paths") }
+    let paths: Vec<str> = []
+    if carry.is_array() {
+        if carry.len() > 256 { fail unsupported() }
+        for i in 0..carry.len() {
+            let path = ocknowledge.clean((carry.at(i) ?? .Null).as_str() ?? "")
+            if path.is_empty() { fail bad("carry is a list of file paths") }
+            if path.contains("\0") || path.contains("\\") || path.starts_with("/") { fail denied() }
+            for part in path.split("/") {
+                if part.is_empty() || part == "." || part == ".." || part.eq_ignore_ascii_case(".git") { fail denied() }
+            }
+            if !paths.contains(path) { paths.push(path.clone()) }
+        }
+    }
+    Request { owner: scope.owner.clone(), common: scope.tree.checkout.common_dir.clone(), session: id, name, branch, start, existing, paths }
+}
+
+priv fn session_location(scope: Scope, call: occaller.Call, run: (octree.Command) -> Option<octree.Output>) -> str fails { Failure } {
+    let step = ocsession.start(ocsession.Input { op: .GetMetadata, id: scope.session.clone(), caller: call.session.clone(),
+        directory: "", now: scope.tree.now_ms })
+    let .Call { call: read, continuation } = step else { fail denied() }
+    let reply = run(octree.Command { kind: "read", root: scope.tree.directory.clone(), args: [read.id.clone()] }) ?? fail problem()
+    if reply.code != 200 { fail denied() }
+    let .Done(result) = ocsession.resume(continuation,ocsession.Reply { status: 200, body: reply.out.clone() }) else { fail problem() }
+    if result.status != 200 { fail denied() }
+    let row = std.json.Value.parse(reply.out) ?? fail problem()
+    field(field(row,"location"),"directory").as_str() ?? field(row,"directory").as_str() ?? fail denied()
+}
+
+priv fn save(path: str, record: Record) needs { std.sys.Fs } fails { Failure } {
+    let tmp = "$path.pending"
+    std.sys.write_text(tmp,std.json.encode(record)) ?? fail problem()
+    std.sys.Fs.rename(tmp,path) ?? fail problem()
+}
+
+priv fn creation_input(req: Request, start: str, preview: bool) -> std.json.Value fails { Failure } {
+    let input = std.json.object()
+    input.push("name",.Str(req.name.clone()))
+    if req.existing.is_empty() {
+        if start.is_empty() { fail unsupported() }
+        input.push("mode",.Str("new"))
+        input.push("startRef",.Str(start.clone()))
+        if !req.branch.is_empty() { input.push("branchName",.Str(req.branch.clone())) }
+    } else {
+        input.push("mode",.Str("existing"))
+        input.push("existingBranch",.Str(req.existing.clone()))
+        // TREE preview uses branchName for its candidate even in existing mode.
+        if preview { input.push("branchName",.Str(req.existing.clone())) }
+    }
+    input.finish()
+}
+
+priv fn intent(scope: Scope, req: Request, run: (octree.Command) -> Option<octree.Output>) -> Record
+    needs { std.sys.Fs, std.sys.Env, std.sys.Random, ocrepo.Native } fails { Failure } {
+    let start = if req.start.is_empty() { scope.default_ref.clone() } else { req.start.clone() }
+    let ctx = scope.tree.clone()
+    ctx.generated = []
+    let result = octree.apply(ctx,.Preview,creation_input(req,start,true)?,run)
+    let tree = std.json.Value.parse(result.body) ?? fail problem()
+    if result.status != 200 { fail Failure { status: result.status, message: text(tree,"error") } }
+    let source_head = git(scope.source.root,["rev-parse","HEAD"],false,"",run)?.trim()
+    let source_ref = git(scope.source.root,["rev-parse","--symbolic-full-name","HEAD"],false,"",run)?.trim()
+    let claim = std.enc.hex_str(std.sys.Random.bytes(32) ?? fail problem())
+    Record { request: req.clone(), source: scope.directory.clone(), root: scope.source.root.clone(), admin: scope.source.git_dir.clone(),
+        source_head, source_ref, target: text(tree,"path"), target_admin: "", branch: text(tree,"branch"), name: text(tree,"name"),
+        head: "", start, claim, phase: "intent" }
+}
+
+@derive(std.Json)
+priv struct Binding { claim: str, admin: str, head: str }
+
+// TREE only requests setup after verifying the newly registered checkout.
+// Seal its admin directory before TREE can mark bootstrap ready.
+priv fn setup(rec: Record, cmd: octree.Command, run: (octree.Command) -> Option<octree.Output>) -> Option<octree.Output>
+    needs { std.sys.Fs, ocrepo.Native } {
+    if cmd.kind != "setup" { return run(cmd) }
+    let revision = if rec.request.existing.is_empty() { rec.start.clone() } else { "refs/heads/${rec.branch}" }
+    if cmd.root != rec.target || cmd.args.len() != 3 || cmd.args[0].is_empty() ||
+        !cmd.args[1].is_empty() || revision.is_empty() || cmd.args[2] != revision { return .None }
+    let co = ocrepo.bind(cmd.root) ?? return .None
+    if co.common_dir != rec.request.common || co.git_dir == co.common_dir || co.git_dir == rec.admin { return .None }
+    let result = run(cmd) ?? return .None
+    if result.code != 0 { return .Some(result) }
+    if !ocrepo.current(co) { return .None }
+    let path = "${co.git_dir}/openchamber-move"
+    if std.sys.Fs.exists(path) ?? true { return .None }
+    let binding = Binding { claim: rec.claim.clone(), admin: co.git_dir.clone(), head: cmd.args[0].clone() }
+    std.sys.write_text(path,std.json.encode(binding)) ?? return .None
+    .Some(result)
+}
+
+priv fn binding(rec: Record) -> Binding needs { std.sys.Fs, ocrepo.Native } fails { Failure } {
+    let co = ocrepo.bind(rec.target) ?? fail conflict()
+    if co.common_dir != rec.request.common || co.git_dir == co.common_dir || co.git_dir == rec.admin || co.root != rec.target { fail conflict() }
+    let raw = std.sys.Fs.read_text("${co.git_dir}/openchamber-move") ?? fail conflict()
+    let proof: Binding = std.json.decode(raw) ?? fail conflict()
+    if rec.claim.len() != 64 || proof.claim != rec.claim || proof.admin != co.git_dir || proof.head.is_empty() { fail conflict() }
+    proof
+}
+
+priv fn establish(scope: Scope, rec: Record, run: (octree.Command) -> Option<octree.Output>) -> Record
+    needs { std.sys.Fs, std.sys.Env, ocrepo.Native } fails { Failure } {
+    if git(rec.root,["rev-parse","HEAD"],false,"",run)?.trim() != rec.source_head ||
+        git(rec.root,["rev-parse","--symbolic-full-name","HEAD"],false,"",run)?.trim() != rec.source_ref { fail conflict() }
+    if !(std.sys.Fs.exists(rec.target) ?? fail problem()) {
+        let ctx = scope.tree.clone()
+        ctx.generated = []
+        let result = octree.apply(ctx,.Create,creation_input(rec.request,rec.start,false)?) { cmd => setup(rec,cmd,run) }
+        let tree = std.json.Value.parse(result.body) ?? fail problem()
+        if result.status != 200 { fail Failure { status: result.status, message: text(tree,"error") } }
+        if text(tree,"path") != rec.target || text(tree,"branch") != rec.branch { fail conflict() }
+    }
+    let proof = binding(rec)?
+    let next = rec.clone()
+    next.target_admin = proof.admin.clone()
+    next.head = proof.head.clone()
+    next.phase = "created"
+    next
+}
+
+priv fn ready(scope: Scope, rec: Record, run: (octree.Command) -> Option<octree.Output>)
+    needs { std.sys.Fs, std.sys.Env, ocrepo.Native } fails { Failure } {
+    if rec.root != scope.source.root || rec.admin != scope.source.git_dir || rec.source != scope.directory ||
+        rec.target != "${scope.tree.worktree_root}/${rec.name}" { fail denied() }
+    let proof = binding(rec)?
+    if proof.admin != rec.target_admin || proof.head != rec.head { fail conflict() }
+    let ctx = scope.tree.clone()
+    ctx.directory = rec.target.clone()
+    ctx.checkout = ocrepo.bind(rec.target) ?? fail conflict()
+    if ctx.checkout.common_dir != rec.request.common || ctx.checkout.git_dir != rec.target_admin ||
+        ctx.checkout.git_dir == rec.admin || ctx.checkout.root != rec.target { fail conflict() }
+    let result = octree.apply(ctx,.Status,.Null,run)
+    let state = std.json.Value.parse(result.body) ?? fail problem()
+    if result.status != 200 || text(state,"status") != "ready" { fail conflict() }
+    if git(rec.root,["rev-parse","HEAD"],false,"",run)?.trim() != rec.source_head ||
+        git(rec.root,["rev-parse","--symbolic-full-name","HEAD"],false,"",run)?.trim() != rec.source_ref ||
+        git(rec.target,["rev-parse","HEAD"],false,"",run)?.trim() != rec.head ||
+        git(rec.target,["symbolic-ref","HEAD"],false,"",run)?.trim() != "refs/heads/${rec.branch}" { fail conflict() }
+}
+
+priv fn receipt(scope: Scope, rec: Record) -> std.json.Value {
+    let tree = std.json.object()
+    tree.push("name",.Str(rec.name.clone()))
+    tree.push("path",.Str(rec.target.clone()))
+    tree.push("branch",.Str(rec.branch.clone()))
+    if rec.request.existing.is_empty() { tree.push("startRef",.Str(rec.start.clone())) }
+    else { tree.push("existingBranch",.Str(rec.request.existing.clone())) }
+    let result = std.json.object()
+    result.push("worktree",tree.finish())
+    result.push("sessionId",.Str(rec.request.session.clone()))
+    result.push("directory",.Str(rec.directory.clone()))
+    result.push("previousDirectory",.Str(rec.source.clone()))
+    result.push("changesMoved",.Bool(!rec.files.is_empty()))
+    result.push("carried",std.json.Value.parse(std.json.encode(rec.request.paths)) ?? .Null)
+    if !rec.fallback.is_empty() { result.push("startDirectoryFallback",.Str(rec.fallback.clone())) }
+    if !scope.skipped.is_empty() { result.push("untrustedSetupCommandsSkipped",std.json.Value.parse(std.json.encode(scope.skipped)) ?? .Null) }
+    result.finish()
+}
+
+priv fn transfer(scope: Scope, call: occaller.Call, run: (octree.Command) -> Option<octree.Output>) -> std.json.Value
+    needs { std.sys.Fs, std.sys.Env, std.sys.Random, ocrepo.Native } fails { Failure } {
+    let req = request(scope,call)?
+    if !ocdirlock.accepted(scope.journal) || scope.journal == scope.tree.journal || scope.source.common_dir != req.common ||
+        scope.journal == "${scope.tree.journal}.pending" || scope.tree.journal == "${scope.journal}.pending" ||
+        !ocrepo.current(scope.source) || !ocrepo.current(scope.tree.checkout) ||
+        (if std.os.target() is .Windows { !ocdirlock.absolute(scope.directory) } else { std.path.normalize(scope.directory) != scope.directory }) ||
+        (scope.directory != scope.source.root && !scope.directory.starts_with("${scope.source.root}/")) { fail denied() }
+    let current = session_location(scope,call,run)?
+    let rec: Record = if std.sys.Fs.exists(scope.journal) ?? fail problem() {
+        let raw = std.sys.Fs.read_text(scope.journal) ?? fail problem()
+        let prior: Record = std.json.decode(raw) ?? fail problem()
+        if prior.request != req || prior.source != scope.directory || prior.admin != scope.source.git_dir ||
+            prior.root != scope.source.root || prior.target != "${scope.tree.worktree_root}/${prior.name}" { fail conflict() }
+        prior
+    } else {
+        if current != scope.directory { fail denied() }
+        let _ = changes(scope,req,run)?
+        let fresh = intent(scope,req,run)?
+        save(scope.journal,fresh)?
+        fresh
+    }
+    if current != rec.source && (rec.directory.is_empty() || current != rec.directory) { fail conflict() }
+    if rec.phase == "done" {
+        if current != rec.directory { fail conflict() }
+        return receipt(scope,rec)
+    }
+    if rec.phase == "intent" {
+        if current != rec.source { fail conflict() }
+        rec = establish(scope,rec,run)?
+        ready(scope,rec,run)?
+        save(scope.journal,rec)?
+    } else { ready(scope,rec,run)? }
+    if rec.phase == "created" {
+        let start = run(octree.Command { kind: "directory", root: rec.target.clone(), args: [rec.source.clone(),rec.root.clone()] }) ?? fail problem()
+        if start.code != 0 { fail denied() }
+        let folder = std.json.Value.parse(start.out) ?? fail problem()
+        rec.directory = field(folder,"directory").as_str() ?? fail denied()
+        rec.fallback = text(folder,"fallback")
+        if rec.directory != rec.target && rec.directory != "${rec.target}${rec.source[rec.root.len()..rec.source.len()]}" { fail denied() }
+        rec.files = changes(scope,req,run)?
+        for file in rec.files {
+            let args: Vec<str> = ["--literal-pathspecs","ls-tree","-z","HEAD","--",file.path.clone()]
+            if git(rec.root,args,false,"",run)? != git(rec.target,args,false,"",run)? ||
+                !snapshot(rec.target,file.path,run)?.patch.is_empty() || !applies(rec.target,file.patch,run)? { fail conflict() }
+        }
+        rec.phase = "copy"
+        save(scope.journal,rec)?
+    }
+    if rec.phase == "copy" {
+        if current != rec.source { fail conflict() }
+        let log = copies(scope.journal,rec)?
+        for i in 0..rec.files.len() {
+            let file = rec.files[i]
+            if snapshot(rec.root,file.path,run)? != file { fail conflict() }
+            let there = snapshot(rec.target,file.path,run)?
+            if i < log.stamps.len() {
+                if there.patch != file.patch || carried(rec,file.path,run)? != log.stamps[i] { fail conflict() }
+                continue
+            }
+            // Only the one copy in flight when the process died has no stamp.
+            // Any later file that already exists belongs to someone else.
+            if log.started != i + 1 || there.patch != file.patch {
+                if !there.patch.is_empty() || !applies(rec.target,file.patch,run)? { fail conflict() }
+                log.started = i + 1
+                save_copies(scope.journal,log)?
+                carry(rec.target,file,false,run)?
+                if snapshot(rec.target,file.path,run)?.patch != file.patch { fail conflict() }
+            }
+            log.stamps.push(carried(rec,file.path,run)?)
+            save_copies(scope.journal,log)?
+        }
+        rec.phase = "relocate"
+        save(scope.journal,rec)?
+        let _ = try std.sys.Fs.remove("${scope.journal}.copies")
+    }
+    if rec.phase != "relocate" { fail problem() }
+    for file in rec.files {
+        if snapshot(rec.target,file.path,run)?.patch != file.patch { fail conflict() }
+    }
+    if current == rec.source {
+        for file in rec.files { if snapshot(rec.root,file.path,run)? != file { fail conflict() } }
+        let result = run(octree.Command { kind: "relocate", root: rec.target.clone(),
+            args: [req.session.clone(),rec.source.clone(),rec.directory.clone()] }) ?? fail problem()
+        if result.code != 200 { fail problem() }
+    }
+    if session_location(scope,call,run)? != rec.directory { fail conflict() }
+    cleanup(rec,run)?
+    rec.phase = "done"
+    save(scope.journal,rec)?
+    receipt(scope,rec)
+}
+
+priv fn cleanup(rec: Record, run: (octree.Command) -> Option<octree.Output>) fails { Failure } {
+    for file in rec.files {
+        let before = snapshot(rec.root,file.path,run)?
+        if before.patch.is_empty() { continue }
+        if before != file { fail conflict() }
+        carry(rec.root,file,true,run)?
+        if !snapshot(rec.root,file.path,run)?.patch.is_empty() { fail conflict() }
+    }
+}
+
+// Only the host can authenticate an interrupted agent operation. Never enter
+// transfer here: no creation, copying or location write is legal on startup.
+pub fn recover(scope: Scope, raw: str, run: (octree.Command) -> Option<octree.Output>) -> Option<std.json.Value>
+    needs { std.sys.Fs, std.sys.Env, ocrepo.Native } {
+    let rec = std.json.decode<Record>(raw) ?? return .None
+    let req = rec.request
+    if (rec.phase != "relocate" && rec.phase != "done") || rec.directory != rec.target || req.session != scope.session ||
+        req.owner != scope.owner || req.owner != scope.tree.owner || req.owner != scope.tree.live_owner ||
+        req.common != scope.source.common_dir || scope.tree.checkout != scope.source || scope.tree.contributor ||
+        !ocrepo.current(scope.source) || rec.files.len() != req.paths.len() || req.paths.len() > 256 { return .None }
+    ready(scope,rec,run) ?? return .None
+    // Validate the entire batch before touching even the first path. A clean
+    // source is possible after a crash between two reverse applications.
+    for i in 0..rec.files.len() {
+        let file = rec.files[i]
+        if file.patch.is_empty() || file.path != req.paths[i] ||
+            (snapshot(rec.target,file.path,run) ?? return .None) != file { return .None }
+        let before = snapshot(rec.root,file.path,run) ?? return .None
+        if !before.patch.is_empty() && (rec.phase == "done" || before != file) { return .None }
+    }
+    if rec.phase == "relocate" { cleanup(rec,run) ?? return .None }
+    ready(scope,rec,run) ?? return .None
+    .Some(receipt(scope,rec))
+}
+
+pub fn apply(scope: Scope, call: occaller.Call, run: (octree.Command) -> Option<octree.Output>) -> occaller.Outcome
+    needs { std.sys.Fs, std.sys.Env, std.sys.Random, ocrepo.Native } {
+    try { occaller.Outcome.Success(transfer(scope,call,run)?) } catch {
+        Failure { status, message } => .Error(occaller.Failure { status, message })
+    }
+}

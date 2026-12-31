@@ -1,0 +1,114 @@
+namespace core
+
+priv fn speech_preferred(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let language = c.text(c.arg(1))?
+    for i in 0..core.napi.js_len(c.env,input)? {
+        let choice = core.napi.js_at(c.env,input,i)?
+        if !core.napi.js_is(c.env,c.get(choice,"language")?,language)? { continue }
+        let id = c.get(choice,"model")?
+        if !c.sp_yes(c.call(c.arg(2),c.undefined(),[id])?)? { break }
+        let model = c.text(id)?
+        let spec = c.get(c.arg(3),model)?
+        let languages = c.sp_field(spec,"languages")?
+        if !c.sp_yes(languages)? || !c.sp_yes(c.method(languages,"includes",[c.arg(1)])?)? { break }
+        let speaker = c.get(choice,"speakerId")?
+        let n = core.napi.js_f64(c.env,speaker)?
+        if core.napi.js_same(c.env,id,c.arg(4))? && c.text(c.call(c.arg(5),c.undefined(),[speaker])?)?.split("-")[0] != language { break }
+        if model == "kokoro-multi-lang-v1_1" && (if n < 3.0 { "en" } else { "zh" }) != language { break }
+        let speakers = c.get(spec,"speakers")?
+        let count: f64 = if c.sp_yes(speakers)? { core.napi.js_len(c.env,speakers)?.to_f64() } else { match model {
+            "kokoro-multi-lang-v1_1" => 103.0, "kokoro-en-v0_19" => 11.0, "holos-uk-v1" => 3.0, _ => 1.0,
+        } }
+        if n < count { return choice }
+        break
+    }
+    c.undefined()
+}
+priv fn speech_missing(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.arg(0)
+    let model = c.text(id)?
+    let tts = c.sp_yes(c.arg(1))?
+    let states = c.arg(2)
+    let failed = core.napi.js_is(c.env,c.method(states,"get",[id])?,"error")?
+    let manual = tts && (model == "supertonic-3" || model == "qwen3-tts-0.6b" || model.starts_with("piper-"))
+    let kind = if tts { "TTS" } else { "dictation" }
+    let result = c.object()?
+    if failed {
+        let _ = c.method(states,"delete",[id])?
+        let error = c.method(c.arg(3),"get",[id])?
+        let detail = if c.sp_yes(error)? { c.text(c.call(core.napi.js_global(c.env,"String")?,c.undefined(),[error])?)? } else { "Model download failed" }
+        c.set(result,"error",c.string("Failed to download $kind model: $detail")?)?
+        c.set(result,"reasonCode",c.string("model_download_failed")?)?
+    } else if manual {
+        c.set(result,"error",c.string("Install a matching voice in Voice settings.")?)?
+        c.set(result,"reasonCode",c.string("models_missing")?)?
+    } else {
+        let _ = c.call(c.arg(4),c.undefined(),[id])?
+        c.set(result,"error",c.string(if tts { "TTS model is downloading" } else { "Dictation model is downloading" })?)?
+        c.set(result,"reasonCode",c.string("model_download_in_progress")?)?
+    }
+    c.set(result,"retryable",c.boolean(failed || !manual))?
+    result
+}
+priv fn speech_service_status(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    let remote = core.napi.js_is(c.env,c.arg(0),"openai-compatible")?
+    c.set(result,"provider",c.string(if remote { "openai-compatible" } else { "local" })?)?
+    let models = c.arg(2)
+    let voices: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env,c.arg(3))? {
+        let item = core.napi.js_at(c.env,c.arg(3),i)?
+        let id = c.text(c.get(item,"id")?)?
+        if id.starts_with("piper-") || id == "kokoro-en-v0_19" {
+            if !c.sp_yes(c.get(item,"installed")?)? && !c.sp_yes(c.get(item,"downloading")?)? && !c.sp_yes(c.get(item,"downloadError")?)? { continue }
+        }
+        voices.push(item)
+    }
+    let available = remote
+    let reason = "models_missing"
+    let failure = c.undefined()
+    if !remote {
+        for i in 0..core.napi.js_len(c.env,models)? {
+            let item = core.napi.js_at(c.env,models,i)?
+            if !core.napi.js_same(c.env,c.get(item,"id")?,c.arg(1))? { continue }
+            available = c.sp_yes(c.get(item,"installed")?)?
+            if c.sp_yes(c.get(item,"downloading")?)? { reason = "model_download_in_progress" }
+            else if c.sp_yes(c.get(item,"downloadError")?)? { reason = "model_download_failed"; failure = c.get(item,"downloadError")? }
+            break
+        }
+    }
+    c.set(result,"available",c.boolean(available))?
+    if !available {
+        c.set(result,"reasonCode",c.string(reason)?)?
+        if c.sp_yes(failure)? { c.set(result,"error",failure)? }
+    }
+    if !remote { c.set(result,"activeModel",c.arg(1))? }
+    c.set(result,"models",models)?
+    c.set(result,"ttsModels",core.napi.js_list(c.env,voices)?)?
+    result
+}
+priv fn speech_choice(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let model = c.arg(0)
+    let speaker = c.arg(1)
+    let language = c.arg(2)
+    let preferred = c.arg(3)
+    let fallback = c.arg(4)
+    let default_model = c.arg(5)
+    if c.sp_yes(preferred)? {
+        model = c.get(preferred,"model")?
+        speaker = c.get(preferred,"speakerId")?
+    } else if c.sp_yes(fallback)? {
+        let current = if c.sp_absent(speaker)? { c.number(3.0)? } else { speaker }
+        let switch_voice = core.napi.js_same(c.env,fallback,default_model)? && c.text(c.call(c.arg(6),c.undefined(),[current])?)?.split("-")[0] != c.text(language)?
+        if switch_voice || !core.napi.js_same(c.env,fallback,model)? {
+            model = fallback
+            speaker = c.call(c.arg(7),c.undefined(),[model,language])?
+        }
+    }
+    if core.napi.js_same(c.env,model,default_model)? && c.sp_absent(speaker)? { speaker = c.number(3.0)? }
+    let out = c.object()?
+    c.set(out,"modelId",model)?
+    c.set(out,"speakerId",speaker)?
+    out
+}

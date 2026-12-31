@@ -1,0 +1,69 @@
+namespace core
+
+pub fn account_fanout_state(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let tags = c.arg(0)
+    let tag = c.arg(1)
+    let claim = c.arg(2)
+    let tracked = core.napi.js_truthy(c.env, claim)?
+    if tracked && !core.napi.js_truthy(c.env, c.method(tags, "isCurrent", [tag, claim])?)? { return c.null() }
+    let visible = !account_missing(c, c.arg(3))? && core.napi.js_is_true(c.env, c.call(c.arg(3), c.undefined(), [c.arg(4)])?)?
+    let mobile = c.boolean(!visible)
+    let result = c.object()?
+    c.set(result, "mobile", mobile)?
+    c.set(result, "clear", c.method(tags, "clearEntriesForPush", [tag, mobile])?)?
+    if tracked { let _ = c.method(tags, "recordDelivery", [claim, mobile])? }
+    result
+}
+
+pub fn account_fanout_phone(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let payload = c.arg(0)
+    let data = c.get(payload, "data")?
+    let name = c.arg(1)
+    let title = c.arg(2)
+    let tag = c.get(payload, "tag")?
+    let enterprise = core.napi.js_is_true(c.env, c.arg(3))?
+    let content = c.get(payload, "phoneBody")?
+    let kind = c.get(data, "type")?
+    let session = c.get(data, "sessionId")?
+    let has_name = core.napi.js_truthy(c.env, name)?
+    let anonymous = core.napi.js_is(c.env, kind, "pull-request")? ||
+        (core.napi.js_is(c.env, kind, "plugin")? && !core.napi.js_truthy(c.env, session)?)
+    let body = if enterprise || (!has_name && anonymous) { c.string("")? } else if has_name { name } else { c.string("Session")? }
+    let sealed = c.undefined()
+    if !enterprise && core.napi.js_truthy(c.env, content)? {
+        sealed = c.object()?
+        c.set(sealed, "title", if has_name { name } else { title })?
+        c.set(sealed, "body", content)?
+        let url = c.call(c.arg(4), c.undefined(), [])?
+        if core.napi.js_truthy(c.env, url)? { c.set(sealed, "url", url)? }
+    }
+    let result = c.object()?
+    c.set(result, "title", title)?
+    c.set(result, "body", body)?
+    c.set(result, "sealed", sealed)?
+    c.set(result, "badge", c.method(c.arg(5), "countBadge", [tag])?)?
+    c.set(result, "tag", tag)?
+    let info = c.object()?
+    c.set(info, "sessionId", session)?
+    c.set(info, "messageId", c.get(data, "messageId")?)?
+    c.set(info, "tag", tag)?
+    c.set(info, "nid", c.get(payload, "nid")?)?
+    let clear = c.get(payload, "clear")?
+    c.set(info, "clear", if account_missing(c, clear)? { c.undefined() } else { c.method(clear, "join", [c.string(",")?])? })?
+    c.set(result, "data", info)?
+    result
+}
+
+pub fn account_fanout_web(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.arg(0)
+    if core.napi.js_is_true(c.env, c.arg(1))? {
+        let clean = c.call(c.arg(2), c.undefined(), [c.get(result, "data")?])?
+        if c.text(c.get(clean, "url")?)?.starts_with("/?extension=") { c.set(clean, "url", c.string("/")?)? }
+        c.set(result, "title", c.arg(3))?
+        c.set(result, "body", c.string("")?)?
+        c.set(result, "data", clean)?
+    } else if core.napi.js_truthy(c.env, c.arg(4))? {
+        c.set(result, "data", c.call(c.arg(5), c.undefined(), [])?)?
+    }
+    result
+}

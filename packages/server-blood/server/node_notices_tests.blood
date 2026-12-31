@@ -1,0 +1,78 @@
+namespace server
+
+priv const STATUS_PATH: str = "/api/sessions/status?origin=own"
+
+priv layer StatusApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(http.Method.Get,"/api/sessions/status",58)? }
+    fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict { admission(req,config,BrowserSession {}) }
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let paired = node_status_own(req) && node_status_paired(req,config,pages)
+        if paired && hub(req,config).is_none() { return .Reply(problem(401,"Authentication required")) }
+        let nodes = !paired && node_viewer(req,config,false)
+        pages.with_mutex { mut p => http.Outcome.Reply(status_snapshot(mut p,req,config,nodes,paired)) }
+    }
+}
+
+priv fn status_call(path: str, auth: str) -> http.TestReq {
+    let req = http.TestReq.get(path).host("localhost:4321")
+    if auth.is_empty() { req } else { req.bearer(auth) }
+}
+
+test "the owner sees what runs on a paired machine, and a paired hub only this project's own chats" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
+        let config = file_fixture("node-status")?
+        config.managed = true
+        config.server_id = "server-status-identity"
+        config.policy = .Some(occapabilities.PolicyEnv.capture())
+        let store = device_store(config) ?? fail std.NotFound {}
+        let invite = store.issue(ocpairing.Options {})?
+        let key = store.redeem(ocpairing.Redemption { pairingId: invite.id.clone(), secret: invite.secret.clone(),
+            clientKind: "hub", hubServerId: "server-hub-a-identity" })?.clientToken.clone()
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        pages.with_mutex { mut p =>
+            p.connected = true
+            p.places.roots = project_roots(config)
+            for (id,folder) in [("ses_here",config.root.clone()),("ses_away","/another")] {
+                let stream = p.activity.stream()
+                let _ = p.activity.apply_at(stream,id,.None,.Started(5),machine_time())
+                p.places.known.insert(id.clone(),ChatPlace { directory: folder.clone() })
+            }
+            // The machine's answer: its own running chat, and one that another machine claimed first.
+            p.node_events.claims.insert("ses_claimed","0f0f0f0f0f0f")
+            let remote = node_remote(mut p,CREATE_NODE,"/srv/repo","one")
+            let read = remote.activity.begin_remote()
+            p.node_events.remotes.insert(CREATE_NODE.clone(),move remote)
+            let doc = std.json.Value.parse(r#"{"complete":true,"sessions":{"ses_there":{"status":"busy","turnStartedAt":7},"ses_claimed":{"status":"busy"}}}"#) ?? .Null
+            node_status_apply(mut p,CREATE_NODE,"/srv/repo","one",read,doc,["ses_there","ses_claimed"],Set.new(),machine_time())
+        }
+        provide { StatusApp(config,pages) } {
+            let app = http.TestServer.new()?
+            let owner = std.text.from_utf8_lossy(app.call(status_call("/api/sessions/status",TEST_TOKEN)).body)
+            assert owner.contains("ses_there") && owner.contains("ses_here") && !owner.contains("ses_claimed")
+            let paired = app.call(status_call(STATUS_PATH,key))
+            let shown = std.text.from_utf8_lossy(paired.body)
+            assert paired.status == 200 && shown.contains("ses_here") && !shown.contains("ses_away") && !shown.contains("ses_there")
+            assert app.call(status_call(STATUS_PATH,"")).status == 401
+            assert app.call(status_call(STATUS_PATH,"oc_client_${"a".repeat(43)}")).status == 401
+            assert app.call(status_call(STATUS_PATH,key).header("x-opencode-directory","/another")).status == 403
+            assert store.revoke(store.authenticate(key,false)?.client_id)?
+            assert app.call(status_call(STATUS_PATH,key)).status == 401
+        }
+    }
+}
+
+test "a machine's extension event is checked, keyed to the machine and limited" {
+    let p = pages_new()
+    let event = std.json.Value.parse(r#"{"type":"openchamber:guest-service-event","properties":{"guestId":"print-queue","topic":"job","data":{"n":1},"nodeId":"forged"}}"#)?
+    let shown = node_guest_event(mut p,CREATE_NODE,event,0) ?? ""
+    assert shown.contains("openchamber:node-guest-service-event") && shown.contains(CREATE_NODE) && !shown.contains("forged")
+    for bad in [r#"{"properties":{"guestId":"../x","topic":"job","data":1}}"#,r#"{"properties":{"guestId":"a","topic":"","data":1}}"#,"{}"] {
+        assert node_guest_event(mut p,CREATE_NODE,std.json.Value.parse(bad)?,0).is_none()
+    }
+    for _ in 0..NODE_GUEST_EVENTS { let _ = node_guest_event(mut p,CREATE_NODE,event,1) }
+    assert node_guest_event(mut p,CREATE_NODE,event,2).is_none()
+    assert node_guest_event(mut p,CREATE_NODE,event,1000000003).is_some()
+}

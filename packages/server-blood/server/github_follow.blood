@@ -1,0 +1,240 @@
+namespace server
+
+// Keep the last observation inside the successful receipt. A retry can only
+// replay its public result, never start another follow or repeat the merge.
+priv fn hub_follow_key(b: ScmBinding, owner: str, repo: str, number: u64) -> str {
+    fetch_digest("${b.instance}\0${b.accountId}\0${b.repositoryId}\0${b.bindingRevision}\0${std.text.ascii_lower_str(owner)}\0${std.text.ascii_lower_str(repo)}\0$number")
+}
+
+priv fn hub_follow_note(note: std.json.Value, key: str, at: u64, sha: str, waiting: bool, failed: bool) -> str {
+    let obj = hub_part(note,["owner","name","head","base","sha","fromOwner","fromName","number","result","selector"])
+    hub_put(mut obj,"follow",key)
+    obj.push("observed",std.json.Value.from_u64(at))
+    hub_put(mut obj,"observedHead",sha)
+    obj.push("waiting",.Bool(waiting))
+    obj.push("failedChecks",.Bool(failed))
+    obj.finish().encode()
+}
+
+priv fn hub_unfollow(note: std.json.Value) -> str {
+    hub_note(hub_noted(note),change_field(note,"result")).encode()
+}
+
+priv fn hub_follow(mut rows: Vec<HubRow>, index: u64, key: str, note: std.json.Value, now: u64) {
+    let count: u64 = 0
+    for row in mut rows {
+        if row.state != "done" || !row.note.contains("\"follow\"") { continue }
+        let prior = std.json.Value.parse(row.note) ?? continue
+        if field_text(prior,"follow") == key { row.note = hub_unfollow(prior) }
+        else { count += 1 }
+    }
+    let outcome = field_text(change_field(note,"result"),"outcome")
+    if count < 200 && (outcome == "queued" || outcome == "auto-merge" || outcome == "merging") {
+        rows[index].note = hub_follow_note(note,key,now,field_text(note,"sha"),outcome != "merging",false)
+    }
+}
+
+// Explicit and scheduled status reads can race across processes.
+// Only the process committing the new snapshot may announce the transition.
+priv fn hub_observed(config: Access, key: str, summary: std.json.Value, requested: u64) -> Vec<str>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return []
+    defer dir.close_quiet()
+    if !writer_dir(config,dir) || !(result_raw(dir,HUB_LEDGER) ?? "").contains(key) { return [] }
+    let .Some(fd) = hub_ledger_lock(dir) else { return [] }
+    defer std.os.close_quiet(move fd)
+    let (text,rows) = hub_rows_read(dir) ?? return []
+    let state = field_text(summary,"state")
+    if state == "open" {
+        // Dequeue and disable may be separate writes. Do not report the
+        // intermediate disappearance as a removal by somebody else.
+        for row in rows {
+            if row.state != "running" || !row.note.contains(key) { continue }
+            let note = std.json.Value.parse(row.note) ?? continue
+            if field_text(note,"cancelling") == key && !hub_server_gone(dir,field_text(note,"server")) { return [] }
+        }
+    }
+    let events: Vec<str> = []
+    let updated = for row in mut rows {
+        if row.state != "done" || !row.note.contains(key) { continue }
+        let note = std.json.Value.parse(row.note) ?? continue
+        if field_text(note,"follow") != key { continue }
+        if requested < gl_id(note,"observed") && state != "merged" { return [] }
+        if state == "merged" || state == "closed" {
+            events.push(state.clone())
+            row.note = hub_unfollow(note)
+        } else {
+            let waiting = change_field(summary,"isInMergeQueue") == .Bool(true) || !change_field(summary,"autoMergeRequest").is_null()
+            let failed = field_text(change_field(summary,"checks"),"state") == "failure"
+            let head = field_text(summary,"headSha")
+            let previous = change_field(note,"waiting") == .Bool(true)
+            let broken = change_field(note,"failedChecks") == .Bool(true)
+            let changed = head != field_text(note,"observedHead")
+            if previous == waiting && broken == failed && !changed { return [] }
+            if previous && !waiting { events.push("removed") }
+            if failed && (!broken || changed) { events.push("checks-failed") }
+            row.note = hub_follow_note(note,key,requested,head,waiting,failed)
+        }
+        break true
+    } else { false }
+    if !updated || !checkpoint(dir,config,HUB_LEDGER,text,std.json.encode(rows)) { return [] }
+    events
+}
+
+priv fn hub_observe(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, b: ScmBinding,
+    number: u64, doc: std.json.Value, requested: u64) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let repo = change_field(change_field(doc,"data"),"repository")
+    let summary = card_summary(b,number,change_field(repo,"pullRequest"),false) ?? return
+    hub_publish(config,pages,b,number,summary,requested)
+}
+
+priv fn hub_publish(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, b: ScmBinding,
+    number: u64, summary: std.json.Value, requested: u64) needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let events = hub_observed(config,hub_follow_key(b,b.owner,b.repo,number),summary,requested)
+    if events.is_empty() { return }
+    let settings = assist_settings(config) ?? return
+    if change_field(settings,"notifyOnPullRequests") == .Bool(false) || change_field(settings,"nativeNotificationsEnabled") != .Bool(true) { return }
+    let hidden = field_text(settings,"notificationMode") != "always"
+    let body = "${b.owner}/${b.repo}#$number"
+    let digest = std.enc.hex_32(std.crypto.sha256("${b.instance}\n$body"))
+    for event in events {
+        let payload = std.json.object()
+        hub_put(mut payload,"kind","pull-request")
+        hub_put(mut payload,"title",hub_notice_title(field_text(settings,"locale"),event))
+        hub_put(mut payload,"body",body)
+        hub_put(mut payload,"tag","pull-request-${digest[0..16]}-$event")
+        hub_put(mut payload,"itemUrl","https://${b.instance}/${b.owner}/${b.repo}/pull/$number")
+        hub_put(mut payload,"directory",b.directory)
+        payload.push("requireHidden",.Bool(hidden))
+        payload.push("showWhenFocused",.Bool(!hidden))
+        payload.push("desktopNotificationDelivered",.Bool(false))
+        payload.push("desktopStdoutActive",.Bool(false))
+        let frame = "{\"type\":\"openchamber:notification\",\"properties\":${payload.finish().encode()}}"
+        pages.with_mutex { mut p =>
+            if !p.admission.closed && p.merge_notices.len() < 64 { p.merge_notices.push((frame.clone(),hidden)) }
+        }
+    }
+}
+
+// Only the private peer already authorized for this checkout may answer.
+// A response in flight when the account or checkout changes is discarded.
+priv fn hub_poll(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, desk: std.sync.Shared<std.sync.Mutex<HubDesk>>,
+    lease: HubLease, number: u64) -> u64
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let b = lease.grant.binding
+    let q = ScmRequest { method: "GET", path: "/api/source-control/github/references/status", context: b.clone(),
+        number, body: "", idempotencyKey: "" }
+    let request = github_request(b,lease.peer,q) ?? return 60000
+    let requested = machine_time()
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return 60000
+    defer dir.close_quiet()
+    let reply = so_send(lease.grant,dir,config,request.with_max_response_bytes(262144).with_timeout(http.ClientTimeout {
+        total_ms: 5000, connect_ms: 1000, headers_ms: 4000
+    })) ?? return 60000
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return 60000
+    if reply.status != 200 { return std.num.max(60000,hub_pause(reply,doc,requested)) }
+    if !answer_unique(doc) || doc.get_view("errors").is_some() { return 60000 }
+    let data = change_field(doc,"data")
+    let viewer = gl_id(change_field(data,"viewer"),"databaseId")
+    let repo = change_field(data,"repository")
+    if viewer == 0 || lease.grant.providerUserId != "${b.instance}#$viewer" ||
+        field_text(repo,"nameWithOwner") != "${b.owner}/${b.repo}" { return 60000 }
+    let summary = card_summary(b,number,change_field(repo,"pullRequest"),false) ?? return 60000
+    if hub_desk_stopped(desk) || !hub_held(lease.raw,lease.peer,config) || !hub_bound(config,b) { return 60000 }
+    hub_publish(config,pages,b,number,summary,requested)
+    if field_text(change_field(summary,"checks"),"state") == "pending" { 30000 } else { 60000 }
+}
+
+// Re-read the receipts between calls. A cancel or a terminal observation
+// removes interest even if it came from a different server of this profile.
+priv fn hub_next_follow(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, desk: std.sync.Shared<std.sync.Mutex<HubDesk>>,
+    mut due: Map<str,u64>) -> Option<u64>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+    defer dir.close_quiet()
+    if !writer_dir(config,dir) { return .None }
+    let (_,rows) = hub_rows_read(dir)?
+    let now = machine_time()
+    let pending = Map.new<str,u64>()
+    let next = std.u64.MAX
+    let key = ""
+    let number: u64 = 0
+    let chosen = std.json.Value.Null
+    for row in rows {
+        if row.state != "done" || !row.note.contains("\"follow\"") { continue }
+        let note = std.json.Value.parse(row.note) ?? continue
+        let n = gl_id(note,"number")
+        if n == 0 { continue }
+        if !config.scm_fixture && field_text(change_field(note,"selector"),"directory") != config.root { continue }
+        let at = due.lookup(row.key) ?? 0
+        pending.insert(row.key.clone(),at)
+        if at < next {
+            next = at
+            key = row.key.clone()
+            number = n
+            chosen = note
+        }
+    }
+    due = move pending
+    if number == 0 { return .None }
+    if next > now { return .Some(next - now) }
+    if hub_desk_stopped(desk) { return .None }
+    // A disconnected account must not starve other queued merges.
+    due.insert(key.clone(),now + 60000)
+    let .Some((raw,g,peer)) = hub_grant(config,change_field(chosen,"selector")) else { return .Some(0) }
+    let b = g.binding
+    if !g.writable || field_text(chosen,"follow") != hub_follow_key(b,b.owner,b.repo,number) ||
+        !hub_bound(config,b) || !hub_held(raw,peer,config) { return .Some(0) }
+    let interval = hub_poll(config,pages,desk,HubLease { raw, grant: g, peer },number)
+    due.insert(key,machine_time() + interval)
+    .Some(0)
+}
+
+priv fn hub_follow_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, desk: std.sync.Shared<std.sync.Mutex<HubDesk>>,
+    changes: std.sync.Channel<u8>)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let due = Map.new<str,u64>()
+    while !hub_desk_stopped(desk) {
+        let .Some(delay) = hub_next_follow(so_scope(config),pages,desk,mut due) else {
+            let _ = changes.recv() ?? break
+            continue
+        }
+        if delay == 0 { continue }
+        // Check the wall deadline after clock changes without re-reading
+        // the ledger on each wake. A new receipt interrupts the wait.
+        let until = machine_time() + std.num.min(delay,60000)
+        loop {
+            let now = machine_time()
+            if now >= until { break }
+            match move changes.recv_timeout(std.num.min(until - now,1000) * 1000000) {
+                .Err(.Timeout) => (),
+                .Ok(_) => break,
+                _ => return,
+            }
+        }
+    }
+}
+
+priv fn hub_notice_title(locale: str, event: str) -> str {
+    let titles: Vec<str> = match locale {
+        "uk" => ["Pull request злито","Pull request закрито","Pull request більше не очікує злиття","Перевірки pull request не пройдено"],
+        "de" => ["Pull Request gemergt","Pull Request geschlossen","Pull Request wartet nicht mehr auf den Merge","Pull-Request-Prüfungen fehlgeschlagen"],
+        "fr" => ["Pull request fusionnée","Pull request fermée","La pull request n'attend plus la fusion","Échec des vérifications de la pull request"],
+        "nl" => ["Pull request gemergd","Pull request gesloten","Pull request wacht niet meer op mergen","Controles van pull request mislukt"],
+        "es" => ["Pull request fusionada","Pull request cerrada","La pull request ya no espera la fusión","Comprobaciones de la pull request fallidas"],
+        "ja" => ["プルリクエストがマージされました","プルリクエストがクローズされました","プルリクエストのマージ待機が解除されました","プルリクエストのチェックが失敗しました"],
+        "pt-BR" => ["Pull request mesclada","Pull request fechada","A pull request não está mais aguardando merge","As verificações da pull request falharam"],
+        "ko" => ["풀 리퀘스트가 병합되었습니다","풀 리퀘스트가 닫혔습니다","풀 리퀘스트가 더 이상 병합을 기다리지 않습니다","풀 리퀘스트 검사 실패"],
+        "pl" => ["Pull request scalony","Pull request zamknięty","Pull request nie oczekuje już na scalenie","Kontrole pull requesta nie powiodły się"],
+        "zh-CN" => ["拉取请求已合并","拉取请求已关闭","拉取请求不再等待合并","拉取请求检查失败"],
+        "zh-TW" => ["提取請求已合併","提取請求已關閉","提取請求不再等待合併","提取請求檢查失敗"],
+        "tr" => ["Çekme isteği birleştirildi","Çekme isteği kapatıldı","Çekme isteği artık birleştirme beklemiyor","Çekme isteği denetimleri başarısız oldu"],
+        "ar" => ["تم دمج طلب السحب","تم إغلاق طلب السحب","لم يعد طلب السحب ينتظر الدمج","فشلت فحوصات طلب السحب"],
+        "he" => ["בקשת המשיכה מוזגה","בקשת המשיכה נסגרה","בקשת המשיכה כבר לא ממתינה למיזוג","בדיקות בקשת המשיכה נכשלו"],
+        "it" => ["Pull request unita","Pull request chiusa","La pull request non attende più il merge","Controlli della pull request non superati"],
+        "gl" => ["Pull request fusionada","Pull request pechada","A pull request xa non agarda a fusión","Fallaron as comprobacións da pull request"],
+        _ => ["Pull request merged","Pull request closed","Pull request no longer waiting to merge","Pull request checks failed"],
+    }
+    let index: u64 = match event { "merged" => 0, "closed" => 1, "removed" => 2, _ => 3 }
+    titles[index].clone()
+}

@@ -1,0 +1,17 @@
+namespace core
+
+pub fn account_host_claim(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let claim = c.arg(0)
+    if !core.napi.js_truthy(c.env, claim)? || core.napi.js_same(c.env, c.get(claim, "instance")?, c.arg(1))? { return c.null() }
+    let now = c.call(c.arg(3), c.undefined(), [])?
+    if core.napi.js_f64(c.env, now)? - transfer_number(c, claim, "refreshedAt")? >= 90000.0 { return c.null() }
+    let host = c.get(claim, "host")?
+    let pid = c.get(claim, "pid")?
+    if core.napi.js_same(c.env, host, c.null())? || core.napi.js_same(c.env, host, c.arg(2))? {
+        if !core.napi.js_truthy(c.env, c.call(c.arg(4), c.undefined(), [pid])?)? { return c.null() }
+    }
+    let out = c.object()?
+    c.set(out, "pid", pid)?
+    c.set(out, "host", host)?
+    out
+}

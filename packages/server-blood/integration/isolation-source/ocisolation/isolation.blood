@@ -1,0 +1,5 @@
+namespace ocisolation
+
+pub shareable extern service Wire {
+    fn check(key: [u8]) -> i32 = "ociso_check"
+}

@@ -1,0 +1,44 @@
+namespace ocanswers
+
+priv fn directory(root: str) -> Option<str> needs { std.sys.Fs } {
+    let path = std.path.join(root, "secrets")
+    if !(std.sys.Fs.exists(path) ?? return .None) {
+        std.sys.Fs.create_dir_mode(path, 0o700) ?? return .None
+    }
+    let info = std.sys.Fs.lstat(path) ?? return .None
+    if !(info.kind is .Dir) || !ocdirlock.private_at(path, info, 0o777, 0o700) { return .None }
+    .Some(move path)
+}
+
+// The host supplies a fresh random basename and owns cleanup on cancellation.
+pub fn write_secret(root: str, name: str, value: str) -> Option<str> needs { std.sys.Fs } {
+    if name.len() < 32 || name.len() > 128 || trim(value).is_empty() || units(value) > 16000 { return .None }
+    for c in name.chars() {
+        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c == '-') { return .None }
+    }
+    let path = std.path.join(directory(root)?, name)
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o600) ?? return .None
+    let result = try std.sys.Fs.write_all(fd, std.bytes.of_str(value))
+    let closed = try std.sys.Fs.close(move fd)
+    if result.is_err() || closed.is_err() {
+        std.sys.Fs.remove(path) ?? ()
+        return .None
+    }
+    .Some(move path)
+}
+
+pub fn sweep(root: str, now_ms: u64) -> bool needs { std.sys.Fs } {
+    let .Some(dir) = directory(root) else { return false }
+    let entries = std.sys.Fs.list(dir) ?? return false
+    let clean = true
+    for entry in entries {
+        let path = std.path.join(dir, entry.name)
+        let info = std.sys.Fs.lstat(path) ?? { clean = false; continue }
+        if !(info.kind is .File) { continue }
+        let modified = std.num.max(info.modified.ns, 0).to_u64() / 1000000
+        if modified + 86400000 < now_ms {
+            std.sys.Fs.remove(path) ?? { clean = false }
+        }
+    }
+    clean
+}

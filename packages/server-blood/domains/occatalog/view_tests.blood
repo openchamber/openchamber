@@ -1,0 +1,50 @@
+namespace occatalog
+
+priv const MODEL: str = r#"{"id":"m","modelID":"api-m","providerID":"p","name":"M","package":"@ai-sdk/openai","settings":{"apiKey":"SECRET"},"headers":{"x":"SECRET"},"status":"active","enabled":true,"time":{"released":1},"limit":{"context":1e3,"output":2},"capabilities":{"tools":true,"input":["text"],"output":["text"],"other":"SECRET"},"variants":[{"id":"high","settings":{"k":"SECRET"}}],"cost":[{"tier":{"type":"context","size":200000},"input":1.5,"output":2,"cache":{"read":0,"write":0}}],"experimental":{"speed":{"base":"m","id":"m-fast","faster":true},"x":"SECRET"}}"#
+
+priv fn shown(view: View, data: str) -> str {
+    let answer = "{\"location\":{\"directory\":\"/w\",\"project\":{\"id\":\"SECRET\"}},\"data\":$data}"
+    let .Some(out) = project(view, std.bytes.of_str(answer)) else { return "refused" }
+    out.to_str() ?? "broken"
+}
+
+test "a model keeps the shown fields and drops keys, headers and settings" {
+    let out = shown(.Models, "[$MODEL]")
+    assert !out.contains("SECRET")
+    assert out == r#"{"location":{"directory":"/w"},"data":[{"id":"m","modelID":"api-m","providerID":"p","name":"M","package":"@ai-sdk/openai","status":"active","enabled":true,"time":{"released":1},"limit":{"context":1e3,"output":2},"capabilities":{"tools":true,"input":["text"],"output":["text"]},"variants":[{"id":"high"}],"cost":[{"tier":{"type":"context","size":200000},"input":1.5,"output":2,"cache":{"read":0,"write":0}}],"experimental":{"speed":{"base":"m","id":"m-fast","faster":true}}}]}"#
+    assert shown(.Default, "null") == r#"{"location":{"directory":"/w"},"data":null}"#
+    assert shown(.Default, MODEL).starts_with(r#"{"location":{"directory":"/w"},"data":{"id":"m","modelID""#)
+}
+
+test "a provider package that is a path or an address becomes empty" {
+    for (name, kept) in [("@ai-sdk/openai", true), ("aisdk:@ai-sdk/openai", true), ("a.b_c-1/d/e", true), ("file:///home/me", false),
+        ("/abs", false), ("a//b", false), ("a/", false), ("https://h/x?key=1", false), ("a b", false), ("@", false), ("", false)] {
+        let out = shown(.Provider, "{\"id\":\"p\",\"name\":\"P\",\"activation\":\"auto\",\"package\":\"$name\"}")
+        let want = if kept { name.clone() } else { "" }
+        assert out == "{\"location\":{\"directory\":\"/w\"},\"data\":{\"id\":\"p\",\"name\":\"P\",\"activation\":\"auto\",\"package\":\"$want\"}}"
+    }
+}
+
+test "another shape is refused whole" {
+    assert shown(.Models, "[$MODEL,{}]") == "refused"
+    assert shown(.Models, MODEL) == "refused"
+    assert shown(.Providers, "null") == "refused"
+    assert shown(.Default, MODEL.replace("\"released\":1", "\"released\":1e999")) == "refused"
+    assert shown(.Default, MODEL.replace("\"enabled\":true", "\"enabled\":1")) == "refused"
+    assert project(.Default, std.bytes.of_str("{\"data\":null}")).is_none()
+    assert project(.Models, std.bytes.of_str("<html>")).is_none()
+}
+
+priv fn listed(raw: str) -> str {
+    let .Some(out) = metadata(std.bytes.of_str(raw)) else { return "refused" }
+    out.to_str() ?? "broken"
+}
+
+test "models.dev keeps the fields the browser reads and skips broken rows" {
+    assert listed(r#"{"openai":{"id":"openai","env":["K"],"models":{"gpt-5":{"id":"gpt-5","open_weights":false,"cost":{"input":1.25},"provider":{"npm":"x"},"name":null}}},"bad":"x","empty":{"id":"e"},"odd":{"id":3,"models":{"bad":3}}}"#) ==
+        r#"{"openai":{"id":"openai","models":{"gpt-5":{"id":"gpt-5","name":null,"cost":{"input":1.25}}}},"odd":{"models":{}}}"#
+    assert listed("[]") == "{}"
+    assert listed("null") == "refused"
+    assert listed("\"x\"") == "refused"
+    assert listed("{") == "refused"
+}

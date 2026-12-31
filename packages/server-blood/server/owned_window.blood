@@ -1,0 +1,202 @@
+namespace server
+
+priv fn owned_runtime_binding() -> Option<oclivemembers.Binding> needs { ocruntimebinding.Wire } {
+    ocruntimebinding.current()
+}
+
+priv fn window_candidate(req:http.Request, fields:http.ClientHeaders) -> bool needs { ochandoff.Channel } {
+    ((req.route_id == 411 || req.route_id == 310) && req.method() == http.Method.Get ||
+        req.route_id == 415 && req.method() == http.Method.Put ||
+        req.route_id == 405 && req.method() == http.Method.Delete ||
+        ((ACCOUNT_IMAGE && (req.route_id == 647 || req.route_id == 28)) || req.route_id == 182 || req.route_id == 413) && req.method() == http.Method.Post) && ochandoff.has_binding() &&
+        ochandoff.has_managed_host() && ochandoff.may_unlock() && ochandoff.has_membership() &&
+        (fields.get("authorization") ?? "").starts_with("Bearer oc_client_")
+}
+
+priv struct WindowRead {
+    target: ocauthority.Scope,
+    dispatch: str,
+    fingerprint: str,
+    generation: str,
+    unlocked: u64,
+    revision: u64,
+    sessions: Vec<SessionWitness>,
+    raw: str,
+    store: str,
+    lease: ocauthority.Lease,
+}
+
+priv fn window_record(target:ocauthority.Scope, dispatch:str, revision:u64) -> ocevidencesource.Record {
+    let policy = ocpolicy.Evidence { scope:target.clone(),settings:.Allowed,trust:.Allowed,isolation:.Allowed,membership:.Allowed }
+    ocevidencesource.Record { policy,dispatch:dispatch.clone(),revision }
+}
+
+priv fn window_event(row:ocevidencesource.Record) -> ocwindowissuer.Event {
+    if row.policy.scope.action == "lead.poolDetails" {
+        return ocwindowissuer.Event { policy:row.policy.clone(),dispatch:row.dispatch.clone(),origin:.Window,resource:.Collection,
+            method:"POST",route:"/api/openchamber/control" }
+    }
+    ocwindowissuer.Event { policy:row.policy.clone(),dispatch:row.dispatch.clone(),origin:.Window,resource:.Collection,
+        method:"GET",route:"/api/extension-waits" }
+}
+
+priv fn window_retire(mut host:OwnedHost, target:ocauthority.Scope) -> bool needs { std.sys.Fs } {
+    host.active_window = ""
+    if !host.window_issuer[0].revoke(target) { host.policy_cursor.retired = true; return false }
+    policy_step(mut host.policy_cursor)
+}
+
+priv fn window_begin(config:Access, mut host:OwnedHost, meta:http.RequestMeta, req:http.Request) -> Option<WindowRead>
+    needs { CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire, ocsessionmembership.Wire,
+        ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    if req.route_id != 310 && req.route_id != 182 { return .None }
+    if !host.active_window.is_empty() || host.policy_cursor.retired { return .None }
+    let fields = request_headers(req)?
+    if !window_candidate(req,fields) || meta.cancelled || meta.request_id == 0 || meta.route_id != req.route_id ||
+        meta.match_status != 200 || req.match_status != 200 || !parameters(req)?.is_empty() ||
+        !local(fields,config,req.route_id,std.text.from_utf8_slice(req.path()) ?? "") ||
+        fields.get("upgrade").is_some() || fields.get("cookie").is_some() { return .None }
+    let parts = fields.get("authorization")?.split(" ")
+    if parts.len() != 2 || parts[1].len() > 256 || authorized(fields,config.token) { return .None }
+    let bearer = parts[1]
+    let generation = ochandoff.generation()
+    let unlocked = owned_unlocked_revision()?
+    let project = owned_project(config)?
+    provide { OwnedUnlocked, OwnedAccountSource(config.profile.path), OwnedAccountPolicy(config) } {
+        let principal = provide { oclivemembers.Adapter } { ocprincipal.resolve(config.profile.path,bearer) }?
+        let id = ocpolicy.identity(principal)?
+        if !id.space.is_empty() || generation.is_empty() { return .None }
+        let target = ocauthority.Scope { owner:id.owner.clone(),machine:id.machine.clone(),runtime:id.runtime.clone(),
+            device:id.device.clone(),space:"",project:project.clone(),directory:config.root.clone(),session:"",model:"",action:"wait.list" }
+        if req.route_id == 182 {
+            let data = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? return .None)
+            if !answer_unique(data) || field_text(data,"action") != "lead.poolDetails" { return .None }
+            let input = data.get("input") ?? return .None
+            if !input.is_object() || input.get_view("target").is_some() || input.get_view("directory").is_some() ||
+                input.get_view("projectId").is_some() ||
+                data.get_view("contextDirectory").is_some() && field_text(data,"contextDirectory") != config.root { return .None }
+            target.session = field_text(input,"sessionId")
+            target.action = "lead.poolDetails"
+            if !lead_id(target.session) || input.get_view("artifactId").is_some() { return .None }
+        }
+        let dispatch = std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)
+        let fingerprint = dispatch_fingerprint(req,dispatch)
+        let _ = policy_capture(config,mut host.policy_cursor,target,generation)?
+        if !policy_step(mut host.policy_cursor) { return .None }
+        let revision = host.policy_cursor.revision
+        let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+        defer dir.close_quiet()
+        if !writer_dir(config,dir) { return .None }
+        let sessions: Vec<SessionWitness> = []
+        let raw = ""
+        let store = ""
+        if req.route_id == 182 {
+            raw = lead_projection(target.session)?
+            store = store_pin(config)?
+        } else {
+            raw = result_raw(dir,NATIVE_WAITS)?
+            if !answer_unique(std.json.Value.parse(raw) ?? return .None) { return .None }
+            let file = std.json.decode<OwnedWaitFile>(raw) ?? return .None
+            if !waits_bound(file,target) { return .None }
+            let journal = ocwait.Journal.decode(project,file.journal)?
+            for item in journal.pending() {
+                if item.directory != config.root || sessions.len() >= 32 { return .None }
+                let exact = target.clone()
+                exact.session = item.session.clone()
+                sessions.push(session_witness(exact,generation)?)
+            }
+        }
+        let row = window_record(target,dispatch,revision)
+        let event = window_event(row)
+        if policy_capture(config,mut host.policy_cursor,target,generation) != .Some(revision) ||
+            owned_unlocked_revision() != .Some(unlocked) || std.tasks.scope_cancelled() { return .None }
+        for witness in sessions { if !session_still_current(witness) { return .None } }
+        let pins = config.supervised?
+        let registry = private_directory("${pins.base.path}/runtime")
+        if registry.path.is_empty() || !ochandoff.live() { return .None }
+        if host.window_issuer.is_empty() { host.window_issuer.push(ocissuer.open(registry.path)?) }
+        provide { ocevidencesource.Records([row.clone()]) } {
+            let bound = ocevidencesource.bind(row,event)?
+            provide { issuer_bridge_core(IssuerBridgeBatch { event }), ocevidencesource.Current(.Some([bound])),ocwindowissuer.Account(config.profile.path,bearer) } {
+                if host.window_issuer[0].refresh(target) != .Allowed { return .None }
+                host.active_window = dispatch.clone()
+                let .Ok(lease) = ocauthority.admit_snapshot(target,host.window_issuer[0].lookup(target)) else {
+                    let _ = window_retire(mut host,target)
+                    return .None
+                }
+                return .Some(WindowRead { target,dispatch,fingerprint,generation,unlocked,revision,sessions,raw,store,lease })
+            }
+        }
+    }
+}
+
+// A fresh projection for the original lease. Never call refresh on resume.
+priv fn window_resume(config:Access, mut host:OwnedHost, req:http.Request, read:WindowRead) -> bool
+    needs { CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire, ocsessionmembership.Wire,
+        ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let target = read.target
+    if host.active_window != read.dispatch || std.tasks.scope_cancelled() ||
+        dispatch_fingerprint(req,read.dispatch) != read.fingerprint ||
+        policy_capture(config,mut host.policy_cursor,target,read.generation) != .Some(read.revision) ||
+        owned_unlocked_revision() != .Some(read.unlocked) { return false }
+    let .Some(fields) = request_headers(req) else { return false }
+    if !window_candidate(req,fields) { return false }
+    let parts = (fields.get("authorization") ?? "").split(" ")
+    if parts.len() != 2 { return false }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    if !writer_dir(config,dir) { return false }
+    if req.route_id == 182 {
+        if store_pin(config) != .Some(read.store.clone()) || lead_projection(target.session) != .Some(read.raw.clone()) { return false }
+    } else if result_raw(dir,NATIVE_WAITS) != .Some(read.raw.clone()) { return false }
+    let row = window_record(target,read.dispatch,read.revision)
+    let event = window_event(row)
+    provide { OwnedUnlocked, OwnedAccountSource(config.profile.path), OwnedAccountPolicy(config),
+        ocevidencesource.Records([row.clone()]) } {
+        let bound = ocevidencesource.bind(row,event) ?? return false
+        provide { issuer_bridge_core(IssuerBridgeBatch { event }), ocevidencesource.Current(.Some([bound])),
+            ocwindowissuer.Account(config.profile.path,parts[1]) } {
+            if ocauthority.current_snapshot(read.lease,target,host.window_issuer[0].lookup(target)) != .Allowed { return false }
+        }
+    }
+    if policy_capture(config,mut host.policy_cursor,target,read.generation) != .Some(read.revision) { return false }
+    for witness in read.sessions { if !session_still_current(witness) { return false } }
+    owned_unlocked_revision() == .Some(read.unlocked) && !std.tasks.scope_cancelled() && ochandoff.live()
+}
+
+priv fn window_render(read:WindowRead) -> Option<http.Response> needs { std.sys.Clock } {
+    let file = std.json.decode<OwnedWaitFile>(read.raw) ?? return .None
+    let journal = ocwait.Journal.decode(read.target.project,file.journal)?
+    let scope = ocdispatch.Scope { caller:.Human,session:"",project:read.target.project.clone(),
+        directory:read.target.directory.clone(),allowed:true,now:machine_time() }
+    let reply = journal.apply(scope,.GetWaits,.Null,ocwait.Context {})
+    if reply.status != 200 { return .None }
+    .Some(json(reply.status,reply.json.clone()))
+}
+
+priv fn window_waits(config:Access, writer:std.sync.Shared<std.sync.Mutex<OwnedHost>>, meta:http.RequestMeta, req:http.Request)
+    -> Option<http.Response> needs { ocorchestrator.Native, ocsquad.Files, CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
+        ocsessionmembership.Wire, ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let prepared = writer.with_mutex { mut host =>
+        let candidate = window_begin(config,mut host,meta,req)
+        // Even a refused observation may have pinned both sources. A grant
+        // cannot leave this section until its exact release is acknowledged.
+        if !ochandoff.release_policy() {
+            if candidate is .Some(issued) { let _ = window_retire(mut host,issued.target) }
+            host.policy_cursor.retired = true
+            return Option<WindowRead>.None
+        }
+        move candidate
+    }
+    let read = prepared?
+    let response = if req.route_id == 182 { human_render(config,read,req) } else { window_render(read) }
+    let current = writer.with_mutex { mut host =>
+        let valid = window_resume(config,mut host,req,read)
+        let retired = window_retire(mut host,read.target)
+        let released = ochandoff.release_policy()
+        if !released { host.policy_cursor.retired = true }
+        retired && released && valid && !std.tasks.scope_cancelled()
+    }
+    if !current { return .None }
+    move response
+}

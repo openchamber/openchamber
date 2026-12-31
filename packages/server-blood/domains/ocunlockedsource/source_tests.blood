@@ -1,0 +1,15 @@
+namespace ocunlockedsource
+
+test "a missing runtime binding leaves every account projection unavailable" {
+    provide { Wire, ocruntimebinding.Wire } {
+        assert ocruntimebinding.current().is_none()
+        assert ocruntimebinding.membership().is_none()
+        assert !ocruntimebinding.matches("", "")
+        assert revision().is_none()
+        assert refresh_scope().is_none()
+        assert active_api().is_none()
+        assert members("account").is_none()
+        assert wait_owner("generation").is_none()
+        assert schedule_owner("generation").is_none()
+    }
+}

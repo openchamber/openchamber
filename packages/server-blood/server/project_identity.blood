@@ -1,0 +1,16 @@
+namespace server
+
+// Web answers from its reconciled registry. This server only reads that
+// registry for the pinned project. The registry owner probes and migrates.
+priv fn project_identity_request(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !repo_live(config,meta,pages) || !request_header(req,config) { return problem(403,"Project not authorized") }
+    let project = ""
+    std.enc.push_percent_decode(mut project,req.param(0) ?? "") ?? return problem(400,"Invalid project")
+    if req.query().len != 0 { return problem(400,"Invalid query") }
+    if project != ocknowledge.project_id(config.root) { return problem(403,"Project not authorized") }
+    let view = ocknowledge.identity_view(config.profile.path,project) ?? return problem(503,"Project identity unavailable")
+    if !repo_live(config,meta,pages) { return problem(403,"Project not authorized") }
+    json(200,move view)
+}

@@ -1,0 +1,353 @@
+namespace ocquota
+
+// The host supplies opaque, stable identities, never credential values.
+pub struct Identity {
+    pub selection: str = "",
+    pub token_id: u64 = 0,
+    pub fingerprint: u64 = 0,
+    pub account: str = "",
+    pub source: str = "",
+    pub plan: str = "",
+    // Which choice of login this request belongs to, from `choose`.
+    pub turn: u64 = 0,
+}
+
+pub struct Request {
+    pub ticket: u64,
+    pub adapter: Adapter,
+    priv identity: Identity,
+}
+
+pub enum Step { Fetch(Request), Join(u64), Done(Reply) }
+
+// Only normalized data from a trusted adapter, never a provider's raw response.
+pub struct Sample {
+    pub windows: std.json.Value,
+    pub models: Option<std.json.Value> = .None,
+    pub name: str = "",
+    pub plan: str = "",
+    pub account: str = "",
+    pub source: str = "",
+}
+
+@derive(Copy)
+pub enum Login { OpenCode, ClaudeCode, Unspecified }
+
+pub enum Response {
+    Success(Sample),
+    Missing,
+    Failed(str),
+    Timeout,
+    RateLimited(Option<u64>),
+    Renewable,
+    LoginExpired(Login),
+    Malformed(str),
+    Route { status: u16, code: str, message: str },
+}
+
+priv struct Cached {
+    priv fingerprint: u64,
+    priv sample: Sample,
+    priv at: u64,
+}
+
+priv enum Payload { None, Usage(Sample), Renewable(Identity), Expired(Login) }
+
+priv fn result(a: Adapter, at: u64, selection: str, configured: bool, error: str, data: Payload) -> Reply {
+    let obj = std.json.object()
+    obj.push("providerId", .Str(a.id.clone()))
+    obj.push("ok", .Bool(error.is_empty()))
+    obj.push("configured", .Bool(configured))
+    obj.push("fetchedAt", std.json.Value.from_u64(at))
+    if !error.is_empty() { obj.push("error", .Str(error.clone())) }
+    if a.id == "claude" && !selection.is_empty() { obj.push("selection", .Str(selection.clone())) }
+    let name = a.name.clone()
+    if data is .Usage(s) {
+        let usage = std.json.object()
+        usage.push("windows", s.windows)
+        if s.models is .Some(models) { usage.push("models", models) }
+        obj.push("usage", usage.finish())
+        if !s.name.is_empty() && a.guest.is_none() { name = s.name.clone() }
+        if !s.plan.is_empty() { obj.push("planLabel", .Str(s.plan.clone())) }
+        if !s.account.is_empty() { obj.push("accountLabel", .Str(s.account.clone())) }
+        if !s.source.is_empty() { obj.push("accountSource", .Str(s.source.clone())) }
+    } else {
+        obj.push("usage", .Null)
+        if data is .Renewable(identity) {
+            if !identity.plan.is_empty() { obj.push("planLabel", .Str(identity.plan.clone())) }
+            if !identity.account.is_empty() { obj.push("accountLabel", .Str(identity.account.clone())) }
+            if !identity.source.is_empty() { obj.push("accountSource", .Str(identity.source.clone())) }
+        }
+        if data is .Expired(login) {
+            match login {
+                .OpenCode => obj.push("loginExpired", .Str("opencode")),
+                .ClaudeCode => {
+                    obj.push("accountSource", .Str("claude-code"))
+                    obj.push("loginExpired", .Str("claude-code"))
+                },
+                .Unspecified => {},
+            }
+        }
+    }
+    obj.push("providerName", .Str(name))
+    Reply { body: std.json.encode(obj.finish()) }
+}
+
+// Stateless balance adapters share the same result shape across both routes.
+pub fn local_sample(a: Adapter, at: u64, response: Response) -> Reply {
+    match response {
+        .Success(sample) => result(a, at, "", true, "", .Usage(sample.clone())),
+        .Missing => result(a, at, "", false, "Not configured", .None),
+        // An empty reason would read as success without usage.
+        .Failed(reason) => result(a, at, "", true, if reason.is_empty() { "Request failed" } else { reason }, .None),
+        .Timeout => result(a, at, "", true, "Request timed out", .None),
+        .RateLimited(_) => result(a, at, "", true, "API error: 429", .None),
+        _ => result(a, at, "", true, "Request failed", .None),
+    }
+}
+
+// A provider may return an email or a workspace name. Neither agent transport
+// may expose that label, including when it joins a UI-initiated read.
+priv fn agent_sample(row: Reply) -> Option<str> {
+    let doc = std.json.Value.parse(row.body) ?? return .None
+    let .Object { keys, .. } = doc else { return .None }
+    let safe = std.json.object()
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        if key != "accountLabel" { safe.push(key, doc.get(key) ?? .Null) }
+    }
+    .Some(safe.finish().encode())
+}
+
+pub fn local_usage(known: Vec<Adapter>, id: str, discovery: Discovery, now: u64, samples: Map<str, Reply>) -> Reply {
+    let rows: Vec<str> = []
+    let missing: Vec<str> = []
+    for a in known {
+        if !id.is_empty() && id != a.id { continue }
+        if discovery is .Ready(snapshot) {
+            if !configured(a, snapshot) {
+                if id.is_empty() { missing.push(a.id.clone()) }
+                else { rows.push(result(a, now, "", false, "Not configured", .None).body.clone()) }
+                continue
+            }
+        }
+        if samples.get_view(a.id) is .Some(row) && agent_sample(row) is .Some(safe) {
+            rows.push(safe)
+        } else { rows.push(result(a, now, "", true, "Usage is not available on this server", .None).body.clone()) }
+    }
+    let body = "{\"providers\":[${std.text.join(rows, ",")}]"
+    if id.is_empty() {
+        if discovery is .Failed(_) {
+            body.push(",\"listError\":\"Could not read which providers are configured (Failed to list quota providers), so every provider was asked\"")
+        } else { body.push(",\"notConfigured\":${std.json.encode(missing)}") }
+    }
+    body.push("}")
+    Reply { body }
+}
+
+priv fn route(status: u16, code: str, message: str) -> Reply {
+    Reply { status, body: "{\"code\":${std.json.encode(code)},\"error\":${std.json.encode(message)}}" }
+}
+
+priv fn limited(r: Registry, a: Adapter, identity: Identity, now: u64, expired: bool) -> Reply {
+    let error = if expired { "Claude access token expired. Send a Claude message to renew it." } else { "" }
+    if a.id == "claude" {
+        if r.cached is .Some(c) {
+            if identity.fingerprint != 0 && c.fingerprint == identity.fingerprint {
+                let s = c.sample.clone()
+                s.account = identity.account.clone()
+                s.source = identity.source.clone()
+                if !identity.plan.is_empty() { s.plan = identity.plan.clone() }
+                return result(a, c.at, identity.selection, true, error, .Usage(s))
+            }
+        }
+        if expired { return result(a, now, identity.selection, true, error, .Renewable(identity.clone())) }
+        error = "Rate limited. Retrying soon."
+    } else { error = "API error: 429" }
+    result(a, now, identity.selection, true, error, .None)
+}
+
+pub fn Registry.cooldown(r: Registry, id: str, token_id: u64, now: u64) -> Option<u64> {
+    let .Some(until) = r.delays.lookup("$id:$token_id") else { return .None }
+    if now < until { .Some(until) } else { .None }
+}
+
+pub fn Registry.forget_claude(mut r: Registry) {
+    r.cached = .None
+    r.latest = 0
+    let remove: Vec<str> = []
+    for key in r.delays.keys_view() {
+        if key.starts_with("claude:") { remove.push(key.clone()) }
+    }
+    for key in remove { let _ = r.delays.shift_remove(key) }
+}
+
+// Shared by compact and expanded reads. The transport parses Retry-After to epoch ms.
+pub fn Registry.throttle(mut r: Registry, id: str, token_id: u64, reported: Option<u64>, now: u64) {
+    if token_id == 0 || (id != "claude" && id != "codex") { return }
+    let key = "$id:$token_id"
+    let _ = r.delays.shift_remove(key)
+    let fallback: u64 = if id == "claude" { 300000 } else { 15000 }
+    let until = reported ?? (now + fallback)
+    if id == "claude" { until = std.num.min(until, now + 3600000) }
+    if until <= now { return }
+    if r.delays.len() >= 256 {
+        let oldest = r.delays.keys_view()[0].clone()
+        let _ = r.delays.shift_remove(oldest)
+    }
+    r.delays.insert(key, until)
+}
+
+/// The IDs under which the credential list may hold a login of this provider.
+pub fn Registry.aliases(r: Registry, id: str) -> Vec<str> {
+    for a in r.adapters {
+        if a.id == id { return a.aliases.clone() }
+    }
+    []
+}
+
+/// Take this before reading the logins and pass it to `choose` with what was read.
+pub fn Registry.look(mut r: Registry) -> u64 {
+    r.looks += 1
+    r.looks
+}
+
+/// Records the login just read, by its digest, and returns its turn. None when a
+/// request that looked later has already seen another login: read the logins again.
+pub fn Registry.choose(mut r: Registry, id: str, mark: str, look: u64) -> Option<u64> {
+    // An unknown ID comes from the client and must not take memory.
+    if r.aliases(id).is_empty() { return .Some(0) }
+    if r.chosen.lookup(id) is .Some(last) {
+        if last.mark == mark {
+            r.chosen.insert(id.clone(), Chosen { mark: mark.clone(), turn: last.turn, look: std.num.max(look, last.look) })
+            return .Some(last.turn)
+        }
+        if look < last.look { return .None }
+        // The kept reading belongs to the earlier choice. A cooldown stays, it shows no usage.
+        if id == "claude" { r.cached = .None }
+    }
+    r.turns += 1
+    r.chosen.insert(id.clone(), Chosen { mark: mark.clone(), turn: r.turns, look })
+    .Some(r.turns)
+}
+
+/// Whether the login of this turn is still the one last seen.
+pub fn Registry.holds(r: Registry, id: str, turn: u64) -> bool {
+    if r.chosen.lookup(id) is .Some(last) { last.turn == turn } else { turn == 0 }
+}
+
+/// Whether a running read uses a login that is no longer the chosen one.
+pub fn Registry.stale(r: Registry, ticket: u64) -> bool {
+    let .Some(req) = r.pending.get_view(ticket) else { return false }
+    !r.holds(req.adapter.id, req.identity.turn)
+}
+
+pub fn Registry.begin(mut r: Registry, id: str, identity: Identity, now: u64) -> Step {
+    if id.is_empty() { return .Done(error_reply(400, "Provider ID is required")) }
+    for ticket in r.pending.keys_view() {
+        let .Some(req) = r.pending.get_view(ticket) else { continue }
+        if req.adapter.id != id || req.identity.turn != identity.turn { continue }
+        if id != "claude" || ticket == r.latest && identity.selection == req.identity.selection {
+            let count = r.waiting.lookup(ticket) ?? 0
+            r.waiting.insert(ticket, count + 1)
+            return .Join(ticket)
+        }
+    }
+    for a in r.adapters {
+        if a.id != id { continue }
+        if id == "claude" { r.latest = 0 }
+        if r.cooldown(id, identity.token_id, now).is_some() {
+            return .Done(limited(r, a, identity, now, false))
+        }
+        r.next += 1
+        let req = Request { ticket: r.next, adapter: a.clone(), identity: identity.clone() }
+        if id == "claude" { r.latest = r.next }
+        r.pending.insert(r.next, req.clone())
+        return .Fetch(req)
+    }
+    .Done(result(builtin(id, id, []), now, "", false, "Unsupported provider", .None))
+}
+
+/// The reply a joined request is owed, once the read it joined has finished.
+/// Take it once. The last one to take it drops it from memory.
+pub fn Registry.joined(mut r: Registry, ticket: u64) -> Option<Reply> {
+    let reply = r.shared.lookup(ticket)?
+    r.leave(ticket)
+    .Some(reply)
+}
+
+/// Drops a read whose own request ended before the read did. Everyone who joined
+/// it gets a reply with status 0 and has to `begin` again with its own request.
+pub fn Registry.abandon(mut r: Registry, ticket: u64) {
+    let _ = r.pending.remove(ticket)
+    if r.waiting.contains(ticket) { r.shared.insert(ticket, Reply { status: 0, body: "" }) }
+}
+
+/// Whether nobody waits for this read besides the request that runs it.
+pub fn Registry.alone(r: Registry, ticket: u64) -> bool { !r.waiting.contains(ticket) }
+
+/// The reply for a joined request whose own time ran out before the read ended.
+pub fn Registry.late(r: Registry, id: str, selection: str, now: u64) -> Reply {
+    for a in r.adapters {
+        if a.id == id { return result(a, now, selection, true, "Request timed out", .None) }
+    }
+    error_reply(504, "Request timed out")
+}
+
+/// Gives up on a joined read.
+pub fn Registry.leave(mut r: Registry, ticket: u64) {
+    let count = r.waiting.lookup(ticket) ?? 0
+    if count > 1 {
+        r.waiting.insert(ticket, count - 1)
+        return
+    }
+    let _ = r.waiting.remove(ticket)
+    let _ = r.shared.remove(ticket)
+}
+
+pub fn Registry.finish(mut r: Registry, ticket: u64, response: Response, selection: str, now: u64) -> Option<Reply> {
+    let reply = r.conclude(ticket, response, selection, now)?
+    if r.waiting.contains(ticket) { r.shared.insert(ticket, reply.clone()) }
+    .Some(reply)
+}
+
+priv fn Registry.conclude(mut r: Registry, ticket: u64, response: Response, selection: str, now: u64) -> Option<Reply> {
+    let .Some(req) = r.pending.remove(ticket) else { return .None }
+    let a = req.adapter
+    let identity = req.identity
+    if a.id == "claude" && (ticket != r.latest || selection != identity.selection) {
+        return .Some(result(a, now, selection, true, "Claude usage account changed. Refresh usage again.", .None))
+    }
+    .Some(match response {
+        .Success(sample) => {
+            if !sample.windows.is_object() {
+                return .Some(malformed(a, now, selection, "invalid windows"))
+            }
+            if sample.models is .Some(models) {
+                if !models.is_object() { return .Some(malformed(a, now, selection, "invalid models")) }
+            }
+            if a.id == "claude" {
+                r.cached = .Some(Cached { fingerprint: identity.fingerprint, sample: sample.clone(), at: now })
+            }
+            result(a, now, selection, true, "", .Usage(sample.clone()))
+        },
+        .Missing => result(a, now, selection, false, "Not configured", .None),
+        .Failed(message) => result(a, now, selection, true, if message.is_empty() { "Request failed" } else { message }, .None),
+        .Timeout => result(a, now, selection, true, "Request timed out", .None),
+        .RateLimited(reported) => {
+            r.throttle(a.id, identity.token_id, reported, now)
+            limited(r, a, identity, now, false)
+        },
+        .Renewable => limited(r, a, identity, now, true),
+        .LoginExpired(login) => result(a, now, selection, true, "Claude session expired. Open Claude Code to sign in again.", .Expired(login)),
+        .Malformed(detail) => malformed(a, now, selection, detail),
+        .Route { status, code, message } => route(status, code, message),
+    })
+}
+
+priv fn malformed(a: Adapter, now: u64, selection: str, detail: str) -> Reply {
+    if a.guest.is_some() {
+        return route(502, "MALFORMED_PROVIDER_RESPONSE", "${a.name} answered something OpenChamber cannot use: $detail")
+    }
+    result(a, now, selection, true, "Request failed", .None)
+}

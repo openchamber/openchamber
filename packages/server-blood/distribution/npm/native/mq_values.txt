@@ -1,0 +1,6 @@
+mqSchedule.config mq_config call
+mqSchedule.switches mq_switches call
+mqSchedule.provenance mq_provenance call
+mqSchedule.metadata mq_metadata call
+mqSchedule.attachment mq_attachment call
+mqSchedule.wireName mq_wire_name call

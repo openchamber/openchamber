@@ -1,0 +1,59 @@
+namespace core
+
+pub fn account_knowledge_entry(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let listing = c.arg(0)
+    let scope = c.arg(1)
+    let entry = c.arg(2)
+    let id = sync_default(c, entry, "id", c.null())?
+    if !core.napi.js_truthy(c.env, id)? { return c.undefined() }
+    if !core.napi.js_same(c.env, id, c.method(id, "normalize", [c.string("NFC")?])?)? { return c.undefined() }
+    let key = c.call(c.arg(3), c.undefined(), [scope, id])?
+    let item = c.object()?
+    let name = c.text(scope)?
+    if core.napi.js_truthy(c.env, c.get(entry, "machineBound")?)? || name.starts_with("path_") || name.starts_with("project/path_") {
+        let skipped = c.get(listing, "skipped")?
+        if !core.napi.js_truthy(c.env, skipped)? {
+            skipped = core.napi.js_list(c.env, [])?
+            c.set(listing, "skipped", skipped)?
+        }
+        c.set(item, "key", key)?
+        c.set(item, "title", id)?
+        c.set(item, "reason", c.string("machine-bound")?)?
+        let _ = c.method(skipped, "push", [item])?
+        return c.undefined()
+    }
+    c.set(item, "scope", scope)?
+    c.set(item, "key", key)?
+    c.set(item, "fingerprint", c.get(entry, "fingerprint")?)?
+    item
+}
+
+priv fn knowledge_applied(c: Call, revision: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = tree_result(c, "applied", "")?
+    c.set(out, "revision", revision)?
+    out
+}
+
+pub fn account_knowledge_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    match c.text(c.arg(1))? {
+        "applied" => {
+            let revision = if core.napi.js_is(c.env, c.get(c.arg(0), "type")?, "put")? {
+                c.call(c.arg(2), c.undefined(), [c.get(c.arg(0), "item")?])?
+            } else { c.null() }
+            knowledge_applied(c, revision)?
+        },
+        "changed" => tree_result(c, "changed", "")?,
+        "invalid" => tree_result(c, "rejected", "Item cannot be stored without changing its definition")?,
+        "missing-dependency" => tree_result(c, "deferred", "A linked plan or todo must sync first")?,
+        _ => tree_result(c, "deferred", "Personal storage is unavailable for this project")?,
+    }
+}
+
+pub fn account_knowledge_applied(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_is(c.env, c.get(c.arg(0), "key")?, "overrides")? || !core.napi.js_is(c.env, c.get(c.arg(0), "scope")?, "global")? {
+        return tree_result(c, "rejected", "Invalid magic prompts key")?
+    }
+    if account_missing(c, c.arg(1))? { return c.undefined() }
+    if core.napi.js_truthy(c.env, c.arg(1))? { return tree_result(c, "changed", "")? }
+    knowledge_applied(c, c.arg(2))?
+}

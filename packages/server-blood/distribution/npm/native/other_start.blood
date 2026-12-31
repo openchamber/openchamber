@@ -1,0 +1,114 @@
+namespace core
+
+pub fn frame_tunnel(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(core.napi.js_is(c.env, c.arg(0), "tunnel")? || core.napi.js_is(c.env, c.arg(0), "unknown-public")?)
+}
+
+pub fn frame_start(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = c.arg(0)
+    let process = c.get(deps, "process")?
+    let args = c.get(process, "argv")?
+    if !core.napi.js_same(c.env, core.napi.js_at(c.env, args, 1)?, c.get(deps, "currentFilename")?)? { return c.undefined() }
+    let input = c.object()?
+    c.set(input, "argv", c.method(args, "slice", [c.number(2.0)?])?)?
+    c.set(input, "env", c.get(process, "env")?)?
+    for key in ["defaultPort", "cloudflareProvider", "managedLocalMode"] { c.set(input, key, c.get(deps, key)?)? }
+    let options = c.call(c.get(deps, "parseServeCliOptions")?, c.undefined(), [input])?
+    let _ = c.call(c.get(deps, "setExitOnShutdown")?, c.undefined(), [c.boolean(true)])?
+    let request = c.object()?
+    for key in ["port", "host", "tryCfTunnel", "tunnelProvider", "tunnelMode", "tunnelConfigPath", "tunnelToken", "tunnelHostname"] {
+        c.set(request, key, c.get(options, key)?)?
+    }
+    c.set(request, "attachSignals", c.boolean(true))?
+    c.set(request, "exitOnShutdown", c.boolean(true))?
+    c.set(request, "uiPassword", c.get(options, "uiPassword")?)?
+    c.set(request, "uiPasswordFile", c.get(c.get(process, "env")?, "OPENCHAMBER_UI_PASSWORD_FILE")?)?
+    c.set(request, "apiOnly", c.get(options, "apiOnly")?)?
+    c.call(c.get(deps, "startServer")?, c.undefined(), [request])?
+}
+
+pub fn frame_inside(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let root = c.arg(1)
+    if core.napi.js_same(c.env, root, c.arg(0))? { return c.boolean(true) }
+    c.method(c.arg(0), "startsWith", [c.method(root, "concat", [c.string("/")?])?])?
+}
+
+pub fn frame_directory_kind(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if origin_test(c, c.text(c.arg(0))?, "^/spaces/[0-9a-f]{12}(?:/|$)")? { return c.string("space")? }
+    c.null()
+}
+
+pub fn frame_event(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let phase = c.arg(0)
+    if core.napi.js_type(c.env, phase)? != .Text { return c.null() }
+    match c.text(phase)? {
+        "web.pipeline.start" | "web.listener.ready" | "opencode.bootstrap.start" | "opencode.bootstrap.ready" |
+        "opencode.bootstrap.error" | "opencode.orphan-reap.ready" | "opencode.attempt.start" | "opencode.binary.ready" |
+        "opencode.environment.ready" | "opencode.process.ready" | "opencode.health.ready" | "opencode.attempt.error" |
+        "proxy.readiness-hold" => {}
+        _ => { return c.null() }
+    }
+    let event = c.object()?
+    c.set(event, "phase", phase)?
+    c.set(event, "at", c.method(core.napi.js_global(c.env, "Date")?, "now", [])?)?
+    for key in ["durationMs", "totalDurationMs", "attempt"] {
+        let value = c.get(c.arg(1), key)?
+        let check = if key == "attempt" { "isInteger" } else { "isFinite" }
+        if core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, check, [value])?)? && core.napi.js_f64(c.env, value)? >= 0.0 { c.set(event, key, value)? }
+    }
+    for key in ["outcome", "routeClass"] {
+        let value = c.get(c.arg(1), key)?
+        if core.napi.js_type(c.env, value)? != .Text { continue }
+        let permitted = match c.text(value)? {
+            "ready" | "timeout" | "aborted" | "error" => key == "outcome",
+            "session-messages" | "session" | "events" | "other" => key == "routeClass",
+            _ => false,
+        }
+        if permitted { c.set(event, key, value)? }
+    }
+    event
+}
+
+pub fn frame_tree(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let table = c.arg(0)
+    let pid = c.arg(1)
+    let root = c.method(table, "get", [pid])?
+    if !core.napi.js_truthy(c.env, root)? { return c.null() }
+    let command = c.method(c.get(root, "command")?, "toLowerCase", [])?
+    if !core.napi.js_is_true(c.env, c.method(command, "includes", [c.string("opencode")?])?)? && !core.napi.js_same(c.env, c.get(root, "ppid")?, c.arg(2))? { return c.null() }
+    let rows = c.method(core.napi.js_global(c.env, "Array")?, "from", [table])?
+    let children = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    for i in 0..other_length(c, rows)? {
+        let pair = core.napi.js_at(c.env, rows, i.to_u32())?
+        let parent = c.get(core.napi.js_at(c.env, pair, 1)?, "ppid")?
+        let list = c.method(children, "get", [parent])?
+        if !core.napi.js_truthy(c.env, list)? {
+            list = core.napi.js_list(c.env, [])?
+            let _ = c.method(children, "set", [parent, list])?
+        }
+        let _ = c.method(list, "push", [core.napi.js_at(c.env, pair, 0)?])?
+    }
+    let seen = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    let _ = c.method(seen, "add", [pid])?
+    let queue: Vec<u64> = [pid]
+    let index: u64 = 0
+    let rss = 0.0
+    while index < queue.len() {
+        let list = c.method(children, "get", [queue[index]])?
+        index += 1
+        if !core.napi.js_truthy(c.env, list)? { continue }
+        for i in 0..other_length(c, list)? {
+            let id = core.napi.js_at(c.env, list, i.to_u32())?
+            if core.napi.js_is_true(c.env, c.method(seen, "has", [id])?)? { continue }
+            let _ = c.method(seen, "add", [id])?
+            queue.push(id)
+            rss += small_number(c, c.get(c.method(table, "get", [id])?, "rssKb")?)?
+        }
+    }
+    let math = core.napi.js_global(c.env, "Math")?
+    let result = c.object()?
+    c.set(result, "openCodeMb", c.method(math, "round", [c.number(small_number(c, c.get(root, "rssKb")?)? / 1024.0)?])?)?
+    c.set(result, "childProcesses", c.number(index.to_f64() - 1.0)?)?
+    c.set(result, "childMb", c.method(math, "round", [c.number(rss / 1024.0)?])?)?
+    result
+}

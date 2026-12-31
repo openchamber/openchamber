@@ -1,0 +1,68 @@
+namespace core
+
+pub fn git_resume_revision(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let record = c.arg(1)
+    let source = c.arg(2)
+    let data = c.get(record, "provenance")?
+    if !core.napi.js_is_true(c.env, c.get(input, "contributorFork")?)? {
+        return if core.napi.js_type(c.env, data)? is .Null { c.number(0.0)? } else { c.null() }
+    }
+    if !git_present(c, data)? || !git_present(c, source)? { return c.null() }
+    let fingerprint = c.call(c.arg(3), c.undefined(), [c.get(input, "ensureRemoteUrl")?])?
+    if !core.napi.js_same(c.env, c.get(data, "endpointFingerprint")?, fingerprint)? { return c.null() }
+    let sha = c.method(c.get(input, "expectedRevision")?, "toLowerCase", [])?
+    if !core.napi.js_same(c.env, c.get(data, "sourceSha")?, sha)? { return c.null() }
+    if !core.napi.js_same(c.env, c.get(data, "sourceRef")?, c.get(source, "headRef")?)? { return c.null() }
+    for side in ["sourceProject", "targetProject"] {
+        let project = c.get(source, side)?
+        if !core.napi.js_same(c.env, c.get(data, "${side}Id")?, c.get(project, "id")?)? { return c.null() }
+    }
+    c.get(record, "revision")?
+}
+
+pub fn git_contributor_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    c.set(result, "kind", c.string("contributor-fork")?)?
+    c.set(result, "revision", c.arg(0))?
+    c.set(result, "trust", c.string("untrusted")?)?
+    c.set(result, "push", c.string("destination-selection-required")?)?
+    result
+}
+
+pub fn git_archive_sessions(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ids: Vec<u64> = []
+    let list = c.arg(0)
+    for i in 0..core.napi.js_len(c.env, list)? {
+        let id = core.napi.js_at(c.env, list, i)?
+        if (core.napi.js_type(c.env, id)? is .Text) && core.napi.js_truthy(c.env, id)? { ids.push(id) }
+    }
+    core.napi.js_list(c.env, ids)?
+}
+
+pub fn git_archive_listing(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let prefix = c.text(c.arg(2))?
+    let branches: Map<str, bool> = Map.new()
+    for line in c.text(c.arg(1))?.split("\n") {
+        let name = line.trim()
+        if !name.is_empty() { branches.insert(name.clone(), true) }
+    }
+    let rows: Vec<u64> = []
+    for chunk in c.text(c.arg(0))?.split("\x1e") {
+        let fields = chunk.trim().split("\0")
+        if fields.len() < 4 || !fields[0].starts_with(prefix) { continue }
+        let record = c.call(c.arg(3), c.undefined(), [c.string(fields[3])?])?
+        if !git_present(c, record)? { continue }
+        let row = c.object()?
+        let ref = fields[0]
+        c.set(row, "id", c.string(ref[prefix.len()..ref.len()].clone())?)?
+        c.set(row, "ref", c.string(ref)?)?
+        c.set(row, "commit", c.string(fields[1])?)?
+        c.set(row, "head", c.string(fields[2].split(" ")[0])?)?
+        git_copy(c, row, record, ["path", "branch", "title", "archivedAt", "sessionIds"])?
+        let branch = c.text(c.get(record, "branch")?)?
+        c.set(row, "branchExists", c.boolean(branches.lookup(branch) ?? false))?
+        rows.push(row)
+    }
+    core.napi.js_list(c.env, rows)?
+}

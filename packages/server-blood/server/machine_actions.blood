@@ -1,0 +1,71 @@
+namespace server
+
+// These routes are local to the launcher. A hub can answer a transfer,
+// never initiate one or act as a second hop.
+priv fn machine_action(id: u32) -> bool {
+    match id {
+        1905 | 1906 | 1907 | 1908 | 1910 | 2650 | 2651 => true,
+        1929 | 1930 | 1931 => true,
+        1900 | 1901 | 1902 | 1903 | 1904 | 1940 | 1941 | 1942 | 1943 | 1960 | 1961 => true,
+        _ => machine_project(id),
+    }
+}
+
+priv fn machine_receiver(id: u32) -> bool { id == 1908 || (id >= 1921 && id <= 1923) || id == 1926 || id == 1927 || (id >= 1929 && id <= 1931) || id == 1942 }
+priv fn machine_project(id: u32) -> bool { id >= 1920 && id <= 1927 }
+
+// Check again after the body has arrived: the policy and the paired
+// computer's registration may have changed while the worker was queued.
+priv fn machine_action_guard(req: http.Request, config: Access) -> Option<http.Response>
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !valid_profile(config) { return .Some(problem(503, "Profile unavailable")) }
+    let id = req.route_id
+    if id == 1960 || id == 1961 { return .None }
+    let .Some(env) = config.policy else { return .Some(policy_refusal()) }
+    let policy = env.policy()
+    if policy.policyError.is_some() || !policy.remoteMachines || policy.devicesBlocked {
+        return .Some(policy_refusal())
+    }
+    if machine_project(id) && id != 1923 && !policy.remoteMachineFiles {
+        return .Some(json(403, r#"{"code":"enterprise_mode","error":"The administrator turned off sending project files to other machines: files that git ignores stay on the computer they are on."}"#))
+    }
+    if machine_receiver(id) || id == 1910 {
+        let .Some(peer) = hub(req, config) else { return .Some(problem(401, "Authentication required")) }
+        // The outbox reads its page cursor from the query and checks it there.
+        if (req.query().len != 0 && id != OUTBOX_LIST) || directory_present(req) { return .Some(transit()) }
+        peer.guard(std.text.from_utf8_slice(req.path()) ?? "", [config.root.clone()]) ?? return .Some(transit())
+    }
+    .None
+}
+
+priv fn machine_action_admit(req: http.Request, config: Access, fields: http.ClientHeaders, valid: bool, restricted: bool)
+    -> http.ExchangeHeadVerdict needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
+        return .Reply(problem(404, "Not found"))
+    }
+    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+        return .Reply(problem(400, "Ambiguous credentials"))
+    }
+    if req.route_id == 1901 {
+        if fields.get("cookie").is_some() || req.query().len != 0 || directory_present(req) {
+            return .Reply(problem(403, "Device token required"))
+        }
+        if hub(req, config).is_some() { return .Reply(problem(403, "A hub token cannot be exchanged")) }
+        if !device_request(req, config) { return .Reply(problem(401, "A paired device token is required")) }
+    } else if restricted && !account_machine_route(req.route_id) {
+        return .Reply(problem(403, "Owner access required"))
+    } else if machine_receiver(req.route_id) || req.route_id == 1910 {
+        if valid { return .Reply(json(403,r#"{"error":"Hub access required","code":"hub_only"}"#)) }
+        if fields.get("authorization").is_none() { return .Reply(problem(401, "Authentication required")) }
+    } else if !valid {
+        if hub(req, config).is_some() {
+            return .Reply(json(403, r#"{"code":"no_transit","error":"Owner access required"}"#))
+        }
+        return .Reply(problem(401, "Authentication required"))
+    }
+    if machine_action_guard(req, config) is .Some(answer) { return .Reply(answer) }
+    if (req.route_id == 1907 || req.route_id == 1908 || req.route_id == 1910) && !session_project_json(req) { return .Reply(problem(415,"Expected application/json")) }
+    if req.method() == .Post && req.route_id != 1903 && req.route_id != 2651 && !session_project_json(req) { return .Reply(problem(415, "Expected application/json")) }
+    .Proceed
+}
+

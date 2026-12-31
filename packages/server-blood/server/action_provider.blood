@@ -1,0 +1,169 @@
+namespace server
+
+priv shareable extern service ActionWire {
+    fn bind_provider() -> u64 = "occore_action_bind"
+    fn exchange(input: [u8], mut out: [u8]) -> u64 = "occore_action_exchange"
+}
+
+priv fn action_provider(kind: str, row: ServiceSnapshot, input: std.json.Value) -> Option<std.json.Value> needs { ActionWire } {
+    let frame = std.json.object()
+    frame.push("kind",.Str(kind.clone()))
+    frame.push("guest",.Str(row.guest.id.clone()))
+    frame.push("input",input)
+    let request = frame.finish().encode()
+    if request.len() >= 1048576 { return .None }
+    let buf = std.bytes.Bytes.zeroed(1048576)
+    let size = ActionWire.exchange(std.bytes.of_str(request),mut buf.slice_mut(0,1048576))
+    if size == 0 || size >= 1048576 { return .None }
+    let reply = std.json.Value.parse_bytes(buf.slice_mut(0,size)) ?? return .None
+    if !answer_unique(reply) { return .None }
+    try reply.get("result")
+}
+
+priv struct ActionNotice { id: str, at: u64 }
+
+priv fn action_rate(mut owner: ServiceOwner, id: str, now: u64) -> u64 {
+    let active: Vec<ActionNotice> = []
+    let count: u64 = 0
+    let first = now
+    let pool = now
+    for event in owner.notices {
+        if event.at > now || now - event.at >= 60000 { continue }
+        if event.id == id {
+            count += 1
+            first = std.num.min(first,event.at)
+        }
+        pool = std.num.min(pool,event.at)
+        active.push(event.clone())
+    }
+    if count >= 5 { return (60000 - (now - first) + 999) / 1000 }
+    if active.len() >= 20 { return (60000 - (now - pool) + 999) / 1000 }
+    active.push(ActionNotice { id: id.clone(), at: now })
+    owner.notices = move active
+    0
+}
+
+priv fn action_notice(body: std.json.Value) -> Option<std.json.Value> {
+    let .Object { keys, .. } = body else { return .None }
+    if body.get_view("title").is_none() { return .None }
+    let clean = std.json.object()
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        if key == "showWhenFocused" {
+            let flag = (body.get(key) ?? .Null).as_bool() ?? return .None
+            clean.push(key,.Bool(flag))
+            continue
+        }
+        let limit: u64 = match key { "title" => 120, "body" => 500, "tag" => 128, _ => return .None }
+        let value = field_text(body,key).trim()
+        if value.is_empty() || action_units(value) > limit { return .None }
+        clean.push(key,.Str(move value))
+    }
+    .Some(clean.finish())
+}
+
+priv fn action_emit(config: Access, owner: std.sync.Mutex<ServiceOwner>, row: ServiceSnapshot,
+    op: ocguestservice.Op, body: std.json.Value) -> http.Response needs { ActionWire, std.sys.Clock } {
+    if op is .Generate {
+        let missing = json(400,r#"{"error":"NO_MODEL","message":"No Small Model is available. Choose one in Settings → Sessions → Small Model."}"#)
+        if !config.action_provider { return missing }
+        let input = std.json.object()
+        input.push("prompt",.Str(field_text(body,"prompt").trim()))
+        input.push("directory",.Str(config.root.clone()))
+        if body.get_view("system").is_some() { input.push("system",.Str(field_text(body,"system").trim())) }
+        if body.get_view("maxOutputTokens") is .Some(limit) { input.push("maxOutputTokens",limit.to_owned()) }
+        let failed = problem(502,"MODEL_FAILED")
+        let result = action_provider("generate",row,input.finish()) ?? return failed
+        if result.is_null() { return missing }
+        let text = result.as_str() ?? return failed
+        if action_units(text) > 256000 { return failed }
+        return json(200,"{\"ok\":true,\"result\":{\"text\":${std.json.encode(text)}}}")
+    }
+    let notice = action_notice(body) ?? return problem(400,"HOST_REJECTED")
+    if !row.enabled || !row.guest.blocked.is_empty() { return problem(403,"DISABLED") }
+    for cap in row.guest.requested {
+        if !row.guest.granted.contains(cap) { return problem(403,"DISABLED") }
+    }
+    if !row.guest.granted.contains("notify") { return problem(403,"NOT_GRANTED") }
+    if (row.descriptor.get("notifyEnabled") ?? .Null).as_bool() != .Some(true) {
+        return json(200,r#"{"ok":true,"result":{"delivered":false,"reason":"extension-disabled"}}"#)
+    }
+    let wait = owner.with { mut o => action_rate(mut o,row.guest.id,std.sys.Clock.now() / 1000000) }
+    if wait > 0 {
+        let response = json(429,r#"{"error":"TOO_MANY_NOTIFICATIONS"}"#)
+        response.headers.push("Retry-After: $wait\r\n")
+        return response
+    }
+    if action_provider("notify",row,notice) != .Some(.Bool(true)) { return service_unavailable() }
+    json(200,r#"{"ok":true,"result":{"delivered":true}}"#)
+}
+
+priv fn action_save(config: Access, id: str, expected: std.json.Value, replacement: Option<std.json.Value>) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    let name = "guest-auth.json"
+    let raw = result_raw(dir,name) ?? return false
+    let doc = std.json.Value.parse(raw) ?? return false
+    if !answer_unique(doc) { return false }
+    let all = doc.get("guests") ?? return false
+    let entry = all.get(id) ?? return false
+    if entry != expected { return false }
+    if replacement is .Some(next) { entry = next.clone() }
+    else {
+        for key in ["accessToken","refreshToken","target","tokenType","expiresAt","account","authorizedAt"] {
+            entry = service_replace(entry,key,.None)
+        }
+    }
+    let guests = service_replace(all,id,if entry.len() == 0 { .None } else { .Some(move entry) })
+    let next = service_replace(doc,"guests",.Some(move guests))
+    checkpoint(dir,config,name,raw,next.encode())
+}
+
+priv fn action_request(config: Access, row: ServiceSnapshot, cmd: ocguestservice.Command,
+    guests: std.sync.Mutex<GuestOwner>, generation: (u64,u64), live: () -> bool)
+    -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots } {
+    let disconnected = json(409,r#"{"error":"DISCONNECTED","message":"Not connected."}"#)
+    let entry = account_entry(config,row.guest.id) ?? return disconnected
+    if field_text(entry,"accessToken").is_empty() || !account_matches(entry.get("target") ?? .Null,row) { return disconnected }
+    let .Some(p) = cmd.proxy else { return problem(400,"invalid-request") }
+    let method: http.Method = match p.method {
+        "GET" => .Get, "POST" => .Post, "PUT" => .Put, "PATCH" => .Patch, "DELETE" => .Delete,
+        _ => return problem(400,"BAD_METHOD"),
+    }
+    for c in p.path.chars() { if c <= 32 || c == 127 { return problem(400,"BAD_PATH") } }
+    if p.path.contains("#") || p.path.starts_with("//") { return problem(400,"BAD_PATH") }
+    let url = "${row.bearer_origin}${p.path}"
+    if p.query is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            url.push(if url.contains("?") { "&" } else { "?" })
+            std.enc.push_percent(mut url,keys.get(i),.Component)
+            url.push("=")
+            std.enc.push_percent(mut url,field_text(p.query,keys.get(i)),.Component)
+        }
+    }
+    for attempt in 0..2 {
+        let token = field_text(entry,"accessToken")
+        let request = http.ClientRequest.new(method,url).with_bearer(token) ?? return disconnected
+        request = request.with_header("accept","application/json") ?? return disconnected
+        if method != .Get && p.body is .Some(data) { request = request.with_json_body(data) }
+        let result = account_send(row,move request) { =>
+            live() && account_entry(config,row.guest.id) == .Some(entry.clone())
+        }
+        if !live() || account_entry(config,row.guest.id) != .Some(entry.clone()) { return problem(409,"Extension changed") }
+        let .Some((status,body)) = result else { return problem(502,"REQUEST_FAILED") }
+        if status != 401 { return json(200,"{\"status\":$status,\"body\":${std.json.encode(body)}}") }
+        let replacement: Option<std.json.Value> = .None
+        if attempt == 0 && row.auth == "oauth" {
+            replacement = account_refresh(row,entry) { =>
+                live() && account_entry(config,row.guest.id) == .Some(entry.clone())
+            }
+        }
+        if !live() { return problem(409,"Extension changed") }
+        let changed = guests.with { mut g =>
+            guest_epoch(g,row.guest.id) == generation && action_save(config,row.guest.id,entry,replacement)
+        }
+        if !changed { return problem(409,"Extension changed") }
+        entry = replacement ?? return disconnected
+    }
+    disconnected
+}

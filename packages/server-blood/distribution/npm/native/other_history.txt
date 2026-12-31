@@ -1,0 +1,6 @@
+routing.defaults routing_defaults call
+routing.auto routing_auto call
+routing.head routing_head call
+routing.ends routing_ends call
+routing.turns routing_turns call
+routing.answer routing_answer call

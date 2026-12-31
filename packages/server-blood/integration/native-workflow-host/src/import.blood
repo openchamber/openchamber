@@ -1,0 +1,502 @@
+namespace wfhost
+
+// Format 5 fingerprints source text in UTF-16 code units. They identify a
+// compiler input, not a trusted journal. Always compare the full source too.
+priv fn fingerprint_unit(mut a: u64, mut b: u64, unit: u64) {
+    a = ((a ^ unit)*16777619) & 0xffffffff
+    b = (((b ^ unit)*16777619) ^ (b >> 13)) & 0xffffffff
+}
+
+priv fn fingerprint(code: str) -> str {
+    let a: u64 = 0x811c9dc5
+    let b: u64 = 0x01000193 ^ 0x9e3779b9
+    for scalar in code.chars() {
+        let n = scalar.to_u64()
+        if n < 65536 { fingerprint_unit(mut a,mut b,n) }
+        else {
+            fingerprint_unit(mut a,mut b,55296+((n-65536)>>10))
+            fingerprint_unit(mut a,mut b,56320+((n-65536)&1023))
+        }
+    }
+    let digits = "0123456789abcdef"
+    let result = ""
+    for word in [a,b] {
+        for i in 0..8 {
+            let pos = (word >> ((7-i)*4)) & 15
+            result.push(digits[pos..pos+1])
+        }
+    }
+    move result
+}
+
+priv fn linked(records: std.json.Value, link: std.json.Value, kind: str) -> std.json.Value fails { Failure } {
+    let row = slot(records,graph_ref(link)?)?
+    if text(row,"t") != kind { fail incompatible() }
+    move row
+}
+
+// Even records that are irrelevant to native execution may point beyond a
+// truncated graph. Refuse the conversion before reading any continuation.
+priv fn check_links(row: std.json.Value, count: u64) fails { Failure } {
+    if !row.is_object() || text(row,"t") == "" { fail incompatible() }
+    for key in ["f","v","o","e"] {
+        if !has(row,key) { continue }
+        let fields = field(row,key)
+        if !fields.is_array() || fields.len() > 4096 { fail incompatible() }
+        for i in 0..fields.len() {
+            let entry = slot(fields,i)?
+            if entry.is_array() && (entry.at(0) ?? .Null).as_str() == .Some("r") &&
+                graph_ref(entry)? >= count { fail incompatible() }
+        }
+    }
+}
+
+priv fn array_at(records: std.json.Value, link: std.json.Value) -> std.json.Value fails { Failure } {
+    let items = field(linked(records,link,"Array")?,"v")
+    if !items.is_array() { fail incompatible() }
+    move items
+}
+
+priv fn cell_at(records: std.json.Value, link: std.json.Value) -> std.json.Value fails { Failure } {
+    slot(field(linked(records,link,"Cell")?,"f"),0)?
+}
+
+// The codec moves a repeated string to a shared table: property names from
+// two UTF-16 units, values from twelve. A name becomes a bare index and a
+// value becomes ["$",index]. Program arrays are always separate records.
+priv fn stored(strings: std.json.Value, value: std.json.Value) -> std.json.Value fails { Failure } {
+    if !value.is_array() || (value.at(0) ?? .Null).as_str() != .Some("$") { return value.clone() }
+    if value.len() != 2 { fail incompatible() }
+    let shared = slot(strings,slot(value,1)?.as_u64() ?? fail incompatible())?
+    if shared.as_str().is_none() { fail incompatible() }
+    move shared
+}
+
+priv fn member_name(strings: std.json.Value, key: std.json.Value) -> str fails { Failure } {
+    if key is .Str(name) { return name.clone() }
+    slot(strings,key.as_u64() ?? fail incompatible())?.as_str() ?? fail incompatible()
+}
+
+// Only decode plain host JSON, guest JSON and captured const cells. A graph
+// edge budget bounds sharing, malformed cycles and nested container expansion.
+priv fn imported_value(records: std.json.Value, strings: std.json.Value, raw_value: std.json.Value,
+    depth: u64, mut budget: u64) -> str fails { Failure } {
+    if depth > 48 || budget == 0 { fail incompatible() }
+    budget -= 1
+    let value = stored(strings,raw_value)?
+    if !value.is_array() {
+        if value.is_object() { fail incompatible() }
+        let raw = js_data(value)?
+        if raw.len() > budget { fail incompatible() }
+        budget -= raw.len()
+        return move raw
+    }
+    if value.encode() == "[\"u\"]" { return "" }
+    let row = slot(records,graph_ref(value)?)?
+    let kind = text(row,"t")
+    if kind == "Cell" {
+        return imported_value(records,strings,slot(field(row,"f"),0)?,depth+1,mut budget)?
+    }
+    let parts: Vec<str> = []
+    if kind == "Array" || kind == "Arr" {
+        let items = if kind == "Array" { field(row,"v") } else {
+            array_at(records,slot(field(row,"f"),0)?)?
+        }
+        if !items.is_array() || items.len() > 4096 { fail incompatible() }
+        for i in 0..items.len() {
+            let entry = imported_value(records,strings,slot(items,i)?,depth+1,mut budget)?
+            if entry == "" { fail incompatible() }
+            parts.push(move entry)
+        }
+        return list(parts)
+    }
+    if kind != "Object" && kind != "Obj" { fail incompatible() }
+    let items = field(row,if kind == "Obj" { "o" } else { "e" })
+    let stride: u64 = if kind == "Obj" { 3 } else { 2 }
+    if !items.is_array() || items.len() > 4096 || items.len()%stride != 0 { fail incompatible() }
+    for i in 0..items.len()/stride {
+        let name = member_name(strings,slot(items,i*stride)?)?
+        if name.len() > budget { fail incompatible() }
+        budget -= name.len()
+        let entry = imported_value(records,strings,slot(items,i*stride+1)?,depth+1,mut budget)?
+        if entry == "" { fail incompatible() }
+        parts.push("${q(name)}:$entry")
+    }
+    "{${std.text.join(parts,",")}}"
+}
+
+priv fn globals_args(records: std.json.Value, strings: std.json.Value, globals: std.json.Value,
+    mut budget: u64) -> str fails { Failure } {
+    let items = field(linked(records,globals,"Map")?,"e")
+    if !items.is_array() || items.len()%2 != 0 { fail incompatible() }
+    for i in 0..items.len()/2 {
+        if slot(items,2*i)?.as_str() != .Some("args") { continue }
+        let pair = field(linked(records,slot(items,2*i+1)?,"Object")?,"e")
+        if pair.len() != 2 || member_name(strings,slot(pair,0)?)? != "value" { fail incompatible() }
+        return imported_value(records,strings,slot(pair,1)?,0,mut budget)?
+    }
+    fail incompatible()
+}
+
+priv fn verify_guest(records: std.json.Value, strings: std.json.Value, guest_slots: std.json.Value, state: Continuation) fails { Failure } {
+    if guest_slots.len() != 25 || cell_at(records,slot(guest_slots,5)?)?.as_u64() != .Some(0) ||
+        stored(strings,cell_at(records,slot(guest_slots,6)?)?)?.encode() != state.phase ||
+        cell_at(records,slot(guest_slots,14)?)?.as_u64() != .Some(state.cursor) { fail incompatible() }
+    let ref = cell_at(records,slot(guest_slots,7)?)?
+    let map = linked(records,ref,"MapObj")?
+    let table = linked(records,slot(field(map,"f"),0)?,"OrderedTable")?
+    let fields = field(table,"f")
+    let names = array_at(records,slot(fields,0)?)?
+    let values = array_at(records,slot(fields,1)?)?
+    let expected: u64 = 0
+    for key in state.counts.keys_view() {
+        if !key.starts_with(":") { expected += 1 }
+    }
+    if names.len() != expected || values.len() != names.len() { fail incompatible() }
+    let seen: Set<str> = Set.new()
+    for i in 0..names.len() {
+        let name = stored(strings,slot(names,i)?)?.as_str() ?? fail incompatible()
+        if name.starts_with(":") || !seen.insert(name.clone()) || slot(values,i)?.as_u64() != state.counts.lookup(name) {
+            fail incompatible()
+        }
+    }
+}
+
+priv struct SavedCalls {
+    frame_pc: u64 = 0
+    bytecode: str = ""
+    seq: u64
+    calls: Vec<str>
+    links: Vec<std.json.Value>
+    keys: Set<str>
+    tasks: std.json.Value
+    lanes: u64
+}
+
+priv fn pending_host(records: std.json.Value, strings: std.json.Value, vm: std.json.Value, id: str,
+    mut budget: u64) -> SavedCalls fails { Failure } {
+    let hosts = field(linked(records,slot(field(vm,"f"),3)?,"HostCalls")?,"f")
+    let seq = slot(hosts,6)?.as_u64() ?? fail incompatible()
+    if hosts.len() != 9 || seq == 0 || seq > 1024 || stored(strings,slot(hosts,0)?)?.as_str() != .Some(id.clone()) ||
+        array_at(records,slot(hosts,3)?)?.len() != 0 || array_at(records,slot(hosts,5)?)?.len() != 0 {
+        fail incompatible()
+    }
+    let running = field(linked(records,slot(hosts,4)?,"Map")?,"e")
+    if running.len() == 0 || running.len()%2 != 0 || running.len()/2 > seq { fail incompatible() }
+    let saved = SavedCalls { seq, calls:[], links:[], keys:Set.new(), tasks:.Null, lanes:0 }
+    let next: u64 = 0
+    for i in 0..running.len()/2 {
+        let index = slot(running,2*i)?.as_u64() ?? fail incompatible()
+        if index < next || index >= seq { fail incompatible() }
+        next = index+1
+        let call = field(linked(records,slot(running,2*i+1)?,"HostCall")?,"f")
+        let key = "$id:$index"
+        let raw = saved_call(records,strings,call,index,key,mut budget)?
+        saved.calls.push(move raw)
+        saved.links.push(slot(call,10)?)
+        let _ = saved.keys.insert(move key)
+    }
+    move saved
+}
+
+priv fn saved_call(records: std.json.Value, strings: std.json.Value, call: std.json.Value, index: u64,
+    key: str, mut budget: u64) -> str fails { Failure } {
+    if call.len() != 13 || slot(call,0)?.as_str() != .Some("started") ||
+        slot(call,2)?.as_u64() != .Some(index) || stored(strings,slot(call,3)?)?.as_str() != .Some(key.clone()) ||
+        slot(call,7)?.as_str() != .Some("durable") { fail incompatible() }
+    let op = match slot(call,4)?.as_str() ?? "" {
+        "__wfAsk" => "ask", "__wfAgent" => "agent", "__wfNextJob" => "nextJob", "__wfReply" => "reply",
+        _ => fail incompatible(),
+    }
+    let meta = imported_value(records,strings,slot(call,1)?,0,mut budget)?
+    let args = array_at(records,slot(call,8)?)?
+    if args.len() != 1 || text(std.json.Value.parse(meta) ?? fail incompatible(),"op") != op { fail incompatible() }
+    let data = imported_value(records,strings,slot(args,0)?,0,mut budget)?
+    "{\"op\":\"$op\",\"call\":${q(key)},\"payload\":$data}"
+}
+
+// Verify the journal against the frame, never invoking a step callback or a
+// host action. Recover original sequence gaps using the durable keys: a step
+// cache miss consumed two additional host IDs (clock and completion).
+priv fn import_prefix(request: std.json.Value, native: std.json.Value, records: std.json.Value, strings: std.json.Value,
+    bindings: std.json.Value, saved: SavedCalls, mut state: Continuation, mut budget: u64) needs { Nesting, std.sys.Clock } fails { Failure } {
+    let body = field(native,"body")
+    let id = text(request,"runId")
+    let seq = saved.seq
+    let answers = lookup(field(request,"answers"),false)
+    let steps = lookup(field(request,"steps"),true)
+    let rows = field(request,"answers")
+    let completed = field(request,"steps")
+    if !rows.is_array() || !completed.is_array() || answers.len() != rows.len() { fail incompatible() }
+    for i in 0..rows.len() {
+        if !has(slot(rows,i)?,"value") { fail incompatible() }
+    }
+    let total: u64 = 0
+    for i in 0..completed.len() {
+        let step = slot(completed,i)?
+        if text(step,"state") != "completed" { continue }
+        if !has(step,"result") { fail incompatible() }
+        total += 1
+    }
+    if total != steps.len() { fail incompatible() }
+    // Answers for still registered calls arrived after this checkpoint.
+    // Only native_run may consume them, once the entire frame has matched.
+    let indices: Vec<u64> = []
+    for i in 0..seq {
+        let key = "$id:$i"
+        if saved.keys.contains(key) {
+            let _ = answers.remove(key)
+            indices.push(i)
+        } else if answers.contains(key) { indices.push(i) }
+    }
+    if indices.len() != answers.len()+saved.calls.len() { fail incompatible() }
+    let point = PrefixPoint { at:0, gaps:0, local:0, executed:0, structured:structured_prefix(body)? }
+    // The guest leaves a non-exhausted Position behind on break. Keep its
+    // consumed length for verification only, never in the new checkpoint.
+    let abandoned: Map<u64,u64> = Map.new()
+    while state.pc < body.len() {
+        if point.executed >= 65536 { fail incompatible() }
+        point.executed += 1
+        let parked = import_instruction(request,native,records,strings,bindings,saved,steps,answers,indices,
+            mut abandoned,mut point,mut state,mut budget) catch {
+            Failure.Channel => fail .Channel,
+            Failure.Reject(reason) => {
+                import_throw(mut state,body,reason)?
+                continue
+            },
+        }
+        if parked { return }
+    }
+    fail incompatible()
+}
+
+@derive(Copy)
+priv struct PrefixPoint {
+    at: u64
+    gaps: u64
+    local: u64
+    executed: u64
+    structured: bool
+}
+
+// Replay a guest error only into its own handler. A throw out of for...of
+// closes the cursor through a private temporary that has no native state.
+priv fn import_throw(mut state: Continuation, body: std.json.Value, reason: str) fails { Failure } {
+    let from = state.pc
+    if !recover(mut state,body,reason)? { fail incompatible() }
+    let inside = false
+    for pc in 0..from {
+        let item = slot(body,pc)?
+        let op = text(item,"op")
+        let target = field(item,"target").as_u64() ?? 0
+        if op == "try" && target == state.pc { inside = true }
+        else if inside && op == "forOf" && target > from { fail incompatible() }
+    }
+}
+
+// Return true once the pending call matches the saved frame. A failure in
+// guest terms propagates as the error the program would have observed.
+priv fn import_instruction(request: std.json.Value, native: std.json.Value, records: std.json.Value, strings: std.json.Value,
+    bindings: std.json.Value, saved: SavedCalls, steps: Map<str,str>, answers: Map<str,str>, indices: Vec<u64>,
+    mut abandoned: Map<u64,u64>, mut point: PrefixPoint, mut state: Continuation, mut budget: u64) -> bool needs { Nesting, std.sys.Clock } fails { Failure } {
+    let body = field(native,"body")
+    let id = text(request,"runId")
+    let pc = state.pc
+    let item = slot(body,pc)?
+    let op = text(item,"op")
+    let args = field(item,"args")
+    if op == "try" {
+        state.pc += 1
+        return false
+    }
+    if op == "forOf" {
+        let _ = abandoned.remove(pc)
+        let value = next_element(mut state,args,mut budget)?
+        let name = text(item,"bind")
+        if value == "" {
+            let _ = state.locals.remove(name)
+            state.pc = field(item,"target").as_u64() ?? fail incompatible()
+        } else {
+            let element = if value == ":undefined" { "" } else { move value }
+            state.locals.insert(move name,move element)
+            state.pc += 1
+        }
+        return false
+    }
+    let batch = op == "parallel" || op == "pipeline"
+    let first = if !batch && args.len() > 0 {
+        eval_value(slot(args,0)?,state,mut budget,op == "value" && text(item,"bind") != "")?
+    } else { "" }
+    if op == "throw" { fail user_error(first)? }
+    if op == "constIncrement" {
+        let _ = as_js(first)?
+        let name = text(item,"name")
+        fail .Reject("TypeError: Cannot assign to constant '$name'.")
+    }
+    if op == "breakFor" {
+        let end = field(item,"target").as_u64() ?? fail incompatible()
+        if end <= pc || end > body.len() { fail incompatible() }
+        let header = field(slot(body,end-1)?,"target").as_u64() ?? fail incompatible()
+        abandoned.insert(header,state.counts.get(":for:$header") ?? fail incompatible())
+        discard_iterator(mut state,header,slot(body,header)?)
+        state.pc = end
+        return false
+    }
+    if op == "next" || op == "jump" || (op == "branch" || op == "while") && !truthy(first)? {
+        state.pc = field(item,"target").as_u64() ?? fail incompatible()
+        return false
+    }
+    if op == "branch" || op == "while" {
+        if op == "while" { enter_iteration(mut state)? }
+        state.pc += 1
+        return false
+    }
+    let result = ""
+    if batch {
+        if point.at >= indices.len() { fail incompatible() }
+        let at = point.at
+        let gaps = point.gaps
+        result = import_batch(mut state,item,id,answers,indices,mut at,mut gaps,saved,records,strings,mut budget)?
+        point.at = at
+        point.gaps = gaps
+        if state.pending != "" {
+            if bindings.is_null() && !(field(item,"ret") is .Bool(true)) { fail incompatible() }
+            if point.structured {
+                if question_branch(body)? { fail incompatible() }
+                verify_frame(body,records,strings,bindings,state,abandoned,mut budget)?
+                if has_loop(body)? { state.counts.insert(":instructions",point.executed) }
+            } else if text(item,"bind") != "" && !unset(records,slot(bindings,point.local)?)? { fail incompatible() }
+            return true
+        }
+    } else if op == "value" { result = move first }
+    else if op == "increment" { result = increment_value(first)? }
+    else if op == "phase" || op == "log" {
+        if op == "phase" { state.phase = q(as_js(first)?) }
+        state.seq += 1
+    } else if op == "step" {
+        let name = (std.json.decode<str>(first) ?? fail incompatible()).trim()
+        let n = occurrence(mut state,"step",name)
+        // A failed step has no result to restore. Its journal row omits the
+        // error class, so a handler that caught it stays with the old engine.
+        let raw = steps.get("step-${hash(name)}-$n") ?? fail incompatible()
+        result = js_data(std.json.Value.parse(raw) ?? fail incompatible())?
+        state.seq += 1
+        point.gaps += 2
+    } else if op == "ask" || op == "agent" || op == "nextJob" || op == "reply" {
+        let second = if args.len() == 2 { expr(slot(args,1)?,state,mut budget)? } else { "" }
+        let data = payload(mut state,op,first,second)?
+        if point.at >= indices.len() { fail incompatible() }
+        let index = indices[point.at]
+        if index < state.seq || index-state.seq > point.gaps || (index-state.seq)%2 != 0 { fail incompatible() }
+        state.seq = index+1
+        point.gaps = 0
+        if saved.keys.contains("$id:$index") {
+            let expected = "{\"op\":\"$op\",\"call\":${q("$id:$index")},\"payload\":$data}"
+            if !saved.tasks.is_null() || saved.calls.len() != 1 || index+1 != saved.seq || saved.calls[0] != expected ||
+                bindings.is_null() && !(field(item,"ret") is .Bool(true)) { fail incompatible() }
+            if point.structured {
+                if question_branch(body)? {
+                    verify_branch(request,native,records,strings,bindings,state,saved,indices,answers,mut budget)?
+                } else { verify_frame(body,records,strings,bindings,state,abandoned,mut budget)? }
+                if has_loop(body)? { state.counts.insert(":instructions",point.executed) }
+            }
+            state.pending = move expected
+            return true
+        }
+        point.at += 1
+        let raw = answers.get("$id:$index") ?? fail incompatible()
+        let answer = std.json.Value.parse(raw) ?? fail incompatible()
+        if op == "reply" && !(field(answer,"error") is .Str(_)) &&
+            (has(answer,"error") || !has(answer,"url")) { fail incompatible() }
+        if op == "nextJob" { state.locals.insert(":job:$index",raw.clone()) }
+        result = durable_result(op,raw)?
+    } else { fail incompatible() }
+    if field(item,"ret") is .Bool(true) { fail incompatible() }
+    let name = text(item,"bind")
+    if name != "" {
+        if !point.structured && !bindings.is_null() &&
+            imported_value(records,strings,slot(bindings,point.local)?,0,mut budget)? != result { fail incompatible() }
+        state.locals.insert(move name,move result)
+        point.local += 1
+    }
+    state.pc += 1
+    false
+}
+
+priv fn import_pause(request: std.json.Value, native: std.json.Value, graph: std.json.Value) -> std.json.Value needs { Nesting, std.sys.Clock } fails { Failure } {
+    let id = text(request,"runId")
+    let header = field(graph,"header")
+    let records = field(graph,"records")
+    let roots = field(graph,"roots")
+    let strings = field(graph,"strings")
+    let sources = field(header,"sources")
+    if id == "" || field(graph,"format").as_u64() != .Some(5) || text(header,"build") != "067991b7e834f44a" ||
+        text(header,"hosts") != "bbc60824fac64879" || text(header,"runId") != id || sources.len() != 1 ||
+        !strings.is_array() || !records.is_array() || records.len() > 8192 || roots.len() != 6 ||
+        field(header,"limits").encode() != "{\"timeoutMs\":null,\"maxOutputBytes\":null}" ||
+        field(field(header,"budget"),"activeMs").as_f64().is_none() || has(header,"session") ||
+        !has(header,"metadata") || !field(header,"metadata").is_null() { fail incompatible() }
+    let body = field(native,"body")
+    let script = text(request,"script")
+    let start = field(native,"start").as_u64() ?? fail incompatible()
+    let source = slot(sources,0)?
+    let code = "${guest()} return await (async () => {\n${script[start..script.len()]}\n})();"
+    if text(source,"id") != "main" || text(source,"code") != code || text(source,"hash") != fingerprint(code) ||
+        text(source,"bytecode").len() != 16 { fail incompatible() }
+    let vm = linked(records,slot(roots,0)?,"Vm")?
+    let interpreter = linked(records,slot(roots,1)?,"Interpreter")?
+    if slot(field(interpreter,"f"),1)? != slot(roots,2)? { fail incompatible() }
+    for i in 3..6 { let _ = linked(records,slot(roots,i)?,"@")? }
+    let budget: u64 = 8388608
+    let input = globals_args(records,strings,slot(roots,2)?,mut budget)?
+    if input != js_data(field(request,"args"))? { fail incompatible() }
+    let hosts = pending_host(records,strings,vm,id,mut budget)?
+    let pending = std.json.Value.parse(hosts.calls[0]) ?? fail incompatible()
+    let wrapper = std.json.Value.Null
+    let bindings = std.json.Value.Null
+    let replying = false
+    let calls: u64 = 0
+    for i in 0..records.len() {
+        let row = slot(records,i)?
+        check_links(row,records.len())?
+        let tag = text(row,"t")
+        if tag == "HostCall" { calls += 1 }
+        if tag != "Frame" { continue }
+        let fields = field(row,"f")
+        let code_ref = slot(fields,1)?.encode()
+        let values = array_at(records,slot(fields,4)?)?
+        if fields.len() != 12 || slot(fields,2)?.as_u64().is_none() ||
+            slot(fields,3)?.as_u64() != .Some(values.len()) { fail incompatible() }
+        if code_ref == "[\"x\",[\"code\",\"main\",0]]" && wrapper.is_null() { wrapper = move values }
+        else if code_ref == "[\"x\",[\"code\",\"main\",30]]" && bindings.is_null() {
+            hosts.frame_pc = slot(fields,2)?.as_u64() ?? fail incompatible()
+            hosts.bytecode = text(source,"bytecode")
+            bindings = move values
+        }
+        else if code_ref == "[\"x\",[\"code\",\"main\",23]]" && hosts.tasks.is_null() {
+            if values.len() != 2 || slot(fields,2)?.as_u64() != .Some(32) ||
+                slot(values,1)?.encode() != "[\"x\",\"hole\"]" { fail incompatible() }
+            hosts.tasks = guest_array(records,slot(values,0)?)?
+        }
+        else if code_ref == "[\"x\",[\"code\",\"main\",29]]" { hosts.lanes += 1 }
+        else if code_ref == "[\"x\",[\"code\",\"main\",18]]" && !replying {
+            // __wfReplyCall awaits the host before translating {error,url}.
+            let data = field(pending,"payload")
+            if values.len() != 4 || (stored(strings,slot(values,0)?)?.as_str() ?? fail incompatible()).trim() != text(data,"text") ||
+                stored(strings,slot(values,1)?)? != field(data,"text") || slot(values,2)? != field(data,"occurrence") ||
+                slot(values,3)?.encode() != "[\"x\",\"hole\"]" { fail incompatible() }
+            replying = true
+        }
+        else { fail incompatible() }
+    }
+    if calls != hosts.calls.len() || wrapper.is_null() || replying != (text(pending,"op") == "reply") ||
+        hosts.tasks.is_null() && (hosts.lanes != 0 || calls != 1) { fail incompatible() }
+    let state = Continuation { pc:0, seq:0, cursor:0, phase:"null", pending:"", locals:Map.new(), counts:Map.new() }
+    state.locals.insert("args",move input)
+    if racing_calls(body) { state.counts.insert(":lanes",1) }
+    import_prefix(request,native,records,strings,bindings,hosts,mut state,mut budget)?
+    // A pause before a racing pipeline retains its original owner.
+    if pipeline_requires_legacy(native) && racing_pipeline(body,state.pc)? { fail incompatible() }
+    verify_guest(records,strings,wrapper,state)?
+    std.json.Value.parse(checkpoint(id,script,state)?) ?? fail incompatible()
+}

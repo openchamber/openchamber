@@ -34,14 +34,14 @@ test('mobile drawer keeps its terminal Escape exception', async () => {
     const { MobileWorkspaceDrawer } = await import('@/apps/MobileWorkspaceDrawer');
     const { SyncProvider } = await import('@/sync/sync-context');
     const { OpenCode } = await import('@opencode/client');
-    const { createWebAPIs } = await import('../../../../../web/src/api/index');
+    const { createWebAPIs } = await import('../../../../browser/src/api/index');
     const apis = createWebAPIs();
     const sdk = OpenCode.make({ baseUrl: 'http://drawer.test', fetch: () => new Promise<Response>(() => {}) });
     const theme = getDefaultTheme(false);
     const themeContext: ThemeContextValue = {
       currentTheme: theme, availableThemes: [theme], customThemeIds: [], setTheme: () => {}, customThemesLoading: false,
       reloadCustomThemes: async () => {}, importTheme: async () => theme, deleteImportedTheme: async () => {},
-      isSystemPreference: false, setSystemPreference: () => {}, themeMode: 'light', setThemeMode: () => {},
+      themeMode: 'light', setThemeMode: () => {},
       lightThemeId: theme.metadata.id, darkThemeId: theme.metadata.id, setLightThemePreference: () => {}, setDarkThemePreference: () => {},
     };
     const render = async (tab: 'terminal' | 'files') => {

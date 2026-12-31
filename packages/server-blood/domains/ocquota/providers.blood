@@ -1,0 +1,837 @@
+namespace ocquota
+
+/// Which stored login the host used. Only OpenCode Go words and reads differ.
+@derive(Copy, Eq)
+pub enum Grant { Key, ConsoleKey, Console }
+
+const NO_DATA: str = "No quota data in response"
+
+priv fn no_data() -> Result<Sample, Response> { .Err(failed(NO_DATA)) }
+
+priv fn expired(name: str, forbidden: bool = true) -> Speech {
+    Speech { refused: "Session expired — please re-authenticate with ${name}", forbidden }
+}
+
+priv fn code_error(code: std.json.Value) -> str {
+    let shown_code = if code.is_null() { "unknown" } else { shown(code) }
+    "API error: ${shown_code}"
+}
+
+priv fn balance_row(label: str) -> Vec<Row> {
+    [Row { key: "credits_balance", window: Window { label: label.clone() } }]
+}
+
+priv fn next_month(ms: u64) -> Option<f64> {
+    if ms > 8800000000000 { return .None }
+    let date = std.time.format_rfc3339(std.time.Timestamp { ns: ms.to_i64() * 1000000 })
+    let year = std.num.parse_u64(date[0..4]) ?? return .None
+    let month = std.num.parse_u64(date[5..7]) ?? return .None
+    if month >= 12 {
+        year += 1
+        month = 1
+    } else { month += 1 }
+    iso("${year}-${two(month.to_i64())}-01", 0)
+}
+
+// OpenRouter periods roll over at UTC midnight, on Monday and on the first.
+priv fn period_end(period: str, ms: u64) -> Option<f64> {
+    let day = ms / 86400000
+    match period {
+        "daily" => .Some(((day + 1) * 86400000).to_f64()),
+        "weekly" => {
+            let ahead = (8 - (day + 4) % 7) % 7
+            .Some(((day + if ahead == 0 { 7 } else { ahead }) * 86400000).to_f64())
+        },
+        "monthly" => next_month(ms),
+        _ => .None,
+    }
+}
+
+priv fn openrouter(reads: Vec<Read>, at: At) -> Result<Sample, Response> {
+    let data = pick(opened(reads, 0, expired("OpenRouter"))?, "data")
+    if !data.is_object() { return no_data() }
+    if pick(data, "is_management_key") == .Bool(true) {
+        return .Err(failed("Management key configured — quota needs an inference API key"))
+    }
+    let limit = amount(pick(data, "limit"))
+    let left = amount(pick(data, "limit_remaining"))
+    let monthly = unsigned(pick(data, "usage_monthly"))
+    let byok = unsigned(pick(data, "byok_usage_monthly"))
+    if (limit.is_none() || left.is_none()) && monthly.is_none() && byok.is_none() { return no_data() }
+    let rows: Vec<Row> = []
+    if limit is .Some(total) {
+        let period = text(data, "limit_reset")
+        let seconds: Option<f64> = match period {
+            "daily" => .Some(86400.0),
+            "weekly" => .Some(604800.0),
+            "monthly" => .Some(2592000.0),
+            _ => .None,
+        }
+        let key = if seconds.is_some() { period.clone() } else { "key_limit" }
+        let window = Window { seconds, reset: period_end(period, at.ms) }
+        if left is .Some(rest) {
+            let used = if total > rest { total - rest } else { 0.0 }
+            if total > 0.0 { window.used = .Some(share(used, total)) }
+            window.label = "$$${money(used)} / $$${money(total)}"
+            put_window(mut rows, key, move window)
+        } else if total > 0.0 {
+            window.value = spend(.None, .Some(total))
+            put_window(mut rows, key, move window)
+        }
+    }
+    let sum: Option<f64> = .None
+    if monthly is .Some(credits) {
+        if byok is .Some(own) { sum = .Some(credits + own) }
+    }
+    put_window(mut rows, "monthly_total", Window {
+        seconds: .Some(2592000.0), reset: period_end("monthly", at.ms), value: spend(sum, .None)
+    })
+    // An unknown amount stays visible. Only a reported zero is hidden.
+    if (monthly ?? 1.0) != 0.0 { put_window(mut rows, "monthly_credits", Window { value: spend(monthly, .None) }) }
+    if (byok ?? 1.0) != 0.0 { put_window(mut rows, "monthly_byok", Window { value: spend(byok, .None) }) }
+    sampled(rows, at, "")
+}
+
+priv fn typed(v: std.json.Value, key: str, words: bool) -> bool {
+    let field = pick(v, key)
+    field.is_null() || field.as_f64().is_some() || words && field.is_str()
+}
+
+priv fn nano_valid(quota: std.json.Value) -> bool {
+    if quota.is_null() { return true }
+    if !quota.is_object() || !typed(quota, "percentUsed", false) { return false }
+    for key in ["used", "limit", "resetAt"] {
+        if !typed(quota, key, true) { return false }
+    }
+    let limits = pick(quota, "limits")
+    let degraded = quota.get_view("degraded").is_none() || pick(quota, "degraded").as_bool().is_some()
+    degraded && (limits.is_null() || limits.is_object() && typed(limits, "daily", true) && typed(limits, "monthly", true))
+}
+
+priv fn nano_gpt(reads: Vec<Read>, at: At) -> Result<Sample, Response> {
+    let doc = opened(reads, 0, Speech {})?
+    let limits = pick(doc, "limits")
+    let cycle = pick(doc, "period")
+    let current = doc.get_view("dailyInputTokens").is_some()
+    let valid = doc.is_object() && (limits.is_null() || limits.is_object()) && (cycle.is_null() || cycle.is_object()) &&
+        typed(limits, "dailyInputTokens", false) && typed(limits, "weeklyInputTokens", false) && typed(cycle, "currentPeriodEnd", true) &&
+        (pick(doc, "state").is_null() || pick(doc, "state").is_str())
+    for key in ["dailyInputTokens", "weeklyInputTokens", "daily", "monthly"] {
+        if !nano_valid(pick(doc, key)) { valid = false }
+    }
+    if !valid { return .Err(failed("Invalid response from provider")) }
+    let state = if pick(doc, "state").is_null() { "active" } else { text(doc, "state") }
+    let rows: Vec<Row> = []
+    for name in ["daily", "weekly", "monthly"] {
+        let quota = match name {
+            "daily" => pick(doc, if current { "dailyInputTokens" } else { "daily" }),
+            "weekly" => pick(doc, "weeklyInputTokens"),
+            _ => pick(doc, "monthly"),
+        }
+        if quota.is_null() { continue }
+        let cap = pick(quota, "limit")
+        if cap.is_null() { cap = pick(pick(quota, "limits"), name) }
+        if name == "daily" && current { cap = pick(limits, "dailyInputTokens") }
+        if name == "weekly" { cap = pick(limits, "weeklyInputTokens") }
+        let reset = pick(quota, "resetAt")
+        if name == "monthly" && reset.is_null() { reset = pick(cycle, "currentPeriodEnd") }
+        let window = Window { reset: epoch(reset, at) }
+        if name == "daily" { window.seconds = .Some(86400.0) }
+        if name == "weekly" { window.seconds = .Some(604800.0) }
+        if state != "active" { window.label = "(${state})" }
+        if pick(quota, "degraded") != .Bool(true) {
+            if number(pick(quota, "percentUsed")) is .Some(ratio) { window.used = .Some(clamped(ratio * 100.0)) }
+            else if number(pick(quota, "used")) is .Some(used) {
+                let total = number(cap) ?? 0.0
+                if total > 0.0 { window.used = .Some(share(used, total)) }
+            }
+        }
+        put_window(mut rows, name, move window)
+    }
+    sampled(rows, at, "")
+}
+
+// The soonest unexpired gift. Its dates are written in Beijing time.
+priv fn gift(list: std.json.Value, at: At) -> std.json.Value {
+    let best: std.json.Value = .Null
+    let soonest: f64 = 0.0
+    if !list.is_array() { return best }
+    for i in 0..list.len() {
+        let .Some(row) = list.at_view(i) else { continue }
+        if pick(row, "available") != .Bool(true) { continue }
+        let id = pick(row, "recordId")
+        let date = text(row, "expireTime")
+        if id.as_f64().is_none() || date.len() != 19 || date.byte(10) != ' ' { continue }
+        let until = iso("${date}+08:00", 0) ?? continue
+        if until <= at.ms.to_f64() || !best.is_null() && until >= soonest { continue }
+        let out = std.json.object()
+        out.push("recordId", id)
+        out.push("expireAt", numeric(.Some(until)))
+        let kind = text(row, "grantType").trim()
+        if !kind.is_empty() { out.push("grantType", .Str(kind)) }
+        best = out.finish()
+        soonest = until
+    }
+    best
+}
+
+priv fn plan_credits(limit: std.json.Value) -> std.json.Value {
+    let used = number(pick(limit, "currentValue")) ?? return .Null
+    let total = number(pick(limit, "usage")) ?? return .Null
+    if used < 0.0 || total <= 0.0 { return .Null }
+    let out = std.json.object()
+    out.push("used", numeric(.Some(used)))
+    out.push("limit", numeric(.Some(total)))
+    let left = number(pick(limit, "remaining")) ?? -1.0
+    if left >= 0.0 { out.push("remaining", numeric(.Some(left))) }
+    out.finish()
+}
+
+// Z.ai and Zhipu share the envelope. Zhipu also accepts a textual percentage
+// or derives it from credits, and only Z.ai lists gift resets.
+priv fn coding_plan(reads: Vec<Read>, at: At, zhipu: bool) -> Result<Sample, Response> {
+    let doc = opened(reads, 0, Speech {})?
+    let code = pick(doc, "code")
+    if pick(doc, "success") == .Bool(false) || !code.is_null() && (code.as_f64() ?? 0.0) != 200.0 {
+        let reason = text(doc, "msg").trim()
+        if reason.is_empty() { reason = code_error(code) }
+        return .Err(failed(reason))
+    }
+    let data = pick(doc, "data")
+    let limits = pick(data, "limits")
+    let gifts = if zhipu { std.json.Value.Null } else { pick(extra(reads, 1), "data") }
+    // Z.ai's level is shown as sent, Zhipu's is trimmed.
+    let level = text(data, "level")
+    sampled(plan_rows(limits, gifts, at, zhipu), at, if zhipu { level.trim() } else { level })
+}
+
+priv fn plan_rows(limits: std.json.Value, gifts: std.json.Value, at: At, zhipu: bool) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    let tools: Option<Window> = .None
+    if limits.is_array() {
+        for i in 0..limits.len() {
+            let .Some(limit) = limits.at_view(i) else { continue }
+            let kind = text(limit, "type")
+            let window = Window {}
+            let stamp = pick(limit, "nextResetTime")
+            if stamp.as_f64().is_some() { window.reset = epoch(stamp, at) }
+            let percent = pick(limit, "percentage")
+            window.used = percent.as_f64()
+            if kind == "TIME_LIMIT" {
+                if tools.is_some() { continue }
+                window.seconds = .Some(2592000.0)
+                tools = .Some(move window)
+                continue
+            }
+            if kind != "TOKENS_LIMIT" && kind != "CREDIT_LIMIT" { continue }
+            let used = number(pick(limit, "currentValue"))
+            let total = number(pick(limit, "usage"))
+            if used is .Some(n) {
+                if total is .Some(cap) {
+                    window.label = "${short_credits(n)} / ${short_credits(cap)} credits"
+                    if zhipu && number(percent).is_none() && cap > 0.0 { window.used = .Some(floored(n / cap * 100.0 + 0.5)) }
+                }
+            }
+            if zhipu && number(percent).is_some() { window.used = number(percent) }
+            let unit: f64 = match shown(pick(limit, "unit")) {
+                "3" => 3600.0,
+                "6" => 604800.0,
+                _ => 0.0,
+            }
+            let span = unit * (number(pick(limit, "number")) ?? 0.0)
+            if span != 0.0 { window.seconds = .Some(span) }
+            window.credits = plan_credits(limit)
+            if span == 18000.0 { window.gift = gift(pick(gifts, "fiveHourResets"), at) }
+            if span == 604800.0 { window.gift = gift(pick(gifts, "weekResets"), at) }
+            put_window(mut rows, window_name(window.seconds), move window)
+        }
+    }
+    if tools is .Some(window) { put_window(mut rows, "MCP Tools", window.clone()) }
+    rows
+}
+
+priv fn kimi_percent(v: std.json.Value) -> Option<f64> {
+    let total = number(pick(v, "limit")) ?? return .None
+    if total == 0.0 { return .None }
+    if number(pick(v, "used")) is .Some(used) { return .Some(share(used, total)) }
+    let left = number(pick(v, "remaining")) ?? return .None
+    .Some(clamped(100.0 - left / total * 100.0))
+}
+
+priv fn kimi_counted(doc: std.json.Value, at: At) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    let usage = pick(doc, "usage")
+    if usage.is_object() {
+        put_window(mut rows, "weekly", Window { used: kimi_percent(usage), reset: epoch(pick(usage, "resetTime"), at) })
+    }
+    let limits = pick(doc, "limits")
+    if !limits.is_array() { return rows }
+    for i in 0..limits.len() {
+        let .Some(limit) = limits.at_view(i) else { continue }
+        let span = pick(limit, "window")
+        let detail = pick(limit, "detail")
+        let count = pick(span, "duration")
+        let name = "limit"
+        let window = Window { used: kimi_percent(detail), reset: epoch(pick(detail, "resetTime"), at) }
+        if truthy(count) {
+            let unit: (str, f64) = match text(span, "timeUnit") {
+                "TIME_UNIT_MINUTE" => ("m", 60.0),
+                "TIME_UNIT_HOUR" => ("h", 3600.0),
+                "TIME_UNIT_DAY" => ("d", 86400.0),
+                _ => ("", 0.0),
+            }
+            if unit.1 > 0.0 {
+                name = "${shown(count)}${unit.0}"
+                if number(count) is .Some(n) { window.seconds = .Some(n * unit.1) }
+            }
+        }
+        if (window.seconds ?? 0.0) == 18000.0 { name = "Rate Limit (${name})" }
+        put_window(mut rows, name, move window)
+    }
+    rows
+}
+
+priv fn kimi_rows(doc: std.json.Value, at: At) -> Vec<Row> {
+    let usages = pick(doc, "usages")
+    if !usages.is_object() { return kimi_counted(doc, at) }
+    let rows: Vec<Row> = []
+    for key in ["limit_5h", "limit_7d", "limit_month_total"] {
+        let entry = pick(usages, key)
+        let ratio = number(pick(entry, "used_ratio")) ?? continue
+        let window = Window { used: .Some(clamped(ratio * 100.0)), reset: epoch(pick(entry, "reset_time"), at) }
+        if key == "limit_5h" {
+            window.seconds = .Some(18000.0)
+            // Kimi can report a stale zero ratio while the counters already moved.
+            if ratio <= 0.0 {
+                let counts = kimi_counted(doc, at)
+                for counted in counts {
+                    if (counted.window.seconds ?? 0.0) != 18000.0 { continue }
+                    let until = counted.window.reset ?? 0.0
+                    let gap = until - (window.reset ?? until)
+                    if (counted.window.used ?? 0.0) > 0.0 && until > at.ms.to_f64() && gap <= 1000.0 && gap >= -1000.0 {
+                        window = counted.window.clone()
+                    }
+                    break
+                }
+            }
+            put_window(mut rows, "5h", move window)
+        } else if key == "limit_7d" {
+            window.seconds = .Some(604800.0)
+            put_window(mut rows, "weekly", move window)
+        } else { put_window(mut rows, "monthly", move window) }
+    }
+    rows
+}
+
+// A Moonshot key is refused by the plan endpoint but can report its balance.
+priv fn kimi(reads: Vec<Read>, at: At) -> Result<Sample, Response> {
+    let status = status_of(reads, 0)
+    if status == 401 || status == 403 {
+        let balance = pick(pick(extra(reads, 1), "data"), "available_balance")
+        if balance.as_f64() is .Some(n) { return sampled(balance_row("$$${money(n)}"), at, "") }
+    }
+    let doc = opened(reads, 0, Speech {})?
+    sampled(kimi_rows(doc, at), at, "")
+}
+
+// The reason a MiniMax envelope is unusable, or nothing.
+priv fn minimax_refusal(doc: std.json.Value) -> Option<str> {
+    let base = pick(doc, "base_resp")
+    if !truthy(base) { return .None }
+    let code = pick(base, "status_code")
+    let value = number(code) ?? -1.0
+    if value == 0.0 || base.get_view("status_code").is_some() && code.is_null() { return .None }
+    if value == 1004.0 { return .Some("MiniMax doesn't share limits for this key") }
+    let reason = pick(base, "status_msg")
+    let message = if reason.is_null() { "" } else { shown(reason).trim() }
+    if !message.is_empty() { return .Some(message) }
+    .Some(code_error(code))
+}
+
+priv fn minimax_model(models: std.json.Value) -> std.json.Value {
+    for pass in 0u64..3 {
+        for i in 0..models.len() {
+            let .Some(m) = models.at_view(i) else { continue }
+            let name = std.text.ascii_lower_str(text(m, "model_name"))
+            let hit = if pass == 0 { name.starts_with("minimax-m") && (number(pick(m, "current_interval_total_count")) ?? 0.0) > 0.0 }
+                else if pass == 1 { name == "general" || name == "chat" || name == "text" }
+                else { pick(m, "current_interval_remaining_percent").as_f64().is_some() }
+            if hit { return m.to_owned() }
+        }
+    }
+    models.at(0) ?? .Null
+}
+
+// The token plan counts what is left, the older coding plan counts what is used.
+priv fn minimax_window(m: std.json.Value, weekly: bool, token: bool, at: At) -> Window {
+    let group = if weekly { "current_weekly" } else { "current_interval" }
+    let prefix = if weekly { "weekly_" } else { "" }
+    let start = epoch(pick(m, "${prefix}start_time"), at) ?? 0.0
+    let window = Window { reset: epoch(pick(m, "${prefix}end_time"), at) }
+    let end = window.reset ?? 0.0
+    let left = number(pick(m, "${prefix}remains_time")) ?? 0.0
+    if start != 0.0 && end > start { window.seconds = .Some(floored((end - start) / 1000.0)) }
+    else if left > 0.0 { window.seconds = .Some(floored(left / 1000.0)) }
+    if number(pick(m, "${group}_remaining_percent")) is .Some(rest) { window.used = .Some(100.0 - clamped(rest)) }
+    else {
+        let total = number(pick(m, "${group}_total_count")) ?? 0.0
+        if number(pick(m, "${group}_usage_count")) is .Some(count) {
+            if total > 0.0 { window.used = .Some(share(if token { total - count } else { count }, total)) }
+        }
+    }
+    window
+}
+
+priv fn minimax(reads: Vec<Read>, at: At) -> Result<Sample, Response> {
+    let reason = ""
+    for i in 0..2 {
+        let doc = extra(reads, i)
+        if minimax_refusal(doc) is .Some(message) {
+            if reason.is_empty() { reason = message.clone() }
+            continue
+        }
+        let models = pick(doc, "model_remains")
+        if !models.is_array() || models.len() == 0 { continue }
+        let m = minimax_model(models)
+        if m.is_null() { return .Err(failed("No model quota data available")) }
+        let rows: Vec<Row> = [Row { key: "5h", window: minimax_window(m, false, i == 0, at) }]
+        let measured = number(pick(m, "current_weekly_remaining_percent")).is_some() ||
+            (number(pick(m, "current_weekly_total_count")) ?? 0.0) > 0.0
+        if measured && (number(pick(m, "current_weekly_status")) ?? 0.0) != 3.0 {
+            put_window(mut rows, "weekly", minimax_window(m, true, i == 0, at))
+        }
+        return sampled(rows, at, "")
+    }
+    .Err(failed(if reason.is_empty() { "API returned no usable quota data" } else { reason }))
+}
+
+priv fn wafer(reads: Vec<Read>, at: At) -> Result<Sample, Response> {
+    let doc = opened(reads, 0, Speech {})?
+    let left = number(pick(doc, "remaining_included_requests"))
+    let limit = number(pick(doc, "included_request_limit"))
+    let over = number(pick(doc, "overage_request_count"))
+    let percent = number(pick(doc, "current_period_used_percent"))
+    if left.is_none() && limit.is_none() && over.is_none() && percent.is_none() { return no_data() }
+    let extra_requests = over ?? 0.0
+    let used = percent ?? 0.0
+    // Overage is the one case where a window may exceed 100 percent.
+    if extra_requests <= 0.0 || used < 0.0 { used = clamped(used) }
+    let window = Window { used: .Some(used), seconds: .Some(18000.0), reset: epoch(pick(doc, "window_end"), at) }
+    if epoch(pick(doc, "window_start"), at) is .Some(start) {
+        if window.reset is .Some(end) { window.seconds = .Some(floored((end - start) / 1000.0 + 0.5)) }
+    }
+    if left is .Some(rest) {
+        if limit is .Some(total) {
+            let parts: Vec<str> = []
+            let tier = text(doc, "plan_tier").trim()
+            if !tier.is_empty() { parts.push(tier) }
+            parts.push("${plain(rest)} / ${plain(total)} left")
+            if extra_requests > 0.0 { parts.push("+${plain(extra_requests)} overage") }
+            window.label = std.text.join(parts, " · ")
+        }
+    }
+    let rows: Vec<Row> = []
+    put_window(mut rows, window_name(window.seconds), move window)
+    sampled(rows, at, "")
+}
+
+priv fn neuralwatt(reads: Vec<Read>, at: At) -> Result<Sample, Response> {
+    let doc = opened(reads, 0, expired("NeuralWatt", false))?
+    let plan = pick(doc, "subscription")
+    let allowance = pick(pick(doc, "key"), "allowance")
+    let credits = number(pick(pick(doc, "balance"), "credits_remaining_usd"))
+    let rows: Vec<Row> = []
+    if plan.is_object() {
+        let window = Window { reset: epoch(pick(plan, "kwh_reset_date"), at) }
+        if window.reset.is_none() { window.reset = epoch(pick(plan, "current_period_end"), at) }
+        let included = number(pick(plan, "kwh_included")) ?? 0.0
+        if truthy(pick(plan, "in_overage")) { window.used = .Some(100.0) }
+        else if number(pick(plan, "kwh_used")) is .Some(used) {
+            if included > 0.0 { window.used = .Some(share(used, included)) }
+        }
+        let name = text(plan, "plan").trim()
+        put_window(mut rows, if name.is_empty() { "plan_limit" } else { name }, move window)
+    }
+    if allowance.is_object() {
+        let spent = number(pick(allowance, "spent_usd"))
+        // The remaining balance can run out before the key's own allowance.
+        let cap = number(pick(allowance, "limit_usd"))
+        if credits is .Some(rest) {
+            if cap is .Some(own) {
+                let reachable = rest + (spent ?? 0.0)
+                if reachable < own { cap = .Some(reachable) }
+            } else { cap = .Some(rest) }
+        }
+        let period = text(allowance, "period").trim()
+        let cycle: (str, f64) = match period {
+            "daily" => ("daily", 86400.0),
+            "weekly" => ("weekly", 604800.0),
+            "monthly" | "month" => ("monthly", 2592000.0),
+            "yearly" | "year" => ("billing_cycle", 31536000.0),
+            _ => ("billing_cycle", 0.0),
+        }
+        let window = Window { reset: epoch(pick(allowance, "reset_at"), at) }
+        if cycle.1 > 0.0 { window.seconds = .Some(cycle.1) }
+        if truthy(pick(allowance, "blocked")) { window.used = .Some(100.0) }
+        else if spent is .Some(used) {
+            let total = cap ?? 0.0
+            if total > 0.0 { window.used = .Some(share(used, total)) }
+        }
+        put_window(mut rows, cycle.0, move window)
+    } else if credits is .Some(rest) {
+        put_window(mut rows, "credits_balance", Window { label: "$$${money(rest)}" })
+    }
+    if rows.is_empty() { return no_data() }
+    sampled(rows, at, "")
+}
+
+priv fn hyper(reads: Vec<Read>, at: At) -> Result<Sample, Response> {
+    let doc = opened(reads, 0, expired("Charm Hyper"))?
+    let balance = amount(pick(doc, "balance")) ?? return no_data()
+    let rows = balance_row("$$${money(balance * 0.05)}")
+    let label = if floored(balance) == balance { plain(balance) } else { money(balance) }
+    put_window(mut rows, "credits", Window { label })
+    sampled(rows, at, "")
+}
+
+priv fn cline(reads: Vec<Read>, at: At) -> Result<Sample, Response> {
+    let doc = opened(reads, 0, expired("ClinePass", false))?
+    let limits = pick(pick(doc, "data"), "limits")
+    let rows: Vec<Row> = []
+    if limits.is_array() {
+        for i in 0..limits.len() {
+            let .Some(limit) = limits.at_view(i) else { continue }
+            let used = amount(pick(limit, "percentUsed")) ?? continue
+            let window = Window { used: .Some(used), reset: epoch(pick(limit, "resetsAt"), at) }
+            match text(limit, "type").trim() {
+                "five_hour" => {
+                    window.seconds = .Some(18000.0)
+                    put_window(mut rows, "5h", move window)
+                },
+                "weekly" => {
+                    window.seconds = .Some(604800.0)
+                    put_window(mut rows, "weekly", move window)
+                },
+                "monthly" => put_window(mut rows, "monthly", move window),
+                _ => {},
+            }
+        }
+    }
+    if rows.is_empty() { return no_data() }
+    sampled(rows, at, "")
+}
+
+priv fn copilot_plan(doc: std.json.Value) -> str {
+    let sku = text(doc, "access_type_sku").trim()
+    if sku == "free_limited_copilot" { return "Copilot Free" }
+    if sku == "free_educational_quota" { return "Copilot Student" }
+    match text(doc, "copilot_plan").trim() {
+        "individual_edu" => "Copilot Student",
+        "individual" => "Copilot Pro",
+        "individual_pro" => "Copilot Pro+",
+        "individual_max" => "Copilot Max",
+        "business" => "Copilot Business",
+        "enterprise" => "Copilot Enterprise",
+        _ => if truthy(pick(doc, "can_signup_for_limited")) { "Copilot Free" } else { "" },
+    }
+}
+
+priv fn copilot(reads: Vec<Read>, at: At) -> Result<Sample, Response> {
+    let doc = opened(reads, 0, Speech {})?
+    let snap = pick(pick(doc, "quota_snapshots"), "premium_interactions")
+    let rows: Vec<Row> = []
+    if snap.is_object() {
+        let window = Window { reset: epoch(pick(doc, "quota_reset_date"), at) }
+        if pick(snap, "unlimited") == .Bool(true) {
+            let used = unsigned(pick(snap, "credits_used"))
+            if used.is_some() && pick(snap, "has_quota") != .Bool(false) { window.spent = used }
+            else { window.label = "Unlimited" }
+        } else {
+            let total = number(pick(snap, "entitlement")) ?? 0.0
+            let left = number(pick(snap, "quota_remaining"))
+            if left.is_none() { left = number(pick(snap, "remaining")) }
+            let measured = false
+            if left is .Some(rest) {
+                if total > 0.0 {
+                    measured = true
+                    let used = total - rest
+                    if used < 0.0 { used = 0.0 }
+                    if used > total { used = total }
+                    window.used = .Some(clamped(100.0 - rest / total * 100.0))
+                    window.label = "${credit_text(used)} / ${credit_text(total)} used"
+                    let credits = std.json.object()
+                    credits.push("used", numeric(.Some(used)))
+                    credits.push("limit", numeric(.Some(total)))
+                    window.credits = credits.finish()
+                }
+            }
+            if !measured {
+                if number(pick(snap, "percent_remaining")) is .Some(rest) { window.used = .Some(clamped(100.0 - rest)) }
+            }
+        }
+        put_window(mut rows, "premium_interactions", move window)
+    }
+    sampled(rows, at, copilot_plan(doc))
+}
+
+priv fn exe_dev(reads: Vec<Read>, at: At) -> Result<Sample, Response> {
+    let garbage = "exe.dev usage data could not be parsed"
+    let doc = opened(reads, 0, Speech {
+        refused: "exe.dev authentication failed", http: "exe.dev usage API returned HTTP ", garbage: garbage.clone()
+    })?
+    let cost = number(pick(doc, "total_cost_usd")) ?? return .Err(failed(garbage))
+    let limit = number(pick(doc, "monthly_allowance_usd")) ?? return .Err(failed(garbage))
+    let reset = epoch(pick(doc, "period_end"), at) ?? return .Err(failed(garbage))
+    if limit < 0.0 { return .Err(failed(garbage)) }
+    let window = Window { reset: .Some(reset), label: "$$${money(cost)} / $$${money(limit)}" }
+    if limit > 0.0 { window.used = .Some(share(cost, limit)) }
+    let rows: Vec<Row> = []
+    put_window(mut rows, "monthly", move window)
+    sampled(rows, at, "")
+}
+
+priv fn ollama(reads: Vec<Read>, at: At) -> Result<Sample, Response> {
+    let doc = opened(reads, 0, Speech { refused: "Ollama Cloud authentication failed", http: "Ollama Cloud returned HTTP " })?
+    let included = pick(doc, "included")
+    let rows: Vec<Row> = []
+    let total = number(pick(included, "allowance_usd")) ?? 0.0
+    if number(pick(included, "balance_usd")) is .Some(left) {
+        if total > 0.0 {
+            put_window(mut rows, "monthly", Window {
+                used: .Some(share(total - left, total)), reset: epoch(pick(pick(included, "period"), "until"), at)
+            })
+        }
+    }
+    for name in ["session", "weekly"] {
+        let limit = pick(included, name)
+        let left = number(pick(limit, "remaining_percent")) ?? continue
+        put_window(mut rows, name, Window { used: .Some(clamped(100.0 - left)), reset: epoch(pick(limit, "resets_at"), at) })
+    }
+    let bought = number(pick(pick(doc, "purchased"), "balance_usd")) ?? 0.0
+    if bought > 0.0 { put_window(mut rows, "purchased_credits", Window { label: "$$${money(bought)}" }) }
+    if rows.is_empty() { return .Err(failed("Ollama Cloud usage data could not be parsed")) }
+    sampled(rows, at, text(extra(reads, 1), "Plan").trim())
+}
+
+priv fn currency_text(n: f64, currency: str) -> str {
+    match currency {
+        "" => money(n),
+        "USD" => "$$${money(n)}",
+        "EUR" => "€${money(n)}",
+        _ => "${money(n)} ${currency}",
+    }
+}
+
+priv fn mistral_budget(v: std.json.Value, payg: bool, at: At) -> Option<Window> {
+    let total = number(pick(v, "initial_budget")) ?? return .None
+    let used = number(pick(v, "usage_percentage")) ?? return .None
+    if total <= 0.0 { return .None }
+    if used < 0.0 { used = 0.0 }
+    let currency = std.text.ascii_upper_str(text(v, "currency").trim())
+    let suffix = if payg { " · PAYG" } else { "" }
+    .Some(Window {
+        used: .Some(used), reset: epoch(pick(v, "reset_at"), at),
+        label: "${currency_text(total * used / 100.0, currency)} / ${currency_text(total, currency)}${suffix}"
+    })
+}
+
+priv fn mistral_plan(v: std.json.Value) -> str {
+    let name = std.text.ascii_upper_str(text(v, "plan_name").trim())
+    match name {
+        "" => "",
+        "FREE" => "Free",
+        "INDIVIDUAL" => "Pro",
+        "EDU" => "Student",
+        "TEAM" => "Team",
+        _ => {
+            if !name.is_char_boundary(1) { return name.clone() }
+            let tail = name[1..name.len()].clone()
+            let title = name[0..1].clone()
+            title.push(std.text.ascii_lower_str(tail))
+            title
+        },
+    }
+}
+
+priv fn mistral(reads: Vec<Read>, at: At) -> Result<Sample, Response> {
+    match status_of(reads, 0) {
+        401 => return .Err(failed("Mistral rejected the API key")),
+        403 => return .Err(failed("This Mistral API key has no permission to see the organization usage")),
+        404 => return .Err(failed("Mistral does not report usage for this account")),
+        _ => {},
+    }
+    let doc = opened(reads, 0, Speech {})?
+    if !doc.is_object() && !doc.is_array() { return .Err(failed("Invalid response from provider")) }
+    let subscription = extra(reads, 1)
+    let vibe = pick(doc, "vibe_budget")
+    let payg = pick(vibe, "payg_enabled")
+    if payg.is_null() { payg = pick(subscription, "vibe_payg_enabled") }
+    let rows: Vec<Row> = []
+    if mistral_budget(vibe, payg == .Bool(true), at) is .Some(window) { put_window(mut rows, "vibe", window.clone()) }
+    if mistral_budget(pick(doc, "api_budget"), false, at) is .Some(window) { put_window(mut rows, "api", window.clone()) }
+    if rows.is_empty() { return .Err(failed("This Mistral plan has no monthly allowance")) }
+    sampled(rows, at, mistral_plan(subscription))
+}
+
+priv fn codex(reads: Vec<Read>, at: At) -> Result<Sample, Response> {
+    let status = status_of(reads, 0)
+    if status == 429 { return .Err(Response.RateLimited(.None)) }
+    if status == 401 {
+        if reads.get_view(0) is .Some(read) {
+            if read is .Answer { body, .. } {
+                let reason = std.json.Value.parse(body) ?? .Null
+                if text(pick(reason, "error"), "type").trim() == "rejected_by_access_enforcement" {
+                    return .Err(failed("OpenAI shows usage for Sign in with ChatGPT only at chatgpt.com/settings/usage. The legacy Codex sign-ins show it here."))
+                }
+            }
+        }
+    }
+    let doc = opened(reads, 0, expired("OpenAI", false))?
+    let rows: Vec<Row> = []
+    for key in ["primary_window", "secondary_window"] {
+        let limit = pick(pick(doc, "rate_limit"), key)
+        if !limit.is_object() { continue }
+        let window = Window {
+            used: number(pick(limit, "used_percent")), seconds: number(pick(limit, "limit_window_seconds")),
+            reset: epoch(pick(limit, "reset_at"), at)
+        }
+        put_window(mut rows, window_name(window.seconds), move window)
+    }
+    let credits = pick(doc, "credits")
+    if credits.is_object() {
+        let window = Window {}
+        if truthy(pick(credits, "unlimited")) { window.label = "Unlimited" }
+        else if number(pick(credits, "balance")) is .Some(n) { window.label = credit_text(n) }
+        put_window(mut rows, "credits_balance", move window)
+    }
+    let control = pick(pick(doc, "spend_control"), "individual_limit")
+    if control.is_object() {
+        let dollars = text(control, "unit") == "usd"
+        let window = Window { used: number(pick(control, "used_percent")) }
+        if number(pick(control, "used")) is .Some(used) {
+            if number(pick(control, "limit")) is .Some(total) {
+                window.label = if dollars { "$$${money(used)} / $$${money(total)}" }
+                    else { "${decimals(used, 0)} / ${decimals(total, 0)} used" }
+            }
+        }
+        put_window(mut rows, if dollars { "usage" } else { "credits" }, move window)
+    }
+    .Ok(Sample { windows: windows_json(rows, at), account: text(doc, "email").trim() })
+}
+
+priv fn go_console(doc: std.json.Value, at: At) -> Vec<Row> {
+    let meters = pick(pick(doc, "access"), "meters")
+    let rows: Vec<Row> = []
+    for key in ["5h", "weekly", "monthly"] {
+        let field = match key {
+            "5h" => "fiveHour",
+            "weekly" => "week",
+            _ => "month",
+        }
+        let meter = pick(meters, field)
+        let limit = number(pick(meter, "limitMicroCents")) ?? continue
+        let used = number(pick(meter, "usedMicroCents")) ?? continue
+        let reset = epoch(pick(meter, "resetsAt"), at) ?? continue
+        if limit <= 0.0 || used < 0.0 { continue }
+        put_window(mut rows, key, Window { used: .Some(share(used, limit)), reset: .Some(reset) })
+    }
+    rows
+}
+
+priv fn go_product(doc: std.json.Value) -> bool {
+    match text(doc, "product") {
+        "go" | "go-plus" | "go-teams" => true,
+        _ => false,
+    }
+}
+
+// Console login: status, then an optional billing balance.
+// API key: an optional console status, then the key's own usage.
+priv fn opencode_go(reads: Vec<Read>, at: At, grant: Grant) -> Result<Sample, Response> {
+    let none = "No active OpenCode Go subscription on the selected Console account"
+    let garbage = "OpenCode Go usage data could not be parsed"
+    if grant == .Console {
+        let unreadable = "OpenCode Console Go status returned an unreadable response"
+        let doc = opened(reads, 0, Speech {
+            refused: "OpenCode Console sign-in expired. Sign in again in Providers.",
+            http: "OpenCode Console Go status API returned HTTP ", garbage: unreadable.clone()
+        })?
+        if !doc.is_object() { return .Err(failed(unreadable)) }
+        let access = pick(doc, "access")
+        if !go_product(doc) || access.is_null() { return .Err(failed(none)) }
+        if !access.is_object() { return .Err(failed(unreadable)) }
+        let rows = go_console(doc, at)
+        if rows.is_empty() { return .Err(failed(garbage)) }
+        let micro = number(pick(extra(reads, 1), "availableMicroCents")) ?? -1.0
+        if micro >= 0.0 { put_window(mut rows, "credits_balance", Window { label: "$$${money(micro / 100000000.0)}" }) }
+        return sampled(rows, at, "")
+    }
+    let console = extra(reads, 0)
+    if go_product(console) {
+        let rows = go_console(console, at)
+        if !rows.is_empty() { return sampled(rows, at, "") }
+    }
+    let status = status_of(reads, 1)
+    if status == 403 && grant == .ConsoleKey { return .Err(failed(none)) }
+    if status == 401 {
+        if reads.get_view(1) is .Some(read) {
+            if read is .Answer { body, .. } {
+                let reason = std.json.Value.parse(body) ?? .Null
+                if text(pick(reason, "error"), "code") == "api_key_expired" {
+                    return .Err(failed("OpenCode Go key expired. Connect an OpenCode Console account on the OpenCode card in Providers."))
+                }
+            }
+        }
+    }
+    let doc = opened(reads, 1, Speech {
+        refused: "OpenCode Go authentication failed", http: "OpenCode Go usage API returned HTTP ", garbage: garbage.clone()
+    })?
+    let rows: Vec<Row> = []
+    for key in ["5h", "weekly", "monthly"] {
+        let meter = pick(pick(doc, "usage"), if key == "5h" { "rolling" } else { key })
+        let used = number(pick(meter, "percent")) ?? continue
+        let reset = epoch(pick(meter, "resetsAt"), at) ?? continue
+        put_window(mut rows, key, Window { used: .Some(clamped(used)), reset: .Some(reset) })
+    }
+    if rows.is_empty() { return .Err(failed(garbage)) }
+    sampled(rows, at, "")
+}
+
+priv fn credit_balance(reads: Vec<Read>, at: At, words: Speech, zenmux: bool) -> Result<Sample, Response> {
+    let doc = opened(reads, 0, words)?
+    let raw = if zenmux { pick(pick(doc, "data"), "total_credits") } else { pick(doc, "balance") }
+    let balance = amount(raw) ?? return no_data()
+    sampled(balance_row("$$${money(balance)}"), at, "")
+}
+
+/// Turns finished exchanges into the result `local_sample` and `Registry.finish`
+/// accept. DOCUMENTATION.md lists the reads each provider expects, in order.
+pub fn normalize(a: Adapter, grant: Grant, reads: Vec<Read>, at: At) -> Response {
+    let read: Result<Sample, Response> = match a.id {
+        "openrouter" => openrouter(reads, at),
+        "nano-gpt" => nano_gpt(reads, at),
+        "zai-coding-plan" => coding_plan(reads, at, false),
+        "zhipuai-coding-plan" => coding_plan(reads, at, true),
+        "kimi-for-coding" => kimi(reads, at),
+        "minimax-coding-plan" | "minimax-cn-coding-plan" => minimax(reads, at),
+        "wafer" => wafer(reads, at),
+        "neuralwatt" => neuralwatt(reads, at),
+        "hyper" => hyper(reads, at),
+        "cline-pass" => cline(reads, at),
+        "github-copilot" | "github-copilot-addon" => copilot(reads, at),
+        "kilo" => credit_balance(reads, at, expired(a.name), false),
+        "zenmux" => credit_balance(reads, at, Speech { refused: "Invalid ZenMux Platform API key" }, true),
+        "exe-dev" => exe_dev(reads, at),
+        "ollama-cloud" => ollama(reads, at),
+        "mistral" => mistral(reads, at),
+        "claude" => claude(reads, at),
+        "codex" => codex(reads, at),
+        "cursor" => cursor_usage(reads, at),
+        "opencode-go" => opencode_go(reads, at, grant),
+        _ => .Err(failed("Usage is not available on this server")),
+    }
+    match read {
+        .Ok(sample) => .Success(sample.clone()),
+        .Err(reason) => reason.clone(),
+    }
+}

@@ -1,0 +1,6 @@
+theme.trusted theme_trusted call
+theme.conflict theme_conflict call
+theme.replace theme_replace call
+theme.assetName theme_asset_name call
+theme.document theme_document call
+theme.id theme_id call

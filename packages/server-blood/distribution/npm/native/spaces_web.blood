@@ -1,0 +1,35 @@
+namespace core
+
+priv fn web_first(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? != .Text { return c.string("")? }
+    core.napi.js_at(c.env, c.method(value, "split", [c.string(",")?])?, 0)?
+}
+
+pub fn spaces_request_origin(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let headers = c.get(c.arg(0), "headers")?
+    let scheme = web_first(c, c.get(headers, "x-forwarded-proto")?)?
+    if core.napi.js_truthy(c.env, scheme)? {
+        scheme = c.method(scheme, "trim", [])?
+    } else {
+        scheme = c.string(if core.napi.js_truthy(c.env, c.get(c.arg(0), "secure")?)? { "https" } else { "http" })?
+    }
+    let host = c.get(headers, "x-forwarded-host")?
+    if !core.napi.js_truthy(c.env, host)? { host = c.get(headers, "host")? }
+    host = c.method(web_first(c, host)?, "trim", [])?
+    if !core.napi.js_truthy(c.env, host)? { return c.null() }
+    c.method(scheme, "concat", [c.string("://")?, host])?
+}
+
+// Insert after the root tag so its own colour attributes cannot win.
+pub fn spaces_svg_color(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let start = c.arg(1)
+    if core.napi.js_f64(c.env, start)? < 0.0 { return c.arg(0) }
+    let end = core.napi.js_f64(c.env, c.method(c.arg(0), "indexOf", [c.string(">")?, start])?)?
+    if end < 0.0 { return c.arg(0) }
+    let cut = c.number(end + 1.0)?
+    let head = c.method(c.arg(0), "slice", [c.number(0.0)?, cut])?
+    c.method(head, "concat", [
+        c.string("<style data-openchamber-theme-icon=\"1\">:root{color:")?, c.arg(2),
+        c.string("!important;}</style>")?, c.method(c.arg(0), "slice", [cut])?,
+    ])?
+}

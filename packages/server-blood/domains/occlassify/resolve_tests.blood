@@ -1,0 +1,12 @@
+namespace occlassify
+
+test "a lookup finds this computer, refuses a bad name and keeps its limit" {
+    provide { std.sys.Host, Resolver } {
+        let soon = std.sys.Clock.now() + 1000000000
+        assert resolve("127.0.0.1", soon) is .Found(one) && one == ["127.0.0.1"]
+        assert resolve("::1", soon) is .Found(six) && six == ["::1"]
+        assert resolve("", soon) is .Unknown
+        assert resolve("a\0b", soon) is .Unknown
+        assert resolve("127.0.0.1", std.sys.Clock.now()) is .Late
+    }
+}

@@ -1,0 +1,5 @@
+Package {
+    name: "ocprocess"
+    ffi: Ffi { symbols: ["syscall"] }
+    deps: [Dep { name: "ocdirlock", allow_ffi: true }]
+}

@@ -1,0 +1,108 @@
+namespace ocgitlog
+
+pub enum Error { RevisionNotFound(str), InvalidHash, PathNotFound(str), InvalidPath, Read, Limit }
+
+// Every reader belongs to one synchronous request. Only the provider is shared.
+pub shareable extern service Native {
+    fn open(root: std.ffi.CStr, topo: i32) -> std.ffi.MutPtr<u8> = "oclog_open"
+    fn valid(reader: std.ffi.MutPtr<u8>) -> i32 = "oclog_valid"
+    fn close(reader: std.ffi.MutPtr<u8>) = "oclog_close"
+    fn next_ref(reader: std.ffi.MutPtr<u8>) -> i32 = "oclog_ref"
+    fn ref_time(reader: std.ffi.MutPtr<u8>) -> i64 = "oclog_ref_time"
+    fn next_head(reader: std.ffi.MutPtr<u8>, first: i32) -> i32 = "oclog_next_head"
+    fn push(reader: std.ffi.MutPtr<u8>, rev: std.ffi.CStr, hide: i32) -> i32 = "oclog_push"
+    fn next(reader: std.ffi.MutPtr<u8>, iso: i32) -> i32 = "oclog_next"
+    fn parent(reader: std.ffi.MutPtr<u8>, index: u64) -> i32 = "oclog_parent"
+    fn diff(reader: std.ffi.MutPtr<u8>, path: std.ffi.CStr, old: std.ffi.CStr, context: u64) -> i64 = "oclog_diff"
+    fn delta(reader: std.ffi.MutPtr<u8>, index: u64) -> i32 = "oclog_delta"
+    fn lines(reader: std.ffi.MutPtr<u8>, added: i32) -> u64 = "oclog_lines"
+    fn patch(reader: std.ffi.MutPtr<u8>) -> i32 = "oclog_patch"
+    fn blob(reader: std.ffi.MutPtr<u8>, path: std.ffi.CStr, parent: i32) -> i32 = "oclog_blob"
+    fn present(reader: std.ffi.MutPtr<u8>, path: std.ffi.CStr, worktree_only: i32) -> i32 = "oclog_present"
+    fn read(reader: std.ffi.MutPtr<u8>, field: i32, mut bytes: [u8]) -> u64 = "oclog_read"
+}
+
+priv fn cstr(value: str) -> std.ffi.CStr needs { std.mem.Arena } fails { Error } {
+    std.ffi.CStr.from_str(value) catch { std.Malformed { .. } => { fail .InvalidPath } }
+}
+
+priv fn flag(value: bool) -> i32 { if value { 1 } else { 0 } }
+
+priv fn open_reader(root: str, all: bool) -> std.ffi.MutPtr<u8> needs { Native } fails { Error } {
+    if !ocdirlock.accepted(root) { fail .InvalidPath }
+    provide { std.mem.Arena } {
+        let reader = Native.open(cstr(root)?, flag(all))
+        if Native.valid(reader) == 0 { fail .Read }
+        reader
+    }
+}
+
+priv fn bytes(reader: std.ffi.MutPtr<u8>, field: i32, limit: u64) -> std.bytes.Bytes needs { Native } fails { Error } {
+    let empty = std.bytes.Bytes.new()
+    let n = Native.read(reader, field, mut empty.slice_mut(0, 0))
+    if limit > 0 && n > limit { fail .Limit }
+    let result = std.bytes.Bytes.zeroed(n)
+    if Native.read(reader, field, mut result.slice_mut(0, n)) != n { fail .Read }
+    result
+}
+
+priv fn text(reader: std.ffi.MutPtr<u8>, field: i32) -> str needs { Native } fails { Error } {
+    let data = bytes(reader, field, 0)?
+    std.text.from_utf8_lossy(data.view_of())
+}
+
+priv fn success(rc: i32) -> bool fails { Error } {
+    if rc < 0 { fail .Read }
+    rc != 0
+}
+
+priv fn push(reader: std.ffi.MutPtr<u8>, revision: str, hide: bool) -> bool needs { Native } fails { Error } {
+    if revision.starts_with("-") || revision.contains("\0") || revision.contains(":") { return false }
+    provide { std.mem.Arena } {
+        success(Native.push(reader, cstr(revision)?, flag(hide)))?
+    }
+}
+
+priv fn select_commit(reader: std.ffi.MutPtr<u8>, hash: str) needs { Native } fails { Error } {
+    if hash.len() < 7 || hash.len() > 64 { fail .InvalidHash }
+    for i in 0..hash.len() {
+        let c = std.text.ascii_lower(hash.byte(i))
+        if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { fail .InvalidHash }
+    }
+    if !push(reader, hash, false)? || Native.next(reader, 0) != 1 { fail .Read }
+}
+
+// NTFS finds .GIT and the short name GIT~1 too.
+priv fn windows_git_dir(path: str) -> bool {
+    let names = std.text.ascii_lower_str(path).split("/")
+    names.contains(".git") || names.contains("git~1")
+}
+
+priv fn git_dir(path: str) -> bool {
+    if std.os.target() is .Windows { return windows_git_dir(path) }
+    path.split("/").contains(".git")
+}
+
+priv fn candidates(root: str, directory: str, path: str) -> Vec<str> {
+    let result: Vec<str> = []
+    if path.is_empty() || path.contains("\0") { return result }
+    for base in [root.clone(), directory.clone()] {
+        if base.is_empty() { continue }
+        let absolute = ocdirlock.joined(base, path)
+        if (std.os.target() is .Windows) && absolute.is_empty() { continue }
+        let relative = std.path.relative(root, absolute)
+        if relative.is_empty() || relative == "." || relative == ".." || relative.starts_with("../") || relative.starts_with("/") { continue }
+        if !result.contains(relative) && !git_dir(relative) { result.push(relative.clone()) }
+    }
+    result
+}
+
+priv fn filter_path(reader: std.ffi.MutPtr<u8>, root: str, options: Options) -> str needs { Native } fails { Error } {
+    if options.all || options.file.is_empty() { return "" }
+    for path in candidates(root, options.directory, options.file) {
+        provide { std.mem.Arena } {
+            if success(Native.present(reader, cstr(path)?, 0))? { return path.clone() }
+        }
+    }
+    fail .PathNotFound(options.file.clone())
+}

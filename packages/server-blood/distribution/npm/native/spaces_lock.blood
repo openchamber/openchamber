@@ -1,0 +1,16 @@
+namespace core
+
+pub fn project_lock_stale(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let number = core.napi.js_global(c.env, "Number")?
+    let pid = c.arg(0)
+    if core.napi.js_type(c.env, pid)? != .Undefined {
+        if !core.napi.js_is_true(c.env, c.method(number, "isInteger", [pid])?)? { return c.boolean(true) }
+        if core.napi.js_f64(c.env, pid)? > 0.0 && !core.napi.js_is_true(c.env, c.call(c.arg(2), c.undefined(), [pid])?)? {
+            return c.boolean(true)
+        }
+    }
+    let stamp = c.arg(1)
+    if !core.napi.js_is_true(c.env, c.method(number, "isFinite", [stamp])?)? { return c.boolean(false) }
+    let now = c.method(core.napi.js_global(c.env, "Date")?, "now", [])?
+    c.boolean(core.napi.js_f64(c.env, now)? - core.napi.js_f64(c.env, stamp)? > 60000.0)
+}

@@ -1,0 +1,17 @@
+npmFrame.webhook frame_webhook call
+npmFrame.gated frame_gated call
+npmFrame.openRead frame_open_read call
+npmFrame.clientStream frame_client_stream call
+npmFrame.browserWrite frame_browser_write call
+npmFrame.bodyLimit frame_body_limit call
+npmFrame.proxyTarget frame_proxy_target call
+npmFrame.storm frame_storm call
+npmFrame.address frame_address call
+npmFrame.tunnelLabel frame_tunnel_label call
+npmFrame.env frame_env_value call
+npmFrame.toolchain frame_toolchain call
+npmFrame.document frame_document call
+npmFrame.localPeer frame_local_peer call
+npmFrame.loopback frame_loopback call
+npmFrame.origin frame_origin call
+npmFrame.candidates frame_candidates call

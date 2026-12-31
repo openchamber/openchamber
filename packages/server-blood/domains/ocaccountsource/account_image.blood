@@ -1,0 +1,47 @@
+namespace ocaccountsource
+
+priv fn selected(raw: str, api: str) -> Option<Entry> {
+    let store: Store = std.json.decode(raw) ?? return .None
+    let owner = owner_index(store,api)?
+    store.accounts.get_cloned(owner?)
+}
+
+priv fn owner_index(store: Store, api: str) -> Option<Option<u64>> {
+    if store.version != 1 || api.is_empty() { return .None }
+    for pending in store.pendingRevocations {
+        if pending.apiUrl.is_empty() || !pending.token.starts_with("oc_app_") { return .None }
+    }
+    let owner: Option<u64> = .None
+    for i in 0..store.accounts.len() {
+        let entry = store.accounts[i]
+        let claim = entry.machine.relayClaim
+        if entry.accountId.is_empty() || entry.profile.id != entry.accountId || entry.profile.email.is_empty()
+            || entry.profile.id.len() > 80 || entry.profile.email.len() > 320
+            || (!entry.siteUrl.starts_with("https://") && !entry.siteUrl.starts_with("http://"))
+            || entry.deviceId.is_empty() || entry.apiUrl.is_empty() || !entry.token.starts_with("oc_app_")
+            || (claim != "none" && claim != "claimed" && claim != "conflict") { return .None }
+        if entry.apiUrl != api { continue }
+        if owner is .Some(previous) {
+            if entry.signedInAt >= store.accounts[previous].signedInAt { continue }
+        }
+        owner = .Some(i)
+    }
+    .Some(owner)
+}
+
+pub fn lease(profile: str) -> Option<oclivemembers.Owner>
+    needs { std.sys.Fs, std.sys.Clock, ocruntimebinding.Wire, Runtime } {
+    let bound = ocruntimebinding.current()?
+    let entry = selected(read_private(profile, "openchamber-account.json")?, Runtime.active_api()?)?
+    let beat = entry.machine.lastHeartbeatAt?
+    let epoch = entry.machine.accessEpoch?
+    verify_identity(entry,bound,epoch)?
+    let ns = std.sys.Clock.wall().ns
+    if ns <= 0 { return .None }
+    let now = (ns / 1000000).to_u64()
+    if epoch > 9007199254740991 { return .None }
+    let expires_ms = expiry(beat, now)?
+    .Some(oclivemembers.Owner {
+        account: entry.accountId.clone(), device: entry.deviceId.clone(), epoch, expires_ms,
+    })
+}

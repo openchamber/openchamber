@@ -1,0 +1,48 @@
+namespace core
+
+pub fn preferences_observed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let prior = c.get(state, "revision")?
+    let same = core.napi.js_same(c.env, prior, c.arg(1))?
+    let written = core.napi.js_is_true(c.env, c.arg(4))?
+    let text = c.arg(2)
+    let changed = !core.napi.js_same(c.env, text, c.get(state, "text")?)?
+    if !same && (!written || changed) { return c.boolean(false) }
+    if changed || written { c.set(state, "revision", c.number(core.napi.js_f64(c.env, prior)? + 1.0)?)? }
+    c.set(state, "text", text)?
+    c.set(state, "accepted", c.arg(3))?
+    c.set(state, "failed", c.boolean(false))?
+    if written { c.set(state, "reported", c.arg(3))? }
+    c.boolean(true)
+}
+
+pub fn preferences_pending(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let before = c.get(state, "reported")?
+    let after = c.get(state, "accepted")?
+    let seen = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    let result: Vec<u64> = []
+    for entry in [before, after] {
+        if !core.napi.js_truthy(c.env, entry)? { continue }
+        for key in pref_keys(c, entry)? {
+            let name = c.string(key)?
+            if core.napi.js_is_true(c.env, c.method(seen, "has", [name])?)? { continue }
+            let _ = c.method(seen, "add", [name])?
+            if !core.napi.js_truthy(c.env, c.call(c.arg(1), c.undefined(), [name])?)? { continue }
+            let same = c.call(c.arg(2), c.undefined(), [pref_get(c, before, key)?, pref_get(c, after, key)?])?
+            if !core.napi.js_truthy(c.env, same)? { result.push(name) }
+        }
+    }
+    core.napi.js_list(c.env, result)?
+}
+
+pub fn preferences_validate_value(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = c.arg(0)
+    let value = c.arg(1)
+    if core.napi.js_truthy(c.env, c.call(c.arg(2), c.undefined(), [name, value])?)? { return c.boolean(true) }
+    let candidate = c.object()?
+    c.set(candidate, c.text(name)?, value)?
+    let sanitized = c.call(c.arg(3), c.undefined(), [candidate])?
+    if profile_has(c, sanitized, c.text(name)?)? { return c.boolean(true) }
+    c.boolean(core.napi.js_is(c.env, name, "queueModeEnabled")? && profile_has(c, sanitized, "followUpBehavior")?)
+}

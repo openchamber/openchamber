@@ -1,0 +1,6 @@
+core.goalVerdict core_goal_verdict call
+core.goalExcerpt core_goal_excerpt call
+core.goalEvent core_goal_event call
+core.goalResume core_goal_resume call
+core.goalNew core_goal_new call
+core.goalBudget core_goal_budget call

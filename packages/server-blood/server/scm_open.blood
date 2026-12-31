@@ -1,0 +1,33 @@
+namespace server
+
+// Read the bound instance without applying the fixture-only rewrite rules.
+// The caller checks the selected row's revision, actor and authorization.
+priv fn si_open(raw: str, provider: str, instance: str) -> Option<SiState> {
+    let doc = std.json.Value.parse(raw) ?? return .None
+    if !answer_unique(doc) { return .None }
+    let version = (doc.get("version") ?? .Null).as_u64()?
+    let item = if sa_file(provider,instance) == "github-auth.json" {
+        if version == 2 && doc.len() == 3 { doc.clone() }
+        else if version == 3 && doc.len() == 2 {
+            (doc.get("instances") ?? .Null).get(instance) ?? return .None
+        } else { return .None }
+    } else {
+        if doc.len() != 2 || version < 2 || version > 5 { return .None }
+        let providers = doc.get("providers") ?? return .None
+        if provider == "github" && version < 3 { return .None }
+        if provider != "gitlab" && provider != "github" && version < 4 { return .None }
+        let section = providers.get(provider) ?? return .None
+        if section.len() != 1 { return .None }
+        (section.get("instances") ?? .Null).get(instance) ?? return .None
+    }
+    let rows = item.get("credentials") ?? return .None
+    if !rows.is_array() { return .None }
+    let ids = Set.new<str>()
+    for i in 0..rows.len() {
+        let id = field_text(rows.at(i) ?? return .None,"credentialId")
+        if id.is_empty() || !ids.insert(id) { return .None }
+    }
+    let selected = item.get("activeCredentialId") ?? return .None
+    if !selected.is_null() && !ids.contains(selected.as_str() ?? return .None) { return .None }
+    .Some(SiState { raw: raw.clone(), provider: provider.clone(), instance: instance.clone(), doc, item })
+}

@@ -1,0 +1,112 @@
+namespace core
+
+priv fn git_optional(c: Call, value: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if git_present(c, value)? { c.get(value, key)? } else { c.undefined() }
+}
+
+pub fn git_upstream_status(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = c.arg(0)
+    let cause = git_optional(c, error, "cause")?
+    for source in [cause, error] {
+        let response = git_optional(c, source, "response")?
+        let status = git_optional(c, response, "status")?
+        if git_present(c, status)? { return status }
+    }
+    git_optional(c, error, "status")?
+}
+
+priv fn git_integer(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isInteger", [value])?)?
+}
+
+pub fn git_classify_mutation(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let status = git_upstream_status(c)?
+    let code = git_optional(c, c.arg(0), "code")?
+    if core.napi.js_type(c.env, code)? is .Text {
+        let name = c.text(code)?
+        if name.starts_with("SOURCE_CONTROL_") || name.starts_with("INVALID_SOURCE_CONTROL_") {
+            return c.string("outcome-unknown")?
+        }
+    }
+    if git_integer(c, status)? {
+        let n = core.napi.js_f64(c.env, status)?
+        if n >= 400.0 && n < 500.0 {
+            if !git_integer(c, c.get(c.arg(0), "status")?)? { c.set(c.arg(0), "status", status)? }
+            return c.string("failed")?
+        }
+    }
+    c.string("outcome-unknown")?
+}
+
+pub fn git_lab_user(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let src = c.arg(0)
+    let msg = "Invalid GitLab user response"
+    if !core.napi.js_is_true(c.env, c.arg(1))? { core.napi.js_raise(c.env, "Error", msg)? }
+    let id = c.get(src, "id")?
+    let name = c.get(src, "username")?
+    if !git_integer(c, id)? || core.napi.js_f64(c.env, id)? < 0.0 ||
+        !core.napi.js_is_true(c.env, c.call(c.arg(2), c.undefined(), [name])?)? {
+        core.napi.js_raise(c.env, "Error", msg)?
+    }
+    let login = c.method(name, "trim", [])?
+    if !core.napi.js_truthy(c.env, login)? { core.napi.js_raise(c.env, "Error", msg)? }
+    let user = c.object()?
+    c.set(user, "id", id)?
+    c.set(user, "login", login)?
+    for key in ["avatar_url", "name", "email"] {
+        let value = c.get(src, key)?
+        if core.napi.js_is_true(c.env, c.call(c.arg(2), c.undefined(), [value])?)? {
+            c.set(user, if key == "avatar_url" { "avatarUrl" } else { key.clone() }, value)?
+        }
+    }
+    user
+}
+
+priv fn git_lab_view(c: Call, cli: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let account = c.arg(1)
+    let out = c.object()?
+    let available = cli
+    let id = c.get(account, "id")?
+    if cli {
+        let origin = c.text(c.arg(0))?
+        let number = c.text(c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [id])?)?
+        let credential = c.string("$origin#cli:$number")?
+        c.set(out, "id", credential)?
+        c.set(out, "credentialId", credential)?
+        c.set(out, "credentialRevision", c.number(1.0)?)?
+        c.set(out, "providerUserId", c.string("$origin#$number")?)?
+    } else {
+        c.set(out, "id", id)?
+        c.set(out, "credentialId", id)?
+        git_copy(c, out, account, ["credentialRevision", "providerUserId"])?
+        let accounts = c.arg(3)
+        for i in 0..core.napi.js_len(c.env, accounts)? {
+            let item = core.napi.js_at(c.env, accounts, i)?
+            if core.napi.js_same(c.env, c.get(item, "providerUserId")?, c.get(account, "providerUserId")?)? &&
+                core.napi.js_is(c.env, c.get(item, "status")?, "valid")? {
+                available = true
+                break
+            }
+        }
+    }
+    c.set(out, "providerUserStatus", c.string(if available { "available" } else { "unavailable" })?)?
+    let src = if cli { account } else { c.get(account, "user")? }
+    let user = git_section(c, out, "user")?
+    c.method(core.napi.js_global(c.env, "Object")?, "assign", [user, src])?
+    c.set(user, "provider", c.string("gitlab")?)?
+    c.set(user, "instance", c.arg(0))?
+    if !cli { git_copy(c, out, account, ["scope"])? }
+    c.set(out, "current", c.arg(2))?
+    c.set(out, "source", if cli { c.string("cli")? } else { c.get(account, "source")? })?
+    let invalid = !cli && core.napi.js_is(c.env, c.get(account, "status")?, "invalid")?
+    c.set(out, "status", c.string(if invalid { "invalid" } else { "valid" })?)?
+    out
+}
+
+pub fn git_lab_cli_view(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    git_lab_view(c, true)?
+}
+
+pub fn git_lab_account_view(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    git_lab_view(c, false)?
+}

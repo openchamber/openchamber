@@ -1,0 +1,21 @@
+namespace ocdirlock
+
+pub fn native_trusted(handle: u64, exclusive: i32) -> i32 { std.os.ocdl_trusted(handle, exclusive) }
+
+pub fn native_canonical(path: [u8], mut out: [u8]) -> i64 { std.os.ocdl_canonical(path, mut out) }
+
+pub fn native_named(handle: u64, path: [u8]) -> i32 { std.os.ocdl_named(handle, path) }
+
+pub fn native_access(path: [u8], directory: i32, exclusive: i32) -> i32 { std.os.ocdl_access(path, directory, exclusive) }
+
+pub fn native_temporary(mut out: [u8]) -> i64 { std.os.ocdl_temporary(mut out) }
+
+pub fn native_rename(old_dir: u64, old: [u8], new_dir: u64, name: [u8], replace: i32) -> u32 { std.os.ocdl_rename(old_dir, old, new_dir, name, replace) }
+
+pub fn native_private_dir(dir: u64, name: [u8]) -> u32 { std.os.ocdl_private_dir(dir, name) }
+
+pub fn native_windows_directory(mut units: [u16]) -> u32 { std.os.ocdl_windows_directory(mut units) }
+
+pub fn native_installed(path: [u8], mut out: [u8]) -> i64 { std.os.ocdl_installed(path, mut out) }
+
+pub fn native_program_data(mut out: [u8]) -> i64 { std.os.ocdl_program_data(mut out) }

@@ -1,0 +1,60 @@
+namespace core
+
+pub fn routing_defaults(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(core.napi.js_global(c.env, "JSON")?, "parse", [c.string(routing_defaults_data())?])?
+}
+
+pub fn routing_auto(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ref = c.arg(0)
+    if !pref_record(c, ref)? || !core.napi.js_is(c.env, c.get(ref, "providerID")?, "openchamber")? { return c.boolean(false) }
+    c.boolean(core.napi.js_is(c.env, c.get(ref, "id")?, "auto")? || core.napi.js_is(c.env, c.get(ref, "modelID")?, "auto")?)
+}
+
+priv fn routing_excerpt(c: Call, text: u64, head: u64, tail: u64, both: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let count = if both { small_number(c, tail)? } else { 0.0 }
+    if other_length(c, text)?.to_f64() <= small_number(c, head)? + count { return text }
+    let first = c.method(c.method(text, "slice", [c.number(0.0)?, head])?, "trimEnd", [])?
+    if !both { return c.method(first, "concat", [c.string(" […]")?])? }
+    let last = c.method(c.method(text, "slice", [c.number(-count)?])?, "trimStart", [])?
+    c.method(first, "concat", [c.string(" […] ")?, last])?
+}
+
+pub fn routing_head(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    routing_excerpt(c, c.arg(0), c.arg(1), c.undefined(), false)?
+}
+
+pub fn routing_ends(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    routing_excerpt(c, c.arg(0), c.arg(1), c.arg(2), true)?
+}
+
+pub fn routing_turns(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let limits = c.arg(1)
+    let count = small_number(c, c.get(limits, "turns")?)?
+    let rows = c.method(c.arg(0), "slice", [c.number(-count)?])?
+    let result: Vec<u64> = []
+    for i in 0..other_length(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        for role in ["user", "assistant"] {
+            let message = c.get(row, role)?
+            if !core.napi.js_truthy(c.env, pref_get(c, message, "text")?)? { continue }
+            let item = c.object()?
+            let both = role == "assistant"
+            let head = c.get(limits, if both { "answerHead" } else { "user" })?
+            let tail = if both { c.get(limits, "answerTail")? } else { c.undefined() }
+            c.set(item, "role", c.string(role)?)?
+            c.set(item, "text", routing_excerpt(c, c.get(message, "text")?, head, tail, both)?)?
+            result.push(item)
+        }
+    }
+    core.napi.js_list(c.env, result)?
+}
+
+pub fn routing_answer(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    for key in ["providerID", "modelID", "completed"] {
+        let value = pref_get(c, c.arg(0), key)?
+        if !core.napi.js_truthy(c.env, value)? { return c.null() }
+        c.set(result, key, value)?
+    }
+    result
+}

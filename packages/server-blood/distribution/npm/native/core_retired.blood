@@ -1,0 +1,37 @@
+namespace core
+
+pub fn core_retire_plugins(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let api = c.arg(0)
+    let layers = c.arg(1)
+    let paths = c.get(layers, "paths")?
+    let written = Vec.new<u64>()
+    for name in ["user", "userOverride"] {
+        let path = c.get(paths, "${name}Path")?
+        if name == "userOverride" && !core.napi.js_truthy(c.env, path)? { continue }
+        if core.napi.js_truthy(c.env, c.method(api, "getLayerError", [layers, path])?)? { continue }
+        let next = delta_copy(c, c.get(layers, "${name}Config")?)?
+        let changed = false
+        for key in ["plugins", "plugin"] {
+            let entries = c.get(next, key)?
+            if !core.napi.js_is_array(c.env, entries)? { continue }
+            let keep = Vec.new<u64>()
+            for entry in folder_rows(c, entries)? {
+                let entity = c.method(api, "toPluginEntity", [entry])?
+                if !missing_value(c, entity)? {
+                    let id = c.method(api, "pluginPolicyResource", [c.get(entity, "package")?])?
+                    if core.napi.js_same(c.env, id, c.get(api, "retired")?)? { continue }
+                }
+                keep.push(entry)
+            }
+            if keep.len() != activity_size(c, entries)? {
+                changed = true
+                c.set(next, key, core.napi.js_list(c.env, keep)?)?
+            }
+        }
+        if changed {
+            let _ = c.call(c.arg(2), c.undefined(), [next, path])?
+            written.push(path)
+        }
+    }
+    core.napi.js_list(c.env, written)?
+}

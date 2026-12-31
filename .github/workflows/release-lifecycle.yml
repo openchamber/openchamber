@@ -1,0 +1,98 @@
+name: Linux release lifecycle
+on:
+  workflow_call:
+    inputs:
+      ref:
+        required: true
+        type: string
+      stable:
+        required: true
+        type: string
+      candidate:
+        description: Version embedded in the Linux artifact from this run.
+        required: true
+        type: string
+      artifact_id:
+        required: true
+        type: string
+      sha256:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    runs-on: ${{ vars.OPENCHAMBER_LINUX_BLOOD_RUNNER || 'ubuntu-24.04' }}
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      STABLE: ${{ inputs.stable }}
+      CANDIDATE: ${{ inputs.candidate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-linux-blood
+        with:
+          arch: x64
+          kit_url: ${{ vars.OPENCHAMBER_LINUX_X64_KIT_URL }}
+          kit_sha256: ${{ vars.OPENCHAMBER_LINUX_X64_KIT_SHA256 }}
+      - name: Require the candidate from this run
+        env:
+          ID: ${{ inputs.artifact_id }}
+          SHA256: ${{ inputs.sha256 }}
+        run: |
+          [[ "$ID" =~ ^[1-9][0-9]*$ && "$SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$STABLE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$CANDIDATE" == "$STABLE" ]]; then
+            next="${STABLE%.*}.$((${STABLE##*.} + 1))"
+            CANARY="$next-canary.$(date -u +%Y%m%d).$GITHUB_RUN_NUMBER"
+            echo "CANARY=$CANARY" >> "$GITHUB_ENV"
+            echo "COMPANION=$CANARY" >> "$GITHUB_ENV"
+          else
+            [[ "$CANDIDATE" =~ ^[0-9]+\.[0-9]+\.[0-9]+-canary\.[0-9]+\.[0-9]+$ ]]
+            echo "CANARY=$CANDIDATE" >> "$GITHUB_ENV"
+            echo "COMPANION=$STABLE" >> "$GITHUB_ENV"
+          fi
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ inputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/candidate
+      - name: Build the other channel from the same commit
+        env:
+          SHA256: ${{ inputs.sha256 }}
+          OPENCHAMBER_RUNTIME: blood
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' "$SHA256" "$RUNNER_TEMP/candidate/direct.tar.gz" | sha256sum --strict -c -
+          mkdir -p -m 700 /tmp/opencode
+          out=$(mktemp -d /tmp/opencode/lifecycle.XXXXXXXX)
+          trap 'rm -rf "$out"' EXIT
+          bun install --frozen-lockfile --ignore-scripts
+          bash scripts/set-artifact-version.sh "$COMPANION" desktop
+          bun run --cwd packages/electron prepare:opencode-server
+          bun run build:blood:ui
+          bun run pack:blood "$out/companion.tar.gz"
+          node packages/server-blood/distribution/npm/pack.mjs "$CANDIDATE" "$RUNNER_TEMP/candidate/direct.tar.gz" --local-split
+          node packages/server-blood/distribution/npm/pack.mjs "$COMPANION" "$out/companion.tar.gz" --local-split
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: cc3aa12a9c3dffddcc1dc313845407c6b20800d9
+          path: legacy
+          persist-credentials: false
+      - name: Build the pre-migration CLI outside the candidate workspace
+        env:
+          OPENCHAMBER_SKIP_BUNDLED_OPENCODE_SERVER: '1'
+        run: |
+          mv -T legacy "$RUNNER_TEMP/legacy"
+          cd "$RUNNER_TEMP/legacy"
+          bun install --frozen-lockfile
+          bun run --cwd packages/web build:server
+      - name: Test installed APIs, legacy migration, interrupted update and rollback
+        run: |
+          export NPM_ROOT="$(dirname "$(dirname "$(realpath -e "$(command -v npm)")")")"
+          test -x "$NPM_ROOT/bin/npm-cli.js"
+          bash scripts/check-blood-release.sh "$PWD" "$STABLE" "$CANARY" "$RUNNER_TEMP/legacy"

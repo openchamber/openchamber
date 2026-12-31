@@ -36,7 +36,7 @@ afterEach(async () => {
 test('the container picker renders while the tracker status has no account list', async () => {
   const { I18nProvider } = await import('@/lib/i18n');
   const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
-  const { createWebAPIs } = await import('../../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../../browser/src/api/index');
   const { useTrackerAuthStore } = await import('@/stores/useTrackerAuthStore');
   const { useTrackerRegistry } = await import('@/lib/trackers/registry');
   const { linearLikeTrackerDescriptor } = await import('@/lib/trackers/descriptor.fixture');
@@ -63,7 +63,7 @@ test('the container picker renders while the tracker status has no account list'
 test('the container menu nests a board under its project and a sprint under its board', async () => {
   const { I18nProvider } = await import('@/lib/i18n');
   const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
-  const { createWebAPIs } = await import('../../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../../browser/src/api/index');
   const { useTrackerAuthStore } = await import('@/stores/useTrackerAuthStore');
   const { useTrackerRegistry } = await import('@/lib/trackers/registry');
   const { linearLikeTrackerDescriptor } = await import('@/lib/trackers/descriptor.fixture');

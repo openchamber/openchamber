@@ -1,0 +1,238 @@
+namespace core
+
+priv fn pool_number(c: Call, row: u64, key: str) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    alarm_value(c, pref_get(c, row, key)?)?
+}
+
+priv fn pool_earliest(c: Call, before: u64, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? != .Number { return before }
+    if core.napi.js_type(c.env, before)? != .Number || core.napi.js_f64(c.env, value)? < core.napi.js_f64(c.env, before)? { return value }
+    before
+}
+
+priv fn pool_cut(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? != .Text { return c.undefined() }
+    c.method(value, "slice", [c.number(0.0)?, c.number(240.0)?])?
+}
+
+priv fn pool_sum(c: Call, tasks: u64, result: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let start = c.undefined()
+    let tokens: f64 = 0.0
+    let issues: f64 = 0.0
+    let updated: f64 = 0.0
+    for i in 0..other_length(c, tasks)? {
+        let task = core.napi.js_at(c.env, tasks, i.to_u32())?
+        start = pool_earliest(c, start, c.get(task, "startedAt")?)?
+        tokens += pool_number(c, c.get(task, "spent")?, "tokens")?
+        if pool_is(c, task, "state", "done")? && pool_is(c, task, "outcome", "fail")? { issues += 1.0 }
+        for key in ["queuedAt", "startedAt", "finishedAt"] { updated = std.num.max(updated, pool_number(c, task, key)?) }
+        updated = std.num.max(updated, pool_number(c, c.get(task, "attempt")?, "progressAt")?)
+        updated = std.num.max(updated, pool_number(c, pool_last(c, c.get(task, "decisions")?)?, "at")?)
+    }
+    c.set(result, "startedAt", start)?
+    c.set(result, "tokens", c.number(tokens)?)?
+    c.set(result, "issues", c.number(issues)?)?
+    c.set(result, "updatedAt", c.number(updated)?)?
+}
+
+pub fn pool_totals(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    pool_sum(c, c.get(c.arg(0), "tasks")?, result)?
+    result
+}
+
+// Without coordinator requests a pool counts every task, as 2.12.1 did.
+priv fn pool_managed(c: Call) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    dispatch_flag(c, c.arg(0), "requests")?
+}
+
+priv fn pool_running(c: Call, managed: bool, task: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let attempt = c.get(task, "attempt")?
+    let observed = managed
+    for key in ["idleSince", "parked", "jobRunning", "providerStall"] {
+        if core.napi.js_type(c.env, pref_get(c, attempt, key)?)? != .Undefined { observed = true }
+    }
+    if observed { core.napi.js_truthy(c.env, squad_work_state(c, task)?)? } else { pool_is(c, task, "state", "running")? }
+}
+
+pub fn pool_projection(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.arg(0)
+    let result = c.object()?
+    for key in ["poolId", "goal", "state", "revision", "title", "closedAt"] { c.set(result, key, c.get(pool, key)?)? }
+    let all = c.get(pool, "tasks")?
+    let managed = pool_managed(c)?
+    let tasks = if managed { squad_members(c)? } else { all }
+    let queued: f64 = 0.0
+    let count = other_length(c, tasks)?
+    let accepted: f64 = 0.0
+    let done: f64 = 0.0
+    let running: f64 = 0.0
+    let blocked: f64 = 0.0
+    let pass = pool_is(c, pool, "state", "done")?
+    let questions: Vec<u64> = []
+    let follow: Vec<u64> = []
+    let issue = pool_find(c, tasks, "outcome", c.string("fail")?)?
+    if !core.napi.js_truthy(c.env, issue)? { issue = pool_find(c, tasks, "state", c.string("blocked")?)? }
+    if !core.napi.js_truthy(c.env, issue)? { issue = pool_find(c, tasks, "outcome", c.string("partial")?)? }
+    let last = issue
+    for i in 0..count {
+        let task = core.napi.js_at(c.env, tasks, i.to_u32())?
+        if !pool_is(c, task, "outcome", "pass")? { pass = false }
+        if dispatch_flag(c, task, "accepted")? { accepted += 1.0 }
+        if pool_is(c, task, "state", "done")? { done += 1.0 }
+        if pool_running(c, managed, task)? { running += 1.0 }
+        if pool_is(c, task, "state", "queued")? { queued += 1.0 }
+        if squad_waiting(c, c.get(task, "attempt")?)? { queued += 1.0 }
+        if pool_is(c, task, "state", "blocked")? { blocked += 1.0 }
+        if !core.napi.js_truthy(c.env, issue)? && dispatch_flag(c, task, "summary")? &&
+            (!core.napi.js_truthy(c.env, last)? || pool_number(c, task, "finishedAt")? > pool_number(c, last, "finishedAt")?) { last = task }
+        if dispatch_flag(c, task, "followUp")? {
+            let row = c.object()?
+            for key in ["key", "title", "followUp"] { c.set(row, key, c.get(task, key)?)? }
+            follow.push(row)
+        }
+    }
+    let manager = squad_coordinator(c)?
+    for task in squad_rows(c, all)? {
+        if dispatch_flag(c, task, "question")? && (!managed || core.napi.js_same(c.env, manager, task)? || squad_lead(c, pool, task)?) {
+            questions.push(pool_fields(c, task, ["key", "question"])?)
+        }
+    }
+    let outcome = if pass { c.string("pass")? } else { c.undefined() }
+    c.set(result, "outcome", dispatch_default(c, pref_get(c, issue, "outcome")?, outcome)?)?
+    let summary = if managed { pref_get(c, c.get(pool, "result")?, "summary")? } else { c.undefined() }
+    if !core.napi.js_truthy(c.env, summary)? { summary = pref_get(c, last, "question")? }
+    if !core.napi.js_truthy(c.env, summary)? { summary = pref_get(c, last, "summary")? }
+    c.set(result, "summary", pool_cut(c, summary)?)?
+    c.set(result, "followUps", core.napi.js_list(c.env, follow)?)?
+    pool_sum(c, all, result)?
+    c.set(result, "accepted", c.number(accepted)?)?
+    c.set(result, "total", c.number(count.to_f64())?)?
+    c.set(result, "done", c.number(done)?)?
+    c.set(result, "running", c.number(running)?)?
+    c.set(result, "queued", c.number(queued)?)?
+    c.set(result, "blocked", c.number(blocked)?)?
+    c.set(result, "questions", core.napi.js_list(c.env, questions)?)?
+    result
+}
+
+priv fn pool_cost(c: Call, task: u64, attempt: u64, live: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let past = c.get(task, "spent")?
+    if core.napi.js_truthy(c.env, past)? && !dispatch_flag(c, attempt, "sessionId")? { return past }
+    let missing = if core.napi.js_truthy(c.env, past)? { dispatch_flag(c, past, "missing")? } else { dispatch_flag(c, task, "sessionId")? }
+    let current = if dispatch_flag(c, attempt, "sessionId")? { pool_spent(c, attempt, live)? } else { c.undefined() }
+    let result = c.object()?
+    for key in ["tokens", "cost"] { c.set(result, key, c.number(pool_number(c, past, key)? + pool_number(c, current, key)?)?)? }
+    c.set(result, "missing", c.boolean(missing || dispatch_flag(c, current, "missing")?))?
+    result
+}
+
+priv fn pool_task_status(c: Call, task: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let attempt = c.get(task, "attempt")?
+    let active = core.napi.js_truthy(c.env, attempt)?
+    let placed = pref_get(c, attempt, "placed")?
+    let live = c.null()
+    if dispatch_flag(c, attempt, "sessionId")? {
+        let node = dispatch_default(c, pref_get(c, placed, "nodeId")?, c.null())?
+        live = c.call(c.arg(2), c.undefined(), [c.get(attempt, "sessionId")?, node])?
+    }
+    let at = std.num.max(pool_number(c, attempt, "progressAt")?, pool_number(c, live, "updatedAt")?)
+    let update = pool_last(c, pref_get(c, attempt, "updates")?)?
+    let history = pool_last(c, c.get(task, "history")?)?
+    let row = c.object()?
+    for key in ["key", "title", "role", "state", "attempts", "accepted", "outcome", "phaseIndex", "reworks", "verifies", "escalated",
+        "requireAcceptance", "replyTo", "replyAttempt", "queuedAt", "startedAt", "finishedAt", "dependsOn", "resources", "dependencyConditions"] {
+        c.set(row, key, c.get(task, key)?)?
+    }
+    let truncated = other_text_long(c, pref_get(c, update, "summary")?)?
+    for key in ["brief", "summary", "acceptance", "question"] {
+        let value = c.get(task, key)?
+        if other_text_long(c, value)? { truncated = true }
+        c.set(row, key, pool_cut(c, value)?)?
+    }
+    c.set(row, "truncated", if truncated { c.boolean(true) } else { c.undefined() })?
+    c.set(row, "spent", pool_cost(c, task, attempt, live)?)?
+    let previous = dispatch_default(c, pref_get(c, history, "worker")?, c.get(task, "worker")?)?
+    c.set(row, "worker", dispatch_default(c, pref_get(c, attempt, "worker")?, previous)?)?
+    let progress = c.undefined()
+    if dispatch_flag(c, attempt, "providerStall")? {
+        progress = c.object()?
+        let state = c.string("stalled-on-provider")?
+        c.set(row, "state", state)?
+        c.set(progress, "state", state)?
+        c.set(progress, "summary", c.string("model provider did not answer")?)?
+        let _ = c.method(core.napi.js_global(c.env, "Object")?, "assign", [progress, c.get(attempt, "providerStall")?])?
+    } else if core.napi.js_truthy(c.env, update)? {
+        progress = c.object()?
+        c.set(progress, "state", c.get(update, "state")?)?
+        c.set(progress, "summary", pool_cut(c, c.get(update, "summary")?)?)?
+    }
+    c.set(row, "progress", progress)?
+    c.set(row, "reported", if dispatch_flag(c, attempt, "report")? { c.boolean(true) } else { c.undefined() })?
+    c.set(row, "stopping", pref_get(c, pref_get(c, attempt, "resolution")?, "decision")?)?
+    c.set(row, "sessionId", c.get(if active { attempt } else { task }, "sessionId")?)?
+    c.set(row, "context", if active { c.undefined() } else { pref_get(c, history, "context")? })?
+    c.set(row, "model", dispatch_default(c, pref_get(c, pref_get(c, attempt, "profile")?, "model")?, c.get(task, "model")?)?)?
+    c.set(row, "machine", pref_get(c, if active { placed } else { c.get(task, "machine")? }, "name")?)?
+    let claimed = pref_get(c, attempt, "claimedAt")?
+    c.set(row, "claimedAt", claimed)?
+    c.set(row, "progressAt", if at != 0.0 { c.number(at)? } else { c.undefined() })?
+    let since = pref_get(c, attempt, "waitSince")?
+    c.set(row, "waitSince", since)?
+    c.set(row, "lastOutputAt", pref_get(c, attempt, "lastOutputAt")?)?
+    c.set(row, "waitingOn", if core.napi.js_type(c.env, since)? != .Undefined { pref_get(c, update, "waitingOn")? } else { c.undefined() })?
+    c.set(row, "starting", if active && !dispatch_flag(c, attempt, "sessionId")? { c.boolean(true) } else { c.undefined() })?
+    let minutes = c.undefined()
+    if core.napi.js_type(c.env, claimed)? != .Undefined {
+        let elapsed = core.napi.js_f64(c.env, c.arg(3))? - alarm_value(c, claimed)?
+        minutes = c.number((std.num.max(0.0, elapsed) / 60000.0).to_u64().to_f64())?
+    }
+    c.set(row, "runningMinutes", minutes)?
+    let blockers = if pool_is(c, task, "state", "queued")? { pool_wait_reasons(c, c.arg(0), task, c.arg(1), !pool_managed(c)?)? } else { c.undefined() }
+    c.set(row, "waitingFor", blockers)?
+    squad_row_reasons(c, task, row, blockers)?
+    row
+}
+
+priv fn other_text_long(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_truthy(c.env, value)? && other_length(c, value)? > 240
+}
+
+pub fn pool_status(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let tasks = c.get(c.arg(0), "tasks")?
+    let rows: Vec<u64> = []
+    let manager = squad_coordinator(c)?
+    let managed = pool_managed(c)?
+    let attempts: f64 = 0.0
+    let ready: f64 = 0.0
+    let oldest = c.undefined()
+    let tokens: f64 = 0.0
+    let cost: f64 = 0.0
+    let missing = false
+    for i in 0..other_length(c, tasks)? {
+        let task = core.napi.js_at(c.env, tasks, i.to_u32())?
+        if dispatch_flag(c, task, "attempt")? { attempts += 1.0 }
+        let row = pool_task_status(c, task)?
+        if pool_is(c, row, "state", "queued")? && !(managed && dispatch_flag(c, row, "replyTo")?) && !core.napi.js_same(c.env, task, manager)? {
+            oldest = pool_earliest(c, oldest, c.get(row, "queuedAt")?)?
+            if !dispatch_flag(c, c.get(row, "waitingFor")?, "length")? { ready += 1.0 }
+        }
+        let spent = c.get(row, "spent")?
+        tokens += pool_number(c, spent, "tokens")?
+        cost += pool_number(c, spent, "cost")?
+        if dispatch_flag(c, spent, "missing")? { missing = true }
+        rows.push(row)
+    }
+    let result = c.call(c.arg(4), c.undefined(), [pool_projection(c)?])?
+    let limit = c.get(c.arg(0), "limit")?
+    c.set(result, "now", c.arg(3))?
+    c.set(result, "limit", limit)?
+    c.set(result, "free", c.number(std.num.max(0.0, alarm_value(c, limit)? - attempts))?)?
+    c.set(result, "claimable", c.number(ready)?)?
+    c.set(result, "oldestQueuedAt", oldest)?
+    c.set(result, "tokens", c.number(tokens)?)?
+    c.set(result, "cost", c.number(cost)?)?
+    c.set(result, "spendMissing", c.boolean(missing))?
+    c.set(result, "tasks", core.napi.js_list(c.env, rows)?)?
+    result
+}

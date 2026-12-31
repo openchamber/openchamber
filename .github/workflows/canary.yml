@@ -18,6 +18,10 @@ on:
     - cron: '0 3 * * *'
   workflow_dispatch:
     inputs:
+      dry_run:
+        description: Check desktop and npm packages at the selected ref without release signing, mobile uploads or publication
+        type: boolean
+        default: false
       force:
         description: Build even when main has not moved since the last Canary
         type: boolean
@@ -31,6 +35,7 @@ permissions:
   contents: read
 
 env:
+  OPENCHAMBER_RUNTIME: blood
   OPENCHAMBER_DESKTOP_CHANNEL: canary
 
 jobs:
@@ -39,20 +44,21 @@ jobs:
     outputs:
       build: ${{ steps.decide.outputs.build }}
       version: ${{ steps.decide.outputs.version }}
+      stable: ${{ steps.decide.outputs.stable }}
       release: ${{ steps.decide.outputs.release }}
       build_number: ${{ steps.decide.outputs.build_number }}
       sha: ${{ steps.decide.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: ${{ inputs.dry_run && github.sha || 'main' }}
 
       - name: Decide whether to build
         id: decide
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          FORCE: ${{ inputs.force || false }}
+          FORCE: ${{ inputs.force || inputs.dry_run || false }}
           RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
@@ -69,6 +75,7 @@ jobs:
           NEXT=$(node -p "const [a, b, c] = '$RELEASE'.split('.').map(Number); [a, b, c + 1].join('.')")
           {
             echo "sha=$SHA"
+            echo "stable=$RELEASE"
             echo "version=${NEXT}-canary.$(date -u +%Y%m%d).${RUN_NUMBER}"
             # The mobile apps: TestFlight takes only a numeric version, so the
             # night is told apart by the build number, minutes since the epoch
@@ -85,27 +92,68 @@ jobs:
             echo "build=true" >> "$GITHUB_OUTPUT"
           fi
 
+  nix:
+    needs: prepare
+    if: ${{ needs.prepare.outputs.build == 'true' }}
+    uses: ./.github/workflows/nix-eval.yml
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+
+  lifecycle:
+    needs: [prepare, shared-web]
+    if: ${{ needs.prepare.outputs.build == 'true' }}
+    uses: ./.github/workflows/release-lifecycle.yml
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+      stable: ${{ needs.prepare.outputs.stable }}
+      candidate: ${{ needs.prepare.outputs.version }}
+      artifact_id: ${{ needs.shared-web.outputs.linux_id }}
+      sha256: ${{ needs.shared-web.outputs.linux_sha256 }}
+
   shared-web:
     needs: prepare
     if: ${{ needs.prepare.outputs.build == 'true' }}
     uses: ./.github/workflows/build-shared-web.yml
     with:
+      linux_release: true
+      runtime: blood
       ref: ${{ needs.prepare.outputs.sha }}
       app_version: ${{ needs.prepare.outputs.version }}
 
+  desktop-direct:
+    needs: [prepare, shared-web]
+    if: ${{ needs.prepare.outputs.build == 'true' }}
+    uses: ./.github/workflows/build-desktop-direct.yml
+    with:
+      release_checks: true
+      ref: ${{ needs.prepare.outputs.sha }}
+      version: ${{ needs.prepare.outputs.version }}
+      runtime: ${{ needs.shared-web.outputs.runtime }}
+      ui_id: ${{ needs.shared-web.outputs.artifact_id }}
+      web_digest: ${{ needs.shared-web.outputs.web_digest }}
+      mac: true
+      windows: true
+      dry_run: ${{ inputs.dry_run || false }}
+    secrets:
+      APPLE_CERTIFICATE: ${{ !inputs.dry_run && secrets.APPLE_CERTIFICATE || '' }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ !inputs.dry_run && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+      APPLE_TEAM_ID: ${{ !inputs.dry_run && secrets.APPLE_TEAM_ID || '' }}
+
   build-macos:
-    needs: prepare
+    needs: [prepare, shared-web, desktop-direct]
     if: ${{ needs.prepare.outputs.build == 'true' }}
     name: Build macOS (${{ matrix.arch }})
-    runs-on: blacksmith-6vcpu-macos-26
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: true
       matrix:
         include:
           - target: aarch64-apple-darwin
             arch: arm64
+            runner: blacksmith-6vcpu-macos-26
           - target: x86_64-apple-darwin
             arch: x64
+            runner: macos-15-intel
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -128,11 +176,7 @@ jobs:
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          npm pkg set version="$VERSION" \
-            --workspace @openchamber/electron \
-            --workspace @openchamber/web \
-            --workspace @openchamber/ui \
-            --include-workspace-root
+          bash scripts/set-artifact-version.sh "$VERSION" desktop
 
       - name: Get bundled OpenCode server version
         id: opencode_server_version
@@ -146,7 +190,19 @@ jobs:
           restore-keys: |
             opencode-server-${{ runner.os }}-${{ matrix.arch }}-
 
+      - name: Restore native desktop distribution
+        uses: ./.github/actions/restore-desktop-direct
+        env:
+          UI_DIGEST: ${{ needs.shared-web.outputs.ui_digest }}
+          OC_MAC_DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+          OC_MAC_CHECK_CLI: '1'
+          OC_MAC_TEAM_ID: ${{ !inputs.dry_run && secrets.APPLE_TEAM_ID || '' }}
+        with:
+          arch: ${{ matrix.arch }}
+          receipt: ${{ needs.desktop-direct.outputs[format('darwin_{0}', matrix.arch)] }}
+
       - name: Install Apple Certificate
+        if: ${{ !inputs.dry_run }}
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -171,23 +227,17 @@ jobs:
       - name: Build Canary
         working-directory: packages/electron
         env:
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+          APPLE_ID: ${{ !inputs.dry_run && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ !inputs.dry_run && secrets.APPLE_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ !inputs.dry_run && secrets.APPLE_TEAM_ID || '' }}
           ELECTRON_BUILDER_ARCH: ${{ matrix.arch }}
         run: |
-          bun run build:web-assets
-          bun run prepare:opencode-server
-          bun run verify:opencode-server
-          bun run prepare:ripgrep
-          bun run build:notifier
-          bun run bundle:main
-          bun run rebuild:native
-          # package.mjs applies the Canary icons (scripts/canary-build-config.mjs).
-          node ./scripts/package.mjs --mac --${{ matrix.arch }} --publish=never
+          if [[ "$DRY_RUN" == true ]]; then export CSC_IDENTITY_AUTO_DISCOVERY=false; fi
+          bun run package:blood
           bun run verify:opencode-server:packaged
 
-      - name: Verify signature + entitlements + notarization
+      - name: Verify macOS identity and version
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
@@ -198,6 +248,14 @@ jobs:
             ls -la packages/electron/dist/
             exit 1
           fi
+          test "$(defaults read "$PWD/$APP_PATH/Contents/Info" CFBundleIdentifier)" = "dev.openchamber.desktop"
+          test "$(defaults read "$PWD/$APP_PATH/Contents/Info" CFBundleShortVersionString)" = "$VERSION"
+          echo "APP_PATH=$APP_PATH" >> "$GITHUB_ENV"
+
+      - name: Verify signature + entitlements + notarization
+        if: ${{ !inputs.dry_run }}
+        run: |
+          set -euo pipefail
           codesign -vv --deep --strict "$APP_PATH"
           codesign -dv --verbose=4 "$APP_PATH" 2>&1 | grep -q "flags=.*runtime"
           # stapler validate looks the ticket up in Apple CloudKit, which drops
@@ -213,9 +271,6 @@ jobs:
             echo "stapler validate failed (attempt $attempt), retrying in 30s"
             sleep 30
           done
-          # The same app as the release, at the Canary version.
-          test "$(defaults read "$PWD/$APP_PATH/Contents/Info" CFBundleIdentifier)" = "dev.openchamber.desktop"
-          test "$(defaults read "$PWD/$APP_PATH/Contents/Info" CFBundleShortVersionString)" = "$VERSION"
 
       - name: Upload macOS files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -237,7 +292,7 @@ jobs:
           retention-days: 3
 
   build-windows:
-    needs: [prepare, shared-web]
+    needs: [prepare, shared-web, desktop-direct]
     if: ${{ needs.prepare.outputs.build == 'true' }}
     name: Build Windows (${{ matrix.arch }})
     # windows-latest resolves to a runner with Visual Studio 18, which this
@@ -273,11 +328,7 @@ jobs:
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          npm pkg set version="$VERSION" \
-            --workspace @openchamber/electron \
-            --workspace @openchamber/web \
-            --workspace @openchamber/ui \
-            --include-workspace-root
+          bash scripts/set-artifact-version.sh "$VERSION" desktop
 
       - name: Get bundled OpenCode server version
         id: opencode_server_version
@@ -292,40 +343,13 @@ jobs:
           restore-keys: |
             opencode-server-${{ runner.os }}-${{ matrix.arch }}-
 
-      - name: Restore shared web assets
-        uses: ./.github/actions/restore-shared-web
+      - name: Restore native desktop distribution
+        uses: ./.github/actions/restore-desktop-direct
+        env:
+          UI_DIGEST: ${{ needs.shared-web.outputs.ui_digest }}
         with:
-          artifact_id: ${{ needs.shared-web.outputs.artifact_id }}
-          web_digest: ${{ needs.shared-web.outputs.web_digest }}
-
-      - name: Build web assets
-        env:
-          OPENCHAMBER_REUSE_WEB_ASSETS: '1'
-        working-directory: packages/electron
-        run: bun run build:web-assets
-
-      - name: Prepare bundled OpenCode server
-        working-directory: packages/electron
-        shell: bash
-        env:
-          # Windows arm64 builds on an x64 runner; OpenCode and ripgrep need the target arch.
-          OPENCHAMBER_TARGET_ARCH: ${{ matrix.arch }}
-        run: |
-          bun run prepare:opencode-server
-          bun run verify:opencode-server
-          bun run prepare:ripgrep
-          bun run build:notifier
-
-      - name: Bundle main process
-        working-directory: packages/electron
-        run: bun run bundle:main
-
-      - name: Rebuild native modules
-        working-directory: packages/electron
-        shell: bash
-        env:
-          ELECTRON_BUILDER_ARCH: ${{ matrix.arch }}
-        run: node ./scripts/rebuild-native.mjs
+          arch: ${{ matrix.arch }}
+          receipt: ${{ needs.desktop-direct.outputs[format('win32_{0}', matrix.arch)] }}
 
       - name: Build Canary
         working-directory: packages/electron
@@ -333,7 +357,7 @@ jobs:
         env:
           OPENCHAMBER_TARGET_ARCH: ${{ matrix.arch }}
         run: |
-          node ./scripts/package.mjs --win --${{ matrix.arch }} --publish=never
+          bun run package:blood
           bun run verify:opencode-server:packaged
 
       - name: Upload Windows files
@@ -356,15 +380,20 @@ jobs:
 
   build-linux:
     needs: [prepare, shared-web]
+    env:
+      DIRECT_ID: ${{ needs.shared-web.outputs[matrix.id_key] }}
+      DIRECT_SHA256: ${{ needs.shared-web.outputs[matrix.sha_key] }}
     if: ${{ needs.prepare.outputs.build == 'true' }}
     name: Build Linux (${{ matrix.arch }})
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         include:
           - runner: blacksmith-4vcpu-ubuntu-2404
             arch: x64
             host_arch: x86_64
+            id_key: linux_id
+            sha_key: linux_sha256
             artifact_arch: x86_64
             deb_arch: amd64
             rpm_arch: x86_64
@@ -372,6 +401,8 @@ jobs:
           - runner: blacksmith-4vcpu-ubuntu-2404-arm
             arch: arm64
             host_arch: aarch64
+            id_key: linux_arm64_id
+            sha_key: linux_arm64_sha256
             artifact_arch: arm64
             deb_arch: arm64
             rpm_arch: aarch64
@@ -416,11 +447,7 @@ jobs:
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          npm pkg set version="$VERSION" \
-            --workspace @openchamber/electron \
-            --workspace @openchamber/web \
-            --workspace @openchamber/ui \
-            --include-workspace-root
+          bash scripts/set-artifact-version.sh "$VERSION" desktop
 
       - name: Install rpmbuild for the .rpm package
         run: sudo apt-get update && sudo apt-get install -y rpm
@@ -437,30 +464,22 @@ jobs:
           restore-keys: |
             opencode-server-${{ runner.os }}-${{ matrix.arch }}-
 
-      - name: Restore shared web assets
-        uses: ./.github/actions/restore-shared-web
+      - name: Restore Linux direct
+        uses: ./.github/actions/restore-linux-direct
         with:
-          artifact_id: ${{ needs.shared-web.outputs.artifact_id }}
-          web_digest: ${{ needs.shared-web.outputs.web_digest }}
+          artifact_id: ${{ env.DIRECT_ID }}
+          sha256: ${{ env.DIRECT_SHA256 }}
+          desktop: 'true'
 
       - name: Build Canary AppImage, .deb and .rpm
         working-directory: packages/electron
         env:
           OPENCHAMBER_TARGET_ARCH: ${{ matrix.arch }}
-          VERSION: ${{ needs.prepare.outputs.version }}
-          OPENCHAMBER_REUSE_WEB_ASSETS: '1'
         run: |
           set -euo pipefail
-          bun run build:web-assets
-          bun run prepare:opencode-server
-          bun run verify:opencode-server
-          bun run prepare:ripgrep
-          bun run build:notifier
-          bun run bundle:main
-          bun run rebuild:native
-          node ./scripts/package.mjs --linux --${{ matrix.arch }} --publish=never
+          bun run package:blood
           bun run verify:opencode-server:packaged
-          node ./scripts/verify-linux-appimage.mjs "dist/OpenChamber-${VERSION}-linux-${{ matrix.artifact_arch }}.AppImage"
+          bun run verify:linux-appimage
 
       - name: Validate Linux update manifest
         working-directory: packages/electron
@@ -494,8 +513,16 @@ jobs:
   # `latest`, and with it every Stable install, never sees it. A server on the
   # Canary channel (Settings → About in its browser page) reads that dist-tag.
   publish-npm:
-    needs: prepare
-    if: ${{ needs.prepare.outputs.build == 'true' }}
+    needs: [prepare, nix, lifecycle, shared-web, desktop-direct, build-macos, build-windows, build-linux, build-android]
+    # Only the signed Android job may be skipped in a dry run.
+    if: >-
+      ${{
+        !cancelled() && !failure() && needs.prepare.outputs.build == 'true' &&
+        needs.nix.result == 'success' && needs.lifecycle.result == 'success' &&
+        needs.shared-web.result == 'success' && needs.desktop-direct.result == 'success' &&
+        needs.build-macos.result == 'success' && needs.build-windows.result == 'success' &&
+        needs.build-linux.result == 'success' && (inputs.dry_run || needs.build-android.result == 'success')
+      }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -508,34 +535,30 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '26'
+          node-version: '24'
           registry-url: 'https://registry.npmjs.org'
 
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      # The SDK too: bun rewrites the web package's `workspace:*` link to the
-      # SDK's version, which must then exist on npm.
-      - name: Set the Canary version
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          npm pkg set version="$VERSION" \
-            --workspace @openchamber/web \
-            --workspace @openchamber/ui \
-            --workspace @openchamber/sdk \
-            --include-workspace-root
-
-      - name: Build packages
-        run: bun run build
-
       - name: Build and verify the npm canary archive
-        working-directory: packages/web
-        run: bun run check:packed-install --keep-tarball
+        uses: ./.github/actions/pack-npm
+        with:
+          version: ${{ needs.prepare.outputs.version }}
+          runtime: ${{ needs.shared-web.outputs.runtime }}
+          artifact_id: ${{ needs.shared-web.outputs.linux_id }}
+          sha256: ${{ needs.shared-web.outputs.linux_sha256 }}
+          arm64_id: ${{ needs.shared-web.outputs.linux_arm64_id }}
+          arm64_sha256: ${{ needs.shared-web.outputs.linux_arm64_sha256 }}
+          desktop_receipts: ${{ toJSON(needs.desktop-direct.outputs) }}
+
+      - name: Publish pinned native components
+        if: ${{ !inputs.dry_run && needs.shared-web.outputs.runtime == 'blood' }}
+        env:
+          NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: node packages/server-blood/distribution/npm/publish.mjs "$VERSION" canary
 
       # A re-run after the web publish failed finds this SDK already there.
       - name: Publish SDK to npm
-        working-directory: packages/sdk
+        if: ${{ !inputs.dry_run }}
         env:
           NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
           VERSION: ${{ needs.prepare.outputs.version }}
@@ -543,13 +566,13 @@ jobs:
           if npm view "@openchamber/sdk@$VERSION" version >/dev/null 2>&1; then
             echo "@openchamber/sdk@$VERSION is already published."
           else
-            bun publish --access public --tag canary
+            bun publish "./openchamber-sdk-${VERSION}.tgz" --access public --tag canary
           fi
 
       # A re-run after a desktop build failed finds this version already there;
       # the `canary` tag then already points at it, or at a newer night's build.
       - name: Publish the verified archive to npm
-        working-directory: packages/web
+        if: ${{ !inputs.dry_run }}
         env:
           NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
           VERSION: ${{ needs.prepare.outputs.version }}
@@ -565,7 +588,7 @@ jobs:
   # iOS goes to TestFlight. Both report the Canary version to the update check.
   build-android:
     needs: [prepare, shared-web]
-    if: ${{ needs.prepare.outputs.build == 'true' }}
+    if: ${{ !inputs.dry_run && needs.prepare.outputs.build == 'true' }}
     permissions:
       contents: write
     uses: ./.github/workflows/mobile-release.yml
@@ -575,6 +598,7 @@ jobs:
       version_name: ${{ needs.prepare.outputs.version }}
       build_number: ${{ needs.prepare.outputs.build_number }}
       shared_web: true
+      runtime: blood
       shared_web_artifact_id: ${{ needs.shared-web.outputs.artifact_id }}
       shared_web_digest: ${{ needs.shared-web.outputs.web_digest }}
       build_android: true
@@ -585,8 +609,8 @@ jobs:
   # Not needed by the publish job: a failed TestFlight upload does not hold
   # back the desktop and Android builds.
   build-ios:
-    needs: prepare
-    if: ${{ needs.prepare.outputs.build == 'true' }}
+    needs: [prepare, publish-npm]
+    if: ${{ !inputs.dry_run && needs.prepare.outputs.build == 'true' }}
     # GitHub checks every job of the called workflow against these, the
     # skipped Android one included.
     permissions:
@@ -596,6 +620,7 @@ jobs:
       ref: ${{ needs.prepare.outputs.sha }}
       app_version: ${{ needs.prepare.outputs.version }}
       version_name: ${{ needs.prepare.outputs.release }}
+      runtime: blood
       build_number: ${{ needs.prepare.outputs.build_number }}
       build_android: false
       build_ios: true
@@ -605,6 +630,7 @@ jobs:
   # Last, after npm too: the release notes name the commit the next night
   # compares main against, so a build that did not reach npm is retried.
   publish:
+    if: ${{ !inputs.dry_run }}
     needs: [prepare, build-macos, build-windows, build-linux, build-android, publish-npm]
     runs-on: ubuntu-latest
     permissions:

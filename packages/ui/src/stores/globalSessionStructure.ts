@@ -5,6 +5,7 @@ export type GlobalSessionStructure = {
   activeSessionIds: readonly string[];
   activeRootIds: readonly string[];
   activeChildrenByParentId: ReadonlyMap<string, readonly string[]>;
+  allChildrenByParentId: ReadonlyMap<string, readonly string[]>;
   activeIdsByDirectory: ReadonlyMap<string, readonly string[]>;
 };
 
@@ -96,10 +97,12 @@ export const mergeSessionDirectoryMetadata = (incoming: Session, existing?: Sess
   return changed ? next : incoming;
 };
 
-const locationOf = (session: Session): SessionLocation | null => session.time?.archived ? null : ({
+const locationOfAll = (session: Session): SessionLocation => ({
   directory: resolveGlobalSessionDirectory(session),
   parentId: parentIdOf(session),
 });
+
+const locationOf = (session: Session): SessionLocation | null => session.time?.archived ? null : locationOfAll(session);
 
 const sameLocation = (left: SessionLocation, right: SessionLocation): boolean => (
   left.directory === right.directory
@@ -112,11 +115,22 @@ const appendToBucket = (buckets: Map<string, string[]>, key: string, sessionId: 
   else buckets.set(key, [sessionId]);
 };
 
+export const viewedChildIdsOf = (
+  state: { entityById: ReadonlyMap<string, Session>; structure: GlobalSessionStructure },
+  parentId: string,
+): readonly string[] | undefined => (
+  state.entityById.get(parentId)?.time?.archived
+    ? state.structure.allChildrenByParentId
+    : state.structure.activeChildrenByParentId
+).get(parentId);
+
 export const buildGlobalSessionStructure = (
   activeSessions: readonly Session[],
+  archivedSessions: readonly Session[] = [],
 ): GlobalSessionStructure => {
   const activeRootIds: string[] = [];
   const activeChildrenByParentId = new Map<string, string[]>();
+  const allChildrenByParentId = new Map<string, string[]>();
   const activeIdsByDirectory = new Map<string, string[]>();
 
   const index = (
@@ -133,11 +147,16 @@ export const buildGlobalSessionStructure = (
   };
 
   for (const session of activeSessions) index(session, activeRootIds, activeChildrenByParentId, activeIdsByDirectory);
+  for (const session of [...activeSessions, ...archivedSessions]) {
+    const parentId = parentIdOf(session);
+    if (parentId) appendToBucket(allChildrenByParentId, parentId, session.id);
+  }
 
   return {
     activeSessionIds: activeSessions.map((session) => session.id),
     activeRootIds,
     activeChildrenByParentId,
+    allChildrenByParentId,
     activeIdsByDirectory,
   };
 };
@@ -197,6 +216,7 @@ export const applyGlobalSessionStructureMutations = (
   const activeRoots: BucketChange = { additions: new Set(), removals: new Set() };
   const activeSessions: BucketChange = { additions: new Set(), removals: new Set() };
   const activeChildren = new Map<string, BucketChange>();
+  const allChildren = new Map<string, BucketChange>();
   const activeDirectories = new Map<string, BucketChange>();
 
   const record = (location: SessionLocation, sessionId: string, operation: 'add' | 'remove'): void => {
@@ -223,20 +243,29 @@ export const applyGlobalSessionStructureMutations = (
   for (const mutation of mutations) {
     const previousLocation = mutation.previous ? locationOf(mutation.previous) : null;
     const nextLocation = mutation.next ? locationOf(mutation.next) : null;
-    if (previousLocation && nextLocation && sameLocation(previousLocation, nextLocation)) continue;
-    if (previousLocation) record(previousLocation, mutation.sessionId, 'remove');
-    if (nextLocation) record(nextLocation, mutation.sessionId, 'add');
+    if (!(previousLocation && nextLocation && sameLocation(previousLocation, nextLocation))) {
+      if (previousLocation) record(previousLocation, mutation.sessionId, 'remove');
+      if (nextLocation) record(nextLocation, mutation.sessionId, 'add');
+    }
+    const previousParentId = mutation.previous ? parentIdOf(mutation.previous) : null;
+    const nextParentId = mutation.next ? parentIdOf(mutation.next) : null;
+    if (previousParentId !== nextParentId) {
+      if (previousParentId) recordBucketChange(allChildren, previousParentId, mutation.sessionId, 'remove');
+      if (nextParentId) recordBucketChange(allChildren, nextParentId, mutation.sessionId, 'add');
+    }
   }
 
   const next: GlobalSessionStructure = {
     activeSessionIds: applyListChange(structure.activeSessionIds, activeSessions),
     activeRootIds: applyListChange(structure.activeRootIds, activeRoots),
     activeChildrenByParentId: applyBucketChanges(structure.activeChildrenByParentId, activeChildren),
+    allChildrenByParentId: applyBucketChanges(structure.allChildrenByParentId, allChildren),
     activeIdsByDirectory: applyBucketChanges(structure.activeIdsByDirectory, activeDirectories),
   };
   return next.activeSessionIds === structure.activeSessionIds
     && next.activeRootIds === structure.activeRootIds
     && next.activeChildrenByParentId === structure.activeChildrenByParentId
+    && next.allChildrenByParentId === structure.allChildrenByParentId
     && next.activeIdsByDirectory === structure.activeIdsByDirectory
     ? structure
     : next;

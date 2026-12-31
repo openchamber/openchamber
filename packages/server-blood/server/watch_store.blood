@@ -1,0 +1,154 @@
+namespace server
+
+@derive(Copy)
+priv struct WatchTimer { stopped: bool = false, due: Option<u64> = .None }
+
+priv fn orchestrator(config: Access) -> std.sync.Mutex<Vec<ocorchestrator.Host>> needs { std.sys.Fs, std.os.Libc } {
+    let slots = Vec.new_linear<ocorchestrator.Host>()
+    if valid_profile(config) {
+        let host = ocorchestrator.Host.new(config.profile.path) ?? return std.sync.Mutex.new(move slots)
+        slots.push_linear(move host)
+    }
+    std.sync.Mutex.new(move slots)
+}
+
+priv fn orchestrator_stop(move db: std.sync.Mutex<Vec<ocorchestrator.Host>>, timer: std.sync.Mutex<WatchTimer>)
+    needs { ocorchestrator.Native } {
+    db.into_inner().drain_with { move host =>
+        host.shutdown() {
+            timer.with { mut t =>
+                t.stopped = true
+                t.due = .None
+            }
+        }
+    }
+}
+
+priv shareable service WatchStore {
+    fn replace_child(owner: str, previous: str, next: str) -> bool;
+    fn apply(ctx: ocwatch.Context, op: ocwatch.Op, input: std.json.Value) -> Option<ocwatch.Reply>;
+    fn accept(ctx: ocwatch.Context, post: ocdispatch.Post, wake: bool, verified: std.json.Value) -> Option<ocwatch.Admission>;
+    fn due(now: u64) -> Option<Vec<ocwatch.Due>>;
+    fn advance(ctx: ocwatch.Context, ticket: ocwatch.Due) -> bool;
+    fn deliveries(ctx: ocwatch.Context) -> Option<Vec<std.json.Value>>;
+    fn ready_alarm(ctx: ocwatch.Context) -> Option<std.json.Value>;
+    fn stopped(ctx: ocwatch.Context) -> bool;
+    fn ack(owner: str, id: str, status: u16) -> bool;
+    fn arm(deadline: Option<u64>) -> Option<u64>;
+}
+
+priv layer WatchDatabase(db: std.sync.Mutex<Vec<ocorchestrator.Host>>, timer: std.sync.Mutex<WatchTimer>): WatchStore needs { ocorchestrator.Native } {
+    fn replace_child(owner: str, previous: str, next: str) -> bool {
+        db.with { mut slots =>
+            if slots.is_empty() { return false }
+            let result = slots[0].access(.Watch,.Existing) { conn => try ocwatch.replace_child(conn,owner,previous,next) } ?? return false
+            result ?? true
+        }
+    }
+    fn apply(ctx: ocwatch.Context, op: ocwatch.Op, input: std.json.Value) -> Option<ocwatch.Reply> {
+        db.with { mut slots =>
+            if slots.is_empty() { return .None }
+            let mode: ocorchestrator.Access = if op is .Start || op is .Stop { .Create } else { .Existing }
+            let answer = slots[0].access(.Watch, mode) { conn => try ocwatch.apply(conn, ctx, op, input) } ?? return .None
+            if answer.is_some() { return answer }
+            let empty = if op is .List { r#"{"subscriptions":[]}"# }
+                else { r#"{"subscriptions":[],"events":[],"cursor":null,"hasMore":false}"# }
+            .Some(ocwatch.Reply { status: 200, json: empty })
+        }
+    }
+    fn accept(ctx: ocwatch.Context, post: ocdispatch.Post, wake: bool, verified: std.json.Value) -> Option<ocwatch.Admission> {
+        db.with { mut slots =>
+            if slots.is_empty() { return .None }
+            if ctx.lead == .Some(true) {
+                return try slots[0].report { lead, watch =>
+                    try oclead.report(lead, watch, ctx, post, wake) { request =>
+                        if request.op == "session" && request.session == ctx.owner {
+                            return oclead.Reply { status: 200, body: verified.clone() }
+                        }
+                        oclead.Reply { status: if request.op == "event" { 200 } else { 403 }, body: .Null }
+                    }
+                }
+            }
+            let result = slots[0].access(.Watch, .Existing) { conn => try ocwatch.accept(conn, ctx, post, wake) } ?? return .None
+            if result.is_none() { return .Some(ocwatch.Admission.Deliver) }
+            result
+        }
+    }
+    fn due(now: u64) -> Option<Vec<ocwatch.Due>> {
+        db.with { mut slots =>
+            if slots.is_empty() { return .None }
+            let result = slots[0].access(.Watch, .Existing) { conn => try ocwatch.due(conn, now) } ?? return .None
+            if result.is_none() { return .Some(Vec.new<ocwatch.Due>()) }
+            result
+        }
+    }
+    fn advance(ctx: ocwatch.Context, ticket: ocwatch.Due) -> bool {
+        db.with { mut slots =>
+            if slots.is_empty() { return false }
+            let result = slots[0].access(.Watch, .Existing) { conn => try ocwatch.advance(conn, ctx, ticket) } ?? return false
+            result.is_some()
+        }
+    }
+    fn stopped(ctx: ocwatch.Context) -> bool {
+        db.with { mut slots =>
+            if slots.is_empty() { return false }
+            let result = slots[0].access(.Watch,.Existing) { conn => try ocsquad.settle_wakes(conn,ctx) } ?? return false
+            result.is_some()
+        }
+    }
+    fn deliveries(ctx: ocwatch.Context) -> Option<Vec<std.json.Value>> {
+        db.with { mut slots =>
+            if slots.is_empty() { return .None }
+            let result = slots[0].access(.Watch, .Existing) { conn => try ocwatch.deliveries(conn, ctx, "") } ?? return .None
+            if result.is_none() { return .Some(Vec.new<std.json.Value>()) }
+            result
+        }
+    }
+    fn ready_alarm(ctx: ocwatch.Context) -> Option<std.json.Value> {
+        db.with { mut slots =>
+            if slots.is_empty() { return .None }
+            let result = slots[0].access(.Watch,.Existing) { conn => try ocwatch.ready_alarm(conn,ctx) } ?? return .None
+            result ?? .None
+        }
+    }
+    fn ack(owner: str, id: str, status: u16) -> bool {
+        db.with { mut slots =>
+            if slots.is_empty() { return false }
+            let result = slots[0].access(.Watch, .Existing) { conn => try ocwatch.ack(conn, owner, id, status) } ?? return false
+            result == .Some(true)
+        }
+    }
+    fn arm(deadline: Option<u64>) -> Option<u64> {
+        timer.with { mut t =>
+            if t.stopped { return .None }
+            t.due = deadline
+            t.due
+        }
+    }
+}
+
+priv layer WatchRead(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>):
+    DispatchGate needs { std.sys.Clock } {
+    fn current() -> bool { call_live(pages, meta) && !config.root.is_empty() }
+}
+
+priv fn watch_http(req: http.Request, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> http.Response needs { WatchStore, http.Client, std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let id = req.param(0) ?? ""
+    let denied = problem(403, "Watch not authorized")
+    if !safe_id(id) || !id.starts_with("ses_") || id.len() <= 4 || (!config.watch_owner.is_empty() && config.watch_owner != id) ||
+        !owner_request(req, config) || !repo_live(config, meta, pages) { return denied }
+    let input = std.json.object()
+    let .Some(params) = parameters(req) else { return problem(400, "Invalid watch query") }
+    for (name, value) in params {
+        if name != "cursor" && name != "limit" && name != "watchId" { return problem(400, "Invalid watch query") }
+        input.push(name, .Str(value.clone()))
+    }
+    provide { WatchRead(config, meta, pages) } {
+        let .Some(session) = dispatch_session(config, id) else { return denied }
+        if !session.parent.is_empty() || !dispatch_allowed(config) { return denied }
+        let ctx = ocwatch.Context { owner: id.clone(), now: machine_time() }
+        let .Some(reply) = WatchStore.apply(ctx, .Http, input.finish()) else { return problem(503, "Could not read watch activity") }
+        json(reply.status, reply.json.clone())
+    }
+}

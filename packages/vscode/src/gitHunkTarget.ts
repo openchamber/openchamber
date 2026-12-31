@@ -1,4 +1,4 @@
-import { patchLinePath } from '../../web/server/lib/git/patch-paths.js';
+import { patchLinePath } from '../../host-shared/lib/git/patch-paths.js';
 
 export const extractPatchTargetPath = (patch: string): string | null => {
   const lines = patch.split(/\r?\n/);

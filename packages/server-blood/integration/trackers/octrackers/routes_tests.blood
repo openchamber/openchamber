@@ -1,0 +1,83 @@
+namespace octrackers
+
+priv fn fixture() -> Entry {
+    let raw = r#"{"id":"ext-board","authMethods":["oauth","token"],"stateFilters":["open","all"],"urlPatterns":[1,2,3,4,5,6,7,8,9],"capabilities":{"comments":true,"filters":{"saved":true}}}"#
+    Entry { descriptor: std.json.Value.parse(raw) ?? .Null, uncached: true,
+        optional: ["comments.create", "auth.connectToken", "auth.cancel", "auth.setOAuthClient", "auth.completeAuthorization", "filters"] }
+}
+
+test "registration refuses collisions and replaces extensions without replacing built-ins" {
+    assert(Registry.new([linear(), linear()], []).is_err())
+    assert(Registry.new([linear()], ["linear"]).is_err())
+    assert(Registry.new([fixture()], []).is_err())
+    let .Ok(registry) = Registry.new([linear()], ["github"]) else { assert(false); return }
+    assert(registry.attach(linear()).is_err())
+    assert(registry.attach(fixture()).is_ok())
+    assert(registry.uncached("ext-board"))
+    let replacement = fixture()
+    replacement.uncached = false
+    assert(registry.attach(replacement).is_ok())
+    assert(!registry.uncached("ext-board"))
+    assert(registry.list().len() == 2 && registry.list()[0] == "linear")
+    for q in ["", "patterns=full"] {
+        let .Done(reply) = prepare(registry, Request { method: "GET", path: "/api/tracker/providers", query: q.clone() }) else { assert(false); return }
+        let rows = field(std.json.Value.parse(reply.body)?, "providers")
+        let patterns = field(rows.at(1) ?? .Null, "urlPatterns")
+        assert(patterns.len() == (if q.is_empty() { 8 } else { 9 }))
+    }
+    assert(!registry.detach("linear") && registry.detach("ext-board"))
+    assert(registry.descriptor("ext-board").is_none())
+}
+
+test "list keeps opaque account and saved filter identity, uses first query value and validates capabilities" {
+    let .Ok(registry) = Registry.new([linear()], []) else { assert(false); return }
+    assert(registry.attach(fixture()).is_ok())
+    let req = Request { method: "GET", path: "/api/tracker/ext-board/items/list", query: "query=+abc+&query=other&savedFilter=+x%2B+&account=+%23+&cursor=%E2%9C%93" }
+    let .Call(call) = prepare(registry, req) else { assert(false); return }
+    let data = std.json.Value.parse(call.input)?
+    assert(text(data, "query") == "abc" && text(data, "cursor") == "✓")
+    assert((field(data, "savedFilter").as_str() ?? "") == " x+ ")
+    assert((field(data, "account").as_str() ?? "") == " # ")
+    assert(text(data, "state") == "open" && field(data, "containerId").is_null())
+    req.query = "people=created"
+    let .Done(bad) = prepare(registry, req) else { assert(false); return }
+    assert(bad.status == 400 && bad.body.contains("no people filter"))
+    req.path = "/api/tracker/linear/filters"
+    let .Done(absent) = prepare(registry, req) else { assert(false); return }
+    assert(absent.status == 404 && absent.body.contains("UNSUPPORTED"))
+}
+
+test "public callback escapes user errors and hides unexpected failures" {
+    let .Ok(registry) = Registry.new([linear()], []) else { assert(false); return }
+    assert(registry.attach(fixture()).is_ok())
+    let .Call(call) = prepare(registry, Request { method: "GET", path: "/api/tracker/ext-board/oauth/callback", query: "state=x&error_description=bad+input" }) else { assert(false); return }
+    assert(text(std.json.Value.parse(call.input)?, "errorDescription") == "bad input")
+    let bad = complete(call, .RouteError(409, "TARGET_CHANGED", "<unsafe>&"))
+    assert(bad.status == 400 && bad.html && bad.body.contains("<p>&lt;unsafe&gt;&amp;</p>"))
+    let unknown = complete(call, .Failure("private"))
+    assert(unknown.status == 500 && !unknown.body.contains("private"))
+}
+
+test "route limits count UTF16 units and the parser limit counts bytes" {
+    let .Ok(registry) = Registry.new([linear()], []) else { assert(false); return }
+    let id = "🙂"
+    for _ in 0..6 { id.push(id.clone()) }
+    let req = Request { method: "POST", path: "/api/tracker/linear/session-status", body: r#"{"kind":"started","sessionId":"s","identifier":"ID"}"#.replace("ID", id) }
+    assert(prepare(registry, req) is .Call(_))
+    req.body = req.body.replace(id, "${id}a")
+    let .Done(reply) = prepare(registry, req) else { assert(false); return }
+    assert(reply.status == 400 && reply.body.contains("identifier is too long"))
+    for _ in 0..7 { req.body.push(req.body.clone()) }
+    let .Done(large) = prepare(registry, req) else { assert(false); return }
+    assert(large.status == 413)
+}
+
+test "public session links exclude local, overlay, private and credential-bearing origins" {
+    for origin in ["http://localhost", "http://127.1", "http://0x7f000001", "https://100.64.1.1", "http://[::1]:8080", "http://[fd00::1]", "https://host.internal", "https://user@a.test", "https://a.test/p"] {
+        assert(!is_public_session_origin(origin))
+    }
+    assert(is_public_session_origin("https://a.test:8443"))
+    let link = session_open_url(" a/b № ", "HTTPS://A.TEST:443/")
+    assert(link == "https://a.test/?session=a%2Fb%20%E2%84%96")
+    assert(session_status_comment("failure", link) == "[OpenChamber session failed]($link)")
+}

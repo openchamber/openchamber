@@ -1,0 +1,294 @@
+namespace server
+
+priv fn stream_meta(id: u64) -> http.RequestMeta { http.RequestMeta { request_id: id, conn_id: http.ConnId { slot: id.to_u32(), gen: 1 } } }
+
+priv fn stream_head(id: u64, kind: str) -> http.PipeAction {
+    let headers = http.ClientHeaders.new()
+    headers.set("content-type", kind) ?? ()
+    let meta = stream_meta(id)
+    .OpenedHead { conn: meta.conn_id, meta, status: 200, headers, head_only: false, minor: 1, has_body: true }
+}
+
+priv fn stream_part(id: u64, done: bool) -> http.PipeAction {
+    let meta = stream_meta(id)
+    .Chunk { conn: meta.conn_id, meta, flight: http.FlightId.new(1), chunk: [], done, minor: 1 }
+}
+
+priv fn stream_call(id: u64, endless: bool = false) -> CallTicket { CallTicket { id, browser: 0, until: 0, endless } }
+
+test "only a proxied event stream is followed, and only until it ends" {
+    let s = LiveStreams {}
+    stream_follow(mut s, stream_head(1, "text/event-stream; charset=utf-8"))
+    stream_follow(mut s, stream_head(2, "application/json"))
+    assert s.open.len() == 1
+    stream_follow(mut s, stream_part(1, false))
+    stream_follow(mut s, stream_part(2, false))
+    assert s.open.len() == 1
+    stream_follow(mut s, stream_part(1, true))
+    assert s.open.is_empty()
+    stream_follow(mut s, stream_head(3, "text/event-stream"))
+    stream_follow(mut s, .Abort { conn: stream_meta(3).conn_id })
+    assert s.open.is_empty()
+}
+
+test "streams stay until every answer is out, and longer after a write" {
+    let s = LiveStreams {}
+    let calls: Map<u32, CallTicket> = Map.new()
+    assert streams_over(s, calls, 1000).is_none()
+    stream_follow(mut s, stream_head(1, "text/event-stream"))
+    calls.insert(1, stream_call(1))
+    assert streams_over(s, calls, 0) == .Some(0)
+    calls.insert(2, stream_call(2))
+    assert streams_over(s, calls, 0).is_none()
+    let _ = calls.remove(2)
+    assert streams_over(s, calls, 5000) == .Some(5000 + STREAM_LAST_NS)
+}
+
+test "streams of the server itself end the same way" {
+    let s = LiveStreams {}
+    let calls: Map<u32, CallTicket> = Map.new()
+    calls.insert(1, stream_call(1, true))
+    assert streams_over(s, calls, 0) == .Some(0)
+    calls.insert(2, stream_call(2))
+    assert streams_over(s, calls, 0).is_none()
+}
+
+priv fn stream_text(id: u64, text: str) -> http.PipeAction {
+    let meta = stream_meta(id)
+    .Chunk { conn: meta.conn_id, meta, flight: http.FlightId.new(1), chunk: std.bytes.of_str(text), done: false, minor: 1 }
+}
+
+test "an event is whole after an empty line, however it was split" {
+    assert stream_breaks(0, std.bytes.of_str("data: 1\n\n")) == 2
+    assert stream_breaks(2, std.bytes.of_str("data: 1\n")) == 1
+    assert stream_breaks(1, std.bytes.of_str("\n")) == 2
+    assert stream_breaks(1, std.bytes.of_str("\r\n")) == 2
+    assert stream_breaks(1, std.bytes.of_str("data: 1")) == 0
+    assert stream_breaks(1, []) == 1
+}
+
+test "a stream ends after a whole event and with nothing left to read" {
+    let s = LiveStreams {}
+    let conn = stream_meta(1).conn_id
+    let now: u64 = 5000000000
+    stream_follow(mut s, stream_head(1, "text/event-stream"))
+    // The reader is behind: there is no room for the next piece.
+    streams_read(mut s, [], now)
+    assert streams_ending(mut s, now + 1500000000).is_empty()
+    // Room again, and the rest keeps coming.
+    streams_read(mut s, [conn], now)
+    stream_follow(mut s, stream_text(1, "data: 1\n\n"))
+    streams_read(mut s, [conn], now + 90000000)
+    assert streams_ending(mut s, now + 150000000).is_empty()
+    // Quiet, but in the middle of an event.
+    stream_follow(mut s, stream_text(1, "data: 2"))
+    streams_read(mut s, [conn], now + 160000000)
+    assert streams_ending(mut s, now + 400000000).is_empty()
+    stream_follow(mut s, stream_text(1, "\n\n"))
+    streams_read(mut s, [conn], now + 400000000)
+    assert streams_ending(mut s, now + 499999999).is_empty()
+    assert streams_ending(mut s, now + 500000000).len() == 1
+    assert s.open.is_empty()
+}
+
+test "a stream that never pauses ends too when its reader keeps up" {
+    let s = LiveStreams {}
+    let conn = stream_meta(1).conn_id
+    let now: u64 = 5000000000
+    stream_follow(mut s, stream_head(1, "text/event-stream"))
+    streams_read(mut s, [conn], now)
+    let later = now + STREAM_STEADY_NS
+    stream_follow(mut s, stream_text(1, "data: 1\n\n"))
+    streams_read(mut s, [conn], later)
+    assert streams_ending(mut s, later).is_empty()
+    stream_follow(mut s, stream_text(1, "data: 2\n\n"))
+    assert streams_ending(mut s, later + STREAM_QUIET_NS).len() == 1
+}
+
+test "events that waited keep a stream open even if the reader has room for all" {
+    let s = LiveStreams {}
+    let conn = stream_meta(1).conn_id
+    stream_follow(mut s, stream_head(1, "text/event-stream"))
+    let now: u64 = 5000000000
+    let piece = "data: ${"x".repeat(16000)}\n\n"
+    for _ in 0..200 {
+        streams_read(mut s, [conn], now)
+        stream_follow(mut s, stream_text(1, piece))
+        now += 10000000
+        assert streams_ending(mut s, now).is_empty()
+    }
+    streams_read(mut s, [conn], now)
+    assert streams_ending(mut s, now + STREAM_RUSH_NS - 1).is_empty()
+    assert streams_ending(mut s, now + STREAM_RUSH_NS).len() == 1
+}
+
+test "only an upload has to be asked about" {
+    let calls: Map<u32, CallTicket> = Map.new()
+    calls.insert(1, stream_call(1))
+    assert !upload_answering(calls)
+    calls.insert(upload_slot(2), stream_call(2))
+    assert upload_answering(calls)
+}
+
+priv fn stream_filter(mut places: ChatPlaces, taken: u64, heard: u64, input: str = "") {
+    let filter = ChatStreamFilter { conn: stream_meta(1).conn_id, taken, heard }
+    filter.input.push_str(input)
+    places.streams.insert(stream_meta(1).conn_id.raw(), move filter)
+}
+
+test "events that the reader does not get keep its stream open" {
+    let s = LiveStreams {}
+    let places = ChatPlaces {}
+    let conn = stream_meta(1).conn_id
+    stream_follow(mut s, stream_head(1, "text/event-stream"))
+    let start: u64 = 5000000000
+    streams_read(mut s, [conn], start)
+    // 10 MB of them in two seconds, and nothing goes out.
+    for i in 1..=100 {
+        let now = start + i * 20000000
+        stream_filter(mut places, i * 100000, now)
+        streams_heard(mut s, places, now)
+        assert streams_ending(mut s, now + STREAM_QUIET_NS - 1).is_empty()
+        streams_read(mut s, [conn], now)
+    }
+    // OpenCode pauses in a long queue.
+    let last = start + 2000000000
+    streams_heard(mut s, places, last)
+    assert streams_ending(mut s, last + STREAM_RUSH_NS - 1).is_empty()
+    assert streams_ending(mut s, last + STREAM_RUSH_NS).len() == 1
+}
+
+test "a stream does not end while an event waits in its filter" {
+    let conn = stream_meta(1).conn_id
+    let now: u64 = 5000000000
+    for part in 0..3 {
+        let s = LiveStreams {}
+        let places = ChatPlaces {}
+        stream_follow(mut s, stream_head(1, "text/event-stream"))
+        streams_read(mut s, [conn], now)
+        stream_filter(mut places, 10, now, if part == 0 { "data: {" } else { "" })
+        let filter = places.streams.remove(conn.raw()) ?? ChatStreamFilter { conn }
+        if part == 1 { filter.held.push(("ses_a", "data: 1\n\n")) }
+        if part == 2 { filter.out.push("data: 1\n\n") }
+        places.streams.insert(conn.raw(), move filter)
+        streams_heard(mut s, places, now)
+        streams_read(mut s, [conn], now + 1500000000)
+        assert streams_ending(mut s, now + 1900000000).is_empty()
+        // It was dropped, for example because its folder closed. Only now is OpenCode asked for more.
+        let later = now + 1950000000
+        stream_filter(mut places, 10, now)
+        streams_heard(mut s, places, later)
+        streams_read(mut s, [conn], later)
+        assert streams_ending(mut s, later).is_empty()
+        assert streams_ending(mut s, later + STREAM_QUIET_NS).len() == 1
+    }
+}
+
+test "a busy folder that is not open does not hold a steady stream" {
+    let s = LiveStreams {}
+    let places = ChatPlaces {}
+    let conn = stream_meta(1).conn_id
+    stream_follow(mut s, stream_head(1, "text/event-stream"))
+    let start: u64 = 5000000000
+    // 1 KB every 50 ms: never quiet, but the reader keeps up.
+    for i in 0..=20 {
+        let now = start + i * 50000000
+        stream_filter(mut places, i * 1000, now)
+        streams_heard(mut s, places, now)
+        streams_read(mut s, [conn], now)
+    }
+    let over = start + STREAM_STEADY_NS
+    assert streams_ending(mut s, over).is_empty()
+    assert streams_ending(mut s, over + STREAM_QUIET_NS).len() == 1
+}
+
+priv fn stream_announced(mut places: ChatPlaces, id: str, now: u64) {
+    let filter = places.streams.remove(stream_meta(1).conn_id.raw()) ?? ChatStreamFilter { conn: stream_meta(1).conn_id }
+    stream_told(mut filter, r#"data: {"type":"session.inbox.enqueued","data":{"inboxID":"@@","sessionID":"ses_a"}}"#.replace("@@", id))
+    filter.heard = now
+    places.streams.insert(stream_meta(1).conn_id.raw(), move filter)
+}
+
+// A stream that OpenCode began at `start`, and that has nothing to read since.
+priv fn stream_quiet(mut s: LiveStreams, mut places: ChatPlaces, start: u64) {
+    let conn = stream_meta(1).conn_id
+    stream_follow(mut s, stream_head(1, "text/event-stream"))
+    places.streams.insert(conn.raw(), ChatStreamFilter { conn, opened: start, heard: start })
+    streams_read(mut s, [conn], start)
+}
+
+test "a stream stays until it has shown a confirmed message" {
+    let s = LiveStreams {}
+    let places = ChatPlaces {}
+    let start: u64 = 5000000000
+    stream_quiet(mut s, mut places, start)
+    message_confirmed(mut places, "msg_1", start + 10)
+    let now = start + 1200000000
+    s.stop = start
+    streams_heard(mut s, places, now)
+    assert streams_ending(mut s, now).is_empty()
+    // Another message does not count.
+    stream_announced(mut places, "msg_2", now)
+    streams_heard(mut s, places, now)
+    assert streams_ending(mut s, now + STREAM_QUIET_NS).is_empty()
+    stream_announced(mut places, "msg_1", now)
+    streams_heard(mut s, places, now + STREAM_QUIET_NS)
+    assert streams_ending(mut s, now + STREAM_QUIET_NS - 1).is_empty()
+    assert streams_ending(mut s, now + STREAM_QUIET_NS).len() == 1
+}
+
+test "a message announced before its answer, or answered before the stream, holds nothing" {
+    let start: u64 = 5000000000
+    let now = start + STREAM_QUIET_NS
+    for early in [true, false] {
+        let s = LiveStreams {}
+        let places = ChatPlaces {}
+        stream_quiet(mut s, mut places, start)
+        if early { stream_announced(mut places, "msg_1", start) }
+        message_confirmed(mut places, "msg_1", if early { start + 10 } else { start - 10 })
+        streams_heard(mut s, places, now)
+        assert streams_ending(mut s, now).len() == 1
+    }
+}
+
+test "a message that is never announced holds a stream only within the drain" {
+    let start: u64 = 5000000000
+    // Confirmed during the stop: until shortly before the server cuts its connections.
+    let s = LiveStreams {}
+    let places = ChatPlaces {}
+    stream_quiet(mut s, mut places, start)
+    s.stop = start
+    message_confirmed(mut places, "msg_1", start + 1000000000)
+    let last = start + STREAM_OWED_NS
+    streams_heard(mut s, places, last - 1)
+    assert streams_ending(mut s, last - 1).is_empty()
+    streams_heard(mut s, places, last)
+    assert streams_ending(mut s, last).len() == 1
+    // Confirmed long before the stop: not at all.
+    let late = LiveStreams {}
+    let old = ChatPlaces {}
+    stream_quiet(mut late, mut old, start)
+    message_confirmed(mut old, "msg_1", start + 10)
+    let now = start + 10 + STREAM_OWED_NS
+    streams_heard(mut late, old, now)
+    assert streams_ending(mut late, now).len() == 1
+    message_confirmed(mut old, "msg_2", now)
+    assert old.confirmed.len() == 1
+}
+
+test "old announcements are forgotten" {
+    let filter = ChatStreamFilter { conn: stream_meta(1).conn_id }
+    let places = ChatPlaces {}
+    places.streams.insert(stream_meta(1).conn_id.raw(), move filter)
+    for i in 0..STREAM_TOLD * 2 { stream_announced(mut places, "msg_$i", 1) }
+    let kept = places.streams.get_view(stream_meta(1).conn_id.raw()) is .Some(f) && f.told.len() <= STREAM_TOLD && f.told.contains("msg_${STREAM_TOLD * 2 - 1}")
+    assert kept
+}
+
+test "a message sent again is not waited for" {
+    let data = std.json.Value.parse(r#"{"id":"msg_1","time":{"created":1000}}"#) ?? .Null
+    assert message_admitted(data, 999) == "msg_1"
+    assert message_admitted(data, 1000) == "msg_1"
+    assert message_admitted(data, 1001) == ""
+    assert message_admitted(.Null, 1000) == ""
+}

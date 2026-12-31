@@ -1,0 +1,287 @@
+namespace core
+
+priv fn fg_plain(c: Call, v: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_type(c.env, v)? is .Object && !core.napi.js_is_array(c.env, v)?
+}
+
+priv fn fg_items(c: Call, v: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows: Vec<u64> = []
+    if core.napi.js_is_array(c.env, v)? {
+        for i in 0..core.napi.js_len(c.env, v)? { rows.push(core.napi.js_at(c.env, v, i)?) }
+    }
+    rows
+}
+
+priv fn fg_keys(c: Call, v: u64) -> Vec<str> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let keys: Vec<str> = []
+    if fg_plain(c, v)? {
+        let array = c.method(core.napi.js_global(c.env, "Object")?, "keys", [v])?
+        for key in fg_items(c, array)? { keys.push(c.text(key)?) }
+    }
+    keys
+}
+
+priv fn fg_copy(c: Call, v: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(core.napi.js_global(c.env, "Object")?, "assign", [c.object()?, v])?
+}
+
+priv fn fg_string(c: Call, value: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.text(c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [value])?)?
+}
+
+priv fn fg_unsigned(c: Call, v: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let n = forge_field(c, v, key)?
+    if forge_integer(c, n)? && core.napi.js_f64(c.env, n)? >= 0.0 { n } else { c.null() }
+}
+
+priv fn fg_if(c: Call, out: u64, key: str, v: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_truthy(c.env, v)? { c.set(out, key, v)? }
+}
+
+priv fn fg_yes(c: Call, raw: u64, key: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, forge_field(c, raw, key)?)?
+}
+
+priv fn fg_sha(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_type(c.env, value)? is .Text && core.napi.js_truthy(c.env, forge_match(c, value, "^[0-9a-f]{40}$")?)?
+}
+
+priv fn grt_timestamp(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let m = forge_match(c, c.string(forge_text(c, value)?)?, r"^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?$")?
+    if !git_present(c, m)? { return c.null() }
+    let date = forge_word(c, m, "1")?
+    let time = forge_word(c, m, "2")?
+    let fraction = forge_word(c, m, "3")?
+    fraction.push("000")
+    c.string("${date}T$time.${fraction[0..3]}Z")?
+}
+
+pub fn grt_time(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { grt_timestamp(c, c.arg(0))? }
+
+priv fn grt_patch(c: Call, number: u64, revision: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = fg_string(c, number)?
+    let parsed: Option<u64> = try std.num.parse_u64(id)
+    let tail = match parsed {
+        .Some(n) => if n % 100 < 10 { "0${n % 100}" } else { "${n % 100}" },
+        .None => "NaN",
+    }
+    c.string("refs/changes/$tail/$id/${fg_string(c, revision)?}")?
+}
+
+pub fn grt_ref(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { grt_patch(c, c.arg(0), c.arg(1))? }
+
+pub fn grt_path(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let encoded = c.call(core.napi.js_global(c.env, "encodeURIComponent")?, c.undefined(), [c.arg(0)])?
+    c.string("/changes/${c.text(encoded)?}~${fg_string(c, c.arg(1))?}")?
+}
+
+priv fn grt_status(status: str) -> str {
+    match status { "NEW" => "open", "MERGED" => "merged", "ABANDONED" => "closed", _ => "" }
+}
+
+pub fn grt_state(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = grt_status(forge_text(c, c.arg(0))?)
+    if state.is_empty() { c.null() } else { c.string(state)? }
+}
+
+priv fn grt_account(c: Call, raw: u64, identity: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = fg_unsigned(c, raw, "_account_id")?
+    if !git_present(c, id)? { return c.null() }
+    let user = fg_copy(c, identity)?
+    let text = fg_string(c, id)?
+    c.set(user, "id", c.string(text)?)?
+    let login = forge_word(c, raw, "username")?
+    if login.is_empty() { login = forge_word(c, raw, "name")? }
+    c.set(user, "username", c.string(if login.is_empty() { text } else { login })?)?
+    for avatar in fg_items(c, c.get(raw, "avatars")?)? {
+        if !forge_word(c, avatar, "url")?.is_empty() {
+            c.set(user, "avatarUrl", c.get(avatar, "url")?)?
+            break
+        }
+    }
+    for key in ["name", "email"] { forge_optional(c, user, key, raw, key)? }
+    user
+}
+
+pub fn grt_user(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { grt_account(c, c.arg(0), c.arg(1))? }
+
+pub fn grt_project(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = forge_text(c, c.arg(0))?
+    if name.is_empty() || name.starts_with("/") || name.ends_with("/") { return c.null() }
+    let origin = forge_word(c, c.arg(1), "instance")?
+    let out = fg_copy(c, c.arg(1))?
+    c.set(out, "id", c.arg(0))?
+    let parts = c.call(c.arg(3), c.undefined(), [c.arg(0)])?
+    for key in ["owner", "name"] { c.set(out, key, c.get(parts, key)?)? }
+    c.set(out, "url", c.string("$origin/admin/repos/$name")?)?
+    c.set(out, "cloneUrl", c.string("$origin/a/$name")?)?
+    fg_if(c, out, "defaultBranch", c.get(c.arg(2), "defaultBranch")?)?
+    let remote = c.get(c.arg(2), "remoteName")?
+    if !(core.napi.js_type(c.env, remote)? is .Undefined) { c.set(out, "remoteName", remote)? }
+    out
+}
+
+priv fn grt_mergeable(c: Call, out: u64, raw: u64, open: bool, live: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let flag = c.get(raw, "submittable")?
+    if open && core.napi.js_type(c.env, flag)? is .Bool {
+        c.set(out, "mergeable", flag)?
+        c.set(out, "mergeableState", c.string(if core.napi.js_is_true(c.env, flag)? { "clean" } else { "blocked" })?)?
+    } else if live {
+        c.set(out, "mergeable", c.null())?
+        c.set(out, "mergeableState", c.null())?
+    }
+}
+
+pub fn grt_live(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.arg(1)
+    let number = fg_unsigned(c, raw, "_number")?
+    if !git_present(c, number)? { return c.null() }
+    let out = c.object()?
+    for key in ["owner", "repo"] { c.set(out, key, c.get(c.arg(0), key)?)? }
+    c.set(out, "number", number)?
+    let state = grt_status(forge_word(c, raw, "status")?)
+    c.set(out, "state", c.string(if state.is_empty() { "closed" } else { state.clone() })?)?
+    c.set(out, "draft", c.boolean(fg_yes(c, raw, "work_in_progress")?))?
+    c.set(out, "title", c.string(forge_word(c, raw, "subject")?)?)?
+    grt_mergeable(c, out, raw, state == "open", true)?
+    c.set(out, "checks", c.null())?
+    let sha = c.get(raw, "current_revision")?
+    if fg_sha(c, sha)? { c.set(out, "headSha", sha)? }
+    forge_optional(c, out, "base", raw, "branch")?
+    out
+}
+
+pub fn grt_change(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.arg(0)
+    let identity = c.arg(1)
+    let project = c.arg(2)
+    let number = fg_unsigned(c, raw, "_number")?
+    let state = grt_status(forge_word(c, raw, "status")?)
+    if !git_present(c, number)? || state.is_empty() || forge_word(c, raw, "subject")?.is_empty() ||
+       forge_word(c, raw, "branch")?.is_empty() || !core.napi.js_same(c.env, c.get(raw, "project")?, c.get(project, "id")?)? { return c.null() }
+    let id = forge_word(c, project, "id")?
+    let n = fg_string(c, number)?
+    let sha = c.get(raw, "current_revision")?
+    let revision = forge_field(c, c.get(raw, "revisions")?, forge_text(c, sha)?)?
+    let index = fg_unsigned(c, revision, "_number")?
+    if !git_present(c, index)? { index = fg_unsigned(c, raw, "current_revision_number")? }
+    let out = fg_copy(c, identity)?
+    c.set(out, "id", c.string("$id#$n")?)?
+    c.set(out, "number", number)?
+    c.set(out, "project", project)?
+    c.set(out, "title", c.get(raw, "subject")?)?
+    let origin = forge_word(c, identity, "instance")?
+    c.set(out, "url", c.string("$origin/c/$id/+/$n")?)?
+    c.set(out, "state", c.string(state)?)?
+    c.set(out, "draft", c.boolean(fg_yes(c, raw, "work_in_progress")?))?
+    c.set(out, "base", c.get(raw, "branch")?)?
+    let head = forge_word(c, revision, "ref")?
+    let has_index = core.napi.js_truthy(c.env, index)?
+    c.set(out, "head", if head.is_empty() { grt_patch(c, number, if has_index { index } else { c.number(1.0)? })? } else { c.string(head)? })?
+    let labels: Vec<u64> = []
+    for tag in fg_items(c, c.get(raw, "hashtags")?)? {
+        if forge_text(c, tag)?.is_empty() { continue }
+        let label = c.object()?
+        c.set(label, "name", tag)?
+        labels.push(label)
+    }
+    c.set(out, "labels", core.napi.js_list(c.env, labels)?)?
+    if fg_sha(c, sha)? {
+        let message = forge_word(c, forge_field(c, revision, "commit")?, "message")?
+        if !message.is_empty() {
+            let lines = message.split("\n")
+            c.set(out, "body", c.string(std.text.join(lines.slice(1, lines.len()), "\n").trim())?)?
+        }
+        c.set(out, "headSha", sha)?
+    }
+    if has_index {
+        c.set(out, "revisionNumber", index)?
+        c.set(out, "headLabel", c.string("Patchset ${fg_string(c, index)?}")?)?
+    }
+    fg_if(c, out, "author", grt_account(c, c.get(raw, "owner")?, identity)?)?
+    for key in ["created", "updated"] { fg_if(c, out, "${key}At", grt_timestamp(c, c.get(raw, key)?)?)? }
+    if fg_yes(c, raw, "is_private")? { c.set(out, "private", c.boolean(true))? }
+    forge_optional(c, out, "topic", raw, "topic")?
+    grt_mergeable(c, out, raw, state == "open", false)?
+    out
+}
+
+pub fn grt_message(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.arg(0)
+    let inline = git_present(c, c.arg(3))?
+    if (inline && forge_text(c, c.arg(3))?.is_empty()) || forge_word(c, raw, "id")?.is_empty() ||
+       !(core.napi.js_type(c.env, c.get(raw, "message")?)? is .Text) { return c.null() }
+    let out = fg_copy(c, c.arg(1))?
+    c.set(out, "id", c.get(raw, "id")?)?
+    c.set(out, "url", c.arg(2))?
+    c.set(out, "body", c.get(raw, "message")?)?
+    if inline { c.set(out, "path", c.arg(3))? }
+    for key in ["canUpdate", "canDelete"] { c.set(out, key, c.boolean(false))? }
+    if inline { fg_if(c, out, "line", fg_unsigned(c, raw, "line")?)? }
+    fg_if(c, out, "author", grt_account(c, c.get(raw, "author")?, c.arg(1))?)?
+    fg_if(c, out, "createdAt", grt_timestamp(c, c.get(raw, if inline { "updated" } else { "date" })?)?)?
+    fg_if(c, out, "revision", fg_unsigned(c, raw, if inline { "patch_set" } else { "_revision_number" })?)?
+    out
+}
+
+pub fn grt_diff(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let match_pos = forge_match(c, c.arg(0), r"(?:^|\n)diff --git ")?
+    if !git_present(c, match_pos)? { return c.string("")? }
+    let tail = c.method(c.arg(0), "slice", [c.get(match_pos, "index")?])?
+    tail = git_replace(c, tail, r"^\n", "", c.string("")?)?
+    git_replace(c, tail, r"\n-- \n[^\n]*\n*$", "", c.string("\n")?)?
+}
+
+pub fn grt_files(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !fg_plain(c, c.arg(0))? { return c.null() }
+    let rows: Vec<u64> = []
+    for path in fg_keys(c, c.arg(0))? {
+        if path == "/COMMIT_MSG" || path == "/MERGE_LIST" || path == "/PATCHSET_LEVEL" { continue }
+        let info = c.get(c.arg(0), path)?
+        if !fg_plain(c, info)? { continue }
+        let row = c.object()?
+        c.set(row, "path", c.string(path)?)?
+        let status = match forge_word(c, info, "status")? { "A" | "C" => "added", "D" => "removed", "R" => "renamed", _ => "modified" }
+        c.set(row, "status", c.string(status)?)?
+        forge_optional(c, row, "previousPath", info, "old_path")?
+        let total = 0.0
+        for key in ["lines_inserted", "lines_deleted"] {
+            let count = fg_unsigned(c, info, key)?
+            if !git_present(c, count)? { count = c.number(0.0)? }
+            total += core.napi.js_f64(c.env, count)?
+            c.set(row, if key == "lines_inserted" { "additions" } else { "deletions" }, count)?
+        }
+        c.set(row, "changes", c.number(total)?)?
+        rows.push(row)
+    }
+    core.napi.js_list(c.env, rows)?
+}
+
+pub fn grt_related(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let origin = forge_word(c, c.arg(1), "origin")?
+    let project = forge_word(c, c.arg(1), "project")?
+    let layers: Vec<u64> = []
+    for item in fg_items(c, forge_field(c, c.arg(0), "changes")?)? {
+        let number = fg_unsigned(c, item, "_change_number")?
+        let patch = fg_unsigned(c, item, "_current_revision_number")?
+        if !git_present(c, patch)? { patch = fg_unsigned(c, item, "_revision_number")? }
+        let state = grt_status(forge_word(c, item, "status")?)
+        if !core.napi.js_truthy(c.env, number)? || !core.napi.js_truthy(c.env, patch)? || state.is_empty() { continue }
+        let path = c.get(item, "project")?
+        if !(core.napi.js_type(c.env, path)? is .Undefined) && !core.napi.js_is(c.env, path, project)? { continue }
+        let layer = c.object()?
+        c.set(layer, "number", number)?
+        c.set(layer, "title", c.string(forge_word(c, c.get(item, "commit")?, "subject")?)?)?
+        c.set(layer, "url", c.string("$origin/c/$project/+/${fg_string(c, number)?}")?)?
+        c.set(layer, "state", c.string(state)?)?
+        c.set(layer, "draft", c.boolean(false))?
+        c.set(layer, "head", grt_patch(c, number, patch)?)?
+        layers.push(layer)
+    }
+    if layers.len() < 2 { return c.null() }
+    let result = c.object()?
+    c.set(result, "number", c.null())?
+    c.set(result, "base", c.get(c.arg(1), "base")?)?
+    c.set(result, "layers", c.method(core.napi.js_list(c.env, layers)?, "reverse", [])?)?
+    result
+}

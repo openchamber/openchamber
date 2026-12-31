@@ -1,0 +1,173 @@
+namespace ocservicehost
+
+@derive(std.Json)
+pub struct Snapshot {
+    pub guest: ocguest.Guest,
+    pub revision: u64 = 0,
+    pub name: str,
+    pub enabled: bool,
+    pub auth: str,
+    pub service: bool,
+    pub portable: bool,
+    pub settings: Vec<ocguestservice.Setting>,
+    pub plugin: bool,
+    pub mentions: bool,
+    pub marks: bool,
+    pub sockets: Vec<str>,
+    pub notifier: bool,
+    pub fields: Vec<ocguestservice.Field>,
+    pub bearer_origin: str,
+    pub account_ca: str = "",
+    pub inline_widgets: str = "",
+    pub endpoint: std.json.Value = .Null,
+    pub descriptor: std.json.Value,
+}
+
+// Only the trusted installer can bind a launcher to an SDK entry. Neither
+// the extension store nor the manifest can nominate an executable.
+@derive(std.Json)
+pub struct Installation {
+    pub row: Snapshot,
+    pub directory: str,
+    pub entry: str,
+    pub manifest_sha256: str,
+    pub entry_sha256: str,
+    pub launcher: str,
+    pub launcher_sha256: str,
+    pub direct: bool = false,
+    pub trusted: bool,
+    pub loaded: bool,
+    pub enterprise_allowed: bool,
+    pub portable_source: bool,
+    pub pin_verified: bool,
+}
+
+pub struct Authority {
+    pub profile: str,
+    pub root: str,
+    pub store_sha256: str,
+    pub combined: bool = false,
+    pub pristine: bool = false,
+    pub installations: Vec<Installation>,
+}
+
+priv fn safe_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 128 || id.byte(0) < 'a' || id.byte(0) > 'z' { return false }
+    for c in id.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') { return false }
+    }
+    true
+}
+
+priv fn canonical(path: str) -> bool needs { std.sys.Fs } {
+    // Only a filesystem or drive root ends with a slash here.
+    ocdirlock.absolute(path) && !path.ends_with("/") &&
+        ocdirlock.wire(std.sys.Fs.resolve(path) ?? "") == path
+}
+
+priv fn checked(path: str, expected: str) -> Option<str> needs { std.sys.Fs } {
+    if !canonical(path) { return .None }
+    let meta = std.sys.Fs.lstat(path) ?? return .None
+    if !(meta.kind is .File) || meta.len > 8388608 { return .None }
+    let raw = std.sys.Fs.read_text(path) ?? return .None
+    if std.enc.hex_32(std.crypto.sha256(raw)) != expected { return .None }
+    .Some(move raw)
+}
+
+priv fn field(value: std.json.Value, key: str) -> std.json.Value {
+    if value.get_view(key) is .Some(v) { return v.to_owned() }
+    .Null
+}
+
+priv fn project(inst: Installation, store: std.json.Value, revision: u64) -> Option<Snapshot> needs { std.sys.Fs } {
+    let row = inst.row.clone()
+    let id = row.guest.id.clone()
+    let dir = inst.directory.clone()
+    if !safe_id(id) || !canonical(dir) || !inst.loaded || !inst.trusted ||
+        field(row.descriptor,"id").as_str() != .Some(id.clone()) { return .None }
+    let .Some(raw) = checked("$dir/package.json", inst.manifest_sha256) else { return .None }
+    let manifest = std.json.decode<std.json.Value>(raw) ?? return .None
+    let spec = field(field(manifest,"openchamber"),"contributes")
+    if row.service {
+        if inst.entry.is_empty() || inst.entry.starts_with("/") ||
+            field(field(spec,"service"),"entry").as_str() != .Some(inst.entry.clone()) ||
+            checked("$dir/${inst.entry}",inst.entry_sha256).is_none() { return .None }
+        if inst.direct && inst.entry != "service.mjs" { return .None }
+        if !inst.direct || !inst.launcher.is_empty() || !inst.launcher_sha256.is_empty() {
+            if checked(inst.launcher,inst.launcher_sha256).is_none() { return .None }
+        }
+    }
+    if !row.guest.bundled {
+        let paths = std.json.decode<Vec<str>>(std.json.encode(field(store,"paths"))) ?? return .None
+        if !paths.contains(dir) { return .None }
+        let installed = field(field(store,"installedIds"),dir)
+        if !(installed is .Null) && installed.as_str() != .Some(id.clone()) { return .None }
+    }
+    let disabled = field(field(store,"disabledGuests"),id)
+    if !(disabled is .Null) && (disabled.as_bool() ?? true) { row.enabled = false }
+    let saved = field(field(store,"capabilityGrants"),id)
+    let grants = std.json.decode<Vec<str>>(std.json.encode(saved)) ?? []
+    let source = field(field(store,"portableSources"),dir)
+    let pinned = if source is .Object { .. } {
+        let pending = field(source,"pinPending")
+        inst.portable_source && inst.pin_verified && field(source,"id").as_str() == .Some(id.clone()) &&
+            (pending is .Null || !(pending.as_bool() ?? true)) && grants.contains("service")
+    } else { source is .Null && !inst.portable_source }
+    row.portable = pinned
+    if row.revision == 0 || row.revision > revision { return .None }
+    if !inst.enterprise_allowed {
+        let gated: Vec<str> = ["network","origins","urlSchemes","service","transcript","sessionControl",
+            "sessionAnswers","instructions","skills","opencodePlugin","opencode","providerAccounts"]
+        for cap in row.guest.requested {
+            if gated.contains(cap) && !row.guest.blocked.contains(cap) { row.guest.blocked.push(cap.clone()) }
+        }
+    }
+    let effective: Vec<str> = []
+    for cap in row.guest.granted {
+        if row.guest.requested.contains(cap) && !row.guest.blocked.contains(cap) &&
+            (row.guest.bundled || grants.contains(cap)) { effective.push(cap.clone()) }
+    }
+    row.guest.granted = move effective
+    .Some(move row)
+}
+
+priv fn eligible(row: Snapshot) -> bool {
+    if !row.service || !row.enabled || !row.portable || !row.guest.blocked.is_empty() ||
+        !row.guest.granted.contains("service") { return false }
+    for cap in row.guest.requested {
+        if !row.guest.granted.contains(cap) { return false }
+    }
+    true
+}
+
+priv fn resolve(a: Authority, revision: u64) -> Option<Vec<Snapshot>> needs { std.sys.Fs } {
+    if !canonical(a.profile) || !canonical(a.root) { return .None }
+    if a.pristine {
+        if !a.combined || !a.installations.is_empty() { return .None }
+        let _ = std.sys.Fs.lstat("${a.profile}/mixed-native.json") catch {
+            std.sys.IoError { kind: .NotFound, .. } => return .Some([]),
+            std.sys.IoError { .. } => return .None,
+        }
+        return .None
+    }
+    let raw = if a.combined {
+        let path = "${a.profile}/mixed-native.json"
+        if !canonical(path) { return .None }
+        let data = std.sys.Fs.read_regular_bounded_nofollow(path,67108864) ?? return .None
+        let file = std.json.Value.parse(data.to_str() ?? return .None) ?? return .None
+        if file.get_view("version")?.encode() != "2" { return .None }
+        let raw = file.get_view("registry")?.as_str()?
+        if std.enc.hex_32(std.crypto.sha256(raw)) != a.store_sha256 { return .None }
+        raw.clone()
+    } else { checked("${a.profile}/extensions.json",a.store_sha256)? }
+    let store = std.json.decode<std.json.Value>(raw) ?? return .None
+    if !(store is .Object { .. }) { return .None }
+    let rows: Vec<Snapshot> = []
+    let ids = Set.new<str>()
+    for inst in a.installations {
+        if !ids.insert(inst.row.guest.id.clone()) { return .None }
+        let .Some(row) = project(inst,store,revision) else { return .None }
+        rows.push(move row)
+    }
+    .Some(move rows)
+}

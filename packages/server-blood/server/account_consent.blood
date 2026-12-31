@@ -1,0 +1,249 @@
+namespace server
+
+// A hub that nobody on this computer let in asks a person here before it may
+// reach the account routes. See machine-work/account-consent.ts.
+
+priv const ACCOUNT_BASE: str = "/api/openchamber-account"
+priv const CONSENT_MS: u64 = 600000
+
+@derive(Copy, Eq)
+priv enum ConsentState { Pending, Allowed, Declined, Expired }
+
+priv struct ConsentEntry {
+    id: str,
+    hub: str,
+    email: str,
+    until: u64,
+    state: ConsentState,
+}
+
+// By client id. An answer lasts until this server restarts.
+priv struct ConsentBook {
+    priv entries: Map<str, ConsentEntry> = Map.new(),
+}
+
+// How the hub got in already shows that a person here wanted it.
+priv fn consent_given(peer: ocpairing.Hub) -> bool {
+    let methods: Vec<str> = ["pairing", "password", "passkey", "desktop", "account-grant"]
+    methods.contains(peer.method)
+}
+
+priv fn consent_state(entry: ConsentEntry, now: u64) -> ConsentState {
+    if entry.state == .Pending && now >= entry.until { .Expired } else { entry.state }
+}
+
+priv fn account_consent_allows(book: ConsentBook, peer: ocpairing.Hub, now: u64) -> bool {
+    if consent_given(peer) { return true }
+    let .Some(entry) = book.entries.get_view(peer.client_id) else { return false }
+    consent_state(entry, now) == .Allowed
+}
+
+priv fn consent_view(book: ConsentBook, peer: ocpairing.Hub, now: u64) -> str {
+    if consent_given(peer) { return r#"{"state":"not-needed","expiresAt":null}"# }
+    let .Some(entry) = book.entries.get_view(peer.client_id) else { return "null" }
+    let name = match consent_state(entry, now) {
+        .Pending => "pending", .Allowed => "allowed", .Declined => "declined", .Expired => "expired",
+    }
+    "{\"state\":\"$name\",\"expiresAt\":${entry.until}}"
+}
+
+// Each change answers whether the windows have to read the list again.
+priv fn consent_ask(mut book: ConsentBook, peer: ocpairing.Hub, email: str, id: str, now: u64) -> bool {
+    if consent_given(peer) { return false }
+    if book.entries.get_view(peer.client_id) is .Some(entry) {
+        let state = consent_state(entry, now)
+        if state == .Pending || state == .Allowed { return false }
+    }
+    book.entries.insert(peer.client_id.clone(), ConsentEntry { id: id.clone(), hub: peer.label.clone(),
+        email: email.clone(), until: now + CONSENT_MS, state: .Pending })
+    true
+}
+
+priv fn consent_withdraw(mut book: ConsentBook, peer: ocpairing.Hub) -> bool {
+    let .Some(entry) = book.entries.get_view(peer.client_id) else { return false }
+    if entry.state != .Pending { return false }
+    let _ = book.entries.shift_remove(peer.client_id)
+    true
+}
+
+priv fn consent_decide(mut book: ConsentBook, id: str, allow: bool, now: u64) -> bool {
+    let client = ""
+    book.entries.for_each { key, entry => if entry.id == id && consent_state(entry, now) == .Pending { client = key.clone() } }
+    if client.is_empty() { return false }
+    let .Some(entry) = book.entries.lookup(client) else { return false }
+    entry.state = if allow { .Allowed } else { .Declined }
+    book.entries.insert(client, move entry)
+    true
+}
+
+priv fn consent_list(book: ConsentBook, now: u64) -> str {
+    let rows: Vec<str> = []
+    book.entries.for_each { _client, entry =>
+        if consent_state(entry, now) == .Pending {
+            let email = if entry.email.is_empty() { "null" } else { std.json.encode(entry.email) }
+            rows.push("{\"id\":${std.json.encode(entry.id)},\"hub\":${std.json.encode(entry.hub)},\"email\":$email,\"expiresAt\":${entry.until}}")
+        }
+    }
+    "{\"requests\":[${std.text.join(rows, ",")}]}"
+}
+
+// Phones may answer too, so the event is not limited to the owner's windows.
+priv fn consent_changed(mut p: Pages) needs { std.sys.Clock } {
+    let _ = queue_window_event(mut p, r#"{"type":"openchamber:account-consent.changed","properties":{}}"#, false)
+}
+
+/// Whether the hub behind this request may use the account here.
+priv fn hub_consents(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let .Some(peer) = hub(req, config) else { return false }
+    pages.with_mutex { mut p => account_consent_allows(p.consent, peer, machine_time()) }
+}
+
+priv fn hub_not_allowed(message: str) -> http.Response {
+    json(403, "{\"error\":${std.json.encode(message)},\"code\":\"hub_not_allowed\"}")
+}
+
+priv fn invalid_request(message: str) -> http.Response {
+    json(400, "{\"error\":${std.json.encode(message)},\"code\":\"invalid_request\"}")
+}
+
+// Another content type carries no fields, as with express.json.
+priv fn json_fields(req: http.Request) -> Option<std.json.Value> {
+    let kind = (req.header("content-type") ?? "").split(";")[0].trim()
+    if req.body_bytes().len == 0 || !kind.eq_ignore_ascii_case("application/json") { return .Some(std.json.Value.parse("{}") ?? return .None) }
+    let doc = std.json.Value.parse_bytes(req.body_bytes()) ?? return .None
+    if !doc.is_object() || !answer_unique(doc) { return .None }
+    .Some(move doc)
+}
+
+// None for something other than a name of the account.
+priv fn consent_email(doc: std.json.Value) -> Option<str> {
+    let value = doc.get("email") ?? .Null
+    if value == .Null { return .Some("") }
+    let text = occlassify.trim(value.as_str()?)
+    let units: u64 = 0
+    for c in text.chars() { units += if c > 65535 { 2 } else { 1 } }
+    if units == 0 || units > 320 { return .None }
+    .Some(move text)
+}
+
+priv fn consent_hub_request(req: http.Request, peer: ocpairing.Hub, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { std.sys.Clock, std.sys.Random } {
+    let email = ""
+    let id = ""
+    if req.route_id == 2643 {
+        let named: Option<str> = if json_fields(req) is .Some(doc) { consent_email(doc) } else { .None }
+        let .Some(text) = named else { return invalid_request("Name the account by its email") }
+        email = move text
+        id = std.enc.hex_str(std.sys.Random.bytes(16) ?? return problem(503, "Could not ask"))
+    }
+    let now = machine_time()
+    let view = pages.with_mutex { mut p =>
+        let changed = match req.route_id {
+            2643 => consent_ask(mut p.consent, peer, email, id, now),
+            2644 => consent_withdraw(mut p.consent, peer),
+            _ => false,
+        }
+        if changed { consent_changed(mut p) }
+        consent_view(p.consent, peer, now)
+    }
+    json(200, "{\"consent\":$view}")
+}
+
+priv fn consent_answer(req: http.Request, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response needs { std.sys.Clock } {
+    let now = machine_time()
+    if req.route_id == 2640 { return json(200, pages.with_mutex { mut p => consent_list(p.consent, now) }) }
+    let choice: Option<bool> = if json_fields(req) is .Some(doc) { (doc.get("allow") ?? .Null).as_bool() } else { .None }
+    let .Some(allow) = choice else { return invalid_request("Choose Allow or Decline") }
+    let done = pages.with_mutex { mut p =>
+        let known = consent_decide(mut p.consent, req.param(0) ?? "", allow, now)
+        if known { consent_changed(mut p) }
+        known
+    }
+    if !done { return json(404, r#"{"error":"This request ended or was answered already","code":"consent_not_found"}"#) }
+    json(200, r#"{"ok":true}"#)
+}
+
+priv fn account_path(path: str) -> bool {
+    let lower = std.text.ascii_lower_str(path)
+    lower == ACCOUNT_BASE || lower.starts_with("$ACCOUNT_BASE/")
+}
+
+// 2640 list, 2641 answer, 2642 to 2644 the hub's own request,
+// 2645 and 2646 the switch for the account's other machines.
+priv fn account_access_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
+    let write = http.BodyPlan.Worker { max_bytes: .Some(8192) }
+    b.add_with_plan(http.Method.Get, "/api/openchamber/node/account-consent", 2640, read)?
+    b.add_with_plan(http.Method.Post, "/api/openchamber/node/account-consent/{id}", 2641, write)?
+    b.add_with_plan(http.Method.Get, "/api/openchamber/node/account-consent/request", 2642, read)?
+    b.add_with_plan(http.Method.Post, "/api/openchamber/node/account-consent/request", 2643, write)?
+    b.add_with_plan(http.Method.Delete, "/api/openchamber/node/account-consent/request", 2644, read)?
+    b.add_with_plan(http.Method.Get, "/api/openchamber/node/machine-access", 2645, read)?
+    b.add_with_plan(http.Method.Put, "/api/openchamber/node/machine-access", 2646, .Worker { max_bytes: .Some(1024) })?
+}
+
+priv fn account_access_route(id: u32) -> bool { id >= 2640 && id <= 2646 }
+
+// The worker decides whether a hub has consent. Here it only proves its key.
+priv fn account_access_admit(req: http.Request, fields: http.ClientHeaders, config: Access, session: BrowserSession, path: str)
+    -> Option<http.ExchangeHeadVerdict> needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let own = account_access_route(req.route_id)
+    if !own && !account_path(path) { return .None }
+    let known = (!relayed(req, config) && authorized(fields, config.token)) || browser_authorized(fields, session, false)
+    if !own {
+        if known || hub(req, config).is_none() { return .None }
+        if fields.get("cookie").is_some() || fields.get("origin").is_some() || directory_present(req) {
+            return .Some(.Reply(problem(403, "Access denied")))
+        }
+        return image_login_admission(req, fields, config)
+    }
+    if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
+        return .Some(.Reply(problem(404, "Not found")))
+    }
+    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+        return .Some(.Reply(problem(400, "Ambiguous credentials")))
+    }
+    // A link's one-time key reads files, it does not answer for a person.
+    if session.keyed.is_some() || (!known && hub(req, config).is_none()) {
+        return .Some(.Reply(problem(401, "Authentication required")))
+    }
+    .Some(.Proceed)
+}
+
+// Runs before every worker route. The key is read again: a hub that lost its
+// access while it waited in the queue must not pass for a person.
+priv fn image_guard(req: http.Request, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    writes: std.sync.Mutex<u64>, reader: std.sync.Mutex<ocsettings.Reader>) -> Option<http.Outcome>
+    needs { PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let id = req.route_id
+    let own = account_access_route(id)
+    if !own && !account_path(std.text.from_utf8_slice(req.path()) ?? "") { return .None }
+    let auth = req.header("authorization") ?? ""
+    let peer: Option<ocpairing.Hub> = .None
+    let machine = false
+    if auth.starts_with("Bearer oc_client_") && !local_client_token(auth, config, pages) {
+        peer = hub(req, config)
+        if peer.is_none() {
+            let .Some(device) = device_key(auth, config, relayed(req, config)) else {
+                return .Some(.Reply(problem(401, "Authentication required")))
+            }
+            machine = device.account_machine
+        }
+    }
+    if !own {
+        let .Some(from) = peer else { return .None }
+        if pages.with_mutex({ mut p => account_consent_allows(p.consent, from, machine_time()) }) { return .None }
+        return .Some(.Reply(json(403, r#"{"error":"Nobody on this computer has allowed setting it up with an account","code":"consent_required"}"#)))
+    }
+    if id >= 2642 && id <= 2644 {
+        let .Some(from) = peer else { return .Some(.Reply(json(403, r#"{"error":"Only a hub asks for this","code":"hub_only"}"#))) }
+        return .Some(.Reply(consent_hub_request(req, from, pages)))
+    }
+    if id == 2645 || id == 2646 {
+        if peer.is_some() || machine { return .Some(.Reply(hub_not_allowed("Only a person on this computer can change this"))) }
+        return .Some(.Reply(machine_access_request(req, config, pages, writes, reader)))
+    }
+    if peer.is_some() { return .Some(.Reply(hub_not_allowed("Only a person on this computer can answer"))) }
+    .Some(.Reply(consent_answer(req, pages)))
+}

@@ -1,0 +1,68 @@
+namespace oclead
+
+// Old briefs carried their work notes below this line. They live on the board.
+priv const LEGACY_NOTES: str = "<!-- lead strands: set and closed with lead.brief strands -->"
+
+priv fn heading(line: str) -> bool {
+    let level: u64 = 0
+    let at = line.trim()
+    while level < at.len() && at.byte(level) == '#' { level += 1 }
+    level > 0 && level < 7 && level < at.len() && (at.byte(level) == ' ' || at.byte(level) == '\t')
+}
+
+priv fn note_heading(line: str) -> bool {
+    if !line.starts_with("### ") { return false }
+    let id = line[4..line.len()].trim()
+    if line != "### $id" && !line.starts_with("### $id") || id.is_empty() || id.len() > 40 || id.byte(0) == '-' { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') { return false }
+    }
+    true
+}
+
+priv fn direction(file: str) -> str {
+    if !file.contains(LEGACY_NOTES) { return file.clone() }
+    let kept: Vec<str> = []
+    let legacy = false
+    let note = false
+    for line in file.replace("\r\n","\n").split("\n") {
+        if line.trim() == LEGACY_NOTES { legacy = true; continue }
+        if legacy {
+            if line.trim() == "## Strands" { continue }
+            if heading(line) {
+                note = note_heading(line)
+                if !note { legacy = false }
+            }
+            if note { continue }
+        }
+        kept.push(line.clone())
+    }
+    std.text.join(kept,"\n")
+}
+
+/// Whether the brief says anything a lead could go on with after sleeping.
+pub fn has_direction(file: str) -> bool { !direction(file).trim().is_empty() }
+
+priv fn brief_entry(path: str, file: str) -> str {
+    let current = direction(file)
+    let team = if path.ends_with(".md") { "${path[0..path.len()-3]}.team.md" } else { path.clone() }
+    let lines: Vec<str> = ["Your brief: $path. Edit this Markdown file with your file tools. Keep the goal, agreed outcomes, rules and user corrections here. Work status lives on lead.board.",
+        "Team rules: $team. Aim for 1,000 characters: every edit adds the whole file to each worker's history."]
+    if current != file { lines.push("Read the file for older work notes omitted here.") }
+    let n: u64 = 0
+    for _ in file.chars() { n += 1 }
+    if n > 12000 { lines.push("Brief: $n characters, ${n - 12000} over the recommended 12000. Keep work status on lead.board.") }
+    lines.push(if current.trim().is_empty() { "No brief yet." } else { "Current brief:\n$current" })
+    std.text.join(lines,"\n")
+}
+
+/// The cards still open and the work offered, as a sleeping lead's note needs them.
+pub fn sleep_digest(lead: std.json.Value) -> std.json.Value {
+    let stored = stored_digest(field(lead,"digest"))
+    if stored.is_null() { return .Null }
+    let keys = strings(field(lead,"answered"))
+    let open: Vec<std.json.Value> = []
+    for q in rows(field(stored,"questions")) { if !answered(q,keys) { open.push(q.clone()) } }
+    put(stored,"questions",parsed(std.json.encode(open)))
+}

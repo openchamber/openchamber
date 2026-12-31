@@ -1,0 +1,225 @@
+/// JSON error-envelope helpers and status-to-answer mapping for `http`.
+///
+/// The existing plain-text helpers ([[Response.status]], [[Response.wrong_method]]) and
+/// `@derive(http.Route)` defaults stay unchanged. JSON APIs build structured
+/// `{"code":"...","message":"..."}` responses with [[Response.error_json]] and
+/// [[Response.status_json]], map [[Status]] errors with [[Response.status_json_of]], define custom
+/// pure conversions with [[IntoResponse]], or rewrite plain-text error answers at the dispatch
+/// boundary with [[Response.into_json_error]].
+///
+/// Covers [[ErrorEnvelope]], [[status_error_code]], [[Response.error_json]],
+/// [[Response.status_json]], [[Response.wrong_method_json]], [[Response.status_json_of]],
+/// [[IntoResponse]], [[Response.into_json_error]].
+namespace http
+
+/// Wire shape of a JSON error response (`{"code":"...","message":"..."}`).
+///
+/// Shared by [[Response.error_json]] and [[Response.status_json]] via [[Response.json]] so encoding
+/// and `std.json.decode<http.ErrorEnvelope>` stay identical and escape per RFC 8259.
+@derive(Eq, Show, std.Json)
+pub struct ErrorEnvelope {
+    pub code: str,
+    pub message: str,
+}
+
+/// Converts an ASCII reason phrase (`"Bad Request"`, `"HTTP Version Not Supported"`) into a
+/// lowercase snake_case identifier in `out`, returning the number of bytes written.
+priv fn write_code_bytes(phrase: [u8], mut out: [u8]) -> u64 {
+    let at: u64 = 0
+    let prev_sep: bool = true
+    let limit: u64 = out.len()
+    for b in phrase {
+        if at >= limit { break }
+        if b >= 'A' && b <= 'Z' {
+            out[at] = b + 32
+            at += 1
+            prev_sep = false
+        } else if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') {
+            out[at] = b
+            at += 1
+            prev_sep = false
+        } else if (b == ' ' || b == '-') && !prev_sep {
+            out[at] = '_'
+            at += 1
+            prev_sep = true
+        }
+    }
+    while at > 0 && out[at - 1] == '_' {
+        at -= 1
+    }
+    at
+}
+
+/// Lowercase snake_case form of `phrase`, or `"http_error"` when `phrase` yields no code bytes.
+priv fn phrase_to_code(phrase: str) -> str {
+    let bytes: [u8] = phrase
+    let n: u64 = bytes.len()
+    if n == 0 { return "http_error" }
+    if n <= 64 {
+        let stack: [u8; 64] = [0; 64]
+        let at: u64 = write_code_bytes(bytes, mut stack)
+        if at == 0 { return "http_error" }
+        return std.bytes.to_str(stack[0..at]) ?? "http_error"
+    }
+    provide { Arena } {
+        let buf: [u8] = std.slice.new<u8>(n, 0)
+        let at: u64 = write_code_bytes(bytes, mut buf)
+        if at == 0 { return "http_error" }
+        std.bytes.to_str(buf[0..at]) ?? "http_error"
+    }
+}
+
+/// Machine-readable lowercase snake_case error code for `status`, matching the phrases of
+/// [[reason]] (backed by [[status_line]]) without allocating per call. Returns
+/// `"http_error"` when `status` has no standard reason phrase.
+pub fn status_error_code(status: u16) -> str {
+    match status {
+        100 => "continue",
+        101 => "switching_protocols",
+        200 => "ok",
+        201 => "created",
+        202 => "accepted",
+        204 => "no_content",
+        205 => "reset_content",
+        206 => "partial_content",
+        301 => "moved_permanently",
+        302 => "found",
+        303 => "see_other",
+        304 => "not_modified",
+        307 => "temporary_redirect",
+        308 => "permanent_redirect",
+        400 => "bad_request",
+        401 => "unauthorized",
+        403 => "forbidden",
+        404 => "not_found",
+        405 => "method_not_allowed",
+        408 => "request_timeout",
+        409 => "conflict",
+        410 => "gone",
+        411 => "length_required",
+        412 => "precondition_failed",
+        413 => "content_too_large",
+        414 => "uri_too_long",
+        415 => "unsupported_media_type",
+        416 => "range_not_satisfiable",
+        417 => "expectation_failed",
+        422 => "unprocessable_content",
+        429 => "too_many_requests",
+        431 => "request_header_fields_too_large",
+        500 => "internal_server_error",
+        501 => "not_implemented",
+        502 => "bad_gateway",
+        503 => "service_unavailable",
+        504 => "gateway_timeout",
+        505 => "http_version_not_supported",
+        _ => "http_error",
+    }
+}
+
+/// Standard reason phrase for `status`, or `"HTTP error"` when `status` has none.
+/// Shared by [[Response.status_json]] and [[ProblemDetails.from_status]].
+priv fn status_title(status: u16) -> str {
+    let phrase: str = reason(status)
+    if phrase.len() == 0 { "HTTP error" } else { phrase }
+}
+
+/// `application/json` error envelope `{"code":"...","message":"..."}` with `status`.
+///
+/// Reuses [[Response.json]] and [[ErrorEnvelope]] so `code` and `message` are escaped per
+/// RFC 8259 by `std.json`. Like [[Response.status]], `status` is stored verbatim and clamped
+/// to `500` outside `100..=599` when [[write_response]] serializes the status line.
+pub fn Response.error_json(status: u16, code: str, message: str) -> Response {
+    Response.json(status, ErrorEnvelope { code: code.clone(), message: message.clone() })
+}
+
+/// JSON counterpart of [[Response.status]]: `application/json` with [[status_error_code]] as
+/// `code` and [[reason]] as `message` (falling back to `"http_error"` and `"HTTP error"` when
+/// `status` has no standard reason phrase).
+pub fn Response.status_json(status: u16) -> Response {
+    let message: str = status_title(status)
+    let code: str = phrase_to_code(message)
+    Response.json(status, ErrorEnvelope { code, message: move message })
+}
+
+/// JSON counterpart of [[Response.wrong_method]]: `405` with `Allow: <allow>` set through
+/// [[Response.with_header]] (so invalid or CRLF-bearing values are rejected) and a JSON error body.
+pub fn Response.wrong_method_json(allow: str) -> Response {
+    Response.status_json(405).with_header("Allow", allow)
+}
+
+/// JSON error answer for any value whose type implements [[Status]]. Reads only the error's
+/// status via [[status_of]], so fields such as `std.sys.IoError` paths never leak.
+pub fn Response.status_json_of<E: Status>(err: E) -> Response {
+    Response.status_json(status_of(err))
+}
+
+/// Pure conversion from a value or domain error into an HTTP [[Response]].
+///
+/// Implement this on an application error when it needs a custom code, message, or headers
+/// (for example `Retry-After` via [[Response.with_header]]) beyond a static [[Status]]. Traits and
+/// `impl`s stay strictly pure with no `needs`.
+pub trait IntoResponse {
+    fn into_response(move value: Self) -> Response
+}
+
+impl IntoResponse for Response {
+    fn into_response(move value: Self) -> Response { value }
+}
+
+impl IntoResponse for Answered {
+    fn into_response(move value: Self) -> Response {
+        let Answered { answer } = move value
+        answer
+    }
+}
+
+/// Whether `ct` is empty (`Response`'s default `text/plain; charset=utf-8`) or a `text/plain`
+/// media type (ASCII case-insensitive, optionally followed by parameters after `;`).
+priv fn is_plain_text_media_type(ct: str) -> bool {
+    let bytes: [u8] = ct
+    let n: u64 = bytes.len()
+    if n == 0 { return true }
+    if n < 10 || !std.bytes.eq_ignore_ascii_case(bytes, 0, 10, "text/plain") { return false }
+    n == 10 || bytes[10] == ';' || bytes[10] == ' ' || bytes[10] == '\t'
+}
+
+/// Length of `text` excluding trailing CR (`\r`) and LF (`\n`) bytes.
+priv fn trim_trailing_crlf_len(text: str) -> u64 {
+    let bytes: [u8] = text
+    let end: u64 = bytes.len()
+    while end > 0 && (bytes[end - 1] == '\r' || bytes[end - 1] == '\n') {
+        end -= 1
+    }
+    end
+}
+
+/// Rewrites a plain-text error [[Response]] (`status >= 400` with an empty or `text/plain`
+/// `content_type`, such as those emitted by [[Response.status]], [[Response.wrong_method]],
+/// [[path_u64]], [[query_str]], and `@derive(http.Route)`) into a JSON [[ErrorEnvelope]]
+/// while keeping `status` and all `headers` intact.
+///
+/// Trailing `\r`/`\n` bytes are stripped from text bodies so `Response.status(404)`
+/// (`"Not Found\n"`) matches `Response.status_json(404)` byte for byte; empty bodies (including
+/// after stripping) and binary `Body.Bytes` payloads fall back to [[Response.status_json]].
+/// Responses with `status < 400` or any non-plain-text media type (such as `application/json`,
+/// `application/problem+json`, or `text/html`) are returned as-is.
+pub fn Response.into_json_error(move a: Response) -> Response {
+    if a.status < 400 || !is_plain_text_media_type(a.content_type) {
+        return a
+    }
+    let Response { status, content_type: _, headers, body } = move a
+    let out: Response = match body {
+        .Empty | .SizedEmpty(_) => Response.status_json(status),
+        .Text(text) => {
+            let end: u64 = trim_trailing_crlf_len(text)
+            if end == 0 {
+                Response.status_json(status)
+            } else {
+                Response.error_json(status, status_error_code(status), text[0..end])
+            }
+        },
+        .Bytes(_) => Response.status_json(status),
+    }
+    out.headers = headers
+    out
+}

@@ -1,0 +1,102 @@
+namespace server
+
+priv fn gr_sample() -> std.json.Value {
+    state_doc(r#"{"project":"team/app","_number":103,"subject":"Review","branch":"main","status":"NEW","work_in_progress":true,"current_revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","revisions":{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":{"_number":2,"commit":{"message":"Review\n\nDetails"}},"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb":{"_number":1}},"labels":{"Code-Review":{"values":{"+2":"Approve"," 0":"Clear","-1":"Hold"},"all":[{"_account_id":7,"value":0},{"_account_id":9,"value":-1}]}},"permitted_labels":{"Code-Review":["+2"," 0"]},"submit_requirements":[{"name":"Review","status":"UNSATISFIED"}],"messages":[{"id":"m","message":"Uploaded","_revision_number":2}]}"#)
+}
+
+priv fn gr_input(extra: str) -> std.json.Value {
+    let prefix = r#"{"provider":"gerrit","instance":"https://review.test","directory":"/work/app","repositoryId":"repo_1","primaryRemote":"origin","bindingRevision":1,"accountId":"acct","idempotencyKey":"key","target":{"project":{"owner":"team","name":"app"},"number":103,"headSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"#
+    state_doc("$prefix$extra}")
+}
+
+test "Gerrit context keeps votes, sorted patchsets and published comments separate from mutable drafts" {
+    let g = state_grant("gerrit","https://review.test")
+    let raw = gr_sample()
+    let .Some(item) = gr_change(g,raw) else { assert false; return }
+    assert field_text(item,"head") == "refs/changes/03/103/2"
+    assert field_text(item,"body") == "Details"
+    assert gr_change(g,state_doc(raw.encode().replace("team/app","other/app"))).is_none()
+    let comments = state_doc(r#"{"a":[{"id":"c","message":"fix","patch_set":2,"line":9}]}"#)
+    let files = state_doc(r#"{"/COMMIT_MSG":{},"a":{"status":"R","old_path":"b","lines_deleted":3}}"#)
+    let first = "diff --git a/b b/a\nrename from b\nrename to a\n@@ -1 +1 @@\n+diff --git a/c b/c\n"
+    let .Some(result) = gr_context(g,raw,item,comments,files,.Str("${first}diff --git a/d b/d\n"),true) else { assert false; return }
+    let data = state_doc(result.json)
+    let label = change_field(data,"voteLabels").at(0) ?? .Null
+    assert change_field(label,"permitted").encode() == "[0,2]"
+    assert change_field(label,"votes").len() == 1
+    assert gl_id(change_field(data,"revisions").at(0) ?? .Null,"number") == 1
+    assert field_text(change_field(data,"submitRequirements").at(0) ?? .Null,"status") == "unsatisfied"
+    assert change_field(data,"files").len() == 1
+    assert change_field(change_field(data,"files").at(0) ?? .Null,"patch") == .Str(first)
+    assert field_text(change_field(data,"reviewerStates").at(1) ?? .Null,"state") == "changes_requested"
+    assert field_text(change_field(data,"commits").at(0) ?? .Null,"headline") == "Review"
+    assert change_field(change_field(data,"reviewComments").at(0) ?? .Null,"canUpdate") == .Bool(false)
+}
+
+test "Gerrit vote and submit pin the reviewed commit before the write and reject malformed ballots" {
+    let g = state_grant("gerrit","https://review.test")
+    let item = gr_change(g,gr_sample()) ?? .Null
+    let moved = state_doc(item.encode().replace("aaaaaaaa","cccccccc"))
+    let .Some(vote) = fw_plan(2532,gr_input(r#""votes":{"Code-Review":2},"body":"ok""#),g.binding) else { assert false; return }
+    assert vote.path == "/revisions/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/review"
+    assert field_text(state_doc(vote.body),"drafts") == "PUBLISH_ALL_REVISIONS"
+    let .Some(submit) = fw_plan(2533,gr_input(r#""method":"submit""#),g.binding) else { assert false; return }
+    for plan in [vote,submit] {
+        assert gr_target(plan,item,"digest").is_some()
+        assert gr_target(plan,moved,"digest").is_none()
+    }
+    assert fw_plan(2532,gr_input(r#""votes":{"Code-Review":11}"#),g.binding).is_none()
+    assert fw_plan(2532,gr_input(r#""votes":{}"#),g.binding).is_none()
+    assert fw_plan(2533,gr_input(r#""method":"squash""#),g.binding).is_none()
+    let row = ScmRow { key: "key", digest: "digest", succeeded: false }
+    assert field_text(state_doc(fw_replay(row,"digest").json),"code") == "SOURCE_CONTROL_MUTATION_OUTCOME_UNKNOWN"
+}
+
+test "Gerrit reply carries the latest resolution to the checked patchset and rejects old or cyclic roots" {
+    let g = state_grant("gerrit","https://review.test")
+    let notes = state_doc(r#"{"a":[{"id":"reply","message":"done","updated":"2026-03-02","in_reply_to":"root","unresolved":false},{"id":"root","message":"fix","patch_set":2,"updated":"2026-03-01","line":9,"unresolved":true}]}"#)
+    let .Some(plan) = fw_plan(2555,gr_input(r#""threadId":"root","body":"ok""#),g.binding) else { assert false; return }
+    let .Some(call) = gr_reply(plan,2,notes) else { assert false; return }
+    assert call.path == "/revisions/${plan.sha}/review"
+    let sent = change_field(change_field(state_doc(call.body),"comments"),"a").at(0) ?? .Null
+    assert change_field(sent,"unresolved") == .Bool(false) && gl_id(sent,"line") == 9
+    assert gr_reply(plan,3,notes).is_none()
+    assert gr_reply(plan,2,state_doc(r#"{"a":[{"id":"root","patch_set":2,"in_reply_to":"root"}]}"#)).is_none()
+    let item = gr_change(g,gr_sample()) ?? .Null
+    let viewer = state_doc(r#"{"_account_id":9,"username":"me"}"#)
+    let drafts = state_doc(r#"{"a":[{"id":"d","patch_set":1,"line":12,"message":"mine"}]}"#)
+    let state = gr_state(g,item,notes,drafts,viewer) ?? .Null
+    let draft = change_field(change_field(state,"draft"),"comments").at(0) ?? .Null
+    assert field_text(draft,"id") == "d" && change_field(draft,"line").is_null()
+    assert gr_state(g,item,notes,drafts,state_doc(r#"{"_account_id":10}"#)).is_none()
+    let .Some(delete) = fw_plan(2544,gr_input(r#""commentId":"d""#),g.binding) else { assert false; return }
+    assert gr_draft_edits(delete,notes).is_none()
+    let calls = gr_draft_edits(delete,drafts) ?? []
+    assert calls.len() == 1 && calls[0].path == "/revisions/1/drafts/d"
+}
+
+test "ordinary API headers stay on the selected origin, including Enterprise GraphQL and Gerrit Basic" {
+    for provider in ["github","gitlab","gitea","forgejo","gerrit"] {
+        let host = if provider == "github" { "forge.test" } else { "https://forge.test" }
+        let g = state_grant(provider,host)
+        let auth = sa_authorization(provider,"me","private-fake") ?? ""
+        let base = sa_base(provider,"https://forge.test")
+        let access = ScmAccess { grant: g, authorization: auth.clone(), base: base.clone() }
+        let .Some(req) = so_sign(access,http.ClientRequest.get("$base/graphql")) else { assert false; return }
+        assert !auth.is_empty() && req.headers.get("authorization") == .Some(auth.clone())
+        if provider == "github" { assert req.url == "https://forge.test/api/graphql" }
+        assert so_sign(access,http.ClientRequest.get("https://forge.test.invalid/other")).is_none()
+        assert so_sign(access,http.ClientRequest.get("$base/../other")).is_none()
+    }
+}
+
+test "Gerrit status matches only a trailer and prefers the tracked open cherry-pick" {
+    let id = "Iaabbccddaabbccddaabbccddaabbccddaabbccdd"
+    assert gr_change_id("Description\n\nChange-Id: $id\nSigned-off-by: Example\n") == id
+    assert gr_change_id("Change-Id: $id\n\nUnrelated text") == ""
+    let rows = state_doc(r#"[{"project":"team/app","status":"MERGED","branch":"topic","change_id":"I1","updated":"2026-03-20"},{"project":"team/app","status":"NEW","branch":"stable","change_id":"I1","updated":"2026-03-01"},{"project":"team/app","status":"NEW","branch":"main","change_id":"I1","updated":"2026-03-09"}]"#)
+    let tracked = GrBranches { upstream: "stable", main: "main" }
+    assert field_text(gr_select(rows,"team/app","I1",tracked),"branch") == "stable"
+    assert field_text(gr_select(rows,"team/app","I1",GrBranches { upstream: "topic", main: "main" }),"branch") == "main"
+    assert gr_select(rows,"team/app","I2",tracked).is_null()
+}

@@ -1,0 +1,41 @@
+namespace ocgit
+
+// Keep discovery independent of the working copy and of Git's config
+// machinery. Only loose, hash-verified objects in this checkout qualify.
+priv fn auxiliary_object(dir: str, oid: git.Oid, kind: git.ObjectKind) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let hex = oid.to_hex()
+    let folder = "$dir/objects/${hex[0..2]}"
+    if !ocdirlock.absolute(folder) || ocdirlock.wire(std.sys.Fs.resolve(folder) ?? "") != folder { return .None }
+    let data = std.sys.Fs.read_regular_bounded_nofollow("$folder/${hex[2..]}",262144) ?? return .None
+    let obj = git.object.parse_loose(data.view_of(),262144) ?? return .None
+    if obj.kind != kind || git.Oid.hash_object(.Sha1,kind,obj.data) != oid { return .None }
+    .Some(obj.data.clone())
+}
+
+pub struct CommittedModules {
+    pub manifest: str
+    pub links: Vec<str>
+}
+
+pub fn committed_modules(dir: str, head: str) -> Option<CommittedModules> needs { std.sys.Fs } {
+    let id = git.Oid.parse(head) ?? return .None
+    if id.format() != .Sha1 || id.to_hex() != head { return .None }
+    let raw = auxiliary_object(dir,id,.Commit) ?? return .None
+    let commit = git.object.parse_commit(.Sha1,raw) ?? return .None
+    let tree = git.object.parse_tree(.Sha1,auxiliary_object(dir,commit.tree,.Tree) ?? return .None) ?? return .None
+    let modules = tree.find(".gitmodules") ?? return .None
+    if modules.mode != 0o100644 { return .None }
+    let names = Set.new<str>()
+    let links: Vec<str> = []
+    for entry in tree.entries {
+        if !names.insert(entry.name.clone()) || entry.oid.is_zero() { return .None }
+        // A subtree could contain another, undeclared gitlink.
+        if entry.mode == 0o160000 {
+            if links.len() >= 32 { return .None }
+            links.push(entry.name.clone())
+        } else if !entry.is_file() { return .None }
+    }
+    let bytes = auxiliary_object(dir,modules.oid,.Blob) ?? return .None
+    let manifest = std.text.from_utf8(bytes) ?? return .None
+    .Some(CommittedModules { manifest, links })
+}

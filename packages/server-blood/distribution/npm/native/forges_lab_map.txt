@@ -1,0 +1,9 @@
+forges.labUser lab_map_user call
+forges.labProject lab_map_project call
+forges.labItem lab_map_item call
+forges.labNote lab_map_note call
+forges.labCommit lab_map_commit call
+forges.labDiff lab_map_diff call
+forges.labCi lab_map_ci call
+forges.labStats lab_map_stats call
+forges.labReviewers lab_map_reviewers call

@@ -1,0 +1,186 @@
+namespace ocbrowser
+
+pub struct Client {
+    pub id: str
+    pub capable: bool
+    pub view: Option<str> = .None
+}
+
+pub struct Command {
+    pub action: str
+    pub input: std.json.Value
+    pub directory: str = ""
+    pub session: str = ""
+}
+
+pub struct Outcome {
+    pub status: u16
+    pub error: str = ""
+    pub data: std.json.Value = .Null
+}
+
+pub struct Completion {
+    pub id: str
+    pub outcome: Outcome
+}
+
+pub struct Ticket {
+    pub id: str
+    pub deadline: u64
+}
+
+priv struct Pending {
+    priv session: str
+    priv action: str
+    priv deadline: u64
+    priv seconds: u64
+    priv claimed: bool = false
+    priv directory: str
+    priv target: str
+    priv label: str
+}
+
+pub struct Broker {
+    priv preferred: str
+    priv pending: Map<str, Pending>
+    priv uploads: Map<str, Upload>
+    priv sequence: u64
+    priv epoch: str
+}
+
+pub fn Broker.new(epoch: str) -> Broker {
+    Broker { preferred: "", pending: Map.new(), uploads: Map.new(), sequence: 0, epoch: epoch.clone() }
+}
+
+pub service Events {
+    fn clients() -> Vec<Client>;
+    fn write(connection: str, event: std.json.Value) -> bool;
+}
+
+priv fn field(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
+priv fn raw(v: std.json.Value, key: str) -> str {
+    let .Str(s) = field(v,key) else { return "" }
+    move s
+}
+priv fn text(v: std.json.Value, key: str) -> str { raw(v,key).trim() }
+priv fn nullable(s: str) -> std.json.Value {
+    if s.is_empty() { .Null } else { .Str(s.clone()) }
+}
+priv fn failure(status: u16, error: str) -> Outcome { Outcome { status, error: error.clone() } }
+priv fn bad(error: str) -> Outcome { failure(400,error) }
+
+priv fn capable(id: str) -> bool needs { Events } {
+    for c in Events.clients() {
+        if !id.is_empty() && c.id == id { return c.capable }
+    }
+    false
+}
+
+priv fn current(b: Broker) -> str needs { Events } {
+    if capable(b.preferred) { b.preferred.clone() } else { "" }
+}
+
+priv fn broadcast(kind: str, properties: std.json.Value, display: bool, session: str) -> u64 needs { Events } {
+    let event = std.json.object()
+    event.push("type",.Str("openchamber:browser-control-$kind"))
+    event.push("properties",properties)
+    let payload = event.finish()
+    let count: u64 = 0
+    for c in Events.clients() {
+        if !display && !c.capable { continue }
+        if c.view is .Some(owner) {
+            if session.is_empty() || owner != session { continue }
+        }
+        if Events.write(c.id,payload) { count += 1 }
+    }
+    count
+}
+
+priv fn active(mut b: Broker, id: str, previous: str) -> str needs { Events } {
+    if !capable(id) { return "" }
+    if b.preferred != id && (previous.is_empty() || b.preferred.is_empty() || b.preferred == previous) {
+        b.preferred = id.clone()
+        let p = std.json.object()
+        p.push("connectionId",.Str(id.clone()))
+        let _ = broadcast("preferred",p.finish(),false,"")
+    }
+    current(b)
+}
+
+priv fn unavailable() -> Outcome needs { Events } {
+    if Events.clients().is_empty() {
+        return failure(503,"No OpenChamber window is connected here. Reading and interacting with a page works when OpenChamber runs as its desktop application with its window open. Nothing was changed. Mention this to the user only if it affects what they asked for.")
+    }
+    failure(503,"No OpenChamber client connected here can control a page. Reading and interacting with a page works when OpenChamber runs as its desktop application; a web browser tab can display a page but cannot be driven. Nothing was changed. Mention this to the user only if it affects what they asked for.")
+}
+
+pub fn Broker.start(mut b: Broker, command: Command, now: u64, aborted: bool)
+    -> Result<Ticket, Outcome> needs { Events, Files, Url } {
+    let values = match parameters(mut b,command,now) {
+        .Ok(params) => params,
+        .Err(reason) => { return .Err(reason) },
+    }
+    let action = command.action.clone()
+    let session = command.session.trim()
+    let directory = command.directory.trim()
+    let context = std.json.object()
+    context.push("directory",nullable(directory))
+    context.push("sessionId",nullable(session))
+    b.sequence += 1
+    let id = "browser-${b.epoch}-${b.sequence}"
+    let p = std.json.object()
+    p.push("requestId",.Str(id.clone()))
+    p.push("action",.Str(action.clone()))
+    p.push("parameters",values)
+    p.push("context",context.finish())
+    p.push("preferredConnectionId",nullable(current(b)))
+    if broadcast("request",p.finish(),action == "browser.open",session) == 0 { return .Err(unavailable()) }
+    if aborted { return .Err(failure(499,"Browser action was cancelled")) }
+    let seconds: u64 = if action == "browser.open" || action == "browser.upload" { 45 } else { 20 }
+    let deadline = now + seconds * 1000
+    b.pending.insert(id.clone(),Pending { session, action, deadline, seconds, directory,
+        target: text(command.input,"directory"), label: raw(command.input,"label") })
+    .Ok(Ticket { id, deadline })
+}
+
+priv fn claim(mut b: Broker, id: str) -> bool {
+    let .Some(entry) = b.pending.remove(id) else { return false }
+    let granted = !entry.claimed
+    entry.claimed = true
+    b.pending.insert(id.clone(),move entry)
+    granted
+}
+
+pub fn Broker.cancel(mut b: Broker, id: str) -> Option<Completion> {
+    if b.pending.remove(id).is_none() { return .None }
+    .Some(Completion { id: id.clone(), outcome: failure(499,"Browser action was cancelled") })
+}
+
+priv fn drain(mut b: Broker, now: u64, shutdown: Option<str>) -> Vec<Completion> {
+    let due: Vec<str> = []
+    for id in b.pending.keys_view() {
+        if b.pending.get_view(id) is .Some(p) {
+            if shutdown.is_some() || p.deadline <= now { due.push(id.clone()) }
+        }
+    }
+    let results: Vec<Completion> = []
+    for id in due {
+        if b.pending.remove(id) is .Some(p) {
+            let outcome = if shutdown is .Some(message) {
+                failure(503,if message.is_empty() { "Browser action failed" } else { message.clone() })
+            } else { failure(504,"The in-app browser did not respond within ${p.seconds}s") }
+            results.push(Completion { id: id.clone(), outcome })
+        }
+    }
+    move results
+}
+
+pub fn Broker.tick(mut b: Broker, now: u64) -> Vec<Completion> {
+    prune(mut b,now)
+    drain(mut b,now,.None)
+}
+
+pub fn Broker.shutdown(mut b: Broker, message: str) -> Vec<Completion> {
+    b.uploads = Map.new()
+    drain(mut b,0,.Some(message.clone()))
+}

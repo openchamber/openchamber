@@ -1,0 +1,16 @@
+namespace server
+
+// Every buffered read of OpenCode goes through here. Its folders then have the
+// spelling of config.root on Windows. Other hosts use http.Client directly.
+priv fn opencode_execute(req: http.ClientRequest) -> http.ClientResponse needs { http.Client } fails { http.ClientError } {
+    let reply = http.Client.execute(req)?
+    if ocdirlock.reply(reply.body) is .Some(body) { reply.body = std.bytes.Bytes.into_vec(move body) }
+    reply
+}
+
+// The same for text that arrives another way: events, cancellable reads, frames.
+priv fn opencode_text(raw: str) -> str {
+    if !(std.os.target() is .Windows) { return raw.clone() }
+    let body = ocdirlock.reply(std.bytes.of_str(raw)) ?? return raw.clone()
+    body.to_str() ?? raw.clone()
+}

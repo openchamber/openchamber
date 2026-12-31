@@ -1,0 +1,4 @@
+Package {
+    name: "ocevents"
+    deps: [Dep { name: "ocreplay" }]
+}

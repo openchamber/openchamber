@@ -1,0 +1,38 @@
+namespace ocprojectstore
+
+test "a saved folder wait and a checked worktree do not block an ordinary run or lose its cleanup record" {
+    provide { std.sys.Host,std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("schedule-mixed")?
+        defer temp.close_quiet()
+        let dir = std.os.DirFd.open_dir(temp.path())?
+        defer dir.close_quiet()
+        for name in ["projects","home","root"] { dir.mkdir_at_bytes(std.bytes.of_str(name),0o700)? }
+        let src = Source { projects:"${temp.path()}/projects",home:"${temp.path()}/home",worktree:"${temp.path()}/root",
+            id:"p",machine:"fixture",timezone:"UTC",signed_out:true }
+        let scope = ocschedule.Scope { owner:"fixture",access:ocdispatch.Scope { caller:.Human,allowed:true,
+            project:"p",directory:src.worktree.clone(),now:1767225700000 } }
+        let ctx = ocschedule.Context { loops:[],timezone:"UTC",machine:"fixture",directories:[src.worktree.clone()],
+            targets:[],signed_out:true,run_id:"manual",local_execution:true }
+        let raw = r#"{"version":1,"scheduledTasks":[
+          {"id":"tree","enabled":true,"name":"Tree","runInWorktree":true,"execution":{"prompt":"check","check":"printf changed","checkOnChange":true,"providerID":"demo","modelID":"small"},"schedule":{"kind":"cron","cron":"0 9 * * *","timezone":"Europe/Kyiv"},"state":{"lastStatus":"idle"}},
+          {"id":"wait","enabled":true,"name":"Wait","targetSessionId":"ses_test","execution":{"prompt":"hello","useDefaults":true},"schedule":{"kind":"once","date":"2026-01-01","time":"00:00","timezone":"UTC"},"state":{"waitingForFolder":1767225600000,"lastStatus":"queued"}},
+          {"id":"now","enabled":false,"name":"Run","execution":{"prompt":"go","useDefaults":true},"schedule":{"kind":"cron","cron":"0 8 * * *","timezone":"UTC"},"state":{"lastStatus":"idle"}}
+        ],"nativeScheduleTrees":{"prior":{"run":"prior"}}}"#
+        std.sys.write_text("${src.projects}/p.json",raw)?
+        let .Ok(base) = load(src,scope) else { assert false; return }
+        let p = base.project.clone()
+        let step = p.apply(scope,ctx,"run","now",.Null)
+        let .Run { payload,.. } = step.effect else { assert false; return }
+        assert std.json.Value.parse(payload)?.get_view("model").is_none()
+        p.keep_run("now")
+        assert commit(src,scope,base,p,step.effect).status == 200
+        let .Ok(saved) = load(src,scope) else { assert false; return }
+        assert saved.project.config.get("nativeScheduleTrees")?.get_view("prior").is_some()
+        let .Ok(alarms) = saved.project.alarms(scope,ctx,scope.access.now) else { assert false; return }
+        assert alarms.len() == 2
+        let waiting = alarms.filter { a => a.waiting_folder && a.due == 1767225600000 }
+        assert waiting.len() == 1
+        let current = saved.project.clone()
+        assert current.apply(scope,ctx,"run","now",.Null).reply.status == 409
+    }
+}

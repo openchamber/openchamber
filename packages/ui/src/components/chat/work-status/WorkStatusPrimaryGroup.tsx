@@ -1,3 +1,4 @@
+import { machineGlyphs } from '@/lib/locations/machine-icons';
 import React from 'react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/lib/i18n';
@@ -27,6 +28,7 @@ import { selectSessionCostSettings, useSessionCostSettingsStore } from '@/stores
 import {
   WorkStatusCallout,
   WorkStatusMeter,
+  WorkStatusMeterLabel,
   WorkStatusNote,
   WorkStatusPill,
   WorkStatusRow,
@@ -268,7 +270,12 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
   const costBreakdown = t('chat.workStatus.cost.breakdown', {
     session: formatCost(ownCost),
     subagents: formatCost(subagentCost),
-  });
+  }).split(' · ').map((part, index, parts) => (
+    <React.Fragment key={part}>
+      <span className="whitespace-nowrap">{index < parts.length - 1 ? `${part} ·` : part}</span>
+      {index < parts.length - 1 ? ' ' : null}
+    </React.Fragment>
+  ));
   const sessionRows = (
     <>
       {contextUsage !== null ? (
@@ -278,20 +285,18 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
             onClick={directory && !mobile && !isVSCode ? openContext : undefined}
             ariaLabel={t('chat.workStatus.action.openContext')}
             label={touch ? t('chat.workStatus.context.label') : (
-              <span className="flex min-w-0 items-center gap-2">
-                <span className="shrink-0">{t('chat.workStatus.context.label')}</span>
-                <WorkStatusMeter inline percent={usagePercent ?? 0} color={meterColor} />
-              </span>
+              <WorkStatusMeterLabel label={t('chat.workStatus.context.label')} percent={usagePercent ?? 0} color={meterColor} />
             )}
             value={contextValue}
+            wrapValue
           />
           {touch ? <WorkStatusMeter percent={usagePercent ?? 0} color={meterColor} /> : null}
           {contextUsage.state === 'compacted' ? (
             <WorkStatusNote tooltip={t('contextUsage.compacted.description')}>{t('contextUsage.compacted.short')}</WorkStatusNote>
           ) : null}
-          {touch && showCostBreakdown ? <WorkStatusNote truncate>{costBreakdown}</WorkStatusNote> : null}
+          {touch && showCostBreakdown ? <WorkStatusNote>{costBreakdown}</WorkStatusNote> : null}
           {!touch && (showCostBreakdown || cacheHitText !== null) ? (
-            <div className="mx-1 mb-1 flex min-w-0 items-baseline gap-3 text-[0.6875rem] leading-4 tabular-nums text-muted-foreground">
+            <div className="mx-1 mb-1 flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 text-[0.6875rem] leading-4 tabular-nums text-muted-foreground">
               {cacheHitText !== null ? (
                 <Tooltip delayDuration={300}>
                   <TooltipTrigger asChild>
@@ -305,7 +310,7 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
                   </TooltipContent>
                 </Tooltip>
               ) : null}
-              <span className="min-w-0 flex-1 truncate text-end">{showCostBreakdown ? costBreakdown : null}</span>
+              <span className={cacheHitText === null ? 'ms-auto min-w-0' : 'min-w-0'}>{showCostBreakdown ? costBreakdown : null}</span>
             </div>
           ) : null}
         </>
@@ -329,7 +334,7 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
 
       {!touch && projectLabel ? <WorkStatusRow icon="folder" label={projectLabel} labelDir="auto" /> : null}
       {spaceName ? <WorkStatusRow icon="instance" label={spaceName} labelDir="auto" tooltip={t('sessions.sidebar.group.space')} /> : null}
-      {machineName ? <WorkStatusRow icon="server" label={machineName} labelDir="auto" tooltip={t('sessions.sidebar.group.machine')} /> : null}
+      {machineName ? <WorkStatusRow icon={machineGlyphs[machineMark?.icon ?? 'server']} label={machineName} labelDir="auto" tooltip={t('sessions.sidebar.group.machine')} /> : null}
 
       {branch ? (
         <WorkStatusRow

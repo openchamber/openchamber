@@ -1,0 +1,254 @@
+namespace ocusage
+
+@derive(Copy, std.Json)
+priv struct Tokens {
+    input: f64, output: f64, reasoning: f64, cacheRead: f64, cacheWrite: f64,
+}
+
+// V1 requires the key even when its value is null. A bare Option would
+// silently treat a missing cursor as a request to rescan all sealed days.
+@derive(std.Json)
+@std.Json(transparent)
+priv struct Label { value: Option<str> }
+
+@derive(Copy, std.Json)
+@std.Json(transparent)
+priv struct Position { value: Option<f64> }
+
+@derive(std.Json)
+priv struct Model {
+    providerID: str, modelID: str, variant: Label, steps: f64, tokens: Tokens, cost: f64,
+}
+
+@derive(Copy, std.Json)
+priv struct Rest { tokens: Tokens, cost: f64 }
+
+@derive(std.Json)
+priv struct Day {
+    sessions: f64, subagents: f64, prompts: f64, steps: f64, models: Vec<Model>, unattributed: Rest,
+}
+
+@derive(std.Json)
+priv struct Reading { to: i64, answeredAt: Map<str, i64> }
+
+@derive(Copy, std.Json)
+priv struct Bounds {
+    @std.Json(omit_empty: true) from: Option<i64> = .None,
+    @std.Json(omit_empty: true) through: Option<i64> = .None,
+}
+
+@derive(std.Json)
+priv struct State {
+    canonical: str, name: Label, cursor: Position,
+    @std.Json(omit_empty: true) read: Option<Reading> = .None,
+}
+
+@derive(std.Json)
+priv struct History {
+    version: f64,
+    timeZone: str,
+    projects: Map<str, State>,
+    days: Map<str, Map<str, Day>>,
+    baselines: Map<str, Map<str, Day>>,
+    sessionProjects: Map<str, str> = Map.new(),
+    sessionBounds: Map<str, Bounds> = Map.new(),
+}
+
+priv fn empty_history(zone: str) -> History {
+    History { version: 1.0, timeZone: zone.clone(), projects: Map.new(), days: Map.new(), baselines: Map.new() }
+}
+
+priv fn date_key(date: str) -> bool {
+    if date.len() != 10 { return false }
+    for i in 0..10 {
+        let b = date.byte(i)
+        if i == 4 || i == 7 {
+            if b != 45 { return false }
+        } else if b < 48 || b > 57 { return false }
+    }
+    true
+}
+
+priv fn zero() -> Tokens {
+    Tokens { input: 0.0, output: 0.0, reasoning: 0.0, cacheRead: 0.0, cacheWrite: 0.0 }
+}
+
+priv fn empty_day() -> Day {
+    Day { sessions: 0.0, subagents: 0.0, prompts: 0.0, steps: 0.0, models: [], unattributed: Rest { tokens: zero(), cost: 0.0 } }
+}
+
+priv fn used_day(d: Day) -> bool {
+    let t = d.unattributed.tokens
+    d.prompts > 0.0 || d.steps > 0.0 || d.unattributed.cost > 0.0 || t.input + t.output + t.reasoning + t.cacheRead + t.cacheWrite > 0.0
+}
+
+priv fn count(n: f64) -> f64 {
+    if n > 0.0 && n - n == 0.0 { n } else { 0.0 }
+}
+
+priv fn growth(kept: Tokens, base: Tokens, read: Tokens) -> Tokens {
+    Tokens {
+        input: kept.input + count(read.input - base.input),
+        output: kept.output + count(read.output - base.output),
+        reasoning: kept.reasoning + count(read.reasoning - base.reasoning),
+        cacheRead: kept.cacheRead + count(read.cacheRead - base.cacheRead),
+        cacheWrite: kept.cacheWrite + count(read.cacheWrite - base.cacheWrite),
+    }
+}
+
+priv fn valid_model(m: Model) -> bool {
+    if m.variant.value is .Some(v) && v.is_empty() { return false }
+    !m.providerID.is_empty() && !m.modelID.is_empty()
+}
+
+priv fn model_key(m: Model) -> str {
+    let variant = m.variant.value ?? ""
+    "${m.providerID}/${m.modelID}#$variant"
+}
+
+priv fn indexed(models: Vec<Model>) -> Map<str, Model> {
+    let result: Map<str, Model> = Map.new()
+    for model in models { result.insert(model_key(model), model.clone()) }
+    result
+}
+
+// An empty baseline adds independent checkouts. A raw baseline counts only new spending.
+priv fn accumulate(kept: Day, base: Day, read: Day) -> Day {
+    let models = indexed(kept.models)
+    let before = indexed(base.models)
+    for m in read.models {
+        let key = model_key(m)
+        let blank = Model { providerID: m.providerID.clone(), modelID: m.modelID.clone(), variant: m.variant.clone(), tokens: zero(), cost: 0.0, steps: 0.0 }
+        let prev = models.get(key) ?? blank.clone()
+        let old = before.get(key) ?? blank.clone()
+        prev.steps += count(m.steps - old.steps)
+        prev.cost += count(m.cost - old.cost)
+        prev.tokens = growth(prev.tokens, old.tokens, m.tokens)
+        models.insert(key.clone(), move prev)
+    }
+    let entries: Vec<Model> = []
+    for m in models.values_view() { entries.push(m.clone()) }
+    Day {
+        sessions: kept.sessions + count(read.sessions - base.sessions),
+        subagents: kept.subagents + count(read.subagents - base.subagents),
+        prompts: kept.prompts + count(read.prompts - base.prompts),
+        steps: kept.steps + count(read.steps - base.steps),
+        models: move entries,
+        unattributed: Rest {
+            tokens: growth(kept.unattributed.tokens, base.unattributed.tokens, read.unattributed.tokens),
+            cost: kept.unattributed.cost + count(read.unattributed.cost - base.unattributed.cost),
+        },
+    }
+}
+
+priv fn clamp_count(mut value: f64, mut changed: bool) {
+    if value < 0.0 {
+        value = 0.0
+        changed = true
+    }
+}
+
+priv fn clamp_tokens(mut t: Tokens, mut changed: bool) {
+    clamp_count(mut t.input, mut changed)
+    clamp_count(mut t.output, mut changed)
+    clamp_count(mut t.reasoning, mut changed)
+    clamp_count(mut t.cacheRead, mut changed)
+    clamp_count(mut t.cacheWrite, mut changed)
+}
+
+priv fn normalize(mut rows: Map<str, Map<str, Day>>, baseline: bool, mut changed: bool) -> bool {
+    if !baseline {
+        for date in rows.keys_view() {
+            if !date_key(date) { return false }
+        }
+    }
+    let valid = true
+    rows.for_each_mut { _, mut inner =>
+        if baseline {
+            for date in inner.keys_view() {
+                if !date_key(date) { valid = false }
+            }
+        }
+        inner.for_each_mut { _, mut d =>
+            clamp_count(mut d.sessions, mut changed)
+            clamp_count(mut d.prompts, mut changed)
+            clamp_count(mut d.subagents, mut changed)
+            clamp_count(mut d.steps, mut changed)
+            clamp_count(mut d.unattributed.cost, mut changed)
+            clamp_tokens(mut d.unattributed.tokens, mut changed)
+            for m in mut d.models {
+                if !valid_model(m) { valid = false }
+                clamp_count(mut m.steps, mut changed)
+                clamp_count(mut m.cost, mut changed)
+                clamp_tokens(mut m.tokens, mut changed)
+            }
+        }
+    }
+    valid
+}
+
+pub struct Range { pub from: Option<str> = .None, pub to: Option<str> = .None }
+pub struct Reply { pub status: u16, pub body: str }
+
+@derive(std.Json)
+priv struct Group { key: str, path: str, name: Option<str>, opencodeProjectIDs: Vec<str> }
+
+priv fn group_key(id: str, path: str, roots: Vec<str>, identities: Map<str, str>) -> str {
+    if id == "global" { return "global" }
+    for root in roots {
+        let relative = std.path.relative(std.path.normalize(root), std.path.normalize(path))
+        if !relative.starts_with("..") && !relative.starts_with("/") { return "chats" }
+    }
+    let value = path.replace("\\", "/")
+    let n = value.len()
+    while n > 0 && value.byte(n - 1) == 47 { n -= 1 }
+    let normalized = if n == 0 { path.trim() } else { value[0..n].trim() }
+    if normalized.is_empty() { return "global" }
+    let key = "path_${std.enc.base64_str(normalized, .UrlNoPad)}"
+    identities.get(key) ?? key.clone()
+}
+
+priv fn grouped(h: History, range: Range, roots: Vec<str>, identities: Map<str, str>, status: str) -> Reply {
+    let keys: Map<str, str> = Map.new()
+    let groups: Map<str, Group> = Map.new()
+    for id in h.projects.keys_view() {
+        let .Some(state) = h.projects.get_view(id) else { continue }
+        let key = group_key(id, state.canonical, roots, identities)
+        let g = groups.get(key) ?? Group { key: key.clone(), path: state.canonical.clone(), name: state.name.value.clone(), opencodeProjectIDs: [] }
+        g.opencodeProjectIDs.push(id.clone())
+        groups.insert(key.clone(), move g)
+        keys.insert(id.clone(), move key)
+    }
+    let dates: Vec<str> = []
+    for date in h.days.keys_view() {
+        if range.from is .Some(lo) && date < lo { continue }
+        if range.to is .Some(hi) && date > hi { continue }
+        dates.push(date.clone())
+    }
+    dates.sort()
+    let used: Set<str> = Set.new()
+    let days: Vec<str> = []
+    for date in dates {
+        let .Some(rows) = h.days.get_view(date) else { continue }
+        let sums: Map<str, Day> = Map.new()
+        for id in rows.keys_view() {
+            let key = keys.get(id) ?? id.clone()
+            let .Some(d) = rows.lookup(id) else { continue }
+            let next = if sums.get_view(key) is .Some(prev) { accumulate(prev, empty_day(), d) } else { d.clone() }
+            sums.insert(key.clone(), move next)
+        }
+        for key in sums.keys_view() {
+            let .Some(day) = sums.get_view(key) else { continue }
+            let _ = used.insert(key.clone())
+            let json = std.json.encode(day)
+            days.push("{\"date\":${std.json.encode(date)},\"project\":${std.json.encode(key)},${json[1..json.len()]}")
+        }
+    }
+    let projects: Vec<Group> = []
+    for g in groups.values_view() {
+        if used.contains(g.key) { projects.push(g.clone()) }
+    }
+    let list = std.text.join(days, ",")
+    let prefix = status[0..status.len() - 1].clone()
+    Reply { status: 200, body: "$prefix,\"timeZone\":${std.json.encode(h.timeZone)},\"projects\":${std.json.encode(projects)},\"days\":[$list]}" }
+}

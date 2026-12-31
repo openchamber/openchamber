@@ -1,0 +1,88 @@
+namespace core
+
+priv fn fg_eligible(c: Call, guest: u64, sdk: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !git_present(c, guest)? || core.napi.js_same(c.env, c.get(guest, "enabled")?, c.boolean(false))? { return c.null() }
+    let service = c.get(guest, "service")?
+    if !core.napi.js_is_true(c.env, c.method(sdk, "serviceProvides", [service, c.string("source-control")?])?)? ||
+        !core.napi.js_truthy(c.env, c.get(guest, "sourceControl")?)? { return c.null() }
+    let grants = c.get(guest, "capabilityGrants")?
+    if !core.napi.js_is_array(c.env, grants)? || !core.napi.js_is_true(c.env, c.method(grants, "includes", [c.string("service")?])?)? {
+        return c.null()
+    }
+    let permissions = c.object()?
+    c.set(permissions, "requested", c.method(sdk, "requestedGuestCapabilities", [guest])?)?
+    c.set(permissions, "granted", grants)?
+    if !core.napi.js_is_true(c.env, c.method(sdk, "isGuestApproved", [permissions])?)? { return c.null() }
+    c.method(sdk, "extensionProviderId", [c.get(guest, "id")?])?
+}
+
+pub fn fg_ext_guest(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(git_present(c, fg_eligible(c, c.arg(0), c.arg(1))?)?)
+}
+
+priv fn fg_ext_key(c: Call, fields: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let values: Vec<u64> = []
+    for field in fields { values.push(field) }
+    c.method(core.napi.js_global(c.env, "JSON")?, "stringify", [core.napi.js_list(c.env, values)?])?
+}
+
+pub fn fg_ext_refresh(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let sdk = c.arg(1)
+    let registered = c.arg(2)
+    let callbacks = c.arg(3)
+    let eligible = c.object()?
+    for guest in fg_items(c, c.arg(0))? {
+        let id = fg_eligible(c, guest, sdk)?
+        if git_present(c, id)? { c.set(eligible, c.text(id)?, guest)? }
+    }
+    let changed = false
+    for id in fg_keys(c, eligible)? {
+        let guest = c.get(eligible, id)?
+        let contribution = c.get(guest, "sourceControl")?
+        let name = c.get(guest, "name")?
+        let version = c.get(guest, "version")?
+        if !git_present(c, version)? { version = c.string("")? }
+        let descriptor_key = fg_ext_key(c, [name, version, contribution])?
+        let key = fg_ext_key(c, [descriptor_key, c.get(guest, "packageRoot")?, c.get(guest, "service")?, c.get(guest, "capabilityGrants")?])?
+        let previous = c.get(registered, id)?
+        if core.napi.js_same(c.env, key, forge_field(c, previous, "key")?)? { continue }
+        let descriptor = if core.napi.js_same(c.env, descriptor_key, forge_field(c, previous, "descriptorKey")?)? {
+            c.get(previous, "descriptor")?
+        } else {
+            let args = c.object()?
+            c.set(args, "guestId", c.get(guest, "id")?)?
+            c.set(args, "contribution", contribution)?
+            let info = c.object()?
+            c.set(info, "name", name)?
+            c.set(info, "version", version)?
+            c.set(args, "guest", info)?
+            c.method(sdk, "build", [args])?
+        }
+        if !git_present(c, descriptor)? {
+            if git_present(c, previous)? {
+                let _ = c.call(c.get(callbacks, "unregister")?, c.undefined(), [c.string(id)?])?
+                let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "deleteProperty", [registered, c.string(id)?])?
+                changed = true
+            }
+            continue
+        }
+        let registration = c.object()?
+        c.set(registration, "descriptor", descriptor)?
+        c.set(registration, "guest", guest)?
+        let _ = c.call(c.get(callbacks, "register")?, c.undefined(), [registration])?
+        let record = c.object()?
+        c.set(record, "descriptorKey", descriptor_key)?
+        c.set(record, "key", key)?
+        c.set(record, "descriptor", descriptor)?
+        c.set(registered, id, record)?
+        changed = true
+    }
+    for id in fg_keys(c, registered)? {
+        if core.napi.js_own(c.env, eligible, id)? { continue }
+        let _ = c.call(c.get(callbacks, "unregister")?, c.undefined(), [c.string(id)?])?
+        let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "deleteProperty", [registered, c.string(id)?])?
+        changed = true
+    }
+    if changed { let _ = c.call(c.get(callbacks, "emitChanged")?, c.undefined(), [])? }
+    c.undefined()
+}

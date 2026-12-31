@@ -1,0 +1,71 @@
+namespace wfhost
+
+// A filtered numeric for-of with a captured per-iteration binding. The
+// iterator and args must reference the very same array after restoration.
+priv fn iterator_globals(mut c:Layout,args:std.json.Value,state:Continuation) -> str fails { Failure } {
+    let input = field(args,c.property)
+    let pos = state.counts.get(":for:0") ?? fail incompatible()
+    if args.len() != 1 || !input.is_array() || pos == 0 || pos > input.len() { fail incompatible() }
+    for i in 0..input.len() { if !slot(input,i)?.is_number() { fail incompatible() } }
+    let array = graph_value(mut c.rows,input,0)?
+    let cursor = append_row(mut c.rows,"{\"t\":\"Position\",\"f\":[$pos,false,$array,\"values\",[\"i\",\"Array.prototype\"]]}")?
+    let value = js_data(slot(input,pos-1)?)?
+    let cell = append_row(mut c.rows,"{\"t\":\"Cell\",\"f\":[$value]}")?
+    let result = graph_value(mut c.rows,std.json.Value.parse(state.locals.get(c.names[1]) ?? fail incompatible()) ?? fail incompatible(),0)?
+    c.locals = [move cell,move result,"[\"x\",\"hole\"]",move cursor,"[\"x\",\"hole\"]"]
+    guest_object(mut c.rows,["${q(c.property)},$array,7"])?
+}
+priv fn fixed_tokens(s:str,mut p:Syntax,tokens:Vec<str>) fails { Failure } {
+    for token in tokens { expect_token(s,mut p,token)? }
+}
+priv fn small_integer(s:str,mut p:Syntax) -> u64 fails { Failure } {
+    let n = std.num.parse_u64(syntax_integer(s,mut p)?) ?? fail incompatible()
+    if n > 32767 { fail incompatible() }
+    3+65536*n
+}
+priv fn iterator_layout(s:str,mut p:Syntax,mut c:Layout,state:Continuation) fails { Failure } {
+    fixed_tokens(s,mut p,["(","const"])?
+    let item = identifier(s,mut p)?
+    fixed_tokens(s,mut p,["of","args","."])?
+    c.property = identifier(s,mut p)?
+    fixed_tokens(s,mut p,[")","{","if","(",item.clone(),">"])?
+    let threshold = small_integer(s,mut p)?
+    fixed_tokens(s,mut p,[")","{","const"])?
+    let value = identifier(s,mut p)?
+    fixed_tokens(s,mut p,["=","step","("])?
+    let step = literal_at(s,mut p)?
+    fixed_tokens(s,mut p,[",","(",")","=>",item.clone(),"*"])?
+    let factor = small_integer(s,mut p)?
+    fixed_tokens(s,mut p,[")",";","log","(",value.clone(),")",";","const"])?
+    let answer = identifier(s,mut p)?
+    fixed_tokens(s,mut p,["=","await","ask","("])?
+    let prompt = literal_at(s,mut p)?
+    fixed_tokens(s,mut p,[")",";","log","(",answer.clone(),"."])?
+    let field_name = identifier(s,mut p)?
+    fixed_tokens(s,mut p,[")",";","}","}","return"])?
+    let end = literal_at(s,mut p)?
+    let _ = eat(s,mut p,";")?
+    if p.at != s.len() || state.pc != 4 || item == value || item == answer || answer == value { fail incompatible() }
+    c.names = [move item,move value,move answer]
+    c.captures = [0,20,0,22,0,17]
+    c.kind = 3
+    c.pc = 32
+    c.site = 1190
+    // Fixed handler targets include the iterator-close path on exceptions.
+    let source = constant(mut c,"args")
+    let key = constant(mut c,c.property)
+    let title = constant(mut c,step)
+    let question = constant(mut c,prompt)
+    let note = constant(mut c,field_name)
+    let done = constant(mut c,end)
+    let code:Vec<u64> = [13,19+source,25+key,2621514,2621499,196875,3539788,2818107,13,272,15,threshold,48,2555965,
+        65548,131084,0,17,4+title,2031638,582,65803,0,65553,65546,326,5,0,131089,4+question,326,84,131339,0,
+        65553,131082,25+note,326,5,393276,70,75,327739,70,3539789,524347,262411,3277646,70,5,262154,64,5,3276859,4+done,67]
+    let sites:Vec<u64> = [1,1165,2,1164,3,1160,9,1161,10,1170,11,1171,12,1169,13,1168,16,1176,17,1177,18,1178,19,1179,
+        20,1176,21,1174,22,1184,23,1185,24,1186,25,1184,27,1191,28,1192,29,1193,30,1191,31,1190,32,1188,33,1195,
+        34,1196,35,1198,36,1197,37,1195,39,1160,54,1201,55,1200]
+    let h = wrapper_stamp(3,0)?
+    stamp_function(mut h,30,5,4,code,c.captures,[8,40,46,0,47,50,52,0],sites,c.pool)
+    stamp_function(mut h,31,0,2,[17,factor,45,67],[0,0],[],[0,1181,1,1182,2,1180],[])
+    c.iterator_stamp = stamp_hex(h)
+}

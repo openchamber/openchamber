@@ -1,0 +1,8 @@
+Package {
+    name: "ocsatellite"
+    ffi: Ffi {
+        symbols: ["ocsat_*"]
+        common: Link { c_sources: ["native.c"], libs: ["git2"] }
+        windows: Link { libs: ["ws2_32"] }
+    }
+}

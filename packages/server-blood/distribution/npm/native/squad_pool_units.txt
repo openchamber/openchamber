@@ -1,0 +1,9 @@
+squadPool.members squad_members call
+squadPool.coordinatorTask squad_coordinator call
+squadPool.currentRequest squad_request call
+squadPool.reservedForLead squad_reserved call
+squadPool.resultText squad_result_text call
+squadPool.composeRecords squad_compose_records call
+squadPool.composeResult squad_compose_result call
+squadPool.manualBatches squad_batches call
+squadPool.unitStatus squad_unit_status call

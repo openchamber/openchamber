@@ -1,0 +1,124 @@
+namespace core
+
+priv fn gm_error(c: Call, message: str, exceeded: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string(message)?])?
+    c.set(error, "code", c.string(if exceeded { "SUBMODULE_DISCOVERY_LIMIT_EXCEEDED" } else { "INVALID_SUBMODULE_MANIFEST" })?)?
+    core.napi.js_throw(c.env, error)?
+}
+
+priv fn gm_records(c: Call, config: bool) -> Vec<str> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let label = if config { ".gitmodules config output" } else { "Gitlink output" }
+    let max = c.get(c.arg(1), if config { "maxManifestBytes" } else { "maxGitlinkBytes" })?
+    let input = c.get(c.arg(0), if config { "gitmodulesConfig" } else { "gitlinks" })?
+    let text = c.text(c.call(c.arg(2), c.undefined(), [input, max, c.string(label)?])?)?
+    if text.is_empty() { return [] }
+    if !text.ends_with("\0") { gm_error(c, "$label is incomplete", false)? }
+    let records = text[0..text.len() - 1].clone().split("\0")
+    for row in records {
+        if row.is_empty() { gm_error(c, "$label contains an empty record", false)? }
+    }
+    records
+}
+
+priv fn gm_path(c: Call, path: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if git_test_string(c, c.string(path)?, r"^(?:/|[A-Za-z]:/)|[\\\x00-\x1f\x7f]")? {
+        gm_error(c, "Submodule path is unsafe", false)?
+    }
+    let parts = path.split("/")
+    if parts.len().to_f64() > core.napi.js_f64(c.env, c.get(c.arg(1), "maxPathDepth")?)? {
+        gm_error(c, "Submodule path exceeds its depth limit", true)?
+    }
+    for part in parts {
+        if part.is_empty() || part == "." || part == ".." || git_test_string(c, c.string(part)?, r"^\.[gG][iI][tT]$")? {
+            gm_error(c, "Submodule path is unsafe", false)?
+        }
+    }
+}
+
+priv fn gm_config(c: Call, max: f64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let index: Map<str, u64> = Map.new()
+    let entries: Vec<u64> = []
+    let regex = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?,
+        [c.string(r"^submodule\.([^\x00-\x1f\x7f]+)\.(path|url|update)\n([^]*)$")?, c.string("i")?])?
+    let limit = core.napi.js_f64(c.env, c.get(c.arg(1), "maxPublicRecords")?)?
+    for record in gm_records(c, true)? {
+        let fields = c.method(regex, "exec", [c.string(record)?])?
+        if !git_present(c, fields)? { gm_error(c, ".gitmodules config record is malformed", false)? }
+        let name = c.text(core.napi.js_at(c.env, fields, 1)?)?
+        let key = c.text(c.method(core.napi.js_at(c.env, fields, 2)?, "toLowerCase", [])?)?
+        let entry = index.lookup(name) ?? c.undefined()
+        if !git_present(c, entry)? {
+            entry = c.object()?
+            c.set(entry, "name", c.string(name)?)?
+            index.insert(name.clone(), entry)
+            entries.push(entry)
+        }
+        if git_present(c, c.get(entry, key)?)? { gm_error(c, "Submodule $name has duplicate $key", false)? }
+        c.set(entry, key, core.napi.js_at(c.env, fields, 3)?)?
+        if entries.len().to_f64() > max || entries.len().to_f64() > limit {
+            gm_error(c, "Submodule manifest exceeds its record limit", true)?
+        }
+    }
+    entries
+}
+
+pub fn git_modules(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let depth = c.get(c.arg(0), "recursionDepth")?
+    let limit = core.napi.js_f64(c.env, c.get(c.arg(1), "maxRecursionDepth")?)?
+    if !core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isInteger", [depth])?)? ||
+        core.napi.js_f64(c.env, depth)? < 0.0 || core.napi.js_f64(c.env, depth)? > limit {
+        gm_error(c, "Submodule recursion exceeds its depth limit", true)?
+    }
+    let max = core.napi.js_f64(c.env, c.get(c.arg(1), "maxModules")?)?
+    let entries = gm_config(c, max)?
+    let links: Map<str, str> = Map.new()
+    let records = gm_records(c, false)?
+    let count: u64 = 0
+    for row in records {
+        let fields = gs_match(c, c.string(row)?, r"^160000 (?:(?:commit )?([0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?)|([0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?) 0)\t(.+)$")?
+        if !git_present(c, fields)? { gm_error(c, "Gitlink record is malformed", false)? }
+        let path = c.text(core.napi.js_at(c.env, fields, 3)?)?
+        gm_path(c, path)?
+        if !(links.lookup(path) is .None) { gm_error(c, "Gitlink path $path is duplicated", false)? }
+        let commit = core.napi.js_at(c.env, fields, 1)?
+        if !git_present(c, commit)? { commit = core.napi.js_at(c.env, fields, 2)? }
+        links.insert(move path, c.text(c.method(commit, "toLowerCase", [])?)?)
+        count += 1
+        if count.to_f64() > max { gm_error(c, "Gitlink output exceeds its record limit", true)? }
+    }
+    let object = core.napi.js_global(c.env, "Object")?
+    let seen: Map<str, bool> = Map.new()
+    let modules: Vec<u64> = []
+    for entry in entries {
+        let value = c.get(entry, "path")?
+        if !git_present(c, value)? { continue }
+        let path = c.text(value)?
+        let sha = links.lookup(path) ?? ""
+        if sha.is_empty() { continue }
+        let name = c.text(c.get(entry, "name")?)?
+        let url = c.get(entry, "url")?
+        if !git_present(c, url)? { gm_error(c, "Submodule $name is incomplete", false)? }
+        if seen.lookup(path) ?? false { gm_error(c, "Submodule path $path is duplicated", false)? }
+        seen.insert(path.clone(), true)
+        let mode = c.get(entry, "update")?
+        let update = if git_present(c, mode)? { c.text(c.method(mode, "toLowerCase", [])?)? } else { "checkout" }
+        if update != "checkout" && update != "merge" && update != "rebase" && update != "none" {
+            gm_error(c, "Submodule $name has an unsafe update mode", false)?
+        }
+        let item = c.object()?
+        git_copy(c, item, entry, ["name", "path"])?
+        c.set(item, "url", c.call(c.arg(3), c.undefined(), [url, value])?)?
+        c.set(item, "update", c.string(update)?)?
+        c.set(item, "gitlink", c.string(sha)?)?
+        modules.push(c.method(object, "freeze", [item])?)
+    }
+    if modules.len() != count { gm_error(c, "Gitlink output contains an undeclared submodule", false)? }
+    let result = c.object()?
+    c.set(result, "recursionDepth", depth)?
+    c.set(result, "modules", c.method(object, "freeze", [core.napi.js_list(c.env, modules)?])?)?
+    c.method(object, "freeze", [result])?
+}
+
+pub fn git_tree_link(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(git_test_string(c, c.arg(0), r"^160000 commit [0-9a-f]{40}(?:[0-9a-f]{24})?(?: +-\t|\t)[^]+$")?)
+}

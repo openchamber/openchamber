@@ -18,7 +18,7 @@ export const GLYPH_PATHS = {
   shieldFill: 'M5 4.6V13.8Q5 16 6.8 17.1L12 20.6 17.2 17.1Q19 16 19 13.8V4.6L12 3Z',
   pulseDot: dot(12, 12, 5.6),
   nodes: [box(3, 3, 6, 6), 'M18 1.76L22.24 6 18 10.24 13.76 6Z', box(15, 15, 6, 6), dot(6, 18, 3.5)],
-  eyes: dot(9, 0, 1.5) + dot(15, 0, 1.5),
+  eyes: dot(9, 13, 1.5) + dot(15, 13, 1.5),
   cursor: box(11, 19, 10, 2),
   sun: dot(8, 9, 2),
   branchTip: dot(18, 18, 3.5),

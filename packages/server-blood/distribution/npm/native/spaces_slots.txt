@@ -1,0 +1,5 @@
+spaces.slotBind slots_bind call
+spaces.slotRelease slots_release call
+spaces.slotReserve slots_reserve call
+spaces.slotCount slots_count call
+spaces.slots slots_create call

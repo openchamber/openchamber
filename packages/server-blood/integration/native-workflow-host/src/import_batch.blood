@@ -1,0 +1,189 @@
+namespace wfhost
+
+priv fn guest_array(records: std.json.Value, link: std.json.Value) -> std.json.Value fails { Failure } {
+    array_at(records,slot(field(linked(records,link,"Arr")?,"f"),0)?)?
+}
+
+// Follow a single outstanding promise. An extra reaction or a settled target
+// means that the graph no longer represents the suspended call being checked.
+priv fn reaction(records: std.json.Value, link: std.json.Value, kind: str) -> std.json.Value fails { Failure } {
+    let resolving = field(linked(records,link,"Resolving")?,"f")
+    if slot(resolving,0)? != std.json.Value.Bool(false) { fail incompatible() }
+    let promise = field(linked(records,slot(resolving,2)?,"PromiseObj")?,"f")
+    let targets = array_at(records,slot(promise,2)?)?
+    if slot(promise,0)?.as_str() != .Some("pending") || targets.len() != 1 { fail incompatible() }
+    let entries = field(linked(records,slot(targets,0)?,"Object")?,"e")
+    if slot(entries,1)?.as_str() != .Some(kind.clone()) { fail incompatible() }
+    move entries
+}
+
+// A lane keeps the input to the current stage, not its eventual answer.
+// Only pure stages can be evaluated here. The first call of each lane has
+// a known ID when the first stage itself dispatches every lane.
+priv fn lane_input(mut scratch: Continuation, stages: std.json.Value, pipe: Pipeline, lane: u64,
+    answers: Map<str,str>, id: str, first: u64, mut budget: u64) -> str needs { Nesting, std.sys.Clock } fails { Failure } {
+    let original = pipe.original[lane]
+    let value = original.clone()
+    let used = false
+    for j in 0..pipe.stages[lane]-1 {
+        let stage = slot(stages,j)?
+        let op = text(stage,"op")
+        if op == "value" {
+            let row = run_stage(mut scratch,stage,id,value,original,lane,mut budget)?
+            if row.failure != "" || row.request != "" { fail incompatible() }
+            value = row.result.clone()
+        } else {
+            if used || j != 0 { fail incompatible() }
+            used = true
+            let answer = answers.get("$id:${first+lane*2}") ?? fail incompatible()
+            value = durable_result(op,answer)?
+        }
+        if value == "" || value == "null" { fail incompatible() }
+    }
+    move value
+}
+
+priv fn lane_target(records: std.json.Value, strings: std.json.Value, link: std.json.Value,
+    task: std.json.Value, lane: u64, stage: u64, width: u64, original: str, input: str,
+    mut budget: u64) -> std.json.Value fails { Failure } {
+    let frames = array_at(records,slot(reaction(records,link,"await")?,3)?)?
+    if frames.len() != 1 { fail incompatible() }
+    let frame = field(linked(records,slot(frames,0)?,"Frame")?,"f")
+    let locals = array_at(records,slot(frame,4)?)?
+    if slot(frame,0)? != task || slot(frame,1)?.encode() != "[\"x\",[\"code\",\"main\",29]]" ||
+        slot(frame,2)?.as_u64() != .Some(18) || locals.len() != 5 ||
+        imported_value(records,strings,slot(locals,0)?,0,mut budget)? != input { fail incompatible() }
+    let fn_fields = field(linked(records,task,"Fn")?,"f")
+    let captures = array_at(records,slot(fn_fields,1)?)?
+    let position = field(linked(records,slot(locals,2)?,"Position")?,"f")
+    let source = slot(position,2)?
+    let stages = guest_array(records,source)?
+    if captures.len() != 3 || cell_at(records,slot(captures,2)?)?.as_u64() != .Some(lane) ||
+        cell_at(records,slot(captures,1)?)? != source ||
+        imported_value(records,strings,slot(captures,0)?,0,mut budget)? != original ||
+        slot(position,0)?.as_u64() != .Some(stage) || slot(position,1)? != std.json.Value.Bool(false) ||
+        slot(position,3)?.as_str() != .Some("values") || stages.len() != width || stage == 0 ||
+        slot(stages,stage-1)? != slot(locals,1)? { fail incompatible() }
+    slot(frame,8)?
+}
+
+priv fn verify_join(records: std.json.Value, strings: std.json.Value, join: std.json.Value,
+    slots: Vec<BatchSlot>, open: u64, mut budget: u64) fails { Failure } {
+    let entries = field(linked(records,join,"Object")?,"e")
+    if entries.len() != 12 || slot(entries,1)?.as_str() != .Some("allSettled") ||
+        member_name(strings,slot(entries,4)?)? != "values" ||
+        member_name(strings,slot(entries,8)?)? != "remaining" ||
+        slot(entries,9)?.as_u64() != .Some(open) { fail incompatible() }
+    let values = array_at(records,slot(entries,5)?)?
+    let attached = array_at(records,slot(entries,11)?)?
+    if values.len() != slots.len() || attached.len() != slots.len() { fail incompatible() }
+    for i in 0..slots.len() {
+        let result = slot(values,i)?
+        let pair = array_at(records,slot(attached,i)?)?
+        let promise = field(linked(records,slot(pair,0)?,"PromiseObj")?,"f")
+        let target = field(linked(records,slot(pair,1)?,"Object")?,"e")
+        let done = slots[i].request == ""
+        if pair.len() != 2 || target.len() != 8 || slot(target,1)?.as_str() != .Some("combinator") ||
+            slot(target,3)? != join || slot(target,5)?.as_u64() != .Some(i) ||
+            slot(target,7)? != std.json.Value.Bool(done) || slots[i].failure != "" { fail incompatible() }
+        if !done {
+            if result.encode() != "[\"u\"]" || slot(promise,0)?.as_str() != .Some("pending") ||
+                slot(array_at(records,slot(promise,2)?)?,0)? != slot(pair,1)? { fail incompatible() }
+            continue
+        }
+        let outcome = field(linked(records,result,"Obj")?,"o")
+        if outcome.len() != 6 || member_name(strings,slot(outcome,0)?)? != "status" ||
+            slot(outcome,1)?.as_str() != .Some("fulfilled") || member_name(strings,slot(outcome,3)?)? != "value" ||
+            slot(promise,0)?.as_str() != .Some("fulfilled") || slot(promise,1)? != slot(outcome,4)? ||
+            imported_value(records,strings,slot(outcome,4)?,0,mut budget)? != slots[i].result { fail incompatible() }
+    }
+}
+
+// Run only the existing pure batch evaluators, against answers that already
+// settled before the snapshot. No host channel, journal append or step callback.
+priv fn import_batch(mut state: Continuation, item: std.json.Value, id: str, answers: Map<str,str>,
+    indices: Vec<u64>, mut at: u64, mut gaps: u64, saved: SavedCalls, records: std.json.Value,
+    strings: std.json.Value, mut budget: u64) -> str needs { Nesting, std.sys.Clock } fails { Failure } {
+    let pipeline = text(item,"op") == "pipeline"
+    let tasks = field(item,"args")
+    let depth: u64 = 0
+    for i in 0..tasks.len() {
+        let op = text(slot(tasks,i)?,"op")
+        if op == "value" && pipeline { continue }
+        if op != "agent" && op != "ask" { fail incompatible() }
+        depth += 1
+    }
+    let prior = state.seq
+    let first = indices[at]
+    if first == 0 { fail incompatible() }
+    state.seq = first-1
+    let changes: Vec<str> = []
+    let result = try {
+        if pipeline { pipeline_batch(mut state,item,id,answers,mut changes,mut budget)? }
+        else { parallel_batch(mut state,item,id,answers,mut changes,mut budget)? }
+    } catch {
+        Failure.Channel => fail .Channel,
+        Failure.Reject(reason) => {
+            // Rejecting the source list issues no call. A handler resumes
+            // from the host position before the batch.
+            state.seq = prior
+            fail .Reject(move reason)
+        },
+    }
+    if !changes.is_empty() || state.seq > saved.seq { fail incompatible() }
+    if state.seq == first-1 {
+        if state.pending != "" { fail incompatible() }
+        state.seq = prior
+        return move result
+    }
+    if first-1 < prior || first-1-prior > gaps || (first-1-prior)%2 != 0 { fail incompatible() }
+    gaps = 0
+    for i in 0..(state.seq-(first-1))/2 {
+        if at >= indices.len() || indices[at] != first+i*2 { fail incompatible() }
+        at += 1
+    }
+    if state.pending == "" {
+        // A joined multi-stage pipeline no longer records the lane IDs of
+        // intermediate calls. Do not guess which racing lane settled first.
+        if pipeline && depth > 1 { fail incompatible() }
+        return move result
+    }
+    if state.seq != saved.seq || at != indices.len() || result != list(saved.calls) ||
+        saved.tasks.is_null() || saved.lanes != (if pipeline { saved.calls.len() } else { 0 }) {
+        fail incompatible()
+    }
+    let pipe = Pipeline { original:[], stages:[], slots:[], waiting:[] }
+    if pipeline {
+        pipe = std.json.decode<Pipeline>(state.pending) ?? fail incompatible()
+        if depth > 1 {
+            // Only a still-open second stage has an unambiguous registration.
+            if depth > 2 || pipe.waiting.len() != pipe.slots.len() { fail incompatible() }
+        }
+    } else {
+        pipe.slots = std.json.decode<Vec<BatchSlot>>(state.pending) ?? fail incompatible()
+        for i in 0..pipe.slots.len() {
+            if pipe.slots[i].request != "" { pipe.waiting.push(i) }
+        }
+    }
+    if pipe.waiting.len() != saved.calls.len() || saved.tasks.len() != pipe.slots.len() { fail incompatible() }
+    let scratch = state.clone()
+    let join = std.json.Value.Null
+    for i in 0..pipe.waiting.len() {
+        let lane = pipe.waiting[i]
+        let link = slot(reaction(records,saved.links[i],"settle")?,3)?
+        if pipeline {
+            let input = lane_input(mut scratch,tasks,pipe,lane,answers,id,first,mut budget)?
+            link = lane_target(records,strings,link,slot(saved.tasks,lane)?,lane,pipe.stages[lane],
+                tasks.len(),pipe.original[lane],input,mut budget)?
+        }
+        let target = slot(reaction(records,link,"settle")?,3)?
+        let callback = reaction(records,target,"combinator")?
+        if callback.len() != 8 || slot(callback,5)?.as_u64() != .Some(lane) ||
+            slot(callback,7)? != std.json.Value.Bool(false) { fail incompatible() }
+        let current = slot(callback,3)?
+        if i != 0 && current != join { fail incompatible() }
+        join = move current
+    }
+    verify_join(records,strings,join,pipe.slots,saved.calls.len(),mut budget)?
+    ""
+}

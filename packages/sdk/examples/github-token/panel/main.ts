@@ -1,7 +1,7 @@
 import { connectHost } from '@openchamber/sdk';
 import { applyHostReady, mountBadge, mountButton, mountEmpty, mountList, mountSearchField, mountSelect } from '@openchamber/sdk/ui';
 import { z } from 'zod';
-import { card, codeSample, createExample, element, feedback, metrics, paragraph, row } from '../../shared.ts';
+import { card, codeSample, confirmOn, createExample, element, feedback, metrics, paragraph, row } from '../../shared.ts';
 
 const repositorySchema = z.object({ full_name: z.string(), html_url: z.string().url(), description: z.string().nullable(), stargazers_count: z.number(), private: z.boolean(), language: z.string().nullable().optional(), updated_at: z.string().optional(), default_branch: z.string().optional() });
 type Repository = z.infer<typeof repositorySchema>;
@@ -47,7 +47,7 @@ host.onReady((context) => {
   const browse = mountButton(actions, { label: 'Open on GitHub', disabled: true, onClick: () => { const repo = current(); if (repo) void notice.run(() => host.openUrl(repo.html_url)); } });
   const compose = mountButton(actions, { label: 'Add context to chat', variant: 'outline', disabled: true, onClick: () => { const repo = current(); if (repo) void notice.run(async () => {
     await host.compose({ text: `${sample ? 'Sample repository' : 'Repository'}: ${repo.full_name}\n${repo.description ?? ''}\n${repo.html_url}\nDefault branch: ${repo.default_branch ?? 'unknown'}`, mode: 'append' });
-    notice.show('Context added', 'Review the draft in your chat before sending.', 'success');
+    notice.clear(); confirmOn(compose, 'Context added to your chat draft');
   }); } });
   codeSample(detail, 'const result = await host.request({\n  method: "GET", path: "/user/repos",\n  query: { per_page: "30", sort: "updated" },\n});\n// The host attaches the credential.');
   const paint = () => {
@@ -70,7 +70,7 @@ host.onReady((context) => {
     if (!connection.connected) return;
     const owner = ++generation; sample = false; refreshButton.update({ loading: true }); loadMore.update({ loading: true });
     try {
-      const response = await host.request({ method: 'GET', path: '/user/repos', query: { per_page: '30', page: String(nextPage), sort: 'updated', visibility: ['all', 'public', 'private'].includes(scope) ? scope : 'all' } });
+      const response = await host.request({ method: 'GET', path: '/user/repos', query: { per_page: '30', page: String(nextPage), sort: 'updated', visibility: scope } });
       if (owner !== generation) return;
       if (response.status !== 200) throw new Error(`GitHub returned HTTP ${response.status}. Check the token and repository access, then refresh.`);
       const next = z.array(repositorySchema).parse(JSON.parse(response.body));

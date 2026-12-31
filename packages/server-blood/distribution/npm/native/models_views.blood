@@ -1,0 +1,33 @@
+namespace core
+
+pub fn md_resource(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.string(match c.text(c.arg(0))? {
+        "provider" => "providers",
+        "model" => "models",
+        "model/default" => "defaultModel",
+        _ => "provider",
+    })?
+}
+pub fn md_filter_options(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !md_yes(c, c.arg(1))? { return c.arg(0) }
+    let out = md_copy(c, c.arg(0))?
+    for key in md_keys(c, out)? {
+        if md_yes(c, c.method(c.arg(1), "has", [c.string(key)?])?)? { md_del(c, out, key)? }
+    }
+    out
+}
+pub fn md_config_gate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let get = core.napi.js_is(c.env, c.arg(0), "GET")?
+    if !get && !core.napi.js_is(c.env, c.arg(0), "HEAD")? { return c.number(0.0)? }
+    let segments = md_apply(c, c.arg(3), [c.arg(1)])?
+    let malformed = md_eq(c, segments, c.null())?
+    if malformed {
+        if !md_yes(c, c.method(c.arg(5), "test", [c.arg(1)])?)? { return c.number(0.0)? }
+    } else {
+        let parts = md_rows(c, segments)?
+        if parts.len() != 2 || !core.napi.js_is(c.env, md_lower(c, parts[0])?, "api")? || !core.napi.js_is(c.env, md_lower(c, parts[1])?, "config")? { return c.number(0.0)? }
+    }
+    if md_yes(c, c.arg(2))? { return c.number(403.0)? }
+    if !get || !md_yes(c, md_apply(c, c.arg(4), [])?)? { return c.number(0.0)? }
+    c.number(if malformed { 400.0 } else { 200.0 })?
+}

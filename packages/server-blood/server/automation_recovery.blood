@@ -1,0 +1,75 @@
+namespace server
+
+priv layer DeliveryLease(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta): AutomationLease
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    fn current() -> bool { automation_live(config,pages,meta) }
+    fn signed_delivery() -> bool { true }
+}
+
+// Only installed after managed readiness, before any worker can take a request.
+priv layer StartupLease(config: Access, children: std.sync.Mutex<Vec<ocprocess.Child>>): AutomationLease
+    needs { std.sys.Fs, std.os.Libc, occapabilities.Idna } {
+    fn current() -> bool {
+        alive(children) && automation_owner(config) && valid_profile(config) &&
+            refusal(config,config.root,false).is_none() && automation_enabled(config)
+    }
+    fn signed_delivery() -> bool { false }
+}
+
+priv fn automation_ready(config: Access, children: std.sync.Mutex<Vec<ocprocess.Child>>)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, AutomationVM } {
+    provide { StartupLease(config,children), ClockVM } { automation_recover(config) }
+}
+
+priv fn automation_recover(config: Access)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ClockScript, AutomationLease } {
+    if !automation_owner(config) || !valid_profile(config) || automation_blocked(config) { return }
+    let journal = private_directory("${config.profile.path}/workflow-runs-native")
+    if journal.path == "" || !AutomationLease.current() { return }
+    let pinned = ocdirlock.pin(config.profile.path) ?? return
+    let held = ocdirlock.hold(move pinned,false) ?? return
+    defer held.close_quiet()
+    let stat = held.dir.borrow().fstat() ?? return
+    if std.sys.stat_dev(stat) != config.profile.dev || std.sys.stat_ino(stat) != config.profile.inode ||
+        private_directory(journal.path) != journal { return }
+    let runs = std.os.DirFd.open_dir(journal.path) ?? return
+    defer runs.close_quiet()
+    let entries = std.sys.Fs.list(journal.path) ?? return
+    for entry in entries {
+        if !entry.name.starts_with("wf_") || !entry.name.ends_with(".json") || entry.name.len() != 40 { continue }
+        let id = entry.name[0..35]
+        if !safe_id(id) || (result_raw(runs,"$id.claim") ?? "invalid") != "" { continue }
+        automation_resume(config,runs,id)
+    }
+}
+
+priv fn automation_resume(config: Access, runs: std.os.DirFd, id: str)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ClockScript, AutomationLease } {
+    let generation = result_raw(runs,"$id.generation") ?? return
+    if !generation.starts_with("v2:") { return }
+    let raw = result_raw(runs,"$id.json") ?? return
+    let row = std.json.Value.parse(raw) ?? return
+    let name = field_text(row,"saved")
+    let delivery = field_text(row,"delivery_id")
+    if field_text(row,"id") != id || field_text(row,"directory") != config.root || field_text(row,"owner") != "" ||
+        field_text(row,"state") != "running" || (row.get("read_only") ?? .Null).as_bool().is_none() ||
+        delivery == "" || !automation_name(name) { return }
+    let file = AutomationFile { directory: config.root.clone(), name: name.clone(), fingerprint: "", catalog: .Null }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return
+    defer dir.close_quiet()
+    if !writer_dir(config,dir) { return }
+    let hook = automation_row(result_raw(dir,"workflow-webhooks.json") ?? return,"hooks",file) ?? return
+    let rule = automation_row(result_raw(dir,"workflow-triggers.json") ?? return,"workflows",file) ?? return
+    let source = automation_script(config,name) ?? return
+    if field_text(hook,"id") == "" || !automation_direct_rule(rule) || source != field_text(row,"script") ||
+        field_text(rule,"approved") != std.enc.hex_32(std.crypto.sha256(source)) ||
+        !AutomationLease.current() || automation_blocked(config) { return }
+    let grant = ocflow.Scope { caller: "host", session: "", directory: config.root.clone(), allowed: true,
+        enabled: true, policy: true, auto: "never", lead: false, worker: false, now: machine_time(),
+        fresh: id.clone(), message: "", saved_name: move name, source: move source,
+        catalog: "[]", approvals: [], machines: [], trusted: true, delivery_id: move delivery }
+    if !std.crypto.ct_eq(generation,automation_seal(config,hook,grant,std.enc.hex_32(std.crypto.sha256(raw)))) { return }
+    let slot = ocflow.trigger_slot(config.profile.path,grant) ?? return
+    if slot.pending != id || slot.id != id || slot.notification == "" { return }
+    let _ = automation_consume(config,grant,id,slot.notification)
+}

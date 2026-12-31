@@ -1,0 +1,108 @@
+namespace core
+
+priv fn squad_has_phase(c: Call, task: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    pool_number(c, task, "phaseIndex")? + 1.0 < pool_number(c, c.get(task, "phases")?, "length")?
+}
+
+priv fn squad_line(c: Call, mut lines: Vec<str>, value: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if squad_truth(c, value)? { lines.push(c.text(value)?) }
+}
+
+priv fn squad_worker_review(c: Call, pool: u64, task: u64, mut lines: Vec<str>) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if dispatch_flag(c, task, "verifies")? || dispatch_flag(c, task, "replyTo")? { return }
+    let check = pool_verifier(c, c.get(pool, "tasks")?, c.get(task, "key")?)?
+    if squad_truth(c, check)? { lines.push("Your result is checked by task ${squad_key(c, check)?}, which starts only after you report done. That check is the review of your work: do not ask for another.") }
+    else if dispatch_flag(c, task, "requireAcceptance")? { lines.push("The owner judges your result before it counts. Report done with your verdict and wait for nothing.") }
+    else { lines.push("If finished changes count only after the owner acts, such as arranging a review, ask for it with state needs-decision and question. Do not report them as partial.") }
+}
+
+priv fn squad_worker_prompt(c: Call, pool: u64, task: u64, profile: u64, facts: u64, fence: u64, resumed: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let lines: Vec<str> = []
+    let api = c.arg(0)
+    if resumed && pool_is(c, task, "providerRetry", "resume")? {
+        lines.push(squad_read(c, api, "resumeStep")?)
+        squad_line(c, mut lines, squad_port(c, "messagePrompt", [pool, task])?)?
+        squad_line(c, mut lines, squad_port(c, "artifactPrompt", [fence])?)?
+        return c.string(std.text.join(lines, "\n"))?
+    }
+    if squad_same(c, task, squad_manager(c, pool)?)? {
+        squad_remove(c, pool, "changedInstructions")?
+        lines.push(c.text(squad_port(c, "coordinatorPrompt", [pool, task, c.boolean(resumed)])?)?)
+        squad_line(c, mut lines, c.get(profile, "instructions")?)?
+        squad_line(c, mut lines, squad_port(c, "messagePrompt", [pool, task])?)?
+        squad_line(c, mut lines, c.get(task, "continuation")?)?
+        return c.string(std.text.join(lines, "\n"))?
+    }
+    let managed = dispatch_flag(c, pool, "requests")?
+    let title = squad_read(c, api, "titleInstruction")?
+    let help = squad_read(c, api, "helpPrefix")?
+    lines.push(if managed { squad_read(c, api, "memberInstructions")? } else { "You are a squad worker, and this assignment is yours to finish. Decide what it leaves open the way its outcome points, and name each choice that matters in your report. Keep a question for a real fork: a choice the owner would judge differently from you, or one the assignment says is not yours; it goes to the owner, never the user. Do not launch subagents, sessions, leads, squads or workflows. Tell the owner in your report when repository rules require a review. The owner arranges that review once." })
+    if dispatch_flag(c, pool, "authority")? { lines.push("Squad authority: ${squad_read(c, pool, "authority")?}") }
+    if !managed { for row in squad_rows(c, c.get(pool, "instructions")?)? { squad_line(c, mut lines, row)? } }
+    lines.push("Call openchamber_report directly with summary. When the work is finished: done with evidence and outcome pass, fail (negative finding) or partial. A command you leave running on purpose (a server or an emulator others will use) is named in the summary. Technical failure: failed without outcome. For decisions use needs-decision and question or help:{task,title,reason}. $title On older machines use question:\"$help task\" and summary for the reason.")
+    lines.push("If you cannot go on until someone gives you something (a build from a teammate, a path, a decision that is not yours), report state:\"waiting\" with a summary of exactly what you need and from whom, and end your turn. You are resumed when a message for you arrives or the task you named in waitingOn finishes. Do not start watchers or poll files to wait.")
+    if !managed {
+        if dispatch_flag(c, task, "replyTo")? { lines.push("This is a read-only reply. Answer from the prior result. Ask only the owner for any additional work. Do not assign tasks or target another role.") }
+        else { lines.push("In the final report add knowledge as facts and put what landed, status, unchecked work and commit messages in summary or evidence. Add planned tasks as [{key,title,brief,role,dependsOn,acceptance}]. $title Use unique keys. For synthesis set dependsOn:[\"audit\"] and dependencyConditions:{audit:\"result\"} to include negative conclusions. Missing conditions require acceptance. Use target only for a planned role question. Neither tasks nor target belongs in a help request.") }
+    }
+    squad_worker_review(c, pool, task, mut lines)?
+    if dispatch_flag(c, task, "verifies")? { lines.push("Independently verify ${squad_read(c, task, "verifies")?}. Require direct evidence for pass. Give reproducible findings for fail.") }
+    if dispatch_flag(c, task, "phases")? {
+        let phase = core.napi.js_at(c.env, c.get(task, "phases")?, pool_number(c, task, "phaseIndex")?.to_u32())?
+        if squad_truth(c, phase)? {
+            let end = if squad_has_phase(c, task)? { "Report outcome ready with evidence when this phase ends. The scheduler starts the next phase." } else { "This is the final phase." }
+            lines.push("Only perform phase ${squad_read(c, phase, "name")?}: ${squad_read(c, phase, "brief")?}. $end")
+        }
+    }
+    if dispatch_flag(c, task, "reason")? { lines.push("Reason for this attempt: ${squad_read(c, task, "reason")?}") }
+    if dispatch_flag(c, task, "followUp")? {
+        let row = squad_assign(c, c.object()?, c.get(task, "followUp")?)?
+        c.set(row, "finding", c.get(task, "linkedFinding")?)?
+        lines.push("Finding to address: ${c.text(squad_json(c, row)?)?}")
+    }
+    squad_line(c, mut lines, squad_port(c, "messagePrompt", [pool, task])?)?
+    squad_line(c, mut lines, squad_port(c, "artifactPrompt", [fence])?)?
+    lines.push("Goal: ${squad_read(c, pool, "goal")?}")
+    lines.push("Role: ${squad_read(c, profile, "name")?}. ${squad_fallback(c, profile, "instructions", "")?}")
+    if !managed {
+        let roles: Vec<str> = []
+        let tasks: Vec<str> = []
+        for role in squad_rows(c, c.get(pool, "roles")?)? { roles.push(squad_read(c, role, "name")?) }
+        for item in squad_items(c, pool)? { tasks.push(squad_key(c, item)?) }
+        lines.push("Available roles: ${std.text.join(roles, ", ")}. Existing keys: ${std.text.join(tasks, ", ")}")
+    }
+    lines.push("Task ${squad_key(c, task)?}: ${squad_read(c, task, "brief")?}")
+    if dispatch_flag(c, task, "authority")? { lines.push("You decide: ${squad_read(c, task, "authority")?}") }
+    if dispatch_flag(c, task, "acceptance")? { lines.push("Acceptance: ${squad_read(c, task, "acceptance")?}") }
+    if dispatch_flag(c, task, "answer")? { lines.push("Owner answer: ${squad_read(c, task, "answer")?}") }
+    if squad_nonempty(c, task, "dependsOn")? || dispatch_flag(c, task, "verifies")? || dispatch_flag(c, task, "replyTo")? { squad_line(c, mut lines, squad_port(c, "taskInputs", [pool, task])?)? }
+    if squad_nonempty(c, facts, "facts")? { lines.push("Shared facts: ${c.text(squad_json(c, facts)?)?}") }
+    squad_line(c, mut lines, c.get(task, "continuation")?)?
+    c.string(std.text.join(lines, "\n"))?
+}
+
+pub fn squad_claim(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.arg(1)
+    let iter = squad_port(c, "eligibleTasks", [pool, c.arg(2), c.arg(4)])?
+    let value = c.get(c.method(iter, "next", [])?, "value")?
+    if !squad_truth(c, value)? { return c.undefined() }
+    let task = c.get(value, "item")?
+    let profile = c.get(value, "profile")?
+    let facts = if squad_truth(c, c.arg(3))? { c.call(c.arg(3), c.undefined(), [])? } else { squad_obj(c, ["facts", "newest", "omitted"], [squad_array(c)?, c.number(0.0)?, c.number(0.0)?])? }
+    let fence = squad_port(c, "randomUUID", [])?
+    let binding = squad_port(c, "resumeWorker", [pool, task, profile])?
+    if squad_truth(c, squad_pending_request(c, pool)?)? && squad_same(c, task, squad_manager(c, pool)?)? { let _ = squad_port(c, "beginPass", [pool, task])? }
+    else if !dispatch_flag(c, task, "replyTo")? { squad_progress(c, pool)? }
+    let attempt = squad_assign(c, squad_obj(c, ["fence", "profile"], [fence, profile])?, binding)?
+    c.set(attempt, "knowledgeAfter", c.get(facts, "newest")?)?
+    c.set(attempt, "prompt", squad_worker_prompt(c, pool, task, profile, facts, fence, dispatch_flag(c, binding, "sessionId")?)?)?
+    c.set(attempt, "admitted", c.boolean(false))?
+    c.set(attempt, "claimedAt", squad_now(c)?)?
+    c.set(task, "attempt", attempt)?
+    if dispatch_flag(c, squad_history(c, task)?, "requestedHelp")? { squad_remove(c, task, "answer")? }
+    squad_remove(c, task, "continueAfterQuestion")?
+    squad_set_text(c, task, "state", "running")?
+    if !squad_has(c, task, "startedAt")? { c.set(task, "startedAt", c.get(attempt, "claimedAt")?)? }
+    squad_put(c, task, "attempts", pool_number(c, task, "attempts")? + 1.0)?
+    task
+}

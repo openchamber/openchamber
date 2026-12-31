@@ -1,0 +1,42 @@
+namespace core
+
+// The command name can hold spaces and brackets, so fields count from its last bracket.
+priv fn self_update_fields(stat: str) -> Vec<str> {
+    let end = stat.len()
+    while end > 0 && stat.byte(end - 1) != ')' { end -= 1 }
+    if end == 0 || end + 1 > stat.len() { return [] }
+    let rest = stat[end + 1..stat.len()].clone()
+    rest.split(" ")
+}
+
+pub fn self_update_start(stat: str) -> str {
+    self_update_fields(stat).get_cloned(19) ?? ""
+}
+
+pub fn self_update_process(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let fields = self_update_fields(c.text(c.arg(0))?)
+    if fields.len() < 5 || fields[0].is_empty() || fields[1].is_empty() || fields[4].is_empty() {
+        return c.cfg_error("Incomplete process state")?
+    }
+    let parent = c.call(c.cg("Number")?, c.undefined(), [c.string(fields[1])?])?
+    c.co(["parent", "terminal", "exited"], [parent, c.boolean(fields[4] != "0"), c.boolean(fields[0] == "Z" || fields[0] == "X")])?
+}
+
+// A finished shell still listed cannot be told apart from one about to run.
+pub fn self_update_shells(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    if !core.napi.js_is_array(c.env, rows)? { return c.string("unknown")? }
+    let shells = c.cfg_rows(rows)?
+    for shell in shells { if c.cis(c.get(shell, "status")?, "running")? { return c.string("busy")? } }
+    c.string(if shells.is_empty() { "idle" } else { "unknown" })?
+}
+
+pub fn self_update_shell_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.cis(c.arg(0), "idle")? { return c.null() }
+    let (code, error) = if c.cis(c.arg(0), "busy")? {
+        ("UPDATE_SHELL_BUSY", "A shell command is running. Let it finish or stop it, then retry the update.")
+    } else {
+        ("UPDATE_SHELL_UNKNOWN", "Could not check for running shell commands. Check the OpenCode connection and retry the update.")
+    }
+    c.co(["code", "error"], [c.string(code)?, c.string(error)?])?
+}

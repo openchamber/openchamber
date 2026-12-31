@@ -1,0 +1,132 @@
+namespace server
+
+// Only the Schedule writer supplies the action, scope and snapshot. The
+// portable identity belongs to the project registry, never the incoming key.
+priv struct SyncTaskChange {
+    candidate: ocschedule.Project,
+    effect: ocschedule.Effect,
+}
+
+priv fn sync_task_fields(value: std.json.Value, allowed: str) -> Option<std.json.Value> {
+    let .Object { keys, .. } = value else { return .None }
+    let out = std.json.object()
+    let count: u64 = 0
+    for key in allowed.split(" ") {
+        if value.get_view(key) is .Some(field) {
+            out.push(key,field.to_owned())
+            count += 1
+        }
+    }
+    if count != keys.len() { return .None }
+    .Some(out.finish())
+}
+
+priv fn sync_task_item(row: std.json.Value, device: str) -> Option<std.json.Value> {
+    let active = row.get_view("enabled")?.as_bool()?
+    let owner = row.get("runsOn") ?? (if active { std.json.Value.Str(device.clone()) } else { .Null })
+    let shared = (row.get("syncEnabled") ?? .Bool(active)).as_bool()?
+    if active && (!shared || owner != .Str(device.clone())) { return .None }
+    if !owner.is_null() {
+        let id = owner.as_str()?
+        if id.len() < 16 || id.len() > 64 { return .None }
+        for c in id.chars() {
+            if !(c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 ||
+                c == 95 || c == 45) { return .None }
+        }
+    } else if shared { return .None }
+    for key in ["takenOver","loopFile","runInWorktree","baseBranch","cleanupWorktree"] {
+        if row.get_view(key).is_some() { return .None }
+    }
+    let execution = sync_task_fields(row.get_view("execution")?,"agent modelID prompt providerID useDefaults variant")?
+    let schedule = sync_task_fields(row.get_view("schedule")?,"cron date kind time times timezone weekdays")?
+    let body = std.json.object()
+    body.push("enabled",.Bool(shared))
+    body.push("execution",execution)
+    body.push("id",row.get("id") ?? return .None)
+    body.push("name",row.get("name") ?? return .None)
+    body.push("runsOn",owner)
+    body.push("schedule",schedule)
+    let item = std.json.object()
+    item.push("body",.Str(std.enc.base64_str(std.bytes.of_str(body.finish().encode()),.Standard)))
+    item.push("contentType",.Str("application/json"))
+    item.push("meta",std.json.object().finish())
+    .Some(item.finish())
+}
+
+// As on web, only the definition is portable. Whether a task is waiting for its
+// time, has a run or ran before stays on this computer and hides nothing.
+priv fn sync_task_listing(p: ocschedule.Project, scope: ocschedule.Scope, ctx: ocschedule.Context,
+    identity: str) -> Option<std.json.Value> {
+    if scope.access.caller != .Human || scope.access.owner != scope.owner || !p.authorized(scope) ||
+        !identity.starts_with("git_") || identity.len() != 36 || !ctx.loops.is_empty() || !p.supported(ctx) { return .None }
+    for c in identity[4..36].chars() {
+        if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { return .None }
+    }
+    let rows = p.config.get("scheduledTasks") ?? (std.json.Value.parse("[]") ?? return .None)
+    if !rows.is_array() { return .None }
+    let out = std.json.object()
+    let seen: Vec<str> = []
+    for i in 0..rows.len() {
+        let row = rows.at_view(i)?
+        if row.get_view("targetSessionId") is .Some(local) {
+            let session = local.as_str()?
+            if !session.starts_with("ses_") || session.len() <= 4 || session.len() > 128 { return .None }
+            let execution = row.get_view("execution")?
+            for key in ["providerID","modelID"] {
+                if execution.get_view(key)?.as_str()?.trim().is_empty() { return .None }
+            }
+        }
+        let id = row.get_view("id")?.as_str()?
+        if id.is_empty() || id.len() > 200 || id.starts_with("loop:") || seen.contains(id) { return .None }
+        for c in id.chars() {
+            if !(c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 ||
+                c == 95 || c == 45 || c == 46 || c == 58) { return .None }
+        }
+        seen.push(id.clone())
+        out.push("$identity/$id",sync_task_item(row,ctx.sync_device)?)
+    }
+    .Some(out.finish())
+}
+
+// One operation per resource-specific grant. The owner revalidates the
+// lease and commits this candidate against the same snapshot under config.lock.
+priv fn sync_task_change(base: ocprojectstore.Snapshot, scope: ocschedule.Scope, ctx: ocschedule.Context,
+    identity: str, action: str, key: str, expected: std.json.Value, item: std.json.Value) -> Option<SyncTaskChange> {
+    if !base.loops.is_empty() { return .None }
+    let listing = sync_task_listing(base.project,scope,ctx,identity)?
+    let parts = key.split("/")
+    if parts.len() != 2 || parts[0] != identity || parts[1].is_empty() ||
+        (listing.get(key) ?? .Null) != expected { return .None }
+    let id = parts[1]
+    // Its message may have been sent. The transport holds the change back
+    // until the run ends.
+    if base.project.config.get_view("nativeScheduleClaims") is .Some(claims) {
+        if claims.get_view(id).is_some() { return .None }
+    }
+    let candidate = base.project.clone()
+    let step = if item.is_null() {
+        if action != "schedule.delete" || expected.is_null() { return .None }
+        candidate.import_definition(scope,ctx,id,.Null)
+    } else {
+        let required = if expected.is_null() { "schedule.create" } else { "schedule.update" }
+        if action != required { return .None }
+        let body = item.get_view("body")?.as_str()?
+        if body.len() > 131072 { return .None }
+        let bytes = std.enc.base64_decode_vec(body,.Standard) ?? return .None
+        let task = std.json.Value.parse_bytes(bytes) ?? return .None
+        if task.get_view("id")?.as_str()? != id { return .None }
+        candidate.import_definition(scope,ctx,id,task)
+    }
+    if step.reply.status != 200 || !step.events.is_empty() { return .None }
+    if item.is_null() {
+        let .Cancel(target) = step.effect else { return .None }
+        if target.project != candidate.id || target.id != id { return .None }
+    } else if step.effect is .Cancel(target) {
+        // Pausing a task that has a session. No run of it is claimed, and the
+        // owner commits only while the queue holds none.
+        if target.project != candidate.id || target.id != id { return .None }
+    } else if !(step.effect is .None) { return .None }
+    let after = sync_task_listing(candidate,scope,ctx,identity)?
+    if (after.get(key) ?? .Null) != item || !base.project.storage_change(candidate,step.effect,ctx) { return .None }
+    .Some(SyncTaskChange { candidate, effect: step.effect.clone() })
+}

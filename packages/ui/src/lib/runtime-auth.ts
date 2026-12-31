@@ -1,4 +1,5 @@
 import { getActiveRelayTunnel } from '@/lib/relay/runtime-tunnel';
+import { confirmRuntimeServer, expectedRuntimeServer, expectRuntimeServer, isOtherRuntimeServer, isRuntimeServerConfirmed } from '@/lib/runtime-server-identity';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { z } from 'zod';
 
@@ -9,7 +10,6 @@ type RuntimeAuthCredential =
 type RuntimeAuthCredentialProvider = () => RuntimeAuthCredential | Promise<RuntimeAuthCredential>;
 
 type RuntimeUrlAuthFlight = {
-  id: number;
   abort: AbortController;
   waiting: number;
   abandoned: boolean;
@@ -67,6 +67,7 @@ const runtimeWindowBootstrapSchema = z.object({
   clientToken: z.string().optional(),
   requestHeaders: z.record(z.string(), z.string()).optional(),
   relayHostId: z.string().optional(),
+  serverId: z.string().optional(),
 });
 
 type RuntimeWindowBootstrap = z.infer<typeof runtimeWindowBootstrapSchema>;
@@ -113,6 +114,7 @@ const readInjectedRuntimeSnapshot = () => {
       apiBaseUrl: relayHostId ? '' : (bootstrap.apiBaseUrl?.trim() || ''),
       clientToken: relayHostId ? '' : normalizeBearerToken(bootstrap.clientToken),
       requestHeaders: relayHostId ? {} : sanitizeRuntimeExtraHeaders(bootstrap.requestHeaders),
+      serverId: relayHostId ? '' : (bootstrap.serverId?.trim() || ''),
     };
   }
   const relayHostId = data.__OPENCHAMBER_RELAY_HOST_ID__?.trim() || '';
@@ -121,6 +123,7 @@ const readInjectedRuntimeSnapshot = () => {
     apiBaseUrl: relayHostId ? '' : (data.__OPENCHAMBER_API_BASE_URL__?.trim() || ''),
     clientToken: relayHostId ? '' : normalizeBearerToken(data.__OPENCHAMBER_CLIENT_TOKEN__),
     requestHeaders: relayHostId ? {} : sanitizeRuntimeExtraHeaders(data.__OPENCHAMBER_RUNTIME_HEADERS__),
+    serverId: '',
   };
 };
 
@@ -130,7 +133,20 @@ const readInjectedBearerToken = (): string => readInjectedRuntimeSnapshot()?.cli
 
 const readInjectedExtraHeaders = (): Record<string, string> => readInjectedRuntimeSnapshot()?.requestHeaders ?? {};
 
-const readInjectedApiBaseUrl = (): string => readInjectedRuntimeApiBaseUrl();
+const expectInjectedServer = (): void => {
+  if (switchedApiBaseUrl !== undefined) return;
+  const injected = readInjectedRuntimeSnapshot();
+  const serverId = injected?.serverId ?? '';
+  if ((expectedRuntimeServer()?.serverId ?? '') !== serverId) expectRuntimeServer(injected?.apiBaseUrl ?? '', serverId, injected?.requestHeaders);
+};
+
+const mayCarryLogin = (): true | Promise<boolean> => {
+  if (getActiveRelayTunnel()) return true;
+  expectInjectedServer();
+  return expectedRuntimeServer() ? confirmRuntimeServer() : true;
+};
+
+const isLoginWithheld = (): boolean => isOtherRuntimeServer() && !getActiveRelayTunnel();
 
 export const isRuntimeRelayPending = (): boolean => {
   if (getActiveRelayTunnel()) return false;
@@ -212,10 +228,12 @@ export const setRuntimeAuthEndpoint = (options: {
   requestHeaders?: Record<string, string> | null;
   runtimeChanged: boolean;
   relayPending?: boolean;
+  serverId?: string | null;
 }): void => {
   const previousGuestRequests = options.runtimeChanged ? guestUrlAuthRequests : null;
   if (previousGuestRequests) guestUrlAuthRequests = new AbortController();
   switchedApiBaseUrl = options.apiBaseUrl;
+  expectRuntimeServer(options.apiBaseUrl, options.serverId, sanitizeRuntimeExtraHeaders(options.requestHeaders));
   if (options.relayPending !== undefined) {
     runtimeRelayPending = options.relayPending;
   } else if (options.apiBaseUrl.trim()) {
@@ -227,6 +245,7 @@ export const setRuntimeAuthEndpoint = (options: {
 };
 
 export const getRuntimeExtraHeadersSync = (): Record<string, string> => {
+  if (isLoginWithheld()) return {};
   if (switchedApiBaseUrl !== undefined || Object.keys(runtimeExtraHeaders).length > 0) return runtimeExtraHeaders;
   return readInjectedExtraHeaders();
 };
@@ -281,7 +300,9 @@ const readValidLocalRuntimeUrlAuthTokenSync = (localOrigin: string): string => {
 };
 
 export const getRuntimeUrlAuthTokenSync = (): string => {
-  const token = readValidRuntimeUrlAuthTokenSync();
+  if (!getActiveRelayTunnel()) expectInjectedServer();
+  const mayUse = getActiveRelayTunnel() || isRuntimeServerConfirmed();
+  const token = mayUse ? readValidRuntimeUrlAuthTokenSync() : '';
   if (!token && (getRuntimeBearerTokenSync() || typeof window !== 'undefined')) {
     void refreshRuntimeUrlAuthToken().catch(() => {});
   }
@@ -421,6 +442,9 @@ const postUrlAuthTokenMint = async (
   const ownsDeadline = !existingDeadline;
   try {
     if (deadline.signal.aborted) throw deadline.toError();
+    if (!await awaitWithAbortSignal(Promise.resolve(mayCarryLogin()), deadline.signal, deadline.toError)) {
+      throw new Error('Another machine answers at the saved address');
+    }
     const credential = await awaitWithAbortSignal(
       getRuntimeAuthCredential(),
       deadline.signal,
@@ -443,7 +467,7 @@ const postUrlAuthTokenMint = async (
       throw new Error('Relay runtime is not connected');
     }
     const suppliedBase = typeof apiBaseUrl === 'string' ? apiBaseUrl.trim() : '';
-    const base = switchedApiBaseUrl ?? (suppliedBase || readInjectedApiBaseUrl());
+    const base = switchedApiBaseUrl ?? (suppliedBase || readInjectedRuntimeApiBaseUrl());
     const response = relay
       ? await awaitWithAbortSignal(
           relay.fetch(route, { method: 'POST', headers, signal: deadline.signal }),
@@ -497,7 +521,6 @@ const startRuntimeUrlAuthFlight = (apiBaseUrl?: string | null): RuntimeUrlAuthFl
   const flightId = ++runtimeUrlAuthFlightId;
   const flightAbort = new AbortController();
   const flight: RuntimeUrlAuthFlight = {
-    id: flightId,
     abort: flightAbort,
     waiting: 0,
     abandoned: false,
@@ -628,8 +651,9 @@ export const refreshRuntimeUrlAuthToken = async (
   if (callerSignal?.aborted) {
     throw createCallerAbortError();
   }
-  const existing = readValidRuntimeUrlAuthTokenSync();
+  const existing = await mayCarryLogin() ? readValidRuntimeUrlAuthTokenSync() : '';
   if (existing) return existing;
+  if (callerSignal?.aborted) throw createCallerAbortError();
   return mintRuntimeUrlAuthToken(apiBaseUrl, callerSignal);
 };
 
@@ -718,6 +742,8 @@ export const acquireRuntimeUrlAuthToken = (): (() => void) => {
 
 export const buildRuntimeAuthHeaders = async (headers?: HeadersInit): Promise<Headers> => {
   const next = new Headers(headers);
+  const mayCarry = mayCarryLogin();
+  if (mayCarry !== true && !await mayCarry) return next;
   for (const [key, value] of Object.entries(getRuntimeExtraHeadersSync())) {
     if (!next.has(key)) next.set(key, value);
   }

@@ -1,0 +1,53 @@
+namespace ocknowledge
+
+priv fn disk_cases(profile: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let root = "$profile/work"
+    let src = Sources { profile: profile.clone(), root: root.clone(), now_ms: 10, memory_enabled: true, checkout: true }
+    let owner = Scope { runtime: "runtime", project: project_id(root), directory: root.clone(), session: "s" }
+    let dir = "$profile/projects/${owner.project}"
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.Fs.make_dir_all("$root/.openchamber/plans")?
+    let raw = r#"{"openchamber":{"project_context_pins":{"notes":["n"],"plans":["p","shared:team.md"]}}}"#
+    let metadata = Metadata.Read { scope: owner.clone(), json: raw.clone() }
+    assert(read_summary(owner, metadata, src).json == r#"{"notes":[],"plans":[],"memory":{"global":0,"project":0}}"#)
+    std.sys.write_text("$dir/context.json", r#"{"notes":[{"id":"n","body":" attached "},{"id":"extra","body":"secret"}],"plans":[{"id":"p","file":"one.md","title":"Plan"}]}"#)?
+    std.sys.write_text("$profile/memory.json", r#"{"entries":[{"id":"a","title":"hello","body":"body"},{"id":"a","title":"again","body":"ignored"}]}"#)?
+    std.sys.write_text("$dir/memory.json", r#"{"entries":[{"id":"b","title":"b","body":"one"},{"id":"c","title":"c","body":"two"},{"id":"bad","title":" "}]}"#)?
+    std.sys.write_text("$root/.openchamber/plans/team.md", "# Team\n\nBody")?
+    let reply = read_summary(owner, metadata, src)
+    assert(reply.json == r#"{"notes":[{"id":"n","body":"attached","origin":null}],"plans":[{"id":"p","title":"Plan"},{"id":"shared:team.md","title":"Team"}],"memory":{"global":1,"project":2}}"#)
+    let another = src.clone()
+    another.root = "$profile/other"
+    assert(read_summary(owner, metadata, another).status == 500)
+    let other = Scope { runtime: "runtime", project: project_id(another.root), directory: another.root.clone(), session: "s" }
+    assert(read_summary(other, metadata, another).status == 500)
+    assert(read_summary(other, .Read { scope: other.clone(), json: raw }, another).json == r#"{"notes":[],"plans":[],"memory":{"global":1,"project":0}}"#)
+    std.sys.write_text("$dir/memory.json", "{")?
+    assert(read_summary(owner, metadata, src).json.contains(r#""global":1,"project":0"#))
+    src.memory_enabled = false
+    assert(read_summary(owner, metadata, src).json.contains(r#""global":0,"project":0"#))
+    std.sys.write_text("$root/.openchamber/project.json", "{")?
+    assert(read_summary(owner, metadata, src).json.contains(r#""unreadablePlans":["shared:team.md"]"#))
+    std.sys.write_text("$dir/context.json", "{")?
+    assert(read_summary(owner, metadata, src).status == 500)
+    assert(read_summary(owner, .Missing, src).status == 200)
+    std.sys.Fs.remove("$dir/context.json")?
+    std.sys.Fs.symlink("$profile/memory.json", "$dir/context.json")?
+    assert(read_summary(owner, metadata, src).status == 500)
+}
+
+test "read real project files afresh, isolate pins and tolerate one failed memory scope" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-knowledge-") catch { std.sys.IoError { .. } => { assert false; return } }
+        defer tmp.close_quiet()
+        disk_cases(tmp.path()) catch { std.sys.IoError { .. } => { assert false } }
+    }
+}
+
+test "project roots follow chats, exact registered paths and primary worktrees in order" {
+    assert(project_id("/x/") == "path_L3g")
+    assert(project_root("/chats/day", ["/chats"], ["/chats/day"], .Some("/main")) == "/chats")
+    assert(project_root("/chats2/day", ["/chats"], ["/chats2/day"], .Some("/main")) == "/chats2/day")
+    assert(project_root("/linked/src", [], ["/linked"], .Some("/main")) == "/main")
+    assert(project_root("/linked/src", [], ["/linked"], .None) == "/linked/src")
+}

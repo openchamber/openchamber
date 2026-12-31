@@ -1,0 +1,116 @@
+namespace ocissuer
+
+priv struct Entry {
+    scope: ocauthority.Scope,
+    binding: Binding,
+}
+
+pub struct Issuer {
+    priv registry: ocpolicy.Registry,
+    priv entries: Vec<Entry>,
+    priv closed: bool,
+}
+
+// Only open under exclusive ownership of all policy and provenance events.
+pub fn open(profile: str) -> Option<Issuer> needs { std.sys.Fs, std.sys.Random } {
+    .Some(Issuer { registry: ocpolicy.open_serialized(profile)?, entries: [], closed: false })
+}
+
+priv fn observation(target: ocauthority.Scope) -> Result<Evidence, ocauthority.Decision> needs { Source } {
+    if !ocauthority.complete(target) { return .Err(.Unknown) }
+    let .Some(principal) = Source.principal() else { return .Err(.Unknown) }
+    let .Some(id) = ocpolicy.identity(principal) else { return .Err(.Unknown) }
+    if id.owner != target.owner || id.machine != target.machine || id.runtime != target.runtime ||
+        id.device != target.device || id.space != target.space { return .Err(.Denied) }
+    let .Some(proof) = Source.evidence(target) else { return .Err(.Unknown) }
+    if proof.policy.scope != target { return .Err(.Denied) }
+    let verdicts: Vec<ocauthority.Decision> = [
+        proof.policy.settings, proof.policy.trust, proof.policy.membership, proof.policy.isolation,
+        authorize(target, binding(proof)),
+    ]
+    if verdicts.contains(.Denied) { return .Err(.Denied) }
+    if verdicts.contains(.Unknown) { return .Err(.Unknown) }
+    .Ok(move proof)
+}
+
+priv fn binding(proof: Evidence) -> Binding {
+    Binding {
+        generation: proof.generation.clone(), epoch: proof.epoch, head: proof.head.clone(),
+        dispatch: proof.dispatch.clone(), origin: proof.origin.clone(), resource: proof.resource.clone(),
+    }
+}
+
+priv fn previous(issuer: Issuer, target: ocauthority.Scope) -> Option<u64> {
+    for i in 0..issuer.entries.len() {
+        if issuer.entries[i].scope == target { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Issuer.revoke(mut issuer: Issuer, target: ocauthority.Scope) -> bool needs { std.sys.Fs } {
+    if issuer.closed { return false }
+    let .Some(index) = previous(issuer, target) else { return true }
+    let .Some(last) = issuer.entries.get_cloned(issuer.entries.len() - 1) else { return false }
+    issuer.entries[index] = last
+    let _ = issuer.entries.pop() ?? return false
+    if !issuer.registry.revoke(target) {
+        issuer.closed = true
+        return false
+    }
+    true
+}
+
+// This operation belongs exclusively to a new trusted dispatch. Never
+// refresh a request in response to a lookup or a changed revision.
+pub fn Issuer.refresh(mut issuer: Issuer, target: ocauthority.Scope)
+    -> ocauthority.Decision needs { std.sys.Fs, Source } {
+    if !issuer.revoke(target) { return .Unknown }
+    let proof = match observation(target) {
+        .Ok(value) => value,
+        .Err(reason) => return reason,
+    }
+    if !issuer.registry.issue(target) {
+        issuer.closed = true
+        return .Unknown
+    }
+    issuer.entries.push(Entry { scope: target.clone(), binding: binding(proof) })
+    .Allowed
+}
+
+// Once an observation fails, that admission can never become usable again.
+// Invalidate in memory only. Policy changes themselves use durable revoke.
+priv fn resolve(mut issuer: Issuer, target: ocauthority.Scope) -> Option<ocpolicy.Evidence> needs { Source } {
+    if issuer.closed { return .None }
+    let index = previous(issuer, target)?
+    if observation(target) is .Ok(proof) {
+        if binding(proof) == issuer.entries[index].binding { return .Some(proof.policy.clone()) }
+    }
+    issuer.entries[index].binding.dispatch = ""
+    .None
+}
+
+pub fn Issuer.lookup(mut issuer: Issuer, target: ocauthority.Scope)
+    -> Option<ocauthority.Snapshot> needs { std.sys.Fs, Source } {
+    let proof = resolve(mut issuer, target)?
+    issuer.registry.lookup(target, proof)
+}
+
+pub fn Issuer.lookup_all(mut issuer: Issuer, targets: Vec<ocauthority.Scope>)
+    -> Option<Vec<ocauthority.Snapshot>> needs { std.sys.Fs, Source } {
+    if targets.is_empty() || targets.len() > 32 { return .None }
+    let evidence: Vec<ocpolicy.Evidence> = []
+    let first = previous(issuer, targets[0])?
+    let expected = issuer.entries[first].binding.clone()
+    let .Import { checkpoint, count, .. } = expected.resource else { return .None }
+    if targets.len() != count { return .None }
+    for target in targets {
+        let proof = resolve(mut issuer, target)?
+        let index = previous(issuer, target)?
+        let b = issuer.entries[index].binding.clone()
+        let .Import { checkpoint: key, count: size, .. } = b.resource else { return .None }
+        if size != count || key != checkpoint || b.generation != expected.generation || b.head != expected.head ||
+            b.epoch != expected.epoch || b.dispatch != expected.dispatch { return .None }
+        evidence.push(move proof)
+    }
+    issuer.registry.lookup_all(targets, evidence)
+}

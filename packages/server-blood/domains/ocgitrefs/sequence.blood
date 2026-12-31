@@ -1,0 +1,129 @@
+namespace ocgitrefs
+
+priv fn unmerged(root: str, run: (Command) -> Option<Output>) -> Vec<str> fails { Failure } {
+    let paths = git(root, ["diff","--name-only","-z","--diff-filter=U"], run)?
+    paths.split("\0").filter { p => !p.is_empty() }
+}
+
+priv fn conflict(paths: Vec<str>) -> ocrepo.Reply {
+    ok("{\"success\":false,\"conflict\":true,\"conflictFiles\":${std.json.encode(paths)}}")
+}
+
+priv fn rendered(result: Output) -> str {
+    if result.out.is_empty() { result.err.clone() } else { result.out.clone() }
+}
+
+priv fn details(co: ocrepo.Checkout, integration: bool, run: (Command) -> Option<Output>) -> str
+    needs { std.sys.Fs } fails { Failure } {
+    let root = co.root.clone()
+    let status = git(root, ["status","--porcelain"], run)?
+    let files = std.json.encode(unmerged(root, run)?)
+    let diff = git(root, ["diff","--no-ext-diff","--src-prefix=a/","--dst-prefix=b/"], run)?
+    if integration {
+        let meta = rendered(exec(root, ["show","--no-patch","--pretty=fuller","CHERRY_PICK_HEAD"], run)?)
+        let patch = rendered(exec(root, ["show","--no-ext-diff","--src-prefix=a/","--dst-prefix=b/","CHERRY_PICK_HEAD"], run)?)
+        return "{\"statusPorcelain\":${q(status)},\"unmergedFiles\":$files,\"diff\":${q(diff)},\"currentPatchMeta\":${q(meta)},\"currentPatch\":${q(patch)}}"
+    }
+    let head = verify(root, "MERGE_HEAD", run)?
+    let info = ""
+    let operation = "merge"
+    if !head.is_empty() {
+        let msg = std.sys.Fs.read_text("${co.git_dir}/MERGE_MSG") ?? ""
+        info = "MERGE_HEAD: $head\n$msg"
+    } else {
+        let onto = verify(root, "REBASE_HEAD", run)?
+        if !onto.is_empty() {
+            operation = "rebase"
+            info = "REBASE_HEAD: $onto"
+        }
+    }
+    "{\"statusPorcelain\":${q(status.trim())},\"unmergedFiles\":$files,\"diff\":${q(diff.trim())},\"headInfo\":${q(info.trim())},\"operation\":${q(operation)}}"
+}
+
+@derive(std.Json)
+priv struct Parent { branch: str, parent: str }
+
+priv fn rebase_dir(co: ocrepo.Checkout) -> str needs { std.sys.Fs } fails { Failure } {
+    for kind in ["rebase-merge","rebase-apply"] {
+        let path = "${co.git_dir}/$kind"
+        if (std.sys.Fs.exists(path) ?? fail Failure { message: "Failed to read rebase state" }) { return path }
+    }
+    ""
+}
+
+priv fn sequence(co: ocrepo.Checkout, op: Operation, body: std.json.Value, run: (Command) -> Option<Output>) -> ocrepo.Reply
+    needs { std.sys.Fs } fails { Failure } {
+    let root = co.root.clone()
+    let hash = text(body, "hash")
+    let record = Parent { branch: "", parent: "" }
+    let args: Vec<str> = match op {
+        .ConflictDetails => { return ok(details(co, false, run)?) },
+        .CheckoutCommit => {
+            let _ = git(root, ["checkout","--detach",hash,"--"], run)?
+            return success()
+        },
+        .Reset => {
+            let mode = text(body, "mode")
+            if mode == "hard" && !force(body) && !git(root, ["status","--porcelain"], run)?.is_empty() {
+                return error_reply(500, "Cannot hard reset: uncommitted changes in working tree. Stash or commit first, or use force.")
+            }
+            let _ = git(root, ["reset","--$mode",hash,"--"], run)?
+            return success()
+        },
+        .CherryPick => ["cherry-pick",hash],
+        .RevertCommit => ["revert","--no-commit",hash],
+        .AbortRebase | .AbortMerge => {
+            let action = if op is .AbortRebase { "rebase" } else { "merge" }
+            let _ = git(root, [action,"--abort"], run)?
+            return success()
+        },
+        .ContinueMerge => {
+            let files = unmerged(root, run)?
+            if !files.is_empty() { return conflict(files) }
+            if verify(root, "MERGE_HEAD", run)?.is_empty() { return error_reply(409, "No merge in progress") }
+            ["commit","--no-edit"]
+        },
+        .ContinueRebase => {
+            let path = rebase_dir(co)?
+            if path.is_empty() { return error_reply(409, "No rebase in progress") }
+            let data = std.sys.Fs.read_text("$path/openchamber-parent.json") ?? ""
+            record = std.json.decode(data) ?? Parent { branch: "", parent: "" }
+            ["rebase","--continue"]
+        },
+        .Rebase => {
+            let onto = text(body, "onto")
+            if !safe(onto) { return error_reply(500, "onto parameter is required for rebase") }
+            let current = exec(root, ["symbolic-ref","-q","--short","HEAD"], run)?.out.trim()
+            let target = git(root, ["rev-parse","--symbolic-full-name",onto.clone()], run)?.trim()
+            if target.starts_with("refs/heads/") { record = Parent { branch: current, parent: target[11..target.len()].clone() } }
+            ["rebase",onto]
+        },
+        .Merge => {
+            let other = text(body, "branch")
+            if !safe(other) { return error_reply(500, "branch parameter is required for merge") }
+            ["merge","--no-edit","--",other]
+        },
+        _ => { fail Failure { message: "Unknown operation" } }
+    }
+    let result = exec(root, args, run)?
+    if op is .ContinueRebase {
+        if result.code != 0 && (result.err.contains("nothing to commit") || result.err.contains("no changes")) {
+            result = exec(root, ["rebase","--skip"], run)?
+        }
+    }
+    if result.code != 0 {
+        let files = unmerged(root, run)?
+        if files.is_empty() { fail Failure { message: diagnostic(result) } }
+        if op is .Rebase {
+            let path = rebase_dir(co)?
+            if !path.is_empty() && !record.branch.is_empty() {
+                std.sys.write_text("$path/openchamber-parent.json", std.json.encode(record)) ?? fail Failure { message: "Failed to save rebase parent" }
+            }
+        }
+        return conflict(files)
+    }
+    if safe(record.branch) && safe(record.parent) && record.branch != record.parent && rebase_dir(co)?.is_empty() {
+        let _ = git(root, ["config","--local","branch.${record.branch}.gh-merge-base",record.parent.clone()], run)?
+    }
+    ok(r#"{"success":true,"conflict":false}"#)
+}

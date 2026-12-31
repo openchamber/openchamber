@@ -1,0 +1,130 @@
+namespace server
+
+priv fn identity_profile(name: str) -> str needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let (pid, nonce) = std.sys.Fs.temp_seed(name)
+    let path = "${temporary_prefix()}oc-profile-$name-$pid-$nonce"
+    std.sys.Fs.make_dir_all("$path/repo")?
+    for part in [path.clone(),"$path/repo"] { identity_mode(part,0o700)? }
+    path
+}
+
+priv fn identity_mode(path: str, mode: u32) needs { std.os.Libc } fails { std.os.Errno } {
+    let fd = std.os.open(path,std.os.O_CLOEXEC,0)?
+    defer std.os.close_quiet(move fd)
+    std.os.fchmod(fd.borrow().raw_fd(),mode)?
+}
+
+priv fn identity_git(home: str, root: str, script: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command("/bin/sh")
+    cmd.cwd = root.clone()
+    cmd.env = .Some(["PATH=/usr/bin:/bin","HOME=$home","GIT_CONFIG_NOSYSTEM=1","GIT_ALLOW_PROTOCOL=file"])
+    cmd.args = ["-ec","umask 077\n$script"]
+    let _ = std.sys.Process.run(cmd)?
+}
+
+priv fn identity_access(home: str, root: str) -> Access needs { std.sys.Fs, std.os.Libc, ocrepo.Native } {
+    Access { root: root.clone(), port: 4321, token: "", upstream: 0, profile: profile(home,root),
+        options: octrust.Options { home: home.clone(), global_dirs: [] }, git_origin: repo_bind(root),
+        git_writes: true, git_store: true, git_live: GitGrant { home: home.clone(), xdg: home.clone(), pin: git_pin(root,home,home) } }
+}
+
+priv fn identity_records(home: str) -> Vec<str> needs { std.sys.Fs } {
+    let names: Vec<str> = []
+    for entry in std.sys.Fs.list("$home/repository-identities") ?? [] { names.push(entry.name.clone()) }
+    names
+}
+
+test "connecting GitHub or GitLab in a new profile lets Wait read its pull requests, also after a restart" {
+    provide { std.sys.Host, std.os.Libc, ocrepo.Native, FetchNative } {
+        for (provider,instance,origin,remote) in [("github","github.com","https://github.com","https://github.com/team/one.git"),
+            ("gitlab","https://gitlab.com","https://gitlab.com","git@gitlab.com:team/one.git")] {
+            let home = identity_profile("wait-$provider")?
+            defer { let _ = try std.sys.Fs.remove_tree(home) }
+            // The profile never contains the project it serves.
+            let root = "${temporary_prefix()}root-${std.path.file_name(home)?}"
+            std.sys.Fs.make_dir_all(root)?
+            defer { let _ = try std.sys.Fs.remove_tree(root) }
+            identity_mode(root,0o700)?
+            identity_git(home,root,"git init -q -b main\ngit remote add origin $remote")?
+            let config = identity_access(home,root)
+            let dir = std.os.DirFd.open_dir(home)?
+            defer dir.close_quiet()
+            let github = provider == "github"
+            let token = if github { "accessToken" } else { "token" }
+            let extra = if github { ",\"tokenType\":\"bearer\",\"createdAt\":1" } else { "" }
+            let instances = "\"instances\":{\"$instance\":{\"activeCredentialId\":\"a\",\"cliActive\":false,\"cliDisabled\":false,\"credentials\":[{\"credentialId\":\"a\",\"providerUserId\":\"$instance#7\",\"revision\":2,\"scope\":\"api\",\"user\":{\"id\":7,\"login\":\"alice\"},\"source\":\"pat\",\"status\":\"valid\",\"$token\":\"oc-test-fixture\"$extra}]}}"
+            let account = if github { "{\"version\":3,$instances}" } else { "{\"version\":2,\"providers\":{\"gitlab\":{$instances}}}" }
+            assert checkpoint(dir,config,sa_file(provider,instance),"",account)
+            assert checkpoint(dir,config,"settings.json","","{\"projects\":[{\"id\":${std.json.encode(ocknowledge.project_id(root))},\"path\":${std.json.encode(root)}}]}")
+            let target = CardTarget { provider: provider.clone(), instance: instance.clone(), account: "", owner: "team", repo: "one" }
+            assert card_grant(config,target).is_none()
+            let repo = sb_repository(config) ?? fail std.NotFound {}
+            let id = field_text(repo,"repositoryId")
+            let body = state_doc("{\"expectedRepositoryId\":\"$id\",\"expectedRevision\":0,\"operation\":\"add\",\"provider\":{\"provider\":\"$provider\",\"instance\":\"$instance\",\"primaryRemote\":\"origin\",\"accountId\":\"a\"},\"directory\":\"$root\"}")
+            let .Ok(record) = sb_edit(695,body,repo,sb_record(0,.Null),.Null,"") else { assert false; return }
+            // Another project of the same profile keeps its own record.
+            let bound = "{\"version\":2,\"repositories\":{\"repo_other\":{\"revision\":1,\"binding\":null},\"$id\":${record.encode()}}}"
+            assert checkpoint(dir,config,"source-control-bindings.json","",bound)
+            let grant = card_grant(config,target) ?? fail std.NotFound {}
+            assert grant.user == 7 && grant.binding.repositoryId == id && grant.binding.accountId == "a"
+            assert card_valid(config,card_stamp(grant))
+            let names = identity_records(home)
+            assert names == ["${fetch_digest("$root/.git")}.json"]
+            let saved = std.sys.Fs.read_text("$home/repository-identities/${names[0]}")?
+            assert field_text(std.json.Value.parse(saved)?,"repositoryId") == id && !saved.contains(root)
+            assert (std.sys.stat_mode(std.os.lstat("$home/repository-identities/${names[0]}")?) & 0o777) == 0o600
+            assert card_grant(identity_access(home,root),target).is_some()
+            assert std.sys.Fs.read_text("$home/repository-identities/${names[0]}")? == saved
+            for foreign in [CardTarget { provider: provider.clone(), instance: instance.clone(), account: "b", owner: "team", repo: "one" },
+                CardTarget { provider: provider.clone(), instance: instance.clone(), account: "", owner: "team", repo: "two" },
+                CardTarget { provider: provider.clone(), instance: "$origin.test", account: "", owner: "team", repo: "one" }] {
+                assert card_grant(config,foreign).is_none()
+            }
+            assert checkpoint(dir,config,sa_file(provider,instance),account,account.replace("\"activeCredentialId\":\"a\"","\"activeCredentialId\":\"b\""))
+            assert card_grant(config,target).is_none()
+        }
+    }
+}
+
+test "a repository keeps the identity web saved, and only a new directory gets a new one" {
+    provide { std.sys.Host, std.os.Libc, ocrepo.Native, FetchNative } {
+        let home = identity_profile("identity")?
+        defer { let _ = try std.sys.Fs.remove_tree(home) }
+        let root = "$home/repo"
+        identity_git(home,root,"git init -q -b main")?
+        let git = "$root/.git"
+        let id = contributor_repository(git,home) ?? fail std.NotFound {}
+        assert identity_records(home) == ["${fetch_digest(git)}.json"]
+        let path = "$home/repository-identities/${fetch_digest(git)}.json"
+        let raw = std.sys.Fs.read_text(path)?
+        // Web creates the folder with the umask. After a remount the device
+        // differs, so the saved ID no longer matches a recomputed one.
+        identity_mode("$home/repository-identities",0o775)?
+        let web = "repo_${fetch_digest("another device")}"
+        let kept = raw.replace(id,web)
+        std.sys.write_text(path,kept)?
+        std.sys.write_text("$path.lock","")?
+        assert contributor_repository(git,home) == .Some(web.clone())
+        std.sys.Fs.remove(path)?
+        assert contributor_repository(git,home) == .Some(id.clone())
+        assert repo_missing(path)
+        std.sys.Fs.remove("$path.lock")?
+        std.sys.write_text(path,kept)?
+        identity_mode(path,0o600)?
+        for broken in ["{",kept.replace("\"version\":1","\"version\":2"),kept.replace("\"version\"","\"extra\":1,\"version\"")] {
+            std.sys.write_text(path,broken)?
+            assert contributor_repository(git,home).is_none()
+            assert std.sys.Fs.read_text(path)? == broken
+        }
+        std.sys.write_text(path,kept)?
+        identity_git(home,root,"mv .git old.git\ngit init -q -b main")?
+        let next = contributor_repository(git,home) ?? fail std.NotFound {}
+        assert next != web && next != id
+        let record = std.json.Value.parse(std.sys.Fs.read_text(path)?)?
+        let st = std.os.lstat(git)?
+        assert next == "repo_${fetch_digest("repository-v3\0$git\0${std.sys.stat_ino(st)}\0${std.json.encode(record.get("birthtimeMs")?)}")}"
+        assert contributor_repository(git,home) == .Some(next.clone())
+        assert identity_records(home).len() == 1
+        for entry in std.sys.Fs.list(git)? { assert !entry.name.starts_with(".openchamber") }
+    }
+}

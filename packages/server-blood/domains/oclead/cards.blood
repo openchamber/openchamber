@@ -1,0 +1,280 @@
+namespace oclead
+
+priv fn normalized(s: str, bullet: bool) -> str {
+    let words: Vec<str> = []
+    let start: u64 = 0
+    let pos: u64 = 0
+    for c in s.chars() {
+        let next = pos + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if c == 65279 || (c != 133 && std.text.is_whitespace(c)) {
+            if pos > start { words.push(s[start..pos].clone()) }
+            start = next
+        }
+        pos = next
+    }
+    if start < s.len() { words.push(s[start..s.len()].clone()) }
+    if bullet && !words.is_empty() && (words[0] == "-" || words[0] == "*") && (words.len() > 1 || start == s.len()) {
+        return std.text.join(words.slice(1,words.len())," ")
+    }
+    std.text.join(words," ")
+}
+priv fn clean(s: str) -> str { normalized(s,true) }
+
+priv fn section(value: std.json.Value) -> std.json.Value {
+    if value.is_null() { return parsed("[]") }
+    if value.as_str() is .Some(s) && !s.trim().starts_with("[") { return parsed(std.json.encode(s.split("\n"))) }
+    list_input(value)
+}
+
+priv fn invalid(message: str) -> Reply { error(400,"$message. Nothing was saved.") }
+priv fn long(name: str, s: str, limit: u64) -> Reply {
+    invalid("$name is ${units(s)} characters; the limit is $limit: \"${cut(s,60)}…\"")
+}
+// A line a little over its limit still goes through. Only a clear excess is refused.
+priv fn too_long(s: str, limit: u64) -> bool { units(s) * 2 > limit * 3 }
+
+priv fn card(v: std.json.Value) -> Reply {
+    let id = text(v,"id")
+    let title = clean(text(v,"title"))
+    let about = clean(text(v,"about"))
+    let question = clean(text(v,"question"))
+    let rule = "say which part of the product this is about and what is being done, for a reader who was not in this session"
+    if title == "" { return invalid("Question $id has no title: say in plain words what is being decided") }
+    if about == "" { return invalid("Question $id has no about: $rule") }
+    if units(about) < 40 { return invalid("Question $id: its about is ${units(about)} characters, and it takes at least 40: $rule") }
+    if question == "" { return invalid("Question $id has no question: the one sentence the user answers") }
+    let labels: Vec<str> = []
+    let options: Vec<std.json.Value> = []
+    for item in rows(field(v,"options")) {
+        let label = clean(item.as_str() ?? text(item,"label"))
+        let effect = clean(text(item,"effect"))
+        if label == "" || labels.contains(label) { continue }
+        if too_long(label,60) { return long("An option label of question $id",label,60) }
+        if units(effect) > 400 { return long("An option effect of question $id",effect,200) }
+        labels.push(label.clone())
+        let option = std.json.object()
+        option.push("label",.Str(move label))
+        if effect != "" { option.push("effect",.Str(move effect)) }
+        options.push(option.finish())
+    }
+    if field(v,"options").len() > 0 && labels.len() < 2 { return invalid("Question $id needs at least 2 options the user can pick, each { label, effect }") }
+    if labels.len() > 5 { return invalid("Question $id takes at most 5 options") }
+    if too_long(title,120) { return long("The title of question $id",title,120) }
+    if too_long(about,800) { return long("The about of question $id",about,800) }
+    if too_long(question,300) { return long("The question of question $id",question,300) }
+    let recommended = clean(text(v,"recommended"))
+    if recommended != "" && !labels.contains(recommended) { return invalid("Question $id: recommended must be one of its option labels, word for word: \"${cut(recommended,40)}\"") }
+    let out = std.json.object()
+    out.push("id",.Str(id))
+    out.push("title",.Str(title))
+    out.push("about",.Str(about))
+    out.push("question",.Str(question))
+    out.push("options",parsed(std.json.encode(options)))
+    for key in ["recommended","directionId","sessionId"] {
+        let value = clean(text(v,key))
+        if value != "" { out.push(key,.Str(value)) }
+    }
+    ok(out.finish())
+}
+
+priv fn track(v: std.json.Value, stored: Vec<std.json.Value>) -> Reply {
+    let id = text(v,"id")
+    let old: std.json.Value = .Null
+    if !flag(v,"close") {
+        for item in stored { if text(item,"id") == id { old = item.clone() } }
+    }
+    let title = clean(text(if field(v,"title").is_null() { old.clone() } else { v.clone() },"title"))
+    let line = clean(text(if field(v,"line").is_null() { old.clone() } else { v.clone() },"line"))
+    let out = std.json.object()
+    out.push("id",.Str(id.clone()))
+    if flag(v,"close") { out.push("close",.Bool(true)) }
+    else {
+        if title == "" { return invalid("Track $id has no title: name the work in plain words") }
+        if line == "" { return invalid("Track $id has no line: one plain line saying where it stands") }
+        if too_long(title,60) { return long("The title of track $id",title,60) }
+        out.push("title",.Str(title))
+        let session = clean(text(v,"sessionId"))
+        if session != "" { out.push("sessionId",.Str(session)) }
+    }
+    if too_long(line,200) { return long("The line of track $id",line,200) }
+    if has(v,"line") || line != "" {
+        if line == "" { return invalid("Invalid closing line") }
+        out.push("line",.Str(line))
+    }
+    if has(v,"goal") {
+        let goal = text(v,"goal").trim()
+        if !valid_text(goal,1000) { return invalid("Invalid track goal") }
+        out.push("goal",.Str(goal))
+    }
+    for key in ["assignmentIds","reportIds","sessionIds","squadIds","results"] {
+        if !has(v,key) { continue }
+        let list = field(v,key)
+        let limit: u64 = if key == "squadIds" { 64 } else if key == "results" { 20 } else { 200 }
+        if !list.is_array() || list.len() > limit { return invalid("Invalid track links") }
+        let values: Vec<str> = []
+        for value in rows(list) {
+            let item = (value.as_str() ?? "").trim()
+            if !valid_text(item,if key == "results" { 1000 } else { 200 }) { return invalid("Invalid track links") }
+            if key == "squadIds" && item.starts_with("squad_") { item = "pool_${item[6..item.len()]}" }
+            values.push(move item)
+        }
+        out.push(if key == "squadIds" { "poolIds" } else { key.clone() },parsed(std.json.encode(values)))
+    }
+    let result = out.finish()
+    // A change that names only what is new keeps the rest of the stored track.
+    if text(v,"title") == "" || text(v,"line") == "" {
+        for key in ["sessionId","goal","assignmentIds","reportIds","sessionIds","poolIds","results"] {
+            if has(old,key) && !has(result,key) { result = put(result,key,field(old,key)) }
+        }
+    }
+    ok(result)
+}
+
+priv fn valid_options(value: std.json.Value) -> bool {
+    if value.is_null() { return true }
+    if !value.is_array() { return false }
+    for item in rows(value) {
+        if item.is_str() { continue }
+        let effect = field(item,"effect")
+        if !only(item,"label effect") || !field(item,"label").is_str() || !(effect.is_null() || effect.is_str()) { return false }
+    }
+    true
+}
+
+// An unknown field stays in place, so the check after this refuses the card.
+priv fn question_input(raw: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    let recommended = field(raw,"recommended")
+    if raw is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            if key == "directionId" || key == "recommended" { continue }
+            if key == "closed" {
+                if !has(raw,"close") { out.push("close",values.get(i)) }
+            } else if key == "options" {
+                let given = values.get(i).clone()
+                if given.as_str() is .Some(s) { given = std.json.Value.parse(s) ?? given.clone() }
+                if !given.is_array() { out.push(key,given); continue }
+                let options: Vec<std.json.Value> = []
+                for option in rows(given) {
+                    let .Object { keys: names, values: parts } = option else {
+                        options.push(if option.is_str() { put(.Null,"label",option) } else { option.clone() })
+                        continue
+                    }
+                    if flag(option,"recommended") && recommended.is_null() { recommended = field(option,"label") }
+                    let item = std.json.object()
+                    item.push("label",field(option,"label"))
+                    if has(option,"effect") { item.push("effect",field(option,"effect")) }
+                    else if has(option,"description") { item.push("effect",field(option,"description")) }
+                    for n in 0..names.len() {
+                        let name = names.get(n)
+                        if "label effect recommended".split(" ").contains(name) || (name == "description" && !has(option,"effect")) { continue }
+                        item.push(name,parts.get(n))
+                    }
+                    options.push(item.finish())
+                }
+                out.push(key,parsed(std.json.encode(options)))
+            } else { out.push(key,values.get(i)) }
+        }
+    }
+    if !recommended.is_null() { out.push("recommended",recommended) }
+    out.finish()
+}
+
+priv fn generated_id(item: std.json.Value) -> str {
+    let values: Vec<std.json.Value> = []
+    for key in ["title","about","question","options","recommended","sessionId","directionId"] {
+        values.push(field(item,key))
+    }
+    let hash = std.enc.hex_32(std.crypto.sha256(std.json.encode(values)))
+    "q-${hash[0..20]}"
+}
+
+priv fn changes(value: std.json.Value, question: bool, stored: Vec<std.json.Value> = []) -> Reply {
+    let message = if question { "questions is a list of { id, title, about, question, options: [{ label, effect }], recommended, sessionId } or { id, close: true }" } else { "tracks is a list of { id, title, line, sessionId } or { id, close: true }" }
+    let fields = if question { "id close title about question options recommended sessionId directionId" } else { "id close title line sessionId goal assignmentIds reportIds sessionIds squadIds results" }
+    let list = section(value)
+    if !list.is_array() { return invalid(message) }
+    let seen: Vec<str> = []
+    let items: Vec<std.json.Value> = []
+    for raw in rows(list) {
+        if !raw.is_object() { return invalid(message) }
+        let item = if question { question_input(raw) } else { raw.clone() }
+        let generated = question && !has(item,"id") && !flag(item,"close")
+        if generated { item = put(item,"id",.Str(generated_id(item))) }
+        if !only(item,fields) || field(item,"id").as_str().is_none() || (has(item,"close") && !field(item,"close").is_bool()) { return invalid(message) }
+        for key in ["title","about","question","recommended","sessionId","line"] {
+            if !field(item,key).is_null() && field(item,key).as_str().is_none() { return invalid(message) }
+        }
+        if question && !valid_options(field(item,"options")) { return invalid(message) }
+        if has(item,"directionId") && !key_id(text(item,"directionId")) { return invalid(message) }
+        let id = text(item,"id")
+        if !key_id(id) { return invalid("\"${cut(id,60)}\" is not an id: use lowercase letters, digits and hyphens, at most 40") }
+        if seen.contains(id) { return invalid("The id $id is named twice in one call") }
+        seen.push(id.clone())
+        if question && flag(item,"close") { items.push(parsed("{\"id\":${quoted(id)},\"close\":true}")) }
+        else {
+            let shaped = if question { card(item) } else { track(item,stored) }
+            if shaped.status != 200 { return shaped }
+            items.push(if generated { put(shaped.body,"generated",.Bool(true)) } else { shaped.body.clone() })
+        }
+    }
+    ok(parsed(std.json.encode(items)))
+}
+
+priv fn card_key(q: std.json.Value) -> str { "${text(q,"id")}@${field(q,"at").encode()}" }
+priv fn answered(q: std.json.Value, keys: Vec<str>) -> bool { keys.contains(card_key(q)) }
+
+priv fn same_card(a: std.json.Value, b: std.json.Value) -> bool {
+    for key in ["title","about","question","options","recommended","directionId","sessionId"] {
+        if field(a,key) != field(b,key) { return false }
+    }
+    true
+}
+
+priv fn revise(current: Vec<std.json.Value>, updates: Vec<std.json.Value>, question: bool, at: u64, keys: Vec<str>) -> Reply {
+    let items = current.clone()
+    for update in updates {
+        let change = update.clone()
+        if question && flag(update,"generated") {
+            let taken: Vec<str> = []
+            let duplicate = false
+            for item in items {
+                if answered(item,keys) { continue }
+                if same_card(item,update) { duplicate = true; break }
+                taken.push(text(item,"id"))
+            }
+            if duplicate { continue }
+            let base = text(update,"id")
+            let candidate = base.clone()
+            let suffix: u64 = 1
+            while taken.contains(candidate) {
+                candidate = "$base-$suffix"
+                suffix += 1
+            }
+            let saved = std.json.object()
+            saved.push("id",.Str(move candidate))
+            for key in ["title","about","question","options","recommended","directionId","sessionId"] {
+                if has(update,key) { saved.push(key,field(update,key)) }
+            }
+            change = saved.finish()
+        }
+        let next: Vec<std.json.Value> = []
+        let id = text(change,"id")
+        let found = false
+        for item in items {
+            if text(item,"id") != id { next.push(item.clone())
+                continue
+            }
+            found = true
+            if flag(change,"close") { continue }
+            if question {
+                let same = !answered(item,keys) && same_card(item,change)
+                next.push(put(change,"at",if same { field(item,"at") } else { number(at) }))
+            } else { next.push(change.clone()) }
+        }
+        if !found && !flag(change,"close") { next.push(if question { put(change,"at",number(at)) } else { change.clone() }) }
+        items = move next
+    }
+    ok(parsed(std.json.encode(items)))
+}

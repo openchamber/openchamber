@@ -1,0 +1,224 @@
+namespace oclinear
+
+priv fn api_error(payload: std.json.Value) fails { Failure } {
+    let first = field(payload,"errors").at(0) ?? .Null
+    let ext = field(first,"extensions")
+    let message = text(ext,"userPresentableMessage")
+    for row in rows(field(ext,"validationErrors")) {
+        let constraints = field(row,"constraints")
+        for k in keys_of(constraints) {
+            if message == "" { message = text(constraints,k) }
+        }
+    }
+    message = fallback(message,fallback(text(first,"message"),"Linear GraphQL response did not include data"))
+    let code = text(ext,"code")
+    let lower = std.text.ascii_lower_str(message)
+    if flag(ext,"userError") || code == "INVALID_INPUT" || code == "INPUT_ERROR" ||
+        lower.starts_with("entity not found") || lower.starts_with("argument validation") { fail .User(message) }
+    fail .Remote(message)
+}
+
+priv fn graphql(token: str, query: str, variables: std.json.Value, send: Request -> Response) -> std.json.Value fails { Failure } {
+    if token == "" { fail .Offline }
+    let body = std.json.object()
+    body.push("query",.Str(query.clone()))
+    if variables.is_object() { body.push("variables",variables) }
+    let response = send(Request {
+        url: "https://api.linear.app/graphql", body: body.finish().encode(),
+        authorization: "Bearer $token", public_file_urls_expire_in: "3600"
+    })
+    if response.status == 401 { fail .Offline }
+    if response.status < 200 || response.status >= 300 { fail .Remote("Linear GraphQL request failed (${response.status})") }
+    let payload = parse(response.body)
+    if !payload.is_object() { fail .Remote("Linear GraphQL response was not JSON") }
+    let data = field(payload,"data")
+    if !data.is_object() { api_error(payload)? }
+    data
+}
+
+priv fn request(mut s: State, workspace: str, query: str, variables: std.json.Value, send: Request -> Response) -> std.json.Value fails { Failure } {
+    let token = valid_token(mut s,workspace,send)?
+    graphql(token,query,variables,send) catch {
+        Failure.Offline => { clear(mut s,workspace); fail .Offline },
+        _ => ?,
+    }
+}
+
+priv fn letter(b: u8) -> bool { (b >= 65 && b <= 90) || (b >= 97 && b <= 122) }
+priv fn digit(b: u8) -> bool { b >= 48 && b <= 57 }
+priv fn hex_digit(b: u8) -> bool { digit(b) || (b >= 97 && b <= 102) }
+priv fn identifier(raw: str, prefix: bool) -> str {
+    if raw.len() < 3 || !letter(raw.byte(0)) { return "" }
+    let i: u64 = 1
+    while i < raw.len() && (letter(raw.byte(i)) || digit(raw.byte(i))) { i += 1 }
+    if i == raw.len() || raw.byte(i) != 45 { return "" }
+    i += 1
+    let start = i
+    while i < raw.len() && digit(raw.byte(i)) { i += 1 }
+    if i == start || (!prefix && i < raw.len()) { return "" }
+    let out = std.bytes.Bytes.new()
+    for j in 0..i {
+        let b = raw.byte(j)
+        out.push_byte(if b >= 97 && b <= 122 { b - 32 } else { b })
+    }
+    out.to_str() ?? ""
+}
+
+// Pasted references in search accept prose. Automatic URL discovery requires
+// an exact host and the workspace segment from the descriptor.
+pub fn match_url(raw: str) -> str {
+    let url = raw.trim()
+    let parts = url.split("/")
+    if parts.len() < 6 || parts[1] != "" || parts[3] == "" || parts[4] != "issue" { return "" }
+    let scheme = std.text.ascii_lower_str(parts[0])
+    if scheme != "https:" && scheme != "http:" { return "" }
+    let authority = std.text.ascii_lower_str(parts[2]).split(":")
+    if authority[0] != "linear.app" && authority[0] != "www.linear.app" { return "" }
+    if authority.len() > 2 { return "" }
+    if authority.len() == 2 && authority[1] != "" && (std.num.parse_u64(authority[1]) ?? 65536) > 65535 { return "" }
+    identifier(parts[5].split("?")[0].split("#")[0],false)
+}
+
+priv fn reference(raw: str) -> str {
+    let lower = std.text.ascii_lower_str(raw)
+    let parts = lower.split("linear.app/")
+    for i in 1..parts.len() {
+        let path = parts[i].split("/")
+        if path.len() > 1 && path[0] == "issue" {
+            let id = identifier(path[1],true)
+            if id != "" { return id }
+        }
+        if path.len() > 2 && path[0] != "" && path[1] == "issue" {
+            let id = identifier(path[2],true)
+            if id != "" { return id }
+        }
+    }
+    let id = identifier(raw,false)
+    if id != "" || lower.len() != 36 { return id }
+    for i in 0..36 {
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if lower.byte(i) != 45 { return "" }
+        } else if !hex_digit(lower.byte(i)) { return "" }
+    }
+    lower
+}
+
+priv fn state_filter(status: str) -> std.json.Value {
+    parse(match status {
+        "all" => "null",
+        "backlog" => r#"{"type":{"eq":"backlog"}}"#,
+        "todo" => r#"{"type":{"eq":"unstarted"}}"#,
+        "started" => r#"{"type":{"eq":"started"},"name":{"neqIgnoreCase":"In Review"}}"#,
+        "inReview" => r#"{"name":{"eqIgnoreCase":"In Review"}}"#,
+        "completed" => r#"{"type":{"eq":"completed"}}"#,
+        "canceled" => r#"{"type":{"eq":"canceled"},"name":{"neqIgnoreCase":"Duplicate"}}"#,
+        "duplicate" => r#"{"or":[{"type":{"eq":"duplicate"}},{"name":{"eqIgnoreCase":"Duplicate"}}]}"#,
+        _ => r#"{"type":{"nin":["completed","canceled","duplicate"]}}"#,
+    })
+}
+
+priv fn priorities() -> Vec<str> { ["none","urgent","high","medium","low"] }
+
+priv fn filters(input: std.json.Value, generic: bool) -> std.json.Value fails { Failure } {
+    let status = text(input,"status")
+    if generic {
+        let state = fallback(text(input,"state"),"open")
+        status = match state {
+            "in-progress" => "started",
+            "done" => "completed",
+            "started" => fail .Invalid("Unknown state filter: $state"),
+            "completed" => fail .Invalid("Unknown state filter: $state"),
+            _ => {
+                let accepted: Vec<str> = ["open","all","backlog","todo","inReview","canceled","duplicate"]
+                if !accepted.contains(state) { fail .Invalid("Unknown state filter: $state") }
+                state.clone()
+            },
+        }
+    }
+    let people = text(input,if generic { "people" } else { "assignee" })
+    let team_id = text(input,if generic { "containerId" } else { "teamId" })
+    let out = std.json.object()
+    if status != "all" { out.push("state",state_filter(status)) }
+    if people == "me" || people == "created" {
+        out.push(if people == "me" { "assignee" } else { "creator" },parse(r#"{"isMe":{"eq":true}}"#))
+    }
+    if team_id != "" { out.push("team",one("id",one("eq",.Str(team_id)))) }
+    let values = priorities()
+    for i in 0..values.len() {
+        if text(input,"priority") == values[i] { out.push("priority",one("eq",number(i))) }
+    }
+    out.finish()
+}
+
+priv const RELATED: str = "id identifier title url priority updatedAt state { id name type } assignee { name displayName avatarUrl } team { id key name }"
+priv fn summary_fields() -> str {
+    "$RELATED labels { nodes { id name color } } parent { $RELATED } children(first: 20) { nodes { state { type } } pageInfo { hasNextPage } }"
+}
+priv fn detail_fields() -> str {
+    "${summary_fields()} subIssues: children(first: 100) { nodes { $RELATED subIssueSortOrder } pageInfo { hasNextPage } } description comments(first: 50) { nodes { id body createdAt user { name displayName avatarUrl } } }"
+}
+priv fn fetch(mut s: State, workspace: str, id: str, send: Request -> Response) -> std.json.Value fails { Failure } {
+    let query = r"query GetLinearIssue($id: String!) { issue(id: $id) { "
+    query.push("${detail_fields()} } }")
+    field(request(mut s,workspace,query,one("id",.Str(id.clone())),send)?,"issue")
+}
+priv fn issues(mut s: State, input: std.json.Value, generic: bool, send: Request -> Response) -> Reply fails { Failure } {
+    let workspace = s.active.clone()
+    let term = text(input,"query")
+    let id = reference(term)
+    let items: Vec<std.json.Value> = []
+    let page: std.json.Value = .Null
+    let filter = filters(input,generic)?
+    if id != "" {
+        let row = render_issue(fetch(mut s,workspace,id,send)?,generic,!generic)
+        if !row.is_null() { items.push(row) }
+    } else {
+        let variables = std.json.object()
+        variables.push("first",number(50))
+        if filter.len() > 0 { variables.push("filter",filter) }
+        let cursor = text(input,"cursor")
+        if cursor != "" { variables.push("after",.Str(cursor)) }
+        let query = if term == "" {
+            r"query ListLinearIssues($first: Int!, $after: String, $filter: IssueFilter) { issues(first: $first, after: $after, filter: $filter, orderBy: updatedAt) {"
+        } else {
+            variables.push("term",.Str(term.clone()))
+            r"query SearchLinearIssues($term: String!, $first: Int!, $after: String, $filter: IssueFilter) { searchIssues(term: $term, first: $first, after: $after, filter: $filter) {"
+        }
+        query.push(" nodes { ${summary_fields()} } pageInfo { hasNextPage endCursor } } }")
+        let data = request(mut s,workspace,query,variables.finish(),send)?
+        let connection = field(data,if term == "" { "issues" } else { "searchIssues" })
+        page = field(connection,"pageInfo")
+        for node in nodes(connection) {
+            let row = render_issue(node,generic,false)
+            if !row.is_null() { items.push(row) }
+        }
+    }
+    let out = std.json.object()
+    out.push("connected",.Bool(true))
+    out.push(if generic { "items" } else { "issues" },list(items))
+    out.push("cursor",nullable(text(page,"endCursor")))
+    out.push("hasMore",.Bool(flag(page,"hasNextPage")))
+    Reply { body: out.finish().encode() }
+}
+
+priv fn issue(mut s: State, input: std.json.Value, update: bool, generic: bool, send: Request -> Response) -> Reply fails { Failure } {
+    let raw = text(input,"id")
+    let state = text(input,"stateId")
+    if update && (raw == "" || state == "") { fail .Invalid("id and stateId are required") }
+    if raw == "" { fail .Invalid("id is required") }
+    let workspace = s.active.clone()
+    let id = fallback(reference(raw),raw)
+    let key = if generic { "item" } else { "issue" }
+    let row = if update {
+        if identifier(id,false) != "" {
+            let resolved = related(fetch(mut s,workspace,id,send)?,false)
+            id = text(resolved,"id")
+            if id == "" { return connected(key,.Null) }
+        }
+        let variables = put(one("id",.Str(id)),"input",one("stateId",.Str(state)))
+        let query = r"mutation IssueUpdate($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success issue { "
+        query.push("${detail_fields()} } } }")
+        field(field(request(mut s,workspace,query,variables,send)?,"issueUpdate"),"issue")
+    } else { fetch(mut s,workspace,id,send)? }
+    connected(key,render_issue(row,generic,true))
+}

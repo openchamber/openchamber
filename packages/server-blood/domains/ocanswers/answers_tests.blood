@@ -1,0 +1,124 @@
+namespace ocanswers
+
+test "not drawn precedes decline and only carries text" {
+    let input = std.json.decode<std.json.Value>(r#"{"notDrawn":[1,"failed"],"declined":true}"#) ?? .Null
+    let .Ok(answer) = parse_answer(input) else { assert(false); return }
+    assert(text(answer, "reason") == "ui-not-drawn")
+    assert(field(answer, "errors").encode() == "[\"failed\"]")
+}
+
+priv fn input_of(raw: str) -> std.json.Value {
+    std.json.decode<std.json.Value>(raw) ?? .Null
+}
+
+test "page size counts JSON.stringify numbers" {
+    let numbers = input_of("[1e20,-1e-6,1e-7,-0,1.2e21,1e400,1.1234567890123456e16]")
+    assert(normalized(numbers).encode() == "[100000000000000000000,-0.000001,1e-7,0,1.2e+21,null,11234567890123456]")
+}
+
+priv fn retry() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/private")?
+    let key = Key { session: "s", call: "c" }
+    let r = Runtime.start("/private", 10)?
+    assert(r.open(Page { key, title: "title" }, 10).status == 200)
+    let input = input_of(r#"{"sessionId":"s","callId":"c","summary":"ok"}"#)
+    let reply = r.apply(.Session("s"), .Answer, input, 11, "msg_1") { _ => .Unavailable }
+    assert(reply.status == 200)
+    assert(r.next(11).is_none())
+    r.reconnect()
+    let .Some(a) = r.next(11) else { assert(false); return }
+    assert(r.next(12).is_none())
+    assert(!r.ack(a, 502, 12))
+    assert(r.next(2011).is_none())
+    let .Some(b) = r.next(2012) else { assert(false); return }
+    assert(!r.ack(a, 200, 2012))
+    assert((r.post(b, true) ?? "").contains("\"resume\":false"))
+    assert(r.ack(b, 409, 2013))
+    let restored = Runtime.start("/private", 20)?
+    restored.reconnect()
+    assert(restored.rows.len() == 1 && restored.next(3000).is_none())
+    assert(r.deleted("s"))
+    assert(r.rows.is_empty())
+}
+
+test "a stale delivery callback cannot settle a newer attempt" {
+    provide { std.sys.MemFs } {
+        retry() catch { std.sys.IoError { .. } => assert(false) }
+    }
+}
+
+test "a changed saved value is detached and must be replaced" {
+    provide { std.sys.MemFs } {
+        let r = Runtime { path: "/absent", revision: 1 }
+        let key = Key { session: "s", call: "c" }
+        assert(r.wait(key, .Card(Card { saved: ["NAME"] })))
+        let input = input_of(r#"{"sessionId":"s","callId":"c","env":"NAME","values":{},"saved":["NAME"]}"#)
+        let failed = r.apply(.Owner, .Forget, input, 1, "") { _ => .Unavailable }
+        assert(failed.status == 503)
+        let conflict = r.apply(.Owner, .Forget, input, 1, "") { _ => .Changed }
+        assert(conflict.status == 409)
+        let refused = r.apply(.Owner, .Secret, input, 1, "") { _ => .Accepted }
+        assert(refused.status == 400)
+        r.cancel(key)
+        assert(r.drain().is_empty())
+    }
+}
+
+priv fn disconnected() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/private")?
+    let key = Key { session: "s", call: "c" }
+    let r = Runtime.start("/private", 1)?
+    assert(r.open(Page { key: key.clone(), title: "title" }, 2).status == 200)
+    assert(!r.wait(key, .File))
+    let input = input_of(r#"{"sessionId":"s","callId":"c","declined":true}"#)
+    let accepted = r.apply(.Owner, .Answer, input, 3, "msg_1") { _ => .Unavailable }
+    assert(accepted.status == 200)
+    r.reconnect()
+    let .Some(a) = r.next(3) else { assert(false); return }
+    let body = r.post(a, false)
+    r.disconnect()
+    assert(r.post(a, false).is_none() && r.next(4).is_none())
+    r.reconnect()
+    let .Some(b) = r.next(5) else { assert(false); return }
+    assert(r.post(b, false) == body)
+    assert(!r.ack(a, 200, 6))
+    assert(!r.ack(b, 0, 7))
+    assert(snapshot(r, "s", false).contains("\"undelivered\":true"))
+    let recovered = Runtime.start("/private", 9)?
+    recovered.reconnect()
+    let .Some(c) = recovered.next(10) else { assert(false); return }
+    assert(recovered.post(c, false) == body)
+    assert(recovered.ack(c, 404, 11))
+    assert(recovered.next(100000).is_none())
+}
+
+test "lost acknowledgements keep one message id across disconnect and restart" {
+    provide { std.sys.MemFs } {
+        disconnected() catch { std.sys.IoError { .. } => assert(false) }
+    }
+}
+
+priv fn blocked_write() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/private")?
+    let r = Runtime.start("/private", 100)?
+    let key = Key { session: "s", call: "c" }
+    assert(r.open(Page { key, title: "" }, 100).status == 200)
+    let _ = r.drain()
+    std.sys.Fs.rename(r.path, "/private/held")?
+    std.sys.Fs.create_dir(r.path)?
+    let input = input_of(r#"{"sessionId":"s","callId":"c","summary":"ok"}"#)
+    let reply = r.apply(.Owner, .Answer, input, 100, "msg_1") { _ => .Unavailable }
+    assert(reply.status == 500 && r.drain().is_empty())
+    r.reconnect()
+    assert(r.next(100).is_none())
+    std.sys.Fs.remove(r.path)?
+    std.sys.Fs.rename("/private/held", r.path)?
+    let recovered = Runtime.start("/private", 101)?
+    assert(snapshot(recovered, "s", false).contains("\"status\":\"open\""))
+}
+
+test "a failed write cannot announce or send a page answer" {
+    provide { std.sys.MemFs } {
+        blocked_write() catch { std.sys.IoError { .. } => assert(false) }
+    }
+}

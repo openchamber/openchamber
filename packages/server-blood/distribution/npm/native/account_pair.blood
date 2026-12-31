@@ -1,0 +1,151 @@
+namespace core
+
+priv fn pair_empty(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    account_missing(c, value)? || core.napi.js_same(c.env, value, c.null())?
+}
+
+priv fn pair_kind(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !(core.napi.js_type(c.env, value)? is .Text) { return c.null() }
+    let kind = c.method(value, "trim", [])?
+    let text = c.text(kind)?
+    if text == "mobile" || text == "desktop" || text == "hub" { return kind }
+    c.null()
+}
+
+pub fn account_pair_kind(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    pair_kind(c, c.arg(0))?
+}
+
+priv fn pair_kinds(c: Call, values: u64, refuses: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kinds = core.napi.js_list(c.env, [])?
+    if core.napi.js_is_array(c.env, values)? {
+        for i in 0..core.napi.js_len(c.env, values)?.to_u64() {
+            let kind = pair_kind(c, core.napi.js_at(c.env, values, i.to_u32())?)?
+            if pair_empty(c, kind)? || core.napi.js_truthy(c.env, c.method(kinds, "includes", [kind])?)? { continue }
+            let _ = c.method(kinds, "push", [kind])?
+        }
+    }
+    if core.napi.js_len(c.env, kinds)? == 0 { kinds = core.napi.js_list(c.env, [c.string("mobile")?, c.string("desktop")?])? }
+    if pair_empty(c, refuses)? { return kinds }
+    let out = core.napi.js_list(c.env, [])?
+    for i in 0..core.napi.js_len(c.env, kinds)?.to_u64() {
+        let kind = core.napi.js_at(c.env, kinds, i.to_u32())?
+        if !core.napi.js_truthy(c.env, c.call(refuses, c.undefined(), [kind])?)? {
+            let _ = c.method(out, "push", [kind])?
+        }
+    }
+    out
+}
+
+pub fn account_pair_kinds(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    pair_kinds(c, c.arg(0), c.arg(1))?
+}
+
+pub fn account_pair_record(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let record = c.object()?
+    for name in ["id", "secretHash", "createdAt"] {
+        let value = c.get(input, name)?
+        if !(core.napi.js_type(c.env, value)? is .Text) {
+            value = if name == "secretHash" { c.string("")? } else { c.method(c.arg(1), name, [])? }
+        }
+        c.set(record, name, value)?
+    }
+    for name in ["expiresAt", "usedAt", "cancelledAt"] {
+        let time = c.call(c.arg(2), c.undefined(), [grant_text(c, input, name)?])?
+        if name == "expiresAt" && pair_empty(c, time)? { time = c.method(c.arg(1), name, [])? }
+        c.set(record, name, time)?
+    }
+    c.set(record, "clientId", grant_text(c, input, "clientId")?)?
+    for name in ["label", "clientName"] {
+        let text = grant_text(c, input, name)?
+        if !pair_empty(c, text)? { text = c.method(text, "slice", [c.number(0.0)?, c.number(80.0)?])? }
+        c.set(record, name, text)?
+    }
+    let fingerprint = grant_text(c, input, "fingerprint")?
+    if pair_empty(c, fingerprint)? { fingerprint = c.method(c.arg(1), "fingerprint", [])? }
+    c.set(record, "fingerprint", fingerprint)?
+    c.set(record, "allowedClientKinds", pair_kinds(c, c.get(input, "allowedClientKinds")?, c.null())?)?
+    c.set(record, "createdByClientId", grant_text(c, input, "createdByClientId")?)?
+    for name in ["usesRelay", "localOnly"] { c.set(record, name, c.boolean(core.napi.js_is_true(c.env, c.get(input, name)?)?))? }
+    record
+}
+
+pub fn account_pair_public(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    for name in ["id", "createdAt", "expiresAt", "usedAt", "cancelledAt", "clientId", "label", "fingerprint", "allowedClientKinds", "createdByClientId", "usesRelay", "localOnly"] {
+        let value = c.get(c.arg(0), name)?
+        if name == "label" && !core.napi.js_truthy(c.env, value)? { value = c.string("Pair new device")? }
+        c.set(out, name, value)?
+    }
+    out
+}
+
+pub fn account_pair_live(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let session = c.arg(0)
+    let now = core.napi.js_f64(c.env, c.arg(1))?
+    let date = core.napi.js_global(c.env, "Date")?
+    for name in ["usedAt", "cancelledAt", "expiresAt"] {
+        let value = c.get(session, name)?
+        if !core.napi.js_truthy(c.env, value)? { continue }
+        let at = core.napi.js_f64(c.env, c.method(date, "parse", [value])?)?
+        if name == "expiresAt" { return c.boolean(at > now) }
+        return c.boolean(!account_missing(c, c.arg(2))? && at >= now - core.napi.js_f64(c.env, c.arg(2))?)
+    }
+    c.boolean(false)
+}
+
+pub fn account_pair_redeem(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let id = grant_text(c, input, "pairingId")?
+    let secret = grant_text(c, input, "secret")?
+    let kind = pair_kind(c, sync_default(c, input, "clientKind", c.string("mobile")?)?)?
+    if pair_empty(c, id)? || pair_empty(c, secret)? || pair_empty(c, kind)? ||
+        core.napi.js_truthy(c.env, c.call(c.arg(1), c.undefined(), [kind])?)? { return c.null() }
+    let options = c.object()?
+    c.set(options, "clientKind", kind)?
+    c.set(options, "dedupeKey", grant_text(c, input, "dedupeKey")?)?
+    c.set(options, "hubServerId", grant_text(c, input, "hubServerId")?)?
+    let result = c.call(c.arg(2), c.undefined(), [options])?
+    if !core.napi.js_is_true(c.env, c.get(result, "ok")?)? { return c.null() }
+    c.set(options, "pairingId", id)?
+    c.set(options, "secret", secret)?
+    c.set(options, "dedupeKey", c.get(result, "dedupeKey")?)?
+    options
+}
+
+pub fn account_pair_client(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let session = c.arg(0)
+    let input = c.arg(1)
+    let kind = c.get(c.arg(2), "clientKind")?
+    if !core.napi.js_truthy(c.env, c.method(c.get(session, "allowedClientKinds")?, "includes", [kind])?)? ||
+        !core.napi.js_truthy(c.env, c.call(c.arg(3), c.undefined(), [c.get(session, "secretHash")?, c.get(c.arg(2), "secret")?])?)? {
+        return c.null()
+    }
+    let result = c.object()?
+    let fallback = grant_text(c, input, "clientLabel")?
+    let label = if core.napi.js_is(c.env, kind, "hub")? { sync_default(c, session, "clientName", fallback)? } else { c.get(session, "label")? }
+    if pair_empty(c, fallback)? { fallback = grant_text(c, input, "deviceName")? }
+    if pair_empty(c, fallback)? { fallback = c.string("Remote client")? }
+    c.set(result, "label", label)?
+    c.set(result, "fallbackLabel", fallback)?
+    c.set(result, "clientKind", kind)?
+    let key = c.get(c.arg(2), "dedupeKey")?
+    let id = c.get(session, "id")?
+    if !core.napi.js_truthy(c.env, key)? { key = c.method(c.string("pairing:")?, "concat", [id])? }
+    c.set(result, "dedupeKey", key)?
+    c.set(result, "authMethod", c.string("pairing")?)?
+    c.set(result, "pairingId", id)?
+    for name in ["deviceName", "devicePlatform", "deviceModel", "appVersion"] { c.set(result, name, c.get(input, name)?)? }
+    for name in ["usesRelay", "localOnly"] { c.set(result, name, c.get(session, name)?)? }
+    result
+}
+
+pub fn account_pair_subject(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.arg(0)
+    if !(core.napi.js_type(c.env, id)? is .Text) { return c.string("missing")? }
+    let text = c.method(id, "trim", [])?
+    if transfer_number(c, text, "length")? > 128.0 { return c.string("oversized")? }
+    if !core.napi.js_truthy(c.env, text)? { return c.string("missing")? }
+    text
+}

@@ -312,7 +312,7 @@ describe('parseManifest', () => {
   });
 
   test('rejects URL schemes a browser or OpenChamber reserves, malformed ones and repeats', () => {
-    const reserved = ['http', 'https', 'mailto', 'file', 'javascript', 'data', 'blob', 'about', 'chrome-extension', 'intent', 'ms-msdt', 'search', 'openchamber', 'capacitor'];
+    const reserved = ['http', 'https', 'mailto', 'file', 'javascript', 'data', 'blob', 'about', 'chrome-extension', 'intent', 'ms-msdt', 'ms-officecmd', 'smb', 'cifs', 'search', 'openchamber', 'capacitor'];
     const malformed = ['Slack', 'slack:', 'slack://', ' slack', '1password', 's', 'a'.repeat(33), 'sl ack'];
     for (const bad of [...reserved.map((scheme) => [scheme]), ...malformed.map((scheme) => [scheme]), ['slack', 'slack'], [], new Array(9).fill(0).map((_, i) => `app${i}`)]) {
       const result = parseManifest({ apiVersion: 1, contributes: { panel: validBlock.contributes.panel, urlSchemes: bad } });
@@ -1000,6 +1000,23 @@ describe('contributes.actions and contributes.commands', () => {
       expect(withContributes({ commands })).toMatchObject({ ok: false, code: 'invalid-commands' });
     }
   });
+});
+
+test('tool accents work without a panel or tool presentation and only read input fields', () => {
+  const labels = { apiVersion: 1, id: 'labels', name: 'Labels', icon: 'tools' };
+  const agent = { match: 'subagent', agent: 'input.agent' };
+  const status = { match: 'deploy_*', value: 'input.target.env', tones: { production: 'warning' } };
+  const result = parseManifest({ ...labels, contributes: { toolAccents: [agent, status] } });
+  expect(result.ok).toBe(true);
+  if (result.ok) expect(result.manifest.contributes.toolAccents).toEqual([agent, status]);
+  for (const invalid of [
+    [], Array(17).fill(agent), [{ ...agent, match: '*' }], [{ ...agent, agent: 'output.agent' }],
+    [{ ...agent, agent: 'input..name' }], [{ ...agent, color: 'red' }], [{ ...status, ...agent }],
+    [{ ...status, tones: {} }], [{ ...status, tones: { production: '#ff0000' } }],
+    [{ ...status, tones: Object.fromEntries(Array.from({ length: 17 }, (_, i) => [i, 'info'])) }],
+  ]) {
+    expect(parseManifest({ ...labels, contributes: { toolAccents: invalid } })).toMatchObject({ ok: false, code: 'invalid-tools' });
+  }
 });
 
 describe('contributes.tools', () => {
@@ -2402,6 +2419,81 @@ describe('contributes.links', () => {
     expect(parse({ action: 'attach', urls }, { id: 'tasks', name: 'Tasks', icon: 'task' }).ok).toBe(true);
     expect(parse({ action: 'open' })).toMatchObject({ ok: false, code: 'invalid-links' });
     expect(parse({ action: 'jump', urls })).toMatchObject({ ok: false, code: 'invalid-links' });
+  });
+});
+
+describe('contributes.inlineWidgets', () => {
+  const blocks = [{ name: 'PrCard', description: 'A pull request', args: ['url', 'summary'], entry: 'blocks/pr.html' }];
+  const service = { entry: 'service/main.js', runtime: 'host' };
+  const urls = { origin: 'https://github.com', identifier: 'number', item: ['/{segment}/{segment}/pull/{id}'] };
+  const pr = {
+    name: 'PrStatus', description: 'A pull request and its state', args: ['url'], triggers: { urls },
+    widget: { parts: [{ icon: 'github' }, { text: '#{id}', mono: true }, { button: { icon: 'eye', title: 'Open {url}', action: { block: { name: 'PrCard', args: { url: '{url}' } } } } }] },
+    content: { path: '/widgets/pr' },
+  };
+  const build = { name: 'CiBuild', description: 'A build', args: ['id'], triggers: { urls: { origin: 'https://ci.example.com', identifier: 'number', item: ['/runs/{id}'] } }, widget: { tone: 'info', parts: [{ icon: 'play' }, { text: '#{id}', mono: true }] } };
+  const parse = (inlineWidgets: JsonValue, extra: Record<string, JsonValue> = { blocks, service }) => parseManifestJson(JSON.stringify({
+    apiVersion: OPENCHAMBER_SDK_API_VERSION,
+    contributes: { panel: { id: 'prs', name: 'PRs', icon: 'git-pull-request' }, ...extra, inlineWidgets },
+  }));
+
+  test('accepts a link-placed widget with a service and a static one with no service, and asks for its own capability', () => {
+    const accepted = parse([pr, build]);
+    if (!accepted.ok) throw new Error(accepted.message);
+    expect(accepted.manifest.contributes.inlineWidgets).toEqual([pr, build]);
+    expect(requestedGuestCapabilities(accepted.manifest.contributes)).toEqual(['service', 'inlineWidgets']);
+    const alone = parse([build], {});
+    if (!alone.ok) throw new Error(alone.message);
+    expect(requestedGuestCapabilities(alone.manifest.contributes)).toEqual(['inlineWidgets']);
+  });
+
+  test('a service source or action needs the service, and a block action a declared block and its args', () => {
+    expect(parse([pr], { blocks })).toMatchObject({ ok: false, code: 'invalid-inline-widgets', message: expect.stringContaining('contributes.service') });
+    const rerun = { ...build, widget: { parts: [{ button: { icon: 'refresh-line', title: 'Re-run', action: { service: { path: '/runs/rerun', body: { id: '{id}' } } } } }] } };
+    expect(parse([rerun], {})).toMatchObject({ ok: false, code: 'invalid-inline-widgets' });
+    expect(parse([rerun], { service }).ok).toBe(true);
+    expect(parse([pr], { service })).toMatchObject({ ok: false, message: expect.stringContaining('"PrCard" names no block') });
+    const wrongArg = { ...pr, widget: { parts: [{ button: { label: 'Open', title: 'Open', action: { block: { name: 'PrCard', args: { title: '{url}' } } } } }] } };
+    expect(parse([wrongArg])).toMatchObject({ ok: false, message: expect.stringContaining('url, summary') });
+  });
+
+  test('placeholders are the id and url a link gives', () => {
+    expect(parse([{ ...build, widget: { parts: [{ text: '{title}' }] } }])).toMatchObject({ ok: false, message: expect.stringContaining('"{title}" names no arg') });
+    expect(parse([{ ...pr, widget: { parts: [{ text: '{id}' }, { text: '{url}' }] } }]).ok).toBe(true);
+  });
+
+  test('a widget needs a link trigger, takes only url and id, and keeps the links origin and template rules', () => {
+    expect(parse([{ ...pr, args: ['url', 'summary'] }])).toMatchObject({ ok: false, message: expect.stringContaining('"url"') });
+    expect(parse([{ ...pr, args: [] }])).toMatchObject({ ok: false, code: 'invalid-inline-widgets' });
+    for (const origin of ['http://github.com', 'https://localhost', 'https://*.com']) {
+      expect(parse([{ ...pr, triggers: { urls: { ...urls, origin } } }]), origin).toMatchObject({ ok: false, code: 'invalid-inline-widgets' });
+    }
+    expect(parse([{ ...pr, triggers: { urls: { ...urls, item: ['/pull/(.*)'] } } }])).toMatchObject({ ok: false, code: 'invalid-inline-widgets' });
+    const { triggers: _triggers, ...unplaced } = pr;
+    expect(parse([unplaced])).toMatchObject({ ok: false, code: 'invalid-inline-widgets' });
+    expect(parse([{ ...pr, triggers: {} }])).toMatchObject({ ok: false, code: 'invalid-inline-widgets' });
+  });
+
+  test('a widget draws something and stays within its bounds', () => {
+    const { widget: _template, ...noTemplate } = build;
+    expect(parse([noTemplate])).toMatchObject({ ok: false, message: expect.stringContaining('declare widget, content or both') });
+    for (const parts of [
+      [],
+      Array.from({ length: 17 }, () => ({ icon: 'github' })),
+      [{ icon: '../x.svg' }],
+      [{ text: 'x'.repeat(121) }],
+      [{ badge: 'open' }],
+      [{ button: { title: 'Nothing to show', action: { url: 'https://example.com' } } }],
+      [{ button: { label: 'Go', title: 'Go', action: { url: 'javascript:alert(1)' } } }],
+      [{ progress: { value: 1, max: 0 } }],
+      [{ text: 'x', extra: true }],
+    ]) {
+      expect(parse([{ ...build, widget: { parts } }]), JSON.stringify(parts)).toMatchObject({ ok: false, code: 'invalid-inline-widgets' });
+    }
+    expect(parse([{ ...build, widget: { parts: [{ icon: 'prs:states:merged' }, { badge: 'merged', tone: 'success' }, { progress: { value: 3, max: 5 } }] } }]).ok).toBe(true);
+    expect(parse([build, build])).toMatchObject({ ok: false, code: 'invalid-inline-widgets' });
+    expect(parse(Array.from({ length: 9 }, (_, index) => ({ ...build, name: `Branch${index}` })))).toMatchObject({ ok: false, code: 'invalid-inline-widgets' });
+    expect(parse([])).toMatchObject({ ok: false, code: 'invalid-inline-widgets' });
   });
 });
 

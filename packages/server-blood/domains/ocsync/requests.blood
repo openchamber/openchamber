@@ -1,0 +1,148 @@
+namespace ocsync
+
+priv struct Requests {
+    permissions: Map<str, std.json.Value>
+    forms: Map<str, std.json.Value>
+    pages: Map<str, std.json.Value>
+}
+
+priv fn Requests.new() -> Requests {
+    Requests { permissions: Map.new(), forms: Map.new(), pages: Map.new() }
+}
+
+priv fn as_list(records: Map<str, std.json.Value>) -> std.json.Value {
+    let items: Vec<std.json.Value> = []
+    for record in records.values_view() { items.push(record.clone()) }
+    .List { items: items.items }
+}
+
+priv fn requests_value(requests: Requests) -> std.json.Value {
+    let row = std.json.object()
+    row.push("permissions", as_list(requests.permissions))
+    row.push("forms", as_list(requests.forms))
+    row.push("pages", as_list(requests.pages))
+    row.finish()
+}
+
+priv fn Directory.save_requests(mut d: Directory, id: str, move requests: Requests) {
+    if requests.permissions.len() + requests.forms.len() + requests.pages.len() == 0 {
+        let _ = d.requests.remove(id)
+    } else {
+        d.requests.insert(id.clone(), move requests)
+    }
+}
+
+priv struct PendingChanges {
+    epoch: u64
+    changed: Set<str>
+}
+
+pub struct PendingRead {
+    stream: Stream
+    epoch: u64
+    pub id: str
+    pub forms_only: bool
+}
+
+pub struct Pending {
+    pub forms: Vec<std.json.Value>
+    pub permissions: Vec<std.json.Value>
+}
+
+/// Read permissions and forms for active sessions, forms alone for idle
+/// sessions with outstanding forms. Each result commits independently.
+pub fn Directory.begin_pending(mut d: Directory) -> Vec<PendingRead> {
+    d.reads = Map.new()
+    let ids: Vec<str> = []
+    for id in d.entries.keys_view() {
+        if !(d.status(id) is .Idle) { ids.push(id.clone()) }
+    }
+    for id in d.requests.keys_view() {
+        if d.status(id) is .Idle && d.requests.get_view(id) is .Some(held) && held.forms.len() > 0 {
+            ids.push(id.clone())
+        }
+    }
+    let reads: Vec<PendingRead> = []
+    for id in ids {
+        d.request_epoch += 1
+        let forms_only = d.status(id) is .Idle
+        reads.push(PendingRead { stream: d.stream(), epoch: d.request_epoch, id: id.clone(), forms_only: forms_only })
+        d.reads.insert(id.clone(), PendingChanges { epoch: d.request_epoch, changed: Set.new() })
+    }
+    reads
+}
+
+priv fn merge_requests(mut held: Map<str, std.json.Value>, changed: Set<str>, values: Vec<std.json.Value>, session: str) -> bool {
+    let seen: Set<str> = Set.new()
+    for value in values {
+        let id = text(value, "id")
+        let target = text(value, "sessionID")
+        if id.is_empty() || (!target.is_empty() && target != session) { return false }
+        let _ = seen.insert(id.clone())
+        if !changed.contains(id) { held.insert(move id, value.clone()) }
+    }
+    let stale: Vec<str> = []
+    for id in held.keys_view() {
+        if !seen.contains(id) && !changed.contains(id) { stale.push(id.clone()) }
+    }
+    for id in stale { let _ = held.shift_remove(id) }
+    true
+}
+
+pub fn Directory.finish_pending(mut d: Directory, read: PendingRead, response: Option<Pending>) -> bool {
+    if read.stream != d.source { return false }
+    let .Some(current) = d.reads.get_view(read.id) else { return false }
+    if current.epoch != read.epoch { return false }
+    let .Some(changes) = d.reads.remove(read.id) else { return false }
+    let .Some(rows) = response else { return false }
+    if changes.changed.contains("") { return false }
+    let held = d.requests.lookup(read.id) ?? Requests.new()
+    if !read.forms_only && !(d.status(read.id) is .Idle) {
+        if !merge_requests(mut held.permissions, changes.changed, rows.permissions, read.id) { return false }
+    }
+    if !merge_requests(mut held.forms, changes.changed, rows.forms, read.id) { return false }
+    Directory.save_requests(mut d, read.id, move held)
+    true
+}
+
+priv fn request(mut d: Directory, id: str, key: str, form: bool, value: Option<std.json.Value>) {
+    if d.reads.remove(id) is .Some(inflight) {
+        let _ = inflight.changed.insert(key.clone())
+        d.reads.insert(id.clone(), move inflight)
+    }
+    let held = d.requests.remove(id) ?? Requests.new()
+    if value is .Some(record) {
+        if form { held.forms.insert(key.clone(), record.clone()) }
+        else { held.permissions.insert(key.clone(), record.clone()) }
+    } else if key.is_empty() {
+        if form { held.forms = Map.new() }
+        else { held.permissions = Map.new() }
+    } else if form {
+        let _ = held.forms.shift_remove(key)
+    } else {
+        let _ = held.permissions.shift_remove(key)
+    }
+    Directory.save_requests(mut d, id, move held)
+}
+
+priv fn clear_permissions(mut d: Directory, id: str) {
+    if d.requests.contains(id) || d.reads.contains(id) { request(mut d, id, "", false, .None) }
+}
+
+pub fn Directory.page(mut d: Directory, stream: Stream, session: str, call: str, title: Option<str>) {
+    if stream != d.source { return }
+    let id = normalized(session)
+    let key = normalized(call)
+    if id.is_empty() || key.is_empty() { return }
+    let held = d.requests.remove(id) ?? Requests.new()
+    if title is .Some(name) {
+        let row = std.json.object()
+        row.push("id", .Str(key.clone()))
+        row.push("sessionID", .Str(id.clone()))
+        row.push("title", .Str(name.clone()))
+        held.pages.insert(move key, row.finish())
+    } else {
+        let _ = held.pages.shift_remove(key)
+    }
+    Directory.save_requests(mut d, id, move held)
+}

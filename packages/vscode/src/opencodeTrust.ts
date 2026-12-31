@@ -7,8 +7,8 @@ import {
   type OpenCodeTrust,
   type OpenCodeTrustAnswer,
   type OpenCodeTrustRefusal,
-} from '../../web/server/lib/opencode-trust/index.js';
-import type { ProjectStartCommandSource } from '../../web/server/lib/opencode/project-start-command.js';
+} from '../../host-shared/lib/opencode-trust/index.js';
+import type { ProjectStartCommandSource } from '../../host-shared/lib/opencode/project-start-command.js';
 import { getOpenChamberDataDir } from './openchamberSessionState';
 
 export const openCodeTrust = createOpenCodeTrust({

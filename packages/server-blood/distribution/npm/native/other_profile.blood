@@ -1,0 +1,118 @@
+namespace core
+
+priv fn profile_allowed(c: Call, key: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !pref_profile(c, key)? { return false }
+    let field = c.get(c.arg(0), key)?
+    for prop in ["derived", "computed", "secret"] {
+        if core.napi.js_truthy(c.env, c.get(field, prop)?)? { return false }
+    }
+    !core.napi.js_is(c.env, c.get(field, "owner")?, "desktop-shell")? &&
+        !core.napi.js_is_true(c.env, c.method(c.arg(1), "has", [c.string(key)?])?)?
+}
+
+pub fn profile_syncable(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(profile_allowed(c, c.text(c.arg(2))?)?)
+}
+
+pub fn profile_units(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let object = core.napi.js_global(c.env, "Object")?
+    let units = c.method(object, "create", [c.null()])?
+    let names = c.method(c.method(object, "keys", [c.arg(2)])?, "sort", [])?
+    for i in 0..other_length(c, names)? {
+        let key = c.text(core.napi.js_at(c.env, names, i.to_u32())?)?
+        let field = c.get(c.arg(2), key)?
+        if !core.napi.js_truthy(c.env, field)? || !profile_allowed(c, key)? { continue }
+        let value = c.get(field, "value")?
+        if core.napi.js_type(c.env, value)? != .Undefined { c.set(units, key, value)? }
+        let surfaces = c.get(field, "surfaces")?
+        for name in ["web", "desktop", "vscode", "mobile"] {
+            let own = pref_get(c, pref_get(c, surfaces, name)?, "value")?
+            if core.napi.js_type(c.env, own)? != .Undefined { c.set(units, "$key@$name", own)? }
+        }
+    }
+    units
+}
+
+priv fn profile_has(c: Call, obj: u64, key: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, obj)? { return false }
+    core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Object")?, "hasOwn", [obj, c.string(key)?])?)?
+}
+
+priv fn profile_units_same(c: Call, a: u64, b: u64, stringify: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let first = c.call(stringify, c.undefined(), [a])?
+    core.napi.js_same(c.env, first, c.call(stringify, c.undefined(), [b])?)?
+}
+
+pub fn profile_apply(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let fields = c.object()?
+    let previous = c.arg(2)
+    let units = c.arg(3)
+    let now = c.arg(4)
+    let keys = c.object()?
+    for key in pref_keys(c, previous)? {
+        if profile_allowed(c, key)? { c.set(keys, key, c.boolean(true))? }
+        else { c.set(fields, key, c.get(previous, key)?)? }
+    }
+    for unit in pref_keys(c, units)? {
+        let key = unit.clone()
+        for surface in ["web", "desktop", "vscode", "mobile"] {
+            let suffix = "@$surface"
+            if unit.ends_with(suffix) { key = unit[0..unit.len() - suffix.len()].clone(); break }
+        }
+        if profile_allowed(c, key)? { c.set(keys, key, c.boolean(true))? }
+    }
+    let changed: Vec<u64> = []
+    for key in pref_keys(c, keys)? {
+        let old = c.get(previous, key)?
+        let stamp = pref_get(c, old, "updatedAt")?
+        let next = c.object()?
+        let kind = core.napi.js_type(c.env, stamp)?
+        c.set(next, "updatedAt", if kind == .Undefined || kind == .Null { now } else { stamp })?
+        let present = profile_has(c, units, key)?
+        let existed = profile_has(c, old, "value")?
+        let dirty = present != existed
+        if present {
+            let value = c.get(units, key)?
+            c.set(next, "value", value)?
+            if !existed || !profile_units_same(c, c.get(old, "value")?, value, c.arg(5))? {
+                dirty = true
+                c.set(next, "updatedAt", now)?
+            }
+        }
+        let surfaces = c.object()?
+        let scoped = false
+        for name in ["web", "desktop", "vscode", "mobile"] {
+            let unit = "$key@$name"
+            let own = pref_get(c, pref_get(c, old, "surfaces")?, name)?
+            let had = core.napi.js_truthy(c.env, own)?
+            if !profile_has(c, units, unit)? {
+                if had { dirty = true }
+                continue
+            }
+            let value = c.get(units, unit)?
+            let same = had && profile_units_same(c, c.get(own, "value")?, value, c.arg(5))?
+            if !same { dirty = true }
+            scoped = true
+            c.set(surfaces, name, if same { own } else { pref_entry(c, value, now)? })?
+        }
+        if scoped { c.set(next, "surfaces", surfaces)? }
+        if scoped || present { c.set(fields, key, next)? }
+        if dirty { changed.push(c.string(key)?) }
+    }
+    let result = c.object()?
+    c.set(result, "fields", fields)?
+    c.set(result, "changedKeys", c.method(core.napi.js_list(c.env, changed)?, "sort", [])?)?
+    result
+}
+
+pub fn profile_defaults(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in pref_keys(c, c.arg(0))? {
+        let value = c.get(c.arg(0), key)?
+        if key == "notificationTemplates" {
+            if !core.napi.js_truthy(c.env, c.call(c.arg(2), c.undefined(), [value])?)? { return c.boolean(false) }
+        } else if !profile_has(c, c.arg(1), key)? || !profile_units_same(c, c.get(c.arg(1), key)?, value, c.arg(3))? {
+            return c.boolean(false)
+        }
+    }
+    c.boolean(true)
+}

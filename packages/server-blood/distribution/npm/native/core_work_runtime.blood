@@ -1,0 +1,181 @@
+namespace core
+
+priv fn work_drop(c: Call, id: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let map = c.get(c.arg(0), "opens")?
+    let old = c.method(map, "get", [id])?
+    if missing_value(c, old)? { return }
+    let _ = c.call(c.get(c.arg(0), "clear")?, c.undefined(), [c.get(old, "timer")?])?
+    let _ = c.method(map, "delete", [id])?
+}
+
+pub fn core_work_pending(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let map = c.get(c.arg(0), "opens")?
+    let id = c.arg(1)
+    let mode = c.text(c.arg(2))?
+    let job = c.arg(3)
+    if mode == "queue" {
+        work_drop(c, id)?
+        let _ = c.method(map, "set", [id, job])?
+        if delta_count(c, map, "size")? > 500.0 {
+            let first = c.method(c.method(map, "keys", [])?, "next", [])?
+            work_drop(c, c.get(first, "value")?)?
+        }
+        return c.string("run")?
+    }
+    if !core.napi.js_same(c.env, job, schedule_map(c, "opens", "get")?)? { return c.null() }
+    if mode == "restore" {
+        if !missing_value(c, c.get(job, "timer")?)? { return c.null() }
+        if !work_on(c, job, "running")? { return c.string("run")? }
+        c.set(job, "restored", c.boolean(true))?
+        return c.null()
+    }
+    if mode == "archived" {
+        if work_on(c, job, "restored")? { return c.string("run")? }
+        return c.null()
+    }
+    if mode == "failed" {
+        let index = delta_count(c, job, "failures")?
+        let delays = c.get(c.arg(0), "delays")?
+        if !core.napi.js_is(c.env, event_field(c, c.arg(4), "_tag")?, "SessionNotFoundError")? && index < delta_count(c, delays, "length")? {
+            c.set(job, "failures", c.number(index + 1.0)?)?
+            return c.method(delays, "at", [c.number(index)?])?
+        }
+        work_drop(c, id)?
+        return c.string("warn")?
+    }
+    work_drop(c, id)?
+    c.null()
+}
+
+priv fn work_limit(c: Call, map: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    while delta_count(c, map, "size")? > 500.0 {
+        let first = c.method(c.method(map, "keys", [])?, "next", [])?
+        let _ = c.method(map, "delete", [c.get(first, "value")?])?
+    }
+}
+
+priv fn work_remember(c: Call, key: str, value: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let map = c.get(c.arg(0), key)?
+    let _ = schedule_map(c, key, "delete")?
+    let _ = c.method(map, "set", [c.arg(1), value])?
+    work_limit(c, map)?
+}
+
+priv fn work_advance(c: Call) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let _ = c.call(c.get(state, "clear")?, c.undefined(), [schedule_map(c, "timers", "get")?])?
+    let _ = schedule_map(c, "timers", "delete")?
+    let serial = c.number(delta_count(c, state, "serial")? + 1.0)?
+    c.set(state, "serial", serial)?
+    work_remember(c, "generations", serial)?
+}
+
+pub fn core_work_event(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let kind = c.text(c.arg(2))?
+    match kind {
+        "ensure" => { if !schedule_has(c, "generations")? { work_advance(c)? } },
+        "suggested" => work_remember(c, "suggested", c.arg(3))?,
+        "session.compaction.failed" | "session.compacted" => work_remember(c, "compacted", c.arg(3))?,
+        "session.revert.committed" => { work_advance(c)?; return c.string("revert")? },
+        "session.idle" | "session.error" => return c.string("renew")?,
+        "session.status" | "session.archived" | "session.deleted" => {
+            work_advance(c)?
+            let _ = schedule_map(c, "compacted", "delete")?
+            if kind == "session.status" && schedule_has(c, "suggested")? { return c.string("retire")? }
+        },
+        "session.unarchived" => return c.string("restore")?,
+        "message.updated" | "session.shell.started" => {
+            let seen = c.get(state, "seen")?
+            let lineage = c.get(state, "lineage")?
+            if !missing_value(c, lineage)? && core.napi.js_is_true(c.env, c.method(lineage, "isChild", [c.arg(1)])?)? { return c.null() }
+            if folder_has(c, seen, c.arg(4))? { return c.null() }
+            let _ = c.method(seen, "add", [c.arg(4)])?
+            work_limit(c, seen)?
+            if kind == "message.updated" { work_advance(c)? }
+            return c.string("open")?
+        },
+        _ => {},
+    }
+    c.null()
+}
+
+priv fn work_on(c: Call, obj: u64, key: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, event_field(c, obj, key)?)?
+}
+
+pub fn core_work_plan(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let settings = c.arg(0)
+    let input = c.arg(1)
+    let notifications = c.get(input, "notifications")?
+    let assist = c.get(input, "assist")?
+    let eligible = core.napi.js_is_true(c.env, c.arg(2))?
+    let hint = work_on(c, settings, "enabled")? && work_on(c, settings, "doneHint")? && core.napi.js_is_true(c.env, c.arg(3))?
+    let review = eligible && work_on(c, settings, "reviewOffer")? && !core.napi.js_same(c.env, c.arg(4), c.boolean(false))?
+    let recap = eligible && work_on(c, assist, "recap")?
+    let next = eligible && work_on(c, assist, "suggestion")?
+    let wrap = hint || work_on(c, notifications, "workDone")?
+    let waiting = work_on(c, notifications, "waitingOnYou")?
+    if !wrap && !review && !recap && !next && !waiting { return c.null() }
+    let ask = c.object()?
+    c.set(ask, "wrapUp", c.boolean(wrap))?
+    c.set(ask, "reviewReady", c.boolean(review))?
+    c.set(ask, "recap", c.boolean(recap))?
+    c.set(ask, "nextStep", c.boolean(next))?
+    c.set(ask, "waitingOnYou", c.boolean(waiting))?
+    let result = c.object()?
+    c.set(result, "ask", ask)?
+    c.set(result, "hint", c.boolean(hint))?
+    c.set(result, "assist", c.boolean(hint || review || recap || next))?
+    c.set(result, "background", c.boolean(wrap || next || waiting))?
+    result
+}
+
+pub fn core_work_outcome(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let plan = c.arg(0)
+    let ask = c.get(plan, "ask")?
+    let active = core.napi.js_is_true(c.env, c.arg(1))?
+    let current = core.napi.js_is_true(c.env, c.arg(2))?
+    let done = !active && work_on(c, ask, "wrapUp")? && core.napi.js_is_true(c.env, c.arg(3))?
+    let wait = !active && current && core.napi.js_is_true(c.env, c.arg(4))?
+    let result = c.object()?
+    if wait && work_on(c, ask, "waitingOnYou")? { c.set(result, "kind", c.string("waitingOnYou")?)? }
+    else if done && current && work_on(c, c.arg(6), "workDone")? { c.set(result, "kind", c.string("workDone")?)? }
+    c.set(result, "waiting", c.boolean(wait))?
+    c.set(result, "review", c.boolean(work_on(c, ask, "reviewReady")? && core.napi.js_is_true(c.env, c.arg(5))?))?
+    c.set(result, "hint", c.boolean(done && work_on(c, plan, "hint")?))?
+    let gate = c.null()
+    if work_on(c, ask, "recap")? || work_on(c, ask, "nextStep")? {
+        gate = c.arg(7)
+        if active { c.set(gate, "suggestion", c.boolean(false))? }
+    }
+    c.set(result, "gate", gate)?
+    result
+}
+
+pub fn core_work_jobs(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for job in folder_rows(c, c.arg(0))? {
+        if !core.napi.js_is(c.env, c.get(job, "kind")?, "shell")? { return c.boolean(true) }
+        let start = delta_count(c, job, "startedAt")?
+        if start >= core.napi.js_f64(c.env, c.arg(1))? {
+            let time = c.call(c.arg(2), c.undefined(), [])?
+            if core.napi.js_f64(c.env, time)? - start < 1800000.0 { return c.boolean(true) }
+        }
+    }
+    c.boolean(false)
+}
+
+pub fn core_work_page(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kept = Vec.new<u64>()
+    let idle = c.undefined()
+    for row in folder_rows(c, c.arg(0))? {
+        let kind = c.text(c.get(row, "type")?)?
+        if kind.ends_with("-switched") { continue }
+        if !missing_value(c, idle)? && kind != "compaction" { kept.push(idle) }
+        idle = c.undefined()
+        if kind == "idle" { idle = row }
+        else if kind != "compaction" { kept.push(row) }
+    }
+    if !missing_value(c, idle)? { kept.push(idle) }
+    core.napi.js_list(c.env, kept)?
+}

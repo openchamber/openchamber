@@ -1,0 +1,28 @@
+namespace server
+
+test "terminal permission is opt-in and follows settings changes independently of control" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(env.clone()) } { std.r#test.TempDir.with_prefix("oc-terminal")? }
+        defer home.close_quiet()
+        let checkout = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("terminal-project")? }
+        defer checkout.close_quiet()
+        let root = std.sys.Fs.resolve(checkout.path())?
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+        let config = Access { root:root.clone(),port:4321,token:"",upstream:1,upstream_auth:"",managed:true,
+            profile:profile(path,root),options:octrust.Options { home:path.clone(),global_dirs:[] },policy:.Some(occapabilities.PolicyEnv.capture()) }
+        assert !local_terminal_enabled(config)
+        std.sys.write_text("$path/settings.json",r#"{"agentTerminalToolEnabled":true,"agentControlToolEnabled":false}"#)?
+        assert local_terminal_enabled(config)
+        for raw in ["null","{}","{",r#"{"agentTerminalToolEnabled":false}"#,r#"{"agentTerminalToolEnabled":"true"}"#] {
+            std.sys.write_text("$path/settings.json",raw)?
+            assert !local_terminal_enabled(config)
+        }
+    }
+}

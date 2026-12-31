@@ -1,0 +1,65 @@
+namespace server
+
+priv fn profile_read(id: u32) -> bool { machine_read(id) || id == 194 || id == 195 || id == 1299 || memory_route(id) || warming_route(id) || (MAGIC_PROMPTS && magic_route(id)) }
+
+priv struct Reports {
+    channels: ocnotify.Store
+    ready: bool
+    history: ocusage.Runtime
+    zone: str
+    usage_waiters: Vec<u64> = []
+    usage_results: Map<u64, ocusage.Reply> = Map.new()
+    usage_seq: u64 = 0
+}
+
+priv fn reports_new(config: Access) -> Reports needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Env } {
+    let path = config.profile.path
+    let channels = ocnotify.Store.new(path, config.root)
+    // This launcher hosts no guest notification services.
+    let ready = valid_profile(config) && channels.reconcile([]).status == 200
+    let zone = std.sys.Env.var("TZ") ?? ""
+    if zone.is_empty() {
+        let local = std.sys.Fs.resolve("/etc/localtime") ?? ""
+        let prefix = "/usr/share/zoneinfo/"
+        zone = if local.starts_with(prefix) { local[prefix.len()..local.len()].clone() } else { "UTC" }
+    }
+    if zone == "Etc/UTC" { zone = "UTC" }
+    Reports { channels, ready, history: ocusage.Runtime.new(path, zone.clone(), machine_time().to_i64()), zone }
+}
+
+// Read once at start: a report may hold the lock for as long as it is built.
+priv fn report_zone(reports: std.sync.Shared<std.sync.Mutex<Reports>>) -> str {
+    reports.with_mutex { mut state => state.zone.clone() }
+}
+
+priv fn report_read(mut reports: Reports, req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocusage.Native } {
+    if !valid_profile(config) { return problem(503, "Temporary profile unavailable") }
+    if !call_live(pages, meta) { return problem(401, "Unauthorized") }
+    let response = if meta.route_id == 194 {
+        if !reports.ready {
+            let result = reports.channels.reconcile([])
+            if result.status != 200 { return json(result.status, move result.body) }
+            reports.ready = true
+        }
+        let access = ocnotify.Access { profile: config.profile.path.clone(), root: config.root.clone(), owner: true }
+        let reply = reports.channels.list(access)
+        json(reply.status, move reply.body)
+    } else {
+        let query = std.text.from_utf8_slice(req.query()) ?? return problem(400, "Invalid query")
+        let params = http.parse_query_pairs(query) ?? return problem(400, "Invalid query")
+        let range = ocusage.Range {}
+        let keys: Vec<str> = []
+        for (key, value) in params {
+            if keys.len() >= 16 || (key != "from" && key != "to" && keys.contains(key)) { return problem(400, "Invalid query") }
+            keys.push(key.clone())
+            if key == "from" { range.from = .Some(if range.from.is_some() { "" } else { value.clone() }) }
+            if key == "to" { range.to = .Some(if range.to.is_some() { "" } else { value.clone() }) }
+        }
+        // This profile has a single project, without storage aliases.
+        let reply = reports.history.read(range, [chats_root(config)], Map.new())
+        json(reply.status, move reply.body)
+    }
+    if !valid_profile(config) || !call_live(pages, meta) { return problem(401, "Unauthorized") }
+    move response
+}

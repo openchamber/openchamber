@@ -1,0 +1,345 @@
+namespace server
+
+priv struct ReviewOwner {
+    priv store: Option<ocgoals.Reviews> = .None,
+    priv connected: bool = false,
+    priv generation: u64 = 0,
+}
+
+// A profile that stays has a file of this kind per project, see project_state.
+priv const REVIEWS: str = "auto-review.json"
+
+priv fn review_route(id: u32) -> bool { id >= 295 && id <= 297 }
+
+priv fn review_guard(meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> Option<http.Response> needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !valid_profile(config) || config.upstream == 0 { return .Some(problem(503, "Session unavailable")) }
+    if refusal(config, config.root, false) is .Some(denied) { return .Some(denied) }
+    if meta.cancelled || !call_live(pages, meta) { return .Some(problem(401, "Authentication required")) }
+    .None
+}
+
+// Only the two live records can establish the link created by reviewFlow.
+priv fn review_link(config: Access, id: str, other: str, reviewer: bool, delivering: bool = false) -> bool needs { http.Client } {
+    let path = "/api/session/$id"
+    let request = signed_request(config, path, .None) ?? return false
+    let reply = opencode_execute(request.with_max_response_bytes(16777216).with_timeout(http.ClientTimeout {
+        total_ms: 15000
+    })) ?? return false
+    if reply.status != 200 { return false }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return false
+    let session = doc.get("data") ?? return false
+    let metadata = session.get("metadata") ?? return false
+    let oc = metadata.get("openchamber") ?? return false
+    let direct = session.get("directory") ?? .Null
+    let location = session.get("location") ?? .Null
+    let nested = location.get("directory") ?? .Null
+    if delivering {
+        let time = session.get("time") ?? .Null
+        if !answer_unique(doc) || !time.is_object() || !(time.get("archived") ?? .Null).is_null() ||
+            !(time.get("suspended") ?? .Null).is_null() || !(session.get("parentID") ?? .Null).is_null() ||
+            !(session.get("revert") ?? .Null).is_null() || !(oc.get("parentID") ?? .Null).is_null() ||
+            (!reviewer && !(oc.get("kind") ?? .Null).is_null()) { return false }
+    }
+    if field_text(session, "id") != id || (!location.is_null() && !location.is_object()) ||
+        (direct.is_null() && nested.is_null()) ||
+        (!direct.is_null() && direct.as_str() != .Some(config.root.clone())) ||
+        (!nested.is_null() && nested.as_str() != .Some(config.root.clone())) ||
+        (metadata.get("hidden") ?? .Bool(false)) != .Bool(false) ||
+        !(oc.get("remoteOwner") ?? .Null).is_null() { return false }
+    if reviewer { return field_text(oc, "kind") == "review" && field_text(oc, "originalSessionID") == other }
+    field_text(oc, "reviewSessionID") == other
+}
+
+// Reviews.open may quarantine a corrupt file. Before the first open,
+// check ownership without recovery or disclosing session IDs to the upstream.
+priv fn review_preflight(config: Access) -> Option<http.Response> needs { std.sys.Fs } {
+    let path = std.path.join(config.profile.path, project_state(config, config.root, REVIEWS))
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, std.u64.MAX) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None,
+        std.sys.IoError { .. } => return .Some(problem(500, "Failed to load auto-reviews")),
+    }
+    let file = std.json.Value.parse_bytes(bytes.view_of()) ?? return .None
+    if file.get_view("owner").is_some() && field_text(file, "owner") != config.root {
+        return .Some(problem(403, "Forbidden"))
+    }
+    let rows = file.get("runs") ?? return .None
+    if rows.is_array() {
+        for i in 0..rows.len() {
+            let directory = field_text(rows.at(i) ?? .Null, "directory")
+            if !directory.is_empty() && directory != config.root { return .Some(problem(403, "Forbidden")) }
+        }
+    }
+    .None
+}
+
+// Use the domain's exact schema and errors. An empty pair cannot match any
+// valid input, so start stops at the authorization boundary before persistence.
+priv fn review_validate(pair: ocgoals.ReviewPair, body: std.json.Value) -> Option<http.Response> {
+    provide { std.sys.MemFs } {
+        let place = if std.os.target() is .Windows { "C:/validation" } else { "/validation" }
+        let empty = ocgoals.Reviews.open(place, pair.owner, "validation", 0) ?? return .Some(problem(500, "Failed to validate auto-review"))
+        let result = empty.start(pair, body, 0)
+        if result.status == 400 { return .Some(json(result.status, move result.body)) }
+        if result.status != 403 { return .Some(problem(500, "Failed to validate auto-review")) }
+        .None
+    }
+}
+
+priv fn review_request(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, mut owner: ReviewOwner) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    if !review_route(meta.route_id) { return problem(404, "Not found") }
+    let params = parameters(req) ?? return problem(400, "Invalid query")
+    for (name, value) in params {
+        if name != "directory" && name != "location[directory]" { return problem(400, "Invalid query") }
+        if value != config.root { return problem(403, "Directory not authorized") }
+    }
+    let body = std.json.Value.Null
+    let original = req.param(0) ?? ""
+    let reviewer = ""
+    if meta.route_id == 296 {
+        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return problem(415, "Expected application/json")
+        }
+        body = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON"))
+        original = field_text(body, "originalSessionID")
+        reviewer = field_text(body, "reviewSessionID")
+        let directory = field_text(body, "directory").trim()
+        if !directory.is_empty() && directory != config.root { return problem(403, "Directory not authorized") }
+    }
+    if review_guard(meta, config, pages) is .Some(denied) { return denied }
+    // A profile may be reopened with another root. Never expose or rewrite
+    // runs from that project, including imports of the ownerless web file.
+    let scope = config.root.clone()
+    if owner.store.is_none() {
+        if review_preflight(config) is .Some(denied) { return denied }
+    }
+    let pair = ocgoals.ReviewPair { owner: scope.clone(), original: "", reviewer: "", directory: config.root.clone() }
+    if meta.route_id == 297 && !ocgoals.valid_id(original) { return problem(400, "originalSessionID is invalid") }
+    if meta.route_id == 296 {
+        if review_validate(pair, body) is .Some(denied) { return denied }
+        if !ocgoals.valid_id(original) || !ocgoals.valid_id(reviewer) ||
+            field_text(body, "directory").trim() != config.root { return problem(403, "Forbidden") }
+        if review_guard(meta, config, pages) is .Some(denied) { return denied }
+        if !review_link(config, original, reviewer, false) { return problem(403, "Forbidden") }
+        if review_guard(meta, config, pages) is .Some(denied) { return denied }
+        if !review_link(config, reviewer, original, true) { return problem(403, "Forbidden") }
+        let hidden = pages.with_mutex { mut p => p.buffers.hidden_ids() }
+        if hidden.contains(original) || hidden.contains(reviewer) { return problem(403, "Forbidden") }
+        pair.original = original.clone()
+        pair.reviewer = reviewer.clone()
+    }
+    if owner.store.is_none() {
+        if review_guard(meta, config, pages) is .Some(denied) { return denied }
+        let opened = ocgoals.Reviews.open(config.profile.path, scope, "${std.sys.Clock.wall().ns}", machine_time(),
+            project_state(config, config.root, REVIEWS), REVIEWS, true) catch {
+            ocgoals.ReviewError.Denied => return problem(403, "Forbidden"),
+            ocgoals.ReviewError.Invalid | ocgoals.ReviewError.Storage => return problem(500, "Failed to load auto-reviews"),
+        }
+        owner.store = .Some(move opened)
+        owner.connected = false
+        if owner.store is .Some(saved) { review_restore_coverage(queue,saved) }
+    }
+    let .Some(store) = std.mem.replace(mut owner.store, .None) else { return problem(503, "Auto-review unavailable") }
+    let activated = meta.route_id == 296 && review_enabled(config) && review_trusted(config) &&
+        (owner_request(req, config) || pages.with_mutex({ mut p =>
+            let .Some(ticket) = p.calls.lookup(meta.conn_id.slot) else { return false }
+            ticket.id == meta.request_id && ticket.browser != 0
+        }))
+    let response = review_apply(meta, config, pages, queue, mut store, pair, original, body, activated)
+    if response.status != 403 { owner.store = .Some(move store) }
+    move response
+}
+
+priv fn review_apply(meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    mut store: ocgoals.Reviews, pair: ocgoals.ReviewPair, original: str, body: std.json.Value, activated: bool) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let snapshot = store.snapshot(pair.owner)
+    if snapshot.status != 200 { return json(snapshot.status, move snapshot.body) }
+    let doc = std.json.Value.parse(snapshot.body) ?? return problem(500, "Failed to load auto-reviews")
+    let rows = doc.get("runs") ?? return problem(500, "Failed to load auto-reviews")
+    for i in 0..rows.len() {
+        if field_text(rows.at(i) ?? .Null, "directory") != config.root { return problem(403, "Forbidden") }
+    }
+    if meta.route_id == 295 { return json(snapshot.status, move snapshot.body) }
+    // Removal remains available after either session has disappeared.
+    if review_guard(meta, config, pages) is .Some(denied) { return denied }
+    let result = if meta.route_id == 296 { store.start(pair, body, machine_time(), activated) }
+        else { store.remove(pair.owner, original, machine_time()) }
+    review_publish(pages, queue, mut store)
+    json(result.status, move result.body)
+}
+
+priv fn review_restore_coverage(queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, store: ocgoals.Reviews) {
+    let coverage = store.notice_coverage()
+    queue.with_mutex { mut q => q.agent.review_through = coverage.clone() }
+}
+
+priv fn review_publish(pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    mut store: ocgoals.Reviews) needs { std.sys.Clock } {
+    let notices = store.drain()
+    if notices.is_empty() { return }
+    let coverage = store.notice_coverage()
+    queue.with_mutex { mut q =>
+        q.agent.review_through = coverage.clone()
+        for notice in notices {
+            let .Some(status) = notice.ended else { continue }
+            if q.stopped || q.agent.turns.len() >= 256 { break }
+            q.agent.seq += 1
+            q.agent.turns.push(NoticeEvent { kind: "review", event: notice.event.clone(), session: notice.original.clone(),
+                directory: notice.directory.clone(), at: machine_time(), seq: q.agent.seq, header: status.clone(), text: notice.reason.clone() })
+        }
+    }
+    pages.with_mutex { mut p =>
+        for notice in notices { p.review_events.push(notice.event.clone()) }
+    }
+}
+
+priv fn review_enabled(config: Access) -> bool {
+    config.managed && config.supervised.is_none() && config.writer_pin.path == "schedule.lock" &&
+        config.upstream != 0 && config.satellite.is_empty() && config.move_session.is_empty()
+}
+
+priv fn review_pending(owner: ReviewOwner) -> bool {
+    if owner.store is .Some(store) { return store.pending() }
+    true
+}
+
+priv fn review_trusted(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+    valid_profile(config) && !config.automation_root.path.is_empty() && fork_root(config.root) == config.automation_root &&
+        refusal(config, config.root, false).is_none() && work_clean(config.profile.path)
+}
+
+priv fn review_signal(mut p: Pages, id: str, event: ocgoals.Event) {
+    if p.review_signals.len() < 512 && work_id(id) { p.review_signals.push((id.clone(), event)) }
+}
+
+priv fn review_step(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, mut owner: ReviewOwner)
+    -> Option<ocgoals.ReviewProbe> needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let now = machine_time()
+    if owner.store.is_none() {
+        if !review_trusted(config) || review_preflight(config).is_some() { return .None }
+        let store = ocgoals.Reviews.open(config.profile.path, config.root, "${std.sys.Clock.wall().ns}", now,
+            project_state(config, config.root, REVIEWS), REVIEWS, true) ?? return .None
+        review_restore_coverage(queue,store)
+        owner.store = .Some(move store)
+        owner.connected = false
+    }
+    let (connected, generation, signals) = pages.with_mutex { mut p =>
+        (p.connected && !p.dispatch_closed, p.opencode.starts, std.mem.replace(mut p.review_signals, []))
+    }
+    let .Some(store) = std.mem.replace(mut owner.store, .None) else { return .None }
+    if connected != owner.connected || generation != owner.generation {
+        store.connection(connected, now)
+        owner.connected = connected
+        owner.generation = generation
+    }
+    if connected && !signals.is_empty() && review_trusted(config) {
+        for (id, event) in signals { store.event(config.root, id, event, now) ?? () }
+        review_publish(pages, queue, mut store)
+    }
+    let probe = store.next(now)
+    owner.store = .Some(move store)
+    move probe
+}
+
+priv fn review_current(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>, probe: ocgoals.ReviewProbe) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if probe.pair.directory != config.root || !work_id(probe.pair.original) || !work_id(probe.pair.reviewer) ||
+        !review_trusted(config) { return false }
+    reviews.with_mutex { mut owner =>
+        let .Some(store) = std.mem.replace(mut owner.store, .None) else { return false }
+        let current = store.current(probe)
+        owner.store = .Some(move store)
+        current && pages.with_mutex({ mut p =>
+            if !p.connected || p.dispatch_closed || p.opencode.starts != owner.generation { return false }
+            for (id, event) in p.review_signals {
+                if (id == probe.session && !(event is .Idle)) ||
+                    ((event is .Deleted) && (id == probe.pair.original || id == probe.pair.reviewer)) { return false }
+            }
+            let hidden = p.buffers.hidden_ids()
+            !hidden.contains(probe.pair.original) && !hidden.contains(probe.pair.reviewer)
+        })
+    }
+}
+
+priv fn review_ready(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>, probe: ocgoals.ReviewProbe) -> ocgoals.ReviewRead
+    needs { std.sys.Fs, std.os.Libc, http.Client } {
+    let pair = probe.pair
+    if !review_current(config, pages, reviews, probe) || !review_link(config, pair.original, pair.reviewer, false, true) ||
+        !review_current(config, pages, reviews, probe) || !review_link(config, pair.reviewer, pair.original, true, true) ||
+        !review_current(config, pages, reviews, probe) { return .Unknown }
+    let active = queue_read(config, "/api/session/active") ?? return .Unknown
+    if !active.is_object() { return .Unknown }
+    if active.get_view(probe.session).is_some() { return .Running }
+    // Avoid reading unrelated sessions to infer parentage. A nonempty
+    // active set may include a working child, so defer until it clears.
+    if active.len() != 0 { return .Children }
+    if !review_current(config, pages, reviews, probe) { return .Unknown }
+    let reply = queue_fetch(config, "/api/session/${probe.session}/message?limit=50&order=desc", .None) ?? return .Unknown
+    if reply.status == 404 { return .Deleted }
+    if reply.status != 200 { return .Unknown }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .Unknown
+    let rows = doc.get("data") ?? return .Unknown
+    if !rows.is_array() || rows.len() > 50 || (doc.get("partial") ?? .Bool(false)) != .Bool(false) { return .Unknown }
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return .Unknown
+        if field_text(row, "type").is_empty() || (row.get("sessionID") ?? .Str(probe.session.clone())) != .Str(probe.session.clone()) { return .Unknown }
+    }
+    .Idle(move rows)
+}
+
+priv fn review_post(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>, probe: ocgoals.ReviewProbe,
+    message: ocgoals.ReviewMessage, context: bool) -> u16 needs { std.sys.Fs, std.os.Libc, http.Client } {
+    if !(review_ready(config, pages, reviews, probe) is .Idle(_)) || !review_current(config, pages, reviews, probe) { return 0 }
+    let route = if context { "synthetic" } else { "prompt" }
+    let extra = if context { ",\"resume\":false" } else { "" }
+    let body = "{\"id\":${std.json.encode(message.id)},\"text\":${std.json.encode(message.text)}$extra}"
+    let response = queue_fetch(config, "/api/session/${probe.session}/$route", .Some(body)) ?? return 0
+    response.status
+}
+
+priv fn review_tick(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    reviews: std.sync.Shared<std.sync.Mutex<ReviewOwner>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>) needs { std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, std.sys.Random } {
+    if !review_enabled(config) { return }
+    let probe = reviews.with_mutex { mut owner => review_step(config, pages, queue, mut owner) }
+    let .Some(job) = probe else { return }
+    let reading = review_ready(config, pages, reviews, job)
+    let ids: Vec<str> = []
+    if (reading is .Idle(_)) && job.ids_needed > 0 {
+        let random: Option<Vec<u8>> = try std.sys.Random.bytes(16)
+        if random is .Some(bytes) {
+            let prefix = std.enc.hex_str(bytes)
+            for i in 0..job.ids_needed { ids.push("msg_$prefix$i") }
+        }
+    }
+    let valid = review_current(config, pages, reviews, job)
+    let effect = reviews.with_mutex { mut owner =>
+        let .Some(store) = std.mem.replace(mut owner.store, .None) else { return Option<ocgoals.ReviewDelivery>.None }
+        let result = store.observe(job, if valid { reading.clone() } else { .Unknown }, ids, machine_time()) ?? .None
+        review_publish(pages, queue, mut store)
+        owner.store = .Some(move store)
+        move result
+    }
+    let .Some(send) = effect else { return }
+    let status: u16 = 200
+    for msg in send.context {
+        status = review_post(config, pages, reviews, job, msg, true)
+        if status != 409 && (status < 200 || status >= 300) { break }
+    }
+    if status == 409 || (status >= 200 && status < 300) { status = review_post(config, pages, reviews, job, send.prompt, false) }
+    reviews.with_mutex { mut owner =>
+        let .Some(store) = std.mem.replace(mut owner.store, .None) else { return }
+        if review_trusted(config) { store.ack(job, status, "Admission unavailable", machine_time()) ?? () }
+        else {
+            store.connection(false, machine_time())
+            owner.connected = false
+        }
+        review_publish(pages, queue, mut store)
+        owner.store = .Some(move store)
+    }
+}

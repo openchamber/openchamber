@@ -1,0 +1,111 @@
+namespace core.prompt
+
+priv const DELIVERY_FD: i32 = 6
+
+/// Serve scheduled, timer and page messages on fd 6 until the peer retires.
+pub fn serve_delivery(env: u64, sessions: u64, launch: u64) -> u64
+    needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let host = host_new(env, sessions, launch)?
+    let reader = effect(env, host, "acquireRelease",
+        [promise(env, host, "delivery.watch", host)?, later(env, "delivery.release", host, 1)?])?
+    effect(env, host, "scoped", [then(env, host, reader, "delivery.open", host)?])?
+}
+
+priv fn delivery_run(env: u64, step: str, state: u64, value: u64) -> u64
+    needs { core.napi.Napi, core.wire.Wake, core.wire.PromptPacket, Callbacks, std.os.Libc } fails { core.napi.Thrown } {
+    match step {
+        "delivery.watch" => reader_open(env, DELIVERY_FD, "Cannot watch delivery channel")?,
+        "delivery.release" => sync(env, state, "delivery.stop", value)?,
+        "delivery.stop" => {
+            reader_stop(env, state, false)?
+            core.napi.js_undefined(env)
+        },
+        "delivery.open" => {
+            core.napi.js_set(env, state, "reader", value)?
+            delivery_wait(env, state)?
+        },
+        "delivery.ready" => reader_ready(env, core.napi.js_get(env, state, "reader")?)?,
+        "delivery.packet" => delivery_packet(env, state, value)?,
+        "delivery.begin" => {
+            let request = core.napi.js_get(env, state, "request")?
+            copy(env, request, "session", state, "session")?
+            copy(env, request, "message", state, "message")?
+            delivery_step(env, state, "lookup", core.napi.js_undefined(env))?
+        },
+        "delivery.value" => {
+            let command = core.napi.js_str(env, core.napi.js_get(env, state, "command")?)?
+            delivery_step(env, state, command, value)?
+        },
+        "delivery.refuse" => delivery_result(env, state, 0)?,
+        "delivery.ack" => {
+            let result = core.napi.js_f64(env, value)?.to_u8()
+            let written = write(DELIVERY_FD, [result]) catch { std.os.Errno { .. } => -1 }
+            if core.wire.delivery_ack(written) == 0 { return finished(env, state)? }
+            delivery_wait(env, state)?
+        },
+        _ => unknown(env, step)?,
+    }
+}
+
+priv fn finished(env: u64, host: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    succeed(env, host, core.napi.js_undefined(env))?
+}
+
+priv fn delivery_wait(env: u64, host: u64) -> u64 needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    then(env, host, promise(env, host, "delivery.ready", host)?, "delivery.packet", host)?
+}
+
+priv fn delivery_result(env: u64, host: u64, confirmed: i32) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    succeed(env, host, core.napi.js_number(env, core.wire.delivery_result(DELIVERY_FD, confirmed).to_f64())?)?
+}
+
+// One packet gets one reply. Bytes that are not a request end the channel.
+priv fn delivery_packet(env: u64, host: u64, ready: u64) -> u64
+    needs { core.napi.Napi, core.wire.PromptPacket, Callbacks } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(env, ready)? { return finished(env, host)? }
+    let room = core.wire.PROMPT_LIMIT + 1
+    let packet = std.bytes.Bytes.zeroed(room)
+    let count = reader_receive(DELIVERY_FD, mut packet.slice_mut(0, room))
+    if count <= 0 { return finished(env, host)? }
+    let size = core.wire.delivery_packet(mut packet.slice_mut(0, room), count.to_u64())
+    if size == 0 { return finished(env, host)? }
+    let state = child(env, host)?
+    core.napi.js_set(env, state, "request", parse_packet(env, packet.view_of(), size)?)?
+    let answer = recover(env, host, suspend(env, host, "delivery.begin", state)?, "delivery.refuse")?
+    then(env, host, answer, "delivery.ack", host)?
+}
+
+// The decision reads the inbox and history for a lookup. Every other action
+// belongs to the registration adapter.
+priv fn delivery_step(env: u64, state: u64, step: str, value: u64) -> u64
+    needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let host = core.napi.js_get(env, state, "host")?
+    let request = core.napi.js_get(env, state, "request")?
+    let facts = core.napi.js_object(env)?
+    core.napi.js_set(env, facts, "step", core.napi.js_text(env, step)?)?
+    core.napi.js_set(env, facts, "req", request)?
+    copy(env, host, "launch", facts, "launch")?
+    core.napi.js_set(env, facts, "value", value)?
+    let input = stringify(env, facts)?
+    let out = std.bytes.Bytes.zeroed(32)
+    let size = core.dispatch.decide(std.bytes.of_str(input), mut out.slice_mut(0, 32))
+    if size <= 0 { core.napi.js_raise(env, "Error", "Invalid managed transition")? }
+    let command = std.text.from_utf8_lossy(out.view_of()[0..size.to_u64()])
+    let sessions = core.napi.js_get(env, host, "sessions")?
+    let session = core.napi.js_get(env, state, "session")?
+    let read = match command {
+        "native" => return exchange_native(env, host, DELIVERY_FD, request, false)?,
+        "get" | "again" => core.napi.js_method(env, sessions, "get", [session])?,
+        "inbox" => core.napi.js_method(env, sessions, "inbox", [session])?,
+        "message" => {
+            let query = core.napi.js_object(env)?
+            core.napi.js_set(env, query, "sessionID", session)?
+            copy(env, state, "message", query, "messageID")?
+            core.napi.js_method(env, sessions, "message", [query])?
+        },
+        "confirmed" => return delivery_result(env, host, 1)?,
+        _ => return delivery_result(env, host, 0)?,
+    }
+    core.napi.js_set(env, state, "command", core.napi.js_text(env, command)?)?
+    then(env, host, read, "delivery.value", state)?
+}

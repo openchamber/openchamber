@@ -1,0 +1,1 @@
+Package { name: "ocsettings", deps: [Dep { name: "ocdirlock", allow_ffi: true }] }

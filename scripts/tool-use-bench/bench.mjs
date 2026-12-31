@@ -5,18 +5,16 @@
 // See README.md.
 
 import { spawn, spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { bundledOpenCodeServerEnv, devOpenCodeEnv } from '../lib/bundled-opencode-server.mjs';
-
-if (!process.versions.bun) await import('../../packages/web/scripts/register-server-sources.mjs');
-const { withoutInjectedEnv } = await import('../../packages/web/server/lib/injected-env.js');
+import { bloodExecutable, bloodRoot } from '../perf/isolated-server.mjs';
+import { withoutInjectedEnv } from '../../packages/host-shared/lib/injected-env.ts';
 
 const BENCH_DIR = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(BENCH_DIR, '../..');
 const CASES = JSON.parse(fs.readFileSync(path.join(BENCH_DIR, 'cases.json'), 'utf8'));
 const REAL_OPENCODE_DB = path.join(os.homedir(), '.local/share/opencode/opencode.db');
 const OPENCHAMBER_TOOL = /^openchamber(_|$)/;
@@ -54,7 +52,9 @@ const parseModel = (text) => {
   const [ref, variant] = text.split('#');
   const slash = ref.indexOf('/');
   if (slash < 1) throw new Error(`Model ${text} is not provider/model`);
-  return { providerID: ref.slice(0, slash), id: ref.slice(slash + 1), ...(variant ? { variant } : {}), label: text };
+  const model = { providerID: ref.slice(0, slash), id: ref.slice(slash + 1), label: text };
+  if (variant) model.variant = variant;
+  return model;
 };
 
 // ---------------------------------------------------------------- instance
@@ -104,19 +104,23 @@ const listFiles = (root, skip) => {
 // path stops its server and deletes its folder, credential copies included.
 const createInstance = async ({ mode, apiPort, models, instances }) => {
   const providers = [...new Set(models.map((model) => model.providerID))];
-  const apiBase = `http://localhost:${apiPort}`;
+  const executable = bloodExecutable('openchamber-server');
+  const apiBase = `http://127.0.0.1:${apiPort}`;
   if (await fetch(apiBase).then(() => true, () => false)) throw new Error(`Port ${apiPort} is taken; pass another --port`);
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `tool-use-bench-${mode}-`)));
+  const parent = path.join(os.homedir(), '.cache/openchamber/tool-use-bench');
+  fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(parent, `tool-use-bench-${mode}-`)));
   const instance = { mode, root, apiBase, pgid: null, baseline: new Map(), projectId: null };
   instances.push(instance);
   const dirs = Object.fromEntries(['proj', 'home', 'xdg', 'data', 'cache', 'state', 'oc'].map((name) => [name, path.join(root, name)]));
   instance.dirs = dirs;
-  for (const directory of Object.values(dirs)) fs.mkdirSync(directory, { recursive: true });
+  for (const directory of Object.values(dirs)) fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   instance.initialCommit = writeProject(dirs.proj);
   writeOpenCodeConfig(path.join(dirs.xdg, 'opencode'));
+  const projectId = `path_${Buffer.from(dirs.proj).toString('base64url')}`;
   fs.writeFileSync(path.join(dirs.oc, 'settings.json'), JSON.stringify({
-    projects: [{ id: 'bench', path: dirs.proj, addedAt: 1 }],
-    activeProjectId: 'bench',
+    projects: [{ id: projectId, path: dirs.proj, addedAt: 1 }],
+    activeProjectId: projectId,
     agentControlToolEnabled: true,
     agentScheduleToolEnabled: true,
     agentWebToolEnabled: true,
@@ -138,15 +142,25 @@ const createInstance = async ({ mode, apiPort, models, instances }) => {
     XDG_CACHE_HOME: dirs.cache,
     XDG_STATE_HOME: dirs.state,
     OPENCHAMBER_DATA_DIR: dirs.oc,
-    // A CLI the caller names, else this checkout's pinned OpenCode, the one the desktop app bundles.
-    ...devOpenCodeEnv(process.env, () => bundledOpenCodeServerEnv(REPO_ROOT)),
+    OPENCHAMBER_LOCAL_PERSISTENT: '1',
+    OPENCHAMBER_LOCAL_DIRECTORY: dirs.proj,
+    OPENCHAMBER_LOCAL_DIST: path.join(bloodRoot, 'dist'),
+    OPENCHAMBER_LOCAL_TOKEN: randomBytes(32).toString('hex'),
+    OPENCHAMBER_LOCAL_UI_PASSWORD: randomBytes(32).toString('hex'),
     OPENCHAMBER_RELAY_HOST: 'off',
   });
+  if (process.env.OPENCODE_BINARY) env.OPENCODE_BINARY = process.env.OPENCODE_BINARY;
   // The API server alone: the bench needs no UI, and `bun run dev` instances
   // started side by side clear each other's Vite cache in the repository.
-  const logFile = fs.openSync(path.join(root, 'server.log'), 'a');
   const start = () => {
-    instance.pgid = spawn('bun', ['server/index.js', '--port', String(apiPort)], { cwd: path.join(REPO_ROOT, 'packages/web'), env, detached: true, stdio: ['ignore', logFile, logFile] }).pid;
+    const logFile = fs.openSync(path.join(root, 'server.log'), 'a');
+    try {
+      instance.password = env.OPENCHAMBER_LOCAL_UI_PASSWORD;
+      instance.cookie = null;
+      instance.pgid = spawn(executable, ['--port', String(apiPort)], { cwd: root, env, detached: true, stdio: ['ignore', logFile, logFile] }).pid;
+    } finally {
+      fs.closeSync(logFile);
+    }
   };
   start();
   await waitForApi(instance);
@@ -191,13 +205,29 @@ const writeClaudeLogin = (home) => {
   fs.symlinkSync(path.join(os.homedir(), 'Library/Keychains'), path.join(home, 'Library/Keychains'));
 };
 
-const api = async (instance, method, route, body) => {
+const api = async (instance, method, route, body, retry = true) => {
+  const headers = { origin: instance.apiBase, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' };
+  if (!instance.cookie) {
+    const login = await fetch(`${instance.apiBase}/auth/session`, {
+      method: 'POST', redirect: 'error', headers, body: JSON.stringify({ password: instance.password }),
+    });
+    const name = `oc_ui_session_${new URL(instance.apiBase).port}=`;
+    const cookie = login.headers.getSetCookie().find(line => line.startsWith(name));
+    await login.body?.cancel();
+    if (!login.ok || !cookie) throw new Error(`Bench sign-in failed (${login.status})`);
+    instance.cookie = cookie.split(';')[0];
+  }
   const response = await fetch(`${instance.apiBase}${route}`, {
     method,
-    headers: { 'content-type': 'application/json', 'x-opencode-directory': encodeURIComponent(instance.dirs.proj) },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    redirect: 'error',
+    headers: { ...headers, cookie: instance.cookie, 'x-opencode-directory': encodeURIComponent(instance.dirs.proj) },
+    body: JSON.stringify(body),
   });
   const text = await response.text();
+  if (response.status === 401 && retry) {
+    instance.cookie = null;
+    return api(instance, method, route, body, false);
+  }
   if (!response.ok) throw new Error(`${method} ${route}: ${response.status} ${text.slice(0, 300)}`);
   return text ? JSON.parse(text) : null;
 };
@@ -205,9 +235,9 @@ const api = async (instance, method, route, body) => {
 const waitForApi = async (instance) => {
   for (let attempt = 0; attempt < 90; attempt += 1) {
     try {
-      const sessions = await api(instance, 'GET', `/api/session?directory=${encodeURIComponent(REPO_ROOT)}`);
+      const sessions = await api(instance, 'GET', '/api/session');
       // A list with sessions means the instance reads real data: stop before writing anything.
-      if ((sessions.data ?? []).length > 0) throw new Error('The instance sees real sessions; isolation failed');
+      if (!Array.isArray(sessions.data) || sessions.data.length > 0) throw new Error('Expected an empty session list; isolation failed');
       return;
     } catch (error) {
       if (String(error.message).includes('isolation failed')) throw error;

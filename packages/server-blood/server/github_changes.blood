@@ -1,0 +1,160 @@
+namespace server
+
+priv fn change_graph(mut run: ChangeRun, query: str, values: std.json.ObjectBuilder) -> Option<std.json.Value> needs { ChangePeer } {
+    let packet = std.json.object()
+    packet.push("query",.Str(query.clone()))
+    packet.push("variables",values.clone().finish())
+    let response = change_call(mut run,"POST","/api/graphql",packet.finish(),query.starts_with("mutation"))?
+    if !change_field(response,"errors").is_null() { return .None }
+    let data = change_field(response,"data")
+    if !data.is_object() { return .None }
+    .Some(move data)
+}
+
+priv fn change_owner(b: ScmBinding) -> std.json.ObjectBuilder {
+    let args = std.json.object()
+    args.push("owner",.Str(b.owner.clone()))
+    args.push("name",.Str(b.repo.clone()))
+    args
+}
+
+priv fn change_label_set(mut run: ChangeRun, id: str, ids: Vec<str>, add: bool) -> Option<bool> needs { ChangePeer } {
+    if ids.is_empty() { return .Some(true) }
+    let args = std.json.object()
+    args.push("id",.Str(id.clone()))
+    let items: buf<std.json.Value> = std.buf.new()
+    for label in ids { items.push(.Str(label.clone())) }
+    args.push("labelIds",.List { items })
+    let query = r"mutation($id: ID!, $labelIds: [ID!]!) { addLabelsToLabelable(input: { labelableId: $id, labelIds: $labelIds }) { clientMutationId } }"
+    if !add { query = query.replace("addLabelsToLabelable","removeLabelsFromLabelable") }
+    let result = change_graph(mut run,query,args)?
+    .Some(change_field(result,if add { "addLabelsToLabelable" } else { "removeLabelsFromLabelable" }).is_object())
+}
+
+priv fn change_discussion_labels(mut run: ChangeRun, b: ScmBinding, topic: std.json.Value, doc: std.json.Value)
+    -> Option<bool> needs { ChangePeer } {
+    let id = field_text(topic,"id")
+    let labels = change_field(change_field(topic,"labels"),"nodes")
+    if !labels.is_array() || labels.len() >= 100 { return .None }
+    let remove = gl_names(change_field(doc,"remove"),true)?
+    let additions: Vec<str> = []
+    let removals: Vec<str> = []
+    let current: Vec<str> = []
+    for i in 0..labels.len() {
+        let label = labels.at(i) ?? return .None
+        let name = field_text(label,"name")
+        let node = field_text(label,"id")
+        if !change_name(node,true) || name.is_empty() || current.contains(name) { return .None }
+        current.push(name.clone())
+        if remove.contains(name) { removals.push(node.clone()) }
+    }
+    let add = gl_names(change_field(doc,"add"),true)?
+    for name in add {
+        if current.contains(name) { continue }
+        let args = change_owner(b)
+        args.push("l0",.Str(name.clone()))
+        let result = change_graph(mut run,r"query($owner: String!, $name: String!, $l0: String!) { repository(owner: $owner, name: $name) { l0: label(name: $l0) { id name } } }",args)?
+        let label = change_field(change_field(result,"repository"),"l0")
+        let node = field_text(label,"id")
+        if !change_name(node,true) || field_text(label,"name") != name { return .None }
+        additions.push(node.clone())
+    }
+    if !change_label_set(mut run,id,additions,true)? { return .None }
+    change_label_set(mut run,id,removals,false)
+}
+
+priv fn change_discussion_comment(mut run: ChangeRun, b: ScmBinding, number: u64, node: str, reply: bool)
+    -> Option<bool> needs { ChangePeer } {
+    let args = std.json.object()
+    args.push("id",.Str(node.clone()))
+    let json = change_graph(mut run,r"query($id: ID!) { node(id: $id) { __typename ... on DiscussionComment { isAnswer body replyTo { id } discussion { number repository { name owner { login } } } } } }",args)?
+    let comment = change_field(json,"node")
+    let topic = change_field(comment,"discussion")
+    let project = change_field(topic,"repository")
+    .Some(field_text(comment,"__typename") == "DiscussionComment" && gl_id(topic,"number") == number &&
+        field_text(project,"name") == b.repo && field_text(change_field(project,"owner"),"login") == b.owner &&
+        (!reply || change_field(comment,"replyTo").is_null()))
+}
+
+priv fn change_github(mut run: ChangeRun, g: ScmGrant, route: str, doc: std.json.Value) -> Option<bool> needs { ChangePeer } {
+    let b = g.binding
+    let t = change_field(doc,"target")
+    let number = gl_id(t,"number")
+    if route == "pr/update-branch" {
+        let path = "/api/v3/repos/${b.owner}/${b.repo}/pulls/$number"
+        let pull = change_read(mut run,path)?
+        let base = change_field(pull,"base")
+        let head = change_field(pull,"head")
+        let repo = change_field(base,"repo")
+        if gl_id(pull,"number") != number || field_text(base,"ref") != field_text(t,"base") ||
+            field_text(head,"ref") != field_text(t,"head") || field_text(head,"sha") != field_text(t,"headSha") ||
+            field_text(repo,"name") != b.repo || field_text(change_field(repo,"owner"),"login") != b.owner ||
+            field_text(repo,"html_url") != "https://${b.instance}/${b.owner}/${b.repo}" ||
+            change_field(pull,"draft").as_bool().is_none() || change_field(pull,"merged").as_bool().is_none() { return .None }
+        let body = std.json.object()
+        body.push("expected_head_sha",change_field(doc,"expectedHeadSha"))
+        return .Some(change_call(mut run,"PUT","$path/update-branch",body.finish(),true)?.is_object())
+    }
+    let query = change_owner(b)
+    query.push("number",std.json.Value.from_u64(number))
+    let response = change_graph(mut run,r"query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { discussion(number: $number) { id number title body closed labels(first: 100) { nodes { id name } } } } }",query)?
+    let topic = change_field(change_field(response,"repository"),"discussion")
+    let id = field_text(topic,"id")
+    if gl_id(topic,"number") != number || !change_name(id,true) || !change_field(change_field(topic,"labels"),"nodes").is_array() { return .None }
+    if route == "discussions/labels" { return change_discussion_labels(mut run,b,topic,doc) }
+    let reply = route == "discussions/comment"
+    let comment = field_text(doc,if reply { "replyTo" } else { "commentId" })
+    if !comment.is_empty() && !change_discussion_comment(mut run,b,number,comment,reply)? { return .None }
+    let args = std.json.object()
+    if reply || route == "discussions/update" || route == "discussions/state" { args.push("discussionId",.Str(id.clone())) }
+    if reply {
+        args.push("body",change_field(doc,"body"))
+        args.push("replyToId",change_field(doc,"replyTo"))
+        let data = change_graph(mut run,r"mutation($discussionId: ID!, $body: String!, $replyToId: ID) { addDiscussionComment(input: { discussionId: $discussionId, body: $body, replyToId: $replyToId }) { comment { id } } }",args)?
+        return .Some(!field_text(change_field(change_field(data,"addDiscussionComment"),"comment"),"id").is_empty())
+    }
+    if route == "discussions/comment/update" {
+        args.push("commentId",.Str(comment.clone()))
+        args.push("body",change_field(doc,"body"))
+        let data = change_graph(mut run,r"mutation($commentId: ID!, $body: String!) { updateDiscussionComment(input: { commentId: $commentId, body: $body }) { comment { id body } } }",args)?
+        let saved = change_field(change_field(data,"updateDiscussionComment"),"comment")
+        return .Some(field_text(saved,"id") == comment && field_text(saved,"body") == field_text(doc,"body"))
+    }
+    if route == "discussions/comment/delete" {
+        args.push("id",.Str(comment.clone()))
+        let data = change_graph(mut run,r"mutation($id: ID!) { deleteDiscussionComment(input: { id: $id }) { clientMutationId } }",args)?
+        return .Some(change_field(data,"deleteDiscussionComment").is_object())
+    }
+    if route == "discussions/answer" {
+        args.push("id",.Str(comment.clone()))
+        let action = if change_field(doc,"answer") == .Bool(true) { "markDiscussionCommentAsAnswer" } else { "unmarkDiscussionCommentAsAnswer" }
+        let text = r"mutation($id: ID!) { ACTION(input: { id: $id }) { discussion { id } } }".replace("ACTION",action)
+        let data = change_graph(mut run,text,args)?
+        return .Some(field_text(change_field(change_field(data,action),"discussion"),"id") == id)
+    }
+    if route == "discussions/state" {
+        let close = field_text(doc,"state") == "closed"
+        let text = r"mutation($discussionId: ID!) { reopenDiscussion(input: { discussionId: $discussionId }) { discussion { closed } } }"
+        if close {
+            let reason = match field_text(doc,"reason") { "resolved" => "RESOLVED", "outdated" => "OUTDATED", _ => "DUPLICATE" }
+            args.push("reason",.Str(reason))
+            text = r"mutation($discussionId: ID!, $reason: DiscussionCloseReason!) { closeDiscussion(input: { discussionId: $discussionId, reason: $reason }) { discussion { closed } } }"
+        }
+        let data = change_graph(mut run,text,args)?
+        let operation = change_field(data,if close { "closeDiscussion" } else { "reopenDiscussion" })
+        return .Some(change_field(change_field(operation,"discussion"),"closed") == .Bool(close))
+    }
+    if route != "discussions/update" { return .None }
+    let title = scm_key(field_text(doc,"title"))
+    args.push("title",.Str(title.clone()))
+    let body = doc.get_view("body").is_some()
+    let text = r"mutation($discussionId: ID!, $title: String!) { updateDiscussion(input: { discussionId: $discussionId, title: $title }) { discussion { id title } } }"
+    if body {
+        args.push("body",change_field(doc,"body"))
+        text = r"mutation($discussionId: ID!, $title: String!, $body: String!) { updateDiscussion(input: { discussionId: $discussionId, title: $title, body: $body }) { discussion { id title body } } }"
+    }
+    let data = change_graph(mut run,text,args)?
+    let saved = change_field(change_field(data,"updateDiscussion"),"discussion")
+    .Some(field_text(saved,"id") == id && field_text(saved,"title") == title &&
+        (!body || change_field(saved,"body") == change_field(doc,"body")))
+}

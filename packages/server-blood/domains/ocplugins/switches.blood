@@ -1,0 +1,192 @@
+namespace ocplugins
+
+// Plugins switched off in the user's own configuration, and the rules that can overrule a switch.
+pub struct Switches {
+    pub available: bool = false
+    pub readable: bool = true
+    pub denied: Vec<str> = []
+    pub ahead: Vec<std.json.Value> = []
+}
+
+priv fn word(v: std.json.Value, key: str) -> str { field(v, key).as_str() ?? "" }
+
+// OpenCode compares paths with either separator. Rules written by the web server on
+// Windows have a backslash, and names here have "/".
+priv fn slashed(name: str) -> str { if std.os.target() is .Windows { name.replace("\\", "/") } else { name.clone() } }
+
+priv fn denial(statement: std.json.Value) -> Option<str> {
+    let resource = word(statement, "resource")
+    if word(statement, "action") != "integration.use" || word(statement, "effect") != "deny" ||
+        !resource.starts_with("plugin:") || resource.len() == 7 { return .None }
+    .Some(slashed(resource))
+}
+
+// `user` holds the user's own files. `ahead` holds every file OpenCode reads after a switch.
+pub fn switches(user: Vec<Layer>, ahead: Vec<Layer>) -> Switches {
+    let out = Switches { available: true }
+    for layer in user {
+        if layer.invalid { out.readable = false }
+        for statement in rows(layer.doc, "policies") {
+            if denial(statement) is .Some(resource) { if !out.denied.contains(resource) { out.denied.push(resource) } }
+        }
+    }
+    for layer in ahead { out.ahead.push(layer.doc.clone()) }
+    out
+}
+
+// "*" stands for any text and "?" for one character.
+priv fn glob(target: Vec<std.text.Char>, pattern: Vec<std.text.Char>) -> bool {
+    let t: u64 = 0
+    let p: u64 = 0
+    let star: Option<u64> = .None
+    let mark: u64 = 0
+    while t < target.len() {
+        if p < pattern.len() && pattern[p] == '*' {
+            star = .Some(p)
+            mark = t
+            p += 1
+        } else if p < pattern.len() && (pattern[p] == '?' || pattern[p] == target[t]) {
+            p += 1
+            t += 1
+        } else if star is .Some(at) {
+            mark += 1
+            t = mark
+            p = at + 1
+        } else { return false }
+    }
+    while p < pattern.len() && pattern[p] == '*' { p += 1 }
+    p == pattern.len()
+}
+
+priv fn letters(s: str) -> Vec<std.text.Char> {
+    let out: Vec<std.text.Char> = []
+    for c in s.replace("\\", "/").chars() { out.push(c) }
+    out
+}
+
+pub fn matches(target: str, pattern: str) -> bool {
+    if glob(letters(target), letters(pattern)) { return true }
+    // A trailing " *" also matches nothing at all.
+    pattern.ends_with(" *") && glob(letters(target), letters(pattern[0..pattern.len() - 2].clone()))
+}
+
+// The first file with a matching rule decides, and in that file the last rule.
+pub fn overridden(resource: str, ahead: Vec<std.json.Value>) -> bool {
+    let target = resource[7..resource.len()].clone()
+    for doc in ahead {
+        let rules = rows(doc, "policies")
+        let i = rules.len()
+        while i > 0 {
+            i -= 1
+            let action = word(rules[i], "action")
+            let pattern = word(rules[i], "resource")
+            if !field(rules[i], "resource").is_str() { continue }
+            if action == "integration.use" && pattern.starts_with("plugin:") { pattern = pattern[7..pattern.len()].clone() }
+            else if action != "plugin.use" { continue }
+            if matches(target, pattern) { return word(rules[i], "effect") == "allow" }
+        }
+    }
+    false
+}
+
+pub fn state(all: Switches, resource: str) -> str {
+    if !all.available { return "unavailable" }
+    if !all.readable { return "unreadable" }
+    if overridden(resource, all.ahead) { return "overridden" }
+    if all.denied.contains(resource) { "off" } else { "on" }
+}
+
+priv fn deny(resource: str) -> std.json.Value {
+    let rule = std.json.object()
+    rule.push("action", .Str("integration.use"))
+    rule.push("resource", .Str(resource.clone()))
+    rule.push("effect", .Str("deny"))
+    rule.finish()
+}
+
+// None when the file already says so. Comments and unrelated rules stay.
+pub fn switched(layer: Layer, resource: str, enabled: bool) -> Option<Edit> {
+    let kept: Vec<std.json.Value> = []
+    let found = false
+    for statement in rows(layer.doc, "policies") {
+        let named = denial(statement) == .Some(resource.clone())
+        if named { found = true }
+        if !named || !enabled { kept.push(statement.clone()) }
+    }
+    if found != enabled { return .None }
+    if !enabled {
+        kept.push(deny(resource))
+    }
+    let doc = if layer.doc.is_object() { layer.doc.clone() } else { std.json.object().finish() }
+    let next: Option<std.json.Value> = if kept.is_empty() { .None } else { .Some(list(kept)) }
+    .Some(Edit { path: layer.path.clone(), doc: put(doc, "policies", next) })
+}
+
+// The policy name of one configured plugin.
+pub fn entry_resource(layers: Vec<Layer>, id: str, located: bool, home: str) -> str fails { Error } {
+    let target = located_entry(layers, id, located)?
+    let .Some(found) = item(target.list[target.index]) else { fail Error { status: 404, message: "Plugin entry not found" } }
+    let .Some(name) = resource(found.spec, target.layer.path, home) else {
+        fail bad("Plugin \"${found.spec}\" has no policy target", "INVALID_SPEC")
+    }
+    name
+}
+
+// The list kept for the OpenCode this server starts. The format is the one web keeps in its data folder.
+pub struct Stored {
+    pub disabled: Vec<str> = []
+    // Account sync saw a choice here, even when no portable plugin is off now.
+    pub synced: bool = false
+}
+
+// No file is an empty list. None is a damaged file.
+pub fn stored(raw: Option<str>) -> Option<Stored> {
+    let .Some(text) = raw else { return .Some(Stored {}) }
+    let doc = std.json.Value.parse(text) ?? return .None
+    let listed = field(doc, "disabled")
+    if !listed.is_array() { return .None }
+    let out = Stored { synced: field(doc, "syncSet") == .Bool(true) }
+    for i in 0..listed.len() {
+        let name = (listed.at(i) ?? return .None).as_str() ?? return .None
+        if !name.starts_with("plugin:") || name.len() == 7 { return .None }
+        name = slashed(name)
+        if !out.disabled.contains(name) { out.disabled.push(name.clone()) }
+    }
+    .Some(out)
+}
+
+// None when the list already says so.
+pub fn stored_switched(before: Stored, resource: str, enabled: bool) -> Option<Stored> {
+    if before.disabled.contains(resource) != enabled { return .None }
+    let next = Stored { synced: before.synced || portable(resource[7..resource.len()].clone()) }
+    for name in before.disabled { if name != resource { next.disabled.push(name.clone()) } }
+    if !enabled { next.disabled.push(resource.clone()) }
+    .Some(next)
+}
+
+pub fn stored_text(list: Stored) -> Option<str> {
+    let names = list.disabled.clone()
+    names.sort()
+    let named = false
+    for name in names { if portable(name[7..name.len()].clone()) { named = true } }
+    let mark = if list.synced && !named { ",\"syncSet\":true" } else { "" }
+    pretty("{\"version\":1,\"disabled\":${std.json.encode(names)}$mark}")
+}
+
+// The configuration file OpenCode reads right after the user's own files. No agent tool writes in `sealed`: the
+// server runs programs from it. A policy, because an agent's own permissions are read last and would win over ours.
+// OpenCode asks for "edit" in every tool that writes, and compares paths as text.
+pub fn denial_config(disabled: Vec<str>, sealed: str) -> Option<str> {
+    let rules: Vec<std.json.Value> = []
+    for name in disabled { rules.push(deny(name)) }
+    for path in [sealed.clone(), "$sealed/*"] {
+        let rule = std.json.object()
+        rule.push("action", .Str("tool.use"))
+        rule.push("resource", .Str("edit:$path"))
+        rule.push("effect", .Str("deny"))
+        rules.push(rule.finish())
+    }
+    pretty("{\"policies\":${list(rules).encode()}}")
+}
+
+priv fn pretty(doc: str) -> Option<str> { .Some("${std.json.format_pretty(doc) ?? return .None}\n") }

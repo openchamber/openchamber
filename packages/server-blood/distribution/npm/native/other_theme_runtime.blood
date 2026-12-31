@@ -1,0 +1,84 @@
+namespace core
+
+priv fn theme_text(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_type(c.env, value)? == .Text && core.napi.js_truthy(c.env, c.method(value, "trim", [])?)?
+}
+
+pub fn theme_normalize(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.arg(0)
+    if core.napi.js_type(c.env, raw)? != .Object { return c.null() }
+    let meta = c.get(raw, "metadata")?
+    let colors = c.get(raw, "colors")?
+    if core.napi.js_type(c.env, meta)? != .Object || core.napi.js_type(c.env, colors)? != .Object { return c.null() }
+    let id = c.get(meta, "id")?
+    let name = c.get(meta, "name")?
+    let variant = c.get(meta, "variant")?
+    if !theme_text(c, id)? || !theme_text(c, name)? { return c.null() }
+    if !core.napi.js_is(c.env, variant, "light")? && !core.napi.js_is(c.env, variant, "dark")? { return c.null() }
+    for group in ["primary base", "surface background foreground muted mutedForeground elevated", "interactive border",
+        "status error warning success info", "syntax keyword string number function variable type comment operator"] {
+        let fields = group.split(" ")
+        let values = c.get(colors, fields[0])?
+        if fields[0] == "syntax" { values = pref_get(c, values, "base")? }
+        if !core.napi.js_truthy(c.env, values)? { return c.null() }
+        for i in 1..fields.len() {
+            if !theme_text(c, c.get(values, fields[i])?)? { return c.null() }
+        }
+    }
+    let tags: Vec<u64> = []
+    let list = c.get(meta, "tags")?
+    if core.napi.js_is_array(c.env, list)? {
+        for i in 0..other_length(c, list)? {
+            let tag = core.napi.js_at(c.env, list, i.to_u32())?
+            if theme_text(c, tag)? { tags.push(tag) }
+        }
+    }
+    let normalized = c.object()?
+    c.set(normalized, "id", c.method(id, "trim", [])?)?
+    c.set(normalized, "name", c.method(name, "trim", [])?)?
+    let description = c.get(meta, "description")?
+    c.set(normalized, "description", if core.napi.js_type(c.env, description)? == .Text { description } else { c.string("")? })?
+    let version = c.get(meta, "version")?
+    c.set(normalized, "version", if theme_text(c, version)? { version } else { c.string("1.0.0")? })?
+    c.set(normalized, "variant", variant)?
+    c.set(normalized, "tags", core.napi.js_list(c.env, tags)?)?
+    c.call(c.arg(1), c.undefined(), [raw, meta, normalized])?
+}
+
+pub fn theme_import_check(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.arg(0)
+    let themes = c.arg(1)
+    let current = c.method(themes, "get", [id])?
+    let document = c.arg(2)
+    let bg = c.arg(3)
+    let has_doc = core.napi.js_truthy(c.env, document)?
+    let has_bg = core.napi.js_truthy(c.env, bg)?
+    let next = if has_doc { c.call(c.arg(4), c.undefined(), [document])? } else { c.undefined() }
+    let current_name = pref_get(c, current, "imageName")?
+    let target = pref_get(c, bg, "name")?
+    let image = pref_get(c, bg, "image")?
+    let writing = core.napi.js_truthy(c.env, image)?
+    let shared = false
+    let values = c.method(core.napi.js_global(c.env, "Array")?, "from", [themes])?
+    let file = c.method(c.arg(5), "toLowerCase", [])?
+    for i in 0..other_length(c, values)? {
+        let pair = core.napi.js_at(c.env, values, i.to_u32())?
+        let theme = core.napi.js_at(c.env, pair, 1)?
+        if has_doc && !core.napi.js_truthy(c.env, current)? && core.napi.js_same(c.env, file, c.method(c.get(theme, "name")?, "toLowerCase", [])?)? {
+            return c.string("conflict")?
+        }
+        let other = c.get(theme, "imageName")?
+        if !has_bg || core.napi.js_same(c.env, core.napi.js_at(c.env, pair, 0)?, id)? || core.napi.js_type(c.env, other)? != .Text { continue }
+        if core.napi.js_same(c.env, c.method(other, "toLowerCase", [])?, c.method(target, "toLowerCase", [])?)? { shared = true }
+    }
+    if !core.napi.js_is_true(c.env, c.arg(6))? && core.napi.js_truthy(c.env, pref_get(c, current, "image")?)? && core.napi.js_truthy(c.env, next)? &&
+        !core.napi.js_same(c.env, next, current_name)? && !core.napi.js_same(c.env, next, target)? {
+        return c.string("pending-background")?
+    }
+    if !has_bg { return c.null() }
+    let reference = if writing && has_doc { next } else { current_name }
+    if !core.napi.js_same(c.env, reference, target)? || c.text(target)?.contains(":") { return c.string("invalid")? }
+    if !writing && shared { return c.string("conflict")? }
+    if writing && (shared || !core.napi.js_same(c.env, current_name, target)?) { return c.string("same-only")? }
+    c.null()
+}

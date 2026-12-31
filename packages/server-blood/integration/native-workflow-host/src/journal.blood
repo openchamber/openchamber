@@ -1,0 +1,81 @@
+namespace wfhost
+
+// Rebuild the native prefix with no step callbacks and no output channel.
+// A step miss in the original run consumed two more host IDs than a hit.
+priv fn replay_export(request: std.json.Value, body: std.json.Value, saved: Continuation,
+    answers: Map<str,str>, steps: Map<str,str>) needs { Nesting, std.sys.Clock } fails { Failure } {
+    let history = field(request,"history")
+    let id = text(request,"runId")
+    let completed = field(request,"steps")
+    if !completed.is_array() || !field(request,"answers").is_array() || completed.len() != steps.len() { fail incompatible() }
+    let state = Continuation { pc:0, seq:0, cursor:0, phase:"null", pending:"", locals:Map.new(), counts:Map.new() }
+    state.locals.insert("args",js_data(field(request,"args"))?)
+    let at: u64 = 0
+    let used: u64 = 0
+    let budget: u64 = 8388608
+    let gaps: u64 = 0
+    for tick in 1..=65536 {
+        let item = slot(body,state.pc)?
+        let op = text(item,"op")
+        let args = field(item,"args")
+        let result = ""
+        if op == "step" {
+            let first = expr(slot(args,0)?,state,mut budget)?
+            let name = (std.json.decode<str>(first) ?? fail incompatible()).trim()
+            let n = occurrence(mut state,"step",name)
+            result = durable_result("step",steps.get("step-${hash(name)}-$n") ?? fail incompatible())?
+            used += 1
+            state.seq += 1
+            gaps += 2
+        } else if op == "log" { state.seq += 1 }
+        else if op == "ask" || op == "parallel" {
+            let key = text(slot(history,at)?,"call")
+            let index = state.seq+1
+            while index <= state.seq+1+gaps && key != "$id:$index" { index += 2 }
+            if index > state.seq+1+gaps { fail incompatible() }
+            state.seq = index-1
+            gaps = 0
+            let calls: Vec<BatchSlot> = []
+            if op == "parallel" { calls = begin_batch(mut state,item,id,mut budget)? }
+            else {
+                let prompt = expr(slot(args,0)?,state,mut budget)?
+                state.pending = durable_call(mut state,id,item,prompt,"")?
+                calls.push(BatchSlot { request:state.pending.clone() })
+            }
+            for call in calls {
+                let row = std.json.Value.parse(call.request) ?? fail incompatible()
+                let record = slot(history,at)?
+                if text(row,"op") != "ask" || !same_call(record,row) || !field(record,"fork").is_null() ||
+                    text(row,"call") != text(record,"call") { fail incompatible() }
+                at += 1
+            }
+            if op == "parallel" {
+                state.pending = std.json.encode(calls)
+                let changes: Vec<str> = []
+                let _ = parallel_batch(mut state,item,id,answers,mut changes,mut budget)?
+                if state.pending == "" || !changes.is_empty() { fail incompatible() }
+            } else if answers.get_view(key) is .Some(value) {
+                result = durable_result(op,value)?
+                state.pending = ""
+            }
+            if state.pending != "" {
+                if has_loop(body)? { state.counts.insert(":instructions",tick) }
+                if at != history.len() || used != steps.len() || std.json.encode(state) != std.json.encode(saved) { fail incompatible() }
+                return
+            }
+        } else if op == "branch" || op == "jump" || op == "next" {
+            if op != "branch" || !truthy(expr(slot(args,0)?,state,mut budget)?)? {
+                state.pc = field(item,"target").as_u64() ?? fail incompatible()
+                continue
+            }
+        } else if op == "forOf" {
+            result = next_element(mut state,args,mut budget)?
+            if result == "" { fail incompatible() }
+        } else { fail incompatible() }
+        if field(item,"ret") is .Bool(true) { fail incompatible() }
+        let name = text(item,"bind")
+        if name != "" { state.locals.insert(move name,move result) }
+        state.pc += 1
+    }
+    fail incompatible()
+}

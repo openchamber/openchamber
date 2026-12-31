@@ -1,0 +1,152 @@
+namespace ocissuer
+
+// Origins and resources are observations from the writer, never wire types.
+@derive(Eq)
+pub enum Origin {
+    Window,
+    Plugin { session: str, call: str, execution: str, action: str, pid: u64, generation: str },
+    Recovery,
+    Timer,
+    Queue,
+}
+
+@derive(Copy, Eq)
+pub enum Channel { Page, Draw, Later, File, Card }
+
+@derive(Eq)
+pub enum Resource {
+    Collection,
+    Import { checkpoint: str, session: str, count: u64 },
+    Invocation { session: str, call: str, execution: str },
+    Waiting { session: str, call: str, channel: Channel, saved: str },
+    Wake { session: str, token: str, message: str },
+    PageDelivery { session: str, call: str, message: str },
+    Task { id: str, session: str, model: str, enabled: bool, managed: bool, local: bool },
+    Loop { id: str, path: str, fingerprint: str, model: str, write: ocauthority.Decision },
+    Delivery { project: str, task: str, run: str, session: str, model: str, receipt: str,
+        directory: str, scheduled: bool, enabled: bool },
+}
+
+@derive(Eq)
+pub struct Binding {
+    pub generation: str,
+    pub epoch: u64,
+    pub head: str,
+    pub dispatch: str,
+    pub origin: Origin,
+    pub resource: Resource,
+}
+
+pub struct Evidence {
+    pub policy: ocpolicy.Evidence,
+    pub generation: str,
+    pub epoch: u64,
+    pub head: str,
+    pub dispatch: str,
+    pub origin: Origin,
+    pub resource: Resource,
+}
+
+pub service Source {
+    fn principal() -> Option<ocpolicy.Principal>;
+    fn evidence(target: ocauthority.Scope) -> Option<Evidence>;
+}
+
+priv fn present(s: str) -> bool { !s.trim().is_empty() && !s.contains("\0") }
+
+priv fn check(value: bool) -> ocauthority.Decision {
+    if value { .Allowed } else { .Denied }
+}
+
+priv fn plugin(s: ocauthority.Scope, b: Binding) -> ocauthority.Decision {
+    let .Plugin { session, call, execution, action, pid, generation } = b.origin else { return .Denied }
+    let .Invocation { session: target, call: id, execution: active } = b.resource else { return .Denied }
+    if !present(session) || !present(call) || !present(execution) || pid == 0 || !present(generation) { return .Unknown }
+    if s.action == "wait.start" && s.space != "" { return .Denied }
+    check(s.session == session && session == target && id == call && active == execution &&
+        generation == b.generation && action == s.action && s.model == "")
+}
+
+priv fn waiting(s: ocauthority.Scope, b: Binding) -> ocauthority.Decision {
+    if !(b.origin is .Window) || s.session == "" || s.model != "" { return .Denied }
+    let .Waiting { session, call, channel, saved } = b.resource else { return .Denied }
+    if !present(call) || session != s.session { return .Denied }
+    match s.action {
+        "render.answer" => check(channel is .Page || channel is .Draw || channel is .Later),
+        "secret.answer" => check(channel is .Card || channel is .File),
+        "secret.fields" => check(channel is .Card),
+        "secret.forget-saved" => check(channel is .Card && present(saved)),
+        _ => .Denied,
+    }
+}
+
+priv fn schedule(s: ocauthority.Scope, b: Binding) -> ocauthority.Decision {
+    if s.action == "schedule.deliver" {
+        if !(b.origin is .Queue) { return .Denied }
+        let .Delivery { project, task, run, session, model, receipt, directory, scheduled, enabled } = b.resource else { return .Denied }
+        return check(s.project == project && present(task) && present(run) && present(receipt) &&
+            present(session) && s.session == session && present(model) && s.model == model &&
+            s.directory == directory && (!scheduled || enabled))
+    }
+    if !(b.origin is .Window) && !(b.origin is .Timer && s.action == "schedule.run") { return .Denied }
+    match s.action {
+        "schedule.list" | "schedule.status" | "schedule.counts" | "schedule.eligible" =>
+            check(b.resource is .Collection && s.session == "" && s.model == ""),
+        "schedule.loop.patch" | "schedule.loop.delete" => {
+            let .Loop { id, path, fingerprint, model, write } = b.resource else { return .Denied }
+            if !present(id) || !present(fingerprint) || !ocdirlock.absolute(path) ||
+                s.session != "" || s.model != model { return .Denied }
+            if s.action == "schedule.loop.patch" && !present(model) { return .Unknown }
+            write
+        },
+        "schedule.create" | "schedule.update" | "schedule.delete" | "schedule.run" => {
+            let .Task { id, session, model, enabled, managed, local } = b.resource else { return .Denied }
+            if session != s.session || model != s.model { return .Denied }
+            if s.action == "schedule.create" { return check(id == "" && !managed) }
+            if !present(id) { return .Denied }
+            if s.action == "schedule.run" { return check((enabled || b.origin is .Window) && local && present(model)) }
+            check(!managed)
+        },
+        _ => .Denied,
+    }
+}
+
+pub fn agent_read(action: str) -> bool {
+    match action {
+        "watch.list" | "watch.read" | "lead.decisions" | "lead.team" | "squad.list" |
+        "squad.status" | "squad.result" | "squad.messages" | "squad.knowledge" => true,
+        _ => false,
+    }
+}
+
+priv fn authorize(s: ocauthority.Scope, b: Binding) -> ocauthority.Decision {
+    if !present(b.generation) || !present(b.head) || !present(b.dispatch) { return .Unknown }
+    if agent_read(s.action) { return check(s.space.is_empty() && plugin(s,b) == .Allowed) }
+    if s.action.starts_with("schedule.") { return schedule(s, b) }
+    if s.model != "" { return .Denied }
+    match s.action {
+        "wait.start" | "wait.stop" | "render.page" | "secret.request" => plugin(s, b),
+        "lead.poolDetails" => check(b.origin is .Window && present(s.session) && b.resource is .Collection),
+        "wait.list" => {
+            if b.origin is .Window { return check(s.session == "" && b.resource is .Collection) }
+            plugin(s, b)
+        },
+        "wait.import" => {
+            let .Import { checkpoint, session, count } = b.resource else { return .Denied }
+            check(b.origin is .Recovery && present(checkpoint) && session == s.session &&
+                count > 0 && count <= 32 && (session == "" || count > 1))
+        },
+        "wait.delete" => check(b.origin is .Window && b.resource is .Collection && s.session != ""),
+        "wait.deliver" => {
+            let .Wake { session, token, message } = b.resource else { return .Denied }
+            check(b.origin is .Timer && present(session) && session == s.session && present(token) && present(message))
+        },
+        "render.later" => check(b.origin is .Window && b.resource is .Collection),
+        "render.answer" | "secret.answer" | "secret.fields" | "secret.forget-saved" => waiting(s, b),
+        "render.deliver" => {
+            let .PageDelivery { session, call, message } = b.resource else { return .Denied }
+            check(b.origin is .Queue && present(session) && session == s.session && present(call) && present(message))
+        },
+        _ => .Denied,
+    }
+}

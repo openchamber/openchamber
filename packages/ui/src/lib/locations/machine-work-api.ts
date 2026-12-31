@@ -1,29 +1,7 @@
 import { z } from 'zod';
 import { parseMetadata } from '@/lib/metadataParse';
 import type { Metadata } from '@/lib/opencode/model';
-import { runtimeFetch } from '@/lib/runtime-fetch';
-import { MachineRequestError } from './nodes-api';
-
-const nodesPath = '/api/openchamber/nodes';
-const serverError = z.object({ error: z.string(), code: z.string().optional() });
-
-async function request<T>(path: string, schema: z.ZodType<T>, init?: RequestInit): Promise<T> {
-  const response = await runtimeFetch(path, {
-    ...init,
-    headers: init?.body == null
-      ? { Accept: 'application/json' }
-      : { Accept: 'application/json', 'Content-Type': 'application/json' },
-  });
-  const payload: unknown = await response.json().catch(() => null);
-  if (!response.ok) {
-    const parsed = serverError.safeParse(payload);
-    if (parsed.success) throw new MachineRequestError(parsed.data.error, parsed.data.code);
-    throw new Error(`Machine request failed (${response.status})`);
-  }
-  return schema.parse(payload);
-}
-
-const machinePath = (id: string) => `${nodesPath}/${encodeURIComponent(id)}`;
+import { machinePath, nodesPath, request } from './nodes-api';
 
 const loginSchema = z.object({ provider: z.string(), account: z.string(), label: z.string(), instance: z.string().nullable() });
 const provisionJobSchema = z.object({
@@ -58,8 +36,8 @@ const consentRequestSchema = z.object({ id: z.string(), hub: z.string(), email: 
 
 export type AccountConsentRequest = z.infer<typeof consentRequestSchema>;
 
-export const readAccountConsentRequests = async (signal?: AbortSignal) => (
-  await request(consentPath, z.object({ requests: z.array(consentRequestSchema) }), { signal })
+export const readAccountConsentRequests = async () => (
+  await request(consentPath, z.object({ requests: z.array(consentRequestSchema) }))
 ).requests;
 export const answerAccountConsent = (id: string, allow: boolean) => (
   request(`${consentPath}/${encodeURIComponent(id)}`, z.object({ ok: z.literal(true) }), { method: 'POST', body: JSON.stringify({ allow }) })
@@ -78,6 +56,18 @@ const carryCandidatesSchema = z.object({
   truncated: z.boolean(),
 });
 const checkoutSchema = z.object({ directory: z.string(), name: z.string() });
+const moveDestinationSchema = z.enum(['existing', 'worktree']);
+const moveCheckoutHolderSchema = z.object({
+  directory: z.string(),
+  dirty: z.boolean(),
+  headMatchesCommit: z.boolean(),
+  diverged: z.boolean(),
+});
+const moveCheckoutSchema = checkoutSchema.extend({
+  holder: moveCheckoutHolderSchema.nullable().optional(),
+  branchDiverged: z.boolean().optional(),
+  branchClash: z.boolean().optional(),
+});
 const projectMatchSchema = z.object({
   identity: z.string(),
   checkouts: z.array(checkoutSchema),
@@ -94,13 +84,15 @@ const movePlanSchema = z.object({
   canPush: z.boolean(),
   uncommitted: z.boolean(),
   newFiles: z.array(z.string()),
-  checkouts: z.array(checkoutSchema),
+  worktreeSupported: z.boolean().optional().default(false),
+  checkouts: z.array(moveCheckoutSchema),
 });
 const movedSchema = z.object({
   nodeId: z.string().nullable(), machine: z.string(), sessionId: z.string(), directory: z.string(), key: z.string(), at: z.number(), pushed: z.boolean(),
 });
 
 export type CarryCandidate = z.infer<typeof carryCandidatesSchema>['files'][number];
+export type MoveDestination = z.infer<typeof moveDestinationSchema>;
 export type SessionMovePlan = z.infer<typeof movePlanSchema>;
 
 const query = (directory: string) => `directory=${encodeURIComponent(directory)}`;
@@ -114,7 +106,7 @@ const sessionMovePath = (target: string, sessionId: string, source: string | nul
   `${machinePath(target)}/sessions/${encodeURIComponent(sessionId)}/move${source ? `?source=${encodeURIComponent(source)}` : ''}`;
 
 export const planSessionMove = (id: string, sessionId: string, source: string | null, signal?: AbortSignal) => request(sessionMovePath(id, sessionId, source), movePlanSchema, { signal });
-export const moveSessionToMachine = (id: string, sessionId: string, source: string | null, body: { projectDirectory: string; push: boolean }) => (
+export const moveSessionToMachine = (id: string, sessionId: string, source: string | null, body: { projectDirectory: string; push: boolean; destination?: MoveDestination }) => (
   request(sessionMovePath(id, sessionId, source), movedSchema, { method: 'POST', body: JSON.stringify(body) })
 );
 const redirectSchema = z.object({ redirect: z.object({ sessionId: z.string(), machine: z.string(), key: z.string().nullable() }).nullable() });

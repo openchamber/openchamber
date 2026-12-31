@@ -1,0 +1,73 @@
+namespace core
+
+priv fn forge_replace(c: Call, value: u64, pattern: str, replacement: str, flags: str = "") -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(value, "replace", [wf_pattern(c, pattern, flags)?, c.string(replacement)?])?
+}
+
+pub fn forge_parse(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.method(c.arg(0), "trim", [])?
+    if remote_test(c, raw, r"^(?:[a-z]:[\\/]|[/~.]|file://)")? { return c.null() }
+    let host = c.undefined()
+    let path = c.undefined()
+    let ssh = true
+    if remote_test(c, raw, r"^[a-z][a-z0-9+.-]*://")? {
+        let url = c.call(c.arg(1), c.undefined(), [raw])?
+        if !core.napi.js_truthy(c.env, url)? { return c.null() }
+        host = c.get(url, "hostname")?
+        path = c.get(url, "path")?
+        ssh = remote_test(c, c.get(url, "protocol")?, "ssh")?
+    } else {
+        let hit = c.method(wf_pattern(c, r"^(?:[^@/:\s]+@)?(\[[^\]]+\]|[^/:\s]+):(?!//)(.+)$")?, "exec", [raw])?
+        if !core.napi.js_truthy(c.env, hit)? { return c.null() }
+        host = core.napi.js_at(c.env, hit, 1)?
+        path = core.napi.js_at(c.env, hit, 2)?
+    }
+    if !core.napi.js_truthy(c.env, host)? { return c.null() }
+    let result = c.object()?
+    c.set(result, "host", forge_replace(c, host, r"^\[(.*)\]$", r"$1")?)?
+    c.set(result, "path", path)?
+    c.set(result, "transport", c.string(if ssh { "ssh" } else { "other" })?)?
+    result
+}
+
+pub fn forge_normalize(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.method(c.method(c.arg(0), "trim", [])?, "toLowerCase", [])?
+    let host = forge_replace(c, raw, r"\.$", "")?
+    let alias = c.method(c.arg(2), "get", [host])?
+    if core.napi.js_truthy(c.env, alias)? { host = alias }
+    let path = forge_replace(c, c.arg(1), r"\\", "/", "g")?
+    let segments = c.method(path, "split", [c.string("/")?])?
+    let kept: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, segments)?.to_u64() {
+        let segment = core.napi.js_at(c.env, segments, i.to_u32())?
+        if core.napi.js_truthy(c.env, segment)? && !core.napi.js_is(c.env, segment, ".")? { kept.push(segment) }
+    }
+    path = c.method(core.napi.js_list(c.env, kept)?, "join", [c.string("/")?])?
+    path = forge_replace(c, path, r"\.git$", "", "i")?
+    if !core.napi.js_truthy(c.env, path)? || !core.napi.js_truthy(c.env, host)? { return c.null() }
+    if core.napi.js_is(c.env, host, "dev.azure.com")? {
+        path = forge_replace(c, path, "^v3/([^/]+)/([^/]+)/([^/]+)$", r"$1/$2/_git/$3", "i")?
+    } else if remote_test(c, host, r"^[^.]+\.visualstudio\.com$")? && remote_test(c, path, "^.+/_git/[^/]+$")? {
+        let org = forge_replace(c, host, r"\.visualstudio\.com$", "")?
+        host = c.string("dev.azure.com")?
+        path = c.method(org, "concat", [c.string("/")?, path])?
+    }
+    let key = c.method(host, "concat", [c.string("/")?, path])?
+    if core.napi.js_is_true(c.env, c.method(c.arg(3), "has", [host])?)? { return c.method(key, "toLowerCase", [])? }
+    key
+}
+
+pub fn forge_fetch_urls(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let urls = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    let rows = c.method(c.arg(0), "split", [wf_pattern(c, r"\r?\n")?])?
+    let pattern = wf_pattern(c, r"^(\S+)\s+(.+?)\s+\(fetch\)$")?
+    for i in 0..core.napi.js_len(c.env, rows)?.to_u64() {
+        let hit = c.method(pattern, "exec", [core.napi.js_at(c.env, rows, i.to_u32())?])?
+        if !core.napi.js_truthy(c.env, hit)? { continue }
+        let key = core.napi.js_at(c.env, hit, 1)?
+        if !core.napi.js_is_true(c.env, c.method(urls, "has", [key])?)? {
+            let _ = c.method(urls, "set", [key, core.napi.js_at(c.env, hit, 2)?])?
+        }
+    }
+    urls
+}

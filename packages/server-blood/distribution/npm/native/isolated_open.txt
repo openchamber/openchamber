@@ -1,0 +1,8 @@
+isolated.archiveChat isolated_archive_chat call
+isolated.providerConfig isolated_provider_config call
+isolated.startConfig isolated_start_config call
+isolated.loginRow isolated_login_row call
+isolated.loginGrant isolated_login_grant call
+isolated.loginEnd isolated_login_end call
+isolated.loginDue isolated_login_due call
+isolated.loginNotice isolated_login_notice call

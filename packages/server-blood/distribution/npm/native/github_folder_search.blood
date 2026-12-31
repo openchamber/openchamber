@@ -1,0 +1,169 @@
+namespace core
+
+priv fn gh_across_start(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = gh_dep(c, "readReferencesAcrossRequest", [gh_input(c, "body")?])?
+    if gh_missing(c, input)? { core.napi.js_throw(c.env, gh_response_text(c, 400.0, "Invalid references request; at most 100 unique contexts are allowed")?)? }
+    let contexts = c.get(input, "contexts")?
+    for context in gh_values(c, contexts)? { gh_limit_guard(c, c.get(context, "instance")?)? }
+    gh_put(c, "request", input)?
+    let callback = c.closure("github.folder", c.receiver())?
+    let folders = gh_dep(c, "mapReferencesAcross", [contexts, callback])?
+    gh_catch(c, gh_next(c, folders, "foldersReady")?, "acrossFailure")?
+}
+priv fn gh_across_limited(c: Call, error: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_truth(c, c.method(gh_req(c, "summaries")?, "isGraphqlRateLimitError", [error])?)? || gh_truth(c, c.method(gh_req(c, "rateLimit")?, "isGitHubRateLimitError", [error])?)?
+}
+priv fn gh_log_search(c: Call, error: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let fields = c.object()?
+    for key in ["status", "code", "name"] { c.set(fields, key, gh_field(c, error, key)?)? }
+    let _ = c.method(core.napi.js_global(c.env, "console")?, "error", [c.string("Failed to search GitHub references across repositories:")?, fields])?
+}
+pub fn gh_across_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = c.arg(0)
+    if core.napi.js_is(c.env, gh_field(c, error, "code")?, "INVALID_REFERENCES_CURSOR")? { core.napi.js_throw(c.env, gh_response_text(c, 400.0, c.text(c.get(error, "message")?)?)?)? }
+    if gh_across_limited(c, error)? { core.napi.js_throw(c.env, gh_pause_answer(c)?)? }
+    gh_log_search(c, error)?
+    core.napi.js_throw(c.env, gh_response_text(c, 500.0, "Failed to search GitHub issues and pull requests")?)?
+    c.undefined()
+}
+pub fn gh_folder(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let job = gh_identity(c, c.receiver())?
+    c.set(job, "directory", c.get(c.arg(0), "directory")?)?
+    c.set(job, "host", c.get(c.arg(0), "instance")?)?
+    let action = c.closure("github.validateFolder", job)?
+    let promise = c.call(action, c.undefined(), [c.arg(0)])?
+    c.method(promise, "catch", [c.closure("github.folderFailure", job)?])?
+}
+pub fn gh_validate_folder(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let validate = gh_input(c, "validateReadContext")?
+    gh_next(c, c.call(validate, c.undefined(), [c.arg(0)])?, "folderValidated")?
+}
+priv fn gh_folder_result(c: Call, status: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let folder = c.object()?
+    c.set(folder, "directory", gh_req(c, "directory")?)?
+    c.set(folder, "status", c.string(status)?)?
+    folder
+}
+pub fn gh_folder_validated(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_truth(c, c.arg(0))? { return gh_folder_result(c, "invalid-context")? }
+    gh_put(c, "trusted", c.arg(0))?
+    gh_put(c, "remote", c.get(c.arg(0), "primaryRemote")?)?
+    gh_next(c, c.call(gh_input(c, "resolveSession")?, c.undefined(), [c.arg(0)])?, "folderSession")?
+}
+pub fn gh_folder_session(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_put(c, "octokit", c.get(gh_invoke(c, "accountOf", [c.arg(0)])?, "octokit")?)?
+    gh_next(c, gh_invoke(c, "resolveRepo", [gh_req(c, "directory")?, gh_req(c, "remote")?])?, "folderRepo")?
+}
+pub fn gh_folder_repo(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let repo = c.get(c.arg(0), "repo")?
+    if !gh_truth(c, repo)? { return gh_folder_result(c, "no-repo")? }
+    gh_put(c, "repo", repo)?
+    gh_next(c, gh_resource_network(c)?, "folderIncluded")?
+}
+pub fn gh_folder_included(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = gh_folder_result(c, "included")?
+    let repo = gh_req(c, "repo")?
+    let network = gh_dep(c, "requireGitHubRepoNetwork", [c.arg(0), repo])?
+    c.set(out, "repo", repo)?
+    c.set(out, "repos", gh_repos(c, network, repo)?)?
+    gh_copy(c, out, c.receiver(), ["octokit", "trusted"])?
+    out
+}
+pub fn gh_folder_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_folder_failure_of(c, c.arg(0), gh_req(c, "host")?)? }
+pub fn gh_group_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let job = gh_identity(c, c.receiver())?
+    c.set(job, "group", c.arg(0))?
+    c.set(job, "host", c.get(c.arg(0), "host")?)?
+    c.call(c.closure("github.folderFailure", job)?, c.undefined(), [c.arg(1)])?
+}
+priv fn gh_folder_failure_of(c: Call, error: u64, host: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gh_across_limited(c, error)? {
+        let _ = c.method(gh_req(c, "rateLimit")?, "noteGitHubRateLimit", [error, host])?
+        core.napi.js_throw(c.env, error)?
+    }
+    let unavailable = gh_truth(c, gh_field(c, error, "sourceControlAccountUnavailable")?)?
+    if unavailable || gh_status_is(c, error, 401.0)? {
+        let identity = gh_field(c, error, "sourceControlIdentity")?
+        if !unavailable && gh_truth(c, gh_field(c, identity, "accountId")?)? {
+            let persisted = c.boolean(gh_truth(c, c.get(error, "sourceControlPersistedAccount")?)?)
+            return gh_next(c, gh_invoke(c, "invalidateAccount", [identity, persisted])?, "folderDisconnected")?
+        }
+        return gh_folder_disconnected(c)?
+    }
+    let code = gh_field(c, error, "code")?
+    if !gh_missing(c, code)? {
+        if !gh_str(c, code)? { core.napi.js_raise(c.env, "TypeError", "code.startsWith is not a function")? }
+        let name = c.text(code)?
+        if name.starts_with("SOURCE_CONTROL_BINDING_") || name.starts_with("SOURCE_CONTROL_LOCK_") || name == "INVALID_SOURCE_CONTROL_READ_CONTEXT" || name == "INVALID_SOURCE_CONTROL_BINDING" { return gh_folder_mark(c, "invalid-context")? }
+    }
+    gh_log_search(c, error)?
+    gh_folder_mark(c, "error")?
+}
+pub fn gh_folder_disconnected(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_folder_mark(c, "disconnected")? }
+priv fn gh_folder_mark(c: Call, status: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let group = gh_req(c, "group")?
+    if gh_missing(c, group)? { return gh_folder_result(c, status)? }
+    for folder in gh_values(c, c.get(group, "folders")?)? { c.set(folder, "status", c.string(status)?)? }
+    c.undefined()
+}
+pub fn gh_folders_ready(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let accounts = gh_map_new(c)?
+    gh_put(c, "folders", c.arg(0))?
+    for folder in gh_values(c, c.arg(0))? {
+        if !core.napi.js_is(c.env, c.get(folder, "status")?, "included")? { continue }
+        let trusted = c.get(folder, "trusted")?
+        let account = c.get(trusted, "accountId")?
+        let host = c.get(trusted, "instance")?
+        let key = gh_json(c, core.napi.js_list(c.env, [host, account])?)?
+        let group = c.method(accounts, "get", [key])?
+        if gh_missing(c, group)? {
+            group = c.object()?
+            c.set(group, "accountId", account)?
+            c.set(group, "octokit", c.get(folder, "octokit")?)?
+            c.set(group, "host", if gh_truth(c, host)? { host } else { c.string("github.com")? })?
+            c.set(group, "folders", gh_array_empty(c)?)?
+            c.set(group, "authority", gh_array_empty(c)?)?
+            c.set(group, "repositories", gh_map_new(c)?)?
+            let _ = c.method(accounts, "set", [key, group])?
+        }
+        gh_push(c, c.get(group, "folders")?, folder)?
+        gh_push(c, c.get(group, "authority")?, trusted)?
+        let repos = c.get(group, "repositories")?
+        for repo in gh_values(c, c.get(folder, "repos")?)? {
+            let id = c.string(gh_repo_pair(c, repo)?)?
+            if gh_truth(c, c.method(repos, "has", [id])?)? { continue }
+            let row = gh_identity(c, repo)?
+            c.set(row, "directory", c.get(folder, "directory")?)?
+            let _ = c.method(repos, "set", [id, row])?
+        }
+    }
+    let groups = gh_array_from(c, c.method(accounts, "values", [])?)?
+    for group in gh_values(c, groups)? { c.set(group, "repos", gh_array_from(c, c.method(c.get(group, "repositories")?, "values", [])?)?)? }
+    let input = gh_req(c, "request")?
+    let query = c.object()?
+    c.set(query, "groups", groups)?
+    c.set(query, "kind", c.get(input, "kind")?)?
+    for key in ["state", "people"] {
+        let value = c.get(input, key)?
+        c.set(query, key, if gh_missing(c, value)? { c.string(if key == "state" { "open" } else { "any" })? } else { value })?
+    }
+    c.set(query, "labels", c.get(input, "labels")?)?
+    c.set(query, "text", c.string(gh_clean(c, c.get(input, "query")?)?)?)?
+    let cursor = c.get(input, "cursor")?
+    c.set(query, "cursor", if gh_truth(c, cursor)? { cursor } else { c.null() })?
+    c.set(query, "onGroupError", c.closure("github.groupFailure", c.receiver())?)?
+    gh_next(c, gh_dep(c, "searchGitHubReferencesAcross", [query])?, "foldersPage")?
+}
+pub fn gh_folders_page(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let map = gh_map_new(c)?
+    for folder in gh_values(c, gh_req(c, "folders")?)? {
+        let row = c.object()?
+        gh_copy(c, row, folder, ["directory", "status"])?
+        if core.napi.js_is(c.env, c.get(folder, "status")?, "included")? { c.set(row, "repo", c.get(folder, "repo")?)? }
+        let _ = c.method(map, "set", [c.get(folder, "directory")?, row])?
+    }
+    let rows: Vec<u64> = []
+    for dir in gh_values(c, c.get(gh_req(c, "request")?, "directories")?)? { rows.push(c.method(map, "get", [dir])?) }
+    c.set(c.arg(0), "repositories", core.napi.js_list(c.env, rows)?)?
+    c.arg(0)
+}

@@ -1,0 +1,257 @@
+namespace ocskills
+
+@derive(std.Json)
+priv struct Location {
+    exists: Option<bool> = .None
+    path: Option<str> = .None
+    dir: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct File {
+    name: str
+    path: str
+    fullPath: str
+}
+
+@derive(std.Json)
+priv struct Markdown {
+    exists: bool = false
+    path: Option<str> = .None
+    dir: Option<str> = .None
+    scope: Option<str> = .None
+    source: Option<str> = .None
+    fields: Vec<str> = []
+    name: str
+    description: std.json.Value = .Str("")
+    instructions: str = ""
+    disableModelInvocation: bool = false
+    supportingFiles: Vec<File> = []
+}
+
+@derive(std.Json)
+priv struct Sources {
+    md: Markdown
+    projectMd: Location
+    claudeMd: Location
+    userMd: Location
+    userClaudeMd: Location
+    userAgentsMd: Location
+}
+
+@derive(std.Json)
+priv struct Detail {
+    name: str
+    sources: Sources
+    scope: Option<str>
+    source: Option<str>
+    exists: bool
+}
+
+priv fn location(base: str, folder: str, name: str) -> Location needs { std.os.Libc } {
+    if base.is_empty() { return Location {} }
+    let path = "$base/$folder/$name/SKILL.md"
+    let root = known(base, folder)
+    let file = "$root/$name/SKILL.md"
+    let plain = folder == "skills" || folder == ".opencode/skills"
+    if plain && (try ocfiles.stat(root, file)).is_err() {
+        let old = folder[0..folder.len() - 1].clone()
+        let legacy = known(base, old)
+        let candidate = "$legacy/$name/SKILL.md"
+        if (try ocfiles.stat(legacy, candidate)).is_ok() {
+            root = legacy
+            path = "$base/$old/$name/SKILL.md"
+            file = candidate
+        }
+    }
+    let exists = (try ocfiles.stat(root, file)).is_ok()
+    Location {
+        exists: .Some(exists), path: .Some(path.clone())
+        dir: if exists { .Some(std.path.parent(path) ?? "") } else { .None }
+    }
+}
+
+priv fn flag(v: std.json.Value) -> Option<bool> {
+    match std.text.ascii_lower_str((v.as_str() ?? v.encode()).trim()) {
+        "true" | "yes" | "on" | "1" => .Some(true),
+        "false" | "no" | "off" | "0" => .Some(false),
+        _ => .None,
+    }
+}
+
+priv fn disabled(fields: std.json.Value) -> bool {
+    let metadata = fields.get("metadata") ?? .Null
+    if flag(metadata.get("opencode/autoinvoke") ?? .Null) is .Some(enabled) { return !enabled }
+    flag(fields.get("disable-model-invocation") ?? .Null) ?? false
+}
+
+priv fn supporting(root: str, display: str, dir: str, mut files: Vec<File>, depth: u64, mut budget: u64)
+    needs { std.os.Libc } fails { ocfiles.Error }
+{
+    if depth > 128 || budget == 0 { fail .TooLarge }
+    budget -= 1
+    let listing = ordered(root, dir)?
+    for entry in listing.entries {
+        if entry.isDirectory && !entry.isSymbolicLink {
+            supporting(root, display, entry.path, mut files, depth + 1, mut budget)?
+        } else if entry.name != "SKILL.md" && entry.name != ".openchamber-installed" {
+            let path = entry.path[root.len() + 1..entry.path.len()].clone()
+            files.push(File { name: entry.name.clone(), fullPath: "$display/$path", path })
+        }
+    }
+}
+
+priv fn select(p: Paths, all: Vec<Root>, upstream: Upstream, name: str, sources: Sources) -> Option<Skill>
+    needs { std.os.Libc } fails { ocfiles.Error }
+{
+    if upstream is .Answer(data) {
+        if data.is_array() {
+            for i in 0..data.len() {
+                if remote(p, all, data.at(i) ?? .Null) is .Some(skill) {
+                    if skill.name == name { return .Some(skill) }
+                }
+            }
+        }
+    }
+    let disk = discover(all)?
+    if disk.lookup(name) is .Some(s) { return .Some(s) }
+    for candidate in [sources.projectMd.clone(), sources.claudeMd.clone(), sources.userMd.clone(),
+                      sources.userClaudeMd.clone(), sources.userAgentsMd.clone()] {
+        if !(candidate.exists is .Some(true)) { continue }
+        let path = candidate.path.clone() ?? continue
+        let .Some(root) = owner(all, path) else { continue }
+        return .Some(Skill {
+            name: name.clone(), path, scope: root.scope.clone(), source: root.source.clone(), description: ""
+        })
+    }
+    .None
+}
+
+priv fn locations(p: Paths, name: str) -> Sources needs { std.os.Libc } {
+    Sources {
+        md: Markdown { name: name.clone() }
+        projectMd: location(p.directory, ".opencode/skills", name)
+        claudeMd: location(p.directory, ".claude/skills", name)
+        userMd: location(p.config, "skills", name)
+        userClaudeMd: if p.config_only { Location {} } else { location(p.home, ".claude/skills", name) }
+        userAgentsMd: if p.config_only { Location {} } else { location(p.home, ".agents/skills", name) }
+    }
+}
+
+/// Where a skill is on disk, for an adapter that changes it. root is the folder
+/// it was found under. A managed root is one of the standard skills folders.
+pub struct Place {
+    pub path: str
+    pub root: str
+    pub managed: bool = true
+}
+
+/// The place of a SKILL.md named by its path. .None: outside every authorized root.
+pub fn place(paths: Paths, path: str) -> Option<Place> needs { std.os.Libc } {
+    if !valid(paths) { return .None }
+    let .Some(root) = owner(roots(paths), path) else { return .None }
+    .Some(Place { path: path.clone(), root: root.path.clone(), managed: root.managed })
+}
+
+/// The skill that read() shows under this name. .None: there is none, or OpenCode carries it inside itself.
+pub fn find(paths: Paths, upstream: Upstream, name: str) -> Option<Place> needs { std.os.Libc } fails { ocfiles.Error } {
+    if !valid(paths) { fail .OutsideRoot }
+    let .Some(skill) = select(paths, roots(paths), upstream, name, locations(paths, name))? else { return .None }
+    if skill.path == "<built-in>" { return .None }
+    place(paths, skill.path)
+}
+
+priv fn load(p: Paths, upstream: Upstream, name: str, body: Option<str>, with_files: bool) -> Sources
+    needs { std.os.Libc } fails { ocfiles.Error }
+{
+    let all = roots(p)
+    let sources = locations(p, name)
+    let .Some(skill) = select(p, all, upstream, name, sources)? else { return sources }
+    if skill.path == "<built-in>" {
+        sources.md = Markdown {
+            exists: true, name: name.clone(), scope: .Some(skill.scope.clone()), source: .Some(skill.source.clone())
+            description: .Str(skill.description.clone()), fields: ["description", "instructions"]
+            instructions: if skill.content.is_empty() { body.clone() ?? "" } else { skill.content.clone() }
+        }
+        return sources
+    }
+    let .Some(root) = owner(all, skill.path) else { fail .OutsideRoot }
+    let doc = match (try document(root.disk, real(root, skill.path))) {
+        .Ok(value) => value,
+        .Err(.Missing) | .Err(.NotDirectory) | .Err(.NotFile) => {
+            sources.md.description = .Str(skill.description.clone())
+            return sources
+        },
+        .Err(reason) => fail reason,
+    }
+    let dir = std.path.parent(skill.path) ?? fail ocfiles.Error.OutsideRoot
+    let fields: Vec<str> = []
+    if doc.fields is .Object { keys, .. } {
+        for i in 0..keys.len() { fields.push(keys.get(i).clone()) }
+    }
+    if !doc.body.is_empty() { fields.push("instructions") }
+    let files: Vec<File> = []
+    if with_files {
+        let budget: u64 = 32768
+        let canonical = ocfiles.canonical_directory(root.disk, real(root, dir))?
+        supporting(canonical, dir, ".", mut files, 0, mut budget)?
+    }
+    let declared = text(doc.fields, "name")
+    let description = doc.fields.get("description") ?? .Null
+    sources.md = Markdown {
+        exists: true, path: .Some(skill.path.clone()), dir: .Some(dir), fields
+        scope: .Some(skill.scope.clone()), source: .Some(skill.source.clone())
+        name: if declared.is_empty() { name.clone() } else { declared.clone() }
+        description: if description.is_null() || description.as_bool() == .Some(false) || description.as_f64() == .Some(0.0) { .Str("") } else { description.clone() }
+        instructions: doc.body.clone()
+        disableModelInvocation: disabled(doc.fields), supportingFiles: files
+    }
+    sources
+}
+
+priv fn safe(path: str) -> bool {
+    if path.contains("\0") || path.contains("\\") || path.starts_with("/") { return false }
+    for part in path.split("/") {
+        if part == ".." { return false }
+    }
+    !path.is_empty()
+}
+
+priv fn read_error(reason: ocfiles.Error, file: bool) -> Reply {
+    match reason {
+        .Permission | .OutsideRoot | .LinkLoop => error(403, "Access to file denied"),
+        .Missing if file => error(404, "File not found"),
+        _ => error(500, if file { "Failed to read skill file" } else { "Failed to get skill configuration metadata" }),
+    }
+}
+
+pub fn read(paths: Paths, upstream: Upstream, name: str, file: Option<str>, body: Option<str>) -> Reply
+    needs { std.os.Libc }
+{
+    if !valid(paths) { return error(400, "Invalid directory") }
+    if !safe(name) || name == "." || name.contains("/") { return error(400, "Invalid skill folder name") }
+    if file is .Some(path) {
+        if !safe(path) { return error(400, "Invalid file path") }
+    }
+    let sources = match (try load(paths, upstream, name, body, file.is_none())) {
+        .Ok(value) => value,
+        .Err(reason) => return read_error(reason, file.is_some()),
+    }
+    if file is .Some(path) {
+        let .Some(dir) = sources.md.dir else { return error(404, "Skill not found") }
+        let .Some(md) = sources.md.path else { return error(404, "Skill not found") }
+        let .Some(root) = owner(roots(paths), md) else { return error(403, "Access to file denied") }
+        let canonical = ocfiles.canonical_directory(root.disk, real(root, dir)) ?? return error(403, "Access to file denied")
+        let bytes = match (try ocfiles.read(canonical, path, 16777216)) {
+            .Ok(value) => value,
+            .Err(reason) => return read_error(reason, true),
+        }
+        let content = std.text.from_utf8_lossy(bytes)
+        return Reply { json: "{\"path\":${quote(path)},\"content\":${quote(content)}}" }
+    }
+    let detail = Detail {
+        name: name.clone(), scope: sources.md.scope.clone(), source: sources.md.source.clone()
+        exists: sources.md.exists, sources
+    }
+    Reply { json: std.json.encode(detail) }
+}

@@ -1,0 +1,194 @@
+namespace occapabilities
+
+// Values of environment.json on their way to a process, as in
+// environment/variables.ts. Names and values stay in this process.
+@derive(Eq)
+pub struct Variable {
+    pub name: str
+    pub value: str
+}
+
+pub fn put(mut list: Vec<Variable>, name: str, value: str) {
+    if (list.find_index { item => item.name == name }) is .Some(i) {
+        list[i].value = value.clone()
+        return
+    }
+    list.push(Variable { name: name.clone(), value: value.clone() })
+}
+
+pub fn found(list: Vec<Variable>, name: str) -> Option<str> {
+    for item in list { if item.name == name { return .Some(item.value.clone()) } }
+    .None
+}
+
+priv fn dropped(mut list: Vec<Variable>, name: str) {
+    if (list.find_index { item => item.name == name }) is .Some(i) { let _ = list.try_remove(i) }
+}
+
+priv fn folded(name: str) -> str { std.text.ascii_lower_str(name) }
+
+priv fn path_list(name: str) -> bool {
+    let key = folded(name)
+    key == "path" || key == "cdpath" || key.ends_with("_path")
+}
+
+/// PATH-like values go in front of the inherited list. Others replace it.
+pub fn overlay(base: Vec<Variable>, variables: Vec<Variable>) -> Vec<Variable> {
+    let next = base.clone()
+    for item in variables {
+        if !path_list(item.name) {
+            put(mut next, item.name, item.value)
+            continue
+        }
+        let key = item.name.clone()
+        if found(next, key).is_none() {
+            for old in next { if folded(old.name) == folded(key) { key = old.name.clone(); break } }
+        }
+        let inherited = found(next, key) ?? ""
+        if inherited.is_empty() {
+            put(mut next, key, item.value)
+            continue
+        }
+        let parts: Vec<str> = []
+        for part in "${item.value}:$inherited".split(":") {
+            if !part.is_empty() && !parts.contains(part) { parts.push(part.clone()) }
+        }
+        put(mut next, key, std.text.join(parts, ":"))
+    }
+    next
+}
+
+priv fn word(c: u8) -> bool {
+    c == '_' || (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+}
+
+// An escaped dollar is a dollar. A reference nobody knows stays as it was typed.
+priv fn expanded(value: str, parsed: Vec<Variable>, base: Vec<Variable>) -> str {
+    let out = ""
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < value.len() {
+        let c = value.byte(at)
+        if c == '\\' && at + 1 < value.len() && value.byte(at + 1) == '$' {
+            out.push(value[from..at])
+            out.push("$$")
+            at += 2
+            from = at
+            continue
+        }
+        if c != '$' || at + 1 >= value.len() {
+            at += 1
+            continue
+        }
+        let start = at + 1
+        let end = start
+        let after = start
+        if value.byte(start) == '{' {
+            start += 1
+            end = start
+            while end < value.len() && value.byte(end) != '}' { end += 1 }
+            if end == start || end == value.len() {
+                at += 1
+                continue
+            }
+            after = end + 1
+        } else {
+            while end < value.len() && word(value.byte(end)) { end += 1 }
+            if end == start {
+                at += 1
+                continue
+            }
+            after = end
+        }
+        let name = value[start..end].clone()
+        let known = found(parsed, name)
+        if known.is_none() { known = found(base, name) }
+        if known is .Some(text) {
+            out.push(value[from..at])
+            out.push(text)
+            from = after
+        }
+        at = after
+    }
+    out.push(value[from..value.len()])
+    out
+}
+
+priv fn unquoted(value: str) -> str {
+    let n = value.len()
+    if n >= 2 && value.byte(0) == value.byte(n - 1) && (value.byte(0) == '"' || value.byte(0) == '\'') {
+        return value[1..n - 1].clone()
+    }
+    value.clone()
+}
+
+priv fn assignment(raw: str, mut out: Vec<Variable>, base: Vec<Variable>) {
+    let line = trim(raw)
+    if line.starts_with("export") {
+        let rest = line[6..line.len()].clone()
+        let bare = trim_start(rest)
+        if bare.len() < rest.len() { line = bare }
+    }
+    if line.is_empty() || line.starts_with("#") { return }
+    let equals = line.find("=") ?? return
+    if equals == 0 { return }
+    let name = trim(line[0..equals])
+    if !valid_key(name, false) { return }
+    let value = expanded(unquoted(trim(line[equals + 1..line.len()])), out, base)
+    put(mut out, name, value)
+}
+
+// JavaScript whitespace, which `trim` already knows.
+priv fn trim_start(s: str) -> str {
+    let kept = trim("${s}x")
+    kept[0..kept.len() - 1].clone()
+}
+
+// Values a Nix build sandbox has only for itself.
+priv fn without_sandbox(move list: Vec<Variable>) -> Vec<Variable> {
+    let top = found(list, "NIX_BUILD_TOP")
+    dropped(mut list, "NIX_BUILD_TOP")
+    if found(list, "HOME") == .Some("/homeless-shelter") { dropped(mut list, "HOME") }
+    if top.is_some() {
+        for name in ["TMP", "TMPDIR", "TEMP", "TEMPDIR"] {
+            if found(list, name) == top { dropped(mut list, name) }
+        }
+    }
+    move list
+}
+
+/// `.None` when the output holds no variable at all.
+pub fn command_output(stdout: str, base: Vec<Variable>) -> Option<Vec<Variable>> {
+    let text = trim(stdout)
+    if text.is_empty() { return .None }
+    let out: Vec<Variable> = []
+    let doc: Option<std.json.Doc> = if text.starts_with("{") { try std.json.Doc.parse(text) } else { .None }
+    if doc is .Some(parsed) {
+        let root = parsed.root()
+        let typed = root.get("variables")
+        let nix = if typed is .Some(node) { node.is_object() } else { false }
+        let node = if nix { typed ?? root } else { root }
+        let fields = node.fields()
+        while fields.next(node) is .Some(field) {
+            let name = field.key_str()
+            if !valid_key(name, false) { continue }
+            // The last of repeated keys decides, also when it holds no text.
+            dropped(mut out, name)
+            let value = if nix {
+                if !field.value.is_object() || text_field(field.value, "type") != .Some("exported") { continue }
+                text_field(field.value, "value") ?? continue
+            } else { field.value.as_str() ?? continue }
+            put(mut out, name, value)
+        }
+    } else {
+        let lines = if text.contains("\0") { text.split("\0") } else { text.split("\n") }
+        for line in lines { assignment(line, mut out, base) }
+    }
+    if out.is_empty() { return .None }
+    .Some(without_sandbox(move out))
+}
+
+priv fn text_field(node: std.json.DocNode, name: str) -> Option<str> {
+    let value = node.get(name)?
+    value.as_str()
+}

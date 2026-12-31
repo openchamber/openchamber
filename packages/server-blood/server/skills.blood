@@ -1,0 +1,231 @@
+namespace server
+
+priv fn skill_route(route: u32) -> bool { (route >= 168 && route <= 170) || route == 173 || (route >= 1670 && route <= 1679) }
+
+priv struct Skills {
+    reader: ocskills.Reader
+    pending: Option<(str, Option<FolderPin>, ocskills.Request)> = .None
+    refreshing: Option<str> = .None
+    waiting: bool = false
+    answer: Option<ocskills.Reply> = .None
+}
+
+priv fn skill_fetch(config: Access, path: str, ms: u64) -> Option<http.ClientResponse>
+    needs { http.Client, std.sys.Fs, std.os.Libc } {
+    if config.upstream == 0 || !valid_profile(config) || refusal(config, config.root, false).is_some() { return .None }
+    let .Some(req) = signed_request(config, path, .None) else { return .None }
+    let reply = opencode_execute(req.with_max_response_bytes(16777216).with_timeout(http.ClientTimeout {
+        connect_ms: ms, headers_ms: ms, idle_ms: ms, total_ms: ms
+    })) ?? return .None
+    if reply.status != 200 { return .None }
+    .Some(move reply)
+}
+
+priv fn skill_rows(config: Access, path: str, ms: u64, machine: bool = false) -> Option<std.json.Value>
+    needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let .Some(response) = skill_fetch(config, path, ms) else { return .None }
+    let doc = std.json.Value.parse_bytes(response.body) ?? return .None
+    let dir = field_text(doc.get("location") ?? .Null, "directory")
+    let rows = location_rows(doc,config.root)?
+    if machine && dir.is_empty() {
+        let visible: Vec<std.json.Value> = []
+        for i in 0..rows.len() {
+            let .Some(row) = rows.at_view(i) else { continue }
+            if !field_text(row, "name").contains(":") { visible.push(row.to_owned()) }
+        }
+        return .Some(.List { items: visible.items })
+    }
+    .Some(move rows)
+}
+
+priv fn skill_upstream(config: Access, listing: bool, machine: bool = false) -> ocskills.Upstream
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if listing {
+        let start = std.sys.Clock.now()
+        loop {
+            let elapsed = (std.sys.Clock.now() - start) / 1000000
+            if elapsed >= 5000 { break }
+            let .Some(plugins) = skill_rows(config, "/api/plugin", 5000 - elapsed) else { break }
+            if plugins.len() > 0 { break }
+            std.sys.Clock.sleep(std.time.Duration { ns: 25000000 })
+        }
+    }
+    let .Some(rows) = skill_rows(config, "/api/skill", 8000, machine) else { return .Failed }
+    .Answer(move rows)
+}
+
+priv fn skill_body(config: Access, upstream: ocskills.Upstream, name: str) -> Option<str>
+    needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let .Answer(rows) = upstream else { return .None }
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { continue }
+        if field_text(row, "name").trim() != name { continue }
+        let path = (row.get("path") ?? .Null).as_str() ?? field_text(row, "location")
+        if !(path == "<built-in>" || path.starts_with("skill://") || path.starts_with("/builtin/")) ||
+            !field_text(row, "content").is_empty() { return .None }
+        let id = field_text(row, "id").trim()
+        if id.is_empty() { id = name.clone() }
+        if id == "." || id == ".." || id.contains("\0") { return .None }
+        let encoded = ""
+        std.enc.push_percent(mut encoded, id, .Component)
+        let .Some(response) = skill_fetch(config, "/api/experimental/skill/$encoded/file/SKILL.md", 8000) else { return .None }
+        return .Some(std.text.from_utf8_lossy(response.body))
+    }
+    .None
+}
+
+priv fn skill_tick(config: Access, skills: std.sync.Shared<std.sync.Mutex<Skills>>)
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let job = skills.with_mutex { mut s => std.mem.replace(mut s.pending, .None) }
+    let .Some((root, checkout_pin, request)) = job else { return }
+    // The refresh worker starts in the launch folder, even when the picker
+    // belongs to another granted project.
+    let scope = project_scoped(config, root)
+    // Revalidate the checkout authorized for this request, even if it is
+    // not a separately registered project.
+    scope.checkout_pin = checkout_pin
+    let upstream = if skill_scope_current(scope) { skill_upstream(scope, true) } else { ocskills.Upstream.Failed }
+    let allowed = skill_scope_current(scope)
+    skills.with_mutex { mut s =>
+        if !allowed { s.reader.invalidate() }
+        let result = s.reader.list(request, upstream, std.sys.Clock.now() / 1000000)
+        if s.waiting { s.answer = .Some(move result) }
+        else { s.refreshing = .None }
+    }
+}
+
+priv fn skill_scope_current(config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) || refusal(config, config.root, false).is_some() { return false }
+    if config.checkout_pin.is_some() { return true }
+    if config.queue_root.is_empty() { return true }
+    let launch = config.clone()
+    launch.root = config.queue_root.clone()
+    launch.queue_root = ""
+    project_paths(launch).contains(config.root) || managed_chat_open(launch, config.root) || managed_chat_root(launch, config.root)
+}
+
+priv fn skill_list(config: Access, skills: std.sync.Shared<std.sync.Mutex<Skills>>, paths: ocskills.Paths) -> ocskills.Reply
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    // Machine projections depend on the response directory and current MCP
+    // shadowing. A previous qualified name is not evidence for this request.
+    if paths.machine_only {
+        let current = ocskills.Reader.new()
+        let first = current.begin(paths)
+        let upstream = skill_upstream(config, true, true)
+        return current.list(first, upstream, std.sys.Clock.now() / 1000000)
+    }
+    let request = skills.with_mutex { mut s => s.reader.begin(paths) }
+    if !request.warm || config.upstream == 0 {
+        let upstream = skill_upstream(config, true)
+        if !skill_scope_current(config) {
+            skills.with_mutex { mut s => s.reader.invalidate() }
+        }
+        return skills.with_mutex { mut s => s.reader.list(request, upstream, std.sys.Clock.now() / 1000000) }
+    }
+    // Keep at most one late refresh alive, even across repeated browser reloads.
+    let active = skills.with_mutex { mut s =>
+        if s.refreshing.is_some() { return s.refreshing.clone() }
+        s.refreshing = .Some(paths.directory.clone())
+        s.waiting = true
+        s.pending = .Some((config.root.clone(), config.checkout_pin.clone(), request.clone()))
+        .None
+    }
+    if active.is_none() {
+        let start = std.sys.Clock.now()
+        loop {
+            let answer = skills.with_mutex { mut s =>
+                if s.answer.is_some() {
+                    s.refreshing = .None
+                    s.waiting = false
+                    return std.mem.replace(mut s.answer, .None)
+                }
+                if std.sys.Clock.now() - start >= 1000000000 {
+                    s.waiting = false
+                    return .Some(s.reader.list(request, .Late, std.sys.Clock.now() / 1000000))
+                }
+                .None
+            }
+            if answer is .Some(result) { return result.clone() }
+            std.sys.Clock.sleep(std.time.Duration { ns: 10000000 })
+        }
+    }
+    if active == .Some(paths.directory.clone()) {
+        return skills.with_mutex { mut s => s.reader.list(request, .Late, std.sys.Clock.now() / 1000000) }
+    }
+    // Another directory can occupy the refresh worker. Its answer cannot
+    // satisfy this request, so read directly instead of losing the refresh.
+    let upstream = skill_upstream(config, true)
+    if !skill_scope_current(config) { skills.with_mutex { mut s => s.reader.invalidate() } }
+    skills.with_mutex { mut s => s.reader.list(request, upstream, std.sys.Clock.now() / 1000000) }
+}
+
+// The authorized roots for one reading of the skills.
+priv fn skill_paths(config: Access, dir: str, machine: bool) -> ocskills.Paths needs { std.sys.Fs, std.os.Libc } fails { http.Response } {
+    let configured: Vec<str> = []
+    let global_mcp: Vec<str> = []
+    if machine {
+        global_mcp = ocmcp.user_mcp(mcp_paths(config, true)) ?? fail problem(503, "MCP configuration unavailable")
+    } else if !dir.is_empty() {
+        let .Some(roots) = ocmcp.skill_paths(mcp_paths(config, true)) else { fail problem(503, "Skill configuration unavailable") }
+        for entry in roots {
+            let path = if entry.starts_with("~/") { ocdirlock.joined(config.options.home, entry[2..entry.len()].clone()) }
+                else { ocdirlock.joined(config.root, entry) }
+            if !path.starts_with("${config.root}/") || path.contains("\0") || configured.contains(path) { continue }
+            let checked = ocfiles.canonical_directory(config.root, path) ?? continue
+            if checked == path { configured.push(path.clone()) }
+        }
+    }
+    ocskills.Paths {
+        configured, global_mcp,
+        home: config.options.home.clone(), config: config.options.global_dirs[0].clone(),
+        // ocskills looks into ~/.cache by itself.
+        cache: if !config.durable.home.is_empty() { if config.durable.cache == "${config.options.home}/.cache" { "" } else { config.durable.cache.clone() } }
+            else if config.managed { "${config.options.home}/cache" } else { "" },
+        directory: dir.clone(), worktree: dir.clone(), machine_only: machine,
+        claude_disabled: if config.managed { .Some(false) } else { .None },
+    }
+}
+
+priv fn skill_request(req: http.Request, config: Access, skills: std.sync.Shared<std.sync.Mutex<Skills>>) -> http.Response
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !valid_profile(config) || config.options.global_dirs.is_empty() { return problem(503, "Private profile unavailable") }
+    let .Some(params) = parameters(req) else { return problem(400, "Invalid query") }
+    let global = req.header("x-openchamber-settings-global").is_some()
+    let located = directory_present(req)
+    let machine = false
+    for (key, value) in params {
+        if key == "directory" || key == "location[directory]" {
+            if global || value != config.root { return problem(403, "Directory not authorized") }
+            located = true
+        }
+        if key == "machineOnly" { machine = value == "1" }
+    }
+    if refusal(config, config.root, false) is .Some(answer) {
+        skills.with_mutex { mut s => s.reader.invalidate() }
+        return answer
+    }
+    let dir = if global || (machine && !located) { "" } else { config.root.clone() }
+    let paths = skill_paths(config, dir, machine) catch { answer => return answer }
+    let result = if req.route_id == 168 { skill_list(config, skills, paths) } else {
+        let name = ""
+        // POST scan and install own these two paths. Read skills with the same names here.
+        if req.route_id == 1678 { name = "scan" } else if req.route_id == 1679 { name = "install" }
+        else { std.enc.push_percent_decode(mut name, req.param(0) ?? "") ?? return problem(400, "Invalid skill folder name") }
+        if name.contains("/") { return problem(400, "Invalid skill folder name") }
+        let file: Option<str> = .None
+        if req.route_id == 170 || req.route_id == 173 {
+            let path = ""
+            std.enc.push_percent_decode(mut path, req.param(1) ?? "") ?? return problem(400, "Invalid file path")
+            if path.split("/").contains("..") { return problem(400, "Invalid file path") }
+            file = .Some(move path)
+        }
+        let upstream = skill_upstream(config, false, machine)
+        let allowed = !machine || !name.contains(":") || paths.global_mcp.contains(name.split(":")[0])
+        let body: Option<str> = if file.is_none() && allowed { skill_body(config, upstream, name) } else { .None }
+        ocskills.read(paths, upstream, name, file, body)
+    }
+    if !valid_profile(config) { return problem(503, "Private profile unavailable") }
+    if !config.queue_root.is_empty() && !skill_scope_current(config) { return problem(403, "Directory not authorized") }
+    if refusal(config, config.root, false) is .Some(answer) { return answer }
+    json(result.status.to_u16(), move result.json)
+}

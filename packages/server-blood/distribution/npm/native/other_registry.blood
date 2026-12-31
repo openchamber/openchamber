@@ -1,0 +1,38 @@
+namespace core
+
+pub fn registry_payload(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = c.arg(0)
+    let object = core.napi.js_global(c.env, "Object")?
+    let items: Vec<u64> = []
+    let versions = core.napi.js_list(c.env, [])?
+    if pref_record(c, data)? {
+        let tags = c.get(data, "dist-tags")?
+        if pref_record(c, tags)? {
+            let entries = c.method(object, "entries", [tags])?
+            for i in 0..other_length(c, entries)? {
+                let pair = core.napi.js_at(c.env, entries, i.to_u32())?
+                if core.napi.js_type(c.env, core.napi.js_at(c.env, pair, 1)?)? == .Text { items.push(pair) }
+            }
+        }
+        let rows = c.get(data, "versions")?
+        if pref_record(c, rows)? { versions = c.method(object, "keys", [rows])? }
+    }
+    let tags = c.method(object, "fromEntries", [core.napi.js_list(c.env, items)?])?
+    let latest = c.get(tags, "latest")?
+    let result = c.object()?
+    c.set(result, "ok", c.boolean(true))?
+    c.set(result, "latest", if core.napi.js_type(c.env, latest)? == .Undefined { c.null() } else { latest })?
+    c.set(result, "versions", versions)?
+    c.set(result, "distTags", tags)?
+    result
+}
+
+pub fn registry_reuse(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_truthy(c.env, c.arg(3))? { return c.undefined() }
+    let entry = c.method(c.arg(0), "get", [c.arg(2)])?
+    if core.napi.js_truthy(c.env, entry)? {
+        let now = c.method(core.napi.js_global(c.env, "Date")?, "now", [])?
+        if core.napi.js_f64(c.env, now)? - core.napi.js_f64(c.env, c.get(entry, "at")?)? < 3600000.0 { return c.get(entry, "value")? }
+    }
+    c.method(c.arg(1), "get", [c.arg(2)])?
+}

@@ -220,7 +220,10 @@ const OPENCHAMBER_STATUS = new Map(Object.entries<ToolActionStatus>({
     },
     openchamber_render: { fallback: 'chat.agentStatus.render' },
     openchamber_image: { fallback: 'chat.agentStatus.image' },
-    openchamber_secret: { fallback: 'chat.agentStatus.secret', actions: { 'secret.run': 'chat.agentStatus.secretRun' } },
+    openchamber_secret: {
+        fallback: 'chat.agentStatus.secret',
+        actions: { 'secret.run': 'chat.agentStatus.secretRun', run: 'chat.agentStatus.secretRun', 'secret.list': 'chat.agentStatus.secretList', list: 'chat.agentStatus.secretList' },
+    },
 }));
 
 const getOpenChamberStatus = (call: OpenChamberToolCall, running: boolean): AgentStatus => {
@@ -326,44 +329,41 @@ export const createParsedStatus = (parts: Part[], genericKey: string, mcpServers
     let activeToolStatus: AgentStatus | undefined = undefined;
     let activeReasoningId: string | undefined = undefined;
 
-    for (let index = parts.length - 1; index >= 0; index -= 1) {
-        const part = parts[index];
-        if (!part) continue;
+    if (runningToolCounts.size > 0) {
+        for (let index = parts.length - 1; index >= 0; index -= 1) {
+            const part = parts[index];
+            if (!part || part.type !== 'tool') continue;
+            const toolStatus = part.state?.status;
+            if (toolStatus !== 'running' && toolStatus !== 'pending') continue;
+            const toolName = getToolDisplayName(part);
+            const bucket = TOOL_BUCKETS.get(toolName);
+            activePartType = bucket === 'edit' ? 'editing' : 'tool';
+            activeToolName = toolName;
+            activeToolStatus = getRunningToolStatus(part, toolName, runningToolCounts.get(bucket ?? toolName) ?? 1, mcpServers, waitingCalls);
+            break;
+        }
+    } else {
+        for (let index = parts.length - 1; index >= 0; index -= 1) {
+            const part = parts[index];
+            if (!part) continue;
 
-        switch (part.type) {
-            case 'reasoning': {
+            if (part.type === 'reasoning') {
                 const time = part.time ?? getPartTimeInfo(part);
-                const stillRunning = !time || typeof time.end === 'undefined';
-                if (stillRunning && !activePartType) {
+                if (!time || time.end === undefined) {
                     activePartType = 'reasoning';
                     activeReasoningId = part.id;
+                    break;
                 }
-                break;
-            }
-            case 'tool': {
-                const toolStatus = part.state?.status;
-                if ((toolStatus === 'running' || toolStatus === 'pending') && !activePartType) {
-                    const toolName = getToolDisplayName(part);
-                    const bucket = TOOL_BUCKETS.get(toolName);
-                    activePartType = bucket === 'edit' ? 'editing' : 'tool';
-                    activeToolName = toolName;
-                    activeToolStatus = getRunningToolStatus(part, toolName, runningToolCounts.get(bucket ?? toolName) ?? 1, mcpServers, waitingCalls);
-                }
-                break;
-            }
-            case 'text': {
+            } else if (part.type === 'text') {
                 const rawContent = getLegacyTextContent(part) ?? '';
-                if (typeof rawContent === 'string' && rawContent.trim().length > 0) {
+                if (rawContent.trim().length > 0) {
                     const time = getPartTimeInfo(part);
-                    const streamingPart = !time || typeof time.end === 'undefined';
-                    if (streamingPart && !activePartType) {
+                    if (!time || time.end === undefined) {
                         activePartType = 'text';
+                        break;
                     }
                 }
-                break;
             }
-            default:
-                break;
         }
     }
 

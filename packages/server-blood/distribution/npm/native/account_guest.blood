@@ -1,0 +1,64 @@
+namespace core
+
+priv fn guest_recent(c: Call, entries: u64, now: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let recent = core.napi.js_list(c.env, [])?
+    if account_missing(c, entries)? { return recent }
+    for i in 0..core.napi.js_len(c.env, entries)?.to_u64() {
+        let entry = core.napi.js_at(c.env, entries, i.to_u32())?
+        if now - core.napi.js_f64(c.env, entry)? < 60000.0 {
+            let _ = c.method(recent, "push", [entry])?
+        }
+    }
+    recent
+}
+
+pub fn account_guest_slot(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let id = c.arg(1)
+    let now = core.napi.js_f64(c.env, c.arg(2))?
+    let guests = c.get(state, "guests")?
+    let own = guest_recent(c, c.method(guests, "get", [id])?, now)?
+    let pool = guest_recent(c, c.get(state, "pool")?, now)?
+    let _ = c.method(guests, "set", [id, own])?
+    c.set(state, "pool", pool)?
+    let full = core.napi.js_len(c.env, own)? >= 5
+    if full || core.napi.js_len(c.env, pool)? >= 20 {
+        let at = core.napi.js_at(c.env, if full { own } else { pool }, 0)?
+        return redeem_seconds(c, core.napi.js_f64(c.env, at)? + 60000.0 - now)?
+    }
+    let _ = c.method(own, "push", [c.arg(2)])?
+    let _ = c.method(pool, "push", [c.arg(2)])?
+    c.number(0.0)?
+}
+
+pub fn account_guest_status(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let guest = c.arg(0)
+    if account_missing(c, guest)? { return c.string("missing")? }
+    if core.napi.js_same(c.env, c.get(guest, "enabled")?, c.boolean(false))? { return c.string("disabled")? }
+    let requested = c.call(c.arg(1), c.undefined(), [guest])?
+    let granted = sync_default(c, guest, "capabilityGrants", core.napi.js_list(c.env, [])?)?
+    let options = c.object()?
+    c.set(options, "requested", requested)?
+    c.set(options, "granted", granted)?
+    if !core.napi.js_truthy(c.env, c.call(c.arg(2), c.undefined(), [options])?)? { return c.string("waiting")? }
+    let capability = c.string("notify")?
+    if !core.napi.js_truthy(c.env, c.method(requested, "includes", [capability])?)? ||
+        !core.napi.js_truthy(c.env, c.method(granted, "includes", [capability])?)? { return c.string("denied")? }
+    if !core.napi.js_is_true(c.env, c.get(guest, "notifyEnabled")?)? { return c.string("muted")? }
+    c.string("allowed")?
+}
+
+pub fn account_guest_title(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = c.method(c.arg(0), "trim", [])?
+    let title = c.method(c.arg(1), "trim", [])?
+    if core.napi.js_truthy(c.env, name)? {
+        let prefix = c.method(c.method(name, "toLowerCase", [])?, "concat", [c.string(":")?])?
+        if !core.napi.js_truthy(c.env, c.method(c.method(title, "toLowerCase", [])?, "startsWith", [prefix])?)? {
+            title = c.method(name, "concat", [c.string(": ")?, title])?
+        }
+    }
+    let limit = core.napi.js_f64(c.env, c.arg(2))?
+    if transfer_number(c, title, "length")? <= limit { return title }
+    let shorter = c.method(title, "slice", [c.number(0.0)?, c.number(limit - 1.0)?])?
+    c.method(c.method(shorter, "trimEnd", [])?, "concat", [c.string("…")?])?
+}

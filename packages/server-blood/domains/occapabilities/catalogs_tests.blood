@@ -1,0 +1,25 @@
+namespace occapabilities
+
+priv fn hidden_cases() needs { std.sys.Fs, std.sys.Env, Idna } fails { std.sys.IoError } {
+    let tmp = std.r#test.TempDir.with_prefix("occap-catalogs")?
+    defer tmp.close_quiet()
+    check_hidden(tmp.join("policy.json")?)?
+}
+
+priv fn check_hidden(path: str) needs { std.sys.Fs, Idna } fails { std.sys.IoError } {
+    let env = fixture_env()
+    assert(!catalogs_hidden(path, env))
+    std.sys.write_text(path, r#"{"enterpriseMode":true}"#)?
+    assert(!catalogs_hidden(path, env))
+    std.sys.write_text(path, r#"{"hideBuiltinSkillCatalogs":true}"#)?
+    assert(catalogs_hidden(path, env))
+    // A policy that cannot be trusted hides the catalogs, as on web.
+    for bad in ["{", r#"{"hideBuiltinSkillCatalogs":"no"}"#, r#"{"permissionModes":[]}"#] {
+        std.sys.write_text(path, bad)?
+        assert(catalogs_hidden(path, env))
+    }
+}
+
+test "administrator policy hides the built-in skill catalogs" {
+    provide { std.sys.Host, std.os.Libc, Idna } { hidden_cases()? }
+}

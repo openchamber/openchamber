@@ -1,0 +1,144 @@
+namespace core
+
+pub fn workflow_hook_rate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let minute = c.method(core.napi.js_global(c.env, "Math")?, "floor", [c.number(wh_num(c, c.arg(2))? / 60000.0)?])?
+    let current = c.method(c.arg(0), "get", [c.arg(1)])?
+    let count = if core.napi.js_same(c.env, minute, wh_opt(c, current, "minute")?)? { wh_num(c, c.get(current, "count")?)? } else { 0.0 }
+    if count >= wh_num(c, c.arg(3))? { return c.boolean(false) }
+    let next = c.object()?
+    c.set(next, "minute", minute)?
+    c.set(next, "count", c.number(count + 1.0)?)?
+    let _ = c.method(c.arg(0), "set", [c.arg(1), next])?
+    c.boolean(true)
+}
+
+pub fn workflow_hook_answer(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = c.arg(0)
+    let outcome = c.get(entry, "outcome")?
+    let name = c.text(outcome)?
+    let status: f64 = match name {
+        "started" | "queued" | "filtered" => 202.0,
+        "ping" | "duplicate" => 200.0,
+        "refused" => 401.0,
+        "too-large" => 413.0,
+        "rate-limited" | "full" => 429.0,
+        "outdated" | "off" => 503.0,
+        "expired" => 410.0,
+        _ => 500.0,
+    }
+    let body = c.object()?
+    c.set(body, "ok", c.boolean(status < 300.0))?
+    c.set(body, "outcome", outcome)?
+    let _ = c.method(core.napi.js_global(c.env, "Object")?, "assign", [body, c.arg(1)])?
+    let reason = c.get(entry, "reason")?
+    if wh_yes(c, reason)? { c.set(body, "reason", reason)? }
+    let result = c.object()?
+    c.set(result, "status", c.number(status)?)?
+    c.set(result, "body", body)?
+    c.set(result, "settled", c.boolean(name != "full" && name != "failed"))?
+    result
+}
+
+pub fn workflow_hook_events(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let names: Vec<u64> = []
+    let seen: Set<str> = Set.new()
+    for event in wh_rows(c, c.get(c.arg(0), "events")?)? {
+        let first = core.napi.js_at(c.env, c.method(event, "split", [c.string(".")?])?, 0)?
+        if seen.insert(c.text(first)?) { names.push(first) }
+    }
+    if names.is_empty() { names.push(c.string("*")?) }
+    core.napi.js_list(c.env, names)?
+}
+
+pub fn workflow_hook_delivery(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let facts = c.arg(0)
+    let described = c.object()?
+    c.set(described, "via", c.arg(1))?
+    let event = c.get(facts, "event")?
+    let action = c.get(facts, "action")?
+    if wh_yes(c, event)? {
+        c.set(described, "event", if wh_yes(c, action)? { c.method(event, "concat", [c.string(".")?, action])? } else { event })?
+    }
+    let keys: Vec<u64> = []
+    let delivery = c.get(facts, "deliveryId")?
+    if wh_yes(c, delivery)? { c.set(described, "deliveryId", delivery)? }
+    if core.napi.js_type(c.env, delivery)? != .Null { keys.push(delivery) }
+    if wh_yes(c, c.arg(2))? { keys.push(c.method(c.string("relay:")?, "concat", [c.arg(2)])?) }
+    let duplicate = false
+    if !wh_yes(c, c.get(facts, "ping")?)? {
+        for key in keys {
+            if core.napi.js_type(c.env, c.get(c.arg(3), c.text(key)?)?)? != .Undefined {
+                duplicate = true
+                break
+            }
+        }
+    }
+    let result = c.object()?
+    c.set(result, "described", described)?
+    c.set(result, "seenKeys", core.napi.js_list(c.env, keys)?)?
+    c.set(result, "duplicate", c.boolean(duplicate))?
+    result
+}
+
+pub fn workflow_hook_stamp(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let last = wh_num(c, c.arg(0))?
+    let now = wh_num(c, c.arg(1))?
+    if now <= last && last - now < 1000.0 { c.number(last + 1.0)? } else { c.arg(1) }
+}
+
+pub fn workflow_hook_target(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let trigger = c.arg(0)
+    let body = c.get(trigger, "body")?
+    let result = c.object()?
+    c.set(result, "provider", c.get(trigger, "provider")?)?
+    if wh_is(c, trigger, "provider", "github")? {
+        if !wh_yes(c, body)? { return c.string("This event is not about an issue or pull request")? }
+        let number = wh_opt(c, wh_default(c, body, "issue", "pull_request")?, "number")?
+        if !wh_yes(c, number)? { return c.string("This event is not about an issue or pull request")? }
+        let repo = c.get(body, "repository")?
+        let parts = wh_rows(c, c.method(c.get(repo, "full_name")?, "split", [c.string("/")?])?)?
+        let url = core.napi.js_global(c.env, "URL")?
+        let link = c.get(repo, "html_url")?
+        let host = if wh_yes(c, c.method(url, "canParse", [link])?)? {
+            c.method(c.get(core.napi.js_new(c.env, url, [link])?, "hostname")?, "toLowerCase", [])?
+        } else { c.null() }
+        if parts.len() != 2 || !wh_yes(c, parts[0])? || !wh_yes(c, parts[1])? || !wh_yes(c, host)? { return c.string("The event does not name its repository")? }
+        c.set(result, "host", host)?
+        c.set(result, "owner", parts[0])?
+        c.set(result, "repo", parts[1])?
+        c.set(result, "number", number)?
+    } else {
+        let issue = if wh_is(c, body, "type", "Comment")? { c.get(c.get(body, "data")?, "issueId")? }
+            else if wh_is(c, body, "type", "Issue")? { c.get(c.get(body, "data")?, "id")? } else { c.null() }
+        if !wh_yes(c, issue)? { return c.string("This event is not about a Linear issue")? }
+        c.set(result, "workspaceId", c.get(body, "organizationId")?)?
+        c.set(result, "issueId", issue)?
+    }
+    result
+}
+
+pub fn workflow_hook_replay(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let steps = c.get(c.arg(0), "steps")?
+    for carried in [false, true] {
+        let rows = if carried { wh_opt(c, c.get(c.arg(0), "carried")?, "steps")? } else { steps }
+        let index: u64 = 0
+        for row in wh_rows(c, rows)? {
+            if core.napi.js_same(c.env, c.get(row, "key")?, c.arg(1))? {
+                let url = c.call(c.arg(2), c.undefined(), [row])?
+                if wh_yes(c, url)? {
+                    if carried {
+                        let _ = c.method(rows, "splice", [c.number(index.to_f64())?, c.number(1.0)?])?
+                        let copy = c.method(core.napi.js_global(c.env, "Object")?, "assign", [c.object()?, row])?
+                        c.set(copy, "replayed", c.boolean(true))?
+                        let _ = c.method(steps, "push", [copy])?
+                    }
+                    return url
+                }
+                if !carried { break
+            }
+            }
+            index += 1
+        }
+    }
+    c.null()
+}

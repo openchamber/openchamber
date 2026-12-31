@@ -1,0 +1,185 @@
+namespace ocnotify
+
+@derive(Eq)
+pub struct Ticket {
+    pub provider: str,
+    pub instance: str,
+    priv revision: str,
+    priv root: str,
+    priv profile: str,
+}
+
+pub struct Credential {
+    pub token: str,
+    pub scheme: Scheme,
+    pub login: Option<str>,
+}
+
+priv struct Pending {
+    ticket: Ticket,
+    credential: Credential,
+    verifying: bool,
+}
+
+pub enum Failure {
+    Busy, Unavailable, Malformed, Refused { outbound_401: bool }, Failed,
+    Provider { status: Option<u16>, code: Option<str> },
+}
+pub enum Probe { Supported, Unsupported, Error(Failure) }
+pub enum Verification { Account { id: str, login: str, name: str }, Error(Failure) }
+
+priv fn superseded() -> Reply {
+    failure(409, "CONNECT_SUPERSEDED", "A newer account action replaced this connection.")
+}
+
+priv fn malformed() -> Reply {
+    failure(502, "MALFORMED_PROVIDER_RESPONSE", "The channel returned an invalid response.")
+}
+
+priv fn rejected(error: Failure, label: str, token: str) -> Reply {
+    match error {
+        .Busy => failure(503, "CHANNEL_BUSY", "The channel queue is full."),
+        .Unavailable => failure(503, "CHANNEL_UNAVAILABLE", "The channel is no longer active."),
+        .Malformed => malformed(),
+        .Refused { outbound_401 } => if outbound_401 { failure(401, "TOKEN_REFUSED", "$label refused this token.") } else { malformed() },
+        .Provider { status, code } => {
+            let http = status ?? 400
+            // A 401 needs evidence from the outbound proxy via Refused.
+            if http < 400 || http > 599 || http == 401 { return malformed() }
+            let key = code.clone() ?? "CONNECT_FAILED"
+            if key.is_empty() || key.len() > 64 { return malformed() }
+            for c in key.chars() {
+                if c != 95 && (c < 65 || c > 90) { return malformed() }
+            }
+            if code.is_some() && echoed(token, [key.clone()]) { return malformed() }
+            failure(http, key, "The channel could not connect.")
+        },
+        .Failed => failure(400, "CONNECT_FAILED", "The channel could not connect."),
+    }
+}
+
+priv fn username(value: str) -> bool {
+    if value.len() > 256 { return false }
+    for c in value.chars() {
+        if c < 32 || c > 126 || c == 58 { return false }
+    }
+    true
+}
+
+// The host supplies WHATWG-normalized origins for IDNs and IP literals.
+priv fn normalize(raw: str) -> Option<str> {
+    let value = std.text.ascii_lower_str(trim(raw))
+    let tls = value.starts_with("https://")
+    if !tls && !value.starts_with("http://") { return .None }
+    let end = if value.ends_with("/") { value.len() - 1 } else { value.len() }
+    let start: u64 = if tls { 8 } else { 7 }
+    if end <= start { return .None }
+    let authority = value[start..end].clone()
+    let split = if authority.starts_with("[") {
+        let close = authority.find("]") catch { NotFound { .. } => return .None }
+        if close + 1 < authority.len() && authority.byte(close + 1) != 58 { return .None }
+        close + 1
+    } else { authority.find(":") ?? authority.len() }
+    if split == 0 { return .None }
+    let host = authority[0..split].clone()
+    if host.starts_with("[") {
+        let address = std.sys.Ipv6Addr.parse(host[1..host.len() - 1]) catch { std.Malformed { .. } => return .None }
+        host = "[${address.text()}]"
+    } else {
+        for c in host.chars() {
+            if !(c >= 48 && c <= 57) && !(c >= 97 && c <= 122) && c != 45 && c != 46 && c != 95 { return .None }
+        }
+    }
+    if !tls && host != "localhost" && host != "127.0.0.1" && host != "[::1]" { return .None }
+    let origin = if tls { "https://$host" } else { "http://$host" }
+    if split + 1 < authority.len() {
+        let digits = authority[split + 1..authority.len()].clone()
+        for c in digits.chars() { if c < 48 || c > 57 { return .None } }
+        let port = std.num.parse_u64(digits) ?? 65536
+        if port > 65535 { return .None }
+        if port != (if tls { 443 } else { 80 }) { origin.push(":$port") }
+    }
+    if !sized(origin, 2048) { return .None }
+    .Some(origin)
+}
+
+pub fn Store.begin(mut store: Store, access: Access, id: str, body: std.json.Value, revision: str) -> Result<Ticket, Reply> {
+    if !allowed(store, access) { return .Err(denied()) }
+    let .Some(g) = store.registered.get_view(id) else { return .Err(unknown()) }
+    let token = trim(text(body, "token"))
+    if token.is_empty() { return .Err(failure(400, "TOKEN_REQUIRED", "A token is required.")) }
+    let user = trim(text(body, "username"))
+    if user.is_empty() && g.scheme == .Basic {
+        return .Err(failure(400, "USERNAME_REQUIRED", "${g.label} signs in with a username; enter it beside the token."))
+    }
+    if !username(user) {
+        return .Err(failure(400, "USERNAME_INVALID", "${g.label} cannot sign in with this username: use Latin letters, digits and punctuation other than \":\"."))
+    }
+    let instance = match g.instances {
+        .Fixed(origin) => origin.clone(),
+        .User { placeholder, .. } => {
+            let .Some(origin) = normalize(text(body, "instance")) else {
+                let example = if placeholder.is_empty() { "https://example.org" } else { placeholder }
+                return .Err(failure(400, "INSTANCE_REQUIRED", "Enter the server address as an https origin, like $example."))
+            }
+            origin
+        },
+    }
+    if !uuid(revision) || revision.byte(14) != 52 || !sized(token, 4096) || !sized(instance, 2048) { return .Err(write_failed()) }
+    let ticket = Ticket { provider: id.clone(), instance, revision: revision.clone(), root: store.root.clone(), profile: store.profile.clone() }
+    let login: Option<str> = if g.scheme == .Basic { .Some(user) } else { .None }
+    let credential = Credential { token, scheme: g.scheme, login }
+    store.pending.insert(id.clone(), Pending { ticket: ticket.clone(), credential, verifying: false })
+    .Ok(ticket)
+}
+
+pub fn Store.cancel(mut store: Store, ticket: Ticket) {
+    if store.pending.get_view(ticket.provider) is .Some(pending) {
+        if pending.ticket != ticket { return }
+    }
+    let _ = store.pending.remove(ticket.provider)
+}
+
+pub fn Store.probe(mut store: Store, access: Access, ticket: Ticket, result: Probe) -> Result<Credential, Reply> {
+    if !allowed(store, access) { return .Err(denied()) }
+    let .Some(pending) = store.pending.lookup(ticket.provider) else { return .Err(superseded()) }
+    if pending.ticket != ticket || pending.verifying { return .Err(superseded()) }
+    let .Some(g) = store.registered.get_view(ticket.provider) else { return .Err(unknown()) }
+    let _ = store.pending.remove(ticket.provider)
+    match result {
+        .Error(err) => .Err(rejected(err, g.label, pending.credential.token)),
+        .Unsupported => .Err(failure(400, "UNSUPPORTED_INSTANCE", "${ticket.instance} is not a server ${g.label} can deliver to.")),
+        .Supported => {
+            pending.verifying = true
+            let credential = pending.credential.clone()
+            store.pending.insert(ticket.provider.clone(), move pending)
+            .Ok(credential)
+        },
+    }
+}
+
+pub fn Store.finish(mut store: Store, access: Access, ticket: Ticket, result: Verification, now_ms: u64) -> Reply needs { std.sys.Fs } {
+    if !allowed(store, access) { return denied() }
+    let .Some(current) = store.pending.get_view(ticket.provider) else { return superseded() }
+    if current.ticket != ticket || !current.verifying { return superseded() }
+    let .Some(pending) = store.pending.remove(ticket.provider) else { return superseded() }
+    let .Some(g) = store.registered.get_view(ticket.provider) else { return unknown() }
+    let row = match result {
+        .Error(err) => return rejected(err, g.label, pending.credential.token),
+        .Account { id, login, name } => {
+            if !sized(id, 256) || !sized(login, 256) || (!name.is_empty() && !sized(name, 1024)) { return malformed() }
+            if (!name.is_empty() && !sized(name, 256)) || now_ms > 9007199254740991 { return write_failed() }
+            let user = pending.credential.login ?? login.clone()
+            if echoed(pending.credential.token, [id.clone(), user.clone(), name.clone()]) { return malformed() }
+            Record {
+                revision: ticket.revision.clone(), instance: ticket.instance.clone(), token: pending.credential.token,
+                id: id.clone(), login: .Some(user), name: name.clone(), connected: now_ms, status: "valid", reason: "",
+            }
+        },
+    }
+    let .Some(rows) = load(store.path) else { return corrupt() }
+    let body = "{\"channel\":${std.json.encode(encode_record(row, false))}}"
+    rows.insert(ticket.provider.clone(), move row)
+    if !save(store.path, rows) { return write_failed() }
+    Reply { status: 200, body }
+}

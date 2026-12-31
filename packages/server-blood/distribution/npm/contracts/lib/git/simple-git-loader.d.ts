@@ -1,0 +1,20 @@
+declare const { simpleGit }: {
+    refName: any;
+    remoteUrl: any;
+    GitConstructError: typeof import("simple-git").GitConstructError;
+    GitError: typeof import("simple-git").GitError;
+    GitPluginError: typeof import("simple-git").GitPluginError;
+    GitResponseError: typeof import("simple-git").GitResponseError;
+    TaskConfigurationError: typeof import("simple-git").TaskConfigurationError;
+    CheckRepoActions: typeof import("simple-git").CheckRepoActions;
+    CleanOptions: typeof import("simple-git").CleanOptions;
+    GitConfigScope: typeof import("simple-git").GitConfigScope;
+    DiffNameStatus: typeof import("simple-git").DiffNameStatus;
+    grepQueryBuilder: typeof import("simple-git").grepQueryBuilder;
+    ResetMode: typeof import("simple-git").ResetMode;
+    pathspec: any;
+    simpleGit: import("simple-git").SimpleGitFactory;
+    default: typeof import("simple-git");
+};
+export declare const simpleGitSpawnsThroughHelper: boolean;
+export { simpleGit };

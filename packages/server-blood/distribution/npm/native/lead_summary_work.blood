@@ -1,0 +1,115 @@
+namespace core
+
+priv fn summary_progress(c: Call, squad: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.get(squad, "pool")?
+    let tasks = folder_rows(c, c.lead_invoke(c.receiver(), "members", [pool])?)?
+    let manager = c.lead_invoke(c.receiver(), "coordinatorTask", [pool])?
+    let live = lead_new(c, "Map")?
+    let pending = lead_new(c, "Map")?
+    let waits = lead_new(c, "Set")?
+    for task in draft_items(c, c.get(squad, "status")?, "tasks")? { c.lead_put(live, c.get(task, "key")?, c.get(task, "progressAt")?)? }
+    for task in tasks { if !lead_kind(c, task, "state", "done")? { c.lead_put(pending, c.get(task, "key")?, c.get(task, "title")?)? } }
+    let progress = status_number(c, manager, "queuedAt")?
+    let active = false
+    if c.lead_truth(manager)? { tasks.push(manager) }
+    for task in tasks {
+        let attempt = c.get(task, "attempt")?
+        let updates = event_field(c, attempt, "updates")?
+        let update = if c.lead_truth(updates)? { c.method(updates, "at", [c.number(-1.0)?])? } else { c.undefined() }
+        let waiting = !missing_value(c, event_field(c, attempt, "waitSince")?)? || lead_kind(c, update, "state", "waiting")?
+        let stalled = c.lead_flag(attempt, "providerStall")?
+        if lead_kind(c, task, "state", "running")? && !waiting && !stalled { active = true }
+        for field in ["startedAt", "finishedAt"] { progress = std.num.max(progress, status_number(c, task, field)?) }
+        progress = std.num.max(progress, status_number(c, attempt, "claimedAt")?)
+        if waiting { progress = std.num.max(progress, status_number(c, attempt, "waitSince")?) }
+        else {
+            let last = index_default(c, c.lead_at(live, c.get(task, "key")?)?, c.number(0.0)?)?
+            progress = std.num.max(progress, std.num.max(core.napi.js_f64(c.env, last)?, status_number(c, attempt, "progressAt")?))
+        }
+        if c.lead_same(task, manager)? { continue }
+        if lead_kind(c, task, "state", "blocked")? || waiting || stalled {
+            let reason = index_default(c, c.get(task, "reason")?, c.get(task, "title")?)?
+            reason = index_default(c, event_field(c, update, "summary")?, reason)?
+            reason = index_default(c, event_field(c, update, "waitingFor")?, reason)?
+            reason = index_default(c, c.get(task, "question")?, reason)?
+            if c.lead_truth(reason)? { c.lead_add(waits, reason)? }
+        }
+        if lead_kind(c, task, "state", "queued")? {
+            for id in draft_items(c, task, "dependsOn")? {
+                let title = c.lead_at(pending, id)?
+                if c.lead_truth(title)? { c.lead_add(waits, title)? }
+            }
+        }
+    }
+    c.lead_dict(["progressAt", "active", "waits"], [c.number(progress)?, c.boolean(active), core.napi.js_list(c.env, c.lead_iter(waits)?)?])?
+}
+
+priv fn summary_work(c: Call, item: u64, now: f64, squad: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.get(item, "result")?
+    let state = c.lead_str(item, "state")?
+    let stuck = c.lead_flag(item, "stuck")?
+    let direction = lead_kind(c, item, "kind", "squad")?
+    let blocked = stuck || state == "stopped" || state == "needs decision"
+    let reason = if lead_kind(c, c.get(item, "cause")?, "code", "idle")? { c.string("No result yet")? }
+        else if c.lead_flag(item, "said")? { c.get(item, "said")? }
+        else if !direction && blocked { c.get(item, "why")? } else { c.string("")? }
+    let submitted = state == "landed" || state == "submitted"
+    let finished = submitted && !lead_kind(c, item, "owed", "work")? && (!c.lead_flag(result, "conclusion")? || lead_kind(c, result, "conclusion", "met")?)
+    let progress = if c.lead_truth(squad)? && !finished { summary_progress(c, squad)? } else { c.undefined() }
+    let moved = std.num.max(status_number(c, progress, "progressAt")?, std.num.max(status_number(c, item, "since")?, status_number(c, item, "resultAt")?)) > std.num.max(0.0, now - 1800000.0)
+    let waits = index_default(c, event_field(c, progress, "waits")?, core.napi.js_list(c.env, [])?)?
+    let status = if stuck { "stuck" } else if lead_kind(c, event_field(c, squad, "pool")?, "state", "paused")? { "paused" }
+        else if !c.lead_flag(progress, "active")? && activity_size(c, waits)? > 0 { "waiting" }
+        else if !finished && (submitted || (direction && state == "working" && !moved)) { "unfinished" }
+        else { match state {
+            "planned" => "planned", "ready" => "ready to start", "working" => "in progress", "submitted" => "finished",
+            "needs decision" => "blocked", "stopped" => "stopped", "landed" => "completed", _ => "discontinued",
+        } }
+    let fact = c.lead_dict(["title", "status", "reason", "resultAt", "conclusion"], [c.get(item, "title")?, c.string(status)?, reason, c.get(item, "resultAt")?, event_field(c, result, "conclusion")?])?
+    c.set(fact, "direction", c.boolean(direction))?
+    c.set(fact, "finished", c.boolean(finished))?
+    c.set(fact, "moved", c.boolean(moved))?
+    c.set(fact, "waits", waits)?
+    for field in ["summary", "remaining"] { c.set(fact, field, event_field(c, result, field)?)? }
+    fact
+}
+
+pub fn lead_summary_changes(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let facts = c.arg(0)
+    let board = c.get(facts, "board")?
+    let published = c.get(facts, "published")?
+    let saved = c.arg(3)
+    let previous = if c.lead_truth(saved)? && c.text(saved)?.starts_with("{") { c.lead_decode(c.get(c.receiver(), "cursor")?, saved)? } else { c.undefined() }
+    let squads = lead_new(c, "Map")?
+    for squad in draft_items(c, facts, "squads")? {
+        let id = c.lead_invoke(c.receiver(), "shownId", [c.get(c.get(squad, "pool")?, "poolId")?])?
+        c.lead_put(squads, id, squad)?
+    }
+    let items = Vec.new<u64>()
+    for item in draft_items(c, board, "items")? { items.push(summary_work(c, item, c.lead_num(board, "at")?, c.lead_at(squads, c.get(item, "id")?)?)?) }
+    let work = core.napi.js_list(c.env, items)?
+    let count: f64 = 0.0
+    for pool in folder_rows(c, c.arg(4))? {
+        if !missing_value(c, c.get(pool, "closedAt")?)? && lead_kind(c, pool, "state", "done")? && !lead_kind(c, pool, "outcome", "fail")? && !lead_kind(c, pool, "outcome", "partial")? { count += 1.0 }
+    }
+    let closed = c.number(count)?
+    let hash = c.lead_invoke(c.receiver(), "createHash", [c.string("sha256")?])?
+    let _ = c.method(hash, "update", [c.lead_json(core.napi.js_list(c.env, [work, closed, c.get(board, "closedTasks")?])?)?])?
+    let fingerprint = c.method(hash, "digest", [c.string("hex")?])?
+    let keys = Vec.new<u64>()
+    let questions = Vec.new<u64>()
+    let replies = Vec.new<u64>()
+    for id in folder_rows(c, published)? {
+        if !c.lead_truth(previous)? || !c.lead_truth(c.method(c.get(previous, "published")?, "includes", [id])?)? { replies.push(id) }
+    }
+    for question in draft_items(c, facts, "questions")? {
+        let id = c.lead_invoke(c.receiver(), "answeredKey", [question])?
+        keys.push(id)
+        if !c.lead_truth(previous)? || !c.lead_truth(c.method(c.get(previous, "questions")?, "includes", [id])?)? { questions.push(question) }
+    }
+    let basis = c.lead_json(c.lead_dict(["language", "sequence", "questions", "published", "board"], [c.arg(2), c.arg(1), core.napi.js_list(c.env, keys)?, published, fingerprint])?)?
+    let changed = !c.lead_same(saved, basis)?
+    let needed = changed && (c.lead_truth(previous)? || !items.is_empty() || c.lead_flag(board, "closedTasks")? || c.lead_truth(c.arg(1))? || activity_size(c, published)? > 0 || !keys.is_empty())
+    let after = index_default(c, event_field(c, previous, "sequence")?, c.number(0.0)?)?
+    c.lead_dict(["basis", "changed", "work", "closed", "needed", "after", "replies", "questions"], [basis, c.boolean(changed), work, closed, c.boolean(needed), after, core.napi.js_list(c.env, replies)?, core.napi.js_list(c.env, questions)?])?
+}

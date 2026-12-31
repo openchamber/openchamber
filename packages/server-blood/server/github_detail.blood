@@ -1,0 +1,405 @@
+namespace server
+
+// The preview of one issue or pull request, as fetchReferenceDetail of web
+// answers it. Only the first query must succeed. A failed read of the threads,
+// the reviews, the stack, the bypass or the links leaves its part out.
+priv const HUB_DETAIL: str = r"query ReferenceDetail($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { viewerPermission issueOrPullRequest(number: $number) { __typename ... on Issue { number body viewerCanUpdate assignees(first: 30) { nodes { login avatarUrl } } comments(last: 50) { totalCount nodes { ...DetailComment } } } ... on PullRequest { number body viewerCanUpdate state reviewDecision headCommit: commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes { __typename ... on CheckRun { databaseId name status conclusion startedAt checkSuite { app { databaseId } } } ... on StatusContext { context state } } } } } } } reviewRequests(first: 30) { nodes { requestedReviewer { __typename ... on User { login avatarUrl } } } } additions deletions changedFiles comments(last: 50) { totalCount nodes { ...DetailComment } } commits(last: 50) { totalCount nodes { commit { oid messageHeadline committedDate url author { name user { login avatarUrl } } } } } reviews(last: 30) { nodes { author { login avatarUrl } body state createdAt url } } } } } } fragment DetailComment on IssueComment { databaseId author { login avatarUrl } body createdAt url viewerCanUpdate viewerCanDelete }"
+priv const HUB_DETAIL_THREADS: str = r"query ReferenceThreads($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) { reviewThreads(last: 50) { nodes { id isOutdated isResolved viewerCanResolve viewerCanUnresolve viewerCanReply comments(first: 50) { nodes { author { login avatarUrl } body createdAt url path line originalLine startLine originalStartLine diffHunk } } } } } } }"
+priv const HUB_DETAIL_REVIEWS: str = r"query ReferenceReviews($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) { reviews(last: 100) { nodes { databaseId author { login avatarUrl } body state createdAt url } } latestOpinionatedReviews(first: 100) { pageInfo { hasNextPage } nodes { databaseId author { login avatarUrl } body state createdAt url } } latestReviews(first: 100) { pageInfo { hasNextPage } nodes { databaseId author { login avatarUrl } body state createdAt url } } } } }"
+priv const HUB_DETAIL_STACK: str = r"query PullStack($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { issueOrPullRequest(number: $number) { __typename ... on PullRequest { stack { number baseRefName entries(first: 50) { nodes { position pullRequest { number title url state isDraft headRefName } } } } } } } }"
+priv const HUB_DETAIL_LINKS: str = r"query ReferenceLinks($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { issueOrPullRequest(number: $number) { ... on Issue { timelineItems(itemTypes: [CROSS_REFERENCED_EVENT], last: 20) { nodes { ... on CrossReferencedEvent { createdAt willCloseTarget actor { login avatarUrl } source { __typename ... on Issue { number title url repository { nameWithOwner } } ... on PullRequest { number title url repository { nameWithOwner } } } } } } } ... on PullRequest { timelineItems(itemTypes: [CROSS_REFERENCED_EVENT], last: 20) { nodes { ... on CrossReferencedEvent { createdAt willCloseTarget actor { login avatarUrl } source { __typename ... on Issue { number title url repository { nameWithOwner } } ... on PullRequest { number title url repository { nameWithOwner } } } } } } } } } }"
+
+// What GitHub answered besides the main query. `.Null` is a failed read.
+priv struct HubSides {
+    priv threads: std.json.Value = .Null
+    priv reviews: std.json.Value = .Null
+    priv stack: std.json.Value = .Null
+    priv bypass: Option<std.json.Value> = .None
+    priv links: std.json.Value = .Null
+}
+
+// GitHub reports a refused query in `errors` with HTTP 200.
+priv fn hub_question(aim: HubAim, query: str) -> std.json.Value needs { HubWire } fails { HubFail } {
+    let packet = std.json.object()
+    hub_put(mut packet,"query",query)
+    packet.push("variables",hub_vars(aim,"repo").finish())
+    let answer = HubWire.send("POST","/api/graphql",packet.finish())
+    if answer.status < 200 || answer.status >= 300 { fail hub_read_failed(answer) }
+    let errors = change_field(answer.doc,"errors")
+    if !errors.is_null() {
+        let text = "Request failed due to following response errors:"
+        for i in 0..errors.len() {
+            let row = errors.at(i) ?? .Null
+            if field_text(row,"type") == "RATE_LIMITED" { fail hub_bad("GitHub rate limited","",503) }
+            text.push("\n - ${field_text(row,"message")}")
+        }
+        fail hub_bad(text,"",500)
+    }
+    change_field(answer.doc,"data")
+}
+
+priv fn hub_side(aim: HubAim, query: str) -> std.json.Value needs { HubWire } { (try hub_question(aim,query)).ok() ?? .Null }
+
+priv fn hub_detail_read(aim: HubAim, links: bool) -> std.json.Value needs { HubWire, std.tasks.Tasks } fails { HubFail } {
+    let sides = HubSides {}
+    let main: Result<std.json.Value,HubFail> = .Ok(.Null)
+    scope {
+        let rest = std.tasks.scope_token()
+        let threads = fork { hub_side(aim,HUB_DETAIL_THREADS) }
+        let reviews = fork { hub_side(aim,HUB_DETAIL_REVIEWS) }
+        let stack = fork { hub_side(aim,HUB_DETAIL_STACK) }
+        let bypass = fork { hub_bypass_read(aim) }
+        let found = fork { if links { hub_side(aim,HUB_DETAIL_LINKS) } else { std.json.Value.Null } }
+        main = try hub_question(aim,HUB_DETAIL)
+        // The answer is the failure. Do not wait for reads that nobody will see.
+        if main is .Err(_) { rest.cancel() }
+        sides.threads = std.tasks.Task.join_ok(move threads)
+        sides.reviews = std.tasks.Task.join_ok(move reviews)
+        sides.stack = std.tasks.Task.join_ok(move stack)
+        sides.bypass = std.tasks.Task.join_ok(move bypass)
+        sides.links = std.tasks.Task.join_ok(move found)
+    }
+    let data = main?
+    // Only a named null means that nothing is there. Any other answer is a failure.
+    let home = change_field(data,"repository")
+    if !hub_given(data,"repository") || (!home.is_null() && !hub_given(home,"issueOrPullRequest")) {
+        fail hub_bad("GitHub returned an invalid issue or pull request","",500)
+    }
+    let item = change_field(home,"issueOrPullRequest")
+    let obj = std.json.object()
+    obj.push("connected",.Bool(true))
+    if item.is_null() { obj.push("detail",.Null) }
+    else {
+        let .Some(detail) = hub_item_view(item,change_field(home,"viewerPermission"),sides) else {
+            fail hub_bad("GitHub returned an invalid issue or pull request","",500)
+        }
+        obj.push("detail",detail)
+    }
+    obj.finish()
+}
+
+// An avatar may be missing. A person without a login is a wrong answer.
+priv fn hub_person(value: std.json.Value) -> Option<std.json.Value> {
+    if value.is_null() { return .Some(.Null) }
+    let obj = std.json.object()
+    hub_put(mut obj,"login",change_field(value,"login").as_str()?)
+    let avatar = change_field(value,"avatarUrl")
+    if !avatar.is_null() { hub_put(mut obj,"avatarUrl",avatar.as_str()?) }
+    .Some(obj.finish())
+}
+
+priv fn hub_text_given(row: std.json.Value, key: str) -> Option<std.json.Value> {
+    let value = row.get(key) ?? return .None
+    if value.is_null() || value.is_str() { .Some(value) } else { .None }
+}
+
+// `false` means that the field has another type.
+priv fn hub_allowed(mut obj: std.json.ObjectBuilder, row: std.json.Value, key: str, name: str) -> bool {
+    if !hub_given(row,key) { return true }
+    let .Some(value) = change_field(row,key).as_bool() else { return false }
+    obj.push(name,.Bool(value))
+    true
+}
+
+priv fn hub_remark(row: std.json.Value) -> Option<std.json.ObjectBuilder> {
+    let obj = std.json.object()
+    obj.push("author",hub_person(row.get("author") ?? return .None)?)
+    hub_put(mut obj,"body",change_field(row,"body").as_str()?)
+    obj.push("createdAt",hub_text_given(row,"createdAt")?)
+    hub_put(mut obj,"url",change_field(row,"url").as_str()?)
+    .Some(obj)
+}
+
+priv fn hub_plain_note(row: std.json.Value) -> Option<std.json.Value> {
+    let obj = hub_remark(row)?
+    for key in ["path","line","review"] { obj.push(key,.Null) }
+    if !hub_allowed(mut obj,row,"viewerCanUpdate","canUpdate") || !hub_allowed(mut obj,row,"viewerCanDelete","canDelete") { return .None }
+    if gl_id(row,"databaseId") > 0 { hub_put(mut obj,"id","${gl_id(row,"databaseId")}") }
+    .Some(obj.finish())
+}
+
+priv fn hub_line_number(row: std.json.Value, key: str) -> Option<u64> {
+    let value = change_field(row,key)
+    if value.is_null() { .Some(0) } else { value.as_u64() }
+}
+
+// The lines a review comment is about, taken from the end of its diff hunk.
+priv fn hub_excerpt(row: std.json.Value) -> std.json.Value {
+    let current = !change_field(row,"line").is_null()
+    let last = gl_id(row,if current { "line" } else { "originalLine" })
+    let first = change_field(row,if current { "startLine" } else { "originalStartLine" })
+    let start = if first.is_null() { last } else { first.as_u64() ?? 0 }
+    if start == 0 || start > last || last - start >= 200 { return .Null }
+    let count = last - start + 1
+    let hunk = field_text(row,"diffHunk").replace("\r\n","\n").split("\n")
+    if hunk.len() == 0 || !hunk[0].starts_with("@@") { return .Null }
+    let side: Vec<str> = []
+    for i in 1..hunk.len() { if hunk[i].starts_with(" ") || hunk[i].starts_with("+") { side.push(hunk[i][1..].clone()) } }
+    if side.len() < count { return .Null }
+    let lines: buf<std.json.Value> = std.buf.new()
+    for i in side.len() - count..side.len() { lines.push(.Str(side[i].clone())) }
+    let obj = std.json.object()
+    obj.push("startLine",std.json.Value.from_u64(start))
+    obj.push("lines",.List { items: lines })
+    obj.finish()
+}
+
+priv fn hub_line_note(row: std.json.Value) -> Option<std.json.ObjectBuilder> {
+    let obj = hub_remark(row)?
+    for key in ["line","originalLine"] { if !hub_given(row,key) { return .None } }
+    for key in ["line","originalLine","startLine","originalStartLine"] { let _ = hub_line_number(row,key)? }
+    let _ = hub_loose_text(row,"diffHunk")?
+    obj.push("path",hub_text_given(row,"path")?)
+    let line = change_field(row,"line")
+    obj.push("line",if line.is_null() { change_field(row,"originalLine") } else { line })
+    hub_put(mut obj,"review","commented")
+    let excerpt = hub_excerpt(row)
+    if !excerpt.is_null() { obj.push("excerpt",excerpt) }
+    .Some(obj)
+}
+
+priv fn hub_detail_threads(data: std.json.Value) -> Option<Vec<std.json.Value>> {
+    let nodes = hub_nodes(change_field(change_field(change_field(data,"repository"),"pullRequest"),"reviewThreads"))?
+    let result: Vec<std.json.Value> = []
+    for i in 0..nodes.len() {
+        let row = nodes.at(i) ?? return .None
+        let id = field_text(row,"id")
+        let resolved = change_field(row,"isResolved").as_bool()?
+        let open = change_field(row,"viewerCanResolve").as_bool()?
+        let shut = change_field(row,"viewerCanUnresolve").as_bool()?
+        let reply = change_field(row,"viewerCanReply").as_bool()?
+        let old = hub_given(row,"isOutdated") && change_field(row,"isOutdated").as_bool()?
+        let comments = hub_nodes(change_field(row,"comments"))?
+        if id.is_empty() { return .None }
+        if comments.len() == 0 { continue }
+        let first = hub_line_note(comments.at(0) ?? return .None)?
+        let replies: buf<std.json.Value> = std.buf.new()
+        for j in 1..comments.len() { replies.push(hub_line_note(comments.at(j) ?? return .None)?.finish()) }
+        let thread = std.json.object()
+        hub_put(mut thread,"id",id)
+        thread.push("resolved",.Bool(resolved))
+        thread.push("canResolve",.Bool(if resolved { shut } else { open }))
+        thread.push("canReply",.Bool(reply))
+        thread.push("replies",.List { items: replies })
+        if old { thread.push("outdated",.Bool(true)) }
+        first.push("thread",thread.finish())
+        result.push(first.finish())
+    }
+    .Some(result)
+}
+
+priv fn hub_verdicts(rows: std.json.Value) -> Option<Vec<std.json.Value>> {
+    let nodes = hub_nodes(rows)?
+    let result: Vec<std.json.Value> = []
+    for i in 0..nodes.len() {
+        let row = nodes.at(i) ?? return .None
+        let note = hub_remark(row)?
+        let state = match change_field(row,"state").as_str()? {
+            "APPROVED" => "approved",
+            "CHANGES_REQUESTED" => "changes_requested",
+            "COMMENTED" => "commented",
+            "DISMISSED" => "dismissed",
+            _ => "",
+        }
+        if scm_key(field_text(row,"body")).is_empty() && state != "approved" && state != "changes_requested" { continue }
+        note.push("path",.Null)
+        note.push("line",.Null)
+        note.push("review",hub_text_or_null(state))
+        result.push(note.finish())
+    }
+    .Some(result)
+}
+
+priv fn hub_named_person(login: str, avatar: str) -> std.json.ObjectBuilder {
+    let obj = std.json.object()
+    hub_put(mut obj,"id",login)
+    hub_put(mut obj,"login",login)
+    if !avatar.is_empty() { hub_put(mut obj,"avatarUrl",avatar) }
+    obj
+}
+
+// The reviewers, their latest word and the reviews. The last two need the
+// whole list, so they are left out when it could not be read.
+priv fn hub_detail_people(mut obj: std.json.ObjectBuilder, requests: std.json.Value, source: std.json.Value) -> bool {
+    let .Some(nodes) = hub_nodes(requests) else { return false }
+    let reviewers: buf<std.json.Value> = std.buf.new()
+    let asked: Vec<(str,str)> = []
+    for i in 0..nodes.len() {
+        let row = (nodes.at(i) ?? .Null).get("requestedReviewer") ?? return false
+        if row.is_null() { continue }
+        let login = hub_loose_text(row,"login") ?? return false
+        let avatar = hub_loose_text(row,"avatarUrl") ?? return false
+        if !change_field(row,"__typename").is_str() { return false }
+        if field_text(row,"__typename") != "User" || login.is_empty() { continue }
+        reviewers.push(hub_named_person(login,avatar).finish())
+        asked.push((login,avatar))
+    }
+    obj.push("reviewers",.List { items: reviewers })
+    let .Some(found) = hub_reviews(change_field(change_field(source,"repository"),"pullRequest"),true) else { return true }
+    let reviews = found.clone()
+    let states: buf<std.json.Value> = std.buf.new()
+    let known: Vec<str> = []
+    for track in hub_tracks(mut reviews) {
+        let state = hub_named_person(track.login,track.avatar)
+        hub_put(mut state,"state",if track.opinion.is_empty() { track.latest.clone() } else { track.opinion.clone() })
+        states.push(state.finish())
+        known.push(track.login.clone())
+    }
+    for (login,avatar) in asked {
+        if known.contains(login) { continue }
+        known.push(login.clone())
+        let state = hub_named_person(login,avatar)
+        hub_put(mut state,"state","pending")
+        states.push(state.finish())
+    }
+    obj.push("reviewerStates",.List { items: states })
+    obj.push("reviews",hub_review_rows(mut reviews))
+    true
+}
+
+priv fn hub_detail_commits(group: std.json.Value) -> Option<std.json.Value> {
+    let nodes = hub_nodes(group)?
+    let items: buf<std.json.Value> = std.buf.new()
+    for i in 0..nodes.len() {
+        let commit = change_field(nodes.at(i) ?? .Null,"commit")
+        let author = commit.get("author") ?? return .None
+        let obj = std.json.object()
+        hub_put(mut obj,"sha",change_field(commit,"oid").as_str()?)
+        hub_put(mut obj,"headline",change_field(commit,"messageHeadline").as_str()?)
+        obj.push("author",if author.is_null() { .Null } else { hub_person(author.get("user") ?? return .None)? })
+        obj.push("authorName",if author.is_null() { .Null } else { hub_text_given(author,"name")? })
+        obj.push("committedAt",hub_text_given(commit,"committedDate")?)
+        obj.push("url",hub_text_given(commit,"url")?)
+        items.push(obj.finish())
+    }
+    .Some(.List { items })
+}
+
+priv fn hub_detail_checks(item: std.json.Value, open: bool) -> Option<std.json.Value> {
+    let nodes = hub_nodes(change_field(item,"headCommit"))?
+    let checks = HubChecks { runs: [], statuses: [], complete: true }
+    if nodes.len() > 0 {
+        let row = nodes.at(0) ?? return .None
+        let rollup = change_field(row,"commit").get("statusCheckRollup") ?? return .None
+        if !rollup.is_null() {
+            let found = hub_rollup(hub_nodes(change_field(rollup,"contexts"))?,false)?
+            checks.runs = found.runs.clone()
+            for status in found.statuses {
+                // GitHub also names checks it only expects. They do not count.
+                match field_text(status,"state") { "success" | "failure" | "error" | "pending" => { checks.statuses.push(status.clone()) }, _ => {} }
+            }
+        }
+    }
+    .Some(if open { hub_summary(checks) } else { .Null })
+}
+
+// Links from other issues and pull requests. A wrong one is skipped.
+priv fn hub_detail_links(data: std.json.Value) -> std.json.Value {
+    let events = change_field(change_field(change_field(change_field(data,"repository"),"issueOrPullRequest"),"timelineItems"),"nodes")
+    let items: buf<std.json.Value> = std.buf.new()
+    for i in 0..events.len() { if hub_detail_link(events.at(i) ?? .Null) is .Some(link) { items.push(link.clone()) } }
+    if items.len() == 0 { .Null } else { .List { items } }
+}
+
+priv fn hub_detail_link(row: std.json.Value) -> Option<std.json.Value> {
+    let source = change_field(row,"source")
+    let kind = change_field(source,"__typename").as_str()?
+    let title = hub_loose_text(source,"title")?
+    let at = hub_loose_text(row,"createdAt")?
+    let closes = change_field(row,"willCloseTarget")
+    if gl_id(source,"number") == 0 || field_text(source,"url").is_empty() || (!closes.is_null() && closes.as_bool().is_none()) { return .None }
+    let author = hub_person(change_field(row,"actor"))?
+    let obj = std.json.object()
+    hub_put(mut obj,"kind",if kind == "PullRequest" { "pull" } else { "issue" })
+    obj.push("number",change_field(source,"number"))
+    hub_put(mut obj,"url",field_text(source,"url"))
+    obj.push("createdAt",hub_text_or_null(at))
+    obj.push("author",author)
+    if !title.is_empty() { hub_put(mut obj,"title",title) }
+    let place = change_field(source,"repository")
+    if !place.is_null() {
+        let name = change_field(place,"nameWithOwner").as_str()?
+        if !name.is_empty() { hub_put(mut obj,"repo",name) }
+    }
+    if !closes.is_null() { obj.push("willCloseTarget",closes) }
+    .Some(obj.finish())
+}
+
+priv fn hub_item_pull(item: std.json.Value, role: str, sides: HubSides) -> Option<std.json.Value> {
+    let state = field_text(item,"state")
+    if state != "OPEN" && state != "CLOSED" && state != "MERGED" { return .None }
+    let obj = std.json.object()
+    let decision = item.get("reviewDecision") ?? return .None
+    obj.push("reviewDecision",if decision.is_null() { .Null } else { match decision.as_str()? {
+        "APPROVED" => std.json.Value.Str("approved"), "CHANGES_REQUESTED" => .Str("changes_requested"),
+        "REVIEW_REQUIRED" => .Str("review_required"), _ => return .None,
+    } })
+    if !hub_detail_people(mut obj,change_field(item,"reviewRequests"),sides.reviews) { return .None }
+    if !role.is_empty() { obj.push("canDismissReviews",.Bool(hub_writer(role) && state == "OPEN")) }
+    obj.push("checks",hub_detail_checks(item,state == "OPEN")?)
+    for key in ["additions","deletions","changedFiles"] { obj.push(key,std.json.Value.from_u64(change_field(item,key).as_u64()?)) }
+    let commits = change_field(item,"commits")
+    obj.push("commits",hub_detail_commits(commits)?)
+    obj.push("commitTotal",std.json.Value.from_u64(change_field(commits,"totalCount").as_u64()?))
+    if !sides.stack.is_null() {
+        let place = change_field(change_field(sides.stack,"repository"),"issueOrPullRequest")
+        if change_field(place,"stack").is_null() { obj.push("stack",.Null) }
+        else if hub_stack(place) is .Some(stack) { obj.push("stack",stack) }
+    }
+    if sides.bypass is .Some(offer) { obj.push("mergeBypass",offer) }
+    .Some(obj.finish())
+}
+
+// Triage labels and assigns, but takes no part in the branch or its reviews.
+priv fn hub_writer(role: str) -> bool { role == "ADMIN" || role == "MAINTAIN" || role == "WRITE" }
+
+priv fn hub_item_view(item: std.json.Value, permission: std.json.Value, sides: HubSides) -> Option<std.json.Value> {
+    let pull = field_text(item,"__typename") == "PullRequest"
+    let number = gl_id(item,"number")
+    if (!pull && field_text(item,"__typename") != "Issue") || number == 0 { return .None }
+    let role = if permission.is_null() { "" } else { permission.as_str()? }
+    let obj = std.json.object()
+    obj.push("number",std.json.Value.from_u64(number))
+    if hub_given(item,"body") { hub_put(mut obj,"body",change_field(item,"body").as_str()?) }
+    if !hub_allowed(mut obj,item,"viewerCanUpdate","viewerCanUpdate") { return .None }
+    if !role.is_empty() {
+        obj.push("writeAccess",.Bool(hub_writer(role) || role == "TRIAGE"))
+        if pull { obj.push("branchWriteAccess",.Bool(hub_writer(role))) }
+    }
+    let group = change_field(item,"comments")
+    let nodes = hub_nodes(group)?
+    let notes: Vec<std.json.Value> = []
+    for i in 0..nodes.len() { notes.push(hub_plain_note(nodes.at(i) ?? return .None)?) }
+    obj.push("commentTotal",std.json.Value.from_u64(change_field(group,"totalCount").as_u64()?))
+    if pull {
+        for note in hub_verdicts(change_field(item,"reviews"))? { notes.push(note.clone()) }
+        match hub_detail_threads(sides.threads) {
+            .Some(threads) => { for note in threads { notes.push(note.clone()) } },
+            .None => { obj.push("threadsUnavailable",.Bool(true)) },
+        }
+        let order: Vec<(i64,u64)> = []
+        for i in 0..notes.len() { order.push((hub_time(field_text(notes[i],"createdAt")),i)) }
+        order.sort_by { a, b => if a.0 == b.0 { a.1.cmp(b.1) } else { a.0.cmp(b.0) } }
+        let sorted: Vec<std.json.Value> = []
+        for place in order { sorted.push(notes[place.1].clone()) }
+        notes = move sorted
+        obj.push("pull",hub_item_pull(item,role,sides)?)
+    } else {
+        obj.push("pull",.Null)
+        if hub_given(item,"assignees") {
+            let people = hub_nodes(change_field(item,"assignees"))?
+            let rows: buf<std.json.Value> = std.buf.new()
+            for i in 0..people.len() {
+                let row = people.at(i) ?? return .None
+                rows.push(hub_named_person(change_field(row,"login").as_str()?,hub_loose_text(row,"avatarUrl")?).finish())
+            }
+            obj.push("assignees",.List { items: rows })
+        }
+    }
+    let comments: buf<std.json.Value> = std.buf.new()
+    for note in notes { comments.push(note.clone()) }
+    obj.push("comments",.List { items: comments })
+    let links = hub_detail_links(sides.links)
+    if !links.is_null() { obj.push("references",links) }
+    .Some(obj.finish())
+}

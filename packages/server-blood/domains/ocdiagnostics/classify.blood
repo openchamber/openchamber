@@ -1,0 +1,230 @@
+namespace ocdiagnostics
+
+priv fn digit(c: u8) -> bool { c >= 48 && c <= 57 }
+
+priv fn word(c: u8) -> bool {
+    digit(c) || c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+}
+
+priv fn digits(s: str, max: u64) -> bool {
+    if s.is_empty() || s.len() > max { return false }
+    for i in 0..s.len() { if !digit(s.byte(i)) { return false } }
+    true
+}
+
+priv fn prefix(s: str, label: str) -> bool {
+    s.starts_with(label) && (s.len() == label.len() || !word(s.byte(label.len())))
+}
+
+priv fn left(s: str) -> str {
+    let i: u64 = 0
+    while i < s.len() && (s.byte(i) == 32 || (s.byte(i) >= 9 && s.byte(i) <= 13)) { i += 1 }
+    s[i..s.len()].clone()
+}
+
+priv struct Stamp { priv at: u64, priv body: str }
+
+priv fn timestamp(line: str) -> Option<Stamp> needs { Native } {
+    let cursor: u64 = 0
+    while cursor + 19 <= line.len() {
+        let start = line.find_from("20",cursor) ?? return .None
+        cursor = start + 1
+        if start + 19 > line.len() { break }
+        let valid = for i in 2..19 {
+            let c = line.byte(start+i)
+            if !(match i {
+                4 | 7 => c == 45,
+                10 => c == 84 || c == 32,
+                13 | 16 => c == 58,
+                _ => digit(c),
+            }) { break false }
+        } else { true }
+        if !valid { continue }
+        let end = start + 19
+        if end+1 < line.len() && (line.byte(end) == 44 || line.byte(end) == 46) && digit(line.byte(end+1)) {
+            end += 1
+            while end < line.len() && end < start+23 && digit(line.byte(end)) { end += 1 }
+        }
+        let text = line[start..end].clone().replace(" ","T").replace(",",".")
+        let local = true
+        if end < line.len() && line.byte(end) == 90 { end += 1; local = false }
+        let offset = ""
+        if local && end+5 <= line.len() && (line.byte(end) == 43 || line.byte(end) == 45) {
+            let mins = if line.byte(end+3) == 58 { end+4 } else { end+3 }
+            if mins+2 <= line.len() && digit(line.byte(end+1)) && digit(line.byte(end+2)) &&
+                digit(line.byte(mins)) && digit(line.byte(mins+1)) {
+                offset = "${line[end..end+3]}:${line[mins..mins+2]}"
+                end = mins+2
+                local = false
+            }
+        }
+        text.push(if offset.is_empty() { "Z" } else { offset.clone() })
+        let t = std.time.parse_rfc3339(text) ?? return .None
+        let at = (t.ns/1000000).to_u64()
+        if local {
+            let seconds = Native.local((at/1000).to_i64())
+            if seconds < 0 { return .None }
+            at = seconds.to_u64()*1000 + at%1000
+        }
+        if end < line.len() && line.byte(end) == 93 { end += 1 }
+        return .Some(Stamp { at, body: left(line[end..line.len()]) })
+    }
+    .None
+}
+
+priv fn request(body: str) -> Option<str> {
+    let p = body.split(" ")
+    if p.len() != 9 || !http_method(p[0]) || !p[1].starts_with("/") || p[1].len() < 2 ||
+        p[1].len() > 2049 || p[1].contains("\t") || p[2] != "-" || p[3].len() != 3 ||
+        !digits(p[3],3) || !(p[3].starts_with("4") || p[3].starts_with("5")) ||
+        p[4] != "with" || p[5] != "id" || p[6].len() < 8 || p[6].len() > 64 ||
+        p[7] != "in" || !p[8].ends_with("ms") || !digits(p[8][0..p[8].len()-2],6) { return .None }
+    for i in 0..p[6].len() {
+        let c = p[6].byte(i)
+        if c != 58 && (!word(c) || c == 95) { return .None }
+    }
+    let path = p[1].split("?")[0].split("#")[0].clone()
+    .Some("method=${p[0]} route=${route(path)} http=${p[3]}")
+}
+
+priv fn message(s: str) -> bool {
+    match s {
+        "fetch failed" | "socket hang up" | "connect ECONNREFUSED [address]" |
+        "connect ETIMEDOUT [address]" | "getaddrinfo ENOTFOUND [host]" | "unavailable" => true,
+        _ => false,
+    }
+}
+
+priv fn proxy(body: str) -> Option<str> {
+    let legacy = match body {
+        "[proxy] OpenCode SSE proxy error: fetch failed" => "/api/event function=forwardSseRequest",
+        "[proxy] OpenCode session.get proxy error: fetch failed" => "/api/session/:sessionID function=forwardSessionGetRequest",
+        "[proxy] OpenCode session.list proxy error: fetch failed" => "/api/session function=forwardSanitizedSessionListRequest",
+        "[proxy] OpenCode message.list proxy error: fetch failed" => "/api/session/:sessionID/message function=forwardMessageListRequest",
+        _ => "",
+    }
+    if !legacy.is_empty() { return .Some("method=GET route=$legacy class=error message=\"fetch failed\"") }
+    let marker = "[proxy] OpenCode proxy error: "
+    if !body.starts_with(marker) || body.len() > 320 { return .None }
+    let parts = body[marker.len()..body.len()].clone().split("\"")
+    if parts.len() != 1 && parts.len() != 3 && parts.len() != 5 { return .None }
+    let p = parts[0].split(" ")
+    if p.len() != (if parts.len() == 1 { 4 } else { 5 }) || !p[0].starts_with("method=") ||
+        !p[1].starts_with("route=/api/") || !p[2].starts_with("function=") || !p[3].starts_with("class=") { return .None }
+    let path = p[1][6..p[1].len()].clone()
+    if route(path) != path || !"method=GET method=POST method=PUT method=PATCH method=DELETE method=OTHER".split(" ").contains(p[0]) ||
+        !"function=forwardSseRequest function=forwardSanitizedSessionListRequest function=forwardSessionGetRequest function=forwardMessageListRequest function=onApiProxyError".split(" ").contains(p[2]) ||
+        !"class=connection_refused class=connection_reset class=timeout class=dns_failed class=error".split(" ").contains(p[3]) { return .None }
+    let detail = "${p[0]} ${p[1]} ${p[2]} ${p[3]}"
+    if parts.len() > 1 {
+        if p[4] != "message=" || !message(parts[1]) || !parts[parts.len()-1].is_empty() { return .None }
+        detail.push(" message=\"${parts[1]}\"")
+        if parts.len() == 5 {
+            if parts[2] != " cause=" || !message(parts[3]) { return .None }
+            detail.push(" cause=\"${parts[3]}\"")
+        }
+    }
+    .Some(move detail)
+}
+
+priv fn health(tail: str) -> str {
+    if !tail.starts_with(" (") { return "" }
+    let parts = tail[2..tail.len()].clone().split(") class=")
+    if parts.len() < 2 { return "" }
+    let tries = parts[0].split("/")
+    if tries.len() != 2 || !digits(tries[0],3) || !digits(tries[1],3) { return "" }
+    let n: u64 = 0
+    while n < parts[1].len() && word(parts[1].byte(n)) { n += 1 }
+    let name = parts[1][0..n].clone()
+    if !failure_class(name) { return "" }
+    "attempt=${parts[0]} class=$name"
+}
+
+priv fn stream(mut e: Event, body: str) -> bool {
+    let push = "[PushWatcher] disconnected "
+    let ws = "Message stream WS proxy error: "
+    for msg in ["fetch failed","terminated","OpenCode service unavailable"] {
+        let unavailable = msg == "OpenCode service unavailable"
+        let kind = if unavailable { "Error" } else { "TypeError" }
+        if body == "$push$msg" { e.source = "PushWatcher" }
+        else if body == "$ws$kind: $msg" { e.source = "message-stream WS" }
+        else { continue }
+        let stage = if unavailable { "upstream_stream_attempt" } else { "upstream_connect_or_read" }
+        e.action = "warning: upstream event stream failed"
+        e.detail = "route=/api/event function=createUpstreamSseReader stage=$stage message=\"$msg\""
+        return true
+    }
+    false
+}
+
+priv fn classify(line: str, source: str) -> Option<Event> needs { Native } {
+    let stamp = timestamp(line) ?? return .None
+    let body = stamp.body.clone()
+    let level = "info"
+    if body.starts_with("[") {
+        let end = body.find("]") ?? body.len()
+        if end < body.len() {
+            let label = std.text.ascii_lower_str(body[1..end].clone())
+            if "debug info warn error".split(" ").contains(label) {
+                if label == "warn" { level = "warning" }
+                if label == "error" { level = "error" }
+                body = left(body[end+1..body.len()])
+            }
+        }
+    }
+    let e = Event { at: stamp.at, source: source.clone(), action: "" }
+    if level == "warning" && stream(mut e,body) { return .Some(move e) }
+    if source == "web" && level == "error" && !body.starts_with("[") {
+        e.detail = request(body) ?? return .None
+        e.action = "error: http request failed"
+        return .Some(move e)
+    }
+    if body.starts_with("[proxy] ") {
+        e.detail = proxy(body) ?? return .None
+        e.source = "proxy"
+        e.action = "$level: api proxy failed"
+        return .Some(move e)
+    }
+    if body.starts_with("[lifecycle] ") {
+        e.source = "lifecycle"
+        for phrase in ["health check failed","restarting OpenCode"] {
+            let index = body.find(phrase) ?? continue
+            if !prefix(body[index..body.len()],phrase) { continue }
+            if phrase == "health check failed" {
+                e.action = "$level: health check failed"
+                e.detail = health(body[index+phrase.len()..body.len()])
+            } else { e.action = "$level: managed server restarting" }
+            return .Some(move e)
+        }
+    }
+    for pair in [
+        "OpenCode|Launching managed server|managed server launch",
+        "OpenCode|Managed server startup failed|managed server startup failed",
+        "lifecycle|orphan reap failed|orphan cleanup failed",
+        "electron|app starting|app starting",
+        "electron|startup failed|startup failed",
+        "electron|embedded server shutdown failed|server shutdown failed",
+        "electron|update install failed|update install failed",
+        "electron|autoUpdater error|updater error",
+        "desktop|LAN access was requested without a desktop UI password|LAN access blocked",
+        "ipc|rejected|IPC rejected",
+        "relay-identity|Generating NEW relay signing keypair|relay signing key generated",
+        "relay-identity|Generating NEW relay encryption keypair|relay encryption key generated"
+    ] {
+        let p = pair.split("|")
+        if !prefix(body,"[${p[0]}] ${p[1]}") { continue }
+        if p[0] != "desktop" { e.source = p[0].clone() }
+        e.action = "$level: ${p[2]}"
+        let start = "[electron] autoUpdater error Error: Cannot find latest-mac.yml in the latest release artifacts (https://"
+        let end = "): HttpError: 404"
+        let trimmed = body.trim()
+        if trimmed.starts_with(start) && trimmed.ends_with(end) && trimmed.len() > start.len()+end.len() {
+            let url = trimmed[start.len()..trimmed.len()-end.len()].clone()
+            if url.len() <= 512 && !url.contains("(") && !url.contains(")") && !url.contains(" ") && !url.contains("\t") {
+                e.detail = "message=\"Cannot find latest-mac.yml in the latest release artifacts\" http=404"
+            }
+        }
+        return .Some(move e)
+    }
+    .None
+}

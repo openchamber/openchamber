@@ -1,0 +1,107 @@
+namespace ocusage
+
+@derive(std.Json)
+priv struct SourceProject { id: str, canonical: str, name: Option<str> = .None }
+@derive(Copy, std.Json)
+priv struct Created { created: i64 }
+@derive(std.Json)
+priv struct Session {
+    id: str, time: Created, parentID: Option<str> = .None, fork: Option<std.json.Value> = .None,
+    projectID: str = "",
+}
+@derive(std.Json)
+priv struct Cursor { next: Option<str> = .None }
+@derive(std.Json)
+priv struct Page { data: Vec<Session>, cursor: Cursor }
+
+@derive(Copy, std.Json)
+priv struct Cache { read: f64, write: f64 }
+@derive(Copy, std.Json)
+priv struct RawTokens { input: f64, output: f64, reasoning: f64, cache: Cache }
+@derive(std.Json)
+priv struct Descriptor { providerID: str, id: str, variant: Option<str> = .None }
+@derive(std.Json)
+priv struct Entry { model: Descriptor, steps: f64, tokens: RawTokens, cost: f64 }
+@derive(std.Json)
+priv struct Activity { date: str }
+@derive(std.Json)
+priv struct Stats {
+    sessions: f64, subagents: f64, prompts: f64, steps: f64,
+    tokens: RawTokens, cost: f64, models: Vec<Entry>, activity: Vec<Activity>,
+}
+
+priv fn clean(t: RawTokens) -> Tokens {
+    Tokens { input: count(t.input), output: count(t.output), reasoning: count(t.reasoning), cacheRead: count(t.cache.read), cacheWrite: count(t.cache.write) }
+}
+
+priv fn row(stats: Stats) -> Day fails { Failure } {
+    let models: Vec<Model> = []
+    let sum = zero()
+    let cost: f64 = 0.0
+    for m in stats.models {
+        let entry = Model {
+            providerID: m.model.providerID.clone(), modelID: m.model.id.clone(), variant: Label { value: m.model.variant.clone() },
+            steps: count(m.steps), tokens: clean(m.tokens), cost: count(m.cost),
+        }
+        if !valid_model(entry) { fail .Invalid }
+        sum = growth(sum, zero(), entry.tokens)
+        cost += entry.cost
+        models.push(move entry)
+    }
+    Day {
+        sessions: count(stats.sessions), subagents: count(stats.subagents), steps: count(stats.steps), prompts: count(stats.prompts),
+        models: move models,
+        unattributed: Rest { tokens: growth(zero(), sum, clean(stats.tokens)), cost: count(stats.cost - cost) },
+    }
+}
+
+priv struct Window {
+    from: Option<i64>, to: i64, cursor: i64, final_piece: bool,
+    dates: Vec<str> = [], index: u64 = 0, reads: Map<str, Day>,
+    answered: Map<str, i64> = Map.new(),
+}
+
+// Validate all calendar operations before changing any rows in the piece.
+priv fn apply(mut h: History, id: str, mut w: Window) -> bool needs { Native } fails { Failure } {
+    let lo = if w.from is .Some(ms) { day_key(h.timeZone, ms)? } else { "" }
+    let cursor = day_key(h.timeZone, w.cursor)?
+    let base: Map<str, Day> = h.baselines.get(id) ?? Map.new()
+    for date in base.keys_view() {
+        if date >= lo && !w.reads.contains(date) && start(h.timeZone, date, 0)? < w.to {
+            w.reads.insert(date.clone(), empty_day())
+        }
+    }
+    let state = h.projects.get(id) catch { std.NotFound { .. } => { fail .Invalid } }
+    let changed = state.cursor.value != .Some(w.cursor.to_f64())
+    for date in w.reads.keys_view() {
+        let .Some(read) = w.reads.lookup(date) else { continue }
+        let prior = base.lookup(date)
+        let rows: Map<str, Day> = h.days.get(date) ?? Map.new()
+        if rows.contains(id) || used_day(read) {
+            let next = if rows.lookup(id) is .Some(old) {
+                accumulate(old, prior.clone() ?? old.clone(), read)
+            } else { read.clone() }
+            if std.json.encode(rows.lookup(id)) != std.json.encode(next) {
+                rows.insert(id.clone(), move next)
+                h.days.insert(date.clone(), move rows)
+                changed = true
+            }
+        }
+        if (prior.is_some() || used_day(read)) && std.json.encode(prior) != std.json.encode(read) { changed = true }
+        base.insert(date.clone(), read.clone())
+    }
+    let open: Map<str, Day> = Map.new()
+    for date in base.keys_view() {
+        if date >= cursor { open.insert(date.clone(), base.get(date) ?? empty_day()) }
+    }
+    if open.len() == 0 {
+        let _ = h.baselines.shift_remove(id)
+    } else { h.baselines.insert(id.clone(), move open) }
+    state.cursor.value = .Some(w.cursor.to_f64())
+    if w.final_piece && (changed || state.read.is_none()) {
+        state.read = .Some(Reading { to: w.to, answeredAt: w.answered.clone() })
+        changed = true
+    }
+    h.projects.insert(id.clone(), move state)
+    changed
+}

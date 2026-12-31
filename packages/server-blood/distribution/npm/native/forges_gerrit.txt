@@ -1,0 +1,16 @@
+forges.gerritTime grt_time call
+forges.gerritRef grt_ref call
+forges.gerritPath grt_path call
+forges.gerritState grt_state call
+forges.gerritUser grt_user call
+forges.gerritProject grt_project call
+forges.gerritChange grt_change call
+forges.gerritLive grt_live call
+forges.gerritRevisions grt_revisions call
+forges.gerritMessage grt_message call
+forges.gerritFiles grt_files call
+forges.gerritDiff grt_diff call
+forges.gerritRelated grt_related call
+forges.gerritRequirements grt_requirements call
+forges.gerritVotes grt_votes call
+forges.gerritReviewers grt_reviewers call

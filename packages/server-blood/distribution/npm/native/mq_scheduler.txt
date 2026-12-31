@@ -1,0 +1,12 @@
+mqSchedule.commandPrompt mq_command_prompt call
+mqSchedule.title mq_title call
+mqSchedule.status mq_status call
+mqSchedule.capacity mq_capacity call
+mqSchedule.slot mq_slot call
+mqSchedule.scheduleQueue mq_schedule_queue call
+mqSchedule.dequeue mq_dequeue call
+mqSchedule.schedulePatch mq_schedule_patch call
+mqSchedule.refreshPatch mq_refresh_patch call
+mqSchedule.claimable mq_claimable call
+mqSchedule.occurrence mq_occurrence call
+mqSchedule.sessionInput mq_session_input call

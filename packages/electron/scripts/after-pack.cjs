@@ -14,7 +14,12 @@ module.exports = async (context) => {
     : path.join(context.appOutDir, 'resources');
   const { readBinaryArchitecture } = await import('./binary-architecture.mjs');
   verifyPackagedAppContents(resourcesPath, { platform: context.electronPlatformName, arch: Arch[context.arch] }, readBinaryArchitecture);
-  if (context.electronPlatformName !== 'darwin') return;
+  if (context.electronPlatformName === 'darwin') finishMacPackage(context, resourcesPath);
+};
+
+function finishMacPackage(context, resourcesPath) {
+  const { appInfo } = context.packager;
+  const contentsPath = path.dirname(resourcesPath);
   writeDirectoryUpdateConfig(context, resourcesPath);
   require('./build-mac-vibrancy.cjs')(resourcesPath, Arch[context.arch]);
 
@@ -36,7 +41,9 @@ module.exports = async (context) => {
   const agentsPath = path.join(contentsPath, 'Library', 'LaunchAgents');
   fs.mkdirSync(agentsPath, { recursive: true });
   fs.writeFileSync(path.join(agentsPath, `${appInfo.id}.server.plist`), serverAgentPlist(appInfo));
-};
+}
+
+module.exports.finishMacPackage = finishMacPackage;
 
 const xml = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 

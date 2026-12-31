@@ -1,0 +1,73 @@
+namespace ocprocess
+
+priv const OWNER: str = "openchamber-owner.json"
+
+@derive(std.Json)
+priv struct Owner { secret: str, launch: str, port: u64 = 0 }
+
+priv struct Left {
+    priv pid: u64 = 0,
+    priv fd: i32 = -1,
+    // Whether the process leads its group, so the group's number is its own.
+    priv leads: bool = false,
+    priv env: Vec<(str, str)> = [],
+}
+
+/// A process that uses this profile and is not proven to be ours. Nothing was done to it.
+@derive(Copy)
+pub struct Unowned { pub pid: u64 }
+
+priv fn proc_value(env: Vec<(str, str)>, name: str) -> str {
+    for (key, value) in env { if key == name { return value.clone() } }
+    ""
+}
+
+priv fn owner_save(lock: Option<ocdirlock.Held>, home: str, secret: str, launch: str, port: u16)
+    needs { std.os.Libc } fails { Error } {
+    let dir = std.os.DirFd.open_dir(home) ?? fail .Profile
+    defer dir.close_quiet()
+    let info = dir.fstatat(".", std.os.AT_SYMLINK_NOFOLLOW) ?? fail .Profile
+    if lock is .Some(fd) && !matches(fd.dir, info) { fail .Profile }
+    let owner = Owner { secret: std.enc.hex_32(std.crypto.sha256(secret)), launch: launch.clone(), port: port.to_u64() }
+    let temp = ".$OWNER.tmp"
+    // Only the holder of the lock writes here, so an old one is from a killed server.
+    dir.unlink_at(temp, 0) catch { std.os.Errno { code } => { if code != std.os.ENOENT { fail .Profile } } }
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let fd = dir.open_at_bytes(std.bytes.of_str(temp), flags, 0o600) ?? fail .Profile
+    defer std.os.close_quiet(move fd)
+    std.os.write_all(fd, std.json.encode(owner)) ?? fail .Profile
+    ocdirlock.rename_at(dir, temp, dir, OWNER) ?? fail .Profile
+}
+
+/// What a launch depends on: the program, the settings and variables given to it, and `extra`. Two launches with
+/// the same mark may stand in for each other. Passwords, tokens and the launcher's other variables do not count.
+pub fn launch_mark(binary: str, profile: str, plugin: RetryPlugin, config_file: str, user: Vec<(str, str)>, extra: str) -> str
+    needs { std.sys.Fs, std.os.Libc } {
+    let file = std.sys.Fs.resolve(binary) ?? return ""
+    let st = std.os.lstat(file) ?? return ""
+    let time = std.sys.stat_mtime(st)
+    let items: Vec<str> = [extra.clone(), binary.clone(), "${std.sys.stat_dev(st)}:${std.sys.stat_ino(st)}:${std.sys.stat_meta(st).len}:${time.sec}:${time.nsec}"]
+    if plugin.hostname != "127.0.0.1" { items.push("hostname=${plugin.hostname}") }
+    let (env, saved) = variables(profile, plugin, config_file, user, "")
+    for i in 0..env.len() {
+        let at = env[i].find("=") ?? continue
+        let name = env[i][0..at].clone()
+        if i >= saved {
+            let plain = std.text.ascii_lower_str(name)
+            if !(name.starts_with("XDG_") && name.ends_with("_HOME")) && !plain.ends_with("_proxy") { continue }
+        } else if name == "PATH" && !user.is_empty() {
+            for (key, value) in plugin.variables { if key == "PATH" { items.push("PATH=$value") } }
+            continue
+        } else if name.starts_with("OPENCHAMBER_") && (name.ends_with("_TOKEN") || name.ends_with("_GENERATION")) {
+            items.push(move name)
+            continue
+        }
+        items.push(env[i].clone())
+    }
+    std.enc.hex_32(std.crypto.sha256(std.json.encode(items)))
+}
+
+pub fn Child.launch(c: Child) -> str { c.launch.clone() }
+
+/// A variable of a process taken with `claim`, as it was started. Empty for one of our own.
+pub fn Child.variable(c: Child, name: str) -> str { proc_value(c.left.env, name) }

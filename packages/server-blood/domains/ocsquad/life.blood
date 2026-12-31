@@ -1,0 +1,294 @@
+namespace ocsquad
+
+// What the scheduler remembers about one attempt between two looks at its chat.
+// Losing it with the process only restarts a grace period, as in the web server.
+pub struct Watched {
+    pub fence: str
+    pub key: str = ""
+    pub since: u64 = 0
+    // The last observed progress.
+    pub at: u64 = 0
+    pub sent: bool = false
+    // The assignment already met a timeout or a server error once.
+    pub failed: bool = false
+    pub told: Vec<str> = []
+    pub lost: Vec<std.json.Value> = []
+}
+
+pub struct Wake {
+    pub id: str
+    pub text: str
+}
+
+pub struct Ending {
+    pub idle: str
+    pub failure: str
+    // The turn left no idle record of its own.
+    pub cut: bool
+}
+
+pub enum Step {
+    Wait,
+    // Post the stored assignment again under its own message ID.
+    Send,
+    // Cancel the background work that outlived the turn, then look again.
+    Halt,
+    Wake(Wake),
+    End(Ending),
+}
+
+priv const REPORT_GRACE: u64 = 30000
+priv const CUT_GRACE: u64 = 120000
+
+priv fn first_of(rows: Vec<std.json.Value>, kinds: str) -> str {
+    let wanted = kinds.split(" ")
+    for row in rows { if wanted.contains(text(row,"type")) { return text(row,"id") } }
+    ""
+}
+
+// Idle records that only close a compaction end no turn. Records are newest first.
+priv fn turn_idle(rows: Vec<std.json.Value>, baseline: str) -> Option<u64> {
+    let at: Option<u64> = .None
+    let compacted = false
+    for i in 0..rows.len() {
+        let kind = text(rows[i],"type")
+        if kind == "idle" {
+            if at.is_some() && !compacted { return at }
+            at = .Some(i)
+            compacted = false
+            if baseline != "" && text(rows[i],"id") == baseline { return at }
+        } else if at.is_some() {
+            if "assistant user synthetic".split(" ").contains(kind) { return at }
+            if kind == "compaction" { compacted = true }
+        }
+    }
+    at
+}
+
+priv fn in_grace(mut seen: Watched, key: str, grace: u64, now: u64) -> bool {
+    if seen.key != key || seen.since == 0 {
+        seen.key = key.clone()
+        seen.since = now
+    }
+    now < seen.since + grace
+}
+
+// The ID depends only on the chat, the turn and the cause, so a restarted
+// scheduler and the web server never wake a worker twice for the same reason.
+priv fn wake(seen: Watched, rows: Vec<std.json.Value>, session: str, baseline: std.json.Value, cause: str, body: str) -> Option<Wake> {
+    let seed: Vec<std.json.Value> = [.Str(session.clone()), baseline.clone(), .Str(cause.clone())]
+    let digest = std.enc.hex_32(std.crypto.sha256(std.json.encode(seed)))
+    let id = "msg_${digest[0..40]}"
+    if seen.told.contains(id) { return .None }
+    for row in rows { if text(row,"id") == id { return .None } }
+    .Some(Wake { id, text: body.clone() })
+}
+
+// Use the idle following the accepted wait, even when a short resumed
+// turn has added another idle. Reconnect then computes the same wake ID.
+priv fn wait_idle(rows: Vec<std.json.Value>, baseline: str, fallback: str) -> str {
+    let idle = fallback.clone()
+    for row in rows {
+        if baseline != "" && text(row,"id") == baseline { break }
+        if text(row,"type") == "idle" { idle = text(row,"id") }
+        if text(row,"type") != "assistant" { continue }
+        for part in items(row,"content") {
+            let state = get(part,"state")
+            if text(part,"type") == "tool" && text(part,"name") == "openchamber_report" &&
+                text(state,"status") == "completed" && flag(get(get(state,"metadata"),"openchamber"),"ok") { return idle }
+        }
+    }
+    fallback.clone()
+}
+
+pub fn assignment_id(ticket: std.json.Value) -> str { "msg_${text(ticket,"requestId").replace("-","")}" }
+
+priv fn job_matches(job: std.json.Value, id: str) -> bool {
+    !flag(job,"lost") && (id == text(job,"id") || id == text(job,"childSessionID") || id == text(job,"sessionID"))
+}
+
+pub fn job_running(ticket: std.json.Value, jobs: std.json.Value) -> bool {
+    if !has(ticket,"jobWait") { return false }
+    let ids = strings(ticket,"jobWait")
+    for i in 0..jobs.len() {
+        let job = jobs.at(i) ?? continue
+        if ids.is_empty() && !flag(job,"lost") { return true }
+        for id in ids { if job_matches(job,id) { return true } }
+    }
+    false
+}
+
+// A waiting coordinator yields this pass at idle. A waiting member
+// keeps its claim until a message or job wakes it.
+priv fn coordinator_wait(p: std.json.Value, t: std.json.Value) -> bool {
+    has(p,"requests") && text(t,"key") == "coordinator" && text(latest_entry(get(t,"attempt"),"updates"),"state") == "waiting"
+}
+
+// The next step for an admitted attempt, with the rules and wording of web
+// agent-session.ts. `turn` is what the host just read: `working` (the chat or a
+// child of it, null when unknown), `jobs` (null when unknown) and `records`.
+pub fn watch(ticket: std.json.Value, turn: std.json.Value, final_report: bool, mut seen: Watched, now: u64) -> Step {
+    let reported = final_report || flag(ticket,"coordinatorWait")
+    if get(turn,"working") != .Bool(false) || !get(turn,"records").is_array() {
+        seen.key = ""
+        return .Wait
+    }
+    let stopping = flag(ticket,"stopping")
+    let session = text(ticket,"sessionId")
+    let baseline = text(ticket,"afterIdleId")
+    let rows = items(turn,"records")
+    if !stopping && !seen.sent {
+        // Other turns may follow the baseline: a cut one, or one the user wrote.
+        // Only the assignment itself proves that it arrived.
+        if find(rows,"id",assignment_id(ticket)).is_null() { return .Send }
+    }
+    let running: u64 = 0
+    for job in items(turn,"jobs") {
+        if !flag(job,"lost") { running += 1 }
+        else if find(seen.lost,"id",text(job,"id")).is_null() { seen.lost.push(job.clone()) }
+    }
+    let busy = !get(turn,"jobs").is_array() || running > 0
+    let at = turn_idle(rows,baseline)
+    let ended = if at is .Some(i) { baseline == "" || text(rows[i],"id") != baseline } else { false }
+    let newest = first_of(rows,"assistant idle")
+    if !ended || !stopping && newest != first_of(rows,"idle") {
+        if busy {
+            seen.key = ""
+            return if stopping { .Halt } else { .Wait }
+        }
+        let key = "cut:$newest"
+        if in_grace(mut seen,key,if stopping { REPORT_GRACE } else { CUT_GRACE },now) { return .Wait }
+        let idle = first_of(rows,"idle")
+        if stopping { return .End(Ending { idle, failure: "The worker was stopped", cut: true }) }
+        if reported { return .End(Ending { idle, failure: "", cut: true }) }
+        let notice = wake(seen,rows,session,get(ticket,"afterIdleId"),key,"OpenCode restarted in the middle of your turn. Continue from where you left off without repeating finished work. Background commands you started before the restart may have ended with it. Then send your final report with openchamber_report.")
+        if notice is .Some(message) { return .Wake(message.clone()) }
+        return .End(Ending { idle, failure: "OpenCode restarted in the middle of the worker's turn, and the worker did not continue. What should it do next?", cut: true })
+    }
+    let index = at ?? return .Wait
+    let idle = text(rows[index],"id")
+    let outcome = text(rows[index],"outcome")
+    let failure = ""
+    if outcome != "succeeded" {
+        failure = if outcome == "interrupted" { "cancelled" } else { "error" }
+        for i in index+1..rows.len() {
+            if baseline != "" && text(rows[i],"id") == baseline { break }
+            if text(rows[i],"type") != "assistant" { continue }
+            let message = text(get(rows[i],"error"),"message").trim()
+            if message != "" { failure = message }
+            break
+        }
+    }
+    let over = stopping || failure != ""
+    if reported && !stopping && get(turn,"jobs").is_array() { return .End(Ending { idle, failure, cut:false }) }
+    if !over && !reported && has(ticket,"jobWait") && get(turn,"jobs").is_array() {
+        let ids = strings(ticket,"jobWait")
+        let ended: Vec<str> = []
+        for id in ids {
+            let live = for job in items(turn,"jobs") { if job_matches(job,id) { break true } } else { false }
+            if !live { ended.push(id.clone()) }
+        }
+        let origin = wait_idle(rows,baseline,idle)
+        if !ended.is_empty() || ids.is_empty() && !busy && origin == idle {
+            let cause = "wait:$origin"
+            if !ids.is_empty() && in_grace(mut seen,cause,REPORT_GRACE,now) { return .Wait }
+            let what = if ended.is_empty() { "Nothing you started is left to wake you." }
+                else { "The work you waited for ended or disappeared: ${std.text.join(ended,", ")}." }
+            if wake(seen,rows,session,get(ticket,"afterIdleId"),cause,"$what Check the result and report where things stand with openchamber_report.") is .Some(message) {
+                return .Wake(message.clone())
+            }
+            if busy || ids.is_empty() && in_grace(mut seen,cause,REPORT_GRACE,now) { return .Wait }
+            return .End(Ending { idle, failure:"", cut:false })
+        }
+    }
+    if busy {
+        seen.key = ""
+        return if over { .Halt } else { .Wait }
+    }
+    if over || reported { return .End(Ending { idle, failure, cut: false }) }
+    if flag(ticket,"parked") { seen.key = ""; return .Wait }
+    if in_grace(mut seen,idle,REPORT_GRACE,now) { return .Wait }
+    let after = num(get(find(rows,"id",baseline),"time"),"created")
+    let ids: Vec<str> = []
+    let commands = ""
+    for job in seen.lost {
+        if num(job,"startedAt") < after { continue }
+        ids.push(text(job,"id"))
+        let command = if has(job,"command") { clip(text(job,"command"),300) } else { "command" }
+        commands.push("- $command (ID: ${text(job,"id")})\n")
+    }
+    if !ids.is_empty() {
+        ids.sort()
+        let notice = wake(seen,rows,session,get(ticket,"afterIdleId"),std.json.encode(ids),"OpenCode restarted, and that ended your background work. Its result will not arrive:\n${commands}Check what it finished and start it again if you still need it. Then send your final report with openchamber_report.")
+        if notice is .Some(message) { return .Wake(message.clone()) }
+    }
+    .End(Ending { idle, failure: "", cut: false })
+}
+
+// The host accepted the wake-up. The next look starts a new grace period.
+pub fn woken(mut seen: Watched, id: str) {
+    seen.told.push(id.clone())
+    seen.key = ""
+}
+
+priv fn look(records: str, jobs: str, reported: bool, mut seen: Watched, now: u64) -> str {
+    let ticket = json(r#"{"sessionId":"ses_a","afterIdleId":"i0","requestId":"f-1"}"#)
+    let turn = json("{\"working\":false,\"jobs\":$jobs,\"records\":$records}")
+    match watch(ticket,turn,reported,mut seen,now) {
+        .Wait => "wait",
+        .Send => "send",
+        .Halt => "halt",
+        .Wake(message) => message.id.clone(),
+        .End(end) => "end ${end.idle} ${end.cut} ${end.failure}",
+    }
+}
+
+test "a cut turn is woken once and then becomes a question" {
+    let seen = Watched { fence: "f" }
+    let cut = r#"[{"id":"a1","type":"assistant"},{"id":"msg_f1","type":"user"},{"id":"i0","type":"idle","outcome":"succeeded"}]"#
+    assert(look(cut,"[]",false,mut seen,1000) == "wait")
+    assert(look(cut,"[]",false,mut seen,120999) == "wait")
+    let id = look(cut,"[]",false,mut seen,121000)
+    assert(id.starts_with("msg_") && id.len() == 44)
+    // A refused post keeps the same ID and needs no second grace period.
+    assert(look(cut,"[]",false,mut seen,121001) == id)
+    woken(mut seen,id)
+    assert(look(cut,"[]",false,mut seen,122000) == "wait")
+    assert(look(cut,"[]",false,mut seen,242000).starts_with("end i0 true OpenCode restarted in the middle"))
+    // A new scheduler finds the wake-up in the history instead of its memory.
+    let other = Watched { fence: "f" }
+    let told = cut.replace("[{\"id\":\"a1\"","[{\"id\":\"$id\",\"type\":\"synthetic\"},{\"id\":\"a1\"")
+    assert(look(told,"[]",false,mut other,1000) == "wait")
+    assert(look(told,"[]",false,mut other,121000).starts_with("end i0 true"))
+    let done = Watched { fence: "f" }
+    assert(look(cut,"[]",true,mut done,1000) == "wait")
+    assert(look(cut,"[]",true,mut done,121000) == "end i0 true ")
+}
+
+test "running work, grace and an old idle keep the claim" {
+    let seen = Watched { fence: "f" }
+    let old = r#"[{"id":"i0","type":"idle","outcome":"succeeded"},{"id":"a0","type":"assistant"}]"#
+    assert(look(old,"[]",false,mut seen,1000) == "send")
+    // A turn the user wrote after the baseline is no proof of the assignment.
+    let foreign = old.replace("[{\"id\":\"i0\"","[{\"id\":\"i9\",\"type\":\"idle\",\"outcome\":\"succeeded\"},{\"id\":\"u9\",\"type\":\"user\"},{\"id\":\"i0\"")
+    assert(look(foreign,"[]",false,mut seen,1000) == "send")
+    let over = r#"[{"id":"i1","type":"idle","outcome":"succeeded"},{"id":"a1","type":"assistant"},{"id":"msg_f1","type":"user"},{"id":"i0","type":"idle","outcome":"succeeded","time":{"created":5}}]"#
+    assert(look(over,"null",true,mut seen,1000) == "wait")
+    assert(look(over,r#"[{"id":"j"}]"#,false,mut seen,1000) == "wait")
+    assert(look(over,r#"[{"id":"j"}]"#,true,mut seen,1000) == "end i1 false ")
+    assert(look(over,"[]",true,mut seen,1000) == "end i1 false ")
+    assert(look(over,"[]",false,mut seen,1000) == "wait")
+    assert(look(over,"[]",false,mut seen,31000) == "end i1 false ")
+    let lost = r#"[{"id":"j","lost":true,"startedAt":9,"command":"sleep 9"}]"#
+    let id = look(over,lost,false,mut seen,31000)
+    assert(id.starts_with("msg_"))
+    woken(mut seen,id)
+    assert(look(over,lost,false,mut seen,31001) == "wait")
+    assert(look(over,lost,false,mut seen,61001) == "end i1 false ")
+    let failed = over.replace(r#""i1","type":"idle","outcome":"succeeded""#,r#""i1","type":"idle","outcome":"failed""#)
+        .replace(r#""a1","type":"assistant""#,r#""a1","type":"assistant","error":{"message":" Quota "}"#)
+    assert(look(failed,"[]",false,mut seen,1000) == "end i1 false Quota")
+    assert(look(failed,r#"[{"id":"j2"}]"#,false,mut seen,1000) == "halt")
+    let compacted = over.replace("[{\"id\":\"i1\"","[{\"id\":\"i2\",\"type\":\"idle\",\"outcome\":\"succeeded\"},{\"id\":\"c\",\"type\":\"compaction\"},{\"id\":\"i1\"")
+    assert(look(compacted,"[]",true,mut seen,1000) == "end i1 false ")
+}

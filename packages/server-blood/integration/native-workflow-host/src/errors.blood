@@ -1,0 +1,516 @@
+namespace wfhost
+
+// A helper promise returned from a try settles outside it. Its row lands
+// after the program, where no protected range can catch the rejection.
+priv struct LateReturn { at: u64, row: str }
+
+priv struct Thrown { family: str, args: Vec<str> }
+
+// used holds the outer reads of each caught name. They must not make a later
+// declaration in the enclosing block look like a read before initialization.
+priv struct CatchScope { slot: str, rows: Vec<str>, names: Vec<str>, used: Vec<Option<u64>> }
+
+priv fn error_class(name: str) -> bool {
+    let names: Vec<str> = ["Error","TypeError","RangeError","SyntaxError","ReferenceError","EvalError","URIError"]
+    names.contains(name)
+}
+
+// Peek at a whole word without consuming it.
+priv fn error_name(s: str, p: Syntax) -> str {
+    let i = p.at
+    while i < s.len() && (word(s.byte(i)) || s.byte(i) == 36) { i += 1 }
+    let name = s[p.at..i].clone()
+    if error_class(name) { move name } else { "" }
+}
+
+// A program that declares one of these names keeps the paired engine.
+priv fn claim_error(mut p: Syntax, name: str) fails { Failure } {
+    if p.declared.contains(name) && !p.declared.contains(":throws:$name") { fail unsupported() }
+    let _ = p.declared.insert(name.clone())
+    let _ = p.declared.insert(":throws:$name")
+}
+
+priv fn local_ref(slot: str) -> str { "{\"kind\":\"ref\",\"name\":${q(slot)},\"path\":[]}" }
+
+priv fn restore_use(mut p: Syntax, name: str, used: Option<u64>) {
+    if used is .Some(at) { p.last_use.insert(name.clone(),at) }
+    else { let _ = p.last_use.remove(name) }
+}
+
+// The caller has consumed new, which is optional for these constructors.
+priv fn new_error(s: str, mut p: Syntax, name: str) -> Vec<str> fails { Failure } {
+    claim_error(mut p,name)?
+    expect_token(s,mut p,name)?
+    expect_token(s,mut p,"(")?
+    let args: Vec<str> = []
+    if eat(s,mut p,")")? { return move args }
+    args.push(syntax_expr(s,mut p,false,0,0)?)
+    if eat(s,mut p,",")? && p.at < s.len() && s.byte(p.at) != 41 {
+        // The cause is evaluated, but a program that reads it is refused.
+        expect_token(s,mut p,"{")?
+        expect_token(s,mut p,"cause")?
+        if eat(s,mut p,":")? { args.push(syntax_expr(s,mut p,false,0,0)?) }
+        else {
+            if !p.names.contains("cause") { fail unsupported() }
+            args.push(local_ref(resolve(mut p,"cause")?))
+        }
+        let _ = eat(s,mut p,",")?
+        expect_token(s,mut p,"}")?
+        let _ = eat(s,mut p,",")?
+    }
+    expect_token(s,mut p,")")?
+    move args
+}
+
+priv fn thrown_value(s: str, mut p: Syntax) -> Thrown fails { Failure } {
+    if p.newline { fail unsupported() }
+    let fresh = eat(s,mut p,"new")?
+    let name = error_name(s,p)
+    let result = Thrown { family:"", args:[] }
+    if fresh || name != "" {
+        if name == "" { fail unsupported() }
+        result.args = new_error(s,mut p,name)?
+        if !fresh || name != "Error" || result.args.len() != 1 { fresh_only(mut p) }
+        result.family = move name
+    } else {
+        fresh_only(mut p)
+        result.args.push(syntax_expr(s,mut p,false,0,0)?)
+    }
+    syntax_end(s,mut p)?
+    move result
+}
+
+// Plain new Error(value) keeps the encoding of earlier checkpoints.
+priv fn thrown_fields(value: Thrown) -> str {
+    if value.family == "" { return "\"any\":true," }
+    if value.family == "Error" && value.args.len() == 1 { return "" }
+    "\"class\":\"${value.family}\","
+}
+
+priv fn throw_row(s: str, mut p: Syntax) -> str fails { Failure } {
+    let value = thrown_value(s,mut p)?
+    "{\"op\":\"throw\",${thrown_fields(value)}\"args\":${list(value.args)}}"
+}
+
+priv fn throw_node(s: str, mut p: Syntax) -> str fails { Failure } {
+    let value = thrown_value(s,mut p)?
+    "{\"kind\":\"throw\",${thrown_fields(value)}\"items\":${list(value.args)}}"
+}
+
+priv fn instance_test(s: str, mut p: Syntax, left: str) -> str fails { Failure } {
+    let name = error_name(s,p)
+    if name == "" { fail unsupported() }
+    claim_error(mut p,name)?
+    expect_token(s,mut p,name)?
+    fresh_only(mut p)
+    "{\"kind\":\"instanceof\",\"class\":\"$name\",\"items\":[$left]}"
+}
+
+priv fn bind_caught(s: str, mut p: Syntax, mut scope: CatchScope, level: u64) -> str fails { Failure } {
+    let name = lexical_name(s,mut p,true)?
+    // The handler block cannot declare the caught name again.
+    if !p.names.insert(":local:$level:$name") { fail unsupported() }
+    let slot = name.clone()
+    if p.declared.contains(name) {
+        fresh_only(mut p)
+        slot = ":local${p.at}"
+    }
+    scope.names.push(name.clone())
+    scope.used.push(p.last_use.lookup(name))
+    let _ = p.declared.insert(name.clone())
+    let _ = p.declared.insert(":caught:$name")
+    let _ = p.names.insert(name.clone())
+    let _ = p.names.insert(slot.clone())
+    p.aliases.insert(move name,slot.clone())
+    move slot
+}
+
+// Bind the caught value for a handler whose block declares names at level.
+// The caller restores names and aliases. close_catch restores the reads.
+priv fn catch_scope(s: str, mut p: Syntax, level: u64) -> CatchScope fails { Failure } {
+    let scope = CatchScope { slot:"", rows:[], names:[], used:[] }
+    if !eat(s,mut p,"(")? { return move scope }
+    let _ = p.declared.insert(":catches")
+    if eat(s,mut p,"{")? {
+        fresh_only(mut p)
+        scope.slot = ":caught${p.at}"
+        scope.rows.push("{\"bind\":\"\",\"op\":\"pattern\",\"args\":[${local_ref(scope.slot)}],\"ret\":false}")
+        while !eat(s,mut p,"}")? {
+            if scope.names.len() >= 16 { fail unsupported() }
+            let start = p.at
+            let key = identifier(s,mut p)?
+            if !safe_key(key) { fail unsupported() }
+            if !eat(s,mut p,":")? { p.at = start }
+            let slot = bind_caught(s,mut p,mut scope,level)?
+            let value = "{\"kind\":\"ref\",\"name\":${q(scope.slot)},\"path\":[${q(key)}]}"
+            scope.rows.push("{\"bind\":${q(slot)},\"op\":\"value\",\"args\":[$value],\"ret\":false}")
+            if !eat(s,mut p,",")? {
+                expect_token(s,mut p,"}")?
+                break
+            }
+        }
+    } else {
+        let slot = bind_caught(s,mut p,mut scope,level)?
+        scope.slot = move slot
+        if eat(s,mut p,":")? {
+            let ty = identifier(s,mut p)?
+            if ty != "unknown" && ty != "any" { fail unsupported() }
+        }
+    }
+    expect_token(s,mut p,")")?
+    move scope
+}
+
+priv fn close_catch(mut p: Syntax, scope: CatchScope) {
+    for i in 0..scope.names.len() { restore_use(mut p,scope.names[i],scope.used[i]) }
+}
+
+// One header row serves both ranges. target is the handler, or 0 without a
+// catch. finally is the first row of the finalizer.
+priv fn syntax_try(s: str, mut p: Syntax, mut body: Vec<str>, depth: u64) fails { Failure } {
+    if depth >= 16 { fail unsupported() }
+    let header = body.len()
+    body.push("")
+    let outer = p.names.clone()
+    let loose = p.loose
+    expect_token(s,mut p,"{")?
+    let _ = p.names.insert(":protected")
+    syntax_statements(s,mut p,mut body,depth+1,false)?
+    expect_token(s,mut p,"}")?
+    p.names = outer.clone()
+    let caught = eat(s,mut p,"catch")?
+    let bind = ""
+    let target: u64 = 0
+    if caught {
+        let aliases = p.aliases.clone()
+        let scope = catch_scope(s,mut p,depth+1)?
+        if body.len()+scope.rows.len() >= 256 { fail unsupported() }
+        let jump = body.len()
+        body.push("")
+        target = jump+1
+        bind = scope.slot.clone()
+        for row in scope.rows { body.push(row.clone()) }
+        expect_token(s,mut p,"{")?
+        syntax_statements(s,mut p,mut body,depth+1,false)?
+        expect_token(s,mut p,"}")?
+        close_catch(mut p,scope)
+        p.aliases = move aliases
+        p.names = outer.clone()
+        let end = body.len()
+        let _ = body.replace(jump,"{\"op\":\"jump\",\"target\":$end}") ?? fail unsupported()
+    }
+    let final_field = ""
+    if eat(s,mut p,"finally")? {
+        // A returned promise has already started when the finalizer runs.
+        if p.loose != loose { fail unsupported() }
+        fresh_only(mut p)
+        let entry = body.len()
+        final_field = ",\"finally\":$entry"
+        expect_token(s,mut p,"{")?
+        syntax_statements(s,mut p,mut body,depth+1,false)?
+        expect_token(s,mut p,"}")?
+        p.names = move outer
+        if body.len() >= 256 { fail unsupported() }
+        body.push("{\"op\":\"endFinally\",\"owner\":$header,\"args\":[],\"bind\":\"\",\"ret\":false}")
+    } else if !caught { fail unsupported() }
+    let _ = body.replace(header,"{\"op\":\"try\",\"target\":$target,\"bind\":${q(bind)}$final_field}") ?? fail unsupported()
+}
+
+// Evaluate the arguments inside the try, then leave it before the call.
+priv fn late_call(mut p: Syntax, mut body: Vec<str>, op: str, args: Vec<str>) fails { Failure } {
+    let refs: Vec<str> = []
+    for arg in args {
+        let slot = ":late${body.len()}"
+        save_operand(mut body,slot,arg)?
+        refs.push(local_ref(slot))
+    }
+    late_row(mut p,mut body,"{\"bind\":\"\",\"op\":\"$op\",\"args\":${list(refs)},\"ret\":true}")
+}
+
+priv fn late_batch(mut p: Syntax, mut body: Vec<str>, op: str, fields: str) fails { Failure } {
+    let batch = std.json.Value.parse("{$fields}") ?? fail unsupported()
+    let args = (batch.get("args") ?? fail unsupported()).encode()
+    let rest = ""
+    if batch.get_view("source").is_some() {
+        let source = batch.get("source") ?? fail unsupported()
+        // pipeline() rejects its promise for a bad list, but .map() on a bad
+        // list throws inside the try.
+        if op == "parallel" {
+            if flow_kind(source)? != "array" { fail unsupported() }
+            if batch.get_view("parts").is_some() { rest.push(",\"parts\":${(batch.get("parts") ?? fail unsupported()).encode()}") }
+            for key in ["param","index"] { rest.push(",\"$key\":${(batch.get(key) ?? fail unsupported()).encode()}") }
+        }
+        let slot = ":late${body.len()}"
+        save_operand(mut body,slot,source.encode())?
+        rest.push(",\"source\":${local_ref(slot)}")
+    }
+    late_row(mut p,mut body,"{\"bind\":\"\",\"op\":\"$op\",\"args\":$args$rest,\"ret\":true}")
+}
+
+priv fn late_row(mut p: Syntax, mut body: Vec<str>, move row: str) {
+    fresh_only(mut p)
+    p.late.push(LateReturn { at:body.len(), row:move row })
+    body.push("")
+}
+
+priv fn land_returns(p: Syntax, mut body: Vec<str>) fails { Failure } {
+    if p.late.is_empty() { return }
+    // Falling off the end of the script must not reach the landed calls.
+    body.push("{\"op\":\"value\",\"args\":[],\"bind\":\"\",\"ret\":true}")
+    for item in p.late {
+        let target = body.len()
+        if target >= 256 { fail unsupported() }
+        let _ = body.replace(item.at,"{\"op\":\"jump\",\"transfer\":true,\"args\":[],\"target\":$target,\"bind\":\"\",\"ret\":false}") ?? fail unsupported()
+        body.push(item.row.clone())
+    }
+}
+
+priv fn program_statements(s: str, mut p: Syntax, mut body: Vec<str>) fails { Failure } {
+    syntax_statements(s,mut p,mut body,0,false)?
+    land_returns(p,mut body)?
+    trace_errors(mut p,mut body)?
+}
+
+// A step callback is one expression. Early exits become conditionals and
+// each const wraps the rest of its block, so no instruction can park inside.
+// An arm has to leave the callback on every path.
+priv fn step_block(s: str, mut p: Syntax, depth: u64, arm: bool) -> str fails { Failure } {
+    if depth >= 16 { fail unsupported() }
+    let names = p.names.clone()
+    let aliases = p.aliases.clone()
+    let start = p.at
+    let value = step_statements(s,mut p,depth,depth,start,arm)?
+    expect_token(s,mut p,"}")?
+    p.names = move names
+    p.aliases = move aliases
+    move value
+}
+
+// The empty string means the next statement neither returns nor throws.
+priv fn step_exit(s: str, mut p: Syntax) -> str fails { Failure } {
+    if eat(s,mut p,"throw")? { return throw_node(s,mut p)? }
+    if !eat(s,mut p,"return")? { return "" }
+    if p.newline { fail unsupported() }
+    if p.at < s.len() && (s.byte(p.at) == 59 || s.byte(p.at) == 125) {
+        fresh_only(mut p)
+        syntax_end(s,mut p)?
+        return "{\"kind\":\"void\"}"
+    }
+    let value = syntax_expr(s,mut p,false,0,0)?
+    syntax_end(s,mut p)?
+    move value
+}
+
+priv fn step_arm(s: str, mut p: Syntax, depth: u64) -> str fails { Failure } {
+    if eat(s,mut p,"{")? { return step_block(s,mut p,depth,true)? }
+    let value = step_exit(s,mut p)?
+    if value == "" { fail unsupported() }
+    move value
+}
+
+priv fn step_end(s: str, p: Syntax) fails { Failure } {
+    if p.at == s.len() || s.byte(p.at) != 125 { fail unsupported() }
+}
+
+priv fn step_statements(s: str, mut p: Syntax, depth: u64, level: u64, start: u64, arm: bool) -> str fails { Failure } {
+    let value = step_exit(s,mut p)?
+    if value != "" {
+        step_end(s,p)?
+        return move value
+    }
+    if depth >= 32 || p.nodes >= 2048 { fail unsupported() }
+    p.nodes += 1
+    fresh_only(mut p)
+    if p.at < s.len() && s.byte(p.at) == 125 {
+        if arm { fail unsupported() }
+        return "{\"kind\":\"void\"}"
+    }
+    if eat(s,mut p,"if")? {
+        expect_token(s,mut p,"(")?
+        let condition = syntax_expr(s,mut p,false,0,0)?
+        expect_token(s,mut p,")")?
+        let yes = step_arm(s,mut p,depth+1)?
+        let no = ""
+        if eat(s,mut p,"else")? {
+            no = step_arm(s,mut p,depth+1)?
+            step_end(s,p)?
+        } else { no = step_statements(s,mut p,depth+1,level,start,arm)? }
+        return "{\"kind\":\"?:\",\"items\":[$condition,$yes,$no]}"
+    }
+    if eat(s,mut p,"try")? {
+        expect_token(s,mut p,"{")?
+        let guarded = step_block(s,mut p,depth+1,true)?
+        expect_token(s,mut p,"catch")?
+        let names = p.names.clone()
+        let aliases = p.aliases.clone()
+        let scope = catch_scope(s,mut p,1000+depth+1)?
+        // A pattern needs instructions, which a callback does not have.
+        if !scope.rows.is_empty() { fail unsupported() }
+        expect_token(s,mut p,"{")?
+        let handler = step_block(s,mut p,depth+1,true)?
+        close_catch(mut p,scope)
+        p.names = move names
+        p.aliases = move aliases
+        step_end(s,p)?
+        return "{\"kind\":\"attempt\",\"name\":${q(scope.slot)},\"items\":[$guarded,$handler]}"
+    }
+    if !eat(s,mut p,"const")? { fail unsupported() }
+    // Levels of callback blocks stay apart from those of the script.
+    let name = syntax_binding(s,mut p,start,1000+level)?
+    let used = p.last_use.lookup(name)
+    let source = syntax_expr(s,mut p,false,0,0)?
+    syntax_end(s,mut p)?
+    let slot = finish_binding(mut p,name)
+    let _ = p.declared.insert(slot.clone())
+    let _ = p.names.insert(slot.clone())
+    let rest = step_statements(s,mut p,depth+1,level,start,arm)?
+    restore_use(mut p,name,used)
+    "{\"kind\":\"let\",\"name\":${q(slot)},\"items\":[$source,$rest]}"
+}
+
+// Error objects are not JSON. The runtime carries one as a tagged value, so
+// prove before the first effect that it only reaches code that knows the tag.
+priv struct ErrorFlow { names: Set<str>, whole: bool, fresh: bool }
+
+priv fn flow_kind(node: std.json.Value) -> str fails { Failure } {
+    (node.get("kind") ?? fail unsupported()).as_str() ?? fail unsupported()
+}
+
+priv fn flow_name(node: std.json.Value) -> str {
+    (node.get("name") ?? .Null).as_str() ?? ""
+}
+
+priv fn row_text(row: std.json.Value, key: str) -> str {
+    (row.get(key) ?? .Null).as_str() ?? ""
+}
+
+// Can this expression hand back the caught value itself?
+priv fn yields_error(node: std.json.Value, flow: ErrorFlow) -> bool fails { Failure } {
+    let kind = flow_kind(node)?
+    if kind == "ref" {
+        return flow.names.contains(flow_name(node)) && (node.get("path") ?? fail unsupported()).len() == 0
+    }
+    let first: u64 = match kind {
+        "||" | "??" | "attempt" => 0,
+        "&&" | "?:" | "let" => 1,
+        _ => return false,
+    }
+    let items = node.get("items") ?? fail unsupported()
+    for i in first..items.len() {
+        if yields_error(items.at(i) ?? fail unsupported(),flow)? { return true }
+    }
+    false
+}
+
+// sink 0 needs JSON, 1 accepts a tagged value and 2 stringifies its operand.
+priv fn trace_node(node: std.json.Value, mut flow: ErrorFlow, sink: u64) fails { Failure } {
+    let kind = flow_kind(node)?
+    if kind == "literal" { return }
+    if kind == "ref" {
+        if !flow.names.contains(flow_name(node)) { return }
+        let path = node.get("path") ?? fail unsupported()
+        if path.len() == 0 {
+            if sink == 0 { fail unsupported() }
+            flow.whole = true
+            return
+        }
+        let key = (path.at(0) ?? fail unsupported()).as_str() ?? fail unsupported()
+        // The tag holds just a name and message. Inherited members and the
+        // stack exist on the guest object.
+        let missing: Vec<str> = ["stack","cause","toString","toLocaleString","valueOf","hasOwnProperty",
+            "isPrototypeOf","propertyIsEnumerable","__defineGetter__","__defineSetter__",
+            "__lookupGetter__","__lookupSetter__"]
+        if missing.contains(key) { fail unsupported() }
+        if key != "message" && key != "name" { flow.fresh = true }
+        return
+    }
+    let items = node.get("items") ?? .Null
+    let name = flow_name(node)
+    if kind == "let" {
+        if yields_error(items.at(0) ?? fail unsupported(),flow)? { let _ = flow.names.insert(name.clone()) }
+    }
+    if kind == "attempt" && name != "" { let _ = flow.names.insert(name.clone()) }
+    let reads: Vec<str> = ["!","typeof","nullish","template","throw","instanceof","+","-","*","/","%","**",
+        "<",">","<=",">=","==","!=","===","!=="]
+    let passes: Vec<str> = ["&&","||","??","?:","let","attempt"]
+    let links = node.get("links") ?? .Null
+    let method = links.at(0) ?? .Null
+    let shows = kind == "chain" && row_text(method,"op") == "call" && row_text(method,"key") == "toString"
+    let reader = reads.contains(kind) || kind == "builtin" && (name == "String" || name == "Boolean")
+    for i in 0..items.len() {
+        let next: u64 = if reader || shows && i == 0 { 1 }
+            else if i == 0 && (kind == "&&" || kind == "?:" || kind == "let") { 1 }
+            else if passes.contains(kind) { sink }
+            else if kind == "object" && sink == 2 { 2 }
+            else { 0 }
+        trace_node(items.at(i) ?? fail unsupported(),mut flow,next)?
+    }
+    if node is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            if keys.get(i) != "items" { trace_any(node.get(keys.get(i)) ?? fail unsupported(),mut flow)? }
+        }
+    }
+}
+
+// Any position this file does not know needs JSON.
+priv fn trace_any(value: std.json.Value, mut flow: ErrorFlow) fails { Failure } {
+    if value.is_array() {
+        for i in 0..value.len() { trace_any(value.at(i) ?? fail unsupported(),mut flow)? }
+        return
+    }
+    if !value.is_object() { return }
+    if value.get_view("kind").is_some() {
+        trace_node(value,mut flow,0)?
+        return
+    }
+    if value is .Object { keys, .. } {
+        for i in 0..keys.len() { trace_any(value.get(keys.get(i)) ?? fail unsupported(),mut flow)? }
+    }
+}
+
+priv fn trace_row(row: std.json.Value, mut flow: ErrorFlow) fails { Failure } {
+    let op = row_text(row,"op")
+    let bind = row_text(row,"bind")
+    if op == "try" {
+        if bind != "" { let _ = flow.names.insert(move bind) }
+        return
+    }
+    let returned = (row.get("ret") ?? .Null) == std.json.Value.Bool(true)
+    let sink: u64 = match op {
+        "log" => 2,
+        "phase" | "throw" | "branch" | "while" | "pattern" | "increment" | "constIncrement" => 1,
+        "value" => if returned { 0 } else { 1 },
+        _ => 0,
+    }
+    if sink == 0 {
+        trace_any(row,mut flow)?
+        return
+    }
+    let args = row.get("args") ?? .Null
+    for i in 0..args.len() {
+        let node = args.at(i) ?? fail unsupported()
+        if op == "value" && bind != "" && yields_error(node,flow)? { let _ = flow.names.insert(bind.clone()) }
+        trace_node(node,mut flow,sink)?
+    }
+}
+
+priv fn trace_errors(mut p: Syntax, mut body: Vec<str>) fails { Failure } {
+    if !p.declared.contains(":catches") { return }
+    let rows: Vec<std.json.Value> = []
+    for raw in body { rows.push(std.json.Value.parse(raw) ?? fail unsupported()) }
+    let flow = ErrorFlow { names:Set.new(), whole:false, fresh:false }
+    // A loop can read a local above the assignment that stores an error.
+    loop {
+        let known = flow.names.len()
+        for row in rows { trace_row(row,mut flow)? }
+        if flow.names.len() == known { break }
+    }
+    if flow.fresh || flow.whole { fresh_only(mut p) }
+    if !flow.whole { return }
+    // Handlers of earlier programs keep storing a plain name and message.
+    for i in 0..rows.len() {
+        if row_text(rows[i],"op") != "try" { continue }
+        let raw = body[i].clone()
+        body[i] = "${raw[0..raw.len()-1]},\"whole\":true}"
+    }
+}

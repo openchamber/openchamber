@@ -1,4 +1,6 @@
+import { MachineIcon } from '@/components/icon/MachineIcon';
 import React from 'react';
+import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -7,7 +9,6 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { UpdateDialog } from '@/components/ui/UpdateDialog';
 import { DesktopHostSwitcherDialog } from '@/components/desktop/DesktopHostSwitcher';
-import { Icon } from '@/components/icon/Icon';
 import { useKeybinds } from '@/hooks/useKeybind';
 import { isDesktopLocalOriginActive, isDesktopShell, type UpdateInfo } from '@/lib/desktop';
 import { desktopHostsGet, redactSensitiveUrl } from '@/lib/desktopHosts';
@@ -18,11 +19,11 @@ import {
   withLocalDesktopHost,
 } from '@/lib/desktopCurrentHost';
 import { useI18n } from '@/lib/i18n';
-import { runtimeFetch } from '@/lib/runtime-fetch';
 import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { formatShortcutForDisplay, getEffectiveShortcutCombo } from '@/lib/shortcuts';
+import { getUpdateCheckErrorMessage } from '@/lib/updateCheckError';
 import { useUIStore } from '@/stores/useUIStore';
-import { parseUpdateCheckResponse } from '@/stores/useUpdateStore';
+import { checkConnectedServerForUpdates } from '@/stores/useUpdateStore';
 
 type Props = {
   className?: string;
@@ -77,31 +78,18 @@ function DesktopInstanceMenuContent({ className }: Props): React.ReactNode {
   }, [refreshCurrentInstanceLabel]);
 
   const checkRemoteInstanceUpdate = React.useCallback(async () => {
-    if (currentInstanceIsLocal) {
-      setRemoteUpdateInfo(null);
-      setRemoteUpdateError(null);
-      return;
-    }
-
     setRemoteUpdateChecking(true);
     setRemoteUpdateError(null);
     try {
       const params = new URLSearchParams({ appType: 'web', instanceMode: 'remote', reportUsage: 'false' });
-      const response = await runtimeFetch(`/api/openchamber/update-check?${params.toString()}`, {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-      });
-      if (!response.ok) {
-        throw new Error(`Server responded with ${response.status}`);
-      }
-      setRemoteUpdateInfo(parseUpdateCheckResponse(await response.json()));
+      setRemoteUpdateInfo(await checkConnectedServerForUpdates(params));
     } catch (error) {
       setRemoteUpdateInfo(null);
-      setRemoteUpdateError(error instanceof Error ? error.message : t('header.services.remoteUpdate.error'));
+      setRemoteUpdateError(error instanceof Error ? getUpdateCheckErrorMessage(error) : t('header.services.remoteUpdate.error'));
     } finally {
       setRemoteUpdateChecking(false);
     }
-  }, [currentInstanceIsLocal, t]);
+  }, [t]);
 
   React.useEffect(() => {
     setRemoteUpdateInfo(null);
@@ -143,14 +131,6 @@ function DesktopInstanceMenuContent({ className }: Props): React.ReactNode {
     };
   }, [checkRemoteInstanceUpdate, currentInstanceIsLocal, currentInstanceLabel]);
 
-  const openRemoteInstanceUpdate = React.useCallback(() => {
-    if (remoteUpdateInfo?.available) {
-      setRemoteUpdateDialogOpen(true);
-      return;
-    }
-    void checkRemoteInstanceUpdate();
-  }, [checkRemoteInstanceUpdate, remoteUpdateInfo?.available]);
-
   const handleOpenChange = React.useCallback((next: boolean) => {
     setOpen(next);
     if (next) {
@@ -173,6 +153,7 @@ function DesktopInstanceMenuContent({ className }: Props): React.ReactNode {
   });
 
   const toggleShortcut = formatShortcutForDisplay(getEffectiveShortcutCombo('toggle_services_menu', shortcutOverrides));
+  const shownLabel = currentInstanceIsLocal ? t('desktopHostSwitcher.instance.local') : currentInstanceLabel;
 
   return (
     <>
@@ -182,18 +163,18 @@ function DesktopInstanceMenuContent({ className }: Props): React.ReactNode {
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
-                aria-label={t('header.services.openWithCurrent', { current: currentInstanceLabel })}
+                aria-label={t('header.services.openWithCurrent', { current: shownLabel })}
                 className={className}
               >
-                <Icon name="server" className="h-4 w-4 shrink-0" />
-                <span className="truncate typography-ui-label">{currentInstanceLabel}</span>
+                <MachineIcon nodeId={null} className="h-4 w-4 shrink-0" />
+                <span className="truncate typography-ui-label">{shownLabel}</span>
               </button>
             </DropdownMenuTrigger>
           </TooltipTrigger>
           <TooltipContent side="top" sideOffset={4}>
             <p>
               {t('header.services.tooltip.currentInstance', {
-                current: currentInstanceLabel,
+                current: shownLabel,
                 toggle: toggleShortcut,
               })}
             </p>
@@ -202,7 +183,7 @@ function DesktopInstanceMenuContent({ className }: Props): React.ReactNode {
         <DropdownMenuContent
           side="top"
           align="end"
-          className="w-[min(27rem,calc(100vw-2rem))] max-h-[75vh] overflow-y-auto p-0"
+          className="w-[min(23rem,calc(100vw-2rem))] max-h-[min(75vh,var(--available-height))] overflow-y-auto p-0"
         >
           {!currentInstanceIsLocal ? (
             <div className="border-b border-[var(--interactive-border)] px-4 py-2.5">
@@ -218,13 +199,9 @@ function DesktopInstanceMenuContent({ className }: Props): React.ReactNode {
                   </div>
                 </div>
                 {remoteUpdateInfo?.available ? (
-                  <button
-                    type="button"
-                    className="shrink-0 rounded-md bg-[var(--primary-base)] px-3 py-1.5 typography-ui-label font-medium text-[var(--primary-foreground)] hover:opacity-90"
-                    onClick={openRemoteInstanceUpdate}
-                  >
+                  <Button type="button" size="sm" onClick={() => setRemoteUpdateDialogOpen(true)}>
                     {t('header.services.remoteUpdate.actions.open')}
-                  </button>
+                  </Button>
                 ) : null}
               </div>
             </div>

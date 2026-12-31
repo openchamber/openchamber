@@ -1,0 +1,36 @@
+namespace core
+
+pub fn account_profile_change(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_is(c.env, c.get(c.arg(0), "origin")?, "import")? { return c.boolean(false) }
+    let keys = c.get(c.arg(0), "changedKeys")?
+    for i in 0..core.napi.js_len(c.env, keys)?.to_u64() {
+        let key = core.napi.js_at(c.env, keys, i.to_u32())?
+        let parts = c.method(key, "split", [c.string("@")?])?
+        let syncable = c.call(c.arg(1), c.undefined(), [core.napi.js_at(c.env, parts, 0)?])?
+        if core.napi.js_truthy(c.env, syncable)? { return c.boolean(true) }
+    }
+    c.boolean(false)
+}
+
+pub fn account_profile_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_is(c.env, c.get(c.arg(0), "key")?, "preferences")? {
+        return tree_result(c, "rejected", "The profile has a single item")?
+    }
+    if account_missing(c, c.arg(1))? { return c.undefined() }
+    let status = c.get(c.arg(1), "result")?
+    if core.napi.js_is(c.env, status, "applied")? { return knowledge_applied(c, c.get(c.arg(1), "revision")?)? }
+    if core.napi.js_is(c.env, status, "rejected")? { return tree_result(c, "rejected", "This version cannot read a profile value")? }
+    tree_result(c, "changed", "")?
+}
+
+pub fn account_snippet_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, c.arg(1))? || !core.napi.js_is(c.env, c.get(c.arg(0), "scope")?, "global")? {
+        return tree_result(c, "rejected", "Invalid snippet key")?
+    }
+    if account_missing(c, c.arg(2))? { return c.undefined() }
+    if core.napi.js_is(c.env, c.arg(2), "duplicate")? {
+        return tree_result(c, "deferred", "A second local snippet uses this filename")?
+    }
+    if core.napi.js_truthy(c.env, c.arg(3))? { return tree_result(c, "changed", "")? }
+    knowledge_applied(c, c.arg(4))?
+}

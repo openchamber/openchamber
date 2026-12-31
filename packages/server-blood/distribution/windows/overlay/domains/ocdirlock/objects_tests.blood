@@ -1,0 +1,130 @@
+namespace ocdirlock
+
+test "only normalized absolute paths below the root are accepted" {
+    assert below_root("/a/b")
+    for path in ["", "/", "a/b", "/a/", "/a//b", "/a/../b", "/a\0b"] { assert !below_root(path) }
+}
+
+test "descend refuses a link anywhere in the path" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("ocdirlock") catch {
+            std.sys.IoError { .. } => { assert false; return }
+        }
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        assert shell(root, "mkdir -p real/child; ln -s real link; : > file")
+        let dir = descend("$root/real/child") catch { _ => { assert false; return } }
+        dir.close_quiet()
+        for name in ["link", "link/child", "file", "missing"] {
+            let opened = descend("$root/$name") catch { std.os.Errno { .. } => continue }
+            opened.close_quiet()
+            assert false
+        }
+    }
+}
+
+test "a private object needs the exact mode and the process owner" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("ocdirlock") catch {
+            std.sys.IoError { .. } => { assert false; return }
+        }
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        assert shell(root, "mkdir good short sticky open; chmod 700 good; chmod 500 short; chmod 1700 sticky; chmod 755 open")
+        for (path, expected) in [("$root/good", true), ("$root/short", false), ("$root/sticky", false), ("$root/open", false)] {
+            let dir = descend(path) catch { _ => { assert false; return } }
+            defer dir.close_quiet()
+            let st = dir.borrow().fstat() catch { _ => { assert false; return } }
+            assert exclusive_mode(dir.borrow(), st, 0o700) == expected
+        }
+        // /usr is not writable by others, so only its owner can refuse it.
+        let system = descend("/usr") catch { _ => { assert false; return } }
+        defer system.close_quiet()
+        let st = system.borrow().fstat() catch { _ => { assert false; return } }
+        assert (std.sys.stat_mode(st) & 0o022) == 0
+        assert !owned(system.borrow(), st, 0o022)
+    }
+}
+
+test "rename replaces the target in another pinned directory" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("ocdirlock") catch {
+            std.sys.IoError { .. } => { assert false; return }
+        }
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        assert shell(root, "mkdir a b; printf new > a/x; printf old > b/y")
+        let a = descend("$root/a") catch { _ => { assert false; return } }
+        defer a.close_quiet()
+        let b = descend("$root/b") catch { _ => { assert false; return } }
+        defer b.close_quiet()
+        assert shell(root, "mv b moved; mkdir b")
+        assert (try rename_at(a, "x", b, "y")).is_ok()
+        assert shell(root, "grep -qx new moved/y; test ! -e a/x; test ! -e b/y")
+        assert (try rename_at(a, "x", b, "y")).is_err()
+    }
+}
+
+test "a walk names every component after the root" {
+    assert parts("C:/a b/c", 3) == ["a b", "c"]
+    assert parts("C:/", 3).is_empty()
+    if std.os.target() is .Windows { return }
+    assert top("/a/b") == "/" && top("a").is_empty() && top("C:/a").is_empty()
+    assert names("/a//b/") == ["a", "b"] && names("/").is_empty()
+}
+
+test "lookups pass a search-only directory and still refuse links" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("ocdirlock") catch {
+            std.sys.IoError { .. } => { assert false; return }
+        }
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        assert shell(root, "mkdir -p locked/child; ln -s locked link; : > file; chmod 111 locked")
+        for path in ["/", "$root", "$root/locked/child"] {
+            let dir = reach(path) catch { std.os.Errno { .. } => { assert false; return } }
+            assert (try dir.fstatat(".", 0)).is_ok()
+            dir.close_quiet()
+        }
+        for name in ["link", "link/child", "file", "missing"] {
+            let opened = reach("$root/$name") catch { std.os.Errno { .. } => continue }
+            opened.close_quiet()
+            assert false
+        }
+        assert shell(root, "chmod 700 locked")
+    }
+}
+
+// Uses no shell, so it also runs on Windows.
+test "a created directory is private and is never replaced" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("ocdirlock") catch {
+            std.sys.IoError { .. } => { assert false; return }
+        }
+        defer tmp.close_quiet()
+        let root = admitted(tmp.path())
+        let parent = reach(root) catch { std.os.Errno { .. } => { assert false; return } }
+        defer parent.close_quiet()
+        assert (try make_private(parent, "mine")).is_ok()
+        let code: i32 = 0
+        make_private(parent, "mine") catch { std.os.Errno { code: found } => { code = found } }
+        assert code == std.os.EEXIST
+        let dir = descend("$root/mine") catch { std.os.Errno { .. } => { assert false; return } }
+        defer dir.close_quiet()
+        let st = dir.borrow().fstat() catch { std.os.Errno { .. } => { assert false; return } }
+        assert exclusive_mode(dir.borrow(), st, 0o700)
+    }
+}
+
+test "levels name every folder below the root" {
+    if std.os.target() is .Windows {
+        assert levels("C:/a/b") == ["C:/a", "C:/a/b"] && levels("C:/").is_empty() && levels("/a").is_empty()
+        assert normalized("C:/a/../b/") == "C:/b" && normalized("C:/") == "C:/"
+        for path in ["", "a", "/a", "//srv/share", "C:\\a", "\\\\srv\\share"] { assert normalized(path).is_empty() }
+        return
+    }
+    assert levels("/a//b/") == ["/a", "/a/b"] && levels("/").is_empty()
+    assert levels("/a/../b") == ["/a", "/a/..", "/a/../b"]
+    assert normalized("/a/../b/") == "/b" && normalized("a/./b") == "a/b" && normalized("/") == "/"
+}

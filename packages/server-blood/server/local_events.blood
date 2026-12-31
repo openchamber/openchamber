@@ -1,0 +1,124 @@
+namespace server
+
+// Only the immutable local owner bearer can obtain this request ticket.
+// The binding and profile can disappear while a stream is still open.
+priv fn local_events_current(config:Access) -> bool
+    needs { LaunchImage, ochandoff.Channel, std.sys.Fs, std.os.Libc } {
+    config.image.api.is_empty() && !config.image.dev_sync && config.supervised.is_some() && !config.token.is_empty() &&
+        ochandoff.has_managed_host() && ochandoff.has_binding() && LaunchImage.check(0) == 1 && valid_profile(config)
+}
+
+priv fn open_local_events(pages:std.sync.Shared<std.sync.Mutex<Pages>>,meta:http.RequestMeta,req:http.Request)
+    -> http.Outcome needs { std.sys.Random, std.sys.Clock } {
+    let args = parameters(req) ?? return .Reply(problem(400,"Invalid query"))
+    let interval:u64 = 25000
+    for (name,value) in args {
+        if name == "heartbeat" { interval = std.num.clamp(std.num.parse_u64(value.trim()) ?? 25000,15000,30000) }
+    }
+    // browser=1 never registers a browser driver on the managed owner.
+    let id = std.enc.hex_str(std.sys.Random.bytes(16) ?? return .Abort)
+    let ready = "{\"type\":\"openchamber:event-stream-ready\",\"properties\":{\"connectionId\":\"$id\",\"connectedAt\":${machine_time()}}}"
+    let ns = interval * 1000000
+    pages.with_mutex { mut p =>
+        p.local_events.insert(meta.request_id,LocalEvents {
+            due:std.sys.Clock.now() + ns,interval:ns,pending:"data: $ready\n\n"
+        })
+    }
+    .Pull { head:http.ResponseHead.sse(),flight:http.FlightId.new(meta.request_id) }
+}
+
+priv fn queue_local_notice(mut streams:Map<u64,LocalEvents>,frame:str) {
+    let ids:Vec<u64> = []
+    for id in streams.keys_view() { ids.push(id) }
+    for id in ids {
+        let .Some(stream) = streams.remove(id) else { continue }
+        // Abort a slow consumer. Ready on reconnect triggers a fresh read.
+        if stream.pending.len() + frame.len() + 8 > 32768 { continue }
+        stream.pending.push("data: $frame\n\n")
+        streams.insert(id,move stream)
+    }
+}
+
+priv fn local_frame(mut streams:Map<u64,LocalEvents>,id:u64,now:u64,wall:() -> u64) -> Option<str> {
+    let .Some(current) = streams.get_view(id) else { return .None }
+    if current.pending.is_empty() && now < current.due { return .Some("") }
+    let .Some(stream) = streams.remove(id) else { return .None }
+    let data = std.mem.replace(mut stream.pending,"")
+    if now >= stream.due {
+        data.push("data: {\"type\":\"openchamber:heartbeat\",\"properties\":{\"timestamp\":${wall()}}}\n\n")
+        stream.due = now + stream.interval
+    }
+    streams.insert(id,move stream)
+    .Some(move data)
+}
+
+priv fn managed_settings_save(req:http.Request,meta:http.RequestMeta,config:Access,
+    pages:std.sync.Shared<std.sync.Mutex<Pages>>,choice:Selection,project_live:() -> bool,current:() -> bool)
+    -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna } {
+    let reader = settings_reader(config)
+    let reply = checked_settings(req,config,reader,true,choice,false,project_live)
+    let _ = reader.into_inner()
+    managed_local_reply(req,meta,config,pages,move reply,current())
+}
+
+priv fn managed_local_reply(req:http.Request,meta:http.RequestMeta,config:Access,
+    pages:std.sync.Shared<std.sync.Mutex<Pages>>,move reply:http.Response,current:bool)
+    -> http.Response needs { std.sys.Clock } {
+    if !current || !call_live(pages,meta) { return project_context_receipt(meta.route_id,reply) ?? problem(503,"Server stopping") }
+    if LOCAL_EVENTS && config.image.api.is_empty() && !config.image.dev_sync &&
+        (reply.status == 200 && (meta.route_id == 851 || meta.route_id == 55) || reply.status == 204 && meta.route_id == 1653) {
+        if local_notice(req,reply) is .Some(frame) {
+            pages.with_mutex { mut p => queue_local_notice(mut p.local_events,frame) }
+        }
+    }
+    move reply
+}
+
+priv fn local_notice(req:http.Request,reply:http.Response) -> Option<str> {
+    if req.route_id == 55 {
+        return local_draft_notice(reply.body.as_bytes())
+    }
+    let raw = std.text.from_utf8_slice(req.body_bytes()) ?? return .None
+    local_settings_notice(raw,parameters(req) ?? [])
+}
+
+priv fn local_draft_notice(bytes:[u8]) -> Option<str> {
+    let draft = std.json.Cursor.new(bytes).field("draft") ?? return .None
+    let stamp = draft.field("updatedAt") ?? return .None
+    let at = stamp.as_u64() ?? return .None
+    .Some("{\"type\":\"openchamber:session-drafts-changed\",\"properties\":{\"updatedAt\":$at}}")
+}
+
+priv fn local_settings_notice(raw:str,args:Vec<(str,str)>) -> Option<str> {
+    let update:Map<str,std.json.Value> = std.json.decode(raw) ?? return .None
+    let source = "settings"
+    let keys:Vec<str> = []
+    for key in update.keys_view() {
+        // Web reports a removal as a project change and never names the intents.
+        if key == "projectAdditions" || key == "projectRemovals" || key == "removedProjectIds" { continue }
+        if occomposer.profile_key(key) { source = "preferences" }
+        keys.push(key.clone())
+    }
+    if !keys.contains("projects") {
+        for name in ["projectRemovals","removedProjectIds"] {
+            if update.get_view(name) is .Some(value) && value.len() > 0 && !keys.contains("projects") { keys.push("projects") }
+        }
+    }
+    if keys.is_empty() { return .None }
+    let client = local_event_client(args)
+    .Some("{\"type\":\"openchamber:settings-changed\",\"properties\":{\"source\":\"$source\",\"changedKeys\":${std.json.encode(keys)}$client}}")
+}
+
+priv fn local_event_client(args:Vec<(str,str)>) -> str {
+    let client = ""
+    for (name,value) in args {
+        if name != "client" { continue }
+        if !client.is_empty() || value.is_empty() || value.len() > 64 { return "" }
+        for i in 0..value.len() {
+            let c = value.byte(i)
+            if !(c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 45) { return "" }
+        }
+        client = ",\"client\":${std.json.encode(value)}"
+    }
+    client
+}

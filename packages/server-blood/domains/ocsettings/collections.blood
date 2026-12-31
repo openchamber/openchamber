@@ -1,0 +1,221 @@
+namespace ocsettings
+
+priv fn record_key(key: str) -> bool {
+    match key {
+        "draftStarters" | "skillCatalogs" | "selectionQuickReplies" | "sidebarPinLists" | "sidebarSections"
+        | "shortcutOverrides" | "lastUsedEfforts" | "recentEfforts" | "customProviderIcons" | "customProviderLogos"
+        | "usageSelectedModels" | "usageCollapsedFamilies" | "usageExpandedFamilies" | "usageModelGroups" => true,
+        _ => false,
+    }
+}
+
+priv fn records(key: str, input: std.json.Value) -> Option<std.json.Value> {
+    match key {
+        "draftStarters" | "skillCatalogs" | "selectionQuickReplies" | "sidebarPinLists" | "sidebarSections" => {
+            if !input.is_array() { return .None }
+            let items = Vec.new<std.json.Value>()
+            let seen = Set.new<str>()
+            for i in 0..input.len() {
+                let .Some(entry) = input.at_view(i) else { continue }
+                let item = std.json.object()
+                let id = trim(text(entry, "id"))
+                let name = trim(text(entry, "name"))
+                match key {
+                    "draftStarters" => {
+                        let kind = text(entry, "type")
+                        if name.is_empty() || (kind != "skill" && kind != "command") || !seen.insert("$kind:$name") { continue }
+                        item.push("type", .Str(kind))
+                        item.push("name", .Str(name))
+                    },
+                    "skillCatalogs" => {
+                        let label = trim(text(entry, "label"))
+                        let source = trim(text(entry, "source"))
+                        if id.is_empty() || label.is_empty() || source.is_empty() || !seen.insert(id.clone()) { continue }
+                        item.push("id", .Str(id))
+                        item.push("label", .Str(label))
+                        item.push("source", .Str(source))
+                        let subpath = text(entry, "subpath")
+                        let git = trim(text(entry, "gitIdentityId"))
+                        if !subpath.is_empty() { item.push("subpath", .Str(subpath)) }
+                        if !git.is_empty() { item.push("gitIdentityId", .Str(git)) }
+                    },
+                    "selectionQuickReplies" => {
+                        if items.len() >= 5 { break }
+                        let icon = text(entry, "icon")
+                        let .Some(prompt) = field(entry, "prompt").as_str() else { continue }
+                        if !fits(prompt, 1000) || !"thumb-up question-mark check lightbulb book-open bug fire search sparkling".split(" ").contains(icon) { continue }
+                        item.push("icon", .Str(icon))
+                        item.push("prompt", .Str(prompt))
+                    },
+                    _ => {
+                        if id.is_empty() || !fits(id, 64) || seen.contains(id) { continue }
+                        if key == "sidebarSections" {
+                            if items.len() >= 29 { break }
+                            let builtin = "pages chats pinned work projects".split(" ").contains(id)
+                            let kind = text(entry, "kind")
+                            if kind == "custom" && !builtin && !name.is_empty() {
+                                item.push("name", .Str(shorten(name, 60)))
+                                item.push("grouping", .Str(if text(entry, "grouping") == "project" { "project" } else { "time" }))
+                                item.push("filter", sidebar_filter(field(entry, "filter"), true))
+                                item.push("claims", .Bool(field(entry, "claims").as_bool() ?? false))
+                                item.push("hideWhenEmpty", .Bool(field(entry, "hideWhenEmpty").as_bool() ?? true))
+                            } else if kind != "builtin" || !builtin { continue }
+                            item.push("kind", .Str(kind))
+                        } else {
+                            if items.len() >= 24 { break }
+                            if id == "pinned" || name.is_empty() { continue }
+                            item.push("name", .Str(shorten(name, 60)))
+                        }
+                        let _ = seen.insert(id.clone())
+                        item.push("id", .Str(id))
+                    },
+                }
+                items.push(item.finish())
+            }
+            if key == "selectionQuickReplies" && input.len() > 0 && items.is_empty() { return .None }
+            .Some(.List { items: items.items })
+        },
+        _ => dictionary(key, input),
+    }
+}
+
+priv fn sidebar_filter(input: std.json.Value, nested: bool) -> std.json.Value {
+    let result = std.json.object()
+    for key in ["states", "work", "pins", "kinds", "links", "projectIds", "folders", "text"] {
+        let .Some(values) = input.get_view(key) else { continue }
+        let allowed = match key {
+            "states" => "running needs-answer waiting-on-you unread failed looks-done",
+            "work" => "in-work done",
+            "kinds" => "session lead worktree space run scheduled",
+            "links" => "pr issue tracker plan goal",
+            _ => "",
+        }
+        let entries = unique_strings(values, false, Options {})
+        if key == "text" && values.is_str() { entries.push(values.as_str() ?? "") }
+        let clean: Vec<str> = []
+        for raw in entries {
+            let s = trim(raw)
+            if s.is_empty() { continue }
+            if !allowed.is_empty() && !allowed.split(" ").contains(raw) { continue }
+            if key == "text" {
+                if clean.len() == 12 { break }
+                s = shorten(s, 100)
+            } else if !fits(s, if key == "projectIds" { 4096 } else { 64 }) { continue }
+            if !clean.contains(s) { clean.push(s) }
+        }
+        result.push(key, list_value(clean))
+    }
+    if input.get_view("activity").is_some() {
+        let s = text(input, "activity")
+        result.push("activity", .Str(if "today two-days week stalled".split(" ").contains(s) { s } else { "any" }))
+    }
+    if nested && field(input, "exclude").is_object() { result.push("exclude", sidebar_filter(field(input, "exclude"), false)) }
+    result.finish()
+}
+
+priv fn dictionary(key: str, input: std.json.Value) -> Option<std.json.Value> {
+    if !input.is_object() { return .None }
+    let clean = Map.new<str, std.json.Value>()
+    let valid_empty = input.len() == 0 || key == "shortcutOverrides" || key.starts_with("customProvider")
+    let count: u64 = 0
+    for raw in keys_of(input) {
+        count += 1
+        let id = if key.starts_with("usage") { raw.clone() } else { trim(raw) }
+        if id == "__proto__" || (id.is_empty() && !key.starts_with("usage")) { continue }
+        let value = field(input, raw)
+        let s = trim(value.as_str() ?? "")
+        match key {
+            "shortcutOverrides" => {
+                if !s.is_empty() { clean.insert(shorten(id, 128), .Str(shorten(s, 128))) }
+            },
+            "lastUsedEfforts" => {
+                if clean.len() >= 512 { break }
+                if !clean.contains(id) && (value.is_null() || !s.is_empty()) {
+                    clean.insert(id, if value.is_null() { .Null } else { .Str(s) })
+                }
+            },
+            "customProviderIcons" | "customProviderLogos" => {
+                if count > 256 { break }
+                if !fits(id, 128) { continue }
+                if key == "customProviderIcons" {
+                    if "server cloud database terminal code ai".split(" ").contains(value.as_str() ?? "") { clean.insert(id, .Str(s)) }
+                } else {
+                    let mime = text(value, "mime")
+                    let stamp = version(value, "updatedAt")
+                    if stamp == 0 || !"image/png image/jpeg image/webp image/svg+xml".split(" ").contains(mime) { continue }
+                    let logo = std.json.object()
+                    logo.push("mime", .Str(mime))
+                    logo.push("updatedAt", std.json.Value.from_u64(stamp))
+                    clean.insert(id, logo.finish())
+                }
+            },
+            "usageModelGroups" => {
+                if value.is_null() { return .None }
+                let config = usage_groups(value)
+                if config.len() > 0 { clean.insert(id, config) }
+                else if value.is_object() {
+                    if value.len() == 0 { valid_empty = true }
+                    for k in ["customGroups", "modelAssignments", "renamedGroups"] {
+                        let part = field(value, k)
+                        if (part.is_object() || part.is_array()) && part.len() == 0 { valid_empty = true }
+                    }
+                }
+            },
+            _ => {
+                if !value.is_array() || clean.contains(id) { continue }
+                let recent = key == "recentEfforts"
+                if recent && clean.len() >= 128 { break }
+                let list: Vec<str> = []
+                for i in 0..value.len() {
+                    let .Some(entry) = value.at_view(i) else { continue }
+                    let v = entry.as_str() ?? ""
+                    if recent {
+                        v = trim(v)
+                        if list.len() == 5 { break }
+                        if list.contains(v) { continue }
+                    }
+                    if !v.is_empty() { list.push(v) }
+                }
+                if !list.is_empty() { clean.insert(id, list_value(list)) }
+                else if !recent && value.len() == 0 { valid_empty = true }
+            },
+        }
+    }
+    if clean.len() == 0 && !valid_empty { return .None }
+    .Some(object(clean))
+}
+
+priv fn usage_groups(value: std.json.Value) -> std.json.Value {
+    let result = std.json.object()
+    for key in ["renamedGroups", "modelAssignments"] {
+        let entries = field(value, key)
+        let pairs = Map.new<str, std.json.Value>()
+        for id in keys_of(entries) {
+            if field(entries, id).as_str() is .Some(s) {
+                pairs.insert(id.clone(), .Str(if key == "renamedGroups" { shorten(s, 128) } else { s }))
+            }
+        }
+        if pairs.len() > 0 { result.push(key, object(pairs)) }
+    }
+    let groups = field(value, "customGroups")
+    let items = Vec.new<std.json.Value>()
+    for i in 0..groups.len() {
+        let .Some(g) = groups.at_view(i) else { continue }
+        if !field(g, "label").is_str() || !field(g, "id").is_str() { continue }
+        let item = std.json.object()
+        item.push("label", .Str(shorten(text(g, "label"), 128)))
+        item.push("id", .Str(shorten(text(g, "id"), 64)))
+        let order = field(g, "order")
+        item.push("order", if order.is_number() { order } else { std.json.Value.from_u64(0) })
+        let names = field(g, "models")
+        let list: Vec<str> = []
+        for j in 0..names.len() {
+            if list.len() >= 500 { break }
+            if (names.at(j) ?? .Null).as_str() is .Some(s) { list.push(s) }
+        }
+        item.push("models", list_value(list))
+        items.push(item.finish())
+    }
+    if !items.is_empty() { result.push("customGroups", .List { items: items.items }) }
+    result.finish()
+}

@@ -1,0 +1,731 @@
+namespace server
+
+// A dev server of a paired machine, opened by a browser on this computer or
+// by a client's own tunnel. Every connection is a socket to the machine's
+// /api/dev-tunnel, which dials only ports its own discovery offers.
+priv const NODE_PREVIEW: u32 = 2120
+priv const NODE_PREVIEW_IDLE: u64 = 60000000000
+priv const NODE_PREVIEW_WAIT: u64 = 15000000000
+priv const NODE_PREVIEW_GRACE: u64 = 30000000000
+priv const NODE_PREVIEW_CHECK: u64 = 250000000
+priv const NODE_PREVIEW_LINKS: u64 = 128
+priv const NODE_PREVIEW_HELD: u64 = 1000000
+
+priv struct NodePreviewPort {
+    id: str,
+    binding: str,
+    port: u16,
+    fd: i32,
+    local: i32,
+    serial: u64,
+    live: u64 = 0,
+    until: u64,
+}
+
+// One connection waiting for the machine. Serial 0 has no listener behind it.
+priv struct NodePreviewCall {
+    id: str,
+    binding: str,
+    port: u16,
+    fd: i32,
+    serial: u64 = 0,
+}
+
+// A request taken from the reactor, because only its socket names the peer.
+priv struct NodePreviewAsk {
+    fd: i32,
+    length: u64,
+    deadline: u64,
+    input: std.bytes.Bytes,
+}
+
+priv struct NodePreviews {
+    running: bool = false,
+    // The server listens beyond this computer, so Host alone proves nothing.
+    network: bool = false,
+    wake: i32 = -1,
+    serial: u64 = 0,
+    ports: Vec<NodePreviewPort> = [],
+    calls: Vec<NodePreviewCall> = [],
+    asks: Vec<NodePreviewAsk> = [],
+    lengths: Map<u64,u64> = Map.new(),
+}
+
+priv fn node_preview_wake(p: NodePreviews) needs { PreviewIO } {
+    if p.wake >= 0 { let _ = PreviewIO.send(p.wake,b"1") }
+}
+
+// The machine a folder names: /nodes/<id> or anything under it.
+priv fn node_preview_id(folder: str) -> Option<str> {
+    if folder.len() < 19 || folder.len() > 4096 || !folder.starts_with("/nodes/") || !folder.is_char_boundary(19) ||
+        !ph_hex(folder[7..19],12) || (folder.len() > 19 && folder.byte(19) != 47) { return .None }
+    .Some(folder[7..19].clone())
+}
+
+priv fn node_preview_away(req: http.Request) -> bool {
+    (req.route_id == 831 || req.route_id == 832) && request_folder(req).starts_with("/nodes/")
+}
+
+// ---- Who may ask ----
+
+priv fn node_preview_forwarded(fields: http.ClientHeaders) -> bool {
+    for h in fields.entries() {
+        let name = std.text.ascii_lower_str(h.name)
+        if name == "forwarded" || name == "x-real-ip" || name == "cf-connecting-ip" || name == "true-client-ip" ||
+            name.starts_with("x-forwarded-") || name.starts_with("x-openchamber-relay") ||
+            name == "x-openchamber-embedded-network" { return true }
+    }
+    false
+}
+
+// localhost, [::1] or an address literal in 127.0.0.0/8. A name such as
+// 127.evil.example is none of these.
+priv fn node_preview_host(host: str) -> bool {
+    let name = std.text.ascii_lower_str(host)
+    if name == "[::1]" || name.starts_with("[::1]:") { return true }
+    let parts = name.split(":")
+    if parts.len() > 2 { return false }
+    if parts[0] == "localhost" { return true }
+    if !parts[0].starts_with("127.") { return false }
+    http.parse_ip(parts[0]) is Option.Some { value: http.Ip.V4 { .. } }
+}
+
+priv fn node_preview_elsewhere() -> http.Response needs { std.sys.Fs } {
+    let body = squad_fields([("error",.Str("A machine's dev server opens in a browser tab only on the computer this OpenChamber runs on")),
+        ("code",.Str("preview_not_local")),("hub",.Str(server_label()))])
+    json(403,body.encode())
+}
+
+priv fn node_preview_admit(req: http.Request, config: Access, fields: http.ClientHeaders, valid: bool) -> http.ExchangeHeadVerdict
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
+        return .Reply(problem(404,"Not found"))
+    }
+    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+        return .Reply(problem(400,"Ambiguous credentials"))
+    }
+    if hub(req,config).is_some() {
+        return .Reply(if req.route_id == NODE_PREVIEW { node_preview_elsewhere() } else { transit() })
+    }
+    if !valid { return .Reply(problem(401,"Authentication required")) }
+    if machine_action_guard(req,config) is .Some(answer) { return .Reply(answer) }
+    if req.route_id != NODE_PREVIEW { return .Proceed }
+    if node_preview_forwarded(fields) || !node_preview_host(fields.get("host") ?? "") { return .Reply(node_preview_elsewhere()) }
+    if !session_project_json(req) { return .Reply(problem(415,"Expected application/json")) }
+    .Proceed
+}
+
+// The folder only selects the machine. A tunnel also names its port and may
+// carry the short-lived key of a browser socket.
+priv fn node_preview_scope(req: http.Request, fields: http.ClientHeaders) -> bool {
+    let folder = request_folder(req)
+    if node_preview_id(folder).is_none() { return false }
+    let marker = fields.get("x-opencode-directory-encoding")
+    if marker.is_some() && marker != .Some("uri") { return false }
+    if fields.get("x-opencode-directory") is .Some(header) {
+        if !(marker.is_none() && header == folder) && header != ocproxy.encode_directory(folder,false) { return false }
+    } else if marker.is_some() { return false }
+    for (name,value) in parameters(req) ?? return false {
+        if name == "directory" || name == "location[directory]" {
+            if value != folder { return false }
+        } else if req.route_id != 832 || name != "port" { return false }
+    }
+    true
+}
+
+// A paired computer may list this machine's own dev servers and tunnel to them.
+priv fn node_preview_paired(req: http.Request, config: Access) -> bool
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if (req.route_id != 831 && req.route_id != 832) || req.header("cookie").is_some() || req.header("origin").is_some() ||
+        node_preview_away(req) { return false }
+    let peer = hub(req,config) ?? return false
+    peer.guard(std.text.from_utf8_slice(req.path()) ?? return false,[config.root.clone()]) ?? return false
+    true
+}
+
+// ---- Opening ----
+
+// The machine's binding, or why it cannot be asked now.
+priv fn node_preview_target(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> Result<str,http.Response>
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } {
+    let missing = node_failure(404,"node_not_found","There is no such machine")
+    let book = machine_book(config) ?? return .Err(missing)
+    let binding = machine_binding(book,id) ?? return .Err(missing)
+    let away = pages.with_mutex { mut p =>
+        let .Some(sample) = p.machine_live.samples.get_view(binding) else { return false }
+        !(sample.seen.reach is .Online)
+    }
+    if away { return .Err(node_failure(503,"node_unreachable","The machine cannot be reached right now")) }
+    .Ok(binding)
+}
+
+priv fn node_preview_listen(mut p: NodePreviews, id: str, binding: str, port: u16, now: u64) -> i32 needs { PreviewIO } {
+    if !p.running { return -1 }
+    for entry in mut p.ports {
+        if entry.id != id || entry.port != port || entry.binding != binding { continue }
+        if entry.live == 0 { entry.until = now + NODE_PREVIEW_IDLE }
+        return entry.local
+    }
+    if p.ports.len() >= 64 { return -1 }
+    let fd = PreviewIO.listen()
+    if fd < 0 { return -1 }
+    let local = PreviewIO.port(fd)
+    if local <= 0 { PreviewIO.close(fd); return -1 }
+    p.serial += 1
+    p.ports.push(NodePreviewPort { id:id.clone(),binding:binding.clone(),port,fd,local,serial:p.serial,until:now + NODE_PREVIEW_IDLE })
+    node_preview_wake(p)
+    local
+}
+
+priv fn node_preview_open(body: [u8], config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { PreviewIO, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let bad = node_failure(400,"invalid_request","Name a folder of a machine and a port")
+    let doc = std.json.Value.parse_bytes(body) ?? return bad
+    if !doc.is_object() || !answer_unique(doc) { return bad }
+    let id = node_preview_id(field_text(doc,"directory")) ?? return bad
+    let port = (doc.get("port") ?? .Null).as_u64() ?? return bad
+    if port == 0 || port > 65535 { return bad }
+    match node_preview_target(config,pages,id) {
+        .Err(answer) => answer,
+        .Ok(binding) => {
+            let local = pages.with_mutex { mut p => node_preview_listen(mut p.node_previews,id,binding,port.to_u16(),std.sys.Clock.now()) }
+            if local <= 0 { return node_failure(503,"preview_unavailable","A preview address could not be opened") }
+            json(200,"{\"url\":\"http://openchamber-preview.localhost:$local\"}")
+        }
+    }
+}
+
+priv fn node_preview_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { PreviewIO, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !call_live(pages,meta) { return problem(401,"Authentication required") }
+    if machine_action_guard(req,config) is .Some(answer) { return answer }
+    node_preview_open(req.body_bytes(),config,pages)
+}
+
+// The machine's own list, with its folders under the machine's key.
+priv fn node_preview_servers(req: http.Request, config: Access) -> http.Response
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    if machine_action_guard(req,config) is .Some(answer) { return answer }
+    let id = node_preview_id(request_folder(req)) ?? return transit()
+    let away = node_failure(503,"node_unreachable","The machine cannot be reached right now")
+    let book = machine_book(config) ?? return node_failure(404,"node_not_found","There is no such machine")
+    if machine_binding(book,id).is_none() { return node_failure(404,"node_not_found","There is no such machine") }
+    let peer = verified_machine(config,id) ?? return away
+    if !machine_current(config,book) || (peer.port != 0 && !machine_answers(peer.port,peer.server_id)) { return away }
+    let reply = machine_deliver(config,peer.port,peer.relay,peer.server_id,peer.token,"/api/dev-servers",.None,false,false,"",15000) ?? return away
+    if !machine_current(config,book) { return away }
+    if reply.status < 200 || (reply.status >= 300 && reply.status < 400) || reply.status > 599 {
+        return node_failure(502,"node_redirected","The machine sent an unusable answer.")
+    }
+    if reply.status != 200 { return json(reply.status.to_u16(),reply.data.encode()) }
+    json(200,node_preview_rows(id,reply.data).encode())
+}
+
+priv fn node_preview_rows(id: str, doc: std.json.Value) -> std.json.Value {
+    let rows = doc.get_view("servers") ?? return doc.clone()
+    if !rows.is_array() { return doc.clone() }
+    let items: Vec<std.json.Value> = []
+    for i in 0..rows.len() { items.push(node_keyed(id,rows.at(i) ?? .Null,"directory")) }
+    fork_replace(doc,"servers",.List { items:items.items })
+}
+
+// A client's tunnel gets a private pair instead of a listener, so nothing
+// else on this computer can reach the port it asked for.
+priv fn node_preview_tunnel(req: http.Request, port: u16, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Result<i32,http.Response>
+    needs { PreviewIO, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if machine_action_guard(req,config) is .Some(answer) { return .Err(answer) }
+    let id = node_preview_id(request_folder(req)) ?? return .Err(transit())
+    match node_preview_target(config,pages,id) {
+        .Err(answer) => .Err(answer),
+        .Ok(binding) => {
+            let ends = PreviewIO.pair()
+            if ends < 0 { return .Err(problem(503,"Too many tunnel connections")) }
+            let near = (ends >> 32).to_i32()
+            let far = (ends & 0xffffffff).to_i32()
+            if !pages.with_mutex({ mut p =>
+                if !p.node_previews.running || p.node_previews.calls.len() >= 64 { return false }
+                p.node_previews.calls.push(NodePreviewCall { id,binding,port,fd:far })
+                node_preview_wake(p.node_previews)
+                true
+            }) {
+                PreviewIO.close(near)
+                PreviewIO.close(far)
+                return .Err(problem(503,"Too many tunnel connections"))
+            }
+            .Ok(near)
+        }
+    }
+}
+
+// ---- A server that listens beyond this computer ----
+
+// The reactor does not say who connected. Take the socket and ask it.
+priv fn node_preview_intercept(meta: http.RequestMeta, req: http.Request, config: Access, session: std.sync.Mutex<BrowserSession>,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Intercept
+    needs { AccountGate, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, SpaceIO, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !pages.with_mutex({ mut p => p.node_previews.network }) { return .Pass }
+    if pages.with_mutex({ mut p => p.admission.closed }) { return .Reply(problem(503,"Server stopping")) }
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    let fields = request_headers(req) ?? return .Reply(problem(400,"Invalid headers"))
+    let verdict = session.with { mut current =>
+        if local(fields,config,req.route_id,path) {
+            if config.web_session && fields.get("cookie").is_some() && !restore_browser(fields,config,mut current,false) {
+                return http.ExchangeHeadVerdict.Reply(problem(401,"Authentication required"))
+            }
+            restore_device(fields,config,mut current)
+        }
+        admission(req,config,current)
+    }
+    match move verdict {
+        .Proceed => (),
+        .Reply(answer) => return .Reply(move answer),
+        _ => return .Reply(problem(500,"Unexpected verdict")),
+    }
+    if req.head.chunked { return .Reply(problem(411,"Content-Length required")) }
+    if req.head.content_length > 8192 { return .Reply(problem(413,"Request too large")) }
+    let length = req.head.content_length
+    pages.with_mutex { mut p =>
+        if p.node_previews.lengths.len() >= 64 { p.node_previews.lengths.clear() }
+        p.node_previews.lengths.insert(meta.request_id,length)
+    }
+    .Take
+}
+
+priv fn node_preview_attach(meta: http.RequestMeta, move detached: http.DetachedConn, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { PreviewIO, std.sys.Clock } {
+    let (_,fd,input): (http.ConnId,i32,std.bytes.Bytes) = detached.into_raw()
+    let deadline = std.sys.Clock.now() + 5000000000
+    if !pages.with_mutex({ mut p =>
+        let length = p.node_previews.lengths.remove(meta.request_id) ?? return false
+        if !p.node_previews.running || p.node_previews.asks.len() >= 64 { return false }
+        p.node_previews.asks.push(NodePreviewAsk { fd,length,deadline,input:input.clone() })
+        node_preview_wake(p.node_previews)
+        true
+    }) { PreviewIO.close(fd) }
+}
+
+priv struct NodePreviewReply {
+    fd: i32,
+    deadline: u64,
+    wire: PreviewWire,
+    done: bool = false,
+}
+
+priv fn node_preview_answer(ask: NodePreviewAsk, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u64) -> NodePreviewReply
+    needs { PreviewIO, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let answer = if PreviewIO.near(ask.fd) != 1 { node_preview_elsewhere() }
+        else { node_preview_open(ask.input.view_range(0,ask.length),config,pages) }
+    let reply = NodePreviewReply { fd:ask.fd,deadline:now + 5000000000,wire:PreviewWire { port:0,fd:ask.fd,connected:true } }
+    http.write_response(mut reply.wire.out,answer,http.date_header(std.sys.Clock.wall()),true,.Full)
+    reply
+}
+
+// ---- One connection to the machine ----
+
+priv enum NodeStage { Name, Upgrade, Open, Refuse, End }
+
+priv struct NodeLink {
+    call: NodePreviewCall,
+    stage: NodeStage,
+    // Loopback ports that may lead to the machine, tried in the saved order.
+    routes: Vec<u16>,
+    server: str,
+    token: str,
+    wire: PreviewWire = PreviewWire { port:0 },
+    ws: http.WsClient = http.WsClient.closed(),
+    input: std.bytes.Bytes = std.bytes.Bytes.new(),
+    tx: std.bytes.Bytes = std.bytes.Bytes.new(),
+    sent: u64 = 0,
+    shut: bool = false,
+    deadline: u64,
+}
+
+priv struct NodeName {
+    ready: bool = false,
+    server: str = "",
+    closing: bool = false,
+}
+
+// The answer to /health, or None when it can no longer become one.
+priv fn node_preview_name(input: std.bytes.Bytes) -> Option<NodeName> {
+    let bytes = input.view_of()
+    let end: u64 = 0
+    while end + 3 < bytes.len() && !(bytes[end] == 13 && bytes[end+1] == 10 && bytes[end+2] == 13 && bytes[end+3] == 10) { end += 1 }
+    if end + 3 >= bytes.len() { return if bytes.len() > 16384 { .None } else { .Some(NodeName {}) } }
+    let head = std.text.from_utf8_slice(bytes[0..end]) ?? return .None
+    let lines = head.split("\r\n")
+    if !lines[0].starts_with("HTTP/1.1 200") { return .None }
+    let length: Option<u64> = .None
+    let closing = false
+    for line in lines {
+        let at = line.find(":") ?? continue
+        let value = line[at+1..line.len()].trim()
+        match std.text.ascii_lower_str(line[0..at].clone()) {
+            "content-length" => length = .Some(std.num.parse_u64(value) ?? return .None),
+            "connection" => closing = value.eq_ignore_ascii_case("close"),
+            "transfer-encoding" => return .None,
+            _ => (),
+        }
+    }
+    let size = length ?? return .None
+    if size > 65536 { return .None }
+    if bytes.len() < end + 4 + size { return .Some(NodeName {}) }
+    let doc = std.json.Value.parse_bytes(bytes[end+4..end+4+size]) ?? return .None
+    if !answer_unique(doc) { return .None }
+    .Some(NodeName { ready:true,server:field_text(doc,"serverId"),closing })
+}
+
+priv fn node_preview_page(request: [u8], message: str) -> str {
+    let text = std.text.from_utf8_lossy(request)
+    let line = text.split("\r\n")[0].split(" ")
+    if line.len() != 3 || !line[2].starts_with("HTTP/1.") || line[0].is_empty() { return "" }
+    "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${message.len()}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n$message"
+}
+
+priv fn node_link_dial(mut l: NodeLink) -> bool needs { PreviewIO } {
+    PreviewIO.close(l.wire.fd)
+    l.input.clear()
+    if l.routes.is_empty() { l.wire = PreviewWire { port:0 }; return false }
+    let port = l.routes[0]
+    l.wire = PreviewWire { port,fd:PreviewIO.dial(port,0) }
+    if l.wire.fd < 0 { return node_link_next(mut l) }
+    if l.stage is .Name { l.wire.out.push_str("GET /health HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nAccept: application/json\r\n\r\n") }
+    true
+}
+
+priv fn node_link_next(mut l: NodeLink) -> bool needs { PreviewIO } {
+    if l.routes.is_empty() { return false }
+    l.routes = l.routes.slice(1,l.routes.len())
+    l.stage = .Name
+    node_link_dial(mut l)
+}
+
+priv fn node_link_ask(mut l: NodeLink) -> bool needs { std.sys.Random } {
+    let r = std.sys.Random.bytes(16) ?? return false
+    let nonce: [u8; 16] = [r[0],r[1],r[2],r[3],r[4],r[5],r[6],r[7],r[8],r[9],r[10],r[11],r[12],r[13],r[14],r[15]]
+    let fields: Vec<(str,str)> = [("Authorization","Bearer ${l.token}")]
+    let limits = http.WsClientConfig { max_frame_bytes:8388608,max_message_bytes:8388608 }
+    l.ws = http.WsClient.connect_into("127.0.0.1:${l.wire.port}","/api/dev-tunnel?port=${l.call.port}",nonce,fields,.None,limits,mut l.wire.out) ?? return false
+    l.stage = .Upgrade
+    true
+}
+
+priv fn node_link_mask() -> Option<[u8; 4]> needs { std.sys.Random } {
+    let r = std.sys.Random.bytes(4) ?? return .None
+    .Some([r[0],r[1],r[2],r[3]])
+}
+
+// The machine is done. Deliver what it sent, then close towards the browser.
+priv fn node_link_end(mut l: NodeLink, now: u64) needs { PreviewIO } {
+    PreviewIO.close(l.wire.fd)
+    l.wire = PreviewWire { port:0 }
+    l.stage = .End
+    l.deadline = now + NODE_PREVIEW_GRACE
+}
+
+priv fn node_link_flush(mut l: NodeLink) -> bool needs { PreviewIO } {
+    if l.sent == l.tx.len() { return true }
+    let n = PreviewIO.send(l.call.fd,l.tx.view_range(l.sent,l.tx.len()))
+    if n < 0 { return false }
+    l.sent += n.to_u64()
+    if l.sent == l.tx.len() { l.tx.clear(); l.sent = 0 }
+    true
+}
+
+// False when the machine closed or broke the socket.
+priv fn node_link_receive(mut l: NodeLink, data: [u8]) -> bool needs { std.sys.Random } {
+    let events: Vec<http.WsEvent> = []
+    let read = try l.ws.receive(data,mut events)
+    let sound = read.is_ok()
+    for event in events {
+        match event {
+            .Opened { .. } => l.stage = .Open,
+            .Message(.Binary(bytes)) => l.tx.push_bytes(bytes),
+            .Message(.Text(text)) => l.tx.push_str(text),
+            .Closed(_) => sound = false,
+            _ => (),
+        }
+    }
+    while sound && l.ws.has_pending_reply() {
+        let mask = node_link_mask() ?? return false
+        if !l.ws.encode_next_reply(mask) { break }
+        l.wire.out.push_bytes(l.ws.tx_view())
+        let size = l.ws.tx_view().len()
+        l.ws.consume_tx(size)
+    }
+    sound
+}
+
+// False ends the connection at once.
+priv fn node_link_step(mut l: NodeLink, now: u64, mut buf: std.bytes.Bytes) -> bool needs { PreviewIO, std.sys.Random } {
+    if !(l.stage is .Open) && now >= l.deadline { return false }
+    if l.stage is .Refuse {
+        let n = PreviewIO.recv(l.call.fd,mut buf.slice_mut(0,65536))
+        if n == 0 { return true }
+        if n < 0 { return false }
+        l.tx.push_str(node_preview_page(buf.view_range(0,n.to_u64()),"This computer reaches the machine only through the relay. A preview needs a direct or SSH connection to it."))
+        node_link_end(mut l,now)
+    }
+    if l.stage is .Name || l.stage is .Upgrade {
+        if !l.wire.connected {
+            let state = PreviewIO.ready(l.wire.fd)
+            if state == 0 { return true }
+            if state < 0 { return node_link_next(mut l) }
+            l.wire.connected = true
+        }
+        if !preview_write(mut l.wire) { return node_link_next(mut l) }
+        let n = PreviewIO.recv(l.wire.fd,mut buf.slice_mut(0,65536))
+        if n == 0 { return true }
+        if l.stage is .Upgrade {
+            // The machine refused the port or the token. Nothing to show for it.
+            if n < 0 { return false }
+            if !node_link_receive(mut l,buf.view_range(0,n.to_u64())) {
+                // A short answer can arrive together with the upgrade and the close.
+                if !(l.stage is .Open) { return false }
+                node_link_end(mut l,now)
+            }
+        } else {
+            if n < 0 { return node_link_next(mut l) }
+            l.input.push_bytes(buf.view_range(0,n.to_u64()))
+            let name = node_preview_name(l.input) ?? return node_link_next(mut l)
+            if !name.ready { return true }
+            // Another server may have taken this port since the machine was paired.
+            if name.server != l.server { return node_link_next(mut l) }
+            l.input.clear()
+            // A machine that closes after an answer gets its token on a new connection.
+            if name.closing {
+                l.stage = .Upgrade
+                if !node_link_dial(mut l) { return false }
+            }
+            if !node_link_ask(mut l) { return false }
+        }
+        return true
+    }
+    if l.stage is .Open {
+        for _ in 0..4 {
+            if l.wire.out.len() >= NODE_PREVIEW_HELD { break }
+            let n = PreviewIO.recv(l.call.fd,mut buf.slice_mut(0,65536))
+            if n < 0 { return false }
+            if n == 0 { break }
+            let mask = node_link_mask() ?? return false
+            http.ws_encode_frame_into(mut l.wire.out,true,2,buf.view_range(0,n.to_u64()),.Some(mask))
+        }
+        let open = preview_write(mut l.wire)
+        for _ in 0..16 {
+            if !open || l.tx.len() >= NODE_PREVIEW_HELD { break }
+            let n = PreviewIO.recv(l.wire.fd,mut buf.slice_mut(0,65536))
+            if n == 0 { break }
+            open = n > 0 && node_link_receive(mut l,buf.view_range(0,n.to_u64()))
+        }
+        if !open { node_link_end(mut l,now) }
+    }
+    if !node_link_flush(mut l) { return false }
+    if l.stage is .End && l.tx.is_empty() {
+        if !l.shut { PreviewIO.finish(l.call.fd); l.shut = true }
+        return PreviewIO.recv(l.call.fd,mut buf.slice_mut(0,65536)) >= 0
+    }
+    true
+}
+
+priv fn node_poll_row(mut rows: std.bytes.Bytes, fd: i32, read: bool, write: bool) {
+    // A descriptor without interest would still report a hang-up on every turn.
+    let wanted: u16 = (if read { 1 } else { 0 }) | (if write { 4 } else { 0 })
+    rows.push_u32_le(if fd < 0 || wanted == 0 { 0xffffffff } else { fd.to_u32() })
+    rows.push_u16_le(wanted)
+    rows.push_u16_le(0)
+}
+
+priv fn node_link_poll(mut rows: std.bytes.Bytes, l: NodeLink) {
+    let open = l.stage is .Open
+    let waiting = l.stage is .Name || l.stage is .Upgrade
+    node_poll_row(mut rows,l.call.fd,(open && l.wire.out.len() < NODE_PREVIEW_HELD) || l.stage is .Refuse || l.shut,!l.tx.is_empty())
+    if waiting || open {
+        node_poll_row(mut rows,l.wire.fd,l.wire.connected && l.tx.len() < NODE_PREVIEW_HELD,!l.wire.connected || !l.wire.out.is_empty())
+    }
+}
+
+// ---- The lane ----
+
+priv struct NodeRoutes {
+    ports: Vec<u16>,
+    relay: bool,
+    until: u64,
+}
+
+priv fn node_preview_routes(config: Access, row: std.json.Value) -> NodeRoutes needs { DesktopChannel, std.sys.Clock } {
+    let found = NodeRoutes { ports:[],relay:false,until:0 }
+    let routes = row.get("routes") ?? .Null
+    for i in 0..routes.len() {
+        let route = routes.at_view(i) ?? continue
+        if (route.get("headers") ?? .Null).len() != 0 { continue }
+        let kind = field_text(route,"kind")
+        if kind == "relay" { found.relay = true; continue }
+        let url = if kind == "direct" { field_text(route,"url") } else if kind == "forward" && config.embedded_forward {
+            let host = field_text(route,"hostId")
+            if host.trim().is_empty() || host.len() > 200 { continue }
+            let port = (embedded_call("forward",host) ?? continue).as_u64() ?? continue
+            "http://127.0.0.1:$port"
+        } else { continue }
+        found.ports.push(machine_port(url,config) ?? continue)
+    }
+    // A forward of the desktop can move. Its port is checked by name anyway.
+    found.until = std.sys.Clock.now() + 5000000000
+    found
+}
+
+priv fn node_preview_link(call: NodePreviewCall, config: Access, book: MachineBook, mut known: Map<str,NodeRoutes>, now: u64) -> Option<NodeLink>
+    needs { DesktopChannel, PreviewIO, std.sys.Clock } {
+    if machine_binding(book,call.id) != .Some(call.binding.clone()) { return .None }
+    let row = machine_named(book.rows,call.id)?
+    if known.get_view(call.binding) is .None || (known.get_view(call.binding)?.until <= now) {
+        known.insert(call.binding.clone(),node_preview_routes(config,row))
+    }
+    let routes = known.get_view(call.binding)?
+    let stage = if routes.ports.is_empty() && routes.relay { NodeStage.Refuse } else { NodeStage.Name }
+    let link = NodeLink { call:call.clone(),stage,routes:routes.ports.clone(),server:field_text(row,"serverId"),
+        token:field_text(book.credentials.get(call.id) ?? .Null,"token"),deadline:now + NODE_PREVIEW_WAIT }
+    if link.stage is .Name && !node_link_dial(mut link) { return .None }
+    .Some(link)
+}
+
+priv fn node_preview_leave(mut p: NodePreviews, serial: u64, now: u64) {
+    if serial == 0 { return }
+    for entry in mut p.ports {
+        if entry.serial != serial || entry.live == 0 { continue }
+        entry.live -= 1
+        if entry.live == 0 { entry.until = now + NODE_PREVIEW_IDLE }
+    }
+}
+
+// Accepts what waits and closes listeners nobody used for a minute.
+priv fn node_preview_accept(mut p: NodePreviews, room: u64, now: u64) -> Vec<NodePreviewCall> needs { PreviewIO } {
+    let calls = std.mem.take(mut p.calls)
+    let kept: Vec<NodePreviewPort> = []
+    for entry in mut p.ports {
+        while calls.len() < room {
+            let fd = PreviewIO.accept(entry.fd)
+            if fd < 0 { break }
+            entry.live += 1
+            calls.push(NodePreviewCall { id:entry.id.clone(),binding:entry.binding.clone(),port:entry.port,fd,serial:entry.serial })
+        }
+        if entry.live == 0 && now >= entry.until { PreviewIO.close(entry.fd) } else { kept.push(entry.clone()) }
+    }
+    p.ports = kept
+    calls
+}
+
+// Closes the listeners of machines that were removed, paired anew or blocked.
+priv fn node_preview_sweep(mut p: NodePreviews, live: Set<str>) needs { PreviewIO } {
+    let kept: Vec<NodePreviewPort> = []
+    for entry in p.ports {
+        if live.contains(entry.binding) { kept.push(entry.clone()) } else { PreviewIO.close(entry.fd) }
+    }
+    p.ports = kept
+}
+
+priv fn node_preview_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>)
+    needs { DesktopChannel, PreviewIO, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let ends = PreviewIO.pair()
+    if ends < 0 { return }
+    let bell = (ends >> 32).to_i32()
+    let wake = (ends & 0xffffffff).to_i32()
+    pages.with_mutex { mut p => p.node_previews.wake = wake; p.node_previews.running = true }
+    let links: Vec<NodeLink> = []
+    let asks: Vec<NodePreviewAsk> = []
+    let replies: Vec<NodePreviewReply> = []
+    let known = Map.new<str,NodeRoutes>()
+    let buf = std.bytes.Bytes.zeroed(65536)
+    let check: u64 = 0
+    while !queue.with_mutex({ mut q => q.stopped }) {
+        let now = std.sys.Clock.now()
+        let room = NODE_PREVIEW_LINKS - std.num.min(links.len(),NODE_PREVIEW_LINKS)
+        let (calls,fresh,bindings) = pages.with_mutex { mut p =>
+            let calls = node_preview_accept(mut p.node_previews,room,now)
+            let bindings: Vec<(str,str)> = []
+            for entry in p.node_previews.ports { bindings.push((entry.id.clone(),entry.binding.clone())) }
+            (calls,std.mem.take(mut p.node_previews.asks),bindings)
+        }
+        while !fresh.is_empty() { asks.push(fresh.pop() ?? break) }
+        for link in links { bindings.push((link.call.id.clone(),link.call.binding.clone())) }
+        if !calls.is_empty() || (now >= check && !bindings.is_empty()) {
+            check = now + NODE_PREVIEW_CHECK
+            // None when the policy turned machines off.
+            let book = machine_book(config)
+            let live = Set.new<str>()
+            if book is .Some(current) {
+                for (id,binding) in bindings { if machine_binding(current,id) == .Some(binding.clone()) { let _ = live.insert(binding.clone()) } }
+            }
+            let kept: Vec<NodeLink> = []
+            while !links.is_empty() {
+                let link = links.pop() ?? break
+                if live.contains(link.call.binding) { kept.push(link) } else { node_preview_drop(link,pages,now) }
+            }
+            links = kept
+            pages.with_mutex { mut p => node_preview_sweep(mut p.node_previews,live) }
+            for call in calls {
+                let link: Option<NodeLink> = if book is .Some(current) { node_preview_link(call,config,current,mut known,now) } else { .None }
+                if move link is .Some(ready) { links.push(move ready) } else {
+                    PreviewIO.close(call.fd)
+                    pages.with_mutex { mut p => node_preview_leave(mut p.node_previews,call.serial,now) }
+                }
+            }
+        }
+        let next: Vec<NodeLink> = []
+        while !links.is_empty() {
+            let link = links.pop() ?? break
+            if node_link_step(mut link,now,mut buf) { next.push(link) } else { node_preview_drop(link,pages,now) }
+        }
+        links = next
+        let waiting: Vec<NodePreviewAsk> = []
+        while !asks.is_empty() {
+            let ask = asks.pop() ?? break
+            if ask.input.len() < ask.length {
+                let n = PreviewIO.recv(ask.fd,mut buf.slice_mut(0,65536))
+                if n > 0 { ask.input.push_bytes(buf.view_range(0,n.to_u64())) }
+                if n < 0 || now >= ask.deadline { PreviewIO.close(ask.fd); continue }
+            }
+            if ask.input.len() < ask.length { waiting.push(ask) } else { replies.push(node_preview_answer(ask,config,pages,now)) }
+        }
+        asks = waiting
+        let unsent: Vec<NodePreviewReply> = []
+        while !replies.is_empty() {
+            let reply = replies.pop() ?? break
+            let sound = now < reply.deadline && preview_write(mut reply.wire)
+            if sound && reply.wire.out.is_empty() {
+                if !reply.done { PreviewIO.finish(reply.fd); reply.done = true }
+                sound = PreviewIO.recv(reply.fd,mut buf.slice_mut(0,65536)) >= 0
+            }
+            if sound { unsent.push(reply) } else { PreviewIO.close(reply.fd) }
+        }
+        replies = unsent
+        let rows = std.bytes.Bytes.new()
+        node_poll_row(mut rows,bell,true,false)
+        let full = links.len() >= NODE_PREVIEW_LINKS
+        pages.with_mutex { mut p => for entry in p.node_previews.ports { node_poll_row(mut rows,entry.fd,!full,false) } }
+        for link in links { node_link_poll(mut rows,link) }
+        for ask in asks { node_poll_row(mut rows,ask.fd,true,false) }
+        for reply in replies { node_poll_row(mut rows,reply.fd,reply.done,!reply.wire.out.is_empty()) }
+        let size = rows.len()
+        if PreviewIO.poll(mut rows.slice_mut(0,size),250) < 0 { std.sys.Clock.sleep(std.time.Duration { ns:10000000 }) }
+        while PreviewIO.recv(bell,mut buf.slice_mut(0,65536)) > 0 {}
+    }
+    let left = pages.with_mutex { mut p =>
+        p.node_previews.running = false
+        p.node_previews.wake = -1
+        std.mem.replace(mut p.node_previews,NodePreviews {})
+    }
+    for entry in left.ports { PreviewIO.close(entry.fd) }
+    for call in left.calls { PreviewIO.close(call.fd) }
+    for ask in left.asks { PreviewIO.close(ask.fd) }
+    for link in links { PreviewIO.close(link.wire.fd); PreviewIO.close(link.call.fd) }
+    for ask in asks { PreviewIO.close(ask.fd) }
+    for reply in replies { PreviewIO.close(reply.fd) }
+    PreviewIO.close(wake)
+    PreviewIO.close(bell)
+}
+
+priv fn node_preview_drop(link: NodeLink, pages: std.sync.Shared<std.sync.Mutex<Pages>>, now: u64) needs { PreviewIO } {
+    PreviewIO.close(link.wire.fd)
+    PreviewIO.close(link.call.fd)
+    pages.with_mutex { mut p => node_preview_leave(mut p.node_previews,link.call.serial,now) }
+}

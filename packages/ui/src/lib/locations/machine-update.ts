@@ -32,12 +32,11 @@ type MachineUpdateOutcome =
   | { kind: 'failed'; run: Extract<MachineUpdateRun, { phase: 'failed' }>; machine: Machine | null };
 
 type State = {
-  runtime: string;
   checks: Readonly<Record<string, { result: MachineUpdateCheck; at: number }>>;
   runs: Readonly<Record<string, MachineUpdateRun>>;
 };
 
-export const useMachineUpdateStore = create<State>(() => ({ runtime: getRuntimeKey(), checks: {}, runs: {} }));
+export const useMachineUpdateStore = create<State>(() => ({ checks: {}, runs: {} }));
 
 type MachineUpdateConfirm = { name: string; busy: number; start: () => void };
 export const useMachineUpdateConfirm = create<{ pending: MachineUpdateConfirm | null }>(() => ({ pending: null }));
@@ -48,7 +47,7 @@ subscribeRuntimeEndpointChanged(() => {
   runtimeChange.controller.abort();
   runtimeChange.controller = new AbortController();
   useMachineUpdateConfirm.setState({ pending: null });
-  useMachineUpdateStore.setState({ runtime: getRuntimeKey(), checks: {}, runs: {} });
+  useMachineUpdateStore.setState({ checks: {}, runs: {} });
 });
 
 const checksInFlight = new Map<string, Promise<void>>();

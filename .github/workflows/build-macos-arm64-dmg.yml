@@ -17,7 +17,19 @@ on:
         default: ""
 
 jobs:
+  desktop-direct:
+    uses: ./.github/workflows/build-desktop-direct.yml
+    with:
+      ref: ${{ inputs.ref || github.ref }}
+      mac: true
+      intel: false
+    secrets:
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
   build-macos-dmg-arm64-electron:
+    needs: desktop-direct
     name: Build Electron DMG (arm64, ${{ inputs.macos_version }})
     runs-on: ${{ inputs.macos_version }}
     steps:
@@ -51,6 +63,15 @@ jobs:
           restore-keys: |
             opencode-server-${{ runner.os }}-arm64-
 
+      - name: Restore native desktop distribution
+        if: vars.OPENCHAMBER_DESKTOP_RUNTIME == 'blood' || hashFiles('packages/web/package.json') == ''
+        uses: ./.github/actions/restore-desktop-direct
+        env:
+          OC_MAC_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        with:
+          arch: arm64
+          receipt: ${{ needs.desktop-direct.outputs.darwin_arm64 }}
+
       - name: Install Apple Certificate
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -81,13 +102,17 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           ELECTRON_BUILDER_ARCH: arm64
         run: |
-          bun run build:web-assets
-          bun run prepare:opencode-server
-          bun run verify:opencode-server
-          bun run build:notifier
-          bun run bundle:main
-          bun run rebuild:native
-          ./node_modules/.bin/electron-builder --mac --arm64 --publish=never
+          if [[ -n "${OPENCHAMBER_DESKTOP_BLOOD_ROOT:-}" ]]; then
+            bun run package:blood
+          else
+            bun run build:web-assets
+            bun run prepare:opencode-server
+            bun run verify:opencode-server
+            bun run build:notifier
+            bun run bundle:main
+            bun run rebuild:native
+            ./node_modules/.bin/electron-builder --mac --arm64 --publish=never
+          fi
           bun run verify:opencode-server:packaged
 
       - name: Prepare DMG artifact

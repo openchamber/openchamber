@@ -1,0 +1,91 @@
+namespace ocpasskey
+
+test "scope and password checks precede storage" {
+    provide { Native, ocuisecret.Native, std.os.Libc, std.sys.Host } {
+        let r = Runtime.new("", "")
+        let c = Context { scope: .Direct, session: .Anonymous, origin: "http://localhost", now_ms: 0 }
+        assert(r.apply_checked(c, .Status, "").body == "{\"enabled\":false,\"hasPasskeys\":false,\"passkeyCount\":0,\"rpID\":null}")
+        assert(r.apply_checked(c, .Authenticate, "").status == 400)
+        assert(recover("", ""))
+        assert(r.apply_checked(c, .List, "").body == "{\"passkeys\":[]}")
+        assert(r.apply_checked(c, .Register(""), "password").status == 401)
+        assert(r.apply_checked(c, .Clear, "password").status == 401)
+        c.scope = .Locked
+        assert(r.apply_checked(c, .Status, "").body.contains("\"tunnelLocked\":true"))
+        assert(r.apply_checked(c, .Verify(.Null), "password").status == 403)
+        assert(r.apply_checked(c, .Register(""), "password").status == 403)
+        assert(r.apply_checked(c, .Clear, "password").status == 403)
+    }
+}
+
+priv fn fixture() needs { Native, ocuisecret.Native, std.sys.Random, std.os.Libc, std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.json.Bad, Error } {
+    let tmp = std.r#test.TempDir.with_prefix("ocpasskey")?
+    defer tmp.close_quiet()
+    let r = Runtime.new(tmp.path(), "")
+    let c = Context { scope: .Direct, session: .Anonymous, origin: "http://localhost:3000", now_ms: 1 }
+    let first = status_readonly(tmp.path(), "test", c)
+    if first.status != 200 || first.body != status_reply("localhost", 0).body ||
+        std.sys.Fs.exists(std.path.join(tmp.path(), "jwt-secret"))? || std.sys.Fs.exists(std.path.join(tmp.path(), FILE))? {
+        fail .Invalid
+    }
+    if r.apply_checked(c, .Register(""), "test").status != 401 { fail .Invalid }
+    c.session = .Account
+    if r.apply_checked(c, .Confirm(.Null), "test").status != 403 { fail .Invalid }
+    c.session = .Local
+    let begin = r.apply_checked(c, .Register("test"), "test")
+    let payload: std.json.Value = std.json.decode(begin.body)?
+    if !begin.body.contains("\"userVerification\":\"required\"") || text(payload, "requestId").len() != 22 { fail .Invalid }
+    if !r.apply_checked(c, .Confirm(payload.clone()), "test").body.contains("could not be verified") { fail .Invalid }
+    if !r.apply_checked(c, .Confirm(payload), "test").body.contains("expired") { fail .Invalid }
+    let second: std.json.Value = std.json.decode(r.apply_checked(c, .Register(""), "test").body)?
+    c.now_ms += 300000
+    if !r.apply_checked(c, .Confirm(second), "test").body.contains("expired") { fail .Invalid }
+    if r.apply_checked(c, .Revoke(""), "test").status != 400 || r.apply_checked(c, .Rename("missing", ""), "test").status != 404 { fail .Invalid }
+    if r.apply_checked(c, .Clear, "test").action != .Cleared(0) { fail .Invalid }
+    let path = std.path.join(tmp.path(), FILE)
+    std.sys.write_text(path, "{")?
+    if r.apply_checked(c, .Status, "test").status != 503 || (std.sys.Fs.read_text(path) ?? "") != "{" { fail .Invalid }
+    let orphan = std.r#test.TempDir.with_prefix("ocpasskey")?
+    defer orphan.close_quiet()
+    std.sys.write_text(std.path.join(orphan.path(), FILE), "{}")?
+    if status_readonly(orphan.path(), "test", c).status != 503 ||
+        std.sys.Fs.exists(std.path.join(orphan.path(), "jwt-secret"))? { fail .Invalid }
+}
+
+// An archive holds the lock of the profile itself while OpenCode answers.
+priv fn beside_archive() needs { Native, ocuisecret.Native, std.sys.Random, std.os.Libc, std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.os.Errno, ocuisecret.Error, Error } {
+    let tmp = std.r#test.TempDir.with_prefix("ocpasskey")?
+    defer tmp.close_quiet()
+    let archive = std.os.open(tmp.path(), std.os.o_directory() | std.os.O_CLOEXEC, 0)?
+    defer std.os.close_quiet(move archive)
+    std.os.flock(archive, .ExclusiveNonBlocking)?
+    let r = Runtime.new(tmp.path(), "")
+    let c = Context { scope: .Direct, session: .Local, origin: "http://localhost:3000", now_ms: 1 }
+    if r.apply_checked(c, .Register("test"), "test").status != 200 { fail Error.Invalid }
+    let before = ocuisecret.readBinding(tmp.path(), "test")?
+    let reset = r.apply_checked(c, .Clear, "test")
+    if reset.action != .Cleared(0) || !reset.invalidate_sessions { fail Error.Invalid }
+    if ocuisecret.readBinding(tmp.path(), "test")? == before { fail Error.Invalid }
+    // Another writer of the same stores still refuses the reset.
+    let dir = std.os.DirFd.open_dir(tmp.path())?
+    defer dir.close_quiet()
+    let writer = ocuisecret.storesTurn(dir, false)?
+    let refused = r.apply_checked(c, .Clear, "test")
+    std.os.close_quiet(move writer)
+    if refused.status != 503 || refused.invalidate_sessions { fail Error.Invalid }
+    if r.apply_checked(c, .Clear, "test").action != .Cleared(0) { fail Error.Invalid }
+}
+
+test "sign out everywhere does not need the profile lock" {
+    provide { Native, ocuisecret.Native, std.os.Libc, std.sys.Host } {
+        let result: Option<()> = try beside_archive()
+        assert(result.is_some())
+    }
+}
+
+test "session checks, expiry, consumption and damaged store" {
+    provide { Native, ocuisecret.Native, std.os.Libc, std.sys.Host } {
+        let result: Option<()> = try fixture()
+        assert(result.is_some())
+    }
+}

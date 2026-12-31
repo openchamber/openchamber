@@ -3,7 +3,7 @@ import path from 'node:path';
 import { registerHooks } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const roots = ['server', 'bin'].map((folder) => fileURLToPath(new URL(`../${folder}/`, import.meta.url)));
+const roots = ['server', '../host-shared/lib', 'bin'].map((folder) => fileURLToPath(new URL(`../${folder}/`, import.meta.url)));
 
 registerHooks({
   resolve(specifier, context, nextResolve) {

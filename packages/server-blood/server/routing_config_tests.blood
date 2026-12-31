@@ -1,0 +1,123 @@
+namespace server
+
+// The routing and classifier routes with the real admission, handlers and file
+// writes. Other routes and their native libraries stay out of this check.
+priv layer RoutingOnly(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
+    needs { http.Client, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock,
+        std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Random } {
+    let writes: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/api/routing", 1600)?
+        b.add(http.Method.Put, "/api/routing", 1601)?
+        classification_routes(mut b)?
+    }
+    fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        pages.with_mutex { mut p => p.calls.insert(meta.conn_id.slot, CallTicket { id: meta.request_id, browser: 0, until: 0 }) }
+        admission(req, config, BrowserSession {})
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if classification_route(meta.route_id) { return .Reply(classification_request(req, meta, config, pages, writes)) }
+        .Reply(routing_request(req, meta, config, pages, writes))
+    }
+}
+
+priv fn routing_get() -> http.TestReq { http.TestReq.get("/api/routing").host("localhost:4321") }
+
+priv fn routing_owner() -> http.TestReq { routing_get().bearer("secret") }
+
+priv fn routing_put(body: str) -> http.TestReq { routing_set("/api/routing", body) }
+
+priv fn routing_set(path: str, body: str) -> http.TestReq {
+    http.TestReq.put(path).host("localhost:4321").bearer("secret").body_json(body)
+}
+
+test "routing settings save, reload and refuse strangers" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, occlassify.Resolver } {
+        let root = "/tmp/opencode/oc-project-routing"
+        let dir = "/tmp/opencode/oc-profile-routing"
+        std.sys.Fs.make_dir_all("/tmp/opencode")?
+        let parent = std.os.DirFd.open_dir("/tmp/opencode")?
+        defer parent.close_quiet()
+        for name in ["oc-project-routing", "oc-profile-routing"] { parent.mkdir_at_bytes(std.bytes.of_str(name), 0o700)? }
+        let config = Access { port: 4321, token: "secret", root: root.clone(), upstream: 0, profile: profile(dir, root),
+            policy: .Some(occapabilities.PolicyEnv.capture()), options: octrust.Options { home: "/tmp/home", global_dirs: [] } }
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig {}), RoutingOnly(config, pages) } {
+            let app = http.TestServer.new()?
+            assert app.call(routing_get()).status == 401
+            assert app.call(routing_owner().header("cookie", "a=b")).status == 400
+            assert app.call(routing_owner().header("origin", "http://evil.test")).status == 403
+            let first = app.call(routing_owner())
+            assert first.status == 200
+            let state = std.json.Value.parse_bytes(first.body)?
+            assert state.get("autoReady")? == .Bool(false) && state.get("builtins")?.len() == 4
+            assert !std.text.from_utf8_slice(first.body)?.contains("never")
+            assert !std.sys.Fs.exists("$dir/routing.json")?
+
+            // Turn Auto on, as the settings screen does.
+            let on = std.json.object()
+            let view = state.get("config")?
+            for key in ["minConfidence", "preserveCache", "safetyNet", "categories"] { on.push(key, view.get(key)?) }
+            on.push("enabled", .Bool(true))
+            on.push("fallback", std.json.Value.parse(r#"{"model":{"providerID":"local","modelID":"base"},"variant":null}"#)?)
+            let saved = app.call(routing_put("{\"config\":${std.json.encode(on.finish())}}"))
+            assert saved.status == 200
+            assert std.json.Value.parse_bytes(saved.body)?.get("autoReady")? == .Bool(false)
+            let raw = std.sys.Fs.read_text("$dir/routing.json")?
+            assert (std.sys.stat_mode(std.os.lstat("$dir/routing.json")?) & 0o777) == 0o600
+            assert ocrouting.ready(raw)?
+            assert app.call(routing_owner()).body == saved.body
+            let notices = pages.with_mutex { mut p => p.routing_events.clone() }
+            assert notices.len() == 1 && notices[0].contains("\"type\":\"openchamber:routing.updated\"")
+
+            // Auto becomes ready with a classifier. Its key never comes back.
+            let machine = "/api/config/machine-classification"
+            assert app.call(http.TestReq.get(machine).host("localhost:4321")).status == 401
+            let before = app.call(http.TestReq.get(machine).host("localhost:4321").bearer("secret"))
+            assert before.status == 200 && std.json.Value.parse_bytes(before.body)?.get("autoReady")? == .Bool(false)
+            let custom = r#"{"url":"http://127.0.0.1:9/classify","model":"fixture","key":"synthetic-key"}"#
+            assert app.call(http.TestReq.put("/api/routing/classifier/custom").host("localhost:4321").body_json(custom)).status == 401
+            let chosen = app.call(routing_set("/api/routing/classifier/custom", custom))
+            assert chosen.status == 200 && std.json.Value.parse_bytes(chosen.body)?.get("autoReady")? == .Bool(true)
+            let both = app.call(http.TestReq.get(machine).host("localhost:4321").bearer("secret"))
+            assert std.json.Value.parse_bytes(both.body)?.get("autoReady")? == .Bool(true)
+            assert app.call(routing_owner()).body == chosen.body
+            for answer in [chosen, both] { assert !std.text.from_utf8_slice(answer.body)?.contains("synthetic-key") }
+            assert std.sys.Fs.read_text("$dir/classifier-endpoint.json")?.contains("synthetic-key")
+            let told = pages.with_mutex { mut p => p.routing_events.clone() }
+            assert told.len() == 2 && told[1].contains("\"autoReady\":true") && !told[1].contains("synthetic-key")
+            // Turning the classifier off through the machine prefix reaches both.
+            assert app.call(routing_set("$machine/classifier", r#"{"source":"off"}"#)).status == 200
+            assert std.json.Value.parse_bytes(app.call(routing_owner()).body)?.get("autoReady")? == .Bool(false)
+
+            // A pick behind a link may say "off". A saved key must not win over it.
+            let folder = std.os.DirFd.open_dir(dir)?
+            defer folder.close_quiet()
+            assert app.call(routing_set("/api/routing/token", r#"{"token":"synthetic-token"}"#)).status == 200
+            assert std.json.Value.parse_bytes(app.call(routing_owner()).body)?.get("autoReady")? == .Bool(true)
+            folder.unlink_at("classification.json", 0)?
+            std.sys.Fs.symlink("/tmp/elsewhere", "$dir/classification.json")?
+            for path in ["/api/routing", machine] {
+                let hidden = std.json.Value.parse_bytes(app.call(http.TestReq.get(path).host("localhost:4321").bearer("secret")).body)?
+                assert hidden.get("autoReady")? == .Bool(false) && hidden.get("jevAvailable")? == .Bool(false)
+            }
+            assert app.call(routing_set("/api/routing/classifier", r#"{"source":"off"}"#)).status == 500
+            folder.unlink_at("classification.json", 0)?
+            assert app.call(routing_set("/api/routing/classifier", r#"{"source":"off"}"#)).status == 200
+
+            // A refused update and a damaged file leave the bytes alone.
+            let bad = app.call(routing_put(r#"{"config":{"enabled":true}}"#))
+            assert bad.status == 400 && std.text.from_utf8_slice(bad.body)?.contains("at fallback:")
+            assert app.call(routing_put("{")).status == 400
+            assert std.sys.Fs.read_text("$dir/routing.json")? == raw
+            std.sys.write_text("$dir/routing.json", "{")?
+            assert app.call(routing_owner()).status == 500
+            folder.unlink_at("routing.json", 0)?
+            std.sys.Fs.symlink("/tmp/elsewhere", "$dir/routing.json")?
+            assert app.call(routing_put("{\"config\":${view.encode()}}")).status == 500
+            assert !std.sys.Fs.exists("/tmp/elsewhere")?
+            assert std.sys.Fs.list(dir)?.len() == 4
+        }
+    }
+}

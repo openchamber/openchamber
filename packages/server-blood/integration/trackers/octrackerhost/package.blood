@@ -1,0 +1,4 @@
+Package {
+    name: "octrackerhost"
+    deps: [Dep { name: "octrackers" }, Dep { name: "oclinear" }]
+}

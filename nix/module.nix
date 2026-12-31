@@ -14,7 +14,9 @@ let
   # fall back to the conventional path there.
   homeDir =
     if cfg.user == null then
-      "/var/lib/openchamber"
+      # DynamicUser creates /var/lib/openchamber as a symlink. Blood
+      # requires a physical HOME and checks every profile component.
+      "/var/lib/private/openchamber"
     else
       let
         declared = config.users.users.${cfg.user}.home or null;
@@ -55,7 +57,7 @@ in
       default = null;
       example = "/run/secrets/openchamber-ui-password";
       description = ''
-        File containing the UI password, exposed as OPENCHAMBER_UI_PASSWORD.
+        File containing the UI password, passed as OPENCHAMBER_UI_PASSWORD_FILE.
         Read through systemd's LoadCredential, so a root-owned 0400 secret
         (the usual sops/agenix setup) works with the dynamic user.
         Required when binding beyond localhost.
@@ -69,7 +71,7 @@ in
       description = ''
         Run the service as this existing user, with HOME=/home/<user>, so it
         sees the same projects, ssh keys, and opencode config as a manual
-        `nix run` (mirrors the user units in packages/web/README.md). Leave
+        `nix run`. Leave
         null to run under an isolated dynamic user with state in
         /var/lib/openchamber.
       '';
@@ -86,40 +88,29 @@ in
 
       environment = {
         HOME = homeDir;
-        OPENCODE_CONFIG_DIR = "${homeDir}/.config/opencode";
         LANG = "C.UTF-8";
         NODE_ENV = "production";
+        OPENCHAMBER_UI_PASSWORD_FILE = lib.mkIf (cfg.uiPasswordFile != null) "%d/ui-password";
       };
 
       # Mirror the Docker entrypoint's bootstrap: a keyless container gets an
       # SSH identity generated for its git/ssh subprocesses. A dynamic user is
       # the NixOS analogue — service-owned state, no user keys involved.
       # Named users manage their own keys and are never touched.
-      preStart =
-        lib.optionalString (cfg.uiPasswordFile != null) ''
-          umask 077
-          echo "OPENCHAMBER_UI_PASSWORD=$(cat "$CREDENTIALS_DIRECTORY/ui-password")" > /run/openchamber/env
-        ''
-        + lib.optionalString (cfg.user == null) ''
-          sshDir="$HOME/.ssh"
-          ${pkgs.coreutils}/bin/mkdir -p "$sshDir"
-          ${pkgs.coreutils}/bin/chmod 700 "$sshDir" 2>/dev/null || true
-          if [ ! -f "$sshDir/id_ed25519" ]; then
-            ${pkgs.openssh}/bin/ssh-keygen -t ed25519 -N "" -f "$sshDir/id_ed25519" >/dev/null 2>&1 || true
-          fi
-        '';
+      preStart = lib.optionalString (cfg.user == null) ''
+        sshDir="$HOME/.ssh"
+        ${pkgs.coreutils}/bin/mkdir -p "$sshDir"
+        ${pkgs.coreutils}/bin/chmod 700 "$sshDir" 2>/dev/null || true
+        if [ ! -f "$sshDir/id_ed25519" ]; then
+          ${pkgs.openssh}/bin/ssh-keygen -t ed25519 -N "" -f "$sshDir/id_ed25519" >/dev/null 2>&1 || true
+        fi
+      '';
 
       serviceConfig = {
         Type = "simple";
         RuntimeDirectory = "openchamber";
-        # The "-" prefix: the file is written by preStart and must not fail
-        # the environment load on the first start (systemd loads
-        # EnvironmentFile for preStart too, before the file exists).
-        # LoadCredential hands the secret to the service through
-        # $CREDENTIALS_DIRECTORY: systemd reads the file as root before the
-        # dynamic user takes over, so a root-owned 0400 secret (the usual
-        # sops/agenix setup) works without a named user.
-        EnvironmentFile = lib.mkIf (cfg.uiPasswordFile != null) "-/run/openchamber/env";
+        WorkingDirectory = homeDir;
+        # %d resolves to systemd's credential directory inside the service.
         LoadCredential = lib.mkIf (cfg.uiPasswordFile != null) "ui-password:${cfg.uiPasswordFile}";
         ExecStart = "${cfg.package}/bin/openchamber serve --host ${cfg.host} --port ${toString cfg.port} --foreground";
         Restart = "on-failure";

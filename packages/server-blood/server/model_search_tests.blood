@@ -1,0 +1,82 @@
+namespace server
+
+test "managed model search pages the filtered catalog beyond preferences" {
+    provide { ModelCollation } {
+        let doc = std.json.Value.parse(r#"{"favoriteModels":[{"providerID":"b","modelID":"fav","private":true},null,{"modelID":"bad"}],"recentModels":[{"providerID":"a","modelID":"recent"}],"hiddenModels":[{"providerID":"a","modelID":"hidden"}]}"#)?
+        let prefs = model_preferences(doc)
+        assert prefs.get("favoriteModels")? == std.json.Value.parse(r#"[{"providerID":"b","modelID":"fav"}]"#)?
+        let providers = std.json.Value.parse(r#"[{"id":"a","name":"Alpha"},{"id":"b","name":"Beta"}]"#)?
+        let models = std.json.Value.parse(r#"[{"providerID":"a","id":"recent","time":{"released":1}},{"providerID":"a","id":"older","family":"series","time":{"released":2}},{"providerID":"a","id":"hidden","family":"series","time":{"released":4}},{"providerID":"a","id":"fast","family":"series","time":{"released":3},"variants":[{"id":"high"}],"settings":{"private":true}},{"providerID":"b","id":"fav","time":{"released":1}},{"providerID":"a","id":"base","family":"series","time":{"released":3}}]"#)?
+        let first = catalog_page(std.json.Value.parse(r#"{"limit":2}"#)?,doc,models,providers) ?? .Null
+        assert first.get("total")?.as_u64() == .Some(4)
+        assert first.get("next")?.as_u64() == .Some(2)
+        let rows = first.get("models")?
+        assert field_text(rows.at(0)?,"preference") == "favorite"
+        assert field_text(rows.at(1)?,"preference") == "recent"
+        let second = catalog_page(std.json.Value.parse(r#"{"limit":2,"offset":2}"#)?,doc,models,providers) ?? .Null
+        assert second.get("next")?.is_null()
+        let page = second.get("models")?
+        assert field_text(page.at(0)?,"id") == "a/fast"
+        assert page.at(0)?.get("variants")? == std.json.Value.parse(r#"["high"]"#)?
+        assert !page.encode().contains("private")
+        assert field_text(page.at(1)?,"id") == "a/base"
+        let older = catalog_page(std.json.Value.parse(r#"{"provider":" ALPHA ","query":"A/ OLD"}"#)?,doc,models,providers) ?? .Null
+        assert field_text(older.get("models")?.at(0)?,"id") == "a/older"
+        let all = catalog_page(std.json.Value.parse(r#"{"provider":"a","all":true}"#)?,doc,models,providers) ?? .Null
+        assert all.get("total")?.as_u64() == .Some(4)
+    }
+}
+
+test "catalog pages cap at 100 and an exhausted offset keeps the total" {
+    provide { ModelCollation } {
+        let rows: Vec<std.json.Value> = []
+        for i in 0..101 {
+            rows.push(std.json.Value.parse("{\"providerID\":\"p\",\"id\":\"m$i\",\"time\":{\"released\":$i}}")?)
+        }
+        let models = std.json.Value.List { items:rows.items }
+        let providers = std.json.Value.parse("[]")?
+        let defaults = catalog_page(.Null,.Null,models,providers) ?? .Null
+        assert defaults.get("next")?.as_u64() == .Some(10)
+        let capped = catalog_page(std.json.Value.parse(r#"{"limit":101}"#)?,.Null,models,providers) ?? .Null
+        assert capped.get("models")?.len() == 100
+        assert capped.get("next")?.as_u64() == .Some(100)
+        let exhausted = catalog_page(std.json.Value.parse(r#"{"offset":101}"#)?,.Null,models,providers) ?? .Null
+        assert exhausted.get("models")?.len() == 0
+        assert exhausted.get("total")?.as_u64() == .Some(101)
+        assert exhausted.get("next")?.is_null()
+    }
+}
+
+test "model search honors the managed session's tool permission" {
+    let session = DispatchSession { row: .Null, title:"", parent:"", archived:false, report:.Null }
+    session.row = std.json.Value.parse(r#"{"permissions":[{"action":"*","resource":"*","effect":"allow"},{"action":"openchamber","resource":"*","effect":"deny"}]}"#)?
+    assert !local_team_allowed(session,"models.search")
+    session.row = std.json.Value.parse(r#"{"permissions":[{"action":"*","resource":"*","effect":"deny"},{"action":"openchamber","resource":"*","effect":"allow"}]}"#)?
+    assert local_team_allowed(session,"models.search")
+    session.archived = true
+    assert !local_team_allowed(session,"models.search")
+}
+
+test "search pages partial model and provider data without exposing their settings" {
+    provide { ModelCollation } {
+        let models = std.json.Value.parse(r#"{"partial":true,"data":[{"id":"a","providerID":"p","time":{"released":2}},{"id":"b","providerID":"p","time":{"released":1},"settings":{"apiKey":"private"}}]}"#)?
+        let providers = std.json.Value.parse(r#"{"complete":false,"data":[{"id":"p","name":"Studio","headers":{"key":"private"}}]}"#)?
+        let input = std.json.Value.parse(r#"{"provider":"studio","offset":1,"limit":1}"#)?
+        let page = catalog_page(input,.Null,catalog_rows(models,"/a") ?? .Null,catalog_rows(providers,"/a") ?? .Null) ?? .Null
+        assert page.get("total")?.as_u64() == .Some(2)
+        assert page.get("next")?.is_null()
+        assert field_text(page.get("models")?.at(0)?,"id") == "p/b"
+        assert !page.encode().contains("private")
+        for raw in [r#"{"partial":true,"data":null}"#,r#"{"location":{"directory":"/b"},"data":[]}"#] {
+            assert catalog_rows(std.json.Value.parse(raw)?,"/a").is_none()
+        }
+    }
+}
+
+test "incomplete and foreign catalogs cannot clear project model skills" {
+    for raw in [r#"{"partial":true,"data":[]}"#,r#"{"complete":false,"data":[]}"#,r#"{"location":{"directory":"/b"},"data":[]}"#] {
+        assert location_rows(std.json.Value.parse(raw)?,"/a").is_none()
+    }
+    let empty = std.json.Value.parse(r#"{"location":{"directory":"/a"},"data":[]}"#)?
+    assert location_rows(empty,"/a").is_some()
+}

@@ -1,0 +1,96 @@
+namespace server
+
+test "a repeated Core receipt cannot announce a private reply again while relay cleanup waits" {
+    let peer = provide { std.sys.Host } { std.sys.Env.var("OC_PAGE_REPLY") }
+    let input = std.json.Value.parse(peer.clone() ?? r#"{"group":{"sessionId":"ses_sender","callId":"call","title":"A & B"},"recipient":{"recipientId":"r2","label":"Yulia"},"state":{"status":"answered","answer":{"summary":"Private reply","data":{"secret":true}},"delivery":{"messageId":"msg_one","delivered":false}}}"#)?
+    let group = queue_value(input,"group")
+    let .Some(row) = page_observed(queue_value(input,"recipient"),queue_value(input,"state"),true) else { assert false; return }
+    let id = field_text(queue_value(row,"delivery"),"messageId")
+    assert id.starts_with("msg_") && field_text(row,"recipientId") == "r2"
+    let binding = std.json.Value.parse(r#"{"owner":"person","device":"phone"}"#)?
+    let message = page_message(group,row,binding)
+    let pin = page_message(group,row,.Null)
+    let text = field_text(queue_value(pin,"body"),"text")
+    assert text.contains("verified=\"false\"") && text.contains("Who answered is not verified") && !text.contains("delivery=\"account\"")
+    assert field_text(queue_value(message,"body"),"text").contains("verified=\"true\" delivery=\"account\"")
+    assert !page_receipted(group,row,binding,pin).is_some()
+    assert page_receipted(page_set(group,"sessionId",.Str("ses_other")),row,binding,message).is_none()
+    assert page_receipted(group,page_set(row,"recipientId",.Str("r1")),binding,message).is_none()
+    assert page_receipted(group,row,page_set(binding,"device",.Str("other")),message).is_none()
+    let .Some(saved) = page_receipted(group,row,binding,message) else { assert false; return }
+    if std.os.target() is .Linux {
+        provide { std.sys.Host, std.os.Libc } {
+            std.sys.Fs.make_dir_all(temporary_prefix())?
+            let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+            let temp = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-share")? }
+            defer temp.close_quiet()
+            let path = "${temporary_prefix()}oc-profile-${std.path.file_name(temp.path())?}"
+            std.sys.Fs.rename(temp.path(),path)?
+            defer { let _ = try std.sys.Fs.rename(path,temp.path()) }
+            let dir = std.os.DirFd.open_dir(path)?
+            defer dir.close_quiet()
+            std.os.fchmod(dir.raw_fd(),0o700)?
+            let config = Access { root:"/root",port:0,token:"",upstream:0,profile:profile(path,"/root") }
+            let stored = page_set(page_set(group,"id",.Str("fixture")),"recipients",queue_list([row.clone()]))
+            assert checkpoint(dir,config,"fixture.json","",stored.encode())
+            let event = ""
+            assert page_save(config,dir,mut stored,0,saved,mut event)
+            let .Some(raw) = result_raw(dir,"fixture.json") else { assert false; return }
+            let loaded = std.json.Value.parse(raw)?
+            assert page_receipted(loaded,queue_value(loaded,"recipients").at(0)?,binding,message).is_none()
+        }
+    } else { assert page_receipted(group,std.json.Value.parse(saved.encode())?,binding,message).is_none() }
+    let target = ocauthority.Scope { owner:"person", machine:"host", runtime:"runtime", device:"phone",
+        space:"", project:"project", directory:"/root", session:"ses_sender", model:"", action:"render.deliver" }
+    let witness = SessionWitness { target, revision:1,
+        binding:ocruntimebinding.Membership { instance:"instance", generation:"generation", epoch:1 } }
+    let batch = PageAnswers {}
+    page_answer_add(mut batch,message,witness,1,1000)
+    assert batch.due == 3000
+    for i in 1..10 { page_answer_add(mut batch,message,witness,1,1000+i*1000) }
+    assert batch.due == 11000
+    page_answer_add(mut batch,message,witness,2,10500)
+    assert batch.pending.len() == 1 && batch.due == 12500
+    let answer = batch.pending[0].0.clone()
+    let other = page_set(message,"session",.Str("ses_other"))
+    page_answer_add(mut batch,other,witness,2,10600)
+    page_answer_read(mut batch,"ses_sender")
+    assert batch.pending.len() == 1 && batch.pending[0].0.session == "ses_other" && batch.due == 12600
+    page_answer_read(mut batch,"ses_other")
+    assert batch.pending.is_empty()
+    page_answer_add(mut batch,message,witness,2,30000)
+    assert batch.due == 32000 && batch.limit == 40000
+    let settings = std.json.Value.parse(r#"{"nativeNotificationsEnabled":true}"#)?
+    let .Some((frame,job)) = page_answer_notice([answer.clone()],settings,"/root",false) else { assert false; return }
+    let props = queue_value(std.json.Value.parse(frame)?,"properties")
+    assert field_text(props,"title") == (if peer.is_some() { "Yulia answered “Question”" } else { "Yulia answered “A & B”" })
+    assert field_text(props,"body") == "Private reply" && !frame.contains("secret")
+    assert field_text(props,"tag") == "share-ses_sender" && !queue_flag(props,"toastOnly")
+    assert queue_flag(props,"showWhenFocused") && queue_flag(props,"requireHidden")
+    assert job.session == "ses_sender" && job.kind == "share-answer" && job.event == "share-answer:$id"
+    assert page_answer_notice([answer.clone()],page_set(settings,"notifyOnCompletion",.Bool(false)),"/root",false).is_none()
+    let .Some((quiet,_)) = page_answer_notice([answer.clone()],page_set(settings,"nativeNotificationsEnabled",.Bool(false)),"/root",false) else { assert false; return }
+    assert queue_flag(queue_value(std.json.Value.parse(quiet)?,"properties"),"toastOnly")
+    if peer.is_some() {
+        provide { std.sys.Host } {
+            std.sys.Stdio.write_out(std.bytes.of_str("OC_PAGE_FRAME=$frame"))?
+            std.sys.Stdio.write_out(std.bytes.of_str("OC_PAGE_QUIET=$quiet"))?
+        }
+    }
+}
+
+test "shared answers obey completion, visibility and native settings at announcement time" {
+    let a = PageAnswer { session:"ses_a",call:"a",message:"msg_a",label:"Yulia",title:"A",summary:"One" }
+    let b = PageAnswer { session:"ses_b",call:"b",message:"msg_b",label:"Denis",title:"B",summary:"Two" }
+    let settings = std.json.Value.parse(r#"{"locale":"uk","nativeNotificationsEnabled":true}"#)?
+    assert page_answer_notice([a.clone()],page_set(settings,"notifyOnCompletion",.Bool(false)),"/p",false).is_none()
+    let .Some((frame,job)) = page_answer_notice([a.clone(),b.clone(),b.clone()],settings,"/p",true) else { assert false; return }
+    let props = queue_value(std.json.Value.parse(frame)?,"properties")
+    assert field_text(props,"title") == "Відповідей на поширені сторінки: 3" && field_text(props,"body") == "Yulia, Denis"
+    assert job.session == "ses_b" && field_text(props,"tag") == "share-ses_b" && queue_flag(props,"toastOnly")
+    let always = page_set(settings,"notificationMode",.Str("always"))
+    let .Some((active,_)) = page_answer_notice([a.clone()],always,"/p",true) else { assert false; return }
+    assert !queue_flag(queue_value(std.json.Value.parse(active)?,"properties"),"toastOnly")
+    let .Some((off,_)) = page_answer_notice([a.clone()],page_set(always,"nativeNotificationsEnabled",.Bool(false)),"/p",false) else { assert false; return }
+    assert queue_flag(queue_value(std.json.Value.parse(off)?,"properties"),"toastOnly")
+}

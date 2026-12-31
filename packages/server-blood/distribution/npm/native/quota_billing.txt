@@ -1,0 +1,4 @@
+quota.xai quota_xai call
+quota.oauth quota_oauth call
+quota.copilot quota_copilot call
+quota.cursor quota_cursor call

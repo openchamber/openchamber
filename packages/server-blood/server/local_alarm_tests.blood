@@ -1,0 +1,37 @@
+namespace server
+
+test "squad alarm counts board members and waits past coordinator planning" {
+    let pool = std.json.Value.parse("""
+        {"poolId":"pool_abc","state":"running","requests":[],"tasks":[
+          {"key":"coordinator","state":"done","outcome":"pass","summary":"plan"},
+          {"key":"reply","replyTo":"one","state":"done","accepted":true},
+          {"key":"one","state":"done","accepted":true,"summary":"compiled"},
+          {"key":"two","state":"running","attempt":{"placed":{"name":"remote"}}},
+          {"key":"three","state":"running","attempt":{"stallAt":5,"progressAt":1,"placed":{"name":"node"}}},
+          {"key":"four","state":"blocked","history":[{"report":{"state":"needs-decision"}}]}
+        ]}
+        """)?
+    let s = ocdispatch.Scope { caller:.Plugin,session:"ses_a",directory:"/repo",project:"repo",allowed:true,now:1000 }
+    let input = std.json.Value.parse(r#"{"source":"alarm","args":{"note":"check","when":[{"task":"squad_abc/coordinator"},{"squad":"squad_abc","afterMinutes":1,"endedBelow":2}]}}"#)?
+    let ctx = ocwait.Context { token:"pace" }
+    alarm_pool(pool,ocwait.alarm_start_reads(input),mut ctx.alarm_squads)
+    let j = ocwait.Journal.new("repo")
+    assert j.apply(s,.Start,input,ctx).status == 200
+    let members:Vec<ocwait.AlarmMember> = []
+    let reads = j.alarm_reads("pace")
+    assert !reads.team && reads.pools.len() == 1
+    alarm_pool(pool,reads,mut members)
+    s.now += 60000
+    assert j.alarm(s,"pace",members,true)
+    let .Some(post) = j.tick(s,"pace","msg_test") else { assert false; return }
+    assert post.json.contains("1 of 4 ended, 1 working, 1 stuck, 1 waiting for an answer.")
+    for (key,expected) in [("one","finished: compiled"),("three","silent: machine node silent; claim still active")] {
+        let task = std.json.Value.parse("{\"source\":\"alarm\",\"args\":{\"note\":\"end\",\"when\":{\"task\":\"squad_abc/$key\"}}}")?
+        let wait = ocwait.Journal.new("repo")
+        assert wait.apply(s,.Start,task,ctx).status == 200
+        s.now += 60000
+        assert wait.alarm(s,"pace",members,true)
+        let .Some(answer) = wait.tick(s,"pace","msg_end") else { assert false; return }
+        assert answer.json.contains(expected)
+    }
+}

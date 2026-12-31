@@ -1,0 +1,174 @@
+namespace server
+
+// Shows a file in the file manager of the computer this server runs on.
+// Everyone who is signed in may do it, a paired device too, as on the web server.
+// The path is an argument of the program or a variable of its environment. It
+// never becomes part of a command.
+
+// The terminal's environment, which holds nothing of this server's own, and what
+// a program needs to find the desktop. The web server passes on everything it has.
+priv fn reveal_environment(config: Access) -> Vec<occapabilities.Variable> {
+    let env = environment_sealed(config.shell_env)
+    for item in config.window_env { occapabilities.put(mut env, item.name, item.value) }
+    env
+}
+
+// Read once at startup: a worker cannot look at the environment of the process.
+priv fn reveal_capture() -> Vec<occapabilities.Variable> needs { std.sys.Env } {
+    let env: Vec<occapabilities.Variable> = []
+    for name in ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "XDG_CURRENT_DESKTOP",
+        "XDG_SESSION_TYPE", "XDG_CONFIG_HOME", "XDG_CONFIG_DIRS", "XDG_DATA_HOME", "XDG_DATA_DIRS", "DESKTOP_SESSION",
+        "KDE_FULL_SESSION", "KDE_SESSION_VERSION", "SESSIONNAME"] {
+        if std.sys.Env.var(name) is .Some(value) { occapabilities.put(mut env, name, value) }
+    }
+    env
+}
+
+priv fn reveal_entries(env: Vec<occapabilities.Variable>) -> Vec<str> {
+    let out: Vec<str> = []
+    for (name, value) in environment_pairs(env) { out.push("$name=$value") }
+    out
+}
+
+priv const REVEAL_TARGET: str = "OPENCHAMBER_SHELL_OPEN_TARGET"
+
+// None where nobody would see the window.
+priv fn reveal_manager(config: Access) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    if std.os.target() is .MacOs {
+        // Only the person at the screen owns the console.
+        let console = std.os.lstat("/dev/console") ?? return .None
+        let user = std.os.current_euid()?
+        return if user != 0 && std.sys.stat_uid(console) == user { .Some("finder") } else { .None }
+    }
+    if std.os.target() is .Windows {
+        let session = occapabilities.found(config.window_env, "SESSIONNAME") ?? ""
+        return if session.is_empty() || session.eq_ignore_ascii_case("services") { .None } else { .Some("explorer") }
+    }
+    if (occapabilities.found(config.window_env, "DISPLAY") ?? "").is_empty() && (occapabilities.found(config.window_env, "WAYLAND_DISPLAY") ?? "").is_empty() { return .None }
+    if reveal_program(config.shell_env, "xdg-open").is_none() { return .None }
+    .Some("other")
+}
+
+priv fn reveal_program(env: Vec<occapabilities.Variable>, name: str) -> Option<str> needs { std.sys.Fs } {
+    for entry in (occapabilities.found(env, "PATH") ?? "").split(":") {
+        let dir = entry.trim()
+        if dir.is_empty() { continue }
+        let file = std.path.join(dir, name)
+        let info = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(file)) ?? continue
+        if info.kind == .File && (info.mode & 0o111) != 0 { return .Some(file) }
+    }
+    .None
+}
+
+priv fn reveal_open(req: http.Request, config: Access, opener: std.sync.Mutex<FileOpener>) -> http.Response
+    needs { std.sys.Process, std.sys.Fs } {
+    let body = open_body(req) ?? return problem(400, "Invalid JSON")
+    let named = field_text(body, "path")
+    if named.is_empty() { return problem(400, "Path is required") }
+    let failed = "Failed to reveal path"
+    if named.contains("\0") { return problem(500, failed) }
+    let path = path_here(wire_path(named))
+    let info = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return problem(404, "Path not found"),
+        std.sys.IoError { kind: .Denied, .. } => return json(403, r#"{"error":"Access to path denied","reason":"os-permission"}"#),
+        std.sys.IoError { .. } => return problem(500, failed),
+    }
+    let folder = info.kind == .Dir
+    if std.os.target() is .Windows { return reveal_windows(config, path.replace("/", "\\"), folder) }
+    let mac = std.os.target() is .MacOs
+    let program = reveal_program(config.shell_env, if mac { "open" } else { "xdg-open" }) ?? return problem(500, "Failed to launch file browser")
+    let cmd = std.sys.command(program)
+    cmd.args = if folder { [path.clone()] } else if mac { ["-R", path.clone()] } else { [std.path.parent(path) ?? "/"] }
+    cmd.env = .Some(reveal_entries(reveal_environment(config)))
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = .Null
+    options.stdout = .Null
+    options.stderr = .Null
+    // The window outlives the server, as the person expects.
+    options.detached = true
+    let child = std.sys.spawn_io(cmd, options) ?? return problem(500, "Failed to launch file browser")
+    opener.with { mut state => state.launched.push_linear(move child) }
+    json(200, "{\"success\":true,\"path\":${std.json.encode(path)}}")
+}
+
+priv fn reveal_windows(config: Access, path: str, folder: bool) -> http.Response needs { std.sys.Process } {
+    let failed = problem(500, "Failed to reveal path")
+    let env = reveal_environment(config)
+    occapabilities.put(mut env, REVEAL_TARGET, path)
+    let cmd = std.sys.command("powershell.exe")
+    cmd.args = ["-NoProfile", "-NonInteractive", "-Command", if folder { reveal_folder_script() } else { reveal_select_script() }]
+    cmd.env = .Some(reveal_entries(env))
+    cmd.stdout = .Null
+    cmd.stderr = .Null
+    let output = std.sys.Process.run_status(cmd) ?? return failed
+    match output.status {
+        .Code(0) => json(200, "{\"success\":true,\"path\":${std.json.encode(path)}}"),
+        .Code(code) => problem(500, "Explorer launch failed with code $code"),
+        _ => problem(500, "Explorer launch failed with code unknown"),
+    }
+}
+
+// Nobody waits for a file manager, so its process would stay behind as a zombie.
+priv fn reveal_collect(mut launched: Vec<std.sys.IoChild>) needs { std.sys.Process } {
+    let kept = Vec.new_linear<std.sys.IoChild>()
+    while launched.len() > 0 {
+        let child = launched.pop_linear() ?? break
+        let running: Option<std.sys.Exit> = child.try_wait() ?? .Some(.Code(0))
+        if running.is_none() { kept.push_linear(move child) } else { reveal_leave(move child) }
+    }
+    while kept.len() > 0 { launched.push_linear(kept.pop_linear() ?? break) }
+    kept.drain_with { move child => reveal_leave(move child) }
+}
+
+// Lets go of it without a signal: the window may still be open.
+priv fn reveal_leave(move child: std.sys.IoChild) needs { std.sys.Process } {
+    match std.sys.IoChild.detach(move child) {
+        .Ok(_) => {},
+        .Err(kept) => {
+            let std.sys.IoDetachError { child, error: _ } = move kept
+            std.sys.IoChild.abort(move child)
+        }
+    }
+}
+
+// Both scripts are packages/web/server/lib/fs/windows-shell-open.ts at
+// ee5b826bb2, byte for byte. file_reveal_tests.blood holds their SHA256.
+priv fn reveal_select_script() -> str {
+    r#"Start-Process -FilePath explorer.exe -ArgumentList ('/select,' + $env:OPENCHAMBER_SHELL_OPEN_TARGET)"#
+}
+
+priv fn reveal_folder_script() -> str {
+    r#"
+$target = $env:OPENCHAMBER_SHELL_OPEN_TARGET
+Start-Process -FilePath $target -ErrorAction Stop
+
+try {
+  $explorer = "$env:windir\explorer.exe"
+  foreach ($class in 'Directory', 'Folder') {
+    $key = "Registry::HKEY_CLASSES_ROOT\$class\shell"
+    $verb = (Get-ItemProperty -LiteralPath $key -ErrorAction Stop).'(default)'
+    if ($class -eq 'Directory' -and $verb -ieq 'none' -and -not (Test-Path -LiteralPath "$key\open")) { continue }
+    if ([string]::IsNullOrWhiteSpace($verb) -or $verb -ieq 'none') { $verb = 'open' }
+    $handler = Get-ItemProperty -LiteralPath "$key\$verb\command" -ErrorAction Stop
+    if ($handler.'(default)'.Trim(' "') -ine $explorer) { exit 0 }
+    if ($handler.DelegateExecute -and $handler.DelegateExecute -ine '{11dbb47c-a525-400b-9e80-a54615a090c0}') { exit 0 }
+  }
+
+  Add-Type -Namespace OpenChamber -Name NativeWindow -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+'@
+
+  $shell = New-Object -ComObject Shell.Application
+  $normalized = [System.IO.Path]::GetFullPath($target).TrimEnd('\')
+  $hidden = @($shell.Windows() | Where-Object {
+    try { $_.FullName -ieq $explorer -and ([System.Uri]$_.LocationURL).LocalPath.TrimEnd('\') -ieq $normalized } catch { $false }
+  } | Where-Object { -not [OpenChamber.NativeWindow]::IsWindowVisible([IntPtr]$_.HWND) } | Select-Object -First 1)
+  if ($hidden) {
+    $shell.Open($target)
+  }
+} catch {
+  exit 0
+}
+exit 0
+"#
+}

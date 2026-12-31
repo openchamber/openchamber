@@ -1,0 +1,174 @@
+namespace ocsearch
+
+priv fn escaped(value: str, form: bool) -> str {
+    let digits = "0123456789ABCDEF"
+    let out = std.bytes.Bytes.new()
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) ||
+            c == 95 || c == 45 || c == 46 || c == 42 || (!form && (c == 33 || c == 39 || c == 40 || c == 41 || c == 126)) {
+            out.push_byte(c)
+        } else if form && c == 32 {
+            out.push_byte(43)
+        } else {
+            out.push_byte(37)
+            out.push_byte(digits.byte(c.to_u64() / 16))
+            out.push_byte(digits.byte(c.to_u64() % 16))
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn usable(id: str) -> bool {
+    !id.is_empty() && id != "." && id != ".." && !id.contains("\0") && !id.contains("/") && !id.contains("\\")
+}
+
+priv fn wire_text(node: std.json.DocNode, key: str) -> str {
+    let .Some(field) = node.get(key) else { return "" }
+    field.as_str() ?? ""
+}
+
+priv fn wire_time(node: std.json.DocNode, key: str) -> Option<i64> {
+    let time = node.get("time")?
+    let field = time.get(key)?
+    field.as_i64()
+}
+
+priv fn single(root: std.json.DocNode) -> std.json.DocNode {
+    root.get("data") ?? root
+}
+
+priv fn page_cursor(root: std.json.DocNode) -> Option<str> {
+    if root.get("partial") is .Some(flag) && flag.as_bool() != .Some(false) { return .None }
+    if root.get("complete") is .Some(flag) && flag.as_bool() != .Some(true) { return .None }
+    let next = ""
+    if root.get("cursor") is .Some(cur) && !cur.is_null() {
+        if !cur.is_object() { return .None }
+        if cur.get("next") is .Some(key) && !key.is_null() {
+            next = key.as_str()?
+            if next.trim().is_empty() || next.len() > 4096 || next.contains("\0") { return .None }
+        }
+    }
+    if root.get("next") is .Some(other) {
+        if next.is_empty() {
+            if !other.is_null() { return .None }
+        } else if other.as_str() != .Some(next.clone()) { return .None }
+    }
+    .Some(move next)
+}
+
+priv fn child(node: std.json.DocNode) -> bool {
+    if !wire_text(node, "parentID").is_empty() { return true }
+    let .Some(meta) = node.get("metadata") else { return false }
+    if meta.get("hidden") is .Some(hidden) && hidden.as_bool() == .Some(true) { return true }
+    let .Some(link) = meta.get("openchamber") else { return false }
+    let kind = wire_text(link, "kind")
+    if kind == "operator-child" && link.get("remoteOwner") is .Some(owner) &&
+        !wire_text(owner, "hub").is_empty() && !wire_text(owner, "sessionId").is_empty() &&
+        owner.get("hubLabel") is .Some(label) && label.is_str() { return false }
+    (kind == "workflow-agent" || kind == "operator-child") && !wire_text(link, "parentID").is_empty()
+}
+
+priv struct Listed {
+    session: Session
+    updated: Option<i64>
+}
+
+priv fn session_row(node: std.json.DocNode) -> Option<Listed> {
+    let id = wire_text(node, "id")
+    if !usable(id) { return .None }
+    let location = node.get("location")?
+    let path = wire_text(location, "directory")
+    if path.is_empty() { return .None }
+    if node.get("parentID") is .Some(parent) && !parent.is_null() && !parent.is_str() { return .None }
+    if node.get("time") is .Some(time) && !time.is_null() {
+        if !time.is_object() { return .None }
+        for key in ["created", "updated", "archived"] {
+            if time.get(key) is .Some(value) && !value.is_null() && value.as_i64().is_none() { return .None }
+        }
+    }
+    let session = Session {
+        id, directory: path, title: wire_text(node, "title"),
+        created: wire_time(node, "created") ?? 0, archived: wire_time(node, "archived"),
+    }
+    if node.get("revert") is .Some(revert) && !revert.is_null() {
+        if !revert.is_object() { return .None }
+        if revert.get("messageID") is .Some(value) && !value.is_null() {
+            let key = value.as_str()?
+            if !usable(key) { return .None }
+            session.revert = .Some(move key)
+        }
+    }
+    .Some(Listed { session, updated: wire_time(node, "updated") })
+}
+
+priv fn feed_message(node: std.json.DocNode, role: Role, id: str) -> Option<Message> {
+    let key = wire_text(node, "id")
+    if !usable(key) || wire_text(node, "type") != role.name() { return .None }
+    if node.get("sessionID") is .Some(owner) && owner.as_str() != .Some(id.clone()) { return .None }
+    let row = Message { id: key, created: wire_time(node, "created")? }
+    if role == .User {
+        row.text = wire_text(node, "text")
+    } else {
+        row.completed = wire_time(node, "completed")
+        if node.get("content") is .Some(content) && !content.is_null() {
+            if !content.is_array() { return .None }
+            let items = content.elems()
+            while items.next(content) is .Some(part) {
+                if wire_text(part, "type") == "text" { row.text_parts.push(wire_text(part, "text")) }
+            }
+        }
+    }
+    .Some(move row)
+}
+
+// Keep a placeholder at an unsupported tail. Without it Store.sync would
+// pair the next cursor with the wrong anchor.
+priv fn role_batch(data: std.json.DocNode, role: Role, session: Session, next: str) -> Batch {
+    let batch = Batch { role, next: next.clone() }
+    let records = data.elems()
+    while records.next(data) is .Some(row) {
+        let .Some(record) = feed_message(row, role, session.id) else {
+            batch.records.push(Message { id: "", created: 0 })
+            continue
+        }
+        if (session.cutoff is .Some(t) && record.created >= t) || (role == .Assistant && record.completed.is_none()) {
+            batch.next = ""
+            break
+        }
+        batch.records.push(move record)
+    }
+    batch
+}
+
+priv fn event_field(node: std.json.Value, key: str) -> str {
+    let .Some(field) = node.get_view(key) else { return "" }
+    field.as_str() ?? ""
+}
+
+// Read the previous fields for a partial rename or archive event. No
+// message is written and a known revert must not be reset by a metadata edit.
+priv fn stored_session(store: Store, id: str) -> Option<Session> needs { Native } fails { Error } {
+    let db = connect(store.path, 0)?
+    defer db.close()
+    let row = db.query("SELECT directory,title,revert_id,archived_at,lifecycle_known FROM sessions WHERE id=?", [id.clone()])?
+    defer row.close()
+    if !row.next()? { return .None }
+    .Some(Session {
+        id: id.clone(), directory: row.text(0)?, title: row.text(1)?, revert: row.optional(2)?,
+        archived: if Native.kind(row.handle, 3) == 5 { .None } else { .Some(row.number(3)?) },
+        lifecycle_known: row.number(4)? == 1, cutoff: .Some(0),
+    })
+}
+
+// One read transaction for a whole list. Opening the index once per session
+// would hold the search owner lock across thousands of SQLite opens.
+priv fn synced_rows(store: Store) -> Map<str, i64> needs { Native } fails { Error } {
+    let db = connect(store.path, 0)?
+    defer db.close()
+    let rows = db.query("SELECT id,synced_updated_at FROM sessions WHERE synced_updated_at IS NOT NULL", [])?
+    defer rows.close()
+    let values: Map<str, i64> = Map.new()
+    while rows.next()? { values.insert(rows.text(0)?, rows.number(1)?) }
+    values
+}

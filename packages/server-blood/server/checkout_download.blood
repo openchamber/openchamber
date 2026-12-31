@@ -1,0 +1,149 @@
+namespace server
+
+// Only an executing checkout owns a lease. An interrupt unlinks that one
+// name without waiting for the repository writer or touching another job.
+priv fn checkout_interrupt(profile: str, id: str) needs { std.os.Libc } {
+    if !ocgitnet.valid_id(id) || id.is_empty() { return }
+    let dir = std.os.DirFd.open_dir_nofollow(profile) ?? return
+    defer dir.close_quiet()
+    dir.unlink_at(".checkout-$id",0) ?? ()
+}
+
+priv fn checkout_lease(profile: str, id: str) -> Option<str> needs { std.os.Libc } {
+    if id.is_empty() { return .Some("") }
+    if !ocgitnet.valid_id(id) { return .None }
+    let dir = std.os.DirFd.open_dir_nofollow(profile) ?? return .None
+    defer dir.close_quiet()
+    let name = ".checkout-$id"
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let fd = dir.open_at_bytes(std.bytes.of_str(name),flags,0o600) ?? return .None
+    std.os.close_quiet(move fd)
+    .Some("$profile/$name")
+}
+
+priv fn checkout_stopped(lease: str) -> bool needs { std.os.Libc } {
+    !lease.is_empty() && (try std.os.lstat(lease)).is_err()
+}
+
+@derive(std.Eq)
+priv struct CheckoutGrant {
+    repository: str
+    kind: str
+    fingerprint: str
+    mode: str
+    reference: str
+}
+
+priv fn checkout_grant(config: Access, root: str, kind: str, url: str) -> Option<CheckoutGrant>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, FetchNative } {
+    if !valid_profile(config) { return .None }
+    let point = sb_point(url)?
+    let common = sb_command(root,"/usr/bin/git",["rev-parse","--path-format=absolute","--git-common-dir"])?.trim()
+    let id = contributor_repository(common,config.profile.path)?
+    let store = fetch_store("${config.profile.path}/source-control-bindings.json",2)?
+    let row = (store.get("repositories") ?? return .None).get(id) ?? return .None
+    if !stored_git_record(id,row) { return .None }
+    let binding = row.get("binding") ?? return .None
+    let context = sb_context(id,repo_text("$common/config")?)?
+    if field_text(binding,"state") != "bound" || field_text(binding,"configRevision") != field_text(context,"configRevision") { return .None }
+    let entries = binding.get("auxiliary") ?? return .None
+    for i in 0..entries.len() {
+        let entry = entries.at(i) ?? return .None
+        if field_text(entry,"kind") == kind && field_text(entry,"readiness") == "ready" &&
+            fetch_matches(entry.get("endpoint") ?? .Null,field_text(point,"displayUrl"),field_text(point,"fingerprint")) {
+            return .Some(CheckoutGrant { repository: id, kind: kind.clone(), fingerprint: field_text(point,"fingerprint"),
+                mode: field_text(entry,"mode"), reference: field_text(entry,"credentialId") })
+        }
+    }
+    .None
+}
+
+// Never serialize the command, checkout path, URL, key path or credential
+// payload. The transport reference comes exclusively from the live grant.
+priv fn checkout_audit(config: Access, grant: CheckoutGrant, id: str, started: u64, result: str) -> bool
+    needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let file = "source-control-audit.json"
+    let dir = std.os.DirFd.open_dir_nofollow(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    let raw = result_raw(dir,file) ?? return false
+    let doc = std.json.Value.parse(if raw.is_empty() { r#"{"version":1,"records":{}}"# } else { raw.clone() }) ?? return false
+    if !answer_unique(doc) || doc.len() != 2 || (doc.get("version") ?? .Null).as_u64() != .Some(1) { return false }
+    let records = doc.get("records") ?? return false
+    let .Object { keys, values } = records else { return false }
+    let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
+    let running = result == "running"
+    let previous: Option<std.json.Value> = try records.get(id)
+    if running != previous.is_none() || !running && field_text(previous ?? .Null,"state") != "running" { return false }
+    let oldest = ""
+    let time = std.u64.MAX
+    let rows = std.json.object()
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        let row = values.get(i)
+        if field_text(row,"id") != key { return false }
+        if key == id { continue }
+        if (row.get("expiresAt") ?? .Null).as_u64() is .Some(expiry) {
+            if expiry <= now { continue }
+            if expiry < time { oldest = key.clone(); time = expiry }
+        }
+        rows.push(key.clone(),row.clone())
+    }
+    let kept = rows.finish()
+    if kept.len() >= 1000 {
+        if oldest.is_empty() || kept.len() > 1000 { return false }
+        kept = service_replace(kept,oldest,.None)
+    }
+    let transport = match grant.mode {
+        "managed" => "{\"kind\":\"managed\",\"credentialId\":${std.json.encode(grant.reference)}}",
+        "system" => r#"{"kind":"system","marker":"system-credentials"}"#,
+        "anonymous" => r#"{"kind":"anonymous"}"#,
+        _ => return false
+    }
+    let state = if running { "running" } else if result.is_empty() { "succeeded" }
+        else if result == "CANCELLED" || result == "TIMEOUT" { "cancelled" } else { "failed" }
+    let part = "\"kind\":${std.json.encode(grant.kind)},\"endpointFingerprint\":${std.json.encode(grant.fingerprint)}"
+    let text = "{\"id\":${std.json.encode(id)},\"repositoryId\":${std.json.encode(grant.repository)},\"providerAccountId\":null,"
+    text.push(r#""initiator":"user","executorKind":"openchamber-server-git","runtime":{"id":"local","platform":"web"},"#)
+    text.push("\"target\":{\"kind\":\"git-network\",\"operation\":\"checkout-hydration\",\"remotes\":[],\"auxiliaries\":[{$part}]},")
+    text.push("\"transportReference\":{\"kind\":\"auxiliary\",\"entries\":[{$part,\"transport\":$transport}]},")
+    text.push("\"state\":\"$state\",\"plannedAt\":$started,\"startedAt\":$started,")
+    if running { text.push(r#""finishedAt":null,"expiresAt":null,"result":null}"#) }
+    else {
+        let code = if result.is_empty() { "null" } else { std.json.encode(result) }
+        let steps = if result.is_empty() { r#"["validated","transferred"]"# } else { r#"["validated"]"# }
+        text.push("\"finishedAt\":$now,\"expiresAt\":${now+2592000000},\"result\":{\"state\":\"$state\",\"errorCode\":$code,\"steps\":$steps}}")
+    }
+    let next = service_replace(kept,id,.Some(std.json.Value.parse(text) ?? return false))
+    sa_commit(dir,config,file,raw,service_replace(doc,"records",.Some(next)).encode())
+}
+
+priv fn checkout_child(cmd: std.sys.Command, lease: str) -> str needs { std.sys.Process, std.sys.Clock, std.os.Libc } {
+    if checkout_stopped(lease) { return "CANCELLED" }
+    let options = std.sys.SpawnOptions.piped()
+    options.own_group = true
+    options.stdin = .Null
+    options.stdout = .Null
+    options.stderr = .Null
+    let start = std.sys.Clock.now()
+    let child = std.sys.spawn_io(cmd,options) ?? return "TRANSPORT_FAILED"
+    defer std.sys.IoChild.abort(move child)
+    while std.sys.Clock.now()-start < 300000000000 {
+        if checkout_stopped(lease) { return "CANCELLED" }
+        let .Some(exit) = child.wait_within(50000000) ?? return "TRANSPORT_FAILED" else { continue }
+        if checkout_stopped(lease) { return "CANCELLED" }
+        return if exit is .Code(0) { "" } else { "TRANSPORT_FAILED" }
+    }
+    "TIMEOUT"
+}
+
+priv fn checkout_download(config: Access, root: str, grant: CheckoutGrant, url: str, cmd: std.sys.Command, lease: str, operation: str) -> str
+    needs { std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Fs, FetchNative } {
+    let nonce = fetch_digest("${cmd.cwd}:${std.sys.Clock.wall().ns}")
+    let id = "git:$operation:auxiliary:$nonce"
+    let start = (std.sys.Clock.wall().ns / 1000000).to_u64()
+    if !checkout_audit(config,grant,id,start,"running") { return "TRANSPORT_FAILED" }
+    let result = if checkout_grant(config,root,grant.kind,url) != .Some(grant.clone()) { "AUTHENTICATION_REQUIRED" }
+        else { checkout_child(cmd,lease) }
+    if !checkout_audit(config,grant,id,start,result) && result.is_empty() { return "TRANSPORT_FAILED" }
+    result
+}

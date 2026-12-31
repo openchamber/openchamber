@@ -1,0 +1,14 @@
+speechLocal.backend local_backend call
+speechLocal.select local_select call
+speechLocal.kokoroLanguage local_kokoro_language call
+speechLocal.language local_language call
+speechLocal.sounds local_sounds call
+speechLocal.threads local_threads call
+speechLocal.pcm local_pcm call
+speechLocal.words local_words call
+speechLocal.sentences local_sentences call
+speechLocal.segment local_segment call
+speechLocal.settle local_settle call
+speechLocal.assets local_assets call
+speechLocal.piper local_piper call
+speechLocal.tarFailure local_tar_failure call

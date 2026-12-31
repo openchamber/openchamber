@@ -7,20 +7,20 @@ import { execFileSync } from "node:child_process"
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import { join, posix } from "node:path"
 
-import { SERVER_ROOT, createServerSelector, routeTable } from "./server-routes.mjs"
+import { BLOOD_ROOT, SERVER_ROOT, bloodRequests, createServerSelector, routeTable } from "./server-routes.mjs"
 
 const CODE_FILE = /\.(ts|tsx|js|jsx|mjs|cjs)$/
 const TEST_FILE = /(\.(test|spec|vitest|bench)\.[cm]?[jt]sx?$|\/(__tests__|__mocks__)\/)/
 const RESOLVE_SUFFIXES = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", "/index.ts", "/index.tsx", "/index.js", "/index.mjs"]
 const SKIP_DIRS = new Set(["node_modules", "dist", "build", ".git"])
 
-/** Where the app's import aliases point (packages/web/vite.config.ts, the tsconfigs), longest prefix first. */
+/** Where the app's import aliases point (packages/ui/browser/vite.config.ts, the tsconfigs), longest prefix first. */
 const ALIASES = [
   ["@openchamber/sdk/schemas", ["packages/sdk/src/schemas.ts"]],
   ["@openchamber/sdk", ["packages/sdk/src/index.ts"]],
   ["@openchamber/ui/", ["packages/ui/src/"]],
-  ["@web/", ["packages/web/src/"]],
-  ["@/", ["packages/ui/src/", "packages/web/src/"]],
+  ["@web/", ["packages/ui/browser/src/"]],
+  ["@/", ["packages/ui/src/", "packages/ui/browser/src/"]],
 ]
 
 /**
@@ -160,6 +160,7 @@ export const createSelector = (zones, files, recorded = {}) => {
     }
   }
   const everyFeature = features.map((feature) => feature.id)
+  const requests = Object.fromEntries(Object.entries(recorded).filter(([id]) => id === "*" || everyFeature.includes(id)))
 
   let serverSelector = null
   const selectByRoutes = (file) => {
@@ -180,7 +181,7 @@ export const createSelector = (zones, files, recorded = {}) => {
       serverSelector = createServerSelector({
         routes: routeTable(sources, serverImportsOf),
         importsOf: serverImportsOf,
-        recorded: Object.fromEntries(Object.entries(recorded).filter(([id]) => id === "*" || everyFeature.includes(id))),
+        recorded: requests,
       })
     }
     return serverSelector(file)
@@ -214,7 +215,10 @@ export const createSelector = (zones, files, recorded = {}) => {
     const importedBy = listedBy.length ? [] : features.filter((feature) => reached.get(feature.id).has(file))
     // A server file is also played by whoever requests the routes it serves,
     // whatever lists or imports it.
-    const served = file.startsWith(SERVER_ROOT) && CODE_FILE.test(file) ? selectByRoutes(file) : null
+    const native = file.startsWith(BLOOD_ROOT) && /^(?:server|domains)\/.*\.(?:blood|c|h|go)$/.test(file.slice(BLOOD_ROOT.length))
+    if (native && /_tests?\.\w+$/.test(file)) return { file, reason: "not-app", features: [] }
+    const served = native ? bloodRequests(file, files.read(file), requests)
+      : file.startsWith(SERVER_ROOT) && CODE_FILE.test(file) ? selectByRoutes(file) : null
     if (served?.whole) return { file, reason: "server", features: everyFeature }
     if (served?.features.length) {
       const also = new Set([...listedBy, ...importedBy].map((feature) => feature.id))

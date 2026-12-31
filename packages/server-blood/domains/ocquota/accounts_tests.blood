@@ -1,0 +1,93 @@
+namespace ocquota
+
+priv fn stored() -> std.json.Value {
+    std.json.Value.parse(r#"[
+        {"id":"a","integrationID":"openai","label":"Work","active":false,"value":{"type":"oauth","methodID":"chatgpt-browser","access":"secret","expires":900}},
+        {"id":"b","integrationID":"openai","label":"Home","active":true,"value":{"type":"oauth","methodID":"chatgpt-headless","access":"secret","expires":100}},
+        {"id":"c","integrationID":"anthropic","label":"Max","active":true,"value":{"type":"oauth","methodID":"oauth","access":" ","expires":0}},
+        {"id":"d","integrationID":"claude-agent","label":"Agent","active":true,"value":{"type":"oauth","methodID":"oauth","access":"secret"}},
+        {"id":"e","integrationID":"opencode","label":"Zen","active":true,"value":{"type":"key","key":"secret"}}
+    ]"#) ?? .Null
+}
+
+test "stored logins keep web order and state without a token" {
+    let wanted: Vec<str> = ["opencode-go", "opencode", "codex", "claude"]
+    let .Some(rows) = accounts(stored(), wanted, 100) else { assert(false); return }
+    let own = account_usage(rows, []).body
+    assert(!own.contains("secret"))
+    assert(own == r#"{"accounts":[{"providerId":"claude","id":"c","integrationId":"anthropic","label":"Max","status":"missing","reading":null},{"providerId":"claude","id":"d","integrationId":"claude-agent","label":"Agent","status":"unsupported","reading":null},{"providerId":"codex","id":"a","integrationId":"openai","label":"Work","status":"unsupported","reading":null},{"providerId":"codex","id":"b","integrationId":"openai","label":"Home","status":"expired","reading":null},{"providerId":"opencode","id":"e","integrationId":"opencode","label":"Zen","status":"unsupported","reading":null},{"providerId":"opencode-go","id":"e","integrationId":"opencode","label":"Zen","status":"unsupported","reading":null}]}"#)
+    assert(account_usage(rows, ["codex"]).body.contains(r#""label":"Work","status":"transient""#))
+    assert(readable(rows, []).body == r#"{"readable":{}}"#)
+    assert(readable(rows, ["codex", "claude"]).body == r#"{"readable":{"claude":1,"codex":2}}"#)
+}
+
+test "an unusable credential list is not an empty one" {
+    assert(accounts(.Null, ["codex"], 1).is_none())
+    assert(accounts(std.json.Value.parse("[{}]")?, ["codex"], 1).is_none())
+    let .Some(rows) = accounts(std.json.Value.parse("[]")?, ["codex"], 1) else { assert(false); return }
+    assert(account_usage(rows, []).body == r#"{"accounts":[]}"#)
+}
+
+test "a parked account keeps its own last reading on timeout and cooldown, never after switching identity" {
+    let registry = Registry.new()
+    let .Some(rows) = accounts(stored(), ["codex"], 100) else { assert(false); return }
+    let row = rows[0].clone()
+    assert(row.index == 0 && registry.start_account(row, "one", 1, 100, false) is .Fetch)
+    assert(registry.start_account(row, "one", 1, 101, true) is .Wait)
+    let success = Read.Answer { status: 200, body: r#"{"account_id":"a","plan_type":"plus","credits":{"balance":0}}"# }
+    row.state = registry.finish_account("codex", "one", 1, "a", success, .None, At { ms: 102 })
+    let reply = account_usage([row.clone(), rows[1].clone()], ["codex"])
+    assert(reply.body.contains(r#""status":"fresh""#) && reply.body.contains("credits_balance") && reply.body.contains("plus"))
+    assert(reply.body.contains(r#""status":"expired","reading":null"#) && !reply.body.contains("secret"))
+    assert(registry.start_account(row, "one", 1, 103, false) is .Done(_))
+    assert(registry.start_account(row, "one", 1, 104, true) is .Fetch)
+    let lost = registry.finish_account("codex", "one", 1, "a", .Timeout, .None, At { ms: 105 })
+    assert(lost.status == "transient" && lost.reading == row.state.reading)
+    assert(registry.start_account(row, "one", 1, 106, true) is .Fetch)
+    let limited = registry.finish_account("codex", "one", 1, "a", .Answer { status: 429, body: "" }, .Some(800), At { ms: 107 })
+    assert(limited.status == "cooldown" && limited.retry == 800 && limited.reading == row.state.reading)
+    assert(registry.start_account(row, "one", 1, 108, true) is .Done(_))
+    assert(registry.start_account(row, "two", 2, 109, false) is .Fetch)
+    let wrong = registry.finish_account("codex", "two", 2, "b", success, .None, At { ms: 110 })
+    assert(wrong.status == "unsupported" && wrong.reading.is_null())
+}
+
+test "Claude sign-in failures and malformed percentages do not become zero usage" {
+    let state = AccountState {}
+    let at = At { ms: 200 }
+    assert(account_status("claude", "", .Answer { status: 401, body: "" }, at, mut state) == "expired")
+    assert(account_status("claude", "", .Answer { status: 403, body: "" }, at, mut state) == "unsupported")
+    for body in ["{}", r#"{"five_hour":{"utilization":"bad"}}"#, r#"{"limits":[{"kind":"session"}]}"#] {
+        assert(account_status("claude", "", .Answer { status: 200, body: body.clone() }, at, mut state) == "transient")
+    }
+    let ok = Read.Answer { status: 200, body: r#"{"five_hour":{"utilization":0}}"# }
+    assert(account_status("claude", "", ok, at, mut state) == "fresh")
+    assert(state.reading.encode().contains(r#""usedPercent":0"#))
+}
+
+test "an agent joining an owner read gets the usage but not the account label" {
+    let samples: Map<str, Reply> = Map.new()
+    let known = Registry.new().usage_page()
+    for a in known {
+        if a.id != "codex" { continue }
+        let sample = Sample { account: "private@example.test", plan: "plus", windows: std.json.object().finish() }
+        let owner = local_sample(a, 200, .Success(sample))
+        assert(owner.body.contains("private@example.test"))
+        samples.insert(a.id.clone(), owner)
+    }
+    for id in ["codex", ""] {
+        let result = local_usage(known, id, discovery(stored(), [], Local {}), 210, samples)
+        assert(result.body.contains("plus") && !result.body.contains("accountLabel") && !result.body.contains("private@example.test"))
+    }
+}
+
+test "limit resets never claim an empty list" {
+    let ready = discovery(stored(), [], Local {})
+    for id in ["claude", "codex"] {
+        assert(limit_resets(id, ready).status == 502 && limit_resets(id, .Failed("")).status == 502)
+        assert(limit_resets(id, discovery(std.json.Value.parse("[]")?, [], Local {})).status == 400)
+    }
+    let key = std.json.Value.parse(r#"[{"active":true,"integrationID":"openai","value":{"type":"key","key":"x"}}]"#)?
+    assert(limit_resets("codex", discovery(key, [], Local {})).status == 400)
+    assert(limit_resets("deepseek", ready).status == 404)
+}

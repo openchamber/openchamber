@@ -1,0 +1,19 @@
+namespace server
+
+test "Core history accepts scoped rows but refuses conflicting scope" {
+    assert(history_scope(std.json.Value.parse(r#"{"id":"msg_a"}"#) ?? .Null, "/project", "ses_a"))
+    for data in [r#"{"sessionID":"ses_b"}"#, r#"{"directory":"/other"}"#,
+        r#"{"location":{"directory":"/other"}}"#] {
+        assert(!history_scope(std.json.Value.parse(data) ?? .Null, "/project", "ses_a"))
+    }
+}
+
+test "Core fork may advance updated only on its own unchanged copy" {
+    let receipt = std.json.Value.parse(r#"{"id":"ses_copy","fork":{"sessionID":"ses_a"},"time":{"created":10,"updated":10}}"#) ?? .Null
+    let copy = std.json.Value.parse(r#"{"id":"ses_copy","fork":{"sessionID":"ses_a"},"time":{"created":10,"updated":13}}"#) ?? .Null
+    assert(control_fork_copied(receipt, copy, "ses_a"))
+    assert(!control_fork_copied(receipt, copy, "ses_b"))
+    assert(!control_fork_copied(copy, receipt, "ses_a"))
+    assert(!control_fork_copied(receipt, fork_replace(copy, "metadata", .Bool(true)), "ses_a"))
+    assert(!control_fork_copied(receipt, fork_replace(copy, "id", .Str("ses_other")), "ses_a"))
+}

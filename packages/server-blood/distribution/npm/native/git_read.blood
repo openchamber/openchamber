@@ -1,0 +1,161 @@
+namespace core
+
+pub fn git_new_stats_path(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let file = c.arg(0)
+    let working = c.method(c.get(file, "working_dir")?, "trim", [])?
+    let changed = core.napi.js_truthy(c.env, working)?
+    let code = if changed { working } else { c.method(c.get(file, "index")?, "trim", [])? }
+    if !core.napi.js_is(c.env, code, "?")? && !core.napi.js_is(c.env, code, "A")? { return c.null() }
+    let target = c.get(c.arg(1), if changed { "working" } else { "staged" })?
+    let path = c.text(c.get(file, "path")?)?
+    if core.napi.js_own(c.env, target, path)? && core.napi.js_f64(c.env, c.get(c.get(target, path)?, "insertions")?)? > 0.0 {
+        return c.null()
+    }
+    target
+}
+
+pub fn git_new_stats(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let path = c.text(c.arg(1))?
+    let data = c.arg(2)
+    let binary = core.napi.js_is_true(c.env, c.method(data, "includes", [c.number(0.0)?])?)?
+    if binary && core.napi.js_own(c.env, c.arg(0), path)? { return c.undefined() }
+    let count = 0
+    if !binary {
+        let text = c.text(c.method(data, "toString", [c.string("utf8")?])?)?
+        if !text.is_empty() { count = text.split("\n").len() - (if text.ends_with("\n") { 1 } else { 0 }) }
+    }
+    let row = c.object()?
+    c.set(row, "insertions", c.number(count.to_f64())?)?
+    c.set(row, "deletions", c.number(0.0)?)?
+    c.set(c.arg(0), path, row)?
+    c.undefined()
+}
+
+pub fn git_creation(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let source = c.null()
+    let rebased = false
+    let onto: Vec<u64> = []
+    for raw in c.text(c.arg(0))?.split("\n") {
+        let line = c.method(c.string(raw)?, "trim", [])?
+        if git_present(c, gs_match(c, line, r"^rebase(?:\s|\()")?)? { rebased = true }
+        let base = gs_match(c, line, r"rebase(?: -i)? \(finish\): \S+ onto ([0-9a-f]{7,64})$")?
+        if git_present(c, base)? { onto.push(core.napi.js_at(c.env, base, 1)?) }
+        let created = gs_match(c, line, r"^branch: Created from (.+)$")?
+        if git_present(c, created)? {
+            let ref = c.method(core.napi.js_at(c.env, created, 1)?, "trim", [])?
+            source = if git_present(c, gs_match(c, ref, r"^HEAD(@|$)|^[0-9a-fA-F]{7,64}$|^$")?)? { c.null() } else { ref }
+        }
+    }
+    let out = c.object()?
+    c.set(out, "source", source)?
+    c.set(out, "rebased", c.boolean(rebased))?
+    c.set(out, "onto", core.napi.js_list(c.env, onto)?)?
+    out
+}
+
+pub fn git_branch_history(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let history = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    let set = core.napi.js_global(c.env, "Set")?
+    for row in c.text(c.arg(0))?.split("\n") {
+        if row.is_empty() { continue }
+        let fields = row.split("\0")
+        let name = gs_match(c, c.string(fields[0].clone())?, r"^(.*?)(?:@\{\d+\})?$")?
+        let key = core.napi.js_at(c.env, name, 1)?
+        let tips = c.method(history, "get", [key])?
+        if !git_present(c, tips)? {
+            tips = core.napi.js_new(c.env, set, [])?
+            c.method(history, "set", [key, tips])?
+        }
+        if fields.len() > 2 && fields[2].starts_with("branch: Created from ") && fields[2].len() > 21 { continue }
+        let commit = if fields.len() > 1 { fields[1].clone() } else { "" }
+        c.method(tips, "add", [c.string(commit)?])?
+    }
+    history
+}
+
+pub fn git_parent_name(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let refs = c.arg(0)
+    let names = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    for remote in [false, true] {
+        for i in 0..core.napi.js_len(c.env, refs)? {
+            let ref = core.napi.js_at(c.env, refs, i)?
+            let local = c.text(ref)?.starts_with("refs/heads/")
+            if local == remote { continue }
+            let name = c.method(ref, "slice", [c.number(if local { 11.0 } else { 13.0 })?])?
+            if remote {
+                let parts = c.text(name)?.split("/")
+                let tail = std.text.join(parts.slice(1, parts.len()), "/")
+                if core.napi.js_is_true(c.env, c.method(names, "has", [c.string(tail)?])?)? { continue }
+            }
+            c.method(names, "add", [name])?
+        }
+    }
+    if core.napi.js_f64(c.env, c.get(names, "size")?)? != 1.0 { return c.null() }
+    let first = c.get(c.method(c.method(names, "values", [])?, "next", [])?, "value")?
+    if core.napi.js_truthy(c.env, first)? { first } else { c.null() }
+}
+
+pub fn git_numstat(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let stats = c.object()?
+    let tokens = c.text(c.arg(0))?.split("\0")
+    let i: u64 = 0
+    while i < tokens.len() {
+        let parts = tokens[i].split("\t")
+        i += 1
+        if parts.len() < 3 { continue }
+        let path = std.text.join(parts.slice(2, parts.len()), "\t")
+        if path.is_empty() {
+            if i + 1 >= tokens.len() { break }
+            path = tokens[i + 1].clone()
+            i += 2
+        }
+        if path.is_empty() { continue }
+        let row = if core.napi.js_own(c.env, stats, path)? { c.get(stats, path)? } else { c.object()? }
+        for j in 0..2 {
+            let key = if j == 0 { "insertions" } else { "deletions" }
+            let old = if core.napi.js_own(c.env, row, key)? { core.napi.js_f64(c.env, c.get(row, key)?)? } else { 0.0 }
+            c.set(row, key, c.number(old + (std.num.parse_u64(parts[j]) ?? 0).to_f64())?)?
+        }
+        c.set(stats, path, row)?
+    }
+    stats
+}
+
+pub fn git_status_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    let status = c.arg(0)
+    git_copy(c, out, status, ["current", "tracking"])?
+    git_copy(c, out, c.arg(1), ["unborn", "headCommit"])?
+    git_copy(c, out, c.arg(2), ["ahead", "behind", "aheadBase", "upstreamComparison"])?
+    let rows: Vec<u64> = []
+    let files = c.get(status, "files")?
+    for i in 0..core.napi.js_len(c.env, files)? {
+        let file = core.napi.js_at(c.env, files, i)?
+        let item = c.object()?
+        git_copy(c, item, file, ["path", "index", "working_dir"])?
+        let previous = c.get(file, "from")?
+        c.set(item, "previousPath", if core.napi.js_truthy(c.env, previous)? { previous } else { c.undefined() })?
+        rows.push(item)
+    }
+    c.set(out, "files", core.napi.js_list(c.env, rows)?)?
+    c.set(out, "isClean", c.boolean(core.napi.js_len(c.env, files)? == 0))?
+    c.set(out, "diffStats", c.arg(3))?
+    let head = c.text(c.arg(4))?
+    let merge = c.null()
+    if !head.is_empty() {
+        merge = c.object()?
+        c.set(merge, "head", c.method(c.arg(4), "slice", [c.number(0.0)?, c.number(7.0)?])?)?
+        c.set(merge, "message", c.string(c.text(c.arg(5))?.split("\n")[0].clone())?)?
+    }
+    c.set(out, "mergeInProgress", merge)?
+    let rebase = c.null()
+    let branch = c.method(c.method(c.arg(6), "trim", [])?, "replace", [c.string("refs/heads/")?, c.string("")?])?
+    let onto = c.method(c.method(c.arg(7), "trim", [])?, "slice", [c.number(0.0)?, c.number(7.0)?])?
+    if core.napi.js_truthy(c.env, branch)? || core.napi.js_truthy(c.env, onto)? {
+        rebase = c.object()?
+        c.set(rebase, "headName", branch)?
+        c.set(rebase, "onto", onto)?
+    }
+    c.set(out, "rebaseInProgress", rebase)?
+    out
+}

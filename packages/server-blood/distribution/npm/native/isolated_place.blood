@@ -1,0 +1,108 @@
+namespace core
+
+priv fn isolated_error(c: Call, ctor: u64, code: str, message: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = core.napi.js_new(c.env, ctor, [c.string(code)?, c.string(message)?])?
+    core.napi.js_throw(c.env, error)?
+    c.undefined()
+}
+
+pub fn isolated_transfer_limit(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let margin = core.napi.js_truthy(c.env, c.arg(1))?
+    let integer = c.method(core.napi.js_global(c.env, "Number")?, "isInteger", [c.arg(0)])?
+    if core.napi.js_truthy(c.env, integer)? {
+        let value = core.napi.js_f64(c.env, c.arg(0))?
+        if margin && value >= 1.0 && value <= 3600.0 { return c.arg(0) }
+        if !margin && value >= 1000.0 && value <= 86400000.0 { return c.arg(0) }
+    }
+    if margin {
+        return isolated_error(c, c.arg(2), "invalid_inner_margin", "The margin of the limit inside the space is a whole number of seconds from 1 to 3600")?
+    }
+    isolated_error(c, c.arg(2), "invalid_timeout", "The time limit of a transfer is a whole number of milliseconds from 1000 to 86400000")?
+}
+
+pub fn isolated_transfer_url(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let args = c.arg(0)
+    if !core.napi.js_is_array(c.env, args)? || core.napi.js_len(c.env, args)? == 0 {
+        return isolated_error(c, c.arg(2), "invalid_ext_argument", "A command for git is a non-empty list of arguments")?
+    }
+    let convert = core.napi.js_global(c.env, "String")?
+    let values: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, args)?.to_u64() {
+        let arg = core.napi.js_at(c.env, args, i.to_u32())?
+        let text = c.call(convert, c.undefined(), [arg])?
+        if !core.napi.js_truthy(c.env, text)? || core.napi.js_truthy(c.env, c.method(c.arg(1), "test", [text])?)? {
+            return isolated_error(c, c.arg(2), "invalid_ext_argument", "A command for git cannot carry an empty argument or a control character")?
+        }
+        let quoted = c.method(text, "replaceAll", [c.string("%")?, c.string("%%")?])?
+        values.push(c.method(quoted, "replaceAll", [c.string(" ")?, c.string("% ")?])?)
+    }
+    let line = c.method(core.napi.js_list(c.env, values)?, "join", [c.string(" ")?])?
+    c.method(c.string("ext::")?, "concat", [line])?
+}
+
+pub fn isolated_inner_seconds(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let seconds = core.napi.js_f64(c.env, c.arg(0))? / 1000.0
+    let rounded = c.method(core.napi.js_global(c.env, "Math")?, "ceil", [c.number(seconds)?])?
+    c.number(core.napi.js_f64(c.env, rounded)? + core.napi.js_f64(c.env, c.arg(1))?)?
+}
+
+pub fn isolated_retry_at(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let failures = core.napi.js_f64(c.env, c.arg(0))?
+    let delay: f64 = 15000.0
+    let step: f64 = 1.0
+    while step < failures && delay < 300000.0 {
+        delay *= 2.0
+        step += 1.0
+    }
+    c.number(core.napi.js_f64(c.env, c.arg(1))? + std.num.min(delay, 300000.0))?
+}
+
+pub fn isolated_place_state(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(1)
+    let out = c.object()?
+    if core.napi.js_is(c.env, state, "unreachable")? {
+        let _ = c.method(core.napi.js_global(c.env, "Object")?, "assign", [out, c.arg(0)])?
+    } else {
+        for key in ["id", "name", "project", "created"] { c.set(out, key, c.get(c.arg(0), key)?)? }
+    }
+    c.set(out, "state", state)?
+    c.set(out, "stoppedIdle", c.boolean(false))?
+    c.set(out, "gatekeeperRunning", c.boolean(core.napi.js_is(c.env, state, "running")?))?
+    c.set(out, "orphans", core.napi.js_list(c.env, [])?)?
+    c.set(out, "damaged", c.boolean(false))?
+    c.set(out, "missing", core.napi.js_list(c.env, [])?)?
+    out
+}
+
+pub fn isolated_memory_command(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let cmd = c.text(c.method(c.arg(1), "join", [c.string(" ")?])?)?
+    let id = c.text(c.arg(0))?
+    let out = c.object()?
+    let code: f64 = 0.0
+    let stdout = ""
+    let stderr = ""
+    if cmd == "id -u" { stdout = "1000\n" }
+    else if cmd == "cat /etc/hostname" { stdout = "${c.text(c.arg(2))?}\n" }
+    else if cmd == "test -d /spaces/$id" {
+        if core.napi.js_is(c.env, c.arg(3), "gatekeeper")? { code = 1.0 }
+    } else {
+        code = 127.0
+        stderr = "not found"
+    }
+    c.set(out, "code", c.number(code)?)?
+    c.set(out, "stdout", c.string(stdout)?)?
+    c.set(out, "stderr", c.string(stderr)?)?
+    out
+}
+
+pub fn isolated_spec(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let spec = c.object()?
+    let labels = c.arg(0)
+    c.set(spec, "id", c.method(labels, "requireSpaceId", [c.arg(1)])?)?
+    c.set(spec, "name", c.method(labels, "normalizeSpaceName", [c.arg(2)])?)?
+    c.set(spec, "project", c.method(labels, "hashProjectDirectory", [c.arg(3)])?)?
+    let now = c.call(c.arg(4), c.undefined(), [])?
+    c.set(spec, "created", c.method(now, "toISOString", [])?)?
+    c.set(spec, "memoryBytes", c.number(4294967296.0)?)?
+    spec
+}

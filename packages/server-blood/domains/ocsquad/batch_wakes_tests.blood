@@ -1,0 +1,112 @@
+namespace ocsquad
+
+priv fn batch_delivery() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("squad-batches")?
+    defer temp.close_quiet()
+    let dir = temp.join("private")?
+    let ctx = ocwatch.Context { owner:"ses_owner",state:.Active,lead:.Some(true),now:100 }
+    let p = json(r#"{"poolId":"pool_release","owner":"ses_owner","tasks":[],"outbox":[{"kind":"result"},{"kind":"question","key":"coordinator"}],"requests":[{"batch":1,"outcome":"Compile","result":{"conclusion":"partly","summary":"Build passed","evidence":["log:1"],"closures":[{"key":"win","reason":"Not supported"}],"remaining":"Publish","decision":"Proceed?"}},{"batch":2,"outcome":"Ship"}]}"#)
+    let _ = {
+        let db = ocorchestrator.open(dir)?
+        defer db.close()
+        let entries: Vec<ocwatch.Assignment> = [ocwatch.Assignment { key:"#1",choice:json(r#"{"note":"Read first"}"#) },ocwatch.Assignment { key:"#2",choice:obj() }]
+        assert(ocwatch.started(db,ctx.owner,"squad_release",entries,"start")? == "")
+        batch_wakes(db,mut p,1)?
+        assert(get(p,"outbox").len() == 1 && text(get(p,"outbox").at(0) ?? .Null,"kind") == "question")
+    }
+    let db = ocorchestrator.open(dir)?
+    defer db.close()
+    batch_wakes(db,mut p,2)?
+    let alerts = ocwatch.deliveries(db,ctx,"")?
+    assert(alerts.len() == 1)
+    let message = text(alerts[0],"text")
+    assert(message.contains("Read first\nSquad squad_release#1: Compile\npartly: Build passed\nlog:1\nClosed win: Not supported\nRemaining: Publish\nDecision: Proceed?"))
+    assert(!message.contains("Ship") && ocwatch.enabled_wakes(db,ctx.owner)?.contains("squad_release#2"))
+    put(mut p,"state","stopped")
+    batch_wakes(db,mut p,3)?
+    assert(ocwatch.deliveries(db,ctx,"")?.len() == 2 && ocwatch.enabled_wakes(db,ctx.owner)?.is_empty())
+}
+
+test "a consolidated wake survives restart once and leaves the next assignment armed until stop" {
+    provide { std.sys.Host, ocorchestrator.Native } {
+        let result: Option<()> = try batch_delivery()
+        assert(result.is_some())
+    }
+}
+
+test "a pending decision holds the manual batch and retry preserves the first verdict" {
+    let ask = json(r#"{"state":"blocked","history":[{"report":{"state":"needs-decision","question":"Which target?"}}]}"#)
+    assert(first_ending(ask).is_null())
+    let p = json(r#"{"poolId":"pool_test","goal":"Build","outbox":[{"kind":"question","key":"test"}],"tasks":[{"key":"test","state":"queued","batch":1,"firstEnding":{"state":"failed","reason":"Missing dependency"}}]}"#)
+    assert(batch_summary(p,1,"squad_test#1") == "")
+    put(mut p,"outbox",json("[]"))
+    assert(batch_summary(p,1,"squad_test#1").contains("test: failed: Missing dependency"))
+}
+
+priv fn lead_assignment() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native, Files } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("lead-assignment")?
+    defer temp.close_quiet()
+    let dir = temp.join("private")?
+    let db = ocorchestrator.open(dir)?
+    defer db.close()
+    let owner = Scope { enabled:true,lead:true,session:"ses_owner",scheduler:false,directory:dir.clone(),pid:1,now:10,
+        nonce:"release",receipt:"",fence:.None,machine:.None,temp:dir.clone() }
+    let create = json(r#"{"squad":{"goal":"Audit","authority":"Choose samples","approvedModels":["fixture/local"]}}"#)
+    assert(apply(db,owner,"squad.create",create)?.status == 200)
+    let enqueue = json(r#"{"squadId":"squad_release","wakeOnDone":false,"squad":{"goal":"Verify","authority":"Choose checks"}}"#)
+    assert(apply(db,owner,"squad.enqueue",enqueue)?.status == 200)
+    let enabled = ocwatch.enabled_wakes(db,owner.session)?
+    assert(enabled.len() == 1 && enabled.contains("squad_release#1"))
+    let scheduler = owner.clone()
+    scheduler.scheduler = true
+    scheduler.nonce = "claim"
+    scheduler.machine = .Some(ocplacement.Machine { id:"local",route:"local",identity:"",folders:[],models:["fixture/local"],
+        free:1,online:true,allowed:true,included:true,ready:true,squad:true })
+    let claim = apply(db,scheduler,"next",obj())?.body
+    assert(text(claim,"agentKey") == "coordinator")
+    let session = text(claim,"createId")
+    put(mut claim,"session",session)
+    assert(apply(db,scheduler,"session",claim)?.body == .Bool(true))
+    assert(apply(db,scheduler,"admitted",claim)?.body == .Bool(true))
+    let worker = owner.clone()
+    worker.lead = false
+    worker.session = session.clone()
+    worker.fence = .Some("old")
+    let input = json(r#"{"squadId":"squad_release"}"#)
+    assert(apply(db,worker,"squad.status",input)?.status == 403)
+    assert(member_wait(db,worker,"squad_release")?.is_none())
+    worker.fence = .Some("claim")
+    assert(member_wait(db,worker,"squad_release")? == .Some(false))
+    assert(apply(db,worker,"squad.status",input)?.status == 200)
+    assert(apply(db,worker,"squad.stop",input)?.status == 403)
+    worker.receipt = "call_final"
+    let final = json(r#"{"squadId":"squad_release","squad":{"state":"done","summary":"Audit complete","evidence":["log:1"],"result":{"conclusion":"met"}}}"#)
+    assert(apply(db,worker,"report.send",final)?.status == 200)
+    assert(apply(db,worker,"squad.status",input)?.status == 403)
+    let ctx = ocwatch.Context { owner:owner.session.clone(),state:.Active,lead:.Some(true),now:100 }
+    assert(ocwatch.deliveries(db,ctx,"")?.is_empty())
+    put(mut claim,"boundary",Boundary { session,fence:"claim",idle:true,jobs_clear:true,grace_elapsed:true })
+    put(mut claim,"idleId","idle_1")
+    assert(apply(db,scheduler,"end",claim)?.body == .Bool(true))
+    let messages = ocwatch.deliveries(db,ctx,"")?
+    assert(messages.len() == 1 && text(messages[0],"text").contains("Squad squad_release#1: Audit\nmet: Audit complete"))
+    assert(get(apply(db,scheduler,"reconnect",obj())?.body,"notes").len() == 0)
+    assert(ocwatch.enabled_wakes(db,owner.session)?.is_empty())
+    assert(apply(db,owner,"squad.stop",input)?.status == 200)
+    let foreign = owner.clone()
+    foreign.directory = "$dir/other"
+    assert(apply(db,foreign,"squad.list",obj())?.status == 403)
+    assert(apply(db,foreign,"squad.resume",input)?.status == 404)
+    assert(apply(db,foreign,"squad.result",input)?.status == 403)
+    assert(text(load(db,"pool_release")?,"state") == "stopped")
+    assert(apply(db,owner,"squad.resume",input)?.status == 200)
+    assert(ocwatch.enabled_wakes(db,owner.session)?.contains("squad_release#2"))
+    assert(text(load(db,"pool_release")?,"state") == "running")
+}
+
+test "a fenced coordinator finishes one Lead request after idle without waking the muted next request" {
+    provide { std.sys.Host, ocorchestrator.Native, Files } {
+        let result: Option<()> = try lead_assignment()
+        assert(result.is_some())
+    }
+}

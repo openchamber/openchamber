@@ -1,0 +1,33 @@
+name: Prepare native desktop direct
+description: Verify the SDK and stage UI assets before importing signing credentials
+inputs:
+  ui_id:
+    description: Shared release UI artifact, absent for standalone smoke builds
+  web_digest:
+    description: Digest from the shared UI job
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: bash "$GITHUB_ACTION_PATH/sdk.sh"
+    - shell: bash
+      env:
+        ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      run: |
+        bun install --frozen-lockfile --ignore-scripts
+        if [[ -n "$VERSION" ]]; then bash scripts/set-artifact-version.sh "$VERSION" desktop; fi
+    - if: inputs.ui_id != '' || inputs.web_digest != ''
+      uses: ./.github/actions/restore-shared-web
+      with:
+        artifact_id: ${{ inputs.ui_id }}
+        web_digest: ${{ inputs.web_digest }}
+    - shell: bash
+      env:
+        UI_ID: ${{ inputs.ui_id }}
+      run: |
+        if [[ -z "$UI_ID" ]]; then
+          bun run build:blood:ui
+        else
+          node node_modules/.bin/tsc -p packages/account-core/tsconfig.build.json
+          node node_modules/.bin/tsc -p packages/sdk/tsconfig.build.json
+        fi

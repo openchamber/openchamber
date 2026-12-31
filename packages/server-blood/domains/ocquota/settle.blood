@@ -1,0 +1,114 @@
+namespace ocquota
+
+const UNAVAILABLE: str = "Usage is not available on this server"
+const GO_NONE: str = "No active OpenCode Go subscription on the selected Console account"
+const GO_EXPIRED: str = "OpenCode Go key expired. Connect an OpenCode Console account on the OpenCode card in Providers."
+const GO_REFUSED: str = "OpenCode Go authentication failed"
+
+/// The finished reads of one stored login. It holds no secret and no address.
+pub struct Attempt {
+    pub reads: Vec<Read> = [],
+    /// Pages for OpenCode Zen, which leaves `reads` empty.
+    pub zen: Option<ZenReads> = .None,
+    pub grant: Grant = .Key,
+    /// The host confirmed that the reads came from this login's approved
+    /// destination and describe its selected account or organization.
+    pub bound: bool = false,
+    pub label: str = "",
+    pub account: str = "",
+    /// The stored sign-in had already expired when it was read.
+    pub expired: bool = false,
+    /// A reported Retry-After deadline in Unix milliseconds.
+    pub retry: Option<u64> = .None,
+}
+
+priv fn reason_of(answer: Response) -> str {
+    match answer {
+        .Failed(reason) => reason.clone(),
+        _ => "",
+    }
+}
+
+priv fn labelled(answer: Response, label: str) -> Response {
+    if !label.is_empty() {
+        if answer is .Success(sample) {
+            let named = sample.clone()
+            named.account = label.clone()
+            return .Success(named)
+        }
+    }
+    answer.clone()
+}
+
+// The web adapters continue on another domain after these first reads. Here a
+// refusal is final, so a later read is ignored even when one is supplied.
+priv fn own_reads(a: Adapter, reads: Vec<Read>) -> Vec<Read> {
+    if a.id != "kimi-for-coding" && a.id != "minimax-cn-coding-plan" { return reads.clone() }
+    let first: Vec<Read> = []
+    if reads.get_cloned(0) is .Some(read) { first.push(read) }
+    first
+}
+
+priv fn codex_label(attempt: Attempt) -> str {
+    // A label saved for another account must not name this usage.
+    let returned = ""
+    if attempt.reads.get_view(0) is .Some(read) {
+        if read is .Answer { body, .. } {
+            returned = text(std.json.Value.parse(body) ?? .Null, "account_id").trim()
+        }
+    }
+    let stored = attempt.account.trim()
+    if !stored.is_empty() && !returned.is_empty() && stored != returned { return "" }
+    attempt.label.trim()
+}
+
+priv fn attempt_answer(a: Adapter, attempt: Attempt, at: At) -> Response {
+    if a.id == "opencode" {
+        let .Some(pages) = attempt.zen else { return failed("Request failed") }
+        return normalize_zen(pages, at)
+    }
+    if a.id == "opencode-go" && attempt.grant == .Console && attempt.expired {
+        return failed("OpenCode Console sign-in expired. Sign in again in Providers.")
+    }
+    let answer = normalize(a, attempt.grant, own_reads(a, attempt.reads), at)
+    if a.id == "opencode-go" { return labelled(answer, attempt.label.trim()) }
+    if a.id != "codex" { return answer }
+    if answer is .RateLimited(_) { return .RateLimited(attempt.retry) }
+    if attempt.expired && reason_of(answer).starts_with("Session expired") {
+        return failed("OpenAI access token expired. Send a Codex message to renew it, or sign in again.")
+    }
+    labelled(answer, codex_label(attempt))
+}
+
+pub fn try_go_key(answer: Response) -> bool {
+    let reason = reason_of(answer)
+    reason == GO_NONE || reason == GO_EXPIRED || reason == GO_REFUSED
+}
+
+/// Chooses the public result of one provider from its logins, in the order the
+/// host tried them. Only OpenCode Go has a second login to continue with.
+pub fn settle(a: Adapter, attempts: Vec<Attempt>, at: At) -> Response {
+    let held: Option<Response> = .None
+    for i in 0..attempts.len() {
+        let attempt = attempts[i]
+        // Usage of an unconfirmed account would look like the selected one's.
+        if !attempt.bound { return failed(UNAVAILABLE) }
+        let answer = attempt_answer(a, attempt, at)
+        if a.id != "opencode-go" || answer is .Success(_) { return answer }
+        let last = i + 1 >= attempts.len()
+        let reason = reason_of(answer)
+        if attempt.grant == .Key {
+            if reason == GO_EXPIRED {
+                if held is .Some(first) { return first.clone() }
+            }
+            return answer
+        }
+        if last {
+            if reason == GO_NONE { return .Missing }
+            return answer
+        }
+        if attempt.grant == .Console { held = .Some(answer.clone()) }
+        else if !try_go_key(answer) { return answer }
+    }
+    .Missing
+}

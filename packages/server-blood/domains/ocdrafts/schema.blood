@@ -1,0 +1,219 @@
+namespace ocdrafts
+
+pub enum Error { Invalid, InvalidData(str), Corrupt, Limit, TooLarge, OutsideScope, Missing, Pending, Io, Rollback }
+
+pub enum Scope { Profile, Project { directory: str, project_id: Option<str> } }
+
+pub struct Draft {
+    pub id: str,
+    pub directory: str,
+    pub project_id: Option<str>,
+    pub target_folder_id: Option<str>,
+    priv record: std.json.Value,
+}
+
+pub struct Blob {
+    pub mime: str,
+    pub bytes: Vec<u8>,
+}
+
+// std.json replaces lone UTF-16 surrogates. Never let a save silently
+// rewrite another draft's text during the read-modify-write.
+priv fn surrogate(raw: [u8], i: u64) -> u8 {
+    if i + 6 > raw.len() || raw[i] != '\\' || raw[i + 1] != 'u' { return 0 }
+    if raw[i + 2] != 'd' && raw[i + 2] != 'D' { return 0 }
+    let c = raw[i + 3]
+    if c == '8' || c == '9' || c == 'a' || c == 'A' || c == 'b' || c == 'B' { return 1 }
+    if (c >= 'c' && c <= 'f') || (c >= 'C' && c <= 'F') { return 2 }
+    0
+}
+
+priv fn parse(raw: [u8]) -> std.json.Value fails { Error } {
+    let i: u64 = 0
+    while i < raw.len() {
+        if raw[i] != '\\' {
+            i += 1
+            continue
+        }
+        let kind = surrogate(raw, i)
+        if kind == 2 { fail .Invalid }
+        if kind == 1 {
+            if surrogate(raw, i + 6) != 2 { fail .Invalid }
+            i += 12
+        } else { i += 2 }
+    }
+    std.json.Value.parse_bytes(raw) ?? fail .Invalid
+}
+
+priv fn allowed(scope: Scope, draft: Draft) -> bool {
+    match scope {
+        .Profile => true,
+        .Project { directory, project_id } => draft.directory == directory && draft.project_id == project_id,
+    }
+}
+
+priv fn valid_id(s: str) -> bool {
+    if s.is_empty() || s.len() > 200 { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') { continue }
+        if i == 0 || (c != '_' && c != '.' && c != '-') { return false }
+    }
+    true
+}
+
+priv fn field(v: std.json.Value, key: str) -> std.json.Value {
+    if v.get_view(key) is .Some(x) { return x.to_owned() }
+    .Null
+}
+
+priv fn text(v: std.json.Value, key: str) -> str {
+    field(v, key).as_str() ?? ""
+}
+
+priv fn bounded(v: std.json.Value, max_units: u64) -> bool {
+    let .Some(s) = v.as_str() else { return false }
+    // UTF-16 never needs more units than UTF-8 needs bytes. Every save reads
+    // all drafts again, so counting characters here is most of its cost.
+    if s.len() <= max_units { return true }
+    let units: u64 = 0
+    for c in s.chars() {
+        units += if c > 65535 { 2 } else { 1 }
+        if units > max_units { return false }
+    }
+    true
+}
+
+priv fn strings(v: std.json.Value, ids: bool) -> bool {
+    if !v.is_array() || v.len() > (if ids { 20 } else { 500 }) { return false }
+    for i in 0..v.len() {
+        let item = v.at(i) ?? .Null
+        if ids {
+            if !valid_id(item.as_str() ?? "") { return false }
+        } else if !bounded(item, 4096) { return false }
+    }
+    true
+}
+
+priv fn size(v: std.json.Value) -> u64 fails { Error } {
+    let n = field(v, "size").as_f64() ?? -1.0
+    if n < 0.0 || n > 9007199254740991.0 || n.to_u64().to_f64() != n { fail .Invalid }
+    n.to_u64()
+}
+
+priv fn select_fields(v: std.json.Value, fields: str) -> std.json.Value {
+    let out = std.json.object()
+    for key in fields.split(" ") {
+        if v.get_view(key) is .Some(value) { out.push(key, value) }
+    }
+    out.finish()
+}
+
+priv fn metadata(v: std.json.Value) fails { Error } {
+    if !valid_id(text(v, "id")) || !bounded(field(v, "filename"), 1024) || !bounded(field(v, "mimeType"), 256) { fail .Invalid }
+    let _ = size(v)?
+}
+
+priv fn path_valid(v: std.json.Value) -> bool {
+    !text(v, "path").is_empty() && bounded(field(v, "path"), 4096)
+}
+
+priv fn attachment_record(v: std.json.Value, key: str) -> std.json.Value fails { Error } {
+    if key == "attachmentNotes" {
+        let reason = text(v, "reason")
+        if !valid_id(text(v, "id")) || (reason != "too-large" && reason != "machine-bound") { fail .Invalid }
+        if v.get_view("filename") is .Some(name) && !bounded(name, 1024) { fail .Invalid }
+        let _ = size(v)?
+        return select_fields(v, "id reason size filename")
+    }
+    metadata(v)?
+    if text(v, "kind") == "path" && key == "attachments" && path_valid(v) {
+        return select_fields(v, "kind id filename mimeType size path")
+    }
+    if text(v, "kind") != "data" { fail .Invalid }
+    if v.get_view("stamp") is .Some(stamp) && !stamp.is_str() { fail .Invalid }
+    if key == "detachedAttachments" { return select_fields(v, "kind id filename mimeType size stamp") }
+    if v.get_view("pending") is .Some(pending) && pending.as_bool() != .Some(true) { fail .Invalid }
+    select_fields(v, "kind id filename mimeType size stamp pending")
+}
+
+priv fn list_value(move items: Vec<std.json.Value>) -> std.json.Value {
+    .List { items: items.items }
+}
+
+priv fn base(v: std.json.Value, incoming: bool) -> std.json.Value fails { Error } {
+    if text(v, "directory").is_empty() || !bounded(field(v, "directory"), 4096) || !bounded(field(v, "text"), 200000) { fail .Invalid }
+    if !incoming && v.get_view("projectId").is_none() { fail .Invalid }
+    let project = field(v, "projectId")
+    if !project.is_null() && !bounded(project, 512) { fail .Invalid }
+    if v.get_view("targetFolderId") is .Some(folder) {
+        if !bounded(folder, 512) || text(v, "targetFolderId").is_empty() { fail .Invalid }
+    }
+    if v.get_view("lead") is .Some(lead) && lead.as_bool() != .Some(true) { fail .Invalid }
+    let mentions = if incoming && v.get_view("mentions").is_none() { list_value([]) } else { field(v, "mentions") }
+    if !strings(mentions, false) { fail .Invalid }
+    let out = std.json.object()
+    out.push("projectId", project)
+    out.push("mentions", mentions)
+    for key in ["directory", "targetFolderId", "lead", "text"] {
+        if v.get_view(key) is .Some(value) { out.push(key, value) }
+    }
+    out.finish()
+}
+
+priv fn draft_of(record: std.json.Value) -> Draft {
+    Draft {
+        id: text(record, "id"), directory: text(record, "directory"),
+        project_id: field(record, "projectId").as_str(),
+        target_folder_id: field(record, "targetFolderId").as_str(), record: record.clone(),
+    }
+}
+
+priv fn record_fields(v: std.json.Value) -> Map<str, std.json.Value> {
+    let out: Map<str, std.json.Value> = Map.new()
+    for key in ["id", "directory", "projectId", "targetFolderId", "lead", "text", "mentions", "createdAt", "updatedAt", "attachmentNotes"] {
+        if v.get_view(key) is .Some(value) { out.insert(key.clone(), value.to_owned()) }
+    }
+    out
+}
+
+priv fn object(fields: Map<str, std.json.Value>) -> std.json.Value {
+    let out = std.json.object()
+    fields.for_each { key, value => out.push(key.clone(), value.clone()) }
+    out.finish()
+}
+
+priv fn stored(v: std.json.Value) -> Draft fails { Error } {
+    let out = record_fields(base(v, false)?)
+    if !valid_id(text(v, "id")) { fail .Invalid }
+    out.insert("id", field(v, "id"))
+    for key in ["createdAt", "updatedAt"] {
+        if field(v, key).as_f64().is_none() { fail .Invalid }
+        out.insert(key.clone(), field(v, key))
+    }
+    if v.get_view("suppressedAttachmentNotes") is .Some(ids) {
+        if !strings(ids, true) { fail .Invalid }
+        out.insert("suppressedAttachmentNotes", ids.to_owned())
+    }
+    for key in ["attachments", "detachedAttachments", "attachmentNotes"] {
+        if key != "attachments" && v.get_view(key).is_none() { continue }
+        let items = field(v, key)
+        if !items.is_array() || (key != "detachedAttachments" && items.len() > 20) { fail .Invalid }
+        let clean: Vec<std.json.Value> = []
+        for i in 0..items.len() { clean.push(attachment_record(items.at(i) ?? .Null, key)?) }
+        out.insert(key.clone(), list_value(move clean))
+    }
+    draft_of(object(out))
+}
+
+pub fn Draft.public_value(d: Draft, resolved_target: Option<str>) -> std.json.Value {
+    let fields = record_fields(d.record)
+    if d.target_folder_id.is_some() && resolved_target is .Some(id) { fields.insert("targetFolderId", .Str(id.clone())) }
+    let items = field(d.record, "attachments")
+    let visible: Vec<std.json.Value> = []
+    for i in 0..items.len() {
+        visible.push(select_fields(items.at(i) ?? .Null, "id filename mimeType size kind pending path"))
+    }
+    fields.insert("attachments", list_value(move visible))
+    object(fields)
+}

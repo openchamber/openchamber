@@ -1,0 +1,44 @@
+namespace ocprojectstore
+
+test "a saved local schedule and an explicit zone survive reopening on another clock" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("schedule-calendar")?
+        defer temp.close_quiet()
+        let dir = std.os.DirFd.open_dir(temp.path())?
+        defer dir.close_quiet()
+        for name in ["projects","home","root"] { dir.mkdir_at_bytes(std.bytes.of_str(name),0o700)? }
+        let src = Source { projects:"${temp.path()}/projects",home:"${temp.path()}/home",worktree:"${temp.path()}/root",
+            id:"p",machine:"fixture",timezone:"Europe/Kyiv" }
+        let s = ocschedule.Scope { owner:"fixture",access:ocdispatch.Scope { caller:.Human,allowed:true,
+            project:"p",directory:src.worktree.clone(),now:1774742400000 } }
+        let ctx = ocschedule.Context { loops:[],timezone:src.timezone.clone(),machine:src.machine.clone(),directories:[src.worktree.clone()],
+            targets:[ocschedule.Target { id:"ses_one",project:"p",directory:src.worktree.clone(),archived:false }] }
+        for id in ["local","explicit"] {
+            let .Ok(base) = load(src,s) else { assert(false); return }
+            let p = base.project.clone()
+            ctx.fresh_id = id.clone()
+            let zone = if id == "local" { "" } else { ",\"timezone\":\"Asia/Kathmandu\"" }
+            let input = std.json.Value.parse("{\"name\":\"$id\",\"targetSessionId\":\"ses_one\",\"daily\":\"09:00\",\"prompt\":\"test\",\"model\":\"fixture/local\"$zone}")?
+            let step = p.apply(s,ctx,"schedule.create","",input)
+            assert step.reply.status == 200 && commit(src,s,base,p,step.effect).status == 200
+        }
+        src.timezone = "America/New_York"
+        ctx.timezone = src.timezone.clone()
+        let .Ok(saved) = load(src,s) else { assert(false); return }
+        let p = saved.project.clone()
+        assert p.apply(s,ctx,"list","",.Null).reply.status == 200
+        let .Ok(alarms) = p.alarms(s,ctx,s.access.now) else { assert(false); return }
+        assert alarms.len() == 2
+        for alarm in alarms {
+            let schedule = std.json.Value.parse(alarm.schedule)?
+            let zone = schedule.get("timezone")?.as_str() ?? ""
+            if alarm.key.id == "local" {
+                assert zone == "Europe/Kyiv" && alarm.due == s.access.now + 21600000
+            } else {
+                assert alarm.key.id == "explicit" && zone == "Asia/Kathmandu" && alarm.due == s.access.now + 11700000
+            }
+        }
+        src.timezone = "../UTC"
+        assert load(src,s).is_err()
+    }
+}

@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import { lstat, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const [consumer, reference] = process.argv.slice(2);
+const require = createRequire(resolve(consumer, 'consumer.mjs'));
+async function exercise(file) {
+  const load = name => import(pathToFileURL(file(`lib/guests/${name}.js`)).href);
+  const swap = await load('checkout-swap');
+  const persist = await load('persist');
+  const assets = await load('package-assets');
+  const dir = await mkdtemp(join(tmpdir(), 'guest-swap-'));
+  try {
+    const config = persist.extensionsPersistPath(dir);
+    const copies = persist.guestCopiesDir(config);
+    const root = join(copies, 'svc');
+    await mkdir(join(root, 'assets'), { recursive: true });
+    await writeFile(join(root, 'index.js'), 'previous');
+    await persist.writeExtensionStore(config, { paths: [root] });
+    const guest = { id: 'svc', packageRoot: root };
+    assert.equal(await swap.swapGuestCheckout(guest, copies, join(dir, 'missing')), false);
+    assert.equal(await readFile(join(root, 'index.js'), 'utf8'), 'previous');
+    const { dev, ino } = await lstat(root, { bigint: true });
+    const suffix = 'svc-0123456789ab';
+    const journal = join(copies, `.swap-${suffix}.json`);
+    const holding = join(copies, `.parked-${suffix}`);
+    await mkdir(holding);
+    await rename(join(root, 'assets'), join(holding, '0'));
+    await writeFile(journal, JSON.stringify({ root, identity: `${dev}:${ino}`, parked: ['assets'] }));
+    assert.equal(await swap.isRestoredGuestCheckout(config, 'svc', root), true);
+    assert.deepEqual(await swap.detachedCheckouts(config), []);
+    assert.deepEqual(await swap.recoverIdleGuestCheckouts(config), ['svc']);
+    assert.equal(await swap.hasPendingSwap(config, 'svc', root), false);
+    assert.equal(await assets.resolveGuestServedFile(root, 'index.js', { hasRuntime: false }), null);
+    await symlink(config, join(root, 'outside.json'));
+    assert.equal(await assets.resolveGuestAssetPath(root, 'outside.json'), null);
+    const icon = join(root, 'assets', 'pixel.png');
+    await writeFile(icon, Buffer.from('89504e470d0a1a0a0000000d494844520000000100000001', 'hex'));
+    await writeFile(join(root, 'assets', 'pack.json'), JSON.stringify({ id: 'pixel', name: 'Pixel', icons: { one: 'pixel.png' } }));
+    const valid = await assets.inspectGuestIconPacks(root, ['assets/pack.json']);
+    assert.equal(valid.ok, true);
+    await writeFile(icon, 'truncated');
+    const invalid = await assets.inspectGuestIconPacks(root, ['assets/pack.json']);
+    assert.equal(invalid.ok, false);
+    const staged = join(dir, 'staged');
+    await mkdir(staged);
+    await writeFile(join(staged, 'index.js'), 'next');
+    assert.equal(await swap.swapGuestCheckout(guest, copies, staged), true);
+    assert.equal(await readFile(join(root, 'index.js'), 'utf8'), 'next');
+    const detached = await swap.detachedCheckouts(config);
+    assert(detached.some(path => path.includes('.old-svc-')));
+    await swap.discardDetached(detached);
+    return { valid, invalid };
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}
+assert.deepEqual(await exercise(path => require.resolve(`@openchamber/web/server/${path}`)), await exercise(path => resolve(reference, path)));
+console.log('Guest checkout rollback, journal recovery, asset symlinks, PNG headers and detached cleanup match');

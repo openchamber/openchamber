@@ -1,0 +1,54 @@
+namespace core
+
+pub fn core_external_flags(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    for name in ["Control", "Schedule", "Web", "Memory", "Knowledge", "Notify", "Render", "Image", "Secret", "Usage", "Terminal", "Actions", "Workflow"] {
+        let value = event_field(c, c.arg(0), "agent${name}ToolEnabled")?
+        let enabled = match name {
+            "Control" | "Schedule" | "Web" | "Knowledge" | "Render" | "Secret" => !core.napi.js_same(c.env, value, c.boolean(false))?,
+            _ => core.napi.js_is_true(c.env, value)?,
+        }
+        c.set(out, name.lower(), c.boolean(enabled))?
+        if name == "Render" {
+            let share = enabled && core.napi.js_is_true(c.env, c.call(c.arg(1), c.undefined(), [])?)?
+            c.set(out, "share", c.boolean(share))?
+        }
+    }
+    out
+}
+
+pub fn core_external_skill(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    let name = wire_trim(c, c.arg(3), "name")?
+    let description = wire_trim(c, c.arg(3), "description")?
+    c.set(out, "id", c.arg(0))?
+    c.set(out, "name", if event_text(c, name)? { name } else { c.arg(0) })?
+    if event_text(c, description)? { c.set(out, "description", description)? }
+    c.set(out, "path", c.arg(1))?
+    c.set(out, "content", c.arg(2))?
+    out
+}
+
+pub fn core_external_refusal(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.arg(0)
+    if !core_record(c, value)? { return c.null() }
+    let code = c.get(value, "code")?
+    let out = c.object()?
+    if core.napi.js_is(c.env, code, "CONFIG_INVALID")? {
+        c.set(out, "error", c.string("config-invalid")?)?
+        let message = c.get(value, "message")?
+        c.set(out, "message", if delta_string(c, message)? { message } else { c.undefined() })?
+    } else if core.napi.js_same(c.env, code, c.arg(1))? && delta_string(c, c.get(value, "path")?)? {
+        c.set(out, "error", c.string("config-read-only")?)?
+        c.set(out, "path", c.get(value, "path")?)?
+    } else { return c.null() }
+    out
+}
+
+pub fn core_external_owner(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let owner = c.arg(0)
+    if !core_record(c, owner)? || core.napi.js_same(c.env, c.get(owner, "pid")?, c.arg(1))? { return c.boolean(false) }
+    if core.napi.js_type(c.env, c.arg(2))? is .Undefined { return c.boolean(true) }
+    let instance = c.get(owner, "instance")?
+    c.boolean(!missing_value(c, c.arg(2))? && (missing_value(c, instance)? || core.napi.js_same(c.env, instance, c.arg(2))?))
+}

@@ -1,0 +1,72 @@
+namespace core
+
+priv fn local_assets(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let speech = c.arg(0)
+    let holos = c.arg(1)
+    let host = c.text(c.arg(2))?
+    let bundle = c.text(c.arg(3))?
+    let backend = c.text(c.arg(4))?
+    let result = c.object()?
+    let object = core.napi.js_global(c.env, "Object")?
+    if !bundle.is_empty() {
+        let _ = c.method(object, "assign", [result, c.get(speech, bundle)?])?
+        if bundle == "kokoro" { return result }
+    }
+    let platform = c.get(holos, host)?
+    if !core.napi.js_truthy(c.env, platform)? { core.napi.js_raise(c.env, "Error", "Speech runtime unavailable on this platform")? }
+    let runtime = if !backend.is_empty() { backend.clone() } else if bundle == "qwenMlx" { "mlx" } else { "onnx" }
+    let _ = c.method(object, "assign", [result, platform, c.get(holos, "$host-$runtime")?])?
+    if !backend.is_empty() {
+        let _ = c.method(object, "assign", [result, c.get(holos, "common")?, c.get(holos, backend)?])?
+        return result
+    }
+    let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "deleteProperty", [result, c.string("marisa-trie.whl")?])?
+    if runtime == "onnx" {
+        let deps = c.get(holos, "onnx")?
+        let keys = c.method(object, "keys", [deps])?
+        for i in 0..core.napi.js_len(c.env, keys)? {
+            let key = c.text(core.napi.js_at(c.env, keys, i)?)?
+            if key.starts_with("dep") { c.set(result, key, c.get(deps, key)?)? }
+        }
+    }
+    if bundle == "qwenOnnx" {
+        let tokenizer = c.get(c.get(speech, "tokenizer")?, host)?
+        if !core.napi.js_truthy(c.env, tokenizer)? { core.napi.js_raise(c.env, "Error", "Qwen tokenizer unavailable on this platform")? }
+        c.set(result, "tokenizers.whl", tokenizer)?
+    }
+    result
+}
+
+priv fn local_piper(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rate = c.text(c.arg(0))?
+    let metadata = ""
+    for (key, value) in [
+        ("model_type", "vits"), ("comment", "piper"), ("language", "Ukrainian"), ("voice", "uk"),
+        ("version", "1"), ("has_espeak", "1"), ("has_g2pw", "0"), ("n_speakers", "1"), ("sample_rate", rate),
+    ] {
+        let size = key.len() + value.len() + 4
+        if size >= 128 { core.napi.js_raise(c.env, "Error", "Piper metadata too long: $key")? }
+        metadata.push("r")
+        std.text.push_char(mut metadata, std.text.Char(size.to_u32()))
+        metadata.push("\n")
+        std.text.push_char(mut metadata, std.text.Char(key.len().to_u32()))
+        metadata.push(key)
+        std.text.push_char(mut metadata, 18)
+        std.text.push_char(mut metadata, std.text.Char(value.len().to_u32()))
+        metadata.push(value)
+    }
+    c.string(metadata)?
+}
+
+priv fn local_tar_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let code = c.text(c.arg(0))?
+    let detail = c.text(c.arg(1))?
+    if core.napi.js_is_true(c.env, c.arg(2))? {
+        return c.string("Extracting voice models needs the bzip2 program. Install it (for example: apt-get install bzip2) and try again.")?
+    }
+    let last = ""
+    for line in detail.lines() { if !line.is_empty() { last = line.clone() } }
+    let message = "tar exited with code $code"
+    if !last.is_empty() { message.push(": $last") }
+    c.string(message)?
+}

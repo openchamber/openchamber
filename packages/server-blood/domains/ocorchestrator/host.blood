@@ -1,0 +1,62 @@
+namespace ocorchestrator
+
+@derive(Copy)
+pub enum Access { Existing, Create }
+
+pub linear struct Host {
+    priv dir: str
+    priv watch: Vec<Db>
+    priv lead: Vec<Db>
+    priv squad: Vec<Db>
+}
+
+pub fn Host.new(dir: str) -> Host fails { Error } {
+    if !ocdirlock.below_root(dir) { fail .Invalid }
+    Host { dir: dir.clone(), watch: Vec.new_linear(), lead: Vec.new_linear(), squad: Vec.new_linear() }
+}
+
+priv fn discard(mut slot: Vec<Db>) needs { Native } {
+    let old = std.mem.replace(mut slot, Vec.new_linear<Db>())
+    old.drain_with { move db => db.close() }
+}
+
+priv fn acquire(dir: str, mut slot: Vec<Db>, scope: Scope, mode: Access) -> bool needs { Native } fails { Error } {
+    if !slot.is_empty() { return true }
+    if mode is .Existing && !present(dir, scope)? { return false }
+    let db = open(dir)?
+    slot.push_linear(move db)
+    true
+}
+
+priv fn serve<T>(dir: str, mut slot: Vec<Db>, scope: Scope, mode: Access, work: Db -> Result<T, Error>) -> Option<T> needs { Native } fails { Error } {
+    if !acquire(dir, mut slot, scope, mode)? { return .None }
+    errdefer { discard(mut slot) }
+    let value = work(slot[0])?
+    .Some(move value)
+}
+
+pub fn Host.access<T>(mut host: Host, scope: Scope, mode: Access, work: Db -> Result<T, Error>) -> Option<T> needs { Native } fails { Error } {
+    match scope {
+        .Watch => serve(host.dir, mut host.watch, scope, mode, work)?,
+        .Lead => serve(host.dir, mut host.lead, scope, mode, work)?,
+        .Squad => serve(host.dir, mut host.squad, scope, mode, work)?,
+    }
+}
+
+pub fn Host.report<T>(mut host: Host, work: (Db, Db) -> Result<T, Error>) -> T needs { Native } fails { Error } {
+    let _ = acquire(host.dir, mut host.lead, .Lead, .Create)?
+    let _ = acquire(host.dir, mut host.watch, .Watch, .Create)?
+    errdefer {
+        discard(mut host.watch)
+        discard(mut host.lead)
+    }
+    work(host.lead[0], host.watch[0])?
+}
+
+pub fn Host.shutdown(move host: Host, stop: () -> ()) needs { Native } {
+    stop()
+    let Host { dir: _, watch, lead, squad } = move host
+    squad.drain_with { move db => db.close() }
+    lead.drain_with { move db => db.close() }
+    watch.drain_with { move db => db.close() }
+}

@@ -1,0 +1,229 @@
+namespace ocgitnet
+
+// Only server-resolved, public metadata crosses the persistence boundary.
+@derive(std.Json, Eq)
+pub struct Target {
+    pub operation: str
+    pub repository: str
+    pub binding: u64
+    pub config: str
+    pub remote: str
+    pub display: str
+    pub fingerprint: str
+    pub source: str = ""
+    pub destination: str = ""
+    pub runtime: str
+    pub platform: str
+    pub mode: str
+    pub lease: str = ""
+    pub scope: str = ""
+    pub force: bool = false
+    pub upstream: bool = false
+    pub requirements: Vec<Requirement> = []
+}
+
+// Keep the raw transport address, credential reference and checkout in memory.
+@derive(Eq)
+pub struct Authority {
+    pub checkout: ocrepo.Checkout
+    pub target: Target
+    pub endpoint: str
+    pub transport_revision: str
+    pub credential_id: str
+    pub source_oid: str
+    pub expected_oid: str
+    pub default_branch: str = ""
+    pub provenance: u64 = 0
+    pub worktree: str = ""
+    pub review_remote: bool = false
+}
+
+@derive(std.Json)
+priv struct Record {
+    id: str
+    target: Target
+    created: u64
+    state: str
+    code: str = ""
+    stopping: bool = false
+    steps: Vec<str> = []
+    publication: str = ""
+    started: bool = false
+    integrating: bool = false
+    restarted: bool = false
+    hydration: Vec<Hydrated> = []
+    inspected: bool = false
+    sync_push: Option<Target> = .None
+    pulled: str = ""
+    pushed: bool = false
+}
+
+pub struct Operation {
+    record: Record
+    authority: Option<Authority>
+    push_authority: Option<Authority> = .None
+    review_suffix: str = ""
+    persisted: Option<str> = .None
+    nonce: str = ""
+    issued: u64 = 0
+}
+
+pub enum Effect {
+    None
+    Transfer(Authority)
+    Stop
+}
+
+@derive(Copy)
+pub enum Outcome {
+    Applied
+    Rejected
+    NonFastForward
+    RebaseAborted
+    LfsGrantRequired
+    LfsClientMissing
+    Failed
+    Cancelled
+    Lost
+    Partial
+}
+
+pub fn valid_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 200 { return false }
+    for c in id.chars() {
+        if !(c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z'
+            || c == '_' || c == '-') { return false }
+    }
+    true
+}
+
+priv fn safe(target: Target) -> bool {
+    if !address(target.display) || target.runtime.is_empty() || target.runtime.len() > 512
+        || target.platform != "web" && target.platform != "desktop" || target.binding > 9007199254740991 { return false }
+    for value in [target.runtime.clone(), target.platform.clone(), target.display.clone(), target.repository.clone(), target.config.clone(), target.fingerprint.clone(),
+                  target.remote.clone(), target.source.clone(), target.destination.clone()] {
+        if value.len() > 4096 { return false }
+        for c in value.chars() {
+            if c < 32 || c == 127 { return false }
+        }
+    }
+    let supported: Vec<str> = ["fetch", "pull", "push", "delete-remote-branch", "checkout-hydration", "clone"]
+    !target.repository.is_empty() && !target.fingerprint.is_empty() && !target.config.is_empty()
+        && !target.remote.is_empty() && !target.remote.starts_with("-")
+        && supported.contains(target.operation) && valid_target(target)
+}
+
+priv fn prepare(id: str, authority: Authority, now: u64) -> Option<Operation> needs { ocrepo.Native } {
+    if !valid_id(id) || !safe(authority.target) || !valid_authority(authority)
+        || !ocrepo.current(authority.checkout) { return .None }
+    .Some(Operation {
+        record: Record { id: id.clone(), target: authority.target.clone(), created: now, state: "planned",
+            publication: if authority.target.operation == "push" { authority.source_oid.clone() } else { "" } },
+        authority: .Some(authority.clone())
+    })
+}
+
+// Contributor publication always needs the single-use selection in admit.
+pub fn plan(id: str, authority: Authority, now: u64) -> Option<Operation> needs { ocrepo.Native } {
+    if authority.provenance > 0 && authority.target.operation == "push" { return .None }
+    prepare(id,authority,now)
+}
+
+pub fn Operation.checkpoint(op: Operation) -> str { std.json.encode(op.record) }
+pub fn Operation.state(op: Operation) -> str { op.record.state.clone() }
+pub fn Operation.target(op: Operation) -> Target { op.record.target.clone() }
+pub fn Operation.evictable(op: Operation) -> bool {
+    let terminal: Vec<str> = ["succeeded", "cancelled", "conflicted", "failed", "partial"]
+    terminal.contains(op.record.state)
+}
+
+priv fn Operation.finish(mut op: Operation, state: str, code: str) {
+    op.record.state = state.clone()
+    op.record.code = code.clone()
+    op.record.stopping = false
+    op.authority = .None
+    op.push_authority = .None
+    op.nonce = ""
+}
+
+// Only recover records after the previous writer has been fenced out.
+pub fn recover(id: str, raw: str) -> Option<Operation> {
+    let record = std.json.decode<Record>(raw) ?? { return .None }
+    if !valid_id(id) || record.id != id || !safe(record.target) || !valid_record(record) || std.json.encode(record) != raw { return .None }
+    let op = Operation { record: record, authority: .None, persisted: .Some(raw.clone()) }
+    if op.record.state == "planned" || op.record.state == "running" { op.record.restarted = true }
+    match op.record.state {
+        "planned" => op.finish("cancelled", "CANCELLED"),
+        "running" => {
+            if op.record.target.operation == "clone" && op.record.steps.contains("checked-out") {
+                op.finish("partial","TRANSPORT_FAILED")
+            } else { op.finish("outcome-unknown", "OUTCOME_UNKNOWN") }
+        },
+        _ => {
+            if !op.evictable() && op.record.state != "outcome-unknown" { return .None }
+        }
+    }
+    .Some(op)
+}
+
+pub fn Operation.execute(mut op: Operation, live: Authority, now: u64) -> Effect needs { ocrepo.Native } {
+    if op.record.state != "planned" { return .None }
+    let .Some(saved) = op.authority else { return .None }
+    if now < op.record.created || now - op.record.created >= 900000 {
+        op.finish("cancelled", "CANCELLED")
+    } else if saved.checkout != live.checkout || !ocrepo.current(saved.checkout) {
+        op.finish("conflicted", "STALE_REPOSITORY")
+    } else if saved.target.binding != live.target.binding {
+        op.finish("conflicted", "STALE_BINDING")
+    } else if saved.endpoint != live.endpoint || saved.target.fingerprint != live.target.fingerprint
+        || saved.credential_id != live.credential_id || saved.transport_revision != live.transport_revision || saved.target.mode != live.target.mode {
+        op.finish("conflicted", "REMOTE_CHANGED")
+    } else if saved != live {
+        op.finish("conflicted", "STALE_CONFIG")
+    } else {
+        op.record.state = "running"
+        return .Transfer(saved.clone())
+    }
+    .None
+}
+
+pub fn Operation.permits(op: Operation, endpoint: str, credential_id: str) -> bool {
+    let .Some(saved) = op.authority else { return false }
+    op.record.state == "running" && !op.record.stopping && !credential_id.is_empty()
+        && saved.endpoint == endpoint && saved.credential_id == credential_id
+}
+
+pub fn Operation.cancel(mut op: Operation) -> Effect {
+    if op.record.state == "planned" {
+        op.finish("cancelled", "CANCELLED")
+    } else if op.record.state == "running" && !op.record.stopping {
+        op.record.stopping = true
+        op.nonce = ""
+        return .Stop
+    }
+    .None
+}
+
+// The process has exited. A cancelled publication may have reached the server
+// even if no local tracking ref was updated.
+pub fn Operation.settle(mut op: Operation, outcome: Outcome) {
+    if op.record.state != "running" { return }
+    let action = op.record.target.operation
+    if outcome is .Cancelled && (op.record.started && (action == "push" || action == "delete-remote-branch")
+        || op.record.integrating && action == "pull") {
+        op.finish("outcome-unknown", "OUTCOME_UNKNOWN")
+        return
+    }
+    match outcome {
+        .Applied => op.finish("succeeded", ""),
+        .Rejected => op.finish("conflicted", "CONFLICT"),
+        .NonFastForward => op.finish("failed", "NON_FAST_FORWARD"),
+        .RebaseAborted => op.finish("conflicted", "REBASE_ABORTED"),
+        .LfsGrantRequired => op.finish("failed", "AUTHENTICATION_REQUIRED"),
+        .LfsClientMissing => op.finish("failed", "GIT_LFS_CLIENT_MISSING"),
+        .Failed => op.finish("failed", "TRANSPORT_FAILED"),
+        .Cancelled => op.finish("cancelled", "CANCELLED"),
+        .Lost => op.finish("outcome-unknown", "OUTCOME_UNKNOWN"),
+        .Partial => op.finish("partial", "TRANSPORT_FAILED")
+    }
+}

@@ -1,0 +1,176 @@
+namespace server
+
+test "rotated webhook history requires its original provider receipt and a new address accepts the same ID" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("oc-hook-history")?
+        defer temp.close_quiet()
+        let root = "${temp.path()}/repo"
+        let profile = "${temp.path()}/profile"
+        let dir = "$profile/workflow-runs-native"
+        std.sys.Fs.make_dir_all("$root/.openchamber/workflows")?
+        std.sys.Fs.create_dir_mode(profile,0o700)?
+        std.sys.Fs.create_dir_mode(dir,0o700)?
+        let config = Access { root:root.clone(), port:0, token:"", upstream:0,
+            profile:private_directory(profile), automation_root:fork_root(root) }
+        let script = "return args.trigger"
+        std.sys.write_text("$root/.openchamber/workflows/review.js",script)?
+        let id = "wf_0123456789abcdef0123456789abcdef"
+        let address = "abcdefghijklmnopqrstuv"
+        let rotated = "1234567890123456789012"
+        let key = std.enc.hex_32(std.crypto.sha256("$root\0review"))
+        let scope = ocflow.Scope { caller:"host", session:"", directory:root.clone(), allowed:true, enabled:true,
+            policy:true, auto:"never", lead:false, worker:false, now:800000000, fresh:id.clone(), message:"",
+            saved_name:"review", source:script.clone(), catalog:"[]", approvals:[], machines:[], trusted:true,
+            delivery_id:ocflow.delivery_key(address,"event") }
+        let args = r#"{"trigger":{"kind":"webhook","deliveryId":"event","provider":"linear","via":"direct"}}"#
+        let input = std.json.Value.parse("{\"directory\":${std.json.encode(root)},\"savedName\":\"review\",\"script\":\"$script\",\"args\":$args,\"readOnly\":true,\"argsLimit\":3000000,\"trigger\":{\"kind\":\"webhook\",\"index\":2,\"key\":\"${key[0..24]}\"}}")?
+        let start = ocflow.start_triggered(profile,scope,input,ocflow.Frame {})
+        assert start.status == 202
+        let frame = ocflow.Frame { request:start.vm.clone(), response:"{\"kind\":\"compiled\",\"name\":\"review\",\"description\":\"Review\",\"phases\":[],\"args\":$args}" }
+        let hook = std.json.Value.parse("{\"directory\":${std.json.encode(root)},\"name\":\"review\",\"key\":\"${key[0..24]}\",\"id\":\"$address\",\"secret\":\"test-secret\",\"createdAt\":1,\"seen\":{},\"log\":[]}")?
+        let digest = ocflow.trigger_digest(scope,input,frame) ?? fail std.NotFound {}
+        assert ocflow.start_triggered(profile,scope,input,frame).status == 200
+        let seal = automation_seal(config,hook,scope,digest)
+        for (suffix,value) in [("generation",seal),("offer",id.clone()),("claim",id.clone())] {
+            let fd = std.os.open("$dir/$id.$suffix",std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL,0o600)?
+            defer std.os.close_quiet(move fd)
+            std.os.write_all(fd,value)?
+        }
+        let tick = std.json.Value.parse("{\"runId\":\"$id\"}")?
+        scope.now += 1
+        let run = ocflow.complete(profile,scope,"tick",tick,ocflow.Frame {})
+        assert run.vm != ""
+        let done = ocflow.Frame { request:run.vm.clone(), response:r#"{"kind":"done","changes":[],"value":"accepted"}"# }
+        assert ocflow.complete(profile,scope,"tick",tick,done).status == 200
+        let ui = scope.clone()
+        ui.caller = "ui"
+        ui.trusted = false
+        let query = std.json.Value.parse("{\"directory\":${std.json.encode(root)}}")?
+        let history = ocflow.complete(profile,ui,"list",query,ocflow.Frame {})
+        let row = std.json.Value.parse(history.body)?.get("runs")?.at(0)?
+        assert field_text(row,"state") == "completed"
+        assert flow_history(config,ui,row,std.json.Value.parse("[${hook.encode()}]")?)
+        let receipt = std.json.Value.parse("{\"outcome\":\"started\",\"runId\":\"$id\"}")?
+        let raw = automation_record("",hook,800000000,WebhookFacts { delivery:"event" },receipt) ?? fail std.NotFound {}
+        let after = raw.replace(address,rotated)
+        assert flow_history(config,ui,row,std.json.Value.parse(after)?.get("hooks")?)
+        assert !flow_history(config,ui,row,std.json.Value.parse(after.replace("event","unrelated"))?.get("hooks")?)
+        assert (ocflow.trigger_slot(profile,scope) ?? fail std.NotFound {}).id == id
+        scope.fresh = "wf_11111111111111111111111111111111"
+        assert ocflow.start_triggered(profile,scope,input,frame).status == 409
+        scope.delivery_id = ocflow.delivery_key(rotated,"event")
+        assert (ocflow.trigger_slot(profile,scope) ?? fail std.NotFound {}).id == ""
+        assert ocflow.start_triggered(profile,scope,input,frame).status == 200
+    }
+}
+
+test "a burst at one address cannot rate-limit a different workflow" {
+    let host = HookOwner {}
+    for i in 1..=60 { assert webhook_count(mut host,"one",60000) == i }
+    assert webhook_count(mut host,"one",119999) == 61
+    assert webhook_count(mut host,"two",119999) == 1
+    assert webhook_count(mut host,"one",120000) == 1
+}
+
+test "a ping cannot consume a delivery ID and a duplicate cannot extend its retention" {
+    let key = std.enc.hex_32(std.crypto.sha256("/project\0review"))
+    let hook = std.json.Value.parse("{\"directory\":\"/project\",\"name\":\"review\",\"key\":\"${key[0..24]}\",\"id\":\"abcdefghijklmnopqrstuv\",\"secret\":null,\"createdAt\":1,\"seen\":{},\"log\":[]}")?
+    let info = WebhookFacts { event: "issue", action: "opened", delivery: "retry" }
+    let raw = ""
+    let now: u64 = 700000000
+    for kind in ["ping","filtered","duplicate"] {
+        raw = automation_record(raw,hook,now,info,std.json.Value.parse("{\"outcome\":\"$kind\"}")?) ?? fail std.NotFound {}
+        let rows = automation_store(raw,"hooks") ?? fail std.NotFound {}
+        hook = automation_checked(rows.at(0)?,"hooks") ?? fail std.NotFound {}
+        let seen = hook.get("seen")?
+        if kind == "ping" { assert seen.len() == 0 }
+        else { assert seen.get("retry")?.as_u64() == .Some(700000001) }
+        now += 1
+    }
+    assert hook.get("log")?.len() == 3
+    assert ocflow.delivery_key("original","retry") != ocflow.delivery_key("rotated","retry")
+}
+
+test "mixed approvals restore every cron at its original index and accept a legacy single timer" {
+    provide { std.sys.Host } {
+        let receipt = ClockConsent { binding: "", nonce: "", description: "", phases: [],
+            rule: r#"[{"cron":"* * * * *"},{"event":"pr"},{"webhook":"linear"},{"cron":"* * * * *"}]"# }
+        let rules = clock_rules(receipt) ?? fail std.NotFound {}
+        let catalog = std.json.Value.parse("{\"triggers\":${rules.encode()},\"phases\":[]}")?
+        let file = AutomationFile { directory: "/one", name: "mixed", fingerprint: "a", catalog }
+        let timers = automation_arm(file,"UTC") ?? fail std.NotFound {}
+        assert timers.len() == 2 && timers[0].index == 0 && timers[1].index == 3
+        assert timers[0].clock.due == timers[1].clock.due
+        assert webhook_index(rules) == .Some(2)
+        receipt.rule = rules.at(0)?.encode()
+        let legacy = clock_rules(receipt) ?? fail std.NotFound {}
+        assert legacy.len() == 1 && legacy.at(0)? == rules.at(0)?
+    }
+}
+
+test "Linear verifies raw bytes and the signed millisecond timestamp before filtering" {
+    let raw = r#"{"webhookTimestamp":1767000000000,"type":"Issue","action":"create"}"#
+    let body = std.json.Value.parse(raw)?
+    let headers = http.ClientHeaders.new()
+    headers.set("linear-signature","b4227f409b4cf1cdb17d3e77ad87a7a088cfae2fa19e39046a7a48ec3f6e8b03")?
+    headers.set("linear-delivery","one")?
+    let rules = std.json.Value.parse(r#"[{"event":"pr"},{"webhook":"linear"},{"cron":"0 9 * * *"}]"#)?
+    assert webhook_index(rules) == .Some(1)
+    let facts = webhook_facts(rules.at(1)?,headers,body)
+    assert facts.delivery == "one" && facts.event == "Issue" && facts.action == "create"
+    assert webhook_verify("linear","test-secret",headers,raw,body,1767000300000) == ""
+    assert webhook_verify("linear","test-secret",headers,raw,body,1767000300001) != ""
+    assert webhook_verify("linear","test-secret",headers,"$raw ",body,1767000000000) != ""
+    assert webhook_verify("linear","",headers,raw,body,1767000000000) != ""
+}
+
+test "Stripe and Standard accept a second signature, bind the prefix and reject stale envelopes" {
+    let raw = r#"{"type":"test","id":"evt"}"#
+    let body = std.json.Value.parse(raw)?
+    let headers = http.ClientHeaders.new()
+    headers.set("stripe-signature","t=1767000000, v1=wrong, v1=6aa004a98826e39fde0e3a01d519687c1a5c31c74025e5345f683c99da2bf32c")?
+    headers.set("webhook-id","id")?
+    headers.set("webhook-timestamp","1767000000")?
+    headers.set("webhook-signature","v1,wrong v1,7VOuxupEjar5ZdAAwzWMZyx73CFngk7P1pEiweSiXXM=")?
+    for provider in ["stripe","standard"] {
+        let secret = if provider == "stripe" { "test-secret" } else { "whsec_dGVzdC1zZWNyZXQ=" }
+        assert webhook_verify(provider,secret,headers,raw,body,1767000000000) == ""
+        assert webhook_verify(provider,secret,headers,raw,body,1766999699999) != ""
+        assert webhook_verify(provider,secret,headers,"{}",body,1767000000000) != ""
+        let facts = webhook_facts(std.json.Value.parse("{\"webhook\":\"$provider\"}")?,headers,body)
+        assert facts.event == "test" && facts.action == ""
+        assert facts.delivery == (if provider == "stripe" { "evt" } else { "id" })
+    }
+    headers.set("webhook-id","other")?
+    assert webhook_verify("standard","dGVzdC1zZWNyZXQ=",headers,raw,body,1767000000000) != ""
+}
+
+test "Sentry timestamps are optional, GitLab actions are nested and generic IDs use the chosen header" {
+    let headers = http.ClientHeaders.new()
+    headers.set("sentry-hook-signature","fd9d402c48d3c4c9c5eafeb7ef6ba4ed544599b2002d7fe9a59991aa2acb1875")?
+    let raw = r#"{"action":"created"}"#
+    assert webhook_verify("sentry","test-secret",headers,raw,.Null,1767000000000) == ""
+    headers.set("sentry-hook-timestamp","1766000000")?
+    assert webhook_verify("sentry","test-secret",headers,raw,.Null,1767000000000) != ""
+    headers.set("x-gitlab-token","test-secret")?
+    headers.set("idempotency-key","one")?
+    assert webhook_verify("gitlab","test-secret",headers,raw,.Null,0) == ""
+    assert webhook_verify("gitlab","other-secret",headers,raw,.Null,0) != ""
+    let body = std.json.Value.parse(r#"{"object_kind":"issue","object_attributes":{"action":"open"}}"#)?
+    let facts = webhook_facts(std.json.Value.parse(r#"{"webhook":"gitlab"}"#)?,headers,body)
+    assert facts.event == "issue" && facts.action == "open" && facts.delivery == "one"
+    let generic = std.json.Value.parse(r#"{"webhook":"generic","deliveryHeader":"Idempotency-Key"}"#)?
+    assert webhook_facts(generic,headers,body).delivery == "one"
+    assert webhook_verify("generic","",headers,raw,body,0) == ""
+}
+
+test "GitHub signs the form, not the decoded payload" {
+    let headers = http.ClientHeaders.new()
+    headers.set("content-type","application/x-www-form-urlencoded; charset=UTF-8")?
+    headers.set("x-hub-signature-256","sha256=064d0bda6317c4137172019576a2ee9b9e4a9973b5aaf1c342e45ceadd63eaf8")?
+    let raw = "payload=%7B%22action%22%3A%22opened%22%7D"
+    let body = webhook_body(headers,raw) ?? .Null
+    assert field_text(body,"action") == "opened"
+    assert webhook_verify("github","test-secret",headers,raw,body,0) == ""
+    assert webhook_verify("github","test-secret",headers,body.encode(),body,0) != ""
+}

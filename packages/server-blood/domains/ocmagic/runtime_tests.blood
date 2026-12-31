@@ -1,0 +1,49 @@
+namespace ocmagic
+
+test "resetting a project prompt restores both parts of a legacy global prompt" {
+    let global = global_state(.Some(r#"{"overrides":{"git.commit.generate":"Commit\nUse the diff"}}"#))
+    let local = project_state(.Some(r#"{"version":1,"plansDir":"notes","magicPrompts":{"git.commit.generate.visible":"Save"}}"#))
+    let selected = effective(global,local)
+    assert selected.get("git.commit.generate.visible")? == .Str("Save")
+    assert selected.get("git.commit.generate.instructions")? == .Str("Use the diff")
+    let .Some(reset) = edit(local,true,.Some("git.commit.generate.visible"),.None) else { assert false; return }
+    assert reset.get("plansDir")? == .Str("notes")
+    let restored = effective(global,project_state(.Some(reset.encode())))
+    assert restored.get("git.commit.generate.visible")? == .Str("Commit")
+    assert restored.get("git.commit.generate.instructions")? == .Str("Use the diff")
+    assert select_scope([("projectId","p")],true,.Null).is_err()
+    assert select_scope([("scope","project"),("projectId","p")],true,.Null) is .Ok(scope) && scope.local
+    assert select_scope([("sessionDirectory","/repo")],true,.Null).is_err()
+    assert !validation_error(.Some("git.commit.generate.visible"),.Some(" \n")).is_empty()
+}
+
+test "sync distinguishes deletion and explicit empty, rejects stale or malformed imports" {
+    let state = global_state(.Some(r#"{"other":17,"overrides":{}}"#))
+    assert (sync_read(state) is .Ok(v) && v.is_null())
+    let empty = std.json.object().finish()
+    let .Ok(saved) = sync_import(state, .Null, empty) else { assert false; return }
+    let imported = global_state(.Some(std.json.encode(saved)))
+    assert (sync_read(imported) is .Ok(v) && v == empty)
+    assert (saved.get("other") ?? .Null).as_u64() == .Some(17)
+    assert sync_import(imported, .Null, .Null).is_err()
+    assert sync_import(imported, empty, .Bool(false)).is_err()
+    let .Ok(removed) = sync_import(imported, empty, .Null) else { assert false; return }
+    assert removed.get_view("syncEmptyOverrides").is_none()
+    let .Some(reset) = edit(imported, false, .None, .None) else { assert false; return }
+    assert reset.get_view("syncEmptyOverrides").is_none()
+    let malformed = global_state(.Some(r#"{"overrides":{"valid":"yes","bad key":"no","other":1}}"#))
+    assert malformed.overrides.len() == 1
+    assert sync_read(malformed).is_err()
+    assert sync_import(malformed, .Null, empty).is_err()
+    let reordered = global_state(.Some(r#"{"overrides":{"z":"first","a":"second"}}"#))
+    let expected = std.json.Value.parse(r#"{"a":"second","z":"first"}"#) ?? .Null
+    assert sync_import(reordered, expected, empty).is_ok()
+}
+
+test "linked checkout maps subdirectories unless the worktree has its own project" {
+    let projects: Vec<Project> = [Project { id: "main", path: "/repo" }, Project { id: "nested", path: "/repo/sub" }]
+    assert owner(projects, "/linked/sub/doc", "/linked", "/repo").id == "nested"
+    assert owner(projects, "/linked-copy/sub", "/linked", "/repo").id.is_empty()
+    projects.push(Project { id: "own", path: "/linked" })
+    assert owner(projects, "/linked/sub/doc", "/linked", "/repo").id == "own"
+}

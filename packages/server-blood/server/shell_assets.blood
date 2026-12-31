@@ -1,0 +1,33 @@
+namespace server
+
+priv fn shell_pin(path: str) -> Option<(str,str)> needs { ImageData } {
+    if !path.starts_with("/") || path.len() > 512 || path.contains("|") || path.contains(":") { return .None }
+    let name = if path == "/" { "index.html" } else { path[1..path.len()].clone() }
+    let rows = image_data(8 + name.len() % 64)
+    let key = "|$name:"
+    let offset = (rows.find(key) ?? return .None) + key.len()
+    .Some((name,rows[offset..offset+64].clone()))
+}
+
+// No SPA fallback, conditional 304 or precompressed sibling can substitute
+// different bytes. A shell request never enters the local call dispatcher.
+priv fn shell_read(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { ImageData, TunnelIO, std.sys.Clock, std.sys.Random, std.sys.Fs, occapabilities.Idna, std.os.Libc } {
+    let fields = request_headers(req) ?? return problem(400,"Invalid headers")
+    let check = remote_head(req,fields,config,pages)
+    if check.status != 200 { return check }
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    let .Some((name,digest)) = shell_pin(path) else { return problem(403,"Static files only") }
+    if directory(config.dist).is_empty() || config.api_only { return problem(404,"Not found") }
+    let data = ocfiles.read(config.dist,name,25165824) ?? return problem(404,"Not found")
+    if std.enc.hex_32(std.crypto.sha256(data.view_of())) != digest { return problem(404,"Not found") }
+    let final_check = remote_head(req,fields,config,pages)
+    if final_check.status != 200 { return final_check }
+    if !pages.with_mutex({ mut p => !p.admission.closed && p.shell_requests.contains(meta.request_id) }) {
+        return problem(403,"Session closed")
+    }
+    http.Response { status: 200, content_type: ocstatic.mime(name),
+        headers: "Cache-Control: private, no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n",
+        body: .Bytes(move data) }
+}

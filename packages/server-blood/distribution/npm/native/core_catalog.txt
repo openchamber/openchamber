@@ -1,0 +1,7 @@
+core.catalogIdentities core_catalog_identities call
+core.catalogReload core_catalog_reload call
+core.catalogDenied core_catalog_denied call
+core.catalogPage core_catalog_page call
+core.catalogLifecycle core_catalog_lifecycle call
+core.catalogKey core_catalog_key call
+core.catalogScope core_catalog_scope call

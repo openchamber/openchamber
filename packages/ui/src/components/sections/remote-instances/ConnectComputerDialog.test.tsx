@@ -30,7 +30,6 @@ test('a computer gets a copyable link and a phone gets a QR code in the same dia
       return { pairing: { id: 'fixture', secret: 'fixture' }, server: { label: 'This computer', candidates: [{ type: 'lan', url: 'http://192.0.2.4:3194' }] } };
     },
     listClients: async () => [],
-    createClient: async () => { throw new Error('Unexpected createClient'); },
     revokeClient: async () => ({ revoked: false }),
     setAgentsOff: async () => undefined,
     listPendingPairings: async () => [],
@@ -67,7 +66,7 @@ test('a computer gets a copyable link and a phone gets a QR code in the same dia
       await phoneCreated;
     });
     expect(dialog()?.querySelector('img')?.getAttribute('src')?.startsWith('data:image/png;')).toBe(true);
-    expect(calls[1]).toMatchObject({ allowedClientKinds: ['mobile', 'desktop'] });
+    expect(calls[1]).toMatchObject({ allowedClientKinds: ['mobile', 'desktop'], includeRelay: false, includeDirect: true });
   } finally {
     await act(async () => root.unmount());
     browser.close();

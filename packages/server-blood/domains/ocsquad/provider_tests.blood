@@ -1,0 +1,127 @@
+namespace ocsquad
+
+priv fn recover_attempts() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native, Files } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("squad-provider")?
+    defer temp.close_quiet()
+    let dir = temp.join("private")?
+    let db = ocorchestrator.open(dir)?
+    defer db.close()
+    let p = json(r#"{"version":1,"poolId":"pool_old","revision":4,"owner":"owner","state":"running","goal":"Inspect","roles":[{"name":"execute","model":"fixture/local"}],"limit":1,"knowledge":[],"outbox":[],"approvedModels":["fixture/local"],"tasks":[{"key":"read","state":"running","brief":"Read","attempts":1,"attempt":{"profile":{"name":"execute","model":"fixture/local"},"prompt":"Inspect","fence":"claim","admitted":true,"sessionId":"ses_w","progressAt":1,"waitSince":1}}]}"#)
+    put(mut p,"directory",dir)
+    db.run("INSERT INTO pools(id,owner,active,body,summary) VALUES('pool_old','owner',1,?,'{}')",[.Text(p.encode())])?
+    let s = Scope { enabled:true, session:"owner", fence:.None, receipt:"", scheduler:true,
+        directory:dir.clone(), pid:1, now:601000, nonce:"new", temp:dir.clone(),
+        machine:.Some(ocplacement.Machine { id:"local", route:"local", identity:"", folders:[],
+            models:["fixture/local"], free:1, online:true, allowed:true, included:true, ready:true, squad:true }) }
+    let ticket = json(r#"{"runId":"pool_old","agentKey":"read","requestId":"claim","sessionId":"ses_w"}"#)
+    let output = merge(ticket,json(r#"{"jobId":"job_a","at":500}"#))
+    assert(apply(db,s,"observe",output)?.body == .Bool(true))
+    assert(apply(db,s,"observe",output)?.body == .Bool(false))
+    let stall = merge(ticket,json(r#"{"progressAt":1,"providerStall":{"since":1,"at":601000,"continuation":"Inspect previous work."}}"#))
+    let end = merge(ticket,json(r#"{"idleId":"idle_1","failure":"cancelled","boundary":{"session":"ses_w","fence":"claim","idle":true,"jobs_clear":true,"grace_elapsed":true}}"#))
+    assert(apply(db,s,"observe",stall)?.body == .Bool(true))
+    assert(apply(db,s,"end",end)?.body == .Bool(true))
+    let next = apply(db,s,"next",obj())?.body
+    assert(text(next,"sessionId") == "ses_w" && text(next,"afterIdleId") == "idle_1")
+    assert(apply(db,s,"observe",stall)?.body == .Bool(false))
+    let resumed = get(task(load(db,"pool_old")?,"read"),"attempt")
+    assert(text(resumed,"prompt").contains("Your model step was interrupted."))
+    let old = task(p,"read")
+    let input = omit(end,"failure")
+    put(mut input,"answer",r#"{"summary":"Read","evidence":["Checked"]}"#)
+    settle(db,mut p,mut old,s,input)?
+    assert(text(old,"state") == "done" && text(old,"summary") == "Read")
+}
+
+test "a stalled claim resumes behind its old idle boundary and ignores observations from its former fence" {
+    provide { std.sys.Host, ocorchestrator.Native, Files } {
+        let result: Option<()> = try recover_attempts()
+        assert(result.is_some())
+    }
+}
+
+test "a quiet model step must be active and have neither jobs nor a running tool" {
+    let a = json(r#"{"admitted":true,"sessionId":"ses_w","claimedAt":1}"#)
+    let turn = json(r#"{"working":true,"jobs":[],"records":[{"type":"assistant","time":{"created":1000},"content":[{"type":"text","text":"Bearer sensitive"}]}]}"#)
+    assert(provider_probe(a,turn,1000,600999).is_null())
+    let stall = provider_probe(a,turn,1000,601000)
+    assert(num(stall,"since") == 1000 && !text(stall,"continuation").contains("sensitive"))
+    assert(stall_reason(stall) == "model provider did not answer (1970-01-01T00:00:01.000Z to 1970-01-01T00:10:01.000Z)")
+    assert(provider_probe(a,turn,1001,601000).is_null())
+    put(mut turn,"jobs",json(r#"[{"id":"job_a"}]"#))
+    assert(provider_probe(a,turn,1000,601000).is_null())
+    put(mut turn,"jobs",json("[]"))
+    put(mut turn,"records",json(r#"[{"type":"assistant","time":{"created":1},"content":[{"type":"tool","state":{"status":"running"}}]}]"#))
+    assert(provider_probe(a,turn,1000,601000).is_null())
+}
+
+test "provider retries stop extending a silent series after thirty minutes" {
+    let a = json(r#"{"admitted":true,"sessionId":"ses_a"}"#)
+    let turn = json(r#"{"working":true,"jobs":[],"records":[{"type":"assistant","time":{"created":1100000},"retry":{"at":1900000,"attempt":2}},{"type":"assistant","time":{"created":1,"completed":100},"retry":{"attempt":1}}]}"#)
+    assert(provider_probe(a,turn,1100000,1800099).is_null())
+    assert(!provider_probe(a,turn,1100000,1800100).is_null())
+}
+
+test "provider recovery tries the bound chat then a fresh one only once" {
+    let p = obj()
+    let t = json(r#"{"key":"read","state":"running","attempts":1}"#)
+    append(mut p,"tasks",t)
+    let a = json(r#"{"profile":{"model":"fixture/local"},"sessionId":"ses_a","providerStall":{"continuation":"Inspect prior work"}} "#)
+    let input = json(r#"{"idleId":"idle_1"}"#)
+    assert(retry_provider(mut p,mut t,a,10,input,"timeout"))
+    assert(text(t,"providerRetry") == "resume" && get(p,"bindings").len() == 1 && num(t,"reworks") == 0)
+    assert(retry_provider(mut p,mut t,a,20,input,"timeout"))
+    assert(text(t,"providerRetry") == "fresh" && get(p,"bindings").len() == 0 && num(t,"reworks") == 1)
+    assert(!retry_provider(mut p,mut t,a,30,input,"timeout"))
+}
+
+test "legacy JSON is read only from the last assistant of this turn" {
+    let turn = json(r#"{"records":[{"type":"idle","id":"idle_2"},{"type":"assistant","content":[{"type":"text","text":"```json\n{\"summary\":\"ok\",\"evidence\":[\"test\"]}\n```"}]}]}"#)
+    let body = legacy_report(legacy_answer(turn,"idle_1"))
+    assert(text(body,"summary") == "ok" && validate_report(json(r#"{"legacyVerify":true}"#),body) == "")
+    assert(legacy_answer(turn,"idle_2") == "")
+    assert(text(legacy_report("Earlier:\n```\n{\"summary\":\"old\"}\n```\nNow:\n```json\n{\"summary\":\"new\"}\n```\nDone."),"summary") == "new")
+    assert(validate_report(json(r#"{"legacyVerify":true,"attempt":{"reportRequired":true}}"#),body) != "")
+}
+
+// Record shapes of OpenCode 2.7.0. An assistant record appears at the first
+// token, so a silent request leaves the prompt or a finished tool step on top.
+test "a prompt or tool step without a first token stalls ten minutes after the model got it" {
+    let a = json(r#"{"admitted":true,"sessionId":"ses_a"}"#)
+    let turn = json(r#"{"working":true,"jobs":[],"records":[{"id":"msg_p","type":"user","text":"Read","time":{"created":5000}},{"type":"idle","id":"msg_i","outcome":"succeeded","time":{"created":10}}]}"#)
+    assert(provider_probe(a,turn,5000,604999).is_null())
+    let stall = provider_probe(a,turn,5000,605000)
+    assert(num(stall,"since") == 5000 && !has(stall,"error"))
+    put(mut turn,"working",false)
+    assert(provider_probe(a,turn,5000,605000).is_null())
+    let tool = json(r#"[{"id":"msg_a","type":"assistant","finish":"tool-calls","time":{"created":5000,"firstToken":5100,"streamed":5200,"completed":5300},"content":[{"type":"tool","id":"call_1","name":"shell","state":{"status":"completed","input":{"command":"ls"},"content":[]},"time":{"created":5100,"ran":5200,"completed":9000}}]}]"#)
+    put(mut turn,"working",true)
+    put(mut turn,"records",tool)
+    assert(provider_probe(a,turn,5000,608999).is_null())
+    assert(num(provider_probe(a,turn,5000,609000),"since") == 9000)
+    // The turn may still settle after an answer. Nobody waits for a model.
+    for ended in [r#"[{"type":"assistant","finish":"stop","time":{"created":1,"completed":2},"content":[{"type":"text","text":"Done"}]}]"#,
+        r#"[{"type":"compaction","status":"running","time":{"created":1}}]"#, r#"[{"type":"shell","status":"running","time":{"created":1}}]"#,
+        r#"[{"type":"idle","id":"msg_i","time":{"created":1}}]"#] {
+        put(mut turn,"records",json(ended))
+        assert(provider_probe(a,turn,1,601000).is_null())
+    }
+}
+
+test "a retried record with a new creation time keeps the start of its series" {
+    let a = json(r#"{"admitted":true,"sessionId":"ses_a"}"#)
+    let turn = json(r#"{"working":true,"jobs":[]}"#)
+    let rows = [r#"[{"id":"msg_a","type":"assistant","time":{"created":1505000},"content":[],"retry":{"attempt":6,"at":1810000,"error":{"type":"provider.transport","message":"Request timed out"}}},"#,
+        r#"{"id":"msg_p","type":"user","text":"Read","time":{"created":5000}}]"#]
+    put(mut turn,"records",json("${rows[0]}${rows[1]}"))
+    assert(provider_probe(a,turn,5000,1804999).is_null())
+    let stall = provider_probe(a,turn,5000,1805000)
+    assert(num(stall,"since") == 5000 && text(stall,"error") == "Request timed out")
+    // Output before the retry restarts the series, a new attempt does not.
+    put(mut turn,"records",json("${rows[0]}${rows[1]}".replace("\"content\":[]","\"content\":[{\"type\":\"text\",\"text\":\"Half\"}]")))
+    assert(provider_probe(a,turn,1000000,2409999).is_null())
+    assert(num(provider_probe(a,turn,1000000,2410000),"since") == 1000000)
+    let seen = Watched { fence:"claim" }
+    observe(mut seen,turn,1805000)
+    assert(seen.at == 0)
+}

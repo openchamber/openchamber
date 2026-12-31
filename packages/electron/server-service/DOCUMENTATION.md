@@ -46,9 +46,87 @@ finds the named processes by their path under the install folder.
   Settings commands. `locales.mjs` holds its native strings.
 - `detached-update.mjs` answers a remote update check while no main is attached.
 
-The server's HTTP API, its auth and everything behind it stay in
+The default server's HTTP API, its auth and everything behind it stay in
 `packages/web`. Windows, menus, the tray, dialogs, notifications while a window
 is open, the updater and SSH stay in main.
+
+## Blood launch
+
+A build with `resources/openchamber-native` selects Blood. In development,
+`OPENCHAMBER_DESKTOP_BLOOD_ROOT` selects an absolute unpacked distribution.
+Both launchers use its `dist`. Unix runs `bin/openchamber-server` with exec.
+Windows checks the PE architecture and native manifest, then starts
+`libexec/server.exe` directly with a hidden window and a system-only
+search path. An intermediate process would change the parent PID.
+The [desktop input requirements](../scripts/DOCUMENTATION.md#blood-package)
+exclude the temporary Windows and macOS check images. A selected
+distribution must work on loopback with the existing private settings
+directory. Both launchers use the saved desktop password and bind to all
+IPv4 interfaces only when LAN access is enabled, the trimmed password is
+nonempty and enterprise policy permits it. Blood rechecks policy and browser
+authentication before binding. LAN browsers use the server's IP and port.
+Blood refuses
+projects containing the profile, so the default home directory becomes a
+private workspace under Electron's user data. Set `OPENCHAMBER_OPENCODE_CWD`
+to select a separate project.
+
+With `OPENCHAMBER_BLOOD_OPENCODE_CLI`, `package:blood` installs the checked
+Linux x64 executable as `resources/opencode-cli/opencode`. The service and
+embedded launcher both use that private path without changing `PATH`.
+On Linux, for a prepared server outside the checkout and distribution, set
+`OPENCHAMBER_BLOOD_OPENCODE_BUNDLE` to its absolute directory instead.
+The CLI and bundle inputs are mutually exclusive. The selected server
+contributes to the service build ID.
+Without either input Linux `package:blood` prefers `libexec/opencode-server` from
+the distribution and falls back to the staged `resources/opencode-server`.
+A `node_modules` bundle uses the distribution's checked
+Core dependencies. Linux runs the selected bundle with Electron in Node mode.
+Mac and Windows use the verified `libexec/opencode-server` inside the distribution.
+Mac passes `serve.mjs` to the server, which uses the adjacent `node`. Windows
+passes `launch.exe`. Blood starts the adjacent `node.exe` directly for
+managed tools so the private pipe client is its immediate child.
+Without a bundle the Linux launcher keeps its usual
+CLI discovery. The running server reports conversation-only rewind support
+separately from its version.
+
+The launch key includes the distribution path, manifest and working directory.
+Main sends its bearer over the authenticated control channel after matching
+that key and before waiting for readiness. Detaching leaves the child running
+under the normal background policy. The service sends each new window bearer
+over an inherited Unix socket or Windows duplex byte pipe on fd 3. Blood
+checks the peer PID and user against the parent and its own user, then
+disables inheritance before launching children. The reactor replaces the window
+key, retires the previous window's URL grants and streams, then acknowledges
+the change. Other signed-in clients keep their streams. The service fails
+closed if the channel breaks or the child cannot acknowledge a change.
+The macOS login agent resolves Blood from the current app bundle. At login
+the service starts without a window using a private temporary token. The
+first window waits for startup and rotates that token before it can connect.
+The launch key includes the LAN block reason because Blood reads it at
+startup even when both configurations bind to loopback.
+For update and rebuild decisions both desktop modes read `/api/desktop/idle`
+on the child's loopback port with the current window token. A token rotation
+or shutdown invalidates outstanding reads. Only a confirmed idle state with
+zero working sessions permits installing on quit with the service kept alive.
+Zero alone is insufficient because a terminal or queued message can be busy.
+Terminal and dictation sockets use the renderer's short-lived URL grant.
+On the packaged UI origin only a local owner grant is accepted. Main never
+adds a bearer to an outgoing socket, even for the embedded server.
+Both launchers opt in to notifications over that channel when a desktop
+receiver exists. The child sends newline-delimited notification frames.
+The single-byte acknowledgement separates successive windows. Only the main
+connection that registered the current bearer receives notifications. A warm
+reattach with the same bearer transfers that role without rotating the key.
+The first notice for a new window can arrive in the same read as its
+acknowledgement. A notification display failure must leave the channel open
+for the next window.
+For notices already on the UI stream, desktop delivery flags let the local
+renderer skip a duplicate. If the bounded queue fills the renderer handles
+the overflow. Core can also finish a turn with only a session ID. Blood
+checks the session's known directory against the exact launch root and reads
+the session again before notifying the attached window. These notices use
+only fd 3, with no push or UI stream fallback. The child has no callback channel for the desktop updater,
+SSH forwarding or outside-file grants.
 
 ## Invariants
 
@@ -94,7 +172,7 @@ is open, the updater and SSH stay in main.
   gives the same id: `service.mjs` is bundled on its own (built with the other
   entries, Bun kept in it every export of a shared module any entry used, so a
   change to `main.mjs` moved it), and the server hash is taken over the web
-  server as tsc built it, before `bundle-web-server.mjs` bundles it in place
+  server as tsc built it, before `packages/web/scripts/bundle-server-runtime.mjs` bundles it in place
   (`server-build-view.mjs` leaves out the chunks a previous run left and reads
   the entry's runtime import one way). The bundle's chunk names follow the
   checkout path and its split follows what main imports, so hashing after it

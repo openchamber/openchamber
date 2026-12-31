@@ -1,0 +1,280 @@
+namespace ocpairing
+
+@derive(Copy, std.Eq)
+pub enum Error { Invalid, Policy, Unauthorized, Transit, Io, Corrupt }
+
+priv fn text(row: Map<str, std.json.Value>, key: str) -> str {
+    (row.get(key) ?? .Null).as_str() ?? ""
+}
+
+pub struct Store {
+    pub profile: str,
+    pub server_id: str,
+    pub hubs_allowed: bool,
+    // What the policy allows for other clients. A caller that never asked refuses them.
+    pub devices_allowed: bool = false,
+    pub machines_allowed: bool = false,
+    /// The desktop app keeps other machines of the account out by default.
+    pub desktop: bool = false,
+}
+
+pub struct Options {
+    pub ttl_ms: u64 = 600000,
+    pub client_name: str = "",
+    pub label: str = "",
+    pub uses_relay: bool = false,
+    pub local_only: bool = false,
+    // Checked by Store.permitted.
+    pub kinds: Vec<str> = ["hub"],
+    pub created_by: str = "",
+}
+
+@derive(std.Json)
+pub struct Pairing {
+    pub id: str,
+    pub secret: str,
+    pub fingerprint: str,
+    pub createdAt: str,
+    pub expiresAt: str,
+    pub usedAt: Option<str> = .None,
+    pub cancelledAt: Option<str> = .None,
+    pub clientId: Option<str> = .None,
+    pub label: str,
+    pub allowedClientKinds: Vec<str>,
+    pub createdByClientId: Option<str>,
+    pub usesRelay: bool,
+    pub localOnly: bool,
+}
+
+@derive(std.Json)
+pub struct Redemption {
+    pub pairingId: str,
+    pub secret: str,
+    pub clientKind: str = "mobile",
+    pub hubServerId: str = "",
+    pub dedupeKey: Option<str> = .None,
+    pub clientLabel: Option<str> = .None,
+    pub deviceName: Option<str> = .None,
+    pub deviceModel: Option<str> = .None,
+    pub devicePlatform: Option<str> = .None,
+    pub appVersion: Option<str> = .None,
+}
+
+pub struct Grant {
+    pub client: Map<str, std.json.Value>,
+    pub clientToken: str,
+    pub fingerprint: str,
+    pub replacedClientIds: Vec<str>,
+}
+
+pub struct Hub {
+    pub client_id: str,
+    pub server_id: str,
+    pub agents_off: bool,
+    pub agents_known: bool = false,
+    pub label: str = "",
+    /// How it was let in, "" when unknown. See `authMethod` in the store.
+    pub method: str = "",
+}
+
+pub fn Hub.guard(hub: Hub, pathname: str, directories: Vec<str>) fails { Error } {
+    if hub.server_id.is_empty() || std.text.ascii_lower_str(pathname).starts_with("/api/spaces/") { fail .Transit }
+    for path in directories {
+        let p = path.replace("\\", "/")
+        if p == "/nodes" || p.starts_with("/nodes/") || p == "/spaces" || p.starts_with("/spaces/") { fail .Transit }
+    }
+}
+
+priv fn flag(row: Map<str, std.json.Value>, key: str) -> bool {
+    (row.get(key) ?? .Null) == .Bool(true)
+}
+
+priv fn absent(row: Map<str, std.json.Value>, key: str) -> bool {
+    (row.get(key) ?? .Null) == .Null
+}
+
+priv fn trim(s: str) -> str {
+    let start = s.len()
+    let end: u64 = 0
+    let pos: u64 = 0
+    for c in s.chars() {
+        let next = pos + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        let space = (c >= 9 && c <= 13) || c == 32 || c == 160 || c == 0x1680 ||
+            (c >= 0x2000 && c <= 0x200a) || c == 0x2028 || c == 0x2029 || c == 0x202f ||
+            c == 0x205f || c == 0x3000 || c == 0xfeff
+        if !space {
+            if start == s.len() { start = pos }
+            end = next
+        }
+        pos = next
+    }
+    if start >= end { return "" }
+    s[start..end].clone()
+}
+
+priv fn optional(s: str) -> std.json.Value {
+    let value = trim(s)
+    if value.is_empty() { .Null } else { .Str(value) }
+}
+
+priv fn label(s: str) -> str {
+    let trimmed = trim(s)
+    let units: u64 = 0
+    let end: u64 = 0
+    for c in trimmed.chars() {
+        units += if c > 65535 { 2 } else { 1 }
+        if units > 80 { break }
+        end += if c > 65535 { 4 } else if c > 2047 { 3 } else if c > 127 { 2 } else { 1 }
+    }
+    trimmed[0..end].clone()
+}
+
+priv fn valid_id(s: str) -> bool {
+    if s.len() < 16 || s.len() > 128 { return false }
+    for c in s.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') { return false }
+    }
+    true
+}
+
+priv fn now() -> i64 needs { std.sys.Clock } {
+    std.time.wall_ns() / 1000000
+}
+
+priv fn iso(ms: i64) -> str {
+    let full = std.time.format_rfc3339(std.time.Timestamp { ns: ms * 1000000 })
+    let part = "${1000 + ms % 1000}"
+    "${full[0..19]}.${part[1..4]}Z"
+}
+
+priv fn timestamp(s: str) -> i64 {
+    let t = std.time.parse_rfc3339(s) catch { std.Malformed { .. } => return 0 }
+    t.ns / 1000000
+}
+
+pub fn Store.issue(store: Store, options: Options) -> Pairing
+    needs { std.os.Libc, Native, std.sys.Clock } fails { Error, std.os.Errno }
+{
+    let hub = options.kinds.contains("hub")
+    if options.kinds.is_empty() || (hub && (!store.hubs_allowed || !valid_id(store.server_id))) { fail .Policy }
+    for kind in options.kinds { if kind != "hub" && store.refuses(kind) { fail .Policy } }
+    let dir = locked(store.profile)?
+    defer dir.close_quiet()
+    let all = load(dir, PAIRS)?
+    let at = now()
+    if at <= 0 || options.ttl_ms > 9223372036854 - at.to_u64() { fail .Invalid }
+    let sessions = all.filter { row =>
+        let ended = std.num.max(timestamp(text(row, "usedAt")), timestamp(text(row, "cancelledAt")))
+        if ended > 0 { ended >= at - options.ttl_ms.to_i64() } else { timestamp(text(row, "expiresAt")) > at }
+    }
+    let fp = std.text.ascii_upper_str(std.enc.hex_str(random(4)))
+    let pair = Pairing {
+        id: "pair_${std.enc.hex_str(random(12))}",
+        secret: std.enc.base64_str(random(32), .UrlNoPad),
+        fingerprint: "${fp[0..4]}-${fp[4..8]}",
+        createdAt: iso(at),
+        expiresAt: iso(at + options.ttl_ms.to_i64()),
+        label: if label(options.label).is_empty() { "Pair new device" } else { label(options.label) },
+        allowedClientKinds: options.kinds.clone(),
+        createdByClientId: optional(options.created_by).as_str(),
+        usesRelay: options.uses_relay,
+        localOnly: options.local_only,
+    }
+    let row: Map<str, std.json.Value> = Map.new()
+    row.insert("id", .Str(pair.id.clone()))
+    row.insert("secretHash", .Str(digest(pair.secret)?))
+    row.insert("fingerprint", .Str(pair.fingerprint.clone()))
+    row.insert("createdAt", .Str(pair.createdAt.clone()))
+    row.insert("expiresAt", .Str(pair.expiresAt.clone()))
+    row.insert("label", optional(label(options.label)))
+    row.insert("clientName", optional(label(options.client_name)))
+    row.insert("usesRelay", .Bool(options.uses_relay))
+    row.insert("localOnly", .Bool(options.local_only))
+    row.insert("allowedClientKinds", std.json.decode(std.json.encode(options.kinds)) ?? .Null)
+    row.insert("createdByClientId", optional(options.created_by))
+    for key in ["cancelledAt", "usedAt", "clientId"] { row.insert(key.clone(), .Null) }
+    sessions.push(row)
+    save(dir, PAIRS, sessions)?
+    pair
+}
+
+// The owner's own name for the invitation comes first, then the name this
+// device already had, then what the device calls itself.
+priv fn client_for(session: Map<str, std.json.Value>, input: Redemption, existing: str, agents_off: bool, at: i64)
+    -> Map<str, std.json.Value> needs { Native }
+{
+    let hub = trim(input.clientKind) == "hub"
+    let called = trim(input.clientLabel ?? "")
+    let names: Vec<str> = if hub { [text(session, "clientName"), called.clone(), existing.clone()] }
+        else { [text(session, "label"), existing.clone(), called.clone()] }
+    names.push(trim(input.deviceName ?? ""))
+    let name = "Remote client"
+    for candidate in names { if !trim(candidate).is_empty() { name = trim(candidate); break } }
+    client_row(session, label(name), trim(input.clientKind), "pairing", input, agents_off, at)
+}
+
+priv fn client_row(session: Map<str, std.json.Value>, name: str, kind: str, method: str, input: Redemption, agents_off: bool, at: i64)
+    -> Map<str, std.json.Value> needs { Native }
+{
+    let row: Map<str, std.json.Value> = Map.new()
+    row.insert("id", .Str(std.enc.hex_str(random(12))))
+    row.insert("label", .Str(name.clone()))
+    row.insert("createdAt", .Str(iso(at)))
+    row.insert("authMethod", .Str(method.clone()))
+    row.insert("clientKind", optional(kind))
+    row.insert("pairingId", optional(text(session, "id")))
+    row.insert("deviceName", optional(input.deviceName ?? ""))
+    row.insert("devicePlatform", optional(input.devicePlatform ?? ""))
+    row.insert("deviceModel", optional(input.deviceModel ?? ""))
+    row.insert("appVersion", optional(input.appVersion ?? ""))
+    row.insert("usesRelay", .Bool(flag(session, "usesRelay")))
+    row.insert("localOnly", .Bool(flag(session, "localOnly")))
+    row.insert("agentsOff", .Bool(agents_off))
+    for key in ["lastUsedAt", "revokedAt", "expiresAt", "accountId", "accountDeviceId",
+                "accountDeviceKind", "proofDeviceId", "issuedBy", "lastTransport"] {
+        row.insert(key.clone(), .Null)
+    }
+    row
+}
+
+pub fn Store.redeem(store: Store, input: Redemption, relay: bool = false) -> Grant
+    needs { std.os.Libc, Native, std.sys.Clock } fails { Error, std.os.Errno }
+{
+    let kind = trim(input.clientKind)
+    let id = trim(input.pairingId)
+    let secret = trim(input.secret)
+    if id.is_empty() || secret.is_empty() || (kind != "hub" && kind != "mobile" && kind != "desktop") { fail .Invalid }
+    let hub = kind == "hub"
+    if (if hub { !store.hubs_allowed || !valid_id(store.server_id) || trim(input.hubServerId) == store.server_id }
+        else { store.refuses(kind) }) { fail .Invalid }
+    let .Ok(key) = dedupe_key(kind, input.dedupeKey ?? "", input.hubServerId) else { fail .Invalid }
+    if key.is_empty() { key = "pairing:$id" }
+    let dir = locked(store.profile)?
+    defer dir.close_quiet()
+    let sessions = load(dir, PAIRS)?
+    let clients = load(dir, CLIENTS)?
+    let at = now()
+    for i in 0..sessions.len() {
+        let session = sessions[i].clone()
+        if text(session, "id") != id { continue }
+        if relay && (!flag(session,"usesRelay") || flag(session,"localOnly")) { fail .Invalid }
+        let kinds = pending_kinds(session)
+        if at <= 0 || !absent(session, "cancelledAt") || !absent(session, "usedAt") || !absent(session, "clientId") ||
+            timestamp(text(session, "expiresAt")) <= at || !kinds.contains(kind) ||
+            !matches(text(session, "secretHash"), digest(secret)?) { fail .Invalid }
+        let state = admit(clients, key, hub, at)?
+        let client = client_for(session, input, state.existing, state.off, at)
+        // A phone invitation permits desktop sign-in too, but never hub access.
+        if kind == "desktop" && kinds.contains("hub") && flag(session, "localOnly") && !flag(session, "usesRelay") {
+            client.insert("hubExchangeUntil", .Str(text(session, "expiresAt")))
+        }
+        sessions[i].insert("usedAt", .Str(iso(at)))
+        sessions[i].insert("clientId", .Str(text(client, "id")))
+        // Consume before publishing a credential. A crash can cost one invite,
+        // but cannot leave a redeemable invite alongside an issued token.
+        save(dir, PAIRS, sessions)?
+        let issued = publish(dir, client, key, move state)?
+        return Grant { client: view_new(client, key), clientToken: issued.0, fingerprint: text(session, "fingerprint"), replacedClientIds: issued.1 }
+    }
+    fail .Invalid
+}

@@ -1,0 +1,147 @@
+namespace ocnotify
+
+priv const FIRST: str = "880fece0-4b6e-4e15-985a-fc0123456789"
+priv const SECOND: str = "880fece0-4b6e-4e15-985a-fc012345678a"
+
+priv fn fixture() -> Guest {
+    Guest {
+        id: "sample", name: "Sample", enabled: true, notifications_service: true,
+        requested: ["service"], granted: ["service"], label: "Messages",
+        instances: .Fixed("https://example.invalid"), scheme: .Bearer,
+    }
+}
+
+priv fn payload() -> std.json.Value {
+    std.json.decode<std.json.Value>(r#"{"instance":"http://elsewhere.invalid","token":" fixture-only ","account":{"id":"spoof"}}"#) ?? .Null
+}
+
+priv fn verified() -> Verification {
+    .Account { id: "U1", login: "mona", name: "Mona" }
+}
+
+priv fn lifecycle() needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let temp = std.r#test.TempDir.with_prefix("ocnotify")?
+    defer temp.close_quiet()
+    let dir = temp.join("private")?
+    std.sys.Fs.create_dir(dir)?
+    exercise(dir)?
+}
+
+priv fn exercise(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let access = Access { profile: dir.clone(), root: "/one", owner: true }
+    let other = Access { profile: dir.clone(), root: "/two", owner: true }
+    let store = Store.new(dir, "/one")
+    let guest = fixture()
+    let blocked = fixture()
+    blocked.id = "blocked"
+    blocked.requested.push("network")
+    assert(store.reconcile([guest.clone(), blocked]).status == 200)
+    assert(!store.list(access).body.contains("blocked"))
+    assert(store.list(other).status == 403)
+    assert(store.disconnect(access, "ext-blocked").status == 404)
+    assert(store.begin(other, "ext-sample", payload(), FIRST).is_err())
+    let .Ok(one) = store.begin(access, "ext-sample", payload(), FIRST) else {
+        assert(false)
+        return
+    }
+    assert(one.instance == "https://example.invalid")
+    assert(store.finish(access, one, verified(), 1).status == 409)
+    assert(store.probe(access, one, .Supported).is_ok())
+    assert(store.probe(access, one, .Supported).is_err())
+    assert(store.disconnect(access, "ext-sample").body == "{\"removed\":false}")
+    assert(store.finish(access, one, verified(), 1).status == 409)
+    let .Ok(two) = store.begin(access, "ext-sample", payload(), SECOND) else {
+        assert(false)
+        return
+    }
+    assert(store.probe(access, two, .Supported).is_ok())
+    assert(store.finish(other, two, verified(), 2).status == 403)
+    let answer = store.finish(access, two, verified(), 2)
+    assert(answer.status == 200 && !answer.body.contains("fixture-only") && !answer.body.contains("spoof"))
+    let path = std.path.join(dir, "notification-channels.json")
+    assert((std.sys.Fs.stat(path)?.mode & 0o777) == 0o600)
+    let disk = std.sys.Fs.read_text(path) ?? ""
+    assert(disk.contains("fixture-only") && disk.contains(SECOND))
+    let reopened = Store.new(dir, "/one")
+    assert(reopened.reconcile([guest.clone()]).status == 200)
+    let body = reopened.list(access).body
+    assert(body.contains("mona") && !body.contains("fixture-only") && !body.contains(SECOND) && !body.contains("header"))
+    guest.instances = .Fixed("https://moved.invalid")
+    assert(reopened.reconcile([guest]).status == 200)
+    assert(reopened.list(access).body.contains("instance-changed"))
+    assert(reopened.disconnect(other, "ext-sample").status == 403)
+    std.sys.Fs.create_dir("$path.pending")?
+    let intact = std.sys.Fs.read(path)?
+    assert(reopened.disconnect(access, "ext-sample").status == 500)
+    assert(std.sys.Fs.read(path)? == intact)
+    std.sys.Fs.rename("$path.pending", "$path.obstacle")?
+    assert(reopened.disconnect(access, "ext-sample").body == "{\"removed\":true}")
+    assert(!reopened.list(access).body.contains("mona"))
+    std.sys.write_text(path, r#"{"version":1,"channels":{"other":{}}}"#)?
+    let before = std.sys.Fs.read(path)?
+    assert(reopened.list(access).status == 500)
+    assert(reopened.disconnect(access, "ext-sample").status == 500)
+    assert(std.sys.Fs.read(path)? == before)
+}
+
+test "profile isolation, verified account, stale callbacks, restart, invalidation and corrupt store" {
+    provide { std.sys.Host } { assert((try lifecycle()).is_ok()) }
+}
+
+test "origin and approval gates" {
+    assert(normalize(" HTTPS://Example.org:443/ ") == .Some("https://example.org"))
+    assert(normalize("http://[::1]:9090") == .Some("http://[::1]:9090"))
+    for bad in ["https://", "https://name:pw@example.org", "https://host/path", "http://localhost.evil", "https://host?x", "https://host#x", "https://host:65536", "https://[:::]"] {
+        assert(normalize(bad).is_none())
+    }
+    let g = fixture()
+    g.enabled = false
+    assert(!eligible(g))
+    g.enabled = true
+    g.notifications_service = false
+    assert(!eligible(g))
+    g.notifications_service = true
+    g.granted = []
+    assert(!eligible(g))
+    assert(!username("bad:name") && username("a user"))
+    assert(rejected(.Refused { outbound_401: false }, "Sample", "fixture").status == 502)
+    assert(rejected(.Refused { outbound_401: true }, "Sample", "fixture").status == 401)
+    let reflection = rejected(.Provider { status: .Some(429), code: .Some("ECHO_FIXTURE") }, "Sample", "FIXTURE")
+    assert(reflection.status == 502 && !reflection.body.contains("FIXTURE"))
+}
+
+priv fn cancellation(dir: str) needs { std.sys.Fs } {
+    let owner = Access { profile: dir.clone(), root: "/one", owner: true }
+    let disallowed = Access { profile: dir.clone(), root: "/one", owner: false }
+    let store = Store.new(dir, "/one")
+    assert(store.reconcile([fixture()]).status == 200)
+    assert(store.list(disallowed).status == 403)
+    assert(store.disconnect(disallowed, "ext-sample").status == 403)
+    let .Ok(one) = store.begin(owner, "ext-sample", payload(), FIRST) else {
+        assert(false)
+        return
+    }
+    let .Ok(two) = store.begin(owner, "ext-sample", payload(), SECOND) else {
+        assert(false)
+        return
+    }
+    assert(store.probe(owner, one, .Supported).is_err())
+    store.cancel(one)
+    assert(store.probe(owner, two, .Supported).is_ok())
+    assert(store.deactivate("sample", false).status == 200)
+    assert(store.reconcile([fixture()]).status == 200)
+    assert(store.finish(owner, two, verified(), 3).status == 409)
+    assert(store.list(owner).body.contains("\"account\":null"))
+}
+
+priv fn isolated() needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let temp = std.r#test.TempDir.with_prefix("ocnotify")?
+    defer temp.close_quiet()
+    let dir = temp.join("private")?
+    std.sys.Fs.create_dir(dir)?
+    cancellation(dir)
+}
+
+test "owner, replacement connect and deactivation gate both stages" {
+    provide { std.sys.Host } { assert((try isolated()).is_ok()) }
+}

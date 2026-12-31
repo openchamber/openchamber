@@ -1,0 +1,9 @@
+forges.gerritSelect grs_select call
+forges.gerritQuery grs_query call
+forges.gerritRevision grs_revision call
+forges.gerritResolve grs_resolve call
+forges.gerritMutation grs_mutation call
+forges.gerritHead grs_head call
+forges.gerritReview grs_review call
+forges.gerritThreads grs_threads call
+forges.gerritResult grs_result call

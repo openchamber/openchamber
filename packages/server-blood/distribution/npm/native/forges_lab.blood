@@ -1,0 +1,73 @@
+namespace core
+
+priv fn lab_object(c: Call, v: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.call(c.arg(1), c.undefined(), [v])?)?
+}
+
+priv fn lab_entries(c: Call, v: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(core.napi.js_global(c.env, "Object")?, "entries", [v])?
+}
+
+priv fn lab_fields(c: Call, v: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows: Vec<u64> = []
+    if core.napi.js_is_array(c.env, v)? {
+        for i in 0..core.napi.js_len(c.env, v)? {
+            rows.push(lab_fields(c, core.napi.js_at(c.env, v, i)?)?)
+        }
+        return core.napi.js_list(c.env, rows)?
+    }
+    if !lab_object(c, v)? { return v }
+    let entries = lab_entries(c, v)?
+    for i in 0..core.napi.js_len(c.env, entries)? {
+        let pair = core.napi.js_at(c.env, entries, i)?
+        let key = git_replace(c, core.napi.js_at(c.env, pair, 0)?, r"([a-z\d])([A-Z])", "g", c.string(r"$1_$2")?)?
+        rows.push(core.napi.js_list(c.env, [c.method(key, "toLowerCase", [])?, lab_fields(c, core.napi.js_at(c.env, pair, 1)?)?])?)
+    }
+    c.method(core.napi.js_global(c.env, "Object")?, "fromEntries", [core.napi.js_list(c.env, rows)?])?
+}
+
+pub fn forge_lab_body(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    lab_fields(c, c.arg(0))?
+}
+
+priv fn lab_append(c: Call, key: str, v: u64, mut out: Vec<str>) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, v)? is .Undefined { return }
+    if core.napi.js_is_array(c.env, v)? {
+        for i in 0..core.napi.js_len(c.env, v)? {
+            lab_append(c, "$key[]", core.napi.js_at(c.env, v, i)?, mut out)?
+        }
+    } else if lab_object(c, v)? {
+        let entries = lab_entries(c, v)?
+        for i in 0..core.napi.js_len(c.env, entries)? {
+            let pair = core.napi.js_at(c.env, entries, i)?
+            let child = c.text(core.napi.js_at(c.env, pair, 0)?)?
+            lab_append(c, if key.is_empty() { child } else { "$key[$child]" }, core.napi.js_at(c.env, pair, 1)?, mut out)?
+        }
+    } else {
+        let encode = core.napi.js_global(c.env, "encodeURIComponent")?
+        let text = if core.napi.js_same(c.env, v, c.null())? { c.string("")? }
+            else if core.napi.js_type(c.env, v)? is .Object { c.method(v, "toISOString", [])? }
+            else { v }
+        let name = c.text(c.call(encode, c.undefined(), [c.string(key)?])?)?
+        let value = c.text(c.call(encode, c.undefined(), [text])?)?
+        out.push("$name=$value")
+    }
+}
+
+pub fn forge_lab_query(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out: Vec<str> = []
+    lab_append(c, "", forge_lab_body(c)?, mut out)?
+    c.string(std.text.join(out, "&"))?
+}
+
+pub fn forge_lab_redirect(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let origin = c.get(c.arg(0), "origin")?
+    if core.napi.js_truthy(c.env, c.arg(1))? {
+        let next = core.napi.js_new(c.env, core.napi.js_global(c.env, "URL")?, [c.arg(1), c.arg(0)])?
+        if core.napi.js_same(c.env, c.get(next, "origin")?, origin)? ||
+            (core.napi.js_is(c.env, c.get(next, "protocol")?, "https:")? &&
+             !core.napi.js_is_true(c.env, c.call(c.arg(2), c.undefined(), [origin])?)?) { return next }
+    }
+    core.napi.js_raise(c.env, "Error", "GitLab redirected the file to an address it may not be read from")?
+    c.undefined()
+}

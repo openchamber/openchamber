@@ -1,0 +1,95 @@
+namespace core.dispatch
+
+// Use the paired process's own services. A suspended or failed Effect cannot
+// supply a synchronous fd 7 response; never substitute an empty collection.
+priv fn active_ids(env: u64, effect: u64, sessions: u64) -> Option<Vec<str>>
+    needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let active = core.napi.js_method(env, effect, "runSync", [core.napi.js_get(env, sessions, "active")?])?
+    // Set.prototype.values checks the receiver. Array.from alone would
+    // silently turn an arbitrary non-iterable object into an empty array.
+    let proto = core.napi.js_get(env, core.napi.js_global(env, "Set")?, "prototype")?
+    let values = core.napi.js_call(env, active, core.napi.js_get(env, proto, "values")?, [])?
+    let list = core.napi.js_method(env, core.napi.js_global(env, "Array")?, "from", [values])?
+    let ids: Vec<str> = []
+    let n = core.napi.js_len(env, list)?
+    for i in 0..n {
+        let value = core.napi.js_at(env, list, i)?
+        if core.napi.js_type(env, value)? != .Text { return .None }
+        ids.push(core.napi.js_str(env, value)?)
+    }
+    .Some(ids)
+}
+
+priv fn running_jobs(env: u64, effect: u64, jobs: u64) -> Option<Vec<LocalJob>>
+    needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let list = core.napi.js_method(env, effect, "runSync", [core.napi.js_get(env, jobs, "backgroundJobs")?])?
+    if !core.napi.js_is_array(env, list)? { return .None }
+    let running: Vec<LocalJob> = []
+    let n = core.napi.js_len(env, list)?
+    for i in 0..n {
+        let job = core.napi.js_at(env, list, i)?
+        let status = core.napi.js_get(env, job, "status")?
+        if core.napi.js_type(env, status)? != .Text { return .None }
+        match core.napi.js_str(env, status)? {
+            "completed" | "cancelled" | "error" => continue,
+            "running" => {},
+            _ => return .None,
+        }
+        let id = core.napi.js_get(env, job, "sessionID")?
+        let started = core.napi.js_get(env, core.napi.js_get(env, job, "time")?, "started")?
+        if core.napi.js_type(env, id)? != .Text || core.napi.js_type(env, started)? != .Number { return .None }
+        let time = core.napi.js_f64(env, started)?
+        if !(time >= 0.0 && time <= 9007199254740991.0) || time.to_u64().to_f64() != time { return .None }
+        let session = core.napi.js_str(env, id)?
+        if session.len() > 128 || !id_valid(session, false) { return .None }
+        // Core retains running rows across process exits. Job.get reads only
+        // this process's job map. An absent entry is safe to omit only if the
+        // remaining rows also account for every live background job below.
+        let key = core.napi.js_get(env, job, "id")?
+        if core.napi.js_type(env, key)? != .Text || core.napi.js_is(env, key, "")? { return .None }
+        let lookup = core.napi.js_method(env, jobs, "get", [key])?
+        let current = core.napi.js_method(env, effect, "runSync", [lookup])?
+        if core.napi.js_type(env, current)? == .Undefined { continue }
+        if core.napi.js_type(env, current)? != .Object ||
+            !core.napi.js_same(env, core.napi.js_get(env, current, "id")?, key)? ||
+            !core.napi.js_same(env, core.napi.js_get(env, current, "status")?, status)? ||
+            !core.napi.js_same(env, core.napi.js_get(env, current, "started_at")?, started)? { return .None }
+        running.push(LocalJob { id: session, started: time.to_u64() })
+    }
+    if !live_jobs_match(env, effect, jobs, running)? { return .None }
+    .Some(running)
+}
+
+// backgroundJobs can include a persisted running row from an older process.
+// Only runningBackground counts live, non-settling jobs. Both views must
+// agree per session before using any start time from the first one.
+priv fn live_jobs_match(env: u64, effect: u64, jobs: u64, running: Vec<LocalJob>) -> bool
+    needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let live = core.napi.js_method(env, effect, "runSync", [core.napi.js_get(env, jobs, "runningBackground")?])?
+    if !core.napi.js_is_array(env, live)? { return false }
+    let n = core.napi.js_len(env, live)?
+    if n.to_u64() != running.len() { return false }
+    let counts: Map<str, u64> = Map.new()
+    for job in running {
+        let count = counts.get(job.id) ?? 0
+        counts.insert(job.id.clone(), count + 1)
+    }
+    for i in 0..n {
+        let recovery = core.napi.js_at(env, live, i)?
+        let child = core.napi.js_is(env, core.napi.js_get(env, recovery, "kind")?, "subagent")?
+        let key = if child { "parentSessionID" } else { "sessionID" }
+        let id = core.napi.js_str(env, core.napi.js_get(env, recovery, key)?)?
+        let count = counts.get(id) ?? 0
+        if count == 0 { return false }
+        counts.insert(id, count - 1)
+    }
+    true
+}
+
+pub fn read_active(env: u64, effect: u64, sessions: u64, jobs: u64, book: u64) -> Option<RosterLive>
+    needs { core.napi.Napi, core.wire.Channel } fails { core.napi.Thrown } {
+    if !core.wire.wire_attached() || book == 0 { return .None }
+    let active = active_ids(env, effect, sessions)?
+    if active.is_none() { return .None }
+    roster_live(book, active, running_jobs(env, effect, jobs)?)
+}

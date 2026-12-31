@@ -4,6 +4,11 @@
 name: nix-eval
 
 on:
+  workflow_call:
+    inputs:
+      ref:
+        required: true
+        type: string
   pull_request:
     paths:
       - flake.nix
@@ -12,6 +17,8 @@ on:
       - bun.lock
       - package.json
       - packages/**/package.json
+      - packages/server-blood/**
+      - packages/electron/scripts/**
       - bun-patches/**
       - .github/workflows/nix-eval.yml
   workflow_dispatch:
@@ -36,6 +43,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32
         with:
@@ -54,3 +62,12 @@ jobs:
 
       - name: Build server and desktop
         run: nix build --no-link -L .#openchamber .#openchamber-desktop
+
+      - name: Install, restart and roll back a private profile
+        run: bash nix/check-installed.sh
+
+      - name: Launch the Linux desktop
+        if: runner.os == 'Linux'
+        run: |
+          desktop=$(nix build --no-link --print-out-paths .#openchamber-desktop)
+          xvfb-run -a node nix/check-desktop.mjs "$desktop/bin/openchamber-desktop" --no-sandbox

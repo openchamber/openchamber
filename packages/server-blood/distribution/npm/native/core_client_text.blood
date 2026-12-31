@@ -1,0 +1,167 @@
+namespace core
+
+// Source sent to the isolated OpenCode plugin. The host never evaluates it.
+pub fn core_dynamic_helpers(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.arg(0), "concat", [c.arg(1), c.arg(2), c.string(agent_secret_helpers())?, c.string("const pagesWaitingForChat = new Map()\n")?, c.string(agent_prompt_helpers())?, c.string(agent_inbox_helpers())?])?
+}
+
+priv fn agent_secret_helpers() -> str {
+    r#"const secretRunCommand = function secretRunCommand(input) {
+    const isText = (value) => Object.prototype.toString.call(value) === '[object String]';
+    const program = isText(input?.program) ? input.program.trim() : '';
+    if (!program)
+        return { error: 'program is required: the executable to run, by name on PATH or by absolute path. It runs without a shell; for a script pass program "sh" (or "bash") with args ["-c", "<script>"]' };
+    const args = input?.args === undefined ? [] : input.args;
+    if (!Array.isArray(args) || !args.every(isText))
+        return { error: 'args must be an array of strings' };
+    if (args.length > 64)
+        return { error: `args has ${args.length} entries; the limit is 64` };
+    const length = program.length + args.reduce((total, arg) => total + arg.length + 1, 0);
+    if (length > 32000)
+        return { error: `The command is ${length} characters; the limit is 32000. Put a long script in a file and run that` };
+    return { program, args };
+}
+const secretRunCommandLine = function secretRunCommandLine(program, args) {
+    const hidden = (code) => code < 0x20 || (code >= 0x7f && code <= 0x9f) || code === 0x61c
+        || (code >= 0x200b && code <= 0x200f) || (code >= 0x2028 && code <= 0x202e)
+        || (code >= 0x2060 && code <= 0x2069) || code === 0xfeff;
+    const visible = (value) => Array.from(value, (char) => {
+        const code = char.codePointAt(0) ?? 0;
+        return hidden(code) ? `\\u{${code.toString(16).toUpperCase().padStart(4, '0')}}` : char;
+    }).join('');
+    const word = (value) => (/^[A-Za-z0-9_/.,:=@%+-]+$/.test(value) ? value : `'${visible(value).replaceAll("'", "'\\''")}'`);
+    return [program, ...args].map(word).join(' ');
+}
+"#
+}
+
+priv fn agent_prompt_helpers() -> str {
+    r#"const isAgentPrompt = (metadata) => {
+    const isText = (value) => Object.prototype.toString.call(value) === '[object String]';
+    const fields = (value) => value == null ? undefined : Object(value);
+    const record = fields(metadata);
+    return [fields(fields(record?.openchamber)?.promptedBy)?.sessionID, fields(record?.schedule)?.id].some((value) => isText(value) && value.trim() !== '');
+}
+const endWaits = (sessionID) => {
+  for (const controller of pagesWaitingForChat.get(sessionID) ?? []) controller.abort()
+}
+"#
+}
+
+priv fn agent_inbox_helpers() -> str {
+    r#"const pendingByUser = new Map()
+const followUserPrompts = async (events) => {
+  for await (const event of events) {
+    if (event.type === "session.deleted") {
+      for (const [inboxID, sessionID] of pendingByUser) if (sessionID === event.data?.sessionID) pendingByUser.delete(inboxID)
+      continue
+    }
+    const sessionID = pendingByUser.get(event.data?.inboxID)
+    if (!sessionID) continue
+    if (event.type !== "session.inbox.delivery.changed") pendingByUser.delete(event.data.inboxID)
+    else if (event.data.delivery === "steer") endWaits(sessionID)
+  }
+}
+"#
+}
+
+priv fn entry_permission(c: Call, fields: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let schema = c.object()?
+    c.set(schema, "inputs", c.get(fields, "inputs")?)?
+    let rows = Vec.new<u64>()
+    rows.push(c.string(r#"        if (args.action === "secret.run") {
+          const fieldError = ((input, names, schemas, action, guards, placeholderNames = []) => {
+    const fieldError = (scope, field, allowed) => (`${scope} has no field ${JSON.stringify(field)}. ${allowed.length ? `Expected fields: ${allowed.join(', ')}.` : 'This action takes no parameters.'}`);
+    const nestedError = ([name, value], schema, parent = '') => {
+        const path = Number.isInteger(name) ? `${parent}[${name}]` : [parent, name].filter(Boolean).join('.');
+        let list = value;
+        if (schema.items?.properties && guards.isString(list)) {
+            try {
+                list = JSON.parse(list);
+            }
+            catch {
+                return null;
+            }
+        }
+        if (Array.isArray(list) && schema.items) {
+            for (const entry of list.entries()) {
+                const error = nestedError(entry, schema.items, path);
+                if (error)
+                    return error;
+            }
+        }
+        if (!schema.properties || !guards.isRecord(value))
+            return null;
+        for (const entry of Object.entries(value)) {
+            const [key, child] = entry;
+            if (child === undefined)
+                continue;
+            if (action === 'lead.digest' && /^questions\[\d+\]$/.test(path) && key === 'recommended')
+                continue;
+            const property = Object.hasOwn(schema.properties, key) ? schema.properties[key] : undefined;
+            if (!property) {
+                const expected = Object.keys(schema.properties).map((name) => schema.required?.includes(name) ? name : `${name}?`);
+                return fieldError(path, key, expected);
+            }
+            const error = nestedError(entry, property, path);
+            if (error)
+                return error;
+        }
+        return null;
+    };
+    for (const entry of Object.entries(input)) {
+        const [key, value] = entry;
+        if (key === 'action' || value === undefined)
+            continue;
+        if (action === 'lead.digest' && key === 'news')
+            continue;
+        if (!names.includes(key)) {
+            const placeholder = value === null || value === '' || value === false
+                || (Array.isArray(value) && value.length === 0)
+                || (guards.isRecord(value) && Object.keys(value).length === 0);
+            if (placeholder && placeholderNames.includes(key))
+                continue;
+            return fieldError(action, key, names);
+        }
+        const schema = Object.hasOwn(schemas, key) ? schemas[key] : undefined;
+        if (!schema)
+            continue;
+        const error = nestedError(entry, schema);
+        if (error)
+            return error;
+    }
+    return null;
+})(args, "#)?)
+    rows.push(folder_json(c, entry_text(c, "secretFields")?)?)
+    rows.push(c.string(r#", "#)?)
+    rows.push(folder_json(c, schema)?)
+    rows.push(c.string(r#", args.action, { isRecord: function isRecord(value) {
+    return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}, isString: (value) => typeof value === 'string' }, "#)?)
+    rows.push(folder_json(c, folder_object(c, "keys", [fields])?)?)
+    rows.push(c.string(r#")
+          if (fieldError) return failure({ schemaVersion: "#)?)
+    rows.push(entry_text(c, "version")?)
+    rows.push(c.string(r#", ok: false, action: args.action, error: { message: fieldError, kind: "usage" } })
+          const command = secretRunCommand(args)
+          if (command.error) return failure({ schemaVersion: "#)?)
+    rows.push(entry_text(c, "version")?)
+    rows.push(c.string(r#", ok: false, action: args.action, error: { message: command.error, kind: "usage" } })
+          if (typeof ctx.permission?.assert !== "function") {
+            return failure({ schemaVersion: "#)?)
+    rows.push(entry_text(c, "version")?)
+    rows.push(c.string(r#", ok: false, action: args.action, error: { message: "This OpenCode cannot ask the user to approve a command, so secret.run is unavailable; use secret.request", kind: "runtime" } })
+          }
+          const line = secretRunCommandLine(command.program, command.args)
+          await ctx.permission.assert({
+            sessionID: context.sessionID,
+            agent: context.agent,
+            action: "shell",
+            resources: [line],
+            save: [command.program + " *"],
+            source: { type: "tool", messageID: context.messageID, id: context.id },
+          })
+        }
+"#)?)
+    c.method(core.napi.js_list(c.env, rows)?, "join", [c.string("")?])?
+}

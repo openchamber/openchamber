@@ -1,0 +1,98 @@
+namespace core
+
+priv fn card_enabled() -> str {
+    r#"globalThis[Symbol.for("openchamber.codemode.cards")] === true"#
+}
+
+priv fn card_needed(name: str) -> bool {
+    match name {
+        "openchamber_render" | "openchamber_secret" | "openchamber_workflow" | "openchamber_image" => true,
+        _ => false,
+    }
+}
+
+pub fn core_card_tool(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = c.text(c.arg(0))?
+    let out = c.object()?
+    let card = card_needed(name)
+    let mode = if card { c.string(card_enabled())? } else { c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [c.arg(1)])? }
+    c.set(out, "mode", mode)?
+    let reads = match name {
+        "openchamber_workflow" => r#"["status","workflow.status","result","workflow.result","list","workflow.list","check","workflow.check"]"#,
+        "openchamber_secret" => r#"["list","secret.list"]"#,
+        _ => "",
+    }
+    let needs_card = if reads.is_empty() { "" } else { " && !$reads.includes(typeof input?.action === \"string\" ? input.action.trim() : \"\")" }
+    let guard = if !card { "" } else {
+        "if (context.codemode && !context.openchamberChatCard${needs_card}) throw new Error(\"$name needs a visible chat card for this action. Script waits cannot show cards. Return {wake: 'reason'} and call it in chat, directly if offered or in a fresh execute.\")"
+    }
+    let result = match name {
+        "openchamber_workflow" => r#", ...(context.openchamberChatCard && result.ok && args.action === "workflow.run" ? { runId: result.data?.runId } : {})"#,
+        "openchamber_image" => r#", ...(context.openchamberChatCard && result.ok ? { images: result.data?.images?.map(({ path }) => ({ path })) } : {})"#,
+        _ => "",
+    }
+    c.set(out, "guard", c.string(guard)?)?
+    c.set(out, "result", c.string(result)?)?
+    out
+}
+
+pub fn core_tool_namespaces(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let flags = c.arg(0)
+    let dynamic = !core.napi.js_truthy(c.env, flags)?
+    let lines = Vec.new<u64>()
+    for pair in folder_rows(c, action_data(c, tool_catalog())?)? {
+        let name = c.text(c.get(pair, "name")?)?
+        if !dynamic && (!core.napi.js_is_true(c.env, folder_object(c, "hasOwn", [flags, c.string(name)?])?)? || !work_on(c, flags, name)?) { continue }
+        let flag = if name == "openchamber" { "control" } else { name[12..name.len()].clone() }
+        let tests = if dynamic { "enabled.$flag" } else { "" }
+        if card_needed(name) {
+            let support = card_enabled()
+            tests = if dynamic { "$tests && $support" } else { support }
+        }
+        let guard = if tests.is_empty() { "" } else { "if ($tests) " }
+        let json = c.text(folder_json(c, pair)?)?
+        lines.push(c.string("    ${guard}tools.namespace($json)\n")?)
+    }
+    core.napi.js_list(c.env, lines)?
+}
+
+pub fn core_tool_names(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.string(if core.napi.js_is_true(c.env, c.arg(0))? { tool_call_hook() } else { tool_call_names() })?
+}
+
+priv fn tool_squad_fields(c: Call, value: u64, digest: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if digest && !core.napi.js_truthy(c.env, c.get(value, "tracks")?)? { return value }
+    let out = delta_copy(c, value)?
+    if digest {
+        let tracks = c.get(value, "tracks")?
+        let text = core.napi.js_is_true(c.env, c.method(c.arg(1), "isString", [tracks])?)?
+        let source = if text { tracks } else { folder_json(c, tracks)? }
+        let json = c.method(source, "replace", [c.arg(2), c.string("\"squadIds\"")?])?
+        c.set(out, "tracks", if text { json } else { c.method(core.napi.js_global(c.env, "JSON")?, "parse", [json])? })?
+    } else {
+        for key in ["pool", "poolId"] {
+            let field = c.get(value, key)?
+            let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "deleteProperty", [out, c.string(key)?])?
+            if core.napi.js_type(c.env, field)? != .Undefined { c.set(out, if key == "pool" { "squad" } else { "squadId" }, field)? }
+        }
+    }
+    out
+}
+
+pub fn core_squad_names(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let raw = c.get(input, "action")?
+    if !core.napi.js_is_true(c.env, c.method(c.arg(1), "isString", [raw])?)? { return input }
+    let action = c.text(c.method(raw, "trim", [])?)?
+    let digest = action == "lead.digest"
+    if !digest && !action.starts_with("pool.") && !action.starts_with("squad.") { return input }
+    let next = tool_squad_fields(c, input, digest)?
+    if core.napi.js_same(c.env, next, input)? { next = delta_copy(c, input)? }
+    let suffix = if action.starts_with("pool.") { action[5..action.len()].clone() } else { "" }
+    c.set(next, "action", c.string(if action.starts_with("pool.") { "squad.$suffix" } else { action })?)?
+    let parameters = c.get(next, "parameters")?
+    if core.napi.js_is_true(c.env, c.method(c.arg(1), "isRecord", [parameters])?)? {
+        c.set(next, "parameters", tool_squad_fields(c, parameters, digest)?)?
+    }
+    next
+}

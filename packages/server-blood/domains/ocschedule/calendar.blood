@@ -1,0 +1,208 @@
+namespace ocschedule
+
+pub fn known_zone(zone: str) -> bool {
+    !calendar_blocks(std.text.ascii_lower_str(zone)).is_empty()
+}
+
+// Keep calendar evaluation pure, including validation and replay of saved
+// alarms. Load the adjacent decades for local midnight and sparse cron.
+priv fn calendar_changes(zone: str, at: u64) -> Option<Vec<ZoneChange>> {
+    if zone == "UTC" || zone == "Etc/UTC" || zone == "GMT" {
+        return .Some([ZoneChange { at:0, offset:0 }])
+    }
+    let ids = calendar_blocks(std.text.ascii_lower_str(zone))
+    if ids.is_empty() { return .None }
+    let date = std.time.format_rfc3339(std.time.Timestamp { ns:at.to_i64() * 1000000 })
+    let year = std.num.parse_u64(date[0..4]) ?? return .None
+    let index = (year - 1970) / 10
+    let changes: Vec<ZoneChange> = []
+    let first = if index > 0 { index - 1 } else { 0 }
+    for i in first..=std.num.min(index+1,29) {
+        let start = std.time.parse_rfc3339("${1970 + i*10}-01-01T00:00:00Z") ?? return .None
+        let encoded = calendar_block(ids[std.num.min(i,ids.len()-1)])
+        let raw = std.enc.base64_decode_vec(encoded,.Standard) ?? return .None
+        for n in 0..raw.len()/7 {
+            let j = n*7
+            let seconds = zone_word(raw,j)
+            let offset = zone_word(raw,j+3) % 16777216
+            changes.push(ZoneChange { at:start.ns.to_u64()/1000000 + seconds*1000, offset:(offset.to_i64()-86400)*1000 })
+        }
+    }
+    if changes.is_empty() { return .None }
+    .Some(move changes)
+}
+
+priv fn offset_at(changes: Vec<ZoneChange>, at: i64) -> i64 {
+    let offset = changes[0].offset
+    for change in changes {
+        if change.at.to_i64() > at { break }
+        offset = change.offset
+    }
+    offset
+}
+
+// Luxon's set() prefers the base date's offset in a repeated hour. In
+// a missing hour, shifting by the gap keeps the requested minute.
+priv fn instant(changes: Vec<ZoneChange>, civil: i64, guess: i64) -> i64 {
+    let first = offset_at(changes,civil - guess)
+    if first == guess { return civil - first }
+    let second = offset_at(changes,civil - first)
+    civil - std.num.min(first,second)
+}
+
+priv fn time_of(s: str) -> Option<u64> {
+    if s.len() != 5 || s.byte(2) != 58 || !s.is_char_boundary(3) { return .None }
+    let h = std.num.parse_u64(s[0..2]) ?? 24
+    let m = std.num.parse_u64(s[3..5]) ?? 60
+    if h >= 24 || m >= 60 { return .None }
+    .Some(h * 60 + m)
+}
+
+priv fn field(raw: str, low: u64, high: u64) -> Option<Vec<u64>> {
+    if raw.is_empty() || raw.len() > 160 { return .None }
+    let selected: Vec<u64> = []
+    for part in raw.split(",") {
+        let pairs = part.split("/")
+        if pairs.is_empty() || pairs.len() > 2 { return .None }
+        let step = if pairs.len() == 2 { std.num.parse_u64(pairs[1]) ?? 0 } else { 1 }
+        if step == 0 || step > high + 1 { return .None }
+        let range = pairs[0].split("-")
+        if range.is_empty() || range.len() > 2 { return .None }
+        let start = if pairs[0] == "*" { low } else { std.num.parse_u64(range[0]) ?? 99 }
+        let end = if range.len() == 2 { std.num.parse_u64(range[1]) ?? 99 } else if pairs[0] == "*" || pairs.len() == 2 { high } else { start }
+        if start < low || end > high || start > end { return .None }
+        for n in start..=end {
+            if (n - start) % step == 0 && !selected.contains(n) { selected.push(n) }
+        }
+    }
+    selected.sort()
+    .Some(selected)
+}
+
+priv fn aliases(raw: str, names: Vec<str>, start: u64) -> str {
+    let value = std.text.ascii_lower_str(raw)
+    for i in 0..names.len() { value = value.replace(names[i],"${i+start}") }
+    value
+}
+
+priv fn cron_next(expr: str, now: u64) -> Option<u64> {
+    let fields = expr.replace("\t"," ").split(" ").filter { x => !x.is_empty() }
+    if fields.len() != 5 && fields.len() != 6 { return .None }
+    let i = fields.len() - 5
+    let sec = field(if i == 1 { fields[0] } else { "0" },0,59)?
+    let min = field(fields[i],0,59)?
+    let hour = field(fields[i+1],0,23)?
+    let last = fields[i+2] == "L"
+    let day = field(if last { "*" } else { fields[i+2] },1,31)?
+    let month = field(aliases(fields[i+3],["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"],1),1,12)?
+    let weekday = field(aliases(fields[i+4],["sun","mon","tue","wed","thu","fri","sat"],0),0,7)?
+    for d in 0..2923 {
+        let base = (now / 86400000 + d) * 86400000
+        let date = std.time.format_rfc3339(std.time.Timestamp { ns: base.to_i64() * 1000000 })
+        if !month.contains(std.num.parse_u64(date[5..7]) ?? 0) { continue }
+        let wd = (base / 86400000 + 4) % 7
+        let a = if last {
+            let tomorrow = std.time.format_rfc3339(std.time.Timestamp { ns: (base + 86400000).to_i64() * 1000000 })
+            tomorrow[8..10] == "01"
+        } else { day.contains(std.num.parse_u64(date[8..10]) ?? 0) }
+        let b = weekday.contains(wd) || (wd == 0 && weekday.contains(7))
+        if fields[i+2] == "*" || fields[i+4] == "*" {
+            if !a || !b { continue }
+        } else if !a && !b { continue }
+        for h in hour {
+            for m in min {
+                let at = base + (h * 60 + m) * 60000
+                if at + 60000 <= now { continue }
+                for s in sec { if at + s * 1000 > now { return .Some(at + s * 1000) } }
+            }
+        }
+    }
+    .None
+}
+
+// Probing an existing slot must not apply the new-run slack a second time.
+pub fn next(schedule: std.json.Value, now: u64) -> Option<u64> {
+    occurrence(schedule,now,0)
+}
+
+pub fn planned(schedule: std.json.Value, now: u64) -> Option<u64> {
+    occurrence(schedule,now,5000)
+}
+
+// A refresh can retain a civil run inside the five-second slack window.
+// Never bring back a slot already claimed before the clock moved back.
+priv fn refresh_slot(schedule: std.json.Value, now: u64, claimed: u64) -> Option<u64> {
+    let slot = next(schedule,now)?
+    if slot == 0 || slot != claimed { return .Some(slot) }
+    planned(schedule,slot)
+}
+
+// A cron run shifted through the spring gap was calculated under the
+// previous offset. Searching again from the shifted minute skips it.
+priv fn slot_matches(schedule: std.json.Value, due: u64) -> bool {
+    if due == 0 { return false }
+    if next(schedule,due-1) == .Some(due) { return true }
+    if text(schedule,"kind") != "cron" || due > 8800000000000 { return false }
+    let changes = calendar_changes(text(schedule,"timezone"),due) ?? return false
+    let offset = offset_at(changes,due.to_i64())
+    let previous = offset_at(changes,due.to_i64()-86400000)
+    if previous >= offset || offset_at(changes,due.to_i64()-(offset-previous)) != previous { return false }
+    let wall = due.to_i64() + previous
+    wall > 0 && cron_next(text(schedule,"cron"),wall.to_u64()-1) == .Some(wall.to_u64())
+}
+
+priv fn occurrence(schedule: std.json.Value, now: u64, slack: u64) -> Option<u64> {
+    if now > 8800000000000 { return .None }
+    let zone = text(schedule,"timezone")
+    let kind = text(schedule,"kind")
+    let cutoff = (now + slack).to_i64()
+    if kind == "once" {
+        let date = text(schedule,"date")
+        let time = text(schedule,"time")
+        if date.len() != 10 || time_of(time).is_none() { return .None }
+        let stamp = std.time.parse_rfc3339("${date}T${time}:00Z") catch { std.Malformed { .. } => return .None }
+        let civil = stamp.ns / 1000000
+        let changes = calendar_changes(zone,std.num.max(civil,0).to_u64())?
+        let at = instant(changes,civil,offset_at(changes,civil - 86400000))
+        return .Some(if at > cutoff { at.to_u64() } else { 0 })
+    }
+    let changes = calendar_changes(zone,now)?
+    let offset = offset_at(changes,now.to_i64())
+    let local = now.to_i64() + offset
+    if kind == "cron" {
+        let civil = cron_next(text(schedule,"cron"),std.num.max(local,0).to_u64())?
+        let at = instant(changes,civil.to_i64(),offset)
+        if at <= now.to_i64() { return .None }
+        return .Some(at.to_u64())
+    }
+    if kind != "daily" && kind != "weekly" { return .None }
+    let times = rows(get(schedule,"times"))
+    let minutes: Vec<u64> = []
+    for t in times {
+        if time_of(t.as_str() ?? "") is .Some(m) { minutes.push(m) }
+    }
+    if minutes.is_empty() { minutes.push(time_of(text(schedule,"time"))?) }
+    minutes.sort()
+    let days = rows(get(schedule,"weekdays"))
+    if kind == "weekly" {
+        for wd in days { if (wd.as_u64() ?? 9) > 6 { return .None } }
+    }
+    for d in 0..15 {
+        let day = (local + 86400000) / 86400000 - 1 + d.to_i64()
+        if kind == "weekly" && !days.contains(.from_u64(((day+4)%7).to_u64())) { continue }
+        let base = instant(changes,local + d.to_i64() * 86400000,offset)
+        let guess = offset_at(changes,base)
+        for m in minutes {
+            let at = instant(changes,day * 86400000 + m.to_i64() * 60000,guess)
+            if at > cutoff { return .Some(at.to_u64()) }
+        }
+    }
+    .None
+}
+
+test "one-shot expiry and cron weekdays" {
+    let t = std.json.Value.parse(r#"{"kind":"once","date":"2026-01-01","time":"00:00","timezone":"UTC"}"#)?
+    assert((next(t,1) ?? 0) == 1767225600000)
+    assert((next(t,1767225600000) ?? 1) == 0)
+    assert((cron_next("*/15 * * * 1-5",1767225600000) ?? 0) == 1767226500000)
+}

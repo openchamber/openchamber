@@ -1,0 +1,5 @@
+core.linkPatch core_link_patch call
+core.extensionLinks core_extension_links call
+core.linkOwners core_link_owners call
+core.metadataMerge core_metadata_merge call
+core.metadataLegacy core_metadata_legacy call

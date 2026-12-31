@@ -1,0 +1,32 @@
+namespace core
+
+pub fn catalog_commit(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let matched = other_match(c, c.text(c.arg(0))?, r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")?
+    c.boolean(core.napi.js_truthy(c.env, matched)?)
+}
+
+pub fn catalog_install_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let scope = c.get(c.arg(0), "scope")?
+    let target = c.get(c.arg(0), "targetSource")?
+    let project = core.napi.js_is(c.env, scope, "project")?
+    if !project && !core.napi.js_is(c.env, scope, "user")? { return c.string("Invalid scope")? }
+    if core.napi.js_type(c.env, target)? != .Undefined && !core.napi.js_is(c.env, target, "opencode")?
+        && !core.napi.js_is(c.env, target, "agents")? { return c.string("Invalid target source")? }
+    if project && !core.napi.js_truthy(c.env, c.get(c.arg(0), "workingDirectory")?)? {
+        return c.string("Project installs require a directory parameter")?
+    }
+    c.null()
+}
+
+pub fn catalog_decision(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_is_true(c.env, c.arg(0))? { return c.string("new")? }
+    let explicit = c.arg(1)
+    if core.napi.js_truthy(c.env, explicit)? {
+        if core.napi.js_is(c.env, explicit, "overwrite")? || core.napi.js_is(c.env, explicit, "skip")? { return explicit }
+        return c.string("new")?
+    }
+    let policy = c.arg(2)
+    if core.napi.js_is(c.env, policy, "overwriteAll")? { return c.string("overwrite")? }
+    if core.napi.js_is(c.env, policy, "skipAll")? { return c.string("skip")? }
+    c.string("conflict")?
+}

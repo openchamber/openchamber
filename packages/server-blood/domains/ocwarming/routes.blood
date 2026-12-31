@@ -1,0 +1,162 @@
+namespace ocwarming
+
+@derive(std.Json)
+pub struct Session {
+    pub sessionId: str,
+    pub warmUntil: Option<f64>,
+}
+
+@derive(std.Json)
+pub struct Snapshot {
+    pub revision: u64,
+    pub enabled: bool,
+    pub minutes: u64,
+    pub sessions: Vec<Session>,
+}
+
+@derive(std.Json)
+pub struct Event {
+    pub r#type: str = "openchamber:session-warming",
+    pub properties: Snapshot,
+}
+
+pub enum Route { Mode, Duration, Session(str) }
+@derive(Copy)
+pub enum Global { Enabled(bool), Minutes(u64) }
+pub struct Response {
+    pub status: u64,
+    pub body: str,
+}
+
+priv fn field(value: std.json.Value, key: str) -> std.json.Value {
+    value.get(key) ?? .Null
+}
+
+priv fn text(value: std.json.Value, key: str) -> str {
+    let .Some(v) = value.get_view(key) else { return "" }
+    v.as_str() ?? ""
+}
+
+priv fn truthy(v: std.json.Value) -> bool {
+    !v.is_null() && v.as_bool() != .Some(false) && v.as_str() != .Some("") && v.as_f64() != .Some(0.0)
+}
+
+priv fn safe(c: u8) -> bool {
+    (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-' || c == '_'
+}
+
+priv fn valid(id: str) -> bool {
+    if id.len() < 4 || id.len() > 128 { return false }
+    for i in 0..id.len() {
+        if !safe(id.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn trim(value: str) -> str {
+    let start = value.len()
+    let end: u64 = 0
+    let offset: u64 = 0
+    for c in value.chars() {
+        let next = offset + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if c != 0xfeff && (c == 0x85 || !std.text.is_whitespace(c)) {
+            if start == value.len() { start = offset }
+            end = next
+        }
+        offset = next
+    }
+    if start >= end { return "" }
+    value[start..end].clone()
+}
+
+priv fn isolated(dir: str) -> bool {
+    let path = std.path.normalize(trim(dir).replace("\\", "/"))
+    path == "/spaces" || path.starts_with("/spaces/")
+}
+
+priv fn step(value: std.json.Value) -> Option<u64> {
+    let n = value.as_f64()?
+    if n == 30.0 || n == 60.0 || n == 120.0 || n == 180.0 { return .Some(n.to_u64()) }
+    .None
+}
+
+priv fn error(status: u64, message: str) -> Response {
+    Response { status, body: "{\"error\":${std.json.encode(message)}}" }
+}
+
+priv fn save_error(message: std.json.Value, fallback: str) -> Response {
+    if !truthy(message) { return error(500, fallback) }
+    Response { status: 500, body: "{\"error\":${std.json.encode(message)}}" }
+}
+
+/// Returns the updated user config. The owner chooses and writes its JSON target.
+pub fn Global.apply(change: Global, config: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = config else { return config.clone() }
+    let old = field(config, "warming")
+    let replacement: Option<std.json.Value> = match change {
+        .Enabled(false) => .None,
+        .Enabled(true) => {
+            if old.is_object() || old.is_array() { return config.clone() }
+            .Some(.Bool(true))
+        },
+        .Minutes(n) => {
+            if !truthy(old) { return config.clone() }
+            let tuned = std.json.object()
+            if old is .Object { keys: names, values: items } {
+                for i in 0..names.len() {
+                    if names.get(i) != "duration" { tuned.push(names.get(i), items.get(i)) }
+                }
+            }
+            if n != 30 { tuned.push("duration", .Str("$n minutes")) }
+            let next = tuned.finish()
+            if next.len() == 0 { .Some(.Bool(true)) } else { .Some(next) }
+        },
+    }
+    let out = std.json.object()
+    for i in 0..keys.len() {
+        if keys.get(i) != "warming" { out.push(keys.get(i), values.get(i)) }
+    }
+    if replacement is .Some(v) { out.push("warming", v) }
+    out.finish()
+}
+
+/// Return None from save only after a successful global write or a no-op.
+pub fn Runtime.put(mut r: Runtime, route: Route, body: std.json.Value, now: u64, save: Global -> Option<std.json.Value>) -> Response {
+    if r.stopped { return error(503, "Session warming stopped") }
+    match route {
+        .Mode => {
+            let mode = text(body, "mode")
+            if mode != "all" && mode != "off" && mode != "session" {
+                return error(400, "mode must be 'off', 'all' or 'session'")
+            }
+            if save(.Enabled(mode == "all")) is .Some(msg) { return save_error(msg, "Failed to save session warming") }
+            if r.enabled != (mode == "session") {
+                r.enabled = mode == "session"
+                r.sessions = Map.new()
+                r.activity = Map.new()
+                commit(mut r)
+            }
+        },
+        .Duration => {
+            let scope = text(body, "scope")
+            let invalid = "scope must be 'all' or 'session' and minutes one of 30, 60, 120, 180"
+            let .Some(n) = step(field(body, "minutes")) else { return error(400, invalid) }
+            if scope == "session" {
+                resize(mut r, n, now)
+            } else if scope == "all" {
+                if save(.Minutes(n)) is .Some(msg) { return save_error(msg, "Failed to save the warm duration") }
+            } else { return error(400, invalid) }
+        },
+        .Session(id) => {
+            let dir = trim(text(body, "directory"))
+            let warm = field(body, "warm").as_bool()
+            if !valid(id) || dir.is_empty() || warm.is_none() {
+                return error(400, "a session id, directory and warm are required")
+            }
+            if isolated(dir) { return error(400, "sessions in an isolated space cannot be kept warm") }
+            if !r.enabled { return error(409, "per-session warming is off") }
+            if warm == .Some(true) { select(mut r, id, dir, now) } else { forget(mut r, id) }
+        },
+    }
+    Response { status: 200, body: std.json.encode(r.snapshot()) }
+}

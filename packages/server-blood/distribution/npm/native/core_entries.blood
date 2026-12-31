@@ -1,0 +1,269 @@
+namespace core
+
+pub fn core_entry_fields(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let fields = c.object()?
+    let exclude = core.napi.js_is_true(c.env, c.arg(2))?
+    for key in folder_keys(c, c.arg(0))? {
+        if lead_contains(c, c.arg(1), key)? == exclude { continue }
+        let name = c.text(key)?
+        c.set(fields, name, c.get(c.arg(0), name)?)?
+    }
+    fields
+}
+
+priv fn entry_text(c: Call, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.get(c.arg(2), key)?
+}
+
+priv fn entry_enabled(c: Call, flag: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_truthy(c.env, c.get(c.arg(0), flag)?)?
+}
+
+priv fn entry_build(c: Call, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = c.get(c.arg(1), key)?
+    let name = c.get(entry, "name")?
+    let card = c.call(entry_text(c, "cardTool")?, c.undefined(), [name, c.get(entry, "codeMode")?])?
+    let definitions = c.get(entry, "definitions")?
+    let schema = if activity_size(c, definitions)? == 1 {
+        c.call(entry_text(c, "singleActionSchema")?, c.undefined(), [core.napi.js_at(c.env, definitions, 0)?])?
+    } else {
+        c.call(entry_text(c, "multiActionSchema")?, c.undefined(), [definitions])?
+    }
+    let render = key == "render"
+    let control = key == "control"
+    let report = key == "report"
+    let answers = render || key == "secret"
+    let shared = render && entry_enabled(c, "includeShare")?
+    let fields = c.get(entry, "fields")?
+    let description = c.get(entry, "description")?
+    if shared {
+        fields = delta_copy(c, fields)?
+        c.set(fields, "share", entry_text(c, "share")?)?
+        description = c.method(description, "concat", [entry_text(c, "shareSentence")?])?
+    }
+    let bools = Vec.new<u64>()
+    for field in folder_keys(c, fields)? {
+        if core.napi.js_is(c.env, c.get(c.get(fields, c.text(field)?)?, "type")?, "boolean")? { bools.push(field) }
+    }
+    if input_has(c, fields, "ownWork")? {
+        for field in ["lastAssistant", "answerNow", "last", "own"] { bools.push(c.string(field)?) }
+    }
+    let empty = c.string("")?
+    let normalize = if bools.len() > 0 { entry_booleans(c, folder_json(c, core.napi.js_list(c.env, bools)?)?)? } else { empty }
+    let revive = if input_has(c, fields, "dependsOn")? { c.string(entry_depends())? } else { empty }
+    let share = c.call(entry_text(c, "shareFoldBlock")?, c.undefined(), [if shared { entry_text(c, "shareFields")? } else { c.null() }])?
+    let permission = if key == "secret" { entry_permission(c, fields)? } else { empty }
+    let claim = control || report
+    let version = entry_text(c, "version")?
+    let text = Vec.new<u64>()
+    text.push(c.string(r#"    tools.add({
+      name: "#)?)
+    text.push(folder_json(c, name)?)
+    text.push(c.string(r#",
+      description: "#)?)
+    text.push(folder_json(c, description)?)
+    text.push(c.string(r#",
+      options: { codemode: "#)?)
+    text.push(c.get(card, "mode")?)
+    text.push(c.string(r#" },
+      input: {
+        type: "object",
+        properties: {
+          action: "#)?)
+    text.push(folder_json(c, c.get(schema, "property")?)?)
+    text.push(c.string(r#",
+          parameters: { type: "object", properties: "#)?)
+    text.push(folder_json(c, fields)?)
+    text.push(c.string(r#", additionalProperties: true, description: "Inputs for the action; use an empty object when none are needed" },
+        },
+        required: "#)?)
+    text.push(folder_json(c, c.get(schema, "required")?)?)
+    text.push(c.string(r#",
+        // Models routinely put the inputs next to the action; the schema has to
+        // let that reach execute() instead of rejecting the call.
+        additionalProperties: true,
+      },
+      async execute(input, context) {
+        "#)?)
+    text.push(c.get(card, "guard")?)
+    text.push(c.string(r#"
+        // Models routinely put the inputs next to the action instead of inside
+        // the parameters object, and dropping them there produced a
+        // "url is required" error for a call that plainly carried a url. Both
+        // shapes are accepted; an explicit parameters object wins on a conflict.
+        const { action: requestedAction, parameters, ...flattened } = input ?? {}
+        const args = { ...flattened, ...(parameters ?? {}), action: typeof requestedAction === "string" ? requestedAction.trim() : requestedAction }
+        // Revive JSON-stringified links only; prompts and titles stay text.
+        if (typeof args.link === 'string') {
+          try {
+            const revived = JSON.parse(args.link)
+            if (revived !== null && typeof revived === 'object' && !Array.isArray(revived)) args.link = revived
+          } catch {}
+        }
+"#)?)
+    text.push(revive)
+    text.push(c.get(schema, "normalize")?)
+    text.push(share)
+    text.push(normalize)
+    text.push(c.string(r#"        const actionTitles = "#)?)
+    text.push(folder_json(c, entry_text(c, "titles")?)?)
+    text.push(c.string(r#"
+        const title = Object.hasOwn(actionTitles, args.action) ? actionTitles[args.action] : args.action
+        const progress = (extra) => context.progress({
+          "#)?)
+    text.push(name)
+    text.push(c.string(r#": {
+            schemaVersion: "#)?)
+    text.push(version)
+    text.push(c.string(r#",
+            action: args.action,
+            description: title,
+            ...extra,
+          },
+        })
+        await progress()
+        const connection = resolveConnection()
+        const endpoint = connection?.url
+        const token = connection?.token
+        // No output schema is declared, so a result must never carry an output
+        // field: OpenCode rejects that with "Tool result declared output
+        // without an output schema". The envelope travels as text content.
+"#)?)
+    text.push(entry_text(c, "refusal")?)
+    text.push(c.string(r#"        const failure = (payload) => "#)?)
+    text.push(c.string("refusedInScript(payload) ?? ")?)
+    text.push(c.string(r#"({
+          content: JSON.stringify(payload),
+          metadata: { openchamber: { schemaVersion: "#)?)
+    text.push(version)
+    text.push(c.string(r#", action: args.action, description: title, ok: false } },
+        })
+        const badParameters = parameters != null && (typeof parameters !== "object" || Array.isArray(parameters))
+        const conflictingAction = parameters && Object.hasOwn(parameters, "action") && parameters.action !== requestedAction && parameters.action !== args.action
+        if (badParameters || conflictingAction) {
+          return failure({ schemaVersion: "#)?)
+    text.push(version)
+    text.push(c.string(r#", ok: false, action: typeof args.action === "string" ? args.action : "unknown", error: {
+            message: badParameters ? "parameters must be an object." : "parameters.action conflicts with action. Put action beside parameters once.",
+            kind: "usage",
+          } })
+        }
+        if (!endpoint || !token) {
+          return failure({ schemaVersion: "#)?)
+    text.push(version)
+    text.push(c.string(r#", ok: false, action: args.action, error: { message: "OpenChamber managed tool connection is unavailable" } })
+        }
+"#)?)
+    text.push(permission)
+    text.push(if answers { c.get(entry, "wait")? } else { empty })
+    text.push(c.string(r#"
+        try {"#)?)
+    text.push(if claim { entry_text(c, "claim")? } else { empty })
+    text.push(c.string(r#"
+          const response = await "#)?)
+    text.push(c.string(if report { "fetchWhenServerAnswers" } else { "fetch" })?)
+    text.push(c.string(r#"(endpoint, {
+            method: "POST",
+            headers: {
+              authorization: "Bearer " + token,
+              "content-type": "application/json",
+            },
+            // OpenCode 2 no longer hands a tool its session directory, so the
+            // session id goes over instead and OpenChamber resolves the
+            // directory on its own side. The signal fires when the session is
+            // aborted, so the OpenChamber side stops the action too.
+            body: JSON.stringify({ input: args, sessionID: context.sessionID, messageID: context.messageID, callID: context.id, "#)?)
+    text.push(if claim { c.string("poolFence, ")? } else { empty })
+    text.push(c.string(r#"tool: "#)?)
+    text.push(folder_json(c, name)?)
+    text.push(c.string(r#" }),
+            signal: "#)?)
+    text.push(c.string(if answers { "waitSignal" } else { "context.signal" })?)
+    text.push(c.string(r#","#)?)
+    text.push(if answers { entry_text(c, "FETCH_TIMEOUT")? } else { empty })
+    text.push(c.string(r#"
+          })"#)?)
+    text.push(if render { entry_text(c, "accepted")? } else { empty })
+    text.push(c.string(r#"
+          const content = (await response.text()).trim()
+          let result = null
+          try { result = JSON.parse(content) } catch {}
+          const valid = result?.schemaVersion === "#)?)
+    text.push(version)
+    text.push(c.string(r#" && typeof result?.ok === "boolean" && typeof result?.action === "string"
+          await progress({ ok: valid && result.ok === true"#)?)
+    text.push(if render { c.string(", ...accepted")? } else { empty })
+    text.push(c.string(r#" })
+          "#)?)
+    text.push(c.string("if (valid) refusedInScript(result)\n          ")?)
+    text.push(c.string(r#"if (valid) return { content, metadata: { openchamber: { schemaVersion: "#)?)
+    text.push(version)
+    text.push(c.string(r#", action: args.action, description: title, ok: result.ok === true"#)?)
+    text.push(if answers { entry_text(c, "METADATA")? } else { empty })
+    text.push(c.get(card, "result")?)
+    text.push(c.string(r#" } } }
+          return failure({ schemaVersion: "#)?)
+    text.push(version)
+    text.push(c.string(r#", ok: false, action: args.action, error: { message: response.status === 401 ? "OpenChamber did not accept this tool's credentials. Try again; if it repeats, tell the user that restarting OpenChamber usually fixes it." : "OpenChamber returned an invalid response", kind: "runtime", status: response.status } })
+        } catch (error) {
+          // A stopped call stays a stopped call. Since OpenCode 2.3.0 a tool
+          // that reads context.signal stops cooperatively, and what it returns
+          // is recorded as the call's result: an ok:false envelope here would
+          // read as an ordinary completed call, and the chat would drop the
+          // page or secret card the user stopped.
+          if (context.signal?.aborted || error?.refusedInScript) throw error"#)?)
+    text.push(if answers { c.get(entry, "cancel")? } else { empty })
+    text.push(c.string(r#"
+          return failure({ schemaVersion: "#)?)
+    text.push(version)
+    text.push(c.string(r#", ok: false, action: args.action, error: { message: error instanceof Error ? error.message : String(error), kind: "runtime" } })
+        }"#)?)
+    text.push(if answers { entry_text(c, "WAIT_RELEASE")? } else { empty })
+    text.push(c.string(r#"
+      },
+    })
+"#)?)
+    c.method(core.napi.js_list(c.env, text)?, "join", [empty])?
+}
+
+pub fn core_tool_entries(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    for field in folder_keys(c, c.arg(1))? {
+        let key = c.text(field)?
+        if key == "report" || key == "answer" { continue }
+        let flag = c.text(c.get(c.get(c.arg(1), key)?, "flag")?)?
+        let value = c.string("")?
+        if entry_enabled(c, flag)? {
+            value = entry_build(c, key)?
+            if key == "control" {
+                value = c.method(value, "concat", [entry_build(c, "report")?])?
+            } else if key == "workflow" {
+                value = c.method(value, "concat", [entry_build(c, "answer")?])?
+            }
+        }
+        c.set(out, key, value)?
+    }
+    out
+}
+
+priv fn entry_booleans(c: Call, names: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.string(r#"        // A harness can stringify a boolean on the way here, and every
+        // downstream === true would read "true" as false. Exactly the two
+        // spellings are normalized, for the fields this tool declares boolean;
+        // every other value keeps its identity for the server's strict check.
+        for (const field of "#)?, "concat", [names, c.string(r#") {
+          if (args[field] === "true") args[field] = true
+          else if (args[field] === "false") args[field] = false
+        }
+"#)?])?
+}
+
+priv fn entry_depends() -> str {
+    r#"        if (typeof args.dependsOn === "string") {
+          try {
+            const revived = JSON.parse(args.dependsOn)
+            if (Array.isArray(revived)) args.dependsOn = revived
+          } catch {}
+        }
+"#
+}

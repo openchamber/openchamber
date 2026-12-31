@@ -95,7 +95,7 @@ const show = async (): Promise<void> => {
     import('./ReferenceBrowser'),
     import('@/lib/i18n'),
     import('@/contexts/runtimeAPIContext'),
-    import('../../../../web/src/api/index'),
+    import('../../../browser/src/api/index'),
     import('@/lib/source-control/providers/registry'),
     import('@/lib/source-control/providers/descriptor.fixture'),
   ]);
@@ -167,15 +167,11 @@ describe('the labels a list read carries', () => {
     // One read, already narrowed: the remembered filter never trails an unfiltered read.
     expect(reads).toEqual([['bug', 'reload-only']]);
     expect(filterTrigger()?.getAttribute('aria-label')).toBe('Filter: bug, reload-only');
-    await openMenu();
-    await closeMenu();
   });
 
   test('a second tick sends both labels, which the host ands', async () => {
     await show();
     await openMenu();
-    // The selection is remembered for the app run: start from none.
-    if (filterTrigger()?.getAttribute('aria-label')?.includes(':')) await click(labelChoice('Clear'));
     reads = [];
     await click(labelChoice('bug'));
     await click(labelChoice('docs'));

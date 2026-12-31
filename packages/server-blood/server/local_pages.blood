@@ -1,0 +1,139 @@
+namespace server
+
+priv fn page_set(doc: std.json.Value, key: str, move value: std.json.Value) -> std.json.Value {
+    service_replace(doc,key,.Some(move value))
+}
+
+priv fn page_save(config: Access, dir: std.os.DirFd, mut group: std.json.Value, index: u64, row: std.json.Value, mut event: str)
+    -> bool needs { std.sys.Fs, std.os.Libc } {
+    let rows = queue_value(group,"recipients")
+    let list: Vec<std.json.Value> = []
+    for i in 0..rows.len() {
+        let .Some(old) = rows.at_view(i) else { return false }
+        list.push(if i == index { row.clone() } else { old.to_owned() })
+    }
+    let next = page_set(group,"recipients",queue_list(list))
+    let id = field_text(group,"id")
+    if !checkpoint(dir,config,"$id.json",group.encode(),next.encode()) { return false }
+    group = move next
+    event = page_changed(group,false)
+    true
+}
+
+priv fn page_pick(mut out: std.json.ObjectBuilder, row: std.json.Value, names: str) {
+    for key in names.split(" ") { out.push(key, queue_value(row,key)) }
+}
+
+priv fn page_id(prefix: str, a: str, b: str) -> str {
+    let digest = std.enc.hex_32(std.crypto.sha256("$a\0$b"))
+    "$prefix${digest[0..32]}"
+}
+
+priv fn page_token(value: str, size: u64) -> bool {
+    if value.len() != size { return false }
+    for c in value.chars() {
+        if !(c >= 65 && c <= 90) && !(c >= 97 && c <= 122) && !(c >= 48 && c <= 57) && c != 45 && c != 95 { return false }
+    }
+    true
+}
+
+priv fn page_answer(answer: std.json.Value, brief: bool) -> std.json.Value {
+    if !answer.is_object() { return .Null }
+    let result = std.json.object()
+    page_pick(mut result,answer,"summary submittedAt")
+    if !brief { result.push("data",queue_value(answer,"data")) }
+    result.finish()
+}
+
+priv fn page_waiting(group: std.json.Value, row: std.json.Value, deadline: u64, now: u64) -> bool {
+    if queue_flag(row,"dismissed") { return false }
+    let status = field_text(row,"status")
+    if !queue_flag(group,"expectAnswer") { return status == "confirm" || status == "no-account" }
+    "draft preparing confirm no-account open locked failed".split(" ").contains(status) ||
+        (status == "expired" && (deadline > now || now - deadline < 604800000))
+}
+
+priv struct PageEntry {
+    stamp: u64,
+    view_data: std.json.Value,
+}
+
+priv fn page_changed(row: std.json.Value, received: bool) -> str {
+    let event = std.json.object()
+    let props = std.json.object()
+    if received { props.push("receivedId",queue_value(row,"id")) }
+    else { page_pick(mut props,row,"sessionId callId") }
+    event.push("type",.Str(if received { "openchamber:received-page" } else { "openchamber:share-page" }))
+    event.push("properties",props.finish())
+    "${event.finish().encode()}\n"
+}
+
+priv fn page_register(input: std.json.Value, dir: std.os.DirFd, config: Access, now: u64, mut event: str, bases: Vec<str>) -> http.Response
+    needs { std.os.Libc, std.sys.Fs } {
+    let bad = json(400,r#"{"error":"This is not a share link","code":"invalid_link"}"#)
+    let url = field_text(input,"url").trim()
+    let parts = url.split("/p/")
+    if parts.len() != 2 || !url.starts_with("https://") || url.contains("?") || url.contains("@") { return bad }
+    let base = parts[0]
+    let link = parts[1].split("#")
+    if link.len() != 2 || !page_token(link[0],22) || !page_token(link[1],43) { return bad }
+    if !bases.contains(base.clone()) {
+        return json(400,r#"{"error":"Links from this address are not opened here","code":"link_not_allowed"}"#)
+    }
+    let id = page_id("rp_",base,link[0])
+    let raw = result_raw(dir,"$id.json") ?? return page_bad_store()
+    let row = std.json.Value.Null
+    if raw.is_empty() {
+        let count: u64 = 0
+        let files = dir.list_dir() ?? return page_bad_store()
+        for entry in files {
+            if entry.name.starts_with("rp_") && entry.name.ends_with(".json") { count += 1 }
+        }
+        if count >= 100 { return page_bad_store() }
+        let draft = std.json.object()
+        draft.push("version",std.json.Value.from_u64(1))
+        draft.push("id",.Str(id.clone()))
+        draft.push("base",.Str(base.clone()))
+        draft.push("shareId",.Str(link[0].clone()))
+        draft.push("host",.Str(base[8..base.len()].clone().split("/")[0].clone()))
+        draft.push("createdAt",std.json.Value.from_u64(now))
+        draft.push("status",.Str("open"))
+        draft.push("wantsAnswer",.Bool(false))
+        for key in "secrets kind expiresAt attemptsLeft title source answer".split(" ") { draft.push(key,.Null) }
+        row = draft.finish()
+    } else { row = page_record(raw,id,true) ?? return page_bad_store() }
+    if queue_value(row,"secrets").is_null() { row = service_replace(row,"linkKey",.Some(.Str(link[1].clone()))) }
+    row = service_replace(row,"updatedAt",.Some(std.json.Value.from_u64(now)))
+    if !checkpoint(dir,config,"$id.json",raw,row.encode()) { return page_bad_store() }
+    event = page_changed(row,true)
+    json(200,inbox_view(row,false,now).encode())
+}
+
+priv fn page_cancel(group: std.json.Value, recipient: str, dismiss: bool) -> Result<std.json.Value,http.Response> {
+    let recipients = queue_value(group,"recipients")
+    let updated: Vec<std.json.Value> = []
+    let found = false
+    for i in 0..recipients.len() {
+        let .Some(row) = recipients.at_view(i) else { return .Err(page_bad_store()) }
+        if field_text(row,"recipientId") != recipient { updated.push(row.to_owned()); continue }
+        if found { return .Err(page_bad_store()) }
+        found = true
+        let status = field_text(row,"status")
+        if dismiss {
+            if status != "expired" { return .Err(problem(409,"Only an expired link can leave the waiting list")) }
+            updated.push(service_replace(row,"dismissed",.Some(.Bool(true))))
+        } else if status == "cancelled" { updated.push(row.to_owned()) }
+        else {
+            if status == "answered" { return .Err(problem(409,"They already answered")) }
+            if status == "expired" { return .Err(problem(409,"The link already expired")) }
+            // Never claim a live relay link has been withdrawn on a local write.
+            if (!queue_value(row,"shareId").is_null() || !queue_value(row,"url").is_null()) &&
+                !queue_flag(row,"relayClosed") { return .Err(page_remote()) }
+            let next = service_replace(row,"status",.Some(.Str("cancelled")))
+            next = service_replace(next,"relayClosed",.Some(.Bool(true)))
+            updated.push(service_replace(next,"error",.Some(.Null)))
+        }
+    }
+    if !found { return .Err(problem(404,"No such recipient")) }
+    .Ok(service_replace(group,"recipients",.Some(queue_list(updated))))
+}

@@ -1,0 +1,348 @@
+namespace ocwait
+
+priv const WEEK:u64 = 604800000
+
+priv const ALARM_EXAMPLES:str = "{session:\"ses_…\"}, {all:[\"ses_…\",\"squad_…/key\"]}, {any:[\"ses_…\",\"ses_…\"]}, {task:\"squad_…/key\"}, {squad:\"squad_…\",afterMinutes:60,endedBelow:10}, {silentMinutes:30}, {waitingMinutes:60}, {at:\"ISO date and time with offset\"}"
+
+// An alarm without a note says what it watches.
+priv fn alarm_note(list:Vec<std.json.Value>) -> str {
+    let lines:Vec<str> = []
+    for c in list {
+        let names = std.text.join(std.json.decode<Vec<str>>(field(c,if c.get_view("all").is_some() { "all" } else { "any" }).encode()) ?? [],", ")
+        lines.push(if c.get_view("session").is_some() { "Session ${text(c,"session")} finished" }
+            else if c.get_view("task").is_some() { "Task ${text(c,"task")} finished" }
+            else if c.get_view("at").is_some() { "Alarm at ${text(c,"at")}" }
+            else if c.get_view("all").is_some() { "All finished: $names" }
+            else if c.get_view("any").is_some() { "One finished: $names" }
+            else if num(c,"silentMinutes") is .Some(n) { "Silent for $n minutes" }
+            else if num(c,"waitingMinutes") is .Some(n) { "Waiting for $n minutes" }
+            else { "Check progress: ${c.encode()}" })
+    }
+    std.text.join(lines," or ")
+}
+
+priv fn alarm_label(w:Wait) -> str {
+    let words:Vec<str> = []
+    for word in w.note.replace("\r"," ").replace("\n"," ").replace("\t"," ").split(" ") {
+        if !word.is_empty() { words.push(word.clone()) }
+    }
+    clip(std.text.join(words," "),80,false)
+}
+
+priv fn alarm_time(c:std.json.Value) -> Option<u64> {
+    let stamp = field(c,"at").as_str()?
+    let time = std.time.parse_rfc3339(stamp) ?? return .None
+    if time.ns < 0 { return .None }
+    .Some((time.ns / 1000000).to_u64())
+}
+
+priv fn alarm_task(id:str) -> bool {
+    let slash = id.find("/") ?? return false
+    if units(id) > 300 || slash+1 == id.len() || !valid_id(id[0..slash]) ||
+        !(id.starts_with("squad_") && slash > 6 || id.starts_with("pool_") && slash > 5) { return false }
+    for ch in id.chars() {
+        if ch <= 32 || ch == 160 || ch == 5760 || ch >= 8192 && ch <= 8202 ||
+            ch == 8232 || ch == 8233 || ch == 8239 || ch == 8287 || ch == 12288 || ch == 65279 { return false }
+    }
+    true
+}
+
+priv fn shown_task(id:str) -> str {
+    if id.starts_with("pool_") && id.contains("/") { "squad_${id[5..id.len()]}" } else { id.clone() }
+}
+
+pub struct AlarmReads {
+    pub team:bool = false,
+    pub workers:bool = false,
+    pub pools:Vec<str> = [],
+    pub pace:bool = false,
+}
+
+priv fn alarm_reads(list:Vec<std.json.Value>,saved:Map<str,str>) -> AlarmReads {
+    let reads = AlarmReads {}
+    for c in list {
+        if c.get_view("at").is_some() { continue }
+        let ids:Vec<str> = []
+        if c.get_view("squad").is_some() { reads.pace = true; ids.push(text(c,"squad")) }
+        else if c.get_view("task").is_some() { ids.push(text(c,"task")) }
+        else if c.get_view("all").is_some() {
+            let all = std.json.decode<Vec<str>>(field(c,"all").encode()) ?? []
+            for id in all {
+                if saved.contains("${4000/all.len()}:$id") { continue }
+                if id.contains("/") { ids.push(id.clone()) } else { reads.team = true }
+            }
+        } else {
+            reads.team = true
+            if c.get_view("silentMinutes").is_some() || c.get_view("waitingMinutes").is_some() { reads.workers = true }
+        }
+        for id in ids {
+            let name = id.split("/")[0].clone()
+            let pool = if name.starts_with("squad_") { "pool_${name[6..name.len()]}" } else { name.clone() }
+            if !reads.pools.contains(pool) { reads.pools.push(pool.clone()) }
+        }
+    }
+    move reads
+}
+
+pub fn alarm_start_reads(input:std.json.Value) -> AlarmReads {
+    let list = alarm_conditions(field(args(input),"when")) ?? return AlarmReads {}
+    let reads = alarm_reads(list,Map.new())
+    reads.workers = false
+    reads.pace = false
+    move reads
+}
+
+pub fn Journal.alarm_reads(j:Journal,token:str) -> AlarmReads {
+    for w in j.entries {
+        if w.token == token && w.source == "alarm" {
+            let list = alarm_conditions(.Str(w.conditions.clone())) ?? return AlarmReads {}
+            return alarm_reads(list,std.json.decode(w.answers) ?? Map.new())
+        }
+    }
+    AlarmReads {}
+}
+
+priv fn alarm_conditions(raw:std.json.Value) -> Option<Vec<std.json.Value>> {
+    let value = if raw is .Str(s) { std.json.Value.parse(s) ?? return .None } else { raw.clone() }
+    let list:Vec<std.json.Value> = if value.is_array() { std.json.decode(value.encode()) ?? return .None } else { [value] }
+    if list.is_empty() || list.len() > 32 { return .None }
+    for c in mut list {
+        if shape(c,["at"],[]) { let _ = alarm_time(c)?; continue }
+        if shape(c,["session"],[]) && valid_id(text(c,"session")) { continue }
+        if shape(c,["task"],[]) {
+            if !alarm_task(field(c,"task").as_str()?) { return .None }
+            continue
+        }
+        if shape(c,["squad","afterMinutes","endedBelow"],[]) {
+            let id = field(c,"squad").as_str()?
+            let minutes = num(c,"afterMinutes")?
+            let target = num(c,"endedBelow")?
+            if !id.starts_with("squad_") || id.len() <= 6 || !valid_id(id) ||
+                minutes == 0 || minutes > 10080 || target == 0 || target > 200 { return .None }
+            continue
+        }
+        if shape(c,["all"],[]) || shape(c,["any"],[]) {
+            let key = if c.get_view("all").is_some() { "all" } else { "any" }
+            let ids = std.json.decode<Vec<str>>(field(c,key).encode()) ?? return .None
+            if ids.is_empty() || ids.len() > 200 || key == "any" && ids.len() > 100 { return .None }
+            let unique:Vec<str> = []
+            for id in ids {
+                if !(valid_id(id) && id.len() >= 4 || key == "all" && alarm_task(id)) { return .None }
+                if !unique.contains(id) { unique.push(id.clone()) }
+            }
+            let out = std.json.object()
+            out.push(key,std.json.Value.parse(std.json.encode(unique)) ?? return .None)
+            c = out.finish()
+            continue
+        }
+        let duration = if c.get_view("silentMinutes").is_some() { "silentMinutes" } else { "waitingMinutes" }
+        if !shape(c,[duration.clone()],["sessionId"]) || (c.get_view("sessionId").is_some() && !valid_id(text(c,"sessionId"))) { return .None }
+        let n = num(c,duration)?
+        if n == 0 || n > 10080 { return .None }
+    }
+    .Some(move list)
+}
+
+priv fn valid_alarm(w:Wait) -> bool {
+    if w.note.trim().is_empty() || units(w.note) > 1000 || !w.events.is_empty() ||
+        (w.summary.is_empty() && (w.ended || !w.message.is_empty())) || w.due > w.started + WEEK { return false }
+    let conditions = alarm_conditions(.Str(w.conditions.clone())) ?? return false
+    for c in conditions {
+        if alarm_time(c) is .Some(at) && (at <= w.started || at > w.started + WEEK) { return false }
+    }
+    w.answers.is_empty() || (try std.json.decode<Map<str,str>>(w.answers)).is_ok()
+}
+
+priv fn next_alarm(c:std.json.Value,start:u64,now:u64) -> u64 {
+    if alarm_time(c) is .Some(at) { return at }
+    let deadline = start + (num(c,"afterMinutes") ?? 0)*60000
+    if deadline > now { deadline } else { now+60000 }
+}
+
+priv fn start_alarm(mut j:Journal,mut w:Wait,a:std.json.Value,squads:Vec<AlarmMember>) -> ocdispatch.Reply {
+    let invalid = error(400,"An alarm takes note (1 to 1000 characters) and when (one condition or an array of up to 32): $ALARM_EXAMPLES")
+    if !shape(a,["when"],["note"]) { return invalid }
+    let list = alarm_conditions(field(a,"when")) ?? return invalid
+    w.note = if a.get_view("note").is_some() { text(a,"note") } else { clip(alarm_note(list),1000,false) }
+    if w.note.is_empty() || units(w.note) > 1000 { return invalid }
+    w.conditions = std.json.encode(list)
+    w.due = w.started + WEEK
+    let owned:Set<str> = Set.new()
+    for m in squads { let _ = owned.insert(m.id.clone()) }
+    for c in list {
+        let tasks = std.json.decode<Vec<str>>(field(c,"all").encode()) ?? []
+        if c.get_view("task").is_some() { tasks.push(text(c,"task")) }
+        for id in tasks {
+            if id.contains("/") && !owned.contains(shown_task(id)) {
+                return error(400,"Use squad_…/key for an existing task in a squad you own. Coordinators wait with report state waiting.")
+            }
+        }
+        if c.get_view("squad").is_some() && !owned.contains(text(c,"squad")) {
+            return error(400,"Unknown squad. Use a squad id like squad_abc from squad.list, without a task key or batch number.")
+        }
+        if alarm_time(c) is .Some(at) {
+            if at <= w.started || at > w.started + WEEK { return error(400,"at must be a future ISO date and time with a time zone within 7 days") }
+        }
+        w.due = std.num.min(w.due,next_alarm(c,w.started,w.started))
+    }
+    j.entries.push(w.clone())
+    j.revision += 1
+    ok("{\"waiting\":${view_wait(w,false)},\"next\":\"The first matching condition wakes you once with your note. End your turn when you have nothing else to do.\"}")
+}
+
+priv fn alarm_escape(s:str) -> str {
+    s.trim().replace("&","&amp;").replace("<","&lt;").replace(">","&gt;")
+}
+
+pub struct AlarmPace {
+    pub total:u64 = 0,
+    pub ended:u64 = 0,
+    pub working:u64 = 0,
+    pub stuck:u64 = 0,
+    pub waiting:u64 = 0,
+}
+
+pub fn AlarmPace.add(mut p:AlarmPace,state:str,stuck:bool) {
+    p.total += 1
+    if state == "submitted" || state == "landed" || state == "stopped" || state == "dropped" { p.ended += 1 }
+    if state == "working" && !stuck { p.working += 1 }
+    if stuck || state == "stopped" { p.stuck += 1 }
+    if state == "needs decision" { p.waiting += 1 }
+}
+
+pub struct AlarmMember {
+    pub pace:Option<AlarmPace> = .None,
+    pub ending:str = "",
+    pub id:str,
+    pub session:str,
+    pub state:str,
+    pub summary:str = "",
+    pub progress:u64 = 0,
+    pub since:u64 = 0,
+    pub reason:str = "",
+}
+
+priv fn alarm_match(c:std.json.Value,now:u64,members:Vec<AlarmMember>,mut answers:Map<str,str>) -> str {
+    if alarm_time(c) is .Some(at) {
+        return if at <= now { "Time reached: ${text(c,"at")}." } else { "" }
+    }
+    if c.get_view("task").is_some() {
+        let task = text(c,"task")
+        let slash = task.find("/") ?? return ""
+        let id = task[0..slash].clone()
+        let key = task[slash+1..task.len()].clone()
+        for m in members {
+            if m.id == shown_task(task) && !m.ending.is_empty() {
+                return "$task finished. Full answer: squad.result {\"squadId\":${q(id)},\"squad\":{\"key\":${q(key)}}}\n${clip(m.ending,4000,true)}"
+            }
+        }
+        return ""
+    }
+    let waiting = num(c,"waitingMinutes")
+    let duration = waiting ?? num(c,"silentMinutes") ?? 0
+    if duration > 0 {
+        let session = text(c,"sessionId")
+        for m in members {
+            if (!session.is_empty() && session != m.session) || (m.state != "working" && m.state != "waiting") { continue }
+            let since = if waiting.is_some() { m.since } else { m.progress }
+            if since == 0 || since > now || now-since < duration*60000 { continue }
+            let elapsed = (now-since)/60000
+            if waiting.is_none() { return "${m.id} has been silent for $elapsed min." }
+            let reason = if m.reason.is_empty() { "its work" } else { clip(m.reason,240,true) }
+            return "${m.id} has waited $elapsed min for $reason."
+        }
+        return ""
+    }
+    let all = c.get_view("all").is_some()
+    let ids:Vec<str> = if c.get_view("session").is_some() { [text(c,"session")] }
+        else { std.json.decode(field(c,if all { "all" } else { "any" }).encode()) ?? return "" }
+    let size:u64 = if all { 4000/ids.len() } else { 4000 }
+    let replies:Vec<str> = []
+    for id in ids {
+        let key = "$size:$id"
+        let shown = shown_task(id)
+        for m in members {
+            if m.id != shown || m.pace.is_some() { continue }
+            if id.contains("/") {
+                if !m.ending.is_empty() && !answers.contains(key) { answers.insert(key.clone(),clip("$id: ${m.ending}",size,true)) }
+                break
+            }
+            if m.state != "done" && m.state != "failed" { continue }
+            let answer = "$id ${m.state}:\n${clip(m.summary,size,true)}"
+            if !all { return "Full answer: session.messages {sessionId:\"$id\"}\n$answer" }
+            if !answers.contains(key) { answers.insert(key.clone(),answer) }
+            break
+        }
+        if answers.get_view(key) is .Some(answer) { replies.push(answer.to_owned()) }
+    }
+    if !all || replies.len() != ids.len() { return "" }
+    "All ${ids.len()} finished. Full answers: session.messages or squad.result.\n${clip(std.text.join(replies,"\n"),4000,true)}"
+}
+
+pub fn Journal.alarm(mut j:Journal,s:ocdispatch.Scope,token:str,members:Vec<AlarmMember>,available:bool) -> bool {
+    if !owns(j,s) { return false }
+    let retired = false
+    let readable = available
+    for w in mut j.entries {
+        if w.session != s.session || w.directory != s.directory || w.token != token || w.source != "alarm" ||
+            w.due > s.now || waking(w) { continue }
+        let list = alarm_conditions(.Str(w.conditions.clone())) ?? return false
+        let saved:Map<str,str> = if w.answers.is_empty() { Map.new() } else { std.json.decode(w.answers) ?? return false }
+        let expires = w.started + WEEK
+        let next = expires
+        let pending:Vec<std.json.Value> = []
+        for c in list {
+            if num(c,"afterMinutes") is .Some(minutes) {
+                let retire = false
+                if s.now >= w.started + minutes*60000 {
+                    let id = text(c,"squad")
+                    let found = false
+                    for m in members {
+                        if m.id != id { continue }
+                        let .Some(p) = m.pace else { continue }
+                        found = true
+                        retire = m.state == "done" || m.state == "stopping" || m.state == "stopped" ||
+                            p.ended == p.total || p.ended >= (num(c,"endedBelow") ?? 0)
+                        if !retire {
+                            w.summary = "$id: ${p.ended} of ${p.total} ended, ${p.working} working, ${p.stuck} stuck, ${p.waiting} waiting for an answer."
+                        }
+                        break
+                    }
+                    if !found { readable = false }
+                }
+                if retire { continue }
+            } else { w.summary = alarm_match(c,s.now,members,mut saved) }
+            if !w.summary.is_empty() { return true }
+            pending.push(c.clone())
+            next = std.num.min(next,next_alarm(c,w.started,s.now))
+        }
+        if pending.is_empty() { retired = true; break }
+        if s.now >= expires {
+            w.ended = true
+            w.summary = if readable { "The 7 days ran out" } else { "The 7 days ran out and some conditions could not be checked" }
+            return true
+        }
+        w.answers = std.json.encode(saved)
+        if pending.len() != list.len() { w.conditions = std.json.encode(pending); j.revision += 1 }
+        w.due = next
+        return false
+    }
+    if retired {
+        let rest = j.entries.filter { item => item.token != token }
+        j.entries = move rest
+        j.revision += 1
+    }
+    false
+}
+
+priv fn alarm_body(w:Wait,message:str) -> str {
+    let label = alarm_label(w)
+    let subject = "Alarm (${label.replace("<","").replace(">","").trim()})"
+    let outcome = if w.ended { "ended" } else { "fired" }
+    let status = if w.ended { "ended without firing" } else { "fired" }
+    let text = "<openchamber-wait source=\"alarm\" wait=\"${w.id}\" outcome=\"$outcome\">\nAlarm $status. Your note: ${alarm_escape(w.note)}\n${alarm_escape(w.summary)}\n</openchamber-wait>"
+    let first = clip(w.summary.split("\n").get(0) ?? "",160,false)
+    let description = if w.ended { "$subject ended: $first" } else { "$subject: $first" }
+    let meta = "{\"source\":\"openchamber-wait\",\"waitId\":${q(w.id)},\"extension\":null,\"type\":\"alarm\",\"title\":\"Alarm\",\"label\":${q(label)},\"outcome\":\"$outcome\",\"minutes\":null,\"subject\":${q(subject)},\"summary\":${q(w.summary)}}"
+    "{\"id\":${q(message)},\"text\":${q(text)},\"description\":${q(description)},\"metadata\":$meta,\"delivery\":\"steer\",\"resume\":true}"
+}

@@ -1,0 +1,3 @@
+spaces.widgetInstallation guest_widget_installation call
+spaces.widgetApproved guest_widget_approved call
+spaces.widgetLookup guest_widget_lookup call

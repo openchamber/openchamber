@@ -1,0 +1,176 @@
+namespace core
+
+priv fn handover_message(c: Call, title: u64, id: u64, running: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = lead_string(c, title)?
+    let session = lead_string(c, id)?
+    let text = "The user handed you the session \"$name\" ($session). It is one of your sessions now, as if you had created it with ownWork: it nests under you, the user no longer talks to it, and it cannot ask questions with tools.\n\n"
+    text.push("Read it with session.messages, work out the result it was going for and see it through. Continue it with session.send or hand the rest to a new child. Use wakeOnDone:false if the result can wait. Ask the user only what its conversation leaves open by your usual rule.\n\n")
+    text.push(if c.lead_truth(running)? { "It is running right now. What it finishes goes to lead.board like the rest of your team's work; a question from it, or its stopping without a result, reaches you at once." } else { "It is not running right now. From now on its results go to lead.board; a question from it, or its stopping without a result, reaches you at once." })
+    c.string(text)?
+}
+
+pub fn lead_handover_text(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    handover_message(c, c.get(c.arg(0), "title")?, c.get(c.arg(0), "sessionId")?, c.get(c.arg(0), "running")?)?
+}
+
+pub fn lead_handover(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = draft_pick(c, c.arg(1), ["resolveSessionDirectory", "readSessionMetadata", "updateMetadata", "openCode", "isBusy", "registerResult", "createError", "warn", "now"])?
+    if !input_has(c, deps, "now")? { c.set(deps, "now", c.get(core.napi.js_global(c.env, "Date")?, "now")?)? }
+    let state = c.lead_dict(["deps", "api", "queue"], [deps, c.arg(0), c.arg(2)])?
+    c.lead_dict(["handOver"], [c.closure("lead.adopt", state)?])?
+}
+
+pub fn lead_adopt(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = delta_copy(c, c.receiver())?
+    c.set(frame, "flow", c.string("lead.adoption")?)?
+    c.set(frame, "id", c.arg(0))?
+    c.set(frame, "parent", c.arg(1))?
+    c.lead_invoke(frame, "queue", [c.arg(0), lead_step(c, frame, "start")?])?
+}
+
+priv fn handover_owner(c: Call, api: u64, metadata: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_invoke(api, "childOwnerOf", [c.lead_dict(["metadata"], [metadata])?])?
+}
+
+priv fn handover_link(c: Call, api: u64, metadata: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parsed = c.method(c.get(api, "link")?, "safeParse", [metadata])?
+    event_field(c, c.get(parsed, "data")?, "openchamber")?
+}
+
+priv fn handover_warn(c: Call, deps: u64, args: [u64]) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if input_has(c, deps, "warn")? { let _ = c.lead_invoke(deps, "warn", args)? }
+    else { let _ = c.method(core.napi.js_global(c.env, "console")?, "warn", args)? }
+}
+
+priv fn handover_restore(c: Call, frame: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let original = index_default(c, c.get(frame, "permissions")?, core.napi.js_list(c.env, [])?)?
+    let input = c.lead_dict(["sessionID", "permissions"], [c.get(frame, "id")?, original])?
+    let session = c.get(c.get(frame, "client")?, "session")?
+    lead_next(c, frame, c.method(session, "update", [input])?, "failed", "restoreFailed")?
+}
+
+priv fn handover_idle(c: Call, api: u64, response: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let page = c.method(c.get(api, "records")?, "parse", [response])?
+    for row in draft_items(c, page, "data")? { if lead_kind(c, row, "type", "idle")? { return c.get(row, "id")? } }
+    c.null()
+}
+
+pub fn lead_adoption(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.get(c.receiver(), "frame")?
+    let phase = c.text(c.get(c.receiver(), "phase")?)?
+    let deps = c.get(frame, "deps")?
+    let api = c.get(frame, "api")?
+    let id = c.get(frame, "id")?
+    let parent = c.get(frame, "parent")?
+    let value = c.arg(0)
+    if phase == "start" {
+        if c.lead_same(id, parent)? { return lead_fail(c, frame, "A lead cannot be handed to itself", 400.0)? }
+        return lead_next(c, frame, c.lead_invoke(deps, "resolveSessionDirectory", [parent])?, "leadDir", "")?
+    }
+    if phase == "leadDir" || phase == "childDir" {
+        let owner = if phase == "leadDir" { parent } else { id }
+        if !c.lead_truth(value)? { return lead_fail(c, frame, "Session not found: ${c.text(owner)?}", 404.0)? }
+        c.set(frame, "dir", value)?
+        let meta = c.lead_invoke(deps, "readSessionMetadata", [owner, c.lead_dict(["directory"], [value])?])?
+        return lead_next(c, frame, meta, if phase == "leadDir" { "leadMeta" } else { "childMeta" }, "")?
+    }
+    let dir = c.get(frame, "dir")?
+    if phase == "leadMeta" {
+        if !c.lead_truth(c.lead_invoke(api, "readLead", [value])?)? { return lead_fail(c, frame, "That session is not a lead", 409.0)? }
+        let service = c.get(c.lead_invoke(deps, "openCode", [dir])?, "session")?
+        c.set(frame, "leadSession", service)?
+        return lead_next(c, frame, c.method(service, "get", [c.lead_dict(["sessionID"], [parent])?])?, "leadInfo", "")?
+    }
+    if phase == "leadInfo" {
+        if c.lead_truth(c.get(value, "revert")?)? { return lead_fail(c, frame, "The lead has an undo waiting. Open the lead and finish or cancel it first.", 409.0)? }
+        return lead_next(c, frame, c.lead_invoke(deps, "resolveSessionDirectory", [id])?, "childDir", "")?
+    }
+    if phase == "childMeta" {
+        if c.lead_truth(c.lead_invoke(api, "readLead", [value])?)? { return lead_fail(c, frame, "A lead cannot be handed to another lead. Make it an ordinary session first.", 409.0)? }
+        let owner = handover_owner(c, api, value)?
+        if lead_kind(c, owner, "kind", "remote")? {
+            let label = c.get(owner, "hubLabel")?
+            let hub = if c.lead_truth(label)? { c.text(label)? } else { "another OpenChamber" }
+            return lead_fail(c, frame, "A session on $hub runs this one. Take it over first.", 409.0)?
+        }
+        if c.lead_truth(owner)? || c.lead_truth(handover_link(c, api, value)?)? { return lead_fail(c, frame, "Another session runs this one. Take it over first.", 409.0)? }
+        let client = c.lead_invoke(deps, "openCode", [dir])?
+        c.set(frame, "client", client)?
+        c.set(frame, "at", c.lead_invoke(deps, "now", [])?)?
+        let query = c.lead_dict(["sessionID", "limit", "order"], [id, c.number(100.0)?, c.string("desc")?])?
+        match try c.method(c.get(client, "message")?, "list", [query]) {
+            .Ok(page) => return lead_next(c, frame, page, "history", "historyFailed")?,
+            .Err(_) => { let _ = core.napi.js_catch(c.env) },
+        }
+    }
+    let client = c.get(frame, "client")?
+    if phase == "history" || phase == "historyFailed" || phase == "childMeta" {
+        if phase == "history" {
+            match try handover_idle(c, api, value) {
+                .Ok(idle) => c.set(frame, "idle", idle)?,
+                .Err(_) => { let _ = core.napi.js_catch(c.env) },
+            }
+        }
+        return lead_next(c, frame, c.lead_invoke(deps, "isBusy", [id])?, "busy", "busyFailed")?
+    }
+    if phase == "busy" || phase == "busyFailed" {
+        c.set(frame, "running", c.boolean(phase == "busy" && c.lead_truth(value)?))?
+        return lead_next(c, frame, c.method(c.get(client, "session")?, "get", [c.lead_dict(["sessionID"], [id])?])?, "adopt", "")?
+    }
+    if phase == "adopt" {
+        if c.lead_truth(c.get(value, "parentID")?)? { return lead_fail(c, frame, "A subagent session belongs to the session that started it", 409.0)? }
+        let permissions = c.get(value, "permissions")?
+        c.set(frame, "permissions", permissions)?
+        let title = c.get(value, "title")?
+        c.set(frame, "title", if c.lead_truth(title)? { title } else { id })?
+        let filtered = c.lead_invoke(api, "withoutOperatorChildRules", [permissions])?
+        let rules = c.method(filtered, "concat", [c.get(api, "OPERATOR_CHILD_RULES")?])?
+        let request = c.lead_dict(["sessionID", "permissions"], [id, rules])?
+        return lead_next(c, frame, c.method(c.get(client, "session")?, "update", [request])?, "link", "")?
+    }
+    if phase == "link" { return lead_next(c, frame, c.lead_invoke(deps, "updateMetadata", [id, lead_step(c, frame, "patch")?, dir])?, "linked", "linkFailed")? }
+    if phase == "patch" {
+        if c.lead_truth(c.lead_invoke(api, "readLead", [value])?)? || c.lead_truth(handover_link(c, api, value)?)? || c.lead_truth(handover_owner(c, api, value)?)? { return c.null() }
+        return c.lead_dict(["openchamber"], [c.lead_invoke(api, "operatorChildMetadata", [parent])?])?
+    }
+    if phase == "linkFailed" {
+        c.set(frame, "cause", value)?
+        return handover_restore(c, frame)?
+    }
+    if phase == "linked" {
+        if !c.lead_truth(c.get(value, "changed")?)? { return handover_restore(c, frame)? }
+        let title = c.get(frame, "title")?
+        let metadata = c.lead_dict(["source", "sessionID", "title"], [c.get(api, "HANDOVER_NOTE_SOURCE")?, id, title])?
+        let text = handover_message(c, title, id, c.get(frame, "running")?)?
+        let request = c.lead_dict(["sessionID", "text", "description", "metadata", "resume"], [parent, text, c.string("Handed over: ${c.text(title)?}")?, metadata, c.boolean(true)])?
+        match try c.method(c.get(frame, "leadSession")?, "synthetic", [request]) {
+            .Ok(result) => return lead_next(c, frame, result, "sent", "undo")?,
+            .Err(_) => c.set(frame, "cause", core.napi.js_catch(c.env))?,
+        }
+    }
+    if phase == "undo" || phase == "linked" {
+        if phase == "undo" { c.set(frame, "cause", value)? }
+        return lead_next(c, frame, c.lead_invoke(deps, "updateMetadata", [id, lead_step(c, frame, "unlink")?, dir])?, "restore", "unlinkFailed")?
+    }
+    if phase == "unlink" {
+        if !c.lead_same(event_field(c, handover_link(c, api, value)?, "parentID")?, parent)? { return c.null() }
+        return c.lead_dict(["openchamber"], [c.lead_dict(["kind", "parentID", "report"], [c.null(), c.null(), c.null()])?])?
+    }
+    if phase == "restore" { return handover_restore(c, frame)? }
+    if phase == "restoreFailed" || phase == "unlinkFailed" {
+        let warning = if phase == "restoreFailed" { "[session-lead] could not restore the permissions of" } else { "[session-lead] could not unlink" }
+        handover_warn(c, deps, [c.string(warning)?, id, c.get(value, "message")?])?
+    }
+    if phase == "failed" || phase == "restoreFailed" || phase == "unlinkFailed" {
+        if core_has(c, frame, "cause")? { core.napi.js_throw(c.env, c.get(frame, "cause")?)? }
+        return lead_fail(c, frame, "The session changed just now: it became a lead or another session runs it", 409.0)?
+    }
+    if phase == "sent" { return lead_next(c, frame, c.lead_invoke(api, "admitOperatorChildNote", [client, id, parent])?, "register", "")? }
+    if phase == "register" {
+        let registration = c.lead_dict(["parentSessionId", "sessionId", "dispatchedAt"], [parent, id, c.get(frame, "at")?])?
+        if input_has(c, frame, "idle")? { c.set(registration, "afterIdleId", c.get(frame, "idle")?)? }
+        return lead_next(c, frame, c.lead_invoke(deps, "registerResult", [registration])?, "done", "warning")?
+    }
+    if phase == "warning" { handover_warn(c, deps, [c.string("[session-lead] the handed-over session's answer will not reach its lead:")?, c.get(value, "message")?])? }
+    c.lead_dict(["sessionId", "leadId"], [id, parent])?
+}

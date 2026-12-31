@@ -12,7 +12,7 @@ import type {
 
 import { Icon } from '@/components/icon/Icon';
 import { BusyDots } from '@/components/ui/busy-dots';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -214,8 +214,8 @@ const Chip: React.FC<{ chip: GuestStatusChip }> = ({ chip }) => {
           type="button"
           onClick={() => openUrl(url)}
           dir="auto"
-          className={cn(className, 'transition-opacity hover:opacity-80', fallback && 'bg-[var(--interactive-hover)] text-muted-foreground hover:text-foreground')}
-          style={pillStyle(chip.tone)}
+          className={cn(className, 'oc-control-focus bg-[color-mix(in_srgb,currentColor_12%,transparent)] transition-colors hover:bg-[color-mix(in_srgb,currentColor_18%,transparent)]', fallback && 'text-muted-foreground hover:text-foreground')}
+          style={fallback ? undefined : toneStyle(chip.tone)}
         >
           {chip.label}
         </button>
@@ -281,7 +281,7 @@ const ActionButton: React.FC<Extract<GuestStatusAction, { kind: 'button' }>> = (
       <TooltipTrigger asChild>
         <span className="inline-flex">
           <Button
-            variant={variant === 'outline' ? 'outline' : variant === 'destructive' ? 'destructive' : 'ghost'}
+            variant={variant === 'outline' ? 'outline' : variant === 'destructive' ? (armed ? 'destructive-confirm' : 'destructive') : 'ghost'}
             size="xs"
             disabled={disabled || busy.has(id)}
             aria-busy={busy.has(id) || undefined}
@@ -295,7 +295,15 @@ const ActionButton: React.FC<Extract<GuestStatusAction, { kind: 'button' }>> = (
             }}
             className={cn('max-w-[8rem]', touch && TOUCH_CONTROL_CLASS)}
           >
-            <span dir="auto" className="truncate">{armed && confirm ? confirm : label}</span>
+            <ButtonFeedback state={busy.has(id) ? 'pending' : null}>
+              <span
+                dir="auto"
+                data-other-label={confirm ? (armed ? label : confirm) : undefined}
+                className={cn('min-w-0', confirm && 'grid after:invisible after:h-0 after:overflow-hidden after:content-[attr(data-other-label)]')}
+              >
+                <span className="truncate">{armed && confirm ? confirm : label}</span>
+              </span>
+            </ButtonFeedback>
           </Button>
         </span>
       </TooltipTrigger>

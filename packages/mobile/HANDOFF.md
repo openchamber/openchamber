@@ -38,14 +38,15 @@ extensions.
 ## Build pipeline (how a native build is produced)
 
 ```
-bun run --cwd packages/web build          # web/dist
-  → scripts/prepare-web-assets.mjs         # copy web/dist → mobile/dist, mobile.html → index.html
+bun run build:blood:ui                    # root dist in a fresh source export
+  → scripts/prepare-web-assets.mjs         # copy dist → packages/mobile/dist, mobile.html → index.html
     → cap sync                             # copy dist → native, sync plugins/config
       → xcodebuild / gradle assembleDebug  # native binary
 ```
 
-`sync` (in `packages/mobile/package.json`) runs `bun run build && cap sync` inside the mobile env
-wrapper. Everything native-facing goes through `scripts/with-mobile-env.mjs`.
+`bun run mobile:sync` prepares the UI and runs `cap sync` through `scripts/with-mobile-env.mjs`.
+With the web workspace present, sync builds `packages/web/dist` by default. Pass `--blood-ui`
+to reuse the root export.
 
 ### `with-mobile-env.mjs` (toolchain wrapper — read this before debugging build env issues)
 
@@ -66,7 +67,7 @@ point at Command Line Tools; the wrapper's `DEVELOPER_DIR` handling covers that 
 Root aliases (from repo root):
 
 ```sh
-bun run mobile:build                 # web build + prepare-web-assets
+bun run mobile:build                 # prepare the mobile UI
 bun run mobile:sync                  # build + cap sync
 bun run mobile:build:android:debug   # sync + gradle assembleDebug
 bun run mobile:build:ios:simulator   # simulator build (strips MLKit pod, see quirks)

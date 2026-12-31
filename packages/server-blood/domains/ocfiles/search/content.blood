@@ -1,0 +1,264 @@
+namespace ocfilesearch
+
+@derive(std.Json)
+pub struct ContentMatch {
+    pub path: str,
+    pub relativePath: str,
+    pub line: u64,
+    pub column: u64,
+    pub text: str,
+    pub ranges: Vec<Vec<u64>>,
+    pub cutStart: bool,
+}
+
+@derive(std.Json)
+pub struct Matches {
+    pub matches: Vec<ContentMatch> = [],
+    pub stopped: Option<str> = .None,
+}
+
+pub fn Matches.json(result: Matches) -> str {
+    std.json.encode(result)
+}
+
+priv fn escaped(s: str) -> str {
+    let pattern = ""
+    for c in s.chars() {
+        let token = std.text.from_scalar(c)
+        if r"\.^$|?*+()[]{}".contains(token) { pattern.push("\\") }
+        pattern.push(token)
+    }
+    pattern
+}
+
+priv fn compile(options: Options) -> regex.Matcher fails { Error } {
+    let query = options.query
+    if trimmed(query).is_empty() || units(query) > 1024 { fail .InvalidQuery }
+    let source = if options.regex { query.clone() } else { escaped(query) }
+    let parsed = regex.parse_runtime(source) catch {
+        regex.Refused { why, .. } => fail .InvalidPattern(why),
+    }
+    let info = parsed.info()
+    if info.has_lookaround { fail .InvalidPattern("look-around is not supported") }
+    if !info.has_upper_literal {
+        parsed = regex.parse_runtime("(?i)$source") catch {
+            regex.Refused { why, .. } => fail .InvalidPattern(why),
+        }
+    }
+    regex.Matcher.from_parsed(parsed, budget: .Runtime) catch {
+        regex.Refused { why, .. } => fail .InvalidPattern(why),
+    }
+}
+
+priv fn preview(line: str, spans: Vec<Vec<u64>>, base: str, rel: str, number: u64) -> ContentMatch {
+    let first = if spans.is_empty() { 0 } else { spans[0][0] }
+    let indent: u64 = 0
+    for c in line.chars() {
+        if !whitespace(c) { break }
+        indent += 1
+    }
+    let start = if first > indent + 48 { first - 24 } else { indent }
+    let text = ""
+    let units_seen: u64 = 0
+    for c in line.chars() {
+        let width: u64 = if c > 65535 { 2 } else { 1 }
+        if units_seen >= start + 200 { break }
+        if units_seen >= start {
+            std.text.push_scalar(mut text, if units_seen + width > start + 200 { 0xfffd } else { c })
+        } else if units_seen + width > start {
+            text.push("�")
+        }
+        units_seen += width
+    }
+    let length = units(text)
+    let ranges: Vec<Vec<u64>> = []
+    for span in spans {
+        let lo = std.num.max(start, span[0])
+        let hi = std.num.min(start + length, span[1])
+        if hi > lo { ranges.push([lo - start, hi - start]) }
+    }
+    ContentMatch {
+        path: std.path.join(base, rel), relativePath: rel.clone(), line: number,
+        column: first + 1, text, ranges, cutStart: start > indent,
+    }
+}
+
+priv fn take_line(mut result: Matches, matcher: regex.Matcher, bytes: [u8], base: str, rel: str, number: u64) {
+    let line = std.text.from_utf8_lossy(bytes)
+    let spans: Vec<Vec<u64>> = []
+    let offset: u64 = 0
+    let previous: u64 = 0
+    let chars: u64 = 0
+    let matched = false
+    for _ in 0..32 {
+        let .Some(span) = regex.find_at(matcher, line, offset) else { break }
+        matched = true
+        if span.hi > span.lo {
+            // Byte-mode regex atoms can start or end inside a UTF-8 scalar.
+            let raw: [u8] = line
+            let lo = chars + units(std.text.from_utf8_lossy(raw[previous..span.lo]))
+            chars = lo + units(std.text.from_utf8_lossy(raw[span.lo..span.hi]))
+            spans.push([lo, chars])
+            previous = span.hi
+            offset = span.hi
+        } else {
+            if span.hi == line.len() { break }
+            offset = span.hi + 1
+            while !line.is_char_boundary(offset) { offset += 1 }
+        }
+    }
+    if matched { result.matches.push(preview(line, spans, base, rel, number)) }
+}
+
+@derive(Copy)
+priv enum Encoding { Detect, Utf8, Little, Big }
+
+priv struct Decoder {
+    encoding: Encoding = .Detect,
+    pending: Vec<u16> = [],
+}
+
+// Inspect the BOM before testing for binary NULs. Keep a trailing high
+// surrogate for the next block so a split pair still contributes two columns.
+priv fn Decoder.read(mut decoder: Decoder, fd: std.os.Fd, mut block: Vec<u8>)
+    needs { std.os.Libc } fails { std.os.Errno }
+{
+    loop {
+        block.clear()
+        let eof = block.read_from_fd_upto(fd, 65536)? == 0
+        let start: u64 = 0
+        if decoder.encoding is .Detect {
+            while !eof && block.len() < 3 {
+                eof = block.read_from_fd_upto(fd, 3 - block.len())? == 0
+            }
+            if block.len() >= 2 && block[0] == 255 && block[1] == 254 {
+                decoder.encoding = .Little
+                start = 2
+            } else if block.len() >= 2 && block[0] == 254 && block[1] == 255 {
+                decoder.encoding = .Big
+                start = 2
+            } else {
+                decoder.encoding = .Utf8
+                if block.len() >= 3 && block[0] == 239 && block[1] == 187 && block[2] == 191 {
+                    block = block.slice(3, block.len())
+                }
+            }
+        }
+        if decoder.encoding is .Utf8 {
+            if block.is_empty() && !eof { continue }
+            return
+        }
+        if !eof && block.len() % 2 != 0 { eof = block.read_from_fd_upto(fd, 1)? == 0 }
+        while start + 1 < block.len() {
+            let a = block[start].to_u16()
+            let b = block[start + 1].to_u16()
+            decoder.pending.push(if decoder.encoding is .Little { a | (b << 8) } else { (a << 8) | b })
+            start += 2
+        }
+        if start < block.len() { decoder.pending.push(0xfffd) }
+        let n = decoder.pending.len()
+        let carry = !eof && n > 0 && std.utf16.is_high_surrogate(decoder.pending[n - 1])
+        let end = if carry { n - 1 } else { n }
+        let text = std.utf16.utf16_to_utf8_lossy(decoder.pending[0..end])
+        if carry {
+            let high = decoder.pending[n - 1]
+            decoder.pending.clear()
+            decoder.pending.push(high)
+        } else {
+            decoder.pending.clear()
+        }
+        block.clear()
+        block.push_bytes(text)
+        if !block.is_empty() || eof { return }
+    }
+}
+
+priv fn scan_file(mut result: Matches, root: str, base: str, rel: str, matcher: regex.Matcher, limit: u64, cancel: Cancel)
+    needs { std.os.Libc, std.sys.Clock } fails { Error, ocfiles.Error, std.os.Errno }
+{
+    let fd = ocfiles.open_regular(root, std.path.join(base, rel))?
+    defer std.os.close_quiet(move fd)
+    let before = result.matches.len()
+    let line: Vec<u8> = []
+    let block: Vec<u8> = []
+    let decoder = Decoder {}
+    let number: u64 = 1
+    loop {
+        check_cancel(cancel)?
+        decoder.read(fd, mut block)?
+        let count = block.len()
+        if count == 0 {
+            if !line.is_empty() { take_line(mut result, matcher, line, base, rel, number) }
+            break
+        }
+        if block.contains(0) {
+            result.matches.truncate(before)
+            return
+        }
+        let start: u64 = 0
+        while start < count {
+            let end = std.bytes.find_byte(block, start, count, 10)
+            if end == count {
+                line.push_bytes(block[start..end])
+                break
+            }
+            check_cancel(cancel)?
+            if line.is_empty() {
+                let hi = if end > start && block[end - 1] == 13 { end - 1 } else { end }
+                take_line(mut result, matcher, block[start..hi], base, rel, number)
+            } else {
+                line.push_bytes(block[start..end])
+                if line[line.len() - 1] == 13 { line.truncate(line.len() - 1) }
+                take_line(mut result, matcher, line, base, rel, number)
+                line.clear()
+            }
+            if result.matches.len() >= limit { return }
+            number += 1
+            start = end + 1
+        }
+    }
+}
+
+priv fn collect(mut result: Matches, root: str, path: str, options: Options, matcher: regex.Matcher, cancel: Cancel)
+    needs { std.os.Libc, std.sys.Clock } fails { Error }
+{
+    let limit = std.num.clamp(options.limit ?? 200, 1, 500)
+    let scan = start_scan(root, path, options, true, cancel)?
+    let failed = false
+    while result.matches.len() < limit {
+        let .Some(rel) = next_file(mut scan, root, options, cancel)? else { break }
+        scan_file(mut result, root, scan.base, rel, matcher, limit, cancel) catch {
+            std.os.Errno { .. } => { failed = true },
+            ocfiles.Error.Missing => { failed = true },
+            ocfiles.Error.Permission => { failed = true },
+            ocfiles.Error.NotFile => { failed = true },
+            ocfiles.Error.OutsideRoot => fail .File(.OutsideRoot),
+            ocfiles.Error.NotDirectory => { failed = true },
+            ocfiles.Error.InvalidPath => { failed = true },
+            ocfiles.Error.LinkLoop => { failed = true },
+            ocfiles.Error.NameTooLong => { failed = true },
+            ocfiles.Error.TooLarge => { failed = true },
+            ocfiles.Error.Io => { failed = true },
+            _ => ?,
+        }
+    }
+    check_cancel(cancel)?
+    if result.matches.len() == limit { result.stopped = .Some("limit") }
+    if (failed || scan.skipped) && result.matches.is_empty() { fail .Failed }
+}
+
+pub fn find_in_files(root: str, path: str, options: Options, cancel: Cancel) -> Matches
+    needs { std.os.Libc, std.sys.Clock } fails { Error }
+{
+    let matcher = compile(options)?
+    let result = Matches {}
+    collect(mut result, root, path, options, matcher, cancel) catch {
+        Error.Deadline => { result.stopped = .Some("deadline") },
+        _ => ?,
+    }
+    result.matches.sort_by { a, b =>
+        if a.relativePath == b.relativePath { a.line.cmp(b.line) } else { a.relativePath.cmp(b.relativePath) }
+    }
+    if cancel.flag.load(.Acquire) != 0 { fail .Cancelled }
+    result
+}

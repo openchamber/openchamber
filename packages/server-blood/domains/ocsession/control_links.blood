@@ -1,0 +1,76 @@
+namespace ocsession
+
+// Host resolves source-control and tracker URLs against its live registry.
+priv fn normalized_link(move p: Pending, normalized: std.json.Value) -> Step {
+    let current = field(field(p.live, "openchamber"), "linked_issues")
+    let added = p.kind == .Link
+    let entry = field(normalized, "entry")
+    let wanted = std.text.ascii_lower_str(text(normalized, "identifier"))
+    let url = text(normalized, "url")
+    if added && (text(entry, "id") == "" || text(entry, "url") == "" || text(entry, "title") == "" || entry.get_view("extensionLinkOwner").is_some()) {
+        return error(502, "Invalid normalized link")
+    }
+    if !added && url == "" && wanted == "" { return error(502, "Invalid unlink target") }
+    let next: Vec<std.json.Value> = []
+    let matches: Vec<std.json.Value> = []
+    let addresses: Vec<str> = []
+    let selected: Vec<str> = []
+    let changed = false
+    if current.is_array() {
+        for i in 0..current.len() {
+            let item = current.at(i) ?? .Null
+            if !field(item, "id").is_str() { next.push(item.clone()); continue }
+            let label = field(item, "url").as_str() ?? text(item, "id")
+            addresses.push(label.clone())
+            let same_id = text(entry, "id") != "" && text(item, "id") == text(entry, "id")
+            let address = std.text.ascii_lower_str(text(item, "url").split("#")[0])
+            let end = address.len()
+            while end > 0 && address.byte(end - 1) == 47 { end -= 1 }
+            let matched = same_id || (url != "" && address[0..end] == url)
+            if !added && url == "" {
+                let kind = text(item, "kind")
+                let github = address.starts_with("https://github.com/") || address.starts_with("http://github.com/") ||
+                    address.starts_with("https://www.github.com/") || address.starts_with("http://www.github.com/")
+                matched = std.text.ascii_lower_str(text(item, "id")) == wanted || std.text.ascii_lower_str(text(item, "identifier")) == wanted ||
+                    (github && (kind == "issue" || kind == "pull") && field(item, "number").is_number() && "#${field(item, "number").encode()}" == wanted)
+            }
+            if !matched || (added && matches.len() > 0) { next.push(item.clone()); continue }
+            if added {
+                let refreshed = without_owner(merge(item, entry))
+                if item.get_view("linkedAt") is .Some(at) && !at.is_null() { refreshed = replace(refreshed, "linkedAt", at) }
+                for key in ["number", "identifier", "instance", "title", "url", "kind", "thread"] {
+                    if !equal(field(item, key), field(refreshed, key)) { changed = true; break }
+                }
+                next.push(move refreshed)
+                matches.push(item.clone())
+            } else {
+                selected.push(label.clone())
+                let view_item = std.json.object()
+                for key in ["id", "number", "title", "url", "kind"] {
+                    if item.get_view(key) is .Some(v) { view_item.push(key, v) }
+                }
+                matches.push(view_item.finish())
+                if !field(item, "url").is_str() || !field(item, "kind").is_str() { next.push(item.clone()) }
+                else { changed = true }
+            }
+        }
+    }
+    if added && matches.is_empty() { next.push(entry.clone()); changed = true }
+    if !added && matches.is_empty() {
+        let name = text(normalized, "name")
+        let linked = if addresses.is_empty() { "nothing" } else { std.text.join(addresses, ", ") }
+        return error(404, "No link on this session matches $name. Linked: $linked")
+    }
+    if !added && url == "" && matches.len() > 1 {
+        let name = text(normalized, "name")
+        let links = std.text.join(selected, ", ")
+        return error(409, "$name names ${matches.len()} links: $links. Pass url to pick one; nothing was removed")
+    }
+    let key = if added { "linked" } else { "unlinked" }
+    let entries = if added { entry.encode() } else { std.json.encode(matches) }
+    p.result = "{\"sessionId\":${std.json.encode(p.input.id)},\"$key\":$entries,\"changed\":$changed}"
+    if !changed { return done(p.result) }
+    let patch = std.json.Value.parse("{\"openchamber\":{\"linked_issues\":${std.json.encode(next)}}}") ?? .Null
+    let merged = merge(p.live, patch)
+    call(move p, .Update, "{\"metadata\":${merged.encode()}}")
+}

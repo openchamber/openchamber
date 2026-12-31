@@ -1,0 +1,105 @@
+namespace server
+
+// The five routes with the real admission, folder trust, live-call check and
+// file writes. Only the reactor and the worker's locks are absent.
+priv layer ProviderOnly(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, live: bool): http.Exchange
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { provider_config_routes(mut b)? }
+    fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        pages.with_mutex { mut p =>
+            if live { p.calls.insert(meta.conn_id.slot, CallTicket { id: meta.request_id, browser: 0, until: 0 }) }
+            else { let _ = p.calls.remove(meta.conn_id.slot) }
+        }
+        admission(req, config, BrowserSession {})
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if catalog(req, std.text.from_utf8_slice(req.path()) ?? "") { return .Reply(http.Response.text(200, "catalog")) }
+        .Reply(provider_config_request(req, meta, config, pages))
+    }
+}
+
+priv const PROVIDER_ROOT: str = "/tmp/opencode/oc-project-provider"
+priv const PROVIDER_ACME: str = r#"{"name":"Acme","env":["ACME_KEY"],"settings":{"baseURL":"https://example.invalid/v1"},"models":{"one":{"name":"One"}}}"#
+
+priv fn provider_put(path: str, body: str) -> http.TestReq { http.TestReq.put("/api/provider$path").host("localhost:4321").body_json(body) }
+priv fn provider_get(path: str) -> http.TestReq { http.TestReq.get("/api/provider$path").host("localhost:4321") }
+priv fn provider_delete(path: str) -> http.TestReq { http.TestReq.delete("/api/provider$path").host("localhost:4321") }
+
+priv fn owned(move req: http.TestReq) -> http.TestReq { req.bearer("secret").header("x-opencode-directory", PROVIDER_ROOT) }
+
+priv fn told(answer: http.TestRes, status: u16, text: str) needs { std.sys.Stdio, std.test.Asserts } {
+    let body = std.text.from_utf8_slice(answer.body) ?? ""
+    if answer.status != status || !body.contains(text) { std.sys.Stdio.eprintln("expected $status $text, got ${answer.status} $body") }
+    assert answer.status == status && body.contains(text)
+}
+
+test "provider settings pass the real admission and trust checks" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
+        let dir = "/tmp/opencode/oc-profile-provider"
+        let user = "$PROVIDER_ROOT/home/.config/opencode"
+        let settings = "$user/opencode.json"
+        std.sys.Fs.make_dir_all("/tmp/opencode")?
+        let parent = std.os.DirFd.open_dir("/tmp/opencode")?
+        defer parent.close_quiet()
+        for name in ["oc-project-provider", "oc-profile-provider"] { parent.mkdir_at_bytes(std.bytes.of_str(name), 0o700)? }
+        std.sys.Fs.make_dir_all(user)?
+        std.sys.write_text(settings, "{\n  // keep me\n  \"disabled_providers\": [\"other\"]\n}\n")?
+        let config = Access { port: 4321, token: "secret", root: PROVIDER_ROOT.clone(), upstream: 0, profile: profile(dir, PROVIDER_ROOT),
+            policy: .Some(occapabilities.PolicyEnv.capture()),
+            options: octrust.Options { home: "$PROVIDER_ROOT/home", global_dirs: [user.clone(), "/etc/opencode"] } }
+        assert valid_profile(config)
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let off = r#"{"disabled":true}"#
+        let save = "{\"providerID\":\"acme\",\"scope\":\"user\",\"config\":$PROVIDER_ACME}"
+        let before = std.sys.Fs.read_text(settings)?
+        provide { http.DnsLookup, ProviderOnly(config, pages, true) } {
+            let app = http.TestServer.new()?
+            // No token, a wrong one, two credentials, another origin or folder.
+            let strangers = [provider_put("/acme/disabled", off), provider_put("", save), provider_get("/acme/source"),
+                provider_get("/acme/removal-check"), provider_delete("/acme/auth?scope=all")]
+            for req in strangers {
+                assert app.call(req).status == 401
+                assert app.call(req.clone().bearer("wrong")).status == 401
+                assert app.call(req.clone().bearer("secret").header("cookie", "a=b")).status == 400
+                assert app.call(req.clone().bearer("secret").header("origin", "http://evil.test")).status == 403
+                assert app.call(req.clone().bearer("secret").header("x-opencode-directory", "/tmp/opencode")).status == 403
+            }
+        }
+        provide { http.DnsLookup, ProviderOnly(config, pages, false) } {
+            let app = http.TestServer.new()?
+            told(app.call(owned(provider_put("/acme/disabled", off))), 401, "Authentication required")
+        }
+        assert std.sys.Fs.read_text(settings)? == before
+        provide { http.DnsLookup, ProviderOnly(Access { upstream: 9, ..config.clone() }, pages, true) } {
+            let app = http.TestServer.new()?
+            assert app.call(provider_get("")).status == 401
+            told(app.call(owned(provider_get(""))), 200, "catalog")
+        }
+        provide { http.DnsLookup, ProviderOnly(config, pages, true) } {
+            let app = http.TestServer.new()?
+            told(app.call(owned(provider_put("/acme/disabled", off))), 200, r#""providers":["other","acme"]"#)
+            assert std.sys.Fs.read_text(settings)?.contains("// keep me")
+            told(app.call(owned(provider_put("", save))), 200, settings)
+            told(app.call(owned(provider_get("/acme/source"))), 200, r#""exists":true"#)
+            told(app.call(owned(provider_get("/acme/removal-check"))), 200, r#""removable":true"#)
+            told(app.call(owned(provider_put("", save.replace("\"user\"", "\"project\"")))), 200, "$PROVIDER_ROOT/.opencode/opencode.json")
+            told(app.call(owned(provider_delete("/acme/auth?scope=machine"))), 200, "removed")
+            assert std.sys.Fs.read_text(settings)?.contains("acme")
+            told(app.call(owned(provider_delete("/acme/auth?scope=all"))), 200, r#""removed":true"#)
+            assert !std.sys.Fs.read_text(settings)?.contains("acme")
+            // Trust refuses a config it cannot assess before the handler reads it.
+            std.sys.write_text(settings, "{ broken")?
+            told(app.call(owned(provider_put("/acme/disabled", off))), 403, "Could not assess")
+            told(app.call(owned(provider_get("/acme/removal-check"))), 403, "Could not assess")
+            assert std.sys.Fs.read_text(settings)? == "{ broken"
+            let folder = std.os.DirFd.open_dir(user)?
+            defer folder.close_quiet()
+            folder.unlink_at("opencode.json", 0)?
+            std.sys.write_text("/tmp/opencode/outside.json", "{}")?
+            std.sys.Fs.symlink("/tmp/opencode/outside.json", settings)?
+            told(app.call(owned(provider_put("/acme/disabled", off))), 500, "Failed to read")
+            assert std.sys.Fs.read_text("/tmp/opencode/outside.json")? == "{}"
+        }
+    }
+}

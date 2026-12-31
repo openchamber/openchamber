@@ -57,7 +57,7 @@ test("specifiers resolve through the app's aliases, extensions and index files",
   const tree = new Set([
     "packages/ui/src/stores/useThing.ts",
     "packages/ui/src/lib/dir/index.ts",
-    "packages/web/src/only-web.tsx",
+    "packages/ui/browser/src/only-web.tsx",
     "packages/web/server/lib/a.js",
     "packages/sdk/src/index.ts",
   ])
@@ -65,7 +65,7 @@ test("specifiers resolve through the app's aliases, extensions and index files",
   const from = "packages/ui/src/components/X.tsx"
   assert.equal(resolveImport("@/stores/useThing", from, isFile), "packages/ui/src/stores/useThing.ts")
   assert.equal(resolveImport("@openchamber/ui/lib/dir", from, isFile), "packages/ui/src/lib/dir/index.ts")
-  assert.equal(resolveImport("@/only-web", "packages/web/src/main.tsx", isFile), "packages/web/src/only-web.tsx")
+  assert.equal(resolveImport("@/only-web", "packages/ui/browser/src/main.tsx", isFile), "packages/ui/browser/src/only-web.tsx")
   assert.equal(resolveImport("../stores/useThing.js", from, isFile), "packages/ui/src/stores/useThing.ts")
   assert.equal(resolveImport("./a.js", "packages/web/server/lib/b.js", isFile), "packages/web/server/lib/a.js")
   assert.equal(resolveImport("@openchamber/sdk", from, isFile), "packages/sdk/src/index.ts")

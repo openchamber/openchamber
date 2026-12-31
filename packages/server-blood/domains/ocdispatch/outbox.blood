@@ -1,0 +1,315 @@
+namespace ocdispatch
+
+// A session another computer started here answers to a session of that hub.
+// The hub's session ID is unique only there, so it never stands alone.
+@derive(std.Json, Eq)
+pub struct Remote {
+    pub hub: str,
+    pub label: str,
+    pub session: str,
+}
+
+pub fn Remote.key(owner: Remote) -> str {
+    let address: Vec<str> = [owner.hub.clone(),owner.session.clone()]
+    "remote_${std.enc.hex_32(std.crypto.sha256(std.json.encode(address)))}"
+}
+
+pub fn Remote.metadata(owner: Remote) -> std.json.Value {
+    let out = std.json.object()
+    out.push("hub",.Str(owner.hub.clone()))
+    out.push("hubLabel",.Str(owner.label.clone()))
+    out.push("sessionId",.Str(owner.session.clone()))
+    out.finish()
+}
+
+pub fn remote_owner(value: std.json.Value) -> Option<Remote> {
+    let owner = Remote { hub: text(value,"hub"), label: (value.get("hubLabel") ?? .Null).as_str()?, session: text(value,"sessionId") }
+    if owner.hub == "" || owner.session == "" { return .None }
+    .Some(owner)
+}
+
+// Results wait here until the hub that owns them has stored each one. The
+// file format is that of dispatch-outbox.json.
+pub struct Outbox {
+    priv entries: Vec<std.json.Value>,
+}
+
+pub struct Page {
+    pub entries: Vec<std.json.Value>,
+    pub next: str = "",
+}
+
+priv const ACKED_KEEP_MS: u64 = 86400000
+priv const UNACKED_KEEP_MS: u64 = 2592000000
+priv const ENTRY_BYTES: u64 = 8387584
+// Below the 1 MiB answer limit of the relay between two machines.
+priv const PAGE_BYTES: u64 = 1000000
+priv const PAGE_ENTRIES: u64 = 1000
+
+priv fn elapsed(stamp: str, now: u64) -> u64 {
+    let at = std.time.parse_rfc3339(stamp) ?? return 0
+    let ms = if at.ns <= 0 { 0 } else { (at.ns / 1000000).to_u64() }
+    if now > ms { now - ms } else { 0 }
+}
+
+pub fn outbox_id(id: str) -> bool {
+    if !id.starts_with("msg_") || id.len() < 12 || id.len() > 68 { return false }
+    for i in 4..id.len() {
+        let c = id.byte(i)
+        if !(c >= 48 && c <= 57) && !(c >= 65 && c <= 90) && !(c >= 97 && c <= 122) { return false }
+    }
+    true
+}
+
+pub fn outbox_valid(entry: std.json.Value) -> bool {
+    let recipient = entry.get("recipient") ?? .Null
+    let meta = entry.get("metadata") ?? .Null
+    let kind = text(recipient,"kind")
+    let addressed = if kind == "session" { text(recipient,"sessionId") != "" }
+        else { kind == "workflow-agent" && text(recipient,"runId") != "" && text(recipient,"agentKey") != "" }
+    let states: Vec<str> = ["completed","error","cancelled"]
+    outbox_id(text(entry,"id")) && text(entry,"hub") != "" && addressed && text(entry,"sessionId") != "" &&
+        (entry.get("text") ?? .Null).is_str() && (entry.get("description") ?? .Null).is_str() &&
+        text(meta,"source") == "openchamber-session" && text(meta,"sessionID") != "" && states.contains(text(meta,"state")) &&
+        (entry.get("wake") ?? .Null).is_bool() && (entry.get("at") ?? .Null).is_str() && (entry.get("acked") ?? .Null).is_bool()
+}
+
+pub fn Outbox.decode(raw: str) -> Option<Outbox> {
+    if raw == "" { return .Some(Outbox { entries: [] }) }
+    let doc = std.json.Value.parse(raw) ?? return .None
+    let list = doc.get("entries") ?? return .None
+    if (doc.get("version") ?? .Null).as_u64() != .Some(1) || !list.is_array() { return .None }
+    let entries: Vec<std.json.Value> = []
+    for i in 0..list.len() {
+        let entry = list.at(i) ?? continue
+        if outbox_valid(entry) { entries.push(entry.clone()) }
+    }
+    .Some(Outbox { entries })
+}
+
+pub fn Outbox.encode(box: Outbox) -> str { "{\"version\":1,\"entries\":${std.json.encode(box.entries)}}" }
+
+priv fn with(entry: std.json.Value, changes: Vec<(str,std.json.Value)>) -> std.json.Value {
+    let out = std.json.object()
+    let names: Vec<str> = []
+    for (name,_) in changes { names.push(name.clone()) }
+    if entry is .Object { keys, values } {
+        for i in 0..keys.len() { if !names.contains(keys.get(i)) { out.push(keys.get(i),values.get(i)) } }
+    }
+    for (name,value) in changes { if !value.is_null() { out.push(name.clone(),value.clone()) } }
+    out.finish()
+}
+
+priv fn Outbox.prune(mut box: Outbox, now: u64) {
+    box.entries = box.entries.filter { entry =>
+        if flag(entry,"acked") {
+            let at = text(entry,"ackedAt")
+            return elapsed(if at == "" { text(entry,"at") } else { at },now) < ACKED_KEEP_MS
+        }
+        elapsed(text(entry,"at"),now) < UNACKED_KEEP_MS
+    }
+}
+
+// The first write of an ID wins. A crash can repeat it with a later body.
+pub fn Outbox.put(mut box: Outbox, entry: std.json.Value, now: u64) -> bool {
+    if !outbox_valid(entry) || entry.encode().len() + 1 > ENTRY_BYTES { return false }
+    for old in box.entries { if text(old,"id") == text(entry,"id") { return true } }
+    box.entries.push(entry.clone())
+    box.prune(now)
+    true
+}
+
+// Evidence another server captured for a squad. It goes with the first ack
+// and never leaves while files between machines are off.
+priv fn uncaptured(entry: std.json.Value) -> std.json.Value {
+    let meta = entry.get("metadata") ?? .Null
+    let outcome = meta.get("outcome") ?? .Null
+    if text(outcome,"kind") != "pool-request" || outcome.get_view("captured").is_none() { return entry.clone() }
+    let change: Vec<(str,std.json.Value)> = [("captured",.Null)]
+    if (outcome.get("input") ?? .Null).is_object() {
+        let input = std.json.object()
+        if (outcome.get("input") ?? .Null) is .Object { keys, values } {
+            for i in 0..keys.len() { if keys.get(i) != "artifacts" { input.push(keys.get(i),values.get(i)) } }
+        }
+        input.push("artifacts",.Null)
+        change.push(("input",input.finish()))
+    }
+    with(entry,[("metadata",with(meta,[("outcome",with(outcome,change))]))])
+}
+
+pub fn Outbox.page(box: Outbox, hub: str, after: str, files: bool) -> Page {
+    let start: u64 = 0
+    if after != "" {
+        for i in 0..box.entries.len() {
+            if text(box.entries[i],"hub") == hub && text(box.entries[i],"id") == after { start = i + 1 }
+        }
+    }
+    let out = Page { entries: [] }
+    let bytes: u64 = 0
+    for i in start..box.entries.len() {
+        let entry = box.entries[i].clone()
+        if text(entry,"hub") != hub || flag(entry,"acked") { continue }
+        if !files { entry = uncaptured(entry) }
+        let size = entry.encode().len() + 1
+        if out.entries.len() >= PAGE_ENTRIES || (bytes + size > PAGE_BYTES && !out.entries.is_empty()) {
+            out.next = text(out.entries[out.entries.len()-1],"id")
+            break
+        }
+        bytes += size
+        out.entries.push(entry)
+    }
+    out
+}
+
+pub fn Outbox.ack(mut box: Outbox, hub: str, ids: Vec<str>, now: u64, stamp: str) -> u64 {
+    let count: u64 = 0
+    for entry in mut box.entries {
+        if text(entry,"hub") != hub || flag(entry,"acked") || !ids.contains(text(entry,"id")) { continue }
+        entry = with(uncaptured(entry),[("acked",.Bool(true)),("ackedAt",.Str(stamp.clone()))])
+        count += 1
+    }
+    if count != 0 { box.prune(now) }
+    count
+}
+
+pub fn outbox_entry(owner: Remote, post: Post, follow: bool, last: bool, stamp: str) -> Option<std.json.Value> {
+    let body = std.json.Value.parse(post.json) ?? return .None
+    let meta = body.get("metadata") ?? .Null
+    // One answer was asked for. A completed turn without a report is that
+    // answer, not a worker that stopped.
+    if !follow && text(meta,"state") == "completed" { meta = with(meta,[("oneShot",.Bool(true))]) }
+    let recipient = std.json.object()
+    recipient.push("kind",.Str("session"))
+    recipient.push("sessionId",.Str(owner.session.clone()))
+    let out = std.json.object()
+    out.push("id",.Str(post.message.clone()))
+    out.push("hub",.Str(owner.hub.clone()))
+    out.push("recipient",recipient.finish())
+    out.push("sessionId",.Str(post.child.clone()))
+    out.push("text",body.get("text") ?? .Null)
+    out.push("description",body.get("description") ?? .Null)
+    out.push("metadata",meta)
+    out.push("wake",.Bool(flag(body,"resume")))
+    out.push("at",.Str(stamp.clone()))
+    out.push("acked",.Bool(false))
+    if last || !follow { out.push("final",.Bool(true)) }
+    .Some(out.finish())
+}
+
+// The last word about a child its hub no longer runs. The ID depends on the
+// follower, so a restart between the outbox and the journal repeats nothing.
+pub fn closing(owner: Remote, child: str, cursor: str, notice: str) -> Post {
+    let address: Vec<str> = [owner.key(),child.clone(),cursor.clone(),"end"]
+    let live = Live { child: child.clone(), parent: owner.key(), owner: "", allowed: true, idle: true, previous: cursor.clone(), turn: "",
+        outcome: "interrupted", answer: "", message: "msg_${std.enc.hex_32(std.crypto.sha256(std.json.encode(address)))[0..32]}" }
+    let json = envelope(live,"cancelled","",false,"")
+    if notice != "" { json = reframe(std.json.Value.parse(json) ?? .Null,notice,"").encode() }
+    Post { parent: owner.key(), child: child.clone(), turn: cursor.clone(), message: live.message.clone(), json }
+}
+
+priv const REFUSAL: str = "This machine's owner turned off agent tools and workflows from your computer. Do the work somewhere else, or ask the user."
+
+// The parent learns that the machine refuses its computer, never the answer.
+pub fn outbox_refused(entry: std.json.Value) -> std.json.Value {
+    let meta = entry.get("metadata") ?? .Null
+    if text(entry.get("recipient") ?? .Null,"kind") == "workflow-agent" {
+        let before = meta.get("outcome") ?? .Null
+        if text(before,"turn") == "" { return .Null }
+        let outcome = std.json.object()
+        for key in ["turn","requestId"] { outcome.push(key.clone(),before.get(key) ?? .Null) }
+        outcome.push("errorMessage",.Str(REFUSAL.clone()))
+        outcome.push("usage",.Null)
+        return with(entry,[("text",.Str("")),("metadata",with(meta,[("state",.Str("error")),("outcome",outcome.finish())]))])
+    }
+    let next = std.json.object()
+    next.push("source",.Str("openchamber-session"))
+    next.push("sessionID",.Str(text(meta,"sessionID")))
+    next.push("state",.Str("error"))
+    next.push("status",.Str("failed"))
+    for key in ["title","chosenByAuto"] { if meta.get_view(key) is .Some(value) { next.push(key.clone(),value.to_owned()) } }
+    let body = "$REFUSAL The session keeps running on that machine, but its answers no longer come back to you."
+    let notice = reframe(with(entry,[("metadata",next.finish())]),body,"")
+    with(notice,[("final",.Bool(true))])
+}
+
+priv fn unframed(raw: str) -> str {
+    let end = "\n</openchamber-session>"
+    if !raw.starts_with("<openchamber-session ") || !raw.ends_with(end) { return raw.clone() }
+    let start = raw.find(">\n") ?? return raw.clone()
+    if start + 2 > raw.len() - end.len() { return raw.clone() }
+    raw[start+2..raw.len()-end.len()].clone()
+}
+
+priv fn blank(c: u8) -> bool { c == 32 || (c >= 9 && c <= 13) }
+
+// A result is data. Its text must not close the block that holds it or open
+// another one that names a different session.
+priv fn contained(body: str) -> str {
+    let mark = "openchamber-session"
+    let out = ""
+    let from: u64 = 0
+    for i in 0..body.len() {
+        if body.byte(i) != 60 { continue }
+        let at = i + 1
+        while at < body.len() && blank(body.byte(at)) { at += 1 }
+        if at < body.len() && body.byte(at) == 47 {
+            at += 1
+            while at < body.len() && blank(body.byte(at)) { at += 1 }
+        }
+        let end = at + mark.len()
+        if end > body.len() || !body.is_char_boundary(end) || std.text.ascii_lower_str(body[at..end].clone()) != mark { continue }
+        if end < body.len() {
+            let c = body.byte(end)
+            if c == 45 || c == 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) { continue }
+        }
+        out.push(body[from..i+1])
+        out.push("\\")
+        from = i + 1
+    }
+    if from == 0 { return body.clone() }
+    out.push(body[from..body.len()])
+    out
+}
+
+priv fn reframe(entry: std.json.Value, body: str, machine: str) -> std.json.Value {
+    let meta = entry.get("metadata") ?? .Null
+    let title = text(meta,"title")
+    if title == "" { title = "Dispatched session" }
+    let status = text(meta,"status")
+    let attr = if status == "" { "" } else { " status=\"$status\"" }
+    let place = if machine == "" { "" } else { " machine=\"${escape(machine)}\"" }
+    let block = "<openchamber-session sessionID=\"${escape(text(meta,"sessionID"))}\" state=\"${text(meta,"state")}\"$attr title=\"${escape(title)}\"$place>\n${contained(body)}\n</openchamber-session>"
+    with(entry,[("text",.Str(block)),("description",.Str(title))])
+}
+
+// Rebuild the message on the hub. The machine supplies only what happened:
+// the session, the machine and the block around them come from the hub.
+pub fn outbox_post(entry: std.json.Value, parent: str, child: str, node: str, name: str, resume: bool) -> Post {
+    let meta = entry.get("metadata") ?? .Null
+    let origin = std.json.object()
+    origin.push("kind",.Str("node"))
+    origin.push("id",.Str(node.clone()))
+    origin.push("name",.Str(name.clone()))
+    let next = std.json.object()
+    next.push("source",.Str("openchamber-session"))
+    next.push("sessionID",.Str(child.clone()))
+    for key in ["state","status","title"] { if meta.get_view(key) is .Some(value) { next.push(key.clone(),value.to_owned()) } }
+    next.push("origin",origin.finish())
+    for key in ["chosenByAuto","wakesLead","cause","assignment","lastReply","wait","leftover","oneShot"] {
+        if meta.get_view(key) is .Some(value) { next.push(key.clone(),value.to_owned()) }
+    }
+    let id = text(entry,"id")
+    let out = std.json.object()
+    out.push("id",.Str(id.clone()))
+    out.push("metadata",next.finish())
+    out.push("delivery",.Str("steer"))
+    out.push("resume",.Bool(resume))
+    let body = unframed((entry.get("text") ?? .Null).as_str() ?? "")
+    Post { parent: parent.clone(), child: child.clone(), turn: "", message: id, json: reframe(out.finish(),body,name).encode() }
+}
+
+// Watch reads these marks. The parent's chat does not keep them.
+pub fn Post.shown(post: Post) -> str {
+    let body = std.json.Value.parse(post.json) ?? return post.json.clone()
+    with(body,[("metadata",with(body.get("metadata") ?? .Null,[("leftover",.Null),("oneShot",.Null)]))]).encode()
+}

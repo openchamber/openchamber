@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 
 const localModelSchema = z.object({
-    id: z.string(), description: z.string().optional(), installed: z.boolean(), downloading: z.boolean(),
+    id: z.string(), offline: z.boolean().optional(), importable: z.boolean().optional(), description: z.string().optional(), installed: z.boolean(), downloading: z.boolean(),
     downloadProgress: z.number().nullable(), downloadError: z.string().nullable(),
     downloadBytes: z.number().optional(), speakers: z.array(z.string()).optional(), languages: z.array(z.string()).optional(),
 });

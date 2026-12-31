@@ -1,0 +1,204 @@
+namespace core
+
+priv fn assignment_add(c: Call, view_data: u64, key: u64, span: u64, usage: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.lead_has(c.arg(1), key)? { return }
+    let _ = history_push(c, c.get(view_data, "windows")?, key, span)?
+    let _ = history_push(c, c.get(view_data, "usage")?, key, usage)?
+}
+
+priv fn assignment_wait(c: Call, out: u64, key: u64, since: f64, until: f64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let branch = lead_new(c, "Set")?
+    c.lead_add(branch, key)?
+    let members: Vec<u64> = [key]
+    let i: u64 = 0
+    while i < members.len() {
+        let parent = members[i]
+        i += 1
+        for child in folder_rows(c, c.lead_at(c.get(state, "children")?, parent)?)? {
+            let worker = c.lead_at(c.get(state, "workers")?, child)?
+            if !c.lead_flag(worker, "born")? || c.lead_has(branch, child)? || c.lead_has(c.get(state, "latest")?, child)? { continue }
+            let born = c.lead_num(worker, "born")?
+            if born >= since && born <= until {
+                c.lead_add(branch, child)?
+                members.push(child)
+            }
+        }
+    }
+    c.lead_add(c.get(out, "unsettled")?, key)?
+    let children = core.napi.js_list(c.env, members.view_of()[1..members.len()])?
+    c.lead_put(c.get(out, "waits")?, key, c.lead_dict(["since", "children"], [c.number(since)?, children])?)?
+}
+
+priv fn assignment_children(c: Call, view_data: u64, key: u64, span: u64, expires: f64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let out = c.get(view_data, "out")?
+    let now = core.napi.js_f64(c.env, c.arg(4))?
+    let running = c.lead_flag(span, "running")?
+    let branch = lead_new(c, "Map")?
+    c.lead_put(branch, key, c.boolean(running))?
+    let members: Vec<u64> = [key]
+    let i: u64 = 0
+    let deadline = expires
+    while i < members.len() {
+        let parent = members[i]
+        i += 1
+        for child in folder_rows(c, c.lead_at(c.get(state, "children")?, parent)?)? {
+            let worker = c.lead_at(c.get(state, "workers")?, child)?
+            if !c.lead_flag(worker, "born")? { continue }
+            let born = c.lead_num(worker, "born")?
+            if running && born >= now { deadline = std.num.min(deadline, born + 1.0) }
+            if born < c.lead_num(span, "started")? || born >= c.lead_num(span, "ended")? || c.lead_has(branch, child)? { continue }
+            let inherited = c.lead_truth(c.lead_at(branch, parent)?)? && !c.lead_has(c.get(state, "latest")?, child)?
+            c.lead_put(branch, child, c.boolean(inherited))?
+            members.push(child)
+            c.lead_add(c.get(out, "sensitive")?, child)?
+            let live = c.lead_has(c.arg(3), child)?
+            if inherited && live { c.lead_add(c.get(out, "active")?, child)? }
+            let contained = c.lead_flag(worker, "idle")? && c.lead_num(worker, "idle")? <= c.lead_num(span, "ended")? && !live
+            let interval = delta_copy(c, span)?
+            c.set(interval, "started", c.get(worker, "born")?)?
+            assignment_add(c, view_data, child, interval, if contained { worker } else { c.object()? })?
+        }
+    }
+    deadline
+}
+
+priv fn assignment_running(c: Call, key: u64, sent: f64, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let live = c.lead_at(c.arg(3), key)?
+    if missing_value(c, live)? { return false }
+    let since = core.napi.js_f64(c.env, live)?
+    if since < sent { return false }
+    if c.lead_truth(value)? { return c.lead_flag(value, "waiting")? }
+    let worker = c.lead_at(c.get(c.receiver(), "workers")?, key)?
+    let idle = index_default(c, event_field(c, worker, "idle")?, c.number(0.0)?)?
+    if core.napi.js_f64(c.env, idle)? >= sent { return false }
+    for interval in folder_rows(c, c.call(c.arg(2), c.undefined(), [key])?)? {
+        if c.lead_same(c.get(interval, "member")?, key)? && c.lead_num(interval, "started")? >= sent && c.lead_num(interval, "ended")? < since { return false }
+    }
+    true
+}
+
+priv fn assignment_window(c: Call, view_data: u64, job: u64, expires: f64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let out = c.get(view_data, "out")?
+    let now = core.napi.js_f64(c.env, c.arg(4))?
+    let closed = c.get(c.arg(0), "closedAt")?
+    let open = c.lead_same(closed, c.null())?
+    let until = if missing_value(c, closed)? { now } else { core.napi.js_f64(c.env, closed)? }
+    let key = c.get(job, "member")?
+    let id = c.get(job, "id")?
+    let report = c.string("${c.text(key)?}/${c.text(id)?}")?
+    let records = c.lead_at(c.get(state, "measured")?, report)?
+    let deadline = expires
+    let value = c.undefined()
+    for row in folder_rows(c, records)? {
+        value = row
+        let ended = c.lead_num(row, "ended")?
+        if ended <= until { break }
+        if open { deadline = std.num.min(deadline, ended) }
+    }
+    let sent = c.lead_num(job, "sent")?
+    let since = if c.lead_truth(value)? { c.lead_num(value, "started")? } else { sent }
+    let latest = c.lead_same(c.lead_at(c.get(state, "latest")?, key)?, id)?
+    let unsettled = open && latest && (!c.lead_truth(value)? || c.lead_flag(value, "waiting")?)
+    let current = c.lead_same(c.get(job, "superseded")?, c.null())?
+    if current && unsettled { assignment_wait(c, out, key, since, if c.lead_truth(value)? { c.lead_num(value, "ended")? } else { now })? }
+    let _ = c.method(c.get(out, "reports")?, "push", [report])?
+    if !current && !missing_value(c, c.arg(5))? { current = c.lead_same(c.lead_at(c.arg(5), key)?, id)? }
+    if current && unsettled { c.lead_add(c.get(out, "sensitive")?, key)? }
+    let running = current && open && latest && assignment_running(c, key, sent, value)?
+    if running { c.lead_add(c.get(out, "active")?, key)? }
+    let ended = if c.lead_truth(value)? { c.lead_num(value, "ended")? } else { sent }
+    let end = std.num.min(if running { now } else { ended }, until)
+    let span = c.lead_dict(["started", "ended", "running"], [c.number(since)?, c.number(end)?, c.boolean(running)])?
+    assignment_add(c, view_data, key, span, if c.lead_truth(value)? && ended <= until { value } else { c.object()? })?
+    if running && since >= now { deadline = std.num.min(deadline, since + 1.0) }
+    if end <= since { return deadline }
+    assignment_children(c, view_data, key, span, deadline)?
+}
+
+priv fn assignment_scope(c: Call, out: u64, usage: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in c.lead_iter(c.method(usage, "keys", [])?)? {
+        let values = folder_rows(c, c.lead_at(usage, key)?)?
+        let gaps = lead_new(c, "Set")?
+        let totals = c.object()?
+        for field in ["tokens", "cost", "cacheReadTokens"] {
+            let amount: f64 = 0.0
+            let count: u64 = 0
+            for row in values {
+                if missing_value(c, c.get(row, field)?)? { continue }
+                amount += c.lead_num(row, field)?
+                count += 1
+            }
+            if count < values.len() || c.lead_has(c.get(out, "active")?, key)? { c.lead_add(gaps, c.string(field)?)? }
+            c.set(totals, field, if count > 0 { c.number(amount)? } else { c.undefined() })?
+        }
+        c.lead_put(c.get(out, "scoped")?, key, totals)?
+        c.lead_put(c.get(out, "missing")?, key, gaps)?
+    }
+}
+
+pub fn lead_time_order(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.number(c.lead_num(c.arg(0), "started")? - c.lead_num(c.arg(1), "started")?)?
+}
+
+priv fn assignment_times(c: Call, out: u64, windows: u64, expires: f64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deadline = expires
+    let times = Vec.new<u64>()
+    let advances = false
+    let keys = c.lead_iter(c.arg(1))?
+    for key in c.lead_iter(c.method(windows, "keys", [])?)? { keys.push(key) }
+    for pool in draft_items(c, c.arg(0), "poolIds")? { keys.push(c.string("pool:${c.text(pool)?}")?) }
+    for name in keys {
+        for interval in folder_rows(c, c.call(c.arg(2), c.undefined(), [name])?)? {
+            let member = c.get(interval, "member")?
+            let key = history_key(c, member)?
+            if c.lead_has(c.arg(1), key)? || c.text(key)?.starts_with("pool:") {
+                if c.lead_flag(interval, "running")? { advances = true }
+                times.push(interval)
+                continue
+            }
+            for span in folder_rows(c, c.lead_at(windows, key)?)? {
+                let start = c.lead_num(interval, "started")?
+                if c.lead_flag(span, "running")? && c.lead_flag(interval, "running")? {
+                    advances = true
+                    if start >= core.napi.js_f64(c.env, c.arg(4))? { deadline = std.num.min(deadline, start + 1.0) }
+                }
+                let a = std.num.max(start, c.lead_num(span, "started")?)
+                let b = std.num.min(c.lead_num(interval, "ended")?, c.lead_num(span, "ended")?)
+                if b > a { times.push(c.lead_dict(["member", "started", "ended"], [member, c.number(a)?, c.number(b)?])?) }
+            }
+        }
+    }
+    let sorted = c.method(core.napi.js_list(c.env, times)?, "sort", [c.closure("lead.timeOrder", c.receiver())?])?
+    c.set(out, "times", sorted)?
+    c.set(out, "expires", c.number(deadline)?)?
+    c.set(out, "advances", c.boolean(advances && c.lead_same(c.get(c.arg(0), "closedAt")?, c.null())?))?
+}
+
+pub fn lead_assignment_project(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let id = c.get(c.arg(0), "id")?
+    let ids = draft_items(c, c.arg(0), "assignmentIds")?
+    let jobs = folder_rows(c, c.lead_at(c.get(state, "byDirection")?, id)?)?
+    let seen = Set.new<str>()
+    for key in ids {
+        if !seen.insert(c.text(key)?) { continue }
+        let extra = c.lead_at(c.get(state, "byId")?, key)?
+        if c.lead_truth(extra)? && !c.lead_same(c.get(extra, "direction")?, id)? { jobs.push(extra) }
+    }
+    if !ids.is_empty() {
+        let sorted = c.method(core.napi.js_list(c.env, jobs)?, "sort", [c.closure("lead.assignmentOrder", state)?])?
+        jobs = folder_rows(c, sorted)?
+    }
+    let out = c.lead_dict(["scoped", "times", "active", "reports", "missing", "unsettled", "waits", "sensitive"], [lead_new(c, "Map")?, c.undefined(), lead_new(c, "Set")?, core.napi.js_list(c.env, [])?, lead_new(c, "Map")?, lead_new(c, "Set")?, lead_new(c, "Map")?, lead_new(c, "Set")?])?
+    let usage = lead_new(c, "Map")?
+    let windows = lead_new(c, "Map")?
+    let view_data = c.lead_dict(["out", "usage", "windows"], [out, usage, windows])?
+    let expires = core.napi.js_f64(c.env, core.napi.js_global(c.env, "Infinity")?)?
+    for job in jobs { expires = assignment_window(c, view_data, job, expires)? }
+    assignment_scope(c, out, usage)?
+    assignment_times(c, out, windows, expires)?
+    out
+}

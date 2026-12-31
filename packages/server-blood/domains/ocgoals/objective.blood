@@ -1,0 +1,170 @@
+namespace ocgoals
+
+pub struct Store { priv dir: str }
+pub struct Reply { pub status: u16, pub body: str }
+
+pub fn Store.new(data_dir: str) -> Store {
+    Store { dir: std.path.join(data_dir, "goals") }
+}
+
+pub fn valid_id(id: str) -> bool {
+    if id.len() < 4 || id.len() > 128 { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if c == '_' || c == '-' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { continue }
+        return false
+    }
+    true
+}
+
+priv fn js_trim(s: str) -> str {
+    let start = s.len()
+    let end: u64 = 0
+    let offset: u64 = 0
+    for c in s.chars() {
+        let next = offset + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if c != 0xfeff && (c == 0x85 || !std.text.is_whitespace(c)) {
+            if start == s.len() { start = offset }
+            end = next
+        }
+        offset = next
+    }
+    if end == 0 { return "" }
+    s[start..end].clone()
+}
+
+priv fn clip(s: str, limit: u64) -> str {
+    if s.len() <= limit { return s.clone() }
+    let units: u64 = 0
+    let end: u64 = 0
+    for c in s.chars() {
+        if units == limit { break }
+        units += if c > 65535 { 2 } else { 1 }
+        if units > limit { return "${s[0..end]}�" }
+        end += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    s[0..end].clone()
+}
+
+// JSON prints floats with a decimal point. String(number) also uses different
+// thresholds for exponent notation: 1e-6 through just below 1e21 are plain.
+priv fn decimal(n: f64) -> str {
+    if n == 0.0 { return "0" }
+    let sign = if n < 0.0 { "-" } else { "" }
+    let raw = std.json.encode(if n < 0.0 { -n } else { n })
+    let parts = raw.split("e")
+    let mantissa = parts[0]
+    let exp: i64 = if parts.len() > 1 { std.num.parse_i64(parts[1].replace("+", "")) ?? 0 } else { 0 }
+    let point = (mantissa.find(".") ?? mantissa.len()).to_i64() + exp
+    let digits = mantissa.replace(".", "")
+    let a: u64 = 0
+    let b = digits.len()
+    while a < b && digits.byte(a) == '0' { a += 1 }
+    while b > a && digits.byte(b - 1) == '0' { b -= 1 }
+    if a == b { return "0" }
+    let k = point - a.to_i64()
+    let out = sign.clone()
+    if k <= -6 || k > 21 {
+        out.push(digits[a..a + 1])
+        if b > a + 1 { out.push(".${digits[a + 1..b]}") }
+        out.push(if k > 0 { "e+${k - 1}" } else { "e${k - 1}" })
+    } else if k <= 0 {
+        out.push("0.")
+        for _ in 0..(-k).to_u64() { out.push("0") }
+        out.push(digits[a..b])
+    } else {
+        let split = a + k.to_u64()
+        out.push(digits[a..std.num.min(split, b)])
+        if split < b { out.push(".${digits[split..b]}") }
+        else { for _ in b..split { out.push("0") } }
+    }
+    out
+}
+
+priv fn content(v: std.json.Value) -> Option<str> {
+    if v.is_null() { return .Some("") }
+    if v.is_object() {
+        if v.get_view("toString").is_some() { return .None }
+        return .Some("[object Object]")
+    }
+    if v.is_array() {
+        let result = ""
+        for i in 0..v.len() {
+            if i > 0 { result.push(",") }
+            result.push(content(v.at(i) ?? .Null) ?? return .None)
+        }
+        return .Some(result)
+    }
+    if v.as_str() is .Some(s) { return .Some(s) }
+    if v.as_f64() is .Some(n) { return .Some(decimal(n)) }
+    .Some(std.json.encode(v))
+}
+
+priv fn folder(s: Store, create: bool) -> bool needs { std.sys.Fs } {
+    let stat = std.sys.Fs.lstat(s.dir) catch {
+        std.sys.IoError { kind: .NotFound, .. } => {
+            if !create { return false }
+            std.sys.Fs.make_dir_all(s.dir) ?? return false
+            std.sys.Fs.lstat(s.dir) ?? return false
+        },
+        std.sys.IoError { .. } => return false,
+    }
+    stat.kind is .Dir
+}
+
+pub fn Store.read(s: Store, id: str) -> Option<str> needs { std.sys.Fs } {
+    if !valid_id(id) || !folder(s, false) { return .None }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("${s.dir}/$id.md", std.u64.MAX) ?? return .None
+    .Some(clip(js_trim(bytes.to_str() ?? return .None), 5000))
+}
+
+pub fn Store.resolve(s: Store, id: str, goal: Goal) -> str needs { std.sys.Fs } {
+    if goal.objective_file {
+        let file = s.read(id) ?? ""
+        if !file.is_empty() { return file }
+    }
+    goal.objective.clone()
+}
+
+priv fn error(status: u16, message: str) -> Reply {
+    Reply { status, body: "{\"error\":${std.json.encode(message)}}" }
+}
+
+pub fn Store.get(s: Store, id: str) -> Reply needs { std.sys.Fs } {
+    let .Some(text) = s.read(id) else { return error(404, "objective not found") }
+    Reply { status: 200, body: "{\"content\":${std.json.encode(text)}}" }
+}
+
+pub fn Store.delete(s: Store, id: str) -> Reply needs { std.sys.Fs } {
+    if valid_id(id) && folder(s, false) {
+        let path = "${s.dir}/$id.md"
+        let info = try std.sys.Fs.lstat(path)
+        if info is .Ok(st) && !(st.kind is .Dir) { std.sys.Fs.remove(path) ?? () }
+    }
+    Reply { status: 200, body: r#"{"ok":true}"# }
+}
+
+priv fn write(s: Store, id: str, text: str) -> bool needs { std.sys.Fs } {
+    if !valid_id(id) || !folder(s, true) { return false }
+    let path = "${s.dir}/$id.md"
+    let info = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return (try std.sys.write_text(path, text)).is_ok(),
+        std.sys.IoError { .. } => return false,
+    }
+    (info.kind is .File) && (try std.sys.write_text(path, text)).is_ok()
+}
+
+pub fn Store.put(s: Store, id: str, body: std.json.Value, current: Option<Goal>) -> Reply needs { std.sys.Fs } {
+    let ok = r#"{"ok":true}"#
+    if body.get_view("goalId") is .Some(value) {
+        let .Some(goal) = current else { return error(409, "goal changed") }
+        if value.as_str() != .Some(goal.id.clone()) || goal.status == "complete" { return error(409, "goal changed") }
+        ok = "{\"ok\":true,\"goalId\":${std.json.encode(goal.id)}}"
+    }
+    if !valid_id(id) { return error(400, "invalid session id") }
+    let raw = content(field(body, "content")) ?? return error(500, "Cannot convert object to primitive value")
+    let text = clip(js_trim(raw), 5000)
+    if text.is_empty() { return error(400, "objective content is required") }
+    if !write(s, id, text) { return error(500, "Failed to write goal objective") }
+    Reply { status: 200, body: ok }
+}

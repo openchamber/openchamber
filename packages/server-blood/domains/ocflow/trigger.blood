@@ -1,0 +1,176 @@
+namespace ocflow
+
+// Only the signature-verifying HOOK host may issue this grant. Neither the
+// public action dispatcher nor the VM can select this entry point.
+priv fn trigger_authority(s: Scope) -> bool {
+    s.caller == "host" && s.trusted && s.allowed && s.enabled && s.policy && !s.worker && !s.lead &&
+        s.session == "" && ocdirlock.absolute(s.directory) && token(s.saved_name,"name",64) &&
+        s.source != "" && s.delivery_id.trim() != "" && s.delivery_id.len() <= 512
+}
+
+pub fn delivery_key(address: str, delivery: str) -> str {
+    "hook:${hash(address)}:${std.enc.hex_32(std.crypto.sha256(delivery))}"
+}
+
+priv fn delivery_matches(value: std.json.Value, key: str) -> bool {
+    if value.is_null() { return key.starts_with("local:") && key.len() == 38 }
+    let delivery = value.as_str() ?? return false
+    delivery != "" && (delivery == key || (key.starts_with("hook:") && key.len() == 94 &&
+        key.ends_with(":${std.enc.hex_32(std.crypto.sha256(delivery))}")))
+}
+
+priv fn trigger_matches(trigger: std.json.Value, args: std.json.Value, directory: str, name: str, delivery: str) -> bool {
+    let payload = field(args,"trigger")
+    only(trigger,["kind","index","key"]) && field(trigger,"kind").as_str() == .Some("webhook") &&
+        field(trigger,"key").as_str() == .Some(hash("$directory\0$name")) &&
+        (field(trigger,"index").as_u64() ?? 10) < 10 && field(payload,"kind").as_str() == .Some("webhook") &&
+        delivery_matches(field(payload,"deliveryId"),delivery) && text(payload,"provider") != ""
+}
+
+// A delivery is saved before its script runs, so it can be running without
+// calls. It can wait or stop only on calls it made.
+priv fn delivery_state(r: Run) -> bool {
+    finished(r) || r.state == "running" || (!r.items.is_empty() && (r.state == "waiting" || r.state == "stopping"))
+}
+
+priv fn unstarted(r: Run) -> bool { r.state == "running" && r.items.is_empty() && r.snapshot == "" }
+
+// Private evidence for the host to reconcile against its own admission
+// record. It is never part of the panel projection or an execution grant.
+pub struct HistoryEvidence {
+    pub delivery: str
+    pub provider_delivery: str
+    pub digest: str
+    pub script: str
+}
+
+pub fn direct_history(raw: str, row: std.json.Value, directory: str) -> Option<HistoryEvidence> {
+    let id = field(row,"id").as_str()?
+    if !valid(id) || directory == "" { return .None }
+    let r = decode_journal(raw,id)?
+    if r.owner != "" || r.directory != directory || r.script == "" || r.saved != r.name ||
+        r.attempt != 1 || r.created == 0 || r.started != r.created || r.count != 0 ||
+        !r.carried.is_empty() || r.delivery_id.trim() == "" || r.delivery_id.len() > 512 { return .None }
+    let args = std.json.Value.parse(r.args) ?? return .None
+    let payload = field(args,"trigger")
+    let providers: Vec<str> = ["github","gitlab","linear","sentry","stripe","standard","generic"]
+    if !providers.contains(text(payload,"provider")) || field(payload,"via").as_str() != .Some("direct") { return .None }
+    match r.state {
+        "running" => { if r.ended != 0 || r.result != "" || r.reason != "" { return .None } },
+        "completed" => { if r.ended == 0 || r.reason != "" || (try std.json.Value.parse(r.result)).is_err() { return .None } },
+        "failed" => { if r.ended == 0 || r.result != "" { return .None } },
+        _ => return .None,
+    }
+    if (std.json.Value.parse(summary(r)) ?? return .None) != row { return .None }
+    // The seal covers the start, not the result. Undo only the changes a
+    // single tick without calls can commit. Keep the original program, args and identity.
+    if finished(r) {
+        r.state = "running"
+        r.ended = 0
+        r.result = ""
+        r.reason = ""
+        r.phase = ""
+        r.steps.clear()
+        r.logs.clear()
+    }
+    let digest = std.enc.hex_32(std.crypto.sha256(journal(r)))
+    .Some(HistoryEvidence { delivery: move r.delivery_id, provider_delivery: field(payload,"deliveryId").as_str() ?? "",
+        digest: move digest, script: move r.script })
+}
+
+// A retry can recover the original notification only from the canonical run,
+// never from the retry payload. The host counts meta.concurrency separately.
+pub struct TriggerSlot {
+    pub id: str = ""
+    pub pending: str = ""
+    pub delivery: str = ""
+    pub notification: str = ""
+}
+
+priv fn same_delivery(run: Run, s: Scope) -> bool {
+    if run.directory != s.directory || run.saved != s.saved_name || run.delivery_id != s.delivery_id { return false }
+    // The durable start covers a lost seen-store update but must not keep
+    // a finished delivery reserved after the provider's seven-day window.
+    !finished(run) || run.created > s.now || s.now - run.created < 604800000
+}
+
+pub fn trigger_slot(root: str, s: Scope) -> Option<TriggerSlot> needs { std.sys.Fs } {
+    if !trigger_authority(s) { return .None }
+    let dir = std.path.join(root,"workflow-runs-native")
+    let slot = TriggerSlot {}
+    for entry in (std.sys.Fs.list(dir) ?? return .None) {
+        if !entry.name.ends_with(".json") { continue }
+        let run = load(dir,entry.name[0..entry.name.len()-5])?
+        if run.directory != s.directory || run.saved != s.saved_name || run.delivery_id == "" { continue }
+        // A claimed start whose process stopped can stay here. The caller's
+        // own run takes precedence over it.
+        if unstarted(run) && run.script == s.source && (slot.pending == "" || run.id == s.fresh) {
+            slot.pending = run.id.clone()
+            slot.delivery = run.delivery_id.clone()
+            slot.notification = event(run)
+        }
+        if !same_delivery(run,s) { continue }
+        if slot.id != "" { return .None }
+        slot.id = run.id.clone()
+    }
+    .Some(move slot)
+}
+
+pub fn start_triggered(root: str, scope: Scope, input: std.json.Value, frame: Frame) -> Reply needs { std.sys.Fs } {
+    let s = scope
+    let trigger = field(input,"trigger")
+    let args = field(input,"args")
+    if !trigger_authority(s) || !only(input,["directory","script","args","trigger","note","savedName","argsLimit","readOnly"]) ||
+        field(input,"readOnly").as_bool().is_none() || field(input,"argsLimit").as_u64() != .Some(3000000) ||
+        field(input,"directory").as_str() != .Some(s.directory.clone()) ||
+        field(input,"script").as_str() != .Some(s.source.clone()) ||
+        field(input,"savedName").as_str() != .Some(s.saved_name.clone()) || !only(args,["trigger"]) ||
+        !trigger_matches(trigger,args,s.directory,s.saved_name,s.delivery_id) {
+        return error(403,"Unverified webhook delivery")
+    }
+    if units(args.encode()) > 3000000 { return error(400,"Webhook args exceed 3000000 characters") }
+    if !valid(s.fresh) { return error(400,"Invalid workflow id") }
+    let dir = std.path.join(root,"workflow-runs-native")
+    let info = std.sys.Fs.lstat(dir) ?? return error(503,"Missing workflow journal")
+    if !(info.kind is .Dir) || !ocdirlock.private_at(dir,info,0o7777,0o700) { return error(503,"Invalid workflow journal") }
+    // Both checks run again after compilation, under the same writer lock.
+    // The run itself is the durable claim: no separate marker can get ahead.
+    let entries = std.sys.Fs.list(dir) ?? return error(500,"Could not read workflow runs")
+    for entry in entries {
+        if !entry.name.ends_with(".json") { continue }
+        let .Some(old) = load(dir,entry.name[0..entry.name.len()-5]) else { return error(500,"Could not read workflow run") }
+        if old.id == s.fresh || same_delivery(old,s) {
+            return error(409,"Workflow already started")
+        }
+    }
+    let run = match compiled_trigger(s,input,frame) {
+        .Ok(value) => move value,
+        .Err(reply) => { return move reply },
+    }
+    save(dir,run,ok("{\"runId\":${quoted(run.id)}}"))
+}
+
+// The host can bind recovery to the exact initial bytes before publication.
+// This only decodes the completed compiler exchange. It grants no admission.
+pub fn trigger_digest(s: Scope, input: std.json.Value, frame: Frame) -> Option<str> {
+    if !trigger_authority(s) || frame.request == "" { return .None }
+    let .Ok(run) = compiled_trigger(s,input,frame) else { return .None }
+    .Some(std.enc.hex_32(std.crypto.sha256(journal(run))))
+}
+
+priv fn compiled_trigger(s: Scope, input: std.json.Value, frame: Frame) -> Result<Run,Reply> {
+    let args = field(input,"args")
+    let trigger = field(input,"trigger")
+    let meta = match compile(s.source,args,false,frame,true,trigger.encode()) {
+        .Ok(value) => move value,
+        .Err(reply) => { return .Err(move reply) },
+    }
+    let fitted = field(meta,"args")
+    if field(fitted,"trigger") != field(args,"trigger") { return .Err(error(403,"Webhook payload changed")) }
+    let phases = std.json.decode<Vec<str>>(field(meta,"phases").encode()) ?? return .Err(error(503,"Invalid workflow phases"))
+    let run = Run { id: s.fresh.clone(), owner: "", directory: s.directory.clone(), script: s.source.clone(),
+        args: fitted.encode(), name: text(meta,"name"), description: text(meta,"description"), phases: move phases,
+        saved: s.saved_name.clone(), panel: true, created: s.now, started: s.now, state: "running", attempt: 1,
+        trigger: trigger.encode(), delivery_id: s.delivery_id.clone(), read_only: field(input,"readOnly").as_bool() ?? true }
+    .Ok(move run)
+}

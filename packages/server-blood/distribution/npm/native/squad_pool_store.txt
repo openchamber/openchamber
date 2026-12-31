@@ -1,0 +1,1 @@
+squadPool.queueRows squad_queue_rows call

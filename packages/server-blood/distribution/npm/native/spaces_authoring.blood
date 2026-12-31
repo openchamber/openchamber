@@ -1,0 +1,35 @@
+namespace core
+
+pub fn guest_describe_blocks(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let lines: Vec<u64> = []
+    let questions: Vec<u64> = []
+    let names = c.arg(1)
+    let guests = c.arg(0)
+    for i in 0..core.napi.js_len(c.env, guests)?.to_u64() {
+        let blocks = c.get(core.napi.js_at(c.env, guests, i.to_u32())?, "blocks")?
+        if !core.napi.js_truthy(c.env, blocks)? { continue }
+        for j in 0..core.napi.js_len(c.env, blocks)?.to_u64() {
+            let block = core.napi.js_at(c.env, blocks, j.to_u32())?
+            let name = c.get(block, "name")?
+            if core.napi.js_is_true(c.env, c.method(names, "has", [name])?)? { continue }
+            let _ = c.method(names, "add", [name])?
+            let args = c.get(block, "args")?
+            let json = c.get(block, "jsonArgs")?
+            let parts: Vec<u64> = []
+            for k in 0..core.napi.js_len(c.env, args)?.to_u64() {
+                let arg = core.napi.js_at(c.env, args, k.to_u32())?
+                let typed = core.napi.js_truthy(c.env, json)? && core.napi.js_is_true(c.env, c.method(json, "includes", [arg])?)?
+                parts.push(c.method(arg, "concat", [c.string(if typed { ": json" } else { ": string" })?])?)
+            }
+            let signature = c.method(core.napi.js_list(c.env, parts)?, "join", [c.string(", ")?])?
+            if lines.len() == 0 { lines.push(c.string("More UI block components, from the user's extensions. An Item like any other, each draws itself:")?) }
+            lines.push(c.method(name, "concat", [c.string("(")?, signature, c.string("): ")?, c.get(block, "description")?])?)
+            if core.napi.js_truthy(c.env, c.get(block, "answers")?)? { questions.push(name) }
+        }
+    }
+    if questions.len() > 0 {
+        let names = c.method(core.napi.js_list(c.env, questions)?, "join", [c.string(" or ")?])?
+        lines.push(c.method(c.string("To ask the user, when its description fits, use ")?, "concat", [names, c.string(" in a reply block: it takes the answer itself, in place of Choice, the question tool or a page with awaitAnswer.")?])?)
+    }
+    c.method(core.napi.js_list(c.env, lines)?, "join", [c.string("\n")?])?
+}

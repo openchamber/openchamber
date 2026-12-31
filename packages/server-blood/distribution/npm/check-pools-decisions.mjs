@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+const load = name => import(pathToFileURL(resolve(process.argv[2], `lib/pools/${name}.js`)));
+const { decideForSquad } = await load('coordinator-decisions');
+const { create, mutate, remember } = await load('queue');
+const { NoCoordinatorProgress } = await load('coordinator');
+const now = Date.now;
+Date.now = () => 421;
+try {
+  const pool = create('owner', '/tmp', { goal: 'Build', authority: 'local', approvedModels: ['p/m'] });
+  pool.poolId = 'pool_x';
+  pool.pid = 1;
+  const boss = pool.tasks[0];
+  const choose = (...decisions) => decideForSquad(pool, boss, { decisions, tasks: [] }, 'manager');
+  const make = key => ({ key, brief: `Build ${key}` });
+  mutate(pool, 'squad.enqueue', { tasks: [make('one'), { ...make('two'), dependsOn: ['one'] }] });
+  mutate(pool, 'squad.configure', { approvedModels: ['p/n'], tasks: [{ key: 'two', brief: 'Check work' }] });
+  const [, one, two] = pool.tasks;
+  remember(pool, ['hello'], one);
+  Object.assign(one, { state: 'done', outcome: 'fail', attempts: 1 });
+  const choice = { key: 'one', decision: 'close', reason: 'tested' };
+  assert.throws(() => choose(choice), /holds up/);
+  assert.throws(() => choose({ ...choice, decision: 'accept' }), /Request a correction/);
+  choose({ ...choice, decision: 'rework' });
+  assert.equal(one.decisions[0].by, 'manager');
+  Object.assign(one, { state: 'done', outcome: 'fail', attempts: 2 });
+  choose({ ...choice, dependents: 'start' });
+  assert.equal(one.accepted, true);
+  assert.throws(() => choose(choice), NoCoordinatorProgress);
+  Object.assign(two, { state: 'blocked', question: 'why?', continueAfterQuestion: true });
+  choose({ key: 'two', answer: 'yes' });
+  assert.equal(two.answer, 'yes');
+  assert.equal(pool.tasks[2], two);
+  assert.throws(() => mutate(pool, 'squad.configure', { tasks: [{ key: 'two', dependsOn: ['two'] }] }), /Circular dependency/);
+  console.log(JSON.stringify(pool));
+} finally { Date.now = now; }

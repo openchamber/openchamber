@@ -1,0 +1,200 @@
+namespace server
+
+// GitHub pull request reads for the bound repository. The grant picks the
+// peer. Every request checks the grant, the binding and the peer again.
+priv struct HubPeer {
+    priv binding: ScmBinding
+    priv user: str
+    priv raw: str
+    priv port: str
+}
+
+priv const HUB_THREADS: str = r"id path line startLine diffSide subjectType isOutdated isResolved viewerCanReply viewerCanResolve viewerCanUnresolve comments(first: 50) { nodes { id state body createdAt url author { login avatarUrl } } }"
+priv const HUB_DRAFTS: str = r"reviews(states: [PENDING], first: 5) { nodes { id viewerDidAuthor body comments(first: 100) { nodes { id body path line startLine subjectType author { login avatarUrl } } } } }"
+priv const HUB_REVIEW: str = r"databaseId author { login avatarUrl } body state createdAt url"
+
+// The body of a read carries its options. No option reaches the provider.
+priv fn hub_lookup(query: Map<str,str>, path: str, route: u32) -> Option<ScmRequest> {
+    let b = ScmBinding { provider: "github", instance: query.lookup("instance")?, directory: query.lookup("directory")?,
+        repositoryId: query.lookup("repositoryId")?, accountId: query.lookup("accountId")?,
+        primaryRemote: query.lookup("primaryRemote")?, bindingRevision: gl_number(query.lookup("bindingRevision")?)?,
+        owner: "", repo: "" }
+    let number = gl_number(query.lookup("number")?)?
+    if number > 2147483647 { return .None }
+    let expected: u64 = 7
+    let options = ""
+    if route == 717 {
+        // GitHub has no separate timeline here. Web ignores that option too.
+        for flag in ["diff","checkDetails","timeline"] {
+            if query.lookup(flag) is .Some(value) {
+                if value != "1" { return .None }
+                expected += 1
+                options.push(flag)
+            }
+        }
+    }
+    if query.contains("owner") || route == 718 {
+        b.owner = query.lookup("owner")?
+        b.repo = query.lookup("repo")?
+        if !scm_project_part(b.owner) || !scm_project_part(b.repo) { return .None }
+        expected += 2
+    }
+    if expected != query.len() { return .None }
+    .Some(ScmRequest { method: "GET", path: path.clone(), context: b, number, body: options, idempotencyKey: "" })
+}
+
+priv fn hub_current(p: HubPeer, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let g = std.json.decode<ScmGrant>(p.raw) ?? return false
+    g.binding == p.binding && gl_current(g,dir,config,meta,pages) &&
+        (!config.scm_fixture || result_raw(dir,"github-peer.json") == .Some(p.port.clone()))
+}
+
+priv fn hub_fetch(p: HubPeer, move request: http.ClientRequest, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<str>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    if !hub_current(p,dir,config,meta,pages) { return .None }
+    let g = std.json.decode<ScmGrant>(p.raw) ?? return .None
+    let reply = so_send(g,dir,config,request.with_max_response_bytes(4194304).with_timeout(http.ClientTimeout {
+        total_ms: 5000, connect_ms: 1000, headers_ms: 4000
+    })) ?? return .None
+    if reply.status != 200 { return .None }
+    .Some(std.text.from_utf8_slice(reply.body) ?? return .None)
+}
+
+// `.Null` is a failed read. The caller decides if the answer can do without it.
+priv fn hub_get(p: HubPeer, path: str, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> std.json.Value
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let request = http.ClientRequest.get("${github_root(p.binding,p.port)}/$path")
+    let text = hub_fetch(p,move request,dir,config,meta,pages) ?? return .Null
+    let doc = std.json.Value.parse(text) ?? return .Null
+    if answer_unique(doc) { doc } else { .Null }
+}
+
+priv fn hub_graph(p: HubPeer, query: str, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> std.json.Value
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let body = "{\"query\":${std.json.encode(query)}}"
+    let request = http.ClientRequest.post(github_graph(p.binding,p.port)).with_json_body(body)
+    let text = hub_fetch(p,move request,dir,config,meta,pages) ?? return .Null
+    let doc = std.json.Value.parse(text) ?? return .Null
+    if !answer_unique(doc) || doc.get_view("errors").is_some() { return .Null }
+    change_field(doc,"data")
+}
+
+priv fn hub_repository(b: ScmBinding) -> str {
+    "repository(owner: ${std.json.encode(b.owner)}, name: ${std.json.encode(b.repo)})"
+}
+
+priv fn hub_threads_query(b: ScmBinding, number: u64, after: str) -> str {
+    let cursor = if after.is_empty() { "" } else { ", after: ${std.json.encode(after)}" }
+    let head = "query ReviewState { viewer { databaseId } ${hub_repository(b)} { pullRequest(number: $number) { viewerDidAuthor headRefOid"
+    "$head $HUB_DRAFTS reviewThreads(first: 100$cursor) { pageInfo { hasNextPage endCursor } nodes { $HUB_THREADS } } } } }"
+}
+
+priv fn hub_reviews_query(b: ScmBinding, number: u64) -> str {
+    let latest = "(first: 100) { pageInfo { hasNextPage } nodes { $HUB_REVIEW } }"
+    let head = "query ReferenceReviews { ${hub_repository(b)} { pullRequest(number: $number) { reviews(last: 100) { nodes { $HUB_REVIEW } }"
+    "$head latestOpinionatedReviews$latest latestReviews$latest } } }"
+}
+
+priv fn hub_stack_query(b: ScmBinding, number: u64) -> str {
+    let entries = "entries(first: 50) { nodes { position pullRequest { number title url state isDraft headRefName } } }"
+    "query PullStack { ${hub_repository(b)} { issueOrPullRequest(number: $number) { __typename ... on PullRequest { stack { number baseRefName $entries } } } } }"
+}
+
+priv fn hub_sha(value: str) -> bool {
+    if value.is_empty() || value.len() > 64 { return false }
+    for ch in value.chars() { if !(ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'f') { return false } }
+    true
+}
+
+// Drafts belong to the viewer, so the answer must come from the granted account.
+priv fn hub_state(p: HubPeer, number: u64, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<std.json.Value>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let found: Vec<std.json.Value> = []
+    let after = ""
+    while found.len() < 10 {
+        let data = hub_graph(p,hub_threads_query(p.binding,number,after),dir,config,meta,pages)
+        let viewer = gl_id(change_field(data,"viewer"),"databaseId")
+        if viewer == 0 || p.user != "${p.binding.instance}#$viewer" { return .None }
+        let pull = change_field(change_field(data,"repository"),"pullRequest")
+        let info = change_field(change_field(pull,"reviewThreads"),"pageInfo")
+        found.push(pull)
+        if change_field(info,"hasNextPage") != .Bool(true) { break }
+        let next = field_text(info,"endCursor")
+        if next.is_empty() || next == after { return .None }
+        after = move next
+    }
+    hub_review_state(found)
+}
+
+// Jobs and annotations are extra. After ten seconds the rest count as unread,
+// because this read holds the repository.
+priv fn hub_details(mut c: HubContext, p: HubPeer, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let until = machine_time() + 10000
+    let checks = hub_checks(c.runs,c.statuses)
+    for run in checks.runs {
+        let ids = hub_job(field_text(run,"details_url"))
+        let known = false
+        for set in c.jobs { if set.id == ids.run { known = true } }
+        if ids.run > 0 && !known && machine_time() < until {
+            let doc = hub_get(p,"actions/runs/${ids.run}/jobs?per_page=100",dir,config,meta,pages)
+            c.jobs.push(HubRows { id: ids.run, rows: change_field(doc,"jobs") })
+        }
+        let conclusion = std.text.ascii_lower_str(field_text(run,"conclusion"))
+        if conclusion.is_empty() || hub_passed(conclusion) { continue }
+        let id = gl_id(run,"id")
+        let notes: buf<std.json.Value> = std.buf.new()
+        for page in 1..=3 {
+            if machine_time() >= until { break }
+            let rows = hub_get(p,"check-runs/$id/annotations?per_page=50&page=$page",dir,config,meta,pages)
+            if !rows.is_array() { break }
+            for i in 0..rows.len() { notes.push(rows.at(i) ?? .Null) }
+            if rows.len() < 50 { break }
+        }
+        c.annotations.push(HubRows { id, rows: .List { items: notes } })
+    }
+}
+
+priv fn hub_read(p: HubPeer, q: ScmRequest, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<std.json.Value>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let n = q.number
+    if q.path.ends_with("/pr/review/state") { return hub_state(p,n,dir,config,meta,pages) }
+    let pull = hub_get(p,"pulls/$n",dir,config,meta,pages)
+    if github_number(pull,"number")? != n { return .None }
+    let c = HubContext { pull, issue_comments: .Null, review_comments: .Null, files: .Null, runs: .Null, statuses: .Null,
+        reviews: .Null, stack: .Null, diff: "", details: q.body.contains("checkDetails"), jobs: [], annotations: [], fetched: 0 }
+    c.issue_comments = hub_get(p,"issues/$n/comments?per_page=100",dir,config,meta,pages)
+    c.review_comments = hub_get(p,"pulls/$n/comments?per_page=100",dir,config,meta,pages)
+    c.files = hub_get(p,"pulls/$n/files?per_page=100",dir,config,meta,pages)
+    // Without these three there is no answer. Stop before the optional reads.
+    if !c.issue_comments.is_array() || !c.review_comments.is_array() || !c.files.is_array() { return .None }
+    if q.body.contains("diff") {
+        let request = http.ClientRequest.get("${github_root(p.binding,p.port)}/pulls/$n")
+            .with_header("Accept","application/vnd.github.v3.diff") ?? return .None
+        c.diff = hub_fetch(p,move request,dir,config,meta,pages)?
+    }
+    let sha = field_text(change_field(c.pull,"head"),"sha")
+    if hub_sha(sha) {
+        c.runs = hub_get(p,"commits/$sha/check-runs?per_page=100",dir,config,meta,pages)
+        c.statuses = hub_get(p,"commits/$sha/status?per_page=100",dir,config,meta,pages)
+        if c.details { hub_details(mut c,p,dir,config,meta,pages) }
+    }
+    let reviews = hub_graph(p,hub_reviews_query(p.binding,n),dir,config,meta,pages)
+    c.reviews = change_field(change_field(reviews,"repository"),"pullRequest")
+    if change_field(c.pull,"stack").is_object() {
+        let stack = hub_graph(p,hub_stack_query(p.binding,n),dir,config,meta,pages)
+        c.stack = change_field(change_field(stack,"repository"),"issueOrPullRequest")
+    }
+    // A revoked grant looks like a failed optional read. Check it once more.
+    if !hub_current(p,dir,config,meta,pages) { return .None }
+    c.fetched = machine_time()
+    hub_context(p.binding,n,c)
+}

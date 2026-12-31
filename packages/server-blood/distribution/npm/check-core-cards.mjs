@@ -1,0 +1,21 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+const load = name => import(pathToFileURL(resolve(process.argv[2], `build/server/lib/agent-tool/${name}.js`)));
+const { cardTool, toolNamespaces } = await load('card-tools');
+const calls = await load('pool-call-names');
+const names = ['openchamber', 'openchamber_workflow', 'openchamber_secret', 'openchamber_image', 'openchamber_render', 'other'];
+const data = [toolNamespaces(), toolNamespaces({ openchamber_secret: true, openchamber: true }),
+  names.flatMap(name => [cardTool(name, true), cardTool(name, false)]), calls.POOL_CALL_NAMES_HELPER, calls.POOL_CALL_NAMES_HOOK];
+const unchanged = { action: 'memory.list' };
+assert.equal(calls.readAgentCall(unchanged).given, unchanged);
+const original = { action: ' pool.enqueue ', poolId: 'one', parameters: { pool: { tasks: [] } } };
+const next = calls.readAgentCall(original);
+assert.equal(next.given.parameters.squad, original.parameters.pool);
+assert.equal(next.given.squadId, 'one');
+assert.equal(next.requested, 'squad.enqueue');
+const tracks = [{ poolIds: ['id'], title: 'poolIds' }];
+assert.deepEqual(calls.readAgentCall({ action: 'lead.digest', tracks }).given.tracks, [{ squadIds: ['id'], title: 'poolIds' }]);
+assert.equal(calls.readAgentCall({ action: 'lead.digest', tracks: '{"poolIds" :[]}' }).given.tracks, '{"squadIds" :[]}');
+console.log(createHash('sha256').update(JSON.stringify(data)).digest('hex'));

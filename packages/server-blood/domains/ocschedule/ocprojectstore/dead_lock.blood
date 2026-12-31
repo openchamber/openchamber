@@ -1,0 +1,20 @@
+namespace ocprojectstore
+
+@derive(Copy, std.Json)
+priv struct LockOwner { pid: u64, at: u64 }
+
+priv fn inode(dir: std.os.DirFd, name: str) -> Option<str> needs { std.os.Libc } {
+    let st = dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
+    if !ocdirlock.numbered(st) { return .None }
+    .Some("${std.sys.stat_dev(st)}:${std.sys.stat_ino(st)}")
+}
+
+// Web removes a lock it read as stale a moment later, by name, so it can take
+// away one that was created in between. Check ours again before each rename.
+priv layer HeldLock(projects: str, name: str, held: str): ImportGuard needs { std.os.Libc } {
+    fn current() -> bool {
+        let dir = ocdirlock.descend(projects) ?? return false
+        defer dir.close_quiet()
+        inode(dir,name) == .Some(held.clone())
+    }
+}

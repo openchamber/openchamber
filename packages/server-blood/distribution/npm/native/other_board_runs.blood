@@ -1,0 +1,140 @@
+namespace core
+
+priv fn board_judged(c: Call, item: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if dispatch_flag(c, item, "settledBy")? { return "" }
+    if pool_is(c, item, "state", "submitted")? { return "landed" }
+    if pool_is(c, item, "state", "stopped")? { return "dropped" }
+    ""
+}
+
+pub fn board_can_judge(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(board_judged(c, c.arg(0))? != "")
+}
+
+pub fn board_apply_mark(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let item = c.arg(0)
+    let state = board_judged(c, item)?
+    if state == "" || core.napi.js_type(c.env, c.arg(1))? == .Undefined ||
+        !(board_num(c, c.arg(1))? >= board_num(c, c.get(item, "resultAt")?)?) { return item }
+    let out = pref_copy(c, item)?
+    c.set(out, "state", c.string(state)?)?
+    c.set(out, "stuck", c.boolean(false))?
+    c.set(out, "why", c.string("judged by you")?)?
+    c.set(out, "cause", c.undefined())?
+    out
+}
+
+priv fn board_reason(c: Call, row: u64, code: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let reason = c.object()?
+    c.set(reason, "code", c.string(code)?)?
+    c.set(row, "cause", reason)?
+    reason
+}
+
+priv fn board_place(c: Call, row: u64, state: str, since: u64, why: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.set(row, "state", c.string(state)?)?
+    c.set(row, "since", since)?
+    c.set(row, "why", why)?
+}
+
+priv fn board_run_state(c: Call, run: u64, row: u64, count: u64, total: u64, failed: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let created = c.get(run, "createdAt")?
+    let since = dispatch_default(c, c.get(run, "endedAt")?, dispatch_default(c, c.get(run, "startedAt")?, created)?)?
+    let agents = c.string("$count of $total started agents done")?
+    match c.text(c.get(run, "state")?)? {
+        "awaiting-approval" => { board_place(c, row, "needs decision", created, c.string("waits for the user to approve it in the chat")?)? }
+        "running" | "waiting" => {
+            let questions = c.get(run, "questions")?
+            for i in 0..other_length(c, questions)? {
+                let question = core.napi.js_at(c.env, questions, i.to_u32())?
+                if core.napi.js_type(c.env, c.get(question, "answeredAt")?)? == .Undefined {
+                    let text = board_clip(c, c.get(question, "question")?, 200.0)?
+                    board_place(c, row, "needs decision", c.get(question, "askedAt")?, dispatch_line(c, "asks the user: ", text)?)?
+                    return
+                }
+            }
+            let phase = dispatch_flag(c, run, "currentPhase")?
+            let said = if phase { board_clip(c, c.get(run, "currentPhase")?, 60.0)? } else { c.null() }
+            let why = if phase { board_cat(c, [c.string("phase ")?, said, c.string(", ")?, agents])? } else { agents }
+            board_place(c, row, "working", since, why)?
+            let reason = board_reason(c, row, "agents")?
+            c.set(reason, "count", c.number(count.to_f64())?)?
+            c.set(reason, "of", c.number(total.to_f64())?)?
+            c.set(row, "said", said)?
+        }
+        "completed" => {
+            board_place(c, row, "submitted", since, agents)?
+            let _ = board_reason(c, row, "toJudge")?
+            c.set(row, "owed", if failed { c.string("work")? } else { c.undefined() })?
+            if dispatch_flag(c, run, "resultPreview")? {
+                let result = c.object()?
+                c.set(result, "summary", c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [c.get(run, "resultPreview")?])?)?
+                c.set(row, "result", result)?
+            }
+        }
+        "failed" | "stopped" => {
+            let error = c.get(run, "error")?
+            let present = core.napi.js_truthy(c.env, error)?
+            let said = if present { board_clip(c, error, 200.0)? } else { c.null() }
+            c.set(row, "said", said)?
+            if pool_is(c, run, "state", "failed")? {
+                let text = dispatch_default(c, error, c.string("no reason given")?)?
+                board_place(c, row, "stopped", since, dispatch_line(c, "failed: ", board_clip(c, text, 200.0)?)?)?
+                let _ = board_reason(c, row, "failed")?
+            } else {
+                board_place(c, row, "dropped", since, if present { said } else { c.string("stopped")? })?
+            }
+        }
+        _ => {
+            board_place(c, row, "dropped", since, c.string("the user declined it")?)?
+            let _ = board_reason(c, row, "declined")?
+        }
+    }
+}
+
+pub fn board_run_item(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let run = c.arg(0)
+    let row = pool_fields(c, run, ["id"])?
+    let agents = c.get(run, "agents")?
+    let total = other_length(c, agents)?
+    let names = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    let machines: Vec<u64> = []
+    let done: u64 = 0
+    let failed = false
+    let used = false
+    let tokens: f64 = 0.0
+    let cost: f64 = 0.0
+    for i in 0..total {
+        let agent = core.napi.js_at(c.env, agents, i.to_u32())?
+        if pool_is(c, agent, "state", "completed")? { done += 1 }
+        if pool_is(c, agent, "state", "failed")? { failed = true }
+        let machine = pref_get(c, c.get(agent, "machine")?, "name")?
+        if core.napi.js_type(c.env, machine)? == .Text && !track_has(c, names, machine)? {
+            let _ = c.method(names, "add", [machine])?
+            machines.push(machine)
+        }
+        let usage = c.get(agent, "usage")?
+        if !core.napi.js_truthy(c.env, usage)? { continue }
+        used = true
+        for field in ["input", "output", "reasoning", "cacheRead", "cacheWrite"] {
+            tokens += board_num(c, c.get(usage, field)?)?
+        }
+        cost += board_num(c, c.get(usage, "cost")?)?
+    }
+    let name = c.get(run, "name")?
+    let outcome = if dispatch_flag(c, run, "description")? { c.get(run, "description")? } else { name }
+    c.set(row, "kind", c.string("run")?)?
+    c.set(row, "title", board_clip(c, name, 100.0)?)?
+    c.set(row, "outcome", board_clip(c, outcome, 240.0)?)?
+    c.set(row, "result", c.undefined())?
+    board_run_state(c, run, row, done, total, failed)?
+    c.set(row, "stuck", c.boolean(false))?
+    c.set(row, "worker", c.string("workflow, $total agents")?)?
+    c.set(row, "machine", if machines.is_empty() { c.null() } else { board_join(c, machines, ", ")? })?
+    c.set(row, "attempts", c.get(run, "attempt")?)?
+    c.set(row, "tokens", if used { c.number(tokens)? } else { c.null() })?
+    c.set(row, "cost", if used { c.number(cost)? } else { c.null() })?
+    c.set(row, "resultAt", dispatch_default(c, c.get(run, "endedAt")?, c.null())?)?
+    c.set(row, "sessionId", c.null())?
+    row
+}

@@ -1,0 +1,65 @@
+namespace ocsquad
+
+priv fn pending(db: ocorchestrator.Db, p: std.json.Value, t: std.json.Value, kind: str) -> std.json.Value needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let a = get(t,"attempt")
+    if !"running paused".split(" ").contains(text(p,"state")) || !flag(a,"admitted") || has(a,"report") || has(a,"delivered") ||
+        text(a,"sessionId") == "" { return .Null }
+    let key = text(t,"key")
+    let cursor: u64 = 0
+    let body = ""
+    if kind == "message" {
+        for m in items(p,"messages") {
+            if !strings(m,"pending").contains(key) { continue }
+            cursor = num(m,"id")
+            let title = if has(p,"requests") && key == "coordinator" { "Latest squad message" } else { "Squad message" }
+            body = "$title #$cursor from ${text(m,"from")}. Reply only if needed. ${text(m,"text")}"
+            if flag(get(m,"peer"),"incoming") { body = peer_prompt(m) }
+            break
+        }
+        if cursor == 0 { return member_result(p,t) }
+    } else if kind == "knowledge" && num(a,"knowledgeAfter") < num(p,"knowledgeNewest") {
+        let after = num(a,"knowledgeAfter")
+        let query = obj()
+        put(mut query,"after",after)
+        put<u64>(mut query,"limit",32)
+        let page = facts(db,text(p,"poolId"),query,false)?
+        cursor = num(page,"after")
+        if cursor <= after { return .Null }
+        let entries: Vec<std.json.Value> = []
+        for f in items(page,"facts") {
+            if text(f,"source") == key && num(f,"attempt") == num(t,"attempts") { continue }
+            let entry = pick(f,"id source")
+            put(mut entry,"text",clip(text(f,"text"),240))
+            entries.push(move entry)
+        }
+        if !entries.is_empty() { body = "New squad facts since $after. Read full entries with squad.knowledge after:$after if needed. ${std.json.encode(entries)}" }
+    }
+    if cursor == 0 { return .Null }
+    let out = ticket(p,t)
+    let digest = std.enc.hex_32(std.crypto.sha256("${text(a,"fence")}:$kind:$cursor"))
+    put(mut out,"id","msg_${digest[0..40]}")
+    put(mut out,"kind",kind)
+    put(mut out,"text",body)
+    put(mut out,"cursor",cursor)
+    put(mut out,"updates",get(a,"updates").len())
+    out
+}
+priv fn acknowledge(mut p: std.json.Value, mut t: std.json.Value, delivery: std.json.Value) {
+    let cursor = num(delivery,"cursor")
+    if text(delivery,"kind") == "knowledge" {
+        let a = get(t,"attempt")
+        put(mut a,"knowledgeAfter",cursor)
+        put(mut t,"attempt",a)
+        save_task(mut p,t)
+    } else {
+        let messages = items(p,"messages")
+        for m in mut messages {
+            if num(m,"id") != cursor { continue }
+            let kept: Vec<str> = []
+            for name in strings(m,"pending") { if name != text(t,"key") { kept.push(name.clone()) } }
+            put(mut m,"pending",kept)
+        }
+        put(mut p,"messages",messages)
+        unpark(mut p,mut t,delivery)
+    }
+}

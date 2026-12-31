@@ -1,4 +1,6 @@
-import { Icon } from '@/components/icon/Icon';
+import { MachineStateLine } from '@/components/machine-work/MachineStateLine';
+import { useMachineList } from '@/hooks/useMachineList';
+import { MachineIcon } from '@/components/icon/MachineIcon';
 import { openMachineWorkDialog } from '@/components/machine-work/machineWorkDialogState';
 import { useMachines } from '@/hooks/useMachines';
 import { useI18n } from '@/lib/i18n';
@@ -15,6 +17,7 @@ export function SessionMachineMoveItems({ Item, directory, source, projectLabel,
 }) {
   const { t } = useI18n();
   const machines = useMachines();
+  const { activityFor } = useMachineList();
   const nodes = useNodesStore((state) => state.nodes);
   const holding = new Set(nodeProjectsOn(nodes, directory).map(({ node }) => node.id));
   const section = t('machineWork.move.otherMachines');
@@ -23,8 +26,8 @@ export function SessionMachineMoveItems({ Item, directory, source, projectLabel,
       <div className="px-2 py-1 typography-meta text-muted-foreground" aria-hidden>{section}</div>
       {source && (
         <Item onClick={() => openMachineWorkDialog({ kind: 'move-session', sessionId, title, source, machineId: 'local' })}>
-          <Icon name="server" className="me-1 h-4 w-4" />
-          {t('settings.machines.thisComputer')}
+          <MachineIcon nodeId={null} className="me-1 h-4 w-4" />
+          <span>{t('settings.machines.thisComputer')}<MachineStateLine activity={activityFor(null)} /></span>
         </Item>
       )}
       {machines.filter((machine) => machine.id !== source).map((machine) => {
@@ -39,8 +42,10 @@ export function SessionMachineMoveItems({ Item, directory, source, projectLabel,
               openMachineWorkDialog({ kind: 'move-session', sessionId, title, machineId: machine.id, source });
             }
           }}>
-            <Icon name="server" className="me-1 h-4 w-4" />
-            <span dir="auto" className="min-w-0 truncate">{machine.name || t('sessions.sidebar.grouping.machineUnnamed')}</span>
+            <MachineIcon nodeId={machine.id} className="me-1 h-4 w-4" />
+            <span dir="auto" className="min-w-0 truncate">{machine.name || t('sessions.sidebar.grouping.machineUnnamed')}
+              <MachineStateLine activity={unavailable ? undefined : activityFor(machine.id)} />
+            </span>
             {unavailable || missing ? <span className="ms-auto shrink-0 typography-micro text-muted-foreground">
               {[missing ? t('machineWork.move.projectMissing') : null, unavailable ? t('machineWork.picker.offline') : null].filter(Boolean).join(' · ')}
             </span> : null}

@@ -1,0 +1,247 @@
+namespace server
+
+// Each listing is complete and authenticated by the provider. A null value
+// is a deletion. An unavailable listing must fail before entering this layer.
+priv fn sync_names() -> Vec<str> {
+    "profile themes magic-prompts snippets agents commands skills plugins skill-catalogs secrets ssh-keys sign-ins opencode-config mcp memory notes todos plans tasks extensions folders drafts".split(" ")
+}
+
+priv fn sync_get(doc: std.json.Value, key: str) -> std.json.Value { doc.get(key) ?? .Null }
+
+priv fn sync_space(doc: std.json.Value, field: str, name: str) -> std.json.Value {
+    sync_get(sync_get(doc,field),name)
+}
+
+priv fn sync_put(mut doc: std.json.Value, field: str, name: str, move value: std.json.Value) {
+    let updated = sync_set(sync_get(doc,field),name,move value)
+    doc = sync_set(doc,field,move updated)
+}
+
+priv fn sync_empty() -> std.json.Value { std.json.object().finish() }
+
+priv fn sync_idle() -> std.json.Value {
+    std.json.Value.parse(r#"{"state":"idle","lastSyncedAt":null,"pending":0,"conflicts":[],"deferred":[],"skipped":[],"rejected":[],"pendingDeletes":null,"error":null}"#) ?? .Null
+}
+
+priv fn sync_board(doc: std.json.Value) -> std.json.Value {
+    let spaces = std.json.object()
+    let stamp: u64 = 0
+    let broken = false
+    for name in sync_names() {
+        if doc.get_view("adapters").is_some() && sync_space(doc,"adapters",name).as_bool() != .Some(true) { continue }
+        let row = sync_space(doc,"status",name)
+        if row.is_null() { row = sync_idle() }
+        if field_text(row,"state") == "error" { broken = true }
+        stamp = std.num.max(stamp,sync_get(row,"lastSyncedAt").as_u64() ?? 0)
+        spaces.push(name,row)
+    }
+    let out = std.json.object()
+    out.push("state",.Str(if broken { "error" } else { "idle" }))
+    out.push("lastSyncedAt",if stamp == 0 { .Null } else { std.json.Value.from_u64(stamp) })
+    out.push("namespaces",spaces.finish())
+    out.finish()
+}
+
+priv fn sync_phase(mut doc: std.json.Value, name: str, phase: str) {
+    let row = sync_space(doc,"status",name)
+    if row.is_null() { row = sync_idle() }
+    row = sync_set(row,"state",.Str(phase.clone()))
+    row = sync_set(row,"pendingDeletes",.Null)
+    row = sync_set(row,"error",.Null)
+    sync_put(mut doc,"status",name,move row)
+}
+
+// The local files could not be listed or the account data not used. Everything known about the space stays as it was.
+priv fn sync_failed(mut doc: std.json.Value, name: str, side: str, now: u64) {
+    if side == "newer" { sync_phase(mut doc,name,"needs-update"); return }
+    sync_phase(mut doc,name,"error")
+    let reason = std.json.object()
+    reason.push("code",.Str("failed"))
+    reason.push("message",.Str(if side == "account" { "Account data could not be read" } else { "Local data could not be read" }))
+    reason.push("at",std.json.Value.from_u64(now))
+    sync_put(mut doc,"status",name,sync_set(sync_space(doc,"status",name),"error",reason.finish()))
+}
+
+priv fn sync_digest(text: str) -> str { std.enc.base64_str(std.crypto.sha256(text),.UrlNoPad) }
+
+priv fn sync_fingerprint(value: std.json.Value) -> str {
+    if value.is_null() { return "" }
+    // The provider sorts metadata keys before handing the item to Blood.
+    sync_digest(std.json.encode(value))
+}
+
+priv fn sync_conflicting(base: std.json.Value, local: std.json.Value, remote: std.json.Value, token: str) -> std.json.Value {
+    let shown = std.json.object()
+    shown.push("base",base)
+    shown.push("local",local)
+    shown.push("remote",remote)
+    shown.push("token",.Str(token.clone()))
+    shown.finish()
+}
+
+priv fn sync_live_items(items: std.json.Value) -> bool {
+    for key in sync_keys(items) { if !sync_get(items,key).is_null() { return true } }
+    false
+}
+
+priv fn sync_one(mut doc: std.json.Value, s: SyncView, name: str, now: u64) needs { SyncIO } {
+    if !s.allowed || (sync_secret(name) && !s.secrets) { sync_phase(mut doc,name,"blocked-by-policy"); return }
+    if !sync_enabled(s,name) { sync_phase(mut doc,name,"disabled"); return }
+    if sync_space(doc,"retired",name).as_bool() == .Some(true) { sync_phase(mut doc,name,"retired"); return }
+    let side = field_text(sync_get(doc,"failed"),name)
+    if !side.is_empty() { sync_failed(mut doc,name,side,now); return }
+    let base = sync_space(doc,"base",name)
+    if field_text(sync_space(doc,"status",name),"state") == "retired" { base = sync_empty() }
+    let local = sync_space(doc,"local",name)
+    let remote = sync_space(doc,"remote",name)
+    let digests = sync_space(doc,"digests",name)
+    let choices = sync_get(sync_get(doc,"engine"),"firstSync")
+    let choice = field_text(choices.get(name) ?? sync_get(choices,"*"),"choice")
+    if !base.is_null() { choice = "" }
+    if base.is_null() && sync_live_items(local) && sync_live_items(remote) {
+        if choice.is_empty() { sync_phase(mut doc,name,"needs-choice"); return }
+        if !sync_secret(name) { sync_put(mut doc,"backup",name,local.clone()) }
+    }
+    let keys = sync_keys(sync_merge(sync_merge(base,local),remote))
+    let conflicts = std.json.object()
+    let titles: Vec<std.json.Value> = []
+    let deferred: Vec<std.json.Value> = []
+    let waiting = std.json.object()
+    let deletes: Vec<str> = []
+    let live: u64 = 0
+    let next = std.json.object()
+    let files = std.json.object()
+    let objects = std.json.object()
+    for key in keys {
+        let b = sync_get(base,key)
+        let l = sync_get(local,key)
+        let r = sync_get(remote,key)
+        let bh = if sync_secret(name) { b.as_str() ?? "" } else { sync_fingerprint(b) }
+        let lh = sync_fingerprint(l)
+        let rh = sync_fingerprint(r)
+        if !r.is_null() { live += 1 }
+        let accepted = sync_get(sync_space(doc,"resolved",name),key).as_str() ?? ""
+        let token = field_text(digests,key)
+        let result = l.clone()
+        let held = field_text(sync_space(doc,"held",name),key)
+        let gone = false
+        if lh == rh || bh == rh || (!token.is_empty() && accepted == token) {
+            gone = l.is_null() && !r.is_null()
+        } else if bh == lh && !sync_get(sync_space(doc,"tombstones",name),key).is_bool() {
+            result = r.clone()
+        } else if !r.is_null() && (l.is_null() || (bh.is_empty() && choice == "account")) {
+            result = r.clone()
+        } else if name == "skills" && !r.is_null() && !(bh.is_empty() && choice == "local") &&
+            sync_space(doc,"skillClocks",key).is_object() && sync_get(sync_space(doc,"conflicts",name),key).is_null() {
+            // Like the web file adapter, timestamp the changed local item at scan time.
+            let clock = sync_space(doc,"skillClocks",key)
+            let stamp = sync_get(clock,"t").as_u64() ?? 0
+            // A change held here before stays the newer one until the local item changes too.
+            if stamp > now || (!held.is_empty() && field_text(sync_space(doc,"waiting",name),key) == "$lh $token") || (stamp == now && field_text(clock,"device") > field_text(sync_get(doc,"lease"),"device")) {
+                result = r.clone()
+            }
+        } else if !r.is_null() && !(bh.is_empty() && choice == "local") {
+            let shown = if sync_secret(name) { sync_conflicting(.Null,.Null,.Null,token) } else { sync_conflicting(b,l,r,token) }
+            let switches = name == "plugins" && key == "switches"
+            if switches { shown = sync_set(shown,"switches",.Bool(true)) }
+            let diff = if name == "plans" || switches { sync_diff(shown) } else { std.json.Value.Null }
+            if diff.get_view("merged").is_some() {
+                result = sync_set(l,"body",sync_get(diff,"merged"))
+            } else {
+                conflicts.push(key,shown)
+                let title = std.json.object()
+                title.push("key",.Str(key.clone()))
+                let label = field_text(sync_get(l,"meta"),"title")
+                title.push("title",.Str(if label.is_empty() { key.clone() } else { move label }))
+                titles.push(title.finish())
+                next.push(key,b)
+                files.push(key,l)
+                objects.push(key,r)
+                continue
+            }
+        }
+        let unread = gone && sync_get(sync_space(doc,"unread",name),key).as_bool() == .Some(true)
+        if !held.is_empty() && (unread || sync_fingerprint(result) != lh) {
+            let entry = std.json.object()
+            entry.push("key",.Str(key.clone()))
+            entry.push("title",.Str(key.clone()))
+            entry.push("reason",.Str(move held))
+            deferred.push(entry.finish())
+            waiting.push(key,.Str("$lh $token"))
+            next.push(key,b)
+            files.push(key,l)
+            objects.push(key,r)
+            continue
+        }
+        if gone { deletes.push(key.clone()) }
+        if sync_secret(name) { next.push(key,.Str(sync_fingerprint(result))) } else { next.push(key,result) }
+        files.push(key,result)
+        objects.push(key,result)
+    }
+    let row = sync_idle()
+    let paused = sync_space(doc,"pausedDeletes",name)
+    let guarded = false
+    if paused.is_array() {
+        for i in 0..paused.len() {
+            if deletes.contains((paused.at(i) ?? .Null).as_str() ?? "") { guarded = true; break }
+        }
+    }
+    if guarded || (deletes.len() > 10 && deletes.len()*10 > live*3) || deletes.len() > 100 {
+        deletes.sort()
+        let token = sync_digest(std.text.join(deletes,"\0"))
+        if sync_space(doc,"confirmed",name).as_str() != .Some(token.clone()) {
+            let pending = std.json.object()
+            pending.push("token",.Str(move token))
+            pending.push("keys",std.json.Value.parse(std.json.encode(deletes)) ?? .Null)
+            row = sync_set(row,"state",.Str("needs-confirmation"))
+            row = sync_set(row,"pendingDeletes",pending.finish())
+            sync_put(mut doc,"pausedDeletes",name,std.json.Value.parse(std.json.encode(deletes)) ?? .Null)
+            sync_put(mut doc,"status",name,move row)
+            return
+        }
+    }
+    if !titles.is_empty() { row = sync_set(row,"state",.Str("conflict")) }
+    row = sync_set(row,"lastSyncedAt",std.json.Value.from_u64(now))
+    row = sync_set(row,"conflicts",.List { items: titles.items })
+    row = sync_set(row,"deferred",.List { items: deferred.items })
+    sync_put(mut doc,"waiting",name,waiting.finish())
+    sync_put(mut doc,"status",name,move row)
+    sync_put(mut doc,"conflicts",name,conflicts.finish())
+    sync_put(mut doc,"base",name,next.finish())
+    sync_put(mut doc,"local",name,files.finish())
+    sync_put(mut doc,"remote",name,objects.finish())
+    sync_put(mut doc,"resolved",name,sync_empty())
+    sync_put(mut doc,"confirmed",name,.Null)
+    sync_put(mut doc,"pausedDeletes",name,.Null)
+    let markers = std.json.object()
+    let retired = sync_space(doc,"tombstones",name)
+    for key in sync_keys(retired) {
+        if sync_get(sync_space(doc,"remote",name),key).is_null() { markers.push(key,.Bool(true)) }
+    }
+    sync_put(mut doc,"tombstones",name,markers.finish())
+}
+
+priv fn sync_retirement(mut doc: std.json.Value, name: str, retired: bool) {
+    sync_put(mut doc,"retired",name,.Bool(retired))
+    if retired {
+        let live = sync_space(doc,"remote",name)
+        let tombstones = std.json.object()
+        let remaining = std.json.object()
+        for key in sync_keys(live) {
+            if sync_get(sync_space(doc,"replicas",name),key).as_bool() == .Some(true) {
+                remaining.push(key,sync_get(live,key))
+            } else if !sync_get(live,key).is_null() { tombstones.push(key,.Bool(true)) }
+        }
+        sync_put(mut doc,"remote",name,remaining.finish())
+        sync_put(mut doc,"tombstones",name,tombstones.finish())
+        sync_phase(mut doc,name,"retired")
+    } else {
+        if sync_get(sync_get(doc,"kinds"),name).as_bool() == .Some(false) {
+            sync_put(mut doc,"kinds",name,.Bool(true))
+        }
+        sync_put(mut doc,"base",name,sync_empty())
+        sync_put(mut doc,"conflicts",name,sync_empty())
+        sync_put(mut doc,"resolved",name,sync_empty())
+        sync_phase(mut doc,name,"idle")
+    }
+}

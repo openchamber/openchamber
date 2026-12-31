@@ -1,0 +1,98 @@
+namespace core
+
+priv fn gh_time(c: Call, value: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gh_missing(c, value)? { return 0.0 }
+    let t = c.method(core.napi.js_global(c.env, "Date")?, "parse", [value])?
+    if !core.napi.js_truthy(c.env, t)? { return 0.0 }
+    core.napi.js_f64(c.env, t)?
+}
+
+priv fn gh_name(c: Call, value: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gh_missing(c, value)? { return "" }
+    gh_string(c, value)?
+}
+
+priv fn gh_run_id(c: Call, run: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = gh_field(c, run, "id")?
+    if gh_missing(c, id)? { return 0.0 }
+    core.napi.js_f64(c.env, id)?
+}
+
+pub fn gh_dedupe_check_runs(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let slots = Map.new<str, u64>()
+    let rows: Vec<u64> = []
+    for run in gh_values(c, c.arg(0))? {
+        let app = gh_field(c, run, "app")?
+        let id = gh_field(c, app, "id")?
+        if gh_missing(c, id)? { id = gh_field(c, app, "slug")? }
+        let key = "${gh_name(c, id)?}::${gh_name(c, gh_field(c, run, "name")?)?}"
+        if slots.lookup(key) is .Some(i) {
+            let old = rows[i]
+            if core.napi.js_truthy(c.env, old)? {
+                let a = gh_time(c, gh_field(c, old, "started_at")?)?
+                let b = gh_time(c, gh_field(c, run, "started_at")?)?
+                if a > b || (a == b && gh_run_id(c, run)? <= gh_run_id(c, old)?) { continue }
+            }
+            rows[i] = run
+        } else {
+            slots.insert(move key, rows.len())
+            rows.push(run)
+        }
+    }
+    core.napi.js_list(c.env, rows)?
+}
+
+priv fn gh_summary(c: Call, complete: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let success: u64 = 0
+    let failure: u64 = 0
+    let pending: u64 = 0
+    let running: u64 = 0
+    let queued: u64 = 0
+    let started = ""
+    for run in gh_values(c, c.arg(0))? {
+        let status = gh_field(c, run, "status")?
+        let result = gh_field(c, run, "conclusion")?
+        if core.napi.js_is(c.env, status, "in_progress")? {
+            running += 1
+            pending += 1
+            let date = gh_field(c, run, "started_at")?
+            if core.napi.js_type(c.env, date)? is .Text {
+                let name = c.text(date)?
+                if !name.is_empty() && (started.is_empty() || name < started) { started = move name }
+            }
+        } else if core.napi.js_is(c.env, status, "queued")? {
+            queued += 1
+            pending += 1
+        } else if !core.napi.js_truthy(c.env, result)? { pending += 1 }
+        else if core.napi.js_is(c.env, result, "success")? || core.napi.js_is(c.env, result, "neutral")? || core.napi.js_is(c.env, result, "skipped")? { success += 1 }
+        else { failure += 1 }
+    }
+    for item in gh_values(c, c.arg(1))? {
+        let state = c.get(item, "state")?
+        if core.napi.js_is(c.env, state, "success")? { success += 1 }
+        else if core.napi.js_is(c.env, state, "failure")? || core.napi.js_is(c.env, state, "error")? { failure += 1 }
+        else if core.napi.js_is(c.env, state, "pending")? {
+            pending += 1
+            running += 1
+        }
+    }
+    let total = success + failure + pending
+    if total == 0 && !complete { return c.null() }
+    let state = if failure > 0 { "failure" } else if pending > 0 { "pending" } else if complete && total > 0 { "success" } else { "unknown" }
+    let out = c.object()?
+    c.set(out, "state", c.string(state)?)?
+    c.set(out, "total", c.number(total.to_f64())?)?
+    c.set(out, "success", c.number(success.to_f64())?)?
+    c.set(out, "failure", c.number(failure.to_f64())?)?
+    c.set(out, "pending", c.number(pending.to_f64())?)?
+    c.set(out, "inProgress", c.number(running.to_f64())?)?
+    c.set(out, "queued", c.number(queued.to_f64())?)?
+    if !started.is_empty() { c.set(out, "startedAt", c.string(started)?)? }
+    out
+}
+
+pub fn gh_summarize_checks(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_summary(c, true)? }
+
+pub fn gh_summarize_check_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_summary(c, !core.napi.js_same(c.env, c.arg(0), c.null())? && !core.napi.js_same(c.env, c.arg(1), c.null())?)?
+}

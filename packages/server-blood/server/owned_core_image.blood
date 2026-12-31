@@ -1,0 +1,68 @@
+namespace server
+
+priv fn core_step(config: Access, writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>,book:std.sync.Shared<std.sync.Mutex<PromptBook>>,
+    gate:std.sync.Shared<std.sync.Mutex<HostAdmission>>) -> bool
+    needs { GuestWait, ocrepo.Native, FetchNative, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, CoreChannel, ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client,
+        LaunchImage, ocisolation.Wire, ocruntimebinding.Wire, ocunlockedsource.Wire, ocsessionmembership.Wire,
+        ocprincipal.Native, occapabilities.Idna, ocorchestrator.Native, ocsquad.Files } {
+    let next = writer.with_mutex { mut _host => core_exchange(r#"{"kind":"Next"}"#) }
+    let .Some(event) = next else { return false }
+    if event.is_null() { return true }
+    let kind = field_text(event, "kind")
+    if kind == "End" || kind == "Cancel" {
+        writer.with_mutex { mut host => core_terminal(mut host, event) }
+        return true
+    }
+    if kind != "Dispatch" { return false }
+    let frame = event.get("frame") ?? .Null
+    let execution = field_text(frame, "executionID")
+    let id = field_text(frame, "id")
+    let session = field_text(frame, "sessionID")
+    let pid = (frame.get("pid") ?? .Null).as_u64() ?? 0
+    let generation = field_text(frame, "generation")
+    if !safe_id(execution) || !safe_id(id) || !safe_id(session) ||
+        !ochandoff.core_current(pid, generation) { return false }
+    let binding = "\"executionID\":\"$execution\",\"session\":\"$session\",\"call\":\"$id\""
+    let call = CoreCall { pid, generation, binding, execution, id, session, action: field_text(frame, "action"),
+        input: frame.get("input") ?? .Null }
+    if call.action == "workflow.answer" {
+        return writer.with_mutex { mut _host =>
+            let local = managed_clock_config(config) ?? return core_refuse(call)
+            provide { ManagedClockLease(local,gate) } { paired_answer(local,call,frame) }
+        }
+    }
+    if ocissuer.agent_read(call.action) || (ACCOUNT_IMAGE && call.action == "render.page" && ochandoff.has_binding()) {
+        return agent_execute(config,writer,call,frame,book)
+    }
+    let admitted = writer.with_mutex { mut host => core_prepare(config, mut host, call, frame) }
+    defer writer.with_mutex { mut host =>
+        let receiver = host.receivers.lookup("${call.session}:${call.id}")
+        if !(receiver is .Some(row) && row.execution == call.execution) {
+            host.dispatch_source.terminal(call.execution,call.session,call.id)
+        }
+    }
+    let .Some((permit,revision,dispatch)) = admitted else { return writer.with_mutex { mut _host => core_refuse(call) } }
+    let .Some(req) = owned_request(config, permit, "/api/session/${call.session}", .None) else {
+        return writer.with_mutex { mut _host => core_refuse(call) }
+    }
+    let row = owned_membership(config, permit, req)
+    if row.is_none() || (row is .Some(member) && member.archived) {
+        return writer.with_mutex { mut _host => core_refuse(call) }
+    }
+    let read: Option<PullRead> = .None
+    if call.action == "wait.start" && field_text(call.input,"source") == "pr" {
+        let args = call.input.get("args") ?? .Null
+        let data = if args is .Str(raw) { std.json.Value.parse(raw) ?? .Null } else { args.clone() }
+        let url = field_text(data,"url")
+        if url.is_empty() { url = field_text(call.input,"url") }
+        let live = writer.with_mutex { mut _host =>
+            defer ochandoff.finish()
+            core_status(call,"Before") == "Accepted" && owned_current(config,permit)
+        }
+        if live { read = pull_read(config,url) }
+        if read.is_none() || !(owned_session(config,writer,permit) is .Some(m) && !m.archived) {
+            return writer.with_mutex { mut _host => core_refuse(call) }
+        }
+    }
+    writer.with_mutex { mut host => core_commit(config, mut host, call, permit, frame,revision,dispatch,read) }
+}

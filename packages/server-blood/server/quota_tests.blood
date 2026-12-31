@@ -1,0 +1,273 @@
+namespace server
+
+test "local login expiry precedes Claude cooldown and a new identity cannot reuse the previous sample" {
+    let registry = ocquota.Registry.new()
+    let identity = ocquota.Identity { selection: "first", token_id: 17, fingerprint: 9, account: "first" }
+    let .Fetch(first) = registry.begin("claude", identity, 1) else { assert(false); return }
+    let sample = ocquota.Sample { windows: std.json.Value.parse(r#"{"5h":{"usedPercent":39}}"#)? }
+    let _ = registry.finish(first.ticket, .Success(sample), "first", 2)
+    registry.throttle("claude", 17, .Some(10000), 3)
+    assert(registry.cooldown("claude", 17, 4).is_some())
+    let .Done(cached) = registry.begin("claude", identity, 4) else { assert(false); return }
+    assert(cached.body.contains("usedPercent"))
+    identity.token_id = 0
+    let .Fetch(expired) = registry.begin("claude", identity, 5) else { assert(false); return }
+    let .Some(login) = registry.finish(expired.ticket, .LoginExpired(.OpenCode), "first", 6) else { assert(false); return }
+    assert(login.body.contains("\"loginExpired\":\"opencode\""))
+    identity.fingerprint = 10
+    identity.token_id = 17
+    identity.account = "second"
+    identity.selection = "second"
+    let .Done(changed) = registry.begin("claude", identity, 7) else { assert(false); return }
+    assert(!changed.body.contains("usedPercent") && !changed.body.contains("first"))
+}
+
+test "balance statuses are judged without a key or a request" {
+    let seek = ocquota.Adapter { id: "deepseek", name: "DeepSeek", aliases: ["deepseek"] }
+    let cases: Vec<(u16, str, str)> = [
+        (401, "{}", "Session expired — please re-authenticate with DeepSeek"),
+        (429, "private failure", "API error: 429"),
+        (302, "", "API error: 302"),
+        (200, "", "Invalid response from provider"),
+        (200, "{}", "No quota data in response"),
+    ]
+    for (status, body, expected) in cases {
+        let reply = ocquota.local_sample(seek, 5, quota_balance_answer(seek, .Answer { status, body: body.clone() }))
+        let doc = std.json.Value.parse(reply.body)?
+        assert(field_text(doc, "error") == expected && !reply.body.contains("private failure"))
+    }
+    assert(quota_balance_answer(seek, .Timeout) is .Timeout)
+    let good = quota_balance_answer(seek, .Answer { status: 200, body: r#"{"balance_infos":[{"currency":"USD","total_balance":"3"}]}"# })
+    assert(ocquota.local_sample(seek, 5, good).body.contains("$$3.00"))
+}
+
+test "usage and quota agree on cents without rounding DeepSeek twice" {
+    let registry = ocquota.Registry.new()
+    let entries = std.json.Value.parse(r#"[
+        {"integrationID":"deep-infra","active":true,"value":{"type":"key","key":"fixture"}},
+        {"integrationID":"deepseek","active":true,"value":{"type":"key","key":"fixture"}}
+    ]"#)?
+    let samples: Map<str, ocquota.Reply> = Map.new()
+    for (id, body, expected) in [
+        ("deepinfra", r#"{"checklist":{"stripe_balance":"-0.615"}}"#, "$$0.62"),
+        ("deepseek", r#"{"balance_infos":[{"currency":"USD","total_balance":0},{"currency":"CNY","total_balance":"0.615"}]}"#, "¥0.61"),
+    ] {
+        let .Fetch(job) = registry.begin(id, ocquota.Identity {}, 1) else { assert(false); return }
+        assert(quota_key(entries, job.adapter) == "fixture")
+        let answer = quota_balance_answer(job.adapter, .Answer { status: 200, body: body.clone() })
+        let sample = ocquota.local_sample(job.adapter, 2, answer)
+        let .Some(direct) = registry.finish(job.ticket, answer, "", 2) else { assert(false); return }
+        assert(direct.body == sample.body && sample.body.contains(expected))
+        samples.insert(id.clone(), sample)
+    }
+    let reply = ocquota.local_usage(registry.usage_page(), "", ocquota.discovery(entries, [], ocquota.Local {}), 2, samples)
+    assert(reply.body.contains("$$0.62") && reply.body.contains("¥0.61") && !reply.body.contains("fixture"))
+}
+
+test "a pending balance is shared until completion and discarded on a Core key change" {
+    let registry = ocquota.Registry.new()
+    let aliases = registry.aliases("deepinfra")
+    let one = std.json.Value.parse(r#"[{"integrationID":"deep_infra","active":true,"value":{"type":"key","key":"first"}}]"#)?
+    let two = std.json.Value.parse(r#"[{"integrationID":"deep_infra","active":true,"value":{"type":"key","key":"second"}}]"#)?
+    let mark = quota_key_mark(one, aliases, "", "")
+    let changed = quota_key_mark(two, aliases, "", "")
+    let .Some(turn) = registry.choose("deepinfra", mark, 1) else { assert(false); return }
+    let login = ocquota.Identity { turn }
+    for next in [mark.clone(), changed.clone()] {
+        let .Fetch(job) = registry.begin("deepinfra", login, 2) else { assert(false); return }
+        let .Join(ticket) = registry.begin("deepinfra", login, 3) else { assert(false); return }
+        let answer = quota_balance_answer(job.adapter, .Answer { status: 200, body: r#"{"checklist":{"stripe_balance":"-12.50","recent":2}}"# })
+        let reply = balance_finish(mut registry, job, turn, answer, next, 4, 5)
+        let .Some(joined) = registry.joined(ticket) else { assert(false); return }
+        if next == mark {
+            assert(reply.is_some() && joined.body.contains("$$10.50"))
+        } else {
+            assert(reply.is_none() && joined.status == 0 && joined.body.is_empty())
+        }
+        assert(registry.joined(ticket).is_none())
+    }
+}
+
+priv layer ParallelBalances(move started: std.sync.Atomic<u32>): UsageBalance needs { std.sys.Clock } {
+    fn read(a: ocquota.Adapter) -> BalanceResult {
+        if a.id == "hyper" {
+            return .Row(ocquota.local_sample(a, 2, .Failed("Hyper unavailable")))
+        }
+        assert(a.id == "deepinfra" || a.id == "deepseek")
+        let _ = started.fetch_add(1, .SeqCst)
+        // Neither can finish until the other starts, even if the scheduler
+        // happens to run DeepSeek first.
+        let until = std.sys.Clock.now() + 2000000000
+        while started.load(.SeqCst) < 2 && std.sys.Clock.now() < until {
+            std.sys.Clock.sleep(std.time.Duration { ns: 1000000 })
+        }
+        assert(started.load(.SeqCst) == 2)
+        let read = if a.id == "deepinfra" { ocquota.Read.Timeout } else {
+            ocquota.Read.Answer { status: 200, body: r#"{"balance_infos":[{"currency":"CNY","total_balance":"9.25"}]}"# }
+        }
+        .Row(ocquota.local_sample(a, 2, quota_balance_answer(a, read)))
+    }
+}
+
+test "usage starts DeepSeek before DeepInfra times out and keeps both results" {
+    let entries = std.json.Value.parse(r#"[
+        {"integrationID":"deepinfra","active":true,"value":{"type":"key","key":"fixture"}},
+        {"integrationID":"deepseek","active":true,"value":{"type":"key","key":"fixture"}},
+        {"integrationID":"hyper","active":true,"value":{"type":"key","key":"fixture"}}
+    ]"#)?
+    let known = ocquota.Registry.new().usage_page()
+    let discovery = ocquota.discovery(entries, [], ocquota.Local {})
+    let started = std.sync.Atomic.new(0u32)
+    let result = provide { std.sys.Host, std.tasks.PoolTasks, ParallelBalances(move started) } {
+        usage_balances(known, "", discovery)
+    }
+    let .Ok(rows) = result else { assert(false); return }
+    assert(rows.len() == 3)
+    let reply = ocquota.local_usage(known, "", discovery, 3, rows)
+    let providers = std.json.Value.parse(reply.body)?.get("providers")?
+    assert(field_text(providers.at(0)?, "error") == "Request timed out")
+    assert(field_text(providers.at(1)?, "providerId") == "deepseek" && providers.at(1)?.encode().contains("¥9.25"))
+    assert(field_text(providers.at(2)?, "error") == "Hyper unavailable")
+}
+
+test "Retry-After accepts seconds and an HTTP date only" {
+    let now: u64 = 784111770000
+    assert(quota_retry("7", now) == .Some(now + 7000))
+    assert(quota_retry("Sun, 06 Nov 1994 08:49:37 GMT", now) == .Some(784111777000))
+    for raw in ["", "-1", "1.5", "soon", "Sun, 06 Nov 1994 08:49:20 GMT", "Sun, 06 Foo 1994 08:49:37 GMT", "99999999999999999999"] {
+        assert(quota_retry(raw, now).is_none())
+    }
+}
+
+test "a login known to be expired sends nothing" {
+    let a = ocquota.Adapter { id: "claude", name: "Claude", aliases: ["claude"] }
+    let at = ocquota.At { ms: 1000 }
+    let login = QuotaLogin { key: "synthetic", expires: 999.0 }
+    let sent = std.sync.Atomic.new(0u32)
+    let ended = claude_read(a, login, at) { _ask =>
+        let _ = sent.fetch_add(1, .SeqCst)
+        QuotaHeard { read: .Failed }
+    }
+    assert(ended is .LoginExpired(.OpenCode))
+    login.refresh = "synthetic"
+    login.file = true
+    let renewable = claude_read(a, login, at) { _ask =>
+        let _ = sent.fetch_add(1, .SeqCst)
+        QuotaHeard { read: .Failed }
+    }
+    assert(renewable is .Renewable && sent.load(.SeqCst) == 0)
+    assert(quota_identity("claude", login, 1000).token_id == 0 && quota_identity("codex", login, 1000).token_id != 0)
+}
+
+test "each parked login supplies its own access and workspace even when the displayed order differs from Core" {
+    let entries = std.json.Value.parse(r#"[
+        {"integrationID":"openai","id":"a","active":false,"value":{"type":"oauth","methodID":"chatgpt-browser","access":"parked","metadata":{"accountID":"work"}}},
+        {"integrationID":"anthropic","id":"b","active":false,"value":{"type":"oauth","methodID":"oauth","access":"claude"}},
+        {"integrationID":"openai","id":"c","active":true,"value":{"type":"oauth","methodID":"chatgpt-browser","access":"personal","metadata":{"accountID":"home"}}}
+    ]"#)?
+    let .Some(rows) = ocquota.accounts(entries, ["codex", "claude"], 1000) else { assert(false); return }
+    let .Some(first) = account_request(rows[0], entries) else { assert(false); return }
+    let .Some(work) = account_request(rows[1], entries) else { assert(false); return }
+    let .Some(home) = account_request(rows[2], entries) else { assert(false); return }
+    assert(first.ask.key == "claude" && first.ask.url == "https://api.anthropic.com/api/oauth/usage")
+    assert(work.ask.key == "parked" && work.ask.headers.contains(("ChatGPT-Account-Id", "work")))
+    assert(home.ask.key == "personal" && home.ask.headers.contains(("ChatGPT-Account-Id", "home")))
+    assert(home.key != work.key && !work.key.contains("parked"))
+}
+
+test "Go uses the selected workspace and retains a zero balance without asking a second login" {
+    let entries = std.json.Value.parse(r#"[
+        {"integrationID":"opencode","active":true,"label":"Work","value":{"type":"oauth","access":"first","metadata":{"server":"https://opencode.ai/console","orgID":"wrk_X1"}}},
+        {"integrationID":"opencode-go","active":true,"label":"Home","value":{"type":"key","key":"second"}}
+    ]"#)?
+    let a = ocquota.Adapter { id: "opencode-go", name: "OpenCode Go", aliases: ["opencode", "opencode-go"] }
+    let answer = go_read(a, entries, ocquota.At { ms: 1000 }) { ask =>
+        assert(ask.key == "first" && ask.headers.contains(("x-org-id", "wrk_X1")))
+        let body = if ask.url == "https://opencode.ai/console/api/go/status" {
+            r#"{"product":"go","access":{"meters":{"week":{"limitMicroCents":200,"usedMicroCents":50,"resetsAt":"2026-01-05T00:00:00Z"}}}}"#
+        } else {
+            assert(ask.url == "https://opencode.ai/console/api/billing/status")
+            r#"{"availableMicroCents":0}"#
+        }
+        QuotaHeard { read: .Answer { status: 200, body } }
+    }
+    let .Success(sample) = answer else { assert(false); return }
+    assert(sample.account == "Work" && field_text(sample.windows.get("credits_balance")?, "valueLabel") == "$$0.00")
+}
+
+test "an expired Console login falls back to the separate Go key without sending the expired token" {
+    let entries = std.json.Value.parse(r#"[
+        {"integrationID":"opencode","active":true,"value":{"type":"oauth","access":"expired","expires":500,"metadata":{"server":"https://opencode.ai/console","orgID":"org_1"}}},
+        {"integrationID":"opencode-go","active":true,"label":"Home","value":{"type":"key","key":"second"}}
+    ]"#)?
+    let a = ocquota.Adapter { id: "opencode-go", name: "OpenCode Go", aliases: ["opencode", "opencode-go"] }
+    let answer = go_read(a, entries, ocquota.At { ms: 1000 }) { ask =>
+        assert(ask.key == "second" && !ask.headers.contains(("x-org-id", "org_1")))
+        if ask.url.ends_with("/go/status") { return QuotaHeard { read: .Timeout } }
+        assert(ask.url == "https://opencode.ai/zen/go/v1/usage")
+        QuotaHeard { read: .Answer { status: 200, body: r#"{"usage":{"rolling":{"percent":30,"resetsAt":"2026-01-01T15:00:00Z"}}}"# } }
+    }
+    let .Success(sample) = answer else { assert(false); return }
+    assert(sample.account == "Home" && sample.windows.get_view("5h").is_some())
+}
+
+test "a key goes out over HTTPS only and never with a line break" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        for ask in [QuotaAsk { url: "http://api.deepseek.com/user/balance", key: "synthetic" },
+            QuotaAsk { url: "https://api.deepseek.com/user/balance", key: "synthetic\r\nX: y" },
+            QuotaAsk { url: "https://api.deepseek.com/user/balance", key: "" }] {
+            assert(quota_send(ask, 1000).read is .Failed)
+        }
+        assert(quota_send(QuotaAsk { url: "https://api.deepseek.com/user/balance", key: "synthetic" }, 0).read is .Timeout)
+    }
+}
+
+// One Zhipu read of a key without a personal plan. `asked` counts the project lists, `tries` the team plans.
+priv fn team_try(quota: std.sync.Mutex<ocquota.Registry>, key: str, projects: u64, slow: u64, asked: std.sync.Atomic<u32>, tries: std.sync.Atomic<u32>) -> str
+    needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    let a = ocquota.Adapter { id: "zhipuai-coding-plan", name: "Zhipu", aliases: ["zhipuai"] }
+    let first = quota_plain(a.id, key) ?? return "no address"
+    let response = zhipu_read(a, first, ocquota.At { ms: machine_time() }, quota) { ask =>
+        assert(ask.url.starts_with("https://open.bigmodel.cn/api/") && ask.key == key)
+        let body = r#"{"code":500,"success":false,"msg":"no coding plan"}"#
+        if ask.url.ends_with("getCustomerInfo") {
+            let _ = asked.fetch_add(1, .SeqCst)
+            let rows: Vec<str> = []
+            for i in 0..projects { rows.push("{\"projectType\":2,\"projectId\":\"p${i}\"}") }
+            body = "{\"code\":200,\"data\":{\"organizations\":[{\"organizationId\":\"o\",\"projects\":[${std.text.join(rows, ",")}]}]}}"
+        } else if ask.url.ends_with("?type=2") {
+            let _ = tries.fetch_add(1, .SeqCst)
+            std.sys.Clock.Test.advance(std.time.Duration { ns: slow.to_i64() * 60000000000 })
+            body = r#"{"code":200,"data":{"limits":[{"type":"TIME_LIMIT","percentage":5}]}}"#
+        }
+        QuotaHeard { read: .Answer { status: 200, body: body.clone() } }
+    }
+    if response is .Failed(reason) { return reason.clone() }
+    if response is .Success(_) { "plan" } else { "other" }
+}
+
+priv fn minutes_pass(n: i64) needs { std.sys.Clock.TestControl } { std.sys.Clock.Test.advance(std.time.Duration { ns: n * 60000000000 }) }
+
+test "a team project is looked up again after 30 minutes, its absence after 15, and for another key at once" {
+    provide { std.sys.Clock.Test } {
+        let quota = std.sync.Mutex.new(ocquota.Registry.new())
+        let asked = std.sync.Atomic.new(0u32)
+        let tries = std.sync.Atomic.new(0u32)
+        // The answer takes 5 minutes, and the life counts from the discovery before it.
+        assert(team_try(quota, "a", 1, 5, asked, tries) == "plan" && asked.load(.SeqCst) == 1)
+        minutes_pass(24)
+        assert(team_try(quota, "a", 2, 0, asked, tries) == "plan" && asked.load(.SeqCst) == 1)
+        minutes_pass(2)
+        assert(team_try(quota, "a", 2, 0, asked, tries) == "no coding plan (this key has several team projects)")
+        assert(asked.load(.SeqCst) == 2 && tries.load(.SeqCst) == 2)
+        // Several projects are not remembered, an absence is.
+        assert(team_try(quota, "a", 0, 0, asked, tries) == "no coding plan" && asked.load(.SeqCst) == 3)
+        minutes_pass(14)
+        assert(team_try(quota, "a", 1, 0, asked, tries) == "no coding plan" && asked.load(.SeqCst) == 3)
+        minutes_pass(2)
+        assert(team_try(quota, "a", 1, 0, asked, tries) == "plan" && asked.load(.SeqCst) == 4)
+        assert(team_try(quota, "b", 1, 0, asked, tries) == "plan" && asked.load(.SeqCst) == 5)
+        assert(team_try(quota, "a", 1, 0, asked, tries) == "plan" && asked.load(.SeqCst) == 6)
+        let _ = std.sync.Mutex.into_inner(move quota)
+    }
+}

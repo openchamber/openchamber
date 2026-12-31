@@ -1,0 +1,109 @@
+namespace ocknowledge
+
+pub struct Origin {
+    pub session: str
+    pub message: Option<str> = .None
+}
+
+pub struct Note {
+    pub id: str
+    pub body: str
+    pub origin: Option<Origin> = .None
+    pub created: f64 = 0.0
+}
+
+pub struct Plan {
+    pub id: str
+    pub title: str
+    pub file: str = ""
+    pub shared: bool = false
+}
+
+pub struct Context {
+    pub notes: Vec<Note> = []
+    pub plans: Vec<Plan> = []
+    pub shared_plans_error: bool = false
+}
+
+pub struct Project {
+    pub scope: Scope
+    pub context: Option<Context> = .None
+    pub global_count: Option<u64> = .None
+    pub project_count: Option<u64> = .None
+}
+
+priv fn summary_pins(owner: Scope, metadata: Metadata) -> Pins fails { PinError } {
+    if owner.directory.is_empty() || owner.session.is_empty() { return Pins {} }
+    read_pins(pin_data(stored(owner, metadata, false)?))?
+}
+
+pub fn needs_context(owner: Scope, metadata: Metadata) -> bool fails { PinError } {
+    let pins = summary_pins(owner, metadata)?
+    !owner.project.is_empty() && (!pins.notes.is_empty() || !pins.plans.is_empty())
+}
+
+priv fn note_json(note: Note) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("id", note.id)
+    w.field_str("body", note.body)
+    if note.origin is .Some(origin) {
+        w.key("origin")
+        w.begin_object()
+        w.field_str("sessionId", origin.session)
+        if origin.message is .Some(id) { w.field_str("messageId", id) }
+        w.end_object()
+    } else { w.field_null("origin") }
+    w.end_object()
+    std.json.Writer.finish(move w)
+}
+
+priv fn unavailable() -> Reply {
+    problem(500, "Unable to read session knowledge")
+}
+
+pub fn summary(owner: Scope, metadata: Metadata, project: Project) -> Reply {
+    if owner.directory.is_empty() {
+        return Reply { status: 200, json: r#"{"notes":[],"plans":[],"memory":{"global":0,"project":0}}"# }
+    }
+    if owner.runtime.is_empty() || !same(owner, project.scope) { return unavailable() }
+    let pins = summary_pins(owner, metadata) ?? return unavailable()
+    let notes: Vec<str> = []
+    let plans: Vec<str> = []
+    let unreadable: Vec<str> = []
+    let personal: u64 = 0
+    let local: u64 = 0
+    if !owner.project.is_empty() {
+        personal = project.global_count ?? 0
+        local = project.project_count ?? 0
+        if !pins.notes.is_empty() || !pins.plans.is_empty() {
+            let .Some(context) = project.context else { return unavailable() }
+            for note in context.notes {
+                if pins.notes.contains(note.id) { notes.push(note_json(note)) }
+            }
+            let readable: Vec<str> = []
+            for plan in context.plans {
+                if !pins.plans.contains(plan.id) { continue }
+                plans.push("{\"id\":${std.json.encode(plan.id)},\"title\":${std.json.encode(plan.title)}}")
+                readable.push(plan.id.clone())
+            }
+            if context.shared_plans_error {
+                for id in pins.plans {
+                    if !readable.contains(id) { unreadable.push(id.clone()) }
+                }
+            }
+        }
+    }
+    // Machine-local copies survive a missing project, and carry no origin.
+    for item in pins.copies {
+        let id = std.json.encode(item.id)
+        if item.kind == "note" { notes.push("{\"id\":$id,\"body\":${item.body}}") }
+        else { plans.push("{\"id\":$id,\"title\":${item.title}}") }
+    }
+    let n = std.text.join(notes, ",")
+    let p = std.text.join(plans, ",")
+    let json = "{\"notes\":[$n],\"plans\":[$p],\"memory\":{\"global\":$personal,\"project\":$local}"
+    if !unreadable.is_empty() { json.push(",\"unreadablePlans\":${std.json.encode(unreadable)}") }
+    json.push("}")
+    Reply { status: 200, json }
+}

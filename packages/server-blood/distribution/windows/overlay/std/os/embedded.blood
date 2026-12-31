@@ -1,0 +1,54 @@
+namespace std;
+
+// Windows 10 1803+ sockaddr_un: little-endian family followed by
+// 108 bytes of UTF-8 including NUL. WinNetSys.bind takes sockaddr_storage.
+pub fn std.os.embedded_listen(path: str, backlog: i32) -> std.os.Fd fails { std.sys.IoError } {
+    let name = path.replace("/", "\\")
+    if name.len() < 6 || name.len() >= 108 || name.contains("\0") {
+        fail std.sys.io(.Invalid, path)
+    }
+    let addr = std.os.sockaddr_in(0, 0)
+    addr.len = 1
+    addr.family = 0
+    addr.port = name.byte(0).to_u16() | (name.byte(1).to_u16() << 8)
+    addr.addr = name.byte(2).to_u32() | (name.byte(3).to_u32() << 8) |
+        (name.byte(4).to_u32() << 16) | (name.byte(5).to_u32() << 24)
+    for i in 6..name.len() { addr.zero[i - 6] = name.byte(i) }
+    let raw = win_net_socket_domain(1, std.os.SOCK_STREAM) catch {
+        std.os.Errno { code } => fail std.sys.io_of(code, path),
+    }
+    let fd = std.os.from_raw(raw)
+    errdefer { win_fd_close(std.os.into_raw(move fd)) ?? () }
+    let pin = win_socket_pin(raw) catch {
+        std.os.Errno { code } => fail std.sys.io_of(code, path),
+    }
+    defer win_fd_unpin(move pin)
+    provide { WinNetSys } {
+        if WinNetSys.bind(pin.handle, addr, 110) != 0 || WinNetSys.listen(pin.handle, backlog) != 0 {
+            fail std.sys.io_of(win_last_wsa_errno(), path)
+        }
+    }
+    fd
+}
+
+// Unlike the TCP accept path, never apply TCP_NODELAY to AF_UNIX.
+pub fn std.os.embedded_accept(listener: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } {
+    try {
+        let pin = win_socket_pin(listener.borrow().raw_fd())?
+        defer win_fd_unpin(move pin)
+        let peer = std.os.sockaddr_in(0, 0)
+        let len = std.os.SockLen { len: 128 }
+        let sock = provide { WinNetSys } { WinNetSys.accept(pin.handle, mut peer, mut len) }
+        if sock == std.sys.WIN_INVALID_SOCKET { fail std.os.Errno { code: win_last_wsa_errno() } }
+        let ok = provide { std.rt.WinKernelSys } {
+            std.rt.WinKernelSys.set_handle_information(sock, WIN_HANDLE_FLAG_INHERIT, 0)
+        }
+        if ok == 0 {
+            provide { WinNetSys } { let _ = WinNetSys.closesocket(sock) }
+            fail std.os.Errno { code: std.os.EACCES }
+        }
+        std.os.from_raw(win_socket_register(sock)?)
+    } catch {
+        std.os.Errno { code } => fail std.sys.io_of(code, ""),
+    }
+}

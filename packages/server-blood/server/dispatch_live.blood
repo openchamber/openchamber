@@ -1,0 +1,350 @@
+namespace server
+
+// Provided by an authenticated execution or the runtime's result scheduler.
+// The HTTP control listener does not provide this authority.
+priv service DispatchGate {
+    fn current() -> bool;
+}
+
+priv fn dispatch_allowed(config: Access) -> bool needs { DispatchGate, std.sys.Fs, std.os.Libc } {
+    config.upstream != 0 && session_tree_profile(config) && refusal(config, config.root, false).is_none() && DispatchGate.current()
+}
+
+priv fn dispatch_get(config: Access, path: str) -> Option<std.json.Value>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    if !dispatch_allowed(config) { return .None }
+    let .Some(reply) = execute(config, path, .None) else { return .None }
+    if reply.status != 200 || !dispatch_allowed(config) { return .None }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .None
+    if (doc.get("partial") ?? .Bool(false)) != .Bool(false) || (doc.get("complete") ?? .Bool(true)) != .Bool(true) { return .None }
+    .Some(move doc)
+}
+
+priv struct DispatchSession {
+    priv row: std.json.Value,
+    priv title: str,
+    priv parent: str,
+    priv archived: bool,
+    priv report: std.json.Value,
+}
+
+priv fn dispatch_session(config: Access, id: str, action: str = "") -> Option<DispatchSession>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    if !safe_id(id) { return .None }
+    let path = "/api/session/$id"
+    let .Some(doc) = dispatch_get(config, path) else { return .None }
+    dispatch_row(config, id, doc, action)
+}
+
+// A scheduled prompt starts a standalone session. Only its own automation
+// actions can use this exception, never a generic dispatch target.
+priv fn scheduled_action(kind: std.json.Value, action: str) -> bool {
+    kind == .Str("scheduled") && (action == "workflow.run" || action == "wait.start")
+}
+
+priv fn dispatch_row(config: Access, id: str, doc: std.json.Value, action: str = "") -> Option<DispatchSession> needs { std.sys.Fs } {
+    let path = "/api/session/$id"
+    let state = ocproxy.State.new()
+    let .Some(body) = ocproxy.project(mut state, ocproxy.Projection { path, data_dir: config.profile.path.clone() }, doc.encode()) else { return .None }
+    let adjusted = std.json.Value.parse(body) ?? return .None
+    let row = adjusted.get("data") ?? return .None
+    let meta = row.get("metadata") ?? .Null
+    let oc = meta.get("openchamber") ?? .Null
+    let time = row.get("time") ?? .Null
+    let archived = time.get("archived") ?? .Null
+    if field_text(row, "id") != id || field_text(row.get("location") ?? .Null, "directory") != config.root ||
+        (row.get("directory") ?? .Str(config.root.clone())) != .Str(config.root.clone()) ||
+        !time.is_object() || (!archived.is_null() && archived.as_u64().is_none()) ||
+        (!meta.is_null() && !meta.is_object()) || (meta.get("hidden") ?? .Bool(false)) != .Bool(false) ||
+        (!oc.is_null() && !oc.is_object()) ||
+        !(row.get("parentID") ?? .Null).is_null() { return .None }
+    let parent = field_text(oc, "parentID")
+    let kind = field_text(oc, "kind")
+    // The owner lives on another computer. Its key equals no local session,
+    // so every local ownership check still refuses.
+    if !(oc.get("remoteOwner") ?? .Null).is_null() {
+        let .Some(remote) = ocdispatch.remote_owner(oc.get("remoteOwner") ?? .Null) else { return .None }
+        if kind != "operator-child" { return .None }
+        parent = remote.key()
+    }
+    if kind == "operator-child" {
+        if !safe_id(parent) || parent == id { return .None }
+    } else if !(oc.get("parentID") ?? .Null).is_null() ||
+        (!queue_value(oc,"kind").is_null() && !scheduled_action(queue_value(oc,"kind"),action)) { return .None }
+    .Some(DispatchSession { title: field_text(row, "title"), parent, archived: !archived.is_null(),
+        report: oc.get("report") ?? .Null, row })
+}
+
+priv fn dispatch_history(config: Access, id: str, previous: str) -> Option<std.json.Value>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let cursor = ""
+    let seen: Set<str> = Set.new()
+    let records: buf<std.json.Value> = std.buf.new()
+    let size: u64 = 0
+    for _ in 0..32 {
+        let path = "/api/session/$id/message?limit=100"
+        if cursor.is_empty() { path.push("&order=desc") }
+        else {
+            path.push("&cursor=")
+            std.enc.push_percent(mut path, cursor, .Component)
+        }
+        let .Some(doc) = dispatch_get(config, path) else { return .None }
+        size += doc.encode().len()
+        if size > 16777216 { return .None }
+        let rows = doc.get("data") ?? return .None
+        if !rows.is_array() { return .None }
+        for i in 0..rows.len() {
+            let .Some(row) = rows.at_view(i) else { return .None }
+            if (row.get("sessionID") ?? .Str(id.clone())) != .Str(id.clone()) || field_text(row, "type").is_empty() { return .None }
+            records.push(row.to_owned())
+            if field_text(row, "type") == "idle" && field_text(row, "id") == previous && !previous.is_empty() {
+                return .Some(.List { items: records })
+            }
+        }
+        let paging = doc.get("cursor") ?? .Null
+        if !paging.is_null() && !paging.is_object() { return .None }
+        let next = paging.get("next") ?? .Null
+        if (doc.get("next") ?? next.clone()) != next { return .None }
+        if next.is_null() {
+            if !previous.is_empty() { return .None }
+            return .Some(.List { items: records })
+        }
+        cursor = next.as_str() ?? return .None
+        if rows.len() == 0 || cursor.is_empty() || cursor.len() > 4096 || !seen.insert(cursor.clone()) { return .None }
+    }
+    .None
+}
+
+priv fn dispatch_baseline(config: Access, id: str) -> Option<str>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let .Some(rows) = dispatch_history(config, id, "") else { return .None }
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { return .None }
+        if field_text(row, "type") == "idle" {
+            let key = field_text(row, "id")
+            if !safe_id(key) { return .None }
+            return .Some(key)
+        }
+    }
+    .Some("")
+}
+
+priv fn dispatch_active(config: Access) -> Option<std.json.Value>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let .Some(doc) = dispatch_get(config, "/api/session/active") else { return .None }
+    let active = doc.get("data") ?? .Null
+    if !active.is_object() { return .None }
+    .Some(move active)
+}
+
+priv fn dispatch_replay(config: Access) -> bool
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock } {
+    replay_results(config, Map.new(), { _owner, _old, _next => false }) { _post, _target => .Some(false) }
+}
+
+priv fn dispatch_owner(config: Access, entry: ocdispatch.Pending) -> Option<DispatchSession>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    if entry.remote.is_none() { return dispatch_session(config, entry.parent) }
+    .Some(DispatchSession { row: .Null, title: "", parent: "", archived: false, report: .Null })
+}
+
+// Whether one of these sessions waits on an answer or an approval.
+priv fn dispatch_asked(config: Access, sessions: Set<str>) -> Option<bool>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    for path in ["/api/form","/api/permission/request"] {
+        let rows = queue_value(dispatch_get(config,path) ?? return .None,"data")
+        if !rows.is_array() { return .None }
+        for i in 0..rows.len() {
+            if sessions.contains(field_text(rows.at(i) ?? .Null,"sessionID")) { return .Some(true) }
+        }
+    }
+    .Some(false)
+}
+
+// What the child still runs and will wake it. Core can list a job as running
+// after a restart that ended it, so the journal limits a hold to 30 minutes.
+priv fn dispatch_work(config: Access, active: std.json.Value, mut live: ocdispatch.Live)
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let id = live.child.clone()
+    let known = live.work_known
+    live.work_known = false
+    let jobs = queue_value(dispatch_get(config,"/api/experimental/job?sessionID=$id&descendants=true&status=running") ?? return,"data")
+    if !jobs.is_array() { return }
+    let related: Set<str> = Set.new()
+    let _ = related.insert(id.clone())
+    let shells: Option<std.json.Value> = .None
+    for i in 0..jobs.len() {
+        let job = jobs.at(i) ?? return
+        let kind = field_text(job,"kind")
+        let owner = field_text(job,"sessionID")
+        let nested = field_text(job,"childSessionID")
+        if field_text(job,"status") != "running" { continue }
+        if kind == "image" && live.now > (queue_value(queue_value(job,"time"),"started").as_u64() ?? 0)+1860000 { continue }
+        if kind == "subagent" && owner != id && active.get_view(nested).is_none() { continue }
+        if kind == "shell" && owner != id {
+            // A subagent's command that died with an earlier Core has no shell.
+            if shells.is_none() { shells = .Some(queue_value(dispatch_get(config,"/api/shell") ?? return,"data")) }
+            let list = shells ?? return
+            let found = false
+            for k in 0..list.len() { if field_text(list.at(k) ?? .Null,"id") == field_text(job,"id") { found = true } }
+            if !found { continue }
+        }
+        let _ = related.insert(owner)
+        if !nested.is_empty() { let _ = related.insert(nested) }
+        let command = ""
+        let count: u64 = 0
+        for word in std.text.split_whitespace(field_text(job,"command")) {
+            if count+word.len() > 120 { break }
+            count += word.len()+1
+            command.push(" $word")
+        }
+        live.running.push(if command.is_empty() { kind.clone() } else { "$kind:$command" })
+    }
+    if !live.running.is_empty() {
+        let asked = dispatch_asked(config,related) ?? return
+        if asked { live.blocked = true }
+    }
+    live.work_known = known
+}
+
+priv fn replay_results(config: Access, heard: Map<str,u64>,
+    replace_child: (str, str, str) -> bool,
+    defer_post: (ocdispatch.Post, DispatchSession) -> Option<bool>) -> bool
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock } {
+    if !dispatch_allowed(config) { return false }
+    let owner = result_owner(config) ?? return false
+    defer release_results(move owner)
+    if owner.file.fork_pending { return false }
+    let handled: Set<str> = Set.new()
+    for _ in 0..400 {
+        let pending = owner.file.journal.pending()
+        let selected: Option<ocdispatch.Pending> = .None
+        for entry in pending {
+            if !config.watch_owner.is_empty() && entry.parent != config.watch_owner { continue }
+            if handled.insert("${entry.parent}:${entry.child}") {
+                selected = .Some(entry.clone())
+                break
+            }
+        }
+        let .Some(entry) = selected else { return true }
+        if owner.file.quarantined.contains(entry.parent) || owner.file.quarantined.contains(entry.child) { continue }
+        let .Some(parent) = dispatch_owner(config, entry) else { continue }
+        let .Some(child) = dispatch_session(config, entry.child) else {
+            if entry.remote.is_some() && workflow_missing(config,entry.child) && !remote_end(config,mut owner,entry,"") { return false }
+            continue
+        }
+        if (child.parent != entry.parent && (entry.follow || !child.parent.is_empty())) || child.archived {
+            if entry.remote.is_some() && entry.follow && !child.archived {
+                let notice = "Taken over on ${server_label()}: the user works in this session there now, so its answers no longer come here."
+                if !remote_end(config,mut owner,entry,notice) { return false }
+                continue
+            }
+            owner.file.journal.retire(entry.parent, entry.child)
+            if !save_results(mut owner, config) { return false }
+            continue
+        }
+        let .Some(active) = dispatch_active(config) else { continue }
+        let recovery = entry.follow && entry.saved_turn.is_empty() && entry.provider.is_some() &&
+            config.watch_owner == entry.parent && !parent.archived && child.parent == entry.parent
+        if recovery && entry.provider is .Some(p) && p.prompt != "" {
+            if p.previous != entry.child && !replace_child(entry.parent,p.previous,entry.child) { continue }
+            if !dispatch_resume(config,mut owner,entry,p,child,active) { return false }
+            continue
+        }
+        if active.get_view(entry.child).is_some() {
+            if owner.file.journal.open_report(entry.parent,entry.child,child.report) && !save_results(mut owner,config) { return false }
+            if recovery && entry.provider is .Some(p) &&
+                !dispatch_silence(config,mut owner,entry,p,child,active,pending,heard.get(entry.child) ?? 0) { return false }
+            continue
+        }
+        // A handover without a readable baseline stores a time fence, not
+        // an OpenCode record ID. read_turn needs the complete history here.
+        let boundary = if entry.follow && entry.cursor.starts_with("@lead-by-time:") { "" } else { entry.cursor.clone() }
+        let .Some(rows) = dispatch_history(config, entry.child, boundary) else { continue }
+        let random = std.sys.Random.bytes(16) ?? return false
+        let live = ocdispatch.Live { child: entry.child.clone(), parent: entry.parent.clone(), owner: child.parent.clone(),
+            allowed: true, idle: true, previous: entry.cursor.clone(), turn: "", outcome: "", answer: "",
+            parent_archived: parent.archived, parent_busy: active.get_view(entry.parent).is_some(),
+            report: child.report.clone(), title: child.title.clone(), message: "msg_${std.enc.hex_str(random)}" }
+        let found = oclead.read_turn(mut live, rows, true, entry.saved_turn)
+        if found && entry.follow && boundary == entry.cursor && (entry.held || !entry.saved_turn.is_empty()) {
+            live.fold(rows,entry.saved_turn)
+        }
+        if recovery && found && entry.provider is .Some(p) && p.since != 0 {
+            if p.interrupted(live) {
+                if p.attempt < 2 {
+                    live.now = machine_time()
+                    let .Some(next) = dispatch_replacement(config,mut owner,live,child,p) else { continue }
+                    if !owner.file.journal.recover(live,next) || !save_results(mut owner,config) { return false }
+                    let _ = handled.remove("${entry.parent}:${entry.child}")
+                    continue
+                }
+                live.provider_failure = true
+                live.asked = true
+                live.outcome = "failed"
+                live.answer = ""
+                live.failure = p.reason.clone()
+            } else {
+                let cleared = p.clone()
+                cleared.clear_stall()
+                let _ = owner.file.journal.track(entry.parent,entry.child,.Some(cleared))
+            }
+        }
+        // An active nested follower is work only while the same operator
+        // child still owns it. A failed ownership read cannot end a hold.
+        live.at_cursor = !found && entry.watching && !boundary.is_empty() && rows.len() == 1 &&
+            field_text(rows.at(0) ?? .Null,"id") == boundary
+        if entry.follow && entry.saved_turn.is_empty() && (live.at_cursor || (found && live.outcome == "succeeded")) {
+            live.now = machine_time()
+            live.work_known = true
+            for nested in pending {
+                if nested.parent != entry.child || !nested.follow || active.get_view(nested.child).is_none() { continue }
+                if owner.file.quarantined.contains(nested.child) { live.work_known = false; break }
+                let .Some(worker) = dispatch_session(config,nested.child) else { live.work_known = false; break }
+                if !worker.archived && worker.parent == entry.child { live.running.push("session ${nested.child}") }
+            }
+            dispatch_work(config,active,mut live)
+        }
+        if found && child.parent.is_empty() && entry.remote.is_none() {
+            // A one-shot answer also needs the parent's prompt in this turn.
+            let matched = false
+            for i in 0..rows.len() {
+                let .Some(row) = rows.at_view(i) else { break }
+                if !entry.cursor.is_empty() && field_text(row, "id") == entry.cursor { break }
+                if field_text(row, "type") == "idle" { matched = false }
+                if field_text(row, "type") == "user" {
+                    let oc = (row.get("metadata") ?? .Null).get("openchamber") ?? .Null
+                    matched = field_text(oc.get("promptedBy") ?? .Null, "sessionID") == entry.parent
+                }
+            }
+            if !matched { continue }
+        }
+        let post = owner.file.journal.tick(live)
+        // tick can fold several baselines even without a new idle record.
+        if !save_results(mut owner, config) { return false }
+        let .Some(outgoing) = post else { continue }
+        let end_notice = (entry.watch_end || live.at_cursor) && outgoing.turn == entry.cursor
+        if (!end_notice && (!found || outgoing.turn != live.turn)) || outgoing.parent != entry.parent || outgoing.child != entry.child { continue }
+        let .Some(current) = dispatch_session(config, entry.child) else { continue }
+        let .Some(target) = dispatch_owner(config, entry) else { continue }
+        let .Some(fresh) = dispatch_active(config) else { continue }
+        if current.parent != child.parent || current.archived || target.archived != parent.archived ||
+            fresh.get_view(entry.child).is_some() || fresh.get_view(entry.parent).is_some() != live.parent_busy ||
+            !dispatch_allowed(config) { continue }
+        let deferred = if entry.remote is .Some(remote) {
+            // The journal keeps this message until the outbox has it.
+            if !remote_put(config,remote,outgoing,entry.follow,false) { return false }
+            true
+        } else { defer_post(outgoing, target) ?? return false }
+        let status: u16 = if deferred { 200 } else {
+            if !dispatch_allowed(config) { return false }
+            let .Some(reply) = execute(config, "/api/session/${entry.parent}/synthetic", .Some(outgoing.shown())) else { continue }
+            reply.status
+        }
+        if owner.file.journal.ack(outgoing, status) {
+            if !save_results(mut owner, config) { return false }
+            let _ = handled.remove("${entry.parent}:${entry.child}")
+        }
+    }
+    true
+}

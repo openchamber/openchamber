@@ -1,0 +1,136 @@
+namespace core
+
+priv fn relay_gears() -> Vec<u64> {
+    let result: Vec<u64> = []
+    let state: u64 = 0x9e3779b9
+    for _ in 0..256 {
+        state = (state ^ (state << 13)) & 0xffffffff
+        state = state ^ (state >> 17)
+        state = (state ^ (state << 5)) & 0xffffffff
+        result.push(state)
+    }
+    result
+}
+
+priv fn relay_chunk_end(body: [u8], gears: [u64], start: u64) -> u64 {
+    let end = std.num.min(start + 16384, body.len)
+    let pos = start + 992
+    let hash: u64 = 0
+    while pos < end {
+        hash = ((hash << 1) + gears[body[pos].to_u64()]) & 0xffffffff
+        if pos >= start + 1024 && hash < 1048576 { return pos + 1 }
+        pos = pos + 1
+    }
+    end
+}
+
+priv fn relay_mix(first: u64, second: u64) -> u64 {
+    (((first ^ (first >> 16)) * 0x85ebca6b) ^ ((second ^ (second >> 13)) * 0xc2b2ae35)) & 0xffffffff
+}
+
+priv fn relay_chunk_hash(body: [u8]) -> u64 {
+    let left: u64 = 0x243f6a88 ^ body.len
+    let right: u64 = 0x85a308d3
+    for i in 0..body.len {
+        let value = body[i].to_u64()
+        left = ((left ^ value) * 0x9e3779b1) & 0xffffffff
+        right = ((right ^ value) * 0x5f356495) & 0xffffffff
+    }
+    left = relay_mix(left, right)
+    right = relay_mix(right, left)
+    (left << 16) + (right >> 16)
+}
+
+pub fn account_split_body(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let body = std.enc.base64_decode_vec(c.text(c.arg(0))?, .Standard) ?? []
+    let gears = relay_gears()
+    let ends = core.napi.js_list(c.env, [])?
+    let hashes = core.napi.js_list(c.env, [])?
+    let start: u64 = 0
+    while start < body.len() {
+        let end = relay_chunk_end(body.view_of(), gears.view_of(), start)
+        let hash = relay_chunk_hash(body.view_of()[start..end])
+        let _ = c.method(ends, "push", [c.number(end.to_f64())?])?
+        let _ = c.method(hashes, "push", [c.number(hash.to_f64())?])?
+        start = end
+    }
+    let result = c.object()?
+    c.set(result, "ends", ends)?
+    c.set(result, "hashes", hashes)?
+    result
+}
+
+pub fn account_chunk_list(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let bytes = std.enc.base64_decode_vec(c.text(c.arg(0))?, .Standard) ?? []
+    if bytes.len() % 6 != 0 { core.napi.js_raise(c.env, "Error", "invalid known chunk list")? }
+    let count = core.napi.js_f64(c.env, c.arg(2))?
+    let offset: u64 = 0
+    while offset < bytes.len() && count < 16384.0 {
+        let hash: u64 = 0
+        for i in offset..offset + 6 { hash = (hash << 8) + bytes[i].to_u64() }
+        let key = c.number(hash.to_f64())?
+        if !core.napi.js_truthy(c.env, c.method(c.arg(1), "has", [key])?)? {
+            let _ = c.method(c.arg(1), "set", [key, c.number(count)?])?
+        }
+        count = count + 1.0
+        offset = offset + 6
+    }
+    c.number(count)?
+}
+
+priv fn relay_varint(mut out: Vec<u8>, value: u64) {
+    let n = value
+    while n >= 128 {
+        out.push(((n & 127) | 128).to_u8())
+        n = n >> 7
+    }
+    out.push(n.to_u8())
+}
+
+priv fn relay_run(mut out: Vec<u8>, first: u64, count: u64) {
+    if count == 0 { return }
+    relay_varint(mut out, count * 2 + 1)
+    relay_varint(mut out, first)
+}
+
+priv fn relay_literal(mut out: Vec<u8>, bytes: [u8]) {
+    if bytes.len == 0 { return }
+    relay_varint(mut out, bytes.len * 2)
+    for i in 0..bytes.len { out.push(bytes[i]) }
+}
+
+pub fn account_chunk_delta(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let body = std.enc.base64_decode_vec(c.text(c.arg(0))?, .Standard) ?? []
+    let gears = relay_gears()
+    let encoded: Vec<u8> = []
+    let start: u64 = 0
+    let literal: u64 = 0
+    let reused: u64 = 0
+    let first: u64 = 0
+    let count: u64 = 0
+    while start < body.len() {
+        let end = relay_chunk_end(body.view_of(), gears.view_of(), start)
+        let hash = relay_chunk_hash(body.view_of()[start..end])
+        let known = c.method(c.arg(1), "get", [c.number(hash.to_f64())?])?
+        if account_missing(c, known)? {
+            relay_run(mut encoded, first, count)
+            count = 0
+        } else {
+            let index = core.napi.js_f64(c.env, known)?.to_u64()
+            if count > 0 && index == first + count { count = count + 1 }
+            else {
+                relay_run(mut encoded, first, count)
+                relay_literal(mut encoded, body.view_of()[literal..start])
+                first = index
+                count = 1
+            }
+            reused = reused + end - start
+            literal = end
+        }
+        start = end
+    }
+    if reused < 2048 { return c.null() }
+    relay_run(mut encoded, first, count)
+    relay_literal(mut encoded, body.view_of()[literal..body.len()])
+    c.string(std.enc.base64_str(encoded.view_of(), .Standard))?
+}

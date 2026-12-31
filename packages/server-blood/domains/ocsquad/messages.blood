@@ -1,0 +1,200 @@
+namespace ocsquad
+
+priv fn has_mail(p: std.json.Value, key: str) -> bool {
+    for m in items(p,"messages") { if strings(m,"pending").contains(key) { return true } }
+    false
+}
+
+// A queued recipient receives pending messages once, with its claim. For
+// already admitted attempts, delivery instead advances through notice/ack.
+priv fn correspondence(mut p: std.json.Value, t: std.json.Value) -> str {
+    let key = text(t,"key")
+    let source = text(t,"replyTo")
+    let rows = items(p,"messages")
+    let incoming: Vec<std.json.Value> = []
+    let peers: Vec<str> = []
+    let agreements: Vec<std.json.Value> = []
+    for m in mut rows {
+        let public = pick(m,"id at from to text recipients")
+        let names = strings(m,"pending")
+        if !names.contains(key) {
+            if source != "" && agreed(m,source,t) { agreements.push(public) }
+            continue
+        }
+        let remaining: Vec<str> = []
+        for name in names { if name != key { remaining.push(name.clone()) } }
+        put(mut m,"pending",remaining)
+        if flag(get(m,"peer"),"incoming") {
+            peers.push(peer_prompt(m))
+        } else { incoming.push(public) }
+    }
+    if !incoming.is_empty() || !peers.is_empty() { put(mut p,"messages",rows) }
+    let out = std.text.join(peers,"\n")
+    let manager = has(p,"requests") && key == "coordinator"
+    if !agreements.is_empty() { out.push("\nSaved agreements for $source (${agreements.len()}, last 4 shown): ${last_four(agreements)}") }
+    if !incoming.is_empty() {
+        let label = if manager { "Latest" } else { "Incoming" }
+        out.push("\n$label messages (${incoming.len()}, read earlier ones with squad.messages): ${last_four(incoming)}")
+    }
+    out.trim()
+}
+priv fn last_four(list: Vec<std.json.Value>) -> str {
+    std.json.encode(list.slice(if list.len() > 4 { list.len()-4 } else { 0 },list.len()))
+}
+// Whether the answered attempt of source sent or received this message.
+priv fn agreed(m: std.json.Value, source: str, t: std.json.Value) -> bool {
+    if has(t,"replyAttempt") {
+        let attempt = num(t,"replyAttempt")
+        if text(m,"senderTask") == source && num(m,"senderAttempt") == attempt { return true }
+        for a in items(m,"addressed") { if text(a,"key") == source && num(a,"attempt") == attempt { return true } }
+    }
+    !has(m,"addressed") && text(get(m,"to"),"task") == source
+}
+
+priv fn readdress(mut p: std.json.Value, t: std.json.Value, s: Scope) {
+    let key = text(t,"key")
+    if key == "coordinator" && has(p,"requests") { return }
+    let rows = items(p,"messages")
+    for m in mut rows {
+        let names = strings(m,"pending")
+        if !names.contains(key) { continue }
+        let next = destination(mut p,t,num(m,"id"),num(m,"wakeDepth"),s)
+        let remaining: Vec<str> = []
+        for name in names { if name != key { remaining.push(name.clone()) } }
+        add(mut remaining,next)
+        put(mut m,"pending",remaining)
+    }
+    put(mut p,"messages",rows)
+}
+
+priv fn name_of(p: std.json.Value, t: std.json.Value) -> str {
+    if has(t,"attempt") { return text(get(t,"attempt"),"worker") }
+    if text(t,"state") == "done" {
+        let history = items(t,"history")
+        if history.is_empty() { return "" }
+        return text(history[history.len()-1],"worker")
+    }
+    named(t,find(items(p,"roles"),"name",text(t,"role")))
+}
+priv fn matches(p: std.json.Value, t: std.json.Value, sender: std.json.Value, to: std.json.Value) -> bool {
+    let k = text(t,"key")
+    if has(to,"task") { return k == text(to,"task") }
+    if has(to,"tasks") { return strings(to,"tasks").contains(k) }
+    if has(to,"agent") { return name_of(p,t) == text(to,"agent") }
+    if has(to,"role") { return text(t,"role") == text(to,"role") }
+    let group = text(to,"group")
+    if group != "related" { return resources(t).contains(group) }
+    if sender.is_null() { return false }
+    if dependencies(p,sender).contains(k) || dependencies(p,t).contains(text(sender,"key")) { return true }
+    for r in resources(t) { if resources(sender).contains(r) { return true } }
+    false
+}
+priv fn destination(mut p: std.json.Value, t: std.json.Value, id: u64, depth: u64, s: Scope) -> str {
+    let worker = name_of(p,t)
+    if worker != "" {
+        for other in items(p,"tasks") {
+            let a = get(other,"attempt")
+            if !has(other,"replyTo") && text(a,"worker") == worker && !has(a,"report") && !has(a,"delivered") { return text(other,"key") }
+        }
+    }
+    let key = text(t,"key")
+    if "running queued".split(" ").contains(text(t,"state")) || key == "coordinator" && has(p,"requests") { return key }
+    if text(t,"state") != "done" || has(t,"replyTo") || depth > 0 { return "" }
+    for row in items(p,"tasks") {
+        let a = get(row,"attempt")
+        if text(row,"replyTo") == key && num(row,"replyAttempt") == num(t,"attempts") &&
+            (text(row,"state") == "queued" || has(row,"attempt") && !has(a,"report") && !has(a,"delivered")) { return text(row,"key") }
+    }
+    let i = get(p,"tasks").len()
+    if i >= 200 || find(items(p,"roles"),"name",text(t,"role")).is_null() { return "" }
+    while !task(p,"message.$id.$i").is_null() { i += 1 }
+    let reply = json(r#"{"state":"queued","attempts":0,"dependsOn":[],"resources":[],"messageDepth":1}"#)
+    put(mut reply,"key","message.$id.$i")
+    put(mut reply,"role",text(t,"role"))
+    put(mut reply,"worker",if worker == "" { "fresh" } else { worker.clone() })
+    put(mut reply,"source",key)
+    put(mut reply,"replyTo",key)
+    put(mut reply,"replyAttempt",num(t,"attempts"))
+    put(mut reply,"queuedAt",s.now)
+    put(mut reply,"brief","Answer from the saved report for $key, attempt ${num(t,"attempts")}. This is a separate read-only session. You have no memory of the author's session. Cite the source, state what the evidence cannot establish, and do not change files or start work. If an active teammate needs an answer, send one direct reply. Return the answer and its evidence in your report.")
+    append(mut p,"tasks",reply)
+    ask_finished(mut p,s)
+    text(reply,"key")
+}
+priv fn message(mut p: std.json.Value, sender: std.json.Value, raw: std.json.Value, s: Scope) -> Response {
+    let body = trimmed(text(raw,"text"))
+    let to = get(raw,"to")
+    if !only(raw,"to text") || !valid_text(body,4000) || !only(to,"task tasks agent role group") || to.len() != 1 { return bad("Invalid message") }
+    let requested: Vec<str> = []
+    if has(to,"tasks") {
+        if !array_keys(to,"tasks",200) || get(to,"tasks").len() == 0 { return bad("Invalid recipients") }
+        for key in strings(to,"tasks") {
+            let t = task(p,key)
+            if t.is_null() || text(t,"state") == "cancelled" { return bad("Unknown or cancelled task: $key") }
+            add(mut requested,key)
+        }
+        requested.sort()
+        put(mut to,"tasks",requested)
+    } else {
+        for k in keys(to) { if !valid_key(text(to,k)) { return bad("Invalid recipient") } }
+    }
+    let name = name_of(p,sender)
+    let from = if has(sender,"replyTo") { text(sender,"replyTo") } else if name != "" { name.clone() } else if sender.is_null() { "owner" } else { text(sender,"key") }
+    let fields = "id at from to text recipients"
+    let messages = items(p,"messages")
+    for m in messages {
+        if has(m,"peer") { continue }
+        if text(m,"senderTask") == text(sender,"key") && num(m,"senderAttempt") == num(sender,"attempts") &&
+            text(m,"text") == body && get(m,"to").encode() == to.encode() { return ok(pick(m,fields)) }
+    }
+    if has(sender,"replyTo") && !has(to,"task") && !has(to,"agent") { return bad("Send a direct reply to an active teammate") }
+    if messages.len() >= 1000 { return bad("This squad has reached its message limit") }
+    let id = messages.len()+1
+    let recipients: Vec<str> = []
+    let pending: Vec<str> = []
+    let addressed: Vec<std.json.Value> = []
+    let depth = num(sender,"messageDepth")
+    let candidates = items(p,"tasks")
+    // A worker name means its latest finished work. Equal times keep task order.
+    if has(to,"agent") { candidates.sort_by { a, b => num(b,"finishedAt").cmp(num(a,"finishedAt")) } }
+    for t in candidates {
+        let key = text(t,"key")
+        if key == text(sender,"key") || key == text(sender,"replyTo") || has(t,"replyTo") || text(t,"state") == "cancelled" || !matches(p,t,sender,to) { continue }
+        let a = get(t,"attempt")
+        if has(sender,"replyTo") && (a.is_null() || has(a,"report") || has(a,"delivered")) { continue }
+        let worker = name_of(p,t)
+        if worker != "" && worker == name { continue }
+        let recipient = if has(to,"tasks") || worker == "" { key.clone() } else { worker.clone() }
+        if recipients.contains(recipient) { continue }
+        let target = destination(mut p,t,id,depth,s)
+        if target == "" { continue }
+        add(mut recipients,recipient)
+        add(mut pending,target)
+        let assigned = task(p,target)
+        let source = if has(assigned,"replyTo") { t.clone() } else { assigned.clone() }
+        let address = pick(source,"key")
+        let count = num(source,"attempts")
+        put(mut address,"attempt",if text(source,"state") == "queued" { count+1 } else { count })
+        addressed.push(move address)
+    }
+    if recipients.is_empty() { return bad("No other worker can receive this squad message") }
+    for k in requested {
+        if k != text(sender,"key") && !recipients.contains(k) { return bad("Some requested tasks cannot receive this message. Check squad.status and choose the recipients again.") }
+    }
+    let m = obj()
+    put(mut m,"id",id)
+    put(mut m,"at",s.now)
+    put(mut m,"from",from)
+    put(mut m,"to",to)
+    put(mut m,"text",body)
+    put(mut m,"recipients",recipients)
+    put(mut m,"pending",pending)
+    put(mut m,"addressed",addressed)
+    put(mut m,"wakeDepth",depth)
+    if !sender.is_null() {
+        put(mut m,"senderTask",text(sender,"key"))
+        put(mut m,"senderAttempt",num(sender,"attempts"))
+    }
+    append(mut p,"messages",m)
+    ok(pick(m,fields))
+}

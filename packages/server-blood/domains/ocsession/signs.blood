@@ -1,0 +1,68 @@
+namespace ocsession
+
+// The reply that seems to wait for the user. A missing record means unknown.
+pub struct Sign {
+    pub message: str,
+    pub at: f64,
+}
+
+priv fn namespace_of(metadata: std.json.Value) -> std.json.Value { field(metadata, "openchamber") }
+
+pub fn waiting_sign(metadata: std.json.Value) -> Option<Sign> {
+    let sign = field(namespace_of(metadata), "turnSigns")
+    let message = field(sign, "forMessageID").as_str()?
+    let at = field(sign, "at").as_f64()?
+    if !flag(sign, "waits_reader") { return .None }
+    .Some(Sign { message: message.clone(), at })
+}
+
+priv fn done_at(oc: std.json.Value) -> f64 { field(field(oc, "work"), "doneAt").as_f64() ?? 0.0 }
+
+priv fn sign_patch(message: str, now: u64) -> std.json.Value {
+    let sign = std.json.object()
+    sign.push("forMessageID", .Str(message.clone()))
+    sign.push("at", std.json.Value.from_u64(now))
+    sign.push("waits_reader", .Bool(true))
+    let oc = std.json.object()
+    oc.push("turnSigns", sign.finish())
+    oc.finish()
+}
+
+// `before` is the metadata read when the check started. Work closed since
+// then, or closed and tracked again, already answered the question.
+pub fn waiting_patch(metadata: std.json.Value, before: std.json.Value, message: str, answered: u64, now: u64) -> Option<std.json.Value> {
+    let oc = namespace_of(metadata)
+    let old = namespace_of(before)
+    let work = state(oc)
+    if work == "done" && (!equal(field(field(oc, "work"), "doneAt"), field(field(old, "work"), "doneAt")) ||
+        done_at(oc) >= answered.to_f64()) { return .None }
+    if work == "open" && state(old) == "open" &&
+        !equal(field(field(oc, "work"), "openedAt"), field(field(old, "work"), "openedAt")) { return .None }
+    .Some(sign_patch(message, now))
+}
+
+// A turn that only compacted moved the idle time past the question.
+pub fn renew_patch(metadata: std.json.Value, sign: Sign, now: u64) -> Option<std.json.Value> {
+    let current = waiting_sign(metadata)?
+    let oc = namespace_of(metadata)
+    if current.message != sign.message || current.at != sign.at || (state(oc) == "done" && done_at(oc) >= sign.at) { return .None }
+    .Some(sign_patch(sign.message, now))
+}
+
+// Done answers the question. A sign can land just before Done, unseen by the
+// client, and the browser's clock may be behind, so the server settles both.
+priv fn settle_close(patch: std.json.Value, now: u64) -> std.json.Value {
+    let change = field(patch, "openchamber")
+    let work = field(change, "work")
+    if field(work, "state").as_str() != .Some("done") { return patch.clone() }
+    let out = std.json.object()
+    if change is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            if key != "turnSigns" && key != "work" { out.push(key, values.get(i)) }
+        }
+    }
+    out.push("work", replace(work, "doneAt", std.json.Value.from_u64(now)))
+    out.push("turnSigns", .Null)
+    replace(patch, "openchamber", out.finish())
+}

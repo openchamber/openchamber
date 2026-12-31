@@ -1,0 +1,215 @@
+namespace core.dispatch
+
+// One channel per plugin instance. The book owns order and phases. Rows keep
+// what the peer may still ask about: a proposal until its call retires, then
+// only the identity its End or Cancel must name.
+pub struct Host {
+    directory: str
+    machine: str
+    instance: str
+    generation: str
+    runtime: str
+    pid: u64
+}
+
+pub struct Execution {
+    session: str
+    message: str
+    id: str
+    tool: str
+    action: str
+    execution: str
+    directory: str
+    machine: str
+    generation: str
+    // JSON.stringify of the frozen execution, in Core's own spelling.
+    json: str
+}
+
+// Fields of one peer request. A value that is not a string reads as "".
+pub struct Event {
+    kind: str
+    instance: str
+    generation: str
+    execution: str
+    session: str
+    call: str
+    count: u64
+    result: bool
+}
+
+@derive(Copy, Eq)
+pub enum Effect { None, Reset, Finish(u32), Resolve(u32) }
+
+// The reply is chosen before its effect runs, so finishing a call cannot change it.
+pub struct Outcome {
+    reply: str
+    effect: Effect
+}
+
+priv struct Row {
+    team: bool
+    observed: bool
+    session: str
+    message: str
+    id: str
+    execution: str
+    user: str
+    frame: str
+}
+
+pub struct Channel {
+    host: Host
+    book: Vec<u32>
+    rows: Map<u32, Row>
+    pending: Map<str, u32>
+}
+
+pub fn channel_new(move host: Host) -> Channel {
+    let book = Vec.with_capacity<u32>(4 + LIMIT.to_u64() * 3)
+    for _ in 0..4 + LIMIT.to_u64() * 3 { book.push(0) }
+    Channel { host, book, rows: Map.new(), pending: Map.new() }
+}
+
+priv fn bound(host: Host, ex: Execution) -> bool {
+    !host.instance.is_empty() && !host.generation.is_empty() && !host.runtime.is_empty() &&
+        !host.directory.is_empty() && !host.machine.is_empty() && !ex.execution.is_empty() &&
+        ex.generation == host.generation && ex.directory == host.directory && ex.machine == host.machine
+}
+
+/// Whether a new call may ask for its turn. Refusal comes before the turn lookup.
+pub fn admits(ch: Channel, tool: str, action: str, current: bool) -> bool {
+    current && room(ch.book) && allowed(tool, action)
+}
+
+/// Queues a proposal and returns its slot, or 0 when the call must be refused.
+pub fn propose(mut ch: Channel, ex: Execution, current: bool, user: str) -> u32 {
+    if !admits(ch, ex.tool, ex.action, current) || user.is_empty() || !bound(ch.host, ex) { return 0 }
+    if !ex.json.starts_with("{\"") || !ex.json.ends_with("}") { return 0 }
+    let slot = enqueue(mut ch.book)
+    // Same key order as the object Core used to send. Slots never repeat, so
+    // the revision is the slot.
+    let head: view str = ex.json[0..ex.json.len() - 1]
+    let frame = "$head,\"userMessageID\":${std.json.encode(user)},\"pid\":${ch.host.pid},\"instance\":${std.json.encode(ch.host.instance)},\"runtime\":${std.json.encode(ch.host.runtime)},\"revision\":$slot,\"action\":${std.json.encode(ex.action)}}"
+    ch.rows.insert(slot, Row {
+        team: ex.tool == "openchamber" && ex.action == "lead.team", observed: false,
+        session: ex.session.clone(), message: ex.message.clone(), id: ex.id.clone(),
+        execution: ex.execution.clone(), user: user.clone(), frame,
+    })
+    ch.pending.insert(ex.execution.clone(), slot)
+    slot
+}
+
+/// The live call an event names, or 0. Its owner supplies currency and turn.
+pub fn pending_slot(ch: Channel, execution: str) -> u32 {
+    ch.pending.lookup(execution) ?? 0
+}
+
+/// Session and assistant message of a live call, for the turn lookup.
+pub fn origin(ch: Channel, slot: u32) -> Option<(str, str)> {
+    let .Some(row) = ch.rows.get_view(slot) else { return .None }
+    .Some((row.session.clone(), row.message.clone()))
+}
+
+/// True when the pending reply must be rejected as unavailable.
+pub fn retire(mut ch: Channel, slot: u32) -> bool {
+    let state = close_slot(mut ch.book, slot.to_u64())
+    if state == .Ignored { return false }
+    let .Some(row) = ch.rows.remove(slot) else { return state != .Released }
+    let _ = ch.pending.remove(row.execution)
+    if state == .Dropped { return true }
+    // Input no longer matters. Only the terminal notification is left to send.
+    row.frame = ""
+    ch.rows.insert(slot, move row)
+    state == .Cancelled
+}
+
+priv fn terminal(mut ch: Channel, kind: str, slot: u32) -> str {
+    let .Some(row) = ch.rows.remove(slot) else { return "" }
+    "{\"kind\":\"$kind\",\"executionID\":${std.json.encode(row.execution)},\"session\":${std.json.encode(row.session)},\"call\":${std.json.encode(row.id)}}"
+}
+
+priv fn answer(text: str) -> Outcome { Outcome { reply: text.clone(), effect: .None } }
+
+// Roster carries no execution ID. Only a single matching dispatched call may
+// supply it. The server observes its frame before the initial inventory read,
+// which precedes Before. Never pick a winner among overlapping calls.
+pub fn roster_slot(ch: Channel, event: Event) -> u32 {
+    if event.kind != "Roster" || (event.count != 4 && event.count != 9) || event.instance != ch.host.instance ||
+        event.generation != ch.host.generation || !id_valid(event.session,false) { return 0 }
+    let selected: u32 = 0
+    for slot in ch.rows.keys_view() {
+        let phase = ch.book[index(slot.to_u64())]
+        if phase != TAKEN && phase != CHECKED { continue }
+        let .Some(row) = ch.rows.get_view(slot) else { return 0 }
+        if !row.team || row.session != event.session { continue }
+        if selected != 0 || !row.observed || pending_slot(ch,row.execution) != slot { return 0 }
+        selected = slot
+    }
+    selected
+}
+
+pub fn roster_current(ch: Channel, event: Event, slot: u32, user: str) -> bool {
+    if slot == 0 || slot != roster_slot(ch,event) { return false }
+    let .Some(row) = ch.rows.get_view(slot) else { return false }
+    row.user == user
+}
+
+priv fn roster_reply(ch: Channel, event: Event, user: str, read: RosterRead) -> str {
+    if !roster_current(ch,event,read.slot,user) || read.owner != event.session ||
+        read.instance != ch.host.instance || read.generation != ch.host.generation ||
+        read.directory != ch.host.directory { return "null" }
+    roster_projection(read) ?? "null"
+}
+
+/// One request of the supervisor. `current` and `user` describe the call that
+/// pending_slot named. An empty reply is a protocol failure.
+pub fn accept(mut ch: Channel, event: Event, current: bool, user: str, inventory: Option<RosterRead>) -> Outcome {
+    if event.kind == "Next" {
+        return match take(mut ch.book) {
+            .Empty => answer("null"),
+            .Proposal(slot) => {
+                let .Some(row) = ch.rows.get_view(slot) else { return answer("") }
+                answer("{\"kind\":\"Dispatch\",\"frame\":${row.frame}}")
+            },
+            .Ended(slot) => answer(terminal(mut ch, "End", slot)),
+            .Lost(slot) => answer(terminal(mut ch, "Cancel", slot)),
+        }
+    }
+    if event.kind == "Reset" { return Outcome { reply: "\"Accepted\"", effect: .Reset } }
+    if event.kind == "Roster" {
+        if !current { return answer("null") }
+        let .Some(read) = inventory else { return answer("null") }
+        return answer(roster_reply(ch,event,user,read))
+    }
+    let miss = if event.kind == "Observe" { "null" } else { "\"Changed\"" }
+    let slot = pending_slot(ch, event.execution)
+    if slot == 0 || !current { return answer(miss) }
+    let at = index(slot.to_u64())
+    let phase = ch.book[at]
+    if phase != TAKEN && phase != CHECKED { return answer(miss) }
+    let .Some(row) = ch.rows.get_view(slot) else { return answer(miss) }
+    if user != row.user || event.session != row.session || event.call != row.id { return answer(miss) }
+    if event.kind == "Observe" && event.count == 4 {
+        let reply = answer(row.frame)
+        if row.team && !row.observed {
+            let .Some(team) = ch.rows.remove(slot) else { return answer("null") }
+            team.observed = true
+            ch.rows.insert(slot,move team)
+        }
+        return reply
+    }
+    if event.kind == "Before" {
+        ch.book[at] = CHECKED
+        return answer("\"Accepted\"")
+    }
+    if event.kind == "Refuse" && event.count == 4 {
+        ch.book[at] = REFUSED
+        return Outcome { reply: "\"Cancelled\"", effect: .Finish(slot) }
+    }
+    if event.kind == "Reply" && phase == CHECKED && event.count == 5 && event.result {
+        ch.book[at] = ANSWERED
+        return Outcome { reply: "\"Accepted\"", effect: .Resolve(slot) }
+    }
+    answer(miss)
+}

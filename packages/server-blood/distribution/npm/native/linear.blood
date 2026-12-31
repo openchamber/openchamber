@@ -1,0 +1,204 @@
+namespace core
+
+priv fn ln_str(c: Call, v: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, v)? != .Text { return "" }
+    c.text(c.method(v, "trim", [])?)?
+}
+
+priv fn ln_field(c: Call, v: u64, key: str) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    ln_str(c, pref_get(c, v, key)?)?
+}
+
+priv fn ln_rows(c: Call, v: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows: Vec<u64> = []
+    if core.napi.js_is_array(c.env, v)? {
+        for i in 0..core.napi.js_len(c.env, v)?.to_u64() { rows.push(core.napi.js_at(c.env, v, i.to_u32())?) }
+    }
+    rows
+}
+
+priv fn ln_fields(c: Call, v: u64, fields: [str]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    for key in fields { c.set(out, key, pref_get(c, v, key)?)? }
+    out
+}
+
+priv fn ln_trimmed(c: Call, v: u64, fields: [str]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    for key in fields { c.set(out, key, linear_string(c, v, key, c.null())?)? }
+    out
+}
+
+priv fn ln_true(c: Call, obj: u64, key: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, pref_get(c, obj, key)?)?
+}
+
+priv fn ln_slice(c: Call, row: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = ln_trimmed(c, row, ["defaultProjectPath"])?
+    let paths = pref_get(c, row, "teamProjectPaths")?
+    let teams = c.object()?
+    if pref_record(c, paths)? {
+        for key in pref_keys(c, paths)? {
+            let id = ln_str(c, c.string(key)?)?
+            let path = ln_field(c, paths, key)?
+            if !id.is_empty() && !path.is_empty() { c.set(teams, id, c.string(path)?)? }
+        }
+    }
+    c.set(out, "teamProjectPaths", teams)?
+    out
+}
+
+pub fn ln_mapping(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let doc = c.arg(0)
+    let key = c.text(c.arg(1))?
+    let spaces = pref_get(c, doc, "workspaces")?
+    let out = c.object()?
+    if pref_record(c, spaces)? {
+        for raw in pref_keys(c, spaces)? {
+            let id = ln_str(c, c.string(raw)?)?
+            if !id.is_empty() { c.set(out, id, ln_slice(c, c.get(spaces, raw)?)?)? }
+        }
+    } else if pref_record(c, doc)? { c.set(out, key, ln_slice(c, doc)?)? }
+    if pref_record(c, c.arg(2))? { c.set(out, key, ln_slice(c, c.arg(2))?)? }
+    out
+}
+
+pub fn ln_mapping_view(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mapping = if core.napi.js_truthy(c.env, c.arg(0))? { c.arg(0) } else { ln_slice(c, c.null())? }
+    let paths = c.get(mapping, "teamProjectPaths")?
+    let out = ln_fields(c, mapping, ["defaultProjectPath"])?
+    let teams: Vec<u64> = []
+    for team in ln_rows(c, c.arg(1))? {
+        let node = ln_fields(c, team, ["id", "key", "name"])?
+        let id = c.text(c.get(node, "id")?)?
+        let kind = core.napi.js_type(c.env, paths)?
+        if kind == .Undefined || kind == .Null {
+            let missing = if kind == .Null { "null" } else { "undefined" }
+            core.napi.js_raise(c.env, "TypeError", "Cannot read properties of $missing (reading '$id')")?
+        }
+        let path = c.get(paths, id)?
+        c.set(node, "projectPath", if core.napi.js_truthy(c.env, path)? { path } else { c.null() })?
+        teams.push(node)
+    }
+    c.set(out, "teams", core.napi.js_list(c.env, teams)?)?
+    out
+}
+
+pub fn ln_teams(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let source = c.arg(0)
+    for team in ln_rows(c, pref_get(c, source, "nodes")?)? {
+        if !pref_record(c, team)? { continue }
+        let node = ln_trimmed(c, team, ["id", "key", "name"])?
+        if !ln_field(c, node, "id")?.is_empty() && !ln_field(c, node, "key")?.is_empty() && !ln_field(c, node, "name")?.is_empty() {
+            let _ = c.method(c.arg(1), "push", [node])?
+        }
+    }
+    let page = pref_get(c, source, "pageInfo")?
+    if ln_true(c, page, "hasNextPage")? { return linear_string(c, page, "endCursor", c.null())? }
+    c.null()
+}
+
+pub fn ln_viewer(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    let user = linear_identity(c, c.get(c.arg(0), "viewer")?, false)?
+    if !pref_record(c, user)? { return c.null() }
+    c.set(out, "user", user)?
+    c.set(out, "organization", linear_identity(c, c.get(c.arg(0), "organization")?, true)?)?
+    out
+}
+
+pub fn ln_problem(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let errors = ln_rows(c, c.arg(0))?
+    let first = errors.get_cloned(0) ?? c.null()
+    let extra = pref_get(c, first, "extensions")?
+    let message = ln_field(c, extra, "userPresentableMessage")?
+    for validation in ln_rows(c, pref_get(c, extra, "validationErrors")?)? {
+        if !message.is_empty() { break }
+        let constraints = pref_get(c, validation, "constraints")?
+        if !pref_record(c, constraints)? { continue }
+        for key in pref_keys(c, constraints)? {
+            message = ln_field(c, constraints, key)?
+            if !message.is_empty() { break }
+        }
+    }
+    if message.is_empty() { message = ln_field(c, first, "message")? }
+    let code = ln_field(c, extra, "code")?
+    let lower = c.text(c.method(c.string(message)?, "toLowerCase", [])?)?
+    let user = ln_true(c, extra, "userError")? || code == "INVALID_INPUT" || code == "INPUT_ERROR" || lower.starts_with("entity not found") || lower.starts_with("argument validation")
+    let out = c.object()?
+    c.set(out, "message", c.string(if message.is_empty() { "Linear GraphQL response did not include data" } else { message })?)?
+    c.set(out, "userError", c.boolean(user))?
+    c.set(out, "status", c.number(if user { 400.0 } else { 502.0 })?)?
+    out
+}
+
+priv fn ln_oauth_error(c: Call, message: str, code: str, status: u64, origin: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string(message)?])?
+    c.set(error, "name", c.string("LinearOAuthError")?)?
+    c.set(error, "code", c.string(code)?)?
+    if core.napi.js_truthy(c.env, status)? { c.set(error, "status", status)? }
+    if core.napi.js_truthy(c.env, origin)? { c.set(error, "origin", origin)? }
+    core.napi.js_throw(c.env, error)?
+}
+
+pub fn ln_tokens(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = c.arg(0)
+    let ok = core.napi.js_is_true(c.env, c.arg(1))?
+    let problem = ln_field(c, data, "error")?
+    let fallback = "LINEAR_OAUTH_FAILED"
+    if !ok || !problem.is_empty() {
+        let reason = ln_field(c, data, "error_description")?
+        let code = if problem.is_empty() { fallback.clone() } else { c.text(c.method(c.string(problem)?, "toUpperCase", [])?)? }
+        let status = if ok { c.undefined() } else { c.arg(2) }
+        let text = if !reason.is_empty() { reason } else if !problem.is_empty() { problem } else { "Linear token request failed (${core.napi.js_f64(c.env, status)?.to_i64()})" }
+        ln_oauth_error(c, text, code, status, c.undefined())?
+    }
+    if !pref_record(c, data)? { ln_oauth_error(c, "Linear token response was empty", fallback, c.undefined(), c.undefined())? }
+    let token = ln_field(c, data, "access_token")?
+    if token.is_empty() { ln_oauth_error(c, "Linear token response was missing access_token", fallback, c.undefined(), c.undefined())? }
+    let out = c.object()?
+    c.set(out, "accessToken", c.string(token)?)?
+    c.set(out, "refreshToken", linear_string(c, data, "refresh_token", c.null())?)?
+    c.set(out, "tokenType", linear_string(c, data, "token_type", c.string("bearer")?)?)?
+    let seconds = linear_number(c, c.get(data, "expires_in")?)?
+    let ttl = 86400.0
+    if core.napi.js_type(c.env, seconds)? == .Number && core.napi.js_f64(c.env, seconds)? > 0.0 {
+        ttl = core.napi.js_f64(c.env, c.method(core.napi.js_global(c.env, "Math")?, "floor", [seconds])?)?
+    }
+    c.set(out, "expiresAt", c.number(core.napi.js_f64(c.env, c.arg(3))? + ttl * 1000.0)?)?
+    let scope = c.get(data, "scope")?
+    let items: Vec<str> = []
+    for item in ln_rows(c, scope)? { if !ln_str(c, item)?.is_empty() { items.push(c.text(item)?) } }
+    c.set(out, "scope", c.string(if items.is_empty() { ln_str(c, scope)? } else { std.text.join(items, ",") })?)?
+    out
+}
+
+pub fn ln_callback(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let pending = c.arg(1)
+    let state = c.get(input, "state")?
+    let entry = c.method(pending, "get", [state])?
+    let origin = pref_get(c, entry, "origin")?
+    let code = ln_field(c, input, "code")?
+    let reason = ln_field(c, input, "error")?
+    if !reason.is_empty() || code.is_empty() {
+        let _ = c.method(pending, "delete", [state])?
+        if reason.is_empty() { ln_oauth_error(c, "Linear did not return an authorization code.", "MISSING_CODE", c.undefined(), origin)? }
+        let description = ln_field(c, input, "errorDescription")?
+        let upper = c.text(c.method(c.string(reason)?, "toUpperCase", [])?)?
+        ln_oauth_error(c, if description.is_empty() { reason } else { description }, upper, c.undefined(), origin)?
+    }
+    if !pref_record(c, entry)? {
+        ln_oauth_error(c, "This authorization session has expired or is unknown to the running app. Return to OpenChamber and click Connect again.", "UNKNOWN_STATE", c.undefined(), c.undefined())?
+    }
+    let form = c.object()?
+    c.set(form, "grant_type", c.string("authorization_code")?)?
+    c.set(form, "code", c.string(code)?)?
+    c.set(form, "redirect_uri", c.get(entry, "redirectUri")?)?
+    c.set(form, "code_verifier", c.get(entry, "verifier")?)?
+    let out = c.object()?
+    c.set(out, "form", form)?
+    c.set(out, "origin", origin)?
+    c.set(out, "state", state)?
+    out
+}

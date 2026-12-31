@@ -1,0 +1,167 @@
+namespace server
+
+test "a parked event cannot inherit a replacement subscription or another event receipt" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host,std.os.Libc } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let temp = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-")? }
+        defer temp.close_quiet()
+        let repo = std.r#test.TempDir.with_prefix("event-root")?
+        defer repo.close_quiet()
+        let root = std.sys.Fs.resolve(repo.path())?
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(temp.path())?}"
+        std.sys.Fs.rename(temp.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,temp.path()) }
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+        let config = Access { root:root.clone(),port:0,token:"",upstream:0,server_id:"local",
+            profile:profile(path,root),automation_root:fork_root(root) }
+        let script = "export const meta={name:'build',description:'Build',triggers:[{event:'ci/build'}]};return await agent('Ready?',{model:'fixture/local',schema:{type:'string'}});"
+        std.sys.Fs.make_dir_all("$root/.openchamber/workflows")?
+        std.sys.write_text("$root/.openchamber/workflows/build.js",script)?
+        let catalog = std.json.Value.parse(r#"{"description":"Build","phases":[],"triggers":[{"event":"ci/build","args":{}}]}"#)?
+        let file = AutomationFile { directory:root.clone(),name:"build",fingerprint:std.enc.hex_32(std.crypto.sha256(script)),catalog }
+        let key = std.enc.hex_32(std.crypto.sha256("$root\0build"))
+        let entry = std.json.Value.parse("{\"directory\":${std.json.encode(root)},\"name\":\"build\",\"key\":\"${key[0..24]}\",\"queue\":[],\"approved\":\"${file.fingerprint}\"}")?
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let timers = automation_arm(file,"UTC") ?? fail std.NotFound {}
+        assert clock_commit(config,dir,pages,file,"",entry,timers,true)
+        let timer = pages.with_mutex({ mut p => event_select(mut p,machine_time()) }) ?? fail std.NotFound {}
+        let run = ocflow.ClockRun { name:"build",source:script.clone(),directory:root.clone(),fingerprint:file.fingerprint.clone(),
+            due:0,now:machine_time(),rule:timer.rule.clone(),description:"Build",phases:[] }
+        let payload = std.json.Value.parse(r#"{"kind":"event","source":"ci/build","args":{},"description":"Done"}"#)?
+        let id = ocflow.event_id(root,"build",0,"reservation")
+        let start = ocflow.event_run(path,run,"reservation",payload,ocflow.Frame {})
+        assert event_admit(config,dir,timer,id,payload)
+        assert event_continuation(config,id).is_none()
+        let parked = ocflow.Frame { request:start.vm.clone(),response:r#"{"kind":"park","snapshot":"image","changes":[],"calls":[{"op":"agent","call":"RUN:1","payload":{"prompt":"Ready?","occurrence":1,"options":{"model":"fixture/local","schema":{"type":"string"}}}}]}"#.replace("RUN",id) }
+        assert ocflow.event_run(path,run,"reservation",payload,parked).status == 200
+        assert event_continuation(config,id).is_some()
+        assert !event_admit(config,dir,timer,id,service_replace(payload,"description",.Some(.Str("Other"))))
+        let scope = ocflow.Scope { caller:"host",session:"",directory:root.clone(),allowed:true,enabled:true,
+            policy:true,auto:"never",lead:false,worker:false,now:machine_time(),fresh:id.clone(),message:"",
+            saved_name:"build",source:script.clone(),catalog:"",trusted:true,
+            approvals:[ocplacement.Approval { model:"fixture/local",target:"local" }],
+            machines:[ocplacement.Machine { id:"local",route:"local",identity:"",folders:[],models:["fixture/local"],
+                free:1,online:true,allowed:true,included:true,ready:true,squad:false }] }
+        let input = squad_fields([("runId",.Str(id.clone()))])
+        assert ocflow.apply(path,scope,"tick",input).status == 200
+        let row = event_continuation(config,id) ?? fail std.NotFound {}
+        let item = queue_value(row,"items").at(0)?
+        let session = workflow_session(item)
+        let child = squad_fields([("id",.Str(session.clone())),("location",squad_fields([("directory",.Str(root.clone()))]))])
+        assert !event_answer_current(config,id,session,child)
+        assert workflow_receipt(config,scope,item,"accepted",session,pages)
+        assert event_answer_current(config,id,session,child)
+        assert !event_answer_current(config,id,"ses_other",service_replace(child,"id",.Some(.Str("ses_other"))))
+        assert !event_answer_current(config,id,session,service_replace(child,"location",.Some(.Null)))
+        let worker = scope.clone()
+        worker.caller = "session"
+        worker.session = session.clone()
+        worker.worker = true
+        worker.worker_owner = id.clone()
+        let answer = std.json.Value.parse(r#"{"answer":{"value":"Verified"}}"#)?
+        assert ocflow.apply(path,worker,"workflow.answer",answer).status == 200
+        // The duplex gate revalidates the caller before returning the receipt.
+        assert event_answer_current(config,id,session,child)
+        assert ocflow.apply(path,worker,"workflow.answer",answer).status == 409
+        assert !event_answer_current(config,id,"ses_other",service_replace(child,"id",.Some(.Str("ses_other"))))
+        let raw = result_raw(dir,"workflow-triggers.json") ?? fail std.NotFound {}
+        assert clock_commit(config,dir,pages,file,raw,service_replace(entry,"approved",.Some(.Null)),[],false)
+        assert event_continuation(config,id).is_none()
+        assert !event_answer_current(config,id,session,child)
+        let revoked = result_raw(dir,"workflow-triggers.json") ?? fail std.NotFound {}
+        assert clock_commit(config,dir,pages,file,revoked,entry,timers,true)
+        assert event_continuation(config,id).is_none()
+        assert !event_answer_current(config,id,session,child)
+    }
+}
+
+priv layer ClockWaitVM: ClockScript {
+    fn catalog(config:Access,name:str) -> Option<AutomationFile> {
+        let source = "export const meta={name:'daily'};return await ask('Ready?')"
+        let catalog = std.json.Value.parse(r#"{"concurrency":2}"#) ?? return .None
+        .Some(AutomationFile { directory:config.root.clone(),name:name.clone(),
+            fingerprint:std.enc.hex_32(std.crypto.sha256(source)),catalog })
+    }
+    fn run(request:str) -> Option<str> {
+        let frame = std.json.Value.parse(request) ?? return .None
+        .Some(r#"{"kind":"park","snapshot":"image","changes":[],"calls":[{"op":"ask","call":"RUN:1","payload":{"question":"Ready?","occurrence":1}}]}"#.replace("RUN",field_text(frame,"runId")))
+    }
+}
+
+priv fn clock_make_due(pages:std.sync.Shared<std.sync.Mutex<Pages>>,index:u64) {
+    pages.with_mutex { mut p =>
+        for timer in mut p.cron_timers {
+            if timer.index == index { timer.clock.due -= 60000 }
+        }
+    }
+}
+
+test "waiting cron runs hold meta.concurrency until one ends, and a replaced approval frees it" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host,std.os.Libc,ClockWaitVM,EventApprovalFixture } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let temp = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-")? }
+        defer temp.close_quiet()
+        let repo = std.r#test.TempDir.with_prefix("clock-root")?
+        defer repo.close_quiet()
+        let root = std.sys.Fs.resolve(repo.path())?
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(temp.path())?}"
+        std.sys.Fs.rename(temp.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,temp.path()) }
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+        let config = Access { root:root.clone(),port:0,token:"",upstream:0,server_id:"local",
+            profile:profile(path,root),automation_root:fork_root(root) }
+        let script = "export const meta={name:'daily'};return await ask('Ready?')"
+        std.sys.Fs.make_dir_all("$root/.openchamber/workflows")?
+        std.sys.write_text("$root/.openchamber/workflows/daily.js",script)?
+        let catalog = std.json.Value.parse(r#"{"description":"Daily","phases":[],"triggers":[{"cron":"* * * * *"},{"cron":"* * * * *","timezone":"UTC"},{"cron":"* * * * *"}]}"#)?
+        let file = AutomationFile { directory:root.clone(),name:"daily",fingerprint:std.enc.hex_32(std.crypto.sha256(script)),catalog }
+        let key = std.enc.hex_32(std.crypto.sha256("$root\0daily"))
+        let entry = std.json.Value.parse("{\"directory\":${std.json.encode(root)},\"name\":\"daily\",\"key\":\"${key[0..24]}\",\"queue\":[],\"approved\":\"${file.fingerprint}\"}")?
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let timers = automation_arm(file,"UTC") ?? fail std.NotFound {}
+        assert clock_commit(config,dir,pages,file,"",entry,timers,true)
+        for i in 0..3 {
+            clock_make_due(pages,i)
+            clock_step(config,pages)
+        }
+        assert event_open(config,"daily") == .Some(2) && event_open(config,"other") == .Some(0)
+        let raw = result_raw(dir,"workflow-triggers.json") ?? fail std.NotFound {}
+        let last = queue_value(automation_row(raw,"workflows",file) ?? .Null,"lastFire")
+        assert field_text(last,"outcome") == "skipped" && queue_value(last,"index").as_u64() == .Some(2)
+        assert field_text(last,"reason") == "2 runs are still open, and meta.concurrency allows 2"
+        let id = ""
+        for item in std.sys.Fs.list("$path/workflow-runs-native")? {
+            if item.name.ends_with(".pending") { id = item.name[0..item.name.len()-8].clone() }
+        }
+        let row = event_continuation(config,id) ?? fail std.NotFound {}
+        assert field_text(row,"state") == "waiting"
+        let scope = paired_event_scope(config,row,id)
+        scope.caller = "ui"
+        assert ocflow.apply(path,scope,"stop",squad_fields([("runId",.Str(id.clone()))])).status == 200
+        assert event_open(config,"daily") == .Some(1)
+        // A waiting event stops neither the next occurrence nor a restart.
+        let stored = result_raw(dir,"workflow-triggers.json") ?? fail std.NotFound {}
+        let held = service_replace(automation_row(stored,"workflows",file) ?? .Null,"queue",
+            try std.json.Value.parse("[{\"id\":\"first\",\"fingerprint\":\"${file.fingerprint}\",\"index\":0,\"payload\":{\"kind\":\"event\"},\"at\":1}]"))
+        assert checkpoint(dir,config,"workflow-triggers.json",stored,automation_upsert(stored,"workflows",held) ?? "")
+        pages.with_mutex { mut p => p.cron_timers.clear() }
+        clock_restore(config,pages,"UTC")
+        assert pages.with_mutex({ mut p => p.cron_timers.len() }) == 3
+        clock_make_due(pages,2)
+        clock_step(config,pages)
+        assert event_open(config,"daily") == .Some(2)
+        let current = result_raw(dir,"workflow-triggers.json") ?? fail std.NotFound {}
+        assert clock_commit(config,dir,pages,file,current,entry,timers,true)
+        assert event_open(config,"daily") == .Some(0)
+    }
+}

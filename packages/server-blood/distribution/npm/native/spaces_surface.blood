@@ -1,0 +1,38 @@
+namespace core
+
+priv fn surface_user(c: Call, session: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let holder = c.get(session, "controller")?
+    !core.napi.js_is(c.env, holder, "none")? && !core.napi.js_is(c.env, holder, "agent")?
+}
+
+// Args: session, viewer, deliberate input, and the handoff count when the input arrived.
+pub fn spaces_surface_input(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let session = c.arg(0)
+    let viewer = c.arg(1)
+    if core.napi.js_is_true(c.env, c.get(viewer, "gone")?)? { return c.string("ignore")? }
+    if core.napi.js_same(c.env, c.get(session, "controller")?, c.get(viewer, "id")?)? { return c.string("send")? }
+    if surface_user(c, session)? { return c.string("held")? }
+    if !core.napi.js_is_true(c.env, c.arg(2))? || !core.napi.js_same(c.env, c.arg(3), c.get(session, "handoffs")?)? {
+        return c.string("ignore")?
+    }
+    c.string("take")?
+}
+
+// Each viewer has one unacknowledged picture at most, so a slow viewer skips frames instead of queueing them.
+pub fn spaces_surface_frame(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.arg(0)
+    let viewer = c.arg(1)
+    if core.napi.js_type(c.env, frame)? == .Null || core.napi.js_is_true(c.env, c.get(viewer, "awaitingAck")?)? { return c.null() }
+    if spaces_num(c, viewer, "sentSeq")? >= spaces_num(c, frame, "seq")? { return c.null() }
+    c.set(viewer, "awaitingAck", c.boolean(true))?
+    c.set(viewer, "sentSeq", c.get(frame, "seq")?)?
+    c.set(viewer, "sentServiceSeq", c.get(frame, "serviceSeq")?)?
+    let meta = c.object()?
+    c.set(meta, "type", c.string("frame")?)?
+    for key in ["seq", "width", "height", "mime"] { c.set(meta, key, c.get(frame, key)?)? }
+    c.set(meta, "bytes", c.get(c.get(frame, "bytes")?, "length")?)?
+    c.set(meta, "agentActive", c.get(frame, "agentActive")?)?
+    let title = c.get(frame, "title")?
+    if core.napi.js_truthy(c.env, title)? { c.set(meta, "title", title)? }
+    meta
+}

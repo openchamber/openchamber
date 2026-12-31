@@ -1,0 +1,210 @@
+namespace server
+
+// One paired hub viewing one session. The bearer stays in memory only, so
+// every delivery can prove again that this exact pairing is still valid.
+priv struct ToolStream {
+    auth: str,
+    client: str,
+    relay: bool = false,
+    session: str,
+    // The project folder of the session.
+    root: str = "",
+    // The browser broker knows this viewer by it.
+    connection: str = "",
+    // The viewing window can drive a page.
+    capable: bool = false,
+    // The last shown plan. It goes away together with the stream.
+    plan: Option<PlanGrant> = .None,
+    interval: u64,
+    due: u64,
+    check: u64 = 0,
+    pending: std.bytes.Bytes = std.bytes.Bytes.new(),
+    pos: u64 = 0,
+}
+
+priv enum ToolTurn {
+    Gone,
+    Idle,
+    Check { auth: str, client: str, root: str, relay: bool },
+}
+
+priv const TOOL_STREAMS: u64 = 32
+priv const TOOL_BACKLOG: u64 = 1048576
+priv const TOOL_RECHECK_NS: u64 = 1000000000
+
+priv fn tool_refusal() -> http.Response { problem(403,"A tool view needs a paired hub and a session.") }
+
+priv fn tool_hub(auth: str, config: Access, relay: bool) -> Option<ocpairing.Hub>
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let env = config.policy?
+    if env.policy().policyError.is_some() { return .None }
+    hub_bearer(auth,config,relay)
+}
+
+// Called only inside the local timer gate, which already refused managed
+// accounts, satellites and move launchers. The owner's own token and browser
+// session never open this stream. They already have the control stream at 407.
+priv fn tool_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+        return .Reply(problem(400,"Ambiguous credentials"))
+    }
+    if valid { return .Reply(tool_refusal()) }
+    let .Some(identity) = tool_hub(fields.get("authorization") ?? "",config,relayed(req,config)) else {
+        return .Reply(problem(401,"Authentication required"))
+    }
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    identity.guard(path,[config.root.clone()]) ?? return .Reply(transit())
+    let .Some(params) = parameters(req) else { return .Reply(problem(400,"Invalid query")) }
+    for (name, value) in params {
+        if name != "directory" && name != "location[directory]" { continue }
+        identity.guard(path,[value.clone()]) ?? return .Reply(transit())
+        if value != config.root { return .Reply(problem(403,"Directory not authorized")) }
+    }
+    .Proceed
+}
+
+// `config` is the project that holds the session, see tool_home.
+priv fn tool_open(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> http.Outcome
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, ocpairing.Native } {
+    let auth = req.header("authorization") ?? ""
+    let relay = relayed(req,config)
+    let .Some(identity) = tool_hub(auth,config,relay) else { return .Reply(problem(401,"Authentication required")) }
+    let session = req.param(0) ?? return .Reply(tool_refusal())
+    let .Some(params) = parameters(req) else { return .Reply(problem(400,"Invalid query")) }
+    let interval = ocschedule.heartbeat_ms("")
+    let capable = false
+    for (name, value) in params {
+        if name == "browser" { capable = value == "1" }
+        if name == "heartbeat" { interval = ocschedule.heartbeat_ms(value) }
+    }
+    let connection = std.enc.hex_str(std.sys.Random.bytes(16) ?? return .Reply(problem(503,"Tool view unavailable")))
+    let project = ocknowledge.project_id(config.root)
+    let scope = ocschedule.Scope { owner: project.clone(), hub: identity.server_id.clone(),
+        access: ocdispatch.Scope { caller: .Hub, directory: config.root.clone(), project, allowed: true, now: machine_time() } }
+    let ready = ocschedule.ready(scope,.Some(session.clone()),connection,tool_pages(pages,session))
+    if ready.status != 200 { return .Reply(json(ready.status,ready.json.clone())) }
+    if pages.with_mutex({ mut p => p.buffers.hidden_ids().contains(session) }) { return .Reply(tool_refusal()) }
+    let frame = std.bytes.Bytes.new()
+    frame.push_str("data: ${ready.json}\n\n")
+    let ns = interval * 1000000
+    let due = std.sys.Clock.now() + ns
+    let status: u16 = pages.with_mutex { mut p =>
+        if p.admission.closed || p.tool_streams.len() >= TOOL_STREAMS { return 503 }
+        // on_close takes this same lock. A request that already closed must
+        // not leave a stream behind.
+        let .Some(ticket) = p.calls.lookup(meta.conn_id.slot) else { return 401 }
+        if ticket.id != meta.request_id { return 401 }
+        // A zero `check` makes the first pull prove the pairing again, which
+        // covers a revocation between admission and this insert.
+        p.tool_streams.insert(meta.request_id,ToolStream { auth: auth.clone(), client: identity.client_id.clone(), relay,
+            session: session.clone(), root: config.root.clone(), connection: connection.clone(), capable, interval: ns, due, pending: frame.clone() })
+        200
+    }
+    if status == 401 { return .Reply(problem(401,"Authentication required")) }
+    if status != 200 { return .Reply(problem(503,"Too many tool views")) }
+    .Pull { head: http.ResponseHead.sse(), flight: http.FlightId.new(meta.request_id) }
+}
+
+// Runs on the reactor every turn. An idle stream costs one map lookup.
+priv fn tool_pull(meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut out: std.bytes.Bytes)
+    -> http.PullStep needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let turn: ToolTurn = pages.with_mutex { mut p =>
+        let .Some(stream) = p.tool_streams.get_view(meta.request_id) else { return ToolTurn.Gone }
+        if stream.pos >= stream.pending.len() && now < stream.due && now < stream.check { return ToolTurn.Idle }
+        ToolTurn.Check { auth: stream.auth.clone(), client: stream.client.clone(), root: stream.root.clone(), relay: stream.relay }
+    }
+    match turn {
+        .Gone => return .Abort,
+        .Idle => return .Wait,
+        .Check { auth, client, root, relay } => {
+            // Read the pairing file outside the pages lock. Nothing leaves
+            // until the credential, policy and project trust are current.
+            let current = if tool_hub(auth,config,relay) is .Some(identity) { identity.client_id == client } else { false }
+            if !current || refusal(project_scoped(config,root),root,false).is_some() {
+                pages.with_mutex { mut p => let _ = p.tool_streams.remove(meta.request_id) }
+                return .Abort
+            }
+        }
+    }
+    let wall = machine_time()
+    pages.with_mutex { mut p => tool_step(mut p.tool_streams,meta.request_id,now,wall,mut out) }
+}
+
+priv fn tool_step(mut streams: Map<u64,ToolStream>, id: u64, now: u64, wall: u64, mut out: std.bytes.Bytes) -> http.PullStep {
+    // A revoke can remove the stream while its credential was being read.
+    let .Some(stream) = streams.remove(id) else { return .Abort }
+    stream.check = now + TOOL_RECHECK_NS
+    if now >= stream.due {
+        stream.pending.push_str("data: ${ocschedule.heartbeat(wall)}\n\n")
+        stream.due = now + stream.interval
+    }
+    let size = stream.pending.len()
+    let end = std.num.min(size,stream.pos + 32768)
+    if end > stream.pos { out.push_bytes(stream.pending.view_range(stream.pos,end)) }
+    stream.pos = end
+    let more = end < size
+    if !more {
+        stream.pending.clear()
+        stream.pos = 0
+    }
+    streams.insert(id,move stream)
+    if more { .More } else { .Wait }
+}
+
+// Browser requests and shown plans are not in this list. The broker picks
+// the viewer of the first, and every viewer needs a grant of its own for
+// the second. See node_view.blood.
+priv fn tool_session(event: std.json.Value) -> str {
+    let kind = field_text(event,"type")
+    let props = queue_value(event,"properties")
+    if kind == "openchamber:render-later.updated" || kind == "openchamber:page-waiting" || kind == "openchamber:page-settled" {
+        return field_text(props,"sessionID")
+    }
+    if kind == "openchamber:file-open-request" { return field_text(props,"sessionId") }
+    if kind == "openchamber:workflow-run" { return field_text(queue_value(props,"run"),"parentSessionId") }
+    if kind == "openchamber:workflow-run-removed" { return field_text(props,"parentSessionId") }
+    ""
+}
+
+priv fn tool_queue(mut streams: Map<u64,ToolStream>, events: Vec<str>) -> u64 {
+    if streams.is_empty() { return 0 }
+    let count: u64 = 0
+    for raw in events {
+        let event = std.json.Value.parse(raw) ?? std.json.Value.Null
+        let session = tool_session(event)
+        if session.is_empty() { continue }
+        let frame = "data: ${event.encode()}\n\n"
+        let ids: Vec<u64> = []
+        streams.for_each { id, stream => if stream.session == session { ids.push(id) } }
+        for id in ids {
+            let .Some(stream) = streams.remove(id) else { continue }
+            // Drop a slow reader. Its next pull aborts and the hub reloads
+            // the session state when it reconnects.
+            if stream.pending.len() + frame.len() > TOOL_BACKLOG { continue }
+            stream.pending.push_str(frame)
+            streams.insert(id,move stream)
+            count += 1
+        }
+    }
+    count
+}
+
+priv fn tool_publish(pages: std.sync.Shared<std.sync.Mutex<Pages>>, events: Vec<str>) -> u64 {
+    if events.is_empty() { return 0 }
+    pages.with_mutex { mut p => tool_queue(mut p.tool_streams,events) }
+}
+
+priv fn tool_drop(mut streams: Map<u64,ToolStream>, client: str) {
+    let ids: Vec<u64> = []
+    streams.for_each { id, stream => if stream.client == client { ids.push(id) } }
+    for id in ids { let _ = streams.remove(id) }
+}
+
+// The next pull finds no stream and closes the connection.
+priv fn tool_revoke(pages: std.sync.Shared<std.sync.Mutex<Pages>>, client: str) {
+    if client.is_empty() { return }
+    pages.with_mutex { mut p => tool_drop(mut p.tool_streams,client) }
+}

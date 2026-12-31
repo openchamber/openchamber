@@ -18,8 +18,7 @@ test('the local fast gate rechecks consumers, changed lint inputs and warnings a
     fs.writeFileSync(path.join(root, file), text);
   };
   for (const file of ['scripts/check-changed.mjs', 'scripts/lib/bun-executable.mjs', 'scripts/lib/fast-gate.mjs',
-    'scripts/lib/fast-queue.mjs', 'scripts/lib/mac-check-coordination.mjs',
-    'packages/web/scripts/check-server-types.mjs', 'packages/web/scripts/server-program-boundary.mjs']) {
+    'scripts/lib/fast-queue.mjs', 'scripts/lib/mac-check-coordination.mjs']) {
     fs.cpSync(path.join(repo, file), path.join(root, file));
   }
   const bun = execFileSync(resolveBunExecutable(), ['-p', 'process.execPath'], { encoding: 'utf8' }).trim();
@@ -28,12 +27,23 @@ test('the local fast gate rechecks consumers, changed lint inputs and warnings a
   put('bun.lock', '');
   put('package.json', JSON.stringify({ type: 'module', workspaces: ['packages/*'], scripts: {
     'check:changed': 'node scripts/check-changed.mjs', lint: "bun run --filter '*' lint",
-    'type-check': 'node packages/web/scripts/check-server-types.mjs',
+    'type-check': 'node scripts/check-fixture-types.mjs',
   } }));
   put('packages/ui/package.json', JSON.stringify({ name: '@openchamber/ui', scripts: {
     lint: 'oxlint -c ../../oxlint.config.ts --report-unused-disable-directives src',
   } }));
-  put('packages/web/package.json', '{"name":"web","type":"module","scripts":{"lint":"node scripts/check-server-types.mjs --lint"}}');
+  put('scripts/check-fixture-types.mjs', `
+    import { spawnSync } from 'node:child_process';
+    import path from 'node:path';
+    import { checkServerIncrementally, gateCache } from './lib/fast-gate.mjs';
+    const root = path.resolve('packages/web');
+    const compiler = path.resolve('node_modules/typescript/bin/tsc');
+    const config = path.join(root, 'tsconfig.server-check.json');
+    const cache = process.env.OPENCHAMBER_FAST_GATE === '1' && gateCache(process.cwd());
+    const status = cache ? checkServerIncrementally(cache, root, compiler, config) : null;
+    process.exitCode = status ?? spawnSync(process.execPath, [compiler, '-p', config], { stdio: 'inherit' }).status ?? 1;
+  `);
+  put('packages/web/package.json', '{"name":"web","type":"module","scripts":{"lint":"oxlint -c ../../oxlint.config.ts server"}}');
   put('packages/web/tsconfig.server.json', '{"include":["server"],"compilerOptions":{"noEmit":true,"types":[]}}');
   put('packages/web/tsconfig.server-check.json', '{"extends":"./tsconfig.server.json","compilerOptions":{"strict":true}}');
   put('packages/web/server/dep.ts', 'export const value = "ok";');

@@ -1,0 +1,19 @@
+namespace server
+
+priv fn headless_kind(accept: str) -> str { headless_response("/", accept).content_type.split(";")[0].clone() }
+
+test "API-only mode answers pages with a notice and never with a browser file" {
+    for path in ["/", "/any/page", "/robots.html", "/manifest.webmanifest"] {
+        let page = headless_response(path, "text/html,application/xhtml+xml,*/*;q=0.8")
+        assert page.status == 200 && page.content_type.starts_with("text/html")
+    }
+    for path in ["/index.js", "/assets/main-1.js", "/a.css", "/favicon.ico", "/api/nothing", "/auth/none", "/linear/x"] {
+        assert headless_response(path, "*/*").status == 404
+    }
+    assert headless_kind("") == "text/html" && headless_kind("*/*") == "text/html"
+    assert headless_kind("application/json") == "application/json"
+    assert headless_kind("application/json, text/plain, */*") == "application/json"
+    assert headless_kind("text/html;q=0.4, application/json;q=0.9") == "application/json"
+    assert headless_kind("image/png") == "text/plain" && headless_kind("text/html;q=0") == "text/plain"
+    assert headless_flag("1") && headless_flag("TRUE") && !headless_flag("") && !headless_flag("0") && !headless_flag("yes")
+}

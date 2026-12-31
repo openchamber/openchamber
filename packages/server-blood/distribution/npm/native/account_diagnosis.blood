@@ -1,0 +1,53 @@
+namespace core
+
+pub fn account_tunnel_diagnosis(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(1)
+    let failures: f64 = 0.0
+    let warnings: f64 = 0.0
+    let blockers = core.napi.js_list(c.env, [])?
+    for i in 0..core.napi.js_len(c.env, rows)?.to_u64() {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        let status = c.get(row, "status")?
+        if core.napi.js_is(c.env, status, "warn")? { warnings += 1.0 }
+        if !core.napi.js_is(c.env, status, "fail")? { continue }
+        failures += 1.0
+        let id = c.get(row, "id")?
+        if core.napi.js_is_true(c.env, c.arg(2))? && core.napi.js_is(c.env, id, "startup_readiness")? { continue }
+        let detail = c.get(row, "detail")?
+        if !core.napi.js_truthy(c.env, detail)? { detail = c.get(row, "label")? }
+        let _ = c.method(blockers, "push", [if core.napi.js_truthy(c.env, detail)? { detail } else { id }])?
+    }
+    let summary = c.object()?
+    let ok = c.boolean(failures == 0.0)
+    c.set(summary, "ready", ok)?
+    c.set(summary, "failures", c.number(failures)?)?
+    c.set(summary, "warnings", c.number(warnings)?)?
+    let result = c.object()?
+    c.set(result, "mode", c.arg(0))?
+    c.set(result, "checks", rows)?
+    c.set(result, "summary", summary)?
+    c.set(result, "ready", ok)?
+    c.set(result, "blockers", blockers)?
+    result
+}
+
+pub fn account_tunnel_profile(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let request = c.arg(0)
+    let saved = core.napi.js_is_true(c.env, c.get(request, "hasSavedManagedRemoteProfile")?)? &&
+        !core.napi.js_is_true(c.env, c.get(request, "tokenProvided")?)? && !core.napi.js_is_true(c.env, c.get(request, "hostnameProvided")?)?
+    let host = c.arg(1)
+    let token = c.arg(2)
+    let has_host = core.napi.js_truthy(c.env, host)?
+    let has_token = core.napi.js_truthy(c.env, token)?
+    let invalid = core.napi.js_is_true(c.env, c.method(c.arg(3), "test", [token])?)?
+    let profile = "at least one saved profile present"
+    let out = c.object()?
+    c.set(out, "hostname", c.boolean(has_host || saved))?
+    c.set(out, "hostDetail", if has_host { host } else { c.string(if saved { profile } else { "Managed remote hostname is required (use --hostname)." })? })?
+    c.set(out, "token", c.boolean((has_token || saved) && !invalid))?
+    let detail = if !has_token {
+        if saved { profile } else { "Managed remote token is missing." }
+    } else if invalid { "Managed remote token has whitespace; provide the raw token value." } else { "Managed remote token looks valid." }
+    c.set(out, "tokenDetail", c.string(detail)?)?
+    out
+}

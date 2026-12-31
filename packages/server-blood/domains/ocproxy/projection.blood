@@ -1,0 +1,214 @@
+namespace ocproxy
+
+pub struct Projection {
+    pub roots_only: bool = false,
+    pub path: str,
+    pub query: str = "",
+    pub shells: str = "",
+    pub data_dir: str = "",
+}
+
+/// One registry per upstream, shared by session list and active snapshot reads.
+pub struct State {
+    priv hidden: Set<str>,
+}
+
+pub fn State.new() -> State {
+    State { hidden: Set.new() }
+}
+
+priv fn remember_hidden(mut state: State, move id: str) {
+    if !id.is_empty() { let _ = state.hidden.insert(id) }
+}
+
+priv fn text(obj: std.json.Value, key: str) -> str {
+    let .Some(value) = obj.get_view(key) else { return "" }
+    value.as_str() ?? ""
+}
+
+priv fn omit(obj: std.json.Value, keys_to_skip: Vec<str>) -> std.json.ObjectBuilder {
+    let out = std.json.object()
+    if obj is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if !keys_to_skip.contains(keys.get(i)) { out.push(keys.get(i), values.get(i)) }
+        }
+    }
+    out
+}
+
+priv fn replace(obj: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {
+    let out = omit(obj, [key.clone()])
+    out.push(key, value)
+    out.finish()
+}
+
+priv fn archives(data_dir: str) -> Map<str, std.json.Value> needs { std.sys.Fs } {
+    let result: Map<str, std.json.Value> = Map.new()
+    if data_dir.is_empty() { return result }
+    let path = std.path.join(data_dir, "sessions-archive.json")
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 8388608) catch {
+        std.sys.IoError { .. } => return result,
+    }
+    let obj = std.json.Value.parse_bytes(bytes.view_of()) ?? .Null
+    if obj is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys.get(i).trim()
+            let entry = values.get(i)
+            if !key.is_empty() && (entry.is_null() || (entry.as_u64() ?? 0) > 0) {
+                result.insert(key, entry.clone())
+            }
+        }
+    }
+    result
+}
+
+/// A null entry clears upstream time.archived and also needs projection.
+pub fn archived_override(data_dir: str, id: str) -> bool needs { std.sys.Fs } {
+    archives(data_dir).contains(id)
+}
+
+priv fn overlay(item: std.json.Value, archive: Map<str, std.json.Value>) -> std.json.Value {
+    let .Some(timestamp) = archive.get_view(text(item, "id")) else { return item.clone() }
+    let time = item.get("time") ?? .Null
+    if timestamp.is_null() {
+        if time.get_view("archived").is_none() { return item.clone() }
+        let kept = omit(time, ["archived"])
+        return replace(item, "time", kept.finish())
+    }
+    replace(item, "time", replace(time, "archived", timestamp))
+}
+
+priv fn session_summary(item: std.json.Value) -> std.json.Value {
+    if !item.is_object() { return item.clone() }
+    let out = std.json.object()
+    for key in ["id", "parentID", "projectID", "location", "subpath", "title", "agent",
+        "model", "cost", "tokens", "outcome", "time", "metadata", "fork"] {
+        if item.get_view(key) is .Some(value) {
+            if key == "metadata" && value.get_view("openchamber") is .Some(ours) {
+                if ours.get_view("knowledge_context_delivered").is_some() {
+                    let kept = omit(ours, ["knowledge_context_delivered"])
+                    out.push(key, replace(value, "openchamber", kept.finish()))
+                    continue
+                }
+            }
+            out.push(key, value)
+        }
+    }
+    if item.get_view("revert") is .Some(revert) {
+        let marker = std.json.object()
+        for key in ["messageID", "partID"] {
+            if revert.get_view(key) is .Some(id) {
+                if id.is_str() { marker.push(key, id) }
+            }
+        }
+        let value = marker.finish()
+        if value.len() > 0 { out.push("revert", value) }
+    }
+    out.finish()
+}
+
+priv fn hidden(item: std.json.Value) -> bool {
+    let .Some(metadata) = item.get_view("metadata") else { return false }
+    let .Some(flag) = metadata.get_view("hidden") else { return false }
+    flag.as_bool() ?? false
+}
+
+// URLSearchParams.get takes the first limit. Match Number.isSafeInteger after decoding.
+priv fn page_limit(query: str) -> u64 {
+    for pair in query.split("&") {
+        if pair == "limit" { return 0 }
+        if !pair.starts_with("limit=") { continue }
+        let value = ""
+        let encoded = pair[6..pair.len()].clone()
+        std.enc.push_percent_decode(mut value, encoded.replace("+", " ")) ?? return 0
+        let s = value.trim()
+        let radix: u64 = if s.starts_with("0x") || s.starts_with("0X") { 16 }
+            else if s.starts_with("0b") || s.starts_with("0B") { 2 }
+            else if s.starts_with("0o") || s.starts_with("0O") { 8 }
+            else { 0 }
+        if radix == 0 {
+            let n = std.num.parse_f64(s) ?? return 0
+            if !(n >= 1.0 && n <= 9007199254740991.0) || n.to_u64().to_f64() != n { return 0 }
+            return n.to_u64()
+        }
+        let n: u64 = 0
+        for i in 2..s.len() {
+            let c = s.byte(i).to_u64()
+            let digit = if c >= 48 && c <= 57 { c - 48 }
+                else if c >= 65 && c <= 70 { c - 55 }
+                else if c >= 97 && c <= 102 { c - 87 }
+                else { return 0 }
+            if digit >= radix { return 0 }
+            n = n * radix + digit
+            if n > 9007199254740991 { return 0 }
+        }
+        return n
+    }
+    0
+}
+
+priv fn window_child(row: std.json.Value) -> bool {
+    if row.get_view("time") is .Some(time) && time.get_view("archived") is .Some(at) && (at.as_f64() ?? 0.0) > 0.0 { return false }
+    if !text(row, "parentID").is_empty() { return true }
+    let .Some(meta) = row.get_view("metadata") else { return false }
+    let .Some(link) = meta.get_view("openchamber") else { return false }
+    let kind = text(link, "kind")
+    if kind == "operator-child" && link.get_view("remoteOwner") is .Some(owner) &&
+        !text(owner, "hub").is_empty() && !text(owner, "sessionId").is_empty() &&
+        owner.get_view("hubLabel") is .Some(label) && label.is_str() { return false }
+    (kind == "workflow-agent" || kind == "operator-child") && !text(link, "parentID").is_empty()
+}
+
+priv fn sessions(mut state: State, data: std.json.Value, archive: Map<str, std.json.Value>, roots_only: bool) -> std.json.Value {
+    let .List { items } = data else { return data.clone() }
+    for i in 0..items.len() {
+        let item = items.get(i)
+        if hidden(item) { remember_hidden(mut state, text(item, "id")) }
+    }
+    let visible: buf<std.json.Value> = std.buf.new()
+    for i in 0..items.len() {
+        let item = items.get(i)
+        if hidden(item) || state.hidden.contains(text(item, "id")) { continue }
+        let row = overlay(session_summary(item), archive)
+        if roots_only && window_child(row) { continue }
+        visible.push(move row)
+    }
+    .List { items: visible }
+}
+
+priv fn active(state: State, data: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = data else { return data.clone() }
+    let out = std.json.object()
+    for i in 0..keys.len() {
+        if !state.hidden.contains(keys.get(i)) { out.push(keys.get(i), values.get(i)) }
+    }
+    out.finish()
+}
+
+pub fn project(mut state: State, request: Projection, body: str) -> Option<str> needs { std.sys.Fs } {
+    let root = std.json.Value.parse(body) catch { std.json.Bad { .. } => return .None }
+    if request.path.ends_with("/message") {
+        return .Some(shell_page(root, request).encode())
+    }
+    let wrapped = root.get_view("data").is_some()
+    let data = root.get_view("data") ?? root
+    let result = if request.path == "/api/session/active" {
+        active(state, data)
+    } else {
+        let archive = archives(request.data_dir)
+        if request.path == "/api/session" {
+            // Count the upstream rows before hiding any of them.
+            if data.is_array() && root.get_view("cursor") is .Some(cursor) &&
+                cursor.get_view("next") is .Some(next) && next.is_str() && data.len() < page_limit(request.query) {
+                let page = omit(root, ["cursor", "data"])
+                page.push("cursor", omit(cursor, ["next"]).finish())
+                page.push("data", sessions(mut state, data, archive, request.roots_only))
+                return .Some(page.finish().encode())
+            }
+            sessions(mut state, data, archive, request.roots_only)
+        }
+        else { overlay(data, archive) }
+    }
+    if wrapped { .Some(replace(root, "data", result).encode()) }
+    else { .Some(result.encode()) }
+}

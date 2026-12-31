@@ -1,0 +1,130 @@
+namespace core
+
+priv fn link_parse(c: Call, key: str, item: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.get(c.method(c.get(c.arg(3), key)?, "safeParse", [item])?, "data")?
+}
+
+priv fn link_same(c: Call, stored: u64, entry: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = link_parse(c, "entry", stored)?
+    if missing_value(c, row)? { return false }
+    if !index_diff(c, row, entry, ["id"])? { return true }
+    let kind = c.text(c.get(row, "kind")?)?
+    if (kind != "issue" && kind != "pull") || index_diff(c, row, entry, ["kind", "number"])? || missing_value(c, c.get(row, "number")?)? { return false }
+    let normal = c.get(c.arg(3), "thread")?
+    let left = c.call(normal, c.undefined(), [c.get(row, "url")?])?
+    let right = c.call(normal, c.undefined(), [c.get(entry, "url")?])?
+    core.napi.js_same(c.env, left, right)?
+}
+
+priv fn link_list_patch(c: Call, rows: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let fields = c.object()?
+    c.set(fields, "linked_issues", rows)?
+    let out = c.object()?
+    c.set(out, "openchamber", fields)?
+    out
+}
+
+priv fn link_change(c: Call, entries: u64, add: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let current = c.arg(0)
+    let rows = current
+    for entry in folder_rows(c, entries)? {
+        let next = Vec.new<u64>()
+        for item in folder_rows(c, rows)? {
+            if !link_same(c, item, entry)? { next.push(item) }
+        }
+        if add { next.push(entry) }
+        rows = core.napi.js_list(c.env, next)?
+    }
+    if core.napi.js_same(c.env, current, rows)? { return c.null() }
+    let json = core.napi.js_global(c.env, "JSON")?
+    if core.napi.js_same(c.env, c.method(json, "stringify", [rows])?, c.method(json, "stringify", [current])?)? { return c.null() }
+    link_list_patch(c, rows)?
+}
+
+pub fn core_link_patch(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    link_change(c, c.arg(1), core.napi.js_is_true(c.env, c.arg(2))?)?
+}
+
+priv fn link_equal(c: Call, a: u64, b: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.call(c.get(c.arg(3), "equal")?, c.undefined(), [a, b])?)?
+}
+
+pub fn core_link_owners(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let next = Vec.new<u64>()
+    for item in folder_rows(c, c.arg(1))? {
+        let owned = link_parse(c, "owned", item)?
+        if missing_value(c, owned)? { next.push(item); continue }
+        let unchanged = for previous in folder_rows(c, c.arg(0))? {
+            if link_equal(c, previous, item)? { break true }
+        } else { false }
+        if unchanged { next.push(item) }
+        else { next.push(c.call(c.arg(2), c.undefined(), [owned])?) }
+    }
+    core.napi.js_list(c.env, next)?
+}
+
+priv fn link_address(c: Call, item: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.call(c.get(c.arg(3), "address")?, c.undefined(), [c.get(item, "url")?])?
+}
+
+priv fn link_owned(c: Call, item: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_is(c.env, c.get(item, "kind")?, "guest")? { return false }
+    let owner = link_parse(c, "owner", c.get(item, "extensionLinkOwner")?)?
+    !missing_value(c, owner)? && !index_diff(c, owner, c.arg(2), ["sessionId", "storageId"])?
+}
+
+priv fn link_unlink(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let target = link_address(c, c.arg(1))?
+    let next = Vec.new<u64>()
+    for item in folder_rows(c, c.arg(0))? {
+        let row = link_parse(c, "entry", item)?
+        if !missing_value(c, row)? && core.napi.js_same(c.env, link_address(c, row)?, target)? && link_owned(c, row)? { continue }
+        next.push(item)
+    }
+    if next.len() == activity_size(c, c.arg(0))? { return c.null() }
+    link_list_patch(c, core.napi.js_list(c.env, next)?)?
+}
+
+pub fn core_extension_links(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let request = c.arg(1)
+    if core.napi.js_is(c.env, c.get(request, "operation")?, "unlink")? { return link_unlink(c)? }
+    let entry = c.get(request, "entry")?
+    let extension = c.get(c.get(request, "extension")?, "id")?
+    let provider = c.call(c.get(c.arg(3), "provider")?, c.undefined(), [extension, c.get(entry, "providerId")?])?
+    let suffix = c.get(entry, "identifier")?
+    let prefix = c.string("guest:")?
+    let id = c.method(prefix, "concat", [provider, c.string(":")?, suffix])?
+    let legacy = c.method(prefix, "concat", [extension, c.string(":")?, suffix])?
+    let target = link_address(c, entry)?
+    let previous = c.undefined()
+    let existing = c.undefined()
+    let current = c.arg(0)
+    for item in folder_rows(c, current)? {
+        let row = link_parse(c, "entry", item)?
+        if missing_value(c, row)? { continue }
+        if !core.napi.js_same(c.env, c.get(row, "id")?, id)? && !core.napi.js_same(c.env, link_address(c, row)?, target)? { continue }
+        if !missing_value(c, existing)? { return c.null() }
+        existing = row
+        previous = item
+    }
+    let fresh = delta_copy(c, entry)?
+    c.set(fresh, "id", id)?
+    c.set(fresh, "providerId", provider)?
+    if missing_value(c, existing)? {
+        c.set(fresh, "extensionLinkOwner", c.arg(2))?
+        return link_list_patch(c, c.method(current, "concat", [core.napi.js_list(c.env, [fresh])?])?)?
+    }
+    let old = c.get(existing, "id")?
+    if !core.napi.js_same(c.env, old, id)? {
+        if !core.napi.js_same(c.env, old, legacy)? { return c.null() }
+    } else if core.napi.js_type(c.env, c.get(existing, "extensionLinkOwner")?)? is .Undefined {
+        return link_change(c, core.napi.js_list(c.env, [fresh])?, true)?
+    }
+    if !link_owned(c, existing)? { return c.null() }
+    c.set(fresh, "linkedAt", index_default(c, c.get(existing, "linkedAt")?, c.get(entry, "linkedAt")?)?)?
+    c.set(fresh, "extensionLinkOwner", c.arg(2))?
+    if link_equal(c, previous, fresh)? { return c.null() }
+    let next = Vec.new<u64>()
+    for item in folder_rows(c, current)? { next.push(if core.napi.js_same(c.env, previous, item)? { fresh } else { item }) }
+    link_list_patch(c, core.napi.js_list(c.env, next)?)?
+}

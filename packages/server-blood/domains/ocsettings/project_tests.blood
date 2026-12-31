@@ -1,0 +1,17 @@
+namespace ocsettings
+
+test "a supervised edit requires the existing root and its current membership revision" {
+    let id = project_id("/root")
+    let row = "\"id\":\"$id\",\"path\":\"/root\""
+    let raw = "{\"projects\":[{$row}],\"projectRemovalVersions\":{\"$id\":3}}"
+    let update = std.json.Value.parse("{\"projects\":[{$row,\"membershipVersion\":3,\"label\":\"mine\"}]}") ?? .Null
+    assert existing_project(raw,update,"/root")
+    assert !existing_project(raw,update,"/other")
+    assert !existing_project("{}",update,"/root")
+    assert !existing_project("{\"projects\":[{$row},{$row}]}",update,"/root")
+    for data in ["{\"projects\":[]}", "{\"projects\":[{$row}]}", "{\"projects\":[{$row,\"membershipVersion\":2}]}",
+        "{\"projects\":[{$row,\"membershipVersion\":3,\"trusted\":true}]}", "{\"activeProjectId\":\"foreign\"}",
+        "{\"projectRemovals\":{\"$id\":3}}", "{\"projectAdditions\":{\"$id\":3}}"] {
+        assert !existing_project(raw,std.json.Value.parse(data) ?? .Null,"/root")
+    }
+}

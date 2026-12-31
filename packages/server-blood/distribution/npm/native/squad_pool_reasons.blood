@@ -1,0 +1,90 @@
+namespace core
+
+priv fn squad_explain(c: Call, code: str, name: u64, text: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.object()?
+    c.set(row, "code", c.string(code)?)?
+    if code != "squadPaused" { c.set(row, "name", name)? }
+    c.set(row, "text", c.string(text)?)?
+    row
+}
+
+priv fn squad_lock(c: Call, name: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_explain(c, "lockHeld", name, "Waiting for \"${c.text(name)?}\"")?
+}
+
+priv fn squad_block_reason(c: Call, pool: u64, blocker: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let reason = squad_read(c, blocker, "reason")?
+    if reason == "paused" { return squad_explain(c, "squadPaused", c.undefined(), "Squad paused")? }
+    if reason == "resource" { return squad_lock(c, c.get(blocker, "name")?)? }
+    if reason == "squad-limit" || reason == "role-limit" {
+        let role = if reason == "role-limit" { c.get(blocker, "role")? } else { c.undefined() }
+        let label = if core.napi.js_truthy(c.env, role)? { "Role \"${c.text(role)?}\"" } else { "Squad" }
+        let row = c.object()?
+        c.set(row, "code", c.string("agentLimit")?)?
+        c.set(row, "count", c.get(blocker, "running")?)?
+        c.set(row, "of", c.get(blocker, "limit")?)?
+        c.set(row, "name", role)?
+        c.set(row, "text", c.string("$label limit reached (${squad_read(c, blocker, "running")?}/${squad_read(c, blocker, "limit")?})")?)?
+        return row
+    }
+    if reason != "worker" && reason != "dependency" { return c.undefined() }
+    let key = c.get(blocker, "key")?
+    let task = pool_find(c, c.get(pool, "tasks")?, "key", key)?
+    let name = dispatch_default(c, pref_get(c, task, "title")?, key)?
+    if dispatch_flag(c, task, "question")? || pool_is(c, task, "state", "blocked")? {
+        return squad_explain(c, "waits", name, "Waiting for a decision on \"${c.text(name)?}\"")?
+    }
+    squad_explain(c, if reason == "worker" { "workerBusy" } else { "dependsOn" }, name, "Waiting for \"${c.text(name)?}\" to finish")?
+}
+
+pub fn squad_reason(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_block_reason(c, c.arg(0), c.arg(1))?
+}
+
+pub fn squad_occupied(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let names = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    for plan in squad_rows(c, c.arg(1))? {
+        let known = core.napi.js_same(c.env, c.arg(0), c.get(plan, "owner")?)? && dispatch_flag(c, plan, "title")?
+        for worker in squad_rows(c, c.get(plan, "workers")?)? {
+            for name in squad_rows(c, c.get(worker, "resources")?)? {
+                let reason = if known && dispatch_flag(c, worker, "title")? {
+                    let label = c.text(name)?
+                    let title = squad_read(c, worker, "title")?
+                    let group = squad_read(c, plan, "title")?
+                    squad_explain(c, "lockHeld", c.string("$label · $title ($group)")?, "\"$label\" held by \"$title\" in \"$group\"")?
+                } else { squad_lock(c, name)? }
+                let _ = c.method(names, "set", [name, reason])?
+            }
+        }
+    }
+    names
+}
+
+priv fn squad_join_reasons(c: Call, reasons: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let lines: Vec<str> = []
+    for reason in squad_rows(c, reasons)? { lines.push(squad_read(c, reason, "text")?) }
+    let text = std.text.join(lines, "; ")
+    c.string(if text.is_empty() { "Ready to start" } else { text })?
+}
+
+pub fn squad_queue_text(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_join_reasons(c, c.arg(0))?
+}
+
+priv fn squad_row_reasons(c: Call, task: u64, row: u64, blockers: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let reasons = c.undefined()
+    if core.napi.js_truthy(c.env, blockers)? {
+        let items: Vec<u64> = []
+        for blocker in squad_rows(c, blockers)? {
+            let known = if pool_is(c, blocker, "reason", "resource")? { c.method(c.arg(5), "get", [c.get(blocker, "name")?])? } else { c.undefined() }
+            items.push(if core.napi.js_truthy(c.env, known)? { known } else { squad_block_reason(c, c.arg(0), blocker)? })
+        }
+        reasons = core.napi.js_list(c.env, items)?
+    }
+    let parked = squad_wait_note(c, c.get(task, "attempt")?, c.arg(3))?
+    c.set(row, "reasons", reasons)?
+    c.set(row, "parked", parked)?
+    c.set(row, "working", c.boolean(core.napi.js_truthy(c.env, squad_work_state(c, task)?)?))?
+    let why = if !core.napi.js_truthy(c.env, parked)? && core.napi.js_truthy(c.env, reasons)? { squad_join_reasons(c, reasons)? } else { parked }
+    c.set(row, "why", why)?
+}

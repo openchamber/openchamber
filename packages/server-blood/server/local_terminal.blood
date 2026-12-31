@@ -1,0 +1,23 @@
+namespace server
+
+priv fn local_terminal_enabled(config:Access) -> bool needs { std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    let .Some(env) = config.policy else { return false }
+    let policy = env.policy()
+    !policy.enterpriseMode && policy.policyError.is_none() && duplex_settings(config,false,false,true).is_some()
+}
+
+priv fn local_terminal(config:Access,call:occaller.Call,reg:octerminal.Registry) -> occaller.Reply
+    needs { std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    if !local_terminal_enabled(config) {
+        return dispatch_finish(call,dispatch_failure(403,"The terminal tool is turned off in OpenChamber settings"))
+    }
+    let result = if call.action == "terminal.list" {
+        let directory = field_text(call.input,"directory").trim()
+        octerminal.agent_list(reg,if directory.is_empty() { call.directory.clone() } else { directory.clone() })
+    } else {
+        let id = field_text(call.input,"terminalId").trim()
+        let key = if id.is_empty() { field_text(call.input,"sessionId").trim() } else { id.clone() }
+        octerminal.agent_read(reg,key,(call.input.get("maxBytes") ?? .Null).as_f64() ?? 0.0)
+    }
+    dispatch_finish(call,ocdispatch.Reply { status:result.status,json:result.body })
+}

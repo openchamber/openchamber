@@ -1,0 +1,92 @@
+namespace server
+
+priv shareable extern service PushDisk {
+    fn relay(dir: i32, frame: std.ffi.CStr, mut bytes: [u8]) -> i32 = "ocpush_relay"
+    fn validate(frame: std.ffi.CStr) -> i32 = "ocpush_validate"
+    fn lock(root: std.ffi.CStr, dev: u64, ino: u64) -> i32 = "ocpush_lock"
+    fn unlock(dir: i32) = "ocpush_unlock"
+    fn load(dir: i32, create: i32, mut bytes: [u8]) -> i32 = "ocpush_load"
+    fn save(dir: i32, body: std.ffi.CStr) -> i32 = "ocpush_save"
+    // The Windows transport predates the publication operation.
+    fn walk_sign(key:[u8],digest:[u8],mut signature:[u8]) -> i32 = "ocpush_walk_sign"
+    fn walk_seal(key:[u8],salt:[u8],doc:[u8],mut blob:[u8],mut hash:[u8]) -> i32 = "ocpush_walk_seal"
+}
+
+priv fn push_lock(config: Access) -> i32 needs { PushDisk, std.sys.Fs, std.os.Libc } {
+    if !push_enabled(config) || !valid_profile(config) { return -1 }
+    push_profile_lock(config)
+}
+
+priv fn push_profile_lock(config: Access) -> i32 needs { PushDisk } {
+    provide { std.mem.Arena } {
+        let path = std.ffi.CStr.from_str(config.profile.path) ?? return -1
+        PushDisk.lock(path,config.profile.dev,config.profile.inode)
+    }
+}
+
+priv fn push_load(dir: i32, create: bool) -> Option<std.json.Value> needs { PushDisk } {
+    let data = std.bytes.Bytes.zeroed(262144)
+    let n = PushDisk.load(dir,if create { 1 } else { 0 },mut data.slice_mut(0,262144))
+    if n <= 0 { return .None }
+    let doc = std.json.Value.parse_bytes(data.view_of()[0..n.to_u64()]) ?? return .None
+    if push_get(doc,"version").as_u64() != .Some(1) || !push_get(doc,"subscriptionsBySession").is_object() ||
+        !push_get(doc,"tokensBySession").is_object() || !push_get(doc,"claims").is_array() ||
+        push_text(push_get(doc,"vapidKeys"),"privateKey").is_empty() || push_text(push_get(doc,"vapidKeys"),"publicKey").is_empty() { return .None }
+    .Some(doc)
+}
+
+priv fn push_put(dir: i32, doc: std.json.Value) -> bool needs { PushDisk } {
+    provide { std.mem.Arena } {
+        let frame = std.ffi.CStr.from_str(doc.encode()) ?? return false
+        PushDisk.save(dir,frame) == 1
+    }
+}
+
+priv fn push_change(doc: std.json.Value, key: str, move value: std.json.Value) -> std.json.Value {
+    let updated = std.json.object()
+    if doc is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let k = keys.get(i)
+            if k != key { updated.push(k,push_get(doc,k)) }
+        }
+    }
+    if !value.is_null() { updated.push(key,value) }
+    updated.finish()
+}
+
+priv fn push_visibility(mut q: QueueOwner, now: u64, body: std.json.Value, update: bool, identity: str) -> bool {
+    let id = push_text(body,"clientId").trim()
+    if id.len() > 128 { id = "" }
+    let entries: Vec<std.json.Value> = []
+    let visible = false
+    for row in q.push_clients {
+        let at = push_get(row,"updatedAt").as_u64() ?? 0
+        if at > now || now - at > 30000 || (update && push_text(row,"clientId") == id && push_text(row,"session") == identity) { continue }
+        if push_text(row,"session") == identity && push_yes(row,"visible") { visible = true }
+        entries.push(row.clone())
+    }
+    if update {
+        let row = std.json.object()
+        row.push("updatedAt",std.json.Value.from_u64(now))
+        row.push("session",.Str(identity.clone()))
+        row.push("clientId",.Str(id))
+        row.push("platform",.Str(push_text(body,"platform")))
+        row.push("visible",.Bool(push_yes(body,"visible")))
+        row.push("desktopActive",.Bool(push_yes(body,"desktopActive")))
+        entries.push(row.finish())
+        if entries.len() > 32 { entries = entries.slice(1,entries.len()) }
+    }
+    q.push_clients = move entries
+    visible
+}
+
+priv struct PushJob { priv event: str, priv session: str, priv kind: str, priv notice: Option<PushNotice> = .None }
+
+priv fn push_enqueue(mut q: QueueOwner, payload: std.json.Value) {
+    // Ready, error, question and permission go through notice_loop first.
+    if push_text(payload,"type") != "session.execution.started" { return }
+    let event = push_text(payload,"id")
+    let id = push_text(push_get(payload,"data"),"sessionID")
+    if q.stopped || event.is_empty() || event.len() > 256 || !work_id(id) || q.push_jobs.len() >= 128 { return }
+    q.push_jobs.push(PushJob { event, session: id, kind: "turn" })
+}

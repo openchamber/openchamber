@@ -1,0 +1,11 @@
+Package {
+    name: "ocsessionmembership"
+    deps: [
+        Dep { name: "ocauthority" }
+        Dep { name: "ocruntimebinding", caps: [.Fs,.Clock,.Random], allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["ocsm_attach","ocsm_reset","ocsm_read","ocsm_answer","ocsm_lead","ocsm_agent","ocsm_push","ocsm_running","ocsm_eligible"]
+        common: Link { c_sources: ["reader.c"], libs: ["sqlite3"] }
+    }
+}

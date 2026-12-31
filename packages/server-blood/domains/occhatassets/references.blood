@@ -1,0 +1,181 @@
+namespace occhatassets
+
+priv struct References {
+    valid: bool = false,
+    saved: Set<str> = Set.new(),
+    markdown: Set<str> = Set.new(),
+    generated: Set<str> = Set.new(),
+    pages: Map<str, str> = Map.new(),
+}
+
+priv fn drive(s: str) -> bool {
+    if s.len() < 3 || s.byte(1) != 58 || (s.byte(2) != 47 && s.byte(2) != 92) { return false }
+    let c = std.text.ascii_lower(s.byte(0))
+    c >= 97 && c <= 122
+}
+
+priv fn digits(s: str) -> bool {
+    for i in 0..s.len() { if s.byte(i) < 48 || s.byte(i) > 57 { return false } }
+    !s.is_empty()
+}
+
+priv fn saved_paths(message: std.json.Value, mut refs: References) {
+    let meta = field(message, "metadata")
+    let source = text(meta, "source")
+    if text(meta, "state") != "completed" || (source != "generate_image" && source != "experimental_image_generate") { return }
+    for line in text(message, "text").replace("\r", "\n").split("\n") {
+        let i: u64 = 0
+        while i < line.len() {
+            let start = line.find_from("Saved ", i) ?? break
+            i = start + 6
+            let colon = line.find_from(": ", i) ?? break
+            let kind = line[i..colon].clone()
+            let count: u64 = 1
+            if kind != "image" {
+                if !kind.ends_with(" images") { continue }
+                let numbers = kind[0..kind.len() - 7].clone().split(" of ")
+                if numbers.len() > 2 || !digits(numbers[0]) || (numbers.len() == 2 && !digits(numbers[1])) { continue }
+                count = std.num.parse_u64(numbers[0]) ?? return
+            }
+            let begin = colon + 2
+            if begin == line.len() { continue }
+            let pos = begin
+            while pos < line.len() {
+                let open = line.find_from(" (", pos) ?? break
+                pos = open + 2
+                let close = line.find_from(")", pos) ?? break
+                if open == begin || close == pos || line[pos..close].contains("(") { continue }
+                let suffix = line[close + 1..line.len()].clone()
+                if suffix != "." && !suffix.starts_with("; stopped at ") { continue }
+                let files = line[begin..open].clone().split(", ")
+                if files.len() != count { return }
+                for path in files { if !path.starts_with("/") && !drive(path) { return } }
+                for path in files { let _ = refs.saved.insert(path.clone()) }
+                refs.valid = true
+                return
+            }
+        }
+    }
+}
+
+priv fn page(mut refs: References, id: str, input: std.json.Value) {
+    let nested = field(field(input, "parameters"), "html")
+    let direct = field(input, "html")
+    if nested is .Str(html) { refs.pages.insert(id.clone(), html); return }
+    if direct is .Str(html) { refs.pages.insert(id.clone(), html); return }
+    let revived = parse(text(input, "action"))
+    let params = field(revived, "parameters")
+    let value = if params.get_view("html").is_some() { field(params, "html") } else { field(revived, "html") }
+    if value is .Str(html) { refs.pages.insert(id.clone(), html) }
+}
+
+priv fn generated(mut refs: References, images: std.json.Value) {
+    if !images.is_array() { return }
+    for i in 0..images.len() {
+        let path = text(images.at(i) ?? .Null, "path").trim()
+        if !path.is_empty() { let _ = refs.generated.insert(comparable(path)) }
+    }
+}
+
+priv fn tool(mut refs: References, part: std.json.Value) {
+    let name = text(part, "name")
+    let state = field(part, "state")
+    if name == "openchamber_render" {
+        page(mut refs, text(part, "id"), field(state, "input"))
+        return
+    }
+    if name == "execute" {
+        let rows = field(field(state, "metadata"), "toolCalls")
+        if rows.is_array() {
+            for i in 0..rows.len() {
+                let row = rows.at(i) ?? .Null
+                let meta = field(row, "metadata")
+                let id = text(meta, "openchamberCallID").trim()
+                if id.is_empty() { continue }
+                if text(row, "tool") == "openchamber_render" { page(mut refs, id, field(row, "input")) }
+                let result = field(meta, "openchamber")
+                if text(row, "tool") == "openchamber_image" && text(row, "status") == "completed" &&
+                    text(result, "action") == "image.generate" && (field(result, "ok").as_bool() ?? false) {
+                    generated(mut refs, field(result, "images"))
+                }
+            }
+        }
+    }
+    if name != "openchamber_web" && name != "execute" && name != "openchamber_image" { return }
+    let items = field(state, "content")
+    if text(state, "status") != "completed" || !items.is_array() { return }
+    for i in 0..items.len() {
+        let item = items.at(i) ?? .Null
+        if text(item, "type") != "text" { continue }
+        let envelope = parse(text(item, "text"))
+        if name != "openchamber_image" {
+            if envelope is .Str(quoted) { envelope = parse(quoted) }
+        }
+        if !(field(envelope, "ok").as_bool() ?? false) { continue }
+        let data = field(envelope, "data")
+        if name == "openchamber_image" { generated(mut refs, field(data, "images")) }
+        else if text(envelope, "action") == "browser.capture" {
+            let path = text(data, "path").trim()
+            if !path.is_empty() { let _ = refs.generated.insert(comparable(path)) }
+        }
+    }
+}
+
+priv fn page_sources(html: str) -> Set<str> {
+    let sources: Set<str> = Set.new()
+    let lower = std.text.ascii_lower_str(html)
+    let i: u64 = 0
+    while i < html.len() {
+        let quote = html.byte(i)
+        let quoted = quote == 34 || quote == 39 || quote == 96
+        let at = i
+        i += std.text.decode_char(html, i).len
+        if !quoted && !lower[at..lower.len()].starts_with("url(") { continue }
+        let start = if quoted { i } else { skip_space(html, at + 4) }
+        let tail = lower[start..lower.len()]
+        if !drive(tail) && !tail.starts_with("file://") && (!tail.starts_with("/") || tail.starts_with("//")) { continue }
+        let end = start
+        while end < html.len() {
+            let c = std.text.decode_char(html, end)
+            if c.c == 60 || c.c == 62 || c.c == 10 { break }
+            if quoted && html.byte(end) == quote { break }
+            if !quoted && (blank(c.c) || c.c == 34 || c.c == 39 || c.c == 96 || c.c == 40 || c.c == 41) { break }
+            end += c.len
+        }
+        let close = if quoted { end } else { skip_space(html, end) }
+        if close >= html.len() || html.byte(close) != (if quoted { quote } else { 41 }) { continue }
+        let path = lower[start..end]
+        if path.ends_with(".png") || path.ends_with(".jpg") || path.ends_with(".jpeg") || path.ends_with(".gif") || path.ends_with(".webp") {
+            let _ = sources.insert(html[start..end].clone())
+            i = close + 1
+        }
+    }
+    sources
+}
+
+priv fn references(message: std.json.Value, call: str) -> References {
+    let refs = References {}
+    if text(message, "type") != "assistant" {
+        if call.is_empty() && text(message, "type") == "synthetic" { saved_paths(message, mut refs) }
+        return refs
+    }
+    refs.valid = true
+    let lines: Vec<str> = []
+    let content = field(message, "content")
+    if content.is_array() {
+        for i in 0..content.len() {
+            let part = content.at(i) ?? .Null
+            if text(part, "type") == "tool" { tool(mut refs, part) }
+            if text(part, "type") == "text" && call.is_empty() { collect_lines(mut lines, text(part, "text")) }
+        }
+    } else if call.is_empty() { collect_lines(mut lines, text(message, "text")) }
+    if call.is_empty() {
+        markdown_sources(lines, mut refs.markdown)
+        for key in refs.pages.keys_view() {
+            let html = refs.pages.get(key) ?? continue
+            let sources = page_sources(html)
+            for source in sources.items_view() { let _ = refs.markdown.insert(decoded(source)) }
+        }
+    }
+    refs
+}

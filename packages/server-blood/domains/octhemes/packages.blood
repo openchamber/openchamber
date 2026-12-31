@@ -1,0 +1,274 @@
+namespace octhemes
+
+pub const PACKAGE_LIMIT: u64 = 50331648
+
+pub struct Binary { pub mime: str, pub data: Vec<u8>, pub revision: str = "" }
+pub struct Reply { pub status: u16, pub body: str }
+priv struct Plan { theme: std.json.Value, contents: str, assets: Vec<File>, digest: str }
+
+priv fn hash(data: [u8]) -> str { std.enc.hex_32(std.crypto.sha256(data)) }
+
+priv fn valid_id(id: str) -> bool {
+    package_asset("$id-ui-00000000.ttf", id)
+}
+
+priv fn mime(b: [u8], image: bool) -> str {
+    if image {
+        if b.len() >= 3 && b[0] == 255 && b[1] == 216 && b[2] == 255 { return "image/jpeg" }
+        if b.len() >= 8 && le32(b, 0) == 0x474e5089 && le32(b, 4) == 0x0a1a0a0d { return "image/png" }
+        if b.len() >= 12 && le32(b, 0) == 0x46464952 && le32(b, 8) == 0x50424557 { return "image/webp" }
+    } else if b.len() >= 4 {
+        return match le32(b, 0) {
+            0x32464f77 => "font/woff2",
+            0x46464f77 => "font/woff",
+            0x4f54544f => "font/otf",
+            0x65757274 => "font/ttf",
+            256 => "font/ttf",
+            _ => "",
+        }
+    }
+    ""
+}
+
+priv fn read_asset(dir: std.os.DirFd, name: str, image: bool) -> Option<Binary> needs { std.os.Libc } {
+    let rev = revision(dir, name, image) ?? return .None
+    let fd = dir.open_at_bytes(std.bytes.of_str(name), std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow(), 0) ?? return .None
+    defer std.os.close_quiet(move fd)
+    let st = fd.fstat() ?? return .None
+    let meta = std.sys.stat_meta(st)
+    let limit: u64 = if image { 16777216 } else { 8388608 }
+    if meta.kind != .File || meta.len > limit || std.sys.stat_nlink(st) != 1 { return .None }
+    let bytes = std.bytes.Bytes.zeroed(meta.len)
+    let n: u64 = 0
+    while n < meta.len {
+        let count = fd.read(mut bytes.slice_mut(n, meta.len)) ?? return .None
+        if count == 0 { return .None }
+        n += count
+    }
+    let kind = mime(bytes.view_of(), image)
+    if kind.is_empty() || revision(dir, name, image) != .Some(rev.clone()) { return .None }
+    .Some(Binary { mime: kind, revision: rev, data: std.bytes.Bytes.into_vec(move bytes) })
+}
+
+priv fn rewrite(doc: std.json.Value, files: Map<str, str>, installing: bool) -> std.json.Value {
+    let result = std.json.object()
+    copy_except(doc, ["backgroundImageRevision", "fontFileRevisions", "background", "fontFiles"], mut result)
+    let bg = std.json.object()
+    copy_except(field(doc, "background"), ["image"], mut bg)
+    if files.lookup("image") is .Some(name) { bg.push("image", .Str(name)) }
+    let background = bg.finish()
+    if background.encode() != "{}" || (installing && doc.get_view("background").is_some()) {
+        result.push("background", background)
+    }
+    let fonts = std.json.object()
+    for slot in ["ui", "code"] {
+        if files.lookup(slot) is .Some(name) { fonts.push(slot, .Str(name)) }
+    }
+    let font_files = fonts.finish()
+    if font_files.encode() != "{}" || (installing && doc.get_view("fontFiles").is_some()) {
+        result.push("fontFiles", font_files)
+    }
+    result.finish()
+}
+
+priv fn find_theme(list: Listing, id: str) -> Option<std.json.Value> {
+    for doc in list.themes {
+        if theme_id(doc) == id { return .Some(doc.clone()) }
+    }
+    .None
+}
+
+pub fn Store.binary(mut store: Store, id: str, slot: str) -> Option<Binary> needs { std.os.Libc } fails { Error } {
+    let doc = find_theme(store.list()?, id) ?? return .None
+    let dir = directory(store.profile, false) ?? fail .Io
+    defer dir.close_quiet()
+    if slot != "package" { return read_asset(dir, asset_name(doc, slot), slot == "image") }
+    if !valid_id(id) { return .None }
+    let files: Vec<File> = []
+    let kept: Map<str, str> = Map.new()
+    for key in ["ui", "code", "image"] {
+        let name = asset_name(doc, key)
+        if key == "code" && kept.get_view("ui") is .Some(ui) && ui == name {
+            kept.insert(key.clone(), name)
+            continue
+        }
+        if read_asset(dir, name, key == "image") is .Some(asset) {
+            kept.insert(key.clone(), name.clone())
+            let data = if key == "image" { clean_picture(asset.data)? } else { asset.data }
+            files.push(File { name, data })
+        }
+    }
+    let contents = std.json.format_pretty(rewrite(doc, kept, false).encode()) ?? fail .Io
+    contents.push("\n")
+    let all: Vec<File> = [File { name: "$id.json", data: std.bytes.of_str(contents) }]
+    for file in files { all.push(file.clone()) }
+    .Some(Binary { mime: "application/zip", data: stored(all) })
+}
+
+priv fn prepare(b: [u8]) -> Plan fails { Error } {
+    if b.len() > PACKAGE_LIMIT { fail .Size }
+    let zip = archive(b, PACKAGE_LIMIT, 16)?
+    let json_name = ""
+    for name in zip.entries.keys_view() {
+        if name.contains("/") || !std.text.ascii_lower_str(name).ends_with(".json") { continue }
+        if !json_name.is_empty() { fail .Invalid }
+        json_name = name.clone()
+    }
+    let raw = extract(zip, b, json_name, 16777216)?
+    if raw.len() > LIMIT { fail .Size }
+    let doc = normalize(std.json.Value.parse_bytes(raw) ?? fail .Invalid) ?? fail .Invalid
+    let id = theme_id(doc)
+    if !valid_id(id) { fail .Invalid }
+    for group in ["background", "fontFiles"] {
+        if doc.get_view(group) is .Some(value) && !value.is_object() { fail .Invalid }
+    }
+    let assets: Vec<File> = []
+    let files: Map<str, str> = Map.new()
+    for key in ["image", "ui", "code"] {
+        let image = key == "image"
+        let parent = field(doc, if image { "background" } else { "fontFiles" })
+        if parent.get_view(key).is_none() { continue }
+        let original = asset_name(doc, key)
+        if !supported(original, image) { fail .Invalid }
+        let bytes = extract(zip, b, original, if image { 16777216 } else { 8388608 })?
+        if mime(bytes, image).is_empty() { fail .Invalid }
+        let parts = std.text.ascii_lower_str(original).split(".")
+        let slot = if image { "background" } else { key.clone() }
+        let digest = hash(bytes)
+        let name = "$id-$slot-${digest[0..8]}.${parts[parts.len() - 1]}"
+        files.insert(key.clone(), name.clone())
+        assets.push(File { name, data: bytes })
+    }
+    let theme = rewrite(doc, files, true)
+    let contents = std.json.format_pretty(theme.encode()) ?? fail .Invalid
+    contents.push("\n")
+    if contents.len() > LIMIT { fail .Size }
+    Plan { theme, contents, assets, digest: hash(b) }
+}
+
+priv fn atomic(dir: std.os.DirFd, name: str, data: [u8], replace: bool) needs { std.os.Libc } fails { Error, std.os.Errno } {
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+    for i in 0..64 {
+        let tmp = ".$name.$i.tmp"
+        let fd = dir.open_at_bytes(std.bytes.of_str(tmp), flags, 0o600) catch {
+            std.os.Errno { code } => {
+                if code == std.os.EEXIST { continue }
+                fail .Io
+            },
+        }
+        defer std.os.close_quiet(move fd)
+        defer dir.unlink_at(tmp, 0) ?? ()
+        std.os.write_all(fd, data)?
+        std.os.sync(fd)?
+        if replace { ocdirlock.rename_at(dir, tmp, dir, name)? }
+        else { dir.link_at_bytes(std.bytes.of_str(tmp), dir, std.bytes.of_str(name), 0)? }
+        return
+    }
+    fail .Io
+}
+
+priv fn rollback(dir: std.os.DirFd, created: Vec<str>) needs { std.os.Libc } {
+    for name in created { dir.unlink_at(name, 0) ?? () }
+}
+
+priv fn commit(dir: std.os.DirFd, plan: Plan, id: str, rev: str) needs { std.os.Libc } fails { Error } {
+    let created: Vec<str> = []
+    errdefer rollback(dir, created)
+    for file in plan.assets {
+        if read_asset(dir, file.name, supported(file.name, true)) is .Some(old) {
+            if old.data != file.data { fail .Io }
+            continue
+        }
+        atomic(dir, file.name, file.data, false) ?? fail .Io
+        created.push(file.name.clone())
+    }
+    let name = "$id.json"
+    if !rev.is_empty() && hash(read_file(dir, name) ?? fail .Conflict) != rev { fail .Conflict }
+    atomic(dir, name, plan.contents, !rev.is_empty()) ?? fail .Io
+}
+
+priv fn error_reply(status: u16, reason: str, name: str = "") -> Reply {
+    let result = std.json.object()
+    result.push("error", .Str(reason.clone()))
+    if !name.is_empty() { result.push("name", .Str(name.clone())) }
+    Reply { status, body: result.finish().encode() }
+}
+
+priv fn destination(profile: str, id: str, existing: bool) -> (bool, str) needs { std.os.Libc } {
+    let dir = directory(profile, false) ?? return (existing, "")
+    defer dir.close_quiet()
+    let path = "$id.json"
+    let _ = dir.fstatat(path, std.os.AT_SYMLINK_NOFOLLOW) ?? return (existing, "")
+    let raw = read_file(dir, path) ?? return (true, "")
+    let doc = normalize(std.json.Value.parse(raw) ?? .Null) ?? return (true, "")
+    if theme_id(doc) != id { return (true, "") }
+    (false, hash(raw))
+}
+
+pub fn Store.install(mut store: Store, b: [u8], options: std.json.Value) -> Reply needs { std.os.Libc } {
+    let plan = prepare(b) catch {
+        Error.Size => return error_reply(413, "size"),
+        Error.Invalid => return error_reply(400, "invalid"),
+        Error.Conflict => return error_reply(409, "conflict"),
+        Error.Io => return error_reply(500, "save"),
+    }
+    let inspect = text(options, "mode") == "inspect"
+    if !inspect && text(options, "digest") != plan.digest { return error_reply(409, "changed") }
+    let id = theme_id(plan.theme)
+    let name = text(field(plan.theme, "metadata"), "name")
+    let list = store.list() ?? return error_reply(500, "save")
+    let existing = find_theme(list, id)
+    if existing is .Some(doc) { name = text(field(doc, "metadata"), "name") }
+    let (locked, rev) = destination(store.profile, id, existing.is_some())
+    if inspect {
+        let result = std.json.object()
+        result.push("theme", plan.theme)
+        result.push("digest", .Str(plan.digest))
+        if existing.is_some() || locked {
+            let conflict = std.json.object()
+            conflict.push("id", .Str(id))
+            conflict.push("name", .Str(name))
+            conflict.push("locked", .Bool(locked))
+            conflict.push("revision", .Str(rev))
+            result.push("conflict", conflict.finish())
+        } else { result.push("conflict", .Null) }
+        return Reply { status: 200, body: result.finish().encode() }
+    }
+    if locked { return error_reply(409, "locked", name) }
+    if existing.is_some() || !rev.is_empty() {
+        if text(options, "replace") != id { return error_reply(409, "conflict", name) }
+        if text(options, "revision") != rev { return error_reply(409, "changed") }
+    }
+    let dir = directory(store.profile, true) ?? return error_reply(500, "save")
+    defer dir.close_quiet()
+    commit(dir, plan, id, rev) catch {
+        Error.Conflict => return error_reply(409, "changed"),
+        Error.Invalid => return error_reply(400, "invalid"),
+        Error.Size => return error_reply(413, "size"),
+        Error.Io => return error_reply(500, "save"),
+    }
+    let keep: Set<str> = Set.new()
+    protect_assets(mut keep, plan.theme)
+    for doc in list.themes {
+        if theme_id(doc) != id { protect_assets(mut keep, doc) }
+    }
+    for file in names(dir) ?? [] {
+        if package_asset(file, id) && !keep.contains(std.text.lower(file)) { dir.unlink_at(file, 0) ?? () }
+    }
+    dir.sync() ?? return error_reply(500, "save")
+    Reply { status: 201, body: std.json.encode(Saved { theme: with_revisions(dir, plan.theme) }) }
+}
+
+pub fn fingerprint(profile: str) -> str needs { std.os.Libc } {
+    let dir = directory(profile, false) ?? return ""
+    defer dir.close_quiet()
+    let rows: Vec<str> = []
+    for file in names(dir) ?? [] {
+        if !std.text.ascii_lower_str(file).ends_with(".json") && !supported(file, true) && !supported(file, false) { continue }
+        let st = dir.fstatat(file, std.os.AT_SYMLINK_NOFOLLOW) ?? continue
+        let t = std.sys.stat_mtime(st)
+        rows.push("${file.len()}:$file:${t.sec}:${t.nsec}:${std.sys.stat_meta(st).len}")
+    }
+    rows.sort()
+    std.text.join(rows, "\n")
+}

@@ -1,16 +1,158 @@
 # Desktop build and release scripts
 
+## Blood package
+
+From `packages/electron`, set `OPENCHAMBER_DESKTOP_BLOOD_ROOT` to an absolute unpacked
+distribution directory. `bun run bundle:main` verifies the distribution and writes the shell
+to `dist-bundle`. `bun run package --check` checks the same inputs in a temporary project
+without starting Electron or running builder. Omit `--check` for installers or use `--dir`
+for an unpacked app. Keep the installation under directories writable only by the owner or root.
+Use the full `distribution/build.sh` tree with its matching UI and standalone Core, or the
+`--account` variant with its private dependencies and `ACCOUNT.sha256`.
+Both checks require the producer's `ui-server.sha256` receipt binding `libexec/server` (`libexec/server.exe` on Windows)
+to the entire `dist` tree. Use an older intact package directly for rollback.
+The native server owns Git through libgit2, speech libraries, OpenCode and built-in extensions.
+Linux x64 packaging requires `lib/liboc_asr.so`, `lib/libtranscribe.so` and
+`lib/glibc-hwcaps/x86-64-v3/libtranscribe.so` in the distribution's verified
+`SHA256SUMS`. The server loads the adapter beside Sherpa.
+Keep GGUF models in the user's `speech-models` directory, outside the app.
+Builder uses a separate app manifest with bundled shell dependencies. Its `afterPack` hook copies
+the distribution intact to `resources/openchamber-native`, checks the copied files and links
+`web-dist` to the same UI. Windows copies the verified UI because installer links
+need privileges and absolute junctions break on relocation. The Blood build resolves the desktop's shared helper imports
+directly to `packages/host-shared/lib`, including machine policy and settings writes.
+It rejects inputs from `packages/web` and external packages left in the shell bundle.
+Install the shared workspace dependencies before bundling. No web build or source is required.
+Build the SDK with `bun run --cwd packages/sdk build` from the repository root
+if this checkout did not produce the UI. The registry check imports the compiled SDK.
+The installer build also needs Rust for the Linux notification helper and `rpmbuild`.
+`bun run verify:linux-appimage` extracts the image and checks the desktop entry, icons,
+Electron, notification helper, OpenCode, native release receipts and the UI link.
+Use FUSE 2 for the normal launch. If using `APPIMAGE_EXTRACT_AND_RUN=1`
+without FUSE, give each concurrent invocation a separate private `TMPDIR`.
+The bundled AppImage runtime derives its extraction path from the image digest.
+A second invocation in the same directory removes the first one's files on exit.
+
+Stable and Canary use `build-shared-web.yml` for both Linux architectures.
+Without the web workspace each native job must produce its own `direct.tar.gz`
+from the shared UI. Electron and Docker check the digest and ELF machine before
+use. A failed native build blocks release. In a mixed checkout, runner labels
+`OPENCHAMBER_LINUX_BLOOD_RUNNER` for x64 and `OPENCHAMBER_LINUX_ARM64_BLOOD_RUNNER`
+for arm64 opt each architecture into direct packaging independently. Otherwise
+the workspace release path still applies. See the
+[Linux kit requirements](../../server-blood/distribution/DOCUMENTATION.md#linux-release-runners).
+Only Linux x64 has passed a native desktop run. Set `OPENCHAMBER_TARGET_ARCH`
+for a single target. Linux requires a matching host, macOS and Windows can
+package the other architecture from a matching direct image. Both require
+`libexec/version`, a persistent profile and the authenticated desktop channel.
+
+For Stable and Canary, `OPENCHAMBER_DESKTOP_RUNTIME=blood` selects the native
+path while the web workspace is present. Without the workspace this is automatic.
+`build-desktop-direct.yml` compiles from the selected commit. Stable and Canary
+restore the shared UI by artifact ID and digest. Canary applies its version
+before restoring the UI. Standalone smoke jobs build the UI from that checkout.
+Electron and npm download the same archives by immutable ID and verify the
+producer digest, source, version and UI pair. npm waits for both Electron
+matrices and requires `bin/openchamber` or `bin/openchamber.exe`. The JS API
+comes from the npm job's checkout. A Mac-only retry needs only the two Mac SDKs.
+
+Set `OPENCHAMBER_DESKTOP_SDK` to a JSON object keyed by `darwin-x64`,
+`darwin-arm64`, `win32-x64` and `win32-arm64`. Each entry pins `url` (HTTPS
+tar.gz), `sha256` (archive) and `core_sha256` (the manifest in `core/`).
+Use lowercase SHA-256 digests. Update these inputs when the SDK, native
+dependencies or pinned Core change. Extract directly at the archive root.
+Include the host `bin/` tools (Blood 0.0.23, Bun 1.4.5, Node, npm, GNU tar
+and coreutils), `go/` (1.27.0), offline `gomod/` and `blood/pkgs/` receipts.
+
+- Both [Mac targets](../../server-blood/distribution/macos/DOCUMENTATION.md)
+  build on Apple silicon. Pin `apple_sdk_build` from
+  `xcrun --sdk macosx --show-sdk-build-version` and `native_sha256` for
+  `native.json`. Include `native/`, the target `bun`, `data/` with eSpeak and
+  `SHA256SUMS`, and the standalone target Core in `core/`. Developer ID
+  signing runs before the workflow pair is pinned. Release dry runs use
+  ad hoc signatures without a certificate, timestamp or notarization.
+- Both [Windows targets](../../server-blood/distribution/windows/DOCUMENTATION.md)
+  cross-build on Ubuntu x64 with `blood/std/`, `bin/rust-lld`, its LLVM
+  runtime in `lib/`, MinGW headers, LLVM 18 tools and `core/`. For x64
+  supply `link/` and `checks.zip` with the digest in `pack.go`. ARM64
+  generates both from `windows/` and `reference.zip` and verifies the
+  independent `checks_sha256` pin before linking.
+  The SignPath workflow builds its own commit on GitHub-hosted runners and
+  keeps the existing app and installer signing passes.
+- Linux smoke uses the same native Linux SDKs and `pack:blood` as release.
+
+`smoke-packaged-blood.mjs` runs under the installed Electron executable with
+`ELECTRON_RUN_AS_NODE=1`. Pass the resources directory, a directory containing
+the models in `smoke-models.sha256` or `--download`, and the target architecture.
+It starts `app.asar/dist-bundle/service.mjs` with a temporary profile. Two
+control clients replace the window on the same Blood process. The check covers
+token acknowledgement, old URL grants and streams, notification delivery,
+normal shutdown and abrupt service loss. Windows passes the bundled check as
+the fourth argument because its installer runner has no workspace dependencies.
+The embedded launcher then checks terminal output and exit status, imports the
+models, synthesizes speech and dictates it over the desktop socket. Pass
+`--channel-only` in place of the model directory to skip the speech round trip.
+For Linux x64, set `OC_SMOKE_GGUF_DIR` to a directory containing
+`parakeet-tdt-0.6b-v3-Q8_0.gguf` and `whisper-large-v3-turbo-Q8_0.gguf` to
+check discovery and transcribe the same audio with both local models.
+The smoke runs in a disposable OS account. It does not automate the renderer.
+
+- macOS needs the relocatable signed image from `distribution/macos/direct.sh`.
+  Electron Builder skips re-signing `openchamber-native` so that the server,
+  Core and managed owner retain their exact bytes through app signing. The desktop uses
+  `Contents/Resources`, the `Contents/MacOS` executable, the Swift notifier,
+  launch agent, vibrancy addon and the app-specific executable UUID.
+- Windows needs `bin/openchamber-server.exe`, the native DLLs beside
+  `libexec/server.exe`, `data/SHA256SUMS` and a standalone Core bundle with
+  its target's `launch.exe` and `node.exe`. Use the direct archive from
+  `packages/server-blood/distribution/windows/direct.mjs`.
+  The second SignPath pass uses the signed tree without rebuilding the app.
+
+The regular desktop build uses the two-manifest layout of Electron Builder. When the web
+workspace exists, `postinstall` links it for source runs. The package's `dev` and `test`
+scripts also restore this link after an install with scripts disabled.
+In workspace mode `bundle:main` stages the shell and a production manifest with the web dependency
+under `.cache/web-app`. Only the regular builder config extends `scripts/web-asar.json`.
+Blood uses its own temporary project and copies native resources after packaging.
+The regular in-process server and shell must share a single instance of the
+policy and token modules. The workspace bundle resolves those imports through
+the server package. Blood includes the shared modules directly.
+
+On Windows, verify the entire distribution tree before packaging and again
+before direct launch. Checking only manifest entries would miss extra DLLs.
+Keep the pinned server and managed owner out of the signing pass because
+signing changes their hashes. System installs must let the desktop user read
+and run files produced under `umask 077` without granting write access.
+
+To ship the stock Linux x64 OpenCode executable, point the build at the
+unpacked `@opencode/cli-linux-x64@2.7.0` package:
+
+```sh
+OPENCHAMBER_BLOOD_OPENCODE_CLI=/absolute/path/to/package/bin/opencode \
+  bun run package:blood /absolute/path/to/unpacked-distribution --check
+```
+
+Keep the variable set when building the app. It takes precedence over staged
+server bundles. The build checks the ELF architecture and pinned SHA256 before
+bundling and again after copying. Update the digest with the OpenCode pin.
+This input needs neither a download nor a staged `resources/opencode-server`.
+The stock executable lacks the conversation-only rewind capability of the
+prepared server bundle.
+
 ## Ownership
 
 These scripts own desktop asset staging, Electron bundling and native-module repair, package validation, update manifests, and signing handoffs. Native runtime behavior belongs to [the desktop shell](../DOCUMENTATION.md). Build commands and release procedures live in [README.md](../README.md).
 
 ## Invariants
 
-- The web build carries both patched Windows terminal addons. Electron keeps
+- `scripts/windows-pty/build.mjs` writes the patched Windows terminal addons
+  into `packages/host-shared/lib/terminal/conpty`. The web build copies both.
+  In a workspace build Electron keeps
   the target's `conpty.node` unpacked and excludes stock copies. The package
   check verifies its PE architecture and digest. The desktop smoke workflow
   starts a real terminal with the installed executable on each Windows CPU.
-  The managed OpenCode server has its own separate `@lydell/node-pty`.
+  Blood runs ConPTY through its native PTY driver. The managed OpenCode
+  server has its own separate `@lydell/node-pty`.
 
 - The macOS vibrancy addon uses the Node-API headers from the build Node
   installation. `afterPack` compiles for the target architecture into Resources
@@ -32,7 +174,7 @@ These scripts own desktop asset staging, Electron bundling and native-module rep
   TypeScript stack-trace mapping enabled and keep the same server layout as the CLI.
 
 - Local packaging rebuilds the SDK before bundling the web server because the server imports its built exports. Linux and Windows release and Canary jobs restore the verified web build after installation and use the SDK that their own postinstall built. Asset-copy failure removes partially staged output so a later package cannot consume it.
-- `early-startup.mjs` remains a shared runtime import of both main bundles. Inlining it gives entry and main separate handoff slots. The web server and native dependencies remain external: inlining the server can promote bun-pty's guarded dynamic import into a load-time `bun:ffi` import that Node cannot resolve.
+- `early-startup.mjs` and `linux-window-blur-start.mjs` remain shared runtime imports of the main bundles. Inlining them gives entry and main separate handoff slots, and the start failure and log lines recorded before main loads never reach it. The web server and native dependencies remain external: inlining the server can promote bun-pty's guarded dynamic import into a load-time `bun:ffi` import that Node cannot resolve.
 - Canary and Stable keep the same app identity, installation, profile, and protocol handler so updates replace each other. Channel-specific icon paths remain complete when the release configuration gains another icon.
 - macOS executable UUIDs derive from appId and remain stable across versions so Local Network consent survives updates. Rewriting the UUID precedes signing. ARM64 receives an ad-hoc signature after the rewrite so unsigned builds launch; x64 runs unsigned and its unsigned Electron framework prevents the same codesign operation.
 - macOS icon assets for old and new OS versions come from the same icon document and the selected channel's directory.
@@ -40,6 +182,7 @@ These scripts own desktop asset staging, Electron bundling and native-module rep
 - Electron repair validates executable architecture as well as version and presence. A same-version binary for another architecture still cannot launch. Repair removes partial extraction and stale path metadata before rerunning postinstall, preferring Bun extraction and retaining the Node fallback. Architecture selection follows Electron's Rosetta behavior.
 - Native rebuilding uses the hoisted workspace node_modules and forces relinking against Electron. Prebuilt Node-API addons used by the separate speech worker are not rebuilt. Before electron-builder collects node_modules, `before-pack.cjs` places the target's platform packages of `sherpa-onnx-node` and `piper-phonemize-node` beside their wrappers, from the registry with the sha512 in bun.lock, unless the install already holds them. Every other architecture's package stays out of the archive, and the packaged check requires the target's addons unpacked and reads their headers.
 - Bundled OpenCode is pinned by the exact `@opencode/server` development dependency, the package the bundle is built from, so the pin and the bundled code cannot disagree. Development explicitly passes the staged server directory because Electron's development resourcesPath points to Electron's own resources.
+- Run `node scripts/check-opencode-pins.mjs` from the repository root before staging. Blood and desktop use the same server. The check compares Electron's server and build dependencies with the root overrides and the clients and schemas in the root, UI, host-shared and VS Code manifests.
 - The development launcher and behavior stand check the staged bundle's
   fingerprint of the OpenChamber prepare scripts as well as the OpenCode
   version and target. A patch can change the server contract while all
@@ -63,6 +206,16 @@ Local signing passes `timestamp=none` because the default makes a network reques
 ### Why release builds reuse only the portable web output
 
 The release and Canary matrices can share emitted server and CLI JavaScript and browser assets for the same source commit and web package version. Each target still compacts the server locally and stages its own bundled OpenCode and native dependencies. macOS packages through the existing local build path, so a macOS-only release recovery needs no shared artifact.
+
+Windows and Linux jobs start together with the shared web build. They install, stage OpenCode and rebuild native modules first, then `.github/actions/await-shared-web` waits for the producer job of the same run and takes its newest artifact. The artifact name carries the digest that the restore step checks. Listing the producer under `needs` was simpler, but every build then sat idle until the web build ended.
+
+### Why the Intel Mac app is built on Apple Silicon
+
+The hosted Intel runner was the slowest part of a release. The Canary builds the same app on an Apple Silicon runner, and the release does too. An arm64 Node would check only the file headers of an Intel app, so the release job then runs the packaged check under an Intel Node, where Rosetta starts the packaged executable itself.
+
+### Why Linux packages compress on every core
+
+fpm compresses the `.deb` with single-threaded xz. `package.mjs` sets `XZ_DEFAULTS`, which adds threads and leaves the level to fpm, because fpm overwrites `XZ_OPT`. The `.deb` grows by about 1% because each block is compressed on its own. The `.rpm` already uses threads, but its level 9 works in 192 MB blocks, so more than four cores do not help it. A lower level would be faster and would change the download size.
 
 ### Why executable headers and not installation metadata alone
 

@@ -1,0 +1,118 @@
+namespace wfhost
+
+priv fn user_error(raw: str) -> Failure fails { Failure } {
+    let message = if raw == "" { "" } else { as_js(raw)? }
+    if message == "" { return .Reject("Error") }
+    .Reject("Error: $message")
+}
+
+// The class of a guest failure, ":throw:" for a thrown value that is not an
+// error, or nothing for a fatal limit that no handler may observe.
+priv fn error_kind(reason: str) -> str {
+    if reason.starts_with(":throw:") { return ":throw:" }
+    for name in ["Error","TypeError","RangeError","SyntaxError","ReferenceError","EvalError","URIError"] {
+        if reason == name || reason.starts_with("$name: ") { return name.clone() }
+    }
+    ""
+}
+
+const PARSE_FAILURE: str = "SyntaxError: JSON.parse received invalid JSON"
+
+// The engine appends its own parser message. Leave a failure that the program
+// could inspect to it. Alone, the native VM reports the shorter text.
+priv fn check_detail(state: Continuation, reason: str) fails { Failure } {
+    if reason == PARSE_FAILURE && state.counts.contains(":engine") { fail .Reject("Workflow parse error requires the isolated JavaScript engine") }
+}
+
+// A handler sees only this limit. All others end the run in either mode.
+priv fn parse_reason(reason: str) -> bool {
+    reason == PARSE_FAILURE || reason == "Workflow parse error requires the isolated JavaScript engine"
+}
+
+// Limits of this interpreter that the engine does not share. Instruction and
+// iteration budgets stay final: an endless loop would exhaust the engine's CPU
+// limit and lose the run instead of failing it.
+priv fn engine_only(reason: str) -> bool {
+    match reason {
+        "Workflow comparison requires object identity" | "A native workflow cannot tell two equal objects apart" |
+        "A native workflow cannot split a surrogate pair" | "Workflow text requires a full Unicode case mapping" |
+        "Workflow property requires the isolated JavaScript engine" |
+        "Workflow parse error requires the isolated JavaScript engine" |
+        "Workflow power requires the isolated JavaScript engine" |
+        "Workflow number requires the isolated JavaScript engine" | "Workflow entry requires the isolated JavaScript engine" | "Workflow object key is not supported" |
+        "Workflow value nesting limit exceeded" | "Workflow map item budget exceeded" |
+        "Workflow collection budget exceeded" |
+        "Workflow value budget exceeded" => true,
+        _ => false,
+    }
+}
+
+// What the guest reports for a failed step or task: a message if the value
+// has one, else its text.
+priv fn error_message(reason: str) -> str {
+    let kind = error_kind(reason)
+    if kind == "" { return reason.clone() }
+    if kind == ":throw:" {
+        let raw = reason[7..reason.len()].clone()
+        let value = std.json.Value.parse(raw) ?? std.json.Value.Null
+        if field(value,"message") is .Str(message) { return message.clone() }
+        return as_js(raw) ?? "[object Object]"
+    }
+    if reason == kind { return "" }
+    reason[kind.len()+2..reason.len()].clone()
+}
+
+// The text of a run that nothing caught. Containers print as compact JSON,
+// except that undefined, NaN and the infinities keep their names.
+priv fn uncaught(reason: str) -> str {
+    if !reason.starts_with(":throw:") { return reason.clone() }
+    let raw = reason[7..reason.len()].clone()
+    if raw == "" { return "Uncaught undefined" }
+    let value = std.json.Value.parse(raw) ?? std.json.Value.Null
+    if value is .Str(shown) { return "Uncaught $shown" }
+    if !value.is_object() && !value.is_array() { return "Uncaught $raw" }
+    "Uncaught ${container_text(value,true)}"
+}
+
+priv fn caught_value(reason: str, whole: bool) -> str {
+    let kind = error_kind(reason)
+    if kind == ":throw:" { return reason[7..reason.len()].clone() }
+    let value = "{\"name\":\"$kind\",\"message\":${q(error_message(reason))}}"
+    if whole { ":error:$value" } else { move value }
+}
+
+// The innermost protected range follows from the parked PC. The handler
+// itself lies outside that range, so a second throw reaches the outer try.
+// A finalizer covers both the block and its handler.
+priv fn recover(mut state: Continuation, body: std.json.Value, reason: str) -> bool fails { Failure } {
+    if state.pending != "" || error_kind(reason) == "" { return false }
+    let i = state.pc
+    while i > 0 {
+        i -= 1
+        let item = body.at(i) ?? fail .Channel
+        if text(item,"op") != "try" { continue }
+        let target = field(item,"target").as_u64() ?? fail .Channel
+        let entry = field(item,"finally").as_u64() ?? 0
+        if target > state.pc {
+            drop_iterators(mut state,body,i+1)?
+            let bind = text(item,"bind")
+            if bind != "" { state.locals.insert(move bind,caught_value(reason,has(item,"whole"))) }
+            state.pc = target
+            return true
+        }
+        if entry > state.pc {
+            finalize(mut state,body,i,entry,Completion { reason:reason.clone() })?
+            return true
+        }
+    }
+    false
+}
+
+priv fn includes_null(raw: str) -> bool fails { Failure } {
+    let rows = std.json.Value.parse(raw) ?? fail .Channel
+    if !rows.is_array() { fail .Channel }
+    for i in 0..rows.len() {
+        if (rows.at(i) ?? fail .Channel).is_null() { return true }
+    }
+    false
+}

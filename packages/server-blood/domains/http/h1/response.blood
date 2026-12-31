@@ -1,0 +1,858 @@
+/// http responses: reason phrases, the `Date` header, and responses assembled in place
+/// into a connection's send `Bytes` (requests are parsed in `http.blood`).
+namespace http
+
+/// The whole status line for `status` (`HTTP/1.1 200 OK\r\n`), so a response starts with one
+/// copy of a precomputed line, or an empty one for a code without a reason phrase.
+pub fn http.status_line(status: u16) -> str {
+    match status {
+        100 => "HTTP/1.1 100 Continue\r\n",
+        101 => "HTTP/1.1 101 Switching Protocols\r\n",
+        200 => "HTTP/1.1 200 OK\r\n",
+        201 => "HTTP/1.1 201 Created\r\n",
+        202 => "HTTP/1.1 202 Accepted\r\n",
+        204 => "HTTP/1.1 204 No Content\r\n",
+        205 => "HTTP/1.1 205 Reset Content\r\n",
+        206 => "HTTP/1.1 206 Partial Content\r\n",
+        301 => "HTTP/1.1 301 Moved Permanently\r\n",
+        302 => "HTTP/1.1 302 Found\r\n",
+        303 => "HTTP/1.1 303 See Other\r\n",
+        304 => "HTTP/1.1 304 Not Modified\r\n",
+        307 => "HTTP/1.1 307 Temporary Redirect\r\n",
+        308 => "HTTP/1.1 308 Permanent Redirect\r\n",
+        400 => "HTTP/1.1 400 Bad Request\r\n",
+        401 => "HTTP/1.1 401 Unauthorized\r\n",
+        403 => "HTTP/1.1 403 Forbidden\r\n",
+        404 => "HTTP/1.1 404 Not Found\r\n",
+        405 => "HTTP/1.1 405 Method Not Allowed\r\n",
+        408 => "HTTP/1.1 408 Request Timeout\r\n",
+        409 => "HTTP/1.1 409 Conflict\r\n",
+        410 => "HTTP/1.1 410 Gone\r\n",
+        411 => "HTTP/1.1 411 Length Required\r\n",
+        412 => "HTTP/1.1 412 Precondition Failed\r\n",
+        413 => "HTTP/1.1 413 Content Too Large\r\n",
+        414 => "HTTP/1.1 414 URI Too Long\r\n",
+        415 => "HTTP/1.1 415 Unsupported Media Type\r\n",
+        416 => "HTTP/1.1 416 Range Not Satisfiable\r\n",
+        417 => "HTTP/1.1 417 Expectation Failed\r\n",
+        422 => "HTTP/1.1 422 Unprocessable Content\r\n",
+        429 => "HTTP/1.1 429 Too Many Requests\r\n",
+        431 => "HTTP/1.1 431 Request Header Fields Too Large\r\n",
+        500 => "HTTP/1.1 500 Internal Server Error\r\n",
+        501 => "HTTP/1.1 501 Not Implemented\r\n",
+        502 => "HTTP/1.1 502 Bad Gateway\r\n",
+        503 => "HTTP/1.1 503 Service Unavailable\r\n",
+        504 => "HTTP/1.1 504 Gateway Timeout\r\n",
+        505 => "HTTP/1.1 505 HTTP Version Not Supported\r\n",
+        _ => "",
+    }
+}
+
+/// The standard reason phrase for `status` (`OK`, `Not Found`), or an empty one for a code
+/// without one: `status_line` between the code and the CRLF.
+pub fn http.reason(status: u16) -> str {
+    match status {
+        100 => "Continue",
+        101 => "Switching Protocols",
+        200 => "OK",
+        201 => "Created",
+        202 => "Accepted",
+        204 => "No Content",
+        205 => "Reset Content",
+        206 => "Partial Content",
+        301 => "Moved Permanently",
+        302 => "Found",
+        303 => "See Other",
+        304 => "Not Modified",
+        307 => "Temporary Redirect",
+        308 => "Permanent Redirect",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        408 => "Request Timeout",
+        409 => "Conflict",
+        410 => "Gone",
+        411 => "Length Required",
+        412 => "Precondition Failed",
+        413 => "Content Too Large",
+        414 => "URI Too Long",
+        415 => "Unsupported Media Type",
+        416 => "Range Not Satisfiable",
+        417 => "Expectation Failed",
+        422 => "Unprocessable Content",
+        429 => "Too Many Requests",
+        431 => "Request Header Fields Too Large",
+        500 => "Internal Server Error",
+        501 => "Not Implemented",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
+        504 => "Gateway Timeout",
+        505 => "HTTP Version Not Supported",
+        _ => "",
+    }
+}
+
+priv fn put_str_at_37(mut out: [u8; 37], at: u64, s: str) {
+    for i in 0..s.len {
+        out[at + i] = s.byte(i)
+    }
+}
+
+priv fn put_2digits_37(mut out: [u8; 37], at: u64, v: u8) {
+    out[at] = 48 + v / 10
+    out[at + 1] = 48 + v % 10
+}
+
+/// The `Date` header line for `t`, `Date: Mon, 02 Nov 2026 23:15:04 GMT\r\n` (RFC 9110
+/// IMF-fixdate, always 37 bytes). A server formats it once a second and appends the copy.
+pub fn http.date_header(t: std.time.Timestamp) -> [u8; 37] {
+    let dt: std.time.DateTime = std.time.utc(t)
+    let out: [u8; 37] = [0; 37]
+    put_str_at_37(mut out, 0, "Date: ")
+    put_str_at_37(mut out, 6, std.time.weekday_short(std.time.weekday(dt.date)))
+    out[9] = 44
+    out[10] = 32
+    let day_u8: u8 = dt.date.day
+    put_2digits_37(mut out, 11, day_u8)
+    out[13] = 32
+    put_str_at_37(mut out, 14, std.time.month_short(dt.date.month))
+    out[17] = 32
+    let y: u32 = if dt.date.year < 0 {
+        0
+    } else if dt.date.year > 9999 {
+        9999
+    } else {
+        dt.date.year.to_u32()
+    }
+    out[18] = 48 + (y / 1000 % 10).to_u8()
+    out[19] = 48 + (y / 100 % 10).to_u8()
+    out[20] = 48 + (y / 10 % 10).to_u8()
+    out[21] = 48 + (y % 10).to_u8()
+    out[22] = 32
+    let hr: u8 = dt.time.hour
+    let mn: u8 = dt.time.minute
+    let sc: u8 = dt.time.second
+    put_2digits_37(mut out, 23, hr)
+    out[25] = 58
+    put_2digits_37(mut out, 26, mn)
+    out[28] = 58
+    put_2digits_37(mut out, 29, sc)
+    put_str_at_37(mut out, 31, " GMT\r\n")
+    out
+}
+
+/// Per-reactor 1 Hz RFC 9110 `Date` header cache: formats `date_header` at most once per whole
+/// wall-clock second and reuses the 37-byte line across every turn in that second.
+@derive(Copy)
+pub struct http.DateCache {
+    priv valid: bool = false,
+    priv sec: i64 = 0,
+    priv line: [u8; 37] = [0; 37],
+}
+
+pub fn http.DateCache.new() -> http.DateCache {
+    http.DateCache {}
+}
+
+/// Returns the 37-byte RFC 9110 `Date` header line for `t`, recomputing only when the whole UTC
+/// second changes.
+pub fn http.DateCache.header(mut cache: http.DateCache, t: std.time.Timestamp) -> [u8; 37] {
+    let sec = std.i64.div_floor(t.ns, 1_000_000_000)
+    if !cache.valid || cache.sec != sec {
+        cache.line = http.date_header(t)
+        cache.sec = sec
+        cache.valid = true
+    }
+    cache.line
+}
+
+/// Reads monotonic milliseconds (`Clock.now`) and the 1 Hz cached wall-clock `Date` line (`Clock.wall`).
+pub fn http.DateCache.now(mut cache: http.DateCache) -> http.Now needs { std.sys.Clock } {
+    http.Now {
+        ms: std.sys.Clock.now() / 1_000_000,
+        date: cache.header(std.sys.Clock.wall()),
+    }
+}
+
+/// Clamps out-of-range HTTP status codes outside `100..=599` to `500` so e.g. `1204` cannot wrap
+/// modulo 1000 into `HTTP/1.1 204` while still emitting a `Content-Length` body.
+@inline
+priv fn valid_status(status: u16) -> u16 {
+    if status >= 100 && status <= 599 { status } else { 500 }
+}
+
+/// A caller may frame raw output manually before finish_headers. Reject
+/// duplicate framing at insertion time. Beginning a managed body instead
+/// takes ownership of that decision and replaces any supplied framing.
+@overflow(wrap)
+priv fn response_framing(tx: std.bytes.Bytes, start: u64) -> Option<(u64, u64)> {
+    let raw = tx.view_of()
+    let rlen = raw.len()
+    let at = start
+    while at < rlen {
+        let end = scan_byte_inner(raw, at, rlen, 13u8)
+        if end + 1u64 >= rlen || raw[end + 1u64] != 10u8 {
+            end = line_end_of(raw, at, rlen)
+            if end == rlen { return .None }
+        }
+        let f: u8 = raw[at] | 0x20u8
+        if f == 99u8 && end - at > 14u64 && raw[at + 14u64] == 58u8
+            && is_hdr_content_length(raw, at) {
+            return .Some((at, end + 2u64))
+        }
+        if f == 116u8 && end - at > 17u64 && raw[at + 17u64] == 58u8
+            && eq_ci_at(raw, at, b"transfer-encoding") {
+            return .Some((at, end + 2u64))
+        }
+        at = end + 2u64
+    }
+    .None
+}
+
+priv fn clear_framing(mut tx: std.bytes.Bytes, start: u64) {
+    while response_framing(tx, start) is .Some((lo, hi)) {
+        let n = tx.len() - hi
+        tx.copy_within(lo, hi, n)
+        tx.truncate(lo + n)
+    }
+}
+
+priv fn response_length_ok(tx: std.bytes.Bytes, r: ResponseWriter, name: str, value: str) -> bool {
+    if r.status < 200 || r.status == 204 || response_framing(tx, r.start) is .Some { .. } { return false }
+    if name.eq_ignore_ascii_case("transfer-encoding") {
+        return r.status != 205 && final_coding_ci(value, 0, value.len(), "chunked")
+    }
+    let from: u64 = 0
+    let to: u64 = 0
+    trim_ows(value, 0, value.len(), mut from, mut to)
+    let n = content_length(value, from, to) ?? return false
+    r.status != 205 || n == 0
+}
+
+priv fn response_lines_ok(tx: std.bytes.Bytes, r: ResponseWriter, lines: str) -> bool {
+    let at: u64 = 0
+    let framed: bool = false
+    while at < lines.len() {
+        let end = line_end_of(lines, at, lines.len)
+        if end == lines.len() || !header_line_ok(lines[at..end + 2]) { return false }
+        let colon = colon_in(lines, at, end)
+        let name = lines[at..colon]
+        if name.eq_ignore_ascii_case("connection") && !connection_value_ok(lines, colon + 1, end) { return false }
+        if framing_header(name) {
+            if framed || !response_length_ok(tx, r, name, lines[colon + 1..end]) { return false }
+            framed = true
+        }
+        at = end + 2
+    }
+    true
+}
+
+@cold
+priv fn tx_put_status_line_slow(mut tx: std.bytes.Bytes, code: u16) {
+    let line: str = http.status_line(code)
+    if line.len > 0 {
+        tx.push_str(line)
+    } else {
+        tx.reserve(15)
+        tx.push_str("HTTP/1.1 ")
+        tx.push_byte(48 + (code / 100).to_u8())
+        tx.push_byte(48 + (code / 10 % 10).to_u8())
+        tx.push_byte(48 + (code % 10).to_u8())
+        tx.push_str(" \r\n")
+    }
+}
+
+@inline
+priv fn tx_put_status_line_valid(mut tx: std.bytes.Bytes, code: u16) {
+    if code == 200u16 {
+        tx.push_str("HTTP/1.1 200 OK\r\n")
+        return
+    }
+    tx_put_status_line_slow(mut tx, code)
+}
+
+priv fn tx_put_status_line(mut tx: std.bytes.Bytes, status: u16) {
+    tx_put_status_line_valid(mut tx, valid_status(status))
+}
+
+/// A response whose status line is written into the send buffer and whose header lines are
+/// still being added. Finish it with `finish_headers`, `begin_body` or `begin_chunks`.
+/// `http10` records that the peer spoke HTTP/1.0 so `begin_chunks` uses close-delimited
+/// framing instead of `Transfer-Encoding: chunked`.
+pub linear struct http.ResponseWriter { priv start: u64, priv status: u16, priv http10: bool }
+
+/// A response whose body is being written straight into the send buffer after a reserved
+/// `Content-Length` slot. `linear`, so it must reach `end_response`, which fills the slot.
+pub linear struct http.ResponseBody {
+    priv slot: u64,
+    priv omit: bool,
+    priv width: u64,
+}
+
+/// Appends the status line for `status` (clamped to `500` if outside `100..=599`), then `date`
+/// (a single valid `Date: value\r\n` header line, or empty for none).
+pub fn http.begin_response(mut tx: std.bytes.Bytes, status: u16, date: [u8]) -> http.ResponseWriter {
+    http.begin_response_minor(mut tx, status, date, 1)
+}
+
+/// [[begin_response]] for a peer speaking `minor` (`0` = HTTP/1.0, `1` = HTTP/1.1). The
+/// response remembers the peer version so `begin_chunks` never emits chunked framing to HTTP/1.0.
+pub fn http.begin_response_minor(mut tx: std.bytes.Bytes, status: u16, date: [u8], minor: u8) -> http.ResponseWriter {
+    tx.reserve(64 + date.len)
+    tx_put_status_line(mut tx, status)
+    append_date(mut tx, date)
+    http.ResponseWriter { start: tx.len(), status: valid_status(status), http10: minor == 0 }
+}
+
+/// Begins a `101 Switching Protocols` response with `Connection: Upgrade` and
+/// `Upgrade: protocol` and no body framing headers. Callers must validate `protocol` with
+/// `upgrade_protocol_ok` first, then finish with `finish_headers`.
+priv fn begin_upgrade(mut tx: std.bytes.Bytes, protocol: str, date: [u8]) -> http.ResponseWriter {
+    let r: http.ResponseWriter = http.begin_response(mut tx, 101, date)
+    let _ = http.push_header(mut tx, r, "Connection", "Upgrade")
+    let _ = http.push_header(mut tx, r, "Upgrade", protocol)
+    r
+}
+
+/// Appends a complete `101 Switching Protocols` response for `protocol` plus `extra_headers`
+/// (whole CRLF lines) and the blank line. No `Content-Length` or `Transfer-Encoding` is written;
+/// invalid extra header lines are dropped as a unit. Returns `false` for an invalid protocol.
+pub fn http.write_upgrade_response(mut tx: std.bytes.Bytes, protocol: str, extra_headers: str, date: [u8]) -> bool {
+    if !upgrade_protocol_ok(protocol, 0, protocol.len()) { return false }
+    let r: http.ResponseWriter = begin_upgrade(mut tx, protocol, date)
+    http.push_header_lines(mut tx, r, extra_headers)
+    http.finish_headers(mut tx, move r)
+    true
+}
+
+/// Appends a complete RFC 6455 WebSocket upgrade response (`101`, `Upgrade: websocket`,
+/// `Connection: Upgrade`, `Sec-WebSocket-Accept: websocket_accept_key(client_key)`) with
+/// optional extra CRLF header lines. No body framing headers are written. Returns `false`
+/// without modifying `tx` for an invalid client key.
+pub fn http.write_websocket_upgrade(mut tx: std.bytes.Bytes, client_key: str, extra_headers: str, date: [u8]) -> bool {
+    let accept: str = websocket_accept_key(client_key)
+    if accept.len == 0 { return false }
+    let r: http.ResponseWriter = begin_upgrade(mut tx, "websocket", date)
+    let ok: bool = http.push_header(mut tx, r, "Sec-WebSocket-Accept", accept)
+    http.push_header_lines(mut tx, r, extra_headers)
+    http.finish_headers(mut tx, move r)
+    ok
+}
+
+/// Appends the header line `name: value` to the response `r` is writing, and says whether it did: a
+/// name that is not a token, or a value with CR, LF or another control byte (a line of its own), is refused.
+pub fn http.push_header(mut tx: std.bytes.Bytes, r: http.ResponseWriter, name: str, value: str) -> bool {
+    let nb: [u8] = name
+    let vb: [u8] = value
+    let nlen: u64 = nb.len
+    let vlen: u64 = vb.len
+    if nlen == 0u64 || scan_nibble_not_32(nb, 0u64, nlen, TCHAR_LOW32, TCHAR_HIGH32, TCHAR_LOW, TCHAR_HIGH) < nlen { return false }
+    if scan_field_value_inner(vb, 0u64, vlen) < vlen { return false }
+    if nlen == 10u64 && is_hdr_connection(nb, 0u64)
+        && !connection_value_ok(vb, 0u64, vlen) { return false }
+    if (nlen == 14u64 || nlen == 17u64) && framing_header(name) && !response_length_ok(tx, r, name, value) { return false }
+    tx.reserve(nlen + vlen + 4u64)
+    tx.push_bytes(nb)
+    tx.push_bytes(b": ")
+    if vlen > 0u64 { tx.push_bytes(vb) }
+    tx.push_bytes(b"\r\n")
+    true
+}
+
+/// Appends `lines`, whole header lines each ending in CRLF (`"Server: blood\r\n"`), to the
+/// response `r` is writing. Refuses (drops whole) any input containing blank lines, bare CR/LF,
+/// NUL/control bytes, or invalid header token names.
+pub fn http.push_header_lines(mut tx: std.bytes.Bytes, r: http.ResponseWriter, lines: str) {
+    if !response_lines_ok(tx, r, lines) { return }
+    tx.push_str(lines)
+}
+
+/// Ends the header lines with a reserved 6-digit `Content-Length` slot and the blank line;
+/// what is appended to `tx` from here on is the body.
+pub fn http.begin_body(mut tx: std.bytes.Bytes, move r: http.ResponseWriter) -> http.ResponseBody {
+    begin_body_width(mut tx, move r, 6, 0)
+}
+
+/// [[begin_body]] when the body length is already known: reserve an exact-width
+/// `Content-Length` slot (`digits(body_len)`) and room for the head plus body upfront, so
+/// [[end_response]] fills the slot in place with no extra padding when `body_len` bytes are
+/// written (shifting the body right if more digits are needed, or right-aligning with OWS if fewer).
+pub fn http.begin_body_sized(mut tx: std.bytes.Bytes, move r: http.ResponseWriter, body_len: u64) -> http.ResponseBody {
+    begin_body_width(mut tx, move r, decimal_digits(body_len), body_len)
+}
+
+priv fn decimal_digits(v: u64) -> u64 {
+    loop (n: u64 = v, count: u64 = 1) {
+        if n >= 10 { continue(n / 10, count + 1) } else { break count }
+    }
+}
+
+priv fn begin_body_width(mut tx: std.bytes.Bytes, move r: http.ResponseWriter, width: u64, body_len: u64) -> http.ResponseBody {
+    let http.ResponseWriter { start, status, http10: _ } = move r
+    clear_framing(mut tx, start)
+    if !has_representation(status) {
+        if status == 205 { append_length(mut tx, 0) }
+        tx.push_str("\r\n")
+        return http.ResponseBody { slot: tx.len(), omit: true, width }
+    }
+    let slot: u64 = tx.len() + 16
+    let hdr_len: u64 = 20u64 + width
+    if body_len <= std.u64.MAX - hdr_len && tx.len() <= std.u64.MAX - hdr_len - body_len {
+        tx.reserve(hdr_len + body_len)
+    } else {
+        tx.reserve(hdr_len)
+    }
+    tx.push_str("Content-Length: ")
+    for _ in 0..width { tx.push_byte(32) }
+    tx.push_str("\r\n\r\n")
+    http.ResponseBody { slot, omit: false, width }
+}
+
+/// Ends the header lines with the blank line and no `Content-Length`: what follows is a stream
+/// whose length is not known when the head goes out (`text/event-stream`), and the connection
+/// writes it until it closes.
+pub fn http.finish_headers(mut tx: std.bytes.Bytes, move r: http.ResponseWriter) {
+    let http.ResponseWriter { .. } = move r
+    tx.push_str("\r\n")
+}
+
+/// Right-aligns the decimal length in the slot; the remaining leading spaces are HTTP OWS, and
+/// the body and CRLF stay put. A body longer than the slot moves right to make room for the
+/// extra digits, so a response of any length goes out whole.
+pub fn http.end_response(mut tx: std.bytes.Bytes, move r: http.ResponseBody) {
+    let http.ResponseBody { slot, omit, width } = move r
+    if omit { if slot <= tx.len() { tx.truncate(slot) }; return }
+    if slot + width + 4 > tx.len() { return }
+    let body_start: u64 = slot + width + 4
+    let body_len: u64 = tx.len() - body_start
+    let digits: u64 = decimal_digits(body_len)
+    let last: u64 = if digits > width {
+        let extra: u64 = digits - width
+        tx.resize(tx.len() + extra, 0u8)
+        tx.copy_within(body_start + extra, body_start, body_len)
+        let crlf: u64 = slot + digits
+        tx.set(crlf, 13)
+        tx.set(crlf + 1, 10)
+        tx.set(crlf + 2, 13)
+        tx.set(crlf + 3, 10)
+        crlf - 1
+    } else {
+        slot + width - 1
+    }
+    loop (k: u64 = last, v: u64 = body_len) {
+        tx.set(k, 48 + (v % 10).to_u8())
+        if v >= 10 {
+            continue(k - 1, v / 10)
+        } else {
+            break
+        }
+    }
+}
+
+/// Appends the header line `name: value` to `r`. Delegates to [[push_header]].
+@inline
+pub fn ResponseWriter.header(r: ResponseWriter, mut tx: std.bytes.Bytes, name: str, value: str) -> bool {
+    http.push_header(mut tx, r, name, value)
+}
+
+/// Appends validated CRLF-terminated header `lines` to `r`. Delegates to [[push_header_lines]].
+@inline
+pub fn ResponseWriter.header_lines(r: ResponseWriter, mut tx: std.bytes.Bytes, lines: str) {
+    http.push_header_lines(mut tx, r, lines)
+}
+
+/// Ends `r`'s header block with a reserved `Content-Length` slot. Delegates to [[begin_body]].
+@inline
+pub fn ResponseWriter.begin_body(move r: ResponseWriter, mut tx: std.bytes.Bytes) -> ResponseBody {
+    http.begin_body(mut tx, move r)
+}
+
+/// Ends `r`'s header block with an exact-width `Content-Length` slot for `body_len`. Delegates to
+/// [[begin_body_sized]].
+@inline
+pub fn ResponseWriter.begin_body_sized(move r: ResponseWriter, mut tx: std.bytes.Bytes, body_len: u64) -> ResponseBody {
+    http.begin_body_sized(mut tx, move r, body_len)
+}
+
+/// Ends `r`'s header block with the blank line and no `Content-Length`. Delegates to
+/// [[finish_headers]].
+@inline
+pub fn ResponseWriter.finish_headers(move r: ResponseWriter, mut tx: std.bytes.Bytes) {
+    http.finish_headers(mut tx, move r)
+}
+
+/// Transitions `r` into a chunked (or HTTP/1.0 close-delimited) body. Delegates to [[begin_chunks]].
+@inline
+pub fn ResponseWriter.begin_chunks(move r: ResponseWriter, mut tx: std.bytes.Bytes) -> ChunkWriter {
+    http.begin_chunks(mut tx, move r)
+}
+
+/// Transitions `r` into a Server-Sent Events stream, replacing any conflicting framing or SSE
+/// control headers. Delegates to [[SseWriter.from_response]].
+@inline
+pub fn ResponseWriter.sse(move r: ResponseWriter, mut tx: std.bytes.Bytes) -> SseWriter {
+    SseWriter.from_response(mut tx, move r)
+}
+
+/// Streams a chunked (or HTTP/1.0 close-delimited) body for `r` into `tx`. Companion to
+/// [[with_chunks]]: writes the terminating chunk on normal return and aborts without a terminator
+/// on failure.
+@inline
+pub fn ResponseWriter.chunked(
+    move r: ResponseWriter,
+    mut tx: std.bytes.Bytes,
+    body: |ChunkWriter, mut std.bytes.Bytes| -> () fails E,
+) fails E {
+    let w: ChunkWriter = http.begin_chunks(mut tx, move r)
+    errdefer ChunkWriter.abort(move w)
+    body(w, mut tx)?
+    let _ = http.finish_chunks(mut tx, move w, "")
+}
+
+@inline
+priv fn append_json<T: std.Json>(mut tx: std.bytes.Bytes, value: T) {
+    let raw: std.bytes.Bytes = std.mem.replace<std.bytes.Bytes>(mut tx, std.bytes.Bytes.new())
+    let w: std.json.Writer = std.json.Writer.from_bytes(move raw)
+    w.value<T>(value)
+    tx = w.finish_bytes()
+}
+
+/// Writes `value` as `application/json` directly into `tx` via [[std.json.Writer.from_bytes]] (no
+/// intermediate `str` allocation), paired with [[begin_body]] / [[end_response]]'s reserved
+/// 6-digit `Content-Length` slot (right-aligned with RFC 9110 OWS; expands automatically when the
+/// encoded body exceeds 6 digits).
+///
+/// For statuses with a representation, replaces any prior `Content-Type` header on `r` and clears
+/// prior framing headers while leaving earlier bytes in `tx` untouched. Bodyless statuses (`1xx`,
+/// `204`, `205`, `304`) skip JSON encoding and emit no body (`205` emits `Content-Length: 0`).
+pub fn ResponseWriter.write_json<T: std.Json>(move r: ResponseWriter, mut tx: std.bytes.Bytes, value: T) {
+    let has_body: bool = has_representation(r.status)
+    if has_body {
+        drop_headers_ci(mut tx, r.start, "content-type")
+        tx.push_str("Content-Type: application/json\r\n")
+    }
+    let body: ResponseBody = r.begin_body(mut tx)
+    if has_body { append_json<T>(mut tx, value) }
+    body.finish(mut tx)
+}
+
+/// Finalizes `r`, filling in its reserved `Content-Length` slot. Delegates to [[end_response]].
+@inline
+pub fn ResponseBody.finish(move r: ResponseBody, mut tx: std.bytes.Bytes) {
+    http.end_response(mut tx, move r)
+}
+
+/// An immutable representation for cacheable handlers. Preformat status, fields
+/// and length once. The per-worker serialized head is reused only for the exact
+/// same Date and persistence. HEAD never copies the body.
+pub struct PreparedReply {
+    priv fields: std.bytes.Bytes,
+    priv fixed_len: u64,
+    priv body: std.bytes.Bytes,
+}
+
+pub fn PreparedReply.new(status: u16, content_type: str, move body: std.bytes.Bytes) -> PreparedReply {
+    let code = valid_status(status)
+    let fields = std.bytes.Bytes.with_capacity(192)
+    tx_put_status_line(mut fields, code)
+    fields.push_str("Server: blood\r\n")
+    append_media_type(mut fields, content_type)
+    if !has_representation(code) { body.clear() }
+    if !no_length(code) { append_length(mut fields, body.len()) }
+    let fixed_len = fields.len()
+    PreparedReply { fields, fixed_len, body }
+}
+
+pub fn PreparedReply.write(mut r: PreparedReply, mut tx: std.bytes.Bytes, date: [u8], close: bool, mode: BodyMode) {
+    let size: u64 = if mode is .Full { r.body.len() } else { 0 }
+    let line: str = if close { "Connection: close\r\n\r\n" } else { "Connection: keep-alive\r\n\r\n" }
+    let limit = r.fixed_len + date.len()
+    if r.fields.len() != limit + line.len()
+        || !std.bytes.eq(r.fields.view_range(r.fixed_len, limit), date)
+        || !std.bytes.eq(r.fields.view_range(limit, r.fields.len()), line) {
+        r.fields.truncate(r.fixed_len)
+        append_date(mut r.fields, date)
+        r.fields.push_str(line)
+    }
+    tx.reserve(r.fields.len() + size)
+    tx.push_bytes(r.fields.view_of())
+    if size > 0 { tx.push_bytes(r.body.view_of()) }
+}
+
+impl Handler for PreparedReply {
+    fn check_head(mut h: Self, head: RequestHead, rx: [u8], date: [u8], mut tx: std.bytes.Bytes) -> bool { true }
+    fn handle(mut h: Self, req: WireRequest, rx: [u8], date: [u8], close: bool, mut tx: std.bytes.Bytes) {
+        h.write(mut tx, date, close, if req.head.method is .Head { BodyMode.HeadOnly } else { BodyMode.Full })
+    }
+}
+
+priv fn no_length(code: u16) -> bool { code < 200 || code == 204 || code == 304 }
+priv fn has_representation(code: u16) -> bool { !no_length(code) && code != 205 }
+
+priv fn append_media_type(mut tx: std.bytes.Bytes, kind: str) {
+    tx.push_str("Content-Type: ")
+    if kind.len() > 0 && field_value_end(kind, 0, kind.len()) == kind.len() { tx.push_str(kind) }
+    else { tx.push_str("application/octet-stream") }
+    tx.push_str("\r\n")
+}
+
+priv fn append_length(mut tx: std.bytes.Bytes, len: u64) {
+    tx.push_str("Content-Length: ")
+    tx.push_u64(len)
+    tx.push_str("\r\n")
+}
+
+@inline
+priv fn valid_date_line(date: [u8]) -> bool {
+    let n: u64 = date.len
+    if n < 7u64 || date[4] != ':' || date[n - 2u64] != 13 || date[n - 1u64] != 10 { return false }
+    if (std.bytes.load_u32_le(date, 0u64) | 0x2020_2020u32) != 0x6574_6164u32 { return false }
+    http.field_value_end(date, 5u64, n - 2u64) == n - 2u64
+}
+
+@inline
+priv fn append_date(mut tx: std.bytes.Bytes, date: [u8]) {
+    if valid_date_line(date) { tx.push_bytes(date) }
+}
+
+/// Finishes a known-length `Response` whose caller has already clamped `status`, written `date`,
+/// filtered and validated user headers (no framing or hop-by-hop fields), written `Content-Type`,
+/// and reserved `tx`. Emits an exact-width `Content-Length` (matching `begin_body_sized` +
+/// `end_response`, [[PreparedReply]], and [[write_bytes_response]]) without `response_framing`
+/// re-walk, `decimal_digits`, or backpatching, using `declared_len` for `Content-Length` when
+/// `send_body` is `false` (for example header-only `Body.SizedEmpty(n)` on `HEAD`). When
+/// `send_body` is `true`, callers must reject a non-zero `Body.SizedEmpty(n)` before writing any
+/// header bytes; as defense-in-depth, `send_body == true` always frames with `body.len()` so
+/// `Content-Length` can never exceed the emitted bytes.
+@inline
+priv fn finish_known_response_len(
+    mut tx: std.bytes.Bytes,
+    status: u16,
+    close: bool,
+    body: [u8],
+    declared_len: u64,
+    send_body: bool,
+) {
+    if close { tx.push_str("Connection: close\r\n") }
+    if !has_representation(status) {
+        if !no_length(status) { append_length(mut tx, 0) }
+        tx.push_str("\r\n")
+        return
+    }
+    let wire_len: u64 = if send_body { body.len() } else { declared_len }
+    tx.push_str("Content-Length: ")
+    tx.push_u64(wire_len)
+    tx.push_str("\r\n\r\n")
+    if send_body && body.len() > 0 { tx.push_bytes(body) }
+}
+
+/// Appends a clean `500 Internal Server Error` carrying `date` (when valid),
+/// `Content-Type: text/plain; charset=utf-8`, `Connection: close` (when `close`), and
+/// `Content-Length: 0`. Used to fail closed before writing a response head when a non-zero
+/// `Body.SizedEmpty(n)` is serialized for a full response body.
+priv fn write_internal_error_empty(mut tx: std.bytes.Bytes, date: [u8], close: bool) {
+    let has_date: bool = valid_date_line(date)
+    let date_len: u64 = if has_date { date.len } else { 0u64 }
+    tx.reserve(128u64 + date_len)
+    tx_put_status_line_valid(mut tx, 500u16)
+    if has_date { tx.push_bytes(date) }
+    tx.push_str("Content-Type: text/plain; charset=utf-8\r\n")
+    if close { tx.push_str("Connection: close\r\n") }
+    tx.push_str("Content-Length: 0\r\n\r\n")
+}
+
+/// Appends a complete HTTP/1.1 `application/json` response directly into `tx` via
+/// [[std.json.Writer.from_bytes]] (no intermediate `str` allocation), framed with [[begin_body]] /
+/// [[end_response]]'s reserved 6-digit `Content-Length` slot (right-aligned with RFC 9110 OWS;
+/// expands automatically when the encoded body exceeds 6 digits).
+///
+/// Clamps `status` outside `100..=599` to `500`, emits `date` only when valid, filters `headers`
+/// line-by-line (dropping malformed, bare-CR/LF, `Content-Type`, `Connection`, `Trailer`,
+/// `Upgrade`, and framing lines individually via `write_header_lines`), emits `Connection: close`
+/// only when `close && status >= 200` (never on interim `1xx`), skips encoding on `1xx`, `204`,
+/// `205` (`Content-Length: 0`), and `304`, and under `BodyMode.HeadOnly` keeps the exact encoded
+/// `Content-Length` while dropping the body (preserving any earlier bytes in `tx`).
+pub fn write_json_response<T: std.Json>(
+    mut tx: std.bytes.Bytes,
+    status: u16,
+    headers: str,
+    value: T,
+    date: [u8],
+    close: bool,
+    mode: BodyMode,
+) {
+    let code: u16 = valid_status(status)
+    tx.reserve(160u64 + date.len + headers.len)
+    let r: ResponseWriter = http.begin_response(mut tx, code, date)
+    if headers.len > 0 { write_header_lines(mut tx, headers) }
+    tx.push_str("Content-Type: application/json\r\n")
+    if close && code >= 200u16 { tx.push_str("Connection: close\r\n") }
+    let body: ResponseBody = r.begin_body(mut tx)
+    if !has_representation(code) {
+        body.finish(mut tx)
+        return
+    }
+    let body_start: u64 = tx.len()
+    append_json<T>(mut tx, value)
+    let body_len: u64 = tx.len() - body_start
+    body.finish(mut tx)
+    if mode is BodyMode.HeadOnly {
+        tx.truncate(tx.len() - body_len)
+    }
+}
+
+/// One streaming body. On HTTP/1.1 it is chunked (`enabled`); on an HTTP/1.0 peer it is
+/// close-delimited (`raw`), writing payload bytes without any chunk framing. A zero-length
+/// write is a no-op; only `finish_chunks` writes the terminating chunk.
+pub linear struct ChunkWriter { priv enabled: bool, priv raw: bool }
+
+priv fn drop_headers_ci(mut tx: std.bytes.Bytes, start: u64, name: str) {
+    let changed: bool = true
+    while changed {
+        changed = false
+        let raw: [u8] = tx.view_of()
+        let pos: u64 = start
+        while pos < raw.len() {
+            let end: u64 = line_end_of(raw, pos, raw.len())
+            if end >= raw.len() || end == pos { break }
+            let colon: u64 = std.bytes.find_byte(raw, pos, end, 58)
+            if colon < end && std.bytes.eq_ignore_ascii_case(raw, pos, colon, name) {
+                let hi: u64 = end + 2
+                let tail: u64 = tx.len() - hi
+                tx.copy_within(pos, hi, tail)
+                tx.truncate(pos + tail)
+                changed = true
+                break
+            }
+            pos = end + 2
+        }
+    }
+}
+
+priv fn drop_connection_headers(mut tx: std.bytes.Bytes, start: u64) {
+    drop_headers_ci(mut tx, start, "connection")
+}
+
+priv fn begin_chunks_at(mut tx: std.bytes.Bytes, start: u64, status: u16, http10: bool) -> ChunkWriter {
+    clear_framing(mut tx, start)
+    if !has_representation(status) {
+        if status == 205 { append_length(mut tx, 0) }
+        if http10 {
+            drop_connection_headers(mut tx, start)
+            tx.push_str("Connection: close\r\n")
+        }
+        tx.push_str("\r\n")
+        return ChunkWriter { enabled: false, raw: false }
+    }
+    if http10 {
+        drop_connection_headers(mut tx, start)
+        tx.push_str("Connection: close\r\n")
+        tx.push_str("\r\n")
+        return ChunkWriter { enabled: false, raw: true }
+    }
+    tx.push_str("Transfer-Encoding: chunked\r\n\r\n")
+    ChunkWriter { enabled: true, raw: false }
+}
+
+pub fn begin_chunks(mut tx: std.bytes.Bytes, move response: ResponseWriter) -> ChunkWriter {
+    let ResponseWriter { start, status, http10 } = move response
+    begin_chunks_at(mut tx, start, status, http10)
+}
+
+pub fn begin_chunked_request(mut tx: std.bytes.Bytes, method: Method, url: Url, headers: str, keep_alive: bool) -> ChunkWriter fails { BadUrl } {
+    let head = request_wire_head(method, url, "*/*", headers, .Chunked, keep_alive, 0u64)?
+    tx.push_str(head)
+    ChunkWriter { enabled: true, raw: false }
+}
+
+pub fn write_chunk(mut tx: std.bytes.Bytes, w: ChunkWriter, bytes: [u8]) {
+    if bytes.len() == 0 { return }
+    if w.raw {
+        tx.push_bytes(bytes)
+        return
+    }
+    if !w.enabled { return }
+    tx.reserve(bytes.len() + 20)
+    tx.push_hex(bytes.len(), 0, .Lower)
+    tx.push_str("\r\n")
+    tx.push_bytes(bytes)
+    tx.push_str("\r\n")
+}
+
+/// `trailers` is empty or whole, CRLF-terminated lines. Invalid trailers are
+/// rejected as a unit; the stream still receives its required terminator.
+pub fn finish_chunks(mut tx: std.bytes.Bytes, move w: ChunkWriter, trailers: str) -> bool {
+    let ChunkWriter { enabled, raw } = move w
+    if raw { return trailers.len() == 0 }
+    if !enabled { return trailers.len() == 0 }
+    let valid = valid_trailers(trailers)
+    tx.push_str("0\r\n")
+    if valid { tx.push_str(trailers) }
+    tx.push_str("\r\n")
+    valid
+}
+
+/// Consumes `w` without writing a terminating `0\r\n\r\n` chunk (for `HEAD` responses or aborted
+/// streams where the caller closes the connection to signal truncation per RFC 9112 §7.1).
+priv fn abort_chunks(move w: ChunkWriter) {
+    let ChunkWriter { enabled: _, raw: _ } = move w
+}
+
+/// Writes `bytes` as one chunk (or raw bytes on HTTP/1.0). Delegates to [[write_chunk]].
+@inline
+pub fn ChunkWriter.write(w: ChunkWriter, mut tx: std.bytes.Bytes, bytes: [u8]) {
+    write_chunk(mut tx, w, bytes)
+}
+
+/// Writes UTF-8 `text` as one chunk (or raw bytes on HTTP/1.0). Delegates to [[write_chunk]].
+@inline
+pub fn ChunkWriter.write_str(w: ChunkWriter, mut tx: std.bytes.Bytes, text: str) {
+    write_chunk(mut tx, w, text)
+}
+
+/// Finishes `w`, emitting the terminating chunk and optional validated CRLF `trailers`. Delegates
+/// to [[finish_chunks]].
+@inline
+pub fn ChunkWriter.finish(move w: ChunkWriter, mut tx: std.bytes.Bytes, trailers: str) -> bool {
+    finish_chunks(mut tx, move w, trailers)
+}
+
+/// Consumes `w` without emitting the `0\r\n\r\n` terminating chunk so a peer detects truncation
+/// cleanly when a producer fails mid-stream.
+@inline
+pub fn ChunkWriter.abort(move w: ChunkWriter) {
+    let ChunkWriter { .. } = move w
+}
+
+/// Streams a chunked (or HTTP/1.0 close-delimited) body for `response` into `tx`.
+///
+/// Writes the terminating `0\r\n\r\n` chunk with no trailers when `body` completes normally. When
+/// `body` fails with `E`, consumes the [[ChunkWriter]] via [[ChunkWriter.abort]] without writing a
+/// terminator so peers detect truncation instead of treating a partial body as complete.
+@inline
+pub fn with_chunks(
+    mut tx: std.bytes.Bytes,
+    move response: ResponseWriter,
+    body: |ChunkWriter, mut std.bytes.Bytes| -> () fails E,
+) fails E {
+    let w: ChunkWriter = http.begin_chunks(mut tx, move response)
+    errdefer ChunkWriter.abort(move w)
+    body(w, mut tx)?
+    let _ = http.finish_chunks(mut tx, move w, "")
+}
+
+priv fn valid_trailers(lines: str) -> bool {
+    if lines.len() > CHUNK_TRAILER_MAX { return false }
+    let at: u64 = 0
+    while at < lines.len() {
+        let end = line_end_of(lines, at, lines.len)
+        if end == lines.len() || !header_line_ok(lines[at..end + 2]) { return false }
+        let colon = colon_in(lines, at, end)
+        let raw: [u8] = lines[at..colon]
+        if is_forbidden_trailer(raw) { return false }
+        at = end + 2
+    }
+    true
+}

@@ -1,0 +1,133 @@
+namespace server
+
+// Only the launcher confirms additional folders for execution. Project rows
+// in settings and trust records can remove a folder here, never add one.
+priv fn timer_pins(config:Access) -> Option<Vec<Profile>> needs { std.sys.Env,std.sys.Fs,std.os.Libc } {
+    let pins:Vec<Profile> = []
+    let raw = std.sys.Env.var("OPENCHAMBER_LOCAL_TIMER_DIRECTORIES") ?? ""
+    if raw.is_empty() { return .Some(pins) }
+    let paths = std.json.decode<Vec<str>>(raw) ?? return .None
+    if paths.len() > 32 { return .None }
+    for path in paths {
+        let pin = fork_root(path)
+        if pin.path.is_empty() || path == config.root || profile_now(config,path) != config.profile { return .None }
+        for prior in pins { if prior.path == pin.path { return .None } }
+        pins.push(move pin)
+    }
+    .Some(move pins)
+}
+
+// The scoped copy keeps the profile, writer and OpenCode child. Confirmation
+// to run in a folder does not include the launcher's right to edit its files.
+priv fn timer_scope(config:Access,pin:Profile) -> Access {
+    let scoped = config.clone()
+    scoped.queue_root = config.root.clone()
+    scoped.root = pin.path.clone()
+    scoped.automation_root = pin.clone()
+    scoped.session_work_root = Profile {}
+    scoped.timer_roots = []
+    scoped.git_writes = false
+    scoped.git_origin = .None
+    scoped.git_peer = .None
+    scoped
+}
+
+priv fn timer_scopes(config:Access) -> Vec<Access> needs { std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    let scopes:Vec<Access> = []
+    if timer_project(config).is_some() { scopes.push(config.clone()) }
+    for pin in config.timer_roots {
+        let scoped = timer_scope(config,pin)
+        if timer_project(scoped).is_some() { scopes.push(move scoped) }
+    }
+    scopes
+}
+
+priv fn timer_select(config:Access,id:str) -> Option<Access> needs { std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    if id.is_empty() { return .None }
+    if id == ocknowledge.project_id(config.root) {
+        if timer_project(config).is_none() { return .None }
+        return .Some(config.clone())
+    }
+    for pin in config.timer_roots {
+        if id != ocknowledge.project_id(pin.path) { continue }
+        let scoped = timer_scope(config,pin)
+        if timer_project(scoped).is_none() { return .None }
+        return .Some(move scoped)
+    }
+    .None
+}
+
+priv fn timer_directory(config:Access,path:str) -> bool {
+    for pin in config.timer_roots { if pin.path == path { return true } }
+    false
+}
+
+// HTTP routes name the project in the path. Control takes one selector and
+// falls back to the launch folder, its only calling directory.
+priv fn timer_target(config:Access,req:http.Request,input:std.json.Value) -> Option<Access>
+    needs { std.sys.Fs,std.os.Libc,occapabilities.Idna } {
+    if req.route_id != 182 { return timer_select(config,req.param(0) ?? return .None) }
+    let id = field_text(input,"projectId").trim()
+    if !id.is_empty() { return timer_select(config,id) }
+    let dir = field_text(input,"directory").trim()
+    timer_select(config,ocknowledge.project_id(if dir.is_empty() { config.root.clone() } else { dir.clone() }))
+}
+
+priv fn timer_busy(q:QueueOwner,project:str,task:str = "") -> bool {
+    for id in q.runs.keys_view() {
+        let .Some(run) = q.runs.lookup(id) else { continue }
+        if run.key.project == project && (task.is_empty() || run.key.id == task) { return true }
+    }
+    false
+}
+
+priv fn timer_stray(q:QueueOwner,project:str,claims:std.json.Value) -> bool {
+    for id in q.runs.keys_view() {
+        let .Some(run) = q.runs.lookup(id) else { continue }
+        if run.key.project == project && claims.get_view(run.key.id).is_none() { return true }
+    }
+    false
+}
+
+// A project that cannot be read is left out, as on web. Unknown activity
+// fails the whole status, because it would otherwise read as idle.
+priv fn timer_summary(req:http.Request,meta:http.RequestMeta,config:Access,
+    pages:std.sync.Shared<std.sync.Mutex<Pages>>,queue:std.sync.Shared<std.sync.Mutex<QueueOwner>>) -> http.Response
+    needs { std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna,http.Client } {
+    let counts = req.route_id == 408
+    let failure = problem(403,"Local project access required")
+    let read:u64 = 0
+    let enabled:u64 = 0
+    let running:u64 = 0
+    let totals = std.json.object()
+    for scoped in timer_scopes(config) {
+        let project = ocknowledge.project_id(scoped.root)
+        let reply = timer_scoped(req,meta,scoped,project,pages,queue,if counts { "" } else { "schedule.status" },.Null)
+        if reply.status != 200 {
+            if reply.status == 503 && !counts && field_text(timer_body(reply),"error") == "Scheduler activity unavailable" { return reply }
+            failure = move reply
+            continue
+        }
+        let doc = timer_body(reply)
+        if counts {
+            let total = queue_value(queue_value(doc,"counts"),project).as_u64() ?? continue
+            totals.push(project,.from_u64(total))
+        } else {
+            let active = queue_value(doc,"enabledScheduledTasksCount").as_u64() ?? return problem(503,"Schedule unavailable")
+            enabled += active
+            running += queue_value(doc,"runningScheduledTasksCount").as_u64() ?? return problem(503,"Schedule unavailable")
+        }
+        read += 1
+    }
+    if read == 0 { return failure }
+    if counts { return json(200,"{\"counts\":${totals.finish().encode()}}") }
+    json(200,"{\"hasEnabledScheduledTasks\":${enabled > 0},\"hasRunningScheduledTasks\":${running > 0},\"enabledScheduledTasksCount\":$enabled,\"runningScheduledTasksCount\":$running,\"queuedScheduledTasksCount\":0}")
+}
+
+priv fn timer_body(reply:http.Response) -> std.json.Value {
+    match reply.body {
+        .Text(raw) => std.json.Value.parse(raw) ?? .Null,
+        .Bytes(raw) => std.json.Value.parse_bytes(raw) ?? .Null,
+        _ => .Null,
+    }
+}

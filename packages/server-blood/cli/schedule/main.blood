@@ -1,0 +1,46 @@
+namespace driver
+
+priv fn get(v: std.json.Value, k: str) -> std.json.Value { v.get(k) ?? .Null }
+priv fn text(v: std.json.Value, k: str) -> str { get(v,k).as_str() ?? "" }
+
+priv fn apply(v: std.json.Value) -> str {
+    let owner = text(v,"owner")
+    let id = text(v,"project")
+    let directory = text(v,"directory")
+    let project = ocschedule.Project { owner: owner.clone(), id: id.clone(), directory: directory.clone(), config: get(v,"config") }
+    let access = ocdispatch.Scope { caller: .Cli, project: id.clone(), directory: directory.clone(),
+        allowed: get(v,"allowed") == .Bool(true), now: get(v,"now").as_u64() ?? 0 }
+    let scope = ocschedule.Scope { owner: owner.clone(), access, hub: "" }
+    let summary = ocschedule.summary(owner,[project.clone()],false,0,0)
+    let targets: Vec<ocschedule.Target> = []
+    let target = text(v,"target")
+    if !target.is_empty() {
+        targets.push(ocschedule.Target { id: target, project: id.clone(), directory: directory.clone(), archived: false })
+    }
+    let context = ocschedule.Context { loops: [], targets, directories: [directory], timezone: "UTC", fresh_id: text(v,"fresh"),
+        scheduler: std.json.Value.parse(summary.json) ?? .Null, run_id: text(v,"run") }
+    let input = get(v,"input")
+    let task = text(v,"id")
+    let step = if text(v,"op") == "settle" {
+        project.settle(scope,ocqueue.Task { project: id, id: task },text(v,"run"),get(v,"due").as_u64(),
+            ocdispatch.Reply { status: 200, json: input.encode() })
+    } else { project.apply(scope,context,text(v,"op"),task,input) }
+    let effect = match step.effect {
+        .None => "null",
+        .Cancel(key) => "{\"cancel\":${std.json.encode(key.id)}}",
+        .Run { key, directory: root, payload, due, .. } =>
+            "{\"id\":${std.json.encode(key.id)},\"directory\":${std.json.encode(root)},\"payload\":$payload,\"due\":${std.json.encode(due)}}",
+        .Write { .. } => return "null",
+    }
+    "[${step.reply.status},${step.reply.json},${project.config.encode()},$effect,${std.json.encode(step.events)}]"
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let b = std.bytes.Bytes.new()
+        while (std.sys.Stdio.read_in(mut b) ?? 0) > 0 {}
+        let v = std.json.Value.parse_bytes(b.view_of()) ?? { return 1 }
+        std.sys.Stdio.write_out(std.bytes.of_str(apply(v))) ?? { return 2 }
+        0
+    }
+}

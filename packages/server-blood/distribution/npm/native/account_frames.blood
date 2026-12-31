@@ -1,0 +1,12 @@
+namespace core
+
+// Decide when the JS binding must drain the caller's frame references.
+pub fn account_flush(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let size = core.napi.js_f64(c.env, c.arg(0))?
+    let count = core.napi.js_f64(c.env, c.arg(1))?
+    let cost = core.napi.js_f64(c.env, c.arg(2))?
+    let immediate = core.napi.js_truthy(c.env, c.arg(3))?
+    if count > 0.0 && 1.0 + size + cost > 65536.0 { return c.string("split")? }
+    if size + cost >= 24576.0 || count >= 31.0 { return c.string("now")? }
+    c.string(if immediate { "defer" } else { "timer" })?
+}

@@ -1,0 +1,4 @@
+pr.arm pr_arm call
+pr.observe pr_observe call
+pr.clean pr_clean call
+pr.wake pr_wake call

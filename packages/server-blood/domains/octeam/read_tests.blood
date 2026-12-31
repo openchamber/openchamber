@@ -1,0 +1,46 @@
+namespace octeam
+
+priv fn stored_queue() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("queue-read")?
+    defer temp.close_quiet()
+    let db = ocorchestrator.open(temp.join("private")?)?
+    defer db.close()
+    let scope = Scope { authorized:true, caller:"user", session:"lead", found:true, lead:true, cancelled:false }
+    let input = value(r#"{"sessionId":"lead","poolId":"pool_old","selectedKey":"pack"}"#)
+    let raw = r#"{"version":1,"poolId":"pool_old","owner":"lead","directory":"/p","state":"running","goal":"Release the installer","revision":6,
+        "knowledge":[],"outbox":[],"approvedModels":["fixture/local"],"roles":[{"name":"execute","model":"fixture/local"}],"limit":8,
+        "requests":[{"outcome":"Release","authority":"Ship","batch":1}],"messageRevision":8,"tasks":[
+        {"key":"coordinator","brief":"Coordinate","state":"queued"},
+        {"key":"review","brief":"Review changes","state":"blocked","question":"Which platform?"},
+        {"key":"pack","title":"pack","brief":"Pack the installer","state":"queued","authority":"Local only","dependsOn":["review"],"resources":["build"]}]}"#
+    db.run("INSERT INTO pools VALUES('pool_old','lead',1,?,'{}')",[.Text(raw)])?
+    db.run("INSERT INTO pool_schedule(id,revision,plan,queue) VALUES('pool_old',6,'{\"version\":2}','[]')",[])?
+    db.run("INSERT INTO pools VALUES('pool_broken','lead',1,'{','{}')",[])?
+    let holder = r#"{"version":1,"poolId":"pool_other","owner":"other","directory":"/p","state":"running","goal":"Private plan","revision":1,
+        "knowledge":[],"outbox":[],"approvedModels":["fixture/local"],"roles":[],"limit":8,"tasks":[
+        {"key":"secret","brief":"Private build","state":"running","phases":[{"name":"test","brief":"Test","resources":["build"]}],
+         "attempt":{"profile":{"model":"fixture/local"},"prompt":"Run","fence":"claim"}}]}"#
+    db.run("INSERT INTO pools VALUES('pool_other','other',1,?,'{}')",[.Text(holder)])?
+    let page = value(details(db,scope,input)?.json)
+    assert(text(page,"poolId") == "pool_old" && field(page,"messageRevision").as_u64() == .Some(8))
+    assert(field(page,"tasks").len() == 2 && !has(page,"result"))
+    let pack = field(page,"tasks").at(1) ?? .Null
+    assert(text(pack,"role") == "execute" && text(pack,"title") == "Pack the installer")
+    assert(text(field(page,"details"),"authority") == "Local only" && !has(pack,"authority"))
+    let reasons = field(pack,"reasons")
+    assert(text(reasons.at(0) ?? .Null,"code") == "waits" && text(reasons.at(1) ?? .Null,"code") == "lockHeld")
+    assert(!page.encode().contains("Private"))
+    db.run("UPDATE pools SET owner='lead',body=json_set(body,'$.owner','lead') WHERE id='pool_other'",[])?
+    assert(details(db,scope,input)?.json.contains("Private build"))
+    db.run("UPDATE pools SET body=json_set(json_remove(body,'$.requests','$.tasks[0]'),'$.state','stopped') WHERE id='pool_old'",[])?
+    let legacy = value(details(db,scope,input)?.json)
+    assert(text(field(legacy,"result"),"source") == "records")
+    assert(field(legacy,"revision").as_u64() == .Some(6) && !has(field(legacy,"details"),"history"))
+}
+
+test "queue reads ignore obsolete indexes and guard reservation identities across owners" {
+    provide { std.sys.Host, ocorchestrator.Native } {
+        let result: Option<()> = try stored_queue()
+        assert(result.is_some())
+    }
+}

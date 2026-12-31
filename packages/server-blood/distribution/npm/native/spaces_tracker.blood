@@ -1,0 +1,102 @@
+namespace core
+
+priv fn tracker_invalid(c: Call, reason: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.call(c.arg(2), c.undefined(), [c.string(reason)?])?
+}
+
+pub fn tracker_compile(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let template = c.arg(0)
+    if core.napi.js_type(c.env, template)? != .Text || !remote_test(c, template, "^/")? || spaces_num(c, template, "length")? > 256.0 {
+        return tracker_invalid(c, "link template must be a path")?
+    }
+    if !core.napi.js_truthy(c.env, c.arg(1))? {
+        let kind = c.text(c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [c.arg(3)])?)?
+        return tracker_invalid(c, "unknown identifier shape: $kind")?
+    }
+    let group = c.text(c.arg(1))?
+    let at = core.napi.js_f64(c.env, c.method(template, "indexOf", [c.string("?")?])?)?
+    let path = if at < 0.0 { template } else { wf_slice(c, template, 0.0, at)? }
+    let root = core.napi.js_is(c.env, path, "/")?
+    let pieces = c.method(path, "split", [c.string("/")?])?
+    let ids: u64 = 0
+    let many: u64 = 0
+    let source = "^"
+    if !root {
+        for i in 1..core.napi.js_len(c.env, pieces)?.to_u64() {
+            let part = core.napi.js_at(c.env, pieces, i.to_u32())?
+            let text = c.text(part)?
+            if text == "{id}" {
+                ids += 1
+                source.push("/($group)")
+            } else if text == "{segment}" {
+                source.push("/[^/]{1,256}")
+            } else if text == "{segments+}" {
+                many += 1
+                source.push("/[^/]{1,256}(?:/[^/]{1,256}){0,19}")
+            } else {
+                if text == "." || text == ".." || !remote_test(c, part, "^[A-Za-z0-9._~-]+$")? {
+                    return c.call(c.arg(2), c.undefined(), [c.method(c.string("link template has an invalid segment: ")?, "concat", [part])?])?
+                }
+                source.push("/")
+                source.push(c.text(c.method(part, "replaceAll", [c.string(".")?, c.string(r"\.")?])?)?)
+            }
+        }
+    }
+    if many > 1 { return tracker_invalid(c, "link template uses {segments+} more than once")? }
+    let result = c.object()?
+    source.push("(?:/|$)")
+    c.set(result, "path", c.string(if root { "^/$" } else { source })?)?
+    if at < 0.0 {
+        if ids != 1 { return tracker_invalid(c, "link template names {id} once")? }
+    } else {
+        let value = c.method(template, "slice", [c.number(at+1.0)?])?
+        let hit = c.method(wf_pattern(c, r"^([A-Za-z0-9_.-]{1,64})=\{id\}$")?, "exec", [value])?
+        if ids != 0 || !core.napi.js_truthy(c.env, hit)? {
+            return tracker_invalid(c, "a query template is \"?name={id}\" with no {id} in the path")?
+        }
+        let query = c.object()?
+        c.set(query, "name", core.napi.js_at(c.env, hit, 1)?)?
+        c.set(result, "query", query)?
+    }
+    result
+}
+
+pub fn tracker_match(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, c.arg(0))? != .Text { return c.null() }
+    let url = c.method(core.napi.js_global(c.env, "URL")?, "parse", [c.method(c.arg(0), "trim", [])?])?
+    if !core.napi.js_truthy(c.env, url)? || !remote_test(c, c.get(url, "protocol")?, "^https?:$")? { return c.null() }
+    let host = forge_replace(c, c.get(url, "hostname")?, r"^www\.", "")?
+    let patterns = c.arg(1)
+    for i in 0..core.napi.js_len(c.env, patterns)?.to_u64() {
+        let pattern = core.napi.js_at(c.env, patterns, i.to_u32())?
+        if !core.napi.js_same(c.env, host, c.get(pattern, "host")?)? { continue }
+        let hit = c.method(c.get(pattern, "path")?, "exec", [c.get(url, "pathname")?])?
+        if !core.napi.js_truthy(c.env, hit)? { continue }
+        let query = c.get(pattern, "query")?
+        let key = core.napi.js_at(c.env, hit, 1)?
+        if core.napi.js_type(c.env, query)? != .Null {
+            key = c.method(c.get(url, "searchParams")?, "get", [query])?
+            if !core.napi.js_truthy(c.env, key)? || !core.napi.js_is_true(c.env, c.method(c.arg(2), "test", [key])?)? { continue }
+        }
+        if core.napi.js_truthy(c.env, key)? { return c.method(key, "toUpperCase", [])? }
+    }
+    c.null()
+}
+
+pub fn tracker_capabilities(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let caps = c.arg(0)
+    let out = c.object()?
+    let filters = c.object()?
+    for field in ["people", "priority", "saved"] {
+        c.set(filters, field, c.boolean(core.napi.js_is_true(c.env, spaces_optional(c, c.get(caps, "filters")?, field)?)?))?
+    }
+    for field in ["multipleAccounts", "stateUpdate", "children", "labels", "priority", "fields", "filters", "projectMapping", "sessionComments", "comments"] {
+        if field == "filters" {
+            c.set(out, field, c.method(core.napi.js_global(c.env, "Object")?, "freeze", [filters])?)?
+        } else {
+            c.set(out, field, c.boolean(core.napi.js_is_true(c.env, c.get(caps, field)?)?))?
+        }
+    }
+    c.set(out, "hostAccess", c.boolean(false))?
+    c.method(core.napi.js_global(c.env, "Object")?, "freeze", [out])?
+}

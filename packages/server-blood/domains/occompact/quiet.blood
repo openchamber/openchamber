@@ -1,0 +1,213 @@
+namespace occompact
+
+@derive(Copy)
+pub struct Times {
+    pub idle: Option<u64> = .None
+    pub viewed: Option<u64> = .None
+    pub since: Option<u64> = .None
+}
+
+pub struct Read {
+    priv id: str
+    priv generation: u64
+}
+
+@derive(Copy)
+priv struct Pending {
+    at: u64
+    before: Option<Times>
+}
+
+@derive(Copy)
+priv struct Readers {
+    generation: u64
+    count: u64
+}
+
+@derive(Copy)
+priv enum Phase { Waiting, Running, Done, Failed }
+
+@derive(Copy)
+priv struct Turn {
+    before: Option<Times>
+    phase: Phase = .Waiting
+}
+
+pub struct Quiet {
+    priv running: Set<str>
+    priv pending: Map<str, Pending>
+    priv turns: Map<str, Turn>
+    priv inputs: Set<str>
+    priv reads: Map<str, Readers>
+    priv generation: u64 = 0
+    priv synthetic: u64 = 0
+}
+
+pub fn Quiet.new() -> Quiet {
+    Quiet {
+        running: Set.new(), pending: Map.new(), turns: Map.new(),
+        inputs: Set.new(), reads: Map.new(),
+    }
+}
+
+pub fn Quiet.reset(mut q: Quiet) {
+    q.running = Set.new()
+    q.pending = Map.new()
+    q.reads = Map.new()
+}
+
+pub fn Quiet.begin(mut q: Quiet, id: str) -> Option<Read> {
+    if id.is_empty() || q.running.contains(id) || q.turns.contains(id) { return .None }
+    if q.reads.remove(id) is .Some(group) {
+        q.reads.insert(id.clone(), Readers { generation: group.generation, count: group.count + 1 })
+        return .Some(Read { id: id.clone(), generation: group.generation })
+    }
+    q.generation += 1
+    q.reads.insert(id.clone(), Readers { generation: q.generation, count: 1 })
+    .Some(Read { id: id.clone(), generation: q.generation })
+}
+
+/// A start invalidates the read even if the whole turn ends before mark.
+pub fn Quiet.mark(mut q: Quiet, move read: Read, before: Option<Times>, now_ms: u64) -> bool {
+    let .Some(group) = q.reads.lookup(read.id) else { return false }
+    if group.generation != read.generation { return false }
+    let _ = q.reads.remove(read.id)
+    if group.count > 1 {
+        q.reads.insert(read.id.clone(), Readers { generation: group.generation, count: group.count - 1 })
+    }
+    q.pending.insert(read.id.clone(), Pending { at: now_ms, before: before })
+    true
+}
+
+pub fn Quiet.close(mut q: Quiet, id: str, finished: bool, status: u16) {
+    if !finished || status >= 400 { let _ = q.pending.remove(id) }
+}
+
+pub fn Quiet.is_quiet(mut q: Quiet, id: str, now_ms: u64) -> bool {
+    if q.turns.contains(id) { return true }
+    let .Some(mark) = q.pending.get_view(id) else { return false }
+    if now_ms <= mark.at || now_ms - mark.at <= 30000 { return true }
+    let _ = q.pending.remove(id)
+    false
+}
+
+priv fn visible(mut q: Quiet, body: std.json.Value, now_ms: u64, wrapped: bool) -> std.json.Value {
+    let .Object { keys, values } = body else { return body.clone() }
+    let out = std.json.object()
+    for i in 0..keys.len() {
+        let id = keys.get(i)
+        if wrapped && id == "data" {
+            out.push(id, visible(mut q, values.get(i), now_ms, false))
+        } else if wrapped || !q.is_quiet(id, now_ms) {
+            out.push(id, values.get(i))
+        }
+    }
+    out.finish()
+}
+
+pub fn Quiet.filter_active(mut q: Quiet, body: std.json.Value, now_ms: u64) -> std.json.Value {
+    if q.pending.len() == 0 && q.turns.len() == 0 { return body.clone() }
+    let wrapped = if body.get_view("data") is .Some(data) { data.is_object() } else { false }
+    visible(mut q, body, now_ms, wrapped)
+}
+
+pub struct Settlement {
+    pub id: str
+    pub view_idle: Option<u64>
+    pub failed: bool
+}
+
+pub struct Admission {
+    pub forward: bool = true
+    pub busy: Option<std.json.Value> = .None
+    pub settled: Option<Settlement> = .None
+}
+
+priv fn watermark(before: Option<Times>, ended: u64) -> Option<u64> {
+    let .Some(times) = before else { return .None }
+    let .Some(idle) = times.idle else { return .Some(ended) }
+    let viewed = if times.viewed is .Some(at) { at >= idle } else { false }
+    let baseline = if times.since is .Some(at) { at >= idle } else { false }
+    if !viewed && !baseline { return .None }
+    if idle == std.u64.MAX { return .Some(idle) }
+    .Some(std.num.max(ended, idle + 1))
+}
+
+priv fn busy(sequence: u64, id: str, payload: std.json.Value) -> std.json.Value {
+    let status = std.json.object()
+    status.push("type", .Str("busy"))
+    let data = std.json.object()
+    data.push("sessionID", .Str(id.clone()))
+    data.push("status", status.finish())
+    let event = std.json.object()
+    event.push("id", .Str("oc-quiet-$sequence"))
+    event.push("type", .Str("session.status"))
+    event.push("data", data.finish())
+    if payload.get_view("location") is .Some(location) { event.push("location", location) }
+    event.finish()
+}
+
+priv fn text(obj: std.json.Value, name: str) -> str {
+    let .Some(value) = obj.get_view(name) else { return "" }
+    value.as_str() ?? ""
+}
+
+pub fn Quiet.admit(mut q: Quiet, payload: std.json.Value, now_ms: u64) -> Admission {
+    let kind = text(payload, "type")
+    let .Some(data) = payload.get_view("data") else { return Admission {} }
+    let id = text(data, "sessionID")
+    if id.is_empty() { return Admission {} }
+    if kind == "session.execution.started" {
+        let _ = q.reads.remove(id)
+        let _ = q.running.insert(id.clone())
+        let _ = q.turns.remove(id)
+        if !q.is_quiet(id, now_ms) { return Admission {} }
+        let .Some(mark) = q.pending.remove(id) else { return Admission {} }
+        q.turns.insert(id.clone(), Turn { before: mark.before })
+        return Admission { forward: false }
+    }
+    let success = kind == "session.execution.succeeded"
+    let failed = kind == "session.execution.failed"
+    if success || failed || kind == "session.execution.interrupted" {
+        let _ = q.running.remove(id)
+        let .Some(turn) = q.turns.remove(id) else { return Admission {} }
+        if turn.phase is .Waiting { return Admission {} }
+        if turn.phase is .Done && !success { return Admission {} }
+        let created = payload.get("created") ?? .Null
+        let idle = watermark(turn.before, created.as_u64() ?? now_ms)
+        return Admission {
+            forward: false,
+            settled: .Some(Settlement { id: id.clone(), failed: failed, view_idle: idle }),
+        }
+    }
+    let phase: Option<Phase> = match kind {
+        "session.compaction.started" => .Some(.Running),
+        "session.compaction.ended" => .Some(.Done),
+        "session.compaction.failed" => .Some(.Failed),
+        _ => .None,
+    }
+    if phase is .Some(next) {
+        if q.turns.remove(id) is .Some(turn) {
+            q.turns.insert(id.clone(), Turn { before: turn.before, phase: next })
+        }
+        return Admission {}
+    }
+    if kind == "session.deleted" {
+        let _ = q.running.remove(id)
+        let _ = q.pending.remove(id)
+        let _ = q.turns.remove(id)
+        let _ = q.reads.remove(id)
+        return Admission {}
+    }
+    let inbox = text(data, "inboxID")
+    if kind == "session.inbox.enqueued" && !inbox.is_empty() {
+        let item = data.get("item") ?? .Null
+        if text(item, "type") == "compaction" { let _ = q.inputs.insert(inbox.clone()) }
+    }
+    let delivery = kind == "session.inbox.delivered" && !inbox.is_empty() && !q.inputs.remove(inbox)
+    if (delivery || kind == "session.step.started") && q.turns.remove(id).is_some() {
+        q.synthetic += 1
+        return Admission { busy: .Some(busy(q.synthetic, id, payload)) }
+    }
+    Admission {}
+}

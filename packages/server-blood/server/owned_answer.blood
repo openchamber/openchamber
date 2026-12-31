@@ -1,0 +1,178 @@
+namespace server
+
+priv fn owned_answers(config: Access, mut host: OwnedHost) -> bool needs { std.sys.Fs, std.sys.Clock, ochandoff.Channel } {
+    if !host.answers.is_empty() { return !host.answers[0].needs_reload() }
+    if !answer_readable(config.profile.path) || !ochandoff.live() { return false }
+    let runtime = ocanswers.Runtime.start(config.profile.path, machine_time()) ?? return false
+    runtime.reconnect()
+    host.answers.push(move runtime)
+    true
+}
+
+priv fn core_answer(receiver: Option<CoreCall>, effect: ocanswers.Effect) -> ocanswers.ResultCode
+    needs { CoreChannel, ochandoff.Channel } {
+    let .Some(call) = receiver else { return .Unavailable }
+    let (key, kind, suffix): (ocanswers.Key, str, str) = match effect {
+        .Live { key, answer } => (key.clone(), "Live", ",\"answer\":${answer.encode()}"),
+        .Draw { key, ack } => (key.clone(), "Draw", ",\"ack\":${ack.encode()}"),
+        .Decline(key) => (key.clone(), "Decline", ""),
+        .Write { key, value } => (key.clone(), "Write", ",\"value\":${std.json.encode(value)}"),
+        _ => return .Unavailable,
+    }
+    let channel: ocissuer.Channel = if kind == "Live" { .Page } else if kind == "Draw" { .Draw } else { .File }
+    if key.session != call.session || key.call != call.id || call.registered != .Some(channel) ||
+        (call.action == "render.page") != (kind == "Live" || kind == "Draw") { return .Unavailable }
+    let live = core_status(call, "Before")
+    if live != "Accepted" { return if live == "Changed" { .Cancelled } else { .Unavailable } }
+    match core_status(call, kind, suffix) {
+        "Accepted" => .Accepted,
+        "Changed" => .Cancelled,
+        _ => .Unavailable,
+    }
+}
+
+priv fn answer_registration(config: Access, host: OwnedHost, receiver: CoreCall) -> Option<ocdispatchsource.Event>
+    needs { ochandoff.Channel, std.sys.Fs, std.os.Libc } {
+    let target = owned_scope(config,receiver.action,receiver.session,"")?
+    let row = host.dispatch_source.receiver(target,receiver.id)?
+    if row.execution != receiver.execution || row.pid != receiver.pid || row.generation != receiver.generation ||
+        row.registered != receiver.registered || !issuer_bridge_bound(receiver) { return .None }
+    .Some(move row)
+}
+
+priv fn owned_answer_http(config: Access, writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, req: http.Request) -> http.Response
+    needs { CoreChannel, ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, OwnedDispatchContext } {
+    let (action, op): (str, ocanswers.Op) = match req.route_id {
+        290 => ("render.later", .Later), 291 => ("secret.fields", .Fields),
+        292 => ("render.answer", .Answer), 293 => ("secret.answer", .Secret),
+        294 => ("secret.forget-saved", .Forget), _ => return problem(404, "Not found"),
+    }
+    let .Some(input) = answer_input(req, config.root) else { return problem(400, "Invalid answer request") }
+    if op == .Secret {
+        if answer_blocked(req, config, input) is .Some(reply) { return reply }
+    }
+    let session = field_text(input, "sessionId")
+    if session.is_empty() && (op != .Later || input.get_view("sessionId").is_some()) { return problem(400, "Invalid session") }
+    let denied = problem(403, "Access denied")
+    let slot = "$session:${field_text(input,"callId")}"
+    let admitted: Option<(Permission,str,str,u64)> = writer.with_mutex { mut host =>
+        let dispatch = owned_dispatch_current(config,req)?
+        let execution = ""
+        let revision: u64 = 0
+        if op == .Answer || op == .Secret {
+            if host.receivers.lookup(slot) is .Some(receiver) {
+                revision = answer_registration(config,host,receiver)?.revision
+                let policy = owned_observation(config,action,session)?
+                let batch = issuer_bridge_answer(config,host,req,dispatch,policy,receiver.registered?)?
+                execution = batch.event.dispatch.clone()
+            }
+        }
+        let permit = owned_admit(config,action,session)?
+        .Some((permit,execution,dispatch,revision))
+    }
+    let .Some((permit,execution,dispatch,revision)) = admitted else { return denied }
+    if !session.is_empty() {
+        let .Some(get) = owned_request(config, permit, "/api/session/$session", .None) else { return denied }
+        let .Some(row) = owned_membership(config, permit, get) else { return denied }
+        if row.archived { return denied }
+    }
+    writer.with_mutex { mut host =>
+        if owned_dispatch_current(config,req) != .Some(dispatch.clone()) { return problem(403,"Access denied") }
+        if op == .Answer || op == .Secret {
+            if host.receivers.lookup(slot) is .Some(receiver) {
+                let active = answer_registration(config,host,receiver) ?? return problem(403,"Access denied")
+                if active.revision != revision { return problem(403,"Access denied") }
+                let policy = owned_observation(config,action,session) ?? return problem(403,"Access denied")
+                let registered = receiver.registered ?? return problem(403,"Access denied")
+                let batch = issuer_bridge_answer(config,host,req,dispatch,policy,registered) ?? return problem(403,"Access denied")
+                if batch.event.dispatch != execution || batch.event.policy.scope != permit.target { return problem(403,"Access denied") }
+            } else if !execution.is_empty() { return problem(404,"Answer expired") }
+        }
+        owned_answer_apply(config, mut host, permit, op, input)
+    }
+}
+
+priv fn owned_answer_apply(config: Access, mut host: OwnedHost, permit: Permission, op: ocanswers.Op,
+    input: std.json.Value) -> http.Response
+    needs { CoreChannel, ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let session = permit.target.session
+    let denied = problem(403, "Access denied")
+    defer ochandoff.finish()
+    if !owned_current(config, permit) { return denied }
+    let unavailable = problem(503, "Page store unavailable")
+    if !owned_answers(config, mut host) { return unavailable }
+    let access: ocanswers.Access = if session.is_empty() { .Owner } else { .Session(session.clone()) }
+    let message = if op == .Answer { "msg_${std.enc.hex_str(std.sys.Random.bytes(16) ?? return unavailable)}" } else { "" }
+    if !ochandoff.live() { return denied }
+    let id = field_text(input, "callId")
+    let receiver = host.receivers.lookup("$session:$id")
+    let reply = host.answers[0].apply(access, op, input, machine_time(), message) { effect => core_answer(receiver, effect) }
+    if receiver.is_some() && op == .Secret && (reply.status == 499 || reply.status == 200) {
+        if host.receivers.remove("$session:$id") is .Some(call) {
+            host.dispatch_source.terminal(call.execution,call.session,call.id)
+        }
+    }
+    json(reply.status, reply.body.clone())
+}
+
+priv fn owned_answer_tick(config: Access, writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, now: u64)
+    needs { ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    let work = writer.with_mutex { mut host => answer_delivery(config,mut host,now) }
+    let .Some((ticket,permit,dispatch)) = work else { return }
+    let row = owned_session(config,writer,permit)
+    writer.with_mutex { mut host => answer_deliver(config,mut host,ticket,permit,row,now,dispatch) }
+}
+
+priv fn answer_delivery(config: Access, mut host: OwnedHost, now: u64) -> Option<(ocanswers.Ticket,Permission,str)>
+    needs { ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    if host.answers.is_empty() {
+        if host.started { return .None }
+        let read = owned_admit(config,"render.later")?
+        defer ochandoff.finish()
+        if !owned_current(config, read) || !owned_answers(config, mut host) { return .None }
+    }
+    let dispatch = std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)
+    let ticket = host.answers[0].next(now)?
+    let session = ticket.key.session
+    let .Some(policy) = owned_observation(config,"render.deliver",session) else {
+        let _ = host.answers[0].ack(ticket,0,now)
+        return .None
+    }
+    if issuer_bridge_page(config,host,ticket,dispatch,policy).is_none() {
+        let _ = host.answers[0].ack(ticket,0,now)
+        return .None
+    }
+    let .Some(permit) = owned_admit(config, "render.deliver", session) else {
+        let _ = host.answers[0].ack(ticket, 0, now)
+        return .None
+    }
+    .Some((ticket,permit,dispatch))
+}
+
+priv fn answer_deliver(config: Access, mut host: OwnedHost, ticket: ocanswers.Ticket, permit: Permission,
+    result: Option<DispatchSession>, now: u64, dispatch: str)
+    needs { ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } {
+    let .Some(row) = result else {
+        let _ = host.answers[0].ack(ticket, 0, now)
+        return
+    }
+    let .Some(policy) = owned_observation(config,"render.deliver",ticket.key.session) else {
+        let _ = host.answers[0].ack(ticket,0,now)
+        return
+    }
+    if policy.scope != permit.target || issuer_bridge_page(config,host,ticket,dispatch,policy).is_none() {
+        let _ = host.answers[0].ack(ticket,0,now)
+        return
+    }
+    let status = {
+        defer ochandoff.finish()
+        if !owned_current(config, permit) {
+            let _ = host.answers[0].ack(ticket, 0, now)
+            return
+        }
+        let .Some(body) = host.answers[0].post(ticket, row.archived) else { return }
+        owned_post(config, permit, body)
+    }
+    defer ochandoff.finish()
+    if owned_current(config, permit) { let _ = host.answers[0].ack(ticket, status, machine_time()) }
+}

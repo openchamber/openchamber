@@ -1,0 +1,95 @@
+namespace server
+
+priv fn sb_lfs_default(remote: str) -> Option<std.json.Value> {
+    let url = remote.clone()
+    if remote.starts_with("ssh://") {
+        let parts = remote.split("/")
+        if parts.len() < 4 { return .None }
+        let host = parts[2].split(":")[0].clone()
+        if host.is_empty() || host.contains("@") { return .None }
+        url = "https://$host/${std.text.join(parts.slice(3,parts.len()),"/")}"
+    } else if !remote.contains("://") && stored_git_scp(remote) {
+        let parts = remote.split(":")
+        let login = parts[0].split("@")
+        url = "https://${login[login.len()-1]}/${parts[1]}"
+    }
+    if !url.starts_with("https://") { return .None }
+    if !url.ends_with(".git") { url.push(".git") }
+    sb_point("$url/info/lfs")
+}
+
+priv fn sb_module_path(path: str) -> bool {
+    if path.is_empty() || path.len() > 512 { return false }
+    for part in path.split("/") {
+        if part == "." || part == ".." || part.starts_with("-") || std.text.ascii_lower_str(part) == ".git" ||
+            !ocgitnet.valid_id(part.replace(".","_")) { return false }
+    }
+    true
+}
+
+// Follow only initialized gitlinks, not arbitrary directories below the root.
+// The committed manifest, index and checked-out child must name the same tree.
+priv fn sb_nested_lfs(root: str, path: str) -> Option<std.json.Value>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock } {
+    if !sb_module_path(path) { return .None }
+    let git = "/usr/bin/git"
+    let parent = root.clone()
+    let child = root.clone()
+    let relative = ""
+    let url = ""
+    let depth: u64 = 0
+    for part in path.split("/") {
+        child.push("/$part")
+        if (std.sys.Fs.resolve(child) ?? return .None) != child { return .None }
+        if !relative.is_empty() { relative.push("/") }
+        relative.push(part)
+        if repo_missing("$child/.git") { continue }
+        depth += 1
+        if depth > 8 { return .None }
+        let head = sb_command(parent,git,["rev-parse","--verify","HEAD^{commit}"])?.trim()
+        let entry = sb_command(parent,git,["ls-tree","-z",head.clone(),"--",relative.clone()])?
+        if !entry.starts_with("160000 commit ") { return .None }
+        let oid = entry.split("\t")[0][14..].clone()
+        if !ph_hex(oid,40) && !ph_hex(oid,64) { return .None }
+        if entry != "160000 commit $oid\t$relative\0" ||
+            sb_command(parent,git,["ls-files","-s","-z","--",relative.clone()])? != "160000 $oid 0\t$relative\0" { return .None }
+        let manifest = sb_command(parent,git,["config","--no-includes","--blob=$head:.gitmodules","-z","--list"])?
+        let paths = Map.new<str,str>()
+        let urls = Map.new<str,str>()
+        for row in manifest.split("\0") {
+            if row.is_empty() { continue }
+            let pair = row.split("\n")
+            if pair.len() != 2 || pair[0].len() <= 15 || !pair[0].starts_with("submodule.") { return .None }
+            let key = pair[0]
+            if key.ends_with(".path") {
+                let name = key[10..key.len()-5].clone()
+                if !sb_module_path(name) || paths.contains(pair[1]) { return .None }
+                paths.insert(pair[1].clone(),name)
+            } else if key.ends_with(".url") {
+                let name = key[10..key.len()-4].clone()
+                if !sb_module_path(name) || urls.contains(name) { return .None }
+                urls.insert(name,pair[1].clone())
+            }
+        }
+        let module = paths.lookup(relative)?
+        url = urls.lookup(module)?
+        let common = sb_command(parent,git,["rev-parse","--path-format=absolute","--git-common-dir"])?.trim()
+        let expected = "$common/modules/$module"
+        let marker = "$child/.git"
+        if (std.sys.Fs.resolve(marker) ?? return .None) != marker { return .None }
+        if directory(marker).is_empty() {
+            let text = (repo_text(marker) ?? return .None).trim()
+            if !text.starts_with("gitdir: ") { return .None }
+            let dest = std.path.normalize(std.path.join(child,text[8..].clone()))
+            if dest != expected || (std.sys.Fs.resolve(expected) ?? return .None) != expected { return .None }
+        }
+        if sb_command(child,git,["rev-parse","--show-toplevel"])?.trim() != child ||
+            sb_command(child,git,["rev-parse","--verify","HEAD^{commit}"])?.trim() != oid ||
+            sb_command(child,git,["config","--local","--no-includes","--get-all","remote.origin.url"])?.trim() != url { return .None }
+        parent = child.clone()
+        relative = ""
+    }
+    if !relative.is_empty() || sb_point(url).is_none() { return .None }
+    let repo = sb_context("nested","[remote \"origin\"]\nurl = $url")?
+    sb_lfs(child,repo,"origin")
+}

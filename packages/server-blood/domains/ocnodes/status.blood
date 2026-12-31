@@ -1,0 +1,177 @@
+namespace ocnodes
+
+pub struct Reply {
+    pub status: u16,
+    pub body: str,
+    pub demand: Vec<str> = [],
+}
+
+pub enum Caller {
+    Missing,
+    Owner,
+    Paired(str, bool),
+}
+
+pub struct Request {
+    pub store: ocpairing.Store,
+    pub caller: Caller,
+    pub directories: Vec<str> = [],
+}
+
+priv fn verify(store: ocpairing.Store, token: str, relay: bool) -> Option<ocpairing.Hub>
+    needs { std.os.Libc, ocpairing.Native, std.sys.Clock } fails { ocpairing.Error, std.os.Errno }
+{
+    let hub = store.authenticate(token, relay) catch {
+        ocpairing.Error.Unauthorized => return .None,
+        _ => ?,
+    }
+    .Some(hub)
+}
+
+priv fn denied(request: Request, registry: bool) -> Option<Reply>
+    needs { std.os.Libc, ocpairing.Native, std.sys.Clock }
+{
+    let refused = Reply { status: 401, body: r#"{"error":"This token is not valid here","code":"token_refused"}"# }
+    match request.caller {
+        .Missing => return .Some(refused),
+        .Owner => {},
+        .Paired(token, relay) => {
+            let check = verify(request.store, token, relay) ?? return .Some(Reply { status: 500, body: r#"{"error":"The client could not be verified"}"# })
+            let .Some(hub) = check else { return .Some(refused) }
+            let path = if registry { "/api/openchamber/nodes" } else { "/api/openchamber/node/status" }
+            let own: Option<()> = try hub.guard(path, request.directories)
+            if own.is_none() {
+                return .Some(Reply { status: 400, body: r#"{"error":"A hub may reach this machine's own sessions only, not another machine or a space through it.","code":"no_transit"}"# })
+            }
+            if registry {
+                return .Some(Reply { status: 403, body: r#"{"error":"This route exists on the hub only and is not forwarded to a machine.","code":"host_only_route"}"# })
+            }
+        },
+    }
+    if registry && !request.store.hubs_allowed {
+        return .Some(Reply { status: 403, body: r#"{"error":"The administrator turned off other machines for this computer: it does not connect to other OpenChamber servers and they do not connect to it as a hub.","code":"enterprise_mode"}"# })
+    }
+    .None
+}
+
+pub struct Session {
+    pub id: str,
+    pub state: str,
+    pub child: bool,
+}
+
+pub struct Hold {
+    pub at_ms: u64,
+    pub session: Option<str> = .None,
+}
+
+pub struct Satellite {
+    pub row: ocsatellite.Status,
+    pub fetched_at: Option<str> = .None,
+    pub error: Option<str> = .None,
+}
+
+pub struct Local {
+    pub icon: Option<str> = .None,
+    pub name: str,
+    pub version: str,
+    pub platform: str,
+    pub capabilities: Vec<str>,
+    pub cores: u64,
+    pub memory_bytes: u64,
+    pub now_ms: u64,
+    pub resources: Resources = Resources {},
+    pub total: Option<u64> = .None,
+    pub sessions: Vec<Session> = [],
+    pub holds: Vec<Hold> = [],
+    pub models: Vec<str> = [],
+    pub hidden: Vec<str> = [],
+    pub satellites: Vec<Satellite> = [],
+    pub agents_off: Vec<str> = [],
+}
+
+@derive(Copy, std.Json)
+pub struct Slots {
+    pub total: u64,
+    pub busy: u64,
+    pub free: u64,
+}
+
+priv fn roots_of(local: Local) -> Set<str> {
+    let roots = Set.new<str>()
+    for session in local.sessions {
+        if !session.child && (session.state == "busy" || session.state == "retry") {
+            let _ = roots.insert(session.id.clone())
+        }
+    }
+    roots
+}
+
+pub fn running(local: Local) -> u64 { roots_of(local).len() }
+
+pub fn slots(local: Local) -> Slots {
+    let roots = roots_of(local)
+    let busy = roots.len()
+    for hold in local.holds {
+        if hold.at_ms > local.now_ms || local.now_ms - hold.at_ms >= 60000 { continue }
+        if hold.session is .Some(id) {
+            if roots.contains(id) { continue }
+        }
+        busy += 1
+    }
+    Slots { total: busy + 1, busy, free: 1 }
+}
+
+@derive(std.Json)
+pub struct Report {
+    pub identity: str,
+    pub state: str,
+    pub directory: Option<str>,
+    pub fetchedAt: Option<str>,
+    pub error: Option<str>,
+    pub prefix: str,
+}
+
+@derive(std.Json)
+priv struct Status {
+    icon: Option<str>,
+    v: u64,
+    serverId: str,
+    name: str,
+    version: str,
+    platform: str,
+    capabilities: Vec<str>,
+    slots: Slots,
+    running: u64,
+    resources: Resources,
+    models: Vec<str>,
+    satellite: Vec<Report>,
+    agentsOff: Vec<str>,
+}
+
+pub fn status(request: Request, local: Local) -> Reply
+    needs { std.os.Libc, ocpairing.Native, std.sys.Clock }
+{
+    if denied(request, false) is .Some(reply) { return reply }
+    let reports: Vec<Report> = []
+    for item in local.satellites {
+        let row = item.row.clone()
+        reports.push(Report {
+            identity: row.identity.clone(), state: row.state.clone(), directory: row.directory.clone(),
+            prefix: row.prefix.clone(), fetchedAt: item.fetched_at.clone(), error: item.error.clone(),
+        })
+    }
+    let models: Vec<str> = []
+    for id in local.models {
+        if !local.hidden.contains(id) { models.push(id.clone()) }
+    }
+    let body = Status {
+        icon: local.icon.clone(),
+        v: 1, serverId: request.store.server_id.clone(), name: local.name.clone(),
+        version: local.version.clone(), platform: local.platform.clone(),
+        capabilities: local.capabilities.clone(), slots: slots(local), models,
+        running: running(local), resources: local.resources,
+        satellite: reports, agentsOff: local.agents_off.clone(),
+    }
+    Reply { status: 200, body: std.json.encode(body) }
+}

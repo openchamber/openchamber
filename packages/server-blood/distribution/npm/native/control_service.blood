@@ -1,0 +1,48 @@
+namespace core
+
+pub fn Call.cs_optional(c: Call, obj: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if c.cs_nil(obj)? { return c.undefined() }
+    c.get(obj, key)?
+}
+
+pub fn Call.cs_nil(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    match core.napi.js_type(c.env, value)? { .Undefined => true, .Null => true, _ => false }
+}
+
+pub fn Call.cs_trim(c: Call, value: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? is .Text { return c.text(c.method(value, "trim", [])?)? }
+    ""
+}
+
+pub fn Call.cs_read(c: Call, obj: u64, key: str) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.cs_trim(c.cs_optional(obj, key)?)?
+}
+
+pub fn Call.cs_string(c: Call, value: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if value.is_empty() { return c.null() }
+    c.string(value)?
+}
+
+pub fn Call.cs_items(c: Call, list: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out: Vec<u64> = []
+    if !c.cs_nil(list)? {
+        for i in 0..core.napi.js_len(c.env, list)?.to_u64() { out.push(core.napi.js_at(c.env, list, i.to_u32())?) }
+    }
+    move out
+}
+
+pub fn Call.cs_copy(c: Call, data: u64, names: [str]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    for key in names { c.set(out, key, c.get(data, key)?)? }
+    out
+}
+
+pub fn Call.cs_merge(c: Call, first: u64, second: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(core.napi.js_global(c.env, "Object")?, "assign", [c.object()?, first, second])?
+}
+
+pub fn Call.cs_error(c: Call, deps: u64, message: str, status: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ty = c.get(deps, "OpenChamberControlError")?
+    core.napi.js_throw(c.env, core.napi.js_new(c.env, ty, [c.string(message)?, c.number(status)?])?)?
+    c.undefined()
+}

@@ -1,0 +1,46 @@
+namespace oclead
+
+priv const REMINDER: str = "openchamber-publish-reminder"
+
+// Stable for one idle record, so OpenCode refuses a repeat it already has.
+priv fn reminder_id(end: str, created: u64) -> str {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_u64_be((created % 68719476736 + 1) % 68719476736 * 4096)
+    let stamp = std.enc.hex_str(bytes)
+    let hash = std.enc.hex_32(std.crypto.sha256(end))
+    "msg_${stamp[4..16]}${hash[0..14]}"
+}
+
+priv fn reminder_text(titles: Vec<str>, cancelled: bool) -> str {
+    let body = "What you wrote on a recent background turn stayed in Activity, so the user has not seen it."
+    if cancelled { body.push("\n\nYour earlier call to lead.publish was cancelled because it had no text and the next step was not a completed answer.") }
+    if !titles.is_empty() { body.push("\n\nThese question cards were opened without telling the user in Chat:") }
+    for title in titles { body.push("\n- $title") }
+    body.push("\n\nCall lead.publish with the complete reply in text. If it no longer matters to the user, end the turn with one line instead. This reminder comes once.")
+    body
+}
+
+// One message covers every missed turn, newest first. Success means nothing
+// is left to say or OpenCode has the message, so the tickets can go.
+priv fn remind(owner: str, missed: Vec<Stretch>, io: Request -> Reply) -> Reply {
+    let current = get(io,"session",owner)
+    if current.status != 200 { return current }
+    if text(current.body,"id") != owner { return error(503,"Lead unavailable") }
+    let lead = lead_of(current.body)
+    let mark = field(lead,"at").as_f64()
+    if mark.is_none() || text(current.body,"parentID") != "" { return ok(.Null) }
+    let cards: Vec<str> = []
+    let cancelled = false
+    for turn in missed {
+        if mark != .Some(turn.mark) { continue }
+        for key in turn.cards { cards.push(key.clone()) }
+        if !turn.publishes.is_empty() { cancelled = true }
+    }
+    let settled = strings(field(lead,"answered"))
+    let titles: Vec<str> = []
+    for q in rows(field(stored_digest(field(lead,"digest")),"questions")) {
+        if cards.contains(card_key(q)) && !answered(q,settled) { titles.push(text(q,"title")) }
+    }
+    if (!cancelled && titles.is_empty()) || !field(current.body,"revert").is_null() { return ok(.Null) }
+    send(io,"synthetic",owner,parsed("{\"id\":${quoted(reminder_id(missed[0].end,missed[0].created))},\"text\":${quoted(reminder_text(titles,cancelled))},\"metadata\":{\"source\":${quoted(REMINDER)}},\"delivery\":\"queue\",\"resume\":true}"))
+}

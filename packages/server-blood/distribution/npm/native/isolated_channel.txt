@@ -1,0 +1,3 @@
+isolated.control isolated_control call
+isolated.ready isolated_ready call
+isolated.token isolated_token call

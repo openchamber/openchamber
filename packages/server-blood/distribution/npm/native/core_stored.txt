@@ -1,0 +1,3 @@
+core.stripMetadata core_strip_metadata call
+core.storedSession core_stored_session call
+core.storedState core_stored_state call

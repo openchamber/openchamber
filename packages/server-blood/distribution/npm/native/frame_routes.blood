@@ -1,0 +1,240 @@
+namespace core
+
+priv fn frame_word(text: str, dash: bool, under: bool) -> bool {
+    if text.is_empty() { return false }
+    for ch in text.chars() {
+        let letter = ch >= 'a' && ch <= 'z'
+        let digit = ch >= '0' && ch <= '9'
+        if !letter && !digit && !(dash && ch == '-') && !(under && ch == '_') { return false }
+    }
+    true
+}
+
+priv fn frame_edge(text: str) -> bool {
+    !text.starts_with("-") && !text.starts_with("_") && !text.ends_with("-") && !text.ends_with("_")
+}
+
+priv fn frame_slug(text: str) -> bool {
+    if !frame_word(text, true, false) || text.starts_with("-") { return false }
+    for digit in ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"] {
+        if text.starts_with(digit) { return false }
+    }
+    true
+}
+
+priv fn frame_bare(path: str) -> str {
+    let end = path.len()
+    while end > 0 && path[end - 1..end] == "/" { end -= 1 }
+    path[0..end].clone()
+}
+
+priv fn frame_hook(method: str, path: str) -> bool {
+    let parts = path.split("/")
+    if method != "POST" || parts.len() != 4 || !parts[0].is_empty() || parts[1] != "api" || parts[2] != "hooks" { return false }
+    parts[3].len() == 22 && frame_word(parts[3].lower(), true, true)
+}
+
+pub fn frame_webhook(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !frame_is(c, c.arg(0), "POST")? { return c.boolean(false) }
+    c.boolean(frame_hook("POST", c.text(c.arg(1))?))
+}
+
+pub fn frame_gated(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !frame_textual(c, c.arg(0))? { return c.boolean(false) }
+    let method = c.text(c.arg(0))?
+    let path = c.text(c.arg(1))?
+    if method == "POST" { return c.boolean(path == c.text(c.arg(2))? || frame_hook(method, path)) }
+    if method != "GET" && method != "HEAD" { return c.boolean(false) }
+    let end = if path.ends_with("/") { path.len() - 1 } else { path.len() }
+    c.boolean(path[0..end].lower() == c.text(c.arg(3))?)
+}
+
+pub fn frame_open_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !frame_is(c, c.arg(0), "GET")? { return c.boolean(false) }
+    let parts = c.text(c.arg(1))?.split("/")
+    let n = parts.len()
+    if n < 5 || !parts[0].is_empty() || parts[1] != "api" { return c.boolean(false) }
+    let group = parts[2].clone()
+    let name = parts[3].clone()
+    let open = match group {
+        "guests" => n == 6 && frame_slug(name) && parts[4] == "oauth" && parts[5] == "callback",
+        "tracker" => n == 6 && name.starts_with("ext-") && frame_slug(name[4..name.len()]) && parts[4] == "oauth" && parts[5] == "callback",
+        "mcp" => n == 6 && name == "oauth" && frame_word(parts[4], true, true) && frame_edge(parts[4]) && parts[5] == "callback",
+        "fs" => name == "preview" && n > 5 && !parts[4].is_empty() && (n > 6 || !parts[5].is_empty()),
+        "guest-files" => !name.is_empty() && (n > 5 || !parts[4].is_empty()),
+        _ => false,
+    }
+    c.boolean(open)
+}
+
+pub fn frame_client_stream(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !frame_is(c, c.arg(0), "GET")? && !frame_is(c, c.arg(0), "HEAD")? { return c.boolean(false) }
+    c.boolean(frame_proxy_path(frame_bare(c.text(c.arg(1))?.lower()), false))
+}
+
+pub fn frame_browser_write(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let headers = c.arg(0)
+    if frame_is(c, c.get(headers, "sec-fetch-site")?, "cross-site")? { return c.boolean(false) }
+    let origin = c.get(headers, "origin")?
+    if core.napi.js_type(c.env, origin)? is .Undefined { return c.boolean(true) }
+    let forwarded = c.get(headers, "x-forwarded-host")?
+    let first = if core.napi.js_is_array(c.env, forwarded)? { frame_at(c, forwarded, 0)? } else { forwarded }
+    let host = c.get(headers, "host")?
+    if frame_textual(c, first)? {
+        let named = c.method(frame_at(c, c.method(first, "split", [c.string(",")?])?, 0)?, "trim", [])?
+        if frame_truth(c, named)? { host = named }
+    }
+    if !frame_truth(c, host)? { return c.boolean(false) }
+    let authority = c.text(c.method(host, "toLowerCase", [])?)?
+    c.boolean(frame_is(c, origin, "https://$authority")? || frame_is(c, origin, "http://$authority")?)
+}
+
+pub fn frame_body_limit(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let path = c.text(c.arg(0))?
+    if path == "/api/config/themes" || path.starts_with("/api/config/themes/") { return c.string("1mb")? }
+    if path.starts_with("/api/behavior") {
+        let size = c.arg(1)
+        if core.napi.js_f64(c.env, size)? > 1048576.0 { return c.boolean(false) }
+        return c.string("1mb")?
+    }
+    if path.starts_with("/api/source-control") { return c.string("256kb")? }
+    if !path.starts_with("/api") { return c.string("50mb")? }
+    for exact in ["/api/config/compaction", "/api/config/video-model", "/api/config/model-visibility", "/api/openchamber/directory"] {
+        if path == exact { return c.string("50mb")? }
+    }
+    for prefix in [
+        "/api/config/agents", "/api/config/commands", "/api/config/mcp", "/api/config/snippets", "/api/config/settings",
+        "/api/config/skill", "/api/config/plugins", "/api/config/websearch", "/api/config/warming", "/api/session-warming",
+        "/api/projects", "/api/fs", "/api/git", "/api/magic-prompts", "/api/prompts", "/api/terminal", "/api/opencode",
+        "/api/push", "/api/notifications", "/api/message-queue", "/api/auto-review", "/api/provider", "/api/session-folders",
+        "/api/small-model", "/api/walkthrough", "/api/goals", "/api/text", "/api/voice", "/api/environment", "/api/tts",
+        "/api/openchamber/tunnel", "/api/openchamber/spaces"
+    ] {
+        if path.starts_with(prefix) { return c.string("50mb")? }
+    }
+    let parts = path.split("/")
+    if parts.len() == 5 && (parts[3] == "provider-account-switch" || parts[3] == "provider-icon") && parts[2] == "config" && !parts[4].is_empty() {
+        return c.string("50mb")?
+    }
+    c.null()
+}
+
+priv fn frame_proxy_path(path: str, socket: bool) -> bool {
+    if !socket {
+        return path == "/api/event" || path == "/api/global/event" || path == "/api/openchamber/events" || path == "/api/notifications/stream"
+    }
+    if path == "/api/event/ws" || path == "/api/global/event/ws" || path == "/api/terminal/ws" || path == "/api/dictation/ws" { return true }
+    let parts = path.split("/")
+    if parts.len() < 6 || !parts[0].is_empty() || parts[1] != "api" { return false }
+    if parts[2] == "guests" { return parts.len() == 6 && frame_slug(parts[3]) && parts[4] == "surface" && parts[5] == "ws" }
+    if parts[2] != "spaces" || parts[3].len() != 12 { return false }
+    for ch in parts[3].chars() {
+        if !(ch >= '0' && ch <= '9') && !(ch >= 'a' && ch <= 'f') { return false }
+    }
+    if parts.len() == 6 { return (parts[4] == "terminal" || parts[4] == "event") && parts[5] == "ws" }
+    parts.len() == 7 && parts[4] == "global" && parts[5] == "event" && parts[6] == "ws"
+}
+
+priv fn frame_proxy_headers(c: Call, headers: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    let count: u64 = 0
+    let pairs = frame_entries(c, headers)?
+    for i in 0..frame_len(c, pairs)? {
+        let pair = frame_at(c, pairs, i)?
+        if !frame_textual(c, frame_at(c, pair, 1)?)? { continue }
+        let key = c.method(frame_at(c, pair, 0)?, "trim", [])?
+        let value = c.method(frame_at(c, pair, 1)?, "trim", [])?
+        let name = c.text(key)?
+        let text = c.text(value)?
+        if name.is_empty() || text.is_empty() || name.contains(":") || name.contains("\r") || name.contains("\n") { continue }
+        if text.contains("\r") || text.contains("\n") || name.lower() == "authorization" { continue }
+        c.set(result, name, value)?
+        count += 1
+    }
+    if count == 0 { c.null() } else { result }
+}
+
+pub fn frame_proxy_target(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let config = c.arg(0)
+    let target = c.arg(1)
+    let socket = frame_truth(c, c.arg(2))?
+    if !frame_truth(c, target)? || frame_empty(c, config)? { return c.null() }
+    let listed = c.get(config, "requestHeaders")?
+    let address = c.get(config, "apiBaseUrl")?
+    if !(core.napi.js_type(c.env, listed)? is .Object) || !frame_textual(c, address)? { return c.null() }
+    let protocol = c.text(c.get(target, "protocol")?)?
+    let speaks = if socket { protocol == "ws:" || protocol == "wss:" } else { protocol == "http:" || protocol == "https:" }
+    if !speaks || !frame_proxy_path(c.text(c.get(target, "pathname")?)?, socket) { return c.null() }
+    let headers = frame_proxy_headers(c, listed)?
+    if frame_empty(c, headers)? { return c.null() }
+    let base = frame_bare(c.text(c.method(address, "trim", [])?)?)
+    let runtime = c.method(frame_global(c, "URL")?, "parse", [c.string(base)?])?
+    if !frame_truth(c, runtime)? { return c.null() }
+    let origin = c.text(c.get(target, "origin")?)?
+    let expected = if socket { "http${origin[2..origin.len()]}" } else { origin }
+    if !frame_is(c, c.get(runtime, "origin")?, expected)? { return c.null() }
+    let result = c.object()?
+    c.set(result, "target", target)?
+    c.set(result, "requestHeaders", headers)?
+    let id = c.get(config, "serverId")?
+    c.set(result, "serverId", if frame_textual(c, id)? { id } else { c.string("")? })?
+    result
+}
+
+pub fn frame_local_peer(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !frame_textual(c, c.arg(0))? { return c.boolean(false) }
+    let address = c.text(c.arg(0))?
+    if address != "127.0.0.1" && address != "::1" && address != "::ffff:127.0.0.1" { return c.boolean(false) }
+    if frame_truth(c, c.get(c.arg(1), "x-openchamber-relay-connection")?)? { return c.boolean(false) }
+    for name in ["forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip"] {
+        if !(core.napi.js_type(c.env, c.get(c.arg(1), name)?)? is .Undefined) { return c.boolean(false) }
+    }
+    c.boolean(true)
+}
+
+pub fn frame_loopback(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !frame_textual(c, c.arg(0))? { return c.null() }
+    let url = c.method(frame_global(c, "URL")?, "parse", [c.arg(0)])?
+    if !frame_truth(c, url)? { return c.null() }
+    let protocol = c.text(c.get(url, "protocol")?)?
+    if protocol != "http:" && protocol != "https:" { return c.null() }
+    match c.text(c.get(url, "hostname")?)? {
+        "localhost" | "127.0.0.1" | "[::1]" | "0.0.0.0" => url,
+        _ => c.null(),
+    }
+}
+
+pub fn frame_origin(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let given = c.get(c.arg(0), "host")?
+    if !frame_textual(c, given)? { return c.null() }
+    let host = c.text(c.method(given, "trim", [])?)?
+    if host.is_empty() { return c.null() }
+    let forwarded = c.get(c.arg(0), "x-forwarded-proto")?
+    let named = if frame_textual(c, forwarded)? {
+        c.text(c.method(frame_at(c, c.method(forwarded, "split", [c.string(",")?])?, 0)?, "trim", [])?)?
+    } else { "" }
+    let protocol = if !named.is_empty() { named } else if frame_truth(c, c.arg(1))? { "https" } else { "http" }
+    c.string("$protocol://$host")?
+}
+
+priv fn frame_candidate(c: Call, url: u64, priority: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = c.object()?
+    c.set(entry, "type", frame_invoke(c, c.arg(2), [url])?)?
+    c.set(entry, "url", url)?
+    c.set(entry, "priority", c.number(priority)?)?
+    entry
+}
+
+pub fn frame_candidates(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let preferred = c.arg(0)
+    let origin = c.arg(1)
+    let direct = if frame_truth(c, preferred)? { preferred } else { origin }
+    let entries: Vec<u64> = []
+    if frame_truth(c, direct)? {
+        entries.push(frame_candidate(c, direct, 10.0)?)
+        if frame_truth(c, origin)? && !core.napi.js_same(c.env, origin, direct)? && !frame_truth(c, frame_invoke(c, c.arg(3), [origin])?)? {
+            entries.push(frame_candidate(c, origin, 20.0)?)
+        }
+    }
+    core.napi.js_list(c.env, entries)?
+}

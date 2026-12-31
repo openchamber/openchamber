@@ -1,0 +1,85 @@
+namespace core
+
+priv fn overview_failure(c: Call, frame: u64, db: u64, owner: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let attempted = c.get(frame, "attempted")?
+    let _ = c.lead_sql(db, "run", "UPDATE lead_summaries SET error=? WHERE owner=? AND attempted=?", [c.get(frame, "failure")?, owner, attempted])?
+    if overview_changed(c, db)? {
+        let delay: f64 = if c.lead_flag(frame, "requested")? { 900000.0 } else { 30000.0 }
+        let retry = c.number(c.lead_num(frame, "attempted")? + delay)?
+        let _ = c.lead_sql(db, "run", "INSERT OR REPLACE INTO lead_summary_failures(owner,attempted,reason,choice,retry) VALUES(?,?,?,?,?)", [owner, attempted, c.get(frame, "reason")?, c.get(frame, "choice")?, retry])?
+    }
+    c.undefined()
+}
+
+priv fn overview_fail(c: Call, frame: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if overview_owns(c, frame)? { let _ = c.method(chat_db(c, c.get(frame, "state")?)?, "transaction", [c.closure("lead.overview.write", frame)?])? }
+    c.undefined()
+}
+
+priv fn overview_result(c: Call, frame: u64, state: u64, owner: u64, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !overview_owns(c, frame)? { return c.undefined() }
+    c.set(frame, "requested", c.boolean(true))?
+    let text = c.get(value, "text")?
+    let leak = c.lead_invoke(c.get(state, "api")?, "summaryLeak", [text])?
+    let changes = c.get(frame, "changes")?
+    let attempted = c.get(frame, "attempted")?
+    if c.lead_truth(leak)? {
+        if !c.lead_flag(frame, "again")? {
+            c.set(frame, "again", c.boolean(true))?
+            let prompt = c.get(frame, "prompt")?
+            c.set(prompt, "prompt", c.string("${c.lead_str(prompt, "prompt")?}\nYour previous answer contained ${c.text(leak)?}; leave it out.")?)?
+            return overview_generate(c, frame)?
+        }
+    } else if c.lead_truth(c.method(text, "trim", [])?)? {
+        let query = "UPDATE lead_summaries SET summary=?,through=?,basis=?,generated=?,error=NULL WHERE owner=? AND attempted=?"
+        let _ = c.lead_sql(chat_db(c, state)?, "run", query, [text, c.get(frame, "through")?, c.get(changes, "basis")?, attempted, owner, attempted])?
+        let recap = lead_invoke_optional(c, state, "saveRecap", [owner, c.get(frame, "directory")?, c.get(frame, "signal")?])?
+        return lead_next(c, frame, recap, "ignore", "warn")?
+    }
+    if c.lead_flag(changes, "repair")? {
+        let basis = c.string("rejected:${c.lead_str(changes, "basis")?}")?
+        let _ = c.lead_sql(chat_db(c, state)?, "run", "UPDATE lead_summaries SET basis=? WHERE owner=? AND attempted=?", [basis, owner, attempted])?
+    }
+    overview_fail(c, frame)?
+}
+
+pub fn lead_overview_step(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.get(c.receiver(), "frame")?
+    let phase = c.lead_str(c.receiver(), "phase")?
+    let state = c.get(frame, "state")?
+    let api = c.get(state, "api")?
+    let owner = c.get(frame, "owner")?
+    let value = c.arg(0)
+    match phase {
+        "ensureSummary" | "refreshOverview" => {
+            if c.lead_flag(c.get(frame, "signal")?, "aborted")? { core.napi.js_raise(c.env, "Error", "Lead overview refresh cancelled")? }
+            if phase == "refreshOverview" { return overview_view(c, frame, c.undefined())? }
+        },
+        "finish" => {
+            let flights = c.get(state, "flights")?
+            if c.lead_same(c.lead_at(flights, owner)?, frame)? { c.lead_delete(flights, owner)? }
+        },
+        "changed" => { if c.lead_truth(value)? && overview_owns(c, frame)? { return overview_claim(c, frame)? } },
+        "published" => return c.lead_invoke(api, "publishedText", [c.get(frame, "id")?, value])?,
+        "replies" => return overview_language(c, frame, value)?,
+        "language" | "fallback" => {
+            if phase == "language" && c.lead_truth(value)? { return overview_prompt(c, frame, value)? }
+            return overview_fallback(c, frame)?
+        },
+        "latest" => return overview_samples(c, frame, core.napi.js_list(c.env, [value])?)?,
+        "choice" => c.set(frame, "choice", value)?,
+        "request" => c.set(frame, "requested", c.boolean(true))?,
+        "result" => return overview_result(c, frame, state, owner, value)?,
+        "warn" => { let _ = c.method(core.napi.js_global(c.env, "console")?, "warn", [c.string("[session-lead] Could not save the team summary to the session")?])? },
+        "failed" => {
+            if c.lead_truth(c.lead_invoke(api, "getTrustRefusal", [value])?)? { c.set(frame, "failure", c.string("trust")?)? }
+            else if c.lead_truth(c.lead_invoke(api, "configuredError", [value])?)? {
+                c.set(frame, "failure", c.string("unavailable")?)?
+                c.set(frame, "reason", c.get(value, "reason")?)?
+            }
+            return overview_fail(c, frame)?
+        },
+        _ => {},
+    }
+    c.undefined()
+}

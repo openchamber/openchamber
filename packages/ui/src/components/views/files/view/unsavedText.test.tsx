@@ -20,7 +20,8 @@ for (const [name, value] of Object.entries(globals)) {
 }
 
 const { createRoot } = await import('react-dom/client');
-const { createWebAPIs } = await import('../../../../../../web/src/api/index');
+const { createWebAPIs } = await import('../../../../../browser/src/api/index');
+const { createWebFilesAPI } = await import('../../../../../browser/src/api/files');
 const { useFilesViewTabsStore } = await import('@/stores/useFilesViewTabsStore');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { closeFilesKeepingDrafts, readFileDraft, useFileDraftsStore } = await import('@/lib/fileDrafts');
@@ -32,6 +33,7 @@ const { useFileDiagram, useFileViewModes } = await import('./useFilePreviewModes
 const { useFileCloseState, useFileClosing } = await import('./useFileClosing');
 const { useFileOpening } = await import('./useFileOpening');
 const { useFilePreviewModes } = await import('./useFilePreviewModes');
+const { useFileOperations } = await import('./useFileOperations');
 const { useFileFreshness } = await import('./useFileFreshness');
 const { useFileAssets } = await import('./useFileAssets');
 const { useFileKinds } = await import('./useFileKinds');
@@ -88,16 +90,20 @@ type Editor = {
   closing: ReturnType<typeof useFileClosing>;
   saving: ReturnType<typeof useFileSaving>;
   previewModes: ReturnType<typeof useFilePreviewModes>;
+  operations: ReturnType<typeof useFileOperations>;
 };
 let editor: Editor | null = null;
 // What the Files view would put on screen at each render: the selected file and the text it shows.
 const shown: Array<{ path: string | undefined; view: string; text: string }> = [];
 
 const noop = () => {};
-const Harness = () => {
+let park: (parked: boolean) => void = noop;
+const Harness = ({ directory = ROOT }: { directory?: string }) => {
+  const [parked, setParked] = React.useState(false);
+  park = setParked;
   const { t } = useI18n();
   const fileScopeRef = React.useRef('scope');
-  const scope = { root: ROOT, fileScopeRef, treeActive: false, runtimeKey: 'local' };
+  const scope = { parked, root: directory, fileScopeRef, treeActive: false, runtimeKey: 'local' };
   const tabs = useFileTabs({ scope });
   const fileDocument = useFileDocument({ scope });
   const draft = useFileDraft();
@@ -113,8 +119,9 @@ const Harness = () => {
     fileDocument, fileSaving, layout, scope, search: { searchQuery: '', setSearchQuery: noop }, tabs, viewModes,
     isMobile: false, runtime: web.runtime, t, visible: true,
   });
+  const rootRef = React.useRef<HTMLDivElement | null>(null);
   const closing = useFileClosing({
-    canvasState, closeState, draft, fileDocument, fileOpening, fileSaving, layout, scope, tabs,
+    canvasState, closeState, draft, fileDocument, fileOpening, fileSaving, layout, rootRef, scope, tabs,
     isMobile: false, onCloseFile: undefined, visible: true,
   });
   const fileKinds = useFileKinds({ canvasState, draft, fileDocument, scope, tabs, viewModes, files });
@@ -127,7 +134,11 @@ const Harness = () => {
     fileKinds: { canEdit: true, canMountCanvas: false, guestFileEditor: null, isDrawio: tabs.selectedFile?.path === D, isMarkdown: false },
     fileSaving, markdownPreview: { focusMdPreviewContainer: noop }, scope, tabs, viewModes, files, isMobile: false, t,
   });
-  editor = { draft, document: fileDocument, closing, saving: fileSaving, previewModes };
+  const operations = useFileOperations({
+    fileDirectory: { refreshDirectory: async () => {} }, fileDocument, layout, scope: { root: ROOT, panelRoot: ROOT }, tabs, files,
+    isMobile: false, onFileDeleted: undefined, t,
+  });
+  editor = { draft, document: fileDocument, closing, saving: fileSaving, previewModes, operations };
   const record = (view: string, text: string) => { shown.push({ path: tabs.selectedFile?.path, view, text }); return <span />; };
   const loading = <span />;
   const view = renderFileContent({
@@ -204,6 +215,51 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await act(async () => root.unmount());
+});
+
+test('a pinned file keeps its exact remote project on save and when another panel saves its draft', async () => {
+  const directory = '/nodes/a1b2c3d4e5f6/work/beta';
+  const path = `${directory}/skills/design/SKILL.md`;
+  const originalWrite = files.writeFile;
+  const originalFetch = globalThis.fetch;
+  const requests: Array<[string, unknown]> = [];
+  files.writeFile = createWebFilesAPI({ getDirectory: () => ROOT }).writeFile;
+  Object.assign(globalThis, {
+    fetch: async (url: string, init: RequestInit) => {
+      if (new URL(url, 'http://localhost').pathname !== '/api/fs/write') return globals.fetch();
+      const header = new Headers(init.headers).get('x-opencode-directory');
+      requests.push([decodeURIComponent(header ?? ''), JSON.parse(String(init.body))]);
+      return Response.json({ success: true, path });
+    },
+  });
+  try {
+    await act(async () => {
+      useFilesViewTabsStore.getState().addOpenPath(directory, path);
+      useFilesViewTabsStore.getState().setSelectedPath(directory, path);
+    });
+    const renderPanel = async (directory: string) => {
+      await act(async () => root.render(<I18nProvider><ThemeSystemProvider><Harness key={directory} directory={directory} /></ThemeSystemProvider></I18nProvider>));
+      await settle();
+    };
+    await renderPanel(directory);
+    await type('first edit');
+    await act(async () => { expect(await current().saving.saveDraft()).toBe(true); });
+    await type('second edit');
+    await renderPanel(ROOT);
+    await act(async () => { expect(await current().saving.saveKeptDraft(path)).toBe(true); });
+    expect(requests.length).toBe(2);
+    for (const [index, [header, body]] of requests.entries()) {
+      expect(header).toBe(directory);
+      if (!body || typeof body !== 'object' || !('path' in body) || !('content' in body)) {
+        throw new Error('Expected a file write with path and content');
+      }
+      expect(body.path).toBe(path);
+      expect(body.content).toBe(index === 0 ? 'first edit' : 'second edit');
+    }
+  } finally {
+    files.writeFile = originalWrite;
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test('typed text waits in its file when another file is shown, and comes back with it', async () => {
@@ -333,6 +389,28 @@ test('a saved diagram drops the older source text waiting for it, so Auto-save c
   expect(readFileDraft(D)).toBeNull();
 });
 
+test('an editor waiting for its chat to come back writes nothing until it is shown again', async () => {
+  const waitOutAutoSave = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 1700)); });
+  await act(async () => useUIStore.setState({ autoSaveEnabled: true }));
+  await type('alpha\nhidden\n');
+  await act(async () => park(true));
+  await waitOutAutoSave();
+  expect(writes).toEqual([]);
+  await act(async () => park(false));
+  await waitOutAutoSave();
+  expect(writes).toEqual([[A, 'alpha\nhidden\n']]);
+
+  await show(D);
+  await act(async () => current().previewModes.handleDiagramChange('<mxfile>before</mxfile>\n'));
+  await act(async () => park(true));
+  await act(async () => current().previewModes.handleDiagramChange('<mxfile>late</mxfile>\n'));
+  await waitOutAutoSave();
+  expect(writes).toHaveLength(1);
+  await act(async () => park(false));
+  await waitOutAutoSave();
+  expect(writes.slice(1)).toEqual([[D, '<mxfile>late</mxfile>\n']]);
+}, 30_000);
+
 test('Discard in the canvas prompt also drops the text waiting for that file', async () => {
   await type('alpha\nfrom source mode\n');
   expect(readFileDraft(A)).not.toBeNull();
@@ -404,6 +482,40 @@ test('a renamed file keeps its text on screen while the new name takes over', as
   expect(useFilesViewTabsStore.getState().byRoot[ROOT]?.selectedPath).toBe(renamed);
   expect(shown.filter((entry) => entry.path === renamed).map((entry) => entry.view)).not.toContain('loading');
   expect(shown.at(-1)).toEqual({ path: renamed, view: 'editor', text: 'alpha\nedited\n' });
+});
+
+test('deleting the open file closes its tab, drops its unsaved text and shows the file the next tab names', async () => {
+  const deleted: string[] = [];
+  files.delete = async (path) => {
+    deleted.push(path);
+    disk.delete(path);
+    return { success: true };
+  };
+  disk.set(MD, '# c\n');
+  await act(async () => {
+    useUIStore.setState({ contextPanelByDirectory: {}, autoSaveEnabled: true });
+    // b.txt is first in the open list; the panel goes to the tab used last, c.md.
+    for (const path of [B, MD, A]) useUIStore.getState().openContextFile(ROOT, path);
+  });
+  await show(MD);
+  await show(A);
+  await type('alpha\nedited\n');
+
+  await act(async () => current().operations.handleOpenDialog('delete', { path: A, name: 'a.txt', type: 'file' }));
+  await act(async () => { await current().operations.handleDialogSubmit(); });
+  await settle();
+
+  expect(deleted).toEqual([A]);
+  const panel = useUIStore.getState().contextPanelByDirectory[ROOT];
+  expect(panel?.tabs.map((tab) => tab.targetPath)).toEqual([B, MD]);
+  expect(useFilesViewTabsStore.getState().byRoot[ROOT]?.selectedPath).toBe(MD);
+  expect(current().document.loadedFilePath).toBe(MD);
+  expect(shown.at(-1)).toEqual({ path: MD, view: 'markdown', text: '# c\n' });
+  expect(readFileDraft(A)).toBeNull();
+  expect(current().closing.askedDraftClose).toBeNull();
+  // Auto-save writes waiting text when another file shows; it must not bring the deleted file back.
+  expect(writes).toEqual([]);
+  expect(disk.has(A)).toBe(false);
 });
 
 test('a tab without unsaved text closes without asking', async () => {

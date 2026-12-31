@@ -1,0 +1,179 @@
+namespace core
+
+priv fn share_live(status: str) -> bool { status == "open" || status == "locked" }
+priv fn share_waiting(status: str) -> bool {
+    share_live(status) || status == "draft" || status == "preparing" || status == "confirm" || status == "no-account" || status == "failed"
+}
+priv fn share_truth(c: Call, row: u64, key: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_truthy(c.env, c.get(row, key)?)?
+}
+priv fn share_due(c: Call, group: u64, row: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_f64(c.env, sync_default(c, row, "expiresAt", c.get(group, "expiresAt")?)?)?
+}
+priv fn share_time(c: Call, clock: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_f64(c.env, c.call(clock, c.undefined(), [])?)?
+}
+pub fn account_share_test(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rule = c.text(c.arg(0))?
+    let row = c.arg(1)
+    let group = c.arg(2)
+    let status = c.text(c.get(row, "status")?)?
+    if rule == "waiting" {
+        if share_truth(c, row, "dismissed")? { return c.boolean(false) }
+        if !share_truth(c, group, "expectAnswer")? { return c.boolean(status == "confirm" || status == "no-account") }
+        return c.boolean(share_waiting(status) || (status == "expired" && share_time(c, c.arg(3))? < share_due(c, group, row)? + 604800000.0))
+    }
+    if rule == "forgotten" { return c.boolean(share_live(status) && share_time(c, c.arg(3))? > share_due(c, group, row)? + 691200000.0) }
+    let account = if share_account_row(c, row)? { c.get(row, "account")? } else { c.null() }
+    let posted = !pair_empty(c, account)? && share_truth(c, account, "posted")?
+    if rule == "sent" {
+        let reached = c.get(row, "reached")?
+        if !pair_empty(c, reached)? { return reached }
+        return c.boolean(share_truth(c, row, "url")? || posted)
+    }
+    let possible = !posted && !pair_empty(c, account)? && share_truth(c, account, "attempted")?
+    if rule == "accept" { return c.boolean(share_live(status) || possible) }
+    let delivery = c.get(row, "delivery")?
+    let delivered = !pair_empty(c, delivery)? && share_truth(c, delivery, "delivered")?
+    let pending = !pair_empty(c, delivery)? && !delivered
+    if rule == "pending" { return c.boolean((!share_truth(c, row, "dismissed")? && share_waiting(status)) || possible || pending) }
+    let has = share_truth(c, row, "shareId")? || ((posted || possible) && share_truth(c, account, "shareId")?)
+    let close = has && !share_truth(c, row, "relayClosed")? && !possible &&
+        (delivered || status == "failed" || (status == "answered" && !share_truth(c, row, "answer")?))
+    if rule == "close" { return c.boolean(close) }
+    let withdrawals = c.get(row, "withdrawing")?
+    c.boolean((has && share_live(status)) || possible || pending || close ||
+        (!pair_empty(c, withdrawals)? && core.napi.js_len(c.env, withdrawals)? > 0))
+}
+
+pub fn account_share_validate_action(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let action = c.text(c.arg(0))?
+    let row = c.arg(1)
+    let status = c.text(c.get(row, "status")?)?
+    if action == "dismiss" {
+        if status != "expired" { return c.string("Only an expired link can leave the waiting list")? }
+        return c.null()
+    }
+    if action == "contact" {
+        if !share_account_row(c, row)? { return c.string("This person gets a link, not a page in their account")? }
+        if !share_waiting(status) || share_live(status) { return c.string("The page is already in their account; withdraw it first")? }
+        return c.null()
+    }
+    if status == "answered" { return c.string("They already answered")? }
+    if action == "cancel" {
+        if status == "expired" { return c.string("The link already expired")? }
+        return c.null()
+    }
+    if status == "cancelled" { return c.string("The link was cancelled")? }
+    if status == "draft" { return c.string("The message is still a draft")? }
+    if !core.napi.js_is(c.env, c.get(c.arg(2), "documentState")?, "ready")? { return c.string("The page is still being prepared")? }
+    c.null()
+}
+
+pub fn account_share_pending(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.get(c.arg(0), "recipients")?
+    let pending = core.napi.js_list(c.env, [])?
+    let late = false
+    let draft = false
+    for i in 0..core.napi.js_len(c.env, rows)?.to_u64() {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        let status = c.get(row, "status")?
+        if core.napi.js_is(c.env, status, "draft")? { draft = true }
+        if share_truth(c, row, "shareId")? || !(core.napi.js_is(c.env, status, "preparing")? ||
+            (core.napi.js_is_true(c.env, c.arg(1))? && core.napi.js_is(c.env, status, "failed")?)) { continue }
+        if share_time(c, c.arg(2))? > share_due(c, c.arg(0), row)? - 300000.0 {
+            late = true
+            c.set(row, "status", c.string("expired")?)?
+            c.set(row, "error", c.null())?
+        } else { let _ = c.method(pending, "push", [row])? }
+    }
+    let out = c.object()?
+    c.set(out, "pending", pending)?
+    c.set(out, "late", c.boolean(late))?
+    if core.napi.js_len(c.env, pending)? == 0 {
+        let reason = if late { "The share expired before its page was uploaded" }
+            else if draft { "The message is still a draft; it goes out when the user sends it from the card" }
+            else { "Every recipient already has this page" }
+        c.set(out, "error", c.string(reason)?)?
+    }
+    out
+}
+
+pub fn account_share_merge(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.arg(1)
+    let state = c.arg(2)
+    let status = c.text(c.get(state, "status")?)?
+    if share_truth(c, state, "opens")? { c.set(row, "opens", c.get(state, "opens")?)? }
+    if share_live(status) || status == "expired" || status == "cancelled" {
+        c.set(row, "status", c.get(state, "status")?)?
+        if status == "cancelled" { c.set(row, "relayClosed", c.boolean(core.napi.js_is_true(c.env, c.get(state, "closed")?)?))? }
+    } else if status == "missing" {
+        if share_time(c, c.arg(3))? >= share_due(c, c.arg(0), row)? { c.set(row, "status", c.string("expired")?)? }
+        else {
+            c.set(row, "status", c.string("failed")?)?
+            c.set(row, "relayClosed", c.boolean(true))?
+            c.set(row, "error", c.string("The relay no longer has this link")?)?
+        }
+    } else if status == "answered" {
+        let at = c.get(state, "answeredAt")?
+        if pair_empty(c, at)? { at = c.call(c.arg(3), c.undefined(), [])? }
+        c.set(row, "answeredAt", at)?
+        if share_truth(c, state, "answer")? { return c.get(state, "answer")? }
+        c.set(row, "status", c.string("answered")?)?
+        c.set(row, "relayClosed", c.boolean(core.napi.js_is_true(c.env, c.get(state, "closed")?)?))?
+        c.set(row, "error", c.string("The relay no longer holds the answer")?)?
+    }
+    c.null()
+}
+
+pub fn account_share_rows(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.get(c.arg(0), "recipients")?
+    let delivery = c.arg(1)
+    let output = core.napi.js_list(c.env, [])?
+    let draft = !core.napi.js_same(c.env, c.get(c.arg(0), "message")?, c.null())?
+    for i in 0..core.napi.js_len(c.env, rows)?.to_u64() {
+        let input = core.napi.js_at(c.env, rows, i.to_u32())?
+        let row = c.object()?
+        c.set(row, "recipientId", c.string("r${i + 1}")?)?
+        c.set(row, "label", c.get(input, "label")?)?
+        let _ = c.method(core.napi.js_global(c.env, "Object")?, "assign", [row, c.call(c.arg(2), c.undefined(), [])?])?
+        if draft { c.set(row, "status", c.string("draft")?)? }
+        if !pair_empty(c, delivery)? && share_truth(c, input, "email")? {
+            let email = c.get(input, "email")?
+            let fields = c.call(c.arg(3), c.undefined(), [])?
+            let contact = c.method(c.get(delivery, "accountIds")?, "get", [email])?
+            c.set(fields, "ownAccountId", c.get(delivery, "ownAccountId")?)?
+            c.set(fields, "contactAccountId", if pair_empty(c, contact)? { c.null() } else { contact })?
+            c.set(row, "via", c.string("account")?)?
+            c.set(row, "email", email)?
+            c.set(row, "account", fields)?
+        }
+        let _ = c.method(output, "push", [row])?
+    }
+    output
+}
+
+pub fn account_share_poll_groups(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let map = core.napi.js_global(c.env, "Map")?
+    let groups = c.arg(0)
+    let output = core.napi.js_new(c.env, map, [])?
+    for i in 0..core.napi.js_len(c.env, groups)?.to_u64() {
+        let group = core.napi.js_at(c.env, groups, i.to_u32())?
+        let base = c.get(group, "relayBase")?
+        let rows = c.get(group, "recipients")?
+        for j in 0..core.napi.js_len(c.env, rows)?.to_u64() {
+            let row = core.napi.js_at(c.env, rows, j.to_u32())?
+            if !share_truth(c, row, "shareId")? || !share_live(c.text(c.get(row, "status")?)?) { continue }
+            let entries = c.method(output, "get", [base])?
+            if account_missing(c, entries)? {
+                entries = core.napi.js_new(c.env, map, [])?
+                let _ = c.method(output, "set", [base, entries])?
+            }
+            let entry = c.object()?
+            c.set(entry, "group", group)?
+            c.set(entry, "recipient", row)?
+            let _ = c.method(entries, "set", [c.get(row, "shareId")?, entry])?
+        }
+    }
+    output
+}

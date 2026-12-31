@@ -1,0 +1,94 @@
+namespace core
+
+priv fn gh_lower(c: Call, value: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.text(c.method(value, "toLowerCase", [])?)?
+}
+
+priv fn gh_same_repo(c: Call, a: u64, b: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in ["owner", "repo"] {
+        if gh_lower(c, c.get(a, key)?)? != gh_lower(c, c.get(b, key)?)? { return false }
+    }
+    true
+}
+
+priv fn gh_network(c: Call, a: u64, b: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gh_same_repo(c, a, b)? { return true }
+    let previous = c.get(a, "renamedFrom")?
+    if core.napi.js_type(c.env, previous)? is .Undefined { return false }
+    gh_same_repo(c, previous, b)?
+}
+
+pub fn gh_select_requested_repository(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let canonical = c.arg(0)
+    let wanted = c.arg(2)
+    let network: Vec<u64> = []
+    if core.napi.js_is_array(c.env, c.arg(1))? { network = gh_values(c, c.arg(1))? }
+    for repo in network {
+        if core.napi.js_is(c.env, c.get(repo, "source")?, "origin")? {
+            canonical = repo
+            break
+        }
+    }
+    if !core.napi.js_truthy(c.env, wanted)? { return canonical }
+    if gh_same_repo(c, canonical, wanted)? { return wanted }
+    if gh_network(c, canonical, wanted)? { return canonical }
+    for repo in network { if gh_network(c, repo, wanted)? { return wanted } }
+    c.null()
+}
+
+pub fn gh_repo_key(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.string("${gh_lower(c, c.arg(0))?}/${gh_lower(c, c.arg(1))?}")?
+}
+
+priv fn gh_authority(c: Call, value: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let host = gh_lower(c, value)?
+    if host.ends_with(":443") { return host[0..host.len() - 4].clone() }
+    host
+}
+
+priv fn gh_match(c: Call, text: u64, pattern: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let regex = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string(pattern)?, c.string("i")?])?
+    c.method(regex, "exec", [text])?
+}
+
+priv fn gh_link(c: Call, text: u64, host: u64, family: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parts = gh_match(c, text, r"^https?://([^/\s]+)/([^/\s]+)/([^/\s]+)/(issues|pull|discussions)/(\d+)(?:[/?#]\S*)?$")?
+    if gh_missing(c, parts)? { return c.null() }
+    let link = gh_authority(c, core.napi.js_at(c.env, parts, 1)?)?
+    let connected = gh_authority(c, host)?
+    if link != connected && !(connected == "github.com" && link == "www.github.com") { return c.null() }
+    if core.napi.js_truthy(c.env, family)? && (gh_lower(c, core.napi.js_at(c.env, parts, 4)?)? == "discussions") != core.napi.js_is(c.env, family, "discussion")? { return c.null() }
+    let out = c.object()?
+    c.set(out, "owner", core.napi.js_at(c.env, parts, 2)?)?
+    c.set(out, "repo", core.napi.js_at(c.env, parts, 3)?)?
+    c.set(out, "number", c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [core.napi.js_at(c.env, parts, 5)?])?)?
+    out
+}
+
+pub fn gh_parse_reference_link(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_link(c, c.method(c.arg(0), "trim", [])?, c.arg(1), c.arg(2))?
+}
+
+pub fn gh_parse_reference_lookup(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = c.method(c.arg(0), "trim", [])?
+    let family = c.string(if core.napi.js_is(c.env, c.arg(2), "discussion")? { "discussion" } else { "item" })?
+    let hash = gh_match(c, text, r"^#?(\d+)$")?
+    let out = c.object()?
+    let repos = c.arg(1)
+    if !gh_missing(c, hash)? {
+        c.set(out, "number", c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [core.napi.js_at(c.env, hash, 1)?])?)?
+    } else {
+        let host = c.arg(3)
+        if core.napi.js_type(c.env, host)? is .Undefined { host = c.string("github.com")? }
+        if gh_missing(c, gh_match(c, text, "^https?://")?)? { text = c.string("https://${c.text(text)?}")? }
+        let link = gh_link(c, text, host, family)?
+        if gh_missing(c, link)? { return c.null() }
+        let target: Vec<u64> = []
+        for repo in gh_values(c, repos)? { if gh_network(c, repo, link)? { target.push(repo) } }
+        repos = core.napi.js_list(c.env, target)?
+        c.set(out, "number", c.get(link, "number")?)?
+    }
+    c.set(out, "repos", repos)?
+    c.set(out, "family", family)?
+    out
+}

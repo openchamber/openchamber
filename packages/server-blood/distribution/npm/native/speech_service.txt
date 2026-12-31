@@ -1,0 +1,4 @@
+speech.preferred speech_preferred call
+speech.missing speech_missing call
+speech.serviceStatus speech_service_status call
+speech.choice speech_choice call

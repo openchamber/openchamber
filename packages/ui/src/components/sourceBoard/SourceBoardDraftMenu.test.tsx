@@ -73,7 +73,7 @@ const capabilities = (overrides: Partial<SourceControlCapabilities> = {}): Sourc
 const setUp = async (overrides: Partial<SourceControlCapabilities> = {}, descriptor?: SourceControlProviderDescriptor) => {
   const { useSourceControlProviderRegistry } = await import('@/lib/source-control/providers/registry');
   const { githubLikeDescriptor } = await import('@/lib/source-control/providers/descriptor.fixture');
-  const { createWebAPIs } = await import('../../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../../browser/src/api/index');
   const ordered = [descriptor ?? githubLikeDescriptor()];
   useSourceControlProviderRegistry.setState({ ordered, byId: new Map(ordered.map((entry) => [entry.id, entry])), status: 'ready', holdsList: true });
   const sent: Array<{ kind: 'ready' | 'draft'; input: ReadyChangeRequestInput | DraftChangeRequestInput }> = [];

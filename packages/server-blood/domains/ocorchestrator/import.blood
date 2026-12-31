@@ -1,0 +1,155 @@
+namespace ocorchestrator
+
+priv fn columns(db: Db, table: str) -> Vec<str> needs { Native } fails { Error } {
+    let names: Vec<str> = []
+    for row in db.all("PRAGMA table_info($table)", [])? {
+        if row.len() < 2 { fail .Invalid }
+        let .Text(name) = row[1] else { fail .Invalid }
+        names.push(name.clone())
+    }
+    if names.is_empty() { fail .Invalid }
+    names
+}
+
+priv fn transfer(db: Db, source: Db, table: str, prefix: str) needs { Native } fails { Error } {
+    let target = "$prefix$table"
+    let fields = columns(db, target)?
+    if fields != columns(source, table)? { fail .Invalid }
+    let sequence = table == "events" || table == "decisions" || table == "facts"
+    if !sequence { fields.push("rowid") }
+    let markers: Vec<str> = []
+    for _ in fields { markers.push("?") }
+    let list = std.text.join(fields, ",")
+    let insert = "INSERT INTO $target($list) VALUES(${std.text.join(markers, ",")})"
+    let s = statement(source, "SELECT $list FROM $table ORDER BY rowid", [])?
+    defer { let _ = Native.finish(s) }
+    loop {
+        let rc = Native.step(s)
+        if rc == 101 { break }
+        if rc != 100 { checked(rc)? }
+        let row: Vec<Value> = []
+        for i in 0..fields.len() { row.push(cell(s, i.to_i32())?) }
+        db.run(insert, row)?
+    }
+    if sequence {
+        for row in source.all("SELECT coalesce(seq,0) FROM sqlite_sequence WHERE name=?", [.Text(table.clone())])? {
+            db.run("DELETE FROM sqlite_sequence WHERE name=?", [.Text(target.clone())])?
+            db.run("INSERT INTO sqlite_sequence(name,seq) VALUES(?,?)", [.Text(target.clone()),row[0].clone()])?
+        }
+    }
+}
+
+priv fn publication_key(source: str) -> bool {
+    if source.is_empty() || source.len() > 96 { return false }
+    for i in 0..source.len() {
+        let c = source.byte(i)
+        if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { continue }
+        if i == 0 || !(c == '-' || c == '_' || c == '.' || c == ':') { return false }
+    }
+    true
+}
+
+priv fn js_space(c: std.text.Char) -> bool {
+    c == 0xfeff || (c != 0x85 && std.text.is_whitespace(c))
+}
+
+priv fn within(text: str, limit: u64) -> bool {
+    let units: u64 = 0
+    for c in text.chars() {
+        units += if c > 65535 { 2 } else { 1 }
+        if units > limit { return false }
+    }
+    true
+}
+
+priv fn required_text(raw: str) -> str fails { Error } {
+    let text = ""
+    let end: u64 = 0
+    for c in raw.chars() {
+        if !js_space(c) {
+            std.text.push_char(mut text, c)
+            end = text.len()
+        } else if end != 0 { std.text.push_char(mut text, c) }
+    }
+    if end == 0 || !within(text[0..end], 8000) { fail .Invalid }
+    text[0..end].clone()
+}
+
+priv fn model(value: str) -> bool {
+    if !within(value, 256) { return false }
+    for c in value.chars() { if js_space(c) { return false } }
+    let parts = value.split("#")
+    if parts.len() > 2 || (parts.len() == 2 && parts[1].is_empty()) { return false }
+    let slash = parts[0].find("/") ?? return false
+    slash > 0 && slash + 1 < parts[0].len()
+}
+
+priv fn search_key(value: str) -> str needs { Native } fails { Error } {
+    // Input is bounded by the publication schema. Allow UTF-8 expansion.
+    let capacity = value.len() * 4
+    let out = std.bytes.Bytes.zeroed(capacity)
+    let size = Native.lower(value, mut out.slice_mut(0, capacity))
+    if size < 0 { fail .Invalid }
+    std.text.from_utf8_slice(out.view_of()[0..size.to_u64()]) ?? fail .Invalid
+}
+
+priv fn inline_facts(db: Db) needs { Native } fails { Error } {
+    for row in db.all("SELECT id,body FROM pools", [])? {
+        let .Text(id) = row[0] else { fail .Invalid }
+        let .Text(body) = row[1] else { fail .Invalid }
+        validate_envelope(id, std.json.Value.parse(body) ?? fail .Invalid)?
+    }
+    let query = """
+        SELECT p.id,json_extract(j.value,'$.source'),json_extract(j.value,'$.text'),
+          json_patch(json_object('source',json_extract(j.value,'$.source')),
+            json_object('sessionId',json_extract(j.value,'$.sessionId'),'attempt',json_extract(j.value,'$.attempt'))),
+          json_extract(j.value,'$.attempt')
+        FROM pools p,json_each(p.body,'$.knowledge') j ORDER BY p.rowid,j.key
+        """
+    let insert = """
+        INSERT INTO pool_facts(pool,seq,body,author,search)
+        VALUES(?,(SELECT coalesce(max(seq),0)+1 FROM pool_facts WHERE pool=?),?,?,?)
+        ON CONFLICT(pool,body) DO NOTHING
+        """
+    for row in db.all(query, [])? {
+        let .Text(source) = row[1] else { fail .Invalid }
+        let .Text(raw) = row[2] else { fail .Invalid }
+        let text = required_text(raw)?
+        if !publication_key(source) { fail .Invalid }
+        if !(row[4] is .Null) {
+            let .Integer(n) = row[4] else { fail .Invalid }
+            if n < 1 || n > 9007199254740991 { fail .Invalid }
+        }
+        let search = search_key("$source\n$text")?
+        db.run(insert, [row[0].clone(),row[0].clone(),.Text(text.clone()),row[3].clone(),.Text(search.clone())])?
+    }
+    exec(db, "UPDATE pools SET body=json_set(body,'$.knowledge',json('[]')) WHERE json_array_length(body,'$.knowledge')>0")?
+}
+
+priv fn import_source(db: Db, dir: str, scope: Scope) needs { Native } fails { Error } {
+    let path = "$dir/${legacy(scope)}"
+    if !exists(path)? { return }
+    let source = connect(path, 0)?
+    defer source.close()
+    exec(source, "PRAGMA query_only=ON; BEGIN")?
+    let v = version(source)?
+    if v != 0 && !(scope is .Squad && v == 1) { fail .Unsupported }
+    match scope {
+        .Watch => {
+            for table in ["subscriptions","events","deliveries"] { transfer(db, source, table, "watch_")? }
+        },
+        .Lead => {
+            for table in ["decisions","pending_answers","facts","quota_cursors","clocks","strategy","reviews","pool_snapshots","summaries"] {
+                transfer(db, source, table, "lead_")?
+            }
+        },
+        .Squad => {
+            transfer(db, source, "pools", "")?
+            if v == 1 || source.scalar("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='pool_facts'")? > 0 {
+                transfer(db, source, "pool_facts", "")?
+            }
+            inline_facts(db)?
+        },
+    }
+    exec(source, "COMMIT")?
+}

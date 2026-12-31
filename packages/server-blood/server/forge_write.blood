@@ -1,0 +1,340 @@
+namespace server
+
+// Paths below are relative to the granted repository, never a request URL.
+@derive(std.Json)
+priv struct ForgePlan {
+    priv route: u32
+    priv number: u64
+    priv pull: bool
+    priv head: str
+    priv base: str
+    priv sha: str
+    priv path: str
+    priv body: str
+}
+
+priv fn fw_text(doc: std.json.Value, key: str, required: bool) -> Option<str> {
+    let value = doc.get(key) ?? return if required { .None } else { .Some("") }
+    let text = value.as_str()?
+    if scm_key(text).is_empty() || gl_units(text) > 65536 { return .None }
+    .Some(text)
+}
+
+priv fn fw_plan(route: u32, doc: std.json.Value, b: ScmBinding) -> Option<ForgePlan> {
+    if !answer_unique(doc) || field_text(doc,"provider") != b.provider || field_text(doc,"instance") != b.instance ||
+        field_text(doc,"directory") != b.directory || field_text(doc,"repositoryId") != b.repositoryId ||
+        field_text(doc,"primaryRemote") != b.primaryRemote || field_text(doc,"accountId") != b.accountId ||
+        gl_id(doc,"bindingRevision") != b.bindingRevision { return .None }
+    let key = scm_key(field_text(doc,"idempotencyKey"))
+    if key.is_empty() || gl_units(key) > 256 { return .None }
+    if route == 2537 { return fw_pr_plan(route,doc,b) }
+    let target = doc.get("target") ?? return .None
+    let project = target.get("project") ?? return .None
+    let number = gl_id(target,"number")
+    if number == 0 || project.len() != 2 || field_text(project,"owner") != b.owner ||
+        field_text(project,"name") != b.repo { return .None }
+    let pull = route != 2530 && route != 2535 && route != 2548 && route != 2550 && route != 2552 && route != 2554
+    let fields: u64 = 2
+    for name in ["head","base","headSha"] {
+        if target.get_view(name).is_some() {
+            let value = field_text(target,name)
+            if !pull || value.is_empty() || value != scm_key(value) || value.len() > 1024 { return .None }
+            fields += 1
+        }
+    }
+    if target.len() != fields { return .None }
+    if b.provider == "gerrit" { return gr_plan(route,doc,target) }
+    if route >= 2538 && route <= 2541 { return fw_pr_plan(route,doc,b) }
+    if route >= 2542 && route <= 2548 { return fw_comments_plan(route,doc,b) }
+    if route >= 2549 && route <= 2554 { return fw_fields_plan(route,doc,b) }
+    let sha = field_text(target,"headSha")
+    let path = if pull { "/pulls/$number" } else { "/issues/$number" }
+    let payload = std.json.object()
+    let count: u64 = 10
+    if route == 2530 || route == 2531 {
+        let title = scm_key(field_text(doc,"title"))
+        if title.is_empty() || (!pull && gl_units(title) > 256) { return .None }
+        payload.push("title",.Str(title))
+        if doc.get_view("body") is .Some(body) {
+            payload.push("body",.Str(body.as_str()?))
+            count += 1
+        }
+    } else if route == 2532 {
+        let event = match field_text(doc,"verdict") {
+            "approve" => "APPROVED",
+            "request-changes" => "REQUEST_CHANGES",
+            "comment" => "COMMENT",
+            _ => return .None,
+        }
+        if sha.is_empty() { return .None }
+        let body = fw_text(doc,"body",event == "REQUEST_CHANGES")?
+        if !body.is_empty() { count += 1 }
+        payload.push("event",.Str(event))
+        payload.push("body",.Str(body))
+        path.push("/reviews")
+    } else if route == 2533 {
+        let method = field_text(doc,"method")
+        if method != "merge" && method != "squash" && method != "rebase" { return .None }
+        payload.push("Do",.Str(method))
+        path.push("/merge")
+    } else if route == 2534 {
+        let id = (doc.get("reviewId") ?? .Null).as_str() ?? "${gl_id(doc,"reviewId")}"
+        let review = gl_number(id)?
+        let dismiss = true
+        if doc.get_view("dismissed") is .Some(flag) {
+            dismiss = flag.as_bool()?
+            count += 1
+        }
+        let reason = fw_text(doc,"message",dismiss)?
+        if !reason.is_empty() {
+            count += 1
+            payload.push("message",.Str(reason))
+        }
+        let action = if dismiss { "dismissals" } else { "undismissals" }
+        path.push("/reviews/$review/$action")
+    } else if route == 2535 || route == 2536 {
+        let id = gl_number(field_text(doc,"commentId"))?
+        path = "/issues/comments/$id"
+        count += 1
+        payload.push("body",.Str(fw_text(doc,"body",true)?))
+    } else { return .None }
+    if doc.len() != count { return .None }
+    .Some(ForgePlan { route, number, pull, head: field_text(target,"head"), base: field_text(target,"base"),
+        sha, path, body: std.json.encode(payload.finish()) })
+}
+
+// Persist the resolved coordinates and result, so replay never consults a
+// possibly different head. The existing ledger also reads these as taken keys.
+@derive(std.Json)
+priv struct ForgeOutcome {
+    priv digest: str
+    priv head: str
+    priv base: str
+    priv sha: str
+    priv merged: bool
+}
+
+priv fn fw_receipt(g: ScmGrant, plan: ForgePlan, outcome: ForgeOutcome, replay: bool,
+    action_result: std.json.Value = .Null) -> ScmReply {
+    let b = g.binding
+    let project = std.json.object()
+    project.push("id",.Str(if b.provider == "gerrit" { gr_project(b) } else { "${g.projectId}" }))
+    project.push("owner",.Str(b.owner.clone()))
+    project.push("name",.Str(b.repo.clone()))
+    let target = std.json.object()
+    target.push("repositoryId",.Str(b.repositoryId.clone()))
+    target.push("bindingRevision",std.json.Value.from_u64(b.bindingRevision))
+    target.push("primaryRemote",.Str(b.primaryRemote.clone()))
+    target.push("project",project.finish())
+    target.push("number",std.json.Value.from_u64(plan.number))
+    if plan.pull {
+        target.push("head",.Str(outcome.head.clone()))
+        target.push("base",.Str(outcome.base.clone()))
+        if !outcome.sha.is_empty() { target.push("headSha",.Str(outcome.sha.clone())) }
+    }
+    let actor = std.json.object()
+    actor.push("provider",.Str(b.provider.clone()))
+    actor.push("instance",.Str(b.instance.clone()))
+    actor.push("providerAccountId",.Str(g.providerUserId.clone()))
+    let result = std.json.object()
+    if plan.route == 2533 { result.push("merged",.Bool(outcome.merged)) }
+    if plan.route == 2532 {
+        let data = std.json.Value.parse(plan.body) ?? .Null
+        result.push("commented",.Bool(!field_text(data,"body").is_empty()))
+    }
+    let receipt = std.json.object()
+    receipt.push("actor",actor.finish())
+    receipt.push("target",target.finish())
+    receipt.push("result",if action_result.is_null() { result.finish() } else { action_result.clone() })
+    receipt.push("replayed",.Bool(replay))
+    receipt.push("status",.Str("succeeded"))
+    gl_ok(receipt.finish())
+}
+
+priv fn fw_target(plan: ForgePlan, g: ScmGrant, raw: std.json.Value, digest: str) -> Option<ForgeOutcome> {
+    let state = field_text(raw,"state")
+    if gl_id(raw,"number") != plan.number || scm_key(field_text(raw,"title")).is_empty() ||
+        scm_key(field_text(raw,"html_url")).is_empty() || (state != "open" && state != "closed") { return .None }
+    if !plan.pull {
+        if !(raw.get("pull_request") ?? .Null).is_null() { return .None }
+        return .Some(ForgeOutcome { digest: digest.clone(), head: "", base: "", sha: "", merged: false })
+    }
+    let source = raw.get("head") ?? return .None
+    let dest = raw.get("base") ?? return .None
+    let head = field_text(source,"ref")
+    let base = field_text(dest,"ref")
+    let sha = field_text(source,"sha")
+    if gl_id(dest.get("repo") ?? .Null,"id") != g.projectId || head.is_empty() || base.is_empty() ||
+        head.len() > 1024 || base.len() > 1024 || sha.len() > 1024 ||
+        (!plan.head.is_empty() && plan.head != head) || (!plan.base.is_empty() && plan.base != base) ||
+        (!plan.sha.is_empty() && plan.sha != sha) { return .None }
+    .Some(ForgeOutcome { digest: digest.clone(), head, base, sha, merged: false })
+}
+
+priv fn fw_get(g: ScmGrant, path: str, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<std.json.Value>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    if !gl_current(g,dir,config,meta,pages) { return .None }
+    let req = http.ClientRequest.get("${g.binding.instance}/api/v1$path")
+    let reply = so_send(g,dir,config,req.with_max_response_bytes(1048576).with_timeout(http.ClientTimeout {
+        total_ms: 5000, connect_ms: 1000, headers_ms: 4000
+    })) ?? return .None
+    if reply.status < 200 || reply.status >= 300 { return .None }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .None
+    if !answer_unique(doc) { return .None }
+    .Some(doc)
+}
+
+priv fn fw_note_matches(note: std.json.Value, b: ScmBinding, number: u64) -> bool {
+    let href = field_text(note,"issue_url")
+    if href.is_empty() { href = field_text(note,"pull_request_url") }
+    let prefix = "${b.instance}/${b.owner}/${b.repo}"
+    let issue = "$prefix/issues/$number"
+    let pull = "$prefix/pulls/$number"
+    href == issue || href == "$issue/" || href == pull || href == "$pull/"
+}
+
+priv fn forge_write(req: http.Request, g: ScmGrant, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> ScmReply
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let bad = scm_error(400,"INVALID_SOURCE_CONTROL_MUTATION_CONTEXT")
+    let invalid = scm_error(409,"SOURCE_CONTROL_MUTATION_TARGET_INVALID")
+    let busy = scm_error(503,"SOURCE_CONTROL_MUTATIONS_UNAVAILABLE")
+    let unknown = scm_error(409,"SOURCE_CONTROL_MUTATION_OUTCOME_UNKNOWN")
+    let conflict = scm_error(409,"SOURCE_CONTROL_MUTATION_CONFLICT")
+    let failed = scm_error(502,"MALFORMED_PROVIDER_RESPONSE")
+    let b = g.binding
+    let doc = std.json.Value.parse_bytes(req.body_bytes()) ?? return bad
+    if req.route_id == 2537 {
+        for name in ["remote","headRemote"] {
+            let remote = scm_key(field_text(doc,name))
+            if !remote.is_empty() && remote != b.primaryRemote { return scm_error(409,"SOURCE_CONTROL_MUTATION_REMOTE_MISMATCH") }
+        }
+    }
+    let plan = fw_plan(req.route_id,doc,b) ?? return bad
+    let key = fetch_digest(scm_key(field_text(doc,"idempotencyKey")))
+    let digest = fetch_digest("forge-write\0${std.json.encode(g)}\0${std.json.encode(plan)}")
+    let file = "scm-local-ledger.json"
+    let previous = result_raw(dir,file) ?? return busy
+    let ledger = so_ledger(previous) ?? return busy
+    for i in 0..ledger.len() {
+        let row = ledger[i]
+        if row.key != key { continue }
+        if b.provider == "gerrit" && !row.succeeded && row.digest == "running:$digest" {
+            let result = gr_recover(plan,g,digest,dir,config,meta,pages) ?? unknown.clone()
+            if !gl_current(g,dir,config,meta,pages) { return unknown }
+            ledger[i].succeeded = result.status == 200
+            ledger[i].digest = if field_text(std.json.Value.parse(result.json) ?? .Null,"code") == "SOURCE_CONTROL_MUTATION_OUTCOME_UNKNOWN" {
+                digest.clone()
+            } else { std.json.encode(ForgeSaved { digest, status: result.status, json: result.json.clone() }) }
+            if !checkpoint(dir,config,file,previous,std.json.encode(ledger)) { return unknown }
+            return result
+        }
+        if plan.route >= 2537 || b.provider == "gerrit" { return fw_replay(row,digest) }
+        if scm_refusal(row,digest) is .Some(error) { return error }
+        if row.succeeded {
+            let saved = std.json.decode<ForgeOutcome>(row.digest) ?? return conflict
+            if saved.digest != digest || std.json.encode(saved) != row.digest { return conflict }
+            return fw_receipt(g,plan,saved,true)
+        }
+        if row.digest != digest { return conflict }
+        return unknown
+    }
+    if ledger.len() >= 4096 { return busy }
+    if b.provider == "gerrit" {
+        ledger.push(ScmRow { key, digest: digest.clone(), succeeded: false })
+        return fw_action(plan,g,.Null,dir,config,meta,pages,previous,mut ledger)
+    }
+    let root = "/repos/${b.owner}/${b.repo}"
+    let project = fw_get(g,root,dir,config,meta,pages) ?? return failed
+    if gl_id(project,"id") != g.projectId || field_text(project,"name") != b.repo ||
+        field_text(project.get("owner") ?? .Null,"login") != b.owner { return invalid }
+    if plan.route >= 2537 {
+        ledger.push(ScmRow { key, digest: digest.clone(), succeeded: false })
+        return fw_action(plan,g,project,dir,config,meta,pages,previous,mut ledger)
+    }
+    let item = if plan.pull { "$root/pulls/${plan.number}" } else { "$root/issues/${plan.number}" }
+    let current = fw_get(g,item,dir,config,meta,pages) ?? return failed
+    let outcome = fw_target(plan,g,current,digest) ?? return invalid
+    let route = plan.route
+    let path = "$root${plan.path}"
+    let data = std.json.Value.parse(plan.body) ?? return bad
+    let payload = plan.body.clone()
+    if route == 2532 {
+        let viewer = fw_get(g,"/user",dir,config,meta,pages) ?? return failed
+        let login = field_text(viewer,"login")
+        if login.is_empty() || gl_id(viewer,"id") == 0 || "${b.instance}#${gl_id(viewer,"id")}" != g.providerUserId { return invalid }
+        let reviews = fw_get(g,path,dir,config,meta,pages) ?? return failed
+        if !reviews.is_array() { return failed }
+        let pending: u64 = 0
+        for i in 0..reviews.len() {
+            let review = reviews.at(i) ?? return failed
+            if field_text(review,"state") != "PENDING" { continue }
+            let user = review.get("user") ?? return failed
+            if field_text(user,"login") != login { continue }
+            if pending != 0 || gl_id(review,"id") == 0 { return failed }
+            if field_text(data,"event") != "COMMENT" && field_text(review,"commit_id") != outcome.sha { return invalid }
+            pending = gl_id(review,"id")
+        }
+        if pending != 0 { path.push("/$pending") }
+        else {
+            if field_text(data,"event") == "COMMENT" && field_text(data,"body").is_empty() {
+                return scm_error(422,"SOURCE_CONTROL_MUTATION_FAILED")
+            }
+            let review = std.json.object()
+            review.push("event",.Str(field_text(data,"event")))
+            review.push("commit_id",.Str(outcome.sha.clone()))
+            review.push("body",.Str(field_text(data,"body")))
+            payload = std.json.encode(review.finish())
+        }
+    } else if route == 2533 && !outcome.sha.is_empty() {
+        let merge = std.json.object()
+        merge.push("Do",.Str(field_text(data,"Do")))
+        merge.push("head_commit_id",.Str(outcome.sha.clone()))
+        payload = std.json.encode(merge.finish())
+    } else if route == 2535 || route == 2536 {
+        let note = fw_get(g,path,dir,config,meta,pages) ?? return failed
+        if !fw_note_matches(note,b,plan.number) { return invalid }
+    }
+    let method = if route >= 2532 && route <= 2534 { http.Method.Post } else { http.Method.Patch }
+    let request = http.ClientRequest.new(method,"${b.instance}/api/v1$path").with_json_body(payload)
+    if !gl_current(g,dir,config,meta,pages) { return invalid }
+    ledger.push(ScmRow { key, digest: digest.clone(), succeeded: false })
+    let reserved = std.json.encode(ledger)
+    if !checkpoint(dir,config,file,previous,reserved) { return busy }
+    if !gl_current(g,dir,config,meta,pages) { return unknown }
+    let reply = so_send(g,dir,config,request.with_max_response_bytes(1048576).with_timeout(http.ClientTimeout {
+        total_ms: 5000, connect_ms: 1000, headers_ms: 4000
+    })) ?? return unknown
+    if reply.status >= 400 && reply.status < 500 {
+        if route == 2533 && (reply.status == 405 || reply.status == 409) && !outcome.sha.is_empty() {
+            if fw_get(g,item,dir,config,meta,pages) is .Some(now) {
+                if field_text(now.get("head") ?? .Null,"sha") != outcome.sha {
+                    return scm_refused(dir,config,reserved,mut ledger,409)
+                }
+            }
+        }
+        return scm_refused(dir,config,reserved,mut ledger,reply.status.to_u64())
+    }
+    if reply.status < 200 || reply.status >= 300 { return unknown }
+    if route == 2533 {
+        let after = fw_get(g,item,dir,config,meta,pages) ?? return unknown
+        if fw_target(plan,g,after,digest).is_none() { return unknown }
+        outcome.merged = (after.get("merged") ?? .Null).as_bool() ?? false
+    } else if route != 2534 {
+        let raw = std.json.Value.parse_bytes(reply.body) ?? return unknown
+        if !answer_unique(raw) { return unknown }
+        if route == 2530 || route == 2531 {
+            if fw_target(plan,g,raw,digest).is_none() { return unknown }
+            if !plan.pull && (field_text(raw,"title") != field_text(data,"title") ||
+                (data.get_view("body").is_some() && field_text(raw,"body") != field_text(data,"body"))) { return unknown }
+        } else if route == 2532 {
+            if gl_id(raw,"id") == 0 { return unknown }
+        } else if field_text(raw,"body") != field_text(data,"body") { return unknown }
+    }
+    let last = ledger.len() - 1
+    ledger[last].digest = std.json.encode(outcome)
+    ledger[last].succeeded = true
+    if !checkpoint(dir,config,file,reserved,std.json.encode(ledger)) { return unknown }
+    fw_receipt(g,plan,outcome,false)
+}

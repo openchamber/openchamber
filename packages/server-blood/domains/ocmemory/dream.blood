@@ -1,0 +1,135 @@
+namespace ocmemory
+
+priv struct Dream {
+    priv file: str
+    priv data: std.json.Value
+    priv record: std.json.Value
+    priv bound: bool
+    priv undone: bool
+    priv snapshot: std.json.Value
+}
+
+priv fn state_file(path: str) -> std.json.Value needs { std.sys.Fs } fails { Fault } {
+    let .Some(doc) = load(path)? else { fail .Conflict }
+    if !doc.is_object() { fail .Conflict }
+    for key in ["entries", "notes", "todos", "plans", "planSessions"] {
+        if doc.get_view(key).is_some() { fail .Conflict }
+    }
+    if doc.get_view("memoryFile") is .Some(v) && !v.is_str() { fail .Conflict }
+    doc
+}
+
+priv fn dream(t: Target) -> Dream needs { std.sys.Fs } fails { Fault } {
+    let file = "${t.dir}/memory-dream.json"
+    let data = state_file(file)?
+    let binding = text(data, "memoryFile")
+    if !binding.is_empty() && binding != memory_path(t) {
+        file = "${t.dir}/memory-dream-${std.enc.hex_32(std.crypto.sha256(memory_path(t)))}.json"
+        data = state_file(file)?
+        if text(data, "memoryFile") != memory_path(t) { fail .Conflict }
+    }
+    let record = field(data, "record")
+    if timestamp(field(record, "finishedAt"), -1.0) < 0.0 { fail .Conflict }
+    let undone = field(record, "undone").as_bool() ?? false
+    let snapshot = field(data, "snapshot")
+    Dream { file, data, record, bound: !binding.is_empty(), undone, snapshot }
+}
+
+priv fn docs(list: std.json.Value) -> str {
+    if !list.is_array() || list.len() > 200 { return "[]" }
+    for i in 0..list.len() {
+        let value = list.at(i) ?? return "[]"
+        if (value.as_str() ?? "").is_empty() { return "[]" }
+    }
+    std.json.encode(list)
+}
+
+priv fn count(record: std.json.Value, key: str) -> u64 {
+    let n = field(record, key).as_u64() ?? return 0
+    if n > 9007199254740991 { 0 } else { n }
+}
+
+priv fn Dream.json(d: Dream, restoring: bool) -> str {
+    let r = d.record.clone()
+    let finished = std.json.encode(field(r, "finishedAt"))
+    let status = if text(r, "status") == "failed" { "failed" } else { "done" }
+    let merged = count(r, "merged")
+    let removed = count(r, "removed")
+    let rewritten = count(r, "rewritten")
+    let message = clip(text(r, "error"), 500)
+    let err = if message.is_empty() { "null" } else { std.json.encode(message) }
+    let links = docs(field(r, "toDocs"))
+    let undone = restoring || d.undone
+    let out = "{\"finishedAt\":$finished,\"status\":\"$status\",\"merged\":$merged,\"removed\":$removed,\"rewritten\":$rewritten"
+    out.push(",\"undone\":$undone,\"error\":$err,\"toDocs\":$links")
+    if !restoring {
+        let can = !undone && d.bound && d.snapshot.is_array()
+        out.push(",\"canUndo\":$can")
+    }
+    out.push("}")
+    out
+}
+
+priv fn preview(t: Target) -> str needs { std.sys.Fs } {
+    let state = dream(t) ?? return "null"
+    state.json(false)
+}
+
+// Only roll back versions still owned by the pass. A missing current row
+// with an after-version means the user deleted it later.
+priv fn restore(t: Target, state: Dream) -> Vec<Entry> needs { std.sys.Fs } fails { Fault } {
+    let before = sanitize(state.snapshot, t.limit, t.now)
+    let after = field(state.data, "after")
+    if !after.is_array() { fail .Conflict }
+    let versions: Map<str, f64> = Map.new()
+    for i in 0..after.len() {
+        let row = after.at(i) ?? fail .Conflict
+        let id = text(row, "id")
+        if id.is_empty() { fail .Conflict }
+        let stamp = field(row, "updatedAt").as_f64() ?? fail .Conflict
+        for old in before {
+            if old.id == id {
+                versions.insert(id.clone(), stamp)
+                break
+            }
+        }
+    }
+    // An invalid pass returns 409 even when the memory document is unreadable.
+    let current = read_entries(t, true)?
+    let result: Vec<Entry> = []
+    let ids: Vec<str> = []
+    for item in current {
+        ids.push(item.id.clone())
+        let kept = item.clone()
+        if versions.lookup(item.id) == .Some(item.updated) {
+            for old in before {
+                if old.id == item.id && old.updated != item.updated {
+                    kept = old.clone()
+                    break
+                }
+            }
+        }
+        result.push(kept)
+    }
+    for old in before {
+        if !versions.contains(old.id) && !ids.contains(old.id) { result.push(old.clone()) }
+    }
+    order(mut result)
+    result.slice(0, std.num.min(t.limit, result.len()))
+}
+
+priv fn undo(t: Target, matcher: regex.Matcher) -> Reply needs { std.sys.Fs } fails { Fault } {
+    let state = dream(t) ?? fail .Conflict
+    if !state.bound || state.undone || !state.snapshot.is_array() { fail .Conflict }
+    let rows = render(restore(t, state)?, matcher)
+    let record = state.json(true)
+    let last = timestamp(field(state.data, "lastRunAt"), -1.0)
+    let at = if last < 0.0 { "null" } else { std.json.encode(last) }
+    let path = std.json.encode(memory_path(t))
+    let json = "{\"version\":1,\"memoryFile\":$path,\"lastRunAt\":$at,\"record\":$record,\"snapshot\":null,\"after\":null}"
+    let check = dream(t) ?? fail .Conflict
+    if check.file != state.file || std.json.encode(check.data) != std.json.encode(state.data) { fail .Conflict }
+    save(memory_path(t), document(rows))?
+    save(state.file, json) ?? fail .Partial
+    Reply { status: 200, body: "{\"entries\":$rows,\"record\":$record}", changed: true }
+}

@@ -1,0 +1,38 @@
+namespace core
+
+priv fn stored_clean(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let fields = event_field(c, value, "openchamber")?
+    let key = "knowledge_context_delivered"
+    if !core_record(c, fields)? || !core_has(c, fields, key)? { return value }
+    let kept = delta_copy(c, fields)?
+    let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "deleteProperty", [kept, c.string(key)?])?
+    let next = delta_copy(c, value)?
+    c.set(next, "openchamber", kept)?
+    next
+}
+
+pub fn core_strip_metadata(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    stored_clean(c, c.arg(0))?
+}
+
+pub fn core_stored_session(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let session = c.arg(0)
+    if !core_record(c, session)? { return session }
+    let id = c.get(session, "id")?
+    if core.napi.js_type(c.env, id)? != .Text { return session }
+    let stored = c.arg(1)
+    let metadata = c.get(c.get(stored, "metadata")?, c.text(id)?)?
+    if core_record(c, metadata)? {
+        session = delta_copy(c, session)?
+        c.set(session, "metadata", stored_clean(c, metadata)?)?
+    }
+    c.call(c.arg(2), c.undefined(), [session, c.get(stored, "modes")?])?
+}
+
+pub fn core_stored_state(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let stored = c.arg(0)
+    if missing_value(c, stored)? { return c.null() }
+    let keys = folder_object(c, "keys", [c.get(stored, "metadata")?])?
+    if activity_size(c, keys)? > 0 || delta_count(c, c.get(stored, "modes")?, "size")? > 0.0 { return stored }
+    c.null()
+}

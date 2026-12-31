@@ -1,0 +1,119 @@
+namespace server
+
+// Match the first title, then the first h1-h3, without interpreting markup.
+priv fn render_element(html: str, lower: str, heading: bool) -> str {
+    let prefix = if heading { "<h" } else { "<title" }
+    let start: u64 = 0
+    loop {
+        let at = lower.find_from(prefix,start) ?? return ""
+        start = at + prefix.len()
+        if start >= html.len() { return "" }
+        if heading {
+            if lower.byte(start) < '1' || lower.byte(start) > '3' { continue }
+            start += 1
+            if start >= html.len() { return "" }
+        }
+        let b = lower.byte(start)
+        if b == '_' || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') { continue }
+        break
+    }
+    let begin = (lower.find_from(">",start) ?? return "") + 1
+    let end = html.len()
+    let closers: Vec<str> = if heading { ["</h1>", "</h2>", "</h3>"] } else { ["</title>"] }
+    for tag in closers { end = std.num.min(end, lower.find_from(tag,begin) ?? html.len()) }
+    if end == html.len() { return "" }
+    let text = ""
+    let pos = begin
+    while pos < end {
+        let open = html.find_from("<",pos) ?? end
+        let close = html.find_from(">",open) ?? end
+        if close >= end { text.push(html[pos..end]); break }
+        text.push(html[pos..open])
+        text.push(" ")
+        pos = close + 1
+    }
+    let plain = text.replace("&lt;","<").replace("&gt;",">").replace("&quot;","\"")
+        .replace("&#39;","'").replace("&apos;","'").replace("&nbsp;"," ").replace("&amp;","&")
+    let title = ""
+    let gap = false
+    pos = 0
+    while pos < plain.len() && title.len() < 480 {
+        let d = std.text.decode_char(plain,pos)
+        if d.c == 65279 || (d.c != 133 && std.text.is_whitespace(d.c)) { gap = !title.is_empty() }
+        else {
+            if gap { title.push(" "); gap = false }
+            title.push(plain[pos..pos+d.len])
+        }
+        pos += d.len
+    }
+    context_trim(model_prefix(title,120))
+}
+
+priv fn render_title(input: std.json.Value, html: str) -> str {
+    let title = context_trim(field_text(input,"title"))
+    if !title.is_empty() { return title }
+    let lower = std.text.ascii_lower_str(html)
+    for heading in [false,true] {
+        let found = render_element(html,lower,heading)
+        if !found.is_empty() { return found }
+    }
+    "Page"
+}
+
+// Control has a Pages admission ticket but no trusted session or tool call.
+// The web action returns metadata only. Never register a wait from this input.
+priv fn control_render(call: occaller.Call, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let snapshot = reader.with { mut state =>
+        state.read(ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() })
+    }
+    if snapshot.settings == .Unavailable || snapshot.preferences == .Unavailable || snapshot.settings == .Invalid || snapshot.preferences == .Invalid {
+        return call_error(call,503,"Settings unavailable")
+    }
+    let doc = std.json.Value.parse(snapshot.json) ?? return call_error(call,503,"Settings unavailable")
+    if (doc.get("agentRenderToolEnabled") ?? .Null) == .Bool(false) {
+        return call_error(call,403,"The render tool is turned off in OpenChamber settings")
+    }
+    if !(call.input.get("share") ?? .Null).is_null() {
+        return call_error(call,503,"Sharing pages is not available on this server")
+    }
+    if call.input.get_view("recipients").is_some() {
+        return call_error(call,403,"Sharing pages is not available in enterprise mode without a relay the policy allows. Nothing was shown or sent","enterprise_mode")
+    }
+    let html = field_text(call.input,"html")
+    let ui = field_text(call.input,"ui")
+    let program = !context_trim(ui).is_empty()
+    if !context_trim(html).is_empty() {
+        if program { return call_error(call,400,"Send html or ui, not both") }
+    } else if !program {
+        return call_error(call,400,"html or ui is required: one complete, self-contained HTML document, or one complete openui-lang program. Send it and title together in one call")
+    }
+    let size = if program { action_units(ui) } else { action_units(html) }
+    if size > 200000 {
+        let field = if program { "ui" } else { "html" }
+        return call_error(call,400,"$field is $size characters; the limit is 200000. Make the page smaller")
+    }
+    let title = render_title(call.input,html)
+    let units = action_units(title)
+    if units > 120 { return call_error(call,400,"title is $units characters; the limit is 120") }
+    let wait = (call.input.get("awaitAnswer") ?? .Null) == .Bool(true)
+    if (call.input.get("answerLater") ?? .Null) == .Bool(true) {
+        if wait { return call_error(call,400,"Send awaitAnswer or answerLater, not both: awaitAnswer waits for the answer, answerLater returns at once and the answer comes later as a message") }
+        return call_error(call,400,"This connection cannot keep a page open for a later answer; ask in text")
+    }
+    if wait { return call_error(call,400,"This connection cannot wait for an answer on a page; show the page without awaitAnswer and ask in text") }
+    if !call_live(pages,meta) { return call_error(call,401,"Unauthorized") }
+    let result = std.json.object()
+    if program {
+        result.push("drawn",.Str("unconfirmed"))
+        result.push("title",.Str(title))
+        result.push("note",.Str("Accepted, and the page stays in the chat, but no open chat confirmed that it could draw it: the user may not have this session open right now. Don't send the page again just for this, and don't assume the user has seen it."))
+    } else {
+        result.push("shown",.Bool(true))
+        result.push("title",.Str(title))
+        let note = "Shown to the user in the chat above your reply. Don't announce, describe or restate the page; reply with only what it doesn't already say."
+        occhatassets.describe_page(config.root,html,mut result,note)
+    }
+    call_data(call,result.finish())
+}

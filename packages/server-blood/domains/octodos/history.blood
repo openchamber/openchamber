@@ -1,0 +1,171 @@
+namespace octodos
+
+@derive(Eq, Copy)
+priv enum Phase { Config, Info, Session, Boundary, Page }
+
+priv struct Walk {
+    priv id: str,
+    priv dir: str,
+    priv phase: Phase = .Config,
+    priv boundary: Option<f64> = .None,
+    priv through: Option<f64> = .None,
+    priv newest: Option<f64> = .None,
+    priv seen: Set<str>,
+}
+
+priv fn Runtime.ask(mut r: Runtime, move w: Walk, phase: Phase, path: str) -> Step {
+    r.token += 1
+    let header = if phase == .Config { encode(w.dir, false) } else { "" }
+    w.phase = phase
+    r.pending = .Some(move w)
+    .Get(Request { token: r.token, path: path.clone(), directory_header: header })
+}
+
+priv fn Runtime.ready(r: Runtime, id: str, dir: str) -> Step fails { Error } {
+    let .Some(rec) = r.records.get_view(id) else { fail .Unavailable }
+    if !rec.directory.is_empty() && rec.directory != dir { fail .Unavailable }
+    .Ready { revision: r.revision, todos: rec.todos.clone() }
+}
+
+priv fn Runtime.enabled(mut r: Runtime, move w: Walk, flag: bool) -> Step fails { Error } {
+    r.flags.insert(w.dir.clone(), flag)
+    if !flag && !r.observed.contains(w.dir) { return .Off(r.revision) }
+    if r.verified.contains(w.id) { return r.ready(w.id, w.dir)? }
+    if r.records.get_view(w.id) is .Some(old) { w.through = old.checkedThrough }
+    let path = "/api/session/${w.id}"
+    r.ask(move w, .Session, path)
+}
+
+pub fn Runtime.begin(mut r: Runtime, id: str, directory: str, space: bool, overrides: str) -> Step fails { Error } {
+    if r.stopped { fail .Stopped }
+    let dir = trimmed(directory)
+    if !valid(id) || dir.is_empty() { fail .Invalid }
+    if space { return .Off(r.revision) }
+    if r.records.get_view(id) is .Some(old) && !old.directory.is_empty() && old.directory != dir { fail .Unavailable }
+    let w = Walk { id: id.clone(), dir: dir.clone(), seen: Set.new() }
+    let flag: Option<bool> = if r.observed.contains(dir) { .Some(true) } else { r.flags.lookup(dir) }
+    if flag.is_none() { flag = override_flag(overrides) }
+    if flag is .Some(on) && (!on || r.verified.contains(id)) { return r.enabled(move w, on)? }
+    if r.pending.is_some() { fail .Busy }
+    if flag is .Some(on) { return r.enabled(move w, on)? }
+    r.ask(move w, .Config, "/api/config")
+}
+
+priv fn Runtime.page(mut r: Runtime, move w: Walk, cursor: str) -> Step {
+    let query = if cursor.is_empty() { "order=desc" } else { "cursor=${encode(cursor, true)}" }
+    let path = "/api/session/${w.id}/message?limit=50&${query}&type=assistant"
+    r.ask(move w, .Page, path)
+}
+
+priv fn in_message(message: std.json.DocNode) -> Option<Vec<Todo>> {
+    let parts = message.get("content")?
+    if !parts.is_array() { return .None }
+    let items = parts.elems()
+    let found: Option<Vec<Todo>> = .None
+    while items.next(parts) is .Some(part) {
+        let .Some(kind) = part.get("type") else { continue }
+        if kind.as_str() != .Some("tool") { continue }
+        let .Some(name) = part.get("name") else { continue }
+        if name.as_str() != .Some("todowrite") { continue }
+        let .Some(state) = part.get("state") else { continue }
+        let .Some(status) = state.get("status") else { continue }
+        if status.as_str() != .Some("completed") { continue }
+        let .Some(input) = state.get("input") else { continue }
+        let .Some(list) = input.get("todos") else { continue }
+        if list.is_array() { found = parse(list) }
+    }
+    found
+}
+
+priv fn Runtime.finish(mut r: Runtime, w: Walk, todos: Option<Vec<Todo>>, now: u64) -> Step fails { Error } {
+    if todos is .Some(list) {
+        write_record(mut r, w.id, w.dir, list, w.newest ?? now.to_f64(), now)?
+    } else {
+        let .Some(old) = r.records.lookup(w.id) else { fail .Unavailable }
+        old.checkedThrough = latest(w.newest, old.checkedThrough)
+        r.records.insert(w.id.clone(), move old)
+        let _ = r.verified.insert(w.id.clone())
+        schedule(mut r, now)
+    }
+    r.ready(w.id, w.dir)?
+}
+
+priv fn Runtime.scan(mut r: Runtime, move w: Walk, doc: std.json.DocNode, now: u64) -> Step fails { Error } {
+    let .Some(data) = doc.get("data") else { fail .Unavailable }
+    if !data.is_array() { fail .Unavailable }
+    let key = ""
+    if doc.get("cursor") is .Some(cursor) && !cursor.is_null() {
+        if !cursor.is_object() { fail .Unavailable }
+        if cursor.get("next") is .Some(next) && !next.is_null() {
+            key = next.as_str() ?? fail .Unavailable
+        }
+    }
+    let messages = data.elems()
+    while messages.next(data) is .Some(message) {
+        let .Some(time) = message.get("time") else { continue }
+        let .Some(start) = time.get("created") else { continue }
+        let .Some(created) = start.as_f64() else { continue }
+        if w.boundary is .Some(boundary) && created >= boundary { continue }
+        if time.get("completed") is .Some(end) && end.as_f64() is .Some(at) {
+            if w.through is .Some(stop) && at <= stop { return r.finish(w, .None, now)? }
+            w.newest = .Some(std.num.max(w.newest ?? 0.0, at))
+        }
+        if in_message(message) is .Some(list) { return r.finish(w, .Some(list), now)? }
+    }
+    if data.len() == 0 || key.is_empty() || !w.seen.insert(key.clone()) {
+        return r.finish(w, .Some([]), now)?
+    }
+    r.page(move w, key)
+}
+
+pub fn Runtime.reply(mut r: Runtime, token: u64, body: Option<str>, now_ms: u64) -> Step fails { Error } {
+    if r.stopped { fail .Stopped }
+    if token != r.token { fail .Stale }
+    let .Some(w) = std.mem.replace(mut r.pending, .None) else { fail .Stale }
+    if r.verified.contains(w.id) && (w.phase == .Session || w.phase == .Boundary || w.phase == .Page) {
+        return r.ready(w.id, w.dir)?
+    }
+    let .Some(raw) = body else { fail .Unavailable }
+    let parsed = document(raw) ?? fail .Unavailable
+    let root = parsed.root()
+    let node = if root.get("cursor").is_none() { root.get("data") ?? root } else { root }
+    match w.phase {
+        .Config => {
+            let doc = node.to_value()
+            if !doc.is_array() { fail .Unavailable }
+            if configured(doc) is .Some(flag) { return r.enabled(move w, flag)? }
+            if r.default_flag is .Some(flag) { return r.enabled(move w, flag)? }
+            r.ask(move w, .Info, "/api/info")
+        },
+        .Info => {
+            let version = field(node.to_value(), "version").as_str() ?? fail .Unavailable
+            let on = version == "local" || version.starts_with("0.0.0-dev-")
+            r.default_flag = .Some(on)
+            r.enabled(move w, on)?
+        },
+        .Session => {
+            let doc = node.to_value()
+            if !doc.is_object() { fail .Unavailable }
+            let directory = trimmed(text(field(doc, "location"), "directory"))
+            if !directory.is_empty() && directory != w.dir { fail .Unavailable }
+            if doc.get_view("id").is_some() && text(doc, "id") != w.id { fail .Unavailable }
+            let revert = field(doc, "revert")
+            if !revert.is_null() {
+                let id = field(revert, "messageID").as_str() ?? fail .Unavailable
+                if id == "." || id == ".." { fail .Unavailable }
+                if !id.is_empty() {
+                    let path = "/api/session/${w.id}/message/${encode(id, false)}"
+                    return r.ask(move w, .Boundary, path)
+                }
+            }
+            r.page(move w, "")
+        },
+        .Boundary => {
+            let at = field(field(node.to_value(), "time"), "created").as_f64() ?? fail .Unavailable
+            w.boundary = .Some(at)
+            if w.through is .Some(stop) && stop >= at { w.through = .None }
+            r.page(move w, "")
+        },
+        .Page => r.scan(move w, node, now_ms)?,
+    }
+}

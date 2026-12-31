@@ -1,0 +1,5 @@
+core.hmrState core_hmr_state call
+core.serverAuth core_server_auth call
+core.watchDisabled core_watch_disabled call
+core.serverWaiting core_server_waiting call
+core.serverResolution core_server_resolution call

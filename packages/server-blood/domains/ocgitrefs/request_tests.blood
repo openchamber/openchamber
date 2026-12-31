@@ -1,0 +1,19 @@
+namespace ocgitrefs
+
+test "integration requests choose their own checkout before admission" {
+    let body: std.json.Value = std.json.decode(r#"{"plan":{"repoRoot":"/repo"},"state":{"repoRoot":"/saved"},"tempWorktreePath":"/tmp/path"}"#) ?? { assert false; return }
+    assert directory(.Run, "/other", body) == "/repo"
+    assert directory(.Continue, "/other", body) == "/saved"
+    assert directory(.CherryPickStatus, "/other", body) == "/tmp/path"
+    assert directory(.Checkout, "/other", body) == "/other"
+    assert directory(.Plan, "/other", body).is_empty()
+}
+
+test "reject invalid reset mode and non-commit arguments" {
+    let body: std.json.Value = std.json.decode(r#"{"hash":"abcdef3","mode":"--merge"}"#) ?? { assert false; return }
+    assert validate(.Reset, body).is_some()
+    assert validate(.CheckoutCommit, body).is_none()
+    assert !hash_ok("-abcdef")
+    assert !hash_ok("abcdef")
+    assert !hash_ok("12345678901234567890123456789012345678901")
+}

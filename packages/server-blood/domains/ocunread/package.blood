@@ -1,0 +1,5 @@
+Package {
+    name: "ocunread"
+    deps: [Dep { name: "ocdirlock", allow_ffi: true }]
+    ffi: Ffi { symbols: [] }
+}

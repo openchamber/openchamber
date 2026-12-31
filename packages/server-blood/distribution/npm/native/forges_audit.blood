@@ -1,0 +1,168 @@
+namespace core
+
+priv fn fga_type(op: str) -> str {
+    if op.starts_with("issue-") { "issue" } else if op.starts_with("discussion-") { "discussion" } else { "change-request" }
+}
+
+pub fn fga_kind(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.string(fga_type(c.text(c.arg(0))?))? }
+
+priv fn fga_bad(c: Call) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    fgm_error(c, "INVALID_SOURCE_CONTROL_AUDIT", "Source control audit storage is invalid", c.null())?
+}
+
+priv fn fga_conflict(c: Call, record: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    fgm_error(c, "SOURCE_CONTROL_AUDIT_CONFLICT", "Source control audit record conflicts with existing state", record)?
+}
+
+priv fn fga_text(c: Call, v: u64, limit: f64, kind: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = forge_text(c, v)?
+    if text.is_empty() || core.napi.js_f64(c.env, c.get(v, "length")?)? > limit ||
+        text != text.trim() || git_present(c, forge_match(c, v, r"[\0\r\n]")?)? { return false }
+    if kind == "bounded" { return true }
+    if kind == "safe" { return !git_present(c, forge_match(c, v, "[A-Za-z][A-Za-z0-9+.-]*://")?)? }
+    let pattern = match kind {
+        "id" => "^[A-Za-z0-9._:-]+$", "hash" => "^[A-Za-z0-9_-]{43}$", _ => "^[a-z][a-z0-9:-]*$",
+    }
+    git_present(c, forge_match(c, v, pattern)?)?
+}
+
+priv fn fga_optional(c: Call, v: u64, key: str, limit: f64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let field = c.get(v, key)?
+    core.napi.js_type(c.env, field)? is .Undefined || fga_text(c, field, limit, "safe")?
+}
+
+priv fn fga_single(c: Call, entry: u64, auxiliary: bool) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = forge_word(c, entry, "kind")?
+    if kind == "anonymous" { return fgm_shape(c, entry, ["kind"], [])? }
+    if kind == "managed" {
+        return fgm_shape(c, entry, ["kind", "credentialId"], [])? && fga_text(c, c.get(entry, "credentialId")?, 1024.0, "id")?
+    }
+    if kind != "system" || !fgm_shape(c, entry, ["kind", "marker"], [])? { return false }
+    let marker = forge_word(c, entry, "marker")?
+    marker == "system-credentials" || (!auxiliary && marker == "local-checkout-actions")
+}
+
+priv fn fga_aux(c: Call, list: u64, transport: bool, targets: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_is_array(c.env, list)? || core.napi.js_len(c.env, list)? > 256 ||
+        (transport && core.napi.js_len(c.env, list)? == 0) { return c.null() }
+    let seen = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    for item in fg_items(c, list)? {
+        if transport {
+            if !fgm_shape(c, item, ["kind", "endpointFingerprint", "transport"], [])? ||
+                !fga_single(c, c.get(item, "transport")?, true)? { return c.null() }
+        } else if !fgm_shape(c, item, ["kind", "endpointFingerprint"], [])? { return c.null() }
+        let kind = forge_word(c, item, "kind")?
+        let hash = c.get(item, "endpointFingerprint")?
+        if (kind != "lfs" && kind != "submodule") || !fga_text(c, hash, 43.0, "hash")? { return c.null() }
+        let key = c.string("$kind:${c.text(hash)?}")?
+        if core.napi.js_is_true(c.env, c.method(seen, "has", [key])?)? ||
+            (transport && !core.napi.js_is_true(c.env, c.method(targets, "has", [key])?)?) { return c.null() }
+        let _ = c.method(seen, "add", [key])?
+    }
+    seen
+}
+
+priv fn fga_git(op: str) -> bool {
+    match op {
+        "push" | "fetch" | "pull" | "delete-remote-branch" | "sync" | "clone" | "contributor-fetch" |
+        "checkout-hydration" | "checkout-actions" => true, _ => false,
+    }
+}
+
+priv fn fga_transport(c: Call, target: u64, ref: u64, other: bool) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let op = forge_word(c, target, "operation")?
+    let aux = c.get(target, "auxiliaries")?
+    if !(core.napi.js_type(c.env, aux)? is .Undefined) {
+        let targets = fga_aux(c, aux, false, c.null())?
+        if !git_present(c, targets)? || (!other && op != "checkout-hydration") || core.napi.js_len(c.env, c.get(target, "remotes")?)? != 0 { return false }
+        if core.napi.js_same(c.env, ref, c.null())? { return true }
+        if forge_word(c, ref, "kind")? != "auxiliary" { return other && fga_single(c, ref, false)? }
+        return fgm_shape(c, ref, ["kind", "entries"], [])? && git_present(c, fga_aux(c, c.get(ref, "entries")?, true, targets)?)?
+    }
+    if other && core.napi.js_same(c.env, ref, c.null())? { return true }
+    if (other || op == "sync") && forge_word(c, ref, "kind")? == "sync" {
+        return fgm_shape(c, ref, ["kind", "fetch", "push"], [])? && fga_single(c, c.get(ref, "fetch")?, false)? &&
+            fga_single(c, c.get(ref, "push")?, false)?
+    }
+    op != "sync" && fga_single(c, ref, false)?
+}
+
+priv fn fga_target(c: Call, row: u64, foreign: bool) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let target = c.get(row, "target")?
+    let op = forge_word(c, target, "operation")?
+    let provider = core.napi.js_is_true(c.env, c.method(c.get(c.arg(1), "kinds")?, "includes", [c.string(op)?])?)?
+    let other = !provider && !fga_git(op)
+    if other && (!foreign || !fga_text(c, c.string(op)?, 128.0, "vocabulary")?) { return false }
+    let ref = c.get(row, "transportReference")?
+    let executor = forge_word(c, row, "executorKind")?
+    if executor == "provider-api" {
+        if fga_git(op) || !core.napi.js_same(c.env, ref, c.null())? ||
+            !fgm_shape(c, target, ["kind", "operation", "projectId"], ["number", "head", "base", "headSha"])? ||
+            forge_word(c, target, "kind")? != fga_type(op) || !fga_text(c, c.get(target, "projectId")?, 1024.0, "safe")? { return false }
+        for key in ["head", "base", "headSha"] { if !fga_optional(c, target, key, 1024.0)? { return false } }
+        let number = c.get(target, "number")?
+        return core.napi.js_type(c.env, number)? is .Undefined || fgm_safe(c, number, 1.0)?
+    }
+    if executor != "openchamber-server-git" || provider || !fgm_shape(c, target, ["kind", "operation", "remotes"],
+        ["destination", "fetchScope", "force", "auxiliaries"])? || forge_word(c, target, "kind")? != "git-network" { return false }
+    let remotes = c.get(target, "remotes")?
+    if !core.napi.js_is_array(c.env, remotes)? || core.napi.js_len(c.env, remotes)? > 2 { return false }
+    for remote in fg_items(c, remotes)? {
+        let role = forge_word(c, remote, "role")?
+        if (role != "operation" && role != "fetch" && role != "push") ||
+            !fgm_shape(c, remote, ["role", "name", "endpointFingerprint"], ["sourceRef", "destinationRef"])? ||
+            !fga_text(c, c.get(remote, "name")?, 512.0, "safe")? ||
+            !fga_text(c, c.get(remote, "endpointFingerprint")?, 1024.0, "safe")? ||
+            !fga_optional(c, remote, "sourceRef", 1024.0)? || !fga_optional(c, remote, "destinationRef", 1024.0)? { return false }
+    }
+    let dest = c.get(target, "destination")?
+    if !(core.napi.js_type(c.env, dest)? is .Undefined) &&
+        (!fgm_shape(c, dest, ["displayName", "fingerprint"], [])? || !fga_text(c, c.get(dest, "displayName")?, 512.0, "safe")? ||
+        !fga_text(c, c.get(dest, "fingerprint")?, 1024.0, "safe")?) { return false }
+    if core.napi.js_type(c.env, c.get(target, "fetchScope")?)? is .Undefined {
+        if !(core.napi.js_type(c.env, c.get(target, "force")?)? is .Undefined) { return false }
+    } else {
+        if (!other && op != "fetch") || forge_word(c, target, "fetchScope")? != "remote" ||
+            !(core.napi.js_type(c.env, c.get(target, "force")?)? is .Bool) ||
+            !(core.napi.js_type(c.env, dest)? is .Undefined) || core.napi.js_len(c.env, remotes)? != 1 { return false }
+        let first = core.napi.js_at(c.env, remotes, 0)?
+        if forge_word(c, first, "role")? != "operation" ||
+            !(core.napi.js_type(c.env, c.get(first, "sourceRef")?)? is .Undefined) ||
+            !(core.napi.js_type(c.env, c.get(first, "destinationRef")?)? is .Undefined) { return false }
+    }
+    if !(core.napi.js_type(c.env, c.get(target, "auxiliaries")?)? is .Undefined) &&
+        !core.napi.js_same(c.env, c.get(row, "providerAccountId")?, c.null())? { return false }
+    fga_transport(c, target, ref, other)?
+}
+
+priv fn fga_terminal(state: str) -> bool {
+    match state { "succeeded" | "partial" | "conflicted" | "failed" | "cancelled" => true, _ => false }
+}
+
+priv fn fga_step(step: str) -> bool {
+    match step {
+        "validated" | "authenticated" | "transferred" | "updated-local-repository" | "checked-out" | "cleaned-up" |
+        "provider-request" | "provider-reconciliation" => true,
+        _ => {
+            let parts = step.split(":")
+            let name = parts.get_cloned(0) ?? ""
+            let state = parts.get_cloned(1) ?? ""
+            parts.len() == 2 && (name == "fetch" || name == "pull" || name == "push") &&
+                ((fga_terminal(state) && state != "partial") || state == "skipped")
+        },
+    }
+}
+
+priv fn fga_result(c: Call, result: u64, foreign: bool) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !fgm_shape(c, result, ["state", "errorCode", "steps"], [])? { return false }
+    let state = forge_word(c, result, "state")?
+    let error = c.get(result, "errorCode")?
+    let steps = c.get(result, "steps")?
+    if (!fga_terminal(state) && state != "outcome-unknown") ||
+        (!core.napi.js_same(c.env, error, c.null())? && !fga_text(c, error, 512.0, "safe")?) ||
+        !core.napi.js_is_array(c.env, steps)? || core.napi.js_len(c.env, steps)? > 32 { return false }
+    for step in fg_items(c, steps)? {
+        if !fga_step(forge_text(c, step)?) && (!foreign || !fga_text(c, step, 64.0, "vocabulary")?) { return false }
+    }
+    true
+}

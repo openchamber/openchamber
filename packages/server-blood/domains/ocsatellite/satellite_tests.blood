@@ -1,0 +1,164 @@
+namespace ocsatellite
+
+priv const REMOTE: str = "http://127.0.0.1/app"
+
+// Real Git, with a local folder standing in for the network address.
+priv fn local(home: str, git: Git) -> Ran needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/git")
+    cmd.cwd = git.cwd.clone()
+    cmd.env = .Some(["PATH=/usr/bin:/bin", "HOME=$home", "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0"])
+    cmd.args = ["-c", "user.name=Local", "-c", "user.email=test@example.invalid"]
+    let swap = !git.url.is_empty()
+    for arg in git.args { cmd.args.push(if swap && arg == REMOTE { "$home/source" } else { arg.clone() }) }
+    let done = std.sys.Process.run_status(cmd) ?? return Ran { code: -1 }
+    Ran { code: if done.status == .Code(0) { 0 } else { 1 }, out: done.stdout.clone(), err: done.stderr.clone() }
+}
+
+priv fn git(home: str, cwd: str, line: str) -> str needs { std.sys.Process } {
+    let ran = local(home, Git { cwd: "$home/$cwd", args: line.split(" ") })
+    assert(ran.code == 0)
+    ran.out.trim()
+}
+
+test "a clone keeps local work, follows the default branch and gives a start without the network" {
+    provide { std.sys.Host, Native } {
+        let temp = std.r#test.TempDir.with_prefix("satellite")?
+        defer temp.close_quiet()
+        let home = temp.path()
+        std.sys.Fs.make_dir_all("$home/source/web")?
+        std.sys.Fs.make_dir_all("$home/app")?
+        std.sys.write_text("$home/source/web/note", "one")?
+        let _ = git(home, "source", "init -q -b trunk")
+        let _ = git(home, "source", "add .")
+        let _ = git(home, "source", "commit -qm first")
+        let first = git(home, "source", "rev-parse HEAD")
+        assert(clone_into("$home/app", REMOTE) { ask => local(home, ask) } == "")
+        let _ = git(home, "app", "remote set-url origin $REMOTE")
+        assert(std.sys.Fs.read_text("$home/app/web/note")? == "one")
+
+        std.sys.write_text("$home/app/web/note", "mine")?
+        std.sys.write_text("$home/source/web/note", "two")?
+        let _ = git(home, "source", "commit -qam second")
+        let second = git(home, "source", "rev-parse HEAD")
+        assert(refresh("$home/app/web", "127.0.0.1/app") { ask => local(home, ask) } == .Ok("web"))
+        assert(std.sys.Fs.read_text("$home/app/web/note")? == "mine")
+        assert(git(home, "app", "rev-parse HEAD") == first)
+        let .Some(start) = local_start("$home/app", "127.0.0.1/app") { ask => local(home, ask) } else { assert false; return }
+        assert(start.commit == second)
+
+        // Another repository in the same folder is never fetched.
+        assert(refresh("$home/app", "127.0.0.1/other") { ask => local(home, ask) }.is_err())
+        let _ = git(home, "app", "remote set-url origin file:///srv/app")
+        assert(refresh("$home/app", "127.0.0.1/app") { ask => local(home, ask) }.is_err())
+    }
+}
+
+test "an empty repository is kept and a missing one says why" {
+    provide { std.sys.Host, Native } {
+        let temp = std.r#test.TempDir.with_prefix("satellite")?
+        defer temp.close_quiet()
+        let home = temp.path()
+        for name in ["source", "app", "gone"] { std.sys.Fs.make_dir_all("$home/$name")? }
+        assert(!(clone_into("$home/gone", REMOTE) { ask => local(home, ask) }).is_empty())
+        let _ = git(home, "source", "init -q -b main")
+        assert(clone_into("$home/app", REMOTE) { ask => local(home, ask) } == "")
+        assert(local_start("$home/app", "127.0.0.1/app") { ask => local(home, ask) }.is_none())
+    }
+}
+
+priv fn project(identity: str) -> Project { Project { identity: identity.clone(), cloneUrl: "https://$identity" } }
+
+test "a book follows every hub, retries failures and forgets only the binding" {
+    let b = Book {}
+    b.registry.bind("one", [project("h/a"), project("h/b")])
+    b.registry.bind("two", [project("h/b")])
+    b.reconcile(false)
+    let .Some(first) = b.take(5) else { assert false; return }
+    let .Some(second) = b.take(5) else { assert false; return }
+    assert(first.project.identity == "h/a" && second.project.identity == "h/b" && b.take(5).is_none())
+    assert(first.json() == r#"{"identity":"h/a","directory":null,"state":"cloning","fetchedAt":null,"error":null}"#)
+
+    first.directory = "/p/a"
+    first.state = "ready"
+    first.fetched_ms = 1000
+    first.prefix = .Some("")
+    b.settle(first, 1000)
+    assert(b.rows()[0].json().contains(r#""state":"ready","fetchedAt":"1970-01-01T00:00:01"#))
+    assert(b.take(1000 + FETCH_INTERVAL_MS - 1).is_none())
+    // A session asks for a refresh only when the copy is half a minute old.
+    b.started(first.id, 1000 + FRESH_FETCH_MS - 1)
+    assert(b.take(40000).is_none())
+    b.started(first.id, 1000 + FRESH_FETCH_MS)
+    assert(b.take(40000).is_some())
+    assert(b.holding("/p/a/src").is_some() && b.holding("/p/ab").is_none() && b.holding("/p").is_none())
+
+    second.failed("one\ntwo\nfatal: could not read Username for 'https://h': terminal prompts disabled\nlast")
+    assert(second.state == "needs_sign_in" && !second.error.contains("one"))
+    second.failed("Could not resolve host")
+    b.settle(second, 1000)
+    assert(b.take(2000).is_none())
+    b.registry.bind("one", [])
+    b.reconcile(false)
+    // The second hub still wants this one, and asking again retries it.
+    let .Some(again) = b.take(2000) else { assert false; return }
+    assert(again.id == second.id && !b.live(first.id) && !b.report(first))
+    b.reconcile(true)
+    assert(b.rows().is_empty() && !b.live(second.id))
+    let saved = registry(std.json.encode(b.registry))
+    assert(saved.hubs.len() == 1 && wanted(saved).len() == 1)
+}
+
+test "a damaged or newer list starts empty and web's own list is read" {
+    assert(registry("{").hubs.is_empty() && registry(r#"{"version":2,"hubs":{},"clones":{"h/a":"/a"}}"#).clones.is_empty())
+    let web = registry(r#"{"version":1,"hubs":{"hub":[{"identity":"h/a","cloneUrl":"https://h/a"}]},"clones":{"h/a":"/p/a"}}"#)
+    assert(wanted(web) == [project("h/a")] && web.clones.lookup("h/a") == .Some("/p/a"))
+}
+
+test "network repository and identity are validated together" {
+    provide { Native } { addresses() }
+}
+
+priv fn addresses() needs { Native } {
+    for url in ["https://GitHub.com:443/Acme/App.git/", "git@github.com:acme/app", "ssh://git@github.com:22/acme/app"] {
+        assert((identity_of(url) ?? "") == "github.com/acme/app")
+    }
+    for url in ["file:///tmp/x", "ext::touch", "https://u:p@host/a", "https://host/a?x", "git://host/a", "ssh://git@host/a#x", "C:/file", "http://host/%00", "http://host/%ff"] {
+        assert((try identity_of(url)).is_err())
+    }
+    assert((try request(r#"{"projects":[{"identity":"host/b","cloneUrl":"https://host/a"}]}"#)).is_err())
+    assert((try request(r#"{"projects":[{"identity":"host/a","cloneUrl":"https://host/a","prefix":"../x"}]}"#)).is_err())
+    assert((try request(r#"{"projects":[{"identity":"host/a","cloneUrl":"https://host/a"}]}"#)).is_ok())
+    let rows: Vec<str> = []
+    for i in 0..51 { rows.push("{\"identity\":\"host/a$i\",\"cloneUrl\":\"https://host/a$i\"}") }
+    assert((try request("{\"projects\":[${std.text.join(rows,",")}]}")).is_err())
+    let _ = rows.pop() ?? ""
+    assert((try request("{\"projects\":[${std.text.join(rows,",")}]}")).is_ok())
+}
+
+test "web canonical network identities" {
+    provide { Native } {
+        assert((identity_of("http://127.1/a") ?? "") == "127.0.0.1/a")
+        assert((identity_of("http://1234/a") ?? "") == "0.0.4.210/a")
+        assert((try identity_of("http://999.1.1.1/a")).is_err())
+        assert((try identity_of("http://foo.42/a")).is_err())
+        assert((identity_of("ssh://127.1/q") ?? "") == "127.1/q")
+        assert((identity_of("https://[0:0:0:0:0:0:0:1]/w") ?? "") == "[::1]/w")
+        assert((identity_of("http://[::ffff:127.0.0.1]/a") ?? "") == "[::ffff:7f00:1]/a")
+        assert((identity_of("http://[::ffff:7f00:1]/a") ?? "") == "[::ffff:7f00:1]/a")
+        assert((identity_of("http://[::127.0.0.1]/a") ?? "") == "[::7f00:1]/a")
+        assert((identity_of("http://[::ffff:0.0.0.0]/a") ?? "") == "[::ffff:0:0]/a")
+        assert((identity_of("http://[::0.0.0.1]/a") ?? "") == "[::1]/a")
+        assert((identity_of("http://[2001:db8::192.0.2.1]/a") ?? "") == "[2001:db8::c000:201]/a")
+        assert((try request(r#"{"projects":[{"identity":"[::ffff:7f00:1]/a","cloneUrl":"http://[::ffff:127.0.0.1]/a"}]}"#)).is_ok())
+        assert((identity_of("https://host/foo/../app") ?? "") == "host/app")
+        assert((identity_of("https://host/dir/%2e%2e/app") ?? "") == "host/app")
+        assert((identity_of("https://host/dir%2f../app") ?? "") == "host/dir/../app")
+        assert((identity_of("https://github.com/ÉTÉ/x") ?? "") == "github.com/été/x")
+        assert((identity_of("\u{feff}https://host/a\u{feff}") ?? "") == "host/a")
+    }
+}
+
+test "an error never repeats a sign-in" {
+    assert(redacted("fatal: 'https://me:tok@h/a' and https://h/a@b said tok2", "tok2") ==
+        "fatal: 'https://***@h/a' and https://h/a@b said ***")
+}

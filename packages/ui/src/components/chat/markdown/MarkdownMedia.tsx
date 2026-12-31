@@ -9,18 +9,27 @@ import { MarkdownPresentationContext } from './MarkdownPresentationContext';
 import { cn } from '@/lib/utils';
 import { refreshRuntimeUrlAuthToken } from '@/lib/runtime-auth';
 import { getRuntimeUrlResolver } from '@/lib/runtime-url';
-import { MarkdownMediaLinkContext, useMarkdownMedia } from './markdown-media-context';
+import { runtimeFetch } from '@/lib/runtime-fetch';
+import { runtimeAssetsNeedFetch } from '@/lib/runtime-asset';
+import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
+import { startFileDownload } from '@/lib/fileDownloadManager';
+import { MAX_OPEN_FILE_BYTES } from '@/lib/fileOpenLimits';
+import { formatArtifactSize } from '@/components/views/files/previews/artifactMeta';
+import { projectUploadHostUrl } from '@/components/references/projectUploadHost';
+import { saveFile } from '../message/parts/saveFile';
+import { MarkdownMediaLinkContext, useMarkdownMedia, VideoPreviewLimit, type MarkdownMediaOwner } from './markdown-media-context';
+import { useSavedImageSize, type ImageSize } from '@/hooks/useSavedImageSize';
 import { isBareVideoUrl, isVideoSource, hasMarkdownMediaCredentials as hasCredentials, markdownMediaCopySource as copySource, markdownMediaFilename as filename } from './markdownVideo';
 
 type NodeProps = { node?: Element; 'data-oc-media-source'?: string };
 type ImageProps = React.ComponentProps<'img'> & NodeProps;
 type VideoProps = React.ComponentProps<'video'> & NodeProps;
 const remoteSource = (source: string) => /^(?:https?:)?\/\//i.test(source);
+const imageFile = (source: string) => /^data:image\//i.test(source) || /\.(?:png|jpe?g|gif|webp|avif|svg|bmp|ico)$/i.test(filename(source));
 const incomplete = (source: string) => source === 'streamdown:incomplete-image';
 const originalSource = (props: NodeProps, src?: string): string => props['data-oc-media-source'] ?? src ?? '';
 
-type RowSize = { width: number; height: number };
-type RowContext = { report: (id: string, size: RowSize | null) => void; ready: boolean };
+type RowContext = { report: (id: string, size: ImageSize | null) => void; ready: boolean };
 const ImageRowContext = React.createContext<RowContext | null>(null);
 
 const scrollParent = (element: HTMLElement): HTMLElement | null => {
@@ -66,14 +75,14 @@ const PictureNearContext = React.createContext<boolean | null>(null);
 
 type MediaLabelState = 'loading' | 'failed';
 
-function MediaLabel({ source, name, title, linked, state }: { source: string; name: string; title?: string; linked: boolean; state?: MediaLabelState }) {
+function MediaLabel({ source, name, title, linked, state, video }: { source: string; name: string; title?: string; linked: boolean; state?: MediaLabelState; video?: boolean }) {
   const { t } = useI18n();
   const presentation = React.useContext(MarkdownPresentationContext);
   const media = useMarkdownMedia();
   const openChatLink = useOpenChatLink(presentation?.directory ?? media?.owner?.options.directory ?? '');
   const label = (
     <span
-      title={state === 'failed' ? t('common.image.loadFailed') : title}
+      title={state === 'failed' ? t(video ? 'filesView.error.previewUnavailable' : 'common.image.loadFailed') : title}
       data-oc-media-source={copySource(source)}
       data-oc-media-label="true"
       data-oc-media-state={state}
@@ -81,7 +90,7 @@ function MediaLabel({ source, name, title, linked, state }: { source: string; na
     >
       {state === 'loading'
         ? <Spinner className="size-3.5" aria-hidden />
-        : <Icon name={state === 'failed' ? 'error-warning' : 'file-image'} className="size-3.5 shrink-0" />}
+        : <Icon name={video ? 'file-video' : state === 'failed' ? 'error-warning' : 'file-image'} className={cn('size-3.5 shrink-0', video && state === 'failed' && 'text-[var(--status-error-text)]')} />}
       {name}
     </span>
   );
@@ -104,30 +113,33 @@ function useMediaSource(source: string, active: boolean, video = false) {
   const context = useMarkdownMedia();
   const owner = context?.owner;
   const [loaded, setLoaded] = React.useState<LoadedSource | null>(null);
-  const [failed, setFailed] = React.useState<LoadedSource | null>(null);
+  const [failed, setFailed] = React.useState<(LoadedSource & { limit?: VideoPreviewLimit }) | null>(null);
   React.useLayoutEffect(() => {
     // external: https://react.dev/reference/react/Activity Activity can reveal retained DOM without rendering unchanged children first; revoked document URLs must be removed before paint.
-    if (context?.mode === 'document') {
+    if (video || context?.mode === 'document') {
       setLoaded((current) => current?.signal.aborted ? null : current);
     }
-  }, [context?.mode]);
+  }, [context?.mode, video]);
   React.useEffect(() => {
     if (!owner || !source || !active) return;
     const signal = owner.controller.signal;
+    const playback = video ? new AbortController() : undefined;
     let cancelled = false;
-    void owner.resolve(source, video).then((url) => {
+    void owner.resolve(source, video, false, playback?.signal).then((url) => {
       if (!cancelled && !signal.aborted) {
         setFailed(null);
         setLoaded({ owner, signal, source, url });
       }
-    }, () => {
-      if (!cancelled && !signal.aborted) setFailed({ owner, signal, source, url: '' });
+    }, (error) => {
+      if (!cancelled && !signal.aborted) setFailed({ owner, signal, source, url: '', limit: error instanceof VideoPreviewLimit ? error : undefined });
     });
-    return () => { cancelled = true; };
+    return () => { cancelled = true; playback?.abort(); };
   }, [owner, source, active, video]);
-  const hasFailed = failed?.owner === owner && failed?.source === source;
+  const hasFailed = failed?.owner === owner && failed?.source === source && !failed.signal.aborted;
+  const retired = (video || context?.mode === 'document') && loaded?.signal.aborted;
   return {
-    url: loaded && loaded.owner === owner && loaded.source === source && (context?.mode !== 'document' || !loaded.signal.aborted) && !hasFailed ? loaded.url : undefined,
+    url: loaded && loaded.owner === owner && loaded.source === source && !retired && !hasFailed ? loaded.url : undefined,
+    limit: hasFailed ? failed.limit : undefined,
     failed: hasFailed,
     fail: () => { if (owner) setFailed({ owner, signal: owner.controller.signal, source, url: '' }); },
     retry: async () => {
@@ -155,7 +167,10 @@ export function MarkdownImage(props: ImageProps) {
   const context = useMarkdownMedia();
   const linked = React.useContext(MarkdownMediaLinkContext);
   if (incomplete(source)) return null;
-  if (!linked && isVideoSource(source, props.alt ?? '')) return <MarkdownVideo src={source} title={props.title || props.alt} node={props.node} />;
+  if (isVideoSource(source, props.alt ?? '') && !(linked && imageFile(source))) {
+    if (linked) return <MediaLabel source={source} name={filename(source, props.alt)} title={props.title} linked video />;
+    return <MarkdownVideo src={source} title={props.title || props.alt} node={props.node} />;
+  }
   if (!source) return context?.mode === 'document' ? <img alt={props.alt} title={props.title} width={props.width} height={props.height} /> : null;
   if (context?.mode !== 'document' && (remoteSource(source) || linked)) return <MediaLabel source={source} name={filename(source, props.alt)} title={props.title} linked={linked} />;
   return <OwnedImage {...props} source={source} />;
@@ -193,13 +208,14 @@ function OwnedImage({
   const active = Boolean(context && near && (!assistant || context.settled));
   const { url, failed, fail } = useMediaSource(source, active);
   const resolvedSet = useResolvedSrcset(srcSet, active);
-  const [dimensions, setDimensions] = React.useState<{ url: string; size: RowSize } | null>(null);
+  const [dimensions, setDimensions] = React.useState<{ url: string; size: ImageSize } | null>(null);
   const drawn = Boolean(url && dimensions?.url === url);
-  const size = dimensions && dimensions.url === url ? dimensions.size : undefined;
-  React.useEffect(() => {
-    rowReport?.(id, drawn && size ? size : null);
+  const saved = useSavedImageSize(documentMode ? null : `${owner?.options.directory ?? ''}\n${source}`, failed);
+  const size = drawn ? dimensions?.size : saved.size;
+  React.useLayoutEffect(() => {
+    rowReport?.(id, size ?? null);
     return () => rowReport?.(id, null);
-  }, [rowReport, id, drawn, size]);
+  }, [rowReport, id, size]);
   React.useEffect(() => {
     const element = ref.current;
     if (!owner || !drawn || !element || !gallery) return;
@@ -226,7 +242,9 @@ function OwnedImage({
       onLoad={(event) => {
         const image = event.currentTarget;
         if (url && image.naturalWidth && image.naturalHeight) {
-          setDimensions({ url, size: { width: image.naturalWidth, height: image.naturalHeight } });
+          const natural = { width: image.naturalWidth, height: image.naturalHeight };
+          setDimensions({ url, size: natural });
+          saved.save(natural);
         }
         onLoad?.(event);
       }}
@@ -242,18 +260,26 @@ function OwnedImage({
     minWidth: `${8 * ratio}rem`,
     maxWidth: `min(${size.width}px, ${30 * ratio}rem)`,
     margin: 0,
-  } : undefined;
+  } : !drawn && size ? { width: `min(${size.width}px, ${30 * ratio}rem, 100% - 0.25rem)` } : undefined;
   if (documentMode) {
     return failed ? <MediaLabel source={source} name={name} title={title} linked={linked} state="failed" /> : image;
   }
+  const label = <MediaLabel source={source} name={name} title={title} linked={linked} state={failed ? 'failed' : active ? 'loading' : undefined} />;
   return (
     <span
       ref={setRef}
-      className={drawn ? 'inline-block max-w-[min(100%,30rem)] align-top my-1 me-1' : undefined}
+      className={size ? 'inline-block max-w-[min(100%,30rem)] align-top my-1 me-1' : undefined}
       style={rowStyle}
       data-oc-media-source={copySource(source)}
     >
-      {!drawn && <MediaLabel source={source} name={name} title={title} linked={linked} state={failed ? 'failed' : active ? 'loading' : undefined} />}
+      {!drawn && (size ? (
+        <span
+          className="block w-full overflow-hidden rounded-lg"
+          style={{ aspectRatio: `${size.width} / ${size.height}` }}
+        >
+          {label}
+        </span>
+      ) : label)}
       {url && !gallery && image}
       {url && gallery && (
         <Button
@@ -319,16 +345,85 @@ export function MarkdownSource({ node: _node, srcSet, media, ...props }: React.C
 }
 
 export function MarkdownVideo(props: VideoProps) {
-  const source = originalSource(props, props.src);
+  const direct = originalSource(props, props.src);
+  const sources = direct ? [direct] : [];
+  if (!direct) {
+    React.Children.forEach(props.children, (child) => {
+      if (!React.isValidElement<React.ComponentProps<'source'> & NodeProps>(child)) return;
+      if (child.type !== 'source' && child.type !== MarkdownSource && child.props.node?.tagName !== 'source') return;
+      if (child.props.media && typeof window !== 'undefined' && !window.matchMedia(child.props.media).matches) return;
+      const src = originalSource(child.props, child.props.src);
+      if (src && !incomplete(src)) sources.push(src);
+    });
+  }
+  if (!sources.length || incomplete(direct)) return null;
+  return <VideoPlayer key={JSON.stringify(sources)} sources={sources} {...props} />;
+}
+
+function VideoLimit({ limit, source, owner }: { limit: VideoPreviewLimit; source: string; owner: MarkdownMediaOwner }) {
+  const { t } = useI18n();
+  const apis = React.useContext(RuntimeAPIContext);
+  const { route, query } = limit.target;
+  const name = filename(source);
+  const download = () => {
+    const signal = owner.controller.signal;
+    if (signal.aborted) return;
+    if (query) {
+      void startFileDownload(apis?.files.downloadFile, query.path, {
+        directory: query.directory, allowOutsideWorkspace: query.allowOutsideWorkspace === 'true', outsideFileGrant: query.outsideFileGrant,
+      }, t);
+      return;
+    }
+    void startFileDownload(async (_, __, transfer) => {
+      await transfer?.beforeTransfer?.();
+      signal.throwIfAborted();
+      const response = await runtimeFetch(route, { signal: transfer?.signal });
+      if (!response.ok) throw new Error(`Download failed (${response.status})`);
+      const blob = await response.blob();
+      signal.throwIfAborted();
+      transfer?.signal?.throwIfAborted();
+      const extension = blob.type === 'video/webm' ? 'webm' : blob.type === 'video/quicktime' ? 'mov' : 'mp4';
+      const downloadName = isVideoSource(name) ? name : `${name}.${extension}`;
+      await saveFile(new File([blob], downloadName, { type: blob.type }));
+      return { status: 'delegated' };
+    }, name, undefined, t);
+  };
+  return (
+    <span className="inline-flex max-w-full flex-wrap items-center gap-2 align-middle typography-ui text-muted-foreground" data-oc-media-source={copySource(source)}>
+      <bdi className="truncate">{name}</bdi>
+      {limit.reason === 'size' ? t('filesView.artifact.media.tooLarge', { limit: formatArtifactSize(MAX_OPEN_FILE_BYTES) }) : t('filesView.error.previewUnavailable')}
+      <Button type="button" variant="outline" size="sm" onClick={download}>
+        <Icon name="download" className="size-4" />
+        {t('sidebarFilesTree.menu.download')}
+      </Button>
+    </span>
+  );
+}
+
+function VideoPlayer({ sources, ...props }: VideoProps & { sources: string[] }) {
   const context = useMarkdownMedia();
   const owner = context?.owner;
+  const [fallback, setFallback] = React.useState<{ owner: typeof owner; index: number; host?: string; limited?: { limit: VideoPreviewLimit; source: string } }>();
+  const current = fallback?.owner === owner ? fallback : undefined;
+  const index = current?.index ?? 0;
+  const source = current?.host ?? sources[index];
   const linked = React.useContext(MarkdownMediaLinkContext);
   const remote = remoteSource(source);
-  const { setRef, near } = useNearMedia(context?.mode === 'assistant' && !remote);
+  const documentMode = context?.mode === 'document';
+  const { setRef, near } = useNearMedia(!remote && (context?.mode === 'assistant' || documentMode && runtimeAssetsNeedFetch()), documentMode);
   React.useEffect(() => !remote ? owner?.register(source) : undefined, [owner, source, remote]);
-  const { url, fail, retry } = useMediaSource(source, Boolean(context && !remote && !linked && (context.mode !== 'assistant' || context.settled && near)), true);
+  const active = Boolean(context && !remote && !linked && near && (context.mode !== 'assistant' || context.settled));
+  const { url, failed, fail, retry, limit } = useMediaSource(source, active, true);
   const [recovery, setRecovery] = React.useState<{ owner: typeof owner; source: string; url?: string; failed?: boolean; ready?: string } | null>(null);
   const currentRecovery = recovery?.owner === owner && recovery?.source === source ? recovery : null;
+  const unavailable = failed || currentRecovery?.failed;
+  if (unavailable) {
+    const host = documentMode && !context?.documentAssets && !current?.host ? projectUploadHostUrl(source) : null;
+    const carried = current?.limited ?? (limit ? { limit, source: host ?? source } : undefined);
+    if (host) setFallback({ owner, index, host, limited: carried });
+    else if (index + 1 < sources.length) setFallback({ owner, index: index + 1, limited: carried });
+  }
+  const limited = current?.limited ?? (limit ? { limit, source } : undefined);
   const playback = React.useMemo<{ lastRetry: number; resume: { time: number; playing: boolean } | null }>(() => {
     void owner;
     void source;
@@ -340,10 +435,10 @@ export function MarkdownVideo(props: VideoProps) {
   const name = props.title || filename(source);
   const src = remote ? currentRecovery?.failed ? undefined : currentRecovery?.url ?? source : url;
   const showPlayer = Boolean(src && (remote || context?.mode !== 'assistant' || currentRecovery?.ready === src));
-  if (!source || incomplete(source)) return null;
-  if (linked) return <MediaLabel source={source} name={name} linked />;
+  if (linked) return <MediaLabel source={source} name={name} linked video />;
+  if (unavailable && limited && owner) return <VideoLimit limit={limited.limit} source={limited.source} owner={owner} />;
   return <span ref={setRef} className="inline-block max-w-full align-top" data-oc-media-source={copySource(source)}>
-    {!showPlayer && <MediaLabel source={source} name={name} linked={false} />}
+    {!showPlayer && <MediaLabel source={source} name={name} linked={false} video state={unavailable ? 'failed' : active ? 'loading' : undefined} />}
     {src && <video ref={videoRef} src={src} title={name} controls playsInline hidden={!showPlayer} preload={remote && context?.mode !== 'document' ? 'none' : 'metadata'} className={props.className} data-oc-media-source={copySource(source)}
       onLoadedMetadata={(event) => {
         setRecovery({ owner, source, url: currentRecovery?.url, ready: src });
@@ -371,7 +466,7 @@ export function MarkdownVideo(props: VideoProps) {
           }, () => { if (!signal?.aborted && activePlayback.current === playback) setRecovery({ owner, source, failed: true }); });
           return;
         }
-        if (Date.now() - playback.lastRetry < 10_000) { fail(); return; }
+        if (src.startsWith('blob:') || Date.now() - playback.lastRetry < 10_000) { fail(); return; }
         playback.lastRetry = Date.now();
         playback.resume = { time: event.currentTarget.currentTime, playing: !event.currentTarget.paused };
         const signal = owner?.controller.signal;
@@ -383,8 +478,8 @@ export function MarkdownVideo(props: VideoProps) {
 }
 
 export function MarkdownParagraph({ node, children, ...props }: React.ComponentProps<'p'> & NodeProps) {
-  const [sizes, setSizes] = React.useState(new Map<string, RowSize>());
-  const report = React.useCallback((id: string, size: RowSize | null) => {
+  const [sizes, setSizes] = React.useState(new Map<string, ImageSize>());
+  const report = React.useCallback((id: string, size: ImageSize | null) => {
     setSizes((previous) => {
       if (previous.get(id) === size || !size && !previous.has(id)) return previous;
       const next = new Map(previous);

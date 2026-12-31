@@ -1,0 +1,3 @@
+spaces.remoteGuestScope remote_guest_scope call
+spaces.remoteGuestProject remote_guest_project call
+spaces.delegationIndex machine_delegation_index call

@@ -1,0 +1,106 @@
+namespace ocknowledge
+
+@derive(Copy)
+pub enum Error { InvalidJson, TooLarge, WrongScope, WrongStage }
+
+pub struct Target {
+    pub session: str
+    pub directory: str
+    pub agent: str
+    pub agent_is_json: bool = false
+}
+
+pub struct Switch {
+    priv pending: Option<Target>
+    priv result: Option<bool> = .None
+    priv sent: bool = false
+}
+
+priv fn digit(c: u8) -> Option<u8> {
+    if c >= '0' && c <= '9' { return .Some(c - '0') }
+    if c >= 'a' && c <= 'f' { return .Some(c - 'a' + 10) }
+    if c >= 'A' && c <= 'F' { return .Some(c - 'A' + 10) }
+    .None
+}
+
+// decodeURIComponent falls back to the entire header on any malformed escape.
+priv fn directory(header: str) -> str {
+    if !header.contains("%") { return header.clone() }
+    let bytes = std.bytes.Bytes.with_capacity(header.len())
+    let i: u64 = 0
+    while i < header.len() {
+        if header.byte(i) != '%' {
+            bytes.push_byte(header.byte(i))
+            i += 1
+            continue
+        }
+        if header.len() - i < 3 { return header.clone() }
+        let .Some(hi) = digit(header.byte(i + 1)) else { return header.clone() }
+        let .Some(lo) = digit(header.byte(i + 2)) else { return header.clone() }
+        bytes.push_byte(hi * 16 + lo)
+        i += 3
+    }
+    bytes.to_str() ?? header.clone()
+}
+
+// A JS string can contain isolated UTF-16 code units. Blood str cannot, so
+// keep the validated JSON token in that case, distinct from a literal escape.
+priv fn needs_json(token: [u8]) -> bool {
+    let high = false
+    let i: u64 = 1
+    while i < token.len() {
+        if token[i] != '\\' || i + 6 > token.len() || token[i + 1] != 'u' {
+            if high { return true }
+            i += if token[i] == '\\' { 2 } else { 1 }
+            continue
+        }
+        let d = token[i + 2] == 'd' || token[i + 2] == 'D'
+        let nibble = digit(token[i + 3]) ?? 0
+        let low = d && nibble >= 12
+        if low != high { return true }
+        high = d && nibble >= 8 && !low
+        i += 6
+    }
+    high
+}
+
+pub fn begin(session: str, header: str, json: Option<str>) -> Switch fails { Error } {
+    let skip = Switch { pending: .None }
+    let .Some(body) = json else { return skip }
+    if body.len() > 1048576 { fail .TooLarge }
+    if body.is_empty() { return skip }
+    let options = std.json.ParseOptions { max_depth: body.len() / 2 }
+    let doc = std.json.Doc.parse_with(body, options) catch { std.json.Bad { .. } => fail .InvalidJson }
+    let root = doc.root()
+    if !root.is_object() && !root.is_array() { fail .InvalidJson }
+    if session.is_empty() || header.is_empty() { return skip }
+    let .Some(value) = root.get("agent") else { return skip }
+    if !value.is_str() || value.raw_bytes().len() <= 2 { return skip }
+    let raw = needs_json(value.raw_bytes())
+    let agent = if raw {
+        std.text.from_utf8_slice(value.raw_bytes()) ?? fail .InvalidJson
+    } else {
+        value.as_str() ?? fail .InvalidJson
+    }
+    Switch { pending: .Some(Target { session: session.clone(), directory: directory(header), agent, agent_is_json: raw }) }
+}
+
+pub fn Switch.target(s: Switch) -> Option<Target> {
+    s.pending.clone()
+}
+
+pub fn Switch.complete(mut s: Switch, ok: bool) {
+    if s.pending.is_none() { return }
+    s.pending = .None
+    s.result = .Some(ok)
+}
+
+pub fn Switch.synced(s: Switch) -> Option<bool> {
+    s.result
+}
+
+pub fn Switch.forward(mut s: Switch) -> bool {
+    if s.sent || s.pending.is_some() { return false }
+    s.sent = true
+    true
+}

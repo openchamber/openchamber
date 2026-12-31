@@ -1,0 +1,102 @@
+namespace server
+
+priv struct UpdateReply {
+    status: u16
+    body: str
+}
+
+priv fn update_answer(status: u16, move body: str) -> UpdateReply { UpdateReply { status, body } }
+
+priv service UpdateInstaller {
+    fn run(args: Vec<str>) -> str;
+}
+
+priv struct UpdateRuntime {
+    version: str
+    installation: str = "external"
+    binary: str = ""
+    pinned: bool = false
+    owns_cli: bool = false
+    info_status: u16 = 0
+    info_error: str = ""
+    cli: str = ""
+    has_cli_version: bool = false
+    pm: str = "npm"
+    manager: str = "manual"
+    enterprise_hub: bool = false
+    desktop: bool = false
+    failed: bool = false
+    channel: str = ""
+    permission_dir: str = ""
+    permission_message: str = ""
+}
+
+priv fn update_reason(host: UpdateRuntime) -> str {
+    if host.installation == "external" { return "external" }
+    if host.pinned { return "policy" }
+    if host.installation == "bundled" { return "bundled" }
+    if !host.owns_cli || host.binary.is_empty() { return "unavailable" }
+    ""
+}
+
+priv fn update_code(host: UpdateRuntime, route: u32, feed: std.json.Value) -> UpdateReply needs { UpdateInstaller } {
+    let reason = update_reason(host)
+    let current = update_unprefix(host.cli)
+    if route == 804 || route == 805 {
+        let valid = !current.is_empty() && update_target(current) == current
+        let older = valid && update_order(current,"2.2.4","release") is .Less
+        let install = older && reason.is_empty() && host.installation == "managed"
+        if route == 804 {
+            let state = if !valid { "unavailable" } else if current.starts_with("2.") && !older { "compatible" } else { "incompatible" }
+            let out = std.json.object()
+            out.push("state",.Str(state))
+            out.push("installation",.Str(host.installation.clone()))
+            out.push("binary",update_optional(host.binary))
+            out.push("minimumVersion",.Str("2.2.4"))
+            out.push("version",if valid { .Str(current.clone()) } else { .Null })
+            out.push("canInstall",.Bool(install))
+            return update_answer(200,out.finish().encode())
+        }
+        if !install {
+            return update_answer(409,r#"{"success":false,"error":"Automatic OpenCode v2 installation is unavailable for this runtime."}"#)
+        }
+        if !UpdateInstaller.run(["install-v2"]).is_empty() {
+            return update_answer(500,r#"{"success":false,"error":"OpenCode v2 installation or restart failed. Retry or use the installation guide."}"#)
+        }
+        return update_answer(200,r#"{"success":true}"#)
+    }
+    if route == 806 {
+        if reason == "bundled" {
+            return update_answer(409,r#"{"success":false,"code":"OPENCODE_UPGRADE_MANAGED_BY_OPENCHAMBER","error":"OpenCode is bundled with OpenChamber Desktop and updates with the app."}"#)
+        }
+        if reason == "policy" {
+            return update_answer(409,r#"{"success":false,"code":"OPENCODE_UPGRADE_UNSUPPORTED","error":"Your administrator manages this OpenCode installation."}"#)
+        }
+        if !reason.is_empty() {
+            return update_answer(409,r#"{"success":false,"code":"OPENCODE_UPGRADE_UNSUPPORTED","error":"This OpenCode runtime cannot be upgraded by OpenChamber."}"#)
+        }
+        let error = UpdateInstaller.run(["opencode","upgrade"])
+        if !error.is_empty() { return update_answer(500,"{\"success\":false,\"error\":${std.json.encode(error)}}") }
+        return update_answer(200,r#"{"success":true}"#)
+    }
+    if host.info_status < 200 || host.info_status >= 300 {
+        let code: u16 = if host.info_status == 0 { 500 } else { host.info_status }
+        let error = if host.info_error.is_empty() { "Failed to read OpenCode version" } else { host.info_error.clone() }
+        return update_answer(code,"{\"available\":null,\"error\":${std.json.encode(error)}}")
+    }
+    let latest = update_unprefix(update_text(feed,"cliLatest").trim())
+    let manager = match reason {
+        "external" => "external", "policy" => "administrator", "bundled" => "openchamber", "" => "opencode", _ => "",
+    }
+    let capability = std.json.object()
+    capability.push("supported",.Bool(reason.is_empty()))
+    capability.push("manager",update_optional(manager))
+    capability.push("reason",update_optional(reason))
+    let out = std.json.object()
+    out.push("upgrade",capability.finish())
+    out.push("currentVersion",if host.has_cli_version { .Str(current.clone()) } else { .Null })
+    out.push("latestVersion",update_optional(latest))
+    if current.is_empty() || latest.is_empty() { out.push("available",.Null) }
+    else { out.push("available",.Bool(reason != "policy" && reason != "bundled" && update_order(latest,current,"status") is .Greater)) }
+    update_answer(200,out.finish().encode())
+}

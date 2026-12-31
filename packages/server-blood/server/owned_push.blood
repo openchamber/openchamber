@@ -1,0 +1,174 @@
+namespace server
+
+priv struct OwnedPush {
+    grant: ocprincipal.Subscription,
+    generation: str,
+    unlocked: u64,
+    identity: str,
+    after: u64 = 0,
+    web: str = "",
+    known: Option<PushLookup> = .None,
+}
+
+priv fn owned_push_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
+    let write = http.BodyPlan.Worker { max_bytes: .Some(16384) }
+    b.add_with_plan(http.Method.Get, "/api/push/vapid-public-key", 1540, read)?
+    b.add_with_plan(http.Method.Post, "/api/push/subscribe", 1541, write)?
+    b.add_with_plan(http.Method.Delete, "/api/push/subscribe", 1542, write)?
+    b.add_with_plan(http.Method.Post, "/api/push/apns-token", 1543, write)?
+    b.add_with_plan(http.Method.Delete, "/api/push/apns-token", 1544, write)?
+    b.add_with_plan(http.Method.Get, "/api/push/delivery", 1545, read)?
+    b.add_with_plan(http.Method.Post, "/api/push/visibility", 1546, write)?
+    b.add_with_plan(http.Method.Get, "/api/push/visibility", 1547, read)?
+}
+
+priv fn owned_push_candidate(req: http.Request, fields: http.ClientHeaders) -> bool needs { ochandoff.Channel } {
+    req.route_id >= 1540 && req.route_id <= 1547 && ochandoff.has_binding() && ochandoff.has_managed_host() &&
+        ochandoff.may_unlock() && ochandoff.has_membership() &&
+        (fields.get("authorization") ?? "").starts_with("Bearer oc_client_")
+}
+
+priv fn owned_push_live(config: Access, row: OwnedPush) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocprincipal.Native, occapabilities.Idna,
+        ocruntimebinding.Wire, ocunlockedsource.Wire, ochandoff.Channel } {
+    if std.tasks.scope_cancelled() || !ochandoff.live() || !valid_profile(config) ||
+        ochandoff.generation() != row.generation || owned_unlocked_revision() != .Some(row.unlocked) { return false }
+    provide { OwnedUnlocked, OwnedAccountSource(config.profile.path), OwnedAccountPolicy(config), oclivemembers.Adapter } {
+        ocprincipal.subscribed(config.profile.path,row.grant) && owned_unlocked_revision() == .Some(row.unlocked) &&
+            ochandoff.live() && ochandoff.generation() == row.generation && valid_profile(config)
+    }
+}
+
+// A later lease alone cannot reactivate subscriptions left in the profile.
+// Only a registration that this process admitted can return, and only when
+// its lease ended rather than the client's own access.
+priv fn owned_push_tick(config: Access, mut host: OwnedHost)
+    needs { PushDisk, std.sys.Fs, std.os.Libc, std.sys.Clock, ocprincipal.Native, occapabilities.Idna,
+        ocruntimebinding.Wire, ocunlockedsource.Wire, ochandoff.Channel, ocsessionmembership.Wire } {
+    if host.pushes.is_empty() && host.parked.is_empty() { return }
+    let revision = owned_unlocked_revision()
+    if revision.is_none() { for item in mut host.parked { item.gap = true } }
+    let active: Vec<OwnedPush> = []
+    for current in host.pushes {
+        let row = current.clone()
+        // Look up again on every tick: another client can change the registry
+        // while this one is live. The lookup repeats the full access check.
+        let known = if revision == .Some(row.unlocked) { owned_push_lookup(config,row) } else { Option<PushLookup>.None }
+        if known.is_some() {
+            row.known = move known
+            active.push(row)
+        } else if revision == .Some(row.unlocked) && owned_push_live(config,row) {
+            active.push(row)
+        } else if row.known.is_some() && ochandoff.live() && ochandoff.generation() == row.generation &&
+            owned_unlocked_revision() != .Some(row.unlocked) {
+            host.parked.push(ParkedPush { row, gap: revision.is_none() })
+        }
+    }
+    host.pushes = move active
+    owned_push_restore(config,mut host)
+    host.queue.with_mutex { mut q => q.push_wanted = !host.pushes.is_empty() }
+}
+
+// Compact retired handles before another mutation can reuse the same key.
+priv fn owned_push_compact(dir: i32, active: Vec<OwnedPush>, parked: Vec<ParkedPush>) -> bool needs { PushDisk } {
+    let .Some(doc) = push_load(dir,true) else { return false }
+    let keep = Set.new<str>()
+    for row in active { let _ = keep.insert(row.identity.clone()) }
+    for item in parked { let _ = keep.insert(item.row.identity.clone()) }
+    let updated = doc.clone()
+    for channel in ["subscriptionsBySession","tokensBySession"] {
+        let records = push_get(doc,channel)
+        if records is .Object { keys, .. } {
+            let next = std.json.object()
+            for i in 0..keys.len() {
+                let key = keys.get(i)
+                if key.starts_with("owned:") && !keep.contains(key) { continue }
+                next.push(key,push_get(records,key))
+            }
+            let filtered = next.finish()
+            if filtered.len() != records.len() { updated = push_change(updated,channel,move filtered) }
+        }
+    }
+    updated == doc || push_put(dir,updated)
+}
+
+priv fn owned_push_http(config: Access, mut host: OwnedHost, meta: http.RequestMeta, req: http.Request) -> http.Response
+    needs { PushDisk, std.sys.Fs, std.os.Libc, std.sys.Clock, ocprincipal.Native, occapabilities.Idna,
+        ocruntimebinding.Wire, ocunlockedsource.Wire, ochandoff.Channel, ocsessionmembership.Wire } {
+    let .Some(fields) = request_headers(req) else { return problem(400,"Invalid headers") }
+    let route = req.route_id
+    if !owned_push_candidate(req,fields) || meta.cancelled || meta.request_id == 0 || meta.route_id != route ||
+        meta.match_status != 200 || req.match_status != 200 || parameters(req) != .Some([]) ||
+        !local(fields,config,route,std.text.from_utf8_slice(req.path()) ?? "") ||
+        fields.get("upgrade").is_some() || fields.get("cookie").is_some() || authorized(fields,config.token) ||
+        !config.satellite.is_empty() || !config.move_session.is_empty() || config.supervised.is_none() ||
+        !valid_profile(config) || !ochandoff.live() { return problem(403,"Access denied") }
+    if req.method() != .Get && !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+        return problem(415,"Expected application/json")
+    }
+    let parts = (fields.get("authorization") ?? "").split(" ")
+    let generation = ochandoff.generation()
+    if parts.len() != 2 || generation.is_empty() { return problem(403,"Access denied") }
+    let .Some(unlocked) = owned_unlocked_revision() else { return problem(403,"Access denied") }
+    let candidate = provide { OwnedUnlocked, OwnedAccountSource(config.profile.path), OwnedAccountPolicy(config), oclivemembers.Adapter } {
+        ocprincipal.subscribe(config.profile.path,parts[1])
+    }
+    let .Some(grant) = candidate else { return problem(403,"Access denied") }
+    if grant.local_only {
+        if route == 1545 { return json(200,r#"{"localOnly":true}"#) }
+        if route == 1543 { return json(200,r#"{"ok":true,"localOnly":true}"#) }
+        return problem(403,"Access denied")
+    }
+    let identity = owned_push_identity(config,generation,grant.key)
+    let row = OwnedPush { grant,generation,unlocked,identity: identity.clone() }
+    if !owned_push_live(config,row) { return problem(403,"Access denied") }
+    if route == 1545 { return json(200,r#"{"localOnly":false}"#) }
+    let body = if route == 1540 || route == 1547 { std.json.Value.Null } else {
+        std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400,"Invalid body")
+    }
+    if route == 1546 || route == 1547 {
+        let now = machine_time()
+        let visible = host.queue.with_mutex { mut q => push_visibility(mut q,now,body,route == 1546,identity) }
+        if route == 1546 { return json(200,r#"{"ok":true}"#) }
+        return json(200,if visible { r#"{"ok":true,"visible":true}"# } else { r#"{"ok":true,"visible":false}"# })
+    }
+    // Restoring a parked registration takes the profile lock itself.
+    if route != 1540 { owned_push_tick(config,mut host) }
+    let dir = push_profile_lock(config)
+    if dir < 0 { return problem(503,"Push storage unavailable") }
+    defer PushDisk.unlock(dir)
+    if !owned_push_live(config,row) { return problem(403,"Access denied") }
+    if route != 1540 {
+        if !owned_push_compact(dir,host.pushes,host.parked) { return problem(503,"Push storage unavailable") }
+    }
+    if !owned_push_live(config,row) { return problem(403,"Access denied") }
+    let response = push_register_guarded(config,dir,route,body,identity,.Null,host.queue,.Some(row.grant.machine.clone())) {
+        => owned_push_live(config,row)
+    }
+    if response.status != 200 || route == 1540 { return response }
+    let remaining: Vec<OwnedPush> = []
+    for current in host.pushes {
+        if current.identity != identity { remaining.push(current.clone()) }
+    }
+    host.pushes = move remaining
+    let parked: Vec<ParkedPush> = []
+    for item in host.parked {
+        if item.row.identity != identity { parked.push(item.clone()) }
+    }
+    host.parked = move parked
+    host.queue.with_mutex { mut q => q.push_wanted = !host.pushes.is_empty() }
+    let .Some(doc) = push_load(dir,false) else { return problem(503,"Push storage unavailable") }
+    if !owned_push_live(config,row) { return problem(403,"Access denied") }
+    if push_get(doc,"subscriptionsBySession").get_view(identity).is_some() ||
+        push_get(doc,"tokensBySession").get_view(identity).is_some() {
+        let .Some(m) = ocruntimebinding.membership() else { return problem(503,"Session feed unavailable") }
+        row.after = ocsessionmembership.fence(m,ocknowledge.project_id(config.root),config.root)
+        if m.generation != row.generation || row.after == 0 { return problem(503,"Session feed unavailable") }
+        row.web = owned_push_web(doc,identity)
+        row.known = owned_push_lookup(config,row)
+        host.pushes.push(row)
+    }
+    host.queue.with_mutex { mut q => q.push_wanted = !host.pushes.is_empty() }
+    response
+}

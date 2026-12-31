@@ -1,0 +1,86 @@
+namespace ocsatellite
+
+priv fn scheme_length(url: str) -> u64 {
+    let end = url.find("://") ?? return 0
+    for i in 0..end {
+        let c = url.byte(i)
+        if !(letter(c) || (i > 0 && (c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.'))) { return 0 }
+    }
+    end
+}
+
+priv fn default_port(scheme: str) -> str {
+    match scheme { "http" => "80", "https" => "443", "ssh" => "22", "git" => "9418", _ => "" }
+}
+
+priv fn network_identity(url: str, sep: u64) -> str needs { Native } fails { Error } {
+    let scheme = std.text.ascii_lower_str(url[0..sep].clone())
+    if scheme == "file" { fail .InvalidUrl }
+    let web = scheme == "http" || scheme == "https"
+    let rest = url[sep + 3..url.len()].clone()
+    // A web URL reads '\' as '/'.
+    if web { rest = rest.replace("\\", "/") }
+    let end = std.num.min(rest.find("?") ?? rest.len(), rest.find("#") ?? rest.len())
+    let split = std.num.min(rest.find("/") ?? rest.len(), end)
+    let authority = rest[0..split].clone().split("@")
+    let server = std.text.ascii_lower_str(authority[authority.len() - 1])
+    let ipv6 = server.starts_with("[")
+    let stop = if ipv6 { (server.find("]") ?? fail .InvalidUrl) + 1 } else { server.find(":") ?? server.len() }
+    let host = server[0..stop].clone()
+    if ipv6 {
+        host = "[${ip_address(host[1..stop - 1].clone())?}]"
+    } else {
+        if !valid_name(host, true) { fail .InvalidUrl }
+        if web { host = network_host(host)? }
+    }
+    if stop < server.len() {
+        if server.byte(stop) != ':' { fail .InvalidUrl }
+        let digits = server[stop + 1..server.len()].clone()
+        if !digits.is_empty() {
+            for c in digits.chars() { if c < 48 || c > 57 { fail .InvalidUrl } }
+            let port = std.num.parse_u64(digits) ?? 65536
+            if port > 65535 { fail .InvalidUrl }
+            if "$port" != default_port(scheme) { host = "$host:$port" }
+        }
+    }
+    joined(host, decoded_path(rest[split..end].clone())?)?
+}
+
+priv fn joined(host: str, path: str) -> str fails { Error } {
+    let name = clean(path.replace("\\", "/"))
+    if name.is_empty() { fail .InvalidUrl }
+    for c in name.chars() { if c < 32 || c == 127 { fail .InvalidUrl } }
+    if host == "github.com" || host == "gitlab.com" || host == "bitbucket.org" || host == "codeberg.org" {
+        name = std.text.lower(name)
+    }
+    "$host/$name"
+}
+
+/// The name two checkouts of one repository share, as `normalizeRepositoryUrl`
+/// gives it on the web. A user name, password and query never become part of it.
+/// `identity_of` stays strict because it admits addresses to clone from.
+pub fn repository_identity(address: str) -> Option<str> needs { Native } {
+    let url = trimmed(address)
+    // A remote helper can nest another address and its password.
+    if url.contains("::") && !url.contains("[") { return .None }
+    for c in url.chars() { if c < 32 || c == 127 || std.text.is_whitespace(c) { return .None } }
+    let sep = scheme_length(url)
+    if sep > 0 { return try network_identity(url, sep) }
+    let colon = url.find(":") ?? return .None
+    let host = url[0..colon].clone().split("@")
+    if host.len() > 2 || url[colon + 1..url.len()].starts_with("//") { return .None }
+    let name = std.text.ascii_lower_str(host[host.len() - 1])
+    if !valid_name(name, true) || (name.len() == 1 && letter(name.byte(0))) { return .None }
+    try joined(name, url[colon + 1..url.len()].clone())
+}
+
+/// The repository a folder belongs to, by its origin or its only remote with
+/// Git's own settings applied. The address itself stays inside this call.
+pub fn origin_identity(root: str) -> Option<str> needs { Native } {
+    let bytes = std.bytes.Bytes.zeroed(8192)
+    let n = provide { std.mem.Arena } {
+        Native.origin(std.ffi.CStr.from_str(root) ?? return .None, mut bytes.slice_mut(0, 8192))
+    }
+    if n <= 0 { return .None }
+    repository_identity(std.text.from_utf8_slice(bytes.view_of()[0..n.to_u64()]) ?? return .None)
+}

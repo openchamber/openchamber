@@ -1,0 +1,120 @@
+namespace server
+
+priv fn sb_keys(profile: str) -> Option<std.json.Value> needs { std.sys.Fs, std.os.Libc } {
+    let doc = fetch_store("$profile/git-ssh-credentials.json",1)?
+    if doc.is_null() { return .Some(std.json.Value.parse("[]") ?? return .None) }
+    let keys = doc.get("keys") ?? return .None
+    if !keys.is_array() || keys.len() > 256 { return .None }
+    let ids = Set.new<str>()
+    for i in 0..keys.len() {
+        let row = keys.at(i) ?? return .None
+        let id = field_text(row,"id")
+        let fp = field_text(row,"fingerprint")
+        if row.get_view("passphraseCredentialId").is_some() {
+            let credential = field_text(row,"passphraseCredentialId")
+            if !credential.starts_with("cred_") || !safe_id(credential) { return .None }
+        }
+        if !ocgitnet.valid_id(id) || !ids.insert(id) || !field_text(row,"privateKeyPath").starts_with("/") ||
+            !fp.starts_with("SHA256:") || (fp.len() != 50 && fp.len() != 51) ||
+            row.len() != (if row.get_view("passphraseCredentialId").is_some() { 4 } else { 3 }) { return .None }
+    }
+    .Some(keys)
+}
+
+priv fn sb_key_reference(row: std.json.Value) -> str {
+    "ocgit:v1:ssh:${sb_encoded(field_text(row,"id"))}"
+}
+
+// ssh-keygen -y derives the public key from the private snapshot; -lf on
+// the original filename could instead fingerprint a neighbouring .pub.
+priv fn sb_key_fingerprint(profile: str, row: std.json.Value, phrase: str = "") -> Option<str>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Random } {
+    let path = field_text(row,"privateKeyPath")
+    let unreadable: Option<str> = .Some("unreadable")
+    if (std.sys.Fs.resolve(path) ?? return unreadable) != path { return unreadable }
+    let parent = std.os.DirFd.open_dir(std.path.parent(path) ?? return unreadable) ?? return unreadable
+    defer parent.close_quiet()
+    let key = result_raw(parent,std.path.file_name(path) ?? return unreadable,131072) ?? return unreadable
+    if key.is_empty() { return unreadable }
+    let dir = std.os.DirFd.open_dir(profile) ?? return .None
+    defer dir.close_quiet()
+    let name = "git-ssh-${std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)}.key"
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let fd = dir.open_at_bytes(std.bytes.of_str(name),flags,0o600) ?? return .None
+    defer std.os.close_quiet(move fd)
+    let written = (try std.os.write_all(fd,key)).is_ok()
+    // Disconnect the controlling terminal so ssh-keygen reads the pipe.
+    // Never place a passphrase in argv, the environment or a helper file.
+    let output: Option<str> = if written && !phrase.is_empty() {
+        sb_command(profile,"/usr/bin/setsid",["-w","/usr/bin/ssh-keygen","-y","-f","$profile/$name"],false,"$phrase\n")
+    } else if written { sb_command(profile,"/usr/bin/ssh-keygen",["-y","-P","","-f","$profile/$name"]) }
+        else { .None }
+    dir.unlink_at(name,0) ?? return .None
+    if !written || repo_missing("/usr/bin/ssh-keygen") { return .None }
+    let invalid: Option<str> = .Some("encrypted-or-unverifiable")
+    let public = (output ?? return invalid).split(" ").get_cloned(1) ?? return invalid
+    let blob = std.enc.base64_decode_vec(public.trim(),.Standard) ?? return invalid
+    let digest = std.enc.base64_str(std.crypto.sha256(blob),.Standard)
+    .Some("SHA256:${digest[0..43]}")
+}
+
+priv fn sb_key_check(profile: str, row: std.json.Value, config: Option<Access> = .None) -> Option<str>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Random, http.Client } {
+    let id = field_text(row,"passphraseCredentialId")
+    let phrase = ""
+    if !id.is_empty() {
+        let owner = config ?? return .Some("encrypted-or-unverifiable")
+        phrase = sb_phrase_read(owner,id) ?? return .Some("encrypted-or-unverifiable")
+    }
+    let derived = sb_key_fingerprint(profile,row,phrase)?
+    if !derived.starts_with("SHA256:") { return .Some(derived) }
+    let fp = field_text(row,"fingerprint")
+    if fp != derived && fp != "$derived=" { return .Some("fingerprint-mismatch") }
+    .Some("")
+}
+
+priv fn sb_key(profile: str, reference: str, config: Option<Access> = .None) -> Option<std.json.Value>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Random, http.Client } {
+    let keys = sb_keys(profile)?
+    for i in 0..keys.len() {
+        let row = keys.at(i) ?? return .None
+        if sb_key_reference(row) == reference {
+            if !sb_key_check(profile,row,config)?.is_empty() || sb_keys(profile) != .Some(keys.clone()) { return .None }
+            return .Some(row)
+        }
+    }
+    .None
+}
+
+priv fn sb_inventory(profile: str, config: Option<Access> = .None) -> Option<str>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Random, http.Client } {
+    let started = std.sys.Clock.now()
+    let keys = sb_keys(profile)?
+    let entries: Vec<str> = []
+    for i in 0..keys.len() {
+        let row = keys.at(i) ?? return .None
+        let reason = sb_key_check(profile,row,config)?
+        if std.sys.Clock.now()-started > 10000000000 { return .None }
+        let capability = if reason.is_empty() { r#"{"status":"ready"}"# }
+            else { "{\"status\":\"unavailable\",\"reason\":\"$reason\"}" }
+        let fp = std.json.encode(field_text(row,"fingerprint"))
+        entries.push("{\"credentialId\":\"${sb_key_reference(row)}\",\"label\":\"SSH\",\"fingerprint\":$fp,\"capability\":$capability}")
+    }
+    if sb_keys(profile) != .Some(keys.clone()) { return .None }
+    .Some("{\"status\":\"available\",\"credentials\":[${std.text.join(entries,",")}]}")
+}
+
+priv fn sb_selected(dir: std.os.DirFd, config: Access, body: std.json.Value, repo: std.json.Value, auxiliary: std.json.Value)
+    -> Option<str> needs { std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Env, http.Client } {
+    if field_text(body,"transport") == "https" { return sb_https(dir,config,body,repo,auxiliary) }
+    if field_text(body,"transport") != "ssh" { return .None }
+    if auxiliary.is_null() {
+        let remote = sb_remote(repo,field_text(body,"remote"))
+        for key in ["fetch","push"] {
+            if !sb_authority(remote.get(key) ?? .Null).starts_with("ssh://") { return .None }
+        }
+    } else if !sb_authority(auxiliary).starts_with("ssh://") { return .None }
+    let reference = field_text(body,"sshCredentialId")
+    let _ = sb_key(config.profile.path,reference,.Some(config.clone()))?
+    .Some(reference)
+}

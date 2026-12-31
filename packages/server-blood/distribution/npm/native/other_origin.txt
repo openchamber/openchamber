@@ -1,0 +1,8 @@
+origin.privateName origin_private_name call
+origin.dev origin_dev call
+origin.devEnabled origin_dev_enabled call
+origin.cors origin_cors call
+origin.frames origin_frames call
+origin.allowed origin_allowed call
+origin.forwarded origin_forwarded call
+origin.protocols origin_protocols call

@@ -1,0 +1,302 @@
+namespace ocevents
+
+test "directory replay preserves original placement and excludes sibling and unplaced events" {
+    let h = Hub.new("host", [Route { directory: "/a" }, Route { directory: "/b" }, Route { directory: "global" }], Limits {})
+    let first = item(mut h, .Host, r#"{"directory":"/a","payload":{"id":"a"}}"#)
+    let _ = item(mut h, .Host, r#"{"directory":"/b","payload":{"id":"b"}}"#)
+    let _ = item(mut h, .Host, r#"{"id":"unknown"}"#)
+    let .Some(last) = h.accept(.Host, r#"data: {"id":"end"}"#, "/a") else { assert false; return }
+    let tail = h.directory_resume("/a", first.event_id)
+    assert tail.frames == [last.scoped(std.json.Value.parse(r#"{"id":"end"}"#) ?? .Null)]
+    assert tail.frames[0].contains("/a") && last.ws.contains("global")
+    assert h.directory_resume("/b", "a").ready.contains("replayReset")
+    assert h.resume("a", false).frames.len() == 3
+    h.reconnect()
+    assert h.directory_resume("/a", "a").ready.contains("replayReset")
+}
+
+priv fn local(limits: Limits) -> Hub {
+    Hub.new("fixture", [Route { directory: "/a" }], limits)
+}
+
+priv fn change(kind: str, fragment: str, id: str = "m") -> std.json.Value {
+    std.json.Value.parse("{\"type\":\"session.$kind\",\"data\":{\"assistantMessageID\":\"$id\",\"delta\":${std.json.encode(fragment)}}}") ?? .Null
+}
+
+test "relay readers switch reasoning independently and resume after the newest merged cursor" {
+    let tracker = Tracker.new()
+    let h = local(Limits {})
+    let held = Hold { enabled: true, live: false }
+    let live = Hold { enabled: true }
+    let start = h.cursor()
+    for (id, fragment) in [("one", "a"), ("two", "b"), ("three", "c")] {
+        let payload = change("reasoning.delta", fragment)
+        let delivery = item(mut h, .Host, "{\"directory\":\"/a\",\"payload\":${std.json.encode(payload)},\"id\":\"$id\"}")
+        let show = tracker.observe(payload)
+        let direct = live.push(delivery.ws, payload, "/a", show, 100)
+        let delayed = held.push(delivery.ws, payload, "/a", show, 100)
+        assert direct == delayed
+        assert direct.len() == (if id == "one" { 1 } else { 0 })
+    }
+    assert live.due(40000099).is_empty()
+    let merged = live.due(40000100)
+    assert merged.len() == 1 && merged[0].contains("\"delta\":\"bc\"") && merged[0].contains("\"eventId\":\"three\"")
+    assert held.due(40000100).is_empty()
+    assert held.control(r#"{"type":"reasoning","live":"true"}"#, 40000100).is_empty()
+    assert held.control(r#"{"type":"reasoning","live":true}"#, 40000101) == merged
+    assert h.resume(start, false).frames.len() == 3 && h.resume("three", false).frames.is_empty()
+
+    // Interrupt delivery after the first frame of an interleaved flush.
+    let _ = held.control(r#"{"type":"reasoning","live":false}"#, 40000102)
+    let originals: Vec<str> = []
+    for (id, message) in [("four", "m"), ("five", "other"), ("six", "m")] {
+        let payload = change("reasoning.delta", id, message)
+        let delivery = item(mut h, .Host, "{\"directory\":\"/a\",\"payload\":${std.json.encode(payload)},\"id\":\"$id\"}")
+        assert held.push(delivery.ws, payload, "/a", tracker.observe(payload), 40000103).is_empty()
+        originals.push(move delivery.ws)
+    }
+    let batch = held.control(r#"{"type":"reasoning","live":true}"#, 40000104)
+    assert batch == originals
+    assert h.resume("four", false).frames == originals.slice(1, 3)
+}
+
+test "relay markdown fences and tool paths can cross deltas" {
+    let t = Tracker.new()
+    assert t.observe(change("text.started", "")) == .Now
+    assert t.observe(change("text.delta", "```ts\n")) == .Held
+    assert t.observe(change("text.delta", "# code\n\n``")) == .Held
+    assert t.observe(change("text.delta", "`\n")) == .Now
+    assert t.observe(change("text.delta", "1.")) == .Held
+    assert t.observe(change("text.delta", " item")) == .Now
+    assert t.observe(change("tool.input.started", "")) == .Now
+    assert t.observe(change("tool.input.delta", "{\"filePa")) == .Held
+    assert t.observe(change("tool.input.delta", "th\":\"a\\\"b\"")) == .Now
+    assert t.observe(change("tool.input.delta", ",\"path\":\"c\"}")) == .Held
+}
+
+test "relay SSE preserves single blocks and flushes merged deltas before unrelated blocks" {
+    let t = Tracker.new()
+    let hold = Hold { enabled: true }
+    for kind in ["text.started", "text.delta"] {
+        let raw = "id: x\ndata: ${std.json.encode(change(kind, "a"))}\n\n"
+        assert hold.sse(mut t, raw, 1) == [raw.clone()]
+    }
+    for s in ["b", "c"] {
+        let raw = "data: {\"payload\":${std.json.encode(change("text.delta", s))}}\n\n"
+        assert hold.sse(mut t, raw, 2).is_empty()
+    }
+    assert hold.deadline() == 1000000001
+    let note = ": heartbeat\n\n"
+    assert hold.sse(mut t, note, 3) == ["data: ${std.json.encode(change("text.delta", "bc"))}\n\n", note.clone()]
+    assert hold.deadline() == 0
+    let ordered: Vec<str> = []
+    for (id, message) in [("b", "m"), ("c", "other"), ("d", "m")] {
+        let raw = "id: evt_$id\ndata: ${std.json.encode(change("reasoning.delta", id, message))}\n\n"
+        ordered.push(move raw)
+    }
+    let first = "id: evt_a\ndata: ${std.json.encode(change("reasoning.delta", "a"))}\n\n"
+    assert hold.sse(mut t, first, 4) == [first.clone()]
+    for raw in ordered { assert hold.sse(mut t, raw, 5).is_empty() }
+    assert hold.due(40000004) == ordered
+}
+
+priv fn item(mut h: Hub, owner: Owner, body: str) -> Delivery {
+    let .Some(event) = h.accept(owner, "data: $body\n\n") else {
+        assert false
+        return Delivery { sequence: 0, event_id: "", directory: "", ws: "", sse: "" }
+    }
+    event
+}
+
+test "unroutable events cannot enter the suffix or poison the hidden registry" {
+    let h = local(Limits {})
+    let start = h.cursor()
+    for block in [
+        ": keepalive", "data: invalid", "data: false",
+        "data: {\"id\":\"foreign\",\"location\":{\"directory\":\"/a/b\"}}",
+        "data: {\"location\":{\"directory\":\"/a\",\"directory\":\"/b\"}}",
+        "data: {\"directory\":\"/a\",\"payload\":{\"location\":{\"directory\":\"/b\"}}}",
+        "data: {\"directory\":\"/b\",\"payload\":{\"location\":{\"directory\":\"/a\"}}}",
+        "data: {\"location\":{\"directory\":\"/b\"},\"type\":\"session.created\",\"data\":{\"id\":\"ok\",\"metadata\":{\"hidden\":true}}}",
+    ] { assert h.accept(.Host, block).is_none() }
+    assert h.accept(.Space("foreign"), "data: {\"location\":{\"directory\":\"/a\"}}").is_none()
+    assert h.cursor() == start
+    let body = "{\"id\":\"one\",\"location\":{\"directory\":\"/a\"},\"data\":{\"sessionID\":\"ok\"}}"
+    let one = item(mut h, .Host, body)
+    assert one.sequence == 1
+    assert one.sse == "data: $body\n\n"
+    assert one.ws == "{\"type\":\"event\",\"payload\":$body,\"eventId\":\"one\",\"directory\":\"/a\"}"
+    assert h.resume(start, false).frames == [one.ws.clone()]
+    assert h.resume("foreign", false).ready.contains("replayReset")
+}
+
+test "hidden metadata is sticky across reconnects and covers info and session ids" {
+    let h = Hub.new("test", [Route { directory: "global" }], Limits {})
+    h.hide(.Host, "seed")
+    for body in [
+        "{\"type\":\"session.created\",\"data\":{\"sessionID\":\"a\",\"metadata\":{\"hidden\":true}}}",
+        "{\"type\":\"session.updated\",\"data\":{\"info\":{\"id\":\"b\",\"metadata\":{\"hidden\":true}}}}",
+        "{\"type\":\"session.created\",\"data\":{\"id\":\"c\",\"metadata\":{\"hidden\":true}}}",
+        "{\"type\":\"session.updated\",\"data\":{\"info\":{\"id\":\"seed\"}}}",
+    ] { assert h.accept(.Host, "data: $body").is_none() }
+    assert h.resume("oc-test-start-0", false).frames.is_empty()
+    h.reconnect()
+    for id in ["a", "b", "c", "seed"] {
+        assert h.accept(.Host, "data: {\"data\":{\"sessionID\":\"$id\"}}").is_none()
+        assert h.accept(.Host, "data: {\"type\":\"session.updated\",\"data\":{\"id\":\"$id\"}}").is_none()
+    }
+    let visible = item(mut h, .Host, "{\"type\":\"message.updated\",\"data\":{\"id\":\"a\"}}")
+    assert visible.sequence == 1
+    assert h.resume("oc-test-start-1", false).frames == [visible.ws.clone()]
+}
+
+test "wire ids beat envelope ids and SSE fields and replay excludes the cursor" {
+    let h = local(Limits {})
+    assert h.resume("", false).ready == "{\"type\":\"ready\",\"scope\":\"global\",\"cursor\":\"oc-fixture-start-0\"}"
+    let .Some(one) = h.accept(.Host, "id: ignored\r\ndata: {\"id\":\"outer\",\"directory\":\"/a\",\r\ndata: \"payload\":{\"id\":\"one\",\"value\":\"界\"}}\r\n\r\n") else { assert false; return }
+    assert one.ws == "{\"type\":\"event\",\"payload\":{\"id\":\"one\",\"value\":\"界\"},\"eventId\":\"one\",\"directory\":\"/a\"}"
+    let two = item(mut h, .Host, "{\"id\":\"two\",\"directory\":\"/a\",\"payload\":[false]}")
+    assert two.ws == "{\"type\":\"event\",\"payload\":[false],\"eventId\":\"two\",\"directory\":\"/a\"}"
+    let tail = h.resume("one", false)
+    assert tail.ready == "{\"type\":\"ready\",\"scope\":\"global\",\"replayed\":true}"
+    assert tail.frames == [two.ws.clone()]
+    assert h.resume("two", false).frames.is_empty()
+    assert h.resume("ignored", false).ready.contains("replayReset")
+    h.reconnect()
+    let reset = h.resume("two", false)
+    assert reset.ready == "{\"type\":\"ready\",\"scope\":\"global\",\"replayReset\":true,\"cursor\":\"oc-fixture-start-1\"}"
+    assert reset.frames.is_empty()
+}
+
+test "generated cursors resume exactly at eviction but never across epochs" {
+    let h = local(Limits { frames: 1 })
+    let body = "{\"location\":{\"directory\":\"/a\"}}"
+    let first = item(mut h, .Host, body)
+    assert first.event_id == "oc-fixture-000000000001"
+    let second = item(mut h, .Host, body)
+    assert h.resume(first.event_id, false).frames == [second.ws.clone()]
+    for id in ["oc-fixture-start-0", "oc-fixture-000000000003", "oc-other-000000000001"] {
+        let reset = h.resume(id, false)
+        assert reset.ready.contains("replayReset") && reset.frames.is_empty()
+    }
+    h.reconnect()
+    let third = item(mut h, .Host, body)
+    assert third.sequence == 3
+    assert h.resume(second.event_id, false).ready.contains("replayReset")
+}
+
+test "one byte over budget delivers live but breaks replay" {
+    let body = "{\"location\":{\"directory\":\"/a\"},\"data\":\"ї🔥\"}"
+    let sample = local(Limits {})
+    let size = item(mut sample, .Host, body).ws.len()
+    for budget in [size, size - 1] {
+        let h = local(Limits { bytes: budget })
+        let start = h.cursor()
+        let live = item(mut h, .Host, body)
+        assert live.ws.contains("ї🔥")
+        let tail = h.resume(start, false)
+        assert tail.ready.contains("replayReset") == (budget < size)
+        assert tail.frames.is_empty() == (budget < size)
+        assert h.resume(live.event_id, false).ready.contains("replayed")
+    }
+}
+
+test "remote gaps are scoped and surviving frames keep delivery order" {
+    let h = Hub.new("test", [
+        Route { directory: "/a" },
+        Route { owner: .Space("s"), directory: "/a" },
+        Route { owner: .Node("n"), directory: "/a" },
+    ], Limits { frames: 2 })
+    let body = "{\"location\":{\"directory\":\"/a\"}}"
+    let start = h.cursor()
+    let first = item(mut h, .Host, body)
+    let _ = item(mut h, .Space("s"), body)
+    let node = item(mut h, .Node("n"), body)
+    let host = item(mut h, .Host, body)
+    let space = item(mut h, .Space("s"), body)
+    assert h.resume(start, false).ready.contains("replayReset")
+    let tail = h.resume(start, true)
+    assert tail.frames.len() == 5
+    assert tail.frames[0] == "{\"type\":\"event\",\"payload\":{\"type\":\"openchamber:space-stream\",\"properties\":{\"spaceId\":\"s\",\"status\":\"gap\",\"wasReady\":true}},\"directory\":\"global\"}"
+    assert tail.frames.slice(1, 5) == [first.ws.clone(), node.ws.clone(), host.ws.clone(), space.ws.clone()]
+}
+
+test "unretained remote tail advances the scoped client cursor" {
+    let h = Hub.new("test", [Route { owner: .Node("n"), directory: "/a" }], Limits { frames: 0 })
+    let start = h.cursor()
+    let live = item(mut h, .Node("n"), "{\"location\":{\"directory\":\"/a\"}}")
+    let tail = h.resume(start, true)
+    assert tail.frames.len() == 2
+    assert tail.frames[0].contains("openchamber:node-stream")
+    assert tail.frames[1].contains("openchamber:replay-cursor")
+    assert tail.frames[1].contains(live.event_id)
+}
+
+test "global is explicit and never authorizes other labels" {
+    let h = Hub.new("test", [Route { directory: "global" }], Limits {})
+    let start = h.cursor()
+    for body in [
+        "{\"directory\":\"/b\",\"payload\":false}",
+        "{\"directory\":\"global\",\"payload\":{\"directory\":\"/b\"}}",
+        "{\"directory\":\"global\",\"location\":{\"directory\":\"/b\"},\"payload\":{}}",
+        "{\"location\":{\"directory\":\"/b\"}}",
+    ] { assert h.accept(.Host, "data: $body").is_none() }
+    let live = item(mut h, .Host, "false")
+    assert live.sequence == 1
+    assert live.sse == "data: false\n\n"
+    assert h.resume(start, false).frames == [live.ws.clone()]
+}
+
+test "session destinations and translated hidden IDs are checked before admission" {
+    let h = local(Limits {})
+    let start = h.cursor()
+    h.hide(.Host, "s")
+    let created = "{\"type\":\"session.created\",\"location\":{\"directory\":\"/a\"},\"data\":{\"sessionID\":\"other\",\"location\":{\"directory\":\"/b\"},\"title\":\"foreign\"}}"
+    assert h.accept(.Host, "data: $created").is_none()
+    let moved = created.replace("session.created", "session.moved")
+    let padded = moved.replace("session.moved", " session.moved ")
+    assert h.accept(.Host, "data: $padded").is_none()
+    assert h.accept(.Host, "data: {\"directory\":\"/a\",\"payload\":$moved}").is_none()
+    for id in [" s ", "\\ufeffs\\u00a0", "\\u2028s\\u2029"] {
+        assert h.accept(.Host, "data: {\"type\":\"session.renamed\",\"location\":{\"directory\":\"/a\"},\"data\":{\"sessionID\":\"$id\",\"title\":\"private\"}}").is_none()
+    }
+    assert h.cursor() == start
+    assert h.resume(start, false).frames.is_empty()
+    let live = item(mut h, .Host, created.replace("/b", "/a"))
+    assert live.sequence == 1
+    assert h.resume(start, false).frames == [live.ws.clone()]
+    let both = Hub.new("both", [Route { directory: "/a" }, Route { directory: "/b" }], Limits {})
+    assert both.accept(.Host, "data: $moved").is_some()
+}
+
+test "257 distinct remote gaps require a complete reset" {
+    let routes: Vec<Route> = []
+    for i in 0..257 { routes.push(Route { directory: "/a", owner: .Node("$i") }) }
+    let h = Hub.new("test", move routes, Limits { frames: 0 })
+    let start = h.cursor()
+    for i in 0..256 {
+        let _ = item(mut h, .Node("$i"), "{\"location\":{\"directory\":\"/a\"}}")
+    }
+    assert h.resume(start, true).frames.len() == 257
+    let _ = item(mut h, .Node("256"), "{\"location\":{\"directory\":\"/a\"}}")
+    let reset = h.resume(start, true)
+    assert reset.ready.contains("replayReset") && reset.frames.is_empty()
+}
+
+test "folders of the host come and go, a folder that left is not replayed" {
+    let h = Hub.new("test", [Route { directory: "/a" }, Route { directory: "global" }, Route { owner: .Node("n"), directory: "/b" }], Limits {})
+    let body = "{\"location\":{\"directory\":\"/b\"}}"
+    assert h.accept(.Host, "data: $body").is_none()
+    h.folders(["/a", "/b"])
+    let start = h.cursor()
+    let live = item(mut h, .Host, body)
+    assert h.resume(start, false).frames == [live.ws.clone()]
+    h.folders(["/a", "/b"])
+    assert h.resume(start, false).frames.len() == 1
+    h.folders(["/a"])
+    assert h.accept(.Host, "data: $body").is_none()
+    let reset = h.resume(start, false)
+    assert reset.ready.contains("replayReset") && reset.frames.is_empty()
+    assert h.accept(.Host, "data: {\"type\":\"global\"}").is_some()
+    assert h.accept(.Node("n"), "data: $body").is_some()
+}

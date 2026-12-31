@@ -1,0 +1,921 @@
+/// Service-based routed HTTP/1.1 server entry points wired to [[App]] and [[Router]]: an app layer
+/// declares whatever `needs` it requires (such as `std.sys.Fs`, `std.sys.Clock`, or custom
+/// database/state services) while keeping `trait`s strictly pure.
+///
+/// Buffered HTTP/1.1 requests expose their full (dechunked) body through [[Request.body_bytes]]
+/// and [[Request.json]]. Because Blood `service` ops carry no per-op `needs` and layers bind their
+/// `needs` lexically at `provide` time, handlers that invoke helpers needing [[BodyIO]] wrap
+/// `req.body_bytes()` in `provide { http.BodyIO.Buffered(...) }` locally rather than copying every
+/// buffered request body into an unreachable `provide` on the dispatch hot path.
+///
+/// Covers [[HeadVerdict]], [[HeadGate]], [[StreamApp]], [[compile_stream_app]],
+/// [[RouterBuilder.add_endpoint]], [[ConnHandler]],
+/// [[received_handler_service]], [[received_handler_service_closing]],
+/// [[Reactor.dispatch_handler_service]], [[Reactor.dispatch_handler_service_sockets]],
+/// [[response_service]], [[received_service]], [[received_service_closing]],
+/// [[received_service_gated]], [[received_service_gated_closing]],
+/// [[Reactor.dispatch_service]], [[Reactor.dispatch_service_sockets]],
+/// [[Reactor.dispatch_service_gated]], [[Reactor.dispatch_service_gated_sockets]],
+/// [[Reactor.dispatch_stream_service]], [[Reactor.dispatch_stream_service_sockets]],
+/// [[serve]], [[serve_with]], [[serve_on]], [[serve_on_signals]].
+namespace http
+
+/// Pre-body gate decision returned by [[HeadGate.check_head]] and [[StreamApp.check_head]] once a
+/// complete request head is parsed and matched against the router.
+pub enum HeadVerdict {
+    /// Accept the head and read the body without emitting `100 Continue`.
+    Proceed,
+    /// Accept the head and emit `HTTP/1.1 100 Continue\r\n\r\n` if the peer sent
+    /// `Expect: 100-continue` and body bytes are still awaited (RFC 9110 §10.1.1).
+    ContinueThenProceed,
+    /// Reject or answer immediately without reading the body or emitting `100 Continue`, writing
+    /// the `2xx`–`5xx` response with `Connection: close` and dropping unread bytes. Interim `1xx`
+    /// responses are dropped and close the connection.
+    Reply(Response),
+}
+
+/// Default acceptance verdict for `head`: [[HeadVerdict.ContinueThenProceed]] when `head` carries
+/// `Expect: 100-continue` (HTTP/1.1+), otherwise [[HeadVerdict.Proceed]].
+@inline
+pub fn HeadVerdict.for_head(head: RequestHead) -> HeadVerdict {
+    if head.expect_continue { HeadVerdict.ContinueThenProceed } else { HeadVerdict.Proceed }
+}
+
+/// Optional pre-body head-gating service paired with [[App]] via [[received_service_gated]] and
+/// [[Reactor.dispatch_service_gated]]. `req` already carries its matched `route_id`, `params`,
+/// `route_pattern()`, `head`, and `rx` (with an empty `body_span`).
+pub service HeadGate {
+    fn check_head(req: Request) -> HeadVerdict
+}
+
+/// Service-based streaming/upgrade counterpart of [[App]] (mirroring [[StreamHandler]] so layers
+/// declare their own `needs` while keeping traits pure). Supports ordinary buffered replies, live
+/// SSE streams, and `101 Switching Protocols` upgrade detach over [[Reactor.dispatch_stream_service]].
+pub service StreamApp {
+    /// Registers this application's routes into `b`.
+    fn routes(mut b: RouterBuilder) fails { RouteConflict }
+    /// Validates a complete, matched request head once before its body is buffered.
+    fn check_head(req: Request) -> HeadVerdict
+    /// Handles one completed, matched request on `id`, writing its response into `tx` and choosing
+    /// a [[StreamAction]]. `req` is borrowed mutably so `req.rx` is reused across requests.
+    fn handle(id: ConnId, mut req: Request, date: [u8], close: bool, mut tx: std.bytes.Bytes) -> StreamAction
+    /// Invoked once when a live SSE stream closes.
+    fn on_stream_close(id: ConnId, reason: StreamCloseReason)
+    /// Invoked once after a `101 Switching Protocols` response finishes flushing and `detached`
+    /// has been unregistered from the reactor.
+    fn on_upgrade_detach(move detached: DetachedConn)
+}
+
+/// Collects routes from the provided [[StreamApp]] and compiles them into an immutable [[Router]].
+pub fn compile_stream_app() -> Router needs { StreamApp } fails { RouteConflict } {
+    let b: RouterBuilder = RouterBuilder.new()
+    StreamApp.routes(mut b)?
+    b.compile()?
+}
+
+/// Registers `endpoint` on `b` under `id` via [[RouterBuilder.add]], forwarding
+/// `endpoint.max_body` into the compiled route's [[PolicySummary]]. `route_kind` defaults to
+/// `RouteKind.Reply` (so `GET` implicitly answers and advertises `HEAD`); pass an explicit kind
+/// such as `RouteKind.Sse` or `RouteKind.Upgrade` inside [[StreamApp.routes]]. `id` must be unique
+/// across the router, even for a different method or path; uniqueness is checked only by
+/// [[RouterBuilder.compile]], failing with [[RouteConflict.DuplicateRouteId]].
+pub fn RouterBuilder.add_endpoint(
+    mut b: RouterBuilder,
+    endpoint: Endpoint,
+    id: u32,
+    route_kind: RouteKind = RouteKind.Reply,
+) fails { RouteConflict } {
+    b.add(endpoint.method, endpoint.path, id, RoutePolicy { route_kind, max_body: endpoint.max_body })?
+}
+
+priv service HeadGateOps {
+    fn is_active() -> bool
+    fn check_head(req: Request) -> HeadVerdict
+}
+
+priv layer NoHeadGateOps: HeadGateOps {
+    fn is_active() -> bool { false }
+    fn check_head(_req: Request) -> HeadVerdict { HeadVerdict.Proceed }
+}
+
+priv layer LiveHeadGateOps: HeadGateOps needs { HeadGate } {
+    fn is_active() -> bool { true }
+    fn check_head(req: Request) -> HeadVerdict { HeadGate.check_head(req) }
+}
+
+/// Package-private bridge unifying the `App` (ungated/gated), `StreamApp`, and `Exchange`
+/// connection and reactor loops without duplicating framing, span-shifting, or `HeadVerdict` logic.
+priv service ServiceDispatchOps {
+    fn intercepting() -> bool { false }
+    fn intercept(_id: ConnId, _req: Request, _date: [u8], _now: u64, _plan: BodyPlan, mut _tx: std.bytes.Bytes) -> Capture { .Pass }
+    fn is_stream() -> bool
+    fn gate_active() -> bool
+    fn check_head(id: ConnId, req: Request, date: [u8], head_only: bool, now_ms: u64, body_plan: BodyPlan, mut tx: std.bytes.Bytes) -> Option<bool>
+    fn answer_app(router: Router, mut req: Request, date: [u8], mut tx: std.bytes.Bytes) -> bool
+    fn answer_stream(id: ConnId, router: Router, mut req: Request, date: [u8], close: bool, now_ms: u64, body_plan: BodyPlan, mut tx: std.bytes.Bytes) -> StreamAction
+    fn deliver(mut r: Reactor) -> Vec<DetachedConn>
+    fn is_pull_stream(_id: ConnId) -> bool { false }
+    fn is_deferred_stream(_id: ConnId) -> bool { false }
+    /// Whether a request on a route with this plan goes to a worker, which takes its whole `rx`.
+    fn offloads(_body_plan: BodyPlan) -> bool { false }
+}
+
+priv layer AppDispatchOps: ServiceDispatchOps needs { App, HeadGateOps } {
+    fn is_stream() -> bool { false }
+    fn gate_active() -> bool { HeadGateOps.is_active() }
+    fn check_head(_id: ConnId, req: Request, date: [u8], head_only: bool, _now_ms: u64, _body_plan: BodyPlan, mut tx: std.bytes.Bytes) -> Option<bool> {
+        apply_head_verdict_tx(mut tx, head_only, date, HeadGateOps.check_head(req))
+    }
+    fn answer_app(router: Router, mut req: Request, date: [u8], mut tx: std.bytes.Bytes) -> bool {
+        let close: bool = !req.head.keep_alive
+        let mode: BodyMode = if req.head.method is Method.Head { BodyMode.HeadOnly } else { BodyMode.Full }
+        response_service_dispatch(router, mut req, date, close, mode, mut tx)
+    }
+    fn answer_stream(_id: ConnId, _router: Router, mut _req: Request, _date: [u8], _close: bool, _now_ms: u64, _body_plan: BodyPlan, mut _tx: std.bytes.Bytes) -> StreamAction {
+        StreamAction.Respond
+    }
+    fn deliver(mut _r: Reactor) -> Vec<DetachedConn> { Vec.new_linear<DetachedConn>() }
+}
+
+priv layer StreamDispatchOps: ServiceDispatchOps needs { StreamApp } {
+    fn is_stream() -> bool { true }
+    fn gate_active() -> bool { true }
+    fn check_head(_id: ConnId, req: Request, date: [u8], head_only: bool, _now_ms: u64, _body_plan: BodyPlan, mut tx: std.bytes.Bytes) -> Option<bool> {
+        apply_head_verdict_tx(mut tx, head_only, date, StreamApp.check_head(req))
+    }
+    fn answer_app(_router: Router, mut _req: Request, _date: [u8], mut _tx: std.bytes.Bytes) -> bool { false }
+    fn answer_stream(id: ConnId, router: Router, mut req: Request, date: [u8], close: bool, _now_ms: u64, _body_plan: BodyPlan, mut tx: std.bytes.Bytes) -> StreamAction {
+        populate_request_match(router, mut req)
+        StreamApp.handle(id, mut req, date, close, mut tx)
+    }
+    fn deliver(mut r: Reactor) -> Vec<DetachedConn> {
+        deliver_stream_app_events(mut r)
+        Vec.new_linear<DetachedConn>()
+    }
+}
+
+/// Service-based low-level HTTP/1.1 connection handler: mirrors [[Handler]] so a layer can declare
+/// its own `needs` while keeping `trait Handler` strictly pure.
+pub service ConnHandler {
+    /// Validates a complete request head in `rx` before its body is buffered. Return `true` to
+    /// accept, or write a refusal response with `Connection: close` into `tx` and return `false`.
+    fn check_head(head: RequestHead, rx: [u8], date: [u8], mut tx: std.bytes.Bytes) -> bool
+    /// Writes the full HTTP response for `req` into `tx`; emit `Connection: close` when `close`.
+    fn handle(req: WireRequest, rx: [u8], date: [u8], close: bool, mut tx: std.bytes.Bytes)
+}
+
+/// Package-private override letting `drive_with_action` and `dispatch_core` serve both pure
+/// `Handler`/`StreamHandler` callers (via `NoConnHandlerOps`) and `ConnHandler` callers.
+priv service ConnHandlerOps {
+    fn is_active() -> bool
+    fn check_head(head: RequestHead, rx: [u8], date: [u8], mut tx: std.bytes.Bytes) -> bool
+    fn handle(req: WireRequest, rx: [u8], date: [u8], close: bool, mut tx: std.bytes.Bytes)
+}
+
+priv layer NoConnHandlerOps: ConnHandlerOps {
+    fn is_active() -> bool { false }
+    fn check_head(_head: RequestHead, _rx: [u8], _date: [u8], mut _tx: std.bytes.Bytes) -> bool { false }
+    fn handle(_req: WireRequest, _rx: [u8], _date: [u8], _close: bool, mut _tx: std.bytes.Bytes) { () }
+}
+
+priv layer LiveConnHandlerOps: ConnHandlerOps needs { ConnHandler } {
+    fn is_active() -> bool { true }
+    fn check_head(head: RequestHead, rx: [u8], date: [u8], mut tx: std.bytes.Bytes) -> bool {
+        ConnHandler.check_head(head, rx, date, mut tx)
+    }
+    fn handle(req: WireRequest, rx: [u8], date: [u8], close: bool, mut tx: std.bytes.Bytes) {
+        ConnHandler.handle(req, rx, date, close, mut tx)
+    }
+}
+
+/// Service-based counterpart of [[received_with]], driving [[ConnHandler]] with pre-body head gating.
+pub fn received_handler_service(mut c: Conn, config: Config, now: Now) needs { ConnHandler } {
+    provide { LiveConnHandlerOps } { received_handler_service_core(mut c, config, now, false) }
+}
+
+/// Service-based counterpart of [[received_with_closing]], forcing `Connection: close` during drain.
+pub fn received_handler_service_closing(mut c: Conn, config: Config, now: Now) needs { ConnHandler } {
+    provide { LiveConnHandlerOps } { received_handler_service_core(mut c, config, now, true) }
+}
+
+@inline
+priv fn shift_span(sp: std.bytes.Span, delta: u32) -> std.bytes.Span {
+    std.bytes.Span { off: sp.off + delta, len: sp.len }
+}
+
+/// Re-bases a `WireRequest` parsed from `c.rx[c.at..]` so its spans address `c.rx[0..]` directly
+/// without shifting unread pipelined bytes forward.
+@inline
+priv fn shift_wire_request(req: WireRequest, delta: u32) -> WireRequest {
+    let head: RequestHead = req.head
+    head.target = shift_span(head.target, delta)
+    head.headers = shift_span(head.headers, delta)
+    if head.authority.len > 0u32 {
+        head.authority = shift_span(head.authority, delta)
+    }
+    let body: std.bytes.Span = shift_span(req.body, delta)
+    let trailers: std.bytes.Span = if head.chunked || req.trailers.len > 0u32 {
+        shift_span(req.trailers, delta)
+    } else {
+        req.trailers
+    }
+    WireRequest { head, body, trailers }
+}
+
+@derive(Copy)
+priv enum TargetOutcome {
+    Continue,
+    OptionsStar,
+    BadTarget(u32),
+    Unmatched(u32),
+}
+
+/// Slices the raw target bytes passed to [[Router.match_target_bytes]] from `rx` with zero
+/// allocation, stripping the leading scheme and authority on absolute-form HTTP(S) targets while
+/// preserving `?query`, asterisk-form `*`, and any invalid bytes for target validation.
+@inline
+priv fn routing_target_bytes(rx: [u8], head: RequestHead) -> [u8] from { rx } {
+    let start: u64 = request_path_offset(head)
+    let end: u64 = head.target.off.to_u64() + head.target.len.to_u64()
+    if head.authority.len != 0u32 {
+        if start == end && end <= rx.len() {
+            return b"/"
+        }
+        if start < end && end <= rx.len() {
+            if rx[start] == 63u8 {
+                return if std.bytes.find_byte(rx, start + 1u64, end, 35u8) < end { b"" } else { b"/" }
+            }
+            if rx[start] != 47u8 {
+                return b""
+            }
+            return rx[start..end]
+        }
+        return b""
+    }
+    if start <= end && end <= rx.len() { rx[start..end] } else { b"" }
+}
+
+/// Computes the pre-body buffered byte cap for `policy`, reusing [[BodyPlan.effective_max_body]]
+/// while clamping `Spool`/`Pipe`/`Worker` so they honor tighter explicit `max_bytes` without
+/// widening above `policy.max_body` or `cfg_max_body` before their dedicated lanes run (when no
+/// `cfg_max_body` or `policy.max_body` is supplied, as in [[response_service]], returns `plan_cap`
+/// directly).
+@inline
+priv fn policy_buffered_max_body(policy: PolicySummary, cfg_max_body: Option<u64>) -> Option<u64> {
+    let plan_cap: Option<u64> = policy.body_plan.effective_max_body(policy.max_body)
+    match policy.body_plan {
+        BodyPlan.Discard | BodyPlan.Buffer { .. } => plan_cap,
+        BodyPlan.Spool { .. } | BodyPlan.Pipe | BodyPlan.Worker { .. } => {
+            let ceiling: Option<u64> = match policy.max_body {
+                .Some(m) => Option<u64>.Some(m),
+                .None => cfg_max_body,
+            }
+            match ceiling {
+                .Some(c) => match plan_cap {
+                    .Some(limit) => Option<u64>.Some(std.num.min<u64>(limit, c)),
+                    .None => policy.max_body,
+                },
+                .None => plan_cap,
+            }
+        },
+    }
+}
+
+/// Validates `head`'s request target via [[Router.match_target_bytes]] and extracts any matched
+/// route's effective buffered `max_body` cap and [[BodyPlan]] with zero heap allocation.
+@inline
+priv fn match_head_target(router: Router, rx: [u8], head: RequestHead, cfg_max_body: Option<u64>) -> (TargetOutcome, Option<u64>, BodyPlan) {
+    let spans: [ParamSpan; 16] = [ParamSpan { off: 0u32, len: 0u32 }; 16]
+    let target: [u8] = routing_target_bytes(rx, head)
+    let rejected = NO_LEAF
+    match match_checked(router, head.method, target, mut spans, mut rejected) {
+        TargetMatch.Found { policy, .. } => (TargetOutcome.Continue, policy_buffered_max_body(policy, cfg_max_body), policy.body_plan),
+        TargetMatch.OptionsStar { .. } => (TargetOutcome.OptionsStar, Option<u64>.None, BodyPlan.Buffer {}),
+        TargetMatch.BadTarget => (TargetOutcome.BadTarget(rejected), Option<u64>.None, BodyPlan.Buffer {}),
+        TargetMatch.NotFound => (TargetOutcome.Unmatched(blank_rejection(router, head.method, rejected)), Option<u64>.None, BodyPlan.Buffer {}),
+        TargetMatch.WrongMethod { .. } => (TargetOutcome.Continue, Option<u64>.None, BodyPlan.Buffer {}),
+    }
+}
+
+/// Writes a bodyless `204 No Content` reply to asterisk-form `OPTIONS *` with `Allow: <allow>`
+/// (RFC 9110 §9.3.7, §15.3.5), omitting `Content-Length` and allocating nothing when `tx` fits.
+priv fn write_options_star(mut tx: std.bytes.Bytes, allow: [u8], date: [u8], close: bool) {
+    tx.reserve(80u64 + date.len() + allow.len())
+    tx_put_status_line_valid(mut tx, 204u16)
+    append_date(mut tx, date)
+    tx.push_str("Allow: ")
+    tx.push_bytes(allow)
+    tx.push_str("\r\n")
+    if close { tx.push_str("Connection: close\r\n") }
+    tx.push_str("\r\n")
+}
+
+/// Effective byte cap for a route carrying `PolicySummary.max_body = .Some(limit)`: overrides
+/// `Config.max_body` (both downward, including `0`, and upward, because `next_head`
+/// does not enforce `Config.max_body` prior to routing), while never widening an explicit
+/// non-zero per-connection [[Conn.with_limits]] ceiling.
+@inline
+priv fn effective_route_body_limit(c: Conn, limit: u64) -> u64 {
+    if c.state.max_body > 0u32 { std.num.min<u64>(limit, c.state.max_body.to_u64()) } else { limit }
+}
+
+/// Delegates to `read_body` while applying an optional per-route `PolicySummary.max_body` cap.
+priv fn read_body_with_policy(
+    mut c: Conn,
+    config: Config,
+    head: RequestHead,
+    end: u64,
+    active: u8,
+    route_max_body: Option<u64>,
+) -> Step {
+    match route_max_body {
+        .None => read_body(mut c, config, head, end, active),
+        .Some(limit) => {
+            let saved: u32 = c.state.max_body
+            let body_config: Config = config
+            body_config.max_body = effective_route_body_limit(c, limit)
+            // Temporarily clear `c.state.max_body` because `effective_body_limit` treats `0` as
+            // "use `Config.max_body`", allowing `.Some(0)` and tighter route caps to take effect.
+            c.state.max_body = 0u32
+            let step: Step = read_body(mut c, body_config, head, end, active)
+            c.state.max_body = saved
+            step
+        },
+    }
+}
+
+@inline
+priv fn response_service_dispatch(
+    router: Router,
+    mut req: Request,
+    date: [u8],
+    close: bool,
+    mode: BodyMode,
+    mut tx: std.bytes.Bytes,
+) -> bool needs { App } {
+    let answered: Response = dispatch(router, mut req)
+    let interim: bool = valid_status(answered.status) < 200
+    write_response(mut tx, move answered, date, close && !interim, mode)
+    close || interim
+}
+
+/// Writes the answer to `req` into `tx` through `router` and the provided [[App]]: refuses
+/// `CONNECT` with `501` and `Connection: close`, runs [[Router.match_target_bytes]] to answer
+/// `OPTIONS *` with bodyless `204 No Content` and `Allow` (RFC 9110 §9.3.7) and reject invalid
+/// targets (`BadTarget`) with `400` and `Connection: close`, enforces any matched route's
+/// effective [[PolicySummary.max_body]] / [[PolicySummary.body_plan]] cap with `413` and
+/// `Connection: close` before invoking [[App.handle]],
+/// delegates routing and stale-field clearing to [[dispatch]], and suppresses the body on `HEAD`
+/// while keeping `Content-Length` accurate. Returns whether this response closes the connection
+/// (RFC 9112 §9.6); interim `1xx` answers return `true` without emitting `Connection: close`
+/// (RFC 9110 §15.2).
+pub fn response_service(router: Router, mut req: Request, date: [u8], mut tx: std.bytes.Bytes) -> bool needs { App } {
+    // CONNECT tunneling cannot be framed as a normal response (RFC 9110 §9.3.6).
+    if req.head.method is Method.Connect {
+        write_response(mut tx, Response.status(501), date, true, BodyMode.Full)
+        return true
+    }
+    let close: bool = !req.head.keep_alive
+    let mode: BodyMode = if req.head.method is Method.Head { BodyMode.HeadOnly } else { BodyMode.Full }
+    let (outcome, route_max_body, _plan) = match_head_target(router, req.rx.view_of(), req.head, Option<u64>.None)
+    match outcome {
+        TargetOutcome.OptionsStar => {
+            let allow: [u8] = router.options_allow()
+            write_options_star(mut tx, allow, date, close)
+            return close
+        },
+        TargetOutcome.BadTarget(leaf) => {
+            write_response(mut tx, bad_target_response(router, req.head.method, leaf), date, true, mode)
+            return true
+        },
+        TargetOutcome.Continue | TargetOutcome.Unmatched(_) => {
+            if route_max_body is .Some(limit)
+                && (req.body_span.len.to_u64() > limit || (!req.head.chunked && req.head.content_length > limit))
+            {
+                write_response(mut tx, Response.status(413).with_header("Cache-Control", "no-store"), date, true, mode)
+                return true
+            }
+        },
+    }
+    response_service_dispatch(router, mut req, date, close, mode, mut tx)
+}
+
+priv const NO_CONN_ID: ConnId = ConnId { slot: 0u32, gen: 0u32 }
+
+/// Answers every complete request in `c.rx[c.at..]` (up to [[PIPE_CAP]]) through `router` and the
+/// provided [[App]], leaving response bytes in `c.tx` and updating phase. Matches each parsed
+/// target via [[Router.match_target_bytes]] (answering `OPTIONS *` with `204 No Content` plus
+/// `Allow`, and closing invalid targets with `400`) and enforces any matched route's
+/// [[PolicySummary.max_body]] (`.Some(n)` overrides `Config.max_body`, including `0`, rejecting
+/// oversized bodies with `413` and `Connection: close` before `check_head` / `100 Continue`;
+/// `.None` inherits `Config.max_body`).
+pub fn received_service(mut c: Conn, router: Router, config: Config, now: Now) needs { App } {
+    provide { NoHeadGateOps } { provide { AppDispatchOps } { let _ = received_dispatch_mode(mut c, router, NO_CONN_ID, config, now, false) } }
+}
+
+/// Like [[received_service]], forcing `Connection: close` on the wire (RFC 9112) during graceful
+/// drain.
+pub fn received_service_closing(mut c: Conn, router: Router, config: Config, now: Now) needs { App } {
+    provide { NoHeadGateOps } { provide { AppDispatchOps } { let _ = received_dispatch_mode(mut c, router, NO_CONN_ID, config, now, true) } }
+}
+
+/// Like [[received_service]], gating each parsed, matched request head through [[HeadGate]]
+/// before its body is buffered.
+pub fn received_service_gated(mut c: Conn, router: Router, config: Config, now: Now) needs { App, HeadGate } {
+    provide { LiveHeadGateOps } { provide { AppDispatchOps } { let _ = received_dispatch_mode(mut c, router, NO_CONN_ID, config, now, false) } }
+}
+
+/// Like [[received_service_gated]], forcing `Connection: close` on the wire during drain.
+pub fn received_service_gated_closing(mut c: Conn, router: Router, config: Config, now: Now) needs { App, HeadGate } {
+    provide { LiveHeadGateOps } { provide { AppDispatchOps } { let _ = received_dispatch_mode(mut c, router, NO_CONN_ID, config, now, true) } }
+}
+
+priv fn compact_if_over_u32(mut c: Conn) {
+    if c.at > 0u64 && c.rx.len() > std.u32.MAX.to_u64() {
+        c.moved = sat_u32(c.moved.to_u64() + (c.rx.len() - c.at))
+        c.rx.consume(c.at)
+        c.at = 0u64
+    }
+}
+
+priv fn take_routed_head_request(mut c: Conn, router: Router, head: RequestHead, outcome: TargetOutcome) -> Request {
+    compact_if_over_u32(mut c)
+    let wire: WireRequest = WireRequest { head, body: EMPTY_APP_SPAN, trailers: EMPTY_APP_SPAN }
+    let shifted: WireRequest = if c.at > 0u64 { shift_wire_request(wire, c.at.to_u32()) } else { wire }
+    let taken_rx: std.bytes.Bytes = std.mem.replace<std.bytes.Bytes>(mut c.rx, std.bytes.Bytes.new())
+    let req: Request = Request.from_wire(shifted, move taken_rx)
+    if outcome is .Unmatched(id) {
+        if id != NO_ROUTE {
+            req.match_status = 404
+            req.rejected_blank_tail = id
+            return req
+        }
+    }
+    populate_request_match(router, mut req)
+    req
+}
+
+/// Applies `verdict` to `tx`: returns `Some(allow_100)` when reading should continue, or `None`
+/// after writing the closing early response (dropping interim `1xx`; callers clear `c.rx`).
+priv fn apply_head_verdict_tx(mut tx: std.bytes.Bytes, head_only: bool, date: [u8], move verdict: HeadVerdict) -> Option<bool> {
+    match move verdict {
+        HeadVerdict.Proceed => Option.Some(false),
+        HeadVerdict.ContinueThenProceed => Option.Some(true),
+        HeadVerdict.Reply(answer) => {
+            if valid_status(answer.status) >= 200u16 {
+                let mode: BodyMode = if head_only { BodyMode.HeadOnly } else { BodyMode.Full }
+                write_response(mut tx, move answer, date, true, mode)
+            }
+            Option.None
+        },
+    }
+}
+
+// Mirrors `drive_with_action` in `h1/conn.blood` because `drive_with_action`'s non-inlined closure
+// parameter cannot forward ambient service `needs`, keeping this module additive without widening
+// `h1/conn.blood`. Shared by `App` (ungated/gated) and `StreamApp` via `ServiceDispatchOps`.
+priv fn received_dispatch_mode(mut c: Conn, router: Router, id: ConnId, cfg: Config, now: Now, force_close: bool) -> DriveResult needs { ServiceDispatchOps } {
+    if c.state.mode != PHASE_READING { recv_non_reading(mut c, cfg); return DriveResult.None }
+    let outcome: DriveResult = DriveResult.None
+    let close: bool = loop {
+        if !c.owed() || c.tx.len() >= PIPE_CAP { compact(mut c); break false }
+        let active: u8 = c.req_state.chunk_meta
+        let scan: u64 = if active == 0 { c.scan } else { 0 }
+        let parsed = next_head(c.rx.view_range(c.at, c.rx.len()), mut scan, c.limits())
+        if active == 0 { c.scan = scan }
+        let (head, end) = match parsed {
+            .More => { compact(mut c); break false },
+            .Refused { status, .. } => {
+                refuse_request(mut c, status, now.date)
+                break true
+            },
+            .Whole { head, end } => (head, end),
+        }
+        // CONNECT tunneling requires raw-socket hand-off (RFC 9110 §9.3.6 / RFC 9112 §6.3);
+        // refuse with 501 and close before invoking check_head or handle.
+        if head.method is Method.Connect {
+            refuse_request(mut c, 501, now.date)
+            break true
+        }
+        let (target_outcome, route_max_body, route_body_plan) = match_head_target(router, c.rx.view_range(c.at, c.rx.len()), head, Option<u64>.Some(cfg.max_body))
+        match target_outcome {
+            TargetOutcome.OptionsStar => {
+                let n: u64 = c.req_state.count.to_u64()
+                let has_body: bool = head.chunked || head.content_length > 0u64
+                // Answer `OPTIONS *` without invoking `check_head`/`handle` or buffering content;
+                // close whenever the request declared unread content (RFC 9110 §9.3.7, §9.6).
+                let close_now: bool = has_body || force_close || !head.keep_alive || (cfg.max_requests > 0 && n + 1 >= cfg.max_requests)
+                let allow: [u8] = router.options_allow()
+                write_options_star(mut c.tx, allow, now.date, close_now)
+                let wire: WireRequest = WireRequest {
+                    head,
+                    body: std.bytes.Span { off: end.to_u32(), len: 0u32 },
+                    trailers: EMPTY_APP_SPAN,
+                }
+                if advance_after(mut c, wire, close_now) { break true }
+                continue
+            },
+            TargetOutcome.BadTarget(leaf) => {
+                if leaf == NO_LEAF { refuse_request(mut c, 400, now.date) }
+                else {
+                    write_response(mut c.tx, bad_target_response(router, head.method, leaf), now.date, true,
+                        if head.method is .Head { BodyMode.HeadOnly } else { BodyMode.Full })
+                    drop_rx(mut c)
+                }
+                break true
+            },
+            TargetOutcome.Continue | TargetOutcome.Unmatched(_) => (),
+        }
+        let first: bool = !c.head_checked()
+        if first && ServiceDispatchOps.intercepting() {
+            let candidate = take_routed_head_request(mut c, router, head, target_outcome)
+            let action = ServiceDispatchOps.intercept(id, candidate, now.date, now.ms, route_body_plan, mut c.tx)
+            c.rx = candidate.into_rx()
+            if action is .Refuse { drop_rx(mut c); break true }
+            if action is .Take {
+                c.at += end
+                c.enter_upgraded()
+                outcome = DriveResult.UpgradeDetach
+                break false
+            }
+        }
+        if first && route_max_body is .Some(limit) {
+            if !head.chunked && head.content_length > effective_route_body_limit(c, limit) {
+                refuse_request(mut c, 413, now.date)
+                break true
+            }
+        }
+        let send_continue: bool = true
+        if first && ServiceDispatchOps.gate_active() {
+            let head_only: bool = head.method is Method.Head
+            let head_req: Request = take_routed_head_request(mut c, router, head, target_outcome)
+            let verdict: Option<bool> = ServiceDispatchOps.check_head(id, head_req, now.date, head_only, now.ms, route_body_plan, mut c.tx)
+            c.rx = head_req.into_rx()
+            match verdict {
+                .Some(allow_100) => { send_continue = allow_100 },
+                .None => {
+                    drop_rx(mut c)
+                    break true
+                },
+            }
+        }
+        c.req_state.flags |= REQ_HEAD_CHECKED
+        match read_body_with_policy(mut c, cfg, head, end, active, route_max_body) {
+            .More => {
+                if first && send_continue && head.expect_continue {
+                    c.tx.push_str(status_line(100))
+                    c.tx.push_str("\r\n")
+                }
+                compact(mut c)
+                break false
+            }
+            .Refused(status) => {
+                refuse_request(mut c, status, now.date)
+                break true
+            }
+            .Ready(req) => {
+                let n: u64 = c.req_state.count.to_u64()
+                let close_now: bool = force_close || !head.keep_alive || (cfg.max_requests > 0 && n + 1 >= cfg.max_requests)
+                let start: u64 = c.tx.len()
+                compact_if_over_u32(mut c)
+                let r2: WireRequest = if c.at > 0u64 { shift_wire_request(req, c.at.to_u32()) } else { req }
+                if close_now { r2.head.keep_alive = false }
+                let rx_len_before: u64 = c.rx.len()
+                let offloads: bool = !close_now && ServiceDispatchOps.offloads(route_body_plan)
+                let next_at: u64 = c.at + req.wire_len()
+                let pipelined: std.bytes.Bytes = std.bytes.Bytes.new()
+                defer { if pipelined.cap() > 0 { pipelined.zeroize() } }
+                if offloads && next_at < rx_len_before {
+                    // The worker takes all of `rx`, so keep a copy of what follows its request.
+                    pipelined.push_bytes(c.rx.view_range(next_at, rx_len_before))
+                }
+                let taken_rx: std.bytes.Bytes = std.mem.replace<std.bytes.Bytes>(mut c.rx, std.bytes.Bytes.new())
+                let app_req: Request = Request.from_wire(r2, move taken_rx)
+                let streaming: bool = ServiceDispatchOps.is_stream()
+                let svc_close: bool = false
+                let action: StreamAction = if streaming {
+                    ServiceDispatchOps.answer_stream(id, router, mut app_req, now.date, close_now, now.ms, route_body_plan, mut c.tx)
+                } else {
+                    svc_close = ServiceDispatchOps.answer_app(router, mut app_req, now.date, mut c.tx)
+                    StreamAction.Respond
+                }
+                c.rx = app_req.into_rx()
+                let rx_mutated: bool = c.rx.len() != rx_len_before
+                let head_only: bool = head.method is Method.Head
+                if action is StreamAction.StartSse { config: scfg } {
+                    let deferred: bool = ServiceDispatchOps.is_deferred_stream(id)
+                    if deferred && (offloads || (!close_now && !rx_mutated && head.minor >= 1)) {
+                        if offloads {
+                            c.rx = std.mem.replace<std.bytes.Bytes>(
+                                mut pipelined,
+                                std.bytes.Bytes.new(),
+                            )
+                            c.at = 0
+                        } else {
+                            c.at = std.num.min(next_at, c.rx.len())
+                        }
+                        count_answered(mut c)
+                        if !offloads {
+                            if c.owed() { mark_wipe_rx(mut c) }
+                            shrink_oversized_rx(mut c)
+                        }
+                        c.enter_upgraded()
+                        outcome = .StartSse {
+                            config: scfg,
+                            rejected_head: false,
+                            pause_reads: true,
+                        }
+                        break false
+                    }
+                    if !deferred && c.tx.len() == start { http.begin_event_stream(mut c.tx, 200, now.date) }
+                    drop_rx(mut c)
+                    if !deferred && answer_is_101(c.tx, start) {
+                        c.tx.truncate(start)
+                        outcome = DriveResult.StartSse { config: scfg, rejected_head: true }
+                        break true
+                    }
+                    if !deferred && head_only {
+                        omit_body(mut c.tx, start)
+                        outcome = DriveResult.StartSse { config: scfg, rejected_head: true }
+                        break true
+                    }
+                    c.enter_upgraded()
+                    outcome = DriveResult.StartSse { config: scfg, rejected_head: false }
+                    break false
+                }
+                if action is StreamAction.UpgradeDetach {
+                    if !rx_mutated && head.is_upgrade() && answer_upgrades(c.rx.view_range(c.at, c.rx.len()), head.headers, c.tx, start) {
+                        c.at += req.wire_len()
+                        if c.at > c.rx.len() { c.at = c.rx.len() }
+                        c.enter_upgraded()
+                        outcome = DriveResult.UpgradeDetach
+                        break false
+                    }
+                    if c.tx.len() > start && !answer_valid_closing(c.tx, start, head_only) {
+                        c.tx.truncate(start)
+                    }
+                    drop_rx(mut c)
+                    break true
+                }
+                if answer_is_101(c.tx, start) {
+                    c.tx.truncate(start)
+                    drop_rx(mut c)
+                    break true
+                }
+                if streaming {
+                    if head_only { omit_body(mut c.tx, start) }
+                    if !close_now && answer_closes(c.tx, start, head_only) { close_now = true }
+                }
+                if advance_after(mut c, req, close_now || rx_mutated || svc_close) { break true }
+            }
+        }
+    }
+    if c.state.mode != PHASE_UPGRADED { finish_reading(mut c, close, cfg, now.ms) }
+    outcome
+}
+
+priv fn deliver_stream_app_events(mut r: Reactor) needs { StreamApp } {
+    if r.closed_streams.len() > 0 {
+        let closed: Vec<ClosedStream> = r.take_closed_streams()
+        for ev in closed {
+            StreamApp.on_stream_close(ev.id, ev.reason)
+        }
+    }
+    if r.detached.len() > 0 {
+        let detached: Vec<DetachedConn> = r.take_detached()
+        for value in move detached {
+            StreamApp.on_upgrade_detach(move value)
+        }
+    }
+}
+
+/// Accepts waiting connections, reads and answers ready connections via [[App]], flushes
+/// pipelined responses, and runs due timers.
+// Mirrors `dispatch_core` in `reactor.blood` because `dispatch_core`'s non-inlined closure
+// parameter cannot forward ambient `needs { App }`, keeping this module additive.
+pub fn Reactor.dispatch_service<T: Transport>(mut r: Reactor, mut t: T, router: Router, now: Now) needs { App, std.sys.Poll } fails { std.sys.IoError } {
+    provide { NoSocketTransport, NoHeadGateOps } { provide { AppDispatchOps } { dispatch_service_core(mut r, mut t, router, now)? } }
+}
+
+/// Like [[Reactor.dispatch_service]], using [[SocketTransport]].
+pub fn Reactor.dispatch_service_sockets(mut r: Reactor, t: SocketTransport, router: Router, now: Now) needs { App, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let none: NoTransport = NoTransport {}
+    provide { LiveSocketTransport(t), NoHeadGateOps } { provide { AppDispatchOps } { dispatch_service_core(mut r, mut none, router, now)? } }
+}
+
+/// Like [[Reactor.dispatch_service]], gating each request head through [[HeadGate]].
+pub fn Reactor.dispatch_service_gated<T: Transport>(mut r: Reactor, mut t: T, router: Router, now: Now) needs { App, HeadGate, std.sys.Poll } fails { std.sys.IoError } {
+    provide { NoSocketTransport, LiveHeadGateOps } { provide { AppDispatchOps } { dispatch_service_core(mut r, mut t, router, now)? } }
+}
+
+/// Like [[Reactor.dispatch_service_gated]], using [[SocketTransport]].
+pub fn Reactor.dispatch_service_gated_sockets(mut r: Reactor, t: SocketTransport, router: Router, now: Now) needs { App, HeadGate, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let none: NoTransport = NoTransport {}
+    provide { LiveSocketTransport(t), LiveHeadGateOps } { provide { AppDispatchOps } { dispatch_service_core(mut r, mut none, router, now)? } }
+}
+
+/// Service-based counterpart of [[Reactor.dispatch_stream]], driving [[StreamApp]] against a
+/// compiled [[Router]] and delivering stream-close and upgrade-detach notifications before return.
+pub fn Reactor.dispatch_stream_service<T: Transport>(mut r: Reactor, mut t: T, router: Router, now: Now) needs { StreamApp, std.sys.Poll } fails { std.sys.IoError } {
+    provide { NoSocketTransport, StreamDispatchOps } { dispatch_service_core(mut r, mut t, router, now)? }
+}
+
+/// Like [[Reactor.dispatch_stream_service]], using [[SocketTransport]].
+pub fn Reactor.dispatch_stream_service_sockets(mut r: Reactor, t: SocketTransport, router: Router, now: Now) needs { StreamApp, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let none: NoTransport = NoTransport {}
+    provide { LiveSocketTransport(t), StreamDispatchOps } { dispatch_service_core(mut r, mut none, router, now)? }
+}
+
+/// Service-based counterpart of [[Reactor.dispatch_with]], driving [[ConnHandler]].
+pub fn Reactor.dispatch_handler_service<T: Transport>(mut r: Reactor, mut t: T, now: Now) needs { ConnHandler, std.sys.Poll } fails { std.sys.IoError } {
+    provide { NoSocketTransport, LiveConnHandlerOps } { dispatch_handler_core(mut r, mut t, now)? }
+}
+
+/// Like [[Reactor.dispatch_handler_service]], using [[SocketTransport]].
+pub fn Reactor.dispatch_handler_service_sockets(mut r: Reactor, t: SocketTransport, now: Now) needs { ConnHandler, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let none: NoTransport = NoTransport {}
+    provide { LiveSocketTransport(t), LiveConnHandlerOps } { dispatch_handler_core(mut r, mut none, now)? }
+}
+
+priv fn close_detached_via_transport<T: Transport>(mut t: T, move items: Vec<DetachedConn>) needs { SocketTransportOps } {
+    for value in move items {
+        let (_id, fd, _buf): (ConnId, i32, std.bytes.Bytes) = DetachedConn.into_raw(move value)
+        transport_close(mut t, fd)
+    }
+}
+
+priv fn dispatch_service_core<T: Transport>(mut r: Reactor, mut t: T, router: Router, now: Now) needs { ServiceDispatchOps, std.sys.Poll, SocketTransportOps } fails { std.sys.IoError } {
+    let cfg: Config = r.cfg
+    defer {
+        let unconsumed: Vec<DetachedConn> = ServiceDispatchOps.deliver(mut r)
+        close_detached_via_transport(mut t, move unconsumed)
+    }
+    defer drain_closed(mut r)
+    for i in 0..r.ready.len() {
+        let ev: std.sys.PollEvent = r.ready[i]
+        if ev.token.raw == LISTENER {
+            if !(r.phase is ReactorPhase.Draining) { accept_all(mut r, mut t, now.ms)? }
+            continue
+        }
+        if ev.token.raw == SIGNAL_TOKEN || ev.token.raw == std.sys.WAKE_TOKEN.raw || (ev.token.raw & EGRESS_TOKEN_BIT) != 0u64 { continue }
+        let slot: u64 = slot_of_token(ev.token.raw)
+        let gen: u32 = gen_of_token(ev.token.raw)
+        if slot >= r.slots.len() || !(r.slots[slot].state is SlotState.Open { .. }) || r.gens[slot] != gen {
+            continue
+        }
+        let kind: u8 = r.slot_kind[slot]
+        if kind == KIND_SSE {
+            sse_on_event(mut r, mut t, slot, ev, now.ms)
+            if r.slot_kind[slot] == KIND_HTTP && r.gens[slot] == gen {
+                let unconsumed = ServiceDispatchOps.deliver(mut r)
+                close_detached_via_transport(mut t, move unconsumed)
+            }
+            continue
+        }
+        if kind == KIND_DETACH {
+            detach_on_event(mut r, mut t, slot, ev, now.ms)
+            continue
+        }
+        let id: ConnId = ConnId { slot: slot.to_u32(), gen }
+        if ready_before(mut r, mut t, slot, ev.error, now) is .Some((before, got)) {
+            let draining: bool = r.phase is ReactorPhase.Draining
+            if got {
+                let outcome: DriveResult = received_dispatch_mode(mut r.slots[slot].conn, router, id, cfg, now, draining)
+                recycle_rx_if_drained(mut r, slot)
+                apply_drive_result(mut r, slot, outcome, now.ms)
+                if outcome is DriveResult.StartSse { rejected_head: false, .. } && ServiceDispatchOps.is_pull_stream(id) {
+                    mark_stream_pull(mut r, slot)
+                }
+            }
+            if draining && r.slot_kind[slot] == KIND_HTTP { r.slots[slot].conn.close_after_write() }
+            while flush_owed(mut r, mut t, slot, ev.hangup, now.ms) {
+                let outcome2: DriveResult = received_dispatch_mode(mut r.slots[slot].conn, router, id, cfg, now, draining)
+                recycle_rx_if_drained(mut r, slot)
+                apply_drive_result(mut r, slot, outcome2, now.ms)
+                if outcome2 is DriveResult.StartSse { rejected_head: false, .. } && ServiceDispatchOps.is_pull_stream(id) {
+                    mark_stream_pull(mut r, slot)
+                }
+                if draining && r.slot_kind[slot] == KIND_HTTP { r.slots[slot].conn.close_after_write() }
+                if r.slot_kind[slot] == KIND_HTTP && r.slots[slot].conn.tx.len() == 0 { break }
+            }
+            settle(mut r, mut t, slot, before)
+        }
+    }
+    finish_turn(mut r, mut t, now)
+}
+
+priv fn serve_router_on(
+    lraw: i32,
+    has_native: bool,
+    mut owned: Option<std.os.Fd>,
+    router: Router,
+    options: ServeOptions,
+    on_tick: u64 -> TickAction,
+) needs { App, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let max_conns = effective_max_conns(options.max_conns)
+    // On Linux, prefer io_uring only when both Net (native socket fd) and Poll (kernel-backed
+    // Poller) are host-backed so virtual Net layers and mock Poll layers are never bypassed.
+    let r: Reactor = if std.os.linux() && has_native {
+        match probe_poll()? {
+            .System => {
+                let ur = serve_router_uring_core(lraw, mut owned, router, options, on_tick)?
+                if ur == .Stopped { return }
+                Reactor.open(options.config, lraw, max_conns)?
+            }
+            .Custom(probe) => open_reactor_with_poller(options.config, lraw, max_conns, move probe)?
+        }
+    } else {
+        Reactor.open(options.config, lraw, max_conns)?
+    }
+    let t: SocketTransport = SocketTransport { listener: lraw }
+    defer r.close_sockets(t)
+    let date_cache: DateCache = DateCache.new()
+    let eff_tick: Option<u64> = normalize_tick_ms(options.tick_ms)
+    let next_tick_ms: u64 = match eff_tick {
+        .Some(iv) => sat_add_ms(std.sys.Clock.now() / 1_000_000, iv),
+        .None => 0,
+    }
+    while keeps_serving(r) {
+        let before_ms: u64 = std.sys.Clock.now() / 1_000_000
+        let wait_cap: Option<u64> = next_wait_cap(r.is_draining(), eff_tick, before_ms, next_tick_ms)
+        r.wait_until(before_ms, wait_cap)?
+        let cur: Now = date_cache.now()
+        r.dispatch_service_sockets(t, router, cur)?
+        if !r.is_draining() {
+            if tick_due(eff_tick, cur.ms, next_tick_ms) is .Some(ms) {
+                match on_tick(ms) {
+                    .Stop => {
+                        r.begin_drain_sockets(t, cur.ms, options.drain_ms)
+                        close_reactor_listener(mut r, mut owned)
+                    },
+                    .Continue => next_tick_ms = next_tick_after(eff_tick, cur.ms, next_tick_ms),
+                }
+            }
+        } else {
+            close_reactor_listener(mut r, mut owned)
+        }
+    }
+}
+
+/// Listens on `127.0.0.1:port` and serves the provided [[App]] with default [[ServeOptions]].
+/// Compiles the app's [[Router]] via [[compile_app]] before binding the socket.
+pub fn serve(port: u16) needs { App, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, RouteConflict } {
+    serve_with(port, ServeOptions {}, |_ms: u64| -> TickAction { TickAction.Continue })?
+}
+
+/// Listens on `options.addr:port` (default [[LOOPBACK]]; use [[ANY_ADDR]] for every interface)
+/// and serves the provided [[App]], invoking `on_tick` per `options.tick_ms` and closing the
+/// owned listener when graceful drain begins. Compiles [[Router]] before binding the socket.
+pub fn serve_with(port: u16, options: ServeOptions, on_tick: |u64| -> TickAction) needs { App, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, RouteConflict } {
+    let router = compile_app()?
+    let listener = listen_on(options.addr, port)?
+    let lraw = listener.borrow().raw_fd()
+    let has_native = std.sys.Net.native_fd(listener) is .Some
+    let owned: Option<std.os.Fd> = .Some(move listener)
+    defer drop_owned_listener(move owned)
+    if owned is .Some(fd) { std.sys.Net.set_nonblocking(fd, true)? }
+    serve_router_on(lraw, has_native, mut owned, router, options, on_tick)?
+}
+
+/// Serves the provided [[App]] on caller-owned `listener` under `options`, invoking `on_tick` once
+/// per `options.tick_ms` (or once per reactor turn when `None`) and draining for
+/// `options.drain_ms` when `on_tick` returns [[TickAction.Stop]]. `listener` remains owned by the
+/// caller (never closed here); `options.addr` is ignored.
+///
+/// On Linux, when [[std.sys.Net.native_fd]] returns `Some` and [[std.sys.Poll.open]] returns a
+/// kernel-backed queue ([[std.sys.Poller.is_system]]), this uses [[try_serve_router_uring]] and
+/// falls back to the `Poll` [[Reactor]] if `io_uring` is unavailable. Virtual `Net` layers and
+/// mock `Poll` layers backed by [[std.sys.test_poller]] stay on `Poll` (wrapper layers that
+/// delegate `Poll.open` to [[std.sys.Poll.Live]] return a system queue and are treated as
+/// `Poll.Live`).
+pub fn serve_on(listener: std.os.Fd, options: ServeOptions, on_tick: |u64| -> TickAction) needs { App, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, RouteConflict } {
+    let router = compile_app()?
+    std.sys.Net.set_nonblocking(listener, true)?
+    let has_native = std.sys.Net.native_fd(listener) is .Some
+    let none: Option<std.os.Fd> = .None
+    defer drop_owned_listener(move none)
+    serve_router_on(listener.borrow().raw_fd(), has_native, mut none, router, options, on_tick)?
+}
+
+/// Serves like [[serve_on]], draining as soon as `signals` delivers a signal or `on_tick` returns
+/// [[TickAction.Stop]]. Reuses [[SignalCycle]] for poll registration, no-fd wait capping, and
+/// drain transitions. `listener` and `signals` remain owned by the caller.
+pub fn serve_on_signals(
+    listener: std.os.Fd,
+    signals: std.sys.SignalWatcher,
+    options: ServeOptions,
+    on_tick: |u64| -> TickAction,
+) needs { App, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError, RouteConflict } {
+    let router: Router = compile_app()?
+    let (cycle, reactor, transport) = SignalCycle.open(listener, signals, options)?
+    defer { cycle.close(mut reactor); reactor.close_sockets(transport) }
+    while keeps_serving(reactor) {
+        let now: Now = cycle.begin(mut reactor, mut transport, signals)?
+        Reactor.dispatch_service_sockets(mut reactor, transport, router, now)?
+        let action: TickAction = match cycle.due(reactor, now.ms) {
+            .Some(ms) => on_tick(ms),
+            .None => TickAction.Continue,
+        }
+        cycle.end(mut reactor, mut transport, now, action)
+    }
+}

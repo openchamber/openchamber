@@ -1,0 +1,7 @@
+spaces.placeRegister place_register call
+spaces.placeGet place_lookup call
+spaces.placeList place_list call
+spaces.placeSeal place_seal call
+spaces.placeRegistry place_registry call
+spaces.placeTitle place_title call
+spaces.nameTask place_name_task call

@@ -1,0 +1,99 @@
+namespace ocflow
+
+test "local cron commits a single terminal result and refuses a changed source" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("ocflow-clock")?
+        defer temp.close_quiet()
+        let profile = temp.join("data")?
+        std.sys.Fs.create_dir(profile)?
+        let elapsed = provide { std.sys.Clock.Test } {
+            std.sys.Clock.Test.set_step(std.time.nanos(0))
+            std.sys.Clock.Test.advance(std.time.nanos(60000000000))
+            std.sys.Clock.now()/1000000
+        }
+        let script = "export const meta={name:'daily',description:'Clock',triggers:[{cron:'* * * * *',timezone:'UTC'},{webhook:'linear'},{cron:'* * * * *',timezone:'UTC'}]};return args.trigger.kind;"
+        let run = ClockRun { directory: "/project", name: "daily", source: script.clone(),
+            fingerprint: std.enc.hex_32(std.crypto.sha256(script)), due: 1767225660000,
+            now: 1767225600000 + elapsed, description: "Clock", phases: [],
+            rule: std.json.Value.parse(r#"{"cron":"* * * * *","timezone":"UTC"}"#)? }
+        let start = clock_run(profile,run,Frame {})
+        assert start.status == 202
+        let req = std.json.Value.parse(start.vm)?
+        assert text(req,"op") == "run"
+        let payload = field(field(req,"args"),"trigger")
+        assert text(payload,"kind") == "cron" && text(payload,"scheduledFor") == "2026-01-01T00:01:00.000Z"
+        let result = Frame { request: start.vm.clone(), response: r#"{"kind":"done","changes":[],"value":"cron"}"# }
+        let edited = run.clone()
+        edited.source.push(" ")
+        assert clock_run(profile,edited,result).status == 403
+        assert clock_run(profile,run,result).status == 200
+        let raw = std.sys.Fs.read_text("$profile/workflow-runs-native/${run.id()}.json")?
+        let record = decode_journal(raw,run.id()) ?? fail std.NotFound {}
+        assert record.owner == "" && record.delivery_id == "" && record.state == "completed" && !record.read_only
+        let row = std.json.Value.parse(summary(record))?
+        assert clock_history(raw,row,run.directory,script)
+        assert !clock_history(raw,row,run.directory,edited.source)
+        // Records written before scheduled runs could wait stay readable.
+        let old = record.clone()
+        old.read_only = true
+        assert decode_journal(journal(old),old.id).is_some()
+        old.state = "waiting"
+        assert decode_journal(journal(old),old.id).is_none()
+        assert clock_run(profile,run,Frame {}).status == 409
+        let first = run.id()
+        run.index = 2
+        assert run.id() != first
+        result.request = clock_run(profile,run,Frame {}).vm
+        assert clock_run(profile,run,result).status == 200
+        let second = std.sys.Fs.read_text("$profile/workflow-runs-native/${run.id()}.json")?
+        let other = decode_journal(second,run.id()) ?? fail std.NotFound {}
+        assert field(std.json.Value.parse(other.trigger)?,"index").as_u64() == .Some(2)
+        assert clock_run(profile,run,Frame {}).status == 409
+    }
+}
+
+test "a cron question survives reload and its answer starts one agent" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("ocflow-clock-wait")?
+        defer temp.close_quiet()
+        let profile = temp.join("data")?
+        std.sys.Fs.create_dir_mode(profile,0o700)?
+        let source = "await ask('Ready?');return agent('Check',{model:'fixture/local'})"
+        let c = ClockRun { directory:"/project",name:"daily",source:source.clone(),
+            fingerprint:std.enc.hex_32(std.crypto.sha256(source)),due:1767225660000,now:1767225660100,
+            description:"Clock",phases:[],rule:std.json.Value.parse(r#"{"cron":"* * * * *"}"#)? }
+        let id = c.id()
+        let start = clock_run(profile,c,Frame {})
+        let parked = Frame { request:start.vm.clone(),response:r#"{"kind":"park","snapshot":"image","changes":[],"calls":[{"op":"ask","call":"RUN:1","payload":{"question":"Ready?","occurrence":1}}]}"#.replace("RUN",id) }
+        assert clock_run(profile,c,parked).status == 200
+        let dir = "$profile/workflow-runs-native"
+        let waiting = load(dir,id) ?? fail std.NotFound {}
+        assert waiting.state == "waiting" && waiting.items.len() == 1
+        assert clock_run(profile,c,Frame {}).status == 409
+        let scope = Scope { caller:"ui",session:"",directory:c.directory.clone(),allowed:true,enabled:true,
+            policy:true,auto:"never",lead:false,worker:false,now:c.now+10,fresh:id.clone(),message:"",trusted:true,
+            saved_name:c.name.clone(),source:source.clone(),catalog:"",
+            approvals:[ocplacement.Approval { model:"fixture/local",target:"local" }],
+            machines:[local_machine(["fixture/local"])] }
+        let input = std.json.Value.parse("{\"runId\":\"$id\",\"key\":\"${waiting.items[0].key}\",\"note\":\"yes\"}")?
+        let request = complete(profile,scope,"answer",input,Frame {},true)
+        let next = Frame { request:request.vm.clone(),response:r#"{"kind":"park","snapshot":"second","changes":[],"calls":[{"op":"agent","call":"RUN:2","payload":{"prompt":"Check","occurrence":1,"options":{"model":"fixture/local"}}}]}"#.replace("RUN",id) }
+        assert complete(profile,scope,"answer",input,next,true).status == 200
+        scope.caller = "host"
+        assert apply(profile,scope,"tick",input).body.contains("\"start\"")
+        assert apply(profile,scope,"tick",input).body.contains("\"reconcile\"")
+        let live = load(dir,id) ?? fail std.NotFound {}
+        assert live.count == 1 && live.state == "running"
+        // The final refusal must reach the script as null.
+        let ticket = live.items[1].ticket ?? fail std.NotFound {}
+        let refused = std.json.Value.parse("{\"runId\":\"$id\",\"requestId\":${quoted(ticket.request.request_id)},\"error\":\"Admission refused\"}")?
+        assert apply(profile,scope,"rejected",refused).status == 200
+        let slice = apply(profile,scope,"tick",input)
+        let answers = field(std.json.Value.parse(slice.vm)?,"answers")
+        assert answers.len() == 2 && field(answers.at(1)?,"value").is_null()
+        let done = Frame { request:slice.vm.clone(),response:r#"{"kind":"done","changes":[],"value":"fallback"}"# }
+        assert complete(profile,scope,"tick",input,done).status == 200
+        let ended = load(dir,id) ?? fail std.NotFound {}
+        assert ended.state == "completed" && ended.items[1].error == "Admission refused" && report(ended).is_none()
+    }
+}

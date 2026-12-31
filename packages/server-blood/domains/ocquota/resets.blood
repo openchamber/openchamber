@@ -1,0 +1,156 @@
+namespace ocquota
+
+// Keep the lock across the provider reads and the claim, never the registry mutex.
+pub fn Registry.start_reset(mut r: Registry, id: str) -> bool {
+    if r.claiming.contains(id) { return false }
+    r.claiming.push(id.clone())
+    true
+}
+
+pub fn Registry.end_reset(mut r: Registry, id: str) {
+    r.claiming = r.claiming.filter { name => name != id }
+}
+
+priv struct Unsettled {
+    key: str,
+    request: str,
+    until: u64,
+}
+
+// One id per account, organization and grant. Record it before sending, so
+// even a cancelled request cannot turn an uncertain outcome into a new debit.
+pub fn Registry.claim_id(mut r: Registry, key: str, fresh: str, now: u64) -> str {
+    r.unsettled = r.unsettled.filter { item => item.until > now }
+    for item in r.unsettled { if item.key == key { return item.request.clone() } }
+    r.unsettled.push(Unsettled { key: key.clone(), request: fresh.clone(), until: now + 600000 })
+    fresh.clone()
+}
+
+pub fn Registry.settle(mut r: Registry, key: str) {
+    r.unsettled = r.unsettled.filter { item => item.key != key }
+}
+
+pub fn Registry.after_reset(mut r: Registry, id: str) {
+    if id == "claude" { r.forget_claude() }
+    let _ = r.chosen.remove(id)
+}
+
+priv struct ResetGroup {
+    kind: str,
+    model: str = "",
+    count: u64 = 0,
+    expiry: u64 = std.u64.MAX,
+    grant: str = "",
+}
+
+priv fn reset_count(doc: std.json.Value, field: str) -> u64 {
+    let n = number(pick(doc, field)) ?? 0.0
+    if n >= 1.0 && n <= 4294967295.0 { n.to_u64() } else { 0 }
+}
+
+priv fn grant_name(id: str) -> bool {
+    if id.is_empty() || id.len() > 40 { return false }
+    for i in 0..id.len() {
+        let b = id.byte(i)
+        if !(b >= 97 && b <= 122 || b >= 48 && b <= 57 || b == 45 || b == 95) { return false }
+    }
+    true
+}
+
+priv fn scoped_model(doc: std.json.Value) -> str {
+    let limits = pick(doc, "limits")
+    let model = ""
+    for i in 0..limits.len() {
+        let row = limits.at(i) ?? continue
+        if text(row, "kind") != "weekly_scoped" { continue }
+        let name = text(pick(pick(row, "scope"), "model"), "display_name").trim()
+        if name.is_empty() { continue }
+        if !model.is_empty() && name != model { return "" }
+        model = name
+    }
+    model
+}
+
+priv fn reset_kind(clears: std.json.Value, model: str) -> str {
+    let fields: Vec<str> = []
+    for i in 0..clears.len() { fields.push((clears.at(i) ?? .Null).as_str() ?? "") }
+    if fields.contains("seven_day") { return "weekly" }
+    if fields.contains("seven_day_overage_included") { return if model.is_empty() { "general" } else { "model" } }
+    if fields.contains("five_hour") { "session" } else { "general" }
+}
+
+priv fn until_reset(row: std.json.Value, field: str, at: At) -> u64 {
+    let end = epoch(pick(row, field), at) ?? return std.u64.MAX
+    if end <= 0.0 { return 0 }
+    if end > 8640000000000000.0 { return std.u64.MAX }
+    end.to_u64()
+}
+
+priv fn claude_groups(doc: std.json.Value, at: At) -> Vec<ResetGroup> {
+    let groups: Vec<ResetGroup> = []
+    let model = scoped_model(doc)
+    let program = pick(doc, "cedar_ember")
+    let preferred = text(program, "next_grant_id").trim()
+    let grants = pick(program, "grants")
+    for i in 0..grants.len() {
+        let row = grants.at(i) ?? continue
+        let count = reset_count(row, "resets_left")
+        let end = until_reset(row, "ends_at", at)
+        if count == 0 || end <= at.ms || pick(row, "paused") == .Bool(true) ||
+            (epoch(pick(row, "starts_at"), at) ?? 0.0) > at.ms.to_f64() { continue }
+        let kind = reset_kind(pick(row, "clears"), model)
+        let id = text(row, "id").trim()
+        let usable = kind != "general" && grant_name(id) && pick(row, "usable_now") == .Bool(true)
+        let found = false
+        for g in mut groups {
+            if g.kind != kind { continue }
+            found = true
+            g.count += count
+            g.expiry = std.num.min(g.expiry, end)
+            if usable && (g.grant.is_empty() || id == preferred) { g.grant = id.clone() }
+        }
+        if !found {
+            groups.push(ResetGroup { kind: kind.clone(), model: if kind == "model" { model.clone() } else { "" },
+                count, expiry: end, grant: if usable { id.clone() } else { "" } })
+        }
+    }
+    groups.sort_by { a, b => a.expiry.cmp(b.expiry) }
+    groups
+}
+
+pub fn claude_grant(doc: std.json.Value, kind: str, model: str, at: At) -> str {
+    for group in claude_groups(doc, at) {
+        if group.kind == kind && group.model == model { return group.grant.clone() }
+    }
+    ""
+}
+
+pub fn codex_credits(doc: std.json.Value) -> u64 {
+    reset_count(pick(doc, "rate_limit_reset_credits"), "available_count")
+}
+
+pub fn reset_list(id: str, account: str, doc: std.json.Value, inventory: std.json.Value, at: At) -> str {
+    let groups: Vec<ResetGroup> = []
+    if id == "claude" { groups = claude_groups(doc, at) }
+    else if codex_credits(doc) > 0 {
+        let credits = pick(inventory, "credits")
+        let expiry = std.u64.MAX
+        for i in 0..credits.len() {
+            let credit = credits.at(i) ?? continue
+            let end = until_reset(credit, "expires_at", at)
+            if text(credit, "status") == "available" && end > at.ms { expiry = std.num.min(expiry, end) }
+        }
+        groups.push(ResetGroup { kind: "general", count: codex_credits(doc), expiry })
+    }
+    let items: Vec<str> = []
+    for group in groups {
+        let row = std.json.object()
+        row.push("kind", .Str(group.kind.clone()))
+        if !group.model.is_empty() { row.push("model", .Str(group.model.clone())) }
+        row.push("count", std.json.Value.from_u64(group.count))
+        row.push("expiresAt", if group.expiry == std.u64.MAX { .Null } else { std.json.Value.from_u64(group.expiry) })
+        if id == "codex" || !group.grant.is_empty() { row.push("spendable", .Bool(true)) }
+        items.push(std.json.encode(row.finish()))
+    }
+    "{\"limitResets\":[${std.text.join(items, ",")}],\"account\":${std.json.encode(account)}}"
+}

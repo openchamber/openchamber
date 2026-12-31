@@ -1,0 +1,155 @@
+namespace core
+
+pub fn core_turn_duration(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let starts = c.arg(0)
+    let event = c.arg(1)
+    let kind = c.text(c.get(event, "type")?)?
+    if kind == "server.connected" { return c.method(starts, "clear", [])? }
+    let props = c.get(event, "properties")?
+    let id = c.get(props, "sessionID")?
+    let created = c.get(event, "created")?
+    let start = c.method(starts, "get", [id])?
+    match kind {
+        "session.status" => {
+            let status = event_field(c, c.get(props, "status")?, "type")?
+            if missing_value(c, start)? && (core.napi.js_is(c.env, status, "busy")? || core.napi.js_is(c.env, status, "retry")?) {
+                let _ = c.method(starts, "set", [id, created])?
+            }
+        },
+        "session.idle" | "session.error" | "session.deleted" => {
+            let _ = c.method(starts, "delete", [id])?
+            if kind == "session.deleted" || missing_value(c, start)? { return c.undefined() }
+            if core.napi.js_is_true(c.env, c.call(c.arg(2), c.undefined(), [id])?)? { return c.undefined() }
+            let turn = c.object()?
+            c.set(turn, "endedAt", created)?
+            c.set(turn, "durationMs", c.number(std.num.max(0.0, core.napi.js_f64(c.env, created)? - core.napi.js_f64(c.env, start)?))?)?
+            return turn
+        },
+        _ => {},
+    }
+    c.undefined()
+}
+
+pub fn core_prompt_baseline(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let idle = core.napi.js_is_true(c.env, c.arg(1))?
+    let latest = c.null()
+    let at = 0.0
+    for row in folder_rows(c, c.arg(0))? {
+        if !core.napi.js_is(c.env, event_field(c, row, "type")?, if idle { "idle" } else { "assistant" })? { continue }
+        let time = c.get(row, "time")?
+        if idle {
+            if !event_text(c, wire_trim(c, row, "id")?)? { continue }
+        } else if !core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [event_field(c, time, "completed")?])?)? { continue }
+        let created = stream_number(c, event_field(c, time, "created")?, 0.0)?
+        if missing_value(c, latest)? || created >= at { latest = row; at = created }
+    }
+    if missing_value(c, latest)? { return c.null() }
+    if idle { return c.get(latest, "id")? }
+    let id = wire_trim(c, latest, "id")?
+    if event_text(c, id)? { id } else { c.null() }
+}
+
+pub fn core_selection_defaults(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if missing_value(c, c.arg(0))? { return c.null() }
+    let out = c.object()?
+    c.set(out, "defaultAgent", c.null())?
+    c.set(out, "defaultModel", c.null())?
+    for row in folder_rows(c, c.arg(0))? {
+        let info = event_field(c, row, "info")?
+        if !core_record(c, info)? { continue }
+        let agent = wire_trim(c, info, "default_agent")?
+        if event_text(c, agent)? { c.set(out, "defaultAgent", agent)? }
+        let model = c.call(c.arg(1), c.undefined(), [c.get(info, "model")?])?
+        if !missing_value(c, model)? { c.set(out, "defaultModel", model)? }
+    }
+    out
+}
+
+priv fn project_contains(outer: str, inner: str) -> bool {
+    inner == outer || inner.starts_with("$outer/")
+}
+
+pub fn core_project_contains(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(project_contains(c.text(c.arg(0))?, c.text(c.arg(1))?))
+}
+
+pub fn core_registered_project(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let root = c.text(c.arg(0))?
+    let folder = c.text(goal_string(c, c.arg(1))?)?
+    let primary = core.napi.js_is_true(c.env, c.arg(3))?
+    let checkout = ""
+    if !primary && !missing_value(c, c.arg(1))? {
+        if folder.is_empty() { checkout = root.clone() }
+        else if root.ends_with("/$folder") { checkout = root[0..root.len() - folder.len() - 1].clone() }
+    }
+    let best = c.null()
+    let size = 0.0
+    for project in folder_rows(c, c.arg(2))? {
+        let path = c.get(project, "path")?
+        let key = c.text(c.call(c.arg(4), c.undefined(), [path])?)?
+        let depth = summary_length(key)
+        if primary {
+            if !project_contains(root, key) { continue }
+            let relative = key[root.len()..key.len()].clone()
+            while relative.starts_with("/") { relative = relative[1..relative.len()].clone() }
+            if !relative.is_empty() && !project_contains(relative, folder) { continue }
+            depth = summary_length(relative)
+        } else if !project_contains(key, root) || (!checkout.is_empty() && !project_contains(checkout, key)) { continue }
+        if missing_value(c, best)? || depth > size { best = path; size = depth }
+    }
+    best
+}
+
+pub fn core_archive_entries(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.arg(1)
+    for pair in folder_rows(c, folder_object(c, "entries", [c.arg(0)])?)? {
+        let key = c.method(core.napi.js_at(c.env, pair, 0)?, "trim", [])?
+        let value = core.napi.js_at(c.env, pair, 1)?
+        if !event_text(c, key)? { continue }
+        if core.napi.js_type(c.env, value)? != .Null && !core.napi.js_is_true(c.env, c.call(c.arg(2), c.undefined(), [value])?)? { continue }
+        let _ = c.method(out, "set", [key, value])?
+    }
+    out
+}
+
+pub fn core_archive_targets(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ids = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    if core.napi.js_is_array(c.env, c.arg(0))? {
+        for value in folder_rows(c, c.arg(0))? {
+            let id = c.method(goal_string(c, value)?, "trim", [])?
+            if event_text(c, id)? { let _ = c.method(ids, "add", [id])? }
+        }
+    }
+    c.method(core.napi.js_global(c.env, "Array")?, "from", [ids])?
+}
+
+pub fn core_archive_children(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let tree = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    for row in folder_rows(c, c.arg(0))? {
+        let parent = c.call(c.arg(2), c.undefined(), [row])?
+        let id = event_field(c, row, "id")?
+        if !event_text(c, id)? || !event_text(c, parent)? || !core.napi.js_truthy(c.env, event_field(c, c.get(row, "time")?, "archived")?)? { continue }
+        let group = c.method(tree, "get", [parent])?
+        if missing_value(c, group)? {
+            group = core.napi.js_list(c.env, [])?
+            let _ = c.method(tree, "set", [parent, group])?
+        }
+        let _ = c.method(group, "push", [id])?
+    }
+    let seen = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    let _ = c.method(seen, "add", [c.arg(1)])?
+    let queue = Vec.new<u64>()
+    queue.push(c.arg(1))
+    let index = 0
+    while index < queue.len() {
+        let group = c.method(tree, "get", [queue[index]])?
+        for id in folder_rows(c, group)? {
+            if core.napi.js_is_true(c.env, c.method(seen, "has", [id])?)? { continue }
+            let _ = c.method(seen, "add", [id])?
+            queue.push(id)
+        }
+        index += 1
+    }
+    let _ = c.method(seen, "delete", [c.arg(1)])?
+    c.method(core.napi.js_global(c.env, "Array")?, "from", [seen])?
+}

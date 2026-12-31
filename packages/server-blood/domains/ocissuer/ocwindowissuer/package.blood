@@ -1,0 +1,10 @@
+Package {
+    name: "ocwindowissuer"
+    deps: [
+        Dep { name: "ocauthority" }
+        Dep { name: "ocpolicy", caps: [.Fs,.Random] }
+        Dep { name: "ocissuer", caps: [.Fs,.Random] }
+        Dep { name: "ocprincipal", caps: [.Fs,.Clock,.Random], allow_ffi: true }
+        Dep { name: "oclivemembers", caps: [.Fs,.Clock,.Random], allow_ffi: true }
+    ]
+}

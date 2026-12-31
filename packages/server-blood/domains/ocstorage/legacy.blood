@@ -1,0 +1,165 @@
+namespace ocstorage
+
+@derive(Eq, Copy)
+pub enum Status { Missing, Present, Corrupt }
+
+// std.json.Value replaces unpaired UTF-16 escapes. Keep the validated source
+// so migrating one session cannot rewrite strings or keys in another.
+@derive(Eq)
+pub struct Metadata {
+    pub json: str,
+}
+
+// Derived raw fields emit null when the default 128-container parser runs
+// out of depth. Validate deep records with the same iterative reader as read.
+impl std.Json for Metadata {
+    fn to_json(record: Metadata, mut out: [u8], mut at: u64) {
+        if (try std.json.put_raw(mut out, mut at, record.json)).is_ok() { return }
+        let valid = try document(record.json)
+        if valid.is_ok() {
+            std.json.put(mut out, mut at, record.json)
+        } else {
+            std.json.put(mut out, mut at, "null")
+        }
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Metadata fails { std.json.Bad } {
+        Metadata { json: std.json.raw_value_at(bytes, mut at, 0)? }
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Metadata fails { std.json.Bad } {
+        Metadata { json: std.json.raw_value_at(bytes, mut at, depth)? }
+    }
+
+    fn absent() -> Metadata fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "metadata", found: .Missing }
+    }
+}
+
+pub struct Snapshot {
+    pub status: Status,
+    pub entries: Map<str, Metadata>,
+}
+
+priv fn empty(status: Status) -> Snapshot {
+    Snapshot { status, entries: Map.new() }
+}
+
+priv fn path_for(data_dir: str) -> str {
+    std.path.join(data_dir, "sessions-metadata.json")
+}
+
+priv fn normalized(value: str) -> str {
+    let start = value.len()
+    let end: u64 = 0
+    let offset: u64 = 0
+    for c in value.chars() {
+        let next = offset + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if c != 0xfeff && (c == 0x85 || !std.text.is_whitespace(c)) {
+            if start == value.len() { start = offset }
+            end = next
+        }
+        offset = next
+    }
+    if start >= end { return "" }
+    value[start..end].clone()
+}
+
+priv fn document(bytes: [u8]) -> std.json.Doc fails { std.json.Bad } {
+    std.json.Doc.parse_bytes_with(bytes, std.json.ParseOptions { max_depth: bytes.len() })?
+}
+
+priv fn parse(bytes: [u8], path: str) -> Snapshot fails { std.json.Bad, std.sys.IoError } {
+    let doc = document(bytes)?
+    let root = doc.root()
+    if !root.is_object() { return empty(.Corrupt) }
+    let fields = root.fields()
+    let delimiter = std.json.skip_ws(bytes, 0)
+    let last: Map<str, Metadata> = Map.new()
+    let indices: Vec<u64> = []
+    let names: Vec<str> = []
+    while fields.next(root) is .Some(field) {
+        // Doc decodes lone surrogates as U+FFFD. Check the original ID before
+        // using it as a map key. The document already validated punctuation.
+        let start = std.json.skip_ws(bytes, delimiter + 1)
+        let .Some(span) = std.json.scan_string_span(bytes, start, .Reject) else {
+            fail std.sys.IoError { kind: .Invalid, path: path.clone() }
+        }
+        let colon = std.json.skip_ws(bytes, span.end)
+        let value = field.value.raw_bytes()
+        delimiter = std.json.skip_ws(bytes, std.json.skip_ws(bytes, colon + 1) + value.len())
+        let key = field.key_str()
+        // Object.entries visits canonical array indices first, then names
+        // in first insertion order. Exact duplicates keep the final value.
+        if !last.contains(key) {
+            let index = std.num.parse_u64(key) ?? std.u64.MAX
+            if index < 4294967295 && key == "$index" {
+                indices.push(index)
+            } else {
+                names.push(key.clone())
+            }
+        }
+        let json = std.text.from_utf8_slice(value) catch {
+            std.Malformed { .. } => return empty(.Corrupt),
+        }
+        last.insert(move key, Metadata { json })
+    }
+    indices.sort()
+    let result = empty(.Present)
+    for index in indices { retain(mut result, mut last, "$index") }
+    for name in names { retain(mut result, mut last, name) }
+    result
+}
+
+priv fn retain(mut result: Snapshot, mut last: Map<str, Metadata>, key: str) {
+    let id = normalized(key)
+    let .Some(record) = last.remove(key) else { return }
+    if !id.is_empty() && record.json.starts_with("{") {
+        result.entries.insert(move id, move record)
+    }
+}
+
+pub fn read(data_dir: str) -> Snapshot needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path_for(data_dir), std.u64.MAX) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return empty(.Missing),
+        std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
+    }
+    parse(bytes.view_of(), path_for(data_dir)) catch {
+        std.json.Bad { .. } => empty(.Corrupt),
+        std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
+    }
+}
+
+/// Call only after the authoritative session update succeeds. Serialize per data directory.
+pub fn forget(data_dir: str, session_id: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let snapshot = read(data_dir)?
+    let path = path_for(data_dir)
+    if snapshot.status == .Corrupt {
+        fail std.sys.IoError { kind: .Invalid, path }
+    }
+    if snapshot.entries.shift_remove(normalized(session_id)).is_none() {
+        return false
+    }
+    if snapshot.entries.len() == 0 {
+        let archive = "$path.migrated"
+        if std.sys.Fs.exists(archive)? && std.sys.Fs.stat(archive)?.kind is .Symlink {
+            fail std.sys.IoError { kind: .Invalid, path: archive }
+        }
+        std.sys.Fs.rename(path, archive)?
+    } else {
+        std.sys.write_text(path, std.json.encode(snapshot.entries))?
+    }
+    true
+}
+
+/// Recheck the file so a later repair cannot be quarantined by a stale reader.
+pub fn quarantine(data_dir: str, now_ms: u64) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if read(data_dir)?.status != .Corrupt { return false }
+    let path = path_for(data_dir)
+    let backup = "$path.corrupt-$now_ms"
+    if std.sys.Fs.exists(backup)? {
+        fail std.sys.IoError { kind: .Exists, path: backup }
+    }
+    std.sys.Fs.rename(path, backup)?
+    true
+}

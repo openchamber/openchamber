@@ -1,0 +1,77 @@
+namespace core
+
+priv fn iso_empty(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_list(c.env, [])?
+}
+
+priv fn iso_folder(c: Call, path: u64, found: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let folder = iso_pair(c, "path", path)?
+    c.set(folder, "found", found)?
+    folder
+}
+
+pub fn isolated_pending_space(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = c.arg(0)
+    let row = c.object()?
+    for key in ["id", "name"] { c.set(row, key, c.get(entry, key)?)? }
+    c.set(row, "taskTitle", c.arg(1))?
+    c.set(row, "placeId", c.get(entry, "placeId")?)?
+    c.set(row, "machine", c.arg(2))?
+    for key in ["projectDirectory", "directory"] { c.set(row, key, c.get(entry, key)?)? }
+    c.set(row, "projectFolder", iso_folder(c, c.get(entry, "projectDirectory")?, c.null())?)?
+    for key in ["created", "state"] { c.set(row, key, c.get(entry, key)?)? }
+    c.set(row, "stoppedIdle", c.boolean(false))?
+    for key in ["step", "failure", "network"] { c.set(row, key, c.get(entry, key)?)? }
+    c.set(row, "history", c.string("pending")?)?
+    let total = c.get(entry, "setupTotal")?
+    let setup = c.null()
+    if core.napi.js_f64(c.env, total)? > 0.0 {
+        setup = iso_pair(c, "state", c.string("queued")?)?
+        c.set(setup, "total", total)?
+    }
+    c.set(row, "setup", setup)?
+    c.set(row, "grants", iso_empty(c)?)?
+    c.set(row, "accessFailures", iso_empty(c)?)?
+    c.set(row, "access", c.null())?
+    c.set(row, "needsAccess", iso_empty(c)?)?
+    c.set(row, "damaged", c.boolean(false))?
+    c.set(row, "damage", c.null())?
+    c.set(row, "missing", iso_empty(c)?)?
+    c.set(row, "orphans", iso_empty(c)?)?
+    row
+}
+
+pub fn isolated_listed_space(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let space = c.arg(0)
+    let record = c.arg(1)
+    let extra = c.arg(2)
+    let recorded = core.napi.js_type(c.env, record)? == .Object
+    let unreachable = core.napi.js_is(c.env, c.get(space, "state")?, "unreachable")?
+    // The record is written before the code travels, so a missing path means the app closed in between.
+    let lost = !unreachable && recorded && core.napi.js_type(c.env, c.get(record, "spacePath")?)? == .Null
+    let row = c.object()?
+    for key in ["id", "name"] { c.set(row, key, c.get(space, key)?)? }
+    let source = if recorded { record } else { c.object()? }
+    iso_copy_or(c, row, source, "taskTitle", c.null())?
+    c.set(row, "placeId", c.get(space, "placeId")?)?
+    for key in ["machine", "projectDirectory", "directory"] { c.set(row, key, c.get(extra, key)?)? }
+    c.set(row, "projectFolder", iso_folder(c, c.get(extra, "projectPath")?, c.get(extra, "found")?)?)?
+    c.set(row, "created", c.get(space, "created")?)?
+    c.set(row, "state", if lost { c.string("failed")? } else { c.get(space, "state")? })?
+    c.set(row, "stoppedIdle", c.boolean(iso_true(c, space, "stoppedIdle")?))?
+    c.set(row, "step", if lost { c.string("failed")? } else { c.null() })?
+    let failure = c.null()
+    if lost {
+        failure = iso_pair(c, "code", c.string("space_code_never_arrived")?)?
+        c.set(failure, "message", c.string("OpenChamber closed before the code arrived. Delete the space and create it again.")?)?
+        c.set(failure, "details", c.null())?
+    } else if unreachable { failure = c.get(extra, "placeFailure")? }
+    c.set(row, "failure", failure)?
+    iso_copy_or(c, row, source, "network", c.null())?
+    iso_copy_or(c, row, source, "history", c.string("unknown")?)?
+    for key in ["setup", "grants", "accessFailures", "access", "needsAccess"] { c.set(row, key, c.get(extra, key)?)? }
+    c.set(row, "damaged", c.get(space, "damaged")?)?
+    c.set(row, "damage", c.get(extra, "damage")?)?
+    for key in ["missing", "orphans"] { c.set(row, key, c.get(space, key)?)? }
+    row
+}

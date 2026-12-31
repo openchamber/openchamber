@@ -1,0 +1,43 @@
+namespace core
+
+priv fn speech_say_voice(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let language = c.arg(0)
+    let voice = c.arg(1)
+    let preferred = c.arg(2)
+    let voices = c.arg(3)
+    let found = false
+    for i in 0..core.napi.js_len(c.env,voices)? {
+        let entry = core.napi.js_at(c.env,voices,i)?
+        let name = c.get(entry,"name")?
+        let locale = c.call(c.arg(4),c.undefined(),[c.get(entry,"locale")?])?
+        if !core.napi.js_same(c.env,locale,language)? { continue }
+        if core.napi.js_same(c.env,preferred,name)? { return name }
+        if core.napi.js_same(c.env,voice,name)? { found = true }
+    }
+    if found { return voice }
+    let choice = c.call(c.arg(5),c.undefined(),[language,voices])?
+    if c.sp_yes(choice)? { choice } else { voice }
+}
+priv fn speech_route(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let body = c.arg(0)
+    let url = c.call(c.arg(1),c.undefined(),[c.get(body,"baseURL")?])?
+    let path = c.call(c.arg(2),c.undefined(),[c.get(body,"endpointPath")?])?
+    let base = c.get(url,"value")?
+    let endpoint = c.get(path,"value")?
+    let text = c.get(body,"text")?
+    let out = c.object()?
+    let message = if c.sp_yes(c.get(url,"error")?)? { c.get(url,"error")? }
+        else if c.sp_yes(c.get(path,"error")?)? { c.get(path,"error")? }
+        else if c.sp_yes(endpoint)? && !c.sp_yes(base)? { c.string("A custom endpoint path needs a custom server URL")? }
+        else if !c.sp_yes(text)? || !c.sp_yes(c.method(text,"trim",[])?)? { c.string("Text is required")? }
+        else { c.undefined() }
+    if c.sp_yes(message)? { c.set(out,"error",message)?; return out }
+    c.set(out,"text",c.method(text,"trim",[])?)?
+    c.set(out,"baseURL",base)?
+    c.set(out,"endpointPath",endpoint)?
+    let typed = c.get(body,"apiKey")?
+    let key = if c.sp_yes(typed)? { c.method(typed,"trim",[])? } else { c.undefined() }
+    let kind = if c.sp_yes(base)? { "openaiCompatible" } else { "openai" }
+    c.set(out,"apiKey",if c.sp_yes(key)? { key } else { c.call(c.arg(3),c.undefined(),[c.string(kind)?])? })?
+    out
+}

@@ -28,7 +28,7 @@ export function SessionTreeChevron({ expanded, onToggle }: SessionRowChevronProp
           onToggle();
         }
       }}
-      className="inline-flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="inline-flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground oc-control-focus outline-none"
       aria-label={expanded
         ? t('sessions.sidebar.session.subsessions.collapse')
         : t('sessions.sidebar.session.subsessions.expand')}
@@ -57,7 +57,7 @@ export function SessionLeadToggle({ expanded, onToggle }: SessionRowChevronProps
           onToggle();
         }
       }}
-      className="oc-row-lead-toggle absolute inset-0 inline-flex items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:text-foreground focus-visible:outline-none"
+      className="oc-row-lead-toggle absolute inset-0 inline-flex items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:text-foreground oc-control-focus outline-none"
       aria-label={expanded
         ? t('sessions.sidebar.session.subsessions.collapse')
         : t('sessions.sidebar.session.subsessions.expand')}
@@ -70,7 +70,7 @@ export function SessionLeadToggle({ expanded, onToggle }: SessionRowChevronProps
 
 export function SessionLeadFace({ sessionId, avatar }: { sessionId: string; avatar: SessionLeadAvatar }): React.ReactNode {
   const { t } = useI18n();
-  return <LeadAvatarIcon sessionId={sessionId} avatar={avatar} className="size-3 flex-shrink-0" role="img" aria-label={t('sessions.sidebar.session.leadMark')} aria-hidden={false} />;
+  return <LeadAvatarIcon sessionId={sessionId} avatar={avatar} className="size-full flex-shrink-0" role="img" aria-label={t('sessions.sidebar.session.leadMark')} aria-hidden={false} />;
 }
 
 export function RowMarkBox({ children }: { children: React.ReactNode }): React.ReactNode {

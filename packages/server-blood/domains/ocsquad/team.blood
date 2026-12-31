@@ -1,0 +1,73 @@
+namespace ocsquad
+
+priv fn team_fact(db: ocorchestrator.Db, p: std.json.Value, key: str, body: str, now: u64)
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let team = "team:${text(p,"owner")}"
+    let author = obj()
+    put(mut author,"title",squad_title(p))
+    put(mut author,"at",now)
+    put(mut author,"text",body)
+    db.run("""
+        INSERT INTO pool_facts(pool,seq,body,author,search)
+        VALUES(?,(SELECT coalesce(max(seq),0)+1 FROM pool_facts WHERE pool=?),?,?,?)
+        ON CONFLICT(pool,body) DO UPDATE SET seq=excluded.seq,author=excluded.author,search=excluded.search
+        """,[.Text(team.clone()),.Text(team.clone()),.Text(key.clone()),.Text(author.encode()),.Text(lower(body)?)])?
+}
+
+priv fn team_line(s: str, limit: u64) -> str {
+    let out = ""
+    let blank = false
+    let count: u64 = 0
+    let at: u64 = 0
+    for c in s.chars() {
+        if count == limit { break }
+        let next = at + if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+        if c == 0xfeff || c != 0x85 && std.text.is_whitespace(c) {
+            if !blank { out.push(" "); count += 1 }
+            blank = true
+        } else {
+            out.push(s[at..next])
+            count += 1
+            blank = false
+        }
+        at = next
+    }
+    out
+}
+
+priv fn append_team(db: ocorchestrator.Db, mut p: std.json.Value, t: std.json.Value, mut a: std.json.Value, now: u64)
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let owner = text(p,"owner")
+    let prompt = text(a,"prompt")
+    if has(p,"requests") && text(t,"key") == "coordinator" {
+        let lines: Vec<str> = []
+        for row in db.all("SELECT id,body FROM pools WHERE owner=? AND id<>? ORDER BY rowid DESC",
+            [.Text(owner.clone()),.Text(text(p,"poolId"))])? {
+            let .Text(id) = row[0] else { continue }
+            let .Text(raw) = row[1] else { continue }
+            let .Some(other) = decode_pool(id,owner,raw) else { continue }
+            let state = text(other,"state")
+            if state == "stopped" || state == "stopping" { continue }
+            let status = if state == "done" { "finished" } else { "working" }
+            lines.push("${squad_title(other)} (${shown(id)}): ${team_line(text(other,"goal"),120)} · $status")
+        }
+        let roster = std.text.join(lines,"\n")
+        if !has(a,"sessionId") || !has(p,"roster") || text(p,"roster") != roster {
+            prompt.push("\nOther squads of this team:\n$roster")
+        }
+        put(mut p,"roster",roster)
+    }
+    let rows = db.all("SELECT body,author FROM pool_facts WHERE pool=? ORDER BY seq DESC LIMIT 12",[.Text("team:$owner")])?
+    if !rows.is_empty() { prompt.push("\nTeam facts:") }
+    for row in rows {
+        let .Text(key) = row[0] else { fail .Invalid }
+        let .Text(raw) = row[1] else { fail .Invalid }
+        let fact = json(raw)
+        if !valid_key(key) || !has(fact,"at") || text(fact,"text") == "" || text(fact,"title") == "" { fail .Invalid }
+        let at = num(fact,"at")
+        let minutes = if now > at { (now-at)/60000 } else { 0 }
+        let line = "$key (${text(fact,"title")}, $minutes min ago): ${text(fact,"text")}"
+        prompt.push("\n${team_line(line,300)}")
+    }
+    put(mut a,"prompt",prompt)
+}

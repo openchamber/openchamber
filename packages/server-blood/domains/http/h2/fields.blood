@@ -1,0 +1,526 @@
+/// HTTP/2 message semantics. Both directions pass through this validator:
+/// nothing is dispatched before END_STREAM, and no malformed local message
+/// consumes a stream ID or modifies the compression context.
+namespace http
+
+@derive(Copy, Eq, Show)
+pub enum H2Code {
+    NoError, Protocol, Internal, FlowControl, SettingsTimeout, StreamClosed,
+    FrameSize, RefusedStream, Cancel, Compression, Connect, EnhanceYourCalm,
+    InadequateSecurity, Http11Required,
+}
+
+/// Stream zero means a connection error. Peer-provided error codes, including
+/// extension codes, are reported unmodified in Reset and GoAway events.
+@derive(Copy, Eq, Show)
+pub struct H2Error { pub stream: u32, pub code: H2Code }
+
+@inline(always)
+priv fn h2_error(stream: u32, code: H2Code) -> H2Error { H2Error { stream, code } }
+
+priv fn h2_number(code: H2Code) -> u32 {
+    match code {
+        .NoError => 0, .Protocol => 1, .Internal => 2, .FlowControl => 3,
+        .SettingsTimeout => 4, .StreamClosed => 5, .FrameSize => 6,
+        .RefusedStream => 7, .Cancel => 8, .Compression => 9, .Connect => 10,
+        .EnhanceYourCalm => 11, .InadequateSecurity => 12, .Http11Required => 13,
+    }
+}
+
+/// Wire error code carried by RST_STREAM, GOAWAY or H2Error.
+pub fn H2Code.to_u32(code: H2Code) -> u32 { h2_number(code) }
+
+/// Fields retain their order, multiplicity and exact bytes, including
+/// non-UTF-8 values. Pseudo-fields precede ordinary fields.
+pub struct H2Message {
+    pub headers: Vec<H2Field> = [],
+    pub body: Vec<u8> = [],
+    pub trailers: Vec<H2Field> = [],
+}
+
+priv fn h2_authority_of(url: Url) -> str {
+    let authority = url.host.clone()
+    if url.port != 0 && url.port != default_port(url.scheme) { authority.push(":${url.port}") }
+    authority
+}
+
+pub fn H2Message.request(method: Method, url: Url) -> H2Message fails { BadUrl } {
+    // HTTP/2 CONNECT tunneling (RFC 9113 §8.5) is not serialized by this builder.
+    if method is Method.Connect {
+        fail http.BadUrl { url: "${url.host}${url.target}" }
+    }
+    H2Message { headers: [
+        H2Field.new(":method", method_name(method)),
+        H2Field.new(":scheme", if url.scheme is .Https { "https" } else { "http" }),
+        H2Field.new(":authority", h2_authority_of(url)),
+        H2Field.new(":path", url.target),
+    ] }
+}
+
+pub fn H2Message.response(status: u16, body: [u8]) -> H2Message {
+    let msg = H2Message { headers: [H2Field.new(":status", "$status")] }
+    if !no_length(status) {
+        if has_representation(status) { msg.body.push_bytes(body) }
+        msg.headers.push(H2Field.new("content-length", "${msg.body.len()}"))
+    }
+    msg
+}
+
+@derive(Copy)
+priv enum H2Section { Request, Response { head_only: bool }, Trailers }
+
+@derive(Copy)
+priv enum H2Expectation { None, Continue, Unsupported }
+
+@derive(Copy)
+priv struct H2Meta {
+    priv status: u16 = 0,
+    priv length: Option<u64> = .None,
+    priv no_content: bool = false,
+    priv head_only: bool = false,
+    priv connect: bool = false,
+    priv trace: bool = false,
+    priv expect: H2Expectation = .None,
+}
+
+priv const H2_NO_IDX: u64 = std.u64.MAX
+priv const H2_NAME_HI: u64 = 0x57ff_ffff_c000_0000u64
+priv const H2_NAME_SET: std.bytes.ByteSet = std.bytes.ByteSet.from_bitmap([TCHAR_LO, H2_NAME_HI, 0u64, 0u64])
+
+@derive(Copy)
+priv struct H2Control {
+    priv method: u64 = H2_NO_IDX,
+    priv scheme: u64 = H2_NO_IDX,
+    priv authority: u64 = H2_NO_IDX,
+    priv path: u64 = H2_NO_IDX,
+    priv host: u64 = H2_NO_IDX,
+}
+
+@inline(always)
+priv fn h2_value(value: [u8]) -> bool {
+    let n: u64 = value.len()
+    if n == 0u64 { return true }
+    if is_ows(value[0]) || is_ows(value[n - 1u64]) { return false }
+    scan_field_value_inner(value, 0u64, n) == n
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn h2_name(name: [u8]) -> bool {
+    let n: u64 = name.len()
+    if n == 0u64 { return false }
+    if n >= 24u64 { return H2_NAME_SET.find_first_not(name, 0u64) is Option.None }
+    for b in name {
+        let ok: bool = if b < 64u8 {
+            ((TCHAR_LO >> b.to_u64()) & 1u64) != 0u64
+        } else if b < 128u8 {
+            ((H2_NAME_HI >> (b - 64u8).to_u64()) & 1u64) != 0u64
+        } else { false }
+        if !ok { return false }
+    }
+    true
+}
+
+/// Shared with pkg/grpc: exact 3 ASCII digits in 100..=599.
+@inline
+@overflow(wrap)
+pub fn http.h2.parse_status_bytes(value: [u8]) -> Option<u16> {
+    if value.len() != 3u64 { return .None }
+    let d0: u8 = value[0u64] - 48u8
+    let d1: u8 = value[1u64] - 48u8
+    let d2: u8 = value[2u64] - 48u8
+    if d0 == 0u8 || d0 > 5u8 || d1 > 9u8 || d2 > 9u8 { return .None }
+    .Some((d0.to_u32() * 100u32 + d1.to_u32() * 10u32 + d2.to_u32()).to_u16())
+}
+
+@inline(always)
+priv fn h2_status(value: [u8]) -> u16 {
+    let status: u16 = http.h2.parse_status_bytes(value) ?? 0u16
+    if status == 101u16 { 0u16 } else { status }
+}
+
+@inline(always)
+priv fn h2_pseudo(f: H2Field, idx: u64, kind: H2Section, mut ctl: H2Control, mut meta: H2Meta) -> bool {
+    if kind is .Trailers { return false }
+    let nb: [u8] = f.name.view_of()
+    let vb: [u8] = f.value.view_of()
+    if kind is .Response { .. } {
+        if nb.len != 7u64 || meta.status != 0u16 || std.bytes.load_u32_le(nb, 0u64) != 0x6174_733au32
+            || std.bytes.load_u16_le(nb, 4u64) != 0x7574u16 || nb[6u64] != 115u8 { return false }
+        meta.status = h2_status(vb)
+        return meta.status != 0u16
+    }
+    match nb.len {
+        5u64 => if std.bytes.load_u32_le(nb, 0u64) == 0x7461_703au32 && nb[4u64] == 104u8 && ctl.path == H2_NO_IDX {
+            ctl.path = idx; true
+        } else { false },
+        7u64 => {
+            let w: u32 = std.bytes.load_u32_le(nb, 0u64)
+            let t: u16 = std.bytes.load_u16_le(nb, 4u64)
+            if w == 0x7465_6d3au32 && t == 0x6f68u16 && nb[6u64] == 100u8 && ctl.method == H2_NO_IDX {
+                ctl.method = idx; true
+            } else if w == 0x6863_733au32 && t == 0x6d65u16 && nb[6u64] == 101u8 && ctl.scheme == H2_NO_IDX {
+                ctl.scheme = idx; true
+            } else { false }
+        },
+        10u64 => if std.bytes.load_u64_le(nb, 0u64) == 0x6972_6f68_7475_613au64
+            && std.bytes.load_u16_le(nb, 8u64) == 0x7974u16 && ctl.authority == H2_NO_IDX
+            && h2_authority_bytes_ok(vb) {
+            ctl.authority = idx; true
+        } else { false },
+        _ => false,
+    }
+}
+
+/// Whether a :scheme value is HTTP(S) (RFC 9113 §8.3.1).
+priv fn h2_scheme_bytes_ok(value: [u8]) -> bool {
+    std.bytes.eq_ignore_ascii_case(value, 0, value.len, "http")
+        || std.bytes.eq_ignore_ascii_case(value, 0, value.len, "https")
+}
+
+/// Whether an :authority or host value is a valid authority.
+priv fn h2_authority_bytes_ok(value: [u8]) -> bool {
+    is_valid_host(value)
+}
+
+priv const H2_VIS_PATH_OK_BYTES: std.bytes.ByteSet = std.bytes.ByteSet.from_bitmap([0xfffffffe00000000u64, 0x7fffffffffffffffu64, 0u64, 0u64])
+
+/// Shared with pkg/grpc: gRPC :path rule (/service/method, visible ASCII, no query/fragment, exactly two slashes).
+@inline
+@overflow(wrap)
+pub fn http.h2.grpc_path_bytes_ok(path: [u8]) -> bool {
+    let n: u64 = path.len
+    if n < 4u64 || path[0] != 47u8 || path[1] == 47u8 || path[n - 1u64] == 47u8 { return false }
+    if n >= 16u64 {
+        let qm: simd<u8, 16> = std.simd.u8x16.splat(63u8)
+        let ha: simd<u8, 16> = std.simd.u8x16.splat(35u8)
+        let sl: simd<u8, 16> = std.simd.u8x16.splat(47u8)
+        let bad: u32 = 0u32
+        let slashes: u64 = 0u64
+        let i: u64 = 0u64
+        while i + 16u64 <= n {
+            let v: simd<u8, 16> = std.simd.u8x16.load(path, i)
+            bad |= (std.simd.u8x16.in_range(v, 33u8, 126u8).bitmask() ^ 0xffffu32)
+                | (v == qm).bitmask() | (v == ha).bitmask()
+            slashes += (v == sl).bitmask().popcount().to_u64()
+            if bad != 0u32 || slashes > 2u64 { return false }
+            i += 16u64
+        }
+        if i < n {
+            let shift: u32 = (16u64 - (n - i)).to_u32()
+            let v: simd<u8, 16> = std.simd.u8x16.load(path, n - 16u64)
+            bad |= (std.simd.u8x16.in_range(v, 33u8, 126u8).bitmask() ^ 0xffffu32)
+                | (v == qm).bitmask() | (v == ha).bitmask()
+            slashes += ((v == sl).bitmask() >> shift).popcount().to_u64()
+        }
+        return bad == 0u32 && slashes == 2u64
+    }
+    let slashes: u64 = 1u64
+    for i in 1..n {
+        let b: u8 = path[i]
+        if b == 47u8 {
+            slashes += 1u64
+        } else if (b - 33u8) > 93u8 || b == 63u8 || b == 35u8 {
+            return false
+        }
+    }
+    slashes == 2u64
+}
+
+@inline(always)
+priv fn h2_grpc_path_bytes_ok(value: [u8]) -> bool { http.h2.grpc_path_bytes_ok(value) }
+
+/// Whether a :path value is worth caching as the connection's path string: visible ASCII
+/// with two slashes. 0 heap when false.
+priv fn h2_path_cache_ok(value: [u8]) -> bool {
+    let n: u64 = value.len
+    if n == 0 { return false }
+    if n >= 24u64 {
+        if H2_VIS_PATH_OK_BYTES.find_first_not(value, 0u64) is Option.Some(_) { return false }
+        return std.bytes.count_byte(value, '/') == 2u64
+    }
+    let slashes: u64 = 0
+    for b in value {
+        if b < 33u8 || b > 126u8 { return false }
+        if b == '/' { slashes += 1 }
+    }
+    slashes == 2
+}
+
+/// Whitespace policy immediately after bare `application/grpc` before `;`.
+@derive(Copy, Eq, Show)
+pub enum http.h2.GrpcContentTypeMode {
+    /// Allow optional space/tab (OWS) between `application/grpc` and `;` (HTTP/2 fast path).
+    AllowBaseSemiOws,
+    /// Require `;` immediately after `application/grpc` (strict gRPC metadata check).
+    StrictBaseSemi,
+}
+
+/// Parsed gRPC `content-type` classification returned by [[http.h2.grpc_content_type]].
+@derive(Copy, Eq, Show)
+pub enum http.h2.GrpcContentType {
+    Unsupported,
+    Grpc,
+    GrpcProto,
+}
+
+/// Parsed gRPC `grpc-encoding` value returned by [[http.h2.grpc_encoding]].
+@derive(Copy, Eq, Show)
+pub enum http.h2.GrpcEncoding {
+    Identity,
+    Gzip,
+    Unsupported,
+}
+
+/// Shared with pkg/grpc: classifies `application/grpc` (parameters allowed) and `application/grpc+proto`.
+/// After `+`, only trailing OWS before `;` is accepted (RFC 9110 §8.3.1):
+/// `application/grpc+ proto` and `application/grpc+\tproto` are rejected. Before `;`,
+/// non-OWS `\r\n\v\f` is rejected in both modes.
+@inline
+pub fn http.h2.grpc_content_type(value: [u8], mode: http.h2.GrpcContentTypeMode) -> http.h2.GrpcContentType {
+    if value.len == 22u64 && std.bytes.eq(value, b"application/grpc+proto") { return .GrpcProto }
+    if value.len == 16u64 && std.bytes.eq(value, b"application/grpc") { return .Grpc }
+    let v: [u8] = std.bytes.trim_ascii(value)
+    let base_len: u64 = 16
+    if v.len < base_len { return .Unsupported }
+    if !std.bytes.eq_ignore_ascii_case(v, 0, base_len, "application/grpc") { return .Unsupported }
+    if v.len == base_len { return .Grpc }
+    if v[base_len] == ';' { return .Grpc }
+    if v[base_len] == ' ' || v[base_len] == '\t' {
+        if !(mode is http.h2.GrpcContentTypeMode.AllowBaseSemiOws) { return .Unsupported }
+        let j: u64 = base_len + 1
+        while j < v.len && (v[j] == ' ' || v[j] == '\t') { j += 1 }
+        return if j < v.len && v[j] == ';' { .Grpc } else { .Unsupported }
+    }
+    if v[base_len] != '+' { return .Unsupported }
+    let start: u64 = base_len + 1
+    let semi: u64 = v.len
+    for i in start..v.len {
+        if v[i] == ';' { semi = i; break }
+    }
+    let end: u64 = semi
+    while end > start && (v[end - 1] == ' ' || v[end - 1] == '\t') { end -= 1 }
+    let subtype: [u8] = v[start..end]
+    if std.bytes.eq_ignore_ascii_case(subtype, 0, subtype.len, "proto") { return .GrpcProto }
+    .Unsupported
+}
+
+priv fn h2_content_type_kind(value: [u8]) -> u8 {
+    match http.h2.grpc_content_type(value, http.h2.GrpcContentTypeMode.AllowBaseSemiOws) {
+        .Grpc => 1u8, .GrpcProto => 2u8, .Unsupported => 0u8,
+    }
+}
+
+/// Shared with pkg/grpc: classifies `grpc-encoding` as identity, gzip or unsupported.
+@inline
+pub fn http.h2.grpc_encoding(raw: [u8]) -> http.h2.GrpcEncoding {
+    if raw.len == 8u64 && std.bytes.eq(raw, b"identity") { return .Identity }
+    if raw.len == 4u64 && std.bytes.eq(raw, b"gzip") { return .Gzip }
+    let v: [u8] = std.bytes.trim_ascii(raw)
+    if std.bytes.eq_ignore_ascii_case(v, 0, v.len, "identity") { return .Identity }
+    if std.bytes.eq_ignore_ascii_case(v, 0, v.len, "gzip") { return .Gzip }
+    .Unsupported
+}
+
+priv fn h2_encoding_kind(value: [u8]) -> u8 {
+    match http.h2.grpc_encoding(value) {
+        .Identity => 0u8, .Gzip => 1u8, .Unsupported => 2u8,
+    }
+}
+
+/// Shared with pkg/grpc: whether a comma-separated grpc-accept-encoding value lists gzip.
+@inline
+pub fn http.h2.grpc_accepts_gzip(value: [u8]) -> bool {
+    if value.len == 13u64 && std.bytes.eq(value, b"identity,gzip") { return true }
+    if value.len == 4u64 && std.bytes.eq(value, b"gzip") { return true }
+    if value.len == 8u64 && std.bytes.eq(value, b"identity") { return false }
+    let n: u64 = value.len
+    let start: u64 = 0
+    while start <= n {
+        let at: u64 = if start < n { std.bytes.find_byte(value, start, n, 44u8) } else { n }
+        let token: [u8] = std.bytes.trim_ascii(value[start..at])
+        if std.bytes.eq_ignore_ascii_case(token, 0, token.len, "gzip") { return true }
+        if at >= n { break }
+        start = at + 1
+    }
+    false
+}
+
+priv fn h2_accepts_gzip_value(value: [u8]) -> bool { http.h2.grpc_accepts_gzip(value) }
+
+/// Shared with pkg/grpc: strict 1..=8 digit grpc-timeout with H/M/S/m/u/n, saturating at u64.MAX.
+@inline
+@overflow(wrap)
+pub fn http.h2.grpc_timeout_ns(raw: [u8]) -> Option<u64> {
+    if raw.len < 2 || raw.len > 9 { return .None }
+    let digits: u64 = raw.len - 1
+    let n: u64 = 0
+    for i in 0..digits {
+        let b: u8 = raw[i]
+        if b < '0' || b > '9' { return .None }
+        n = n * 10 + (b - '0').to_u64()
+    }
+    match raw[digits] {
+        'H' => .Some { value: if n > 5_124_095u64 { std.u64.MAX } else { n * 3_600_000_000_000u64 } },
+        'M' => .Some { value: n * 60_000_000_000u64 },
+        'S' => .Some { value: n * 1_000_000_000u64 },
+        'm' => .Some { value: n * 1_000_000u64 },
+        'u' => .Some { value: n * 1_000u64 },
+        'n' => .Some { value: n },
+        _ => .None,
+    }
+}
+
+priv fn h2_timeout_ns(value: [u8]) -> Option<u64> { http.h2.grpc_timeout_ns(value) }
+
+priv fn h2_bytes_eq_ignore_ascii_case(a: [u8], b: [u8]) -> bool {
+    if a.len != b.len { return false }
+    for i in 0..a.len {
+        if std.text.ascii_lower(a[i]) != std.text.ascii_lower(b[i]) { return false }
+    }
+    true
+}
+
+/// RFC 9113 §8.2.2 connection-specific fields, plus a te value other than "trailers".
+@inline
+priv fn h2_forbidden_name(name: [u8], value: [u8]) -> bool {
+    match name.len {
+        2u64 => name[0] == 't' && name[1] == 'e'
+            && !std.bytes.eq_ignore_ascii_case(value, 0, value.len, "trailers"),
+        7u64 => std.bytes.eq(name, b"upgrade"),
+        10u64 => (name[0] == 'c' && std.bytes.eq(name, b"connection"))
+            || (name[0] == 'k' && std.bytes.eq(name, b"keep-alive")),
+        16u64 => std.bytes.eq(name, b"proxy-connection"),
+        17u64 => std.bytes.eq(name, b"transfer-encoding"),
+        _ => false,
+    }
+}
+
+@inline(always)
+priv fn h2_regular(f: H2Field, idx: u64, kind: H2Section, mut ctl: H2Control, mut meta: H2Meta) -> bool {
+    let name: [u8] = f.name.view_of()
+    let v: [u8] = f.value.view_of()
+    if !h2_name(name) { return false }
+    if kind is .Trailers {
+        return !h2_forbidden_name(name, v) && !is_forbidden_trailer(name)
+    }
+    match name.len {
+        2u64 => if name[0] == 116u8 && name[1] == 101u8 {
+            return kind is .Request && v.len == 8u64 && eq_ci_at(v, 0u64, b"trailers")
+        },
+        4u64 => if std.bytes.load_u32_le(name, 0u64) == HDR_HOST_LE {
+            if ctl.host != H2_NO_IDX || !h2_authority_bytes_ok(v) { return false }
+            ctl.host = idx
+        },
+        6u64 => if kind is .Request && std.bytes.load_u32_le(name, 0u64) == 0x6570_7865u32
+            && std.bytes.load_u16_le(name, 4u64) == 0x7463u16 {
+            if v.len != 12u64 || !eq_ci_at(v, 0u64, b"100-continue") { meta.expect = .Unsupported }
+            else if meta.expect is .None { meta.expect = .Continue }
+        },
+        7u64 => if std.bytes.eq(name, b"upgrade") { return false },
+        10u64 => if (name[0] == 99u8 && std.bytes.eq(name, b"connection"))
+            || (name[0] == 107u8 && std.bytes.eq(name, b"keep-alive")) { return false },
+        14u64 => if std.bytes.load_u64_le(name, 0u64) == HDR_CONTENT_
+            && std.bytes.load_u32_le(name, 8u64) == 0x676e_656cu32
+            && std.bytes.load_u16_le(name, 12u64) == 0x6874u16 {
+            if meta.length is .Some { .. } { return false }
+            let len = parse_cl_fast(v, 0u64, v.len) ?? (content_length(v, 0u64, v.len) ?? return false)
+            meta.length = .Some(len)
+        },
+        16u64 => if std.bytes.eq(name, b"proxy-connection") { return false },
+        17u64 => if std.bytes.eq(name, b"transfer-encoding") { return false },
+        _ => (),
+    }
+    true
+}
+
+priv fn h2_request_meta(fields: Vec<H2Field>, ctl: H2Control, mut meta: H2Meta) -> bool {
+    if ctl.method == H2_NO_IDX { return false }
+    let method: [u8] = fields[ctl.method].value.view_of()
+    let mlen: u64 = method.len
+    if mlen == 0u64 { return false }
+    let mw: u32 = if mlen >= 4u64 { std.bytes.load_u32_le(method, 0u64) } else { 0u32 }
+    let known_method: bool = (mlen == 3u64 && std.bytes.load_u16_le(method, 0u64) == 0x4547u16 && method[2u64] == 84u8)
+        || (mlen == 4u64 && (mw == 0x5453_4f50u32 || mw == 0x4441_4548u32))
+    if !known_method && scan_nibble_not_32(method, 0u64, mlen, TCHAR_LOW32, TCHAR_HIGH32, TCHAR_LOW, TCHAR_HIGH) != mlen {
+        return false
+    }
+    if ctl.authority != H2_NO_IDX {
+        if ctl.host != H2_NO_IDX {
+            let auth: [u8] = fields[ctl.authority].value.view_of()
+            let host: [u8] = fields[ctl.host].value.view_of()
+            if auth.len != host.len || !eq_ci_at(auth, 0u64, host) { return false }
+        }
+    } else if ctl.host == H2_NO_IDX { return false }
+    meta.head_only = mlen == 4u64 && mw == 0x4441_4548u32
+    meta.connect = mlen == 7u64 && std.bytes.eq(method, b"CONNECT")
+    meta.trace = mlen == 5u64 && std.bytes.eq(method, b"TRACE")
+    if meta.connect { return ctl.authority != H2_NO_IDX && ctl.scheme == H2_NO_IDX && ctl.path == H2_NO_IDX }
+    if ctl.scheme == H2_NO_IDX || ctl.path == H2_NO_IDX { return false }
+    let scheme: [u8] = fields[ctl.scheme].value.view_of()
+    let scheme_ok: bool = (scheme.len == 5u64 && (std.bytes.load_u32_le(scheme, 0u64) | 0x2020_2020u32) == 0x7074_7468u32 && (scheme[4u64] | 0x20u8) == 115u8)
+        || (scheme.len == 4u64 && (std.bytes.load_u32_le(scheme, 0u64) | 0x2020_2020u32) == 0x7074_7468u32)
+    if !scheme_ok { return false }
+    let target: [u8] = fields[ctl.path].value.view_of()
+    if target.len == 1u64 && target[0u64] == 42u8 { return mlen == 7u64 && std.bytes.eq(method, b"OPTIONS") }
+    target.len > 0u64 && target[0u64] == 47u8 && target_bytes_ok(target, 1u64, target.len)
+}
+
+/// RFC 9110 §9.3.8: an outbound client TRACE request must not carry content or sensitive
+/// credentials/cookies. Checked on client send paths only so server receive stays unchanged.
+priv fn h2_check_trace_request(id: u32, fields: Vec<H2Field>, meta: H2Meta) fails { H2Error } {
+    if !meta.trace { return }
+    if meta.length is .Some(n) && n > 0u64 { fail h2_error(id, .Protocol) }
+    for f in fields {
+        let name: [u8] = f.name.view_of()
+        if h2_bytes_eq_ignore_ascii_case(name, b"authorization")
+            || h2_bytes_eq_ignore_ascii_case(name, b"proxy-authorization")
+            || h2_bytes_eq_ignore_ascii_case(name, b"cookie")
+            || h2_bytes_eq_ignore_ascii_case(name, b"transfer-encoding")
+        {
+            fail h2_error(id, .Protocol)
+        }
+    }
+}
+
+priv fn h2_meta(id: u32, fields: Vec<H2Field>, kind: H2Section, limit: u64, max_fields: u64) -> H2Meta fails { H2Error } {
+    if fields.len() > max_fields { fail h2_error(id, .EnhanceYourCalm) }
+    let meta = H2Meta {}
+    let ctl = H2Control {}
+    let regular: bool = false
+    let size: u64 = 0
+    for idx in 0u64..fields.len() {
+        let f: H2Field = fields[idx]
+        size += hpack_size(f)
+        if size > limit { fail h2_error(id, .EnhanceYourCalm) }
+        if !h2_value(f.value.view_of()) { fail h2_error(id, .Protocol) }
+        if f.name.len() > 0u64 && f.name[0u64] == 58u8 {
+            if regular || !h2_pseudo(f, idx, kind, mut ctl, mut meta) { fail h2_error(id, .Protocol) }
+        } else {
+            regular = true
+            if !h2_regular(f, idx, kind, mut ctl, mut meta) { fail h2_error(id, .Protocol) }
+        }
+    }
+    match kind {
+        .Request => if !h2_request_meta(fields, ctl, mut meta) { fail h2_error(id, .Protocol) },
+        .Response(head_only) => {
+            let code = meta.status
+            if code == 0 || (code < 200 && meta.length is .Some { .. }) { fail h2_error(id, .Protocol) }
+            // RFC 9110 §8.6: a 204 never carries Content-Length, and a 205 only when it is zero.
+            if (code == 204 && meta.length is .Some { .. })
+                || (code == 205 && meta.length is .Some(n) && n != 0) { fail h2_error(id, .Protocol) }
+            meta.no_content = head_only || !has_representation(code)
+        },
+        .Trailers => (),
+    }
+    meta
+}
+
+@inline(always)
+priv fn h2_check_length(id: u32, meta: H2Meta, actual: u64, final: bool) fails { H2Error } {
+    if meta.no_content {
+        if actual != 0 { fail h2_error(id, .Protocol) }
+    } else if meta.length is .Some(n) {
+        if actual > n || (final && actual != n) { fail h2_error(id, .Protocol) }
+    }
+}

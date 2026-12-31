@@ -1,0 +1,73 @@
+namespace server
+
+// Descending history stops at the acknowledged prompt. Inherited answers
+// cannot complete this wait, even when the fork copied their timestamps.
+priv fn fork_answer(config: Access, id: str, assignment: str) -> Option<std.json.Value>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let cursor = ""
+    let seen: Set<str> = Set.new()
+    let answer = std.json.Value.Null
+    for _ in 0..HISTORY_PAGES {
+        if !dispatch_allowed(config) { return .None }
+        let query = std.json.object()
+        query.push("limit", std.json.Value.from_u64(100))
+        if cursor.is_empty() { query.push("order", .Str("desc")) }
+        else { query.push("cursor", .Str(cursor.clone())) }
+        let request = ocsession.Call { kind: .Messages, id: id.clone(), directory: config.root.clone(), body: query.finish().encode() }
+        let page = history_page(config, request) ?? return .None
+        let rows = page.get("data") ?? return .None
+        for i in 0..rows.len() {
+            let row = rows.at_view(i) ?? return .None
+            let role = field_text(row, "type")
+            if role == "user" {
+                if field_text(row, "id") == assignment { return .Some(move answer) }
+                return .Some(.Null)
+            }
+            if answer.is_null() && role == "assistant" { answer = ocsession.message(row, "assistant") ?? .Null }
+        }
+        cursor = field_text(page.get("cursor") ?? .Null, "next")
+        if cursor.is_empty() { return .Some(.Null) }
+        if rows.len() == 0 || !seen.insert(cursor.clone()) { return .None }
+    }
+    .None
+}
+
+priv fn control_fork_wait(config: Access, call: occaller.Call, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    receipt: std.json.Value, timeout: u64) -> http.Response
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let id = field_text(receipt, "sessionId")
+    let assignment = field_text(receipt, "assignmentId")
+    let last = (call.input.get("lastAssistant") ?? .Null) == .Bool(true)
+    let deadline = std.sys.Clock.now() + timeout * 1000000000
+    let observed = false
+    let unavailable = control_fork_partial(call, config, id, "Session status unavailable")
+    loop {
+        if !dispatch_allowed(config) || pages.with_mutex({ mut p => p.buffers.hidden_ids().contains(id) }) { return unavailable }
+        let child = dispatch_session(config, id) ?? return unavailable
+        if child.archived || !child.parent.is_empty() { return unavailable }
+        let active = dispatch_active(config) ?? return unavailable
+        let bytes: u64 = 0
+        let open = call_waiting(config, active, id, mut bytes) ?? return unavailable
+        let waits = open.get(id) ?? .Null
+        let busy = active.get_view(id).is_some()
+        let answer = std.json.Value.Null
+        if (!busy && (!observed || last)) || (waits.len() > 0 && last) {
+            answer = fork_answer(config, id, assignment) ?? return unavailable
+        }
+        if waits.len() > 0 || (!busy && (observed || (answer.get("completedAt") ?? .Null).is_number())) {
+            let current = dispatch_session(config, id) ?? return unavailable
+            if current.archived || !current.parent.is_empty() || pages.with_mutex({ mut p => p.buffers.hidden_ids().contains(id) }) ||
+                !dispatch_allowed(config) { return unavailable }
+            let status = std.json.object()
+            status.push("type", .Str(if waits.len() > 0 { "waiting" } else { "idle" }))
+            if waits.len() > 0 { status.push("waitingOn", waits) }
+            let result = fork_replace(receipt, "sessionStatus", status.finish())
+            if last { result = fork_replace(result, "lastAssistantMessage", answer) }
+            return call_data(call, result)
+        }
+        if busy { observed = true }
+        let now = std.sys.Clock.now()
+        if now >= deadline { return call_error(call, 500, "Session did not become idle within $timeout seconds") }
+        std.sys.Clock.sleep(std.time.Duration { ns: std.num.min(deadline - now, 500000000).to_i64() })
+    }
+}

@@ -1,0 +1,72 @@
+namespace ocwait
+
+@derive(Eq, std.Json)
+pub struct Cleanup {
+    pub owner: str,
+    pub machine: str,
+    pub runtime: str,
+    pub project: str,
+    pub directory: str,
+    pub session: str,
+    pub token: str,
+    pub automation: str,
+    pub generation: str,
+    pub profile_tag: str,
+}
+
+// Only the writer may provide this layer. Binding is a live creation receipt,
+// never a projection of the durable cleanup queue. Erase compares it again.
+pub shareable service CleanupHost {
+    fn committed() -> Option<str>;
+    fn binding(target: Cleanup) -> Option<Cleanup>;
+    fn erase(target: Cleanup) -> u16;
+}
+
+pub layer ClosedCleanup: CleanupHost {
+    fn committed() -> Option<str> { .None }
+    fn binding(_target: Cleanup) -> Option<Cleanup> { .None }
+    fn erase(_target: Cleanup) -> u16 { 503 }
+}
+
+priv fn retired(raw: str, target: Cleanup) -> bool {
+    let v = std.json.Value.parse(raw) ?? return false
+    if !shape(v,["version","owner","machine","runtime","project","directory","journal","retired"],[]) ||
+        num(v,"version") != .Some(1) || field(v,"owner") != .Str(target.owner.clone()) ||
+        field(v,"machine") != .Str(target.machine.clone()) || field(v,"runtime") != .Str(target.runtime.clone()) ||
+        field(v,"project") != .Str(target.project.clone()) || field(v,"directory") != .Str(target.directory.clone()) { return false }
+    let journal = field(v,"journal").as_str() ?? return false
+    let j = Journal.decode(target.project,journal) ?? return false
+    if j.encode() != journal { return false }
+    let .List(rows) = field(v,"retired") else { return false }
+    let ids: Set<str> = Set.new()
+    let tokens: Set<str> = Set.new()
+    let found = false
+    for i in 0..rows.len() {
+        let row = rows[i].clone()
+        if !shape(row,["session","token","automation"],[]) { return false }
+        let session = field(row,"session").as_str() ?? return false
+        let token = field(row,"token").as_str() ?? return false
+        let id = field(row,"automation").as_str() ?? return false
+        if !valid_id(session) || !valid_id(token) || !valid_id(id) || !ids.insert(id.clone()) || !tokens.insert(token.clone()) { return false }
+        if session == target.session && token == target.token && id == target.automation { found = true }
+    }
+    for w in j.entries {
+        if ids.contains(w.automation) || tokens.contains(w.token) { return false }
+    }
+    found
+}
+
+pub fn cleanup(s: ocdispatch.Scope, target: Cleanup) -> bool needs { CleanupHost } {
+    if !s.allowed || s.cancelled || s.owner == "" || s.owner != target.owner || s.project != target.project ||
+        s.directory == "" || s.directory != target.directory || s.session != target.session ||
+        target.generation == "" || target.machine == "" || target.runtime == "" || target.profile_tag.len() != 8 { return false }
+    for c in target.profile_tag.chars() {
+        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false }
+    }
+    let raw = CleanupHost.committed() ?? return false
+    if !retired(raw,target) { return false }
+    let live = CleanupHost.binding(target) ?? return false
+    if live != target || (CleanupHost.committed() ?? return false) != raw { return false }
+    let status = CleanupHost.erase(target)
+    status == 404 || status >= 200 && status < 300
+}

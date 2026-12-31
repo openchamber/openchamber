@@ -1,0 +1,147 @@
+namespace core
+
+priv fn folder_track(c: Call, removed: u64, scope: str, previous: u64, next: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let remaining = folder_set(c, next, "sessionIds")?
+    let lost = c.get(removed, scope)?
+    for member in folder_rows(c, folder_members(c, previous, "sessionIds")?)? {
+        if folder_has(c, remaining, member)? { continue }
+        if missing_value(c, lost)? {
+            lost = folder_dict(c)?
+            c.set(removed, scope, lost)?
+        }
+        c.set(lost, c.text(member)?, c.arg(2))?
+    }
+}
+
+priv fn folder_sources(c: Call, change: u64, old: u64, next: u64, lost: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.get(change, "folderId")?
+    let target = folder_find(c, next, id)?
+    if missing_value(c, target)? { return }
+    let members = c.get(target, "sessionIds")?
+    let moving = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    let from = c.get(change, "from")?
+    for member in folder_rows(c, c.get(change, "sessionIds")?)? {
+        if !core.napi.js_is_true(c.env, c.method(members, "includes", [member])?)? { continue }
+        let expected = event_field(c, from, c.text(member)?)?
+        if !missing_value(c, from)? && !(core.napi.js_type(c.env, expected)? is .Undefined) {
+            let held = c.null()
+            for row in folder_rows(c, old)? {
+                if core.napi.js_is_true(c.env, c.method(c.get(row, "sessionIds")?, "includes", [member])?)? {
+                    held = c.get(row, "id")?
+                    break
+                }
+            }
+            if !core.napi.js_same(c.env, expected, held)? && (!missing_value(c, held)? || !missing_value(c, folder_find(c, old, expected)?)?) { continue }
+        }
+        let _ = c.method(moving, "add", [member])?
+        if !missing_value(c, lost)? { folder_drop(c, lost, member)? }
+    }
+    if core.napi.js_same(c.env, old, next)? { return }
+    let sources = folder_object(c, "assign", [folder_dict(c)?, c.get(target, "sessionSources")?])?
+    let copied = false
+    for row in folder_rows(c, old)? {
+        let existing = c.get(row, "sessionSources")?
+        for member in folder_keys(c, existing)? {
+            if folder_has(c, moving, member)? && core.napi.js_is_true(c.env, c.method(c.get(row, "sessionIds")?, "includes", [member])?)? {
+                c.set(sources, c.text(member)?, c.get(existing, c.text(member)?)?)?
+                copied = true
+            }
+        }
+    }
+    if copied { c.set(target, "sessionSources", folder_object(c, "fromEntries", [folder_object(c, "entries", [sources])?])?)? }
+    else { c.set(target, "sessionSources", c.get(target, "sessionSources")?)? }
+}
+
+priv fn folder_step(c: Call, previous: u64, change: u64, deleted: u64, removed: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = c.text(c.get(change, "type")?)?
+    let next = if kind == "import" { folder_import(c, previous, deleted, removed, change)? }
+        else { c.call(c.arg(3), c.undefined(), [previous, change])? }
+    let scopes = folder_keys(c, previous)?
+    if kind == "forget-scopes" { scopes = folder_rows(c, c.get(change, "scopeKeys")?)? }
+    else if kind == "import" { scopes = folder_keys(c, next)? }
+    else if kind != "forget-sessions" { scopes = Vec.new<u64>(); scopes.push(c.get(change, "scopeKey")?) }
+    for scope in scopes {
+        let key = c.text(scope)?
+        let old = c.get(previous, key)?
+        let rows = c.get(next, key)?
+        if kind == "create" && !core.napi.js_same(c.env, old, rows)? {
+            folder_drop(c, deleted, c.get(c.get(change, "folder")?, "id")?)?
+        }
+        if kind == "assign" {
+            let lost = c.get(removed, key)?
+            folder_sources(c, change, old, rows, lost)?
+            if !missing_value(c, lost)? && folder_keys(c, lost)?.is_empty() { folder_drop(c, removed, scope)? }
+        }
+        if kind == "delete" || kind == "forget-scopes" {
+            let ids = if kind == "delete" { c.get(change, "folderIds")? } else { folder_members(c, old, "id")? }
+            for id in folder_rows(c, ids)? {
+                c.set(deleted, c.text(id)?, c.arg(2))?
+                if !missing_value(c, old)? {
+                    let tree = c.call(c.arg(4), c.undefined(), [old, id])?
+                    for child in folder_rows(c, c.method(core.napi.js_global(c.env, "Array")?, "from", [tree])?)? {
+                        c.set(deleted, c.text(child)?, c.arg(2))?
+                    }
+                }
+            }
+        }
+        if !core.napi.js_same(c.env, old, rows)? { folder_track(c, removed, key, old, rows)? }
+        if !missing_value(c, rows)? && activity_size(c, rows)? == 0 { folder_drop(c, next, scope)? }
+    }
+    next
+}
+
+priv fn folder_finish(c: Call, folders: u64, deleted: u64, removed: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let snapshot = c.arg(0)
+    let out = folder_object(c, "assign", [c.object()?, snapshot])?
+    let known = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    for scope in folder_keys(c, folders)? {
+        for folder in folder_rows(c, c.get(folders, c.text(scope)?)?)? {
+            let _ = c.method(known, "add", [c.get(folder, "id")?])?
+        }
+    }
+    let collapsed = Vec.new<u64>()
+    for id in folder_rows(c, c.get(snapshot, "collapsedFolderIds")?)? {
+        if folder_has(c, known, id)? { collapsed.push(id) }
+    }
+    let order = c.get(snapshot, "folderOrder")?
+    if !missing_value(c, order)? {
+        order = folder_object(c, "assign", [c.object()?, order])?
+        for scope in folder_keys(c, order)? {
+            let key = c.text(scope)?
+            let before = folder_members(c, c.get(c.get(snapshot, "foldersMap")?, key)?, "id")?
+            let after = folder_members(c, c.get(folders, key)?, "id")?
+            if !core.napi.js_same(c.env, folder_json(c, before)?, folder_json(c, after)?)? { folder_drop(c, order, scope)? }
+        }
+    }
+    let revision = stream_number(c, c.get(snapshot, "updatedAt")?, 0.0)? + 1.0
+    c.set(out, "foldersMap", folder_object(c, "fromEntries", [folder_object(c, "entries", [folders])?])?)?
+    c.set(out, "collapsedFolderIds", core.napi.js_list(c.env, collapsed)?)?
+    c.set(out, "deletedFolderIds", folder_object(c, "fromEntries", [folder_object(c, "entries", [deleted])?])?)?
+    c.set(out, "removedMemberIds", removed)?
+    c.set(out, "updatedAt", c.number(std.num.max(revision, core.napi.js_f64(c.env, c.arg(2))?))?)?
+    c.set(out, "folderOrder", order)?
+    out
+}
+
+pub fn core_folder_changes(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let snapshot = c.arg(0)
+    let folders = folder_object(c, "assign", [folder_dict(c)?, c.get(snapshot, "foldersMap")?])?
+    let deleted = folder_dict(c)?
+    folder_recent(c, deleted, c.get(snapshot, "deletedFolderIds")?, false)?
+    let stored = c.get(snapshot, "removedMemberIds")?
+    let removed = folder_dict(c)?
+    for scope in folder_keys(c, stored)? {
+        let key = c.text(scope)?
+        let recent = folder_dict(c)?
+        folder_recent(c, recent, c.get(stored, key)?, false)?
+        if !folder_keys(c, recent)?.is_empty() { c.set(removed, key, recent)? }
+    }
+    let before = folder_json(c, core.napi.js_list(c.env, [folders, deleted, removed])?)?
+    for change in folder_rows(c, c.arg(1))? { folders = folder_step(c, folders, change, deleted, removed)? }
+    let after = folder_json(c, core.napi.js_list(c.env, [folders, deleted, removed])?)?
+    let changed = !core.napi.js_same(c.env, before, after)?
+    let result = c.object()?
+    c.set(result, "changed", c.boolean(changed))?
+    c.set(result, "snapshot", if changed { folder_finish(c, folders, deleted, removed)? } else { snapshot })?
+    result
+}

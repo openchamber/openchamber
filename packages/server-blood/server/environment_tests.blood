@@ -1,0 +1,132 @@
+namespace server
+
+priv fn environment_names(list: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in list {
+        if name == "TOOL" || name.starts_with("KEPT_") || std.text.ascii_lower_str(name).starts_with("openchamber_ui_") { out.push(name.clone()) }
+    }
+    out.sort()
+    out
+}
+
+priv fn environment_agent_names(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, dir: str) -> Vec<str>
+    needs { occapabilities.Idna, std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let out: Vec<str> = []
+    for item in environment_agent(config, pages, dir) { out.push(item.name.clone()) }
+    environment_names(out)
+}
+
+// The terminal gets the scope its worker would give it.
+priv fn environment_shell_names(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, dir: str) -> Vec<str>
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let out: Vec<str> = []
+    for pair in environment_terminal(project_for_folder(config, dir), pages) { out.push(pair.0.clone()) }
+    environment_names(out)
+}
+
+// A private profile and a folder that holds the project `repo`.
+priv fn environment_bench(work: (Access, str) -> () fails E) needs { std.sys.Host, std.os.Libc, occapabilities.Idna }
+    fails { E, std.sys.IoError, std.os.Errno } {
+    std.sys.Fs.make_dir_all(temporary_prefix())?
+    let env = std.sys.EnvMap.empty().set("TMPDIR", temporary_prefix()) ?? std.sys.EnvMap.empty()
+    let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-environment")? }
+    defer home.close_quiet()
+    let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path()) ?? "environment"}"
+    std.sys.Fs.rename(home.path(), path)?
+    defer { let _ = try std.sys.Fs.rename(path, home.path()) }
+    let bench = std.r#test.TempDir.with_prefix("environment-bench")?
+    defer bench.close_quiet()
+    let top = std.sys.Fs.resolve(bench.path())?
+    let root = "$top/repo"
+    std.sys.Fs.make_dir_all("$root/.git/worktrees")?
+    let dir = std.os.DirFd.open_dir(path)?
+    defer dir.close_quiet()
+    std.os.fchmod(dir.raw_fd(), 0o700)?
+    let config = Access { port: 4321, token: "owner", root: root.clone(), upstream: 1, profile: profile(path, root),
+        policy: .Some(occapabilities.PolicyEnv.capture()),
+        shell_env: [occapabilities.Variable { name: "PATH", value: "/usr/bin:/bin" }] }
+    assert valid_profile(config)
+    work(config, top)?
+}
+
+priv fn environment_saved(config: Access, root: str) -> str needs { std.sys.Fs } {
+    ocknowledge.environment_key(ocknowledge.Sources { profile: config.profile.path.clone(), root: root.clone(), now_ms: 0 }) ?? ""
+}
+
+// Every source names the password in its own letter case. A name that only
+// begins the same way has to pass.
+test "no command gets the UI password, whichever source saved it" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
+        environment_bench { config, _ =>
+            let command = std.json.encode("env > seen; echo OpenChamber_UI_Password=x; echo OPENCHAMBER_UI_PASSWORD_FILE=x; echo TOOL=1")
+            assert limit_save(config, ENVIRONMENT_FILE, "{\"version\":1,\"user\":{\"variables\":{\"OPENCHAMBER_UI_PASSWORD\":\"x\",\"openchamber_ui_password_file\":\"x\",\"KEPT_USER\":\"1\"}},\"projects\":{\"${environment_saved(config, config.root)}\":{\"variables\":{\"openchamber_ui_password\":\"x\",\"OpenChamber_UI_Password_File\":\"x\",\"OPENCHAMBER_UI_PASSWORD_HINT\":\"1\",\"KEPT_PROJECT\":\"1\"},\"command\":$command}}}")
+            let pages = std.sync.Shared.new_mutex(pages_new())
+            defer pages.release_mutex()
+            assert environment_agent_names(config, pages, config.root) == ["KEPT_PROJECT", "OPENCHAMBER_UI_PASSWORD_HINT", "TOOL"]
+            let ran: Vec<str> = []
+            for line in std.sys.Fs.read_text("${config.root}/seen")?.lines() { ran.push(line.split("=")[0].clone()) }
+            assert environment_names(ran) == ["KEPT_USER"]
+            assert environment_shell_names(config, pages, config.root) == ["KEPT_PROJECT", "KEPT_USER", "OPENCHAMBER_UI_PASSWORD_HINT", "TOOL"]
+            let hook: Vec<str> = []
+            for line in std.text.from_utf8_lossy(environment_git(config, pages, config.root).view_of()).split("\0") { hook.push(line.split("=")[0].clone()) }
+            assert environment_names(hook) == ["KEPT_PROJECT", "KEPT_USER", "OPENCHAMBER_UI_PASSWORD_HINT", "TOOL"]
+        }?
+    }
+}
+
+priv fn environment_tree(top: str, name: str, admin: str, back: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$top/$name")?
+    std.sys.write_text("$top/$name/.git", "gitdir: $admin\n")?
+    if back.is_empty() { return }
+    std.sys.Fs.make_dir_all(admin)?
+    std.sys.write_text("$admin/gitdir", "$back\n")?
+}
+
+// All folders are confirmed, so only the link between them decides.
+test "a worktree gets the project's variables only while Git's own folder names it back" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna } {
+        environment_bench { config, top =>
+            let trees = "${config.root}/.git/worktrees"
+            environment_tree(top, "real", "$trees/real", "$top/real/.git")?
+            environment_tree(top, "forged", "$trees/real", "")?
+            environment_tree(top, "invented", "$trees/invented", "")?
+            environment_tree(top, "whole", "${config.root}/.git", "")?
+            std.sys.Fs.make_dir_all("$top/other")?
+            let folders: Vec<str> = ["real", "forged", "invented", "whole", "other"]
+            let grants = ProjectGrants { profile: folder_pin(config.profile.path) ?? FolderPin {} }
+            for name in folders { grants.projects.push(folder_pin("$top/$name") ?? FolderPin {}) }
+            assert limit_save(config, PROJECT_ACCESS, std.json.encode(grants))
+            assert project_paths(config).len() == folders.len()
+            let command = std.json.encode("pwd > ran; echo TOOL=1")
+            assert limit_save(config, ENVIRONMENT_FILE, "{\"version\":1,\"user\":{\"variables\":{\"KEPT_USER\":\"1\"}},\"projects\":{\"${environment_saved(config, config.root)}\":{\"variables\":{\"KEPT_PROJECT\":\"1\"},\"command\":$command},\"${environment_saved(config, "$top/other")}\":{\"variables\":{\"KEPT_OTHER\":\"1\"}}}}")
+            let pages = std.sync.Shared.new_mutex(pages_new())
+            defer pages.release_mutex()
+
+            assert environment_shell_names(config, pages, "$top/real") == ["KEPT_PROJECT", "KEPT_USER", "TOOL"]
+            assert environment_agent_names(config, pages, "$top/real") == ["KEPT_PROJECT", "TOOL"]
+            assert std.sys.Fs.read_text("$top/real/ran")? == "$top/real\n"
+            for name in ["forged", "invented", "whole"] {
+                assert environment_shell_names(config, pages, "$top/$name") == ["KEPT_USER"]
+                assert environment_agent_names(config, pages, "$top/$name").is_empty()
+                assert !(std.sys.Fs.exists("$top/$name/ran")?)
+            }
+            // Another confirmed project keeps its own.
+            assert environment_shell_names(config, pages, "$top/other") == ["KEPT_OTHER", "KEPT_USER"]
+            assert environment_agent_names(config, pages, "$top/other") == ["KEPT_OTHER"]
+
+            // The project moved away: its old path no longer vouches for anyone.
+            std.sys.Fs.rename("${config.root}/.git", "$top/moved")?
+            assert environment_shell_names(config, pages, "$top/real") == ["KEPT_USER"]
+            assert environment_agent_names(config, pages, "$top/real").is_empty()
+        }?
+    }
+}
+
+// A commit runs hooks that may need the tools the project command prepares.
+test "a commit waits for the project command, staging and renaming a branch do not" {
+    assert environment_git_action(239)
+    let others: Vec<u32> = [4, 25, 238, 241, 242]
+    for id in others { assert !environment_git_action(id) }
+}

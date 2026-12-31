@@ -1,0 +1,206 @@
+namespace server
+
+// Reads use the same pinned transport as writes. The first write must claim
+// the ledger entry durably, even when a review has several provider effects.
+priv service ChangePeer {
+    fn exchange(index: u64, method: str, path: str, body: std.json.Value, claimed: bool, write: bool) -> Option<std.json.Value>;
+}
+
+@derive(Copy)
+priv struct ChangeRun {
+    priv index: u64 = 0
+    priv claimed: bool = false
+    priv refused: u64 = 0
+    priv note_failed: bool = false
+    priv parent_id: u64 = 0
+}
+
+priv fn change_call(mut run: ChangeRun, method: str, path: str, body: std.json.Value, write: bool) -> Option<std.json.Value>
+    needs { ChangePeer } {
+    let reply = ChangePeer.exchange(run.index,method,path,body,run.claimed,write)
+    run.index += 1
+    if write { run.claimed = true }
+    reply
+}
+
+priv fn change_read(mut run: ChangeRun, path: str) -> Option<std.json.Value> needs { ChangePeer } {
+    change_call(mut run,"GET",path,.Null,false)
+}
+
+priv fn change_field(v: std.json.Value, name: str) -> std.json.Value { v.get(name) ?? .Null }
+
+// The grant already pins the project, actor and primary remote. Object
+// property order and whitespace around the idempotency key carry no meaning.
+priv fn change_digest_input(doc: std.json.Value) -> str {
+    let input = std.json.object()
+    let t = change_field(doc,"target")
+    for name in ["number","head","base","headSha"] { input.push(name,change_field(t,name)) }
+    for name in ["title","body","draft","method","expectedHeadSha","threadId","resolved","verdict",
+        "commentId","answer","state","reason","path","replyTo"] {
+        if name == "title" { input.push(name,.Str(scm_key(field_text(doc,name)))) }
+        else { input.push(name,change_field(doc,name)) }
+    }
+    input.push("nextBase",.Str(scm_key(field_text(doc,"base"))))
+    for name in ["add","remove"] {
+        let names = gl_names(change_field(doc,name),true) ?? []
+        input.push(name,.Str(std.json.encode(names)))
+    }
+    std.json.encode(input.finish())
+}
+
+priv fn change_name(name: str, node: bool) -> bool {
+    if name.is_empty() || name.len() > (if node { 200 } else { 100 }) { return false }
+    for c in name.chars() {
+        if !(c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 ||
+            c == 95 || c == 45 || node && c == 61) { return false }
+    }
+    true
+}
+
+priv fn change_sha(value: str) -> bool {
+    if value.len() != 40 { return false }
+    for c in value.chars() { if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { return false } }
+    true
+}
+
+priv fn change_valid(g: ScmGrant, route: str, doc: std.json.Value) -> bool {
+    let b = g.binding
+    let creation = route == "pr/create"
+    let discussion = route.starts_with("discussions/")
+    let github = discussion || route == "pr/update-branch"
+    if b.provider != (if github { "github" } else { "gitlab" }) || !g.ready || !g.writable ||
+        g.credentialRevision == 0 || (!github && g.projectId == 0) || g.projectId > 9007199254740991 ||
+        b.accountId.is_empty() || b.bindingRevision == 0 || b.primaryRemote.is_empty() ||
+        !scm_project_part(b.repo) || (github && !scm_project_part(b.owner)) { return false }
+    for part in b.owner.split("/") { if !scm_project_part(part) { return false } }
+    let actor = g.providerUserId.split("#")
+    if actor.len() != 2 || actor[0] != b.instance || gl_number(actor[1]).is_none() { return false }
+    let key = scm_key(field_text(doc,"idempotencyKey"))
+    if key.is_empty() || gl_units(key) > 256 || field_text(doc,"provider") != b.provider ||
+        field_text(doc,"instance") != b.instance || field_text(doc,"directory") != b.directory ||
+        field_text(doc,"repositoryId") != b.repositoryId || field_text(doc,"accountId") != b.accountId ||
+        gl_id(doc,"bindingRevision") != b.bindingRevision || field_text(doc,"primaryRemote") != b.primaryRemote { return false }
+    let t = change_field(doc,"target")
+    let project = change_field(t,"project")
+    if creation {
+        if !scm_project_part(field_text(project,"name")) { return false }
+        for part in field_text(project,"owner").split("/") { if !scm_project_part(part) { return false } }
+    } else if field_text(project,"owner") != b.owner || field_text(project,"name") != b.repo { return false }
+    if project.len() != 2 ||
+        t.len() != (if creation { 3 } else if discussion { 2 } else { 5 }) ||
+        (!creation && gl_id(t,"number") == 0) { return false }
+    if !discussion {
+        if scm_key(field_text(t,"head")).is_empty() || scm_key(field_text(t,"base")).is_empty() ||
+            (!creation && !change_sha(field_text(t,"headSha"))) { return false }
+    }
+    let count = doc.len()
+    let body = field_text(doc,"body")
+    let has_body = doc.get_view("body").is_some()
+    if has_body && change_field(doc,"body").as_str().is_none() { return false }
+    let text = !scm_key(body).is_empty() && gl_units(body) <= (if github { 65536 } else { 1000000 })
+    let comment = field_text(doc,"commentId")
+    let thread = field_text(doc,"threadId")
+    let state = field_text(doc,"state")
+    match route {
+        "pr/create" | "pr/update" | "discussions/update" => {
+            if scm_key(field_text(doc,"title")).is_empty() { return false }
+            let size: u64 = if has_body { 11 } else { 10 }
+            if creation {
+                for name in ["remote","headRemote"] {
+                    if doc.get_view(name).is_some() {
+                        if field_text(doc,name) != b.primaryRemote { return false }
+                        size += 1
+                    }
+                }
+                if doc.get_view("draft").is_some() {
+                    if change_field(doc,"draft").as_bool().is_none() { return false }
+                    size += 1
+                }
+            }
+            count == size
+        },
+        "pr/draft" | "pr/ready" | "pr/review/discard" => count == 9,
+        "pr/review/dismiss" => count == 9 || count == 10 && change_field(doc,"dismissed") == .Bool(true),
+        "pr/merge" => {
+            let method = field_text(doc,"method")
+            (count == 10 || count == 11 && change_field(doc,"cancel") == .Bool(false)) && (method == "merge" || method == "squash")
+        },
+        "pr/base" => {
+            let base = scm_key(field_text(doc,"base"))
+            count == 10 && !base.is_empty() && gl_units(base) <= 256
+        },
+        "pr/rebase" | "pr/update-branch" => count == 10 && field_text(doc,"expectedHeadSha") == field_text(t,"headSha"),
+        "pr/thread/start" => count == 10 && text,
+        "pr/thread/reply" => count == 11 && text && change_name(thread,false),
+        "pr/thread/resolve" => count == 11 && change_name(thread,false) && change_field(doc,"resolved").as_bool().is_some(),
+        "pr/review" => {
+            let verdict = field_text(doc,"verdict")
+            (verdict == "approve" || verdict == "comment" || verdict == "request-changes") &&
+                (if has_body { count == 11 && text } else { count == 10 })
+        },
+        "pr/review/comment" => count == 11 && text && !scm_key(field_text(doc,"path")).is_empty(),
+        "pr/review/comment/update" => count == 11 && text && gl_number(comment).is_some(),
+        "pr/review/comment/delete" => count == 10 && gl_number(comment).is_some(),
+        "discussions/comment" => text && (count == 10 || count == 11 && change_name(field_text(doc,"replyTo"),true)),
+        "discussions/comment/update" => count == 11 && text && change_name(comment,true),
+        "discussions/comment/delete" => count == 10 && change_name(comment,true),
+        "discussions/answer" => count == 11 && change_name(comment,true) && change_field(doc,"answer").as_bool().is_some(),
+        "discussions/state" => {
+            let reason = field_text(doc,"reason")
+            state == "open" && count == 10 || state == "closed" && count == 11 &&
+                (reason == "resolved" || reason == "outdated" || reason == "duplicate")
+        },
+        "discussions/labels" => {
+            let add = gl_names(change_field(doc,"add"),true) ?? return false
+            let remove = gl_names(change_field(doc,"remove"),true) ?? return false
+            for name in add { if remove.contains(name) { return false } }
+            count == 12 && gl_names(change_field(doc,"labels"),true).is_some() && add.len() <= 16
+        },
+        _ => false,
+    }
+}
+
+// Only confirmed outcomes with a result recoverable from the canonical
+// input become terminal. Ambiguous writes are never issued a second time.
+priv fn change_receipt(g: ScmGrant, route: str, doc: std.json.Value, replayed: bool, note_failed: bool = false) -> std.json.Value {
+    let b = g.binding
+    let actor = std.json.object()
+    actor.push("provider",.Str(b.provider.clone()))
+    actor.push("instance",.Str(b.instance.clone()))
+    actor.push("providerAccountId",.Str(g.providerUserId.clone()))
+    let project = std.json.object()
+    let id = if b.provider == "github" { "${b.owner}/${b.repo}" } else { "${g.projectId}" }
+    project.push("id",.Str(id))
+    project.push("owner",.Str(b.owner.clone()))
+    project.push("name",.Str(b.repo.clone()))
+    let target = std.json.object()
+    target.push("repositoryId",.Str(b.repositoryId.clone()))
+    target.push("bindingRevision",std.json.Value.from_u64(b.bindingRevision))
+    target.push("primaryRemote",.Str(b.primaryRemote.clone()))
+    target.push("project",project.finish())
+    let t = change_field(doc,"target")
+    if route != "pr/create" { target.push("number",change_field(t,"number")) }
+    for name in ["head","base","headSha"] { gl_copy(mut target,t,name,name) }
+    let result = std.json.object()
+    match route {
+        "pr/merge" => result.push("merged",.Bool(true)),
+        "pr/draft" => result.push("draft",.Bool(true)),
+        "pr/ready" => result.push("ready",.Bool(true)),
+        "pr/review" => result.push("commented",.Bool(!note_failed && doc.get_view("body").is_some())),
+        "discussions/state" => result.push("state",change_field(doc,"state")),
+        _ => {},
+    }
+    let receipt = std.json.object()
+    receipt.push("status",.Str("succeeded"))
+    receipt.push("actor",actor.finish())
+    receipt.push("target",target.finish())
+    receipt.push("replayed",.Bool(replayed))
+    receipt.push("result",result.finish())
+    receipt.finish()
+}
+
+priv fn change_run(mut run: ChangeRun, g: ScmGrant, route: str, doc: std.json.Value) -> bool needs { ChangePeer } {
+    if !change_valid(g,route,doc) { return false }
+    if g.binding.provider == "github" { return change_github(mut run,g,route,doc) ?? false }
+    change_gitlab(mut run,g,route,doc) ?? false
+}

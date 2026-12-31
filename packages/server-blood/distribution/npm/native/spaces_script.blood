@@ -1,0 +1,129 @@
+namespace core
+
+priv fn script_invalid(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.call(c.arg(1), c.undefined(), [c.string("meta must be a plain object literal with static values and fixed keys")?])?
+}
+
+priv fn script_literal(c: Call, node: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let tag = c.text(c.get(node, "type")?)?
+    if tag == "Literal" {
+        let value = c.get(node, "value")?
+        let kind = core.napi.js_type(c.env, value)?
+        if kind == .Null || kind == .Bool || kind == .Text { return value }
+        if schedule_finite(c, value)? {
+            if core.napi.js_f64(c.env, value)? == 0.0 { return c.number(0.0)? }
+            return value
+        }
+    } else if tag == "Identifier" {
+        if core.napi.js_is(c.env, c.get(node, "name")?, "undefined")? { return c.undefined() }
+    } else if tag == "UnaryExpression" {
+        let op = c.text(c.get(node, "operator")?)?
+        let arg = c.get(node, "argument")?
+        if (op == "-" || op == "+") && core.napi.js_is(c.env, c.get(arg, "type")?, "Literal")? {
+            let value = c.get(arg, "value")?
+            if schedule_finite(c, value)? {
+                let n = core.napi.js_f64(c.env, value)?
+                return c.number(if n == 0.0 { 0.0 } else if op == "-" { -n } else { n })?
+            }
+        }
+    } else if tag == "TemplateLiteral" {
+        if core.napi.js_len(c.env, c.get(node, "expressions")?)? == 0 {
+            let part = core.napi.js_at(c.env, c.get(node, "quasis")?, 0)?
+            let cooked = c.get(c.get(part, "value")?, "cooked")?
+            if core.napi.js_type(c.env, cooked)? == .Text { return cooked }
+        }
+    } else if tag == "ArrayExpression" {
+        let items = c.get(node, "elements")?
+        let result: Vec<u64> = []
+        for i in 0..core.napi.js_len(c.env, items)?.to_u64() {
+            let child = core.napi.js_at(c.env, items, i.to_u32())?
+            let value = if core.napi.js_truthy(c.env, child)? { script_literal(c, child)? } else { c.null() }
+            result.push(if core.napi.js_type(c.env, value)? == .Undefined { c.null() } else { value })
+        }
+        return core.napi.js_list(c.env, result)?
+    } else if tag == "ObjectExpression" {
+        let entries = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+        let props = c.get(node, "properties")?
+        for i in 0..core.napi.js_len(c.env, props)?.to_u64() {
+            let prop = core.napi.js_at(c.env, props, i.to_u32())?
+            if !core.napi.js_is(c.env, c.get(prop, "type")?, "Property")? ||
+                !core.napi.js_is(c.env, c.get(prop, "kind")?, "init")? { return script_invalid(c)? }
+            for flag in ["method", "shorthand", "computed"] {
+                if core.napi.js_truthy(c.env, c.get(prop, flag)?)? { return script_invalid(c)? }
+            }
+            let key = c.get(prop, "key")?
+            let field = if core.napi.js_is(c.env, c.get(key, "type")?, "Identifier")? { c.get(key, "name")? } else { script_literal(c, key)? }
+            if core.napi.js_type(c.env, field)? != .Text && !schedule_finite(c, field)? { return script_invalid(c)? }
+            let name = c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [field])?
+            let value = script_literal(c, c.get(prop, "value")?)?
+            if core.napi.js_is(c.env, name, "__proto__")? { continue }
+            if core.napi.js_type(c.env, value)? == .Undefined {
+                let _ = c.method(entries, "delete", [name])?
+            } else {
+                let _ = c.method(entries, "set", [name, value])?
+            }
+        }
+        return c.method(core.napi.js_global(c.env, "Object")?, "fromEntries", [entries])?
+    }
+    script_invalid(c)?
+}
+
+pub fn script_meta(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = script_literal(c, c.arg(0))?
+    let name = schedule_text(c, raw, "name", 0)?
+    if !core.napi.js_truthy(c.env, name)? || !core.napi.js_is_true(c.env, c.method(wf_pattern(c, "^[a-z0-9][a-z0-9-]{0,63}$")?, "test", [name])?)? {
+        return c.call(c.arg(1), c.undefined(), [c.string("meta.name is required: lowercase letters, digits and dashes, at most 64 characters, such as audit-routes")?])?
+    }
+    let description = schedule_text(c, raw, "description", 0)?
+    if !core.napi.js_truthy(c.env, description)? {
+        return c.call(c.arg(1), c.undefined(), [c.string("meta.description is required: one sentence on what the workflow does")?])?
+    }
+    let length = spaces_num(c, description, "length")?.to_u64()
+    if length > 500 {
+        return c.call(c.arg(1), c.undefined(), [c.string("meta.description is $length characters; the limit is 500")?])?
+    }
+    let phases = c.get(raw, "phases")?
+    let titles: Vec<u64> = []
+    if core.napi.js_type(c.env, phases)? != .Undefined {
+        let error = c.string("meta.phases, when given, is a list of at most 20 titles of at most 80 characters")?
+        if !core.napi.js_is_array(c.env, phases)? || core.napi.js_len(c.env, phases)? > 20 {
+            return c.call(c.arg(1), c.undefined(), [error])?
+        }
+        for i in 0..core.napi.js_len(c.env, phases)?.to_u64() {
+            let item = core.napi.js_at(c.env, phases, i.to_u32())?
+            if core.napi.js_type(c.env, item)? != .Text { return c.call(c.arg(1), c.undefined(), [error])? }
+            let title = c.method(item, "trim", [])?
+            if !core.napi.js_truthy(c.env, title)? || spaces_num(c, title, "length")? > 80.0 {
+                return c.call(c.arg(1), c.undefined(), [error])?
+            }
+            titles.push(title)
+        }
+    }
+    c.set(raw, "name", name)?
+    c.set(raw, "description", description)?
+    c.set(raw, "phases", core.napi.js_list(c.env, titles)?)?
+    raw
+}
+
+pub fn script_phases(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let titles = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    let pattern = wf_pattern(c, "\\bphase\\(\\s*([\"'`])((?:(?!\\1).)+)\\1\\s*\\)", "g")?
+    loop {
+        let hit = c.method(pattern, "exec", [c.arg(0)])?
+        if !core.napi.js_truthy(c.env, hit)? { break }
+        let _ = c.method(titles, "add", [core.napi.js_at(c.env, hit, 2)?])?
+    }
+    c.method(core.napi.js_global(c.env, "Array")?, "from", [titles])?
+}
+
+pub fn script_start(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let source = c.arg(0)
+    let blank = wf_pattern(c, r"(?:\s+|//[^\r\n\u2028\u2029]*|/\*[\s\S]*?\*/)*", "y")?
+    c.set(blank, "lastIndex", c.arg(1))?
+    let _ = c.method(blank, "exec", [source])?
+    let offset = c.get(blank, "lastIndex")?
+    if core.napi.js_is_true(c.env, c.method(source, "startsWith", [c.string("/*")?, offset])?)? {
+        return c.call(c.arg(2), c.undefined(), [c.string("The script has an unclosed comment")?])?
+    }
+    offset
+}

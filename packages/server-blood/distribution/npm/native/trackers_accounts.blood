@@ -1,0 +1,427 @@
+namespace core
+
+priv fn tk_at(c: Call, obj: u64, key: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if ctl_nil(c, obj)? { return c.undefined() }
+    c.method(c.cg("Reflect")?, "get", [obj, key])?
+}
+
+priv fn tk_put(c: Call, obj: u64, key: u64, value: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(c.cg("Reflect")?, "set", [obj, key, value])?
+}
+
+priv fn tk_drop(c: Call, obj: u64, key: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(c.cg("Reflect")?, "deleteProperty", [obj, key])?
+}
+
+priv fn tk_same(c: Call, a: u64, b: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_same(c.env, a, b)?
+}
+
+priv fn tk_or(c: Call, value: u64, fallback: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if ctl_nil(c, value)? { fallback } else { value }
+}
+
+priv fn tk_first(c: Call, rows: Vec<u64>) -> u64 needs { core.napi.Napi } { rows.get_cloned(0) ?? c.null() }
+
+// Stored ids are arbitrary text. Joining on the Node heap keeps a lone surrogate intact.
+priv fn tk_key(c: Call, site: u64, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.string("")?, "concat", [site, c.string("\0")?, id])?
+}
+
+pub fn tk_account_key(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { tk_key(c, c.arg(0), c.arg(1))? }
+
+priv fn tk_accounts(c: Call, tracker: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.citems(c.copt(tracker, "accounts")?)?
+}
+
+priv fn tk_account(c: Call, tracker: u64, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for row in tk_accounts(c, tracker)? { if tk_same(c, c.get(row, "key")?, id)? { return row } }
+    c.null()
+}
+
+priv fn tk_active(c: Call, tracker: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let found = tk_account(c, tracker, c.copt(tracker, "activeAccountId")?)?
+    if c.ct(found)? { return found }
+    tk_first(c, tk_accounts(c, tracker)?)
+}
+
+priv fn tk_usable(c: Call, tracker: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for row in tk_accounts(c, tracker)? { if c.cis(c.get(row, "status")?, "valid")? { return row } }
+    c.null()
+}
+
+priv fn tk_current(c: Call, tracker: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let active = tk_account(c, tracker, c.copt(tracker, "activeAccountId")?)?
+    if c.ct(active)? && c.cis(c.get(active, "status")?, "valid")? { return active }
+    tk_usable(c, tracker)?
+}
+
+priv fn tk_sites(c: Call, tracker: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let sites = Vec.new<u64>()
+    for row in tk_accounts(c, tracker)? {
+        let site = c.get(row, "instance")?
+        if !tk_among(c, sites, site)? { sites.push(site) }
+    }
+    sites
+}
+
+priv fn tk_among(c: Call, rows: Vec<u64>, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for row in rows { if tk_same(c, row, value)? { return true } }
+    false
+}
+
+pub fn tk_view(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let tracker = c.arg(0)
+    let health = c.arg(1)
+    let client = c.copt(tracker, "client")?
+    let rows = Vec.new<u64>()
+    for account in tk_accounts(c, tracker)? {
+        let row = c.co(["id", "login", "instance", "connectedAt", "status", "method"], [
+            c.get(account, "key")?, c.get(account, "login")?, c.get(account, "instance")?, c.get(account, "connectedAt")?,
+            c.get(account, "status")?, c.get(c.get(account, "credential")?, "kind")?,
+        ])?
+        for field in ["name", "avatarUrl", "invalidReason"] {
+            let value = c.get(account, field)?
+            if c.ct(value)? { c.set(row, field, value)? }
+        }
+        let warning = tk_at(c, health, c.get(account, "key")?)?
+        if c.ct(warning)? { c.set(row, "health", warning)? }
+        rows.push(row)
+    }
+    let known: Vec<u64> = if c.ct(client)? { [c.get(client, "instance")?] } else { Vec.new<u64>() }
+    c.co(["instance", "accounts", "activeAccountId", "hasClient", "clients"], [
+        tk_instance_of(c, tracker)?, core.napi.js_list(c.env, rows)?, tk_or(c, c.copt(tracker, "activeAccountId")?, c.null())?,
+        c.boolean(c.ct(client)?), core.napi.js_list(c.env, known)?,
+    ])?
+}
+
+priv fn tk_instance_of(c: Call, tracker: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let active = tk_active(c, tracker)?
+    if c.ct(active)? { return c.get(active, "instance")? }
+    tk_or(c, c.copt(c.copt(tracker, "client")?, "instance")?, tk_or(c, c.copt(tracker, "pinnedInstance")?, c.null())?)?
+}
+
+pub fn tk_with_health(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let tracker = c.arg(0)
+    let health = c.arg(1)
+    if !c.ct(tracker)? { return c.null() }
+    if ctl_nil(c, health)? || c.cfg_keys(health)?.len() == 0 { return tracker }
+    let rows = Vec.new<u64>()
+    for account in tk_accounts(c, tracker)? {
+        let warning = tk_at(c, health, c.get(account, "key")?)?
+        if !c.ct(warning)? {
+            rows.push(account)
+            continue
+        }
+        let row = c.ccopy(account)?
+        c.set(row, "health", warning)?
+        rows.push(row)
+    }
+    let out = c.ccopy(tracker)?
+    c.set(out, "accounts", core.napi.js_list(c.env, rows)?)?
+    out
+}
+
+// The first store format kept one server per tracker and account ids without it.
+pub fn tk_upgrade(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let old = c.get(c.arg(0), "trackers")?
+    let trackers = c.object()?
+    for id in c.cfg_keys(old)? {
+        let tracker = tk_at(c, old, id)?
+        let site = c.get(tracker, "instance")?
+        let named = c.ct(site)?
+        let rows = Vec.new<u64>()
+        for account in tk_accounts(c, tracker)? {
+            if !named { return c.null() }
+            let name = c.get(account, "id")?
+            let row = c.co(["key", "providerId", "login", "instance"], [tk_key(c, site, name)?, name, c.get(account, "login")?, site])?
+            for field in ["revision", "connectedAt", "status", "credential"] { c.set(row, field, c.get(account, field)?)? }
+            for field in ["name", "avatarUrl", "invalidReason"] {
+                let value = c.get(account, field)?
+                if c.ct(value)? { c.set(row, field, value)? }
+            }
+            rows.push(row)
+        }
+        let active = c.get(tracker, "activeAccountId")?
+        let next = c.co(["accounts", "activeAccountId"], [core.napi.js_list(c.env, rows)?,
+            if c.ct(active)? { tk_key(c, if named { site } else { c.string("")? }, active)? } else { c.null() }])?
+        if named {
+            if rows.len() == 0 { c.set(next, "pinnedInstance", site)? }
+            let client = c.get(tracker, "client")?
+            if c.ct(client)? { c.set(next, "client", c.cfg_merge(c.ccopy(client)?, c.cfg_one("instance", site)?)?)? }
+        }
+        for field in ["mapping", "preferences", "sessions"] {
+            let value = c.get(tracker, field)?
+            if c.ct(value)? { c.set(next, field, value)? }
+        }
+        tk_put(c, trackers, id, next)?
+    }
+    c.co(["version", "trackers"], [c.number(2.0)?, trackers])?
+}
+
+priv fn tk_kept(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.co(["wrote", "value"], [c.boolean(false), value])?
+}
+
+priv fn tk_wrote(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.co(["wrote", "value"], [c.boolean(true), value])?
+}
+
+// The account's health report goes away together with the change that made it stale.
+priv fn tk_settled(c: Call, value: u64, key: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.co(["wrote", "value", "settled"], [c.boolean(true), value, key])?
+}
+
+priv fn tk_tool(c: Call, name: str, args: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.call(c.get(c.arg(4), name)?, c.undefined(), args)?
+}
+
+priv fn tk_conflict(c: Call, code: str, message: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_throw(c.env, tk_tool(c, "refuse", [c.number(409.0)?, c.string(code)?, c.string(message)?])?)?
+}
+
+// Paths mapped for a server do not carry over when the tracker moves to another one.
+priv fn tk_move(c: Call, tracker: u64, site: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let previous = tk_accountless(c, tracker)?
+    if !ctl_nil(c, previous)? && !tk_same(c, previous, site)? { c.cdelete(tracker, "mapping")? }
+}
+
+priv fn tk_accountless(c: Call, tracker: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if tk_accounts(c, tracker)?.len() > 0 { return c.null() }
+    tk_or(c, c.get(tracker, "pinnedInstance")?, tk_or(c, c.copt(c.get(tracker, "client")?, "instance")?, c.null())?)?
+}
+
+priv fn tk_replace(c: Call, tracker: u64, key: u64, added: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = Vec.new<u64>()
+    for row in tk_accounts(c, tracker)? { if !tk_same(c, c.get(row, "key")?, key)? { rows.push(row) } }
+    if c.ct(added)? { rows.push(added) }
+    c.set(tracker, "accounts", core.napi.js_list(c.env, rows)?)?
+}
+
+priv fn tk_connect(c: Call, tracker: u64, input: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let site = c.get(input, "instance")?
+    let account = c.get(input, "account")?
+    let key = tk_key(c, site, c.get(account, "providerId")?)?
+    let known = c.ct(tk_account(c, tracker, key)?)?
+    let replaces = c.get(input, "replaces")?
+    if c.cgiven(replaces)? {
+        if !tk_same(c, key, replaces)? { tk_conflict(c, "ACCOUNT_MISMATCH", "The sign-in belongs to a different account than the one being reconnected.")? }
+        if !known { tk_conflict(c, "ACCOUNT_NOT_FOUND", "The account being reconnected is no longer connected.")? }
+    }
+    let max = core.napi.js_f64(c.env, c.get(c.arg(4), "accountsMax")?)?.to_u64()
+    if !known && tk_accounts(c, tracker)?.len() >= max { tk_conflict(c, "ACCOUNTS_FULL", "At most $max accounts per tracker.")? }
+    let row = c.co(["key", "providerId", "login", "instance", "revision", "connectedAt", "status", "credential"], [
+        key, c.get(account, "providerId")?, tk_or(c, c.get(account, "login")?, c.null())?, site, tk_tool(c, "id", [])?,
+        tk_tool(c, "now", [])?, c.string("valid")?, c.get(input, "credential")?,
+    ])?
+    for field in ["name", "avatarUrl"] {
+        let value = c.get(account, field)?
+        if c.ct(value)? { c.set(row, field, value)? }
+    }
+    tk_move(c, tracker, site)?
+    c.cdelete(tracker, "pinnedInstance")?
+    tk_replace(c, tracker, key, row)?
+    if !c.cgiven(replaces)? || ctl_nil(c, c.get(tracker, "activeAccountId")?)? { c.set(tracker, "activeAccountId", key)? }
+    tk_settled(c, tracker, key)?
+}
+
+priv fn tk_target_same(c: Call, a: u64, b: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !c.ct(a)? || !c.ct(b)? { return false }
+    for field in ["authorizeUrl", "tokenUrl"] { if !tk_same(c, c.get(a, field)?, c.get(b, field)?)? { return false } }
+    true
+}
+
+pub fn tk_same_target(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(tk_target_same(c, c.arg(0), c.arg(1))?)
+}
+
+priv fn tk_client(c: Call, tracker: u64, input: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let site = c.get(input, "instance")?
+    let wanted = c.text(site)?
+    let previous = c.get(tracker, "client")?
+    let held = c.ct(previous)? && tk_same(c, c.get(previous, "instance")?, site)?
+    if c.ct(previous)? && !held {
+        for row in tk_accounts(c, tracker)? {
+            if !c.cis(c.get(c.get(row, "credential")?, "kind")?, "oauth")? { continue }
+            tk_conflict(c, "INSTANCE_MISMATCH", "The browser sign-in is set up for ${c.text(c.get(previous, "instance")?)?}; disconnect it before saving a client for $wanted.")?
+        }
+    }
+    let sites = tk_sites(c, tracker)?
+    if sites.len() > 0 && !tk_among(c, sites, site)? {
+        let names = c.text(c.method(core.napi.js_list(c.env, sites)?, "join", [c.string(" or ")?])?)?
+        tk_conflict(c, "INSTANCE_MISMATCH", "The connected accounts live on $names; save the browser sign-in on one of those servers.")?
+    }
+    tk_move(c, tracker, site)?
+    if c.cgiven(c.get(tracker, "pinnedInstance")?)? { c.set(tracker, "pinnedInstance", site)? }
+    let target = c.get(input, "target")?
+    let id = c.get(input, "clientId")?
+    let client = c.co(["instance", "id", "target"], [site, id, c.ccopy(target)?])?
+    let secret = c.get(input, "clientSecret")?
+    if !c.ct(secret)? && held && tk_same(c, c.get(previous, "id")?, id)? && tk_target_same(c, c.get(previous, "target")?, target)? {
+        secret = c.get(previous, "secret")?
+    }
+    if c.ct(secret)? { c.set(client, "secret", secret)? }
+    c.set(tracker, "client", client)?
+    tk_wrote(c, tracker)?
+}
+
+priv fn tk_remove(c: Call, tracker: u64, input: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.get(input, "accountId")?
+    let removed = tk_account(c, tracker, id)?
+    if !c.ct(removed)? { return tk_kept(c, c.boolean(false))? }
+    tk_replace(c, tracker, id, c.null())?
+    if tk_same(c, c.get(tracker, "activeAccountId")?, id)? {
+        c.set(tracker, "activeAccountId", tk_or(c, c.copt(tk_usable(c, tracker)?, "key")?, c.null())?)?
+    }
+    if tk_accounts(c, tracker)?.len() == 0 {
+        if c.ct(c.get(input, "keepServer")?)? { c.set(tracker, "pinnedInstance", c.get(removed, "instance")?)? }
+        else {
+            c.set(tracker, "activeAccountId", c.null())?
+            for field in ["pinnedInstance", "client", "mapping"] { c.cdelete(tracker, field)? }
+        }
+    }
+    tk_settled(c, c.boolean(true), id)?
+}
+
+priv fn tk_pin(c: Call, stored: u64, site: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if tk_accounts(c, stored)?.len() > 0 {
+        let served = if tk_among(c, tk_sites(c, stored)?, site)? { site } else { tk_instance_of(c, stored)? }
+        return tk_kept(c, c.co(["instance", "changed"], [served, c.boolean(false)])?)?
+    }
+    if tk_same(c, c.copt(stored, "pinnedInstance")?, site)? {
+        return tk_kept(c, c.co(["instance", "changed"], [site, c.boolean(false)])?)?
+    }
+    let tracker = tk_tracker(c)?
+    let previous = tk_accountless(c, tracker)?
+    if !ctl_nil(c, previous)? && !tk_same(c, previous, site)? { c.cdelete(tracker, "client")? }
+    tk_move(c, tracker, site)?
+    c.set(tracker, "pinnedInstance", site)?
+    tk_wrote(c, c.co(["instance", "changed"], [site, c.boolean(true)])?)?
+}
+
+priv fn tk_record(c: Call, tracker: u64, input: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.get(input, "sessionId")?
+    let record = c.get(input, "record")?
+    let known = c.get(tracker, "sessions")?
+    let previous = tk_at(c, known, id)?
+    let site = c.get(record, "instance")?
+    if c.ct(previous)? && !tk_same(c, tk_or(c, c.get(previous, "instance")?, c.null())?, tk_or(c, site, c.null())?)? {
+        return tk_kept(c, c.boolean(false))?
+    }
+    let sessions = c.ccopy(known)?
+    tk_drop(c, sessions, id)?
+    let row = c.co(["identifier", "sessionOrigin"], [c.get(record, "identifier")?, c.get(record, "sessionOrigin")?])?
+    for field in ["started", "completed", "failure"] {
+        c.set(row, field, c.boolean(core.napi.js_is_true(c.env, c.copt(previous, field)?)? || c.cflag(record, field)?))?
+    }
+    if c.ct(site)? { c.set(row, "instance", site)? }
+    tk_put(c, sessions, id, row)?
+    let max = core.napi.js_f64(c.env, c.get(c.arg(4), "sessionsMax")?)?.to_u64()
+    let keys = c.cfg_keys(sessions)?
+    if keys.len() > max { for key in keys.slice(0, keys.len() - max) { tk_drop(c, sessions, key)? } }
+    c.set(tracker, "sessions", sessions)?
+    tk_wrote(c, record)?
+}
+
+priv fn tk_tracker(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let trackers = c.get(c.arg(0), "trackers")?
+    let found = tk_at(c, trackers, c.arg(2))?
+    if !ctl_nil(c, found)? { return found }
+    let created = c.co(["accounts", "activeAccountId"], [core.napi.js_list(c.env, [])?, c.null()])?
+    tk_put(c, trackers, c.arg(2), created)?
+    created
+}
+
+pub fn tk_edit(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let action = c.text(c.arg(1))?
+    let input = c.arg(3)
+    let tracker = tk_at(c, c.get(c.arg(0), "trackers")?, c.arg(2))?
+    match action {
+        "connect" => { return tk_connect(c, tk_tracker(c)?, input)? }
+        "client" => { return tk_client(c, tk_tracker(c)?, input)? }
+        "pin" => { return tk_pin(c, tracker, c.get(input, "instance")?)? }
+        "remove" => { return tk_remove(c, tracker, input)? }
+        "mapping" => {
+            if !c.ct(tracker)? { return tk_kept(c, c.null())? }
+            let mapping = c.co(["defaultProjectPath", "containerProjectPaths"], [
+                tk_or(c, c.get(input, "defaultProjectPath")?, c.null())?, c.ccopy(c.get(input, "containerProjectPaths")?)?])?
+            c.set(tracker, "mapping", mapping)?
+            return tk_wrote(c, mapping)?
+        }
+        "preferences" => {
+            let stored = c.cfg_one("sessionComments", c.boolean(c.ct(tracker)? && c.cflag(input, "sessionComments")?))?
+            if !c.ct(tracker)? { return tk_kept(c, stored)? }
+            c.set(tracker, "preferences", stored)?
+            return tk_wrote(c, stored)?
+        }
+        "session" => {
+            if !c.ct(tracker)? { return tk_kept(c, c.boolean(false))? }
+            return tk_record(c, tracker, input)?
+        }
+        _ => {}
+    }
+    let id = c.get(input, "accountId")?
+    let account = tk_account(c, tracker, id)?
+    let revision = c.get(input, "revision")?
+    let current = c.ct(account)? && (!c.cgiven(revision)? || tk_same(c, c.get(account, "revision")?, revision)?)
+    match action {
+        "activate" => {
+            if !current || !c.cis(c.get(account, "status")?, "valid")? { return tk_kept(c, c.boolean(false))? }
+            c.set(tracker, "activeAccountId", id)?
+            c.set(account, "revision", tk_tool(c, "id", [])?)?
+            tk_settled(c, c.boolean(true), id)?
+        }
+        "invalidate" => {
+            if !current { return tk_kept(c, c.boolean(false))? }
+            c.set(account, "status", c.string("invalid")?)?
+            c.set(account, "invalidReason", c.get(input, "reason")?)?
+            if tk_same(c, c.get(tracker, "activeAccountId")?, id)? {
+                c.set(tracker, "activeAccountId", tk_or(c, c.copt(tk_usable(c, tracker)?, "key")?, id)?)?
+            }
+            tk_wrote(c, c.boolean(true))?
+        }
+        _ => {
+            if !current { return tk_kept(c, c.null())? }
+            let next = tk_tool(c, "id", [])?
+            c.set(account, "credential", c.get(input, "credential")?)?
+            c.set(account, "revision", next)?
+            c.set(account, "status", c.string("valid")?)?
+            c.cdelete(account, "invalidReason")?
+            tk_wrote(c, next)?
+        }
+    }
+}
+
+priv fn tk_unwarn(c: Call, health: u64, provider: u64, key: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let trackers = c.get(health, "trackers")?
+    let accounts = tk_at(c, trackers, provider)?
+    if !c.ct(tk_at(c, accounts, key)?)? { return false }
+    tk_drop(c, accounts, key)?
+    if c.cfg_keys(accounts)?.len() == 0 { tk_drop(c, trackers, provider)? }
+    true
+}
+
+pub fn tk_settle(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(tk_unwarn(c, c.arg(0), c.arg(1), c.arg(2))?)
+}
+
+pub fn tk_health(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let health = c.arg(0)
+    let provider = c.arg(1)
+    let key = c.arg(2)
+    let report = c.arg(3)
+    let trackers = c.get(health, "trackers")?
+    let previous = tk_or(c, tk_at(c, tk_at(c, trackers, provider)?, key)?, c.null())?
+    let entry = c.null()
+    let changed = false
+    if c.cis(c.get(report, "state")?, "ok")? { changed = tk_unwarn(c, health, provider, key)? }
+    else if c.ct(previous)? && tk_same(c, c.get(previous, "reason")?, c.get(report, "reason")?)? { entry = previous }
+    else {
+        entry = c.co(["state", "reason", "checkedAt"], [c.string("needs-attention")?, c.get(report, "reason")?, c.call(c.arg(4), c.undefined(), [])?])?
+        let accounts = c.ccopy(tk_at(c, trackers, provider)?)?
+        tk_put(c, accounts, key, entry)?
+        tk_put(c, trackers, provider, accounts)?
+        changed = true
+    }
+    c.co(["accepted", "changed", "health"], [c.boolean(true), c.boolean(changed), entry])?
+}

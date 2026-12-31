@@ -1,0 +1,30 @@
+namespace server
+
+test "a held skill keeps the newer remote edit across scans and a failed listing" {
+    provide { SyncIO } {
+        let doc = std.json.Value.parse(r#"{"base":{"skills":{"a/b":"base"}},"local":{"skills":{"a/b":"mine"}},"remote":{"skills":{"a/b":"theirs"}},"skillClocks":{"a/b":{"t":10,"device":"z"}},"lease":{"device":"a"},"digests":{"skills":{"a/b":"rev"}},"held":{"skills":{"a/b":"local edit"}}}"#) ?? .Null
+        let view = SyncView { epoch:1, identity:.None, allowed:true, secrets:false, kinds:sync_set(sync_empty(),"skills",.Bool(true)), board:sync_empty() }
+        sync_one(mut doc,view,"skills",10)
+        assert sync_get(sync_space(doc,"status","skills"),"deferred").len() == 1
+        assert field_text(sync_space(doc,"local","skills"),"a/b") == "mine"
+        sync_put(mut doc,"failed","skills",.Str("local"))
+        sync_one(mut doc,view,"skills",11)
+        assert field_text(sync_board(doc),"state") == "error"
+        assert field_text(sync_space(doc,"remote","skills"),"a/b") == "theirs"
+        sync_put(mut doc,"failed","skills",.Null)
+        sync_one(mut doc,view,"skills",12)
+        assert sync_get(sync_space(doc,"status","skills"),"deferred").len() == 1
+        assert field_text(sync_space(doc,"base","skills"),"a/b") == "base"
+    }
+}
+
+test "a stale conflict choice cannot overwrite a later account change" {
+    let state = std.json.Value.parse(r#"{"schemaVersion":1,"items":[["a",{"status":"conflict","pendingRemote":{"digest":"new"}}],["b",{"status":"clean"}]]}"#) ?? .Null
+    assert sync_resolve(state,"a","old").is_none()
+    let resolved = sync_resolve(state,"a","new") ?? .Null
+    let row = sync_row(resolved,"a") ?? .Null
+    assert field_text(row,"status") == "dirty"
+    assert field_text(sync_get(row,"pendingRemote"),"digest") == "new"
+    assert sync_row(resolved,"b") == sync_row(state,"b")
+    assert sync_resolve(resolved,"a","new").is_none()
+}

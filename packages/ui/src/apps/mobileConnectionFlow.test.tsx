@@ -95,7 +95,7 @@ test('manual reconnect and password submission each verify the identity learned 
 
 test('password sign-in keeps proxy headers, editing clears them, and deletion removes the connection', async () => {
   const harness = await mountConnectionHarness((url, method, headers) => {
-    if (url.endsWith('/health')) return Response.json({ status: 'ok' });
+    if (url.endsWith('/health')) return headers.get('X-Proxy') === 'secret' ? Response.json({ status: 'ok' }) : new Response(null, { status: 403 });
     if (url.endsWith('/auth/session')) {
       if (headers.get('X-Proxy') !== 'secret') return new Response(null, { status: 403 });
       return Response.json(method === 'POST' ? { clientToken: 'issued-client-token' } : { authenticated: false });
@@ -120,7 +120,7 @@ test('password sign-in keeps proxy headers, editing clears them, and deletion re
     expect(login?.headers.get('Content-Type')).toBe('application/json');
     expect(login?.headers.has('Authorization')).toBe(false);
     expect(login?.redirect).toBe('error');
-    expect(requests.filter((request) => request.url.endsWith('/health')).every((request) => request.headers.get('X-Proxy') === 'secret')).toBe(true);
+    expect(requests.filter((request) => request.url.endsWith('/health')).slice(0, 2).map((request) => request.headers.get('X-Proxy'))).toEqual([null, 'secret']);
 
     await act(async () => { await connection().saveConnection({ id, url: 'https://protected.example', label: 'Renamed', requestHeaders: {} }); });
     expect(await loadMobileConnectionHeaders(id)).toBeUndefined();

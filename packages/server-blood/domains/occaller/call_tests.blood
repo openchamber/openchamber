@@ -1,0 +1,161 @@
+namespace occaller
+
+test "a board item alias never selects the owner and user-only lead reads stay out of agent tools" {
+    let payload = r#"{"tool":"openchamber","sessionID":"s","messageID":"m","callID":"c","input":{"action":"lead.board","sessionId":"ses_other"}}"#
+    let access = Access { same_machine:true, child_token:"first", authorization:"Bearer first",
+        authority:.Plugin(Invocation { session:"s",message:"m",call_id:"c",directory:"/one",tool:"openchamber" }) }
+    let .Ok(call) = admit(.Agent,access,payload) else { assert(false); return }
+    assert(call.session == "s" && text(call.input,"item") == "ses_other" && call.input.get_view("sessionId").is_none())
+    for action in ["lead.boardView","lead.readReview"] {
+        assert(admit(.Agent,access,payload.replace("lead.board",action)).is_err())
+    }
+    let input = std.json.Value.parse(r#"{"judged":"ses_one, squad_two/check"}"#)?
+    let .Ok(args) = arguments(input,"lead.board","openchamber",false) else { assert(false); return }
+    assert(args.get("judged")?.len() == 2)
+}
+
+test "a callback loses authority when its child is replaced or the turn ends" {
+    let payload = r#"{"tool":"openchamber","sessionID":"s","messageID":"m","callID":"c","input":{"action":"session.send","sessionId":"target","prompt":"ok"}}"#
+    let access = Access { same_machine: true, child_token: "first", authorization: "Bearer first",
+        authority: .Plugin(Invocation { session: "s", message: "m", call_id: "c", directory: "/one", tool: "openchamber" }) }
+    let .Ok(call) = admit(.Agent, access, payload) else { assert(false); return }
+    assert call.session == "s" && text(call.input, "sessionId") == "target"
+    assert admit(.Control, access, payload).is_err()
+    access.child_token = "second"
+    let .Err(stale) = admit(.Agent, access, payload) else { assert(false); return }
+    assert stale.status == 401
+    access.authorization = "Bearer second"
+    access.cancelled = true
+    assert admit(.Agent, access, payload).is_err()
+}
+
+test "lastAssistant selects one reply even with a page limit" {
+    let input = std.json.Value.parse(r#"{"sessionId":"s","last":3,"limit":5,"lastAssistant":true,"offset":2}"#)?
+    let .Ok(page) = arguments(input,"session.messages","openchamber",false) else { assert(false); return }
+    assert(page.get_view("limit").is_none() && page.get("offset")?.as_u64() == .Some(2))
+    assert(page.get_view("last").is_none() && page.get("lastAssistant")? == .Bool(true))
+    let .Ok(read) = arguments(std.json.Value.parse(r#"{"terminalId":"term_1"}"#)?,"terminal.read","openchamber_terminal",false) else { assert(false); return }
+    assert(text(read,"sessionId") == "term_1")
+}
+
+test "obsolete writes cannot silently read the lead instead" {
+    for action in ["lead.brief","lead.digest","lead.decisions"] {
+        let .Err(reason) = arguments(std.json.Value.parse(r#"{"tracks":[{"line":"Done"}]}"#)?,action,"openchamber",false) else { assert(false); return }
+        assert(reason.contains("tracks") && reason.contains("Nothing was saved"))
+        let .Ok(read) = arguments(std.json.Value.parse(r#"{"projectId":"p","directory":"/","sessionId":"s","directionId":"d"}"#)?,action,"openchamber",false) else { assert(false); return }
+        assert(read.len() == 1)
+    }
+    for action in ["lead.overview","lead.refreshOverview"] {
+        assert(listed("@control",action) && !listed("openchamber",action))
+    }
+    for action in ["watch.stop","wait.stop"] {
+        assert(arguments(std.json.Value.parse("{}")?,action,"openchamber",false).is_ok())
+        assert(arguments(std.json.Value.parse(r#"{"all":true}"#)?,action,"openchamber",false).is_ok())
+    }
+}
+
+test "squad reads default to unit, preserve explicit pages and extract nested message addresses" {
+    for action in ["squad.status","squad.result"] {
+        let .Ok(page) = arguments(std.json.Value.parse(r#"{"squadId":"squad_a"}"#)?,action,"openchamber",false) else { assert(false); return }
+        assert(text(page.get("squad")?,"view") == "unit")
+    }
+    let .Ok(full) = arguments(std.json.Value.parse(r#"{"squadId":"squad_a","squad":{"limit":350}}"#)?,"squad.result","openchamber",false) else { assert(false); return }
+    assert(full.get("squad")?.get("limit")?.as_u64() == .Some(200))
+    let .Ok(msg) = arguments(std.json.Value.parse(r#"{"squad":{"squadId":"squad_b","text":"check"}}"#)?,"squad.message","openchamber",false,"squad_a") else { assert(false); return }
+    assert(text(msg,"squadId") == "squad_b" && msg.get("squad")?.len() == 1)
+}
+
+test "a worker cannot substitute the owner, tool, or assignment" {
+    let payload = r#"{"tool":"openchamber","sessionID":"s","messageID":"m","callID":"c","poolFence":"f","input":{"action":"squad.status","squadId":"group"}}"#
+    let access = Access { same_machine: true, child_token: "first", authorization: "Bearer first",
+        authority: .Plugin(Invocation { session: "s", message: "m", call_id: "c", directory: "/one", tool: "openchamber",
+            worker: true, fence: "f", squad: "group" }) }
+    let writes: u64 = 0
+    for body in [payload.replace("\"s\"", "\"owner\""), payload.replace("openchamber", "openchamber_report"),
+        payload.replace("squad.status", "lead.poolDetails"), payload.replace("group", "other"),
+        payload.replace("\"f\"", "\"old\""), payload.replace("squad.status", "squad.stop")] {
+        if admit(.Agent, access, body) is .Ok(_) { writes += 1 }
+    }
+    assert writes == 0
+    assert admit(.Agent, access, payload).is_ok()
+    let implicit = payload.replace(",\"squadId\":\"group\"", "")
+    let .Ok(call) = admit(.Agent, access, implicit) else { assert(false); return }
+    assert text(call.input, "squadId") == "group"
+    let peer = payload.replace("squad.status","squad.message").replace("\"group\"",r#""Build","squad":{"text":"Need sum"}"#)
+    let .Ok(send) = admit(.Agent,access,peer) else { assert(false); return }
+    assert text(send.input,"squadId") == "group"
+    assert text(send.input.get("squad") ?? .Null,"peer") == "Build"
+    assert admit(.Agent,access,peer.replace("\"f\"","\"old\"")).is_err()
+}
+
+test "agent actions keep search pagination, nullable sidebar targets and wake options" {
+    for pair in [
+        ["models.search", r#"{"query":"small","provider":"host","limit":2,"offset":4}"#],
+        ["folder.move", r#"{"folder":null,"sessionId":"s"}"#],
+        ["file.open", r#"{"path":"my result.md"}"#],
+        ["lead.wake", r#"{"item":"s","wakeOnDone":false}"#],
+        ["squad.enqueue", r#"{"squadId":"group","wakeOnDone":{"note":"check"}}"#],
+        ["watch.stop", r#"{"all":true}"#], ["wait.stop", r#"{"all":true}"#]
+    ] {
+        assert control_actions().contains(pair[0])
+        let input = std.json.Value.parse(pair[1])?
+        let .Ok(args) = arguments(input,pair[0],"openchamber",false) else { assert(false); return }
+        let .Object { keys, .. } = input else { assert(false); return }
+        for i in 0..keys.len() { assert args.get(keys.get(i))? == input.get(keys.get(i))? }
+    }
+    let plan = std.json.Value.parse(r#"{"summary":"ready","tasks":[],"decisions":[],"result":{"conclusion":"met"}}"#)?
+    assert arguments(plan,"report.send","openchamber_report",true).is_ok()
+    assert arguments(plan,"report.send","openchamber_report",false).is_err()
+    let empty = std.json.Value.parse(r#"{"folder":null,"watchId":"","all":false,"wakeOnDone":false}"#)?
+    let .Ok(list) = arguments(empty,"wait.list","openchamber",false) else { assert(false); return }
+    assert list.len() == 1 && text(list,"action") == "wait.list"
+    assert arguments(std.json.Value.parse(r#"{"all":true}"#)?,"wait.list","openchamber",false).is_err()
+}
+
+test "partial failure preserves the created resource and CLI status" {
+    let .Ok(call) = admit(.Control, Access { authority: .Cli("client") }, r#"{"action":"session.fork"}"#) else {
+        assert(false)
+        return
+    }
+    let reply = finish(call, .Error(Failure { status: 409, message: "Busy", partial_action: "forked", session: "s", directory: "/one" }))
+    let value = std.json.decode<std.json.Value>(reply.body) ?? .Null
+    assert reply.status == 409 && text(value, "sessionId") == "s" && text(value, "error") == "Busy"
+    assert (value.get("partial") ?? .Null).as_bool() == .Some(true)
+}
+
+test "each removed digest field points to its replacement and an empty news list still reaches the lead" {
+    for (key,hint) in [("news","Send news to Chat with lead.publish"),("tracks","Work status lives on lead.board"),
+        ("needsYou","goes in questions, a card each"),("now","Overview summarizes changes automatically"),("summary","Use questions for the user or lead.publish")] {
+        let input = std.json.Value.parse("{\"$key\":[\"Done\"],\"suggestions\":[\"Next\"]}")?
+        let .Err(reason) = arguments(input,"lead.digest","openchamber",false) else { assert(false); return }
+        assert(reason.starts_with("lead.digest has no $key; it takes questions, suggestions.") && reason.contains(hint))
+        assert(reason.ends_with("Nothing was saved."))
+    }
+    let .Err(both) = arguments(std.json.Value.parse(r#"{"news":["Done"],"tracks":[{"id":"ci","line":"Green"}]}"#)?,"lead.digest","openchamber",false) else { assert(false); return }
+    assert(both.starts_with("lead.digest has no news, tracks;") && both.contains("lead.publish") && both.contains("lead.board"))
+    let .Ok(empty) = arguments(std.json.Value.parse(r#"{"news":[],"tracks":[{"id":"ci"}],"title":""}"#)?,"lead.digest","openchamber",false) else { assert(false); return }
+    assert(empty.len() == 2 && empty.get_view("news").is_some())
+    for key in ["now","tracks","edits"] {
+        let .Err(reason) = arguments(std.json.Value.parse("{\"$key\":\"\"}")?,"lead.digest","openchamber",false) else { assert(false); return }
+        assert(reason == "lead.digest has no field \"$key\". Expected fields: questions, suggestions.")
+    }
+}
+
+test "an unknown field of a question card is refused by its exact place" {
+    let card = "Expected fields: id?, title?, about?, question?, options?, sessionId?, close?."
+    let option = "Expected fields: label, recommended?, effect?."
+    for (questions,expected) in [
+        (r#"[{"id":"a","foo":1}]"#,"questions[0] has no field \"foo\". $card"),
+        (r#""[{\"id\":\"a\"},{\"id\":\"b\",\"foo\":1}]""#,"questions[1] has no field \"foo\". $card"),
+        (r#"[{"id":"a","close":false,"closed":true}]"#,"questions[0] has no field \"closed\". $card"),
+        (r#"[{"options":[{"label":"A","foo":1},{"label":"B"}]}]"#,"questions[0].options[0] has no field \"foo\". $option"),
+        (r#"[{"options":"[\"A\",{\"label\":\"B\",\"foo\":1}]"}]"#,"questions[0].options[1] has no field \"foo\". $option"),
+        (r#"[{"options":[{"label":"A","effect":"e","description":"d"}]}]"#,"questions[0].options[0] has no field \"description\". $option")] {
+        let .Err(reason) = arguments(std.json.Value.parse("{\"questions\":$questions}")?,"lead.digest","openchamber",false) else { assert(false); return }
+        assert(reason == expected)
+    }
+    for questions in [r#"[{"id":"a","closed":true,"directionId":"ci","recommended":"A","options":[{"label":"A","description":"d","recommended":true},"B"]}]"#,
+        r#""hello""#,"[5]","[null]"] {
+        assert(arguments(std.json.Value.parse("{\"questions\":$questions}")?,"lead.digest","openchamber",false).is_ok())
+    }
+}

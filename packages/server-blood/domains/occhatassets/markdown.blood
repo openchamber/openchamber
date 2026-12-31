@@ -1,0 +1,175 @@
+namespace occhatassets
+
+priv fn blank(c: std.text.Char) -> bool { c == 65279 || (c != 133 && std.text.is_whitespace(c)) }
+
+priv fn skip_space(s: str, start: u64, limit: u64 = std.u64.MAX) -> u64 {
+    let i = start
+    let count: u64 = 0
+    while i < s.len() && count < limit {
+        let next = std.text.decode_char(s, i)
+        if !blank(next.c) { break }
+        i += next.len
+        count += 1
+    }
+    i
+}
+
+priv fn label(s: str) -> str {
+    let result = ""
+    let gap = false
+    for c in s.chars() {
+        if blank(c) { gap = !result.is_empty(); continue }
+        if gap { result.push(" "); gap = false }
+        std.text.push_char(mut result, c)
+    }
+    std.text.lower(result)
+}
+
+priv fn escaped(s: str, at: u64) -> bool {
+    let i = at
+    while i > 0 && s.byte(i - 1) == 92 { i -= 1 }
+    (at - i) % 2 == 1
+}
+
+priv fn closing(s: str, start: u64, marker: u8) -> u64 {
+    for i in start..s.len() {
+        if s.byte(i) == marker && !escaped(s, i) { return i }
+    }
+    s.len()
+}
+
+priv fn unescape(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == 92 && i + 1 < s.len() {
+            let b = s.byte(i + 1)
+            if (b >= 33 && b <= 47) || (b >= 58 && b <= 64) || (b >= 91 && b <= 96) || (b >= 123 && b <= 126) { i += 1 }
+        }
+        out.push_byte(s.byte(i))
+        i += 1
+    }
+    out.to_str() ?? ""
+}
+
+priv fn without_code(line: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < line.len() {
+        let begin = line.find_from("`", i) ?? break
+        out.push(line[i..begin])
+        i = begin + 1
+        while i < line.len() && line.byte(i) == 96 { i += 1 }
+        let end = line.find_from("`", i) ?? {
+            if i == begin + 1 { i = begin }
+            break
+        }
+        i = end + 1
+        while i < line.len() && line.byte(i) == 96 { i += 1 }
+    }
+    out.push(line[i..line.len()])
+    out
+}
+
+priv fn collect_lines(mut lines: Vec<str>, markdown: str) {
+    let fence: u8 = 0
+    let width: u64 = 0
+    for line in markdown.split("\n") {
+        let start = skip_space(line, 0, 3)
+        if start < line.len() && (line.byte(start) == 96 || line.byte(start) == 126) {
+            let marker = line.byte(start)
+            let i = start
+            while i < line.len() && line.byte(i) == marker { i += 1 }
+            if i - start >= 3 {
+                if fence == 0 { fence = marker; width = i - start }
+                else if fence == marker && i - start >= width { fence = 0 }
+                continue
+            }
+        }
+        if fence == 0 { lines.push(without_code(line)) }
+    }
+}
+
+priv struct Destination { source: str, end: u64 }
+
+priv fn destination(s: str, start: u64, inline_image: bool) -> Option<Destination> {
+    let first = skip_space(s, start)
+    if first == s.len() { return .None }
+    let i = first
+    let source = ""
+    if s.byte(i) == 60 {
+        let end = s.find_from(">", i + 1) ?? return .None
+        source = unescape(s[i + 1..end])
+        i = end + 1
+    } else {
+        let depth: u64 = 0
+        while i < s.len() {
+            let b = s.byte(i)
+            if b == 92 && i + 1 < s.len() {
+                i += 1
+                i += std.text.decode_char(s, i).len
+                continue
+            }
+            let c = std.text.decode_char(s, i)
+            if depth == 0 && blank(c.c) { break }
+            if inline_image && b == 40 { depth += 1 }
+            if inline_image && b == 41 {
+                if depth == 0 { break }
+                depth -= 1
+            }
+            i += c.len
+        }
+        source = unescape(s[first..i])
+    }
+    if !inline_image { return .Some(Destination { source, end: i }) }
+    i = skip_space(s, i)
+    if i == s.len() { return .None }
+    let opener = s.byte(i)
+    if opener == 34 || opener == 39 || opener == 40 {
+        let end = closing(s, i + 1, if opener == 40 { 41 } else { opener })
+        if end == s.len() { return .None }
+        i = skip_space(s, end + 1)
+    }
+    if i >= s.len() || s.byte(i) != 41 { return .None }
+    .Some(Destination { source, end: i })
+}
+
+priv fn markdown_sources(lines: Vec<str>, mut sources: Set<str>) {
+    let definitions: Map<str, str> = Map.new()
+    for line in lines {
+        let first = skip_space(line, 0, 3)
+        if first >= line.len() || line.byte(first) != 91 { continue }
+        let end = line.find_from("]", first + 1) ?? continue
+        let colon = skip_space(line, end + 1)
+        if end == first + 1 || colon >= line.len() || line.byte(colon) != 58 { continue }
+        let .Some(dest) = destination(line, colon + 1, false) else { continue }
+        if !dest.source.is_empty() { definitions.insert(label(line[first + 1..end]), dest.source.clone()) }
+    }
+    for line in lines {
+        let pos: u64 = 0
+        while pos < line.len() {
+            let start = line.find_from("![", pos) ?? break
+            pos = start + 1
+            if escaped(line, start) { continue }
+            let alt = closing(line, start + 2, 93)
+            if alt == line.len() { break }
+            let next = alt + 1
+            if next < line.len() && line.byte(next) == 40 {
+                pos = next
+                let .Some(dest) = destination(line, next + 1, true) else { continue }
+                if !dest.source.is_empty() { let _ = sources.insert(decoded(dest.source)) }
+                pos = dest.end + 1
+                continue
+            }
+            let key = label(line[start + 2..alt])
+            if next < line.len() && line.byte(next) == 91 {
+                let end = closing(line, next + 1, 93)
+                if end == line.len() { continue }
+                if end > next + 1 { key = label(line[next + 1..end]) }
+                pos = end + 1
+            } else { pos = next }
+            let path = definitions.get(key) ?? continue
+            let _ = sources.insert(decoded(path))
+        }
+    }
+}

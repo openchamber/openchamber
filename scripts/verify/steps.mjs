@@ -75,6 +75,12 @@ const waitForReady = async (ctx, subsession = false) => {
 
 const sessionStatus = async (ctx, id) => {
   try {
+    if (ctx.stand.bloodRoot) {
+      const response = await ctx.stand.request(`${ctx.stand.apiUrl}/api/sessions/status`, { signal: AbortSignal.timeout(2000) })
+      if (!response.ok) return `unknown (${response.status})`
+      const snapshot = await response.json()
+      return snapshot.sessions?.[id]?.status ?? (snapshot.complete && snapshot.sessions ? "idle" : "unknown")
+    }
     return ctx.stand.cli(["status", "--session", id]).sessionStatus?.type ?? "idle"
   } catch (error) {
     return `unknown (${error.message.slice(0, 120)})`
@@ -163,15 +169,19 @@ const ACTIONS = {
     if (!await ctx.page.selectVisibleTerminal(resolveTarget(step, ctx), timeoutOf(step))) fail("the terminal had no selectable grid")
   },
   async "session.create"(step, ctx) {
-    if (step.parent) {
-      const parentID = sessionId({ session: step.parent }, ctx)
-      const response = await fetch(`${ctx.stand.apiUrl}/api/session`, {
+    if (step.parent || ctx.stand.bloodRoot) {
+      const parentID = step.parent ? sessionId({ session: step.parent }, ctx) : undefined
+      const response = await (ctx.stand.request ?? fetch)(`${ctx.stand.apiUrl}/api/session`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ parentID, title: step.title ?? `verify ${step.as}` }),
+        body: JSON.stringify({
+          parentID,
+          title: step.title ?? `verify ${step.as}`,
+          location: ctx.stand.bloodRoot ? { directory: ctx.stand.project } : undefined,
+        }),
         signal: AbortSignal.timeout(timeoutOf(step)),
       })
-      if (!response.ok) fail(`creating the subagent session answered ${response.status}`)
+      if (!response.ok) fail(`creating the session answered ${response.status}`)
       const { data } = await response.json()
       ctx.vars[step.as] = data.id
       return
@@ -182,7 +192,7 @@ const ACTIONS = {
   async "session.seedMetadata"(step, ctx) {
     const id = Object.hasOwn(ctx.vars, step.session) ? ctx.vars[step.session] : null
     if (!id?.startsWith("ses_")) fail("session.seedMetadata needs a session created by this scenario")
-    const response = await fetch(`${ctx.stand.apiUrl}/api/openchamber/sessions/${encodeURIComponent(id)}/metadata`, {
+    const response = await (ctx.stand.request ?? fetch)(`${ctx.stand.apiUrl}/api/openchamber/sessions/${encodeURIComponent(id)}/metadata`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ patch: step.patch }),
@@ -193,7 +203,7 @@ const ACTIONS = {
   },
   async "session.notice"(step, ctx) {
     if (!step.text || !step.description) fail("session.notice needs text and description")
-    const response = await fetch(`${ctx.stand.apiUrl}/api/session/${encodeURIComponent(sessionId(step, ctx))}/synthetic`, {
+    const response = await (ctx.stand.request ?? fetch)(`${ctx.stand.apiUrl}/api/session/${encodeURIComponent(sessionId(step, ctx))}/synthetic`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ text: step.text, description: step.description, delivery: "steer", resume: false }),
@@ -203,6 +213,46 @@ const ACTIONS = {
     await response.body?.cancel()
   },
   async "session.send"(step, ctx) {
+    if (ctx.stand.bloodRoot) {
+      const id = sessionId(step, ctx)
+      const [providerID, ...model] = (step.model ?? ctx.defaultModel).split("/")
+      const session = `${ctx.stand.apiUrl}/api/session/${encodeURIComponent(id)}`
+      const signal = AbortSignal.timeout((step.timeout ?? 90) * 1000)
+      const post = async (action, body) => {
+        const response = await ctx.stand.request(`${session}/${action}`, {
+          method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+          signal,
+        })
+        if (!response.ok) fail(`session ${action} answered ${response.status}`)
+        return response
+      }
+      await post("model", { model: { id: model.join("/"), providerID } })
+      if (step.goal) {
+        const objective = await ctx.stand.request(`${ctx.stand.apiUrl}/api/goals/objective/${encodeURIComponent(id)}`, {
+          method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ content: step.prompt }),
+        })
+        if (!objective.ok) fail(`setting the goal objective answered ${objective.status}`)
+        const now = Date.now()
+        const goal = { id: `goal_${crypto.randomUUID()}`, objectiveFile: true, objective: "", status: "active", tokensUsed: 0, turnsUsed: 0, createdAt: now, updatedAt: now }
+        await ACTIONS["session.seedMetadata"]({ ...step, patch: { openchamber: { goal } } }, ctx)
+      }
+      const sent = await post("prompt", { text: step.prompt })
+      if (step.wait === false) return
+      const receipt = (await sent.json()).data?.id
+      if (!receipt) fail("the server returned no prompt id")
+      // The live status can still describe the previous turn when the
+      // submission returns. Require an answer to this prompt before idle.
+      while (true) {
+        const history = await ctx.stand.request(`${session}/message`, { signal })
+        if (!history.ok) fail(`reading the turn answered ${history.status}`)
+        const messages = (await history.json()).data
+        const index = messages.findIndex(message => message.id === receipt)
+        // Core lists messages newest first. Older turns follow the receipt.
+        if (index > 0 && messages.slice(0, index).some(message => message.type === "assistant") && await sessionStatus(ctx, id) === "idle") break
+        await wait(250)
+      }
+      return
+    }
     const args = ["send", "--session", sessionId(step, ctx), "--prompt", step.prompt, "--model", step.model ?? ctx.defaultModel, "--wait", "--timeout", String(step.timeout ?? 90)]
     if (step.goal) args.push("--goal")
     if (step.wait === false) ctx.background.push(ctx.stand.cliInBackground(args))
@@ -290,7 +340,7 @@ const ACTIONS = {
       const deadline = Date.now() + timeoutOf(step)
       let problem
       do {
-        const response = await fetch(`${ctx.stand.apiUrl}/api/config/settings`, { signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())) })
+        const response = await (ctx.stand.request ?? fetch)(`${ctx.stand.apiUrl}/api/config/settings`, { signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())) })
         if (!response.ok) fail(`reading settings answered ${response.status}`)
         const actual = await response.json()
         problem = expected.filter(([key, value]) => JSON.stringify(actual?.[key]) !== JSON.stringify(value))
@@ -303,7 +353,7 @@ const ACTIONS = {
     const values = step.values ?? {}
     const unknown = Object.keys(values).filter((key) => !PROFILE_KEYS.includes(key))
     if (unknown.length) fail(`settings ${unknown.join(", ")} are not profile settings, so the reset could not undo them`)
-    const response = await fetch(`${ctx.stand.apiUrl}/api/config/settings`, {
+    const response = await (ctx.stand.request ?? fetch)(`${ctx.stand.apiUrl}/api/config/settings`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(values),
@@ -328,6 +378,7 @@ const ACTIONS = {
   async open(step, ctx) {
     const query = step.session ? `?session=${encodeURIComponent(sessionId(step, ctx))}` : ""
     if (step.phone) await ctx.page.usePhone(step.phone)
+    await ctx.stand.signIn?.(ctx.page)
     await ctx.page.navigate(`${ctx.stand.uiUrl}/${ctx.page.phone ? "mobile.html" : ""}${query}`)
     await waitForReady(ctx, step.subsession)
     if (step.session && !ctx.page.phone && !step.subsession) {
@@ -652,7 +703,8 @@ export const ACTION_NAMES = Object.keys(ACTIONS)
 export const runStep = async (step, ctx) => {
   if (step.do === "clipboard" && step.command) step = { ...step, set: fixtureCommand(step.command, ctx.stand.project) }
   if (step.shortcut) {
-    const shortcut = await ctx.page.evaluate(`(async () => {
+    // The installed Linux UI has no Vite /@fs endpoint.
+    const shortcut = ctx.stand.bloodRoot && step.shortcut === "save_file" ? "Ctrl + S" : await ctx.page.evaluate(`(async () => {
       const { formatShortcutForDisplay, getEffectiveShortcutCombo } = await import(${JSON.stringify(SHORTCUT_MODULE_URL)})
       return formatShortcutForDisplay(getEffectiveShortcutCombo(${JSON.stringify(step.shortcut)}, {}))
     })()`)

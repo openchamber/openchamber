@@ -1,0 +1,87 @@
+namespace core
+
+priv fn loop_value(c: Call, row: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = pref_get(c, row, key)?
+    if core.napi.js_type(c.env, value)? != .Text { return c.undefined() }
+    let trimmed = c.method(value, "trim", [])?
+    if core.napi.js_truthy(c.env, trimmed)? { trimmed } else { c.undefined() }
+}
+
+priv fn loop_skip(c: Call, reason: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let message = c.method(c.string("[loops] skipped ")?, "concat", [c.arg(0), c.string(": $reason")?])?
+    let _ = c.method(core.napi.js_global(c.env, "console")?, "warn", [message])?
+    c.null()
+}
+
+pub fn loops_definition(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = c.get(c.arg(1), "frontmatter")?
+    let name = loop_value(c, data, "name")?
+    if !core.napi.js_truthy(c.env, name)? { return loop_skip(c, "frontmatter \"name\" is required")? }
+    let max_name = core.napi.js_f64(c.env, c.arg(2))?.to_u64()
+    if other_length(c, name)? > max_name { return loop_skip(c, "frontmatter \"name\" exceeds $max_name characters")? }
+    let cron = loop_value(c, data, "schedule")?
+    if !core.napi.js_truthy(c.env, cron)? { return loop_skip(c, "frontmatter \"schedule\" (cron expression) is required")? }
+    let prompt = loop_value(c, c.arg(1), "body")?
+    if !core.napi.js_truthy(c.env, prompt)? { return loop_skip(c, "markdown body (the execution prompt) is required")? }
+    let model = dispatch_default(c, loop_value(c, data, "model")?, c.string("")?)?
+    let split = core.napi.js_f64(c.env, c.method(model, "indexOf", [c.string("/")?])?)?
+    if split <= 0.0 || split + 1.0 == other_length(c, model)?.to_f64() { return loop_skip(c, "frontmatter \"model\" must be \"provider/model\"")? }
+    let kind = core.napi.js_type(c.env, c.get(data, "check")?)?
+    if kind != .Undefined && kind != .Null && kind != .Text { return loop_skip(c, "frontmatter \"check\" must be a shell command string")? }
+    let check = loop_value(c, data, "check")?
+    let max_check = core.napi.js_f64(c.env, c.arg(3))?.to_u64()
+    if core.napi.js_truthy(c.env, check)? && other_length(c, check)? > max_check {
+        return loop_skip(c, "frontmatter \"check\" exceeds $max_check characters")?
+    }
+    let schedule = c.object()?
+    c.set(schedule, "kind", c.string("cron")?)?
+    c.set(schedule, "cron", cron)?
+    let timezone = loop_value(c, data, "timezone")?
+    if core.napi.js_truthy(c.env, timezone)? { c.set(schedule, "timezone", timezone)? }
+    let execution = c.object()?
+    c.set(execution, "prompt", prompt)?
+    c.set(execution, "providerID", c.method(c.method(model, "slice", [c.number(0.0)?, c.number(split)?])?, "trim", [])?)?
+    c.set(execution, "modelID", c.method(c.method(model, "slice", [c.number(split + 1.0)?])?, "trim", [])?)?
+    let agent = loop_value(c, data, "agent")?
+    if core.napi.js_truthy(c.env, agent)? { c.set(execution, "agent", agent)? }
+    if core.napi.js_truthy(c.env, check)? { c.set(execution, "check", check)? }
+    let result = c.object()?
+    c.set(result, "name", name)?
+    c.set(result, "enabled", c.boolean(core.napi.js_is_true(c.env, c.get(data, "enabled")?)?))?
+    c.set(result, "schedule", schedule)?
+    c.set(result, "execution", execution)?
+    result
+}
+
+pub fn loops_discover(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let files = c.arg(0)
+    let named = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    let entries: Vec<u64> = []
+    for i in 0..other_length(c, files)? {
+        let file = core.napi.js_at(c.env, files, i.to_u32())?
+        let path = c.get(file, "filePath")?
+        let imported = core.napi.js_is_true(c.env, c.call(c.arg(1), c.undefined(), [path])?)?
+        let definition = c.call(c.arg(2), c.undefined(), [path])?
+        let held = imported && core.napi.js_is_true(c.env, c.call(c.arg(3), c.undefined(), [path])?)?
+        let row = pool_fields(c, file, ["scope", "filePath"])?
+        c.set(row, "definition", definition)?
+        if !core.napi.js_truthy(c.env, definition)? {
+            c.set(row, "held", c.boolean(held))?
+            entries.push(row)
+            continue
+        }
+        if held { c.set(definition, "enabled", c.boolean(false))? }
+        c.set(row, "fingerprint", c.call(c.arg(4), c.undefined(), [definition])?)?
+        if imported {
+            c.set(row, "accountImportId", c.call(c.arg(5), c.undefined(), [path])?)?
+            entries.push(row)
+            continue
+        }
+        let name = c.get(definition, "name")?
+        let previous = c.method(named, "get", [name])?
+        if core.napi.js_truthy(c.env, previous)? && (pool_is(c, previous, "scope", "project")? || pool_is(c, row, "scope", "user")?) { continue }
+        let _ = c.method(named, "set", [name, row])?
+    }
+    let rest = c.method(core.napi.js_global(c.env, "Array")?, "from", [c.method(named, "values", [])?])?
+    c.method(core.napi.js_list(c.env, entries)?, "concat", [rest])?
+}

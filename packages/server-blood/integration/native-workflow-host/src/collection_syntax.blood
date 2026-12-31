@@ -1,0 +1,1021 @@
+namespace wfhost
+
+// Array callbacks, Set, Map, spread and destructuring. Every form lowers to
+// ordinary rows or to a pure node {kind:"each",method}. All of them postdate
+// the legacy frame importer, so they mark the program with fresh_only.
+
+// One name taken from a destructuring pattern, in source order.
+priv struct Part {
+    name: str
+    slot: str
+    node: str
+}
+
+priv struct Callback {
+    params: Vec<str>
+    parts: Vec<Part>
+    body: str
+    simple: bool
+}
+
+priv fn slot_ref(name: str) -> str { "{\"kind\":\"ref\",\"name\":${q(name)},\"path\":[]}" }
+
+priv fn undefined_node() -> str { "{\"kind\":\"each\",\"method\":\"undefined\",\"items\":[]}" }
+
+priv fn each_node(method: str, extra: str, items: Vec<str>) -> str {
+    "{\"kind\":\"each\",\"method\":${q(method)}$extra,\"items\":${list(items)}}"
+}
+
+priv fn kind_of(node: std.json.Value) -> str fails { Failure } {
+    (node.get("kind") ?? fail unsupported()).as_str() ?? fail unsupported()
+}
+
+// Read ahead without moving the parser.
+priv fn word_at(s: str, at: u64) -> str {
+    if at >= s.len() || syntax_digit(s.byte(at)) { return "" }
+    let end = at
+    while end < s.len() && (word(s.byte(end)) || s.byte(end) == 36) { end += 1 }
+    s[at..end].clone()
+}
+
+priv fn byte_at(s: str, at: u64) -> u8 { if at < s.len() { s.byte(at) } else { 0 } }
+
+// The name after the dot at this offset, or nothing unless it is a call.
+priv fn method_at(s: str, dot: u64) -> str fails { Failure } {
+    if byte_at(s,dot) != 46 { return "" }
+    let start = trivia(s,dot+1)?
+    let name = word_at(s,start)
+    if name == "" || byte_at(s,trivia(s,start+name.len())?) != 40 { return "" }
+    move name
+}
+
+priv fn callback_method(key: str) -> bool {
+    let methods: Vec<str> = ["map","filter","some","every","find","findIndex","findLast","findLastIndex",
+        "reduce","reduceRight","flatMap","sort","toSorted"]
+    methods.contains(key)
+}
+
+// A program that reads a global can never declare the same name.
+priv fn claim_global(mut p: Syntax, name: str) fails { Failure } {
+    if p.names.contains(name) || p.declared.contains(":lexical:$name") { fail unsupported() }
+    let _ = p.declared.insert(name.clone())
+    p.last_use.insert(name.clone(),p.at)
+}
+
+// Type arguments are erased. Accept names, unions, arrays and nesting.
+priv fn skip_types(s: str, mut p: Syntax) fails { Failure } {
+    if byte_at(s,p.at) != 60 { return }
+    let depth: u64 = 0
+    let i = p.at
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == 60 { depth += 1 }
+        else if b == 62 {
+            depth -= 1
+            if depth == 0 {
+                advance(s,mut p,i+1)?
+                return
+            }
+        } else if !word(b) && b != 32 && b != 44 && b != 91 && b != 93 && b != 124 { fail unsupported() }
+        i += 1
+    }
+    fail unsupported()
+}
+
+priv fn type_annotation(s: str, mut p: Syntax) fails { Failure } {
+    if !eat(s,mut p,":")? { return }
+    let ty = identifier(s,mut p)?
+    let primitive = ty == "string" || ty == "number" || ty == "boolean"
+    let generic = ty == "Array" || ty == "Record" || ty == "Set" || ty == "Map"
+    if generic {
+        if byte_at(s,p.at) != 60 { fail unsupported() }
+        skip_types(s,mut p)?
+    } else if !primitive && ty != "unknown" && ty != "any" { fail unsupported() }
+    let wide = !primitive
+    while eat(s,mut p,"[")? {
+        expect_token(s,mut p,"]")?
+        wide = true
+    }
+    if wide { fresh_only(mut p) }
+}
+
+priv fn pattern_start(s: str, p: Syntax) -> bool { byte_at(s,p.at) == 91 || byte_at(s,p.at) == 123 }
+
+// Names stay hidden while defaults are parsed. A default that reads a name of
+// its own pattern, or an outer binding the pattern shadows, is refused.
+priv fn pattern_parts(s: str, mut p: Syntax, source: str, reusable: bool) -> Vec<Part> fails { Failure } {
+    fresh_only(mut p)
+    let start = p.at
+    let obj = eat(s,mut p,"{")?
+    if !obj { expect_token(s,mut p,"[")? }
+    let close = if obj { "}" } else { "]" }
+    let shape = if obj { "object" } else { "array" }
+    let parts: Vec<Part> = []
+    let keys: Vec<str> = []
+    let index: u64 = 0
+    while !eat(s,mut p,close)? {
+        if index >= 32 { fail unsupported() }
+        if !obj && eat(s,mut p,",")? {
+            index += 1
+            continue
+        }
+        let at = p.at
+        let rest = eat(s,mut p,"...")?
+        let key = "$index"
+        let name = ""
+        if obj && !rest {
+            if byte_at(s,p.at) == 96 { fail unsupported() }
+            let string_key = quoted(s,p.at)
+            let newline = p.newline
+            key = if string_key { syntax_string(s,mut p)? } else { identifier(s,mut p)? }
+            if !safe_key(key) || keys.contains(key) { fail unsupported() }
+            if !eat(s,mut p,":")? {
+                if string_key { fail unsupported() }
+                p.at = at
+                p.newline = newline
+            }
+            keys.push(key.clone())
+        }
+        name = lexical_name(s,mut p,reusable)?
+        for part in parts { if part.name == name { fail unsupported() } }
+        let node = ""
+        if rest {
+            node = each_node("rest",",\"shape\":\"$shape\",\"from\":$index,\"omit\":${std.json.encode(keys)}",[source.clone()])
+        } else {
+            let items: Vec<str> = [source.clone()]
+            if eat(s,mut p,"=")? { items.push(syntax_expr(s,mut p,false,1,0)?) }
+            node = each_node("part",",\"shape\":\"$shape\",\"key\":${q(key)}",items)
+        }
+        let taken = p.names.contains(name) || p.declared.contains(name)
+        let slot = if taken { ":part$at" } else { name.clone() }
+        parts.push(Part { name:move name, slot:move slot, node:move node })
+        index += 1
+        if rest || !eat(s,mut p,",")? {
+            expect_token(s,mut p,close)?
+            break
+        }
+    }
+    if parts.is_empty() { fail unsupported() }
+    for part in parts {
+        if (p.last_use.get(part.name) ?? 0) > start { fail unsupported() }
+    }
+    move parts
+}
+
+priv fn declare_pattern(s: str, mut p: Syntax, bind: str, start: u64, depth: u64) -> Vec<Part> fails { Failure } {
+    let parts = pattern_parts(s,mut p,slot_ref(bind),true)?
+    for part in parts {
+        if !p.names.insert(":local:$depth:${part.name}") || (p.last_use.get(part.name) ?? 0) > start { fail unsupported() }
+        // The initializer cannot see the outer binding either.
+        if part.slot != part.name { p.aliases.insert(part.name.clone(),"") }
+    }
+    expect_token(s,mut p,"=")?
+    move parts
+}
+
+priv fn bind_parts(mut p: Syntax, mut body: Vec<str>, parts: Vec<Part>, writable: bool, iterator: bool) fails { Failure } {
+    for part in parts {
+        if body.len() >= 256 { fail unsupported() }
+        body.push("{\"bind\":${q(part.slot)},\"op\":\"value\",\"args\":[${part.node}],\"ret\":false}")
+        let _ = p.names.insert(part.name.clone())
+        let _ = p.declared.insert(part.name.clone())
+        let _ = p.declared.insert(part.slot.clone())
+        p.aliases.insert(part.name.clone(),part.slot.clone())
+        if writable { let _ = p.writable.insert(part.slot.clone()) }
+        else if iterator { let _ = p.names.insert(":constIterator:${part.slot}") }
+    }
+}
+
+// const [a, b] = await parallel(...) predates this file. Its rows must keep
+// their offsets because a saved checkpoint points at them.
+priv fn parallel_ahead(s: str, at: u64) -> bool fails { Failure } {
+    if byte_at(s,at) != 91 { return false }
+    let i = at+1
+    while i < s.len() && s.byte(i) != 93 {
+        let b = s.byte(i)
+        if !word(b) && b != 36 && b != 44 && b != 32 && b != 10 && b != 13 && b != 9 { return false }
+        i += 1
+    }
+    if i >= s.len() { return false }
+    i = trivia(s,i+1)?
+    if byte_at(s,i) != 61 { return false }
+    i = trivia(s,i+1)?
+    if word_at(s,i) != "await" { return false }
+    let helper = word_at(s,trivia(s,i+5)?)
+    helper == "parallel" || helper == "pipeline"
+}
+
+// The loop parser already owns [name] and {name}.
+priv fn wide_pattern(s: str, at: u64) -> bool fails { Failure } {
+    let open = byte_at(s,at)
+    if open != 91 && open != 123 { return false }
+    let start = trivia(s,at+1)?
+    let name = word_at(s,start)
+    if name == "" { return true }
+    byte_at(s,trivia(s,start+name.len())?) != open+2
+}
+
+priv fn pattern_loop(s: str, mut p: Syntax, mut body: Vec<str>, depth: u64, writable: bool) fails { Failure } {
+    let names = p.names.clone()
+    let aliases = p.aliases.clone()
+    let header = body.len()
+    let row = ":row$header"
+    let parts = pattern_parts(s,mut p,slot_ref(row),true)?
+    for part in parts {
+        let _ = p.names.insert(part.name.clone())
+        p.aliases.insert(part.name.clone(),":tdz:${part.name}")
+    }
+    expect_token(s,mut p,"of")?
+    let source = syntax_expr(s,mut p,false,0,0)?
+    if !loop_source(std.json.Value.parse(source) ?? fail unsupported(),"",false)? { fail unsupported() }
+    expect_token(s,mut p,")")?
+    body.push("")
+    bind_parts(mut p,mut body,parts,writable,true)?
+    loop_body(s,mut p,mut body,depth,header,true,[])?
+    p.names = move names
+    p.aliases = move aliases
+    let end = body.len()
+    let _ = body.replace(header,"{\"op\":\"forOf\",\"args\":[$source],\"target\":$end,\"bind\":${q(row)},\"ret\":false}") ?? fail unsupported()
+}
+
+// Sources outside the original array and reference forms. The runtime raises
+// the guest's TypeError when one of them yields no iterable.
+priv fn collection_source(node: std.json.Value, async_loop: bool) -> bool fails { Failure } {
+    let kind = kind_of(node)?
+    if kind == "map" { return true }
+    if kind != "each" { return false }
+    if !async_loop { return true }
+    let arrays: Vec<str> = ["array","map","filter","flatMap","sort","toSorted","from"]
+    arrays.contains(text(node,"method"))
+}
+
+// A computed index belongs to chain_suffix.
+priv fn static_index(s: str, open: u64) -> bool fails { Failure } {
+    let i = trivia(s,open+1)?
+    let quote = byte_at(s,i)
+    if quote == 34 || quote == 39 {
+        i += 1
+        while i < s.len() && s.byte(i) != quote {
+            if s.byte(i) == 92 { return false }
+            i += 1
+        }
+        if i >= s.len() { return false }
+        i += 1
+    } else {
+        if !syntax_digit(quote) { return false }
+        while syntax_digit(byte_at(s,i)) { i += 1 }
+    }
+    byte_at(s,trivia(s,i)?) == 93
+}
+
+// Property reads after a call. Stop before a method, which the caller chains.
+priv fn member_tail(s: str, mut p: Syntax, move left: str) -> str fails { Failure } {
+    let path: Vec<str> = []
+    let optional: Vec<u64> = []
+    loop {
+        if path.len() >= 32 { fail unsupported() }
+        let safe = byte_at(s,p.at) == 63 && byte_at(s,p.at+1) == 46
+        let dot = if safe { p.at+1 } else { p.at }
+        let key = ""
+        if byte_at(s,dot) == 46 {
+            if method_at(s,dot)? != "" {
+                break
+            }
+            if safe { optional.push(path.len()) }
+            expect_token(s,mut p,if safe { "?." } else { "." })?
+            key = identifier(s,mut p)?
+        } else if !safe && byte_at(s,p.at) == 91 && static_index(s,p.at)? {
+            expect_token(s,mut p,"[")?
+            key = if quoted(s,p.at) { syntax_string(s,mut p)? } else { syntax_integer(s,mut p)? }
+            expect_token(s,mut p,"]")?
+        } else { break }
+        if !safe_key(key) { fail unsupported() }
+        path.push(move key)
+    }
+    if path.is_empty() { return move left }
+    let flags = if optional.is_empty() { "" } else { ",\"optional\":${std.json.encode(optional)}" }
+    each_node("member",",\"path\":${std.json.encode(path)}$flags",[move left])
+}
+
+// A synchronous callback with no effects. Parameters and constants never
+// shadow a visible name, so one flat scope is enough to evaluate it.
+priv fn pure_callback(s: str, mut p: Syntax, depth: u64, limit: u64) -> Callback fails { Failure } {
+    let ordinary = eat(s,mut p,"function")?
+    let parens = eat(s,mut p,"(")?
+    if ordinary && !parens { fail unsupported() }
+    let effects = p.names.remove(":effects")
+    let outer = p.names.clone()
+    let aliases = p.aliases.clone()
+    let params: Vec<str> = []
+    let parts: Vec<Part> = []
+    while !parens || !eat(s,mut p,")")? {
+        if params.len() >= limit { fail unsupported() }
+        if parens && pattern_start(s,p) {
+            let slot = ":item${p.at}"
+            let found = pattern_parts(s,mut p,slot_ref(slot),false)?
+            for part in found { parts.push(part.clone()) }
+            params.push(move slot)
+        } else {
+            let name = binding_name(s,mut p)?
+            // A loop header hides its own binding from its source. A parameter
+            // of that name is the only one the callback can see.
+            if (p.aliases.get(name) ?? "") == ":tdz:$name" && !params.contains(name) { let _ = p.aliases.remove(name) }
+            else if !p.names.insert(name.clone()) { fail unsupported() }
+            params.push(move name)
+        }
+        if !parens { break }
+        type_annotation(s,mut p)?
+        if !eat(s,mut p,",")? {
+            expect_token(s,mut p,")")?
+            break
+        }
+    }
+    for part in parts {
+        if !p.names.insert(part.name.clone()) { fail unsupported() }
+    }
+    if !ordinary { arrow_token(s,mut p)? }
+    let block = eat(s,mut p,"{")?
+    if ordinary && !block { fail unsupported() }
+    let simple = parts.is_empty()
+    let body = ""
+    if block && word_at(s,p.at) == "return" {
+        // Keep the original one-statement body free of the wider block node.
+        expect_token(s,mut p,"return")?
+        if p.newline { fail unsupported() }
+        body = if byte_at(s,p.at) == 59 || byte_at(s,p.at) == 125 { undefined_node() }
+            else { syntax_expr(s,mut p,false,depth+1,0)? }
+        let _ = eat(s,mut p,";")?
+        expect_token(s,mut p,"}")?
+    } else if block {
+        simple = false
+        body = block_expr(s,mut p,depth+1)?
+        if body == "" { body = undefined_node() }
+    } else { body = syntax_expr(s,mut p,false,depth+1,0)? }
+    p.names = move outer
+    p.aliases = move aliases
+    if effects { let _ = p.names.insert(":effects") }
+    Callback { params:move params, parts:move parts, body:move body, simple }
+}
+
+priv fn block_value(s: str, mut p: Syntax, depth: u64) -> str fails { Failure } {
+    if eat(s,mut p,"throw")? {
+        return throw_node(s,mut p)?
+    }
+    expect_token(s,mut p,"return")?
+    if p.newline { fail unsupported() }
+    if byte_at(s,p.at) == 59 || byte_at(s,p.at) == 125 {
+        syntax_end(s,mut p)?
+        return undefined_node()
+    }
+    let value = syntax_expr(s,mut p,false,depth+1,0)?
+    syntax_end(s,mut p)?
+    move value
+}
+
+// Constants, guard clauses and a final return become one expression. An
+// empty result means that control reached the closing brace.
+priv fn block_expr(s: str, mut p: Syntax, depth: u64) -> str fails { Failure } {
+    if depth > 16 || p.nodes >= 2048 { fail unsupported() }
+    p.nodes += 1
+    let outer = p.names.clone()
+    let names: Vec<str> = []
+    let items: Vec<str> = []
+    let result = ""
+    loop {
+        if eat(s,mut p,";")? { continue }
+        if eat(s,mut p,"}")? { break }
+        if names.len() >= 256 { fail unsupported() }
+        if eat(s,mut p,"const")? || eat(s,mut p,"let")? {
+            if pattern_start(s,p) {
+                let slot = ":value${p.at}"
+                let parts = pattern_parts(s,mut p,slot_ref(slot),false)?
+                expect_token(s,mut p,"=")?
+                items.push(syntax_expr(s,mut p,false,depth+1,0)?)
+                names.push(move slot)
+                for part in parts {
+                    if !p.names.insert(part.name.clone()) { fail unsupported() }
+                    names.push(part.name.clone())
+                    items.push(part.node.clone())
+                }
+            } else {
+                let name = binding_name(s,mut p)?
+                type_annotation(s,mut p)?
+                expect_token(s,mut p,"=")?
+                items.push(syntax_expr(s,mut p,false,depth+1,0)?)
+                if !p.names.insert(name.clone()) { fail unsupported() }
+                names.push(move name)
+            }
+            syntax_end(s,mut p)?
+            continue
+        }
+        if !eat(s,mut p,"if")? {
+            result = block_value(s,mut p,depth)?
+            expect_token(s,mut p,"}")?
+            break
+        }
+        expect_token(s,mut p,"(")?
+        let condition = syntax_expr(s,mut p,false,depth+1,0)?
+        expect_token(s,mut p,")")?
+        let yes = if eat(s,mut p,"{")? { block_expr(s,mut p,depth+1)? } else { block_value(s,mut p,depth)? }
+        // An arm that falls through could only matter through an effect.
+        if yes == "" { fail unsupported() }
+        let no = ""
+        if eat(s,mut p,"else")? {
+            no = if eat(s,mut p,"{")? { block_expr(s,mut p,depth+1)? } else { block_value(s,mut p,depth)? }
+            if no == "" { fail unsupported() }
+            let _ = eat(s,mut p,";")?
+            expect_token(s,mut p,"}")?
+        } else {
+            no = block_expr(s,mut p,depth+1)?
+            if no == "" { no = undefined_node() }
+        }
+        result = "{\"kind\":\"?:\",\"items\":[$condition,$yes,$no]}"
+        break
+    }
+    p.names = move outer
+    if names.is_empty() { return move result }
+    // A constant can throw. Never drop one because nothing reads it.
+    if result == "" { result = undefined_node() }
+    items.push(move result)
+    each_node("let",",\"names\":${std.json.encode(names)}",items)
+}
+
+priv fn parts_field(parts: Vec<Part>) -> str {
+    if parts.is_empty() { return "" }
+    let rows: Vec<str> = []
+    for part in parts { rows.push("{\"name\":${q(part.name)},\"node\":${part.node}}") }
+    ",\"parts\":${list(rows)}"
+}
+
+// The guest names the callee in "is not a function". Slots are private, so
+// recover the source name while the scope is still open.
+priv fn callee_source(p: Syntax, node: std.json.Value) -> str {
+    let slot = text(node,"name")
+    if !slot.starts_with(":") { return move slot }
+    for name in p.aliases.keys_view() {
+        if (p.aliases.get(name) ?? "") == slot { return name.clone() }
+    }
+    ""
+}
+
+// Only a receiver nobody else can read may be sorted in place.
+priv fn fresh_array(node: std.json.Value) -> bool {
+    let kind = text(node,"kind")
+    if kind == "array" || kind == "map" { return true }
+    // Nodes of the expression grammar that always build a new array.
+    if kind == "builtin" {
+        let name = text(node,"name")
+        return name == "Object.keys" || name == "Object.values" || name == "Object.entries"
+    }
+    if kind == "chain" {
+        let links = field(node,"links")
+        if links.len() == 0 { return false }
+        let link = links.at(links.len()-1) ?? return false
+        let copies: Vec<str> = ["split","flat","toReversed","toSorted","toSpliced"]
+        return text(link,"op") == "call" && copies.contains(text(link,"key"))
+    }
+    let methods: Vec<str> = ["array","map","filter","flatMap","sort","toSorted","from"]
+    kind == "each" && methods.contains(text(node,"method"))
+}
+
+// These copy an array but also exist on strings, where sort then raises the
+// guest's TypeError. push has no such check, so fresh_array leaves them out.
+priv fn copied_chain(node: std.json.Value) -> bool {
+    if text(node,"kind") != "chain" { return false }
+    let links = field(node,"links")
+    if links.len() == 0 { return false }
+    let link = links.at(links.len()-1) ?? return false
+    let copies: Vec<str> = ["slice","concat","reverse","with"]
+    text(link,"op") == "call" && copies.contains(text(link,"key"))
+}
+
+// p.at is on the dot. An empty result leaves the parser where it was.
+priv fn collection_suffix(s: str, mut p: Syntax, depth: u64, left: str) -> str fails { Failure } {
+    let key = method_at(s,p.at)?
+    let pending = depth == 0 && (key == "forEach" && p.names.contains(":forEach") ||
+        key == "map" && p.names.contains(":taskMap") && task_factory(s,p.at)?)
+    if !pending && key != "entries" && !callback_method(key) { return "" }
+    let receiver = std.json.Value.parse(left) ?? fail unsupported()
+    let kind = kind_of(receiver)?
+    if kind == "literal" || field(receiver,"optional").len() > 0 { fail unsupported() }
+    let label = if kind == "ref" { callee_source(p,receiver) } else { "" }
+    for token in [".",key.clone(),"("] { expect_token(s,mut p,token)? }
+    let named = ",\"source\":${q(label)}"
+    if pending { return each_node("pending",named,[left.clone()]) }
+    if key != "map" { fresh_only(mut p) }
+    if key == "entries" {
+        expect_token(s,mut p,")")?
+        let _ = p.declared.insert(":collections")
+        return each_node("entries",named,[left.clone()])
+    }
+    if key == "sort" && !fresh_array(receiver) && !copied_chain(receiver) { fail unsupported() }
+    if kind == "ref" && text(receiver,"name") == "args" { p.map_paths.push(field(receiver,"path").encode()) }
+    let items: Vec<str> = [left.clone()]
+    if (key == "sort" || key == "toSorted") && eat(s,mut p,")")? {
+        return member_tail(s,mut p,each_node(key,"$named,\"params\":[]",items))?
+    }
+    let reducing = key == "reduce" || key == "reduceRight"
+    let limit: u64 = if reducing { 4 } else if key == "sort" || key == "toSorted" { 2 } else { 3 }
+    let callback = pure_callback(s,mut p,depth,limit)?
+    let nested = callback.body.contains("\"kind\":\"each\"") || callback.body.contains("\"kind\":\"map\"")
+    items.push(callback.body.clone())
+    let trailing = false
+    if eat(s,mut p,",")? {
+        trailing = byte_at(s,p.at) == 41
+        if !trailing && reducing { items.push(syntax_expr(s,mut p,false,depth+1,0)?) }
+        // Even an ignored receiver argument can throw. Only accept null.
+        else if !trailing { expect_token(s,mut p,"null")? }
+        if !trailing { let _ = eat(s,mut p,",")? }
+    }
+    expect_token(s,mut p,")")?
+    // Programs with the original map grammar keep their node, and with it the
+    // import of pauses the previous engine saved.
+    if key == "map" && callback.simple && !nested && !trailing && (kind == "ref" || kind == "array") {
+        let node = "{\"kind\":\"map\",\"params\":${std.json.encode(callback.params)},\"items\":${list(items)}}"
+        let tail = member_tail(s,mut p,node.clone())?
+        if tail != node { fresh_only(mut p) }
+        return move tail
+    }
+    fresh_only(mut p)
+    let extra = "$named,\"params\":${std.json.encode(callback.params)}${parts_field(callback.parts)}"
+    member_tail(s,mut p,each_node(key,extra,items))?
+}
+
+// Does the callback of this map return a closure for parallel()?
+priv fn task_factory(s: str, dot: u64) -> bool fails { Failure } {
+    let i = trivia(s,trivia(s,dot+1)?+3)?
+    i = trivia(s,i+1)?
+    if byte_at(s,i) == 40 {
+        let depth: u64 = 0
+        while i < s.len() {
+            let b = s.byte(i)
+            if b == 34 || b == 39 || b == 96 || b == 47 { return false }
+            if b == 40 { depth += 1 }
+            if b == 41 { depth -= 1 }
+            i += 1
+            if depth == 0 { break }
+        }
+    } else { i += word_at(s,i).len() }
+    i = trivia(s,i)?
+    if !s[i..s.len()].starts_with("=>") { return false }
+    i = trivia(s,i+2)?
+    if byte_at(s,i) != 40 { return false }
+    i = trivia(s,i+1)?
+    if byte_at(s,i) != 41 { return false }
+    s[trivia(s,i+1)?..s.len()].starts_with("=>")
+}
+
+// name.path.map(...) keeps the original batch grammar and its saved offsets.
+priv fn direct_map(s: str, at: u64) -> bool fails { Failure } {
+    let i = trivia(s,at+word_at(s,at).len())?
+    while i < s.len() {
+        if s.byte(i) == 91 {
+            i = (s.find_from("]",i) ?? return false)+1
+        } else if s.byte(i) == 46 {
+            let method = method_at(s,i)?
+            if method != "" { return method == "map" && task_factory(s,i)? }
+            let start = trivia(s,i+1)?
+            let name = word_at(s,start)
+            if name == "" { return false }
+            i = start+name.len()
+        } else { return false }
+        i = trivia(s,i)?
+    }
+    false
+}
+
+// Finish a chain whose last map builds the tasks of parallel(). An empty
+// left side starts from a name.
+priv fn mapped_source(s: str, mut p: Syntax, move left: str) -> str fails { Failure } {
+    fresh_only(mut p)
+    let _ = p.names.insert(":taskMap")
+    let raw = if left == "" { syntax_expr(s,mut p,false,0,0)? } else { expr_suffix(s,mut p,0,0,move left)? }
+    let _ = p.names.remove(":taskMap")
+    pending_source(raw)?.encode()
+}
+
+priv fn pending_source(raw: str) -> std.json.Value fails { Failure } {
+    let node = std.json.Value.parse(raw) ?? fail unsupported()
+    if text(node,"kind") != "each" || text(node,"method") != "pending" { fail unsupported() }
+    field(node,"items").at(0) ?? fail unsupported()
+}
+
+// new Set, new Map, reads of a local one, Array.from and Array.isArray.
+priv fn collection_atom(s: str, mut p: Syntax, depth: u64) -> str fails { Failure } {
+    let name = word_at(s,p.at)
+    if name == "new" {
+        let kind = word_at(s,trivia(s,p.at+3)?)
+        if kind != "Set" && kind != "Map" { return "" }
+        expect_token(s,mut p,"new")?
+        expect_token(s,mut p,kind)?
+        claim_global(mut p,kind)?
+        fresh_only(mut p)
+        skip_types(s,mut p)?
+        let items: Vec<str> = []
+        if eat(s,mut p,"(")? {
+            if !eat(s,mut p,")")? {
+                items.push(syntax_expr(s,mut p,false,depth+1,0)?)
+                let _ = eat(s,mut p,",")?
+                expect_token(s,mut p,")")?
+            }
+        }
+        let map = kind == "Map"
+        return group_tail(s,mut p,each_node("group",",\"map\":$map",items),map,depth)?
+    }
+    if name == "Array" && !p.names.contains(name) {
+        let method = method_at(s,trivia(s,p.at+5)?)?
+        if method != "from" && method != "isArray" { return "" }
+        claim_global(mut p,name)?
+        fresh_only(mut p)
+        for token in ["Array",".",method.clone(),"("] { expect_token(s,mut p,token)? }
+        let items: Vec<str> = [syntax_expr(s,mut p,false,depth+1,0)?]
+        let extra = ",\"params\":[]"
+        if eat(s,mut p,",")? && method == "from" && byte_at(s,p.at) != 41 {
+            let callback = pure_callback(s,mut p,depth,2)?
+            items.push(callback.body.clone())
+            extra = ",\"params\":${std.json.encode(callback.params)}${parts_field(callback.parts)}"
+            let _ = eat(s,mut p,",")?
+        }
+        expect_token(s,mut p,")")?
+        let _ = p.declared.insert(":collections")
+        return member_tail(s,mut p,each_node(method,extra,items))?
+    }
+    if name == "" || !p.names.contains(name) { return "" }
+    let slot = p.aliases.get(name) ?? name.clone()
+    let map = p.names.contains(":group:Map:$slot")
+    if !map && !p.names.contains(":group:Set:$slot") { return "" }
+    let _ = identifier(s,mut p)?
+    let slot = resolve(mut p,name)?
+    group_tail(s,mut p,slot_ref(slot),map,depth)?
+}
+
+priv fn group_tail(s: str, mut p: Syntax, value: str, map: bool, depth: u64) -> str fails { Failure } {
+    let _ = p.declared.insert(":collections")
+    let extra = ",\"map\":$map"
+    if byte_at(s,p.at) != 46 {
+        // Legal only where something iterates it. check_restricted enforces it.
+        return each_node("groupList","$extra,\"list\":\"self\"",[value.clone()])
+    }
+    let method = method_at(s,p.at)?
+    expect_token(s,mut p,".")?
+    if method == "" {
+        expect_token(s,mut p,"size")?
+        return each_node("groupSize",extra,[value.clone()])
+    }
+    expect_token(s,mut p,method)?
+    expect_token(s,mut p,"(")?
+    if method == "has" || method == "get" && map {
+        let key = syntax_expr(s,mut p,false,depth+1,0)?
+        expect_token(s,mut p,")")?
+        if method == "has" { return each_node("groupHas",extra,[value.clone(),move key]) }
+        return member_tail(s,mut p,each_node("groupGet",extra,[value.clone(),move key]))?
+    }
+    if method != "keys" && method != "values" && method != "entries" { fail unsupported() }
+    expect_token(s,mut p,")")?
+    each_node("groupList","$extra,\"list\":\"$method\"",[value.clone()])
+}
+
+// Give a declared Set or Map its private representation. Its slot is never
+// writable, so the group stays known for the whole scope.
+priv fn note_group(mut p: Syntax, slot: str, mut args: Vec<str>) -> bool fails { Failure } {
+    if args.len() != 1 || !args[0].contains("\"method\":\"group\"") { return false }
+    let node = std.json.Value.parse(args[0]) ?? fail unsupported()
+    if text(node,"method") != "groupList" || text(node,"list") != "self" { return false }
+    let group = field(node,"items").at(0) ?? fail unsupported()
+    if text(group,"method") != "group" { return false }
+    let kind = if field(group,"map") is .Bool(true) { "Map" } else { "Set" }
+    let _ = p.names.insert(":group:$kind:$slot")
+    args = [group.encode()]
+    true
+}
+
+priv fn spread_item(s: str, mut p: Syntax, depth: u64) -> str fails { Failure } {
+    fresh_only(mut p)
+    "{\"kind\":\"spread\",\"items\":[${syntax_expr(s,mut p,false,depth+1,0)?}]}"
+}
+
+// Statements that change a local collection, and forEach. None of these
+// admits a method on a path, so the receiver is always one local slot.
+priv fn collection_statement(s: str, mut p: Syntax, mut body: Vec<str>, depth: u64) -> bool fails { Failure } {
+    let name = word_at(s,p.at)
+    let literal = byte_at(s,p.at) == 91
+    if name == "" && !literal { return false }
+    if !literal {
+        if name != "args" && !p.names.contains(name) { return false }
+        let next = trivia(s,p.at+name.len())?
+        if byte_at(s,next) != 46 && byte_at(s,next) != 91 { return false }
+        let method = method_at(s,next)?
+        let slot = p.aliases.get(name) ?? name.clone()
+        let map = p.names.contains(":group:Map:$slot")
+        if map || p.names.contains(":group:Set:$slot") {
+            group_write(s,mut p,mut body,name,method,map)?
+            return true
+        }
+        if method == "push" && name != "args" {
+            append_statement(s,mut p,mut body,name)?
+            return true
+        }
+        // An assignment to a path belongs to the expression grammar.
+        if !each_ahead(s,p.at) { return false }
+    }
+    for_each(s,mut p,mut body,depth)?
+    true
+}
+
+// A cheap filter. The parser below still decides what the text means.
+priv fn each_ahead(s: str, at: u64) -> bool {
+    let rest = s[at..s.len()]
+    let end = rest.find(".forEach") ?? return false
+    let stop = rest.find(";") ?? rest.len()
+    end < stop || rest[0..end].contains("{")
+}
+
+priv fn group_write(s: str, mut p: Syntax, mut body: Vec<str>, name: str, method: str, map: bool) fails { Failure } {
+    let count: u64 = match method {
+        "add" => if map { fail unsupported() } else { 1 },
+        "set" => if map { 2 } else { fail unsupported() },
+        "delete" => 1,
+        "clear" => 0,
+        _ => fail unsupported(),
+    }
+    let _ = identifier(s,mut p)?
+    let slot = resolve(mut p,name)?
+    for token in [".",method.clone(),"("] { expect_token(s,mut p,token)? }
+    let args = written_values(s,mut p,mut body)?
+    if args.len() != count { fail unsupported() }
+    for arg in args { if arg.starts_with("{\"kind\":\"spread\"") { fail unsupported() } }
+    syntax_end(s,mut p)?
+    fresh_only(mut p)
+    let _ = p.declared.insert(":collections")
+    body.push("{\"op\":\"collect\",\"name\":${q(slot)},\"method\":\"$method\",\"map\":$map,\"args\":${list(args)},\"bind\":\"\",\"ret\":false}")
+}
+
+priv fn append_statement(s: str, mut p: Syntax, mut body: Vec<str>, name: str) fails { Failure } {
+    let _ = identifier(s,mut p)?
+    let slot = resolve(mut p,name)?
+    for token in [".","push","("] { expect_token(s,mut p,token)? }
+    let args = written_values(s,mut p,mut body)?
+    if args.is_empty() { fail unsupported() }
+    syntax_end(s,mut p)?
+    fresh_only(mut p)
+    let _ = p.declared.insert(":collections")
+    body.push("{\"op\":\"append\",\"name\":${q(slot)},\"args\":${list(args)},\"bind\":\"\",\"ret\":false}")
+}
+
+// Only the first value may suspend. A later one would run after the pause
+// although the program evaluates its left neighbours before it.
+priv fn written_values(s: str, mut p: Syntax, mut body: Vec<str>) -> Vec<str> fails { Failure } {
+    let args: Vec<str> = []
+    while !eat(s,mut p,")")? {
+        if args.len() >= 16 { fail unsupported() }
+        if eat(s,mut p,"...")? { args.push(spread_item(s,mut p,0)?) }
+        else {
+            let first = args.is_empty()
+            let result = if first { awaited_helper(s,mut p,mut body)? } else { "" }
+            let before = p.effects
+            if result == "" { result = ordered_expr(s,mut p,mut body,false,"")? }
+            if !first && before != p.effects { fail unsupported() }
+            args.push(move result)
+        }
+        if !eat(s,mut p,",")? {
+            expect_token(s,mut p,")")?
+            break
+        }
+    }
+    move args
+}
+
+// The expression grammar suspends on ask only. Accept a whole agent, nextJob
+// or reply call as the value and keep its answer in a private slot.
+priv fn awaited_helper(s: str, mut p: Syntax, mut body: Vec<str>) -> str fails { Failure } {
+    if word_at(s,p.at) != "await" { return "" }
+    let helper = word_at(s,trivia(s,p.at+5)?)
+    if helper != "agent" && helper != "nextJob" && helper != "reply" { return "" }
+    if p.names.contains(helper) || body.len() >= 255 { fail unsupported() }
+    expect_token(s,mut p,"await")?
+    expect_token(s,mut p,helper)?
+    if helper == "reply" { note_reply(mut p)? }
+    let args = syntax_call(s,mut p,helper)?
+    let slot = ":written${body.len()}"
+    body.push("{\"bind\":${q(slot)},\"op\":\"$helper\",\"args\":${list(args)},\"ret\":false}")
+    slot_ref(slot)
+}
+
+// forEach over an array is a loop whose return is a continue. Its callback
+// stays synchronous, so any row that could suspend refuses the program.
+priv fn for_each(s: str, mut p: Syntax, mut body: Vec<str>, depth: u64) fails { Failure } {
+    if depth >= 16 || body.len() >= 255 { fail unsupported() }
+    fresh_only(mut p)
+    let _ = p.names.insert(":forEach")
+    let raw = syntax_expr(s,mut p,false,0,0)?
+    let _ = p.names.remove(":forEach")
+    let source = pending_source(raw)?
+    let label = callee_source(p,source)
+    let names = p.names.clone()
+    let aliases = p.aliases.clone()
+    let header = body.len()
+    body.push("")
+    let row = ":row$header"
+    let ordinary = eat(s,mut p,"function")?
+    let parens = eat(s,mut p,"(")?
+    if ordinary && !parens { fail unsupported() }
+    let parts: Vec<Part> = []
+    let index = ""
+    let count: u64 = 0
+    while !parens || !eat(s,mut p,")")? {
+        if count >= 2 { fail unsupported() }
+        if parens && count == 0 && pattern_start(s,p) { parts = pattern_parts(s,mut p,slot_ref(row),true)? }
+        else {
+            let name = binding_name(s,mut p)?
+            if name == row || name == index || !p.names.insert(name.clone()) { fail unsupported() }
+            if count == 0 { row = move name } else { index = move name }
+        }
+        count += 1
+        if !parens { break }
+        type_annotation(s,mut p)?
+        if !eat(s,mut p,",")? {
+            expect_token(s,mut p,")")?
+            break
+        }
+    }
+    if !ordinary { arrow_token(s,mut p)? }
+    bind_parts(mut p,mut body,parts,false,false)?
+    if index != "" {
+        let position = each_node("position",",\"loop\":$header",[])
+        body.push("{\"bind\":${q(index)},\"op\":\"value\",\"args\":[$position],\"ret\":false}")
+    }
+    let _ = p.names.insert(":callback")
+    let enclosing = p.can_break
+    let skips = p.continues.len()
+    p.can_break = false
+    let first = body.len()
+    let block = eat(s,mut p,"{")?
+    if ordinary && !block { fail unsupported() }
+    let keywords = " if for while try throw return const let break continue function async await "
+    if !block && keywords.contains(" ${word_at(s,p.at)} ") { fail unsupported() }
+    syntax_statements(s,mut p,mut body,depth+1,!block)?
+    if block { expect_token(s,mut p,"}")? }
+    p.can_break = enclosing
+    p.names = move names
+    p.aliases = move aliases
+    for i in first..body.len() {
+        // A blank row is a return that still needs its target.
+        if body[i] == "" { continue }
+        let item = std.json.Value.parse(body[i]) ?? fail unsupported()
+        let sync: Vec<str> = ["value","append","collect","log","phase","step","throw","try","branch","jump","breakFor",
+            "forOf","while","next","increment","constIncrement"]
+        if !sync.contains(text(item,"op")) || has(item,"async") { fail unsupported() }
+    }
+    let _ = eat(s,mut p,",")?
+    expect_token(s,mut p,")")?
+    syntax_end(s,mut p)?
+    let trailer = body.len()
+    if trailer >= 256 { fail unsupported() }
+    while p.continues.len() > skips {
+        let at = p.continues.pop() ?? fail unsupported()
+        let _ = body.replace(at,"{\"op\":\"jump\",\"transfer\":true,\"args\":[],\"target\":$trailer,\"bind\":\"\",\"ret\":false}") ?? fail unsupported()
+    }
+    body.push("{\"op\":\"next\",\"args\":[],\"target\":$header,\"bind\":\"\",\"ret\":false}")
+    let listed = each_node("listed",",\"source\":${q(label)}",[source.encode()])
+    let _ = body.replace(header,"{\"op\":\"forOf\",\"args\":[$listed],\"target\":${body.len()},\"bind\":${q(row)},\"ret\":false}") ?? fail unsupported()
+}
+
+// return inside a forEach callback. An inner loop would have to drop its
+// iterator on the way out, so refuse it there.
+priv fn callback_return(s: str, mut p: Syntax, mut body: Vec<str>) fails { Failure } {
+    if p.can_break || body.len() >= 255 { fail unsupported() }
+    let next = byte_at(s,p.at)
+    if !p.newline && next != 59 && next != 125 {
+        let value = syntax_expr(s,mut p,false,0,0)?
+        body.push("{\"bind\":\"\",\"op\":\"value\",\"args\":[$value],\"ret\":false}")
+    }
+    syntax_end(s,mut p)?
+    p.continues.push(body.len())
+    body.push("")
+}
+
+// Sets, Maps and iterators have no JSON form. Refuse one that reaches any
+// place other than a loop header, a spread or Array.from.
+priv fn check_restricted(node: std.json.Value, allowed: bool) fails { Failure } {
+    if node.is_array() {
+        for i in 0..node.len() { check_restricted(node.at(i) ?? fail unsupported(),allowed)? }
+        return
+    }
+    if !node.is_object() { return }
+    let method = if text(node,"kind") == "each" { text(node,"method") } else { "" }
+    if (method == "groupList" || method == "entries") && !allowed { fail unsupported() }
+    let items = field(node,"items")
+    let iterates = text(node,"kind") == "spread" || method == "from" || method == "group"
+    for i in 0..items.len() { check_restricted(items.at(i) ?? fail unsupported(),iterates && i == 0)? }
+    check_restricted(field(node,"args"),text(node,"op") == "forOf")?
+    for name in ["parts","node","source"] { check_restricted(field(node,name),false)? }
+}
+
+priv fn bare_ref(node: std.json.Value, slot: str) -> bool {
+    text(node,"kind") == "ref" && text(node,"name") == slot && field(node,"path").len() == 0
+}
+
+// Can the value of this node contain the very array held in the slot?
+// Reading its elements is harmless. An unknown node counts as an alias.
+priv fn aliases_slot(node: std.json.Value, slot: str) -> bool {
+    let kind = text(node,"kind")
+    if kind == "ref" { return bare_ref(node,slot) }
+    let plain: Vec<str> = ["literal","!","typeof","join","template","repeat","+","-","*","<",">","<=",">=",
+        "===","!==","==","!=","nullish","includesNull","/","%","**","&","|","^","<<",">>",">>>","negate","positive","~",
+        "constant","instanceof","void"]
+    if plain.contains(kind) { return false }
+    let method = text(node,"method")
+    let scalar: Vec<str> = ["some","every","findIndex","findLastIndex","groupSize","groupHas","isArray","position","keys","undefined"]
+    if kind == "each" && scalar.contains(method) { return false }
+    // These two return or store their arguments. Every other global function
+    // copies the elements it reads.
+    let global = text(node,"name")
+    let copies = kind == "builtin" && global != "JSON.parse" && global != "Array.of"
+    let builds: Vec<str> = ["array","object","let"]
+    let elements = kind == "spread" || kind == "map" || kind == "chain" && field(node,"links").len() > 0 || kind == "each" && !builds.contains(method)
+    let items = field(node,"items")
+    let receiver = items.at(0) ?? .Null
+    // The last callback parameter is the array itself.
+    let whole: u64 = if method.starts_with("reduce") { 4 } else { 3 }
+    if elements && field(node,"params").len() >= whole && bare_ref(receiver,slot) { return true }
+    for i in 0..items.len() {
+        let item = items.at(i) ?? continue
+        if (copies || elements && i == 0) && bare_ref(item,slot) { continue }
+        if aliases_slot(item,slot) { return true }
+    }
+    let parts = field(node,"parts")
+    for i in 0..parts.len() {
+        if aliases_slot(field(parts.at(i) ?? continue,"node"),slot) { return true }
+    }
+    false
+}
+
+priv fn row_aliases(row: std.json.Value, slot: str) -> bool {
+    let args = field(row,"args")
+    for i in 0..args.len() { if aliases_slot(args.at(i) ?? continue,slot) { return true } }
+    false
+}
+
+priv fn writes_slot(row: std.json.Value, slot: str) -> bool {
+    let op = text(row,"op")
+    (op == "append" || op == "collect") && text(row,"name") == slot
+}
+
+// The runtime copies values. That matches the guest only while no second name
+// can observe a write, so prove it for every slot a program appends to.
+priv fn check_owner(body: Vec<std.json.Value>, slot: str, array: bool) fails { Failure } {
+    let binds: u64 = 0
+    let declared: u64 = 0
+    let last: u64 = 0
+    for i in 0..body.len() {
+        if writes_slot(body[i],slot) { last = i }
+        if text(body[i],"bind") != slot { continue }
+        binds += 1
+        declared = i
+        if !array { continue }
+        let op = text(body[i],"op")
+        let results: Vec<str> = ["agent","ask","nextJob","step","parallel","pipeline"]
+        if results.contains(op) { continue }
+        if op != "value" || !fresh_array(field(body[i],"args").at(0) ?? fail unsupported()) { fail unsupported() }
+    }
+    if binds == 0 { fail unsupported() }
+    for i in 0..body.len() {
+        let row = body[i]
+        let op = text(row,"op")
+        if op == "forOf" {
+            // The guest iterates live. Refuse a write inside the loop.
+            let source = field(row,"args").at(0) ?? fail unsupported()
+            let method = text(source,"method")
+            let live = bare_ref(source,slot) || (method == "groupList" || method == "entries" || method == "listed") &&
+                bare_ref(field(source,"items").at(0) ?? .Null,slot)
+            let end = field(row,"target").as_u64() ?? fail unsupported()
+            for j in i+1..end { if live && writes_slot(body[j],slot) { fail unsupported() } }
+            if live { continue }
+        }
+        if !array || !row_aliases(row,slot) { continue }
+        let stored = op == "value" && text(row,"bind") != "" || op == "append" || op == "collect" || op == "forOf"
+        if !stored { continue }
+        // A finished array may be stored. Every write has to come first, also
+        // on the next turn of a loop that does not create the array again.
+        if binds != 1 || declared >= i || last >= i { fail unsupported() }
+        for head in declared+1..i {
+            if loop_header(text(body[head],"op")) && (field(body[head],"target").as_u64() ?? 0) > i { fail unsupported() }
+        }
+    }
+}
+
+priv fn check_collections(rows: Vec<str>) fails { Failure } {
+    let body: Vec<std.json.Value> = []
+    for row in rows {
+        let item = std.json.Value.parse(row) ?? fail unsupported()
+        check_restricted(item,false)?
+        body.push(move item)
+    }
+    let seen: Set<str> = Set.new()
+    for i in 0..body.len() {
+        let op = text(body[i],"op")
+        if op != "append" && op != "collect" { continue }
+        let slot = text(body[i],"name")
+        if seen.insert(slot.clone()) { check_owner(body,slot,op == "append")? }
+    }
+}

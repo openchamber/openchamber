@@ -1,0 +1,180 @@
+namespace server
+
+priv fn update_install(host: UpdateRuntime, version: str, required: str, feed: std.json.Value) -> UpdateReply needs { UpdateInstaller } {
+    if !required.is_empty() {
+        let error = "OpenChamber $version needs OpenCode $required. This server has ${host.cli}. Update OpenCode first."
+        return update_answer(409,"{\"code\":\"OPENCODE_TOO_OLD\",\"error\":${std.json.encode(error)},\"requiredOpenCodeVersion\":\"$required\",\"openCodeVersion\":${std.json.encode(host.cli)}}")
+    }
+    if host.manager == "manual" {
+        return update_answer(409,r#"{"error":"This copy can't update itself. Install the new version the way you installed it."}"#)
+    }
+    if host.pm == "npm" && !host.permission_dir.is_empty() {
+        return update_answer(409,"{\"code\":\"UPDATE_NPM_PERMISSION_DENIED\",\"directory\":${std.json.encode(host.permission_dir)},\"error\":${std.json.encode(host.permission_message)}}")
+    }
+    if host.manager == "foreground" {
+        return update_answer(409,r#"{"error":"Foreground servers must be updated by their service manager. Set OPENCHAMBER_SYSTEMD_UNIT when running under systemd, or run openchamber update and restart the service."}"#)
+    }
+    let target = update_target(version)
+    if target.is_empty() {
+        let message = "Invalid target version for update: $version"
+        return update_answer(500,"{\"error\":${std.json.encode(message)}}")
+    }
+    let pm = host.pm
+    let args: Vec<str> = match pm {
+        "pnpm" | "bun" => [pm.clone(),"add","-g"],
+        "yarn" => ["yarn","global","add"],
+        "npm" => ["npm","install","-g"],
+        _ => return update_answer(500,r#"{"error":"Failed to install update"}"#),
+    }
+    if pm == "pnpm" && !(update_order(update_target(update_text(feed,"pnpmVersion")),"10.4.0") is .Less) {
+        args.push("--allow-build=msgpackr-extract")
+        args.push("--allow-build=node-pty")
+    }
+    args.push(if host.manager == "npm" { "@openchamber/web@$target" } else { "@openchamber/native@$target" })
+    let error = UpdateInstaller.run(args)
+    if !error.is_empty() { return update_answer(500,"{\"error\":${std.json.encode(error)}}") }
+    let out = std.json.object()
+    out.push("success",.Bool(true))
+    out.push("version",.Str(version.clone()))
+    out.push("packageManager",.Str(pm.clone()))
+    out.push("autoRestart",.Bool(host.manager != "container"))
+    if host.manager == "container" { out.push("message",.Str("Update starting, server will stay online")) }
+    else {
+        out.push("message",.Str("Update starting, server will restart shortly"))
+        out.push("restartManager",.Str(if host.manager == "npm" { "cli" } else { host.manager.clone() }))
+    }
+    update_answer(200,out.finish().encode())
+}
+
+priv fn update_required(host: UpdateRuntime, feed: std.json.Value, version: str) -> str {
+    let engine = update_text(update_field(feed,"requirements"),update_target(version)).trim()
+    if !engine.starts_with(">=") || update_target(host.cli) != host.cli || host.cli.is_empty() { return "" }
+    let required = update_unprefix(engine[2..engine.len()].trim())
+    if update_plain(required) && update_order(host.cli,required,"release") is .Less { required } else { "" }
+}
+
+priv fn update_android(feed: std.json.Value, current: str) -> UpdateReply {
+    let status = update_field(feed,"androidStatus").as_u64() ?? 200
+    let out = std.json.object()
+    out.push("currentVersion",.Str(current.clone()))
+    if status != 404 && (status < 200 || status >= 300) {
+        out.push("available",.Bool(false))
+        out.push("error",.Str("Unable to determine versions"))
+        return update_answer(200,out.finish().encode())
+    }
+    let assets = update_field(feed,"assets")
+    let version = ""
+    let name = ""
+    let url = ""
+    if status != 404 && assets.is_array() {
+        for i in 0..assets.len() {
+            let .Some(asset) = assets.at_view(i) else { continue }
+            let file = update_text(asset,"name")
+            let parts = file.split("-")
+            if parts.len() != 5 || parts[0] != "OpenChamber" || !update_digits(parts[3]) ||
+                parts[4] != "android.apk" || !update_field(asset,"browser_download_url").is_str() { continue }
+            let candidate = "${parts[1]}-${parts[2]}"
+            if !update_canary(candidate) || (!version.is_empty() && !(update_order(candidate,version) is .Greater)) { continue }
+            version = candidate
+            name = file
+            url = update_text(asset,"browser_download_url")
+        }
+    }
+    let available = !version.is_empty() && update_order(version,current) is .Greater
+    out.push("available",.Bool(available))
+    out.push("releaseUrl",.Str("https://github.com/openchamber/openchamber/releases/tag/canary"))
+    if !version.is_empty() { out.push("version",.Str(version.clone())) }
+    if available {
+        if update_field(feed,"mirrored") == .Bool(true) { url = "https://downloads.openchamber.dev/desktop/canary/$name" }
+        out.push("downloadUrl",.Str(url))
+        if update_notes(feed,version,current,true) is .Some(body) { out.push("body",.Str(body.clone())) }
+    }
+    update_answer(200,out.finish().encode())
+}
+
+priv fn update_check(host: UpdateRuntime, feed: std.json.Value, route: u32, query: std.json.Value) -> UpdateReply needs { UpdateInstaller } {
+    let install = route == 803
+    if host.enterprise_hub {
+        return update_answer(403,r#"{"code":"enterprise_mode","error":"Updates of this machine are managed by your organization. Update OpenChamber on the machine itself."}"#)
+    }
+    let app = if install { "web" } else { update_text(query,"appType").trim() }
+    let web = app == "web"
+    let web_target = app != "mobile-capacitor" && app != "vscode" && app != "desktop-electron"
+    if host.desktop && (install || web) {
+        if install { return update_answer(503,r#"{"code":"DESKTOP_UPDATER_UNAVAILABLE","error":"The desktop updater is not available."}"#) }
+        return update_answer(503,r#"{"available":false,"code":"DESKTOP_UPDATER_UNAVAILABLE","error":"The desktop updater is not available."}"#)
+    }
+    if !install && host.failed && update_text(query,"updateStatus") == "true" {
+        return update_answer(503,"{\"code\":\"UPDATE_INSTALL_FAILED\",\"error\":\"Update failed\",\"currentVersion\":${std.json.encode(host.version)}}")
+    }
+    let requested = update_text(query,"currentVersion").trim()
+    let current = if install || requested.is_empty() { host.version.clone() } else { requested }
+    if app == "mobile-capacitor" && update_text(query,"platform").trim() == "android" && current != "unknown" {
+        return update_android(feed,current)
+    }
+    let canary = host.channel == "canary" || (host.channel != "stable" && current.contains("-canary."))
+    let channel = web_target && current != "unknown" && (canary || current.contains("-canary."))
+    let tags = update_field(feed,"tags")
+    let latest = update_text(tags,"latest")
+    let remote = update_field(feed,"remote")
+    let api_target = update_text(remote,"latestVersion")
+    let api = !channel && current != "unknown" && !api_target.is_empty() && !(update_order(api_target,current) is .Less)
+    let target = if api { api_target } else if channel { update_target(update_text(tags,if canary { "canary" } else { "latest" })) } else { latest.clone() }
+    let unknown = !api && (current == "unknown" || !tags.is_object() || (!channel && latest.is_empty()))
+    let newer = update_order(target,current) is .Greater
+    let available = !unknown && !target.is_empty() && (if api {
+        newer && update_field(remote,"updateAvailable") == .Bool(true) &&
+            (!web_target || (!latest.is_empty() && !(update_order(latest,target) is .Less)))
+    } else if channel && !canary { target != current } else { newer })
+    let required = if available && (install || web) { update_required(host,feed,target) } else { "" }
+    if install {
+        if !available { return update_answer(400,r#"{"error":"No update available"}"#) }
+        return update_install(host,target,required,feed)
+    }
+    let out = std.json.object()
+    out.push("available",.Bool(available))
+    out.push("currentVersion",.Str(current.clone()))
+    if unknown { out.push("error",.Str("Unable to determine versions")) }
+    if channel || !unknown {
+        out.push("packageManager",.Str(host.pm.clone()))
+        let tag = if canary { "canary" } else { "latest" }
+        out.push("updateCommand",.Str(if host.manager == "npm" {
+            "openchamber stop && npm install -g @openchamber/web@$tag"
+        } else { "openchamber update" }))
+    }
+    if !unknown && !target.is_empty() {
+        out.push("version",.Str(target.clone()))
+        let tag = if channel && canary { "canary" } else { "v$target" }
+        let url = "https://github.com/openchamber/openchamber/releases/tag/$tag"
+        if api {
+            if update_field(remote,"releaseNotesUrl").as_str() is .Some(link) { url = link.clone() }
+            if update_field(remote,"releaseNotes").as_str() is .Some(body) { out.push("body",.Str(body.clone())) }
+            let next = update_field(remote,"nextSuggestedCheckInSec")
+            if next.is_number() { out.push("nextSuggestedCheckInSec",next) }
+        } else if available && update_notes(feed,target,current,true) is .Some(body) { out.push("body",.Str(body.clone())) }
+        out.push("releaseUrl",.Str(url))
+    }
+    if available && web {
+        if !required.is_empty() {
+            out.push("installBlocked",.Str("opencode-version"))
+            out.push("requiredOpenCodeVersion",.Str(required))
+            out.push("openCodeVersion",.Str(host.cli.clone()))
+        } else if host.manager == "manual" { out.push("installBlocked",.Str("manual-install")) }
+        else if host.manager == "foreground" { out.push("installBlocked",.Str("service-manager")) }
+    }
+    update_answer(200,out.finish().encode())
+}
+
+priv fn update_dispatch(host: UpdateRuntime, feed: std.json.Value, route: u32, query: std.json.Value) -> UpdateReply needs { UpdateInstaller } {
+    if route == 802 {
+        let version = update_text(query,"version")
+        let since = update_text(query,"since")
+        if !(update_plain(version) || update_canary(version)) || (query.get_view("since").is_some() && !(update_plain(since) || update_canary(since))) {
+            return update_answer(400,r#"{"error":"version and since must be OpenChamber versions"}"#)
+        }
+        let .Some(body) = update_notes(feed,version,since,false) else { return update_answer(502,r#"{"error":"Release notes are unavailable"}"#) }
+        return update_answer(200,body)
+    }
+    if route == 801 || route == 803 { return update_check(host,feed,route,query) }
+    update_code(host,route,feed)
+}

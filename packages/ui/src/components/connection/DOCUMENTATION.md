@@ -18,6 +18,7 @@
 - After the first connection, an unavailable health verdict disables chat submissions and visible Stop controls. A stream drop without a verdict keeps the normal send and retry path. The editor, local attachments and text selection remain available. Stop shortcuts and shared abort paths still attempt to stop the turn.
 - The full screen leaves on its own when the connection returns. It covers the app without replacing it.
 - A desktop window on a remote host offers the host switcher for either verdict, in the full screen and in the notice's Connection options.
+- The Capacitor app's Use another server (`ServerListButton`) stops automatic reconnection before it switches to the disconnected runtime, so the server list stays on screen. It renders nothing in other runtimes. The OpenCode compatibility page offers the same button.
 - The host switcher renders its dialogs in the recovery overlay layer (`OverlayContainerContext`). Add instance opens Settings in that same layer, which stays mounted after recovery.
 
 ## Actions per runtime
@@ -27,7 +28,7 @@
 | Desktop, local server | Restart OpenCode (server reload route) | Restart OpenChamber (`desktop_restart`) |
 | Desktop, remote host | Restart OpenCode, host switcher | Host switcher; nothing to restart from here |
 | Web, hosted mobile | Restart OpenCode | Check again only |
-| Capacitor | Restart OpenCode | Check again also probes the selected instance's routes |
+| Capacitor | Restart OpenCode | Check again also probes the selected instance's routes; Use another server |
 | VS Code | Restart through the extension (`settings.restartOpenCode`) | Same |
 
 Every variant offers Check again and Copy logs, the diagnostic log `lib/diagnostics` builds (`buildDiagnosticLog`), copied to the clipboard.

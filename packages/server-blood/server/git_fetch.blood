@@ -1,0 +1,451 @@
+namespace server
+
+priv shareable extern service FetchNative {
+    fn project_start(parent: std.ffi.CStr, dev: u64, inode: u64, url: std.ffi.CStr) -> u64 = "ocfetch_project_start"
+    fn project_ready(job: u64, cancel: i32) -> i32 = "ocfetch_project_ready"
+    fn project_finish(job: u64, leaf: std.ffi.CStr, publish: i32) -> i32 = "ocfetch_project_finish"
+    // These start work on its own thread. Call git_wait before the strings go
+    // away. The repository writer runs one at a time.
+    fn prune(root: std.ffi.CStr, remote: std.ffi.CStr) = "ocfetch_prune_start"
+    fn prune_finish(handle: u64, allow: i32) = "ocfetch_prune_finish_start"
+    fn download(root: std.ffi.CStr, url: std.ffi.CStr, src: std.ffi.CStr, dst: std.ffi.CStr, id: std.ffi.CStr,
+        approved: std.ffi.CStr, user: std.ffi.CStr, secret: std.ffi.CStr) = "ocfetch_download_start"
+    fn prepare(root: std.ffi.CStr,url: std.ffi.CStr,id: std.ffi.CStr,kind: std.ffi.CStr,remote: std.ffi.CStr,
+        branch: std.ffi.CStr,oid: std.ffi.CStr,approved: std.ffi.CStr,user: std.ffi.CStr,secret: std.ffi.CStr) = "ocfetch_action_prepare_start"
+    fn publish(id: std.ffi.CStr,allow: i32) = "ocfetch_action_publish_start"
+    fn apply_ref(id: std.ffi.CStr,name: std.ffi.CStr,value: std.ffi.CStr) = "ocfetch_action_apply_start"
+    fn done() -> i32 = "ocfetch_job_done"
+    fn result() -> i64 = "ocfetch_job_result"
+    fn tips(mut data: [u8]) = "ocfetch_job_tips"
+    fn born(dir: std.ffi.CStr, probe: i32) -> f64 = "ocfetch_born"
+    // For locks shared with web, which name their owner by host and PID.
+    fn hostname(mut data: [u8]) -> i32 = "ocfetch_hostname"
+    fn exited(pid: i32) -> i32 = "ocfetch_exited"
+    fn now_ms() -> u64 = "ocfetch_now_ms"
+    fn pause_ms(ms: i32) = "ocfetch_pause_ms"
+    fn tip(root: std.ffi.CStr, dst: std.ffi.CStr, mut data: [u8]) -> i32 = "ocfetch_tip"
+    fn finish(root: std.ffi.CStr, dst: std.ffi.CStr, id: std.ffi.CStr, oids: std.ffi.CStr) -> i32 = "ocfetch_finish"
+    fn stop(id: std.ffi.CStr) -> i32 = "ocfetch_stop"
+    fn git_stop() = "ocfetch_git_stop"
+    fn fetched(id: std.ffi.CStr,mut data: [u8]) -> i32 = "ocfetch_action_fetched"
+    // skill_open and skill_need start work on its own thread. Pass the job to
+    // skill_wait before the strings go away.
+    fn skill_open(dir: std.ffi.CStr, url: std.ffi.CStr, user: std.ffi.CStr, secret: std.ffi.CStr,
+        proxy: std.ffi.CStr, branch: std.ffi.CStr, commit: std.ffi.CStr, system: i32, seconds: u64, files: u64) -> u64 = "ocfetch_skill_open_start"
+    fn skill_need(handle: u64, oids: std.ffi.CStr) -> u64 = "ocfetch_skill_need_start"
+    fn skill_done(job: u64) -> i32 = "ocfetch_skill_done"
+    fn skill_result(job: u64) -> i64 = "ocfetch_skill_result"
+    fn skill_list(handle: u64, mut out: [u8]) -> i64 = "ocfetch_skill_list"
+    fn skill_commit(handle: u64, mut out: [u8]) -> i32 = "ocfetch_skill_commit"
+    fn skill_blob(handle: u64, oid: std.ffi.CStr, path: std.ffi.CStr, mut out: [u8]) -> i64 = "ocfetch_skill_blob"
+    fn skill_close(handle: u64) = "ocfetch_skill_close"
+    fn skill_stop() = "ocfetch_skill_stop"
+    fn models(proxy: std.ffi.CStr, limit: u64, timeout: u64) -> u64 = "ocfetch_models"
+    fn guest_zip(url: std.ffi.CStr) -> u64 = "ocfetch_guest_zip"
+    fn models_state(id: u64) -> i64 = "ocfetch_models_state"
+    fn models_read(id: u64, mut out: [u8]) = "ocfetch_models_read"
+    fn models_stop() = "ocfetch_models_stop"
+}
+
+// The result of the call that has just started. See NATIVE_WAIT.
+priv fn git_wait() -> i64 needs { FetchNative, std.sys.Clock } {
+    while FetchNative.done() == 0 { std.sys.Clock.sleep(NATIVE_WAIT) }
+    FetchNative.result()
+}
+
+priv fn fetch_digest(value: str) -> str { std.enc.base64_str(std.crypto.sha256(value), .UrlNoPad) }
+
+// Only standard direct mappings are implicit. Never interpret
+// includes, rewrites, alternate push URLs, helpers or arbitrary refspecs.
+priv fn fetch_config(raw: str) -> Option<Map<str,str>> {
+    let urls = transport_urls(raw)?
+    for name in urls.keys_view() {
+        if !fetch_endpoint(urls.lookup(name)?) { return .None }
+    }
+    .Some(urls)
+}
+
+priv fn transport_urls(raw: str) -> Option<Map<str,str>> {
+    let section = ""
+    let remote = ""
+    let urls = Map.new<str,str>()
+    let mappings = Set.new<str>()
+    let names = Set.new<str>()
+    for row in raw.lines() {
+        let line = row.trim()
+        if line.is_empty() { continue }
+        if line.contains("\\") { return .None }
+        if line.starts_with("[") {
+            remote = ""
+            if line.starts_with("[remote \"") && line.ends_with("\"]") && line.len() > 11 {
+                remote = line[9..line.len()-2].clone()
+                if !ocgitnet.valid_id(remote) || remote.starts_with("-") || !names.insert(remote.clone()) ||
+                    names.len() > 64 { return .None }
+            } else if line.starts_with("[lfs \"https://") && line.ends_with("\"]") {
+                let url = line[6..line.len()-2].clone()
+                if url.ends_with("/") { url = url[0..url.len()-1].clone() }
+                if !url.ends_with("/info/lfs") || !fetch_endpoint(url) { return .None }
+            } else if line != "[core]" && line != "[lfs]" && !(line.starts_with("[branch \"") && line.ends_with("\"]")) { return .None }
+            section = line.clone()
+            continue
+        }
+        if section == "[core]" {
+            let allowed: Vec<str> = ["repositoryformatversion = 0", "filemode = true", "filemode = false", "bare = false", "logallrefupdates = true"]
+            if !allowed.contains(line) { return .None }
+        } else if section == "[lfs]" {
+            if line != "repositoryformatversion = 0" { return .None }
+        } else if section.starts_with("[lfs \"") {
+            if line != "access = basic" { return .None }
+        } else if !remote.is_empty() {
+            if line == "fetch = +refs/heads/*:refs/remotes/$remote/*" {
+                if !mappings.insert(remote.clone()) { return .None }
+            }
+            else if !urls.contains(remote) && line.starts_with("url = ") {
+                let url = line[6..].clone()
+                if !fetch_endpoint(url) && !git_ssh_endpoint(url) { return .None }
+                urls.insert(remote.clone(),url.clone())
+            }
+            else { return .None }
+        } else if !section.starts_with("[branch \"") || (!(line.starts_with("remote = ") &&
+            ocgitnet.valid_id(line[9..]) && !line[9..].starts_with("-")) && !line.starts_with("merge = refs/heads/")) {
+            return .None
+        }
+    }
+    if mappings.len() != names.len() || urls.len() != names.len() { return .None }
+    .Some(urls)
+}
+
+priv fn transport_displays(raw: Map<str,str>) -> Option<Map<str,str>> {
+    let urls = Map.new<str,str>()
+    for name in raw.keys_view() {
+        let url = raw.lookup(name)?
+        let display = field_text(sb_point(url)?,"displayUrl")
+        if display != url && !(display.starts_with("ssh://") && url == "ssh://git@${display[6..]}") { return .None }
+        urls.insert(name.clone(),display.clone())
+    }
+    .Some(urls)
+}
+
+priv fn git_ssh_endpoint(url: str) -> bool {
+    url.starts_with("ssh://") || (!url.contains("://") && stored_git_scp(url))
+}
+
+priv fn fetch_endpoint(url: str) -> bool {
+    if url.len() > 4096 || !(url.starts_with("https://") || url.starts_with("http://127.0.0.1:")) { return false }
+    for c in url.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
+            c == ':' || c == '/' || c == '.' || c == '-' || c == '_') { return false }
+    }
+    let parts = url.split("/")
+    if parts.len() < 4 { return false }
+    let host = parts[2].split(":")
+    if host.len() > 2 || !host[0].contains(".") || host[0].contains("_") { return false }
+    for label in host[0].split(".") {
+        if label.is_empty() || label.len() > 63 || label.starts_with("-") || label.ends_with("-") { return false }
+    }
+    if host.len() == 2 {
+        let port = std.num.parse_u64(host[1]) ?? return false
+        if port < 1 || port > 65535 || host[1] != "$port" { return false }
+    }
+    for i in 3..parts.len() {
+        if parts[i].is_empty() || parts[i] == "." || parts[i] == ".." || parts[i].contains(":") { return false }
+    }
+    true
+}
+
+priv struct FetchPolicy {
+    target: ocgitnet.Target
+    credential_id: str = ""
+    review_remote: bool = false
+    endpoint: str = ""
+    pin: str
+    contributor: ocgitnet.Context
+    urls: Map<str,str>
+    public_binding: Option<str> = .Some("null")
+    metadata_only: bool = false
+}
+
+priv fn fetch_target(urls: Map<str,str>, repository: str, branch: str, selected: str = "") -> Option<ocgitnet.Target> {
+    let remote = selected.clone()
+    if remote.is_empty() {
+        if urls.len() == 0 { return .None }
+        remote = if urls.contains("origin") { "origin" } else { urls.keys_view()[0].clone() }
+    }
+    if !ocgitnet.valid_id(remote) || remote.starts_with("-") || remote.starts_with(".") ||
+        remote.ends_with(".") || remote.ends_with(".lock") || remote.contains("..") { return .None }
+    let url = urls.lookup(remote) ?? return .None
+    let fingerprint = fetch_digest(url)
+    let rows: Vec<str> = []
+    for key in urls.keys_view() {
+        let hash = fetch_digest(urls.lookup(key) ?? return .None)
+        rows.push("{\"name\":\"$key\",\"fetch\":\"$hash\",\"push\":\"$hash\"}")
+    }
+    rows.sort()
+    let remotes = "[${std.text.join(rows,",")}]"
+    let revision = fetch_digest("repository-config-v2\0$repository\0$remotes")
+    .Some(ocgitnet.Target { operation: "fetch", repository: repository.clone(), binding: 0, config: revision,
+        remote: remote.clone(), display: url.clone(), fingerprint, source: "refs/heads/$branch",
+        destination: "refs/remotes/$remote/$branch", runtime: "local", platform: "web", mode: "system", scope: "ref" })
+}
+
+priv fn fetch_policy(config: Access, checkout: ocrepo.Checkout, profile: str, remote: str = "")
+    -> Option<FetchPolicy> needs { std.sys.Fs, std.os.Libc, FetchNative } {
+    if !config.git_writes || !config.git_store || profile != config.profile.path ||
+        checkout.root != config.root || checkout.common_dir != "${config.root}/.git" ||
+        checkout.git_dir != checkout.common_dir || !git_current(config) { return .None }
+    let dir = checkout.common_dir
+    let info = std.os.lstat(dir) ?? return .None
+    let ino = std.sys.stat_ino(info)
+    let repository = contributor_repository(dir,profile) ?? return .None
+    let raw = repo_text("$dir/config") ?? return .None
+    let endpoints = transport_urls(sb_uninstall(raw)?)?
+    let urls = transport_displays(endpoints)?
+    let head = (repo_text("$dir/HEAD") ?? return .None).trim()
+    if !head.starts_with("ref: refs/heads/") || head.len() <= 16 { return .None }
+    let target = fetch_target(urls,repository,head[16..],remote) ?? return .None
+    let worktree = "worktree_${fetch_digest("${target.repository}\0$dir\0${std.sys.stat_dev(info)}\0$ino")}"
+    let grants = "$profile/source-control-bindings.json"
+    let forks = "$profile/git-contributor-provenance.json"
+    let endpoint = endpoints.lookup(target.remote)?
+    let policy = FetchPolicy { target, endpoint, pin: fetch_digest(raw), urls: urls.clone(),
+        contributor: ocgitnet.Context { checkout: checkout.clone(), directory: config.root.clone() } }
+    let fork = fetch_provenance(forks, worktree, mut policy) ?? return .None
+    if !fetch_grants(grants, urls, fork, mut policy) { return .None }
+    if !repo_missing("$grants.lock") || !repo_missing("$forks.lock") { return .None }
+    if git_grant_pin(config) != config.git_live.pin { return .None }
+    .Some(policy)
+}
+
+priv fn fetch_binding(config: Access, checkout: ocrepo.Checkout, profile: str, remote: str)
+    -> Option<GitNetBinding> needs { std.sys.Fs, std.os.Libc, FetchNative } {
+    let policy = fetch_policy(config,checkout,profile,remote) ?? return .None
+    if policy.metadata_only || policy.contributor.provenance != .Some(0) { return .None }
+    if git_ssh_endpoint(policy.endpoint) && !policy.credential_id.starts_with("ocgit:v1:ssh:") { return .None }
+    let authority = ocgitnet.Authority { checkout: checkout.clone(), target: policy.target.clone(), endpoint: policy.endpoint.clone(),
+        transport_revision: policy.pin.clone(), credential_id: policy.credential_id.clone(), source_oid: "", expected_oid: "",
+        review_remote: policy.review_remote }
+    // Keep recovery and observation scoped to the same repository on restart.
+    let name = "git-network-${authority.target.repository}"
+    let journal = "$profile/$name"
+    if repo_missing(journal) {
+        let parent = std.os.DirFd.open_dir(profile) ?? return .None
+        defer parent.close_quiet()
+        if !valid_profile_dir(config, parent) { return .None }
+        parent.mkdir_at_bytes(std.bytes.of_str(name), 0o700) ?? return .None
+        parent.sync() ?? return .None
+    }
+    if private_directory(journal).path.is_empty() { return .None }
+    .Some(GitNetBinding { authority, journal })
+}
+
+// Resolved only for a live operation. Neither the plan nor the journal holds
+// a token. Resolve again after discovery, before publishing any ref changes.
+@derive(std.Eq)
+priv struct GitTransportAuth {
+    endpoint: str = ""
+    user: str = ""
+    secret: str = ""
+}
+
+priv fn git_https_auth(config: Access, endpoint: str, reference: str) -> Option<GitTransportAuth>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
+    let parts = reference.split(":")
+    if parts.len() != 8 || !reference.starts_with("ocgit:v2:https:") || !endpoint.starts_with("https://") { return .None }
+    let provider = parts[3]
+    let instance = sb_decoded(parts[4])?
+    let account = sb_decoded(parts[5])?
+    let origin = sa_origin(provider,instance,config.port.to_u64(),config.upstream.to_u64())?
+    if !endpoint.starts_with("$origin/") || !contributor_id(account) || !valid_profile(config) { return .None }
+    let profile = config.profile.path
+    let dir = std.os.DirFd.open_dir(profile) ?? return .None
+    defer dir.close_quiet()
+    let file = sa_file(provider,instance)
+    if !repo_missing("$profile/$file.lock") { return .None }
+    let raw = result_raw(dir,file)?
+    let row = sa_account(dir,config,raw,provider,instance,account)?
+    if sb_row_credential(config,provider,instance,account,origin,row)?.reference != reference ||
+        !repo_missing("$profile/$file.lock") || result_raw(dir,file)? != raw || !valid_profile(config) { return .None }
+    let user = match provider {
+        "github" => "x-access-token", "gitlab" => "oauth2",
+        _ => field_text(row.get("user") ?? .Null,"login")
+    }
+    let secret = field_text(row,if provider == "github" { "accessToken" } else { "token" })
+    .Some(GitTransportAuth { endpoint: endpoint.clone(), user, secret })
+}
+
+priv fn git_transport_auth(config: Access, a: ocgitnet.Authority) -> Option<GitTransportAuth>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
+    if a.target.mode != "managed" {
+        if !a.credential_id.is_empty() || !fetch_endpoint(a.endpoint) { return .None }
+        return .Some(GitTransportAuth {})
+    }
+    if git_ssh_endpoint(a.endpoint) && a.credential_id.starts_with("ocgit:v1:ssh:") {
+        return .Some(GitTransportAuth { endpoint: a.endpoint.clone(), user: a.credential_id.clone() })
+    }
+    git_https_auth(config,a.endpoint,a.credential_id)
+}
+
+priv layer RepositoryNet(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, env: std.sys.EnvMap):
+    GitNetHost needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocrepo.Native, FetchNative, std.sys.Process, http.Client } {
+    fn contributor(checkout: ocrepo.Checkout, profile: str) -> Option<ocgitnet.Context> {
+        contributor_context(config,checkout,profile)
+    }
+    fn resolve(checkout: ocrepo.Checkout, profile: str, remote: str) -> Option<GitNetBinding> {
+        fetch_binding(config, checkout, profile, remote)
+    }
+    fn project(base: GitNetBinding, operation: str, scope: str, source: str, destination: str, upstream: bool) -> Option<GitNetBinding> {
+        // A saved endpoint isn't consent for this launch. Recheck when
+        // planning and before execution without hiding journal reads.
+        if !git_network_granted(config,base.authority) { return .None }
+        if operation == "checkout-hydration" { return checkout_project(base) }
+        let b = action_binding(base,operation,scope,source,destination,upstream) ?? return .None
+        if upstream {
+            let st = std.os.lstat("${b.authority.checkout.common_dir}/config") ?? return .None
+            if (std.sys.stat_mode(st) & 0o200) == 0 { return .None }
+            let raw = repo_text("${b.authority.checkout.common_dir}/config") ?? return .None
+            if tracking_config(raw,b.authority.target).is_none() { return .None }
+        }
+        .Some(b)
+    }
+    fn hydrate(binding: GitNetBinding) -> Vec<ocgitnet.Hydrated> {
+        let a = binding.authority
+        if !repo_live(config,meta,pages) || !ocrepo.current(a.checkout) {
+            return [ocgitnet.Hydrated { kind: "lfs", path: ".", code: "INVALID_REQUEST" }]
+        }
+        let pin = if a.target.operation == "checkout-hydration" { a.expected_oid.clone() } else { "" }
+        provide { std.sys.Env.Fixed(env.clone()) } {
+            checkout_hydrate(config,a.checkout.root,a.target.remote,a.endpoint,pin,a.target.requirements,binding.operation_id)
+        }
+    }
+    fn temporary(binding: GitNetBinding) -> Option<str> {
+        provide { std.mem.Arena } {
+            let id = std.ffi.CStr.from_str(binding.operation_id) ?? return .None
+            let data = std.bytes.Bytes.zeroed(40)
+            if FetchNative.fetched(id,mut data.slice_mut(0,40)) != 1 { return .None }
+            return try data.to_str()
+        }
+    }
+    fn local(binding: GitNetBinding, args: Vec<str>) -> Option<str> {
+        let a = binding.authority
+        if args == ["integrated-tip"] {
+            provide { std.mem.Arena } {
+                let id = std.ffi.CStr.from_str(binding.operation_id) ?? return .None
+                let pair = std.bytes.Bytes.zeroed(80)
+                if FetchNative.fetched(id,mut pair.slice_mut(0,80)) != 1 { return .None }
+                let tips = pair.to_str() ?? return .None
+                return .Some(tips[40..].clone())
+            }
+        }
+        if meta.route_id == 391 && args == ["remote","remove","--",a.target.remote.clone()] &&
+            a.target.remote != "origin" && a.target.mode == "system" && a.provenance == 0 &&
+            a.credential_id.is_empty() && binding.operation_id.is_empty() {
+            provide { std.mem.Arena } {
+                let root = std.ffi.CStr.from_str(a.checkout.root) ?? return .None
+                let remote = std.ffi.CStr.from_str(a.target.remote) ?? return .None
+                FetchNative.prune(root,remote)
+                let handle = git_wait().to_u64()
+                if handle == 0 { return .None }
+                let live = fetch_binding(config,a.checkout,config.profile.path,a.target.remote)
+                let allow: i32 = 0
+                if live is .Some(current) {
+                    if current.authority == a && current.journal == binding.journal &&
+                        repo_live(config,meta,pages) && repo_bind(config.root) == config.git_origin { allow = 1 }
+                }
+                FetchNative.prune_finish(handle,allow)
+                if git_wait() == 0 { return .Some("") }
+            }
+            return .None
+        }
+        if args.len() == 5 && args[0] == "update-ref" && args[1] == "--no-deref" && args[2] == "-d" &&
+            args[3] == "refs/openchamber/network/${binding.operation_id}" &&
+            action_apply(binding,"cleanup",args[4]) is .Applied { return .Some("") }
+        if args.len() == 1 && args[0] == "remote" { return .Some(binding.authority.target.remote.clone()) }
+        if args.len() == 1 && args[0] == "tracking-tip" {
+            provide { std.mem.Arena } {
+                let root = std.ffi.CStr.from_str(config.root) ?? return .None
+                let dst = std.ffi.CStr.from_str(binding.authority.target.destination) ?? return .None
+                let data = std.bytes.Bytes.zeroed(40)
+                let rc = FetchNative.tip(root,dst,mut data.slice_mut(0,40))
+                if rc == 0 { return .Some("") }
+                if rc == 1 { return try data.to_str() }
+            }
+        }
+        .None
+    }
+    fn integrate(binding: GitNetBinding, args: Vec<str>) -> ocgitnet.Outcome {
+        if args.len() == 4 && args[0] == "update-ref" && args[1] == "--no-deref" {
+            if args[2] == "-d" { return action_apply(binding,args[3],"") }
+            return action_apply(binding,args[2],args[3])
+        }
+        if args.len() == 7 && args[0] == "rebase" && args[4] == "--onto" {
+            return action_apply(binding,"rebase",args[5])
+        }
+        .Partial
+    }
+    fn transfer(binding: GitNetBinding, args: Vec<str>) -> ocgitnet.Outcome {
+        provide { std.sys.Env.Fixed(env.clone()) } {
+            git_transport_run(config,meta,pages,binding,args)
+        }
+    }
+    fn interrupt(profile: str, id: str) {
+        checkout_interrupt(profile,id)
+        provide { std.mem.Arena } {
+            let key = std.ffi.CStr.from_str(id) ?? return
+            let _ = FetchNative.stop(key)
+        }
+    }
+}
+
+priv fn git_transport_current(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    binding: GitNetBinding, auth: GitTransportAuth) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let a = binding.authority
+    let t = a.target
+    if git_transport_auth(config,a) != .Some(auth.clone()) { return false }
+    let base = fetch_binding(config,a.checkout,config.profile.path,t.remote) ?? return false
+    let live = action_binding(base,t.operation,t.scope,t.source,t.destination,t.upstream) ?? return false
+    call_live(pages,meta) && repo_bind(config.root) == config.git_origin &&
+        live.authority == a && live.journal == binding.journal
+}
+
+priv fn git_transport_run(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    binding: GitNetBinding, args: Vec<str>) -> ocgitnet.Outcome
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let a = binding.authority
+    if !git_network_granted(config,a) { return .Failed }
+    let t = a.target
+    if t.upstream && !repo_missing("${a.checkout.common_dir}/config.lock") { return .Failed }
+    let auth = git_transport_auth(config,a) ?? return .Failed
+    if t.operation == "push" {
+        let publication = lfs_publish(config,binding)
+        if !(publication is .Applied) { return publication }
+        if !git_transport_current(config,meta,pages,binding,auth) { return .Failed }
+    }
+    if t.operation != "fetch" || t.scope == "remote" {
+        return action_transfer(binding,args,auth) { git_transport_current(config,meta,pages,binding,auth) }
+    }
+    if t.scope != "ref" || args.is_empty() || args[args.len()-1] != "+${t.source}:${t.destination}" { return .Failed }
+    provide { std.mem.Arena } {
+        let root = std.ffi.CStr.from_str(config.root) ?? return .Failed
+        let url = std.ffi.CStr.from_str(a.endpoint) ?? return .Failed
+        let src = std.ffi.CStr.from_str(t.source) ?? return .Failed
+        let dst = std.ffi.CStr.from_str(t.destination) ?? return .Failed
+        let id = std.ffi.CStr.from_str(binding.operation_id) ?? return .Failed
+        let approved = std.ffi.CStr.from_str(auth.endpoint) ?? return .Failed
+        let user = std.ffi.CStr.from_str(auth.user) ?? return .Failed
+        let secret = std.ffi.CStr.from_str(auth.secret) ?? return .Failed
+        FetchNative.download(root,url,src,dst,id,approved,user,secret)
+        let rc = git_wait()
+        if rc == -2 { return .Cancelled }
+        if rc != 0 { return .Failed }
+        let bytes = std.bytes.Bytes.zeroed(80)
+        FetchNative.tips(mut bytes.slice_mut(0,80))
+        let allow = git_transport_current(config,meta,pages,binding,auth)
+        let pair = if allow { bytes.to_str() ?? "" } else { "" }
+        let oids = std.ffi.CStr.from_str(pair) ?? return .Failed
+        let result = FetchNative.finish(root,dst,id,oids)
+        if result == -2 { return .Cancelled }
+        if result != 0 { return .Failed }
+        return .Applied
+    }
+}

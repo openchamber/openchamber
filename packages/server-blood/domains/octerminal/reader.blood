@@ -1,0 +1,109 @@
+namespace octerminal
+
+// Keep a cursor for overwritten progress lines, without interpreting a PTY
+// query or returning hidden OSC payloads to the model.
+priv fn plain_history(raw:str) -> str {
+    let text = ""
+    let line:Vec<std.text.Char> = []
+    let cursor:u64 = 0
+    let state = "text"
+    let erase = ""
+    for c in raw.chars() {
+        if state == "string" || state == "st" {
+            if c == 7 || c == 156 || (state == "st" && c == 92) { state = "text" }
+            else { state = if c == 27 { "st" } else { "string" } }
+            continue
+        }
+        if state == "csi" {
+            if c < 64 || c > 126 {
+                if erase.len() < 2 { std.text.push_char(mut erase,c) }
+                continue
+            }
+            if c == 75 {
+                if erase == "2" { line.clear() }
+                else if erase == "1" {
+                    for i in 0..std.num.min(cursor+1,line.len()) { line[i] = std.text.Char(32) }
+                } else if erase == "" || erase == "0" {
+                    while line.len() > cursor { let _ = line.pop() ?? std.text.Char(0) }
+                }
+            }
+            state = "text"
+            continue
+        }
+        if state == "intermediate" {
+            if c < 32 || c > 47 { state = "text" }
+            continue
+        }
+        if state == "esc" || (c >= 128 && c <= 159) {
+            state = match c {
+                91 | 155 => { erase = ""; "csi" },
+                93 | 157 | 80 | 88 | 94 | 95 | 144 | 152 | 158 | 159 => "string",
+                _ => if c >= 32 && c <= 47 { "intermediate" } else { "text" },
+            }
+            continue
+        }
+        if c == 27 { state = "esc" }
+        else if c == 10 {
+            for ch in line.view_of() { std.text.push_char(mut text,ch) }
+            text.push("\n")
+            line.clear()
+            cursor = 0
+        } else if c == 13 { cursor = 0 }
+        else if c == 8 { if cursor > 0 { cursor -= 1 } }
+        else if c == 9 || (c >= 32 && c != 127) {
+            while line.len() <= cursor { line.push(std.text.Char(32)) }
+            line[cursor] = c
+            cursor += 1
+        }
+    }
+    for ch in line { std.text.push_char(mut text,ch) }
+    text
+}
+
+priv fn tail(raw:str, requested:f64, discarded:bool) -> (str,bool) {
+    let text = plain_history(raw)
+    let limit:u64 = if requested >= 262144.0 { 262144 } else if requested >= 1.0 { requested.to_u64() } else { 32768 }
+    if text.len() <= limit { return (move text,discarded) }
+    let start = text.len()-limit
+    while !text.is_char_boundary(start) { start += 1 }
+    if text.byte(start-1) != 10 {
+        let newline = text.find_from("\n",start) ?? text.len()
+        if newline+1 < text.len() { start = newline+1 }
+    }
+    (text[start..text.len()].clone(),true)
+}
+
+priv fn summary(state:State,t:Terminal) -> str {
+    "\"sessionId\":${std.json.encode(t.id)},\"cwd\":${std.json.encode(client_dir(state,t.cwd))},\"createdAt\":${t.created},${listing(t)}"
+}
+
+pub fn agent_list(reg:Registry, directory:str) -> Reply {
+    if directory.trim().is_empty() {
+        return error_reply(400,"terminal.list needs a folder: pass directory, because this call carries no session folder")
+    }
+    reg.inner.with_mutex { mut state =>
+        if state.stopped { return error_reply(503,"The terminal panel is not available on this server") }
+        let rows:Vec<str> = []
+        let path = if state.win { directory.trim() } else { std.path.normalize(directory.trim()) }
+        for t in state.terminals.view_of() {
+            if same_directory(state,path,t.cwd) {
+                rows.push("{${summary(state,t)},\"terminalId\":${std.json.encode(t.id)}}")
+            }
+        }
+        Reply { status:200,body:"{\"terminals\":[${std.text.join(rows,",")}]}" }
+    }
+}
+
+pub fn agent_read(reg:Registry,id:str,requested:f64) -> Reply {
+    if id.is_empty() { return error_reply(400,"terminalId is required; terminal.list names them") }
+    let (meta,raw,lost,stopped) = reg.inner.with_mutex { mut state =>
+        for t in state.terminals.view_of() {
+            if t.id == id { return ("${summary(state,t)},${outcome(t)}",t.history.clone(),t.discarded,state.stopped) }
+        }
+        ("","",false,state.stopped)
+    }
+    if stopped { return error_reply(503,"The terminal panel is not available on this server") }
+    if meta.is_empty() { return error_reply(404,"No terminal with terminalId $id; terminal.list names this folder's terminals") }
+    let (text,truncated) = tail(raw,requested,lost)
+    Reply { status:200,body:"{$meta,\"text\":${std.json.encode(text)},\"truncated\":$truncated,\"retainedBytes\":${raw.len()}}" }
+}

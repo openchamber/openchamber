@@ -1,0 +1,57 @@
+namespace server
+
+priv fn control_selection(config: Access, doc: std.json.Value, args: std.json.Value, previous: std.json.Value)
+    -> Result<ControlSelection,u16>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    chat_selection(config,doc,args,previous)
+}
+
+// An unusable view returns no paths, which refuses every project edit.
+priv fn selection_choice(config: Access, selected: str) -> Selection needs { std.sys.Fs, std.os.Libc } {
+    if selected.is_empty() { return Selection {} }
+    let .Some(pins) = config.supervised else { return Selection {} }
+    let choice = Selection { paths: [config.root.clone()] }
+    let entries = selected.split(",")
+    if entries.len() > 33 { return Selection {} }
+    for i in 1..entries.len() {
+        let parts = entries[i].split(":")
+        if parts.len() != 3 { return Selection {} }
+        let name = parts[0]
+        if name.is_empty() || name == "profile" || name == "home" || name == "runtime" ||
+            name == "." || name == ".." || name.contains("/") || name.contains("\0") { return Selection {} }
+        let path = "${pins.base.path}/$name"
+        if choice.paths.contains(path) { return Selection {} }
+        if directory_gone(path) { choice.missing.push(path.clone()) }
+        else {
+            let held = private_directory(path)
+            if held.path != path || parts[1] != "${held.dev}" || parts[2] != "${held.inode}" { return Selection {} }
+        }
+        choice.paths.push(path)
+    }
+    move choice
+}
+
+priv fn selection_current(config: Access, selected: str, choice: Selection) -> bool
+    needs { std.sys.Fs, std.os.Libc, ochandoff.Channel } {
+    let generation = ochandoff.generation()
+    if generation.is_empty() || !selected.starts_with("$generation:") || choice.paths.is_empty() { return false }
+    let now = selection_choice(config,selected)
+    now.paths == choice.paths && now.missing == choice.missing && valid_profile(config) &&
+        selected == ochandoff.projects()
+}
+
+priv fn selection_live(config: Access, selected: str, choice: Selection) -> bool
+    needs { std.sys.Fs, std.os.Libc, ochandoff.Channel } {
+    if !selection_current(config,selected,choice) { return false }
+    let .Some(doc) = load_store(config) else { return false }
+    for path in choice.paths {
+        if choice.missing.contains(path) { continue }
+        let scope = config.clone()
+        scope.root = path.clone()
+        let .Some(report) = assessment(scope,path) else { return false }
+        let scan = report.scan
+        if scan.location.canonical != path ||
+            !ocprojects.evaluate(scan.location,.Some(scan.clone()),answers(doc,scan.repository),[]).opening { return false }
+    }
+    selection_current(config,selected,choice)
+}

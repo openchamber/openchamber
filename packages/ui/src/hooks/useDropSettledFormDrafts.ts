@@ -1,7 +1,7 @@
 import React from 'react';
 import type { FormRequest } from '@/lib/opencode/model';
 import type { RecoveredQuestion } from '@/sync/recoverable-questions';
-import { dropFormDraft, formDraftScope } from '@/components/chat/formDrafts';
+import { dropFormDraft, formDraftScope, formSignatureOf } from '@/components/chat/formDrafts';
 
 export const useDropSettledFormDrafts = (
     owner: { sessionId: string; directory: string },
@@ -19,7 +19,7 @@ export const useDropSettledFormDrafts = (
         for (const form of previous.forms) {
             const stays = (item: FormRequest) => item.id === form.id && item.sessionID === form.sessionID;
             if (forms.some(stays) || recovered.some((question) => stays(question.form))) continue;
-            dropFormDraft(formDraftScope(form, directory, runtimeKey));
+            dropFormDraft(formDraftScope(form, directory, runtimeKey), formSignatureOf(form));
         }
     }, [key, forms, recovered, directory, runtimeKey]);
 };

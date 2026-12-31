@@ -1,0 +1,179 @@
+namespace core
+
+pub fn Call.cfg_log(c: Call, message: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(core.napi.js_global(c.env, "console")?, "log", [c.string(message)?])?
+}
+
+priv fn config_create(c: Call, name: u64, dir: u64, value: u64, scope: u64, agent: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let label = if agent { "Agent" } else { "Command" }
+    let project = c.cfg("locate", [name, dir, c.undefined(), c.boolean(true)])?
+    let user = c.cfg("locate", [name, c.null()])?
+    for key in ["project", "user"] {
+        let path = c.get(if key == "project" { project } else { user }, "path")?
+        if c.cfg_has(path)? && c.cfg_has(c.cfg("existsSync", [path])?)? {
+            return c.cfg_error("$label ${c.text(name)?} already exists as $key-level .md file")?
+        }
+    }
+    let json = c.cfg("getJsonEntrySource", [c.cfg("readConfigLayers", [dir])?, c.arg(1), name])?
+    if c.cfg_has(c.get(json, "exists")?)? { return c.cfg_error("$label ${c.text(name)?} already exists in opencode.json")? }
+    let local = c.cfg_eq(scope, "project")? && c.cfg_has(dir)?
+    let path = c.get(if local { project } else { user }, "path")?
+    let entity = c.object()?
+    if c.cfg_has(c.cfg("isRecord", [value])?)? {
+        let _ = c.cfg_merge(entity, value)?
+        c.cfg_delete(entity, "scope")?
+    }
+    let _ = c.cfg("writeMarkdown", [path, entity])?
+    let kind = if agent { "agent" } else { "command" }
+    let selected = if local { "project" } else { "user" }
+    c.cfg_log("Created new $kind: ${c.text(name)?} (scope: $selected, path: ${c.text(path)?})")?
+    let out = c.object()?
+    c.set(out, "scope", c.string(selected)?)?
+    c.set(out, "path", path)?
+    out
+}
+
+priv fn config_remove_entry(c: Call, config: u64, name: u64, path: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !c.cfg_has(path)? || !c.cfg_has(config)? || !c.cfg_has(c.cfg("deleteSectionEntry", [config, c.arg(1), name])?)? { return false }
+    let _ = c.cfg("writeConfig", [config, path])?
+    true
+}
+
+priv fn config_delete(c: Call, name: u64, dir: u64, scope: u64, agent: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let project = agent && c.cfg_eq(scope, "project")?
+    let user = agent && c.cfg_eq(scope, "user")?
+    let deleted = false
+    let kind = if agent { "agent" } else { "command" }
+    for local in [true, false] {
+        if (local && (user || !c.cfg_has(dir)?)) || (!local && project) { continue }
+        let md = c.cfg("locate", [name, if local { dir } else { c.null() }, c.undefined(), c.boolean(local)])?
+        if c.cfg_has(c.get(md, "exists")?)? {
+            let file = c.get(md, "path")?
+            let _ = c.cfg("unlinkSync", [file])?
+            let level = if local { "project" } else { "user" }
+            c.cfg_log("Deleted $level-level $kind .md file: ${c.text(file)?}")?
+            if agent { return c.undefined() }
+            deleted = true
+        }
+    }
+    let layers = c.cfg("readConfigLayers", [dir])?
+    let paths = c.get(layers, "paths")?
+    if project || user {
+        for k in ["project", "custom", "userOverride", "user"] {
+            if (k == "project") != project { continue }
+            let path = c.get(paths, "${k}Path")?
+            if !c.cfg_has(path)? { continue }
+            if user { let _ = c.cfg("throwIfLayerError", [layers, path])? }
+            if config_remove_entry(c, c.get(layers, "${k}Config")?, name, path)? {
+                let file = if user { c.text(c.cfg("basename", [path])?)? } else { "opencode.json" }
+                let level = if user { "user" } else { "project" }
+                c.cfg_log("Removed $level-level agent from $file: ${c.text(name)?}")?
+                return c.undefined()
+            }
+        }
+        let label = if project { "Project" } else { "User" }
+        return c.cfg_error("$label agent ${c.text(name)?} not found")?
+    }
+    let json = c.cfg("getJsonEntrySource", [layers, c.arg(1), name])?
+    if c.cfg_has(c.get(json, "exists")?)? && config_remove_entry(c, c.get(json, "config")?, name, c.get(json, "path")?)? {
+        c.cfg_log("Removed $kind from opencode.json: ${c.text(name)?}")?
+        return c.undefined()
+    }
+    if deleted { return c.undefined() }
+    if agent { return c.cfg_error("Agent ${c.text(name)?} is built-in or not deletable")? }
+    c.cfg_error("Command \"${c.text(name)?}\" not found")?
+}
+
+priv fn config_update(c: Call, name: u64, dir: u64, patch: u64, guard: u64, agent: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let cache = if agent { c.cfg("cache", [])? } else { c.undefined() }
+    let current = config_read(c, name, dir, cache, false)?
+    let before = c.get(current, "config")?
+    let entity = config_patch(c, agent, before, patch)?
+    let revision = c.get(current, "revision")?
+    let plan = if agent { c.cfg("planAgentWrite", [entity, revision, guard])? } else { c.undefined() }
+    let source = c.text(c.get(current, "source")?)?
+    let creating = source == "none"
+    if source != "none" && c.cfg_eq(plan, "conflict")? { return c.get(c.arg(0), "changedOverride")? }
+    let remove = c.cfg_eq(plan, "remove")?
+    let path = c.get(current, "path")?
+    let scope = c.get(current, "scope")?
+    if source == "json" {
+        let json = c.cfg("getJsonEntrySource", [c.cfg("readConfigLayers", [dir])?, c.arg(1), name])?
+        let config = c.get(json, "config")?
+        if !c.cfg_has(config)? { config = c.object()? }
+        path = c.get(json, "path")?
+        if !c.cfg_has(path)? { path = c.get(c.arg(0), "CONFIG_FILE")? }
+        let section = c.get(json, "section")?
+        let key = if agent { "system" } else { "template" }
+        let raw = c.cfg_opt(section, key)?
+        if agent && (core.napi.js_type(c.env, raw)? == .Null || core.napi.js_type(c.env, raw)? == .Undefined) { raw = c.cfg_opt(section, "prompt")? }
+        if c.cfg_has(c.cfg("isPromptFileReference", [raw])?)? {
+            let file = c.cfg("resolvePromptFilePath", [raw])?
+            if !c.cfg_has(file)? {
+                let kind = if agent { "prompt file reference for agent" } else { "template file reference for command" }
+                return c.cfg_error("Invalid $kind ${c.text(name)?}")?
+            }
+            let text = c.get(entity, key)?
+            if !core.napi.js_same(c.env, text, c.get(before, key)?)? {
+                let _ = c.cfg("writePromptFile", [file, if c.cfg_has(text)? { text } else { c.string("")? }])?
+            }
+            c.set(entity, key, raw)?
+        } else if remove {
+            if config_remove_entry(c, config, name, path)? {
+                c.cfg_log("Removed empty agent override: ${c.text(name)?} (json: ${c.text(path)?})")?
+            }
+            return c.get(c.arg(0), "removedOverride")?
+        }
+        let _ = c.cfg("writeSectionEntry", [config, c.arg(1), name, entity])?
+        let _ = c.cfg("writeConfig", [config, path])?
+    } else {
+        if source == "none" {
+            if agent && c.cfg_keys(entity)?.is_empty() { return c.get(c.arg(0), "removedOverride")? }
+            source = "md"
+            scope = c.string("user")?
+            path = c.get(c.cfg("locate", [name, c.null(), cache])?, "path")?
+            if agent && c.cfg_has(c.cfg("existsSync", [path])?)? {
+                let other = c.cfg("declaredAgentName", [path])?
+                return c.cfg_error("${c.text(path)?} defines another agent: ${c.text(other)?}")?
+            }
+        } else if remove {
+            let _ = c.cfg("unlinkSync", [path])?
+            c.cfg_log("Removed empty agent override: ${c.text(name)?} (md: ${c.text(path)?})")?
+            return c.get(c.arg(0), "removedOverride")?
+        }
+        let _ = c.cfg("writeMarkdown", [path, entity])?
+    }
+    let kind = if agent { "agent" } else { "command" }
+    if creating {
+        c.cfg_log("Created $kind override: ${c.text(name)?} (scope: user, path: ${c.text(path)?})")?
+    } else {
+        c.cfg_log("Updated $kind: ${c.text(name)?} ($source: ${c.text(path)?})")?
+    }
+    let out = c.object()?
+    c.set(out, "source", c.string(source)?)?
+    c.set(out, "path", path)?
+    c.set(out, "scope", scope)?
+    if agent {
+        let guarded = core.napi.js_same(c.env, c.get(guard, "overrideRevision")?, revision)?
+        c.set(out, "revision", if guarded { c.get(config_read(c, name, dir, c.undefined(), false)?, "revision")? } else { c.null() })?
+    }
+    out
+}
+
+pub fn config_entity(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let agent = c.cfg_eq(c.arg(1), "agents")?
+    let name = c.arg(3)
+    let dir = c.arg(4)
+    match c.text(c.arg(2))? {
+        "sources" => config_read(c, name, dir, c.arg(5), true)?,
+        "read" => config_read(c, name, dir, c.arg(5), false)?,
+        "permissions" => config_permissions(c, name, dir, c.arg(5))?,
+        "disabled" => config_disabled(c, dir)?,
+        "delete" => config_delete(c, name, dir, c.arg(5), agent)?,
+        action => {
+            let _ = c.cfg("ensureDirs", [])?
+            if action == "create" { return config_create(c, name, dir, c.arg(5), c.arg(6), agent)? }
+            config_update(c, name, dir, c.arg(5), c.arg(6), agent)?
+        },
+    }
+}

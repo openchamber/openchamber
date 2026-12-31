@@ -1,0 +1,152 @@
+namespace ocsync
+
+test "same-turn status updates fence snapshots but keep the pending start read" {
+    let d = Directory.new("host", "/a", 1)
+    let s = d.stream()
+    for id in ["repeat", "retry"] {
+        assert(d.apply(s, id, .Some(1), .StatusUpdate(.Busy)))
+        let .Some(start) = d.missing_start(id) else { assert(false); return }
+        let snapshot = d.begin()
+        if id == "repeat" {
+            assert(!d.apply(s, id, .Some(2), .StatusUpdate(.Busy)))
+        } else {
+            assert(d.apply(s, id, .Some(2), .StatusUpdate(.Retrying(Retry {}))))
+        }
+        assert(d.finish(snapshot, .Some([])).is_some())
+        assert(d.restore_start(start, 3000))
+        assert(d.started_at(id) == .Some(3000))
+        if id == "retry" { assert(d.status(id) is .Retrying(_)) }
+    }
+}
+
+test "live turn boundaries and reconnect invalidate a pending start read" {
+    let d = Directory.new("host", "/a", 1)
+    let s = d.stream()
+    assert(d.apply(s, "a", .Some(1), .StatusUpdate(.Busy)))
+    let .Some(first) = d.missing_start("a") else { assert(false); return }
+    assert(d.apply(s, "a", .Some(2), .StatusUpdate(.Idle)))
+    assert(d.apply(s, "a", .Some(3), .StatusUpdate(.Busy)))
+    assert(!d.restore_start(first, 1000))
+    let .Some(second) = d.missing_start("a") else { assert(false); return }
+    let fresh = d.reconnect()
+    assert(!d.restore_start(second, 2000))
+    let .Some(third) = d.missing_start("a") else { assert(false); return }
+    assert(d.apply(fresh, "a", .Some(4), .Started(4000)))
+    assert(!d.restore_start(third, 3000))
+    assert(d.started_at("a") == .Some(4000))
+}
+
+test "a read-back start belongs only to the same active turn" {
+    let d = Directory.new("host", "/a", 1)
+    assert(d.missing_start("a").is_none())
+    let initial = d.begin()
+    assert(d.finish(initial, .Some(["a"])).is_some())
+    let .Some(old) = d.missing_start("a") else { assert(false); return }
+    let stop = d.begin()
+    assert(d.finish(stop, .Some([])).is_some())
+    assert(!d.restore_start(old, 100))
+    let next = d.begin()
+    assert(d.finish(next, .Some(["a"])).is_some())
+    assert(!d.restore_start(old, 100))
+    let .Some(current) = d.missing_start("a") else { assert(false); return }
+    assert(d.restore_start(current, 200))
+    assert(!d.restore_start(current, 300))
+    assert(d.started_at("a") == .Some(200) && d.missing_start("a").is_none())
+}
+
+test "only current live evidence can restore activity" {
+    let d = Directory.new("host", "/a", 1)
+    let s = d.stream()
+    assert(!d.apply(s, "past", .None, .Other))
+    assert(d.status("past") is .Idle)
+    let first = d.begin()
+    let changes = d.finish(first, .Some(["a", "a", "b"])) ?? []
+    assert(changes.len() == 2)
+    assert(d.status("a") is .Busy && d.started_at("a").is_none())
+    let failed = d.begin()
+    assert(d.finish(failed, .None).is_none())
+    assert(d.finish(failed, .Some([])).is_none())
+    let malformed = d.begin()
+    assert(d.finish(malformed, .Some(["c", " "])).is_none())
+    let ambiguous = d.begin()
+    assert(d.finish(ambiguous, .Some([" c "])).is_none())
+    assert(d.status("a") is .Busy && d.status("c") is .Idle)
+    let next = d.begin()
+    let settled = d.finish(next, .Some([])) ?? []
+    assert(settled.len() == 2)
+    assert(d.status("a") is .Idle && d.status("b") is .Idle)
+}
+
+test "a repeated status, removal and new turn win over the same read" {
+    let d = Directory.new("host", "/a", 1)
+    let s = d.stream()
+    assert(d.apply(s, "a", .Some(0), .Started(100)))
+    let read = d.begin()
+    assert(!d.apply(s, "a", .Some(1), .StatusUpdate(.Busy)))
+    assert(!d.apply(s, "gone", .Some(1), .Deleted))
+    assert(!d.apply(s, "ended", .None, .StatusUpdate(.Idle)))
+    assert(d.apply(s, "new", .Some(1), .Started(200)))
+    let changed = d.finish(read, .Some(["gone", "ended", "other"])) ?? []
+    assert(changed.len() == 1 && changed[0].id == "other")
+    assert(d.status("gone") is .Idle && d.status("ended") is .Idle)
+    assert(d.started_at("a") == .Some(100) && d.started_at("new") == .Some(200))
+}
+
+test "retry keeps the turn through shutdown and a current snapshot" {
+    let d = Directory.new("host", "/a", 1)
+    let s = d.stream()
+    assert(d.apply(s, "a", .Some(10), .Started(123)))
+    let retry = Retry { attempt: .Some(2), next: .Some(999), message: .Some("later") }
+    assert(d.apply(s, "a", .Some(11), .StatusUpdate(.Retrying(retry.clone()))))
+    assert(!d.apply(s, "a", .Some(12), .Interrupted("shutdown")))
+    let fresh = d.reconnect()
+    let read = d.begin()
+    assert(d.finish(read, .Some(["a"])).is_some())
+    assert(d.status("a") == .Retrying(retry))
+    assert(!d.apply(fresh, "a", .Some(11), .StatusUpdate(.Idle)))
+    assert(d.apply(fresh, "a", .Some(13), .StatusUpdate(.Busy)))
+    assert(d.started_at("a") == .Some(123))
+    assert(d.apply(fresh, "a", .Some(14), .Interrupted("user")))
+    assert(d.started_at("a").is_none() && d.status("a") is .Idle)
+}
+
+test "every durable event advances the fence independently per session" {
+    let d = Directory.new("host", "/a", 1)
+    let s = d.stream()
+    assert(!d.apply(s, "a", .Some(10), .Other))
+    assert(!d.apply(s, "a", .Some(9), .Started(100)))
+    assert(d.apply(s, "b", .Some(9), .Started(100)))
+    assert(d.apply(s, "a", .Some(11), .Started(200)))
+    assert(!d.apply(s, "a", .Some(11), .StatusUpdate(.Idle)))
+    let read = d.begin()
+    assert(!d.apply(s, "a", .Some(12), .Other))
+    assert(d.finish(read, .Some(["b"])).is_some())
+    assert(!d.apply(s, "a", .Some(11), .Started(200)))
+    assert(d.status("a") is .Idle && d.status("b") is .Busy)
+}
+
+test "reject cross-scope, disconnected and superseded responses" {
+    let d = Directory.new("host", "/a", 1)
+    let s = d.stream()
+    let old = d.begin()
+    let fresh = d.reconnect()
+    let superseded = d.begin()
+    let current = d.begin()
+    assert(!d.apply(s, "a", .Some(99), .Started(100)))
+    assert(d.finish(old, .Some(["a"])).is_none())
+    assert(d.finish(superseded, .Some(["a"])).is_none())
+    assert(d.finish(current, .Some(["b"])).is_some())
+    assert(d.apply(fresh, "a", .Some(1), .Started(200)))
+    let others = [Directory.new("space", "/a", 1), Directory.new("host", "/b", 1), Directory.new("host", "/a", 2)]
+    let local = d.begin()
+    for other in mut others {
+        let foreign = other.reconnect()
+        assert(!d.apply(foreign, "a", .Some(2), .Deleted))
+        assert(!other.apply(fresh, "b", .Some(1), .Started(300)))
+        assert(other.status("b") is .Idle)
+        for _ in 0..3 { let _ = other.begin() }
+        assert(d.finish(other.begin(), .Some([])).is_none())
+    }
+    assert(d.status("a") is .Busy && d.status("b") is .Busy)
+    assert(d.finish(local, .Some([])).is_some())
+}

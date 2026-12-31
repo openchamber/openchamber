@@ -1,0 +1,345 @@
+namespace ocflow
+
+// Trusted host context. Never deserialize from a request body.
+@derive(std.Json)
+pub struct Scope {
+    pub caller: str
+    pub session: str
+    pub directory: str
+    pub allowed: bool
+    pub enabled: bool
+    pub policy: bool
+    pub auto: str
+    pub lead: bool
+    pub worker: bool
+    pub worker_owner: str = ""
+    pub now: u64
+    pub fresh: str
+    pub message: str
+    pub saved_name: str
+    pub source: str
+    pub catalog: str
+    pub approvals: Vec<ocplacement.Approval>
+    pub machines: Vec<ocplacement.Machine>
+    pub destinations: Map<str,str> = Map.new()
+    // Call keys the host can no longer place, with the reason to report.
+    pub refused: Map<str,str> = Map.new()
+    pub trusted: bool = false
+    pub delivery_id: str = ""
+}
+
+@derive(std.Json)
+pub struct Reply {
+    pub status: u16
+    pub body: str
+    pub event: str = ""
+    pub vm: str = ""
+}
+
+priv fn ok(body: str) -> Reply { Reply { status: 200, body: body.clone() } }
+priv fn error(code: u16, message: str) -> Reply { Reply { status: code, body: "{\"error\":${quoted(message)}}" } }
+priv fn status(r: Run) -> Reply { ok("{\"runId\":${quoted(r.id)},\"state\":${quoted(r.state)}}") }
+
+priv fn round(plan: std.json.Value) -> bool {
+    if !plan.is_array() || plan.len() == 0 || plan.len() > 8 { return false }
+    let seen: Vec<str> = []
+    for i in 0..plan.len() {
+        let group = plan.at(i) ?? .Null
+        let lane = text(group,"lane")
+        let agent = text(group,"agent")
+        let model = text(group,"model")
+        let slash = model.find("/") ?? 0
+        if !only(group,["lane","agent","model","keys"]) || (lane != "light" && lane != "edit")
+            || !token(agent,"key",100) || slash == 0 || slash + 1 == model.len() || model.len() > 160 { return false }
+        for ch in model.chars() { if std.text.is_whitespace(ch) { return false } }
+        if model[0..slash].contains("#") || model.ends_with("#") || model.split("#").len() > 2 || model.byte(slash+1) == 35 { return false }
+        let .Some(keys) = strings(field(group,"keys"),200,100) else { return false }
+        if keys.is_empty() { return false }
+        for key in keys {
+            if seen.contains(key) || !token(key,"key",100) { return false }
+            seen.push(key.clone())
+        }
+    }
+    true
+}
+
+// A round's source and budget belong to the same session proposal. The
+// panel cannot attach a plan to a saved script or a trigger.
+pub fn inline_round(row: std.json.Value) -> bool {
+    if field(row,"panel") != .Bool(false) || field(row,"saved") != .Str("") ||
+        text(row,"owner") == "" || text(row,"script") == "" { return false }
+    let groups = std.json.Value.parse(text(row,"plan")) ?? return false
+    round(groups)
+}
+
+priv fn advance(dir: str, mut r: Run, v: std.json.Value) -> Reply needs { std.sys.Fs } {
+    if r.plan == "" { return error(403,"Expected a round in this directory") }
+    if r.state != "running" { return ok("{\"state\":${quoted(r.state)},\"agents\":[]}") }
+    let args = field(v,"args")
+    if !only(args,["release","read","close"]) || (args.get_view("close").is_some() && !field(args,"close").is_bool()) {
+        return error(400,"Expected round keys or close")
+    }
+    let close = field(args,"close").as_bool() ?? false
+    let release = if args.get_view("release") is .Some(keys) { strings(keys,8,100) ?? return error(400,"Expected round keys or close") } else { [] }
+    let read = if args.get_view("read") is .Some(keys) { strings(keys,8,100) ?? return error(400,"Expected round keys or close") } else { [] }
+    let plan = std.json.Value.parse(r.plan) ?? return error(500,"Invalid round")
+    for key in release {
+        if r.released.contains(key) { continue }
+        let found = false
+        for i in 0..plan.len() {
+            let keys = strings(field(plan.at(i) ?? .Null,"keys"),200,100) ?? return error(500,"Invalid round")
+            if keys.contains(key) { found = true }
+        }
+        if !found || r.closed || close { return error(400,"Cannot extend the approved round") }
+        r.released.push(key.clone())
+    }
+    let edits: u64 = 0
+    let light: u64 = 0
+    for i in 0..plan.len() {
+        let group = plan.at(i) ?? .Null
+        let keys = strings(field(group,"keys"),200,100) ?? return error(500,"Invalid round")
+        for key in keys {
+            if !r.released.contains(key) { continue }
+            let done = false
+            for item in r.items { if item.job == key && item.ended != 0 { done = true } }
+            if done { continue }
+            if text(group,"lane") == "edit" { edits += 1 } else { light += 1 }
+        }
+    }
+    if edits > 2 || light > 6 { return error(400,"Round lane full") }
+    r.closed = r.closed || close
+    let rows: Vec<str> = []
+    for item in r.items {
+        if read.contains(item.job) {
+            rows.push("{\"job\":${quoted(item.job)},\"state\":${quoted(item.state)}${optional("result",item.value)}}")
+        }
+    }
+    save(dir,r,ok("{\"state\":\"running\",\"agents\":${join(rows)}}"))
+}
+
+priv fn propose(dir: str, s: Scope, action: str, v: std.json.Value, previous: Option<Run>, frame: Frame) -> Reply needs { std.sys.Fs } {
+    if s.worker { return error(403,"An agent of a workflow cannot start another workflow; do your piece of the work and answer") }
+    let panel = action == "start" || action == "rerun"
+    let name = text(v,"name")
+    let script = (field(v,"script").as_str() ?? "").clone()
+    let args = v.get("args") ?? std.json.object().finish()
+    let supplied = v.get_view("args").is_some()
+    if previous is .Some(old) {
+        if old.plan != "" { return error(409,"Start a new round from the coordinator") }
+        if !finished(old) { return error(409,"The run is still open; stop it before running it again") }
+        name = old.saved.clone()
+        script = old.script.clone()
+        if !supplied && old.args != "" {
+            args = std.json.Value.parse(old.args) ?? return error(500,"Unreadable args")
+            supplied = true
+        }
+    } else {
+        if action == "start" && (name == "" || text(v,"directory") == "") { return error(400,"directory and name are required") }
+        if action == "start" && (text(v,"directory") != s.directory || text(v,"sessionId") != "" && text(v,"sessionId") != s.session) {
+            return error(403,"Unverified workflow owner")
+        }
+        if name != "" && script != "" { return error(400,"Provide script or name, not both") }
+    }
+    if name != "" {
+        if !token(name,"name",64) { return error(400,"name is a saved workflow name such as audit-routes") }
+        if name != s.saved_name { return error(503,"Saved workflow unavailable") }
+        if s.source != "" { script = s.source.clone() }
+        if script == "" { return error(404,"No saved workflow $name") }
+    }
+    if script == "" { return error(400,"script is required, or name of a saved workflow") }
+    if action == "workflow.check" { args = .Null }
+    if args.as_str() is .Some(raw) {
+        let trimmed = raw.trim()
+        if trimmed.starts_with("[") || trimmed.starts_with("{") {
+            args = std.json.Value.parse(trimmed) ?? return error(400,"args must be an object; it arrived as a string that is not JSON")
+        }
+    }
+    if units(args.encode()) > 50000 { return error(400,"Workflow args exceed 50000 characters") }
+    let meta = match compile(script,args,action == "workflow.check",frame,supplied) {
+        .Ok(value) => move value,
+        .Err(reply) => { return move reply },
+    }
+    let plan = ""
+    if v.get_view("roundPlan") is .Some(groups) {
+        if panel || name != "" || !round(groups) { return error(400,"Invalid round plan") }
+        plan = groups.encode()
+    }
+    let details = ""
+    if plan != "" {
+        let groups = field(v,"roundPlan")
+        let descriptions: Vec<str> = []
+        let count: u64 = 0
+        for i in 0..groups.len() {
+            let group = groups.at(i) ?? .Null
+            let n = field(group,"keys").len()
+            count += n
+            descriptions.push("$n ${text(group,"agent")} (${text(group,"model")})")
+        }
+        details = "Up to $count calls: ${std.text.join(descriptions,", ")}."
+    }
+    if action == "workflow.check" { return check_result(meta,details) }
+    if s.session == "" || s.directory == "" { return error(400,"workflow.run needs the calling session") }
+    if !valid(s.fresh) || (std.sys.Fs.exists(std.path.join(dir,"${s.fresh}.json")) ?? true) { return error(409,"Invalid or reused workflow id") }
+    let phases = std.json.decode<Vec<str>>(field(meta,"phases").encode()) ?? return error(503,"Invalid workflow phases")
+    let description = if details == "" { text(meta,"description") } else { "$details ${text(meta,"description")}" }
+    let r = Run { id: s.fresh.clone(), owner: s.session.clone(), directory: s.directory.clone(), script: move script,
+        args: stored_args(meta), name: text(meta,"name"), description: move description, phases: move phases,
+        saved: move name, panel, created: s.now, plan: move plan }
+    let approved = panel || s.auto == "always" || s.auto == "leads" && s.lead
+    if approved {
+        r.state = "running"
+        r.started = s.now
+        r.attempt = 1
+    }
+    let note = if approved {
+        "The run started without waiting for approval: the user allows that in OpenChamber settings. They see it in the chat and can stop it. The report arrives here as a message when the run ends. Do not poll or wait for it: end your turn or carry on with other work."
+    } else {
+        "The user sees the plan in the chat and approves or declines it. The report arrives here as a message when the run ends, or a note if they decline. Do not poll or wait for it: end your turn or carry on with other work."
+    }
+    let reply = if panel { ok("{\"runId\":${quoted(r.id)},\"sessionId\":${quoted(r.owner)}}") }
+        else { ok("{\"runId\":${quoted(r.id)},\"state\":${quoted(r.state)},\"name\":${quoted(r.name)},\"phases\":${std.json.encode(r.phases)},\"note\":${quoted(note)}}") }
+    save(dir,r,reply)
+}
+
+priv fn result(r: Run, action: str, v: std.json.Value) -> Reply {
+    let detail = action == "agent"
+    let key = text(v,if detail { "key" } else { "agent" })
+    if key == "" && !detail {
+        let reason = if r.reason == "" { "" } else { ",\"error\":${quoted(r.reason)}" }
+        return ok("{\"runId\":${quoted(r.id)},\"state\":${quoted(r.state)}${optional("result",r.result)}$reason}")
+    }
+    for item in r.items {
+        if item.ask || (item.key != key && (detail || item.session != key)) { continue }
+        let reason = if item.error == "" { "" } else { optional("error",quoted(item.error)) }
+        let fields = "\"key\":${quoted(item.key)},\"prompt\":${quoted(item.prompt)}${optional("result",item.value)}$reason"
+        if detail { return ok("{$fields${optional("schema",item.schema)}}") }
+        return ok("{\"runId\":${quoted(r.id)},\"agent\":{$fields,\"label\":${quoted(item.label)},\"state\":${quoted(item.state)},\"phase\":${nullable(item.phase)},\"sessionId\":${quoted(item.session)}}}")
+    }
+    error(404,"No agent $key in run ${r.id}")
+}
+
+pub fn apply(root: str, scope: Scope, action: str, input: std.json.Value) -> Reply needs { std.sys.Fs } {
+    complete(root,scope,action,input,Frame {})
+}
+
+pub fn complete(root: str, scope: Scope, action: str, input: std.json.Value, frame: Frame, answer_tick: bool = false) -> Reply needs { std.sys.Fs } {
+    let s = scope
+    let v = input
+    let session = s.caller == "session"
+    let host = s.caller == "host"
+    let ui = s.caller == "ui"
+    let tools: Vec<str> = ["workflow.check","workflow.run","workflow.advance","workflow.list","workflow.result","workflow.resume","workflow.status","workflow.stop","workflow.answer"]
+    let routes: Vec<str> = ["list","detail","agent","delete","start","answer","rerun","approve","decline","stop","resume"]
+    let internal: Vec<str> = ["tick","accepted","idle","cancelled","rejected","retry","report","ack","reconnect","restore","export"]
+    if !s.allowed || !(session && tools.contains(action) || ui && routes.contains(action) || host && internal.contains(action)) {
+        return error(403,"Workflow access denied")
+    }
+    if session && s.session == "" { return error(400,"Workflow actions need the calling session") }
+    let op = if session { action[9..action.len()].clone() } else { action.clone() }
+    let disabled = !s.enabled || !s.policy
+    if disabled && op != "stop" && op != "decline" && op != "cancelled" && op != "delete" && op != "tick"
+        && op != "status" && op != "result" && op != "detail" && op != "agent" && !(ui && op == "list") {
+        return error(403,"Workflows are turned off in OpenChamber settings")
+    }
+    let .Some(dir) = private_dir(root) else { return error(500,"Could not open workflow store") }
+    if session && op == "answer" { return submit(dir,s,v) }
+    if op == "list" { return list(dir,s,v) }
+    if op == "run" || op == "check" || op == "start" { return propose(dir,s,action,v,.None,frame) }
+    if op == "restore" { return restore(dir,s,v,frame) }
+    let id = text(v,"runId")
+    if !valid(id) { return error(400,"runId is required: the id workflow.run answered") }
+    let path = std.path.join(dir,id)
+    if !(std.sys.Fs.exists("$path.json") ?? return error(500,"Could not read workflow run")) { return error(404,"No workflow run $id") }
+    let .Some(r) = load(dir,id) else { return error(500,"Could not read workflow run") }
+    if s.session != r.owner || s.directory != r.directory { return error(403,"Workflow run $id belongs to another session") }
+    if r.owner == "" && !event_access(r,s,op) && (!host || !trigger_authority(s) || s.delivery_id != r.delivery_id ||
+        s.saved_name != r.saved || s.source != r.script || (op != "tick" && op != "reconnect")) {
+        return error(403,"Webhook authority required")
+    }
+    if disabled && op == "tick" && r.state != "stopping" { return error(403,"Workflows are turned off in OpenChamber settings") }
+    match op {
+        "status" => ok(summary(r)),
+        "result" | "agent" => result(r,op,v),
+        "detail" => {
+            let saved = if r.saved == "" { "" } else {
+                if s.saved_name != r.saved { return error(503,"Saved workflow unavailable") }
+                let state = if s.source == "" { "missing" } else if s.source.trim() == r.script.trim() { "same" } else { "changed" }
+                ",\"saved\":{\"name\":${quoted(r.saved)},\"path\":${quoted(".openchamber/workflows/${r.saved}.js")},\"status\":\"$state\"}"
+            }
+            ok("{\"runId\":\"$id\",\"logs\":${join(r.logs)},\"script\":${quoted(r.script)}${optional("args",r.args)}$saved${optional("result",r.result)}${optional("roundPlan",r.plan)}}")
+        },
+        "rerun" => propose(dir,s,action,v,.Some(r.clone()),frame),
+        "export" => export_run(r,frame),
+        "delete" => {
+            if !finished(r) { return error(409,"Stop or decline the run before deleting it") }
+            std.sys.Fs.remove("$path.json") ?? return error(500,"Could not delete workflow run")
+            std.sys.Fs.remove("$path.state") ?? ()
+            let reply = ok("{\"runId\":\"$id\",\"removed\":true}")
+            reply.event = "{\"type\":\"openchamber:workflow-run-removed\",\"properties\":{\"runId\":\"$id\",\"parentSessionId\":${quoted(r.owner)}}}"
+            move reply
+        },
+        "approve" | "decline" | "resume" => {
+            if op == "resume" {
+                if r.state != "failed" && r.state != "stopped" { return error(409,"Only a failed or stopped run resumes") }
+                // A stop before the next tick leaves earlier results only in carried.
+                for item in r.items {
+                    if item.state != "completed" { continue }
+                    for i in 0..r.carried.len() {
+                        if r.carried[i].key == item.key {
+                            r.carried[i] = item.clone()
+                            break
+                        }
+                    } else { r.carried.push(item.clone()) }
+                }
+                r.items = []
+                r.snapshot = ""
+                r.cursors = []
+                r.advance_vm = true
+                r.delivered = false
+                r.message = ""
+                r.reason = ""
+                r.ended = 0
+            } else if r.state != "awaiting-approval" { return error(409,"The run is ${r.state}, not waiting for approval") }
+            if op == "decline" { return finish(dir,mut r,s,"declined","") }
+            r.attempt += 1
+            r.state = "running"
+            r.started = s.now
+            let reply = if op == "resume" {
+                let reused: u64 = 0
+                for item in r.carried { if !item.ask { reused += 1 } }
+                ok("{\"runId\":\"$id\",\"state\":\"running\",\"reused\":$reused}")
+            } else { status(r) }
+            save(dir,r,reply)
+        },
+        "stop" => {
+            if r.state == "awaiting-approval" { return finish(dir,mut r,s,"declined","") }
+            if finished(r) { return error(409,"The run is ${r.state}, not running") }
+            let reason = if session { "The agent stopped the workflow." } else { "The user stopped the workflow." }
+            if active(r) == 0 { return finish(dir,mut r,s,"stopped",reason) }
+            r.reason = move reason
+            r.state = "stopping"
+            save(dir,r,status(r))
+        },
+        "advance" => advance(dir,mut r,v),
+        "answer" => answer(dir,mut r,s,v,frame,answer_tick),
+        "reconnect" => {
+            let reply = if r.state == "waiting" { open_page(r) } else { status(r) }
+            reply.event = event(r)
+            move reply
+        },
+        "tick" => tick(dir,mut r,s,frame,text(v,"requestId")),
+        "accepted" | "idle" | "cancelled" | "rejected" | "retry" => receipt(dir,mut r,s,op,v),
+        "report" => {
+            let .Some(post) = report(r) else { return error(409,"No pending report") }
+            ok(post.json)
+        },
+        "ack" => {
+            let code = field(v,"status").as_u64() ?? 0
+            if r.message == "" || r.message != text(v,"id") || r.delivered || !finished(r) { return error(409,"Stale report") }
+            if code != 404 && code != 409 && (code < 200 || code >= 300) { return error(503,"Report pending") }
+            r.delivered = true
+            save(dir,r,status(r))
+        },
+        _ => error(404,"Unknown workflow action: $op"),
+    }
+}

@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const api = await import(pathToFileURL(resolve(process.argv[2], 'lib/upstreams/own-origin.js')));
+const req = { headers: {}, url: '/event' };
+const res = {};
+api.markOwnOriginClient(res);
+assert.ok(api.isOwnOriginClient(res));
+assert.ok(!api.isOwnOriginClient({ ...res }));
+assert.ok(!api.isOwnOriginClient(null));
+assert.equal(await api.wantsOwnState(req), false);
+let calls = 0;
+api.setHubIdentifier(async value => {
+  calls++;
+  assert.equal(value, req);
+  if (calls === 1) throw new Error('offline');
+  return true;
+});
+assert.equal(await api.wantsOwnState(req), false);
+assert.equal(await api.wantsOwnState(req), true);
+api.markHubRequest(req, null);
+assert.equal(api.isHubRequest(req), true);
+assert.equal(api.hubServerIdOfRequest(req), null);
+assert.equal(api.isHubRequest({ ...req }), false);
+assert.equal(await api.wantsOwnState(req), true);
+assert.equal(await api.wantsOwnState({ ...req, originalUrl: '/?origin=own' }), true);
+assert.equal(calls, 2);
+assert.equal(api.withoutOwnOriginQuery('/😀?origin=own&arg=a%20b&origin=other'), '/😀?arg=a+b');
+assert.equal(api.withoutOwnOriginQuery('/?origin=other&origin=own'), '/?origin=other&origin=own');
+console.log('Hub and client identity, rejected identifier, URL encoding and duplicate keys passed');

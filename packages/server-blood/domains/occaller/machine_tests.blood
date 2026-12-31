@@ -1,0 +1,31 @@
+namespace occaller
+
+test "a valid tool invocation and an authenticated control request cannot use draft Auto" {
+    let args = r#"{"action":"session.create","target":{"kind":"auto"},"prompt":"run"}"#
+    let callback = "{\"tool\":\"openchamber\",\"sessionID\":\"s\",\"messageID\":\"m\",\"callID\":\"c\",\"input\":$args}"
+    let access = Access { same_machine:true, child_token:"first", authorization:"Bearer first",
+        authority:.Plugin(Invocation { session:"s",message:"m",call_id:"c",directory:"/one",tool:"openchamber" }) }
+    let .Err(plugin_error) = admit(.Agent,access,callback) else { assert false; return }
+    assert plugin_error.body.contains(AUTO_ERROR)
+    let cli = Access { authority:.Cli("owner") }
+    let body = "{\"action\":\"session.create\",\"input\":$args}"
+    let .Err(refused) = admit(.Control,cli,body) else { assert false; return }
+    assert refused.status == 400 && refused.body.contains(AUTO_ERROR)
+    assert admit(.Control,cli,body.replace("auto","local")).is_ok()
+}
+
+test "the tool names a machine for the action and a malformed target explains the accepted form" {
+    let access = Access { same_machine:true, child_token:"first", authorization:"Bearer first",
+        authority:.Plugin(Invocation { session:"s",message:"m",call_id:"c",directory:"/one",tool:"openchamber" }) }
+    for place in [r#"{"kind":"local"}"#,r#"{"kind":"node","node":"Builder"}"#] {
+        let body = "{\"tool\":\"openchamber\",\"sessionID\":\"s\",\"messageID\":\"m\",\"callID\":\"c\",\"input\":{\"action\":\"session.create\",\"prompt\":\"x\",\"target\":$place}}"
+        let .Ok(call) = admit(.Agent,access,body) else { assert false; return }
+        assert target(call.input).is_ok()
+    }
+    assert(target(std.json.Value.parse("{}")?) is .Ok(.Omitted))
+    assert(target(std.json.Value.parse(r#"{"target":{"kind":"node","node":" B "}}"#)?) is .Ok(.Node(name)) && name == "B")
+    assert(target(std.json.Value.parse(r#"{"target":{"kind":"auto"}}"#)?) is .Err(auto) && auto == AUTO_ERROR)
+    assert(target(std.json.Value.parse(r#"{"target":{"kind":"node"}}"#)?) is .Err(unnamed) && unnamed.contains("machines.list lists them"))
+    assert(target(std.json.Value.parse(r#"{"target":{"kind":"cloud"}}"#)?) is .Err(kind) && kind == "target.kind \"cloud\" is unknown: use local or node")
+    assert(target(std.json.Value.parse(r#"{"target":"local"}"#)?).is_err())
+}

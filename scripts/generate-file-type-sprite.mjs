@@ -117,10 +117,47 @@ lines.push('');
 
 fs.writeFileSync(SPRITE_FILE, lines.join('\n'));
 
+const families = [];
+for (let index = 0; index < symbols.length; index += 1) {
+  const { id } = symbols[index];
+  if (symbols[index + 1]?.id === `${id}_light`) {
+    families.push({ id, pair: true });
+    index += 1;
+  } else {
+    families.push({ id, pair: false });
+  }
+}
+
+const split = families.findIndex(({ id }) => id.localeCompare('m') >= 0);
+const boundary = split < 0 ? families.length : split;
+for (const [name, entries] of [
+  ['beforeM', families.slice(0, boundary)],
+  ['fromM', families.slice(boundary)],
+]) {
+  const source = [
+    `export const ${name} = [`,
+    ...entries.map(({ id, pair }) => pair ? `  ${JSON.stringify(id)},` : `  { single: ${JSON.stringify(id)} },`),
+    '];',
+    '',
+  ];
+  fs.writeFileSync(path.join(path.dirname(IDS_FILE), `fileTypeIcons.${name}.ts`), source.join('\n'));
+}
+
 const idLines = [
-  "export const FILE_TYPE_ICON_IDS = new Set<string>([",
-  ...symbols.map((symbol) => `  '${symbol.id}',`),
-  ']);',
+  "import { beforeM } from './fileTypeIcons.beforeM';",
+  "import { fromM } from './fileTypeIcons.fromM';",
+  '',
+  'export const FILE_TYPE_ICON_IDS = new Set<string>();',
+  'for (const group of [beforeM, fromM]) {',
+  '  for (const entry of group) {',
+  '    if (typeof entry === "string") {',
+  '      FILE_TYPE_ICON_IDS.add(entry);',
+  '      FILE_TYPE_ICON_IDS.add(`${entry}_light`);',
+  '    } else {',
+  '      FILE_TYPE_ICON_IDS.add(entry.single);',
+  '    }',
+  '  }',
+  '}',
   '',
 ];
 

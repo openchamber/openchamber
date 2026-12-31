@@ -1,0 +1,7 @@
+git.authUser git_auth_user call
+git.authText git_auth_text call
+git.authCredential git_auth_credential call
+git.authEdit git_auth_edit call
+git.authView git_auth_view call
+git.authStored git_auth_stored call
+git.authInstance git_auth_instance call

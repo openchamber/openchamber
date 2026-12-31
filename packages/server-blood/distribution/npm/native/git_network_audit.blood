@@ -1,0 +1,139 @@
+namespace core
+
+priv fn ga_part(c: Call, plan: u64, local: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    let mode = c.get(plan, "transportMode")?
+    if core.napi.js_is(c.env, mode, "managed")? {
+        c.set(result, "kind", mode)?
+        c.set(result, "credentialId", c.get(plan, "credentialId")?)?
+    } else if core.napi.js_is(c.env, mode, "anonymous")? { c.set(result, "kind", mode)? }
+    else {
+        c.set(result, "kind", c.string("system")?)?
+        c.set(result, "marker", c.string(if local { "local-checkout-actions" } else { "system-credentials" })?)?
+    }
+    result
+}
+
+pub fn git_audit_part(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    ga_part(c, c.arg(0), false)?
+}
+
+priv fn ga_remote(c: Call, value: u64, role: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    let name = c.get(value, "name")?
+    let endpoint = c.get(value, "endpoint")?
+    c.set(result, "role", c.string(role)?)?
+    c.set(result, "name", if git_present(c, name)? { name } else { c.string("clone-source")? })?
+    c.set(result, "endpointFingerprint", c.get(if git_present(c, endpoint)? { endpoint } else { value }, "fingerprint")?)?
+    for key in ["sourceRef", "destinationRef"] {
+        let ref = c.get(value, key)?
+        if core.napi.js_truthy(c.env, ref)? { c.set(result, key, ref)? }
+    }
+    result
+}
+
+pub fn git_audit_network(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let public = c.get(c.arg(0), "publicPlan")?
+    let internal = c.get(c.arg(0), "internalPlan")?
+    let target = c.get(public, "target")?
+    let operation = c.text(c.get(target, "operation")?)?
+    let objects = git_present(c, c.get(internal, "objectIds")?)?
+    let hydration = operation == "checkout-hydration" && !objects
+    let repository = c.get(target, "repositoryId")?
+    if !git_present(c, repository)? {
+        repository = c.get(internal, "auditRepositoryId")?
+        for field in ["repositoryAuthority", "sourceAuthority"] {
+            let authority = c.get(internal, field)?
+            if git_present(c, authority)? { repository = c.get(authority, "repositoryId")?; break }
+        }
+    }
+    let out = c.object()?
+    c.set(out, "id", c.string("git:${c.text(c.get(public, "operationId")?)?}")?)?
+    c.set(out, "initiator", c.string("user")?)?
+    c.set(out, "executorKind", c.string("openchamber-server-git")?)?
+    c.set(out, "runtime", c.get(public, "runtimeIdentity")?)?
+    c.set(out, "repositoryId", if git_present(c, repository)? { repository } else { c.null() })?
+    c.set(out, "providerAccountId", c.arg(1))?
+    let audit = c.object()?
+    c.set(audit, "kind", c.string("git-network")?)?
+    c.set(audit, "operation", c.string(operation)?)?
+    let remotes: Vec<u64> = []
+    let transport = c.null()
+    if operation == "sync" {
+        transport = c.object()?
+        c.set(transport, "kind", c.string("sync")?)?
+        for role in ["fetch", "push"] {
+            remotes.push(ga_remote(c, c.get(target, role)?, role)?)
+            c.set(transport, role, ga_part(c, c.get(internal, role)?, false)?)?
+        }
+    } else if hydration {
+        let grants = c.get(internal, "plannedAuxiliaryAuthorities")?
+        if git_present(c, grants)? && core.napi.js_len(c.env, grants)? > 0 {
+            transport = c.object()?
+            c.set(transport, "kind", c.string("auxiliary")?)?
+            let entries: Vec<u64> = []
+            for i in 0..core.napi.js_len(c.env, grants)? {
+                let grant = core.napi.js_at(c.env, grants, i)?
+                let entry = c.object()?
+                git_copy(c, entry, grant, ["kind", "endpointFingerprint"])?
+                c.set(entry, "transport", ga_part(c, grant, false)?)?
+                entries.push(entry)
+            }
+            c.set(transport, "entries", core.napi.js_list(c.env, entries)?)?
+        }
+    } else {
+        transport = ga_part(c, internal, operation == "checkout-actions")?
+        if objects {
+            let entry = c.object()?
+            c.set(entry, "role", c.string("operation")?)?
+            c.set(entry, "name", c.get(internal, "remoteName")?)?
+            c.set(entry, "endpointFingerprint", c.get(internal, "endpointFingerprint")?)?
+            remotes.push(entry)
+        } else {
+            let remote = c.get(target, "remote")?
+            if git_present(c, remote)? { remotes.push(ga_remote(c, remote, "operation")?) }
+        }
+    }
+    c.set(audit, "remotes", core.napi.js_list(c.env, remotes)?)?
+    if hydration {
+        let transfers = c.get(internal, "plannedTransfers")?
+        let seen: Vec<str> = []
+        let aux: Vec<u64> = []
+        if git_present(c, transfers)? {
+            for i in 0..core.napi.js_len(c.env, transfers)? {
+                let transfer = core.napi.js_at(c.env, transfers, i)?
+                let kind = c.get(transfer, "kind")?
+                let fingerprint = c.get(c.get(transfer, "endpoint")?, "fingerprint")?
+                let key = "${c.text(kind)?}\0${c.text(fingerprint)?}"
+                if seen.contains(key) { continue }
+                seen.push(key)
+                let entry = c.object()?
+                c.set(entry, "kind", kind)?
+                c.set(entry, "endpointFingerprint", fingerprint)?
+                aux.push(entry)
+            }
+        }
+        c.set(audit, "auxiliaries", core.napi.js_list(c.env, aux)?)?
+    }
+    if operation == "fetch" && core.napi.js_is(c.env, c.get(target, "fetchScope")?, "remote")? {
+        git_copy(c, audit, target, ["fetchScope", "force"])?
+    }
+    if git_present(c, c.get(target, "destination")?)? { c.set(audit, "destination", c.get(target, "destination")?)? }
+    c.set(out, "transportReference", transport)?
+    c.set(out, "target", audit)?
+    out
+}
+
+pub fn git_index_stage_zero(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let record = gs_match(c, c.arg(0), r"^([0-7]{6}) ([0-9a-f]{40}(?:[0-9a-f]{24})?) ([0-3])\t([^]+)$")?
+    if !git_present(c, record)? { return c.null() }
+    if !core.napi.js_is(c.env, core.napi.js_at(c.env, record, 3)?, "0")? { return c.undefined() }
+    let mode = c.text(core.napi.js_at(c.env, record, 1)?)?
+    let file = core.napi.js_at(c.env, record, 4)?
+    if core.napi.js_same(c.env, file, c.arg(1))? { return c.null() }
+    if mode != "100644" && mode != "100755" && mode != "120000" && mode != "160000" { return c.null() }
+    let entry = c.object()?
+    c.set(entry, "file", file)?
+    if mode != "160000" { c.set(entry, "oid", core.napi.js_at(c.env, record, 2)?)? }
+    entry
+}

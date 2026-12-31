@@ -7,9 +7,10 @@ import { cn } from "@/lib/utils"
 import { useHeightMorphRef } from "@/lib/motion/useSizeMorph"
 import { Icon } from "@/components/icon/Icon";
 import { shortcutRegistry } from "@/lib/shortcuts";
-import { handleDropdownNavigationKey } from "./dropdown-navigation";
+import { redispatchDropdownNavigationKey } from "./dropdown-navigation";
 import { useMenuWindowDismiss } from "./menu-window-dismiss";
-import { dropdownMenuItemClass, dropdownMenuPopupClass, dropdownMenuScrollClass, dropdownMenuSeparatorClass, dropdownMenuSubTriggerClass } from "./dropdown-menu.styles";
+import { MenuPositioner } from "./menu-positioner";
+import { dropdownMenuChoiceClass, dropdownMenuItemClass, dropdownMenuPopupClass, dropdownMenuScrollClass, dropdownMenuSeparatorClass, dropdownMenuSubTriggerClass } from "./dropdown-menu.styles";
 import { GlassRedrawGuard } from "./glass-redraw-guard"
 import { PopupOverlayScrollbar } from "./AttachedOverlayScrollbar"
 
@@ -203,7 +204,6 @@ type ContentProps = {
   style?: React.CSSProperties;
   className?: string;
   children?: React.ReactNode;
-  onCloseAutoFocus?: (event: Event) => void;
 } & Omit<React.ComponentProps<typeof BaseMenu.Popup>, "style" | "className" | "children">
 
 function DropdownMenuContent({
@@ -219,14 +219,12 @@ function DropdownMenuContent({
   collisionAvoidance,
   style,
   children,
-  onCloseAutoFocus,
   onKeyDown,
   ref,
   ...props
 }: ContentProps) {
   const portalContext = React.useContext(DropdownPortalContext);
   const deferred = React.useContext(DeferredMenuContext);
-  void onCloseAutoFocus
   const morphHeight = useHeightMorphRef();
   const [popup, setPopup] = React.useState<HTMLDivElement | null>(null);
   const setPopupRef = React.useCallback((node: HTMLDivElement | null) => {
@@ -245,18 +243,12 @@ function DropdownMenuContent({
 
   const handleKeyDown: NonNullable<React.ComponentProps<typeof BaseMenu.Popup>['onKeyDown']> = (event) => {
     onKeyDown?.(event);
-    handleDropdownNavigationKey(event, (navigationKey) => {
-      event.currentTarget.dispatchEvent(new KeyboardEvent('keydown', {
-        key: navigationKey,
-        bubbles: true,
-        cancelable: true,
-      }));
-    });
+    redispatchDropdownNavigationKey(event);
   };
 
   const content = (
     <BaseMenu.Portal className="contents" container={portalToBody ? undefined : (typeof HTMLElement !== 'undefined' && anchor instanceof HTMLElement ? resolveDialogContainer(anchor) : portalContext?.portalContainer) || undefined}>
-      <BaseMenu.Positioner
+      <MenuPositioner
         anchor={anchor}
         sideOffset={sideOffset}
         align={align}
@@ -285,7 +277,7 @@ function DropdownMenuContent({
           <GlassRedrawGuard />
         </BaseMenu.Popup>
         <PopupOverlayScrollbar scroller={popup} />
-      </BaseMenu.Positioner>
+      </MenuPositioner>
     </BaseMenu.Portal>
   )
   if (!deferred) return content;
@@ -299,7 +291,6 @@ function DropdownMenuContent({
 
 function DropdownMenuItem({
   className,
-  inset,
   variant = "default",
   asChild,
   children,
@@ -307,7 +298,6 @@ function DropdownMenuItem({
   onClick,
   ...props
 }: React.ComponentProps<typeof BaseMenu.Item> & AsChildProps & {
-  inset?: boolean
   variant?: "default" | "destructive"
   onSelect?: React.ComponentProps<typeof BaseMenu.Item>["onClick"]
 }) {
@@ -320,7 +310,6 @@ function DropdownMenuItem({
   return (
     <BaseMenu.Item
       data-slot="dropdown-menu-item"
-      data-inset={inset}
       data-variant={variant}
       className={cn(
         dropdownMenuItemClass,
@@ -349,7 +338,7 @@ function DropdownMenuRadioItem({
     <BaseMenu.RadioItem
       data-slot="dropdown-menu-radio-item"
       className={cn(
-        "data-[highlighted]:bg-interactive-hover hover:bg-interactive-hover relative flex cursor-pointer items-start gap-2 rounded-lg py-1 ps-2 pe-8 typography-ui-label outline-hidden select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
+        dropdownMenuChoiceClass,
         className
       )}
       {...props}
@@ -373,7 +362,7 @@ function DropdownMenuCheckboxItem({
     <BaseMenu.CheckboxItem
       data-slot="dropdown-menu-checkbox-item"
       className={cn(
-        "data-[highlighted]:bg-interactive-hover hover:bg-interactive-hover relative flex cursor-pointer items-start gap-2 rounded-lg py-1 ps-2 pe-8 typography-ui-label outline-hidden select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
+        dropdownMenuChoiceClass,
         className
       )}
       {...props}
@@ -390,17 +379,13 @@ function DropdownMenuCheckboxItem({
 
 function DropdownMenuLabel({
   className,
-  inset,
   ...props
-}: React.ComponentProps<"div"> & {
-  inset?: boolean
-}) {
+}: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dropdown-menu-label"
-      data-inset={inset}
       className={cn(
-        "px-2 py-1 typography-ui-label font-medium text-muted-foreground data-[inset]:ps-8",
+        "px-2 py-1 typography-ui-label font-medium text-muted-foreground",
         className
       )}
       {...props}
@@ -429,17 +414,13 @@ function DropdownMenuSub({
 
 function DropdownMenuSubTrigger({
   className,
-  inset,
   children,
   ...props
-}: React.ComponentProps<typeof BaseMenu.SubmenuTrigger> & {
-  inset?: boolean
-}) {
+}: React.ComponentProps<typeof BaseMenu.SubmenuTrigger>) {
   const reason = useMenuDisabledReason();
   return (
     <BaseMenu.SubmenuTrigger
       data-slot="dropdown-menu-sub-trigger"
-      data-inset={inset}
       className={cn(
         dropdownMenuSubTriggerClass,
         className
@@ -463,18 +444,12 @@ function DropdownMenuSubContent({
   const [popup, setPopup] = React.useState<HTMLDivElement | null>(null);
   const handleKeyDown: NonNullable<React.ComponentProps<typeof BaseMenu.Popup>['onKeyDown']> = (event) => {
     onKeyDown?.(event);
-    handleDropdownNavigationKey(event, (navigationKey) => {
-      event.currentTarget.dispatchEvent(new KeyboardEvent('keydown', {
-        key: navigationKey,
-        bubbles: true,
-        cancelable: true,
-      }));
-    });
+    redispatchDropdownNavigationKey(event);
   };
 
   return (
     <BaseMenu.Portal className="contents" container={portalContext?.portalContainer || undefined}>
-      <BaseMenu.Positioner className="z-50">
+      <MenuPositioner className="z-50">
         <BaseMenu.Popup
           ref={setPopup}
           data-slot="dropdown-menu-sub-content"
@@ -493,7 +468,7 @@ function DropdownMenuSubContent({
           <GlassRedrawGuard />
         </BaseMenu.Popup>
         <PopupOverlayScrollbar scroller={popup} />
-      </BaseMenu.Positioner>
+      </MenuPositioner>
     </BaseMenu.Portal>
   )
 }

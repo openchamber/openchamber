@@ -1,0 +1,127 @@
+namespace ocknowledge
+
+// Text of the `openchamber.pinned` entry and the writes of an explicit sync,
+// as in `collect`, `buildPinnedBlock` and `syncOnce` of session-knowledge/runtime.ts.
+priv const PINNED_LIMIT: u64 = 8000
+
+pub struct SyncRequest {
+    pub session: str
+    pub directory: str
+    /// `.None` keeps the style the session has. "" removes it.
+    pub style: Option<str> = .None
+}
+
+pub fn sync_request(body: [u8]) -> Option<SyncRequest> {
+    let doc = std.json.Value.parse_bytes(body) ?? return .None
+    let session = text(doc, "sessionId")
+    let directory = text(doc, "directory")
+    if session.is_empty() || directory.is_empty() { return .None }
+    let style: Option<str> = .None
+    if doc.get_view("responseStyleInstruction") is .Some(value) {
+        if value.is_null() { style = .Some("") }
+        else if value.as_str() is .Some(line) { style = .Some(clean(line)) }
+    }
+    .Some(SyncRequest { session, directory, style })
+}
+
+priv fn space(c: u8) -> bool { c == ' ' || (c >= 9 && c <= 13) }
+
+// The body without its title line. A file without a title is all body.
+priv fn plan_body(raw: str) -> str {
+    let all = clean(raw.replace("\r\n", "\n").replace("\r", "\n"))
+    if all.len() < 3 || all.byte(0) != '#' || !space(all.byte(1)) { return all }
+    let at: u64 = 1
+    while at < all.len() && space(all.byte(at)) { at += 1 }
+    while at < all.len() && all.byte(at) != '\n' { at += 1 }
+    clean(all[at..all.len()])
+}
+
+priv fn plan_text(src: Sources, folder: str, plan: Plan) -> str needs { std.sys.Fs } {
+    let dir = if plan.shared { shared_dir(src.root) ?? return "" } else { "$folder/plans" }
+    let found = read_text(std.path.join(dir, plan.file)) ?? return ""
+    plan_body(found ?? return "")
+}
+
+priv fn json_text(token: str) -> Option<str> {
+    let doc = std.json.Value.parse(token) ?? return .None
+    doc.as_str()
+}
+
+priv fn pinned_limit(value: str) -> str {
+    if clipped(value, PINNED_LIMIT).len() == value.len() { return value.clone() }
+    "${clipped(value, PINNED_LIMIT - 1)}…\n\n(truncated)"
+}
+
+priv struct Line {
+    priv created: f64
+    priv body: str
+}
+
+/// `.None` means a source could not be read, so the entry must stay as it is.
+pub fn pinned_text(owner: Scope, metadata: Metadata, src: Sources) -> Option<str> needs { std.sys.Fs } {
+    let .Read { .. } = metadata else { return .None }
+    if owner.project.is_empty() || owner.project != project_id(src.root) { return .None }
+    let pins = summary_pins(owner, metadata) ?? return .None
+    let lines: Vec<Line> = []
+    let sections: Vec<str> = []
+    if !pins.notes.is_empty() || !pins.plans.is_empty() {
+        let key = storage_key(src, owner.project) ?? return .None
+        let folder = "${src.profile}/projects/${stem(key)}"
+        let context = load_context(src, folder, owner.project, pins.plans) ?? return .None
+        for note in context.notes {
+            if pins.notes.contains(note.id) { lines.push(Line { created: note.created, body: note.body.clone() }) }
+        }
+        for plan in context.plans {
+            if !pins.plans.contains(plan.id) { continue }
+            let body = plan_text(src, folder, plan)
+            sections.push("## Pinned plan: ${plan.title}\n\n${if body.is_empty() { "(plan content unavailable)" } else { body }}")
+        }
+    }
+    for item in pins.copies {
+        let body = json_text(item.body)?
+        if item.kind == "note" { lines.push(Line { created: 0.0, body: clean(body) }) }
+        else { sections.push("## Pinned plan: ${json_text(item.title)?}\n\n${if body.is_empty() { "(plan content unavailable)" } else { body }}") }
+    }
+    if lines.is_empty() && sections.is_empty() { return .Some("") }
+    lines.sort_by { a, b => if a.created < b.created { .Less } else if a.created > b.created { .Greater } else { .Equal } }
+    let out = "The user pinned the following project context."
+    if !lines.is_empty() {
+        out.push("\n\n## Pinned notes\n\n")
+        for i in 0..lines.len() {
+            if i > 0 { out.push("\n") }
+            out.push("- ${lines[i].body}")
+        }
+    }
+    for part in sections { out.push("\n\n$part") }
+    .Some(pinned_limit(out))
+}
+
+priv fn entry_change(mut changes: Vec<Write>, name: str, value: Option<str>, held: Vec<Entry>) {
+    let .Some(next) = value else { return }
+    let key = "openchamber.$name"
+    let old = lookup(held, key)
+    if next.is_empty() {
+        if old.is_some() { changes.push(.Remove(key)) }
+        return
+    }
+    if old is .Some(same) && same == next { return }
+    changes.push(.Put(Entry { key, value: next.clone() }))
+}
+
+/// Only the entries this host owns. `held` is the full list of the session.
+pub fn sync_writes(pinned: Option<str>, style: Option<str>, held: Vec<Entry>, tools: Vec<Entry> = []) -> Vec<Write> {
+    let changes: Vec<Write> = []
+    entry_change(mut changes, "pinned", pinned, held)
+    entry_change(mut changes, "response-style", style, held)
+    for entry in tools {
+        if entry.key == "openchamber.render" || entry.key == "openchamber.secrets" || entry.key == "openchamber.cards" {
+            entry_change(mut changes,entry.key[12..entry.key.len()],.Some(entry.value.clone()),held)
+        }
+    }
+    changes
+}
+
+/// The name `environment.json` keeps a project under.
+pub fn environment_key(src: Sources) -> Option<str> needs { std.sys.Fs } {
+    try storage_key(src, project_id(src.root))
+}

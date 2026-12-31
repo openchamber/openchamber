@@ -43,19 +43,7 @@ export function CodeSelectionCommentMenu({ comments, filePath }: { comments: Cod
     return true;
   };
 
-  if (!shown || (!shown.commentMode && !shown.anchor && !isMobile)) return null;
-
-  const highlightOverlay = shown.commentMode && shown.highlightRects && shown.highlightRects.length > 0 ? (
-    <div className="pointer-events-none fixed inset-0 z-40">
-      {shown.highlightRects.map((rect, index) => (
-        <div
-          key={index}
-          className="oc-chat-comment-rect absolute"
-          style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }}
-        />
-      ))}
-    </div>
-  ) : null;
+  if (!shown || (!shown.anchor && !isMobile)) return null;
 
   return (
     <SelectionCommentPopup
@@ -63,15 +51,18 @@ export function CodeSelectionCommentMenu({ comments, filePath }: { comments: Cod
       commentMode={shown.commentMode}
       commentInput={(
         <InlineCommentInput
+          key={shown.filePath}
+          initialText={shown.initialText}
+          initialImages={shown.initialImages}
           fileLabel={shown.filePath}
           lineRange={{ start: shown.quote.startLine, end: shown.quote.endLine }}
-          onTextChange={(text) => comments.setHasCommentText(text.trim().length > 0)}
+          onTextChange={comments.setComment}
           onSave={saveComment}
           onCancel={comments.hide}
           floating
         />
       )}
-      highlightOverlay={highlightOverlay}
+      highlightRects={shown.highlightRects}
       menuRef={comments.setMenu}
       onComment={comments.openComment}
     />

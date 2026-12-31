@@ -1,0 +1,31 @@
+# Build the local image with Dockerfile first. The server includes OpenCode.
+# Use a dedicated BLOOD_HOME owned by 1000:1000 with mode 0700, containing
+# workspaces/ and the provider settings in .config/opencode/opencode.json.
+# Set BLOOD_PASSWORD_FILE to a file readable by UID 1000 with a password
+# that is not blank. Keep it outside BLOOD_HOME and the build context.
+# docker compose -f docker-compose.blood.yml up -d
+# Open http://127.0.0.1:3000 on the Docker host.
+name: openchamber-blood
+services:
+  blood:
+    image: openchamber:blood
+    pull_policy: never
+    init: true
+    ports:
+      - "127.0.0.1:${OPENCHAMBER_PORT:-3000}:${OPENCHAMBER_PORT:-3000}"
+    environment:
+      OPENCHAMBER_PORT: ${OPENCHAMBER_PORT:-3000}
+      OPENCHAMBER_OPENCODE_HOSTNAME: ${OPENCHAMBER_OPENCODE_HOSTNAME:-127.0.0.1}
+      OPENCHAMBER_UI_PASSWORD_FILE: /run/secrets/openchamber_ui_password
+    volumes:
+      - type: bind
+        source: ${BLOOD_HOME:?Set BLOOD_HOME}
+        target: /home/openchamber
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${BLOOD_PASSWORD_FILE:?Set BLOOD_PASSWORD_FILE}
+        target: /run/secrets/openchamber_ui_password
+        read_only: true
+        bind:
+          create_host_path: false

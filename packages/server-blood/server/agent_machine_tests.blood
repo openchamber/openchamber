@@ -1,0 +1,205 @@
+namespace server
+
+priv fn machine_rows() -> Vec<std.json.Value> {
+    std.json.decode<Vec<std.json.Value>>(r#"[{"id":"aaaaaaaaaaaa","name":"Builder"},{"id":"bbbbbbbbbbbb","name":"Quiet","agents":false},{"id":"cccccccccccc","name":"Twin","agents":true},{"id":"dddddddddddd","name":"twin","agents":true},{"id":"eeeeeeeeeeee","name":"Leaving","agents":true,"removal":"pending"}]"#) ?? []
+}
+
+test "an agent names a machine by ID or name and an unknown, disabled or ambiguous one explains itself" {
+    provide { ModelCollation } {
+        let rows = machine_rows()
+        assert(agent_row(rows,"aaaaaaaaaaaa") is .Ok(row) && field_text(row,"name") == "Builder")
+        assert(agent_row(rows," builder ") is .Ok(row) && field_text(row,"id") == "aaaaaaaaaaaa")
+        assert(agent_row(rows,"Quiet") is .Err(off) && off.status == 403 && off.code == "agents_off" &&
+            off.message == "Agents are turned off for Quiet. The person can turn them on in Settings > Machines.")
+        assert(agent_row(rows,"Twin") is .Err(two) && two.status == 400 && two.message == "Several machines are called Twin; name one by its id from machines.list")
+        assert(agent_row(rows,"Leaving") is .Err(gone) && gone.message == "There is no machine called Leaving. Machines: Builder, Twin, twin")
+        assert(agent_row([],"Builder") is .Err(none) && none.message == "There is no machine called Builder. Machines: none")
+    }
+}
+
+test "a machine folder key round-trips and never names another machine's folder" {
+    for path in ["/","/work/app","C:/work/app"] {
+        assert(agent_folder_key(agent_key("aaaaaaaaaaaa",path)) is .Some((id,back)) && id == "aaaaaaaaaaaa" && back == path)
+    }
+    for path in ["/work/app","/nodes/short/x","/nodes/AAAAAAAAAAAA/x","/nodes/aaaaaaaaaaaab/x"] { assert(agent_folder_key(path).is_none()) }
+}
+
+test "a lead, a folder and a wait are refused before a machine is contacted, and owned work is not" {
+    for raw in [r#"{"lead":true}"#,r#"{"folder":"x"}"#,r#"{"wait":true}"#] {
+        assert(agent_create_issue(std.json.Value.parse(raw)?) is .Some(reason) && reason.status == 400)
+    }
+    assert(agent_create_issue(std.json.Value.parse(r#"{"outcome":"o","authority":"a","ownWork":true,"returnResult":true}"#)?).is_none())
+}
+
+test "the forwarded session carries only creation fields and the reply names the machine" {
+    let machine = AgentMachine { id:"aaaaaaaaaaaa",name:"Builder",book:MachineBook { registry:"",secrets:"",rows:[],credentials:.Null } }
+    let body = agent_create_body(std.json.Value.parse(r#"{"action":"session.create","prompt":"x","target":{"kind":"node","node":"Builder"},"remoteOwner":{"sessionId":"ses_x"},"returnResult":false}"#)?,"/work")
+    assert(body.encode() == r#"{"prompt":"x","directory":"/work"}"#)
+    let made = std.json.Value.parse(r#"{"sessionId":"ses_new","directory":"/work","promptDispatched":true}"#)?
+    assert(agent_created(machine,made) is .Ok(receipt) && field_text(receipt,"directory") == "/nodes/aaaaaaaaaaaa/work" &&
+        field_text(receipt,"workDirectory") == "/work" && field_text(queue_value(receipt,"target"),"nodeId") == "aaaaaaaaaaaa")
+    assert(agent_created(machine,std.json.Value.parse("{}")?) is .Err(bad) && bad.status == 502)
+}
+
+test "one saved approval fills a new squad and two different sets do not" {
+    provide { std.sys.Host, std.os.Libc, ocorchestrator.Native } {
+        let temp = std.r#test.TempDir.with_prefix("squad-approval")?
+        defer temp.close_quiet()
+        let db = ocorchestrator.open(temp.join("private")?)?
+        defer db.close()
+        let add = "INSERT INTO pools(id,owner,active,body,summary) VALUES(?,?,1,?,'{}')"
+        let one = r#"{"approvedModels":["fix/local"]}"#
+        assert(squad_approval(db,"ses_owner")?.is_null())
+        db.run(add,[.Text("a"),.Text("ses_owner"),.Text(one.clone())])?
+        db.run(add,[.Text("b"),.Text("ses_owner"),.Text(one.clone())])?
+        db.run(add,[.Text("c"),.Text("ses_other"),.Text(r#"{"approvedModels":["fix/other"]}"#)])?
+        assert(squad_approval(db,"ses_owner")?.encode() == r#"["fix/local"]"#)
+        db.run(add,[.Text("d"),.Text("ses_owner"),.Text(r#"{"approvedModels":["fix/other"]}"#)])?
+        assert(squad_approval(db,"ses_owner")?.is_null())
+    }
+}
+
+// Drives the action the tool reaches after admission. The paired machine
+// answers on its own port, and OpenCode answers for this computer.
+test "a session tool call runs here or on the named machine and reports where" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, ocsatellite.Native, NoGuestWait, ocpairing.Native, IndexProcess, ocrepo.Native, FetchNative,
+        ModelCollation, MoveWriters, occapabilities.Idna, ocorchestrator.Native, ocsquad.Files, HandlerTicket, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-place")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+        let folder = std.r#test.TempDir.with_prefix("place-project")?
+        defer folder.close_quiet()
+        let root = std.sys.Fs.resolve(folder.path())?
+        let config = Access { root:root.clone(),port:4321,token:"owner",upstream:4099,upstream_auth:"Basic fixture",managed:true,server_id:"server-hub-a-identity",
+            profile:profile(path,root),automation_root:fork_root(root),options:octrust.Options { home:path.clone(),global_dirs:[] },policy:.Some(occapabilities.PolicyEnv.capture()) }
+        create_book(path,r#"{"kind":"direct","url":"http://127.0.0.1:5001"}"#)?
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let queue = std.sync.Shared.new_mutex(notice_probe())
+        defer queue.release_mutex()
+        let quota = std.sync.Mutex.new(ocquota.Registry.new())
+        defer { let _ = quota.into_inner() }
+        let none: Option<AgentTransfer> = .None
+        let transfer = std.sync.Mutex.new(none)
+        defer { let _ = transfer.into_inner() }
+        let caps = r#""capabilities":["node.agent-tools.v1"]"#
+        http.ClientStubCtrl.on_get("/health",200,r#"{"serverId":"server-peer-b-identity"}"#)
+        http.ClientStubCtrl.on_get("/api/openchamber/node/status",200,"{\"v\":1,\"serverId\":\"server-peer-b-identity\",\"slots\":{\"total\":1,\"busy\":0,\"free\":1},$caps}")
+        http.ClientStubCtrl.on_get("/api/client-auth/clients",200,r#"{"clients":[{"id":"client-b","clientKind":"hub"}]}"#)
+        http.ClientStubCtrl.on_post("/api/openchamber/control",200,r#"{"sessionId":"ses_far","directory":"/work","promptDispatched":true}"#)
+        for id in ["ses_owner","ses_new"] {
+            http.ClientStubCtrl.on_get("/api/session/$id",200,"{\"data\":{\"id\":\"$id\",\"title\":\"T\",\"time\":{},\"location\":{\"directory\":\"$root\"}}}")
+        }
+        http.ClientStubCtrl.on_get("/api/session/active",200,r#"{"data":{}}"#)
+        http.ClientStubCtrl.add_route(http.StubRoute.text(.Get,.Target { target:"/api/session/ses_new/message?limit=100&order=desc" },200,r#"{"data":[]}"#))
+        http.ClientStubCtrl.on_post("/api/session",200,r#"{"data":{"id":"ses_new"}}"#)
+        http.ClientStubCtrl.on_post("/api/session/ses_new/prompt",200,r#"{"data":{"id":"msg_ok","sessionID":"ses_new"}}"#)
+        for (action,raw,expected) in [
+            ("session.create",r#"{"prompt":"x","target":{"kind":"local"}}"#,r#""target":{"kind":"local"}"#),
+            ("session.create","{\"prompt\":\"x\",\"directory\":\"/nodes/$CREATE_NODE/work\",\"target\":{\"kind\":\"node\",\"node\":\"b\"}}","\"directory\":\"/nodes/$CREATE_NODE/work\""),
+            ("session.create",r#"{"prompt":"x","target":{"kind":"node","node":"Absent"}}"#,"There is no machine called Absent. Machines: B"),
+            ("session.create",r#"{"lead":true,"prompt":"x","target":{"kind":"node","node":"B"}}"#,"A lead runs on this computer; create it without target"),
+            ("session.send",r#"{"sessionId":"ses_new","prompt":"x","target":{"kind":"local"}}"#,"session.send does not take target"),
+        ] {
+            let call = occaller.Call { caller:.Agent,directory:root.clone(),session:"ses_owner",message:"m",call_id:"c",tool:"openchamber",action:action.clone(),
+                input:lead_merge(std.json.Value.parse(raw)?,squad_fields([("action",.Str(action.clone()))])) }
+            let reply = local_team_action(config,call,pages,queue,quota,transfer)
+            if !reply.body.contains(expected) { std.test.fail_msg("$action $raw: ${reply.body}") }
+        }
+        let sent: u64 = 0
+        let asked = http.ClientStubCtrl.requests()
+        for i in 0..asked.len() {
+            let call = asked[i]
+            if !call.url.ends_with("/api/openchamber/control") { continue }
+            sent += 1
+            assert call.url == "http://127.0.0.1:5001/api/openchamber/control"
+            let .Json { data } = call.body else { assert false; return }
+            assert data == r#"{"action":"session.create","input":{"directory":"/work","prompt":"x"}}"#
+        }
+        assert sent == 1
+        // The switch in Settings > Machines wins before the machine is asked.
+        let book = std.sys.Fs.read_text("$path/nodes/nodes.json")?
+        std.sys.write_text("$path/nodes/nodes.json",book.replace("\"auto\":true","\"auto\":true,\"agents\":false").replace("\"agents\":true,",""))?
+        let call = occaller.Call { caller:.Agent,directory:root.clone(),session:"ses_owner",message:"m",call_id:"c",tool:"openchamber",action:"session.create",
+            input:std.json.Value.parse(r#"{"action":"session.create","prompt":"x","target":{"kind":"node","node":"B"}}"#)? }
+        let off = local_team_action(config,call,pages,queue,quota,transfer)
+        if !off.body.contains("Agents are turned off for B.") { std.test.fail_msg(off.body) }
+    }
+}
+
+// Runs the plugin source Core loads. A schema that dropped target, or a frame
+// that lost it, would run the work here while the agent named a machine.
+test "the plugin's own session tool offers target and carries it through admission" {
+    provide { std.sys.Host } {
+        let home = std.r#test.TempDir.with_prefix("oc-target-plugin")?
+        defer home.close_quiet()
+        let setup = r###"
+import assert from 'node:assert/strict'
+import { createServer } from 'node:net'
+import { once } from 'node:events'
+import { createInterface } from 'node:readline'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { createHmac } from 'node:crypto'
+const entries = {}, initialSecret = false, initialWorkflow = false, usageEnabled = false, renderEnabled = false, terminalEnabled = false
+const profilePath = '.', frames = []
+const actions = ['session.create']
+const peer = createServer(socket => {
+  createInterface({input:socket}).on('line', line => {
+    const frame = JSON.parse(line)
+    if (frame.hello) return socket.write(JSON.stringify({hello:createHmac('sha256',
+      JSON.parse(readFileSync('openchamber-tools.json')).key).update(frame.hello).digest('hex')})+'\n')
+    if (frame.input) frames.push(line)
+    socket.write('{"ok":true}\n')
+  })
+})
+peer.listen(0,'127.0.0.1')
+await once(peer,'listening')
+const channel = {host:'127.0.0.1',port:peer.address().port}
+"###
+        let verify = r###"
+const tools = {}
+await globalThis[Symbol.for('openchamber.managed.setup')]({
+  session: {hook() {}}, permission: {hook() {}},
+  tool: {transform: fn => fn({add: t => { tools[t.name] = t }})}
+})
+const target = tools.openchamber.input.properties.parameters.properties.target
+assert.deepEqual(target.properties.kind.enum,['local','node'])
+assert.deepEqual(target.required,['kind'])
+assert.equal(target.additionalProperties,false)
+for (const [id,place] of [['a',{kind:'local'}],['b',{kind:'node',node:'Builder'}]])
+  await tools.openchamber.execute({action:'session.create',parameters:{prompt:'x',target:place}},
+    {sessionID:'s',messageID:'m',id,codemode:true,signal:new AbortController().signal})
+writeFileSync('frames',frames.join('\n'))
+process.exit(0)
+"###
+        std.sys.write_text("${home.path()}/verify.mjs","$setup\n$SECRET_PRELOAD\n$TEAM_PRELOAD\n$verify")?
+        let cmd = std.sys.command(std.sys.Env.var("OC_TEST_NODE") ?? "node")
+        cmd.cwd = home.path().clone()
+        cmd.args = ["verify.mjs"]
+        let _ = std.sys.Process.run(cmd)?
+        let registry = ocinvocation.Registry.new()
+        let child = ocinvocation.Child { generation:1, pid:3, owner:"owner" }
+        assert registry.attach(child)
+        let scope = ocinvocation.Scope { session:"s", owner:"owner", directory:"/caller" }
+        let access = occaller.Access { authority:.Denied, same_machine:true, authorization:"Bearer fixture", child_token:"fixture" }
+        let seen: Vec<str> = []
+        for line in std.sys.Fs.read_text("${home.path()}/frames")?.lines() {
+            let .Some(frame) = duplex_frame(line) else { assert(false); return }
+            let .Ok(value) = registry.begin(child,scope,frame,access) else { assert(false); return }
+            match occaller.target(value.call.input) {
+                .Ok(.Local) => seen.push("local"),
+                .Ok(.Node(name)) => seen.push(name.clone()),
+                _ => seen.push("lost"),
+            }
+        }
+        assert seen == ["local","Builder"]
+    }
+}

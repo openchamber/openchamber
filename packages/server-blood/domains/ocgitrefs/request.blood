@@ -1,0 +1,98 @@
+namespace ocgitrefs
+
+@derive(Copy)
+pub enum Operation {
+    Create, Delete, Rename, Checkout, CheckoutCommit, CherryPick, RevertCommit, Reset, ChangeId,
+    Stashes, FileCounts, Stash, Apply, Pop, Drop,
+    Merge, AbortMerge, ContinueMerge, Rebase, AbortRebase, ContinueRebase, ConflictDetails,
+    Plan, Conflicts, IntegrateDetails, CherryPickStatus, Run, Abort, Continue
+}
+
+@derive(std.Json)
+pub struct Command {
+    pub root: str
+    pub args: Vec<str>
+    pub input: str = ""
+    pub author: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct Output {
+    pub code: i32
+    pub out: str
+    pub err: str
+}
+
+pub struct Context {
+    pub provenance_pin: str = ""
+    pub checkout: ocrepo.Checkout
+    pub directory: str
+    pub temporary: Option<ocrepo.Checkout> = .None
+    pub destination: Option<ocrepo.Checkout> = .None
+    pub scratch: str = ""
+    pub release_allowed: bool = false
+    pub now_iso: str = ""
+    pub journal: str = ""
+    pub sessions_moved: u64 = 0
+    pub sessions_directory: Option<str> = .None
+}
+
+priv fn field(body: std.json.Value, key: str) -> std.json.Value {
+    body.get(key) ?? .Null
+}
+
+priv fn text(body: std.json.Value, key: str) -> str {
+    field(body, key).as_str() ?? ""
+}
+
+// These paths are lookup hints only. The host resolves and authorizes each
+// checkout independently, including a resumed integration's linked checkout.
+pub fn directory(op: Operation, query: str, body: std.json.Value) -> str {
+    match op {
+        .Plan => text(body, "repoRoot"),
+        .Run => text(field(body, "plan"), "repoRoot"),
+        .Abort | .Continue => text(field(body, "state"), "repoRoot"),
+        .Conflicts => text(body, "directory"),
+        .IntegrateDetails | .CherryPickStatus => text(body, "tempWorktreePath"),
+        _ => query.clone()
+    }
+}
+
+priv fn hash_ok(hash: str) -> bool {
+    if hash.len() < 7 || hash.len() > 40 { return false }
+    for c in hash.chars() {
+        if !(c >= '0' && c <= '9' || c >= 'A' && c <= 'F' || c >= 'a' && c <= 'f') {
+            return false
+        }
+    }
+    true
+}
+
+priv fn error_reply(status: u16, message: str) -> ocrepo.Reply {
+    ocrepo.Reply { status, body: "{\"error\":${std.json.encode(message)}}" }
+}
+
+priv fn validate(op: Operation, body: std.json.Value) -> Option<ocrepo.Reply> {
+    let fields: Vec<str> = match op {
+        .Create => ["name"],
+        .Delete | .Checkout => ["branch"],
+        .Rename => ["oldName", "newName"],
+        _ => []
+    }
+    for key in fields {
+        if text(body, key).is_empty() { return .Some(error_reply(400, "$key is required")) }
+    }
+    match op {
+        .CheckoutCommit | .CherryPick | .RevertCommit | .Reset => {
+            if !hash_ok(text(body, "hash")) { return .Some(error_reply(400, "Invalid commit hash")) }
+            if op is .Reset {
+                let mode = text(body, "mode")
+                if mode != "soft" && mode != "mixed" && mode != "hard" {
+                    return .Some(error_reply(400, "mode must be soft, mixed, or hard"))
+                }
+            }
+        },
+        _ => ()
+    }
+    .None
+}

@@ -1,0 +1,231 @@
+namespace server
+
+// A project's binding chooses the account. Without a binding for the host in
+// the PR URL, a wait uses the account that is current there, as web does. The
+// token always comes from that host's own entry, so a URL can't redirect it.
+priv struct CardGrant {
+    binding: ScmBinding
+    revision: u64
+    token: str
+    user: u64
+    // The account to renew before use, and the login of a gh or glab account.
+    // A command line account has no token until card_command asks for it.
+    renewal: str = ""
+    cli: Option<str> = .None
+}
+
+priv fn card_raw(config: Access, name: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let path = "${config.profile.path}/$name"
+    if !repo_missing("$path.lock") { return .None }
+    let st = std.os.lstat(path) ?? return .None
+    if !private_mode(path, st, 0o077) { return .None }
+    repo_text(path)
+}
+
+priv fn card_file(config: Access, name: str) -> Option<std.json.Value> needs { std.sys.Fs, std.os.Libc } {
+    let doc = std.json.Value.parse(card_raw(config,name)?) ?? return .None
+    if !doc.is_object() || !answer_unique(doc) { return .None }
+    .Some(move doc)
+}
+
+// An empty account means the one that is current on this host.
+priv fn card_credential(b: ScmBinding, raw: str) -> Option<CardGrant> {
+    let gh = b.provider == "github"
+    let state = si_open(raw,b.provider,b.instance)?
+    let version = (state.doc.get("version") ?? .Null).as_u64()?
+    let space = state.item
+    let account = if b.accountId.is_empty() { field_text(space,"activeCredentialId") } else { b.accountId.clone() }
+    let rows = space.get("credentials") ?? return .None
+    if account.is_empty() || !rows.is_array() || rows.len() > 256 { return .None }
+    let catalog: Vec<std.json.Value> = []
+    if !scm_credential_section(b.provider,b.instance,space,version,mut catalog) { return .None }
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return .None
+        if field_text(row,"credentialId") != account { continue }
+        if field_text(row,"status") != "valid" { return .None }
+        let who = row.get("user") ?? return .None
+        let uid = (who.get("id") ?? .Null).as_u64()?
+        let token = field_text(row,if gh { "accessToken" } else { "token" })
+        if !sd_token(token) { return .None }
+        return .Some(CardGrant { binding: b.clone(), revision: fetch_revision(row)?, token, user: uid,
+            renewal: if field_text(row,"refreshToken").is_empty() { "" } else { account } })
+    }
+    .None
+}
+
+// The selected login while gh or glab is the current account of this host.
+priv fn card_cli(provider: str, instance: str, settings: std.json.Value, raw: str) -> Option<str> {
+    let local = provider == "github" && instance == "github.com"
+    let item = if local { settings.clone() } else { si_open(raw,provider,instance)?.item }
+    let prefix = if local { "ghCli" } else { "cli" }
+    if (item.get("${prefix}Disabled") ?? .Null) == .Bool(true) ||
+        (item.get("${prefix}Active") ?? .Null) != .Bool(true) { return .None }
+    .Some(field_text(item,"${prefix}Login").trim())
+}
+
+priv struct CardTarget {
+    provider: str
+    instance: str
+    account: str
+    owner: str
+    repo: str
+    // Only a wait may read without a binding or with a command line account.
+    wait: bool = false
+}
+
+// The stored binding of this checkout, Null without one. None means that it
+// can't be read, which must not pass for a missing binding.
+priv fn card_bound(config: Access) -> Option<std.json.Value> needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative } {
+    let store = fetch_store("${config.profile.path}/source-control-bindings.json",2)?
+    if store.is_null() || repo_missing("${config.root}/.git") { return .Some(.Null) }
+    let rows = store.get("repositories") ?? return .None
+    if !rows.is_object() { return .None }
+    let id = contributor_repository(repo_bind(config.root)?.common_dir,config.profile.path)?
+    let row = rows.get(id) ?? return .Some(.Null)
+    if !stored_git_record(id,row) { return .None }
+    let binding = row.get("binding") ?? .Null
+    if binding.is_null() { return .Some(.Null) }
+    let live = sb_read_repository(config)?
+    if field_text(live,"repositoryId") != id { return .None }
+    let out = std.json.object()
+    out.push("live",live)
+    out.push("store",store)
+    out.push("revision",std.json.Value.from_u64(fetch_revision(row)?))
+    out.push("providers",binding.get("providers") ?? .Null)
+    .Some(out.finish())
+}
+
+// None refuses. An empty repositoryId means that nothing is bound to this host.
+priv fn card_binding(config: Access, batch: CardTarget) -> Option<ScmBinding>
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative } {
+    let open = ScmBinding { provider: batch.provider.clone(), instance: batch.instance.clone(), accountId: "",
+        repositoryId: "", primaryRemote: "", bindingRevision: 0, directory: config.root.clone(),
+        owner: batch.owner.clone(), repo: batch.repo.clone() }
+    let bound = card_bound(config)?
+    let sources = bound.get("providers") ?? .Null
+    let live = bound.get("live") ?? .Null
+    let store = bound.get("store") ?? .Null
+    let hosted = false
+    let other: Option<ScmBinding> = .None
+    let single = true
+    for i in 0..sources.len() {
+        let source = sources.at(i) ?? return .None
+        if field_text(source,"provider") != batch.provider || field_text(source,"instance") != batch.instance { continue }
+        hosted = true
+        let uid = field_text(source,"accountId")
+        if uid.is_empty() || (!batch.account.is_empty() && batch.account != uid) { continue }
+        let entry = open.clone()
+        entry.accountId = move uid
+        entry.repositoryId = field_text(live,"repositoryId")
+        entry.primaryRemote = field_text(source,"primaryRemote")
+        entry.bindingRevision = card_number(bound,"revision")?
+        if sa_bound(entry,live,store) is .Some(exact) { return .Some(exact.clone()) }
+        // The PR can be in another repository of the same host. Then every
+        // entry must be sound and name the same account.
+        let loose = entry.clone()
+        loose.owner = ""
+        loose.repo = ""
+        if sa_bound(loose,live,store).is_none() { single = false }
+        if other is .Some(first) { if first.accountId != entry.accountId { single = false } }
+        else { other = .Some(move entry) }
+    }
+    if !batch.wait || (hosted && !single) { return .None }
+    if hosted { return other }
+    if batch.account.is_empty() { .Some(move open) } else { .None }
+}
+
+priv fn card_grant(config: Access, batch: CardTarget)
+    -> Option<CardGrant> needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative } {
+    if config.managed && (config.supervised.is_some() || config.upstream == 0 || config.upstream_auth.is_empty()) { return .None }
+    let provider = batch.provider
+    let instance = batch.instance
+    let owner = batch.owner
+    let repo = batch.repo
+    let gh = provider == "github"
+    if !gh && provider != "gitlab" { return .None }
+    if sa_origin(provider,instance,config.port.to_u64(),config.upstream.to_u64()).is_none() { return .None }
+    if !valid_profile(config) || !config.move_session.is_empty() || !config.satellite.is_empty() ||
+        refusal(config,config.root,false).is_some() || !scm_project_part(repo) || (gh && owner.contains("/")) { return .None }
+    for part in owner.split("/") { if !scm_project_part(part) { return .None } }
+    let settings = card_file(config,"settings.json")?
+    let projects = settings.get("projects") ?? return .None
+    if !projects.is_array() { return .None }
+    let matches: u64 = 0
+    for i in 0..projects.len() {
+        let project = projects.at(i) ?? return .None
+        if field_text(project,"path") == config.root {
+            if field_text(project,"id") != ocknowledge.project_id(config.root) { return .None }
+            matches += 1
+        }
+    }
+    if matches != 1 { return .None }
+    // Remote Git and provider requests are closed on Windows.
+    if std.os.target() is .Windows { return .None }
+    let b = card_binding(config,batch)?
+    let file = sa_file(b.provider,b.instance)
+    let raw = if repo_missing("${config.profile.path}/$file") && repo_missing("${config.profile.path}/$file.lock") { "" }
+        else { card_raw(config,file)? }
+    let login = card_cli(b.provider,b.instance,settings,raw)
+    let prefix = "${b.instance}#cli:"
+    if b.accountId.starts_with(prefix) || (b.accountId.is_empty() && login.is_some()) {
+        if !batch.wait || login.is_none() { return .None }
+        let user = if b.accountId.is_empty() { 0 } else { std.num.parse_u64(b.accountId[prefix.len()..]) ?? return .None }
+        return .Some(CardGrant { binding: b, revision: 1, token: "", user, cli: login })
+    }
+    card_credential(b,raw)
+}
+
+// Renews a GitLab token that is about to expire. None for a command line
+// account: only card_command can ask gh or glab.
+priv fn card_current(config: Access, batch: CardTarget) -> Option<CardGrant>
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Clock, http.Client } {
+    let grant = card_grant(config,batch)?
+    if grant.cli.is_some() { return .None }
+    if grant.renewal.is_empty() || !card_renew(config,grant.binding.instance,grant.renewal) { return .Some(grant) }
+    card_grant(config,batch)
+}
+
+priv fn card_command(config: Access, batch: CardTarget) -> Option<CardGrant>
+    needs { std.sys.Fs, std.os.Libc, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, std.sys.Clock, http.Client } {
+    let grant = card_grant(config,batch)?
+    let .Some(login) = grant.cli else { return card_current(config,batch) }
+    let b = grant.binding
+    let gh = b.provider == "github"
+    let token = ""
+    if !b.accountId.is_empty() {
+        let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .None
+        defer dir.close_quiet()
+        let row = if gh { gh_cli_row(dir,config,b.instance,b.accountId)? }
+            else { sc_cli_row(dir,config,b.provider,b.instance,b.accountId)? }
+        token = field_text(row,if gh { "accessToken" } else { "token" })
+    } else if gh {
+        token = gh_token(gh_host(b.instance,gh_home(config)),login) ?? ""
+        // Web falls back to the stored account of the same host.
+        if token.is_empty() { token = card_credential(b,card_raw(config,sa_file(b.provider,b.instance))?)?.token }
+    } else { token = sc_cli_token(config,b.provider,b.instance)? }
+    if !sd_token(token) { return .None }
+    let filled = grant.clone()
+    filled.token = token
+    .Some(filled)
+}
+
+@derive(Eq)
+priv struct CardStamp {
+    binding: ScmBinding
+    revision: u64
+    user: u64
+    digest: str
+    cli: Option<str> = .None
+}
+
+priv fn card_stamp(g: CardGrant) -> CardStamp {
+    CardStamp { binding: g.binding.clone(), revision: g.revision, user: g.user,
+        digest: if g.cli.is_some() { "" } else { fetch_digest(g.token) }, cli: g.cli.clone() }
+}
+
+priv fn card_valid(config: Access, stamp: CardStamp) -> bool needs { ocrepo.Native, FetchNative, std.sys.Fs, std.os.Libc } {
+    let b = stamp.binding
+    let now = card_grant(config,CardTarget { provider: b.provider.clone(), instance: b.instance.clone(),
+        account: b.accountId.clone(), owner: b.owner.clone(), repo: b.repo.clone(), wait: true })
+    now is .Some(g) && card_stamp(g) == stamp
+}

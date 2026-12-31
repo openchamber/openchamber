@@ -1,0 +1,90 @@
+namespace core
+
+priv fn catalog_name(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let matched = other_match(c, c.text(value)?, r"^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$")?
+    core.napi.js_truthy(c.env, matched)?
+}
+
+pub fn catalog_valid_name(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(catalog_name(c, c.arg(0))?)
+}
+
+pub fn catalog_scan_item(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let item = c.object()?
+    for key in ["repoSource", "repoSubpath", "skillDir", "skillName"] {
+        c.set(item, key, c.get(input, key)?)?
+    }
+    let fields = c.get(input, "fields")?
+    for key in ["name", "description"] {
+        let value = if core.napi.js_type(c.env, fields)? == .Object { c.get(fields, key)? } else { c.undefined() }
+        let output = if key == "name" { "frontmatterName" } else { "description" }
+        c.set(item, output, if core.napi.js_type(c.env, value)? == .Text { value } else { c.undefined() })?
+    }
+    let warnings: Vec<u64> = []
+    if core.napi.js_is_true(c.env, c.get(input, "missing")?)? { warnings.push(c.string("Failed to read SKILL.md")?) }
+    let issue = c.get(input, "issue")?
+    if core.napi.js_is(c.env, issue, "delimiter")? {
+        warnings.push(c.string("Invalid SKILL.md: missing YAML frontmatter delimiter")?)
+    } else if core.napi.js_is(c.env, issue, "yaml")? {
+        warnings.push(c.string("Invalid SKILL.md: failed to parse YAML frontmatter")?)
+    }
+    let valid = catalog_name(c, c.get(item, "skillName")?)?
+    if !valid { warnings.push(c.string("Skill directory name is not a valid OpenCode skill name")?) }
+    let refusal = c.get(input, "refusal")?
+    let refused = core.napi.js_truthy(c.env, refusal)?
+    if refused { warnings.push(refusal) }
+    c.set(item, "installable", c.boolean(valid && !refused))?
+    c.set(item, "warnings", if warnings.is_empty() { c.undefined() } else { core.napi.js_list(c.env, warnings)? })?
+    item
+}
+
+pub fn catalog_auth_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = c.text(c.method(c.arg(0), "toLowerCase", [])?)?
+    for hint in ["permission denied", "publickey", "could not read from remote repository",
+        "authentication failed", "selected git identity", "fatal: could not"] {
+        if text.contains(hint) { return c.boolean(true) }
+    }
+    c.boolean(false)
+}
+
+pub fn catalog_git_blocked(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let key = c.text(c.arg(0))?
+    let blocked = match key {
+        "GIT_CONFIG" | "GIT_TRACE" | "GIT_TRACE2" | "GIT_ASKPASS" | "SSH_ASKPASS" | "SSH_ASKPASS_REQUIRE" |
+        "GIT_SSH" | "GIT_SSH_COMMAND" | "GIT_SSH_VARIANT" | "GIT_PROXY_COMMAND" | "SSH_AUTH_SOCK" |
+        "HTTP_PROXY" | "HTTPS_PROXY" | "ALL_PROXY" | "NO_PROXY" | "NETRC" | "SSL_CERT_FILE" | "SSL_CERT_DIR" |
+        "GIT_CURL_VERBOSE" | "GIT_REDIRECT_STDERR" | "GIT_SSL_CERT" | "GIT_SSL_KEY" | "GIT_SSL_CAINFO" |
+        "GIT_SSL_CAPATH" | "GIT_SSL_CIPHER_LIST" | "GIT_SSL_VERSION" | "GIT_SSL_NO_VERIFY" |
+        "GIT_SSL_CERT_PASSWORD_PROTECTED" | "SSLKEYLOGFILE" => true,
+        _ => key.starts_with("GIT_CONFIG_") || key.starts_with("GIT_TRACE_") ||
+            key.starts_with("GIT_TRACE2_") || key.starts_with("CURL_")
+    }
+    c.boolean(blocked)
+}
+
+pub fn catalog_git_config(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let managed = core.napi.js_is_true(c.env, c.arg(0))?
+    let args: Vec<u64> = []
+    for value in ["credential.helper=", "credential.useHttpPath=true", "http.proxy=", "http.sslVerify=true",
+        "http.followRedirects=false", "http.extraHeader=", "http.cookieFile=", "credential.interactive=false",
+        "submodule.recurse=false", "fetch.recurseSubmodules=false"] {
+        if !managed && (value == "credential.useHttpPath=true" || value == "http.sslVerify=true") { continue }
+        args.push(c.string("-c")?)
+        args.push(c.string(value)?)
+    }
+    core.napi.js_list(c.env, args)?
+}
+
+pub fn catalog_clone_args(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let args: Vec<u64> = [c.string("clone")?, c.string("--depth")?, c.string("1")?]
+    if core.napi.js_is_true(c.env, c.arg(3))? { args.push(c.string("--filter=blob:none")?) }
+    args.push(c.string("--no-checkout")?)
+    if core.napi.js_truthy(c.env, c.arg(2))? {
+        args.push(c.string("--branch")?)
+        args.push(c.arg(2))
+    }
+    args.push(c.arg(0))
+    args.push(c.arg(1))
+    core.napi.js_list(c.env, args)?
+}

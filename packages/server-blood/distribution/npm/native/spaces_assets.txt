@@ -1,0 +1,3 @@
+spaces.guestPath guest_relative_path call
+spaces.guestUrls guest_asset_urls call
+spaces.enterprise guest_enterprise call

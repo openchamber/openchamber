@@ -1,0 +1,193 @@
+namespace occomposer
+
+priv struct Member {
+    parent: u64
+    key: str
+    index: u64
+}
+
+// Web reads the last occurrence. Discard shadowed entries in the working
+// copy only, so a no-op can still return the original bytes. This leaves
+// the strict duplicate check for other composer writers intact.
+priv fn config_document(raw: str) -> Document fails { Error } {
+    let doc = jsonc(raw)?
+    let parents: Vec<u64> = []
+    let members: Vec<Member> = []
+    for i in 0..doc.tokens.len() {
+        let token = doc.tokens[i]
+        if token.first == '{' { parents.push(i) }
+        if token.first == '}' { let _ = parents.pop() ?? fail Error {} }
+        if token.first != ':' { continue }
+        let name = doc.tokens[i - 1]
+        let key = std.json.decode<str>(raw[name.start..name.end]) ?? fail Error {}
+        members.push(Member { parent: parents[parents.len() - 1], key, index: i - 1 })
+    }
+    members.sort_by { a, b =>
+        if a.parent != b.parent { a.parent.cmp(b.parent) }
+        else if a.key != b.key { a.key.cmp(b.key) }
+        else { a.index.cmp(b.index) }
+    }
+    let removed: Vec<u64> = []
+    for i in 1..members.len() {
+        let prev = members[i - 1]
+        if prev.parent == members[i].parent && prev.key == members[i].key { removed.push(prev.index) }
+    }
+    if removed.is_empty() { return doc }
+    removed.sort()
+    let out = ""
+    let pos: u64 = 0
+    for idx in removed {
+        let start = doc.tokens[idx].start
+        if start < pos { continue }
+        let comma = skip(doc.tokens, idx + 2)?
+        if doc.tokens[comma].first != ',' { fail Error {} }
+        out.push(raw[pos..start])
+        out.push(raw[doc.tokens[comma - 1].end..doc.tokens[comma].start])
+        pos = doc.tokens[comma].end
+    }
+    out.push(raw[pos..raw.len()])
+    jsonc(out)?
+}
+
+pub fn parse_config(raw: str) -> Option<std.json.Value> {
+    let doc = config_document(raw) ?? return .None
+    .Some(doc.root)
+}
+
+// Compare exact decimal digits and the position of the decimal point.
+// Converting through f64 would merge adjacent integers above 2^53.
+priv fn decimal_key(text: str) -> str {
+    let sign = if text.starts_with("-") { "-" } else { "" }
+    let parts = text[sign.len()..text.len()].clone().replace("E", "e").split("e")
+    let mantissa = parts[0]
+    let digits = mantissa.replace(".", "")
+    let first: u64 = 0
+    let end = digits.len()
+    while first < end && digits.byte(first) == '0' { first += 1 }
+    if first == end { return "0" }
+    while digits.byte(end - 1) == '0' { end -= 1 }
+    let exp: i64 = if parts.len() > 1 { std.num.parse_i64(parts[1].replace("+", "")) ?? return text.clone() } else { 0 }
+    let shift = (mantissa.find(".") ?? mantissa.len()).to_i64() - first.to_i64()
+    if (shift > 0 && exp > std.i64.MAX - shift) || (shift < 0 && exp < std.i64.MIN - shift) { return text.clone() }
+    "$sign${digits[first..end]}:${exp + shift}"
+}
+
+// Compare objects by key. Inserting a member at the opening brace changes its
+// position, and callers may reconstruct objects in a different order.
+priv fn same_config(a: std.json.Value, b: std.json.Value) -> bool {
+    if a.is_object() && b.is_object() {
+        if a.len() != b.len() { return false }
+        for key in keys_of(a) {
+            let .Some(left) = a.get_view(key) else { return false }
+            let .Some(right) = b.get_view(key) else { return false }
+            if !same_config(left, right) { return false }
+        }
+        return true
+    }
+    if a.is_array() && b.is_array() {
+        if a.len() != b.len() { return false }
+        for i in 0..a.len() {
+            let .Some(left) = a.at_view(i) else { return false }
+            let .Some(right) = b.at_view(i) else { return false }
+            if !same_config(left, right) { return false }
+        }
+        return true
+    }
+    if a is .Number { value: left } && b is .Number { value: right } {
+        return left.text == right.text || decimal_key(left.text) == decimal_key(right.text)
+    }
+    a == b
+}
+
+// Keep the opening token stable across edits. Every child lookup uses the
+// latest token offsets because a previous edit may have resized a subtree.
+priv fn change_object(mut doc: Document, start: u64, old: std.json.Value, desired: std.json.Value) fails { Error } {
+    for key in keys_of(old) {
+        if desired.get_view(key).is_none() { doc = edit(doc, start, key, .Null)? }
+    }
+    for key in keys_of(desired) {
+        let next = field(desired, key)
+        if old.get_view(key) is .Some(previous) {
+            if same_config(previous, next) { continue }
+            if previous.is_object() || previous.is_array() {
+                let idx = locate(doc, start, key)? ?? fail Error {}
+                if change_container(mut doc, idx + 2, previous, next)? { continue }
+            }
+        }
+        doc = edit_member(doc, start, key, next, false)?
+    }
+}
+
+priv fn change_container(mut doc: Document, start: u64, old: std.json.Value, desired: std.json.Value) -> bool fails { Error } {
+    if old.is_object() && desired.is_object() {
+        change_object(mut doc, start, old, desired)?
+        return true
+    }
+    if !old.is_array() || !desired.is_array() { return false }
+    if old.len() != desired.len() { return resize_array(mut doc, start, old, desired)? }
+    let pos = start + 1
+    for i in 0..old.len() {
+        let left = old.at_view(i) ?? fail Error {}
+        let right = desired.at_view(i) ?? fail Error {}
+        if !same_config(left, right) && !change_container(mut doc, pos, left, right)? {
+            let end = skip(doc.tokens, pos)?
+            doc = jsonc(splice(doc.raw, doc.tokens[pos].start, doc.tokens[end - 1].end, right.encode()))?
+        }
+        pos = skip(doc.tokens, pos)?
+        if doc.tokens[pos].first == ',' { pos += 1 }
+    }
+    true
+}
+
+// Appends and subsequence deletions can keep comments on surviving entries.
+// Check the whole resize before touching the document.
+priv fn resize_array(mut doc: Document, start: u64, old: std.json.Value, desired: std.json.Value) -> bool fails { Error } {
+    let kept: u64 = 0
+    let removed: Vec<u64> = []
+    let pos = start + 1
+    for i in 0..old.len() {
+        let left = old.at_view(i) ?? fail Error {}
+        if kept < desired.len() && same_config(left, desired.at_view(kept) ?? fail Error {}) {
+            kept += 1
+        } else {
+            removed.push(pos)
+        }
+        pos = skip(doc.tokens, pos)?
+        if doc.tokens[pos].first == ',' { pos += 1 }
+    }
+    if kept == desired.len() {
+        while !removed.is_empty() {
+            let idx = removed.pop() ?? fail Error {}
+            doc = remove_node(doc, idx, skip(doc.tokens, idx)?)?
+        }
+        return true
+    }
+    if kept != old.len() { return false }
+    let extra = ""
+    for i in kept..desired.len() {
+        if i > kept || (kept > 0 && doc.tokens[pos - 1].first != ',') { extra.push(",") }
+        let item = desired.at_view(i) ?? fail Error {}
+        extra.push(item.encode())
+    }
+    let close = doc.tokens[pos].start
+    doc = jsonc(splice(doc.raw, close, close, extra))?
+    true
+}
+
+// desired is the complete, edited object for this one file. Missing keys
+// remove members; a present null is a JSON value.
+pub fn edit_config(raw: str, desired: std.json.Value) -> Option<str> {
+    if !desired.is_object() { return .None }
+    let doc = config_document(raw) ?? return .None
+    if same_config(doc.root, desired) { return .Some(raw.clone()) }
+    if doc.tokens.is_empty() {
+        let formatted = std.json.format_pretty(desired.encode()) ?? return .None
+        let prefix = if raw.is_empty() { "" } else { "$raw\n" }
+        doc = jsonc("$prefix$formatted") ?? return .None
+    } else {
+        let before = doc.root.clone()
+        change_object(mut doc, 0, before, desired) ?? return .None
+    }
+    if !same_config(doc.root, desired) { return .None }
+    .Some(doc.raw)
+}

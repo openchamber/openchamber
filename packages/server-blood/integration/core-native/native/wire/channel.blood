@@ -1,0 +1,149 @@
+namespace core.wire
+
+pub extern service Channel {
+    fn now() -> u64 = "oc_wire_clock"
+    fn stat(path: [u8], mut pair: [u64]) -> i32 = "oc_wire_stat"
+    fn write(fd: i32, packet: [u8]) -> i32 = "oc_wire_write"
+    fn read(mut packet: [u8]) -> i32 = "oc_wire_read"
+    fn close() = "oc_wire_close"
+    fn load(mut state: [u64]) = "oc_wire_load"
+    fn store(state: [u64]) = "oc_wire_store"
+}
+
+// One opaque state per supervised process: phase, durable serial, ACK deadline.
+priv const REGISTERED: u64 = 1
+priv const OBSERVING: u64 = 2
+priv const WAITING: u64 = 3
+priv const ACKED: u64 = 4
+priv const ATTACHED: u64 = 5
+priv const CLOSED: u64 = 6
+
+priv fn stop(mut state: [u64]) -> i32 needs { Channel } {
+    if state.len() == 3 && state[0] != CLOSED {
+        state[0] = CLOSED
+        Channel.close()
+    }
+    -1
+}
+
+priv fn start(mut state: [u64], instance: [u8], machine: [u8], epoch: u64, generation: [u8], project: [u8], marker: [u8]) -> i32 needs { Channel } {
+    if state.len() != 3 || state[0] != 0 { return -1 }
+    let cap = project.len() + 256
+    let buf = std.bytes.Bytes.zeroed(cap)
+    let n = record(instance, machine, epoch, generation, project, marker, mut buf.slice_mut(0, cap))
+    if n <= 0 || Channel.write(4, buf.slice_mut(0, n.to_u64())) != 1 { return stop(mut state) }
+    state[0] = REGISTERED
+    1
+}
+
+priv fn subscribe(mut state: [u64], key_bytes: [u8], path: [u8], fields: [u8]) -> i32 needs { Channel } {
+    if state.len() != 3 || state[0] != REGISTERED { return -1 }
+    let identity = std.text.from_utf8_slice(key_bytes) ?? return stop(mut state)
+    let tail = std.text.from_utf8_slice(fields) ?? return stop(mut state)
+    let pair: Vec<u64> = [0, 0]
+    if Channel.stat(path, mut pair.items.slice_mut(0, 2)) != 1 { return stop(mut state) }
+    let db = std.text.from_utf8_slice(path[0..path.len() - 1]) ?? return stop(mut state)
+    let row = "[${std.json.encode(identity)},${std.json.encode(db)},\"${pair[0]}\",\"${pair[1]}\",$tail]"
+    if row.len() > 16384 || Channel.write(3, std.bytes.of_str(row)) != 1 { return stop(mut state) }
+    state[0] = OBSERVING
+    1
+}
+
+// Zero means acknowledged. Positive values are the next event-loop wakeup
+// in ms. Never block Effect or the Bus callback while awaiting the supervisor.
+priv fn poll(mut state: [u64], key_bytes: [u8], timeout_ms: u32) -> i32 needs { Channel } {
+    if state.len() != 3 { return -1 }
+    if state[0] == OBSERVING {
+        let now = Channel.now()
+        if now == 0 || Channel.write(4, std.bytes.of_str("R")) != 1 { return stop(mut state) }
+        state[2] = now + timeout_ms.to_u64() * 1000000
+        state[0] = WAITING
+    }
+    if state[0] != WAITING { return -1 }
+    let now = Channel.now()
+    if now == 0 { return stop(mut state) }
+    if now >= state[2] {
+        let _ = stop(mut state)
+        return -2
+    }
+    let cap = key_bytes.len() + 1
+    let buf = std.bytes.Bytes.zeroed(cap)
+    let n = Channel.read(mut buf.slice_mut(0, cap))
+    if n == -2 { return 10 }
+    if n <= 0 || ack(key_bytes, buf.slice_mut(0, n.to_u64())) != 1 { return stop(mut state) }
+    state[0] = ACKED
+    0
+}
+
+priv fn confirm(mut state: [u64]) -> i32 needs { Channel } {
+    if state.len() != 3 || state[0] != ACKED { return -1 }
+    if Channel.write(4, std.bytes.of_str("A")) != 1 { return stop(mut state) }
+    state[0] = ATTACHED
+    1
+}
+
+priv fn publish(mut state: [u64], fields: [u8]) -> i32 needs { Channel } {
+    if state.len() != 3 || state[0] < REGISTERED || state[0] >= CLOSED { return -1 }
+    let packet = event(fields, state[1]) ?? return stop(mut state)
+    if packet.is_empty() { return 0 }
+    if Channel.write(3, packet) != 1 { return stop(mut state) }
+    state[1] += 1
+    1
+}
+
+// Each paired process owns exactly one launch, so its state lives in the library.
+priv fn state() -> Vec<u64> needs { Channel } {
+    let words: Vec<u64> = [0, 0, 0]
+    Channel.load(mut words.items.slice_mut(0, 3))
+    words
+}
+
+/// False means the caller must fail with "Registration failed".
+pub fn wire_register(instance: str, machine: str, epoch: u64, generation: str, project: str, marker: str) -> bool
+    needs { Channel } {
+    let words = state()
+    let done = start(mut words.items.slice_mut(0, 3), std.bytes.of_str(instance), std.bytes.of_str(machine), epoch,
+        std.bytes.of_str(generation), std.bytes.of_str(project), std.bytes.of_str(marker))
+    Channel.store(words)
+    done == 1
+}
+
+/// False means the caller must fail with "Attachment not confirmed".
+pub fn wire_confirm() -> bool needs { Channel } {
+    let words = state()
+    let done = confirm(mut words.items.slice_mut(0, 3))
+    Channel.store(words)
+    done == 1
+}
+
+pub fn wire_attached() -> bool needs { Channel } {
+    state()[0] == ATTACHED
+}
+
+pub fn wire_stop() needs { Channel } {
+    let words = state()
+    let _ = stop(mut words.items.slice_mut(0, 3))
+    Channel.store(words)
+}
+
+priv fn wire_open(key: str, path: str, tail: str) -> bool needs { Channel } {
+    let words = state()
+    let file = std.bytes.of_str(path)
+    file.push(0)
+    let done = subscribe(mut words.items.slice_mut(0, 3), std.bytes.of_str(key), file, std.bytes.of_str(tail))
+    Channel.store(words)
+    done == 1
+}
+
+priv fn wire_poll(key: str, timeout_ms: u32) -> i32 needs { Channel } {
+    let words = state()
+    let wait = poll(mut words.items.slice_mut(0, 3), std.bytes.of_str(key), timeout_ms)
+    Channel.store(words)
+    wait
+}
+
+priv fn wire_event(fields: str) needs { Channel } {
+    let words = state()
+    let _ = publish(mut words.items.slice_mut(0, 3), std.bytes.of_str(fields))
+    Channel.store(words)
+}

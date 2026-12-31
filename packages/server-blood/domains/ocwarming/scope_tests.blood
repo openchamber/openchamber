@@ -1,0 +1,114 @@
+namespace ocwarming
+
+priv fn scoped_checks(dir: str, root: str) needs { std.sys.Fs } fails { std.sys.IoError, ScopeError, NotFound } {
+    let path = "$dir/session-warming.json"
+    let legacy = "{\"enabled\":true,\"sessions\":{\"ses_1\":{\"directory\":${std.json.encode(root)}}}}"
+    std.sys.write_text(path, legacy)?
+    let r = Runtime.start_scoped(dir, 1000, root)?
+    let snapshot = r.snapshot()?
+    assert(snapshot.sessions.len() == 1 && snapshot.minutes == 60)
+    assert(snapshot.sessions[0].warmUntil.is_none())
+    let calls: u64 = 0
+    let foreign = json("{\"directory\":\"$root-other\",\"warm\":false}")
+    let response = try r.put(.Session("ses_1"), foreign, 2000) { _ =>
+        calls += 1
+        .None
+    }
+    assert(response is .Err(.Denied))
+    assert(calls == 0 && r.drain()?.is_empty())
+    let .Some(req) = r.next(31000) else { fail NotFound {} }
+    let tampered = req.clone()
+    tampered.path = "/api/session/ses_1/generate?directory=%2Felsewhere"
+    assert((try r.dispatch(tampered, 31000)) is .Err(.Denied))
+    assert(r.dispatch(req, 31000)?)
+    assert(r.reply(req, 200, "{}", .Null, 31000))
+    let .Some(queued) = r.next(31000) else { fail NotFound {} }
+    let other = r#"{"enabled":true,"sessions":{"ses_foreign":{"directory":"/other"}}}"#
+    std.sys.write_text(path, other)?
+    assert((try r.snapshot()) is .Err(.Denied))
+    assert((try r.drain()) is .Err(.Denied))
+    assert((try r.dispatch(queued, 31001)) is .Err(.Denied))
+    let denied = try r.put(.Mode, json(r#"{"mode":"all"}"#), 31001) { _ =>
+        calls += 1
+        .None
+    }
+    assert(denied is .Err(.Denied))
+    assert(calls == 0)
+    assert((try r.flush()) is .Err(.Denied))
+    assert((try r.stop()) is .Err(.Denied))
+    assert(std.sys.Fs.read(path)? == std.bytes.of_str(other))
+    std.sys.write_text(path, legacy)?
+    let clean = Runtime.start_scoped(dir, 40000, root)?
+    let changed = clean.put(.Mode, json(r#"{"mode":"off"}"#), 40001) { _ =>
+        calls += 1
+        .None
+    }?
+    assert(changed.status == 200 && calls == 1)
+    clean.stop()?
+    let fresh = Runtime.start_scoped(dir, 50000, root)?
+    assert(!fresh.snapshot()?.enabled && fresh.next(100000).is_none())
+}
+
+priv fn scope_fixture() needs { std.sys.Env, std.sys.Fs } fails { ScopeError, std.sys.IoError, NotFound } {
+    let tmp = std.r#test.TempDir.with_prefix("ocwarming-scope")?
+    defer tmp.close_quiet()
+    let dir = tmp.join("profile")?
+    let root = tmp.join("project")?
+    std.sys.Fs.make_dir_all(root)?
+    std.sys.Fs.make_dir_all(dir)?
+    scoped_checks(dir, root)?
+}
+
+priv fn shared_checks(dir: str, root: str) needs { std.sys.Fs } fails { ScopeError, std.sys.IoError } {
+    let common = "$dir/session-warming.json"
+    let mine = std.json.encode(root)
+    let web = "{\"enabled\":true,\"minutes\":120,\"sessions\":{\"ses_1\":{\"directory\":$mine,\"warmUntil\":90000},\"ses_2\":{\"directory\":\"/other\"},\"ses_3\":{\"directory\":$mine},\"ses_3\":{\"directory\":\"/other\"},\"ses_4\":{\"directory\":$mine,\"directory\":\"/other\"},\"ses_5\":{},\"ses_6\":7}}"
+    std.sys.write_text(common, web)?
+    let r = Runtime.start_scoped(dir, 1000, root, "own.json", "session-warming.json")?
+    let first = r.snapshot()?
+    assert(first.enabled && first.minutes == 120 && first.sessions.len() == 1)
+    assert(first.sessions[0].sessionId == "ses_1" && first.sessions[0].warmUntil == .Some(90000.0))
+    r.flush()?
+    assert(!std.sys.Fs.exists("$dir/own.json")?)
+    let gone = r.put(.Session("ses_1"), json("{\"directory\":$mine,\"warm\":false}"), 2000) { _ => .None }?
+    assert(gone.status == 200)
+    r.stop()?
+    // The own file decides from now on, even though the common one still has the row.
+    let again = Runtime.start_scoped(dir, 3000, root, "own.json", "session-warming.json")?
+    let kept = again.snapshot()?
+    assert(kept.enabled && kept.minutes == 120 && kept.sessions.is_empty())
+    assert(std.sys.Fs.read(common)? == std.bytes.of_str(web))
+    for raw in ["{broken", "[]", ""] {
+        std.sys.write_text(common, raw)?
+        let clean = Runtime.start_scoped(dir, 4000, root, "new.json", "session-warming.json")?
+        assert(clean.snapshot()?.sessions.is_empty())
+        assert(std.sys.Fs.read(common)? == std.bytes.of_str(raw))
+    }
+    std.sys.Fs.remove(common)?
+    std.sys.Fs.make_dir_all(common)?
+    assert((try Runtime.start_scoped(dir, 5000, root, "new.json", "session-warming.json")) is .Err(.Unavailable))
+}
+
+priv fn shared_fixture() needs { std.sys.Env, std.sys.Fs } fails { ScopeError, std.sys.IoError } {
+    let tmp = std.r#test.TempDir.with_prefix("ocwarming-shared")?
+    defer tmp.close_quiet()
+    let dir = tmp.join("profile")?
+    let root = tmp.join("project")?
+    std.sys.Fs.make_dir_all(root)?
+    std.sys.Fs.make_dir_all(dir)?
+    shared_checks(dir, root)?
+}
+
+test "a project takes only its own rows from the common file and never writes there" {
+    provide { std.sys.Host } {
+        let result: Option<()> = try shared_fixture()
+        assert(result.is_some())
+    }
+}
+
+test "scoped restore accepts legacy state and refuses stale reads, writes and dispatch after profile replacement" {
+    provide { std.sys.Host } {
+        let result: Option<()> = try scope_fixture()
+        assert(result.is_some())
+    }
+}

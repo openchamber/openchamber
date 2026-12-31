@@ -5,6 +5,8 @@ import type { GitStatus } from '@/lib/api/types';
 import {
   deriveProjectRepositories,
   repositoriesToReadForHint,
+  splitHintedReads,
+  sweepPauseAfter,
   wantsFullStatus,
   type RepositoryGitState,
 } from './projectRepositories';
@@ -221,4 +223,29 @@ describe('which repositories get a full status', () => {
     expect(wantsFullStatus(API, { ...none, status: status() })).toBe(false);
     expect(wantsFullStatus(API, none)).toBe(false);
   });
+});
+
+describe('splitHintedReads', () => {
+  const directories = ['/work', '/work/api', '/work/web', '/work/tools/cli'];
+  const split = (hint: { directory: string; paths?: string[] }) => splitHintedReads({ root: '/work', activeDirectory: '/work/api', directories, hint });
+
+  test('reads the root and the active repository at once and sweeps the rest', () => {
+    expect(split({ directory: '/work' })).toEqual({ atOnce: ['/work', '/work/api'], sweep: ['/work/web', '/work/tools/cli'] });
+  });
+
+  test('reads the holder of the hinted folder at once', () => {
+    expect(split({ directory: '/work/web/src' })).toEqual({ atOnce: ['/work/web'], sweep: [] });
+    expect(split({ directory: '/work/tools' })).toEqual({ atOnce: ['/work'], sweep: ['/work/tools/cli'] });
+  });
+
+  test('reads everything a hint with paths names at once', () => {
+    expect(split({ directory: '/work', paths: ['web/a.ts'] })).toEqual({ atOnce: ['/work', '/work/web'], sweep: [] });
+  });
+});
+
+test('the pause after a sweep is four times its length, at most a minute, and at least 30 s for the badge', () => {
+  const sweeps = [0, 700, 10_000, 24_000];
+
+  expect(sweeps.map((sweep) => sweepPauseAfter(sweep, false))).toEqual([0, 2800, 40_000, 60_000]);
+  expect(sweeps.map((sweep) => sweepPauseAfter(sweep, true))).toEqual([30_000, 30_000, 40_000, 60_000]);
 });

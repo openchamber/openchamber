@@ -1,0 +1,43 @@
+namespace ocsettings
+
+test "a display projection cannot grant permissions after an invalid session key" {
+    let raw = std.json.Value.parse(r#"{"sessions":{"":false,"x":true},"revision":1}"#) ?? .Null
+    let display = std.json.Value.parse(r#"{"sessions":{"x":true},"revision":1}"#) ?? .Null
+    let stored = stored_policy(raw) ?? .Null
+    assert field(stored, "sessions").is_object() && field(stored, "sessions").len() == 0
+    let pending = r#"{"permissionAutoAccept":{"sessions":{"x":"auto"},"revision":2}}"#
+    assert (try checked_policy(raw, display, pending, false)).is_err()
+    let reserved = std.json.Value.parse(r#"{"sessions":{"__proto__":true,"x":false},"revision":1}"#) ?? .Null
+    let clean = stored_policy(reserved) ?? .Null
+    assert clean == (std.json.Value.parse(r#"{"sessions":{"x":false},"revision":1}"#) ?? .Null)
+    let extra = r#"{"permissionAutoAccept":{"sessions":{"__proto__":"auto","x":"ask"},"revision":2}}"#
+    assert (try checked_policy(reserved, clean, extra, false)).is_err()
+}
+
+test "permission updates cannot add, elevate, skip revisions or mutate other settings" {
+    let current = std.json.Value.parse(r#"{"sessions":{"a":"ask","b":true,"c":false},"revision":5}"#) ?? .Null
+    for pending in [
+        r#"{"permissionAutoAccept":{"sessions":{"d":"auto"},"revision":6}}"#,
+        r#"{"permissionAutoAccept":{"sessions":{"a":"auto"},"revision":6}}"#,
+        r#"{"permissionAutoAccept":{"sessions":{"b":"auto"},"revision":6}}"#,
+        r#"{"permissionAutoAccept":{"sessions":{"c":"safety"},"revision":6}}"#,
+        r#"{"permissionAutoAccept":{"sessions":{"a":"ask","a":"auto"},"revision":6}}"#,
+        r#"{"permissionAutoAccept":{"sessions":{},"revision":7}}"#,
+        r#"{"permissionAutoAccept":{"sessions":{},"revision":6},"permissionDefaultMode":"auto"}"#,
+    ] {
+        assert (try checked_policy(current, current, pending, true)).is_err()
+    }
+    let next = r#"{"permissionAutoAccept":{"sessions":{"b":"safety","c":"ask"},"revision":6}}"#
+    assert (try checked_policy(current, current, next, true)).is_ok()
+    assert (try checked_policy(current, current, next, false)).is_err()
+}
+
+test "only the policy value changes, including when its key is escaped" {
+    let current = std.json.Value.parse(r#"{"sessions":{"x":true},"revision":0}"#) ?? .Null
+    let prefix = "\u{feff}{ \"a\" : 1.230000000000000000001, \"permissionAuto\\u0041ccept\" : "
+    let suffix = ", \"other\" : \"\\ud800\", \"opaque\": {\"permissionAutoAccept\":123} }\n"
+    let raw = "$prefix${current.encode()}$suffix"
+    let next = r#"{"sessions":{"x":"auto"},"revision":1}"#
+    let result = permission_edit(raw, current, "{\"permissionAutoAccept\":$next}", false) ?? ""
+    assert result == "$prefix$next$suffix"
+}

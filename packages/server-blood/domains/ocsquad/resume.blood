@@ -1,0 +1,161 @@
+namespace ocsquad
+
+// Only attempts issued before reportRequired can finish with JSON text.
+// Never use a previous turn's text or concatenate other workers' records.
+pub fn legacy_answer(turn: std.json.Value, baseline: str) -> str {
+    for row in items(turn,"records") {
+        if baseline != "" && text(row,"id") == baseline { break }
+        let kind = text(row,"type")
+        if kind == "user" || kind == "synthetic" { break }
+        if kind != "assistant" { continue }
+        let answer = ""
+        for part in items(row,"content") {
+            if text(part,"type") == "text" { answer.push(text(part,"text")) }
+        }
+        if answer.len() > 262144 { return "" }
+        return trimmed(answer)
+    }
+    ""
+}
+
+priv fn legacy_report(answer: str) -> std.json.Value {
+    let raw = trimmed(answer)
+    let body = std.json.Value.parse(raw) ?? .Null
+    if body.is_null() && raw.contains("```") {
+        let parts = raw.split("```")
+        let i: u64 = 1
+        while i+1 < parts.len() {
+            let block = parts[i]
+            i += 2
+            let line = block.find("\n") ?? continue
+            let language = trimmed(block[0..line])
+            if language != "" && language != "json" { continue }
+            // The final parseable fenced answer supersedes earlier examples.
+            body = std.json.Value.parse(trimmed(block[line+1..block.len()])) ?? continue
+        }
+    }
+    if !body.is_object() || has(body,"requestedTask") || has(body,"requestedTitle") || has(body,"decisions") || has(body,"result") { return .Null }
+    for field in ["evidence","tasks","knowledge"] { if !has(body,field) { put(mut body,field,json("[]")) } }
+    body
+}
+
+priv fn latest_entry(t: std.json.Value, field: str) -> std.json.Value {
+    let rows = get(t,field)
+    if rows.len() == 0 { return .Null }
+    rows.at(rows.len()-1) ?? .Null
+}
+
+// Keep an explicit snapshot, even when empty. Without it, earlier records
+// need the history heuristic to distinguish a stop from individual cancels.
+priv fn stop_squad(mut p: std.json.Value, s: Scope) {
+    let saved: Vec<std.json.Value> = []
+    let list = items(p,"tasks")
+    for t in mut list {
+        let a = get(t,"attempt")
+        if has(p,"requests") && text(t,"state") != "cancelled" && text(get(a,"resolution"),"decision") != "cancel" {
+            let row = pick(t,"key question")
+            let report = get(a,"report")
+            if !has(row,"question") && !flag(a,"questionAnswered") && text(report,"state") == "needs-decision" {
+                row = merge(row,pick(report,"question"))
+            }
+            saved.push(move row)
+        }
+        if !has(t,"attempt") && text(t,"state") != "done" {
+            put(mut t,"state","cancelled")
+            if !has(t,"finishedAt") { put(mut t,"finishedAt",s.now) }
+        }
+        t = omit(t,"question")
+    }
+    if has(p,"requests") { put(mut p,"stoppedTasks",saved) }
+    p = omit(p,"peerQuestion")
+    put(mut p,"state","stopping")
+    let keep: Vec<std.json.Value> = []
+    for n in items(p,"outbox") {
+        if text(n,"kind") == "question" && !has(n,"key") { keep.push(n.clone()) }
+    }
+    put(mut p,"outbox",keep)
+    put(mut p,"tasks",list)
+    finish(mut p,s)
+}
+
+priv fn restore_member(mut t: std.json.Value, p: std.json.Value, snapshot: Vec<std.json.Value>, now: u64) {
+    if text(t,"key") == "coordinator" || has(t,"replyTo") { return }
+    let saved = find(snapshot,"key",text(t,"key"))
+    if text(t,"state") == "done" {
+        if has(saved,"question") { put(mut t,"question",text(saved,"question")) }
+        return
+    }
+    if text(t,"state") != "cancelled" { return }
+    let last = latest_entry(t,"history")
+    let decision = latest_entry(t,"decisions")
+    let question = text(saved,"question")
+    if has(p,"stoppedTasks") {
+        if saved.is_null() { return }
+    } else {
+        if text(decision,"action") == "cancel" || has(t,"reason") && last.is_null() { return }
+        let report = get(last,"report")
+        if !has(t,"answer") && text(report,"state") == "needs-decision" && num(decision,"at") < num(last,"finishedAt") {
+            question = text(report,"question")
+        }
+    }
+    if text(get(t,"firstEnding"),"state") == "stopped" { t = omit(t,"firstEnding") }
+    put(mut t,"accepted",false)
+    if question != "" {
+        put(mut t,"state","blocked")
+        put(mut t,"question",question)
+        put(mut t,"continueAfterQuestion",true)
+        return
+    }
+    put(mut t,"state","queued")
+    put(mut t,"queuedAt",now)
+    t = omit(t,"finishedAt")
+    let profile = find(items(p,"roles"),"name",text(t,"role"))
+    let worker = if has(t,"worker") { text(t,"worker") } else { text(profile,"worker") }
+    if !last.is_null() && !has(last,"report") && !has(t,"verifies") && !flag(t,"legacyVerify") && worker != "fresh" {
+        put(mut t,"continueAfterQuestion",true)
+        put(mut t,"continuation","The squad was stopped. Inspect your existing changes and continue unfinished work without repeating completed steps.")
+    }
+}
+
+priv fn resume_stopped(mut p: std.json.Value, s: Scope) -> str {
+    let manager = task(p,"coordinator")
+    let pending = current_request(p)
+    let refused = "Only a fully stopped coordinated squad with unfinished work can resume."
+    if manager.is_null() || pending.is_null() { return refused }
+    let list = items(p,"tasks")
+    let saved = items(p,"stoppedTasks")
+    for t in mut list {
+        if has(t,"attempt") { return refused }
+        restore_member(mut t,p,saved,s.now)
+    }
+    put(mut p,"tasks",list)
+    p = omit(p,"stoppedTasks")
+    put(mut p,"outbox",json("[]"))
+    put<u64>(mut pending,"rejected",0)
+    save_request(mut p,pending)
+    start_request(mut p,s.now)
+    let members = member_tasks(p)
+    for t in mut members {
+        if !has(t,"question") || !reserved_for_lead(p,t) { continue }
+        if text(t,"state") == "done" {
+            t = omit(t,"question")
+            let acceptance = text(t,"outcome") == "pass"
+            request(mut p,s,mut t,acceptance)
+        } else {
+            let key = text(t,"key")
+            let advice = if flag(t,"continueAfterQuestion") && flag(latest_entry(t,"history"),"requestedHelp") {
+                "Use squad.answer with squadId and squad:{key:\"$key\",attempt:${num(t,"attempts")},decision:\"approve\" or \"decline\",reason}. Approval starts the requested helper. The worker resumes with its result."
+            } else { "Use squad.answer with squadId and squad:{key,answer}." }
+            note(mut p,s,key,"question","Squad ${shown(text(p,"poolId"))}, task $key: ${text(t,"question")}\n$advice")
+        }
+    }
+    let plan = get(latest_entry(manager,"history"),"report")
+    if text(manager,"state") == "cancelled" && text(plan,"state") == "done" {
+        let missing = obj()
+        for spec in items(plan,"tasks") {
+            if task(p,text(spec,"key")).is_null() { append(mut missing,"tasks",spec) }
+        }
+        if has(missing,"tasks") { return enqueue(mut p,missing,s.now,false,"coordinator") }
+    }
+    ""
+}

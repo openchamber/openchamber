@@ -24,24 +24,24 @@ const withRoot = async (run) => {
 const localMac = { skip: process.platform !== 'darwin' || Boolean(process.env.CI || process.env.GITHUB_ACTIONS) };
 
 test('profile:serve holds the lock until both listeners and a detached worker stop after SIGKILL', localMac, () => withRoot(async (root) => {
-  const bin = join(root, 'packages/web/bin');
+  const bin = join(root, 'bin');
   await mkdir(bin, { recursive: true });
   await mkdir(join(root, 'project/.git'), { recursive: true });
   const html = '<script src="/assets/main-test.js"></script>';
   await writeFile(join(root, 'index.html'), html);
-  await writeFile(join(bin, 'cli.js'), `
+  await writeFile(join(bin, 'openchamber-server'), `#!/usr/bin/env node
     const worker = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 60000)'],
       { detached: true, stdio: 'ignore' });
     require('node:fs').writeFileSync('owned.json', JSON.stringify([process.ppid, worker.pid]));
     process.on('SIGTERM', () => {});
     require('node:http').createServer((_, res) => res.end(${JSON.stringify(html)}))
-      .listen(Number(process.argv[4]), '127.0.0.1');
-  `);
+      .listen(Number(process.argv[3]), '127.0.0.1');
+  `, { mode: 0o700 });
   const signal = AbortSignal.timeout(20_000);
   const owner = spawn(process.execPath, [join(import.meta.dirname, 'isolated-server.mjs'),
     '--repo', root, '--root', root, '--dist', root, '--port', String(await reservePort()),
     '--fixture-port', String(await reservePort())], {
-    env: { PATH: process.env.PATH, HOME: root, TMPDIR: root }, stdio: ['ignore', 'pipe', 'pipe'], signal,
+    env: { PATH: process.env.PATH, HOME: root, TMPDIR: root, OPENCHAMBER_HMR_BLOOD: root }, stdio: ['ignore', 'pipe', 'pipe'], signal,
   });
   let output = '';
   const pids = [];

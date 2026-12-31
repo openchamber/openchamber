@@ -1,0 +1,148 @@
+namespace ocextworkflow
+
+pub fn merge_native(j: ocwait.Journal, raw: str, scope: ocdispatch.Scope) -> Option<ocwait.Journal> {
+    if raw.is_empty() { return .Some(j.clone()) }
+    if j.guest_waits().is_some() { return .None }
+    let store = std.json.decode<Store>(raw) ?? return .None
+    if store.project != scope.project || std.json.encode(store) != raw || store.revision >= 9007199254740990 {
+        return .None
+    }
+    let next = j.with_guests(envelope(store)?)?
+    let restored = hydrate(next,scope.project,scope.directory,store.revision)?
+    for i in 0..store.waits.len() {
+        if body(store.waits[i]) != body(restored.waits[i]) { return .None }
+    }
+    .Some(move next)
+}
+
+pub fn Receiver.pending_rows(r: Receiver) -> Option<Vec<ocwait.Pending>> {
+    let j = ocwait.Journal.decode(r.project,r.journal)?
+    .Some(j.pending())
+}
+
+pub fn Receiver.needs_message(r: Receiver, scope: ocdispatch.Scope, id: str) -> bool {
+    let store = restore(r,scope) ?? return false
+    for row in store.waits {
+        if row.id == id && row.wake is .Some(wake) { return wake.messageID.is_none() }
+    }
+    false
+}
+
+// Keep inactive rows bound to their original storage UUID. A revoked provider
+// cannot deliver, but its session can still stop the wait.
+pub fn Receiver.validate(r: Receiver, scope: ocdispatch.Scope) -> bool {
+    restore(r,scope).is_some()
+}
+
+pub fn Receiver.inventory(r: Receiver, scope: ocdispatch.Scope, mut used: Vec<str>, mut messages: Vec<str>) -> bool {
+    let store = restore(r,scope) ?? return false
+    for row in store.waits {
+        used.push(row.id.clone())
+        if row.wake is .Some(wake) {
+            if wake.messageID is .Some(message) { messages.push(message.clone()) }
+        }
+    }
+    true
+}
+
+pub fn Receiver.fence(r: Receiver, scope: ocdispatch.Scope, guest: str, revoke: bool = false) -> Option<Receiver> {
+    let store = restore(r,scope)?
+    for row in store.waits {
+        if row.guestId != guest { continue }
+        if store.revision >= 9007199254740990 { return .None }
+        let next = r.clone()
+        if revoke {
+            let removed: Set<str> = Set.new()
+            for i in 0..store.waits.len() {
+                if store.waits[i].guestId != guest || withdrawal(store.waits[i],next.bindings[i]) { continue }
+                if store.waits[i].wake.is_some() {
+                    let _ = removed.insert(store.waits[i].id.clone())
+                    continue
+                }
+                store.waits[i].label = .None
+                store.waits[i].state = .Null
+                store.waits[i].wake = .Some(Wake { outcome:"ended",summary:WITHDRAWN })
+                next.bindings[i].storage = "withdrawn"
+            }
+            store.waits.retain { entry => !removed.contains(entry.id) }
+            next.bindings.retain { pin => !removed.contains(pin.id) }
+        }
+        store.revision += 1
+        next.revision = store.revision
+        let j = ocwait.Journal.decode(r.project,r.journal)?
+        next.journal = j.with_guests(envelope(store)?)?.encode()
+        let _ = restore(next,scope)?
+        return .Some(move next)
+    }
+    .Some(r.clone())
+}
+
+pub struct Subscription {
+    pub id: str, pub session: str, pub guest: str, pub extension: str, pub kind: str, pub title: str,
+    pub args: std.json.Value, pub state: std.json.Value, pub label: Option<str>,
+    pub started: u64, pub due: u64, pub waking: bool,
+}
+
+// The folder whose sessions own these rows.
+pub fn Receiver.place(r: Receiver) -> str { r.directory.clone() }
+
+// Rows of one profile keep their sessions while the installation around them
+// gets a new identity. The caller proves both belong to the same profile.
+pub fn Receiver.adopt(r: Receiver, owner: str) -> Receiver {
+    let next = r.clone()
+    next.owner = owner.clone()
+    next
+}
+
+pub fn Receiver.sequence(r: Receiver) -> u64 { r.revision }
+
+pub fn Receiver.subscriptions(r: Receiver, scope: ocdispatch.Scope) -> Option<Vec<Subscription>> {
+    let rows: Vec<Subscription> = []
+    let store = restore(r,scope)?
+    for w in store.waits {
+        rows.push(Subscription { id:w.id.clone(),session:w.sessionID.clone(),guest:w.guestId.clone(),
+            extension:w.extensionName.clone() ?? w.guestId.clone(),kind:w.r#type.clone(),title:w.title.clone(),args:w.args.clone(),state:w.state.clone(),
+            label:w.label.clone(),started:w.startedAt,due:w.nextCheckAt,waking:w.wake.is_some() })
+    }
+    .Some(move rows)
+}
+
+pub fn Receiver.request(r: Receiver, kind: str, id: str) -> Request {
+    Request { kind:kind.clone(),id:id.clone(),revision:r.revision,floor:0,guest:.None,name:"",source:"",
+        title:"",label:.None,args:.Null,state:.Null,interval:10000,summary:"",message:"",status:0,version:"",inside:false }
+}
+
+pub fn Receiver.register(r: Receiver, scope: ocdispatch.Scope, request: Request,
+    catalog: Vec<Source>, sessions: Vec<str>) -> Option<Receiver> {
+    if request.kind != "start" || request.inside || request.guest.is_some() || scope.caller != .Plugin ||
+        !sessions.contains(scope.session) || request.revision != r.revision || r.revision >= 9007199254740990 ||
+        scope.now > 9007199254730990 || units(request.state.encode()) > 4096 { return .None }
+    let store = restore(r,scope)?
+    let j = ocwait.Journal.decode(r.project,r.journal)?
+    let req = request.clone()
+    let extension = req.name.clone()
+    for source in catalog {
+        if source.installation.id != req.name || source.name != req.source { continue }
+        if req.guest.is_some() || !arguments(req.args,source.params) { return .None }
+        req.guest = .Some(source.installation.clone())
+        req.title = source.title.clone()
+        if !source.extension.is_empty() { extension = source.extension.clone() }
+        req.interval = source.interval
+    }
+    if req.interval < 10000 || req.interval > 3600000 || scope.now > 9007199254740991 - req.interval { return .None }
+    if admit(store,scope,req,j).status != 200 { return .None }
+    let row = Entry { id: req.id.clone(), sessionID: scope.session.clone(), directory: .Some(scope.directory.clone()),
+        guestId: req.name.clone(), extensionName: .Some(move extension), r#type: req.source.clone(),
+        title: req.title.clone(), label: req.label.clone(), args: req.args.clone(), state: req.state.clone(),
+        startedAt: scope.now, nextCheckAt: scope.now + req.interval }
+    let storage = installation(row,catalog)?
+    store.waits.push(move row)
+    store.revision += 1
+    store.savedAt = scope.now
+    let next = r.clone()
+    next.revision = store.revision
+    next.journal = j.with_guests(envelope(store)?)?.encode()
+    next.bindings.push(Binding { id: req.id.clone(), storage, body: "" })
+    let _ = restore(next,scope)?
+    .Some(move next)
+}

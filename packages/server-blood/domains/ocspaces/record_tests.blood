@@ -1,0 +1,67 @@
+namespace ocspaces
+
+priv fn doc(text: str) -> std.json.Value { std.json.Value.parse(text) ?? .Null }
+
+test "a record web wrote keeps its project, network and access, and drops only what cannot be read" {
+    let saved = r#"{"version":1,"placeId":"docker","name":"Fix login","taskTitle":{"title":"Fix login","by":"agent"},"created":"2026-12-01T00:00:00.000Z","network":{"mode":"allowlist","domains":["registry.npmjs.org"]},"repository":"/work/app","spacePath":"/spaces/0123456789ab/app","projectPath":"/spaces/0123456789ab/app","base":"0123456789012345678901234567890123456789","history":"sent","grants":[{"kind":"login","id":"openai","provider":"openai","method":"chatgpt-browser"},{"kind":"model","id":"x","secret":"leak"}],"setup":null}"#
+    let .Some(row) = record(saved) else { assert false; return }
+    assert (row.get("repository") ?? .Null) == .Str("/work/app") && (row.get("history") ?? .Null) == .Str("sent")
+    let grants = row.get("grants") ?? .Null
+    assert grants.len() == 1 && !row.encode().contains("leak")
+    // Written back and read again it is the same record.
+    assert record(row.encode()) == .Some(row.clone())
+    assert record(with_field(row,"history",.Str("failed")).encode()).is_some()
+    assert record(saved.replace("\"version\":1","\"version\":2")).is_none()
+    assert record(saved.replace("registry.npmjs.org","Registry_npm")).is_none()
+    assert record("{}").is_none()
+}
+
+test "a space is refused with web's code for the first wrong field" {
+    let good = r#"{"placeId":"docker","projectDirectory":"/work/app","name":" Try it ","network":{"mode":"open"},"grants":[{"kind":"login","provider":"openai"}],"setupCommands":["bun install",""]}"#
+    let .Ok(ask) = create_request(doc(good)) else { assert false; return }
+    assert ask.name == "Try it" && ask.start == "uncommitted" && ask.commands.len() == 1 && ask.grants.len() == 1
+    for (from, to, code) in [
+        ("\"placeId\":\"docker\"","\"placeId\":\"\"","place_not_found"),
+        ("/work/app","","project_not_registered"),
+        (" Try it ","  ","invalid_space_name"),
+        (" Try it ","two\\nlines","invalid_space_name"),
+        ("\"mode\":\"open\"","\"mode\":\"any\"","invalid_network"),
+        ("[\"bun install\",\"\"]","\"bun install\"","invalid_setup_commands"),
+        ("\"kind\":\"login\",\"provider\":\"openai\"","\"kind\":\"domain\",\"upstream\":\"http://10.0.0.1\"","invalid_grant_request"),
+    ] {
+        let .Err(refusal) = create_request(doc(good.replace(from,to))) else { assert false; return }
+        assert refusal.code == code
+    }
+}
+
+test "a project keeps the folder and the hash its existing spaces were labelled with" {
+    assert folder("/work/my app (old)") == "my-app-old-"
+    assert folder("/work/.hidden") == "hidden" && folder("/work/проєкт") == "project" && folder("/x/Node_Modules") == "project"
+    assert folder("C:\\work\\site") == "site"
+    assert workspace("0123456789ab","/work/app") == "/spaces/0123456789ab/app"
+    // sha256("/work/app"), first 16 characters.
+    assert project_hash("/work/app").len() == 16 && project_hash("/work/app") != project_hash("/work/app/")
+}
+
+priv fn space_row(id: str, role: str, owner: str, live: str) -> str {
+    "{\"Name\":\"/openchamber-space-$id-$role\",\"State\":$live,\"Config\":{\"Labels\":{\"openchamber.space\":\"true\",\"openchamber.space.id\":\"$id\",\"openchamber.space.role\":\"$role\",\"openchamber.space.owner\":\"$owner\",\"openchamber.space.project\":\"p\",\"openchamber.space.name\":\"n\"}}}"
+}
+
+test "the list shows this owner's spaces only and says what a damaged one lost" {
+    let a = "0123456789ab"
+    let b = "ba9876543210"
+    let up = r#"{"Running":true}"#
+    let idle = r#"{"Running":false,"ExitCode":75}"#
+    let containers = doc("[${space_row(a,"space","me",up)},${space_row(a,"gatekeeper","me",up)},${space_row(b,"space","me",idle)},${space_row("0123456789ac","space","other",up)},${space_row("../../etc","space","me",up)}]")
+    let nets: Vec<str> = []
+    for role in ["network","outer-network"] {
+        nets.push("{\"Name\":\"openchamber-space-$a-$role\",\"Labels\":{\"openchamber.space\":\"true\",\"openchamber.space.id\":\"$a\",\"openchamber.space.role\":\"$role\",\"openchamber.space.owner\":\"me\"}}")
+    }
+    let .Some(rows) = listed("me",containers,doc("[]"),doc("[${std.text.join(nets,",")}]")) else { assert false; return }
+    assert rows.len() == 2
+    assert rows[0].id == a && rows[0].state == "running" && rows[0].gatekeeper && !rows[0].idle
+    assert rows[0].missing == ["openchamber-space-$a-volume-work","openchamber-space-$a-volume-home"]
+    assert rows[1].state == "exited" && rows[1].idle && rows[1].missing.contains("openchamber-space-$b-gatekeeper")
+    // An unreadable answer is a failure, never an empty list.
+    assert listed("me",.Null,doc("[]"),doc("[]")).is_none()
+}

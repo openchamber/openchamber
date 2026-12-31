@@ -1,0 +1,199 @@
+namespace core
+
+priv fn fba_invalid(c: Call, message: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    fgt_fail(c, message, 400.0, "INVALID_SOURCE_CONTROL_BINDING")?
+}
+
+priv fn fba_text(c: Call, value: u64, name: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = forge_text(c, value)?.trim()
+    if text.is_empty() { fba_invalid(c, "$name is required")? }
+    c.string(text)?
+}
+
+priv fn fba_endpoint(c: Call, endpoint: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    fg_pick(c, endpoint, ["displayUrl", "fingerprint"])?
+}
+
+priv fn fba_safe(c: Call, endpoint: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.call(c.arg(1), c.undefined(), [endpoint])?)?
+}
+
+pub fn fba_public(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows: Vec<u64> = []
+    for remote in fg_items(c, c.get(c.arg(0), "remotes")?)? {
+        let row = fg_pick(c, remote, ["name"])?
+        for key in ["fetch", "push"] {
+            let endpoint = fba_endpoint(c, c.get(remote, key)?)?
+            if !fba_safe(c, endpoint)? { fba_invalid(c, "repository endpoint metadata is invalid")? }
+            c.set(row, key, endpoint)?
+        }
+        rows.push(row)
+    }
+    let out = c.object()?
+    c.set(out, "supported", c.boolean(true))?
+    for key in ["repositoryId", "configRevision", "bare"] { c.set(out, key, c.get(c.arg(0), key)?)? }
+    c.set(out, "remotes", core.napi.js_list(c.env, rows)?)?
+    out
+}
+
+priv fn fba_ready(c: Call, row: u64, source: u64, mode: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.set(row, "mode", c.string(mode)?)?
+    let ready = mode != "system" || fg_yes(c, source, "unverifiedConfirmed")?
+    c.set(row, "readiness", c.string(if ready { "ready" } else { "confirmation-required" })?)?
+}
+
+priv fn fba_https(c: Call, endpoint: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let parsed = c.call(c.arg(2), c.undefined(), [c.get(endpoint, "displayUrl")?])?
+    forge_word(c, parsed, "protocol")? == "https"
+}
+
+pub fn fba_remotes(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_is_array(c.env, c.arg(0))? { fba_invalid(c, "remotes must be an array")? }
+    let available = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    for remote in fg_items(c, c.arg(1))? { let _ = c.method(available, "set", [c.get(remote, "name")?, remote])? }
+    let names: Vec<str> = []
+    let rows: Vec<u64> = []
+    let unique = true
+    for remote in fg_items(c, c.arg(0))? {
+        if !fg_binding_object(c, remote)? { fba_invalid(c, "remote binding is invalid")? }
+        let key = fba_text(c, c.get(remote, "name")?, "remote name")?
+        let name = c.text(key)?
+        let item = c.method(available, "get", [key])?
+        if !git_present(c, item)? { fba_invalid(c, "remote $name does not exist")? }
+        let mode = forge_word(c, remote, "mode")?
+        if mode != "managed" && mode != "system" && mode != "anonymous" { fba_invalid(c, "remote mode is invalid")? }
+        let extra = if mode == "managed" { "credentialId" } else { "unverifiedConfirmed" }
+        if !fgm_shape(c, remote, ["name", "mode"], [extra])? { fba_invalid(c, "remote binding is invalid")? }
+        if mode == "anonymous" && (!fgm_shape(c, remote, ["name", "mode"], [])? || !fba_https(c, c.get(item, "fetch")?)?) {
+            fba_invalid(c, "Anonymous transport requires credential-free HTTPS read authority")?
+        }
+        let row = c.object()?
+        c.set(row, "name", key)?
+        c.set(row, "fetch", c.get(item, "fetch")?)?
+        c.set(row, "push", c.get(item, "push")?)?
+        fba_ready(c, row, remote, mode)?
+        let id = c.get(remote, "credentialId")?
+        if mode == "system" && !fgx_absent(c, id)? { fba_invalid(c, "credentialId is not allowed for system remote")? }
+        if git_present(c, id)? { c.set(row, "credentialId", fba_text(c, id, "credentialId")?)? }
+        else if mode == "managed" { fba_invalid(c, "credentialId is required for managed remote")? }
+        if names.contains(name) { unique = false }
+        names.push(name)
+        rows.push(row)
+    }
+    if !unique { fba_invalid(c, "remote bindings must be unique")? }
+    core.napi.js_list(c.env, rows)?
+}
+
+pub fn fba_auxiliary(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows: Vec<u64> = []
+    if fgx_absent(c, c.arg(0))? { return core.napi.js_list(c.env, rows)? }
+    if !core.napi.js_is_array(c.env, c.arg(0))? || core.napi.js_len(c.env, c.arg(0))? > 256 { fba_invalid(c, "auxiliary must be a bounded array")? }
+    let seen: Vec<str> = []
+    let unique = true
+    for item in fg_items(c, c.arg(0))? {
+        let kind = forge_word(c, item, "kind")?
+        let mode = forge_word(c, item, "mode")?
+        let endpoint = forge_field(c, item, "endpoint")?
+        let optional: Vec<str> = []
+        if mode == "managed" { optional.push("credentialId") }
+        else if mode == "system" { optional.push("unverifiedConfirmed") }
+        else if mode != "anonymous" { fba_invalid(c, "auxiliary binding is invalid")? }
+        if (kind != "submodule" && kind != "lfs") || !fgm_shape(c, item, ["kind", "endpoint", "mode"], optional)? ||
+            !fgm_shape(c, endpoint, ["displayUrl", "fingerprint"], [])? || !fba_safe(c, endpoint)? { fba_invalid(c, "auxiliary binding is invalid")? }
+        let row = fg_pick(c, item, ["kind"])?
+        let compact = c.object()?
+        for key in ["displayUrl", "fingerprint"] {
+            c.set(compact, key, fba_text(c, c.get(endpoint, key)?, "auxiliary endpoint $key")?)?
+        }
+        c.set(row, "endpoint", compact)?
+        fba_ready(c, row, item, mode)?
+        if mode == "anonymous" && !fba_https(c, compact)? { fba_invalid(c, "Anonymous auxiliary transport requires credential-free HTTPS authority")? }
+        if mode == "managed" { c.set(row, "credentialId", fba_text(c, c.get(item, "credentialId")?, "auxiliary credentialId")?)? }
+        let fingerprint = forge_word(c, compact, "fingerprint")?
+        let key = "$kind:$fingerprint"
+        if seen.contains(key) { unique = false }
+        seen.push(key)
+        rows.push(row)
+    }
+    if !unique { fba_invalid(c, "auxiliary bindings must be unique")? }
+    core.napi.js_list(c.env, rows)?
+}
+
+pub fn fba_inherit(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let record = c.arg(0)
+    let remote = c.arg(1)
+    let grant = fg_pick(c, remote, ["name"])?
+    if !git_present(c, record)? {
+        c.set(grant, "mode", c.string("system")?)?
+        c.set(grant, "readiness", c.string("ready")?)?
+        for key in ["fetch", "push"] {
+            let point = c.object()?
+            c.set(point, "fingerprint", forge_field(c, c.get(remote, key)?, "fingerprint")?)?
+            c.set(grant, key, point)?
+        }
+        return fg_freeze(c, grant)?
+    }
+    let first = forge_field(c, c.get(record, "providers")?, "0")?
+    let primary = forge_field(c, first, "primaryRemote")?
+    let parent = c.null()
+    for row in fg_items(c, c.get(record, "remotes")?)? {
+        if forge_word(c, row, "readiness")? != "ready" { continue }
+        if core.napi.js_same(c.env, c.get(row, "name")?, primary)? {
+            parent = row
+            break
+        }
+        if !git_present(c, parent)? || forge_word(c, row, "name")? == "origin" { parent = row }
+    }
+    if !git_present(c, parent)? { return c.null() }
+    let mode = forge_word(c, parent, "mode")?
+    let origin = c.null()
+    if mode != "system" {
+        origin = c.call(c.arg(2), c.undefined(), [c.get(c.get(parent, "fetch")?, "displayUrl")?])?
+        if !git_present(c, origin)? { return c.null() }
+    }
+    for key in ["fetch", "push"] {
+        let endpoint = c.get(remote, key)?
+        if !git_present(c, endpoint)? { return c.null() }
+        if mode != "system" {
+            let url = c.get(endpoint, "rawUrl")?
+            if !git_present(c, url)? { url = c.get(endpoint, "displayUrl")? }
+            if !core.napi.js_same(c.env, origin, c.call(c.arg(2), c.undefined(), [url])?)? { return c.null() }
+        }
+        c.set(grant, key, fba_endpoint(c, endpoint)?)?
+    }
+    c.set(grant, "mode", c.string(mode)?)?
+    c.set(grant, "readiness", c.string("ready")?)?
+    c.set(grant, "inherited", c.boolean(true))?
+    if mode == "managed" { c.set(grant, "credentialId", c.get(parent, "credentialId")?)? }
+    fg_freeze(c, grant)?
+}
+
+pub fn fba_target(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let project = forge_field(c, input, "project")?
+    if !fgm_shape(c, input, ["project"], ["number", "head", "base", "headSha"])? || !fgm_shape(c, project, ["owner", "name"], [])? {
+        fgs_invalid(c, "Source control mutation target is invalid")?
+    }
+    let repo = c.object()?
+    for key in ["owner", "name"] {
+        let text = forge_word(c, project, key)?.trim()
+        if text.is_empty() && !(key == "owner" && core.napi.js_is_true(c.env, c.arg(1))? && core.napi.js_is(c.env, c.get(project, key)?, "")?) {
+            fgs_invalid(c, "target project $key is required")?
+        }
+        c.set(repo, key, c.string(text)?)?
+    }
+    let out = c.object()?
+    c.set(out, "project", repo)?
+    let number = c.get(input, "number")?
+    if !fgx_absent(c, number)? {
+        if !fgm_safe(c, number, 1.0)? { fgs_invalid(c, "target number is invalid")? }
+        c.set(out, "number", number)?
+    }
+    for key in ["head", "base", "headSha"] {
+        if fgx_absent(c, c.get(input, key)?)? { continue }
+        let text = forge_word(c, input, key)?.trim()
+        if text.is_empty() { fgs_invalid(c, "target $key is required")? }
+        c.set(out, key, c.string(text)?)?
+    }
+    out
+}

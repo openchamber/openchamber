@@ -18,6 +18,8 @@ const state = {
     openaiCompatibleUrl: 'https://voice.example.test/v1',
     openaiCompatibleVoice: 'test-voice',
     openaiCompatibleTtsModel: 'test-model',
+    opencodeTtsModel: 'openrouter/tts',
+    opencodeTtsVoice: '',
     sttServerUrl: '',
     showMessageTTSButtons: true,
     speechRate: 1,
@@ -31,8 +33,10 @@ mock.module('@/stores/useConfigStore', () => ({
 }));
 mock.module('@/lib/device', () => ({ useDeviceInfo: () => ({ isMobile: false }) }));
 mock.module('@/lib/i18n', () => ({
-    useI18n: () => ({ t: (key: string) => key }),
+    useI18n: () => ({ t: (key: string, params?: { model?: string }) => (params?.model ? `${key} ${params.model}` : key) }),
     isRightToLeft: () => false,
+    formatMessage: () => '',
+    useI18nStore: { getState: () => ({ dictionary: {} }) },
 }));
 mock.module('@/lib/voice/browserVoiceService', () => ({ browserVoiceService: { waitForVoices: async () => [] } }));
 mock.module('@/stores/useSmallModelStore', () => ({ useSmallModelStore: () => ({}), selectSmallModelAvailability: () => false }));
@@ -48,7 +52,8 @@ const Wrapper = ({ children }: PropsWithChildren) => <div>{children}</div>;
 mock.module('@/components/sections/shared/SettingsInfoHint', () => ({ SettingsInfoHint: () => null }));
 mock.module('@/components/sections/shared/SettingsSection', () => ({
     SettingsGroupTitle: Wrapper, SettingsNewBadge: () => null,
-    SettingsSection: Wrapper, SettingsFieldRow: Wrapper, SettingsStackedField: Wrapper,
+    SettingsSection: Wrapper, SettingsFieldRow: Wrapper,
+    SettingsStackedField: ({ children, description }: PropsWithChildren<{ description?: React.ReactNode }>) => <div>{children}{description}</div>,
     SettingsCheckboxRow: () => null, SettingsChipGroup: () => null,
     SETTINGS_NUMBER_INPUT_CLASS: '', SETTINGS_SELECT_ROW_TRIGGER_CLASS: '', SETTINGS_CONTROL_CLUSTER_CLASS: '',
     SETTINGS_HELPER_CLASS: '', SETTINGS_ICON_BUTTON_CLASS: '', SETTINGS_OPTION_STACK_CLASS: '',
@@ -82,6 +87,9 @@ const requests: Array<{ path: string; method?: string }> = [];
 mock.module('@/lib/runtime-fetch', () => ({
     runtimeFetch: (path: string, options?: RequestInit) => {
         if (path === '/api/tts/voices') return Promise.resolve(Response.json({ voices: [] }));
+        if (path === '/api/voice/opencode/models') {
+            return Promise.resolve(Response.json({ status: 'ready', speech: [{ id: 'openrouter/tts', name: 'TTS', provider: 'OpenRouter', voices: [] }], transcription: [] }));
+        }
         if (options?.method !== 'POST') return Promise.resolve(Response.json({ available: true }));
         requests.push({ path, method: options.method });
         return response.promise;
@@ -246,4 +254,22 @@ test('denied focus prevents HTML audio playback through the Settings button', as
     expect(playCalls).toBe(0);
     expect(released).toEqual([owner]);
     expect(revoked).toEqual(['blob:settings-preview']);
+});
+
+test('an OpenCode preview explains an unreadable response by its reason and shows other server errors as sent', async () => {
+    const preview = async (body: { error: string; reasonCode?: string }) => {
+        response = deferred<Response>();
+        await clickPreview();
+        await act(async () => { response.resolve(Response.json(body, { status: 502 })); });
+        return host.querySelector('[role="alert"]')?.textContent;
+    };
+    state.voiceProvider = 'opencode';
+    try {
+        await act(async () => { root.render(<VoiceSettings key="opencode" />); });
+        expect(await preview({ error: 'server text', reasonCode: 'provider_response_unreadable' }))
+            .toBe('settings.voice.opencode.unreadableResponse openrouter/tts');
+        expect(await preview({ error: 'openrouter/tts: quota' })).toBe('openrouter/tts: quota');
+    } finally {
+        state.voiceProvider = 'openai-compatible';
+    }
 });

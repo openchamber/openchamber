@@ -7,10 +7,6 @@ const isHex6 = (value: string): boolean => /^#[0-9a-fA-F]{6}$/.test(value);
 const isHex8 = (value: string): boolean => /^#[0-9a-fA-F]{8}$/.test(value);
 
 const addAlpha = (value: string, alphaHex: string): string => {
-  if (!/^[0-9a-fA-F]{2}$/.test(alphaHex)) {
-    return value;
-  }
-
   if (isHex6(value)) {
     return `${value}${alphaHex}`;
   }
@@ -265,11 +261,6 @@ export const buildSyntaxTokenRules = (syntax: Theme['colors']['syntax']): VSCode
       settings: { foreground: base.type },
     },
     {
-      name: 'green',
-      scope: [],
-      settings: { foreground: t('method', base.function) },
-    },
-    {
       name: 'cyan',
       scope: [
         'markup.italic.markdown',
@@ -281,11 +272,6 @@ export const buildSyntaxTokenRules = (syntax: Theme['colors']['syntax']): VSCode
       settings: { foreground: base.string },
     },
     {
-      name: 'blue',
-      scope: [],
-      settings: { foreground: base.keyword },
-    },
-    {
       name: 'purple',
       scope: ['keyword.channel.go', 'keyword.other.platform.os.swift'],
       settings: { foreground: base.number },
@@ -294,16 +280,6 @@ export const buildSyntaxTokenRules = (syntax: Theme['colors']['syntax']): VSCode
       name: 'magenta',
       scope: ['punctuation.definition.heading.markdown'],
       settings: { foreground: t('label', t('variableGlobal', base.number)) },
-    },
-    {
-      name: 'red',
-      scope: [],
-      settings: { foreground: base.operator },
-    },
-    {
-      name: 'orange',
-      scope: [],
-      settings: { foreground: base.function },
     },
   ];
 };

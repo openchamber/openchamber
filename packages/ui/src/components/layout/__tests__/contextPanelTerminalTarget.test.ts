@@ -55,7 +55,7 @@ beforeEach(async () => {
   root = createRoot(host);
   const { SyncProvider } = await import('@/sync/sync-context');
   const { OpenCode } = await import('@opencode/client');
-  const { createWebAPIs } = await import('../../../../../web/src/api/index');
+  const { createWebAPIs } = await import('../../../../browser/src/api/index');
   const web = createWebAPIs();
   // Opening the Git tab reads repository status through a batch timer that can
   // fire after teardown has restored fetch and removed `window`; the test owns
@@ -67,7 +67,7 @@ beforeEach(async () => {
   const themeContext: ThemeContextValue = {
     currentTheme: theme, availableThemes: [theme], customThemeIds: [], setTheme: () => {}, customThemesLoading: false,
     reloadCustomThemes: async () => {}, importTheme: async () => theme, deleteImportedTheme: async () => {},
-    isSystemPreference: false, setSystemPreference: () => {}, themeMode: 'light', setThemeMode: () => {},
+    themeMode: 'light', setThemeMode: () => {},
     lightThemeId: theme.metadata.id, darkThemeId: theme.metadata.id, setLightThemePreference: () => {}, setDarkThemePreference: () => {},
   };
   const { ContextSurfacePanes } = await import('../ContextSurfacePanes');

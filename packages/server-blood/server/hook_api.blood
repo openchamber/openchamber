@@ -1,0 +1,279 @@
+namespace server
+
+// One private, serialized createHookHost per profile. Its evidence never
+// comes from the HTTP JSON parser. Retire a broken channel instead of
+// attributing a late response to the next request.
+priv struct HookOwner {
+    priv retired: bool = false,
+    priv minute: u64 = 0,
+    priv deliveries: Map<str,u64> = Map.new(),
+}
+
+priv fn webhook_count(mut channel: HookOwner, id: str, now: u64) -> u64 {
+    let minute = now/60000
+    if channel.minute != minute {
+        channel.minute = minute
+        channel.deliveries = Map.new()
+    }
+    let prior = channel.deliveries.lookup(id) ?? 0
+    if prior >= 60 { return 61 }
+    channel.deliveries.insert(id.clone(),prior+1)
+    prior+1
+}
+
+priv shareable service HookHost {
+    fn exchange(request: str) -> Option<str>;
+}
+
+priv layer ClosedHookHost: HookHost {
+    fn exchange(_request: str) -> Option<str> { .None }
+}
+
+priv fn hook_route(id: u32) -> bool { id >= 330 && id <= 335 }
+
+priv fn hook_admit(req: http.Request, fields: http.ClientHeaders, config: Access, direct: bool = false)
+    -> http.ExchangeHeadVerdict {
+    if req.route_id == 331 {
+        if !direct { return .Reply(problem(404, "Not found")) }
+        for key in ["authorization", "cookie", "proxy-authorization", "x-opencode-directory"] {
+            if fields.get(key).is_some() { return .Reply(problem(403, "Unexpected credentials or scope")) }
+        }
+    } else {
+        if !authorized(fields, config.token) { return .Reply(problem(401, "Authentication required")) }
+        if fields.get("cookie").is_some() { return .Reply(problem(403, "Owner required")) }
+    }
+    .Proceed
+}
+
+priv struct HookBinding {
+    name: str = ""
+    id: str = ""
+    fingerprint: str = ""
+}
+
+// Direct requests carry no project. Check the private writer's scope before
+// it can follow a persisted delivery id or quarantine an unreadable store.
+priv fn hook_store(config: Access, file: str, key: str, binding: HookBinding, scoped_ui: bool) -> bool needs { std.sys.Fs } {
+    let path = std.path.join(config.profile.path, file)
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 33554432) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return binding.name == "",
+        std.sys.IoError { .. } => return false,
+    }
+    let doc = std.json.Value.parse_bytes(bytes.view_of()) ?? return false
+    if (doc.get("version") ?? .Null) != std.json.Value.from_u64(1) { return false }
+    let .Some(rows) = doc.get_view(key) else { return false }
+    if !rows.is_array() { return false }
+    let matched = false
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { return false }
+        let name = field_text(row, "name")
+        let root = field_text(row, "directory")
+        if name.is_empty() || root.is_empty() || (!scoped_ui && root != config.root) { return false }
+        let digest = std.enc.hex_32(std.crypto.sha256("$root\0$name"))
+        if field_text(row, "key") != digest[0..24] { return false }
+        if root == config.root && binding.name == name {
+            if matched { return false }
+            if key == "hooks" {
+                if field_text(row, "id") != binding.id { return false }
+            } else if field_text(row, "approved") != binding.fingerprint { return false }
+            matched = true
+        }
+    }
+    binding.name == "" || matched
+}
+
+priv fn hook_live(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, meta: http.RequestMeta,
+    binding: HookBinding = HookBinding {})
+    -> bool needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if meta.cancelled || !valid_profile(config) || directory(config.root).is_empty() ||
+        refusal(config, config.root, false).is_some() { return false }
+    let scoped_ui = meta.route_id == 330 || meta.route_id == 332 || meta.route_id == 334 || meta.route_id == 335
+    if !hook_store(config, "workflow-webhooks.json", "hooks", binding, scoped_ui) ||
+        !hook_store(config, "workflow-triggers.json", "workflows", binding, scoped_ui) { return false }
+    // The JS saved reader follows links. Refuse linked workflow directories
+    // or scripts before either a listing or a delivery can read them.
+    let path = config.root.clone()
+    for part in [".openchamber", "workflows"] {
+        path = std.path.join(path, part)
+        let info = std.sys.Fs.lstat(path) catch {
+            std.sys.IoError { kind: .NotFound, .. } => return call_live(pages, meta),
+            std.sys.IoError { .. } => return false,
+        }
+        if !(info.kind is .Dir) { return false }
+    }
+    let files = std.sys.Fs.list(path) ?? return false
+    for file in files {
+        if !file.name.ends_with(".js") { continue }
+        let info = std.sys.Fs.lstat(std.path.join(path, file.name)) ?? return false
+        if !(info.kind is .File) { return false }
+    }
+    call_live(pages, meta)
+}
+
+priv fn hook_data(req: http.Request) -> Option<std.json.Value> {
+    let pairs = parameters(req)?
+    let data = std.json.object()
+    for (name, value) in pairs {
+        if req.route_id != 330 || name != "directory" { return .None }
+        data.push("directory", .Str(value.clone()))
+    }
+    if req.route_id == 330 { return .Some(data.finish()) }
+    if req.route_id == 331 {
+        let id = req.param(0) ?? return .None
+        if id.is_empty() || id.len() > 256 || (std.text.from_utf8_slice(req.path()) ?? "") != "/api/hooks/$id" { return .None }
+        let headers = request_headers(req)?
+        let raw = std.json.object()
+        for h in headers.entries() {
+            let key = std.text.ascii_lower_str(h.name)
+            if headers.get_all(key).len() != 1 { return .None }
+            let value = headers.get(key) ?? return .None
+            raw.push(key, .Str(value.clone()))
+        }
+        data.push("id", .Str(id.clone()))
+        data.push("headers", raw.finish())
+        data.push("bytes", .Str(std.enc.base64_str(req.body_bytes(), .Standard)))
+        return .Some(data.finish())
+    }
+    let _ = std.json.Doc.parse_bytes_with(req.body_bytes(), std.json.ParseOptions { max_depth: 32, surrogates: .Reject }) ?? return .None
+    let body = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? return .None)
+    if body is .Object { keys, values: _ } {
+        let seen: Vec<str> = []
+        for i in 0..keys.len() {
+            if seen.contains(keys.get(i)) { return .None }
+            seen.push(keys.get(i).clone())
+        }
+    } else { return .None }
+    for name in ["directory", "name", "enabled", "fingerprint", "secret"] {
+        if name == "secret" && req.route_id != 335 { continue }
+        if (name == "enabled" || name == "fingerprint") && req.route_id != 332 { continue }
+        if body.get_view(name) is .Some(v) { data.push(name, v.clone()) }
+    }
+    .Some(data.finish())
+}
+
+@derive(std.Json)
+priv struct HookEvidence {
+    scope: ochook.Scope
+    input: std.json.Value
+}
+
+@derive(std.Json)
+priv struct HookResult {
+    status: u16
+    body: std.json.Value
+}
+
+// Only the private trigger runtime can offer this frame after signature,
+// deduplication and filter checks. Never decode it from a request body.
+priv fn hook_start(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    flows: std.sync.Mutex<FlowOwner>, start: std.json.Value, proof: std.json.Value, input: std.json.Value)
+    -> Option<str> needs { FlowHost, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    // The local host currently admits GitHub only. Bind the verified provider
+    // id to the original delivery header, never to the supplied script args.
+    let headers = input.get("headers") ?? return .None
+    let delivery = field_text(headers, "x-github-delivery")
+    let payload = (start.get("args") ?? .Null).get("trigger") ?? return .None
+    if field_text(payload, "provider") != "github" || field_text(payload, "via") != "direct" { return .None }
+    let name = field_text(start, "savedName")
+    let source = field_text(proof, "script")
+    if name.is_empty() || name.contains("/") || name.contains("\0") || source.is_empty() || delivery.is_empty() ||
+        field_text(start, "directory") != config.root || field_text(start, "script") != source ||
+        (start.get("readOnly") ?? .Null) != .Bool(true) ||
+        field_text(proof, "approved") != std.enc.hex_32(std.crypto.sha256(source)) { return .None }
+    let profile = config.profile.path
+    let binding = HookBinding { name: name.clone(), id: field_text(input, "id"), fingerprint: field_text(proof, "approved") }
+    let id = "wf_${std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)}"
+    let message = "msg_${std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)}"
+    let frame = ocflow.Frame {}
+    for _ in 0..2 {
+        let scope = FlowHost.resolve("webhook", "", "", name) ?? return .None
+        if scope.caller != "host" || scope.session != "" || !scope.trusted || scope.worker || scope.lead ||
+            !scope.allowed || !scope.enabled || !scope.policy || scope.directory != config.root ||
+            scope.saved_name != name || scope.source != source || scope.delivery_id != delivery { return .None }
+        scope.fresh = id.clone()
+        scope.message = message.clone()
+        scope.now = machine_time()
+        let result: Option<ocflow.Reply> = flows.with { mut owner =>
+            if owner.profile != "" && owner.profile != profile { return .None }
+            if !hook_live(config, pages, meta, binding) { return .None }
+            let path = "${config.root}/.openchamber/workflows/$name.js"
+            let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 1048576) ?? return .None
+            if (std.text.from_utf8_slice(bytes.view_of()) ?? "") != source || !call_live(pages, meta) { return .None }
+            let store = std.sys.Fs.lstat("$profile/workflow-runs-native") ?? return .None
+            if !(store.kind is .Dir) || !private_store("$profile/workflow-runs-native",store,0o7777,0o700) { return .None }
+            if owner.profile == "" { owner.profile = profile.clone() }
+            .Some(ocflow.start_triggered(profile, scope, start, frame))
+        }
+        let .Some(reply) = result else { return .None }
+        if reply.vm != "" {
+            if frame.request != "" || reply.vm.len() > 33554432 { return .None }
+            let response = FlowHost.interpret(reply.vm) ?? return .None
+            frame = ocflow.Frame { request: move reply.vm, response: move response }
+            continue
+        }
+        if reply.status != 200 || field_text(std.json.Value.parse(reply.body) ?? return .None, "runId") != id { return .None }
+        FlowHost.committed(scope, "webhook", id, reply.event)
+        return .Some(move id)
+    }
+    .None
+}
+
+priv fn hook_request(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, flows: std.sync.Mutex<FlowOwner>, mut owner: HookOwner)
+    -> http.Response needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, HookHost, FlowHost } {
+    if !hook_route(meta.route_id) { return problem(404, "Not found") }
+    let direct = meta.route_id == 331
+    if !direct && meta.route_id != 330 &&
+        !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+        return problem(415, "Expected application/json")
+    }
+    let input = hook_data(req) ?? return problem(400, "Invalid workflow request")
+    let selected = field_text(input, "directory").trim()
+    if !direct && !selected.is_empty() && selected != config.root { return problem(403, "Workflow access denied") }
+    let unavailable = problem(503, "Workflow host unavailable")
+    if owner.retired { return move unavailable }
+    if !hook_live(config, pages, meta) { return problem(403, "Workflow access denied") }
+    let actions = ["saved", "direct", "triggers", "github", "rotate", "secret"]
+    let action = actions[meta.route_id.to_u64() - 330]
+    let directory = if direct { "" } else { config.root.clone() }
+    let caller = if direct { "direct" } else { "ui" }
+    let message = "{\"action\":\"$action\",\"directory\":${std.json.encode(directory)},\"input\":${input.encode()}}"
+    owner.retired = true
+    let complete = false
+    let committed = ""
+    let fire: Option<std.json.Value> = .None
+    for _turn in 0..4 {
+        let reply = HookHost.exchange(message) ?? return move unavailable
+        if fire is .Some(evidence) {
+            let packet = std.json.Value.parse(reply) ?? return move unavailable
+            if packet.get_view("start") is .Some(start) {
+                committed = hook_start(config, meta, pages, flows, start, evidence, input) ?? ""
+                let receipt = if committed == "" { "{\"status\":403}" }
+                    else { "{\"status\":200,\"runId\":\"$committed\"}" }
+                reply = HookHost.exchange(receipt) ?? return move unavailable
+            }
+            fire = .None
+        }
+        if complete {
+            let result = std.json.decode<HookResult>(reply) ?? return move unavailable
+            if result.status < 200 || result.status > 599 || !result.body.is_object() { return move unavailable }
+            owner.retired = false
+            return json(result.status, result.body.encode())
+        }
+        let proof = std.json.decode<HookEvidence>(reply) ?? return move unavailable
+        if proof.scope.caller != caller || proof.scope.directory != directory { return move unavailable }
+        if direct && proof.input.get_view("fired") is .Some(fired) {
+            if field_text(fired, "outcome") == "started" &&
+                (committed == "" || field_text(fired, "runId") != committed) { return move unavailable }
+        }
+        if !hook_live(config, pages, meta) { return problem(403, "Workflow access denied") }
+        let frame = ocflow.Frame { request: "", response: "" }
+        let decision = if direct { ochook.apply(proof.scope, action, proof.input, frame) }
+            else { ochook.apply(proof.scope, action, input, frame) }
+        if !decision.vm.is_empty() { return move unavailable }
+        if decision.effect == "fire" { fire = .Some(move proof.input) }
+        complete = !direct || decision.effect.is_empty()
+        message = std.json.encode(decision)
+    }
+    move unavailable
+}

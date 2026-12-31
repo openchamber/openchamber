@@ -1,0 +1,181 @@
+namespace core
+
+priv fn team_method(c: Call, state: u64, name: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.closure("lead.teamMethod", c.lead_dict(["state", "name"], [state, c.string(name)?])?)?
+}
+
+pub fn lead_team(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = draft_pick(c, c.arg(0), ["journal", "strategy", "overview", "indexed", "ready", "isQuiet", "live", "leads", "pendingRequests", "roster", "executing", "probe", "changedOverview", "assignmentsChanged", "stepped", "hasLeads"])?
+    c.set(state, "api", c.arg(1))?
+    for key in ["participants", "continuing", "members", "busy", "held", "poolMembers", "paths", "branches"] { c.set(state, key, lead_new(c, "Map")?)? }
+    for key in ["internal", "changed"] { c.set(state, key, lead_new(c, "Set")?)? }
+    let out = c.object()?
+    for key in ["watchWork", "working", "observe", "onInbox", "poolChanged", "indexChanged", "disconnect", "dropNode", "remotePending", "page", "ownerOf", "forget", "activity", "isBusy", "isHeld"] { c.set(out, key, team_method(c, state, key)?)? }
+    let background = c.get(state, "probe")?
+    if c.lead_truth(background)? {
+        let options = draft_pick(c, state, ["probe", "changedOverview", "hasLeads"])?
+        c.set(options, "ownerOf", c.get(out, "ownerOf")?)?
+        for key in ["update", "untrack", "recheck"] { c.set(options, key, team_method(c, state, key)?)? }
+        background = c.lead_invoke(c.arg(1), "trackBackground", [options])?
+    }
+    c.set(state, "background", background)?
+    c.set(out, "background", background)?
+    c.set(out, "continuing", c.get(state, "continuing")?)?
+    c.set(out, "recover", c.closure("lead.teamRecover", state)?)?
+    out
+}
+
+priv fn team_optional(c: Call, state: u64, field: str, method: str, args: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let object = c.get(state, field)?
+    if missing_value(c, object)? { return c.undefined() }
+    c.method(object, method, args)?
+}
+
+priv fn team_keys(c: Call, map: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_iter(c.method(map, "keys", [])?)?
+}
+
+priv fn team_set(c: Call, map: u64, key: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let set = c.lead_at(map, key)?
+    if !c.lead_truth(set)? {
+        set = lead_new(c, "Set")?
+        c.lead_put(map, key, set)?
+    }
+    set
+}
+
+priv fn team_untrack(c: Call, state: u64, key: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let paths = c.get(state, "paths")?
+    let branches = c.get(state, "branches")?
+    for id in c.lead_iter(c.lead_at(paths, key)?)? {
+        let branch = c.lead_at(branches, id)?
+        if c.lead_truth(branch)? { c.lead_delete(branch, key)? }
+        if !c.lead_flag(branch, "size")? { c.lead_delete(branches, id)? }
+    }
+    c.lead_delete(paths, key)?
+}
+
+priv fn team_owner(c: Call, state: u64, start: u64, track: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let visited = lead_new(c, "Set")?
+    if c.lead_truth(track)? {
+        team_untrack(c, state, track)?
+        c.lead_put(c.get(state, "paths")?, track, visited)?
+    }
+    let id = start
+    let first = true
+    while !c.lead_has(visited, id)? {
+        c.lead_add(visited, id)?
+        if c.lead_truth(track)? { c.lead_add(team_set(c, c.get(state, "branches")?, id)?, track)? }
+        if first && c.text(id)?.contains(":") {
+            id = team_optional(c, state, "roster", "ancestor", [id])?
+            if !c.lead_truth(id)? { break }
+            continue
+        }
+        let session = c.lead_invoke(state, "indexed", [id])?
+        if !c.lead_truth(session)? || (first && c.lead_flag(session, "archived")?) { break }
+        first = false
+        if !c.lead_same(c.get(session, "leadDirectory")?, c.null())? { return c.get(session, "id")? }
+        id = c.get(session, "parentID")?
+        if !c.lead_truth(id)? { break }
+    }
+    c.null()
+}
+
+priv fn team_update(c: Call, state: u64, key: u64, owner: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let participants = c.get(state, "participants")?
+    let members = c.get(state, "members")?
+    let previous = c.lead_at(participants, key)?
+    if c.lead_same(previous, owner)? { return }
+    if c.lead_truth(previous)? {
+        c.lead_delete(c.get(state, "continuing")?, key)?
+        c.lead_delete(participants, key)?
+        let team = c.lead_at(members, previous)?
+        if c.lead_truth(team)? { c.lead_delete(team, key)? }
+        if !c.lead_flag(team, "size")? {
+            c.lead_delete(members, previous)?
+            let _ = c.method(c.get(state, "strategy")?, "checkpoint", [previous])?
+        }
+        let _ = team_optional(c, state, "roster", "transition", [previous, key, c.boolean(false)])?
+        if !c.lead_same(key, previous)? { let _ = lead_invoke_optional(c, state, "onWork", [previous, c.boolean(false), c.boolean(c.lead_same(key, job_key(c, previous)?)?)])? }
+    }
+    if !c.lead_truth(owner)? { return }
+    c.lead_put(participants, key, owner)?
+    let team = team_set(c, members, owner)?
+    c.lead_add(team, key)?
+    if c.lead_num(team, "size")? == 1.0 { let _ = c.method(c.get(state, "strategy")?, "start", [owner])? }
+    let _ = team_optional(c, state, "roster", "transition", [owner, key, c.boolean(true)])?
+    if c.text(key)?.starts_with("job:") { let _ = lead_invoke_optional(c, state, "onWork", [owner, c.boolean(true)])? }
+}
+
+priv fn team_reconcile(c: Call, state: u64, key: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let session = c.lead_at(c.get(state, "busy")?, key)?
+    let owner = c.null()
+    if c.lead_truth(session)? && !c.lead_has(c.get(state, "held")?, key)? && !c.lead_has(c.get(state, "internal")?, key)? && !c.lead_truth(c.lead_invoke(state, "isQuiet", [key])?)? {
+        owner = team_owner(c, state, index_default(c, c.get(session, "parent")?, c.get(session, "id")?)?, key)?
+    }
+    team_update(c, state, key, owner)?
+}
+
+priv fn team_forget(c: Call, state: u64, key: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    team_untrack(c, state, key)?
+    for name in ["busy", "held", "internal"] { c.lead_delete(c.get(state, name)?, key)? }
+    team_update(c, state, key, c.null())?
+}
+
+priv fn team_pause(c: Call, state: u64, owner: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(c.get(state, "overview")?, "cancel", [owner])?
+    let _ = c.method(c.get(state, "strategy")?, "pause", [owner])?
+    let _ = team_optional(c, state, "roster", "pause", [owner])?
+    let members = c.get(state, "members")?
+    for key in c.lead_iter(c.lead_at(members, owner)?)? {
+        for name in ["participants", "continuing"] { c.lead_delete(c.get(state, name)?, key)? }
+    }
+    c.lead_delete(members, owner)?
+}
+
+priv fn team_activity(c: Call, state: u64, owner: u64, working: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let snapshot = team_optional(c, state, "background", "snapshot", [owner])?
+    let members = c.lead_iter(c.lead_at(c.get(state, "members")?, owner)?)?
+    if working {
+        if c.lead_flag(state, "recovery")? || lead_kind(c, snapshot, "localJobSnapshot", "unknown")? || lead_kind(c, snapshot, "remoteJobs", "unknown")? { return c.null() }
+        let busy = for key in members { if !c.lead_same(key, owner)? { break true } } else { false }
+        return c.lead_dict(["busy", "jobs"], [c.boolean(busy), c.boolean(c.lead_flag(snapshot, "observedBackgroundOwners")?)])?
+    }
+    let waiting: f64 = 0.0
+    let executing: f64 = 0.0
+    for key in team_keys(c, c.get(state, "held")?)? { if c.lead_same(team_owner(c, state, key, c.undefined())?, owner)? { waiting += 1.0 } }
+    for key in members {
+        let id = c.text(key)?
+        if !id.starts_with("job:") && !id.starts_with("pool:") { executing += 1.0 }
+    }
+    let out = if missing_value(c, snapshot)? { c.object()? } else { delta_copy(c, snapshot)? }
+    c.set(out, "waitingForHuman", c.number(waiting)?)?
+    c.set(out, "executing", c.number(executing)?)?
+    out
+}
+
+pub fn lead_team_method(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.get(c.receiver(), "state")?
+    let key = c.arg(0)
+    match c.lead_str(c.receiver(), "name")? {
+        "watchWork" => c.set(state, "onWork", key)?,
+        "working" => return team_activity(c, state, key, true)?,
+        "activity" => return team_activity(c, state, key, false)?,
+        "observe" => team_observe(c, state, key, c.arg(1))?,
+        "onInbox" => team_inbox(c, state, key, c.arg(1))?,
+        "poolChanged" => return team_pools(c, state, key, c.arg(1))?,
+        "indexChanged" => team_index(c, state, key)?,
+        "disconnect" => team_disconnect(c, state)?,
+        "dropNode" => team_remote(c, state, key, true)?,
+        "remotePending" => team_remote(c, state, key, false)?,
+        "page" => team_page(c, state, key)?,
+        "ownerOf" => return team_owner(c, state, key, c.arg(1))?,
+        "forget" => team_forget(c, state, key)?,
+        "update" => team_update(c, state, key, c.arg(1))?,
+        "untrack" => team_untrack(c, state, key)?,
+        "recheck" => { let _ = lead_invoke_optional(c, state, "onWork", [key, c.boolean(false)])? },
+        "isBusy" => return c.boolean(c.lead_has(c.get(state, "busy")?, key)?),
+        _ => return c.boolean(c.lead_has(c.get(state, "held")?, key)?),
+    }
+    c.undefined()
+}

@@ -1,0 +1,32 @@
+namespace ocsnapshot
+
+/// One synchronous read across authorized owners with disjoint session IDs.
+pub struct Frame {
+    live: ocsync.Snapshot
+    now: u64
+}
+
+pub fn Frame.new(now_ms: u64, hidden: Vec<str>) -> Frame {
+    let query = ocsync.Query { hidden: hidden.clone() }
+    Frame { live: ocsync.Snapshot.new(now_ms, query), now: now_ms }
+}
+
+pub fn Frame.add(mut frame: Frame, owner: ocsync.Directory) {
+    frame.live.add(owner, .None)
+}
+
+pub fn Frame.render(frame: Frame) -> Option<str> {
+    // Keep retry metadata and timestamps verbatim. The status route also
+    // includes pending prompts and context, neither belongs in this response.
+    let encoded = frame.live.sessions_json()
+    let sessions = std.json.Cursor.new(encoded).field("sessions") ?? return .None
+    let raw = sessions.raw() ?? return .None
+    let rows = std.text.from_utf8_slice(raw) ?? return .None
+    .Some("{\"statusSessions\":$rows,\"serverTime\":${frame.now}}")
+}
+
+pub fn render(owner: ocsync.Directory, now_ms: u64, hidden: Vec<str>) -> Option<str> {
+    let frame = Frame.new(now_ms, hidden)
+    frame.add(owner)
+    frame.render()
+}

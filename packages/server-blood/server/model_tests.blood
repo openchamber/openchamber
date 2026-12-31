@@ -1,0 +1,32 @@
+namespace server
+
+test "a malformed second image leaves the previous output intact" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("oc-image")?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        let call = occaller.Call { caller: .Human("local"), action: "image", input: .Null, directory: root.clone() }
+        assert image_path(root,"../other").is_none()
+        let file = image_path(root,"view.gif") ?? ""
+        std.sys.write_text(file,"previous")?
+        let gif = r#"{"mime":"image/gif","data":"R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="}"#
+        let pair = "{\"images\":[$gif,$gif]}"
+        let bad = "{\"images\":[$gif,{}]}"
+        let _ = image_publish(call,"test",file,std.json.Value.parse(bad)?)
+        assert std.sys.Fs.read_text(file)? == "previous"
+        assert !std.sys.Fs.exists("$root/view-2.gif")?
+        let _ = image_publish(call,"test",file,std.json.Value.parse(pair)?)
+        let bytes = std.sys.Fs.read(file)?
+        assert model_image_mime(bytes) == "image/gif"
+        assert std.sys.Fs.read("$root/view-2.gif")? == bytes
+    }
+}
+
+test "small model retries context overflow but not throttling and clips whole characters" {
+    assert model_overflow(400,std.json.Value.parse(r#"{"message":"context_length_exceeded"}"#)?)
+    assert !model_overflow(429,std.json.Value.parse(r#"{"reason":"rate_limit","message":"too many tokens"}"#)?)
+    assert model_prefix("a🚲b",2) == "a"
+    let choice = ModelChoice { variant: "brief" }
+    assert model_variant(std.json.Value.parse(r#"{"variants":[{"id":"brief"}]}"#)?,choice) == "brief"
+    assert model_variant(std.json.Value.parse(r#"{"variants":[]}"#)?,choice).is_empty()
+}

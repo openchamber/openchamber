@@ -1,0 +1,106 @@
+namespace octracked
+
+// WAIT receives a receipt for one validated request. Never treat a restored
+// snapshot or an unrelated account's card as a fresh observation.
+pub layer Receipt(session: str, owner: str, address: str, result: ocdispatch.Reply): ocwait.TrackedItems {
+    fn lookup(scope: ocdispatch.Scope, token: str, url: str) -> ocdispatch.Reply {
+        if !scope.allowed || scope.cancelled || scope.session != session || owner != token || address != url {
+            return ocdispatch.Reply { status: 403, json: "{}" }
+        }
+        result.clone()
+    }
+}
+
+priv fn pull(url: str) -> Option<Item> {
+    let key = ocwait.pull_key(url)?
+    let path = url.split("?")[0].split("#")[0].split("/")
+    let provider = "github"
+    let host = lower(path[2])
+    let index: u64 = 6
+    let repo: u64 = 4
+    if path[5] == "pull" {
+        host = host.split(":")[0].clone()
+        if host.starts_with("www.") { host = host[4..host.len()].clone() }
+    } else {
+        provider = "gitlab"
+        host = "${path[0]}//$host"
+        for i in index..path.len() {
+            if path[i-1] == "-" && path[i] == "merge_requests" { index = i }
+        }
+        repo = index - 2
+        index += 1
+    }
+    if index >= path.len() { return .None }
+    let n = std.num.parse_u64(path[index]) ?? return .None
+    let out = std.json.object()
+    out.push("kind",.Str("pull"))
+    out.push("provider",.Str(provider.clone()))
+    out.push("instance",.Str(host))
+    out.push("owner",.Str(std.text.join(path.slice(3,repo),"/")))
+    out.push("repo",.Str(path[repo].clone()))
+    out.push("number",std.json.Value.parse("$n") ?? return .None)
+    let item = parse(out.finish())?
+    // The journal and the reader must agree on what the tab addresses.
+    let project = lower("${text(item.value,"owner")}/${text(item.value,"repo")}")
+    let suffix = if provider == "github" { "pull" } else { "-/merge_requests" }
+    if key != "$provider:${item.instance}/$project/$suffix/$n" { return .None }
+    .Some(move item)
+}
+
+pub fn wait_batch(url: str) -> Option<Batch> {
+    let item = pull(url)?
+    let provider = text(item.value,"provider")
+    let owner = text(item.value,"owner")
+    let repo = text(item.value,"repo")
+    let n = number(item.value,"number")
+    let gh = provider == "github"
+    .Some(Batch { provider, instance: item.instance.clone(), account: "",
+        pulls: [Thread { owner, repo, number: n, queue_removal: gh }] })
+}
+
+pub fn Service.bind(mut s: Service, pending: Vec<ocwait.Pending>) {
+    s.waits = Map.new()
+    for w in pending {
+        if w.source != "pr" || w.waking { continue }
+        let .Some(item) = pull(w.id) else { continue }
+        s.waits.insert(w.token.clone(),item.key.clone())
+        if !s.entries.contains(item.key) { s.entries.insert(item.key.clone(),Entry { item }) }
+    }
+    trim(mut s)
+}
+
+pub fn Service.start(mut s: Service, mut journal: ocwait.Journal, scope: ocdispatch.Scope,
+    input: std.json.Value, ctx: ocwait.Context, mut events: Vec<Event>) -> ocdispatch.Reply needs { Reader } {
+    let args = input.get("args") ?? .Null
+    let data = if args is .Str(raw) { std.json.Value.parse(raw) ?? .Null } else { args.clone() }
+    let url = text(data,"url")
+    let preview = journal.clone()
+    let context = ctx.clone()
+    context.provider = true
+    let check = preview.apply(scope,.Start,input,context)
+    if check.status != 200 { return move check }
+    let .Some(item) = pull(url) else { return error("Invalid pull request URL") }
+    let key = item.key.clone()
+    s.waits.insert(ctx.token.clone(),key.clone())
+    if !s.entries.contains(key) { s.entries.insert(key.clone(),Entry { item }) }
+    mark(mut s,key,false,scope.now)
+    for event in s.tick(scope.now) { events.push(event.clone()) }
+    s.bind(journal.pending())
+    let unavailable = ocdispatch.Reply { status: 503, json: r#"{"error":"Pull request status unavailable"}"# }
+    let .Some(e) = s.entries.get_view(key) else { return move unavailable }
+    if e.requested != scope.now || s.retries.contains(e.item.group) { return move unavailable }
+    let result = ocdispatch.Reply { status: 200, json: e.state.encode() }
+    let answer = provide { ocwait.ClosedAutomation, Receipt(scope.session,ctx.token,url,result) } {
+        journal.start(scope,input,ctx)
+    }
+    s.bind(journal.pending())
+    move answer
+}
+
+pub fn Service.observe(s: Service, mut journal: ocwait.Journal, scope: ocdispatch.Scope, token: str, tick: u64) -> bool {
+    let .Some(key) = s.waits.get_view(token) else { return false }
+    let .Some(e) = s.entries.get_view(key) else { return false }
+    if tick == 0 || e.requested != tick || s.retries.contains(e.item.group) { return false }
+    journal.observe(scope,token,ocwait.Observation { requested: e.requested,
+        status: if e.state.is_null() { 404 } else { 200 }, data: e.state.clone() })
+}

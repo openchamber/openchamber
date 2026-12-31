@@ -1,0 +1,109 @@
+namespace ocgoals
+
+pub struct Turn {
+    pub id: str,
+    pub completed: u64,
+    pub tokens: u64,
+    pub summary: bool = false,
+}
+
+pub enum Tail { Reply, Aborted, Error(str), Truncated, RepeatedTruncation }
+@derive(Copy)
+pub enum Audit { Unavailable, Continue, Complete, NeedsUser }
+pub struct Report {
+    pub turns: Vec<Turn>,
+    pub tail: Tail,
+    pub audit: Audit,
+    pub limit: u64 = 20,
+    pub provider: str = "",
+    pub model: str = "",
+}
+
+pub fn progress(done: f64, remaining: f64, needs_user: f64) -> Audit {
+    if needs_user >= 0.5 { return .NeedsUser }
+    if done >= 0.5 && remaining < 0.5 { return .Complete }
+    .Continue
+}
+
+priv fn settle(goal: Goal, status: str, reason: str, now: u64) -> Goal {
+    let g = goal.clone()
+    g.status = status.clone()
+    g.reason = clip(js_trim(reason), 200)
+    if status != "paused" { g.streak = 0 }
+    g.updated = now
+    g
+}
+
+priv fn segment(snapshot: u64, baseline: u64) -> u64 {
+    if snapshot > baseline { snapshot - baseline } else { 0 }
+}
+
+priv fn account(mut g: Goal, turns: Vec<Turn>) {
+    if g.cursor.is_empty() && g.baseline == 0 {
+        for turn in turns {
+            if turn.completed > 0 && turn.completed <= g.created { g.baseline = std.num.max(g.baseline, turn.tokens) }
+        }
+    }
+    let snapshot: u64 = 0
+    for turn in turns {
+        if turn.completed == 0 || turn.id <= g.cursor { continue }
+        if turn.summary {
+            g.committed = std.num.max(g.used, g.committed + segment(snapshot, g.baseline))
+            g.baseline = 0
+            snapshot = 0
+        } else { snapshot = std.num.min(turn.tokens, 9007199254740991) }
+        g.cursor = turn.id.clone()
+    }
+    g.used = std.num.max(g.used, g.committed + segment(snapshot, g.baseline))
+}
+
+priv fn evaluate(goal: Goal, report: Report, now: u64) -> Goal {
+    let g = goal.clone()
+    account(mut g, report.turns)
+    if (report.tail is .Aborted) && g.reason != "resumed" { return settle(g, "paused", "paused after abort", now) }
+    if report.tail is .Error(name) {
+        return settle(g, "blocked", if js_trim(name).is_empty() { "assistant turn failed" } else { name }, now)
+    }
+    if g.budget is .Some(limit) && g.used >= limit { return settle(g, "budgetLimited", "token budget reached", now) }
+    if g.turns >= std.num.clamp(report.limit, 1, 200) { return settle(g, "blocked", "auto-continuation limit reached", now) }
+    if (report.tail is .RepeatedTruncation) && g.reason != "resumed" {
+        return settle(g, "blocked", "repeated output truncation", now)
+    }
+    if report.tail is .Reply {
+        if !(report.audit is .Unavailable) {
+            g.streak = 0
+            g.provider = report.provider.clone()
+            g.model = report.model.clone()
+        }
+        match report.audit {
+            .Unavailable => {
+                if goal.streak > 0 { return settle(g, "blocked", "progress audit unavailable", now) }
+                g.streak = 1
+            },
+            .NeedsUser => return settle(g, "blocked", "waiting for user input", now),
+            .Complete => return settle(g, "complete", "verified by audit", now),
+            .Continue => {},
+        }
+    }
+    g.turns += 1
+    g.reason = ""
+    g.updated = now
+    g
+}
+
+/// Whether a verdict can still change the outcome. A stopped, failed or
+/// exhausted goal must not pay for a progress check.
+pub fn wants_audit(goal: Goal, report: Report) -> bool {
+    if !(report.tail is .Reply) { return false }
+    let open = report.clone()
+    open.audit = .Continue
+    evaluate(goal, open, goal.updated).status == "active"
+}
+
+pub fn rollback(reserved: Goal, current: Goal, now: u64) -> Option<Goal> {
+    if current.id != reserved.id || reserved.turns == 0 || reserved.turns != current.turns { return .None }
+    let restored = current.clone()
+    restored.turns -= 1
+    restored.updated = now
+    .Some(restored)
+}

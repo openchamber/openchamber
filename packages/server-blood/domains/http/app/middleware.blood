@@ -1,0 +1,337 @@
+/// Request header, bearer/API-key extraction, CORS, and `Retry-After` helpers for `http`.
+///
+/// Server request helpers borrow `(req: WireRequest, rx: [u8])` to match [[Request.wire]],
+/// [[Handler.handle]], and [[body_value]], delegating header lookup to [[http.header]] and
+/// response-header sanitization to [[Response.with_added_header]]. Client response `retry_after_secs`
+/// methods delegate to [[parse_retry_after_secs]].
+///
+/// Covers [[request_header]], [[bearer_token]], [[api_key_header]], [[CorsConfig]],
+/// [[cors_preflight]], [[apply_cors]], [[Request.cors_preflight]], [[Request.apply_cors]],
+/// [[At.cors_preflight]], [[At.apply_cors]], [[ClientResponse.retry_after_secs]],
+/// [[OpenedResponse.retry_after_secs]],
+/// [[Reply.retry_after_secs]].
+namespace http
+
+/// Looks up the first header named `name` (ASCII case-insensitive) in `req.head`, returning
+/// its OWS-trimmed span inside `rx` when `name` is non-empty and present.
+priv fn request_header_span(req: WireRequest, rx: [u8], name: str) -> Option<std.bytes.Span> {
+    if name.len() == 0 { return .None }
+    let span: std.bytes.Span = try {
+        http.header(rx, req.head, name)?
+    } catch {
+        NotFound {} => return .None,
+    }
+    let off: u64 = span.off.to_u64()
+    let end: u64 = off + span.len.to_u64()
+    if end > rx.len() { return .None }
+    .Some(span)
+}
+
+/// Returns the OWS-trimmed UTF-8 value of the first header named `name` (ASCII
+/// case-insensitive) in `req`'s head, or `None` when `name` is empty, contains `:`, is absent,
+/// or holds non-UTF-8 bytes.
+///
+/// Delegates to [[http.header]] (so absolute-form requests resolve `Host` from `authority`) and
+/// [[http.text]]. Returns `Some("")` when the header is present with an empty value.
+pub fn request_header(req: WireRequest, rx: [u8], name: str) -> Option<str> {
+    let .Some(span) = request_header_span(req, rx, name) else { return .None }
+    let off: u64 = span.off.to_u64()
+    let end: u64 = off + span.len.to_u64()
+    let value: str = try {
+        http.text(rx, off, end)?
+    } catch {
+        std.Malformed { .. } => return .None,
+    }
+    .Some(value)
+}
+
+/// Extracts the token from an `Authorization: Bearer <token>` header (RFC 6750 §2.1,
+/// RFC 9110 §11.1), or returns `None` when the header is absent, uses another scheme, or
+/// carries an empty or malformed token.
+///
+/// The `Bearer` scheme is matched ASCII case-insensitively and must be followed by at least one
+/// ASCII space (`0x20`). Consistent with [[ClientRequest.with_bearer]], tokens containing
+/// whitespace, control bytes, DEL, or non-ASCII bytes are rejected.
+priv const BEARER_TOKEN_BYTES: std.bytes.ByteSet = std.bytes.ByteSet.from_bitmap([0xfffffffe00000000u64, 0x7fffffffffffffffu64, 0u64, 0u64])
+
+/// Returns the first byte offset in `bytes` outside visible ASCII (`0x21..=0x7e`), matching
+/// [[ClientRequest.with_bearer]] and [[bearer_token]].
+@inline
+priv fn bearer_token_bad_at(bytes: [u8]) -> Option<u64> {
+    if bytes.len >= 24u64 {
+        BEARER_TOKEN_BYTES.find_first_not(bytes, 0u64)
+    } else {
+        for i in 0..bytes.len {
+            let b: u8 = bytes[i]
+            if b <= ' ' || b >= 127 { return .Some(i) }
+        }
+        .None
+    }
+}
+
+pub fn bearer_token(req: WireRequest, rx: [u8]) -> Option<str> {
+    let .Some(span) = request_header_span(req, rx, "Authorization") else { return .None }
+    let off: u64 = span.off.to_u64()
+    let end: u64 = off + span.len.to_u64()
+    if end - off < 7 { return .None }
+    if !std.bytes.eq_ignore_ascii_case(rx, off, off + 6, "bearer") { return .None }
+    if rx[off + 6] != ' ' { return .None }
+    let start: u64 = off + 7
+    while start < end && rx[start] == ' ' {
+        start += 1
+    }
+    if start >= end { return .None }
+    if bearer_token_bad_at(rx[start..end]) is .Some(_) { return .None }
+    let token: str = try {
+        std.bytes.to_str(rx[start..end])?
+    } catch {
+        std.Malformed { .. } => return .None,
+    }
+    .Some(token)
+}
+
+/// Returns the OWS-trimmed non-empty UTF-8 value of `header_name` (ASCII case-insensitive), or
+/// `None` when the header is absent, invalid UTF-8, or empty after trimming.
+pub fn api_key_header(req: WireRequest, rx: [u8], header_name: str) -> Option<str> {
+    let .Some(value) = request_header(req, rx, header_name) else { return .None }
+    if value.len() == 0 { return .None }
+    .Some(value)
+}
+
+/// Cross-Origin Resource Sharing policy (Fetch §4.9) for [[cors_preflight]] and [[apply_cors]].
+///
+/// `allow_origins` defaults to empty (fail closed: no cross-origin access is granted). Pass
+/// `["*"]` for a public uncredentialed API or an explicit list of serialized origins such as
+/// `["https://app.example.com"]`. When `allow_credentials` is `true`, any `"*"` entry in
+/// `allow_origins` is ignored rather than emitted or blindly reflected; list explicit origins
+/// instead.
+pub struct CorsConfig {
+    pub allow_origins: Vec<str> = [],
+    pub allow_methods: str = "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+    pub allow_headers: str = "",
+    pub allow_credentials: bool = false,
+    pub max_age_secs: Option<u64> = .None,
+}
+
+@derive(Copy)
+priv enum OriginMatch {
+    Deny,
+    Wildcard,
+    Reflect { index: u64 },
+}
+
+priv fn cors_eval_origin(origin: Option<std.bytes.Span>, rx: [u8], cfg: CorsConfig) -> (OriginMatch, bool) {
+    let n: u64 = cfg.allow_origins.len()
+    if n == 0 { return (.Deny, false) }
+    let check_raw: bool = false
+    let raw_off: u64 = 0u64
+    let raw_end: u64 = 0u64
+    if origin is .Some(span) {
+        let off: u64 = span.off.to_u64()
+        let end: u64 = off + span.len.to_u64()
+        if off < end && end <= rx.len() && http.field_value_end(rx[off..end], 0, end - off) == end - off {
+            check_raw = true
+            raw_off = off
+            raw_end = end
+        }
+    }
+    let allow_wc: bool = !cfg.allow_credentials
+    let has_explicit: bool = false
+    let reflect_idx: u64 = n
+    let raw: [u8] = rx[raw_off..raw_end]
+    for i in 0..n {
+        let allowed: str = cfg.allow_origins[i]
+        if allowed == "*" {
+            if allow_wc { return (.Wildcard, false) }
+        } else {
+            has_explicit = true
+            if check_raw && reflect_idx == n && std.bytes.eq(raw, allowed) {
+                reflect_idx = i
+                if !allow_wc { break }
+            }
+        }
+    }
+    if reflect_idx < n {
+        (.Reflect { index: reflect_idx }, true)
+    } else {
+        (.Deny, has_explicit)
+    }
+}
+
+priv fn headers_has(headers: str, name: str) -> bool {
+    let n: u64 = headers.len()
+    if n == 0 || n > 0xffff_ffff { return false }
+    try {
+        let _ = http.header_in(headers, std.bytes.Span { off: 0, len: n.to_u32() }, name)?
+        true
+    } catch {
+        NotFound {} => false,
+    }
+}
+
+priv fn mw_push_header(mut ans: Response, name: str, value: str) {
+    let prev: Response = std.mem.replace(mut ans, Response.empty(200))
+    ans = prev.with_added_header(name, value)
+}
+
+priv fn answer_header_if_absent(mut ans: Response, name: str, value: str) {
+    if !headers_has(ans.headers, name) {
+        mw_push_header(mut ans, name, value)
+    }
+}
+
+/// Whether any `Vary` line in `headers` already names `Origin` (ASCII case-insensitive) or `*`.
+priv fn vary_has_origin(headers: str) -> bool {
+    let n: u64 = headers.len()
+    loop (pos: u64 = 0) {
+        if pos >= n { break false }
+        let eol: u64 = http.line_end_of(headers, pos, n)
+        if eol == n { break false }
+        let colon: u64 = http.colon_in(headers, pos, eol)
+        if colon < eol && std.bytes.eq_ignore_ascii_case(headers, pos, colon, "vary") {
+            let found: bool = loop (at: u64 = colon + 1) {
+                if at >= eol { break false }
+                let comma: u64 = std.text.find_byte_in(headers, at, eol, ',')
+                let t0: u64 = 0
+                let t1: u64 = 0
+                trim_ows(headers, at, comma, mut t0, mut t1)
+                if std.bytes.eq_ignore_ascii_case(headers, t0, t1, "origin")
+                    || (t1 - t0 == 1 && headers.byte(t0) == '*')
+                {
+                    break true
+                }
+                if comma >= eol { break false }
+                continue(comma + 1)
+            }
+            if found { break true }
+        }
+        continue(eol + 2)
+    }
+}
+
+priv fn ensure_vary_origin(mut ans: Response) {
+    if !vary_has_origin(ans.headers) {
+        mw_push_header(mut ans, "Vary", "Origin")
+    }
+}
+
+/// Handles a CORS preflight request (`OPTIONS` carrying an `Origin` header) by returning a
+/// `204 No Content` [[Response]] populated via [[apply_cors]].
+///
+/// Returns `None` for non-`OPTIONS` requests and for `OPTIONS` requests without an `Origin`
+/// header so normal routing continues untouched. Disallowed origins still receive `204` with no
+/// `Access-Control-Allow-*` headers so browsers reject the request without running the route.
+pub fn cors_preflight(req: WireRequest, rx: [u8], config: CorsConfig) -> Option<Response> {
+    if !(req.head.method is Method.Options) { return .None }
+    let origin = request_header_span(req, rx, "Origin")
+    let .Some(_) = origin else { return .None }
+    let ans: Response = Response.no_content()
+    apply_cors_with_origin(req, origin, rx, mut ans, config)
+    .Some(ans)
+}
+
+/// Appends the CORS headers permitted by `config` for `req` onto `ans` (for any status code,
+/// including `4xx`/`5xx` error answers).
+///
+/// - Adds `Vary: Origin` whenever the response varies by `Origin` (an explicit allowlist is
+///   active without an uncredentialed `"*"` wildcard), preserving other `Vary` tokens.
+/// - Adds `Access-Control-Allow-Origin` (`*` or the matched origin) and, when
+///   `config.allow_credentials` is `true` for an explicit match, `Access-Control-Allow-Credentials:
+///   true`.
+/// - On `OPTIONS` requests with a permitted origin, also adds `Access-Control-Allow-Methods`
+///   (when non-empty), `Access-Control-Allow-Headers` (when non-empty), and
+///   `Access-Control-Max-Age` (when `Some`).
+/// - Skips headers already present on `ans` (case-insensitive) so calling `apply_cors` after
+///   [[cors_preflight]] is idempotent, and passes every header through [[Response.with_added_header]] to
+///   reject CR/LF or control-byte injection.
+pub fn apply_cors(req: WireRequest, rx: [u8], mut ans: Response, config: CorsConfig) {
+    let origin: Option<std.bytes.Span> = request_header_span(req, rx, "Origin")
+    apply_cors_with_origin(req, origin, rx, mut ans, config)
+}
+
+/// Handles a CORS preflight request (`OPTIONS` carrying an `Origin` header) for `req`. Delegates to
+/// [[cors_preflight]].
+pub fn Request.cors_preflight(req: Request, config: CorsConfig) -> Option<Response> {
+    http.cors_preflight(req.wire(), req.rx.view_of(), config)
+}
+
+/// Appends the CORS headers permitted by `config` for `req` onto `response`. Delegates to
+/// [[apply_cors]].
+pub fn Request.apply_cors(req: Request, mut response: Response, config: CorsConfig) {
+    http.apply_cors(req.wire(), req.rx.view_of(), mut response, config)
+}
+
+/// Handles a CORS preflight request (`OPTIONS` carrying an `Origin` header) for `r`. Delegates to
+/// [[Request.cors_preflight]].
+pub fn At.cors_preflight<R>(r: At<R>, config: CorsConfig) -> Option<Response> {
+    r.req.cors_preflight(config)
+}
+
+/// Appends the CORS headers permitted by `config` for `r` onto `response`. Delegates to
+/// [[Request.apply_cors]].
+pub fn At.apply_cors<R>(r: At<R>, mut response: Response, config: CorsConfig) {
+    r.req.apply_cors(mut response, config)
+}
+
+priv fn apply_cors_with_origin(req: WireRequest, origin: Option<std.bytes.Span>, rx: [u8], mut ans: Response, cfg: CorsConfig) {
+    let (matched, has_explicit) = cors_eval_origin(origin, rx, cfg)
+    if !(matched is .Wildcard) && has_explicit {
+        ensure_vary_origin(mut ans)
+    }
+    match matched {
+        .Deny => return,
+        .Wildcard => answer_header_if_absent(mut ans, "Access-Control-Allow-Origin", "*"),
+        .Reflect { index } => {
+            answer_header_if_absent(mut ans, "Access-Control-Allow-Origin", cfg.allow_origins[index])
+            if cfg.allow_credentials {
+                answer_header_if_absent(mut ans, "Access-Control-Allow-Credentials", "true")
+            }
+        },
+    }
+    if req.head.method is Method.Options {
+        if cfg.allow_methods.len() > 0 {
+            answer_header_if_absent(mut ans, "Access-Control-Allow-Methods", cfg.allow_methods)
+        }
+        if cfg.allow_headers.len() > 0 {
+            answer_header_if_absent(mut ans, "Access-Control-Allow-Headers", cfg.allow_headers)
+        }
+        if cfg.max_age_secs is .Some(secs) && !headers_has(ans.headers, "Access-Control-Max-Age") {
+            let text: str = ""
+            text.push_u64(secs)
+            mw_push_header(mut ans, "Access-Control-Max-Age", text)
+        }
+    }
+}
+
+priv fn headers_retry_after_secs(headers: str) -> Option<u64> {
+    let n: u64 = headers.len()
+    if n == 0 || n > 0xffff_ffff { return .None }
+    let span: std.bytes.Span = try {
+        http.header_in(headers, std.bytes.Span { off: 0, len: n.to_u32() }, "Retry-After")?
+    } catch {
+        NotFound {} => return .None,
+    }
+    let off: u64 = span.off.to_u64()
+    let end: u64 = off + span.len.to_u64()
+    parse_retry_after_secs(headers[off..end])
+}
+
+/// Parses `r`'s `Retry-After` header as non-negative delta seconds via
+/// [[parse_retry_after_secs]], returning `None` when absent or not a valid `u64` delay.
+pub fn ClientResponse.retry_after_secs(r: ClientResponse) -> Option<u64> {
+    let .Some(raw) = r.header("Retry-After") else { return .None }
+    parse_retry_after_secs(raw)
+}
+
+/// Parses `r`'s `Retry-After` header as non-negative delta seconds via
+/// [[parse_retry_after_secs]], returning `None` when absent or not a valid `u64` delay.
+pub fn OpenedResponse.retry_after_secs(r: OpenedResponse) -> Option<u64> {
+    let .Some(raw) = r.header("Retry-After") else { return .None }
+    parse_retry_after_secs(raw)
+}
+
+/// Parses `r`'s `Retry-After` header as non-negative delta seconds via
+/// [[parse_retry_after_secs]], returning `None` when absent or not a valid `u64` delay.
+pub fn Reply.retry_after_secs(r: Reply) -> Option<u64> {
+    headers_retry_after_secs(r.headers)
+}

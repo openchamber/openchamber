@@ -1,0 +1,68 @@
+namespace ocsquad
+
+priv fn stored_recovery() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native, Files } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("stored-squads")?
+    defer temp.close_quiet()
+    let dir = temp.join("private")?
+    let s = Scope { enabled:true, session:"owner", scheduler:false, directory:dir.clone(), pid:1, now:10,
+        nonce:"first", receipt:"", fence:.None, machine:.None, temp:dir.clone() }
+    {
+        let db = ocorchestrator.open(dir)?
+        defer db.close()
+        let create = json(r#"{"squad":{"goal":"Ship the installer","approvedModels":["fixture/local"],"tasks":[{"key":"pack","brief":"Pack the release"}]}}"#)
+        assert(apply(db,s,"squad.create",create)?.status == 200)
+        db.run("UPDATE pools SET body=json_set(body,'$.tasks[0].budget',json('{}'),'$.tasks[0].landing',json('{}'),'$.tasks[0].area',json('[]'),'$.tasks[0].overBudget',2,'$.tasks[0].title','pack')",[])?
+        db.run("INSERT INTO pools SELECT 'pool_bad',owner,1,json_set(body,'$.poolId','pool_bad','$.limit',99),json_set(summary,'$.poolId','pool_bad','$.goal','Move the settings','$.title','pool_bad') FROM pools WHERE id='pool_first'",[])?
+        db.run("INSERT INTO pools VALUES('pool_invalid','owner',1,'{','{}')",[])?
+    }
+    let db = ocorchestrator.open(dir)?
+    defer db.close()
+    let valid = active(db)?
+    assert(valid.len() == 1 && text(valid[0],"poolId") == "pool_first")
+    let broken = valid[0].clone()
+    put(mut broken,"result",json(r#"{"conclusion":"met"}"#))
+    assert(decode_pool("pool_first","owner",broken.encode()).is_none())
+    let pack = task(valid[0],"pack")
+    assert(text(pack,"title") == "Pack the release")
+    for k in ["area","budget","landing","overBudget"] { assert(!has(pack,k)) }
+    let listed = apply(db,s,"squad.list",obj())?
+    assert(listed.status == 200 && listed.body.len() == 2)
+    assert(text(listed.body.at(0) ?? .Null,"title") == "Move the settings")
+    assert(text(listed.body.at(1) ?? .Null,"squadId") == "squad_first")
+    s.directory = "/other"
+    assert(apply(db,s,"squad.list",obj())?.status == 403)
+}
+
+test "restart isolates malformed rows, retains readable summaries and strips old budget controls" {
+    provide { std.sys.Host, ocorchestrator.Native, Files } {
+        let result: Option<()> = try stored_recovery()
+        assert(result.is_some())
+    }
+}
+
+test "manual assignment results follow retries without losing the original authority" {
+    let pool = json(r#"{"goal":"Release","state":"done","authority":"Read","tasks":[
+        {"key":"build","state":"done","outcome":"pass"},{"key":"test","batch":2,"state":"done","outcome":"fail"}]}"#)
+    refresh_manual_records(mut pool)
+    assert(text(get(pool,"result"),"conclusion") == "partly")
+    put(mut pool,"authority","Write")
+    put(mut pool,"state","running")
+    let list = items(pool,"tasks")
+    put(mut list[1],"state","queued")
+    put(mut pool,"tasks",list)
+    refresh_manual_records(mut pool)
+    let batches = items(pool,"batches")
+    assert(!has(pool,"result") && batches.len() == 2 && !has(batches[1],"result"))
+    assert(text(batches[0],"authority") == "Read" && text(get(batches[0],"result"),"conclusion") == "met")
+}
+
+test "coordinator assessment overrides member notes while spend includes coordination" {
+    let pool = json(r#"{"poolId":"pool_check","requests":[],"result":{"summary":"Ready to release"},"tasks":[
+        {"key":"coordinator","question":"Approve?","spent":{"tokens":12},"startedAt":1},
+        {"key":"pack","state":"done","accepted":true,"summary":"Packed","spent":{"tokens":4},"finishedAt":6},
+        {"key":"reply","replyTo":"pack","state":"done","spent":{"tokens":1}}]}"#)
+    let row = projection(pool,false)
+    assert(num(row,"total") == 1 && num(row,"done") == 1 && num(row,"accepted") == 1)
+    assert(num(row,"tokens") == 17 && num(row,"startedAt") == 1 && num(row,"updatedAt") == 6)
+    assert(text(row,"summary") == "Ready to release" && get(row,"questions").len() == 1)
+}

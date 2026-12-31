@@ -1,0 +1,135 @@
+namespace ocprojects
+
+/// A successful host directory stat and realpath, before and after resolution.
+pub struct Location {
+    pub requested: str
+    pub canonical: str
+}
+
+pub struct Project {
+    pub id: str
+    pub path: str
+    pub repository: Option<str> = .None
+}
+
+pub struct Settings {
+    pub projects: Vec<Project>
+    pub active: str = ""
+    pub last: str = ""
+}
+
+pub struct Request {
+    pub machine_only: bool = false
+    pub optional: bool = false
+    pub header: str = ""
+    pub query: str = ""
+    pub no_project: str = ""
+}
+
+pub enum Selection {
+    Absent
+    SelectCheckout
+    Required
+    Invalid(str)
+    Found(Location)
+}
+
+priv fn inside(root: str, path: str) -> bool {
+    return absolute(root) && absolute(path) && (root == "/" || path == root || path.starts_with(if root.ends_with("/") { root.clone() } else { "$root/" }))
+}
+
+priv fn observed(paths: Vec<Location>, requested: str) -> Option<Location> {
+    if !absolute(requested) { return .None }
+    let result: Option<Location> = .None
+    for path in paths {
+        if path.requested != requested { continue }
+        if result.is_some() || !absolute(path.canonical) { return .None }
+        result = .Some(path.clone())
+    }
+    return result
+}
+
+/// Selection alone grants no filesystem or configuration access.
+pub fn select(settings: Settings, request: Request, paths: Vec<Location>) -> Selection {
+    if request.machine_only {
+        if request.optional { return .Absent }
+        return .SelectCheckout
+    }
+    let last = ""
+    for path in [request.header.clone(), request.query.clone()] {
+        if path.is_empty() { continue }
+        if observed(paths, path) is .Some(found) { return .Found(found) }
+        last = path.clone()
+    }
+    if !last.is_empty() { return .Invalid(last) }
+    if request.optional { return .Absent }
+    if observed(paths, settings.last) is .Some(found) { return .Found(found) }
+    if settings.projects.is_empty() {
+        if observed(paths, request.no_project) is .Some(found) { return .Found(found) }
+        return .Required
+    }
+    let chosen = settings.projects[0].path.clone()
+    for project in settings.projects {
+        if project.id == settings.active {
+            chosen = project.path.clone()
+            break
+        }
+    }
+    if observed(paths, chosen) is .Some(found) { return .Found(found) }
+    return .Invalid(chosen)
+}
+
+/// Only verified linked checkouts with a live Git backlink belong here.
+pub struct Worktree {
+    pub root: str
+    pub repository: str
+}
+
+pub struct Match {
+    pub project: Project
+    pub root: str
+    pub linked: bool
+}
+
+/// Choose the deepest containing project, then the first matching repository.
+pub fn identify(settings: Settings, directory: str, checkout: Option<Worktree>) -> Option<Match> {
+    let best: Option<Match> = .None
+    let depth: u64 = 0
+    for project in settings.projects {
+        if project.path.len() > depth && inside(project.path, directory) {
+            depth = project.path.len()
+            best = .Some(Match { project: project.clone(), root: project.path.clone(), linked: false })
+        }
+    }
+    if best.is_some() { return best }
+    let .Some(tree) = checkout else { return .None }
+    if !inside(tree.root, directory) || tree.repository.is_empty() { return .None }
+    for project in settings.projects {
+        if !absolute(project.path) || inside(tree.root, project.path) { continue }
+        if project.repository is .Some(key) {
+            if key == tree.repository {
+                return .Some(Match { project: project.clone(), root: tree.root.clone(), linked: true })
+            }
+        }
+    }
+    return .None
+}
+
+/// Check every requested prefix against one pinned canonical boundary.
+pub fn confined(root: Location, requested: str, paths: Vec<Location>) -> Option<Location> {
+    if !inside(root.requested, requested) { return .None }
+    let .Some(base) = observed(paths, root.requested) else { return .None }
+    if base.canonical != root.canonical { return .None }
+    let current = base
+    let tail = requested[root.requested.len()..requested.len()].clone()
+    for part in tail.split("/") {
+        if part.is_empty() { continue }
+        let next = current.requested.clone()
+        if !next.ends_with("/") { next.push("/") }
+        next.push(part)
+        let .Some(found) = observed(paths, next) else { return .None }
+        if !inside(root.canonical, found.canonical) { return .None }
+        current = found
+    }
+    return .Some(current)
+}

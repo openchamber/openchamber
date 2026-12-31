@@ -22,7 +22,7 @@ const patternSchema = z.string().min(1).max(2_048).refine(compiles);
 
 const flag = z.boolean().catch(false);
 
-export const TRACKER_URL_PATTERNS_MAX = 512;
+const TRACKER_URL_PATTERNS_MAX = 512;
 
 const descriptorSchema = z.object({
   id: trackerProviderIdSchema,

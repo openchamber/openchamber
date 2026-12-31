@@ -1,0 +1,41 @@
+namespace ochandoff
+
+pub shareable extern service Channel {
+    fn open(path: std.ffi.CStr) -> i32 = "och_open"
+    fn live() -> i32 = "och_live"
+    fn has(feature: i32) -> i32 = "och_has"
+    fn event(code: i32) -> i32 = "och_event"
+    fn projects(mut out: [u8]) -> u64 = "och_projects"
+    fn generation(mut out: [u8]) -> u64 = "och_generation"
+    fn core_pid() -> u64 = "och_core_pid"
+    fn query(scope: [u8], mut out: [u8]) -> u64 = "och_query"
+    fn finish() -> i32 = "och_finish"
+    fn watch() -> i32 = "och_watch"
+    fn stirred() -> i32 = "och_stirred"
+}
+
+@derive(Copy, Eq)
+pub enum State { Absent, Invalid, Owned }
+
+pub fn live() -> bool needs { Channel } { Channel.live() == 1 }
+
+/// A descriptor that becomes readable when the lease may have ended, or -1.
+/// It says nothing about replaced files, so [[live]] still needs a regular call.
+pub fn watch() -> i32 needs { Channel } { Channel.watch() }
+pub fn stirred() -> bool needs { Channel } { Channel.stirred() == 1 }
+
+pub fn has_binding() -> bool needs { Channel } { Channel.has(1) == 1 }
+pub fn has_unlock() -> bool needs { Channel } { Channel.has(2) == 1 }
+pub fn has_membership() -> bool needs { Channel } { Channel.has(4) == 1 }
+pub fn has_managed_host() -> bool needs { Channel } { Channel.has(8) == 1 }
+
+priv fn signal(code: i32) needs { Channel } { let _ = Channel.event(code) }
+
+pub fn close() needs { Channel } { signal(0) }
+pub fn ready() needs { Channel } { signal(1) }
+pub fn settled() needs { Channel } { signal(2) }
+pub fn admission_closed() needs { Channel } { signal(3) }
+
+pub fn finish() needs { Channel } { let _ = Channel.finish() }
+
+pub fn core_pid() -> u64 needs { Channel } { Channel.core_pid() }

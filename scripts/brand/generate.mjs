@@ -44,7 +44,7 @@ const at = (...parts) => join(repoRoot, ...parts);
 
 const ELECTRON_ICONS = at('packages/electron/resources/icons');
 const CANARY_ICONS = at('packages/electron/resources/icons-canary');
-const WEB_PUBLIC = at('packages/web/public');
+const WEB_PUBLIC = at('packages/ui/browser/public');
 const VSCODE_ASSETS = at('packages/vscode/assets');
 const ANDROID_RES = at('packages/mobile/android/app/src/main/res');
 const MOBILE_ASSETS = at('packages/mobile/assets');
@@ -64,7 +64,6 @@ const flatLogoInlineMarkup = () => flatLogoInner({ color: 'currentColor', idPref
 
 const INLINE_LOGO_FILES = [
   'packages/vscode/src/webviewHtml.ts',
-  'packages/web/server/lib/server-frame/static-routes-runtime.ts',
 ];
 
 const replaceMarked = (source, file, markup) => {

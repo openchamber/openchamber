@@ -1,0 +1,149 @@
+namespace server
+
+priv fn say_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    b.add_with_plan(http.Method.Get, "/api/tts/say/status", 1713, .Worker { max_bytes: .Some(0) })?
+    b.add_with_plan(http.Method.Post, "/api/tts/say/speak", 1714, .Worker { max_bytes: .Some(1048576) })?
+}
+
+@derive(std.Json)
+priv struct SayVoice {
+    pub name: str,
+    pub locale: str,
+}
+
+priv fn say_macos() -> bool { std.os.target() is .MacOs }
+
+// Keep stderr private: a failed command can echo the text being spoken.
+priv fn say_run(args: Vec<str>, env: Vec<str>, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<str>
+    needs { std.sys.Process, std.sys.Clock } {
+    if !speech_live(meta, pages) { return .None }
+    let cmd = helper_command("/usr/bin/say", args, env)
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = .Null
+    options.stderr = .Null
+    let child = std.sys.spawn_io(cmd, options) ?? return .None
+    defer std.sys.IoChild.abort(move child)
+    let start = std.sys.Clock.now()
+    let out = std.bytes.Bytes.new()
+    let eof = false
+    while speech_live(meta, pages) && std.sys.Clock.now() - start < SPEECH_NS && out.len() <= 1048576 {
+        if !eof {
+            let count = child.read_stdout_within(mut out, 200000000) catch {
+                std.sys.IoError { kind: .TimedOut, .. } => continue,
+                std.sys.IoError { .. } => return .None,
+            }
+            eof = count == 0
+            continue
+        }
+        let .Some(exit) = child.wait_within(200000000) ?? return .None else { continue }
+        if exit is .Code(0) { return .Some(out.to_str() ?? return .None) }
+        return .None
+    }
+    .None
+}
+
+priv fn say_voices(raw: str) -> Vec<SayVoice> {
+    let voices: Vec<SayVoice> = []
+    for line in raw.lines() {
+        let hash = line.find("#") ?? continue
+        let row = line[0..hash].trim()
+        let i = row.len()
+        while i > 0 && row.byte(i - 1) != 32 && row.byte(i - 1) != 9 { i -= 1 }
+        if i == 0 || (row.len() - i != 5 && row.len() - i != 6) || row.byte(i + 2) != 95 { continue }
+        let valid = true
+        for j in i..row.len() {
+            let c = row.byte(j)
+            if j != i + 2 && !(c >= 65 && c <= 90 || c >= 97 && c <= 122) { valid = false }
+        }
+        if valid { voices.push(SayVoice { name: row[0..i].trim(), locale: row[i..row.len()].clone() }) }
+    }
+    voices
+}
+
+priv fn say_preference(input: std.json.Value, language: str) -> str {
+    let items = input.get("languageVoices") ?? return ""
+    if !items.is_array() || items.len() > 100 { return "" }
+    let preferred: Option<str> = .None
+    for i in 0..items.len() {
+        let .Some(item) = items.at_view(i) else { return "" }
+        let code = (item.get("language") ?? .Null).as_str() ?? return ""
+        let name = (item.get("voice") ?? .Null).as_str() ?? return ""
+        if code == language && preferred.is_none() { preferred = .Some(name) }
+    }
+    preferred ?? ""
+}
+
+priv fn say_choose(voices: Vec<SayVoice>, language: str, preferred: str, requested: str) -> str {
+    for name in [preferred.clone(), requested.clone()] {
+        for voice in voices {
+            if voice.name == name && std.text.ascii_lower_str(voice.locale[0..2].clone()) == language { return name.clone() }
+        }
+    }
+    let prefixes = match language {
+        "en" => "en_US en_GB", "uk" => "uk_UA", "ru" => "ru_RU", "de" => "de_DE",
+        "fr" => "fr_FR fr_CA", "es" => "es_ES es_MX", "it" => "it_IT", "pt" => "pt_BR pt_PT",
+        "pl" => "pl_PL", "nl" => "nl_NL nl_BE", "cs" => "cs_CZ", "tr" => "tr_TR", "sv" => "sv_SE",
+        "zh" => "zh_CN zh_TW zh_HK", "ja" => "ja_JP", "ko" => "ko_KR", "el" => "el_GR",
+        "ar" => "ar_001 ar_SA", "he" => "he_IL", "th" => "th_TH", "hi" => "hi_IN", _ => "",
+    }
+    for prefix in "$prefixes $language".split(" ") {
+        let first = ""
+        for voice in voices {
+            if voice.locale != prefix && !voice.locale.starts_with("${prefix}_") { continue }
+            if first.is_empty() { first = voice.name.clone() }
+            let name = std.text.ascii_lower_str(voice.name)
+            if name.contains("(enhanced)") || name.contains("(premium)") { return voice.name.clone() }
+        }
+        if !first.is_empty() { return first }
+    }
+    requested.clone()
+}
+
+priv fn say_http(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    if meta.route_id == 1713 {
+        if !say_macos() { return json(200, r#"{"available":false,"voices":[],"reason":"Not macOS"}"#) }
+        let .Some(raw) = say_run(["-v", "?"], config.helper_env, meta, pages) else {
+            return json(200, r#"{"available":false,"voices":[],"reason":"say command not available"}"#)
+        }
+        return json(200, "{\"available\":true,\"voices\":${std.json.encode(say_voices(raw))}}")
+    }
+    if !session_project_json(req) { return problem(415, "Send the speech request as JSON") }
+    let input = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON")
+    if !answer_unique(input) { return problem(400, "Invalid JSON") }
+    let text = occlassify.trim(field_text(input, "text"))
+    if text.is_empty() { return problem(400, "Text is required") }
+    if !say_macos() { return problem(503, "macOS say command not available on this platform") }
+    if !valid_profile(config) { return problem(503, "Private profile unavailable") }
+    let voice = occlassify.trim(field_text(input, "voice"))
+    if voice.is_empty() { voice = "Samantha" }
+    let language = ""
+    if field_text(input, "language") == "auto" {
+        let sample = field_text(input, "languageSample")
+        language = say_language(if occlassify.trim(sample).is_empty() { field_text(input, "text") } else { model_prefix(sample, 4000) })
+        let voices = say_voices(say_run(["-v", "?"], config.helper_env, meta, pages) ?? "")
+        voice = say_choose(voices, language, say_preference(input, language), voice)
+    }
+    let rate = input.get("rate") ?? .Null
+    let speed = if rate.is_number() { rate.encode() } else { "200" }
+    let failed = problem(500, "Say command failed")
+    if voice.contains("\0") || text.contains("\0") { return failed }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return failed
+    defer dir.close_quiet()
+    if !writer_dir(config, dir) { return failed }
+    let name = ".say-${std.enc.hex_str(std.sys.Random.bytes(16) ?? return failed)}.m4a"
+    let path = "${config.profile.path}/$name"
+    defer { dir.unlink_at(name, 0) ?? () }
+    let args: Vec<str> = ["-v", voice.clone(), "-r", speed, "-o", path.clone(), "--data-format=aac", "--", text]
+    if say_run(args, config.helper_env, meta, pages).is_none() || !valid_profile(config) { return failed }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, SPEECH_BYTES) ?? return failed
+    if !speech_live(meta, pages) || !valid_profile(config) { return problem(401, "Unauthorized") }
+    let reply = speech_audio("audio/mp4", std.bytes.Bytes.into_vec(move bytes))
+    let encoded = ""
+    std.enc.push_percent(mut encoded, voice, .Component)
+    // Match encodeURIComponent for voice labels such as "Lesya (Enhanced)".
+    encoded = encoded.replace("%28", "(").replace("%29", ")").replace("%21", "!").replace("%27", "'").replace("%2A", "*")
+    reply.headers.push("X-Speech-Voice: $encoded\r\n")
+    if !language.is_empty() { reply.headers.push("X-Speech-Language: $language\r\n") }
+    reply
+}

@@ -1,0 +1,79 @@
+namespace server
+
+// This adapter admits only the pinned boolean option. Unknown stored fields
+// must never be exposed as public values or removed on an unrelated write.
+priv fn action_options(input: std.json.Value, previous: std.json.Value) -> Option<std.json.Value> {
+    let .Object { keys, .. } = input else { return .None }
+    let allowed: Vec<str> = ["options","replace","unset"]
+    for i in 0..keys.len() { if !allowed.contains(keys.get(i)) { return .None } }
+    let replace = (input.get("replace") ?? .Bool(false)).as_bool() ?? return .None
+    let unset = if input.get_view("unset") is .Some(list) {
+        std.json.decode<Vec<str>>(list.encode()) ?? return .None
+    } else { [] }
+    for id in unset { if id != "enabled" { return .None } }
+    let next = if replace || !unset.is_empty() { std.json.object().finish() } else { previous.clone() }
+    if input.get_view("options") is .Some(options) {
+        if !options.is_object() || options.len() > 1 { return .None }
+        if options.len() == 1 {
+            let flag = (options.get("enabled") ?? .Null).as_bool() ?? return .None
+            next = service_replace(next,"enabled",.Some(.Bool(flag)))
+        }
+    }
+    .Some(move next)
+}
+
+priv fn action_plugin(config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    row: ServiceSnapshot, op: ocguestservice.Op, input: std.json.Value) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ServiceHost } {
+    let id = row.guest.id
+    if op is .GlobalConfig {
+        let path = config.plugin_config
+        let bad = problem(409,"config-invalid")
+        if !path.ends_with("/opencode.json") || !agent_parent(path) { return bad }
+        let directory = field_text(row.descriptor,"path")
+        let entry = "$directory/plugin"
+        let digest = ServiceHost.plugin(id) ?? return problem(409,"plugin-missing")
+        if digest.is_empty() || !action_plugin_valid(directory,digest) { return problem(409,"plugin-missing") }
+        let file = agent_file(path) ?? return bad
+        let doc = std.json.Value.parse(file.raw ?? "{}") ?? return bad
+        if !doc.is_object() || !answer_unique(doc) { return bad }
+        let plugins: Vec<std.json.Value> = []
+        if doc.get_view("plugin") is .Some(list) {
+            plugins = std.json.decode<Vec<std.json.Value>>(list.encode()) ?? return bad
+        }
+        let present = false
+        for plugin in plugins {
+            let name = plugin.as_str() ?? return bad
+            if name == entry || name == "$entry/" { present = true }
+        }
+        if !present {
+            plugins.push(.Str(entry.clone()))
+            let value = std.json.Value.parse(std.json.encode(plugins)) ?? return bad
+            let next = service_replace(doc,"plugin",.Some(move value))
+            let edit = AgentEdit { before: file, after: .Some(next.encode()) }
+            if !action_plugin_valid(directory,digest) ||
+                !service_current(config,ocguestservice.Permit { op, id: id.clone(), revision: row.revision }) ||
+                !agent_publish(config,meta,pages,edit,.None) { return problem(500,"write-failed") }
+        }
+        return json(200,"{\"path\":${std.json.encode(path)}}")
+    }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return service_unavailable()
+    defer dir.close_quiet()
+    let name = "guest-plugin-options.json"
+    let raw = result_raw(dir,name) ?? return service_unavailable()
+    let doc = std.json.Value.parse(if raw.is_empty() { "{\"guests\":{}}" } else { raw.clone() }) ?? return service_unavailable()
+    let all = doc.get("guests") ?? return service_unavailable()
+    if !all.is_object() || !answer_unique(doc) { return service_unavailable() }
+    let options = all.get(id) ?? std.json.object().finish()
+    if !options.is_object() || options.len() > 1 ||
+        (options.len() == 1 && (options.get("enabled") ?? .Null).as_bool().is_none()) { return service_unavailable() }
+    let applied = ""
+    if op is .SaveOptions {
+        options = action_options(input,options) ?? return problem(400,"invalid-options")
+        let guests = service_replace(all,id,if options.len() == 0 { .None } else { .Some(options.clone()) })
+        let next = service_replace(doc,"guests",.Some(move guests))
+        if !checkpoint(dir,config,name,raw,next.encode()) { return service_unavailable() }
+        applied = ",\"applied\":false"
+    }
+    json(200,"{\"options\":${options.encode()},\"secretsSet\":[],\"delivery\":\"none\"$applied}")
+}

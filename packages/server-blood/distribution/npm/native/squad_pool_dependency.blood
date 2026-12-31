@@ -1,0 +1,81 @@
+namespace core
+
+priv fn squad_depends(c: Call, task: u64, key: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = pref_get(c, task, "dependsOn")?
+    core.napi.js_truthy(c.env, deps)? && core.napi.js_is_true(c.env, c.method(deps, "includes", [key])?)?
+}
+
+pub fn squad_verifier(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    pool_verifier(c, c.get(c.arg(0), "tasks")?, c.arg(1))?
+}
+
+priv fn squad_analyzable(c: Call, tasks: u64, task: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if dispatch_flag(c, task, "requireAcceptance")? || dispatch_flag(c, task, "verifies")? ||
+        core.napi.js_truthy(c.env, pool_verifier(c, tasks, c.get(task, "key")?)?)? { return false }
+    let last = pool_last(c, c.get(task, "history")?)?
+    !pool_is(c, pref_get(c, last, "report")?, "state", "failed")?
+}
+
+pub fn squad_analyze(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(squad_analyzable(c, c.get(c.arg(0), "tasks")?, c.arg(1))?)
+}
+
+pub fn squad_impossible(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    squad_problems(c, c.arg(0))?
+}
+
+priv fn squad_problems(c: Call, pool: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let tasks = c.get(pool, "tasks")?
+    let problems: Vec<u64> = []
+    for task in squad_rows(c, tasks)? {
+        if !pool_is(c, task, "state", "queued")? || dispatch_flag(c, task, "replyTo")? { continue }
+        for key in squad_rows(c, pool_deps(c, tasks, task)?)? {
+            let dep = pool_find(c, tasks, "key", key)?
+            let closed = dispatch_flag(c, dep, "closed")?
+            let present = core.napi.js_truthy(c.env, dep)?
+            if present && !pool_is(c, dep, "state", "cancelled")? {
+                if !pool_is(c, dep, "state", "done")? || dispatch_flag(c, dep, "question")? || pool_satisfied(c, tasks, task, key, dep)? { continue }
+                let verifier = pool_verifier(c, tasks, key)?
+                if !closed && core.napi.js_truthy(c.env, verifier)? && (!pool_is(c, verifier, "state", "done")? || dispatch_flag(c, verifier, "question")?) { continue }
+            }
+            let why = if closed { "closed" } else if pool_is(c, dep, "state", "done")? { "finished without the required result" }
+                else if present { squad_read(c, dep, "state")? } else { "missing" }
+            let name = squad_read(c, task, "key")?
+            problems.push(c.string("$name cannot start because ${c.text(key)?} is $why; re-plan or cancel $name.")?)
+        }
+    }
+    core.napi.js_list(c.env, problems)?
+}
+
+// Follow parked waits and unsatisfied queue edges together. The visited set
+// bounds cycles between other members without recursing through JS callbacks.
+pub fn squad_check_wait(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let tasks = c.get(c.arg(0), "tasks")?
+    let owner = squad_read(c, c.arg(1), "key")?
+    let seen = Set.new<str>()
+    for key in squad_rows(c, c.arg(2))? {
+        let requested = pool_find(c, tasks, "key", key)?
+        if !core.napi.js_truthy(c.env, requested)? { continue }
+        let todo: Vec<u64> = [key]
+        while !todo.is_empty() {
+            let next = todo.pop() ?? c.undefined()
+            let name = c.text(next)?
+            if name == owner {
+                let title = squad_string(c, dispatch_default(c, c.get(requested, "title")?, c.get(requested, "brief")?)?)?
+                core.napi.js_raise(c.env, "Error", "\"$title\" (${c.text(key)?}) is itself waiting for your task, so neither of you would ever resume. Deliver what you can without it, or ask the coordinator with openchamber_report {state:\"needs-decision\",summary,question}.")?
+                return c.undefined()
+            }
+            if !seen.insert(name) { continue }
+            let task = pool_find(c, tasks, "key", next)?
+            let attempt = pref_get(c, task, "attempt")?
+            if squad_waiting(c, attempt)? {
+                for id in squad_rows(c, pref_get(c, squad_update(c, attempt)?, "waitingOn")?)? { todo.push(id) }
+            } else if pool_is(c, task, "state", "queued")? {
+                for id in squad_rows(c, pool_deps(c, tasks, task)?)? {
+                    if !pool_satisfied(c, tasks, task, id, pool_find(c, tasks, "key", id)?)? { todo.push(id) }
+                }
+            }
+        }
+    }
+    c.undefined()
+}

@@ -1,0 +1,65 @@
+namespace core
+
+pub fn account_uplink_close(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let code = core.napi.js_f64(c.env, c.arg(0))?
+    if code == 4002.0 { return c.string("relay connection replaced by another client")? }
+    if code == 4010.0 { return c.string("relay authentication failed")? }
+    if code == 4029.0 { return c.string("relay connection limit reached")? }
+    c.null()
+}
+
+pub fn account_uplink_flow(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let frame = c.arg(1)
+    let types = c.arg(2)
+    let received = downstream_num(c, "received")?
+    let flow = core.napi.js_is_true(c.env, c.get(state, "flow")?)?
+    if pair_empty(c, frame)? {
+        let delta = received - downstream_num(c, "ack")?
+        if !flow || delta == 0.0 || (delta < 16384.0 && core.napi.js_f64(c.env, c.arg(3))? - downstream_num(c, "sent")? < 40000.0) {
+            return c.null()
+        }
+        c.set(state, "ack", c.number(received)?)?
+        return c.string("ack")?
+    }
+    let kind = c.get(frame, "frameType")?
+    if core.napi.js_same(c.env, kind, c.get(types, "DeliveryAck")?)? { return c.string("unexpected downstream delivery acknowledgement")? }
+    if flow && transfer_number(c, frame, "streamId")? != 0.0 {
+        c.set(state, "received", c.number(received + core.napi.js_f64(c.env, c.arg(3))?)?)?
+    }
+    if core.napi.js_same(c.env, kind, c.get(types, "Ping")?)? { return c.string("pong")? }
+    if core.napi.js_same(c.env, kind, c.get(types, "Pong")?)? { return c.null() }
+    if core.napi.js_same(c.env, kind, c.get(types, "WsText")?)? || core.napi.js_same(c.env, kind, c.get(types, "WsBinary")?)? {
+        return c.string("assemble")?
+    }
+    if core.napi.js_is_true(c.env, c.get(frame, "hasMoreFragments")?)? { return c.string("unexpected fragmented tunnel frame")? }
+    c.string("pass")?
+}
+
+pub fn account_uplink_queue(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let queue = c.get(c.arg(0), "queue")?
+    let frames = c.arg(1)
+    let size = downstream_num(c, "size")?
+    if !pair_empty(c, frames)? {
+        for i in 0..core.napi.js_len(c.env, frames)?.to_u64() {
+            size += downstream_length(c, core.napi.js_at(c.env, frames, i.to_u32())?)?
+        }
+        let _ = c.method(queue, "push", [frames])?
+    } else {
+        for i in 0..core.napi.js_len(c.env, queue)?.to_u64() {
+            let batch = core.napi.js_at(c.env, queue, i.to_u32())?
+            let count = core.napi.js_len(c.env, batch)?.to_u64()
+            for j in 0..count {
+                let index = count - j - 1
+                let frame = core.napi.js_at(c.env, batch, index.to_u32())?
+                let id = c.call(c.arg(3), c.undefined(), [frame])?
+                if core.napi.js_same(c.env, id, c.arg(2))? {
+                    size -= downstream_length(c, frame)?
+                    let _ = c.method(batch, "splice", [c.number(index.to_f64())?, c.number(1.0)?])?
+                }
+            }
+        }
+    }
+    c.set(c.arg(0), "size", c.number(size)?)?
+    c.undefined()
+}

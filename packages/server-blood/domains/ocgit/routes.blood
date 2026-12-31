@@ -1,0 +1,5 @@
+namespace ocgit
+
+pub fn owns(path: str) -> bool {
+    path == "/api/git" || path.starts_with("/api/git/")
+}

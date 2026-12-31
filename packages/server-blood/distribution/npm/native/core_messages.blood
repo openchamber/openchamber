@@ -1,0 +1,178 @@
+namespace core
+
+priv fn message_excerpt(c: Call, text: u64, limit: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if delta_count(c, text, "length")? <= limit { return text }
+    let marker = c.string("\n[Content omitted]\n")?
+    let available = limit - delta_count(c, marker, "length")?
+    if available <= 0.0 { return c.method(text, "slice", [c.number(0.0)?, c.number(std.num.max(limit, 0.0))?])? }
+    let head = c.method(core.napi.js_global(c.env, "Math")?, "ceil", [c.number(available / 2.0)?])?
+    let tail = available - core.napi.js_f64(c.env, head)?
+    let start = c.method(text, "slice", [c.number(0.0)?, head])?
+    let end = if tail > 0.0 { c.method(text, "slice", [c.number(-tail)?])? } else { c.string("")? }
+    c.method(start, "concat", [marker, end])?
+}
+
+pub fn core_excerpt(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    message_excerpt(c, c.arg(0), core.napi.js_f64(c.env, c.arg(1))?)?
+}
+
+priv fn message_transparent(c: Call, row: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = c.get(row, "type")?
+    if core.napi.js_is(c.env, kind, "idle")? { return core.napi.js_is(c.env, c.get(row, "outcome")?, "succeeded")? }
+    core.napi.js_is(c.env, kind, "agent-switched")? || core.napi.js_is(c.env, kind, "model-switched")? || core.napi.js_is(c.env, kind, "location-switched")?
+}
+
+pub fn core_newest_content(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    for i in 0..activity_size(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        let id = event_field(c, row, "id")?
+        if core.napi.js_truthy(c.env, id)? && !message_transparent(c, row)? { return id }
+    }
+    c.null()
+}
+
+priv fn message_value(c: Call, row: u64, keys: [str]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in keys {
+        let value = c.get(row, key)?
+        if !missing_value(c, value)? { return value }
+    }
+    c.string("")?
+}
+
+priv fn attachment_clean(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !delta_string(c, value)? {
+        let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "TypeError")?, [c.string("Attachment text must be a string")?])?
+        core.napi.js_throw(c.env, error)?
+        return c.undefined()
+    }
+    c.method(value, "trim", [])?
+}
+
+priv fn attachment_text(c: Call, row: u64, target: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let meta = c.get(row, "metadata")?
+    let context = event_field(c, meta, "openchamberContext")?
+    let kind = event_field(c, context, "kind")?
+    let key = if delta_string(c, kind)? { c.text(kind)? } else { "" }
+    let field = match key {
+        "code-comment" => "code",
+        "file-quote" => "quote",
+        "chat-quote" => "quote",
+        "browser-annotation" => "prompt",
+        "pr-comment" => "body",
+        "pr-check" => "output",
+        "terminal" => "output",
+        _ => "",
+    }
+    let text = c.string("")?
+    let authored = c.string("")?
+    if field != "" {
+        let source = attachment_clean(c, message_value(c, context, [field])?)?
+        authored = attachment_clean(c, message_value(c, context, ["text"])?)?
+        let name = message_value(c, context, ["fileLabel", "label", "pageUrl", "terminalLabel"])?
+        let label = message_excerpt(c, attachment_clean(c, name)?, 300.0)?
+        let prefix = c.method(c.string("Attached ")?, "concat", [kind])?
+        if core.napi.js_truthy(c.env, label)? {
+            prefix = c.method(prefix, "concat", [c.string(" (")?, label])?
+            let start = c.get(context, "startLine")?
+            if core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isInteger", [start])?)? {
+                let end = c.get(context, "endLine")?
+                if missing_value(c, end)? { end = start }
+                prefix = c.method(prefix, "concat", [c.string(", lines ")?, start, c.string("-")?, end])?
+            }
+            prefix = c.method(prefix, "concat", [c.string(")")?])?
+        }
+        let quote = c.method(message_excerpt(c, source, 4000.0)?, "replaceAll", [c.string("\n")?, c.string("\n> ")?])?
+        text = c.method(prefix, "concat", [c.string(":\n> ")?, quote])?
+    } else {
+        for link in ["repository-issue", "repository-discussion", "change-request", "tracker-item", "github-issue", "github-pr", "linear-issue"] {
+            if key == link {
+                c.set(target, "text", message_excerpt(c, message_value(c, row, ["text"])?, 8000.0)?)?
+                return true
+            }
+        }
+        let comment = event_field(c, meta, "opencodeComment")?
+        if !core.napi.js_truthy(c.env, comment)? { return false }
+        authored = attachment_clean(c, event_field(c, comment, "comment")?)?
+        let source = attachment_clean(c, message_value(c, comment, ["preview"])?)?
+        let label = message_excerpt(c, attachment_clean(c, message_value(c, comment, ["path"])?)?, 300.0)?
+        text = c.method(c.string("Attached file context (")?, "concat", [label, c.string("):\n")?, message_excerpt(c, source, 4000.0)?])?
+    }
+    text = c.method(text, "concat", [c.string("\n\nUser comment:\n")?, message_excerpt(c, authored, 8000.0)?])?
+    c.set(target, "text", text)?
+    c.set(target, "authored", authored)?
+    true
+}
+
+priv fn assist_message(c: Call, row: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    let role = c.get(row, "type")?
+    let assistant = core.napi.js_is(c.env, role, "assistant")?
+    let user = core.napi.js_is(c.env, role, "user")?
+    let synthetic = core.napi.js_is(c.env, role, "synthetic")?
+    c.set(result, "id", c.get(row, "id")?)?
+    c.set(result, "role", role)?
+    let time = c.get(row, "time")?
+    for key in ["created", "completed"] {
+        let value = event_field(c, time, key)?
+        let finite = c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [value])?
+        c.set(result, key, if core.napi.js_is_true(c.env, finite)? { value } else { c.null() })?
+    }
+    c.set(result, "transparent", c.boolean(message_transparent(c, row)?))?
+    let model = c.get(row, "model")?
+    c.set(result, "providerID", event_field(c, model, "providerID")?)?
+    c.set(result, "modelID", event_field(c, model, "id")?)?
+    let files = event_field(c, c.get(row, "snapshot")?, "files")?
+    c.set(result, "snapshotFiles", if assistant && core.napi.js_is_array(c.env, files)? { files } else { c.null() })?
+    let complete = assistant && core.napi.js_is(c.env, c.get(row, "finish")?, "stop")? && core.napi.js_truthy(c.env, event_field(c, time, "completed")?)? && !core.napi.js_truthy(c.env, c.get(row, "error")?)?
+    c.set(result, "complete", c.boolean(complete))?
+    let activity = core.napi.js_list(c.env, [])?
+    let background = c.null()
+    c.set(result, "text", c.string("")?)?
+    c.set(result, "authored", c.string("")?)?
+    if assistant {
+        let content = c.get(row, "content")?
+        if !core.napi.js_is_array(c.env, content)? { content = core.napi.js_list(c.env, [])? }
+        let blocks = Vec.new<u64>()
+        for i in 0..activity_size(c, content)? {
+            let part = core.napi.js_at(c.env, content, i.to_u32())?
+            if core.napi.js_is(c.env, event_field(c, part, "type")?, "text")? && delta_string(c, c.get(part, "text")?)? { blocks.push(c.get(part, "text")?) }
+        }
+        c.set(result, "text", c.method(core.napi.js_list(c.env, blocks)?, "join", [c.string("\n\n")?])?)?
+        activity = c.call(c.arg(3), c.undefined(), [content])?
+    } else if user || synthetic {
+        if !attachment_text(c, row, result)? {
+            let text = c.get(row, "text")?
+            if delta_string(c, text)? {
+                c.set(result, "text", text)?
+                if user { c.set(result, "authored", c.method(text, "replace", [c.arg(5), c.string("")?])?)? }
+            }
+        }
+        if synthetic {
+            let meta = c.get(row, "metadata")?
+            background = c.call(c.arg(4), c.undefined(), [if missing_value(c, meta)? { c.object()? } else { meta }])?
+        }
+    }
+    c.set(result, "activity", activity)?
+    c.set(result, "backgroundResult", background)?
+    for key in ["text", "authored"] {
+        let value = c.method(c.get(result, key)?, "trim", [])?
+        c.set(result, key, message_excerpt(c, value, if user || key == "authored" { 8000.0 } else { 16000.0 })?)?
+    }
+    result
+}
+
+pub fn core_assist_records(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = c.arg(0)
+    let ids = c.arg(1)
+    let older = Vec.new<u64>()
+    for i in 0..activity_size(c, data)? {
+        let row = core.napi.js_at(c.env, data, i.to_u32())?
+        let id = event_field(c, row, "id")?
+        if !core.napi.js_truthy(c.env, id)? || core.napi.js_is_true(c.env, c.method(ids, "has", [id])?)? { continue }
+        let _ = c.method(ids, "add", [id])?
+        older.push(assist_message(c, row)?)
+    }
+    let page = c.method(core.napi.js_list(c.env, older)?, "reverse", [])?
+    c.method(page, "concat", [c.arg(2)])?
+}

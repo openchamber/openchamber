@@ -1,0 +1,129 @@
+namespace server
+
+priv fn schedule_still_current(config:Access, mut host:OwnedHost, bearer:str, admission:ScheduleAdmission) -> bool
+    needs { CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
+        ocsessionmembership.Wire, ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let view = admission.view
+    let target = view.permit.target
+    if host.active_window != admission.dispatch || host.window_issuer.is_empty() || !ochandoff.live() ||
+        policy_capture(config,mut host.policy_cursor,target,admission.generation) != .Some(admission.revision) { return false }
+    let .Ok(fresh) = ocprojectstore.load(view.source,view.scope) else { return false }
+    if !fresh.loops.is_empty() || fresh.project.config != view.base.project.config { return false }
+    if !schedule_lease_current(config,mut host.window_issuer[0],bearer,admission) { return false }
+    for witness in admission.witnesses { if !session_still_current(witness) { return false } }
+    policy_capture(config,mut host.policy_cursor,target,admission.generation) == .Some(admission.revision) &&
+        owned_unlocked_revision() == .Some(admission.unlocked) && ochandoff.live() && !std.tasks.scope_cancelled()
+}
+
+priv fn schedule_lease_current(config:Access, mut issuer:ocissuer.Issuer, bearer:str, admission:ScheduleAdmission) -> bool
+    needs { CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
+        ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let view = admission.view
+    let target = view.permit.target
+    let event = admission.event
+    let row = admission.row
+    provide { OwnedUnlocked, OwnedAccountSource(config.profile.path), OwnedAccountPolicy(config),
+        ocevidencesource.Records([row.clone()]) } {
+        let bound = ocevidencesource.bind(row,event) ?? return false
+        provide { issuer_bridge_core(IssuerBridgeBatch { event:event.clone() }), ocevidencesource.Current(.Some([bound])),
+            ocwindowissuer.Account(config.profile.path,bearer) } {
+            if ocauthority.current_snapshot(view.permit.lease,target,issuer.lookup(target)) != .Allowed { return false }
+        }
+    }
+    true
+}
+
+// Retire each grant before moving to the next queue or timer transition.
+priv fn managed_schedule_section(config:Access, mut host:OwnedHost, bearer:str, intent:ScheduleIntent) -> Option<http.Response>
+    needs { CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
+        ocsessionmembership.Wire, ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let issued = schedule_authorize(config,mut host,bearer,intent)
+    let .Some(admission) = issued else {
+        if !ochandoff.release_policy() { host.policy_cursor.retired = true }
+        return .None
+    }
+    let view = admission.view
+    let candidate = view.base.project.clone()
+    let response:Option<http.Response> = .None
+    let alarms: Option<Vec<ocschedule.Alarm>> = .None
+    if schedule_still_current(config,mut host,bearer,admission) {
+        if intent is .List {
+            let step = candidate.apply(view.scope,view.context,"list","",std.json.object().finish())
+            if step.reply.status == 200 && step.effect is .None {
+                if view.base.project.alarms_ahead(view.scope,view.context,host.boot) is .Ok(next) {
+                    alarms = .Some(next.clone())
+                    response = .Some(json(200,step.reply.json.clone()))
+                }
+            }
+        } else if intent is .Edit { id,input } {
+            response = if admission.here { here_publish(config,mut host,bearer,admission,id,input) }
+                else { paused_publish(config,mut host,bearer,admission,id,input) }
+        } else {
+            response = schedule_transition(config,mut host,bearer,admission,intent)
+        }
+    }
+    // A successful write replaces the original snapshot. The transition
+    // checks it immediately before committing. Reads still require equality.
+    let valid = response.is_some() && (!(intent is .List) || schedule_still_current(config,mut host,bearer,admission))
+    let retired = window_retire(mut host,view.permit.target)
+    if !ochandoff.release_policy() { host.policy_cursor.retired = true; return .None }
+    if !valid || !retired || !ochandoff.live() || std.tasks.scope_cancelled() { return .None }
+    if alarms is .Some(next) { host.alarms = consent_alarms(config,view.permit.target,view.scope.device,view.base.project,next) }
+    move response
+}
+
+priv fn managed_schedule_http(config:Access, mut host:OwnedHost, meta:http.RequestMeta, req:http.Request) -> Option<http.Response>
+    needs { CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
+        ocsessionmembership.Wire, ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let fields = request_headers(req)?
+    if !window_candidate(req,fields) || meta.cancelled || meta.request_id == 0 || meta.route_id != req.route_id ||
+        meta.match_status != 200 || req.match_status != 200 || fields.get("upgrade").is_some() || fields.get("cookie").is_some() ||
+        !local(fields,config,req.route_id,std.text.from_utf8_slice(req.path()) ?? "") || authorized(fields,config.token) ||
+        owned_project(config) != .Some(req.param(0)?) { return .None }
+    let parts = fields.get("authorization")?.split(" ")
+    if parts.len() != 2 || parts[1].len() > 256 { return .None }
+    let query = parameters(req)?
+    if query.len() > 1 { return .None }
+    for (name,value) in query { if name != "directory" || value != config.root { return .None } }
+    let intent:ScheduleIntent = match req.route_id {
+        411 if req.method() == http.Method.Get && req.body_bytes().len() == 0 => .List,
+        405 if req.method() == http.Method.Delete && req.body_bytes().is_empty() =>
+            .Edit { id:req.param(1)?,input:.Null },
+        415 if req.method() == http.Method.Put => {
+            let input = std.json.Value.parse_bytes(req.body_bytes()) ?? return .None
+            if !input.is_object() || input.len() != 1 || !answer_unique(input) { return .None }
+            let task = input.get_view("task")?
+            let id = if task.get_view("id").is_some() { field_text(task,"id") }
+                else { std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None) }
+            .Edit { id,input:input.clone() }
+        },
+        413 if req.method() == http.Method.Post => {
+            if req.body_bytes().len() != 0 {
+                if fields.get("content-type").is_none() { return .None }
+                let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return .None
+                if !body.is_object() || body.len() != 0 { return .None }
+            }
+            // Do not accept work into a queue with no authorized sender.
+            let _ = schedule_owner(config,ochandoff.generation())?
+            .Manual { id:req.param(1)? }
+        },
+        _ => return .None,
+    }
+    managed_schedule_section(config,mut host,parts[1],intent)
+}
+
+// A fresh, independently verified client for this exact private transition.
+// This port has no HTTP, environment or last-window fallback.
+priv service ScheduleClient {
+    fn current(generation:str, intent:ScheduleIntent) -> Option<str>;
+}
+
+priv fn schedule_background(config:Access, mut host:OwnedHost, intent:ScheduleIntent) -> Option<http.Response>
+    needs { ScheduleClient, CoreChannel, LaunchImage, ocisolation.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocunlockedsource.Wire,
+        ocsessionmembership.Wire, ocprincipal.Native, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    if !(intent is .Due { .. }) && !(intent is .Queued { .. }) { return .None }
+    let generation = ochandoff.generation()
+    let bearer = ScheduleClient.current(generation,intent)?
+    if !bearer.starts_with("oc_client_") || bearer.len() > 256 || !ochandoff.live() || generation != ochandoff.generation() { return .None }
+    managed_schedule_section(config,mut host,bearer,intent)
+}

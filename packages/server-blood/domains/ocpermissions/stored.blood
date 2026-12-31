@@ -1,0 +1,49 @@
+namespace ocpermissions
+
+pub struct Stored {
+    priv modes: Map<str, Mode>,
+    priv revision: u64,
+    pub dirty: bool,
+}
+
+// Load the permissionAutoAccept subtree of the owner's settings, never a
+// session list. A missing settings read is not an authoritative empty map.
+pub fn Stored.load(value: std.json.Value, legacy_enabled: Mode) -> Stored {
+    let revision = field(value, "revision").as_u64() ?? 0
+    let modes = Map.new<str, Mode>()
+    let dirty = false
+    let sessions = field(value, "sessions")
+    if sessions is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let id = keys.get(i).clone()
+            if id.is_empty() { return Stored { modes: Map.new(), revision, dirty: false } }
+            let entry = field(sessions, id)
+            if !entry.is_str() { dirty = true }
+            if decode(entry, legacy_enabled) is .Some(mode) { modes.insert(id, mode) }
+            else { dirty = true }
+        }
+    }
+    Stored { modes, revision, dirty }
+}
+
+pub fn Stored.mode(s: Stored, id: str) -> Option<Mode> { s.modes.lookup(id) }
+
+pub fn Stored.forget(mut s: Stored, id: str) {
+    if s.modes.remove(id).is_some() { s.dirty = true }
+}
+
+pub fn Stored.pending(s: Stored) -> Option<str> {
+    if !s.dirty || s.revision >= 9007199254740991 { return .None }
+    let modes = std.json.object()
+    for id in s.modes.keys_view() {
+        if s.mode(id) is .Some(mode) { modes.push(id, .Str(mode.name())) }
+    }
+    .Some("{\"permissionAutoAccept\":{\"sessions\":${std.json.encode(modes.finish())},\"revision\":${s.revision + 1}}}")
+}
+
+pub fn Stored.persisted(mut s: Stored) {
+    if s.dirty && s.revision < 9007199254740991 {
+        s.dirty = false
+        s.revision += 1
+    }
+}

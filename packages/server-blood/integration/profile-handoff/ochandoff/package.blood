@@ -1,0 +1,5 @@
+Package {
+    name: "ochandoff"
+    deps: [Dep { name: "ocauthority" }]
+    ffi: Ffi { symbols: ["och_*"], common: Link { c_sources: ["lease.c"] } }
+}

@@ -1,4 +1,5 @@
 import type { VSCodeAPI } from '@/lib/api/types';
+import type { GuestInlineWidgetRule } from '@/lib/guests/inline-widgets';
 import type { Theme } from '@/types/theme';
 import { copyMarkdownToClipboard } from '@/lib/clipboard';
 import { getProviderModelDisplayName } from '@/lib/modelDisplay';
@@ -16,7 +17,7 @@ export const pickSelectedUnits = (records: ChatMessageEntry[], keys: ReadonlySet
     return { units, complete: units.length === keys.size };
 };
 
-type ImageRenderOptions = { syntaxStyle: string | null; width: number; theme: Theme | undefined };
+type ImageRenderOptions = { syntaxStyle: string | null; width: number; theme: Theme | undefined; inlineWidgets: readonly GuestInlineWidgetRule[] };
 
 const renderMarkdown = async (text: string, options: ImageRenderOptions, prompt = false): Promise<HTMLElement> => {
     const { renderMarkdownForExport } = await import('../markdown/renderMarkdownForExport');
@@ -76,15 +77,16 @@ const buildSelectionImageSource = async (units: readonly SelectableUnit[], optio
     return source;
 };
 
-export const saveSelectionImage = async ({ units, width, syntaxStyle, theme, vscode, target }: {
+export const saveSelectionImage = async ({ units, width, syntaxStyle, theme, inlineWidgets, vscode, target }: {
     units: readonly SelectableUnit[];
     width: number;
     syntaxStyle: string | null;
     theme: Theme | undefined;
+    inlineWidgets: readonly GuestInlineWidgetRule[];
     vscode: VSCodeAPI | undefined;
     target: ImageExportTarget;
 }): Promise<MessageImageDelivery> => saveMessageImageExport({
-    source: await buildSelectionImageSource(units, { syntaxStyle, width, theme }),
+    source: await buildSelectionImageSource(units, { syntaxStyle, width, theme, inlineWidgets }),
     width,
     fileName: `messages-${units[0]?.messageId ?? 'selection'}.png`,
     vscode,

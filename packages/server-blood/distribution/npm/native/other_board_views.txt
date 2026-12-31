@@ -1,0 +1,6 @@
+board.observe board_observe call
+board.user board_user call
+board.line board_line call
+board.waiting board_waiting call
+board.minutes board_minutes call
+board.age board_age call

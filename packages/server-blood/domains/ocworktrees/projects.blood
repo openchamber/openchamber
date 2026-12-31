@@ -1,0 +1,78 @@
+namespace ocworktrees
+
+@derive(Copy)
+pub enum BatchError { Missing, Limit }
+
+pub struct Batch {
+    pub directories: Vec<str>
+    pub status: bool = false
+    pub root: bool = false
+}
+
+pub fn parse_batch(body: str) -> Batch fails { BatchError } {
+    let request = std.json.Value.parse(body) ?? .Null
+    let .Some(items) = request.get_view("directories") else { fail .Missing }
+    if !items.is_array() { fail .Missing }
+    let batch = Batch { directories: [] }
+    for i in 0..items.len() {
+        let .Some(item) = items.at_view(i) else { continue }
+        let raw = if item.is_array() {
+            let .Some(first) = item.at_view(0) else { continue }
+            first.as_str() ?? ""
+        } else { item.as_str() ?? "" }
+        let key = raw.trim()
+        if key.is_empty() || batch.directories.contains(key) { continue }
+        if batch.directories.len() >= 200 { fail .Limit }
+        batch.directories.push(key)
+    }
+    if batch.directories.is_empty() { fail .Missing }
+    if request.get_view("fields") is .Some(fields) {
+        if fields.is_array() {
+            for i in 0..fields.len() {
+                let .Some(item) = fields.at_view(i) else { continue }
+                let field = item.as_str() ?? ""
+                if field == "root" { batch.root = true }
+                if field == "status" { batch.status = true }
+            }
+        }
+    }
+    batch
+}
+
+pub fn project_worktrees(key: str, listing: Option<Listing>) -> str {
+    let prefix = "{\"directory\":${std.json.encode(key)},\"worktrees\":"
+    if listing is .Some(value) { return "$prefix${value.json()}}" }
+    "${prefix}null,\"errors\":[\"worktrees\"]}"
+}
+
+priv fn is_repository(body: str) -> bool fails { std.json.Bad } {
+    std.json.Cursor.new(body).field("isGitRepository")?.as_bool()?
+}
+
+pub fn project(key: str, root: Option<str>, batch: Batch) -> str needs { std.sys.Fs, std.sys.Env } {
+    let result = "{\"directory\":${std.json.encode(key)},"
+    let .Some(path) = root else { return "$result\"error\":\"Directory not authorized\"}" }
+    let probe = ocgit.check(path)
+    result.push(probe.body[1..probe.body.len() - 1])
+    if probe.code != 200 { return "$result}" }
+    let present = is_repository(probe.body) ?? false
+    let errors: Vec<str> = []
+    if batch.status {
+        let response = ocgit.status(path, false)
+        result.push(",\"status\":")
+        if response.code == 200 {
+            result.push(response.body)
+        } else {
+            result.push("null")
+            errors.push("status")
+        }
+    }
+    if batch.root {
+        let primary_path: Option<str> = if present { try primary_root(path, path) } else { .None }
+        if present && primary_path.is_none() { errors.push("root") }
+        result.push(",\"root\":${std.json.encode(primary_path)}")
+    }
+    if !errors.is_empty() { result.push(",\"errors\":${std.json.encode(errors)}") }
+    result.push("}")
+    result
+}

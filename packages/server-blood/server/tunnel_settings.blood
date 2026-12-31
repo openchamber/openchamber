@@ -1,0 +1,141 @@
+namespace server
+
+@derive(std.Json)
+priv struct TunnelPreset {
+    id: str
+    name: str
+    hostname: str
+    token: str
+    updatedAt: u64
+}
+
+@derive(std.Json)
+priv struct TunnelSummary {
+    id: str
+    name: str
+    hostname: str
+}
+
+priv struct TunnelBook {
+    file: AgentFile
+    entries: Vec<TunnelPreset> = []
+}
+
+priv fn tunnel_book(profile: str, now: u64) -> Option<TunnelBook> needs { std.os.Libc, std.sys.Fs } {
+    let file = agent_file("$profile/cloudflare-managed-remote-tunnels.json") ?? return .None
+    let raw = file.raw ?? ((agent_file("$profile/cloudflare-named-tunnels.json") ?? return .None).raw ?? "{\"tunnels\":[]}")
+    let doc = std.json.Value.parse(raw) ?? return .None
+    let rows = doc.get("tunnels") ?? return .None
+    if !rows.is_array() || !answer_unique(doc) { return .None }
+    let book = TunnelBook { file }
+    let ids = Set.new<str>()
+    let hosts = Set.new<str>()
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? continue
+        let id = field_text(row,"id").trim()
+        let name = field_text(row,"name").trim()
+        let hostname = ocsettings.hostname(field_text(row,"hostname"))
+        let token = field_text(row,"token").trim()
+        if id.is_empty() || name.is_empty() || hostname.is_empty() || token.is_empty() || ids.contains(id) || hosts.contains(hostname) { continue }
+        let _ = ids.insert(id.clone())
+        let _ = hosts.insert(hostname.clone())
+        book.entries.push(TunnelPreset { id, name, hostname, token, updatedAt: (row.get("updatedAt") ?? .Null).as_u64() ?? now })
+    }
+    .Some(book)
+}
+
+priv fn tunnel_ids(book: TunnelBook) -> Vec<str> {
+    let ids: Vec<str> = []
+    for row in book.entries { ids.push(row.id.clone()) }
+    ids
+}
+
+priv fn tunnel_save(mut book: TunnelBook, next: TunnelPreset, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool needs { std.os.Libc, std.sys.Fs, std.sys.Clock } {
+    let entries: Vec<TunnelPreset> = []
+    for row in book.entries {
+        if row.hostname != next.hostname && row.id != next.id { entries.push(row.clone()) }
+    }
+    entries.push(next.clone())
+    let value = "{\"version\":1,\"tunnels\":${std.json.encode(entries)}}"
+    if value.len() > 16777216 { return false }
+    let edit = AgentEdit { before: book.file.clone(), after: .Some(value) }
+    if !agent_publish(config,meta,pages,edit,.None) { return false }
+    book.entries = entries
+    true
+}
+
+priv struct TunnelInput {
+    provider: str
+    mode: str
+    host: str = ""
+    token: str = ""
+    path: str = ""
+    issue: str = ""
+    local_host: str = ""
+    https: u64 = 0
+}
+
+priv fn tunnel_config(mut input: TunnelInput, home: str, path: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let explicit = !path.is_empty()
+    let resolved = if !explicit { "$home/.cloudflared/config.yml" } else if path.starts_with("~/") || path.starts_with("~\\") {
+        "$home/${path[2..path.len()]}"
+    } else if path.starts_with("/") { path.clone() } else { "$home/$path" }
+    input.path = std.path.normalize(resolved)
+    if home.is_empty() || !input.path.starts_with("$home/") || input.path.contains("\0") { return false }
+    let label = if explicit { "Managed local tunnel config" } else { "Managed local tunnel default config" }
+    input.issue = "$label file was not found. Select a valid cloudflared config file."
+    let file = agent_file(input.path) ?? return true
+    let raw = file.raw ?? return true
+    let lower = std.text.ascii_lower_str(input.path)
+    if !(lower.ends_with(".yml") || lower.ends_with(".yaml") || lower.ends_with(".json")) {
+        input.issue = "$label must be a .yml, .yaml, or .json file."
+        return true
+    }
+    if raw.is_empty() { input.issue = "$label file is empty."; return true }
+    if raw.len() > 262144 { input.issue = "$label file is too large (max 262144 bytes)."; return true }
+    input.issue = "Managed local tunnel config is invalid. Use a valid cloudflared YAML/JSON config file."
+    let doc = occomposer.parse_yaml(raw) ?? return true
+    input.local_host = input.host.clone()
+    let ingress = doc.get("ingress") ?? .Null
+    for i in 0..ingress.len() {
+        if !input.local_host.is_empty() { break }
+        input.local_host = ocsettings.hostname(field_text(ingress.at(i) ?? .Null,"hostname"))
+    }
+    input.issue = if input.local_host.is_empty() {
+        "Managed local tunnel hostname is required (set --hostname or include ingress hostname in config)."
+    } else { "" }
+    true
+}
+
+priv fn tunnel_first(doc: std.json.Value, keys: Vec<str>) -> str {
+    for key in keys {
+        let value = field_text(doc,key).trim()
+        if !value.is_empty() { return value }
+    }
+    ""
+}
+
+priv fn tunnel_token(body: std.json.Value, settings: std.json.Value, book: TunnelBook, id: str, host: str) -> str {
+    let token = tunnel_first(body,["token","tunnelToken","managedRemoteTunnelToken"])
+    if !token.is_empty() { return token }
+    for entry in book.entries { if entry.id == id { return entry.token.clone() } }
+    for entry in book.entries { if entry.hostname == host { return entry.token.clone() } }
+    tunnel_first(settings,["managedRemoteTunnelToken","namedTunnelToken"])
+}
+
+@derive(Copy, std.Json)
+priv struct TunnelTtl {
+    bootstrapTtlMs: Option<u64>
+    sessionTtlMs: u64
+}
+
+priv fn tunnel_ttl(settings: std.json.Value, body: std.json.Value) -> TunnelTtl {
+    let connect = (body.get("connectTtlMs") ?? .Null).as_f64()
+    let session = (body.get("sessionTtlMs") ?? .Null).as_f64() ?? ((settings.get("tunnelSessionTtlMs") ?? .Null).as_f64() ?? 28800000.0)
+    let saved: Option<std.json.Value> = try settings.get("tunnelBootstrapTtlMs")
+    let value = connect ?? ((saved ?? .Null).as_f64() ?? 1800000.0)
+    let bootstrap = (std.num.clamp(value,60000.0,86400000.0) + 0.5).to_u64()
+    TunnelTtl { bootstrapTtlMs: if connect.is_none() && saved == .Some(.Null) { .None } else { .Some(bootstrap) },
+        sessionTtlMs: (std.num.clamp(session,300000.0,2592000000.0) + 0.5).to_u64() }
+}

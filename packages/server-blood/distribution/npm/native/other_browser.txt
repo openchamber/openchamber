@@ -1,0 +1,5 @@
+browserControl.unreachable browser_unreachable call
+browserControl.failure browser_failure call
+desktopWork.sessions work_sessions call
+desktopWork.idle work_idle call
+environment.claudeSignIn claude_sign_in call

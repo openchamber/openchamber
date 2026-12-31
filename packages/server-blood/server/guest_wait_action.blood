@@ -1,0 +1,157 @@
+namespace server
+
+priv fn guest_wait_wire(raw: str, guest: str, op: str, item: std.json.Value) -> Option<std.json.Value>
+    needs { GuestWait,http.Client,std.sys.Random } {
+    let lease = GuestWait.lease(raw,guest)?
+    if lease.id != guest || lease.port == 0 || lease.token.is_empty() || lease.instance == 0 { return .None }
+    let body = std.json.object()
+    body.push("v",std.json.Value.from_u64(1))
+    body.push("requestId",.Str(std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)))
+    if op == "check" {
+        let items: buf<std.json.Value> = std.buf.new()
+        items.push(item.clone())
+        body.push("waits",.List(move items))
+    }
+    else { body.push("wait",item) }
+    let url = "http://127.0.0.1:${lease.port}/waits/$op"
+    let req = http.ClientRequest.new(.Post,url).with_bearer(lease.token) ?? return .None
+    let reply = http.Client.execute(req.with_json_body(body.finish().encode()).with_max_response_bytes(65536)
+        .with_timeout(http.ClientTimeout { total_ms:10000 })) ?? return .None
+    if reply.status != 200 { return .None }
+    let value = std.json.Value.parse_bytes(reply.body) ?? return .None
+    if !value.is_object() || !answer_unique(value) { return .None }
+    .Some(move value)
+}
+
+priv fn guest_wait_public(row: ocextworkflow.Subscription, directory: str) -> std.json.Value {
+    let obj = std.json.object()
+    obj.push("waitId",.Str(row.id.clone()))
+    obj.push("sessionID",.Str(row.session.clone()))
+    obj.push("directory",.Str(directory.clone()))
+    obj.push("source",.Str("${row.guest}/${row.kind}"))
+    obj.push("extension",.Str(row.extension.clone()))
+    obj.push("title",.Str(row.title.clone()))
+    obj.push("label",if row.label is .Some(label) { .Str(label.clone()) } else { .Null })
+    obj.push("args",row.args)
+    obj.push("startedAt",std.json.Value.from_u64(row.started))
+    obj.push("status",.Str(if row.waking { "waking" } else { "waiting" }))
+    obj.finish()
+}
+
+priv fn guest_wait_list(view: GuestWaitView, session: str, builtin: ocdispatch.Reply, stopped: u64) -> ocdispatch.Reply {
+    let result = std.json.Value.parse(builtin.json) ?? return builtin.clone()
+    let .List(rows) = result.get("waiting") ?? .Null else { return builtin.clone() }
+    for row in view.rows {
+        if row.session == session { rows.push(guest_wait_public(row,view.scope.directory)) }
+    }
+    let out = std.json.object()
+    out.push("waiting",.List(move rows))
+    if (result.get("sources") ?? .Null) is .List(sources) {
+        for src in view.sources {
+            if !ocextworkflow.provider(src.installation) { continue }
+            let item = std.json.object()
+            item.push("source",.Str("${src.installation.id}/${src.name}"))
+            item.push("extension",.Str(src.extension.clone()))
+            item.push("title",.Str(src.title.clone()))
+            item.push("description",.Str(src.description.clone()))
+            item.push("params",src.schema)
+            sources.push(item.finish())
+        }
+        out.push("sources",.List(move sources))
+    } else {
+        out.push("stopped",std.json.Value.from_u64(stopped + ((result.get("stopped") ?? .Null).as_u64() ?? 0)))
+    }
+    ocdispatch.Reply { status:200,json:out.finish().encode() }
+}
+
+priv fn guest_wait_state(mut request: ocextworkflow.Request, value: std.json.Value) -> bool {
+    if value.get_view("label").is_some() {
+        let label = field_text(value,"label").trim()
+        if label.is_empty() || action_units(label) > 80 { return false }
+        request.label = .Some(move label)
+    }
+    if value.get_view("state") is .Some(state) { request.state = state.to_owned() }
+    action_units(request.state.encode()) <= 4096
+}
+
+priv fn guest_wait_action(config: Access, caller: ocdispatch.Scope, op: ocwait.Op, input: std.json.Value,
+    builtin: ocdispatch.Reply, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<ocdispatch.Reply>
+    needs { DispatchGate,GuestWait,http.Client,std.sys.Fs,std.os.Libc,std.sys.Clock,std.sys.Random,occapabilities.Idna } {
+    let view = GuestWait.read()?
+    if view.scope.directory != caller.directory || caller.session.is_empty() { return .None }
+    if op == .List { return .Some(guest_wait_list(view,caller.session,builtin,0)) }
+    let failed = dispatch_failure(409,"Extension wait changed")
+    let scope = view.scope.clone()
+    scope.caller = .Plugin
+    scope.session = caller.session.clone()
+    scope.now = machine_time()
+    let sessions: Vec<str> = [scope.session.clone()]
+    let id = field_text(input,"waitId").trim()
+    if op == .Stop {
+        if !field_text(input,"url").trim().is_empty() { return .None }
+        let stopped:u64 = 0
+        for row in view.rows {
+            if row.session == scope.session && (id.is_empty() || id == row.id) { stopped += 1 }
+        }
+        if stopped == 0 { return .None }
+        let req = view.receiver.request("stop",id)
+        let next = view.receiver.step(scope,req,view.sources,sessions) ?? return .Some(failed)
+        if !dispatch_allowed(config) || !GuestWait.save(view.raw,next) { return .Some(failed) }
+        guest_stop_notices(view,next,scope.session,id)
+        view.rows = next.subscriptions(scope) ?? return .Some(failed)
+        let base = if builtin.status == 404 { ocdispatch.Reply { status:200,json:r#"{"waiting":[]}"# } } else { builtin.clone() }
+        return .Some(guest_wait_list(view,scope.session,base,stopped))
+    }
+    let source = field_text(input,"source").trim().split("/")
+    if source.len() != 2 { return .None }
+    let invalid = dispatch_failure(400,"Invalid extension wait or arguments")
+    let token = "wait_${std.enc.hex_str(std.sys.Random.bytes(16) ?? return .Some(failed))}"
+    let req = view.receiver.request("start",token)
+    req.name = source[0].clone()
+    req.source = source[1].clone()
+    req.args = input.get("args") ?? std.json.object().finish()
+    if req.args is .Str(raw) { req.args = std.json.Value.parse(raw) ?? return .Some(invalid) }
+    if req.args is .Null { req.args = std.json.object().finish() }
+    let _ = view.receiver.register(scope,req,view.sources,sessions) ?? return .Some(invalid)
+    if !local_wait_current(config,scope.session) { return .Some(failed) }
+    let item = std.json.object()
+    item.push("id",.Str(token.clone()))
+    item.push("type",.Str(req.source.clone()))
+    item.push("args",req.args)
+    let session = std.json.object()
+    session.push("id",.Str(scope.session.clone()))
+    session.push("directory",.Str(scope.directory.clone()))
+    item.push("session",session.finish())
+    let reply = guest_wait_wire(view.raw,req.name,"start",item.finish()) ?? return .Some(dispatch_failure(502,"Extension wait service unavailable"))
+    if (reply.get("ok") ?? .Null) == .Bool(false) && wait_fields(reply,["ok","error"]) {
+        let error = field_text(reply,"error")
+        if !error.is_empty() && action_units(error) <= 2000 {
+            return .Some(dispatch_failure(400,"The extension refused the wait: $error"))
+        }
+    }
+    if (reply.get("ok") ?? .Null) != .Bool(true) || !wait_fields(reply,["ok","state","label"]) || !guest_wait_state(mut req,reply) {
+        return .Some(dispatch_failure(502,"The extension's service answered the wait with an unexpected body"))
+    }
+    if !local_wait_lock(pages) { return .Some(failed) }
+    defer pages.with_mutex { mut p => p.local_wait_busy = false }
+    scope.now = machine_time()
+    let next = view.receiver.register(scope,req,view.sources,sessions) ?? return .Some(invalid)
+    if !id.is_empty() {
+        for row in view.rows {
+            if row.id == id && row.session == scope.session {
+                next = next.step(scope,next.request("stop",id),view.sources,sessions) ?? return .Some(failed)
+            }
+        }
+    }
+    let rows = next.subscriptions(scope) ?? return .Some(failed)
+    if !local_wait_current(config,scope.session) || !GuestWait.save(view.raw,next) { return .Some(failed) }
+    if !id.is_empty() { guest_stop_notices(view,next,scope.session,id) }
+    for row in rows {
+        if row.id != token { continue }
+        let out = std.json.object()
+        out.push("waiting",guest_wait_public(row,scope.directory))
+        out.push("next",.Str("A message arrives in this session when the wait fires. End your turn if you have nothing else to do."))
+        return .Some(ocdispatch.Reply { status:200,json:out.finish().encode() })
+    }
+    .Some(failed)
+}

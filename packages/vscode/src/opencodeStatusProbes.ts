@@ -1,4 +1,4 @@
-import { OPENCODE_TRUST_REQUIRED } from '../../web/server/lib/opencode-trust/index.js';
+import { OPENCODE_TRUST_REQUIRED } from '../../host-shared/lib/opencode-trust/index.js';
 import { openCodeTrust, type OpenCodeTrustGuard } from './opencodeTrust';
 
 interface OpenCodeStatusProbeResult {
@@ -12,7 +12,7 @@ interface OpenCodeStatusProbeResult {
 interface OpenCodeStatusProbe {
   label: string;
   url: string;
-  result: OpenCodeStatusProbeResult | null;
+  result: OpenCodeStatusProbeResult;
 }
 
 type OpenCodeStatusProbeScope = 'global' | 'location' | 'sessionFilter';
@@ -153,7 +153,6 @@ export const formatOpenCodeStatusProbes = (probes: ReadonlyArray<OpenCodeStatusP
   return [
     'OpenCode API probes:',
     ...probes.map((probe) => {
-      if (!probe.result) return `- ${probe.label}: (no url)`;
       const { ok, status, elapsedMs, summary, skipped } = probe.result;
       if (skipped) return `- ${probe.label}: skipped status=${status} ${summary}`;
       const suffix = ok ? '' : ` url=${probe.url}`;

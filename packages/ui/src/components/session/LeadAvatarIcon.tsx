@@ -33,7 +33,7 @@ export function LeadImageGlyph({ asset, tint, color, fallback = null, className,
   );
 }
 
-function ExtensionLeadIcon({ directory, icon, color, fallback, className, ...rest }: MarkProps & {
+export function ExtensionLeadIcon({ directory, icon, color, fallback, className, ...rest }: MarkProps & {
   directory: string;
   icon: string;
   color?: string;

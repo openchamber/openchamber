@@ -1,0 +1,5 @@
+core.squadDefinitions core_squad_definitions call
+core.actionCatalog core_action_catalog call
+core.actionAliases core_action_aliases call
+core.actionResolve core_action_resolve call
+core.actionSchema core_action_schema call

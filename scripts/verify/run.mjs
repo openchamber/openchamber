@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -7,7 +8,7 @@ import process from "node:process"
 import { startBrowser } from "./browser.mjs"
 import { babelSnapshot } from "./babel-snapshot.mjs"
 import { createSelector, diffMap, keepingChangedFiles, listChangedFiles, readMapAt, readRecordedRequests, workingTreeFiles } from "./changed.mjs"
-import { DEFAULT_MODEL, attachKeptStand, startStand, prepareStandTools } from "./stand.mjs"
+import { DEFAULT_MODEL, PROFILE_KEYS, attachKeptStand, blood, startStand, prepareStandTools } from "./stand.mjs"
 import { enterNamespace } from "./namespace.mjs"
 import { createGuardReader, describeHostedRequests } from "./guard.mjs"
 import { acquireSlot } from "./slots.mjs"
@@ -34,6 +35,8 @@ Options:
   --base <ref>      With --changed: compare with <ref> instead; A..B takes
                     the files changed between two commits only
   --list            Print the feature map for the selection and exit
+  --blood-http <dir> Validate the Blood map and check an unpacked Linux package
+                     over loopback without a browser. Use this option alone.
   --repeat <n>      Run the selection n times in the same stand
   --retry-failed    Play a failed scenario once more; one that then passes is
                     reported as flaky and does not fail the run
@@ -77,13 +80,39 @@ const parseArgs = (argv) => {
   return options
 }
 
-const loadMap = () => {
+const bloodSources = {
+  "fs/routes.ts": "server/files",
+  "fs/search.ts": "domains/ocfiles/search/search",
+  "fs/workspace-file-names.ts": "domains/ocfiles/search/names",
+  "fs/content-search.ts": "domains/ocfiles/search/content",
+  "fs/text-write.ts": "server/file_write",
+  "fs/git-directories.ts": "server/file_discovery",
+  "git/service.ts": "server/git",
+  "openchamber-sessions/create-session.ts": "server/control_session_submit",
+  "session-lineage.ts": "server/dispatch_commands",
+  "workflows/runtime.ts": "server/flow_api",
+}
+
+const bloodSource = (source) => {
+  const prefix = "packages/web/server/lib/"
+  if (!source.startsWith(prefix)) return source
+  const module = bloodSources[source.slice(prefix.length)]
+  if (!module) throw new Error(`Missing Blood source for ${source}`)
+  return `packages/server-blood/${module}.blood`
+}
+
+const loadMap = (blood) => {
   const vocabulary = JSON.parse(readFileSync(join(HERE, "vocabulary.json"), "utf8"))
   const zones = readdirSync(join(HERE, "zones")).filter((file) => file.endsWith(".json")).sort()
     .map((file) => JSON.parse(readFileSync(join(HERE, "zones", file), "utf8")))
   const scenarios = []
   const problems = []
   for (const zone of zones) {
+    if (blood) {
+      for (const item of [zone, ...zone.features]) {
+        if (item.sources) item.sources = item.sources.map(bloodSource)
+      }
+    }
     for (const source of zone.sources) {
       if (!existsSync(join(REPO_ROOT, source))) problems.push(`${zone.zone}: source ${source} does not exist`)
     }
@@ -96,6 +125,11 @@ const loadMap = () => {
         scenarios.push({ ...scenario, id, zone, feature })
         for (const [index, step] of scenario.steps.entries()) {
           if (!ACTION_NAMES.includes(step.do)) problems.push(`${id} step ${index + 1}: unknown step "${step.do}"`)
+          if (step.do === "settings") {
+            for (const key of Object.keys(step.values ?? {})) {
+              if (!PROFILE_KEYS.includes(key)) problems.push(`${id} step ${index + 1}: ${key} is not a profile setting`)
+            }
+          }
           if (step.on && !vocabulary[step.on]) problems.push(`${id} step ${index + 1}: "${step.on}" is not in the vocabulary`)
           if (step.to?.on && !vocabulary[step.to.on]) problems.push(`${id} step ${index + 1}: "${step.to.on}" is not in the vocabulary`)
         }
@@ -269,8 +303,19 @@ export const playOrRetry = async (play, outDir, retryFailed) => {
 
 const main = async () => {
   prioritizeWindowsProcess()
-  const options = parseArgs(process.argv.slice(2))
-  const { vocabulary, zones, scenarios } = loadMap()
+  const args = process.argv.slice(2)
+  const http = args.includes("--blood-http")
+  if (http && (args.length !== 2 || args[0] !== "--blood-http" || !args[1] || args[1].startsWith("--"))) {
+    throw new Error("Use --blood-http <unpacked Linux package> alone")
+  }
+  const options = parseArgs(http ? [] : args)
+  const { vocabulary, zones, scenarios } = loadMap(http || blood)
+  if (http) {
+    if (!scenarios.length) throw new Error("Empty Blood feature map")
+    console.log(`[verify] validated ${scenarios.length} scenarios. Running Blood HTTP checks only.`)
+    execFileSync("bash", [join(REPO_ROOT, "packages/server-blood/integration/dev-launch/check.sh"), resolve(args[1]), "--server-only"], { cwd: REPO_ROOT, stdio: "inherit" })
+    return 0
+  }
   const selected = options.changed ? selectChanged({ zones, vocabulary }, scenarios, options.base) : select(scenarios, options.selection)
   const chosen = options.shard ? shardOf(selected, options.shard) : selected
   if (options.shard) console.log(`[verify] part ${options.shard}: ${chosen.length} of ${selected.length} scenarios`)
@@ -286,7 +331,7 @@ const main = async () => {
   if (process.platform === "linux" && options.attach) throw new Error("--attach does not work on Linux: a kept stand runs in a network namespace of its own")
   using coordination = { [Symbol.dispose]: await acquireMacHeavyJob("verify") }
   await prepareStandTools()
-  const handedOver = await enterNamespace()
+  const handedOver = await enterNamespace({ preserveOwners: blood })
   if (handedOver !== null) return handedOver
   const outDir = options.out ?? join(REPO_ROOT, "tmp/verify", stamp())
   mkdirSync(outDir, { recursive: true })
@@ -330,7 +375,7 @@ const main = async () => {
   try {
     if (!options.attach) {
       releaseSlot = await acquireSlot({ log })
-      snapshot = babelSnapshot({ scope: "verify", cold: options.cold, log })
+      if (!blood) snapshot = babelSnapshot({ scope: "verify", cold: options.cold, log })
     }
     starting = options.attach
       ? attachKeptStand(JSON.parse(readFileSync(options.attach, "utf8")))

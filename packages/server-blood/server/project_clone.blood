@@ -1,0 +1,105 @@
+namespace server
+
+// Only the receiving owner's confirmed local clone can produce this record.
+// The repository cannot supply its own approval. A record is not a root grant.
+@derive(std.Json, Eq)
+priv struct CloneApproval {
+    profile: FolderPin,
+    source: FolderPin,
+    origin: str,
+    client: str,
+    server: str,
+}
+
+@derive(std.Json)
+priv struct CloneRecord {
+    approval: CloneApproval,
+    checkout: FolderPin,
+    git: FolderPin,
+}
+
+priv fn clone_source_url(source: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let git = "$source/.git"
+    if directory(git).is_empty() { return .None }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$git/config", 65536) ?? return .None
+    let urls = fetch_config(raw.to_str() ?? return .None)?
+    urls.lookup("origin")
+}
+
+priv fn clone_approval(config: Access, source: str, request: std.json.Value) -> Option<CloneApproval>
+    needs { std.sys.Fs, std.os.Libc } {
+    let client = field_text(request, "hubClientId")
+    let origin = field_text(request, "origin")
+    if !safe_id(client) || config.server_id.is_empty() || !valid_profile(config) || !fetch_endpoint(origin) { return .None }
+    let pin = folder_pin(source)?
+    if clone_source_url(source) != .Some(origin.clone()) { return .None }
+    .Some(CloneApproval { profile: folder_pin(config.profile.path)?, source: pin, origin, client, server: config.server_id.clone() })
+}
+
+priv fn clone_record_name(pin: FolderPin) -> str {
+    "project-clone-${fetch_digest(std.json.encode(pin))}"
+}
+
+// O_EXCL also serializes two simultaneous registrations of one checkout.
+priv fn clone_create_once(config: Access, name: str, data: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) { return false }
+    let dir = std.os.DirFd.open_dir_nofollow(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let fd = dir.open_at_bytes(std.bytes.of_str(name), flags, 0o600) ?? return false
+    defer std.os.close_quiet(move fd)
+    (try std.os.write_all(fd, data)).is_ok() && (try std.os.sync(fd)).is_ok() && (try dir.sync()).is_ok()
+}
+
+priv fn clone_record(config: Access, destination: str, approval: CloneApproval) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if folder_pin(approval.source.path) != .Some(approval.source.clone()) ||
+        clone_source_url(approval.source.path) != .Some(approval.origin.clone()) { return false }
+    let checkout = folder_pin(destination) ?? return false
+    let git = folder_pin("$destination/.git") ?? return false
+    let name = clone_record_name(checkout)
+    let record = CloneRecord { approval: approval.clone(), checkout, git }
+    clone_create_once(config, "$name.json", std.json.encode(record))
+}
+
+priv fn clone_confirmed(config: Access, root: ocfiles.Root, local_url: str, peer: ocpairing.Hub) -> Option<CloneRecord>
+    needs { std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) || !root.current() || root.path != config.root { return .None }
+    let checkout = folder_pin(root.path)?
+    let name = clone_record_name(checkout)
+    let dir = std.os.DirFd.open_dir_nofollow(config.profile.path) ?? return .None
+    defer dir.close_quiet()
+    let raw = result_raw(dir, "$name.json") ?? return .None
+    let record = std.json.decode<CloneRecord>(raw) ?? return .None
+    let approval = record.approval
+    if record.checkout != checkout || approval.client != peer.client_id || approval.server != config.server_id ||
+        approval.source.path != local_url || folder_pin(config.profile.path) != .Some(approval.profile.clone()) ||
+        folder_pin("${root.path}/.git") != .Some(record.git.clone()) || !root.current() { return .None }
+    .Some(move record)
+}
+
+priv fn clone_pending(record: CloneRecord) -> bool needs { std.os.Libc } {
+    let name = clone_record_name(record.checkout)
+    let dir = std.os.DirFd.open_dir_nofollow(record.approval.profile.path) ?? return false
+    defer dir.close_quiet()
+    result_raw(dir, "$name.registered") == .Some("")
+}
+
+priv fn clone_register(req: http.Request, config: Access, record: CloneRecord, reader: std.sync.Mutex<ocsettings.Reader>) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid project")
+    let path = record.checkout.path
+    if !answer_unique(body) || field_text(body, "directory") != path || folder_pin(path) != .Some(record.checkout.clone()) {
+        return problem(403, "The owner has not confirmed this checkout")
+    }
+    // Persist membership before consuming approval. A retry after a failed
+    // save or a restart finds the same row, even under an existing project.
+    reader.with { mut state =>
+        let failed = problem(409, "Checkout already registered or unavailable")
+        if !clone_pending(record) || folder_pin(path) != .Some(record.checkout.clone()) ||
+            folder_pin("$path/.git") != .Some(record.git.clone()) { return failed }
+        let .Ok(row) = session_project(config, mut state, path, false, true) else { return failed }
+        let name = clone_record_name(record.checkout)
+        if field_text(row, "path") != path || !clone_create_once(config, "$name.registered", "1") { return failed }
+        json(200, "{\"project\":${row.encode()}}")
+    }
+}

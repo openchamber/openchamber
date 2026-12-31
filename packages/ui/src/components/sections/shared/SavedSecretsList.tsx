@@ -1,38 +1,44 @@
-import { Icon } from '@/components/icon/Icon';
-import { Button } from '@/components/ui/button';
-import { SETTINGS_FIELD_LABEL_CLASS, SETTINGS_ICON_BUTTON_CLASS } from '@/components/sections/shared/SettingsSection';
+import React from 'react';
+import { SETTINGS_FIELD_LABEL_CLASS } from '@/components/sections/shared/SettingsSection';
 import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
+import { EnvironmentVariablesEditor } from '@/components/sections/shared/EnvironmentVariablesEditor';
+import type { SecretRoute } from '@/lib/environmentApi';
+import type { SideRelay } from '@/lib/relay/side-relay';
 import { useI18n } from '@/lib/i18n';
-import { cn } from '@/lib/utils';
+import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
+import { getRuntimeUrlResolver } from '@/lib/runtime-url';
 
-export function SavedSecretsList({ names, disabled, onRemove }: { names: string[]; disabled: boolean; onRemove: (name: string) => void }) {
+export function SavedSecretsList({ names, disabled, canSave, secretRoute, sideRelay, onSet, onRemove }: {
+  names: string[] | null;
+  disabled: boolean;
+  canSave: boolean | undefined;
+  secretRoute: SecretRoute | null;
+  sideRelay: SideRelay | null;
+  onSet: (name: string, value: string, entry: 'add' | 'replace') => Promise<boolean>;
+  onRemove: (name: string) => Promise<boolean>;
+}) {
   const { t } = useI18n();
-  if (names.length === 0) return null;
+  React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeUrlResolver, getRuntimeUrlResolver);
+  const answered = secretRoute !== null && secretRoute() && sideRelay?.kind !== 'unknown';
+  const refusal = !answered || canSave === true || (canSave === false && sideRelay?.kind === 'relay') ? undefined
+    : t(canSave === undefined ? 'settings.environment.secrets.olderServerNote'
+      : sideRelay?.kind === 'none' ? 'secrets.noRelay.note' : 'settings.environment.secrets.insecureNote');
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-1.5">
         <span className={SETTINGS_FIELD_LABEL_CLASS}>{t('settings.environment.secrets.label')}</span>
         <SettingsInfoHint>{t('settings.environment.secrets.info')}</SettingsInfoHint>
       </div>
-      <ul className="w-full max-w-[32rem] space-y-1">
-        {names.map((name) => (
-          <li key={name} className="flex min-h-8 items-center gap-2">
-            <span className="min-w-0 truncate font-mono text-xs text-foreground">{name}</span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              onClick={() => onRemove(name)}
-              disabled={disabled}
-              className={cn('ms-auto', SETTINGS_ICON_BUTTON_CLASS)}
-              aria-label={t('settings.environment.editor.removeAria', { name })}
-              title={t('settings.environment.editor.remove')}
-            >
-              <Icon name="delete-bin" className="h-3.5 w-3.5" />
-            </Button>
-          </li>
-        ))}
-      </ul>
+      <EnvironmentVariablesEditor
+        key={refusal === undefined ? 'allowed' : 'refused'}
+        kind="secret"
+        names={names}
+        disabled={disabled}
+        valueEntryPending={!answered}
+        valueEntryNote={refusal}
+        onSet={onSet}
+        onRemove={onRemove}
+      />
     </div>
   );
 }

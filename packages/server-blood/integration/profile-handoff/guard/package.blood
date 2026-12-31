@@ -1,0 +1,7 @@
+Package {
+    name: "ownerguard",
+    ffi: Ffi {
+        symbols: ["lstat", "realpath", "geteuid", "execv", "oc_guard_environment", "oc_guard_path"],
+        macos: Link { c_sources: ["environment.c"] },
+    },
+}

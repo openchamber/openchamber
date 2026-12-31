@@ -1,0 +1,19 @@
+namespace server
+
+test "speech keeps its fallback while prose requires enough Latin evidence" {
+    assert(say_language("Build release candidate.") == "en")
+    assert(say_language("Build release candidate.", true) == "")
+    assert(say_language("Can debug release", true) == "")
+    assert(say_language("Can debug release.", true) == "en")
+    assert(say_language("Can you debug", true) == "en")
+    assert(say_language("Can you?", true) == "")
+}
+
+test "a Latin marker counts only when its language wins" {
+    assert(say_language("Straße") == "de")
+    assert(say_language("Straße", true) == "")
+    assert(say_language("Straße debug release", true) == "de")
+    assert(say_language("the Straße release", true) == "")
+    assert(say_language("und the and Straße", true) == "de")
+    assert(say_language("und the and you Straße", true) == "en")
+}

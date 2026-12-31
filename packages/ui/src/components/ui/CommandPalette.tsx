@@ -9,6 +9,9 @@ import {
   CommandList,
   CommandShortcut,
 } from '@/components/ui/command';
+import { commandPaletteSurfaceClass } from '@/components/ui/command.styles';
+import { CommandPaletteFooter } from '@/components/ui/commandPaletteFooter';
+import { GlassRedrawGuard } from '@/components/ui/glass-redraw-guard';
 import {
   Dialog,
   DialogContent,
@@ -47,7 +50,7 @@ import {
   showDiagnosticTimeline,
 } from '@/lib/paletteCommands';
 import { appearanceCommands } from './commandPaletteAppearance';
-import { activeSearchMetadata } from './commandPaletteSessions';
+import { activeSearchMetadata, usePaletteSessions } from './commandPaletteSessions';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { toastContextFileOpenFailure, validateContextFileOpen } from '@/lib/contextFileOpenGuard';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
@@ -74,11 +77,14 @@ import { openSessionLink } from '@/lib/router/openSessionFromRoute';
 import { useMessageSearch } from '@/hooks/useMessageSearch';
 import { readMessageSearchStatus, type MessageSearchHit, type MessageSearchServerStatus } from '@/lib/messageSearch';
 import { MessageHitItem } from './commandPaletteMessages';
+import { normalizePath } from '@/components/views/files/view/fileViewPaths';
 import { messageIndexingText } from './commandPaletteMessageStatus';
 import { requestReasoningReveal } from '@/components/chat/search/reasoningReveal';
 import { useObserveProjectActionRuns, useProjectActions } from '@/components/layout/projectActionsRunnerContext';
 import { resolveProjectActionIconName } from '@/lib/projectActions';
+import { isContextWindow } from '@/lib/contextWindow/role';
 import { isSessionDirectoryAdmitted } from '@/sync/session-admission-rule';
+import { usePendingSessionRemovalStore } from '@/sync/session-optimistic-edits';
 import { useGuestActions, useGuestCommands } from '@/hooks/useGuestSurfaces';
 import { useGuestsStore } from '@/lib/guests/store';
 import { guestSessionActions, type GuestActionEntry } from '@/lib/guests/actions';
@@ -99,11 +105,11 @@ import { Button } from './button';
 
 
 type FileHit = { path: string; name: string; relativePath: string };
-const EMPTY_SESSIONS: Session[] = [];
 const NO_RANGES: MatchRange[] = [];
 const MESSAGE_PREVIEW_LIMIT = 3;
 const MESSAGE_PAGE_SIZE = 30;
 const ARCHIVED_SESSION_LIMIT = 3;
+const PANEL_WINDOW_COMMAND_IDS = new Set(['toggle-terminal', 'context-usage', 'open-notes', 'open-todos']);
 
 const WORD_SEPARATOR = /[^\p{L}\p{N}]+/u;
 const matchesWordStarts = (text: string, query: string): boolean => {
@@ -128,21 +134,10 @@ const LeadingTruncated: React.FC<{ text: string; ranges: ReadonlyArray<MatchRang
   </span>
 );
 
-const normalizePath = (value: string): string => {
-  if (!value) return '';
-  const raw = value.replace(/\\/g, '/');
-  const hadUncPrefix = raw.startsWith('//');
-  let normalized = raw.replace(/\/+/g, '/');
-  if (hadUncPrefix && !normalized.startsWith('//')) normalized = `/${normalized}`;
-  const isUnixRoot = normalized === '/';
-  const isWindowsDriveRoot = /^[A-Za-z]:\/$/.test(normalized);
-  if (!isUnixRoot && !isWindowsDriveRoot) normalized = normalized.replace(/\/+$/, '');
-  return normalized;
-};
-
 export const CommandPalette: React.FC = () => {
   const { t } = useI18n();
 
+  const inPanelWindow = isContextWindow();
   const isCommandPaletteOpen = useUIStore((s) => s.isCommandPaletteOpen);
   const setCommandPaletteOpen = useUIStore((s) => s.setCommandPaletteOpen);
   const setSettingsDialogOpen = useUIStore((s) => s.setSettingsDialogOpen);
@@ -157,14 +152,7 @@ export const CommandPalette: React.FC = () => {
   const openNewSessionDraft = useSessionUIStore((s) => s.openNewSessionDraft);
   const setCurrentSession = useSessionUIStore((s) => s.setCurrentSession);
 
-  const activeSessions = useGlobalSessionsStore(React.useCallback(
-    (state) => isCommandPaletteOpen ? state.activeSessions : EMPTY_SESSIONS,
-    [isCommandPaletteOpen],
-  ));
-  const archivedSessions = useGlobalSessionsStore(React.useCallback(
-    (state) => isCommandPaletteOpen ? state.archivedSessions : EMPTY_SESSIONS,
-    [isCommandPaletteOpen],
-  ));
+  const { activeSessions, archivedSessions } = usePaletteSessions(isCommandPaletteOpen && !inPanelWindow);
   const pinnedSessionIds = useSessionPinnedStore(React.useCallback(
     (state) => isCommandPaletteOpen ? state.ids : EMPTY_PINNED_SESSION_IDS,
     [isCommandPaletteOpen],
@@ -473,10 +461,11 @@ export const CommandPalette: React.FC = () => {
         }),
       });
     }
-    return list;
+    return inPanelWindow ? list.filter((item) => PANEL_WINDOW_COMMAND_IDS.has(item.id)) : list;
   }, [
     t,
     run,
+    inPanelWindow,
     isMobile,
     setSessionSwitcherOpen,
     openNewSessionDraft,
@@ -590,17 +579,17 @@ export const CommandPalette: React.FC = () => {
   const worktreesByProject = useSessionUIStore((state) => state.availableWorktreesByProject);
   const archivedSessionIds = React.useMemo(() => new Set(archivedSessions.map((session) => session.id)), [archivedSessions]);
   const activeSessionIds = React.useMemo(() => new Set(activeSessions.map((session) => session.id)), [activeSessions]);
+  const pendingRemovalIds = usePendingSessionRemovalStore((state) => state.ids);
+  const isListed = React.useCallback((sessionId: string, directory: string | null | undefined): boolean => (
+    !pendingRemovalIds.has(sessionId) && isSessionDirectoryAdmitted(directory, projects, worktreesByProject)
+  ), [pendingRemovalIds, projects, worktreesByProject]);
   const orderedActiveSessions = React.useMemo(
-    () => orderVisibleRootSessions(activeSessions.filter((session) => (
-      isSessionDirectoryAdmitted(resolveGlobalSessionDirectory(session), projects, worktreesByProject)
-    )), pinnedSessionIds, sessionOrderRanks),
-    [activeSessions, pinnedSessionIds, projects, sessionOrderRanks, worktreesByProject],
+    () => orderVisibleRootSessions(activeSessions.filter((session) => isListed(session.id, resolveGlobalSessionDirectory(session))), pinnedSessionIds, sessionOrderRanks),
+    [activeSessions, isListed, pinnedSessionIds, sessionOrderRanks],
   );
   const orderedArchivedSessions = React.useMemo(
-    () => orderVisibleRootSessions(archivedSessions.filter((session) => (
-      isSessionDirectoryAdmitted(resolveGlobalSessionDirectory(session), projects, worktreesByProject)
-    )), pinnedSessionIds, sessionOrderRanks),
-    [archivedSessions, pinnedSessionIds, projects, sessionOrderRanks, worktreesByProject],
+    () => orderVisibleRootSessions(archivedSessions.filter((session) => isListed(session.id, resolveGlobalSessionDirectory(session))), pinnedSessionIds, sessionOrderRanks),
+    [archivedSessions, isListed, pinnedSessionIds, sessionOrderRanks],
   );
 
   const allBranches = useGitAllBranches();
@@ -674,7 +663,7 @@ export const CommandPalette: React.FC = () => {
   const nestedWorktreePrefixesRef = React.useRef(nestedWorktreePrefixes);
   nestedWorktreePrefixesRef.current = nestedWorktreePrefixes;
 
-  const messageSearchEnabled = useUIStore((state) => state.messageSearchEnabled);
+  const messageSearchEnabled = useUIStore((state) => state.messageSearchEnabled) && !inPanelWindow;
   const messageSearchSupported = messageSearchEnabled && !isVSCodeRuntime();
   const { state: messageSearch, loadMore: loadMoreMessages } = useMessageSearch({
     query: trimmedQuery,
@@ -713,7 +702,7 @@ export const CommandPalette: React.FC = () => {
     return () => controller.abort();
   }, [isCommandPaletteOpen, messageSearch.status, messageSearchSupported, unavailableProbeKey]);
   const messageHits = ('hits' in messageSearch ? messageSearch.hits : []).flatMap((hit) => {
-    if (!isSessionDirectoryAdmitted(hit.directory, projects, worktreesByProject)) return [];
+    if (!isListed(hit.sessionId, hit.directory)) return [];
     if (archivedSessionIds.has(hit.sessionId)) return [{ ...hit, archived: true }];
     if (activeSessionIds.has(hit.sessionId)) return [{ ...hit, archived: false }];
     return [hit];
@@ -723,23 +712,12 @@ export const CommandPalette: React.FC = () => {
   const listedMessageKeys = new Set(messageHits.map((hit) => `${hit.role}:${hit.id}`));
   const archivedMessageHits = archivedAnswerUsable ? archivedAnswer.filter((hit) => (
     !listedMessageKeys.has(`${hit.role}:${hit.id}`)
-    && !activeSessionIds.has(hit.sessionId)
-    && isSessionDirectoryAdmitted(hit.directory, projects, worktreesByProject)
+    && !activeSessionIds.has(hit.sessionId) && isListed(hit.sessionId, hit.directory)
   )) : [];
   const moreArchivedMessages = archivedAnswerUsable && archivedMessageSearch.status === 'ready' && archivedMessageSearch.next !== null;
 
   React.useEffect(() => {
-    if (!isCommandPaletteOpen) {
-      setFileResults([]);
-      setFileResultsKey('');
-      return;
-    }
-    if (!fileSearchKey) {
-      setFileResults([]);
-      setFileResultsKey('');
-      return;
-    }
-    if (!currentRoot) {
+    if (!isCommandPaletteOpen || !currentRoot || !fileSearchKey) {
       setFileResults([]);
       setFileResultsKey('');
       return;
@@ -776,7 +754,7 @@ export const CommandPalette: React.FC = () => {
     if (!hasQuery) {
       return commands.filter((item) => !item.secondary).map((item) => ({ item, score: 0, ranges: NO_RANGES }));
     }
-    const all = [...commands, ...extensionCommands];
+    const all = inPanelWindow ? commands : [...commands, ...extensionCommands];
     const candidates = all.filter((item) => matchesWordStarts(item.searchText, liveTrimmed));
     const byKeywords = all.filter((item) => item.keywords
       && !matchesWordStarts(item.searchText, liveTrimmed)
@@ -785,13 +763,13 @@ export const CommandPalette: React.FC = () => {
       ...rankBySubsequence(candidates, liveTrimmed, (c) => c.searchText),
       ...rankBySubsequence(byKeywords, liveTrimmed, (c) => `${c.searchText} ${c.keywords}`),
     ].slice(0, 7);
-  }, [commands, extensionCommands, liveTrimmed, hasQuery]);
+  }, [commands, extensionCommands, inPanelWindow, liveTrimmed, hasQuery]);
 
   const scoredSettings = React.useMemo(() => {
-    if (!hasQuery) return [];
+    if (!hasQuery || inPanelWindow) return [];
     const candidates = settingsEntries.filter((item) => matchesWordStarts(item.searchText, liveTrimmed));
     return rankBySubsequence(candidates, liveTrimmed, (c) => c.searchText, { limit: 7 });
-  }, [settingsEntries, liveTrimmed, hasQuery]);
+  }, [settingsEntries, inPanelWindow, liveTrimmed, hasQuery]);
 
   const rankSessions = React.useCallback((metadata: Parameters<typeof rankConversationMetadata>[0], options: { limit: number; titlesOnly?: boolean }) => (
     rankConversationMetadata(metadata, liveTrimmed, options).flatMap((match) => {
@@ -818,7 +796,7 @@ export const CommandPalette: React.FC = () => {
   const isFileSearchStale = isCommandPaletteOpen && fileSearchKey.length > 0 && fileResultsKey !== fileSearchKey;
 
   const scoredProjects = React.useMemo(() => {
-    if (!hasQuery) return [];
+    if (!hasQuery || inPanelWindow) return [];
     const projectEntries = projects.map((project) => ({
       ...project,
       displayName: project.label || project.path.split('/').pop() || project.path,
@@ -826,7 +804,7 @@ export const CommandPalette: React.FC = () => {
     }));
     const candidates = projectEntries.filter((project) => matchesWordStarts(project.searchText, liveTrimmed));
     return rankBySubsequence(candidates, liveTrimmed, (p) => p.searchText, { limit: 7 }).map(({ item, score, ranges }) => ({ item, score, ...projectRowMatchRanges(item, ranges) }));
-  }, [projects, liveTrimmed, hasQuery]);
+  }, [projects, inPanelWindow, liveTrimmed, hasQuery]);
 
   const contextTabs = useUIStore((s) => (isCommandPaletteOpen && currentRoot ? s.contextPanelByDirectory[currentRoot]?.tabs : undefined));
   const openFiles = React.useMemo<FileHit[]>(() => {
@@ -842,11 +820,6 @@ export const CommandPalette: React.FC = () => {
         return [{ path, name: splitRelativePath(relativePath).name, relativePath }];
       });
   }, [contextTabs, currentRoot]);
-
-  const visibleFiles = hasQuery ? scoredFiles : [];
-  const visibleProjects = hasQuery ? scoredProjects : [];
-
-  const visibleOpenFiles = hasQuery ? [] : openFiles;
 
   const groupOrder = React.useMemo<('openFiles' | 'commands' | 'settings' | 'sessions' | 'files' | 'projects' | 'messages')[]>(() => {
     if (!hasQuery) return ['openFiles', 'sessions', 'commands'];
@@ -984,23 +957,23 @@ export const CommandPalette: React.FC = () => {
     >
       <DialogHeader className="sr-only">
         <DialogTitle>{t('commandPalette.title')}</DialogTitle>
-        <DialogDescription>{t('commandPalette.description')}</DialogDescription>
+        <DialogDescription>{t(inPanelWindow ? 'filesView.tree.search.placeholder' : 'commandPalette.description')}</DialogDescription>
       </DialogHeader>
       <DialogContent
-        className="gap-0 overflow-hidden p-0 max-w-[min(720px,calc(100vw-2rem))]"
+        className={cn(commandPaletteSurfaceClass, 'gap-0 overflow-hidden p-0 max-w-[min(720px,calc(100vw-2rem))]')}
         layerClassName="items-start pt-[12vh]"
         showCloseButton={false}
       >
         <Command
           loop
           shouldFilter={false}
-          className="[&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:!text-[0.6875rem] [&_[cmdk-group-heading]]:!leading-4 [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group]]:px-2 [&_[cmdk-input-wrapper]_svg]:h-4 [&_[cmdk-input-wrapper]_svg]:w-4 [&_[cmdk-item]]:px-2 [&_[cmdk-item]]:py-1.5 [&_[cmdk-item]_svg]:h-4 [&_[cmdk-item]_svg]:w-4 [&_[cmdk-item]]:typography-meta"
+          className="[&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:!text-[0.6875rem] [&_[cmdk-group-heading]]:!leading-4 [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group]]:px-2 [&_[cmdk-input-wrapper]_svg]:h-4 [&_[cmdk-input-wrapper]_svg]:w-4 [&_[cmdk-item]_svg]:h-4 [&_[cmdk-item]_svg]:w-4 [&_[cmdk-item]]:typography-meta"
         >
           <CommandInput
             ref={inputRef}
             value={query}
             onValueChange={setQuery}
-            placeholder={view === 'messages' ? t('commandPalette.messages.placeholder') : t('commandPalette.input.placeholder')}
+            placeholder={view === 'messages' ? t('commandPalette.messages.placeholder') : t(inPanelWindow ? 'filesView.tree.search.placeholder' : 'commandPalette.input.placeholder')}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing || view !== 'messages') return;
               if (event.key === 'Escape' || (event.key === 'Backspace' && query.length === 0)) {
@@ -1076,10 +1049,10 @@ export const CommandPalette: React.FC = () => {
                   </CommandGroup>
                 );
               }
-              if (groupKey === 'openFiles' && visibleOpenFiles.length > 0) {
+              if (groupKey === 'openFiles' && openFiles.length > 0) {
                 return (
                   <CommandGroup key="openFiles" heading={t('commandPalette.group.openFiles')}>
-                    {visibleOpenFiles.map((file) => renderFileItem(file, 'open-file', NO_RANGES))}
+                    {openFiles.map((file) => renderFileItem(file, 'open-file', NO_RANGES))}
                   </CommandGroup>
                 );
               }
@@ -1129,17 +1102,17 @@ export const CommandPalette: React.FC = () => {
                   </React.Fragment>
                 );
               }
-              if (groupKey === 'files' && visibleFiles.length > 0) {
+              if (groupKey === 'files' && scoredFiles.length > 0) {
                 return (
                   <CommandGroup key="files" heading={t('commandPalette.group.files')}>
-                    {visibleFiles.map(({ item, ranges }) => renderFileItem(item, 'file', ranges))}
+                    {scoredFiles.map(({ item, ranges }) => renderFileItem(item, 'file', ranges))}
                   </CommandGroup>
                 );
               }
-              if (groupKey === 'projects' && visibleProjects.length > 0) {
+              if (groupKey === 'projects' && scoredProjects.length > 0) {
                 return (
                   <CommandGroup key="projects" heading={t('commandPalette.group.projects')}>
-                    {visibleProjects.map(({ item: project, nameRanges, pathRanges }) => (
+                    {scoredProjects.map(({ item: project, nameRanges, pathRanges }) => (
                       <CommandItem
                         key={`project:${project.id}`}
                         value={`project:${project.id}`}
@@ -1165,14 +1138,9 @@ export const CommandPalette: React.FC = () => {
             )}
           </CommandList>
           </div>
-          {isMobile ? null : (
-          <div className="flex items-center gap-4 border-t border-border px-3 py-1.5 typography-micro text-muted-foreground" aria-hidden="true">
-            <span><kbd className="font-sans">↑↓</kbd> {t('commandPalette.footer.navigate')}</span>
-            <span><kbd className="font-sans">↵</kbd> {t('commandPalette.footer.open')}</span>
-            <span><kbd className="font-sans">esc</kbd> {t('commandPalette.footer.close')}</span>
-          </div>
-          )}
+          {isMobile ? null : <CommandPaletteFooter />}
         </Command>
+        <GlassRedrawGuard />
       </DialogContent>
     </Dialog>
   );

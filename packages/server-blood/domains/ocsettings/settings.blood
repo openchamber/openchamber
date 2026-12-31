@@ -1,0 +1,179 @@
+namespace ocsettings
+
+@derive(Copy, std.Eq)
+pub enum Status { Missing, Blank, Invalid, Unavailable, Valid }
+
+pub struct Options {
+    pub selection: Vec<str> = [],
+    pub missing: Vec<str> = []
+    // Folders open on this server besides the launch folder.
+    pub opened: Vec<str> = []
+    pub surface: str = ""
+    pub overview: bool = false
+    pub outbound_proxy: bool = false
+    pub desktop_network: bool = false
+    pub local_control: bool = false
+    pub local_render: bool = false
+    pub local_workflow: bool = false
+    pub home: str = ""
+    pub cwd: str = ""
+}
+
+pub struct Snapshot {
+    pub json: str
+    pub settings: Status
+    pub preferences: Status
+}
+
+pub struct Reader {
+    directory: str
+    instance: std.json.Value = .Null
+    profile: std.json.Value = .Null
+}
+
+pub fn Reader.new(data_dir: str) -> Reader {
+    Reader { directory: data_dir.clone() }
+}
+
+priv fn field(doc: std.json.Value, key: str) -> std.json.Value {
+    doc.get(key) ?? .Null
+}
+
+priv fn text(doc: std.json.Value, key: str) -> str {
+    field(doc, key).as_str() ?? ""
+}
+
+priv fn keys_of(doc: std.json.Value) -> Vec<str> {
+    let result: Vec<str> = []
+    if doc is .Object { keys, .. } {
+        for i in 0..keys.len() { result.push(keys.get(i).clone()) }
+    }
+    result
+}
+
+priv fn surface_name(name: str) -> bool {
+    name == "desktop" || name == "web" || name == "mobile" || name == "vscode"
+}
+
+// ECMAScript whitespace includes BOM and excludes NEXT LINE.
+priv fn js_space(c: std.text.Char) -> bool {
+    c == 65279 || (c != 133 && std.text.is_whitespace(c))
+}
+
+priv fn trim(s: str) -> str {
+    let start = s.len()
+    let end: u64 = 0
+    let pos: u64 = 0
+    for c in s.chars() {
+        let next = pos + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if !js_space(c) {
+            if start == s.len() { start = pos }
+            end = next
+        }
+        pos = next
+    }
+    if start >= end { return "" }
+    s[start..end].clone()
+}
+
+/// Whether the OPENCHAMBER_OVERVIEW_ENABLED value offers Overview, as in
+/// overview/feature-flag.ts of web.
+pub fn overview_enabled(raw: str) -> bool {
+    match std.text.ascii_lower_str(trim(raw)) {
+        "1" | "true" | "yes" | "on" => true,
+        _ => false,
+    }
+}
+
+priv fn stored(key: str, value: std.json.Value) -> bool {
+    valid(key, value) || fractional_budget(key, value)
+}
+
+priv fn valid_document(doc: std.json.Value, profile: bool) -> bool {
+    if !doc.is_object() { return false }
+    if !profile {
+        for key in keys_of(doc) {
+            // An unknown icon from another version must not invalidate unrelated settings.
+            if key == "nodeIcon" { continue }
+            if !stored(key, field(doc, key)) { return false }
+        }
+        return true
+    }
+    let fields = field(doc, "fields")
+    if (field(doc, "version").as_f64() ?? 0.0) != 1.0 || !fields.is_object() { return false }
+    for key in keys_of(fields) {
+        if key == "nodeIcon" { continue }
+        let entry = field(fields, key)
+        if !entry.is_object() { return false }
+        if entry.get_view("value") is .Some(value) {
+            if !stored(key, value) { return false }
+        } else if entry.get_view("surfaces").is_some() && !field(entry, "surfaces").is_object() {
+            return false
+        }
+        let surfaces = field(entry, "surfaces")
+        for name in keys_of(surfaces) {
+            let own = field(surfaces, name)
+            let .Some(value) = own.get_view("value") else { return false }
+            if !surface_name(name) || !stored(key, value) { return false }
+        }
+    }
+    true
+}
+
+priv fn refresh(path: str, profile: bool, mut accepted: std.json.Value) -> Status needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 16777216) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound { return .Missing }
+            return .Unavailable
+        }
+    }
+    let source = bytes.to_str() ?? return .Invalid
+    let blank = for c in source.chars() {
+        if c != 0 && !js_space(c) { break false }
+    } else { true }
+    if blank { return .Blank }
+    let start: u64 = if source.starts_with("\u{feff}") { 3 } else { 0 }
+    // The generic Value decoder rejects a valid document at 128 containers.
+    // Doc parses iteratively; bound the depth of the owned Value as well.
+    let parsed = std.json.Doc.parse_with(source[start..source.len()], std.json.ParseOptions { max_depth: 1024 }) ?? return .Invalid
+    let doc = parsed.to_value()
+    if !valid_document(doc, profile) { return .Invalid }
+    accepted = doc
+    .Valid
+}
+
+priv fn unreadable(status: Status, accepted: std.json.Value) -> bool {
+    status == .Invalid || status == .Unavailable || (status != .Valid && !accepted.is_null())
+}
+
+pub fn Reader.read(mut reader: Reader, options: Options) -> Snapshot needs { std.sys.Fs } {
+    if !ocdirlock.rooted(reader.directory) || reader.directory.contains("\u{0}") {
+        return Snapshot { json: response(Map.new(), options, false).encode(), settings: .Unavailable, preferences: .Unavailable }
+    }
+    let settings = refresh(std.path.join(reader.directory, "settings.json"), false, mut reader.instance)
+    let preferences = refresh(std.path.join(reader.directory, "preferences.json"), true, mut reader.profile)
+    let surface = trim(options.surface)
+    let merged = Map.new<str, std.json.Value>()
+    for key in keys_of(reader.instance) {
+        if key == "nodeIcon" && machine_icon(field(reader.instance,key)).is_none() { continue }
+        if reader.profile.is_null() || !profile_key(key) {
+            merged.insert(key.clone(), field(reader.instance, key))
+        }
+    }
+    let fields = field(reader.profile, "fields")
+    for key in keys_of(fields) {
+        if !profile_key(key) { continue }
+        let entry = field(fields, key)
+        let own = field(field(entry, "surfaces"), surface)
+        if own.get_view("value").is_some() {
+            merged.insert(key.clone(), field(own, "value"))
+        } else if entry.get_view("value").is_some() {
+            merged.insert(key.clone(), field(entry, "value"))
+        }
+    }
+    // The surface reader reopens the stored view after base migrations. When
+    // either source is unreadable, those migrations were never published.
+    let migrated = !surface_name(surface) || (!unreadable(settings, reader.instance) && !unreadable(preferences, reader.profile))
+    let json = response(merged, options, migrated).encode()
+    Snapshot { json, settings, preferences }
+}

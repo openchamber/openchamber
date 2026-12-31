@@ -1,0 +1,57 @@
+namespace ocsession
+
+priv fn dispatch(move p: Pending) -> Step {
+    let data = p.data.clone()
+    let create = p.input.op == .Create
+    let prompt = text(data, "prompt")
+    p.input.id = trim(p.input.id)
+    if create { p.input.id = "" }
+    else {
+        if p.input.id == "" { return error(400, "sessionId is required") }
+        if prompt == "" { return error(400, "prompt is required") }
+    }
+    let goal = flag(data, "goal")
+    if !goal && data.get_view("goalTokenBudget").is_some() { return error(400, "goalTokenBudget requires goal") }
+    if goal && prompt == "" { return error(400, "prompt is required when goal is enabled") }
+    if data.get_view("goalTokenBudget") is .Some(tokens) {
+        let n = tokens.as_u64() ?? 0
+        if n < 1000 || n > 100000000 { return error(400, "goalTokenBudget must be an integer from 1000 to 100000000") }
+    }
+    if prompt == "" {
+        let model = text(data, "model")
+        let provider = text(data, "providerID")
+        let name = text(data, "modelID")
+        let slash = model.find("/") ?? 0
+        if slash > 0 && slash + 1 < model.len() {
+            provider = model[0..slash].clone()
+            name = model[slash + 1..model.len()].clone()
+        }
+        if provider == "" || name == "" {
+            for key in ["model", "providerID", "modelID"] {
+                let raw = field(data, key)
+                if !raw.is_null() && raw.as_str() != .Some("") {
+                    return error(400, "model must be a 'provider/model' reference, or providerID with modelID")
+                }
+            }
+        }
+        if provider == "openchamber" && name == "auto" {
+            return error(400, "Auto cannot be selected for an empty session; provide a prompt or a specific model")
+        }
+    }
+    let kind: Kind = if create { .Create } else if p.input.op == .Send { .Send } else { .Fork }
+    call(move p, kind, data.encode())
+}
+
+priv fn receipt(p: Pending, row: std.json.Value) -> Step {
+    let id = text(row, "sessionId")
+    let directory = text(row, "directory")
+    if id == "" || directory == "" || !field(row, "promptDispatched").is_bool() || !field(row, "dispatchedAsCommand").is_bool() {
+        return error(502, "Invalid dispatch receipt")
+    }
+    if p.kind != .Create && directory != p.input.directory { return error(502, "Unexpected dispatch directory") }
+    if p.kind == .Send && (id != p.input.id || text(row, "action") != "send") { return error(502, "Unexpected dispatch target") }
+    if p.kind == .Fork && (text(row, "sourceSessionId") != p.input.id || id == p.input.id || text(row, "action") != "fork") {
+        return error(502, "Unexpected fork target")
+    }
+    done(row.encode())
+}

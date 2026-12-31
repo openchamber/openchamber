@@ -1,0 +1,155 @@
+namespace oclead
+
+test "recap removes private identifiers and paths without dropping product names or ratios" {
+    let .Ok(f) = try filters() else { assert(false); return }
+    for line in ["ses_x","squad_7","wakeOnDone","lead.board","{key:value}","src/main.ts.","C:\\Users\\Test.txt","/tmp","`Linux`"] {
+        assert(leak(f,line) != "")
+    }
+    for line in ["OpenChamber starts.","Node.js works.","Доступ є 24/7.","The install/native checks passed.","Перевірка пакетів/вебу пройшла."] {
+        assert(leak(f,line) == "")
+    }
+    assert(excerpt(f,"Installation works without packages/web.",100) == "Installation works without the web package.")
+    assert(excerpt(f,"Linux works. The very long detail goes here. Signing is fixed.",50) == "Linux works. [Text omitted] Signing is fixed.")
+}
+
+priv fn recap_recovery() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("lead")?
+    defer temp.close_quiet()
+    let dir = temp.join("private")?
+    let _ = {
+        let db = ocorchestrator.open(dir)?
+        defer db.close()
+        db.run("INSERT INTO lead_summaries(owner,attempted,generated,summary) VALUES('ses_a',2,3,'Ready')",[])?
+        assert(owners(db)?.len() == 1)
+        let failed = reconcile(db,"ses_a") { req =>
+            if req.op == "session" { return ok(parsed(r#"{"id":"ses_a","metadata":{"openchamber":{"lead":{"at":1}}}}"#)) }
+            assert(req.op == "metadata")
+            assert(field(field(field(req.data,"openchamber"),"lead"),"summary") == parsed(r#"{"sessionId":"ses_a","at":3,"text":"Ready"}"#))
+            error(503,"Lost acknowledgement")
+        }?
+        assert(failed.status == 503)
+    }
+    let db = ocorchestrator.open(dir)?
+    defer db.close()
+    assert(owners(db)?.len() == 1)
+    let saved = reconcile(db,"ses_a") { req =>
+        assert(req.op == "session")
+        ok(parsed(r#"{"id":"ses_a","metadata":{"openchamber":{"lead":{"at":1,"summary":{"sessionId":"ses_a","at":3,"text":"Ready"}}}}}"#))
+    }?
+    assert(saved.status == 200 && owners(db)?.is_empty())
+    db.run("DELETE FROM lead_summaries WHERE owner='ses_a'",[])?
+    assert(db.scalar("SELECT count(*) FROM lead_recap_sync")? == 0)
+}
+
+test "a saved team recap survives a lost acknowledgement without a second write" {
+    provide { std.sys.Host, ocorchestrator.Native } {
+        let result: Option<()> = try recap_recovery()
+        assert(result.is_some())
+    }
+}
+
+test "recap distinguishes a live coordinator from repeated waits and ages out progress" {
+    let .Ok(f) = try filters() else { assert(false); return }
+    let work = Work { id:"squad_a",title:"Mobile",kind:"squad",state:"working",since:1 }
+    let wait = parsed(r#"{"tasks":[{"key":"device","state":"running","progressAt":3000000,"attempt":{"waitSince":1,"updates":[{"state":"waiting","waitingFor":"Android emulator"}]}}]}"#)
+    let fact = work_fact(work,3000000,wait,.Null)
+    let prompt = overall(f,[fact],1)
+    assert(prompt.contains("1 of 2") && prompt.contains("No progress") && prompt.contains("Android emulator"))
+    let manager = parsed(r#"{"requests":[{"batch":2}],"tasks":[{"key":"coordinator","state":"queued","queuedAt":3000000}]}"#)
+    let active = work_fact(work,3000000,manager,.Null)
+    let old = work_fact(work,4800000,manager,.Null)
+    assert(active.moved && active.status == "in progress" && !old.moved && old.status == "unfinished")
+    assert(basis(Snapshot { work:[active] }) != basis(Snapshot { work:[old] }))
+}
+
+test "language ignores logs, system messages, quoted text and external attachments" {
+    assert(recap_prose("INFO Starting server\nERROR Failed to connect to the database") == "")
+    assert(recap_prose("Ok!")=="" && recap_prose("ТАК!")=="" && recap_prose("Ні.")=="")
+    assert(recap_prose("Перевір це\n<pasted_content id=\"1\">The project is ready for the release.</pasted_content>") == "Перевір це")
+    assert(user_prose(parsed(r#"{"type":"user","text":"Attached English","metadata":{"openchamberContext":{"text":"Перевір це"}}}"#)) == "Перевір це")
+    assert(user_prose(parsed(r#"{"type":"user","text":"<background-result>the job is done"}"#)) == "")
+}
+
+priv fn generate_test() needs { std.sys.Env, std.sys.Fs, ocorchestrator.Native } fails { std.sys.IoError, ocorchestrator.Error } {
+    let temp = std.r#test.TempDir.with_prefix("lead")?
+    defer temp.close_quiet()
+    let db = ocorchestrator.open(temp.join("private")?)?
+    defer db.close()
+    let scope = Scope { authorized:true,caller:"user",session:"ses_a",now:3000000 }
+    let input = parsed(r#"{"sessionId":"ses_a","locale":"en"}"#)
+    let session = parsed(r#"{"id":"ses_a","metadata":{"openchamber":{"lead":{"at":1,"answered":["old@1"],"digest":{"questions":[{"id":"old","at":1,"title":"Hidden","question":"Private?"},{"id":"next","at":2,"title":"Device","question":"Which Mac?"}]}},"leadPublished":{"first":true,"private":false}}}}"#)
+    let roster = parsed(r#"{"owner":"ses_a","workers":[],"squads":[],"waits":[],"snapshot":true,"complete":true}"#)
+    let pool = stored_board_pool(r#"{"owner":"ses_a","directory":"/p","poolId":"pool_ab","tasks":[{"key":"test","title":"Test","state":"queued"}]}"#)
+    db.run("INSERT INTO pools VALUES('pool_ab','ses_a',1,?,'{}')",[.Text(pool)])?
+    let first = overview(db,scope,"/p",input,session,roster,parsed("[]"),true) { req =>
+        if req.op == "publication" {
+            assert(req.data == .Str("first"))
+            return ok(parsed(r#"{"id":"first","type":"assistant","finish":"stop","time":{"completed":1},"content":[{"type":"text","text":"The release works."}]}"#))
+        }
+        if req.op == "userLanguage" { return ok(.Str("uk")) }
+        if req.op == "choice" { return ok(.Str("configured")) }
+        if req.op == "session" { return ok(session) }
+        if req.op == "metadata" { assert(req.data.encode().contains("Готово.")); return ok(.Null) }
+        assert(req.op == "generate" && text(req.data,"selection") == "configured-only" && text(req.data,"system").contains("Ukrainian"))
+        let prompt = text(req.data,"prompt")
+        assert(prompt.contains("Which Mac?") && !prompt.contains("Private?") && prompt.contains("The release works."))
+        if prompt.contains("an internal ID") { return ok(parsed(r#"{"text":"Готово."}"#)) }
+        return ok(parsed(r#"{"text":"ses_private"}"#))
+    }?
+    assert(text(first.body,"summary") == "Готово." && !flag(field(first.body,"refresh"),"needed"))
+    assert(text(field(first.body,"pools").at(0) ?? .Null,"poolId") == "pool_ab")
+    assert(count(field(first.body,"refresh"),"nextAllowedAt") == 3900000)
+    let changed = put(input,"locale",.Str("uk"))
+    let pending = overview(db,scope,"/p",changed,session,roster,parsed("[]"),true) { _ => assert(false); error(503,"unexpected") }?
+    assert(flag(pending.body,"summaryOutdated") && flag(field(pending.body,"refresh"),"needed"))
+    scope.now = 4000000
+    let failed = overview(db,scope,"/p",changed,session,roster,parsed("[]"),true) { req =>
+        if req.op == "userLanguage" { return ok(.Str("uk")) }
+        if req.op == "choice" { return ok(.Str("other")) }
+        assert(req.op == "generate" && !text(req.data,"prompt").contains("The release works."))
+        Reply { status:404,body:parsed(r#"{"reason":"not-configured","choice":"none","requested":false}"#) }
+    }?
+    let refresh = field(failed.body,"refresh")
+    assert(text(refresh,"reason") == "not-configured" && count(refresh,"nextAllowedAt") == 4030000)
+    assert(count(failed.body,"summaryAt") == 3000000 && text(failed.body,"summary") == "Готово.")
+    scope.now += 1
+    let retried = overview(db,scope,"/p",changed,session,roster,parsed("[]"),true) { req =>
+        if req.op == "choice" { return ok(.Str("other")) }
+        if req.op == "userLanguage" { return ok(.Str("uk")) }
+        assert(req.op == "generate")
+        Reply { status:503,body:parsed(r#"{"reason":"no-response","choice":"other","requested":true}"#) }
+    }?
+    assert(count(field(retried.body,"refresh"),"nextAllowedAt") == 4900001)
+    let current = saved_recap(db,scope.session)?
+    assert(claim(db,scope.session,5000000,current)?)
+    assert(!claim(db,scope.session,5000001,current)?)
+    scope.now = 5000001
+    let joined = overview(db,scope,"/p",changed,session,roster,parsed("[]"),true) { req =>
+        assert(req.op == "join")
+        let result = try db.run("DELETE FROM lead_summary_flights WHERE owner='ses_a'",[])
+        assert(result.is_ok())
+        ok(number(5000251))
+    }?
+    assert(!flag(field(joined.body,"refresh"),"running"))
+    let next = parsed(r#"{"id":"ses_a","metadata":{"openchamber":{"lead":{"at":5000002}}}}"#)
+    scope.now = 5000003
+    let fresh = overview(db,scope,"/p",changed,next,roster,parsed("[]"),false) { _ => error(503,"unexpected") }?
+    assert(text(fresh.body,"summary") == "" && field(fresh.body,"summaryAt").is_null())
+    db.run("INSERT INTO pools VALUES('pool_bad','ses_a',1,'{','{}')",[])?
+    scope.now = 5000000
+    let stale = overview(db,scope,"/p",changed,session,roster,parsed("[]"),true) { _ => assert(false); error(503,"unexpected") }?
+    assert(flag(stale.body,"stale") && field(stale.body,"pools").len() == 1)
+    let worker = parsed(r#"{"id":"ses_worker","live":10,"held":true}"#)
+    let event = parsed(r#"{"parentSessionId":"ses_a","sessionId":"ses_worker","deliveryProblem":true,"dispatchedAt":9,"provider":{"stall":{"since":5}}}"#)
+    let status = member(db,scope,worker,[],[event],true)?
+    assert(text(status,"state") == "failed" && count(status,"stateSince") == 9 && count(field(status,"providerStall"),"since") == 5)
+    let cancelled = parsed(r#"{"id":"ses_worker","report":{"state":"cancelled","at":10,"summary":"Stopped"}}"#)
+    assert(text(member(db,scope,cancelled,[],[],true)?,"state") == "failed")
+}
+
+test "refresh retries a leaked reply once, preserves published cursors and isolates unread squads" {
+    provide { std.sys.Host, ocorchestrator.Native } {
+        let result: Option<()> = try generate_test()
+        assert(result.is_some())
+    }
+}

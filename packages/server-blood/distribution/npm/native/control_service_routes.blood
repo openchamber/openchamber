@@ -1,0 +1,59 @@
+namespace core
+
+priv fn cs_deny(c: Call, status: f64, message: u64, code: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let body = c.lead_dict(["error"], [message])?
+    if !c.cs_nil(code)? { c.set(body, "code", code)? }
+    c.lead_dict(["status", "body"], [c.number(status)?, body])?
+}
+
+pub fn cs_receive(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let body = c.arg(0)
+    let action = c.cs_optional(body, "action")?
+    if !(core.napi.js_type(c.env, action)? is .Text) { action = c.string("")? }
+    let tool = c.method(c.arg(1), "get", [action])?
+    if c.lead_truth(tool)? {
+        return cs_deny(c, 403.0, c.string("${c.text(action)?} is available only to agents through the ${c.text(tool)?} tool")?, c.null())?
+    }
+    let input = c.cs_optional(body, "input")?
+    if !(core.napi.js_type(c.env, input)? is .Object) || core.napi.js_is_array(c.env, input)? { input = c.object()? }
+    c.lead_dict(["action", "input", "directory"], [action, input, c.cs_optional(body, "contextDirectory")?])?
+}
+
+pub fn cs_refusal(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let d = c.arg(0)
+    let action = c.get(c.arg(1), "action")?
+    let input = c.get(c.arg(1), "input")?
+    let hub = c.lead_truth(c.arg(2))?
+    if hub {
+        let blocked = c.lead_invoke(d, "squadArtifactRefusal", [action, input])?
+        if c.lead_truth(blocked)? { return cs_deny(c, core.napi.js_f64(c.env, c.get(blocked, "status")?)?, c.get(blocked, "message")?, c.get(blocked, "code")?)? }
+    } else if c.lead_truth(c.method(c.get(d, "SCHEDULER_ACTIONS")?, "has", [action])?)? {
+        let target = c.lead_invoke(d, "parseWorkTarget", [c.get(input, "target")?])?
+        if c.cs_read(target, "kind")? == "node" { return cs_deny(c, 403.0, c.string("Only the agent scheduler tool can schedule on another machine.")?, c.null())? }
+    }
+    let peer = c.lead_truth(c.method(c.get(d, "TARGETED_AGENT_ACTIONS")?, "has", [action])?)? || c.lead_truth(c.method(c.get(d, "HOLDER_AGENT_ACTIONS")?, "has", [action])?)?
+    let path = c.text(c.method(c.arg(3), "toLowerCase", [])?)?
+    let route = c.text(c.get(d, "NODE_AGENT_ROUTE")?)?
+    if path == route || path == "$route/" {
+        if !hub || !peer { return cs_deny(c, 403.0, c.string("This route accepts paired hub agent actions only.")?, c.null())? }
+    } else if hub && peer { return cs_deny(c, 403.0, c.string("Use the paired hub agent route for this action.")?, c.null())? }
+    if hub && peer {
+        if c.lead_truth(c.lead_invoke(d, "areRemoteMachinesBlocked", [])?)? { return cs_deny(c, 403.0, c.get(d, "REMOTE_MACHINES_BLOCKED_ERROR")?, c.string("enterprise_mode")?)? }
+        let dir = c.cs_string(c.cs_read(input, "directory")?)?
+        if !c.cs_nil(c.get(input, "target")?)? || !c.cs_nil(c.get(c.arg(1), "directory")?)? || (c.lead_truth(dir)? && (c.lead_truth(c.lead_invoke(d, "isUnderNodesRoot", [dir])?)? || c.lead_truth(c.lead_invoke(d, "isSpaceKey", [dir])?)?)) {
+            return cs_deny(c, 400.0, c.string("A paired hub can act only on this machine.")?, c.string("no_transit")?)?
+        }
+    }
+    c.null()
+}
+
+pub fn cs_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = c.arg(0)
+    let out = c.lead_dict(["error"], [c.get(error, "message")?])?
+    let code = c.get(error, "code")?
+    if !(core.napi.js_type(c.env, code)? is .Undefined) { c.set(out, "code", code)? }
+    if core.napi.js_is_true(c.env, c.get(error, "partial")?)? {
+        for key in ["partial", "partialAction", "sessionId", "directory"] { c.set(out, key, c.get(error, key)?)? }
+    }
+    out
+}

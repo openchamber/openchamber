@@ -1,0 +1,26 @@
+namespace core
+
+// The return value tells Node whether to reconnect the tunnel, or on release whether to start its idle timer.
+pub fn spaces_relay_use(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let tunnel = c.arg(0)
+    let event = c.text(c.arg(1))?
+    let parked = c.get(tunnel, "parkedAt")?
+    let held = core.napi.js_type(c.env, parked)? != .Null
+    if event == "terminal" {
+        if !held { c.set(tunnel, "parkedAt", c.arg(2))? }
+        return c.boolean(false)
+    }
+    if event == "release" {
+        let users = spaces_num(c, tunnel, "users")? - 1.0
+        c.set(tunnel, "users", c.number(users)?)?
+        return c.boolean(users <= 0.0)
+    }
+    if event == "acquire" {
+        c.set(tunnel, "users", c.number(spaces_num(c, tunnel, "users")? + 1.0)?)?
+        if held && core.napi.js_f64(c.env, c.arg(2))? - core.napi.js_f64(c.env, parked)? < core.napi.js_f64(c.env, c.arg(3))? {
+            return c.boolean(false)
+        }
+    }
+    c.set(tunnel, "parkedAt", c.null())?
+    c.boolean(held && event != "connected")
+}

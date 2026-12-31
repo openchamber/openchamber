@@ -1,0 +1,57 @@
+namespace core
+
+pub fn account_theme_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    match c.text(c.arg(1))? {
+        "invalid" => tree_result(c, "rejected", "Invalid theme key")?,
+        "changed" => tree_result(c, "changed", "")?,
+        "other" => tree_result(c, "deferred", "The other part of the theme changed locally")?,
+        "image" => tree_result(c, "deferred", "Theme refers to a different background file")?,
+        "pending" => tree_result(c, "deferred", "The replacement background has not arrived")?,
+        "conflict" => tree_result(c, "deferred", "A local theme or image already uses this file")?,
+        _ => {
+            let revision = if core.napi.js_is(c.env, c.get(c.arg(0), "type")?, "put")? {
+                c.call(c.arg(2), c.undefined(), [c.get(c.arg(0), "item")?])?
+            } else { c.null() }
+            knowledge_applied(c, revision)?
+        },
+    }
+}
+
+pub fn account_theme_group(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let op = c.arg(0)
+    let parts = c.arg(1)
+    let id = core.napi.js_at(c.env, parts, 0)?
+    if !core.napi.js_truthy(c.env, id)? || !core.napi.js_truthy(c.env, c.call(c.arg(2), c.undefined(), [id])?)? { return c.boolean(false) }
+    if core.napi.js_len(c.env, parts)? > 2 { return c.boolean(false) }
+    let image = core.napi.js_at(c.env, parts, 1)?
+    if !account_missing(c, image)? && !core.napi.js_is(c.env, image, "background")? { return c.boolean(false) }
+    let key = if account_missing(c, image)? { c.call(c.arg(3), c.undefined(), [id])? }
+        else { c.call(c.arg(3), c.undefined(), [id, image])? }
+    if !core.napi.js_same(c.env, key, c.get(op, "key")?)? || !core.napi.js_is(c.env, c.get(op, "scope")?, "global")? {
+        return c.boolean(false)
+    }
+    let groups = c.arg(4)
+    let batch = c.method(groups, "get", [id])?
+    if account_missing(c, batch)? {
+        batch = c.object()?
+        let _ = c.method(groups, "set", [id, batch])?
+    }
+    c.set(batch, if account_missing(c, image)? { "theme" } else { "image" }, op)?
+    c.boolean(true)
+}
+
+pub fn account_theme_image(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let document = c.arg(0)
+    let current = c.arg(1)
+    let next = if core.napi.js_truthy(c.env, document)? {
+        c.call(c.arg(2), c.undefined(), [document])?
+    } else { current }
+    if core.napi.js_is(c.env, c.arg(3), "put")? {
+        if !core.napi.js_truthy(c.env, c.arg(4))? || !core.napi.js_same(c.env, next, c.arg(4))? ||
+            core.napi.js_same(c.env, document, c.null())? { return c.null() }
+        return c.arg(4)
+    }
+    if core.napi.js_truthy(c.env, current)? && core.napi.js_same(c.env, next, current)? &&
+        !core.napi.js_same(c.env, document, c.null())? { return current }
+    c.undefined()
+}

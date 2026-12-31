@@ -1,0 +1,3 @@
+core.memoryPass core_memory_pass call
+core.memoryBound core_memory_bound call
+core.memoryDocument core_memory_document call

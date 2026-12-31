@@ -1,0 +1,7 @@
+namespace ocplugins
+
+test "a file address on Windows keeps its drive" {
+    assert windows_file("/c:/dir/../x.ts", "/c:/dir/../x.ts") == .Some("C:/x.ts")
+    for path in ["/dir/x.ts", "//srv/share/x.ts", "/C:x.ts", "/C:"] { assert windows_file(path, path).is_none() }
+    assert windows_file("/C:/a\\b.ts", "/C:/a%5Cb.ts").is_none()
+}

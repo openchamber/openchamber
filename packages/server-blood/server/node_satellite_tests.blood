@@ -1,0 +1,237 @@
+namespace server
+
+// A made-up machine: its identity signs the file key below.
+priv const KEEP_SERVER: str = "BCL2BPJII-LzmwdO0kNeA8qvl8MmNYpJt2yJOGPJtzw"
+priv const KEEP_PROOF: str = r#"{"v":1,"serverId":"BCL2BPJII-LzmwdO0kNeA8qvl8MmNYpJt2yJOGPJtzw","signingPublicJwk":{"crv":"P-256","kty":"EC","x":"Wz2qpWAxcYS3Lvl0Av-wV-HXQxJTtBCA8CRMeZhfdxk","y":"5esql3SRiy3Mqjy2BFuT66Qjnly7l9s4NjF4bYVRP4o"},"encryptionPublicJwk":{"crv":"P-256","kty":"EC","x":"LASTiHD4iyy2xW4MCa_94H8EtwU01Qj6OG7lVZOq4FA","y":"kLmobQ6msWto4No0VMa01RaO-5YkUNfp7qLp3Vru-lo"},"signature":"LrQDuE_zt9lSYggdw52Wi9qulzXocaUFZq5bIAaRigjZJ-Eo6iHC0OKN-z1xK15qZHfjpN9wqcmisbmC-HuaNA"}"#
+priv const KEEP_OTHER: str = r#"{"id":"abcdefabcdef","name":"Other","serverId":"server-other-identity","source":"pairing","clientId":"client-c","auto":false,"agents":false,"addedAt":"today","lastSeenAt":null,"last":null,"routes":[],"satellite":[{"identity":"host/kept","cloneUrl":"https://host/kept","files":[],"sourceDirectory":"/x","sourcePrefix":""}],"futureField":{"a":1}}"#
+
+priv layer KeepApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
+    needs { DesktopChannel, PushDisk, FetchNative, http.Client, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, ocrepo.Native, std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Put,"/api/openchamber/nodes/{id}/satellite",2140)?
+        b.add(http.Method.Delete,"/api/openchamber/nodes/{id}/satellite",2141)?
+        b.add(http.Method.Get,"/api/openchamber/nodes/{id}/projects/match",1925)?
+    }
+    fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        admission(req,project_access(req,config),BrowserSession {})
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        pages.with_mutex { mut p => p.calls.insert(meta.conn_id.slot,CallTicket { id:meta.request_id,browser:meta.request_id,until:0 }) }
+        if req.route_id == 1925 {
+            let writes = file_writes(config)
+            defer { let _ = writes.into_inner() }
+            let reader = settings_reader(config)
+            defer { let _ = reader.into_inner() }
+            return .Reply(project_send(req,meta,config,pages,writes,reader))
+        }
+        .Reply(node_satellite_request(req,meta,config,pages))
+    }
+}
+
+priv fn keep_git(root: str, args: Vec<str>) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command("/usr/bin/git")
+    cmd.cwd = root.clone()
+    cmd.env = .Some(["HOME=$root","GIT_CONFIG_NOSYSTEM=1"])
+    cmd.args = args.clone()
+    let _ = std.sys.Process.run(cmd)?
+}
+
+priv fn keep_book(profile: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    std.sys.Fs.make_dir_all("$profile/nodes")?
+    let node = "{\"id\":\"$CREATE_NODE\",\"name\":\"B\",\"serverId\":\"$KEEP_SERVER\",\"source\":\"pairing\",\"clientId\":\"client-b\",\"auto\":true,\"addedAt\":\"today\",\"lastSeenAt\":null,\"last\":null,\"routes\":[{\"kind\":\"direct\",\"url\":\"http://127.0.0.1:5001\"}],\"satellite\":[],\"laterField\":7}"
+    let dir = std.os.DirFd.open_dir("$profile/nodes")?
+    defer dir.close_quiet()
+    for (name,text) in [("nodes.json","{\"version\":1,\"nodes\":[$node,$KEEP_OTHER],\"importedDesktopHosts\":[\"h\"]}"),("credentials.json","{\"$CREATE_NODE\":{\"token\":\"$CREATE_TOKEN\"}}")] {
+        std.sys.write_text("$profile/nodes/$name",text)?
+        let file = dir.open_at_bytes(std.bytes.of_str(name),std.os.O_CLOEXEC,0)?
+        defer std.os.close_quiet(move file)
+        std.os.fchmod(file.borrow().raw_fd(),0o600)?
+    }
+}
+
+// One answer of the machine for each state it can report.
+priv fn keep_machine(rows: str, files: str = r#"{"written":[".env"],"kept":[]}"#, status: u16 = 200) -> http.ClientStubConfig {
+    let stub = http.ClientStubConfig.empty()
+    for (at,body) in [("/health","{\"serverId\":\"$KEEP_SERVER\"}"),
+        ("/api/openchamber/node/status","{\"v\":1,\"serverId\":\"$KEEP_SERVER\",\"slots\":{\"total\":1,\"busy\":0,\"free\":1},\"satellite\":$rows}"),
+        ("/api/client-auth/clients",r#"{"clients":[{"id":"client-b","clientKind":"hub"}]}"#),
+        (NODE_SATELLITE_KEY.clone(),KEEP_PROOF.clone())] {
+        stub.routes.push(http.StubRoute.text(.Get,.Exact { path:at.clone() },200,body))
+    }
+    stub.routes.push(http.StubRoute.text(.Put,.Exact { path:NODE_SATELLITE_LIST.clone() },200,"{\"satellite\":$rows}"))
+    stub.routes.push(http.StubRoute.text(.Post,.Exact { path:NODE_SATELLITE_FILES.clone() },status,files))
+    stub
+}
+
+priv fn keep_row(state: str) -> str {
+    "[{\"identity\":\"github.com/acme/app\",\"state\":\"$state\",\"directory\":\"/srv/app\",\"fetchedAt\":\"2026-12-06T10:00:00.000Z\",\"error\":null,\"prefix\":\"\"}]"
+}
+
+priv fn keep_put(root: str, files: str) -> http.TestReq {
+    http.TestReq.put("/api/openchamber/nodes/$CREATE_NODE/satellite").host("localhost:4321")
+        .body_json("{\"directory\":${std.json.encode(root)},\"files\":$files}")
+}
+
+priv fn keep_delete() -> http.TestReq {
+    http.TestReq.delete("/api/openchamber/nodes/$CREATE_NODE/satellite?identity=github.com%2Facme%2Fapp").host("localhost:4321")
+}
+
+test "keeping a project ready on a machine is saved, delivered, refused and withdrawn only with its confirmation" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, FetchNative, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, ocrepo.Native } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-keep")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let folder = std.r#test.TempDir.with_prefix("keep-project")?
+        defer folder.close_quiet()
+        let root = std.sys.Fs.resolve(folder.path())?
+        let config = Access { root:root.clone(),port:4321,token:"owner",upstream:4099,managed:true,server_id:"server-hub-a-identity",
+            profile:profile(path,root),options:octrust.Options { home:path.clone(),global_dirs:[] },policy:.Some(occapabilities.PolicyEnv.capture()) }
+        assert valid_profile(config)
+        keep_git(root,["init","-q","-b","main"])?
+        keep_git(root,["remote","add","origin","https://github.com/Acme/App.git"])?
+        std.sys.write_text("$root/.gitignore",".env\n")?
+        std.sys.write_text("$root/tracked","x")?
+        std.sys.write_text("$root/.env","fixture-secret")?
+        keep_git(root,["add",".gitignore","tracked"])?
+        keep_book(path)?
+        let grant = store_for(config)
+        let invite = grant.issue(ocpairing.Options {})?
+        let hub = grant.redeem(ocpairing.Redemption { pairingId:invite.id.clone(),secret:invite.secret.clone(),
+            clientKind:"hub",hubServerId:"server-hub-c-identity" })?.clientToken.clone()
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let book = "$path/nodes/nodes.json"
+        let original = std.sys.Fs.read_text(book)?
+        provide { http.Client.Stub(keep_machine(keep_row("cloning"))), KeepApp(config,pages) } {
+            let app = http.TestServer.new()?
+            for (req,status) in [(keep_put(root,"[]"),401u16),(keep_delete(),401),(keep_put(root,"[]").bearer(CREATE_TOKEN),401),
+                (keep_put(root,"[]").bearer(hub),403),(keep_delete().bearer(hub),403),
+                (keep_put("/etc","[]").bearer("owner"),400),(keep_put("$root/..","[]").bearer("owner"),400)] { told(app.call(req),status,"error") }
+            told(app.call(keep_put(root,"[\"tracked\"]").bearer("owner")),400,"path_not_ignored")
+            for bad in ["[\"../outside\"]","[\"/etc/passwd\"]","[\".git/config\"]"] { told(app.call(keep_put(root,bad).bearer("owner")),400,"invalid_path") }
+            assert std.sys.Fs.read_text(book)? == original
+            assert http.ClientStubCtrl.requests().is_empty()
+            let answer = app.call(keep_put(root,"[\"./.env\"]").bearer("owner"))
+            told(answer,200,r#""state":"cloning""#)
+            assert !(std.text.from_utf8_slice(answer.body) ?? "https://").contains("https://")
+            let listed = false
+            for sent in http.ClientStubCtrl.requests() {
+                if !sent.url.ends_with(NODE_SATELLITE_LIST) { continue }
+                let .Json { data } = sent.body else { assert false; return }
+                assert data == r#"{"projects":[{"identity":"github.com/acme/app","cloneUrl":"https://github.com/Acme/App.git","prefix":""}]}"#
+                assert sent.headers.get("authorization") == .Some("Bearer $CREATE_TOKEN")
+                listed = true
+            }
+            assert listed
+            let saved = std.sys.Fs.read_text(book)?
+            for field in [r#""laterField":7"#,r#""futureField":{"a":1}"#,r#""identity":"host/kept""#,r#""importedDesktopHosts":["h"]"#,r#""fileKey""#] {
+                if !saved.contains(field) { std.test.fail_msg("lost $field: $saved") }
+            }
+        }
+        // Folders without an address stay in the machine's list and are never offered.
+        let stub = keep_machine("[]")
+        stub.routes.push(http.StubRoute.text(.Get,.Exact { path:"/api/openchamber/node/projects" },200,
+            r#"{"projects":[{"directory":"/srv/plain","name":"plain","identity":null},{"directory":"/srv/app","name":"app","identity":"github.com/acme/app"},{"directory":"/srv/other","name":"other","identity":null}]}"#))
+        provide { http.Client.Stub(move stub), KeepApp(config,pages) } {
+            let app = http.TestServer.new()?
+            let ask = http.TestReq.get("/api/openchamber/nodes/$CREATE_NODE/projects/match?directory=${ocproxy.encode_directory(root,false)}").host("localhost:4321").bearer("owner")
+            told(app.call(ask.clone()),200,r#""checkouts":[{"directory":"/srv/app","name":"app"}],"kept":true"#)
+            keep_git(root,["remote","remove","origin"])?
+            told(app.call(keep_put(root,"[]").bearer("owner")),400,"no_origin")
+            keep_git(root,["remote","add","origin","/srv/local/app.git"])?
+            told(app.call(keep_put(root,"[]").bearer("owner")),400,"no_origin")
+            keep_git(root,["remote","set-url","origin","https://github.com/acme/app.git"])?
+        }
+        // The folder is ready: the file goes out once, then again only when it changes.
+        provide { http.Client.Stub(keep_machine(keep_row("ready"))) } {
+            for _ in 0..2 {
+                node_satellite_pass(config,pages,CREATE_NODE,false)
+                assert keep_states(config,pages)? == r#"ready []"#
+            }
+            assert keep_sent() == 1
+            for sent in http.ClientStubCtrl.requests() {
+                if sent.body is .Json { data } { assert !data.contains("fixture-secret") && !data.contains(std.enc.base64_str(std.bytes.of_str("fixture-secret"),.Standard)) }
+            }
+            std.sys.write_text("$root/.env","fixture-second")?
+            node_satellite_pass(config,pages,CREATE_NODE,false)
+            assert keep_sent() == 2 && keep_states(config,pages)? == r#"ready []"#
+        }
+        for (files,status,expected) in [(r#"{"written":[],"kept":[]}"#,200u16,"did not confirm"),(r#"{"error":"Not found"}"#,404,"insecure_route"),
+            (r#"{"error":"No project","code":"project_not_found"}"#,404,"No project"),(r#"{"error":"busy"}"#,503,"sending_files")] {
+            provide { http.Client.Stub(keep_machine(keep_row("ready"),files,status)) } {
+                node_satellite_forget(pages,CREATE_NODE,"github.com/acme/app")
+                node_satellite_pass(config,pages,CREATE_NODE,false)
+                let state = keep_states(config,pages)?
+                if !state.contains(expected) || state.starts_with("ready") { std.test.fail_msg("$status: $state") }
+            }
+        }
+        // Neither another repository nor a file Git now tracks leaves this computer.
+        provide { http.Client.Stub(keep_machine(keep_row("ready"))) } {
+            keep_git(root,["remote","set-url","origin","https://github.com/acme/other.git"])?
+            node_satellite_forget(pages,CREATE_NODE,"github.com/acme/app")
+            node_satellite_pass(config,pages,CREATE_NODE,false)
+            assert keep_states(config,pages)?.contains("no longer has this repository")
+            keep_git(root,["remote","set-url","origin","https://github.com/acme/app.git"])?
+            keep_git(root,["add","-f",".env"])?
+            node_satellite_pass(config,pages,CREATE_NODE,false)
+            assert keep_states(config,pages)?.contains("no longer ignores")
+            keep_git(root,["rm","-q","--cached",".env"])?
+            assert keep_sent() == 0
+            let env = std.sys.EnvMap.empty()
+            for name in ["OPENCHAMBER_ENTERPRISE_MODE","OPENCHAMBER_ALLOW_NETWORK_ACCESS","OPENCHAMBER_ALLOW_REMOTE_MACHINES"] { env = env.set(name,"1")? }
+            let closed = config.clone()
+            closed.policy = .Some(provide { std.sys.Env.Fixed(move env) } { occapabilities.PolicyEnv.capture() })
+            node_satellite_pass(closed,pages,CREATE_NODE,false)
+            assert keep_sent() == 0 && keep_states(closed,pages)?.contains("administrator turned off sending")
+            provide { KeepApp(closed,pages) } {
+                let app = http.TestServer.new()?
+                told(app.call(keep_put(root,"[\".env\"]").bearer("owner")),403,NODE_SATELLITE_NO_FILES)
+            }
+            let off = std.sys.EnvMap.empty().set("OPENCHAMBER_ENTERPRISE_MODE","1")?
+            closed.policy = .Some(provide { std.sys.Env.Fixed(move off) } { occapabilities.PolicyEnv.capture() })
+            let before = http.ClientStubCtrl.requests().len()
+            node_satellite_pass(closed,pages,CREATE_NODE,true)
+            assert http.ClientStubCtrl.requests().len() == before
+            provide { KeepApp(closed,pages) } {
+                let app = http.TestServer.new()?
+                told(app.call(keep_put(root,"[]").bearer("owner")),403,"turned off other machines")
+                told(app.call(keep_delete().bearer("owner")),403,"turned off other machines")
+            }
+        }
+        // Turned off while the machine is away: the entry stays until it answers.
+        provide { http.Client.Stub(http.ClientStubConfig.empty()), KeepApp(config,pages) } {
+            told(http.TestServer.new()?.call(keep_delete().bearer("owner")),200,r#""state":"removing""#)
+            node_satellite_pass(config,pages,CREATE_NODE,false)
+            assert std.sys.Fs.read_text(book)?.contains(r#""removing":true"#)
+        }
+        provide { http.Client.Stub(keep_machine("[]")) } {
+            node_satellite_pass(config,pages,CREATE_NODE,false)
+            let emptied = false
+            for sent in http.ClientStubCtrl.requests() {
+                if sent.body is .Json { data } { if data == r#"{"projects":[]}"# { emptied = true } }
+            }
+            assert emptied
+            let saved = std.sys.Fs.read_text(book)?
+            assert !saved.contains("github.com/acme/app") && saved.contains("host/kept") && saved.contains(r#""laterField":7"#)
+        }
+    }
+}
+
+priv fn keep_sent() -> u64 needs { http.ClientStubCtrl } {
+    let count: u64 = 0
+    for sent in http.ClientStubCtrl.requests() { if sent.url.ends_with(NODE_SATELLITE_FILES) { count += 1 } }
+    count
+}
+
+priv fn keep_states(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> str
+    needs { occapabilities.Idna, std.sys.Fs, std.os.Libc } fails { std.NotFound } {
+    let book = machine_book(config) ?? fail std.NotFound {}
+    let rows = node_satellite_rows(book,CREATE_NODE) ?? fail std.NotFound {}
+    let row = node_satellite_views(config,pages,CREATE_NODE,rows).at(0) ?? fail std.NotFound {}
+    "${field_text(row,"state")} ${(row.get("refusedFiles") ?? .Null).encode()}"
+}

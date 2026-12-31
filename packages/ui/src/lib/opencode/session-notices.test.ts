@@ -25,6 +25,18 @@ const instructionsUpdate = (sources: string[], text = "updated"): Message => ({
 })
 
 describe("readSessionNotice: shown", () => {
+  test("video reports retain their owner and state through a folded tool part without exposing the wrapper", () => {
+    for (const state of ["completed", "error", "cancelled"]) {
+      const message = synthetic(undefined, { source: "generate_video", state, path: "cut.mp4", jobID: "video_clip" },
+        `<background-result kind="video" id="video_clip" state="${state}">\nResult\n</background-result>`)
+      const notice = readSessionNotice(message)
+      if (!notice) throw new Error("Missing video notice")
+      expect(notice).toEqual({ kind: "video", jobID: "video_clip", state, path: "cut.mp4", sessionID: "ses_1", messageID: "msg_1", text: "Result" })
+      expect(readSessionNoticePart(sessionNoticePart(message, notice, "owner", "after"))).toEqual(notice)
+    }
+    expect(readSessionNotice(synthetic(undefined, { source: "generate_video", state: "running", jobID: "video_clip" }))).toBeUndefined()
+  })
+
   test("an answer from a lead's digest and a hand-over read from their metadata, with or without a description", () => {
     expect(readSessionNotice(synthetic(undefined, { openchamberLeadAnswer: { question: "Which license?", answer: "MIT" } }, "answer text"))).toEqual({
       kind: "lead-answer",

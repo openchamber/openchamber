@@ -1,0 +1,25 @@
+namespace server
+
+test "guest workflows reject stale, disabled and revoked grants" {
+    let g = ocguest.Guest { id: "first", storage: "active", frame: true, bundled: false,
+        git: false, requested: ["workflows","service"], granted: ["workflows","service"], blocked: [], schemes: [] }
+    let snap = GuestSnapshot { guest: .Some(g.clone()), revision: "a", settings: "{}", storage_enabled: true }
+    assert(guest_flow_access("first","active",snap).is_none())
+    let .Some(stale) = guest_flow_access("first","other",snap) else { assert(false); return }
+    assert(stale.status == 404)
+    let .Some(other) = guest_flow_access("second","active",snap) else { assert(false); return }
+    assert(other.status == 404)
+    snap.storage_enabled = false
+    let .Some(disabled) = guest_flow_access("first","active",snap) else { assert(false); return }
+    assert(disabled.status == 403)
+    g.granted = []
+    snap.revision = "b"
+    snap.guest = .Some(g.clone())
+    let .Some(revoked) = guest_flow_access("first","active",snap) else { assert(false); return }
+    assert(revoked.status == 403)
+    snap.storage_enabled = true
+    g.granted = ["service"]
+    snap.guest = .Some(g)
+    let .Some(partial) = guest_flow_access("first","active",snap) else { assert(false); return }
+    assert(partial.status == 403)
+}

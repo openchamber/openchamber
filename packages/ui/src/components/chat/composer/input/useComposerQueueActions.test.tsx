@@ -9,11 +9,15 @@ import { useHeldQueuedSendRestore } from '@/hooks/useHeldQueuedSendRestore';
 import { useHeldQueuedSendStore } from '@/stores/useHeldQueuedSendStore';
 import { useInputStore } from '@/sync/input-store';
 import type { MessageQueueTarget, QueuedMessage } from '@/stores/messageQueueStore';
+import { useInlineCommentDraftStore } from '@/stores/useInlineCommentDraftStore';
+import { setPanelCommentSaver } from '@/lib/contextWindow/panelCommentEdits';
+import { registerCommentEditor } from '@/components/comments/openCommentEdits';
 import type { ComposerSendHandlers } from './composerSendHandlers';
 import { useComposerQueueActions } from './useComposerQueueActions';
+import { offerComposerVideo, useComposerVideoOffer, videoDraftKey } from './useComposerFileIntake';
 import type { ComposerReference } from '../composerReferences';
 
-type Session = { identity: ChatDraftIdentity; target: MessageQueueTarget; text: string; references?: ComposerReference[]; reveal?: React.Dispatch<React.SetStateAction<string | null>> };
+type Session = { identity: ChatDraftIdentity; target: MessageQueueTarget; text: string; commented?: boolean; references?: ComposerReference[]; reveal?: React.Dispatch<React.SetStateAction<string | null>> };
 const sessionA: Session = {
     identity: { runtimeKey: 'runtime', directory: '/repo', sessionId: 'ses_a' },
     target: { runtimeKey: 'runtime', directory: '/repo', sessionId: 'ses_a' },
@@ -36,6 +40,7 @@ let composerMessage = '';
 let takenForEdit: QueuedMessage | null = null;
 let takeForEdit: Promise<void> = Promise.resolve();
 const shownDraft: React.RefObject<ChatDraftIdentity | null> = { current: null };
+const composerRef = { current: null };
 const restoredDrafts: Array<{ sessionId: string | null | undefined; text: string }> = [];
 let mentionRead: Promise<void> = Promise.resolve();
 let queueWrite: Promise<void> = Promise.resolve();
@@ -64,11 +69,13 @@ const waitForPendingAttachments = async (): Promise<boolean> => {
 
 function Probe({ session }: { session: Session }) {
     useHeldQueuedSendRestore(getChatDraftIdentityKey(session.identity), null);
+    useComposerVideoOffer(composerRef, videoDraftKey(session.identity, null));
     React.useEffect(() => { shownDraft.current = session.identity; }, [session.identity]);
     queueActions = useComposerQueueActions({
         inlineContext: {
-            isMobileCommentOpen: () => false, hasDrafts: false, attachmentsToSend: () => [],
-            inlineDraftTarget: null, consumeDrafts: () => [],
+            isMobileCommentOpen: () => false, hasDrafts: session.commented ?? false, attachmentsToSend: () => [],
+            inlineDraftTarget: { directory: session.identity.directory, sessionKey: session.target.sessionId },
+            consumeDrafts: useInlineCommentDraftStore.getState().consumeDrafts,
         },
         attachmentWork: { waitForPendingAttachments },
         largePasteState: { largeTextPasteOffer: null },
@@ -82,7 +89,7 @@ function Probe({ session }: { session: Session }) {
                 writeChatDraft(target, '', []);
             },
         },
-        editorState: { composerRef: { current: null } },
+        editorState: { composerRef },
         sendHandlers,
         sendAvailability: { getCurrentInputSnapshot: () => ({ message: session.text, hasContent: true }) },
         sessionScope: {
@@ -110,7 +117,7 @@ function Probe({ session }: { session: Session }) {
             setOpenSharedPageKey: session.reveal ?? (() => {}),
             availableSkills: [], referenceLinksIn: () => [], sessionMentionsIn: () => [], rememberSessionMentions: () => {},
         },
-        selection: { currentProviderId: 'provider', currentModelId: 'model', mailboxTarget: null, currentAgentName: undefined, currentVariant: 'high' },
+        selection: { currentProviderId: 'provider', currentModelId: 'model', currentModelMetadata: undefined, mailboxTarget: null, currentAgentName: undefined, currentVariant: 'high' },
         mentionAttachments: {
             sanitizeAttachmentsForSend: (attachments) => [...(attachments ?? [])],
             prepareReadOnSendMentions: async () => {
@@ -177,6 +184,51 @@ test('queueing stops on a pending page, then keeps its position with a marker wh
     expect(queuedContext[0]).toMatchObject({ text: `${queued[0].content.slice(8, -7)}\nprepared page` });
 });
 
+test('a queued message carries the text of a comment still open for editing', async () => {
+    const target = { directory: '/repo', sessionKey: 'ses_a' };
+    const drafts = useInlineCommentDraftStore.getState();
+    const draftId = drafts.addDraft(target, { source: 'file', fileLabel: 'a.ts', startLine: 1, endLine: 1, code: 'x', language: '', text: 'old words' });
+    if (!draftId) throw new Error('comment was not created');
+    const unregister = registerCommentEditor(target, () => drafts.updateDraft(target, draftId, { text: 'new words' }));
+    try {
+        render({ ...sessionA, commented: true });
+        await act(async () => { await queueActions.handleQueueMessage(); });
+        expect(queued).toHaveLength(1);
+        expect(JSON.stringify(queuedContext)).toContain('new words');
+        expect(JSON.stringify(queuedContext)).not.toContain('old words');
+    } finally {
+        unregister();
+    }
+});
+
+for (const { name, next, sent } of [
+    { name: 'another chat opened meanwhile queues nothing', next: { ...sessionB, commented: true }, sent: [] },
+    { name: 'text typed meanwhile in the same chat is queued', next: { ...sessionA, commented: true, text: 'longer question in A' }, sent: [{ sessionId: 'ses_a', content: 'longer question in A' }] },
+]) {
+    test(`queueing while the panel window saves its comment edits: ${name}`, async () => {
+        let asked = 0;
+        let answer: () => void = () => {};
+        setPanelCommentSaver(() => {
+            asked += 1;
+            return new Promise((resolve) => { answer = () => resolve(null); });
+        });
+        try {
+            render({ ...sessionA, commented: true });
+            const queueing = queueActions.handleQueueMessage();
+            await act(async () => { for (let tick = 0; tick < 20; tick += 1) await Promise.resolve(); });
+            render(next);
+            await act(async () => {
+                answer();
+                await queueing;
+            });
+            expect(queued).toEqual(sent);
+            expect(asked).toBe(1);
+        } finally {
+            setPanelCommentSaver(null);
+        }
+    });
+}
+
 afterEach(() => {
     act(() => { root.unmount(); });
     dom.restore();
@@ -184,6 +236,28 @@ afterEach(() => {
 });
 
 describe('queueing while picked files are still read', () => {
+    test('a video picked during a file read stops both resumed and fresh Queue actions', async () => {
+        fileReadsPending = true;
+        const pending = queueActions.handleQueueMessage();
+        await Promise.resolve();
+        expect(fileReadWaits).toBe(1);
+        let offer: ReturnType<typeof offerComposerVideo>;
+        act(() => {
+            offer = offerComposerVideo(composerRef, {
+                draftKey: videoDraftKey(sessionA.identity, null),
+                file: new File(['video'], 'clip.mp4', { type: 'video/mp4' }),
+                target: { bytes: 20 * 1024 * 1024, resolution: 720 }, t: (key) => key, attach: async () => {},
+            });
+        });
+        await finishFileReads();
+        await pending;
+        await queueActions.handleQueueMessage();
+        expect(queued).toEqual([]);
+        act(() => offer?.cancel());
+        await queueActions.handleQueueMessage();
+        expect(queued).toEqual([{ sessionId: sessionA.identity.sessionId, content: sessionA.text }]);
+    });
+
     test('queues /compact without capturing a model the composer only displays', async () => {
         await render({ ...sessionA, text: '/compact' });
         await queueActions.handleQueueMessage();

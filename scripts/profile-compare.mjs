@@ -75,7 +75,7 @@ Measurement:
 
 Locations:
   --root <dir>             Worktrees, builds, server state, seed and Chrome
-                           profiles (default: tmp/perf-compare)
+                           profiles (default: .tmp/perf-compare)
   --output <dir>           Results (default: <root>/results). A rerun resumes:
                            runs whose summary exists are skipped
   --port <port>            Server port (default: 4799)
@@ -141,7 +141,7 @@ const SCRIPTS = {
 const parseArgs = (argv) => {
   const options = {
     before: "HEAD", after: null, scenarios: [], pairs: "auto", maxMinutes: 20, runs: 1, why: "auto", build: "prod",
-    renderProbe: false, saveTrace: false, forceAccessibility: false, root: join(REPO_ROOT, "tmp/perf-compare"), output: null, port: 4799, fixturePort: 4798,
+    renderProbe: false, saveTrace: false, forceAccessibility: false, root: join(REPO_ROOT, ".tmp/perf-compare"), output: null, port: 4799, fixturePort: 4798,
     opencodeBinary: undefined, dryRun: false,
   }
   for (let index = 0; index < argv.length; index += 1) {
@@ -281,7 +281,7 @@ const stepTotals = (steps) => {
   return [...totals.values()].map((entry) => ({ ...entry, seconds: Math.round(entry.seconds) }))
 }
 
-const distFor = (worktree, build) => (build === "diag" ? join(worktree, "tmp/web-dist-diag") : join(worktree, "packages/web/dist"))
+const distFor = (worktree, build) => (build === "diag" ? join(worktree, "tmp/web-dist-diag") : join(worktree, "dist"))
 
 /** Creates or reuses the side's worktree and build; returns the dist to serve. */
 const prepareSide = async (side, source, options, log) => {
@@ -305,7 +305,7 @@ const prepareSide = async (side, source, options, log) => {
       console.log(`  Removing the stale ${side} worktree (built from ${stamp.hash}).`)
       git(["worktree", "remove", "--force", worktree])
     }
-    mkdirSync(dirname(worktree), { recursive: true })
+    mkdirSync(dirname(worktree), { recursive: true, mode: 0o700 })
     git(["worktree", "add", "--detach", worktree, source.commit])
     // --index: files the diff adds must be tracked there too, as they are here.
     if (source.patch?.length) git(["apply", "--binary", "--index"], { cwd: worktree, input: source.patch })
@@ -317,19 +317,19 @@ const prepareSide = async (side, source, options, log) => {
   console.log(`${side}: ${worktree} verified identical to ${source.label} (${source.hash}).`)
   if (!needsBuild) return { worktree, dist }
   if (!existsSync(join(worktree, "node_modules"))) await log.time("install", side, () => runOrThrow(`${side}: bun install`, "bun", ["install", "--frozen-lockfile"], { cwd: worktree, log: join(logs, `${side}-install.log`) }))
-  const web = join(worktree, "packages/web")
+  const browser = join(worktree, "packages/ui/browser")
   const env = isolatedEnv({ NODE_OPTIONS: "--max-old-space-size=6144" })
   await log.time("build", side, async () => {
+    if (existsSync(join(worktree, "scripts/build-builtin-extensions.mjs"))) {
+      await runOrThrow(`${side}: builtin extensions`, "bun", ["scripts/build-builtin-extensions.mjs"], { cwd: worktree, env, log: join(logs, `${side}-build-extensions.log`) })
+    }
     if (options.build === "prod") {
-      await runOrThrow(`${side}: production build`, "bun", ["run", "build", "--sourcemap", "hidden"], { cwd: web, env, log: join(logs, `${side}-build-prod.log`) })
+      await runOrThrow(`${side}: production build`, "bun", ["x", "vite", "build", "--outDir", dist, "--sourcemap", "hidden"], { cwd: browser, env, log: join(logs, `${side}-build-prod.log`) })
       return
     }
     // An older commit predates the diagnostic config; it is a build tool, not app code.
-    if (!existsSync(join(web, "vite.diag.config.ts"))) copyFileSync(join(REPO_ROOT, "packages/web/vite.diag.config.ts"), join(web, "vite.diag.config.ts"))
-    if (existsSync(join(worktree, "scripts/build-builtin-extensions.mjs"))) {
-      await runOrThrow(`${side}: builtin extensions`, "bun", ["../../scripts/build-builtin-extensions.mjs"], { cwd: web, env, log: join(logs, `${side}-build-diag.log`) })
-    }
-    await runOrThrow(`${side}: diagnostic build`, "bun", ["x", "vite", "build", "--config", "vite.diag.config.ts"], { cwd: web, env, log: join(logs, `${side}-build-diag.log`) })
+    if (!existsSync(join(browser, "vite.diag.config.ts"))) copyFileSync(join(REPO_ROOT, "packages/ui/browser/vite.diag.config.ts"), join(browser, "vite.diag.config.ts"))
+    await runOrThrow(`${side}: diagnostic build`, "bun", ["x", "vite", "build", "--config", "vite.diag.config.ts"], { cwd: browser, env, log: join(logs, `${side}-build-diag.log`) })
   })
   const updated = readJson(stampFile)
   writeFileSync(stampFile, JSON.stringify({ ...updated, builds: { ...updated.builds, [options.build]: source.hash } }, null, 2))

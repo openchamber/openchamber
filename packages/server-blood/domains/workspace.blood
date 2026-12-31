@@ -1,0 +1,26 @@
+Workspace {
+    members: [
+        "http", "ocservicehost", "ocaccess", "ocaccountsource", "ocaccountsync", "ocanswers", "ocauthority",
+        "ocagentconfig", "occomposer", "ocfiles/search", "ocgit", "ocgitdiff",
+        "ocmemory", "ocmove", "ocskills", "octerminal", "octrust", "ocworktrees", "ocworktrees/lifecycle",
+        "ocbrowser", "occaller", "occapabilities", "occatalog", "occhatassets",
+        "occhildren", "occlassify", "occompact", "ocdesk", "ocdiagnostics",
+        "ocdirlock", "ocdispatch", "ocdispatchsource", "ocdrafts", "ocevents", "ocevidencesource",
+        "ocextworkflow", "ocfiles", "ocflow", "ocfolders", "ocgitindex", "ocgitlive",
+        "ocgitlog", "ocgitnet", "ocgitrange", "ocgitrefs", "ocgoals", "ocguest",
+        "ocguestservice", "ocgueststore", "ochook", "ocinvocation", "ocissuer",
+        "ocissuer/ocwindowissuer", "ocknowledge", "oclead", "oclimit", "oclivemembers",
+        "ocmagic", "ocmcp", "ocnodes", "ocnotify", "ocoauth", "ocorchestrator", "ocpairing",
+        "ocpasskey", "ocpermissions", "ocplacement", "ocplugins", "ocpolicy",
+        "ocprincipal", "ocprocess", "ocprojects", "ocproviderconfig", "ocproxy",
+        "ocqueue", "ocquota", "ocreplay", "ocrepo", "ocrouting", "ocruntimebinding",
+        "ocsatellite", "ocschedule", "ocschedule/ocprojectstore", "ocsearch",
+        "ocsession", "ocsessionmembership", "ocsettings", "ocsnapshot", "ocsnippetsync",
+        "ocspaces", "ocsquad", "ocstatic", "ocstorage", "ocsync", "octeam", "octhemes",
+        "octodos", "octracked", "ocuisecret", "ocunlockedsource", "ocunread",
+        "ocusage", "ocwait", "ocwalkthrough", "ocwarming", "ocwatch"
+    ]
+    grants: [
+        Grant { via: ["git", "diff"], allow_ffi: true, allow_callbacks: ["blood_diff_abi_version", "blood_diff_lines", "blood_diff_patch", "blood_diff_unified", "blood_differ_free", "blood_differ_lines", "blood_differ_new", "blood_differ_unified", "blood_edit_find", "blood_edit_replace"] }
+    ]
+}

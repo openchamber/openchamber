@@ -2,7 +2,8 @@ import React from 'react';
 
 import type { ToolPart } from '@/lib/opencode/model';
 import { toolContentShellChars } from '@/lib/opencode/toolContentShells';
-import { getSyncSessionDirectory } from '@/sync/sync-refs';
+import { getKnownSessionDirectory } from '@/sync/known-session';
+import { useSessionDirectory } from '@/sync/sync-context';
 import { completeToolContent } from '@/sync/tool-content-completion';
 import { afterDelay } from '@/lib/timing/afterDelay';
 
@@ -23,15 +24,17 @@ export const useToolContentCompletion = (
   const [failedAttempt, setFailedAttempt] = React.useState<number | null>(null);
   const [slowAttempt, setSlowAttempt] = React.useState<number | null>(null);
   const { sessionID, messageID } = part;
+  const sessionDirectory = useSessionDirectory(sessionID);
 
   React.useEffect(() => {
     if (!needed || !isShell) return;
     let active = true;
-    const directory = getSyncSessionDirectory(sessionID);
+    const directory = sessionDirectory ?? getKnownSessionDirectory(sessionID);
     if (!directory) {
       setFailedAttempt(attempt);
       return;
     }
+    setFailedAttempt((failed) => failed === attempt ? null : failed);
     const cancelProgress = afterDelay(PROGRESS_DELAY_MS, () => setSlowAttempt(attempt));
     completeToolContent({ directory, storeDirectory, sessionID }, messageID).then(
       () => { if (active) setFailedAttempt(attempt); },
@@ -41,7 +44,7 @@ export const useToolContentCompletion = (
       active = false;
       cancelProgress();
     };
-  }, [attempt, isShell, messageID, needed, sessionID, storeDirectory]);
+  }, [attempt, isShell, messageID, needed, sessionDirectory, sessionID, storeDirectory]);
 
   const retry = React.useCallback(() => setAttempt((value) => value + 1), []);
   if (!isShell) return { status: 'whole' };

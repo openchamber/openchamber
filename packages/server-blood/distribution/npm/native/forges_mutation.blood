@@ -1,0 +1,249 @@
+namespace core
+
+pub fn fgm_kinds(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows: Vec<u64> = []
+    for kind in ["change-request-create", "change-request-update", "change-request-merge", "change-request-ready",
+        "change-request-draft", "change-request-base", "change-request-update-branch", "change-request-rebase",
+        "change-request-comment", "change-request-comment-update", "change-request-comment-delete", "change-request-review",
+        "change-request-review-comment", "change-request-review-comment-update", "change-request-review-comment-delete",
+        "change-request-review-discard", "change-request-review-dismiss", "issue-comment", "issue-update", "issue-comment-update",
+        "issue-comment-delete", "change-request-state", "issue-state", "change-request-labels", "issue-labels", "issue-assignees",
+        "change-request-reviewers", "change-request-thread-reply", "change-request-thread-resolve", "change-request-thread-start",
+        "discussion-comment", "discussion-comment-update", "discussion-comment-delete", "discussion-state", "discussion-answer",
+        "discussion-labels", "discussion-update"] { rows.push(c.string(kind)?) }
+    fg_freeze(c, core.napi.js_list(c.env, rows)?)?
+}
+
+priv fn fgm_error(c: Call, code: str, message: str, record: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string(message)?])?
+    c.set(error, "code", c.string(code)?)?
+    fg_if(c, error, "record", record)?
+    core.napi.js_throw(c.env, error)?
+}
+
+priv fn fgm_invalid(c: Call) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    fgm_error(c, "INVALID_SOURCE_CONTROL_MUTATIONS", "Source control mutation storage is invalid", c.null())?
+}
+
+priv fn fgm_shape(c: Call, value: u64, required: [str], optional: [str]) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !fg_binding_object(c, value)? { return false }
+    let allowed: Vec<str> = []
+    for key in required {
+        if !core.napi.js_own(c.env, value, key)? { return false }
+        allowed.push(key.clone())
+    }
+    for key in optional { allowed.push(key.clone()) }
+    for key in fg_keys(c, value)? {
+        if !allowed.contains(key) { return false }
+    }
+    true
+}
+
+priv fn fgm_safe(c: Call, value: u64, min: f64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isSafeInteger", [value])?)? &&
+        core.napi.js_f64(c.env, value)? >= min
+}
+
+priv fn fgm_project(c: Call, project: u64, provider: u64, hooks: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !fgm_shape(c, project, ["id", "owner", "name"], [])? ||
+        forge_word(c, project, "id")?.is_empty() || forge_word(c, project, "name")?.is_empty() { return false }
+    let owner = c.get(project, "owner")?
+    !forge_text(c, owner)?.is_empty() || (core.napi.js_is(c.env, owner, "")? &&
+        core.napi.js_is_true(c.env, c.method(hooks, "topLevel", [provider])?)?)
+}
+
+priv fn fgm_result(c: Call, value: u64, provider: u64, hooks: u64, target: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !target && core.napi.js_type(c.env, value)? is .Undefined { return value }
+    let out = c.object()?
+    if target {
+        if !fgm_shape(c, value, ["repositoryId", "bindingRevision", "primaryRemote", "project"], ["number", "head", "base", "headSha"])? ||
+            forge_word(c, value, "repositoryId")?.is_empty() || forge_word(c, value, "primaryRemote")?.is_empty() ||
+            !fgm_safe(c, c.get(value, "bindingRevision")?, 0.0)? { fgm_invalid(c)? }
+        out = fg_pick(c, value, ["repositoryId", "bindingRevision", "primaryRemote"])?
+    } else if !fgm_shape(c, value, [], ["project", "number", "head", "base", "headSha", "state", "merged", "outcome",
+        "stacked", "ready", "draft", "commented", "failureStatus", "failureCode"])? { fgm_invalid(c)? }
+    let project = c.get(value, "project")?
+    if target || !(core.napi.js_type(c.env, project)? is .Undefined) {
+        if !fgm_project(c, project, provider, hooks)? { fgm_invalid(c)? }
+        project = fg_pick(c, project, ["id", "owner", "name"])?
+        if target { c.set(out, "project", project)? }
+    }
+    for key in ["number", "head", "base", "headSha", "state", "merged", "outcome", "stacked", "ready", "draft", "commented", "failureStatus", "failureCode"] {
+        let item = c.get(value, key)?
+        if core.napi.js_type(c.env, item)? is .Undefined { continue }
+        let valid = match key {
+            "number" => fgm_safe(c, item, 1.0)?,
+            "failureStatus" => fgm_safe(c, item, 400.0)? && core.napi.js_f64(c.env, item)? <= 599.0,
+            "outcome" => match forge_text(c, item)? { "queued" | "merging" | "auto-merge" | "cancelled" => true, _ => false },
+            "merged" | "stacked" | "ready" | "draft" | "commented" => core.napi.js_type(c.env, item)? is .Bool,
+            _ => !forge_text(c, item)?.is_empty(),
+        }
+        if !valid { fgm_invalid(c)? }
+        c.set(out, key, item)?
+    }
+    if !target && git_present(c, project)? { c.set(out, "project", project)? }
+    out
+}
+
+priv fn fgm_terminal(state: str) -> bool { state == "succeeded" || state == "failed" }
+
+priv fn fgm_record(c: Call, record: u64, key: str, hooks: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if key.is_empty() || !fgm_shape(c, record, ["key", "inputDigest", "kind", "actor", "target", "state", "startedAt", "updatedAt", "expiresAt"], ["result"])? ||
+        forge_word(c, record, "key")? != key || forge_word(c, record, "inputDigest")?.is_empty() ||
+        !core.napi.js_is_true(c.env, c.method(c.get(hooks, "kinds")?, "includes", [c.get(record, "kind")?])?)? { fgm_invalid(c)? }
+    let actor = c.get(record, "actor")?
+    if !fgm_shape(c, actor, ["provider", "instance", "accountId"], [])? { fgm_invalid(c)? }
+    for field in ["provider", "instance", "accountId"] {
+        if forge_word(c, actor, field)?.is_empty() { fgm_invalid(c)? }
+    }
+    let provider = c.get(actor, "provider")?
+    let _ = fgm_result(c, c.get(record, "target")?, provider, hooks, true)?
+    let state = forge_word(c, record, "state")?
+    if !fgm_terminal(state) && state != "running" && state != "outcome-unknown" { fgm_invalid(c)? }
+    let earliest: f64 = 0.0
+    for field in ["startedAt", "updatedAt", "expiresAt"] {
+        let timestamp = c.get(record, field)?
+        if !fgm_safe(c, timestamp, earliest)? { fgm_invalid(c)? }
+        earliest = core.napi.js_f64(c.env, timestamp)?
+    }
+    let result = c.get(record, "result")?
+    if state == "running" && !(core.napi.js_type(c.env, result)? is .Undefined) { fgm_invalid(c)? }
+    let _ = fgm_result(c, result, provider, hooks, false)?
+}
+
+priv fn fgm_now(c: Call, hooks: u64, earliest: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let now = c.call(c.get(hooks, "now")?, c.undefined(), [])?
+    if !fgm_safe(c, now, earliest)? { core.napi.js_raise(c.env, "TypeError", "Mutation store clock returned an invalid timestamp")? }
+    now
+}
+
+priv fn fgm_stamp(c: Call, row: u64, hooks: u64, time: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let expiry = core.napi.js_f64(c.env, time)? + core.napi.js_f64(c.env, c.get(hooks, "ttl")?)?
+    c.set(row, "updatedAt", time)?
+    c.set(row, "expiresAt", c.number(expiry)?)?
+}
+
+pub fn fgm_validate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mode = c.text(c.arg(0))?
+    let hooks = c.arg(1)
+    let input = c.arg(2)
+    if mode == "options" {
+        if forge_text(c, input)?.is_empty() || !fgm_safe(c, c.get(hooks, "limit")?, 1.0)? ||
+            !fgm_safe(c, c.get(hooks, "ttl")?, 0.0)? || !core.napi.js_is_true(c.env, c.arg(3))? {
+            core.napi.js_raise(c.env, "TypeError", "Invalid mutation store options")?
+        }
+        return c.undefined()
+    }
+    if mode == "claim" {
+        let now = fgm_now(c, hooks, 0.0)?
+        if !fgm_shape(c, input, ["key", "inputDigest", "kind", "actor", "target"], [])? { fgm_invalid(c)? }
+        let candidate = fg_pick(c, input, ["key", "inputDigest", "kind", "actor", "target"])?
+        c.set(candidate, "state", c.string("running")?)?
+        c.set(candidate, "startedAt", now)?
+        fgm_stamp(c, candidate, hooks, now)?
+        fgm_record(c, candidate, forge_word(c, candidate, "key")?, hooks)?
+        let actor = fg_pick(c, c.get(input, "actor")?, ["provider", "instance", "accountId"])?
+        c.set(candidate, "actor", actor)?
+        c.set(candidate, "target", fgm_result(c, c.get(input, "target")?, c.get(actor, "provider")?, hooks, true)?)?
+        return candidate
+    }
+    if forge_text(c, input)?.is_empty() { fgm_invalid(c)? }
+    if mode == "complete" {
+        let state = forge_word(c, c.arg(4), "state")?
+        if forge_text(c, c.arg(3))?.is_empty() || !fgm_shape(c, c.arg(4), ["state"], ["result"])? ||
+            (!fgm_terminal(state) && state != "outcome-unknown") { fgm_invalid(c)? }
+    }
+    input
+}
+
+priv fn fgm_reply(c: Call, value: u64, save: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let response = c.object()?
+    c.set(response, "value", value)?
+    c.set(response, "save", c.boolean(save))?
+    response
+}
+
+priv fn fgm_claim(c: Call, records: u64, candidate: u64, hooks: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let time = core.napi.js_f64(c.env, c.get(candidate, "startedAt")?)?
+    let key = forge_word(c, candidate, "key")?
+    let terminal: Vec<u64> = []
+    let changed = false
+    let reflect = core.napi.js_global(c.env, "Reflect")?
+    for id in fg_keys(c, records)? {
+        let row = c.get(records, id)?
+        if !fgm_terminal(forge_word(c, row, "state")?) { continue }
+        if core.napi.js_f64(c.env, c.get(row, "expiresAt")?)? <= time {
+            let _ = c.method(reflect, "deleteProperty", [records, c.string(id)?])?
+            changed = true
+        } else { terminal.push(row) }
+    }
+    let result = c.object()?
+    if core.napi.js_own(c.env, records, key)? {
+        let existing = c.get(records, key)?
+        let same = core.napi.js_same(c.env, c.get(candidate, "inputDigest")?, c.get(existing, "inputDigest")?)?
+        c.set(result, "status", c.string(if same { "existing" } else { "conflict" })?)?
+        c.set(result, "record", existing)?
+        return fgm_reply(c, result, changed)?
+    }
+    let count = fg_keys(c, records)?.len().to_f64()
+    let limit = core.napi.js_f64(c.env, c.get(hooks, "limit")?)?
+    if count >= limit {
+        let ordered = c.method(core.napi.js_list(c.env, terminal)?, "sort", [c.get(hooks, "oldest")?])?
+        for item in fg_items(c, ordered)? {
+            if count < limit { break }
+            let _ = c.method(reflect, "deleteProperty", [records, c.get(item, "key")?])?
+            count -= 1.0
+        }
+        if count >= limit { fgm_error(c, "SOURCE_CONTROL_MUTATION_CAPACITY", "Source control mutation storage is at capacity", c.null())? }
+    }
+    let descriptor = c.object()?
+    c.set(descriptor, "value", candidate)?
+    for flag in ["enumerable", "writable", "configurable"] { c.set(descriptor, flag, c.boolean(true))? }
+    let _ = c.method(core.napi.js_global(c.env, "Object")?, "defineProperty", [records, c.string(key)?, descriptor])?
+    c.set(result, "status", c.string("claimed")?)?
+    c.set(result, "record", candidate)?
+    fgm_reply(c, result, true)?
+}
+
+pub fn fgm_apply(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mode = c.text(c.arg(0))?
+    let hooks = c.arg(1)
+    let snapshot = c.arg(2)
+    let records = forge_field(c, snapshot, "records")?
+    if !fgm_shape(c, snapshot, ["version", "records"], [])? ||
+        !core.napi.js_same(c.env, c.get(snapshot, "version")?, c.number(1.0)?)? || !fg_binding_object(c, records)? { fgm_invalid(c)? }
+    for key in fg_keys(c, records)? { fgm_record(c, c.get(records, key)?, key, hooks)? }
+    if mode == "list" {
+        let values = c.method(core.napi.js_global(c.env, "Object")?, "values", [records])?
+        return fgm_reply(c, c.method(values, "sort", [c.get(hooks, "order")?])?, false)?
+    }
+    if mode == "claim" { return fgm_claim(c, records, c.arg(3), hooks)? }
+    let key = c.text(c.arg(3))?
+    let row = if core.napi.js_own(c.env, records, key)? { c.get(records, key)? } else { c.null() }
+    if mode == "read" { return fgm_reply(c, row, false)? }
+    if !git_present(c, row)? {
+        fgm_error(c, "SOURCE_CONTROL_MUTATION_NOT_FOUND", "Source control mutation record was not found", c.null())?
+    }
+    let provider = c.get(c.get(row, "actor")?, "provider")?
+    let state = c.get(c.arg(5), "state")?
+    let result = fgm_result(c, c.get(c.arg(5), "result")?, provider, hooks, false)?
+    let conflict = "SOURCE_CONTROL_MUTATION_CONFLICT"
+    if !core.napi.js_same(c.env, c.arg(4), c.get(row, "inputDigest")?)? {
+        fgm_error(c, conflict, "Source control mutation digest changed", row)?
+    }
+    if forge_word(c, row, "state")? != "running" {
+        let json = core.napi.js_global(c.env, "JSON")?
+        let old = fgm_result(c, c.get(row, "result")?, provider, hooks, false)?
+        if core.napi.js_same(c.env, state, c.get(row, "state")?)? &&
+            core.napi.js_same(c.env, c.method(json, "stringify", [old])?, c.method(json, "stringify", [result])?)? {
+            return fgm_reply(c, row, false)?
+        }
+        fgm_error(c, conflict, "Source control mutation is already complete", row)?
+    }
+    let now = fgm_now(c, hooks, core.napi.js_f64(c.env, c.get(row, "updatedAt")?)?)?
+    c.set(row, "state", state)?
+    fgm_stamp(c, row, hooks, now)?
+    if git_present(c, result)? { c.set(row, "result", result)? }
+    fgm_record(c, row, key, hooks)?
+    fgm_reply(c, row, true)?
+}

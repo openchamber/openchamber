@@ -1,0 +1,560 @@
+namespace server
+
+// The launcher owns the destination, the live ref and the private journal
+// directory. No part of a remote supplied by HTTP grants transport access.
+priv struct GitNetBinding {
+    authority: ocgitnet.Authority
+    journal: str
+    operation_id: str = ""
+}
+
+priv shareable service GitNetHost {
+    fn contributor(checkout: ocrepo.Checkout, profile: str) -> Option<ocgitnet.Context>;
+    fn resolve(checkout: ocrepo.Checkout, profile: str, remote: str) -> Option<GitNetBinding>;
+    fn project(base: GitNetBinding, operation: str, scope: str, source: str, destination: str, upstream: bool) -> Option<GitNetBinding>;
+    // Only return a tip proven to have been published by this operation.
+    // Reading the current ref alone does not establish ownership.
+    fn temporary(binding: GitNetBinding) -> Option<str>;
+    fn local(binding: GitNetBinding, args: Vec<str>) -> Option<str>;
+    fn integrate(binding: GitNetBinding, args: Vec<str>) -> ocgitnet.Outcome;
+    fn hydrate(binding: GitNetBinding) -> Vec<ocgitnet.Hydrated>;
+    fn transfer(binding: GitNetBinding, args: Vec<str>) -> ocgitnet.Outcome;
+    fn interrupt(profile: str, id: str);
+}
+
+priv struct GitNetOwner {
+    candidates: Map<str,SbCandidate> = Map.new()
+    config_pin: str = ""
+    refreshed: str = ""
+    refresh_until: u64 = 0
+    refresh_oid: str = ""
+    plans: Map<str, ocgitnet.Operation> = Map.new()
+    clones: Map<str, CloneRequest> = Map.new()
+    selection: Option<ocgitnet.Selection> = .None
+    journal: str = ""
+    fenced: bool = false
+}
+
+priv fn git_net_route(id: u32) -> bool { id >= 390 && id <= 404 }
+
+// What the app sends from a paired device. Credentials and the older one-step routes stay with the owner.
+priv fn git_net_device(id: u32) -> bool { (id >= 391 && id <= 393) || id == 395 || (id >= 398 && id <= 400) || id == 403 }
+
+priv fn git_net_admit(route: u32, fields: http.ClientHeaders, config: Access, device: bool) -> http.ExchangeHeadVerdict {
+    if !authorized(fields, config.token) && !(device && git_net_device(route)) { return .Reply(problem(401, "Authentication required")) }
+    let planned = route == 398 || route == 393 || route == 399 || route == 400
+    if !config.git_writes || !config.move_session.is_empty() || fields.get("cookie").is_some() ||
+        (!planned && fields.get("x-opencode-directory").is_none()) {
+        return .Reply(problem(403, "Git access denied"))
+    }
+    .Proceed
+}
+
+priv fn git_net_live(binding: GitNetBinding, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, GitNetHost } {
+    if !repo_live(config, meta, pages) || repo_bind(config.root) != config.git_origin { return false }
+    let t = binding.authority.target
+    let .Some(live) = GitNetHost.resolve(binding.authority.checkout, config.profile.path,t.remote) else { return false }
+    let .Some(current) = GitNetHost.project(live,t.operation,t.scope,t.source,t.destination,t.upstream) else { return false }
+    current.journal == binding.journal && current.authority == binding.authority
+}
+
+// The interrupt lane never needs the operation or repository mutex. It only
+// signals an existing matching lease. The ordinary cancel request then joins
+// the writer and observes its persisted outcome.
+priv fn git_net_interrupt(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, GitNetHost } {
+    if meta.route_id != 399 || !(owner_request(req, config) || device_request(req, config)) || !repo_live(config, meta, pages) ||
+        (config.git_origin.is_some() && repo_bind(config.root) != config.git_origin) { return }
+    let pairs = parameters(req) ?? return
+    for (name, value) in pairs {
+        if name != "directory" || value != config.root { return }
+    }
+    if !req.body_bytes().is_empty() {
+        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") { return }
+        let body = std.json.Value.parse_bytes(req.body_bytes()) ?? return
+        if !body.is_object() || body.len() != 0 { return }
+    }
+    let id = req.param(0) ?? ""
+    if !directory_present(req) && (!id.starts_with("git_network_local_") || !pairs.is_empty()) { return }
+    if ocgitnet.valid_id(id) { GitNetHost.interrupt(config.profile.path, id) }
+}
+
+priv fn git_net_transfer(mut owner: GitNetOwner, mut op: ocgitnet.Operation, binding: GitNetBinding, config: Access,
+    meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<ocgitnet.Outcome>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, GitNetHost } {
+    let a = binding.authority
+    let anonymous = a.target.mode == "anonymous" && a.endpoint.starts_with("https://") &&
+        (a.target.operation == "fetch" || a.target.operation == "pull")
+    let permitted = if a.target.mode == "managed" { op.permits(a.endpoint,a.credential_id) }
+        else { (anonymous || a.target.mode == "system") && a.credential_id.is_empty() }
+    if !permitted || a.provenance != 0 ||
+        !a.target.lease.is_empty() || (a.target.upstream && a.target.operation != "push") || !op.mark("validated") {
+        return .Some(.Failed)
+    }
+    let .Some(args) = op.command(a) else { return .Some(.Failed) }
+    op.save(binding.journal) ?? return .None
+    if !git_net_live(binding, config, meta, pages) { return .Some(.Failed) }
+    let outcome = GitNetHost.transfer(binding, args)
+    if !(outcome is .Applied) { return .Some(outcome) }
+    let fetched = ""
+    if a.target.operation == "pull" {
+        if !git_net_live(binding, config, meta, pages) { return .Some(.Failed) }
+        fetched = GitNetHost.temporary(binding) ?? return .Some(.Failed)
+    }
+    git_net_integrate(mut owner, mut op, binding, fetched, config, meta, pages)
+}
+
+// A transport grant can expire after the temporary ref is installed. Acquire
+// fresh local authority for compare-and-delete, including after a restart.
+priv fn git_net_cleanup(op: ocgitnet.Operation, active: GitNetBinding, config: Access,
+    meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, GitNetHost } {
+    if !repo_live(config, meta, pages) || repo_bind(config.root) != config.git_origin { return false }
+    let .Some(live) = GitNetHost.resolve(active.authority.checkout, config.profile.path,active.authority.target.remote) else { return false }
+    if live.journal != active.journal || live.authority.checkout != active.authority.checkout ||
+        live.authority.target.runtime != active.authority.target.runtime { return false }
+    live.operation_id = active.operation_id.clone()
+    let .Some(oid) = GitNetHost.temporary(live) else { return false }
+    let .Some(cleanup) = op.cleanup(oid) else { return false }
+    git_net_live(live, config, meta, pages) && GitNetHost.local(live, cleanup).is_some()
+}
+
+priv fn git_net_integrate(mut owner: GitNetOwner, mut op: ocgitnet.Operation, binding: GitNetBinding, fetched: str, config: Access,
+    meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<ocgitnet.Outcome>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, GitNetHost } {
+    let a = binding.authority
+    if !op.mark("transferred") { return .Some(.Lost) }
+    op.save(binding.journal) ?? return .None
+    let .Some(commands) = op.integration(a, fetched) else { return .Some(.Partial) }
+    op.save(binding.journal) ?? return .None
+    for cmd in commands {
+        if !git_net_live(binding, config, meta, pages) { return .Some(.Partial) }
+        // Publish both branch keys in one config transaction, after the
+        // acknowledged push and the tracking ref compare-and-swap.
+        if a.target.upstream && cmd.len() == 3 && cmd[0] == "config" { continue }
+        let result = GitNetHost.integrate(binding, cmd)
+        if !(result is .Applied) { return .Some(result) }
+    }
+    if a.target.upstream {
+        owner.config_pin = tracking_commit(binding,config,meta,pages) ?? return .Some(.Partial)
+    }
+    if (a.target.operation == "pull" || a.target.upstream) && !op.mark("updated-local-repository") { return .Some(.Lost) }
+    if a.target.operation == "pull" && op.sync_push().is_none() && a.target.mode != "system" {
+        op.save(binding.journal) ?? return .None
+        return .Some(op.hydrated(GitNetHost.hydrate(binding)))
+    }
+    .Some(.Applied)
+}
+
+priv fn sync_publication(pull: GitNetBinding, remote: str, destination: str, config: Access)
+    -> Option<GitNetBinding> needs { GitNetHost } {
+    let a = pull.authority
+    let base = GitNetHost.resolve(a.checkout,config.profile.path,remote)?
+    if base.journal != pull.journal || base.authority.checkout != a.checkout { return .None }
+    let push = GitNetHost.project(base,"push","",a.target.destination,destination,false)?
+    push.operation_id = pull.operation_id.clone()
+    .Some(push)
+}
+
+priv fn git_net_sync(mut owner: GitNetOwner, mut op: ocgitnet.Operation, pull: GitNetBinding,
+    saved: ocgitnet.Authority, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> Option<ocgitnet.Outcome> needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, GitNetHost } {
+    let t = saved.target
+    let initial = sync_publication(pull,t.remote,t.destination,config) ?? return .Some(.Rejected)
+    if initial.authority != saved { return .Some(.Rejected) }
+    let result = git_net_transfer(mut owner,mut op,pull,config,meta,pages)
+    let fetched = GitNetHost.temporary(pull)
+    let integrated = GitNetHost.local(pull,["integrated-tip"])
+    let clean = fetched.is_none() || git_net_cleanup(op,pull,config,meta,pages)
+    let .Some(outcome) = result else { return .None }
+    if !(outcome is .Applied) { return .Some(outcome) }
+    let .Some(tip) = fetched else { return .Some(.Partial) }
+    if !clean { return .Some(.Partial) }
+    let push = sync_publication(pull,t.remote,t.destination,config) ?? return .Some(.Partial)
+    let expected = saved.clone()
+    expected.source_oid = integrated ?? return .Some(.Partial)
+    if expected != push.authority { return .Some(.Partial) }
+    let hydration = op.hydrated(GitNetHost.hydrate(pull))
+    if !(hydration is .Applied) { return .Some(hydration) }
+    op.sync_integrated(expected.source_oid)
+    op.save(pull.journal) ?? return .None
+    if !git_net_live(push,config,meta,pages) { return .Some(.Partial) }
+    if tip == expected.source_oid && expected.endpoint == pull.authority.endpoint &&
+        t.destination == pull.authority.target.source { return .Some(.Applied) }
+    let now = machine_time()
+    let phase = ocgitnet.plan(pull.operation_id,expected,now) ?? return .Some(.Partial)
+    if !(phase.execute(expected,now) is .Transfer(_)) { return .Some(.Partial) }
+    let args = phase.command(expected) ?? return .Some(.Partial)
+    let published = GitNetHost.transfer(push,args)
+    if !(published is .Applied) {
+        if published is .Cancelled || published is .Lost { return .Some(.Lost) }
+        return .Some(.Partial)
+    }
+    op.sync_published()
+    if !phase.mark("transferred") { return .Some(.Partial) }
+    let commands = phase.integration(expected,"") ?? return .Some(.Partial)
+    for cmd in commands {
+        if !git_net_live(push,config,meta,pages) || !(GitNetHost.integrate(push,cmd) is .Applied) { return .Some(.Partial) }
+    }
+    .Some(.Applied)
+}
+
+priv fn git_net_operation(mut owner: GitNetOwner, binding: GitNetBinding, id: str, body: std.json.Value, local_plan: bool,
+    config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<http.Response>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocrepo.Native, GitNetHost } {
+    let root = binding.journal
+    let projected = binding.clone()
+    let request = body.clone()
+    if meta.route_id == 398 {
+        let destination = field_text(body,"destinationRef")
+        if body.get_view("review").is_some() || destination.starts_with("refs/for/") {
+            let review = body.get("review") ?? .Null
+            let target = field_text(review,"target")
+            if !binding.authority.review_remote || field_text(body,"operation") != "push" || target.is_empty() ||
+                !tracking_branch(field_text(body,"sourceRef")) ||
+                (body.get_view("destinationRef").is_some() && destination != "refs/for/$target") ||
+                body.get_view("configureUpstream").is_some() {
+                return .Some(json(400,r#"{"error":"Invalid review push","code":"INVALID_REQUEST"}"#))
+            }
+            destination = "refs/for/$target"
+            request = service_replace(body,"destinationRef",.Some(.Str(destination.clone())))
+        }
+        let sync = field_text(body,"operation") == "sync"
+        let operation = if sync { "pull" } else { field_text(body,"operation") }
+        let source = if sync { field_text(body.get("fetch") ?? .Null,"sourceRef") } else { field_text(body,"sourceRef") }
+        if sync { destination = field_text(body.get("pull") ?? .Null,"destinationRef") }
+        projected = GitNetHost.project(binding,operation,field_text(body,"fetchScope"),
+            source,destination,(body.get("configureUpstream") ?? .Null) is .Bool(true)) ?? return .Some(json(409,r#"{"error":"Git target unavailable","code":"INVALID_REQUEST"}"#))
+    } else if meta.route_id == 400 && owner.plans.lookup(id) is .Some(saved) {
+        let t = saved.target()
+        projected = GitNetHost.project(binding,t.operation,t.scope,t.source,t.destination,t.upstream) ?? binding.clone()
+    }
+    let a = projected.authority
+    if meta.route_id == 395 || meta.route_id == 398 {
+        let seed = std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)
+        if meta.route_id == 395 {
+            match ocgitnet.issue("git_destination_$seed", a, body, machine_time()) {
+                .Err(err) => return .Some(repo_result(move err)),
+                .Ok(selection) => {
+                    let reply = selection.snapshot()
+                    owner.selection = .Some(move selection)
+                    return .Some(repo_result(move reply))
+                }
+            }
+        }
+        let entries = std.sys.Fs.list(root) ?? return .None
+        if entries.len() >= 128 { return .Some(problem(503, "Git operation journal full")) }
+        // Keep header-scoped plans header-scoped, including across restart.
+        // The namespace only selects the protocol. Authority comes from the
+        // exact saved plan in this owner's live repository journal.
+        let key = if local_plan { "git_network_local_$seed" } else { "git_network_$seed" }
+        let selection = owner.selection.clone()
+        let admitted = if field_text(body,"operation") == "sync" {
+            let push = body.get("push") ?? .Null
+            let name = field_text(push.get("remote") ?? .Null,"name")
+            let .Some(publication) = sync_publication(projected,name,field_text(push,"destinationRef"),config) else {
+                return .Some(json(409,r#"{"error":"Git push target unavailable","code":"REMOTE_CHANGED"}"#))
+            }
+            ocgitnet.admit_sync(key,a,publication.authority,request,machine_time())
+        } else { ocgitnet.admit(key, a, request, machine_time(), mut selection) }
+        match admitted {
+            .Err(err) => return .Some(repo_result(move err)),
+            .Ok(op) => {
+                if !git_net_live(projected, config, meta, pages) {
+                    return .Some(json(409,r#"{"error":"Checkout changed","code":"STALE_REPOSITORY"}"#))
+                }
+                op.save(root) ?? return .None
+                owner.selection = move selection
+                let result = op.snapshot()
+                owner.plans.insert(key, move op)
+                return .Some(json(201, move result.body))
+            }
+        }
+    }
+    let action: ocgitnet.Action = match meta.route_id {
+        393 => ocgitnet.Action.Get, 399 => .Cancel, _ => .Execute
+    }
+    let slot = owner.plans.lookup(id)
+    if slot.is_none() && ocgitnet.valid_id(id) && body.len() == 0 && !repo_missing("$root/$id.json") {
+        slot = .Some(ocgitnet.restart(root, a.target.runtime, id, a.target.repository) ?? return .None)
+    }
+    let step = ocgitnet.apply(mut slot, action, id, body, .Some(a.clone()), machine_time())
+    if step.reply.status != 200 { return .Some(repo_result(move step.reply)) }
+    let .Some(op) = slot else { return .None }
+    if action is .Get { return .Some(repo_result(move step.reply)) }
+    op.save(root) ?? return .None
+    let active = projected.clone()
+    active.operation_id = id.clone()
+    if step.effect is .Transfer(_) {
+        owner.refreshed = ""
+        let publication = op.sync_push()
+        let result: Option<ocgitnet.Outcome> = if publication is .Some(push) {
+            git_net_sync(mut owner,mut op,active,push,config,meta,pages)
+        } else if a.target.operation == "checkout-hydration" {
+            if !op.mark("validated") || !git_net_live(active,config,meta,pages) { .Some(ocgitnet.Outcome.Failed) }
+            else { .Some(op.hydrated(GitNetHost.hydrate(active))) }
+        } else { git_net_transfer(mut owner, mut op, active, config, meta, pages) }
+        let clean = publication.is_some() || a.target.operation != "pull" || git_net_cleanup(op, active, config, meta, pages)
+        let .Some(outcome) = result else { return .None }
+        if !clean && outcome is .Applied { op.settle(.Partial) } else { op.settle(outcome) }
+        op.save(root) ?? return .None
+    } else if op.state() != "succeeded" {
+        let _ = git_net_cleanup(op, active, config, meta, pages)
+    }
+    let _ = owner.plans.remove(id)
+    .Some(repo_result(op.snapshot()))
+}
+
+// The common-dir writer serializes refresh and explicit execution. Only
+// the launcher's pinned tracking pair can start a transfer.
+priv fn refresh_tracking(mut owner: GitNetOwner, binding: GitNetBinding, force: bool,
+    config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<http.Response>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ocrepo.Native, GitNetHost } {
+    let target = binding.authority.target
+    let key = "${target.destination}\0${binding.authority.transport_revision}"
+    if owner.refreshed == key && !force && machine_time() < owner.refresh_until {
+        return .Some(json(200, "{\"updated\":false,\"oid\":\"${owner.refresh_oid}\"}"))
+    }
+    let entries = std.sys.Fs.list(binding.journal) ?? return .None
+    if entries.len() >= 128 { return .Some(problem(503, "Git operation journal full")) }
+    let before = GitNetHost.local(binding, ["tracking-tip"]) ?? return .Some(problem(409, "Tracking ref unavailable"))
+    let seed = std.enc.hex_str(std.sys.Random.bytes(16) ?? return .None)
+    let active = binding.clone()
+    active.operation_id = "git_network_$seed"
+    let op = ocgitnet.plan(active.operation_id, active.authority, machine_time()) ?? return .Some(problem(409, "Invalid tracking target"))
+    op.save(active.journal) ?? return .None
+    let .Transfer(_) = op.execute(active.authority, machine_time()) else { return .None }
+    op.save(active.journal) ?? return .None
+    let outcome = git_net_transfer(mut owner, mut op, active, config, meta, pages) ?? return .None
+    op.settle(outcome)
+    op.save(active.journal) ?? return .None
+    let after = before.clone()
+    let ttl: u64 = 60000
+    if outcome is .Applied {
+        after = GitNetHost.local(binding, ["tracking-tip"]) ?? return .Some(problem(409, "Tracking ref unavailable"))
+        ttl = 120000
+    }
+    owner.refreshed = key
+    owner.refresh_until = machine_time() + ttl
+    owner.refresh_oid = after.clone()
+    let updated = !after.is_empty() && after != before
+    .Some(json(200, "{\"updated\":$updated,\"oid\":\"$after\"}"))
+}
+
+priv fn git_ssh_local(original: Access, checkout: ocrepo.Checkout, body: std.json.Value, mut candidates: Map<str,SbCandidate>) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, ocrepo.Native, http.Client } {
+    let config = git_binding_scope(original)
+    let ctx = ocgitnet.Context { checkout: checkout.clone(), directory: config.root.clone() }
+    ctx.ssh_available = std.os.target() is .Linux && config.git_store && config.supervised.is_none() &&
+        ((config.git_live.home == config.profile.path && config.git_live.xdg == config.profile.path) ||
+        (!config.durable.home.is_empty() && config.git_live.home == config.durable.home)) && git_current(config)
+    let reply = ocgitnet.auxiliary(ctx,.Ssh,body) { request =>
+        if !(request is .Ssh(_)) || !git_current(config) { return .None }
+        let operation = field_text(body,"operation")
+        if operation == "inventory" { return sb_inventory(config.profile.path,.Some(config.clone())) }
+        if operation == "discover" { return sb_discover(config.profile.path,mut candidates,field_text(body,"passphrase"),config.git_live.home) }
+        sb_import(config,body,mut candidates)
+    }
+    repo_result(move reply)
+}
+
+priv fn git_net_dispatch(mut owner: GitNetOwner, checkout: ocrepo.Checkout, id: str, body: std.json.Value, local_plan: bool,
+    config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, ocrepo.Native, GitNetHost, http.Client } {
+    let route = meta.route_id
+    if route == 397 { return git_ssh_local(config,checkout,body,mut owner.candidates) }
+    if route == 398 && field_text(body,"transportMode") == "anonymous" &&
+        (field_text(body,"operation") == "push" || field_text(body,"operation") == "delete-remote-branch") {
+        return json(400,r#"{"error":"Anonymous Git transport is read-only","code":"INVALID_REQUEST"}"#)
+    }
+    if route == 392 || route == 398 || route == 395 || legacy_transfer(route) {
+        if config.git_store && contributor_read(config).is_none() { return contributor_error() }
+        if GitNetHost.contributor(checkout, config.profile.path) is .Some(context) {
+            if route == 392 || legacy_transfer(route) {
+                // A verified legacy refusal needs no transport grant or journal.
+                let kind: ocgitnet.Route = match route {
+                    390 => .DeleteBranch, 396 => .Fetch, 401 => .Pull, 402 => .Push, _ => .Destinations
+                }
+                let result = ocgitnet.auxiliary(context,kind,body) { _ => .None }
+                return repo_result(move result)
+            }
+            if context.provenance != .Some(0) {
+                if route == 398 && field_text(body,"operation") == "sync" {
+                    if field_text(body.get("fetch") ?? .Null,"transportMode") == "system" ||
+                        field_text(body.get("push") ?? .Null,"transportMode") == "system" {
+                        return json(409,r#"{"error":"Contributor transfers require managed credentials","code":"CONTRIBUTOR_MANAGED_TRANSPORT_REQUIRED"}"#)
+                    }
+                    return json(409,r#"{"error":"Contributor push destination selection is required","code":"DESTINATION_SELECTION_REQUIRED"}"#)
+                }
+                if route == 398 && field_text(body,"operation") == "delete-remote-branch" {
+                    return json(409,r#"{"error":"Contributor remote deletion requires an exact managed destination selection","code":"DESTINATION_SELECTION_REQUIRED"}"#)
+                }
+                if (route == 398 || route == 395) && field_text(body,"transportMode") == "system" {
+                    return json(409,r#"{"error":"Contributor transfers require managed credentials","code":"CONTRIBUTOR_MANAGED_TRANSPORT_REQUIRED"}"#)
+                }
+                if route == 398 && field_text(body,"operation") == "push" && body.get_view("destinationSelectionId").is_none() {
+                    return json(409,r#"{"error":"Contributor push destination selection is required","code":"DESTINATION_SELECTION_REQUIRED"}"#)
+                }
+                if route == 398 || route == 395 {
+                    return json(501,r#"{"error":"Managed Git credentials unavailable","code":"RUNTIME_UNSUPPORTED"}"#)
+                }
+                return json(409,r#"{"error":"Contributor worktrees require an exact managed destination selection","code":"DESTINATION_SELECTION_REQUIRED"}"#)
+            }
+        }
+    }
+    let fetch = if field_text(body,"operation") == "sync" { body.get("fetch") ?? .Null } else { body.clone() }
+    let durable_transfer = !config.durable.home.is_empty() && (route == 398 || route == 400 || route == 403)
+    if durable_transfer && (!git_current(config) ||
+        (route == 398 && config.git_live.url.is_empty() && field_text(fetch,"transportMode") != "managed")) {
+        return json(403,r#"{"error":"Git transfer not authorized for this profile","code":"RUNTIME_UNSUPPORTED"}"#)
+    }
+    let remote = ""
+    if route == 398 {
+        remote = field_text(fetch.get("remote") ?? .Null,"name")
+    } else if route == 391 {
+        remote = field_text(body,"remote").trim()
+    } else if route == 403 {
+        let name = field_text(body,"ref").trim()
+        if name.starts_with("refs/remotes/") { name = name[13..].clone() }
+        else if name.starts_with("remotes/") { name = name[8..].clone() }
+        if name.contains("/") { remote = name.split("/")[0].clone() }
+    } else if (route == 393 || route == 399 || route == 400) && owner.plans.lookup(id) is .Some(saved) {
+        remote = saved.target().remote.clone()
+    }
+    let signed = GitNetHost.resolve(checkout, config.profile.path,remote)
+    if route == 400 && signed.is_none() && owner.plans.lookup(id) is .Some(saved) && saved.target().mode == "managed" {
+        return json(409,r#"{"error":"Git remote or transport binding changed","code":"REMOTE_CHANGED"}"#)
+    }
+    if route == 398 && signed.is_none() && !remote.is_empty() && remote != "origin" {
+        return json(409,r#"{"error":"Git remote or transport binding changed","code":"REMOTE_CHANGED"}"#)
+    }
+    if signed is .Some(binding) {
+        if durable_transfer && !git_network_granted(config,binding.authority) {
+            return json(409,r#"{"error":"Git remote does not match the authorized endpoint","code":"REMOTE_CHANGED"}"#)
+        }
+        if binding.authority.checkout != checkout || owner.fenced || binding.journal.is_empty() ||
+            (!owner.journal.is_empty() && owner.journal != binding.journal) { return problem(409, "Git binding changed") }
+        owner.journal = binding.journal.clone()
+        if route == 403 {
+            let name = field_text(body,"ref").trim()
+            let dst = binding.authority.target.destination
+            if name == dst || name == dst[5..] || name == dst[13..] {
+                let force = (body.get("force") ?? .Null) is .Bool(true)
+                let .Some(reply) = refresh_tracking(mut owner,binding,force,config,meta,pages) else {
+                    owner.fenced = true
+                    return problem(503, "Git journal unavailable")
+                }
+                return move reply
+            }
+        }
+    }
+    let aux: ocgitnet.Route = match route {
+        390 => .DeleteBranch, 391 => .Remove, 392 => .Destinations, 394 => .Counts, 396 => .Fetch,
+        401 => .Pull, 402 => .Push, 403 => .Refresh,
+        _ => {
+            let .Some(binding) = signed else { return problem(503, "Git binding unavailable") }
+            let .Some(response) = git_net_operation(mut owner, binding, id, body, local_plan, config, meta, pages) else {
+                owner.fenced = true
+                return problem(503, "Git journal unavailable")
+            }
+            return move response
+        }
+    }
+    let revision: Option<u64> = .None
+    if signed is .Some(binding) { revision = .Some(binding.authority.provenance) }
+    let context = ocgitnet.Context { checkout: checkout.clone(), directory: config.root.clone(), provenance: revision }
+    let reply = ocgitnet.auxiliary(context, aux, body) { request =>
+        let .Local(args) = request else { return .None }
+        let .Some(binding) = signed else { return .None }
+        if !git_net_live(binding, config, meta, pages) { return .None }
+        if route == 391 {
+            let pin = tracking_commit(binding,config,meta,pages,args) ?? return .None
+            owner.config_pin = pin
+            owner.refreshed = ""
+            owner.selection = .None
+            return .Some("")
+        }
+        GitNetHost.local(binding, args)
+    }
+    repo_result(move reply)
+}
+
+priv fn legacy_transfer(route: u32) -> bool {
+    route == 390 || route == 396 || route == 401 || route == 402
+}
+
+priv fn git_net_request(req: http.Request, meta: http.RequestMeta, config: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, home: str, repo: std.sync.Mutex<RepoOwner>,
+    mut owner: GitNetOwner) -> http.Response
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Env, FileClone, FetchNative, ocrepo.Native, GitNetHost, http.Client } {
+    // No live repository-helper publisher owns this listener. Neither the
+    // server owner nor an endpoint file from a previous process can attest it.
+    if meta.route_id == 404 { return json(403,"") }
+    // Refused before the lock file or a journal is created.
+    if std.os.target() is .Windows { return problem(501, "Remote Git operations aren't supported on Windows yet") }
+    if !config.git_writes || !(owner_request(req, config) || (git_net_device(meta.route_id) && device_request(req, config))) || !repo_live(config, meta, pages) ||
+        directory(home).is_empty() || !repo_config("$home/.gitconfig") { return problem(403, "Git access denied") }
+    let query = parameters(req) ?? return problem(400, "Invalid query")
+    if legacy_transfer(meta.route_id) && query.is_empty() { return problem(400, "directory parameter is required") }
+    for (name, value) in query {
+        if name != "directory" || value != config.root { return problem(403, "Directory not authorized") }
+    }
+    let body = std.json.object().finish()
+    if !req.body_bytes().is_empty() {
+        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return problem(415, "Expected application/json")
+        }
+        body = request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? return problem(400, "Invalid JSON"))
+        if !body.is_object() || !answer_unique(body) { return problem(400, "Invalid JSON") }
+        for key in ["directory", "cwd"] {
+            if body.get_view(key).is_some() && field_text(body, key) != config.root { return problem(403, "Directory not authorized") }
+        }
+    }
+    let id = req.param(0) ?? ""
+    if (meta.route_id == 398 && field_text(body,"operation") == "clone") ||
+        (id.starts_with("git_network_local_clone_") && (meta.route_id == 393 || meta.route_id == 399 || meta.route_id == 400)) {
+        if !query.is_empty() || (directory_present(req) && !ocproxy.matches_directory(config.root,req.header("x-opencode-directory") ?? "")) {
+            return problem(403,"Directory not authorized")
+        }
+        return clone_network(mut owner,config,meta.route_id,id,body) ?? problem(500,"Clone journal unavailable")
+    }
+    let .Some(bound) = config.git_origin else { return problem(409, "Checkout unavailable") }
+    let local_plan = !directory_present(req)
+    if local_plan {
+        if !query.is_empty() { return problem(403, "Directory not authorized") }
+        if meta.route_id == 398 {
+            if field_text(body,"directory") != bound.root || bound.root != config.root {
+                return problem(403, "Directory not authorized")
+            }
+        } else if !id.starts_with("git_network_local_") || !ocgitnet.valid_id(id) || body.len() != 0 {
+            return problem(403, "Directory not authorized")
+        }
+    }
+    repo.with { mut state =>
+        repo_select(mut state, config.root)
+        if state.checkout.is_none() {
+            state.checkout = .Some(bound.clone())
+            state.queue = .Some(ocrepo.Writes.new(bound))
+        }
+        if state.checkout != config.git_origin { return problem(409, "Checkout changed") }
+        let .Some(q) = state.queue.clone() else { return problem(409, "Checkout unavailable") }
+        let dir = std.os.DirFd.open_dir(bound.common_dir) ?? return problem(409, "Checkout changed")
+        defer dir.close_quiet()
+        let fd = ocdirlock.lock_target(dir) ?? return problem(409, "Checkout changed")
+        defer ocdirlock.release(move fd)
+        std.os.flock(fd, .ExclusiveNonBlocking) ?? return problem(409, "Repository busy")
+        if !repo_live(config, meta, pages) || repo_bind(config.root) != config.git_origin { return problem(409, "Checkout changed") }
+        let ticket = q.enqueue()
+        let .Run(_) = q.begin(ticket, config.root) else { return problem(409, "Checkout changed") }
+        let response = git_net_dispatch(mut owner, bound, id, body, local_plan, config, meta, pages)
+        if !q.finish(ticket) || repo_bind(config.root) != config.git_origin {
+            owner.fenced = true
+            return problem(500, "Git state unavailable")
+        }
+        state.queue = .Some(move q)
+        move response
+    }
+}

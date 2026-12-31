@@ -1,0 +1,175 @@
+namespace core
+
+priv fn gh_provider_bind(c: Call, state: u64, out: u64, names: [str]) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in names { c.set(out, key, c.closure("github.$key", state)?)? }
+}
+pub fn gh_provider(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let deps = c.arg(0)
+    let options = gh_from(c, c.arg(1), ["descriptor", "authStore", "events", "fetch", "timeoutMs", "modules", "resolveGitHubRepoFromDirectory", "resolveRepoNetwork", "resolveGitHubPrStatus", "readContributorProvenance"])?
+    let descriptor = c.get(options, "descriptor")?
+    if !gh_defined(c, descriptor)? { descriptor = c.get(deps, "githubDescriptor")? }
+    let load = c.get(options, "modules")?
+    if !gh_defined(c, load)? { load = c.get(deps, "loadModules")? }
+    c.set(options, "load", load)?
+    let state = gh_obj(c, "deps", deps)?
+    c.set(state, "options", options)?
+    c.set(state, "descriptor", descriptor)?
+    c.set(state, "enterprise", gh_path(c, options, ["authStore", "github"])?)?
+    c.set(state, "sessions", core.napi.js_new(c.env, core.napi.js_global(c.env, "WeakMap")?, [])?)?
+    let wire = gh_obj(c, "load", load)?
+    gh_provider_bind(c, state, wire, ["accountOf", "resolveRepo", "resolveNetwork", "resolvePrStatus"])?
+    c.set(wire, "readContributorProvenance", c.get(options, "readContributorProvenance")?)?
+    c.set(wire, "invalidateAccount", c.closure("github.invalidateIdentity", state)?)?
+    let resources = c.method(deps, "createGitHubResources", [wire])?
+    c.set(state, "resources", resources)?
+    c.set(state, "wire", wire)?
+    let writes = gh_obj(c, "descriptor", descriptor)?
+    gh_provider_bind(c, state, writes, ["octokitOf", "invalidatePulls", "onSucceeded"])?
+    gh_copy(c, writes, wire, ["resolveRepo", "resolveNetwork"])?
+    let mutations = c.method(deps, "createGitHubMutations", [writes])?
+    let params = gh_obj(c, "createOctokit", c.closure("github.clientFactory", state)?)?
+    gh_copy(c, params, options, ["events", "fetch", "timeoutMs"])?
+    let accounts = c.method(deps, "createGitHubAccounts", [params])?
+    let out = gh_obj(c, "descriptor", descriptor)?
+    gh_provider_bind(c, state, out, ["classifyFailure"])?
+    let auth = gh_from(c, accounts, ["capabilities", "status", "accounts", "startDeviceFlow", "completeDeviceFlow", "connectToken", "activate", "setCliDisabled", "remove"])?
+    gh_provider_bind(c, state, auth, ["resolveAccount", "invalidateAccount", "readCurrentAccountId", "listInstances", "listConnectedAccounts", "ownsHost"])?
+    c.set(out, "auth", core.napi.js_freeze(c.env, auth)?)?
+    let transport = gh_obj(c, "readCredential", c.closure("github.readCredential", state)?)?
+    c.set(out, "transport", core.napi.js_freeze(c.env, transport)?)?
+    let reads = gh_from(c, resources, ["changeRequestStatus", "listChangeRequests", "changeRequestContext", "listIssues", "getIssue", "issueComments", "projectUpstream", "projectBranches", "listLabels", "listReviewerCandidates", "references"])?
+    gh_provider_bind(c, state, reads, ["referencesAcross"])?
+    gh_copy(c, reads, resources, ["referenceDetail", "reviewState", "referenceStatuses"])?
+    gh_provider_bind(c, state, reads, ["readUpload"])?
+    gh_copy(c, reads, resources, ["readChangeRequestHead", "resolveChangeRequestSource"])?
+    gh_provider_bind(c, state, reads, ["liveSummaries", "readChangeRequestPatch", "readChangeRequestFile"])?
+    c.set(out, "resources", core.napi.js_freeze(c.env, reads)?)?
+    let methods = gh_from(c, mutations, ["routes", "prepare", "resolveTarget", "perform", "reconcile", "afterSuccess", "classifyError", "presentError"])?
+    c.set(out, "mutations", core.napi.js_freeze(c.env, methods)?)?
+    core.napi.js_freeze(c.env, out)?
+}
+pub fn gh_provider_classify(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let err = c.arg(0)
+    if gh_is(c, gh_field(c, err, "code")?, "ETIMEDOUT")? || gh_is(c, gh_field(c, err, "name")?, "TimeoutError")? { return c.string("temporarily-unavailable")? }
+    if gh_is(c, gh_field(c, err, "kind")?, "invalid-token")? || gh_status_is(c, err, 401.0)? { return c.string("invalid-token")? }
+    c.string("provider-error")?
+}
+priv fn gh_provider_frame(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = gh_identity(c, c.receiver())?
+    c.set(frame, "input", c.arg(0))?
+    frame
+}
+priv fn gh_provider_wait(c: Call, frame: u64, value: u64, next: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(gh_resolved(c, value)?, "then", [c.closure("github.$next", frame)?])?
+}
+priv fn gh_provider_load(c: Call, frame: u64, next: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_provider_wait(c, frame, gh_invoke(c, "load", [])?, next)? }
+priv fn gh_provider_route(c: Call, group: str, key: str, count: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let args: Vec<u64> = []
+    for i in 0..count { args.push(c.arg(i)) }
+    if group != "patch" && key != "invalidateRepoPullsCache" {
+        let override = gh_option(c, key)?
+        if !gh_missing(c, override)? { return c.call(override, c.undefined(), args)? }
+    }
+    let frame = gh_identity(c, c.receiver())?
+    c.set(frame, "group", c.string(group)?)?
+    c.set(frame, "key", c.string(key)?)?
+    c.set(frame, "args", core.napi.js_list(c.env, args)?)?
+    gh_provider_load(c, frame, "providerRoute")?
+}
+pub fn gh_provider_route_ready(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = c.text(gh_req(c, "group")?)?
+    let key = c.text(gh_req(c, "key")?)?
+    let module = c.get(c.arg(0), name)?
+    let args = gh_values(c, gh_req(c, "args")?)?
+    if name == "patch" { args.push(gh_obj(c, "onAccountUnavailable", gh_field(c, gh_option(c, "events")?, "invalidated")?)?) }
+    if name == "patch" || key == "invalidateRepoPullsCache" { return c.method(module, key, args)? }
+    c.call(c.get(module, key)?, c.undefined(), args)?
+}
+pub fn gh_provider_repo(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_provider_route(c, "repo", "resolveGitHubRepoFromDirectory", 2)? }
+pub fn gh_provider_network(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_provider_route(c, "forks", "resolveRepoNetwork", 4)? }
+pub fn gh_provider_status(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_provider_route(c, "prStatus", "resolveGitHubPrStatus", 1)? }
+pub fn gh_provider_pulls(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_provider_route(c, "prStatus", "invalidateRepoPullsCache", 3)? }
+pub fn gh_provider_patch(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_provider_route(c, "patch", "readGitHubChangeRequestPatch", 1)? }
+pub fn gh_provider_file(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_provider_route(c, "patch", "readGitHubChangeRequestFile", 1)? }
+pub fn gh_provider_factory(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_provider_load(c, c.receiver(), "factoryReady")? }
+pub fn gh_factory_ready(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_path(c, c.arg(0), ["octokit", "createOctokit"])? }
+pub fn gh_provider_success(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let scope = gh_from(c, c.get(c.arg(0), "session")?, ["accountId", "credentialRevision"])?
+    gh_copy(c, scope, c.get(c.arg(0), "target")?, ["repositoryId", "bindingRevision", "primaryRemote", "number"])?
+    c.method(gh_req(c, "resources")?, "invalidateContexts", [scope])?
+}
+pub fn gh_provider_across(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let args = gh_from(c, c.arg(0), ["body", "validateReadContext"])?
+    c.set(args, "resolveSession", c.closure("github.resolveSession", c.receiver())?)?
+    c.method(gh_req(c, "resources")?, "referencesAcross", [args])?
+}
+pub fn gh_provider_session(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { c.call(c.closure("github.resolveAccount", c.receiver())?, c.undefined(), [gh_from(c, c.arg(0), ["instance", "accountId"])?])? }
+pub fn gh_provider_summaries(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_provider_load(c, gh_provider_frame(c)?, "liveLoaded")? }
+pub fn gh_live_loaded(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_put(c, "summaries", c.get(c.arg(0), "summaries")?)?
+    gh_put(c, "rateLimit", c.get(c.arg(0), "rateLimit")?)?
+    let host = c.get(gh_input(c, "session")?, "instance")?
+    gh_put(c, "host", host)?
+    if gh_picker_limited(c, host)? { return gh_obj(c, "status", c.string("unavailable")?)? }
+    let read = c.closure("github.liveRead", c.receiver())?
+    gh_await(c, try c.call(read, c.undefined(), []), c.receiver(), "", "github.liveError")?
+}
+pub fn gh_live_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let query = gh_obj(c, "octokit", c.get(gh_session_account(c, gh_input(c, "session")?)?, "octokit")?)?
+    for key in ["refs", "issueRefs", "discussionRefs", "details"] {
+        let value = gh_input(c, key)?
+        if !gh_defined(c, value)? { value = if key == "details" { c.boolean(false) } else { gh_array_empty(c)? } }
+        c.set(query, key, value)?
+    }
+    c.call(c.get(gh_req(c, "summaries")?, "fetchPrSummaries")?, c.undefined(), [query])?
+}
+pub fn gh_live_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if gh_status_is(c, c.arg(0), 401.0)? { return gh_obj(c, "status", c.string("disconnected")?)? }
+    if gh_across_limited(c, c.arg(0))? {
+        let _ = c.method(gh_req(c, "rateLimit")?, "noteGitHubRateLimit", [c.arg(0), gh_req(c, "host")?])?
+        return gh_obj(c, "status", c.string("unavailable")?)?
+    }
+    core.napi.js_throw(c.env, c.arg(0))?
+    c.undefined()
+}
+pub fn gh_provider_upload(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = gh_provider_frame(c)?
+    let input = c.arg(0)
+    let account = gh_session_account(c, c.get(input, "session")?)?
+    c.set(frame, "octokit", c.get(account, "octokit")?)?
+    let project = c.get(input, "project")?
+    let repo = gh_obj(c, "owner", c.get(project, "owner")?)?
+    c.set(repo, "repo", c.get(project, "name")?)?
+    c.set(frame, "repository", repo)?
+    if gh_truth(c, gh_path(c, input, ["context", "linked"])?)? { return c.call(c.closure("github.uploadAuth", frame)?, c.undefined(), [])? }
+    let result = c.method(gh_req(c, "wire")?, "resolveRepo", [c.get(input, "directory")?, c.get(input, "remote")?])?
+    gh_provider_wait(c, frame, result, "uploadRepo")?
+}
+pub fn gh_upload_repo(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let repo = c.get(c.arg(0), "repo")?
+    if !gh_truth(c, repo)? { gh_ordinary_error(c, "Unable to resolve GitHub repo from git remote \"${gh_string(c, gh_input(c, "remote")?)?}\"")? }
+    gh_put(c, "repo", repo)?
+    let args = [gh_req(c, "octokit")?, gh_input(c, "directory")?, gh_input(c, "remote")?, gh_strict(c)?]
+    gh_next(c, c.method(gh_req(c, "wire")?, "resolveNetwork", args)?, "uploadNetwork")?
+}
+pub fn gh_upload_network(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let repo = gh_req(c, "repo")?
+    let network = gh_dep(c, "requireGitHubRepoNetwork", [c.arg(0), repo])?
+    let entries = if gh_missing(c, network)? { core.napi.js_list(c.env, [repo])? } else { network }
+    for row in gh_values(c, entries)? {
+        if gh_truth(c, gh_dep(c, "isNetworkRepository", [row, gh_req(c, "repository")?])?)? { return gh_upload_auth(c)? }
+    }
+    gh_status_throw(c, c.string("GitHub attachment is outside the bound repository")?, 404.0)?
+    c.undefined()
+}
+pub fn gh_upload_auth(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_next(c, c.method(gh_req(c, "octokit")?, "auth", [gh_obj(c, "type", c.string("token")?)?])?, "uploadMedia")? }
+pub fn gh_upload_media(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let auth = c.arg(0)
+    let token = gh_field(c, auth, "token")?
+    let args = gh_obj(c, "secret", gh_input(c, "secret")?)?
+    c.set(args, "instance", c.get(gh_input(c, "session")?, "instance")?)?
+    c.set(args, "repository", gh_req(c, "repository")?)?
+    c.set(args, "token", if gh_plain(c, auth)? && gh_str(c, token)? { token } else { c.undefined() })?
+    gh_copy(c, args, gh_req(c, "input")?, ["range", "signal"])?
+    gh_dep(c, "readGitHubMedia", [args])?
+}

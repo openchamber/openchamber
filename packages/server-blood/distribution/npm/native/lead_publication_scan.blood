@@ -1,0 +1,170 @@
+namespace core
+
+priv fn publication_turn(c: Call, frame: u64, end: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let turn = c.lead_dict(["end", "reminded", "published", "fromUser", "inputs", "publishes", "cards", "mark"], [end, c.get(frame, "reminded")?, c.boolean(false), c.boolean(false), c.number(0.0)?, core.napi.js_list(c.env, [])?, core.napi.js_list(c.env, [])?, c.number(0.0)?])?
+    let _ = c.method(c.get(frame, "turns")?, "push", [turn])?
+    c.set(frame, "turn", turn)?
+    turn
+}
+
+priv fn publication_unseen(c: Call, frame: u64, turn: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !c.lead_truth(turn)? || !lead_kind(c, c.get(turn, "end")?, "outcome", "succeeded")? { return false }
+    for key in ["reminded", "fromUser", "published"] { if c.lead_truth(c.get(turn, key)?)? { return false } }
+    let publishes = draft_items(c, turn, "publishes")?
+    for anchor in publishes { if c.lead_truth(c.method(c.get(frame, "targets")?, "get", [anchor])?)? { return false } }
+    !publishes.is_empty() || activity_size(c, c.get(turn, "cards")?)? > 0
+}
+
+priv fn publication_scan(c: Call, frame: u64, api: u64, page: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let history = folder_rows(c, c.method(c.get(api, "history")?, "parse", [c.get(page, "data")?])?)?
+    let ids = Vec.new<u64>()
+    for message in history { ids.push(c.get(message, "id")?) }
+    let sent = Set.new<str>()
+    let data = c.lead_sql(c.get(frame, "db")?, "all", "SELECT anchor FROM lead_chat_replies WHERE owner=? AND anchor IN (SELECT value FROM json_each(?))", [c.get(frame, "owner")?, c.lead_json(core.napi.js_list(c.env, ids)?)?])?
+    for row in folder_rows(c, data)? { let _ = sent.insert(c.text(c.get(row, "anchor")?)?) }
+    let rows = c.get(frame, "rows")?
+    let targets = c.get(frame, "targets")?
+    for message in history {
+        let turn = c.get(frame, "turn")?
+        if lead_kind(c, message, "type", "idle")? {
+            c.set(frame, "turn", c.undefined())?
+            if !c.lead_truth(c.get(rows, "size")?)? { break }
+            c.set(frame, "next", c.undefined())?
+            turn = publication_turn(c, frame, message)?
+        }
+        if !c.lead_truth(turn)? { turn = publication_turn(c, frame, c.undefined())? }
+        if c.lead_truth(c.get(turn, "inputs")?)? && lead_kind(c, message, "type", "assistant")? && lead_kind(c, message, "finish", "stop")? && c.lead_truth(c.get(turn, "end")?)? {
+            let end = delta_copy(c, c.get(turn, "end")?)?
+            c.set(end, "outcome", c.string("succeeded")?)?
+            turn = publication_turn(c, frame, end)?
+        }
+        let id = c.get(message, "id")?
+        if sent.contains(c.text(id)?) { c.set(turn, "published", c.boolean(true))? }
+        for row in folder_rows(c, c.method(rows, "get", [id])?)? {
+            c.set(turn, "mark", c.get(row, "mark")?)?
+            let anchor = c.get(row, "anchor")?
+            let end = c.get(turn, "end")?
+            let target = if input_has(c, row, "key")? {
+                let _ = c.method(c.get(turn, "cards")?, "push", [c.get(row, "key")?])?
+                if c.lead_truth(end)? { c.null() } else { c.undefined() }
+            } else {
+                let _ = c.method(c.get(turn, "publishes")?, "push", [anchor])?
+                publication_answer(c, api, message, c.get(frame, "next")?, end, c.lead_truth(c.get(turn, "inputs")?)?)?
+            }
+            let _ = c.method(targets, "set", [anchor, target])?
+        }
+        let _ = c.method(rows, "delete", [id])?
+        if c.lead_truth(c.lead_invoke(api, "isTurnInput", [message])?)? {
+            c.set(turn, "inputs", c.number(core.napi.js_f64(c.env, c.get(turn, "inputs")?)? + 1.0)?)?
+            if c.lead_truth(c.lead_invoke(api, "isFromUser", [message])?)? { c.set(turn, "fromUser", c.boolean(true))? }
+            if c.lead_truth(c.lead_invoke(api, "isPublishReminder", [message])?)? {
+                c.set(turn, "reminded", c.boolean(true))?
+                c.set(frame, "reminded", c.boolean(true))?
+            }
+        }
+        if !c.lead_truth(c.get(rows, "size")?)? && !publication_unseen(c, frame, turn)? { break }
+        if publication_step(c, message)? { c.set(frame, "next", message)? }
+    }
+}
+
+priv fn publication_init(c: Call, frame: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = lead_new(c, "Map")?
+    for row in draft_items(c, frame, "pending")? {
+        let id = index_default(c, c.get(row, "messageId")?, c.get(row, "anchor")?)?
+        let list = index_default(c, c.method(rows, "get", [id])?, core.napi.js_list(c.env, [])?)?
+        let _ = c.method(list, "push", [row])?
+        let _ = c.method(rows, "set", [id, list])?
+    }
+    c.set(frame, "rows", rows)?
+    c.set(frame, "targets", lead_new(c, "Map")?)?
+    c.set(frame, "turns", core.napi.js_list(c.env, [])?)?
+    c.set(frame, "reminded", c.boolean(false))?
+}
+
+priv fn publication_aborted(c: Call, frame: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_truth(c.get(c.get(frame, "signal")?, "aborted")?)?
+}
+
+pub fn lead_pub_flow(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.get(c.receiver(), "frame")?
+    let phase = c.text(c.get(c.receiver(), "phase")?)?
+    let state = c.get(frame, "state")?
+    let api = c.get(state, "api")?
+    let owner = c.get(frame, "owner")?
+    if phase == "failure" {
+        if !publication_aborted(c, frame)? { let _ = c.method(core.napi.js_global(c.env, "console")?, "warn", [c.string("[session-lead] Could not reconcile a pending publication")?])? }
+        return c.undefined()
+    }
+    if phase == "finally" {
+        let _ = c.method(c.get(state, "running")?, "delete", [owner])?
+        if c.lead_truth(c.method(c.get(state, "again")?, "delete", [owner])?)? && !publication_aborted(c, frame)? { publication_idle(c, state, owner)? }
+        return c.undefined()
+    }
+    if phase == "directory" {
+        if !c.lead_truth(c.arg(0))? || publication_aborted(c, frame)? { return c.undefined() }
+        c.set(frame, "directory", c.arg(0))?
+        if c.lead_truth(c.get(frame, "replay")?)? {
+            return lead_next(c, frame, lead_invoke_optional(c, state, "replay", [owner, c.arg(0)])?, "start", "")?
+        }
+    }
+    let directory = c.get(frame, "directory")?
+    let signal = c.get(frame, "signal")?
+    if phase == "directory" || phase == "start" || phase == "history" {
+        let cursor = c.undefined()
+        if phase == "history" {
+            publication_scan(c, frame, api, c.arg(0))?
+            cursor = event_field(c, c.get(c.arg(0), "cursor")?, "next")?
+        } else { publication_init(c, frame)? }
+        if (phase != "history" || c.lead_truth(cursor)?) && (c.lead_truth(c.get(c.get(frame, "rows")?, "size")?)? || publication_unseen(c, frame, c.get(frame, "turn")?)?) {
+            let input = c.lead_dict(["sessionID", "limit"], [owner, c.number(100.0)?])?
+            if c.lead_truth(cursor)? { c.set(input, "cursor", cursor)? } else { c.set(input, "order", c.string("desc")?)? }
+            let service = c.get(c.lead_invoke(state, "client", [directory])?, "message")?
+            let page = c.method(service, "list", [input, c.lead_dict(["signal"], [signal])?])?
+            return lead_next(c, frame, page, "history", "")?
+        }
+        c.set(frame, "index", c.number(0.0)?)?
+    }
+    if phase == "patch" {
+        let lead = c.lead_invoke(api, "readLead", [c.arg(0)])?
+        if !c.lead_same(event_field(c, lead, "at")?, c.get(frame, "mark")?)? { return c.null() }
+        let published = c.lead_dict([c.text(c.get(frame, "id")?)?], [c.boolean(true)])?
+        return c.lead_dict(["openchamber"], [c.lead_dict(["leadPublished"], [published])?])?
+    }
+    if phase == "updated" && c.lead_truth(c.get(c.arg(0), "changed")?)? { let _ = lead_invoke_optional(c, state, "changed", [owner])? }
+    if publication_aborted(c, frame)? { return c.undefined() }
+    let pending = draft_items(c, frame, "pending")?
+    let targets = c.get(frame, "targets")?
+    if phase != "cleanup" {
+        let start = core.napi.js_f64(c.env, c.get(frame, "index")?)?.to_u64()
+        for i in start..pending.len() {
+            let row = pending[i]
+            let id = c.method(targets, "get", [c.get(row, "anchor")?])?
+            if !c.lead_truth(id)? { continue }
+            c.set(frame, "index", c.number((i + 1).to_f64())?)?
+            let patch = c.lead_dict(["flow", "state", "owner", "id", "mark"], [c.get(frame, "flow")?, state, owner, id, c.get(row, "mark")?])?
+            let update = c.lead_invoke(state, "update", [owner, lead_step(c, patch, "patch")?, directory])?
+            return lead_next(c, frame, update, "updated", "")?
+        }
+        let missed = Vec.new<u64>()
+        for turn in draft_items(c, frame, "turns")? {
+            if c.lead_truth(c.get(turn, "inputs")?)? && publication_unseen(c, frame, turn)? { missed.push(turn) }
+        }
+        if !missed.is_empty() {
+            let known = Set.new<str>()
+            for row in pending { let _ = known.insert(c.text(c.get(row, "anchor")?)?) }
+            for row in publication_rows(c, frame, api)? { if !known.contains(c.text(c.get(row, "anchor")?)?) { return c.undefined() } }
+            let reminder = c.lead_invoke(state, "remind", [owner, directory, c.get(missed[0], "end")?, core.napi.js_list(c.env, missed)?, signal])?
+            return lead_next(c, frame, reminder, "cleanup", "")?
+        }
+    }
+    let db = c.get(frame, "db")?
+    for row in pending {
+        let anchor = c.get(row, "anchor")?
+        if c.lead_truth(c.method(targets, "has", [anchor])?)? && core.napi.js_type(c.env, c.method(targets, "get", [anchor])?)? == .Undefined { continue }
+        let _ = c.lead_sql(db, "run", "DELETE FROM lead_publications WHERE owner=? AND anchor=?", [owner, anchor])?
+    }
+    if !c.lead_truth(c.lead_sql(db, "get", "SELECT 1 FROM lead_publications WHERE owner=?", [owner])?)? {
+        let _ = c.method(c.get(state, "owners")?, "delete", [owner])?
+    }
+    c.undefined()
+}

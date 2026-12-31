@@ -1,0 +1,912 @@
+namespace server
+
+priv struct Access {
+    image: Image = Image {},
+    update_manager: str = "manual",
+    local_guests: bool = false,
+    // The saved extension state could not be read. Say so, never show an empty list.
+    guest_failed: bool = false,
+    guest_sources: str = "",
+    action_provider: bool = false,
+    plugin_config: str = "",
+    socket_home: str = "",
+    guest_lease: str = "",
+    vapid_subject: str = "",
+    guest_project: Profile = Profile {},
+    guest_adapter_scope: bool = false,
+    guest_state: Profile = Profile {},
+    automation_root: Profile = Profile {},
+    // Set only on a scoped copy whose root differs from the queue owner's.
+    queue_root: str = "",
+    // Only the request that verified the worktree may use this pin.
+    checkout_pin: Option<FolderPin> = .None,
+    // Independent ordinary queue. Recheck this launch folder's grant before each send.
+    queue_launch: str = "",
+    timer_roots: Vec<Profile> = [],
+    supervised: Option<SupervisedPaths> = .None,
+    // Empty unless the launcher asked for a profile that stays.
+    durable: Durable = Durable {},
+    // Read once at the start, a worker cannot list variables.
+    opencode_env: Vec<(str, str)> = [],
+    writer_pin: Profile = Profile {},
+    writer_generation: str = "",
+    watch_owner: str = "",
+    lead_private: bool = false,
+    move_session: str = "",
+    fork_root: Profile = Profile {},
+    session_work_root: Profile = Profile {},
+    // Set only on the copy for one browser request, see work_read.
+    related_work: bool = false,
+    // Only recaps and suggestions. It opens no route, see assist_pin.
+    assist_root: Profile = Profile {},
+    local_spaces: bool = false,
+    place_enabled: bool = false,
+    // Files the host writes for the server inside a space.
+    inside: SpaceInside = SpaceInside {},
+    place_writes: bool = false,
+    native_voice: bool = false,
+    api_only: bool = false,
+    desktop_voice: bool = false,
+    desktop_dev: bool = false,
+    desktop_embedded: bool = false,
+    git_store: bool = false,
+    git_live: GitGrant = GitGrant {},
+    skill_git: SkillGrant = SkillGrant {},
+    scm_identity: str = "",
+    github_client: str = "",
+    github_scopes: str = "",
+    gitlab_client: str = "",
+    scm_fixture: bool = false,
+    git_writes: bool = false,
+    // The open project of a request outside the launch folder.
+    git_primary: str = "",
+    session_tree_root: Profile = Profile {},
+    git_empty: bool = false,
+    git_destination: str = "",
+    git_peer: Option<ocrepo.Checkout> = .None,
+    git_origin: Option<ocrepo.Checkout> = .None,
+    schedule_origin: Option<ocrepo.Checkout> = .None,
+    pub policy: Option<occapabilities.PolicyEnv> = .None,
+    // Holds a key. Read it only through classification_load.
+    classifier_pin: occapabilities.ClassifierPin = occapabilities.ClassifierPin {},
+    // May carry a credential. Only relay_status reads it.
+    relay_pin: str = "",
+    pub version: str = "",
+    runtime: str = "web",
+    pub started: str = "",
+    pub port: u16,
+    pub limit_token: str = ""
+    pub limit_generation: str = ""
+    // The managed OpenCode's shell hook, and what terminals inherit.
+    shell_token: str = ""
+    shell_generation: str = ""
+    shell_env: Vec<occapabilities.Variable> = []
+    // What macOS and Windows programs such as `say` get, see helper_env.
+    helper_env: Vec<str> = []
+    // Where the desktop of this computer is, see file_reveal.blood.
+    window_env: Vec<occapabilities.Variable> = []
+    // Lives in memory only. Read it through relay_proof and relayed.
+    relay_proof: str = "",
+    pub token: str,
+    desktop_channel: bool = false,
+    embedded_dir: str = "",
+    embedded_guests: str = "",
+    embedded_updates: bool = false,
+    embedded_forward: bool = false,
+    embedded_network: bool = false,
+    desktop_notify: bool = false,
+    pub root: str,
+    pub upstream: u16,
+    move_pid: u32 = 0,
+    pub upstream_auth: str = "",
+    // The OpenCode program this server was told to start.
+    opencode_binary: str = "",
+    windows_tool_host: bool = false,
+    opencode_hostname: str = "127.0.0.1",
+    pub profile: Profile = Profile {},
+    pub managed: bool = false,
+    pub external_core: bool = false,
+    pub external_password: bool = false,
+    managed_fork: bool = false,
+    pub dist: str = "",
+    pub classifier: u16 = 0,
+    pub server_id: str = "",
+    pub satellite: str = "",
+    pub ui_password: str = "",
+    pub password_configured: bool = false,
+    pub jwt_override: bool = false,
+    web_session: bool = false,
+    desktop_lan: bool = false,
+    overview: bool = false,
+    foreground_host: str = "",
+    desktop_lan_blocked: str = "",
+    open_ui: bool = false,
+    cli_ui: bool = false,
+    chats_root: str = "",
+    proxy_origin: str = "",
+    relay_ms: u64 = RELAY_TIMEOUT_MS,
+    session_ms: u64 = 43200000,
+    trusted_ms: u64 = 604800000,
+    refused_selection: str = "",
+    pub options: octrust.Options = octrust.Options { home: "", global_dirs: [] },
+    speech: SpeechEnv = SpeechEnv {},
+}
+
+priv fn directory_scope(req: http.Request, fields: http.ClientHeaders, config: Access) -> Option<http.Response> needs { std.sys.Fs } {
+    let marker = fields.get("x-opencode-directory-encoding")
+    let .Some(header) = fields.get("x-opencode-directory") else {
+        if marker.is_some() { return .Some(problem(400, "Missing directory")) }
+        return .None
+    }
+    if marker.is_some() && marker != .Some("uri") { return .Some(problem(400, "Invalid directory encoding")) }
+    // SDK clients send encodeURIComponent without a marker. A raw absolute
+    // path always starts with '/', even when the name contains literal '%2F'.
+    let project = agent_route(req.route_id) || mcp_route(req.route_id) || composer_route(req.route_id) || skill_route(req.route_id)
+    if plugin_config_route(req.route_id) || (ACCOUNT_IMAGE && req.route_id >= 660 && req.route_id <= 664 && config.supervised.is_none()) { project = true }
+    let legacy = marker.is_none() && !ocdirlock.rooted(header)
+    if marker.is_none() && !legacy {
+        if ocdirlock.wire(header) != config.root { return .Some(problem(403, "Directory not authorized")) }
+    } else {
+        if project && !encoded_absolute(header) { return .Some(problem(400, "Directory not found")) }
+        if !ocproxy.matches_directory(config.root, header) { return .Some(problem(403, "Directory not authorized")) }
+    }
+    let query = std.text.from_utf8_slice(req.query()) ?? return .Some(problem(400, "Invalid query"))
+    let pairs = request_query(query) ?? return .Some(problem(400, "Invalid query"))
+    let selected = false
+    for (name, value) in pairs {
+        if name != "directory" && name != "location[directory]" { continue }
+        if selected { return .Some(problem(400, "Ambiguous directory")) }
+        if value != config.root { return .Some(problem(403, "Directory not authorized")) }
+        selected = true
+    }
+    if legacy && project && !selected { return .Some(problem(400, "Directory not found")) }
+    if directory(config.root).is_empty() { return .Some(problem(403, "Directory not authorized")) }
+    .None
+}
+
+priv fn desktop_address(host: str) -> bool {
+    let parts = host.split(":")
+    parts.len() == 2 && !parts[0].starts_with("127.") &&
+        http.parse_ip(parts[0]) is Option.Some { value: http.Ip.V4 { .. } }
+}
+
+priv fn direct_host(host: str, config: Access) -> bool {
+    // The private npm socket receives only authorities checked against
+    // the accepted connection's local address by its parent.
+    if !config.embedded_dir.is_empty() && host.ends_with(":${config.port}") { return true }
+    if !config.foreground_host.is_empty() && config.foreground_host != "0.0.0.0" {
+        return host == "${config.foreground_host}:${config.port}"
+    }
+    host == "127.0.0.1:${config.port}" || host == "localhost:${config.port}" ||
+        ((config.desktop_lan || config.foreground_host == "0.0.0.0") &&
+            host.ends_with(":${config.port}") && desktop_address(host))
+}
+
+// Browsers omit Fetch Metadata on plain HTTP LAN addresses. Require the
+// exact origin there, or a same-origin referrer on reads without Origin.
+priv fn browser_site(fields: http.ClientHeaders) -> bool {
+    if fields.get("sec-fetch-site") is .Some(site) { return site == "same-origin" }
+    let host = fields.get("host") ?? return false
+    if !desktop_address(host) && fields.get("x-openchamber-embedded-network") != .Some("1") { return false }
+    if fields.get("origin") is .Some(origin) { return origin == "http://$host" }
+    fields.get_all("referer").len() == 1 && (fields.get("referer") ?? "").starts_with("http://$host/")
+}
+
+priv const ANDROID_ORIGIN: str = "https://localhost"
+
+// Over the network only a key issued to one device or computer may come, and
+// each can be ended by itself. The server's own token stays on this machine.
+priv fn lan_key(fields: http.ClientHeaders, config: Access) -> bool {
+    let .Some(auth) = fields.get("authorization") else { return true }
+    auth.starts_with("Bearer oc_client_") && !auth.starts_with("Bearer oc_client_desktop_") && !authorized(fields, config.token)
+}
+
+priv fn local(fields: http.ClientHeaders, config: Access, route: u32, path: str) -> bool {
+    let proxy = config.web_session && !config.ui_password.is_empty() && !config.proxy_origin.is_empty() &&
+        fields.get("authorization").is_none() && fields.get("x-forwarded-proto") == .Some("https") &&
+        config.proxy_origin == "https://${fields.get("x-forwarded-host") ?? ""}"
+    if proxy && route == 33 && fields.get("origin") != .Some(config.proxy_origin.clone()) { return false }
+    for key in ["host", "authorization", "origin", "sec-fetch-site", "last-event-id", "sec-websocket-key", "sec-websocket-version", "x-opencode-directory", "x-opencode-directory-encoding", "x-openchamber-part-shells", "content-type"] {
+        if fields.get_all(key).len() > 1 { return false }
+    }
+    let relay = relay_proved(fields,config)
+    for h in fields.entries() {
+        let name = std.text.ascii_lower_str(h.name)
+        if relay && (name == RELAY_PROOF || name == RELAY_MARKER) && fields.get_all(name).len() == 1 { continue }
+        if config.embedded_network && name == "x-openchamber-embedded-network" &&
+            fields.get_all(name).len() == 1 && fields.get(name) == .Some("1") {
+            if fields.get("authorization").is_some() || fields.get("origin") == .Some("openchamber-ui://app") || route == 1597 { return false }
+            continue
+        }
+        if !config.embedded_dir.is_empty() && route >= 16 && route <= 18 &&
+            name == "x-openchamber-embedded-file" && fields.get_all(name).len() == 1 { continue }
+        let settings_read = ((workspace_route(route) || route == 1665) && (path == "/api/project" || machine_catalog(path))) ||
+            route == 2211 || route == 2212 || route == 2214 || route == 2202 || oauth_route(route)
+        if (settings_read || agent_route(route) || composer_route(route) || skill_route(route) || (ACCOUNT_IMAGE && route >= 660 && route <= 664 && config.supervised.is_none()) || mcp_route(route)) && name == "x-openchamber-settings-global" &&
+            fields.get_all(name).len() == 1 && (fields.get(name) ?? "") == "1" && fields.get("x-opencode-directory").is_none() { continue }
+        // Settings without a project send this header to both.
+        if (plugin_config_route(route) || settings_view_route(route) || route == 2213) && name == "x-openchamber-settings-global" && fields.get_all(name).len() == 1 &&
+            fields.get(name) == .Some("1") && fields.get("x-opencode-directory").is_none() { continue }
+        if catalog_view_route(route) && name == "x-openchamber-settings-global" && fields.get_all(name).len() == 1 &&
+            fields.get(name) == .Some("1") && fields.get("x-opencode-directory").is_none() { continue }
+        if route == 2 && path == "/api/event" && name == "x-openchamber-deltas" && fields.get_all(name).len() == 1 { continue }
+        if route == 21 && name == "x-openchamber-part-shells" && shell_projection(fields.get(name) ?? "") { continue }
+        if route == 19 && name == "x-openchamber-roots-only" && fields.get_all(name).len() == 1 && fields.get(name) == .Some("1") { continue }
+        if proxy && (name == "x-forwarded-host" || name == "x-forwarded-proto") && fields.get_all(name).len() == 1 { continue }
+        // Only a local owner bearer can supply an unpinned address for a new binding.
+        if route == 33 && path.starts_with("/api/integration/mcp_") && authorized(fields,config.token) &&
+            fields.get("cookie").is_none() && (name == "x-forwarded-host" || name == "x-forwarded-proto") &&
+            fields.get_all(name).len() == 1 { continue }
+        if name == "x-opencode-directory" || name == "x-opencode-directory-encoding" { continue }
+        if name.starts_with("x-forwarded-") || name == "forwarded" || name == "x-real-ip" ||
+            name == "cf-connecting-ip" || name == "true-client-ip" ||
+            name.starts_with("x-opencode-") || name.starts_with("x-openchamber-") {
+            return false
+        }
+    }
+    let host = fields.get("host") ?? ""
+    if relay {
+        // The Relay host always dials this address, wherever else the server listens.
+        if host != "127.0.0.1:${config.port}" { return false }
+    } else if !direct_host(host, config) { return false }
+    if !relay && (!config.foreground_host.is_empty() || (config.desktop_lan && desktop_address(host))) &&
+        (!lan_key(fields, config) || fields.get("origin") == .Some("openchamber-ui://app") || route == 1597) { return false }
+    // A preview page is sandboxed and has no origin. The grant in its address decides.
+    if route == 1783 { return true }
+    if fields.get("origin") == .Some(ANDROID_ORIGIN) {
+        // The WebView pairs with a device key, never the owner's bearer or a browser cookie.
+        let site = fields.get("sec-fetch-site") ?? "cross-site"
+        return (site == "cross-site" || site == "none") && fields.get("cookie").is_none() &&
+            !authorized(fields, config.token) && (path == "/health" || path == "/auth/session" ||
+            path == "/auth/url-token" || path.starts_with("/api/"))
+    }
+    if proxy {
+        if fields.get("origin") is .Some(origin) {
+            if origin != config.proxy_origin { return false }
+        }
+    } else if (fields.get("origin") ?? "") == "openchamber-ui://app" {
+        if (!desktop_request(route) && !desktop_preflight(route) && !desktop_chat(route, path) && !desktop_chat_options(route)) ||
+            config.supervised.is_some() || fields.get("cookie").is_some() { return false }
+        let site = fields.get("sec-fetch-site") ?? "cross-site"
+        return site == "cross-site" || site == "none"
+    } else if fields.get("origin") is .Some(origin) {
+        if origin != "http://$host" { return false }
+    }
+    if fields.get("sec-fetch-site") is .Some(site) {
+        if site != "same-origin" && site != "none" &&
+            !((route == 362 || route == 2210 || route == 2638) && fields.get("sec-fetch-mode") == .Some("navigate") &&
+                fields.get("sec-fetch-dest") == .Some("document")) { return false }
+    }
+    true
+}
+
+priv fn admission(req: http.Request, config: Access, session: BrowserSession, owned: bool = false) -> http.ExchangeHeadVerdict needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let .Some(fields) = request_headers(req) else { return .Reply(problem(400, "Invalid headers")) }
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    if !local(fields, config, req.route_id, path) {
+        if req.route_id == 50 {
+            return .Reply(json(403, r#"{"error":"Global sign-out is disabled for tunnel scope","tunnelLocked":true}"#))
+        }
+        let host = fields.get("host") ?? ""
+        if !direct_host(host, config) {
+            let name = std.text.ascii_lower_str(host.split(":")[0])
+            let message = "OpenChamber without a UI password answers only on localhost or an IP address. Open it that way, or set a UI password to use it at $name."
+            return .Reply(http.Response.text(403, message).with_header("X-Content-Type-Options", "nosniff"))
+        }
+        return .Reply(problem(403, "Cross-origin request denied"))
+    }
+    if relay_refused(req,fields,config,session.keyed.is_some()) is .Some(answer) { return .Reply(answer) }
+    if fields.get("origin") == .Some(ANDROID_ORIGIN) && req.method() == .Options {
+        if fields.get_all("access-control-request-method").len() != 1 || fields.get("authorization").is_some() {
+            return .Reply(problem(403, "Invalid Android preflight"))
+        }
+        return .Reply(http.Response.text(204, ""))
+    }
+    if file_open_admit(req, fields, config, session) is .Some(verdict) { return verdict }
+    if req.route_id == 2210 { return .Proceed }
+    if account_loading(fields,session,path) is .Some(answer) { return .Reply(answer) }
+    if disabled_account(path,config) is .Some(answer) { return .Reply(answer) }
+    // Do not reveal whether a folder exists or matches a grant before login.
+    if config.web_session && !config.ui_password.is_empty() && req.method() == .Get && path.starts_with("/api/") && directory_present(req) &&
+        fields.get("authorization").is_none() && !browser_authorized(fields,session,req.route_id == 9 || event_socket(req.route_id) || req.route_id == 442 || req.route_id == 832) {
+        return .Reply(json(401, r#"{"error":"UI authentication required","locked":true}"#))
+    }
+    let node_signin = (node_event_request(req) || node_provider_route(req.route_id) || node_project_read(req) || node_save(req) || node_create(req) || node_wait(req) || node_session_write(req) || node_view(req)) && request_folder(req).starts_with("/nodes/")
+    if node_signin {
+        if !(if node_view(req) { node_view_scope(req, fields) } else { node_oauth_scope(req, fields) }) { return .Reply(problem(403, "Directory not authorized")) }
+    } else if node_preview_away(req) {
+        if !node_preview_scope(req, fields) { return .Reply(problem(403, "Directory not authorized")) }
+    } else if directory_scope(req, fields, config) is .Some(answer) { return .Reply(answer) }
+    if desktop_preflight(req.route_id) {
+        let save = SETTINGS_SAVE && req.route_id == 901 && fields.get("access-control-request-method") == .Some("PUT")
+        if (fields.get("origin") ?? "") != "openchamber-ui://app" ||
+            fields.get_all("access-control-request-method").len() != 1 ||
+            fields.get_all("access-control-request-headers").len() != 1 ||
+            (fields.get("access-control-request-method") ?? "") != (if save { "PUT" } else { desktop_method(req.route_id) }) ||
+            (req.route_id != 2602 || fields.get("access-control-request-headers") != .Some("authorization,content-type")) &&
+            (fields.get("access-control-request-headers") ?? "") != (if save || req.route_id == 910 { "authorization,content-type" } else { "authorization" }) ||
+            fields.get("authorization").is_some() { return .Reply(problem(403, "Invalid desktop preflight")) }
+        return .Reply(http.Response.text(200, ""))
+    }
+    if desktop_chat_options(req.route_id) { return desktop_chat_preflight(req.route_id, fields, path) }
+    if (desktop_request(req.route_id) || desktop_chat(req.route_id, path)) &&
+        (fields.get("origin") ?? "") == "openchamber-ui://app" && !authorized(fields, config.token) &&
+        !(fields.get("authorization").is_some() && browser_authorized(fields, session, false)) {
+        // Chromium sockets use the window's short-lived URL grant. Browser
+        // grants and mixed credentials cannot stand in for the owner or a device.
+        if (req.route_id != 9 && req.route_id != 442) || fields.get("authorization").is_some() ||
+            !(fields.get("upgrade") ?? "").eq_ignore_ascii_case("websocket") ||
+            !(session.keyed is .Some(pass) && (pass.browser == 0 || device_session(session, pass.browser))) {
+            return .Reply(problem(401, "Desktop authentication required"))
+        }
+    }
+    if path == "/health" { return .Proceed }
+    if req.route_id == SYSTEM_INFO { return system_admit(req, fields, config, false) }
+    if image_admission(req,fields,config,session,owned) is .Some(verdict) { return verdict }
+    if req.route_id == 289 {
+        if !authorized(fields, config.token) { return .Reply(problem(401, "Unauthorized")) }
+        if fields.get("cookie").is_some() || !valid_profile(config) { return .Reply(problem(403, "Watch not authorized")) }
+        return .Proceed
+    }
+    if req.route_id == 288 {
+        if config.move_session.is_empty() { return .Reply(problem(404, "Not found")) }
+        if !authorized(fields, config.token) { return .Reply(problem(401, "Unauthorized")) }
+        if fields.get("cookie").is_some() || fields.get("x-opencode-directory").is_none() ||
+            path != "/api/session/${config.move_session}/move-to-worktree" || req.query().len != 0 {
+            return .Reply(problem(403, "Move not authorized"))
+        }
+        return .Proceed
+    }
+    if !config.move_session.is_empty() && req.method() != http.Method.Get && !call_route(req.route_id) {
+        return .Reply(problem(403, "Exclusive move launcher"))
+    }
+    if req.route_id == 201 { return .Proceed }
+    if passkey_route(req.route_id) || req.route_id == 50 || req.route_id == 209 { return passkey_admit(req, fields, config, session) }
+    if account_policy_reply(req,fields,session,path,config) is .Some(answer) { return .Reply(answer) }
+    if static_route(req.route_id) {
+        if config.dist.is_empty() { return .Reply(problem(404, "Not found")) }
+        return .Proceed
+    }
+    if req.route_id == 831 || req.route_id == 832 {
+        let granted = authorized(fields,config.token) || browser_authorized(fields,session,req.route_id == 832)
+        if node_preview_away(req) { return node_preview_admit(req,config,fields,granted) }
+        if !granted { granted = node_preview_paired(req,config) }
+        return preview_admit(req,fields,config,granted)
+    }
+    if req.route_id == NODE_PREVIEW {
+        return node_preview_admit(req,config,fields,authorized(fields,config.token) || browser_authorized(fields,session,false))
+    }
+    if req.route_id == 1800 {
+        if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
+            return .Reply(problem(404, "Not found"))
+        }
+        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+            return .Reply(problem(400, "Ambiguous credentials"))
+        }
+        if authorized(fields, config.token) || browser_authorized(fields, session, false) { return .Proceed }
+        return .Reply(problem(401, "Authentication required"))
+    }
+    if req.route_id == 47 {
+        // Browsers name an Origin on every POST. The desktop signs in through its SSH tunnel without one.
+        let native = fields.get("origin").is_none() && fields.get("sec-fetch-site").is_none() && fields.get("referer").is_none() &&
+            fields.get("cookie").is_none() && fields.get("authorization").is_none() && fields.get("x-openchamber-embedded-network").is_none()
+        if !config.ui_password.is_empty() && !config.dist.is_empty() && valid_profile(config) &&
+            (native || (fields.get("origin").is_some() && browser_site(fields))) { return .Proceed }
+        return .Reply(problem(403, "Browser login unavailable"))
+    }
+    if req.route_id == 1597 || req.route_id == 1598 {
+        if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() ||
+            (config.desktop_embedded && config.dist.is_empty()) { return .Reply(problem(404,"Not found")) }
+        let cookie = fields.get("cookie").is_some()
+        if req.route_id == 1598 && (!config.desktop_embedded || !config.token.starts_with("oc_client_desktop_") ||
+            fields.get("origin").is_some() || cookie) { return .Reply(problem(403,"Desktop bearer required")) }
+        let status = ocdesk.gate(ocdesk.Access {
+            desktop: config.desktop_embedded, dev: config.desktop_dev, loopback: true, relay: relayed(req,config),
+            trusted_desktop: !cookie && config.token.len() == 61 && safe_id(config.token) && authorized(fields,config.token),
+            authorized: if cookie { config.web_session && fields.get("authorization").is_none() &&
+                browser_authorized(fields,session,false) } else { authorized(fields,config.token) }
+        })
+        if status != 200 { return .Reply(problem(status,"Desktop work unavailable")) }
+        if req.query().len != 0 || directory_present(req) || fields.get_all("cookie").len() > 1 {
+            return .Reply(problem(403,"Invalid desktop request"))
+        }
+        return .Proceed
+    }
+    let valid = authorized(fields, config.token) || browser_authorized(fields, session, req.route_id == 9 || event_socket(req.route_id) || req.route_id == 442)
+    if config.checkout_pin.is_some() && !valid { return .Reply(problem(403,"Owner access required")) }
+    if SETTINGS_SAVE && req.route_id == 851 {
+        if config.supervised.is_some() != owned || !config.move_session.is_empty() || !config.satellite.is_empty() ||
+            (owned && !authorized(fields,config.token)) {
+            return .Reply(problem(404, "Not found"))
+        }
+        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+            return .Reply(problem(400, "Ambiguous credentials"))
+        }
+        if !valid { return .Reply(problem(401, "Authentication required")) }
+        if !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return .Reply(problem(415, "Expected application/json"))
+        }
+        return .Proceed
+    }
+    if req.route_id == 828 {
+        if (!config.managed && config.session_work_root.path.is_empty()) || config.supervised.is_some() ||
+            !config.move_session.is_empty() || !config.satellite.is_empty() || config.upstream == 0 { return .Reply(problem(404,"Not found")) }
+        if !valid || fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+            return .Reply(problem(401,"Authentication required"))
+        }
+        return .Proceed
+    }
+    // A device key opens what a browser session opens. It never manages others.
+    let device = valid && fields.get("authorization").is_some() && !authorized(fields, config.token)
+    if node_session_write(req) && node_session_admit(req, config, fields, valid, device || session.keyed.is_some()) is .Some(verdict) { return verdict }
+    if node_guest_route(req.route_id) { return node_guest_admit(req, config, fields, valid, session.keyed.is_some()) }
+    // The grant and the device's proof in the body are the credential.
+    if req.route_id == 2652 {
+        if fields.get("cookie").is_some() || req.query().len != 0 || directory_present(req) || config.token.is_empty() || !config.move_session.is_empty() ||
+            config.supervised.is_some() || !config.satellite.is_empty() { return .Reply(problem(403, "Access denied")) }
+        if !session_project_json(req) { return .Reply(problem(415, "Expected application/json")) }
+        return .Proceed
+    }
+    if node_satellite_route(req.route_id) { return node_satellite_admit(req, config, fields, valid, device || session.keyed.is_some()) }
+    if node_secret_route(req.route_id) { return node_secret_admit(req, config, fields, valid) }
+    if node_signin || machine_action(req.route_id) {
+        return machine_action_admit(req, config, fields, valid, device || session.keyed.is_some())
+    }
+    if view_admit(req, config, fields, valid, device || session.keyed.is_some()) is .Some(verdict) { return verdict }
+    if node_background(req.route_id) && !valid && hub(req,config).is_some() {
+        if !node_background_allowed(req,config) { return .Reply(transit()) }
+        return .Proceed
+    }
+    if node_watch(req.route_id) {
+        if !valid { return .Reply(problem(401,"Authentication required")) }
+        if !directory_present(req) || req.query().len != 0 || !session_project_json(req) {
+            return .Reply(problem(400,"Invalid file watch"))
+        }
+        return .Proceed
+    }
+    if session_control_route(req.route_id) || (req.route_id == 287 && config.managed) {
+        if !revert_host(config) { return .Reply(problem(404, "Not found")) }
+        if !valid || session.keyed.is_some() || fields.get_all("cookie").len() > 1 ||
+            (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+            return .Reply(problem(401, "Authentication required"))
+        }
+        if config.upstream == 0 { return .Reply(problem(503, "OpenCode unavailable")) }
+        return .Proceed
+    }
+    // It would outlive the account session that made it.
+    if (req.route_id == 42 || req.route_id == 1806) && browser_claim(fields,session).is_some() {
+        return .Reply(json(403,r#"{"error":"A paired device is a local way in; add it after signing in with the password","code":"account_session"}"#))
+    }
+    if device_route(req.route_id) && config.supervised.is_none() { return device_admit(req, fields, config, valid) }
+    if behavior_route(req.route_id) { return behavior_admit(req, fields, config, valid, ACCOUNT_IMAGE && owned) }
+    if (req.route_id >= 601 && req.route_id <= 608) || req.route_id == 1740 || (req.route_id >= 1795 && req.route_id <= 1797) {
+        // A paired device reads and answers pages sent to this owner. Publishing and the relay stay with the owner.
+        if (device && !(req.route_id >= 601 && req.route_id <= 604)) || session.keyed.is_some() { return .Reply(problem(403,"Owner access required")) }
+        if req.route_id != 1740 && !relay_owner_host(config) { return .Reply(problem(404,"Not found")) }
+        return relay_admit(req, fields, config, valid)
+    }
+    if session_project_route(req.route_id) { return session_project_admit(req, fields, config, valid) }
+    if system_route(req.route_id) { return system_admit(req, fields, config, valid) }
+    if req.route_id == SPACE_TITLE { return space_title_admit(req, fields, config, valid) }
+    if environment_route(req.route_id) { return environment_admit(req, fields, config, valid) }
+    if push_route(req.route_id) {
+        if !push_enabled(config) { return .Reply(problem(503,"Push unavailable")) }
+        if !valid || (fields.get("cookie").is_some() && (!config.web_session || fields.get("authorization").is_some())) {
+            return .Reply(problem(401,"Authentication required"))
+        }
+        if req.route_id < 1548 && req.method() != .Get && !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return .Reply(problem(415,"Expected application/json"))
+        }
+        if !valid_profile(config) { return .Reply(problem(403,"Profile unavailable")) }
+        return .Proceed
+    }
+    if notice_route(req.route_id) { return notice_admit(req, fields, config, valid) }
+    if req.route_id == 826 || req.route_id == 827 {
+        if config.limit_token.len() < 32 || config.limit_token == config.token || (config.session_work_root.path.is_empty() && config.limit_generation.is_empty()) || config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() { return .Reply(problem(404,"Not found")) }
+        if fields.get("cookie").is_some() || fields.get("origin").is_some() || !authorized(fields,config.limit_token) { return .Reply(problem(401,"Unauthorized")) }
+        return .Proceed
+    }
+    if upload_route(req.route_id) { return upload_admit(fields, config, valid) }
+    if file_change_route(req.route_id) {
+        let paired_save = !valid && node_save(req) && config.managed && config.queue_root.is_empty() &&
+            req.query().len == 0 && directory_present(req) && request_folder(req) == config.root &&
+            node_save_allowed(config) && hub(req,config).is_some()
+        return file_admit(fields, config, valid || paired_save)
+    }
+    if custom_icon_route(req.route_id) {
+        if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
+            return .Reply(problem(404, "Not found"))
+        }
+        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+            return .Reply(problem(400, "Ambiguous credentials"))
+        }
+        if !valid { return .Reply(problem(401, "Authentication required")) }
+        if directory_scope(req, fields, config) is .Some(r) { return .Reply(r.clone()) }
+        return .Proceed
+    }
+    if req.route_id >= 871 && req.route_id <= 873 {
+        if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() { return .Reply(problem(404,"Not found")) }
+        if fields.get("cookie").is_some() {
+            if req.route_id != 871 || !config.web_session || fields.get("authorization").is_some() || !valid {
+                return .Reply(problem(401,"Authentication required"))
+            }
+        } else if !device && !authorized(fields,config.token) { return .Reply(problem(401,"Authentication required")) }
+        if directory_scope(req,fields,config) is .Some(r) { return .Reply(r.clone()) }
+        if req.method() == http.Method.Post && !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return .Reply(problem(415,"Expected application/json"))
+        }
+        return .Proceed
+    }
+    if req.route_id >= 1200 && req.route_id <= 1223 {
+        if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
+            return .Reply(problem(404, "Not found"))
+        }
+        if req.route_id == 1210 && path == "/linear/oauth/callback" && req.method() == http.Method.Get { return .Proceed }
+        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+            return .Reply(problem(400, "Ambiguous credentials"))
+        }
+        if !valid { return .Reply(problem(401, "Authentication required")) }
+        return .Proceed
+    }
+    if (req.route_id >= 710 && req.route_id <= 718) || req.route_id == 881 || req.route_id == 882 || req.route_id == 655 || voice_read_route(req.route_id) || voice_speech_route(req.route_id) || (req.route_id >= 530 && req.route_id <= 549) {
+        if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
+            return .Reply(problem(404, "Not found"))
+        }
+        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+            return .Reply(problem(400, "Ambiguous credentials"))
+        }
+        if !valid && req.route_id == 881 && directory_present(req) && config.managed && hub(req, config) is .Some(peer) {
+            peer.guard(path,[config.root.clone()]) ?? return .Reply(transit())
+            return .Proceed
+        }
+        if !valid { return .Reply(problem(401, "Authentication required")) }
+        if (req.route_id == 714 || req.route_id == 882 || req.route_id == 1714 || (req.route_id >= 538 && req.route_id <= 655)) && !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return .Reply(problem(415, "Expected application/json"))
+        }
+        return .Proceed
+    }
+    if TUNNEL_ROUTES && req.route_id >= 1340 && req.route_id <= 1347 {
+        if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
+            return .Reply(problem(404,"Not found"))
+        }
+        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+            return .Reply(problem(400,"Ambiguous credentials"))
+        }
+        if !valid { return .Reply(problem(401,"UI authentication required")) }
+        return .Proceed
+    }
+    if req.route_id == 811 || req.route_id == 812 {
+        if config.supervised.is_some() || !config.satellite.is_empty() || relayed(req,config) { return .Reply(problem(403,"Local diagnostics require a loopback connection")) }
+        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+            return .Reply(problem(400,"Ambiguous credentials"))
+        }
+        if !valid { return .Reply(problem(401,"Authentication required")) }
+        return .Proceed
+    }
+    if req.route_id == 407 && !valid && node_event_request(req) && hub(req,config).is_some() {
+        if !node_event_host(config) || directory_present(req) || fields.get("cookie").is_some() ||
+            fields.get("origin").is_some() { return .Reply(transit()) }
+        return .Proceed
+    }
+    if req.route_id == 407 && (device || session.keyed.is_some()) { return .Proceed }
+    if req.route_id == 407 && fields.get("cookie").is_some() {
+        if !config.web_session || fields.get("authorization").is_some() || !valid {
+            return .Reply(problem(401,"Authentication required"))
+        }
+        return .Proceed
+    }
+    if req.route_id == 407 || (req.route_id >= 650 && req.route_id <= 654) {
+        if !authorized(fields,config.token) || fields.get("cookie").is_some() { return .Reply(problem(401,"Authentication required")) }
+        if req.method() == http.Method.Post && !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return .Reply(problem(415,"Expected application/json"))
+        }
+        return .Proceed
+    }
+    if req.route_id >= 610 && req.route_id <= 615 {
+        if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
+            return .Reply(problem(404, "Not found"))
+        }
+        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+            return .Reply(problem(400, "Ambiguous credentials"))
+        }
+        if !valid { return .Reply(problem(401, "Authentication required")) }
+        if !valid_profile(config) || config.root == "" { return .Reply(problem(403, "Directory not authorized")) }
+        if directory_scope(req, fields, config) is .Some(r) { return .Reply(r.clone()) }
+        return .Proceed
+    }
+    if image_login_admission(req,fields,config) is .Some(verdict) {
+        if !valid || device || session.keyed.is_some() { return .Reply(problem(401,"Authentication required")) }
+        return verdict
+    }
+    if req.route_id >= 441 && req.route_id <= 447 || voice_download_route(req.route_id) {
+        if !config.native_voice || config.dist.is_empty() || (config.managed && !config.desktop_voice && !config.cli_ui) || config.supervised.is_some() || !config.move_session.is_empty() ||
+            !valid_profile(config) { return .Reply(problem(404, "Not found")) }
+        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+            return .Reply(problem(400, "Ambiguous credentials"))
+        }
+        if !valid { return .Reply(problem(401, "Authentication required")) }
+        if req.route_id >= 444 && req.route_id <= 447 && (!config.desktop_voice || req.query().len != 0 ||
+            (fields.get("origin") ?? "") != "openchamber-ui://app" || !authorized(fields, config.token)) {
+            return .Reply(problem(403, "Local desktop required"))
+        }
+        if req.route_id == 443 {
+            if path != "/api/dictation/tts/speak" || req.query().len != 0 { return .Reply(problem(400, "Invalid speech request")) }
+            if !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+                return .Reply(problem(415, "Expected application/json"))
+            }
+        }
+        if req.route_id == 442 && (fields.get("origin").is_none() || !url_rest(req).is_empty()) {
+            return .Reply(problem(403, "Same-origin socket required"))
+        }
+        if (req.route_id == 441 && path != "/api/dictation/status") || (req.route_id == 442 && path != "/api/dictation/ws") {
+            return .Reply(problem(404, "Not found"))
+        }
+        return .Proceed
+    }
+    if req.route_id >= 680 && req.route_id <= 699 {
+        if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
+            return .Reply(problem(404, "Not found"))
+        }
+        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+            return .Reply(problem(400, "Ambiguous credentials"))
+        }
+        if !valid { return .Reply(problem(401, "Authentication required")) }
+        if req.route_id >= 688 && !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return .Reply(problem(415, "Expected application/json"))
+        }
+        return .Proceed
+    }
+    if (req.route_id >= 450 && req.route_id <= 453) || (req.route_id >= 500 && req.route_id <= 505) || forge_route(req.route_id) {
+        if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
+            return .Reply(problem(404, "Not found"))
+        }
+        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+            return .Reply(problem(400, "Ambiguous credentials"))
+        }
+        if !valid { return .Reply(problem(401, "Authentication required")) }
+        if req.method() == http.Method.Post && !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return .Reply(problem(415, "Expected application/json"))
+        }
+        return .Proceed
+    }
+    if space_route(req.route_id) { return space_admit(req,fields,config,valid) }
+    if (req.route_id >= 740 && req.route_id <= 763) || hub_route(req.route_id) {
+        if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
+            return .Reply(problem(404, "Not found"))
+        }
+        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+            return .Reply(problem(400, "Ambiguous credentials"))
+        }
+        if !valid { return .Reply(problem(401, "Authentication required")) }
+        if !hub_status_route(req.route_id) && !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return .Reply(problem(415, "Expected application/json"))
+        }
+        return .Proceed
+    }
+    if local_timer_route(req.route_id) {
+        if !(config.managed || (schedule_core(config) && (schedule_route(req.route_id) || pull_watch_route(req.route_id)))) || config.supervised.is_some() ||
+            !config.satellite.is_empty() || !config.move_session.is_empty() {
+            return .Reply(problem(404, "Not found"))
+        }
+        if req.route_id == 410 { return tool_admit(req,fields,config,valid) }
+        if !valid && paired_wait(req,config) { return .Proceed }
+        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+            return .Reply(problem(400, "Ambiguous credentials"))
+        }
+        if !valid { return .Reply(problem(401, "Authentication required")) }
+        if fields.get("authorization").is_some() {
+            if !device && (fields.get("origin") ?? "") != "openchamber-ui://app" { return .Reply(problem(403, "Local owner required")) }
+        } else if !config.web_session { return .Reply(problem(403, "Browser session required")) }
+        if (req.route_id == 412 || req.route_id == 414 || req.route_id == 415) &&
+            !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return .Reply(problem(415, "Expected application/json"))
+        }
+        return .Proceed
+    }
+    if guest_route(req.route_id) || service_route(req.route_id) {
+        if builtin_route(req.route_id) && builtin_host(config) { return builtin_admit(req, fields, valid) }
+        if config.guest_failed && req.route_id != 341 && !valid { return .Reply(problem(401, "Authentication required")) }
+        if config.guest_failed { return .Reply(problem(503, "registry-unavailable")) }
+        if !config.local_guests { return .Reply(problem(404, "Not found")) }
+        if guest_route(req.route_id) { return guest_admit(req, fields, valid, true) }
+        // A provider redirect has no UI bearer. Only a live, single-use state
+        // can authorize this GET. Never treat its cookies as UI authority.
+        if req.route_id == 362 && req.method() == http.Method.Get && fields.get("authorization").is_none() {
+            return .Proceed
+        }
+        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+            return .Reply(problem(400, "Ambiguous credentials"))
+        }
+        if !valid { return .Reply(problem(401, "Authentication required")) }
+        return .Proceed
+    }
+    if (req.route_id >= 290 && req.route_id <= 294) || req.route_id == 298 { return answer_admit(req, fields, config, valid) }
+    if flow_route(req.route_id) || hook_route(req.route_id) {
+        if !config.managed || config.automation_root.path.is_empty() || config.supervised.is_some() { return .Reply(problem(404, "Not found")) }
+        if req.route_id == 331 {
+            if fields.get("origin").is_some() || fields.get("sec-fetch-site").is_some() ||
+                fields.get("x-opencode-directory-encoding").is_some() { return .Reply(problem(404, "Not found")) }
+            return hook_admit(req, fields, config, config.satellite.is_empty() && config.move_session.is_empty())
+        }
+        if device || (config.web_session && valid && fields.get("authorization").is_none()) { return .Proceed }
+        if hook_route(req.route_id) { return hook_admit(req, fields, config) }
+        if !authorized(fields, config.token) { return .Reply(problem(401, "Authentication required")) }
+        if fields.get("cookie").is_some() { return .Reply(problem(403, "Owner required")) }
+        return .Proceed
+    }
+    if extension_route(req.route_id) { return .Reply(problem(404, "Not found")) }
+    if git_net_route(req.route_id) {
+        if config.supervised.is_some() || !config.move_session.is_empty() { return .Reply(problem(403, "Git access denied")) }
+        if req.route_id != 394 { return git_net_admit(req.route_id, fields, config, device) }
+        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+            return .Reply(problem(400, "Ambiguous credentials"))
+        }
+        if !valid { return .Reply(problem(401, "Authentication required")) }
+        return .Proceed
+    }
+    if classification_route(req.route_id) { return classification_admit(req, fields, config, valid) }
+    if req.route_id == 1835 { return opencode_admit(req, fields, config, valid) }
+    if routing_config_route(req.route_id) {
+        if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() { return .Reply(problem(404, "Not found")) }
+        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+            return .Reply(problem(400, "Ambiguous credentials"))
+        }
+        // Each machine keeps its own routing. A hub edits only its classifier.
+        if !valid && hub(req, config).is_some() { return .Reply(http.Response.text(403, "Forbidden")) }
+        if !valid { return .Reply(problem(401, "Authentication required")) }
+        return .Proceed
+    }
+    if review_route(req.route_id) {
+        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+            return .Reply(problem(400, "Ambiguous credentials"))
+        }
+        if !valid { return .Reply(problem(401, "Authentication required")) }
+        return .Proceed
+    }
+    if browser_work_route(req.route_id) && browser_work(config) {
+        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+            return .Reply(problem(400, "Ambiguous credentials"))
+        }
+        if !valid { return .Reply(problem(401, "Authentication required")) }
+        if fields.get("authorization").is_some() && !device { return .Reply(problem(403, "Browser session required")) }
+        return .Proceed
+    }
+    if req.route_id == 287 || (req.route_id >= 300 && req.route_id <= 308) {
+        let disabled = if req.route_id == 287 { config.fork_root.path.is_empty() } else { config.session_work_root.path.is_empty() }
+        if disabled { return .Reply(problem(404, "Not found")) }
+        if !authorized(fields, config.token) { return .Reply(problem(401, "Unauthorized")) }
+        if fields.get("cookie").is_some() || fields.get("x-opencode-directory").is_none() {
+            return .Reply(problem(403, "Owner and directory required"))
+        }
+        return .Proceed
+    }
+    if settings_view_route(req.route_id) { return settings_view_admit(req, fields, config, valid) }
+    if plugin_config_route(req.route_id) {
+        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+            return .Reply(problem(400, "Ambiguous credentials"))
+        }
+        if !valid && hub(req, config).is_none() { return .Reply(problem(401, "Authentication required")) }
+        if !valid && !plugin_config_read(req.route_id) { return .Reply(problem(403, "Owner access required")) }
+        return .Proceed
+    }
+    if catalog_view_route(req.route_id) { return catalog_view_admit(req, fields, config, valid) }
+    if project_context_route(req.route_id) {
+        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+            return .Reply(problem(400,"Ambiguous credentials"))
+        }
+        if !authorized(fields,config.token) && (owned || (!device && (!config.web_session || fields.get("cookie").is_none() || !valid))) {
+            return .Reply(problem(401,"Local authorization required"))
+        }
+        return .Proceed
+    }
+    if quota_credential_route(req.route_id) { return quota_credential_admit(req, fields, config, valid) }
+    if provider_account_route(req.route_id) { return provider_account_admit(req, fields, config, valid) }
+    if call_route(req.route_id) || mcp_route(req.route_id) || profile_read(req.route_id) || repo_route(req.route_id) || agent_route(req.route_id) {
+        if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+            return .Reply(problem(400, "Ambiguous credentials"))
+        }
+        // The managed launcher does not yet issue a callback token or a
+        // trusted live session/message/call/tool binding.
+        if req.route_id == 181 { return .Reply(problem(401, "Unauthorized")) }
+        if !valid && hub(req, config).is_none() { return .Reply(problem(401, "Authentication required")) }
+        if repo_route(req.route_id) || agent_route(req.route_id) {
+            if !valid { return .Reply(problem(403, "Owner access required")) }
+            return .Proceed
+        }
+        if profile_read(req.route_id) {
+            if !valid && req.route_id >= 193 { return .Reply(problem(403, "Owner access required")) }
+            return .Proceed
+        }
+        if req.route_id == 183 && valid { return .Reply(problem(403, "Paired hub required")) }
+        if mcp_route(req.route_id) {
+            if !valid && req.route_id >= 188 { return .Reply(problem(403, "Owner access required")) }
+            return .Proceed
+        }
+        if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return .Reply(problem(415, "Expected application/json"))
+        }
+        return .Proceed
+    }
+    if update_route(req.route_id) { return update_admit(req, fields, config, valid) }
+    if req.rejected_blank_tail == 177 && valid { return .Reply(json(400, r#"{"error":"delete"}"#)) }
+    if ((req.route_id >= 42 && req.route_id <= 45 && req.route_id != 43) || req.route_id == 167) && valid && !authorized(fields, config.token) {
+        return .Reply(problem(403, "Owner access required"))
+    }
+    if path == "/auth/session" {
+        if config.web_session && fields.get("authorization").is_none() {
+            if config.open_ui && fields.get("sec-fetch-site") == .Some("same-origin") &&
+                fields.get_all("cookie").len() <= 1 && valid_profile(config) {
+                if valid { return .Reply(json(200, r#"{"authenticated":true,"disabled":true}"#)) }
+                return .Proceed
+            }
+            if valid { return .Reply(json(200, r#"{"authenticated":true}"#)) }
+            return .Reply(web_locked(fields,config,session))
+        }
+        if device { return .Reply(json(200, r#"{"authenticated":true,"scope":"client"}"#)) }
+        if valid { return .Reply(json(200, r#"{"authenticated":true,"disabled":true,"scope":"client"}"#)) }
+        return .Reply(json(401, r#"{"authenticated":false,"locked":true,"clientAuthRequired":true}"#))
+    }
+    if req.route_id == 46 { return satellite_admit(req, fields, config, valid) }
+    let proxy_request = git_init_route(req.route_id) || event_socket(req.route_id) || req.route_id == 48 || req.route_id == 149 || req.route_id == 60 || req.route_id == 61 || workspace_read(req, path) ||
+        proxy_route(req, path) || catalog(req, path) || connection_route(req.route_id) || (req.route_id >= 2211 && req.route_id <= 2214) || (req.route_id >= 27 && req.route_id <= 35)
+    let pairing = req.route_id == 167 || (req.route_id >= 42 && req.route_id <= 46 && (!config.server_id.is_empty() || req.route_id == 43) && !config.token.is_empty())
+    if !proxy_request && !pairing && !(req.route_id >= 1520 && req.route_id <= 1526) && !(req.route_id >= 174 && req.route_id <= 180) && !(req.route_id >= 49 && req.route_id <= 59) && !trust_route(req.route_id) && !git_route(req.route_id) && !(req.route_id >= 5 && req.route_id <= 9) && !(req.route_id >= 11 && req.route_id <= 18) && !(req.route_id >= 840 && req.route_id <= 842) &&
+        !index_route(req.route_id) && req.route_id != 100 && !permission_route(req.route_id) && !(req.route_id >= 110 && req.route_id <= 117) && req.route_id != 130 && !(req.route_id >= 140 && req.route_id <= 142) && req.route_id != 148 && !composer_route(req.route_id) && !skill_route(req.route_id) && !file_route(req.route_id) && !file_open_route(req.route_id) {
+        return .Reply(problem(404, "Not found"))
+    }
+    if pairing && req.route_id == 43 { return .Proceed }
+    if !valid && hub(req, config) is .Some(identity) {
+        identity.guard(path, [config.root.clone()]) ?? return .Reply(transit())
+        if node_event_request(req) {
+            if !node_event_host(config) || directory_present(req) || fields.get("cookie").is_some() ||
+                fields.get("origin").is_some() || !node_event_own(req) { return .Reply(transit()) }
+            return .Proceed
+        }
+        if node_status_own(req) {
+            if !node_event_host(config) || directory_present(req) || fields.get("cookie").is_some() ||
+                fields.get("origin").is_some() { return .Reply(transit()) }
+            return .Proceed
+        }
+        let .Some(params) = parameters(req) else { return .Reply(problem(400, "Invalid query")) }
+        for (key, value) in params {
+            if key == "directory" || key == "location[directory]" {
+                identity.guard(path, [value.clone()]) ?? return .Reply(transit())
+            }
+        }
+        if occatalog.route("GET", path, .PairedHub) == .Forbidden { return .Reply(http.Response.text(403, "Forbidden")) }
+        let integration = req.param(0) ?? ""
+        let signin = (req.route_id >= 2211 && req.route_id <= 2214) || ((oauth_route(req.route_id) || req.route_id == 2202) &&
+            oauth_integration(integration) && (req.route_id == 33 || req.route_id == 2202 || safe_id(req.param(1) ?? "")))
+        // A hub reads configuration and models through their filtered views.
+        let scoped_read = node_project_read(req) && !(req.route_id >= 2251 && req.route_id <= 2253) &&
+            config.checkout_pin.is_none() && ((directory_present(req) && request_folder(req) == config.root) ||
+                (node_session_lookup(req) && !directory_present(req) && req.query().len == 0)) &&
+            config.managed && config.supervised.is_none() && config.satellite.is_empty() && config.move_session.is_empty()
+        if !signin && !scoped_read && !paired_create(req,config) {
+            return .Reply(problem(403, "Owner access required"))
+        }
+    } else if !valid {
+        return .Reply(json(401, r#"{"error":"Client authentication required","locked":true,"clientAuthRequired":true}"#))
+    }
+    if proxy_request && config.upstream == 0 { return .Reply(problem(503, "OpenCode unavailable")) }
+    if config.root.is_empty() { return .Reply(problem(403, "Directory not authorized")) }
+    .Proceed
+}
+
+// The supervised launcher owns sibling home, config, profile and project directories.
+// Only project skill writes may use this pin. Other Git routes retain their own grant.
+priv struct SkillGrant {
+    git: GitGrant = GitGrant {},
+    xdg: Profile = Profile {},
+}
+
+
+priv struct LocalEvents {
+    due:u64,
+    interval:u64,
+    pending:str,
+}
+priv fn accounts_unavailable() -> http.Response {
+    json(404, r#"{"error":"Accounts are not available on this server","code":"not_launched"}"#)
+}
+

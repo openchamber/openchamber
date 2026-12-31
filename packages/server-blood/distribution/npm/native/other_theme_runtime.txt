@@ -1,0 +1,2 @@
+theme.normalize theme_normalize call
+theme.importCheck theme_import_check call

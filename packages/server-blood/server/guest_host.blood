@@ -1,0 +1,738 @@
+namespace server
+
+// Supplied by the owner from a trusted SDK/policy decision, never decoded
+// from an install request or from extensions.json.
+@derive(std.Json)
+priv struct LocalPin {
+    id: str, directory: str, manifest: str, entry: str, panel: str,
+    title: str = "", icon: str = "puzzle",
+    launcher: str = "", executable: str = "", allowed: bool,
+    wake: bool = false,
+    wait_specs: Vec<LocalWaitType> = [],
+    version: str = "1.0.0", notify: bool = false,
+    archive: str = "", origin: str = "", previous: str = "", commit: str = "", snapshot: bool = false,
+    actions: LocalActions = LocalActions {},
+    account: LocalAccount = LocalAccount {},
+    settings: Vec<LocalSection> = [],
+    inline_widgets: str = "", tool_accents: str = "",
+}
+
+@derive(std.Json)
+priv struct LocalSection {
+    title: str, fields: Vec<LocalField>,
+}
+
+@derive(std.Json)
+priv struct LocalField {
+    r#type: str, id: str, label: str,
+}
+
+priv fn local_fields(pin: LocalPin) -> bool {
+    if pin.settings.len() > 8 { return false }
+    let seen = Set.new<str>()
+    let count: u64 = 0
+    for section in pin.settings {
+        if section.title.trim().is_empty() || section.title.len() > 120 ||
+            section.fields.is_empty() || section.fields.len() > 32 { return false }
+        for field in section.fields {
+            let id = field.id
+            if id.is_empty() || id.len() > 64 || id.byte(0) < 'a' || id.byte(0) > 'z' || id == "constructor" ||
+                id == "prototype" || !seen.insert(id.clone()) || field.label.trim().is_empty() || field.label.len() > 120 ||
+                (field.r#type != "text" && field.r#type != "boolean") { return false }
+            for c in id.chars() {
+                if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') { return false }
+            }
+            count += 1
+        }
+    }
+    count <= 64
+}
+
+// The web GitOrigin fields. The identity names a saved profile. The native
+// owner keeps it with the registry and never resolves it to a credential.
+priv struct ReleaseSource {
+    url: str = "", name: str = "", identity: str = "",
+}
+
+priv fn release_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 256 || name.contains("..") || name.contains("//") ||
+        name.ends_with("/") || name.ends_with(".lock") { return false }
+    let first = true
+    for c in name.chars() {
+        let word = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+        if !word && (first || c != '.' && c != '_' && c != '/' && c != '-') { return false }
+        first = false
+    }
+    true
+}
+
+priv fn local_commit_id(id: str) -> bool {
+    if id.len() != 40 { return false }
+    for c in id.chars() {
+        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+priv fn local_caps(pin: LocalPin) -> Vec<str> {
+    let caps = action_caps(pin)
+    caps.push("service")
+    if !pin.account.kind.is_empty() { caps.push("network") }
+    if !pin.actions.plugin.is_empty() { caps.push("opencodePlugin") }
+    if pin.wake { caps.push("wake") }
+    if pin.actions.marks { caps.push("marks") }
+    if !pin.inline_widgets.is_empty() { caps.push("inlineWidgets") }
+    move caps
+}
+
+priv struct LocalGuest {
+    assets: Vec<BuiltinAsset> = [],
+    original: str = "",
+    offered: str = "",
+    // Process-local discovery only. Never encoded as consent or authority.
+    checked_next: str = "",
+    // The commit read by the last lookup. Restart discards it as well.
+    tip: str = "",
+    source: ReleaseSource = ReleaseSource {},
+    pin: LocalPin, storage: str, approved: bool = false, enabled: bool = true,
+    wake_grant: str = "",
+    socket_overrides: Map<str,str> = Map.new(), socket_home: str = "", notify_enabled: bool = false,
+    pending: bool = false, folders: Vec<str> = [],
+}
+
+priv struct LocalCatalog {
+    builtins: BuiltinOwner = BuiltinOwner {},
+    access: Access,
+    initial: str = "",
+    profile: str, root: str, pins: Vec<LocalPin>, rows: Vec<LocalGuest> = [],
+    seal: str, generation: str, closed: bool = true,
+}
+
+priv fn local_hash(bytes: str) -> str { std.enc.hex_32(std.crypto.sha256(bytes)) }
+
+priv fn local_absent(path: str) -> bool needs { std.sys.Fs } {
+    let _ = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return true,
+        std.sys.IoError { .. } => return false,
+    }
+    false
+}
+
+priv fn local_read(path: str) -> Option<str> needs { std.sys.Fs } {
+    if !ocdirlock.rooted(path) || path.contains("\0") || resolved_path(path) != path { return .None }
+    let b = std.sys.Fs.read_regular_bounded_nofollow(path,8388608) ?? return .None
+    (try b.to_str()).ok()
+}
+
+priv fn local_check(pin: LocalPin) -> bool needs { std.sys.Fs } {
+    if !pin.allowed || pin.id.is_empty() || pin.id.len() > 128 || pin.id.byte(0) < 'a' || pin.id.byte(0) > 'z' { return false }
+    for c in pin.id.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') { return false }
+    }
+    let dir = pin.directory.clone()
+    let manifest = local_read("$dir/package.json") ?? return false
+    if local_hash(manifest) != pin.manifest { return false }
+    let spec = std.json.decode<std.json.Value>(manifest) ?? return false
+    let .Some(oc) = spec.get_view("openchamber") else { return false }
+    let .Some(contrib) = oc.get_view("contributes") else { return false }
+    let .Some(panel) = contrib.get_view("panel") else { return false }
+    let .Some(service) = contrib.get_view("service") else { return false }
+    let .Object { keys, .. } = contrib.to_owned() else { return false }
+    let .Object { keys: fields, .. } = service.to_owned() else { return false }
+    let .Some(api) = oc.get_view("apiVersion") else { return false }
+    let extra: u64 = if pin.actions.sockets.is_empty() { 0 } else { 1 }
+    if fields.len() != 2 + extra || api.encode() != "1" || !answer_unique(spec) { return false }
+    let expected: u64 = 2 + (action_manifest(pin,contrib,service) ?? return false)
+    if !pin.archive.is_empty() && (!pin.origin.is_empty() || pin.archive.len() != 64) { return false }
+    if !pin.previous.is_empty() && (pin.origin.is_empty() || pin.previous.len() != 64) { return false }
+    if !pin.commit.is_empty() && (pin.origin.is_empty() || !local_commit_id(pin.commit)) { return false }
+    if pin.snapshot && (pin.origin.is_empty() || !pin.commit.is_empty() || pin.origin.contains("#")) { return false }
+    if release_parts(pin.version).is_none() { return false }
+    if !pin.account.kind.is_empty() {
+        if !account_valid(pin,contrib) { return false }
+        expected += 1
+    }
+    if !pin.settings.is_empty() {
+        let .Some(settings) = contrib.get_view("settings") else { return false }
+        if !local_fields(pin) || settings.encode() != std.json.encode(pin.settings) { return false }
+        expected += 1
+    }
+    if pin.wake {
+        let .Some(waits) = contrib.get_view("waits") else { return false }
+        let types = wait_declarations(waits) ?? return false
+        if std.json.encode(types) != std.json.encode(pin.wait_specs) { return false }
+        expected += 1
+    }
+    if !pin.tool_accents.is_empty() {
+        let .Some(rules) = contrib.get_view("toolAccents") else { return false }
+        if accent_rules(rules) != .Some(pin.tool_accents.clone()) { return false }
+        expected += 1
+    }
+    if !pin.inline_widgets.is_empty() {
+        let .Some(widgets) = contrib.get_view("inlineWidgets") else { return false }
+        if widget_declarations(widgets) != .Some(pin.inline_widgets.clone()) { return false }
+        expected += 1
+    }
+    if keys.len() != expected { return false }
+    let title = if pin.title.is_empty() { pin.id.clone() } else { pin.title.clone() }
+    for (key,value) in [("id",pin.id.clone()),("name",title),("entry","index.html"),("icon",pin.icon.clone())] {
+        let .Some(v) = panel.get_view(key) else { return false }
+        if v.as_str() != .Some(value.clone()) { return false }
+    }
+    let .Some(runtime) = service.get_view("runtime") else { return false }
+    let .Some(entry) = service.get_view("entry") else { return false }
+    let .Some(version) = spec.get_view("version") else { return false }
+    runtime.as_str() == .Some("host") && entry.as_str() == .Some("service.mjs") && version.as_str() == .Some(pin.version.clone()) &&
+        local_hash(local_read("$dir/service.mjs") ?? return false) == pin.entry &&
+        local_hash(local_read("$dir/index.html") ?? return false) == pin.panel &&
+        (if pin.launcher.is_empty() { pin.executable.is_empty() }
+         else { local_hash(local_read(pin.launcher) ?? return false) == pin.executable })
+}
+
+priv fn local_pin(c: LocalCatalog, directory: str) -> Option<LocalPin> needs { std.sys.Fs } {
+    let found: Option<LocalPin> = .None
+    for pin in c.pins {
+        if pin.directory == directory {
+            if found.is_some() || !local_check(pin) { return .None }
+            found = .Some(pin.clone())
+        }
+    }
+    move found
+}
+
+priv fn local_store(rows: Vec<LocalGuest>) -> str {
+    let paths: Vec<str> = []
+    let ids = std.json.object()
+    let storage = std.json.object()
+    let grants = std.json.object()
+    let scopes = std.json.object()
+    let disabled = std.json.object()
+    let pending = std.json.object()
+    let folders = std.json.object()
+    let notify = std.json.object()
+    let overrides = std.json.object()
+    let origins = std.json.object()
+    let releases = std.json.object()
+    for row in rows {
+        let id = row.pin.id.clone()
+        paths.push(row.pin.directory.clone())
+        ids.push(row.pin.directory,.Str(id.clone()))
+        storage.push(id,.Str(row.storage.clone()))
+        if !row.original.is_empty() {
+            let record = std.json.object()
+            record.push("source",.Str(row.original.clone()))
+            record.push("commit",.Str(row.pin.commit.clone()))
+            record.push("digest",.Str(local_pin_digest(row.pin)))
+            if !row.wake_grant.is_empty() { record.push("wakeGrant",.Str(row.wake_grant.clone())) }
+            if !row.assets.is_empty() { record.push("assets",.Str(local_hash(std.json.encode(row.assets)))) }
+            releases.push(row.pin.directory,record.finish())
+        }
+        if !row.source.url.is_empty() {
+            let link = std.json.object()
+            link.push("url",.Str(row.source.url.clone()))
+            if !row.source.name.is_empty() { link.push("ref",.Str(row.source.name.clone())) }
+            if !row.source.identity.is_empty() { link.push("gitIdentityId",.Str(row.source.identity.clone())) }
+            origins.push(row.pin.directory,link.finish())
+        }
+        if !row.enabled { disabled.push(id,.Bool(true)) }
+        if row.pending { pending.push(id,.Bool(true)) }
+        if row.notify_enabled { notify.push(id,.Bool(true)) }
+        if row.socket_overrides.len() > 0 {
+            let saved = std.json.object()
+            for name in row.pin.actions.sockets {
+                if row.socket_overrides.lookup(name) is .Some(path) { saved.push(name,.Str(path.clone())) }
+            }
+            overrides.push(id,saved.finish())
+        }
+        if !row.folders.is_empty() {
+            folders.push(id,std.json.decode<std.json.Value>(std.json.encode(row.folders)) ?? .Null)
+        }
+        if row.approved {
+            grants.push(id,std.json.decode<std.json.Value>(std.json.encode(local_caps(row.pin))) ?? .Null)
+            let sockets = row.pin.actions.sockets.clone()
+            sockets.sort()
+            let wake = if row.pin.wake { ",\"wake\":[\"build\"]" } else { "" }
+            let mentions = if row.pin.actions.mentions.is_empty() { "" } else { ",\"mentions\":true" }
+            let scope = "{\"service\":{\"exec\":[],\"sockets\":${std.json.encode(sockets)}$mentions}$wake}"
+            let value = std.json.Value.parse(scope) ?? .Null
+            if !row.pin.inline_widgets.is_empty() {
+                value = service_replace(value,"inlineWidgets",.Some(widget_projection(row.pin.inline_widgets,true)))
+            }
+            let a = row.pin.account
+            if !a.kind.is_empty() {
+                let origin = account_origin(a)
+                value = service_replace(value,"apiOrigin",.Some(.Str(origin.clone())))
+                if a.kind == "oauth" {
+                    let endpoints = service_replace(account_target(origin,a.kind,a.integration.get(a.kind) ?? .Null),"apiOrigin",.None)
+                    value = service_replace(value,"oauth",.Some(move endpoints))
+                }
+            }
+            scopes.push(id,value)
+        }
+    }
+    let store = std.json.object()
+    store.push("paths",std.json.decode<std.json.Value>(std.json.encode(paths)) ?? .Null)
+    store.push("installedIds",ids.finish())
+    store.push("storageIds",storage.finish())
+    store.push("capabilityGrants",grants.finish())
+    store.push("capabilityScopes",scopes.finish())
+    store.push("disabledGuests",disabled.finish())
+    let removals = pending.finish()
+    let paths_by_id = folders.finish()
+    let enabled = notify.finish()
+    if enabled.len() > 0 { store.push("notifyEnabledGuests",enabled) }
+    if removals.len() > 0 { store.push("pendingSyncRemovals",removals) }
+    if paths_by_id.len() > 0 { store.push("guestFolders",paths_by_id) }
+    let bindings = overrides.finish()
+    if bindings.len() > 0 { store.push("serviceSocketOverrides",bindings) }
+    let links = origins.finish()
+    if links.len() > 0 { store.push("gitOrigins",links) }
+    let snapshots = releases.finish()
+    if snapshots.len() > 0 { store.push("releases",snapshots) }
+    store.finish().encode()
+}
+
+priv fn widget_revision(pin: LocalPin) -> u64 {
+    let digest = std.crypto.sha256("${pin.manifest}${pin.entry}${pin.panel}")
+    let revision: u64 = 0
+    for i in 0..6 { revision = revision * 256 + digest[i].to_u64() }
+    revision + 1
+}
+
+priv fn local_row(item: LocalGuest) -> ocservicehost.Snapshot {
+    let id = item.pin.id.clone()
+    let grants: Vec<str> = if item.approved { local_caps(item.pin) } else { [] }
+    let guest = ocguest.Guest { id: id.clone(), storage: item.storage.clone(), frame: true, bundled: false,
+        git: !item.pin.origin.is_empty(), requested: local_caps(item.pin), granted: grants.clone(), blocked: [], schemes: [] }
+    let public = std.json.object()
+    public.push("id",.Str(id.clone()))
+    let title = if item.pin.title.is_empty() { id.clone() } else { item.pin.title.clone() }
+    public.push("name",.Str(title.clone()))
+    public.push("icon",.Str(item.pin.icon.clone()))
+    let source = if guest.git { "git" } else if !item.pin.archive.is_empty() { "zip" } else { "path" }
+    public.push("source",.Str(source.clone()))
+    if source == "path" { public.push("path",.Str(if item.original.is_empty() { item.pin.directory.clone() } else { item.original.clone() })) }
+    else { public.push("path",.Null) }
+    if guest.git && !item.source.url.is_empty() {
+        let origin = std.json.object()
+        origin.push("url",.Str(item.source.url.clone()))
+        if !item.source.name.is_empty() { origin.push("ref",.Str(item.source.name.clone())) }
+        public.push("origin",origin.finish())
+    }
+    public.push("enabled",.Bool(item.enabled))
+    public.push("entry",.Str("index.html"))
+    public.push("version",.Str(item.pin.version.clone()))
+    if !item.folders.is_empty() {
+        public.push("folders",std.json.decode<std.json.Value>(std.json.encode(item.folders)) ?? .Null)
+    }
+    if item.approved { public.push("storageId",.Str(item.storage.clone())) }
+    if item.pin.wake { public.push("waits",wait_public_types(item.pin.wait_specs)) }
+    if !item.pin.tool_accents.is_empty() {
+        public.push("toolAccents",std.json.Value.parse(item.pin.tool_accents) ?? .Null)
+    }
+    if !item.pin.inline_widgets.is_empty() {
+        public.push("inlineWidgets",widget_projection(item.pin.inline_widgets,false))
+        public.push("revision",std.json.Value.from_u64(widget_revision(item.pin)))
+    }
+    let settings: Vec<ocguestservice.Setting> = []
+    if !item.pin.settings.is_empty() {
+        public.push("settings",std.json.Value.parse(std.json.encode(item.pin.settings)) ?? .Null)
+        for section in item.pin.settings {
+            for f in section.fields {
+                settings.push(ocguestservice.Setting { id: f.id.clone(), kind: f.r#type.clone(), secret: false, options: [] })
+            }
+        }
+    }
+    public.push("capabilities",std.json.decode<std.json.Value>("{\"requested\":${std.json.encode(guest.requested)},\"granted\":${std.json.encode(grants)}}") ?? .Null)
+    public.push("service",std.json.decode<std.json.Value>("{\"runtime\":\"host\",\"granted\":${std.json.encode(item.approved)}}") ?? .Null)
+    let a = item.pin.account
+    let auth = if a.kind.is_empty() { "absent" } else { a.kind.clone() }
+    if auth != "absent" {
+        let view_data = service_replace(a.integration,auth,.None)
+        view_data = service_replace(view_data,"auth",.Some(.Str(auth.clone())))
+        view_data = service_replace(view_data,"apiOrigin",.Some(.Str(account_origin(a))))
+        if auth == "token" {
+            view_data = service_replace(view_data,"token",.Some(service_replace(.Null,"scheme",.Some(.Str("bearer")))))
+        }
+        public.push("integration",view_data)
+    }
+    let descriptor = action_descriptor(public.finish(),item)
+    ocservicehost.Snapshot { guest, name: title, enabled: item.enabled, auth, service: true,
+        inline_widgets: item.pin.inline_widgets.clone(),
+        portable: true, settings, plugin: !item.pin.actions.plugin.is_empty(), mentions: !item.pin.actions.mentions.is_empty(),
+        marks: item.pin.actions.marks, sockets: item.pin.actions.sockets.clone(), notifier: true,
+        fields: account_fields(a) ?? [], bearer_origin: account_origin(a), account_ca: a.ca.clone(),
+        endpoint: a.integration.get(a.kind) ?? .Null, descriptor }
+}
+
+priv fn local_publish(mut c: LocalCatalog, mut host: ocservicehost.Host, changed: str = "") -> bool
+    needs { std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Random } {
+    c.closed = true
+    defer { if c.closed { host.revoke() } }
+    let installations: Vec<ocservicehost.Installation> = []
+    for item in c.rows {
+        let pin = item.pin.clone()
+        if !local_check(pin) { return false }
+        installations.push(ocservicehost.Installation {
+            row: local_row(item), directory: pin.directory.clone(), entry: "service.mjs",
+            manifest_sha256: pin.manifest.clone(), entry_sha256: pin.entry.clone(),
+            direct: true, launcher: pin.launcher.clone(), launcher_sha256: pin.executable.clone(),
+            trusted: true, loaded: true, enterprise_allowed: pin.allowed, portable_source: false, pin_verified: false,
+        })
+    }
+    c.generation = std.enc.base64_str(std.sys.Random.bytes(24) ?? return false,.UrlNoPad)
+    let authority = ocservicehost.Authority { profile: c.profile.clone(), root: c.root.clone(),
+        combined: true, pristine: !c.initial.is_empty(), store_sha256: c.seal.clone(), installations: move installations }
+    let ok = if changed.is_empty() { host.publish(move authority) } else { host.publish_local(move authority,changed) }
+    c.closed = !ok
+    ok
+}
+
+// Bootstrap only from an independently authenticated checkpoint. Refuse an
+// imported store, unknown fields, duplicate IDs, or a stale approval scope.
+priv fn local_decode(mut c: LocalCatalog, raw: str) -> bool needs { std.sys.Fs } {
+    c.closed = true
+    c.rows.clear()
+    if local_hash(raw) != c.seal { return false }
+    let store = std.json.decode<std.json.Value>(raw) ?? return false
+    let .Some(paths) = store.get_view("paths") else { return false }
+    let .Some(storage) = store.get_view("storageIds") else { return false }
+    let .Some(grants) = store.get_view("capabilityGrants") else { return false }
+    let .Some(disabled) = store.get_view("disabledGuests") else { return false }
+    let seen = Set.new<str>()
+    let identities = Set.new<str>()
+    for path in (std.json.decode<Vec<str>>(paths.encode()) ?? return false) {
+        let record = (store.get("releases") ?? .Null).get(path) ?? .Null
+        let original = field_text(record,"source")
+        let assets: Vec<BuiltinAsset> = []
+        let pin = if c.access.image.guests.is_empty() && c.pins.is_empty() {
+            if original.is_empty() || package_leaf(c.profile,path).is_none() { return false }
+            let data = directory_package(path) ?? return false
+            assets = package_assets(data)
+            data.commit = field_text(record,"commit")
+            if original.starts_with("zip:") { data.archive = original[4..].clone() }
+            let restored = package_manifest(data,if data.commit.is_empty() { "" } else { original.clone() }) ?? return false
+            restored.directory = path.clone()
+            if local_pin_digest(restored) != field_text(record,"digest") || !local_check(restored) { return false }
+            restored
+        } else { local_pin(c,path) ?? return false }
+        let id = pin.id.clone()
+        let .Some(value) = storage.get_view(id) else { return false }
+        let uuid = value.as_str() ?? return false
+        if uuid.len() != 36 || !seen.insert(id.clone()) || !identities.insert(uuid.clone()) { return false }
+        let pending = (store.get("pendingSyncRemovals") ?? .Null).get_view(id).is_some()
+        if pending && disabled.get_view(id).is_none() { return false }
+        let locations = store.get("guestFolders") ?? .Null
+        let folders: Vec<str> = if locations.get_view(id) is .Some(list) {
+            std.json.decode<Vec<str>>(list.encode()) ?? return false
+        } else { [] }
+        let notify_enabled = (store.get("notifyEnabledGuests") ?? .Null).get_view(id).is_some()
+        if notify_enabled && !pin.notify { return false }
+        let source = ReleaseSource {}
+        let link = (store.get("gitOrigins") ?? .Null).get(path) ?? .Null
+        if !link.is_null() {
+            source = ReleaseSource { url: field_text(link,"url"), name: field_text(link,"ref"), identity: field_text(link,"gitIdentityId") }
+            if source.url.is_empty() || source.url != pin.origin ||
+                (if pin.snapshot { !source.name.is_empty() } else { pin.commit.is_empty() }) ||
+                (!source.name.is_empty() && !release_name(source.name)) { return false }
+        }
+        let socket_overrides = Map.new<str,str>()
+        let saved = (store.get("serviceSocketOverrides") ?? .Null).get(id) ?? .Null
+        for socket in pin.actions.sockets {
+            if saved.get_view(socket) is .Some(v) {
+                let path = v.as_str() ?? return false
+                if path.trim().is_empty() || path.contains("\0") || action_units(path) > 512 { return false }
+                socket_overrides.insert(socket.clone(),path.clone())
+            }
+        }
+        let wake_grant = field_text(record,"wakeGrant")
+        if !wake_grant.is_empty() && (!pin.wake || !grants.get_view(id).is_some() ||
+            disabled.get_view(id).is_some() || wake_grant.len() != 32 || !safe_id(wake_grant)) { return false }
+        c.rows.push(LocalGuest { pin, assets, original, source, pending, folders, socket_overrides, wake_grant, socket_home: c.access.socket_home.clone(), notify_enabled, storage: uuid.clone(), approved: grants.get_view(id).is_some(),
+            enabled: disabled.get_view(id).is_none() })
+    }
+    raw == local_store(c.rows)
+}
+
+priv fn local_live(mut c: LocalCatalog, mut host: ocservicehost.Host, profile: str) -> bool
+    needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+    if profile != c.profile || c.closed { return false }
+    if !valid_profile(c.access) { c.closed = true; host.revoke(); return false }
+    let ok = host.catalog(profile,c.root).is_some()
+    for row in c.rows {
+        if !ok || !local_check(row.pin) { ok = false; break }
+    }
+    if !ok { c.closed = true; host.revoke() }
+    ok
+}
+
+priv fn local_commit(mut c: LocalCatalog, mut host: ocservicehost.Host, move rows: Vec<LocalGuest>, changed: str,
+    update: bool = false) -> bool
+    needs { std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Random } {
+    // Keep consent in the same checkpoint as approval. Storage survives a
+    // re-grant, but the previous service's subscription must not.
+    for row in mut rows {
+        if row.pin.id != changed { continue }
+        if !row.approved || !row.enabled || !row.pin.wake { row.wake_grant = "" }
+        else if row.wake_grant.is_empty() && c.access.supervised.is_some() && !row.original.is_empty() {
+            row.wake_grant = std.enc.hex_str(std.sys.Random.bytes(16) ?? return false)
+        }
+    }
+    let data = local_store(rows)
+    for row in rows { if !local_check(row.pin) { c.closed = true; host.revoke(); return false } }
+    c.closed = true
+    defer { if c.closed { host.revoke() } }
+    host.retire_local(changed)
+    match save_registry(c,data,changed,update) {
+        .Failed => return false,
+        .Previous => {
+            // Revalidate the original rows with a fresh authority revision.
+            // The swap itself still failed, even when publication succeeds.
+            let _ = local_publish(mut c,mut host,changed)
+            return false
+        },
+        .Saved => {},
+    }
+    c.initial = ""
+    c.rows = move rows
+    c.seal = local_hash(data)
+    local_publish(mut c,mut host,changed)
+}
+
+priv fn plugin_listed(path: str, directory: str) -> bool needs { std.sys.Fs } {
+    let doc = std.json.Value.parse(local_read(path) ?? return false) ?? return false
+    let rows = doc.get("plugin") ?? .Null
+    if !rows.is_array() { return false }
+    for i in 0..rows.len() {
+        let name = (rows.at(i) ?? .Null).as_str() ?? continue
+        if name == "$directory/plugin" || name == "$directory/plugin/" { return true }
+    }
+    false
+}
+
+// Main's shape. The global config is read only when something could be in it.
+priv fn guest_plugins(c: LocalCatalog) -> std.json.Value needs { std.sys.Fs } {
+    let doc = std.json.object()
+    // Extensions reach OpenCode only through its global config here, the same
+    // answer the options route gives. Panels then offer to add the entry.
+    doc.push("delivery",.Str("none"))
+    let listed: Vec<std.json.Value> = []
+    let path: std.json.Value = .Null
+    for item in c.rows {
+        if item.pin.actions.plugin.is_empty() || c.access.plugin_config.is_empty() { continue }
+        path = .Str(c.access.plugin_config.clone())
+        if plugin_listed(c.access.plugin_config,item.pin.directory) { listed.push(.Str(item.pin.id.clone())) }
+    }
+    doc.push("globalConfigPath",path)
+    doc.push("inGlobalConfig",queue_list(listed))
+    doc.finish()
+}
+
+priv fn local_install_storage(c: LocalCatalog, id: str) -> Option<str>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Random } {
+    if !package_state(c.access,id,false) || !local_absent("${c.profile}/guest-storage/${id}.json.pending") ||
+        !local_absent("${c.profile}/guest-storage/${id}.json") ||
+        !local_absent("${c.profile}/guest-data/${id}") { return .None }
+    let hex = std.enc.hex_32(std.crypto.sha256(std.sys.Random.bytes(32) ?? return .None))
+    let storage = "${hex[0..8]}-${hex[8..12]}-4${hex[13..16]}-8${hex[17..20]}-${hex[20..32]}"
+    .Some(move storage)
+}
+
+priv fn local_apply(mut c: LocalCatalog, mut host: ocservicehost.Host, cmd: ocguest.Command, upload: [u8]) -> ocguest.Outcome
+    needs { GuestFiles, FetchNative, std.sys.Clock, occapabilities.Idna, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Random } {
+    if c.access.image.guests.is_empty() && c.pins.is_empty() {
+        if cmd.op is .Check { return dynamic_check(mut c) }
+        if cmd.op is .Install || cmd.op is .Update || cmd.op is .Upload { return dynamic_install(mut c,mut host,cmd,upload) }
+    }
+    if cmd.op is .List {
+        let rows: Vec<std.json.Value> = []
+        if c.builtins.image is .Some(image) && !image.packages.is_empty() {
+            let before = builtin_store(c.access) ?? return .Failed
+            let store = builtin_identities(c.access,image,before) ?? return .Failed
+            for item in image.packages { rows.push(builtin_row(item,store.doc)) }
+        }
+        for item in c.rows {
+            rows.push(release_descriptor(c,item,local_row(item).descriptor))
+        }
+        return .Catalog { guests: std.json.decode<std.json.Value>(std.json.encode(rows)) ?? return .Failed,
+            plugins: guest_plugins(c) }
+    }
+    if cmd.op is .Check {
+        release_refresh(mut c)
+        return package_updates(mut c)
+    }
+    if cmd.op is .Remove { return package_remove(mut c,mut host,cmd.id) }
+    let rows = c.rows.clone()
+    let body = std.json.decode<std.json.Value>(cmd.body) ?? return .Failed
+    let next: Option<LocalGuest> = .None
+    let link: Option<ReleaseSource> = .None
+    if cmd.op is .Install || cmd.op is .Upload {
+        let pin = if cmd.op is .Upload {
+            archive_pin(c,upload) ?? return package_error(400,"extract-failed")
+        } else if body.get_view("url").is_some() {
+            let source = match release_source(field_text(body,"url").trim(),field_text(body,"gitIdentityId").trim()) {
+                .Ok(value) => value.clone(),
+                .Err(code) => return package_error(400,code),
+            }
+            link = .Some(source.clone())
+            release_install(c,source) ?? return package_error(400,"clone-failed")
+        } else {
+            let .Some(path) = body.get_view("path") else { return .Failed }
+            let path_pin = local_pin(c,ocdirlock.wire(path.as_str() ?? return .Failed)) ?? return .Failed
+            if !path_pin.archive.is_empty() || !path_pin.previous.is_empty() { return .Failed }
+            path_pin
+        }
+        let folders: Vec<str> = []
+        if body.get_view("folders") is .Some(list) {
+            let named = std.json.decode<Vec<str>>(list.encode()) ?? return .Failed
+            for path in named {
+                let folder = ocdirlock.wire(path)
+                if folder != c.root { return package_error(403,"forbidden") }
+                folders.push(folder)
+            }
+        }
+        for i in 0..rows.len() {
+            let row = rows[i].clone()
+            if pin.id == row.pin.id || pin.directory == row.pin.directory {
+                if cmd.op is .Upload {
+                    if row.pin.archive.is_empty() { return package_conflict("id-taken",pin.id) }
+                    if (body.get("replace") ?? .Null).as_bool() != .Some(true) {
+                        return package_conflict("already-installed",pin.id)
+                    }
+                    rows[i].pin = pin.clone()
+                    rows[i].approved = false
+                    rows[i].notify_enabled = false
+                    rows[i].socket_overrides = Map.new()
+                    if body.get_view("folders").is_some() { rows[i].folders = folders.clone() }
+                    let guest = local_row(rows[i]).descriptor.clone()
+                    if !local_commit(mut c,mut host,move rows,pin.id) { return .Failed }
+                    return .Published { guest, replaced: true }
+                }
+                if link is .Some(source) {
+                    if (body.get("replace") ?? .Null).as_bool() != .Some(true) {
+                        let copied = !row.pin.archive.is_empty() || !row.source.url.is_empty()
+                        return package_conflict(if copied { "already-installed" } else { "id-taken" },pin.id)
+                    }
+                    // Web reinstalls the package and keeps only its storage
+                    // identity and folders. Approval starts over.
+                    let kept = if body.get_view("folders").is_some() { folders.clone() } else { row.folders.clone() }
+                    let fresh = LocalGuest { pin: pin.clone(), storage: row.storage.clone(), folders: kept,
+                        source: source.clone(), socket_home: c.access.socket_home.clone() }
+                    let guest = local_row(fresh).descriptor.clone()
+                    rows[i] = move fresh
+                    if !local_commit(mut c,mut host,move rows,pin.id) { return .Failed }
+                    return .Published { guest, replaced: true }
+                }
+                if pin.directory != row.pin.directory { return .Failed }
+                return .Published { guest: local_row(row).descriptor.clone(), replaced: true }
+            }
+        }
+        let storage = local_install_storage(c,pin.id) ?? return .Failed
+        let item = LocalGuest { pin, storage, folders, socket_home: c.access.socket_home.clone() }
+        next = .Some(item.clone())
+        rows.push(move item)
+        if link is .Some(source) {
+            let last = rows.len() - 1
+            rows[last].source = source.clone()
+            next = .Some(rows[last].clone())
+        }
+    } else {
+        for item in mut rows {
+            if item.pin.id != cmd.id { continue }
+            if cmd.op is .Update {
+                if !item.source.url.is_empty() && !item.pin.snapshot {
+                    let tip = release_lookup(c,item) ?? return package_error(400,"clone-failed")
+                    item.tip = move tip
+                }
+                if select_release(c,mut item) is .Some(code) { return package_error(400,code) }
+            } else if cmd.op is .Notify {
+                let .Some(map) = body.get_view("notifyEnabledGuests") else { return .Failed }
+                item.notify_enabled = map.get_view(cmd.id).is_some()
+            } else if cmd.op is .Capabilities {
+                let .Some(grants) = body.get_view("granted") else { return .Failed }
+                let approved = std.json.decode<Vec<str>>(grants.encode()) ?? return .Failed
+                if !approved.is_empty() {
+                    let requested = local_caps(item.pin)
+                    if approved.len() != requested.len() { return .Failed }
+                    for cap in requested { if !approved.contains(cap) { return .Failed } }
+                }
+                item.approved = grants.encode() != "[]"
+            } else if cmd.op is .Folders {
+                let .Some(map) = body.get_view("guestFolders") else { return .Failed }
+                item.folders = if map.get_view(cmd.id) is .Some(list) {
+                    std.json.decode<Vec<str>>(list.encode()) ?? return .Failed
+                } else { [] }
+            } else if cmd.op is .Enabled || cmd.op is .Keep {
+                let .Some(disabled) = body.get_view("disabledGuests") else { return .Failed }
+                if !disabled.is_object() { return .Failed }
+                item.enabled = disabled.get_view(cmd.id).is_none()
+                if item.enabled { item.pending = false }
+            } else { return .Failed }
+            next = .Some(item.clone())
+        }
+    }
+    let .Some(item) = next else { return .Failed }
+    if !local_commit(mut c,mut host,move rows,item.pin.id,cmd.op is .Update) {
+        if cmd.op is .Update && !c.closed { return package_error(400,"swap-failed") }
+        return .Failed
+    }
+    .Published { guest: local_row(item).descriptor.clone(), replaced: false }
+}
+
+// All calls enter with GuestOwner held. Service leases take GuestOwner
+// before the service mutex. No path takes the locks in the opposite order.
+priv layer NativeGuestHost(state: std.sync.Mutex<LocalCatalog>,
+    services: std.sync.Mutex<Vec<ocservicehost.Host>>): GuestHost
+    needs { GuestFiles, FetchNative, std.sys.Clock, occapabilities.Idna, std.sys.Process, std.os.Libc, std.sys.Fs, std.sys.Random } {
+    fn snapshot(profile: str, id: str) -> Option<GuestSnapshot> {
+        state.with { mut c =>
+            if c.builtins.image is .Some(image) && id.starts_with("openchamber-builtin-") {
+                return provide { BuiltinHost(c.access,c.builtins.base,image) } { GuestHost.snapshot(profile,id) }
+            }
+            services.with { mut slots =>
+                if slots.len() != 1 || !local_live(mut c,mut slots[0],profile) { return .None }
+                let guest: Option<ocguest.Guest> = .None
+                let storage_enabled = false
+                for item in c.rows {
+                    if item.pin.id == id {
+                        guest = .Some(local_row(item).guest.clone())
+                        storage_enabled = item.enabled && item.approved && !item.pending
+                    }
+                }
+                .Some(GuestSnapshot { guest, settings: local_store(c.rows), revision: c.generation.clone(), storage_enabled })
+            }
+        }
+    }
+    fn apply(profile: str, revision: str, cmd: ocguest.Command, upload: [u8]) -> ocguest.Outcome {
+        state.with { mut c =>
+            if c.builtins.image is .Some(image) && cmd.id.starts_with("openchamber-builtin-") {
+                return provide { BuiltinHost(c.access,c.builtins.base,image) } { GuestHost.apply(profile,revision,cmd,upload) }
+            }
+            services.with { mut slots =>
+                if slots.len() != 1 || revision != c.generation || !local_live(mut c,mut slots[0],profile) { return .Failed }
+                local_apply(mut c,mut slots[0],cmd,upload)
+            }
+        }
+    }
+    fn asset(profile: str, revision: str, cmd: ocguest.Command, source: str, theme: str) -> Result<GuestAsset,u16> {
+        state.with { mut c =>
+            if c.builtins.image is .Some(image) && cmd.id.starts_with("openchamber-builtin-") {
+                return provide { BuiltinHost(c.access,c.builtins.base,image) } { GuestHost.asset(profile,revision,cmd,source,theme) }
+            }
+            services.with { mut slots =>
+                if slots.len() != 1 || revision != c.generation || !local_live(mut c,mut slots[0],profile) { return .Err(503) }
+                for item in c.rows {
+                    if item.pin.id != cmd.id { continue }
+                    if !item.original.is_empty() { return package_file(item,c.builtins.image,cmd.path,source,theme) }
+                    if cmd.path != "index.html" { continue }
+                    let path = "${item.pin.directory}/index.html"
+                    let bytes = local_read(path) ?? return .Err(404)
+                    if local_hash(bytes) != item.pin.panel { return .Err(404) }
+                    return .Ok(GuestAsset { root: item.pin.directory.clone(), resolved: path.clone(),
+                        policy: "default-src 'none'; base-uri 'none'; form-action 'none'", bytes: std.bytes.of_str(bytes) })
+                }
+                .Err(404)
+            }
+        }
+    }
+}

@@ -1,0 +1,111 @@
+namespace oclead
+
+priv fn running_session(w: Work) -> bool {
+    w.kind == "session" && w.cause != "notStarted" && (w.state == "working" || w.state == "planned" || w.state == "ready" || w.state == "needs decision")
+}
+
+priv fn wake_label(enabled: Set<str>, id: str) -> str {
+    if enabled.contains(id) { " finish wake: on" } else { " finish wake: off" }
+}
+
+priv fn active_batches(pool: std.json.Value) -> Vec<u64> {
+    let active: Vec<u64> = []
+    let coordinated = has(pool,"requests")
+    if coordinated && text(pool,"state") == "stopped" { return active }
+    for row in rows(field(pool,if coordinated { "requests" } else { "tasks" })) {
+        let batch = count(row,"batch")
+        if batch == 0 || has(row,if coordinated { "result" } else { "firstEnding" }) || active.contains(batch) { continue }
+        active.push(batch)
+    }
+    active
+}
+
+priv fn squad_work(pool: std.json.Value, held: Set<str>, enabled: Set<str>, lead: bool) -> Work {
+    let id = text(pool,"poolId").replace("pool_","squad_")
+    let unit = ocsquad.board_unit(pool)
+    let pace = field(unit,"pace")
+    let result = field(unit,"result")
+    let why = text(unit,"why")
+    let state = text(pool,"state")
+    let w = Work { id:id.clone(), kind:"squad", state:"working", title:field(pool,"title").as_str() ?? text(pool,"goal"),
+        attempts:1, since:field(result,"at").as_u64() ?? count(pool,"startedAt"), cost:.Some(0.0) }
+    w.detail = "$id: ${text(pool,"goal")} ($state)"
+    if state == "stopped" { w.state = "stopped" }
+    else if why != "" && !has(pool,"requests") { w.state = "needs decision" }
+    else if !result.is_null() { w.state = "submitted" }
+    else if why != "" { w.state = "needs decision" }
+    if result.is_null() { w.why = "$state, ${count(pace,"ended")} of ${count(pace,"planned")} ended" }
+    else {
+        w.why = "${text(result,"conclusion")}: ${text(result,"summary")}"
+        w.detail.push("\n${ocsquad.result_lines(result)}")
+        w.unfinished = text(result,"conclusion") != "met" || why != ""
+    }
+    if why != "" { w.why.push(". Needs you: $why"); w.detail.push("\nNeeds you: $why") }
+    let stalls = rows(field(unit,"stalled"))
+    if !stalls.is_empty() {
+        w.why = "${text(stalls[0],"key")}: stalled-on-provider. ${w.why}"
+        w.since = count(stalls[0],"since")
+        w.cause = "silent"
+        if w.state == "working" { w.state = "stopped" }
+    }
+    for t in rows(field(pool,"tasks")) {
+        let sub = task_work(pool,t,held,"")
+        w.tokens += sub.tokens
+        w.missing = w.missing || sub.missing
+        w.cost = .Some((w.cost ?? 0.0) + (sub.cost ?? 0.0))
+        if has(t,"replyTo") || has(pool,"requests") && text(t,"key") == "coordinator" { continue }
+        if sub.state == "stopped" || sub.state == "planned" || sub.state == "needs decision" || sub.cause == "silent" {
+            w.detail.push("\n${sub.id}: ${sub.why}")
+        }
+    }
+    if lead {
+        for batch in active_batches(pool) {
+            if units(w.wake) >= 260 { w.wake.push(", …"); break }
+            if w.wake != "" { w.wake.push(",") }
+            w.wake.push(" #$batch${wake_label(enabled,"$id#$batch")}")
+        }
+    }
+    w
+}
+
+priv fn set_wake(db: ocorchestrator.Db, s: Scope, directory: str, input: std.json.Value, roster: std.json.Value) -> Reply
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let item = text(input,"item")
+    let choice = ocwatch.finish_choice(field(input,"wakeOnDone")) ?? return error(400,"Use true, false or {note} for wakeOnDone.")
+    if item == "" { return error(400,"Expected an item and wakeOnDone") }
+    let target = item.clone()
+    let active = false
+    if item.starts_with("squad_") {
+        let parts = item.split("#")
+        if parts.len() == 2 {
+            let id = "pool_${parts[0][6..parts[0].len()]}"
+            for row in db.all("SELECT body FROM pools WHERE id=? AND owner=?", [.Text(id.clone()),.Text(s.session.clone())])? {
+                let pool = ocsquad.decode_pool(id,s.session,string_cell(row,0)?) ?? continue
+                if text(pool,"directory") != directory { continue }
+                for batch in active_batches(pool) { if item == "${parts[0]}#$batch" { active = true } }
+            }
+        }
+        if !active { return error(404,"Use a running squad batch id from lead.board, such as squad_…#1.") }
+    } else {
+        let data = team(db,s) { _req => ok(roster) }?
+        for m in rows(field(data.body,"members")) {
+            let id = text(m,"sessionId")
+            let machine = text(m,"machineId")
+            let key = if machine.is_empty() { id.clone() } else { "$machine:$id" }
+            if (id == item || key == item) && running_session(board_member(db,s,m,"",.Null)?) {
+                active = true
+                target = key.clone()
+                break
+            }
+        }
+        if !active { return error(404,"Use a running session or squad batch from lead.board.") }
+    }
+    ocwatch.change_wake(db,s.session,target,choice,s.nonce)?
+    ok(put(put(.Null,"item",.Str(item)),"wakeOnDone",.Bool(choice != .Bool(false))))
+}
+
+pub fn change_wake(db: ocorchestrator.Db, s: Scope, directory: str, input: std.json.Value, roster: std.json.Value) -> Reply
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if !s.authorized || s.session == "" || s.caller != "session" { return error(403,"Owner required") }
+    db.transaction { tx => try set_wake(tx,s,directory,input,roster) }?
+}

@@ -1,0 +1,82 @@
+namespace core
+
+pub fn gh_fetch_stack(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(2)
+    let client = c.get(input, "octokit")?
+    let variables = c.object()?
+    for key in ["owner", "repo", "number"] { c.set(variables, key, c.get(input, key)?)? }
+    gh_await(c, try c.method(client, "graphql", [c.arg(1), variables]), c.arg(0), "github.stack", "")?
+}
+
+pub fn gh_position(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.number(core.napi.js_f64(c.env, c.get(c.arg(0), "position")?)? - core.napi.js_f64(c.env, c.get(c.arg(1), "position")?)?)?
+}
+
+pub fn gh_stack(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = c.method(c.receiver(), "parse", [c.arg(0)])?
+    let stack = gh_path(c, data, ["repository", "issueOrPullRequest", "stack"])?
+    if gh_missing(c, stack)? { return c.null() }
+    let entries = gh_path(c, stack, ["entries", "nodes"])?
+    let sorted = c.method(entries, "sort", [c.closure("github.position", c.undefined())?])?
+    let layers: Vec<u64> = []
+    for entry in gh_values(c, sorted)? {
+        let pull = c.get(entry, "pullRequest")?
+        if gh_missing(c, pull)? { continue }
+        let layer = c.object()?
+        for key in ["number", "title", "url"] { c.set(layer, key, c.get(pull, key)?)? }
+        c.set(layer, "state", c.method(c.get(pull, "state")?, "toLowerCase", [])?)?
+        c.set(layer, "draft", c.get(pull, "isDraft")?)?
+        c.set(layer, "head", c.get(pull, "headRefName")?)?
+        layers.push(layer)
+    }
+    let result = c.object()?
+    c.set(result, "number", c.get(stack, "number")?)?
+    c.set(result, "base", c.get(stack, "baseRefName")?)?
+    c.set(result, "layers", core.napi.js_list(c.env, layers)?)?
+    result
+}
+
+priv fn gh_classic_query(c: Call, frame: u64, admin: bool, queue: bool, retry: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let fields = "mergeStateStatus"
+    if admin { fields.push(" viewerCanMergeAsAdmin") }
+    if queue { fields.push(" mergeQueue { id }") }
+    let query = "\nquery ClassicMergeRules($$owner: String!, $$repo: String!, $$number: Int!) {\n  repository(owner: $$owner, name: $$repo) {\n    pullRequest(number: $$number) { $fields }\n  }\n}\n"
+    let client = core.napi.js_at(c.env, frame, 0)?
+    let args = [c.string(query)?, core.napi.js_at(c.env, frame, 1)?]
+    let err = if retry { "github.classicRetry" } else { "" }
+    gh_await(c, try c.method(client, "graphql", args), frame, "github.classicResult", err)?
+}
+
+pub fn gh_classic(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_classic_query(c, core.napi.js_list(c.env, c.args)?, true, true, true)?
+}
+
+pub fn gh_classic_retry(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let errors = gh_field(c, c.arg(0), "errors")?
+    if !core.napi.js_is_array(c.env, errors)? || core.napi.js_len(c.env, errors)? == 0 { return c.string("unknown")? }
+    let admin = true
+    let queue = true
+    for error in gh_values(c, errors)? {
+        let message = gh_field(c, error, "message")?
+        if !(core.napi.js_type(c.env, message)? is .Text) { return c.string("unknown")? }
+        let text = c.text(message)?
+        if text.starts_with("Field 'viewerCanMergeAsAdmin' doesn't exist on type 'PullRequest'") { admin = false }
+        else if text.starts_with("Field 'mergeQueue' doesn't exist on type 'PullRequest'") { queue = false }
+        else { return c.string("unknown")? }
+    }
+    gh_classic_query(c, c.receiver(), admin, queue, false)?
+}
+
+pub fn gh_classic_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pull = gh_path(c, c.arg(0), ["repository", "pullRequest"])?
+    let status = gh_field(c, pull, "mergeStateStatus")?
+    let admin = gh_field(c, pull, "viewerCanMergeAsAdmin")?
+    let queue = gh_field(c, pull, "mergeQueue")?
+    if !(core.napi.js_type(c.env, status)? is .Text) { return c.string("unknown")? }
+    if !gh_missing(c, queue)? && !(core.napi.js_type(c.env, c.get(queue, "id")?)? is .Text) { return c.string("unknown")? }
+    if !(core.napi.js_type(c.env, admin)? is .Undefined) && !(core.napi.js_type(c.env, admin)? is .Bool) { return c.string("unknown")? }
+    if core.napi.js_same(c.env, admin, c.boolean(false))? { return c.string("follows")? }
+    if core.napi.js_is(c.env, status, "UNKNOWN")? { return c.string("unknown")? }
+    if core.napi.js_is(c.env, status, "BLOCKED")? || core.napi.js_is(c.env, status, "BEHIND")? || !gh_missing(c, queue)? { return c.string("would-bypass")? }
+    c.string("follows")?
+}

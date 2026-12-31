@@ -3,11 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 
-import { createMagicPromptRuntime, createProjectMagicPromptRuntime, type MagicPromptProject } from '../../web/server/lib/magic-prompts/runtime.js';
-import { createMagicPromptService as createSharedMagicPromptService, type MagicPromptRequest } from '../../web/server/lib/magic-prompts/service.js';
+import { createMagicPromptRuntime, createProjectMagicPromptRuntime, type MagicPromptProject } from '../../host-shared/lib/magic-prompts/runtime.js';
+import { createMagicPromptService as createSharedMagicPromptService, type MagicPromptRequest } from '../../host-shared/lib/magic-prompts/service.js';
 import type { ProjectSetupStore } from './bridge-project-setup-runtime';
 
-export type { MagicPromptHttpResponse, MagicPromptRequest } from '../../web/server/lib/magic-prompts/service.js';
+export type { MagicPromptHttpResponse, MagicPromptRequest } from '../../host-shared/lib/magic-prompts/service.js';
 
 const bodyFieldsSchema = z.object({ text: z.unknown(), scope: z.unknown(), projectId: z.unknown() }).partial();
 

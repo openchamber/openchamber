@@ -1,0 +1,14 @@
+github.remoteParser gh_remote_parser call
+github.remote gh_remote call 1
+github.remoteResolver gh_remote_resolver call
+github.resolveRemote gh_resolve_remote async 1
+github.remoteUrl gh_remote_url call
+github.hostChecked gh_host_checked call
+github.aliasHost gh_alias_host call
+github.canonicalReader gh_canonical_reader call
+github.canonical gh_canonical call 2
+github.networkReader gh_network_reader call
+github.network gh_resolve_network async 2
+github.networkRemote gh_network_remote call
+github.metadata gh_metadata call
+github.metadataError gh_metadata_error call

@@ -1,0 +1,61 @@
+namespace core
+
+pub fn tracked_restore(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = c.method(core.napi.js_global(c.env, "JSON")?, "parse", [c.arg(0)])?
+    let items = pref_get(c, data, "items")?
+    let result: Vec<u64> = []
+    if !core.napi.js_same(c.env, pref_get(c, data, "version")?, c.number(1.0)?)? || !core.napi.js_is_array(c.env, items)? {
+        return core.napi.js_list(c.env, result)?
+    }
+    let number = core.napi.js_global(c.env, "Number")?
+    for i in 0..other_length(c, items)? {
+        let row = core.napi.js_at(c.env, items, i.to_u32())?
+        if !pref_record(c, row)? { continue }
+        let fetched = c.get(row, "fetchedAt")?
+        if !core.napi.js_is_true(c.env, c.method(number, "isFinite", [fetched])?)? { continue }
+        let item = c.call(c.arg(1), c.undefined(), [c.get(row, "item")?])?
+        if !core.napi.js_truthy(c.env, item)? { continue }
+        let state = c.get(row, "state")?
+        let entry = c.object()?
+        c.set(entry, "item", item)?
+        c.set(entry, "state", if pref_record(c, state)? { state } else { c.null() })?
+        c.set(entry, "fetchedAt", fetched)?
+        result.push(entry)
+    }
+    core.napi.js_list(c.env, result)?
+}
+
+pub fn tracked_source(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = c.arg(0)
+    let result = c.object()?
+    if !core.napi.js_truthy(c.env, pref_get(c, data, "connected")?)? {
+        c.set(result, "status", c.string("disconnected")?)?
+    } else if pool_is(c, data, "status", "disconnected")? || pool_is(c, data, "status", "unavailable")? {
+        c.set(result, "status", c.get(data, "status")?)?
+        let retry = c.get(data, "retryAfterMs")?
+        if core.napi.js_is_true(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [retry])?)? { c.set(result, "retryAfterMs", retry)? }
+    } else {
+        c.set(result, "status", c.string("ok")?)?
+        for field in ["pulls", "issues", "discussions"] {
+            let source = match field { "pulls" => "summaries", "issues" => "issueSummaries", _ => "discussionSummaries" }
+            c.set(result, field, dispatch_default(c, c.get(data, source)?, core.napi.js_list(c.env, [])?)?)?
+        }
+    }
+    result
+}
+
+pub fn tracked_request(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let body = c.arg(0)
+    let result = c.object()?
+    let connection = pref_get(c, body, "connectionId")?
+    let id = if tracked_tag(c, connection, "[object String]")? { c.method(connection, "trim", [])? } else { c.string("")? }
+    c.set(result, "connectionId", id)?
+    c.set(result, "visible", pref_get(c, body, "visible")?)?
+    if core.napi.js_truthy(c.env, c.arg(1))? {
+        let items = pref_get(c, body, "items")?
+        if core.napi.js_is_array(c.env, items)? {
+            c.set(result, "items", c.call(c.arg(1), c.undefined(), [items, c.number(300.0)?])?)?
+        }
+    }
+    result
+}

@@ -1,0 +1,205 @@
+namespace core
+
+@derive(Copy)
+priv struct MsRange { priv from: f64, priv to: f64 }
+
+priv fn ms_regex(c: Call, pattern: str, flags: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string(pattern)?, c.string(flags)?])?
+}
+
+priv fn ms_units(c: Call, text: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_f64(c.env, c.get(text, "length")?)?
+}
+
+priv fn ms_slice(c: Call, text: u64, from: f64, to: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(text, "slice", [c.number(from)?, c.number(to)?])?
+}
+
+priv fn ms_find(c: Call, text: u64, search: str, needle: u64, from: f64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_f64(c.env, c.method(text, search, [needle, c.number(from)?])?)?
+}
+
+priv fn ms_words(c: Call, query: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let words = Vec.new<u64>()
+    if missing_value(c, query)? { return words }
+    let text = c.method(c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [query])?, "trim", [])?
+    for word in folder_rows(c, c.method(text, "split", [ms_regex(c, r"\s+", "")?])?)? {
+        let size: u64 = 0
+        for _ in c.text(word)?.chars() { size += 1 }
+        if size >= 3 { words.push(word) }
+    }
+    words
+}
+
+pub fn ms_terms(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_list(c.env, ms_words(c, c.arg(0))?)?
+}
+
+pub fn ms_match(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let quoted = Vec.new<u64>()
+    let quote = c.string("\"")?
+    for word in ms_words(c, c.arg(0))? {
+        let escaped = c.method(word, "replaceAll", [quote, c.string("\"\"")?])?
+        quoted.push(c.method(quote, "concat", [escaped, quote])?)
+    }
+    if quoted.is_empty() { return c.null() }
+    c.method(core.napi.js_list(c.env, quoted)?, "join", [c.string(" AND ")?])?
+}
+
+// Offsets are UTF-16 units so they can cut the original JavaScript string.
+priv fn ms_ranges(c: Call, lower: u64, terms: Vec<u64>) -> Vec<MsRange> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let ranges = Vec.new<MsRange>()
+    for term in terms {
+        let needle = c.method(term, "toLowerCase", [])?
+        let size = ms_units(c, needle)?
+        if size == 0.0 { continue }
+        let at = ms_find(c, lower, "indexOf", needle, 0.0)?
+        while at >= 0.0 {
+            ranges.push(MsRange { from: at, to: at + size })
+            at = ms_find(c, lower, "indexOf", needle, at + size)?
+        }
+    }
+    ranges
+}
+
+priv fn ms_merge(ranges: Vec<MsRange>) -> Vec<MsRange> {
+    let sorted = ranges.clone()
+    sorted.sort_by { a, b => if a.from < b.from { .Less } else if a.from > b.from { .Greater } else { .Equal } }
+    let merged = Vec.new<MsRange>()
+    for range in sorted {
+        let last = merged.len()
+        if last > 0 && range.from <= merged[last - 1].to {
+            merged[last - 1].to = std.num.max(merged[last - 1].to, range.to)
+        } else { merged.push(range) }
+    }
+    merged
+}
+
+priv fn ms_anchor(c: Call, lower: u64, terms: Vec<u64>, merged: Vec<MsRange>) -> MsRange needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let longest = c.string("")?
+    let size = 0.0
+    for term in terms {
+        let units = ms_units(c, term)?
+        if units > size { longest = term; size = units }
+    }
+    let at = ms_find(c, lower, "indexOf", c.method(longest, "toLowerCase", [])?, 0.0)?
+    for range in merged {
+        if range.from <= at && at < range.to { return range }
+    }
+    merged[0]
+}
+
+priv fn ms_snip(c: Call, text: u64, terms: Vec<u64>, radius: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, text)? != .Text {
+        let name = match core.napi.js_type(c.env, text)? { .Null => "null", .Undefined => "undefined", _ => "" }
+        core.napi.js_raise(c.env, "TypeError", if name.is_empty() { "text.toLowerCase is not a function" } else { "Cannot read properties of $name (reading 'toLowerCase')" })?
+    }
+    let size = ms_units(c, text)?
+    let lower = c.method(text, "toLowerCase", [])?
+    let merged = if ms_units(c, lower)? == size { ms_merge(ms_ranges(c, lower, terms)?) } else { Vec.new<MsRange>() }
+    if merged.is_empty() { return ms_slice(c, text, 0.0, radius * 2.0)? }
+    let anchor = ms_anchor(c, lower, terms, merged)?
+    let start = std.num.max(0.0, anchor.from - radius)
+    let end = std.num.min(size, anchor.to + radius)
+    let blank = c.string(" ")?
+    if start > 0.0 {
+        let space = ms_find(c, text, "lastIndexOf", blank, start)?
+        if space >= 0.0 && start - space < 20.0 { start = space + 1.0 }
+        else if space < 0.0 && start < 20.0 { start = 0.0 }
+    }
+    if end < size {
+        let space = ms_find(c, text, "indexOf", blank, end)?
+        if space >= 0.0 && space - end < 20.0 { end = space }
+    }
+    let parts = Vec.new<u64>()
+    if start > 0.0 { parts.push(c.string("…")?) }
+    let cursor = start
+    for range in merged {
+        if range.to <= start || range.from >= end { continue }
+        parts.push(ms_slice(c, text, cursor, std.num.max(cursor, range.from))?)
+        parts.push(c.string("\u{e000}")?)
+        parts.push(ms_slice(c, text, std.num.max(range.from, cursor), std.num.min(range.to, end))?)
+        parts.push(c.string("\u{e001}")?)
+        cursor = std.num.min(range.to, end)
+    }
+    parts.push(ms_slice(c, text, cursor, end)?)
+    if end < size { parts.push(c.string("…")?) }
+    let joined = c.method(core.napi.js_list(c.env, parts)?, "join", [c.string("")?])?
+    c.method(joined, "replace", [ms_regex(c, r"\s+", "g")?, blank])?
+}
+
+pub fn ms_snippet(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    ms_snip(c, c.arg(0), folder_rows(c, c.arg(1))?, core.napi.js_f64(c.env, c.arg(2))?)?
+}
+
+priv fn ms_occurrences(c: Call, text: u64, terms: Vec<u64>) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, text)? != .Text { return c.number(0.0)? }
+    c.number(ms_ranges(c, c.method(text, "toLowerCase", [])?, terms)?.len().to_f64())?
+}
+
+pub fn ms_count(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    ms_occurrences(c, c.arg(0), folder_rows(c, c.arg(1))?)?
+}
+
+priv fn ms_copy(c: Call, from: u64, to: u64, keys: Vec<str>) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in keys { c.set(to, key, c.get(from, key)?)? }
+}
+
+// One extra row was read, so its presence alone means another page exists.
+pub fn ms_page(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = folder_rows(c, c.arg(0))?
+    let terms = folder_rows(c, c.arg(1))?
+    let size = core.napi.js_f64(c.env, c.arg(2))?
+    let grouped = core.napi.js_is_true(c.env, c.arg(3))?
+    let hits = Vec.new<u64>()
+    let next = c.null()
+    for i in 0..rows.len() {
+        if i.to_f64() >= size { break }
+        let row = rows[i]
+        let hit = c.object()?
+        if !grouped { ms_copy(c, row, hit, ["id", "sessionId", "role", "createdAt"])? } else { ms_copy(c, row, hit, ["sessionId"])? }
+        ms_copy(c, row, hit, ["sessionTitle", "directory"])?
+        c.set(hit, "archived", c.boolean(core.napi.js_type(c.env, c.get(row, "archivedAt")?)? != .Null))?
+        if grouped { ms_copy(c, row, hit, ["messageId", "role", "createdAt"])? }
+        let text = c.get(row, "text")?
+        c.set(hit, "snippet", ms_snip(c, text, terms, 90.0)?)?
+        c.set(hit, "matchCount", if grouped { c.get(row, "matchCount")? } else { ms_occurrences(c, text, terms)? })?
+        hits.push(hit)
+        if i.to_f64() + 1.0 >= size && rows.len() > i + 1 {
+            next = c.object()?
+            c.set(next, "createdAt", c.get(row, "createdAt")?)?
+            if grouped { c.set(next, "sessionId", c.get(row, "sessionId")?)? } else { c.set(next, "id", c.get(row, "rowId")?)? }
+        }
+    }
+    let page = c.object()?
+    c.set(page, "status", c.string("ok")?)?
+    c.set(page, "hits", core.napi.js_list(c.env, hits)?)?
+    c.set(page, "next", next)?
+    page
+}
+
+pub fn ms_cursor(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.arg(0)
+    let split = ms_find(c, raw, "indexOf", c.string(":")?, 0.0)?
+    if split <= 0.0 { return c.null() }
+    let time = c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [ms_slice(c, raw, 0.0, split)?])?
+    let id = c.method(raw, "slice", [c.number(split + 1.0)?])?
+    let finite = c.method(core.napi.js_global(c.env, "Number")?, "isFinite", [time])?
+    if !core.napi.js_is_true(c.env, finite)? || !core.napi.js_truthy(c.env, id)? { return c.null() }
+    let cursor = c.object()?
+    c.set(cursor, "createdAt", time)?
+    c.set(cursor, c.text(c.arg(1))?, id)?
+    cursor
+}
+
+pub fn ms_filters(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let values = folder_rows(c, c.arg(0))?
+    if !core.napi.js_is_array(c.env, c.arg(0))? { values.push(c.arg(0)) }
+    let kept = Vec.new<u64>()
+    for value in values {
+        if missing_value(c, value)? { continue }
+        let trimmed = c.method(value, "trim", [])?
+        if core.napi.js_truthy(c.env, trimmed)? { kept.push(trimmed) }
+    }
+    core.napi.js_list(c.env, kept)?
+}

@@ -1,0 +1,6 @@
+control.knowScope ctl_know_scope call
+control.knowEntry ctl_know_entry call
+control.knowFilter ctl_know_filter call
+control.knowList ctl_know_list call
+control.knowSave ctl_know_save call
+control.knowTarget ctl_know_target call

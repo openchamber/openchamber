@@ -1,0 +1,101 @@
+namespace ocdesk
+
+test "desktop stream drops superseded active reads and preserves independent jobs" {
+    let w = Work.new()
+    assert(w.connection(.Local).is_none())
+    assert(w.subscribe() == 2)
+    let .Some(.Pending(old)) = w.next(0) else { assert(false); return }
+    let .Some(.Jobs(j)) = w.next(0) else { assert(false); return }
+    w.sessions_changed()
+    let .Some(.Pending(current)) = w.next(1) else { assert(false); return }
+    assert(w.background(j,.Some([]),1).is_none())
+    assert(w.snapshot(current,.Some(Live {}),2) is .Some(0))
+    let busy = Turn { id:"s", active:true, isolated:false, deleted:false, pending:false, workflow:false }
+    assert(w.snapshot(old,.Some(Live { turns:[busy] }),3).is_none())
+    assert(w.subscribe() == 0)
+    w.sessions_changed()
+    let .Some(.Pending(failed)) = w.next(4) else { assert(false); return }
+    assert(w.snapshot(failed,.None,5) is .Some(2))
+    w.jobs_changed()
+    let .Some(.Jobs(job)) = w.next(6) else { assert(false); return }
+    assert(w.background(job,.Some(["shell"]),7) is .Some(1))
+    assert(w.connection(.Disconnected) is .Some(2))
+}
+
+test "readiness never adopts a result from a disconnected hub" {
+    let ready = Readiness.new()
+    let .Some(a) = ready.begin(0, true) else { assert(false); return }
+    assert(ready.begin(1, true).is_none())
+    ready.disconnect()
+    let .Some(b) = ready.begin(2, true) else { assert(false); return }
+    assert(!ready.finish(a, true, 3))
+    assert(!ready.finish(b, false, 4))
+    assert(ready.wake_at() is .Some(1004))
+    assert(ready.begin(1003, false).is_none())
+    let .Some(c) = ready.begin(1004, false) else { assert(false); return }
+    assert(ready.finish(c, true, 1005))
+    assert(ready.is_ready())
+}
+
+test "packaged desktop requires direct local desktop authority even in dev" {
+    let access = Access {
+        desktop: true, dev: true, authorized: true, trusted_desktop: false, loopback: true, relay: false,
+    }
+    assert(gate(access) == 403)
+    access.trusted_desktop = true
+    assert(gate(access) == 200)
+    access.relay = true
+    assert(gate(access) == 403)
+    access.desktop = false
+    assert(gate(access) == 403)
+    access.relay = false
+    assert(gate(access) == 200)
+    access.dev = false
+    assert(gate(access) == 404)
+}
+
+test "work rejects stale jobs and rechecks unresolved local sessions" {
+    let w = Work.new()
+    assert(w.connection(.Local).is_none())
+    assert(w.subscribe() == 2)
+    let .Some(.Pending(p)) = w.next(0) else { assert(false); return }
+    let .Some(.Jobs(j)) = w.next(0) else { assert(false); return }
+    let turn = Turn { id: "s", active: true, isolated: false, deleted: false, pending: false, workflow: false }
+    assert(w.update(Live { turns: [turn] }).is_none())
+    assert(w.reconciled(p, .Some(["s"]), 0).is_none())
+    w.jobs_changed()
+    assert(w.wake_at() is .Some(15000))
+    assert(w.background(j, .Some(["shell"]), 1).is_none())
+    assert(w.wake_at() is .Some(0))
+    let .Some(.Jobs(k)) = w.next(1) else { assert(false); return }
+    assert(w.background(k, .Some(["subagent"]), 1).is_none())
+    assert(w.next(14999).is_none())
+    let .Some(.Pending(q)) = w.next(15000) else { assert(false); return }
+    assert(w.reconciled(q, .Some([]), 15000) is .Some(1))
+    assert(w.wake_at().is_none())
+    assert(w.subscribe() == 1)
+    w.unsubscribe()
+    assert(w.update(Live {}) is .Some(0))
+    assert(w.connection(.Disconnected) is .Some(2))
+    assert(w.connection(.Remote).is_none())
+    assert(w.next(16000) is .Some(.Remote))
+    assert(w.remote() is .Some(0))
+    w.unsubscribe()
+    assert(w.next(32000).is_none())
+}
+
+test "update idle and count include blocking work across the job read" {
+    let before = Sessions { readable: true, rows: [Session { id: "s", status: .Some("retry") }] }
+    let after = Sessions { readable: true, rows: [Session { id: "t", forms: true }, Session { id: "u", pages: ["workflow:x"] }] }
+    assert(count(before, .Some(["t", "j"]), after) is .Some(3))
+    assert(count(before, .None, after).is_none())
+    let input = Snapshot {
+        sessions: after, catalogs_loaded: true, assist: false, running_terminal_modes: .Some([]),
+        scheduled: .Some(false), workflow: false, goal: false, queue: false, review: false, jobs: .None,
+    }
+    assert(idle(input) is .Busy)
+    input.sessions.rows = []
+    assert(idle(input) is .Unknown)
+    input.jobs = .Some(false)
+    assert(idle(input) is .Idle)
+}

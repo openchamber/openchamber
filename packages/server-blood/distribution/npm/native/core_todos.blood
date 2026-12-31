@@ -1,0 +1,167 @@
+namespace core
+
+pub fn core_todo_flag(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mode = c.text(c.arg(0))?
+    if mode == "version" {
+        let version = c.text(c.arg(1))?
+        return c.boolean(version == "local" || version.starts_with("0.0.0-dev-"))
+    }
+    let all = false
+    let todo = c.undefined()
+    for row in folder_rows(c, c.arg(1))? {
+        if mode == "env" {
+            match c.text(c.method(row, "trim", [])?)? {
+                "todo" => todo = c.boolean(true),
+                "-todo" => todo = c.boolean(false),
+                "all" => all = true,
+                "-all" => all = false,
+                _ => {},
+            }
+        } else {
+            if !core.napi.js_is(c.env, event_field(c, row, "type")?, "document")? { continue }
+            let flags = event_field(c, c.get(row, "info")?, "experimental")?
+            if missing_value(c, flags)? { continue }
+            todo = c.get(flags, "todo")?
+            let value = c.get(flags, "all_flags")?
+            if core.napi.js_type(c.env, value)? is .Undefined { continue }
+            all = core.napi.js_is_true(c.env, value)?
+        }
+    }
+    if missing_value(c, todo)? && all { return c.boolean(true) }
+    todo
+}
+
+priv fn todo_bump(c: Call, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let next = c.number(delta_count(c, c.arg(0), key)? + 1.0)?
+    c.set(c.arg(0), key, next)?
+    next
+}
+
+priv fn todo_announce(c: Call, id: u64, directory: u64, todos: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let props = c.object()?
+    c.set(props, "revision", todo_bump(c, "revision")?)?
+    c.set(props, "sessionId", id)?
+    c.set(props, "directory", directory)?
+    c.set(props, "todos", todos)?
+    let event = c.object()?
+    c.set(event, "type", c.string("openchamber:session-todos")?)?
+    c.set(event, "properties", props)?
+    let _ = c.call(c.get(c.arg(0), "broadcast")?, c.undefined(), [event])?
+}
+
+priv fn todo_checkpoint(c: Call, row: u64, previous: u64, time: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let last = stream_number(c, event_field(c, previous, "checkedThrough")?, 0.0)?
+    let at = stream_number(c, time, 0.0)?
+    let next = if last > at { last } else { at }
+    c.set(row, "checkedThrough", if next == 0.0 { c.null() } else { c.number(next)? })?
+    c.set(row, "verified", c.boolean(true))?
+    c.set(row, "generation", todo_bump(c, "generation")?)?
+}
+
+priv fn todo_write(c: Call, id: u64, dir: u64, todos: u64, time: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let records = c.get(state, "records")?
+    let before = c.method(records, "get", [id])?
+    let row = c.object()?
+    let directory = dir
+    if !event_text(c, dir)? && !missing_value(c, before)? { directory = c.get(before, "directory")? }
+    c.set(row, "directory", directory)?
+    c.set(row, "todos", todos)?
+    let clock = core.napi.js_global(c.env, "Date")?
+    let at = if missing_value(c, time)? { c.method(clock, "now", [])? } else { time }
+    todo_checkpoint(c, row, before, at)?
+    c.set(row, "updatedAt", c.method(clock, "now", [])?)?
+    let _ = c.method(records, "set", [id, row])?
+    if delta_count(c, records, "size")? > 2000.0 { let _ = c.method(state, "trim", [records, c.number(2000.0)?])? }
+    let _ = c.method(state, "persist", [])?
+    if !folder_has(c, records, id)? {
+        let error = core.napi.js_new(c.env, core.napi.js_global(c.env, "TypeError")?, [c.string("Session todo record missing after trim")?])?
+        core.napi.js_throw(c.env, error)?
+        return
+    }
+    todo_announce(c, id, directory, todos)?
+}
+
+priv fn todo_reset(c: Call, state: u64, dir: u64, reconnect: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for key in ["flags", "observed"] {
+        let cache = c.get(state, key)?
+        if event_text(c, dir)? { let _ = c.method(cache, "delete", [dir])? }
+        else { let _ = c.method(cache, "clear", [])? }
+    }
+    if reconnect {
+        let _ = c.method(c.get(state, "calls")?, "clear", [])?
+        c.set(state, "version", c.null())?
+        let records = c.get(state, "records")?
+        let entries = c.method(core.napi.js_global(c.env, "Array")?, "from", [records])?
+        for pair in folder_rows(c, entries)? {
+            let old = core.napi.js_at(c.env, pair, 1)?
+            if !work_on(c, old, "verified")? { continue }
+            let row = delta_copy(c, old)?
+            c.set(row, "verified", c.boolean(false))?
+            c.set(row, "generation", todo_bump(c, "generation")?)?
+            let _ = c.method(records, "set", [core.napi.js_at(c.env, pair, 0)?, row])?
+        }
+    }
+    todo_announce(c, c.null(), if event_text(c, dir)? { dir } else { c.null() }, c.null())?
+}
+
+pub fn core_todo_event(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let event = c.arg(1)
+    if missing_value(c, event)? { todo_reset(c, state, c.null(), true)?; return c.undefined() }
+    let data = c.get(event, "data")?
+    let id = c.get(data, "sessionID")?
+    let call_id = c.get(data, "id")?
+    let dir = event_field(c, c.get(event, "location")?, "directory")?
+    if missing_value(c, dir)? { dir = c.string("")? }
+    let calls = c.get(state, "calls")?
+    let records = c.get(state, "records")?
+    match c.text(c.get(event, "type")?)? {
+        "session.tool.input.started" => {
+            if !core.napi.js_is(c.env, c.get(data, "name")?, "todowrite")? || !event_text(c, id)? || !event_text(c, call_id)? { return c.undefined() }
+            if delta_count(c, calls, "size")? >= 500.0 {
+                let first = c.method(c.method(calls, "keys", [])?, "next", [])?
+                let _ = c.method(calls, "delete", [c.get(first, "value")?])?
+            }
+            let row = c.object()?
+            c.set(row, "sessionId", id)?
+            c.set(row, "directory", dir)?
+            c.set(row, "todos", c.null())?
+            let _ = c.method(calls, "set", [call_id, row])?
+            if event_text(c, dir)? { let _ = c.method(c.get(state, "observed")?, "add", [dir])? }
+        },
+        "session.tool.called" | "session.tool.success" | "session.tool.failed" => {
+            let row = c.method(calls, "get", [call_id])?
+            if missing_value(c, row)? { return c.undefined() }
+            let kind = c.text(c.get(event, "type")?)?
+            if kind == "session.tool.called" {
+                c.set(row, "todos", c.method(state, "parse", [event_field(c, c.get(data, "input")?, "todos")?])?)?
+            } else {
+                let _ = c.method(calls, "delete", [call_id])?
+                if kind == "session.tool.failed" { return c.undefined() }
+                let todos = c.method(state, "parse", [event_field(c, c.get(data, "metadata")?, "todos")?])?
+                if missing_value(c, todos)? { todos = c.get(row, "todos")? }
+                if missing_value(c, todos)? { return c.undefined() }
+                if event_text(c, c.get(row, "directory")?)? { dir = c.get(row, "directory")? }
+                todo_write(c, c.get(row, "sessionId")?, dir, todos, c.get(event, "created")?)?
+            }
+        },
+        "session.revert.staged" | "session.revert.cleared" | "session.revert.committed" => {
+            let old = c.method(records, "get", [id])?
+            if !event_text(c, id)? || missing_value(c, old)? { return c.undefined() }
+            let row = delta_copy(c, old)?
+            c.set(row, "checkedThrough", c.null())?
+            c.set(row, "verified", c.boolean(false))?
+            c.set(row, "generation", todo_bump(c, "generation")?)?
+            let _ = c.method(records, "set", [id, row])?
+            let _ = c.method(state, "persist", [])?
+            todo_announce(c, id, c.get(row, "directory")?, c.null())?
+        },
+        "session.deleted" => {
+            if core.napi.js_is_true(c.env, c.method(records, "delete", [id])?)? { let _ = c.method(state, "persist", [])? }
+        },
+        "config.updated" => todo_reset(c, state, dir, false)?,
+        _ => {},
+    }
+    c.undefined()
+}

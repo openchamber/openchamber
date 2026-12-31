@@ -1,0 +1,29 @@
+namespace core
+
+pub fn git_remote_identity(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let profiles = c.arg(0)
+    let url = c.arg(1)
+    let host = c.call(c.arg(3), c.undefined(), [url])?
+    let scheme = c.text(c.method(url, "toLowerCase", [])?)?
+    let https = scheme.starts_with("https://")
+    let ssh = !https && !scheme.starts_with("http://")
+    let preferred = c.null()
+    let fallback = c.null()
+    for i in 0..core.napi.js_len(c.env, profiles)? {
+        let profile = core.napi.js_at(c.env, profiles, i)?
+        let account = c.get(profile, "account")?
+        let managed = core.napi.js_truthy(c.env, account)?
+        if managed {
+            let instance = c.text(c.get(account, "instance")?)?
+            let endpoint = if instance.contains("://") { instance.clone() } else { "https://$instance" }
+            if !core.napi.js_same(c.env, host, c.call(c.arg(3), c.undefined(), [c.string(endpoint)?])?)? { continue }
+        }
+        let transport = c.get(profile, "transport")?
+        if core.napi.js_is(c.env, transport, "ssh")? {
+            if !ssh { continue }
+        } else if !https && !core.napi.js_is(c.env, transport, "system")? { continue }
+        if managed && !git_present(c, preferred)? { preferred = profile }
+        if !git_present(c, fallback)? && core.napi.js_same(c.env, c.get(profile, "id")?, c.arg(2))? { fallback = profile }
+    }
+    if git_present(c, preferred)? { preferred } else { fallback }
+}

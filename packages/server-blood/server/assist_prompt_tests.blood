@@ -1,0 +1,9 @@
+namespace server
+
+test "quick replies follow a question in prose, never a code sample or a slash command" {
+    let suggestions = std.json.Value.parse(r#"{"quote":"Save it?","replies":["/undo","Yes"," Yes ","No"]}"#) ?? .Null
+    let prose = assist_replies(suggestions,"**Save it?**","English")
+    assert prose.quote == "Save it?" && prose.replies == ["Yes","No"]
+    let code = assist_replies(suggestions,"```\nSave it?\n```","English")
+    assert !code.asked && code.replies.is_empty()
+}

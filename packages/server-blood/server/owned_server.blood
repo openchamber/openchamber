@@ -1,0 +1,565 @@
+namespace server
+
+priv struct OwnedHost {
+    local_plugins: Profile = Profile {},
+    local_skills: Profile = Profile {},
+    local_config: Profile,
+    local_themes: octhemes.Store,
+    grants: Rate = Rate {},
+    next_page:u64 = 0,
+    page_answers: PageAnswers = PageAnswers {},
+    prompt_serial:u64 = 0,
+    prompt_unlock:u64 = 0,
+    prompt_closed:bool = false,
+    prompt_target:Option<ocauthority.Scope> = .None,
+    pushes: Vec<OwnedPush> = [],
+    window_issuer: Vec<ocissuer.Issuer> = [],
+    policy_cursor: PolicyCursor = PolicyCursor {},
+    active_window: str = "",
+    dispatch_source: ocdispatchsource.State = ocdispatchsource.State.new(),
+    executions: Set<str> = Set.new(),
+    receivers: Map<str, CoreCall> = Map.new(),
+    waits: Vec<OwnedWait> = [],
+    answers: Vec<ocanswers.Runtime> = [],
+    started: bool = false,
+    boot: u64,
+    due: u64 = 0,
+    alarms: Vec<ocschedule.Alarm> = [],
+    queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    schedule_ready: bool = false,
+    // When the background sender is looked at again.
+    sender_due: u64 = 0,
+    // The unlocked revision its open request belongs to. 0 without a request.
+    sender_asked: u64 = 0,
+    // No task needs it and nothing of it is left in the registry.
+    sender_idle: bool = false,
+    reconcile_runs: bool = false,
+    parked: Vec<ParkedPush> = [],
+    pending_receipts: Vec<QueueRun> = [],
+    // Claimed runs whose admission another save interrupted.
+    pending_runs: Vec<QueueRun> = [],
+    schedule_again: bool = false,
+    // The project file behind `alarms`, its stamp, and until when it had it.
+    schedule_source: Option<ocprojectstore.Source> = .None,
+    schedule_stamp: str = "",
+    schedule_known: u64 = 0,
+    creations: Vec<str> = [],
+    installing: bool = false,
+}
+
+priv fn owned_live(gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>) -> bool needs { ochandoff.Channel } {
+    gate.with_mutex { mut g =>
+        if g.closed { return false }
+        if ochandoff.live() { return true }
+        g.closed = true
+        ochandoff.admission_closed()
+        false
+    }
+}
+
+priv layer OwnedRoutes(config: Access,
+    voice: std.sync.Shared<std.sync.Mutex<VoiceHost>>, bells: std.sync.Shared<Bells>,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
+    line: std.sync.Shared<std.sync.Mutex<WaitLine>>): http.Exchange, http.Ticker
+    needs { std.sys.Net, ModelFiles, AsrCancellation, SherpaCancellation, ManagedZip, LaunchImage, std.sys.Random, ochandoff.Channel, std.sys.Fs, std.sys.Clock, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
+    let sockets: std.sync.Mutex<Vec<Peer>> = std.sync.Mutex.new(Vec.new_linear<Peer>())
+    defer voice_close(move sockets)
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/health", 1)?
+        image_owned_routes(config,mut b)?
+        owned_routes(mut b)?
+        if ManagedZip.catalog() {
+            b.add_with_plan(http.Method.Get, "/api/guests", 342, .Worker { max_bytes: .Some(0) })?
+            b.add_with_plan(http.Method.Post, "/api/guests", 345, .Worker { max_bytes: .Some(16384) })?
+            b.add_with_plan(http.Method.Put, "/api/guests/{id}/capabilities", 351, .Worker { max_bytes: .Some(16384) })?
+        }
+        if ManagedZip.available() {
+            b.add(http.Method.Post, "/api/guests/upload", 350, http.RoutePolicy { max_body: .Some(3749000),
+                body_plan: .Worker { max_bytes: .Some(3749000) } })?
+        }
+        owned_push_routes(mut b)?
+        if ACCOUNT_IMAGE && ochandoff.has_managed_host() && ochandoff.has_binding() {
+            b.add_with_plan(http.Method.Post, "/api/sessions/{id}/view", 1548, .Worker { max_bytes: .Some(0) })?
+            b.add_with_plan(http.Method.Post, "/api/sessions/{id}/message-sent", 1549, .Worker { max_bytes: .Some(0) })?
+            managed_local_routes(mut b)?
+            say_routes(mut b)?
+            b.add(http.Method.Get, "/api/dictation/status", 441)?
+            b.add(http.Method.Get, "/api/dictation/ws", 442)?
+            b.add_with_plan(http.Method.Post, "/api/dictation/models/{id}/download", 2600, .Worker { max_bytes: .Some(1024) })?
+            b.add_with_plan(http.Method.Delete, "/api/dictation/models/{id}", 2601, .Worker { max_bytes: .Some(0) })?
+            b.add_with_plan(http.Method.Post, "/api/dictation/tts/speak", 443, .Worker { max_bytes: .Some(1048576) })?
+        }
+    }
+    fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        if !owned_live(gate) { return .Reply(problem(503, "Server stopping")) }
+        let .Some(fields) = request_headers(req) else { return .Reply(problem(400, "Invalid headers")) }
+        if !local(fields, config, req.route_id, std.text.from_utf8_slice(req.path()) ?? "") ||
+            (req.route_id != 442 && fields.get("upgrade").is_some()) || fields.get("cookie").is_some() {
+            return .Reply(problem(403, "Access denied"))
+        }
+        if directory_scope(req, fields, config) is .Some(error) { return .Reply(error) }
+        if managed_guest(req.route_id) {
+            let verdict = guest_admit(req,fields,authorized(fields,config.token))
+            if verdict is .Proceed {
+                pages.with_mutex { mut p =>
+                    p.calls.insert(_meta.conn_id.slot, CallTicket { id:_meta.request_id, browser:0, until:0 })
+                }
+            }
+            return verdict
+        }
+        if req.route_id == 1 { return .Proceed }
+        if req.route_id >= 471 && req.route_id <= 477 && !authorized(fields, config.token) {
+            return .Reply(problem(401,"Authentication required"))
+        }
+        if req.route_id >= 461 && req.route_id <= 464 {
+            if config.image.api.is_empty() { return .Reply(accounts_unavailable()) }
+            if !authorized(fields, config.token) { return .Reply(problem(401,"Authentication required")) }
+        }
+        if req.route_id == 645 {
+            if fields.get("authorization").is_some() || !ochandoff.has_binding() || !ochandoff.has_managed_host() {
+                return .Reply(problem(403,"Access denied"))
+            }
+        } else if !(req.route_id == 646 && (fields.get("authorization") ?? "").starts_with("Bearer oc_client_")) &&
+            !authorized(fields, config.token) && !window_candidate(req,fields) && !owned_push_candidate(req,fields) &&
+            !page_answer_client(req,fields) { return .Reply(problem(401, "Authentication required")) }
+        if req.route_id == 410 { return .Reply(problem(403, "Access denied")) }
+        if req.route_id == 407 && (!LOCAL_EVENTS || !authorized(fields,config.token) || !local_events_current(config)) {
+            return .Reply(problem(403, "Access denied"))
+        }
+        if (req.method() == http.Method.Post || req.method() == http.Method.Put || req.method() == http.Method.Patch) &&
+            !((req.route_id == 462 || req.route_id == 472 || req.route_id == 474 || req.route_id == 477 ||
+                req.route_id == 1548 || req.route_id == 1549) && fields.get("content-type").is_none()) &&
+            !(req.route_id == 2600 && fields.get("content-type").is_none()) &&
+            !((req.route_id == 413 || req.route_id == 647) && window_candidate(req,fields) && fields.get("content-type").is_none()) &&
+            !(fields.get("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+            return .Reply(problem(415, "Expected application/json"))
+        }
+        if (req.route_id >= 441 && req.route_id <= 443) || voice_download_route(req.route_id) || req.route_id == 1713 || req.route_id == 1714 {
+            if !authorized(fields,config.token) || !managed_voice_current(config) {
+                return .Reply(problem(403,"Access denied"))
+            }
+            if req.route_id == 442 && (fields.get("origin").is_none() || !url_rest(req).is_empty()) {
+                return .Reply(problem(403,"Same-origin socket required"))
+            }
+            if req.route_id == 443 || req.route_id == 1713 || req.route_id == 1714 {
+                if req.query().len != 0 { return .Reply(problem(400,"Invalid speech request")) }
+                pages.with_mutex { mut p =>
+                    p.calls.insert(_meta.conn_id.slot, CallTicket { id:_meta.request_id, browser:0, until:0 })
+                }
+            }
+            return .Proceed
+        }
+        if req.route_id == 407 || managed_local(req.route_id) {
+            if !authorized(fields,config.token) { return .Reply(problem(401,"Authentication required")) }
+            if managed_local_config(req.route_id) && (directory_present(req) || req.query().len != 0) {
+                return .Reply(problem(403,"Global settings required"))
+            }
+            let verdict = admission(req,config,BrowserSession { blocked:true },true)
+            if verdict is .Proceed {
+                pages.with_mutex { mut p =>
+                    p.calls.insert(_meta.conn_id.slot, CallTicket { id:_meta.request_id, browser:0, until:0 })
+                }
+            }
+            return verdict
+        }
+        .Proceed
+    }
+    fn on_close(meta:http.RequestMeta, _reason:http.StreamCloseReason) {
+        if meta.route_id == 443 || meta.route_id == 1713 || meta.route_id == 1714 || managed_guest(meta.route_id) || meta.route_id == 407 || managed_local(meta.route_id) {
+            pages.with_mutex { mut p =>
+                if meta.route_id == 443 && p.speech.request == meta.request_id { speech_cancel(mut p) }
+                if meta.route_id == 407 { let _ = p.local_events.remove(meta.request_id) }
+                if p.calls.lookup(meta.conn_id.slot) is .Some(ticket) && ticket.id == meta.request_id {
+                    let _ = p.calls.remove(meta.conn_id.slot)
+                }
+            }
+        }
+    }
+    fn on_send(_meta: http.RequestMeta, mut head: http.ResponseHead) {
+        head.headers.set("cache-control", "no-store") ?? ()
+    }
+    fn handle(meta: http.RequestMeta, mut _req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if !owned_live(gate) { return .Reply(problem(503, "Server stopping")) }
+        if meta.route_id == 407 {
+            let fields = request_headers(_req) ?? return .Abort
+            if !authorized(fields,config.token) || !call_live(pages,meta) || !local_events_current(config) { return .Abort }
+            return open_local_events(pages,meta,_req)
+        }
+        if meta.route_id == 441 { return .Reply(dictation_status(_req,config,pages)) }
+        if meta.route_id == 442 { return upgrade(_req,1) }
+        if meta.route_id != 1 { return .Reply(problem(404, "Not found")) }
+        .Reply(http.Response.json(200, Health { timestamp: std.time.format_rfc3339(std.sys.Clock.wall()),
+            openchamberVersion: config.version.clone() }))
+    }
+    fn pull(meta:http.RequestMeta, flight:http.FlightId, mut out:std.bytes.Bytes) -> http.PullStep {
+        if meta.route_id != 407 || flight.raw() != meta.request_id { return .Abort }
+        let frame = pages.with_mutex { mut p => local_frame(mut p.local_events,meta.request_id,std.sys.Clock.now(),machine_time) }
+        let .Some(data) = frame else { return .Abort }
+        if data.is_empty() { return .Wait }
+        if !owned_live(gate) || !call_live(pages,meta) || !local_events_current(config) { return .Abort }
+        out.push_str(data)
+        .Wait
+    }
+    fn on_upgrade(meta:http.RequestMeta, _flight:http.FlightId, move detached:http.DetachedConn) -> Option<http.DetachedConn> {
+        if meta.route_id != 442 || !owned_live(gate) || !managed_voice_current(config) { return .Some(move detached) }
+        voice_attach(voice,sockets,move detached,0)
+        .None
+    }
+    fn on_tick(_now: u64) -> http.TickAction {
+        if !sockets.with({ mut list => list.is_empty() }) || voice.with_mutex({ mut h => !h.streams.is_empty() }) {
+            if owned_live(gate) && managed_voice_current(config) {
+                voice_tick(voice,sockets,std.sys.Clock.now())
+                if voice.with_mutex({ mut h => voice_calls(h) }) { bells_ring(bells,.Voice) }
+            } else { voice_revoke(voice,sockets,0) }
+        }
+        if owned_live(gate) { return .Continue }
+        wait_stop(line)
+        gate.with_mutex { mut g => host_stopping(g) ?? .Stop }
+    }
+    // The tick looks only for the end of the lease, and every request checks the
+    // lease itself. The descriptor reports that end at once, so a slow tick is
+    // left with replaced files. A worker or the timer can close the gate too.
+    fn moved(_now_ms: u64) -> bool { gate.with_mutex({ mut g => g.closed }) || ochandoff.stirred() }
+    fn rest(_now_ms: u64) -> http.TickRest {
+        if !sockets.with({ mut list => list.is_empty() }) || voice.with_mutex({ mut h => !h.streams.is_empty() }) {
+            return http.TickRest {}
+        }
+        let socket = ochandoff.watch()
+        if socket < 0 || gate.with_mutex({ mut g => g.closed }) { return http.TickRest {} }
+        http.TickRest { extra_ms: PACE_CALM_MS, socket }
+    }
+}
+
+priv layer OwnedWorker(config: Access,
+    pages:std.sync.Shared<std.sync.Mutex<Pages>>, changed:std.sync.Shared<std.sync.Mutex<bool>>, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
+    writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>,book:std.sync.Shared<std.sync.Mutex<PromptBook>>, line: std.sync.Shared<std.sync.Mutex<WaitLine>>): http.WorkerHandler
+    needs { Sherpa, KokoroPcm, VoiceProcs, std.sys.Process, FetchNative, ManagedZip, PushDisk, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client } {
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if meta.cancelled || !wait_live(line, meta) { return .Abort }
+        if !owned_live(gate) || !gate.with_mutex({ mut g => host_enter(mut g) }) {
+            return .Reply(problem(503, "Server stopping"))
+        }
+        defer gate.with_mutex { mut g => host_leave(mut g) }
+        if managed_guest(meta.route_id) {
+            return .Reply(writer.with_mutex { mut host =>
+                let fields = request_headers(req) ?? return problem(400,"Invalid headers")
+                if !authorized(fields,config.token) || fields.get("cookie").is_some() || !call_live(pages,meta) {
+                    return problem(401,"Authentication required")
+                }
+                if !owned_live(gate) || !ochandoff.has_binding() || !ochandoff.has_managed_host() ||
+                    LaunchImage.check(0) != 1 || !managed_local_current(config,host.local_config,meta.route_id) {
+                    return problem(503,"Server stopping")
+                }
+                let reply = if meta.route_id == 350 { ManagedZip.install(meta,req) }
+                    else { ManagedZip.request(meta,req,pages) }
+                if !owned_live(gate) || !call_live(pages,meta) { return problem(503,"Server stopping") }
+                move reply
+            })
+        }
+        if meta.route_id == 1713 || meta.route_id == 1714 {
+            if !managed_voice_current(config) || !call_live(pages,meta) { return .Abort }
+            let reply = say_http(req,meta,config,pages)
+            if !owned_live(gate) || !managed_voice_current(config) || !call_live(pages,meta) { return .Abort }
+            return .Reply(move reply)
+        }
+        if voice_download_route(meta.route_id) {
+            if !managed_voice_current(config) { return .Abort }
+            return .Reply(voice_download_http(req,meta,config,pages))
+        }
+        if meta.route_id == 443 {
+            if !managed_voice_current(config) || !call_live(pages,meta) { return .Abort }
+            let reply = speak_http(config,req,meta,pages)
+            if !owned_live(gate) || !managed_voice_current(config) { return .Abort }
+            return .Reply(move reply)
+        }
+        if managed_local(meta.route_id) { return image_local_request(config,pages,changed,gate,writer,meta,req) }
+        if ochandoff.has_binding() {
+            if account_worker_route(req.route_id) { return image_bound_request(config,gate,writer,book,meta,req) }
+            if req.route_id == 1548 || req.route_id == 1549 {
+                return .Reply(writer.with_mutex { mut host => page_answer_read_request(config,req,mut host.page_answers) })
+            }
+            if req.route_id >= 1540 && req.route_id <= 1547 {
+                return .Reply(writer.with_mutex { mut host => owned_push_http(config,mut host,meta,req) })
+            }
+            if req.route_id == 411 || req.route_id == 413 || req.route_id == 405 || req.route_id == 415 {
+                if req.route_id == 413 { sender_wait(config,writer) }
+                let result = writer.with_mutex { mut host => managed_schedule_http(config,mut host,meta,req) }
+                return .Reply(result ?? problem(403,"Access denied"))
+            }
+            if req.route_id == 182 {
+                let rejected = writer.with_mutex { mut _host => human_rejection(config,req) }
+                if rejected is .Some(reply) { return .Reply(reply) }
+            }
+            let reply = window_waits(config,writer,meta,req)
+            return .Reply(reply ?? problem(403,"Access denied"))
+        }
+        let proof = owned_dispatch_begin(config,meta,req) ?? return .Reply(problem(403,"Access denied"))
+        provide { OwnedDispatch(proof) } {
+            owned_worker_dispatch(config,gate,writer,meta,req)
+        }
+    }
+}
+
+priv fn owned_worker_dispatch(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
+    writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, meta: http.RequestMeta, req: http.Request) -> http.Outcome
+    needs { CoreChannel, ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client, OwnedDispatchContext } {
+        if meta.route_id == 298 { return .Reply(answer_connection(req, config)) }
+        if meta.route_id >= 290 && meta.route_id <= 294 {
+            return .Reply(owned_answer_http(config, writer, req))
+        }
+        if meta.route_id >= 310 && meta.route_id <= 313 {
+            return .Reply(owned_wait_http(config,writer,req))
+        }
+        if meta.route_id == 413 {
+            let project = req.param(0) ?? return .Reply(problem(403, "Access denied"))
+            let id = req.param(1) ?? return .Reply(problem(403, "Access denied"))
+            let args = parameters(req) ?? return .Reply(problem(400, "Invalid query"))
+            for (name, value) in args {
+                if name != "directory" || value != config.root { return .Reply(problem(403, "Access denied")) }
+            }
+            let dispatch = writer.with_mutex { mut _host => owned_dispatch_current(config,req) }
+            if dispatch.is_none() { return .Reply(problem(403,"Access denied")) }
+            return .Reply(schedule_start(config, writer, project, id, .None) { =>
+                owned_dispatch_current(config,req) == dispatch
+            })
+        }
+        writer.with_mutex { mut host =>
+            if !owned_live(gate) { return http.Outcome.Reply(problem(503, "Server stopping")) }
+            if meta.route_id == 411 {
+                if owned_dispatch_current(config,req).is_none() { return http.Outcome.Reply(problem(403,"Access denied")) }
+                return http.Outcome.Reply(owned_schedule_list(config, mut host, req))
+            }
+            http.Outcome.Reply(problem(403, "Access denied"))
+        }
+}
+
+priv fn owned_pass(config: Access, mut host: OwnedHost) -> bool
+    needs { ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let first = !host.started
+    let now = machine_time()
+    if now < host.due { return false }
+    host.due = now + 500
+    if (first || host.schedule_again) && !ochandoff.has_binding() {
+        let _ = schedule_discover(config, mut host)
+    }
+    true
+}
+
+priv fn owned_timer(pages:std.sync.Shared<std.sync.Mutex<Pages>>,book:std.sync.Shared<std.sync.Mutex<PromptBook>>,config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
+    writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, line: std.sync.Shared<std.sync.Mutex<WaitLine>>, server: http.ServerHandle)
+    needs { GuestWait, LoginIO, ocrepo.Native, FetchNative, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, CoreChannel, ochandoff.Channel, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client,
+        AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocruntimebinding.Wire, ocunlockedsource.Wire, ocsessionmembership.Wire,
+        PushDisk, PushWire, ocpairing.Native, ocprincipal.Native, occapabilities.Idna, ocorchestrator.Native, ocsquad.Files } {
+    let login_next: u64 = 0
+    while owned_live(gate) && gate.with_mutex({ mut g => host_enter(mut g) }) {
+        let tick = writer.with_mutex { mut host => owned_live(gate) && owned_pass(config, mut host) }
+        if tick && ACCOUNT_IMAGE { image_login_tick(config,gate,writer,mut login_next) }
+        if tick && owned_live(gate) {
+            if !ochandoff.has_binding() && writer.with_mutex({ mut host => !host.started }) {
+                if waits_open(config,writer) is .Some(waits) {
+                    writer.with_mutex { mut host => host.waits.push(waits.clone()) }
+                }
+            }
+            if owned_live(gate) && ochandoff.has_binding() {
+                writer.with_mutex { mut host =>
+                    owned_push_tick(config,mut host)
+                    if owned_live(gate) { owned_push_feed(config,gate,host) }
+                }
+                writer.with_mutex { mut host => managed_wait_tick(config,mut host,machine_time()) }
+                if pages.with_mutex({ mut p => !p.cron_timers.is_empty() }) &&
+                    managed_clock_config(config) is .Some(local) {
+                    provide { ManagedClockLease(local,gate) } {
+                        automation_event_pass(local,pages)
+                        writer.with_mutex { mut _host => paired_event_pass(local,pages) }
+                    }
+                }
+                if owned_live(gate) {
+                    writer.with_mutex { mut host =>
+                        provide { ManagedScheduleClient(config) } { schedule_background_pass(config,mut host,machine_time()) }
+                        if pages.with_mutex({ mut p => !p.cron_timers.is_empty() }) &&
+                            managed_clock_config(config) is .Some(local) {
+                            provide { ManagedClockLease(local,gate) } { clock_pass(local,pages) }
+                        }
+                    }
+                }
+            } else if owned_live(gate) { owned_wait_tick(config,writer,machine_time()) }
+            if owned_live(gate) { owned_answer_tick(config,writer,machine_time()) }
+            if !ochandoff.has_binding() { schedule_pass(config, writer) }
+            writer.with_mutex { mut host =>
+                if !host.started && owned_live(gate) {
+                    host.started = true
+                    ochandoff.settled()
+                }
+            }
+        }
+        if ACCOUNT_IMAGE {
+            writer.with_mutex { mut host =>
+                prompt_sweep(config,mut host,book)
+                if owned_live(gate) { page_tick(config,mut host,machine_time()) }
+            }
+        }
+        if owned_live(gate) && ochandoff.core_pid() != 0 && !core_step(config,writer,book,gate) {
+            writer.with_mutex { mut host => host.dispatch_source.reset() }
+            gate.with_mutex { mut g =>
+                if !g.closed {
+                    g.closed = true
+                    ochandoff.admission_closed()
+                }
+            }
+        }
+        gate.with_mutex { mut g => host_leave(mut g) }
+        let _ = wait_nudge(line, server)
+        std.sys.Clock.sleep(std.time.Duration { ns: 100000000 })
+    }
+    if ACCOUNT_IMAGE { FetchNative.skill_stop() }
+    writer.with_mutex { mut host => host.dispatch_source.reset() }
+}
+
+priv fn owned_run(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>,
+    writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, pool: http.WorkerPool, move listener: http.BoundServer,
+    server: http.ServerHandle, signals: std.sys.SignalWatcher)
+    needs { GuestWait, std.sys.Process, ModelFiles, Transcribe, AsrCancellation, Sherpa, SherpaCancellation, KokoroPcm, VoiceProcs, ManagedZip, ocrepo.Native, FetchNative, std.sys.Dns, std.sys.TlsRoots, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client,
+        PushDisk, PushWire, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks } fails { std.sys.IoError, http.RouteConflict } {
+    let m: Option<ocruntimebinding.Membership> = if ACCOUNT_IMAGE { ocruntimebinding.membership() } else { .None }
+    let instance = if m is .Some(member) { member.instance.clone() } else { "" }
+    let book = std.sync.Shared.new_mutex(PromptBook { instance,generation:if ACCOUNT_IMAGE { ochandoff.generation() } else { "" } })
+    defer book.release_mutex()
+    let line = wait_line()
+    defer line.release_mutex()
+    let pages = std.sync.Shared.new_mutex(pages_new(config.root))
+    defer pages.release_mutex()
+    let changed = std.sync.Shared.new_mutex(false)
+    defer changed.release_mutex()
+    if managed_clock_config(config) is .Some(local) {
+        provide { ManagedClockLease(local,gate) } { clock_restore(local,pages,managed_clock_zone()) }
+    }
+    let voice = std.sync.Shared.new_mutex(VoiceHost {})
+    defer voice.release_mutex()
+    let bells = bells_new(.None)
+    defer bells_release(move bells)
+    provide { OwnedRoutes(config, voice, bells, pages, gate, line), OwnedWorker(config, pages, changed, gate, writer,book, line), http.SseHub.None, http.PipeLane.None,
+        http.WorkerLane.FromPool(pool) } {
+        scope {
+            let decoder = fork { if ACCOUNT_IMAGE { decode_loop("${config.profile.path}/speech-models",voice,bells) } }
+            let voices_kept = fork { if ACCOUNT_IMAGE { voice_lanes(config,pages) } }
+            let workers = fork { pool.run() }
+            let timer = fork { owned_timer(pages,book,config, gate, writer, line, server) }
+            defer {
+                gate.with_mutex { mut g =>
+                    if !g.closed {
+                        g.closed = true
+                        ochandoff.admission_closed()
+                    }
+                }
+                voice.with_mutex { mut h => voice_stop(mut h) }
+                pages.with_mutex { mut p => speech_cancel(mut p) }
+                bells_close(bells)
+                pool.close()
+                std.tasks.Task.cancel(move voices_kept)
+                std.tasks.Task.join_ok<()>(move decoder)
+                std.tasks.Task.join_ok<()>(move timer)
+                std.tasks.Task.join_ok<()>(move workers)
+                writer.with_mutex { mut host =>
+                    host.queue.with_mutex { mut q => queue_stop(mut q) }
+                    for runtime in mut host.answers { runtime.disconnect() }
+                }
+            }
+            provide { WaitLane(line, server), WaitHead(line) } { listener.run_on_signals(signals)? }
+        }
+    }
+}
+
+priv fn managed_voice_current(config:Access) -> bool needs { ochandoff.Channel, LaunchImage, std.sys.Fs, std.os.Libc } {
+    config.supervised.is_some() && config.satellite.is_empty() && config.move_session.is_empty() &&
+        ochandoff.has_managed_host() && ochandoff.has_binding() && LaunchImage.check(0) == 1 && valid_profile(config)
+}
+
+priv fn supervised_serve(mut config: Access, pins: SupervisedPaths)
+    needs { ModelFiles, Transcribe, AsrCancellation, Sherpa, SherpaCancellation, KokoroPcm, VoiceProcs, ocrepo.Native, FetchNative, std.sys.Dns, std.sys.TlsRoots, ocpairing.Native, ocorchestrator.Native, ocsquad.Files, LoginIO, SyncIO, CoreChannel, AutomationVM, ProjectFiles, ocskills.Names, LaunchImage, ocisolation.Wire, ocprincipal.Native, occapabilities.Idna, ocunlockedsource.Wire, ochandoff.Channel, ocruntimebinding.Wire, ocsessionmembership.Wire, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, http.Client,
+        PushDisk, PushWire, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks, std.sys.Stdio, std.sys.Env, std.sys.Process, GuestFiles }
+    fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
+    config.profile = pins.data.clone()
+    config.supervised = .Some(pins.clone())
+    config.options = octrust.Options { home: pins.home.path.clone(), global_dirs: ["${pins.base.path}/opencode"] }
+    configure_owned_access(mut config,pins)
+    let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
+    defer { signals.close() ?? () }
+    let gate = std.sync.Shared.new_mutex(HostAdmission {})
+    defer gate.release_mutex()
+    let queue = std.sync.Shared.new_mutex(queue_init(config))
+    let writer = std.sync.Shared.new_mutex(OwnedHost {
+        local_config:if ACCOUNT_IMAGE { private_directory("${pins.base.path}/opencode") } else { Profile {} },
+        local_themes:octhemes.Store.new(config.profile.path), boot: machine_time(), queue: move queue })
+    defer writer.release_mutex_with { move host => host.queue.release_mutex() }
+    let pool = http.WorkerPool.new(http.WorkerConfig { workers: if ACCOUNT_IMAGE { 4 } else { 2 }, max_response_bytes: 33554432, offload: http.OffloadOptions { max_in_flight: 16 } })?
+    defer pool.release()
+    let (listener, handle): (http.BoundServer, http.ServerHandle) = http.BoundServer.bind(http.ServerConfig {
+        addr: http.LOOPBACK, port: config.port, drain_ms: 2000, tick_ms: .Some(10),
+        // Every connection holds a buffer before it is authorized. The rest wait to be accepted.
+        max_conns: 1024, config: http.Config { queue_at_cap: true },
+    })?
+    defer handle.release()
+    config.port = handle.port()
+    if config.upstream == config.port { config.upstream = 0 }
+    std.sys.Stdio.eprintln("Listening on http://127.0.0.1:${config.port}")
+    ochandoff.ready()
+    image_serve(config,gate,writer,pool,move listener,handle,signals)?
+}
+
+priv fn managed_guest(id: u32) -> bool {
+    id == 342 || id == 345 || id == 350 || id == 351
+}
+
+// The pinned portable upload has separate admission from local Extensions.
+priv shareable service ManagedZip {
+    fn catalog() -> bool;
+    fn request(meta: http.RequestMeta, req: http.Request, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response;
+    fn available() -> bool;
+    fn install(meta: http.RequestMeta, req: http.Request) -> http.Response;
+}
+
+priv layer NoManagedZip: ManagedZip {
+    fn catalog() -> bool { false }
+    fn request(_meta: http.RequestMeta, _req: http.Request, _pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response {
+        problem(404,"Not found")
+    }
+    fn available() -> bool { false }
+    fn install(_meta: http.RequestMeta, _req: http.Request) -> http.Response { problem(404,"Not found") }
+}
+// The supervisor owns the profile writer. Bind consent to the registered
+// machine across launches, and check the current generation on every use.
+priv fn managed_clock_config(config: Access) -> Option<Access>
+    needs { ochandoff.Channel, ocruntimebinding.Wire, LaunchImage } {
+    let pins = config.supervised?
+    if !ACCOUNT_IMAGE || !ochandoff.has_binding() || !ochandoff.has_managed_host() || !ochandoff.live() ||
+        LaunchImage.check(0) != 1 || config.root != pins.project.path { return .None }
+    let binding = owned_runtime_binding()?
+    if binding.generation != ochandoff.generation() || !binding.space.is_empty() ||
+        binding.machine.is_empty() || binding.runtime != "opencode" { return .None }
+    let local = config.clone()
+    local.server_id = binding.machine.clone()
+    local.automation_root = pins.project.clone()
+    .Some(move local)
+}
+
+priv fn managed_clock_current(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>, stopping:bool) -> bool
+    needs { std.sys.Fs, std.os.Libc, occapabilities.Idna, ochandoff.Channel, ocruntimebinding.Wire, LaunchImage } {
+    let current = managed_clock_config(config) ?? return false
+    owned_live(gate) && current.server_id == config.server_id &&
+        owned_project(config).is_some() && (stopping || automation_enabled(config))
+}
+
+priv layer ManagedClockLease(config: Access, gate: std.sync.Shared<std.sync.Mutex<HostAdmission>>): AutomationLease
+    needs { std.sys.Fs, std.os.Libc, occapabilities.Idna, ochandoff.Channel, ocruntimebinding.Wire, LaunchImage } {
+    fn current() -> bool {
+        managed_clock_current(config,gate,false)
+    }
+    fn signed_delivery() -> bool { false }
+}
+
+priv fn managed_clock_zone() -> str needs { std.sys.Fs } {
+    let path = std.sys.Fs.resolve("/etc/localtime") ?? ""
+    let prefix = "/usr/share/zoneinfo/"
+    if path.starts_with(prefix) { path[prefix.len()..path.len()].clone() } else { "UTC" }
+}
+

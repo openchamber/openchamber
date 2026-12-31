@@ -1,0 +1,94 @@
+namespace ocmove
+
+@derive(std.Json, Eq)
+priv struct File {
+    path: str
+    patch: str
+}
+
+priv fn git(root: str, args: Vec<str>, temporary: bool, input: str, run: (octree.Command) -> Option<octree.Output>) -> str fails { Failure } {
+    let result = run(octree.Command { root: root.clone(), args: args.clone(), input: input.clone(), temporary }) ?? fail problem()
+    if result.code != 0 { fail problem() }
+    result.out.clone()
+}
+
+// The host maps these to Git because only it can read file permissions.
+priv fn carry(root: str, file: File, reverse: bool, run: (octree.Command) -> Option<octree.Output>) fails { Failure } {
+    let args: Vec<str> = [file.path.clone()]
+    if reverse { args.push("--reverse") }
+    let result = run(octree.Command { kind: "carry", root: root.clone(), args, input: file.patch.clone() }) ?? fail problem()
+    if result.code != 0 { fail problem() }
+}
+
+priv fn carried(rec: Record, path: str, run: (octree.Command) -> Option<octree.Output>) -> str fails { Failure } {
+    let result = run(octree.Command { kind: "carried", root: rec.target.clone(), args: [path.clone()] }) ?? fail conflict()
+    if result.code != 0 || result.out.is_empty() { fail conflict() }
+    result.out.clone()
+}
+
+// Progress of the copy phase, kept apart from the journal so each file does
+// not rewrite every patch.
+@derive(std.Json)
+priv struct Copies {
+    claim: str
+    started: u64 = 0
+    stamps: Vec<str> = []
+}
+
+priv fn copies(journal: str, rec: Record) -> Copies needs { std.sys.Fs } fails { Failure } {
+    let path = "$journal.copies"
+    if !(std.sys.Fs.exists(path) ?? fail problem()) { return Copies { claim: rec.claim.clone() } }
+    let log: Copies = std.json.decode(std.sys.Fs.read_text(path) ?? fail problem()) ?? fail conflict()
+    // Left by an earlier move of this session. It proves nothing here.
+    if log.claim != rec.claim { return Copies { claim: rec.claim.clone() } }
+    if log.started > rec.files.len() || log.stamps.len() > log.started { fail conflict() }
+    log
+}
+
+priv fn save_copies(journal: str, log: Copies) needs { std.sys.Fs } fails { Failure } {
+    std.sys.write_text("$journal.copies.pending",std.json.encode(log)) ?? fail problem()
+    std.sys.Fs.rename("$journal.copies.pending","$journal.copies") ?? fail problem()
+}
+
+priv fn applies(root: str, patch: str, run: (octree.Command) -> Option<octree.Output>) -> bool fails { Failure } {
+    let result = run(octree.Command { root: root.clone(), args: ["apply","--check","--whitespace=nowarn","-"], input: patch.clone() }) ?? fail problem()
+    result.code == 0
+}
+
+// Build the diff from a fresh private index. This includes new files without
+// changing the checkout index or putting anything in the user's stash.
+priv fn snapshot(root: str, path: str, run: (octree.Command) -> Option<octree.Output>) -> File fails { Failure } {
+    let check = run(octree.Command { kind: "file", root: root.clone(), args: [path.clone()] }) ?? fail problem()
+    if check.code != 0 { fail denied() }
+    let staged = git(root,["--literal-pathspecs","diff","--cached","--name-only","-z","HEAD","--",path.clone()],false,"",run)?
+    if !staged.is_empty() { fail unsupported() }
+    let selected = git(root,["--literal-pathspecs","ls-files","-z","--cached","--others","--exclude-standard","--",path.clone()],false,"",run)?
+    if selected.is_empty() { return File { path: path.clone(), patch: "" } }
+    if selected != "$path\0" { fail unsupported() }
+    let entry = git(root,["--literal-pathspecs","ls-files","--stage","-z","--",path.clone()],false,"",run)?
+    if !entry.is_empty() && !entry.starts_with("100644 ") && !entry.starts_with("100755 ") { fail unsupported() }
+    let _ = git(root,["read-tree","HEAD"],true,"",run)?
+    let _ = git(root,["--literal-pathspecs","add","-A","--",path.clone()],true,"",run)?
+    let patch = git(root,["--literal-pathspecs","diff","--cached","--binary","--no-ext-diff","--no-textconv","--no-renames",
+        "--src-prefix=a/","--dst-prefix=b/","HEAD","--",path.clone()],true,"",run)?
+    File { path: path.clone(), patch }
+}
+
+priv fn changes(scope: Scope, req: Request, run: (octree.Command) -> Option<octree.Output>) -> Vec<File> fails { Failure } {
+    let files: Vec<File> = []
+    let missing: Vec<str> = []
+    let size: u64 = 0
+    for path in req.paths {
+        let relative = std.path.relative(scope.source.root,"${scope.directory}/$path")
+        let file = snapshot(scope.source.root,relative,run)?
+        if file.patch.is_empty() { missing.push(path.clone()) }
+        size += file.patch.len()
+        if size > 8388608 { fail unsupported() }
+        files.push(move file)
+    }
+    if !missing.is_empty() {
+        let names = std.text.join(missing,", ")
+        fail bad("carry paths have no uncommitted changes or cannot be resolved by git: $names")
+    }
+    files
+}

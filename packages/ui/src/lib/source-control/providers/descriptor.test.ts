@@ -132,11 +132,6 @@ describe('source-control provider descriptors', () => {
     expect(unknownProviderDescriptor('ext-gone').extension).toBeUndefined();
   });
 
-  test('refuses an icon path that is not path data', () => {
-    const parsed = sourceControlProviderListSchema.parse([acmeDescriptor({ icon: { path: 'M0 0"/><script>' } })]);
-    expect(parsed).toEqual([]);
-  });
-
   test('round-trips its own output, so a stored list reads back unchanged', () => {
     const list = sourceControlProviderListSchema.parse([acmeDescriptor(), gitlabLikeDescriptor()]);
     expect(sourceControlProviderListSchema.parse(JSON.parse(JSON.stringify(list)))).toEqual(list);

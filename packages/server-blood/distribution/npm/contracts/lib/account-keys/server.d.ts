@@ -1,0 +1,40 @@
+import type { AccountChangedEvent } from '../openchamber-account/runtime.js';
+import { startServerAccountRuntime } from '../openchamber-account/server.js';
+import { type AccountChannels } from '../openchamber-account/channel.js';
+import type { RelayKeyStore } from '../relay/key-store.js';
+import type { Application } from '../shared/http-contracts.js';
+import { type BrowserDevices } from '../openchamber-account/browser-devices.js';
+import { createLiveMembers } from '../openchamber-account/live-members.js';
+import { createAccountKeysRuntime, type AccountCredential, type AccountKeysChangedEvent, type AccountKeysRuntime } from '../../vendor/account-core/index.js';
+type AccountKeysRuntimeOptions = Parameters<typeof createAccountKeysRuntime>[0];
+export declare const CRASH_AFTER_PUBLISH_ENV = "OPENCHAMBER_ACCOUNT_KEYS_CRASH_AFTER";
+export declare const accountKeysChannel: (channels: Pick<AccountChannels, 'subscribe'>) => AccountKeysRuntimeOptions['openChannel'];
+export declare const startServerAccountKeys: ({ dataDir, appVersion, credentials, channels, broadcast, forgetSyncState, onUnauthorized, env }: {
+    dataDir: string;
+    channels: Pick<AccountChannels, 'subscribe'>;
+    appVersion: string;
+    credentials: () => AccountCredential[];
+    broadcast: (event: AccountKeysChangedEvent) => void;
+    forgetSyncState: (keyspace: string) => Promise<void>;
+    onUnauthorized: (accountId: string) => void;
+    env?: NodeJS.ProcessEnv;
+}) => AccountKeysRuntime;
+type ServerAccounts = {
+    account: ReturnType<typeof startServerAccountRuntime>;
+    keys: AccountKeysRuntime;
+    browsers: BrowserDevices;
+    members: ReturnType<typeof createLiveMembers>;
+    channels: AccountChannels;
+    onSignedOut: (listener: (accountId: string) => void) => () => boolean;
+    registerRoutes: (app: Application) => void;
+    stop: () => void;
+};
+export declare const startServerAccounts: ({ dataDir, appVersion, broadcast, forgetSyncState, crypto, relayKeyStore }: {
+    dataDir: string;
+    appVersion: string;
+    broadcast: (event: AccountChangedEvent | AccountKeysChangedEvent) => void;
+    forgetSyncState: (keyspace: string) => Promise<void>;
+    crypto: typeof import('node:crypto');
+    relayKeyStore: RelayKeyStore;
+}) => ServerAccounts;
+export {};

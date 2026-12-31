@@ -1,0 +1,107 @@
+namespace ocsession
+
+test "a stale patch returns the authoritative metadata without a write" {
+    let input = Input { op: .Compare, id: "s", now: 1, directory: "/r", body: r#"{"expected":{},"patch":{"x":1}}"# }
+    let .Call { call, continuation } = start(input) else { assert(false); return }
+    assert(call.kind == .Read)
+    let current = Reply { status: 200, body: r#"{"id":"s","directory":"/r","metadata":{"x":2}}"# }
+    let .Done(result) = resume(continuation, current) else { assert(false); return }
+    assert(result.body == r#"{"metadata":{"x":2},"conflict":true}"#)
+    let before = Reply { status: 200, body: r#"{"id":"s","directory":"/r","metadata":{}}"# }
+    let .Call { call: update, continuation: pending } = resume(continuation,before) else { assert(false); return }
+    assert(update.kind == .Update && update.body == r#"{"metadata":{"x":1}}"#)
+    // The writer's second read can see an edit after the comparison.
+    let .Done(lost) = resume(pending,Reply { status: 409, body: "changed" }) else { assert(false); return }
+    assert(lost.status == 409 && lost.body == "changed")
+}
+
+test "busy and membership are independent" {
+    let open = std.json.Value.parse(r#"{"metadata":{"openchamber":{"work":{"state":"open"}}},"status":"idle"}"#)?
+    let closed = std.json.Value.parse(r#"{"metadata":{"openchamber":{"work":{"state":"done"}}},"status":"busy"}"#)?
+    assert(in_work(open, Work { enabled: true }))
+    assert(!in_work(closed, Work { enabled: true }))
+}
+
+test "a public list entry exposes a current Done hint and hides private metadata" {
+    let row = std.json.Value.parse(r#"{"id":"s","location":{"directory":"/r"},"time":{"idle":2},"metadata":{"openchamber":{"work":{"state":"open","suggestDoneAt":2},"pinned":{"at":1}}}}"#)?
+    assert(!in_work(row, Work { enabled: true }))
+    let work = Work { enabled: true, done_hint: true, pinned_in_work: true }
+    let result = listed_session(row, work, false)
+    assert(flag(result, "inWork") && flag(result, "doneSuggested"))
+    assert(result.get_view("metadata").is_none())
+    let newer = merge(row, std.json.Value.parse(r#"{"time":{"idle":3}}"#)?)
+    assert(!flag(listed_session(newer, work, false), "doneSuggested"))
+    assert(!in_work(row, Work { enabled: true, chat: true, pinned_in_work: true }))
+}
+
+test "an uncertain delete never becomes removed" {
+    let input = Input { op: .Delete, id: "s", now: 1, directory: "/r", body: r#"{"archivedBefore":9}"# }
+    let .Call { call, continuation } = start(input) else { assert(false); return }
+    assert(call.kind == .Read)
+    let old = Reply { status: 200, body: r#"{"id":"s","location":{"directory":"/r"},"time":{"archived":8}}"# }
+    let .Call { call: removal, continuation: waiting } = resume(continuation, old) else { assert(false); return }
+    assert(removal.kind == .Remove && removal.directory == "/r")
+    let .Done(failed) = resume(waiting, Reply { status: 0, body: "" }) else { assert(false); return }
+    assert(failed.status == 502)
+    for time in [r#"{"archived":9}"#,"{}"] {
+        let fresh = Reply { status: 200, body: "{\"id\":\"s\",\"directory\":\"/r\",\"time\":$time}" }
+        let .Done(kept) = resume(continuation,fresh) else { assert(false); return }
+        assert(kept.body == r#"{"outcome":"kept"}"#)
+    }
+    let moved = Reply { status: 200, body: r#"{"id":"s","location":{"directory":"/r "},"time":{"archived":8}}"# }
+    let .Done(denied) = resume(continuation, moved) else { assert(false); return }
+    assert(denied.status == 403)
+}
+
+test "metadata cannot mint an extension link owner" {
+    let value = std.json.Value.parse(r#"{"openchamber":{"linked_issues":[{"kind":"guest","url":"https://example.invalid","id":"link","extensionLinkOwner":{"sessionId":"s","storageId":"g"}}]}}"#)?
+    assert(equal(protect(field(value, "openchamber"), value), value))
+    let fresh = protect(.Null, value)
+    let entry = field(field(fresh, "openchamber"), "linked_issues").at(0)?
+    assert(entry.get_view("extensionLinkOwner").is_none())
+    assert(text(entry, "id") == "link")
+}
+
+test "dispatch receipt must belong to the requested target" {
+    let input = Input { op: .Send, id: "s", now: 1, directory: "/r", body: r#"{"prompt":"check"}"# }
+    let .Call { call, continuation } = start(input) else { assert(false); return }
+    assert(call.kind == .Send)
+    let wrong = Reply { status: 200, body: r#"{"sessionId":"other","action":"send","directory":"/r","promptDispatched":true,"dispatchedAsCommand":false}"# }
+    let .Done(failed) = resume(continuation, wrong) else { assert(false); return }
+    assert(failed.status == 502)
+}
+
+test "offset skips matching text across pages, counted from the newest message" {
+    let input = Input { op:.Messages,id:"s",now:1,directory:"/r",body:r#"{"role":"user","offset":1,"limit":1}"# }
+    let .Call { continuation, .. } = start(input) else { assert(false); return }
+    let .Call { continuation:status, .. } = resume(continuation,Reply { status:200,body:r#"{"id":"s","directory":"/r"}"# }) else { assert(false); return }
+    let .Call { continuation:page, .. } = resume(status,Reply { status:200,body:r#"{"active":{}}"# }) else { assert(false); return }
+    let latest = Reply { status:200,body:r#"{"data":[{"type":"user","text":"new","time":{"created":3}},{"type":"idle"}],"cursor":{"next":"older"}}"# }
+    let .Call { continuation:next, .. } = resume(page,latest) else { assert(false); return }
+    let older = Reply { status:200,body:r#"{"data":[{"type":"user","text":"first","time":{"created":1}},{"type":"user","text":"second","time":{"created":2}}]}"# }
+    let .Done(result) = resume(next,older) else { assert(false); return }
+    let rows = std.json.Value.parse(result.body)?.get("messages")?
+    assert(rows.len() == 1 && text(rows.at(0)?,"text") == "second")
+}
+
+test "messages carry the open requests of an active session" {
+    let input = Input { op: .Messages, id: "s", now: 1, directory: "/r", body: r#"{"role":"user","limit":1}"# }
+    let .Call { continuation, .. } = start(input) else { assert(false); return }
+    let session = Reply { status: 200, body: r#"{"id":"s","directory":"/r"}"# }
+    let .Call { call, continuation: status } = resume(continuation, session) else { assert(false); return }
+    assert(call.kind == .Status)
+    let activity = Reply { status: 200, body: r#"{"active":{"s":{}},"waiting":{"s":[{"kind":"form","title":"T","questions":[]}]}}"# }
+    let .Call { call: first, continuation: page } = resume(status, activity) else { assert(false); return }
+    assert(first.kind == .Messages)
+    // A page without a matching role keeps reading towards the limit.
+    let skipped = Reply { status: 200, body: r#"{"data":[{"id":"a","type":"assistant","content":[{"type":"text","text":"x"}]}],"cursor":{"next":"n"}}"# }
+    let .Call { call: second, continuation: last } = resume(page, skipped) else { assert(false); return }
+    assert(second.kind == .Messages && second.body.contains("\"cursor\":\"n\""))
+    let found = Reply { status: 200, body: r#"{"data":[{"id":"u","type":"user","text":" one\ntwo "}]}"# }
+    let .Done(result) = resume(last, found) else { assert(false); return }
+    let doc = std.json.Value.parse(result.body)?
+    assert(text(field(doc, "sessionStatus"), "type") == "waiting")
+    assert(field(field(doc, "sessionStatus"), "waitingOn").len() == 1)
+    assert(field(doc, "messages").len() == 1)
+    assert(field(field(doc, "messages").at(0)?, "text").as_str() == .Some("one\ntwo"))
+}

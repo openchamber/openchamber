@@ -1,0 +1,12 @@
+namespace octrackerhost
+
+test "disconnected Linear uses the registered native provider without transport" {
+    let .Ok(registry) = octrackers.Registry.new([octrackers.linear()], ["github", "gitlab", "gitea"]) else { assert(false); return }
+    let state = oclinear.State {}
+    let req = octrackers.Request { method: "GET", path: "/api/tracker/linear/auth/status" }
+    let answer = dispatch(registry, req, mut state,
+        { _ => assert(false); oclinear.Response { status: 500 } },
+        { _ => assert(false); .Failure("") })
+    let .Some(reply) = answer else { assert(false); return }
+    assert(reply.status == 200 && reply.body == r#"{"connected":false}"#)
+}

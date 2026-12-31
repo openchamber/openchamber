@@ -1,0 +1,2 @@
+git.hunk git_hunk call
+git.submoduleState git_submodule_state call

@@ -1,0 +1,264 @@
+namespace ocproviderconfig
+
+pub const IMAGE_PACKAGE: str = "@opencode/ai/providers/openai-compatible/images"
+
+priv fn package_name(v: std.json.Value) -> str {
+    let name = trim(v.as_str() ?? "")
+    if name.is_empty() || name.starts_with("@opencode/ai/") || name.contains(":") { return name }
+    "aisdk:$name"
+}
+
+// The first present, non-null member, as JavaScript's ?? reads it.
+priv fn either(v: std.json.Value, first: str, second: str) -> std.json.Value {
+    let value = get(v, first)
+    if value.is_null() { get(v, second) } else { value }
+}
+
+priv fn string_map(v: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    for k in keys(v) {
+        let item = get(v, k)
+        if k.is_empty() || item.is_null() { continue }
+        let raw = if item.as_str() is .Some(value) { value }
+            else if item.is_object() { "[object Object]" } else { item.encode() }
+        out.push(k, .Str(raw))
+    }
+    out.finish()
+}
+
+priv fn mime_part(raw: str) -> bool {
+    if raw.is_empty() { return false }
+    for i in 0..raw.len() {
+        let c = raw.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { continue }
+        if i == 0 || !"!#$&^_.+-".contains(raw[i..i + 1]) { return false }
+    }
+    true
+}
+
+priv fn known_modality(raw: str) -> bool {
+    raw == "text" || raw == "image" || raw == "audio" || raw == "video" || raw == "pdf"
+}
+
+priv fn modality(raw: str) -> str {
+    let value = std.text.lower(trim(raw))
+    if known_modality(value) { return value }
+    let slash = value.find("/") ?? return raw.clone()
+    let kind = value[0..slash].clone()
+    let rest = value[slash + 1..value.len()].clone()
+    let semi = rest.find(";") ?? rest.len()
+    let subtype = if semi < rest.len() { trim(rest[0..semi].clone()) } else { rest.clone() }
+    if !mime_part(kind) || !mime_part(subtype) { return raw.clone() }
+    if kind == "application" && subtype == "pdf" { return "pdf" }
+    if kind != "pdf" && known_modality(kind) { return kind }
+    raw.clone()
+}
+
+priv fn modalities(v: std.json.Value) -> std.json.Value {
+    let seen: Vec<str> = []
+    let out: Vec<std.json.Value> = []
+    for i in 0..v.len() {
+        let item = v.at(i) ?? .Null
+        let name = modality(item.as_str() ?? item.encode())
+        if seen.contains(name) { continue }
+        seen.push(name.clone())
+        out.push(.Str(name))
+    }
+    list(out)
+}
+
+priv fn capabilities(src: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    let native = get(src, "capabilities")
+    if native.is_object() {
+        if get(native, "tools").is_bool() { out.push("tools", get(native, "tools")) }
+        for k in ["input", "output"] {
+            if get(native, k).is_array() { out.push(k, modalities(get(native, k))) }
+        }
+        return out.finish()
+    }
+    let old = get(src, "modalities")
+    let input = get(old, "input")
+    let output = get(old, "output")
+    let tools = get(src, "tool_call")
+    if !tools.is_bool() && !input.is_array() && !output.is_array() { return empty() }
+    out.push("tools", if tools.is_bool() { tools } else { .Bool(true) })
+    out.push("input", if input.is_array() { modalities(input) } else { list([.Str("text"), .Str("image")]) })
+    out.push("output", if output.is_array() { modalities(output) } else { list([.Str("text")]) })
+    out.finish()
+}
+
+priv fn variants(v: std.json.Value) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    if v.is_array() {
+        for i in 0..v.len() {
+            let item = v.at(i) ?? .Null
+            let id = text(item, "id")
+            if id.is_empty() { continue }
+            let row = std.json.object()
+            row.push("id", .Str(id))
+            if get(item, "settings").is_object() { row.push("settings", get(item, "settings")) }
+            let headers = string_map(get(item, "headers"))
+            if headers.len() > 0 { row.push("headers", headers) }
+            if get(item, "body").is_object() { row.push("body", get(item, "body")) }
+            out.push(row.finish())
+        }
+    }
+    for id in keys(v) {
+        let row = std.json.object()
+        row.push("id", .Str(id.clone()))
+        if get(v, id).is_object() { row.push("settings", get(v, id)) }
+        out.push(row.finish())
+    }
+    list(out)
+}
+
+priv fn cost(v: std.json.Value) -> std.json.Value {
+    if v.is_array() { return v.clone() }
+    let native = get(v, "cache")
+    let cache = std.json.object()
+    for (key, old) in [("read", "cache_read"), ("write", "cache_write")] {
+        let value = if get(native, key).is_number() { get(native, key) } else { get(v, old) }
+        if !value.is_null() { cache.push(key, value) }
+    }
+    let out = std.json.object()
+    if get(v, "tier").is_object() { out.push("tier", get(v, "tier")) }
+    for k in ["input", "output"] { if get(v, k).is_number() { out.push(k, get(v, k)) } }
+    let prices = cache.finish()
+    if prices.len() > 0 { out.push("cache", prices) }
+    out.finish()
+}
+
+priv fn compatibility(src: std.json.Value) -> std.json.Value {
+    if get(src, "compatibility").is_object() { return get(src, "compatibility") }
+    let old = get(src, "interleaved")
+    let field = if old.is_object() { get(old, "field") } else { old.clone() }
+    if !field.is_str() || (old.is_str() && field.as_str() == .Some("")) { return empty() }
+    put(.Null, "reasoningField", field)
+}
+
+priv fn model_entity(src: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    let id = trim(either(src, "modelID", "id").as_str() ?? "")
+    if !id.is_empty() { out.push("modelID", .Str(id)) }
+    for k in ["name", "type", "family"] {
+        let value = text(src, k)
+        if !value.is_empty() { out.push(k, .Str(value)) }
+    }
+    let compatible = compatibility(src)
+    if compatible.len() > 0 { out.push("compatibility", compatible) }
+    let provider = get(src, "provider")
+    let pkg = package_name(if get(src, "package").is_null() { get(provider, "npm") } else { get(src, "package") })
+    if !pkg.is_empty() { out.push("package", .Str(pkg)) }
+    let settings = if get(src, "settings").is_object() { get(src, "settings") } else { get(src, "options") }
+    let api = get(provider, "api").as_str() ?? ""
+    if !api.is_empty() { settings = put(settings, "baseURL", .Str(api)) }
+    if settings.is_object() { out.push("settings", settings) }
+    let headers = string_map(get(src, "headers"))
+    if headers.len() > 0 { out.push("headers", headers) }
+    if get(src, "body").is_object() { out.push("body", get(src, "body")) }
+    let able = capabilities(src)
+    if able.len() > 0 { out.push("capabilities", able) }
+    let choices = get(src, "variants")
+    if choices.is_array() || choices.is_object() { out.push("variants", variants(choices)) }
+    let prices = get(src, "cost")
+    if prices.is_array() || prices.is_object() { out.push("cost", cost(prices)) }
+    if get(src, "limit").is_object() { out.push("limit", get(src, "limit")) }
+    if get(src, "disabled").is_bool() { out.push("disabled", get(src, "disabled")) }
+    else if get(src, "status").as_str() == .Some("deprecated") { out.push("disabled", .Bool(true)) }
+    out.finish()
+}
+
+priv fn discovery(v: std.json.Value) -> bool {
+    if !v.is_object() { return false }
+    for k in keys(v) { if k != "format" && k != "path" { return false } }
+    let format = get(v, "format").as_str() ?? ""
+    if format != "openai" && format != "openrouter" && format != "litellm" { return false }
+    if !has(v, "path") { return true }
+    let path = get(v, "path").as_str() ?? return false
+    if !path.starts_with("/") || path.starts_with("//") || path.contains("\\") { return false }
+    for c in path.chars() { if c == 65279 || (c != 133 && std.text.is_whitespace(c)) { return false } }
+    true
+}
+
+priv fn provider_entity(src: std.json.Value) -> std.json.Value {
+    let old = get(src, "options")
+    let settings = if old.is_object() { drop(drop(old, "headers"), "body") } else { empty() }
+    let base = text(get(src, "settings"), "baseURL")
+    if base.is_empty() { base = text(settings, "baseURL") }
+    if base.is_empty() { base = text(src, "api") }
+    if get(src, "settings").is_object() { settings = merge(settings, get(src, "settings")) }
+    if !base.is_empty() { settings = put(settings, "baseURL", .Str(base)) }
+    let out = std.json.object()
+    if discovery(get(src, "discovery")) { out.push("discovery", get(src, "discovery")) }
+    for k in ["canonical", "name"] {
+        let value = text(src, k)
+        if !value.is_empty() { out.push(k, .Str(value)) }
+    }
+    let pkg = package_name(either(src, "package", "npm"))
+    if !pkg.is_empty() { out.push("package", .Str(pkg)) }
+    if get(src, "env").is_array() { out.push("env", names(get(src, "env"))) }
+    if settings.len() > 0 { out.push("settings", settings) }
+    let headers = string_map(if get(src, "headers").is_null() { get(old, "headers") } else { get(src, "headers") })
+    if headers.len() > 0 { out.push("headers", headers) }
+    let body = if get(src, "body").is_null() { get(old, "body") } else { get(src, "body") }
+    if body.is_object() { out.push("body", body) }
+    let models = get(src, "models")
+    if models.is_object() {
+        let rows = std.json.object()
+        for id in keys(models) { rows.push(id, model_entity(get(models, id))) }
+        out.push("models", rows.finish())
+    }
+    out.finish()
+}
+
+priv fn names(v: std.json.Value) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for i in 0..v.len() {
+        let name = trim((v.at(i) ?? .Null).as_str() ?? "")
+        if !name.is_empty() { out.push(.Str(name)) }
+    }
+    list(out)
+}
+
+priv fn projected(key: str) -> bool {
+    match key {
+        "canonical" | "name" | "package" | "npm" | "env" | "settings" | "options" | "api" | "headers" | "body" | "models"
+        | "id" | "whitelist" | "blacklist" => true,
+        _ => false,
+    }
+}
+
+priv fn projected_model(key: str) -> bool {
+    match key {
+        "modelID" | "id" | "name" | "type" | "family" | "compatibility" | "interleaved" | "package" | "provider" | "settings"
+        | "options" | "headers" | "body" | "capabilities" | "modalities" | "tool_call" | "variants" | "cost" | "limit"
+        | "disabled" | "status" | "release_date" | "attachment" | "reasoning" | "temperature" | "experimental" => true,
+        _ => false,
+    }
+}
+
+// Keep fields the editor cannot show, but only from the native section.
+priv fn restore(stored: std.json.Value, entity: std.json.Value) -> std.json.Value {
+    let extra = std.json.object()
+    for k in keys(stored) { if !projected(k) { extra.push(k, get(stored, k)) } }
+    let out = merge(extra.finish(), entity)
+    let models = get(entity, "models")
+    if !models.is_object() { return out }
+    let rows = std.json.object()
+    for id in keys(models) {
+        let model = get(models, id)
+        let old = get(get(stored, "models"), id)
+        let fields = std.json.object()
+        for k in keys(old) { if !projected_model(k) { fields.push(k, get(old, k)) } }
+        let able = std.json.object()
+        for k in keys(get(old, "capabilities")) {
+            if k != "tools" && k != "input" && k != "output" { able.push(k, get(get(old, "capabilities"), k)) }
+        }
+        let row = merge(fields.finish(), model)
+        let more = able.finish()
+        if more.len() > 0 { row = put(row, "capabilities", merge(more, get(model, "capabilities"))) }
+        rows.push(id, row)
+    }
+    put(out, "models", rows.finish())
+}

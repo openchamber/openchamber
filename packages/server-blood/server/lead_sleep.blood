@@ -1,0 +1,583 @@
+namespace server
+
+// A lead that slept past its prompt cache would be read cold on waking. Like
+// `web/server/lib/session-lead/runtime.ts`, compact it first and let the note
+// from its brief and cards replace the model's summary.
+priv const SLEEP_TOKENS: u64 = 200000
+priv const SLEEP_AFTER_CACHE: u64 = 30000
+priv const SLEEP_HOUR: u64 = 3600000
+priv const SLEEP_READ_MS: u64 = 10000
+
+priv struct SleepTimer { priv folder: str, priv due: u64, priv turn: u64 }
+
+// `line` is the event connection that asked, or 0 for a turn that just ended.
+priv struct SleepArm { priv id: str, priv at: Option<u64>, priv turn: u64, priv line: u64 }
+
+priv struct LeadSleep {
+    priv line: u64 = 0,
+    priv restore: u64 = 0,
+    priv delay: u64 = 1000,
+    priv timers: Map<str, SleepTimer> = Map.new(),
+    priv arms: Vec<SleepArm> = [],
+    // Counts what a session did. A step taken for an older count does nothing.
+    priv turns: Map<str, u64> = Map.new(),
+    priv idles: Map<str, u64> = Map.new(),
+    priv trying: str = "",
+    priv halted: bool = false,
+    priv gone: Vec<str> = [],
+    priv views: Vec<(str, u64)> = [],
+}
+
+priv layer SleepGate(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): DispatchGate
+    needs { std.sys.Fs, std.os.Libc } {
+    fn current() -> bool {
+        schedule_core(config) && config.supervised.is_none() && config.writer_pin.path == "schedule.lock" &&
+            work_clean(config.profile.path) && pages.with_mutex({ mut p =>
+                !p.admission.closed && !p.opencode.stopped && (!config.managed || p.opencode.port != 0)
+            })
+    }
+}
+
+priv fn sleep_turn_of(s: LeadSleep, id: str) -> u64 { s.turns.lookup(id) ?? 0 }
+
+priv fn sleep_cancel(mut s: LeadSleep, id: str) {
+    let _ = s.timers.remove(id)
+    let next = sleep_turn_of(s, id) + 1
+    s.turns.insert(id.clone(), next)
+}
+
+priv fn lead_sleep_connected(mut s: LeadSleep) {
+    s.line += 1
+    s.restore = 1
+    s.delay = 1000
+}
+
+priv fn lead_sleep_event(mut s: LeadSleep, payload: std.json.Value, now: u64) {
+    let kind = field_text(payload, "type")
+    let data = queue_value(payload, "data")
+    let id = field_text(data, "sessionID")
+    if !lead_id(id) { return }
+    let status = if kind == "session.status" { field_text(queue_value(data, "status"), "type") } else { "" }
+    if kind == "session.archived" {
+        // Keep the timer. A lead restored before its cache runs out still sleeps.
+        if s.trying == id { s.halted = true }
+    } else if kind == "session.deleted" {
+        sleep_cancel(mut s, id)
+        let _ = s.idles.remove(id)
+        if s.trying == id { s.halted = true }
+        s.gone.push(id)
+    } else if kind == "session.execution.started" || kind == "session.retry.scheduled" || status == "busy" || status == "retry" {
+        sleep_cancel(mut s, id)
+    } else if kind == "session.execution.succeeded" || kind == "session.execution.failed" ||
+        kind == "session.execution.interrupted" || kind == "session.idle" || status == "idle" {
+        s.idles.insert(id.clone(), now)
+        let kept: Vec<SleepArm> = []
+        for arm in s.arms { if arm.id != id { kept.push(arm.clone()) } }
+        kept.push(SleepArm { id: id.clone(), at: .Some(now), turn: sleep_turn_of(s, id), line: 0 })
+        s.arms = move kept
+    }
+}
+
+priv fn lead_sleep_settled(pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    end: occompact.Settlement) needs { std.sys.Clock } {
+    if end.view_idle is .Some(idle) { pages.with_mutex { mut p => p.lead_sleep.views.push((end.id.clone(), idle)) } }
+    // The browser never hears that this turn ended, so nothing else releases
+    // a message that was queued while the lead slept.
+    let now = queue_now()
+    queue.with_mutex { mut q =>
+        if !q.queue.ids(end.id).is_empty() { q.due.insert(end.id.clone(), now) }
+        for child in mut q.projects { if !child.queue.ids(end.id).is_empty() { child.due.insert(end.id.clone(), now) } }
+    }
+}
+
+priv fn sleep_ask(config: Access, req: http.ClientRequest) -> Result<http.ClientResponse, http.ClientError> needs { http.Client } {
+    try opencode_execute(req.clone().with_max_response_bytes(134217728).with_timeout(http.ClientTimeout {
+        connect_ms: SLEEP_READ_MS, headers_ms: SLEEP_READ_MS, idle_ms: SLEEP_READ_MS, total_ms: SLEEP_READ_MS
+    }))
+}
+
+priv fn sleep_get(config: Access, path: str) -> Option<std.json.Value>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    if !dispatch_allowed(config) { return .None }
+    let req = signed_request(config, path, .None)?
+    let .Ok(reply) = sleep_ask(config, req) else { return .None }
+    if reply.status != 200 || !dispatch_allowed(config) { return .None }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .None
+    if (doc.get("partial") ?? .Bool(false)) != .Bool(false) || (doc.get("complete") ?? .Bool(true)) != .Bool(true) { return .None }
+    if doc.get_view("data").is_some() { return try doc.get("data") }
+    .Some(move doc)
+}
+
+priv fn sleep_lead(row: std.json.Value) -> std.json.Value {
+    let oc = squad_link(row)
+    let lead = queue_value(oc, "lead")
+    if queue_value(lead, "at").as_f64().is_none() || !queue_value(row, "parentID").is_null() ||
+        !field_text(oc, "parentID").is_empty() || field_text(oc, "kind") == "workflow-agent" ||
+        queue_flag(queue_value(row, "metadata"), "hidden") { return .Null }
+    lead
+}
+
+// Leads of every project the person opened here, never of another folder.
+priv fn sleep_scope(config: Access, row: std.json.Value) -> Option<Access> needs { std.sys.Fs, std.os.Libc } {
+    let folder = field_text(queue_value(row, "location"), "directory")
+    if folder.is_empty() { folder = field_text(row, "directory") }
+    let scoped = project_for_folder(config, folder)
+    if folder.is_empty() || scoped.root != folder { return .None }
+    scoped.watch_owner = field_text(row, "id")
+    scoped.lead_private = true
+    .Some(move scoped)
+}
+
+@derive(Copy)
+priv struct SleepModel {
+    priv claude: bool = false,
+    priv lifetime: Option<u64> = .None,
+    priv window: u64 = 0,
+}
+
+priv fn sleep_lifetime(model: Option<SleepModel>) -> u64 {
+    let .Some(m) = model else { return SLEEP_HOUR }
+    m.lifetime ?? (if m.claude { 300000 } else { SLEEP_HOUR })
+}
+
+priv fn sleep_heavy(tokens: u64, window: u64) -> bool {
+    tokens >= SLEEP_TOKENS || (window != 0 && tokens * 4 >= window * 3)
+}
+
+priv fn sleep_model_of(provider: str, id: str, models: std.json.Value, layers: std.json.Value) -> SleepModel {
+    let found: std.json.Value = .Null
+    if models.is_array() {
+        for i in 0..models.len() {
+            let row = models.at(i) ?? continue
+            if field_text(row, "id") == id && field_text(row, "providerID") == provider { found = move row; break }
+        }
+    }
+    let limit = queue_value(found, "limit")
+    let context = queue_value(limit, "context").as_u64() ?? 0
+    let input = queue_value(limit, "input").as_u64() ?? 0
+    SleepModel {
+        claude: provider == "claude-agent" || id.contains("claude") || field_text(found, "family").contains("claude") ||
+            field_text(found, "modelID").contains("claude"),
+        lifetime: ocwarming.lifetime_ms(provider, id, models, layers),
+        window: if context != 0 && input != 0 { std.num.min(context, input) } else { std.num.max(context, input) },
+    }
+}
+
+priv fn sleep_model(config: Access, row: std.json.Value) -> Option<SleepModel>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let chosen = queue_value(row, "model")
+    let id = field_text(chosen, "id")
+    let provider = field_text(chosen, "providerID")
+    if id.is_empty() || provider.is_empty() { return .None }
+    // Providers from plugins are missing from the list until those have loaded.
+    let until = std.sys.Clock.now() + 5000000000
+    loop {
+        let plugins = sleep_get(config, "/api/plugin")?
+        if (plugins.is_array() && plugins.len() != 0) || std.sys.Clock.now() >= until { break }
+        std.sys.Clock.sleep(std.time.Duration { ns: 100000000 })
+    }
+    let models = sleep_get(config, "/api/model")?
+    let layers = if config.options.global_dirs.is_empty() { std.json.Value.Null } else { ocmcp.warming_layers(mcp_paths(config, true)) ?? .Null }
+    .Some(sleep_model_of(provider, id, models, layers))
+}
+
+priv fn sleep_last_turn(rows: std.json.Value) -> (u64, Option<u64>) {
+    let tokens: u64 = 0
+    let ended: Option<u64> = .None
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? continue
+        let used = queue_value(row, "tokens")
+        if field_text(row, "type") == "assistant" && used.is_object() {
+            let cache = queue_value(used, "cache")
+            tokens = 0
+            for part in [queue_value(used, "input"), queue_value(used, "output"), queue_value(used, "reasoning"),
+                queue_value(cache, "read"), queue_value(cache, "write")] { tokens += part.as_u64() ?? 0 }
+        }
+        let time = queue_value(row, "time")
+        let at = queue_value(time, "completed").as_u64() ?? queue_value(time, "created").as_u64() ?? continue
+        ended = .Some(std.num.max(at, ended ?? 0))
+    }
+    (tokens, ended)
+}
+
+priv fn sleep_running(rows: std.json.Value) -> str {
+    let id = ""
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? continue
+        if field_text(row, "type") == "compaction" && field_text(row, "status") == "running" { id = field_text(row, "id") }
+    }
+    id
+}
+
+priv fn sleep_latest(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    let .Some(left) = a else { return b }
+    .Some(std.num.max(left, b ?? 0))
+}
+
+// Read again for every sleep, so turning it off stops a lead already waiting.
+// An unreadable file skips the sleep and never reads as "on".
+priv fn sleep_enabled(config: Access) -> bool needs { std.os.Libc, std.sys.Fs } {
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    if !valid_profile_dir(config, dir) { return false }
+    let .Some(raw) = result_raw(dir, "settings.json") else { return false }
+    if raw.is_empty() { return true }
+    let doc = std.json.Value.parse(raw) ?? return false
+    doc.is_object() && queue_value(doc, "leadsAutoCompact") != .Bool(false)
+}
+
+priv fn sleep_message_id(now: u64) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let seed = std.sys.Random.bytes(16)?
+    let stamp = now * 4096 + (seed[14].to_u64() * 256 + seed[15].to_u64()) % 4096
+    let digits = "0123456789abcdef"
+    let time = ""
+    for i in 0..12 {
+        let at = (stamp >> (44 - i * 4)) & 15
+        time.push(digits[at..at+1])
+    }
+    let letters = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+    for i in 0..14 {
+        let at = seed[i].to_u64() % 62
+        time.push(letters[at..at+1])
+    }
+    "msg_$time"
+}
+
+// The request to compact outlives this process in OpenCode's inbox. Its note
+// has to as well, or a restart in between gives the lead the model's summary.
+priv fn sleep_note_read(config: Access, id: str) -> std.json.Value needs { std.os.Libc } {
+    if !lead_id(id) { return .Null }
+    let dir = ocdirlock.pin(std.path.join(config.profile.path, "leads")) ?? return .Null
+    defer dir.close_quiet()
+    let note = std.json.Value.parse(result_raw(dir, "$id.sleep.json") ?? "") ?? return .Null
+    if field_text(note, "sessionID") == id { note } else { .Null }
+}
+
+priv fn sleep_note_save(config: Access, id: str, note: std.json.Value) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if !lead_id(id) { return false }
+    let dir = ocdirlock.pin(std.path.join(config.profile.path, "leads")) ?? return false
+    defer dir.close_quiet()
+    let name = "$id.sleep.json"
+    let before = result_raw(dir, name) ?? return false
+    checkpoint(dir, config, name, before, note.encode())
+}
+
+// Whoever removes the file owns the note, so it is handed out once.
+priv fn sleep_note_take(config: Access, id: str, input: str) -> bool needs { std.os.Libc } {
+    if field_text(sleep_note_read(config, id), "inputID") != input { return false }
+    let dir = ocdirlock.pin(std.path.join(config.profile.path, "leads")) ?? return false
+    defer dir.close_quiet()
+    dir.unlink_at("$id.sleep.json", 0) ?? return false
+    dir.sync() ?? ()
+    true
+}
+
+priv fn sleep_forget(config: Access, id: str) needs { std.os.Libc } {
+    if !lead_id(id) { return }
+    let dir = ocdirlock.pin(std.path.join(config.profile.path, "leads")) ?? return
+    defer dir.close_quiet()
+    for suffix in ["md", "team.md", "entry.md", "sleep.json"] { dir.unlink_at("$id.$suffix", 0) ?? () }
+}
+
+// `.None`: a step read before the session moved on, so nothing was set.
+priv fn sleep_schedule(mut s: LeadSleep, id: str, folder: str, turn: u64, due: u64) {
+    if sleep_turn_of(s, id) != turn { return }
+    sleep_cancel(mut s, id)
+    s.timers.insert(id.clone(), SleepTimer { folder: folder.clone(), due, turn: turn + 1 })
+}
+
+priv fn sleep_arm(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, arm: SleepArm)
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let row = sleep_get(config, "/api/session/${arm.id}") ?? return
+    if field_text(row, "id") != arm.id || sleep_lead(row).is_null() { return }
+    let .Some(scoped) = sleep_scope(config, row) else { return }
+    let lifetime = sleep_lifetime(sleep_model(scoped, row))
+    let at = arm.at
+    if at.is_none() {
+        if sleep_get(scoped, "/api/session/${arm.id}/context") is .Some(rows) {
+            let (_, ended) = sleep_last_turn(rows)
+            at = sleep_latest(ended, pages.with_mutex({ mut p => p.lead_sleep.idles.lookup(arm.id) }))
+        }
+    }
+    let due = (at ?? machine_time()) + lifetime + SLEEP_AFTER_CACHE
+    pages.with_mutex { mut p =>
+        if arm.line != 0 && (arm.line != p.lead_sleep.line || !p.connected) { return }
+        sleep_schedule(mut p.lead_sleep, arm.id, scoped.root, arm.turn, due)
+    }
+}
+
+priv fn sleep_restore(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let (line, hidden) = pages.with_mutex { mut p => (p.lead_sleep.line, p.buffers.hidden_ids()) }
+    let leads: Vec<str> = []
+    let listed = session_inventory(config) { row =>
+        let id = field_text(row, "id")
+        if lead_id(id) && !hidden.contains(id) && !sleep_lead(row).is_null() &&
+            queue_value(queue_value(row, "time"), "archived").is_null() { leads.push(id) }
+    }
+    let now = machine_time()
+    pages.with_mutex { mut p =>
+        if p.lead_sleep.line != line { return }
+        if listed.is_none() {
+            p.lead_sleep.restore = now + p.lead_sleep.delay
+            p.lead_sleep.delay = std.num.min(p.lead_sleep.delay * 2, 60000)
+            return
+        }
+        p.lead_sleep.restore = 0
+        for id in leads {
+            let turn = sleep_turn_of(p.lead_sleep, id)
+            p.lead_sleep.arms.push(SleepArm { id: id.clone(), at: .None, turn, line })
+        }
+    }
+}
+
+priv fn sleep_times(row: std.json.Value, since: Option<u64>) -> occompact.Times {
+    let time = queue_value(row, "time")
+    occompact.Times { idle: queue_value(time, "idle").as_u64(), viewed: queue_value(time, "viewed").as_u64(), since }
+}
+
+priv fn sleep_try(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str, turn: u64)
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    if !sleep_enabled(config) { return }
+    let base = "/api/session/$id"
+    let row = sleep_get(config, base) ?? return
+    let lead = sleep_lead(row)
+    if field_text(row, "id") != id || lead.is_null() { return }
+    let model = sleep_model(config, row)
+    let window = if model is .Some(m) { m.window } else { 0 }
+    let lifetime = sleep_lifetime(model)
+    let rows = sleep_get(config, "$base/context") ?? return
+    let (tokens, ended) = sleep_last_turn(rows)
+    if !sleep_heavy(tokens, window) { return }
+    let now = machine_time()
+    let ready = pages.with_mutex { mut p =>
+        if sleep_turn_of(p.lead_sleep, id) != turn { return false }
+        if sleep_latest(ended, p.lead_sleep.idles.lookup(id)) is .Some(at) && at + lifetime + SLEEP_AFTER_CACHE > now {
+            // Another server on this profile may have run a turn since.
+            sleep_schedule(mut p.lead_sleep, id, config.root, turn, at + lifetime + SLEEP_AFTER_CACHE)
+            return false
+        }
+        if p.warming.enabled && p.warming.scoped is .Some(owner) && owner.is_warm(id, lifetime, now) { return false }
+        true
+    }
+    if !ready { return }
+    let brief = local_brief(config.profile.path, id)
+    let direction = brief.status == 200 && oclead.has_direction(field_text(brief.body, "body"))
+    // An archive or restore takes the same lock, so it lands before these
+    // checks or after the request.
+    let lock = work_owner(config) ?? return
+    defer release_results(move lock)
+    if lock.file.fork_pending || lock.file.quarantined.contains(id) { return }
+    let sent = false
+    let read = pages.with_mutex { mut p => p.quiet.begin(id) }
+    defer { if !sent { pages.with_mutex { mut p => p.quiet.close(id, false, 0) } } }
+    let fresh = sleep_get(config, base)
+    let quiet_at = std.sys.Clock.now() / 1000000
+    pages.with_mutex { mut p =>
+        let since = p.baseline.get(now).since
+        if move read is .Some(mark) {
+            let times: Option<occompact.Times> = if fresh is .Some(current) { .Some(sleep_times(current, since)) } else { .None }
+            let _ = p.quiet.mark(move mark, times, quiet_at)
+        }
+    }
+    let .Some(current) = fresh else { return }
+    let active = dispatch_active(config) ?? return
+    if active.get_view(id).is_some() || !queue_value(current, "revert").is_null() ||
+        !queue_value(queue_value(current, "time"), "archived").is_null() { return }
+    // Compaction drains the inbox and can start a turn. Quiet reports stay
+    // there for the lead's next turn, whose end arms the timer again.
+    let inbox = sleep_get(config, "$base/inbox") ?? return
+    if !inbox.is_array() || inbox.len() != 0 { return }
+    let input = sleep_message_id(machine_time()) ?? return
+    if direction {
+        let note = squad_fields([("sessionID", .Str(id.clone())), ("at", std.json.Value.from_u64(machine_time())),
+            ("inputID", .Str(input.clone())), ("digest", oclead.sleep_digest(lead))])
+        if !sleep_note_save(config, id, note) { std.sys.Stdio.eprintln("Could not keep the sleep note of $id; the model writes the summary") }
+    }
+    let .Some(req) = signed_request(config, "$base/compact", .Some("{\"id\":${std.json.encode(input)}}")) else {
+        let _ = sleep_note_take(config, id, input)
+        return
+    }
+    let go = dispatch_allowed(config) && pages.with_mutex({ mut p =>
+        !p.lead_sleep.halted && sleep_turn_of(p.lead_sleep, id) == turn
+    })
+    if !go {
+        let _ = sleep_note_take(config, id, input)
+        return
+    }
+    sent = true
+    let failure = match sleep_ask(config, req) {
+        .Ok(reply) => if reply.status >= 200 && reply.status < 300 { return } else { "OpenCode answered ${reply.status}" },
+        .Err(.Request { kind: .Timeout { phase }, .. }) => {
+            if phase != http.TimeoutPhase.Connect {
+                // It may still run. The note and the quiet mark expire on their own.
+                std.sys.Stdio.eprintln("OpenCode did not acknowledge the sleep compaction of $id in time; it may still run")
+                return
+            }
+            "OpenCode did not answer"
+        },
+        .Err(_) => "OpenCode did not answer",
+    }
+    sent = false
+    let _ = sleep_note_take(config, id, input)
+    std.sys.Stdio.eprintln("Sleep compaction of $id failed: $failure")
+}
+
+priv fn lead_sleep_pass(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    let now = machine_time()
+    let (views, gone, restore) = pages.with_mutex { mut p =>
+        (std.mem.take(mut p.lead_sleep.views), std.mem.take(mut p.lead_sleep.gone),
+            p.connected && p.lead_sleep.restore != 0 && p.lead_sleep.restore <= now)
+    }
+    // A lead that was read stays read after a turn nobody saw.
+    for (id, idle) in views {
+        if !dispatch_allowed(config) { break }
+        let req = signed_request(config, "/api/session/$id/view", .Some("{\"idle\":$idle}")) ?? continue
+        let _ = sleep_ask(config, req)
+    }
+    for id in gone {
+        if !dispatch_allowed(config) { break }
+        let req = signed_request(config, "/api/session/$id", .None) ?? continue
+        if sleep_ask(config, req) is .Ok(reply) && reply.status == 404 { sleep_forget(config, id) }
+    }
+    if restore && dispatch_allowed(config) { sleep_restore(config, pages) }
+    loop {
+        let next: Option<SleepArm> = pages.with_mutex { mut p =>
+            if p.lead_sleep.arms.is_empty() { return .None }
+            let all = std.mem.take(mut p.lead_sleep.arms)
+            let first = all[0].clone()
+            for i in 1..all.len() { p.lead_sleep.arms.push(all[i].clone()) }
+            .Some(first)
+        }
+        let .Some(arm) = next else { break }
+        if !dispatch_allowed(config) { return }
+        sleep_arm(config, pages, arm)
+    }
+    loop {
+        let fired: Option<(str, SleepTimer)> = pages.with_mutex { mut p =>
+            for id in p.lead_sleep.timers.keys_view() {
+                let .Some(timer) = p.lead_sleep.timers.lookup(id) else { continue }
+                if timer.due <= machine_time() { return .Some((id.clone(), timer)) }
+            }
+            .None
+        }
+        let .Some((id, timer)) = fired else { break }
+        if !dispatch_allowed(config) { return }
+        let ours = pages.with_mutex { mut p =>
+            if p.lead_sleep.timers.lookup(id) is .Some(now_set) && now_set.turn == timer.turn {
+                let _ = p.lead_sleep.timers.remove(id)
+                p.lead_sleep.trying = id.clone()
+                p.lead_sleep.halted = false
+                return true
+            }
+            false
+        }
+        if !ours { continue }
+        let scoped = project_for_folder(config, timer.folder)
+        if scoped.root == timer.folder {
+            scoped.watch_owner = id.clone()
+            scoped.lead_private = true
+            sleep_try(scoped, pages, id, timer.turn)
+        }
+        pages.with_mutex { mut p => p.lead_sleep.trying = "" }
+    }
+}
+
+priv fn lead_sleep_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, stop: std.sync.Channel<u8>)
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    if !schedule_core(config) || config.supervised.is_some() || !config.satellite.is_empty() || !config.move_session.is_empty() { return }
+    loop {
+        match move stop.recv_timeout(1000000000) {
+            .Err(.Timeout) => (),
+            _ => return,
+        }
+        let due = pages.with_mutex { mut p =>
+            let now = machine_time()
+            let s = p.lead_sleep
+            if !s.views.is_empty() || !s.gone.is_empty() || !s.arms.is_empty() ||
+                (p.connected && s.restore != 0 && s.restore <= now) { return true }
+            for id in s.timers.keys_view() { if s.timers.get_view(id) is .Some(timer) && timer.due <= now { return true } }
+            false
+        }
+        if due { provide { SleepGate(config, pages) } { lead_sleep_pass(config, pages) } }
+    }
+}
+
+priv fn sleep_entries(config: Access, id: str, data: std.json.Value) -> oclead.Reply
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let path = "/api/experimental/session/$id/instructions/entries"
+    let .Some(rows) = sleep_get(config, path) else { return lead_error(503) }
+    if !rows.is_array() { return lead_error(503) }
+    let held: Map<str, str> = Map.new()
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? continue
+        held.insert(field_text(row, "key"), field_text(row, "value"))
+    }
+    for (key, value) in [("openchamber.lead-brief", field_text(data, "brief")), ("openchamber.lead-decisions", field_text(data, "decisions"))] {
+        if value == (held.lookup(key) ?? "") { continue }
+        if !dispatch_allowed(config) { return lead_error(403) }
+        let request = if value.is_empty() { signed_request(config, "$path/$key", .None, true) } else { knowledge_put(config, "$path/$key", value) }
+        let .Ok(reply) = sleep_ask(config, request ?? return lead_error(503)) else { return lead_error(503) }
+        if reply.status < 200 || reply.status >= 300 { return lead_error(503) }
+    }
+    lead_ok(.Null)
+}
+
+priv fn sleep_children(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> oclead.Reply
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let settings = duplex_settings(config) ?? return lead_error(503)
+    let call = occaller.Call { caller: .Agent, action: "session.list", input: squad_fields([("mine", .Bool(true))]),
+        directory: config.root.clone(), session: id.clone() }
+    let reply = agent_sessions(config, call, pages, "", settings)
+    if reply.status != 200 { return lead_error(503) }
+    let rows = queue_value(std.json.Value.parse(reply.json) ?? .Null, "sessions")
+    if rows.is_array() { lead_ok(rows) } else { lead_error(503) }
+}
+
+/// What the plugin's compaction hook gets: a note for a compaction this server
+/// started for a sleeping lead, nothing for every other one.
+priv fn lead_sleep_note(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: str) -> Option<str>
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, ocorchestrator.Native } {
+    // Without the control tool web installs no hook and the model writes it.
+    if !lead_id(id) || duplex_settings(config).is_none() { return .None }
+    let row = sleep_get(config, "/api/session/$id")?
+    if field_text(row, "id") != id || sleep_lead(row).is_null() { return .None }
+    let scoped = sleep_scope(config, row)?
+    let input = squad_fields([("sessionID", .Str(id.clone()))])
+    if lead_admit(scoped, "callback", "lead-compaction", input, "") != 200 { return .None }
+    let db = ocorchestrator.open(config.profile.path) ?? return .None
+    defer db.close()
+    let scope = oclead.Scope { caller: "callback", authorized: true, session: "", now: machine_time() }
+    let reply = oclead.apply(db, scope, "lead-compaction", input) { req =>
+        if req.session != id || !dispatch_allowed(scoped) { return lead_error(403) }
+        match req.op {
+            "session" => lead_ok(row),
+            "brief" => local_brief(config.profile.path, id),
+            "entry" => sleep_entries(scoped, id, req.data),
+            "sleep" => {
+                let note = sleep_note_read(config, id)
+                if note.is_null() { return lead_ok(.Null) }
+                let .Some(rows) = sleep_get(scoped, "/api/session/$id/context") else { return lead_error(503) }
+                lead_ok(lead_merge(note, squad_fields([("running", .Str(sleep_running(rows)))])))
+            },
+            "consumeSleep" => if sleep_note_take(config, id, req.data.as_str() ?? "") { lead_ok(.Null) } else { lead_error(409) },
+            "children" => sleep_children(scoped, pages, id),
+            _ => lead_error(403),
+        }
+    } ?? return .None
+    let summary = field_text(reply.body, "summary")
+    if reply.status != 200 || summary.is_empty() { return .None }
+    .Some(summary)
+}
+
+priv fn lead_sleep_frame(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, line: str) -> str
+    needs { http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, ocorchestrator.Native } {
+    let empty = r#"{"summary":null}"#
+    let doc = std.json.Value.parse(line) ?? return empty
+    if !answer_unique(doc) || doc.len() != 2 { return empty }
+    provide { SleepGate(config, pages) } {
+        let note = lead_sleep_note(config, pages, field_text(doc, "sessionID")) ?? return empty
+        "{\"summary\":${std.json.encode(note)}}"
+    }
+}

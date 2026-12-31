@@ -1,0 +1,195 @@
+namespace ocuisecret
+
+priv const JOURNAL: str = ".ui-reset.json"
+priv const STORE: str = "ui-passkeys.json"
+priv const LIMIT: u64 = 4194304
+
+@derive(std.Json)
+priv struct Journal {
+    previous: str,
+    next: str,
+    existed: bool,
+    original: str,
+    beforeHash: str,
+    afterHash: str,
+}
+
+priv fn digest(raw: str) -> str needs { Native } fails { Error } {
+    let b = std.bytes.Bytes.zeroed(32)
+    if Native.digest(raw, mut b.slice_mut(0, 32)) != 1 { fail .Unavailable }
+    std.enc.hex_str(b.view_of())
+}
+
+priv fn absent(dir: std.os.DirFd, name: str) -> bool needs { std.os.Libc } fails { Error } {
+    try {
+        let _ = dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW)?
+        false
+    } catch {
+        std.os.Errno { code } => {
+            if code != std.os.ENOENT { fail .Unavailable }
+            true
+        },
+    }
+}
+
+pub fn requireReadyLocked(dir: std.os.DirFd) needs { std.os.Libc } fails { Error } {
+    if !absent(dir, JOURNAL)? { fail .Unavailable }
+}
+
+// Only ENOENT on the signing file represents an uninitialized profile.
+priv fn current(dir: std.os.DirFd, password: str) -> str needs { std.os.Libc, Native } fails { Error, std.os.Errno } {
+    let b = std.bytes.Bytes.zeroed(1)
+    if Native.override_key(mut b.slice_mut(0, 1)) != 0 { fail .Unavailable }
+    if absent(dir, FILE)? { return "" }
+    binding(secret(dir)?, password)?
+}
+
+priv fn read_file(dir: std.os.DirFd, path: str) -> str needs { std.os.Libc } fails { Error, std.os.Errno } {
+    let flags = std.os.o_nofollow() | std.os.O_CLOEXEC | std.os.O_NONBLOCK
+    let fd = dir.open_at_bytes(std.bytes.of_str(path), flags, 0)?
+    defer std.os.close_quiet(move fd)
+    let st = fd.fstat()?
+    let meta = std.sys.stat_meta(st)
+    let limit = if path == JOURNAL || path.ends_with(".pending") { LIMIT * 6 + 4096 } else { LIMIT }
+    let mask: u16 = if path == STORE { 0o022 } else { 0o077 }
+    if meta.kind != .File || !ocdirlock.owned(fd.borrow(), st, mask) || std.sys.stat_nlink(st) != 1 ||
+        meta.len == 0 || meta.len > limit { fail .Invalid }
+    let b = std.bytes.Bytes.zeroed(meta.len + 1)
+    let n: u64 = 0
+    while n <= meta.len {
+        let got = fd.read(mut b.slice_mut(n, meta.len + 1))?
+        if got == 0 { break }
+        n += got
+    }
+    if n != meta.len { fail .Unavailable }
+    std.text.from_utf8_slice(b.view_of()[0..n]) ?? fail .Invalid
+}
+
+priv fn stage(dir: std.os.DirFd, path: str, raw: str) needs { std.os.Libc } fails { Error, std.os.Errno } {
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let fd = dir.open_at_bytes(std.bytes.of_str(path), flags, 0o600)?
+    defer std.os.close_quiet(move fd)
+    errdefer dir.unlink_at(path, 0) ?? ()
+    std.os.write_all(fd, raw)?
+    std.os.sync(fd) ?? fail .Unavailable
+}
+
+priv fn replace(dir: std.os.DirFd, tmp: str, path: str) needs { std.os.Libc } fails { std.os.Errno } {
+    ocdirlock.rename_at(dir, tmp, dir, path)?
+    dir.sync()?
+}
+
+priv fn snapshot(dir: std.os.DirFd) -> str needs { std.os.Libc } fails { Error, std.os.Errno } {
+    if absent(dir, STORE)? { return "" }
+    read_file(dir, STORE)?
+}
+
+priv fn remove_temp(dir: std.os.DirFd, path: str) needs { std.os.Libc } fails { Error, std.os.Errno } {
+    if !absent(dir, path)? { dir.unlink_at(path, 0)? }
+}
+
+// The actual signing key, never an in-memory phase flag, decides which side won.
+pub fn recoverLocked(dir: std.os.DirFd, password: str) needs { std.os.Libc, Native } fails { Error, std.os.Errno } {
+    if absent(dir, JOURNAL)? { return }
+    let raw = read_file(dir, JOURNAL)?
+    if raw.len() <= 65 || raw.byte(64) != '\n' { fail .Invalid }
+    let payload = raw[65..raw.len()].clone()
+    let id = digest(payload)?
+    if raw[0..64] != id { fail .Invalid }
+    let j: Journal = std.json.decode(payload) ?? fail .Invalid
+    if j.original.len() > LIMIT || j.existed != !j.original.is_empty() || j.beforeHash != digest(j.original)? ||
+        j.afterHash.len() != 64 || j.beforeHash == j.afterHash || j.next.len() != 64 || j.previous == j.next ||
+        (j.previous.len() != 64 && !(j.previous.is_empty() && !j.existed)) { fail .Invalid }
+    let active = current(dir, normalized(password)?)?
+    let observed = digest(snapshot(dir)?)?
+    let prefix = ".ui-reset-$id"
+    if active == j.previous {
+        if observed == j.afterHash {
+            if j.existed {
+                let rollback = "$prefix.old"
+                remove_temp(dir, rollback)?
+                stage(dir, rollback, j.original)?
+                replace(dir, rollback, STORE)?
+            } else {
+                dir.unlink_at(STORE, 0)?
+            }
+        } else if observed != j.beforeHash { fail .Unavailable }
+    } else if active != j.next || observed != j.afterHash { fail .Unavailable }
+    remove_temp(dir, "$prefix.store")?
+    remove_temp(dir, "$prefix.key")?
+    dir.sync()?
+    dir.unlink_at(JOURNAL, 0)?
+    dir.sync()?
+}
+
+priv fn publish(dir: std.os.DirFd, j: Journal, key: str, empty: str, password: str)
+    needs { std.os.Libc, Native } fails { Error, std.os.Errno }
+{
+    let payload = std.json.encode(j)
+    let id = digest(payload)?
+    let prefix = ".ui-reset-$id"
+    let pending = "$prefix.pending"
+    let store = "$prefix.store"
+    let signing = "$prefix.key"
+    stage(dir, signing, key)?
+    errdefer dir.unlink_at(signing, 0) ?? ()
+    stage(dir, store, empty)?
+    errdefer dir.unlink_at(store, 0) ?? ()
+    let record = "$id\n$payload"
+    stage(dir, pending, record)?
+    errdefer dir.unlink_at(pending, 0) ?? ()
+    if digest(snapshot(dir)?)? != j.beforeHash || digest(read_file(dir, store)?)? != j.afterHash ||
+        current(dir, password)? != j.previous || read_file(dir, signing)? != key ||
+        read_file(dir, pending)? != record { fail .Unavailable }
+    replace(dir, pending, JOURNAL)?
+    replace(dir, store, STORE)?
+    // Commit point. Recovery may finish cleanup but must never restore old keys here.
+    replace(dir, signing, FILE)?
+}
+
+@derive(Copy)
+pub enum RotationError { Refused, Restored, Committed, Uncertain }
+
+priv struct Plan {
+    journal: Journal,
+    key: str,
+    empty: str,
+    password: str,
+}
+
+priv fn prepare(dir: std.os.DirFd, password: str, expected: str, makeEmpty: str -> str) -> Plan
+    needs { std.os.Libc, Native, std.sys.Random } fails { Error, std.os.Errno }
+{
+    let value = normalized(password)?
+    if current(dir, value)? != expected { fail .Unavailable }
+    let original = snapshot(dir)?
+    if expected.is_empty() && !original.is_empty() { fail .Unavailable }
+    let key = std.enc.hex_str(std.sys.Random.bytes(32) ?? fail .Unavailable)
+    let next = binding(key, value)?
+    let empty = makeEmpty(next)
+    if empty.is_empty() || empty.len() > LIMIT || empty == original || next == expected { fail .Invalid }
+    let _ = std.json.Doc.parse_with(empty, std.json.ParseOptions { max_depth: 64 }) ?? fail .Invalid
+    let j = Journal {
+        previous: expected.clone(), next: next.clone(), existed: !original.is_empty(),
+        beforeHash: digest(original)?, afterHash: digest(empty)?, original,
+    }
+    Plan { journal: j, key, empty, password: value }
+}
+
+pub fn rotateLocked(dir: std.os.DirFd, password: str, expected: str, makeEmpty: str -> str) -> str
+    needs { std.os.Libc, Native, std.sys.Random } fails { RotationError }
+{
+    requireReadyLocked(dir) ?? fail .Uncertain
+    let plan = prepare(dir, password, expected, makeEmpty) ?? fail .Refused
+    let result: Option<()> = try publish(dir, plan.journal, plan.key, plan.empty, plan.password)
+    let recovered: Option<()> = try recoverLocked(dir, password)
+    let active = current(dir, plan.password) ?? fail .Uncertain
+    if active == plan.journal.next {
+        if result.is_none() || recovered.is_none() { fail .Committed }
+        return active
+    }
+    if recovered.is_some() && active == expected && (digest(snapshot(dir) ?? fail .Uncertain) ?? fail .Uncertain) == plan.journal.beforeHash {
+        fail .Restored
+    }
+    fail .Uncertain
+}

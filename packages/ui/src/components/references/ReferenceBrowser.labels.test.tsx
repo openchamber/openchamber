@@ -104,7 +104,7 @@ const show = async (options: { kind?: RepositoryReferenceKind; source?: Referenc
     import('./ReferenceBrowser'),
     import('@/lib/i18n'),
     import('@/contexts/runtimeAPIContext'),
-    import('../../../../web/src/api/index'),
+    import('../../../browser/src/api/index'),
   ]);
   await setProvider(options.advancedSearch);
   const base = createWebAPIs();
@@ -432,7 +432,7 @@ test('an across read sends no labels while a single repository read sends them',
     import('./referenceSources'),
     import('@/lib/i18n'),
     import('@/contexts/runtimeAPIContext'),
-    import('../../../../web/src/api/index'),
+    import('../../../browser/src/api/index'),
   ]);
   await setProvider();
   const base = createWebAPIs();

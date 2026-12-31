@@ -1,0 +1,206 @@
+namespace ocsync
+
+pub struct Query {
+    pub hidden: Vec<str> = []
+    pub own: bool = false
+    pub machines: Option<str> = .None
+    pub connected: bool = true
+}
+
+@derive(Copy, std.Eq)
+priv enum Phase { Absent, Busy, Cooldown, Idle }
+
+priv struct Report {
+    label: str
+    at: u64
+    metadata: Retry
+    interrupted: bool = false
+}
+
+priv fn elapsed(now: u64, since: u64) -> u64 {
+    if now > since { now - since } else { 0 }
+}
+
+priv fn set_phase(mut entry: Entry, phase: Phase, now: u64) {
+    if entry.phase == phase { return }
+    entry.phase = phase
+    entry.phase_at = now
+}
+
+priv fn Entry.expire_cooldown(mut entry: Entry, now: u64) {
+    if entry.phase is .Cooldown && elapsed(now, entry.phase_at) >= 2000 {
+        let deadline = entry.phase_at + 2000
+        set_phase(mut entry, .Idle, deadline)
+    }
+}
+
+// Match the server's 5 s status dedupe independently of the live revision.
+priv fn observe(mut entry: Entry, now: u64, snapshot: bool) {
+    Entry.expire_cooldown(mut entry, now)
+    if entry.status is .Idle {
+        if entry.phase is .Busy { set_phase(mut entry, .Cooldown, now) }
+        if entry.phase is .Absent { set_phase(mut entry, .Idle, now) }
+    } else {
+        set_phase(mut entry, .Busy, now)
+        if entry.started.is_some() { entry.last_start = entry.started }
+    }
+    let label = match entry.status { .Idle => "idle", .Busy => "busy", .Retrying(_) => "retry" }
+    let report = Report { label: label.clone(), at: now, metadata: Retry {} }
+    if entry.report is .Some(old) {
+        if old.label == label && elapsed(now, old.at) < 5000 { return }
+        report.interrupted = old.interrupted
+        if snapshot { report.metadata = old.metadata.clone() }
+    }
+    if entry.status is .Retrying(retry) { report.metadata = retry.clone() }
+    entry.report = .Some(move report)
+}
+
+priv fn Report.value(report: Report, start: Option<u64>) -> std.json.Value {
+    let row = std.json.object()
+    row.push("status", .Str(report.label.clone()))
+    row.push("lastUpdateAt", std.json.Value.from_u64(report.at))
+    let metadata = std.json.object()
+    if report.metadata.attempt is .Some(n) { metadata.push("attempt", std.json.Value.from_u64(n)) }
+    if report.metadata.message is .Some(s) { metadata.push("message", .Str(s.clone())) }
+    if report.metadata.next is .Some(n) { metadata.push("next", std.json.Value.from_u64(n)) }
+    if report.interrupted { metadata.push("reason", .Str("opencode-restart")) }
+    row.push("metadata", metadata.finish())
+    if start is .Some(at) { row.push("turnStartedAt", std.json.Value.from_u64(at)) }
+    row.finish()
+}
+
+/// Run at startup and on the server's hourly cleanup tick.
+pub fn Directory.cleanup(mut owner: Directory, now_ms: u64) {
+    let ids: Vec<str> = []
+    for id in owner.entries.keys_view() { ids.push(id.clone()) }
+    for id in ids {
+        let .Some(entry) = owner.entries.lookup(id) else { continue }
+        Entry.expire_cooldown(mut entry, now_ms)
+        if entry.report is .Some(report) && elapsed(now_ms, report.at) > 86400000 {
+            entry.report = .None
+            entry.last_start = .None
+            entry.started = .None
+            entry.status = .Idle
+        }
+        if elapsed(now_ms, entry.phase_at) > 86400000 { entry.phase = .Absent }
+        owner.entries.insert(id.clone(), move entry)
+    }
+}
+
+/// A managed OpenCode restart explicitly interrupts work. A stream gap does not.
+pub fn Directory.restart(mut owner: Directory, now_ms: u64) -> Vec<str> {
+    owner.requests = Map.new()
+    interrupt_turns(mut owner, now_ms)
+}
+
+/// The host lost its view of remote work, but the remote still owns its requests.
+pub fn Directory.host_restarted(mut remote: Directory, now_ms: u64) -> Vec<str> {
+    interrupt_turns(mut remote, now_ms)
+}
+
+priv fn interrupt_turns(mut owner: Directory, now_ms: u64) -> Vec<str> {
+    let _ = owner.reconnect()
+    let interrupted: Vec<str> = []
+    let ids: Vec<str> = []
+    for id in owner.entries.keys_view() { ids.push(id.clone()) }
+    for id in ids {
+        let .Some(entry) = owner.entries.lookup(id) else { continue }
+        entry.started = .None
+        entry.last_start = .None
+        if !(entry.status is .Idle) || entry.phase is .Busy {
+            interrupted.push(id.clone())
+            entry.status = .Idle
+            let retry = if entry.report is .Some(old) { old.metadata.clone() } else { Retry {} }
+            retry.message = .Some("Interrupted by OpenCode restart")
+            entry.report = .Some(Report { label: "idle", at: now_ms, metadata: retry, interrupted: true })
+        }
+        if !(entry.phase is .Absent) {
+            entry.phase = .Idle
+            entry.phase_at = now_ms
+        }
+        owner.entries.insert(id.clone(), move entry)
+    }
+    interrupted
+}
+
+priv fn Query.includes(query: Query, origin: Option<str>) -> bool {
+    if query.own && origin.is_some() { return false }
+    let .Some(selected) = query.machines else { return true }
+    let .Some(machine) = origin else { return false }
+    selected.split(",").contains(machine)
+}
+
+/// Merge already authorized owners with disjoint session IDs. Only the local
+/// active-list readiness determines complete, even for a machines query.
+pub struct Snapshot {
+    sessions: Map<str, std.json.Value>
+    pending: Map<str, std.json.Value>
+    context: Map<str, std.json.Value>
+    phases: Map<str, std.json.Value>
+    now: u64
+    query: Query
+    complete: bool
+}
+
+pub fn Snapshot.new(now_ms: u64, query: Query) -> Snapshot {
+    Snapshot {
+        sessions: Map.new(), pending: Map.new(), context: Map.new(), phases: Map.new(),
+        now: now_ms, query: query.clone(), complete: query.connected,
+    }
+}
+
+pub fn Snapshot.add(mut result: Snapshot, owner: Directory, origin: Option<str>) {
+    if origin.is_none() && !owner.ready { result.complete = false }
+    let selected = Query.includes(result.query, origin)
+    for id in owner.entries.keys_view() {
+        if result.query.hidden.contains(id) { continue }
+        let .Some(entry) = owner.entries.get_view(id) else { continue }
+        if selected && entry.report is .Some(report) && elapsed(result.now, report.at) <= 86400000 {
+            let start = if entry.status is .Idle { entry.last_start } else { entry.started }
+            result.sessions.insert(id.clone(), Report.value(report, start))
+        }
+        let phase = match entry.phase {
+            .Absent => continue,
+            .Busy => "busy",
+            .Cooldown if elapsed(result.now, entry.phase_at) < 2000 => "cooldown",
+            _ => "idle",
+        }
+        let row = std.json.object()
+        row.push("type", .Str(phase))
+        result.phases.insert(id.clone(), row.finish())
+    }
+    if !selected { return }
+    for id in owner.requests.keys_view() {
+        if result.query.hidden.contains(id) { continue }
+        if owner.requests.get_view(id) is .Some(requests) {
+            result.pending.insert(id.clone(), requests_value(requests))
+        }
+    }
+    for id in owner.context.keys_view() {
+        if result.query.hidden.contains(id) { continue }
+        if owner.context.lookup(id) is .Some(value) { result.context.insert(id.clone(), move value) }
+    }
+}
+
+pub fn Snapshot.sessions_json(result: Snapshot) -> str {
+    let sessions = std.json.encode(result.sessions)
+    let pending = std.json.encode(result.pending)
+    let context = std.json.encode(result.context)
+    "{\"sessions\":$sessions,\"pending\":$pending,\"context\":$context,\"complete\":${result.complete},\"serverTime\":${result.now}}"
+}
+
+pub fn Snapshot.activity_json(result: Snapshot) -> str {
+    std.json.encode(result.phases)
+}
+
+pub fn Directory.sessions_json(owner: Directory, now_ms: u64, query: Query) -> str {
+    let result = Snapshot.new(now_ms, query)
+    result.add(owner, .None)
+    result.sessions_json()
+}
+
+pub fn Directory.activity_json(owner: Directory, now_ms: u64, hidden: Vec<str>) -> str {
+    let result = Snapshot.new(now_ms, Query { hidden: hidden.clone(), machines: .Some("") })
+    result.add(owner, .None)
+    result.activity_json()
+}

@@ -1,0 +1,82 @@
+namespace core
+
+priv fn theme_mode(c: Call, mode: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.string(if core.napi.js_is(c.env, mode, "light")? { "\x1b[?997;2n" } else { "\x1b[?997;1n" })?
+}
+
+pub fn terminal_mode(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    theme_mode(c, c.arg(0))?
+}
+
+priv fn theme_rgb(c: Call, color: u64) -> Option<str> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, color)? != .Text { return .None }
+    let text = c.text(color)?
+    let parts: Vec<str> = []
+    if text.starts_with("#") && (text.len() == 4 || text.len() == 7) {
+        let step: u64 = if text.len() == 4 { 1 } else { 2 }
+        for i in 0..3 {
+            let .Some(hi) = std.enc.hex_nibble(text.byte(1 + i * step)) else { return .None }
+            let .Some(lo) = std.enc.hex_nibble(text.byte((i + 1) * step)) else { return .None }
+            let channel = hi * 16 + lo
+            parts.push(std.enc.hex_str([channel, channel]))
+        }
+    } else {
+        let pattern = wf_pattern(c, r"^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)", "i")?
+        let hit = c.method(pattern, "exec", [color])?
+        if !core.napi.js_truthy(c.env, hit)? { return .None }
+        for i in 1..4 {
+            let part = core.napi.js_at(c.env, hit, i.to_u32())?
+            let number = c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [part])?
+            let channel = std.num.min(255.0, core.napi.js_f64(c.env, number)?).to_u8()
+            parts.push(std.enc.hex_str([channel, channel]))
+        }
+    }
+    .Some(std.text.join(parts, "/"))
+}
+
+pub fn terminal_queries(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let appearance = c.arg(2)
+    let primary = core.napi.js_truthy(c.env, spaces_optional(c, c.arg(3), "respondToPrimaryDeviceAttributes")?)?
+    let enabled = core.napi.js_is_true(c.env, c.get(appearance, "modeEnabled")?)?
+    let input = c.text(c.arg(0))?
+    input.push(c.text(c.arg(1))?)
+    let sequences = [
+        "\x1b[?2031h", "\x1b[?2031l", "\x1b[?2031\x24p",
+        "\x1b[?996n", "\x1b[?997n", "\x1b[c", "\x1b[0c",
+        "\x1b]10;?\x07", "\x1b]10;?\x1b\\", "\x1b]11;?\x07", "\x1b]11;?\x1b\\",
+    ]
+    let replies: Vec<u64> = []
+    let pending = ""
+    let offset: u64 = 0
+    while offset < input.len() {
+        let at = input.find_from("\x1b", offset) ?? break
+        let tail = input[at..input.len()]
+        offset = at + 1
+        for i in 0..sequences.len() {
+            let sequence = sequences[i]
+            if tail.len() > pending.len() && tail.len() < sequence.len() && sequence.starts_with(tail) {
+                pending = tail.clone()
+            }
+            if !tail.starts_with(sequence) { continue }
+            offset = at + sequence.len()
+            if i < 2 { enabled = i == 0 }
+            else if i == 2 { replies.push(c.string(if enabled { "\x1b[?2031;1\x24y" } else { "\x1b[?2031;2\x24y" })?) }
+            else if i < 5 { replies.push(theme_mode(c, c.get(appearance, "themeMode")?)?) }
+            else if i < 7 {
+                if primary { replies.push(c.string("\x1b[?1;2c")?) }
+            } else {
+                let field = if i < 9 { "foreground" } else { "background" }
+                let code = if i < 9 { "10" } else { "11" }
+                if theme_rgb(c, c.get(appearance, field)?)? is .Some(rgb) {
+                    replies.push(c.string("\x1b]$code;rgb:$rgb\x1b\\")?)
+                }
+            }
+            break
+        }
+    }
+    let result = c.object()?
+    c.set(result, "pending", c.string(pending)?)?
+    c.set(result, "responses", core.napi.js_list(c.env, replies)?)?
+    c.set(result, "modeEnabled", c.boolean(enabled))?
+    result
+}

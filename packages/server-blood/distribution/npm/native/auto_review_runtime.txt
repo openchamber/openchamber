@@ -1,0 +1,14 @@
+autoReview.verdict auto_review_verdict call
+autoReview.dispute auto_review_dispute call
+autoReview.public auto_review_public call
+autoReview.lost auto_review_lost call
+autoReview.create auto_review_create call
+autoReview.trim auto_review_trim call
+autoReview.speaks auto_review_speaks call
+autoReview.event auto_review_event call
+autoReview.reply auto_review_reply call
+autoReview.settle auto_review_settle call
+autoReview.sendFailure auto_review_send_failure call
+autoReview.gone auto_review_gone call
+autoReview.delay auto_review_delay call
+autoReview.idle auto_review_idle call

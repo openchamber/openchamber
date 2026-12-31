@@ -1,0 +1,275 @@
+namespace ocsearch
+
+priv fn deliver(store: Store, update: Update) needs { Native } fails { Error } {
+    match update {
+        .Sync(session, batch) => store.sync(session, batch)?,
+        .Delete(id) => store.delete(id)?,
+        .Remove(id, key) => store.remove(id, key)?,
+        .Snapshot(rows) => store.reconcile(.Some(rows.clone()))?,
+        .Progress(_) => (),
+    }
+}
+
+priv fn pump(mut feed: Feed, store: Store, now: u64) -> Option<Request> needs { Native } fails { Error } {
+    for _ in 0..32 {
+        match feed.next(store, now) {
+            .Fetch(req) => return .Some(req.clone()),
+            .Idle => return .None,
+            .Apply(change) => {
+                deliver(store, change)?
+                feed.applied(true, now)
+            },
+        }
+    }
+    fail .Conflict
+}
+
+priv fn take_req(mut feed: Feed, store: Store, now: u64, expected: str) -> Request needs { Native } fails { Error } {
+    let .Some(req) = pump(mut feed, store, now)? else { fail .InvalidRow }
+    assert(req.path == expected)
+    if expected.starts_with("/api/session?") { assert(req.directory_header == "") }
+    else { assert(req.directory_header == "%2Froot%20a") }
+    req
+}
+
+priv fn send(mut feed: Feed, store: Store, now: u64, expected: str, body: str) needs { Native } fails { Error } {
+    let req = take_req(mut feed, store, now, expected)?
+    feed.reply(req, 200, body, now)
+}
+
+priv fn listing() -> str {
+    let rows: Vec<str> = [
+        r#"{"id":"a","location":{"directory":"/root a"},"time":{"updated":8}}"#,
+        r#"{"id":"b","location":{"directory":"/root a"}}"#,
+        r#"{"id":"child","location":{"directory":"/root a"},"parentID":"a"}"#,
+        r#"{"id":"linked","location":{"directory":"/root a"},"metadata":{"openchamber":{"kind":"operator-child","parentID":"a"}}}"#,
+    ]
+    for i in 4..200 {
+        rows.push("{\"id\":\"other$i\",\"location\":{\"directory\":\"/root a/sub\"}}")
+    }
+    let data = std.text.join(rows, ",")
+    "{\"data\":[$data],\"cursor\":{\"next\":\"page +\"}}"
+}
+
+priv fn full_messages() -> str {
+    let rows: Vec<str> = []
+    for i in 0..100 {
+        rows.push("{\"id\":\"m$i\",\"type\":\"user\",\"text\":\"needle $i\",\"time\":{\"created\":$i}}")
+    }
+    let data = std.text.join(rows, ",")
+    "{\"data\":[$data],\"cursor\":{\"next\":\"next+\"}}"
+}
+
+priv fn live(mut feed: Feed, raw: str, now: u64) {
+    let event = std.json.Value.parse(raw) ?? .Null
+    feed.event("/root a", event, now)
+}
+
+priv fn walk_fixture(store: Store) needs { Native } fails { Error } {
+    let list = "/api/session?limit=200&order=desc&parentID=null"
+    let second = "/api/session?limit=200&parentID=null&cursor=page+%2B"
+    let info = r#"{"data":{"id":"a","title":"original","time":{"updated":8},"location":{"directory":"/root a"}}}"#
+    let feed = Feed.new("/root a", 1)
+    store.sync(Session { id: "old", directory: "/root a" }, Batch { records: [Message { id: "old", text: "preserve", created: 1 }] })?
+    send(mut feed, store, 0, list, listing())?
+    let failed = take_req(mut feed, store, 0, second)?
+    feed.reply(failed, 503, "", 0)
+    assert(pump(mut feed, store, 999)?.is_none() && store.search(Query { q: "preserve" })?.hits.len() == 1)
+    send(mut feed, store, 1000, list, listing())?
+    let page = take_req(mut feed, store, 1000, second)?
+    live(mut feed, r#"{"type":"session.deleted","properties":{"sessionID":"b"}}"#, 1001)
+    live(mut feed, r#"{"type":"session.archived","created":42,"data":{"sessionID":"a"}}"#, 1002)
+    feed.reply(page, 200, r#"{"data":[{"id":"b","location":{"directory":"/root a"}}]}"#, 1003)
+    send(mut feed, store, 1004, "/api/session/a", info)?
+    assert(store.counts()?.sessions == 1 && store.counts()?.lifecycleComplete)
+    let first = take_req(mut feed, store, 1005, "/api/session/a/message?limit=100&order=asc&type=user")?
+    feed.reply(first, 200, full_messages(), 1005)
+    assert(feed.next(store, 1005) is .Apply(_))
+    feed.applied(false, 1005)
+    assert(store.counts()?.messages == 0 && pump(mut feed, store, 2004)?.is_none())
+    let next = take_req(mut feed, store, 2005, "/api/session/a/message?limit=100&cursor=next%2B&type=user")?
+    assert(store.search(Query { q: "needle", lifecycle: .Archived, limit: 150 })?.hits.len() == 100)
+    feed.reply(next, 200, r#"{"data":[{"id":"m100","type":"user","text":"final","time":{"created":100}}],"cursor":{"next":"tail"}}"#, 2006)
+    let assistant = take_req(mut feed, store, 2007, "/api/session/a/message?limit=100&order=asc&type=assistant")?
+    live(mut feed, r#"{"type":"session.idle","properties":{"sessionID":"a"}}"#, 2008)
+    feed.reply(assistant, 200, r#"{"data":[{"id":"z","type":"assistant","content":[{"type":"text","text":"pending"}],"time":{"created":109}}],"cursor":{"next":"notyet"}}"#, 2009)
+    assert(pump(mut feed, store, 2010)?.is_none())
+    let .Some(check) = store.checkpoint("a")? else { fail .InvalidRow }
+    assert(check.user_cursor == .Some("tail") && check.assistant_cursor.is_none())
+    assert(store.search(Query { q: "pending" })?.hits.is_empty())
+    send(mut feed, store, 3508, "/api/session/a", info)?
+    send(mut feed, store, 3508, "/api/session/a/message?limit=100&cursor=tail&type=user", r#"{"data":[]}"#)?
+    send(mut feed, store, 3508, "/api/session/a/message/m100", r#"{"data":{"id":"m100"}}"#)?
+    send(mut feed, store, 3508, "/api/session/a/message?limit=100&order=asc&type=assistant",
+        r#"{"data":[{"id":"z","type":"assistant","content":[{"type":"text","text":"settled"},{"type":"reasoning","text":"private"}],"time":{"created":109,"completed":110}}],"cursor":{"next":"ok"}}"#)?
+    assert(pump(mut feed, store, 3508)?.is_none())
+    assert(store.search(Query { q: "settled" })?.hits.len() == 1)
+    assert(store.search(Query { q: "private" })?.hits.is_empty())
+    live(mut feed, r#"{"type":"session.unarchived","properties":{"sessionID":"a"}}"#, 3600)
+    live(mut feed, r#"{"type":"session.updated","properties":{"sessionID":"a","info":{"title":"latest"}}}"#, 3600)
+    assert(pump(mut feed, store, 3600)?.is_none())
+    assert(store.search(Query { q: "settled", lifecycle: .Active })?.hits[0].sessionTitle == "latest")
+}
+
+priv fn restart_fixture(store: Store) needs { Native } fails { Error } {
+    let feed = Feed.new("/root a", 2)
+    let list = "/api/session?limit=200&order=desc&parentID=null"
+    let row = r#"{"id":"a","location":{"directory":"/root a"},"time":{"updated":10}}"#
+    let batch = "{\"data\":[$row]}"
+    send(mut feed, store, 10, list, batch)?
+    send(mut feed, store, 10, "/api/session/a", row)?
+    send(mut feed, store, 10, "/api/session/a/message?limit=100&cursor=tail&type=user", r#"{"data":[]}"#)?
+    let anchor = take_req(mut feed, store, 10, "/api/session/a/message/m100")?
+    feed.reply(anchor, 404, r#"{"_tag":"MessageNotFoundError"}"#, 10)
+    send(mut feed, store, 11, "/api/session/a", row)?
+    assert(store.counts()?.messages == 0)
+    let late = take_req(mut feed, store, 11, "/api/session/a/message?limit=100&order=asc&type=user")?
+    live(mut feed, r#"{"type":"session.deleted","properties":{"sessionID":"a"}}"#, 12)
+    feed.reply(late, 200, full_messages(), 13)
+    assert(pump(mut feed, store, 10000)?.is_none() && store.counts()?.sessions == 0)
+    feed.reconnect()
+    let stale = take_req(mut feed, store, 10001, list)?
+    feed.stop()
+    feed.reply(stale, 200, batch, 10002)
+    assert(pump(mut feed, store, 10002)?.is_none())
+    let fresh = Feed.new("/root a", 3)
+    let clean = take_req(mut fresh, store, 10002, list)?
+    fresh.reply(stale, 200, batch, 10003)
+    assert(fresh.current(clean))
+    fresh.reply(clean, 200, r#"{"data":[]}"#, 10004)
+    assert(pump(mut fresh, store, 10004)?.is_none() && store.counts()?.sessions == 0)
+}
+
+priv fn rebuild_fixture(path: str) needs { Native, std.sys.Fs } fails { Error, std.sys.IoError } {
+    let list = "/api/session?limit=200&order=desc&parentID=null"
+    let row = r#"{"id":"a","location":{"directory":"/root a"}}"#
+    let snapshot = "{\"data\":[$row]}"
+    let users = "/api/session/a/message?limit=100&order=asc&type=user"
+    let previous = Store.open(path)?
+    let old = Feed.new("/root a", 4)
+    send(mut old, previous, 0, list, snapshot)?
+    send(mut old, previous, 0, "/api/session/a", row)?
+    let late = take_req(mut old, previous, 0, users)?
+    old.stop()
+    std.sys.Fs.remove(std.path.join(path, "message-search.sqlite"))?
+    let store = Store.open(path)?
+    assert(store.counts()?.sessions == 0)
+    let feed = Feed.new("/root a", 5)
+    send(mut feed, store, 1, list, snapshot)?
+    send(mut feed, store, 1, "/api/session/a", row)?
+    let current = take_req(mut feed, store, 1, users)?
+    feed.reply(late, 200, full_messages(), 2)
+    assert(feed.current(current))
+    let removal = std.json.Value.parse(r#"{"type":"message.removed","properties":{"sessionID":"a","messageID":"m1"}}"#) ?? .Null
+    feed.event("/other", removal, 3)
+    assert(feed.current(current))
+    feed.event("/root a", removal, 4)
+    feed.event("/root a", removal, 4)
+    feed.reply(current, 200, full_messages(), 5)
+    send(mut feed, store, 5, "/api/session/a", row)?
+    send(mut feed, store, 5, users, r#"{"data":[{"type":"user","id":"m1","text":"obsolete","time":{"created":1}},{"type":"user","id":"m2","text":"rebuilt","time":{"created":2}}]}"#)?
+    send(mut feed, store, 5, "/api/session/a/message?limit=100&order=asc&type=assistant", r#"{"data":[]}"#)?
+    assert(pump(mut feed, store, 6)?.is_none())
+    assert(store.counts()?.messages == 1 && store.search(Query { q: "rebuilt" })?.hits.len() == 1)
+}
+
+priv fn mixed_fixture(store: Store) needs { Native } fails { Error } {
+    let feed = Feed.new("/root a", 6)
+    let row = r#"{"id":"s","location":{"directory":"/root a"},"time":{"updated":5}}"#
+    let batch = r#"{"data":[{"type":"user","id":"last","text":"common last","time":{"created":1}}]}"#
+    let away = r#"{"type":"session.updated","properties":{"sessionID":"s","info":{"directory":"/other"}}}"#
+    let back = r#"{"type":"session.updated","properties":{"sessionID":"s","info":{"directory":"/root a"}}}"#
+    let idle = r#"{"type":"session.idle","properties":{"sessionID":"s"}}"#
+    send(mut feed, store, 0, "/api/session?limit=200&order=desc&parentID=null",
+        "{\"data\":[$row,{\"id\":\"unknown\",\"location\":null}]}")?
+    for now in [0u64, 2600u64] {
+        send(mut feed, store, now, "/api/session/s", row)?
+        send(mut feed, store, now, "/api/session/s/message?limit=100&order=asc&type=user", batch)?
+        send(mut feed, store, now, "/api/session/s/message?limit=100&order=asc&type=assistant", r#"{"data":[]}"#)?
+        assert(pump(mut feed, store, now)?.is_none())
+        assert(store.search(Query { q: "common" })?.hits.len() == 1)
+        assert(store.search(Query { q: "rebuilt" })?.hits.len() == 1)
+        if now == 0 {
+            live(mut feed, away, 100)
+            assert(pump(mut feed, store, 100)?.is_none())
+            assert(store.search(Query { q: "common" })?.hits.is_empty())
+            live(mut feed, back, 200)
+            live(mut feed, idle, 300)
+        }
+    }
+    live(mut feed, away, 2700)
+    live(mut feed, r#"{"type":"session.deleted","properties":{"sessionID":"s"}}"#, 2800)
+    live(mut feed, back, 2900)
+    live(mut feed, idle, 3000)
+    assert(pump(mut feed, store, 5000)?.is_none())
+    assert(store.search(Query { q: "common" })?.hits.is_empty())
+}
+
+priv fn terminal_fixture(store: Store) needs { Native } fails { Error } {
+    let list = "/api/session?limit=200&order=desc&parentID=null"
+    let second = "/api/session?limit=200&parentID=null&cursor=two"
+    let last = "/api/session?limit=200&parentID=null&cursor=three"
+    let first_page = r#"{"data":[{"id":"first","location":{"directory":"/root a"},"time":{"updated":5}}],"cursor":{"next":"two"}}"#
+    let next_page = r#"{"data":[{"id":"second","location":{"directory":"/root a"}}],"cursor":{"next":"three"},"next":"three"}"#
+    store.sync(Session { id: "first", directory: "/root a" }, Batch { synced: .Some(5) })?
+    let feed = Feed.new("/root a", 7)
+    let now: u64 = 0
+    for bad in [
+        r#"{"data":[],"partial":true}"#,
+        r#"{"data":[],"complete":false}"#,
+        r#"{"data":[],"complete":null}"#,
+        r#"{"data":[],"partial":0}"#,
+        r#"{"data":[],"cursor":"invalid"}"#,
+        r#"{"data":[],"cursor":{"next":42}}"#,
+        r#"{"data":[],"cursor":{"next":" "}}"#,
+        r#"{"data":[],"cursor":{"next":"a\u0000b"}}"#,
+        r#"{"data":[],"next":"unexpected"}"#,
+        r#"{"data":[],"next":null,"cursor":{"next":"other"}}"#,
+        r#"{"data":[],"next":"different","cursor":{"next":"other"}}"#,
+        r#"{"data":[],"cursor":{"next":"two"}}"#,
+    ] {
+        send(mut feed, store, now, list, first_page)?
+        send(mut feed, store, now, second, bad)?
+        assert(feed.next(store, now) is .Idle)
+        assert(store.search(Query { q: "rebuilt" })?.hits.len() == 1)
+        now += 1000
+    }
+    send(mut feed, store, now, list, first_page)?
+    let failed = take_req(mut feed, store, now, second)?
+    feed.reply(failed, 503, "", now)
+    assert(feed.next(store, now + 999) is .Idle)
+    assert(store.search(Query { q: "rebuilt" })?.hits.len() == 1)
+    now += 1000
+    send(mut feed, store, now, list, first_page)?
+    send(mut feed, store, now, second, next_page)?
+    let final_page = take_req(mut feed, store, now, last)?
+    assert(store.search(Query { q: "rebuilt" })?.hits.len() == 1)
+    feed.reply(final_page, 200, r#"{"data":[],"cursor":{"next":null},"complete":true}"#, now)
+    send(mut feed, store, now, "/api/session/second", r#"{"id":"second","location":{"directory":"/root a"}}"#)?
+    send(mut feed, store, now, "/api/session/second/message?limit=100&order=asc&type=user",
+        r#"{"data":[{"id":"m3","type":"user","text":"discovered","time":{"created":3}}]}"#)?
+    send(mut feed, store, now, "/api/session/second/message?limit=100&order=asc&type=assistant", r#"{"data":[]}"#)?
+    assert(pump(mut feed, store, now)?.is_none())
+    assert(store.search(Query { q: "rebuilt" })?.hits.is_empty())
+    assert(store.search(Query { q: "discovered" })?.hits.len() == 1)
+    assert(store.counts()?.sessions == 2)
+}
+
+priv fn feed_fixture() needs { Native, std.sys.Env, std.sys.Fs } fails { Error, std.sys.IoError } {
+    let temp = std.r#test.TempDir.with_prefix("ocsearch-feed")?
+    defer temp.close_quiet()
+    let path = temp.join("data")?
+    std.sys.Fs.create_dir_mode(path, 0o700)?
+    walk_fixture(Store.open(path)?)?
+    restart_fixture(Store.open(path)?)?
+    rebuild_fixture(path)?
+    mixed_fixture(Store.open(path)?)?
+    terminal_fixture(Store.open(path)?)?
+}
+
+test "search feed commits pages, overlays live changes and rejects obsolete responses" {
+    provide { Native, std.sys.Host } {
+        let result: Option<()> = try feed_fixture()
+        assert(result.is_some())
+    }
+}

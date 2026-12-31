@@ -1,0 +1,216 @@
+namespace server
+
+priv const REPORT_PATH: str = "/api/openchamber/node/projects"
+
+priv layer ReportApp(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
+    needs { DesktopChannel, PushDisk, FetchNative, http.Client, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, ocrepo.Native,
+        std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get,REPORT_PATH,1923)?
+        b.add(http.Method.Get,"/api/session",19)?
+        b.add(http.Method.Post,"/api/session",22)?
+    }
+    fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        admission(req,project_access(req,config),BrowserSession {})
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if req.route_id == 19 { return .Reply(json(200,node_page_marks(req,config,pages) ?? "null")) }
+        if req.route_id == 22 {
+            return match chat_scope_now(req,config,pages) {
+                .Ok(scope) => .Reply(http.Response.text(200,scope.root)),
+                .Err(answer) => .Reply(answer),
+            }
+        }
+        pages.with_mutex { mut p => p.calls.insert(meta.conn_id.slot,CallTicket { id:meta.request_id,browser:meta.request_id,until:0 }) }
+        let writes = file_writes(config)
+        defer { let _ = writes.into_inner() }
+        let reader = settings_reader(config)
+        defer { let _ = reader.into_inner() }
+        .Reply(project_send(req,meta,config,pages,writes,reader))
+    }
+}
+
+test "a machine names only its own chats folders, and only to a paired hub" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, FetchNative, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, ocrepo.Native,
+        http.Client.Stub(http.ClientStubConfig.empty()) } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-chats")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let folder = std.r#test.TempDir.with_prefix("chats-project")?
+        defer folder.close_quiet()
+        let root = std.sys.Fs.resolve(folder.path())?
+        let chats = "$path/moved"
+        let config = Access { root:root.clone(),port:4321,token:"owner",relay_proof:RELAY_TEST_PROOF,upstream:4099,managed:true,server_id:"server-peer-b-identity",chats_root:chats.clone(),
+            profile:profile(path,root),options:octrust.Options { home:path.clone(),global_dirs:[] },policy:.Some(occapabilities.PolicyEnv.capture()) }
+        assert valid_profile(config)
+        let store = store_for(config)
+        let invite = store.issue(ocpairing.Options { uses_relay:true })?
+        let grant = store.redeem(ocpairing.Redemption { pairingId:invite.id.clone(),secret:invite.secret.clone(),
+            clientKind:"hub",hubServerId:"server-hub-a-identity" })?
+        let hub = grant.clientToken.clone()
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let own = std.json.encode<Vec<str>>([chats.clone(),"$path/chats","$path/.config/openchamber/chats"])
+        provide { ReportApp(config,pages) } {
+            let app = http.TestServer.new()?
+            let ask = http.TestReq.get(REPORT_PATH).host("localhost:4321")
+            let relay = relay_sent(ask.clone())
+            for req in [ask.clone().bearer(hub),relay.clone().bearer(hub)] { told(app.call(req),200,"\"chatsRoots\":$own") }
+            let refused: Vec<http.TestReq> = [ask.clone(),ask.clone().bearer("owner"),ask.clone().bearer(CREATE_TOKEN),
+                relay.clone(),relay.clone().bearer("owner"),relay.clone().bearer(CREATE_TOKEN),
+                ask.clone().bearer(hub).header("x-opencode-directory","/another"),ask.clone().bearer(hub).header("x-opencode-directory",chats)]
+            for req in refused {
+                let answer = app.call(req)
+                assert answer.status == 401 || answer.status == 403
+                assert !(std.text.from_utf8_slice(answer.body) ?? "").contains(path)
+            }
+            // Naming the folders opens none of them.
+            for place in [chats.clone(),"$path/chats","$chats/2026-12-31/session-one"] { told(app.call(create_req(place,hub,create_at(place))),403,"error") }
+            assert store.revoke(store.authenticate(hub,false)?.client_id)?
+            for req in [ask.clone().bearer(hub),relay.clone().bearer(hub)] {
+                let answer = app.call(req)
+                assert (answer.status == 401 || answer.status == 403) && !(std.text.from_utf8_slice(answer.body) ?? "").contains(path)
+            }
+        }
+    }
+}
+
+priv fn chats_refresh(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { DesktopChannel, PushDisk, occapabilities.Idna, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client } fails { std.NotFound } {
+    let book = machine_book(config) ?? fail std.NotFound {}
+    let key = machine_binding(book,CREATE_NODE) ?? fail std.NotFound {}
+    let _ = machine_sample(config,pages,book,CREATE_NODE,key,true,true)
+}
+
+test "a hub keys each machine's chats folders and keeps them while it is offline" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, FetchNative, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, ocrepo.Native } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-marks")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let folder = std.r#test.TempDir.with_prefix("marks-project")?
+        defer folder.close_quiet()
+        let root = std.sys.Fs.resolve(folder.path())?
+        let config = Access { root:root.clone(),port:4321,token:"owner",upstream:4099,managed:true,server_id:"server-hub-a-identity",
+            profile:profile(path,root),policy:.Some(occapabilities.PolicyEnv.capture()) }
+        let many: Vec<str> = []
+        for i in 0..10 { many.push("/srv/$i") }
+        let eight: Vec<str> = []
+        for i in 0..8 { eight.push("/nodes/$CREATE_NODE/srv/$i") }
+        let one = "[\"/nodes/$CREATE_NODE/home/me/chats\",\"/nodes/$CREATE_NODE/C:/chats\"]"
+        let mixed = r#"["/home/me/chats","/home/me/chats","relative/chats","/nodes/ffffffffffff/srv/chats","/spaces/x/chats","/srv/../chats","C:\\chats"]"#
+        create_book(path,r#"{"kind":"direct","url":"http://127.0.0.1:5001"}"#)?
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        for (name,report,up,expected) in [
+            ("own folders","{\"projects\":[],\"chatsRoots\":$mixed}",true,one.clone()),
+            ("unreadable report","",true,one.clone()),
+            ("offline machine","",false,one.clone()),
+            ("too many folders","{\"projects\":[],\"chatsRoots\":${std.json.encode(many)}}",true,std.json.encode(eight)),
+            ("malformed folders",r#"{"projects":[],"chatsRoots":[7]}"#,true,""),
+            ("folders again","{\"projects\":[],\"chatsRoots\":$mixed}",true,one.clone()),
+            ("older machine",r#"{"projects":[]}"#,true,""),
+        ] {
+            let stub = http.ClientStubConfig.empty()
+            if up {
+                for (at,status,body) in [("/health",200u16,r#"{"serverId":"server-peer-b-identity"}"#),
+                    ("/api/openchamber/node/status",200,r#"{"v":1,"serverId":"server-peer-b-identity","slots":{"total":1,"busy":0,"free":1}}"#),
+                    ("/api/client-auth/clients",200,r#"{"clients":[{"id":"client-b","clientKind":"hub"}]}"#),
+                    (REPORT_PATH.clone(),if report.is_empty() { 500 } else { 200 },report.clone())] {
+                    stub.routes.push(http.StubRoute.text(.Get,.Exact { path:at.clone() },status,body))
+                }
+            }
+            provide { http.Client.Stub(move stub) } {
+                chats_refresh(config,pages)?
+                provide { ReportApp(config,pages) } {
+                    let answer = http.TestServer.new()?.call(http.TestReq.get("/api/session").host("localhost:4321").bearer("owner"))
+                    let body = std.text.from_utf8_slice(answer.body) ?? ""
+                    let mark = std.json.Value.parse(body)?.at(0) ?? .Null
+                    let found = if mark.get_view("chatsRoots") is .Some(roots) { roots.encode() } else { "" }
+                    if field_text(mark,"id") != CREATE_NODE || found != expected || (field_text(mark,"reach") == "online") != up {
+                        std.test.fail_msg("$name: $body")
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "a machine without projects is known, and only a whole report replaces its lists" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, DesktopChannel, PushDisk, FetchNative, occapabilities.Idna, ocpairing.Native, ocsatellite.Native, ocrepo.Native } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-empty")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let folder = std.r#test.TempDir.with_prefix("empty-project")?
+        defer folder.close_quiet()
+        let root = std.sys.Fs.resolve(folder.path())?
+        let config = Access { root:root.clone(),port:4321,token:"owner",upstream:4099,managed:true,server_id:"server-hub-a-identity",
+            profile:profile(path,root),policy:.Some(occapabilities.PolicyEnv.capture()) }
+        create_book(path,r#"{"kind":"direct","url":"http://127.0.0.1:5001"}"#)?
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let none = r#"{"projects":[],"chatsRoots":["/chats"]}"#
+        let two = r#"{"projects":[{"directory":"/work"},{"directory":"/work/sub"}],"chatsRoots":["/chats"]}"#
+        let bad = r#"{"projects":[{"directory":"/work"},{"directory":"relative"}],"chatsRoots":["/other"]}"#
+        let wrong = r#"{"projects":{},"chatsRoots":["/other"]}"#
+        let failures: Vec<str> = []
+        // The last column is the folders the hub shows, or "unknown". The
+        // status of a Blood machine also names its own folder, main's does not.
+        for (name,report,up,own,expected) in [
+            ("failed first report","",true,"","unknown"),
+            ("malformed first report",bad.clone(),true,"","unknown"),
+            ("no projects",none.clone(),true,"","none"),
+            ("failed after none","",true,"","none"),
+            ("projects appear",two,true,"","/work /work/sub"),
+            ("failed report","",true,"","/work /work/sub"),
+            ("report is not JSON","{",true,"","/work /work/sub"),
+            ("list is not a list",wrong,true,"","/work /work/sub"),
+            ("one malformed project",bad.clone(),true,"","/work /work/sub"),
+            ("offline","",false,"","/work /work/sub"),
+            ("failed report beside the status folder","",true,"/work","/work /work/sub"),
+            ("later no projects",none.clone(),true,"","none"),
+            ("offline after none","",false,"","none"),
+            ("folder without a checkout",none.clone(),true,"/plain","/plain"),
+        ] {
+            let stub = http.ClientStubConfig.empty()
+            if up {
+                for (at,status,body) in [("/health",200u16,r#"{"serverId":"server-peer-b-identity"}"#),
+                    ("/api/openchamber/node/status",200,"{\"v\":1,\"serverId\":\"server-peer-b-identity\",\"slots\":{\"total\":1,\"busy\":0,\"free\":1},\"projectRoot\":\"$own\"}"),
+                    ("/api/client-auth/clients",200,r#"{"clients":[{"id":"client-b","clientKind":"hub"}]}"#),
+                    (REPORT_PATH.clone(),if report.is_empty() { 500 } else { 200 },report.clone())] {
+                    stub.routes.push(http.StubRoute.text(.Get,.Exact { path:at.clone() },status,body))
+                }
+            }
+            provide { http.Client.Stub(move stub) } {
+                chats_refresh(config,pages)?
+                provide { ReportApp(config,pages) } {
+                    let answer = http.TestServer.new()?.call(http.TestReq.get("/api/session").host("localhost:4321").bearer("owner"))
+                    let body = std.text.from_utf8_slice(answer.body) ?? ""
+                    let mark = std.json.Value.parse(body)?.at(0) ?? .Null
+                    let shown: Vec<str> = []
+                    let projects = mark.get("projects") ?? .Null
+                    for i in 0..projects.len() { shown.push(field_text(projects.at(i) ?? .Null,"path")) }
+                    let found = if (mark.get("projectsKnown") ?? .Null) != .Bool(true) { "unknown" } else if shown.is_empty() { "none" } else { std.text.join(shown," ") }
+                    let chats = if mark.get_view("chatsRoots") is .Some(roots) { roots.encode() } else { "" }
+                    let wanted = if expected == "unknown" { "" } else { "[\"/nodes/$CREATE_NODE/chats\"]" }
+                    if found != expected || chats != wanted || (field_text(mark,"reach") == "online") != up { failures.push("$name: $found, chats $chats") }
+                }
+            }
+        }
+        if !failures.is_empty() { std.test.fail_msg(std.text.join(failures,"\n")) }
+    }
+}

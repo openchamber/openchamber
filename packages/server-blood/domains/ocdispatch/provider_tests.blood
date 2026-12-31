@@ -1,0 +1,92 @@
+namespace ocdispatch
+
+test "lead standing exposes pending delivery and stall times without the assignment or transcript" {
+    let journal = Journal.decode(r#"{"revision":7,"entries":[{"parent":"p","child":"c","cursor":"","follow":true,"standing":{"waiting":null,"episode":null,"held":null,"watching":false},"delivery_problem_at":9,"provider":{"assignment":"PRIVATE","progress":1,"since":5,"at":600005,"error":"Unavailable","continuation":"PRIVATE"}}]}"#) ?? fail std.NotFound {}
+    let members: Set<str> = Set.new()
+    assert(members.insert("c"))
+    let view = journal.standing("p",members) ?? fail std.NotFound {}
+    let row = view.get("waits")?.at(0)?
+    assert(flag(row,"deliveryProblem") && row.get("dispatchedAt")?.as_u64() == .Some(9))
+    let stall = row.get("provider")?.get("stall")?
+    assert(stall.get("since")?.as_u64() == .Some(5) && stall.get("at")?.as_u64() == .Some(600005))
+    assert(text(stall,"error") == "Unavailable" && !view.encode().contains("PRIVATE"))
+    assert((journal.standing("other",members) ?? fail std.NotFound {}).get("waits")?.len() == 0)
+}
+
+test "a streaming answer restarts the provider deadline while an empty retry does not" {
+    let p = Provider { assignment:"run",progress:1000 }
+    let head = std.json.Value.parse(r#"{"content":[{"type":"text","text":"a"}]}"#)?
+    assert(p.observe(head,2000))
+    assert(!p.observe(head,601999))
+    assert(!p.due(601999,.Null) && p.due(602000,.Null))
+    assert(!p.due(602000,std.json.Value.parse(r#"{"at":2000}"#)?))
+    assert(p.observe(std.json.Value.parse(r#"{"content":[{"type":"text","text":"ab"}]}"#)?,602000))
+    assert(!p.due(602001,.Null))
+    let _ = p.observe(std.json.Value.parse(r#"{"content":[],"retry":{"attempt":2}}"#)?,700000)
+    assert(p.due(1202000,.Null))
+}
+
+test "interrupted recovery survives restart and consumes only its own idle records" {
+    let j = Journal.new()
+    let scope = Scope { caller:.Plugin,session:"p",directory:"/repo",project:"repo",allowed:true,now:1 }
+    let plan = plan(scope,"session.create",std.json.Value.parse(r#"{"prompt":"do","ownWork":true}"#)?)
+    let receipt = std.json.Value.parse(r#"{"sessionId":"c","directory":"/repo","promptDispatched":true,"dispatchedAsCommand":false,"baselineIdleRecordId":null}"#)?
+    assert(j.register(plan,receipt).status == 200)
+    let old = std.json.decode<Provider>(r#"{"assignment":"do","progress":1}"#)?
+    assert(old.authority == "" && old.agent == "" && old.model == "")
+    let p = Provider { assignment:"do",authority:"Review only",progress:1,since:1,reason:"timeout",continuation:"already sent" }
+    assert(j.track("p","c",.Some(p.clone())))
+    let live = Live { child:"c",parent:"p",owner:"p",allowed:true,idle:true,previous:"",turn:"a",outcome:"succeeded",answer:"",message:"msg_resume",now:601000 }
+    assert(!j.recover(live,"c"))
+    live.outcome = "interrupted"
+    live.report = std.json.Value.parse(r#"{"at":1}"#)?
+    assert(!j.recover(live,"c"))
+    live.report = .Null
+    assert(!j.recover(live,"other"))
+    assert(j.recover(live,"c"))
+    let restart = Journal.decode(j.encode()) ?? fail std.NotFound {}
+    let same = restart.pending()[0]
+    let resumed = same.provider ?? fail std.NotFound {}
+    assert(same.cursor == "a" && resumed.prompt == "msg_resume" && resumed.previous == "c")
+    p.attempt = 1
+    assert(restart.track("p","c",.Some(p.clone())))
+    assert(!restart.recover(live,"fresh"))
+    live.previous = "a"
+    live.turn = "b"
+    live.message = "msg_replace"
+    assert(restart.recover(live,"fresh"))
+    let next = Journal.decode(restart.encode()) ?? fail std.NotFound {}
+    let fresh = next.pending()[0]
+    let replacement = fresh.provider ?? fail std.NotFound {}
+    assert(fresh.cursor == "" && fresh.child == "fresh" && replacement.previous == "c")
+    assert(replacement.prompt == "msg_replace" && replacement.continuation == "already sent")
+    assert(replacement.authority == "Review only")
+    p.attempt = 2
+    assert(next.track("p","fresh",.Some(p)))
+    live.child = "fresh"
+    live.previous = ""
+    live.turn = "c"
+    assert(!next.recover(live,"third"))
+    live.provider_failure = true
+    live.asked = true
+    live.failure = "model provider did not answer"
+    live.outcome = "failed"
+    let post = next.tick(live) ?? fail std.NotFound {}
+    let meta = std.json.Value.parse(post.json)?.get("metadata") ?? .Null
+    assert(text(meta,"state") == "error" && text(meta,"status") == "failed" && flag(meta,"wakesLead"))
+    assert(next.pending()[0].provider.is_none())
+}
+
+test "live output moves the deadline of a part that Core has not stored yet" {
+    let p = Provider { assignment:"run",progress:1000 }
+    let prompt = std.json.Value.parse(r#"{"id":"msg_p","type":"user","text":"Read"}"#)?
+    assert(p.observe(prompt,2000) && p.progress == 2000)
+    assert(!p.observe(prompt,5000) && p.progress == 2000)
+    assert(p.observe(std.json.Value.parse(r#"{"id":"msg_a","type":"assistant","content":[],"retry":{"attempt":1}}"#)?,300000))
+    assert(p.progress == 2000)
+    assert(!p.heard(2000,3000) && !p.heard(9000,3000))
+    assert(!p.heard(30000,31000) && p.progress == 30000)
+    p.since = 30000
+    assert(p.heard(31000,32000) && p.since == 0)
+    assert(p.heard(640000,640500) && !p.due(1239999,.Null) && p.due(1240000,.Null))
+}

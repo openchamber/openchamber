@@ -42,7 +42,7 @@ export function SearchInMenu({ scope, onChange, actions, mobile = false }: Props
               'inline-flex shrink-0 items-center justify-center rounded-md focus-visible:outline-none',
               mobile ? 'size-9' : 'size-6',
               current === 'everything'
-                ? 'text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:bg-interactive-hover'
+                ? 'text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground'
                 : 'bg-interactive-selection text-interactive-selection-foreground',
             )}
           >

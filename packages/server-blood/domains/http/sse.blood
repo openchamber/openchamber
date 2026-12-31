@@ -1,0 +1,259 @@
+/// Server-Sent Events (WHATWG §9.2.6) and shared response-body framing helpers.
+namespace http
+
+/// One dispatched Server-Sent Event (WHATWG §9.2.6). `event` defaults to `"message"`.
+@derive(std.Eq, std.Show)
+pub struct http.SseEvent { pub event: str = "message", pub data: str = "", pub id: str = "", pub retry: Option<u64> = Option.None }
+
+/// The most bytes one line of an SSE stream may hold before the parser refuses it. WHATWG puts no
+/// bound on a line, so a peer that never writes a newline would grow `p.line` until the process
+/// dies; a real stream's longest line is an event dispatch far below this.
+pub const http.SSE_LINE_MAX: u64 = 1048576u64;
+/// The most bytes one event's `data` may hold across its lines before the parser refuses it: the
+/// same unbounded-buffer refusal, at a size that holds any real event.
+pub const http.SSE_DATA_MAX: u64 = 4194304u64;
+
+/// Whether `add` more bytes fit under `cap` in a buffer already holding `len`; a `len` past the
+/// cap refuses rather than underflowing the room.
+priv fn sse_room(len: u64, add: u64, cap: u64) -> bool {
+    if len > cap { return false }
+    add <= cap - len
+}
+
+/// Incremental WHATWG Server-Sent Events parser with zero 64 KiB cap, bounded line and data
+/// buffers, and mid-stream cancel.
+pub struct http.SseParser {
+    pub line: std.bytes.Bytes = std.bytes.Bytes.new(), pub data: std.bytes.Bytes = std.bytes.Bytes.new(),
+    pub event_type: str = "", pub last_id: str = "", pub retry_ms: Option<u64> = Option.None, pub event_retry: Option<u64> = Option.None,
+    pub has_data: bool = false, pub first_line: bool = true, pub pending_lf: bool = false, pub discard_line: bool = false, pub cancelled: bool = false,
+}
+pub fn http.SseParser.new() -> http.SseParser { http.SseParser {} }
+
+/// Clears the in-progress event fields while keeping `last_id`, `retry_ms`, and the line buffer.
+priv fn sse_clear_event(mut p: http.SseParser) {
+    p.data.clear(); p.has_data = false; p.event_type = ""; p.event_retry = Option.None
+}
+
+/// Drops the line and the event being built, and the CR that asked for an LF, so a caller that
+/// catches a refusal and keeps feeding reads the bytes after the refused line instead of
+/// re-reading its prefix forever.
+priv fn sse_reset(mut p: http.SseParser) {
+    p.line.clear(); p.pending_lf = false; p.discard_line = false
+    sse_clear_event(mut p)
+}
+
+/// Advances `at` through `src`, returning the next dispatched event or `None` when `src` ends. Keep
+/// one parser for the whole stream. For each new `src`, start `at` at `0` and call `step` until it
+/// returns `None`.
+pub fn http.SseParser.step(mut p: http.SseParser, src: [u8], mut at: u64) -> Option<http.SseEvent> fails { http.BadReply } {
+    if p.cancelled { return .None }
+    loop (i: u64 = at) {
+        if i >= src.len { at = i; break Option.None }
+        if p.pending_lf { p.pending_lf = false; if src[i] == 10 { continue(i + 1) } }
+        let eol: u64 = std.bytes.find_byte2(src, i, src.len(), '\r', '\n')
+        if p.discard_line {
+            if eol == src.len { at = src.len; break Option.None }
+            p.discard_line = false
+            p.first_line = false
+            if src[eol] == 13 { p.pending_lf = true }
+            continue(eol + 1)
+        }
+        if eol == src.len {
+            // A line past the cap with no EOL yet enters discard mode so subsequent tail chunks up
+            // to the next CR/LF can never be parsed as fresh SSE fields (tail injection).
+            if !sse_room(p.line.len(), src.len - i, http.SSE_LINE_MAX) {
+                sse_reset(mut p)
+                p.discard_line = true
+                p.first_line = false
+                at = src.len
+                fail http.BadReply { at: http.SSE_LINE_MAX }
+            }
+            p.line.push_bytes(src[i..src.len]); at = src.len; break Option.None
+        }
+        if p.line.len() == 0u64 {
+            if eol - i > http.SSE_LINE_MAX {
+                sse_reset(mut p)
+                p.first_line = false
+                if src[eol] == 13u8 { p.pending_lf = true }
+                at = eol + 1u64
+                fail http.BadReply { at: http.SSE_LINE_MAX }
+            }
+            if src[eol] == 13u8 { p.pending_lf = true }
+            let dispatched: Option<http.SseEvent> = try { sse_line_slice(mut p, src[i..eol])? } catch {
+                err => { sse_reset(mut p); at = eol + 1u64; fail err },
+            }
+            if dispatched is .Some(ev) { at = eol + 1u64; break Option.Some(ev) }
+            continue(eol + 1u64)
+        }
+        if !sse_room(p.line.len(), eol - i, http.SSE_LINE_MAX) {
+            sse_reset(mut p)
+            p.first_line = false
+            if src[eol] == 13 { p.pending_lf = true }
+            at = eol + 1
+            fail http.BadReply { at: http.SSE_LINE_MAX }
+        }
+        if eol > i { p.line.push_bytes(src[i..eol]) }
+        if src[eol] == 13 { p.pending_lf = true }
+        let dispatched: Option<http.SseEvent> = try { sse_line(mut p)? } catch {
+            err => {
+                // A line the parser refuses (a non-UTF-8 `event` or `id`, or one past its cap) must
+                // not poison the next one: clear the line and the pending event it was building,
+                // drop the CR that asked for an LF, and move past it, so a caller that catches this
+                // and keeps feeding reads the bytes after it instead of re-reading the poison.
+                sse_reset(mut p)
+                at = eol + 1
+                fail err
+            }
+        }
+        if dispatched is .Some(ev) { at = eol + 1; break Option.Some(ev) }
+        continue(eol + 1)
+    }
+}
+
+/// Feeds decoded UTF-8 bytes into `p`, invoking `on_event` per event. Returns `false` on cancel.
+/// A `from`/`to` window outside `src` is clamped to it, so a caller's budget can never trap.
+@inline
+pub fn http.SseParser.feed(mut p: http.SseParser, src: std.bytes.Bytes, from: u64, to: u64, on_event: |http.SseEvent| -> bool) -> bool fails { http.BadReply } {
+    if p.cancelled { return false }
+    let end: u64 = if to < src.len() { to } else { src.len() }
+    let at: u64 = if from < end { from } else { end }
+    loop {
+        let .Some(ev) = p.step(src.view_of()[0..end], mut at)? else { break true }
+        if !on_event(ev) { p.cancelled = true; break false }
+        continue
+    }
+}
+
+/// One line's parse: a field line updates the event being built, an empty line dispatches it. A
+/// data line that is not UTF-8 drops the event it was building before raising, so a caller that
+/// catches the refusal and keeps feeding never sees a later event concatenated onto it.
+priv fn sse_line_slice(mut p: http.SseParser, line: [u8]) -> Option<http.SseEvent> fails { http.BadReply } {
+    let llen: u64 = line.len
+    let start: u64 = if p.first_line && llen >= 3u64 && line[0u64] == 0xefu8 && line[1u64] == 0xbbu8 && line[2u64] == 0xbfu8 { 3u64 } else { 0u64 }
+    p.first_line = false
+    if start < llen {
+        sse_field_slice(line[start..llen], mut p.data, mut p.has_data, mut p.event_type, mut p.last_id, mut p.retry_ms, mut p.event_retry)?
+        Option.None
+    } else if p.has_data {
+        let dlen: u64 = p.data.len()
+        let data: str = if dlen == 0u64 { "" } else if dlen >= 1024u64 && dlen >= p.data.cap() - dlen {
+            let moved: std.bytes.Bytes = std.mem.replace(mut p.data, std.bytes.Bytes.new())
+            try { moved.into_str()? } catch { std.Malformed { at } => { sse_clear_event(mut p); fail http.BadReply { at } } }
+        } else {
+            try { sse_utf8(p.data.view_of())? } catch { err => { sse_clear_event(mut p); fail err } }
+        }
+        let event: str = if p.event_type.len > 0u64 { std.mem.replace(mut p.event_type, "") } else { "message" }
+        let retry: Option<u64> = p.event_retry
+        let id: str = p.last_id.clone()
+        p.data.clear(); p.has_data = false; p.event_retry = Option.None
+        Option.Some { value: http.SseEvent { event, data, id, retry } }
+    } else {
+        sse_clear_event(mut p)
+        Option.None
+    }
+}
+priv fn sse_line(mut p: http.SseParser) -> Option<http.SseEvent> fails { http.BadReply } {
+    let buf: std.bytes.Bytes = std.mem.replace(mut p.line, std.bytes.Bytes.new())
+    let res = try { sse_line_slice(mut p, buf.view_of())? } catch { err => { buf.clear(); p.line = move buf; fail err } }
+    buf.clear()
+    p.line = move buf
+    res
+}
+@inline(always)
+priv fn sse_field_slice(
+    raw: [u8], mut data: std.bytes.Bytes, mut has_data: bool,
+    mut event_type: str, mut last_id: str, mut retry_ms: Option<u64>, mut event_retry: Option<u64>,
+) fails { http.BadReply } {
+    {
+        if raw[0] != 58 {
+            let colon: u64 = scan_byte_inner(raw, 0u64, raw.len, 58u8)
+            let vs: u64 = if colon == raw.len { raw.len } else if colon + 1u64 < raw.len && raw[colon + 1u64] == 32u8 { colon + 2u64 } else { colon + 1u64 }
+            let name: [u8] = raw[0..colon]; let val: [u8] = raw[vs..raw.len]
+            if name.len == 4u64 && std.bytes.load_u32_le(name, 0u64) == 0x6174_6164u32 {
+                let add: u64 = val.len + (if has_data { 1u64 } else { 0u64 })
+                if !sse_room(data.len(), add, http.SSE_DATA_MAX) { fail http.BadReply { at: http.SSE_DATA_MAX } }
+                if has_data { data.push_byte(10) }
+                data.push_bytes(val); has_data = true
+            }
+            else if name.len == 5u64 && std.bytes.load_u32_le(name, 0u64) == 0x6e65_7665u32 && name[4u64] == 116u8 { event_type = sse_utf8(val)? }
+            else if name.len == 2u64 && name[0u64] == 105u8 && name[1u64] == 100u8 { if scan_byte_inner(val, 0u64, val.len, 0u8) == val.len { last_id = sse_utf8(val)? } }
+            else if name.len == 5u64 && std.bytes.load_u32_le(name, 0u64) == 0x7274_6572u32 && name[4u64] == 121u8 {
+                let at: u64 = 0
+                let parsed: Option<u64> = try {
+                    let n: u64 = std.bytes.parse_u64(val, 10, mut at)?
+                    if at == val.len { Option.Some(n) } else { Option.None }
+                } catch { std.Malformed { .. } => Option.None, std.Overflow {} => Option.None }
+                if parsed is .Some(value) { retry_ms = Option.Some { value }; event_retry = Option.Some { value } }
+            }
+        }
+    }
+}
+priv fn sse_utf8(raw: [u8]) -> str fails { http.BadReply } { try { std.bytes.to_str(raw)? } catch { std.Malformed { at } => fail http.BadReply { at } } }
+/// `now` plus `ms` milliseconds, saturated to `u64.MAX`: a caller's budget past the range of the
+/// clock becomes a deadline at the end of time, never a multiply that traps (no timeout is
+/// `Option.None`, never a magic number that a huge budget could also produce).
+pub fn http.read_deadline(now: u64, ms: u64) -> u64 {
+    let delta: u64 = if ms > std.u64.MAX / 1000000u64 { std.u64.MAX } else { ms * 1000000u64 }
+    if delta > std.u64.MAX - now { std.u64.MAX } else { now + delta }
+}
+
+/// Shared incremental HTTP/1.1 response-body framing step used by `HttpStream`. Consumes only
+/// the bytes owned by `head.framing` from `rx` into `body` (leaving any coalesced trailing
+/// bytes in `rx`), enforcing `max_add` additional decoded bytes.
+priv fn http.response_decode_step_bounded(
+    head: http.ReplyHead,
+    mut rx: std.bytes.Bytes,
+    mut body: std.bytes.Bytes,
+    mut chunked: http.ChunkedDecoder,
+    mut rem: u64,
+    max_add: u64,
+    secure: bool,
+) fails { http.BadReply, http.BodyTooLarge } {
+    if rx.len() == 0u64 { return }
+    let before: u64 = body.len()
+    let limit: u64 = sat_add_u64(before, max_add)
+    let used: u64 = match head.framing {
+        http.BodyFraming.Empty => 0u64,
+        http.BodyFraming.Chunked => chunked.feed_bounded(rx.view_of(), mut body, limit)?,
+        http.BodyFraming.Sized { .. } => {
+            let take: u64 = if rem < rx.len() { rem } else { rx.len() }
+            if take > max_add { fail http.BodyTooLarge { len: sat_add_u64(before, take), max: limit } }
+            if take > 0u64 { body.push_bytes(rx.view_of()[0..take]) }
+            rem = rem - take
+            take
+        },
+        http.BodyFraming.UntilClose => {
+            let take: u64 = rx.len()
+            if take > max_add { fail http.BodyTooLarge { len: sat_add_u64(before, take), max: limit } }
+            body.push_bytes(rx.view_of())
+            take
+        },
+    }
+    if secure { consume_zeroize(mut rx, used) } else { rx.consume(used) }
+    if body.len() > 0u64 && head.status == 205u16 {
+        fail BadReply { at: head.body_start }
+    }
+}
+
+/// Whether `head.framing` has reached its own declared end of body without awaiting EOF.
+priv fn http.response_decode_done(head: http.ReplyHead, chunked: http.ChunkedDecoder, rem: u64) -> bool {
+    head.framing is http.BodyFraming.Empty
+        || (head.framing is http.BodyFraming.Chunked && chunked.is_done())
+        || (head.framing is http.BodyFraming.Sized { .. } && rem == 0u64)
+}
+
+/// Verifies clean EOF against `head.framing`; fails `BadReply` on a truncated chunked or sized body.
+priv fn http.response_decode_eof(head: http.ReplyHead, chunked: http.ChunkedDecoder, rem: u64) fails { http.BadReply } {
+    if head.framing is http.BodyFraming.Chunked { chunked.finish()? }
+    else if head.framing is http.BodyFraming.Sized { .. } && rem > 0u64 { fail http.BadReply { at: 0u64 } }
+}
+
+/// Builds an HTTP/1.1 request for a cleartext SSE endpoint (`Accept: text/event-stream`).
+pub fn http.sse_request(method: http.Method, url: str, headers: str, body: str) -> str fails { http.BadUrl, http.NoTls } {
+    http.request_text_accept(method, http.parse_url(url)?, "text/event-stream", headers, body)?
+}
+/// Builds an HTTP/1.1 SSE request (`Accept: text/event-stream`) for an `http` or `https` URL
+/// without failing `http.NoTls`, matching `http.request_text_tls`.
+pub fn http.sse_request_tls(method: http.Method, url: str, headers: str, body: str) -> str fails { http.BadUrl } {
+    request_text_body(method, http.parse_url(url)?, "text/event-stream", headers, body)?
+}

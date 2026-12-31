@@ -1,0 +1,1022 @@
+/// Typed HTTP parameter (`@derive(http.ParamValue)`) and query-string (`@derive(http.Query)`)
+/// codecs implemented via `std.meta.DerivePlan.Emit` with zero compiler changes.
+///
+/// Naming note: `pkg/http/app/routes.blood` already exports the legacy `pub struct Param { name, value }`
+/// in `namespace http`, so the typed parameter codec trait is named [[ParamValue]] (paralleling
+/// `cli.Value`) rather than `http.Param`.
+///
+/// Attribute note: `std.meta` (`compiler/eval/schema/describe.blood:schema_attrs_at`) exposes only
+/// the single attribute block matching a derived trait's `attr_owner`, with named `key: value`
+/// arguments validated against its `attrs:` struct. Configure variants with
+/// `@http.ParamValue(name: "...")` and query struct fields with
+/// `@http.Query(name: "...", last_wins)`.
+///
+/// Query-string semantics:
+/// - Keys and values decode per `application/x-www-form-urlencoded` (`+` -> space, strict `%XX`
+///   hex and UTF-8 via `std.url.decode_component`). Malformed escapes in keys fail with
+///   [[QueryError.MalformedQuery]]; malformed escapes in values fail with
+///   [[QueryError.InvalidField]].
+/// - Empty `&`-delimited segments are skipped; `=` splits on its first occurrence; bare keys
+///   without `=` carry the empty value `""` (matching `std.url.next_param` and [[Form.parse]], so
+///   bare `?flag` is rejected for `bool` and numeric fields and yields `""` for `str`).
+/// - Unknown keys are ignored (after validating their percent-escapes).
+/// - Required scalar fields without a declared default fail with [[QueryError.MissingField]].
+/// - Fields with a declared default initializer (`limit: u64 = 20`) keep that default when absent.
+/// - `Option<T>` defaults to `Option.None` when absent; `Vec<T>` collects repeated keys in order.
+/// - Duplicate keys on scalar and `Option<T>` fields fail with [[QueryError.DuplicateField]]
+///   unless marked `@http.Query(last_wins: true)`.
+///
+/// Covers [[ParamError]], [[ParamValue.Attrs]], [[ParamValue]], [[derive_param_value]],
+/// [[QueryError]], [[Query.Attrs]], [[Query]], [[derive_query]], [[parse_query_pairs]],
+/// [[parse_query]], [[format_query]].
+namespace http
+
+/// Failure returned when decoding a single HTTP path, query, header, or cookie parameter.
+@derive(Eq, Show)
+pub enum ParamError {
+    /// A `%` escape was truncated, held non-hex digits, or decoded to invalid UTF-8.
+    MalformedEscape { at: u64 },
+    /// A numeric parameter was syntactically decimal but outside the target type's range.
+    Overflow { text: str, expected: str },
+    /// The decoded text did not match the target type's grammar or allowed variants.
+    InvalidValue { text: str, expected: str },
+}
+
+impl Status for ParamError {
+    fn status(_e: Self) -> u16 { 400u16 }
+}
+
+/// Human-readable diagnostic for a [[ParamError]].
+pub fn ParamError.describe(err: ParamError) -> str {
+    match err {
+        ParamError.MalformedEscape { at } => "malformed percent-escape or invalid UTF-8 at byte ${at}",
+        ParamError.Overflow { text, expected } => "value '${text}' overflows ${expected}",
+        ParamError.InvalidValue { text, expected } => "invalid value '${text}'; expected ${expected}",
+    }
+}
+
+/// Attribute keys accepted inside `@http.ParamValue(...)` on unit enum variants.
+pub struct ParamValue.Attrs {
+    /// Explicit wire spelling for a unit enum variant (replaces default exact/lowercase matching).
+    pub name: str = "",
+}
+
+/// Typed parser and unescaped formatter for a single HTTP parameter value.
+///
+/// `from_param` parses an already percent-decoded parameter value (callers at the path-segment
+/// boundary decode `%XX` escapes via `std.url.decode_segment` first). `write_param`
+/// appends the canonical unescaped representation; callers building URLs or queries apply RFC
+/// 3986 percent-encoding once at the boundary via `std.url.encode_component`.
+@deriver(
+    derive_param_value,
+    attrs: ParamValue.Attrs,
+    uses: [ParamError, http.internal.param_write_val, http.internal.param_write_lit],
+)
+pub trait ParamValue {
+    /// Parses a single already percent-decoded parameter value.
+    fn from_param(value: str) -> Self from {} fails { ParamError }
+    /// Appends the canonical unescaped textual form of `value` to `out`.
+    fn write_param(value: Self, mut out: str)
+}
+
+/// Strictly decodes `%XX` escapes and UTF-8 in `raw` (leaving `+` literal).
+pub fn http.internal.decode_param_raw(raw: str) -> str fails { ParamError } {
+    let out: str = ""
+    try {
+        std.url.decode_segment(raw, mut out)?
+    } catch {
+        std.Malformed { at } => fail ParamError.MalformedEscape { at },
+    }
+    out
+}
+
+/// Appends `value`'s unescaped [[ParamValue]] text to `out` (helper for derived impls).
+@inline
+pub fn http.internal.param_write_val<T: ParamValue>(value: T, mut out: str) {
+    ParamValue.write_param<T>(value, mut out)
+}
+
+/// Appends a literal string `lit` to `out` (helper for derived unit-enum impls).
+@inline
+pub fn http.internal.param_write_lit(mut out: str, lit: str) {
+    out.push(lit)
+}
+
+/// Formats `value` as its unescaped [[ParamValue]] string.
+pub fn format_param<T: ParamValue>(value: T) -> str {
+    let out: str = ""
+    ParamValue.write_param<T>(value, mut out)
+    out
+}
+
+priv fn parse_unsigned_param(value: str, max_val: u64, expected: str) -> u64 fails { ParamError } {
+    let v: u64 = try {
+        std.num.parse_u64(value)?
+    } catch {
+        std.Overflow {} => fail ParamError.Overflow { text: value.clone(), expected: expected.clone() },
+        std.Malformed { .. } => fail ParamError.InvalidValue { text: value.clone(), expected: expected.clone() },
+    }
+    if v > max_val {
+        fail ParamError.Overflow { text: value.clone(), expected: expected.clone() }
+    }
+    v
+}
+
+priv fn parse_signed_param(value: str, min_val: i64, max_val: i64, expected: str) -> i64 fails { ParamError } {
+    let v: i64 = try {
+        std.num.parse_i64(value)?
+    } catch {
+        std.Overflow {} => fail ParamError.Overflow { text: value.clone(), expected: expected.clone() },
+        std.Malformed { .. } => fail ParamError.InvalidValue { text: value.clone(), expected: expected.clone() },
+    }
+    if v < min_val || v > max_val {
+        fail ParamError.Overflow { text: value.clone(), expected: expected.clone() }
+    }
+    v
+}
+
+impl ParamValue for str {
+    fn from_param(value: str) -> Self fails { ParamError } {
+        value.clone()
+    }
+    fn write_param(value: Self, mut out: str) {
+        out.push(value)
+    }
+}
+
+impl ParamValue for u8 {
+    fn from_param(value: str) -> Self fails { ParamError } {
+        let v: u64 = parse_unsigned_param(value, std.u8.MAX.to_u64(), "u8")?
+        v.to_u8()
+    }
+    fn write_param(value: Self, mut out: str) {
+        std.text.push_u64(mut out, value.to_u64())
+    }
+}
+
+impl ParamValue for u16 {
+    fn from_param(value: str) -> Self fails { ParamError } {
+        let v: u64 = parse_unsigned_param(value, std.u16.MAX.to_u64(), "u16")?
+        v.to_u16()
+    }
+    fn write_param(value: Self, mut out: str) {
+        std.text.push_u64(mut out, value.to_u64())
+    }
+}
+
+impl ParamValue for u32 {
+    fn from_param(value: str) -> Self fails { ParamError } {
+        let v: u64 = parse_unsigned_param(value, std.u32.MAX.to_u64(), "u32")?
+        v.to_u32()
+    }
+    fn write_param(value: Self, mut out: str) {
+        std.text.push_u64(mut out, value.to_u64())
+    }
+}
+
+impl ParamValue for u64 {
+    fn from_param(value: str) -> Self fails { ParamError } {
+        parse_unsigned_param(value, std.u64.MAX, "u64")?
+    }
+    fn write_param(value: Self, mut out: str) {
+        std.text.push_u64(mut out, value)
+    }
+}
+
+impl ParamValue for i8 {
+    fn from_param(value: str) -> Self fails { ParamError } {
+        let v: i64 = parse_signed_param(value, std.i8.MIN.to_i64(), std.i8.MAX.to_i64(), "i8")?
+        v.to_i8()
+    }
+    fn write_param(value: Self, mut out: str) {
+        std.text.push_i64(mut out, value.to_i64())
+    }
+}
+
+impl ParamValue for i16 {
+    fn from_param(value: str) -> Self fails { ParamError } {
+        let v: i64 = parse_signed_param(value, std.i16.MIN.to_i64(), std.i16.MAX.to_i64(), "i16")?
+        v.to_i16()
+    }
+    fn write_param(value: Self, mut out: str) {
+        std.text.push_i64(mut out, value.to_i64())
+    }
+}
+
+impl ParamValue for i32 {
+    fn from_param(value: str) -> Self fails { ParamError } {
+        let v: i64 = parse_signed_param(value, std.i32.MIN.to_i64(), std.i32.MAX.to_i64(), "i32")?
+        v.to_i32()
+    }
+    fn write_param(value: Self, mut out: str) {
+        std.text.push_i64(mut out, value.to_i64())
+    }
+}
+
+impl ParamValue for i64 {
+    fn from_param(value: str) -> Self fails { ParamError } {
+        parse_signed_param(value, std.i64.MIN, std.i64.MAX, "i64")?
+    }
+    fn write_param(value: Self, mut out: str) {
+        std.text.push_i64(mut out, value)
+    }
+}
+
+impl ParamValue for bool {
+    fn from_param(value: str) -> Self fails { ParamError } {
+        if value.eq_ignore_ascii_case("true") || value == "1" {
+            true
+        } else if value.eq_ignore_ascii_case("false") || value == "0" {
+            false
+        } else {
+            fail ParamError.InvalidValue {
+                text: value.clone(),
+                expected: "bool (`true`, `false`, `1`, or `0`)",
+            }
+        }
+    }
+    fn write_param(value: Self, mut out: str) {
+        if value { out.push("true") } else { out.push("false") }
+    }
+}
+
+// ── Query-string runtime ────────────────────────────────────────────────────────────────────
+
+/// Failure returned when decoding an HTTP query string into a `@derive(http.Query)` struct.
+@derive(Eq, Show)
+pub enum QueryError {
+    /// A query key held a malformed `%` escape or invalid UTF-8 at byte offset `at`.
+    MalformedQuery { at: u64, detail: str },
+    /// A required field without a default was absent from the query string.
+    MissingField { name: str },
+    /// A scalar or `Option<T>` field appeared more than once without `last_wins: true`.
+    DuplicateField { name: str },
+    /// A field's value failed percent-decoding, UTF-8 validation, or typed parsing.
+    InvalidField { name: str, detail: str },
+}
+
+impl Status for QueryError {
+    fn status(_e: Self) -> u16 { 400u16 }
+}
+
+/// Human-readable diagnostic for a [[QueryError]].
+pub fn QueryError.describe(err: QueryError) -> str {
+    match err {
+        QueryError.MalformedQuery { at, detail } => "${detail} at byte ${at}",
+        QueryError.MissingField { name } => "missing required query parameter '${name}'",
+        QueryError.DuplicateField { name } => "duplicate query parameter '${name}'",
+        QueryError.InvalidField { name, detail } => "invalid query parameter '${name}': ${detail}",
+    }
+}
+
+/// Attribute keys accepted inside `@http.Query(...)` on struct fields.
+pub struct Query.Attrs {
+    /// Explicit query-string key name (defaults to the field's own name).
+    pub name: str = "",
+    /// Accept repeated occurrences of a scalar or `Option<T>` field, keeping the last value.
+    pub last_wins: bool = false,
+}
+
+/// Typed query-string decoder and encoder derived via `@derive(http.Query)`.
+@deriver(
+    derive_query,
+    attrs: Query.Attrs,
+    uses: [
+        QueryError,
+        parse_query_pairs,
+        http.internal.query_has_key,
+        http.internal.query_decode_req,
+        http.internal.query_decode_opt,
+        http.internal.query_decode_vec,
+        http.internal.query_write_req,
+        http.internal.query_write_opt,
+        http.internal.query_write_vec,
+    ],
+)
+pub trait Query {
+    /// Parses a raw query string (without a leading `?`) into `Self`.
+    fn from_query(raw: str) -> Self from {} fails { QueryError }
+    /// Decodes `Self` from already-parsed `(key, value)` pairs.
+    fn from_query_pairs(pairs: [(str, str)]) -> Self from {} fails { QueryError }
+    /// Appends bare encoded query parameters for `value` to `out` (without a leading `?`),
+    /// separating pairs with `&` and updating `has_any`.
+    fn write_query(value: Self, mut out: str, mut has_any: bool)
+}
+
+/// Parses `raw` (excluding a leading `?`) into `Q` via its [[Query]] implementation.
+pub fn parse_query<Q: Query>(raw: str) -> Q fails { QueryError } {
+    Q.from_query(raw)?
+}
+
+/// Formats `value` as a bare query string (`key=value&...`, without a leading `?`; empty when no
+/// fields emit a parameter).
+pub fn format_query<Q: Query>(value: Q) -> str {
+    let out: str = ""
+    let has_any: bool = false
+    Q.write_query(value, mut out, mut has_any)
+    out
+}
+
+/// Strictly splits and decodes `raw` (`application/x-www-form-urlencoded`, excluding a leading `?`)
+/// into `(key, value)` pairs, surfacing [[QueryError]] via `fails`.
+pub fn parse_query_pairs(raw: str) -> Vec<(str, str)> fails { QueryError } {
+    let bs: [u8] = raw
+    let n: u64 = bs.len()
+    let out: Vec<(str, str)> = Vec.new()
+    if n == 0u64 {
+        return out
+    }
+    let at: u64 = 0u64
+    loop {
+        let amp: u64 = std.bytes.find_byte(bs, at, n, '&')
+        if amp > at {
+            let eq: u64 = std.bytes.find_byte(bs, at, amp, '=')
+            let key: str = ""
+            try {
+                std.url.decode_component(raw[at..eq], mut key)?
+            } catch {
+                std.Malformed { at: off } => {
+                    fail QueryError.MalformedQuery {
+                        at: at + off,
+                        detail: "malformed percent-escape or invalid UTF-8 in query key",
+                    }
+                },
+            }
+            let val: str = ""
+            if eq < amp {
+                try {
+                    std.url.decode_component(raw[eq + 1u64..amp], mut val)?
+                } catch {
+                    std.Malformed { .. } => {
+                        fail QueryError.InvalidField {
+                            name: key,
+                            detail: "malformed percent-escape or invalid UTF-8",
+                        }
+                    },
+                }
+            }
+            out.push((key, val))
+        }
+        if amp >= n { break }
+        at = amp + 1u64
+    }
+    out
+}
+
+/// Returns `true` when `pairs` contains at least one entry matching `key`.
+pub fn http.internal.query_has_key(pairs: [(str, str)], key: str) -> bool {
+    for (k, _) in pairs {
+        if k == key { break true }
+    } else {
+        false
+    }
+}
+
+priv fn decode_query_scalar<T: ParamValue>(key: str, decoded: str) -> T fails { QueryError } {
+    try {
+        ParamValue.from_param<T>(decoded)?
+    } catch {
+        error => fail QueryError.InvalidField {
+            name: key.clone(),
+            detail: ParamError.describe(error),
+        },
+    }
+}
+
+/// Decodes a required scalar query field named `key` from `pairs`.
+pub fn http.internal.query_decode_req<T: ParamValue>(pairs: [(str, str)], key: str, last_wins: bool) -> T fails { QueryError } {
+    http.internal.query_decode_opt<T>(pairs, key, last_wins)? ?? fail QueryError.MissingField { name: key.clone() }
+}
+
+/// Decodes an optional query field named `key` from `pairs`.
+pub fn http.internal.query_decode_opt<T: ParamValue>(pairs: [(str, str)], key: str, last_wins: bool) -> Option<T> fails { QueryError } {
+    let found: Option<u64> = .None
+    for i in 0u64..pairs.len() {
+        let (k, _) = pairs[i]
+        if k == key {
+            if found is .Some(_) && !last_wins {
+                fail QueryError.DuplicateField { name: key.clone() }
+            }
+            found = .Some(i)
+        }
+    }
+    let .Some(idx) = found else {
+        return .None
+    }
+    let (_, raw_val) = pairs[idx]
+    .Some(decode_query_scalar<T>(key, raw_val)?)
+}
+
+/// Collects and decodes every occurrence of `key` in `pairs` in order.
+pub fn http.internal.query_decode_vec<T: ParamValue>(pairs: [(str, str)], key: str) -> Vec<T> fails { QueryError } {
+    let out: Vec<T> = Vec.new()
+    for i in 0u64..pairs.len() {
+        let (k, raw_val) = pairs[i]
+        if k == key {
+            out.push(decode_query_scalar<T>(key, raw_val)?)
+        }
+    }
+    out
+}
+
+/// Appends one RFC 3986 percent-encoded `key=value` pair to `out` (no leading `?`), inserting `&`
+/// when `has_any` is `true`.
+pub fn http.internal.query_write_req<T: ParamValue>(key: str, value: T, mut out: str, mut has_any: bool) {
+    if has_any {
+        std.text.push_byte(mut out, '&')
+    } else {
+        has_any = true
+    }
+    std.url.encode_component(mut out, key)
+    std.text.push_byte(mut out, '=')
+    let tmp: str = ""
+    ParamValue.write_param<T>(value, mut tmp)
+    std.url.encode_component(mut out, tmp)
+}
+
+/// Appends one query pair when `value` is `Some`.
+pub fn http.internal.query_write_opt<T: ParamValue>(key: str, value: Option<T>, mut out: str, mut has_any: bool) {
+    if value is .Some(v) {
+        http.internal.query_write_req<T>(key, v, mut out, mut has_any)
+    }
+}
+
+/// Appends one repeated query pair per element of `values`.
+pub fn http.internal.query_write_vec<T: ParamValue>(key: str, values: Vec<T>, mut out: str, mut has_any: bool) {
+    for v in values {
+        http.internal.query_write_req<T>(key, v, mut out, mut has_any)
+    }
+}
+
+// ── Shared comptime reflection helpers ──────────────────────────────────────────────────────
+
+priv fn dq_refuse(field: str, reason: str) -> std.meta.Refused {
+    std.meta.Refused { field: field.clone(), reason: reason.clone() }
+}
+
+priv fn dq_has_type_param(s: std.meta.Schema, ty: std.meta.Ty, depth: u64) -> bool {
+    if depth >= 32u64 || ty.id >= s.types.len() { return false }
+    match s.types[ty.id] {
+        std.meta.TyNode.Param { .. } => true,
+        std.meta.TyNode.Named { args, .. } => {
+            for a in args {
+                if dq_has_type_param(s, a, depth + 1u64) { break true }
+            } else { false }
+        },
+        std.meta.TyNode.Tuple { items } => {
+            for it in items {
+                if dq_has_type_param(s, it, depth + 1u64) { break true }
+            } else { false }
+        },
+        std.meta.TyNode.Slice { elem }
+            | std.meta.TyNode.Array { elem, .. }
+            | std.meta.TyNode.Buf { elem }
+            | std.meta.TyNode.View { elem }
+            | std.meta.TyNode.Mut { elem } => dq_has_type_param(s, elem, depth + 1u64),
+        _ => false,
+    }
+}
+
+priv fn dq_is_positional_fields(fields: Vec<std.meta.Field>) -> bool {
+    if fields.len() == 0u64 { return false }
+    let name: str = fields[0u64].name
+    name.len() > 0u64 && name.byte(0u64) >= '0' && name.byte(0u64) <= '9'
+}
+
+priv fn dq_bind_step(
+    mut b: std.meta.Builder,
+    mut steps: Vec<std.meta.Step>,
+    name: str,
+    ty: std.meta.Ty,
+    value: std.meta.Expr,
+) -> std.meta.Expr {
+    steps.push(std.meta.Step.Let { name: name.clone(), ty, value })
+    std.meta.local(mut b, name)
+}
+
+priv fn dq_check_non_linear_ty(s: std.meta.Schema, field: str, ty: std.meta.Ty, trait_name: str) fails { std.meta.Refused } {
+    if ty.id >= s.types.len() {
+        fail dq_refuse(field, "unknown field type in `${trait_name}`")
+    }
+    match s.types[ty.id] {
+        std.meta.TyNode.Named { def, .. } => {
+            let info = std.meta.def_info(s, def)
+            match info.shape {
+                std.meta.DefShape.Struct { linear: true, .. }
+                    | std.meta.DefShape.Enum { linear: true, .. } => {
+                    fail dq_refuse(field, "`${trait_name}` does not support linear type `${info.name}`")
+                },
+                std.meta.DefShape.Service { .. }
+                    | std.meta.DefShape.Trait { .. }
+                    | std.meta.DefShape.Fn { .. } => {
+                    fail dq_refuse(field, "`${trait_name}` does not support non-value type `${info.name}`")
+                },
+                _ => (),
+            }
+        },
+        std.meta.TyNode.Str | std.meta.TyNode.Bool | std.meta.TyNode.Scalar { .. } => (),
+        _ => fail dq_refuse(field, "unsupported field type in `${trait_name}`"),
+    }
+}
+
+priv fn dq_check_non_generic_target(s: std.meta.Schema, info: std.meta.DefInfo, trait_name: str) fails { std.meta.Refused } {
+    if info.type_args.len() > 0u64 || info.generic_path.len() > 0u64 {
+        fail dq_refuse("", "`${trait_name}` does not support generic types")
+    }
+    match info.shape {
+        std.meta.DefShape.Struct { fields, .. } => {
+            for f in fields {
+                if dq_has_type_param(s, f.ty, 0u64) {
+                    fail dq_refuse(f.name, "`${trait_name}` does not support generic types")
+                }
+            }
+        },
+        std.meta.DefShape.Enum { variants, .. } => {
+            for v in variants {
+                for f in v.fields {
+                    if dq_has_type_param(s, f.ty, 0u64) {
+                        fail dq_refuse(f.name, "`${trait_name}` does not support generic types")
+                    }
+                }
+            }
+        },
+        _ => (),
+    }
+}
+
+// ── `@derive(http.ParamValue)` ──────────────────────────────────────────────────────────────
+
+priv fn build_param_struct(
+    s: std.meta.Schema,
+    mut b: std.meta.Builder,
+    fields: Vec<std.meta.Field>,
+    write_fn: std.meta.Def,
+) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    if fields.len() != 1u64 {
+        fail dq_refuse("", "`http.ParamValue` on a struct requires exactly one field (a newtype)")
+    }
+    let f = fields[0u64]
+    if f.refined is .Some(_) {
+        fail dq_refuse(f.name, "`http.ParamValue` does not support refined fields")
+    }
+    if std.meta.has_attr(f.attrs, "name")? {
+        fail dq_refuse(f.name, "`@http.ParamValue(name: ...)` is only valid on unit enum variants")
+    }
+    if std.meta.is_self(s, f.ty) {
+        fail dq_refuse(f.name, "`http.ParamValue` newtype cannot directly contain itself")
+    }
+    if std.meta.ty_node(s, f.ty) is std.meta.TyNode.Named { def, .. } && def.id == s.target.id {
+        fail dq_refuse(f.name, "`http.ParamValue` newtype cannot directly contain itself")
+    }
+    dq_check_non_linear_ty(s, f.name, f.ty, "http.ParamValue")?
+    if dq_is_positional_fields(fields) {
+        fail dq_refuse("", "`http.ParamValue` requires a struct with a named field")
+    }
+    let val_p: std.meta.Expr = std.meta.param(mut b, 0u32)
+    let inner_call: std.meta.Expr = std.meta.trait_call_typed(
+        mut b,
+        s.trait_def,
+        "from_param",
+        [f.ty],
+        [std.meta.read_arg(val_p)],
+    )
+    let decoded: std.meta.Expr = std.meta.push_expr(mut b, std.meta.ExprNode.Propagate { value: inner_call })
+    let constructed: std.meta.Expr = std.meta.quote_record(
+        mut b,
+        s.target,
+        [std.meta.FieldInit { name: f.name.clone(), value: decoded }],
+    )
+    let from_body: std.meta.Expr = constructed
+
+    let val_param: std.meta.Expr = std.meta.param(mut b, 0u32)
+    let out_param: std.meta.Expr = std.meta.param(mut b, 1u32)
+    let fld: std.meta.Expr = std.meta.field_expr(mut b, val_param, f.name)
+    let write_body: std.meta.Expr = std.meta.push_expr(
+        mut b,
+        std.meta.ExprNode.Call {
+            callee: write_fn,
+            type_args: [f.ty],
+            has_member: false,
+            member: "",
+            args: [std.meta.read_arg(fld), std.meta.inout_arg(out_param)],
+        },
+    )
+
+    std.meta.emit(
+        b,
+        [
+            std.meta.ImplFn { name: "from_param", overflow: .Default, body: from_body },
+            std.meta.ImplFn { name: "write_param", overflow: .Default, body: write_body },
+        ],
+    )
+}
+
+priv fn build_param_enum(
+    s: std.meta.Schema,
+    mut b: std.meta.Builder,
+    variants: Vec<std.meta.Variant>,
+    err_def: std.meta.Def,
+    write_lit_fn: std.meta.Def,
+) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let nv: u64 = variants.len()
+    if nv == 0u64 {
+        fail dq_refuse("", "`http.ParamValue` requires an enum with at least one variant")
+    }
+    let canonicals: Vec<str> = Vec.with_capacity(nv)
+    let alternates: Vec<str> = Vec.with_capacity(nv)
+    let seen: Set<str> = Set.new()
+    for v in variants {
+        if v.fields.len() > 0u64 {
+            fail dq_refuse(v.name, "`http.ParamValue` only supports unit enum variants (no payload fields)")
+        }
+        let has_name: bool = std.meta.has_attr(v.attrs, "name")?
+        let canon: str = if has_name {
+            let r: str = std.meta.attr_str(v.attrs, "name", "")?
+            if r.len() == 0u64 {
+                fail dq_refuse(v.name, "`@http.ParamValue(name: ...)` must not be empty")
+            }
+            r
+        } else {
+            std.text.lower(v.name)
+        }
+        let alt: str = if !has_name && canon != v.name { v.name.clone() } else { "" }
+        if !seen.insert(canon.clone()) || (alt.len() > 0u64 && !seen.insert(alt.clone())) {
+            fail dq_refuse(v.name, "duplicate `http.ParamValue` spelling for variant `${v.name}`")
+        }
+        canonicals.push(canon)
+        alternates.push(alt)
+    }
+    let expected: str = if nv == 1u64 {
+        "`${canonicals[0u64]}`"
+    } else {
+        "one of: ${std.text.join(canonicals, ", ")}"
+    }
+    let val_p: std.meta.Expr = std.meta.param(mut b, 0u32)
+    let exp_lit: std.meta.Expr = std.meta.str_lit(mut b, expected)
+    let bad_err: std.meta.Expr = std.meta.push_expr(
+        mut b,
+        std.meta.ExprNode.EnumInit {
+            ty: err_def,
+            type_args: [],
+            variant: "InvalidValue",
+            fields: [
+                std.meta.FieldInit { name: "text", value: quote { $val_p.clone() } },
+                std.meta.FieldInit { name: "expected", value: exp_lit },
+            ],
+        },
+    )
+    let chain: std.meta.Expr = std.meta.push_expr(mut b, std.meta.ExprNode.Fail { value: bad_err })
+    let target: std.meta.Def = s.target
+    for ri in 0u64..nv {
+        let i: u64 = nv - 1u64 - ri
+        let vname: str = variants[i].name.clone()
+        let canon: str = canonicals[i].clone()
+        let alt: str = alternates[i].clone()
+        let c1: std.meta.Expr = quote { $val_p == $canon }
+        let cond: std.meta.Expr = if alt.len() > 0u64 {
+            quote { $c1 || $val_p == $alt }
+        } else {
+            c1
+        }
+        let unit_v: std.meta.Expr = std.meta.enum_unit(mut b, target, vname)
+        chain = std.meta.if_expr(mut b, cond, unit_v, chain)
+    }
+    let from_body: std.meta.Expr = chain
+
+    let val_param: std.meta.Expr = std.meta.param(mut b, 0u32)
+    let out_param: std.meta.Expr = std.meta.param(mut b, 1u32)
+    let arms: Vec<std.meta.MatchArm> = Vec.with_capacity(nv)
+    for i in 0u64..nv {
+        let pat: std.meta.Pat = std.meta.push_pat(
+            mut b,
+            std.meta.PatNode.Variant { ty: target, variant: variants[i].name.clone(), fields: [] },
+        )
+        let lit: std.meta.Expr = std.meta.str_lit(mut b, canonicals[i])
+        let call: std.meta.Expr = std.meta.fn_call(
+            mut b,
+            write_lit_fn,
+            [std.meta.inout_arg(out_param), std.meta.read_arg(lit)],
+        )
+        arms.push(std.meta.arm(mut b, pat, call))
+    }
+    let write_body: std.meta.Expr = std.meta.match_expr(mut b, val_param, arms)
+
+    std.meta.emit(
+        b,
+        [
+            std.meta.ImplFn { name: "from_param", overflow: .Default, body: from_body },
+            std.meta.ImplFn { name: "write_param", overflow: .Default, body: write_body },
+        ],
+    )
+}
+
+priv fn build_param_value(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let info = std.meta.def_info(s, s.target)
+    dq_check_non_generic_target(s, info, "http.ParamValue")?
+    let err_def: std.meta.Def = std.meta.declared_use(s, "http.ParamError")?
+    let write_fn: std.meta.Def = std.meta.declared_use(s, "http.internal.param_write_val")?
+    let write_lit_fn: std.meta.Def = std.meta.declared_use(s, "http.internal.param_write_lit")?
+    let b: std.meta.Builder = std.meta.builder(s)
+    match info.shape {
+        std.meta.DefShape.Struct { linear: true, .. } => {
+            fail dq_refuse("", "`http.ParamValue` cannot be derived for a linear struct")
+        },
+        std.meta.DefShape.Struct { linear: false, fields } => {
+            build_param_struct(s, mut b, fields, write_fn)?
+        },
+        std.meta.DefShape.Enum { linear: true, .. } => {
+            fail dq_refuse("", "`http.ParamValue` cannot be derived for a linear enum")
+        },
+        std.meta.DefShape.Enum { linear: false, variants } => {
+            build_param_enum(s, mut b, variants, err_def, write_lit_fn)?
+        },
+        _ => fail dq_refuse("", "`http.ParamValue` can only be derived for a single-field struct or unit enum"),
+    }
+}
+
+/// Compile-time deriver for `@derive(http.ParamValue)`.
+@budget(max_steps: 2000000)
+pub fn derive_param_value(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try {
+        build_param_value(s)?
+    } catch {
+        std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason },
+    }
+}
+
+// ── `@derive(http.Query)` ───────────────────────────────────────────────────────────────────
+
+@derive(Copy)
+priv enum QueryFieldKind {
+    Scalar,
+    Opt,
+    Many,
+}
+
+priv struct QueryFieldPlan {
+    priv name: str,
+    priv key: str,
+    priv kind: QueryFieldKind,
+    priv inner_ty: std.meta.Ty,
+    priv last_wins: bool,
+    priv has_default: bool,
+}
+
+priv fn plan_query_field(
+    s: std.meta.Schema,
+    f: std.meta.Field,
+    trait_name: str,
+) -> (QueryFieldKind, std.meta.Ty) fails { std.meta.Refused } {
+    if f.refined is .Some(_) {
+        fail dq_refuse(f.name, "`${trait_name}` does not support refined fields")
+    }
+    match std.meta.instance_item(s, f.ty, "std.Option") {
+        .Some(inner) => {
+            if std.meta.instance_item(s, inner, "std.Option") is .Some(_)
+                || std.meta.instance_item(s, inner, "std.Vec") is .Some(_)
+            {
+                fail dq_refuse(f.name, "`${trait_name}` does not support nested `Option`/`Vec` on `${f.name}`")
+            }
+            dq_check_non_linear_ty(s, f.name, inner, trait_name)?
+            (.Opt, inner)
+        },
+        .None => match std.meta.instance_item(s, f.ty, "std.Vec") {
+            .Some(inner) => {
+                if std.meta.instance_item(s, inner, "std.Option") is .Some(_)
+                    || std.meta.instance_item(s, inner, "std.Vec") is .Some(_)
+                {
+                    fail dq_refuse(f.name, "`${trait_name}` does not support nested `Option`/`Vec` on `${f.name}`")
+                }
+                dq_check_non_linear_ty(s, f.name, inner, trait_name)?
+                (.Many, inner)
+            },
+            .None => {
+                dq_check_non_linear_ty(s, f.name, f.ty, trait_name)?
+                (.Scalar, f.ty)
+            },
+        },
+    }
+}
+
+priv fn emit_query_read(
+    mut b: std.meta.Builder,
+    pairs: std.meta.Expr,
+    plan: QueryFieldPlan,
+    req_fn: std.meta.Def,
+    opt_fn: std.meta.Def,
+    vec_fn: std.meta.Def,
+) -> std.meta.Expr {
+    let key_lit: std.meta.Expr = std.meta.str_lit(mut b, plan.key)
+    let lw_lit: std.meta.Expr = std.meta.bool_lit(mut b, plan.last_wins)
+    let call: std.meta.Expr = match plan.kind {
+        .Scalar => std.meta.push_expr(
+            mut b,
+            std.meta.ExprNode.Call {
+                callee: req_fn,
+                type_args: [plan.inner_ty],
+                has_member: false,
+                member: "",
+                args: [
+                    std.meta.read_arg(pairs),
+                    std.meta.read_arg(key_lit),
+                    std.meta.read_arg(lw_lit),
+                ],
+            },
+        ),
+        .Opt => std.meta.push_expr(
+            mut b,
+            std.meta.ExprNode.Call {
+                callee: opt_fn,
+                type_args: [plan.inner_ty],
+                has_member: false,
+                member: "",
+                args: [
+                    std.meta.read_arg(pairs),
+                    std.meta.read_arg(key_lit),
+                    std.meta.read_arg(lw_lit),
+                ],
+            },
+        ),
+        .Many => std.meta.push_expr(
+            mut b,
+            std.meta.ExprNode.Call {
+                callee: vec_fn,
+                type_args: [plan.inner_ty],
+                has_member: false,
+                member: "",
+                args: [std.meta.read_arg(pairs), std.meta.read_arg(key_lit)],
+            },
+        ),
+    }
+    std.meta.push_expr(mut b, std.meta.ExprNode.Propagate { value: call })
+}
+
+priv fn build_query(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let info = std.meta.def_info(s, s.target)
+    dq_check_non_generic_target(s, info, "http.Query")?
+    let fields: Vec<std.meta.Field> = match info.shape {
+        std.meta.DefShape.Struct { linear: true, .. } => {
+            fail dq_refuse("", "`http.Query` cannot be derived for a linear struct")
+        },
+        std.meta.DefShape.Struct { linear: false, fields } => fields,
+        _ => fail dq_refuse("", "`http.Query` can only be derived for a non-linear struct"),
+    }
+    if dq_is_positional_fields(fields) {
+        fail dq_refuse("", "`http.Query` requires a struct with named fields")
+    }
+    let _ = std.meta.declared_use(s, "http.QueryError")?
+    let parse_pairs_fn: std.meta.Def = std.meta.declared_use(s, "http.parse_query_pairs")?
+    let has_key_fn: std.meta.Def = std.meta.declared_use(s, "http.internal.query_has_key")?
+    let req_fn: std.meta.Def = std.meta.declared_use(s, "http.internal.query_decode_req")?
+    let opt_fn: std.meta.Def = std.meta.declared_use(s, "http.internal.query_decode_opt")?
+    let vec_fn: std.meta.Def = std.meta.declared_use(s, "http.internal.query_decode_vec")?
+    let w_req_fn: std.meta.Def = std.meta.declared_use(s, "http.internal.query_write_req")?
+    let w_opt_fn: std.meta.Def = std.meta.declared_use(s, "http.internal.query_write_opt")?
+    let w_vec_fn: std.meta.Def = std.meta.declared_use(s, "http.internal.query_write_vec")?
+
+    let plans: Vec<QueryFieldPlan> = Vec.with_capacity(fields.len())
+    let seen_keys: Set<str> = Set.new<str>()
+    for f in fields {
+        let key: str = if std.meta.has_attr(f.attrs, "name")? {
+            let r: str = std.meta.attr_str(f.attrs, "name", "")?
+            if r.len() == 0u64 {
+                fail dq_refuse(f.name, "`@http.Query(name: ...)` must not be empty")
+            }
+            r
+        } else {
+            f.name.clone()
+        }
+        if !seen_keys.insert(key.clone()) {
+            fail dq_refuse(f.name, "duplicate query parameter key `${key}`")
+        }
+        let last_wins: bool = std.meta.attr_bool(f.attrs, "last_wins")?
+        let (kind, inner_ty) = plan_query_field(s, f, "http.Query")?
+        if kind is .Many && last_wins {
+            fail dq_refuse(f.name, "`last_wins: true` is not meaningful on a repeated `Vec<T>` query field")
+        }
+        let has_default: bool = !(f.default is std.meta.Default.Required)
+        plans.push(QueryFieldPlan {
+            name: f.name.clone(),
+            key,
+            kind,
+            inner_ty,
+            last_wins,
+            has_default,
+        })
+    }
+
+    let b: std.meta.Builder = std.meta.builder(s)
+    let target: std.meta.Def = s.target
+    let trait_def: std.meta.Def = s.trait_def
+    let self_ty: std.meta.Ty = std.meta.push_ty(mut b, std.meta.TyNode.SelfType)
+
+    // 1. from_query(raw: str) -> Self fails { QueryError }
+    let raw_p: std.meta.Expr = std.meta.param(mut b, 0u32)
+    let parsed_call: std.meta.Expr = std.meta.fn_call(mut b, parse_pairs_fn, [std.meta.read_arg(raw_p)])
+    let parsed_prop: std.meta.Expr = std.meta.push_expr(mut b, std.meta.ExprNode.Propagate { value: parsed_call })
+    let from_pairs_call: std.meta.Expr = std.meta.trait_call_typed(
+        mut b,
+        trait_def,
+        "from_query_pairs",
+        [self_ty],
+        [std.meta.read_arg(parsed_prop)],
+    )
+    let from_query_body: std.meta.Expr = std.meta.push_expr(mut b, std.meta.ExprNode.Propagate { value: from_pairs_call })
+
+    // 2. from_query_pairs(pairs: [(str, str)]) -> Self fails { QueryError }
+    let pairs_p: std.meta.Expr = std.meta.param(mut b, 0u32)
+    let from_pairs_body: std.meta.Expr = if plans.len() == 0u64 {
+        let empty_val: std.meta.Expr = std.meta.quote_record(mut b, target, [])
+        empty_val
+    } else {
+        let steps: Vec<std.meta.Step> = []
+        let inits: Vec<std.meta.FieldInit> = []
+        let deferred: Vec<QueryFieldPlan> = []
+        for i in 0u64..plans.len() {
+            let p = plans[i]
+            if p.has_default {
+                deferred.push(p.clone())
+            } else {
+                let read_e: std.meta.Expr = emit_query_read(mut b, pairs_p, p, req_fn, opt_fn, vec_fn)
+                let loc: std.meta.Expr = dq_bind_step(
+                    mut b,
+                    mut steps,
+                    std.meta.numbered("http_qf_", i),
+                    fields[i].ty,
+                    read_e,
+                )
+                inits.push(std.meta.FieldInit { name: p.name.clone(), value: loc })
+            }
+        }
+        let built: std.meta.Expr = std.meta.quote_record(mut b, target, inits)
+        let out_loc: std.meta.Expr = dq_bind_step(mut b, mut steps, "http_q_out", self_ty, built)
+        for p in deferred {
+            let key_lit: std.meta.Expr = std.meta.str_lit(mut b, p.key)
+            let cond: std.meta.Expr = std.meta.fn_call(
+                mut b,
+                has_key_fn,
+                [std.meta.read_arg(pairs_p), std.meta.read_arg(key_lit)],
+            )
+            let read_e: std.meta.Expr = emit_query_read(mut b, pairs_p, p, req_fn, opt_fn, vec_fn)
+            let fname: str = p.name.clone()
+            let assign: std.meta.Expr = quote { if $cond { $out_loc.$fname = $read_e } }
+            steps.push(std.meta.Step.Do { expr: assign })
+        }
+        std.meta.seq(mut b, steps, out_loc)
+    }
+
+    // 3. write_query(value: Self, mut out: str, mut has_any: bool)
+    let val_p: std.meta.Expr = std.meta.param(mut b, 0u32)
+    let out_p: std.meta.Expr = std.meta.param(mut b, 1u32)
+    let any_p: std.meta.Expr = std.meta.param(mut b, 2u32)
+    let write_body: std.meta.Expr = if plans.len() == 0u64 {
+        std.meta.unit(mut b)
+    } else {
+        let stmts: Vec<std.meta.Expr> = Vec.with_capacity(plans.len())
+        for p in plans {
+            let key_lit: std.meta.Expr = std.meta.str_lit(mut b, p.key)
+            let fv: std.meta.Expr = std.meta.field_expr(mut b, val_p, p.name)
+            let writer: std.meta.Def = match p.kind {
+                .Scalar => w_req_fn,
+                .Opt => w_opt_fn,
+                .Many => w_vec_fn,
+            }
+            let call: std.meta.Expr = std.meta.push_expr(
+                mut b,
+                std.meta.ExprNode.Call {
+                    callee: writer,
+                    type_args: [p.inner_ty],
+                    has_member: false,
+                    member: "",
+                    args: [
+                        std.meta.read_arg(key_lit),
+                        std.meta.read_arg(fv),
+                        std.meta.inout_arg(out_p),
+                        std.meta.inout_arg(any_p),
+                    ],
+                },
+            )
+            stmts.push(call)
+        }
+        std.meta.block_stmts(mut b, stmts)
+    }
+
+    std.meta.emit(
+        b,
+        [
+            std.meta.ImplFn { name: "from_query", overflow: .Default, body: from_query_body },
+            std.meta.ImplFn { name: "from_query_pairs", overflow: .Default, body: from_pairs_body },
+            std.meta.ImplFn { name: "write_query", overflow: .Default, body: write_body },
+        ],
+    )
+}
+
+/// Compile-time deriver for `@derive(http.Query)`.
+@budget(max_steps: 4000000)
+pub fn derive_query(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try {
+        build_query(s)?
+    } catch {
+        std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason },
+    }
+}

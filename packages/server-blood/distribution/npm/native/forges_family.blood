@@ -1,0 +1,254 @@
+namespace core
+
+pub fn fg_family_prepare(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let prepared = c.method(c.arg(0), "prepare", [c.arg(2)])?
+    let kind = forge_word(c, prepared, "kind")?
+    let input = c.get(prepared, "input")?
+    let message = ""
+    if kind == "change-request-review-dismiss" {
+        let id = fg_string(c, c.get(input, "reviewId")?)?
+        if !git_present(c, forge_match(c, c.string(id)?, "^[1-9][0-9]{0,15}$")?)? { message = "reviewId is required" }
+    }
+    if kind == "change-request-review" && forge_word(c, input, "verdict")? == "request-changes" && fgx_absent(c, c.get(input, "body")?)? {
+        let label = c.text(c.arg(1))?
+        message = "body is required and must fit a $label comment"
+    }
+    if !message.is_empty() { core.napi.js_throw(c.env, fge_error(c, message, 400.0, "INVALID_SOURCE_CONTROL_MUTATION_CONTEXT")?)? }
+    prepared
+}
+
+pub fn fg_family_owner(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let probe = c.arg(0)
+    let edition = c.get(probe, "edition")?
+    let current = c.get(c.arg(1), "id")?
+    for candidate in [c.arg(1), c.arg(2), c.arg(3)] {
+        let id = c.get(candidate, "id")?
+        let selected = if core.napi.js_truthy(c.env, edition)? { core.napi.js_same(c.env, edition, id)? }
+            else { core.napi.js_truthy(c.env, c.method(candidate, "serves", [c.get(probe, "version")?])?)? }
+        if selected { return if core.napi.js_same(c.env, id, current)? { c.null() } else { candidate } }
+    }
+    c.null()
+}
+
+pub fn fg_family_target(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let step = c.arg(1)
+    let context = c.get(step, "context")?
+    let kind = forge_word(c, step, "kind")?
+    if kind == "change-request-create" {
+        return c.method(c.arg(0), "resolveCreateMutation", [context, c.get(context, "target")?, c.get(step, "input")?])?
+    }
+    let replay = c.get(step, "replayOf")?
+    if git_present(c, replay)? {
+        let target = c.get(replay, "target")?
+        let project = c.get(target, "project")?
+        let provider = c.object()?
+        c.set(provider, "repoId", c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [c.get(project, "id")?])?)?
+        for key in ["owner", "name"] { c.set(provider, key, c.get(project, key)?)? }
+        c.set(provider, "number", c.get(target, "number")?)?
+        let out = c.object()?
+        c.set(out, "providerTarget", provider)?
+        c.set(out, "target", target)?
+        return out
+    }
+    let method = if kind.starts_with("issue-") { "resolveIssueMutation" } else { "resolveChangeRequestMutation" }
+    c.method(c.arg(0), method, [context, c.get(context, "target")?])?
+}
+
+pub fn fg_family_write(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let service = c.arg(0)
+    let step = c.arg(1)
+    let route = forge_word(c, step, "route")?
+    let input = c.get(step, "input")?
+    let resolved = c.get(step, "resolved")?
+    let provider = c.get(resolved, "providerTarget")?
+    let target = c.get(resolved, "target")?
+    let reconcile = core.napi.js_is_true(c.env, c.arg(2))?
+    let call = c.object()?
+    c.set(call, "providerTarget", provider)?
+    c.set(call, "expectedTarget", target)?
+    let args: Vec<u64> = [provider]
+    let method = ""
+    let check = ""
+    let fields: Vec<str> = []
+    let kind = ""
+    let names = ""
+    match route {
+        "/pr/create" => {
+            method = "createChangeRequest"
+            fields = ["title", "body", "draft"]
+            check = "reconcileCreateMutation"
+            args.push(target)
+        },
+        "/pr/update" => {
+            method = "updateChangeRequest"
+            fields = ["title", "body"]
+            kind = "change-request-update"
+        },
+        "/pr/merge" => {
+            method = "mergeChangeRequest"
+            fields = ["method"]
+            kind = "change-request-merge"
+        },
+        "/pr/ready" => {
+            method = "readyChangeRequest"
+            kind = "change-request-ready"
+        },
+        "/pr/draft" => {
+            method = "draftChangeRequest"
+            kind = "change-request-draft"
+        },
+        "/pr/review" => {
+            method = "reviewChangeRequest"
+            fields = ["verdict", "body"]
+        },
+        "/pr/review/comment" => {
+            method = "addReviewComment"
+            fields = ["position", "body"]
+        },
+        "/pr/review/comment/update" => {
+            method = "updateReviewComment"
+            fields = ["commentId", "body"]
+        },
+        "/pr/review/comment/delete" => {
+            method = "deleteReviewComment"
+            fields = ["commentId"]
+        },
+        "/pr/review/discard" => { method = "discardReview" },
+        "/pr/review/dismiss" => {
+            method = "dismissReview"
+            fields = ["reviewId", "dismissed", "message"]
+            check = "reconcileReviewDismiss"
+        },
+        "/pr/comment" | "/issues/comment" => {
+            method = "comment"
+            fields = ["body"]
+        },
+        "/issues/update" => {
+            method = "updateIssue"
+            fields = ["title", "body"]
+            check = "reconcileIssueUpdate"
+        },
+        "/pr/comment/update" | "/issues/comment/update" => {
+            method = "updateIssueComment"
+            fields = ["commentId", "body"]
+            check = "reconcileIssueCommentUpdate"
+        },
+        "/pr/comment/delete" | "/issues/comment/delete" => {
+            method = "deleteIssueComment"
+            fields = ["commentId"]
+            check = "reconcileIssueCommentDelete"
+        },
+        "/pr/state" | "/issues/state" => {
+            method = "setState"
+            kind = if route == "/pr/state" { "change-request-state" } else { "issue-state" }
+            fields = ["state"]
+            check = "reconcileStateMutation"
+        },
+        "/pr/labels" | "/issues/labels" => {
+            method = "setLabels"
+            kind = if route == "/pr/labels" { "change-request-labels" } else { "issue-labels" }
+            names = "labels"
+            check = "reconcileSetMutation"
+        },
+        "/pr/reviewers" => {
+            method = "setReviewers"
+            names = "reviewers"
+            kind = "change-request-reviewers"
+            check = "reconcileSetMutation"
+        },
+        "/pr/base" => {
+            method = "setChangeRequestBase"
+            fields = ["base"]
+            check = "reconcileChangeRequestBase"
+        },
+        "/pr/update-branch" => {
+            method = "updateChangeRequestBranch"
+            fields = ["expectedHeadSha"]
+            check = "reconcileChangeRequestBranch"
+        },
+        "/issues/assignees" => {
+            method = "setIssueAssignees"
+            names = "assignees"
+            check = "reconcileIssueAssignees"
+        },
+        _ => {
+            let key = if reconcile { "reconcile" } else { "perform" }
+            core.napi.js_raise(c.env, "TypeError", "Cannot read properties of undefined (reading '$key')")?
+        },
+    }
+    if reconcile {
+        if !kind.is_empty() {
+            args.push(c.string(kind)?)
+            if check.is_empty() { return c.method(service, "reconcileChangeRequestMutation", args)? }
+        }
+        if check.is_empty() {
+            let result = c.object()?
+            c.set(result, "state", c.string("outcome-unknown")?)?
+            return result
+        }
+        if route != "/pr/create" {
+            for key in fields { if key != "message" { args.push(c.get(input, key)?) } }
+        }
+        if !names.is_empty() { args.push(c.get(input, "names")?) }
+        return c.method(service, check, args)?
+    }
+    for key in fields { c.set(call, key, c.get(input, key)?)? }
+    if route == "/pr/create" { for key in ["head", "base"] { c.set(call, key, c.get(target, key)?)? } }
+    if method == "setState" { c.set(call, "kind", c.string(kind)?)? }
+    if !names.is_empty() { c.set(call, names, c.get(input, "names")?)? }
+    c.method(service, method, [call])?
+}
+
+pub fn fg_family_head(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let found = c.arg(0)
+    let request = c.get(found, "request")?
+    let project = c.get(request, "project")?
+    let head = c.get(found, "headProject")?
+    if !git_present(c, head)? { head = project }
+    let label = c.text(c.arg(1))?
+    let sha = forge_word(c, request, "headSha")?.lower()
+    let compact = fg_pick(c, project, ["id", "owner", "name"])?
+    let args = c.arg(2)
+    if !git_present(c, args)? {
+        if !git_present(c, forge_match(c, c.string(sha)?, "^[0-9a-f]{40}$")?)? {
+            core.napi.js_throw(c.env, fge_error(c, "$label returned an invalid pull request head", 0.0, "MALFORMED_PROVIDER_RESPONSE")?)?
+        }
+        let result = c.object()?
+        c.set(result, "project", compact)?
+        c.set(result, "headSha", c.string(sha)?)?
+        c.set(result, "headBranch", c.get(request, "head")?)?
+        c.set(result, "headOwner", c.get(head, "owner")?)?
+        return result
+    }
+    if !core.napi.js_same(c.env, c.get(project, "id")?, c.get(c.get(args, "project")?, "id")?)? ||
+        sha != forge_word(c, args, "expectedHeadSha")?.lower() {
+        core.napi.js_throw(c.env, fge_error(c, "Change request head changed", 409.0, "SOURCE_CONTROL_CHANGE_REQUEST_STALE")?)?
+    }
+    let context = c.get(args, "context")?
+    let endpoint = c.get(head, "cloneUrl")?
+    let url = core.napi.js_global(c.env, "URL")?
+    let parsed = c.method(url, "parse", [endpoint])?
+    let valid = false
+    if git_present(c, parsed)? {
+        let origin = core.napi.js_new(c.env, url, [c.get(context, "instance")?])?
+        if core.napi.js_same(c.env, c.get(parsed, "origin")?, c.get(origin, "origin")?)? {
+            let path = c.call(core.napi.js_global(c.env, "decodeURIComponent")?, c.undefined(), [c.get(parsed, "pathname")?])?
+            let clean = git_replace(c, git_replace(c, path, "^/", "", c.string("")?)?, r"\.git$", "", c.string("")?)?
+            let owner = forge_word(c, head, "owner")?
+            let name = forge_word(c, head, "name")?
+            valid = c.text(clean)? == "$owner/$name"
+        }
+    }
+    if !valid { core.napi.js_throw(c.env, fge_error(c, "$label returned an invalid head repository endpoint", 0.0, "MALFORMED_PROVIDER_RESPONSE")?)? }
+    let out = fg_pick(c, args, ["context"])?
+    c.set(out, "sourceProject", fg_pick(c, head, ["id", "owner", "name"])?)?
+    c.set(out, "targetProject", compact)?
+    let same = core.napi.js_same(c.env, c.get(head, "id")?, c.get(project, "id")?)?
+    c.set(out, "classification", c.string(if same { "same-repository" } else { "contributor-fork" })?)?
+    c.set(out, "headSha", c.string(sha)?)?
+    let branch = forge_word(c, request, "head")?
+    c.set(out, "headRef", c.string("refs/heads/$branch")?)?
+    c.set(out, "endpoint", endpoint)?
+    c.set(out, "requestedRemoteName", c.get(args, "requestedRemoteName")?)?
+    fg_freeze(c, out)?
+}

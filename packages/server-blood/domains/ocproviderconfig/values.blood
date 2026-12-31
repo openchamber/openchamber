@@ -1,0 +1,187 @@
+namespace ocproviderconfig
+
+priv fn has(v: std.json.Value, key: str) -> bool { v.get_view(key).is_some() }
+priv fn get(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
+priv fn empty() -> std.json.Value { std.json.object().finish() }
+
+priv fn keys(v: std.json.Value) -> Vec<str> {
+    let result: Vec<str> = []
+    if v is .Object { keys: names, .. } {
+        for i in 0..names.len() { result.push(names.get(i).clone()) }
+    }
+    result
+}
+
+// JSON null is a stored value here. Only drop removes a member.
+priv fn put(v: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    let found = false
+    for k in keys(v) {
+        if k == key {
+            out.push(k, value)
+            found = true
+        } else { out.push(k, get(v, k)) }
+    }
+    if !found { out.push(key, value) }
+    out.finish()
+}
+
+priv fn drop(v: std.json.Value, key: str) -> std.json.Value {
+    let out = std.json.object()
+    for k in keys(v) { if k != key { out.push(k, get(v, k)) } }
+    out.finish()
+}
+
+priv fn merge(base: std.json.Value, over: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    for k in keys(base) { out.push(k, if has(over, k) { get(over, k) } else { get(base, k) }) }
+    for k in keys(over) { if !has(base, k) { out.push(k, get(over, k)) } }
+    out.finish()
+}
+
+priv fn list(items: Vec<std.json.Value>) -> std.json.Value {
+    let copy = items.clone()
+    .List { items: copy.items }
+}
+
+// String.trim() removes a BOM and keeps U+0085.
+priv fn trim(raw: str) -> str {
+    let start: u64 = raw.len()
+    let end: u64 = 0
+    let offset: u64 = 0
+    for c in raw.chars() {
+        let index = offset
+        offset += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+        if c == 65279 || (c != 133 && std.text.is_whitespace(c)) { continue }
+        if start == raw.len() { start = index }
+        end = offset
+    }
+    if end == 0 { return "" }
+    raw[start..end].clone()
+}
+
+priv fn text(v: std.json.Value, key: str) -> str { trim(get(v, key).as_str() ?? "") }
+
+priv fn positive(v: std.json.Value) -> bool {
+    let n = v.as_f64() ?? 0.0
+    if !(n >= 1.0 && n <= 9007199254740991.0) { return false }
+    n.to_u64().to_f64() == n
+}
+
+priv fn price(v: std.json.Value) -> bool {
+    let n = v.as_f64() ?? return false
+    n >= 0.0 && n <= std.f64.MAX
+}
+
+priv fn strings(v: std.json.Value) -> bool {
+    if !v.is_array() { return false }
+    for i in 0..v.len() { if !(v.at(i) ?? .Null).is_str() { return false } }
+    true
+}
+
+priv fn provider_id(id: str) -> bool {
+    if id.is_empty() { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { continue }
+        if i == 0 || (c != '-' && c != '_') { return false }
+    }
+    true
+}
+
+priv fn field_name(key: str) -> str { std.text.ascii_lower_str(key).replace("-", "").replace("_", "") }
+
+priv fn secret_name(key: str, parent: str) -> bool {
+    let up = field_name(parent)
+    let name = field_name(key)
+    if up == "headers" || up == "environment" || up == "env" || (up == "tls" && name == "key") { return true }
+    match name {
+        "apikey" | "clientsecret" | "password" | "passphrase" | "token" | "secret" | "authorization" | "accesstoken"
+        | "refreshtoken" | "idtoken" | "privatekey" | "authtoken" | "bearertoken" | "secretaccesskey" | "sessiontoken" => true,
+        _ => false,
+    }
+}
+
+// OpenCode resolves these at launch, so the config holds a name, not a value.
+priv fn reference(raw: str) -> bool {
+    let value = trim(raw)
+    if std.text.ascii_lower_str(value).starts_with("bearer ") { value = trim(value[7..value.len()].clone()) }
+    for prefix in ["{env:", "{file:"] {
+        if value.starts_with(prefix) && value.len() > prefix.len() + 1 {
+            return (value.find("}") ?? 0) == value.len() - 1
+        }
+    }
+    false
+}
+
+priv fn login_url(value: str) -> bool {
+    let start = value.find("://") ?? return false
+    let rest = value[start + 3..value.len()].clone()
+    let end = rest.find("/") ?? rest.len()
+    (rest.find("@") ?? end) < end
+}
+
+priv fn secret(v: std.json.Value, key: str, parent: str) -> bool {
+    // provider.env lists variable names.
+    if field_name(key) == "env" && v.is_array() { return false }
+    if !key.is_empty() && secret_name(key, parent) {
+        if v.is_null() { return false }
+        let .Some(raw) = v.as_str() else { return true }
+        return !trim(raw).is_empty() && !reference(raw)
+    }
+    if v.as_str() is .Some(raw) { return login_url(raw) }
+    if v.is_array() {
+        for i in 0..v.len() { if secret(v.at(i) ?? .Null, "", key) { return true } }
+    }
+    for k in keys(v) { if secret(get(v, k), k, key) { return true } }
+    false
+}
+
+// Model IDs are user-chosen keys and may be called "token".
+priv fn secrets(entry: std.json.Value) -> bool {
+    for k in keys(entry) {
+        let value = get(entry, k)
+        if k != "models" {
+            if secret(value, k, "") { return true }
+            continue
+        }
+        for id in keys(value) { if secret(get(value, id), "", "") { return true } }
+    }
+    false
+}
+
+priv fn scrub(v: std.json.Value, parent: str) -> std.json.Value {
+    if v.is_array() {
+        let items: Vec<std.json.Value> = []
+        for i in 0..v.len() {
+            let item = v.at(i) ?? .Null
+            if !item.is_str() || !secret(item, "", parent) { items.push(scrub(item, parent)) }
+        }
+        return list(items)
+    }
+    if !v.is_object() { return v.clone() }
+    let out = std.json.object()
+    for k in keys(v) {
+        let value = get(v, k)
+        if (secret_name(k, parent) || value.is_str()) && secret(value, k, parent) { continue }
+        out.push(k, scrub(value, k))
+    }
+    out.finish()
+}
+
+priv fn visible(entry: std.json.Value) -> std.json.Value {
+    let models = get(entry, "models")
+    let out = scrub(drop(entry, "models"), "")
+    if models.is_object() {
+        let kept = std.json.object()
+        for id in keys(models) { kept.push(id, scrub(get(models, id), "")) }
+        out = put(out, "models", kept.finish())
+    }
+    if has(out, "headers") && get(out, "headers").len() == 0 { out = drop(out, "headers") }
+    let settings = get(out, "settings")
+    if has(settings, "apiKey") {
+        settings = drop(settings, "apiKey")
+        out = if settings.len() == 0 { drop(out, "settings") } else { put(out, "settings", settings) }
+    }
+    out
+}

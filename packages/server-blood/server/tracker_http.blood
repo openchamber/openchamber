@@ -1,0 +1,23 @@
+namespace server
+
+// Call after host admission, before generic proxy dispatch. secure is the
+// trusted listener's TLS state. Use the same state owner as the Linear alias.
+priv fn tracker_http(req: http.Request, secure: bool, registry: octrackers.Registry,
+    mut state: oclinear.State, send: oclinear.Request -> oclinear.Response,
+    extension: octrackers.Call -> octrackers.Outcome) -> Option<http.Response> {
+    let path = std.text.from_utf8_slice(req.path()) ?? return .Some(problem(400, "Invalid path"))
+    let method = match req.method() {
+        .Get => "GET", .Head => "HEAD", .Post => "POST", .Put => "PUT", .Delete => "DELETE", _ => "",
+    }
+    let request = octrackers.Request {
+        method, path,
+        query: std.text.from_utf8_slice(req.query()) ?? return .Some(problem(400, "Invalid query")),
+        body: std.text.from_utf8_slice(req.body_bytes()) ?? return .Some(problem(400, "Invalid body")),
+        json: (req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json"),
+        origin: octrackers.request_origin(req.header("x-forwarded-proto") ?? "", req.header("x-forwarded-host") ?? "", req.header("host") ?? "", secure),
+    }
+    let .Some(reply) = octrackerhost.dispatch(registry, request, mut state, send, extension) else { return .None }
+    if !reply.html { return .Some(json(reply.status.to_u16(), move reply.body)) }
+    .Some(http.Response { status: reply.status.to_u16(), content_type: "text/html; charset=utf-8",
+        headers: "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n", body: .Text(move reply.body) })
+}

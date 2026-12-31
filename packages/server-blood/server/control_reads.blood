@@ -1,0 +1,166 @@
+namespace server
+
+priv fn control_action(host: SquadHost, call: occaller.Call) -> bool {
+    if !lead_id(host.owner) || host.owner != host.config.watch_owner || call.directory != host.config.root ||
+        !call.input.is_object() || call.input.get_view("target").is_some() ||
+        call.input.get_view("directory").is_some() || call.input.get_view("projectId").is_some() { return false }
+    if call.caller is .Human(id) {
+        return !id.trim().is_empty() && call.action == "lead.poolDetails" &&
+            field_text(call.input, "sessionId") == host.owner && call.input.get_view("artifactId").is_none()
+    }
+    if !(call.caller is .Agent) || call.session != host.owner || call.tool != "openchamber" ||
+        !call.squad.is_empty() || field_text(call.input, "action") != call.action { return false }
+    answer_unique(call.input) && ocdispatchsource.read_input(call.action,call.input)
+}
+
+priv fn control_inventory(conn: ocorchestrator.Db, host: SquadHost, scope: ocsquad.Scope, roster: std.json.Value)
+    -> std.json.Value needs { ocorchestrator.Native, ocsquad.Files } fails { ocorchestrator.Error } {
+    let list = squad_checked(conn,host,scope,"squad.list",.Null)?
+    if list.status != 200 || !list.body.is_array() { fail .Invalid }
+    let squads: Vec<std.json.Value> = []
+    for i in 0..list.body.len() {
+        let row = list.body.at(i) ?? fail .Invalid
+        if "done stopped".split(" ").contains(field_text(row,"state")) { continue }
+        let query = std.json.object()
+        query.push("squadId",row.get("squadId") ?? fail .Invalid)
+        let reply = squad_checked(conn,host,scope,"squad.status",query.finish())?
+        if reply.status != 200 { fail .Invalid }
+        squads.push(reply.body.clone())
+    }
+    team_roster(host,roster,squads) ?? fail .Invalid
+}
+
+priv fn control_query(conn: ocorchestrator.Db, host: SquadHost, call: occaller.Call, scope: ocsquad.Scope,
+    record: oclead.Reply, roster: std.json.Value) -> ocdispatch.Reply
+    needs { ocorchestrator.Native, ocsquad.Files } fails { ocorchestrator.Error } {
+    if call.action.starts_with("watch.") {
+        let context = ocwatch.Context { owner: host.owner.clone(), now: scope.now }
+        let reply = ocwatch.apply(conn,context,if call.action == "watch.list" { .List } else { .Read },call.input)?
+        return ocdispatch.Reply { status: reply.status, json: reply.json.clone() }
+    }
+    if call.action.starts_with("squad.") {
+        let reply = squad_checked(conn,host,scope,call.action,call.input)?
+        if !reply.changes.is_empty() { fail .Invalid }
+        if reply.status != 200 { return dispatch_failure(reply.status,reply.body.as_str() ?? "Squad unavailable") }
+        return ocdispatch.Reply { status: 200, json: reply.body.encode() }
+    }
+    if call.action == "lead.poolDetails" {
+        let reply = team_read(conn,scope,call.input,false)?
+        return ocdispatch.Reply { status: reply.status, json: reply.json.clone() }
+    }
+    let snapshot: std.json.Value = if call.action == "lead.team" { control_inventory(conn,host,scope,roster)? } else { .Null }
+    let lead = oclead.Scope { caller: "session", authorized: true, session: host.owner.clone(), now: scope.now }
+    let reply = oclead.read(conn,lead,call.action,call.input,record,snapshot)?
+    if reply.status != 200 { return dispatch_failure(reply.status,reply.body.as_str() ?? "Lead unavailable") }
+    ocdispatch.Reply { status: 200, json: reply.body.encode() }
+}
+
+priv fn control_root(row: std.json.Value) -> bool {
+    let parent = row.get("parentID") ?? .Null
+    parent.is_null() || parent == .Str("")
+}
+
+// Host, profile and principal come from the supervisor, never from call.input.
+priv fn control_owner_read(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host>>, call: occaller.Call)
+    -> Result<occaller.Reply, ocinvocation.Failure>
+    needs { DispatchGate, LeadAux, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock, ocorchestrator.Native, ocsquad.Files } {
+    if !control_action(host,call) || !read_allowed(host.config) { return .Err(.Denied) }
+    let lock = read_result_owner(host.config) ?? return .Err(.Denied)
+    if call.action == "lead.team" && host.config.supervised.is_some() && host.config.managed {
+        // AgentSession revalidates the roster on each read. Its journal
+        // observation must acquire the same nonblocking lock independently.
+        let allowed = !lock.file.fork_pending && lock.file.quarantined.is_empty() && !lock.original.is_empty()
+        let checkpoint = std.enc.hex_32(std.crypto.sha256(lock.original))
+        release_results(move lock)
+        if !allowed { return .Err(.Denied) }
+        let reply = control_read_pinned(host,db,call,.Some(checkpoint.clone()))
+        let last = read_result_owner(host.config) ?? return .Err(.Denied)
+        defer release_results(move last)
+        if std.enc.hex_32(std.crypto.sha256(last.original)) != checkpoint { return .Err(.Denied) }
+        return reply
+    }
+    defer release_results(move lock)
+    if lock.file.fork_pending || lock.file.quarantined.contains(host.owner) { return .Err(.Denied) }
+    control_read_pinned(host,db,call,.None)
+}
+
+priv fn control_read_pinned(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host>>, call: occaller.Call, checkpoint: Option<str>)
+    -> Result<occaller.Reply, ocinvocation.Failure>
+    needs { DispatchGate, LeadAux, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock, ocorchestrator.Native, ocsquad.Files } {
+    let lead_only = call.action.starts_with("lead.")
+    let before = control_session(host,lead_only)
+    if before.status != 200 { return .Err(.Denied) }
+    let metadata = before.body.get("metadata") ?? .Null
+    let meta = metadata.get("openchamber") ?? .Null
+    if (!metadata.is_null() && !metadata.is_object()) || (!meta.is_null() && !meta.is_object()) { return .Err(.Denied) }
+    if !control_root(before.body) || !control_root(meta) { return .Err(.Denied) }
+    if !host.config.lead_private && !(meta.get("lead") ?? .Null).is_null() { return .Err(.Denied) }
+    let roster: std.json.Value = .Null
+    if call.action == "lead.team" {
+        let reply = LeadAux.request(oclead.Request { op: "roster", session: host.owner.clone() })
+        if reply.status != 200 { return .Err(.Denied) }
+        roster = reply.body.clone()
+    }
+    let .Some(scope) = squad_scope(host,false) else { return .Err(.Denied) }
+    scope.session = host.owner.clone()
+    if !read_allowed(host.config) { return .Err(.Denied) }
+    let result = if checkpoint is .Some(expected) {
+        let current = read_result_owner(host.config) ?? return .Err(.Denied)
+        defer release_results(move current)
+        if std.enc.hex_32(std.crypto.sha256(current.original)) != expected { return .Err(.Denied) }
+        control_read_store(host,db,call,scope,before,roster)
+    } else {
+        control_read_store(host,db,call,scope,before,roster)
+    }
+    if !read_allowed(host.config) { return .Err(.Denied) }
+    if call.action == "lead.team" {
+        let current = LeadAux.request(oclead.Request { op: "roster", session: host.owner.clone() })
+        if current.status != 200 || current.body != roster { return .Err(.Denied) }
+    }
+    let after = control_session(host,lead_only)
+    if after.status != 200 || before.body != after.body || !read_allowed(host.config) { return .Err(.Denied) }
+    if call.caller is .Human(_) { return .Ok(occaller.Reply { status: result.status, body: result.json.clone() }) }
+    if result.status == 200 && call.action == "squad.list" {
+        let rows = std.json.Value.parse(result.json) ?? return .Err(.Denied)
+        if !rows.is_array() { return .Err(.Denied) }
+        return .Ok(occaller.finish(call,.Success(rows)))
+    }
+    .Ok(dispatch_finish(call,result))
+}
+
+priv fn control_read_store(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host>>, call: occaller.Call,
+    scope: ocsquad.Scope, before: oclead.Reply, roster: std.json.Value) -> ocdispatch.Reply
+    needs { ocorchestrator.Native, ocsquad.Files } {
+    db.with { mut slots =>
+        let failed = dispatch_failure(503,"Control store unavailable")
+        if slots.is_empty() { return failed }
+        slots[0].read(host.config.profile.path) { conn => try control_query(conn,host,call,scope,before,roster) } ?? failed
+    }
+}
+
+priv fn control_agent(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host>>,
+    registry: std.sync.Shared<std.sync.Mutex<Executions>>, child: ocinvocation.Child,
+    frame: ocinvocation.Execution, authorization: str) -> Result<occaller.Reply, ocinvocation.Failure>
+    needs { ExecuteSource, LeadAux, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock, ocorchestrator.Native, ocsquad.Files } {
+    if child.owner != host.config.server_id || !safe_id(frame.message) || !frame.message.starts_with("msg_") ||
+        !frame.pool_fence.is_empty() { return .Err(.Denied) }
+    dispatch_bound(host.config,registry,child,frame,authorization) { pending =>
+        provide { AgentGate(registry,child,frame,pending.ticket,host.config.root,false) } {
+            control_owner_read(host,db,pending.call)
+        }
+    }
+}
+
+priv fn control_human(host: SquadHost, db: std.sync.Mutex<Vec<ocorchestrator.Host>>, access: occaller.Access, raw: str)
+    -> Result<occaller.Reply, ocinvocation.Failure>
+    needs { DispatchGate, LeadAux, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock, ocorchestrator.Native, ocsquad.Files } {
+    if !(access.authority is .Human(_)) { return .Err(.Denied) }
+    let .Ok(admitted) = occaller.admit(.Control,access,raw) else { return .Err(.Denied) }
+    let call = request_call(admitted)
+    // A managed Human route already verified the directory header and the
+    // exact session in the pinned DB. The UI omits contextDirectory.
+    if host.config.supervised.is_some() && call.directory.is_empty() {
+        call.directory = host.config.root.clone()
+    }
+    control_owner_read(host,db,call)
+}

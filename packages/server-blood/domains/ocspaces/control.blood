@@ -1,0 +1,56 @@
+namespace ocspaces
+
+// This package has an empty place registry. It cannot issue a Binding from
+// a request, or turn a route parameter into a trusted workspace.
+pub fn missing(id: str, lookup: bool) -> str {
+    if !lookup || !hex(id,12) { return "There is no space $id" }
+    "There is no space $id on any place"
+}
+
+pub fn idle_valid(value: std.json.Value) -> bool {
+    if !value.is_object() || value.len() != 2 || !(value.get("enabled") ?? .Null).is_bool() { return false }
+    let hours = (value.get("hours") ?? .Null).as_f64() ?? return false
+    hours >= 1.0 && hours <= 168.0 && hours.to_u64().to_f64() == hours
+}
+
+// Web measures command lengths in UTF-16 units before dropping blank lines.
+pub fn setup_commands(commands: std.json.Value) -> Option<Vec<str>> {
+    if !commands.is_array() || commands.len() > 100 { return .None }
+    let result: Vec<str> = []
+    for i in 0..commands.len() {
+        let command = (commands.at(i) ?? .Null).as_str() ?? return .None
+        let units: u64 = 0
+        for c in command.chars() {
+            units += if c > 65535 { 2 } else { 1 }
+            if units > 4000 { return .None }
+        }
+        if !command.trim().is_empty() { result.push(command.clone()) }
+    }
+    .Some(move result)
+}
+
+pub struct ApplyRequest {
+    pub action: str
+    pub branch: str
+    pub remove: bool
+}
+
+pub fn apply_request(body: std.json.Value) -> Option<ApplyRequest> {
+    if !body.is_object() { return .None }
+    let action = (body.get("as") ?? .Null).as_str() ?? return .None
+    let count: u64 = if body.get_view("removeAfterwards").is_some() { 2 } else { 1 }
+    let remove = (body.get("removeAfterwards") ?? .Bool(false)).as_bool() ?? return .None
+    let branch = if action == "branch" && body.len() == count + 1 {
+        let name = (body.get("branch") ?? .Null).as_str() ?? return .None
+        if name.trim().is_empty() { return .None }
+        name.clone()
+    } else if action == "changes" && body.len() == count { "" } else { return .None }
+    .Some(ApplyRequest { action: action.clone(), branch, remove })
+}
+
+// Only the trusted transfer result, never a request field, confirms an apply.
+pub fn ApplyRequest.should_remove(request: ApplyRequest, applied: std.json.Value) -> bool {
+    if !request.remove || (applied.get("status") ?? .Null) != .Str("applied") { return false }
+    if request.action == "branch" { return (applied.get("branch") ?? .Null) == .Str(request.branch.clone()) }
+    request.action == "changes" && (applied.get("appliedPaths") ?? .Null).as_u64().is_some()
+}

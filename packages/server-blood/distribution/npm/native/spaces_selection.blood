@@ -1,0 +1,90 @@
+namespace core
+
+priv fn machine_refuses(c: Call, status: u64, hub: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, hub)? { return false }
+    let excluded = spaces_optional(c, status, "agentsOff")?
+    core.napi.js_truthy(c.env, excluded)? && core.napi.js_is_true(c.env, c.method(excluded, "includes", [hub])?)?
+}
+
+pub fn machine_refusal(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(machine_refuses(c, c.arg(0), c.arg(1))?)
+}
+
+priv fn machine_skip(c: Call, reason: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "name", c.arg(0))?
+    c.set(out, "reason", reason)?
+    out
+}
+
+pub fn machine_target(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let node = c.arg(1)
+    let status = c.arg(2)
+    let options = c.arg(3)
+    let slots = status
+    let route = c.null()
+    let remote = core.napi.js_truthy(c.env, node)?
+    if remote {
+        if !core.napi.js_truthy(c.env, status)? { return machine_skip(c, c.string("did not answer within 5 seconds")?)? }
+        if machine_refuses(c, status, c.arg(4))? {
+            return machine_skip(c, c.string("its owner turned off agents from this computer")?)?
+        }
+        let cap = c.get(options, "requiredCapability")?
+        if core.napi.js_truthy(c.env, cap)? && !core.napi.js_is_true(c.env, c.method(c.get(status, "capabilities")?, "includes", [cap])?)? {
+            return machine_skip(c, c.string("update OpenChamber on this machine to run Squad tasks")?)?
+        }
+        let sources = c.arg(5)
+        let id = c.get(node, "id")?
+        let live = c.method(sources, "liveOf", [id])?
+        route = c.get(live, "route")?
+        if !core.napi.js_is(c.env, c.get(live, "reach")?, "online")? || core.napi.js_type(c.env, route)? == .Null {
+            return machine_skip(c, c.string("not reachable now")?)?
+        }
+        let projects = c.get(live, "projects")?
+        let identity = c.get(options, "identity")?
+        let matches: u64 = 0
+        if core.napi.js_truthy(c.env, projects)? {
+            for i in 0..core.napi.js_len(c.env, projects)?.to_u64() {
+                let entry = core.napi.js_at(c.env, projects, i.to_u32())?
+                if core.napi.js_same(c.env, c.get(entry, "identity")?, identity)? { matches = matches + 1 }
+            }
+        }
+        if matches == 0 { return machine_skip(c, c.string("does not have this project")?)? }
+        let satellite = c.get(sources, "satelliteStateOf")?
+        if core.napi.js_truthy(c.env, satellite)? {
+            let state = c.call(satellite, sources, [id, identity])?
+            let kind = core.napi.js_type(c.env, state)?
+            if kind != .Undefined && kind != .Null && !core.napi.js_is(c.env, state, "ready")? {
+                return machine_skip(c, c.string("its copy of this project is not ready yet")?)?
+            }
+        }
+        if matches > 1 { return machine_skip(c, c.string("has this project in several folders")?)? }
+        slots = c.get(status, "slots")?
+    } else if !core.napi.js_truthy(c.env, c.get(status, "included")?)? {
+        return machine_skip(c, c.string("excluded from auto machine selection in Settings")?)?
+    }
+    let models = c.get(status, "models")?
+    let model = c.get(options, "model")?
+    if core.napi.js_type(c.env, model)? != .Null && core.napi.js_truthy(c.env, models)? &&
+        !core.napi.js_is_true(c.env, c.method(models, "includes", [model])?)? {
+        return machine_skip(c, c.method(c.string("does not offer ")?, "concat", [model])?)?
+    }
+    if spaces_num(c, slots, "free")? <= 0.0 {
+        return machine_skip(c, c.method(c.string("all ")?, "concat", [c.get(slots, "total")?, c.string(" slots are taken")?])?)?
+    }
+    let out = c.object()?
+    c.set(out, "kind", c.string(if remote { "node" } else { "local" })?)?
+    if remote { c.set(out, "node", node)? }
+    c.set(out, "free", c.get(slots, "free")?)?
+    if remote { c.set(out, "route", route)? }
+    out
+}
+
+pub fn machine_reasons(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let labels: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, c.arg(0))?.to_u64() {
+        let row = core.napi.js_at(c.env, c.arg(0), i.to_u32())?
+        labels.push(c.method(c.string("")?, "concat", [c.get(row, "name")?, c.string(": ")?, c.get(row, "reason")?])?)
+    }
+    c.method(core.napi.js_list(c.env, labels)?, "join", [c.string("; ")?])?
+}

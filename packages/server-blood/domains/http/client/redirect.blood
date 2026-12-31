@@ -1,0 +1,412 @@
+/// HTTP client redirect middleware and combined retry-plus-redirect execution sharing one
+/// monotonic deadline budget.
+///
+/// Reuses `pkg/http`'s existing `parse_url`, `resolve_location`, `same_origin`, `is_redirect`,
+/// `redirects_to_get`, and `url_text` helpers so redirect URL resolution, dot-segment
+/// normalization, fragment stripping, and origin comparison stay in one place.
+namespace http
+
+/// Redirect-following policy for `execute_with_redirects` and `execute_with_retry_and_redirects`.
+@derive(std.Eq, std.Show, Copy)
+pub struct RedirectConfig {
+    pub max_redirects: u32 = 10u32,
+    pub strip_sensitive_cross_origin: bool = true,
+    pub allow_https_downgrade: bool = false,
+}
+
+priv fn client_mw_clone_request_with_url(req: ClientRequest, move url: str) -> ClientRequest {
+    ClientRequest {
+        method: req.method,
+        url: url,
+        headers: req.headers.clone(),
+        body: req.body.clone(),
+        timeout: req.timeout,
+        max_response_bytes: req.max_response_bytes,
+    }
+}
+
+priv fn client_mw_clone_request(req: ClientRequest) -> ClientRequest {
+    client_mw_clone_request_with_url(req, req.url.clone())
+}
+
+priv fn client_redirect_max_u8(max_redirects: u32) -> u8 {
+    if max_redirects > 255u32 { 255u8 } else { max_redirects.to_u8() }
+}
+
+priv fn client_redirect_location_headers(
+    headers: ClientHeaders,
+    method: Method,
+    url: str,
+) -> Option<str> fails { ClientError } {
+    let entries: [ClientHeader] = headers.entries()
+    let en: u64 = entries.len()
+    let first: u64 = en
+    for i in 0..en {
+        if hdr_eq_ci(entries[i].name, "Location") {
+            if first != en {
+                fail ClientError.Request {
+                    method,
+                    url: url.clone(),
+                    kind: RequestError.InvalidUrl { detail: "multiple Location headers" },
+                }
+            }
+            first = i
+        }
+    }
+    if first == en { return Option.None }
+    let raw: [u8] = entries[first].value.view_of()
+    if raw.len() == 0u64 { return Option.None }
+    let loc: str = try {
+        std.text.from_utf8_slice(raw)?
+    } catch {
+        std.Malformed { .. } => fail ClientError.Request {
+            method,
+            url: url.clone(),
+            kind: RequestError.InvalidUrl { detail: "Location header is not valid UTF-8" },
+        },
+    }
+    Option.Some(loc)
+}
+
+/// Resolves `location` against an already-parsed `base` URL, enforces downgrade policy, strips
+/// sensitive headers on cross-origin hops, and rewrites method/body for `301`/`302`/`303`.
+/// Wipes `req.headers` and `req.body` on every error exit (where `req.url` moves into
+/// `ClientError.Request`), and wipes the superseded `req.url` on success.
+priv fn client_plan_redirect_from_base(
+    status: u16,
+    base: Url,
+    location: str,
+    move req: ClientRequest,
+    cfg: RedirectConfig,
+) -> ClientRequest fails { ClientError } {
+    let ClientRequest { method, url, headers, body, timeout, max_response_bytes } = move req
+    let next: Url = try {
+        http.resolve_location(base, location)?
+    } catch {
+        http.FetchError.BadRedirect { why } => {
+            client_headers_zeroize(mut headers)
+            client_body_zeroize(move body)
+            fail ClientError.Request {
+                method,
+                url,
+                kind: RequestError.InvalidUrl { detail: why },
+            }
+        },
+        err => {
+            client_headers_zeroize(mut headers)
+            client_body_zeroize(move body)
+            fail ClientError.Request {
+                method,
+                url,
+                kind: RequestError.InvalidUrl { detail: std.text.show(err) },
+            }
+        },
+    }
+    let next_url: str = http.url_text(next)
+    if !cfg.allow_https_downgrade && base.scheme is Scheme.Https && next.scheme is Scheme.Http {
+        client_headers_zeroize(mut headers)
+        client_body_zeroize(move body)
+        fail ClientError.Request {
+            method,
+            url,
+            kind: RequestError.Downgrade { target: next_url },
+        }
+    }
+    if cfg.strip_sensitive_cross_origin && !http.same_origin(base, next) {
+        headers.remove("Authorization")
+        headers.remove("Proxy-Authorization")
+        headers.remove("Cookie")
+    }
+    let to_get: bool = http.redirects_to_get(status, method)
+    let next_method: Method = if to_get { Method.Get } else { method }
+    let next_body: ClientBody = if to_get {
+        client_body_zeroize(move body)
+        ClientBody.Empty
+    } else {
+        move body
+    }
+    if to_get {
+        headers.remove("Content-Length")
+        headers.remove("Content-Type")
+        headers.remove("Content-Encoding")
+        headers.remove("Content-Language")
+        headers.remove("Content-Location")
+        headers.remove("Expect")
+        headers.remove("Trailer")
+        headers.remove("Transfer-Encoding")
+    }
+    std.text.zeroize(mut url)
+    ClientRequest {
+        method: next_method,
+        url: next_url,
+        headers,
+        body: next_body,
+        timeout,
+        max_response_bytes,
+    }
+}
+
+/// Resolves `location` against `req.url`, enforces scheme and downgrade policy, strips sensitive
+/// headers on cross-origin hops, and rewrites method/body for `301`/`302`/`303`.
+priv fn client_plan_redirect(
+    status: u16,
+    location: str,
+    move req: ClientRequest,
+    cfg: RedirectConfig,
+) -> ClientRequest fails { ClientError } {
+    let base: Url = try {
+        http.parse_url(req.url)?
+    } catch {
+        http.BadUrl { url: _ } => {
+            let ClientRequest { method, url, headers, body, timeout: _, max_response_bytes: _ } = move req
+            client_headers_zeroize(mut headers)
+            client_body_zeroize(move body)
+            fail ClientError.Request {
+                method,
+                url,
+                kind: RequestError.InvalidUrl { detail: "cannot resolve redirect against invalid or relative URL" },
+            }
+        },
+    }
+    client_plan_redirect_from_base(status, base, location, move req, cfg)?
+}
+
+/// Normalizes an escaping error from a redirect follower.
+///
+/// Once at least one redirect has been followed (`hops > 0`), the original logical request
+/// (for example `POST /orders -> 303 /orders/7`) was already accepted and processed by the
+/// server. Errors from follow-up hops therefore report `orig_method` so retry classifiers gate
+/// them by the original request. Pre-wire `Connect`, `Dns`, and
+/// `Timeout { phase: TimeoutPhase.Connect }` failures are retryable for every method (including
+/// an unrewritten `POST -> 307 -> POST`), so demoting them to `Transport` /
+/// `Timeout { phase: TimeoutPhase.Total }` makes `ClientError.is_retryable()` gate them on
+/// `orig_method.is_idempotent()`.
+///
+/// `ClientError.Response` restores `orig_method` while leaving `ResponseError.Status` governed by
+/// `ClientError.is_retryable`'s existing contract: it delegates directly to
+/// `is_retryable_status(status)` without filtering by `method`, so callers must still gate
+/// status errors on `method.is_idempotent()`. `TRACE` requests carrying a body or credentials
+/// must still be gated on `ClientRequest`.
+priv fn client_redirect_hop_error(orig_method: Method, hops: u32, move err: ClientError) -> ClientError {
+    if hops == 0u32 {
+        return move err
+    }
+    match move err {
+        ClientError.Request { method: _, url, kind } => {
+            let demoted: RequestError = match move kind {
+                RequestError.Connect { detail } => RequestError.Transport { detail },
+                RequestError.Dns { host, detail } => RequestError.Transport {
+                    detail: if host.len() == 0u64 { detail } else { "$host: $detail" },
+                },
+                RequestError.Timeout { phase: TimeoutPhase.Connect } =>
+                    RequestError.Timeout { phase: TimeoutPhase.Total },
+                other => move other,
+            }
+            ClientError.Request { method: orig_method, url, kind: demoted }
+        },
+        ClientError.Response { method: _, url, status, headers, body, kind } => ClientError.Response {
+            method: orig_method,
+            url,
+            status,
+            headers,
+            body,
+            kind,
+        },
+    }
+}
+
+/// Decides one redirect hop from its response head: `None` when the response is final, or the
+/// next hop's request. Consumes `cur`, wiping it whenever no hop follows. Fails with
+/// `RequestError.Timeout { phase: TimeoutPhase.Total }` before planning a hop once `expired`
+/// reports the shared deadline elapsed.
+priv fn client_redirect_next_before(
+    status: u16,
+    headers: ClientHeaders,
+    move cur: ClientRequest,
+    orig_method: Method,
+    hops: u32,
+    config: RedirectConfig,
+    expired: || -> bool,
+) -> Option<ClientRequest> fails { ClientError } {
+    if !http.is_redirect(status) {
+        client_request_zeroize(mut cur)
+        return Option.None
+    }
+    let loc_opt: Option<str> = try {
+        client_redirect_location_headers(headers, orig_method, cur.url)?
+    } catch {
+        err => {
+            client_request_zeroize(mut cur)
+            fail err
+        },
+    }
+    match move loc_opt {
+        .None => {
+            client_request_zeroize(mut cur)
+            Option.None
+        },
+        .Some(loc) => {
+            defer std.text.zeroize(mut loc)
+            if hops >= config.max_redirects {
+                let url: str = std.mem.take(mut cur.url)
+                client_request_zeroize(mut cur)
+                fail ClientError.Request {
+                    method: orig_method,
+                    url,
+                    kind: RequestError.TooManyRedirects { max: client_redirect_max_u8(config.max_redirects) },
+                }
+            }
+            if expired() {
+                let url: str = std.mem.take(mut cur.url)
+                client_request_zeroize(mut cur)
+                fail ClientError.Request {
+                    method: orig_method,
+                    url,
+                    kind: RequestError.Timeout { phase: TimeoutPhase.Total },
+                }
+            }
+            let next_req: ClientRequest = try {
+                client_plan_redirect(status, loc, move cur, config)?
+            } catch {
+                err => fail client_redirect_hop_error(orig_method, hops, move err)
+            }
+            Option.Some(move next_req)
+        },
+    }
+}
+
+/// Decides one redirect hop from its response head with no deadline check.
+priv fn client_redirect_next(
+    status: u16,
+    headers: ClientHeaders,
+    move cur: ClientRequest,
+    orig_method: Method,
+    hops: u32,
+    config: RedirectConfig,
+) -> Option<ClientRequest> fails { ClientError } {
+    client_redirect_next_before(status, headers, move cur, orig_method, hops, config, || false)?
+}
+
+/// Executes `req` via `http.Client`, following `301`, `302`, `303`, `307`, and `308` redirects
+/// according to `config`.
+///
+/// - `303` rewrites any non-`GET`/`HEAD` method to `GET` and drops the body and representation
+///   headers; `301`/`302` rewrite `POST` to `GET` and drop the body and representation headers;
+///   `307`/`308` preserve method and body.
+/// - Missing or empty `Location` returns the redirect response as-is.
+/// - Rejects non-`http`/`https` schemes, malformed targets, userinfo, and control bytes with
+///   `RequestError.InvalidUrl`, strips `#...` fragments, and rejects `https` -> `http`
+///   downgrades with `RequestError.Downgrade` unless `config.allow_https_downgrade` is `true`.
+/// - Strips `Authorization`, `Proxy-Authorization`, and `Cookie` (ASCII case-insensitive) on
+///   cross-origin hops when `config.strip_sensitive_cross_origin` is `true`.
+/// - Fails with `RequestError.TooManyRedirects` once more than `config.max_redirects` redirects are
+///   encountered (reported `max` clamped to `255`).
+/// - Failures on follow-up hops (`hops > 0`) report the original request method and demote
+///   pre-wire `Connect`, `Dns`, and `Timeout { phase: TimeoutPhase.Connect }` to `Transport` /
+///   `Timeout { phase: TimeoutPhase.Total }`.
+///
+/// On success `ClientResponse.method` and `ClientResponse.url` reflect the final hop (unlike
+/// `Client.execute` under `Client.Redirects`, which preserves the original request's method and
+/// URL), so callers gating `filter_status_ok()?` on `method.is_idempotent()` should inspect the
+/// original `req.method`. `req.timeout` applies to each hop. For one deadline over all of them, use
+/// `execute_with_retry_and_redirects` with `RetryConfig.deadline_ns`.
+pub fn execute_with_redirects(
+    req: ClientRequest,
+    config: RedirectConfig,
+) -> ClientResponse needs { http.Client } fails { ClientError } {
+    let orig_method: Method = req.method
+    loop (cur: ClientRequest = client_mw_clone_request(req), hops: u32 = 0u32) {
+        let resp: ClientResponse = try { Client.execute(cur)? } catch {
+            err => {
+                client_request_zeroize(mut cur)
+                fail client_redirect_hop_error(orig_method, hops, move err)
+            },
+        }
+        let next_opt: Option<ClientRequest> = try {
+            client_redirect_next(resp.status, resp.headers, move cur, orig_method, hops, config)?
+        } catch {
+            err => {
+                client_response_zeroize(mut resp)
+                fail err
+            },
+        }
+        match move next_opt {
+            .None => break resp,
+            .Some(next_req) => {
+                client_response_zeroize(mut resp)
+                continue(next_req, hops + 1u32)
+            },
+        }
+    }
+}
+
+/// Executes `req` with per-hop retries (`retry_config`) and redirect following (`redirect_config`),
+/// sharing one single monotonic deadline budget (`retry_config.deadline_ns`) across every redirect
+/// hop and every retry sleep.
+///
+/// If a redirect is received after the shared deadline has already elapsed (`now >= deadline`),
+/// fails with `RequestError.Timeout { phase: TimeoutPhase.Total }` instead of issuing another hop.
+/// Per-hop retries still use the rewritten hop method, while any error escaping after a redirect
+/// reports the original request method with pre-wire `Connect`, `Dns`, and
+/// `Timeout { phase: TimeoutPhase.Connect }` demoted to `Transport` /
+/// `Timeout { phase: TimeoutPhase.Total }`.
+///
+/// On success `ClientResponse.method` and `ClientResponse.url` reflect the final hop (unlike
+/// `Client.execute` under `Client.Redirects`, which preserves the original request's method and
+/// URL), so callers gating `filter_status_ok()?` on `method.is_idempotent()` should inspect the
+/// original `req.method`.
+pub fn execute_with_retry_and_redirects(
+    req: ClientRequest,
+    move retry_config: RetryConfig,
+    redirect_config: RedirectConfig,
+) -> ClientResponse needs { http.Client, std.sys.Clock } fails { ClientError } {
+    let RetryConfig {
+        schedule: sched,
+        seed,
+        retry_non_idempotent,
+        respect_retry_after,
+        max_retry_after_ns,
+        deadline_ns,
+    } = move retry_config
+    let started: u64 = std.sys.Clock.now()
+    let abs_deadline: Option<u64> = client_retry_abs_deadline(deadline_ns, started)
+    let orig_method: Method = req.method
+    loop (cur: ClientRequest = client_mw_clone_request(req), hops: u32 = 0u32) {
+        let hop_seed: u64 = seed.wrapping_add(hops.to_u64())
+        let resp: ClientResponse = try {
+            client_execute_with_retry_until(
+                cur,
+                sched,
+                hop_seed,
+                retry_non_idempotent,
+                respect_retry_after,
+                max_retry_after_ns,
+                started,
+                abs_deadline,
+            )?
+        } catch {
+            err => {
+                client_request_zeroize(mut cur)
+                fail client_redirect_hop_error(orig_method, hops, move err)
+            },
+        }
+        let next_opt: Option<ClientRequest> = try {
+            client_redirect_next_before(resp.status, resp.headers, move cur, orig_method, hops, redirect_config, || match abs_deadline {
+                .None => false,
+                .Some(deadline) => std.sys.Clock.now() >= deadline,
+            })?
+        } catch {
+            err => {
+                client_response_zeroize(mut resp)
+                fail err
+            },
+        }
+        match move next_opt {
+            .None => break resp,
+            .Some(next_req) => {
+                client_response_zeroize(mut resp)
+                continue(next_req, hops + 1u32)
+            },
+        }
+    }
+}

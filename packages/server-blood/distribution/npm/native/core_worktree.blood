@@ -1,0 +1,156 @@
+namespace core
+
+pub fn core_worktree_input(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let payload = c.arg(1)
+    let fields = event_field(c, payload, "worktree")?
+    if core.napi.js_is(c.env, c.arg(2), "fields")? {
+        return if missing_value(c, fields)? { c.undefined() } else { fields }
+    }
+    let pull = core.napi.js_is(c.env, c.arg(2), "pull")?
+    let upstream = event_field(c, payload, "setUpstream")?
+    let existing = event_field(c, fields, "existingBranch")?
+    let name = wire_trim(c, fields, "name")?
+    let branch = wire_trim(c, fields, "branchName")?
+    let start = wire_trim(c, fields, "startRef")?
+    let out = c.object()?
+    if pull {
+        let number = event_field(c, payload, "pullRequest")?
+        if core.napi.js_type(c.env, number)? is .Undefined { return c.null() }
+        let safe = c.method(core.napi.js_global(c.env, "Number")?, "isSafeInteger", [number])?
+        if !core.napi.js_is_true(c.env, safe)? || core.napi.js_f64(c.env, number)? < 1.0 {
+            return memory_error(c, "pullRequest must be a pull or merge request number, such as 42", 400.0)?
+        }
+        if core.napi.js_type(c.env, event_field(c, fields, "startRef")?)? != .Undefined || core.napi.js_type(c.env, upstream)? != .Undefined {
+            return memory_error(c, "pullRequest checks out the pull request's own branch; do not combine it with startRef or setUpstream", 400.0)?
+        }
+        if core.napi.js_type(c.env, existing)? != .Undefined {
+            return memory_error(c, "pullRequest checks out the pull request's own branch; do not combine it with existingBranch", 400.0)?
+        }
+        c.set(out, "number", number)?
+        if event_text(c, name)? { c.set(out, "name", name)? }
+    } else {
+        let checkout = wire_trim(c, fields, "existingBranch")?
+        let reuse = event_text(c, checkout)?
+        if core.napi.js_type(c.env, existing)? != .Undefined && !reuse {
+            return memory_error(c, "worktree.existingBranch must be a non-empty branch name", 400.0)?
+        }
+        if !event_text(c, name)? {
+            if reuse { return memory_error(c, "worktree.existingBranch needs worktree.name: pass the folder name for the worktree that checks the branch out", 400.0)? }
+            return c.null()
+        }
+        if reuse && (event_text(c, branch)? || event_text(c, start)?) {
+            return memory_error(c, "existingBranch checks out that branch as it is; do not combine it with branch or startRef", 400.0)?
+        }
+        c.set(out, "mode", c.string(if reuse { "existing" } else { "new" })?)?
+        c.set(out, "name", name)?
+        if reuse { c.set(out, "existingBranch", checkout)? }
+    }
+    if event_text(c, branch)? { c.set(out, "branchName", branch)? }
+    if !pull && event_text(c, start)? { c.set(out, "startRef", start)? }
+    if !pull && core.napi.js_type(c.env, upstream)? is .Bool { c.set(out, "setUpstream", upstream)? }
+    out
+}
+
+pub fn core_linked_checkout(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let target = c.call(c.arg(2), c.undefined(), [c.arg(0)])?
+    let best = c.null()
+    let longest: f64 = 0.0
+    let first = true
+    for row in folder_rows(c, c.arg(1))? {
+        let main = first
+        first = false
+        let path = event_field(c, row, "path")?
+        let root = c.call(c.arg(2), c.undefined(), [path])?
+        let length = delta_count(c, root, "length")?
+        if length <= longest { continue }
+        let prefix = c.method(root, "concat", [c.string("/")?])?
+        if !core.napi.js_same(c.env, target, root)? && !core.napi.js_is_true(c.env, c.method(target, "startsWith", [prefix])?)? { continue }
+        longest = length
+        best = if main { c.null() } else { path }
+    }
+    best
+}
+
+pub fn core_branch_name(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let placeholder = c.arg(1)
+    let branch = c.arg(2)
+    if event_text(c, placeholder)? && !event_text(c, branch)? {
+        let name = c.text(placeholder)?
+        return memory_error(c, "This worktree's branch `${name}` is a placeholder OpenChamber generated, and it is not pushed. Call work.name again with both title and branch: the branch named after the task, following the naming the repository's other branches use (`git branch -a`); with none, `<type>/<short-kebab-case>` with the conventional commit types, such as `fix/login-timeout`. No tool or app prefix. Nothing was named yet.", 400.0)?
+    }
+    c.boolean(event_text(c, placeholder)? && event_text(c, branch)?)
+}
+
+pub fn core_task_name(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let task = c.text(c.arg(0))?
+    let session = c.arg(1)
+    let out = c.object()?
+    c.set(out, "task", c.arg(0))?
+    if task != "worktree" { c.set(out, "sessionId", c.get(session, "id")?)? }
+    let named = task != "session" && core.napi.js_is_true(c.env, c.arg(3))?
+    let title = if !named && task != "worktree" { wire_trim(c, session, "title")? } else { c.arg(2) }
+    c.set(out, "title", title)?
+    c.set(out, "named", c.boolean(named))?
+    if !named {
+        let reason = match task {
+            "lead" => "The user named this lead; keep their name.",
+            "worktree" => "The user named this task; keep their name.",
+            _ => "Tasks in the main checkout or a plain folder use their session titles. Nothing needs naming here.",
+        }
+        c.set(out, "reason", c.string(reason)?)?
+    }
+    if !missing_value(c, c.arg(5))? {
+        c.set(out, "branch", c.get(c.arg(5), "to")?)?
+        c.set(out, "branchRenamed", c.boolean(true))?
+    } else if event_text(c, c.arg(4))? {
+        c.set(out, "branchRenamed", c.boolean(false))?
+        c.set(out, "branchNote", c.string("Only a placeholder branch OpenChamber generated is renamed here; this one stays as it is.")?)?
+    }
+    out
+}
+
+priv fn drive_contains(c: Call, directory: u64, root: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.call(c.arg(3), c.undefined(), [directory, root])?)?
+}
+
+pub fn core_drive_moves(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let moves = Vec.new<u64>()
+    let projects = folder_rows(c, c.arg(1))?
+    let drives = folder_rows(c, c.arg(2))?
+    for session in folder_rows(c, c.arg(0))? {
+        let directory = c.get(c.get(session, "location")?, "directory")?
+        let inside = for project in projects {
+            if drive_contains(c, directory, project)? { break true }
+        } else { false }
+        if inside { continue }
+        for drive in drives {
+            let target = c.get(drive, "target")?
+            if !drive_contains(c, directory, target)? { continue }
+            let row = c.object()?
+            let path = c.call(c.arg(4), c.undefined(), [c.get(drive, "spelling")?, target, directory])?
+            c.set(row, "sessionID", c.get(session, "id")?)?
+            c.set(row, "directory", path)?
+            moves.push(row)
+            break
+        }
+    }
+    core.napi.js_list(c.env, moves)?
+}
+
+pub fn core_bootstrap_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let status = event_field(c, c.arg(1), "status")?
+    let pending = core.napi.js_is(c.env, status, "pending")?
+    let checkout = pending && !core.napi.js_is(c.env, c.get(c.arg(1), "phase")?, "git-ready")?
+    if core.napi.js_is(c.env, c.arg(2), "final")? {
+        if core.napi.js_is(c.env, status, "failed")? {
+            let message = c.get(c.arg(1), "error")?
+            let note = if event_text(c, message)? { c.text(message)? } else { "unknown error" }
+            return memory_error(c, "Worktree bootstrap failed: ${note}", 500.0)?
+        }
+        if !core.napi.js_is(c.env, status, "ready")? { return memory_error(c, "Worktree bootstrap has not completed", 503.0)? }
+    }
+    if checkout && core.napi.js_is(c.env, c.arg(2), "timeout")? {
+        return memory_error(c, "Timed out waiting for the worktree bootstrap", 500.0)?
+    }
+    c.string(if checkout { "checkout" } else if pending { "setup" } else { "final" })?
+}

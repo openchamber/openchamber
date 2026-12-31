@@ -53,7 +53,7 @@ export const previews = new Map(Object.entries({
 export type LocalSpeechModel = DictationModelState;
 export type VoiceOption = { modelId: string; speakerId: number; label: string; sample?: string | undefined; language?: string };
 
-export function installedVoiceOptions({ id: modelId, description, speakers }: LocalSpeechModel, locale = 'en'): VoiceOption[] {
+export function installedVoiceOptions({ id: modelId, description, speakers }: LocalSpeechModel, locale: string): VoiceOption[] {
     if (modelId === 'kokoro-en-v0_19') {
         return kokoroEnglish.map((name, speakerId) => ({ modelId, speakerId, label: `${name} · Kokoro 0.19`, sample: previews.get('en') }));
     }

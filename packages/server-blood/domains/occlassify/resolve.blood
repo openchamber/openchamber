@@ -1,0 +1,36 @@
+namespace occlassify
+
+pub shareable extern service Resolver {
+    fn start(host: [u8]) -> std.ffi.MutPtr<u8> = "occlassify_resolve_start"
+    fn take(job: std.ffi.MutPtr<u8>, mut out: [u8]) -> i64 = "occlassify_resolve_take"
+    fn leave(job: std.ffi.MutPtr<u8>) = "occlassify_resolve_leave"
+}
+
+pub enum Resolved { Found(Vec<str>), Unknown, Late }
+
+/// The addresses of `host`, or `.Late` at `deadline`, a `Clock.now()` time.
+/// `std.sys.Dns` waits as long as the name servers do, and nothing can end that.
+pub fn resolve(host: str, deadline: u64) -> Resolved needs { Resolver, std.sys.Clock } {
+    if host.is_empty() || host.len() > 253 || host.contains("\0") { return .Unknown }
+    if std.sys.Clock.now() >= deadline { return .Late }
+    let job = Resolver.start(std.bytes.of_str(host))
+    if job.is_null() { return .Late }
+    let out = std.bytes.Bytes.zeroed(4096)
+    // Clock.sleep gives this thread's place in the pool to other work. A wait in
+    // C would keep it.
+    let pause: i64 = 500000
+    let size = loop {
+        let n = Resolver.take(job, mut out.slice_mut(0, 4096))
+        if n >= 0 { break n }
+        // A cancelled task no longer sleeps, so it must not keep asking.
+        if std.tasks.scope_cancelled() || std.sys.Clock.now() >= deadline {
+            Resolver.leave(job)
+            return .Late
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: pause })
+        if pause < 8000000 { pause *= 2 }
+    }
+    let text = std.text.from_utf8_slice(out.view_of()[0..size.to_u64()]) ?? return .Unknown
+    if text.is_empty() { return .Unknown }
+    .Found(text.trim().lines())
+}

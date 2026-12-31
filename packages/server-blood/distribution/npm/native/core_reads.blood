@@ -1,0 +1,171 @@
+namespace core
+
+priv fn reads_list(path: str) -> bool {
+    match path {
+        "/references" | "/references/status" | "/issues/list" | "/pulls/list" | "/items/list" => true,
+        _ => false,
+    }
+}
+
+priv fn reads_ttl(path: str) -> f64 {
+    if reads_list(path) { return 30000.0 }
+    match path {
+        "/references/detail" | "/issues/get" | "/issues/comments" | "/pulls/context" | "/items/get" => 15000.0,
+        _ => 0.0,
+    }
+}
+
+pub fn core_read_route(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let path = c.text(c.get(c.arg(0), "path")?)?
+    let method = c.get(c.arg(0), "method")?
+    let prefix = ""
+    let provider = c.undefined()
+    let tracker = false
+    for candidate in folder_rows(c, c.arg(1))? {
+        let name = c.text(candidate)?
+        let base = "/api/source-control/${name}"
+        if path.starts_with("${base}/") {
+            prefix = base
+            provider = candidate
+            break
+        }
+    }
+    if missing_value(c, provider)? {
+        let hit = c.method(c.arg(3), "exec", [c.get(c.arg(0), "path")?])?
+        if !missing_value(c, hit)? {
+            provider = core.napi.js_at(c.env, hit, 1)?
+            let name = c.text(provider)?
+            prefix = "/api/tracker/${name}"
+        } else if path.starts_with("/api/linear/") {
+            provider = c.string("linear")?
+            prefix = "/api/linear"
+        } else { return c.null() }
+        tracker = true
+        let providers = c.method(c.arg(2), "list", [])?
+        if !core.napi.js_is_true(c.env, c.method(providers, "includes", [provider])?)? { return c.null() }
+    }
+    let subpath = path[prefix.len()..path.len()]
+    let out = c.object()?
+    c.set(out, "prefix", c.string(prefix)?)?
+    c.set(out, "provider", provider)?
+    c.set(out, "tracker", c.boolean(tracker))?
+    if core.napi.js_is(c.env, method, "POST")? {
+        if subpath == "/references/across" { return c.null() }
+        if subpath == "/read-cache/refresh" {
+            c.set(out, "op", c.string("refresh")?)?
+            return out
+        }
+    }
+    if !core.napi.js_is(c.env, method, "GET")? {
+        c.set(out, "op", c.string("mutate")?)?
+        return out
+    }
+    let ttl = reads_ttl(subpath)
+    if ttl == 0.0 { return c.null() }
+    if tracker && !missing_value(c, c.get(c.arg(2), "uncached")?)? &&
+        core.napi.js_is_true(c.env, c.method(c.arg(2), "uncached", [provider])?)? { return c.null() }
+    c.set(out, "op", c.string("read")?)?
+    c.set(out, "ttl", c.number(ttl)?)?
+    out
+}
+
+priv fn reads_param(c: Call, query: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.method(query, "get", [c.string(key)?])?
+    if missing_value(c, value)? { return c.string("")? }
+    value
+}
+
+pub fn core_read_scope(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let query = c.arg(0)
+    let scope = reads_param(c, query, "scope")?
+    if core.napi.js_is(c.env, scope, "lists")? { return scope }
+    if !core.napi.js_is(c.env, scope, "item")? { return c.null() }
+    let item = c.object()?
+    if core.napi.js_is_true(c.env, c.arg(1))? {
+        let id = c.method(c.method(reads_param(c, query, "identifier")?, "trim", [])?, "toUpperCase", [])?
+        if !event_text(c, id)? { return c.string("identifier is required to refresh one item")? }
+        c.set(item, "identifier", id)?
+    } else {
+        let number = core.napi.js_global(c.env, "Number")?
+        let value = c.call(number, c.undefined(), [reads_param(c, query, "number")?])?
+        if !core.napi.js_is_true(c.env, c.method(number, "isSafeInteger", [value])?)? || core.napi.js_f64(c.env, value)? < 1.0 {
+            return c.string("number is required to refresh one item")?
+        }
+        for key in ["owner", "repo"] { c.set(item, key, reads_param(c, query, key)?)? }
+        c.set(item, "number", value)?
+    }
+    item
+}
+
+priv fn reads_lower(c: Call, text: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.text(c.method(text, "toLowerCase", [])?)?
+}
+
+pub fn core_read_match(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let item = c.arg(0)
+    let path = c.text(c.arg(1))?
+    if core.napi.js_is(c.env, item, "lists")? { return c.boolean(reads_list(path)) }
+    let params = c.arg(2)
+    let body = c.arg(3)
+    let identifier = c.get(item, "identifier")?
+    let query = c.method(reads_param(c, params, "query")?, "trim", [])?
+    if !missing_value(c, identifier)? {
+        if path == "/items/get" || path == "/issues/get" {
+            if core.napi.js_type(c.env, body)? is .Undefined { return c.boolean(true) }
+            let read = event_field(c, body, "item")?
+            if missing_value(c, read)? { read = event_field(c, body, "issue")? }
+            let value = event_field(c, read, "identifier")?
+            if missing_value(c, value)? { return c.boolean(false) }
+            let text = c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [value])?
+            return c.boolean(core.napi.js_same(c.env, c.method(text, "toUpperCase", [])?, identifier)?)
+        }
+        return c.boolean(reads_list(path) && reads_lower(c, query)? == reads_lower(c, identifier)?)
+    }
+    let owner = reads_lower(c, c.get(item, "owner")?)?
+    let repo = reads_lower(c, c.get(item, "repo")?)?
+    let number = c.get(item, "number")?
+    let digits = c.text(c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [number])?)?
+    if path == "/references/status" {
+        let pulls = reads_lower(c, reads_param(c, params, "pulls")?)?
+        for pair in pulls.split(",") {
+            if pair == "${owner}/${repo}#${digits}" { return c.boolean(true) }
+        }
+        return c.boolean(false)
+    }
+    let a = reads_param(c, params, "owner")?
+    let b = reads_param(c, params, "repo")?
+    let n = reads_param(c, params, "number")?
+    if path == "/references" {
+        let text = reads_lower(c, query)?
+        if text == digits || text == "#${digits}" { return c.boolean(true) }
+        let hit = c.method(c.arg(4), "exec", [c.string(text)?])?
+        if missing_value(c, hit)? { return c.boolean(false) }
+        a = core.napi.js_at(c.env, hit, 1)?
+        b = core.napi.js_at(c.env, hit, 2)?
+        n = core.napi.js_at(c.env, hit, 3)?
+    }
+    let same = !event_text(c, a)? || owner == "" || (reads_lower(c, a)? == owner && reads_lower(c, b)? == repo)
+    c.boolean(same && core.napi.js_same(c.env, c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [n])?, number)?)
+}
+
+pub fn core_read_remember(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entries = c.arg(0)
+    let key = c.arg(1)
+    let body = c.arg(2)
+    let connected = event_field(c, body, "connected")?
+    if core.napi.js_f64(c.env, c.arg(3))? != 200.0 || core.napi.js_same(c.env, connected, c.boolean(false))? { return c.boolean(false) }
+    if core.napi.js_is_true(c.env, c.arg(4))? { return c.boolean(true) }
+    let bytes = c.call(c.arg(5), c.undefined(), [folder_json(c, body)?])?
+    if core.napi.js_f64(c.env, bytes)? > 2097152.0 { return c.boolean(true) }
+    let _ = c.method(entries, "delete", [key])?
+    let entry = c.object()?
+    c.set(entry, "body", body)?
+    let now = c.call(c.arg(6), c.undefined(), [])?
+    c.set(entry, "expiresAt", c.number(core.napi.js_f64(c.env, now)? + core.napi.js_f64(c.env, c.arg(7))?)?)?
+    let _ = c.method(entries, "set", [key, entry])?
+    while delta_count(c, entries, "size")? > 300.0 {
+        let oldest = c.method(c.method(entries, "keys", [])?, "next", [])?
+        let _ = c.method(entries, "delete", [c.get(oldest, "value")?])?
+    }
+    c.boolean(true)
+}

@@ -67,7 +67,7 @@ Object.defineProperty(browser.HTMLElement.prototype, 'getBoundingClientRect', {
 const { createRoot } = await import('react-dom/client');
 const { RuntimeAPIProvider } = await import('@/contexts/RuntimeAPIProvider');
 const { ThemeSystemProvider } = await import('@/contexts/ThemeSystemContext');
-const { createWebAPIs } = await import('../../../../web/src/api');
+const { createWebAPIs } = await import('../../../browser/src/api');
 const { MiniChatLayout } = await import('@/components/mini-chat/MiniChatLayout');
 const { ContextWindowLayout } = await import('./ContextWindowLayout');
 const apis = createWebAPIs();

@@ -1,0 +1,166 @@
+namespace ocoauth
+
+pub struct Scope {
+    pub auth: str
+    pub directory: str
+    pub integration: str
+    pub hub: bool
+    pub local: bool
+}
+
+@derive(Copy)
+pub enum Start { Forward, Machine, Lookup }
+
+pub fn start(scope: Scope) -> Start {
+    if scope.integration.starts_with("mcp_") { return .Lookup }
+    if scope.hub && scope.local { return .Machine }
+    .Forward
+}
+
+pub struct Reply {
+    pub status: u16
+    pub body: str
+    pub no_store: bool
+}
+
+@derive(Copy)
+pub enum Error { BadRequest, Mismatch, Gone, Unreachable, InvalidCallback, Changing }
+
+pub fn Error.status(e: Error) -> u16 {
+    match e {
+        .BadRequest | .Mismatch | .InvalidCallback => 400,
+        .Gone => 410,
+        .Unreachable => 502,
+        .Changing => 503,
+    }
+}
+
+priv struct Machine {
+    target: Target
+    state: Option<str>
+    expires: u64
+}
+
+pub struct Registry {
+    machines: Map<str, Machine>
+    servers: Map<str, Bound>
+}
+
+pub fn Registry.new() -> Registry {
+    Registry { machines: Map.new(), servers: Map.new() }
+}
+
+priv fn key(scope: Scope, id: str) -> str {
+    let fields: Vec<str> = [scope.auth.clone(), scope.directory.clone(), scope.integration.clone(), id.clone()]
+    std.json.encode(fields)
+}
+
+priv fn deadline(now: u64) -> u64 {
+    std.num.min(now, std.u64.MAX - 600000) + 600000
+}
+
+priv fn field(doc: std.json.Value, name: str) -> std.json.Value {
+    doc.get(name) ?? .Null
+}
+
+priv fn text(doc: std.json.Value, name: str) -> str {
+    field(doc, name).as_str() ?? ""
+}
+
+priv fn ok(status: u16) -> bool {
+    status >= 200 && status < 300
+}
+
+priv fn marked(doc: std.json.Value, data: std.json.Value) -> str {
+    let result = std.json.object()
+    let updated = std.json.object()
+    if data is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let k = keys.get(i)
+            if k != "machineCallback" && k != "paste" { updated.push(k, field(data, k)) }
+        }
+    }
+    updated.push("paste", .Bool(true))
+    updated.push("machineCallback", .Bool(true))
+    if doc is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let k = keys.get(i)
+            if k != "data" { result.push(k, field(doc, k)) }
+        }
+    }
+    result.push("data", updated.finish())
+    std.json.encode(result.finish())
+}
+
+priv fn bind(mut r: Registry, scope: Scope, data: std.json.Value, now: u64) -> bool {
+    if !(start(scope) is .Machine) || text(data, "mode") != "auto" { return false }
+    let .Some(id) = field(data, "attemptID").as_str() else { return false }
+    let .Some(end) = field(field(data, "time"), "expires").as_u64() else { return false }
+    let expired: Vec<str> = []
+    for k in r.machines.keys_view() {
+        if r.machines.get_view(k) is .Some(m) {
+            if m.expires <= now { expired.push(k.clone()) }
+        }
+    }
+    for k in expired { let _ = r.machines.remove(k) }
+    if r.machines.len() >= 256 || end <= now { return false }
+    let .Some(query) = authorization(text(data, "url")) else { return false }
+    let .Some(raw) = first(query, "redirect_uri") else { return false }
+    let .Some(target) = loopback(raw) else { return false }
+    r.machines.insert(key(scope, id), Machine {
+        target: target, state: first(query, "state"), expires: std.num.min(end, deadline(now)),
+    })
+    true
+}
+
+priv fn failed(status: u16) -> Reply {
+    Reply { status: status, body: "{\"error\":\"Sign-in could not start.\"}", no_store: false }
+}
+
+pub fn Registry.machine(mut r: Registry, scope: Scope, status: u16, body: str, now_ms: u64) -> Reply {
+    if !ok(status) { return failed(if status == 0 { 502 } else { status }) }
+    let doc = std.json.Value.parse(body) ?? return failed(502)
+    let data = field(doc, "data")
+    let output = if bind(mut r, scope, data, now_ms) { marked(doc, data) } else { body.clone() }
+    Reply { status: 200, body: output, no_store: true }
+}
+
+pub fn Registry.cancel(mut r: Registry, scope: Scope, id: str) {
+    if !id.is_empty() { let _ = r.machines.remove(key(scope, id)) }
+    let forgotten: Vec<str> = []
+    for state in r.servers.keys_view() {
+        if r.servers.get_view(state) is .Some(bound) {
+            if bound.attempt.id == id { forgotten.push(state.clone()) }
+        }
+    }
+    for state in forgotten { let _ = r.servers.remove(state) }
+}
+
+pub struct Pending {
+    address: str
+}
+
+pub fn Registry.claim(mut r: Registry, scope: Scope, id: str, body: str, now_ms: u64) -> Pending fails { Error } {
+    if id.is_empty() { fail .BadRequest }
+    let k = key(scope, id)
+    let .Some(m) = r.machines.lookup(k) else { fail .Gone }
+    if !scope.hub || !scope.local { fail .Gone }
+    let doc = std.json.Value.parse(body) ?? fail .Unreachable
+    let code = text(doc, "code")
+    if !matches(m.target, m.state, code) { fail .Mismatch }
+    let _ = r.machines.remove(k)
+    if m.expires <= now_ms { fail .Gone }
+    Pending { address: code }
+}
+
+pub fn Pending.confirm(move pending: Pending, status: u16, body: str) -> str fails { Error } {
+    if status == 0 { fail .Unreachable }
+    if !ok(status) { fail .Gone }
+    let doc = std.json.Value.parse(body) ?? fail .Unreachable
+    if text(field(doc, "data"), "status") != "pending" { fail .Gone }
+    pending.address
+}
+
+pub fn delivered(status: u16) -> u16 {
+    if ok(status) { 204 } else { 502 }
+}

@@ -6,15 +6,15 @@ import {
   isCredentialListRequest,
   isEnterpriseMode,
   isProviderConnectRequest,
-} from '../../web/server/lib/enterprise-mode.js';
-import { vcsInitRefusal, vcsInitRefusalBody } from '../../web/server/lib/git/repository-root.js';
+} from '../../host-shared/lib/enterprise-mode.js';
+import { vcsInitRefusal, vcsInitRefusalBody } from '../../host-shared/lib/git/repository-root.js';
 import { z } from 'zod';
 import {
   OPENCODE_TRUST_ROUTE,
   type OpenCodeTrust,
   type OpenCodeTrustAnswer,
   type OpenCodeTrustRouteRequest,
-} from '../../web/server/lib/opencode-trust/index.js';
+} from '../../host-shared/lib/opencode-trust/index.js';
 import { isSessionRecordPath, overlaySessionResponseBody, parseJson, type SessionStateStore } from './openchamberSessionState';
 
 type BridgeMessageInput = {
@@ -71,7 +71,7 @@ const isSseProxyPath = (requestPath: string): boolean => {
 };
 
 type ProxyRuntimeDeps = {
-  tryHandleLocalFsProxy: (method: string, requestPath: string) => Promise<ApiProxyResponsePayload | null>;
+  tryHandleLocalFsProxy: (method: string, requestPath: string, directory: string | null) => Promise<ApiProxyResponsePayload | null>;
   waitForWorktreeRemoval: (directory: string) => Promise<void>;
   sessionState?: Pick<SessionStateStore, 'readArchived' | 'readMetadata' | 'readUnreadBaseline'>;
   openCodeTrust?: OpenCodeTrust;
@@ -166,21 +166,23 @@ const RESOLVE_PROBE_BASE = 'http://opencode.invalid/';
 const WORKTREE_REMOVAL_HOLD_MS = 60_000;
 const PERCENT_ESCAPE = /%[0-9a-fA-F]{2}/;
 
+const directoryHeader = (headers: Record<string, string>): string | null => {
+  const header = headers['x-opencode-directory'];
+  if (!header) return null;
+  if (headers['x-opencode-directory-encoding'] !== 'uri' && !PERCENT_ESCAPE.test(header)) return header;
+  try {
+    return decodeURIComponent(header);
+  } catch {
+    // OpenCode rejects a malformed value; nothing to match.
+    return header;
+  }
+};
+
 const directoriesAsOpenCodeReadsThem = (resolvedPath: string, headers: Record<string, string>): string[] => {
   const url = new URL(resolvedPath, RESOLVE_PROBE_BASE);
   const directories = [...url.searchParams.getAll('directory'), ...url.searchParams.getAll('location[directory]')];
-  const header = headers['x-opencode-directory'];
-  if (header) {
-    let directory = header;
-    if (headers['x-opencode-directory-encoding'] === 'uri' || PERCENT_ESCAPE.test(header)) {
-      try {
-        directory = decodeURIComponent(header);
-      } catch {
-        // OpenCode rejects a malformed value; nothing to match.
-      }
-    }
-    directories.push(directory);
-  }
+  const header = directoryHeader(headers);
+  if (header) directories.push(header);
   return directories;
 };
 
@@ -333,7 +335,7 @@ export async function handleProxyBridgeMessage(
         return { id, type, success: true, data: trustAnswerResponse(answer) };
       }
 
-      const localFsResponse = await deps.tryHandleLocalFsProxy(normalizedMethod, normalizedPath);
+      const localFsResponse = await deps.tryHandleLocalFsProxy(normalizedMethod, normalizedPath, directoryHeader(normalizeHeaderKeys(headers)));
       if (localFsResponse) {
         return { id, type, success: true, data: localFsResponse };
       }

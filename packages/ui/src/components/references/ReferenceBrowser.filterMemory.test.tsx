@@ -110,7 +110,7 @@ const show = async (options: {
     import('./useReferenceBrowser'),
     import('@/lib/i18n'),
     import('@/contexts/runtimeAPIContext'),
-    import('../../../../web/src/api/index'),
+    import('../../../browser/src/api/index'),
   ]);
   await setProvider();
   const base = createWebAPIs();

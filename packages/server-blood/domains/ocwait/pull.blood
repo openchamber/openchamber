@@ -1,0 +1,215 @@
+namespace ocwait
+
+@derive(std.Json)
+priv struct Pull {
+    key: str = "",
+    number: u64 = 0,
+    title: str = "",
+    state: str = "",
+    head: str = "",
+    checks: str = "",
+    merge: str = "",
+    activity: Option<u64> = .None,
+}
+
+// The host decides which watches a caller may see and names them by token.
+pub fn Journal.only_pulls(j: Journal, tokens: Vec<str>) -> Journal {
+    let out = j.clone()
+    out.entries = j.entries.filter { w => w.source == "pr" && tokens.contains(w.token) }
+    out
+}
+
+pub fn Journal.drop_pulls(mut j: Journal, tokens: Vec<str>) {
+    j.entries = j.entries.filter { w => w.source != "pr" || !tokens.contains(w.token) }
+    j.pulls += 1
+}
+
+// Ties a watch that has no owner yet to the one its reads now belong to.
+pub fn Journal.pin_pull(mut j: Journal, token: str, owner: str) {
+    for w in mut j.entries { if w.source == "pr" && w.token == token { w.pull_owner = owner.clone() } }
+}
+
+priv fn bad_url() -> ocdispatch.Reply { error(400,"url must be the address of a GitHub pull request or a GitLab merge request") }
+
+priv fn parse_url(url: str) -> Option<Pull> {
+    let prefix: u64 = if url.starts_with("https://") { 8 } else if url.starts_with("http://") { 7 } else { return .None }
+    for c in url.chars() {
+        if c <= 32 || c == 127 || c == 34 || c == 60 || c == 62 || c == 92 { return .None }
+    }
+    let path = url[prefix..url.len()].clone().split("?")[0].split("#")[0].split("/")
+    if path.len() < 5 || path[0] == "" || path[0].contains("@") { return .None }
+    let host = std.text.ascii_lower_str(path[0])
+    if host.ends_with(":443") && prefix == 8 { host = host[0..host.len()-4].clone() }
+    if host.ends_with(":80") && prefix == 7 { host = host[0..host.len()-3].clone() }
+    if host.is_empty() { return .None }
+    let index: u64 = 0
+    if path[3] == "pull" { index = 4 }
+    else {
+        for i in 4..path.len() {
+            if path[i-1] == "-" && path[i] == "merge_requests" { index = i + 1 }
+        }
+    }
+    if index == 0 || index >= path.len() || path[index] == "" { return .None }
+    for c in path[index].chars() { if c < 48 || c > 57 { return .None } }
+    let number = std.num.parse_u64(path[index]) ?? return .None
+    if number == 0 || number > 9007199254740991 { return .None }
+    let key = if index == 4 {
+        let domain = host.clone()
+        if domain.starts_with("www.") { domain = domain[4..domain.len()].clone() }
+        if domain.is_empty() || domain.contains(":") { return .None }
+        "github:$domain"
+    } else { "gitlab:${url[0..prefix]}$host" }
+    for i in 1..index {
+        if path[i] == "" || path[i] == "." || path[i] == ".." { return .None }
+        key.push("/${std.text.ascii_lower_str(path[i])}")
+    }
+    .Some(Pull { key: "$key/$number", number })
+}
+
+pub fn pull_key(url: str) -> Option<str> {
+    let p = parse_url(url)?
+    .Some(p.key.clone())
+}
+
+priv fn read_pull(mut p: Pull, v: std.json.Value) -> bool {
+    let state = (v.get("state") ?? .Null).as_str() ?? return false
+    if state != "open" && state != "closed" && state != "merged" { return false }
+    if v.get_view("number").is_some() && (num(v,"number") ?? 0) != p.number { return false }
+    // Missing strings are allowed. Explicit null is valid only on nullable fields.
+    for key in ["title","headSha","head","headRepository"] {
+        if v.get_view(key) is .Some(value) && !(value is .Str(_)) { return false }
+    }
+    let merge = v.get("mergeableState") ?? .Null
+    if !(merge is .Null) && !(merge is .Str(_)) { return false }
+    let checks = v.get("checks") ?? .Null
+    let status = (checks.get("state") ?? .Null).as_str() ?? ""
+    if !(checks is .Null) && status != "success" && status != "failure" && status != "pending" && status != "unknown" { return false }
+    if v.get_view("activity").is_some() && num(v,"activity").is_none() { return false }
+    p.state = state.clone()
+    p.title = (v.get("title") ?? .Null).as_str() ?? ""
+    p.checks = status.clone()
+    p.head = (v.get("headSha") ?? .Null).as_str() ?? ""
+    p.merge = merge.as_str() ?? ""
+    p.activity = num(v,"activity")
+    true
+}
+
+priv fn pull_status(w: Wait) -> str {
+    if waking(w) { return "waking" }
+    if w.pull.state == "" { return "unknown" }
+    match w.pull.checks {
+        "pending" => "pending",
+        "failure" => "failed",
+        "success" => "passed",
+        _ => "open",
+    }
+}
+
+priv fn start_pull(mut j: Journal, mut w: Wait, a: std.json.Value, input: std.json.Value, c: Context) -> ocdispatch.Reply {
+    if w.directory == "" { return error(400,"The session's directory is unknown") }
+    if a is .Object { keys, .. } {
+        for i in 0..keys.len() { if keys[i] != "url" { return error(400,"Unknown argument ${q(keys[i])}; a pull request wait takes url") } }
+    }
+    w.id = if (a.get("url") ?? .Null) is .Null { text(input,"url") } else { text(a,"url") }
+    let .Some(p) = parse_url(w.id) else { return bad_url() }
+    if !c.provider { return error(503,"Pull request status is not available on this server yet") }
+    w.pull = p.clone()
+    w.pull_owner = c.pull_owner.clone()
+    if c.baseline.get_view("number").is_some() && (num(c.baseline,"number") ?? 0) != p.number {
+        return error(404,"The pull request could not be read: it does not exist, or the connected account cannot see it")
+    }
+    // Web arms an unknown baseline when the matching summary fails its schema.
+    if !read_pull(mut w.pull, c.baseline) { w.pull = p.clone() }
+    if w.pull.state == "merged" || w.pull.state == "closed" { return error(409,"The pull request is already ${w.pull.state}: there is nothing to wait for") }
+    w.armed = c.baseline_at ?? w.started
+    if w.armed > w.started { return error(400,"Invalid pull request baseline") }
+    w.observed = w.armed
+    w.due = w.started + 1800000
+    let retained: Vec<Wait> = []
+    let count: u64 = 0
+    for old in j.entries {
+        if old.source == "pr" {
+            if old.session == w.session && old.pull.key == w.pull.key { w.queue = old.queue.clone(); continue }
+            count += 1
+        }
+        retained.push(old.clone())
+    }
+    if count >= 200 { return error(409,"Too many pull request watches") }
+    let _ = queue_update(mut w,c.baseline,true)
+    retained.push(w.clone())
+    j.entries = move retained
+    j.pulls += 1
+    let next = "A message arrives in this session when a check fails, every check passes, someone comments or reviews, the branch conflicts or falls behind, GitHub removes it from the merge queue, or the pull request is merged or closed. One also arrives, ending the wait, when OpenChamber could not read the pull request for 30 minutes."
+    ok("{\"watching\":${view_wait(w,true)},\"next\":${q(next)}}")
+}
+
+priv fn changes(old: Pull, p: Pull, removed: bool) -> Vec<str> {
+    if p.state == "merged" || p.state == "closed" { return [p.state.clone()] }
+    let events: Vec<str> = []
+    if old.state != "" {
+        let changed = old.head != "" && p.head != "" && old.head != p.head
+        if changed || old.checks != p.checks {
+            if p.checks == "failure" { events.push("checks-failed") }
+            if p.checks == "success" { events.push("checks-passed") }
+        }
+        if old.merge != p.merge {
+            if p.merge == "dirty" { events.push("conflict") }
+            if p.merge == "behind" { events.push("behind") }
+        }
+        if old.activity is .Some(n) && (p.activity ?? 0) > n { events.push("activity") }
+    }
+    if removed { events.push("queue-removed") }
+    move events
+}
+
+// Activity is newest first. Count entries before deduplication so two
+// comments by one author never bring an older author into this wake.
+priv fn pull_details(mut w: Wait, next: Pull, data: std.json.Value) {
+    if w.events.contains("checks-failed") {
+        w.failed_checks = clean_names(std.json.decode<Vec<str>>(field(data,"failedChecks").encode()) ?? [])
+    }
+    if !w.events.contains("activity") { return }
+    let count = (next.activity ?? 0) - (w.pull.activity ?? 0)
+    let .List(rows) = field(data,"recentActivity") else { return }
+    let authors: Vec<str> = []
+    for i in 0..rows.len() {
+        let author = field(rows[i],"author").as_str() ?? return
+        if authors.len() < count { authors.push(author.clone()) }
+    }
+    w.authors = clean_names(authors)
+}
+
+priv fn pull_body(w: Wait, message: str) -> str {
+    let labels: Vec<str> = []
+    for event in w.events {
+        let label = match event {
+            "merged" => "it was merged",
+            "closed" => "it was closed without merging",
+            "checks-failed" => "a check failed",
+            "checks-passed" => "every check passed",
+            "conflict" => "it conflicts with its base branch",
+            "behind" => "its branch is behind the base branch",
+            "queue-removed" => "it was removed from the merge queue",
+            "activity" => "someone commented or reviewed",
+            _ => "OpenChamber could not read it for 30 minutes",
+        }
+        let detail = match event {
+            "checks-failed" => name_list(w.failed_checks),
+            "activity" => name_list(w.authors),
+            _ => "",
+        }
+        if detail != "" { label.push(" ($detail)") }
+        if event == "queue-removed" && w.reason != "" { label.push(" (${w.reason})") }
+        labels.push(move label)
+    }
+    let next = if w.events.contains("closed") || w.events.contains("merged") { "There is nothing more to wait for." }
+        else if w.events.contains("unreadable") { "You are no longer watching it, and nothing about it is known since. Check it yourself; call wait.start with source \"pr\" again when you need to wait for it once more." }
+        else { "You are no longer watching it. Read what changed and act on it; call wait.start with source \"pr\" again when you need to wait for it once more." }
+    let number = w.pull.number
+    let url = w.id.replace("&","&amp;")
+    let body = "<openchamber-pull-request url=\"$url\" number=\"$number\">\nPull request #$number: ${std.text.join(labels, "; ")}.\n$next\n</openchamber-pull-request>"
+    let description = "Pull request #$number: ${std.text.join(labels,", ")}"
+    let reason = if w.reason == "" { "" } else { ",\"queueRemovalReason\":${q(w.reason)}" }
+    let meta = "{\"source\":\"openchamber-pr-watch\",\"url\":${q(w.id)},\"events\":${std.json.encode(w.events)},\"failedChecks\":${std.json.encode(w.failed_checks)},\"authors\":${std.json.encode(w.authors)}$reason}"
+    "{\"id\":${q(message)},\"text\":${q(body)},\"description\":${q(description)},\"metadata\":$meta,\"delivery\":\"steer\",\"resume\":true}"
+}

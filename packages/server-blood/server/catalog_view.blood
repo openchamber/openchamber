@@ -1,0 +1,144 @@
+namespace server
+
+// What this machine's models and providers look like to its settings screens,
+// also when another computer opens them. 1750-1753 read OpenCode and keep only
+// the fields occatalog.project copies. 1754 is the public models.dev catalog.
+priv fn catalog_view_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    let read = http.BodyPlan.Worker { max_bytes: .Some(0) }
+    b.add_with_plan(http.Method.Get, "/api/openchamber/settings/catalog/provider", 1750, read)?
+    b.add(http.Method.Get, "/api/openchamber/settings/catalog/provider/{id}", 1751, http.RoutePolicy { encoding: .Encoded, body_plan: read })?
+    b.add_with_plan(http.Method.Get, "/api/openchamber/settings/catalog/model", 1752, read)?
+    b.add_with_plan(http.Method.Get, "/api/openchamber/settings/catalog/model/default", 1753, read)?
+    b.add_with_plan(http.Method.Get, "/api/openchamber/models-metadata", 1754, read)?
+}
+
+priv fn catalog_view_route(id: u32) -> bool { id >= 1750 && id <= 1754 }
+
+priv const MODELS_FRESH_NS: u64 = 300000000000
+priv const MODELS_LIMIT: u64 = 33554432
+
+priv struct ModelsCache {
+    body: Vec<u8> = []
+    at: u64 = 0
+    // When the last download ended. A request that arrived earlier shares its result.
+    done: u64 = 0
+    failure: u16 = 0
+}
+
+priv fn catalog_view_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
+        return .Reply(problem(404, "Not found"))
+    }
+    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+        return .Reply(problem(400, "Ambiguous credentials"))
+    }
+    if valid { return .Proceed }
+    let .Some(identity) = hub(req, config) else { return .Reply(problem(401, "Authentication required")) }
+    identity.guard(std.text.from_utf8_slice(req.path()) ?? "", [config.root.clone()]) ?? return .Reply(transit())
+    .Proceed
+}
+
+// Express answers a bare status with its name.
+priv fn catalog_view_status(status: u16) -> http.Response {
+    let name = http.reason(status)
+    http.Response { status, content_type: "text/plain; charset=utf-8", headers: "Cache-Control: no-store\r\n",
+        body: .Text(if name.is_empty() { "$status" } else { name }) }
+}
+
+priv fn catalog_view_target(req: http.Request) -> Option<str> {
+    let query = std.text.from_utf8_slice(req.query()) ?? return .None
+    let tail = if query.is_empty() { "" } else { "?$query" }
+    match req.route_id {
+        1750 => .Some("/api/provider$tail"),
+        1752 => .Some("/api/model$tail"),
+        1753 => .Some("/api/model/default$tail"),
+        _ => {
+            let id = ""
+            std.enc.push_percent_decode(mut id, req.param(0) ?? "") ?? return .None
+            if id.is_empty() || id == "." || id == ".." { return .None }
+            let encoded = ""
+            std.enc.push_percent(mut encoded, id, .Component)
+            .Some("/api/provider/$encoded$tail")
+        },
+    }
+}
+
+priv fn catalog_view_read(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> http.Response needs { occapabilities.Idna, ocpairing.Native, http.Client, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let dirs = config.options.global_dirs
+    if !valid_profile(config) || dirs.is_empty() { return problem(503, "Private profile unavailable") }
+    let access = call_access(req, config)
+    if access.authority is .Denied { return problem(401, "Unauthorized") }
+    // Machine settings read OpenCode's own folder and leave the project out,
+    // so an untrusted project does not hide them.
+    let machine = req.header("x-openchamber-settings-global").is_some()
+    let named = false
+    // A model list names several types, so a repeated key is valid here.
+    let query = std.text.from_utf8_slice(req.query()) ?? return problem(400, "Invalid query")
+    let params = http.parse_query_pairs(query) ?? return problem(400, "Invalid query")
+    for (key, value) in params {
+        if key == "machineOnly" && value == "1" { machine = true }
+        if key != "directory" && key != "location[directory]" { continue }
+        if value != config.root { return problem(403, "Directory not authorized") }
+        named = true
+    }
+    if named { machine = false }
+    if !machine && refusal(config, config.root, false) is .Some(answer) { return catalog_view_status(answer.status) }
+    let .Some(target) = catalog_view_target(req) else { return problem(400, "Invalid provider") }
+    if config.upstream == 0 { return catalog_view_status(502) }
+    let place = config.clone()
+    if machine { place.root = if dirs.len() > 2 { dirs[2].clone() } else { dirs[0].clone() } }
+    if !call_live(pages, meta) { return problem(401, "Unauthorized") }
+    let .Some(ask) = signed_request(place, target, .None) else { return catalog_view_status(502) }
+    let reply = http.Client.execute(ask.with_max_response_bytes(MODELS_LIMIT).with_timeout(http.ClientTimeout {
+        connect_ms: 60000, headers_ms: 60000, idle_ms: 60000, total_ms: 60000
+    })) ?? return catalog_view_status(502)
+    if !call_live(pages, meta) || (access.authority is .Hub(_) && hub(req, config).is_none()) { return problem(401, "Unauthorized") }
+    if reply.status < 200 || reply.status > 299 { return catalog_view_status(reply.status) }
+    let view = match req.route_id {
+        1750 => occatalog.View.Providers,
+        1751 => occatalog.View.Provider,
+        1752 => occatalog.View.Models,
+        _ => occatalog.View.Default,
+    }
+    let .Some(body) = occatalog.project(view, reply.body) else { return catalog_view_status(502) }
+    http.Response { status: 200, content_type: "application/json; charset=utf-8", headers: "Cache-Control: no-store\r\n",
+        body: .Bytes(std.bytes.Bytes.into_vec(move body)) }
+}
+
+priv fn models_reply(cache: ModelsCache, fresh: bool) -> http.Response {
+    if cache.body.is_empty() { return json(cache.failure, r#"{"error":"Failed to retrieve model metadata"}"#) }
+    http.Response { status: 200, content_type: "application/json; charset=utf-8",
+        headers: "Cache-Control: public, max-age=${if fresh { "60" } else { "300" }}\r\n", body: .Bytes(cache.body.clone()) }
+}
+
+priv fn models_metadata(config: Access, arrived: u64, reader: std.sync.Mutex<ocsettings.Reader>, cache: std.sync.Mutex<ModelsCache>,
+    turn: std.sync.Mutex<bool>) -> http.Response needs { FetchNative, occapabilities.Idna, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) { return problem(503, "Private profile unavailable") }
+    let ready: Option<http.Response> = cache.with { mut c =>
+        if !c.body.is_empty() && std.sys.Clock.now() - c.at < MODELS_FRESH_NS { .Some(models_reply(c, true)) } else { .None }
+    }
+    if ready is .Some(answer) { return answer }
+    turn.with { mut _guard =>
+        // A download ended after this request arrived, so its result is new
+        // enough. The server keeps arrival times in whole milliseconds.
+        let shared: Option<http.Response> = cache.with { mut c =>
+            if c.done / 1000000 > arrived / 1000000 { .Some(models_reply(c, false)) } else { .None }
+        }
+        if shared is .Some(answer) { return answer }
+        let proxy = if config.policy is .Some(env) { reader.with { mut state => skill_proxy(config, env, mut state) } } else { "" }
+        let result = models_download(proxy)
+        cache.with { mut c =>
+            c.done = std.sys.Clock.now()
+            match move result {
+                .Ok(body) => {
+                    c.body = move body
+                    c.at = c.done
+                },
+                .Err(status) => { c.failure = status },
+            }
+            models_reply(c, false)
+        }
+    }
+}

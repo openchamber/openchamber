@@ -1,0 +1,97 @@
+namespace server
+
+// Windows also opens a file by another case, an 8.3 alias or a substituted
+// drive. Only the stored name counts there.
+priv fn agent_stored(path: str) -> bool {
+    !(std.os.target() is .Windows) || path.is_empty() || ocdirlock.windows_path(path) == path
+}
+
+// The owner's own single file. Windows checks the owner and access list of the
+// open handle, and that it still has this name.
+priv fn agent_mine(path: str, st: std.sys.CStat) -> bool needs { std.os.Libc } {
+    if std.sys.stat_meta(st).kind != .File || std.sys.stat_nlink(st) != 1 { return false }
+    if !(std.os.target() is .Windows) { return std.os.current_euid() == .Some(std.sys.stat_uid(st)) }
+    let fd = std.os.open(path, std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow(), 0) ?? return false
+    defer std.os.close_quiet(move fd)
+    let now = fd.fstat() ?? return false
+    ocdirlock.numbered(now) && ocdirlock.same(st, now) && ocdirlock.named(fd.borrow(), path) && ocdirlock.owned(fd.borrow(), now, 0)
+}
+
+// Looking up a Windows share would contact another machine with this user's
+// credentials. Such a path is only shown.
+priv fn plugin_config_local(path: str) -> bool {
+    !(std.os.target() is .Windows) || ocdirlock.rooted(path)
+}
+
+priv fn plugin_config_real(path: str) -> str needs { std.sys.Fs } {
+    if !plugin_config_local(path) { return path.clone() }
+    let real = resolved_path(path)
+    if real.is_empty() { path.clone() } else { real }
+}
+
+priv fn plugin_config_readable(path: str) -> bool needs { std.os.Libc, std.sys.Fs } {
+    if std.os.target() is .Windows {
+        // access_bytes answers false for everything there.
+        let info = std.sys.Fs.stat(path) ?? return false
+        if info.kind is .Dir { return (try std.sys.Fs.list(path)).is_ok() }
+        let fd = std.os.open(path, std.os.O_NONBLOCK | std.os.O_CLOEXEC, 0) ?? return false
+        std.os.close_quiet(move fd)
+        return true
+    }
+    let root = std.os.DirFd.open_dir("/") ?? return false
+    defer root.close_quiet()
+    root.access_bytes(std.bytes.of_str(path), 4)
+}
+
+// Volume and file ID of a directory that only its owner can change, or "".
+// Windows answers from one open handle, which also refuses links, other
+// spellings of the name and an ID the stamp cannot hold.
+priv fn repo_directory(path: str) -> str needs { std.os.Libc } {
+    if std.os.target() is .Windows {
+        let pin = windows_directory(path, 0o022)
+        return if pin.path.is_empty() { "" } else { "${pin.dev}:${pin.inode}" }
+    }
+    let st = std.os.lstat(path) ?? return ""
+    if std.sys.stat_meta(st).kind != .Dir || !ocdirlock.owned_at(path, st, 0o022) { return "" }
+    "${std.sys.stat_dev(st)}:${std.sys.stat_ino(st)}"
+}
+
+priv fn repo_directories(paths: Vec<str>) -> str needs { std.os.Libc } {
+    let stamp = ""
+    for path in paths {
+        let id = repo_directory(path)
+        if id.is_empty() { return "" }
+        stamp.push("$id;")
+    }
+    stamp
+}
+
+// NTFS names differ in more than case. A name that is gone cannot be looked up.
+priv fn tree_below(root: str, path: str) -> bool {
+    let top = std.text.lower(root)
+    let name = std.text.lower(path)
+    name == top || name.starts_with("$top/")
+}
+
+// The same for C:/dir/name. A share, a substituted or network drive and a name
+// Windows would rewrite may lead anywhere, so they are unusable. A drive that is
+// not there leads nowhere.
+priv fn tree_inside_drive(root: str, path: str) -> Option<bool> needs { std.sys.Fs } {
+    let plain = ocdirlock.normalized(ocdirlock.wire(path))
+    if plain.is_empty() || !ocdirlock.absolute(root) { return .None }
+    if tree_below(root, plain) { return .Some(true) }
+    // Follows links, also to a folder that is gone.
+    let real = ocdirlock.normalized(ocdirlock.wire(std.sys.Fs.resolve(plain) ?? return .None))
+    if real.is_empty() { return .None }
+    // The part that still exists may be an 8.3 alias.
+    let at = real.clone()
+    loop {
+        let stored = ocdirlock.windows_path(at)
+        if !stored.is_empty() { return .Some(tree_below(root, "$stored${real[at.len()..real.len()]}")) }
+        let present = std.sys.Fs.exists(at) ?? return .None
+        if present { return .None }
+        if at.len() <= 3 { return .Some(tree_below(root, real)) }
+        let up = std.path.parent(at) ?? return .None
+        at = if up.len() == 2 { "$up/" } else { up }
+    }
+}

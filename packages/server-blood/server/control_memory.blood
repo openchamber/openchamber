@@ -1,0 +1,36 @@
+namespace server
+
+priv layer MemoryWords: ocmemory.Words needs { ModelCollation } {
+    fn lower(value: str) -> str { search_lower(value) }
+    fn letter_or_number(c: u32) -> bool { ModelCollation.word(c) != 0 }
+}
+
+priv fn memory_uuid() -> str needs { std.sys.Random } {
+    let bytes = std.sys.Random.bytes(16) ?? return ""
+    bytes[6] = (bytes[6] & 15) | 64
+    bytes[8] = (bytes[8] & 63) | 128
+    let hex = std.enc.hex_str(bytes)
+    "${hex[0..8]}-${hex[8..12]}-${hex[12..16]}-${hex[16..20]}-${hex[20..32]}"
+}
+
+// Called with the same profile lock as the memory panel. contextDirectory
+// has already been checked against the root. sessionId is metadata only.
+priv fn control_memory(call: occaller.Call, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, ModelCollation } {
+    let folder = knowledge_root(config)
+    let project = if call.directory.is_empty() { "" } else { ocknowledge.project_id(folder) }
+    let ctx = ocmemory.Context { profile: config.profile.path.clone(),enabled: memory_enabled(config),
+        now_ms: machine_time(),project_id: project }
+    if !ctx.project_id.is_empty() { ctx.storage_id = memory_key(config, folder) }
+    let fresh = if call.action == "memory.save" { memory_uuid() } else { "" }
+    if !call_live(pages,meta) { return problem(401,"Unauthorized") }
+    let reply = provide { MemoryWords } { ocmemory.control(ctx,call.action,call.input,fresh) }
+    if reply.changed {
+        pages.with_mutex { mut p =>
+            if ocknowledge.clean(field_text(call.input,"scope")) == "global" { p.global_memory_changed = true }
+            else { project_memory_event(mut p,ctx.project_id) }
+        }
+    }
+    json(reply.status,move reply.body)
+}

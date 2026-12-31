@@ -1,0 +1,80 @@
+namespace server
+
+priv fn gl_media(header: str, file: str) -> Option<str> {
+    let media = std.text.ascii_lower_str(header.split(";")[0].trim())
+    if !media.is_empty() && media != "application/octet-stream" {
+        return match media {
+            "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif" |
+            "video/mp4" | "video/webm" | "video/quicktime" => .Some(media.clone()),
+            _ => .None,
+        }
+    }
+    let parts = std.text.ascii_lower_str(file).split(".")
+    let ext = parts[parts.len()-1]
+    match ext {
+        "png" => .Some("image/png"),
+        "jpg" | "jpeg" => .Some("image/jpeg"),
+        "gif" => .Some("image/gif"),
+        "webp" => .Some("image/webp"),
+        "avif" => .Some("image/avif"),
+        "mp4" | "m4v" => .Some("video/mp4"),
+        "webm" => .Some("video/webm"),
+        "mov" => .Some("video/quicktime"),
+        _ => .None,
+    }
+}
+
+priv fn gl_upload_path(secret: str, file: str) -> bool {
+    secret.len() >= 16 && !secret.contains(".") && scm_project_part(secret) && scm_project_part(file)
+}
+
+// Only the checked project receives the API header. Never forward cookies.
+priv fn gl_upload(req: http.Request, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, http.Client, std.sys.Env, std.sys.Process } {
+    let secret = req.param(0) ?? ""
+    let file = req.param(1) ?? ""
+    if !gl_upload_path(secret,file) { return http.Response.empty(400) }
+    let b0 = so_input(req,"gitlab") ?? return http.Response.empty(400)
+    let g = so_grant(b0,dir,config) ?? return http.Response.empty(401)
+    let b = g.binding
+    let actor = g.providerUserId.split("#")
+    if b.provider != "gitlab" ||
+        !g.ready || g.credentialRevision == 0 || g.projectId == 0 || g.projectId > 9007199254740991 ||
+        b.accountId.is_empty() || b.bindingRevision == 0 || !scm_project_part(b.repo) ||
+        actor.len() != 2 || actor[0] != b.instance || gl_number(actor[1]).is_none() { return http.Response.empty(401) }
+    for part in b.owner.split("/") { if !scm_project_part(part) { return http.Response.empty(401) } }
+    let pairs = parameters(req) ?? return http.Response.empty(400)
+    let query = Map.new<str,str>()
+    for (name,value) in pairs { query.insert(name.clone(),value.clone()) }
+    if query.lookup("instance") != .Some(b.instance.clone()) ||
+        gl_query(query,.Null,b,"references/upload",false).is_none() { return http.Response.empty(409) }
+    let encoded = ""
+    std.enc.push_percent(mut encoded,"${b.owner}/${b.repo}",.Component)
+    let info = gl_call(g,encoded,.Get,.Null,dir,config,meta,pages) ?? return http.Response.empty(404)
+    if gl_project(g,info).is_none() { return http.Response.empty(404) }
+    let url = "${b.instance}/api/v4/projects/${g.projectId}/uploads/$secret/$file"
+    let request = http.ClientRequest.get(url)
+    let range = req.header("range") ?? ""
+    if !range.is_empty() {
+        if !range.starts_with("bytes=") || range.len() > 64 { return http.Response.empty(416) }
+        let parts = range[6..].clone().split("-")
+        if parts.len() != 2 || range == "bytes=-" || !decimal(parts[0]) || !decimal(parts[1]) { return http.Response.empty(416) }
+        request = request.with_header("Range",range) ?? return http.Response.empty(416)
+    }
+    if !gl_current(g,dir,config,meta,pages) { return http.Response.empty(401) }
+    let reply = so_send(g,dir,config,request.with_max_response_bytes(1048576).with_timeout(http.ClientTimeout {
+        total_ms: 5000, connect_ms: 1000, headers_ms: 4000
+    })) ?? return http.Response.empty(404)
+    if reply.status == 416 { return http.Response.empty(416) }
+    if reply.status != 200 && reply.status != 206 { return http.Response.empty(404) }
+    let media = gl_media(reply.headers.get("content-type") ?? "",file) ?? return http.Response.empty(415)
+    if !gl_current(g,dir,config,meta,pages) { return http.Response.empty(401) }
+    let response = http.Response { status: reply.status, content_type: media,
+        headers: "Cache-Control: private, max-age=3600\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; sandbox\r\n",
+        body: .Bytes(move reply.body) }
+    for key in ["content-range","accept-ranges","etag","last-modified"] {
+        if reply.headers.get(key) is .Some(value) { response = response.with_header(key,value) }
+    }
+    move response
+}

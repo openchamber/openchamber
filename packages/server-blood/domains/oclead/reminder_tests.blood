@@ -1,0 +1,244 @@
+namespace oclead
+
+priv const ENDED: str = r#"{"id":"end","type":"idle","outcome":"succeeded","time":{"created":1767139200000}}"#
+priv const ANSWER: str = r#"{"id":"answer","type":"assistant","finish":"stop","time":{"completed":42},"content":[{"type":"text","text":"Ready"}]}"#
+priv const TOOL: str = r#"{"id":"msg_step","type":"assistant","finish":"tool-calls"}"#
+priv const EXTRA: str = r#"{"id":"msg_extra","type":"assistant","finish":"tool-calls"}"#
+priv const REPORT: str = r#"{"id":"report","type":"synthetic","metadata":{"source":"openchamber-session"}}"#
+priv const START: str = r#"{"id":"before","type":"idle","outcome":"succeeded"}"#
+priv const HUMAN: str = r#"{"id":"human","type":"user"}"#
+priv const REMINDED: str = r#"{"id":"reminder","type":"synthetic","metadata":{"source":"openchamber-publish-reminder"}}"#
+priv const LEAD: str = r#"{"at":1,"digest":{"questions":[{"id":"junk","at":5,"title":"Delete the old caches?"},{"id":"other","at":5,"title":"Use the second server?"}],"updatedAt":5}}"#
+
+// A lead session and what reached it. The profile stays on disk between passes.
+priv struct Desk {
+    dir: str
+    lead: std.json.Value
+    revert: bool = false
+    refused: bool = false
+    pages: Vec<str> = []
+    sent: Vec<std.json.Value> = []
+    published: Vec<str> = []
+}
+
+priv fn page_of(items: Vec<str>) -> str { "[${std.text.join(items,",")}]" }
+
+// Every pass opens the profile again, as a restarted server does.
+priv fn pass(mut desk: Desk) -> u16 needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let db = ocorchestrator.open(desk.dir)?
+    defer db.close()
+    let reply = reconcile(db,"ses_lead") { req =>
+        assert(req.session == "ses_lead")
+        if req.op == "messages" {
+            let at = std.num.parse_u64(field(req.data,"cursor").as_str() ?? "0") ?? 0
+            let next = if at + 1 < desk.pages.len() { "\"${at + 1}\"" } else { "null" }
+            return ok(parsed("{\"data\":${desk.pages[at]},\"cursor\":{\"next\":$next}}"))
+        }
+        if req.op == "session" {
+            let row = parsed("{\"id\":\"ses_lead\",\"metadata\":{\"openchamber\":{\"lead\":${desk.lead.encode()}}}}")
+            return ok(if desk.revert { put(row,"revert",parsed("{\"messageID\":\"msg_step\"}")) } else { row })
+        }
+        if req.op == "metadata" {
+            let done = field(field(req.data,"openchamber"),"leadPublished")
+            if done is .Object { keys, .. } { for i in 0..keys.len() { desk.published.push(keys.get(i).clone()) } }
+            return ok(parsed(r#"{"changed":true}"#))
+        }
+        if req.op == "event" { return ok(.Null) }
+        assert(req.op == "synthetic")
+        desk.sent.push(req.data.clone())
+        if desk.refused { error(503,"offline") } else { ok(.Null) }
+    }?
+    reply.status
+}
+
+priv fn staged(desk: Desk, anchors: Vec<str>) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let db = ocorchestrator.open(desk.dir)?
+    defer db.close()
+    for anchor in anchors { stage(db,Ticket { owner: "ses_lead", anchor: anchor.clone(), mark: 1.0 })? }
+}
+
+priv fn left(desk: Desk) -> u64 needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let db = ocorchestrator.open(desk.dir)?
+    defer db.close()
+    pending(db,"ses_lead")?.len()
+}
+
+priv fn saved_reply(desk: Desk) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let db = ocorchestrator.open(desk.dir)?
+    defer db.close()
+    chat_schema(db)?
+    db.run("INSERT INTO lead_chat_replies VALUES('ses_lead','msg_step','msg_step_published_00000000','{}')",[])?
+}
+
+// lead.publish can stage its row while the history request is open.
+priv fn staged_midway(desk: Desk, history: str) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let db = ocorchestrator.open(desk.dir)?
+    defer db.close()
+    let first = reconcile(db,"ses_lead") { req =>
+        assert(req.op == "messages")
+        stage(db,Ticket { owner: "ses_lead", anchor: "msg_step", mark: 1.0 }) ?? assert(false)
+        ok(parsed("{\"data\":$history}"))
+    }?
+    assert(first.status == 200)
+}
+
+priv fn forget_all(desk: Desk) needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let db = ocorchestrator.open(desk.dir)?
+    defer db.close()
+    forget_cards(db,"ses_lead")?
+}
+
+// Reminders sent for one settled history, and nothing more after a restart.
+priv fn settle(mut desk: Desk, pages: Vec<str>, anchors: Vec<str>) -> u64 needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let before = desk.sent.len()
+    desk.pages = pages.clone()
+    staged(desk,anchors)?
+    assert(pass(mut desk)? == 200 && left(desk)? == 0)
+    let first = desk.sent.len()
+    assert(pass(mut desk)? == 200 && desk.sent.len() == first)
+    first - before
+}
+
+priv fn with_dir(work: str -> () fails E) needs { std.sys.Env, std.sys.Fs } fails { E, std.sys.IoError } {
+    let temp = std.r#test.TempDir.with_prefix("lead-reminder")?
+    defer temp.close_quiet()
+    work(temp.join("private")?)?
+}
+
+priv fn desk_at(dir: str) -> Desk { Desk { dir: dir.clone(), lead: parsed(LEAD) } }
+
+priv fn junk() -> Vec<str> { [card_anchor("msg_step","junk@5")] }
+
+test "an unannounced card brings one reminder across pages and restarts" {
+    provide { std.sys.Host, ocorchestrator.Native } { with_dir { dir =>
+        let desk = desk_at(dir)
+        // The user reads nothing while the turn still runs.
+        desk.pages = [page_of([TOOL,REPORT,START])]
+        staged(desk,junk())?
+        assert(pass(mut desk)? == 200 && desk.sent.is_empty() && left(desk)? == 1)
+        assert(settle(mut desk,[page_of([ENDED,ANSWER,TOOL]),page_of([EXTRA,REPORT,START])],[])? == 1)
+        let note = desk.sent[0]
+        assert(text(field(note,"metadata"),"source") == "openchamber-publish-reminder")
+        assert(text(note,"delivery") == "queue" && flag(note,"resume"))
+        // Computed with main's reminderId for this idle record.
+        assert(text(note,"id") == "msg_b71b44c01000361e48d0308f20")
+        assert(text(note,"text") == "What you wrote on a recent background turn stayed in Activity, so the user has not seen it.\n\nThese question cards were opened without telling the user in Chat:\n- Delete the old caches?\n\nCall lead.publish with the complete reply in text. If it no longer matters to the user, end the turn with one line instead. This reminder comes once.")
+    }? }
+}
+
+test "a cancelled publication is named, a published one stays silent" {
+    provide { std.sys.Host, ocorchestrator.Native } { with_dir { dir =>
+        let desk = desk_at(dir)
+        assert(settle(mut desk,[page_of([ENDED,ANSWER,EXTRA,TOOL,REPORT,START])],["msg_step"])? == 1)
+        assert(text(desk.sent[0],"text").contains("Your earlier call to lead.publish was cancelled because it had no text and the next step was not a completed answer.") && desk.published.is_empty())
+        assert(settle(mut desk,[page_of([ENDED,ANSWER,TOOL,EXTRA,REPORT,START])],["msg_step","msg_extra",card_anchor("msg_extra","junk@5")])? == 0)
+        assert(desk.published == ["answer"])
+        saved_reply(desk)?
+        assert(settle(mut desk,[page_of([ENDED,ANSWER,TOOL,REPORT,START])],junk())? == 0)
+        // The next queued turn left its own card, which nobody announced.
+        let queued = REPORT.replace("report","queued")
+        assert(settle(mut desk,[page_of([ENDED,ANSWER.replace("answer","later"),EXTRA,queued]),page_of([ANSWER,TOOL,REPORT,START])],[card_anchor("msg_extra","junk@5")])? == 1)
+    }? }
+}
+
+test "a turn the user saw, stopped or was already reminded about stays silent" {
+    provide { std.sys.Host, ocorchestrator.Native } { with_dir { dir =>
+        let desk = desk_at(dir)
+        let reply = r#"{"id":"a","type":"synthetic","metadata":{"openchamberLeadAnswer":{"answers":[]}}}"#
+        let shown = r#"{"id":"p","type":"synthetic","metadata":{"source":"openchamber-page-answer","outcome":"declined"}}"#
+        let turns: Vec<Vec<str>> = [
+            [ENDED,ANSWER,TOOL,HUMAN,START],
+            [ENDED,ANSWER,HUMAN,TOOL,REPORT,START],
+            [ENDED,ANSWER,TOOL,reply,START],
+            [ENDED,ANSWER,TOOL,shown.clone(),START],
+            [ENDED.replace("succeeded","interrupted"),ANSWER,TOOL,REPORT,START],
+            [ENDED,ANSWER,TOOL,REMINDED,START],
+            [ENDED,ANSWER.replace("answer","later"),REMINDED,ENDED.replace("end","end2"),ANSWER,TOOL,REPORT,START],
+        ]
+        for items in turns { assert(settle(mut desk,[page_of(items)],junk())? == 0) }
+        // A page that never drew and a prompt from another session are background work.
+        let peer = r#"{"id":"u","type":"user","metadata":{"openchamber":{"promptedBy":{"sessionID":"ses_peer"}}}}"#
+        assert(settle(mut desk,[page_of([ENDED,ANSWER,TOOL,shown.replace("declined","ui-not-drawn"),START])],junk())? == 1)
+        assert(settle(mut desk,[page_of([ENDED,ANSWER,TOOL,peer,START])],junk())? == 1)
+    }? }
+}
+
+test "an answered card, a reverted session and an ordinary session get no reminder" {
+    provide { std.sys.Host, ocorchestrator.Native } { with_dir { dir =>
+        let desk = desk_at(dir)
+        let history: Vec<str> = [page_of([ENDED,ANSWER,TOOL,REPORT,START])]
+        let lead = desk.lead.clone()
+        desk.lead = put(lead,"answered",parsed(r#"["junk@5"]"#))
+        assert(settle(mut desk,history,junk())? == 0)
+        desk.lead = put(lead,"at",number(2))
+        assert(settle(mut desk,history,junk())? == 0)
+        desk.lead = .Null
+        assert(settle(mut desk,history,junk())? == 0)
+        desk.lead = lead.clone()
+        desk.revert = true
+        assert(settle(mut desk,history,junk())? == 0)
+    }? }
+}
+
+test "a failed send repeats the same reminder for every missed turn" {
+    provide { std.sys.Host, ocorchestrator.Native } { with_dir { dir =>
+        let desk = desk_at(dir)
+        desk.pages = [page_of([ENDED.replace("\"end\"","\"end2\""),ANSWER.replace("answer","later"),EXTRA,REPORT.replace("report","report2"),ENDED,ANSWER,TOOL,REPORT,START])]
+        staged(desk,[card_anchor("msg_step","junk@5"),card_anchor("msg_extra","other@5")])?
+        desk.refused = true
+        assert(pass(mut desk)? == 503 && left(desk)? == 2)
+        desk.refused = false
+        assert(pass(mut desk)? == 200 && left(desk)? == 0 && pass(mut desk)? == 200)
+        assert(desk.sent.len() == 2 && desk.sent[0] == desk.sent[1])
+        let body = text(desk.sent[1],"text")
+        assert(body.contains("- Delete the old caches?") && body.contains("- Use the second server?"))
+    }? }
+}
+
+test "a ticket staged during the history read waits for the next pass" {
+    provide { std.sys.Host, ocorchestrator.Native } { with_dir { dir =>
+        let desk = desk_at(dir)
+        staged(desk,[card_anchor("msg_extra","junk@5")])?
+        let history = page_of([ENDED,ANSWER,TOOL,EXTRA,REPORT,START])
+        staged_midway(desk,history)?
+        assert(left(desk)? == 2)
+        assert(settle(mut desk,[history],[])? == 0 && desk.published == ["answer"])
+    }? }
+}
+
+test "a digest call records only the cards it opened or changed" {
+    provide { std.sys.Host, ocorchestrator.Native } { with_dir { dir =>
+        let desk = desk_at(dir)
+        let lead = desk.lead.clone()
+        let about = "The build server disk, where old caches take most of the space."
+        let card = "{\"id\":\"model\",\"title\":\"Which model?\",\"about\":${quoted(about)},\"question\":\"Which?\",\"options\":[\"A\",\"B\"]}"
+        for (anchor,input) in [("msg_step","{\"questions\":[$card]}"),("msg_two","{\"questions\":[$card]}"),("msg_three","{\"suggestions\":[\"Test phones\"]}")] {
+            let db = ocorchestrator.open(desk.dir)?
+            defer db.close()
+            let s = Scope { authorized: true, caller: "session", session: "ses_lead", anchor: anchor.clone(), now: 7 }
+            let saved = apply(db,s,"lead.digest",parsed(input)) { req =>
+                if req.op == "session" { return ok(parsed("{\"id\":\"ses_lead\",\"metadata\":{\"openchamber\":{\"lead\":${lead.encode()}}}}")) }
+                if req.op == "brief" { return ok(parsed(r##"{"body":"# Goal"}"##)) }
+                if req.op == "metadata" {
+                    lead = put(lead,"digest",field(field(field(req.data,"openchamber"),"lead"),"digest"))
+                    return ok(parsed(r#"{"changed":true}"#))
+                }
+                ok(.Null)
+            }?
+            assert(saved.status == 200)
+        }
+        let db = ocorchestrator.open(desk.dir)?
+        defer db.close()
+        let rows = pending(db,"ses_lead")?
+        assert(rows.len() == 1 && rows[0].anchor == r#"["card","msg_step","model@7"]"# && rows[0].mark == 1.0)
+    }? }
+}
+
+test "archiving a lead forgets its cards and keeps an answer that waits for Chat" {
+    provide { std.sys.Host, ocorchestrator.Native } { with_dir { dir =>
+        let desk = desk_at(dir)
+        staged(desk,[card_anchor("msg_step","junk@5"),"msg_extra","reply:msg_step_published_00000000"])?
+        forget_all(desk)?
+        assert(left(desk)? == 2)
+    }? }
+}

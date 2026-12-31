@@ -1,10 +1,15 @@
-import { mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 export function lifetime() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'nsh-perf-')))
-  const created = statSync(root)
+  mkdirSync('/tmp/opencode', { recursive: true, mode: 0o700 })
+  const base = realpathSync('/tmp/opencode')
+  if (!['/tmp/opencode', '/private/tmp/opencode'].includes(base)) throw new Error('temporary directory')
+  const root = mkdtempSync(join(base, 'nsh-perf-'))
+  let profile
+  try { profile = mkdtempSync(join(base, 'oc-profile-nsh-')) }
+  catch (error) { rmSync(root, { recursive: true }); throw error }
+  const directories = [root, profile].map(path => ({ path, created: statSync(path) }))
   const owned = []
   let closing
   let cleanup
@@ -21,12 +26,14 @@ export function lifetime() {
   const finish = () => {
     cleanup ??= (async () => {
       try { await shutdown() } finally {
-        const current = statSync(root)
-        if (realpathSync(root) !== root || current.dev !== created.dev || current.ino !== created.ino) throw new Error('ownership')
-        rmSync(root, { recursive: true, force: true })
+        for (const { path, created } of directories) {
+          const current = statSync(path)
+          if (realpathSync(path) !== path || current.dev !== created.dev || current.ino !== created.ino) throw new Error('ownership')
+          rmSync(path, { recursive: true, force: true })
+        }
       }
     })()
     return cleanup
   }
-  return { root, owned, shutdown, finish }
+  return { root, profile, owned, shutdown, finish }
 }

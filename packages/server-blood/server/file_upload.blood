@@ -1,0 +1,388 @@
+namespace server
+
+// An upload can be large and slow. The reactor would hold the whole body in
+// memory and end the request after a minute, so it hands the socket over once
+// the head is admitted. A lane then moves the bytes to disk piece by piece.
+priv const UPLOAD_LANES: u64 = 4
+// Waiting costs a socket and the few bytes that came with the head.
+priv const UPLOAD_QUEUE: u64 = 128
+priv const UPLOAD_PIECE: u64 = 262144
+priv const UPLOAD_STALL: u64 = 60000000000
+// Connection slots stay far below this. A detached upload keeps its own ticket,
+// so sign-out and worktree removal still see it.
+priv const UPLOAD_SLOT: u32 = 0x80000000
+
+priv struct UploadHead {
+    id: u64,
+    path: str = "",
+    // Set for a chat attachment, see attachment.blood.
+    attachment: bool = false,
+    query: str = "",
+    media: str = "",
+    replace: bool = false,
+    octets: bool,
+    bad_query: bool = false,
+    foreign: bool = false,
+    // The worktree the request named, as admission saw it.
+    pin: Option<FolderPin> = .None,
+    chunked: bool,
+    length: u64,
+    expect: bool,
+}
+
+priv linear struct UploadJob {
+    head: UploadHead,
+    fd: std.os.Fd,
+    early: std.bytes.Bytes,
+}
+
+priv struct UploadBody {
+    chunked: bool,
+    left: u64,
+    decoder: http.ChunkedDecoder = http.ChunkedDecoder.new(),
+    raw: std.bytes.Bytes,
+    data: std.bytes.Bytes = std.bytes.Bytes.new(),
+    done: bool = false,
+}
+
+priv struct UploadAnswer {
+    status: u16,
+    body: str,
+    kind: str = "application/json; charset=utf-8",
+    headers: str = "Cache-Control: no-store\r\n",
+}
+
+priv fn upload_slot(id: u64) -> u32 { UPLOAD_SLOT | (id & 0x7fffffff).to_u32() }
+
+priv fn upload_said(status: u16, message: str, reason: str = "") -> UploadAnswer {
+    let text = std.json.encode(message)
+    let more = if reason.is_empty() { "" } else { ",\"reason\":\"$reason\"" }
+    UploadAnswer { status, body: "{\"error\":$text$more}" }
+}
+
+priv fn upload_failed(error: ocfiles.UploadError) -> UploadAnswer {
+    match error {
+        .Outside => upload_said(400, "Path is outside of active workspace"),
+        .Denied => upload_said(403, "Access denied", "outside-workspace"),
+        .RootChanged => upload_said(403, "Directory not authorized"),
+        .Missing => upload_said(404, "Destination directory not found", "not-found"),
+        .Exists => upload_said(409, "File already exists", "already-exists"),
+        .Folder => upload_said(400, "Specified path is a directory"),
+        .Permission => upload_said(403, "Access denied", "os-permission"),
+        .File(.InvalidPath) => upload_said(400, "Invalid path"),
+        .File(_) => upload_said(500, "Failed to upload file"),
+        .System(reason) => upload_said(500, "${reason.name()}: ${reason.message()}"),
+    }
+}
+
+priv fn upload_large(limit: u64) -> UploadAnswer {
+    UploadAnswer { status: 413, body: "{\"error\":\"File exceeds maximum size of $limit bytes\",\"reason\":\"too-large\",\"maxBytes\":$limit}" }
+}
+
+priv fn upload_limit(text: str) -> u64 {
+    let value = std.num.parse_f64(text.trim()) ?? 0.0
+    if value > 0.0 && value < 9007199254740992.0 { value.to_u64() } else { 104857600 }
+}
+
+priv fn upload_admit(fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict {
+    if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
+        return .Reply(problem(404, "Not found"))
+    }
+    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+        return .Reply(problem(400, "Ambiguous credentials"))
+    }
+    if !valid { return .Reply(problem(401, "Authentication required")) }
+    if config.root.is_empty() { return .Reply(problem(403, "Directory not authorized")) }
+    .Proceed
+}
+
+priv fn upload_head(meta: http.RequestMeta, req: http.Request, fields: http.ClientHeaders, config: Access) -> UploadHead {
+    let head = UploadHead {
+        id: meta.request_id,
+        octets: std.text.ascii_lower_str(fields.get("content-type") ?? "").starts_with("application/octet-stream"),
+        chunked: req.head.chunked,
+        length: req.head.content_length,
+        expect: req.head.expect_continue,
+        attachment: attachment_route(meta.route_id),
+    }
+    if head.attachment {
+        // OpenCode reads and judges both, as behind the Node server.
+        head.query = std.text.from_utf8_slice(req.query()) ?? "#"
+        head.media = fields.get("content-type") ?? ""
+        head.bad_query = !relay_clean(head.query, true) || !relay_clean(head.media, false)
+        return head
+    }
+    let .Some(query) = parameters(req) else {
+        head.bad_query = true
+        return head
+    }
+    for (name, value) in query {
+        if name == "path" { head.path = wire_path(file_path(value, config.options.home)) }
+        else if name == "overwrite" { head.replace = value == "true" }
+        else if name == "directory" { if value != config.root { head.foreign = true } }
+        else { head.bad_query = true }
+    }
+    head
+}
+
+// The checks check_head runs for every other request. It never sees this one,
+// because the reactor would start buffering the body right after it.
+priv fn upload_intercept(meta: http.RequestMeta, req: http.Request, config: Access, session: std.sync.Mutex<BrowserSession>,
+    waiting: std.sync.Mutex<Map<u32, UploadHead>>, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Intercept
+    needs { AccountGate, occapabilities.Idna, ocpairing.Native, ocuisecret.Native, SpaceIO, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    if pages.with_mutex({ mut p =>
+        p.diagnostic_routes.insert(meta.request_id, ("POST", ocdiagnostics.route(path)))
+        p.admission.closed
+    }) { return .Reply(problem(503, "Server stopping")) }
+    // A worktree of the project takes files too, but not over Relay: check_head refuses a folder there.
+    // Every other folder keeps the launch rules.
+    let scope = project_access(req, config)
+    if scope.checkout_pin.is_none() || relayed(req, config) { scope = config.clone() }
+    let started = std.sys.Clock.now()
+    let fields = request_headers(req) ?? return .Reply(problem(400, "Invalid headers"))
+    let (verdict, grant): (http.ExchangeHeadVerdict, Option<BrowserGrant>) = session.with { mut current =>
+        if config.web_session && fields.get("cookie").is_some() && local(fields, config, req.route_id, path) &&
+            !restore_browser(fields, config, mut current, false) {
+            return (http.ExchangeHeadVerdict.Reply(problem(401, "Authentication required")), Option<BrowserGrant>.None)
+        }
+        if local(fields, config, req.route_id, path) { restore_device(fields, config, mut current) }
+        (admission(req, scope, current), browser_grant(fields, current, false, started))
+    }
+    match move verdict {
+        .Proceed => (),
+        .Reply(answer) => return .Reply(move answer),
+        _ => return .Reply(problem(500, "Unexpected verdict")),
+    }
+    if place_archive_guard(req, config) is .Some(refusal) { return .Reply(refusal) }
+    if fields.get("cookie").is_some() && grant.is_none() { return .Reply(problem(401, "Authentication required")) }
+    let browser = if grant is .Some(g) { g.id } else { 0 }
+    let until = if grant is .Some(g) { g.until } else { 0 }
+    let refusal: u16 = pages.with_mutex { mut p =>
+        if p.admission.closed { return 503 }
+        if p.tree_releasing { return 409 }
+        if p.uploads_open >= UPLOAD_OPEN { return 429 }
+        p.calls.insert(upload_slot(meta.request_id), CallTicket { id: meta.request_id, browser, until, writing: true })
+        0
+    }
+    if refusal == 503 { return .Reply(problem(503, "Server stopping")) }
+    if refusal == 409 { return .Reply(problem(409, "Worktree removal in progress")) }
+    // The reactor answers and lets the client finish. Nothing was written.
+    if refusal == 429 { return .Reply(problem(503, "Server busy").with_header("Retry-After", "1")) }
+    let head = upload_head(meta, req, fields, scope)
+    head.pin = scope.checkout_pin.clone()
+    waiting.with { mut heads => heads.insert(meta.conn_id.slot, head.clone()) }
+    .Take
+}
+
+priv fn upload_drop(move job: UploadJob, pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { std.sys.Net } {
+    let UploadJob { head, fd, early: _ } = move job
+    pages.with_mutex { mut p => let _ = p.calls.remove(upload_slot(head.id)) }
+    upload_release(move fd, pages)
+}
+
+priv fn upload_attach(meta: http.RequestMeta, move detached: http.DetachedConn, waiting: std.sync.Mutex<Map<u32, UploadHead>>,
+    uploads: std.sync.Channel<UploadJob>, pages: std.sync.Shared<std.sync.Mutex<Pages>>) needs { std.sys.Net } {
+    let (fd, early): (std.os.Fd, std.bytes.Bytes) = detached.into_fd()
+    let .Some(head) = waiting.with({ mut heads => heads.remove(meta.conn_id.slot) }) else {
+        std.sys.Net.close_quiet(move fd)
+        return
+    }
+    pages.with_mutex { mut p => p.uploads_open += 1 }
+    match move uploads.try_send(UploadJob { head, fd, early }) {
+        .Ok(_) => (),
+        .Err(failed) => match move failed {
+            .Full { item } | .Closed { item } => upload_drop(move item, pages),
+        },
+    }
+}
+
+// Why an upload may not go on. One lock answers both questions: with two, a stop
+// in between looks like a sign-out, and the client is asked to log in again.
+priv fn upload_lost(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: u64) -> Option<UploadAnswer> needs { std.sys.Clock } {
+    let status: u16 = pages.with_mutex { mut p =>
+        if p.admission.closed || p.dispatch_closed { return 503 }
+        let .Some(ticket) = p.calls.lookup(upload_slot(id)) else { return 401 }
+        if ticket.id == id && (ticket.until == 0 || std.sys.Clock.now() < ticket.until) { 0 } else { 401 }
+    }
+    match status {
+        0 => .None,
+        503 => .Some(upload_said(503, "Server stopping")),
+        _ => .Some(upload_said(401, "Authentication required")),
+    }
+}
+
+priv fn upload_live(pages: std.sync.Shared<std.sync.Mutex<Pages>>, id: u64) -> bool needs { std.sys.Clock } {
+    upload_lost(pages, id).is_none()
+}
+
+priv fn upload_wait() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns: 1000000 }) }
+
+// Moves what has arrived from body.raw to body.data. False means broken framing.
+priv fn upload_decode(mut body: UploadBody) -> bool {
+    if !body.raw.is_empty() {
+        if body.chunked {
+            let _ = body.decoder.feed(body.raw.view_of(), mut body.data) catch { http.BadReply { .. } => return false }
+            body.done = body.decoder.is_done()
+        } else {
+            let n = std.num.min(body.left, body.raw.len())
+            body.data.push_bytes(body.raw.view_range(0, n))
+            body.left -= n
+        }
+        body.raw.clear()
+    }
+    if !body.chunked && body.left == 0 { body.done = true }
+    true
+}
+
+// Leaves the next bytes of the file in body.data. False means the client left,
+// stalled, or broke the framing, or the request lost its authority.
+priv fn upload_next(fd: std.os.Fd, mut body: UploadBody, id: u64, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
+    needs { std.sys.Net, std.sys.Clock } {
+    body.data.clear()
+    let since = std.sys.Clock.now()
+    loop {
+        if !upload_decode(mut body) { return false }
+        if body.done || !body.data.is_empty() { return true }
+        if !upload_live(pages, id) { return false }
+        let n = std.sys.Net.recv_upto(fd, mut body.raw, UPLOAD_PIECE) catch {
+            std.sys.IoError { kind, .. } => {
+                if kind != std.sys.IoKind.WouldBlock || std.sys.Clock.now() - since > UPLOAD_STALL { return false }
+                upload_wait()
+                continue
+            },
+        }
+        if n == 0 { return false }
+    }
+}
+
+priv fn upload_send(fd: std.os.Fd, bytes: std.bytes.Bytes) -> bool needs { std.sys.Net, std.sys.Clock } {
+    let sent: u64 = 0
+    let until = std.sys.Clock.now() + 5000000000
+    while sent < bytes.len() {
+        sent += std.sys.Net.send_from(fd, bytes, sent) catch {
+            std.sys.IoError { kind, .. } => {
+                if kind != std.sys.IoKind.WouldBlock || std.sys.Clock.now() > until { return false }
+                upload_wait()
+                0
+            },
+        }
+    }
+    true
+}
+
+priv fn upload_invite(fd: std.os.Fd) -> bool needs { std.sys.Net, std.sys.Clock } {
+    let go = std.bytes.Bytes.new()
+    go.push_str("HTTP/1.1 100 Continue\r\n\r\n")
+    upload_send(fd, go)
+}
+
+priv fn upload_reply(said: UploadAnswer, attachment: bool, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> std.bytes.Bytes needs { std.sys.Clock } {
+    if said.status >= 400 {
+        pages.with_mutex { mut p => p.diagnostics.response(diagnostic_clock(), "POST", ocdiagnostics.route(upload_operation(attachment)), said.status.to_u64()) }
+    }
+    let out = std.bytes.Bytes.new()
+    let date = http.date_header(std.sys.Clock.wall())
+    let answer = http.Response { status: said.status, content_type: said.kind.clone(), headers: said.headers.clone(), body: .Text(said.body.clone()) }
+    http.write_response(mut out, answer, date, true, .Full)
+    out
+}
+
+priv fn upload_allowed(head: UploadHead, config: Access, root: ocfiles.Root, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<UploadAnswer>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if upload_lost(pages, head.id) is .Some(lost) { return .Some(lost) }
+    let scope = config.clone()
+    if head.pin is .Some(pin) {
+        if !checkout_open(config, pin.path, "", false, true) { return .Some(upload_said(403, "Directory not authorized")) }
+        scope = project_scoped(config, pin.path)
+        scope.checkout_pin = .Some(pin.clone())
+    }
+    if !valid_profile(scope) { return .Some(upload_said(403, "Profile unavailable")) }
+    if root.path != scope.root || !root.current() { return .Some(upload_said(403, "Directory not authorized")) }
+    if head.attachment { return attachment_trust(config) }
+    .None
+}
+
+// None closes the connection without an answer: nobody is left to read one.
+priv fn upload_store(fd: std.os.Fd, head: UploadHead, mut body: UploadBody, mut invited: bool, config: Access, limit: u64,
+    root: ocfiles.Root, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<UploadAnswer>
+    needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    if head.bad_query { return .Some(upload_said(400, "Invalid query")) }
+    if head.foreign { return .Some(upload_said(403, "Directory not authorized")) }
+    if head.path.is_empty() { return .Some(upload_said(400, "Path is required")) }
+    if !head.octets { return .Some(upload_said(415, "Content-Type must be application/octet-stream")) }
+    if !head.chunked && head.length > limit { return .Some(upload_large(limit)) }
+    if upload_allowed(head, config, root, pages) is .Some(refused) { return .Some(refused) }
+    let nonce = std.enc.hex_str(std.sys.Random.bytes(16) ?? return .Some(upload_said(500, "Failed to upload file")))
+    let upload = ocfiles.Upload.begin(root, head.path, head.replace, nonce) catch { error => return .Some(upload_failed(error)) }
+    if head.expect && body.raw.is_empty() && !upload_invite(fd) {
+        upload.discard()
+        return .None
+    }
+    invited = true
+    while !body.done {
+        if !upload_next(fd, mut body, head.id, pages) {
+            upload.discard()
+            return upload_lost(pages, head.id)
+        }
+        if body.data.len() > limit - upload.size() {
+            upload.discard()
+            return .Some(upload_large(limit))
+        }
+        upload.write(body.data.view_of()) catch {
+            error => {
+                upload.discard()
+                return .Some(upload_failed(error))
+            },
+        }
+    }
+    if upload_allowed(head, config, root, pages) is .Some(refused) {
+        upload.discard()
+        return .Some(refused)
+    }
+    let path = upload.finish() catch { error => return .Some(upload_failed(error)) }
+    .Some(UploadAnswer { status: 200, body: "{\"success\":true,\"path\":${std.json.encode(path)}}" })
+}
+
+// Returns the socket when the client may still be sending.
+priv fn upload_serve(move job: UploadJob, config: Access, limit: u64, root: Option<ocfiles.Root>, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> Option<UploadExit> needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    let UploadJob { head, fd, early } = move job
+    let body = UploadBody { chunked: head.chunked, left: head.length, raw: early }
+    let invited = !head.expect
+    let place = if head.pin is .Some(pin) { ocfiles.Root.pin(pin.path) } else { root.clone() }
+    let answer: Option<UploadAnswer> = if place is .Some(pinned) {
+        if head.attachment { upload_relay(fd, head, mut body, mut invited, config, pinned, pages) }
+        else { upload_store(fd, head, mut body, mut invited, config, limit, pinned, pages) }
+    } else { .Some(upload_said(403, "Directory not authorized")) }
+    let told = if answer is .Some(said) { upload_send(fd, upload_reply(said, head.attachment, pages)) } else { false }
+    // A browser reads the answer only after its whole body went out. Closing
+    // earlier would turn "already exists" into a network error.
+    while told && invited && !body.done && upload_next(fd, mut body, head.id, pages) {}
+    pages.with_mutex { mut p => let _ = p.calls.remove(upload_slot(head.id)) }
+    // The rest of a signed-out or stalled client is the desk's, for a short time.
+    if told && !body.done { return .Some(upload_leave(move fd)) }
+    if told { std.sys.Net.shutdown_write(fd) ?? () }
+    upload_release(move fd, pages)
+    .None
+}
+
+priv fn upload_loop(ready: std.sync.Channel<UploadJob>, gone: std.sync.Channel<UploadExit>, idle: std.sync.Atomic<u64>, config: Access,
+    limit: u64, root: Option<ocfiles.Root>, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs, std.os.Libc } {
+    while true {
+        let job = ready.recv() catch { std.sync.ChannelClosed { .. } => return }
+        if upload_serve(move job, config, limit, root, pages) is .Some(exit) {
+            match move gone.try_send(move exit) {
+                .Ok(_) => (),
+                .Err(failed) => match move failed {
+                    .Full { item } | .Closed { item } => {
+                        let UploadExit { fd, until: _ } = move item
+                        upload_release(move fd, pages)
+                    },
+                },
+            }
+        }
+        let _ = idle.fetch_add(1, .AcqRel)
+    }
+}

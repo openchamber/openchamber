@@ -1,0 +1,6 @@
+namespace server
+
+test "the embedded speech programs are the ones upstream runs" {
+    assert std.enc.hex_32(std.crypto.sha256(multilingual_program())) == "f0f142024264313f476538fb9b9da6a54575bb2b7e6af276ef4a8f5615ed8a5e"
+    assert std.enc.hex_32(std.crypto.sha256(holos_program())) == "4382cce76c9828e5a207818013616eaa9ac1a983f83f1d3fa670eef92b846eb6"
+}

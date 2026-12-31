@@ -1,0 +1,304 @@
+namespace occaller
+
+pub fn control_actions() -> Vec<str> {
+    actions("openchamber").split(" ")
+}
+
+priv fn resolve(tool: str, requested: str) -> str {
+    if !tool.starts_with("openchamber") || requested.is_empty() { return "" }
+    let found = ""
+    for candidate in actions(tool).split(" ") {
+        if candidate == requested { return candidate.clone() }
+        if candidate.ends_with(".$requested") {
+            if !found.is_empty() { return "" }
+            found = candidate.clone()
+        }
+    }
+    found
+}
+
+priv fn work_tool(tool: str, action: str) -> bool {
+    let tools: Vec<str> = ["openchamber_web", "openchamber_memory", "openchamber_knowledge",
+        "openchamber_image", "openchamber_usage", "openchamber_terminal", "openchamber_actions"]
+    action != "knowledge.show" && tools.contains(tool)
+}
+
+priv fn placeholder(value: std.json.Value) -> bool {
+    match value {
+        .Null => true,
+        .Bool(flag) => !flag,
+        .Str(s) => s.is_empty(),
+        .List { items } => items.len() == 0,
+        .Object { keys, .. } => keys.len() == 0,
+        _ => false,
+    }
+}
+
+priv fn routing_tracks(value: std.json.Value) -> bool {
+    let tracks = if value.as_str() is .Some(raw) { std.json.Value.parse(raw) ?? .Null } else { value.clone() }
+    let .List { items } = tracks else { return false }
+    for n in 0..items.len() {
+        let row = items.get(n)
+        let .Object { keys, .. } = row else { return false }
+        for i in 0..keys.len() {
+            if keys.get(i) != "id" && keys.get(i) != "directionId" { return false }
+        }
+    }
+    true
+}
+
+priv fn decoded(value: std.json.Value) -> std.json.Value {
+    if value.as_str() is .Some(raw) { return std.json.Value.parse(raw) ?? value.clone() }
+    value.clone()
+}
+
+priv fn unexpected(path: str, value: std.json.Value, allowed: str) -> str {
+    let .Object { keys, .. } = value else { return "" }
+    for i in 0..keys.len() {
+        if !allowed.replace("?","").split(" ").contains(keys.get(i)) {
+            return "$path has no field ${std.json.encode(keys.get(i))}. Expected fields: ${allowed.replace(" ",", ")}."
+        }
+    }
+    ""
+}
+
+// Names the exact place of an unknown field. A value of the wrong shape goes
+// on to the lead, which answers with the shape of the whole list.
+priv fn question_refusal(value: std.json.Value) -> str {
+    let list = decoded(value)
+    if !list.is_array() { return "" }
+    for i in 0..list.len() {
+        let card = list.at(i) ?? .Null
+        let .Object { keys, values } = card else { continue }
+        for n in 0..keys.len() {
+            let key = keys.get(n)
+            if "recommended directionId".split(" ").contains(key) || (key == "closed" && card.get_view("close").is_none()) { continue }
+            let one = std.json.object()
+            one.push(key,.Null)
+            let reason = unexpected("questions[$i]",one.finish(),"id? title? about? question? options? sessionId? close?")
+            if !reason.is_empty() { return reason }
+            if key != "options" { continue }
+            let options = decoded(values.get(n))
+            if !options.is_array() { continue }
+            for j in 0..options.len() {
+                let option = options.at(j) ?? .Null
+                let extra = if option.get_view("effect").is_none() { " description?" } else { "" }
+                let bad = unexpected("questions[$i].options[$j]",option,"label recommended? effect?$extra")
+                if !bad.is_empty() { return bad.replace(", description?","") }
+            }
+        }
+    }
+    ""
+}
+
+// A removed field must refuse and name its replacement. The same call with the
+// field dropped would read the digest and look like a successful save.
+priv fn lead_refusal(action: str, input: std.json.Value) -> str {
+    let .Object { keys, values } = input else { return "" }
+    let takes = if action == "lead.decisions" { "directionId topic decision reason supersedes before" }
+        else if action == "lead.digest" { "questions suggestions" } else { "" }
+    let extra: Vec<str> = []
+    let hints: Vec<str> = []
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        let value = values.get(i)
+        if "action sessionId projectId directory directionId".split(" ").contains(key) || takes.split(" ").contains(key) { continue }
+        let digest = action == "lead.digest"
+        if (placeholder(value) && !(digest && key == "strands")) || (digest && key == "tracks" && routing_tracks(value)) { continue }
+        extra.push(key.clone())
+        if !digest { continue }
+        if key == "news" { hints.push("Overview summarizes changes automatically. Send news to Chat with lead.publish.") }
+        if key == "tracks" || key == "strands" { hints.push("Work status lives on lead.board.") }
+        if key == "needsYou" { hints.push("What needs the user goes in questions, a card each: { id, title, about, question, options, recommended }.") }
+        if key == "now" { hints.push("Overview summarizes changes automatically.") }
+    }
+    if extra.is_empty() { return "" }
+    let names = std.text.join(extra,", ")
+    if action == "lead.brief" { return "lead.brief takes no parameters ($names). Edit the Markdown file directly. Nothing was saved." }
+    if action == "lead.decisions" { hints.push("Record a decision with topic, decision and reason.") }
+    if hints.is_empty() { hints.push("Use questions for the user or lead.publish for Chat.") }
+    "$action has no $names; it takes ${takes.replace(" ",", ")}. ${std.text.join(hints," ")} Nothing was saved."
+}
+
+priv fn squad_fields(input: std.json.Value, action: str, claim: str) -> std.json.Value {
+    let nested = input.get("pool") ?? input.get("squad") ?? .Null
+    let id = input.get("poolId") ?? input.get("squadId") ?? .Null
+    let target = if action == "squad.message" && id.is_null() { text(nested,"squadId") } else { "" }
+    let payload = std.json.object()
+    if nested is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            if key == "squadId" && !target.is_empty() { continue }
+            let value = values.get(i)
+            if key == "limit" && action == "squad.result" && (value.as_f64() ?? 0.0) > 200.0 {
+                payload.push(key,std.json.Value.from_u64(200))
+            } else { payload.push(key,value) }
+        }
+    }
+    let out = std.json.object()
+    if input is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            if key != "pool" && key != "squad" && key != "poolId" && key != "squadId" && key != "directionId" {
+                out.push(key,values.get(i))
+            }
+        }
+    }
+    if !target.is_empty() { id = .Str(move target) }
+    if id.is_null() && !claim.is_empty() { id = .Str(claim.clone()) }
+    if !id.is_null() { out.push("squadId",id) }
+    if !nested.is_null() && !nested.is_object() { out.push("squad",nested) }
+    else if (action == "squad.status" || action == "squad.result") && nested.len() == 0 && (id.as_str() ?? "").starts_with("squad_") {
+        payload.push("view",.Str("unit"))
+        out.push("squad",payload.finish())
+    } else if nested.is_object() { out.push("squad",payload.finish()) }
+    out.finish()
+}
+
+priv fn arguments(given: std.json.Value, action: str, tool: str, report: bool, claim: str = "") -> Result<std.json.Value, str> {
+    let input = if action.starts_with("squad.") && given.is_object() { squad_fields(given,action,claim) } else { given.clone() }
+    let .Object { keys, values } = input else { return .Err("Invalid action input") }
+    let names = fields(if report { "@report" } else { action.clone() })
+    if action == "wait.start" && text(input, "source") == "pr" { names.push(" url") }
+    // Routing fields are dropped before the check, so no hint offers them.
+    if action == "lead.digest" { names = "questions suggestions" }
+    if action == "lead.decisions" { names = "topic decision reason supersedes before" }
+    let allowed = names.split(" ")
+    let shared = shared_fields(tool).split(" ")
+    let messages = action == "session.messages"
+    let numeric_last = messages && (input.get("last") ?? .Null).is_number()
+    let explicit_limit = messages && input.get_view("limit").is_some()
+    let assistant_page = (numeric_last || explicit_limit) && (input.get("lastAssistant") ?? .Null) == .Bool(true)
+    let switches = "setUpstream goal returnResult answerNow ownWork lead lastAssistant all allProjects inWork busy children last withStatus accept gone submit completed ready showWhenFocused awaitAnswer answerLater disabled permissionAutoAccept checkOnChange runInWorktree cleanupWorktree reset mine peers leads waitOver".split(" ")
+    let lead = action == "lead.digest" || action == "lead.brief" || action == "lead.decisions"
+    if lead {
+        let reason = lead_refusal(action,input)
+        if !reason.is_empty() { return .Err(reason) }
+    }
+    let out = std.json.object()
+    out.push("action", .Str(action.clone()))
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        if key == "action" { continue }
+        let value = values.get(i).clone()
+        if lead {
+            if "sessionId projectId directory directionId".split(" ").contains(key) { continue }
+            // Even an empty news list gets the note that news is no longer kept.
+            if action == "lead.digest" && key == "news" { out.push(key,value); continue }
+            if action == "lead.digest" && key == "tracks" && routing_tracks(value) { continue }
+            if action == "lead.digest" && key == "questions" {
+                let reason = question_refusal(value)
+                if !reason.is_empty() { return .Err(reason) }
+            }
+        }
+        if action == "terminal.read" {
+            if key == "sessionId" && !text(input,"terminalId").is_empty() { continue }
+            if key == "terminalId" {
+                if text(input,"terminalId").is_empty() { continue }
+                key = "sessionId"
+            }
+        }
+        if action == "session.list" && key == "own" {
+            if input.get_view("mine").is_some() { continue }
+            key = "mine"
+        }
+        if action == "lead.board" {
+            if key == "items" || key == "ids" { key = "judged" }
+            if "id itemId sessionId squadId runId".split(" ").contains(key) && value.is_str() { key = "item" }
+            if key == "item" && value.is_array() && value.len() == 1 { value = value.at(0) ?? .Null }
+            if key == "judged" && value.as_str() is .Some(raw) {
+                let parsed = std.json.Value.parse(raw) ?? .Null
+                if parsed.is_array() { value = parsed.clone() }
+                else {
+                    let ids: Vec<str> = []
+                    for id in raw.replace(","," ").replace("\n"," ").replace("\t"," ").split(" ") {
+                        if !trim(id).is_empty() { ids.push(trim(id)) }
+                    }
+                    value = std.json.Value.parse(std.json.encode(ids)) ?? .Null
+                }
+            }
+        }
+        if action.starts_with("session.") {
+            if key == "timeout" || (key == "wait" && value.as_bool() == .Some(true)) {
+                if action == "session.messages" {
+                    return .Err("session.messages does not wait: it returns the current messages and sessionStatus. To get a session's answer when it finishes, dispatch the prompt with returnResult")
+                }
+                return .Err("wait is not available to agents: a dispatch returns at once. Set returnResult to have the session's final answer delivered to you when it finishes")
+            }
+            if key == "lastAssistant" && value.as_bool() == .Some(true) && (action == "session.send" || action == "session.create" || action == "session.fork") {
+                return .Err("lastAssistant belongs to session.messages. To get a dispatched session's answer when it finishes, set returnResult")
+            }
+        }
+        if !allowed.contains(key) && shared.contains(key) && placeholder(value) { continue }
+        if key.is_empty() || !allowed.contains(key) {
+            let hint = if names.is_empty() { "This action takes no parameters." } else { "Expected fields: ${std.text.join(allowed, ", ")}." }
+            return .Err("$action has no field ${std.json.encode(key)}. $hint")
+        }
+        if explicit_limit && key == "last" && (numeric_last || value == .Bool(true)) { continue }
+        if numeric_last && key == "last" { key = "limit" }
+        if assistant_page && key == "limit" { continue }
+        if switches.contains(key) && !(value is .Bool(_)) { return .Err("$key must be a boolean") }
+        if key == "target" && value is .Object { keys: nested, .. } {
+            for n in 0..nested.len() {
+                let field = nested.get(n)
+                if field != "kind" && field != "node" {
+                    return .Err("target has no field ${std.json.encode(field)}. Expected fields: kind, node?.")
+                }
+            }
+        }
+        out.push(key, value)
+    }
+    .Ok(out.finish())
+}
+
+priv fn plugin(inv: Invocation, body: std.json.Value, input: std.json.Value) -> Result<Call, Reply> {
+    if inv.session.is_empty() || inv.message.is_empty() || inv.call_id.is_empty() || inv.tool.is_empty()
+        || text(body, "sessionID") != inv.session || text(body, "messageID") != inv.message
+        || text(body, "callID") != inv.call_id || text(body, "tool") != inv.tool {
+        return refuse(403, "The invoking session does not match this call.", "")
+    }
+    let requested = text(input, "action")
+    if requested.starts_with("pool.") { requested = "squad.${requested[5..requested.len()]}" }
+    let action = resolve(inv.tool, requested)
+    if action.is_empty() {
+        let name = if requested.is_empty() { "missing" } else { requested.clone() }
+        let choices = actions(inv.tool).replace(" ", ", ")
+        return usage(requested, "Unsupported OpenChamber action: $name. Use one of: $choices")
+    }
+    let report = action == "report.send"
+    let claim = report || action.starts_with("squad.")
+    let fence = text(body, "poolFence")
+    if claim && (inv.worker || !fence.is_empty()) {
+        if !inv.worker || inv.subagent || inv.squad.is_empty() || fence.is_empty() || !std.crypto.ct_eq(fence, inv.fence) {
+            return usage(action, "This squad claim is no longer current")
+        }
+    }
+    if inv.denied || (report && inv.subagent) { return usage(action, "This action is not available to this session.") }
+    if inv.worker && !report && !listed("@worker", action) && !work_tool(inv.tool, action) {
+        return usage(action, "Squad workers cannot use this action. Send questions to the owner with openchamber_report.")
+    }
+    let args = match arguments(input, action, inv.tool, inv.worker && report, if inv.worker { inv.squad.clone() } else { "" }) {
+        .Ok(v) => v,
+        .Err(reason) => return usage(action, reason),
+    }
+    if inv.worker && listed("@worker", action) && text(args, "squadId") != inv.squad {
+        let target = text(args,"squadId")
+        if action != "squad.message" || target.is_empty() { return usage(action, "This squad claim is no longer current") }
+        let message = args.get("squad") ?? .Null
+        if !message.is_object() || message.len() != 1 || message.get_view("text").is_none() {
+            return usage(action,"Send only text to another squad")
+        }
+        // The target is an address. Authorization always uses the source claim.
+        let payload = std.json.object()
+        payload.push("text",message.get("text") ?? .Null)
+        payload.push("peer",.Str(target))
+        let routed = std.json.object()
+        routed.push("action",.Str(action.clone()))
+        routed.push("squadId",.Str(inv.squad.clone()))
+        routed.push("squad",payload.finish())
+        args = routed.finish()
+    }
+    .Ok(Call { caller: if inv.worker { .Worker } else { .Agent }, action, input: args,
+        session: inv.session.clone(), message: inv.message.clone(), call_id: inv.call_id.clone(),
+        tool: inv.tool.clone(), directory: inv.directory.clone(), squad: inv.squad.clone() })
+}

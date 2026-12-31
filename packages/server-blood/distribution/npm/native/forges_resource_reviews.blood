@@ -1,0 +1,119 @@
+namespace core
+
+priv fn fgt_comment(c: Call, raw: u64, draft: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !git_present(c, raw)? { core.napi.js_raise(c.env, "TypeError", "Missing response object")? }
+    let user = c.get(raw, "user")?
+    let author = c.null()
+    if fgx_string(c, forge_field(c, user, "login")?)? {
+        author = fg_pick(c, user, ["login"])?
+        let avatar = c.get(user, "avatar_url")?
+        c.set(author, "avatarUrl", if fgx_string(c, avatar)? { avatar } else { c.undefined() })?
+    }
+    let position = c.get(raw, "position")?
+    let positive = core.napi.js_f64(c.env, c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [position])?)? > 0.0
+    let line = if positive { position } else { c.get(raw, "original_position")? }
+    let out = fg_pick(c, raw, ["path"])?
+    c.set(out, "side", c.string(if positive { "new" } else { "old" })?)?
+    c.set(out, "line", if git_present(c, line)? { line } else { c.null() })?
+    c.set(out, "startLine", c.null())?
+    let id = c.string(fg_string(c, c.get(raw, "id")?)?)?
+    c.set(out, "id", id)?
+    if draft {
+        c.set(out, "body", c.get(raw, "body")?)?
+        c.set(out, "author", author)?
+    } else {
+        c.set(out, "resolved", c.boolean(core.napi.js_truthy(c.env, c.get(raw, "resolver")?)?))?
+        c.set(out, "canReply", c.boolean(false))?
+        c.set(out, "canResolve", c.boolean(false))?
+        let comment = c.object()?
+        c.set(comment, "id", id)?
+        c.set(comment, "body", c.get(raw, "body")?)?
+        c.set(comment, "createdAt", c.get(raw, "created_at")?)?
+        c.set(comment, "url", c.get(raw, "html_url")?)?
+        c.set(comment, "author", author)?
+        c.set(out, "comments", core.napi.js_list(c.env, [comment])?)?
+    }
+    out
+}
+
+pub fn fgt_threads(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.arg(0)
+    let pending = c.arg(2)
+    let head = forge_field(c, c.get(raw, "head")?, "sha")?
+    let out = c.object()?
+    c.set(out, "connected", c.boolean(true))?
+    c.set(out, "viewerIsAuthor", c.boolean(core.napi.js_same(c.env, forge_field(c, c.get(raw, "user")?, "login")?, c.arg(1))?))?
+    c.set(out, "headSha", head)?
+    let draft = c.null()
+    if git_present(c, pending)? {
+        draft = c.object()?
+        c.set(draft, "id", c.string(fg_string(c, c.get(pending, "id")?)?)?)?
+        c.set(draft, "body", c.string(forge_word(c, pending, "body")?)?)?
+        let comments: Vec<u64> = []
+        for row in fg_items(c, c.arg(3))? { comments.push(fgt_comment(c, row, true)?) }
+        c.set(draft, "comments", core.napi.js_list(c.env, comments)?)?
+    }
+    c.set(out, "draft", draft)?
+    let threads: Vec<u64> = []
+    for row in fg_items(c, c.arg(4))? {
+        if core.napi.js_same(c.env, forge_field(c, row, "commit_id")?, head)? { threads.push(fgt_comment(c, row, false)?) }
+    }
+    c.set(out, "threads", core.napi.js_list(c.env, threads)?)?
+    c.set(out, "truncated", c.boolean(false))?
+    out
+}
+
+pub fn fgt_comment_target(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let href = forge_word(c, c.arg(0), "issue_url")?
+    if href.is_empty() { href = forge_word(c, c.arg(0), "pull_request_url")? }
+    let url = c.method(core.napi.js_global(c.env, "URL")?, "parse", [c.string(href)?])?
+    if git_present(c, url)? && core.napi.js_same(c.env, c.get(url, "origin")?, c.arg(1))? {
+        let m = forge_match(c, c.get(url, "pathname")?, r"^/([^/]+)/([^/]+)/(?:issues|pulls)/([0-9]+)/?$")?
+        if git_present(c, m)? {
+            let owner = c.call(c.arg(5), c.undefined(), [core.napi.js_at(c.env, m, 1)?])?
+            let name = c.call(c.arg(5), c.undefined(), [core.napi.js_at(c.env, m, 2)?])?
+            let number = c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [core.napi.js_at(c.env, m, 3)?])?
+            if git_present(c, owner)? && git_present(c, name)? && core.napi.js_same(c.env, number, c.arg(3))? &&
+                c.text(owner)?.lower() == forge_word(c, c.arg(2), "owner")?.lower() && c.text(name)?.lower() == forge_word(c, c.arg(2), "name")?.lower() {
+                return c.undefined()
+            }
+        }
+    }
+    let label = c.text(c.arg(4))?
+    fgt_fail(c, "Comment is not on this $label issue", 409.0, "SOURCE_CONTROL_MUTATION_TARGET_INVALID")?
+    c.undefined()
+}
+
+pub fn fgt_review_payload(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let head = c.get(c.get(input, "expectedTarget")?, "headSha")?
+    let pending = c.arg(1)
+    let position = c.get(input, "position")?
+    let out = c.object()?
+    if git_present(c, position)? {
+        let comment = fg_pick(c, position, ["path"])?
+        c.set(comment, "body", c.get(input, "body")?)?
+        for side in ["new", "old"] {
+            let line = if forge_word(c, position, "side")? == side { c.get(position, "line")? } else { c.number(0.0)? }
+            c.set(comment, if side == "new" { "new_position" } else { "old_position" }, line)?
+        }
+        c.set(out, "event", c.string("PENDING")?)?
+        c.set(out, "commit_id", head)?
+        c.set(out, "body", c.string("")?)?
+        c.set(out, "comments", core.napi.js_list(c.env, [comment])?)?
+        return out
+    }
+    let verdict = forge_word(c, input, "verdict")?
+    let body = c.get(input, "body")?
+    if !git_present(c, pending)? && verdict == "comment" && fgx_absent(c, body)? {
+        fgt_fail(c, "A review with no comments needs text", 422.0, "")?
+    }
+    if git_present(c, pending)? && verdict != "comment" && !core.napi.js_same(c.env, c.get(pending, "commit_id")?, head)? {
+        fgt_fail(c, "This review draft was started on an older commit. Send it as a comment, then give your verdict.", 409.0, "")?
+    }
+    let event = match verdict { "comment" => c.string("COMMENT")?, "approve" => c.string("APPROVED")?, "request-changes" => c.string("REQUEST_CHANGES")?, _ => c.undefined() }
+    c.set(out, "event", event)?
+    if !git_present(c, pending)? { c.set(out, "commit_id", head)? }
+    c.set(out, "body", if git_present(c, body)? { body } else { c.string("")? })?
+    out
+}

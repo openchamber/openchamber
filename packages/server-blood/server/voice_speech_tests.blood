@@ -1,0 +1,54 @@
+namespace server
+
+test "an endpoint path stays a plain path on the chosen server" {
+    for (raw, wanted) in [("", ""), (" v1/speak ", "/v1/speak"), ("/a/%20", "?"), ("/a/%2e%2e/b", "?"), ("a//b", "?"), ("//evil.test/x", "?"),
+        ("http:x", "?"), ("a?b", "?"), ("a\\b", "?"), ("/a/b:c", "/a/b:c"), ("/a%2Fb", "?"), ("/%zz", "?")] {
+        let got = match speech_path(.Str(raw.clone())) { .Ok(value) => value, .Err(_) => "?" }
+        assert got == wanted
+    }
+}
+
+test "sound is named by its first bytes" {
+    let cases: Vec<(Vec<u8>, str)> = [([0xff, 0xfb, 0x90, 0], "audio/mpeg"), ([0xff, 0xf3, 0x90, 0], "audio/mpeg"), ([0xff, 0xf1, 0x50, 0], "audio/aac"),
+        ([0x1a, 0x45, 0xdf, 0xa3], "audio/webm"), (std.bytes.of_str("ID3x"), "audio/mpeg"), (std.bytes.of_str("1234ftypM4A"), "audio/mp4"),
+        ([0, 0, 1, 0], ""), ([], "")]
+    for (bytes, media) in cases { assert speech_sniff(bytes) == media }
+    let wav = speech_wav([1, 2, 3, 4])
+    assert wav.len() == 48 && speech_sniff(wav) == "audio/wav" && wav[4] == 40 && wav[40] == 4 && wav[44] == 1
+}
+
+test "a voice list has text, ids and names once each" {
+    assert speech_voices(r#"{"voices":["a"," a ",{"id":"b"},{"name":"c"},{"x":1},7,""]}"#) == ["a", "b", "c"]
+    assert speech_voices(r#"{"data":[{"voices":["a"]},{"x":1},{"voices":[{"id":"b"}]}]}"#) == ["a", "b"]
+    assert speech_voices("[]").is_empty() && speech_voices("x").is_empty()
+}
+
+test "only a redirect to another voice list counts as moved" {
+    assert speech_moved("http://a.test/v1", "/v2/audio/voices/")
+    assert speech_moved("http://a.test/v1", "https://b.test/audio/voices?x=1")
+    assert speech_moved("http://a.test/v1", "//b.test/audio/voices")
+    assert speech_moved("http://a.test/v1", "voices")
+    assert !speech_moved("http://a.test/v1", "/login") && !speech_moved("http://a.test/v1", "")
+}
+
+test "a provider's words are read as the web's client reads them" {
+    assert speech_message(401, std.bytes.of_str(r#"{"error":{"message":"No"}}"#)) == "401 No"
+    assert speech_message(500, std.bytes.of_str(r#"{"error":"bad"}"#)) == "500 \"bad\""
+    assert speech_message(422, std.bytes.of_str(r#"{"message":"Too long"}"#)) == "422 Too long"
+    assert speech_message(302, std.bytes.of_str("{}")) == "302 {}"
+    assert speech_message(500, std.bytes.of_str("plain")) == "500 plain"
+    assert speech_message(302, []) == "302 status code (no body)"
+}
+
+test "an approval holds for one provider, origin, login and key" {
+    let login = VoiceLogin { id: "p", name: "P", login: "cred_1", origin: .None, typed: "" }
+    let keys = SpeechKeys { secret: "01234567890123456789012345678901" }
+    keys.grants.push(speech_grant(keys, login, "http://a.test", "key-one"))
+    assert speech_granted(keys, login, "http://a.test", "key-one")
+    assert !speech_granted(keys, login, "http://a.test", "key-two")
+    assert !speech_granted(keys, login, "http://a.test:81", "key-one")
+    let other = login.clone()
+    other.login = "cred_2"
+    assert !speech_granted(keys, other, "http://a.test", "key-one")
+    assert speech_known(keys, "http://a.test", .None) && !speech_known(keys, "http://a.test", .Some("q"))
+}

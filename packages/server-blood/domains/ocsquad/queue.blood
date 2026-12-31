@@ -1,0 +1,364 @@
+namespace ocsquad
+
+priv fn add(mut list: Vec<str>, key: str) {
+    if key != "" && !list.contains(key) { list.push(key.clone()) }
+}
+priv fn resources(t: std.json.Value) -> Vec<str> {
+    let list: Vec<str> = []
+    for k in strings(t,"resources") { add(mut list,k) }
+    let phase = get(t,"phases").at(num(t,"phaseIndex")) ?? .Null
+    for k in strings(phase,"resources") { add(mut list,k) }
+    list
+}
+// A cancelled check no longer guards its author.
+priv fn verifier_of(p: std.json.Value, key: str) -> std.json.Value {
+    for t in items(p,"tasks") { if text(t,"verifies") == key && text(t,"state") != "cancelled" { return t.clone() } }
+    .Null
+}
+priv fn analyzable(p: std.json.Value, t: std.json.Value) -> bool {
+    if flag(t,"requireAcceptance") || has(t,"verifies") || !verifier_of(p,text(t,"key")).is_null() { return false }
+    let history = items(t,"history")
+    history.is_empty() || text(get(history[history.len()-1],"report"),"state") != "failed"
+}
+priv fn dependencies(p: std.json.Value, t: std.json.Value) -> Vec<str> {
+    let list: Vec<str> = []
+    for k in strings(t,"dependsOn") { add(mut list,k) }
+    add(mut list,text(t,"verifies"))
+    for v in items(p,"tasks") {
+        let target = text(v,"verifies")
+        if target == "" || text(v,"state") == "cancelled" { continue }
+        if list.contains(text(v,"key")) { add(mut list,target) }
+        if target != text(t,"verifies") && list.contains(target) && !has(task(p,target),"closed") { add(mut list,text(v,"key")) }
+    }
+    list
+}
+priv fn met(p: std.json.Value, t: std.json.Value, key: str) -> bool {
+    let source = task(p,key)
+    if text(source,"state") != "done" { return false }
+    let outcome = text(source,"outcome")
+    let condition = text(get(t,"dependencyConditions"),key)
+    if has(source,"closed") { return condition != "pass" }
+    if text(t,"verifies") == key { return outcome == "" || outcome == "pass" }
+    if condition == "result" && analyzable(p,source) { return outcome != "blocked" && outcome != "ready" }
+    (!has(source,"accepted") || flag(source,"accepted")) && (outcome == "pass" || outcome == "" && (condition == "" || condition == "accepted"))
+}
+pub fn unmet_dependency(p: std.json.Value, t: std.json.Value) -> str {
+    for key in dependencies(p,t) {
+        if !met(p,t,key) { return key.clone() }
+    }
+    ""
+}
+priv fn named(t: std.json.Value, profile: std.json.Value) -> str {
+    let name = if has(t,"worker") { text(t,"worker") } else { text(profile,"worker") }
+    if has(t,"verifies") || flag(t,"legacyVerify") || name == "fresh" { return "" }
+    name
+}
+priv fn blockers(p: std.json.Value, t: std.json.Value, pools: Vec<std.json.Value>, owner: bool) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    let role = text(t,"role")
+    let profile = find(items(p,"roles"),"name",role)
+    let worker = named(t,profile)
+    let running: u64 = 0
+    let busy: u64 = 0
+    let occupied = ""
+    let source = if has(t,"replyTo") { text(t,"replyTo") } else { text(t,"key") }
+    for other in items(p,"tasks") {
+        if !has(other,"attempt") { continue }
+        if !has(other,"replyTo") && !(has(p,"requests") && text(other,"key") == "coordinator") && !parked(get(other,"attempt")) {
+            running += 1
+            if text(other,"role") == role { busy += 1 }
+        }
+        let target = if has(other,"replyTo") { text(other,"replyTo") } else { text(other,"key") }
+        if occupied == "" && (target == source || worker != "" && text(get(other,"attempt"),"worker") == worker) { occupied = text(other,"key") }
+    }
+    if text(p,"state") != "running" { out.push(json(r#"{"reason":"paused"}"#)) }
+    let limit = num(p,"limit")
+    let cap = if profile.is_null() { 0 } else if has(profile,"limit") { num(profile,"limit") } else { limit }
+    let limited = !has(t,"replyTo") && !(has(p,"requests") && text(t,"key") == "coordinator")
+    if limited && running >= limit {
+        let b = json(r#"{"reason":"squad-limit"}"#)
+        put(mut b,"running",running)
+        put(mut b,"limit",limit)
+        out.push(move b)
+    }
+    if limited && busy >= cap {
+        let b = json(r#"{"reason":"role-limit"}"#)
+        put(mut b,"role",role)
+        put(mut b,"running",busy)
+        put(mut b,"limit",cap)
+        out.push(move b)
+    }
+    if occupied != "" {
+        let b = json(r#"{"reason":"worker"}"#)
+        put(mut b,"worker",if worker == "" { source.clone() } else { worker.clone() })
+        put(mut b,"key",occupied)
+        out.push(move b)
+    }
+    for key in dependencies(p,t) {
+        if met(p,t,key) { continue }
+        let b = json(r#"{"reason":"dependency"}"#)
+        put(mut b,"key",key)
+        put(mut b,"state",text(task(p,key),"state"))
+        out.push(move b)
+    }
+    for name in resources(t) {
+        for pool in pools {
+            for other in items(pool,"tasks") {
+                if !has(other,"attempt") || !resources(other).contains(name) { continue }
+                let b = json(r#"{"reason":"resource"}"#)
+                put(mut b,"name",name)
+                if owner || text(pool,"poolId") == text(p,"poolId") {
+                    put(mut b,"squadId",shown(text(pool,"poolId")))
+                    put(mut b,"key",text(other,"key"))
+                }
+                out.push(move b)
+            }
+        }
+    }
+    out
+}
+priv fn array_keys(v: std.json.Value, name: str, max: u64) -> bool {
+    if !has(v,name) { return true }
+    let values = std.json.decode<Vec<str>>(get(v,name).encode()) ?? return false
+    if values.len() > max { return false }
+    for k in values { if !valid_key(k) { return false } }
+    true
+}
+priv fn definition() -> str {
+    "key brief authority role dependsOn dependencyConditions title worker resources acceptance requireAcceptance phases verifies maxRework followUp"
+}
+
+priv fn assignment_fields(mut spec:std.json.Value, lead:bool, configure:bool) -> bool {
+    // A queued task patch inherits the omitted half of its assignment.
+    if configure && !has(spec,"brief") {
+        if has(spec,"outcome") {
+            let outcome = get(spec,"outcome")
+            put(mut spec,"brief",outcome)
+            spec = omit(spec,"outcome")
+        }
+        return true
+    }
+    if !lead && !has(spec,"outcome") && !has(spec,"authority") { return true }
+    if has(spec,"brief") || has(spec,"prompt") || !valid_text(text(spec,"outcome"),8000) ||
+        !valid_text(text(spec,"authority"),8000) { return false }
+    put(mut spec,"brief",trimmed(text(spec,"outcome")))
+    spec = omit(spec,"outcome")
+    true
+}
+
+// Normalize only owner input. Planned tasks in reports already use brief.
+pub fn handoff(input:std.json.Value, lead:bool, configure:bool) -> Option<std.json.Value> {
+    let doc = input.clone()
+    let raw = get(doc,"squad")
+    if !raw.is_object() { return .Some(move doc) }
+    if has(raw,"outcome") && !configure {
+        if has(raw,"goal") || !valid_text(text(raw,"outcome"),8000) || !valid_text(text(raw,"authority"),8000) { return .None }
+        put(mut raw,"goal",trimmed(text(raw,"outcome")))
+        raw = omit(raw,"outcome")
+    }
+    if get(raw,"tasks").is_array() {
+        let tasks = items(raw,"tasks")
+        for t in mut tasks { if !assignment_fields(mut t,lead,configure) { return .None } }
+        put(mut raw,"tasks",tasks)
+    }
+    if has(raw,"helper") {
+        let helper = get(raw,"helper")
+        if !assignment_fields(mut helper,lead,configure) { return .None }
+        put(mut raw,"helper",helper)
+    }
+    put(mut doc,"squad",raw)
+    .Some(move doc)
+}
+// A repeated call is compared as text. Main ignores the order of object fields,
+// and a linked follow-up or a row main wrote may keep another order.
+priv fn comparable(t: std.json.Value) -> std.json.Value {
+    let out = pick(t,definition())
+    if has(t,"phases") {
+        let phases = items(t,"phases")
+        for phase in mut phases { phase = pick(phase,"name brief resources") }
+        put(mut out,"phases",phases)
+    }
+    if has(t,"followUp") { put(mut out,"followUp",pick(get(t,"followUp"),"squadId key attempt findingId")) }
+    if has(t,"dependencyConditions") {
+        let ordered = obj()
+        for dep in strings(t,"dependsOn") {
+            let condition = text(get(t,"dependencyConditions"),dep)
+            if condition != "" { put(mut ordered,dep,condition) }
+        }
+        put(mut out,"dependencyConditions",ordered)
+    }
+    out
+}
+priv fn started(t: std.json.Value) -> bool {
+    num(t,"attempts") > 0 || has(t,"attempt") || has(t,"startedAt") || text(t,"state") == "done"
+}
+
+priv fn enqueue(mut p: std.json.Value, raw: std.json.Value, now: u64, replace: bool, source: str) -> str {
+    if !get(raw,"tasks").is_array() || get(raw,"tasks").len() > 200 { return "Invalid squad tasks" }
+    let definitions = items(raw,"tasks")
+    let revising = has(p,"requests") && source == "coordinator"
+    let seen: Vec<str> = []
+    let changed = false
+    for t in mut definitions {
+        let key = text(t,"key")
+        if revising && seen.contains(key) { return "Send only one task for $key." }
+        seen.push(key.clone())
+        if has(p,"requests") && (key == "coordinator" || text(t,"role") == "coordinator" ||
+            text(t,"worker") == "coordinator" || text(t,"verifies") == "coordinator" || strings(t,"dependsOn").contains("coordinator")) {
+            return "The coordinator cannot be assigned member work"
+        }
+        let prior = task(p,key)
+        let patch = replace && !has(t,"brief")
+        if patch {
+            if !only(t,definition()) { return "Invalid squad task" }
+            t = merge(pick(prior,definition()),t)
+        }
+        if !only(t,definition()) || !valid_key(key) || !valid_text(text(t,"brief"),8000) ||
+            has(t,"authority") && !valid_text(text(t,"authority"),8000) ||
+            !array_keys(t,"dependsOn",200) || !array_keys(t,"resources",32) || !range(t,"maxRework",0,8) ||
+            has(t,"requireAcceptance") && get(t,"requireAcceptance").as_bool().is_none() ||
+            has(t,"title") && !valid_text(text(t,"title"),160) || has(t,"acceptance") && !valid_text(text(t,"acceptance"),8000) {
+            return "Invalid squad task"
+        }
+        for field in ["worker","role","verifies"] { if has(t,field) && !valid_key(text(t,field)) { return "Invalid squad task" } }
+        if has(t,"followUp") {
+            let ref = get(t,"followUp")
+            if !only(ref,"squadId key attempt findingId") || !valid_key(text(ref,"squadId")) || !valid_key(text(ref,"key")) ||
+                !valid_key(text(ref,"findingId")) || num(ref,"attempt") == 0 { return "Invalid finding link" }
+            if source != "" && stored(text(ref,"squadId")) != text(p,"poolId") { return "Only the owner can link findings from another squad" }
+        }
+        if has(t,"phases") {
+            let phases = items(t,"phases")
+            if phases.len() == 0 || phases.len() > 16 { return "Invalid phases" }
+            let seen: Vec<str> = []
+            for phase in mut phases {
+                if !only(phase,"name brief resources") || !valid_key(text(phase,"name")) || !valid_text(text(phase,"brief"),8000) ||
+                    !array_keys(phase,"resources",32) || seen.contains(text(phase,"name")) { return "Invalid phase" }
+                seen.push(text(phase,"name"))
+                tidy(mut phase,"brief")
+                if !has(phase,"resources") { put(mut phase,"resources",json("[]")) }
+            }
+            put(mut t,"phases",phases)
+        }
+        tidy(mut t,"title brief authority acceptance")
+        if !has(t,"role") { put(mut t,"role","execute") }
+        for k in ["resources","dependsOn"] { if !has(t,k) { put(mut t,k,json("[]")) } }
+        let conditions = get(t,"dependencyConditions")
+        if has(t,"dependencyConditions") && !conditions.is_object() { return "Invalid dependency conditions" }
+        let deps: Vec<str> = []
+        for dep in strings(t,"dependsOn") { add(mut deps,dep) }
+        for dep in keys(conditions) {
+            if !valid_key(dep) { return "Invalid dependency" }
+            add(mut deps,dep)
+            if !"result accepted pass".split(" ").contains(text(conditions,dep)) { return "Invalid dependency condition" }
+        }
+        if deps.len() > 200 { return "Invalid dependency count" }
+        put(mut t,"dependsOn",deps)
+        if replace {
+            if text(prior,"state") != "queued" && text(prior,"state") != "blocked" { return "Only queued or blocked tasks can change: $key" }
+            if num(prior,"attempts") > 0 && text(prior,"verifies") != text(t,"verifies") { return "Keep the original verification target" }
+            let remove = if patch { definition() } else { "${definition()} phaseIndex linkedFinding" }
+            save_task(mut p,merge(omit(prior,remove),t))
+        } else if !prior.is_null() && !revising {
+            // Persistence fills a missing title, including for old records.
+            if !has(t,"title") { put(mut t,"title",restored_title("",text(t,"brief"),key,"Assigned work")) }
+            if comparable(prior).encode() != comparable(t).encode() { return "Conflicting task key: $key" }
+        } else {
+            let editable = "title brief role dependsOn dependencyConditions verifies"
+            if !prior.is_null() {
+                if reserved_for_lead(p,prior) { return "The lead decides $key and its checks. Ask the lead." }
+                if started(prior) || text(prior,"state") == "cancelled" { return "Cannot replace $key: tell its author with squad.message or use a decision." }
+                let author = text(prior,"verifies")
+                if author != "" && author != text(t,"verifies") && started(task(p,author)) {
+                    return "$key must still verify $author because its author has started."
+                }
+                if pick(comparable(prior),editable) == pick(comparable(t),editable) { continue }
+            }
+            if has(t,"verifies") {
+                for existing in items(p,"tasks") {
+                    if strings(existing,"dependsOn").contains(text(t,"verifies")) && !"queued cancelled".split(" ").contains(text(existing,"state")) {
+                        return "Add verification before dependent work begins"
+                    }
+                }
+            }
+            changed = true
+            if !prior.is_null() {
+                let revised = merge(omit(prior,editable),pick(t,editable))
+                if text(prior,"state") == "blocked" { requeue(mut revised,now) }
+                save_task(mut p,revised)
+                forget(mut p,key,false)
+                continue
+            }
+            if source != "" { put(mut t,"source",source) }
+            if has(p,"requests") { put(mut t,"batch",num(current_request(p),"batch")) }
+            put(mut t,"state","queued")
+            put<u64>(mut t,"attempts",0)
+            put(mut t,"queuedAt",now)
+            append(mut p,"tasks",t)
+        }
+    }
+    let issue = validate(p)
+    if issue == "" && changed && has(p,"requests") { manager_progress(mut p) }
+    issue
+}
+priv fn validate(p: std.json.Value) -> str {
+    let tasks = items(p,"tasks")
+    let roles = items(p,"roles")
+    if member_tasks(p).len() > 200 || roles.len() > 32 { return "A squad holds 200 tasks and 32 roles" }
+    let approved = strings(p,"approvedModels")
+    if approved.is_empty() || approved.len() > 32 { return "Approve a model before starting a squad" }
+    for model in approved {
+        if units(model) > 256 { return "Invalid model" }
+        for c in model.chars() { if c == 0xfeff || c != 0x85 && std.text.is_whitespace(c) { return "Invalid model" } }
+        let parts = model.split("#")
+        if parts.len() > 2 || parts.len() == 2 && parts[1].is_empty() { return "Invalid model" }
+        let slash = parts[0].find("/") ?? return "Invalid model"
+        if slash == 0 || slash+1 == parts[0].len() { return "Invalid model" }
+    }
+    for r in roles {
+        let model = text(r,"model")
+        if !approved.contains(model) { return "Model not approved: $model" }
+        if has(p,"requests") && text(r,"name") != "coordinator" && text(r,"worker") == "coordinator" { return "Reserved coordinator worker" }
+        if !only(r,"name model worker target instructions limit") || !valid_key(text(r,"name")) || !range(r,"limit",1,32) ||
+            has(r,"worker") && !valid_key(text(r,"worker")) || has(r,"instructions") && !valid_text(text(r,"instructions"),8000) { return "Invalid squad role" }
+        if text(get(r,"target"),"kind") == "auto" { return "$AUTO_ERROR Change target in the squad role." }
+        if has(r,"target") {
+            let target = get(r,"target")
+            if text(target,"kind") == "node" {
+                if !only(target,"kind node") || !valid_text(text(target,"node"),200) { return "Name a machine for this squad role" }
+            } else if text(target,"kind") != "local" || !only(target,"kind") { return "Unknown machine target" }
+        }
+    }
+    let sorted: Vec<str> = []
+    let verified: Vec<str> = []
+    for t in tasks {
+        let role = text(t,"role")
+        if find(roles,"name",role).is_null() { return "Unknown role: $role" }
+        let target = text(t,"verifies")
+        if target != "" {
+            if has(task(p,target),"verifies") { return "Verify the original work directly" }
+            if text(t,"state") == "cancelled" { continue }
+            if verified.contains(target) {
+                let first = verifier_of(p,target)
+                return "Use one verifier for $target. Both ${text(first,"key")} and ${text(t,"key")} check it. Repeat openchamber_report with one check."
+            }
+            verified.push(target.clone())
+        }
+    }
+    while sorted.len() < tasks.len() {
+        let before = sorted.len()
+        for t in tasks {
+            if sorted.contains(text(t,"key")) { continue }
+            let ready = true
+            for dep in dependencies(p,t) {
+                let prior = task(p,dep)
+                if prior.is_null() { return "Unknown dependency: $dep" }
+                if text(prior,"state") == "cancelled" && text(t,"state") == "queued" { return "A cancelled task cannot supply a dependency" }
+                if !sorted.contains(dep) { ready = false }
+            }
+            if ready { sorted.push(text(t,"key")) }
+        }
+        if before == sorted.len() { return "Circular dependency" }
+    }
+    ""
+}

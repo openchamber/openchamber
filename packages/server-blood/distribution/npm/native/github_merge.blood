@@ -1,0 +1,186 @@
+namespace core
+
+priv fn gh_merge_rejection(c: Call, message: u64, status: f64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_error(c, message, c.string("SOURCE_CONTROL_MUTATION_REJECTED")?, c.number(status)?)?
+}
+
+priv fn gh_merge_request(c: Call, frame: u64, poll: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.get(frame, "input")?
+    let target = c.get(input, "target")?
+    let query = c.method(core.napi.js_global(c.env, "Object")?, "assign", [c.object()?, c.get(frame, "route")?])?
+    if poll {
+        c.set(query, "uuid", c.get(frame, "uuid")?)?
+    } else {
+        c.set(query, "merge_method", c.get(input, "method")?)?
+        c.set(query, "sha", c.get(target, "headSha")?)?
+    }
+    query
+}
+
+pub fn gh_merge_pull(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.object()?
+    let input = c.arg(1)
+    let client = c.get(input, "octokit")?
+    let snapshot = c.object()?
+    for key in ["octokit", "project", "target", "method", "bypassRules"] { c.set(snapshot, key, c.get(input, key)?)? }
+    c.set(frame, "deps", c.arg(0))?
+    c.set(frame, "input", snapshot)?
+    let route = gh_project(c, c.get(snapshot, "project")?, "pull_number", gh_path(c, snapshot, ["target", "number"])?)?
+    c.set(frame, "route", route)?
+    let query = gh_merge_request(c, frame, false)?
+    if core.napi.js_truthy(c.env, c.get(snapshot, "bypassRules")?)? {
+        c.set(query, "merge_action", c.string("direct_merge")?)?
+        c.set(query, "bypass_rules", c.boolean(true))?
+    }
+    let endpoint = c.string("PUT /repos/{owner}/{repo}/pulls/{pull_number}/merge-async")?
+    gh_await(c, try c.method(client, "request", [endpoint, query]), frame, "github.mergeAnswer", "github.mergeFailure")?
+}
+
+priv fn gh_merge_valid(c: Call, data: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !gh_tag(c, data, "[object Object]")? { return false }
+    let status = c.get(data, "status")?
+    for name in ["pending", "merged", "enqueued", "failed"] { if core.napi.js_is(c.env, status, name)? { return true } }
+    false
+}
+
+priv fn gh_merge_later(c: Call, error: u64, provider: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let input = c.get(frame, "input")?
+    c.set(frame, "error", error)?
+    c.set(frame, "provider", c.boolean(provider))?
+    if core.napi.js_truthy(c.env, c.get(input, "bypassRules")?)? { return gh_merge_refused(c)? }
+    let deps = c.get(frame, "deps")?
+    let args = [c.get(input, "octokit")?, c.get(input, "project")?, c.get(input, "target")?, c.get(input, "method")?]
+    gh_await(c, try c.method(deps, "enableMergeWhenReady", args), frame, "github.mergeLater", "github.mergeGraphqlError")?
+}
+
+priv fn gh_merge_refused(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = c.get(c.receiver(), "error")?
+    if core.napi.js_is_true(c.env, c.get(c.receiver(), "provider")?)? {
+        error = c.method(c.get(c.receiver(), "deps")?, "providerRejection", [error])?
+    }
+    core.napi.js_throw(c.env, error)?
+    c.undefined()
+}
+
+pub fn gh_merge_later_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_truthy(c.env, c.arg(0))? { return c.arg(0) }
+    gh_merge_refused(c)?
+}
+
+pub fn gh_merge_graphql_error(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let error = c.method(c.get(c.receiver(), "deps")?, "graphqlRejection", [c.arg(0)])?
+    core.napi.js_throw(c.env, error)?
+    c.undefined()
+}
+
+priv fn gh_merge_answer_data(c: Call, data: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let frame = c.receiver()
+    let deadline = c.get(frame, "deadline")?
+    if !gh_merge_valid(c, data)? {
+        if !gh_missing(c, deadline)? { return gh_merge_outcome(c, "merging")? }
+        gh_invalid(c, "GitHub returned an invalid merge result")?
+    }
+    let details = c.get(data, "details")?
+    if !gh_tag(c, details, "[object Object]")? { details = c.object()? }
+    let uuid = c.get(details, "uuid")?
+    let message = c.get(details, "message")?
+    let status = c.text(c.get(data, "status")?)?
+    if gh_missing(c, deadline)? {
+        deadline = c.number(gh_now(c)? + 20000.0)?
+        c.set(frame, "deadline", deadline)?
+    }
+    if status == "pending" && gh_tag(c, uuid, "[object String]")? && core.napi.js_truthy(c.env, uuid)? && gh_now(c)? < core.napi.js_f64(c.env, deadline)? {
+        c.set(frame, "uuid", uuid)?
+        let timer = c.method(c.get(frame, "deps")?, "setTimeout", [c.number(1000.0)?])?
+        return c.method(timer, "then", [c.closure("github.mergePoll", frame)?])?
+    }
+    if status == "failed" {
+        if !gh_tag(c, message, "[object String]")? { message = c.string("GitHub could not merge the pull request")? }
+        return gh_merge_later(c, gh_merge_rejection(c, message, 422.0)?, false)?
+    }
+    if status == "merged" { return gh_merge_outcome(c, "merged")? }
+    if status == "enqueued" {
+        if core.napi.js_truthy(c.env, gh_path(c, frame, ["input", "bypassRules"])?)? {
+            let reason = c.string("The pull request is in the merge queue. Take it out of the queue first, then merge past the rules.")?
+            core.napi.js_throw(c.env, gh_merge_rejection(c, reason, 409.0)?)?
+        }
+        return gh_merge_outcome(c, "queued")?
+    }
+    gh_merge_outcome(c, "merging")?
+}
+
+pub fn gh_merge_answer(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    gh_merge_answer_data(c, gh_field(c, c.arg(0), "data")?)?
+}
+
+pub fn gh_merge_poll(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let client = gh_path(c, c.receiver(), ["input", "octokit"])?
+    let endpoint = c.string("GET /repos/{owner}/{repo}/pulls/{pull_number}/merge-async/{uuid}")?
+    let query = gh_merge_request(c, c.receiver(), true)?
+    gh_await(c, try c.method(client, "request", [endpoint, query]), c.receiver(), "github.mergeAnswer", "github.mergeUnconfirmed")?
+}
+
+pub fn gh_merge_unconfirmed(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { gh_merge_outcome(c, "merging")? }
+
+priv fn gh_merge_failure_status(c: Call) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let status = gh_status_of(c)?
+    if core.napi.js_type(c.env, status)? is .Number { return core.napi.js_f64(c.env, status)? }
+    0.0
+}
+
+pub fn gh_merge_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let status = gh_merge_failure_status(c)?
+    let frame = c.receiver()
+    let deps = c.get(frame, "deps")?
+    let input = c.get(frame, "input")?
+    if status == 404.0 {
+        if core.napi.js_truthy(c.env, c.get(input, "bypassRules")?)? { return gh_merge_classic(c)? }
+        let number = gh_path(c, input, ["target", "number"])?
+        if gh_missing(c, number)? { core.napi.js_raise(c.env, "TypeError", "GitHub mutation field number is missing")? }
+        let query = gh_project(c, c.get(input, "project")?, "number", number)?
+        c.set(query, "octokit", c.get(input, "octokit")?)?
+        return gh_await(c, try c.method(deps, "readClassicMergeRules", [query]), frame, "github.mergeRules", "")?
+    }
+    let data = gh_path(c, c.arg(0), ["response", "data"])?
+    if (status == 400.0 || status == 409.0) && gh_merge_valid(c, data)? { return gh_merge_answer_data(c, data)? }
+    if status == 400.0 || status == 403.0 || status == 405.0 || status == 422.0 { return gh_merge_later(c, c.arg(0), true)? }
+    core.napi.js_throw(c.env, c.method(deps, "providerRejection", [c.arg(0)])?)?
+    c.undefined()
+}
+
+pub fn gh_merge_rules(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_is(c.env, c.arg(0), "unknown")? {
+        let message = c.string("The branch rules could not be checked, so nothing was merged. Try again.")?
+        core.napi.js_throw(c.env, gh_merge_rejection(c, message, 409.0)?)?
+    }
+    if core.napi.js_is(c.env, c.arg(0), "would-bypass")? {
+        return gh_merge_later(c, gh_merge_rejection(c, c.string("Branch rules block this merge")?, 405.0)?, false)?
+    }
+    gh_merge_classic(c)?
+}
+
+priv fn gh_merge_classic(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pulls = gh_path(c, c.receiver(), ["input", "octokit", "rest", "pulls"])?
+    let query = gh_merge_request(c, c.receiver(), false)?
+    gh_await(c, try c.method(pulls, "merge", [query]), c.receiver(), "github.merged", "github.classicFailure")?
+}
+
+pub fn gh_classic_failure(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let status = gh_merge_failure_status(c)?
+    if status == 403.0 || status == 405.0 || status == 422.0 { return gh_merge_later(c, c.arg(0), true)? }
+    core.napi.js_throw(c.env, gh_provider_rejection(c)?)?
+    c.undefined()
+}
+
+pub fn gh_merged(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let data = gh_field(c, c.arg(0), "data")?
+    let merged = gh_field(c, data, "merged")?
+    let message = gh_field(c, data, "message")?
+    if !gh_tag(c, data, "[object Object]")? || !gh_tag(c, merged, "[object Boolean]")? || (!(core.napi.js_type(c.env, message)? is .Undefined) && !gh_tag(c, message, "[object String]")?) {
+        gh_invalid(c, "GitHub returned an invalid merge result")?
+    }
+    let result = c.object()?
+    c.set(result, "merged", merged)?
+    result
+}

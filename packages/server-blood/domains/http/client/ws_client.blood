@@ -1,0 +1,1936 @@
+/// Pure-Blood RFC 6455 WebSocket client.
+///
+/// Split into a deterministic sans-I/O state machine (`WsClient`) with zero I/O, zero
+/// `unsafe`, and zero ambient services, and a thin structurally linear live shell (`WsConn`)
+/// over `http.Socket` supporting `ws://` and `wss://` (TLS 1.3 via `pkg/tls/io`) with
+/// fail-closed defaults (`allow_insecure: false`, `allow_private_ips: false`).
+///
+/// Reuses `pkg/http`'s existing frame codec (`ws_encode_frame_into`, `ws_decode_frame`),
+/// accept-key derivation (`websocket_accept_key`), header validators (`validate_header_name`,
+/// `validate_header_value`), HTTP/1.1 response-head parser (`scan_head`,
+/// `parse_reply_head_span`, `scan_connection_tokens`), and dial/SSRF primitives (`Socket`,
+/// `socket_dial`, `fetch_valid_host`, `fetch_addresses`).
+namespace http
+
+/// Normal closure (RFC 6455 §7.4.1).
+pub const WS_CLOSE_NORMAL: u16 = 1000u16
+/// Endpoint is going away (RFC 6455 §7.4.1).
+pub const WS_CLOSE_GOING_AWAY: u16 = 1001u16
+/// Protocol error (RFC 6455 §7.4.1).
+pub const WS_CLOSE_PROTOCOL_ERROR: u16 = 1002u16
+/// Unsupported data type received (RFC 6455 §7.4.1).
+pub const WS_CLOSE_UNSUPPORTED_DATA: u16 = 1003u16
+/// Inconsistent message payload, such as invalid UTF-8 (RFC 6455 §7.4.1).
+pub const WS_CLOSE_INVALID_PAYLOAD: u16 = 1007u16
+/// Policy violation (RFC 6455 §7.4.1).
+pub const WS_CLOSE_POLICY_VIOLATION: u16 = 1008u16
+/// Message too big to process (RFC 6455 §7.4.1).
+pub const WS_CLOSE_MESSAGE_TOO_BIG: u16 = 1009u16
+/// Unexpected server condition (RFC 6455 §7.4.1).
+pub const WS_CLOSE_INTERNAL_ERROR: u16 = 1011u16
+
+/// Maximum payload length of any RFC 6455 §5.5 control frame (Close, Ping, Pong).
+priv const WS_MAX_CONTROL_BYTES: u64 = 125u64
+/// Default per-read chunk size used by `WsConn`.
+priv const WS_READ_CHUNK_BYTES: u64 = 16_384u64
+/// Minimum flush budget (5 seconds) for automatic Pong/Close replies triggered during
+/// `WsConn.next_event`, decoupling reply writes from short read-polling deadlines.
+priv const WS_MIN_REPLY_FLUSH_NS: u64 = 5_000_000_000u64
+
+/// RFC 6455 §5.5.1 / §7.4 Close payload: either empty (`NoStatus`, local pseudo-code 1005 on
+/// receipt) or a wire-valid status code and UTF-8 reason string (encoded length
+/// `2 + reason.len() <= 125`).
+///
+/// Reserved and local-only pseudo-codes (`1004`, `1005`, `1006`, `1015`) cannot be sent on the
+/// wire and are rejected by `WsClose.is_valid_send_code`, `WsClose.try_new`, and `WsClient.close`.
+@derive(std.Eq, std.Show)
+pub enum http.WsClose {
+    NoStatus,
+    Status { code: u16, reason: str },
+}
+
+/// Normal closure (`1000`, empty reason).
+pub fn WsClose.normal() -> WsClose {
+    WsClose.Status { code: WS_CLOSE_NORMAL, reason: "" }
+}
+
+/// Constructs a validated `WsClose.Status`, failing `MalformedFrame` for unsendable status
+/// codes (such as `1004`, `1005`, `1006`, `1015`) or `ControlTooLarge` when
+/// `2 + reason.len() > 125`.
+pub fn WsClose.try_new(code: u16, reason: str) -> WsClose fails { WsError } {
+    ws_validate_close_parts(code, reason)?
+    WsClose.Status { code, reason: reason.clone() }
+}
+
+/// Whether `code` may be transmitted on the wire in a Close frame (RFC 6455 §7.4.1–§7.4.2
+/// plus IANA-registered 1012–1014, matching `ws_decode_frame`).
+///
+/// Rejects reserved/pseudo-codes such as `1004`, `1005`, `1006`, `1015`, `< 1000`, `>= 5000`,
+/// and unassigned `1016..=2999`.
+pub fn WsClose.is_valid_send_code(code: u16) -> bool {
+    (code >= 1000u16 && code <= 1003u16)
+        || (code >= 1007u16 && code <= 1014u16)
+        || (code >= 3000u16 && code <= 4999u16)
+}
+
+/// How a WebSocket connection closed: either via a peer Close control frame (`Clean`, where
+/// `WsClose.NoStatus` represents RFC 6455 pseudo-code 1005) or an unexpected transport EOF
+/// without a peer Close frame (`Abnormal`, RFC 6455 pseudo-code 1006).
+@derive(std.Eq, std.Show)
+pub enum http.WsClosed {
+    Clean(http.WsClose),
+    Abnormal,
+}
+
+/// Protocol and validation failures surfaced by `WsClient` and `ws_parse_url`.
+@derive(std.Eq, std.Show)
+pub enum http.WsError {
+    BadUrl { url: str },
+    BadHeader { why: str },
+    BadUpgrade { status: u16, why: str },
+    BadAcceptKey,
+    HeaderTooLarge { len: u64, max: u64 },
+    MaskedServerFrame,
+    FragmentedControl,
+    ControlTooLarge { len: u64 },
+    UnexpectedContinuation,
+    InterleavedDataFrame,
+    InvalidUtf8,
+    TooLarge { len: u64, max: u64 },
+    MalformedFrame,
+    InvalidState,
+}
+
+/// Externally observable lifecycle phase of a WebSocket client connection.
+@derive(std.Eq, std.Show, Copy)
+pub enum http.WsPhase {
+    Handshaking,
+    Open,
+    Closing,
+    Closed,
+}
+
+/// One complete decoded WebSocket data message (after fragment reassembly and, for `Text`,
+/// strict UTF-8 validation).
+@derive(std.Eq, std.Show)
+pub enum http.WsMessage {
+    Text(str),
+    Binary(Vec<u8>),
+}
+
+/// One event emitted by `WsClient.receive` or `WsClient.on_eof`.
+@derive(std.Eq, std.Show)
+pub enum http.WsEvent {
+    Opened { protocol: Option<str> },
+    Message(http.WsMessage),
+    Ping(Vec<u8>),
+    Pong(Vec<u8>),
+    Closed(http.WsClosed),
+}
+
+/// Bounds and behavior knobs for the pure sans-I/O `WsClient`.
+@derive(std.Eq, std.Show, Copy)
+pub struct http.WsClientConfig {
+    /// Maximum incoming payload length for a single data frame (default 1 MiB). Control frames
+    /// are always bounded by RFC 6455's 125-byte limit regardless of this setting.
+    pub max_frame_bytes: u64 = 1_048_576u64,
+    /// Maximum total incoming payload length for a reassembled message (default 4 MiB).
+    pub max_message_bytes: u64 = 4_194_304u64,
+    /// Maximum byte length of the HTTP/1.1 101 response head including `\r\n\r\n` (default 16 KiB).
+    pub max_header_bytes: u64 = 16_384u64,
+    /// Automatically queue an unmasked Pong reply when a Ping arrives while `Open` or `Closing`
+    /// (default `true`), coalescing queued replies to the latest Ping payload (RFC 6455 §5.5.3).
+    pub auto_pong: bool = true,
+}
+
+@derive(std.Eq, std.Show, Copy)
+priv enum WsDataKind {
+    Text,
+    Binary,
+}
+
+/// In-flight fragmented data message; exists only while `Open` or `Closing`.
+priv enum WsAssembly {
+    Idle,
+    Collecting { kind: WsDataKind, buf: Vec<u8> },
+}
+
+priv const WS_PHASE_HANDSHAKING: u8 = 0u8
+priv const WS_PHASE_OPEN: u8 = 1u8
+priv const WS_PHASE_CLOSING: u8 = 2u8
+priv const WS_PHASE_CLOSED: u8 = 3u8
+
+priv const WS_FLAG_AUTO_PONG: u8 = 0x01u8
+priv const WS_FLAG_CLOSE_NO_STATUS: u8 = 0x02u8
+priv const WS_FLAG_CLOSE_CODE: u8 = 0x04u8
+priv const WS_FLAG_CLOSE_MASK: u8 = 0x06u8
+priv const WS_FLAG_WIDE_LIMITS: u8 = 0x08u8
+priv const WS_FLAG_HAS_PONG: u8 = 0x10u8
+priv const WS_FLAG_HAS_ASSEMBLY: u8 = 0x20u8
+
+/// Cold per-connection state held out-of-line in `WsClient.cold` (at most 1 entry) and
+/// dropped once `Open` and idle with `u32`-bounded limits.
+priv struct WsCold {
+    offered_protocol: Option<str> = Option.None,
+    assembly: WsAssembly = WsAssembly.Idle,
+    /// Latest unmasked auto-Pong payload awaiting a fresh masking key (RFC 6455 §5.5.3).
+    pending_pong: Option<Vec<u8>> = Option.None,
+    head_scan: u64 = 0u64,
+    max_frame: u64 = 0u64,
+    max_message: u64 = 0u64,
+    max_header: u64 = 0u64,
+    expected_accept: [u8; 28] = [0u8; 28],
+}
+
+@derive(Copy)
+priv enum WsStep {
+    NeedMore,
+    Continue,
+    Done,
+}
+
+/// Pure sans-I/O RFC 6455 WebSocket client.
+///
+/// The caller feeds incoming bytes via `receive` (and `on_eof` on transport EOF), masks any
+/// queued protocol control replies with a fresh 4-byte key per frame via `has_pending_reply`
+/// and `encode_next_reply`, and drains outgoing bytes via `has_tx` / `tx_view` / `consume_tx`.
+pub struct http.WsClient {
+    priv rx: Vec<u8>,
+    priv tx: Vec<u8>,
+    priv cold: Vec<WsCold>,
+    priv max_frame: u32,
+    priv max_message: u32,
+    priv max_header: u32,
+    priv rx_at: u32,
+    priv tx_at: u32,
+    /// Close status code when `WS_FLAG_CLOSE_CODE` is set in `flags`.
+    priv pending_close_code: u16,
+    priv phase: u8,
+    priv flags: u8,
+}
+
+/// Compacts a read/write cursor buffer in O(1) amortized time: releases its backing allocation
+/// when drained, or shifts the tail left once at least half of its stored bytes are consumed
+/// (or if `at` would exceed `u32::MAX`).
+priv fn ws_compact_vec(mut buf: Vec<u8>, at: u64) -> u32 {
+    let len: u64 = buf.len()
+    if at >= len {
+        if buf.cap() > 0u64 { buf = [] }
+        return 0u32
+    }
+    if at == 0u64 { return 0u32 }
+    let rem: u64 = len - at
+    if at >= rem || at > std.u32.MAX_U64 {
+        buf.copy_within(0u64, at, rem)
+        buf.truncate(rem)
+        return 0u32
+    }
+    at.to_u32()
+}
+
+priv fn ws_encode_into_vec(mut out: Vec<u8>, fin: bool, opcode: u8, payload: [u8], mask: Option<[u8; 4]>) {
+    let tmp: Vec<u8> = std.mem.replace(mut out, [])
+    let buf: std.bytes.Bytes = std.bytes.Bytes.from_vec(move tmp)
+    http.ws_encode_frame_into(mut buf, fin, opcode, payload, mask)
+    out = std.bytes.Bytes.into_vec(move buf)
+}
+
+priv fn ws_is_reserved_header(name: str) -> bool {
+    match name.len() {
+        4u64 => name.eq_ignore_ascii_case("host"),
+        7u64 => name.eq_ignore_ascii_case("upgrade"),
+        10u64 => name.eq_ignore_ascii_case("connection"),
+        14u64 => name.eq_ignore_ascii_case("content-length"),
+        17u64 => name.eq_ignore_ascii_case("transfer-encoding") || name.eq_ignore_ascii_case("sec-websocket-key"),
+        20u64 => name.eq_ignore_ascii_case("sec-websocket-accept"),
+        21u64 => name.eq_ignore_ascii_case("sec-websocket-version"),
+        22u64 => name.eq_ignore_ascii_case("sec-websocket-protocol"),
+        24u64 => name.eq_ignore_ascii_case("sec-websocket-extensions"),
+        _ => false,
+    }
+}
+
+priv fn ws_host_header_ok(host: str) -> bool {
+    let n: u64 = host.len()
+    if n == 0u64 { return false }
+    if host.byte(0u64) == 91u8 {
+        let close: u64 = std.bytes.find_byte(host, 1u64, n, 93u8)
+        if close >= n || close <= 1u64 { return false }
+        if !(http.parse_ip(host[1u64..close]) is Option.Some { value: http.Ip.V6 { .. } }) {
+            return false
+        }
+        if close + 1u64 == n { return true }
+        host.byte(close + 1u64) == 58u8 && (upstream_port_parse(host[close + 2u64..n]) is .Some { .. })
+    } else {
+        let colon: u64 = std.bytes.find_byte(host, 0u64, n, 58u8)
+        if colon == n {
+            host_ok(host)
+        } else {
+            host_ok(host[0u64..colon]) && (upstream_port_parse(host[colon + 1u64..n]) is .Some { .. })
+        }
+    }
+}
+
+priv fn ws_trim_ows_bounds(rx: [u8], from: u64, to: u64) -> (u64, u64) {
+    let lo: u64 = loop (i: u64 = from) {
+        if i < to && http.is_ows(rx[i]) { continue(i + 1u64) } else { break i }
+    }
+    let hi: u64 = loop (i: u64 = to) {
+        if i > lo && http.is_ows(rx[i - 1u64]) { continue(i - 1u64) } else { break i }
+    }
+    (lo, hi)
+}
+
+priv fn ws_read_u64_be(rx: [u8], at: u64) -> u64 {
+    let v: u64 = 0u64
+    for i: u64 in 0u64..8u64 {
+        v = (v << 8u64) | rx[at + i].to_u64()
+    }
+    v
+}
+
+priv fn ws_validate_close_parts(code: u16, reason: str) fails { WsError } {
+    if !WsClose.is_valid_send_code(code) {
+        fail WsError.MalformedFrame
+    }
+    let rlen: u64 = reason.len()
+    if rlen > WS_MAX_CONTROL_BYTES - 2u64 {
+        fail WsError.ControlTooLarge { len: 2u64 + rlen }
+    }
+}
+
+priv fn ws_queue_close_frame(mut tx: std.bytes.Bytes, close: WsClose, mask: [u8; 4]) fails { WsError } {
+    match close {
+        WsClose.NoStatus => {
+            http.ws_encode_frame_into(mut tx, true, WS_OPCODE_CLOSE, b"", Option.Some(mask))
+        },
+        WsClose.Status { code, reason } => {
+            ws_validate_close_parts(code, reason)?
+            if reason.len() == 0u64 {
+                let payload: [u8; 2] = [(code >> 8u16).to_u8(), code.to_u8()]
+                http.ws_encode_frame_into(mut tx, true, WS_OPCODE_CLOSE, payload, Option.Some(mask))
+            } else {
+                let payload: std.bytes.Bytes = std.bytes.Bytes.with_capacity(2u64 + reason.len())
+                payload.push_u16_be(code)
+                payload.push_str(reason)
+                http.ws_encode_frame_into(mut tx, true, WS_OPCODE_CLOSE, payload.view_of(), Option.Some(mask))
+            }
+        },
+    }
+}
+
+/// Validates and parses the headers of an `HTTP/1.1 101 Switching Protocols` response head
+/// (already validated for strict CRLF and framing by `http.parse_reply_head_span`),
+/// returning the echoed subprotocol if present.
+priv fn ws_validate_upgrade_headers(
+    rx: [u8],
+    head_start: u64,
+    head_end: u64,
+    expected_accept: [u8],
+    offered_protocol: Option<str>,
+) -> Option<str> fails { WsError } {
+    let seen_upgrade: bool = false
+    let seen_accept: bool = false
+    let negotiated: Option<str> = Option.None
+    let conn: ConnTokens = ConnTokens { close: false, keep_alive: false, upgrade: false }
+    let at: u64 = head_start
+    while at < head_end {
+        let colon: u64 = std.bytes.find_byte(rx, at, head_end, 58u8)
+        let eol: u64 = http.line_end_of(rx, at, head_end)
+        if colon <= at || colon >= eol {
+            fail WsError.BadUpgrade { status: 101u16, why: "malformed header line" }
+        }
+        let (v0, v1): (u64, u64) = ws_trim_ows_bounds(rx, colon + 1u64, eol)
+        let nlen: u64 = colon - at
+        if nlen == 7u64 && std.bytes.eq_ignore_ascii_case(rx, at, colon, "upgrade") {
+            if seen_upgrade {
+                fail WsError.BadUpgrade { status: 101u16, why: "duplicate Upgrade header" }
+            }
+            if !std.bytes.eq_ignore_ascii_case(rx, v0, v1, "websocket") {
+                fail WsError.BadUpgrade { status: 101u16, why: "Upgrade header must be websocket" }
+            }
+            seen_upgrade = true
+        } else if nlen == 10u64 && std.bytes.eq_ignore_ascii_case(rx, at, colon, "connection") {
+            let bad: u64 = scan_connection_tokens(rx, v0, v1, mut conn)
+            if bad != v1 {
+                fail WsError.BadUpgrade { status: 101u16, why: "invalid Connection header" }
+            }
+        } else if nlen == 20u64 && std.bytes.eq_ignore_ascii_case(rx, at, colon, "sec-websocket-accept") {
+            if seen_accept || !std.bytes.eq(rx[v0..v1], expected_accept) {
+                fail WsError.BadAcceptKey
+            }
+            seen_accept = true
+        } else if nlen == 22u64 && std.bytes.eq_ignore_ascii_case(rx, at, colon, "sec-websocket-protocol") {
+            if negotiated is .Some { .. } {
+                fail WsError.BadUpgrade { status: 101u16, why: "duplicate Sec-WebSocket-Protocol header" }
+            }
+            if v1 <= v0 || http.token_end(rx, v0, v1) != v1 {
+                fail WsError.BadUpgrade { status: 101u16, why: "invalid Sec-WebSocket-Protocol header" }
+            }
+            match offered_protocol {
+                .None => fail WsError.BadUpgrade { status: 101u16, why: "unexpected Sec-WebSocket-Protocol header" },
+                .Some(offered) => {
+                    if !std.bytes.eq(rx[v0..v1], offered) {
+                        fail WsError.BadUpgrade { status: 101u16, why: "Sec-WebSocket-Protocol mismatch" }
+                    }
+                    negotiated = Option.Some(offered.clone())
+                },
+            }
+        } else if nlen == 24u64 && std.bytes.eq_ignore_ascii_case(rx, at, colon, "sec-websocket-extensions") {
+            // RFC 6455 §9.1: the client offered no extensions, so any header (even empty) is invalid.
+            fail WsError.BadUpgrade { status: 101u16, why: "unexpected Sec-WebSocket-Extensions header" }
+        }
+        at = if eol + 2u64 <= head_end { eol + 2u64 } else { head_end }
+    }
+    if !seen_upgrade {
+        fail WsError.BadUpgrade { status: 101u16, why: "missing Upgrade: websocket header" }
+    }
+    if !conn.upgrade {
+        fail WsError.BadUpgrade { status: 101u16, why: "missing Connection: Upgrade token" }
+    }
+    if conn.close {
+        fail WsError.BadUpgrade { status: 101u16, why: "Connection header must not contain close" }
+    }
+    if !seen_accept {
+        fail WsError.BadAcceptKey
+    }
+    negotiated
+}
+
+/// Inspects the leading frame header before `ws_decode_frame` so server-masked frames,
+/// fragmented or oversized control frames, and data frames exceeding `max_frame_bytes`
+/// (even when `max_frame_bytes < 125`) fail immediately with their exact `WsError` variants.
+/// Returns `true` when `ws_decode_frame` may proceed, or `false` when more bytes are needed.
+priv fn ws_preflight_server_frame(avail: [u8], max_frame_bytes: u64) -> bool fails { WsError } {
+    if avail.len() < 2u64 { return false }
+    let b0: u8 = avail[0]
+    let b1: u8 = avail[1]
+    if (b0 & 0x70u8) != 0u8 { fail WsError.MalformedFrame }
+    let fin: bool = (b0 & 0x80u8) != 0u8
+    let opcode: u8 = b0 & 0x0fu8
+    if opcode > 0x0au8 || (opcode >= 0x03u8 && opcode <= 0x07u8) {
+        fail WsError.MalformedFrame
+    }
+    // RFC 6455 §5.1: a server MUST NOT mask any frames sent to the client.
+    if (b1 & 0x80u8) != 0u8 { fail WsError.MaskedServerFrame }
+    let len7: u8 = b1 & 0x7fu8
+    if opcode >= 0x08u8 {
+        if !fin { fail WsError.FragmentedControl }
+        if len7 == 126u8 {
+            if avail.len() < 4u64 { return false }
+            let plen: u64 = (avail[2].to_u64() << 8u64) | avail[3].to_u64()
+            if plen < 126u64 { fail WsError.MalformedFrame }
+            fail WsError.ControlTooLarge { len: plen }
+        }
+        if len7 == 127u8 {
+            if avail.len() < 10u64 { return false }
+            let plen: u64 = ws_read_u64_be(avail, 2u64)
+            if (plen >> 63u64) != 0u64 || plen <= 0xffffu64 { fail WsError.MalformedFrame }
+            fail WsError.ControlTooLarge { len: plen }
+        }
+    } else if len7 < 126u8 && len7.to_u64() > max_frame_bytes {
+        fail WsError.TooLarge { len: len7.to_u64(), max: max_frame_bytes }
+    }
+    true
+}
+
+priv fn ws_violation_close_code(err: WsError) -> u16 {
+    match err {
+        WsError.InvalidUtf8 => WS_CLOSE_INVALID_PAYLOAD,
+        WsError.TooLarge { .. } => WS_CLOSE_MESSAGE_TOO_BIG,
+        WsError.MaskedServerFrame
+            | WsError.FragmentedControl
+            | WsError.ControlTooLarge { .. }
+            | WsError.UnexpectedContinuation
+            | WsError.InterleavedDataFrame
+            | WsError.MalformedFrame
+            | WsError.BadUrl { .. }
+            | WsError.BadHeader { .. }
+            | WsError.BadUpgrade { .. }
+            | WsError.BadAcceptKey
+            | WsError.HeaderTooLarge { .. }
+            | WsError.InvalidState => WS_CLOSE_PROTOCOL_ERROR,
+    }
+}
+
+/// Refines `WsDecoded.Malformed` (after `ws_preflight_server_frame` succeeded) to distinguish
+/// invalid UTF-8 in an unfragmented Text frame or Close reason from structural framing errors.
+priv fn ws_classify_malformed(avail: [u8]) -> WsError {
+    if avail.len() < 2u64 { return WsError.MalformedFrame }
+    let b0: u8 = avail[0]
+    let fin: bool = (b0 & 0x80u8) != 0u8
+    let opcode: u8 = b0 & 0x0fu8
+    let len7: u8 = avail[1] & 0x7fu8
+    if opcode == WS_OPCODE_TEXT && fin {
+        let (hdr, plen, ok): (u64, u64, bool) = if len7 < 126u8 {
+            (2u64, len7.to_u64(), true)
+        } else if len7 == 126u8 && avail.len() >= 4u64 {
+            let p: u64 = (avail[2].to_u64() << 8u64) | avail[3].to_u64()
+            (4u64, p, p >= 126u64)
+        } else if len7 == 127u8 && avail.len() >= 10u64 {
+            let p: u64 = ws_read_u64_be(avail, 2u64)
+            (10u64, p, (p >> 63u64) == 0u64 && p > 0xffffu64)
+        } else {
+            (0u64, 0u64, false)
+        }
+        if ok && plen <= avail.len() - hdr && !std.bytes.is_valid_utf8(avail[hdr..hdr + plen]) {
+            return WsError.InvalidUtf8
+        }
+    } else if opcode == WS_OPCODE_CLOSE && len7 >= 2u8 && len7 <= 125u8 {
+        let plen: u64 = len7.to_u64()
+        if plen <= avail.len() - 2u64 {
+            let code: u16 = (avail[2].to_u16() << 8u16) | avail[3].to_u16()
+            if WsClose.is_valid_send_code(code) && !std.bytes.is_valid_utf8(avail[4u64..2u64 + plen]) {
+                return WsError.InvalidUtf8
+            }
+        }
+    }
+    WsError.MalformedFrame
+}
+
+priv fn ws_finish_message(kind: WsDataKind, move buf: Vec<u8>) -> WsMessage fails { WsError } {
+    match kind {
+        WsDataKind.Text => {
+            let text: str = try { std.bytes.Bytes.into_str(std.bytes.Bytes.from_vec(move buf))? } catch {
+                std.Malformed { .. } => fail WsError.InvalidUtf8,
+            }
+            WsMessage.Text(move text)
+        },
+        WsDataKind.Binary => WsMessage.Binary(move buf),
+    }
+}
+
+priv fn ws_decode_close_payload(payload: [u8]) -> WsClose fails { WsError } {
+    let n: u64 = payload.len()
+    if n == 0u64 { return WsClose.NoStatus }
+    if n == 1u64 { fail WsError.MalformedFrame }
+    let code: u16 = (payload[0].to_u16() << 8u16) | payload[1].to_u16()
+    if !WsClose.is_valid_send_code(code) { fail WsError.MalformedFrame }
+    if n == 2u64 { return WsClose.Status { code, reason: "" } }
+    let reason: str = try { std.text.from_utf8_slice(payload[2u64..n])? } catch {
+        std.Malformed { .. } => fail WsError.InvalidUtf8,
+    }
+    WsClose.Status { code, reason }
+}
+
+priv fn ws_apply_data_frame(
+    move assembly: WsAssembly,
+    fin: bool,
+    opcode: u8,
+    move payload: Vec<u8>,
+    max_message_bytes: u64,
+    mut events: Vec<WsEvent>,
+) -> WsAssembly fails { WsError } {
+    if opcode == WS_OPCODE_CONTINUATION {
+        match move assembly {
+            WsAssembly.Idle => fail WsError.UnexpectedContinuation,
+            WsAssembly.Collecting { kind, buf } => {
+                let cur: u64 = buf.len()
+                let add: u64 = payload.len()
+                if add > max_message_bytes - cur {
+                    let total: u64 = if add > std.u64.MAX - cur { std.u64.MAX } else { cur + add }
+                    fail WsError.TooLarge { len: total, max: max_message_bytes }
+                }
+                buf.push_bytes(payload.view_of())
+                if fin {
+                    let msg: WsMessage = ws_finish_message(kind, move buf)?
+                    events.push(WsEvent.Message(move msg))
+                    WsAssembly.Idle
+                } else {
+                    WsAssembly.Collecting { kind, buf }
+                }
+            },
+        }
+    } else {
+        if assembly is WsAssembly.Collecting { .. } {
+            fail WsError.InterleavedDataFrame
+        }
+        let kind: WsDataKind = if opcode == WS_OPCODE_TEXT {
+            WsDataKind.Text
+        } else if opcode == WS_OPCODE_BINARY {
+            WsDataKind.Binary
+        } else {
+            fail WsError.MalformedFrame
+        }
+        if payload.len() > max_message_bytes {
+            fail WsError.TooLarge { len: payload.len(), max: max_message_bytes }
+        }
+        if fin {
+            let msg: WsMessage = ws_finish_message(kind, move payload)?
+            events.push(WsEvent.Message(move msg))
+            WsAssembly.Idle
+        } else {
+            WsAssembly.Collecting { kind, buf: payload }
+        }
+    }
+}
+
+/// Returns a closed `WsClient` placeholder with no heap allocations.
+pub fn WsClient.closed() -> WsClient {
+    WsClient {
+        rx: [],
+        tx: [],
+        cold: [],
+        max_frame: 0u32,
+        max_message: 0u32,
+        max_header: 0u32,
+        rx_at: 0u32,
+        tx_at: 0u32,
+        pending_close_code: 0u16,
+        phase: WS_PHASE_CLOSED,
+        flags: 0u8,
+    }
+}
+
+/// Starts a new RFC 6455 client handshake and appends the HTTP/1.1 `GET` upgrade request
+/// into `scratch` without allocating a per-client `tx` buffer.
+///
+/// Validates `host`, `target`, `protocol`, and every entry in `extra_headers` before writing
+/// any bytes to `scratch`. Callers that write directly from `scratch` should save any unsent
+/// tail with `push_unsent_tx`. `nonce` must come from a cryptographic RNG on live connections
+/// (RFC 6455 §4.1).
+pub fn WsClient.connect_into(
+    host: str,
+    target: str,
+    nonce: [u8; 16],
+    extra_headers: [(str, str)],
+    protocol: Option<str>,
+    config: WsClientConfig,
+    mut scratch: std.bytes.Bytes,
+) -> WsClient fails { WsError } {
+    if !ws_host_header_ok(host) {
+        fail WsError.BadHeader { why: "invalid Host header" }
+    }
+    if !request_target_ok(Method.Get, target) {
+        fail WsError.BadUrl { url: target.clone() }
+    }
+    let offered: Option<str> = match protocol {
+        .None => Option.None,
+        .Some(p) => {
+            if p.len() == 0u64 || http.token_end(p, 0u64, p.len()) != p.len() {
+                fail WsError.BadHeader { why: "invalid Sec-WebSocket-Protocol token" }
+            }
+            Option.Some(p.clone())
+        },
+    }
+    for i in 0u64..extra_headers.len() {
+        let (name, value): (str, str) = extra_headers[i]
+        try {
+            validate_header_name(name)?
+            validate_header_value(name, value)?
+        } catch {
+            _ => fail WsError.BadHeader { why: "invalid extra header" },
+        }
+        if ws_is_reserved_header(name) {
+            fail WsError.BadHeader { why: "reserved WebSocket handshake header" }
+        }
+    }
+    let key: [u8; 24] = [0u8; 24]
+    let expected_accept: [u8; 28] = [0u8; 28]
+    ws_accept_from_nonce_into(nonce, mut key, mut expected_accept)
+    scratch.push_str("GET ")
+    scratch.push_str(target)
+    scratch.push_str(" HTTP/1.1\r\nHost: ")
+    scratch.push_str(host)
+    scratch.push_str("\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ")
+    scratch.push_bytes(key)
+    scratch.push_str("\r\nSec-WebSocket-Version: 13\r\n")
+    if offered is .Some(p) {
+        scratch.push_str("Sec-WebSocket-Protocol: ")
+        scratch.push_str(p)
+        scratch.push_str("\r\n")
+    }
+    for i in 0u64..extra_headers.len() {
+        let (name, value): (str, str) = extra_headers[i]
+        scratch.push_str(name)
+        scratch.push_str(": ")
+        scratch.push_str(value)
+        scratch.push_str("\r\n")
+    }
+    scratch.push_str("\r\n")
+    let wide: bool = config.max_frame_bytes > std.u32.MAX_U64
+        || config.max_message_bytes > std.u32.MAX_U64
+        || config.max_header_bytes > std.u32.MAX_U64
+    let flags: u8 = (if config.auto_pong { WS_FLAG_AUTO_PONG } else { 0u8 })
+        | (if wide { WS_FLAG_WIDE_LIMITS } else { 0u8 })
+    let cold: Vec<WsCold> = Vec.with_capacity(1u64)
+    cold.push(WsCold {
+        offered_protocol: offered,
+        assembly: WsAssembly.Idle,
+        pending_pong: Option.None,
+        head_scan: 0u64,
+        max_frame: if wide { config.max_frame_bytes } else { 0u64 },
+        max_message: if wide { config.max_message_bytes } else { 0u64 },
+        max_header: if wide { config.max_header_bytes } else { 0u64 },
+        expected_accept,
+    })
+    WsClient {
+        rx: [],
+        tx: [],
+        cold,
+        max_frame: if wide { 0u32 } else { config.max_frame_bytes.to_u32() },
+        max_message: if wide { 0u32 } else { config.max_message_bytes.to_u32() },
+        max_header: if wide { 0u32 } else { config.max_header_bytes.to_u32() },
+        rx_at: 0u32,
+        tx_at: 0u32,
+        pending_close_code: 0u16,
+        phase: WS_PHASE_HANDSHAKING,
+        flags,
+    }
+}
+
+/// Starts a new RFC 6455 client handshake and writes the HTTP/1.1 `GET` upgrade request into
+/// the outgoing buffer.
+///
+/// Validates `host`, `target`, `protocol`, and every entry in `extra_headers` against CR/LF,
+/// NUL, control-byte injection, and reserved WebSocket handshake header collisions. `nonce`
+/// must come from a cryptographic RNG on live connections (RFC 6455 §4.1).
+pub fn WsClient.connect(
+    host: str,
+    target: str,
+    nonce: [u8; 16],
+    extra_headers: [(str, str)],
+    protocol: Option<str>,
+    config: WsClientConfig,
+) -> WsClient fails { WsError } {
+    let tx: std.bytes.Bytes = std.bytes.Bytes.with_capacity(192u64 + host.len() + target.len())
+    let client: WsClient = WsClient.connect_into(host, target, nonce, extra_headers, protocol, config, mut tx)?
+    client.tx = std.bytes.Bytes.into_vec(move tx)
+    client
+}
+
+/// Current lifecycle phase of `c`.
+pub fn WsClient.phase(c: WsClient) -> WsPhase {
+    if c.phase == WS_PHASE_HANDSHAKING {
+        WsPhase.Handshaking
+    } else if c.phase == WS_PHASE_OPEN {
+        WsPhase.Open
+    } else if c.phase == WS_PHASE_CLOSING {
+        WsPhase.Closing
+    } else {
+        WsPhase.Closed
+    }
+}
+
+/// Whether `c` has unconsumed outgoing bytes waiting to be written to the transport.
+pub fn WsClient.has_tx(c: WsClient) -> bool {
+    c.tx_at.to_u64() < c.tx.len()
+}
+
+/// Unconsumed outgoing bytes queued by `c`.
+pub fn WsClient.tx_view(c: WsClient) -> [u8] from { c } {
+    c.tx.view_range(c.tx_at.to_u64(), c.tx.len())
+}
+
+/// Marks `n` leading bytes of `tx_view` as written, releasing the internal buffer when drained
+/// or compacting it once at least half consumed. Values larger than the pending length are clamped.
+pub fn WsClient.consume_tx(mut c: WsClient, n: u64) {
+    let cur: u64 = c.tx_at.to_u64()
+    let pending: u64 = c.tx.len() - cur
+    let take: u64 = if n > pending { pending } else { n }
+    c.tx_at = ws_compact_vec(mut c.tx, cur + take)
+}
+
+/// Appends unsent outgoing wire bytes (such as the unwritten tail after flushing a caller
+/// scratch buffer populated by `connect_into`, `send_text_into`, or `close_into`) to `c`'s
+/// outgoing queue. Appends unconditionally regardless of `c.phase` (including `Closing` and
+/// `Closed`) so callers can spill an already-encoded tail such as a `close_into` frame; do not
+/// push new post-close bytes once closed.
+pub fn WsClient.push_unsent_tx(mut c: WsClient, tail: [u8]) {
+    if tail.len() == 0u64 { return }
+    if c.tx_at > 0u32 && c.tx_at.to_u64() >= c.tx.len() {
+        c.tx.clear()
+        c.tx_at = 0u32
+    }
+    c.tx.push_bytes(tail)
+}
+
+/// Whether `c` has a queued protocol control reply (at most one coalesced auto-Pong and at
+/// most one Close) waiting for a fresh masking key via `encode_next_reply`.
+pub fn WsClient.has_pending_reply(c: WsClient) -> bool {
+    (c.flags & (WS_FLAG_HAS_PONG | WS_FLAG_CLOSE_MASK)) != 0u8
+}
+
+/// Encodes the next queued protocol control reply (Pong before Close) masked with `mask`
+/// into the outgoing buffer. Returns `true` if a frame was encoded, or `false` when none is
+/// pending. Callers must supply a fresh cryptographic 4-byte mask per call (RFC 6455 §5.3).
+pub fn WsClient.encode_next_reply(mut c: WsClient, mask: [u8; 4]) -> bool {
+    if (c.flags & WS_FLAG_HAS_PONG) != 0u8 {
+        let pong: Option<Vec<u8>> = std.mem.replace(mut c.cold[0].pending_pong, Option.None)
+        c.flags = c.flags & (0xffu8 ^ WS_FLAG_HAS_PONG)
+        c.maybe_drop_cold()
+        if move pong is .Some(payload) {
+            ws_encode_into_vec(mut c.tx, true, WS_OPCODE_PONG, payload.view_of(), Option.Some(mask))
+            return true
+        }
+    }
+    let close_flag: u8 = c.flags & WS_FLAG_CLOSE_MASK
+    if close_flag == WS_FLAG_CLOSE_NO_STATUS {
+        c.flags = c.flags & (0xffu8 ^ WS_FLAG_CLOSE_MASK)
+        ws_encode_into_vec(mut c.tx, true, WS_OPCODE_CLOSE, b"", Option.Some(mask))
+        return true
+    }
+    if close_flag == WS_FLAG_CLOSE_CODE {
+        let code: u16 = c.pending_close_code
+        c.flags = c.flags & (0xffu8 ^ WS_FLAG_CLOSE_MASK)
+        c.pending_close_code = 0u16
+        let payload: [u8; 2] = [(code >> 8u16).to_u8(), code.to_u8()]
+        ws_encode_into_vec(mut c.tx, true, WS_OPCODE_CLOSE, payload, Option.Some(mask))
+        return true
+    }
+    false
+}
+
+@inline
+priv fn WsClient.max_frame_limit(c: WsClient) -> u64 {
+    if (c.flags & WS_FLAG_WIDE_LIMITS) != 0u8 { c.cold[0].max_frame } else { c.max_frame.to_u64() }
+}
+
+@inline
+priv fn WsClient.max_message_limit(c: WsClient) -> u64 {
+    if (c.flags & WS_FLAG_WIDE_LIMITS) != 0u8 { c.cold[0].max_message } else { c.max_message.to_u64() }
+}
+
+@inline
+priv fn WsClient.max_header_limit(c: WsClient) -> u64 {
+    if (c.flags & WS_FLAG_WIDE_LIMITS) != 0u8 { c.cold[0].max_header } else { c.max_header.to_u64() }
+}
+
+priv fn WsClient.ensure_cold(mut c: WsClient) {
+    if c.cold.len() == 0u64 {
+        let cold: Vec<WsCold> = Vec.with_capacity(1u64)
+        cold.push(WsCold {})
+        c.cold = move cold
+    }
+}
+
+priv fn WsClient.maybe_drop_cold(mut c: WsClient) {
+    if c.cold.len() == 0u64 || c.phase == WS_PHASE_HANDSHAKING { return }
+    if (c.flags & (WS_FLAG_WIDE_LIMITS | WS_FLAG_HAS_PONG | WS_FLAG_HAS_ASSEMBLY)) != 0u8 {
+        return
+    }
+    c.cold = []
+}
+
+priv fn WsClient.clear_pending_pong(mut c: WsClient) {
+    if (c.flags & WS_FLAG_HAS_PONG) != 0u8 {
+        c.cold[0].pending_pong = Option.None
+        c.flags = c.flags & (0xffu8 ^ WS_FLAG_HAS_PONG)
+    }
+}
+
+priv fn WsClient.abort_closed(mut c: WsClient) {
+    c.phase = WS_PHASE_CLOSED
+    c.flags = c.flags & (WS_FLAG_AUTO_PONG | WS_FLAG_CLOSE_MASK | WS_FLAG_HAS_PONG)
+    if c.cold.len() > 0u64 {
+        c.cold[0].offered_protocol = Option.None
+        c.cold[0].assembly = WsAssembly.Idle
+        c.cold[0].head_scan = 0u64
+        c.cold[0].expected_accept = [0u8; 28]
+        c.maybe_drop_cold()
+    }
+    if c.rx.cap() > 0u64 { c.rx = [] }
+    c.rx_at = 0u32
+}
+
+priv fn WsClient.fail_protocol(mut c: WsClient, is_open: bool, code: u16) {
+    c.clear_pending_pong()
+    if is_open {
+        c.flags = (c.flags & (0xffu8 ^ WS_FLAG_CLOSE_MASK)) | WS_FLAG_CLOSE_CODE
+        c.pending_close_code = code
+    }
+    c.abort_closed()
+}
+
+priv fn WsClient.poison(mut c: WsClient) {
+    c.clear_pending_pong()
+    c.flags = c.flags & (0xffu8 ^ WS_FLAG_CLOSE_MASK)
+    c.pending_close_code = 0u16
+    c.abort_closed()
+    if c.tx.cap() > 0u64 { c.tx = [] }
+    c.tx_at = 0u32
+}
+
+priv fn WsClient.step_handshake_slice(
+    mut c: WsClient,
+    avail: [u8],
+    mut events: Vec<WsEvent>,
+) -> (WsStep, u64) fails { WsError } {
+    let avail_len: u64 = avail.len()
+    if avail_len == 0u64 {
+        return (WsStep.NeedMore, 0u64)
+    }
+    let max_head: u64 = c.max_header_limit()
+    let probe_len: u64 = std.num.min<u64>(avail_len, max_head)
+    let head_scan: u64 = c.cold[0].head_scan
+    let found: Option<u64> = try {
+        Option.Some(http.scan_head(avail[0u64..probe_len], mut head_scan)?)
+    } catch {
+        std.NotFound {} => Option.None,
+    }
+    let .Some(head_bytes) = found else {
+        if avail_len >= max_head {
+            c.abort_closed()
+            fail WsError.HeaderTooLarge { len: avail_len, max: max_head }
+        }
+        c.cold[0].head_scan = head_scan
+        return (WsStep.NeedMore, 0u64)
+    }
+    let head_slice: [u8] = avail[0u64..head_bytes]
+    let span_res: Result<http.ReplyHeadSpan, WsError> = try {
+        Result<http.ReplyHeadSpan, WsError>.Ok(http.parse_reply_head_span(head_slice, true)?)
+    } catch {
+        http.BadReply { .. } => Result<http.ReplyHeadSpan, WsError>.Err(
+            WsError.BadUpgrade { status: 0u16, why: "malformed HTTP upgrade response" },
+        ),
+    }
+    let span: http.ReplyHeadSpan = match span_res {
+        .Ok(v) => v,
+        .Err(err) => {
+            c.abort_closed()
+            fail err
+        },
+    }
+    if span.minor != 1u8 {
+        c.abort_closed()
+        fail WsError.BadUpgrade { status: span.status, why: "expected HTTP/1.1" }
+    }
+    if span.status != 101u16 {
+        c.abort_closed()
+        fail WsError.BadUpgrade { status: span.status, why: "expected HTTP 101 Switching Protocols" }
+    }
+    let expected_accept: [u8; 28] = c.cold[0].expected_accept
+    let negotiated_res: Result<Option<str>, WsError> = try {
+        Result<Option<str>, WsError>.Ok(
+            ws_validate_upgrade_headers(head_slice, span.head_start, span.head_end, expected_accept, c.cold[0].offered_protocol)?,
+        )
+    } catch {
+        err => Result<Option<str>, WsError>.Err(err),
+    }
+    let negotiated: Option<str> = match negotiated_res {
+        .Ok(v) => v,
+        .Err(err) => {
+            c.abort_closed()
+            fail err
+        },
+    }
+    c.cold[0].offered_protocol = Option.None
+    c.cold[0].head_scan = 0u64
+    c.cold[0].expected_accept = [0u8; 28]
+    c.phase = WS_PHASE_OPEN
+    c.maybe_drop_cold()
+    events.push(WsEvent.Opened { protocol: negotiated })
+    (WsStep.Continue, span.body_start)
+}
+
+priv fn WsClient.step_frame_slice(
+    mut c: WsClient,
+    is_open: bool,
+    avail: [u8],
+    mut events: Vec<WsEvent>,
+) -> (WsStep, u64) fails { WsError } {
+    let alen: u64 = avail.len()
+    if alen < 2u64 {
+        return (WsStep.NeedMore, 0u64)
+    }
+    let max_frame: u64 = c.max_frame_limit()
+    let b0: u8 = avail[0]
+    let b1: u8 = avail[1]
+    // Fast path for unfragmented, unmasked Text frames when no fragmented message is active:
+    // validate UTF-8 once and copy directly into `str` (hitting 23 B SSO without a Vec<u8>).
+    if b0 == 0x81u8 && (b1 & 0x80u8) == 0u8 && (c.flags & WS_FLAG_HAS_ASSEMBLY) == 0u8 {
+        let len7: u8 = b1 & 0x7fu8
+        let hdr: u64 = 2u64
+        let plen: u64 = if len7 < 126u8 {
+            len7.to_u64()
+        } else if len7 == 126u8 {
+            if alen < 4u64 { return (WsStep.NeedMore, 0u64) }
+            hdr = 4u64
+            let p: u64 = (avail[2].to_u64() << 8u64) | avail[3].to_u64()
+            if p < 126u64 {
+                c.fail_protocol(is_open, WS_CLOSE_PROTOCOL_ERROR)
+                fail WsError.MalformedFrame
+            }
+            p
+        } else {
+            if alen < 10u64 { return (WsStep.NeedMore, 0u64) }
+            hdr = 10u64
+            let p: u64 = ws_read_u64_be(avail, 2u64)
+            if (p >> 63u64) != 0u64 || p <= 0xffffu64 {
+                c.fail_protocol(is_open, WS_CLOSE_PROTOCOL_ERROR)
+                fail WsError.MalformedFrame
+            }
+            p
+        }
+        if plen > max_frame {
+            c.fail_protocol(is_open, WS_CLOSE_MESSAGE_TOO_BIG)
+            fail WsError.TooLarge { len: plen, max: max_frame }
+        }
+        if plen > alen - hdr {
+            return (WsStep.NeedMore, 0u64)
+        }
+        let payload: [u8] = avail[hdr..hdr + plen]
+        let max_msg: u64 = c.max_message_limit()
+        if plen > max_msg {
+            if !std.bytes.is_valid_utf8(payload) {
+                c.fail_protocol(is_open, WS_CLOSE_INVALID_PAYLOAD)
+                fail WsError.InvalidUtf8
+            }
+            c.fail_protocol(is_open, WS_CLOSE_MESSAGE_TOO_BIG)
+            fail WsError.TooLarge { len: plen, max: max_msg }
+        }
+        let text: str = try { std.bytes.to_str(payload)? } catch {
+            std.Malformed { .. } => {
+                c.fail_protocol(is_open, WS_CLOSE_INVALID_PAYLOAD)
+                fail WsError.InvalidUtf8
+            },
+        }
+        events.push(WsEvent.Message(WsMessage.Text(move text)))
+        return (WsStep.Continue, hdr + plen)
+    }
+
+    let ready: bool = try { ws_preflight_server_frame(avail, max_frame)? } catch {
+        err => {
+            let code: u16 = ws_violation_close_code(err)
+            c.fail_protocol(is_open, code)
+            fail err
+        },
+    }
+    if !ready {
+        return (WsStep.NeedMore, 0u64)
+    }
+    // Always allow RFC 6455 control frames up to 125 bytes even when max_frame_bytes < 125.
+    let decode_cap: u64 = std.num.max<u64>(max_frame, WS_MAX_CONTROL_BYTES)
+    let decoded: WsDecoded = http.ws_decode_frame(avail, decode_cap)
+    let (frame, consumed): (WsFrame, u64) = match move decoded {
+        WsDecoded.Incomplete => return (WsStep.NeedMore, 0u64),
+        WsDecoded.TooLarge { len, max: _ } => {
+            c.fail_protocol(is_open, WS_CLOSE_MESSAGE_TOO_BIG)
+            fail WsError.TooLarge { len, max: max_frame }
+        },
+        WsDecoded.Malformed => {
+            let err: WsError = ws_classify_malformed(avail)
+            let code: u16 = ws_violation_close_code(err)
+            c.fail_protocol(is_open, code)
+            fail err
+        },
+        WsDecoded.Frame { frame, consumed } => (frame, consumed),
+    }
+    if frame.masked {
+        c.fail_protocol(is_open, WS_CLOSE_PROTOCOL_ERROR)
+        fail WsError.MaskedServerFrame
+    }
+    let WsFrame { fin, opcode, payload, masked: _ } = move frame
+    if opcode == WS_OPCODE_PING {
+        // RFC 6455 §5.5.2–§5.5.3: reply to Ping while Open or Closing, keeping the latest payload.
+        if (c.flags & WS_FLAG_AUTO_PONG) != 0u8 {
+            c.ensure_cold()
+            c.cold[0].pending_pong = Option.Some(payload.clone())
+            c.flags = c.flags | WS_FLAG_HAS_PONG
+        }
+        events.push(WsEvent.Ping(move payload))
+        return (WsStep.Continue, consumed)
+    }
+    if opcode == WS_OPCODE_PONG {
+        events.push(WsEvent.Pong(move payload))
+        return (WsStep.Continue, consumed)
+    }
+    if opcode == WS_OPCODE_CLOSE {
+        let close_info: WsClose = try { ws_decode_close_payload(payload.view_of())? } catch {
+            err => {
+                let code: u16 = ws_violation_close_code(err)
+                c.fail_protocol(is_open, code)
+                fail err
+            },
+        }
+        if is_open {
+            match close_info {
+                WsClose.NoStatus => {
+                    c.flags = (c.flags & (0xffu8 ^ WS_FLAG_CLOSE_MASK)) | WS_FLAG_CLOSE_NO_STATUS
+                    c.pending_close_code = 0u16
+                },
+                WsClose.Status { code, reason: _ } => {
+                    c.flags = (c.flags & (0xffu8 ^ WS_FLAG_CLOSE_MASK)) | WS_FLAG_CLOSE_CODE
+                    c.pending_close_code = code
+                },
+            }
+        }
+        c.abort_closed()
+        events.push(WsEvent.Closed(WsClosed.Clean(move close_info)))
+        return (WsStep.Done, consumed)
+    }
+    if payload.len() > max_frame {
+        c.fail_protocol(is_open, WS_CLOSE_MESSAGE_TOO_BIG)
+        fail WsError.TooLarge { len: payload.len(), max: max_frame }
+    }
+    let assembly: WsAssembly = if (c.flags & WS_FLAG_HAS_ASSEMBLY) != 0u8 {
+        c.flags = c.flags & (0xffu8 ^ WS_FLAG_HAS_ASSEMBLY)
+        std.mem.replace(mut c.cold[0].assembly, WsAssembly.Idle)
+    } else {
+        WsAssembly.Idle
+    }
+    let next_assembly: WsAssembly = try {
+        ws_apply_data_frame(move assembly, fin, opcode, move payload, c.max_message_limit(), mut events)?
+    } catch {
+        err => {
+            let code: u16 = ws_violation_close_code(err)
+            c.fail_protocol(is_open, code)
+            fail err
+        },
+    }
+    if next_assembly is WsAssembly.Idle {
+        c.maybe_drop_cold()
+    } else {
+        c.ensure_cold()
+        c.cold[0].assembly = move next_assembly
+        c.flags = c.flags | WS_FLAG_HAS_ASSEMBLY
+    }
+    (WsStep.Continue, consumed)
+}
+
+priv fn WsClient.receive_slice(
+    mut c: WsClient,
+    data: [u8],
+    start: u64,
+    mut events: Vec<WsEvent>,
+) -> u64 fails { WsError } {
+    let off: u64 = start
+    loop {
+        let phase: u8 = c.phase
+        if phase == WS_PHASE_CLOSED { return off }
+        let avail: [u8] = data[off..data.len()]
+        let (step, consumed): (WsStep, u64) = if phase == WS_PHASE_HANDSHAKING {
+            c.step_handshake_slice(avail, mut events)?
+        } else {
+            c.step_frame_slice(phase == WS_PHASE_OPEN, avail, mut events)?
+        }
+        off += consumed
+        match step {
+            WsStep.Continue => continue,
+            WsStep.NeedMore | WsStep.Done => return off,
+        }
+    }
+}
+
+/// Feeds incoming transport bytes into `c`, appending decoded events to `events`.
+///
+/// While `Handshaking`, buffers until `\r\n\r\n`, validates the `101 Switching Protocols`
+/// response, emits `WsEvent.Opened`, and immediately decodes any coalesced trailing frames.
+/// When `c`'s receive buffer is empty, bytes are parsed directly from `data` and only an
+/// unconsumed incomplete tail is copied into `c`. While `Open` or `Closing`, queues unmasked
+/// protocol control replies (at most one coalesced auto-Pong when `auto_pong` is enabled, plus
+/// while `Open` at most one Close echo or RFC 6455 §7.1.7 error Close) for the caller to mask
+/// with fresh keys via `encode_next_reply`. Transitions to `Closed` on any fatal protocol error
+/// or completed Close, preserving events already appended to `events` prior to the failing frame.
+pub fn WsClient.receive(
+    mut c: WsClient,
+    data: [u8],
+    mut events: Vec<WsEvent>,
+) fails { WsError } {
+    if c.phase == WS_PHASE_CLOSED {
+        if data.len() == 0u64 { return }
+        fail WsError.InvalidState
+    }
+    if c.rx.len() <= c.rx_at.to_u64() {
+        if c.rx.cap() > 0u64 { c.rx = [] }
+        c.rx_at = 0u32
+        let off: u64 = c.receive_slice(data, 0u64, mut events)?
+        if c.phase != WS_PHASE_CLOSED && off < data.len() {
+            c.rx.push_bytes(data[off..data.len()])
+        }
+        return
+    }
+    if data.len() > 0u64 {
+        c.rx.push_bytes(data)
+    }
+    let rx_buf: Vec<u8> = std.mem.replace(mut c.rx, [])
+    let start: u64 = c.rx_at.to_u64()
+    c.rx_at = 0u32
+    let res: Result<u64, WsError> = try {
+        Result<u64, WsError>.Ok(c.receive_slice(rx_buf.view_of(), start, mut events)?)
+    } catch {
+        err => Result<u64, WsError>.Err(err),
+    }
+    match res {
+        .Ok(off) => {
+            if c.phase != WS_PHASE_CLOSED {
+                let next_at: u32 = ws_compact_vec(mut rx_buf, off)
+                c.rx = move rx_buf
+                c.rx_at = next_at
+            }
+        },
+        .Err(err) => fail err,
+    }
+}
+
+/// Appends a masked Text frame containing `text` into `scratch` without touching `c`'s
+/// outgoing queue. Callers must drain `c`'s queued bytes (until `!c.has_tx()`) before
+/// transmitting `scratch` directly (or append all of `scratch` via `push_unsent_tx` if queued
+/// bytes remain) so frames stay in wire order, and pass any unwritten tail back to
+/// `push_unsent_tx`. Fails `InvalidState` unless `Open`.
+pub fn WsClient.send_text_into(
+    c: WsClient,
+    text: str,
+    mask: [u8; 4],
+    mut scratch: std.bytes.Bytes,
+) fails { WsError } {
+    if c.phase != WS_PHASE_OPEN { fail WsError.InvalidState }
+    http.ws_encode_frame_into(mut scratch, true, WS_OPCODE_TEXT, text, Option.Some(mask))
+}
+
+/// Queues a masked Text frame containing `text`. Fails `InvalidState` unless `Open`.
+pub fn WsClient.send_text(mut c: WsClient, text: str, mask: [u8; 4]) fails { WsError } {
+    if c.phase != WS_PHASE_OPEN { fail WsError.InvalidState }
+    ws_encode_into_vec(mut c.tx, true, WS_OPCODE_TEXT, text, Option.Some(mask))
+}
+
+/// Queues a masked Binary frame containing `data`. Fails `InvalidState` unless `Open`.
+pub fn WsClient.send_binary(mut c: WsClient, data: [u8], mask: [u8; 4]) fails { WsError } {
+    if c.phase != WS_PHASE_OPEN { fail WsError.InvalidState }
+    ws_encode_into_vec(mut c.tx, true, WS_OPCODE_BINARY, data, Option.Some(mask))
+}
+
+/// Queues a masked Ping control frame (`data.len() <= 125`). Fails `InvalidState` unless `Open`.
+pub fn WsClient.send_ping(mut c: WsClient, data: [u8], mask: [u8; 4]) fails { WsError } {
+    if c.phase != WS_PHASE_OPEN { fail WsError.InvalidState }
+    if data.len() > WS_MAX_CONTROL_BYTES {
+        fail WsError.ControlTooLarge { len: data.len() }
+    }
+    ws_encode_into_vec(mut c.tx, true, WS_OPCODE_PING, data, Option.Some(mask))
+}
+
+/// Queues a masked Pong control frame (`data.len() <= 125`). Allowed while `Open` or
+/// `Closing` (RFC 6455 §5.5.2); fails `InvalidState` otherwise.
+pub fn WsClient.send_pong(mut c: WsClient, data: [u8], mask: [u8; 4]) fails { WsError } {
+    if c.phase != WS_PHASE_OPEN && c.phase != WS_PHASE_CLOSING { fail WsError.InvalidState }
+    if data.len() > WS_MAX_CONTROL_BYTES {
+        fail WsError.ControlTooLarge { len: data.len() }
+    }
+    ws_encode_into_vec(mut c.tx, true, WS_OPCODE_PONG, data, Option.Some(mask))
+}
+
+/// Initiates the RFC 6455 closing handshake by appending a masked Close frame into `scratch`
+/// and moving from `Open` to `Closing`. Callers must drain `c`'s queued bytes (until
+/// `!c.has_tx()`) before transmitting `scratch` directly (or append all of `scratch` via
+/// `push_unsent_tx` if queued bytes remain) so the Close frame does not overtake earlier
+/// queued frames, and pass any unwritten tail back to `push_unsent_tx`. Fails `InvalidState`
+/// unless `Open`, `MalformedFrame` for invalid close codes, or `ControlTooLarge` when
+/// `2 + reason.len() > 125`.
+pub fn WsClient.close_into(
+    mut c: WsClient,
+    close: WsClose,
+    mask: [u8; 4],
+    mut scratch: std.bytes.Bytes,
+) fails { WsError } {
+    if c.phase != WS_PHASE_OPEN { fail WsError.InvalidState }
+    ws_queue_close_frame(mut scratch, close, mask)?
+    c.phase = WS_PHASE_CLOSING
+}
+
+/// Initiates the RFC 6455 closing handshake by queuing a masked Close frame and moving from
+/// `Open` to `Closing`. Fails `InvalidState` unless `Open`, `MalformedFrame` for invalid close
+/// codes, or `ControlTooLarge` when `2 + reason.len() > 125`.
+pub fn WsClient.close(mut c: WsClient, close: WsClose, mask: [u8; 4]) fails { WsError } {
+    if c.phase != WS_PHASE_OPEN { fail WsError.InvalidState }
+    let tmp: Vec<u8> = std.mem.replace(mut c.tx, [])
+    let buf: std.bytes.Bytes = std.bytes.Bytes.from_vec(move tmp)
+    let res: Result<(), WsError> = try {
+        ws_queue_close_frame(mut buf, close, mask)?
+        Result<(), WsError>.Ok(())
+    } catch {
+        err => Result<(), WsError>.Err(err),
+    }
+    c.tx = std.bytes.Bytes.into_vec(move buf)
+    match res {
+        .Ok(()) => { c.phase = WS_PHASE_CLOSING },
+        .Err(err) => fail err,
+    }
+}
+
+/// Notifies `c` that the underlying transport reached EOF without a peer Close frame,
+/// transitioning to `Closed` and emitting `WsEvent.Closed(WsClosed.Abnormal)` if not already
+/// closed (RFC 6455 §7.2.1, pseudo-code 1006).
+pub fn WsClient.on_eof(mut c: WsClient, mut events: Vec<WsEvent>) {
+    if c.phase == WS_PHASE_CLOSED { return }
+    c.clear_pending_pong()
+    c.flags = c.flags & (0xffu8 ^ WS_FLAG_CLOSE_MASK)
+    c.pending_close_code = 0u16
+    c.abort_closed()
+    events.push(WsEvent.Closed(WsClosed.Abnormal))
+}
+
+// ---------------------------------------------------------------------------
+// Live shell (`WsConn`) over `http.Socket` (TCP and TLS 1.3 via `pkg/tls/io`)
+// ---------------------------------------------------------------------------
+
+/// Transport policy and timeouts for `WsConn.connect` with fail-closed defaults matching
+/// `ClientFetchConfig`.
+@derive(std.Eq, std.Show, Copy)
+pub struct http.WsDialConfig {
+    /// Permits cleartext `ws://` connections when `true` (`false` fails `FetchError.Insecure`).
+    pub allow_insecure: bool = false,
+    /// Permits dialing non-global RFC 6890 addresses when `true`.
+    pub allow_private_ips: bool = false,
+    /// TCP dial, TLS handshake, and HTTP 101 upgrade timeout in milliseconds. Does not bound
+    /// synchronous DNS lookup performed by `HostLookup`.
+    pub connect_timeout_ms: u64 = 10_000u64,
+    /// Protocol bounds passed to the underlying sans-I/O `WsClient`.
+    pub client: WsClientConfig = WsClientConfig {},
+}
+
+/// Errors produced by the live `WsConn` shell.
+pub enum http.WsConnError {
+    Protocol(WsError),
+    Transport(FetchError),
+}
+
+impl std.Show for http.WsConnError {
+    fn show(x: Self, mut s: str) {
+        match x {
+            WsConnError.Protocol(err) => { s.push("ws protocol: "); err.show(mut s) },
+            WsConnError.Transport(err) => { s.push("ws transport: "); err.show(mut s) },
+        }
+    }
+}
+
+/// Parses a `ws://` or `wss://` URI (RFC 6455 §3) into an `http.Url` (`Scheme.Http` /
+/// `Scheme.Https`, default ports `80` / `443`), rejecting userinfo, `#` fragments, port `0`,
+/// and invalid hosts or targets.
+pub fn http.ws_parse_url(url: str) -> http.Url fails { WsError } {
+    let u: std.url.View = try { std.url.parse_view(url)? } catch {
+        std.Malformed { .. } => fail WsError.BadUrl { url: url.clone() },
+    }
+    let scheme: Scheme = if std.text.eq_ignore_ascii_case(u.scheme, "wss") {
+        Scheme.Https
+    } else if std.text.eq_ignore_ascii_case(u.scheme, "ws") {
+        Scheme.Http
+    } else {
+        fail WsError.BadUrl { url: url.clone() }
+    }
+    if u.host.len() == 0u64
+        || u.host == "[]"
+        || u.userinfo.len() > 0u64
+        || authority_has_at(url)
+        || (u.fragment is .Some { .. }) {
+        fail WsError.BadUrl { url: url.clone() }
+    }
+    let port: u16 = match u.port {
+        .Some(p) => {
+            if p == 0u16 { fail WsError.BadUrl { url: url.clone() } }
+            p
+        },
+        .None => http.default_port(scheme),
+    }
+    let host: str = std.text.lower(u.host)
+    let target: str = match u.query {
+        .Some(q) => "${u.path}?$q",
+        .None => "${u.path}",
+    }
+    if !host_ok(host) || !request_target_ok(Method.Get, target) {
+        fail WsError.BadUrl { url: url.clone() }
+    }
+    http.Url { scheme, host, port, target }
+}
+
+priv fn ws_format_host_header(u: Url) -> str {
+    let port: u16 = fetch_port(u)
+    if port == http.default_port(u.scheme) {
+        u.host.clone()
+    } else {
+        let out: str = std.text.with_capacity(u.host.len() + 6u64)
+        out.push(u.host)
+        out.push(":")
+        out.push_u64(port.to_u64())
+        out
+    }
+}
+
+priv fn ws_random_bytes_exact(n: u64) -> Vec<u8> needs { std.sys.Random } fails { WsConnError } {
+    let raw: Vec<u8> = try { std.sys.Random.bytes(n)? } catch {
+        err => fail WsConnError.Transport(FetchError.Network { err: std.sys.io_of(err.code, "random") }),
+    }
+    if raw.len() != n {
+        std.crypto.Wipe.wipe_in_place(mut raw)
+        fail WsConnError.Transport(FetchError.Network { err: std.sys.io_of(std.os.EINVAL, "random") })
+    }
+    raw
+}
+
+priv fn ws_random_nonce() -> [u8; 16] needs { std.sys.Random } fails { WsConnError } {
+    let raw: Vec<u8> = ws_random_bytes_exact(16u64)?
+    let out: [u8; 16] = [0u8; 16]
+    for i in 0u64..16u64 { out[i] = raw[i] }
+    std.crypto.Wipe.wipe_in_place(mut raw)
+    out
+}
+
+priv fn ws_random_mask() -> [u8; 4] needs { std.sys.Random } fails { WsConnError } {
+    let raw: Vec<u8> = ws_random_bytes_exact(4u64)?
+    let out: [u8; 4] = [raw[0], raw[1], raw[2], raw[3]]
+    std.crypto.Wipe.wipe_in_place(mut raw)
+    out
+}
+
+priv fn ws_is_socket_cancelled(err: std.sys.IoError) -> bool {
+    std.tasks.scope_cancelled()
+        || (fetch_is_errno(err, std.os.EINTR) && err.path == "http socket cancelled")
+}
+
+priv fn ws_map_io(move err: std.sys.IoError) -> WsConnError {
+    if ws_is_socket_cancelled(err) {
+        WsConnError.Transport(FetchError.Cancelled {})
+    } else if err.kind is std.sys.IoKind.TimedOut {
+        WsConnError.Transport(FetchError.Timeout {})
+    } else {
+        WsConnError.Transport(FetchError.Network { err })
+    }
+}
+
+priv fn ws_sock_read(mut sock: Socket, mut buf: std.bytes.Bytes, deadline: u64) -> u64
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { WsConnError } {
+    try {
+        sock.read(mut buf, WS_READ_CHUNK_BYTES, deadline)?
+    } catch {
+        std.sys.IoError { kind, path } => fail ws_map_io(std.sys.IoError { kind, path }),
+        tls.Error.Cert { fault, depth } => fail WsConnError.Transport(FetchError.Tls { err: tls.Error.Cert { fault, depth } }),
+        tls.Error.Alert { code, at } => fail WsConnError.Transport(FetchError.Tls { err: tls.Error.Alert { code, at } }),
+        tls.Error.Protocol { rule, at } => fail WsConnError.Transport(FetchError.Tls { err: tls.Error.Protocol { rule, at } }),
+        tls.Error.Truncated { at } => fail WsConnError.Transport(FetchError.Tls { err: tls.Error.Truncated { at } }),
+        tls.Error.Io { fault } => fail WsConnError.Transport(FetchError.Tls { err: tls.Error.Io { fault } }),
+    }
+}
+
+priv fn ws_flush_tx(mut sock: Socket, mut client: WsClient, deadline: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { WsConnError } {
+    while client.has_tx() {
+        let n: u64 = client.tx_view().len()
+        let write_err: Option<WsConnError> = try {
+            sock.write_all(client.tx_view(), deadline)?
+            Option.None
+        } catch {
+            std.sys.IoError { kind, path } => Option.Some(ws_map_io(std.sys.IoError { kind, path })),
+            tls.Error.Cert { fault, depth } => Option.Some(WsConnError.Transport(FetchError.Tls { err: tls.Error.Cert { fault, depth } })),
+            tls.Error.Alert { code, at } => Option.Some(WsConnError.Transport(FetchError.Tls { err: tls.Error.Alert { code, at } })),
+            tls.Error.Protocol { rule, at } => Option.Some(WsConnError.Transport(FetchError.Tls { err: tls.Error.Protocol { rule, at } })),
+            tls.Error.Truncated { at } => Option.Some(WsConnError.Transport(FetchError.Tls { err: tls.Error.Truncated { at } })),
+            tls.Error.Io { fault } => Option.Some(WsConnError.Transport(FetchError.Tls { err: tls.Error.Io { fault } })),
+        }
+        match move write_err {
+            .Some(err) => {
+                // Socket.write_all may have written a prefix of tx; drop tx so callers cannot retransmit from byte 0.
+                client.poison()
+                fail err
+            },
+            .None => client.consume_tx(n),
+        }
+    }
+}
+
+priv fn ws_encode_and_flush_replies(mut sock: Socket, mut client: WsClient, deadline: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { WsConnError } {
+    while client.has_pending_reply() {
+        let mask: [u8; 4] = try { ws_random_mask()? } catch {
+            err => {
+                client.poison()
+                fail err
+            },
+        }
+        let _ = client.encode_next_reply(mask)
+        fetch_zero_bytes(mut mask)
+    }
+    ws_flush_tx(mut sock, mut client, deadline)?
+}
+
+priv struct WsStepOutcome {
+    poisoned: bool,
+    err: Option<WsConnError>,
+}
+
+/// Computes the flush deadline for automatic Pong/Close replies emitted after a
+/// `WsConn.next_event` read completes: at least `WS_MIN_REPLY_FLUSH_NS` past `now_ns`
+/// (saturating at `std.u64.MAX`), or `read_deadline` when it is already later.
+priv fn ws_reply_flush_deadline(read_deadline: u64, now_ns: u64) -> u64 {
+    let min_flush: u64 = if std.u64.MAX - now_ns <= WS_MIN_REPLY_FLUSH_NS {
+        std.u64.MAX
+    } else {
+        now_ns + WS_MIN_REPLY_FLUSH_NS
+    }
+    if read_deadline > min_flush { read_deadline } else { min_flush }
+}
+
+priv fn ws_receive_step(
+    mut sock: Socket,
+    mut client: WsClient,
+    data: [u8],
+    mut batch: Vec<WsEvent>,
+    deadline: u64,
+) -> WsStepOutcome needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    // Consume incoming bytes before drawing Random masks so a Random failure never drops read data.
+    let recv_err: Option<WsError> = try {
+        client.receive(data, mut batch)?
+        Option.None
+    } catch {
+        err => Option.Some(err),
+    }
+    let flush_err: Option<WsConnError> = try {
+        ws_encode_and_flush_replies(mut sock, mut client, deadline)?
+        Option.None
+    } catch {
+        err => Option.Some(err),
+    }
+    let poisoned: bool = flush_err is .Some { .. }
+    let err: Option<WsConnError> = match move recv_err {
+        .Some(perr) => Option.Some(WsConnError.Protocol(perr)),
+        .None => flush_err,
+    }
+    WsStepOutcome { poisoned, err }
+}
+
+priv fn ws_reverse_into(move batch: Vec<WsEvent>, mut dst: Vec<WsEvent>) {
+    while batch.len() > 0u64 {
+        let popped: Option<WsEvent> = try { Option.Some(batch.pop()?) } catch {
+            std.NotFound {} => Option.None,
+        }
+        if popped is .Some(ev) { dst.push(move ev) }
+    }
+}
+
+/// Wire-framing integrity of a `WsConn`. Once a write or reply-mask RNG call fails, the
+/// transport may hold a partial frame or unsent control reply, so the connection is poisoned
+/// and refuses all further sends, reads (after draining buffered events), and close frames.
+@derive(std.Eq, std.Show, Copy)
+priv enum WsConnState {
+    Active,
+    Poisoned,
+}
+
+/// Structurally linear live WebSocket client connection over `http.Socket` (plain TCP or
+/// TLS 1.3). Must be consumed on every path via `WsConn.close` or `WsConn.abort`.
+pub struct http.WsConn {
+    priv sock: Socket,
+    priv client: WsClient,
+    priv protocol: Option<str>,
+    /// Queued events stored in reverse order so `next_event` pops in O(1).
+    priv pending: Vec<WsEvent>,
+    priv state: WsConnState,
+    /// Deferred receive/flush error surfaced only after `pending` is drained.
+    priv pending_error: Option<WsConnError>,
+}
+
+priv fn WsConn.poison(mut c: WsConn) {
+    c.state = WsConnState.Poisoned
+    c.client.poison()
+}
+
+priv fn WsConn.flush_tx(mut c: WsConn, deadline: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { WsConnError } {
+    if c.state is WsConnState.Poisoned {
+        fail WsConnError.Protocol(WsError.InvalidState)
+    }
+    try {
+        ws_flush_tx(mut c.sock, mut c.client, deadline)?
+    } catch {
+        err => {
+            c.poison()
+            fail err
+        },
+    }
+}
+
+/// Completes a WebSocket client handshake over an already-connected `Socket`, taking ownership
+/// of `sock` on all paths (closing it immediately on failure).
+pub fn WsConn.from_socket(move sock: Socket, move client: WsClient, deadline: u64) -> WsConn
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { WsConnError } {
+    if !(client.phase() is WsPhase.Handshaking) {
+        sock.close_before(0u64)
+        fail WsConnError.Protocol(WsError.InvalidState)
+    }
+    let flush_req: Result<(), WsConnError> = try {
+        ws_flush_tx(mut sock, mut client, deadline)?
+        Result<(), WsConnError>.Ok(())
+    } catch {
+        err => Result<(), WsConnError>.Err(err),
+    }
+    match move flush_req {
+        .Ok(_) => (),
+        .Err(err) => {
+            sock.close_before(0u64)
+            fail err
+        },
+    }
+    let buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(4096u64)
+    let batch: Vec<WsEvent> = []
+    let conn_state: WsConnState = WsConnState.Active
+    let pending_error: Option<WsConnError> = Option.None
+    loop {
+        buf.clear()
+        let read_res: Result<u64, WsConnError> = try {
+            Result<u64, WsConnError>.Ok(ws_sock_read(mut sock, mut buf, deadline)?)
+        } catch {
+            err => Result<u64, WsConnError>.Err(err),
+        }
+        let n: u64 = match move read_res {
+            .Ok(v) => v,
+            .Err(err) => {
+                sock.close_before(0u64)
+                fail err
+            },
+        }
+        if n == 0u64 {
+            sock.close_before(0u64)
+            fail WsConnError.Transport(FetchError.Short {})
+        }
+        let out: WsStepOutcome = ws_receive_step(mut sock, mut client, buf.view_of(), mut batch, deadline)
+        let WsStepOutcome { poisoned, err: step_err } = move out
+        if poisoned {
+            conn_state = WsConnState.Poisoned
+            client.poison()
+        }
+        if batch.len() > 0u64 {
+            pending_error = step_err
+            break
+        }
+        match move step_err {
+            .Some(err) => {
+                sock.close_before(0u64)
+                fail err
+            },
+            .None => (),
+        }
+    }
+    let pending: Vec<WsEvent> = []
+    ws_reverse_into(move batch, mut pending)
+    let first_opt: Option<WsEvent> = try { Option.Some(pending.pop()?) } catch { std.NotFound {} => Option.None }
+    let protocol: Option<str> = match move first_opt {
+        Option.Some(WsEvent.Opened { protocol }) => protocol,
+        _ => {
+            sock.close_before(0u64)
+            fail WsConnError.Protocol(WsError.InvalidState)
+        },
+    }
+    if pending.len() == 0u64 {
+        let deferred: Option<WsConnError> = std.mem.replace(mut pending_error, Option.None)
+        match move deferred {
+            .Some(err) => {
+                sock.close_before(0u64)
+                fail err
+            },
+            .None => (),
+        }
+    }
+    WsConn { sock, client, protocol, pending, state: conn_state, pending_error }
+}
+
+/// Dials a `ws://` or `wss://` endpoint using an explicit TLS trust store (for `wss://`;
+/// ignored for `ws://`) and completes the RFC 6455 upgrade handshake.
+pub fn WsConn.connect_with_roots(
+    url: str,
+    extra_headers: [(str, str)],
+    protocol: Option<str>,
+    config: WsDialConfig,
+    roots: tls.TrustStore,
+) -> WsConn
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, HostLookup }
+    fails { WsConnError } {
+    let parsed: Url = try { ws_parse_url(url)? } catch {
+        err => fail WsConnError.Protocol(err),
+    }
+    if parsed.scheme is Scheme.Http && !config.allow_insecure {
+        fail WsConnError.Transport(FetchError.Insecure { url: url.clone() })
+    }
+    let name: tls.ServerName = fetch_valid_host(parsed.host)
+        ?? fail WsConnError.Protocol(WsError.BadUrl { url: url.clone() })
+    let host_hdr: str = ws_format_host_header(parsed)
+    let nonce: [u8; 16] = ws_random_nonce()?
+    let client_res: Result<WsClient, WsError> = try {
+        Result<WsClient, WsError>.Ok(
+            WsClient.connect(host_hdr, parsed.target, nonce, extra_headers, protocol, config.client)?,
+        )
+    } catch {
+        err => Result<WsClient, WsError>.Err(err),
+    }
+    fetch_zero_bytes(mut nonce)
+    let client: WsClient = match move client_res {
+        .Ok(c) => c,
+        .Err(err) => fail WsConnError.Protocol(err),
+    }
+    let deadline: u64 = http.read_deadline(std.sys.Clock.now(), config.connect_timeout_ms)
+    let addrs: Vec<str> = try { fetch_addresses(config.allow_private_ips, parsed)? } catch {
+        err => fail WsConnError.Transport(err),
+    }
+    let tls_client = fetch_client_opt(parsed, name, roots, "http/1.1")
+    defer fetch_client_close(move tls_client)
+    let io: SocketIO = try { socket_dial(addrs, parsed, tls_client, "http/1.1", deadline)? } catch {
+        err => fail WsConnError.Transport(err),
+    }
+    WsConn.from_socket(socket_wrap(move io), move client, deadline)?
+}
+
+/// Dials a `ws://` or `wss://` endpoint, loading system TLS roots via `std.sys.TlsRoots`
+/// only when the URL scheme is `wss://`.
+pub fn WsConn.connect(
+    url: str,
+    extra_headers: [(str, str)],
+    protocol: Option<str>,
+    config: WsDialConfig,
+) -> WsConn
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, HostLookup }
+    fails { WsConnError } {
+    let parsed: Url = try { ws_parse_url(url)? } catch {
+        err => fail WsConnError.Protocol(err),
+    }
+    let roots: tls.TrustStore = if parsed.scheme is Scheme.Https {
+        try { tls.TrustStore.system()? } catch {
+            err => fail WsConnError.Transport(FetchError.Tls { err }),
+        }
+    } else {
+        tls.TrustStore.new()
+    }
+    WsConn.connect_with_roots(url, extra_headers, protocol, config, roots)?
+}
+
+/// Returns an owned clone of the `Sec-WebSocket-Protocol` selected by the server during the
+/// handshake, or `None` when none was negotiated.
+pub fn WsConn.protocol_cloned(c: WsConn) -> Option<str> {
+    c.protocol.clone()
+}
+
+/// Current lifecycle phase of `c` (always `WsPhase.Closed` once poisoned).
+pub fn WsConn.phase(c: WsConn) -> WsPhase {
+    c.client.phase()
+}
+
+/// Whether `c` runs over TLS 1.3 (`wss://`).
+pub fn WsConn.is_tls(c: WsConn) -> bool {
+    c.sock.is_tls()
+}
+
+/// Returns the next WebSocket event before `deadline`, encoding each queued automatic Pong or
+/// Close reply with a fresh masking key and flushing it.
+///
+/// Once bytes are read, automatic Pong/Close reply flushes receive at least 5 seconds from
+/// when the read completed (or `deadline` if longer) so short polling deadlines never poison
+/// the connection on an incoming Ping or Close.
+///
+/// Events already decoded from a socket read are always yielded before any protocol, RNG, or
+/// flush error from that same read is surfaced. Returns `None` once the connection is closed
+/// (and not poisoned) and all queued events and errors have been drained; fails
+/// `WsError.InvalidState` on further calls after a poisoned connection is drained.
+pub fn WsConn.next_event(mut c: WsConn, deadline: u64) -> Option<WsEvent>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { WsConnError } {
+    let buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    loop {
+        if c.pending.len() > 0u64 {
+            let popped: Option<WsEvent> = try { Option.Some(c.pending.pop()?) } catch {
+                std.NotFound {} => Option.None,
+            }
+            if popped is .Some(ev) { return Option.Some(move ev) }
+        }
+        let deferred: Option<WsConnError> = std.mem.replace(mut c.pending_error, Option.None)
+        match move deferred {
+            .Some(err) => fail err,
+            .None => (),
+        }
+        if c.state is WsConnState.Poisoned {
+            fail WsConnError.Protocol(WsError.InvalidState)
+        }
+        if c.client.phase() is WsPhase.Closed { return Option.None }
+        buf.clear()
+        let batch: Vec<WsEvent> = []
+        if ws_sock_read(mut c.sock, mut buf, deadline)? == 0u64 {
+            c.client.on_eof(mut batch)
+        } else {
+            let reply_deadline: u64 = ws_reply_flush_deadline(deadline, std.sys.Clock.now())
+            let out: WsStepOutcome = ws_receive_step(mut c.sock, mut c.client, buf.view_of(), mut batch, reply_deadline)
+            let WsStepOutcome { poisoned, err: step_err } = move out
+            if poisoned {
+                c.poison()
+            }
+            if c.pending_error is .None {
+                c.pending_error = step_err
+            }
+        }
+        ws_reverse_into(move batch, mut c.pending)
+    }
+}
+
+priv fn ws_conn_send_opcode(mut c: WsConn, opcode: u8, data: [u8], deadline: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { WsConnError } {
+    if c.state is WsConnState.Poisoned {
+        fail WsConnError.Protocol(WsError.InvalidState)
+    }
+    let phase: WsPhase = c.client.phase()
+    let allowed: bool = (phase is WsPhase.Open) || (opcode == WS_OPCODE_PONG && (phase is WsPhase.Closing))
+    if !allowed {
+        fail WsConnError.Protocol(WsError.InvalidState)
+    }
+    let mask: [u8; 4] = ws_random_mask()?
+    let res: Result<(), WsError> = try {
+        if opcode == WS_OPCODE_BINARY {
+            c.client.send_binary(data, mask)?
+        } else if opcode == WS_OPCODE_PING {
+            c.client.send_ping(data, mask)?
+        } else {
+            c.client.send_pong(data, mask)?
+        }
+        Result<(), WsError>.Ok(())
+    } catch {
+        err => Result<(), WsError>.Err(err),
+    }
+    fetch_zero_bytes(mut mask)
+    if res is .Err(err) { fail WsConnError.Protocol(err) }
+    c.flush_tx(deadline)?
+}
+
+/// Sends a masked Text message and flushes it before `deadline`. Poisons `c` on flush failure.
+pub fn WsConn.send_text(mut c: WsConn, text: str, deadline: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { WsConnError } {
+    if c.state is WsConnState.Poisoned || !(c.client.phase() is WsPhase.Open) {
+        fail WsConnError.Protocol(WsError.InvalidState)
+    }
+    let mask: [u8; 4] = ws_random_mask()?
+    let res: Result<(), WsError> = try {
+        c.client.send_text(text, mask)?
+        Result<(), WsError>.Ok(())
+    } catch {
+        err => Result<(), WsError>.Err(err),
+    }
+    fetch_zero_bytes(mut mask)
+    if res is .Err(err) { fail WsConnError.Protocol(err) }
+    c.flush_tx(deadline)?
+}
+
+/// Sends a masked Binary message and flushes it before `deadline`. Poisons `c` on flush failure.
+pub fn WsConn.send_binary(mut c: WsConn, data: [u8], deadline: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { WsConnError } {
+    ws_conn_send_opcode(mut c, WS_OPCODE_BINARY, data, deadline)?
+}
+
+/// Sends a masked Ping frame (`data.len() <= 125`) and flushes it before `deadline`. Poisons `c`
+/// on flush failure.
+pub fn WsConn.send_ping(mut c: WsConn, data: [u8], deadline: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { WsConnError } {
+    ws_conn_send_opcode(mut c, WS_OPCODE_PING, data, deadline)?
+}
+
+/// Sends a masked Pong frame (`data.len() <= 125`) and flushes it before `deadline`. Allowed
+/// while `Open` or `Closing` (RFC 6455 §5.5.2). Poisons `c` on flush failure.
+pub fn WsConn.send_pong(mut c: WsConn, data: [u8], deadline: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { WsConnError } {
+    ws_conn_send_opcode(mut c, WS_OPCODE_PONG, data, deadline)?
+}
+
+priv fn ws_is_valid_close(close: WsClose) -> bool {
+    match close {
+        WsClose.NoStatus => true,
+        WsClose.Status { code, reason } => (try ws_validate_close_parts(code, reason)) is .Ok { .. },
+    }
+}
+
+priv fn ws_try_send_close(mut sock: Socket, mut client: WsClient, close: WsClose, deadline: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { WsConnError } {
+    if client.has_pending_reply() {
+        ws_encode_and_flush_replies(mut sock, mut client, deadline)?
+    }
+    if client.phase() is WsPhase.Open {
+        let valid_close: bool = ws_is_valid_close(close)
+        let mask: [u8; 4] = try { ws_random_mask()? } catch {
+            err => {
+                client.poison()
+                fail err
+            },
+        }
+        let res: Result<(), WsError> = try {
+            if valid_close {
+                client.close(close, mask)?
+            } else {
+                client.close(WsClose.normal(), mask)?
+            }
+            Result<(), WsError>.Ok(())
+        } catch {
+            err => Result<(), WsError>.Err(err),
+        }
+        fetch_zero_bytes(mut mask)
+        match move res {
+            .Ok(_) => (),
+            .Err(err) => {
+                client.poison()
+                fail WsConnError.Protocol(err)
+            },
+        }
+    }
+    ws_flush_tx(mut sock, mut client, deadline)?
+}
+
+/// Consumes `c` and performs a graceful RFC 6455 closing handshake bounded by `timeout_ms`.
+///
+/// If `c` is poisoned, skips all flushing and aborts the socket immediately. Otherwise flushes
+/// any pending control replies, sends a masked `close` frame if still `Open` (falling back to
+/// `WsClose.normal()` when `close` carries an unsendable code or a reason exceeding 123 bytes so
+/// the linear socket can always be consumed cleanly; validate upfront with `WsClose.try_new`),
+/// and drains incoming frames until the peer's Close frame arrives, EOF, error, or `timeout_ms`
+/// expires. Closes the socket cleanly (including TLS `close_notify`) only when the handshake
+/// finishes without flush failure, error, or timeout; aborts immediately otherwise.
+pub fn WsConn.close(move c: WsConn, close: WsClose, timeout_ms: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let WsConn { sock, client, protocol: _, pending: _, state, pending_error } = move c
+    if state is WsConnState.Poisoned {
+        sock.close_before(0u64)
+        return
+    }
+    let deadline: u64 = http.read_deadline(std.sys.Clock.now(), timeout_ms)
+    let sent_ok: bool = try {
+        ws_try_send_close(mut sock, mut client, close, deadline)?
+        true
+    } catch {
+        WsConnError.Protocol(_) | WsConnError.Transport(_) => false,
+    }
+    if !sent_ok {
+        sock.close_before(0u64)
+        return
+    }
+    let clean: bool = pending_error is .None
+    if !(client.phase() is WsPhase.Closed) {
+        let buf: std.bytes.Bytes = std.bytes.Bytes.new()
+        let batch: Vec<WsEvent> = []
+        loop {
+            if client.phase() is WsPhase.Closed { break }
+            if socket_expired(deadline) {
+                clean = false
+                break
+            }
+            buf.clear()
+            batch.clear()
+            let read_res: Result<u64, WsConnError> = try {
+                Result<u64, WsConnError>.Ok(ws_sock_read(mut sock, mut buf, deadline)?)
+            } catch {
+                err => Result<u64, WsConnError>.Err(err),
+            }
+            let n: u64 = match move read_res {
+                .Ok(v) => v,
+                .Err(_) => {
+                    clean = false
+                    break
+                },
+            }
+            if n == 0u64 {
+                client.on_eof(mut batch)
+                clean = false
+                break
+            }
+            let out: WsStepOutcome = ws_receive_step(mut sock, mut client, buf.view_of(), mut batch, deadline)
+            if out.poisoned || (out.err is .Some { .. }) {
+                clean = false
+                break
+            }
+        }
+    }
+    sock.close_before(if clean { deadline } else { 0u64 })
+}
+
+/// Consumes `c` and closes the underlying socket immediately without sending a Close frame,
+/// flushing pending writes, or waiting for TLS `close_notify`.
+pub fn WsConn.abort(move c: WsConn) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let WsConn { sock, client: _, protocol: _, pending: _, state: _, pending_error: _ } = move c
+    sock.close_before(0u64)
+}

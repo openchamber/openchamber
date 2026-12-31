@@ -1,0 +1,266 @@
+namespace octerminal
+
+pub struct Reply {
+    pub status: u16,
+    pub body: str,
+}
+
+pub struct Registry {
+    priv inner: std.sync.Shared<std.sync.Mutex<State>>,
+}
+
+priv struct State {
+    cwd: str,
+    env: Vec<(str, str)>,
+    shells: Vec<str>,
+    path: str,
+    win: bool,
+    terminals: Vec<Terminal>,
+    clients: Vec<Client>,
+    serial: u64 = 0,
+    stopped: bool = false,
+    // Changes of the terminal list that the server has not announced yet.
+    changes: u64 = 0,
+}
+
+priv struct Terminal {
+    id: str,
+    cwd: str,
+    shell: str,
+    child: Option<pty.Pty>,
+    cols: u64,
+    rows: u64,
+    active: u64,
+    created: i64,
+    input: std.bytes.Bytes,
+    output: std.bytes.Bytes,
+    replay: Replay,
+    command: Option<str>,
+    action: str,
+    execution: str,
+    history: str = "",
+    discarded: bool = false,
+    sequence: u64 = 0,
+    exited: bool = false,
+    code: Option<u32> = .None,
+    signal: Option<u32> = .None,
+}
+
+priv fn shell_path(win: bool) -> str needs { std.sys.Env } {
+    let fallback = std.sys.Env.var_non_empty("PATH") ?? (if win { "" } else { "/usr/bin:/bin" })
+    std.sys.Env.var_non_empty("OPENCHAMBER_TERMINAL_PATH") ?? fallback
+}
+
+/// What a terminal inherits from the server before any project variable.
+pub fn host_env() -> Vec<(str, str)> needs { std.sys.Env } {
+    let win = std.os.windows()
+    let env: Vec<(str, str)> = [("PATH", shell_path(win))]
+    for key in inherited_names(win) {
+        if std.sys.Env.var(key) is .Some(value) { env.push((key.clone(), value)) }
+    }
+    env
+}
+
+priv fn prepare(cwd: str, win: bool) -> State needs { std.sys.Env } {
+    let path = shell_path(win)
+    let env: Vec<(str, str)> = [
+        ("TERM", "xterm-256color"), ("COLORTERM", "truecolor"),
+        ("PATH", path.clone()),
+    ]
+    for key in inherited_names(win) {
+        if std.sys.Env.var(key) is .Some(value) { env.push((key.clone(), value)) }
+    }
+    State {
+        cwd: native_dir(cwd, win), shells: default_shells(win), env, path, win,
+        terminals: Vec.new_linear(), clients: [],
+    }
+}
+
+pub fn init(cwd: str) -> Registry needs { std.sys.Env } {
+    Registry { inner: std.sync.Shared.new_mutex(prepare(cwd, std.os.windows())) }
+}
+
+pub fn share(reg: Registry) -> Registry {
+    Registry { inner: reg.inner.share() }
+}
+
+priv fn terminate(move t: Terminal) needs { pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Process, ProcessTable } {
+    let Terminal { child, .. } = t
+    let .Some(p) = move child else { return }
+    let sid = p.process_id().raw()
+    p.signal(.Terminate) ?? ()
+    let _ = p.close()
+    cleanup_jobs(sid)
+}
+
+pub fn release(move reg: Registry) needs { pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, ProcessTable } {
+    let Registry { inner } = reg
+    inner.release_mutex_with { move state =>
+        let State { terminals, .. } = state
+        stop_all(move terminals)
+    }
+}
+
+pub fn shutdown(reg: Registry) needs { pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, ProcessTable } {
+    let all = reg.inner.with_mutex { mut state =>
+        state.stopped = true
+        state.clients.clear()
+        std.mem.replace(mut state.terminals, Vec.new_linear<Terminal>())
+    }
+    stop_all(move all)
+}
+
+priv fn invalid(cols: u64, rows: u64) -> bool {
+    cols == 0 || cols > 1000 || rows == 0 || rows > 500
+}
+
+priv fn error_reply(status: u16, message: str) -> Reply {
+    Reply { status, body: "{\"error\":${std.json.encode(message)}}" }
+}
+
+priv fn describe(t: Terminal) -> str {
+    "\"cols\":${t.cols},\"rows\":${t.rows},${listing(t)}"
+}
+
+priv fn listing(t: Terminal) -> str {
+    let status = if t.exited { "exited" } else { "running" }
+    let mode = if t.command.is_some() { "command" } else { "interactive" }
+    let purpose_json = if t.action.is_empty() { "{\"type\":\"terminal\"}" } else {
+        "{\"type\":\"project-action\",\"actionId\":${std.json.encode(t.action)},\"executionId\":${std.json.encode(t.execution)}}"
+    }
+    "\"status\":\"$status\",\"mode\":\"$mode\",\"purpose\":$purpose_json"
+}
+
+priv fn launch(state: State, cwd: str, id: str, cols: u64, rows: u64, args: Options, theme: Theme) -> Terminal
+    needs { pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
+    let (child, shell) = spawn_shell(state, cwd, cols, rows, args, theme)?
+    if child.wait_handle().as_raw_fd() is .Some(fd) {
+        std.os.fcntl_nonblocking(fd, true) catch {
+            std.os.Errno { code } => {
+                let _ = child.kill_and_close()
+                fail std.sys.io_of(code, "terminal")
+            },
+        }
+    }
+    Terminal {
+        id: id.clone(), cwd: cwd.clone(), shell, child: .Some(child), cols, rows, active: std.sys.Clock.now(),
+        created: std.sys.Clock.wall().ns / 1000000,
+        replay: Replay { pending: std.bytes.Bytes.new(), theme: theme.clone() },
+        command: args.command.clone(), action: args.action.clone(), execution: args.execution.clone(),
+        input: std.bytes.Bytes.new(), output: std.bytes.Bytes.new(),
+    }
+}
+
+pub fn create(reg: Registry, id: str, cols: u64, rows: u64) -> Reply needs { std.sys.Random, std.sys.Clock, pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Process, ProcessTable } {
+    start(reg, Options { id: id.clone(), cols: .Some(cols), rows: .Some(rows) })
+}
+
+priv fn created(t: Terminal) -> Reply {
+    Reply { status: 200, body: "{\"sessionId\":${std.json.encode(t.id)},${describe(t)}}" }
+}
+
+priv fn start(reg: Registry, args: Options, admitted: str = "") -> Reply needs { std.sys.Random, std.sys.Clock, pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Process, ProcessTable } {
+    let cols = args.cols ?? 80
+    let rows = args.rows ?? 24
+    if invalid(cols, rows) { return error_reply(400, "Invalid terminal dimensions") }
+    let name = args.id.trim()
+    if name.is_empty() {
+        let uuid = std.Uuid.v4() catch { std.os.Errno { .. } => return error_reply(500, "Failed to allocate terminal id") }
+        name = uuid.text()
+    }
+    reg.inner.with_mutex { mut state =>
+        if state.stopped || state.cwd.is_empty() { return error_reply(503, "Terminal unavailable") }
+        let cwd = if admitted.is_empty() { state.cwd.clone() } else { native_dir(admitted, state.win) }
+        if !same_directory(state, args.cwd ?? state.cwd.clone(), cwd) { return error_reply(403, "Directory not authorized") }
+        if (state.terminals.find_index { t => t.id == name && !t.exited }) is .Some(i) {
+            if !same_directory(state, cwd, state.terminals[i].cwd) { return error_reply(400, "Terminal session belongs to a different working directory") }
+            if state.terminals[i].action != args.action { return error_reply(400, "Terminal session is already running with a different purpose") }
+            if args.action.is_empty() {
+                if state.terminals[i].command.is_some() != args.command.is_some() { return error_reply(400, "Terminal session is already running with a different mode") }
+                if state.terminals[i].command != args.command { return error_reply(400, "Terminal session is already running with a different command") }
+            }
+            apply_theme(mut state.terminals[i], args)
+            return created(state.terminals[i])
+        }
+        if !args.action.is_empty() {
+            if (state.terminals.find_index { t => t.action == args.action && !t.exited && same_directory(state, cwd, t.cwd) }) is .Some(i) {
+                apply_theme(mut state.terminals[i], args)
+                return created(state.terminals[i])
+            }
+        }
+        let reused = state.terminals.find_index { t => t.id == name || (!args.action.is_empty() && t.action == args.action && same_directory(state, cwd, t.cwd)) }
+        if reused.is_none() && state.terminals.len() >= 20 { return error_reply(429, "Maximum terminal sessions reached") }
+        let next = launch(state, cwd, name, cols, rows, args, updated(Theme {}, args)) catch {
+            std.sys.IoError { .. } => return error_reply(400, "Failed to create terminal session"),
+        }
+        let i = state.terminals.len()
+        while i > 0 {
+            i -= 1
+            if state.terminals[i].id == name {
+                next.created = state.terminals[i].created
+                next.sequence = state.terminals[i].sequence
+            } else if !args.action.is_empty() && state.terminals[i].action == args.action && state.terminals[i].exited && same_directory(state, cwd, state.terminals[i].cwd) {
+                for c in mut state.clients {
+                    if c.ids.remove(state.terminals[i].id) { report(mut c, state.terminals[i].id, "SUPERSEDED", "Terminal replaced by a new action run", true) }
+                }
+            } else { continue }
+            let .Some(old) = state.terminals.try_remove(i) else { continue }
+            terminate(move old)
+        }
+        let reply = created(next)
+        state.terminals.push_linear(move next)
+        state.changes += 1
+        reply
+    }
+}
+
+pub fn resize(reg: Registry, id: str, cols: u64, rows: u64) -> Reply needs { pty.PtySys } {
+    reg.inner.with_mutex { mut state =>
+        let .Some(idx) = state.terminals.find_index { t => t.id == id } else {
+            return error_reply(404, "Terminal session not found")
+        }
+        if invalid(cols, rows) { return error_reply(400, "Invalid terminal dimensions") }
+        if state.terminals[idx].child is .Some(child) {
+            child.resize(pty.WinSize.new(rows.to_u16(), cols.to_u16())) catch {
+                std.sys.IoError { .. } => return error_reply(500, "Failed to resize terminal"),
+            }
+        }
+        state.terminals[idx].cols = cols
+        state.terminals[idx].rows = rows
+        Reply { status: 200, body: "{\"success\":true,\"cols\":$cols,\"rows\":$rows}" }
+    }
+}
+
+/// How many times the list changed since the last call: a terminal was created,
+/// restarted, exited or removed. The caller tells its clients to read it again.
+pub fn take_changes(reg: Registry) -> u64 {
+    reg.inner.with_mutex { mut state => std.mem.replace(mut state.changes, 0) }
+}
+
+// An empty directory lists every terminal.
+pub fn sessions(reg: Registry, cwd: str = "") -> Reply {
+    reg.inner.with_mutex { mut state =>
+        let items: Vec<str> = []
+        let wanted = if state.win || cwd.is_empty() { cwd.clone() } else { std.path.normalize(cwd) }
+        for t in state.terminals.view_of() {
+            if !wanted.is_empty() && !same_directory(state, wanted, t.cwd) { continue }
+            items.push("{\"sessionId\":${std.json.encode(t.id)},\"cwd\":${std.json.encode(client_dir(state, t.cwd))},\"createdAt\":${t.created},${describe(t)}}")
+        }
+        let entries = std.text.join(items, ",")
+        Reply { status: 200, body: "{\"sessions\":[$entries]}" }
+    }
+}
+
+pub fn close(reg: Registry, id: str) -> Reply needs { pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Process, ProcessTable } {
+    let removed: Option<Terminal> = reg.inner.with_mutex { mut state =>
+        let .Some(idx) = state.terminals.find_index { t => t.id == id } else { return .None }
+        for c in mut state.clients {
+            if c.ids.remove(id) { report(mut c, id, "CLOSED", "Terminal closed", true) }
+        }
+        state.changes += 1
+        state.terminals.try_remove(idx)
+    }
+    let .Some(t) = removed else { return error_reply(404, "Terminal session not found") }
+    terminate(move t)
+    Reply { status: 200, body: "{\"success\":true}" }
+}

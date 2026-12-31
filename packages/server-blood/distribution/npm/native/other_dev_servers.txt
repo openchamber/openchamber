@@ -1,0 +1,11 @@
+devServer.reachable dev_reachable call
+devServer.lsof dev_lsof call
+devServer.directories dev_directories call
+devServer.netstat dev_netstat call
+devServer.proc dev_proc call
+devServer.candidate dev_candidate call
+devServer.entity dev_entity call
+devServer.title dev_title call
+devServer.icon dev_icon call
+devServer.ico dev_ico call
+devServer.own dev_own call

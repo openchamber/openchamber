@@ -1,0 +1,99 @@
+namespace server
+
+test "a scheduled checkout authorizes only its session and stops authorizing a replacement at the same path" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host,std.os.Libc,IndexProcess,ocrepo.Native,FetchNative,HandlerTicket } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(env.clone()) } { std.r#test.TempDir.with_prefix("oc-profile-scheduled")? }
+        defer home.close_quiet()
+        let repo = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("scheduled-project")? }
+        defer repo.close_quiet()
+        let root = std.sys.Fs.resolve(repo.path())?
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+        let cmd = std.sys.command("/bin/sh")
+        cmd.cwd = root.clone()
+        cmd.env = .Some(["PATH=/usr/bin:/bin","HOME=$path","GIT_CONFIG_NOSYSTEM=1","GIT_ALLOW_PROTOCOL=file",
+            "GIT_AUTHOR_NAME=Test","GIT_AUTHOR_EMAIL=test@example.invalid","GIT_COMMITTER_NAME=Test","GIT_COMMITTER_EMAIL=test@example.invalid"])
+        cmd.args = ["-ec",r#"umask 077
+git init -q -b main
+git commit --allow-empty -qm initial
+git branch previous
+echo next > next
+git add next
+git commit -qm next"#]
+        let _ = std.sys.Process.run(cmd)?
+        let config = Access { root:root.clone(),port:4321,token:"",upstream:1,upstream_auth:"Basic fixture",managed:true,
+            profile:profile(path,root),options:octrust.Options { home:path.clone(),global_dirs:[] },git_writes:true,git_origin:repo_bind(root) }
+        let .Some(tree) = loop_tree_scope(config) else { assert false; return }
+        let managed = config.clone()
+        managed.git_writes = false
+        managed.git_origin = .None
+        managed.automation_root = fork_root(root)
+        let writer = writer_open(mut managed,"schedule.lock")?
+        defer writer_close(move writer)
+        for value in ["","0"] {
+            let denied = std.sys.EnvMap.empty().set("OPENCHAMBER_LOCAL_GIT_WRITES",value)?
+            provide { std.sys.Env.Fixed(move denied) } { assert schedule_origin(managed).is_none() }
+        }
+        provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } {
+            managed.schedule_origin = schedule_origin(managed)
+            let place = managed.clone()
+            place.place_enabled = true
+            assert schedule_origin(place).is_none()
+        }
+        assert !managed.git_writes && managed.git_origin.is_none()
+        assert loop_tree_scope(managed) == .Some(tree.clone())
+        assert loop_tree_scope(timer_scope(managed,managed.automation_root)).is_none()
+        let run = "0123456789abcdef0123456789abcdef"
+        let dest = "${tree.root}/schedule-$run"
+        let .Some(stamp) = loop_tree_create(managed,tree,run,"previous") else { assert false; return }
+        assert repo_missing("$dest/next") && !repo_missing("$root/next")
+        assert loop_tree_create(config,tree,run,"HEAD").is_none()
+        let claim = squad_fields([("run",.Str(run.clone())),("branch",.Str("schedule-$run")),("root",.Str(root.clone())),
+            ("directory",.Str(dest.clone())),("owner",.Str(path.clone())),("treeStamp",.Str(stamp.clone())),("created",.Str(""))])
+        let .Some(scoped) = loop_access(config,claim) else { assert false; return }
+        let .Some(target) = loop_tree_target(tree,run) else { assert false; return }
+        let .Some(reg) = tree_registration(target) else { assert false; return }
+        let url = "/api/session/ses_$run"
+        let wrong = "/api/session/ses_elsewhere"
+        let core = http.ClientStubConfig { routes:[
+            http.StubRoute.text(.Get,.Exact { path:url.clone() },200,"{}"),
+            http.StubRoute.text(.Get,.Exact { path:wrong.clone() },200,"{}")
+        ] }
+        provide { http.Client.Stub(move core) } {
+            let .Some(child) = loop_access(managed,claim) else { assert false; return }
+            assert queue_fetch(child,url,.None).is_some()
+            child.writer_generation = ""
+            assert queue_fetch(child,url,.None).is_none()
+            assert queue_fetch(scoped,url,.None).is_some()
+            assert queue_fetch(scoped,wrong,.None).is_none()
+            assert loop_access(config,lead_merge(claim,squad_fields([("created",.Str("ses_elsewhere"))]))).is_none()
+            let revoked = scoped.clone()
+            revoked.git_writes = false
+            assert queue_fetch(revoked,url,.None).is_none()
+            std.sys.Fs.rename(dest,"$dest.original")?
+            std.sys.Fs.make_dir_all(dest)?
+            std.sys.write_text("$dest/.git",std.sys.Fs.read_text("$dest.original/.git")?)?
+            assert queue_fetch(scoped,url,.None).is_none()
+            assert loop_access(config,claim).is_none()
+            assert !loop_tree_remove(config,tree,run,stamp,reg.head)
+            assert !repo_missing("$dest/.git")
+            std.sys.Fs.rename(dest,"$dest.replacement")?
+            std.sys.Fs.rename("$dest.original",dest)?
+            assert queue_fetch(scoped,url,.None).is_some()
+        }
+        std.sys.write_text("$dest/unfinished","keep")?
+        assert !loop_tree_remove(config,tree,run,stamp,reg.head)
+        assert std.sys.Fs.read_text("$dest/unfinished")? == "keep"
+        std.sys.Fs.remove("$dest/unfinished")?
+        assert loop_tree_remove(config,tree,run,stamp,reg.head)
+        assert repo_missing(dest) && repo_missing("$root/.git/refs/heads/schedule-$run")
+        assert loop_tree_remove(config,tree,run,stamp,reg.head)
+    }
+}

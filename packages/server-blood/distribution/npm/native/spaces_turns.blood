@@ -1,0 +1,94 @@
+namespace core
+
+pub fn machine_turn_eligible(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mark = c.arg(0)
+    if !core.napi.js_truthy(c.env, mark)? { return c.boolean(false) }
+    let same = core.napi.js_same(c.env, c.get(mark, "turn")?, c.arg(1))?
+    if core.napi.js_is(c.env, c.arg(2), "ack")? {
+        return c.boolean(same && core.napi.js_is(c.env, c.get(mark, "notified")?, "hub")?)
+    }
+    if core.napi.js_is(c.env, c.arg(2), "new")? { return c.boolean(!same) }
+    c.boolean(!same && core.napi.js_type(c.env, c.arg(3))? != .Null && core.napi.js_same(c.env, c.get(mark, "hub")?, c.arg(3))?)
+}
+
+pub fn machine_turn_admission(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let older = c.arg(0)
+    let out = c.object()?
+    let marks = c.object()?
+    let metadata = c.object()?
+    let current = c.object()?
+    let limit = core.napi.js_f64(c.env, c.arg(4))?
+    for i in 0..core.napi.js_len(c.env, older)?.to_u64() {
+        if i.to_f64() + 1.0 >= limit {
+            let id = c.get(core.napi.js_at(c.env, older, i.to_u32())?, "id")?
+            let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "set", [marks, id, c.null()])?
+        }
+    }
+    c.set(current, "hub", c.arg(2))?
+    c.set(current, "notified", c.null())?
+    c.set(current, "at", c.arg(3))?
+    let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "set", [marks, c.arg(1), current])?
+    c.set(metadata, "via", marks)?
+    c.set(out, "openchamber", metadata)?
+    out
+}
+
+priv fn turn_remember(c: Call, map: u64, key: u64, value: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(map, "delete", [key])?
+    let _ = c.method(map, "set", [key, value])?
+    if spaces_num(c, map, "size")? > 5000.0 {
+        let oldest = c.method(c.method(map, "keys", [])?, "next", [])?
+        let _ = c.method(map, "delete", [c.get(oldest, "value")?])?
+    }
+}
+
+pub fn machine_turn_stamp(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let event = c.arg(1)
+    let data = c.get(event, "data")?
+    let session = c.get(data, "sessionID")?
+    let inbox = c.get(data, "inboxID")?
+    let name = c.text(c.get(event, "type")?)?
+    let active = c.get(state, "active")?
+    let kinds = c.get(state, "kinds")?
+    if name == "session.execution.started" {
+        let execution = c.object()?
+        c.set(execution, "report", c.boolean(false))?
+        turn_remember(c, active, session, execution)?
+        return c.undefined()
+    }
+    if name == "session.inbox.enqueued" && core.napi.js_truthy(c.env, inbox)? {
+        let item = c.get(data, "item")?
+        let kind = spaces_optional(c, item, "type")?
+        let user = core.napi.js_is(c.env, kind, "user")?
+        let report = core.napi.js_is(c.env, kind, "synthetic")? &&
+            core.napi.js_is(c.env, spaces_optional(c, spaces_optional(c, c.get(item, "payload")?, "metadata")?, "source")?, "subagent")?
+        let category = if user { "user" } else if report { "report" } else { "other" }
+        turn_remember(c, kinds, inbox, c.string(category)?)?
+        if user { let _ = c.method(state, "notify", [session, inbox])? }
+        return c.undefined()
+    }
+    let running = c.method(active, "get", [session])?
+    if !core.napi.js_truthy(c.env, running)? { return c.undefined() }
+    if name == "session.inbox.delivered" && core.napi.js_truthy(c.env, inbox)? {
+        let category = c.method(kinds, "get", [inbox])?
+        if core.napi.js_type(c.env, category)? == .Undefined || core.napi.js_is(c.env, category, "user")? {
+            c.set(running, "last", inbox)?
+        } else if core.napi.js_is(c.env, category, "report")? { c.set(running, "report", c.boolean(true))? }
+        return c.undefined()
+    }
+    if name != "session.execution.succeeded" && name != "session.execution.failed" && name != "session.execution.interrupted" {
+        return c.undefined()
+    }
+    let _ = c.method(active, "delete", [session])?
+    let answered = c.get(state, "answered")?
+    let message = c.get(running, "last")?
+    if core.napi.js_truthy(c.env, message)? { turn_remember(c, answered, session, message)? }
+    else if core.napi.js_is_true(c.env, c.get(running, "report")?)? { message = c.method(answered, "get", [session])? }
+    let result = c.object()?
+    c.set(result, "messageID", run_optional(c, message)?)?
+    let turn = c.get(event, "id")?
+    if core.napi.js_type(c.env, turn)? == .Undefined { turn = c.call(c.arg(2), c.undefined(), [])? }
+    c.set(result, "turnID", turn)?
+    result
+}

@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { devtools } from 'zustand/middleware';
 import type { McpServerStatus } from '@/lib/opencode/model';
-import { opencodeClient } from '@/lib/opencode/client';
+import { isOpencodeNotFound, opencodeClient } from '@/lib/opencode/client';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useMcpConfigStore } from '@/stores/useMcpConfigStore';
 import { readMcpSwitchRuntimeOnly } from '@/stores/useMcpSwitchModeStore';
@@ -284,9 +284,23 @@ export const useMcpStore = create<McpStore>()(
         const result = await configStore.updateMcp(name, { disabled: !enabled }, normalized);
         if (generation !== mcpGeneration || !result.ok) return;
       }
-      if (enabled && !disabledInConfig) await get().connect(name, normalized);
-      else if (!enabled) await get().disconnect(name, normalized);
-      else await get().refresh({ directory: normalized, silent: true });
+      if (!enabled) {
+        await get().disconnect(name, normalized);
+        return;
+      }
+      if (!disabledInConfig) {
+        await get().connect(name, normalized);
+        return;
+      }
+      // external: https://github.com/anomalyco/opencode/tree/v2.7.0 A file read after quick off and on writes shows no change, so the earlier disconnect stays.
+      const isStale = directoryWasRetired(toKey(normalized));
+      try {
+        await opencodeClient.connectMcpServer(name, normalized);
+      } catch (error) {
+        if (isStale()) return;
+        if (!isOpencodeNotFound(error)) throw error;
+      }
+      if (!isStale()) await get().refresh({ directory: normalized, silent: true });
     },
 
     testConnection: async (name, directory) => {

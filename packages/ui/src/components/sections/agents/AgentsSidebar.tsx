@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { SettingsProjectSelector } from '@/components/sections/shared/SettingsProjectSelector';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
 import { isMobileDeviceViaCSS } from '@/lib/device';
@@ -20,10 +20,11 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
-import { selectAgentsForDirectory, selectDisabledAgentsForDirectory, useAgentsStore, isAgentBuiltIn, isAgentHidden, isAgentManageable, type AgentScope, type AgentWithExtras } from '@/stores/useAgentsStore';
+import { selectAgentsForDirectory, selectDisabledAgentsForDirectory, selectKnownAgentsForDirectory, useAgentsStore, isAgentBuiltIn, isAgentHidden, isAgentManageable, type AgentScope, type AgentWithExtras } from '@/stores/useAgentsStore';
 import { isPrimaryMode } from '@/components/chat/mobileControlsUtils';
 import { useShallow } from 'zustand/react/shallow';
 import { cn } from '@/lib/utils';
+import { agentLabel } from '@/lib/agentLabel';
 import type { Agent } from '@/lib/opencode/model';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { SettingsSidebarNoMatches, SettingsSidebarSearch } from '@/components/sections/shared/SettingsSidebarSearch';
@@ -32,6 +33,19 @@ import { SidebarGroup } from '@/components/sections/shared/SidebarGroup';
 import { Icon } from "@/components/icon/Icon";
 import { useI18n } from '@/lib/i18n';
 import { SETTINGS_SECTION_TITLE_CLASS } from '@/components/sections/shared/SettingsSection';
+
+const getAgentModeIcon = (mode?: string) => {
+  switch (mode) {
+    case 'primary':
+      return <Icon name="ai-agent" className="h-3 w-3 text-primary" />;
+    case 'all':
+      return <Icon name="ai-agent-fill" className="h-3 w-3 text-primary" />;
+    case 'subagent':
+      return <Icon name="robot" className="h-3 w-3 text-primary" />;
+    default:
+      return null;
+  }
+};
 
 interface AgentsSidebarProps {
   onItemSelect?: () => void;
@@ -71,8 +85,18 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
   const settingsDirectory = useSettingsDirectory();
   const agents = useAgentsStore((state) => selectAgentsForDirectory(state, settingsDirectory));
 
+  const knownAgents = useAgentsStore((state) => selectKnownAgentsForDirectory(state, settingsDirectory));
   const disabledAgents = useAgentsStore((state) => selectDisabledAgentsForDirectory(state, settingsDirectory));
   const [pendingToggleAgent, setPendingToggleAgent] = React.useState<string | null>(null);
+
+  const displayLabel = (name: string) => {
+    const known = [...agents, ...knownAgents].find((entry) => entry.name === name);
+    return known ? agentLabel(known, t) : name;
+  };
+  const deleteLabel = (name: string) => {
+    const label = displayLabel(name);
+    return label === name ? name : `${label} (${name})`;
+  };
 
   React.useEffect(() => {
     void loadAgents(settingsDirectory);
@@ -98,7 +122,7 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
       setPendingToggleAgent(null);
     }
   };
-  const shownDisabledAgents = disabledAgents.filter((agent) => matchesRankQuery([agent.name, agent.description], query));
+  const shownDisabledAgents = disabledAgents.filter((agent) => matchesRankQuery([agent.name, displayLabel(agent.name), agent.description], query));
 
   const bgClass = 'bg-background';
 
@@ -117,15 +141,6 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
 
   };
 
-  const handleDeleteAgent = async (agent: Agent) => {
-    if (isAgentBuiltIn(agent)) {
-      toast.error(t('settings.agents.sidebar.toast.builtInCannotDelete'));
-      return;
-    }
-
-    setConfirmDeleteAgent(agent);
-  };
-
   const closeConfirmDeleteDialog = () => {
     setConfirmDeleteAgent(null);
   };
@@ -142,7 +157,7 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
       const result = await deleteAgent(confirmDeleteAgent.name, (confirmDeleteAgent as Agent & { scope?: AgentScope }).scope, settingsDirectory);
 
       if (result.ok) {
-        toast.success(t('settings.agents.sidebar.toast.agentDeleted', { name: confirmDeleteAgent.name }));
+        toast.success(t('settings.agents.sidebar.toast.agentDeleted', { name: displayLabel(confirmDeleteAgent.name) }));
         closeConfirmDeleteDialog();
       } else {
         toast.error(t('settings.agents.sidebar.toast.deleteFailed'));
@@ -172,7 +187,7 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
     const extAgent = agent as AgentWithExtras & { scope?: AgentScope };
     const envelope = await fetchAgentEntity(agent.name, settingsDirectory);
     if (!envelope) {
-      toast.error(t('settings.agents.sidebar.toast.renameFailed'));
+      toast.error(t('settings.agents.page.state.loadFailed'));
       return;
     }
     const body = envelope.config.request?.body;
@@ -230,10 +245,11 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
       ...renameEnvelope.config,
       name: sanitizedName,
       scope: renameEnvelope.scope ?? renameExt.scope,
+      mode: renameEnvelope.config.mode ?? renameExt.mode,
     }, settingsDirectory);
 
     if (createResult.ok) {
-      const deleteResult = await deleteAgent(renameDialogAgent.name, renameExt.scope, settingsDirectory);
+      const deleteResult = await deleteAgent(renameDialogAgent.name, renameExt.scope, settingsDirectory).catch(() => ({ ok: false }));
       if (deleteResult.ok) {
         toast.success(t('settings.agents.sidebar.toast.agentRenamed', { name: sanitizedName }));
         setSelectedAgent(sanitizedName);
@@ -247,22 +263,9 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
     setRenameDialogAgent(null);
   };
 
-  const getAgentModeIcon = (mode?: string) => {
-    switch (mode) {
-      case 'primary':
-        return <Icon name="ai-agent" className="h-3 w-3 text-primary" />;
-      case 'all':
-        return <Icon name="ai-agent-fill" className="h-3 w-3 text-primary" />;
-      case 'subagent':
-        return <Icon name="robot" className="h-3 w-3 text-primary" />;
-      default:
-        return null;
-    }
-  };
-
   const disabledNames = new Set(disabledAgents.map((agent) => agent.name));
   const manageableAgents = agents.filter((agent) => isAgentManageable(agent) && !disabledNames.has(agent.name));
-  const shownAgents = manageableAgents.filter((agent) => matchesRankQuery([agent.name, agent.description], query));
+  const shownAgents = manageableAgents.filter((agent) => matchesRankQuery([agent.name, agentLabel(agent, t), agent.description], query));
   const builtInAgents = shownAgents.filter(isAgentBuiltIn);
   const customAgents = shownAgents.filter((agent) => !isAgentBuiltIn(agent));
 
@@ -291,10 +294,10 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
         <SettingsProjectSelector className="mb-3" />
         <div className="flex items-center justify-between gap-2">
           <span className="typography-meta text-muted-foreground">{t('settings.agents.sidebar.total', { count: manageableAgents.length })}</span>
-          <Button size="sm"
+          <Button size="icon"
             data-settings-item="agents.create"
             variant="ghost"
-            className="h-7 w-7 px-0 -my-1 text-muted-foreground"
+            className="size-7 -my-1"
             onClick={handleCreateNew}
           >
             <Icon name="add" className="h-3.5 w-3.5" />
@@ -331,7 +334,6 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
                     }}
                     onDuplicate={() => void handleDuplicateAgent(agent)}
                     onDisable={canDisable(agent) ? () => void setAgentDisabled(agent.name, true) : undefined}
-                    getAgentModeIcon={getAgentModeIcon}
                     isMenuOpen={openMenuAgent === agent.name}
                     onMenuOpenChange={(open) => setOpenMenuAgent(open ? agent.name : null)}
                   />
@@ -363,10 +365,9 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
 
                         }}
                         onRename={() => handleOpenRenameDialog(agent)}
-                        onDelete={() => handleDeleteAgent(agent)}
+                        onDelete={() => setConfirmDeleteAgent(agent)}
                         onDuplicate={() => void handleDuplicateAgent(agent)}
                         onDisable={canDisable(agent) ? () => void setAgentDisabled(agent.name, true) : undefined}
-                        getAgentModeIcon={getAgentModeIcon}
                         isMenuOpen={openMenuAgent === agent.name}
                         onMenuOpenChange={(open) => setOpenMenuAgent(open ? agent.name : null)}
                       />
@@ -385,10 +386,9 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
 
                     }}
                     onRename={() => handleOpenRenameDialog(agent)}
-                    onDelete={() => handleDeleteAgent(agent)}
+                    onDelete={() => setConfirmDeleteAgent(agent)}
                     onDuplicate={() => void handleDuplicateAgent(agent)}
                     onDisable={canDisable(agent) ? () => void setAgentDisabled(agent.name, true) : undefined}
-                    getAgentModeIcon={getAgentModeIcon}
                     isMenuOpen={openMenuAgent === agent.name}
                     onMenuOpenChange={(open) => setOpenMenuAgent(open ? agent.name : null)}
                   />
@@ -406,19 +406,20 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
             {shownDisabledAgents.map((agent) => (
               <div key={agent.name} className="flex items-center gap-2 rounded-md px-1.5 py-1">
                 <div className="min-w-0 flex-1">
-                  <div className="typography-ui-label truncate text-muted-foreground">{agent.name}</div>
+                  <div className="typography-ui-label truncate text-muted-foreground">{displayLabel(agent.name)}</div>
                   {agent.description ? (
                     <div className="typography-micro oc-truncate leading-tight text-muted-foreground">{agent.description}</div>
                   ) : null}
                 </div>
                 <Button
-                  size="xs"
+                  size="sm"
                   variant="outline"
+                  aria-busy={pendingToggleAgent === agent.name}
                   disabled={pendingToggleAgent === agent.name}
                   onClick={() => void setAgentDisabled(agent.name, false)}
-                  aria-label={t('settings.agents.sidebar.actions.enableAria', { name: agent.name })}
+                  aria-label={t('settings.agents.sidebar.actions.enableAria', { name: displayLabel(agent.name) })}
                 >
-                  {t('settings.agents.sidebar.actions.enable')}
+                  <ButtonFeedback state={pendingToggleAgent === agent.name ? 'pending' : null}>{t('settings.agents.sidebar.actions.enable')}</ButtonFeedback>
                 </Button>
               </div>
             ))}
@@ -438,20 +439,19 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
           <DialogHeader>
             <DialogTitle>{t('settings.agents.sidebar.dialog.deleteTitle')}</DialogTitle>
             <DialogDescription>
-              {t('settings.agents.sidebar.dialog.deleteDescription', { name: confirmDeleteAgent?.name ?? '' })}
+              {t('settings.agents.sidebar.dialog.deleteDescription', { name: confirmDeleteAgent ? deleteLabel(confirmDeleteAgent.name) : '' })}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button
-              size="sm"
               variant="ghost"
               onClick={closeConfirmDeleteDialog}
               disabled={isConfirmDeletePending}
             >
               {t('settings.common.actions.cancel')}
             </Button>
-            <Button size="sm" onClick={handleConfirmDelete} disabled={isConfirmDeletePending}>
-              {t('settings.common.actions.delete')}
+            <Button variant="destructive-confirm" onClick={handleConfirmDelete} aria-busy={isConfirmDeletePending} disabled={isConfirmDeletePending}>
+              <ButtonFeedback state={isConfirmDeletePending ? 'pending' : null}>{t('settings.common.actions.delete')}</ButtonFeedback>
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -469,7 +469,6 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
             value={renameNewName}
             onChange={(e) => setRenameNewName(e.target.value)}
             placeholder={t('settings.agents.sidebar.renameDialog.placeholder')}
-            className="text-foreground placeholder:text-muted-foreground"
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 handleRenameAgent();
@@ -478,13 +477,12 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
           />
           <DialogFooter>
             <Button
-              size="sm"
               variant="ghost"
               onClick={() => setRenameDialogAgent(null)}
             >
               {t('settings.common.actions.cancel')}
             </Button>
-            <Button size="sm" onClick={handleRenameAgent}>
+            <Button onClick={handleRenameAgent}>
               {t('settings.common.actions.rename')}
             </Button>
           </DialogFooter>
@@ -502,7 +500,6 @@ interface AgentListItemProps {
   onRename?: () => void;
   onDuplicate: () => void;
   onDisable?: () => void;
-  getAgentModeIcon: (mode?: string) => React.ReactNode;
   isMenuOpen: boolean;
   onMenuOpenChange: (open: boolean) => void;
 }
@@ -515,7 +512,6 @@ const AgentListItem: React.FC<AgentListItemProps> = ({
   onRename,
   onDuplicate,
   onDisable,
-  getAgentModeIcon,
   isMenuOpen,
   onMenuOpenChange,
 }) => {
@@ -556,12 +552,12 @@ const AgentListItem: React.FC<AgentListItemProps> = ({
       <div className="flex min-w-0 flex-1 items-center">
         <button
           onClick={onSelect}
-          className="flex min-w-0 flex-1 flex-col gap-0 rounded-sm text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex min-w-0 flex-1 flex-col gap-0 rounded-sm text-start oc-control-focus outline-none"
           tabIndex={0}
         >
           <div className="flex items-center gap-1.5">
             <span className="typography-ui-label font-normal truncate text-foreground">
-              {agent.name}
+              {agentLabel(agent, t)}
             </span>
             {getAgentModeIcon(agent.mode)}
             {(extAgent.scope || isAgentBuiltIn(agent)) && (
@@ -580,9 +576,9 @@ const AgentListItem: React.FC<AgentListItemProps> = ({
 
         <DropdownMenu open={isMenuOpen} onOpenChange={(open) => { if (open) setIsContextMenuOpen(false); onMenuOpenChange(open); }}>
           <DropdownMenuTrigger asChild>
-            <Button size="sm"
+            <Button size="icon"
               variant="ghost"
-              className="h-6 w-6 px-0 flex-shrink-0 -me-1 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 pointer-fine:hidden"
+              className="size-6 flex-shrink-0 -me-1 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100 pointer-fine:hidden"
             >
               <Icon name="more" className="h-3.5 w-3.5" />
             </Button>

@@ -1,0 +1,191 @@
+namespace core
+
+priv fn ln_text(c: Call, v: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, v)? == .Text { return c.text(v)? }
+    ""
+}
+
+priv fn ln_category_of(c: Call, value: u64, fallback: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    match ln_text(c, value)? {
+        "triage" | "backlog" | "canceled" => value,
+        "duplicate" => c.string("canceled")?,
+        "unstarted" => c.string("todo")?,
+        "started" => c.string("in-progress")?,
+        "completed" => c.string("done")?,
+        _ => fallback,
+    }
+}
+
+pub fn ln_category(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    ln_category_of(c, c.arg(0), c.null())?
+}
+
+priv fn ln_priority_of(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? != .Number { return c.null() }
+    let name = ln_priority_name(core.napi.js_f64(c.env, value)?)
+    if name.is_empty() { return c.null() }
+    c.string(name)?
+}
+
+pub fn ln_priority(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { ln_priority_of(c, c.arg(0))? }
+
+pub fn ln_status_filter(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    match ln_text(c, c.arg(0))? {
+        "open" | "all" | "backlog" | "todo" | "inReview" | "canceled" | "duplicate" => c.arg(0),
+        "done" => c.string("completed")?,
+        "in-progress" => c.string("started")?,
+        _ => c.null(),
+    }
+}
+
+pub fn ln_url(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let url = c.arg(0)
+    let protocol = ln_field(c, url, "protocol")?
+    if protocol != "http:" && protocol != "https:" { return c.null() }
+    let host = ln_field(c, url, "hostname")?
+    if host != "linear.app" && host != "www.linear.app" { return c.null() }
+    let found = other_match(c, ln_field(c, url, "pathname")?, c.text(c.arg(1))?)?
+    if !core.napi.js_truthy(c.env, found)? { return c.null() }
+    c.method(core.napi.js_at(c.env, found, 1)?, "toUpperCase", [])?
+}
+
+priv fn ln_default(c: Call, row: u64, key: str, fallback: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let v = pref_get(c, row, key)?
+    let kind = core.napi.js_type(c.env, v)?
+    if kind == .Null || kind == .Undefined { return fallback }
+    v
+}
+
+priv fn ln_person(c: Call, row: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !pref_record(c, row)? { return c.null() }
+    let name = c.get(row, "name")?
+    if !core.napi.js_truthy(c.env, name)? { name = c.get(row, "displayName")? }
+    let avatar = c.get(row, "avatarUrl")?
+    let named = core.napi.js_truthy(c.env, name)?
+    let pictured = core.napi.js_truthy(c.env, avatar)?
+    if !named && !pictured { return c.null() }
+    let out = ln_one(c, "name", if named { name } else { c.null() })?
+    c.set(out, "avatarUrl", if pictured { avatar } else { c.null() })?
+    out
+}
+
+pub fn ln_tracker_auth(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let status = c.arg(0)
+    let connected = core.napi.js_truthy(c.env, pref_get(c, status, "connected")?)?
+    let out = ln_one(c, "connected", c.boolean(connected))?
+    if !connected { return out }
+    let accounts: Vec<u64> = []
+    let current = c.null()
+    for row in ln_rows(c, c.get(status, "workspaces")?)? {
+        let account = ln_fields(c, row, ["id"])?
+        c.set(account, "name", ln_default(c, row, "name", c.null())?)?
+        c.set(account, "user", ln_person(c, c.get(row, "user")?)?)?
+        let active = ln_true(c, row, "current")?
+        c.set(account, "current", c.boolean(active))?
+        c.set(account, "authorizedAt", linear_number(c, c.get(row, "authorizedAt")?)?)?
+        if active && !pref_record(c, current)? { current = account }
+        accounts.push(account)
+    }
+    c.set(out, "account", current)?
+    c.set(out, "accounts", core.napi.js_list(c.env, accounts)?)?
+    out
+}
+
+priv fn ln_tracker_item(c: Call, row: u64, full: bool, depth: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, row)? { return c.null() }
+    if depth > 256 { core.napi.js_raise(c.env, "RangeError", "Maximum call stack size exceeded")? }
+    let out = ln_one(c, "provider", c.string("linear")?)?
+    for key in ["id", "identifier", "title", "url"] { c.set(out, key, c.get(row, key)?)? }
+    let state = c.get(row, "state")?
+    let view = c.null()
+    if core.napi.js_truthy(c.env, state)? {
+        view = ln_one(c, "id", ln_default(c, state, "id", c.null())?)?
+        c.set(view, "name", ln_default(c, state, "name", c.string("")?)?)?
+        c.set(view, "category", ln_category_of(c, c.get(state, "type")?, c.null())?)?
+    }
+    c.set(out, "state", view)?
+    c.set(out, "priority", ln_priority_of(c, c.get(row, "priority")?)?)?
+    c.set(out, "assignee", ln_person(c, c.get(row, "assignee")?)?)?
+    let team = c.get(row, "team")?
+    let container = c.null()
+    if core.napi.js_truthy(c.env, team)? {
+        container = ln_fields(c, team, ["id", "key", "name"])?
+        c.set(container, "key", ln_default(c, team, "key", c.null())?)?
+    }
+    c.set(out, "container", container)?
+    c.set(out, "updatedAt", ln_default(c, row, "updatedAt", c.null())?)?
+    let labels = c.get(row, "labels")?
+    if core.napi.js_is_array(c.env, labels)? {
+        let mapped: Vec<u64> = []
+        for label in ln_rows(c, labels)? {
+            let item = ln_fields(c, label, ["id", "name"])?
+            c.set(item, "color", ln_default(c, label, "color", c.null())?)?
+            mapped.push(item)
+        }
+        c.set(out, "labels", core.napi.js_list(c.env, mapped)?)?
+    }
+    if profile_has(c, row, "parent")? { c.set(out, "parent", ln_tracker_item(c, c.get(row, "parent")?, false, depth + 1)?)? }
+    if profile_has(c, row, "subIssueProgress")? {
+        let p = c.get(row, "subIssueProgress")?
+        c.set(out, "progress", if core.napi.js_truthy(c.env, p)? { ln_fields(c, p, ["total", "done", "more"])? } else { c.null() })?
+    }
+    if full {
+        c.set(out, "description", ln_default(c, row, "description", c.null())?)?
+        let comments: Vec<u64> = []
+        for comment in ln_rows(c, c.get(row, "comments")?)? {
+            let item = ln_fields(c, comment, ["id", "body"])?
+            c.set(item, "createdAt", ln_default(c, comment, "createdAt", c.null())?)?
+            c.set(item, "author", ln_person(c, c.get(comment, "user")?)?)?
+            comments.push(item)
+        }
+        c.set(out, "comments", core.napi.js_list(c.env, comments)?)?
+        let children: Vec<u64> = []
+        for child in ln_rows(c, c.get(row, "subIssues")?)? { children.push(ln_tracker_item(c, child, false, depth + 1)?) }
+        c.set(out, "children", core.napi.js_list(c.env, children)?)?
+        c.set(out, "childrenMore", c.boolean(ln_true(c, row, "subIssuesMore")?))?
+    }
+    out
+}
+
+pub fn ln_tracker_result(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.arg(0)
+    let mode = c.text(c.arg(1))?
+    if core.napi.js_same(c.env, c.get(result, "connected")?, c.boolean(false))? { return ln_one(c, "connected", c.boolean(false))? }
+    let out = ln_one(c, "connected", c.boolean(true))?
+    if mode == "item" {
+        c.set(out, "item", ln_tracker_item(c, c.get(result, "issue")?, true, 0)?)?
+        return out
+    }
+    let items: Vec<u64> = []
+    if mode == "states" {
+        for row in ln_rows(c, c.get(result, "states")?)? {
+            let item = ln_fields(c, row, ["id", "name"])?
+            c.set(item, "category", ln_category_of(c, c.get(row, "type")?, c.null())?)?
+            c.set(item, "position", c.get(row, "position")?)?
+            items.push(item)
+        }
+        c.set(out, "states", core.napi.js_list(c.env, items)?)?
+        return out
+    }
+    for row in ln_rows(c, c.get(result, "issues")?)? {
+        if mode == "list" {
+            items.push(ln_tracker_item(c, row, false, 0)?)
+            continue
+        }
+        let state = c.get(row, "state")?
+        let kind = ln_field(c, state, "type")?
+        if kind.is_empty() { continue }
+        let item = ln_fields(c, row, ["identifier", "title"])?
+        let view = ln_one(c, "name", ln_default(c, state, "name", c.string("")?)?)?
+        c.set(view, "category", ln_category_of(c, c.string(kind)?, c.string("todo")?)?)?
+        c.set(view, "type", c.string(kind)?)?
+        c.set(item, "state", view)?
+        items.push(item)
+    }
+    c.set(out, "items", core.napi.js_list(c.env, items)?)?
+    if mode == "list" {
+        c.set(out, "cursor", ln_default(c, result, "cursor", c.null())?)?
+        c.set(out, "hasMore", c.boolean(ln_true(c, result, "hasMore")?))?
+    }
+    out
+}

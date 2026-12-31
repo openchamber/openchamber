@@ -1,0 +1,91 @@
+namespace core
+
+priv fn probe_running(c: Call, job: u64, now: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is(c.env, c.get(job, "status")?, "running")? &&
+        (!core.napi.js_is(c.env, c.get(job, "kind")?, "image")? || core.napi.js_f64(c.env, now)? - delta_count(c, job, "startedAt")? <= 1860000.0)
+}
+
+pub fn core_running_job(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(probe_running(c, c.arg(0), c.arg(1))?)
+}
+
+pub fn core_probe_jobs(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mode = c.text(c.arg(0))?
+    let rows = Vec.new<u64>()
+    let check = false
+    for row in folder_rows(c, c.arg(1))? {
+        if mode == "shell" {
+            let id = event_field(c, c.get(row, "metadata")?, "sessionID")?
+            if !event_text(c, id)? || !core.napi.js_is(c.env, c.get(row, "status")?, "running")? { continue }
+            let out = c.object()?
+            c.set(out, "sessionID", id)?
+            c.set(out, "command", c.get(row, "command")?)?
+            c.set(out, "startedAt", c.get(c.get(row, "time")?, "started")?)?
+            rows.push(out)
+        } else if mode == "jobs" {
+            let out = draft_pick(c, row, ["id", "kind", "status", "title", "sessionID", "command", "childSessionID"])?
+            c.set(out, "startedAt", c.get(c.get(row, "time")?, "started")?)?
+            rows.push(out)
+        } else {
+            let subagent = core.napi.js_is(c.env, c.get(row, "kind")?, "subagent")?
+            let child = c.get(row, "childSessionID")?
+            if mode == "active" {
+                if subagent && event_text(c, child)? && !core.napi.js_truthy(c.env, c.get(c.arg(2), c.text(child)?)?)? { continue }
+                rows.push(row)
+            } else {
+                if (subagent && !core.napi.js_is_true(c.env, c.arg(3))?) || !probe_running(c, row, c.arg(2))? { continue }
+                if subagent && event_text(c, child)? { check = true }
+                rows.push(draft_pick(c, row, ["id", "kind", "sessionID", "command", "childSessionID", "startedAt"])?)
+            }
+        }
+    }
+    let jobs = core.napi.js_list(c.env, rows)?
+    if mode != "running" { return jobs }
+    let result = c.object()?
+    c.set(result, "check", c.boolean(check))?
+    c.set(result, "jobs", jobs)?
+    result
+}
+
+pub fn core_probe_walk(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let id = c.get(state, "id")?
+    let active = c.get(state, "active")?
+    let parents = c.get(state, "parents")?
+    let visited = c.get(state, "visited")?
+    let signal = c.get(state, "signal")?
+    let current = c.get(state, "current")?
+    while true {
+        if !event_text(c, current)? || delta_count(c, visited, "size")? >= 8.0 {
+            let _ = c.method(visited, "clear", [])?
+            let next = c.method(active, "next", [])?
+            if work_on(c, next, "done")? {
+                if work_on(c, state, "unknown")? { return c.null() }
+                return c.boolean(false)
+            }
+            current = c.get(next, "value")?
+            if core.napi.js_same(c.env, current, id)? { current = c.null(); continue }
+        }
+        if !event_text(c, current)? { continue }
+        if work_on(c, signal, "aborted")? { return c.null() }
+        if !folder_has(c, parents, current)? {
+            c.set(state, "current", current)?
+            return current
+        }
+        let parent = c.method(parents, "get", [current])?
+        if folder_has(c, visited, current)? || missing_value(c, parent)? {
+            c.set(state, "unknown", c.boolean(true))?
+            current = c.null()
+            continue
+        }
+        let _ = c.method(visited, "add", [current])?
+        current = c.get(parent, "id")?
+        if core.napi.js_same(c.env, current, id)? {
+            if !work_on(c, state, "direct")? || delta_count(c, visited, "size")? == 1.0 || work_on(c, parent, "viaWorkflowLink")? {
+                return c.boolean(true)
+            }
+            current = c.null()
+        }
+    }
+    c.null()
+}

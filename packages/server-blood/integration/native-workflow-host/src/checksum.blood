@@ -1,0 +1,48 @@
+namespace wfhost
+
+// Psychoscript 0.20.0 Code.hashOf, two 32-bit words. Only the checksum
+// goes into the file. The receiving VM compiles its own instructions.
+@derive(Copy)
+priv struct Stamp { a:u64, b:u64 }
+priv fn mix_word(mut h: Stamp, n: u64) {
+    h.a = ((h.a ^ (n & 255))*16777619) & 0xffffffff
+    h.a = ((h.a ^ ((n >> 8) & 255))*16777619) & 0xffffffff
+    h.b = ((h.b ^ ((n >> 16) & 255))*16777619) & 0xffffffff
+    h.b = ((h.b ^ ((n >> 24) & 255))*0xff000193) & 0xffffffff
+}
+priv fn mix_words(mut h: Stamp, v: Vec<u64>) {
+    mix_word(mut h,v.len())
+    for n in v { mix_word(mut h,n) }
+}
+priv fn mix_string(mut h: Stamp, s: str) {
+    mix_word(mut h,units(s))
+    for c in s.chars() {
+        let n = c.to_u64()
+        if n < 65536 { mix_word(mut h,n) }
+        else {
+            mix_word(mut h,55296+((n-65536)>>10))
+            mix_word(mut h,56320+((n-65536)&1023))
+        }
+    }
+}
+priv fn stamp_function(mut h: Stamp, index:u64, locals:u64, peak:u64, code:Vec<u64>, captures:Vec<u64>, handlers:Vec<u64>, sites:Vec<u64>, pool:Vec<str>) {
+    for n in [index,0,if index == 30 { 11 } else { 9 },0,0,locals,peak] { mix_word(mut h,n) }
+    mix_words(mut h,code)
+    mix_words(mut h,captures)
+    mix_words(mut h,handlers)
+    mix_word(mut h,0)
+    mix_words(mut h,sites)
+    mix_word(mut h,pool.len())
+    for value in pool { mix_word(mut h,1); mix_string(mut h,value) }
+}
+priv fn stamp_hex(h: Stamp) -> str {
+    let digits = "0123456789abcdef"
+    let result = ""
+    for word in [h.a,h.b] {
+        for i in 0..8 {
+            let pos = (word >> ((7-i)*4)) & 15
+            result.push(digits[pos..pos+1])
+        }
+    }
+    move result
+}

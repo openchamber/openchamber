@@ -1,0 +1,30 @@
+namespace ocdiagnostics
+
+priv fn report(profile: str) -> str needs { std.os.Libc, Native } {
+    let journal = Journal.new()
+    let s = journal.snapshot(0)
+    s.files(profile, 3000, "")
+}
+
+// Uses no shell, so it also runs on Windows apart from the link.
+test "the tail of a large log is read and links are refused" {
+    provide { std.sys.Host, std.os.Libc, Native } {
+        let tmp = std.r#test.TempDir.with_prefix("ocdiagnostics") catch {
+            std.sys.IoError { .. } => { assert false; return }
+        }
+        defer tmp.close_quiet()
+        let root = ocdirlock.admitted(tmp.path())
+        let line = "${std.text.repeat("x", 1023)}\n"
+        assert (try std.sys.Fs.make_dir_all("$root/logs")).is_ok()
+        assert (try std.sys.write_text("$root/logs/openchamber-3000.log", std.text.repeat(line, 600))).is_ok()
+        let found = report(root)
+        assert found.contains("\"source\":\"web\",\"status\":\"truncated\",\"omitted\":0,\"filtered\":511")
+        assert found.contains("\"source\":\"update\",\"status\":\"missing\"")
+        for path in ["relative", "$root/", "$root/none"] {
+            assert report(path).contains("\"source\":\"web\",\"status\":\"unavailable\"")
+        }
+        if std.os.target() is .Windows { return }
+        assert (try std.os.symlink(root, "$root/link")).is_ok()
+        assert report("$root/link").contains("\"source\":\"web\",\"status\":\"unavailable\"")
+    }
+}

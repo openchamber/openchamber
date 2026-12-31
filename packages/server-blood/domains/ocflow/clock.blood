@@ -1,0 +1,84 @@
+namespace ocflow
+
+// Only the local trigger writer owns this exchange. Event continuations
+// require a separate host grant tied to the original subscription.
+pub struct ClockRun {
+    pub index: u64 = 0
+    pub directory: str
+    pub name: str
+    pub source: str
+    pub fingerprint: str
+    pub due: u64
+    pub now: u64
+    pub rule: std.json.Value
+    pub description: str
+    pub phases: Vec<str>
+}
+
+pub fn ClockRun.id(c: ClockRun) -> str {
+    let digest = std.enc.hex_32(std.crypto.sha256("cron\0${c.directory}\0${c.name}\0${c.index}\0${c.due}"))
+    "wf_${digest[0..32]}"
+}
+
+priv fn occurrence_state(r: Run) -> bool {
+    finished(r) || (!r.read_only && !r.items.is_empty() &&
+        (r.state == "waiting" || r.state == "running" || r.state == "stopping"))
+}
+
+priv fn clock_record(r: Run, trigger: std.json.Value, args: std.json.Value) -> bool {
+    let payload = field(args,"trigger")
+    if text(trigger,"kind") == "event" { return event_record(r,trigger,payload) }
+    let index = field(trigger,"index").as_u64() ?? return false
+    if r.delivery_id != "" || r.name != r.saved || r.attempt != 1 ||
+        !occurrence_state(r) || !only(trigger,["kind","index","key"]) || text(trigger,"kind") != "cron" ||
+        index >= 10 || text(trigger,"key") != hash("${r.directory}\0${r.saved}") ||
+        text(payload,"kind") != "cron" || text(payload,"cron") == "" { return false }
+    let at = std.time.parse_rfc3339(text(payload,"scheduledFor")) ?? return false
+    if at.ns <= 0 || at.ns % 60000000000 != 0 { return false }
+    let due = at.ns.to_u64()/1000000
+    let digest = std.enc.hex_32(std.crypto.sha256("cron\0${r.directory}\0${r.name}\0$index\0$due"))
+    due <= r.started && r.id == "wf_${digest[0..32]}"
+}
+
+pub fn clock_history(raw: str, row: std.json.Value, directory: str, source: str) -> bool {
+    let r = decode_journal(raw,text(row,"id")) ?? return false
+    r.directory == directory && r.owner == "" && r.script == source &&
+        r.saved == text(row,"savedName") && summary(r) == row.encode()
+}
+
+pub fn clock_run(root: str, c: ClockRun, frame: Frame) -> Reply needs { std.sys.Fs } {
+    let denied = error(403,"Invalid local workflow occurrence")
+    if c.due == 0 || c.due > c.now || c.due >= 2147483648000 || c.due % 60000 != 0 ||
+        text(c.rule,"cron") == "" { return denied }
+    let time = std.time.format_rfc3339(std.time.Timestamp { ns: c.due.to_i64()*1000000 })
+    let iso = "${time[0..19]}.000Z"
+    let args = "{\"trigger\":{\"kind\":\"cron\",\"cron\":${quoted(text(c.rule,"cron"))},\"timezone\":${field(c.rule,"timezone").encode()},\"scheduledFor\":\"$iso\"}}"
+    local_occurrence(root,c,c.id(),"cron",args,frame)
+}
+
+priv fn local_occurrence(root: str, c: ClockRun, id: str, kind: str, args: str, frame: Frame)
+    -> Reply needs { std.sys.Fs } {
+    if c.index >= 10 || !token(c.name,"name",64) || c.source == "" || units(c.source) > 100000 ||
+        c.fingerprint != std.enc.hex_32(std.crypto.sha256(c.source)) ||
+        !c.directory.starts_with("/") || c.directory.contains("\0") { return error(403,"Invalid local workflow occurrence") }
+    let dir = private_dir(root) ?? return error(503,"Missing workflow journal")
+    let key = hash("${c.directory}\0${c.name}")
+    let trigger = "{\"kind\":\"$kind\",\"index\":${c.index},\"key\":\"$key\"}"
+    if std.sys.Fs.exists("$dir/$id.json") ?? return error(503,"Workflow journal unavailable") {
+        if kind == "event" {
+            let previous = load(dir,id) ?? return error(503,"Workflow receipt unavailable")
+            if previous.script != c.source || previous.directory != c.directory || previous.saved != c.name ||
+                previous.trigger != trigger || previous.args != args { return error(403,"Workflow receipt mismatch") }
+        }
+        return error(409,"Workflow already started")
+    }
+    let run = Run { id:id.clone(), owner: "", directory: c.directory.clone(), script: c.source.clone(),
+        args:args.clone(), name: c.name.clone(), description: c.description.clone(), phases: c.phases.clone(),
+        saved: c.name.clone(), panel: true, created: c.now, started: c.now, state: "running", attempt: 1,
+        trigger }
+    let scope = Scope { caller: "host", session: "", directory: c.directory.clone(), allowed: true,
+        enabled: true, policy: true, auto: "never", lead: false, worker: false, now: c.now,
+        fresh: run.id.clone(), message: "", saved_name: c.name.clone(), source: c.source.clone(),
+        catalog: "[]", approvals: [], machines: [] }
+    interpret(dir,mut run,scope,frame)
+}

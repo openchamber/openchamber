@@ -1,0 +1,477 @@
+/// 2-tier hierarchical timing wheel for [[Reactor]] connection deadlines: `64 × 250 ms` L0
+/// buckets (`16 s` span), `64 × 16 s` L1 buckets (`1,024 s` span), and one overflow bucket beyond
+/// `1,024 s`.
+///
+/// Buckets are aligned to absolute tick boundaries (`tick = ms / 250`, `l1_tick = tick >> 6`,
+/// `l2_tick = tick >> 12`). Because `u64.MAX / 250 < 2^56`, tick arithmetic never overflows and
+/// both `0` and `u64.MAX` are valid deadlines. Exact millisecond deadlines are preserved per slot:
+/// `next` returns the exact global minimum `due_ms`, `due_of` reads a slot's deadline in `O(1)`,
+/// and `pop_due(now_ms)` removes and returns one armed slot with `due_ms <= now_ms` (or `None`
+/// when nothing is due).
+///
+/// Partition invariant: let `c0 = cur_tick & 63`, `c1 = cur_tick >> 6`, `c1i = c1 & 63`, and
+/// `c2 = c1 >> 6`.
+/// - Every L0 bucket `i < c0` is empty; `L0[c0]` holds only slots with `due / 250 <= cur_tick`
+///   (including any out-of-order deadline earlier than `cur_tick * 250`); every `L0[i]` with
+///   `i > c0` holds only slots with `due / 250 == (c1 << 6) | i`.
+/// - Every L1 bucket `j <= c1i` is empty; every `L1[j]` with `j > c1i` holds only slots with
+///   `(due / 250) >> 6 == (c2 << 6) | j`.
+/// - Overflow bucket `128` holds only slots with `(due / 250) >> 12 > c2`.
+/// - `l0_mask` and `l1_mask` mark non-empty buckets, so the lowest set bit is always the earliest
+///   occupied bucket and holds the global minimum deadline.
+///
+/// Covers [[TimerWheel]], [[TimerWheel.new]], [[TimerWheel.set]], [[TimerWheel.next]],
+/// [[TimerWheel.next_cached]], [[TimerWheel.pop_due]], [[TimerWheel.due_of]], [[TimerWheel.len]],
+/// [[TimerWheel.is_empty]].
+namespace http
+
+/// Sentinel `prev` / `next` / `head` / `tail` index marking the end of a bucket list.
+priv const WHEEL_NONE: u32 = 0xffff_ffffu32
+
+/// Number of address bits and buckets in tier 0 (`64 × 250 ms = 16,000 ms`).
+priv const L0_BITS: u64 = 6u64
+priv const L0_LEN: u64 = 64u64
+priv const L0_MASK: u64 = 63u64
+priv const L0_TICK_MS: u64 = 250u64
+
+/// Number of address bits and buckets in tier 1 (`64 × 16,000 ms = 1,024,000 ms`).
+priv const L1_BITS: u64 = 6u64
+priv const L1_MASK: u64 = 63u64
+priv const L1_OFFSET: u64 = 64u64
+priv const L2_SHIFT: u64 = 12u64
+
+/// Bucket index for deadlines beyond the active 1,024 s L2 epoch (`0..64` L0, `64..128` L1).
+priv const OVF_BUCKET: u64 = 128u64
+priv const BUCKET_COUNT: u64 = 129u64
+
+/// `TimerWheel.buckets` tag for an unarmed slot (1 byte per slot, kept outside `WheelSlot`).
+priv const BUCKET_UNARMED: u8 = 255u8
+
+/// Exact deadline and intrusive doubly-linked list pointers for one slot (16 bytes inline).
+@derive(Copy)
+priv struct WheelSlot {
+    priv due: u64,
+    priv prev: u32,
+    priv next: u32,
+}
+
+/// One optional millisecond deadline per dense caller-owned slot in a 2-tier hierarchical wheel.
+/// Nothing is heap-allocated until a slot is armed, and steady-state `set`, cancel, `next`, and
+/// `pop_due` perform zero heap allocations once `slots` has grown to the highest slot index.
+pub struct TimerWheel {
+    priv slots: Vec<WheelSlot>,
+    priv buckets: Vec<u8>,
+    priv heads: [u32; 129],
+    priv tails: [u32; 129],
+    /// Exact minimum `due` when the bucket's dirty bit is clear; strict lower bound on all slots
+    /// in the non-empty bucket when dirty (so `now_ms <= min_due[b]` still rules out a match).
+    priv min_due: [u64; 129],
+    /// Number of slots equal to `min_due[b]` when clean (`>= 1` for a non-empty clean bucket).
+    priv min_count: [u32; 129],
+    priv l0_mask: u64,
+    priv l1_mask: u64,
+    priv l0_dirty: u64,
+    priv l1_dirty: u64,
+    priv ovf_dirty: bool,
+    priv cur_tick: u64,
+    priv cur_tick_speculative: bool,
+    priv len: u64,
+}
+
+/// An empty timer wheel. Nothing is allocated until a slot is armed.
+pub fn TimerWheel.new() -> TimerWheel {
+    TimerWheel {
+        slots: [],
+        buckets: [],
+        heads: [WHEEL_NONE; 129],
+        tails: [WHEEL_NONE; 129],
+        min_due: [0u64; 129],
+        min_count: [0u32; 129],
+        l0_mask: 0u64,
+        l1_mask: 0u64,
+        l0_dirty: 0u64,
+        l1_dirty: 0u64,
+        ovf_dirty: false,
+        cur_tick: 0u64,
+        cur_tick_speculative: false,
+        len: 0u64,
+    }
+}
+
+/// Number of currently armed slots.
+@inline
+@budget(max_heap_allocs: 0)
+pub fn TimerWheel.len(w: TimerWheel) -> u64 {
+    w.len
+}
+
+/// Whether no slot has an armed deadline.
+@inline
+@budget(max_heap_allocs: 0)
+pub fn TimerWheel.is_empty(w: TimerWheel) -> bool {
+    w.len == 0u64
+}
+
+/// Exact armed deadline of `slot`, or `None` when unarmed or out of range.
+@inline
+@budget(max_heap_allocs: 0)
+pub fn TimerWheel.due_of(w: TimerWheel, slot: u64) -> Option<u64> {
+    if slot >= w.buckets.len() || w.buckets[slot] == BUCKET_UNARMED { return .None }
+    .Some(w.slots[slot].due)
+}
+
+/// Arms `slot` with exact millisecond deadline `due`, moves an existing deadline (re-arming to
+/// the same value is an `O(1)` no-op), or (`None`) cancels it.
+pub fn TimerWheel.set(mut w: TimerWheel, slot: u64, due: Option<u64>) requires slot < std.u32.MAX_U64 {
+    if due is .Some(value) {
+        while w.buckets.len() <= slot {
+            w.slots.push(WheelSlot { due: 0u64, prev: WHEEL_NONE, next: WHEEL_NONE })
+            w.buckets.push(BUCKET_UNARMED)
+        }
+        if w.buckets[slot] != BUCKET_UNARMED {
+            if w.slots[slot].due == value { return }
+            unlink_slot(mut w, slot)
+        }
+        if w.len == 0u64 {
+            w.cur_tick = value / L0_TICK_MS
+            w.cur_tick_speculative = true
+        }
+        let dst: u64 = bucket_for(w.cur_tick, value)
+        link_into(mut w, slot.to_u32(), value, dst)
+        w.len = w.len + 1u64
+    } else {
+        if slot >= w.buckets.len() || w.buckets[slot] == BUCKET_UNARMED { return }
+        unlink_slot(mut w, slot)
+    }
+}
+
+/// Exact smallest `due_ms` across all armed slots, or `None` when empty.
+@budget(max_heap_allocs: 0)
+pub fn TimerWheel.next(w: TimerWheel) -> Option<u64> {
+    let b: u64 = first_bucket(w)
+    if b == BUCKET_COUNT { return .None }
+    if !is_dirty(w, b) { return .Some(w.min_due[b]) }
+    let (best, _): (u64, u32) = scan_bucket_min(w, b)
+    .Some(best)
+}
+
+/// Like [[TimerWheel.next]], caching a recomputed bucket minimum so repeated calls stay `O(1)`.
+@budget(max_heap_allocs: 0)
+pub fn TimerWheel.next_cached(mut w: TimerWheel) -> Option<u64> {
+    let b: u64 = first_bucket(w)
+    if b == BUCKET_COUNT { return .None }
+    if is_dirty(w, b) { refresh_bucket_min(mut w, b) }
+    .Some(w.min_due[b])
+}
+
+/// Removes and returns one armed slot whose `due_ms <= now_ms`, or `None` when nothing is due.
+@budget(max_heap_allocs: 0)
+pub fn TimerWheel.pop_due(mut w: TimerWheel, now_ms: u64) -> Option<u64> {
+    if w.len == 0u64 { return .None }
+    let now_tick: u64 = now_ms / L0_TICK_MS
+    if w.cur_tick_speculative {
+        w.cur_tick_speculative = false
+        if now_tick < w.cur_tick {
+            let chain_head: u32 = WHEEL_NONE
+            let chain_tail: u32 = WHEEL_NONE
+            for b in 0u64..OVF_BUCKET {
+                if w.heads[b] == WHEEL_NONE { continue }
+                let b_tail: u32 = w.tails[b]
+                let b_head: u32 = detach_bucket(mut w, b)
+                if chain_head == WHEEL_NONE {
+                    chain_head = b_head
+                } else {
+                    w.slots[chain_tail.to_u64()].next = b_head
+                }
+                chain_tail = b_tail
+            }
+            w.cur_tick = now_tick
+            reinsert_chain(mut w, chain_head)
+        }
+    }
+    let now_l1: u64 = now_tick >> L0_BITS
+    let now_l2: u64 = now_l1 >> L1_BITS
+    loop {
+        let b: u64 = first_bucket(w)
+        if b == BUCKET_COUNT { return .None }
+        let c0: u64 = w.cur_tick & L0_MASK
+        let c1: u64 = w.cur_tick >> L0_BITS
+        let c2: u64 = c1 >> L1_BITS
+        if b < L0_LEN {
+            let b_tick: u64 = (c1 << L0_BITS) | b
+            if b == c0 {
+                if b_tick < now_tick { return pop_head(mut w, b) }
+                return pop_due_in_bucket(mut w, b, now_ms)
+            }
+            if b_tick > now_tick { return .None }
+            w.cur_tick = b_tick
+            if b_tick < now_tick { return pop_head(mut w, b) }
+            return pop_due_in_bucket(mut w, b, now_ms)
+        }
+        if b < OVF_BUCKET {
+            let b_l1: u64 = (c2 << L1_BITS) | (b - L1_OFFSET)
+            if b_l1 > now_l1 {
+                if now_tick > w.cur_tick { w.cur_tick = now_tick }
+                return .None
+            }
+            if b_l1 < now_l1 { return pop_head(mut w, b) }
+            let chain: u32 = detach_bucket(mut w, b)
+            w.cur_tick = b_l1 << L0_BITS
+            reinsert_chain(mut w, chain)
+            continue
+        }
+        if now_l2 <= c2 { return .None }
+        if w.ovf_dirty && w.min_due[OVF_BUCKET] < now_ms {
+            refresh_bucket_min(mut w, OVF_BUCKET)
+        }
+        if w.min_due[OVF_BUCKET] > now_ms || (w.ovf_dirty && w.min_due[OVF_BUCKET] == now_ms) {
+            let min_l2: u64 = (w.min_due[OVF_BUCKET] / L0_TICK_MS) >> L2_SHIFT
+            if now_l2 < min_l2 {
+                if now_tick > w.cur_tick { w.cur_tick = now_tick }
+                return .None
+            }
+        }
+        let chain: u32 = detach_bucket(mut w, OVF_BUCKET)
+        w.cur_tick = now_l2 << L2_SHIFT
+        reinsert_chain(mut w, chain)
+    }
+}
+
+/// Target bucket index for `due` relative to `cur_tick` (always `< BUCKET_COUNT`).
+@inline
+priv fn bucket_for(cur_tick: u64, due: u64) -> u64 {
+    let t: u64 = due / L0_TICK_MS
+    if t <= cur_tick { return cur_tick & L0_MASK }
+    let c1: u64 = cur_tick >> L0_BITS
+    let t1: u64 = t >> L0_BITS
+    if t1 == c1 { return t & L0_MASK }
+    if (t1 >> L1_BITS) == (c1 >> L1_BITS) { return L1_OFFSET + (t1 & L1_MASK) }
+    OVF_BUCKET
+}
+
+/// Index of the earliest non-empty bucket, or `BUCKET_COUNT` when empty.
+@inline
+priv fn first_bucket(w: TimerWheel) -> u64 {
+    if w.l0_mask != 0u64 { return w.l0_mask.trailing_zeros() }
+    if w.l1_mask != 0u64 { return L1_OFFSET + w.l1_mask.trailing_zeros() }
+    if w.heads[OVF_BUCKET] != WHEEL_NONE { return OVF_BUCKET }
+    BUCKET_COUNT
+}
+
+@inline
+priv fn is_dirty(w: TimerWheel, b: u64) -> bool requires b < BUCKET_COUNT {
+    if b < L0_LEN { return (w.l0_dirty & (1u64 << b)) != 0u64 }
+    if b < OVF_BUCKET { return (w.l1_dirty & (1u64 << (b - L1_OFFSET))) != 0u64 }
+    w.ovf_dirty
+}
+
+@inline
+priv fn set_dirty(mut w: TimerWheel, b: u64) requires b < BUCKET_COUNT {
+    if b < L0_LEN {
+        w.l0_dirty = w.l0_dirty | (1u64 << b)
+    } else if b < OVF_BUCKET {
+        w.l1_dirty = w.l1_dirty | (1u64 << (b - L1_OFFSET))
+    } else {
+        w.ovf_dirty = true
+    }
+}
+
+@inline
+priv fn clear_dirty(mut w: TimerWheel, b: u64) requires b < BUCKET_COUNT {
+    if b < L0_LEN {
+        w.l0_dirty = w.l0_dirty & ~(1u64 << b)
+    } else if b < OVF_BUCKET {
+        w.l1_dirty = w.l1_dirty & ~(1u64 << (b - L1_OFFSET))
+    } else {
+        w.ovf_dirty = false
+    }
+}
+
+@inline
+priv fn set_mask(mut w: TimerWheel, b: u64) requires b < BUCKET_COUNT {
+    if b < L0_LEN {
+        w.l0_mask = w.l0_mask | (1u64 << b)
+    } else if b < OVF_BUCKET {
+        w.l1_mask = w.l1_mask | (1u64 << (b - L1_OFFSET))
+    }
+}
+
+@inline
+priv fn clear_mask(mut w: TimerWheel, b: u64) requires b < BUCKET_COUNT {
+    if b < L0_LEN {
+        w.l0_mask = w.l0_mask & ~(1u64 << b)
+    } else if b < OVF_BUCKET {
+        w.l1_mask = w.l1_mask & ~(1u64 << (b - L1_OFFSET))
+    }
+}
+
+/// Appends `slot_u32` (with deadline `due`) to bucket `b` without changing `w.len`.
+priv fn link_into(mut w: TimerWheel, slot_u32: u32, due: u64, b: u64) requires b < BUCKET_COUNT {
+    let slot: u64 = slot_u32.to_u64()
+    let tail: u32 = w.tails[b]
+    w.slots[slot] = WheelSlot { due, prev: tail, next: WHEEL_NONE }
+    w.buckets[slot] = b.to_u8()
+    if tail == WHEEL_NONE {
+        w.heads[b] = slot_u32
+        w.tails[b] = slot_u32
+        w.min_due[b] = due
+        w.min_count[b] = 1u32
+        set_mask(mut w, b)
+        clear_dirty(mut w, b)
+        return
+    }
+    w.slots[tail.to_u64()].next = slot_u32
+    w.tails[b] = slot_u32
+    let cur_min: u64 = w.min_due[b]
+    if is_dirty(w, b) {
+        if due <= cur_min {
+            w.min_due[b] = due
+            w.min_count[b] = 1u32
+            clear_dirty(mut w, b)
+        }
+    } else if due < cur_min {
+        w.min_due[b] = due
+        w.min_count[b] = 1u32
+    } else if due == cur_min {
+        w.min_count[b] = w.min_count[b] + 1u32
+    }
+}
+
+/// Unlinks armed `slot` from its bucket, updates `min_due` / `dirty` / occupancy, and decrements `w.len`.
+priv fn unlink_slot(mut w: TimerWheel, slot: u64) {
+    let b: u64 = w.buckets[slot].to_u64()
+    if b >= BUCKET_COUNT { return }
+    let entry: WheelSlot = w.slots[slot]
+    let prev: u32 = entry.prev
+    let next: u32 = entry.next
+    if prev == WHEEL_NONE {
+        w.heads[b] = next
+    } else {
+        w.slots[prev.to_u64()].next = next
+    }
+    if next == WHEEL_NONE {
+        w.tails[b] = prev
+    } else {
+        w.slots[next.to_u64()].prev = prev
+    }
+    w.buckets[slot] = BUCKET_UNARMED
+    w.slots[slot] = WheelSlot { due: 0u64, prev: WHEEL_NONE, next: WHEEL_NONE }
+    w.len = w.len - 1u64
+    if w.heads[b] == WHEEL_NONE {
+        w.min_due[b] = 0u64
+        w.min_count[b] = 0u32
+        clear_mask(mut w, b)
+        clear_dirty(mut w, b)
+    } else if !is_dirty(w, b) && entry.due == w.min_due[b] {
+        if w.min_count[b] > 1u32 {
+            w.min_count[b] = w.min_count[b] - 1u32
+        } else {
+            w.min_count[b] = 0u32
+            set_dirty(mut w, b)
+        }
+    }
+}
+
+/// Pops the head of `b` when the caller has already established every entry in `b` is due.
+@inline
+priv fn pop_head(mut w: TimerWheel, b: u64) -> Option<u64> requires b < BUCKET_COUNT {
+    let head: u32 = w.heads[b]
+    if head == WHEEL_NONE { return .None }
+    let slot: u64 = head.to_u64()
+    unlink_slot(mut w, slot)
+    .Some(slot)
+}
+
+/// Scans a bucket that may contain both due (`<= now_ms`) and future (`> now_ms`) slots, rotating
+/// skipped future heads to the tail so repeated `pop_due` calls do not re-walk the same prefix.
+/// When no slot is due, refreshes the exact `min_due` and `min_count` in the same pass.
+priv fn pop_due_in_bucket(mut w: TimerWheel, b: u64, now_ms: u64) -> Option<u64> requires b < BUCKET_COUNT {
+    if is_dirty(w, b) {
+        if now_ms <= w.min_due[b] { return .None }
+    } else if now_ms < w.min_due[b] {
+        return .None
+    }
+    let orig_tail: u32 = w.tails[b]
+    if orig_tail == WHEEL_NONE { return .None }
+    let (best, count): (u64, u32) = loop (best: u64 = std.u64.MAX, count: u32 = 0u32) {
+        let cur: u32 = w.heads[b]
+        let slot: u64 = cur.to_u64()
+        let entry: WheelSlot = w.slots[slot]
+        if entry.due <= now_ms {
+            unlink_slot(mut w, slot)
+            return .Some(slot)
+        }
+        let next_best: u64 = if count == 0u32 || entry.due < best { entry.due } else { best }
+        let next_count: u32 = if count == 0u32 || entry.due < best {
+            1u32
+        } else if entry.due == best {
+            count + 1u32
+        } else {
+            count
+        }
+        if cur == orig_tail { break (next_best, next_count) }
+        // `cur != orig_tail` guarantees at least two nodes remain in bucket `b`.
+        let nh: u32 = entry.next
+        let t: u32 = w.tails[b]
+        w.heads[b] = nh
+        w.slots[nh.to_u64()].prev = WHEEL_NONE
+        w.slots[t.to_u64()].next = cur
+        w.slots[slot].prev = t
+        w.slots[slot].next = WHEEL_NONE
+        w.tails[b] = cur
+        continue(next_best, next_count)
+    }
+    w.min_due[b] = best
+    w.min_count[b] = count
+    clear_dirty(mut w, b)
+    .None
+}
+
+priv fn scan_bucket_min(w: TimerWheel, b: u64) -> (u64, u32) requires b < BUCKET_COUNT {
+    let head: u32 = w.heads[b]
+    if head == WHEEL_NONE { return (0u64, 0u32) }
+    let first: WheelSlot = w.slots[head.to_u64()]
+    loop (cur: u32 = first.next, best: u64 = first.due, count: u32 = 1u32) {
+        if cur == WHEEL_NONE { break (best, count) }
+        let entry: WheelSlot = w.slots[cur.to_u64()]
+        if entry.due < best {
+            continue(entry.next, entry.due, 1u32)
+        } else if entry.due == best {
+            continue(entry.next, best, count + 1u32)
+        } else {
+            continue(entry.next, best, count)
+        }
+    }
+}
+
+priv fn refresh_bucket_min(mut w: TimerWheel, b: u64) requires b < BUCKET_COUNT {
+    let (best, count): (u64, u32) = scan_bucket_min(w, b)
+    w.min_due[b] = best
+    w.min_count[b] = count
+    clear_dirty(mut w, b)
+}
+
+/// Clears bucket `b` metadata and returns its former head pointer without changing `w.len`.
+priv fn detach_bucket(mut w: TimerWheel, b: u64) -> u32 requires b < BUCKET_COUNT {
+    let head: u32 = w.heads[b]
+    w.heads[b] = WHEEL_NONE
+    w.tails[b] = WHEEL_NONE
+    w.min_due[b] = 0u64
+    w.min_count[b] = 0u32
+    clear_mask(mut w, b)
+    clear_dirty(mut w, b)
+    head
+}
+
+/// Re-inserts every slot in a detached `next`-linked chain using the updated `w.cur_tick`.
+priv fn reinsert_chain(mut w: TimerWheel, head: u32) {
+    let cur: u32 = head
+    while cur != WHEEL_NONE {
+        let entry: WheelSlot = w.slots[cur.to_u64()]
+        let dst: u64 = bucket_for(w.cur_tick, entry.due)
+        if dst < BUCKET_COUNT {
+            link_into(mut w, cur, entry.due, dst)
+        }
+        cur = entry.next
+    }
+}

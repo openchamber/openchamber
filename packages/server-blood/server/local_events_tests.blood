@@ -1,0 +1,119 @@
+namespace server
+
+priv layer SettingsClient(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocpairing.Native } {
+    fn routes(mut b:http.RouterBuilder) fails { http.RouteConflict } {
+        managed_local_routes(mut b)?
+    }
+    fn check_head(meta:http.RequestMeta,req:http.Request) -> http.ExchangeHeadVerdict {
+        let verdict = admission(req,config,BrowserSession { blocked:true },true)
+        if verdict is .Proceed {
+            pages.with_mutex { mut p => p.calls.insert(meta.conn_id.slot,CallTicket { id:meta.request_id,browser:0,until:0 }) }
+        }
+        verdict
+    }
+    fn handle(meta:http.RequestMeta,mut req:http.Request,_body:http.CompletedBody) -> http.Outcome {
+        if meta.route_id == 851 {
+            return .Reply(managed_settings_save(req,meta,config,pages,Selection {},{ => false },{ => valid_profile(config) }))
+        }
+        if meta.route_id != 14 { return .Abort }
+        let reader = settings_reader(config)
+        defer { let _ = reader.into_inner() }
+        .Reply(settings(req,config,reader))
+    }
+}
+
+// Keep the SSE request open while the second client saves. End the test
+// stream after the next pull so a missing notice fails without a timeout.
+priv layer LocalEventClient(config:Access,pages:std.sync.Shared<std.sync.Mutex<Pages>>): http.Exchange
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, occapabilities.Idna, ocpairing.Native } {
+    fn routes(mut b:http.RouterBuilder) fails { http.RouteConflict } { owned_routes(mut b)? }
+    fn check_head(_meta:http.RequestMeta,req:http.Request) -> http.ExchangeHeadVerdict {
+        admission(req,config,BrowserSession { blocked:true },true)
+    }
+    fn handle(meta:http.RequestMeta,mut req:http.Request,_body:http.CompletedBody) -> http.Outcome {
+        open_local_events(pages,meta,req)
+    }
+    fn pull(meta:http.RequestMeta,flight:http.FlightId,mut out:std.bytes.Bytes) -> http.PullStep {
+        if flight.raw() != meta.request_id { return .Abort }
+        let frame = pages.with_mutex { mut p => local_frame(mut p.local_events,meta.request_id,std.sys.Clock.now(),machine_time) }
+        let .Some(data) = frame else { return .Abort }
+        out.push_str(data)
+        if !data.contains("openchamber:event-stream-ready") { return .Done }
+        provide { SettingsClient(config,pages) } {
+            let app = http.TestServer.new() ?? return .Abort
+            let saved = app.call(http.TestReq.put("/api/config/settings?surface=web&client=writer").host("localhost:4321")
+                .bearer("owner").body_json(r#"{"themeId":"fixture"}"#))
+            if saved.status != 200 { return .Abort }
+        }
+        .More
+    }
+}
+
+test "a managed OFF reader sees the writer and reloads the committed preference" {
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native, ImageData } {
+        let base = "/tmp/opencode/oc-test-${std.enc.hex_str(std.sys.Random.bytes(4)?)}"
+        for path in ["$base/root","$base/home","$base/profile",base.clone()] {
+            std.sys.Fs.make_dir_all(path)?
+            let dir = std.os.DirFd.open_dir(path)?
+            defer dir.close_quiet()
+            std.os.fchmod(dir.raw_fd(),0o700)?
+        }
+        let .Some(paths) = supervised_paths("$base/profile","$base/root") else { assert false; return }
+        let config = Access { root:"$base/root",port:4321,token:"owner",upstream:0,managed:true,
+            profile:paths.data.clone(),supervised:.Some(paths),policy:.Some(occapabilities.PolicyEnv.capture()),image:read_image() }
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        provide { SettingsClient(config,pages) } {
+            let app = http.TestServer.new()?
+            let get = http.TestReq.get("/api/config/settings?surface=web&client=reader").host("localhost:4321").bearer("owner")
+            let before = app.call(get)
+            assert before.status == 200 && field_text(std.json.Value.parse_bytes(before.body)?,"themeId") != "fixture"
+            let stream = provide { LocalEventClient(config,pages) } {
+                let listener = http.TestServer.new()?
+                listener.call(http.TestReq.get("/api/openchamber/events?browser=1").host("localhost:4321").bearer("owner"))
+            }
+            assert stream.status == 200 && stream.error.is_none()
+            let frames = std.text.from_utf8_slice(stream.body)?
+            assert frames.starts_with("data: {\"type\":\"openchamber:event-stream-ready\"")
+            let notice = r#"{"type":"openchamber:settings-changed","properties":{"source":"preferences","changedKeys":["themeId"],"client":"writer"}}"#
+            assert frames.ends_with("\n\ndata: $notice\n\n")
+            let after = app.call(get)
+            assert after.status == 200 && field_text(std.json.Value.parse_bytes(after.body)?,"themeId") == "fixture"
+        }
+    }
+}
+
+test "local OFF invalidations contain only web metadata" {
+    let args:Vec<(str,str)> = [("client","left")]
+    assert local_settings_notice(r#"{"themeId":"private"}"#,args) ==
+        .Some(r#"{"type":"openchamber:settings-changed","properties":{"source":"preferences","changedKeys":["themeId"],"client":"left"}}"#)
+    assert local_settings_notice(r#"{"projects":[{"path":"private"}]}"#,args) ==
+        .Some(r#"{"type":"openchamber:settings-changed","properties":{"source":"settings","changedKeys":["projects"],"client":"left"}}"#)
+    assert local_settings_notice("{}",args).is_none()
+    assert local_settings_notice(r#"{"projects":[],"activeProjectId":"b","projectAdditions":{"b":0}}"#,args) ==
+        .Some(r#"{"type":"openchamber:settings-changed","properties":{"source":"settings","changedKeys":["projects","activeProjectId"],"client":"left"}}"#)
+    assert local_settings_notice(r#"{"removedProjectIds":["b"],"projectRemovals":{"b":0}}"#,args) ==
+        .Some(r#"{"type":"openchamber:settings-changed","properties":{"source":"settings","changedKeys":["projects"],"client":"left"}}"#)
+    assert local_settings_notice(r#"{"projectAdditions":{"b":0},"projectRemovals":{}}"#,args).is_none()
+    assert local_event_client([("client","bad id")]).is_empty()
+    assert local_event_client([("client","left"),("client","right")]).is_empty()
+    assert local_draft_notice(std.bytes.of_str(r#"{"draft":{"text":"private","updatedAt":123}}"#)) ==
+        .Some(r#"{"type":"openchamber:session-drafts-changed","properties":{"updatedAt":123}}"#)
+    assert local_draft_notice(std.bytes.of_str(r#"{"draft":{}}"#)).is_none()
+}
+
+test "local OFF invalidations reach current readers only and drop slow readers" {
+        let streams = Map.new<u64,LocalEvents>()
+        for id in 1..3 { streams.insert(id,LocalEvents { due:50,interval:50,pending:"" }) }
+        queue_local_notice(mut streams,"first")
+        streams.insert(3,LocalEvents { due:50,interval:50,pending:"" })
+        assert local_frame(mut streams,3,10,{ => 42 }) == .Some("")
+        for id in 1..3 { assert local_frame(mut streams,id,20,{ => 42 }) == .Some("data: first\n\n") }
+        assert (local_frame(mut streams,1,50,{ => 42 }) ?? "").contains("openchamber:heartbeat")
+        assert local_frame(mut streams,1,51,{ => 42 }) == .Some("")
+        let large = "abcd"
+        for _i in 0..13 { large.push(large.clone()) }
+        queue_local_notice(mut streams,large)
+        assert local_frame(mut streams,2,70,{ => 42 }).is_none()
+}

@@ -1,0 +1,326 @@
+namespace server
+
+// The index belongs to one private runtime profile. All readers and writes,
+// including rebuilds, use the same owner. No SQLite handle survives a call.
+@derive(std.Json)
+priv struct SearchBackfill {
+    pub state: str = "idle"
+    pub total: u64 = 0
+    pub done: u64 = 0
+    pub queued: u64 = 0
+}
+
+priv struct SearchOwner {
+    priv root: str
+    priv profile: str
+    // Holds the index. Web keeps one index of all projects in the profile itself.
+    priv folder: str
+    priv enabled: bool = false
+    priv stopped: bool = false
+    priv generation: u64 = 0
+    priv store: Option<ocsearch.Store> = .None
+    priv backfill: SearchBackfill = SearchBackfill {}
+}
+
+priv fn search_folder(config: Access) -> str {
+    if config.durable.home.is_empty() { return config.profile.path.clone() }
+    "${config.profile.path}/message-search/${project_key(config.root)}"
+}
+
+priv fn search_init(config: Access) -> SearchOwner needs { std.os.Libc } {
+    let folder = search_folder(config)
+    if folder != config.profile.path && durable_walk(folder, true).is_some() { folder = "" }
+    SearchOwner { root: config.root.clone(), profile: config.profile.path.clone(), folder }
+}
+
+priv fn search_stop(mut owner: SearchOwner) {
+    owner.stopped = true
+    owner.generation += 1
+    owner.store = .None
+}
+
+priv fn search_valid(owner: SearchOwner, config: Access) -> bool needs { std.sys.Fs, std.os.Libc } {
+    !owner.stopped && !owner.folder.is_empty() && !owner.root.is_empty() && owner.root == config.root && owner.root.trim() == owner.root &&
+        config.profile.path == owner.profile && valid_profile(config)
+}
+
+priv fn search_enabled(reader: std.sync.Mutex<ocsettings.Reader>) -> Option<bool> needs { std.sys.Fs } {
+    let snapshot = reader.with { mut settings => settings.read(ocsettings.Options {}) }
+    if snapshot.settings == .Unavailable { return .None }
+    let doc = std.json.Value.parse(snapshot.json) ?? return .None
+    let .Some(value) = doc.get_view("messageSearchEnabled") else { return .Some(true) }
+    value.as_bool()
+}
+
+// Validate all sidecars before deletion. lstat avoids following links even
+// when search is off and the file is opened only for a size report.
+priv fn search_index_files(profile: str, remove: bool) -> Option<u64> needs { std.os.Libc } {
+    // The profile is private, so its index must be closed to others too.
+    let refused: u16 = if std.os.target() is .Windows { 0o077 } else { 0 }
+    let paths: Vec<str> = []
+    let size: u64 = 0
+    for suffix in ["", "-wal", "-shm"] {
+        let path = "$profile/message-search.sqlite$suffix"
+        let stat = std.os.lstat(path) catch {
+            std.os.Errno { code } => {
+                if code == std.os.ENOENT { continue }
+                return .None
+            },
+        }
+        let meta = std.sys.stat_meta(stat)
+        if meta.kind != std.sys.FileKind.File || !ocdirlock.owned_at(path, stat, refused) ||
+            !ocdirlock.numbered(stat) { return .None }
+        size += meta.len
+        paths.push(move path)
+    }
+    if remove {
+        for path in paths {
+            if (try std.os.unlink(path)).is_err() { return .None }
+        }
+    }
+    .Some(size)
+}
+
+priv fn search_start(mut owner: SearchOwner, config: Access, enabled: bool) -> Option<u64>
+    needs { std.sys.Fs, std.os.Libc, ocsearch.Native } {
+    if !search_valid(owner, config) { return .None }
+    if owner.enabled != enabled {
+        owner.generation += 1
+        owner.enabled = enabled
+        owner.store = .None
+        owner.backfill = SearchBackfill {}
+    }
+    if !enabled { return .None }
+    if owner.store.is_none() {
+        if search_index_files(owner.folder, false).is_none() { return .None }
+        owner.store = try ocsearch.Store.open(owner.folder)
+    }
+    if owner.store.is_none() { return .None }
+    .Some(owner.generation)
+}
+
+// The host captures the generation before fetching pages and checks it under
+// the same lock before applying them. An old read cannot repopulate a rebuild.
+priv enum SearchUpdate {
+    Sync(ocsearch.Session, ocsearch.Batch),
+    Delete(str),
+    Remove(str, str),
+    Snapshot(Vec<ocsearch.Session>),
+    Progress(SearchBackfill),
+}
+
+priv fn search_apply(mut owner: SearchOwner, config: Access, generation: u64, change: SearchUpdate) -> bool
+    needs { std.sys.Fs, std.os.Libc, ocsearch.Native } {
+    if generation != owner.generation || !search_valid(owner, config) { return false }
+    let .Some(store) = owner.store else { return false }
+    match change {
+        .Sync(session, batch) => session.directory == owner.root && (try store.sync(session, batch)).is_ok(),
+        .Delete(id) => (try store.delete(id)).is_ok(),
+        .Remove(id, message) => (try store.remove(id, message)).is_ok(),
+        .Snapshot(sessions) => {
+            for session in sessions {
+                if session.directory != owner.root { return false }
+            }
+            (try store.reconcile(.Some(sessions.clone()))).is_ok()
+        },
+        .Progress(progress) => {
+            owner.backfill = progress.clone()
+            true
+        },
+    }
+}
+
+priv fn search_index(owner: SearchOwner) -> Option<str> needs { ocsearch.Native } {
+    let .Some(store) = owner.store else { return .Some("null") }
+    let counts = store.counts() ?? return .None
+    let backfill = std.json.encode(owner.backfill)
+    .Some("{\"backfill\":$backfill,\"sessions\":${counts.sessions},\"messages\":${counts.messages},\"lifecycleComplete\":${std.json.encode(counts.lifecycleComplete)}}")
+}
+
+priv fn search_status(owner: SearchOwner, deleting: bool) -> http.Response needs { std.os.Libc, ocsearch.Native } {
+    let error = if deleting { "Could not delete the search index" } else { "Could not read the search index status" }
+    let state = if owner.store.is_some() { "on" } else if owner.enabled { "failed" } else { "off" }
+    let .Some(bytes) = search_index_files(owner.folder, false) else { return problem(500, error) }
+    let .Some(index) = search_index(owner) else { return problem(500, error) }
+    json(200, "{\"state\":\"$state\",\"sizeBytes\":$bytes,\"index\":$index}")
+}
+
+@derive(std.Json)
+priv struct SearchMessage {
+    pub id: str
+    pub sessionId: str
+    pub role: str
+    pub createdAt: i64
+    pub sessionTitle: str
+    pub directory: str
+    pub archived: bool
+    pub snippet: str
+    pub matchCount: i64
+}
+
+priv fn search_hits(page: ocsearch.Page, grouped: bool) -> str {
+    if grouped { return std.json.encode(page.hits) }
+    let hits: Vec<SearchMessage> = []
+    for hit in page.hits {
+        hits.push(SearchMessage {
+            id: hit.messageId.clone(), sessionId: hit.sessionId.clone(), role: hit.role.clone(), createdAt: hit.createdAt,
+            sessionTitle: hit.sessionTitle.clone(), directory: hit.directory.clone(), archived: hit.archived,
+            snippet: hit.snippet.clone(), matchCount: hit.matchCount,
+        })
+    }
+    std.json.encode(hits)
+}
+
+priv fn search_page(owner: SearchOwner, query: ocsearch.Query) -> http.Response needs { ocsearch.Native } {
+    let .Some(store) = owner.store else { return problem(503, "Message search is off on this server") }
+    let page = store.search(query) catch {
+        ocsearch.Error.InvalidCursor => return problem(400, "Invalid message search cursor"),
+        ocsearch.Error.TooManyExcluded => return problem(400, "Too many excluded sessions"),
+        ocsearch.Error.InvalidParameters => return problem(400, "Invalid message search parameters"),
+        ocsearch.Error.Open | ocsearch.Error.Database | ocsearch.Error.InvalidRow | ocsearch.Error.Conflict => return problem(500, "Search failed"),
+    }
+    if page.status == "query-too-short" {
+        if query.grouped { return json(200, r#"{"status":"query-too-short","hits":[]}"#) }
+        return json(200, r#"{"status":"query-too-short","hits":[],"next":null}"#)
+    }
+    let .Some(index) = search_index(owner) else { return problem(500, "Search failed") }
+    let hits = search_hits(page, query.grouped)
+    let totals = if query.grouped { ",\"totals\":${std.json.encode(page.totals)}" } else { "" }
+    json(200, "{\"status\":\"ok\",\"hits\":$hits,\"next\":${std.json.encode(page.next)}$totals,\"index\":$index}")
+}
+
+@derive(Copy)
+priv enum SearchInput { Directory, Invalid, Cursor, Excluded }
+
+// z.coerce.number() and the route cursor both use Number(), including its
+// unsigned hexadecimal, octal and binary spellings.
+priv fn search_number(value: str) -> Option<f64> {
+    let text = ocknowledge.clean(value)
+    if text.is_empty() { return .Some(0.0) }
+    if text.len() > 2 && text.byte(0) == 48 {
+        let radix: u8 = match text.byte(1) {
+            120 | 88 => 16,
+            111 | 79 => 8,
+            98 | 66 => 2,
+            _ => 0,
+        }
+        if radix != 0 {
+            let result: f64 = 0.0
+            for i in 2..text.len() {
+                let c = text.byte(i)
+                let digit = if c >= 48 && c <= 57 { c - 48 }
+                    else if c >= 65 && c <= 70 { c - 55 }
+                    else if c >= 97 && c <= 102 { c - 87 }
+                    else { return .None }
+                if digit >= radix { return .None }
+                result = result * radix.to_f64() + digit.to_f64()
+            }
+            if result - result != 0.0 { return .None }
+            return .Some(result)
+        }
+    }
+    let number = std.num.parse_f64(text) ?? return .None
+    if number - number != 0.0 { return .None }
+    .Some(number)
+}
+
+priv fn search_limit(value: str) -> Option<i64> {
+    let number = search_number(value) ?? return .None
+    if number > 9007199254740991.0 || number < -9007199254740991.0 { return .None }
+    let n = number.to_i64()
+    if n.to_f64() != number { return .None }
+    .Some(n)
+}
+
+priv fn search_cursor(raw: str) -> Option<str> {
+    let sep = raw.find(":") ?? 0
+    if sep == 0 || sep + 1 >= raw.len() { return .None }
+    let n = search_number(raw[0..sep]) ?? return .None
+    .Some("$n${raw[sep..raw.len()]}")
+}
+
+priv fn search_query(req: http.Request, root: str) -> ocsearch.Query fails { SearchInput } {
+    let grouped = req.route_id == 71
+    let query = ocsearch.Query { q: "", directories: [root.clone()], grouped }
+    let raw = std.text.from_utf8_slice(req.query()) ?? "%"
+    let pairs = request_query(raw) catch { _ => { fail .Invalid } }
+    let fields: Map<str, str> = Map.new()
+    let repeated: Set<str> = Set.new()
+    for (name, value) in pairs {
+        if name == "directory" || name == "location[directory]" {
+            let dir = ocknowledge.clean(value)
+            if dir != root && (!dir.is_empty() || name != "directory") { fail .Directory }
+            continue
+        }
+        if req.route_id > 71 { continue }
+        if name == "exclude" && grouped {
+            let id = ocknowledge.clean(value)
+            if !id.is_empty() { query.exclude.push(move id) }
+            continue
+        }
+        if name != "q" && name != "role" && name != "lifecycle" && name != "limit" && name != "before" &&
+            (grouped || (name != "session" && name != "order")) { continue }
+        if fields.contains(name) { let _ = repeated.insert(name.clone()) }
+        fields.insert(name.clone(), value.clone())
+    }
+    if grouped && !fields.contains("q") { fail .Invalid }
+    for name in repeated.items_view() {
+        if grouped && name != "q" && name != "before" { fail .Invalid }
+        let _ = fields.remove(name)
+    }
+    query.q = ocknowledge.clean(fields.lookup("q") ?? "")
+    query.session = ocknowledge.clean(fields.lookup("session") ?? "")
+    query.ascending = fields.lookup("order") == .Some("asc")
+    if fields.lookup("role") is .Some(role) {
+        if role == "user" { query.role = .Some(.User) }
+        else if role == "assistant" { query.role = .Some(.Assistant) }
+        else if grouped { fail .Invalid }
+    }
+    if fields.lookup("lifecycle") is .Some(lifecycle) {
+        if lifecycle == "archived" { query.lifecycle = .Archived }
+        else if lifecycle == "active" { query.lifecycle = .Active }
+        else if grouped && lifecycle != "all" { fail .Invalid }
+    }
+    if fields.lookup("limit") is .Some(limit) {
+        let n = search_limit(limit)
+        if grouped && (n.is_none() || (n ?? 0) < 1 || (n ?? 0) > 100) { fail .Invalid }
+        query.limit = n ?? 20
+    }
+    if query.exclude.len() > 200 { fail .Excluded }
+    let raw_cursor = ocknowledge.clean(fields.lookup("before") ?? "")
+    if !raw_cursor.is_empty() {
+        if search_cursor(raw_cursor) is .Some(before) { query.before = before.clone() }
+        else if grouped { fail .Cursor }
+    }
+    query
+}
+
+priv fn search_respond(mut state: SearchOwner, config: Access, reader: std.sync.Mutex<ocsettings.Reader>,
+    route: u32, query: ocsearch.Query) -> http.Response needs { std.sys.Fs, std.os.Libc, ocsearch.Native } {
+    if !search_valid(state, config) { return problem(503, "Temporary profile unavailable") }
+    let .Some(enabled) = search_enabled(reader) else { return problem(500, "Failed to read settings") }
+    if route == 73 {
+        state.generation += 1
+        state.store = .None
+        state.backfill = SearchBackfill {}
+        if search_index_files(state.folder, true).is_none() { return problem(500, "Could not delete the search index") }
+    }
+    let _ = search_start(mut state, config, enabled)
+    if route >= 72 { return search_status(state, route == 73) }
+    search_page(state, query)
+}
+
+priv fn search_api(req: http.Request, config: Access, reader: std.sync.Mutex<ocsettings.Reader>,
+    owner: std.sync.Shared<std.sync.Mutex<SearchOwner>>) -> http.Outcome needs { std.sys.Fs, std.os.Libc, ocsearch.Native } {
+    let route = req.route_id
+    if route < 70 || route > 73 || req.method() != (if route == 73 { http.Method.Delete } else { http.Method.Get }) {
+        return .Reply(problem(404, "Not found"))
+    }
+    let query = search_query(req, config.root) catch {
+        SearchInput.Directory => return .Reply(problem(403, "Directory not authorized")),
+        SearchInput.Invalid => return .Reply(problem(400, "Invalid message search parameters")),
+        SearchInput.Cursor => return .Reply(problem(400, "Invalid message search cursor")),
+        SearchInput.Excluded => return .Reply(problem(400, "Too many excluded sessions")),
+    }
+    owner.with_mutex { mut state => http.Outcome.Reply(search_respond(mut state, config, reader, route, query)) }
+}

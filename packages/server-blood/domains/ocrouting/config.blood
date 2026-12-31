@@ -1,0 +1,153 @@
+namespace ocrouting
+
+priv fn field(doc: std.json.Value, key: str) -> std.json.Value {
+    doc.get(key) ?? .Null
+}
+
+priv fn text(doc: std.json.Value, key: str) -> str {
+    field(doc, key).as_str() ?? ""
+}
+
+priv fn names(doc: std.json.Value) -> Vec<str> {
+    let result: Vec<str> = []
+    if doc is .Object { keys, .. } {
+        for i in 0..keys.len() { result.push(keys.get(i).clone()) }
+    }
+    result
+}
+
+priv fn sentinel(model: std.json.Value) -> bool {
+    text(model, "providerID") == "openchamber" && (text(model, "id") == "auto" || text(model, "modelID") == "auto")
+}
+
+priv fn description(id: str) -> str {
+    match id {
+        "trivial" => "Trivial, mechanical, or purely factual work: rename a symbol, fix a typo, reformat, add a comment, answer a short factual question about a known file, run one obvious command and report the output. Not for anything requiring design judgement or multi-file reasoning.",
+        "research" => "Read and explain existing code or behaviour without changing it: explain how a module works, find where something is implemented, summarise what a change does. Not for requests that ask for edits or a plan.",
+        "implement" => "Ordinary engineering with a clear, bounded shape: implement a well-specified function, endpoint, or component; write or fix tests for existing behaviour; a localised bug fix where the cause is already understood. Not for open-ended architecture, subtle concurrency, or unknown-cause debugging.",
+        "hard" => "Hard reasoning, ambiguity, planning, or high blast radius: debug a failure whose cause is unknown, plan or design a change across several modules, security, auth, concurrency, data-migration, or money-handling logic. Not for work a competent mid-level engineer would finish without thinking hard.",
+        _ => "",
+    }
+}
+
+priv struct Category {
+    id: str
+    description: str
+    rank: u64
+    model: Model
+    agent: str
+}
+
+priv struct Config {
+    enabled: bool
+    minimum: f64
+    preserve: bool
+    fallback: Model
+    categories: Vec<Category>
+}
+
+priv fn strict(doc: std.json.Value, allowed: str) fails { Error } {
+    if !doc.is_object() { fail .InvalidConfig }
+    let keys = allowed.split(" ")
+    for key in names(doc) {
+        if !keys.contains(key) { fail .InvalidConfig }
+    }
+}
+
+priv fn flag(doc: std.json.Value, key: str, default_value: bool) -> bool fails { Error } {
+    let value = doc.get(key) catch { NotFound { .. } => return default_value }
+    let .Some(b) = value.as_bool() else { fail .InvalidConfig }
+    b
+}
+
+priv fn probability(value: std.json.Value) -> f64 fails { Error } {
+    let .Some(n) = value.as_f64() else { fail .InvalidConfig }
+    if n < 0.0 || n > 1.0 { fail .InvalidConfig }
+    n
+}
+
+// Zod limits text by code points, not UTF-16 units.
+priv fn points(s: str) -> u64 {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    n
+}
+
+priv fn bounded(value: std.json.Value, limit: u64) -> str fails { Error } {
+    let s = trim(value.as_str() ?? "")
+    if s.is_empty() || points(s) > limit { fail .InvalidConfig }
+    s
+}
+
+priv fn optional(value: std.json.Value) -> str fails { Error } {
+    if value == .Null { return "" }
+    bounded(value, 80)?
+}
+
+priv fn target(model: std.json.Value, variant: str) -> Model fails { Error } {
+    strict(model, "providerID modelID")?
+    let provider = bounded(field(model, "providerID"), 200)?
+    let id = bounded(field(model, "modelID"), 200)?
+    if provider == "openchamber" && id == "auto" { fail .InvalidConfig }
+    Model { provider: provider, id: id, variant: variant.clone() }
+}
+
+priv fn valid_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 64 || id.starts_with("-") { return false }
+    for c in id.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') { return false }
+    }
+    true
+}
+
+priv fn config(stored: str) -> Config fails { Error } {
+    let source = trim(stored)
+    if source.is_empty() { fail .NoFallback }
+    let doc = std.json.decode<std.json.Value>(source) catch { std.json.Bad { .. } => fail .InvalidConfig }
+    strict(doc, "version enabled fallback minConfidence preserveCache safetyNet categories")?
+    if (field(doc, "version").as_f64() ?? 0.0) != 1.0 { fail .InvalidConfig }
+    let enabled = flag(doc, "enabled", false)?
+    let preserve = flag(doc, "preserveCache", true)?
+    let keys = names(doc)
+    let minimum = if keys.contains("minConfidence") { probability(field(doc, "minConfidence"))? } else { 0.6 }
+    if keys.contains("safetyNet") {
+        let net = field(doc, "safetyNet")
+        strict(net, "enabled threshold")?
+        if !field(net, "enabled").is_bool() { fail .InvalidConfig }
+        let _ = probability(field(net, "threshold"))?
+    }
+    let base = field(doc, "fallback")
+    let fallback = if base == .Null { Model { provider: "", id: "" } } else {
+        strict(base, "model variant")?
+        target(field(base, "model"), optional(field(base, "variant"))?)?
+    }
+    let overrides = doc.get("categories") ?? std.json.object().finish()
+    if !overrides.is_object() { fail .InvalidConfig }
+    let ids = "trivial research implement hard".split(" ")
+    for id in names(overrides) {
+        if !valid_id(id) { fail .InvalidConfig }
+        let entry = field(overrides, id)
+        if !field(entry, "builtin").is_bool() { fail .InvalidConfig }
+        if !ids.contains(id) || field(entry, "builtin") == .Bool(false) { ids.push(id.clone()) }
+    }
+    let categories: Vec<Category> = []
+    for i in 0..ids.len() {
+        let id = ids[i].clone()
+        let entry = overrides.get(id) ?? std.json.object().finish()
+        let builtin = flag(entry, "builtin", true)?
+        if !builtin && i < 4 { continue }
+        strict(entry, if builtin { "builtin disabled deleted name description model variant agent" } else { "builtin disabled name description model variant agent" })?
+        let fields = names(entry)
+        if !builtin || fields.contains("name") { let _ = bounded(field(entry, "name"), 60)? }
+        let desc = if !builtin || fields.contains("description") { bounded(field(entry, "description"), 2000)? } else { description(id) }
+        let variant = optional(field(entry, "variant"))?
+        let agent = optional(field(entry, "agent"))?
+        let raw = field(entry, "model")
+        let model = if raw == .Null { fallback.clone() } else { target(raw, variant)? }
+        let deleted = flag(entry, "deleted", false)?
+        if flag(entry, "disabled", false)? || deleted || (builtin && i >= 4) { continue }
+        categories.push(Category { id: id, description: desc, rank: if builtin { i + 1 } else { 0 }, model: model, agent: agent })
+    }
+    if base == .Null { fail .NoFallback }
+    Config { enabled: enabled, minimum: minimum, preserve: preserve, fallback: fallback, categories: categories }
+}

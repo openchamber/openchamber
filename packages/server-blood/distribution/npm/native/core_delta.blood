@@ -1,0 +1,128 @@
+namespace core
+
+priv fn delta_string(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? is .Text { return true }
+    false
+}
+
+priv fn delta_key(c: Call, event: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let payload = c.get(event, "payload")?
+    let kind = event_field(c, payload, "type")?
+    if !delta_string(c, kind)? { return c.null() }
+    let name = c.text(kind)?
+    if name != "session.text.delta" && name != "session.reasoning.delta" && name != "session.tool.input.delta" { return c.null() }
+    let data = c.get(payload, "data")?
+    let message = event_field(c, data, "assistantMessageID")?
+    if !delta_string(c, message)? || !delta_string(c, c.get(data, "delta")?)? { return c.null() }
+    let session = c.get(data, "sessionID")?
+    if !delta_string(c, session)? {
+        if core.napi.js_type(c.env, session)? is .Undefined {} else { return c.null() }
+    }
+    let ordinal = c.get(data, "ordinal")?
+    if !missing_value(c, ordinal)? {
+        let valid = c.method(core.napi.js_global(c.env, "Number")?, "isSafeInteger", [ordinal])?
+        if !core.napi.js_is_true(c.env, valid)? { return c.null() }
+    }
+    let id = c.get(data, "id")?
+    let env = c.get(event, "envelope")?
+    let dir = event_field(c, env, "directory")?
+    if !missing_value(c, dir)? && !delta_string(c, dir)? { return c.null() }
+    if !missing_value(c, id)? && !delta_string(c, id)? { return c.null() }
+    let parts = core.napi.js_list(c.env, [event_field(c, env, "nodeId")?, event_field(c, env, "spaceId")?, dir, kind, session, message, ordinal, id])?
+    c.method(parts, "join", [c.arg(2)])?
+}
+
+priv fn delta_count(c: Call, obj: u64, key: str) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_f64(c.env, c.get(obj, key)?)?
+}
+
+priv fn delta_now(c: Call, state: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.call(c.get(state, "now")?, c.undefined(), [])?
+}
+
+pub fn core_delta_push(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let event = c.arg(1)
+    let window = delta_count(c, state, "windowMs")?
+    if !(window > 0.0) { return c.string("pass")? }
+    let key = delta_key(c, event)?
+    if missing_value(c, key)? { return c.string("pass")? }
+    let pending = c.get(state, "pending")?
+    let old = c.method(pending, "get", [key])?
+    if missing_value(c, old)? && delta_count(c, pending, "size")? == 0.0 {
+        if core.napi.js_f64(c.env, delta_now(c, state)?)? - delta_count(c, state, "last")? >= window {
+            c.set(state, "last", delta_now(c, state)?)?
+            return c.string("emit")?
+        }
+    }
+    let text = c.get(c.get(c.get(event, "payload")?, "data")?, "delta")?
+    let fragments = if missing_value(c, old)? { core.napi.js_list(c.env, [])? } else {
+        let _ = c.method(pending, "delete", [key])?
+        c.get(old, "fragments")?
+    }
+    let _ = c.method(fragments, "push", [text])?
+    let item = c.object()?
+    c.set(item, "fragments", fragments)?
+    c.set(item, "latest", event)?
+    c.set(item, "wrapped", c.boolean(!missing_value(c, c.get(event, "envelope")?)?))?
+    let _ = c.method(pending, "set", [key, item])?
+    let chars = delta_count(c, state, "chars")? + delta_count(c, text, "length")?
+    c.set(state, "chars", c.number(chars)?)?
+    if chars >= delta_count(c, state, "maxPendingChars")? || delta_count(c, pending, "size")? >= delta_count(c, state, "maxPendingKeys")? {
+        return c.string("flush")?
+    }
+    c.string("wait")?
+}
+
+priv fn delta_copy(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(core.napi.js_global(c.env, "Object")?, "assign", [c.object()?, value])?
+}
+
+priv fn delta_merge(c: Call, item: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let fragments = c.get(item, "fragments")?
+    let latest = c.get(item, "latest")?
+    if core.napi.js_len(c.env, fragments)? == 1 { return latest }
+    let payload = delta_copy(c, c.get(latest, "payload")?)?
+    let data = delta_copy(c, c.get(payload, "data")?)?
+    c.set(data, "delta", c.method(fragments, "join", [c.string("")?])?)?
+    c.set(payload, "data", data)?
+    let envelope = c.get(latest, "envelope")?
+    if core.napi.js_is_true(c.env, c.get(item, "wrapped")?)? {
+        envelope = delta_copy(c, envelope)?
+        c.set(envelope, "payload", payload)?
+    }
+    let out = delta_copy(c, latest)?
+    c.set(out, "envelope", envelope)?
+    c.set(out, "payload", payload)?
+    out
+}
+
+pub fn core_delta_flush(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    let pending = c.get(state, "pending")?
+    if delta_count(c, pending, "size")? == 0.0 { return c.undefined() }
+    let rows = c.method(core.napi.js_global(c.env, "Array")?, "from", [c.method(pending, "values", [])?])?
+    let _ = c.method(pending, "clear", [])?
+    c.set(state, "chars", c.number(0.0)?)?
+    c.set(state, "last", delta_now(c, state)?)?
+    for i in 0..core.napi.js_len(c.env, rows)?.to_u64() {
+        let event = delta_merge(c, core.napi.js_at(c.env, rows, i.to_u32())?)?
+        let _ = c.call(c.arg(1), c.undefined(), [event])?
+    }
+    c.undefined()
+}
+
+pub fn core_delta_window(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.arg(0)
+    if missing_value(c, raw)? { return c.number(50.0)? }
+    let text = c.method(raw, "trim", [])?
+    if !core.napi.js_truthy(c.env, text)? { return c.number(50.0)? }
+    let number = core.napi.js_global(c.env, "Number")?
+    let value = c.call(number, c.undefined(), [text])?
+    let n = core.napi.js_f64(c.env, value)?
+    if n >= 0.0 && n <= 1000.0 && core.napi.js_is_true(c.env, c.method(number, "isInteger", [value])?)? { return value }
+    let shown = c.method(core.napi.js_global(c.env, "JSON")?, "stringify", [text])?
+    let message = c.string("[event-stream] Ignoring OPENCHAMBER_EVENT_DELTA_COALESCE_MS=${c.text(shown)?}: expected 0-1000")?
+    let _ = c.call(c.arg(1), c.undefined(), [message])?
+    c.number(50.0)?
+}

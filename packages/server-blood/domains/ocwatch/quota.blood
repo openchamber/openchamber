@@ -1,0 +1,134 @@
+namespace ocwatch
+
+priv fn nullable_number(value: std.json.Value) -> bool { value.is_null() || value.as_f64().is_some() }
+
+priv fn valid_sample(value: std.json.Value) -> bool {
+    if field(value,"at").as_f64().is_none() { return false }
+    for k in ["remaining","resetAt"] {
+        let n = value.get(k) ?? return false
+        if !nullable_number(n) { return false }
+    }
+    true
+}
+
+priv fn date(s: str) -> std.json.Value {
+    // Date.parse treats ISO dates without a time as midnight UTC and
+    // supplies January or the first day for omitted calendar components.
+    let raw = trimmed(s)
+    let stamp = match raw.len() {
+        4 => "${raw}-01-01T00:00:00Z",
+        7 => "${raw}-01T00:00:00Z",
+        10 => "${raw}T00:00:00Z",
+        _ => raw.clone(),
+    }
+    let t = std.time.parse_rfc3339(stamp) catch { std.Malformed { .. } => return .Null }
+    std.json.Value.parse(std.json.encode(t.ns / 1000000)) ?? .Null
+}
+
+priv fn decimal(n: f64) -> std.json.Value {
+    std.json.Value.parse(std.json.encode(n)) ?? .Null
+}
+
+// Fill what an agent may leave out. Usage fields alone select a quota watch,
+// so the caller also needs the resolved mode to know when to read usage.
+pub fn start_input(input: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = input else { return input.clone() }
+    let quota = false
+    for key in ["providerId","window","remainingPercent","reset"] {
+        if input.get_view(key).is_some() { quota = true }
+    }
+    let given = field(input,"mode")
+    let mode: std.json.Value = if !given.is_null() { given } else { .Str(if quota { "quota" } else { "batch" }) }
+    let batch = mode == .Str("batch")
+    let out = std.json.object()
+    for i in 0..keys.len() {
+        if keys.get(i) != "mode" && !(batch && keys.get(i) == "minutes") { out.push(keys.get(i),values.get(i)) }
+    }
+    out.push("mode",mode)
+    if batch {
+        let minutes = field(input,"minutes")
+        out.push("minutes",if minutes.is_null() { num(5) } else { minutes })
+    }
+    out.finish()
+}
+
+// A reading that never happened arrives as the refusal's status and error.
+priv fn unread(usage: std.json.Value) -> Option<Reply> {
+    let status = field(usage,"status").as_u64() ?? return .None
+    .Some(bad(status.to_u16(),text(usage,"error")))
+}
+
+// A provider with one usage window needs no choice.
+priv fn sole_window(input: std.json.Value, usage: std.json.Value) -> Result<std.json.Value,Reply> {
+    if text(input,"mode") != "quota" || trimmed(text(input,"providerId")) == "" || input.get_view("window").is_some() {
+        return .Ok(input.clone())
+    }
+    if unread(usage) is .Some(reply) { return .Err(move reply) }
+    if !flag(usage,"ok") || !field(usage,"usage").is_object() {
+        let reason = text(usage,"error")
+        return .Err(bad(503,if reason == "" { "Usage unavailable" } else { reason }))
+    }
+    let names: Vec<str> = []
+    if field(field(usage,"usage"),"windows") is .Object { keys, .. } {
+        for i in 0..keys.len() { names.push(keys.get(i).clone()) }
+    }
+    if names.len() != 1 { return .Err(bad(400,"Choose a usage window: ${std.text.join(names,", ")}")) }
+    let out = std.json.object()
+    if input is .Object { keys, values } {
+        for i in 0..keys.len() { out.push(keys.get(i),values.get(i)) }
+    }
+    out.push("window",.Str(names[0].clone()))
+    .Ok(out.finish())
+}
+
+priv fn sample(cfg: std.json.Value, raw: std.json.Value) -> Result<std.json.Value,Reply> {
+    if unread(raw) is .Some(reply) { return .Err(move reply) }
+    let unavailable = bad(503,"Usage is unavailable for this provider")
+    let .Some(at) = field(raw,"fetchedAt").as_f64() else { return .Err(move unavailable) }
+    if !flag(raw,"ok") { return .Err(move unavailable) }
+    let windows = field(field(raw,"usage"),"windows")
+    let .Object { keys, .. } = windows else { return .Err(move unavailable) }
+    let options: Vec<str> = []
+    for i in 0..keys.len() {
+        options.push(keys.get(i).clone())
+        let w = field(windows,keys.get(i))
+        let stamp = field(w,"resetAt")
+        if w.get_view("remainingPercent").is_none() || !nullable_number(field(w,"remainingPercent")) ||
+            !nullable_number(field(w,"resetAfterSeconds")) || (!nullable_number(stamp) && stamp.as_str().is_none()) { return .Err(move unavailable) }
+    }
+    let .Some(window) = windows.get_view(text(cfg,"window")) else {
+        return .Err(bad(400,"Choose a usage window: ${std.text.join(options,", ")}"))
+    }
+    let remaining = field(window,"remainingPercent")
+    let stamp = field(window,"resetAt")
+    if stamp.as_str() is .Some(s) { stamp = date(s) }
+    else if stamp.as_f64() is .Some(n) && n < 1000000000000.0 { stamp = decimal(n * 1000.0) }
+    if stamp.is_null() && field(window,"resetAfterSeconds").as_f64() is .Some(delta) { stamp = decimal(at + delta * 1000.0) }
+    if (flag(cfg,"reset") && stamp.is_null()) || (!field(cfg,"remainingPercent").is_null() && remaining.is_null()) {
+        return .Err(bad(400,"This usage window does not report the requested limit or reset"))
+    }
+    let out = std.json.object()
+    out.push("at",field(raw,"fetchedAt"))
+    out.push("resetAt",stamp)
+    out.push("remaining",remaining)
+    .Ok(out.finish())
+}
+
+priv fn news(s: Sub, after: std.json.Value) -> str {
+    let label = "${text(s.cfg,"providerId")} ${text(s.cfg,"window")}"
+    if after.is_null() {
+        if s.unavailable { return "" }
+        return "Cannot check $label. Check usage access or stop this watch."
+    }
+    let at = field(after,"at").as_f64() ?? 0.0
+    if s.sample.is_null() || at <= (field(s.sample,"at").as_f64() ?? 0.0) { return "" }
+    let reset = flag(s.cfg,"reset") && at >= (field(s.sample,"resetAt").as_f64() ?? at + 1.0) &&
+        (field(after,"resetAt").as_f64() ?? at) > at
+    let limit = field(s.cfg,"remainingPercent").as_f64()
+    let remaining = field(after,"remaining")
+    let low = if limit is .Some(n) { (field(s.sample,"remaining").as_f64() ?? n) > n && (remaining.as_f64() ?? n + 1.0) <= n } else { false }
+    if !low && !reset { return "" }
+    let message = if reset { "usage window reset" } else { "usage threshold reached" }
+    let suffix = if remaining.is_null() { "" } else { " ${remaining.encode()}% remaining." }
+    "$label: $message.$suffix"
+}

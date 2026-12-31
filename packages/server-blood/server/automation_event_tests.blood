@@ -1,0 +1,142 @@
+namespace server
+
+priv layer EventApprovalFixture: AutomationLease {
+    fn current() -> bool { true }
+    fn signed_delivery() -> bool { false }
+}
+
+test "a restarted workflow restores only local approved events and revocation fences a selected wake" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, EventApprovalFixture } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let temp = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-event")? }
+        defer temp.close_quiet()
+        let repo = std.r#test.TempDir.with_prefix("event-root")?
+        defer repo.close_quiet()
+        let root = std.sys.Fs.resolve(repo.path())?
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(temp.path())?}"
+        std.sys.Fs.rename(temp.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,temp.path()) }
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+        std.sys.Fs.make_dir_all("$root/.openchamber/workflows")?
+        let source = "export const meta={name:'mixed',description:'Observe builds',triggers:[{event:'ci/build'}]};return args.trigger;"
+        std.sys.write_text("$root/.openchamber/workflows/mixed.js",source)?
+        let config = Access { root:root.clone(), port:0, token:"", upstream:0, server_id:"local",
+            profile:profile(path,root), automation_root:fork_root(root) }
+        let catalog = std.json.Value.parse(r#"{"description":"Observe builds","phases":[],"triggers":[{"event":"ci/build","args":{}}]}"#)?
+        let file = AutomationFile { directory:root.clone(), name:"mixed", fingerprint:std.enc.hex_32(std.crypto.sha256(source)), catalog }
+        let timers = automation_arm(file,"UTC") ?? fail std.NotFound {}
+        let key = std.enc.hex_32(std.crypto.sha256("$root\0mixed"))
+        let entry = std.json.Value.parse("{\"directory\":${std.json.encode(root)},\"name\":\"mixed\",\"key\":\"${key[0..24]}\",\"queue\":[],\"approved\":\"${file.fingerprint}\"}")?
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        assert clock_commit(config,dir,pages,file,"",entry,timers,true)
+        let restored = std.sync.Shared.new_mutex(pages_new())
+        defer restored.release_mutex()
+        clock_restore(config,restored,"UTC")
+        let now = machine_time()
+        let selected = restored.with_mutex({ mut p => event_select(mut p,now) }) ?? fail std.NotFound {}
+        assert selected.restored && event_active(restored,selected)
+        let (raw,row) = event_admitted(config,dir,selected,source) ?? fail std.NotFound {}
+        let different = config.clone()
+        different.server_id = "another"
+        assert event_admitted(different,dir,selected,source).is_none()
+        assert clock_commit(config,dir,restored,file,raw,service_replace(row,"approved",.Some(.Null)),[],false)
+        assert !event_active(restored,selected) && event_admitted(config,dir,selected,source).is_none()
+        clock_restore(config,restored,"UTC")
+        assert restored.with_mutex({ mut p => p.cron_timers.is_empty() })
+    }
+}
+
+priv layer WorkflowGuestFixture(revision: u64,directory:str): GuestWait {
+    fn read() -> Option<GuestWaitView> {
+        let scope = ocdispatch.Scope { caller:.Hub, allowed:true, owner:"fixture", directory:directory.clone(),
+            project:"fixture", session:"host", now:0 }
+        let sources: Vec<ocextworkflow.Source> = [ocextworkflow.Source {
+            installation:ocextworkflow.Installation { id:"ci", storage:"original", enabled:true,
+                requested:["service","wake"], granted:["service","wake"], blocked:[], waits:["build"] },
+            name:"build", title:"Build", params:[] }]
+        let receiver = ocextworkflow.receive(ocwait.Journal.new(scope.project),scope,sources,[])?
+        .Some(GuestWaitView { raw:"approved", scope, receiver, sources, rows:[] })
+    }
+    fn lease(raw: str, id: str) -> Option<ocservicehost.Lease> {
+        if raw != "approved" || id != "ci" || revision == 0 { return .None }
+        .Some(ocservicehost.Lease { id:"ci", revision, instance:1, port:1234, token:"fixture" })
+    }
+    fn save(_raw: str, _receiver: ocextworkflow.Receiver) -> bool { false }
+    fn deliver(_raw: str, _post: ocwait.Post) -> bool { false }
+}
+
+test "a saved extension wake replays without another service check and expires with the installation" {
+    provide { std.sys.Host } {
+        let config = Access { root:"/repo", port:0, token:"", upstream:0 }
+        let timer = AutomationTimer { index:2, name:"mixed", fingerprint:"a", description:"", phases:[],
+            rule:std.json.Value.parse(r#"{"event":"ci/build","args":{}}"#)?, clock:AutomationDeadline { due:0 } }
+        let wait = EventWait { owner:event_owner(timer,config.root), token:"12345678901234567890123456789012" }
+        let stub = http.ClientStubConfig { routes:[
+            http.StubRoute.text(.Post,.Exact { path:"/waits/start" },200,r#"{"ok":true,"state":"waiting"}"#),
+            http.StubRoute.text(.Post,.Exact { path:"/waits/check" },200,r#"{"results":[{"id":"wait_12345678901234567890123456789012","fired":true,"summary":"Ready"}]}"#),
+        ] }
+        let saved = provide { std.sys.Clock.Test, WorkflowGuestFixture(1,config.root), http.Client.Stub(move stub) } {
+            std.sys.Clock.Test.set_step(std.time.nanos(0))
+            let first = event_guest(config,timer,wait) ?? fail std.NotFound {}
+            assert first.post.is_none()
+            assert first.delay == 30000
+            std.sys.Clock.Test.advance(std.time.nanos(30000000000))
+            let next = event_guest(config,timer,first.wait) ?? fail std.NotFound {}
+            assert next.post.is_some()
+            std.json.encode(next.wait)
+        }
+        let restored = std.json.decode<EventWait>(saved)?
+        provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+            provide { WorkflowGuestFixture(1,config.root) } {
+                let ready = event_guest(config,timer,restored) ?? fail std.NotFound {}
+                let payload = automation_event_payload(timer.rule,ready.post ?? fail std.NotFound {}) ?? fail std.NotFound {}
+                assert field_text(payload,"source") == "ci/build" && field_text(payload,"summary") == "Ready"
+            }
+            provide { WorkflowGuestFixture(0,config.root) } { assert event_guest(config,timer,restored).is_none() }
+            provide { WorkflowGuestFixture(2,config.root) } {
+                let replaced = event_guest(config,timer,restored) ?? fail std.NotFound {}
+                assert replaced.post.is_none() && replaced.wait.journal == ""
+            }
+        }
+    }
+}
+
+test "a mixed PR subscription survives restart and cannot cross reapproval or account replacement" {
+    provide { std.sys.Host } {
+        let catalog = std.json.Value.parse(r#"{"phases":[],"triggers":[{"cron":"0 1 * * *"},{"event":"pr","args":{"url":"https://github.com/acme/app/pull/7"}},{"webhook":"linear"},{"event":"build-panel/build","args":{"build":7}}]}"#)?
+        let file = AutomationFile { directory:"/repo", name:"mixed", fingerprint:"a", catalog }
+        let timers = automation_arm(file,"UTC") ?? fail std.NotFound {}
+        assert timers.len() == 3 && timers[0].clock.calendar.is_some()
+        assert timers[1].index == 1 && timers[2].index == 3
+        assert webhook_index(file.catalog.get("triggers")?) == .Some(2)
+        let timer = timers[1].clone()
+        timer.activation = "first"
+        let owner = event_owner(timer,file.directory)
+        let args = timer.rule.get("args")?
+        let empty = event_wait("",owner) ?? fail std.NotFound {}
+        let read = ocwait.Observation { requested:1000, status:200, data:std.json.Value.parse(r#"{"number":7,"state":"open"}"#)? }
+        let initial = event_pull_step(empty,file.directory,args,"alice",read,1000,false) ?? fail std.NotFound {}
+        assert initial.post.is_none()
+        let saved = event_wait(std.json.encode(initial.wait),owner) ?? fail std.NotFound {}
+        read.requested = 9000000
+        read.data = std.json.Value.parse(r#"{"number":7,"state":"merged"}"#)?
+        assert event_pull_step(saved,file.directory,args,"bob",read,9000000,true).is_none()
+        let fired = event_pull_step(saved,file.directory,args,"alice",read,9000000,true) ?? fail std.NotFound {}
+        let post = fired.post ?? fail std.NotFound {}
+        let payload = automation_event_payload(timer.rule,post) ?? fail std.NotFound {}
+        assert field_text(payload,"kind") == "event" && field_text(payload,"source") == "pr"
+        assert payload.get("args")? == args && payload.get("events")?.encode() == r#"["merged"]"#
+        let raw = std.json.encode(fired.wait)
+        let replay = event_pull_step(event_wait(raw,owner) ?? fail std.NotFound {},file.directory,args,"alice",read,9000100,true) ?? fail std.NotFound {}
+        assert (replay.post ?? fail std.NotFound {}).json == post.json
+        timer.activation = "second"
+        let fresh = event_wait(raw,event_owner(timer,file.directory)) ?? fail std.NotFound {}
+        assert fresh.journal.is_empty() && fresh.token != saved.token
+        assert event_pull_step(fresh,file.directory,args,"alice",read,9000200,false).is_none()
+    }
+}

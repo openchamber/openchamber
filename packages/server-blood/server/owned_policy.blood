@@ -1,0 +1,128 @@
+namespace server
+
+// Only the writer uses the policy channel. A snapshot grants nothing on
+// its own: bind it to the current local project and check its revision again
+// after every unlocked session lookup.
+priv struct Permission {
+    target: ocauthority.Scope,
+    lease: ocauthority.Lease,
+    peer: Option<ochandoff.Endpoint> = .None,
+}
+
+priv fn owned_project(config: Access) -> Option<str> needs { ochandoff.Channel, std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) || !ochandoff.live() || load_store(config).is_none() ||
+        refusal(config, config.root, false).is_some() { return .None }
+    let path = "${config.profile.path}/settings.json"
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 8388608) ?? return .None
+    let doc = std.json.Value.parse_bytes(bytes) ?? return .None
+    if !answer_unique(doc) { return .None }
+    let list = doc.get_view("projects")?
+    if !list.is_array() || list.len() != 1 { return .None }
+    let p = list.at_view(0)?
+    let id = ocknowledge.project_id(config.root)
+    if id.is_empty() || field_text(p, "id") != id || field_text(p, "path") != config.root { return .None }
+    .Some(move id)
+}
+
+priv fn owned_scope(config: Access, action: str, session: str, model: str) -> Option<ocauthority.Scope>
+    needs { ochandoff.Channel, std.sys.Fs, std.os.Libc } {
+    let project = owned_project(config)?
+    if ochandoff.has_binding() { return .None }
+    let identity = ochandoff.identity()?
+    if !identity.space.is_empty() || identity.device.is_empty() || identity.owner.is_empty() ||
+        (!session.is_empty() && (!session.starts_with("ses_") || session.len() <= 4 || !safe_id(session))) { return .None }
+    .Some(ocauthority.Scope { owner: identity.owner.clone(), machine: identity.machine.clone(),
+        runtime: identity.runtime.clone(), device: identity.device.clone(), space: identity.space.clone(),
+        action: action.clone(), project, directory: config.root.clone(), session: session.clone(), model: model.clone() })
+}
+
+// Read the supervisor's evidence in a separate, completed transaction.
+// The projection is an additional constraint, never a substitute for the
+// subsequent grant lookup or a source for issuing a new grant.
+priv fn owned_observation(config: Access, action: str, session: str) -> Option<ocpolicy.Evidence>
+    needs { ochandoff.Channel, std.sys.Fs, std.os.Libc } {
+    let target = owned_scope(config,action,session,"")?
+    defer ochandoff.finish()
+    let live = ochandoff.lookup(target)?
+    if !ochandoff.live() || ocauthority.admit_snapshot(target,.Some(live.clone())) is .Err(_) { return .None }
+    .Some(ocpolicy.Evidence { scope: target, settings: live.settings, trust: live.trust,
+        membership: live.membership, isolation: live.isolation })
+}
+
+priv layer OwnedPolicy(config: Access): ocauthority.Live needs { ochandoff.Channel, std.sys.Fs, std.os.Libc } {
+    fn resolve(target: ocauthority.Scope) -> Option<ocauthority.Snapshot> {
+        if ochandoff.has_binding() { return .None }
+        let proof = ochandoff.lookup(target)?
+        if target.directory != config.root || owned_project(config) != .Some(target.project.clone()) { return .None }
+        .Some(move proof)
+    }
+}
+
+priv fn owned_admit(config: Access, action: str, session: str = "", model: str = "") -> Option<Permission>
+    needs { ochandoff.Channel, std.sys.Fs, std.os.Libc } {
+    let target = owned_scope(config, action, session, model)?
+    provide { OwnedPolicy(config) } {
+        defer ochandoff.finish()
+        let .Ok(lease) = ocauthority.admit(target) else { return .None }
+        if !ochandoff.live() { return .None }
+        let needs_peer = !target.session.is_empty() || (action == "schedule.run" && !model.is_empty())
+        let peer: Option<ochandoff.Endpoint> = if needs_peer { .Some(ochandoff.endpoint(target)?) } else { .None }
+        return .Some(Permission { target, lease, peer })
+    }
+}
+
+// Caller pairs every invocation, including a refusal, with defer finish().
+// Do not hold this lease during any upstream read.
+priv fn owned_current(config: Access, permit: Permission) -> bool needs { ochandoff.Channel, std.sys.Fs, std.os.Libc } {
+    provide { OwnedPolicy(config) } {
+        ocauthority.current(permit.lease, permit.target) == .Allowed &&
+            (permit.peer.is_none() || ochandoff.endpoint(permit.target) == permit.peer) && ochandoff.live()
+    }
+}
+
+priv fn owned_request(config: Access, permit: Permission, path: str, body: Option<str>) -> Option<http.ClientRequest> {
+    let peer = permit.peer?
+    let local = config.clone()
+    local.upstream = peer.port
+    local.upstream_auth = peer.authorization.clone()
+    let req = signed_request(local, path, body)?
+    .Some(req.with_timeout(http.ClientTimeout { total_ms: 3000 }).with_max_response_bytes(16777216))
+}
+
+priv fn owned_session(config: Access, writer: std.sync.Shared<std.sync.Mutex<OwnedHost>>, permit: Permission) -> Option<DispatchSession>
+    needs { ochandoff.Channel, std.sys.Fs, std.os.Libc, http.Client } {
+    let id = permit.target.session
+    if id.is_empty() { return .None }
+    let req = owned_request(config, permit, "/api/session/$id", .None)?
+    let allowed = writer.with_mutex { mut _host =>
+        defer ochandoff.finish()
+        owned_current(config,permit)
+    }
+    if !allowed { return .None }
+    let row = owned_membership(config, permit, req)?
+    let current = writer.with_mutex { mut _host =>
+        defer ochandoff.finish()
+        owned_current(config,permit)
+    }
+    if !current { return .None }
+    .Some(move row)
+}
+
+priv fn owned_membership(config: Access, permit: Permission, req: http.ClientRequest) -> Option<DispatchSession>
+    needs { ochandoff.Channel, std.sys.Fs, http.Client } {
+    let id = permit.target.session
+    if !ochandoff.live() { return .None }
+    let reply = opencode_execute(req) ?? return .None
+    if reply.status != 200 { return .None }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .None
+    if !answer_unique(doc) || (doc.get("partial") ?? .Bool(false)) != .Bool(false) ||
+        (doc.get("complete") ?? .Bool(true)) != .Bool(true) { return .None }
+    let row = dispatch_row(config, id, doc)?
+    if !row.parent.is_empty() { return .None }
+    .Some(move row)
+}
+
+priv fn owned_dispatch(permit: Permission, caller: ocdispatch.Caller) -> ocdispatch.Scope needs { ochandoff.Channel, std.sys.Clock } {
+    ocdispatch.Scope { caller, session: permit.target.session.clone(), project: permit.target.project.clone(),
+        directory: permit.target.directory.clone(), allowed: true, now: machine_time() }
+}

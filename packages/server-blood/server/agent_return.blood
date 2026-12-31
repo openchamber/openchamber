@@ -1,0 +1,556 @@
+namespace server
+
+// The hub's side of work it started on another machine: who asked for it,
+// where it runs, and the delivery of each result to that session.
+priv const DELEGATIONS: str = "delegations.json"
+priv const OUTBOX_PATH: str = "/api/openchamber/node/outbox"
+
+priv fn return_book(config: Access) -> Option<ocnodes.Delegations> needs { std.sys.Fs,std.os.Libc } {
+    if !valid_profile(config) { return .None }
+    let dir = ocdirlock.pin("${config.profile.path}/nodes") catch {
+        std.os.Errno { code } => return if code == std.os.ENOENT { ocnodes.Delegations.decode("") } else { .None },
+    }
+    defer dir.close_quiet()
+    ocnodes.Delegations.decode(result_raw(dir,DELEGATIONS)?)
+}
+
+// Tool calls and the delivery loop both change the registry. Wait for the
+// other one: a lost record would leave a result with nowhere to go.
+priv fn return_lock(config: Access) -> Option<ocdirlock.Held> needs { std.os.Libc,std.sys.Clock } {
+    let until = std.sys.Clock.now() + 3000000000
+    loop {
+        let dir = ocdirlock.pin("${config.profile.path}/nodes") ?? return .None
+        let held: Option<ocdirlock.Held> = try ocdirlock.hold(move dir,false)
+        if move held is .Some(lock) { return .Some(move lock) }
+        if std.sys.Clock.now() >= until { return .None }
+        std.sys.Clock.sleep(std.time.Duration { ns:20000000 })
+    }
+}
+
+priv fn return_change(config: Access, work: (mut ocnodes.Delegations) -> ()) -> bool needs { std.sys.Fs,std.os.Libc,std.sys.Clock } {
+    let lock = return_lock(config) ?? return false
+    defer lock.close_quiet()
+    let raw = result_raw(lock.dir,DELEGATIONS) ?? return false
+    let book = ocnodes.Delegations.decode(raw) ?? return false
+    let before = book.encode()
+    work(mut book)
+    let next = book.encode()
+    if next == before { return true }
+    checkpoint(lock.dir,config,DELEGATIONS,raw,next)
+}
+
+priv struct ReturnWork {
+    own: bool,
+    returns: bool,
+    prompt: str,
+    authority: str,
+    parent: str,
+    rules: str = "",
+    // A lead chooses whether the finished assignment wakes it.
+    wake: std.json.Value = .Null,
+    after: Option<u64> = .None,
+}
+
+priv fn return_failure(reply: ocdispatch.Reply) -> occaller.Failure {
+    occaller.Failure { status:reply.status,message:field_text(std.json.Value.parse(reply.json) ?? .Null,"error") }
+}
+
+// Settle everything this computer can refuse before the machine is asked:
+// a session started there cannot be taken back.
+priv fn return_work(config: Access, call: occaller.Call, lead: bool) -> Result<ReturnWork,occaller.Failure>
+    needs { std.sys.Fs,std.os.Libc,std.sys.Clock,ocorchestrator.Native } {
+    let scope = ocdispatch.Scope { caller:.Plugin,caller_lead:lead,session:call.session.clone(),directory:config.root.clone(),
+        project:ocknowledge.project_id(config.root),allowed:true,now:machine_time() }
+    let input = agent_without(call.input,"target action directory projectId folder remoteOwner")
+    let plan = ocdispatch.plan(scope,"session.create",input)
+    if plan is .Denied(reply) { return .Err(return_failure(reply)) }
+    let .Dispatch { payload,own,delivery,.. } = plan else { return .Err(agent_issue(403,"Dispatch denied")) }
+    let body = std.json.Value.parse(payload) ?? .Null
+    let asked = queue_value(input,"wakeOnDone")
+    let silent = queue_value(input,"returnResult") == .Bool(false) && (asked.is_null() || asked == .Bool(false))
+    let work = ReturnWork { own,returns:delivery && !silent,prompt:field_text(body,"prompt"),authority:field_text(body,"authority"),parent:call.session.clone() }
+    if !work.own && !work.returns { return .Ok(work) }
+    if return_book(config).is_none() {
+        return .Err(agent_issue(503,"This computer cannot read its record of work on other machines, so nothing was started"))
+    }
+    if lead && work.own { work.rules = team_file(config,call.session) ?? "" }
+    if lead && work.returns {
+        let choice = input.get("wakeOnDone") ?? .Bool(true)
+        work.wake = if choice == .Bool(false) { .Bool(false) } else {
+            ocwatch.wake_choice(choice) ?? return .Err(agent_issue(400,"Invalid wakeOnDone"))
+        }
+        let unavailable = agent_issue(503,"Team alarms are unavailable.")
+        let db = ocorchestrator.open(config.profile.path) ?? return .Err(unavailable)
+        defer db.close()
+        let issue = ocwatch.validate_group(db,call.session,work.wake) ?? return .Err(unavailable)
+        if !issue.is_empty() { return .Err(agent_issue(400,issue)) }
+        work.after = .Some(ocwatch.cursor(db,call.session) ?? return .Err(unavailable))
+    }
+    .Ok(work)
+}
+
+priv fn return_request(work: ReturnWork, body: std.json.Value) -> std.json.Value {
+    let out = body.clone()
+    if !work.prompt.is_empty() { out = push_change(out,"prompt",.Str(work.prompt.clone())) }
+    if !work.own && !work.returns { return out }
+    let owner = std.json.object()
+    owner.push("sessionId",.Str(work.parent.clone()))
+    if work.own && !work.authority.is_empty() { owner.push("authority",.Str(work.authority.clone())) }
+    if work.own && !work.rules.is_empty() { owner.push("teamRules",.Str(work.rules.clone())) }
+    if !work.own { owner.push("ownWork",.Bool(false)) }
+    if !work.returns { owner.push("returnResult",.Bool(false)) }
+    push_change(out,"remoteOwner",owner.finish())
+}
+
+priv fn return_partial(status: u16, id: str, folder: str, message: str) -> occaller.Failure {
+    occaller.Failure { status,partial_action:"session-created",session:id.clone(),directory:folder.clone(),message:message.clone() }
+}
+
+priv fn return_receipt(receipt: std.json.Value, status: str, note: str) -> std.json.Value {
+    push_change(receipt,"resultDelivery",squad_fields([("status",.Str(status.clone())),("note",.Str(note.clone()))]))
+}
+
+// The session already runs on the machine. Every failure from here names it,
+// and none invites a second start.
+priv fn return_record(config: Access, call: occaller.Call, work: ReturnWork, node: str, name: str, receipt: std.json.Value)
+    -> Result<std.json.Value,occaller.Failure> needs { std.sys.Fs,std.os.Libc,std.sys.Clock,ocorchestrator.Native } {
+    if !work.own && !work.returns { return .Ok(receipt.clone()) }
+    let id = field_text(receipt,"sessionId")
+    let folder = field_text(receipt,"directory")
+    let lost = "The session started on $name, but this hub could not record it, so it will not nest under you and its answer cannot come back. Do not start it again."
+    let book = return_book(config) ?? return .Err(return_partial(500,id,folder,lost))
+    if book.known(id) {
+        return .Err(return_partial(502,id,folder,"$name answered the new session with the id of a session this hub already knows, so the hub recorded nothing for it; work may be running on $name"))
+    }
+    let sent = queue_flag(receipt,"promptDispatched")
+    let scheduled = work.returns && sent
+    let idle = "The machine did not dispatch the prompt, so no answer is scheduled for this request."
+    if !work.own && !scheduled { return .Ok(return_receipt(receipt,"not-scheduled",idle)) }
+    let now = machine_time()
+    let row = ocnodes.Delegation { session:id.clone(),node:node.clone(),parent:work.parent.clone(),title:field_text(call.input,"title").trim(),
+        owned:work.own,returns:scheduled }
+    // The assignment comes first: a quick answer may be collected as soon as
+    // the record exists, and must find the wake it completes.
+    if scheduled && !work.wake.is_null() {
+        let assignment = field_text(receipt,"assignmentId")
+        if !assignment.starts_with("msg_") { assignment = "msg_$id" }
+        let db = ocorchestrator.open(config.profile.path) ?? return .Err(return_partial(500,id,folder,lost))
+        defer db.close()
+        db.transaction { tx => try local_assignment(tx,work.parent,"$node:$id",assignment,now,work.wake,work.after) }
+            ?? return .Err(return_partial(500,id,folder,lost))
+    }
+    if !return_change(config,{ mut book => book.add(row,now) }) { return .Err(return_partial(500,id,folder,lost)) }
+    if !work.returns { return .Ok(receipt.clone()) }
+    if !scheduled { return .Ok(return_receipt(receipt,"not-scheduled",idle)) }
+    if !work.wake.is_null() {
+        let when = if work.wake == .Bool(false) { "Completion wake off." } else { "Completion wakes you once." }
+        return .Ok(return_receipt(receipt,"pending","Read reports on lead.board. $when Questions, missing results and the last work stopping wake you automatically."))
+    }
+    .Ok(return_receipt(receipt,"pending",if work.own {
+        "The session runs on that machine in the background. Its answer will be delivered to you automatically as a message when its turn ends, and you will continue from there; every later answer of it comes the same way until it is archived. Do not poll, sleep, or call session.messages to wait for it; carry on with other work or end your turn."
+    } else { "The result of this turn will be delivered automatically when it ends." }))
+}
+
+// A hung machine must not hold a list or the results of the others.
+priv fn return_send(config: Access, link: AgentLink, path: str, body: Option<str>, ms: u64) -> Result<std.json.Value,occaller.Failure>
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,PushDisk } {
+    let lost = agent_issue(503,"The machine did not answer in time","node_unreachable")
+    if !dispatch_allowed(config) || !machine_current(config,link.machine.book) { return .Err(lost) }
+    let peer = link.peer
+    if peer.port == 0 {
+        let .Some(answer) = machine_request(config,peer.port,peer.relay,peer.server_id,peer.token,path,body) else { return .Err(lost) }
+        return agent_answer(answer.status,answer.data)
+    }
+    if !machine_answers(peer.port,peer.server_id) { return .Err(agent_issue(503,"A different OpenChamber answers on this route now","server_mismatch")) }
+    let url = "http://127.0.0.1:${peer.port}$path"
+    let request = if body is .Some(data) { http.ClientRequest.post(url).with_json_body(data) } else { http.ClientRequest.get(url) }
+    let .Ok(signed) = try request.with_header("Authorization","Bearer ${peer.token}") else { return .Err(lost) }
+    let .Ok(reply) = try http.Client.execute(signed.with_max_response_bytes(8388608).with_timeout(http.ClientTimeout { total_ms:ms })) else { return .Err(lost) }
+    agent_answer(reply.status.to_u64(),std.json.Value.parse_bytes(reply.body) ?? .Null)
+}
+
+// The one machine whose results are being collected.
+priv service ReturnPeer {
+    fn ask(path: str, body: Option<str>) -> Result<std.json.Value,occaller.Failure>;
+}
+
+priv layer ReturnLink(config: Access, link: AgentLink): ReturnPeer
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,PushDisk } {
+    fn ask(path: str, body: Option<str>) -> Result<std.json.Value,occaller.Failure> { return_send(config,link,path,body,15000) }
+}
+
+@derive(Copy, Eq)
+priv enum Returned { Delivered, Gone, Kept }
+
+// The machine names a recipient, but only this computer's record chooses
+// one. Anything else stays in the machine's outbox: a quick first answer can
+// arrive before the record of its session.
+priv fn return_deliver(config: Access, entry: std.json.Value, node: str, name: str) -> Returned
+    needs { WatchStore,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock } {
+    if !ocdispatch.outbox_valid(entry) { return .Kept }
+    let recipient = queue_value(entry,"recipient")
+    let child = field_text(entry,"sessionId")
+    let book = return_book(config) ?? return .Kept
+    let row = book.recent(node,child,machine_time()) ?? return .Kept
+    let parent = row.parent.clone()
+    if field_text(recipient,"kind") != "session" || !row.run.is_empty() || field_text(recipient,"sessionId") != parent { return .Kept }
+    let wake = queue_flag(entry,"wake")
+    let session = dispatch_session(config,parent) ?? return if workflow_missing(config,parent) { .Gone } else { .Kept }
+    let post = ocdispatch.outbox_post(entry,parent,child,node,name,wake && !session.archived)
+    if !session.archived && session.parent.is_empty() {
+        let scoped = config.clone()
+        scoped.watch_owner = parent.clone()
+        scoped.lead_private = true
+        let ctx = watch_context(scoped,session,0) ?? return .Kept
+        // The store keys events by owner and result ID, so a repeated
+        // delivery changes neither the board nor a batch.
+        let accepted = WatchStore.accept(ctx,post,wake,session.row) ?? return .Kept
+        if !(accepted is .Deliver) { return .Delivered }
+    }
+    let body = post.shown()
+    for _ in 0..2 {
+        if !dispatch_allowed(config) { return .Kept }
+        // OpenCode returns the stored message for an ID it already has.
+        // It can answer 409 while that message leaves the inbox: ask again.
+        let reply = execute(config,"/api/session/$parent/synthetic",.Some(body.clone())) ?? return .Kept
+        if reply.status >= 200 && reply.status < 300 { return .Delivered }
+        if reply.status == 404 { return .Gone }
+        if reply.status != 409 { return .Kept }
+    }
+    .Kept
+}
+
+// One page at a time: acknowledge what this computer has stored before
+// asking for more. The result says whether the machine answered.
+priv fn return_drain(config: Access, node: str, name: str) -> bool
+    needs { ReturnPeer,WatchStore,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock } {
+    let after = ""
+    for _ in 0..1000 {
+        let path = if after.is_empty() { OUTBOX_PATH.clone() } else { "$OUTBOX_PATH?after=$after" }
+        let page = match ReturnPeer.ask(path,.None) { .Ok(value) => value.clone(), .Err(_) => return false }
+        let rows = queue_value(page,"entries")
+        if !rows.is_array() { return false }
+        let handled: Vec<str> = []
+        let finished: Vec<str> = []
+        for i in 0..rows.len() {
+            let entry = rows.at(i) ?? continue
+            let result = return_deliver(config,entry,node,name)
+            if result == .Kept { continue }
+            if result == .Gone || queue_flag(entry,"final") { finished.push(field_text(entry,"sessionId")) }
+            handled.push(field_text(entry,"id"))
+        }
+        if !handled.is_empty() {
+            let body = "{\"ids\":${std.json.encode(handled)}}"
+            let answer = match ReturnPeer.ask("$OUTBOX_PATH/ack",.Some(body)) { .Ok(value) => value.clone(), .Err(_) => return false }
+            if queue_value(answer,"acknowledged").as_u64().is_none() { return false }
+        }
+        if !finished.is_empty() {
+            let now = machine_time()
+            let _ = return_change(config) { mut book => for id in finished { book.close(node,id,now) } }
+        }
+        let next = field_text(page,"next")
+        if !ocdispatch.outbox_id(next) || next == after { return true }
+        after = next
+    }
+    true
+}
+
+priv fn return_stored(config: Access, node: str, name: str, db: std.sync.Mutex<Vec<ocorchestrator.Host>>, timer: std.sync.Mutex<WatchTimer>) -> bool
+    needs { ReturnPeer,DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,ocorchestrator.Native } {
+    provide { WatchDatabase(db,timer) } { return_drain(config,node,name) }
+}
+
+priv struct ReturnWatch {
+    registry: str = "",
+    fresh: u64 = 0,
+    due: Map<str,u64> = Map.new(),
+    failures: Map<str,u64> = Map.new(),
+}
+
+// A record that changed means new work, so ask soon. A child can also be
+// continued on its own machine long after that; keep a slower check for it.
+priv fn return_pause(watch: ReturnWatch, now: u64, failures: u64) -> u64 {
+    if failures != 0 { return std.num.min(5000 * failures,60000) }
+    if now < watch.fresh + 1800000 { 3000 } else { 15000 }
+}
+
+priv fn return_pass(config: Access, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>, mut watch: ReturnWatch)
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,ocorchestrator.Native,
+        occapabilities.Idna,DesktopChannel,PushDisk } {
+    let book = return_book(config) ?? return
+    if book.rows.is_empty() { return }
+    let now = machine_time()
+    let raw = book.encode()
+    if raw != watch.registry {
+        watch.registry = raw
+        watch.fresh = now
+        watch.due = Map.new()
+    }
+    if duplex_settings(config).is_none() { return }
+    let machines = machine_book(config) ?? return
+    for row in machines.rows {
+        let id = field_text(row,"id")
+        if !book.expects(id) || now < (watch.due.lookup(id) ?? 0) || machine_named(machines.rows,id).is_none() { continue }
+        let machine = AgentMachine { book:machines.clone(),id:id.clone(),name:field_text(row,"name") }
+        let done = match agent_link(config,machine) {
+            .Ok(link) => {
+                let db = orchestrator(config)
+                let timer = std.sync.Mutex.new(WatchTimer {})
+                defer { orchestrator_stop(move db,timer); let _ = timer.into_inner() }
+                provide { ReturnLink(config,link) } { return_stored(config,id,machine.name,db,timer) }
+            }
+            .Err(_) => false,
+        }
+        let failures = if done { 0 } else { (watch.failures.lookup(id) ?? 0) + 1 }
+        watch.failures.insert(id.clone(),failures)
+        watch.due.insert(id,machine_time() + return_pause(watch,now,failures))
+        // The team pass sends the wakes and batches these reports settled.
+        if done { queue.with_mutex { mut q => q.team_due = std.num.min(q.team_due,machine_time() + 1000) } }
+    }
+}
+
+// Both directions share one task: a computer can be a hub and a machine.
+priv fn return_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    stop: std.sync.Channel<u8>)
+    needs { http.Client,std.sys.Fs,std.os.Libc,std.sys.Random,std.sys.Clock,ocorchestrator.Native,occapabilities.Idna,DesktopChannel,PushDisk } {
+    if !config.managed || config.supervised.is_some() || !config.satellite.is_empty() || !config.move_session.is_empty() { return }
+    let watch = ReturnWatch {}
+    let remote = RemoteWatch {}
+    let team = TeamWatch {}
+    loop {
+        match move stop.recv_timeout(1000000000) {
+            .Err(.Timeout) => (),
+            _ => return,
+        }
+        provide { TimerGate(config,pages) } {
+            if !dispatch_allowed(config) { continue }
+            team_pass(config,mut team)
+            if config.server_id.is_empty() { continue }
+            remote_pass(config,mut remote)
+            return_pass(config,queue,mut watch)
+        }
+    }
+}
+
+// The machine marks the session with this computer's ID. Shown here, it
+// belongs to the session recorded as its owner and never to one it names.
+priv fn return_record_view(book: ocnodes.Delegations, node: str, row: std.json.Value) -> std.json.Value {
+    let id = field_text(row,"id")
+    if id.is_empty() { id = field_text(row,"sessionID") }
+    let meta = queue_value(row,"metadata")
+    let oc = queue_value(meta,"openchamber")
+    if !queue_value(oc,"remoteOwner").is_object() { return row.clone() }
+    let owner = book.find(node,id) ?? return row.clone()
+    let link = service_replace(oc,"remoteOwner",.None)
+    link = push_change(push_change(link,"kind",.Str("operator-child")),"parentID",.Str(owner.parent.clone()))
+    push_change(row,"metadata",push_change(meta,"openchamber",link))
+}
+
+priv fn return_view(config: Access, node: str, doc: std.json.Value) -> std.json.Value needs { std.sys.Fs,std.os.Libc } {
+    if !doc.encode().contains("\"remoteOwner\"") { return doc.clone() }
+    let book = return_book(config) ?? return doc.clone()
+    let rows = doc.get("data") ?? doc.clone()
+    if !rows.is_array() {
+        let next = return_record_view(book,node,rows)
+        return if doc.get_view("data").is_some() { push_change(doc,"data",next) } else { next }
+    }
+    let out: Vec<std.json.Value> = []
+    for i in 0..rows.len() { out.push(return_record_view(book,node,rows.at(i) ?? .Null)) }
+    if doc.is_array() { return queue_list(out) }
+    push_change(doc,"data",queue_list(out))
+}
+
+priv fn return_event_view(config: Access, node: str, payload: std.json.Value) -> std.json.Value needs { std.sys.Fs,std.os.Libc } {
+    let kinds: Vec<str> = ["session.created","session.updated","session.metadata.updated"]
+    if !kinds.contains(field_text(payload,"type")) { return payload.clone() }
+    let next = return_view(config,node,payload)
+    let data = queue_value(next,"data")
+    if !queue_value(data,"info").is_object() { return next }
+    push_change(next,"data",push_change(data,"info",return_view(config,node,queue_value(data,"info"))))
+}
+
+// The lead's board reads the reports it already has. Only the machine knows
+// whether the session runs, so its row claims nothing about that.
+priv fn return_roster(config: Access, owner: str) -> Vec<std.json.Value> needs { std.sys.Fs,std.os.Libc } {
+    let out: Vec<std.json.Value> = []
+    let book = return_book(config) ?? return out
+    for row in book.owned_by(owner) {
+        let item = std.json.object()
+        item.push("id",.Str(row.session.clone()))
+        item.push("parentID",.Str(owner.clone()))
+        item.push("kind",.Str("operator-child"))
+        item.push("machine",.Str(row.node.clone()))
+        item.push("title",if row.title.is_empty() { .Null } else { .Str(row.title.clone()) })
+        item.push("archived",.Bool(false))
+        item.push("known",.Bool(false))
+        if row.problem_at != 0 { item.push("deliveryProblemAt",std.json.Value.from_u64(row.problem_at)) }
+        out.push(item.finish())
+    }
+    out
+}
+
+priv fn return_state(kind: str, reason: str = "") -> std.json.Value {
+    let out = std.json.object()
+    out.push("type",.Str(kind.clone()))
+    if !reason.is_empty() { out.push("reason",.Str(reason.clone())) }
+    out.finish()
+}
+
+priv fn return_transport(reason: occaller.Failure) -> bool {
+    reason.code == "node_unreachable" || reason.code == "ssh_not_connected" || reason.code == "server_mismatch"
+}
+
+// .None means the machine confirmed that the session is gone.
+priv fn return_status(config: Access, link: Result<AgentLink,occaller.Failure>, id: str) -> Option<std.json.Value>
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,PushDisk } {
+    let answer: Result<std.json.Value,occaller.Failure> = match link {
+        .Err(reason) => .Err(reason.clone()),
+        .Ok(peer) => {
+            if !peer.capabilities.contains("node.agent-tools.v1") { return .Some(squad_fields([("sessionStatus",return_state("unknown"))])) }
+            let body = squad_fields([("action",.Str("session.status")),("input",squad_fields([("sessionId",.Str(id.clone()))]))])
+            return_send(config,peer,AGENT_CONTROL,.Some(body.encode()),5000)
+        }
+    }
+    match answer {
+        .Ok(data) => .Some(if queue_value(data,"sessionStatus").is_object() { data.clone() } else { squad_fields([("sessionStatus",return_state("unknown"))]) }),
+        .Err(reason) => {
+            if reason.status == 404 && reason.code == "session_not_found" { return .None }
+            .Some(squad_fields([("sessionStatus",if return_transport(reason) { return_state("unreachable") }
+                else if reason.status == 403 || reason.code == "node_refused" { return_state("refused",reason.message) } else { return_state("unknown") })]))
+        }
+    }
+}
+
+priv fn return_cursor(raw: str) -> Option<(str,str)> {
+    if !raw.starts_with("mine:") { return .Some((raw.clone(),"")) }
+    let bytes = std.enc.base64_decode_vec(raw[5..raw.len()].clone(),.UrlNoPad) ?? return .None
+    let pair = std.json.Value.parse_bytes(bytes) ?? return .None
+    if !pair.is_array() || pair.len() != 2 { return .None }
+    .Some(((pair.at(0) ?? .Null).as_str() ?? "",(pair.at(1) ?? .Null).as_str() ?? ""))
+}
+
+priv fn return_updated(row: std.json.Value) -> f64 { queue_value(row,"updated").as_f64() ?? 0.0 }
+
+// Merge two lists that are each newest first, and remember where both stop.
+priv fn return_merge(local: std.json.Value, remote: Vec<std.json.Value>, before: (str,str), limit: u64) -> Option<std.json.Value> {
+    let rows = remote.clone()
+    rows.sort_by { a,b =>
+        let x = return_updated(a)
+        let y = return_updated(b)
+        if x > y { .Less } else if x < y { .Greater } else { .Equal }
+    }
+    let at = before.0.clone()
+    let away = before.1.clone()
+    let j: u64 = 0
+    if !away.is_empty() {
+        let start = for i in 0..rows.len() { if field_text(rows[i],"id") == away { break i + 1 } } else { return .None }
+        j = start
+    }
+    let here = queue_value(local,"sessions")
+    let i: u64 = 0
+    let out: Vec<std.json.Value> = []
+    while out.len() < limit && (i < here.len() || j < rows.len()) {
+        let mine = here.at(i) ?? .Null
+        if j >= rows.len() || (i < here.len() && return_updated(mine) >= return_updated(rows[j])) {
+            at = field_text(mine,"id")
+            out.push(mine)
+            i += 1
+        } else {
+            away = field_text(rows[j],"id")
+            out.push(rows[j].clone())
+            j += 1
+        }
+    }
+    let more = i < here.len() || j < rows.len() || !queue_value(local,"cursor").is_null()
+    let cursor: std.json.Value = .Null
+    if more {
+        let pair: Vec<std.json.Value> = []
+        for id in [at.clone(),away.clone()] { pair.push(if id.is_empty() { .Null } else { .Str(id.clone()) }) }
+        cursor = .Str("mine:${std.enc.base64_str(std.bytes.of_str(std.json.encode(pair)),.UrlNoPad)}")
+    }
+    let next = push_change(push_change(local,"sessions",queue_list(out)),"cursor",cursor)
+    .Some(push_change(next,"limit",std.json.Value.from_u64(limit)))
+}
+
+priv fn return_unwrap(reply: occaller.Reply) -> ocdispatch.Reply {
+    let doc = std.json.Value.parse(reply.body) ?? .Null
+    if queue_flag(doc,"ok") { return ocdispatch.Reply { status:200,json:queue_value(doc,"data").encode() } }
+    let error = queue_value(doc,"error")
+    dispatch_failure(if field_text(error,"kind") == "usage" { 400 } else { 503 },field_text(error,"message"))
+}
+
+// A session's own work includes what it started on other machines. `node`
+// limits the list to one machine; `here` reads this computer's part.
+priv fn return_sessions(config: Access, call: occaller.Call, node: str, here: (occaller.Call) -> ocdispatch.Reply) -> ocdispatch.Reply
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,DesktopChannel,PushDisk,std.sys.Clock } {
+    let input = call.input
+    let folder = field_text(input,"directory").trim()
+    let scoped = !folder.is_empty() || !field_text(input,"projectId").trim().is_empty()
+    if !queue_flag(input,"mine") || (node.is_empty() && scoped) { return here(call) }
+    let book = return_book(config) ?? return dispatch_failure(503,"The session list could not be read")
+    let owned = book.owned_by(call.session).filter { row => node.is_empty() || row.node == node }
+    if owned.is_empty() && node.is_empty() { return here(call) }
+    let before = return_cursor(field_text(input,"cursor").trim()) ?? return dispatch_failure(400,"Invalid session.list cursor")
+    let limit = queue_value(input,"limit").as_u64() ?? std.num.parse_u64(field_text(input,"limit").trim()) ?? 10
+    let local = squad_fields([("sessions",queue_list([])),("directory",if folder.is_empty() { .Null } else { .Str(folder.clone()) }),
+        ("archived",.Str(if queue_flag(input,"all") { "included" } else { "excluded" })),("cursor",.Null)])
+    if node.is_empty() {
+        let first = call.clone()
+        first.input = service_replace(input,"cursor",if before.0.is_empty() { .None } else { .Some(.Str(before.0.clone())) })
+        let reply = here(first)
+        if reply.status != 200 { return reply }
+        local = std.json.Value.parse(reply.json) ?? return dispatch_failure(502,"Invalid session list")
+    }
+    let machines = machine_book(config)
+    let links: Map<str,Result<AgentLink,occaller.Failure>> = Map.new()
+    let rows: Vec<std.json.Value> = []
+    let terms = std.text.split_whitespace(std.text.lower(field_text(input,"query")))
+    for item in owned {
+        let name = ""
+        if machines is .Some(book) && machine_named(book.rows,item.node) is .Some(row) {
+            name = field_text(row,"name")
+            if !links.contains(item.node) {
+                let link: Result<AgentLink,occaller.Failure> = if queue_flag(row,"agents") {
+                    agent_link(config,AgentMachine { book:book.clone(),id:item.node.clone(),name:name.clone() })
+                } else { .Err(agent_issue(403,"Agents are turned off for $name. The person can turn them on in Settings > Machines.","agents_off")) }
+                links.insert(item.node.clone(),link)
+            }
+        }
+        let link = links.lookup(item.node) ?? .Err(agent_issue(503,"There is no such machine"))
+        let live = return_status(config,link,item.session) ?? {
+            let now = machine_time()
+            let _ = return_change(config) { mut book => book.close(item.node,item.session,now) }
+            continue
+        }
+        let session = queue_value(live,"session")
+        let status = queue_value(live,"sessionStatus")
+        let kind = field_text(status,"type")
+        let refused = kind == "refused"
+        if queue_flag(input,"busy") && !refused && kind != "busy" && kind != "waiting" { continue }
+        if !queue_flag(input,"all") && (queue_value(session,"archived").as_f64() ?? 0.0) != 0.0 { continue }
+        if queue_flag(input,"leads") && !refused && !queue_flag(session,"lead") { continue }
+        if queue_flag(input,"inWork") && !refused && !queue_flag(session,"inWork") { continue }
+        let path = field_text(session,"directory")
+        if path.is_empty() { path = field_text(live,"directory") }
+        let place = if path.is_empty() { "" } else { agent_key(item.node,path) }
+        if !folder.is_empty() && place != folder { continue }
+        let title = field_text(session,"title")
+        if title.is_empty() { title = item.title.clone() }
+        let lower = std.text.lower(title)
+        let matches = for term in terms { if !term.is_empty() && !lower.contains(term) { break false } } else { true }
+        if !matches { continue }
+        let row = std.json.object()
+        if session is .Object { keys,values } {
+            let own: Vec<str> = ["id","title","directory","machine","status"]
+            for i in 0..keys.len() { if !own.contains(keys.get(i)) { row.push(keys.get(i),values.get(i)) } }
+        }
+        row.push("id",.Str(item.session.clone()))
+        row.push("title",if title.is_empty() { .Null } else { .Str(title) })
+        if !place.is_empty() { row.push("directory",.Str(place)) }
+        row.push("machine",if name.is_empty() { .Null } else { squad_fields([("id",.Str(item.node.clone())),("name",.Str(name))]) })
+        row.push("status",status)
+        rows.push(row.finish())
+    }
+    let merged = return_merge(local,rows,before,limit) ?? return dispatch_failure(400,"Session cursor expired. Start again without cursor.")
+    ocdispatch.Reply { status:200,json:merged.encode() }
+}

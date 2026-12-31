@@ -1,0 +1,206 @@
+namespace core
+
+priv fn context_valid_time(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    schedule_finite(c, value)? && core.napi.js_f64(c.env, value)? >= 0.0
+}
+
+priv fn context_record(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_type(c.env, value)? == .Object && !core.napi.js_is_array(c.env, value)?
+}
+
+priv fn context_origin(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !context_record(c, value)? { return c.null() }
+    let session = schedule_text(c, value, "sessionId", 0)?
+    if !core.napi.js_truthy(c.env, session)? { return c.null() }
+    let result = c.object()?
+    c.set(result, "sessionId", session)?
+    let message = schedule_text(c, value, "messageId", 0)?
+    if core.napi.js_truthy(c.env, message)? { c.set(result, "messageId", message)? }
+    result
+}
+
+pub fn context_read_origin(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    context_origin(c, c.arg(0))?
+}
+
+priv fn context_note_body(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? != .Text { return c.undefined() }
+    c.method(c.method(value, "slice", [c.number(0.0)?, c.get(c.arg(3), "note")?])?, "trim", [])?
+}
+
+priv fn context_note(c: Call, row: u64, created: u64, body: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    c.set(result, "body", body)?
+    c.set(result, "createdAt", created)?
+    let updated = spaces_optional(c, row, "updatedAt")?
+    c.set(result, "updatedAt", if context_valid_time(c, updated)? { updated } else { created })?
+    let source = spaces_optional(c, row, "source")?
+    if !core.napi.js_is(c.env, source, "agent")? && !core.napi.js_is(c.env, source, "selection")? { source = c.string("manual")? }
+    c.set(result, "source", source)?
+    c.set(result, "pinned", c.boolean(core.napi.js_is_true(c.env, spaces_optional(c, row, "pinned")?)?))?
+    let origin = context_origin(c, spaces_optional(c, row, "origin")?)?
+    if core.napi.js_truthy(c.env, origin)? { c.set(result, "origin", origin)? }
+    result
+}
+
+priv fn context_todo(c: Call, row: u64, created: u64, text: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    c.set(result, "text", text)?
+    c.set(result, "completed", c.boolean(core.napi.js_is_true(c.env, c.get(row, "completed")?)?))?
+    c.set(result, "createdAt", created)?
+    let refs = c.get(row, "dependsOn")?
+    if core.napi.js_is_array(c.env, refs)? {
+        let unique = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+        for i in 0..core.napi.js_len(c.env, refs)?.to_u64() {
+            let ref = core.napi.js_at(c.env, refs, i.to_u32())?
+            if core.napi.js_type(c.env, ref)? != .Text { continue }
+            let id = c.method(ref, "trim", [])?
+            if core.napi.js_truthy(c.env, id)? { let _ = c.method(unique, "add", [id])? }
+        }
+        if spaces_num(c, unique, "size")? > 0.0 {
+            c.set(result, "dependsOn", c.method(core.napi.js_global(c.env, "Array")?, "from", [unique])?)?
+        }
+    }
+    result
+}
+
+priv fn context_plan(c: Call, row: u64, created: u64, files: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let file = schedule_text(c, row, "file", 0)?
+    if !core.napi.js_truthy(c.env, file)? || !core.napi.js_is_true(c.env, c.method(c.get(c.arg(3), "pattern")?, "test", [file])?)? {
+        return c.null()
+    }
+    let shared = core.napi.js_is_true(c.env, c.get(row, "shared")?)?
+    let key = c.method(c.string(if shared { "shared/" } else { "personal/" })?, "concat", [file])?
+    if core.napi.js_is_true(c.env, c.method(files, "has", [key])?)? { return c.null() }
+    let _ = c.method(files, "add", [key])?
+    let title = schedule_text(c, row, "title", c.get(c.arg(3), "title")?)?
+    let result = c.object()?
+    c.set(result, "file", file)?
+    c.set(result, "title", if core.napi.js_truthy(c.env, title)? { title } else { c.string("Plan")? })?
+    c.set(result, "createdAt", created)?
+    c.set(result, "pinned", c.boolean(core.napi.js_is_true(c.env, c.get(row, "pinned")?)?))?
+    c.set(result, "shared", c.boolean(shared))?
+    let updated = c.get(row, "updatedAt")?
+    if context_valid_time(c, updated)? { c.set(result, "updatedAt", updated)? }
+    result
+}
+
+pub fn context_inputs(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let mode = c.text(c.arg(0))?
+    let rows = c.arg(1)
+    let now = c.arg(2)
+    let result: Vec<u64> = []
+    if mode == "notes" && core.napi.js_type(c.env, rows)? == .Text {
+        let body = context_note_body(c, rows)?
+        if core.napi.js_truthy(c.env, body)? {
+            let note = c.object()?
+            c.set(note, "id", c.method(c.string("note_legacy_")?, "concat", [now])?)?
+            let _ = c.method(core.napi.js_global(c.env, "Object")?, "assign", [note, context_note(c, c.undefined(), now, body)?])?
+            result.push(note)
+        }
+    }
+    if !core.napi.js_is_array(c.env, rows)? { return core.napi.js_list(c.env, result)? }
+    let limit = spaces_num(c, c.arg(3), mode)?.to_u64()
+    let ids = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    let files = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    for i in 0..core.napi.js_len(c.env, rows)?.to_u64() {
+        if result.len() >= limit { break }
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        if !context_record(c, row)? { continue }
+        let id = schedule_text(c, row, "id", 0)?
+        if !core.napi.js_truthy(c.env, id)? || core.napi.js_is_true(c.env, c.method(ids, "has", [id])?)? { continue }
+        let created = c.get(row, "createdAt")?
+        if !context_valid_time(c, created)? { created = now }
+        let details = if mode == "plans" {
+            context_plan(c, row, created, files)?
+        } else if mode == "todos" {
+            let text = schedule_text(c, row, "text", c.get(c.arg(3), "todo")?)?
+            if !core.napi.js_truthy(c.env, text)? { continue }
+            context_todo(c, row, created, text)?
+        } else {
+            let body = context_note_body(c, c.get(row, "body")?)?
+            if !core.napi.js_truthy(c.env, body)? { continue }
+            context_note(c, row, created, body)?
+        }
+        if !core.napi.js_truthy(c.env, details)? { continue }
+        let _ = c.method(ids, "add", [id])?
+        let item = c.object()?
+        c.set(item, "id", id)?
+        let _ = c.method(core.napi.js_global(c.env, "Object")?, "assign", [item, details])?
+        if mode != "plans" {
+            let plan = schedule_text(c, row, "planId", 0)?
+            if core.napi.js_truthy(c.env, plan)? { c.set(item, "planId", plan)? }
+            if mode == "todos" && core.napi.js_truthy(c.env, c.get(details, "dependsOn")?)? {
+                let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "deleteProperty", [item, c.string("dependsOn")?])?
+                c.set(item, "dependsOn", c.get(details, "dependsOn")?)?
+            }
+        }
+        result.push(item)
+    }
+    let list = core.napi.js_list(c.env, result)?
+    if mode == "todos" { return list }
+    c.method(list, "sort", [c.arg(4)])?
+}
+
+pub fn context_sessions(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    if !context_record(c, c.arg(0))? { return result }
+    let entries = c.method(core.napi.js_global(c.env, "Object")?, "entries", [c.arg(0)])?
+    let limit = core.napi.js_f64(c.env, c.arg(1))?.to_u64()
+    for i in 0..core.napi.js_len(c.env, entries)?.to_u64() {
+        if i >= limit { break }
+        let pair = core.napi.js_at(c.env, entries, i.to_u32())?
+        let key = core.napi.js_at(c.env, pair, 0)?
+        let value = core.napi.js_at(c.env, pair, 1)?
+        if !context_record(c, value)? || !core.napi.js_truthy(c.env, c.method(key, "trim", [])?)? { continue }
+        let id = schedule_text(c, value, "sessionId", 0)?
+        if !core.napi.js_truthy(c.env, id)? { continue }
+        let at = c.get(value, "linkedAt")?
+        let row = c.object()?
+        c.set(row, "sessionId", id)?
+        c.set(row, "linkedAt", if context_valid_time(c, at)? { at } else { c.number(0.0)? })?
+        let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "set", [result, key, row])?
+    }
+    result
+}
+
+pub fn context_slug(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let title = c.method(c.method(c.arg(0), "trim", [])?, "toLowerCase", [])?
+    title = forge_replace(c, title, "[`*_#>[\\](){}.!?,:;\"']", "", "g")?
+    title = forge_replace(c, title, "[^a-z0-9]+", "-", "g")?
+    title = forge_replace(c, title, "^-+|-+$", "", "g")?
+    if core.napi.js_truthy(c.env, title)? { title } else { c.string("plan")? }
+}
+
+pub fn context_remove_deps(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let previous = c.arg(0)
+    let next = c.arg(1)
+    let removed = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    for i in 0..core.napi.js_len(c.env, previous)?.to_u64() {
+        let _ = c.method(removed, "add", [c.get(core.napi.js_at(c.env, previous, i.to_u32())?, "id")?])?
+    }
+    for i in 0..core.napi.js_len(c.env, next)?.to_u64() {
+        let _ = c.method(removed, "delete", [c.get(core.napi.js_at(c.env, next, i.to_u32())?, "id")?])?
+    }
+    if spaces_num(c, removed, "size")? == 0.0 { return next }
+    let result: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, next)?.to_u64() {
+        let item = core.napi.js_at(c.env, next, i.to_u32())?
+        let deps = c.get(item, "dependsOn")?
+        if core.napi.js_truthy(c.env, deps)? {
+            let kept: Vec<u64> = []
+            let count = core.napi.js_len(c.env, deps)?.to_u64()
+            for j in 0..count {
+                let id = core.napi.js_at(c.env, deps, j.to_u32())?
+                if !core.napi.js_is_true(c.env, c.method(removed, "has", [id])?)? { kept.push(id) }
+            }
+            if kept.len() != count {
+                let patch = c.object()?
+                c.set(patch, "dependsOn", core.napi.js_list(c.env, kept)?)?
+                item = c.call(c.arg(2), c.undefined(), [item, patch])?
+            }
+        }
+        result.push(item)
+    }
+    core.napi.js_list(c.env, result)?
+}

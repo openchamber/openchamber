@@ -29,6 +29,8 @@ if (process.platform === 'win32' && !env.CSC_LINK && !env.WINDOWS_CSC_LINK) {
   console.log('[electron] Windows code signing disabled; building unsigned installer.');
 }
 
+if (process.platform === 'linux' && !env.XZ_DEFAULTS) env.XZ_DEFAULTS = '--threads=0';
+
 const bunBinaryCandidates = [
   process.env.npm_execpath,
   process.env.BUN_INSTALL ? path.join(process.env.BUN_INSTALL, 'bin', process.platform === 'win32' ? 'bun.exe' : 'bun') : null,
@@ -40,7 +42,7 @@ const bunBinary = bunBinaryCandidates.find((candidate) => {
     return candidate === 'bun' || candidate === 'bun.exe' || fs.existsSync(candidate);
   }
   return false;
-}) || (process.platform === 'win32' ? 'bun.exe' : 'bun');
+});
 
 if (process.platform === 'linux' && !builderArgs.some((argument) => (
   argument === '--x64' || argument === '--arm64' || argument === '--arch' || argument.startsWith('--arch=')

@@ -1,0 +1,138 @@
+namespace core
+
+priv fn settings_join(c: Call, newer: u64, older: u64, other: str) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let seen = settings_set(c)?
+    let out: Vec<u64> = []
+    for list in [newer, older] {
+        for item in c.citems(list)? {
+            if !settings_fields(c, item)? { continue }
+            let key = c.get(item, "id")?
+            if !c.ct(key)? && other != "" { key = c.get(item, other)? }
+            if c.ct(key)? && !settings_seen(c, seen, key)? { out.push(item) }
+        }
+    }
+    out
+}
+
+priv fn settings_plans(c: Call, entries: u64, from: u64, to: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_is_array(c.env, entries)? { return core.napi.js_list(c.env, [])? }
+    if !c.ct(from)? || !c.ct(to)? || core.napi.js_same(c.env, from, to)? { return entries }
+    let paths = c.arg(0)
+    let out: Vec<u64> = []
+    for entry in c.citems(entries)? {
+        let path = if settings_fields(c, entry)? { c.get(entry, "path")? } else { c.undefined() }
+        if !settings_text(c, path)? {
+            out.push(entry)
+            continue
+        }
+        let inner = c.method(paths, "relative", [from, c.method(path, "trim", [])?])?
+        if c.text(inner)?.starts_with("..") || c.ct(c.method(paths, "isAbsolute", [inner])?)? {
+            out.push(entry)
+            continue
+        }
+        let copy = c.ccopy(entry)?
+        c.set(copy, "path", if c.ct(inner)? { c.method(paths, "join", [to, inner])? } else { to })?
+        out.push(copy)
+    }
+    core.napi.js_list(c.env, out)?
+}
+
+priv fn settings_commands(c: Call, older: u64, newer: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let values: Vec<u64> = []
+    for doc in [older, newer] {
+        for value in c.citems(c.get(doc, "setup-worktree")?)? { if c.ct(settings_trim(c, value)?)? { values.push(value) } }
+    }
+    settings_unique(c, values)?
+}
+
+/// Joins two project files. The newer one wins and neither loses an entry.
+pub fn settings_project_file(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let older = if c.ct(c.arg(1))? { c.arg(1) } else { c.object()? }
+    let newer = if c.ct(c.arg(2))? { c.arg(2) } else { c.object()? }
+    let out = c.cfg_merge(c.ccopy(older)?, newer)?
+    if c.ct(settings_trim(c, c.arg(5))?)? { c.set(out, "projectPath", c.arg(5))? }
+    let commands = settings_commands(c, older, newer)?
+    if c.clen(commands)? > 0 { c.set(out, "setup-worktree", commands)? }
+    for doc in [older, newer] {
+        let notes = c.get(doc, "projectNotes")?
+        if settings_text(c, notes)? && c.ct(notes)? { c.set(out, "projectNotes", notes)? }
+    }
+    for key in ["projectTodos", "projectActions", "scheduledTasks"] {
+        let rows = settings_join(c, c.get(newer, key)?, c.get(older, key)?, "")?
+        if rows.len() > 0 { c.set(out, key, core.napi.js_list(c.env, rows)?)? }
+    }
+    let moved = settings_plans(c, c.get(newer, "projectPlanFiles")?, c.arg(3), c.arg(4))?
+    let plans = settings_join(c, moved, settings_plans(c, c.get(older, "projectPlanFiles")?, c.arg(3), c.arg(4))?, "path")?
+    if plans.len() > 0 { c.set(out, "projectPlanFiles", core.napi.js_list(c.env, plans)?)? }
+    for doc in [older, newer] {
+        let primary = c.get(doc, "projectActionsPrimaryId")?
+        if c.ct(settings_trim(c, primary)?)? { c.set(out, "projectActionsPrimaryId", primary)? }
+    }
+    out
+}
+
+pub fn settings_project_notes(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let older = c.arg(0)
+    let newer = c.arg(1)
+    let old = c.get(older, "notes")?
+    let notes = c.get(newer, "notes")?
+    let listed = core.napi.js_is_array(c.env, old)?
+    if core.napi.js_is_array(c.env, notes)? {
+        if listed { notes = core.napi.js_list(c.env, settings_join(c, notes, old, "")?)? }
+    } else if listed || !c.ct(notes)? { notes = if c.ct(old)? { old } else { c.string("")? } }
+    let out = c.cfg_merge(c.ccopy(older)?, newer)?
+    c.set(out, "notes", notes)?
+    c.set(out, "todos", core.napi.js_list(c.env, settings_join(c, c.get(newer, "todos")?, c.get(older, "todos")?, "")?)?)?
+    c.set(out, "plans", core.napi.js_list(c.env, settings_join(c, c.get(newer, "plans")?, c.get(older, "plans")?, "file")?)?)?
+    out
+}
+
+pub fn settings_orphan_files(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out: Vec<u64> = []
+    for name in c.citems(c.arg(0))? {
+        let text = c.text(name)?
+        if !text.ends_with(".json") || text.len() == 5 || text.starts_with("path_") { continue }
+        let id = c.method(name, "slice", [c.number(0.0)?, c.number(-5.0)?])?
+        let known = false
+        for project in c.citems(c.arg(1))? { known = known || core.napi.js_same(c.env, c.get(project, "id")?, id)? }
+        if !known { out.push(id) }
+    }
+    core.napi.js_list(c.env, out)?
+}
+
+pub fn settings_orphan_used(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let used = c.ct(settings_trim(c, c.get(c.arg(0), "projectNotes")?)?)?
+    for key in ["projectTodos", "projectActions", "setup-worktree", "projectPlanFiles"] {
+        used = used || c.citems(c.get(c.arg(0), key)?)?.len() > 0
+    }
+    c.boolean(used)
+}
+
+pub fn settings_orphan_paths(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let commands = c.citems(c.get(c.arg(0), "setup-worktree")?)?
+    for action in c.citems(c.get(c.arg(0), "projectActions")?)? { commands.push(c.copt(action, "command")?) }
+    let pattern = c.cre(r"\$(?:\{)?ROOT_(?:PROJECT|WORKTREE)_PATH\}?\/([A-Za-z0-9._/-]+)", "g")?
+    let found: Vec<u64> = []
+    for command in commands {
+        if !settings_text(c, command)? { continue }
+        let matches = c.method(c.cg("Array")?, "from", [c.method(command, "matchAll", [pattern])?])?
+        for match_row in c.citems(matches)? { found.push(core.napi.js_at(c.env, match_row, 1)?) }
+    }
+    settings_unique(c, found)?
+}
+
+/// Whether the commands of an orphaned project file mention the folder name.
+pub fn settings_orphan_names(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = ""
+    for part in c.text(c.arg(1))?.replace("\\", "/").split("/") { if part != "" { name = part.clone() } }
+    if name == "" { return c.boolean(false) }
+    let words = c.citems(c.get(c.arg(0), "setup-worktree")?)?
+    for action in c.citems(c.get(c.arg(0), "projectActions")?)? {
+        for key in ["name", "command"] {
+            let value = c.copt(action, key)?
+            words.push(if c.ct(value)? { value } else { c.string("")? })
+        }
+    }
+    let text = c.method(c.method(core.napi.js_list(c.env, words)?, "join", [c.string(" ")?])?, "toLowerCase", [])?
+    c.method(text, "includes", [c.method(c.string(name)?, "toLowerCase", [])?])?
+}

@@ -1,0 +1,554 @@
+namespace ocsearch
+
+pub struct Request {
+    pub path: str
+    pub directory_header: str
+    pub generation: u64
+    priv ticket: u64
+    priv root: str
+}
+
+pub struct Progress {
+    pub state: str = "idle"
+    pub total: u64 = 0
+    pub queued: u64 = 0
+    pub done: u64 = 0
+}
+
+pub enum Update {
+    Sync(Session, Batch),
+    Delete(str),
+    Remove(str, str),
+    Snapshot(Vec<Session>),
+    Progress(Progress),
+}
+
+pub enum Step { Idle, Fetch(Request), Apply(Update) }
+
+@derive(Copy, Eq)
+priv enum Stage { List, Snapshot, Pick, Info, Prepare, Boundary, Reset, Messages, Anchor, Finish, Drop }
+
+priv struct Reading {
+    id: str
+    row: Option<Listed> = .None
+    checkpoint: Option<Checkpoint> = .None
+    role: Role = .User
+    cursor: str = ""
+    anchor: str = ""
+    retried: bool = false
+    seen: Set<str>
+}
+
+priv fn reading(id: str) -> Reading {
+    Reading { id: id.clone(), seen: Set.new() }
+}
+
+priv enum Change { Delete(str), Remove(str, str), Metadata(str) }
+
+pub struct Feed {
+    priv root: str
+    priv generation: u64
+    priv ticket: u64 = 0
+    priv stopped: bool = false
+    priv waiting: bool = false
+    priv applying: bool = false
+    priv delay: u64 = 0
+    priv stage: Stage = .List
+    priv pending: Option<Update> = .None
+    priv changes: Vec<Change> = []
+    priv change_index: u64 = 0
+    priv list_retry: Option<u64> = .None
+    priv live: Map<str, u64>
+    priv deleted: Set<str>
+    priv moved: Set<str>
+    priv partial: bool = false
+    priv removed: Map<str, Set<str>>
+    priv titles: Map<str, str>
+    priv archives: Map<str, Option<i64>>
+    priv list_cursor: str = ""
+    priv cursors: Set<str>
+    priv listed: Map<str, Listed>
+    priv queue: Vec<str> = []
+    priv progress: Progress = Progress {}
+    priv report: bool = false
+    priv active: Reading
+    priv background: bool = false
+    priv pause: u64 = 0
+}
+
+pub fn Feed.new(root: str, generation: u64) -> Feed {
+    Feed {
+        root: root.clone(), generation, stopped: !ocdirlock.accepted(root) || root.contains("\0"),
+        live: Map.new(), deleted: Set.new(), moved: Set.new(), removed: Map.new(), titles: Map.new(), archives: Map.new(),
+        cursors: Set.new(), listed: Map.new(), active: reading(""),
+    }
+}
+
+pub fn Feed.stop(mut f: Feed) {
+    let ticket = f.ticket
+    f = Feed.new(f.root, f.generation)
+    f.stopped = true
+    f.ticket = ticket
+}
+
+pub fn Feed.reconnect(mut f: Feed) {
+    let ticket = f.ticket
+    f = Feed.new(f.root, f.generation)
+    f.ticket = ticket
+}
+
+pub fn Feed.current(f: Feed, req: Request) -> bool {
+    !f.stopped && f.waiting && req.generation == f.generation && req.root == f.root && req.ticket == f.ticket
+}
+
+priv fn Feed.ask(mut f: Feed, path: str) -> Step {
+    f.ticket += 1
+    f.waiting = true
+    let header = if f.stage == .List { "" } else { escaped(f.root, false) }
+    .Fetch(Request { path: path.clone(), directory_header: header, generation: f.generation, root: f.root.clone(), ticket: f.ticket })
+}
+
+priv fn Feed.offer(mut f: Feed, move update: Update) -> Step {
+    f.applying = true
+    f.pending = .Some(update.clone())
+    .Apply(move update)
+}
+
+// An offer and its acknowledgement run in one critical section. Nothing
+// else can see a later cursor until the corresponding write succeeds.
+pub fn Feed.applied(mut f: Feed, ok: bool, now_ms: u64) {
+    if !f.applying { return }
+    f.applying = false
+    if ok {
+        f.pending = .None
+    } else {
+        f.delay = now_ms + 1000
+    }
+}
+
+priv fn Feed.complete(mut f: Feed, now: u64) {
+    if f.background {
+        f.progress.done += 1
+        if f.queue.is_empty() { f.progress.state = "done" }
+        f.report = true
+        f.pause = now + 25
+    }
+    f.background = false
+    f.active = reading("")
+    f.stage = .Pick
+}
+
+priv fn Feed.retry(mut f: Feed, now: u64) {
+    if f.stage == .List || f.stage == .Snapshot {
+        f.list_cursor = ""
+        f.partial = false
+        f.cursors = Set.new()
+        f.listed = Map.new()
+        // A failed global list must not block live work on known sessions.
+        f.stage = .Pick
+        f.list_retry = .Some(now + 1000)
+        return
+    }
+    if !f.active.id.is_empty() {
+        f.live.insert(f.active.id.clone(), now + 1000)
+    }
+    f.complete(now)
+}
+
+priv fn Feed.overlay(f: Feed, mut s: Session) {
+    if f.archives.lookup(s.id) is .Some(time) {
+        s.archived = time
+        s.lifecycle_known = true
+    }
+    if f.titles.lookup(s.id) is .Some(title) { s.title = title.clone() }
+}
+
+priv fn Feed.snapshot(mut f: Feed, store: Store, now: u64) -> Step needs { Native } {
+    let .Ok(known) = try synced_rows(store) else {
+        f.retry(now)
+        return .Idle
+    }
+    let sessions: Vec<Session> = []
+    let queue: Vec<str> = []
+    let ids = f.listed.keys_view()
+    for i in 0..ids.len() {
+        let .Some(row) = f.listed.get_view(ids[i]) else { continue }
+        if f.deleted.contains(row.session.id) { continue }
+        let session = row.session.clone()
+        f.overlay(mut session)
+        sessions.push(move session)
+        if !f.partial && known.lookup(ids[i]) is .Some(saved) && row.updated is .Some(updated) && saved >= updated { continue }
+        if !f.live.contains(ids[i]) { queue.push(ids[i].clone()) }
+    }
+    f.progress = Progress { state: if queue.is_empty() { "done" } else { "running" }, total: queue.len(), queued: queue.len() }
+    f.report = true
+    for i in 0..queue.len() { f.queue.push(queue[queue.len() - 1 - i].clone()) }
+    f.listed = Map.new()
+    f.cursors = Set.new()
+    f.stage = .Pick
+    // Missing locations cannot authorize pruning. Refresh the known roots
+    // individually through Info, including metadata for already synced rows.
+    if f.partial {
+        f.report = false
+        return f.offer(.Progress(f.progress.clone()))
+    }
+    f.offer(.Snapshot(move sessions))
+}
+
+priv fn Feed.pick(mut f: Feed, now: u64) -> bool {
+    let live = ""
+    for id in f.live.keys_view() {
+        if (f.live.lookup(id) ?? 0) <= now {
+            live = id.clone()
+            break
+        }
+    }
+    if !live.is_empty() {
+        let _ = f.live.remove(live)
+        f.active = reading(live)
+        f.stage = .Info
+        return true
+    }
+    if f.list_retry is .Some(at) && now >= at {
+        f.list_retry = .None
+        f.stage = .List
+        return true
+    }
+    if now < f.pause { return false }
+    while !f.queue.is_empty() {
+        let id = f.queue.pop() ?? return false
+        f.progress.queued = f.queue.len()
+        f.report = true
+        if f.deleted.contains(id) || f.live.contains(id) {
+            f.progress.done += 1
+            if f.queue.is_empty() { f.progress.state = "done" }
+            continue
+        }
+        f.active = reading(id)
+        f.background = true
+        f.stage = .Info
+        return true
+    }
+    false
+}
+
+priv fn Feed.begin_role(mut f: Feed, role: Role) {
+    f.active.role = role
+    f.active.seen = Set.new()
+    f.active.cursor = ""
+    f.active.anchor = ""
+    if f.active.checkpoint is .Some(saved) && saved.revert.is_none() {
+        if role == .User {
+            f.active.cursor = (saved.user_cursor ?? "").clone()
+            f.active.anchor = (saved.user_anchor ?? "").clone()
+        } else {
+            f.active.cursor = (saved.assistant_cursor ?? "").clone()
+            f.active.anchor = (saved.assistant_anchor ?? "").clone()
+        }
+    }
+    if !f.active.cursor.is_empty() { let _ = f.active.seen.insert(f.active.cursor.clone()) }
+    f.stage = .Messages
+}
+
+priv fn Feed.end_role(mut f: Feed) {
+    if f.active.role == .User { f.begin_role(.Assistant) }
+    else { f.stage = .Finish }
+}
+
+priv fn Feed.prepare(mut f: Feed, store: Store, now: u64) -> Step needs { Native } {
+    let .Some(row) = f.active.row.clone() else { return .Idle }
+    let .Ok(saved) = try store.checkpoint(f.active.id) else {
+        f.retry(now)
+        return .Idle
+    }
+    if saved is .Some(checkpoint) && checkpoint.revert == row.session.revert { f.active.checkpoint = saved.clone() }
+    if row.session.revert.is_some() {
+        f.stage = .Boundary
+        // Hide the reverted tail even if the boundary read fails.
+        return f.offer(.Sync(row.session.clone(), Batch {}))
+    }
+    f.begin_role(.User)
+    f.offer(.Sync(row.session.clone(), Batch {}))
+}
+
+priv fn Feed.change(mut f: Feed, store: Store, change: Change, now: u64) -> Option<Step> needs { Native } {
+    match change {
+        .Delete(id) => .Some(f.offer(.Delete(id.clone()))),
+        .Remove(id, key) => .Some(f.offer(.Remove(id.clone(), key.clone()))),
+        .Metadata(id) => {
+            if f.deleted.contains(id) { return .None }
+            let .Ok(old) = try stored_session(store, id) else {
+                f.changes.push(.Metadata(id.clone()))
+                f.delay = now + 1000
+                return .Some(.Idle)
+            }
+            let .Some(session) = old else { return .None }
+            if session.directory != f.root { return .None }
+            f.overlay(mut session)
+            .Some(f.offer(.Sync(move session, Batch {})))
+        },
+    }
+}
+
+pub fn Feed.next(mut f: Feed, store: Store, now_ms: u64) -> Step needs { Native } {
+    if f.stopped || f.applying || now_ms < f.delay { return .Idle }
+    if std.mem.replace(mut f.pending, .None) is .Some(update) { return f.offer(move update) }
+    while f.change_index < f.changes.len() {
+        let change = f.changes[f.change_index].clone()
+        f.change_index += 1
+        if f.change_index == f.changes.len() {
+            f.changes.clear()
+            f.change_index = 0
+        }
+        if f.change(store, change, now_ms) is .Some(step) { return step }
+    }
+    if f.waiting { return .Idle }
+    loop {
+        if f.report {
+            f.report = false
+            return f.offer(.Progress(f.progress.clone()))
+        }
+        let base = "/api/session/${escaped(f.active.id, false)}"
+        match f.stage {
+            .List => {
+                let query = if f.list_cursor.is_empty() { "order=desc&parentID=null" } else { "parentID=null&cursor=${escaped(f.list_cursor, true)}" }
+                return f.ask("/api/session?limit=200&$query")
+            },
+            .Snapshot => return f.snapshot(store, now_ms),
+            .Pick => {
+                if !f.pick(now_ms) && !f.report { return .Idle }
+            },
+            .Info => return f.ask(base),
+            .Prepare => return f.prepare(store, now_ms),
+            .Boundary => {
+                let .Some(row) = f.active.row else { return .Idle }
+                let key = escaped(row.session.revert ?? "", false)
+                return f.ask("$base/message/$key")
+            },
+            .Messages => {
+                let query = if f.active.cursor.is_empty() { "order=asc" } else { "cursor=${escaped(f.active.cursor, true)}" }
+                return f.ask("$base/message?limit=100&$query&type=${f.active.role.name()}")
+            },
+            .Anchor => return f.ask("$base/message/${escaped(f.active.anchor, false)}"),
+            .Reset => {
+                let .Some(row) = f.active.row.clone() else { return .Idle }
+                let id = f.active.id.clone()
+                f.active = reading(id)
+                f.active.retried = true
+                f.stage = .Info
+                return f.offer(.Sync(row.session.clone(), Batch { reset: true }))
+            },
+            .Finish => {
+                let .Some(row) = f.active.row.clone() else { return .Idle }
+                f.complete(now_ms)
+                return f.offer(.Sync(row.session.clone(), Batch { synced: row.updated }))
+            },
+            .Drop => {
+                let id = f.active.id.clone()
+                f.complete(now_ms)
+                return f.offer(.Delete(move id))
+            },
+        }
+    }
+}
+
+priv fn Feed.list_page(mut f: Feed, doc: std.json.DocNode) -> bool {
+    let .Some(data) = doc.get("data") else { return false }
+    let .Some(next) = page_cursor(doc) else { return false }
+    if !data.is_array() { return false }
+    let rows = data.elems()
+    while rows.next(data) is .Some(node) {
+        if child(node) { continue }
+        // A malformed list cannot authorize deleting missing records.
+        let .Some(listed) = session_row(node) else {
+            f.partial = true
+            continue
+        }
+        if listed.session.directory != f.root || f.deleted.contains(listed.session.id) || f.moved.contains(listed.session.id) { continue }
+        let id = listed.session.id.clone()
+        f.listed.insert(move id, move listed)
+    }
+    // The upstream may cap a page below the requested limit.
+    if next.is_empty() {
+        f.stage = .Snapshot
+    } else {
+        if !f.cursors.insert(next.clone()) { return false }
+        f.list_cursor = next.clone()
+    }
+    true
+}
+
+priv fn Feed.info(mut f: Feed, doc: std.json.DocNode) -> bool {
+    if wire_text(doc, "id") != f.active.id { return false }
+    if child(doc) {
+        f.stage = .Drop
+        return true
+    }
+    let .Some(row) = session_row(doc) else { return false }
+    if row.session.directory != f.root {
+        f.stage = .Drop
+        return true
+    }
+    f.overlay(mut row.session)
+    let _ = f.moved.remove(f.active.id)
+    f.active.row = .Some(move row)
+    f.stage = .Prepare
+    true
+}
+
+priv fn Feed.messages(mut f: Feed, doc: std.json.DocNode) -> bool {
+    let .Some(data) = doc.get("data") else { return false }
+    let .Some(next) = page_cursor(doc) else { return false }
+    if !data.is_array() { return false }
+    if data.len() == 0 {
+        if !f.active.cursor.is_empty() && !f.active.retried {
+            f.stage = if usable(f.active.anchor) { .Anchor } else { .Reset }
+        } else { f.end_role() }
+        return true
+    }
+    let .Some(row) = f.active.row.clone() else { return false }
+    let batch = role_batch(data, f.active.role, row.session, next)
+    if f.removed.get_view(f.active.id) is .Some(removed) {
+        for record in mut batch.records {
+            if removed.contains(record.id) { record.id = "" }
+        }
+    }
+    if !batch.next.is_empty() && !f.active.seen.insert(batch.next.clone()) {
+        if !f.active.retried {
+            f.stage = .Reset
+            return true
+        }
+        return false
+    }
+    if batch.next.is_empty() || data.len() < 100 { f.end_role() }
+    else {
+        f.active.cursor = batch.next.clone()
+        f.active.anchor = batch.records[batch.records.len() - 1].id.clone()
+    }
+    f.pending = .Some(.Sync(row.session.clone(), move batch))
+    true
+}
+
+priv fn Feed.process(mut f: Feed, doc: std.json.DocNode) -> bool {
+    let node = single(doc)
+    match f.stage {
+        .List => f.list_page(doc),
+        .Info => f.info(node),
+        .Boundary => {
+            let .Some(row) = std.mem.replace(mut f.active.row, .None) else { return false }
+            if node.get("id").is_some() && wire_text(node, "id") != (row.session.revert ?? "") { return false }
+            let .Some(cutoff) = wire_time(node, "created") else { return false }
+            row.session.cutoff = .Some(cutoff)
+            f.active.row = .Some(move row)
+            f.begin_role(.User)
+            true
+        },
+        .Messages => f.messages(doc),
+        .Anchor => {
+            if !node.is_object() || (node.get("id").is_some() && wire_text(node, "id") != f.active.anchor) { return false }
+            f.end_role()
+            true
+        },
+        _ => false,
+    }
+}
+
+pub fn Feed.reply(mut f: Feed, req: Request, status: u16, body: str, now_ms: u64) {
+    if !f.current(req) { return }
+    f.waiting = false
+    if status == 200 {
+        let doc = try std.json.Doc.parse_with(body, std.json.ParseOptions { max_depth: body.len() })
+        if doc is .Ok(parsed) && f.process(parsed.root()) { return }
+    } else {
+        let doc = std.json.Value.parse(body) ?? .Null
+        let tag = event_field(doc, "_tag")
+        if status == 404 && f.stage == .Info && tag == "SessionNotFoundError" {
+            f.stage = .Drop
+            return
+        }
+        if !f.active.retried && ((f.stage == .Anchor && status == 404 && tag == "MessageNotFoundError") ||
+            (f.stage == .Messages && !f.active.cursor.is_empty() && status == 400 &&
+                (tag == "InvalidCursorError" || tag == "InvalidRequestError"))) {
+            f.stage = .Reset
+            return
+        }
+    }
+    f.retry(now_ms)
+}
+
+priv fn Feed.invalidate(mut f: Feed, id: str, now: u64) {
+    if f.active.id == id {
+        f.waiting = false
+        f.complete(now)
+    }
+    if f.pending is .Some(.Sync(session, _)) && session.id == id { f.pending = .None }
+}
+
+priv fn Feed.erase(mut f: Feed, id: str, now: u64) {
+    f.invalidate(id, now)
+    let _ = f.live.remove(id)
+    let _ = f.archives.remove(id)
+    let _ = f.titles.remove(id)
+    let _ = f.removed.remove(id)
+    let _ = f.listed.remove(id)
+    if f.deleted.insert(id.clone()) { f.changes.push(.Delete(id.clone())) }
+}
+
+pub fn Feed.event(mut f: Feed, directory: str, payload: std.json.Value, now_ms: u64) {
+    if f.stopped || directory != f.root { return }
+    let kind = event_field(payload, "type")
+    let raw_archive = kind == "session.archived"
+    let .Some(props) = payload.get_view(if raw_archive { "data" } else { "properties" }) else { return }
+    let id = event_field(props, "sessionID")
+    if !usable(id) { return }
+    let info = props.get("info") ?? .Null
+    let target = event_field(info, "directory")
+    if kind == "session.deleted" {
+        let _ = f.moved.remove(id)
+        f.erase(id, now_ms)
+        return
+    }
+    if kind == "session.updated" && !target.is_empty() && target != f.root {
+        if !f.deleted.contains(id) { let _ = f.moved.insert(id.clone()) }
+        f.erase(id, now_ms)
+        return
+    }
+    if kind == "session.created" || (kind == "session.updated" && target == f.root && f.moved.contains(id)) {
+        let _ = f.deleted.remove(id)
+        f.live.insert(id.clone(), now_ms)
+    }
+    if f.deleted.contains(id) { return }
+    if raw_archive || kind == "session.unarchived" || kind == "session.updated" {
+        if kind == "session.updated" {
+            let .Some(title) = info.get_view("title") else { return }
+            let .Some(value) = title.as_str() else { return }
+            f.titles.insert(id.clone(), value.clone())
+        } else {
+            let time: Option<i64> = if raw_archive { (payload.get("created") ?? .Null).as_i64() } else { .None }
+            f.archives.insert(id.clone(), time)
+        }
+        if f.active.id == id && f.active.row.is_some() {
+            f.invalidate(id, now_ms)
+            f.live.insert(id.clone(), now_ms)
+        }
+        f.changes.push(.Metadata(id.clone()))
+        return
+    }
+    if kind == "message.removed" || kind == "message.deleted" {
+        let key = event_field(props, "messageID")
+        if !usable(key) { return }
+        let keys = f.removed.remove(id) ?? Set.new()
+        let fresh = keys.insert(key.clone())
+        f.removed.insert(id.clone(), move keys)
+        if fresh {
+            f.invalidate(id, now_ms)
+            f.changes.push(.Remove(id.clone(), key.clone()))
+            f.live.insert(id.clone(), now_ms)
+        }
+        return
+    }
+    if kind == "session.idle" || (kind == "message.updated" &&
+        ((info.get("time") ?? .Null).get("completed") ?? .Null).as_i64().is_some()) {
+        f.live.insert(id.clone(), now_ms + 1500)
+    }
+}

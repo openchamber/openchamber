@@ -1,0 +1,244 @@
+namespace ocfilesearch
+
+// Each request holds its own rule chain. Siblings share their ancestors and
+// repository index. A nested repository starts a fresh Git chain.
+priv struct Repository {
+    base: str,
+    index: git.index.Index,
+    exclude: walk.Ignore,
+    // Its `.git` file leads to no repository Git would open.
+    broken: bool = false,
+}
+
+priv struct Layer {
+    dir: str,
+    parent: u64,
+    repo: u64,
+    git_rules: walk.Ignore,
+    ignore: walk.Ignore,
+    rg: walk.Ignore,
+    excluded_parent: bool,
+}
+
+priv struct Rules {
+    repos: Vec<Repository> = [],
+    layers: Vec<Layer> = [],
+    content: bool,
+}
+
+priv fn kind(root: str, dir: str, name: str) -> std.sys.FileKind needs { std.os.Libc } {
+    ocfiles.child_kind(root, dir, name) ?? .Other
+}
+
+priv fn local_rules(root: str, dir: str, name: str) -> walk.Ignore needs { std.os.Libc } {
+    let rules = walk.Ignore.empty()
+    if kind(root, dir, name) is .File {
+        let data = ocfiles.read(root, std.path.join(dir, name), 1048576) ?? []
+        rules.add_bytes_tiered("", .UnderRoot, data, .Gitignore)
+    }
+    rules
+}
+
+// A checkout whose `.git` is a file, such as a linked worktree. Its index and
+// the shared exclude file may lie outside the root. Nothing is listed there,
+// and like Git, all of it must belong to the user who runs this server.
+priv fn linked_repository(dir: str, content: bool) -> Repository needs { std.os.Libc } fails { Error } {
+    let .Some(admin) = git_directory("/", dir) else { fail .Failed }
+    let .Some(common) = common_directory("/", admin) else { fail .Failed }
+    for path in [dir.clone(), std.path.join(dir, ".git"), admin.clone(), common.clone()] {
+        if !owned(path) { fail .Failed }
+    }
+    let head = try ocfiles.child_kind(admin, admin, "HEAD")
+    if head is .Err(_) { fail .Failed }
+    let index = git.index.Index.empty()
+    if !content {
+        let bytes = ocfiles.read(admin, "index", 134217728) ?? []
+        index = git.index.parse_with(bytes, git.index.Options { stages: .All }) ?? git.index.Index.empty()
+    }
+    let exclude = local_rules(common, std.path.join(common, "info"), "exclude")
+    Repository { base: dir.clone(), index, exclude }
+}
+
+priv fn repository(root: str, dir: str, content: bool) -> Repository needs { std.os.Libc } {
+    if kind(root, dir, ".git") is .File {
+        let unopened = Repository { base: dir.clone(), index: git.index.Index.empty(), exclude: walk.Ignore.empty(), broken: true }
+        return linked_repository(dir, content) ?? unopened
+    }
+    let marker = std.path.join(dir, ".git")
+    let info = std.path.join(marker, "info")
+    let exclude = local_rules(root, info, "exclude")
+    let index = git.index.Index.empty()
+    if !content && kind(root, marker, "index") is .File {
+        let bytes = ocfiles.read(root, std.path.join(marker, "index"), 134217728) ?? []
+        index = git.index.parse_with(bytes, git.index.Options { stages: .All }) ?? git.index.Index.empty()
+    }
+    Repository { base: dir.clone(), index, exclude }
+}
+
+priv fn tracked(repo: Repository, path: str, directory: bool) -> bool {
+    let rel = std.path.relative(repo.base, path)
+    repo.index.find(rel).is_some() || (directory && repo.index.has_dir_prefix(rel))
+}
+
+// A negated rule explicitly includes a hidden entry in ripgrep. No match
+// leaves that choice to the caller's hidden-file policy.
+priv fn Rules.verdict(rules: Rules, parent: u64, path: str, directory: bool) -> Option<bool> {
+    if parent == 0 { return .None }
+    let entry: walk.EntryKind = if directory { .Dir } else { .File }
+    let repo = rules.layers[parent - 1].repo
+    let cursor = parent
+    let git_answer: Option<bool> = .None
+    let ignore_answer: Option<bool> = .None
+    if !rules.content && repo == 0 { return .None }
+    while cursor != 0 {
+        let layer = rules.layers.get_view(cursor - 1)
+        let .Some(current) = layer else { break }
+        let start = if current.dir == "/" { 1 } else { current.dir.len() + 1 }
+        let rel = path[start..path.len()]
+        if rules.content {
+            if current.rg.verdict(rel, entry) is .Some(value) { return .Some(value) }
+            if ignore_answer.is_none() { ignore_answer = current.ignore.verdict(rel, entry) }
+        }
+        if current.repo == repo && repo != 0 && git_answer.is_none() {
+            git_answer = current.git_rules.verdict(rel, entry)
+            if !rules.content && git_answer.is_some() { break }
+        }
+        cursor = current.parent
+        if cursor != 0 {
+            if !rules.content && rules.layers[cursor - 1].repo != repo { break }
+        }
+    }
+    if ignore_answer.is_some() { return ignore_answer }
+    if repo == 0 { return .None }
+    if rules.layers[parent - 1].excluded_parent { return .Some(true) }
+    if git_answer.is_some() { return git_answer }
+    rules.repos[repo - 1].exclude.verdict(std.path.relative(rules.repos[repo - 1].base, path), entry)
+}
+
+// Blood keeps a private method inside its own file.
+priv fn ignored(rules: Rules, parent: u64, path: str, directory: bool) -> bool {
+    rules.verdict(parent, path, directory) ?? false
+}
+
+priv fn excluded(rules: Rules, parent: u64, path: str, directory: bool, hidden: bool) -> bool {
+    if hidden && !rules.content { return true }
+    let .Some(ignored) = rules.verdict(parent, path, directory) else { return hidden }
+    if !ignored { return false }
+    let repo = rules.layers[parent - 1].repo
+    rules.content || repo == 0 || !tracked(rules.repos[repo - 1], path, directory)
+}
+
+priv fn enter(mut rules: Rules, root: str, dir: str, parent: u64) -> u64 needs { std.os.Libc } {
+    let marker = kind(root, dir, ".git")
+    let nested = (marker is .Dir) || (marker is .File)
+    let repo = if nested {
+        rules.repos.push(repository(root, dir, rules.content))
+        rules.repos.len()
+    } else if parent != 0 { rules.layers[parent - 1].repo } else { 0 }
+    let git_rules = if repo != 0 { local_rules(root, dir, ".gitignore") } else { walk.Ignore.empty() }
+    let ignore = if rules.content { local_rules(root, dir, ".ignore") } else { walk.Ignore.empty() }
+    let rg = if rules.content { local_rules(root, dir, ".rgignore") } else { walk.Ignore.empty() }
+    // Git keeps everything below an ignored folder ignored. ripgrep tests each
+    // path alone, so a search started inside such a folder still finds its files.
+    let excluded_parent = !rules.content && !nested && parent != 0 && ignored(rules, parent, dir, true)
+    rules.layers.push(Layer { dir: dir.clone(), parent, repo, git_rules, ignore, rg, excluded_parent })
+    rules.layers.len()
+}
+
+priv fn owned(path: str) -> bool needs { std.os.Libc } {
+    let info = std.os.lstat(path) ?? return false
+    std.os.current_euid() == .Some(std.sys.stat_uid(info))
+}
+
+// The repository a project folder belongs to when its own folders hold none.
+// Only its index and ignore rules are read above the root, never a listing.
+// Like Git, it must belong to the user who runs this server. Content search
+// follows ripgrep, which needs only the marker and reads the rules of any owner.
+priv fn enclosing(mut rules: Rules, root: str, cancel: Cancel) -> u64
+    needs { std.os.Libc, std.sys.Clock } fails { Error }
+{
+    let top = root.clone()
+    loop {
+        check_cancel(cancel)?
+        if top == "/" { fail .Failed }
+        top = std.path.parent(top) ?? fail .Failed
+        let marker = try ocfiles.child_kind(top, top, ".git")
+        match marker {
+            .Ok(_) => break,
+            .Err(.Missing) => {}
+            _ => fail .Failed,
+        }
+    }
+    if rules.content {
+        let exclude = if checkout_common("/", top) is .Some(common) {
+            local_rules(common, std.path.join(common, "info"), "exclude")
+        } else { walk.Ignore.empty() }
+        rules.repos.push(Repository { base: top.clone(), index: git.index.Index.empty(), exclude })
+    } else {
+        let .Some(admin) = git_directory("/", top) else { fail .Failed }
+        let .Some(common) = common_directory("/", admin) else { fail .Failed }
+        for path in [top.clone(), std.path.join(top, ".git"), admin.clone(), common.clone()] {
+            if !owned(path) { fail .Failed }
+        }
+        let head = try ocfiles.child_kind(admin, admin, "HEAD")
+        if head is .Err(_) { fail .Failed }
+        let bytes = ocfiles.read(admin, "index", 134217728) ?? []
+        let index = git.index.parse_with(bytes, git.index.Options { stages: .All }) ?? git.index.Index.empty()
+        let exclude = local_rules(common, std.path.join(common, "info"), "exclude")
+        rules.repos.push(Repository { base: top.clone(), index, exclude })
+    }
+    let git_rules = local_rules(top, top, ".gitignore")
+    rules.layers.push(Layer { dir: top.clone(), parent: 0, repo: rules.repos.len(), git_rules,
+        ignore: if rules.content { local_rules(top, top, ".ignore") } else { walk.Ignore.empty() },
+        rg: if rules.content { local_rules(top, top, ".rgignore") } else { walk.Ignore.empty() },
+        excluded_parent: false })
+    let parent = rules.layers.len()
+    let cursor = top.clone()
+    let parts = std.path.relative(top, root).split("/")
+    for i in 0..parts.len() - 1 {
+        cursor = std.path.join(cursor, parts[i])
+        parent = enter(mut rules, top, cursor, parent)
+    }
+    parent
+}
+
+// Whether `dir` or a folder between it and the root starts a repository. One
+// that cannot be read counts too, or its files would pass for another's.
+priv fn inside_repository(root: str, dir: str) -> bool needs { std.os.Libc } {
+    let at = dir.clone()
+    loop {
+        let marker = try ocfiles.child_kind(root, at, ".git")
+        if !(marker is .Err(.Missing)) { return true }
+        if at == root { return false }
+        at = std.path.parent(at) ?? return false
+    }
+}
+
+// The layer of the folder that holds the root, or 0 when no repository above
+// applies. Without one a listing or search only has the rules below the root.
+priv fn above_root(mut rules: Rules, root: str, dir: str, cancel: Cancel) -> u64
+    needs { std.os.Libc, std.sys.Clock } fails { Error }
+{
+    // `.ignore` files also reach into a repository nested in the project.
+    if inside_repository(root, if rules.content { root } else { dir }) { return 0 }
+    enclosing(mut rules, root, cancel) catch {
+        Error.Failed => 0,
+        _ => ?,
+    }
+}
+
+// `above` is the layer of the folder that holds the root, 0 for none.
+priv fn ancestors(mut rules: Rules, root: str, dir: str, above: u64, cancel: Cancel) -> u64
+    needs { std.os.Libc, std.sys.Clock } fails { Error }
+{
+    let cursor = root.clone()
+    let parent = above
+    if root != dir {
+        for component in std.path.relative(root, dir).split("/") {
+            check_cancel(cancel)?
+            parent = enter(mut rules, root, cursor, parent)
+            cursor = std.path.join(cursor, component)
+        }
+    }
+    parent
+}

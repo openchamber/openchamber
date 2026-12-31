@@ -1,0 +1,116 @@
+namespace server
+
+// Review results follow the notification locale, independent of turn templates.
+priv struct ReviewTexts {
+    priv clean: str, priv clean_body: str,
+    priv disputed: str, priv disputed_body: str,
+    priv limit: str, priv limit_body: str,
+    priv failed: str,
+}
+
+priv fn review_texts(locale: str) -> ReviewTexts {
+    match locale {
+        "de" => ReviewTexts {
+            clean: "Review abgeschlossen", clean_body: "Keine offenen Befunde",
+            disputed: "Review braucht deine Entscheidung", disputed_body: "Einige Befunde sind noch strittig",
+            limit: "Review nach fünf Runden beendet", limit_body: "Es sind noch Befunde offen",
+            failed: "Review fehlgeschlagen",
+        },
+        "fr" => ReviewTexts {
+            clean: "Revue terminée", clean_body: "Plus aucun point en suspens",
+            disputed: "La revue attend ta décision", disputed_body: "Certains points restent contestés",
+            limit: "Revue arrêtée après cinq tours", limit_body: "Des points restent ouverts",
+            failed: "La revue a échoué",
+        },
+        "nl" => ReviewTexts {
+            clean: "Review klaar", clean_body: "Geen bevindingen meer",
+            disputed: "Review wacht op je beslissing", disputed_body: "Over sommige bevindingen is nog onenigheid",
+            limit: "Review gestopt na vijf rondes", limit_body: "Er staan nog bevindingen open",
+            failed: "Review mislukt",
+        },
+        "zh-CN" => ReviewTexts {
+            clean: "审查完成", clean_body: "没有剩余问题",
+            disputed: "审查需要你来决定", disputed_body: "部分问题仍有争议",
+            limit: "审查在五轮后停止", limit_body: "仍有未解决的问题",
+            failed: "审查失败",
+        },
+        "zh-TW" => ReviewTexts {
+            clean: "審查完成", clean_body: "沒有剩餘問題",
+            disputed: "審查需要你來決定", disputed_body: "部分問題仍有爭議",
+            limit: "審查在五輪後停止", limit_body: "仍有未解決的問題",
+            failed: "審查失敗",
+        },
+        "uk" => ReviewTexts {
+            clean: "Ревʼю завершено", clean_body: "Зауважень не лишилось",
+            disputed: "Ревʼю чекає твого рішення", disputed_body: "Щодо деяких зауважень досі суперечка",
+            limit: "Ревʼю зупинено після пʼяти кіл", limit_body: "Зауваження ще відкриті",
+            failed: "Ревʼю не вдалося",
+        },
+        "es" => ReviewTexts {
+            clean: "Revisión terminada", clean_body: "No quedan hallazgos",
+            disputed: "La revisión necesita tu decisión", disputed_body: "Algunos hallazgos siguen en disputa",
+            limit: "Revisión detenida tras cinco rondas", limit_body: "Todavía hay hallazgos abiertos",
+            failed: "La revisión falló",
+        },
+        "pt-BR" => ReviewTexts {
+            clean: "Revisão concluída", clean_body: "Nenhum apontamento restante",
+            disputed: "A revisão precisa da sua decisão", disputed_body: "Alguns apontamentos ainda estão em disputa",
+            limit: "Revisão parada após cinco rodadas", limit_body: "Ainda há apontamentos em aberto",
+            failed: "A revisão falhou",
+        },
+        "ko" => ReviewTexts {
+            clean: "리뷰 완료", clean_body: "남은 지적 사항 없음",
+            disputed: "리뷰에 결정이 필요합니다", disputed_body: "일부 지적 사항에 아직 이견이 있습니다",
+            limit: "5회 반복 후 리뷰 중단", limit_body: "아직 열린 지적 사항이 있습니다",
+            failed: "리뷰 실패",
+        },
+        "pl" => ReviewTexts {
+            clean: "Przegląd zakończony", clean_body: "Nie zostały żadne uwagi",
+            disputed: "Przegląd czeka na twoją decyzję", disputed_body: "Część uwag jest nadal sporna",
+            limit: "Przegląd zatrzymany po pięciu rundach", limit_body: "Nadal są otwarte uwagi",
+            failed: "Przegląd się nie powiódł",
+        },
+        "ja" => ReviewTexts {
+            clean: "レビュー完了", clean_body: "残っている指摘はありません",
+            disputed: "レビューにあなたの判断が必要です", disputed_body: "一部の指摘はまだ意見が分かれています",
+            limit: "5 回でレビューを停止しました", limit_body: "未解決の指摘があります",
+            failed: "レビューに失敗しました",
+        },
+        "tr" => ReviewTexts {
+            clean: "İnceleme bitti", clean_body: "Açık bulgu kalmadı",
+            disputed: "İnceleme kararını bekliyor", disputed_body: "Bazı bulgular hâlâ tartışmalı",
+            limit: "İnceleme beş turdan sonra durdu", limit_body: "Hâlâ açık bulgular var",
+            failed: "İnceleme başarısız oldu",
+        },
+        "ar" => ReviewTexts {
+            clean: "اكتملت المراجعة", clean_body: "لم تتبقَّ ملاحظات",
+            disputed: "المراجعة تحتاج إلى قرارك", disputed_body: "بعض الملاحظات ما زالت موضع خلاف",
+            limit: "توقفت المراجعة بعد خمس جولات", limit_body: "ما زالت هناك ملاحظات مفتوحة",
+            failed: "فشلت المراجعة",
+        },
+        "he" => ReviewTexts {
+            clean: "הסקירה הסתיימה", clean_body: "לא נותרו ממצאים",
+            disputed: "הסקירה מחכה להחלטה שלך", disputed_body: "על חלק מהממצאים עדיין יש מחלוקת",
+            limit: "הסקירה נעצרה אחרי חמישה סבבים", limit_body: "עדיין יש ממצאים פתוחים",
+            failed: "הסקירה נכשלה",
+        },
+        "it" => ReviewTexts {
+            clean: "Revisione completata", clean_body: "Nessun rilievo rimasto",
+            disputed: "La revisione richiede una tua decisione", disputed_body: "Alcuni rilievi sono ancora contestati",
+            limit: "Revisione interrotta dopo cinque cicli", limit_body: "Ci sono ancora rilievi aperti",
+            failed: "Revisione non riuscita",
+        },
+        "gl" => ReviewTexts {
+            clean: "Revisión rematada", clean_body: "Non queda ningún achado",
+            disputed: "A revisión precisa da túa decisión", disputed_body: "Algúns achados seguen en disputa",
+            limit: "Revisión detida tras cinco roldas", limit_body: "Aínda hai achados abertos",
+            failed: "A revisión fallou",
+        },
+        _ => ReviewTexts {
+            clean: "Review finished", clean_body: "No findings left",
+            disputed: "Review needs your decision", disputed_body: "Some findings are still disputed",
+            limit: "Review stopped after five rounds", limit_body: "Findings are still open",
+            failed: "Review failed",
+        },
+    }
+}

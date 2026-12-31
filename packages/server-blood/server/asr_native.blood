@@ -1,0 +1,38 @@
+namespace server
+
+priv shareable extern service Transcribe {
+    fn begin(generation: u64) -> i32 = "oc_asr_begin"
+    fn end() = "oc_asr_end"
+    fn gguf(file: std.ffi.CStr, language: std.ffi.CStr, generation: u64, @ptr samples: [f32], count: i32, mut out: [u8]) -> u64 = "oc_asr_gguf"
+    fn uk(dir: std.ffi.CStr, generation: u64, @ptr samples: [f32], count: i32, mut out: [u8]) -> u64 = "oc_asr_uk"
+}
+
+priv shareable extern service AsrCancellation {
+    fn cancel(generation: u64) = "oc_asr_cancel"
+}
+
+priv enum Recognition { Text(str), Unavailable, Failed }
+
+priv fn recognize(job: AsrSegment, model: str, language: str) -> Recognition needs { Transcribe } {
+    if job.generation == 0 || job.pcm.is_empty() || job.pcm.len() % 2 != 0 || job.pcm.len() > 800000 { return .Failed }
+    provide { std.mem.Arena } {
+        let path = std.ffi.CStr.from_str(model) ?? return .Unavailable
+        let count = job.pcm.len() / 2
+        let samples: Vec<f32> = Vec.with_capacity(count)
+        for i in 0..count {
+            let raw = job.pcm[2 * i].to_i64() + job.pcm[2 * i + 1].to_i64() * 256
+            let signed = if raw >= 32768 { raw - 65536 } else { raw }
+            samples.push(signed.to_f32() / 32768.0)
+        }
+        let out: Vec<u8> = Vec.with_capacity(65536)
+        for _ in 0..65536 { out.push(0) }
+        let n = if model.ends_with(".gguf") {
+            let hint = std.ffi.CStr.from_str(language) ?? return .Failed
+            Transcribe.gguf(path, hint, job.generation, samples, count.to_i32(), mut out.items.slice_mut(0, 65536))
+        } else {
+            Transcribe.uk(path, job.generation, samples, count.to_i32(), mut out.items.slice_mut(0, 65536))
+        }
+        if n == 0 || n > 65536 { return .Failed }
+        .Text(std.text.from_utf8_slice(out.view_of()[0..(n - 1)]) ?? return .Failed)
+    }
+}

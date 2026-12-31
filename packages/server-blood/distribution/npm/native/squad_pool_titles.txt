@@ -1,0 +1,5 @@
+squadPool.readable squad_readable call
+squadPool.deriveTitle squad_derive_title call
+squadPool.taskTitle squad_task_title call
+squadPool.squadTitle squad_pool_title call
+squadPool.namePool squad_name_pool call

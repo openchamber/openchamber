@@ -1,0 +1,4 @@
+lead.handoverText lead_handover_text call
+lead.handover lead_handover call
+lead.adopt lead_adopt call
+lead.adoption lead_adoption call

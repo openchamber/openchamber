@@ -1,0 +1,310 @@
+namespace server
+
+// A lead keeps rules for its team in leads/<sessionId>.team.md. Core stores
+// them, and the decisions delegated to a session, as instruction entries, so
+// they outlive the first prompt, a compaction and a restart.
+priv const TEAM_SUFFIX: str = ".team.md"
+priv const TEAM_LIMIT: u64 = 1048576
+priv const TEAM_FAILED: str = "Could not update the worker’s instructions before starting the task"
+
+// "" means no rules. `.None` is a file that could not be read: its last
+// delivered text must stay.
+priv fn team_file(config: Access, owner: str) -> Option<str> needs { std.os.Libc } {
+    if !lead_id(owner) { return .Some("") }
+    let dir = ocdirlock.pin("${config.profile.path}/leads") catch {
+        std.os.Errno { code } => return if code == std.os.ENOENT { .Some("") } else { .None },
+    }
+    defer dir.close_quiet()
+    // The agent writes this file with its own tools, so its mode is not ours.
+    let flags = std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let fd = dir.open_at_bytes(std.bytes.of_str("$owner$TEAM_SUFFIX"),flags,0) catch {
+        std.os.Errno { code } => return if code == std.os.ENOENT { .Some("") } else { .None },
+    }
+    defer std.os.close_quiet(move fd)
+    let info = std.sys.stat_meta(fd.fstat() ?? return .None)
+    if info.kind != .File || info.len > TEAM_LIMIT { return .None }
+    let bytes = std.bytes.Bytes.zeroed(info.len + 1)
+    let n: u64 = 0
+    while n <= info.len {
+        let got = fd.read(mut bytes.slice_mut(n,info.len + 1)) ?? return .None
+        if got == 0 { break }
+        n += got
+    }
+    if n != info.len { return .None }
+    .Some(ocknowledge.clean(std.text.from_utf8_slice(bytes.view_of()[0..n]) ?? return .None))
+}
+
+priv fn team_row(config: Access, id: str) -> Option<std.json.Value> needs { http.Client } {
+    let reply = execute(config,"/api/session/$id",.None)?
+    if reply.status == 404 { return .Some(.Null) }
+    if reply.status != 200 { return .None }
+    let row = queue_value(std.json.Value.parse_bytes(reply.body) ?? return .None,"data")
+    if field_text(row,"id") != id { return .None }
+    .Some(row)
+}
+
+// A session that stopped being a lead gives no rules, whatever its file says.
+priv fn team_rules(config: Access, owner: str) -> Option<str> needs { http.Client, std.os.Libc } {
+    let text = team_file(config,owner)?
+    if text.is_empty() { return .Some(text) }
+    let row = team_row(config,owner)?
+    let lead = queue_value(row,"parentID").is_null() && queue_value(queue_value(squad_link(row),"lead"),"at").as_f64().is_some()
+    .Some(if lead { text } else { "" })
+}
+
+priv fn team_write(config: Access, id: str, entries: Vec<ocknowledge.Entry>) -> bool needs { http.Client, std.sys.Fs, std.os.Libc } {
+    if entries.is_empty() { return true }
+    if !safe_id(id) { return false }
+    let path = "/api/experimental/session/$id/instructions/entries"
+    let reply = execute(config,path,.None) ?? return false
+    if reply.status != 200 { return false }
+    let list = queue_value(std.json.Value.parse_bytes(reply.body) ?? return false,"data")
+    if !list.is_array() { return false }
+    let held: Vec<ocknowledge.Entry> = []
+    for i in 0..list.len() {
+        let .Some(item) = list.at_view(i) else { return false }
+        held.push(ocknowledge.Entry { key:field_text(item,"key"),value:field_text(item,"value") })
+    }
+    let ok = true
+    for change in ocknowledge.team_writes(entries,held) {
+        if refusal(config,config.root,false).is_some() { return false }
+        let request = match change {
+            .Put(entry) => knowledge_put(config,"$path/${entry.key}",entry.value),
+            .Remove(key) => signed_request(config,"$path/$key",.None,true),
+        }
+        let sent: Option<http.ClientResponse> = try opencode_execute(request ?? return false)
+        if sent is .Some(answer) && answer.status >= 200 && answer.status < 300 { continue }
+        ok = false
+    }
+    ok
+}
+
+// Runs before each prompt and after an edit. `given` carries the rules of an
+// owner on another computer, which cannot be read here.
+priv fn team_sync(config: Access, row: std.json.Value, given: str = "") -> bool needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let team = ocknowledge.team(row)
+    let id = field_text(row,"id")
+    if !team.hub.is_empty() {
+        let entries = team.entries(.None)
+        if !given.is_empty() { for entry in team.update(.Some(given.clone()),.None) { entries.push(entry.clone()) } }
+        return team_write(config,id,entries)
+    }
+    if team.owner.is_empty() { return team_write(config,id,team.entries(.None)) }
+    // Another sync can deliver an edit made while this one was writing. Read
+    // the file again, so the older text never stays.
+    let rules = team_rules(config,team.owner)
+    for _ in 0..3 {
+        if !team_write(config,id,team.entries(rules)) { return false }
+        let latest = team_rules(config,team.owner)
+        if latest == rules { return true }
+        rules = latest
+    }
+    false
+}
+
+// Only folders this server may use. The rest are another project's sessions.
+priv fn team_scope(config: Access, row: std.json.Value) -> Option<Access> needs { std.sys.Fs, std.os.Libc } {
+    let folder = field_text(queue_value(row,"location"),"directory")
+    if folder.is_empty() || queue_flag(queue_value(row,"metadata"),"hidden") { return .None }
+    let scope = project_for_folder(config,folder)
+    if scope.root == folder { .Some(scope) } else { .None }
+}
+
+priv fn team_refresh(config: Access, owner: str) needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let rows: Vec<std.json.Value> = []
+    let _ = session_inventory(config) { row =>
+        let team = ocknowledge.team(row)
+        if team.owner == owner && team.hub.is_empty() && queue_value(queue_value(row,"time"),"archived").is_null() { rows.push(row.clone()) }
+    }
+    for row in rows {
+        let scope = team_scope(config,row) ?? continue
+        if !dispatch_allowed(config) { return }
+        // A child that could not take the edit gets it with its next prompt.
+        let _ = team_sync(scope,row)
+    }
+}
+
+// Another computer edited the rules of work it started here. Each member is
+// checked against its own metadata, so a hub reaches only its own sessions.
+priv fn team_receive(config: Access, peer: ocpairing.Hub, input: std.json.Value) -> http.Response
+    needs { http.Client, std.sys.Fs, std.os.Libc } {
+    let invalid = machine_turn_error(400,"invalid_request","The workflow agent request is not valid")
+    let members = queue_value(input,"members")
+    let rules = queue_value(input,"rules").as_str() ?? return invalid
+    if queue_value(input,"directory") != .Str("") || !members.is_array() || members.len() == 0 || members.len() > 100 { return invalid }
+    for i in 0..members.len() {
+        let member = members.at(i) ?? return invalid
+        if !machine_turn_id(member,"sessionId") || !machine_turn_id(member,"owner") { return invalid }
+    }
+    let updated: u64 = 0
+    for i in 0..members.len() {
+        let member = members.at(i) ?? return invalid
+        let id = field_text(member,"sessionId")
+        if !safe_id(id) { continue }
+        let row = team_row(config,id) ?? continue
+        let team = ocknowledge.team(row)
+        // A placed worker records the pairing, a child records the computer.
+        let known = team.hub == peer.server_id || (team.worker && team.hub == peer.client_id)
+        if team.hub.is_empty() || !known || team.owner != field_text(member,"owner") { continue }
+        let scope = team_scope(config,row) ?? continue
+        if team_write(scope,id,team.update(.Some(rules.clone()),.None)) { updated += 1 }
+    }
+    json(200,"{\"updated\":$updated}")
+}
+
+priv struct TeamMember { node: str, session: str, owner: str }
+
+priv struct TeamPush {
+    owner: str,
+    node: str,
+    due: u64 = 0,
+    failures: u64 = 0,
+}
+
+priv struct TeamWatch {
+    ready: bool = false,
+    files: Map<str,str> = Map.new(),
+    pending: Vec<TeamPush> = [],
+}
+
+// The file's identity, not its text: reading starts after this, so an edit
+// made in between shows up as one more change.
+priv fn team_files(config: Access) -> Option<Map<str,str>> needs { std.sys.Fs, std.os.Libc } {
+    let files: Map<str,str> = Map.new()
+    let dir = "${config.profile.path}/leads"
+    let list = std.sys.Fs.list(dir) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .Some(files),
+        std.sys.IoError { .. } => return .None,
+    }
+    for entry in list {
+        if !entry.name.ends_with(TEAM_SUFFIX) { continue }
+        let id = entry.name[0..entry.name.len() - TEAM_SUFFIX.len()].clone()
+        if !lead_id(id) { continue }
+        let st = std.os.lstat("$dir/${entry.name}") ?? continue
+        let time = std.sys.stat_mtime(st)
+        files.insert(id,"${std.sys.stat_ino(st)}:${std.sys.stat_meta(st).len}:${time.sec}:${time.nsec}")
+    }
+    .Some(files)
+}
+
+priv fn team_changed(old: Map<str,str>, next: Map<str,str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for id in next.keys_view() { if old.lookup(id) != next.lookup(id) { out.push(id.clone()) } }
+    for id in old.keys_view() { if !next.contains(id) { out.push(id.clone()) } }
+    out
+}
+
+// Work a session here started on other computers: its children, and squad
+// workers on a task now. An idle worker gets the rules with its next task.
+priv fn team_away(config: Access, owner: str) -> Option<Vec<(str,TeamMember)>>
+    needs { std.sys.Fs, std.os.Libc, ocorchestrator.Native } {
+    let out: Vec<(str,TeamMember)> = []
+    let book = return_book(config)?
+    for row in book.rows {
+        if row.closed.is_empty() && row.owned && row.run.is_empty() && (owner.is_empty() || row.parent == owner) {
+            out.push((row.parent.clone(),TeamMember { node:row.node.clone(),session:row.session.clone(),owner:row.parent.clone() }))
+        }
+    }
+    if !(std.sys.Fs.exists("${config.profile.path}/openchamber.sqlite") ?? return .None) { return .Some(out) }
+    let db = orchestrator(config)
+    let timer = std.sync.Mutex.new(WatchTimer {})
+    defer { orchestrator_stop(move db,timer); let _ = timer.into_inner() }
+    let rows: Option<Vec<Vec<ocorchestrator.Value>>> = db.with { mut slots =>
+        if slots.is_empty() { return .None }
+        let found = slots[0].access(.Squad,.Existing) { conn =>
+            try conn.all("""
+                SELECT p.owner, p.id, json_extract(t.value,'$.attempt.placed.nodeId'), json_extract(t.value,'$.attempt.sessionId')
+                FROM pools p, json_each(CASE WHEN json_valid(p.body) THEN p.body END,'$.tasks') t
+                WHERE p.active=1 AND t.type='object' AND json_type(t.value,'$.attempt.placed.nodeId')='text'
+                AND json_type(t.value,'$.attempt.sessionId')='text'
+                """,[])
+        } ?? return .None
+        .Some(found ?? [])
+    }
+    for row in rows ?? return .None {
+        if row[0] is .Text(lead) && row[1] is .Text(pool) && row[2] is .Text(node) && row[3] is .Text(session) &&
+            (owner.is_empty() || lead == owner) {
+            out.push((lead.clone(),TeamMember { node:node.clone(),session:session.clone(),owner:pool.clone() }))
+        }
+    }
+    .Some(out)
+}
+
+priv fn team_queue(mut watch: TeamWatch, members: Vec<(str,TeamMember)>) {
+    for (owner,member) in members {
+        let known = false
+        for push in mut watch.pending {
+            if push.owner == owner && push.node == member.node { push.due = 0; known = true }
+        }
+        if !known { watch.pending.push(TeamPush { owner:owner.clone(),node:member.node.clone() }) }
+    }
+}
+
+priv fn team_body(rules: str, members: Vec<TeamMember>) -> str {
+    let list: Vec<std.json.Value> = []
+    for member in members { list.push(squad_fields([("sessionId",.Str(member.session.clone())),("owner",.Str(member.owner.clone()))])) }
+    let input = squad_fields([("directory",.Str("")),("rules",.Str(rules.clone())),("members",queue_list(list))])
+    squad_fields([("action",.Str("workflow-agent.team-rules")),("input",input)]).encode()
+}
+
+// The requests that bring this computer up to date. `.None` means ask later.
+priv fn team_requests(config: Access, push: TeamPush) -> Option<Vec<str>>
+    needs { http.Client, std.sys.Fs, std.os.Libc, ocorchestrator.Native } {
+    let rules = team_rules(config,push.owner)?
+    let members: Vec<TeamMember> = []
+    for (_,member) in team_away(config,push.owner)? { if member.node == push.node { members.push(member.clone()) } }
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while at < members.len() {
+        let end = std.num.min(at + 100,members.len())
+        out.push(team_body(rules,members.slice(at,end)))
+        at = end
+    }
+    .Some(out)
+}
+
+priv fn team_push(config: Access, link: AgentLink, push: TeamPush) -> bool
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, ocorchestrator.Native, occapabilities.Idna, PushDisk } {
+    for body in team_requests(config,push) ?? return false {
+        // An older version cannot take this request. Repeating it is useless.
+        if return_send(config,link,WORKFLOW_AGENT,.Some(body.clone()),15000) is .Err(reason) { return reason.status == 400 }
+    }
+    true
+}
+
+// The first pass only repeats the rules to other computers: an edit may have
+// been made while this server was down. Sessions here sync with each prompt.
+priv fn team_pass(config: Access, mut watch: TeamWatch)
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, ocorchestrator.Native, occapabilities.Idna, DesktopChannel, PushDisk } {
+    let files = team_files(config) ?? return
+    let away = !config.server_id.is_empty()
+    if !watch.ready {
+        if away { team_queue(mut watch,team_away(config,"") ?? return) }
+        watch.ready = true
+    } else {
+        for owner in team_changed(watch.files,files) {
+            team_refresh(config,owner)
+            // An unreadable registry: queue everyone again once it can be read.
+            if away { if team_away(config,owner) is .Some(members) { team_queue(mut watch,members) } else { watch.ready = false } }
+        }
+    }
+    watch.files = files
+    if watch.pending.is_empty() || duplex_settings(config).is_none() { return }
+    let machines = machine_book(config) ?? return
+    let left: Vec<TeamPush> = []
+    for push in watch.pending {
+        let next = push.clone()
+        let row = machine_named(machines.rows,push.node) ?? continue
+        if machine_time() < push.due { left.push(next); continue }
+        let machine = AgentMachine { book:machines.clone(),id:push.node.clone(),name:field_text(row,"name") }
+        let done = match agent_link(config,machine) {
+            .Ok(link) => team_push(config,link,push),
+            .Err(_) => false,
+        }
+        if done { continue }
+        next.failures += 1
+        next.due = machine_time() + std.num.min(5000 * next.failures,60000)
+        left.push(move next)
+    }
+    watch.pending = left
+}

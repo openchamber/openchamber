@@ -1,0 +1,167 @@
+namespace octeam
+
+@derive(std.Json)
+pub struct Scope {
+    pub authorized: bool
+    pub caller: str
+    pub session: str
+    pub found: bool
+    pub lead: bool
+    pub cancelled: bool
+}
+
+pub struct Reply {
+    pub status: u16
+    pub json: str
+}
+
+priv fn error(status: u16, message: str) -> Reply { Reply { status, json: std.json.encode(message) } }
+priv fn ok(body: std.json.Value) -> Reply { Reply { status: 200, json: body.encode() } }
+priv fn field(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
+priv fn text(v: std.json.Value, key: str) -> str { field(v,key).as_str() ?? "" }
+priv fn has(v: std.json.Value, key: str) -> bool { v.get_view(key).is_some() }
+priv fn value(raw: str) -> std.json.Value { std.json.Value.parse(raw) ?? .Null }
+priv fn rows(v: std.json.Value) -> Vec<std.json.Value> {
+    let items: Vec<std.json.Value> = []
+    if v.is_array() { for i in 0..v.len() { items.push(v.at(i) ?? .Null) } }
+    items
+}
+
+priv fn uuid(id: str) -> bool {
+    if id.len() != 36 { return false }
+    if id == "00000000-0000-0000-0000-000000000000" || std.text.ascii_lower_str(id) == "ffffffff-ffff-ffff-ffff-ffffffffffff" { return true }
+    for i in 0..36 {
+        let b = id.byte(i)
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if b != 45 { return false }
+        } else if !(b >= 48 && b <= 57 || b >= 65 && b <= 70 || b >= 97 && b <= 102) { return false }
+    }
+    id.byte(14) >= 49 && id.byte(14) <= 56 && "89abAB".contains(id[19..20])
+}
+
+priv fn valid(input: std.json.Value) -> bool {
+    if text(input,"sessionId") == "" || text(input,"poolId") == "" { return false }
+    let key = has(input,"key")
+    let selected = has(input,"selectedKey")
+    if key && text(input,"key") == "" || selected && text(input,"selectedKey") == "" { return false }
+    if has(input,"artifactId") && (!key || selected || !uuid(text(input,"artifactId"))) { return false }
+    if has(input,"messages") {
+        let messages = field(input,"messages").as_bool() ?? return false
+        if messages && (key || selected) { return false }
+    }
+    true
+}
+
+priv fn artifact(db: ocorchestrator.Db, owner: str, input: std.json.Value) -> Reply needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let id = text(input,"artifactId")
+    let query = """
+        SELECT a.metadata,a.content FROM pool_artifacts a JOIN pools p ON p.id=a.pool
+        WHERE p.owner=? AND a.pool=? AND a.task=? AND a.id=? AND length(a.content) BETWEEN 1 AND 4194304
+        AND EXISTS (SELECT 1 FROM json_each(p.body,'$.tasks') t, json_tree(t.value) j
+        WHERE json_extract(t.value,'$.key')=a.task AND j.key='id' AND j.atom=a.id
+        AND j.path GLOB '*.artifacts[[]*]')
+        """
+    let found = db.all(query,[.Text(owner.clone()),.Text(text(input,"poolId")),.Text(text(input,"key")),.Text(id.clone())])?
+    let missing = error(404,"Squad artifact not found")
+    if found.is_empty() { return missing }
+    let .Text(raw) = found[0][0] else { return missing }
+    let .Blob(bytes) = found[0][1] else { return missing }
+    let meta = std.json.Value.parse(raw) ?? fail .Invalid
+    let name = text(meta,"name")
+    let mime = text(meta,"mime")
+    if text(meta,"id") != id || field(meta,"size").as_u64() != .Some(bytes.len()) { return error(500,"Damaged squad artifact") }
+    if !"image/png image/jpeg image/webp application/octet-stream text/plain".split(" ").contains(mime) || name == "" || name.len() > 120 { fail .Invalid }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 { continue }
+        if i == 0 || (b != 45 && b != 46 && b != 95) { fail .Invalid }
+    }
+    let out = std.json.object()
+    out.push("id",.Str(id))
+    out.push("name",.Str(name))
+    out.push("mime",.Str(mime))
+    out.push("base64",.Str(std.enc.base64_str(bytes,.Standard)))
+    ok(out.finish())
+}
+
+priv fn messages(pool: std.json.Value, input: std.json.Value, worker: str, after: u64, limit: u64) -> Reply fails { ocorchestrator.Error } {
+    let entries = field(pool,"messages")
+    if has(pool,"messages") && !entries.is_array() { fail .Invalid }
+    let list: Vec<std.json.Value> = []
+    let cursor = after
+    let more = for item in rows(entries) {
+        let id = field(item,"id").as_u64() ?? fail .Invalid
+        let recipients = field(item,"recipients")
+        if id == 0 || !recipients.is_array() || text(item,"from") == "" || text(item,"text") == "" || !field(item,"to").is_object() || field(item,"at").as_f64().is_none() { fail .Invalid }
+        if worker != "" {
+            if id <= after { continue }
+            let matched = text(item,"senderTask") == worker || (!has(item,"senderTask") && text(item,"from") == worker)
+            if has(item,"addressed") {
+                for target in rows(field(item,"addressed")) { if text(target,"key") == worker { matched = true } }
+            } else {
+                for recipient in rows(recipients) { if recipient.as_str() == .Some(worker.clone()) { matched = true } }
+            }
+            if !matched { continue }
+            if list.len() == limit { break true }
+            cursor = id
+        }
+        let public = std.json.object()
+        for key in ["id","at","from","text","recipients"] { public.push(key,field(item,key)) }
+        public.push("to",pick(field(item,"to"),"agent task tasks role group"))
+        if has(item,"peer") { public.push("peer",pick(field(item,"peer"),"squadId title incoming")) }
+        list.push(public.finish())
+    } else { false }
+    let out = std.json.object()
+    out.push("sessionId",field(input,"sessionId"))
+    out.push("poolId",field(input,"poolId"))
+    out.push("revision",field(pool,"revision"))
+    out.push("messages",value(std.json.encode(list)))
+    if worker != "" {
+        out.push("after",value("$cursor"))
+        out.push("hasMore",.Bool(more))
+    }
+    ok(out.finish())
+}
+
+priv fn read(db: ocorchestrator.Db, s: Scope, input: std.json.Value, worker: str, after: u64, limit: u64) -> Reply needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if s.cancelled { fail .Cancelled }
+    if !s.authorized || s.caller != "user" { return error(403,"Only the user reads squad details by session") }
+    if !valid(input) { return error(400,"Expected a lead and a squad") }
+    if s.session != text(input,"sessionId") { return error(403,"Session scope mismatch") }
+    if !s.found { return error(404,"Session not found: ${s.session}") }
+    if !s.lead { return error(409,"This session is not a lead. Only the user makes an existing session a lead, from its menu.") }
+    let pool = text(input,"poolId")
+    let key = text(input,"key")
+    if has(input,"artifactId") { return artifact(db,s.session,input)? }
+    let found = db.all("SELECT body FROM pools WHERE owner=? AND id=?",[.Text(s.session.clone()),.Text(pool.clone())])?
+    if found.is_empty() { return error(404,"Squad not found for this lead") }
+    let .Text(raw) = found[0][0] else { fail .Invalid }
+    let .Some(body) = ocsquad.decode_pool(pool,s.session,raw) else { fail .Invalid }
+    if worker != "" {
+        let exists = false
+        for task in rows(field(body,"tasks")) { if text(task,"key") == worker { exists = true } }
+        if !exists { return error(404,"Squad task not found") }
+    }
+    if field(input,"messages").as_bool() == .Some(true) { return messages(body,input,worker,after,limit)? }
+    let held = if key == "" { ocsquad.occupied(db,body)? } else { Map.new<str,std.json.Value>() }
+    project(body,key,text(input,"selectedKey"),held)?
+}
+
+pub fn details(db: ocorchestrator.Db, scope: Scope, input: std.json.Value) -> Reply needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    read(db,scope,input,"",0,0)?
+}
+
+pub fn page(db: ocorchestrator.Db, scope: Scope, pool: str, worker: str, after: u64, limit: u64) -> Reply needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if worker == "" || limit == 0 || limit > 50 { return error(400,"Invalid worker page") }
+    let input = std.json.object()
+    input.push("sessionId",.Str(scope.session.clone()))
+    input.push("poolId",.Str(pool.clone()))
+    input.push("messages",.Bool(true))
+    read(db,scope,input.finish(),worker,after,limit)?
+}
+
+test "artifact selectors cannot be paired with a message or queue selection" {
+    assert(!valid(value(r#"{"sessionId":"a","poolId":"b","key":"c","messages":true}"#)))
+    assert(!valid(value(r#"{"sessionId":"a","poolId":"b","key":"c","selectedKey":"c","artifactId":"00000000-0000-0000-0000-000000000000"}"#)))
+    assert(valid(value(r#"{"sessionId":"a","poolId":"b","messages":true}"#)))
+}

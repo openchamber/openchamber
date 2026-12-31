@@ -1,0 +1,147 @@
+namespace core
+
+pub fn grt_requirements(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows: Vec<u64> = []
+    for requirement in fg_items(c, forge_field(c, c.arg(0), "submit_requirements")?)? {
+        let name = forge_word(c, requirement, "name")?
+        if name.is_empty() { continue }
+        let status = match forge_word(c, requirement, "status")? {
+            "SATISFIED" => "satisfied", "UNSATISFIED" => "unsatisfied", "OVERRIDDEN" => "overridden",
+            "NOT_APPLICABLE" => "not-applicable", "ERROR" | "TIMEOUT" => "error", "FORCED" => "forced", _ => "",
+        }
+        if status.is_empty() { continue }
+        let row = c.object()?
+        c.set(row, "name", c.string(name)?)?
+        c.set(row, "status", c.string(status)?)?
+        forge_optional(c, row, "description", requirement, "description")?
+        rows.push(row)
+    }
+    core.napi.js_list(c.env, rows)?
+}
+
+pub fn grt_revisions(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.arg(0)
+    let revisions = forge_field(c, raw, "revisions")?
+    let rows: Vec<u64> = []
+    for sha in fg_keys(c, revisions)? {
+        if !fg_sha(c, c.string(sha)?)? { continue }
+        let revision = c.get(revisions, sha)?
+        let number = fg_unsigned(c, revision, "_number")?
+        if !core.napi.js_truthy(c.env, number)? { continue }
+        let row = c.object()?
+        c.set(row, "number", number)?
+        c.set(row, "sha", c.string(sha)?)?
+        c.set(row, "createdAt", grt_timestamp(c, c.get(revision, "created")?)?)?
+        let head = forge_word(c, revision, "ref")?
+        c.set(row, "ref", if head.is_empty() { grt_patch(c, c.get(raw, "_number")?, number)? } else { c.string(head)? })?
+        fg_if(c, row, "uploader", grt_account(c, c.get(revision, "uploader")?, c.arg(1))?)?
+        let kind = match forge_word(c, revision, "kind")? {
+            "REWORK" => "rework", "TRIVIAL_REBASE" | "TRIVIAL_REBASE_WITH_MESSAGE_UPDATE" => "trivial-rebase",
+            "MERGE_FIRST_PARENT_UPDATE" => "merge-first-parent-update", "NO_CODE_CHANGE" => "no-code-change",
+            "NO_CHANGE" => "no-change", _ => "",
+        }
+        if !kind.is_empty() { c.set(row, "kind", c.string(kind)?)? }
+        rows.push(row)
+    }
+    c.method(core.napi.js_list(c.env, rows)?, "sort", [c.arg(2)])?
+}
+
+priv fn grt_vote_value(c: Call, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = c.string(key.trim())?
+    if !git_present(c, forge_match(c, text, "^[+-]?[0-9]{1,2}$")?)? { return c.null() }
+    c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [text])?
+}
+
+pub fn grt_votes(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let labels = forge_field(c, c.arg(0), "labels")?
+    let permits = forge_field(c, c.arg(0), "permitted_labels")?
+    let rows: Vec<u64> = []
+    for name in fg_keys(c, labels)? {
+        let label = c.get(labels, name)?
+        if !fg_plain(c, label)? { continue }
+        let values = c.get(label, "values")?
+        let options: Vec<u64> = []
+        for key in fg_keys(c, values)? {
+            let value = grt_vote_value(c, key)?
+            if !git_present(c, value)? { continue }
+            let option = c.object()?
+            c.set(option, "value", value)?
+            c.set(option, "description", c.string(forge_word(c, values, key)?)?)?
+            options.push(option)
+        }
+        let allowed: Vec<u64> = []
+        for key in fg_items(c, forge_field(c, permits, name)?)? {
+            let value = grt_vote_value(c, forge_text(c, key)?)?
+            if git_present(c, value)? { allowed.push(value) }
+        }
+        let votes: Vec<u64> = []
+        for entry in fg_items(c, c.get(label, "all")?)? {
+            let value = forge_field(c, entry, "value")?
+            if !forge_integer(c, value)? || !core.napi.js_truthy(c.env, value)? { continue }
+            let user = grt_account(c, entry, c.arg(1))?
+            if !git_present(c, user)? { continue }
+            let vote = c.object()?
+            c.set(vote, "user", user)?
+            c.set(vote, "value", value)?
+            votes.push(vote)
+        }
+        let status = "neutral"
+        for key in ["rejected", "approved", "disliked", "recommended"] {
+            if fg_plain(c, c.get(label, key)?)? {
+                status = key.clone()
+                break
+            }
+        }
+        let row = c.object()?
+        c.set(row, "name", c.string(name)?)?
+        c.set(row, "values", c.method(core.napi.js_list(c.env, options)?, "sort", [c.arg(2)])?)?
+        let initial = c.get(label, "default_value")?
+        c.set(row, "defaultValue", if forge_integer(c, initial)? { initial } else { c.number(0.0)? })?
+        c.set(row, "permitted", c.method(core.napi.js_list(c.env, allowed)?, "sort", [c.arg(3)])?)?
+        c.set(row, "blocking", c.boolean(fg_yes(c, label, "blocking")?))?
+        c.set(row, "status", c.string(status)?)?
+        c.set(row, "votes", core.napi.js_list(c.env, votes)?)?
+        rows.push(row)
+    }
+    core.napi.js_list(c.env, rows)?
+}
+
+pub fn grt_reviewers(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.arg(0)
+    let label = forge_field(c, forge_field(c, raw, "labels")?, "Code-Review")?
+    if !fg_plain(c, label)? { return c.undefined() }
+    let owner = forge_field(c, grt_account(c, c.get(raw, "owner")?, c.arg(1))?, "id")?
+    let top = 0.0
+    for key in fg_keys(c, c.get(label, "values")?)? {
+        let value = grt_vote_value(c, key)?
+        if git_present(c, value)? { top = std.num.max(top, core.napi.js_f64(c.env, value)?) }
+    }
+    if top == 0.0 { top = 2.0 }
+    let states = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    let pending = c.get(raw, "pending_reviewers")?
+    if !core.napi.js_is_array(c.env, pending)? { pending = forge_field(c, pending, "REVIEWER")? }
+    let roster = forge_field(c, c.get(raw, "reviewers")?, "REVIEWER")?
+    let voting = true
+    for group in [c.get(label, "all")?, pending, roster] {
+        for entry in fg_items(c, group)? {
+            let user = grt_account(c, entry, c.arg(1))?
+            if !git_present(c, user)? { continue }
+            let id = c.get(user, "id")?
+            if core.napi.js_same(c.env, id, owner)? ||
+                (!voting && core.napi.js_is_true(c.env, c.method(states, "has", [id])?)?) { continue }
+            let state = "pending"
+            let value = c.get(entry, "value")?
+            if voting && !(core.napi.js_type(c.env, value)? is .Undefined) {
+                if !forge_integer(c, value)? { continue }
+                let score = core.napi.js_f64(c.env, value)?
+                if score != 0.0 { state = if score >= top { "approved" } else if score > 0.0 { "commented" } else { "changes_requested" } }
+            }
+            let row = c.object()?
+            c.set(row, "user", user)?
+            c.set(row, "state", c.string(state)?)?
+            let _ = c.method(states, "set", [id, row])?
+        }
+        voting = false
+    }
+    c.method(core.napi.js_global(c.env, "Array")?, "from", [c.method(states, "values", [])?])?
+}

@@ -1,0 +1,64 @@
+namespace core
+
+// Public OpenCode hook text, with the live worker schema supplied by Zod.
+pub fn core_gated_hooks(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let out = c.object()?
+    c.set(out, "SQUAD_REPORT_HOOK", c.method(c.string(r#"
+      const report = draft.tools.openchamber_report
+      const link = (session?.data ?? session)?.metadata?.openchamber
+      if (link?.kind === "workflow-agent" && link.poolId && link.poolFence) {
+        delete draft.tools.opencode_worktree_remove
+        const control = draft.tools.openchamber
+        if (control) draft.tools.openchamber = { ...control, description: "#)?, "concat", [folder_json(c, c.arg(0))?, c.string(r#", input: "#)?, folder_json(c, c.arg(1))?, c.string(r#" }
+        if (!report) return
+        draft.tools.openchamber_report = {
+          ...report,
+          description: "Send state and summary. For waiting, coordinators can omit waitingOn or give open member task keys. Members can name a running background job or a teammate's task in waitingOn, or omit it to wait for a message. Use waitingFor to describe the wait, minutes for display, waitOver to replace a wait. Share durable facts in knowledge. After acceptance end with one visible sentence.",
+          input: { type: "object", properties: { parameters: "#)?, folder_json(c, c.arg(2))?, c.string(r#" }, required: ["parameters"] },
+        }
+      } else if (report?.input?.properties?.parameters) {
+        const { input } = report
+        const { parameters } = input.properties
+        const state = { ...parameters.properties.state, enum: "#)?, folder_json(c, c.arg(3))?, c.string(r#" }
+        const ordinary = { ...parameters, properties: { ...parameters.properties, state } }
+        draft.tools.openchamber_report = { ...report, input: { ...input, properties: { ...input.properties, parameters: ordinary } } }
+      }"#)?])?)?
+    c.set(out, "SQUAD_CLAIM", c.string(r#"
+          const session = args.action === "report.send" || args.action?.startsWith?.("squad.")
+            ? await ctx.session?.get?.({ sessionID: context.sessionID }) : null
+          const link = (session?.data ?? session)?.metadata?.openchamber
+          const poolFence = link?.kind === "workflow-agent" ? link.poolFence : undefined"#)?)?
+    c.set(out, "FETCH_WHEN_SERVER_ANSWERS", c.string(r#"const fetchWhenServerAnswers = async (endpoint, init) => {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await fetch(endpoint, init)
+    } catch (error) {
+      if (init.signal?.aborted || attempt >= 120) throw error
+      await new Promise((resolve) => setTimeout(resolve, 500))
+    }
+  }
+}
+
+"#)?)?
+    c.set(out, "REPORT_SUBAGENT_HOOK", c.method(c.string(r#"
+    const removeReportFromSubagents = async (draft) => {
+      if (!draft.tools || !Object.hasOwn(draft.tools, "#)?, "concat", [folder_json(c, c.arg(4))?, c.string(r#")) return
+      const session = await ctx.session.get({ sessionID: draft.sessionID }).catch(() => null)
+      if (session?.parentID ?? session?.data?.parentID) delete draft.tools["#)?, folder_json(c, c.arg(4))?, c.string(r#"]"#)?, c.get(out, "SQUAD_REPORT_HOOK")?, c.string(r#"
+    }
+    for (const name of "#)?, folder_json(c, c.arg(5))?, c.string(r#") await ctx.session.hook(name, removeReportFromSubagents)"#)?])?)?
+    out
+}
+
+pub fn core_gated_rules(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = Vec.new<u64>()
+    for i in 0..2 {
+        if !core.napi.js_truthy(c.env, c.arg(i))? { continue }
+        let row = c.object()?
+        c.set(row, "action", c.arg(i + 2))?
+        c.set(row, "resource", c.string("*")?)?
+        c.set(row, "effect", c.string("deny")?)?
+        rows.push(row)
+    }
+    core.napi.js_list(c.env, rows)?
+}

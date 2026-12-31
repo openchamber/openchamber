@@ -1,0 +1,103 @@
+namespace ocextworkflow
+
+// Host projections only. A guest cannot supply a catalog row or a run index.
+@derive(std.Json)
+pub struct Installation {
+    pub id: str
+    pub storage: str
+    pub enabled: bool
+    pub requested: Vec<str>
+    pub granted: Vec<str>
+    pub blocked: Vec<str>
+    pub waits: Vec<str>
+}
+
+priv fn active(i: Installation) -> bool {
+    if !i.enabled || !i.blocked.is_empty() || i.id.is_empty() { return false }
+    for cap in i.requested {
+        if !i.granted.contains(cap) { return false }
+    }
+    true
+}
+
+pub fn provider(i: Installation) -> bool {
+    active(i) && !i.waits.is_empty() && i.granted.contains("service") && i.granted.contains("wake")
+}
+
+pub fn wait_session(scope: ocdispatch.Scope) -> Option<str> {
+    if scope.caller != .Plugin || !scope.allowed || scope.cancelled || scope.project.is_empty()
+        || scope.session.trim().is_empty() { return .None }
+    .Some(scope.session.clone())
+}
+
+priv fn refuse(status: u16, error: str, message: str) -> ocguest.Reply {
+    ocguest.Reply { status, body: "{\"error\":${std.json.encode(error)},\"message\":${std.json.encode(message)}}" }
+}
+
+priv fn ok(body: str) -> ocguest.Reply { ocguest.Reply { status: 200, body: body.clone() } }
+
+pub fn authorize(ui: bool, id: str, storage: str, current: Option<Installation>) -> ocguest.Reply {
+    if !ui { return refuse(403,"forbidden","Forbidden") }
+    if current is .Some(i) {
+        if i.id == id && i.storage == storage && !storage.is_empty() {
+            if active(i) && i.requested.contains("workflows") && i.granted.contains("workflows") {
+                return ok("{}")
+            }
+            return refuse(403,"NOT_GRANTED","This extension is not allowed to read workflow runs.")
+        }
+    }
+    refuse(404,"NOT_FOUND","That extension installation is not available.")
+}
+
+@derive(std.Json)
+pub struct Row {
+    pub id: str
+    pub parent: str
+    pub remote: bool
+}
+
+priv fn remote() -> ocguest.Reply {
+    refuse(403,"UNSUPPORTED","Extensions cannot read workflow runs on a paired machine.")
+}
+
+@derive(Copy)
+pub struct Session {
+    pub enabled: bool
+    pub opening: bool
+    pub found: bool
+    pub paired: bool
+}
+
+pub fn session(id: str, state: Session) -> ocguest.Reply {
+    if !state.enabled {
+        if state.opening { return refuse(403,"UNSUPPORTED","Workflows are unavailable.") }
+        return ok("{\"kind\":\"workflow-runs\",\"sessionId\":${std.json.encode(id)},\"state\":\"unavailable\",\"runs\":[],\"runsTotal\":0,\"complete\":false}")
+    }
+    if !state.found || id.is_empty() { return refuse(404,"NOT_FOUND","That session is not available.") }
+    if state.paired { return remote() }
+    ok("{}")
+}
+
+// An empty run id denotes list. Return only positions in this exact snapshot.
+pub fn select_rows(rows: Vec<Row>, id: str, run: str, paired: bool, offset: u64, limit: u64) -> ocguest.Reply {
+    if !run.is_empty() && paired { return remote() }
+    let indices: Vec<u64> = []
+    for n in 0..rows.len() {
+        if rows[n].parent != id || id.is_empty() || rows[n].remote { continue }
+        if !run.is_empty() {
+            if rows[n].id == run { return ok("{\"index\":$n}") }
+        } else { indices.push(n) }
+    }
+    if !run.is_empty() { return refuse(404,"NOT_FOUND","That workflow run is not in this session.") }
+    let total = indices.len()
+    let end = total - std.num.min(total,offset)
+    let start = end - std.num.min(end,limit)
+    ok("{\"total\":$total,\"indices\":${std.json.encode(indices.slice(start,end))}}")
+}
+
+pub fn projects(ids: Vec<str>) -> ocguest.Reply {
+    if ids.len() == 4 && !ids[0].is_empty() && ids[0] == ids[1] && ids[0] == ids[2] && ids[0] == ids[3] {
+        return ok("{\"allowed\":true}")
+    }
+    refuse(403,"HOST_REJECTED","That workflow run belongs to another project.")
+}

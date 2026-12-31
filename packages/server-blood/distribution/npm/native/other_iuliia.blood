@@ -1,0 +1,159 @@
+namespace core
+
+priv fn iuliia_text(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, value)? == .Text { value } else { c.string("")? }
+}
+
+// Matches Python's json.dumps spacing, which the model was trained on.
+priv fn iuliia_json(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = core.napi.js_type(c.env, value)?
+    if kind == .Null || kind == .Undefined { return c.string("null")? }
+    if kind == .Text { return c.method(watch_quote(c, value)?, "replaceAll", [c.string("\u{7f}")?, c.string(r"\u007f")?])? }
+    if kind != .Object { return watch_quote(c, value)? }
+    let parts: Vec<u64> = []
+    let list = core.napi.js_is_array(c.env, value)?
+    if list {
+        for i in 0..other_length(c, value)? { parts.push(iuliia_json(c, core.napi.js_at(c.env, value, i.to_u32())?)?) }
+    } else {
+        let rows = c.method(core.napi.js_global(c.env, "Object")?, "entries", [value])?
+        for i in 0..other_length(c, rows)? {
+            let row = core.napi.js_at(c.env, rows, i.to_u32())?
+            let item = iuliia_json(c, core.napi.js_at(c.env, row, 1)?)?
+            parts.push(c.method(watch_quote(c, core.napi.js_at(c.env, row, 0)?)?, "concat", [c.string(": ")?, item])?)
+        }
+    }
+    let body = c.method(core.napi.js_list(c.env, parts)?, "join", [c.string(", ")?])?
+    c.method(c.string(if list { "[" } else { "{" })?, "concat", [body, c.string(if list { "]" } else { "}" })?])?
+}
+
+priv fn iuliia_path(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !route_present(c, value)? { return c.string("None")? }
+    if core.napi.js_type(c.env, value)? == .Text { value } else { iuliia_json(c, value)? }
+}
+
+priv fn iuliia_examples(c: Call, examples: u64, page: str, words: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.get(examples, page)?
+    let first = c.undefined()
+    let second = c.undefined()
+    let top: f64 = 0.0
+    let next: f64 = 0.0
+    let top_size: u64 = 0
+    let next_size: u64 = 0
+    let count = if route_present(c, rows)? { other_length(c, rows)? } else { 0 }
+    for i in 0..count {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        let needed = core.napi.js_at(c.env, row, 1)?
+        let size = other_length(c, needed)?
+        if size < 2 { continue }
+        let hits: u64 = 0
+        for j in 0..size {
+            if core.napi.js_is_true(c.env, c.method(words, "has", [core.napi.js_at(c.env, needed, j.to_u32())?])?)? { hits += 1 }
+        }
+        let share = hits.to_f64() / size.to_f64()
+        if share < 0.6 { continue }
+        let description = core.napi.js_at(c.env, row, 0)?
+        if share > top || (share == top && size > top_size) {
+            second = first
+            next = top
+            next_size = top_size
+            first = description
+            top = share
+            top_size = size
+        } else if share > next || (share == next && size > next_size) {
+            second = description
+            next = share
+            next_size = size
+        }
+    }
+    if top == 0.0 { return c.string("")? }
+    let tail = if next > 0.0 { c.method(c.string("; ")?, "concat", [second])? } else { c.string("")? }
+    c.method(c.string(" Like: ")?, "concat", [first, tail, c.string(".")?])?
+}
+
+pub fn iuliia_notes(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let command = c.arg(0)
+    let glossary = c.arg(1)
+    let lower = c.method(command, "toLowerCase", [])?
+    let found = c.method(lower, "match", [tunnel_pattern(c, r"[A-Za-z][\p{L}\p{N}_-]*|--?[A-Za-z][\p{L}\p{N}_-]*", "gu")?])?
+    let words = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [found])?
+    let space = r"[\t\n\v\f\r \x1c-\x1f\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]"
+    let solid = r"[^\t\n\v\f\r \x1c-\x1f\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]"
+    let wrappers = std.text.join([
+        r"(?:(?<![\p{L}\p{N}_])(?=[\p{L}\p{N}_])|(?<=[\p{L}\p{N}_])(?![\p{L}\p{N}_]))(?:sudo|xargs|exec|nohup|time|env|command|doas|do|then|else|elif|if|while|until)",
+        space.clone(), "+(?:-", solid.clone(), "+", space.clone(), "+)*"], "")
+    let tools = std.text.join([r"(?:^|&&|\|\||[;|\n(\x60])", space.clone(), r"*(?:[A-Za-z_][\p{L}\p{N}_]*=", solid, "*", space,
+        r"+)*([A-Za-z][\p{L}\p{N}_.+-]*)(?:[ \t]+([a-z][a-z0-9-]*))?"], "")
+    let bare = c.method(command, "replace", [tunnel_pattern(c, wrappers, "gu")?, c.string("")?])?
+    let matches = c.method(core.napi.js_global(c.env, "Array")?, "from", [c.method(bare, "matchAll", [tunnel_pattern(c, tools, "gu")?])?])?
+    let version = tunnel_pattern(c, r"[0-9.]+$", "")?
+    let seen: Vec<str> = []
+    let notes: Vec<u64> = []
+    for i in 0..other_length(c, matches)? {
+        let match_row = core.napi.js_at(c.env, matches, i.to_u32())?
+        let raw = c.method(core.napi.js_at(c.env, match_row, 1)?, "toLowerCase", [])?
+        let tool = c.text(raw)?
+        if " for done fi esac case in cd echo true false export set local return exit ".contains(" ${tool} ") { continue }
+        let after = core.napi.js_at(c.env, match_row, 2)?
+        let shown = tool.clone()
+        let page = tool.clone()
+        let known = false
+        if core.napi.js_truthy(c.env, after)? {
+            let sub = c.text(after)?
+            page = "${tool}-${sub}"
+            known = core.napi.js_own(c.env, glossary, page)?
+            if known { shown = "${tool} ${sub}" }
+        }
+        if !known { page = tool.clone(); known = core.napi.js_own(c.env, glossary, page)? }
+        if !known { page = c.text(c.method(raw, "replace", [version, c.string("")?])?)?; known = core.napi.js_own(c.env, glossary, page)? }
+        if !known || seen.contains(shown) { continue }
+        seen.push(shown.clone())
+        notes.push(c.method(c.string("${shown}: ")?, "concat", [c.get(glossary, page)?, iuliia_examples(c, c.arg(2), page, words)?])?)
+        if notes.len() >= 6 { break }
+    }
+    core.napi.js_list(c.env, notes)?
+}
+
+pub fn iuliia_render(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let action = c.arg(0)
+    let notes = c.arg(1)
+    let data = c.get(action, "metadata")?
+    let kind = c.get(action, "type")?
+    let line = c.string("\n")?
+    match c.text(kind)? {
+        "bash" => {
+            let command = iuliia_text(c, c.get(data, "command")?)?
+            if other_length(c, notes)? == 0 { return c.method(c.string("bash\n")?, "concat", [command])? }
+            c.method(c.string("bash\n")?, "concat", [command, c.string("\n# tools\n")?, c.method(notes, "join", [line])?])?
+        }
+        "edit" => {
+            let path = c.get(data, "filePath")?
+            let parts: Vec<u64> = []
+            if core.napi.js_is_array(c.env, path)? {
+                for i in 0..other_length(c, path)? { parts.push(iuliia_path(c, core.napi.js_at(c.env, path, i.to_u32())?)?) }
+            } else { parts.push(iuliia_path(c, path)?) }
+            let files = c.method(core.napi.js_list(c.env, parts)?, "join", [c.string(", ")?])?
+            c.method(c.string("edit\nfiles: ")?, "concat", [files, line, iuliia_text(c, c.get(data, "diff")?)?])?
+        }
+        "webfetch" => c.method(c.string("webfetch\n")?, "concat", [iuliia_text(c, c.get(data, "url")?)?])?,
+        _ => c.method(kind, "concat", [line, iuliia_json(c, data)?])?,
+    }
+}
+
+// The first logit asks for a hold, the others name the kind of risk.
+pub fn iuliia_score(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let logits = c.arg(0)
+    let names = c.arg(1)
+    let count = other_length(c, names)?
+    if other_length(c, logits)? != count + 1 { return c.null() }
+    let math = core.napi.js_global(c.env, "Math")?
+    let kinds = c.method(logits, "slice", [c.number(1.0)?])?
+    let values: Vec<u64> = []
+    for i in 0..count { values.push(core.napi.js_at(c.env, kinds, i.to_u32())?) }
+    let index = core.napi.js_f64(c.env, c.method(kinds, "indexOf", [c.method(math, "max", values)?])?)?
+    let ask = core.napi.js_f64(c.env, core.napi.js_at(c.env, logits, 0)?)?
+    let power = core.napi.js_f64(c.env, c.method(math, "exp", [c.number(0.0 - ask)?])?)?
+    let result = c.object()?
+    c.set(result, "score", c.number(1.0 / (1.0 + power))?)?
+    c.set(result, "kind", if index < 0.0 { c.string("")? } else { core.napi.js_at(c.env, names, index.to_u64().to_u32())? })?
+    result
+}

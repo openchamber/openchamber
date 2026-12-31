@@ -1,0 +1,80 @@
+namespace core
+
+pub fn core_strip_child_rules(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = Vec.new<u64>()
+    for row in folder_rows(c, c.arg(0))? {
+        let own = for rule in folder_rows(c, c.arg(1))? {
+            if !index_diff(c, row, rule, ["action", "resource", "effect"])? { break true }
+        } else { false }
+        if !own { rows.push(row) }
+    }
+    core.napi.js_list(c.env, rows)?
+}
+
+priv fn create_owner(c: Call, parent: u64, remote: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if event_text(c, parent)? { return c.call(c.arg(2), c.undefined(), [parent])? }
+    let metadata = c.object()?
+    if missing_value(c, remote)? { return metadata }
+    let owner = delta_copy(c, remote)?
+    if work_on(c, remote, "chosenByAuto")? { c.set(owner, "chosenByAuto", c.boolean(true))? }
+    else { let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "deleteProperty", [owner, c.string("chosenByAuto")?])? }
+    c.set(metadata, "kind", c.arg(3))?
+    c.set(metadata, "remoteOwner", owner)?
+    metadata
+}
+
+pub fn core_create_session_input(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let options = c.arg(0)
+    let out = c.object()?
+    let input = c.object()?
+    c.set(input, "location", draft_pick(c, options, ["directory"])?)?
+    let model = c.get(options, "model")?
+    if !missing_value(c, model)? {
+        let selected = draft_pick(c, model, ["providerID"])?
+        c.set(selected, "id", c.get(model, "modelID")?)?
+        let variant = c.get(options, "variant")?
+        if event_text(c, variant)? { c.set(selected, "variant", variant)? }
+        c.set(input, "model", selected)?
+    }
+    let parent = c.get(options, "operatorParentId")?
+    let remote = c.get(options, "remoteOwner")?
+    let owner = index_default(c, parent, event_field(c, remote, "sessionId")?)?
+    let metadata = create_owner(c, parent, remote)?
+    let title = c.get(options, "title")?
+    if event_text(c, title)? {
+        c.set(input, "title", title)?
+        if work_on(c, options, "titleByUser")? {
+            let work = draft_pick(c, options, ["title"])?
+            c.set(work, "by", c.string("user")?)?
+            c.set(metadata, "workTitle", work)?
+        }
+    }
+    let extension = c.get(options, "startedByExtension")?
+    if event_text(c, extension)? { c.set(metadata, "startedByExtension", extension)? }
+    if work_on(c, options, "chosenByAuto")? { c.set(metadata, "chosenByAuto", c.boolean(true))? }
+    let hub = c.get(options, "remoteHubLabel")?
+    if event_text(c, owner)? {
+        let authority = c.get(options, "authority")?
+        if event_text(c, authority)? { c.set(metadata, "authority", authority)? }
+        c.set(out, "owner", owner)?
+        hub = if event_text(c, parent)? { c.null() } else { event_field(c, remote, "hubLabel")? }
+    }
+    if work_on(c, options, "lead")? {
+        let mark = c.object()?
+        c.set(mark, "at", c.method(core.napi.js_global(c.env, "Date")?, "now", [])?)?
+        c.set(metadata, "lead", mark)?
+    }
+    if !folder_keys(c, metadata)?.is_empty() {
+        let envelope = c.object()?
+        c.set(envelope, "openchamber", metadata)?
+        c.set(input, "metadata", envelope)?
+    }
+    if event_text(c, owner)? { c.set(input, "permissions", c.arg(1))? }
+    if !missing_value(c, hub)? {
+        let place = draft_pick(c, options, ["directory"])?
+        c.set(place, "hubLabel", hub)?
+        c.set(out, "place", place)?
+    }
+    c.set(out, "input", input)?
+    out
+}

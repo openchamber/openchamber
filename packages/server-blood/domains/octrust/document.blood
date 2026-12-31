@@ -1,0 +1,112 @@
+namespace octrust
+
+priv fn space(c: u8) -> bool { c == ' ' || c == '\r' || c == '\n' || c == '\t' }
+
+// Null is a file with nothing but space and comments.
+// Keep a comma pending through whitespace and comments, but never inside strings.
+priv fn jsonc(text: str) -> std.json.Value fails { Invalid } {
+    let buf = std.bytes.Bytes.new()
+    let quoted = false
+    let comma = false
+    let previous: u8 = 0
+    let i: u64 = if text.starts_with("\u{feff}") { 3 } else { 0 }
+    while i < text.len() {
+        let b = text.byte(i)
+        i += 1
+        if quoted {
+            buf.push_byte(b)
+            if b == '\\' && i < text.len() {
+                buf.push_byte(text.byte(i))
+                i += 1
+            } else if b == '"' { quoted = false; previous = b }
+            continue
+        }
+        if b == '/' && i < text.len() {
+            if text.byte(i) == '/' {
+                while i < text.len() && text.byte(i) != '\n' && text.byte(i) != '\r' { i += 1 }
+                buf.push_byte(' ')
+                continue
+            }
+            if text.byte(i) == '*' {
+                i += 1
+                while i + 1 < text.len() && !(text.byte(i) == '*' && text.byte(i + 1) == '/') { i += 1 }
+                if i + 1 >= text.len() { fail Invalid {} }
+                i += 2
+                buf.push_byte(' ')
+                continue
+            }
+        }
+        if comma && !space(b) {
+            if b != '}' && b != ']' { buf.push_byte(',') }
+            comma = false
+        }
+        if b == ',' {
+            if previous == '{' || previous == '[' || previous == ',' { fail Invalid {} }
+            comma = true
+        }
+        if !space(b) { previous = b }
+        if b == ',' { continue }
+        if b == '"' { quoted = true }
+        buf.push_byte(b)
+    }
+    if comma || quoted { fail Invalid {} }
+    if previous == 0 { return .Null }
+    let value = std.json.Value.parse_bytes(buf.view_of()) catch { std.json.Bad { .. } => fail Invalid {} }
+    if !value.is_object() { fail Invalid {} }
+    value
+}
+
+priv fn field(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
+priv fn string(v: std.json.Value, key: str) -> str { field(v, key).as_str() ?? "" }
+
+priv fn keys_of(v: std.json.Value) -> Vec<str> {
+    let result: Vec<str> = []
+    if v is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            if !result.contains(keys.get(i)) { result.push(keys.get(i).clone()) }
+        }
+    }
+    result
+}
+
+priv fn array(parts: Vec<str>) -> str {
+    let joined = std.text.join(parts, ",")
+    "[$joined]"
+}
+
+priv fn quote(s: str) -> str { std.json.encode(s) }
+
+priv fn command(doc: std.json.Value) -> str fails { Invalid } {
+    let value = field(doc, "command")
+    if value is .Str { value: s } { return s.clone() }
+    if !value.is_array() { fail Invalid {} }
+    let args: Vec<str> = []
+    for i in 0..value.len() {
+        let arg = value.at(i) ?? .Null
+        let .Some(s) = arg.as_str() else { fail Invalid {} }
+        args.push(move s)
+    }
+    std.text.join(args, " ")
+}
+
+priv fn command_hash(v: std.json.Value) -> str {
+    let parts: Vec<str> = []
+    parts.push("\"command\":${field(v, "command").encode()}")
+    for key in keys_of(v) {
+        if key != "command" { parts.push("${quote(key)}:${field(v, key).encode()}") }
+    }
+    let joined = std.text.join(parts, ",")
+    digest("{$joined}")
+}
+
+priv fn launch_hash(v: std.json.Value, switch_key: str) -> str {
+    let keys = keys_of(v)
+    keys.sort()
+    let parts: Vec<str> = []
+    for key in keys {
+        if key != switch_key && key != "timeout" {
+            parts.push(array([quote(key), field(v, key).encode()]))
+        }
+    }
+    digest(array(parts))
+}

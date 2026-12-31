@@ -1,0 +1,163 @@
+namespace oclead
+
+@derive(std.Json)
+priv struct Fact {
+    title: str
+    status: str
+    reason: str = ""
+    resultAt: u64 = 0
+    conclusion: str = ""
+    direction: bool
+    finished: bool
+    moved: bool
+    waits: Vec<str> = []
+    summary: str = ""
+    remaining: str = ""
+}
+
+priv fn progress(pool: std.json.Value) -> (u64,bool,Vec<str>) {
+    let tasks = rows(field(pool,"tasks"))
+    let pending: Map<str,str> = Map.new()
+    let waits: Vec<str> = []
+    let last: u64 = 0
+    let active = false
+    for task in tasks {
+        if !has(task,"replyTo") && text(task,"state") != "done" { pending.insert(text(task,"key"),text(task,"title")) }
+    }
+    for task in tasks {
+        if has(task,"replyTo") { continue }
+        let manager = has(pool,"requests") && text(task,"key") == "coordinator"
+        let attempt = field(task,"attempt")
+        let updates = field(attempt,"updates")
+        let update = if updates.len() > 0 { updates.at(updates.len()-1) ?? .Null } else { std.json.Value.Null }
+        let waiting = !field(attempt,"waitSince").is_null() || text(update,"state") == "waiting"
+        let stalled = !field(attempt,"providerStall").is_null()
+        let state = text(task,"state")
+        if state == "running" && !waiting && !stalled { active = true }
+        for key in ["startedAt","finishedAt"] { last = std.num.max(last,count(task,key)) }
+        last = std.num.max(last,count(attempt,"claimedAt"))
+        last = std.num.max(last,if waiting { count(attempt,"waitSince") } else { std.num.max(count(task,"progressAt"),count(attempt,"progressAt")) })
+        if manager { last = std.num.max(last,count(task,"queuedAt")); continue }
+        if state == "blocked" || waiting || stalled {
+            let reason = field(task,"question").as_str() ?? field(update,"waitingFor").as_str() ?? field(update,"summary").as_str() ?? field(task,"reason").as_str() ?? text(task,"title")
+            if reason != "" && !waits.contains(reason) { waits.push(move reason) }
+        }
+        if state == "queued" {
+            for key in strings(field(task,"dependsOn")) {
+                let title = pending.lookup(key) ?? ""
+                if title != "" && !waits.contains(title) { waits.push(move title) }
+            }
+        }
+    }
+    (last,active,waits)
+}
+
+priv fn squad_result(pool: std.json.Value) -> std.json.Value {
+    let unit = ocsquad.board_unit(pool)
+    let result = field(unit,"result")
+    if text(result,"source") == "records" {
+        let passed: Vec<std.json.Value> = []
+        let remaining: Vec<str> = []
+        for task in rows(field(pool,"tasks")) {
+            if has(task,"replyTo") || has(pool,"requests") && text(task,"key") == "coordinator" { continue }
+            if text(task,"outcome") == "pass" && text(task,"summary") != "" { passed.push(task.clone()) }
+            if remaining.len() < 4 && (text(task,"outcome") != "pass" || text(task,"state") != "done") {
+                let detail = field(task,"summary").as_str() ?? field(task,"reason").as_str() ?? text(task,"question")
+                if detail != "" { remaining.push(move detail) }
+            }
+        }
+        passed.sort_by { a,b => count(b,"finishedAt").cmp(count(a,"finishedAt")) }
+        let summaries: Vec<str> = []
+        for i in 0..std.num.min(4,passed.len()) { summaries.push(text(passed[i],"summary")) }
+        result = put(put(result,"summary",.Str(std.text.join(summaries,"\n"))),"remaining",.Str(std.text.join(remaining,"\n")))
+    }
+    let said = if field(unit,"stalled").len() > 0 { "The model provider stopped responding" } else { text(unit,"why") }
+    put(result,"said",.Str(said))
+}
+
+priv fn work_fact(w: Work, now: u64, pool: std.json.Value, result: std.json.Value) -> Fact {
+    let direction = w.kind == "squad"
+    let conclusion = text(result,"conclusion")
+    let submitted = w.state == "landed" || w.state == "submitted"
+    let finished = submitted && (direction || !w.unfinished) && (conclusion == "" || conclusion == "met")
+    let (at,active,waits) = progress(if direction && !finished { pool.clone() } else { .Null })
+    let moved = std.num.max(at,std.num.max(w.since,count(result,"at"))) > now - std.num.min(now,1800000)
+    let stuck = w.cause == "silent" || w.cause == "correctionLimit"
+    let status = if stuck { "stuck" } else if text(pool,"state") == "paused" { "paused" }
+        else if !active && !waits.is_empty() { "waiting" }
+        else if !finished && (submitted || direction && w.state == "working" && !moved) { "unfinished" }
+        else { match w.state {
+            "ready" => "ready to start", "working" => "in progress", "submitted" => "finished",
+            "needs decision" => "blocked", "landed" => "completed", "dropped" => "discontinued", _ => w.state.clone(),
+        } }
+    let reason = if w.cause == "idle" { "No result yet" }
+        else if text(result,"said") != "" { text(result,"said") }
+        else if !direction && (stuck || w.state == "needs decision" || w.state == "stopped") { w.why.clone() } else { "" }
+    Fact { title:w.title.clone(),status,reason,resultAt:count(result,"at"),conclusion,direction,finished,moved,waits,
+        summary:text(result,"summary"),remaining:text(result,"remaining") }
+}
+
+priv fn overall(f: Filters, work: Vec<Fact>, closed: u64) -> str {
+    let total = closed
+    let open: Vec<Fact> = []
+    let any = false
+    let recent = false
+    for item in work {
+        any = any || item.moved
+        if !item.direction { continue }
+        total += 1
+        if !item.finished { open.push(item.clone()); recent = recent || item.moved }
+    }
+    let out = if total > 0 { "${total-open.len()} of $total directions finished.\n" } else { "" }
+    if !work.is_empty() {
+        let moved = if open.is_empty() { any } else { recent }
+        out.push(if moved { "Progress" } else { "No progress" })
+        out.push(" recorded in the last 30 minutes")
+        if !open.is_empty() { out.push(" on unfinished directions") }
+        out.push(".\n")
+    }
+    for moved in [false,true] {
+        for item in open {
+            if item.moved != moved { continue }
+            let reasons: Vec<str> = [item.reason.clone(),item.remaining.clone()]
+            for reason in item.waits { reasons.push(reason.clone()) }
+            let detail: Vec<str> = []
+            for reason in reasons {
+                let value = excerpt(f,reason,200)
+                if value != "" && !detail.contains(value) { detail.push(move value) }
+                if detail.len() == 2 { break }
+            }
+            out.push("- ${excerpt(f,item.title,100)} — ${item.status}")
+            if !moved { out.push(", no progress recorded in 30 minutes") }
+            if !detail.is_empty() { out.push(": ${std.text.join(detail,"; ")}") }
+            out.push("\n")
+            if units(out) > 5100 { out.push("[Text omitted]"); return out }
+        }
+    }
+    out.trim()
+}
+
+priv fn results(f: Filters, work: Vec<Fact>, used: u64) -> str {
+    let sorted: Vec<Fact> = []
+    for item in work {
+        if !item.direction || item.finished || item.summary != "" { sorted.push(item.clone()) }
+    }
+    sorted.sort_by { a,b => b.resultAt.cmp(a.resultAt) }
+    let out = ""
+    for item in sorted {
+        let parts: Vec<str> = []
+        let title = excerpt(f,item.title,100)
+        if title != "" { parts.push(move title) }
+        parts.push(item.status.clone())
+        if item.conclusion != "" { parts.push("goal ${item.conclusion}") }
+        let summary = excerpt(f,item.summary,320)
+        if summary != "" { parts.push(move summary) }
+        if item.remaining != "" { parts.push("Remaining: ${excerpt(f,item.remaining,240)}") }
+        let reason = excerpt(f,item.reason,240)
+        if reason != "" { parts.push(move reason) }
+        let line = "- ${std.text.join(parts," — ")}\n"
+        if used + units(out) + units(line) > 5500 { out.push("[Text omitted]"); return out }
+        out.push(line)
+    }
+    out.trim()
+}

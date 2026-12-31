@@ -2,8 +2,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-
-import { compactWebServer } from './compact-web-server.mjs';
+import { checkBloodUI } from './blood-resources.mjs';
+import { useBlood } from '../../../scripts/workspace-runtime.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -15,7 +15,8 @@ const electronDir = path.join(repoRoot, 'packages', 'electron');
 
 const resourcesDir = path.join(electronDir, 'resources');
 const resourcesWebDistDir = path.join(resourcesDir, 'web-dist');
-const webDistDir = path.join(webDir, 'dist');
+const bloodUI = useBlood || process.argv.includes('--blood-ui');
+const webDistDir = path.join(bloodUI ? repoRoot : webDir, 'dist');
 
 const quoteWindowsCommandArg = (value) => `"${String(value).replace(/"/g, '""')}"`;
 
@@ -78,7 +79,7 @@ const copyDir = async (src, dst) => {
   }
 };
 
-if (process.env.OPENCHAMBER_REUSE_WEB_ASSETS !== '1') {
+if (!bloodUI && process.env.OPENCHAMBER_REUSE_WEB_ASSETS !== '1') {
   const bunExe = resolveBun();
   console.log('[electron] building @openchamber/sdk dist...');
   run(bunExe, ['run', 'build'], sdkDir);
@@ -87,8 +88,13 @@ if (process.env.OPENCHAMBER_REUSE_WEB_ASSETS !== '1') {
   run(bunExe, ['run', 'build'], webDir);
 }
 
-console.log('[electron] compacting emitted web server source...');
-await compactWebServer(path.join(webDir, 'build', 'server'));
+if (bloodUI) {
+  await checkBloodUI(webDistDir);
+} else {
+  const { compactWebServer } = await import('./compact-web-server.mjs');
+  console.log('[electron] compacting emitted web server source...');
+  await compactWebServer(path.join(webDir, 'build', 'server'));
+}
 
 console.log('[electron] staging packaged resources...');
 await fs.mkdir(resourcesDir, { recursive: true });

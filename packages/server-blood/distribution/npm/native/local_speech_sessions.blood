@@ -1,0 +1,59 @@
+namespace core
+
+priv fn local_segment(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let session = c.arg(0)
+    let action = c.text(c.arg(1))?
+    let connected = core.napi.js_truthy(c.env, c.get(session, "connected")?)?
+    if action == "close" {
+        c.set(session, "connected", c.boolean(false))?
+        c.set(session, "currentSegmentId", c.null())?
+        c.set(session, "chunks", core.napi.js_list(c.env, [])?)?
+        return c.undefined()
+    }
+    if action == "connect" || action == "clear" {
+        if connected == (action == "clear") {
+            if connected { c.set(session, "chunks", core.napi.js_list(c.env, [])?)? }
+            c.set(session, "currentSegmentId", c.call(c.arg(2), c.undefined(), [])?)?
+            c.set(session, "connected", c.boolean(true))?
+        }
+        return c.undefined()
+    }
+    let id = c.get(session, "currentSegmentId")?
+    if !connected || !core.napi.js_truthy(c.env, id)? {
+        let err = core.napi.js_new(c.env, core.napi.js_global(c.env, "Error")?, [c.string("Sherpa transcription session not connected")?])?
+        let _ = c.method(session, "emit", [c.string("error")?, err])?
+        return c.null()
+    }
+    let chunks = c.get(session, "chunks")?
+    if action == "append" {
+        return c.call(c.arg(2), c.undefined(), [chunks, c.arg(3)])?
+    }
+    let previous = c.get(session, "previousSegmentId")?
+    let pcm = if core.napi.js_len(c.env, chunks)? == 1 { core.napi.js_at(c.env, chunks, 0)? } else { c.method(c.arg(3), "concat", [chunks])? }
+    c.set(session, "previousSegmentId", id)?
+    c.set(session, "currentSegmentId", c.call(c.arg(2), c.undefined(), [])?)?
+    c.set(session, "chunks", core.napi.js_list(c.env, [])?)?
+    let event = c.object()?
+    c.set(event, "segmentId", id)?
+    c.set(event, "previousSegmentId", previous)?
+    let _ = c.method(session, "emit", [c.string("committed")?, event])?
+    if !core.napi.js_truthy(c.env, c.get(pcm, "length")?)? { return c.null() }
+    let result = c.object()?
+    c.set(result, "segmentId", id)?
+    c.set(result, "previousSegmentId", previous)?
+    c.set(result, "pcm16", pcm)?
+    result
+}
+
+priv fn local_settle(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let client = c.arg(0)
+    let pending = c.get(client, "pendingRequests")?
+    let entry = c.method(pending, "get", [c.arg(1)])?
+    if !core.napi.js_truthy(c.env, entry)? { return c.undefined() }
+    let _ = c.call(c.arg(2), c.undefined(), [c.get(entry, "timeout")?])?
+    let _ = c.method(pending, "delete", [c.arg(1)])?
+    let count = core.napi.js_f64(c.env, c.get(client, "inFlightRequests")?)?
+    c.set(client, "inFlightRequests", c.number(std.num.max(0.0, count - 1.0))?)?
+    let _ = c.method(client, "scheduleIdleShutdownIfReady", [])?
+    entry
+}

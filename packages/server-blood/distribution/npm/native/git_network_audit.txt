@@ -1,0 +1,3 @@
+git.auditPart git_audit_part call
+git.auditNetwork git_audit_network call
+git.indexStageZero git_index_stage_zero call

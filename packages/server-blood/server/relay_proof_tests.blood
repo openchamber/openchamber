@@ -1,0 +1,313 @@
+namespace server
+
+priv const RELAY_TEST_PROOF: str = "synthetic-relay-proof-for-tests-0123456789a"
+
+// What the Relay host makes of a request before it reaches this server.
+priv fn relay_sent(move req: http.TestReq) -> http.TestReq {
+    req.host("127.0.0.1:4321").header(RELAY_PROOF,RELAY_TEST_PROOF)
+}
+
+priv fn relay_call_as(method: str, target: str, auth: str, root: str) -> http.TestReq {
+    let req = if method == "GET" { http.TestReq.get(target) } else if method == "PUT" { http.TestReq.put(target) }
+        else if method == "PATCH" { http.TestReq.patch(target) } else if method == "DELETE" { http.TestReq.delete(target) }
+        else { http.TestReq.post(target) }
+    req = req.host("127.0.0.1:4321")
+    if !root.is_empty() { req = req.header("x-opencode-directory",ocproxy.encode_directory(root,false)).header("x-opencode-directory-encoding","uri") }
+    if method != "GET" && method != "DELETE" { req = req.body_json("{}") }
+    if auth.is_empty() { req } else { req.bearer(auth) }
+}
+
+priv struct RelayKeys { phone: str, near: str, hub: str, gone: str }
+
+priv fn relay_keys(config: Access) -> RelayKeys
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random }
+    fails { std.NotFound, ocpairing.Error, std.os.Errno } {
+    let store = device_store(config) ?? fail std.NotFound {}
+    let keys: Vec<str> = []
+    for (kind,relay) in [("mobile",true),("mobile",false),("hub",true),("mobile",true)] {
+        let invite = store.issue(ocpairing.Options { uses_relay: relay, local_only: !relay, kinds: [kind.clone()] })?
+        let grant = store.redeem(ocpairing.Redemption { pairingId: invite.id.clone(), secret: invite.secret.clone(),
+            clientKind: kind.clone(), hubServerId: if kind == "hub" { "server-hub-a-identity" } else { "" } })?
+        keys.push(grant.clientToken.clone())
+    }
+    let ended = store.device(keys[3],true)?.client_id
+    let _ = store.remove(ended,true)?
+    RelayKeys { phone: keys[0].clone(), near: keys[1].clone(), hub: keys[2].clone(), gone: keys[3].clone() }
+}
+
+priv fn relay_answer(res: http.TestRes) -> str { "${res.status} ${std.text.from_utf8_lossy(res.body)}" }
+
+priv fn relay_url_token(app: http.TestServer, auth: str, relay: bool) -> str needs { http.Exchange } {
+    let ask = relay_call_as("POST","/auth/url-token",auth,"")
+    let res = app.call(if relay { relay_sent(move ask) } else { ask })
+    field_text(std.json.Value.parse_bytes(res.body) ?? .Null,"token")
+}
+
+priv fn relay_fields(key: str, relay: bool) -> http.ClientHeaders {
+    let out = http.ClientHeaders.new()
+    out.set("authorization","Bearer $key") ?? ()
+    if relay { out.set(RELAY_PROOF,RELAY_TEST_PROOF) ?? () }
+    out
+}
+
+// Stands in for the reactor's handlers: says what a handler can see.
+priv layer SeenApp(config: Access): http.Exchange {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(http.Method.Post,"/seen/{id}",7)? }
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        relay_strip(mut req,config)
+        let relay = relayed(req,config)
+        relay_strip(mut req,config)
+        if relay != relayed(req,config) { return .Reply(problem(500,"unstable")) }
+        let fields = request_headers(req) ?? return .Reply(problem(500,"headers"))
+        let names: Vec<str> = []
+        for h in fields.entries() { names.push(std.text.ascii_lower_str(h.name)) }
+        let raw = std.text.from_utf8_lossy(req.rx.view_of())
+        let leak = raw.contains(RELAY_TEST_PROOF) || std.text.ascii_lower_str(raw).contains("x-openchamber-relay-")
+        .Reply(http.Response.text(200,"$relay $leak ${req.param(0) ?? ""} ${std.text.from_utf8_lossy(req.body_bytes())} ${std.text.join(names,",")}"))
+    }
+}
+
+test "the proof tells Relay from a direct request and leaves the request before a handler runs" {
+    provide { SeenApp(Access { root: "", port: 4321, token: "owner", upstream: 0, relay_proof: RELAY_TEST_PROOF }) } {
+        let app = http.TestServer.new()?
+        let ask = http.TestReq.post("/seen/one").host("127.0.0.1:4321").header("x-first","1").body_text("body")
+        let cases: Vec<(http.TestReq, str)> = [
+            (ask.clone(),"false false one body"),
+            (ask.clone().header(RELAY_PROOF,RELAY_TEST_PROOF),"true false one body"),
+            (ask.clone().header("X-OpenChamber-Relay-Proof",RELAY_TEST_PROOF).header("X-OpenChamber-Relay-Connection","7").header("x-last","2"),"true false one body"),
+            (ask.clone().header(RELAY_MARKER,"1"),"false false one body"),
+            (ask.clone().header(RELAY_PROOF,"synthetic-relay-proof-for-tests-0123456789b"),"false false one body"),
+            (ask.clone().header(RELAY_PROOF,""),"false false one body"),
+        ]
+        for (req,expected) in cases {
+            let res = app.call(req)
+            let text = std.text.from_utf8_lossy(res.body)
+            if res.status != 200 || !text.starts_with(expected) || !text.contains("x-first") { std.test.fail_msg("expected $expected, got ${res.status} $text") }
+        }
+    }
+    // A server without a secret never believes a request that brings an empty one.
+    provide { SeenApp(Access { root: "", port: 4321, token: "owner", upstream: 0 }) } {
+        let app = http.TestServer.new()?
+        for value in ["",RELAY_TEST_PROOF] {
+            let res = app.call(http.TestReq.post("/seen/one").host("127.0.0.1:4321").header(RELAY_PROOF,value))
+            assert std.text.from_utf8_lossy(res.body).starts_with("false false")
+        }
+    }
+    provide { std.sys.Host } {
+        let one = relay_proof_new()
+        assert one.len() == 43 && one != relay_proof_new()
+    }
+}
+
+// Times, ports and keys differ between any two answers. No OpenCode runs here,
+// so chat reads that wait for it fill up their own limit.
+priv fn relay_same(target: str, direct: str, tunnel: str) -> bool {
+    if target == "/auth/url-token" && direct.starts_with("200") { return tunnel.starts_with("200") }
+    if direct.starts_with("501") && tunnel.contains("Too many pending reads") { return true }
+    relay_steady(direct) == relay_steady(tunnel)
+}
+
+priv fn relay_steady(text: str) -> str {
+    let out = text.clone()
+    for digit in ["1","2","3","4","5","6","7","8","9"] { out = out.replace(digit,"0") }
+    while out.contains("00") { out = out.replace("00","0") }
+    out
+}
+
+// An eighth of the routes, so that one test stays within its time.
+priv fn relay_parity(part: u32)
+    needs { AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native, std.test.Asserts }
+    fails { std.sys.IoError, std.os.Errno, std.Malformed, std.NotFound, http.RouteConflict, ocpairing.Error } {
+    std.sys.Fs.make_dir_all(temporary_prefix())?
+    let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+    let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-relay-parity")? }
+    defer home.close_quiet()
+    let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+    std.sys.Fs.rename(home.path(),path)?
+    defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+    let folder = std.r#test.TempDir.with_prefix("relay-parity-project")?
+    defer folder.close_quiet()
+    let root = std.sys.Fs.resolve(folder.path())?
+    let config = Access { root: root.clone(), port: 4321, token: "owner", relay_proof: RELAY_TEST_PROOF, upstream: 4099, managed: true,
+        native_voice: true, server_id: "server-peer-b-identity", profile: profile(path,root),
+        options: octrust.Options { home: path.clone(), global_dirs: [] }, policy: .Some(occapabilities.PolicyEnv.capture()) }
+    assert valid_profile(config)
+    let keys = relay_keys(config)?
+    let reg = octerminal.init(root)
+    defer octerminal.release(move reg)
+    let pages = std.sync.Shared.new_mutex(pages_new())
+    defer pages.release_mutex()
+    let todos = std.sync.Shared.new_mutex(todos_init(config))
+    defer todos.release_mutex()
+    let queue = std.sync.Shared.new_mutex(queue_init(config))
+    defer queue.release_mutex()
+    let theme_change = std.sync.Shared.new_mutex(false)
+    defer theme_change.release_mutex()
+    let links = std.sync.Shared.new_mutex(children_init(config))
+    defer links.release_mutex()
+    let output = std.sync.Shared.new_mutex(GitOutput {})
+    defer output.release_mutex()
+    let voice = std.sync.Shared.new_mutex(VoiceHost {})
+    defer voice.release_mutex()
+    let uploads = std.sync.Channel.new<UploadJob>(1)
+    defer uploads.close_drain(|move job: UploadJob| { upload_drop(move job, pages) })
+    let bells = bells_new(.None)
+    defer bells_release(move bells)
+    let skills = std.sync.Shared.new_mutex(Skills { reader: ocskills.Reader.new() })
+    defer skills.release_mutex()
+    provide { http.SseHub.None, Routes("1.2.3", config, false, reg, pages, todos, queue, theme_change, links, output, voice, uploads, bells, skills), Unmanaged } {
+        let compiled = http.compile_exchange()?
+        let app = http.TestServer.new()?
+        let differs: Vec<str> = []
+        let compared: u64 = 0
+        let open: u64 = 0
+        for id in 0..3000u32 {
+            if id % 8 != part { continue }
+            let .Some(found) = compiled.route_pattern(id) else { continue }
+            let pattern = "$found"
+            if pattern.contains("*") || !(pattern.starts_with("/api/") || pattern.starts_with("/auth/") || pattern == "/health") { continue }
+            let target = ""
+            for part in pattern.split("/") {
+                if part.is_empty() { continue }
+                target.push("/")
+                target.push(if part.starts_with("{") { "ses_here" } else { part.clone() })
+            }
+            for method in ["GET","POST","PUT","PATCH","DELETE"] {
+                // Each key with a folder on every second route and without one on the rest.
+                let even = id % 2 == 0
+                for (auth,folder) in [(keys.phone.clone(),even),(keys.hub.clone(),!even)] {
+                    let place = if folder { "$root" } else { "" }
+                    {
+                        let direct = relay_answer(app.call(relay_call_as(method,target,auth,place)))
+                        if direct.starts_with("405") { continue }
+                        let tunnel = relay_answer(app.call(relay_sent(relay_call_as(method,target,auth,place))))
+                        compared += 1
+                        if !direct.starts_with("401") && !direct.starts_with("403") { open += 1 }
+                        // Main keeps these reads for a person at the computer.
+                        if (id == 811 || id == 812) && method == "GET" {
+                            if !tunnel.starts_with(if auth == keys.hub { "4" } else { "403" }) { std.test.fail_msg("$id $method $target $direct | $tunnel") }
+                        } else if !relay_same(target,direct,tunnel) {
+                            // A plain request names no local address here, and the channel itself is encrypted.
+                            let secret = id == 298 && direct.contains("false") && tunnel.contains("true")
+                            // A preview opens on this computer alone.
+                            let preview = id == NODE_PREVIEW && tunnel.contains("preview_not_local")
+                            if !secret && !preview { differs.push("$id $method $target: $direct | $tunnel") }
+                        }
+                    }
+                }
+            }
+            // The same address refuses everyone else through Relay.
+            for (auth,cookie) in [("",""),(keys.gone.clone(),""),(keys.near.clone(),""),("oc_client_0123456789012345678901234567890123456789012",""),
+                ("owner",""),("","oc_local_4321=x")] {
+                if id == 43 || id == 201 || pattern == "/health" { continue }
+                let req = relay_sent(relay_call_as("GET",target,auth,""))
+                if !cookie.is_empty() { req = req.header("cookie",cookie) }
+                let res = app.call(req)
+                if res.status != 401 && res.status != 405 { differs.push("$id refused as ${res.status} $target") }
+            }
+            // Claiming Relay without its proof opens nothing on a direct connection.
+            for auth in ["",keys.phone.clone(),"owner"] {
+                for (name,value) in [(RELAY_MARKER.clone(),"1"),(RELAY_PROOF.clone(),"synthetic-relay-proof-for-tests-0123456789b")] {
+                    let res = app.call(relay_call_as("GET",target,auth,"").header(name,value))
+                    if res.status != 403 && res.status != 405 { differs.push("$id forged ${res.status} $target") }
+                }
+            }
+        }
+        // A URL token opens through Relay what it opens directly, and only for a device that may use Relay.
+        let by_relay = relay_url_token(app,keys.phone,true)
+        let by_phone = relay_url_token(app,keys.phone,false)
+        let by_near = relay_url_token(app,keys.near,false)
+        let by_owner = relay_url_token(app,"owner",false)
+        assert relay_url_token(app,"owner",true).is_empty() && relay_url_token(app,keys.near,true).is_empty() && relay_url_token(app,"",true).is_empty()
+        for (key,relay_opens) in [(by_relay.clone(),true),(by_phone,true),(by_near,false),(by_owner,false)] {
+            assert key.starts_with("oc_url_")
+            let ask = relay_call_as("GET","/api/fs/raw?path=/x&oc_url_token=$key","",root)
+            let direct = relay_answer(app.call(ask.clone()))
+            let tunnel = relay_answer(app.call(relay_sent(move ask)))
+            assert !direct.starts_with("401") && !direct.starts_with("403")
+            if relay_opens { assert direct == tunnel } else { assert tunnel.starts_with("401") }
+        }
+        let store = device_store(config) ?? fail std.NotFound {}
+        let _ = store.remove(store.device(keys.phone,true)?.client_id,true)?
+        assert app.call(relay_sent(relay_call_as("GET","/api/fs/raw?path=/x&oc_url_token=$by_relay","",root))).status == 401
+        assert app.call(relay_sent(relay_call_as("GET","/api/session",keys.phone,root))).status == 401
+        assert compared > 1000 && open > 900
+        if !differs.is_empty() { std.test.fail_msg("${differs.len()}: ${std.text.join(differs.slice(0,std.num.min(differs.len(),40)),"\n")}") }
+        assert compared > 1000 && open > 200
+    }
+}
+
+test "every route answers a device through Relay as it answers the same key directly, part 1" {
+    if !(std.os.target() is .Linux) { return }
+    provide { AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } { relay_parity(0)? }
+}
+
+test "every route answers a device through Relay as it answers the same key directly, part 2" {
+    if !(std.os.target() is .Linux) { return }
+    provide { AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } { relay_parity(1)? }
+}
+
+test "every route answers a device through Relay as it answers the same key directly, part 3" {
+    if !(std.os.target() is .Linux) { return }
+    provide { AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } { relay_parity(2)? }
+}
+
+test "every route answers a device through Relay as it answers the same key directly, part 4" {
+    if !(std.os.target() is .Linux) { return }
+    provide { AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } { relay_parity(3)? }
+}
+
+test "every route answers a device through Relay as it answers the same key directly, part 5" {
+    if !(std.os.target() is .Linux) { return }
+    provide { AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } { relay_parity(4)? }
+}
+
+test "every route answers a device through Relay as it answers the same key directly, part 6" {
+    if !(std.os.target() is .Linux) { return }
+    provide { AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } { relay_parity(5)? }
+}
+
+test "every route answers a device through Relay as it answers the same key directly, part 7" {
+    if !(std.os.target() is .Linux) { return }
+    provide { AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } { relay_parity(6)? }
+}
+
+test "every route answers a device through Relay as it answers the same key directly, part 8" {
+    if !(std.os.target() is .Linux) { return }
+    provide { AccountGate, PreviewIO, SpaceIO, ModelFiles, AsrCancellation, SherpaCancellation, std.sys.Host, pty.PtySys, octerminal.ProcessTable, std.os.Libc, occapabilities.Idna, ocpairing.Native, ocpasskey.Native, ocuisecret.Native } { relay_parity(7)? }
+}
+
+test "a device has one session however it is connected, and revoking it ends that session" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, ocpairing.Native } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let home = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-relay-session")? }
+        defer home.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(home.path())?}"
+        std.sys.Fs.rename(home.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,home.path()) }
+        let dir = std.os.DirFd.open_dir(path)?
+        defer dir.close_quiet()
+        std.os.fchmod(dir.raw_fd(),0o700)?
+        let folder = std.r#test.TempDir.with_prefix("relay-session-project")?
+        defer folder.close_quiet()
+        let root = std.sys.Fs.resolve(folder.path())?
+        let config = Access { root: root.clone(), port: 4321, token: "owner", relay_proof: RELAY_TEST_PROOF, upstream: 0, server_id: "server-peer-b-identity",
+            profile: profile(path,root), policy: .Some(occapabilities.PolicyEnv.capture()) }
+        let keys = relay_keys(config)?
+        let store = device_store(config) ?? fail std.NotFound {}
+        let current = BrowserSession {}
+        restore_device(relay_fields(keys.phone,true),config,mut current)
+        restore_device(relay_fields(keys.phone,false),config,mut current)
+        assert current.active.len() == 1
+        let phone = current.active[0].id
+        // A home-only key loses nothing directly when someone tries it through Relay.
+        restore_device(relay_fields(keys.near,false),config,mut current)
+        restore_device(relay_fields(keys.near,true),config,mut current)
+        assert current.active.len() == 2 && current.revoked.is_empty()
+        // Every open terminal, event stream and download carries this number and closes on it.
+        expire_devices(mut current,[store.device(keys.phone,true)?.client_id],std.sys.Clock.now())
+        assert current.active.len() == 1 && current.revoked == [phone]
+    }
+}

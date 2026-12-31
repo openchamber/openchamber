@@ -1,0 +1,210 @@
+namespace server
+
+const HELD_SOURCE: str = "export const meta={name:'flow'};return await ask('Ready?')"
+
+// The script parks on one question, so each run holds its slot until stopped.
+priv layer HeldVM(webhook: str): ClockScript {
+    fn catalog(config: Access, name: str) -> Option<AutomationFile> {
+        let catalog = std.json.Value.parse("{\"description\":\"Queue\",\"phases\":[],\"concurrency\":1,\"triggers\":[{\"event\":\"ci/build\",\"args\":{}},$webhook]}") ?? return .None
+        .Some(AutomationFile { directory: config.root.clone(), name: name.clone(),
+            fingerprint: std.enc.hex_32(std.crypto.sha256(HELD_SOURCE)), catalog })
+    }
+    fn run(request: str) -> Option<str> { held_reply(request) }
+}
+
+priv fn held_reply(request: str) -> Option<str> {
+    let frame = std.json.Value.parse(request) ?? return .None
+    if field_text(frame,"op") != "run" {
+        return .Some("{\"kind\":\"compiled\",\"name\":\"flow\",\"description\":\"Queue\",\"phases\":[],\"args\":${queue_value(frame,"args").encode()}}")
+    }
+    .Some(r#"{"kind":"park","snapshot":"image","changes":[],"calls":[{"op":"ask","call":"RUN:1","payload":{"question":"Ready?","occurrence":1}}]}"#.replace("RUN",field_text(frame,"runId")))
+}
+
+priv fn held_setup(root: str, path: str, webhook: str, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<Access>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.os.Libc, occapabilities.Idna } {
+    std.sys.Fs.make_dir_all("$root/.openchamber/workflows") ?? return .None
+    std.sys.write_text("$root/.openchamber/workflows/flow.js",HELD_SOURCE) ?? return .None
+    let config = Access { root: root.clone(), port: 0, token: "", upstream: 0, server_id: "local",
+        profile: profile(path,root), automation_root: fork_root(root), policy: .Some(occapabilities.PolicyEnv.capture()) }
+    let dir = std.os.DirFd.open_dir(path) ?? return .None
+    defer dir.close_quiet()
+    let file: AutomationFile = provide { HeldVM(webhook) } { ClockScript.catalog(config,"flow")? }
+    let key = std.enc.hex_32(std.crypto.sha256("$root\0flow"))
+    let pair = "\"directory\":${std.json.encode(root)},\"name\":\"flow\",\"key\":\"${key[0..24]}\""
+    let entry = std.json.Value.parse("{$pair,\"queue\":[],\"approved\":\"${file.fingerprint}\"}") ?? return .None
+    let hook = std.json.Value.parse("{$pair,\"id\":\"abcdefghijklmnopqrstuv\",\"secret\":\"test-secret\",\"createdAt\":1,\"seen\":{},\"log\":[]}") ?? return .None
+    if !checkpoint(dir,config,"workflow-webhooks.json","",automation_upsert("","hooks",hook)?) ||
+        !clock_commit(config,dir,pages,file,"",entry,automation_arm(file,"UTC")?,true) { return .None }
+    .Some(move config)
+}
+
+priv fn held_row(config: Access) -> std.json.Value needs { std.os.Libc } {
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return .Null
+    defer dir.close_quiet()
+    let file = AutomationFile { directory: config.root.clone(), name: "flow", fingerprint: "", catalog: .Null }
+    automation_row(result_raw(dir,"workflow-triggers.json") ?? return .Null,"workflows",file) ?? .Null
+}
+
+priv fn held_put(config: Access, next: std.json.Value) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return false
+    defer dir.close_quiet()
+    let raw = result_raw(dir,"workflow-triggers.json") ?? return false
+    checkpoint(dir,config,"workflow-triggers.json",raw,automation_upsert(raw,"workflows",next) ?? return false)
+}
+
+priv fn held_build(n: u64) -> std.json.Value {
+    let payload = std.json.Value.parse("{\"kind\":\"event\",\"source\":\"ci/build\",\"args\":{},\"description\":\"Build $n\"}") ?? .Null
+    held_item("msg_$n",std.enc.hex_32(std.crypto.sha256(HELD_SOURCE)),0,payload,1767225600000+n,1)
+}
+
+priv fn held_id(config: Access, n: u64) -> str { ocflow.event_id(config.root,"flow",0,"msg_$n") }
+
+priv fn held_stop(config: Access, id: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let row = event_continuation(config,id) ?? return false
+    let scope = paired_event_scope(config,row,id)
+    scope.caller = "ui"
+    ocflow.apply(config.profile.path,scope,"stop",squad_fields([("runId",.Str(id.clone()))])).status == 200
+}
+
+test "events over meta.concurrency wait on disk, drop the oldest after five and start once each after a restart" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, occapabilities.Idna, EventApprovalFixture, HeldVM(r#"{"webhook":"linear","readOnly":false}"#) } {
+        std.sys.Fs.make_dir_all(temporary_prefix())?
+        let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+        let temp = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-")? }
+        defer temp.close_quiet()
+        let repo = std.r#test.TempDir.with_prefix("queue-root")?
+        defer repo.close_quiet()
+        let path = "${temporary_prefix()}oc-profile-${std.path.file_name(temp.path())?}"
+        std.sys.Fs.rename(temp.path(),path)?
+        defer { let _ = try std.sys.Fs.rename(path,temp.path()) }
+        let made = std.os.DirFd.open_dir(path)?
+        defer made.close_quiet()
+        std.os.fchmod(made.raw_fd(),0o700)?
+        let pages = std.sync.Shared.new_mutex(pages_new())
+        defer pages.release_mutex()
+        let config = held_setup(std.sys.Fs.resolve(repo.path())?,path,r#"{"webhook":"linear","readOnly":false}"#,pages) ?? fail std.NotFound {}
+        let idle = HeldSlots { open: 0, limit: 1 }
+        let busy = HeldSlots { open: 1, limit: 1 }
+        assert held_put(config,held_event(held_row(config),held_build(1),idle) ?? fail std.NotFound {})
+        automation_queue_pass(config,pages)
+        assert event_open(config,"flow") == .Some(1) && queue_value(held_row(config),"queue").len() == 0
+        assert field_text(queue_value(held_row(config),"lastFire"),"runId") == held_id(config,1)
+        let entry = held_row(config)
+        for n in 2..=7 { entry = held_event(entry,held_build(n),busy) ?? fail std.NotFound {} }
+        // The same wake after a restart neither waits twice nor drops another.
+        assert held_event(entry,held_build(7),busy) == .Some(entry.clone())
+        let waiting = automation_queue(entry) ?? fail std.NotFound {}
+        assert waiting.len() == 5 && field_text(waiting[0],"id") == "msg_3"
+        let last = queue_value(entry,"lastFire")
+        assert field_text(last,"outcome") == "skipped" &&
+            field_text(last,"reason") == "5 events already waited, so the oldest one, from 2026-01-01T00:00:00.002Z, was dropped"
+        assert held_put(config,entry)
+        automation_queue_pass(config,pages)
+        assert event_open(config,"flow") == .Some(1) && queue_value(held_row(config),"queue").len() == 5
+        let restored = std.sync.Shared.new_mutex(pages_new())
+        defer restored.release_mutex()
+        clock_restore(config,restored,"UTC")
+        assert !restored.with_mutex({ mut p => p.cron_timers.is_empty() })
+        assert held_stop(config,held_id(config,1))
+        automation_queue_pass(config,restored)
+        automation_queue_pass(config,restored)
+        assert event_continuation(config,held_id(config,3)).is_some() && event_continuation(config,held_id(config,4)).is_none()
+        // A stop between saving the run and shortening the queue.
+        let current = held_row(config)
+        let items = automation_queue(current) ?? fail std.NotFound {}
+        assert items.len() == 4 && field_text(items[0],"id") == "msg_4"
+        assert held_stop(config,held_id(config,3))
+        assert held_put(config,service_replace(current,"queue",.Some(queue_list([held_build(3),items[0].clone()]))))
+        automation_queue_pass(config,restored)
+        assert event_continuation(config,held_id(config,4)).is_some() && event_open(config,"flow") == .Some(1)
+        assert queue_value(held_row(config),"queue").len() == 0
+        // An event admitted under another version never runs the new text.
+        let old = service_replace(held_build(8),"fingerprint",.Some(.Str("older")))
+        assert held_stop(config,held_id(config,4))
+        assert held_put(config,service_replace(held_row(config),"queue",.Some(queue_list([old]))))
+        automation_queue_pass(config,restored)
+        assert event_open(config,"flow") == .Some(0) && queue_value(held_row(config),"queue").len() == 0
+        assert field_text(queue_value(held_row(config),"lastFire"),"outcome") == "skipped"
+    }
+}
+
+test "webhooks over meta.concurrency wait with their bodies and keep the limits of the approved rule" {
+    if !(std.os.target() is .Linux) { return }
+    for (rule,limited) in [(r#"{"webhook":"linear","readOnly":false}"#,false),(r#"{"webhook":"linear","readOnly":true}"#,true)] {
+        provide { std.sys.Host, std.os.Libc, occapabilities.Idna, EventApprovalFixture, HeldVM(rule) } {
+            std.sys.Fs.make_dir_all(temporary_prefix())?
+            let env = std.sys.EnvMap.empty().set("TMPDIR",temporary_prefix())?
+            let temp = provide { std.sys.Env.Fixed(move env) } { std.r#test.TempDir.with_prefix("oc-profile-")? }
+            defer temp.close_quiet()
+            let repo = std.r#test.TempDir.with_prefix("queue-root")?
+            defer repo.close_quiet()
+            let path = "${temporary_prefix()}oc-profile-${std.path.file_name(temp.path())?}"
+            std.sys.Fs.rename(temp.path(),path)?
+            defer { let _ = try std.sys.Fs.rename(path,temp.path()) }
+            let dir = std.os.DirFd.open_dir(path)?
+            defer dir.close_quiet()
+            std.os.fchmod(dir.raw_fd(),0o700)?
+            let pages = std.sync.Shared.new_mutex(pages_new())
+            defer pages.release_mutex()
+            let config = held_setup(std.sys.Fs.resolve(repo.path())?,path,rule,pages) ?? fail std.NotFound {}
+            dir.mkdir_at_bytes(std.bytes.of_str("workflow-runs-native"),0o700)?
+            let grant = paired_event_scope(config,.Null,"wf_0123456789abcdef0123456789abcdef")
+            grant.saved_name = "flow"
+            grant.source = HELD_SOURCE
+            let info = WebhookFacts { event:"Issue", action:"create", delivery:"first" }
+            grant.delivery_id = ocflow.delivery_key("abcdefghijklmnopqrstuv","first")
+            let body = std.json.Value.parse(r#"{"data":{"id":"issue-1"}}"#)?
+            let payload = automation_payload(grant,http.ClientHeaders.new(),body,info,"linear") ?? fail std.NotFound {}
+            for turn in 0..2 {
+                let raw = result_raw(dir,"workflow-triggers.json") ?? fail std.NotFound {}
+                let fired = webhook_queue(config,dir,raw,held_row(config),grant,payload,1,HeldSlots { open:1, limit:1 }) ?? fail std.NotFound {}
+                assert field_text(fired,"outcome") == "queued" && queue_value(fired,"waiting").as_u64() == .Some(turn+1)
+                grant.delivery_id = ocflow.delivery_key("abcdefghijklmnopqrstuv","second")
+                payload = service_replace(payload,"deliveryId",.Some(.Str("second")))
+            }
+            assert std.sys.Fs.list("$path/$WEBHOOK_EVENTS")?.len() == 2
+            automation_queue_pass(config,pages)
+            automation_queue_pass(config,pages)
+            assert event_open(config,"flow") == .Some(1) && std.sys.Fs.list("$path/$WEBHOOK_EVENTS")?.len() == 1
+            let first = field_text(queue_value(held_row(config),"lastFire"),"runId")
+            let row = event_continuation(config,first) ?? fail std.NotFound {}
+            // The run parked on its question instead of failing on it.
+            assert field_text(row,"state") == "waiting" && queue_value(row,"read_only") == .Bool(limited)
+            let trigger = queue_value(std.json.Value.parse(field_text(row,"args"))?,"trigger")
+            assert queue_value(trigger,"body") == body && field_text(trigger,"deliveryId") == "first"
+            grant.session = ""
+            grant.fresh = first.clone()
+            assert workflow_read_only(config,grant) == .Some(limited)
+            assert held_stop(config,first)
+            automation_queue_pass(config,pages)
+            let second = field_text(queue_value(held_row(config),"lastFire"),"runId")
+            assert second != first && event_continuation(config,second).is_some()
+            assert std.sys.Fs.list("$path/$WEBHOOK_EVENTS")?.is_empty() && queue_value(held_row(config),"queue").len() == 0
+            // Tightening the rule is what readOnly is for. A run that lost it stops.
+            if limited {
+                let runs = dir.open_dir_at_nofollow("workflow-runs-native")?
+                defer runs.close_quiet()
+                let saved = result_raw(runs,"$second.json") ?? fail std.NotFound {}
+                assert checkpoint(runs,config,"$second.json",saved,saved.replace("\"read_only\":true","\"read_only\":false"))
+                assert event_continuation(config,second).is_none() && workflow_read_only(config,paired_event_scope(config,.Null,second)).is_none()
+            }
+        }
+    }
+}
+
+test "a full webhook queue refuses the next delivery so the sender keeps it" {
+    provide { std.sys.Host, std.os.Libc } {
+        let items: Vec<std.json.Value> = []
+        for n in 0..20 { items.push(held_item("d$n","a",1,squad_fields([("kind",.Str("webhook"))]),1,1)) }
+        let entry = squad_fields([("queue",queue_list(items))])
+        let config = Access { root:"/repo", port:0, token:"", upstream:0 }
+        let dir = std.os.DirFd.open_dir("/")?
+        defer dir.close_quiet()
+        let grant = paired_event_scope(config,.Null,"wf_0123456789abcdef0123456789abcdef")
+        let fired = webhook_queue(config,dir,"",entry,grant,.Null,1,HeldSlots { open:1, limit:1 }) ?? fail std.NotFound {}
+        assert field_text(fired,"outcome") == "full" && field_text(fired,"reason") == "20 webhook events already wait for a free slot"
+        // Webhooks do not use up the five places of events.
+        assert queue_value(held_event(entry,held_build(1),HeldSlots { open:1, limit:1 }) ?? .Null,"queue").len() == 21
+    }
+}

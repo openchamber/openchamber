@@ -1,0 +1,46 @@
+namespace server
+
+// The same table as packages/web/vite-account-endpoint.test.ts.
+test "the account address follows the rules of the web server" {
+    for (raw,origin) in [
+        ("",""),("  ",""),("nonsense",""),("ftp://api.example.test",""),("https://",""),
+        ("https://api.openchamber.dev","https://api.openchamber.dev"),
+        (" https://API.example.test:443/path?q=1 ","https://api.example.test"),
+        ("https://api.example.test:8443","https://api.example.test:8443"),
+        ("https://user@api.example.test",""),("https://:secret@api.example.test",""),
+        ("http://api.example.test",""),("http://localhost.example.test",""),("http://127.0.0.2:9",""),
+        ("http://localhost:8787","http://localhost:8787"),("http://127.0.0.1:9/","http://127.0.0.1:9"),
+        ("http://[::1]:9","http://[::1]:9"),("http://[::2]:9",""),("http://app.localhost:9","http://app.localhost:9"),
+    ] { assert account_api(raw) == origin }
+}
+
+test "the account relay is https only and has a default for the public service alone" {
+    let own = "https://api.example.test"
+    let public_api = "https://api.openchamber.dev"
+    for raw in [""," "] {
+        assert account_relay(own,raw) == ""
+        assert account_relay(public_api,raw) == "https://relay.openchamber.dev"
+    }
+    assert account_relay(own,"https://relay.example.test/x") == "https://relay.example.test"
+    for raw in ["http://relay.example.test","http://127.0.0.1:9","https://user@relay.example.test","nonsense"] {
+        assert account_relay(own,raw) == ""
+        assert account_relay(public_api,raw) == ""
+    }
+}
+
+test "the launch environment turns accounts on and a supervised launch ignores it" {
+    let vars = std.sys.EnvMap.empty().set("OPENCHAMBER_ACCOUNT_RELAY_URL","https://relay.example.test")?
+    provide { std.sys.Env.Fixed(vars.clone()) } {
+        let off = account_launch(Image {})
+        assert off.api.is_empty() && off.relay.is_empty()
+    }
+    vars = vars.set("OPENCHAMBER_ACCOUNT_API_URL","http://127.0.0.1:28705/")?
+    provide { std.sys.Env.Fixed(vars.clone()) } {
+        let on = account_launch(Image { guests:"pins" })
+        assert on.api == "http://127.0.0.1:28705" && on.relay == "https://relay.example.test" && on.guests == "pins"
+        assert account_launch(Image { api:"https://fixed.example.test" }).api == "https://fixed.example.test"
+    }
+    provide { std.sys.Env.Fixed(vars.set("OPENCHAMBER_HANDOFF","1")?) } {
+        assert account_launch(Image {}).api.is_empty()
+    }
+}

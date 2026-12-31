@@ -1,0 +1,88 @@
+namespace core
+
+priv fn wh_finished(c: Call, run: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for state in ["running", "awaiting-approval", "waiting"] {
+        if wh_is(c, run, "state", state)? { return false }
+    }
+    true
+}
+
+priv fn wh_delivered(c: Call, run: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let report = c.get(run, "report")?
+    !wh_yes(c, report)? || wh_yes(c, c.get(report, "delivered")?)?
+}
+
+pub fn workflow_hook_settled(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.boolean(wh_finished(c, c.arg(0))? && wh_delivered(c, c.arg(0))?)
+}
+
+priv fn wh_default(c: Call, row: u64, key: str, fallback: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = c.get(row, key)?
+    let kind = core.napi.js_type(c.env, value)?
+    if kind == .Null || kind == .Undefined { c.get(row, fallback)? } else { value }
+}
+
+@derive(Copy)
+priv struct WhDated {
+    priv time: f64,
+    priv index: u64,
+    priv value: u64,
+}
+
+priv fn wh_sorted(mut rows: Vec<WhDated>) {
+    rows.sort_by { a, b =>
+        if a.time < b.time || (a.time == b.time && a.index < b.index) { .Less }
+        else if a.time == b.time && a.index == b.index { .Equal }
+        else { .Greater }
+    }
+}
+
+// Keep the newest save and undelivered reports even when they consume the budget.
+pub fn workflow_hook_evictions(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let workflow = wh_default(c, c.arg(1), "savedName", "name")?
+    let id = c.get(c.arg(1), "id")?
+    let count: u64 = 0
+    let rows: Vec<WhDated> = []
+    for run in wh_rows(c, c.arg(0))? {
+        if !wh_finished(c, run)? || !core.napi.js_same(c.env, workflow, wh_default(c, run, "savedName", "name")?)? { continue }
+        count += 1
+        if core.napi.js_same(c.env, id, c.get(run, "id")?)? || !wh_delivered(c, run)? { continue }
+        let time = wh_num(c, wh_default(c, run, "endedAt", "createdAt")?)?
+        rows.push(WhDated { time: time, index: count, value: run })
+    }
+    let excess = count.to_f64() - wh_num(c, c.arg(2))?
+    let removed: Vec<u64> = []
+    if excess >= 1.0 {
+        wh_sorted(mut rows)
+        for row in rows {
+            if removed.len().to_f64() + 1.0 > excess { break }
+            removed.push(row.value)
+        }
+    }
+    core.napi.js_list(c.env, removed)?
+}
+
+pub fn workflow_hook_prune(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let cutoff = wh_num(c, c.arg(1))?
+    let rows: Vec<WhDated> = []
+    let object = core.napi.js_global(c.env, "Object")?
+    let entries = c.method(object, "entries", [c.get(c.arg(0), "seen")?])?
+    for pair in wh_rows(c, entries)? {
+        let time = wh_num(c, core.napi.js_at(c.env, pair, 1)?)?
+        if time > cutoff { rows.push(WhDated { time: time, index: rows.len(), value: pair }) }
+    }
+    wh_sorted(mut rows)
+    let kept: Vec<u64> = []
+    for i in 0..rows.len() { if i + 10000 >= rows.len() { kept.push(rows[i].value) } }
+    c.set(c.arg(0), "seen", c.method(object, "fromEntries", [core.napi.js_list(c.env, kept)?])?)?
+    c.set(c.arg(0), "log", c.method(c.get(c.arg(0), "log")?, "slice", [c.number(-20.0)?])?)?
+    c.undefined()
+}
+
+pub fn workflow_hook_claims(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let names: Vec<u64> = []
+    for name in wh_rows(c, c.arg(0))? {
+        if !core.napi.js_same(c.env, name, c.arg(2))? && wh_yes(c, c.method(name, "startsWith", [c.arg(1)])?)? { names.push(name) }
+    }
+    core.napi.js_list(c.env, names)?
+}

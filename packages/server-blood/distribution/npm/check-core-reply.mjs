@@ -1,0 +1,25 @@
+import assert from 'node:assert/strict';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+const file = resolve(process.argv[2], 'build/server/lib/session-lead/reply-turn.js');
+const { publishedAnswer, replyTurn } = await import(pathToFileURL(file));
+const id = 'msg_published_a';
+const metadata = { openchamber: { leadPublished: { [id]: true }, leadReplies: { [id]: { text: 'answer', at: 5 } } } };
+assert.deepEqual(publishedAnswer(metadata, id), { id, text: 'answer', completed: 5 });
+metadata.openchamber.leadPublished[id] = false;
+assert.equal(publishedAnswer(metadata, id), undefined);
+const signal = new AbortController().signal;
+const anchor = { type: 'assistant', id: 'msg', time: { created: 4 } };
+const latest = { type: 'idle', outcome: 'succeeded' };
+const message = { type: 'user', metadata: { schedule: { id: 'job' } } };
+const read = rows => replyTurn({ message: { async list(input, options) {
+  assert.equal(options.signal, signal);
+  if (input.cursor === 'older') return { data: [anchor] };
+  assert.deepEqual(input, { sessionID: 's', limit: 50, order: 'desc' });
+  return { data: rows, cursor: { next: 'older' } };
+} } }, 's', id, signal);
+assert.deepEqual(await read([latest, { type: 'compaction' }, message]), { outcome: 'succeeded', created: 4 });
+assert.equal(await read([latest, { type: 'user' }]), undefined);
+assert.equal(await read([latest, latest]), undefined);
+assert.equal(await read([latest, { type: 'synthetic', metadata: { openchamberLeadAnswer: {} } }]), undefined);
+console.log('Lead publication validity, cursor continuation and user-turn boundaries passed.');

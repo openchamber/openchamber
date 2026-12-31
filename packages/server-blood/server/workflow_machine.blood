@@ -1,0 +1,176 @@
+namespace server
+
+priv const WORKFLOW_AGENT: str = "/api/openchamber/node/workflow-agent"
+
+priv fn workflow_origin(config:Access) -> Option<str> needs { std.os.Libc,ocsatellite.Native } {
+    let project = workflow_project(config)
+    let root = std.os.DirFd.open_dir(project.root) ?? return .None
+    defer root.close_quiet()
+    let st = root.fstatat(".",std.os.AT_SYMLINK_NOFOLLOW) ?? return .None
+    if std.sys.stat_dev(st) != project.automation_root.dev || std.sys.stat_ino(st) != project.automation_root.inode { return .None }
+    // fetch_config admits only what this server can fetch by itself. Matching
+    // needs the name alone, so any origin Git accepts will do.
+    ocsatellite.origin_identity(project.root)
+}
+
+priv fn workflow_named(rows:Vec<std.json.Value>,node:str) -> Option<str> {
+    if node == "" { return .None }
+    if machine_named(rows,node).is_some() { return .Some(node.clone()) }
+    let found = ""
+    for row in rows {
+        let id = field_text(row,"id")
+        if !queue_value(row,"removal").is_null() { continue }
+        if !field_text(row,"name").eq_ignore_ascii_case(node) { continue }
+        if found != "" { return .None }
+        found = id.clone()
+    }
+    if found == "" { return .None }
+    .Some(found)
+}
+
+// Only saved records decide here, so a machine that is merely offline is
+// never refused. An unreadable book or policy is not an answer either.
+priv fn workflow_unplaceable(rows:Vec<std.json.Value>,node:str) -> str {
+    let known:Vec<str> = []
+    let same:u64 = 0
+    for row in rows {
+        if !queue_value(row,"removal").is_null() { continue }
+        if field_text(row,"name").eq_ignore_ascii_case(node) { same += 1 }
+        if queue_value(row,"agents") != .Bool(false) { known.push(field_text(row,"name")) }
+    }
+    let gone = if same > 1 { "Several machines are called $node; name one by its id from machines.list" }
+        else { "There is no machine called $node. Machines: ${if known.is_empty() { "none" } else { std.text.join(known,", ") }}" }
+    let id = workflow_named(rows,node) ?? return gone
+    let row = machine_named(rows,id) ?? return gone
+    if queue_value(row,"agents") != .Bool(false) { return "" }
+    let name = field_text(row,"name")
+    "Agents are turned off for ${if name == "" { id } else { name }}. The person can turn them on in Settings > Machines."
+}
+
+// `chosen` is the repository identity of a placement made earlier.
+priv fn workflow_refused(config:Access,node:str,chosen:str = "") -> str
+    needs { std.sys.Fs,std.os.Libc,occapabilities.Idna,ocsatellite.Native } {
+    let store = node_store(config) ?? return ""
+    if !store.hubs_allowed { return "The administrator turned off other machines" }
+    let book = machine_book(config) ?? return ""
+    let reason = workflow_unplaceable(book.rows,node)
+    if reason != "" { return reason }
+    let origin = workflow_origin(config) ?? return "This project has no git origin, so no machine can be matched to it"
+    if chosen != "" && origin != chosen { return "The project changed after the workflow chose this machine" }
+    ""
+}
+
+priv fn workflow_peer(config:Access,book:MachineBook,id:str) -> Option<MachinePeer>
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,DesktopChannel,PushDisk,std.sys.Clock } {
+    if !dispatch_allowed(config) { return .None }
+    let seen = machine_seen(id)
+    machine_probe(config,book,id,mut seen)
+}
+
+priv fn workflow_send(config:Access,book:MachineBook,peer:MachinePeer,path:str,body:Option<str>) -> Option<MachineAnswer>
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,PushDisk } {
+    if !dispatch_allowed(config) || !machine_current(config,book) { return .None }
+    let answer = machine_request(config,peer.port,peer.relay,peer.server_id,peer.token,path,body)?
+    if !dispatch_allowed(config) || !machine_current(config,book) || !answer_unique(answer.data) { return .None }
+    .Some(answer)
+}
+
+priv fn workflow_machine(config:Access,node:str,model:str) -> Option<ocplacement.Machine>
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,DesktopChannel,PushDisk,std.sys.Clock,ocsatellite.Native } {
+    let book = machine_book(config)?
+    let id = workflow_named(book.rows,node)?
+    let peer = workflow_peer(config,book,id)?
+    let identity = workflow_origin(config)?
+    let list = workflow_send(config,book,peer,"/api/openchamber/node/projects",.None)?
+    if list.status != 200 { return .None }
+    let projects = queue_value(list.data,"projects")
+    let folders:Vec<str> = []
+    for i in 0..projects.len() {
+        let row = projects.at(i) ?? return .None
+        let path = field_text(row,"directory")
+        if field_text(row,"identity") == identity && project_destination(path) { folders.push(path) }
+    }
+    let models = std.json.decode<Vec<str>>(queue_value(peer.status,"models").encode()) ?? []
+    if model.contains("#") && models.contains(model.split("#")[0]) { models.push(model.clone()) }
+    let node_row = machine_named(book.rows,id)?
+    .Some(ocplacement.Machine { id,route:field_text(peer.relay,"kind"),identity,folders,models,free:0,online:true,
+        allowed:queue_value(node_row,"agents") != .Bool(false),included:true,ready:true,squad:false })
+}
+
+// An uncertain response keeps the original durable admission. Only a
+// definitive capacity refusal by an older peer releases the placement.
+priv fn workflow_refusal(reply:MachineAnswer,session:str) -> str {
+    let code = field_text(reply.data,"code")
+    if session == "" && code == "no_free_slot" { return "retry" }
+    let definitive:Vec<str> = ["squad_update_required","squad_status_unavailable","workflow_schema_unavailable",
+        "invalid_workflow_model","invalid_request","no_transit","hub_only","node_refused","node_removed",
+        "refused_by_policy","enterprise_mode","agents_off","workflow_session_gone"]
+    if definitive.contains(code) { return "rejected" }
+    ""
+}
+
+priv fn workflow_remote(config:Access,scope:ocflow.Scope,item:std.json.Value,stopping:bool,
+    pages:std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,DesktopChannel,PushDisk,std.sys.Clock,ocsatellite.Native } {
+    let ticket = queue_value(item,"ticket")
+    let request = queue_value(ticket,"request")
+    let node = field_text(item,"nodeId")
+    let session = field_text(item,"session")
+    let baseline = field_text(item,"baseline")
+    let directory = field_text(ticket,"directory")
+    if node == "" || node != field_text(ticket,"machine") || !project_destination(directory) ||
+        !workflow_scope_current(config,scope) { return false }
+    if !stopping && session == "" {
+        let reason = workflow_refused(config,node,field_text(ticket,"identity"))
+        if reason != "" { return workflow_receipt(config,scope,item,"rejected","",pages,.Null,reason) }
+    }
+    let book = machine_book(config) ?? return false
+    let peer = workflow_peer(config,book,node) ?? return false
+    let input = std.json.object()
+    input.push("directory",.Str(directory.clone()))
+    input.push("requestId",queue_value(request,"request_id"))
+    if session != "" { input.push("sessionId",.Str(session.clone())) }
+    let action = if stopping {
+        if session == "" { "cancel-admission" } else { "interrupt" }
+    } else {
+        input.push("runId",queue_value(request,"run"))
+        input.push("agentKey",queue_value(request,"key"))
+        if field_text(item,"schema") != "" { input.push("schema",std.json.Value.parse(field_text(item,"schema")) ?? return false) }
+        if session == "" {
+            input.push("title",.Str(notice_short(field_text(item,"label"),200)))
+            input.push("text",queue_value(item,"prompt"))
+            input.push("requireSlot",.Bool(true))
+            if workflow_read_only(config,scope) ?? return false { input.push("readOnly",.Bool(true)) }
+            for name in ["model","agent"] {
+                if field_text(item,name) != "" { input.push(name,queue_value(item,name)) }
+            }
+            if field_text(item,"fork") != "" { input.push("forkFromSessionId",queue_value(item,"fork")) }
+            "start"
+        } else {
+            input.push("afterIdleId",if baseline == "" { .Null } else { .Str(baseline.clone()) })
+            "attach"
+        }
+    }
+    let body = squad_fields([("action",.Str("workflow-agent.$action")),("input",input.finish())])
+    let reply = workflow_send(config,book,peer,WORKFLOW_AGENT,.Some(body.encode())) ?? return false
+    if !workflow_scope_current(config,scope) { return false }
+    if reply.status != 200 {
+        let decision = workflow_refusal(reply,session)
+        if stopping || decision == "" { return false }
+        return workflow_receipt(config,scope,item,decision,session,pages,.Null,field_text(reply.data,"error"))
+    }
+    if stopping { return workflow_receipt(config,scope,item,"cancelled",session,pages) }
+    if session == "" {
+        let id = field_text(reply.data,"sessionId")
+        if !safe_id(id) || !id.starts_with("ses_") || reply.data.get_view("afterIdleId").is_none() { return false }
+        let after = queue_value(reply.data,"afterIdleId")
+        if !after.is_null() && after.as_str().is_none() { return false }
+        return workflow_receipt(config,scope,item,"accepted",id,pages,.Null,"",.Null,field_text(reply.data,"afterIdleId"))
+    }
+    let turn = queue_value(reply.data,"result")
+    if field_text(turn,"requestId") != field_text(request,"request_id") || field_text(turn,"turn") != "$session:$baseline" { return false }
+    if field_text(turn,"errorMessage") != "" {
+        return workflow_receipt(config,scope,item,"rejected",session,pages,.Null,field_text(turn,"errorMessage"))
+    }
+    workflow_receipt(config,scope,item,"idle",session,pages,queue_value(turn,"records"),"",queue_value(turn,"usage"))
+}

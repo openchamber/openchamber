@@ -1,0 +1,58 @@
+namespace core
+
+pub fn slots_bind(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.set(c.receiver(), "sessionId", c.arg(0))?
+    c.undefined()
+}
+
+pub fn slots_release(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(c.get(c.receiver(), "held")?, "delete", [c.receiver()])?
+    c.undefined()
+}
+
+pub fn slots_reserve(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    if spaces_num(c, c.arg(0), "free")? <= 0.0 {
+        return c.call(c.get(state, "unavailable")?, c.undefined(), [c.get(c.arg(0), "total")?])?
+    }
+    slots_hold(c, state)?
+}
+
+priv fn slots_hold(c: Call, state: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let held = c.get(state, "held")?
+    let item = c.object()?
+    c.set(item, "at", c.number(guest_now(c)?)?)?
+    c.set(item, "sessionId", c.null())?
+    c.set(item, "held", held)?
+    let _ = c.method(held, "add", [item])?
+    let reservation = c.object()?
+    c.set(reservation, "bind", c.closure("spaces.slotBind", item)?)?
+    c.set(reservation, "release", c.closure("spaces.slotRelease", item)?)?
+    reservation
+}
+
+pub fn slots_count(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let held = c.get(c.receiver(), "held")?
+    let ttl = spaces_num(c, c.receiver(), "holdMs")?
+    let values = c.method(held, "values", [])?
+    loop {
+        let next = c.method(values, "next", [])?
+        if core.napi.js_is_true(c.env, c.get(next, "done")?)? { break }
+        let item = c.get(next, "value")?
+        let id = c.get(item, "sessionId")?
+        let busy = core.napi.js_type(c.env, id)? != .Null && core.napi.js_truthy(c.env, c.method(c.arg(0), "has", [id])?)?
+        if busy || guest_now(c)? - spaces_num(c, item, "at")? >= ttl {
+            let _ = c.method(held, "delete", [item])?
+        }
+    }
+    c.get(held, "size")?
+}
+
+pub fn slots_create(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.arg(0)
+    c.set(state, "held", core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?)?
+    let api = c.object()?
+    c.set(api, "allocate", c.closure("spaces.slotReserve", state)?)?
+    c.set(api, "outstanding", c.closure("spaces.slotCount", state)?)?
+    api
+}

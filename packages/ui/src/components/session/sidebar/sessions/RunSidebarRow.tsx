@@ -22,12 +22,12 @@ import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { handleSessionRenameKeyDown } from '@/components/session/sessionRenameKeyboard';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
-import { useProjectsStore } from '@/stores/useProjectsStore';
 import type { MultiRunSummary } from '@/lib/multirun/runs';
 import type { SessionNode } from '../types';
 import { CollapsedActivityIndicator } from './collapsedActivityIndicator';
 import { useCollapsedSessionActivityState } from './collapsedActivityState';
 import { SessionTimelineRowBody } from './SessionTimelineRowBody';
+import { useTimelineRowProject } from './useTimelineRowProject';
 import { useRunWork } from './useRunWork';
 import { isRowBoxClick } from './rowBoxClick';
 import { sessionDetailedRowPaddingLeft, sessionTreeRowPaddingLeft } from './sessionTreeGeometry';
@@ -86,9 +86,7 @@ function RunSidebarRowComponent({
   const { t } = useI18n();
   const work = useRunWork(run, laneNodes, NO_NAVIGATION);
   const { isActive, sessionWorkEnabled, inWork, busy } = work;
-  const project = useProjectsStore(React.useCallback((state) => (
-    detailed && mixed && projectId ? state.projects.find((entry) => entry.id === projectId) ?? null : null
-  ), [detailed, mixed, projectId]));
+  const project = useTimelineRowProject(detailed && mixed, projectId);
   const laneCount = run.lanes.length;
   const laneCountLabel = laneCount === 1
     ? t('sessions.sidebar.run.laneCountSingle', { count: laneCount })
@@ -159,7 +157,7 @@ function RunSidebarRowComponent({
     <span
       role="button"
       tabIndex={0}
-      className={cn('absolute inset-0 inline-flex items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none', hoverIn)}
+      className={cn('absolute inset-0 inline-flex items-center justify-center rounded-sm text-muted-foreground hover:text-foreground oc-control-focus outline-none', hoverIn)}
       aria-label={expanded ? t('sessions.sidebar.run.collapse') : t('sessions.sidebar.run.expand')}
       aria-expanded={expanded}
       onClick={toggle}
@@ -208,7 +206,7 @@ function RunSidebarRowComponent({
   const actionsReserve = renaming ? undefined : [undefined, '[--oc-actions-reserve:1.75rem]', '[--oc-actions-reserve:2.875rem]'][hoverButtons];
   const maskOnHover = alwaysShowActions || renaming || hoverButtons === 0 ? undefined : 'group-hover/run:oc-actions-mask group-has-[:focus-visible]/run:oc-actions-mask';
   const actionButtonClass = cn(
-    'inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+    'inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground oc-control-focus outline-none',
     alwaysShowActions ? 'h-6 w-6' : 'h-4 w-4',
   );
 
@@ -217,7 +215,7 @@ function RunSidebarRowComponent({
       project={project}
       projectLabel={projectLabel}
       title={title}
-      titleClassName={renaming ? 'text-foreground' : isActive ? 'text-interactive-selection-foreground' : 'oc-title-rest'}
+      titleClassName={renaming ? 'text-foreground' : isActive ? 'font-medium text-interactive-selection-foreground' : 'oc-title-rest'}
       branchLabel={null}
       leadIcon={runMark}
       metaLineLead={(
@@ -242,7 +240,7 @@ function RunSidebarRowComponent({
   ) : (
     <div className={cn('@container relative flex min-w-0 flex-1 items-center gap-1', actionsReserve)}>
       {renaming ? title : (
-        <span dir="auto" className={cn('oc-ui-start-align block min-w-0 flex-1 truncate typography-ui-label font-normal', isActive ? 'text-interactive-selection-foreground' : 'oc-title-rest', maskOnHover)}>{title}</span>
+        <span dir="auto" className={cn('oc-ui-start-align block min-w-0 flex-1 truncate typography-ui-label font-normal', isActive ? 'font-medium text-interactive-selection-foreground' : 'oc-title-rest', maskOnHover)}>{title}</span>
       )}
       <span className={cn('ms-auto flex flex-shrink-0 items-center gap-1', renaming && 'hidden', alwaysShowActions ? (sessionWorkEnabled ? 'pe-14' : 'pe-7') : hoverOut)}>
         <ProviderLogos providerIDs={run.providerIDs} ringClass="ring-sidebar" />
@@ -272,7 +270,7 @@ function RunSidebarRowComponent({
           <div
             role="button"
             tabIndex={0}
-            className="flex min-w-0 flex-1 items-center focus-visible:outline-none"
+            className="flex min-w-0 flex-1 items-center rounded-sm oc-control-focus outline-none"
             aria-label={t('sessions.sidebar.run.openOverviewAria', { title: run.title })}
             onClick={openRun}
             onDoubleClick={(event) => {

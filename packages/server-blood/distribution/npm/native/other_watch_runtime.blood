@@ -1,0 +1,82 @@
+namespace core
+
+pub fn watch_group(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let saved = c.arg(0)
+    let choices = c.arg(1)
+    let known = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    for i in 0..other_length(c, saved)? {
+        let _ = c.method(known, "add", [c.get(core.napi.js_at(c.env, saved, i.to_u32())?, "group")?])?
+    }
+    for i in 0..other_length(c, choices)? {
+        let row = core.napi.js_at(c.env, choices, i.to_u32())?
+        if !dispatch_flag(c, row, "group")? { continue }
+        if !core.napi.js_is_true(c.env, c.method(known, "has", [c.get(row, "group")?])?)? {
+            return c.string("Use true, false or {note} for wakeOnDone.")?
+        }
+    }
+    let rows = c.method(saved, "concat", [choices])?
+    let groups = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    for i in 0..other_length(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        if !dispatch_flag(c, row, "group")? || !dispatch_flag(c, row, "total")? { continue }
+        let group = c.get(row, "group")?
+        let total = c.get(row, "total")?
+        let entry = c.method(groups, "get", [group])?
+        if !core.napi.js_truthy(c.env, entry)? {
+            entry = c.object()?
+            c.set(entry, "total", total)?
+            c.set(entry, "count", c.number(0.0)?)?
+            let _ = c.method(groups, "set", [group, entry])?
+        }
+        let expected = c.get(entry, "total")?
+        let count = core.napi.js_f64(c.env, c.get(entry, "count")?)? + 1.0
+        if !core.napi.js_same(c.env, expected, total)? || count > core.napi.js_f64(c.env, total)? {
+            return c.method(c.string("The pending wake expects ")?, "concat", [expected, c.string(" assignments.")?])?
+        }
+        c.set(entry, "count", c.number(count)?)?
+    }
+    c.undefined()
+}
+
+pub fn watch_merge(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let first = core.napi.js_at(c.env, rows, 0)?
+    let size = other_length(c, rows)?
+    let parts: Vec<u64> = []
+    let split = false
+    let text = c.get(first, "text")?
+    let count: f64 = 0.0
+    for i in 0..size {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        count += core.napi.js_f64(c.env, c.get(c.get(row, "metadata")?, "count")?)?
+        if i > 0 { text = c.method(text, "concat", [c.string("\n\n")?, c.get(row, "text")?])? }
+        let list = c.get(row, "parts")?
+        if core.napi.js_truthy(c.env, list)? {
+            split = true
+            for j in 0..other_length(c, list)? { parts.push(core.napi.js_at(c.env, list, j.to_u32())?) }
+        } else {
+            let part = c.object()?
+            c.set(part, "text", c.get(row, "text")?)?
+            parts.push(part)
+        }
+    }
+    c.set(first, "sealed", c.boolean(true))?
+    if split { c.set(first, "parts", core.napi.js_list(c.env, parts)?)? }
+    c.set(first, "text", text)?
+    c.set(c.get(first, "metadata")?, "count", c.number(count)?)?
+    first
+}
+
+pub fn watch_asleep(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    for i in 0..other_length(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        let kind = c.get(row, "type")?
+        if core.napi.js_is(c.env, kind, "user")? { return c.boolean(false) }
+        if !core.napi.js_is(c.env, kind, "synthetic")? { continue }
+        let source = pref_get(c, c.get(c.get(row, "payload")?, "metadata")?, "source")?
+        if core.napi.js_is_true(c.env, c.method(c.arg(1), "has", [source])?)? { return c.boolean(false) }
+    }
+    let active = core.napi.js_truthy(c.env, c.arg(2))?
+    c.boolean(!active && alarm_value(c, c.arg(3))? < core.napi.js_f64(c.env, c.arg(4))?)
+}

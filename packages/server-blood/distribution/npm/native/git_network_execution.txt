@@ -1,0 +1,10 @@
+git.trustedDirectories git_trusted_directories call
+git.executionAuthority git_execution_authority call
+git.contributorSource git_contributor_source call
+git.transportFailure git_transport_failure call
+git.remoteRejection git_remote_rejection call
+git.authorityFailure git_authority_failure call
+git.transferArgs git_transfer_args call
+git.networkIssue git_network_issue call
+git.trackingArgs git_tracking_args call
+git.pullArgs git_pull_args call

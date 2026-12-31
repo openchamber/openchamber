@@ -1,0 +1,134 @@
+namespace ocquota
+
+/// Every page of each range, in order, plus the service account budgets.
+pub struct ZenReads {
+    pub daily: Vec<Read>,
+    pub weekly: Vec<Read>,
+    pub monthly: Vec<Read>,
+    pub budgets: Read,
+}
+
+priv struct Tally {
+    priv models: Map<str, f64>,
+    priv requests: f64 = 0.0,
+    priv pages: u64 = 1,
+}
+
+const ZEN_PAGE_SIZE: u64 = 50
+const ZEN_PAGE_LIMIT: u64 = 200
+
+priv fn zen_page(doc: std.json.Value) -> Option<Tally> {
+    let items = pick(doc, "items")
+    if !items.is_array() { return .None }
+    let tally = Tally { models: Map.new() }
+    let info = pick(doc, "pageInfo")
+    if info.get_view("pageCount") is .Some(raw) {
+        let count = raw.as_f64() ?? return .None
+        if !(count >= 0.0 && count <= ZEN_PAGE_LIMIT.to_f64()) || floored(count) != count { return .None }
+        tally.pages = count.to_u64()
+    } else if items.len() >= ZEN_PAGE_SIZE { return .None }
+    for i in 0..items.len() {
+        let .Some(item) = items.at_view(i) else { return .None }
+        let provider = text(item, "provider").trim()
+        if provider.is_empty() { return .None }
+        if provider != "opencode" { continue }
+        let model = text(item, "model").trim()
+        let count = unsigned(pick(item, "totalRequests")) ?? return .None
+        if model.is_empty() { return .None }
+        let sum = (tally.models.lookup(model) ?? 0.0) + count
+        tally.models.insert(model, sum)
+        tally.requests += count
+    }
+    .Some(tally)
+}
+
+/// How many pages the host still has to read for this range, counting this one.
+/// A response that cannot be used needs no further reads.
+pub fn zen_pages(first: Read) -> u64 {
+    if first is .Answer { status, body } {
+        if status < 200 || status >= 300 { return 1 }
+        if zen_page(std.json.Value.parse(body) ?? .Null) is .Some(tally) { return std.num.max(tally.pages, 1) }
+    }
+    1
+}
+
+// A refused request fails the provider. A malformed or incomplete range is
+// left out, because a partial count would look like lower usage.
+priv fn zen_range(reads: Vec<Read>) -> Result<Option<Tally>, Response> {
+    let words = Speech { refused: "OpenCode Zen authentication failed", http: "OpenCode Zen usage API returned HTTP " }
+    if reads.is_empty() { return .Err(failed("Request failed")) }
+    let total = Tally { models: Map.new() }
+    let expected: u64 = 1
+    let usable = true
+    for i in 0..reads.len() {
+        let body = answered(reads[i], words)?
+        if !usable || i >= expected { continue }
+        let .Some(page) = zen_page(std.json.Value.parse(body) ?? .Null) else {
+            usable = false
+            continue
+        }
+        if i == 0 { expected = std.num.max(page.pages, 1) }
+        for model in page.models.keys_view() {
+            let sum = (total.models.lookup(model) ?? 0.0) + (page.models.lookup(model) ?? 0.0)
+            total.models.insert(model.clone(), sum)
+        }
+        total.requests += page.requests
+    }
+    if !usable || reads.len() < expected { return .Ok(.None) }
+    .Ok(.Some(total))
+}
+
+priv fn zen_budgets(mut rows: Vec<Row>, read: Read, at: At) {
+    let body = answered(read, Speech {}).ok() ?? return
+    let list = std.json.Value.parse(body) ?? return
+    if !list.is_array() { return }
+    for i in 0..list.len() {
+        let .Some(budget) = list.at_view(i) else { continue }
+        let id = text(budget, "serviceAccountId").trim()
+        let micro = unsigned(pick(budget, "spentMicroCents")) ?? continue
+        if id.is_empty() { continue }
+        let spent = micro / 100000000.0
+        let limit = (amount(pick(budget, "limitMicroCents")) ?? 0.0) / 100000000.0
+        let window = Window { reset: epoch(pick(budget, "resetsAt"), at) }
+        if limit > 0.0 {
+            window.used = .Some(share(spent, limit))
+            window.value = spend(.Some(spent), .Some(limit))
+        } else { window.value = spend(.Some(spent), .None) }
+        let name = text(budget, "name").trim()
+        put_window(mut rows, if name.is_empty() { id } else { "${name} (${id})" }, move window)
+    }
+}
+
+priv fn zen_sample(reads: ZenReads, at: At) -> Result<Sample, Response> {
+    let daily = zen_range(reads.daily)?
+    let weekly = zen_range(reads.weekly)?
+    let monthly = zen_range(reads.monthly)?
+    let rows: Vec<Row> = []
+    if daily is .Some(tally) { put_window(mut rows, "daily", requests_window(tally.requests)) }
+    if weekly is .Some(tally) { put_window(mut rows, "weekly", requests_window(tally.requests)) }
+    let models = std.json.object()
+    let named = false
+    if monthly is .Some(tally) {
+        put_window(mut rows, "monthly", requests_window(tally.requests))
+        for model in tally.models.keys_view() {
+            let one: Vec<Row> = [Row { key: "monthly", window: requests_window(tally.models.lookup(model) ?? 0.0) }]
+            let usage = std.json.object()
+            usage.push("windows", windows_json(one, at))
+            models.push(model, usage.finish())
+            named = true
+        }
+    }
+    zen_budgets(mut rows, reads.budgets, at)
+    if rows.is_empty() { return .Err(failed("OpenCode Zen usage data could not be parsed")) }
+    let sample = Sample { windows: windows_json(rows, at) }
+    if named { sample.models = .Some(models.finish()) }
+    .Ok(sample)
+}
+
+/// OpenCode Zen counts requests over several paged ranges.
+pub fn normalize_zen(reads: ZenReads, at: At) -> Response {
+    match zen_sample(reads, at) {
+        .Ok(sample) => .Success(sample.clone()),
+        .Err(reason) => reason.clone(),
+    }
+}

@@ -1,0 +1,202 @@
+namespace ocflow
+
+test "a rejected worker answers null and replay delivers the original report only once" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocflow-reject")?
+        defer tmp.close_quiet()
+        let root = tmp.join("profile")?
+        std.sys.Fs.create_dir_mode(root,0o700)?
+        let dir = private_dir(root) ?? fail std.NotFound {}
+        let host = Scope { caller:"host", session:"ses_owner", directory:"/one", allowed:true, enabled:true,
+            policy:true, auto:"never", lead:false, worker:false, now:10, fresh:"", message:"msg_failure",
+            saved_name:"", source:"", catalog:"", approvals:[ocplacement.Approval { model:"fixture/local",target:"local" }],
+            machines:[ocplacement.Machine { id:"local",route:"local",identity:"",folders:[],models:["fixture/local"],
+                free:1,online:true,allowed:true,included:true,ready:true,squad:false }] }
+        let run = Run { id:"wf_00000008",owner:host.session.clone(),directory:host.directory.clone(),script:"return agent('Check')",
+            name:"check",description:"Check",phases:[],saved:"",panel:false,created:1,state:"running",attempt:1,advance_vm:false,
+            items:[Item { call:"wf_00000008:1",key:"check",prompt:"Check",model:"fixture/local",ask:false,started:1,state:"queued" }] }
+        assert write("$dir/${run.id}.json",journal(run))
+        let input = std.json.Value.parse(r#"{"runId":"wf_00000008","requestId":"wf_00000008:1:check","error":"Admission refused"}"#)?
+        let query = std.json.Value.parse(r#"{"runId":"wf_00000008"}"#)?
+        assert apply(root,host,"tick",query).body.contains("\"start\"")
+        assert apply(root,host,"tick",query).body.contains("\"reconcile\"")
+        host.caller = "session"
+        assert apply(root,host,"rejected",input).status == 403
+        host.caller = "host"
+        assert apply(root,host,"rejected",input).status == 200
+        assert apply(root,host,"rejected",input).status == 409
+        let refused = load(dir,run.id) ?? fail std.NotFound {}
+        assert refused.state == "running" && refused.count == 0 && refused.items[0].error == "Admission refused"
+        let slice = apply(root,host,"tick",query)
+        let thrown = Frame { request:slice.vm.clone(),response:r#"{"kind":"failed","changes":[],"error":"Admission refused"}"# }
+        assert complete(root,host,"tick",query,thrown).status == 200
+        let report = apply(root,host,"report",query)
+        assert report.status == 200 && report.body.contains("Admission refused")
+        let busy = std.json.Value.parse(r#"{"runId":"wf_00000008","id":"msg_failure","status":503}"#)?
+        assert apply(root,host,"ack",busy).status == 503
+        host.message = "msg_restarted"
+        assert apply(root,host,"report",query).body == report.body
+        let sent = std.json.Value.parse(r#"{"runId":"wf_00000008","id":"msg_failure","status":200}"#)?
+        assert apply(root,host,"ack",sent).status == 200
+        assert apply(root,host,"report",query).status == 409
+        let resume = host.clone()
+        resume.caller = "session"
+        assert apply(root,resume,"workflow.resume",query).status == 200
+        let step = apply(root,host,"tick",query)
+        let frame = Frame { request:step.vm.clone(),response:r#"{"kind":"park","snapshot":"image","changes":[],"calls":[{"op":"agent","call":"wf_00000008:2","payload":{"prompt":"Check","occurrence":1,"options":{"model":"fixture/local","schema":{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}}}}]}"# }
+        assert complete(root,host,"tick",query,frame).status == 200
+        let next = std.json.Value.parse(apply(root,host,"tick",query).body)?
+        let request = next.get("ticket")?.get("request")?.get("request_id")?
+        let accepted = std.json.Value.parse("{\"runId\":\"wf_00000008\",\"requestId\":${request.encode()},\"sessionId\":\"ses_worker\",\"baseline\":\"\"}")?
+        assert apply(root,host,"accepted",accepted).status == 200
+        let answer = std.json.Value.parse(r#"{"answer":{"ok":true}}"#)?
+        resume.worker = true
+        resume.session = "ses_worker"
+        resume.worker_owner = "ses_other"
+        assert apply(root,resume,"workflow.answer",answer).status == 403
+        resume.worker_owner = "ses_owner"
+        assert apply(root,resume,"workflow.answer",std.json.Value.parse(r#"{"answer":{}}"#)?).status == 400
+        assert apply(root,resume,"workflow.answer",answer).status == 200
+        assert apply(root,host,"ack",sent).status == 409
+    }
+}
+
+test "a rejected answer slice keeps the question open and the accepted retry commits once" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocflow-answer")?
+        defer tmp.close_quiet()
+        let root = tmp.join("profile")?
+        std.sys.Fs.create_dir_mode(root,0o700)?
+        let dir = "$root/workflow-runs-native"
+        std.sys.Fs.create_dir_mode(dir,0o700)?
+        let scope = Scope { caller:"ui", session:"ses_one", directory:"/one", allowed:true, enabled:true,
+            policy:true, auto:"never", lead:false, worker:false, now:10, fresh:"", message:"msg_answer",
+            saved_name:"", source:"", catalog:"", approvals:[], machines:[] }
+        let run = Run { id:"wf_00000001", owner:"ses_one", directory:"/one", script:"return await ask('Q')",
+            name:"one", description:"Answer", phases:[], saved:"", panel:false, created:1, state:"waiting",
+            snapshot:"checkpoint", items:[Item { call:"wf_00000001:1", key:"q", prompt:"Q", ask:true, started:2, state:"waiting" }] }
+        let path = "$dir/${run.id}.json"
+        let original = journal(run)
+        assert !original.contains("\"usage\"")
+        assert write(path,original)
+        let input = std.json.Value.parse(r#"{"runId":"wf_00000001","key":"q","note":"yes"}"#)?
+        let host = scope.clone()
+        host.caller = "host"
+        let page = complete(root,host,"reconnect",input,Frame {})
+        assert page.status == 200 && page.body.contains("waiting")
+        let pending = complete(root,scope,"answer",input,Frame {},true)
+        assert pending.status == 202 && pending.vm.contains("yes")
+        let changed = std.json.Value.parse(r#"{"runId":"wf_00000001","key":"q","note":"no"}"#)?
+        let frame = Frame { request:pending.vm.clone(), response:r#"{"kind":"error","error":"unsupported snapshot"}"# }
+        assert complete(root,scope,"answer",changed,frame,true).status == 409
+        assert complete(root,scope,"answer",input,frame,true).status == 400
+        frame.response = ""
+        assert complete(root,scope,"answer",input,frame,true).status == 503
+        assert std.sys.Fs.read_text(path)? == original
+        frame.response = r#"{"kind":"done","changes":[{"type":"log","message":"once"}],"value":"yes"}"#
+        assert complete(root,scope,"answer",input,frame,true).status == 200
+        let committed = std.sys.Fs.read_text(path)?
+        let saved = decode_journal(committed,run.id) ?? fail std.NotFound {}
+        assert saved.state == "completed" && saved.snapshot == "" && saved.logs.len() == 1
+        assert saved.items[0].value.contains("yes") && saved.result == "\"yes\""
+        assert complete(root,scope,"answer",input,frame,true).status == 409
+        assert std.sys.Fs.read_text(path)? == committed
+        // Same pending exchange, but a stop wins before the VM responds.
+        assert write(path,original)
+        assert complete(root,scope,"stop",input,Frame {}).status == 200
+        assert complete(root,scope,"answer",input,frame,true).status == 409
+        let stopped = load(dir,run.id) ?? fail std.NotFound {}
+        assert stopped.state == "stopped" && stopped.snapshot == "" && stopped.items[0].value == ""
+    }
+}
+
+test "a round waits for approval and restart preserves the released job without duplication" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocflow-round")?
+        defer tmp.close_quiet()
+        let dir = tmp.join("runs")?
+        std.sys.Fs.create_dir_mode(dir,0o700)?
+        let run = Run { id:"wf_00000002", owner:"ses_one", directory:"/one", script:"return await nextJob()",
+            name:"round", description:"Round", phases:[], saved:"", panel:false, created:1, state:"running" }
+        let calls = std.json.Value.parse(r#"[{"call":"wf_00000002:1","op":"nextJob","payload":0}]"#)?
+        assert enqueue(mut run,calls,2) == "nextJob() needs an approved round"
+        run.plan = r#"[{"agent":"fixture","lane":"light","model":"fixture/inert","keys":["one"]}]"#
+        assert enqueue(mut run,calls,2) == "" && !ready_cursor(run)
+        let release = std.json.Value.parse(r#"{"args":{"release":["one"]}}"#)?
+        assert advance(dir,mut run,release).status == 200
+        let saved = load(dir,run.id) ?? fail std.NotFound {}
+        assert advance(dir,mut saved,release).status == 200 && ready_cursor(saved) && saved.released.len() == 1
+        let request = std.json.Value.parse(program(saved))?
+        assert text(field(request,"answers").at(0) ?? .Null,"value") == "one"
+    }
+}
+
+test "webhook admission rechecks policy after compile and keeps a single read-only delivery" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("ocflow-hook")?
+        defer tmp.close_quiet()
+        let root = tmp.join("profile")?
+        std.sys.Fs.create_dir_mode(root,0o700)?
+        std.sys.Fs.create_dir_mode("$root/workflow-runs-native",0o700)?
+        let scope = Scope { caller:"host", session:"", directory:"/one", allowed:true, enabled:true,
+            policy:true, auto:"never", lead:false, worker:false, now:10, fresh:"wf_00000003", message:"",
+            saved_name:"demo", source:"return 7", catalog:"", approvals:[], machines:[], trusted:true, delivery_id:"event" }
+        let args = r#"{"trigger":{"kind":"webhook","deliveryId":"event","provider":"github","via":"direct"}}"#
+        let key = hash("/one\0demo")
+        let input = std.json.Value.parse("{\"directory\":\"/one\",\"savedName\":\"demo\",\"script\":\"return 7\",\"args\":$args,\"readOnly\":true,\"argsLimit\":3000000,\"trigger\":{\"kind\":\"webhook\",\"index\":0,\"key\":\"$key\"}}")?
+        let pending = start_triggered(root,scope,input,Frame {})
+        assert pending.status == 202
+        let frame = Frame { request:pending.vm.clone(), response:"{\"kind\":\"compiled\",\"name\":\"demo\",\"description\":\"demo\",\"phases\":[],\"args\":$args}" }
+        scope.policy = false
+        assert start_triggered(root,scope,input,frame).status == 403
+        scope.policy = true
+        assert start_triggered(root,scope,input,frame).status == 200
+        scope.fresh = "wf_00000004"
+        assert start_triggered(root,scope,input,frame).status == 409
+        let slot = trigger_slot(root,scope) ?? fail std.NotFound {}
+        assert slot.pending == "wf_00000003"
+        let run = load("$root/workflow-runs-native",slot.pending) ?? fail std.NotFound {}
+        assert run.owner == "" && run.read_only && run.delivery_id == "event"
+        scope.caller = "ui"
+        scope.trusted = false
+        scope.source = "return 9"
+        let query = std.json.Value.parse(r#"{"directory":"/one"}"#)?
+        let history = list("$root/workflow-runs-native",scope,query)
+        assert history.status == 200
+        let row = std.json.Value.parse(history.body)?.get("runs")?.at(0)?
+        let raw = std.sys.Fs.read_text("$root/workflow-runs-native/${run.id}.json")?
+        let evidence = direct_history(raw,row,"/one") ?? fail std.NotFound {}
+        assert evidence.script == "return 7" && evidence.delivery == "event"
+        assert row.get_view("script").is_none() && row.get_view("args").is_none()
+        assert direct_history(raw,row,"/two").is_none()
+        // Without readOnly in the rule the run keeps no limit. Both kinds can
+        // park on an agent, take its answer and never lose their own limit.
+        scope.caller = "host"
+        scope.trusted = true
+        scope.source = "return 7"
+        scope.delivery_id = "second"
+        scope.approvals = [ocplacement.Approval { model:"fixture/local",target:"local" }]
+        scope.machines = [local_machine(["fixture/local"])]
+        let open = std.json.Value.parse(input.encode().replace("\"event\"","\"second\"").replace("\"readOnly\":true","\"readOnly\":false"))?
+        let next = Frame { request:start_triggered(root,scope,open,Frame {}).vm, response:frame.response.replace("\"event\"","\"second\"") }
+        assert start_triggered(root,scope,open,next).status == 200
+        for (id,delivery,limited) in [("wf_00000003","event",true),("wf_00000004","second",false)] {
+            scope.fresh = id.clone()
+            scope.delivery_id = delivery.clone()
+            assert (trigger_slot(root,scope) ?? fail std.NotFound {}).pending == id
+            let tick = std.json.Value.parse("{\"runId\":\"$id\"}")?
+            let first = apply(root,scope,"tick",tick)
+            let park = r#"{"kind":"park","snapshot":"image","changes":[],"calls":[{"op":"agent","call":"RUN:1","payload":{"prompt":"Check","occurrence":1,"options":{"model":"fixture/local","schema":{"type":"string"}}}}]}"#.replace("RUN",id)
+            assert complete(root,scope,"tick",tick,Frame { request:first.vm.clone(), response:park }).status == 200
+            // From here only the local continuation grant drives the run.
+            scope.delivery_id = ""
+            assert apply(root,scope,"tick",tick).body.contains("\"start\"")
+            let live = load("$root/workflow-runs-native",id) ?? fail std.NotFound {}
+            assert live.read_only == limited && live.count == 1 && live.items.len() == 1
+            let edited = live.clone()
+            edited.state = "waiting"
+            edited.items = []
+            assert decode_journal(journal(edited),id).is_none()
+        }
+    }
+}

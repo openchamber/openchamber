@@ -1,0 +1,157 @@
+namespace core
+
+priv fn iso_field(c: Call, obj: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = core.napi.js_type(c.env, obj)?
+    if kind == .Undefined || kind == .Null { return c.undefined() }
+    c.get(obj, key)?
+}
+
+priv fn iso_value(c: Call, value: u64, fallback: str) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = core.napi.js_type(c.env, value)?
+    if kind == .Undefined || kind == .Null { return fallback.clone() }
+    if kind == .Text { return c.text(value)? }
+    c.text(c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [value])?)?
+}
+
+priv fn iso_text(c: Call, obj: u64, key: str) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    iso_value(c, iso_field(c, obj, key)?, "")?
+}
+
+priv fn iso_values(c: Call, list: u64) -> Vec<u64> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entries: Vec<u64> = []
+    if core.napi.js_is_array(c.env, list)? {
+        for i in 0..core.napi.js_len(c.env, list)?.to_u64() {
+            entries.push(core.napi.js_at(c.env, list, i.to_u32())?)
+        }
+    }
+    entries
+}
+
+priv fn iso_strings(c: Call, list: u64) -> Vec<str> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entries: Vec<str> = []
+    for entry in iso_values(c, list)? { entries.push(iso_value(c, entry, "")?) }
+    entries
+}
+
+priv fn iso_keys(c: Call, obj: u64) -> Vec<str> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !core.napi.js_truthy(c.env, obj)? { return [] }
+    iso_strings(c, c.method(core.napi.js_global(c.env, "Object")?, "keys", [obj])?)?
+}
+
+priv fn iso_extend(mut args: Vec<str>, values: [str]) {
+    for value in values { args.push(value.clone()) }
+}
+
+priv fn iso_argv(c: Call, args: Vec<str>) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let values: Vec<u64> = []
+    for arg in args { values.push(c.string(arg)?) }
+    core.napi.js_list(c.env, values)?
+}
+
+priv const ISO_GATEWAY: str = "com.docker.network.bridge.gateway_mode_ipv4"
+priv const ISO_HOST: str = "host.docker.internal:host-gateway"
+priv const ISO_START: str = "OPENCODE_CONFIG_CONTENT"
+priv fn iso_tmp(gate: bool) -> str {
+    if gate { "rw,noexec,nosuid,size=16m" } else { "rw,exec,nosuid,size=256m" }
+}
+
+priv fn iso_limit(c: Call, value: u64, ctor: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_truthy(c.env, c.method(core.napi.js_global(c.env, "Number")?, "isSafeInteger", [value])?)? &&
+        core.napi.js_f64(c.env, value)? >= 67108864.0 { return value }
+    isolated_error(c, ctor, "invalid_memory_limit", "A space needs a memory limit of at least 67108864 bytes")?
+}
+
+pub fn isolated_memory_limit(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    iso_limit(c, c.arg(0), c.arg(1))?
+}
+
+priv fn iso_memory(mut args: Vec<str>, size: str) {
+    iso_extend(mut args, ["--memory", size.clone(), "--memory-swap", size.clone()])
+}
+
+priv fn iso_mount(mut args: Vec<str>, name: str, dest: str, readonly: bool) {
+    let flag = if readonly { ",readonly" } else { "" }
+    iso_extend(mut args, ["--mount", "type=volume,src=$name,dst=$dest$flag"])
+}
+
+pub fn isolated_container_args(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = c.text(c.arg(0))?
+    let opts = c.arg(1)
+    let layout = c.arg(2)
+    let args: Vec<str> = []
+    let labels = iso_strings(c, c.get(opts, "labelArguments")?)?
+    let network = iso_text(c, opts, "network")?
+    if kind == "inner" || kind == "outer" {
+        iso_extend(mut args, ["network", "create", "--driver", "bridge"])
+        if kind == "inner" { args.push("--internal") }
+        args.push("--ipv6=false")
+        if kind == "inner" { iso_extend(mut args, ["--opt", "$ISO_GATEWAY=isolated"]) }
+        iso_extend(mut args, labels)
+        args.push(network)
+        return iso_argv(c, args)?
+    }
+    let gate = kind == "gate"
+    let service = gate || kind == "space"
+    let fill = kind == "fill"
+    let owner = kind == "owner"
+    let user = iso_text(c, layout, "SPACE_USER")?
+    let tools = iso_text(c, layout, "TOOLS_MOUNT_PATH")?
+    let home = iso_text(c, layout, "SPACE_HOME")?
+    if service { args.push("create") } else { iso_extend(mut args, ["run", "--rm"]) }
+    if fill { args.push("--interactive") }
+    iso_extend(mut args, ["--name", iso_text(c, opts, "containerName")?])
+    iso_extend(mut args, labels)
+    if service || fill { args.push("--init") }
+    iso_extend(mut args, ["--user", if fill || owner { "0:0" } else { user.clone() }])
+    if service {
+        iso_extend(mut args, ["--read-only", "--tmpfs", "/tmp:${iso_tmp(gate)}", "--security-opt", "no-new-privileges",
+            "--cap-drop", "ALL", "--pids-limit", "512"])
+        let size = if gate { "268435456" } else {
+            iso_value(c, iso_limit(c, c.get(opts, "memoryBytes")?, c.arg(3))?, "")?
+        }
+        iso_memory(mut args, size)
+        iso_extend(mut args, ["--shm-size", "64m"])
+    } else {
+        iso_extend(mut args, ["--network", if fill { "bridge" } else { "none" }, "--cap-drop", "ALL"])
+        if owner { iso_extend(mut args, ["--cap-add", "CHOWN"]) }
+        iso_extend(mut args, ["--security-opt", "no-new-privileges", "--read-only"])
+        if fill { iso_extend(mut args, ["--tmpfs", "/tmp:rw,exec,nosuid,size=1g", "--pids-limit", "512"]) }
+    }
+    iso_extend(mut args, ["--ipc", "private", "--cgroupns", "private"])
+    if !service { iso_memory(mut args, if fill { "2147483648" } else { "134217728" }) }
+    iso_extend(mut args, ["--log-driver", "local", "--log-opt", "max-size=10m", "--log-opt", "max-file=1", "--log-opt", "compress=false"])
+    if service { iso_extend(mut args, ["--network", network]) }
+    let work = ""
+    if gate {
+        iso_extend(mut args, ["--network-alias", iso_text(c, layout, "GATEKEEPER_ALIAS")?, "--add-host", ISO_HOST.clone()])
+    } else {
+        if owner || service {
+            work = c.text(c.method(layout, "spaceWorkPath", [c.get(opts, "spaceId")?])?)?
+            iso_mount(mut args, iso_text(c, opts, "workVolume")?, work, false)
+            iso_mount(mut args, iso_text(c, opts, "homeVolume")?, home, false)
+        }
+        if !owner { iso_mount(mut args, iso_text(c, opts, "toolsVolume")?, tools, !fill) }
+    }
+    if service {
+        let env = c.get(layout, if gate { "GATEKEEPER_ENVIRONMENT" } else { "SPACE_ENVIRONMENT" })?
+        for key in iso_keys(c, env)? { iso_extend(mut args, ["--env", "$key=${iso_text(c, env, key)?}"]) }
+        let start = c.get(opts, "startConfig")?
+        let t = core.napi.js_type(c.env, start)?
+        if !gate && t != .Null && t != .Undefined { iso_extend(mut args, ["--env", "$ISO_START=${iso_value(c, start, "")?}"]) }
+    }
+    if fill { iso_extend(mut args, ["--env", "HOME=/tmp"]) }
+    args.push(iso_text(c, opts, "image")?)
+    if service {
+        iso_extend(mut args, iso_strings(c, c.get(layout, if gate { "GATEKEEPER_COMMAND" } else { "SPACE_SERVER_COMMAND" })?)?)
+    } else if owner {
+        iso_extend(mut args, [iso_text(c, layout, "IMAGE_CHOWN")?, user, work, home])
+    } else if fill {
+        iso_extend(mut args, [iso_text(c, layout, "IMAGE_NODE")?, "-e", c.text(c.arg(4))?, tools, c.text(c.arg(5))?])
+    } else {
+        let marker = r#"[ -f "$1" ] || exit 42; "#
+        marker.push(iso_text(c, layout, "IMAGE_CAT")?)
+        marker.push(r#" "$1""#)
+        iso_extend(mut args, [iso_text(c, layout, "IMAGE_SH")?, "-c", marker, "sh", iso_text(c, layout, "TOOLS_MARKER_PATH")?])
+    }
+    iso_argv(c, args)?
+}

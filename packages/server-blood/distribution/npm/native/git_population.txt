@@ -1,0 +1,6 @@
+git.populationEnv git_population_env call
+git.partialClone git_partial_clone call
+git.missingObjects git_missing_objects call
+git.recoveryTree git_recovery_tree call
+git.sameFailure git_same_failure call
+git.populationFilters git_population_filters call

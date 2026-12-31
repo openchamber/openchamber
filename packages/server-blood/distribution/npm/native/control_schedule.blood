@@ -1,0 +1,243 @@
+namespace core
+
+pub fn Call.cgiven(c: Call, v: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    !(core.napi.js_type(c.env, v)? is .Undefined)
+}
+
+pub fn Call.cflag(c: Call, obj: u64, key: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is_true(c.env, c.get(obj, key)?)?
+}
+
+pub fn Call.cfield(c: Call, obj: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    ctl_trim(c, c.copt(obj, key)?)?
+}
+
+pub fn Call.ccopy(c: Call, obj: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.cg("Object")?, "assign", [c.object()?, obj])?
+}
+
+pub fn Call.cdelete(c: Call, obj: u64, key: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(c.cg("Reflect")?, "deleteProperty", [obj, c.string(key)?])?
+}
+
+pub fn ctl_schedule_project(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let service = c.arg(0)
+    let project = c.cfield(c.arg(2), "projectId")?
+    let directory = c.cfield(c.arg(2), "directory")?
+    if !c.ct(project)? && !c.ct(directory)? {
+        if c.ct(c.arg(1))? && c.ct(c.get(service, "projectOfTask")?)? { return c.method(service, "projectOfTask", [c.arg(1)])? }
+        directory = ctl_trim(c, c.arg(3))?
+    }
+    c.method(service, "resolveProjectID", [c.co(["projectId", "directory"], [project, directory])?])?
+}
+
+priv fn ctl_invalid(c: Call, text: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.cerr(c.arg(0), 400.0, text)?
+}
+
+priv fn ctl_weekdays(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let days = core.napi.js_list(c.env, [])?
+    for part in c.citems(c.method(value, "split", [c.string(",")?])?)? {
+        let day = c.method(c.cg("Number")?, "parseInt", [c.method(part, "trim", [])?, c.number(10.0)?])?
+        let n = core.napi.js_f64(c.env, day)?
+        if !(n >= 0.0 && n <= 6.0) { return ctl_invalid(c, "weekly must contain weekdays from 0 to 6")? }
+        if !c.ct(c.method(days, "includes", [day])?)? { c.method(days, "push", [day])? }
+    }
+    c.method(days, "sort", [])?
+}
+
+priv fn ctl_schedule(c: Call, x: u64, old: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let patch = c.ct(old)?
+    let kind = ""
+    let selected = c.undefined()
+    for key in ["daily", "weekly", "once", "cron"] {
+        let value = c.get(x, key)?
+        let trimmed = ctl_trim(c, value)?
+        if patch && c.cgiven(value)? && (!kind.is_empty() || !c.ct(trimmed)?) {
+            return ctl_invalid(c, "Provide exactly one nonempty daily, weekly, once, or cron selector")?
+        }
+        if !c.ct(trimmed)? { continue }
+        if !kind.is_empty() { return ctl_invalid(c, "Provide exactly one of daily, weekly, once, or cron")? }
+        kind = key.clone()
+        selected = trimmed
+    }
+    let zone = c.cfield(x, "timezone")?
+    let time = c.cfield(x, "time")?
+    let out = old
+    if kind.is_empty() {
+        if !patch { return ctl_invalid(c, "Provide exactly one of daily, weekly, once, or cron")? }
+        if c.ct(zone)? {
+            out = c.ccopy(old)?
+            c.set(out, "timezone", zone)?
+        }
+    } else {
+        if patch && ctl_nil(c, c.get(x, "timezone")?)? { zone = c.cfield(old, "timezone")? }
+        if patch && ctl_nil(c, c.get(x, "time")?)? {
+            let previous = c.get(old, "kind")?
+            if c.cis(previous, "once")? { time = c.cfield(old, "time")? }
+            else if !c.cis(previous, "cron")? && c.clen(c.get(old, "times")?)? == 1 { time = c.cfield(c.get(old, "times")?, "0")? }
+        }
+        out = c.co(["kind"], [c.string(kind)?])?
+        if kind == "cron" { c.set(out, "cron", selected)? }
+        else if kind == "daily" { c.set(out, "times", core.napi.js_list(c.env, [selected])?)? }
+        else {
+            if !c.ct(time)? { return ctl_invalid(c, "time is required with $kind")? }
+            if kind == "once" {
+                c.set(out, "date", selected)?
+                c.set(out, "time", time)?
+            } else {
+                c.set(out, "weekdays", ctl_weekdays(c, selected)?)?
+                c.set(out, "times", core.napi.js_list(c.env, [time])?)?
+            }
+        }
+        ctl_put(c, out, "timezone", zone)?
+    }
+    if !patch || !c.cgiven(c.get(x, "time")?)? { return out }
+    if !c.ct(time)? || !c.ct(c.method(c.cre(r"^([01]\d|2[0-3]):[0-5]\d$", "")?, "test", [time])?)? {
+        return ctl_invalid(c, "time must be HH:mm")?
+    }
+    out = c.ccopy(out)?
+    let selector = c.get(out, "kind")?
+    if c.cis(selector, "once")? { c.set(out, "time", time)? }
+    else if c.cis(selector, "weekly")? && c.clen(c.get(out, "times")?)? == 1 {
+        c.set(out, "times", core.napi.js_list(c.env, [time])?)?
+    } else { return ctl_invalid(c, "time requires a once or single-time weekly schedule; provide an explicit schedule to replace other schedules")? }
+    out
+}
+
+priv fn ctl_task_budget(c: Call, x: u64, enabled: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let budget = c.get(x, "goalTokenBudget")?
+    if !c.cgiven(budget)? { return }
+    if !enabled { ctl_invalid(c, "goalTokenBudget requires goal")? }
+    if !c.ct(c.method(c.cg("Number")?, "isSafeInteger", [budget])?)? || core.napi.js_f64(c.env, budget)? < 1000.0 || core.napi.js_f64(c.env, budget)? > 100000000.0 {
+        let _ = ctl_invalid(c, "goalTokenBudget must be from 1000 to 100000000")?
+    }
+}
+
+priv fn ctl_bool_fields(c: Call, x: u64, fields: [str]) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for field in fields {
+        let v = c.get(x, field)?
+        if c.cgiven(v)? && !(core.napi.js_type(c.env, v)? is .Bool) { ctl_invalid(c, "$field must be a boolean")? }
+    }
+}
+
+priv fn ctl_isolation(c: Call, x: u64, target: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    ctl_bool_fields(c, x, ["runInWorktree", "cleanupWorktree"])?
+    let branch = c.get(x, "baseBranch")?
+    let named = c.ct(ctl_trim(c, branch)?)?
+    if !ctl_nil(c, branch)? && !c.cis(branch, "")? && !named { ctl_invalid(c, "baseBranch must be a branch name, or empty to clear it")? }
+    let isolated = named || c.cflag(x, "runInWorktree")? || core.napi.js_same(c.env, c.get(x, "cleanupWorktree")?, c.boolean(false))?
+    if isolated && c.ct(ctl_trim(c, target)?)? {
+        let _ = ctl_invalid(c, "runInWorktree, baseBranch and cleanupWorktree are not compatible with an existing session")?
+    }
+}
+
+priv fn ctl_task_permissions(c: Call, x: u64, target: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let check = c.get(x, "check")?
+    if !ctl_nil(c, check)? && !(core.napi.js_type(c.env, check)? is .Text) { ctl_invalid(c, "check must be a string")? }
+    ctl_bool_fields(c, x, ["checkOnChange", "permissionAutoAccept"])?
+    if c.cflag(x, "permissionAutoAccept")? && c.ct(ctl_trim(c, target)?)? {
+        let _ = ctl_invalid(c, "permissionAutoAccept applies to new task sessions; an existing-session target keeps its own permission mode")?
+    }
+}
+
+priv fn ctl_model(c: Call, x: u64, exec: u64, target: u64, patch: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.get(x, "model")?
+    if patch && !c.cgiven(raw)? { return }
+    if patch { c.cdelete(exec, "variant")? }
+    if c.ct(target)? && (if patch { c.cis(raw, "")? } else { !c.cgiven(raw)? }) {
+        c.cdelete(exec, "providerID")?
+        c.cdelete(exec, "modelID")?
+        let agent = if patch { c.get(exec, "agent")? } else { c.cfield(x, "agent")? }
+        c.set(exec, "useDefaults", c.boolean(!c.ct(agent)?))?
+        return
+    }
+    let model = ctl_trim(c, raw)?
+    if !c.ct(model)? { ctl_invalid(c, "model is required")? }
+    let slash = c.method(model, "indexOf", [c.string("/")?])?
+    let pos = core.napi.js_f64(c.env, slash)?
+    if pos <= 0.0 || pos + 1.0 == c.clen(model)?.to_f64() { ctl_invalid(c, "model must be in provider/model format")? }
+    c.set(exec, "providerID", c.method(model, "slice", [c.number(0.0)?, slash])?)?
+    c.set(exec, "modelID", c.method(model, "slice", [c.number(pos + 1.0)?])?)?
+    c.cdelete(exec, "useDefaults")?
+}
+
+pub fn ctl_task(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let x = c.arg(1)
+    let old = c.arg(2)
+    let patch = c.ct(old)?
+    let file = c.copt(old, "loopFile")?
+    if c.ct(file)? { return c.cerr(c.arg(0), 409.0, "This task comes from ${c.cs(file)?}; change that file instead")? }
+    let previous = c.copt(old, "execution")?
+    let exec = c.ccopy(previous)?
+    let name = c.cfield(x, "name")?
+    if !patch && !c.ct(name)? { return ctl_invalid(c, "name is required")? }
+    if !patch || c.cgiven(c.get(x, "prompt")?)? {
+        let prompt = c.cfield(x, "prompt")?
+        if !c.ct(prompt)? { return ctl_invalid(c, if patch { "prompt cannot be empty" } else { "prompt is required" })? }
+        c.set(exec, "prompt", prompt)?
+    }
+    let target = c.get(x, "targetSessionId")?
+    let prior = c.copt(old, "targetSessionId")?
+    if patch && !c.cgiven(target)? { target = prior }
+    let trimmed = ctl_trim(c, target)?
+    ctl_model(c, x, exec, if patch { target } else { trimmed }, patch)?
+    let schedule = c.undefined()
+    if !patch {
+        ctl_task_budget(c, x, c.cflag(x, "goal")?)?
+        ctl_isolation(c, x, target)?
+        schedule = ctl_schedule(c, x, c.undefined())?
+    }
+    for key in ["variant", "agent", "check"] {
+        if !patch && key == "variant" { continue }
+        if !c.cgiven(c.get(x, key)?)? { continue }
+        let value = c.cfield(x, key)?
+        if c.ct(value)? {
+            c.set(exec, key, value)?
+            if patch && key == "agent" && (c.ct(target)? || c.ct(prior)?) { c.cdelete(exec, "useDefaults")? }
+        } else { c.cdelete(exec, key)? }
+    }
+    if patch { ctl_task_permissions(c, x, target)? }
+    let check = c.ct(c.get(exec, "check")?)?
+    let change = c.get(x, "checkOnChange")?
+    if c.cflag(x, "checkOnChange")? && !check { return ctl_invalid(c, "checkOnChange requires check")? }
+    if c.cflag(x, "checkOnChange")? || (check && !c.ct(c.copt(previous, "check")?)? && !c.cgiven(change)?) {
+        c.set(exec, "checkOnChange", c.boolean(true))?
+    } else if !check || core.napi.js_same(c.env, change, c.boolean(false))? { c.cdelete(exec, "checkOnChange")? }
+    if !patch { ctl_put(c, exec, "variant", c.cfield(x, "variant")?)? }
+    if c.cflag(x, "goal")? { c.set(exec, "goalEnabled", c.boolean(true))? }
+    else if core.napi.js_same(c.env, c.get(x, "goal")?, c.boolean(false))? {
+        c.cdelete(exec, "goalEnabled")?
+        c.cdelete(exec, "goalTokenBudget")?
+    }
+    if !patch {
+        ctl_put(c, exec, "goalTokenBudget", c.get(x, "goalTokenBudget")?)?
+        ctl_task_permissions(c, x, target)?
+    }
+    if c.cflag(x, "permissionAutoAccept")? { c.set(exec, "permissionAutoAccept", c.boolean(true))? }
+    else if c.cgiven(c.get(x, "permissionAutoAccept")?)? { c.cdelete(exec, "permissionAutoAccept")? }
+    let enabled = c.boolean(!c.cflag(x, "disabled")?)
+    let task = c.object()?
+    if patch {
+        ctl_task_budget(c, x, c.ct(c.get(exec, "goalEnabled")?)?)?
+        ctl_put(c, exec, "goalTokenBudget", c.get(x, "goalTokenBudget")?)?
+        if !c.cgiven(c.get(x, "name")?)? { name = c.get(old, "name")? }
+        else if !c.ct(name)? { return ctl_invalid(c, "name cannot be empty")? }
+        schedule = ctl_schedule(c, x, c.get(old, "schedule")?)?
+        ctl_isolation(c, x, target)?
+        if !(core.napi.js_type(c.env, c.get(x, "disabled")?)? is .Bool) { enabled = c.get(old, "enabled")? }
+        c.set(task, "id", c.get(old, "id")?)?
+        c.set(task, "targetSessionId", target)?
+    }
+    c.set(task, "name", name)?
+    c.set(task, "enabled", enabled)?
+    c.set(task, "schedule", schedule)?
+    c.set(task, "execution", exec)?
+    if !patch { ctl_put(c, task, "targetSessionId", if c.ct(trimmed)? { trimmed } else { target })? }
+    if patch || c.cflag(x, "runInWorktree")? { ctl_put(c, task, "runInWorktree", c.get(x, "runInWorktree")?)? }
+    if patch || core.napi.js_same(c.env, c.get(x, "cleanupWorktree")?, c.boolean(false))? { ctl_put(c, task, "cleanupWorktree", c.get(x, "cleanupWorktree")?)? }
+    let branch = c.cfield(x, "baseBranch")?
+    if patch && c.cgiven(c.get(x, "baseBranch")?)? && !c.ct(branch)? { branch = c.null() }
+    ctl_put(c, task, "baseBranch", branch)?
+    task
+}

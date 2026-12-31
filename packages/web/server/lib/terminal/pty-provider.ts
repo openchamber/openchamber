@@ -42,7 +42,10 @@ export const windowsPty = (pty: TerminalPty): TerminalPty => {
 async function importTerminalPty(name: TerminalBackend): Promise<TerminalPtyModule> {
   if (name === 'bun-pty') return import('bun-pty');
   if (process.platform !== 'win32') return import('node-pty');
-  return createRequire(import.meta.url)('./conpty/loader.cjs').loadWindowsPty();
+  const loader = import.meta.url.endsWith('.ts')
+    ? '../../../../host-shared/lib/terminal/conpty/loader.cjs'
+    : './conpty/loader.cjs';
+  return createRequire(import.meta.url)(loader).loadWindowsPty();
 }
 
 export async function loadTerminalPtyProvider(

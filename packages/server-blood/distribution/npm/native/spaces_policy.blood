@@ -1,0 +1,48 @@
+namespace core
+
+priv fn route_refusal(c: Call, code: str, message: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    c.set(result, "status", c.number(403.0)?)?
+    c.set(result, "code", c.string(code)?)?
+    c.set(result, "message", c.string(message)?)?
+    result
+}
+
+priv fn route_under(c: Call, path: str, name: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let routes = c.get(c.arg(2), name)?
+    for i in 0..core.napi.js_len(c.env, routes)?.to_u64() {
+        let prefix = c.text(core.napi.js_at(c.env, routes, i.to_u32())?)?
+        if path == prefix { return true }
+        prefix.push("/")
+        if path.starts_with(prefix) { return true }
+    }
+    false
+}
+
+pub fn spaces_route_policy(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let path = c.text(c.arg(0))?
+    let kind = c.text(c.arg(1))?
+    if kind == "files" || kind == "managed" {
+        let check = if kind == "files" { "filesBlocked" } else { "enterprise" }
+        if !core.napi.js_is_true(c.env, c.method(c.arg(2), check, [])?)? { return c.null() }
+        return route_refusal(c, "enterprise_mode", c.text(c.get(c.arg(2), kind)?)?)?
+    }
+    if kind == "allow" { return c.null() }
+    if kind == "routing" { return route_refusal(c, "host_only_route", "Use machine classification settings for a paired machine.")? }
+    if kind == "update" { return route_refusal(c, "host_only_route", "Check for and start a machine's update with GET node/update-check and POST node/update-install.")? }
+    if kind == "quota" { return route_refusal(c, "host_only_route", "Set up usage credentials in OpenChamber on that machine itself.")? }
+    if route_under(c, path, "internal")? { return c.get(c.arg(2), "internalRefusal")? }
+    if route_under(c, path, "host")? {
+        return route_refusal(c, "host_only_route", "This route exists on the hub only and is not forwarded to a machine.")?
+    }
+    if route_under(c, path, "desktop")? {
+        return route_refusal(c, "refused_across_boundary", "This opens a window on the computer the server runs on, so it is not sent to another machine.")?
+    }
+    if route_under(c, path, "refused")? {
+        return route_refusal(c, "refused_across_boundary", "A file of another machine is not served as a page here; open it in that machine's own window.")?
+    }
+    if kind == "write" && route_under(c, path, "readOnly")? {
+        return route_refusal(c, "node_read_only_route", "Change this on the machine itself, in its own window.")?
+    }
+    c.null()
+}

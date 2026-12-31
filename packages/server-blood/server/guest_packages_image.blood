@@ -1,0 +1,14 @@
+namespace server
+
+priv shareable extern service GuestFiles {
+    fn sync_open(dev: u64, inode: u64, root: [u8], pins: [u8]) -> i32 = "oc_sync_guest_open"
+    fn sync_reader() -> i32 = "oc_sync_guest_reader"
+    fn sync_finish(raw: i32) = "oc_sync_guest_finish"
+    fn sync_next(mut out: [u8]) -> u64 = "oc_sync_guest_next"
+    fn sync_current() -> i32 = "oc_sync_guest_current"
+    fn sync_reply(data: [u8]) = "oc_sync_guest_reply"
+    fn sync_close() = "oc_sync_guest_close"
+    fn remove(profile: std.ffi.CStr, id: std.ffi.CStr) -> i64 = "ocguest_remove"
+    fn release_tip(root: std.ffi.CStr, name: std.ffi.CStr, mut out: [u8]) -> i64 = "ocguest_release_tip"
+    fn release_blob(root: std.ffi.CStr, commit: std.ffi.CStr, path: std.ffi.CStr, mut out: [u8]) -> i64 = "ocguest_release_blob"
+}

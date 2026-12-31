@@ -1,0 +1,19 @@
+namespace server
+
+test "a wait contribution resolves the SDK defaults and keeps stop private" {
+    let raw = r#"[{"title":"  Review  ","description":"Wait for review","id":"review","stop":true}]"#
+    let types = wait_declarations(std.json.Value.parse(raw)?) ?? return assert(false)
+    assert types.len() == 1 && types[0].stop
+    assert wait_public_types(types).encode() == r#"[{"id":"review","title":"Review","description":"Wait for review","params":{},"interval":30000}]"#
+}
+
+test "invalid wait declarations cannot authorize a service" {
+    let base = r#"{"id":"merge","title":"Merge","description":"Report merge""#
+    for extra in [r#","interval":9999"#,r#","interval":3600001"#,r#","stop":false"#,
+        r#","params":{"ref":{"type":"path"}} "#,r#","params":{"1bad":{"type":"string"}} "#,
+        r#","params":{"ref":{"type":"string","required":false}} "#,r#","extra":true"#] {
+        assert wait_declarations(std.json.Value.parse("[$base$extra}]")?).is_none()
+    }
+    let one = "$base}"
+    assert wait_declarations(std.json.Value.parse("[$one,$one]")?).is_none()
+}

@@ -1,0 +1,43 @@
+namespace server
+
+// Volatile, ordered by the queue owner. A new stream never inherits a
+// previous connection's pending receipts, even within the same reactor tick.
+priv struct ScheduleNotice {
+    at: u64,
+    frame: str,
+}
+
+priv fn schedule_first(batch: Vec<ScheduleNotice>, opened: u64) -> u64 {
+    for i in 0..batch.len() {
+        if batch[i].at > opened { return i }
+    }
+    batch.len()
+}
+
+priv fn schedule_notice(raw: str, at: u64) -> Option<ScheduleNotice> {
+    let event = std.json.Value.parse(raw) ?? return .None
+    let project = (event.get("projectID") ?? .Null).as_str() ?? return .None
+    let task = (event.get("taskID") ?? .Null).as_str() ?? return .None
+    let status = (event.get("status") ?? .Null).as_str() ?? return .None
+    let ran = (event.get("ranAt") ?? .Null).as_u64() ?? return .None
+    // Every status a run can settle with, as on web.
+    let known: Vec<str> = ["running","queued","sent","error","failed","skipped","cancelled"]
+    if project.is_empty() || task.is_empty() || !known.contains(status) { return .None }
+    let fields = std.json.object()
+    fields.push("projectId",.Str(project))
+    fields.push("taskId",.Str(task))
+    fields.push("status",.Str(status))
+    fields.push("ranAt",.from_u64(ran))
+    if (event.get("sessionID") ?? .Null).as_str() is .Some(session) && !session.is_empty() {
+        fields.push("sessionId",.Str(session))
+    }
+    let frame = "{\"type\":\"openchamber:scheduled-task-ran\",\"properties\":${fields.finish().encode()}}"
+    .Some(ScheduleNotice { at,frame })
+}
+
+priv fn schedule_publish_committed(mut pending: Vec<ScheduleNotice>, events: Vec<str>, at: u64) {
+    for raw in events {
+        if pending.len() >= 256 { return }
+        if schedule_notice(raw,at) is .Some(notice) { pending.push(notice) }
+    }
+}

@@ -1,0 +1,46 @@
+namespace ocunread
+
+test "a view acknowledges the observed idle only, across retries, reconnect and deletion" {
+    let a = std.json.Value.parse(r#"{"id":"a","time":{"idle":20},"outcome":"failed"}"#)?
+    let b = std.json.Value.parse(r#"{"id":"b","time":{"idle":20}}"#)?
+    let .Some(first) = inspect(a) else { assert(false); return }
+    assert(first.unread() && first.failed_unseen)
+    let view = first.plan(.ExplicitRead, .None)
+    assert(view.id == "a" && view.view_idle == .Some(20))
+    assert(first.plan(.ExplicitRead, view.view_idle).view_idle.is_none())
+    // On a failed write the same record permits a retry.
+    assert(first.plan(.ExplicitRead, .None).view_idle == .Some(20))
+    let event = Event.Viewed { id: "a", idle: 20 }
+    let next = std.json.Value.parse(r#"{"id":"a","time":{"idle":30,"created":2}}"#)?
+    let acknowledged = apply(next, event)
+    assert(apply(acknowledged, event) == acknowledged)
+    assert(apply(acknowledged, .Viewed { id: "a", idle: 10 }) == acknowledged)
+    assert(apply(b, event) == b)
+    let .Some(later) = inspect(acknowledged) else { assert(false); return }
+    assert(later.plan(.ExplicitRead, view.view_idle).view_idle == .Some(30))
+    let restored = std.json.Value.parse(acknowledged.encode())?
+    let done = apply(restored, .Viewed { id: "a", idle: 30 })
+    let .Some(read) = inspect(done) else { assert(false); return }
+    assert(!read.unread() && read.plan(.ExplicitRead, .None).view_idle.is_none())
+    let deleted = apply(done, .Deleted("a"))
+    assert(inspect(deleted).is_none() && apply(deleted, event).is_null())
+    assert(apply(b, .Deleted("a")) == b)
+}
+
+test "manual marks coexist with views and survive a kept visit" {
+    let session = std.json.Value.parse(r#"{"id":"s","time":{"idle":9},"outcome":"failed","metadata":{"openchamber":{"markedUnread":{"at":0}}}}"#)?
+    let .Some(marked) = inspect(overlay(session, .Some(9))) else { assert(false); return }
+    assert(marked.unread() && marked.marked && !marked.failed_unseen)
+    assert(marked.plan(.MarkUnread(123), .None).mark == .Keep)
+    assert(marked.plan(.Visit { kept: true }, .None).mark == .Keep)
+    assert(marked.plan(.Visit { kept: false }, .None).mark == .Clear)
+    let explicit = marked.plan(.ExplicitRead, .None)
+    assert(explicit.mark == .Clear && explicit.view_idle.is_none())
+    let .Some(both) = inspect(session) else { assert(false); return }
+    let visit = both.plan(.Visit { kept: true }, .None)
+    assert(visit.mark == .Keep && visit.view_idle == .Some(9))
+    let .Some(fresh) = inspect(std.json.Value.parse(r#"{"id":"a","time":{}}"#)?) else { assert(false); return }
+    assert(!fresh.unread() && fresh.plan(.MarkUnread(123), .None).mark == .Set(123))
+    assert(inspect(std.json.Value.parse(r#"{"id":"s","time":{"idle":9,"archived":10}}"#)?).is_none())
+    assert(inspect(std.json.Value.parse(r#"{"id":"s","time":{"idle":9},"parentID":"p"}"#)?).is_none())
+}

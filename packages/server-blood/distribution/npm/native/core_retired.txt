@@ -1,0 +1,1 @@
+core.retirePlugins core_retire_plugins call

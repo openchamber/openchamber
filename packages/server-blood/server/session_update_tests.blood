@@ -1,0 +1,44 @@
+namespace server
+
+priv fn take_over_of(oc: str, extra: str = "") -> bool {
+    let row = std.json.Value.parse("{\"metadata\":{\"openchamber\":{\"kind\":\"operator-child\",\"parentID\":\"ses_lead\",\"authority\":\"full\",\"report\":{\"at\":1},\"goal\":{\"id\":\"g\"}$extra}}}") ?? .Null
+    chat_metadata_patch(std.json.Value.parse("{\"patch\":{\"openchamber\":$oc}}") ?? .Null, row)
+}
+
+test "a person takes a subsession over only as a whole" {
+    let links = r#""kind":null,"parentID":null,"authority":null,"report":null"#
+    let work = r#""work":{"state":"open","openedAt":42,"openedBy":"user"}"#
+    assert take_over_of("{$links,$work}")
+    assert take_over_of("{$links}")
+    assert take_over_of("{$links,\"work\":{\"state\":\"open\",\"openedAt\":42,\"doneAt\":null}}")
+    // A link left behind would keep the lead in charge.
+    assert !take_over_of(r#"{"kind":null,"parentID":null,"report":null}"#)
+    assert !take_over_of("{$links,$work}", r#","remoteOwner":{"hub":"h","sessionId":"ses_far"}"#)
+    assert take_over_of("{$links,\"remoteOwner\":null,$work}", r#","remoteOwner":{"hub":"h","sessionId":"ses_far"}"#)
+    // Nothing else travels with it.
+    for more in [r#""goal":null"#, r#""lead":{"id":"x"}"#, r#""work":{"state":"done","openedAt":42}"#,
+        r#""work":{"state":"open","openedAt":42,"openedBy":"jev"}"#, r#""work":{"state":"open","openedAt":42,"note":"x"}"#] {
+        assert !take_over_of("{$links,$more}")
+    }
+    assert !take_over_of(r#"{"kind":"workflow-agent","parentID":null,"authority":null,"report":null}"#)
+}
+
+test "an ordinary chat and a workflow agent cannot be taken over" {
+    let patch = std.json.Value.parse(r#"{"patch":{"openchamber":{"kind":null,"parentID":null}}}"#)?
+    for meta in ["{}", r#"{"openchamber":{"kind":"workflow-agent","parentID":"ses_lead"}}"#, r#"{"openchamber":{"kind":"operator-child"}}"#] {
+        assert !chat_metadata_patch(patch, std.json.Value.parse("{\"metadata\":$meta}")?)
+    }
+}
+
+test "marks of the person's own are saved on any chat, links to other chats are not" {
+    let row = std.json.Value.parse(r#"{"metadata":{"openchamber":{"turnSigns":{"at":1}}}}"#)?
+    for oc in [r#"{"work":{"state":"done","doneAt":5},"turnSigns":null}"#, r#"{"work":{"state":"open","openedAt":5,"openedBy":"user"}}"#,
+        r#"{"workTitle":{"title":"Mine","by":"user"}}"#, r#"{"pinnedAt":5}"#, r#"{"context_obligatory_messages":[]}"#] {
+        assert chat_metadata_patch(std.json.Value.parse("{\"patch\":{\"openchamber\":$oc}}")?, row)
+    }
+    for oc in [r#"{"turnSigns":null}"#, r#"{"lead":{"id":"x"},"pinnedAt":5}"#, r#"{"kind":"operator-child"}"#, r#"{"parentID":null}"#,
+        r#"{"reviewSessionID":"ses_x"}"#, r#"{"reviewFlow":null}"#, r#"{"goal":"x"}"#] {
+        assert !chat_metadata_patch(std.json.Value.parse("{\"patch\":{\"openchamber\":$oc}}")?, row)
+    }
+    assert !chat_metadata_patch(std.json.Value.parse(r#"{"patch":{"hidden":true,"openchamber":{"pinnedAt":5}}}"#)?, row)
+}

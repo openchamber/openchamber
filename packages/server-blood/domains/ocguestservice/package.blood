@@ -1,0 +1,4 @@
+Package {
+    name: "ocguestservice"
+    deps: [Dep { name: "ocguest" }]
+}

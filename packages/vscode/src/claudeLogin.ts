@@ -1,6 +1,6 @@
-import type { LegacyAuthFile } from '../../web/server/lib/opencode/auth.js';
-import { findClaudeCredential, readClaudeCredentialContext, readOpenCodeCredential } from '../../web/server/lib/quota/providers/claude/auth.js';
-import { isLoopbackBindHost } from '../../web/server/lib/security/bind-host.js';
+import type { LegacyAuthFile } from '../../host-shared/lib/opencode/auth.js';
+import { findClaudeCredential, readClaudeCredentialContext, readOpenCodeCredential } from '../../host-shared/lib/quota/providers/claude/auth.js';
+import { isLoopbackBindHost } from '../../host-shared/lib/security/bind-host.js';
 
 const OPENCODE_LOGIN_ONLY = { configDir: null, error: null };
 

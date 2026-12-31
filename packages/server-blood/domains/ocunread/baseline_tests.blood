@@ -1,0 +1,80 @@
+namespace ocunread
+
+priv fn persistence() needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let temp = std.r#test.TempDir.with_prefix("ocunread")?
+    defer temp.close_quiet()
+    let dir = temp.join("profile")?
+    check_persistence(dir, temp.join("other")?)?
+}
+
+priv fn check_persistence(dir: str, second: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = std.path.join(dir, "sessions-unread.json")
+    let first = Baseline.new(dir)
+    assert(first.get(500).status == .Stored)
+    assert(std.sys.Fs.read(path)? == std.bytes.of_str(r#"{"since":500}"#))
+    let restart = Baseline.new(dir)
+    assert(restart.get(9000).since == .Some(500))
+    let other = Baseline.new(second)
+    assert(other.get(9000).since == .Some(9000))
+    for bad in ["{ broken", "[]", "{}", r#"{"since":"42"}"#, r#"{"since":0}"#, r#"{"since":-1}"#,
+        r#"{"since":2.5}"#, r#"{"since":9007199254740992}"#, r#"{"since":1,"since":null}"#] {
+        std.sys.write_text(path, bad)?
+        let reader = Baseline.new(dir)
+        assert(reader.get(1000).status == .Corrupt)
+        assert(std.sys.Fs.read(path)? == std.bytes.of_str(bad))
+        std.sys.write_text(path, r#"{"since":1,"since":5e2}"#)?
+        assert(reader.get(1000).since.is_none())
+    }
+    std.sys.Fs.rename(path, "$path.saved")?
+    std.sys.Fs.create_dir(path)?
+    let retry = Baseline.new(dir)
+    assert(retry.get(1000).status == .Retry)
+    std.sys.Fs.rename(path, "$path.obstacle")?
+    std.sys.Fs.rename("$path.saved", path)?
+    assert(retry.get(1001).since == .Some(500))
+}
+
+test "save once, reopen, leave corruption alone and retry read errors" {
+    provide { std.sys.Host } {
+        assert((try persistence()).is_ok())
+    }
+}
+
+priv fn denial() needs { std.sys.Fs, std.sys.Env, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let temp = std.r#test.TempDir.with_prefix("ocunread-denied")?
+    defer temp.close_quiet()
+    let dir = temp.join("profile")?
+    std.sys.Fs.create_dir_mode(dir, 0o700)?
+    let path = std.path.join(dir, "sessions-unread.json")
+    let target = temp.join("target")?
+    check_denial(dir, path, target)?
+}
+
+priv fn check_denial(dir: str, path: str, target: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    std.sys.write_text(target, r#"{"since":90}"#)?
+    std.os.symlink(target, path)?
+    let reader = Baseline.new(dir)
+    assert(reader.get(1000).status == .Retry)
+    std.os.unlink(path)?
+    if std.os.current_euid() == .Some(0) { return }
+    let fd = std.os.open(dir, std.os.O_RDONLY, 0)?
+    let attempt = {
+        defer std.os.close_quiet(move fd)
+        let handle = fd.borrow().raw_fd()
+        std.os.fchmod(handle, 0o500)?
+        let result = reader.get(1001)
+        std.os.fchmod(handle, 0o700)?
+        result
+    }
+    assert(attempt.status == .Volatile && attempt.since == .Some(1001))
+    assert(reader.get(1002) == attempt && !std.sys.Fs.exists(path)?)
+    let restart = Baseline.new(dir)
+    assert(restart.get(1003).status == .Stored)
+}
+
+test "refuse symlinks and keep the first baseline in memory on a denied save" {
+    provide { std.sys.Host, std.os.Libc } {
+        let result: Option<()> = try denial()
+        assert(result.is_some())
+    }
+}

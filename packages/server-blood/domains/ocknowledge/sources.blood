@@ -1,0 +1,360 @@
+namespace ocknowledge
+
+pub struct Sources {
+    pub profile: str
+    pub root: str
+    pub memory_enabled: bool = false
+    pub now_ms: u64
+    pub checkout: bool = false
+    pub storage_id: Option<str> = .None
+}
+
+@derive(Copy)
+priv struct Unreadable {}
+
+pub fn project_root(directory: str, managed: Vec<str>, configured: Vec<str>, primary: Option<str>) -> str {
+    let path = clean(directory)
+    if path.is_empty() { return "" }
+    let resolved = ocdirlock.normalized(path)
+    if resolved.is_empty() { return "" }
+    for candidate in managed {
+        let root = ocdirlock.normalized(clean(candidate))
+        if !ocdirlock.rooted(root) { continue }
+        let prefix = if root == ocdirlock.top(root) { root.clone() } else { "$root/" }
+        if resolved == root || (resolved.starts_with(prefix) && !resolved.starts_with("${prefix}..")) { return root }
+    }
+    for candidate in configured {
+        if ocdirlock.normalized(clean(candidate)) == resolved { return resolved }
+    }
+    if primary is .Some(main) {
+        let root = clean(main)
+        if !root.is_empty() { return ocdirlock.normalized(root) }
+    }
+    resolved
+}
+
+pub fn project_id(root: str) -> str {
+    let path = clean(root).replace("\\", "/")
+    if path.is_empty() { return "" }
+    let end = path.len()
+    while end > 1 && path.byte(end - 1) == '/' { end -= 1 }
+    "path_${std.enc.base64_str(path[0..end], .UrlNoPad)}"
+}
+
+priv fn stem(id: str) -> str {
+    if id.len() <= 200 { return id.clone() }
+    "path_sha256_${std.enc.hex_32(std.crypto.sha256(id))}"
+}
+
+priv fn get_field(value: std.json.Value, key: str) -> std.json.Value {
+    if value.get_view(key) is .Some(v) { return v.to_owned() }
+    .Null
+}
+
+priv fn text(value: std.json.Value, key: str) -> str {
+    clean(get_field(value, key).as_str() ?? "")
+}
+
+// The caller binds stable profile and checkout roots. Do not follow links
+// in project settings, knowledge files or a repository's custom plans path.
+priv fn present(path: str) -> bool needs { std.sys.Fs } fails { Unreadable } {
+    if !ocdirlock.accepted(path) || path.contains("\u{0}") { fail Unreadable {} }
+    for prefix in ocdirlock.levels(path) {
+        if prefix.ends_with("/.") || prefix.ends_with("/..") { fail Unreadable {} }
+        let info = std.sys.Fs.lstat(prefix) catch {
+            std.sys.IoError { kind: .NotFound, .. } => return false,
+            std.sys.IoError { .. } => fail Unreadable {},
+        }
+        if info.kind is .Symlink { fail Unreadable {} }
+    }
+    true
+}
+
+priv fn read_text(path: str) -> Option<str> needs { std.sys.Fs } fails { Unreadable } {
+    if !present(path)? { return .None }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 16777216) ?? fail Unreadable {}
+    .Some(bytes.to_str() ?? fail Unreadable {})
+}
+
+priv fn json_file(path: str) -> Option<std.json.Value> needs { std.sys.Fs } fails { Unreadable } {
+    let .Some(raw) = read_text(path)? else { return .None }
+    let doc = std.json.Doc.parse_with(raw, std.json.ParseOptions { max_depth: 1024 }) ?? fail Unreadable {}
+    if !doc.root().is_object() { fail Unreadable {} }
+    .Some(doc.to_value())
+}
+
+priv fn git_id(id: str) -> bool {
+    if id.len() != 36 || !id.starts_with("git_") { return false }
+    for i in 4..36 {
+        let c = id.byte(i)
+        if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+priv fn storage_key(src: Sources, id: str) -> str needs { std.sys.Fs } fails { Unreadable } {
+    if src.storage_id is .Some(key) {
+        if key == id || git_id(key) { return key.clone() }
+        fail Unreadable {}
+    }
+    let registry = json_file("${src.profile}/project-identities.json") ?? .None
+    let .Some(data) = registry else { return id.clone() }
+    if get_field(data, "version").as_u64() != .Some(1) { return id.clone() }
+    let record = get_field(get_field(data, "projects"), id)
+    let identity = get_field(record, "identity")
+    let key = get_field(identity, "id").as_str() ?? ""
+    if !git_id(key) || get_field(identity, "kind").as_str() != .Some("git") { return id.clone() }
+    if identity.get_view("upstream") is .Some(upstream) {
+        if (upstream.as_str() ?? "").is_empty() { return id.clone() }
+    }
+    if record.get_view("pendingFrom") is .Some(from) {
+        if (from.as_str() ?? "").is_empty() { return id.clone() }
+    }
+    if record.get_view("pendingStep") is .Some(step) {
+        if step.as_u64().is_none() { return id.clone() }
+    }
+    let remote = get_field(identity, "remote")
+    if text(remote, "name").is_empty() || text(remote, "url").is_empty() ||
+        !get_field(identity, "subpath").is_str() || get_field(record, "resolvedAt").as_f64().is_none() {
+        return id.clone()
+    }
+    let .Some(config) = record.get_view("gitConfig") else { return id.clone() }
+    if !config.is_null() && (text(config, "path").is_empty() ||
+        get_field(config, "mtimeMs").as_f64().is_none() || get_field(config, "size").as_f64().is_none()) {
+        return id.clone()
+    }
+    key
+}
+
+// The web stores clamp before trimming note and memory bodies. Their
+// lengths are measured in UTF-16 code units, not UTF-8 bytes.
+priv fn clipped(value: str, limit: u64) -> str {
+    let units: u64 = 0
+    let end: u64 = 0
+    for c in value.chars() {
+        units += if c > 65535 { 2 } else { 1 }
+        if units > limit { break }
+        end += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+    }
+    value[0..end].clone()
+}
+
+priv fn memory_count(path: str, limit: u64) -> Option<u64> needs { std.sys.Fs } {
+    let loaded = json_file(path) ?? return .None
+    let .Some(doc) = loaded else { return .Some(0) }
+    let list = get_field(doc, "entries")
+    if !list.is_array() { return .None }
+    let seen: Vec<str> = []
+    for i in 0..list.len() {
+        if seen.len() == limit { break }
+        let item = list.at(i) ?? .Null
+        let id = text(item, "id")
+        if id.is_empty() || seen.contains(id) || text(item, "title").is_empty() { continue }
+        if clean(clipped(get_field(item, "body").as_str() ?? "", 2000)).is_empty() { continue }
+        seen.push(id)
+    }
+    .Some(seen.len())
+}
+
+@derive(Copy)
+priv struct Row {
+    priv index: u64
+    priv created: f64
+}
+
+priv fn ordered(rows: Vec<Row>) -> Vec<Row> {
+    let sorted = rows.clone()
+    sorted.sort_by { a, b =>
+        if a.created == b.created { a.index.cmp(b.index) }
+        else if a.created > b.created { .Less } else { .Greater }
+    }
+    sorted
+}
+
+priv fn stamp(item: std.json.Value, now: u64) -> f64 {
+    let value = get_field(item, "createdAt").as_f64() ?? -1.0
+    if value < 0.0 { now.to_f64() } else { value }
+}
+
+priv fn notes(list: std.json.Value, now: u64) -> Vec<Note> {
+    let result: Vec<Note> = []
+    if list.as_str() is .Some(legacy) {
+        let body = clean(clipped(legacy, 3000))
+        if !body.is_empty() { result.push(Note { id: "note_legacy_$now", body, created: now.to_f64() }) }
+        return result
+    }
+    if !list.is_array() { return result }
+    let seen: Vec<str> = []
+    let items: Vec<Note> = []
+    let rows: Vec<Row> = []
+    for i in 0..list.len() {
+        if items.len() >= 200 { break }
+        let item = list.at(i) ?? .Null
+        let id = text(item, "id")
+        let body = clean(clipped(get_field(item, "body").as_str() ?? "", 3000))
+        if id.is_empty() || body.is_empty() || seen.contains(id) { continue }
+        seen.push(id.clone())
+        let source = get_field(item, "origin")
+        let session = text(source, "sessionId")
+        let message = text(source, "messageId")
+        let origin: Option<Origin> = .None
+        if !session.is_empty() {
+            origin = .Some(Origin { session, message: if message.is_empty() { .None } else { .Some(message) } })
+        }
+        rows.push(Row { index: items.len(), created: stamp(item, now) })
+        items.push(Note { id, body, origin, created: stamp(item, now) })
+    }
+    for row in ordered(rows) { result.push(items[row.index].clone()) }
+    result
+}
+
+priv fn shared_dir(root: str) -> str needs { std.sys.Fs } fails { Unreadable } {
+    let setup = json_file("$root/.openchamber/project.json")?
+    let .Some(config) = setup else { return "$root/.openchamber/plans" }
+    if get_field(config, "version").as_f64() != .Some(1.0) { fail Unreadable {} }
+    let value = get_field(config, "plansDir")
+    if value.is_null() { return "$root/.openchamber/plans" }
+    let raw = clean(value.as_str() ?? "").replace("\\", "/")
+    if raw.starts_with("/") || (raw.len() > 1 && raw.byte(1) == ':') { fail Unreadable {} }
+    let dir = root.clone()
+    for part in raw.split("/") {
+        if part == ".." || part.contains("\u{0}") { fail Unreadable {} }
+        if part.is_empty() || part == "." { continue }
+        dir = std.path.join(dir, part)
+    }
+    if dir == root { fail Unreadable {} }
+    dir
+}
+
+priv fn heading(raw: str) -> str {
+    for line in raw.replace("\r", "\n").lines() {
+        let value = clean(line)
+        if value.is_empty() { continue }
+        let start: u64 = 0
+        while start < value.len() && value.byte(start) == '#' { start += 1 }
+        let title = clipped(clean(value[start..value.len()]), 160)
+        return if title.is_empty() { "Plan" } else { title }
+    }
+    "Plan"
+}
+
+priv fn shared_plans(root: str, claimed: Vec<str>, pinned: Vec<str>) -> Vec<Plan> needs { std.sys.Fs } fails { Unreadable } {
+    let dir = shared_dir(root)?
+    if !present(dir)? { return [] }
+    let entries = std.sys.Fs.list(dir) ?? fail Unreadable {}
+    let names: Vec<str> = []
+    for entry in entries {
+        if !(entry.kind is .File) || !valid_file(entry.name) || claimed.contains(entry.name) { continue }
+        if pinned.contains("shared:${entry.name}") { names.push(entry.name.clone()) }
+    }
+    names.sort()
+    let items: Vec<Plan> = []
+    let rows: Vec<Row> = []
+    for file in names {
+        let path = std.path.join(dir, file)
+        let info = std.sys.Fs.lstat(path) ?? fail Unreadable {}
+        let .Some(raw) = read_text(path)? else { continue }
+        rows.push(Row { index: items.len(), created: (info.modified.ns / 1000000).to_f64() })
+        items.push(Plan { id: "shared:$file", title: heading(raw), file: file.clone(), shared: true })
+    }
+    let result: Vec<Plan> = []
+    for row in ordered(rows) { result.push(items[row.index].clone()) }
+    result
+}
+
+priv fn valid_file(file: str) -> bool {
+    if !file.ends_with(".md") || file.len() <= 3 { return false }
+    for i in 0..file.len() {
+        let c = file.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { continue }
+        if c != '.' && c != '_' && c != '-' { return false }
+    }
+    true
+}
+
+priv fn plans(list: std.json.Value, now: u64, shared: bool, mut claimed: Vec<str>) -> Vec<Plan> {
+    let result: Vec<Plan> = []
+    if !list.is_array() { return result }
+    let seen: Vec<str> = []
+    let files: Vec<str> = []
+    let items: Vec<Plan> = []
+    let rows: Vec<Row> = []
+    for i in 0..list.len() {
+        if seen.len() >= 500 { break }
+        let item = list.at(i) ?? .Null
+        let id = text(item, "id")
+        let file = text(item, "file")
+        let linked = get_field(item, "shared").as_bool() == .Some(true)
+        let key = if linked { "shared/$file" } else { "personal/$file" }
+        if id.is_empty() || !valid_file(file) || seen.contains(id) || files.contains(key) { continue }
+        seen.push(id.clone())
+        files.push(key)
+        if linked {
+            claimed.push(file.clone())
+            if !shared { continue }
+        }
+        let title = clipped(text(item, "title"), 160)
+        rows.push(Row { index: items.len(), created: stamp(item, now) })
+        items.push(Plan { id, title: if title.is_empty() { "Plan" } else { title }, file, shared: linked })
+    }
+    for row in ordered(rows) { result.push(items[row.index].clone()) }
+    result
+}
+
+priv fn load_context(src: Sources, folder: str, id: str, pinned: Vec<str>) -> Context needs { std.sys.Fs } fails { Unreadable } {
+    let current = json_file("$folder/context.json")?
+    let config = (json_file("${src.profile}/projects/${stem(id)}.json") ?? .None) ?? .Null
+    let local = current ?? .Null
+    if local.get_view("entries").is_some() || local.get_view("lastRunAt").is_some() { fail Unreadable {} }
+    let list = if local.is_null() { get_field(config, "projectNotes") } else { get_field(local, "notes") }
+    if get_field(config, "notesTodosInRepository").as_bool() == .Some(true) {
+        if !src.checkout { fail Unreadable {} }
+        let repo = json_file("${src.root}/.openchamber/notes-todos.json")?
+        list = .Null
+        if repo is .Some(doc) {
+            for key in ["notes", "todos"] {
+                if doc.get_view(key) is .Some(value) {
+                    if !value.is_array() { fail Unreadable {} }
+                }
+            }
+            list = get_field(doc, "notes")
+        }
+    }
+    let context = Context { notes: notes(list, src.now_ms) }
+    let claimed: Vec<str> = []
+    let links = get_field(local, "plans")
+    context.plans = plans(links, src.now_ms, src.checkout, mut claimed)
+    if src.checkout {
+        let shared = shared_plans(src.root, claimed, pinned) catch {
+            Unreadable { .. } => {
+                context.shared_plans_error = true
+                claimed.clear()
+                context.plans = plans(links, src.now_ms, false, mut claimed)
+                return context
+            }
+        }
+        for plan in shared { context.plans.push(plan.clone()) }
+    }
+    context
+}
+
+pub fn read_summary(owner: Scope, metadata: Metadata, sources: Sources) -> Reply needs { std.sys.Fs } {
+    let project = Project { scope: owner.clone() }
+    if owner.directory.is_empty() { return summary(owner, metadata, project) }
+    if owner.runtime.is_empty() || !ocdirlock.accepted(sources.profile) || !ocdirlock.accepted(sources.root) ||
+        owner.project != project_id(sources.root) { return unavailable() }
+    let pins = summary_pins(owner, metadata) ?? return unavailable()
+    if !sources.memory_enabled && pins.notes.is_empty() && pins.plans.is_empty() {
+        return summary(owner, metadata, project)
+    }
+    let key = storage_key(sources, owner.project) ?? return unavailable()
+    let folder = "${sources.profile}/projects/${stem(key)}"
+    if !pins.notes.is_empty() || !pins.plans.is_empty() {
+        project.context = .Some(load_context(sources, folder, owner.project, pins.plans) ?? return unavailable())
+    }
+    if sources.memory_enabled {
+        project.global_count = memory_count("${sources.profile}/memory.json", 60)
+        project.project_count = memory_count("$folder/memory.json", 200)
+    }
+    summary(owner, metadata, project)
+}

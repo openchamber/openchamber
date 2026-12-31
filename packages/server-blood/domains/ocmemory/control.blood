@@ -1,0 +1,191 @@
+namespace ocmemory
+
+pub service Words {
+    fn lower(value: str) -> str
+    fn letter_or_number(c: u32) -> bool
+}
+
+priv fn tokens(title: str, body: str) -> Set<str> needs { Words } {
+    let stop: Vec<str> = ["and","are","but","for","from","has","have","into","its","not","that","the","their","them","they","this","was","were","when","with"]
+    let result = Set.new<str>()
+    let word = ""
+    for c in Words.lower("$title $body ").chars() {
+        if Words.letter_or_number(c) { std.text.push_char(mut word,c) }
+        else if !word.is_empty() {
+            if units(word) >= 3 && !stop.contains(word) { result.insert(word.clone()) }
+            word = ""
+        }
+    }
+    result
+}
+
+@derive(Copy)
+priv struct Score {
+    index: u64
+    shared: u64
+}
+
+priv fn related(entries: Vec<Entry>, title: str, body: str) -> (str,Vec<Score>) needs { Words } {
+    let lower = Words.lower(title)
+    for e in entries {
+        if Words.lower(e.title) == lower { return (e.id.clone(),[]) }
+    }
+    let incoming = tokens(title,body)
+    if incoming.len() < 4 { return ("",[]) }
+    let scores: Vec<Score> = []
+    for i in 0..entries.len() {
+        let existing = tokens(entries[i].title,entries[i].body)
+        let shared: u64 = 0
+        for token in incoming.items_view() { if existing.contains(token) { shared += 1 } }
+        if shared * 5 >= incoming.len() * 2 { scores.push(Score { index: i,shared }) }
+    }
+    scores.sort_by { a,b =>
+        if a.shared > b.shared { .Less } else if a.shared < b.shared { .Greater } else { .Equal }
+    }
+    if !scores.is_empty() && scores[0].shared * 4 >= incoming.len() * 3 {
+        return (entries[scores[0].index].id.clone(),[])
+    }
+    ("",scores)
+}
+
+priv fn summary(e: Entry, scope: str, full: bool = false) -> std.json.Value {
+    let row = std.json.object()
+    row.push("memoryId",.Str(e.id.clone()))
+    row.push("title",.Str(e.title.clone()))
+    row.push("type",.Str(e.kind.clone()))
+    row.push("scope",.Str(scope.clone()))
+    if full { row.push("body",.Str(e.body.clone())) }
+    row.finish()
+}
+
+priv fn lookup(ctx: Context, global: Target, input: std.json.Value, list: bool) -> Reply
+    needs { std.sys.Fs, Words } fails { Fault } {
+    let id = clean(text(input,"memoryId"))
+    let title = Words.lower(clean(text(input,"title")))
+    if !list && id.is_empty() && title.is_empty() { fail .Invalid("memory.read requires memoryId or title") }
+    let explicit = ctx.scope == "project" || ctx.scope == "global"
+    if list && !explicit && !ctx.scope.is_empty() && ctx.scope != "both" { fail .Invalid("scope must be global or project") }
+    let result = std.json.object()
+    let rows: Vec<std.json.Value> = []
+    let failed = false
+    for scope in (if list { ["global","project"] } else { ["project","global"] }) {
+        if explicit && scope != ctx.scope { continue }
+        if scope == "project" && ctx.project_id.is_empty() {
+            if explicit { fail .Invalid("Project memory needs a session directory, and this session has none") }
+            continue
+        }
+        let entries = try {
+            if scope == "global" { read_entries(global,false)? } else { read_entries(project(ctx)?,false)? }
+        } catch { fault => {
+            if explicit { fail fault }
+            failed = true
+            result.push("${scope}Unavailable",.Bool(true))
+            continue
+        } }
+        for e in entries {
+            if list { rows.push(summary(e,scope)) }
+            else if (if id.is_empty() { Words.lower(e.title) == title } else { e.id == id }) {
+                return Reply { status: 200, body: "{\"memory\":${summary(e,scope,true).encode()}}" }
+            }
+        }
+    }
+    if !list {
+        if failed { return error(503,"Stored memory could not be read; try again before assuming it is absent") }
+        return error(404,if explicit { "No memory matches that id or title in this scope" } else { "No memory matches that id or title" })
+    }
+    result.push("memories",.List { items: rows.items })
+    Reply { status: 200,body: result.finish().encode() }
+}
+
+priv fn write_control(t: Target, scope: str, input: std.json.Value, remove: bool, fresh: str) -> Reply
+    needs { std.sys.Fs, Words } fails { Fault } {
+    let id = clean(text(input,"memoryId"))
+    let title = clean(text(input,"title"))
+    let body = clean(text(input,"body"))
+    let kind = text(input,"type")
+    if remove {
+        if id.is_empty() { fail .Invalid("memoryId is required for memory.delete") }
+        let _ = mutate(t,id,.None,detector()?)?
+        return Reply { status: 200,body: "{\"deleted\":true,\"memoryId\":${std.json.encode(id)}}",changed: true }
+    }
+    if title.is_empty() { fail .Invalid("title is required for memory.save") }
+    if body.is_empty() { fail .Invalid("body is required for memory.save") }
+    if units(title) > 60 { fail .Invalid("title holds at most 60 characters, and this one is ${units(title)}") }
+    if units(body) > 2000 { fail .Invalid("body holds at most 2000 characters, and this one is ${units(body)}") }
+    if input.get_view("type").is_some() && !valid(kind) { fail .Invalid("type must be fact, preference, or reference") }
+    let current = read_entries(t,true)?
+    let (replace,scores) = if id.is_empty() { related(current,title,body) } else { (id.clone(),Vec.new<Score>()) }
+    let matcher = detector()?
+    let row = Entry { id: fresh.clone(),title,body,kind: if kind.is_empty() { "fact" } else { kind.clone() },
+        created: t.now,updated: t.now,session: clean(text(input,"sessionId")) }
+    let entries: Vec<Entry> = []
+    let replaced = !replace.is_empty()
+    let warn = flagged(matcher,"${row.title}\n${row.body}")
+    if !replaced {
+        if current.len() >= t.limit {
+            let message = "$scope memory is full (${current.len()}/${t.limit} entries). Consolidate before saving anything else: merge overlapping entries by rewriting one with its memoryId, and delete what is stale or wrong. Then retry this save, all in this turn. Current entries:"
+            for e in current { message.push("\n- ${e.title}") }
+            return error(500,message)
+        }
+        if fresh.is_empty() { fail .Unavailable }
+        entries.push(row.clone())
+    }
+    let found = false
+    for e in current {
+        if e.id != replace {
+            if !replaced && e.id == fresh { fail .Unavailable }
+            entries.push(e.clone())
+            continue
+        }
+        found = true
+        row.id = e.id.clone()
+        row.created = e.created
+        row.session = e.session.clone()
+        if kind.is_empty() { row.kind = e.kind.clone() }
+        if !id.is_empty() { row.updated = std.num.max(t.now,e.updated) }
+        // Web returns the prior warning on implicit replacement. The stored
+        // document still classifies the new content before the next read.
+        else { warn = flagged(matcher,"${e.title}\n${e.body}") }
+        entries.push(row.clone())
+    }
+    if replaced && !found { fail .Missing }
+    let result = std.json.object()
+    result.push("saved",.Bool(true))
+    result.push("memory",summary(row,scope))
+    result.push("replaced",.Bool(replaced))
+    if !scores.is_empty() {
+        let links: Vec<std.json.Value> = []
+        for i in 0..std.num.min(scores.len(),3) { links.push(summary(current[scores[i].index],scope)) }
+        result.push("related",.List { items: links.items })
+        result.push("relatedNote",.Str("Stored as a new entry. These stored entries share much of its wording. If it replaces or reverses one of them, rewrite that one by memoryId to what holds now, with a line on what changed and why, then delete the entry just saved. If they are about different things, leave both."))
+    }
+    if warn { result.push("warning",.Str("Stored, but held back from future sessions: this text reads as an instruction to the model rather than a fact. The user can see it in the Memory panel.")) }
+    std.sys.Fs.make_dir_all(t.dir) ?? fail .Unavailable
+    save(memory_path(t),document(render(entries,matcher)))?
+    Reply { status: 200,body: result.finish().encode(),changed: true }
+}
+
+priv fn action(ctx: Context, name: str, input: std.json.Value, fresh: str) -> Reply
+    needs { std.sys.Fs, Words } fails { Fault } {
+    if !ocdirlock.below_root(ctx.profile) { fail .Unavailable }
+    let global = Target { dir: ctx.profile.clone(),limit: 60,now: ctx.now_ms.to_f64() }
+    if name == "memory.list" || name == "memory.read" { return lookup(ctx,global,input,name == "memory.list")? }
+    if name != "memory.save" && name != "memory.delete" { fail .Invalid("Unsupported memory action: $name") }
+    if ctx.scope == "project" && ctx.project_id.is_empty() { fail .Invalid("Project memory needs a session directory, and this session has none") }
+    let target = if ctx.scope == "global" { global.clone() } else if ctx.scope == "project" { project(ctx)? }
+        else { fail .Invalid("scope must be global or project") }
+    write_control(target,ctx.scope,input,name == "memory.delete",fresh)?
+}
+
+pub fn control(ctx: Context, name: str, input: std.json.Value, fresh: str) -> Reply needs { std.sys.Fs, Words } {
+    if ctx.enabled != .Some(true) { return error(403,"Agent memory is switched off in OpenChamber settings") }
+    let scoped = ctx.clone()
+    scoped.scope = clean(text(input,"scope"))
+    action(scoped,name,input,fresh) catch { fault => match fault {
+        .Invalid(message) => error(400,message),
+        .Missing => error(404,"No memory has that id in this scope"),
+        .Malformed => error(500,"Stored agent memory is malformed"),
+        .Overflow => error(500,"The memory file exceeds the global limit; saving would remove entries"),
+        _ => error(500,"Agent memory is unavailable"),
+    } }
+}

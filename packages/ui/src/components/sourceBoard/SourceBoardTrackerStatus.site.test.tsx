@@ -57,7 +57,7 @@ const show = async (summary: TrackerItemSummary, onChanged: () => void) => {
     const [{ I18nProvider }, { RuntimeAPIContext }, { createWebAPIs }, { useTrackerRegistry }, { linearLikeTrackerDescriptor }, { SourceBoardTrackerStatus }] = await Promise.all([
         import('@/lib/i18n'),
         import('@/contexts/runtimeAPIContext'),
-        import('../../../../web/src/api/index'),
+        import('../../../browser/src/api/index'),
         import('@/lib/trackers/registry'),
         import('@/lib/trackers/descriptor.fixture'),
         import('./SourceBoardTrackerStatus'),

@@ -1,0 +1,90 @@
+namespace oclimit
+
+pub fn plugin_directory(assets: str, settings: std.json.Value) -> Option<str> {
+    if !configured(settings) { return .None }
+    .Some(std.path.join(assets, "limit-failover/openchamber-limit-failover"))
+}
+
+pub struct Pending {
+    pub slot: u64
+    body: std.json.Value
+}
+
+pub enum Dispatch {
+    Unmatched,
+    Immediate(Reply),
+    Queued(Pending),
+}
+
+priv fn rejected(status: u64, message: str) -> Dispatch {
+    let body = std.json.object()
+    body.push("error", .Str(message.clone()))
+    .Immediate(Reply { status: status, body: body.finish() })
+}
+
+pub struct Request {
+    pub method: str
+    pub path: str
+    pub authorization: str
+    pub body: str
+}
+
+// The host supplies the managed child's token, never the UI's bearer.
+pub fn Runtime.receive(mut r: Runtime, request: Request, token: str, now: u64) -> Dispatch {
+    let base = "/api/openchamber/limit-failover"
+    let outcome = request.path == "$base/settle"
+    if request.method != "POST" || (request.path != base && !outcome) { return .Unmatched }
+    if token == "" || !std.crypto.ct_eq(request.authorization, "Bearer $token") { return rejected(401, "Unauthorized") }
+    let limit: u64 = if outcome { 16384 } else { 262144 }
+    if request.body.len() > limit { return rejected(413, "Payload Too Large") }
+    let doc = parse(request.body)
+    if outcome {
+        let ticket = text(doc, "ticket")
+        let applied = field(doc, "applied").as_bool()
+        let borrowed = doc.get("borrowed") ?? .Bool(false)
+        if ticket == "" || applied.is_none() || !borrowed.is_bool() { return rejected(400, "Invalid outcome") }
+        return .Immediate(settle(mut r, ticket, applied ?? false, borrowed.as_bool() ?? false))
+    }
+    if text(doc, "sessionID") == "" || text(doc, "providerID") == "" || text(doc, "modelID") == "" ||
+        text(field(doc, "error"), "type") == "" { return rejected(400, "Invalid limit report") }
+    .Queued(Pending { slot: r.enqueue(now), body: doc })
+}
+
+// Resume only the head on settlement or lease expiry, with fresh settings.
+pub fn Runtime.resume(mut r: Runtime, pending: Pending, settings: std.json.Value, now: u64) -> Option<Reply> needs { std.sys.Random } {
+    if !r.ready(pending.slot, now) { return .None }
+    r.cancel(pending.slot)
+    let .Some(input) = report(pending.body, now) else { return .Some(Reply { status: 400, body: parse(r#"{"error":"Invalid limit report"}"#) }) }
+    let entropy = std.sys.Random.bytes(16) ?? return .Some(Reply { status: 500, body: .Null })
+    .Some(Reply { body: decide(mut r, input, settings, now, std.enc.hex_str(entropy)) })
+}
+
+// Feed the settled model event and session.get result to the synthetic-message port.
+pub fn owner_notice(event: std.json.Value, session: std.json.Value) -> Option<std.json.Value> {
+    let props = field(event, "properties")
+    if text(event, "type") != "openchamber:limit-failover" || text(props, "kind") != "model" { return .None }
+    let link = field(field(session, "metadata"), "openchamber")
+    let parent = text(link, "parentID")
+    if text(link, "kind") != "operator-child" || parent == "" { return .None }
+    let remote = field(link, "remoteOwner")
+    if text(remote, "hub") != "" && text(remote, "sessionId") != "" && field(remote, "hubLabel").as_str().is_some() &&
+        (remote.get("chosenByAuto") ?? .Bool(true)) == .Bool(true) { return .None }
+    let id = text(props, "sessionId")
+    let title = text(session, "title")
+    if title == "" { title = "untitled" }
+    let source = text(props, "providerId")
+    let old = text(props, "modelId")
+    let target = text(props, "toProviderId")
+    let model = text(props, "toModelId")
+    let metadata = std.json.object()
+    metadata.push("source", .Str("openchamber-model-switch"))
+    metadata.push("sessionId", .Str(id.clone()))
+    metadata.push("model", .Str("$target/$model"))
+    let body = std.json.object()
+    body.push("sessionID", .Str(parent))
+    body.push("description", .Str("Session moved to the fallback model"))
+    body.push("text", .Str("Your session $id ($title) hit the limit of $source/$old and now runs on $target/$model, the fallback model from the user's settings. Sessions you start on $source/$old before its limit resets move the same way."))
+    body.push("metadata", metadata.finish())
+    body.push("resume", .Bool(false))
+    .Some(body.finish())
+}

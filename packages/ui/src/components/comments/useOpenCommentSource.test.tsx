@@ -56,7 +56,7 @@ const render = async (runtime: RuntimeAPIs, mobile?: MobileAppActions) => {
     ));
 };
 
-const webAPIs = async () => (await import('../../../../web/src/api/index')).createWebAPIs();
+const webAPIs = async () => (await import('../../../browser/src/api/index')).createWebAPIs();
 const vscodeAPIs = async (opened: Array<[string, number | undefined]>): Promise<RuntimeAPIs> => {
     const web = await webAPIs();
     return {

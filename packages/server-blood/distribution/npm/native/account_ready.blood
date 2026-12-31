@@ -1,0 +1,38 @@
+namespace core
+
+priv fn ready_numeric(c: Call, token: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = c.text(token)?
+    if text.len() == 0 { return false }
+    for ch in text.chars() {
+        if ch < 48 || ch > 57 { return false }
+    }
+    true
+}
+
+pub fn account_ready_name(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let model = core.napi.js_is_true(c.env, c.arg(1))?
+    let raw = c.arg(0)
+    let text = if core.napi.js_type(c.env, raw)? is .Text { c.method(raw, "trim", [])? } else { c.string("")? }
+    if !core.napi.js_truthy(c.env, text)? { return c.string(if model { "Assistant" } else { "Agent" })? }
+    let words = c.method(text, "split", [c.arg(2)])?
+    let parts = core.napi.js_list(c.env, [])?
+    let length = core.napi.js_len(c.env, words)?
+    let i: u32 = 0
+    while i < length {
+        let word = core.napi.js_at(c.env, words, i)?
+        i += 1
+        if !core.napi.js_truthy(c.env, word)? { continue }
+        if model && i < length && ready_numeric(c, word)? {
+            let next = core.napi.js_at(c.env, words, i)?
+            if ready_numeric(c, next)? {
+                word = c.method(word, "concat", [c.string(".")?, next])?
+                i += 1
+            }
+        }
+        let first = c.method(word, "charAt", [c.number(0.0)?])?
+        let head = c.method(first, "toUpperCase", [])?
+        let tail = c.method(word, "slice", [c.number(1.0)?])?
+        let _ = c.method(parts, "push", [c.method(head, "concat", [tail])?])?
+    }
+    c.method(parts, "join", [c.string(" ")?])?
+}

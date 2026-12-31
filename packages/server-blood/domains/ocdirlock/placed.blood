@@ -1,0 +1,137 @@
+namespace ocdirlock
+
+// Folder names the server itself adds below a confirmed root, such as
+// "projects" or ".agents/loops". Windows may store them in another case, and
+// Node opens them there. The strict walks accept only the stored name, so look
+// that name up first. Never use this for a path a caller or launcher supplied.
+
+// The only entry that differs from `name` in ASCII case at most. An 8.3 alias
+// is never listed. Two candidates mean a case-sensitive folder: refuse both.
+priv fn listed(all: Vec<str>, name: str) -> str fails { std.os.Errno } {
+    let wanted = std.text.ascii_lower_str(name)
+    let found = ""
+    for entry in all {
+        if std.text.ascii_lower_str(entry) != wanted { continue }
+        if !found.is_empty() { fail std.os.Errno { code: std.os.EINVAL } }
+        found = entry.clone()
+    }
+    if found.is_empty() { fail std.os.Errno { code: std.os.ENOENT } }
+    found
+}
+
+// A directory handle can be listed only once, so the caller's stays unread.
+priv fn entries(dir: std.os.DirFd) -> Vec<str> needs { std.os.Libc } fails { std.os.Errno } {
+    let fresh = dir.open_dir_at_nofollow(".")?
+    defer fresh.close_quiet()
+    let result: Vec<str> = []
+    for entry in fresh.list_dir()? { result.push(entry.name.clone()) }
+    result
+}
+
+priv fn identical(a: std.os.DirFd, b: std.os.DirFd) -> bool needs { std.os.Libc } {
+    same(a.borrow().fstat() ?? return false, b.borrow().fstat() ?? return false)
+}
+
+// The stored name of the folder `name` in the open directory `dir`, whose own
+// stored path is `path`. ENOENT means that no spelling of it exists, so it can
+// be created. Any doubt is another error. Returns `name` outside Windows.
+pub fn settled(dir: std.os.DirFd, path: str, name: str) -> str needs { std.os.Libc } fails { std.os.Errno } {
+    if !(std.os.target() is .Windows) { return name.clone() }
+    if !named(dir.borrow(), path) { fail std.os.Errno { code: std.os.ELOOP } }
+    let leaf = listed(entries(dir)?, name)?
+    let child = dir.open_dir_at_nofollow(leaf)?
+    defer child.close_quiet()
+    let full = if path.ends_with("/") { "$path$leaf" } else { "$path/$leaf" }
+    if !named(child.borrow(), full) { fail std.os.Errno { code: std.os.ELOOP } }
+    // Windows must resolve the server's spelling to this same folder. In a
+    // case-sensitive folder it does not.
+    let given = dir.open_dir_at_nofollow(name) catch {
+        std.os.Errno { .. } => { fail std.os.Errno { code: std.os.EINVAL } },
+    }
+    defer given.close_quiet()
+    if !identical(child, given) { fail std.os.Errno { code: std.os.EINVAL } }
+    leaf
+}
+
+// "$root/$tail" with the stored names of `tail`. `root` must already be exact.
+// Missing folders keep the server's spelling. The result is only text: open it
+// with `descend` or `reach`, which check it again.
+pub fn placed(root: str, tail: str) -> str needs { std.os.Libc } fails { std.os.Errno } {
+    if !(std.os.target() is .Windows) { return "$root/$tail" }
+    // Only a drive root may end with a slash. `reach` refuses any other.
+    let at = if root.ends_with("/") { root[0..root.len() - 1].clone() } else { root.clone() }
+    let here = root.clone()
+    let missing = false
+    for part in tail.split("/") {
+        if !missing {
+            let dir = reach(here) catch {
+                std.os.Errno { code } => {
+                    if code != std.os.ENOENT { fail std.os.Errno { code } }
+                    return "$at/$tail"
+                },
+            }
+            defer dir.close_quiet()
+            let leaf = settled(dir, here, part) catch {
+                std.os.Errno { code } => {
+                    if code != std.os.ENOENT { fail std.os.Errno { code } }
+                    missing = true
+                    part.clone()
+                },
+            }
+            at.push("/$leaf")
+        } else { at.push("/$part") }
+        here = at.clone()
+    }
+    at
+}
+
+// Fails unless `dir` is still stored as exactly `path`. Does nothing outside
+// Windows, where opening each name without following links is already exact.
+pub fn exact(dir: std.os.DirFd, path: str) needs { std.os.Libc } fails { std.os.Errno } {
+    if (std.os.target() is .Windows) && !named(dir.borrow(), path) { fail std.os.Errno { code: std.os.ENOENT } }
+}
+
+// Fails when another spelling of `name` exists, so that creating `name` in a
+// case-sensitive folder cannot leave two. Does nothing outside Windows.
+pub fn vacant(dir: std.os.DirFd, name: str) needs { std.os.Libc } fails { std.os.Errno } {
+    if !(std.os.target() is .Windows) { return }
+    for entry in entries(dir)? {
+        if std.text.ascii_lower_str(entry) == std.text.ascii_lower_str(name) { fail std.os.Errno { code: std.os.EINVAL } }
+    }
+}
+
+// `path` with the stored name of its last folder, when the server chose that
+// name and only the folders above it are confirmed.
+pub fn own(path: str) -> str needs { std.os.Libc } fails { std.os.Errno } {
+    if !(std.os.target() is .Windows) { return path.clone() }
+    if !below_root(path) { fail std.os.Errno { code: std.os.EINVAL } }
+    let all = names(path)
+    let leaf = all[all.len() - 1].clone()
+    let cut = path.len() - leaf.len()
+    placed(if cut == top(path).len() { top(path) } else { path[0..cut - 1].clone() }, leaf)?
+}
+
+// Opens an absolute folder and creates its missing parts for this user only. An
+// existing part must have exactly the stored name, as in `descend`.
+pub fn prepared(path: str) -> std.os.DirFd needs { std.os.Libc } fails { std.os.Errno } {
+    let dir = start(path)?
+    errdefer dir.close_quiet()
+    let steps = levels(path)
+    let depth: u64 = 0
+    for part in names(path) {
+        let next = dir.open_dir_at_nofollow(part) catch {
+            std.os.Errno { code } => {
+                if code != std.os.ENOENT { fail std.os.Errno { code } }
+                vacant(dir, part)?
+                make_private(dir, part)?
+                dir.open_dir_at_nofollow(part)?
+            },
+        }
+        dir.close_quiet()
+        dir = next
+        // Before anything is created below another case or an 8.3 alias.
+        exact(dir, steps[depth])?
+        depth += 1
+    }
+    dir
+}

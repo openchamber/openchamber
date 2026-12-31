@@ -1,0 +1,196 @@
+namespace core
+
+priv fn projection_invalidate(c: Call, data: u64, name: str, id: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(c.get(data, name)?, "invalidate", [c.get(data, "dirty")?, id])?
+}
+
+priv fn direction_revision(c: Call, state: u64, digest: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let complete = c.lead_invoke(state, "complete", [])?
+    let version = c.method(chat_db(c, state)?, "get", [c.string("PRAGMA data_version")?])?
+    c.lead_json(core.napi.js_list(c.env, [event_field(c, digest, "updatedAt")?, event_field(c, digest, "tracks")?, complete, event_field(c, version, "data_version")?])?)?
+}
+
+priv fn direction_read(c: Call, state: u64, owner: u64, digest: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = c.lead_at(c.get(state, "cache")?, owner)?
+    if c.lead_truth(entry)? && c.lead_same(c.get(entry, "revision")?, direction_revision(c, state, digest)?)? { return c.get(c.get(entry, "state")?, "records")? }
+    direction_records(c, state, owner, digest)?
+}
+
+priv fn projection_remote(c: Call, state: u64, owner: u64, data: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let remote = c.get(data, "remote")?
+    if !c.lead_flag(remote, "size")? { return true }
+    let query = "${direction_workers()} AND member IN (SELECT value FROM json_each(?))"
+    let rows = c.lead_sql(chat_db(c, state)?, "all", query, [owner, c.lead_json(core.napi.js_list(c.env, c.lead_iter(remote)?)?)?])?
+    if activity_size(c, rows)?.to_f64() != c.lead_num(remote, "size")? { return false }
+    let workers = c.get(data, "workers")?
+    for row in folder_rows(c, rows)? {
+        let next = c.method(c.get(c.get(state, "api")?, "worker")?, "parse", [row])?
+        let key = c.get(next, "member")?
+        if c.lead_has(c.get(data, "closedDelegations")?, key)? { c.set(next, "settled", c.boolean(true))? }
+        let old = c.lead_at(workers, key)?
+        if !c.lead_truth(old)? || index_diff(c, old, next, ["parent", "pool", "born"])? { return false }
+        c.lead_put(workers, key, next)?
+        projection_invalidate(c, data, "dependencies", key)?
+    }
+    let _ = c.method(remote, "clear", [])?
+    c.set(data, "usageDirty", c.boolean(true))?
+    true
+}
+
+priv fn projection_usage(c: Call, cache: u64, entry: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.get(entry, "id")?
+    for owner in team_keys(c, cache)? {
+        let data = c.get(c.lead_at(cache, owner)?, "state")?
+        let worker = c.lead_at(c.get(data, "workers")?, id)?
+        if c.lead_same(owner, id)? {
+            c.set(data, "lead", entry)?
+            c.set(data, "usageDirty", c.boolean(true))?
+        } else if c.lead_truth(worker)? {
+            if !c.lead_same(c.get(worker, "born")?, c.get(entry, "created")?)? || !c.lead_same(c.get(worker, "pool")?, roster_nullable(c, entry, "poolId")?)? {
+                c.lead_delete(cache, owner)?
+                continue
+            }
+            if index_diff(c, worker, entry, ["tokens", "cacheReadTokens", "cost"])? { c.set(data, "usageDirty", c.boolean(true))? }
+            for field in ["tokens", "cacheReadTokens", "cost", "idle"] { c.set(worker, field, c.get(entry, field)?)? }
+            c.set(worker, "title", if c.lead_flag(entry, "title")? { c.get(entry, "title")? } else { c.null() })?
+            projection_invalidate(c, data, "dependencies", id)?
+        }
+    }
+}
+
+priv fn direction_change(c: Call, cache: u64, change: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !c.lead_truth(change)? { let _ = c.method(cache, "clear", [])?; return }
+    let before = c.get(change, "before")?
+    let after = c.get(change, "after")?
+    if c.lead_truth(before)? && c.lead_truth(after)? && !index_diff(c, before, after, ["parentID", "archived", "leadDirectory"])? {
+        if index_diff(c, before, after, ["title"])? { projection_usage(c, cache, after)? }
+        return
+    }
+    for owner in team_keys(c, cache)? {
+        let data = c.get(c.lead_at(cache, owner)?, "state")?
+        for entry in [before, after] {
+            for field in ["id", "parentID"] {
+                let key = event_field(c, entry, field)?
+                if c.lead_truth(key)? && (c.lead_same(owner, key)? || c.lead_has(c.get(data, "workers")?, key)?) { c.lead_delete(cache, owner)? }
+            }
+        }
+    }
+}
+
+pub fn lead_direction_method(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.get(c.receiver(), "state")?
+    let method = c.lead_str(c.receiver(), "name")?
+    let cache = c.get(state, "cache")?
+    let owner = c.arg(0)
+    let key = c.arg(1)
+    match method {
+        "read" => return direction_read(c, state, owner, key)?,
+        "save" => {
+            if activity_size(c, c.arg(2))? == 0 { return c.undefined() }
+            let frame = c.lead_dict(["state", "owner", "previous", "changes", "at"], [state, owner, key, c.arg(2), c.arg(3)])?
+            let _ = c.method(chat_db(c, state)?, "transaction", [c.closure("lead.direction.save", frame)?])?
+            c.lead_delete(cache, owner)?
+        },
+        "validate" => return direction_validate(c, state, owner, key, c.arg(2))?,
+        "inventory" => return direction_inventory(c, state, owner)?,
+        "project" => return direction_project(c, state)?,
+        "observeDelegations" => {
+            c.set(state, "delegated", owner)?
+            c.set(state, "load", key)?
+        },
+        "inventoryChanged" => direction_change(c, cache, owner)?,
+        "usageChanged" => projection_usage(c, cache, owner)?,
+        "reset" => {
+            if c.lead_truth(owner)? { c.lead_delete(cache, owner)? } else { let _ = c.method(cache, "clear", [])? }
+        },
+        "activity" => {
+            if c.lead_truth(owner)? {
+                let entry = c.lead_at(cache, owner)?
+                if c.lead_truth(entry)? { c.lead_add(c.get(c.get(entry, "state")?, "changed")?, key)? }
+            } else {
+                for entry in c.lead_values(cache)? {
+                    let data = c.get(entry, "state")?
+                    if c.lead_has(c.get(data, "workers")?, key)? { c.lead_add(c.get(data, "changed")?, key)? }
+                }
+            }
+        },
+        _ => {
+            let data = event_field(c, c.lead_at(cache, owner)?, "state")?
+            if !c.lead_truth(data)? { return c.undefined() }
+            if method == "member" {
+                if c.lead_has(c.get(data, "workers")?, key)? { c.lead_add(c.get(data, "remote")?, key)? } else { c.lead_delete(cache, owner)? }
+            } else if method == "reported" {
+                let reports = c.get(data, "reports")?
+                c.lead_add(reports, key)?
+                if c.lead_num(reports, "size")? > 256.0 { c.lead_delete(cache, owner)? }
+            } else {
+                let prompts = c.get(data, "prompts")?
+                let previous = c.get(data, "superseded")?
+                if c.lead_truth(c.arg(2))? { c.lead_put(prompts, c.arg(2), key)? } else { c.lead_add(previous, key)? }
+                if c.lead_num(prompts, "size")? + c.lead_num(previous, "size")? > 256.0 { c.lead_delete(cache, owner)? }
+            }
+        },
+    }
+    c.undefined()
+}
+
+priv fn direction_project(c: Call, state: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let owner = c.arg(0)
+    let digest = c.arg(1)
+    let mode = c.arg(8)
+    let target = event_field(c, mode, "directionId")?
+    if !c.lead_flag(mode, "compact")? && !c.lead_truth(target)? {
+        let result = projection_render(c, state, direction_prepare(c, state, owner, digest)?, c.undefined(), target)?
+        return draft_pick(c, result, ["directions", "stats"])?
+    }
+    let cache = c.get(state, "cache")?
+    let revision = direction_revision(c, state, digest)?
+    let pool_key = c.lead_json(c.arg(2))?
+    let now = lead_now(c)?
+    let at = core.napi.js_f64(c.env, now)?
+    let entry = c.lead_at(cache, owner)?
+    let links = direction_links(c, state)?
+    if !c.lead_truth(entry)? || !c.lead_same(c.get(entry, "revision")?, revision)? || !c.lead_same(c.get(entry, "delegated")?, links)? || at - c.lead_num(entry, "lastRead")? > 300000.0 || !projection_remote(c, state, owner, c.get(entry, "state")?)? {
+        entry = c.lead_dict(["revision", "pools", "delegated", "state", "lastRead"], [revision, pool_key, links, direction_prepare(c, state, owner, digest)?, now])?
+    } else if !c.lead_same(c.get(entry, "pools")?, pool_key)? {
+        let data = c.get(entry, "state")?
+        for item in draft_items(c, data, "ordered")? { if activity_size(c, c.get(item, "poolIds")?)? > 0 { c.lead_add(c.get(data, "dirty")?, c.get(item, "id")?)? } }
+        c.set(entry, "pools", pool_key)?
+        c.set(entry, "detail", c.undefined())?
+    }
+    c.lead_delete(cache, owner)?
+    let data = c.get(entry, "state")?
+    let detail = c.get(entry, "detail")?
+    let memo = c.get(entry, "memo")?
+    let invalid = c.lead_flag(data, "usageDirty")?
+    for field in ["changed", "prompts", "superseded", "reports"] { if c.lead_flag(c.get(data, field)?, "size")? { invalid = true } }
+    if invalid || (c.lead_truth(detail)? && c.lead_has(c.get(data, "dirty")?, c.get(c.get(detail, "direction")?, "id")?)?) {
+        detail = c.undefined()
+        c.set(entry, "detail", detail)?
+    }
+    let version = c.string("")?
+    if c.lead_truth(target)? {
+        let sql = "SELECT (SELECT MAX(sequence) FROM lead_facts WHERE owner=?) AS fact,(SELECT MAX(sequence) FROM lead_decisions WHERE owner=?) AS decision"
+        version = c.lead_json(c.lead_sql(chat_db(c, state)?, "get", sql, [owner, owner])?)?
+    }
+    if c.lead_truth(detail)? && c.lead_same(c.get(c.get(detail, "direction")?, "id")?, target)? && c.lead_same(c.get(detail, "version")?, version)? && at >= c.lead_num(detail, "at")? && at < c.lead_num(detail, "expires")? && c.lead_truth(memo)? {
+        c.lead_put(cache, owner, entry)?
+        let row = projection_advance(c, c.get(detail, "direction")?, if c.lead_flag(detail, "advances")? { at - c.lead_num(detail, "at")? } else { 0.0 })?
+        let stats = delta_copy(c, c.get(memo, "aggregate")?)?
+        c.set(stats, "activeMs", c.arg(3))?
+        return c.lead_dict(["directions", "stats"], [core.napi.js_list(c.env, [row])?, stats])?
+    }
+    let result = projection_render(c, state, data, memo, target)?
+    detail = c.get(result, "detail")?
+    if c.lead_truth(detail)? && c.lead_num(c.lead_json(c.get(detail, "direction")?)?, "length")? <= 500000.0 {
+        c.set(detail, "version", version)?
+        c.set(entry, "detail", detail)?
+    }
+    c.set(entry, "memo", c.get(result, "memo")?)?
+    c.set(entry, "lastRead", now)?
+    if c.lead_num(c.get(data, "workers")?, "size")? <= 10000.0 && activity_size(c, c.get(data, "ordered")?)? <= 500 && core.napi.js_f64(c.env, c.method(c.get(data, "history")?, "size", [])?)? <= 50000.0 && core.napi.js_f64(c.env, c.method(c.get(data, "intervals")?, "size", [])?)? <= 100000.0 {
+        c.lead_put(cache, owner, entry)?
+        if c.lead_num(cache, "size")? > 4.0 { c.lead_delete(cache, team_keys(c, cache)?[0])? }
+    }
+    draft_pick(c, result, ["directions", "stats"])?
+}

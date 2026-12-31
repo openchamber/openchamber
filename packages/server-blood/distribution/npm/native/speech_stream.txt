@@ -1,0 +1,5 @@
+speech.cut speech_cut call
+speech.segment speech_segment call
+speech.ready speech_ready call
+speech.timeout speech_timeout call
+speech.event speech_stream_event call

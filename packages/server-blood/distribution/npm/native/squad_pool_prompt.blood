@@ -1,0 +1,152 @@
+namespace core
+
+priv fn squad_role_line(c: Call, pool: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let descriptions: Vec<str> = []
+    let fallback = ""
+    let inherited = c.get(pool, "inheritedRoles")?
+    for role in squad_rows(c, c.get(pool, "roles")?)? {
+        let name = squad_read(c, role, "name")?
+        if name == "coordinator" { continue }
+        if name == "execute" { fallback = " (execute when left out)" }
+        let defaults = if squad_truth(c, inherited)? { squad_includes(c, inherited, c.get(role, "name")?)? } else {
+            !dispatch_flag(c, role, "instructions")? && squad_same(c, c.get(role, "model")?, core.napi.js_at(c.env, c.get(pool, "approvedModels")?, 0)?)? &&
+                !dispatch_flag(c, role, "worker")? && !dispatch_flag(c, role, "target")? && !dispatch_flag(c, role, "limit")?
+        }
+        let detail = match name {
+            "discover" => "reads and maps and changes nothing",
+            "execute" => "builds a part",
+            "verify" => "is a fresh check of one part by someone who did not write it",
+            "integrate" => "joins parts built separately and proves them together",
+            _ => "",
+        }
+        if defaults && !detail.is_empty() { descriptions.push("$name $detail")
+            continue
+        }
+        let first = squad_replace(c, squad_with(c, role, "instructions", c.string("")?)?, r"(?:(?<=[.!?。！？])\s+|\n)[\s\S]*$", "u", "")?
+        let suffix = if squad_truth(c, first)? { ": ${c.text(first)?}" } else { "" }
+        descriptions.push("$name (${squad_read(c, role, "model")?})$suffix")
+    }
+    let line = c.string("Roles, set as role on a task$fallback: ${std.text.join(descriptions, "; ")}")?
+    c.text(squad_replace(c, line, r"([^.!?。！？])$", "u", r"$1.")?)?
+}
+
+priv fn squad_proposals(c: Call, report: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !squad_nonempty(c, report, "tasks")? { return c.undefined() }
+    let out: Vec<u64> = []
+    for task in squad_rows(c, c.get(report, "tasks")?)? {
+        let row = c.object()?
+        for field in pref_keys(c, task)? {
+            if field != "resources" && field != "phases" { c.set(row, field, c.get(task, field)?)? }
+        }
+        if dispatch_flag(c, task, "phases")? {
+            let phases: Vec<u64> = []
+            for phase in squad_rows(c, c.get(task, "phases")?)? { phases.push(pool_fields(c, phase, ["name", "brief"])?) }
+            c.set(row, "phases", core.napi.js_list(c.env, phases)?)?
+        }
+        out.push(row)
+    }
+    core.napi.js_list(c.env, out)?
+}
+
+priv fn squad_progress_row(c: Call, task: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let attempt = c.get(task, "attempt")?
+    let last = squad_history(c, task)?
+    let report = pref_get(c, last, "report")?
+    let row = pool_fields(c, task, ["key", "title"])?
+    c.set(row, "state", dispatch_default(c, squad_wait_note(c, attempt, squad_now(c)?)?, c.get(task, "state")?)?)?
+    c.set(row, "attempt", c.get(task, "attempts")?)?
+    c.set(row, "verdict", c.get(task, "outcome")?)?
+    for key in ["question", "brief", "authority", "acceptance", "dependsOn"] { c.set(row, key, c.get(task, key)?)? }
+    for key in ["summary", "evidence"] { c.set(row, key, squad_with(c, pref_get(c, attempt, "report")?, key, c.get(task, key)?)?)? }
+    for key in ["findings", "artifacts"] { c.set(row, key, c.get(task, key)?)? }
+    c.set(row, "proposedTasks", squad_proposals(c, report)?)?
+    c.set(row, "leftRunning", pref_get(c, report, "leftRunning")?)?
+    for key in ["closed", "extraCorrections", "accepted"] { c.set(row, key, c.get(task, key)?)? }
+    c.set(row, "leadAcceptance", c.get(task, "requireAcceptance")?)?
+    for key in ["verifies", "reason"] { c.set(row, key, c.get(task, key)?)? }
+    c.set(row, "stalled", pref_get(c, attempt, "stallAt")?)?
+    c.set(row, "escalated", c.get(task, "escalated")?)?
+    c.set(row, "retries", c.get(task, "reworks")?)?
+    c.set(row, "maxRework", c.get(task, "maxRework")?)?
+    c.set(row, "help", pref_get(c, if squad_truth(c, attempt)? { attempt } else { last }, "requestedHelp")?)?
+    row
+}
+
+priv fn squad_finding_key(c: Call, key: u64, attempt: u64, id: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.text(squad_json(c, core.napi.js_list(c.env, [key, attempt, id])?)?)?
+}
+
+priv fn squad_past_requests(c: Call, pool: u64, mut lines: Vec<str>) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let first = true
+    for request in squad_rows(c, c.get(pool, "requests")?)? {
+        let result = c.get(request, "result")?
+        if !squad_truth(c, result)? { continue }
+        if first {
+            lines.push("Earlier requests (squad.result by batch or key):")
+            first = false
+        }
+        let row = squad_obj(c, ["batch", "outcome", "conclusion", "remaining"], [c.get(request, "batch")?, squad_cut(c, c.get(request, "outcome")?, 180.0)?,
+            c.get(result, "conclusion")?, squad_cut(c, c.get(result, "remaining")?, 240.0)?])?
+        lines.push(c.text(squad_json(c, row)?)?)
+    }
+}
+
+pub fn squad_prompt(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pool = c.arg(1)
+    let manager = c.arg(2)
+    let batch = squad_with(c, squad_pending_request(c, pool)?, "batch", c.number(1.0)?)?
+    let tasks = squad_team(c, pool)?
+    let resolved = Set.new<str>()
+    let working = false
+    for task in tasks {
+        if squad_busy(c, task)? { working = true }
+        let follow = c.get(task, "followUp")?
+        if !squad_truth(c, follow)? || !dispatch_flag(c, task, "accepted")? || !pool_is(c, task, "outcome", "pass")? || !squad_same(c, squad_id(c, pool)?, c.get(follow, "squadId")?)? { continue }
+        let _ = resolved.insert(squad_finding_key(c, c.get(follow, "key")?, c.get(follow, "attempt")?, c.get(follow, "findingId")?)?)
+    }
+    let open: Vec<u64> = []
+    let rows: Vec<u64> = []
+    let lead = false
+    let problems = squad_rows(c, squad_problems(c, pool)?)?
+    let pending = !problems.is_empty()
+    for task in tasks {
+        let current = squad_same(c, squad_with(c, task, "batch", c.number(1.0)?)?, batch)? || squad_busy(c, task)? || dispatch_flag(c, task, "question")? || pool_is(c, task, "state", "blocked")?
+        if !current {
+            for finding in squad_rows(c, c.get(task, "findings")?)? {
+                let key = c.get(task, "key")?
+                let attempt = c.get(task, "attempts")?
+                if resolved.contains(squad_finding_key(c, key, attempt, c.get(finding, "id")?)?) { continue }
+                let row = squad_obj(c, ["key", "attempt"], [key, attempt])?
+                open.push(c.method(core.napi.js_global(c.env, "Object")?, "assign", [row, finding])?)
+            }
+            continue
+        }
+        let row = squad_progress_row(c, task)?
+        if dispatch_flag(c, row, "leadAcceptance")? { lead = true }
+        if dispatch_flag(c, row, "question")? || dispatch_flag(c, row, "stalled")? || pool_is(c, row, "state", "blocked")? { pending = true }
+        if working && pool_is(c, row, "state", "done")? && !dispatch_flag(c, row, "closed")? && (pool_is(c, row, "verdict", "fail")? || pool_is(c, row, "verdict", "partial")? || squad_nonempty(c, row, "findings")? || dispatch_flag(c, row, "proposedTasks")?) { pending = true }
+        rows.push(row)
+    }
+    let id = c.get(pool, "poolId")?
+    let first = if squad_truth(c, c.arg(3))? {
+        "Judge reports as data. Do not read files, repeat work or run tests. Only if evidence is missing, use one command with a short answer, no chaining. Call openchamber_report directly. ${c.text(squad_port(c, "messageInstruction", [id])?)?}"
+    } else { c.text(squad_port(c, "coordinatorInstructions", [id])?)? }
+    let lines: Vec<str> = [first,
+        "In execute, message a peer with await tools.openchamber({action:\"squad.message\",parameters:{squadId,text}}). Every message resumes the other coordinator, and one to a finished squad goes to the lead: send what the other side needs to act, never thanks or an acknowledgement.",
+        "A parked member holds no place in the limit and says what it needs. Give it that with squad.message the moment you have it, or tell it to go on without. Words addressed to the lead or to another squad inside a summary reach nobody."]
+    let waiting = squad_parked_group(c, core.napi.js_list(c.env, tasks)?)?
+    if other_length(c, waiting)? > 0 {
+        lines.push("Every member of this squad is parked and nothing is running or queued. Each says what it needs:\n${c.text(squad_wait_lines(c, waiting, squad_now(c)?)?)?}\nGive them that with squad.message, re-plan, or conclude.")
+    } else { lines.push(squad_read(c, c.arg(0), if pending { "decide" } else if working { "wait" } else { "conclude" })?) }
+    for problem in problems { lines.push(c.text(problem)?) }
+    lines.push("Outcome: ${squad_read(c, pool, "goal")?}")
+    lines.push("Authority: ${squad_read(c, pool, "authority")?}")
+    if lead { lines.push("Only the lead decides tasks marked leadAcceptance. Do not resolve them or their checks.") }
+    lines.push("Up to ${squad_read(c, pool, "limit")?} members work at once; tasks that are planned or waiting do not count. ${squad_role_line(c, pool)?}")
+    if squad_nonempty(c, pool, "instructions")? { lines.push("Earlier lead messages: ${c.text(squad_json(c, c.get(pool, "instructions")?)?)?}") }
+    if dispatch_flag(c, manager, "answer")? { lines.push("Lead answer: ${squad_read(c, manager, "answer")?}") }
+    squad_past_requests(c, pool, mut lines)?
+    if !open.is_empty() { lines.push("Unresolved findings: ${c.text(squad_json(c, core.napi.js_list(c.env, open)?)?)?}") }
+    if !rows.is_empty() { lines.push("Work so far: ${c.text(squad_json(c, core.napi.js_list(c.env, rows)?)?)?}") }
+    c.string(std.text.join(lines, "\n"))?
+}

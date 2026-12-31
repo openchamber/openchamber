@@ -1,0 +1,68 @@
+namespace server
+
+test "schedule control persists duplicate policy through two real command runs" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("oc-check-policy")?
+        defer dir.close_quiet()
+        let scope = ocschedule.Scope { owner:"owner",access:ocdispatch.Scope {
+            caller:.Human,directory:"/one",project:"p",allowed:true,now:1767225500000 } }
+        let ctx = ocschedule.Context { loops:[],directories:["/one"],timezone:"UTC",fresh_id:"t",local_execution:true,
+            targets:[ocschedule.Target { id:"ses_one",project:"p",directory:"/one",archived:false }] }
+        for (option,skip) in [("{}",true),(r#"{"checkOnChange":true}"#,true),(r#"{"checkOnChange":false}"#,false)] {
+            let p = ocschedule.Project { owner:"owner",id:"p",directory:"/one",config:std.json.Value.parse("{}")? }
+            let draft = std.json.Value.parse(r#"{"name":"digest","targetSessionId":"ses_one","cron":"*/10 * * * *","prompt":"read","check":"printf found"}"#)?
+            assert p.apply(scope,ctx,"schedule.create","",lead_merge(draft,std.json.Value.parse(option)?)).reply.status == 200
+            for run in ["first","second"] {
+                ctx.run_id = run.clone()
+                let path = std.path.join(dir.path(),"project.json")
+                std.sys.write_text(path,p.config.encode())?
+                p.config = std.json.Value.parse(std.sys.Fs.read_text(path)?)?
+                let task = loop_row(queue_value(p.config,"scheduledTasks"),"t")
+                let exec = queue_value(task,"execution")
+                assert exec.get_view("checkOnChange").is_some() == skip
+                let .Run { key,.. } = p.apply(scope,ctx,"run","t",.Null).effect else { assert false; return }
+                let result = check_command(task,dir.path())
+                assert result.unchanged == (skip && run == "second")
+                if result.unchanged {
+                    let skipped = ocdispatch.Reply { status:200,json:r#"{"status":"skipped","unchanged":true}"# }
+                    assert p.settle(scope,key,run,.None,skipped).reply.status == 200
+                    continue
+                }
+                assert result.context.contains("found")
+                assert result.digest.is_empty() == !skip
+                let patch = squad_fields([("checking",.Null),("checkDigest",if result.digest.is_empty() { .Null } else { .Str(result.digest.clone()) })])
+                p.config = lead_merge(p.config,squad_fields([("nativeScheduleClaims",squad_fields([("t",patch)]))]))
+                for status in ["queued","sent"] {
+                    let receipt = ocdispatch.Reply { status:200,json:"{\"status\":\"$status\",\"sessionId\":\"ses_one\"}" }
+                    assert p.settle(scope,key,run,.None,receipt).reply.status == 200
+                }
+            }
+        }
+    }
+}
+
+test "a scheduled command skips on unchanged output only for the same task destination" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("oc-schedule-check")?
+        defer dir.close_quiet()
+        let task = std.json.Value.parse(r#"{"execution":{"check":"printf changed","checkOnChange":true}}"#)?
+        let result = check_command(task,dir.path())
+        assert result.context == "Output of this task's check command:\n\n```\nchanged\n```"
+        assert result.digest == "8a7991e58d6ae245ac4ba29bc141833c7152fb5635b4d0fddcbdf0759bf13423"
+        let claim = squad_fields([("checkContext",.Str(result.context.clone()))])
+        let body = std.json.Value.parse(schedule_checked_payload(r#"{"content":"read","text":"read"}"#,claim))?
+        assert field_text(body,"content") == "read"
+        assert field_text(body,"text") == "read\n\n${result.context}"
+        let saved = lead_merge(task,squad_fields([("state",squad_fields([("lastCheckDigest",.Str(result.digest.clone()))]))]))
+        assert check_command(saved,dir.path()).unchanged
+        let moved = lead_merge(saved,squad_fields([("targetSessionId",.Str("ses_other"))]))
+        assert !check_command(moved,dir.path()).unchanged
+        let skip = std.json.Value.parse(r#"{"execution":{"check":"echo idle >&2; exit 1"}}"#)?
+        assert check_command(skip,dir.path()).reason == "The check found nothing to do: idle"
+        assert check_result(task,0,"  ","").context.is_empty()
+        assert check_result(task,2,"","broken").failed
+        assert check_result(task,0,"```","").context.ends_with("````\n```\n````")
+    }
+}

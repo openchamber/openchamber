@@ -1,0 +1,9 @@
+Package {
+    name: "ocevidencesource"
+    deps: [
+        Dep { name: "ocauthority" }
+        Dep { name: "ocpolicy", caps: [.Fs,.Random] }
+        Dep { name: "ocissuer", caps: [.Fs,.Random] }
+        Dep { name: "ocwindowissuer", caps: [.Fs,.Clock,.Random], allow_ffi: true }
+    ]
+}

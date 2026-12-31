@@ -1,0 +1,302 @@
+namespace server
+
+// What this server does when it runs inside an isolated space, as the servers
+// of web do there: idle-stop.ts, space-permission-default.ts and task-title.ts.
+// Only a space's container names these files. Without them nothing here runs.
+//
+// The agent can write every one of these files. It runs as the same user and
+// gains nothing by it: a changed file stops its own space, names its own task
+// or picks a mode it could set on the chat directly. A file is read again for
+// each use, and one that is missing, linked, large or malformed says nothing.
+// 2670 GET /api/openchamber/space-task-title
+priv const SPACE_TITLE: u32 = 2670
+priv const SPACE_SETTING_MAX: u64 = 1024
+priv const SPACE_IDLE_CHECK: u64 = 60000000000
+priv const SPACE_IDLE_EXIT: u8 = 75
+
+priv struct SpaceInside {
+    idle: str = "",
+    permission: str = "",
+    agent_title: str = "",
+    user_title: str = "",
+}
+
+priv fn space_inside() -> SpaceInside needs { std.sys.Env } {
+    SpaceInside {
+        idle: std.sys.Env.var("OPENCHAMBER_SPACE_IDLE_STOP_FILE") ?? "",
+        permission: std.sys.Env.var("OPENCHAMBER_SPACE_PERMISSION_DEFAULT_FILE") ?? "",
+        agent_title: std.sys.Env.var("OPENCHAMBER_SPACE_TASK_TITLE_FILE") ?? "",
+        user_title: std.sys.Env.var("OPENCHAMBER_SPACE_USER_TASK_TITLE_FILE") ?? "",
+    }
+}
+
+// Web decides everything else that differs in a space by this one file.
+priv fn space_here(config: Access) -> bool { !config.inside.idle.is_empty() }
+
+priv fn space_setting(path: str) -> std.json.Value needs { std.sys.Fs } {
+    if path.is_empty() { return .Null }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path,SPACE_SETTING_MAX) ?? return .Null
+    let doc = std.json.Value.parse(raw.to_str() ?? return .Null) ?? return .Null
+    if doc.is_object() { doc } else { .Null }
+}
+
+// The schemas of web refuse a key they do not know.
+priv fn space_only(doc: std.json.Value, names: Vec<str>) -> bool {
+    let .Object { keys, .. } = doc else { return false }
+    for i in 0..keys.len() { if !names.contains(keys.get(i)) { return false } }
+    true
+}
+
+// The hours a space may sit idle, or none when it must not stop itself.
+priv fn space_idle_hours(doc: std.json.Value) -> Option<u64> {
+    if !space_only(doc,["enabled","hours"]) || (doc.get("enabled") ?? .Null) != .Bool(true) { return .None }
+    let hours = (doc.get("hours") ?? .Null).as_f64()?
+    if !(hours >= 1.0 && hours <= 168.0) || hours.to_u64().to_f64() != hours { return .None }
+    .Some(hours.to_u64())
+}
+
+// Only sessions keep a space running. One that waits for the person counts as
+// idle, although OpenCode still calls it busy. Open terminals, windows and
+// background jobs do not count, as in web.
+priv fn space_idle_since(snapshot: std.json.Value, last: u64, now: u64) -> u64 {
+    let active = last
+    let sessions = snapshot.get("sessions") ?? .Null
+    let pending = snapshot.get("pending") ?? .Null
+    let .Object { keys, values } = sessions else { return last }
+    for i in 0..keys.len() {
+        let row = values.get(i)
+        let asks = pending.get(keys.get(i)) ?? .Null
+        let waiting = false
+        for kind in ["permissions","forms","pages"] { if (asks.get(kind) ?? .Null).len() != 0 { waiting = true } }
+        let status = field_text(row,"status")
+        let at = (row.get("lastUpdateAt") ?? .Null).as_u64() ?? 0
+        if (status == "busy" || status == "retry") && !waiting { active = now }
+        else if at > active { active = std.num.min(at,now) }
+    }
+    active
+}
+
+priv fn space_idle_over(setting: std.json.Value, active: u64, now: u64) -> bool {
+    let hours = space_idle_hours(setting) ?? return false
+    now >= active && now - active >= hours * 3600000
+}
+
+priv fn space_mode(value: std.json.Value) -> Option<ocpermissions.Mode> { ocpermissions.Mode.parse(value.as_str() ?? return .None) }
+
+priv fn space_modes(value: std.json.Value) -> Option<Vec<str>> {
+    if !value.is_array() || value.len() == 0 { return .None }
+    let out: Vec<str> = []
+    for i in 0..value.len() { out.push(space_mode(value.at(i) ?? return .None)?.name()) }
+    .Some(move out)
+}
+
+// The mode a new chat starts in. None leaves the chat asking.
+priv fn space_default_mode(doc: std.json.Value) -> Option<ocpermissions.Mode> {
+    if !space_only(doc,["mode","permissionModes"]) { return .None }
+    if doc.get_view("permissionModes") is .Some(limits) { if space_modes(limits).is_none() { return .None } }
+    space_mode(doc.get("mode") ?? return .None)
+}
+
+// The host puts its administrator's limits into the same file, because its
+// policy file is not in the container. A file that is there but broken allows
+// Ask only, as web's permission hook reads it.
+priv fn space_limits(config: Access, allowed: Option<Vec<str>>) -> Result<Option<Vec<str>>,bool> needs { std.sys.Fs } {
+    let path = config.inside.permission
+    if path.is_empty() { return .Ok(allowed.clone()) }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path,SPACE_SETTING_MAX) catch {
+        std.sys.IoError { kind, .. } => return if kind is .NotFound || kind is .NotDir { .Ok(allowed.clone()) } else { .Err(false) },
+    }
+    let doc = std.json.Value.parse(raw.to_str() ?? return .Err(false)) ?? return .Err(false)
+    if !doc.is_object() { return .Err(false) }
+    let .Some(limits) = doc.get_view("permissionModes") else { return .Ok(allowed.clone()) }
+    let modes = space_modes(limits) ?? return .Err(false)
+    if allowed is .Some(first) { modes = modes.filter { mode => first.contains(mode) } }
+    .Ok(.Some(move modes))
+}
+
+priv fn space_title_file(path: str) -> str needs { std.sys.Fs } {
+    let title = field_text(space_setting(path),"title")
+    if action_units(title) > 120 { "" } else { place_user_title(title) }
+}
+
+priv fn space_named(config: Access) -> bool { !config.inside.agent_title.is_empty() && !config.inside.user_title.is_empty() }
+
+// Every caller web lets in may read the title: the owner, a paired device and
+// a paired computer. It is the agent's proposal, never the person's own name.
+priv fn space_title_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+        return .Reply(problem(400,"Ambiguous credentials"))
+    }
+    if !valid && hub(req,config).is_none() { return .Reply(problem(401,"Authentication required")) }
+    .Proceed
+}
+
+priv fn space_title_reply(config: Access) -> http.Response needs { std.sys.Fs } {
+    if !space_named(config) { return problem(404,"This server is not inside an isolated space.") }
+    json(200,"{\"title\":${std.json.encode(space_title_file(config.inside.agent_title))}}")
+}
+
+priv fn space_of(directory: str) -> str {
+    if !directory.starts_with("/spaces/") || directory.len() < 20 { return "" }
+    let id = directory[8..20].clone()
+    if !space_ident(id) || (directory.len() > 20 && directory.byte(20) != '/') { return "" }
+    id
+}
+
+// None when the chat is not in a space, and the task is then named as usual.
+// The person's name stays. The lock keeps two names and their events in order.
+priv fn space_work_name(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, directory: str, raw: str)
+    -> Option<Result<std.json.Value,str>> needs { std.sys.Fs, std.os.Libc } {
+    if !space_named(config) { return .None }
+    let id = space_of(directory)
+    if id.is_empty() { return .None }
+    pages.with_mutex { mut p =>
+        let out = std.json.object()
+        out.push("task",.Str("space"))
+        let own = space_title_file(config.inside.user_title)
+        if !own.is_empty() {
+            out.push("title",.Str(own))
+            out.push("named",.Bool(false))
+            out.push("reason",.Str("The user named this task; keep their name."))
+            return .Some(.Ok(out.finish()))
+        }
+        let title = place_user_title(raw)
+        if title.is_empty() { return .Some(.Err("title is required")) }
+        std.os.save_atomic(config.inside.agent_title,std.bytes.of_str("{\"title\":${std.json.encode(title)}}\n")) catch {
+            std.os.Errno { .. } => return .Some(.Err("The task name could not be saved")),
+        }
+        p.routing_events.push("{\"type\":\"openchamber:space-task-title.updated\",\"properties\":{\"spaceId\":\"$id\",\"title\":${std.json.encode(title)}}}")
+        out.push("title",.Str(title))
+        out.push("named",.Bool(true))
+        .Some(.Ok(out.finish()))
+    }
+}
+
+// Saved secrets are kept on the host, where Settings lists them. The store in
+// the container belongs to the agent.
+priv fn space_secrets_refused(config: Access, body: str) -> Option<http.Response> {
+    if !space_here(config) || (std.json.Value.parse(body) ?? .Null).get_view("secrets").is_none() { return .None }
+    .Some(problem(400,"Saved secrets are kept on the host; an isolated space cannot save them"))
+}
+
+// Extensions' own waits are listed as web lists them, but nothing starts here.
+priv fn space_waits(config: Access, reply: ocdispatch.Reply) -> ocdispatch.Reply {
+    if !space_here(config) || reply.status != 200 { return reply.clone() }
+    let doc = std.json.Value.parse(reply.json) ?? return reply.clone()
+    let .Object { keys, values } = doc else { return reply.clone() }
+    let out = std.json.object()
+    for i in 0..keys.len() { out.push(keys.get(i),if keys.get(i) == "sources" { queue_list([]) } else { values.get(i).clone() }) }
+    ocdispatch.Reply { status: 200, json: out.finish().encode() }
+}
+
+// A chat that appeared while the server runs. The loop below settles its mode.
+priv struct SpaceChat {
+    id: str,
+    // The chat it was forked from.
+    source: str = "",
+}
+
+priv fn space_chat_seen(mut p: Pages, payload: std.json.Value) {
+    let kind = field_text(payload,"type")
+    if kind != "session.created" && kind != "session.forked" { return }
+    let data = payload.get("data") ?? .Null
+    let ids = event_ids(payload)
+    if ids.len() != 1 || !safe_id(ids[0]) { return }
+    let source = if kind == "session.forked" { field_text(data,"parentID") } else { "" }
+    if kind == "session.forked" && !safe_id(source) { return }
+    p.space_chats.push(SpaceChat { id: ids[0].clone(), source })
+}
+
+priv fn space_chat_row(config: Access, id: str) -> Option<std.json.Value> needs { http.Client } {
+    let reply = execute(config,"/api/session/$id",.None)?
+    if reply.status != 200 { return .None }
+    let row = (std.json.Value.parse_bytes(reply.body) ?? return .None).get("data") ?? return .None
+    if field_text(row,"id") == id { .Some(row) } else { .None }
+}
+
+priv fn space_chat_parent(row: std.json.Value) -> str {
+    let parent = field_text(row,"parentID")
+    if !parent.is_empty() { return parent }
+    field_text(queue_value(queue_value(row,"metadata"),"openchamber"),"parentID")
+}
+
+// The chat's own mode, else the nearest ancestor's.
+priv fn space_chat_effective(config: Access, id: str) -> Option<ocpermissions.Mode> needs { http.Client } {
+    let current = id.clone()
+    for _ in 0..32 {
+        if !safe_id(current) { return .None }
+        let row = space_chat_row(config,current)?
+        if ocpermissions.metadata_mode(queue_value(row,"metadata")) is .Some(mode) { return .Some(mode) }
+        current = space_chat_parent(row)
+    }
+    .None
+}
+
+// OpenCode replaces the whole metadata of a session, and a request may write it
+// at the same moment. The chat is read again after each write, so a mode that
+// was lost that way is set once more.
+priv fn space_chat_mode(config: Access, chat: SpaceChat) -> bool needs { http.Client, std.sys.Fs } {
+    for _ in 0..3 {
+        let row = space_chat_row(config,chat.id) ?? return false
+        let metadata = queue_value(row,"metadata")
+        let own = ocpermissions.metadata_mode(metadata)
+        let parent = field_text(row,"parentID")
+        let mode: Option<ocpermissions.Mode> = .None
+        if !chat.source.is_empty() {
+            if own.is_some() { return true }
+            mode = space_chat_effective(config,chat.source)
+        } else if !parent.is_empty() {
+            // A subagent follows its parent, also when that one changes later.
+            if own.is_none() || !safe_id(parent) { return true }
+            let above = space_chat_row(config,parent) ?? return false
+            if queue_value(queue_value(above,"metadata"),"permissions") != queue_value(metadata,"permissions") { return true }
+        } else {
+            if own.is_some() { return true }
+            mode = space_default_mode(space_setting(config.inside.permission))
+            if mode == .Some(.Ask) { return true }
+        }
+        if mode.is_none() && own.is_none() { return true }
+        let payload = space_mode_patch(metadata,mode)
+        if payload.len() > 1048576 { return false }
+        let write = signed_request(config,"/api/session/${chat.id}",.Some(payload),false,true) ?? return false
+        let reply = opencode_execute(write.with_max_response_bytes(16777216)) ?? return false
+        if reply.status != 204 && reply.status != 200 { return false }
+    }
+    true
+}
+
+// Everything else in the metadata stays. None takes the chat's own mode away.
+priv fn space_mode_patch(metadata: std.json.Value, mode: Option<ocpermissions.Mode>) -> str {
+    let next = std.json.object()
+    if metadata is .Object { keys, values } {
+        for i in 0..keys.len() { if keys.get(i) != "permissions" { next.push(keys.get(i),values.get(i)) } }
+    }
+    if mode is .Some(own) { next.push("permissions",squad_fields([("mode",.Str(own.name()))])) }
+    "{\"metadata\":${next.finish().encode()}}"
+}
+
+priv fn space_inside_loop(config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    server: http.ServerHandle, bells: std.sync.Shared<Bells>) needs { http.Client, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    if !space_here(config) && config.inside.permission.is_empty() { return }
+    let active = machine_time()
+    let next = std.sys.Clock.now() + SPACE_IDLE_CHECK
+    while !queue.with_mutex({ mut q => q.stopped }) {
+        for chat in pages.with_mutex({ mut p => std.mem.take(mut p.space_chats) }) {
+            if !space_chat_mode(config,chat) { std.sys.Stdio.eprintln("[permission-auto-accept] failed to apply the default mode to ${chat.id}") }
+        }
+        if space_here(config) && std.sys.Clock.now() >= next {
+            next = std.sys.Clock.now() + SPACE_IDLE_CHECK
+            let now = machine_time()
+            let doc = std.json.Value.parse(pages.with_mutex({ mut p => p.activity.sessions_json(now,ocsync.Query {}) })) ?? .Null
+            active = space_idle_since(doc,active,now)
+            if space_idle_over(space_setting(config.inside.idle),active,now) {
+                std.sys.Stdio.eprintln("[spaces] no session worked for ${(now - active) / 3600000} hours; the space stops itself")
+                pages.with_mutex { mut p => p.space_idle = true }
+                server.shutdown()
+                return
+            }
+        }
+        bells_rest(bells,.Space,pages.with_mutex({ mut p => p.space_chats.is_empty() }),10000000)
+    }
+}

@@ -1,9 +1,9 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { readEnterprisePolicy } from '../../web/server/lib/enterprise-mode.js';
-import { isRetiredBundledCliSetting } from '../../web/server/lib/opencode/bundled-opencode-server.js';
-import { parseJsonFileText } from '../../web/server/lib/shared/json-values.js';
+import { readEnterprisePolicy } from '../../host-shared/lib/enterprise-mode.js';
+import { isRetiredBundledCliSetting } from '../../host-shared/lib/opencode/bundled-opencode-server.js';
+import { parseJsonFileText } from '../../host-shared/lib/shared/json-values.js';
 import { readMachineSetting } from './machine-settings';
 import { expandTildePath } from './pathUtils';
 import { isExecutable, isKnownOpenCodeDesktopAppPath, resolveDetectedOpencodeCliPath } from './opencodeCliDiscovery';

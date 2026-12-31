@@ -67,10 +67,11 @@ export interface QueuedItem extends QueuedItemInput, QueuedCompactState {
   createdAt: number;
   clientKey?: string;
   syntheticIds?: string[];
+  promptId?: string;
   skillInstructions?: SkillInstruction[];
 }
 
-export interface PublicQueuedItem extends Omit<QueuedItem, 'context' | 'syntheticIds' | 'skillInstructions' | 'actionId' | 'attachments'> {
+export interface PublicQueuedItem extends Omit<QueuedItem, 'context' | 'syntheticIds' | 'promptId' | 'skillInstructions' | 'actionId' | 'attachments'> {
   attachments: PublicQueuedAttachment[];
 }
 
@@ -80,6 +81,7 @@ export interface SessionQueue {
 }
 
 export interface MessageQueueOptions {
+  inheritedReceipts?: ReadonlyMap<string, string>;
   globalEventHub: Pick<GlobalMessageStreamHub, 'subscribeEvent' | 'subscribeStatus'> & Partial<Pick<GlobalMessageStreamHub, 'isConnected'>>;
   buildOpenCodeUrl: (route: string, query: string) => string | URL;
   getOpenCodeAuthHeaders: () => Record<string, string>;
@@ -220,6 +222,7 @@ const storedItemSchema = z.unknown().transform((value): QueuedItem | null => {
   try {
     const item: QueuedItem = { id, createdAt: asCount(raw.createdAt) ?? Date.now(), ...parseQueuedItemInput(raw), ...restoredQueuedCompactState(asText(raw.actionId)) };
     if (isClientKey(asText(raw.clientKey))) item.clientKey = asText(raw.clientKey);
+    if (raw.promptId !== undefined) item.promptId = asText(raw.promptId);
     const syntheticIds = asList(raw.syntheticIds) ?? [];
     if (syntheticIds.length > 0 && syntheticIds.every((entry): entry is string => MESSAGE_ID_PATTERN.test(asText(entry)))) item.syntheticIds = syntheticIds;
     const skillInstructions = parseSkillInstructions(raw.skillInstructions).filter((instruction) => MESSAGE_ID_PATTERN.test(instruction.id));
@@ -299,6 +302,7 @@ const extractSessionDirectoryUpdate = (payload: QueueRecord) => {
 };
 
 export function createMessageQueueRuntime({
+  inheritedReceipts,
   globalEventHub,
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
@@ -333,16 +337,18 @@ export function createMessageQueueRuntime({
   const runtimeStartedAt = now();
 
   const sending = new Map<string, string>();
+  const activeDispatches = new Set<Promise<void>>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   const failures = createSendFailures({ now, retryDelayMs, scheduledMaxAttempts });
   const abortedAt = new Map<string, number>();
   const directories = new Map<string, string | undefined>();
-  const enqueueCancels = createEnqueueCancels();
+  const enqueueCancels = createEnqueueCancels(inheritedReceipts);
   const scheduledSends = createScheduledSends(beforeScheduledTaskSend, Boolean(resolveAutoSelection));
 
   const serialize = () => ({
     version: QUEUE_FILE_VERSION,
     revision,
+    receipts: enqueueCancels.receipts(),
     sessions: Object.fromEntries(
       Array.from(queues.entries()).map(([sessionId, queue]) => [sessionId, { directory: queue.directory, items: queue.items }]),
     ),
@@ -366,12 +372,16 @@ export function createMessageQueueRuntime({
       return { sessions: {}, revision: 0 };
     }
     const stored = asRecord(parsed) ?? {};
+    enqueueCancels.restore(stored.receipts);
     const sessions: Record<string, SessionQueue> = {};
     for (const [sessionId, value] of Object.entries(asRecord(stored.sessions) ?? {})) {
       const entry = asRecord(value);
       if (!entry || !isValidSessionId(sessionId)) continue;
       const directory = asNonEmptyString(entry.directory);
       const items = (asList(entry.items) ?? []).map((entry) => parseStoredItem(entry)).filter((item) => item !== null);
+      if (items.some((item) => item.clientKey && enqueueCancels.wasDelivered(sessionId, item.clientKey))) {
+        throw new Error('Pending message already has a delivery receipt');
+      }
       if (!directory || items.length === 0) continue;
       sessions[sessionId] = { directory, items };
     }
@@ -407,13 +417,16 @@ export function createMessageQueueRuntime({
     return write;
   };
 
+  const protectedItemId = (sessionId: string) => sending.get(sessionId)
+    ?? queues.get(sessionId)?.items.find((item) => item.promptId !== undefined)?.id;
+
   const sessionSnapshot = (sessionId: string): MessageQueueSessionSnapshot => {
     const queue = queues.get(sessionId);
     return {
       sessionId,
       directory: queue?.directory ?? directories.get(sessionId) ?? '',
       items: (queue?.items ?? []).map(toPublicItem),
-      sendingId: sending.get(sessionId) ?? null,
+      sendingId: protectedItemId(sessionId) ?? null,
     };
   };
 
@@ -531,6 +544,17 @@ export function createMessageQueueRuntime({
   };
 
   const sendItem = async (sessionId: string, directory: string, item: QueuedItem): Promise<{ admittedEarlier: boolean } | undefined> => {
+    if (item.promptId !== undefined) {
+      // The previous owner may have died after admission but before its receipt.
+      // A missing history row is not permission to send another prompt.
+      if (!MESSAGE_ID_PATTERN.test(item.promptId)) throw new Error('Invalid pending prompt ID');
+      const doc = asRecord(await openCodeFetch(`/api/session/${encodeURIComponent(sessionId)}/message/${item.promptId}`, { directory }));
+      const row = asRecord(doc?.data) ?? doc;
+      if (row?.type !== 'user' || row.id !== item.promptId || (row.sessionID !== undefined && row.sessionID !== sessionId)) {
+        throw new Error('Queued prompt delivery is unconfirmed');
+      }
+      return { admittedEarlier: true };
+    }
     if (item.action) return dispatchQueuedCompact({ item, sessionId, now, persist, request: (route, body) => openCodeFetch(route, body ? { directory, method: 'POST', body } : { directory }) });
     const { providerID, modelID, variant } = item.sendConfig;
     let agent = item.sendConfig.agent;
@@ -614,7 +638,26 @@ export function createMessageQueueRuntime({
         body,
       });
     } else {
-      await skills.sendPrompt(item.text, promptFiles, item.agentMention, item.scheduledTask && scheduledPromptMetadata(item.scheduledTask));
+      if (inheritedReceipts && !item.scheduledTask) {
+        item.promptId = createMessageId(now());
+        try {
+          await persist();
+        } catch (error) {
+          delete item.promptId;
+          throw error;
+        }
+      }
+      try {
+        await skills.sendPrompt(item.text, promptFiles, item.agentMention, item.scheduledTask && scheduledPromptMetadata(item.scheduledTask), item.promptId);
+      } catch (error) {
+        // Only a definitive refusal can release the reservation for a retry.
+        const status = asRecord(error)?.status;
+        if (item.promptId && (status === 400 || status === 401 || status === 403 || status === 404 || status === 422 || status === 429)) {
+          delete item.promptId;
+          await persist();
+        }
+        throw error;
+      }
     }
   };
 
@@ -631,9 +674,11 @@ export function createMessageQueueRuntime({
     clearTimer(sessionId);
     const timer = setTimeout(() => {
       timers.delete(sessionId);
-      tick(sessionId).catch((error) => {
+      const dispatch = tick(sessionId).catch((error) => {
         console.warn('[message-queue] dispatch tick failed:', error?.message ?? error);
       });
+      activeDispatches.add(dispatch);
+      void dispatch.finally(() => activeDispatches.delete(dispatch));
     }, Math.max(0, delayMs));
     timer.unref?.();
     timers.set(sessionId, timer);
@@ -675,6 +720,7 @@ export function createMessageQueueRuntime({
     }
 
     const idle = await isSessionIdle(sessionId, queue.directory);
+    if (stopped) return;
     if (idle === null) {
       if (!head.scheduledTask) return armDispatch(sessionId, failures.firstDelayMs());
       let cause = 'OpenCode did not report the session state';
@@ -758,12 +804,18 @@ export function createMessageQueueRuntime({
     };
     if (clientKey) item.clientKey = clientKey;
     const existing = queues.get(sessionId);
+    if (existing && existing.items.length >= MAX_ITEMS_PER_SESSION && protectedItemId(sessionId)) {
+      throw httpError('message queue is full', 409);
+    }
+    if (!existing && queues.size >= MAX_SESSIONS && Array.from(queues.keys()).every((id) => protectedItemId(id))) {
+      throw httpError('message queue is full', 409);
+    }
     const items = [...(existing?.items ?? []), item].slice(-MAX_ITEMS_PER_SESSION);
     setQueueItems(sessionId, directory, items);
     directories.set(sessionId, directory);
     if (queues.size > MAX_SESSIONS) {
       const oldest = Array.from(queues.entries())
-        .filter(([id]) => id !== sessionId && !sending.has(id))
+        .filter(([id]) => id !== sessionId && !protectedItemId(id))
         .sort((left, right) => (left[1].items[0]?.createdAt ?? 0) - (right[1].items[0]?.createdAt ?? 0))
         .slice(0, queues.size - MAX_SESSIONS);
       for (const [staleId] of oldest) {
@@ -781,7 +833,7 @@ export function createMessageQueueRuntime({
   const remove = async (sessionIdInput: string | undefined, itemId: string | undefined) => {
     const sessionId = requireSessionId(sessionIdInput);
     await load();
-    if (sending.get(sessionId) === itemId) throw httpError('message is being sent', 409);
+    if (protectedItemId(sessionId) === itemId) throw httpError('message is being sent', 409);
     const queue = queues.get(sessionId);
     if (!queue || !queue.items.some((item) => item.id === itemId)) {
       return { revision, session: sessionSnapshot(sessionId) };
@@ -794,7 +846,7 @@ export function createMessageQueueRuntime({
     const sessionId = requireSessionId(sessionIdInput);
     await load();
     const queue = queues.get(sessionId);
-    const item = enqueueCancels.cancel(sessionId, parseClientKey(clientKey), queue?.items ?? [], sending.get(sessionId));
+    const item = enqueueCancels.cancel(sessionId, parseClientKey(clientKey), queue?.items ?? [], protectedItemId(sessionId));
     if (!queue || !item) return { revision, session: sessionSnapshot(sessionId) };
     setQueueItems(sessionId, queue.directory, queue.items.filter((entry) => entry.id !== item.id));
     return commit(sessionId);
@@ -803,7 +855,7 @@ export function createMessageQueueRuntime({
   const take = async (sessionIdInput: string | undefined, itemId: string | undefined) => {
     const sessionId = requireSessionId(sessionIdInput);
     await load();
-    if (sending.get(sessionId) === itemId) throw httpError('message is being sent', 409);
+    if (protectedItemId(sessionId) === itemId) throw httpError('message is being sent', 409);
     const queue = queues.get(sessionId);
     const item = queue?.items.find((entry) => entry.id === itemId);
     if (!queue || !item) throw httpError('queued message not found', 404);
@@ -817,7 +869,7 @@ export function createMessageQueueRuntime({
     await load();
     const queue = queues.get(sessionId);
     if (!queue) return { revision, session: sessionSnapshot(sessionId), items: [] };
-    const sendingId = sending.get(sessionId) ?? null;
+    const sendingId = protectedItemId(sessionId) ?? null;
     const items = queue.items.filter((item) => item.id !== sendingId && !item.scheduledTask && !item.action);
     if (items.length === 0) return { revision, session: sessionSnapshot(sessionId), items: [] };
     setQueueItems(sessionId, queue.directory, queue.items.filter((item) => item.id === sendingId || item.scheduledTask || item.action));
@@ -837,6 +889,8 @@ export function createMessageQueueRuntime({
     if (itemIds.length !== byId.size || new Set(itemIds).size !== itemIds.length || !itemIds.every(hasQueuedId)) {
       throw new TypeError('itemIds must list every queued message exactly once');
     }
+    const protectedId = protectedItemId(sessionId);
+    if (protectedId && itemIds[0] !== protectedId) throw httpError('message is being sent', 409);
     queues.set(sessionId, { directory: queue.directory, items: itemIds.map((id) => {
       const item = byId.get(id);
       if (!item) throw new Error('Queued message is missing');
@@ -850,9 +904,9 @@ export function createMessageQueueRuntime({
     await load();
     const queue = queues.get(sessionId);
     if (!queue) return { revision, session: sessionSnapshot(sessionId) };
-    const sendingId = sending.get(sessionId) ?? null;
+    const sendingId = protectedItemId(sessionId) ?? null;
     setQueueItems(sessionId, queue.directory, queue.items.filter((item) => item.id === sendingId));
-    clearTimer(sessionId);
+    if (!sendingId) clearTimer(sessionId);
     return commit(sessionId);
   };
 
@@ -922,11 +976,14 @@ export function createMessageQueueRuntime({
     return unsubscribe;
   };
 
-  const stop = () => {
+  const stop = async () => {
     stopped = true;
     hub.stop();
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
+    // Let an admitted send commit its receipt before the host exits.
+    await Promise.allSettled(activeDispatches);
+    await writePromise;
   };
 
   const cancelScheduledTask = async (projectId: string, taskId: ScheduledTaskInput['id']) => {

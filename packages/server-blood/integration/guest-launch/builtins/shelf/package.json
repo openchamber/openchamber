@@ -1,0 +1,9 @@
+{
+  "name": "shelf",
+  "openchamber": {
+    "apiVersion": 1,
+    "contributes": {
+      "panel": { "id": "openchamber-builtin-shelf", "name": "Shelf", "entry": "index.html", "icon": "puzzle" }
+    }
+  }
+}

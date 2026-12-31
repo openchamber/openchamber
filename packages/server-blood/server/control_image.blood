@@ -1,0 +1,227 @@
+namespace server
+
+priv fn call_route(id: u32) -> bool { id >= 181 && id <= 183 }
+
+priv fn control_read(req: http.Request, call: occaller.Call, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    reader: std.sync.Mutex<ocsettings.Reader>, writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    metadata: std.sync.Mutex<u64>, session_work: std.sync.Mutex<SessionWorkOwner>, quota: std.sync.Mutex<ocquota.Registry>,
+    home: str, repo: std.sync.Mutex<RepoOwner>) -> http.Response needs { ocorchestrator.Native, ocsquad.Files, MoveWriters, std.tasks.Tasks, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, http.SseHub, std.sys.Random, http.Client, std.sys.Fs, std.os.Libc, std.sys.Clock, occapabilities.Idna, ocpairing.Native, ModelCollation, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Process } {
+    if call.caller is .Hub(_) && meta.route_id != 183 && call.action != "models.search" { return call_error(call, 403, "Owner access required") }
+    if meta.route_id == 182 && call.action == "machines.list" && !(call.input.get("target") ?? .Null).is_null() {
+        return call_error(call, 400, "machines.list does not take target")
+    }
+    let dir = field_text(call.input, "directory").trim()
+    let project = field_text(call.input, "projectId").trim()
+    let timed = (meta.route_id == 182 || meta.route_id == 183) && (call.action == "schedule.list" || call.action == "schedule.run" || timer_edit(call.action))
+    let local_timer = timed && meta.route_id == 182 && field_text(queue_value(call.input,"target"),"kind") == "local"
+    if (!dir.is_empty() && dir != config.root && !(timed && timer_directory(config,dir))) || (!call.directory.is_empty() && call.directory != config.root) ||
+        (!local_timer && !(call.input.get("target") ?? .Null).is_null()) { return call_error(call, 403, "Directory not authorized") }
+    let folder_write = meta.route_id == 182 && (call.action == "folder.create" || call.action == "folder.move")
+    if folder_write {
+        if folder_validation(call, dir, project) is .Some(error) { return error }
+    } else if !dir.is_empty() && !project.is_empty() {
+        return call_error(call, 400, if call.action == "folder.list" { "Provide either projectId or directory, not both" } else { "Provide only one of projectId or directory" })
+    }
+    // Control authenticates the owner, but carries no trusted calling session.
+    if meta.route_id == 182 && lead_panel_action(call.action) {
+        if !config.managed || !(call.caller is .Human(_) || call.caller is .Cli(_)) || !project.is_empty() {
+            return call_error(call,403,"Owner access required")
+        }
+        let scoped = config.clone()
+        scoped.watch_owner = field_text(call.input,"sessionId")
+        scoped.lead_private = true
+        provide { AnswerGate(meta,pages) } {
+            let reply = lead_panel_read(scoped,call.action,call.input)
+            if reply.status != 200 { return call_error(call,reply.status,reply.body.as_str() ?? "Lead unavailable") }
+            return call_data(call,reply.body.clone())
+        }
+    }
+    if meta.route_id == 182 && call.action == "session.archive" {
+        let step = ocsession.start(ocsession.Input { op: .OwnArchive, directory: config.root.clone(), body: call.input.encode(), now: machine_time() })
+        let .Done(reply) = step else { return call_error(call, 403, "Session unavailable.") }
+        return json(reply.status, reply.body.clone())
+    }
+    if meta.route_id == 182 && call.action.starts_with("workflow.") {
+        return call_error(call, 400, "Workflow actions need the calling session")
+    }
+    if meta.route_id == 182 && (call.action == "watch.start" || call.action == "watch.list" ||
+        call.action == "watch.read" || call.action == "watch.stop") {
+        return call_error(call, 400, "Use Watch from the session receiving the reports")
+    }
+    if meta.route_id == 182 && (call.action == "wait.list" || call.action == "wait.start" || call.action == "wait.stop" ||
+        call.action == "pr.watch" || call.action == "pr.unwatch") {
+        return call_error(call, 400, "${call.action} must be called from a session")
+    }
+    if meta.route_id == 182 && (call.action == "secret.run" || call.action == "secret.request" || call.action == "secret.forget") {
+        if !(call.caller is .Cli(_)) || req.header("cookie").is_some() { return call_error(call,401,"Local authorization required") }
+        if !valid_profile(config) { return call_error(call,503,"Private profile unavailable") }
+        if refusal(config,config.root,false) is .Some(answer) { return answer }
+        let snapshot = reader.with { mut state =>
+            state.read(ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() })
+        }
+        let doc = std.json.Value.parse(snapshot.json) ?? .Null
+        return control_secret_denial(call, (doc.get("agentSecretToolEnabled") ?? .Null) == .Bool(false))
+    }
+    if meta.route_id == 182 && call.action == "render.page" {
+        if !(call.caller is .Cli(_)) || req.header("cookie").is_some() { return call_error(call,401,"Local authorization required") }
+        if !valid_profile(config) { return call_error(call,503,"Private profile unavailable") }
+        if refusal(config,config.root,false) is .Some(answer) { return answer }
+        return control_render(call,config,meta,pages,reader)
+    }
+    if meta.route_id == 182 && call.action == "report.send" {
+        return call_error(call,403,"openchamber_report is only for a session another agent runs; end your turn with your answer")
+    }
+    if meta.route_id == 182 && call.action == "notify.send" {
+        if !(call.caller is .Cli(_)) || req.header("cookie").is_some() {
+            return call_error(call,401,"Local authorization required")
+        }
+        return reader.with { mut _state => control_notify(call,config,meta,pages,queue) }
+    }
+    if meta.route_id == 182 && call.action == "machines.list" {
+        return control_machines(call, meta, config, pages, reader)
+    }
+    let schedule = timed || meta.route_id == 182 && call.action == "schedule.status"
+    let paired_timer = meta.route_id == 183 && call.caller is .Hub(_)
+    // The timer routes require a browser session or desktop origin. Control
+    // does not accept desktop origin, so a bearer alone is insufficient.
+    if schedule && ((!paired_timer && (!(call.caller is .Human(_)) || !config.web_session)) ||
+        !(config.managed || (schedule_core(config) && !paired_timer)) || config.supervised.is_some() || !config.satellite.is_empty() || !config.move_session.is_empty()) {
+        return call_error(call, 403, "Local owner required")
+    }
+    if meta.route_id == 182 && call.action.starts_with("knowledge.") {
+        if !(call.caller is .Cli(_)) || req.header("cookie").is_some() {
+            return call_error(call,401,"Local authorization required")
+        }
+        return writes.with { mut _guard =>
+            reader.with { mut _settings => control_knowledge(call,config,meta,pages) }
+        }
+    }
+    if meta.route_id == 182 && call.action.starts_with("memory.") {
+        if !valid_profile(config) { return call_error(call,503,"Private profile unavailable") }
+        if refusal(config,config.root,false) is .Some(answer) { return answer }
+        return reader.with { mut _state => control_memory(call,config,meta,pages) }
+    }
+    if call.action == "file.open" && call.caller is .Cli(_) && meta.route_id == 182 {
+        if !valid_profile(config) { return call_error(call, 503, "Private profile unavailable") }
+        if refusal(config, config.root, false) is .Some(answer) { return answer }
+        return chat_viewer(call, pages, meta)
+    }
+    let reads: Vec<str> = ["projects.list", "models.list", "folder.list", "session.status", "session.list"]
+    if meta.route_id == 182 { reads.push("models.search") }
+    let usage = meta.route_id == 182 && call.action == "usage.read"
+    let browser = call.action.starts_with("browser.") && call.caller is .Cli(_) && meta.route_id == 182
+    let image = call.action == "image.generate" && call.caller is .Cli(_) && meta.route_id == 182
+    if meta.route_id == 182 { reads.push("session.messages") }
+    let session_meta = meta.route_id == 182 && (call.action == "session.track" || call.action == "session.markDone" ||
+        call.action == "session.link" || call.action == "session.unlink")
+    let session_write = meta.route_id == 182 && (call.action == "work.name" || call.action == "session.create" || call.action == "session.send" ||
+        call.action == "session.fork" || call.action == "session.moveToWorktree")
+    if !session_write && !usage && !session_meta && !schedule && !folder_write && !image && !browser && !reads.contains(call.action) {
+        return call_error(call, 501, "Action unavailable on this server: ${call.action}")
+    }
+    if !valid_profile(config) { return call_error(call, 503, "Private profile unavailable") }
+    if refusal(config, config.root, false) is .Some(answer) { return answer }
+    let snapshot = reader.with { mut state =>
+        state.read(ocsettings.Options { home: config.profile.path.clone(), cwd: config.root.clone() })
+    }
+    let disabled = "The usage tool is turned off in OpenChamber settings"
+    if snapshot.settings == .Unavailable || snapshot.preferences == .Unavailable || snapshot.settings == .Invalid || snapshot.preferences == .Invalid {
+        if usage { return call_error(call, 403, disabled) }
+        return call_error(call, 503, "Settings unavailable")
+    }
+    let doc = std.json.Value.parse(snapshot.json) ?? return call_error(call, 503, "Settings unavailable")
+    if usage && (snapshot.settings != .Valid || (doc.get("agentUsageToolEnabled") ?? .Null) != .Bool(true)) {
+        return call_error(call, 403, disabled)
+    }
+    if browser {
+        let provider = field_text(doc,"browserProvider").trim()
+        if !provider.is_empty() && provider != "builtin" { return call_error(call,503,"Browser provider unavailable") }
+        return browser_call(call,meta,config,pages)
+    }
+    if meta.route_id == 182 && call.action == "projects.list" && dir.is_empty() && project.is_empty() &&
+        owner_project_list(call, config, req.header("cookie").is_some()) {
+        let listing = std.json.object()
+        listing.push("projects", project_rows(doc, config.root, chats_root(config)))
+        return call_data(call, listing.finish())
+    }
+    if schedule { return timer_control(req,call,meta,config,pages,reader,queue) }
+    let projects = call_projects(doc, config.root)
+    if !project.is_empty() {
+        let .Some(entry) = projects.at_view(0) else { return call_error(call, 404, "Project not found: $project") }
+        if field_text(entry, "id") != project { return call_error(call, 404, "Project not found: $project") }
+    }
+    if usage { return control_usage(call, config, pages, meta, quota, reader) }
+    let result = std.json.object()
+    if session_write {
+        let raw = std.json.Value.parse_bytes(req.body_bytes()) ?? return call_error(call,400,"Invalid request body")
+        if !answer_unique(raw) || req.query().len != 0 { return call_error(call,400,"Invalid request body") }
+        if call.action == "session.fork" {
+            return control_fork_request(req,call,config,meta,pages,doc,metadata,session_work)
+        }
+        return metadata.with { mut _guard =>
+            session_work.with { mut owner =>
+                match call.action {
+                    "work.name" => control_work_name(req,call,config,meta,pages,mut owner,home,repo),
+                    "session.moveToWorktree" => control_session_move(req,call,config,meta,pages,doc,mut owner,home,repo),
+                    "session.create" if ACCOUNT_IMAGE && session_tree_request(call.input) =>
+                        session_tree_create(req,call,config,meta,pages,doc,mut owner,home,repo),
+                    _ => control_session_submit(req,call,config,meta,pages,doc,mut owner),
+                }
+            }
+        }
+    }
+    if session_meta {
+        return metadata.with { mut _guard =>
+            session_work.with { mut owner => control_session_meta(req, call, config, meta, pages, doc, mut owner) }
+        }
+    }
+    if folder_write { return write_folder(call, meta, config, pages, writes, queue) }
+    if image { return model_image(call,config,doc,meta,pages,reader) }
+    if call.action == "projects.list" { result.push("projects", projects) }
+    else if call.action == "models.list" { return call_data(call, model_preferences(doc)) }
+    else if call.action == "models.search" { return search_catalog(call, config, doc, pages, meta) }
+    else if call.action == "folder.list" {
+        if dir.is_empty() && project.is_empty() && call.directory.is_empty() { return call_error(call, 400, "directory or projectId is required") }
+        return call_folders(call, config)
+    } else if call.action == "session.list" {
+        return call_sessions(req, call, meta, config, pages, doc, reader)
+    } else if call.action == "session.messages" {
+        return call_messages(call, meta, config, pages)
+    } else { return call_status(call, meta, config, pages) }
+    call_data(call, result.finish())
+}
+
+priv fn control_request(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    reader: std.sync.Mutex<ocsettings.Reader>, writes: std.sync.Mutex<u64>, queue: std.sync.Shared<std.sync.Mutex<QueueOwner>>,
+    metadata: std.sync.Mutex<u64>, session_work: std.sync.Mutex<SessionWorkOwner>, quota: std.sync.Mutex<ocquota.Registry>,
+    home: str, repo: std.sync.Mutex<RepoOwner>) -> http.Response
+    needs { ocorchestrator.Native, ocsquad.Files, MoveWriters, std.tasks.Tasks, FetchNative, IndexProcess, ocrepo.Native, ocgitrefs.Locks, ProjectFiles, http.SseHub, std.sys.Random, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock, http.Client, ModelCollation, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Process } {
+    if !call_live(pages, meta) { return problem(401, "Unauthorized") }
+    let route = match meta.route_id { 181 => occaller.Route.Agent, 182 => occaller.Route.Control, _ => occaller.Route.Node }
+    let raw = std.text.from_utf8_slice(req.body_bytes()) ?? return problem(400, "Invalid request body")
+    let call = match occaller.admit(route, call_access(req, config), raw) {
+        .Ok(value) => if std.os.target() is .Windows { request_call(value) } else { value },
+        .Err(reason) => return call_reply(reason.clone()),
+    }
+    if req.route_id == 183 {
+        if req.query().len != 0 { return transit() }
+        for key in ["directory", "projectId"] {
+            if call.input.get_view(key) is .Some(value) && !value.is_str() { return problem(400, "Invalid action scope") }
+        }
+    }
+    if peer_gate(req, call, config, reader) is .Some(answer) { return answer }
+    let scoped = config.clone()
+    if call.caller is .Hub(_) && req.route_id == 182 {
+        scoped = match peer_scope(config,call) { .Ok(found) => found.clone(), .Err(reason) => return call_reply(occaller.finish(call,.Error(reason.clone()))) }
+    }
+    let response = if call.caller is .Hub(_) && call.action == "session.create" {
+        metadata.with { mut _guard => peer_create(req, call, scoped, meta, pages, reader) }
+    } else { control_read(req, call, meta, scoped, pages, reader, writes, queue, metadata, session_work, quota, home, repo) }
+    if !call_live(pages, meta) { return problem(401, "Unauthorized") }
+    if peer_gate(req, call, config, reader) is .Some(answer) { return answer }
+    if response.status == 200 {
+        if !valid_profile(config) { return problem(503, "Private profile unavailable") }
+        if refusal(config, config.root, false) is .Some(answer) { return answer }
+    }
+    move response
+}

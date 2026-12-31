@@ -1,0 +1,364 @@
+namespace core.launch
+
+// One process serves one private supervisor launch. No account, settings or
+// inherited runtime registration participates in the startup record.
+priv extern service Registration {
+    fn register(@ptr profile: [u8], @ptr instance: [u8], mut id: [u8]) -> i32 = "oc_go_register"
+}
+
+pub extern service Callbacks {
+    @c_symbol("oc_cb_launch_begin") fn begin() -> std.ffi.CFn<fn(u64, u64) -> u64>
+    @c_symbol("oc_cb_launch_bus") fn bus() -> std.ffi.CFn<fn(u64, u64) -> u64>
+    @c_symbol("oc_cb_launch_next") fn next() -> std.ffi.CFn<fn(u64, u64) -> u64>
+    @c_symbol("oc_cb_launch_sessions") fn sessions() -> std.ffi.CFn<fn(u64, u64) -> u64>
+    @c_symbol("oc_cb_launch_jobs") fn jobs() -> std.ffi.CFn<fn(u64, u64) -> u64>
+    @c_symbol("oc_cb_launch_database") fn database() -> std.ffi.CFn<fn(u64, u64) -> u64>
+    @c_symbol("oc_cb_launch_projects") fn projects() -> std.ffi.CFn<fn(u64, u64) -> u64>
+    @c_symbol("oc_cb_launch_project") fn project() -> std.ffi.CFn<fn(u64, u64) -> u64>
+    @c_symbol("oc_cb_launch_observed") fn observed() -> std.ffi.CFn<fn(u64, u64) -> u64>
+    @c_symbol("oc_cb_launch_subscribe") fn subscribe() -> std.ffi.CFn<fn(u64, u64) -> u64>
+    @c_symbol("oc_cb_launch_watch") fn watch() -> std.ffi.CFn<fn(u64, u64) -> u64>
+    @c_symbol("oc_cb_launch_changed") fn changed() -> std.ffi.CFn<fn(u64, u64) -> u64>
+}
+
+/// Milliseconds the supervisor has to acknowledge the membership key.
+priv const ACK_TIMEOUT: u32 = 10000
+
+/// The unmodified Core module that the supervisor passes as the entry point.
+pub fn entry(base: str) -> str { "$base/node_modules/@opencode/core/dist/instance.js" }
+
+/// Call once from the addon's init. Core modules are still evaluating then.
+/// The launch begins when the entry point has finished and nothing else holds
+/// the event loop. A process with another entry point
+/// only borrows the native modules and never launches. `book` is the turn book
+/// that managed execution reads.
+pub fn schedule(env: u64, book: u64) needs { core.napi.Napi, Callbacks } fails { core.napi.Thrown } {
+    let process = core.napi.js_global(env, "process")?
+    let addon = core.napi.js_str(env, core.napi.js_addon_path(env)?)?
+    let base = std.path.parent(addon) ?? return
+    if argument(env, core.napi.js_get(env, process, "argv")?, 1)? != entry(base) { return }
+    let state = core.napi.js_object(env)?
+    core.napi.js_set(env, state, "base", core.napi.js_text(env, base)?)?
+    core.napi.js_set(env, state, "book", core.napi.js_bigint(env, book)?)?
+    let _ = core.napi.js_method(env, process, "once", [core.napi.js_text(env, "beforeExit")?, core.napi.js_closure(env, Callbacks.begin(), state, 0)?])?
+}
+
+priv fn argument(env: u64, argv: u64, index: u32) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = core.napi.js_at(env, argv, index)?
+    if core.napi.js_type(env, value)? == core.napi.JsType.Text { core.napi.js_str(env, value)? } else { "" }
+}
+
+/// A Core module by file. Its package only exports an import condition.
+priv fn core_module(env: u64, state: u64, name: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_import(env, "${text(env, state, "base")?}/node_modules/@opencode/core/dist/$name.js")?
+}
+
+priv fn service(env: u64, state: u64, file: str, name: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_get(env, core.napi.js_get(env, core_module(env, state, file)?, name)?, "Service")?
+}
+
+priv fn effect(env: u64, state: u64, name: str, args: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_method(env, core.napi.js_get(env, state, "Effect")?, name, args)?
+}
+
+priv fn text(env: u64, state: u64, name: str) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_str(env, core.napi.js_get(env, state, name)?)?
+}
+
+// Every refusal below has the message and the position of its predecessor.
+priv fn start(env: u64, state: u64)
+    needs { core.napi.Napi, std.os.Libc, Callbacks, Registration, core.runtime.Host, core.runtime.Callbacks, core.prompt.Callbacks } fails { core.napi.Thrown } {
+    core.prompt.protect_delivery(env, 6)?
+    core.prompt.protect_submit(env, 8)?
+    let process = core.napi.js_global(env, "process")?
+    let argv = core.napi.js_get(env, process, "argv")?
+    let mode = argument(env, argv, 6)?
+    if !core.wire.paired(mode) { core.napi.js_raise(env, "Error", "Paired Core required")? }
+    core.runtime.guard(env)?
+    let profile = argument(env, argv, 2)?
+    let root = argument(env, argv, 3)?
+    let generation = argument(env, argv, 4)?
+    let endpoint = argument(env, argv, 5)?
+    if !core.wire.launch_valid(profile, root, generation) { core.napi.js_raise(env, "Error", "Invalid managed launch")? }
+    let base = text(env, state, "base")?
+    let manifest = core.napi.js_method(env, core.napi.js_builtin(env, "node:fs")?, "readFileSync",
+        [core.napi.js_text(env, "$base/node_modules/@opencode/core/package.json")?, core.napi.js_text(env, "utf8")?])?
+    let version = core.napi.js_get(env, core.napi.js_method(env, core.napi.js_global(env, "JSON")?, "parse", [manifest])?, "version")?
+    let known = core.napi.js_type(env, version)? == core.napi.JsType.Text && core.wire.supported(core.napi.js_str(env, version)?)
+    if !known { core.napi.js_raise(env, "Error", "Unsupported OpenCode runtime")? }
+    let pid = core.napi.js_f64(env, core.napi.js_get(env, process, "pid")?)?.to_u64()
+    let uuid = core.napi.js_str(env, core.napi.js_method(env, core.napi.js_builtin(env, "node:crypto")?, "randomUUID", [])?)?
+    let .Some(plan) = core.wire.launch_plan(profile, root, generation, endpoint, mode, pid, uuid) else {
+        return core.napi.js_raise(env, "Error", "Invalid managed launch")?
+    }
+    let id = std.bytes.Bytes.zeroed(43)
+    if Registration.register("$profile\0", "${plan.instance}\0", mut id.slice_mut(0, 43)) != 1 {
+        core.napi.js_raise(env, "Error", "Core registration refused")?
+    }
+    let machine = std.text.from_utf8_lossy(id.view_of())
+    // The database belongs to the profile and survives a registration.
+    let database = core.napi.js_str(env, core.napi.js_method(env, core.napi.js_builtin(env, "node:path")?, "join",
+        [core.napi.js_text(env, profile)?, core.napi.js_text(env, "runtime.db")?])?)?
+    keep(env, state, "root", root)?
+    keep(env, state, "profile", profile)?
+    keep(env, state, "generation", generation)?
+    keep(env, state, "instance", plan.instance)?
+    keep(env, state, "machine", machine)?
+    keep(env, state, "project", plan.project)?
+    keep(env, state, "marker", plan.marker)?
+    keep(env, state, "database", database)?
+    keep(env, state, "steps", std.text.join(plan.steps, " "))?
+    core.napi.js_set(env, state, "Effect", core.napi.js_get(env, core.napi.js_import(env, "effect")?, "Effect")?)?
+    let status = core.runtime.status_channel(env, profile, database, plan.instance, generation)?
+    core.napi.js_set(env, state, "status", core.napi.js_bigint(env, status)?)?
+    let owner = std.hot.box_new(core.turns.owner_new())
+    core.napi.js_set(env, state, "owner", core.napi.js_bigint(env, owner)?)?
+    let layer = core.runtime.services(env, database, owner, handle(env, state, "book")?)?
+    let program = effect(env, state, "flatMap", [service(env, state, "bus", "Bus")?, closure(env, state, Callbacks.bus())?])?
+    let scoped = effect(env, state, "scoped", [program])?
+    // Nobody handles this promise, so a refusal or a defect ends the process
+    // with its error, as an unhandled rejection.
+    let _ = effect(env, state, "runPromise", [effect(env, state, "provide", [scoped, layer])?])?
+}
+
+priv fn keep(env: u64, state: u64, name: str, value: str) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_set(env, state, name, core.napi.js_text(env, value)?)?
+}
+
+priv fn closure(env: u64, state: u64, call: std.ffi.CFn<fn(u64, u64) -> u64>) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_closure(env, call, state, 0)?
+}
+
+// Effects advance only after the previous step has succeeded.
+priv fn advance(env: u64, state: u64) -> u64
+    needs { core.napi.Napi, Callbacks, core.wire.Channel, core.runtime.Callbacks, core.turns.Callbacks, core.prompt.Callbacks } fails { core.napi.Thrown } {
+    let rest = text(env, state, "steps")?
+    let end = rest.find(" ") ?? rest.len()
+    let step = rest[0..end].clone()
+    keep(env, state, "steps", if end < rest.len() { rest[end + 1..rest.len()].clone() } else { "" })?
+    let current = match step {
+        "install" => core.runtime.install_bound(env, handle(env, state, "owner")?, options(env, state)?, .Some(state))?,
+        "resolve" => effect(env, state, "flatMap", [service(env, state, "session", "Session")?, closure(env, state, Callbacks.sessions())?])?,
+        "status" => fork(env, state, core.runtime.status_serve(env, handle(env, state, "status")?, handle(env, state, "epoch")?)?)?,
+        "register" => {
+            if !core.wire.wire_register(text(env, state, "instance")?, text(env, state, "machine")?, handle(env, state, "epoch")?,
+                text(env, state, "generation")?, text(env, state, "project")?, text(env, state, "marker")?) {
+                core.napi.js_raise(env, "Error", "Registration failed")?
+            }
+            return advance(env, state)?
+        }
+        "activate" => core.runtime.activate(env, text(env, state, "root")?)?,
+        // Observe the bus before any producer, then await the supervisor.
+        "attach" => effect(env, state, "flatMap",
+            [core.turns.observe(env, core.napi.js_get(env, state, "Effect")?, core.napi.js_get(env, state, "bus")?, core.napi.js_get(env, state, "book")?)?, closure(env, state, Callbacks.observed())?])?,
+        "submit" => core.runtime.start_submit(env, identity(env, state)?)?,
+        "delivery" => fork(env, state, core.prompt.serve_delivery(env, core.napi.js_get(env, state, "sessions")?, identity(env, state)?)?)?,
+        "confirm" => {
+            if !core.wire.wire_confirm() { core.napi.js_raise(env, "Error", "Attachment not confirmed")? }
+            return advance(env, state)?
+        }
+        // Holds the event loop and withdraws on loss of the machine key.
+        "watch" => return effect(env, state, "promise", [closure(env, state, Callbacks.watch())?])?,
+        _ => {
+            core.napi.js_raise(env, "Error", "Invalid managed launch")?
+            0
+        }
+    }
+    effect(env, state, "flatMap", [current, closure(env, state, Callbacks.next())?])?
+}
+
+priv fn fork(env: u64, state: u64, program: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    effect(env, state, "forkScoped", [program])?
+}
+
+/// A native handle or the epoch. Zero is never a valid one.
+priv fn handle(env: u64, state: u64, name: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_u64(env, core.napi.js_get(env, state, name)?)? ?? 0
+}
+
+priv fn options(env: u64, state: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let launch = core.napi.js_object(env)?
+    for name in ["instance", "generation", "machine"] { core.napi.js_set(env, launch, name, core.napi.js_get(env, state, name)?)? }
+    core.napi.js_set(env, launch, "directory", core.napi.js_get(env, state, "root")?)?
+    core.napi.js_set(env, launch, "turns_state", core.napi.js_get(env, state, "book")?)?
+    keep(env, launch, "runtime", "opencode")?
+    launch
+}
+
+priv fn identity(env: u64, state: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let launch = core.napi.js_object(env)?
+    for name in ["instance", "generation", "root", "projectID"] { core.napi.js_set(env, launch, name, core.napi.js_get(env, state, name)?)? }
+    launch
+}
+
+priv fn entered(env: u64, info: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let none: Vec<u64> = []
+    core.napi.js_enter(env, info, mut none)?
+}
+
+// A callback returning zero leaves its exception pending for the caller.
+@c_fn("oc_cb_launch_begin")
+priv fn begin(env: u64, info: u64) -> u64 {
+    if env == 0 { return 0 }
+    provide { core.napi.Napi, std.os.Libc, Callbacks, Registration, core.runtime.Host, core.runtime.Callbacks, core.prompt.Callbacks } {
+        try {
+            start(env, entered(env, info)?)?
+            core.napi.js_undefined(env)
+        } catch { core.napi.Thrown { .. } => 0 }
+    }
+}
+
+@c_fn("oc_cb_launch_bus")
+priv fn bus(env: u64, info: u64) -> u64 {
+    if env == 0 { return 0 }
+    provide { core.napi.Napi, Callbacks, core.wire.Channel, core.runtime.Callbacks, core.turns.Callbacks, core.prompt.Callbacks } { stored(env, info, "bus") }
+}
+
+@c_fn("oc_cb_launch_next")
+priv fn next(env: u64, info: u64) -> u64 {
+    if env == 0 { return 0 }
+    provide { core.napi.Napi, Callbacks, core.wire.Channel, core.runtime.Callbacks, core.turns.Callbacks, core.prompt.Callbacks } { stored(env, info, "") }
+}
+
+/// Keeps the previous step's service, if it has a name, and continues.
+priv fn stored(env: u64, info: u64, name: str) -> u64
+    needs { core.napi.Napi, Callbacks, core.wire.Channel, core.runtime.Callbacks, core.turns.Callbacks, core.prompt.Callbacks } {
+    try {
+        let args: Vec<u64> = [0]
+        let state = core.napi.js_enter(env, info, mut args)?
+        if !name.is_empty() { core.napi.js_set(env, state, name, args[0])? }
+        advance(env, state)?
+    } catch { core.napi.Thrown { .. } => 0 }
+}
+
+@c_fn("oc_cb_launch_sessions")
+priv fn sessions(env: u64, info: u64) -> u64 {
+    if env == 0 { return 0 }
+    provide { core.napi.Napi, Callbacks } {
+        try {
+            let args: Vec<u64> = [0]
+            let state = core.napi.js_enter(env, info, mut args)?
+            core.napi.js_set(env, state, "sessions", args[0])?
+            effect(env, state, "flatMap", [service(env, state, "job", "Job")?, closure(env, state, Callbacks.jobs())?])?
+        } catch { core.napi.Thrown { .. } => 0 }
+    }
+}
+
+@c_fn("oc_cb_launch_jobs")
+priv fn jobs(env: u64, info: u64) -> u64 {
+    if env == 0 { return 0 }
+    provide { core.napi.Napi, Callbacks } {
+        try {
+            let args: Vec<u64> = [0]
+            let state = core.napi.js_enter(env, info, mut args)?
+            core.napi.js_set(env, state, "jobs", args[0])?
+            effect(env, state, "flatMap", [service(env, state, "database/database", "Database")?, closure(env, state, Callbacks.database())?])?
+        } catch { core.napi.Thrown { .. } => 0 }
+    }
+}
+
+@c_fn("oc_cb_launch_database")
+priv fn database(env: u64, info: u64) -> u64 {
+    if env == 0 { return 0 }
+    provide { core.napi.Napi, Callbacks } {
+        try {
+            let args: Vec<u64> = [0]
+            let state = core.napi.js_enter(env, info, mut args)?
+            core.napi.js_set(env, state, "db", core.napi.js_get(env, args[0], "db")?)?
+            effect(env, state, "flatMap", [service(env, state, "project", "Project")?, closure(env, state, Callbacks.projects())?])?
+        } catch { core.napi.Thrown { .. } => 0 }
+    }
+}
+
+@c_fn("oc_cb_launch_projects")
+priv fn projects(env: u64, info: u64) -> u64 {
+    if env == 0 { return 0 }
+    provide { core.napi.Napi, Callbacks } {
+        try {
+            let args: Vec<u64> = [0]
+            let state = core.napi.js_enter(env, info, mut args)?
+            let options = core.napi.js_object(env)?
+            core.napi.js_set(env, options, "persist", core.napi.js_bool(env, false))?
+            let found = core.napi.js_method(env, args[0], "resolve", [core.napi.js_get(env, state, "root")?, options])?
+            effect(env, state, "flatMap", [found, closure(env, state, Callbacks.project())?])?
+        } catch { core.napi.Thrown { .. } => 0 }
+    }
+}
+
+@c_fn("oc_cb_launch_project")
+priv fn project(env: u64, info: u64) -> u64 {
+    if env == 0 { return 0 }
+    provide { core.napi.Napi } {
+        try {
+            let args: Vec<u64> = [0]
+            let state = core.napi.js_enter(env, info, mut args)?
+            core.napi.js_set(env, state, "projectID", core.napi.js_get(env, args[0], "id")?)?
+            let bytes = core.napi.js_method(env, core.napi.js_builtin(env, "node:crypto")?, "randomBytes", [core.napi.js_number(env, 8.0)?])?
+            core.napi.js_set(env, state, "epoch", core.napi.js_method(env, bytes, "readBigUInt64BE", [])?)?
+            if handle(env, state, "epoch")? == 0 { core.napi.js_raise(env, "Error", "Invalid membership epoch")? }
+            core.napi.js_get(env, core.napi.js_get(env, state, "Effect")?, "void")?
+        } catch { core.napi.Thrown { .. } => 0 }
+    }
+}
+
+@c_fn("oc_cb_launch_observed")
+priv fn observed(env: u64, info: u64) -> u64 {
+    if env == 0 { return 0 }
+    provide { core.napi.Napi, Callbacks } {
+        try {
+            let state = entered(env, info)?
+            effect(env, state, "promise", [closure(env, state, Callbacks.subscribe())?])?
+        } catch { core.napi.Thrown { .. } => 0 }
+    }
+}
+
+@c_fn("oc_cb_launch_subscribe")
+priv fn subscribe(env: u64, info: u64) -> u64 {
+    if env == 0 { return 0 }
+    provide { core.napi.Napi, core.wire.Channel, core.wire.Callbacks } {
+        try {
+            let state = entered(env, info)?
+            let membership = core.wire.Attachment {
+                instance: text(env, state, "instance")?, generation: text(env, state, "generation")?, epoch: handle(env, state, "epoch")?,
+                database: text(env, state, "database")?, project: text(env, state, "project")?, root: text(env, state, "root")?,
+                project_id: text(env, state, "projectID")?,
+            }
+            core.wire.wire_subscribe(env, membership, ACK_TIMEOUT)?
+        } catch { core.napi.Thrown { .. } => 0 }
+    }
+}
+
+@c_fn("oc_cb_launch_watch")
+priv fn watch(env: u64, info: u64) -> u64 {
+    if env == 0 { return 0 }
+    provide { core.napi.Napi, Callbacks } {
+        try {
+            let state = entered(env, info)?
+            let file = core.napi.js_text(env, "${text(env, state, "profile")?}/relay-identity.json")?
+            let changes = core.napi.js_method(env, core.napi.js_builtin(env, "node:fs/promises")?, "watch", [file])?
+            let symbol = core.napi.js_get(env, core.napi.js_global(env, "Symbol")?, "asyncIterator")?
+            let iterate = core.napi.js_method(env, core.napi.js_global(env, "Reflect")?, "get", [changes, symbol])?
+            let first = core.napi.js_method(env, core.napi.js_call(env, changes, iterate, [])?, "next", [])?
+            core.napi.js_method(env, first, "then", [closure(env, state, Callbacks.changed())?])?
+        } catch { core.napi.Thrown { .. } => 0 }
+    }
+}
+
+@c_fn("oc_cb_launch_changed")
+priv fn changed(env: u64, _info: u64) -> u64 {
+    if env == 0 { return 0 }
+    provide { core.napi.Napi } {
+        core.napi.js_raise(env, "Error", "Machine identity invalidated") catch { core.napi.Thrown { .. } => return 0 }
+        0
+    }
+}
+
+// The linker keeps only functions that Blood code reaches. The addon's init
+// calls this without an environment, and no callback acts without one.
+@c_fn("oc_cb_launch_retain")
+pub fn retain(env: u64, info: u64) -> u64 {
+    if env != 0 { return 0 }
+    begin(0, info) + bus(0, info) + next(0, info) + sessions(0, info) + jobs(0, info) + database(0, info) +
+        projects(0, info) + project(0, info) +
+        observed(0, info) + subscribe(0, info) + watch(0, info) + changed(0, info)
+}

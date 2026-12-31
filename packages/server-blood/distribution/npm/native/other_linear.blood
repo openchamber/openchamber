@@ -1,0 +1,163 @@
+namespace core
+
+priv fn linear_number(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let number = core.napi.js_global(c.env, "Number")?
+    if core.napi.js_is_true(c.env, c.method(number, "isFinite", [value])?)? { return value }
+    c.null()
+}
+
+pub fn linear_finite(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    linear_number(c, c.arg(0))?
+}
+
+pub fn linear_stale(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let expiry = linear_finite(c)?
+    c.boolean(core.napi.js_type(c.env, expiry)? == .Null || core.napi.js_f64(c.env, expiry)? - 120000.0 <= small_number(c, c.arg(1))?)
+}
+
+priv fn linear_string(c: Call, row: u64, key: str, fallback: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = pref_get(c, row, key)?
+    if core.napi.js_type(c.env, value)? == .Text {
+        let trimmed = c.method(value, "trim", [])?
+        if core.napi.js_truthy(c.env, trimmed)? { return trimmed }
+    }
+    fallback
+}
+
+priv fn linear_identity(c: Call, row: u64, organization: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !pref_record(c, row)? { return c.null() }
+    let id = linear_string(c, row, "id", c.null())?
+    let name = linear_string(c, row, "name", c.null())?
+    if !core.napi.js_truthy(c.env, id)? || (organization && !core.napi.js_truthy(c.env, name)?) { return c.null() }
+    let result = c.object()?
+    c.set(result, "id", id)?
+    c.set(result, "name", name)?
+    if organization {
+        c.set(result, "urlKey", linear_string(c, row, "urlKey", c.null())?)?
+    } else {
+        for field in ["displayName", "email", "avatarUrl"] { c.set(result, field, linear_string(c, row, field, c.null())?)? }
+    }
+    result
+}
+
+priv fn linear_entry(c: Call, row: u64, current: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !pref_record(c, row)? { return c.null() }
+    let token = linear_string(c, row, "accessToken", c.null())?
+    if !core.napi.js_truthy(c.env, token)? { return c.null() }
+    let user = linear_identity(c, c.get(row, "user")?, false)?
+    let org = linear_identity(c, c.get(row, "organization")?, true)?
+    if core.napi.js_truthy(c.env, current)? {
+        if !profile_has(c, row, "user")? { user = c.get(current, "user")? }
+        if !profile_has(c, row, "organization")? { org = c.get(current, "organization")? }
+    }
+    let workspace = linear_string(c, row, "workspaceId", c.null())?
+    if !core.napi.js_truthy(c.env, workspace)? {
+        if core.napi.js_truthy(c.env, org)? { workspace = c.get(org, "id")? }
+        else if core.napi.js_truthy(c.env, user)? { workspace = c.method(c.string("user:")?, "concat", [c.get(user, "id")?])? }
+        else if core.napi.js_truthy(c.env, current)? && !core.napi.js_truthy(c.env, c.get(row, "workspaceId")?)? { workspace = c.get(current, "workspaceId")? }
+        else { workspace = c.string("legacy")? }
+    }
+    let result = c.object()?
+    c.set(result, "accessToken", token)?
+    c.set(result, "refreshToken", linear_string(c, row, "refreshToken", c.null())?)?
+    c.set(result, "tokenType", linear_string(c, row, "tokenType", c.string("bearer")?)?)?
+    c.set(result, "expiresAt", linear_number(c, c.get(row, "expiresAt")?)?)?
+    c.set(result, "scope", linear_string(c, row, "scope", c.string("")?)?)?
+    let created = linear_number(c, c.get(row, "createdAt")?)?
+    let authorized = linear_number(c, c.get(row, "authorizedAt")?)?
+    c.set(result, "createdAt", created)?
+    c.set(result, "authorizedAt", if core.napi.js_truthy(c.env, authorized)? { authorized } else { created })?
+    c.set(result, "user", user)?
+    c.set(result, "organization", org)?
+    c.set(result, "current", c.boolean(core.napi.js_truthy(c.env, c.get(row, "current")?)?))?
+    c.set(result, "workspaceId", workspace)?
+    result
+}
+
+pub fn linear_list(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let doc = c.arg(0)
+    let rows = pref_get(c, doc, "workspaces")?
+    let legacy = !core.napi.js_is_array(c.env, rows)?
+    let changed = legacy && core.napi.js_truthy(c.env, pref_get(c, doc, "accessToken")?)?
+    if legacy { rows = core.napi.js_list(c.env, [doc])? }
+    let list: Vec<u64> = []
+    let seen = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    let selected = false
+    for i in 0..other_length(c, rows)? {
+        let entry = linear_entry(c, core.napi.js_at(c.env, rows, i.to_u32())?, c.null())?
+        if !core.napi.js_truthy(c.env, entry)? {
+            if core.napi.js_is_true(c.env, c.arg(1))? { return c.null() }
+            continue
+        }
+        let id = c.get(entry, "workspaceId")?
+        if core.napi.js_is_true(c.env, c.method(seen, "has", [id])?)? { changed = true; continue }
+        let _ = c.method(seen, "add", [id])?
+        if core.napi.js_is_true(c.env, c.get(entry, "current")?)? {
+            if selected { c.set(entry, "current", c.boolean(false))?; changed = true }
+            selected = true
+        }
+        list.push(entry)
+    }
+    if !selected && list.len() > 0 { c.set(list[0], "current", c.boolean(true))?; changed = true }
+    let result = c.object()?
+    c.set(result, "list", core.napi.js_list(c.env, list)?)?
+    c.set(result, "changed", c.boolean(changed || (!legacy && !selected)))?
+    result
+}
+
+priv fn linear_find(c: Call, rows: u64, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for i in 0..other_length(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        if core.napi.js_truthy(c.env, id)? {
+            if core.napi.js_same(c.env, id, c.get(row, "workspaceId")?)? { return row }
+        } else if core.napi.js_is_true(c.env, c.get(row, "current")?)? { return row }
+    }
+    c.null()
+}
+
+priv fn linear_activate(c: Call, rows: u64, selected: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for i in 0..other_length(c, rows)? {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        c.set(row, "current", c.boolean(core.napi.js_same(c.env, selected, row)?))?
+    }
+}
+
+pub fn linear_select(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let selected = linear_find(c, rows, c.arg(1))?
+    if core.napi.js_truthy(c.env, selected)? && core.napi.js_is_true(c.env, c.arg(2))? { linear_activate(c, rows, selected)? }
+    selected
+}
+
+pub fn linear_save(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let input = c.arg(1)
+    let activate = core.napi.js_is_true(c.env, c.arg(2))?
+    let current = linear_find(c, rows, c.null())?
+    let next = linear_entry(c, input, current)?
+    let old = linear_find(c, rows, c.get(next, "workspaceId")?)?
+    if !core.napi.js_truthy(c.env, old)? && !core.napi.js_truthy(c.env, c.get(next, "organization")?)? && !core.napi.js_truthy(c.env, c.get(next, "user")?)? { old = current }
+    let created = pref_get(c, old, "createdAt")?
+    let clock = core.napi.js_global(c.env, "Date")?
+    if !core.napi.js_truthy(c.env, created)? { created = c.method(clock, "now", [])? }
+    c.set(next, "createdAt", created)?
+    let authorized = c.null()
+    if profile_has(c, input, "authorizedAt")? { authorized = linear_number(c, c.get(input, "authorizedAt")?)? }
+    else if !activate {
+        authorized = pref_get(c, old, "authorizedAt")?
+        if !core.napi.js_truthy(c.env, authorized)? { authorized = pref_get(c, old, "createdAt")? }
+    }
+    if !core.napi.js_truthy(c.env, authorized)? { authorized = c.method(clock, "now", [])? }
+    c.set(next, "authorizedAt", authorized)?
+    c.set(next, "current", c.boolean(false))?
+    if core.napi.js_truthy(c.env, old)? {
+        for key in ["tokenType", "scope"] { c.set(next, key, linear_string(c, input, key, c.get(old, key)?)?)? }
+        if !profile_has(c, input, "refreshToken")? { c.set(next, "refreshToken", c.get(old, "refreshToken")?)? }
+        if core.napi.js_type(c.env, c.get(next, "expiresAt")?)? == .Null { c.set(next, "expiresAt", c.get(old, "expiresAt")?)? }
+        let _ = c.method(rows, "splice", [c.method(rows, "indexOf", [old])?, c.number(1.0)?, next])?
+    } else {
+        let _ = c.method(rows, "push", [next])?
+    }
+    if activate || !core.napi.js_truthy(c.env, linear_find(c, rows, c.null())?)? { linear_activate(c, rows, next)? }
+    next
+}

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { formatTimelineDate, localDayStart, timelineDayBucket } from './timelineDates';
+import { createLocalDayStart, formatTimelineDate, localDayStart, timelineDayBucket } from './timelineDates';
 
 const originalTimeZone = process.env.TZ;
 afterEach(() => {
@@ -18,6 +18,15 @@ describe('timeline days', () => {
     expect(timelineDayBucket(at(2026, 11, 24, 23, 59), today)).toMatchObject({ dayKey: '2026-11-24', relation: 'yesterday', sameYear: true });
     expect(timelineDayBucket(at(2026, 3, 3), today)).toMatchObject({ dayKey: '2026-03-03', relation: 'date', sameYear: true });
     expect(timelineDayBucket(at(2025, 12, 31, 23), today)).toMatchObject({ dayKey: '2025-12-31', relation: 'date', sameYear: false });
+  });
+
+  test('reading many days in a row finds the same starts as reading each alone, also when the clocks change', () => {
+    process.env.TZ = 'America/New_York';
+    const hour = 60 * 60 * 1000;
+    const times = [at(2026, 3, 10), at(2026, 11, 3)].flatMap((newest) => Array.from({ length: 200 }, (_, index) => newest - index * hour));
+    const dayStartOf = createLocalDayStart();
+    expect(times.map(dayStartOf)).toEqual(times.map(localDayStart));
+    expect(times.reverse().map(dayStartOf)).toEqual(times.map(localDayStart));
   });
 
   test('a time from a clock running ahead counts as today', () => {

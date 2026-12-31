@@ -1,0 +1,193 @@
+namespace core
+
+priv fn sr_on(c: Call, row: u64, key: str) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_truthy(c.env, event_field(c, row, key)?)?
+}
+
+priv fn sr_text(c: Call, row: u64, key: str) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let v = event_field(c, row, key)?
+    if delta_string(c, v)? { return c.text(v)? }
+    ""
+}
+
+priv fn sr_units(text: str) -> u64 {
+    let n: u64 = 0
+    for ch in text.chars() { n += if ch > 65535 { 2 } else { 1 } }
+    n
+}
+
+priv struct SrTitle { priv at: f64, priv text: str }
+
+priv fn sr_sorted(c: Call, list: u64, notes: bool) -> Vec<SrTitle> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = Vec.new<SrTitle>()
+    for item in folder_rows(c, list)? {
+        let stamp = if notes { c.undefined() } else { c.get(item, "updatedAt")? }
+        if missing_value(c, stamp)? { stamp = c.get(item, "createdAt")? }
+        let at = if core.napi.js_type(c.env, stamp)? is .Number { core.napi.js_f64(c.env, stamp)? } else { 0.0 }
+        let line = if notes { c.text(wire_trim(c, item, "body")?)? } else { sr_text(c, item, "title")? }
+        rows.push(SrTitle { at: if notes { at } else { -at }, text: "- $line" })
+    }
+    rows.sort_by { a, b => if a.at < b.at { .Less } else if a.at > b.at { .Greater } else { .Equal } }
+    rows
+}
+
+priv fn sr_index(c: Call, mem: u64, measure: bool) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let global = c.get(mem, "global")?
+    let project = c.get(mem, "project")?
+    let headers = ["### About the user", "### About this project"]
+    let lists = [global, project]
+    let budget: u64 = 7880
+    for i in 0..2 {
+        if activity_size(c, lists[i])? > 0 { budget -= headers[i].len() + 4 }
+    }
+    if budget == 7880 {
+        if measure || (sr_on(c, mem, "enabled")? && sr_on(c, mem, "complete")?) { return "Nothing is stored yet." }
+        return ""
+    }
+    let sections = Vec.new<str>()
+    let omitted: u64 = 0
+    for i in 0..2 {
+        let lines = Vec.new<str>()
+        for row in sr_sorted(c, lists[i], false)? {
+            let cost = sr_units(row.text) + 1
+            if cost > budget { omitted += 1; budget = 0; continue }
+            budget -= cost
+            lines.push(row.text.clone())
+        }
+        if !lines.is_empty() {
+            let body = std.text.join(lines, "\n")
+            sections.push("${headers[i]}\n\n$body")
+        }
+    }
+    if omitted > 0 { sections.push("$omitted older titles did not fit here; memory.list gives every title.") }
+    std.text.join(sections, "\n\n")
+}
+
+pub fn sr_memory(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let block = sr_index(c, c.arg(0), true)?
+    let result = c.object()?
+    let re = core.napi.js_new(c.env, core.napi.js_global(c.env, "RegExp")?, [c.string("([0-9]+) older titles did not fit here")?])?
+    let found = c.method(re, "exec", [c.string(block)?])?
+    let omitted = if missing_value(c, found)? { c.number(0.0)? } else { c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [core.napi.js_at(c.env, found, 1)?])? }
+    c.set(result, "budget", c.number(8000.0)?)?
+    c.set(result, "used", c.number(sr_units(block).to_f64())?)?
+    c.set(result, "omitted", omitted)?
+    result
+}
+
+priv fn sr_truncate(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    // JS slices count UTF-16 code units, even across a surrogate pair.
+    if core.napi.js_f64(c.env, c.get(value, "length")?)? <= 8000.0 { return value }
+    let head = c.method(value, "slice", [c.number(0.0)?, c.number(7999.0)?])?
+    c.method(head, "concat", [c.string("…\n\n(truncated)")?])?
+}
+
+priv fn sr_pinned(c: Call, notes: u64, plans: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = ""
+    if activity_size(c, notes)? > 0 {
+        text.push("\n\n## Pinned notes\n")
+        for note in sr_sorted(c, notes, true)? { text.push("\n${note.text}") }
+    }
+    for plan in folder_rows(c, plans)? {
+        let title = sr_text(c, plan, "title")?
+        let body = sr_text(c, plan, "body")?
+        if body.is_empty() { body = "(plan content unavailable)" }
+        text.push("\n\n## Pinned plan: $title\n\n$body")
+    }
+    if text.is_empty() { return c.string("")? }
+    sr_truncate(c, c.string("The user pinned the following project context.$text")?)?
+}
+
+priv fn sr_hint(c: Call, key: str) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.text(c.get(c.arg(1), key)?)?
+}
+
+priv fn sr_context(c: Call, out: u64, linking: bool, lead: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    if sr_on(c, input, "notes")? && sr_on(c, input, "plans")? {
+        c.set(out, "openchamber.pinned", sr_pinned(c, c.get(input, "notes")?, c.get(input, "plans")?)?)?
+    }
+    if core.napi.js_type(c.env, c.get(input, "responseStyleInstruction")?)? != .Undefined {
+        c.set(out, "openchamber.response-style", wire_trim(c, input, "responseStyleInstruction")?)?
+    }
+    let ext = c.get(input, "extensions")?
+    if core.napi.js_type(c.env, ext)? != .Undefined { c.set(out, "openchamber.extensions", sr_truncate(c, ext)?)? }
+    if !linking { c.set(out, "openchamber.checkout", c.string("")?)? }
+    else if sr_on(c, input, "checkout")? {
+        let checkout = c.get(input, "checkout")?
+        let directory = sr_text(c, checkout, "directory")?
+        let branch = sr_text(c, checkout, "branch")?
+        let text = "This session works in `$directory`, "
+        if branch.is_empty() { text.push("with no branch checked out.") }
+        else {
+            text.push("on branch `$branch`.")
+            if sr_on(c, checkout, "placeholder")? {
+                let hint = c.call(c.get(c.arg(1), "placeholderBranchGuidance")?, c.undefined(), [c.string(branch)?])?
+                text.push(" ${c.text(hint)?}")
+            }
+        }
+        c.set(out, "openchamber.checkout", c.string(text)?)?
+    }
+    if !linking || core.napi.js_type(c.env, lead)? is .Null {
+        for key in ["lead", "lead-brief", "lead-decisions"] { c.set(out, "openchamber.$key", c.string("")?)? }
+    } else if !missing_value(c, lead)? {
+        c.set(out, "openchamber.lead", c.call(c.get(c.arg(1), "leadGuidance")?, c.undefined(), [c.get(lead, "modelApproval")?])?)?
+        let brief = c.get(lead, "brief")?
+        if core.napi.js_type(c.env, brief)? is .Null { brief = c.string("This lead has no brief yet. Get its path with lead.brief.")? }
+        if core.napi.js_type(c.env, brief)? != .Undefined { c.set(out, "openchamber.lead-brief", brief)? }
+    }
+}
+
+pub fn sr_entries(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let out = c.object()?
+    let linking = sr_on(c, input, "linking")?
+    let lead = c.get(input, "lead")?
+    let leading = linking && core.napi.js_truthy(c.env, lead)?
+    let memory = c.get(input, "memory")?
+    let rules = Vec.new<str>()
+    let enabled = sr_on(c, memory, "enabled")?
+    if enabled { rules.push(sr_hint(c, if leading { "leadSave" } else { "save" })?) }
+    if enabled || activity_size(c, c.get(memory, "global")?)? > 0 || activity_size(c, c.get(memory, "project")?)? > 0 {
+        rules.push("Memory titles only, newest first. Before acting read every relevant entry via openchamber_memory for conditions and reasons, once per conversation and again after summarization. Verify files, flags and commands.")
+    }
+    c.set(out, "openchamber.memory-rules", c.string(std.text.join(rules, "\n\n"))?)?
+    c.set(out, "openchamber.memory", sr_truncate(c, c.string(sr_index(c, memory, false)?)?)?)?
+    let guidance = Vec.new<str>()
+    if linking {
+        guidance.push(sr_hint(c, "SESSION_LINK_GUIDANCE")?)
+        guidance.push(sr_hint(c, "WAIT_GUIDANCE")?)
+        if !leading {
+            guidance.push(sr_hint(c, "DISPATCH_GUIDANCE")?)
+            guidance.push(sr_hint(c, "WAKE_REPLY_GUIDANCE")?)
+        }
+    }
+    c.set(out, "openchamber.guidance", c.string(std.text.join(guidance, "\n\n"))?)?
+    c.set(out, "openchamber.naming", c.string(if linking && sr_on(c, input, "naming")? { sr_hint(c, "WORK_NAME_GUIDANCE")? } else { "" })?)?
+    let tools = Vec.new<u64>()
+    let render = Vec.new<str>()
+    if sr_on(c, input, "rendering")? {
+        tools.push(c.string("openchamber_render")?)
+        render.push(sr_hint(c, if leading { "LEAD_UI_BLOCKS_GUIDANCE" } else { "UI_BLOCKS_GUIDANCE" })?)
+        render.push(sr_hint(c, if leading { "SHOW_PAGE_GUIDANCE" } else { "RENDER_PAGE_GUIDANCE" })?)
+        render.push(sr_hint(c, "REPLY_COMMAND_GUIDANCE")?)
+    }
+    c.set(out, "openchamber.render", c.string(std.text.join(render, "\n\n"))?)?
+    let secrets = sr_on(c, input, "secrets")?
+    let workflows = sr_on(c, input, "workflows")?
+    if secrets { tools.push(c.string("openchamber_secret")?) }
+    if workflows { tools.push(c.string("openchamber_workflow")?) }
+    c.set(out, "openchamber.secrets", c.string(if secrets { sr_hint(c, "SECRET_REQUEST_GUIDANCE")? } else { "" })?)?
+    c.set(out, "openchamber.workflow", c.string(if workflows && !leading { sr_hint(c, "WORKFLOW_GUIDANCE")? } else { "" })?)?
+    let cards = if tools.is_empty() { c.string("")? } else { c.call(c.get(c.arg(1), "directToolsGuidance")?, c.undefined(), [core.napi.js_list(c.env, tools)?])? }
+    c.set(out, "openchamber.cards", cards)?
+    c.set(out, "openchamber.actions", c.string(if sr_on(c, input, "projectActions")? { sr_hint(c, "PROJECT_ACTIONS_GUIDANCE")? } else { "" })?)?
+    let machines = Vec.new<str>()
+    if sr_on(c, input, "machines")? {
+        if linking { machines.push(sr_hint(c, "MACHINES_GUIDANCE")?) }
+        if workflows { machines.push(sr_hint(c, "WORKFLOW_MACHINES_GUIDANCE")?) }
+    }
+    c.set(out, "openchamber.machines", c.string(std.text.join(machines, "\n\n"))?)?
+    sr_context(c, out, linking, lead)?
+    out
+}

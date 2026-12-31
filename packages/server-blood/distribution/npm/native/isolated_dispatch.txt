@@ -1,0 +1,5 @@
+isolated.spaceRoute isolated_space_route call
+isolated.pathRule isolated_path_rule call
+isolated.dispatchFailure isolated_dispatch_failure call
+isolated.sessionCookie isolated_session_cookie call
+isolated.spaceLists isolated_space_lists call

@@ -5,6 +5,30 @@
 // is in DOCUMENTATION.md (*Why server files are selected by recorded requests*).
 
 export const SERVER_ROOT = "packages/web/server/"
+export const BLOOD_ROOT = "packages/server-blood/"
+
+/** Blood names parameters with braces. Keep the recorded Express spelling
+ * and compare by position, since the two routers use different names. */
+export const bloodPathsIn = (source) => [...new Set(
+  [...source.matchAll(/^\s*b\.add(?:_with_plan)?\(\s*\w+(?:\.\w+)*,\s*"(\/api\/[^"$]+)"/gm)]
+    .map(([, path]) => path.replace(/\{([^}]+)\}/g, ":$1").replace(/\/+$/, "")),
+)]
+
+const routeSignature = (path) => path.replace(/\/:[^/]+/g, "/:")
+
+export const bloodRequests = (file, source, recorded) => {
+  const paths = new Set(bloodPathsIn(source ?? "").map(routeSignature))
+  const matches = (request) => paths.has(routeSignature(routeOf(request)))
+  const { "*": shared = [], ...requests } = recorded
+  const features = Object.keys(requests).filter((id) => requests[id].some(matches))
+  // Blood files in one namespace call each other without imports. A native
+  // helper or a deleted handler cannot be narrowed by the JS import walk.
+  return {
+    whole: !features.length || shared.some((request) => request.startsWith("WS ") && matches(request)),
+    routeFiles: [file],
+    features,
+  }
+}
 
 const REGISTERS_ROUTES = /\b\w+\.(?:get|post|put|patch|delete|all|use)\s*(?:<[^()]*>)?\(|\bupgradeHandler\b|\.on\(\s*["']upgrade["']/
 const API_LITERAL = /["'`](\/api(?:\/[^"'`\s?#$]*)?)/g

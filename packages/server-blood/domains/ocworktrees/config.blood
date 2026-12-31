@@ -1,0 +1,130 @@
+namespace ocworktrees
+
+@derive(Copy)
+pub enum Error { InvalidRoot, Read, Config }
+
+priv fn repository(root: str) -> Option<git.Repo> needs { std.sys.Fs, std.sys.Env } fails { Error } {
+    if !ocdirlock.absolute(root) { fail .InvalidRoot }
+    if !ocdirlock.below_root(root) || root == ocdirlock.wire(std.sys.Env.var("HOME") ?? "") { return .None }
+    if !exists("$root/.git")? && !exists("$root/HEAD")? { return .None }
+    let repo = git.discover(root) catch {
+        git.Error.NotARepo => return .None,
+        _ => { fail .Read },
+    }
+    // pkg git answers with backslashes on Windows.
+    repo.root = ocdirlock.wire(repo.root)
+    repo.git_dir = ocdirlock.wire(repo.git_dir)
+    repo.common_dir = ocdirlock.wire(repo.common_dir)
+    if (repo.bare && repo.git_dir != root) || (!repo.bare && repo.root != root) { return .None }
+    if !exists("${repo.common_dir}/objects")? || !exists("${repo.common_dir}/refs")? { fail .Read }
+    .Some(repo)
+}
+
+priv fn exists(path: str) -> bool needs { std.sys.Fs } fails { Error } {
+    std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => { fail .Read } }
+}
+
+priv fn text(path: str) -> str needs { std.sys.Fs } fails { Error } {
+    std.sys.Fs.read_text(path) catch { _ => { fail .Read } }
+}
+
+priv struct Setting {
+    pub section: str
+    pub name: str
+    pub key: str
+    pub value: str
+}
+
+// Keep quoted '#' and ';' in URL paths, and decode Git's quoted description lines.
+priv fn unquote(raw: str) -> str fails { Error } {
+    let result = std.bytes.Bytes.new()
+    let quoted = false
+    let escaped = false
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if escaped {
+            escaped = false
+            match b {
+                110 => result.push_byte(10),
+                116 => result.push_byte(9),
+                98 => result.push_byte(8),
+                34 | 92 => result.push_byte(b),
+                _ => { fail .Config },
+            }
+        } else if b == 92 {
+            escaped = true
+        } else if b == 34 {
+            quoted = !quoted
+        } else if !quoted && (b == 35 || b == 59) {
+            break
+        } else {
+            result.push_byte(b)
+        }
+    }
+    if quoted || escaped { fail .Config }
+    (result.to_str() ?? "").trim()
+}
+
+priv fn parse_config(raw: str) -> Vec<Setting> fails { Error } {
+    let settings: Vec<Setting> = []
+    let section = ""
+    let name = ""
+    let pending = ""
+    for part in raw.lines() {
+        pending.push(part)
+        let end = pending.len()
+        while end > 0 && pending.byte(end - 1) == 92 { end -= 1 }
+        if (pending.len() - end) % 2 == 1 {
+            pending = pending[0..pending.len() - 1].clone()
+            continue
+        }
+        let line = pending.trim()
+        pending = ""
+        if line.is_empty() || line.starts_with("#") || line.starts_with(";") { continue }
+        if line.starts_with("[") {
+            let close = line.len()
+            while close > 0 && line.byte(close - 1) != 93 { close -= 1 }
+            if close < 3 { fail .Config }
+            close -= 1
+            let header = line[1..close].trim()
+            let split: u64 = 0
+            while split < header.len() && header.byte(split) != 32 && header.byte(split) != 9 && header.byte(split) != 46 { split += 1 }
+            section = std.text.ascii_lower_str(header[0..split].clone())
+            name = if split == header.len() { "" } else { unquote(header[split + 1..header.len()].trim())? }
+            continue
+        }
+        let sep = line.find("=") ?? line.len()
+        let key = std.text.ascii_lower_str(line[0..sep].trim())
+        if section.is_empty() || key.is_empty() || key.contains(" ") { fail .Config }
+        let value = if sep == line.len() { "true" } else { unquote(line[sep + 1..line.len()])? }
+        if section == "branch" || section == "remote" || section == "url" || section == "extensions" || section == "core" {
+            settings.push(Setting { section: section.clone(), name: name.clone(), key, value })
+        }
+    }
+    if !pending.is_empty() { fail .Config }
+    settings
+}
+
+priv fn enabled(value: str) -> bool {
+    match std.text.ascii_lower_str(value) {
+        "true" | "yes" | "on" | "1" => true,
+        _ => false,
+    }
+}
+
+priv fn settings(repo: git.Repo) -> Vec<Setting> needs { std.sys.Fs } fails { Error } {
+    let config = "${repo.common_dir}/config"
+    if !exists(config)? { return [] }
+    let entries = parse_config(text(config)?)?
+    let separate = false
+    for item in entries {
+        if item.section == "extensions" && item.key == "worktreeconfig" {
+            separate = enabled(item.value)
+        }
+    }
+    let local = "${repo.git_dir}/config.worktree"
+    if separate && exists(local)? {
+        for item in parse_config(text(local)?)? { entries.push(item.clone()) }
+    }
+    entries
+}

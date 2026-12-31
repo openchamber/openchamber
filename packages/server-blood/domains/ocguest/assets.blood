@@ -1,0 +1,25 @@
+namespace ocguest
+
+// Use the resolved filename, not the extension of a symlink. The host must
+// read the same regular file beneath this registered package root.
+pub fn asset(cmd: Command, current: Guest, root: str, resolved: str) -> Option<str> {
+    if !((cmd.op is .File) || (cmd.op is .GrantedFile)) || current.id != cmd.id { return .None }
+    if !ocdirlock.absolute(root) || !ocdirlock.absolute(resolved) || root.ends_with("/") || !resolved.starts_with("$root/") { return .None }
+    if resolved.contains("\\") { return .None }
+    let segments = resolved.split("/")
+    let name = segments[segments.len() - 1].clone()
+    let parts = name.split(".")
+    if parts.len() < 2 || (parts.len() == 2 && parts[0].is_empty()) { return .None }
+    let ext = parts[parts.len() - 1].clone()
+    let lower = std.bytes.Bytes.new()
+    for i in 0..ext.len() { lower.push_byte(std.text.ascii_lower(ext.byte(i))) }
+    match lower.to_str() ?? "" {
+        "html" if current.frame => .Some("text/html; charset=utf-8"),
+        "js" if current.frame => .Some("text/javascript; charset=utf-8"),
+        "css" => .Some("text/css; charset=utf-8"),
+        "svg" => .Some("image/svg+xml"),
+        "json" => .Some("application/json"),
+        "png" => .Some("image/png"),
+        _ => .None,
+    }
+}

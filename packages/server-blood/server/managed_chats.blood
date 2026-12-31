@@ -1,0 +1,93 @@
+namespace server
+
+priv fn configured_chats() -> str needs { std.sys.Env, std.sys.Fs } {
+    let value = (std.sys.Env.var("OPENCHAMBER_CHATS_DIR") ?? "").trim()
+    if value.is_empty() { return "" }
+    let path = if ocdirlock.rooted(value) { value } else {
+        std.path.join(std.sys.Fs.resolve(".") ?? return "", value)
+    }
+    ocdirlock.admitted(std.path.normalize(path))
+}
+
+priv fn chats_root(config: Access) -> str {
+    if config.chats_root.is_empty() { return "${config.profile.path}/chats" }
+    config.chats_root.clone()
+}
+
+// The folders a paired hub files this computer's chats under. Knowing their
+// names grants nothing: every read and write still checks its own folder.
+priv fn chats_report(config: Access) -> str needs { std.os.Libc } {
+    let roots: Vec<str> = [chats_root(config), "${config.profile.path}/chats"]
+    if !config.options.home.is_empty() { roots.push("${config.options.home}/.config/openchamber/chats") }
+    let all: Vec<str> = []
+    for root in roots { if !all.contains(root) { all.push(root.clone()) } }
+    for root in roots {
+        let real = settled_path(root) ?? root.clone()
+        if !all.contains(real) { all.push(real) }
+    }
+    std.json.encode(all)
+}
+
+priv fn managed_chat_host(config: Access) -> bool {
+    (config.managed || config.external_core) && !config.profile.path.is_empty() && config.supervised.is_none() &&
+        config.move_session.is_empty() && config.satellite.is_empty()
+}
+
+priv fn managed_chat_root(config: Access, path: str) -> bool {
+    managed_chat_host(config) && path == chats_root(config)
+}
+
+// Before a session exists the composer asks for its defaults at the shared
+// root. That directory is never a file, terminal, or session creation target.
+priv fn managed_chat_defaults(req: http.Request) -> bool {
+    if req.route_id == 26 { return true }
+    if req.method() != http.Method.Get { return false }
+    if req.route_id == 154 || req.route_id == 155 || req.route_id == 683 || req.route_id == 1723 || req.route_id == 2211 { return true }
+    if req.route_id == 4 || req.route_id == 1630 || req.route_id == 1780 { return true }
+    if workspace_route(req.route_id) {
+        return match std.text.from_utf8_slice(req.path()) ?? "" {
+            "/api/model" | "/api/model/default" | "/api/agent" | "/api/config" | "/api/location" |
+            "/api/plugin" | "/api/form" | "/api/permission/request" | "/api/vcs" | "/api/shell" |
+            "/api/command" | "/api/mcp" | "/api/integration" | "/api/info" | "/api/debug/location" => true,
+            _ => false,
+        }
+    }
+    req.route_id == 19 || req.route_id == 1665 || req.route_id == 2214 || req.route_id == 168 || req.route_id == 881 || req.route_id == 230
+}
+
+// Only the leaf created by createChatDirectory is a workspace.
+priv fn managed_chat_name(config: Access, path: str) -> bool {
+    if !managed_chat_host(config) { return false }
+    let prefix = "${chats_root(config)}/"
+    if !path.starts_with(prefix) { return false }
+    let parts = path[prefix.len()..path.len()].clone().split("/")
+    if parts.len() != 2 || !parts[1].starts_with("session-") || parts[1].len() <= 8 || !safe_id(parts[1]) { return false }
+    let date = parts[0].split("-")
+    date.len() == 3 && date[0].len() == 4 && date[1].len() == 2 && date[2].len() == 2 &&
+        decimal(date[0]) && decimal(date[1]) && decimal(date[2])
+}
+
+priv fn managed_chat_open(config: Access, path: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    managed_chat_name(config, path) && valid_profile(config) && !directory(path).is_empty()
+}
+
+priv fn managed_chat_create(config: Access, path: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if !managed_chat_name(config, path) && !managed_chat_root(config, path) { return false }
+    if !valid_profile(config) || !ocdirlock.below_root(path) { return false }
+    let local = path.starts_with("${config.profile.path}/")
+    let dir = if local {
+        std.os.DirFd.open_dir_nofollow(config.profile.path) ?? return false
+    } else { ocdirlock.start(path) ?? return false }
+    defer dir.close_quiet()
+    if local && !valid_profile_dir(config, dir) { return false }
+    let parts = if local { path[config.profile.path.len() + 1..path.len()].clone().split("/") } else { ocdirlock.names(path) }
+    for part in parts {
+        ocdirlock.make_private(dir, part) catch {
+            std.os.Errno { code } => if code != std.os.EEXIST { return false },
+        }
+        let next = dir.open_dir_at_nofollow(part) ?? return false
+        dir.close_quiet()
+        dir = move next
+    }
+    valid_profile(config) && !directory(path).is_empty()
+}

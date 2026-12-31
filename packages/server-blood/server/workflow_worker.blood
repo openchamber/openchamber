@@ -1,0 +1,158 @@
+namespace server
+
+priv fn workflow_receipt(config:Access,scope:ocflow.Scope,item:std.json.Value,action:str,session:str,
+    pages:std.sync.Shared<std.sync.Mutex<Pages>>,records:std.json.Value = .Null,reason:str = "",row:std.json.Value = .Null,baseline:str = "") -> bool
+    needs { std.sys.Fs } {
+    let request = queue_value(queue_value(item,"ticket"),"request")
+    let tokens = queue_value(row,"tokens")
+    let cache = queue_value(tokens,"cache")
+    let usage = if team_tokens(tokens).is_null() { std.json.Value.Null } else {
+        squad_fields([("cost",queue_value(row,"cost")),("input",queue_value(tokens,"input")),("output",queue_value(tokens,"output")),
+            ("reasoning",queue_value(tokens,"reasoning")),("cacheRead",queue_value(cache,"read")),("cacheWrite",queue_value(cache,"write"))])
+    }
+    let input = squad_fields([("runId",queue_value(request,"run")),("requestId",queue_value(request,"request_id")),
+        ("sessionId",.Str(session.clone())),("baseline",.Str(baseline.clone())),("idle",.Bool(true)),("records",records.clone()),
+        ("complete",.Bool(true)),("error",.Str(reason.clone())),("usage",usage)])
+    let reply = ocflow.apply(config.profile.path,scope,action,input)
+    if reply.event != "" { local_page_events(pages,[reply.event.clone()]) }
+    reply.status == 200
+}
+
+priv fn workflow_assignment(item:std.json.Value) -> std.json.Value {
+    let request = queue_value(queue_value(item,"ticket"),"request")
+    let key = std.enc.hex_32(std.crypto.sha256(field_text(request,"request_id")))
+    let prompt = field_text(item,"prompt")
+    let schema = field_text(item,"schema")
+    if schema != "" {
+        prompt.push("\n\nUse openchamber_workflow_answer with parameters.answer matching this JSON schema. For a non-object answer use {\"value\": your answer}. End your turn after acceptance.\n$schema")
+    }
+    squad_fields([("id",.Str("msg_${key[0..40]}")),("text",.Str(move prompt))])
+}
+
+priv fn workflow_session(item:std.json.Value) -> str {
+    let request = queue_value(queue_value(item,"ticket"),"request")
+    let key = std.enc.hex_32(std.crypto.sha256(field_text(request,"request_id")))
+    "ses_${key[0..26]}"
+}
+
+priv fn workflow_missing(config:Access,id:str) -> bool needs { http.Client,std.sys.Fs,std.os.Libc } {
+    let response = queue_fetch(config,"/api/session/$id",.None) ?? return false
+    response.status == 404 && field_text(std.json.Value.parse_bytes(response.body) ?? return false,"_tag") == "SessionNotFoundError"
+}
+
+// Only a committed start may create a session. Reconnect looks up the
+// deterministic child and checks the original grant before attaching.
+priv fn workflow_start(config:Access,scope:ocflow.Scope,item:std.json.Value,create:bool,
+    pages:std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,DesktopChannel,PushDisk,std.sys.Clock,ocsatellite.Native } {
+    if field_text(item,"node") != "" { return workflow_remote(config,scope,item,false,pages) }
+    let parent = if scope.session != "" { (dispatch_session(config,scope.session,"workflow.run") ?? return false).row.clone() }
+        else { std.json.Value.Null }
+    let id = workflow_session(item)
+    if field_text(item,"fork") != "" {
+        return workflow_receipt(config,scope,item,"rejected","",pages,.Null,"Workflow forks are unavailable on this host.")
+    }
+    let model = model_ref(field_text(item,"model"),"","request",true)
+    let ref = if model.provider == "" { "" } else { "${model.provider}/${model.id}" }
+    let args = squad_fields([("model",.Str(ref)),("variant",.Str(model.variant.clone())),("agent",queue_value(item,"agent")),
+        ("prompt",queue_value(item,"prompt"))])
+    let settings = duplex_settings(config,false,true) ?? return false
+    let selected = match managed_selection(config,settings,args,parent) {
+        .Ok(value) => move value,
+        .Err(_) => return workflow_receipt(config,scope,item,"rejected","",pages,.Null,"The workflow agent or model is unavailable."),
+    }
+    let choice = std.json.object()
+    choice.push("id",.Str(selected.model.clone()))
+    choice.push("providerID",.Str(selected.provider.clone()))
+    if selected.variant != "" { choice.push("variant",.Str(selected.variant.clone())) }
+    let rules:Vec<std.json.Value> = []
+    let inherited = queue_value(parent,"permissions")
+    for i in 0..inherited.len() { rules.push(inherited.at(i) ?? return false) }
+    for name in ["question","openchamber_report","openchamber_workflow","openchamber_secret"] {
+        rules.push(squad_rule(name,"deny"))
+    }
+    rules.push(squad_rule("openchamber_workflow_answer",if field_text(item,"schema") == "" { "deny" } else { "allow" }))
+    let permissions = workflow_permissions(config,scope,item,selected.agent,queue_list(rules)) ?? return false
+    let link = if scope.session == "" {
+        squad_fields([("kind",.Str("workflow-agent")),("parentID",.Str(scope.fresh.clone())),("parentKind",.Str("run"))])
+    } else { squad_fields([("kind",.Str("workflow-agent")),("parentID",.Str(scope.session.clone()))]) }
+    let body = squad_fields([("id",.Str(id.clone())),("title",queue_value(item,"label")),
+        ("agent",.Str(selected.agent.clone())),("model",choice.finish()),("permissions",permissions.clone()),
+        ("metadata",squad_fields([("openchamber",link.clone())])),
+        ("location",squad_fields([("directory",.Str(config.root.clone()))]))])
+    if !workflow_scope_current(config,scope) { return false }
+    if create {
+        let response = execute(config,"/api/session",.Some(body.encode())) ?? return false
+        if response.status >= 400 && response.status != 409 && response.status < 500 {
+            return workflow_receipt(config,scope,item,"rejected","",pages,.Null,"Core refused the workflow session.")
+        }
+        if response.status != 200 && response.status != 409 { return false }
+    }
+    let .Some(row) = queue_target(config,id) else {
+        if !create && workflow_missing(config,id) {
+            return workflow_receipt(config,scope,item,"rejected","",pages,.Null,"Core did not retain the workflow session.")
+        }
+        return false
+    }
+    let actual = queue_value(row,"model")
+    // Core materializes its default variant when the request omitted one.
+    let variant = field_text(actual,"variant")
+    if squad_link(row) != link || field_text(row,"agent") != selected.agent ||
+        field_text(actual,"providerID") != selected.provider || field_text(actual,"id") != selected.model ||
+        (variant != selected.variant && !(selected.variant == "" && variant == "default")) ||
+        queue_value(row,"permissions") != permissions ||
+        !queue_value(row,"parentID").is_null() || !queue_value(queue_value(row,"time"),"archived").is_null() ||
+        !queue_value(queue_value(row,"time"),"suspended").is_null() || !timer_permitted(config,row) {
+        return workflow_receipt(config,scope,item,"rejected","",pages,.Null,"The workflow session does not match the approved assignment.")
+    }
+    if !(queue_idle(config,id) is .Idle) ||
+        (dispatch_history(config,id,"") ?? return false).len() != 0 { return false }
+    if !workflow_scope_current(config,scope) { return false }
+    if field_text(item,"session") == "" {
+        if !workflow_receipt(config,scope,item,"accepted",id,pages) { return false }
+    } else {
+        // A restart may fall between the admission receipt and prompt enqueue.
+        // Recheck the assignment above and both Core input stores before retry.
+        let prompt = workflow_assignment(item)
+        let reserved = ocwait.Post { session:id.clone(),message:field_text(prompt,"id"),json:prompt.encode(),
+            token:field_text(item,"key"),local_reservation:true }
+        if !(local_wake_seen(config,reserved,prompt) is .Absent) || !workflow_scope_current(config,scope) { return false }
+    }
+    let response = execute(config,"/api/session/$id/prompt",.Some(workflow_assignment(item).encode())) ?? return false
+    if response.status >= 400 && response.status < 500 && response.status != 409 {
+        return workflow_receipt(config,scope,item,"rejected",id,pages,.Null,"Core refused the workflow prompt.")
+    }
+    true
+}
+
+priv fn workflow_attach(config:Access,scope:ocflow.Scope,item:std.json.Value,stopping:bool,
+    pages:std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
+    needs { DispatchGate,http.Client,std.sys.Fs,std.os.Libc,occapabilities.Idna,DesktopChannel,PushDisk,std.sys.Clock,ocsatellite.Native } {
+    let id = workflow_session(item)
+    if field_text(item,"node") != "" { return workflow_remote(config,scope,item,stopping,pages) }
+    let assigned = field_text(item,"session")
+    if assigned != "" && assigned != id { return false }
+    let .Some(row) = queue_target(config,id) else {
+        if !workflow_missing(config,id) { return false }
+        return workflow_receipt(config,scope,item,if stopping { "cancelled" } else { "rejected" },assigned,pages,.Null,"The workflow session was removed.")
+    }
+    let link = squad_link(row)
+    let owner = if scope.session == "" { scope.fresh.clone() } else { scope.session.clone() }
+    if field_text(link,"kind") != "workflow-agent" || field_text(link,"parentID") != owner ||
+        (scope.session == "" && field_text(link,"parentKind") != "run") ||
+        !queue_value(link,"poolId").is_null() || !queue_value(link,"remoteOwner").is_null() ||
+        !timer_permitted(config,row) || !dispatch_allowed(config) { return false }
+    if !(queue_idle(config,id) is .Idle) {
+        if stopping { let _ = execute(config,"/api/session/$id/interrupt",.Some("{}")) }
+        return false
+    }
+    let final_row = queue_target(config,id) ?? .Null
+    let measured = if squad_link(final_row) == link { final_row.clone() } else { std.json.Value.Null }
+    if stopping { return workflow_receipt(config,scope,item,"cancelled",assigned,pages,.Null,"",measured) }
+    let records = dispatch_history(config,id,"") ?? return false
+    let prompt = workflow_assignment(item)
+    if records.len() == 0 { return workflow_start(config,scope,item,false,pages) }
+    if !timer_same(records.at(records.len()-1) ?? return false,field_text(prompt,"id"),"user",prompt) ||
+        !(queue_idle(config,id) is .Idle) || !workflow_scope_current(config,scope) { return false }
+    workflow_receipt(config,scope,item,"idle",id,pages,records,"",measured)
+}

@@ -1,1 +1,1 @@
-export * from '../../web/server/lib/opencode/config-v2.js';
+export * from '../../host-shared/lib/opencode/config-v2.js';

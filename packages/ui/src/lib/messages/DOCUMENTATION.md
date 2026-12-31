@@ -61,7 +61,10 @@ Negative vertical margins keep a chip from increasing the text line's height. Cl
 
 ### Why by-path attachments open in the file viewer
 
-By-path attachments open from disk through the file viewer regardless of MIME because that is where the server reads their content.
+Most by-path attachments open from disk through the file viewer. Videos open
+in chat from the same raw file route. A saved video can arrive as a plain
+text path note. Its recognized opening and absolute video path distinguish
+it from ordinary attached text that happens to contain a link.
 
 ### Why plain citations track code by occurrence
 

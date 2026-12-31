@@ -1,0 +1,84 @@
+namespace occatalog
+
+// Validate the full document without building a recursive Value. Only copy
+// validated, quoted string tokens from the selected array: decoding to str
+// would replace unpaired UTF-16 escapes that JavaScript preserves.
+priv fn providers(bytes: [u8]) -> str {
+    let options = std.json.ParseOptions { max_depth: bytes.len() / 2 }
+    let doc = std.json.Doc.parse_bytes_with(bytes, options) catch { std.json.Bad { .. } => return "" }
+    let root = doc.root()
+    let .Some(list) = root.get("disabled_providers") else { return "" }
+    let elements = list.elems()
+    let ids = std.bytes.Bytes.new()
+    while elements.next(list) is .Some(entry) {
+        if !entry.is_str() { continue }
+        let token = entry.raw_bytes()
+        if token.len() <= 2 { continue }
+        if !ids.is_empty() { ids.push_str(",") }
+        ids.push_bytes(token)
+    }
+    ids.to_str() ?? ""
+}
+
+// config-files.ts applies String.trim() to the whole file, including a BOM.
+priv fn trim_config(raw: str) -> str {
+    let start: u64 = raw.len()
+    let end: u64 = 0
+    let offset: u64 = 0
+    for c in raw.chars() {
+        let index = offset
+        offset += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+        if c == 65279 || (c != 133 && std.text.is_whitespace(c)) { continue }
+        if start == raw.len() { start = index }
+        end = offset
+    }
+    if end == 0 { return "" }
+    raw[start..end].clone()
+}
+
+// Keep token boundaries when dropping comments. Delay a comma until the next
+// token so a comment can appear between a trailing comma and the closing brace.
+priv fn normalize(raw: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    let quoted = false
+    let comma = false
+    let previous: u8 = 0
+    let i: u64 = 0
+    while i < raw.len() {
+        let c = raw.byte(i)
+        i += 1
+        if quoted {
+            out.push_byte(c)
+            if c == 92 && i < raw.len() {
+                out.push_byte(raw.byte(i))
+                i += 1
+            } else if c == 34 { quoted = false }
+            continue
+        }
+        if c == 47 && i < raw.len() {
+            if raw.byte(i) == 47 {
+                while i < raw.len() && raw.byte(i) != 10 && raw.byte(i) != 13 { i += 1 }
+                out.push_str(" ")
+                continue
+            }
+            if raw.byte(i) == 42 {
+                let end = raw.find_from("*/", i + 1) ?? raw.len()
+                if end == raw.len() { return std.bytes.Bytes.new() }
+                i = end + 2
+                out.push_str(" ")
+                continue
+            }
+        }
+        if c == 32 || c == 9 || c == 10 || c == 13 {
+            out.push_byte(c)
+            continue
+        }
+        if comma && c != 93 && c != 125 { out.push_str(",") }
+        comma = c == 44 && previous != 91 && previous != 123 && previous != 44
+        if !comma { out.push_byte(c) }
+        quoted = c == 34
+        previous = c
+    }
+    if comma { out.push_str(",") }
+    out
+}

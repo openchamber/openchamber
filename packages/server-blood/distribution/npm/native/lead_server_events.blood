@@ -1,0 +1,130 @@
+namespace core
+
+priv fn server_watch(c: Call, state: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.method(c.get(state, "files")?, "start", [])?, "catch", [lead_step(c, state, "watchWarning")?])?
+}
+
+priv fn server_indexed(c: Call, state: u64, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.lead_invoke(state, "indexed", [id])?
+}
+
+priv fn server_directory(c: Call, state: u64, id: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    event_field(c, server_indexed(c, state, id)?, "leadDirectory")?
+}
+
+priv fn server_eligible(c: Call, state: u64, id: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    !missing_value(c, server_directory(c, state, id)?)?
+}
+
+priv fn server_changed(c: Call, state: u64, id: u64, brief: bool) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = if brief { "openchamber:lead-brief-changed" } else { "openchamber:lead-overview-changed" }
+    let event = c.lead_dict(["type", "properties"], [c.string(kind)?, c.lead_dict(["sessionId"], [id])?])?
+    let _ = lead_invoke_optional(c, state, "broadcast", [event])?
+}
+
+priv fn server_record(c: Call, state: u64, owner: u64, id: u64, message: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if !server_eligible(c, state, owner)? || !c.lead_truth(c.method(c.get(state, "overview")?, "recordReport", [owner, id, message])?)? { return }
+    let meta = c.get(message, "metadata")?
+    if c.lead_flag(meta, "assignment")? { let _ = c.method(c.get(state, "directions")?, "reported", [owner, id])? }
+    let origin = c.get(meta, "origin")?
+    if c.lead_truth(origin)? {
+        let session = c.get(meta, "sessionID")?
+        let key = c.string("${lead_string(c, c.get(origin, "id")?)?}:${c.text(session)?}")?
+        let _ = c.method(c.get(state, "team")?, "forget", [key])?
+        let entry = c.lead_dict(["nodeId", "sessionId", "parentSessionId", "title", "name", "settled"], [c.get(origin, "id")?, session, owner, c.get(meta, "title")?, c.get(origin, "name")?, c.boolean(!lead_kind(c, meta, "status", "waiting")?)])?
+        let _ = c.method(c.get(state, "roster")?, "record", [owner, entry])?
+    }
+    server_changed(c, state, owner, false)?
+}
+
+priv fn server_publish(c: Call, state: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let waiting = c.get(state, "waiting")?
+    for id in c.lead_iter(waiting)? { server_changed(c, state, id, false)? }
+    if c.lead_truth(c.lead_invoke(state, "complete", [])?)? && c.lead_truth(c.method(c.get(state, "roster")?, "hasSnapshot", [])?)? { let _ = c.method(waiting, "clear", [])? }
+}
+
+priv fn server_index_change(c: Call, state: u64, team: u64, id: u64, previous: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let complete = c.lead_truth(c.lead_invoke(state, "complete", [])?)?
+    if complete && !c.lead_truth(c.lead_invoke(state, "hasLeads", [])?)? {
+        if !c.lead_flag(state, "dormant")? {
+            lead_clear_timer(c, c.get(state, "retry")?)?
+            let _ = c.method(team, "disconnect", [])?
+            c.set(state, "dormant", c.boolean(true))?
+        }
+        return
+    }
+    let _ = c.method(team, "indexChanged", [id])?
+    let signal = event_field(c, c.get(state, "recovery")?, "signal")?
+    let connected = complete && c.lead_truth(signal)? && !c.lead_flag(signal, "aborted")?
+    if !c.lead_truth(id)? && complete { server_publish(c, state)? }
+    if connected && (!c.lead_truth(id)? || c.lead_flag(state, "dormant")?) { server_recover(c, state, signal, 1000.0)? }
+    else if connected && server_eligible(c, state, id)? { server_recaps(c, state, signal, id)? }
+    if !c.lead_truth(id)? && complete { return }
+    let parent = if c.lead_truth(id)? { event_field(c, server_indexed(c, state, id)?, "parentID")? } else { c.undefined() }
+    let old = if c.lead_truth(previous)? { c.method(team, "ownerOf", [previous])? } else { c.undefined() }
+    let owner = if c.lead_truth(parent)? { c.method(team, "ownerOf", [parent])? } else { c.undefined() }
+    if c.lead_truth(owner)? { server_changed(c, state, owner, false)? }
+    if c.lead_truth(old)? && !c.lead_same(owner, old)? { server_changed(c, state, old, false)? }
+}
+
+priv fn server_history(c: Call, state: u64, key: str, a: u64, b: u64, d: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let team = c.get(state, "team")?
+    let roster = c.get(state, "roster")?
+    match key {
+        "job" => { let _ = team_optional(c, team, "background", "observe", [a, b])? },
+        "connectedNode" => { let _ = team_optional(c, team, "background", "connected", [a])? },
+        "waitingPage" => { let _ = c.method(team, "page", [a])? },
+        "workflow" => {
+            if c.lead_flag(a, "parentSessionId")? {
+                let owner = c.method(team, "ownerOf", [c.get(a, "parentSessionId")?])?
+                if c.lead_truth(owner)? { let _ = c.method(roster, "workflow", [owner, a, b])? }
+            }
+        },
+        "poolChanged" => {
+            let owner = c.method(team, "poolChanged", [a, b])?
+            if c.lead_truth(owner)? { server_changed(c, state, owner, false)? }
+        },
+        "recordReport" => server_record(c, state, a, b, d)?,
+        "onInbox" => { let _ = c.method(team, "onInbox", [a, b])? },
+        "indexChanged" => server_index_change(c, state, team, a, b)?,
+        "observeRemote" => { let _ = c.method(team, "observe", [a, c.lead_dict(["id", "parent"], [b, d])?])? },
+        "remoteAncestor" => {
+            if c.lead_truth(d)? {
+                let owner = c.method(team, "ownerOf", [d])?
+                if c.lead_truth(owner)? && !c.lead_truth(c.method(roster, "parent", [c.string("${c.text(a)?}:${c.text(b)?}")?])?)? {
+                    let item = c.lead_dict(["nodeId", "sessionId", "parentSessionId", "settled"], [a, b, d, c.boolean(false)])?
+                    let _ = c.method(roster, "record", [owner, item])?
+                }
+            }
+        },
+        "disconnect" => { let _ = c.method(team, "disconnect", [])? },
+        "publications" => { let _ = c.method(c.get(state, "publications")?, "recover", [])? },
+        "objective" => {
+            let _ = c.method(c.get(state, "journal")?, "rememberObjective", [a, b])?
+            let _ = c.method(c.get(state, "strategy")?, "check", [a])?
+        },
+        _ => { let _ = c.method(team, key, [a])? },
+    }
+}
+
+priv fn server_safe(c: Call, state: u64, key: str, a: u64, b: u64, d: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if (try server_history(c, state, key, a, b, d)) is .Err(_) {
+        let _ = core.napi.js_catch(c.env)
+        server_warn(c, "Could not update lead history")?
+    }
+}
+
+priv fn server_payload(c: Call, state: u64, event: u64, directory: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let _ = c.method(c.get(state, "runtime")?, "processPayload", [event, directory])?
+    let props = c.get(event, "properties")?
+    let kind = c.lead_str(event, "type")?
+    let stop = kind == "session.deleted" || (kind == "session.status" && lead_kind(c, c.get(props, "status")?, "type", "busy")?)
+    if stop || kind == "session.idle" || kind == "session.error" {
+        let owner = c.lead_invoke(c.get(state, "api")?, "asNonEmptyString", [c.get(props, "sessionID")?])?
+        if c.lead_truth(owner)? {
+            if stop { let _ = c.method(c.get(state, "chatReplies")?, "cancelIdle", [owner])? }
+            else { let _ = c.method(c.get(state, "publications")?, "idle", [owner])? }
+        }
+    }
+    if c.lead_truth(c.lead_invoke(state, "hasLeads", [])?)? || kind == "session.deleted" { server_safe(c, state, "observe", event, c.undefined(), c.undefined())? }
+}

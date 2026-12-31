@@ -1,0 +1,208 @@
+namespace core
+
+priv fn md_api(c: Call, key: str, args: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    md_apply(c, c.get(c.arg(0), key)?, args)?
+}
+priv fn md_label(c: Call, obj: u64, fallback: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let name = md_get(c, obj, "name")?
+    if core.napi.js_type(c.env, name)? is .Text { if md_yes(c, name)? { return name } }
+    fallback
+}
+// Model IDs are data keys, including inherited Object member names.
+priv fn md_put(c: Call, obj: u64, key: str, value: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let desc = c.object()?
+    for flag in ["configurable", "enumerable", "writable"] { c.set(desc, flag, c.boolean(true))? }
+    c.set(desc, "value", value)?
+    let _ = c.method(md_global(c, "Object")?, "defineProperty", [obj, c.string(key)?, desc])?
+}
+priv fn md_own(c: Call, obj: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if md_record(c, obj)? && core.napi.js_own(c.env, obj, key)? { return c.get(obj, key)? }
+    c.undefined()
+}
+@derive(Copy)
+priv struct MdSource {
+    priv file: u64,
+    priv config: u64,
+    priv provider: u64,
+    priv models: u64,
+    priv legacy: bool,
+}
+priv fn md_sources(c: Call) -> Vec<MdSource> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let sources = Vec.new<MdSource>()
+    for file in md_rows(c, md_api(c, "getConfigSourcePaths", [c.arg(2)])?)? {
+        if !md_yes(c, file)? { continue }
+        let layer = md_api(c, "readConfigLayer", [file])?
+        if md_yes(c, c.get(layer, "error")?)? { continue }
+        let config = c.get(layer, "config")?
+        let entry = md_api(c, "readSectionEntry", [config, c.string("providers")?, c.arg(1)])?
+        let key = c.get(entry, "key")?
+        if !md_yes(c, key)? { continue }
+        let provider = md_own(c, c.get(config, c.text(key)?)?, c.text(c.arg(1))?)?
+        if !md_record(c, provider)? { continue }
+        let legacy = md_yes(c, c.get(entry, "legacy")?)?
+        sources.push(MdSource { file, config, provider, models: c.get(provider, "models")?, legacy })
+    }
+    sources
+}
+priv fn md_edit_rows(c: Call, sources: Vec<MdSource>, known: Map<str,u64>, blocked: Set<str>, metadata: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let edit = c.arg(3)
+    let source = sources[sources.len() - 1]
+    let entries = md_copy(c, source.models)?
+    let touched = Set.new<str>()
+    let removed = Set.new<str>()
+    let add = md_rows(c, c.get(edit, "add")?)?
+    let remove = md_rows(c, c.get(edit, "remove")?)?
+    let edits = md_rows(c, c.get(edit, "models")?)?
+    let details = md_rows(c, c.get(edit, "metadata")?)?
+    let changes = md_rows(c, c.get(edit, "limits")?)?
+    let count = add.len() + remove.len() + edits.len() + details.len() + changes.len()
+    if count == 0 { return true }
+    for row in edits {
+        let id = c.text(c.get(row, "id")?)?
+        if !known.contains(id) || !touched.insert(id.clone()) { return false }
+        let current = md_own(c, entries, id)?
+        if md_defined(c, current)? && !md_record(c, current)? { return false }
+        let next = md_copy(c, current)?
+        c.set(next, "name", c.get(row, "name")?)?
+        md_put(c, entries, id, next)?
+    }
+    for row in add {
+        let id = c.text(c.get(row, "id")?)?
+        if known.contains(id) || !touched.insert(id.clone()) { return false }
+        let next = c.object()?
+        c.set(next, "name", c.get(row, "name")?)?
+        md_put(c, entries, id, next)?
+    }
+    for item in remove {
+        let id = c.text(item)?
+        if !known.contains(id) || blocked.contains(id) || !touched.insert(id.clone()) { return false }
+        md_del(c, entries, id)?
+        let _ = removed.insert(id)
+    }
+    let package_name = c.undefined()
+    let inherited = Set.new<str>()
+    for i in 0..sources.len() {
+        let layer = md_api(c, "toProviderEntity", [sources[i].provider])?
+        let pkg = c.get(layer, "package")?
+        if md_yes(c, pkg)? { package_name = pkg }
+        if i + 1 == sources.len() { continue }
+        let models = c.get(layer, "models")?
+        for id in md_keys(c, models)? {
+            if md_yes(c, md_get(c, c.get(models, id)?, "package")?)? { let _ = inherited.insert(id.clone()) }
+        }
+    }
+    for change in details {
+        let id = c.text(c.get(change, "id")?)?
+        if removed.contains(id) || !md_defined(c, md_own(c, metadata, id)?)? { return false }
+        let pkg = if inherited.contains(id) { c.undefined() } else { package_name }
+        let row = md_own(c, entries, id)?
+        if !md_record(c, row)? || !md_yes(c, md_api(c, "patchMachineModelFields", [row, c.get(change, "fields")?, pkg])?)? { return false }
+    }
+    for change in changes {
+        let id = c.text(c.get(change, "id")?)?
+        if removed.contains(id) || !known.contains(id) { return false }
+        let old = md_own(c, entries, id)?
+        if md_defined(c, old)? && !md_record(c, old)? { return false }
+        let limit = md_get(c, old, "limit")?
+        if md_defined(c, limit)? && !md_record(c, limit)? { return false }
+        let next = md_copy(c, limit)?
+        for field in ["context", "output"] {
+            let value = c.get(change, field)?
+            if md_eq(c, value, c.null())? {
+                for i in 0..(sources.len() - 1) {
+                    let parent = md_own(c, sources[i].models, id)?
+                    if md_defined(c, md_get(c, md_get(c, parent, "limit")?, field)?)? { return false }
+                }
+            }
+            md_change(c, next, field, value)?
+        }
+        let row = md_copy(c, old)?
+        c.set(row, "limit", next)?
+        md_put(c, entries, id, row)?
+    }
+    c.set(source.provider, "models", entries)?
+    true
+}
+pub fn md_labels(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let sources = md_sources(c)?
+    if sources.is_empty() { return c.null() }
+    let source = sources[sources.len() - 1]
+    let limits = c.object()?
+    let names = Map.new<str,u64>()
+    let disabled = Set.new<str>()
+    let blocked = Set.new<str>()
+    let metadata = if source.legacy { c.undefined() } else { c.object()? }
+    let name = c.arg(1)
+    let versions = Vec.new<u64>()
+    for i in 0..sources.len() {
+        let layer = sources[i]
+        versions.push(core.napi.js_list(c.env, [layer.file, layer.provider])?)
+        if core.napi.js_own(c.env, layer.provider, "name")? { name = md_label(c, layer.provider, c.arg(1))? }
+        for id in md_keys(c, layer.models)? {
+            let row = c.get(layer.models, id)?
+            if i + 1 < sources.len() { let _ = blocked.insert(id.clone()) }
+            else if !source.legacy && md_record(c, row)? { md_put(c, metadata, id, md_api(c, "projectMachineModelFields", [row])?)? }
+            if !names.contains(id) || (md_record(c, row)? && core.napi.js_own(c.env, row, "name")?) { names.insert(id.clone(), md_label(c, row, c.string(id)?)?) }
+            let limit = md_get(c, row, "limit")?
+            if md_record(c, limit)? {
+                let update = md_copy(c, md_own(c, limits, id)?)?
+                for field in ["context", "output"] {
+                    if core.napi.js_own(c.env, limit, field)? { c.set(update, field, md_parsed(c, c.get(c.arg(0), "limit")?, c.get(limit, field)?)?)? }
+                }
+                md_put(c, limits, id, update)?
+            }
+            let off = md_get(c, row, "disabled")?
+            if layer.legacy {
+                if core.napi.js_is(c.env, md_get(c, row, "status")?, "deprecated")? { let _ = disabled.insert(id.clone()) }
+            } else if core.napi.js_is_true(c.env, off)? { let _ = disabled.insert(id.clone()) }
+            else if md_eq(c, off, c.boolean(false))? { let _ = disabled.remove(id) }
+        }
+    }
+    let writable = !md_yes(c, c.arg(2))? || md_yes(c, c.method(md_api(c, "getProjectConfigCandidates", [c.arg(2)])?, "includes", [source.file])?)?
+    let labels = Vec.new<u64>()
+    for id in names.keys_view() {
+        let obj = c.object()?
+        c.set(obj, "id", c.string(id)?)?
+        c.set(obj, "name", names.lookup(id) ?? c.undefined())?
+        if disabled.contains(id) { let _ = blocked.insert(id.clone()) }
+        c.set(obj, "removable", c.boolean(!blocked.contains(id)))?
+        c.set(obj, "enabled", c.boolean(!disabled.contains(id)))?
+        labels.push(obj)
+    }
+    let version = md_api(c, "version", [core.napi.js_list(c.env, [c.arg(1), core.napi.js_list(c.env, versions)?])?])?
+    let edit = c.arg(3)
+    if md_yes(c, edit)? {
+        let header = c.get(edit, "header")?
+        if !writable || (source.legacy && md_yes(c, header)?) || !md_eq(c, version, c.get(edit, "version")?)? { return c.null() }
+        let removed = md_rows(c, c.get(edit, "remove")?)?.len()
+        if removed > 0 && names.len() + md_rows(c, c.get(edit, "add")?)?.len() <= disabled.len() + removed { return c.null() }
+        if !md_edit_rows(c, sources, names, blocked, metadata)? { return c.null() }
+        let updated = c.get(edit, "name")?
+        if md_defined(c, updated)? { c.set(source.provider, "name", updated)? }
+        if md_yes(c, header)? {
+            let old = c.get(source.provider, "headers")?
+            if md_defined(c, old)? && !md_record(c, old)? { return c.null() }
+            let headers = md_copy(c, old)?
+            let key = c.get(header, "name")?
+            for field in md_keys(c, headers)? {
+                if md_eq(c, md_lower(c, c.string(field)?)?, md_lower(c, key)?)? { md_del(c, headers, field)? }
+            }
+            md_put(c, headers, c.text(key)?, c.get(header, "value")?)?
+            c.set(source.provider, "headers", headers)?
+        }
+        if md_defined(c, updated)? || md_yes(c, header)? || !md_eq(c, source.models, c.get(source.provider, "models")?)? {
+            let _ = md_api(c, "writeConfig", [source.config, source.file])?
+        }
+    }
+    let out = c.object()?
+    c.set(out, "name", name)?
+    c.set(out, "models", core.napi.js_list(c.env, labels)?)?
+    c.set(out, "version", version)?
+    c.set(out, "metadata", metadata)?
+    c.set(out, "limits", limits)?
+    c.set(out, "path", source.file)?
+    c.set(out, "writable", c.boolean(writable))?
+    c.set(out, "supportsEndpoint", c.boolean(writable && md_yes(c, md_url(c, md_api(c, "toProviderEntity", [source.provider])?)?)?))?
+    c.set(out, "supportsHeader", c.boolean(writable && !source.legacy))?
+    out
+}

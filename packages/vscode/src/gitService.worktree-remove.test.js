@@ -12,7 +12,7 @@ mock.module('vscode', () => ({
 const noDataDir = path.join(os.tmpdir(), 'openchamber-vscode-no-data-dir');
 process.env.OPENCHAMBER_DATA_DIR = noDataDir;
 
-const { createContributorProvenanceStore } = await import('../../web/server/lib/git/contributor-provenance-storage.js');
+const { createContributorProvenanceStore } = await import('../../host-shared/lib/git/contributor-provenance-storage.js');
 const { createWorktree, getWorktreeBootstrapStatus, removeWorktree, teardownWorktree, waitForWorktreeRemoval } = await import('./gitService.ts?worktree-remove-test');
 
 const tempDirs = [];

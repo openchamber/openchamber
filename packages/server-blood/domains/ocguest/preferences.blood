@@ -1,0 +1,79 @@
+namespace ocguest
+
+// Only rewrite the affected dictionaries. The host merges the result while
+// holding the profile write lock and preserves unrelated extension settings.
+priv fn dictionary(settings: std.json.Value, name: str) -> std.json.Value {
+    if settings.get_view(name) is .Some(v) { return v.to_owned() }
+    std.json.object().finish()
+}
+
+priv fn change(items: std.json.Value, id: str, next: std.json.Value) -> std.json.Value {
+    let result = std.json.object()
+    if items is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            if key != id && items.get_view(key) is .Some(value) { result.push(key, value.to_owned()) }
+        }
+    }
+    if !(next is .Null) { result.push(id, next) }
+    result.finish()
+}
+
+priv fn preferences(req: Request, cmd: Command, body: std.json.Value, storage: str) -> Result<Command,Reply> {
+    let .Ok(s) = try std.json.decode<std.json.Value>(req.settings) else { return error(500, "registry-unavailable") }
+    if !(s is .Object { .. }) { return error(500, "registry-unavailable") }
+    let patch = std.json.object()
+    let id = req.id.clone()
+    let enabled = if body.get_view("enabled") is .Some(b) { b.as_bool() ?? false } else { false }
+    let pending = dictionary(s, "pendingSyncRemovals")
+    let disabled = dictionary(s, "disabledGuests")
+    let notify = dictionary(s, "notifyEnabledGuests")
+    let folders_map = dictionary(s, "guestFolders")
+    if !(pending is .Object { .. }) || !(disabled is .Object { .. }) || !(notify is .Object { .. }) || !(folders_map is .Object { .. }) {
+        return error(500, "registry-unavailable")
+    }
+    match cmd.op {
+        .Pending => {
+            let ids: Vec<str> = []
+            if pending is .Object { keys, .. } {
+                for i in 0..keys.len() { ids.push(keys.get(i).clone()) }
+            }
+            let result = cmd.clone()
+            result.body = "{\"pending\":${std.json.encode(ids)}}"
+            return .Ok(result)
+        },
+        .Enabled | .Keep => {
+            if cmd.op is .Keep {
+                let .Some(v) = pending.get_view(id) else { return error(404, "not-found") }
+                if !(v.as_bool() ?? false) { return error(404, "not-found") }
+            }
+            let activate = enabled || (cmd.op is .Keep)
+            patch.push("disabledGuests", change(disabled, id, if activate { .Null } else { .Bool(true) }))
+            if activate { patch.push("pendingSyncRemovals", change(pending, id, .Null)) }
+        },
+        .Notify => {
+            if storage.is_empty() || text(dictionary(s, "storageIds"), id) != storage { return error(404, "not-found") }
+            patch.push("notifyEnabledGuests", change(notify, id, if enabled { .Bool(true) } else { .Null }))
+        },
+        .Folders => {
+            let .Some(list) = strings(body, "folders") else { return invalid() }
+            let paths: Vec<str> = []
+            for value in list {
+                let p = trim_folder(value)
+                if p.starts_with("~") {
+                    if !ocdirlock.accepted(req.home) { return invalid() }
+                    p = "${req.home}${p[1..p.len()]}"
+                }
+                let normalized = ocdirlock.normalized(p)
+                if (std.os.target() is .Windows) && normalized.is_empty() { return invalid() }
+                if !paths.contains(normalized) { paths.push(normalized) }
+            }
+            let .Ok(data) = try std.json.decode<std.json.Value>(std.json.encode(paths)) else { return invalid() }
+            patch.push("guestFolders", change(folders_map, id, if paths.is_empty() { .Null } else { data }))
+        },
+        _ => return invalid(),
+    }
+    let result = cmd.clone()
+    result.body = patch.finish().encode()
+    .Ok(result)
+}

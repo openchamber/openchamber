@@ -1,0 +1,4 @@
+isolated.chatRoute isolated_chat_route call
+isolated.chatOrder isolated_chat_order call
+isolated.sshDestination isolated_ssh_destination call
+isolated.routeStatus isolated_route_status call

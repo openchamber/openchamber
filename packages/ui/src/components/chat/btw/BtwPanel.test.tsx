@@ -11,7 +11,7 @@ import { SyncProvider } from '@/sync/sync-context';
 import { getSyncChildStores } from '@/sync/sync-refs';
 import { ThemeSystemProvider } from '@/contexts/ThemeSystemContext';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
-import { createWebAPIs } from '../../../../../web/src/api/index';
+import { createWebAPIs } from '../../../../browser/src/api/index';
 
 // Bun does not implement Vite's worker URL imports.
 plugin({ name: 'btw-worker-url', setup(build) {

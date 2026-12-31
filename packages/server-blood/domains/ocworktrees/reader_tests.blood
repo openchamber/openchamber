@@ -1,0 +1,41 @@
+namespace ocworktrees
+
+test "only display addresses leave the reader" {
+    assert(redact("https://a:p%40ss@EXAMPLE.test:443/a.git/?access_token=x#hash") == "https://example.test/a.git")
+    assert(redact("ssh://a:secret@HOST.test:2222/foo") == "ssh://host.test:2222/foo")
+    assert(redact("git@HOST.test:o/r.git?private=x") == "git@host.test:o/r.git")
+    assert(redact("https://a:b@c@HOST.test/project") == "https://host.test/project")
+    assert(redact("https://user:password@") == "")
+    assert(redact("helper::https://a:b@host.test") == "")
+    assert(redact("https://host.test\nsecret") == "")
+    assert(redact("a:password@host.test:repo") == "")
+    assert(disk_path("file:///tmp/project"))
+    assert(disk_path("../project"))
+    assert(!disk_path("git@host.test:project"))
+}
+
+test "batch directory limit counts distinct normalized keys" {
+    let request: Option<Batch> = try parse_batch(r#"{"directories":[1,null,["a"]," a ","","b"],"fields":["status","root"]}"#)
+    let .Some(batch) = request else {
+        assert(false)
+        return
+    }
+    assert(batch.status && batch.root && batch.directories.len() == 2 && batch.directories[0] == "a")
+    let keys: Vec<str> = []
+    for i in 0..200 { keys.push("$i") }
+    keys.push(" 1 ")
+    assert((try parse_batch("{\"directories\":${std.json.encode(keys)}}")).is_ok())
+    keys.push("more")
+    assert((try parse_batch("{\"directories\":${std.json.encode(keys)}}")).is_err())
+    assert((try parse_batch(r#"{"directories":[null,""]}"#)).is_err())
+    assert(project_worktrees("a", .None) == r#"{"directory":"a","worktrees":null,"errors":["worktrees"]}"#)
+}
+
+test "provenance and integration annotations stay attached to the checkout" {
+    let row = Worktree { path: "/p/linked", branch: "", head: "abc", locked: true, prunable: false,
+        contributor_revision: .Some(7), integrate_checkout: true }
+    let data = Listing { rows: [row] }.json()
+    assert(data.contains("\"integrateCheckout\":true"))
+    assert(data.contains(r#""provenance":{"kind":"contributor-fork","revision":7,"trust":"untrusted","push":"destination-selection-required"}"#))
+    assert(!data.contains("locked"))
+}

@@ -1,0 +1,34 @@
+namespace core
+
+pub fn account_compact_shape(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let head = c.arg(0)
+    if !(core.napi.js_type(c.env, head)? is .Object) { return c.boolean(false) }
+    for key in ["method", "path", "query"] {
+        if !(core.napi.js_type(c.env, c.get(head, key)?)? is .Text) { return c.boolean(false) }
+    }
+    for key in ["headers", "extraHeaders"] {
+        let value = c.get(head, key)?
+        if !account_missing(c, value)? && !(core.napi.js_type(c.env, value)? is .Object) { return c.boolean(false) }
+    }
+    c.boolean(true)
+}
+
+pub fn account_compact_headers(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let id = c.arg(1)
+    let sent = c.arg(2)
+    let integer = c.method(core.napi.js_global(c.env, "Number")?, "isInteger", [id])?
+    if !core.napi.js_truthy(c.env, integer)? { return sent }
+    let index = core.napi.js_f64(c.env, id)?
+    if index < 0.0 || index >= 256.0 { return sent }
+    if account_missing(c, sent)? { return c.method(c.arg(0), "get", [id])? }
+    let _ = c.method(c.arg(0), "set", [id, sent])?
+    sent
+}
+
+pub fn account_compact_wait(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_f64(c.env, c.get(c.arg(0), "length")?)? <= 256.0 {
+        let beat = c.method(c.arg(0), "includes", [c.string(":heartbeat")?])?
+        if core.napi.js_truthy(c.env, beat)? { return c.number(250.0)? }
+    }
+    c.number(0.0)?
+}

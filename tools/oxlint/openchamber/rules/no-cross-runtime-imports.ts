@@ -6,8 +6,8 @@ import type { ESTree } from "@oxlint/plugins";
 
 import { isUiSource, toPosix } from "../shared/scope.ts";
 
-const RUNTIME_PACKAGE = /\/packages\/(web|electron|vscode|mobile)\//;
-const RUNTIME_SPECIFIER = /^@openchamber\/(web|electron|vscode|mobile)(\/|$)/;
+const RUNTIME_PACKAGE = /\/packages\/(ui\/browser|web|electron|vscode|mobile)\//;
+const RUNTIME_SPECIFIER = /^(@web|@openchamber\/(ui\/browser|web|electron|vscode|mobile))(\/|$)/;
 
 function reachesRuntimePackage(filename: string, specifier: string): boolean {
   if (RUNTIME_SPECIFIER.test(specifier)) return true;

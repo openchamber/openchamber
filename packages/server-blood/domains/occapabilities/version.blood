@@ -1,0 +1,64 @@
+namespace occapabilities
+
+@derive(Copy)
+pub enum Rewind { Pending, Supported, Unsupported }
+
+pub struct Server {
+    pub version: str,
+    pub runtime: str,
+    pub started_at: str,
+    pub server_id: str,
+    pub capabilities: Vec<str>,
+    pub rewind: Rewind,
+}
+
+@derive(std.Json)
+priv struct Compatibility {
+    apiVersion: u64 = 1,
+    minClientApiVersion: u64 = 1,
+    capabilities: Vec<str>,
+    pendingCapabilities: Vec<str>,
+}
+
+/// Only advertise base features the running server has registered.
+pub fn version(info: Server) -> str {
+    let active: Vec<str> = []
+    let pending: Vec<str> = []
+    let rewind = "api.session-revert-conversation-only.v1"
+    for name in info.capabilities {
+        if name != rewind && !active.contains(name) { active.push(name.clone()) }
+    }
+    match info.rewind {
+        .Supported => active.push(rewind),
+        .Pending => pending.push(rewind),
+        .Unsupported => (),
+    }
+    let compat = Compatibility { capabilities: move active, pendingCapabilities: move pending }
+    let v = trim(info.version)
+    let id = trim(info.server_id)
+    let release = if v.is_empty() { "unknown" } else { v.clone() }
+    let runtime = if info.runtime.is_empty() { "web" } else { info.runtime.clone() }
+    let body = "{\"status\":\"ok\",\"openchamberVersion\":${std.json.encode(release)}"
+    body.push(",\"runtime\":${std.json.encode(runtime)},\"startedAt\":${std.json.encode(info.started_at)}")
+    body.push(",\"compatibility\":${std.json.encode(compat)}")
+    if !id.is_empty() { body.push(",\"serverId\":${std.json.encode(id)}") }
+    body.push("}")
+    body
+}
+
+// ECMAScript trims the BOM and keeps U+0085.
+priv fn trim(s: str) -> str {
+    let start = s.len()
+    let end: u64 = 0
+    let at: u64 = 0
+    for c in s.chars() {
+        let next = at + (if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 })
+        if c != 0xfeff && (c == 0x85 || !std.text.is_whitespace(c)) {
+            if start == s.len() { start = at }
+            end = next
+        }
+        at = next
+    }
+    if start >= end { return "" }
+    s[start..end].clone()
+}

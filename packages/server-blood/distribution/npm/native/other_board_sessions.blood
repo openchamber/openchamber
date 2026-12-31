@@ -1,0 +1,145 @@
+namespace core
+
+priv fn board_or(c: Call, row: u64, field: str, fallback: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    dispatch_default(c, pref_get(c, row, field)?, fallback)?
+}
+
+priv fn board_optional(c: Call, row: u64, field: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    board_or(c, row, field, c.null())?
+}
+
+priv fn board_latest(c: Call, a: u64, b: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let first = board_num(c, a)?
+    let second = board_num(c, b)?
+    if first == 0.0 && second == 0.0 { return c.null() }
+    if first > second { a } else { b }
+}
+
+priv fn board_silent(c: Call, row: u64, stall: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let since = c.get(stall, "since")?
+    board_place(c, row, "stopped", since, c.string("stalled-on-provider")?)?
+    c.set(row, "stuck", c.boolean(true))?
+    c.set(board_reason(c, row, "silent")?, "at", since)?
+}
+
+priv fn board_idle(c: Call, row: u64, member: u64, now: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let report = c.get(member, "lastReport")?
+    let assigned = c.get(member, "assignedAt")?
+    let prompted = core.napi.js_truthy(c.env, assigned)?
+    if core.napi.js_truthy(c.env, report)? && board_num(c, c.get(report, "at")?)? >= board_num(c, assigned)? {
+        let why = c.string("ended its turn without a result")?
+        if pool_is(c, report, "state", "waiting")? {
+            let summary = c.get(report, "summary")?
+            c.set(row, "said", summary)?
+            why = dispatch_line(c, "its wait ended and nothing it started runs: ", summary)?
+        }
+        board_place(c, row, "stopped", c.get(report, "at")?, why)?
+        let _ = board_reason(c, row, "noResult")?
+        return
+    }
+    let since = board_latest(c, c.get(member, "stateSince")?, assigned)?
+    if !prompted && !dispatch_flag(c, member, "tokens")? {
+        board_place(c, row, "planned", since, c.string("created without a prompt")?)?
+        let _ = board_reason(c, row, "notStarted")?
+    } else if core.napi.js_truthy(c.env, since)? && board_num(c, now)? - board_num(c, since)? < 120000.0 {
+        board_place(c, row, "working", since, c.string("between turns")?)?
+    } else {
+        let why = if prompted && core.napi.js_truthy(c.env, report)? {
+            c.string("no result since your last message, ${board_elapsed(c, assigned, now)?} min ago")?
+        } else { c.string("idle and never reported a result")? }
+        board_place(c, row, "stopped", since, why)?
+        let _ = board_reason(c, row, "idle")?
+    }
+}
+
+priv fn board_working(c: Call, row: u64, member: u64, since: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let wait = c.get(member, "wait")?
+    let waiting = pool_is(c, member, "state", "waiting")?
+    let present = core.napi.js_truthy(c.env, wait)?
+    let why = c.null()
+    c.set(row, "cause", wait)?
+    if present || waiting {
+        let what = c.string(if dispatch_flag(c, c.get(member, "subtree")?, "active")? { "child sessions" } else { "background work" })?
+        if present {
+            let running = c.method(c.get(wait, "running")?, "join", [c.string(", ")?])?
+            let title = board_or(c, wait, "for", running)?
+            if core.napi.js_truthy(c.env, running)? { what = running }
+            if core.napi.js_truthy(c.env, title)? { what = title }
+            let name = board_clip(c, title, 160.0)?
+            let reason = board_reason(c, row, "waits")?
+            c.set(reason, "name", if core.napi.js_truthy(c.env, name)? { name } else { c.undefined() })?
+            c.set(reason, "at", board_or(c, wait, "since", c.undefined())?)?
+            c.set(reason, "of", board_or(c, wait, "firstEstimate", c.undefined())?)?
+        }
+        let start = board_or(c, wait, "since", if waiting { since } else { c.null() })?
+        why = board_wait(c, what, start, pref_get(c, wait, "lastOutputAt")?)?
+    }
+    board_place(c, row, "working", since, why)?
+}
+
+priv fn board_member(c: Call, row: u64, member: u64, now: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if dispatch_flag(c, member, "providerStall")? {
+        board_silent(c, row, c.get(member, "providerStall")?)?
+        return
+    }
+    let since = c.get(member, "stateSince")?
+    let report = c.get(member, "lastReport")?
+    let summary = board_optional(c, report, "summary")?
+    match c.text(c.get(member, "state")?)? {
+        "idle" => { board_idle(c, row, member, now)? }
+        "waiting" | "working" => { board_working(c, row, member, since)? }
+        "blocked" => {
+            board_place(c, row, "needs decision", since, c.string("waits for an answer or an approval in its session")?)?
+            let _ = board_reason(c, row, "asksInSession")?
+        }
+        "needs-decision" | "done" => {
+            let done = pool_is(c, member, "state", "done")?
+            board_place(c, row, if done { "submitted" } else { "needs decision" }, since, summary)?
+            let _ = board_reason(c, row, if done { "toJudge" } else { "needsLead" })?
+            c.set(row, "said", summary)?
+        }
+        "failed" => {
+            let why = c.string("failed without a report")?
+            if !core.napi.js_is(c.env, pref_get(c, report, "state")?, "error")? {
+                why = dispatch_line(c, "failed: ", dispatch_default(c, summary, c.string("no reason given")?)?)?
+                c.set(row, "said", summary)?
+            }
+            board_place(c, row, "stopped", since, why)?
+            let _ = board_reason(c, row, "failed")?
+        }
+        _ => {
+            board_place(c, row, "working", board_optional(c, report, "at")?, c.string("state not confirmed yet, its machine has not answered")?)?
+            let _ = board_reason(c, row, "machineSilent")?
+        }
+    }
+}
+
+pub fn board_sessions(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let team = c.arg(0)
+    let members = c.get(team, "members")?
+    let rows: Vec<u64> = []
+    for i in 0..other_length(c, members)? {
+        let member = core.napi.js_at(c.env, members, i.to_u32())?
+        let id = c.get(member, "sessionId")?
+        let title = board_clip(c, board_or(c, member, "title", id)?, 100.0)?
+        let row = c.object()?
+        c.set(row, "id", id)?
+        c.set(row, "kind", c.string("session")?)?
+        c.set(row, "title", title)?
+        c.set(row, "outcome", title)?
+        c.set(row, "stuck", c.boolean(false))?
+        board_member(c, row, member, c.get(team, "at")?)?
+        for field in ["machineId", "machine", "model", "sessionId"] { c.set(row, field, c.get(member, field)?)? }
+        c.set(row, "worker", c.get(member, "model")?)?
+        c.set(row, "attempts", c.get(member, "assignments")?)?
+        for field in ["tokens", "cost"] {
+            let own = c.get(member, field)?
+            let below = c.get(c.get(member, "subtree")?, field)?
+            let missing = core.napi.js_type(c.env, own)? == .Null && core.napi.js_type(c.env, below)? == .Null
+            c.set(row, field, if missing { c.null() } else { c.number(board_num(c, own)? + board_num(c, below)?)? })?
+        }
+        c.set(row, "resultAt", board_latest(c, pref_get(c, c.get(member, "lastReport")?, "at")?, c.get(member, "assignedAt")?)?)?
+        rows.push(row)
+    }
+    core.napi.js_list(c.env, rows)?
+}

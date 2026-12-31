@@ -337,7 +337,7 @@ describe('the composer model for a new space', () => {
       tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }, time: { created: 0, updated: 0 },
       model: { providerID: 'openai', id: 'gpt-b' },
     };
-    useGlobalSessionsStore.setState({ activeSessions: [record] });
+    useGlobalSessionsStore.getState().applySnapshot([record], []);
     const own = () => composerModelForSpace(spaceModelOffer(session), 'ses_1');
     expect(own()).toEqual({ providerId: 'openai', modelId: 'gpt-b' });
     useSelectionStore.getState().pickSessionModel('ses_1', 'openai', 'gpt-a');

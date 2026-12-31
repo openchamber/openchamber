@@ -1,0 +1,178 @@
+namespace ocbrowser
+
+priv layer Page: Url {
+    fn canonical_http(value: str) -> Result<str,str> {
+        if value == "http://127.0.0.1/fixture" { return .Ok(value.clone()) }
+        .Err("url must be an absolute http(s) URL")
+    }
+}
+
+priv layer Memory: Files {
+    fn temp_root() -> str { "/scratch" }
+    fn realpath(path: str) -> Option<str> {
+        if path == "/project/link" { return .Some("/project2/file") }
+        .Some(path.clone())
+    }
+    fn read_regular(real: str, remaining: u64) -> Result<Vec<u8>,str> {
+        assert real == "/project/file" && remaining >= 2
+        .Ok([0,255])
+    }
+    fn token() -> str { "fixture-token" }
+    fn save(directory: str, machine_root: Option<str>, _label: str, base64: str, _mime: str) -> Result<str,str> {
+        assert directory == "/project" && machine_root == .Some("/project") && base64 == "AA=="
+        .Ok(".openchamber/screenshots/page.jpg")
+    }
+}
+
+priv layer Windows: Events {
+    fn clients() -> Vec<Client> {
+        [Client { id: "desktop", capable: true }, Client { id: "display", capable: false },
+            Client { id: "other", capable: true, view: .Some("other-session") }]
+    }
+    fn write(connection: str, event: std.json.Value) -> bool {
+        let p = field(event,"properties")
+        let action = text(p,"action")
+        assert connection != "other"
+        if connection == "display" { assert action == "browser.open" }
+        if action.is_empty() {
+            assert text(event,"type") == "openchamber:browser-control-preferred"
+            assert text(p,"connectionId") == "desktop"
+        } else {
+            assert text(event,"type") == "openchamber:browser-control-request"
+            assert text(field(p,"context"),"sessionId") == "s"
+            if action == "browser.open" {
+                assert text(p,"preferredConnectionId") == "desktop"
+                assert text(field(p,"parameters"),"url") == "http://127.0.0.1/fixture"
+                return connection == "display"
+            }
+            if action == "browser.upload" {
+                let params = field(p,"parameters")
+                assert params.get_view("paths").is_none()
+                assert text(field(params,"upload"),"token") == "fixture-token"
+            }
+        }
+        true
+    }
+}
+
+priv layer Disconnected: Events {
+    fn clients() -> Vec<Client> { [] }
+    fn write(_connection: str, _event: std.json.Value) -> bool { false }
+}
+
+priv fn command(name: str, json: str) -> Command {
+    Command { action: "browser.$name", session: "s", directory: "/project",
+        input: std.json.Value.parse(json) ?? .Null }
+}
+
+test "preferred driver, one claim, one result even after stream loss" {
+    let b = Broker.new("fixture")
+    let active_path = "/api/browser-control/active"
+    let claim_path = "/api/browser-control/claim"
+    let result_path = "/api/browser-control/result"
+    let body = r#"{"requestId":"browser-fixture-1","action":"browser.open","sessionId":"s","ok":true,"data":{"tabId":"t","drivable":false}}"#
+    provide { Windows, Memory, Page } {
+        assert b.post(active_path,r#"{"connectionId":"display"}"#,.Local).status == 409
+        assert b.post(active_path,r#"{"connectionId":"desktop"}"#,.Local).status == 200
+        let .Ok(t) = b.start(command("open",r#"{"url":"http://127.0.0.1/fixture"}"#),10,false) else { assert(false); return }
+        assert t.deadline == 45010
+        assert b.post(claim_path,body.replace("\"s\"","\"other\""),.Hub(true)).status == 403
+        assert field(b.post(claim_path,body,.Hub(true)).json,"granted").as_bool() == .Some(true)
+        assert field(b.post(claim_path,body,.Local).json,"granted").as_bool() == .Some(false)
+    }
+    provide { Disconnected, Memory, Page } {
+        let answer = b.post(result_path,body,.Local)
+        let .Some(done) = answer.completion else { assert(false); return }
+        assert done.outcome.status == 200 && text(done.outcome.data,"tabId") == "t"
+        assert field(b.post(result_path,body,.Local).json,"matched").as_bool() == .Some(false)
+        assert b.tick(45010).is_empty()
+        let .Err(error) = b.start(command("snapshot","{}"),25,false) else { assert(false); return }
+        assert error.status == 503 && error.error.starts_with("No OpenChamber window")
+    }
+}
+
+test "admitted call keeps the control envelope on asynchronous failure" {
+    provide { Windows, Memory, Page } {
+        let b = Broker.new("fixture")
+        let call = occaller.Call { caller: .Agent, action: "browser.snapshot", input: std.json.object().finish(),
+            directory: "/project", session: "s" }
+        let .Ok(t) = b.control(call,0,false) else { assert(false); return }
+        let .Some(done) = b.cancel(t.id) else { assert(false); return }
+        let reply = control_reply(call,done.outcome)
+        let body = std.json.Value.parse(reply.body) ?? .Null
+        assert reply.status == 200 && text(body,"action") == call.action
+        assert field(body,"ok").as_bool() == .Some(false) && text(field(body,"error"),"kind") == "runtime"
+        assert text(field(body,"error"),"message") == "Browser action was cancelled"
+    }
+}
+
+test "cancel, timeout, and shutdown remove only live requests" {
+    provide { Windows, Memory, Page } {
+        let b = Broker.new("fixture")
+        let snap = command("snapshot","{}")
+        let .Err(stopped) = b.start(snap,0,true) else { assert(false); return }
+        assert stopped.status == 499
+        let .Ok(t) = b.start(snap,0,false) else { assert(false); return }
+        assert b.start(snap,0,false).is_ok()
+        assert b.start(snap,1,false).is_ok()
+        let .Some(cancelled) = b.cancel(t.id) else { assert(false); return }
+        assert cancelled.outcome.status == 499 && b.cancel(t.id).is_none()
+        assert b.tick(19999).is_empty()
+        let due = b.tick(20000)
+        assert due.len() == 1 && due[0].outcome.status == 504
+        let rest = b.shutdown("Closing")
+        assert rest.len() == 1 && rest[0].outcome.status == 503
+        assert b.tick(99999).is_empty()
+    }
+}
+
+test "capture callbacks enforce the originating session, action, route and file policy" {
+    provide { Windows, Memory, Page } {
+        let b = Broker.new("fixture")
+        let path = "/api/browser-control/capture-result"
+        let fallback = "/api/browser-control/result"
+        let body = r#"{"requestId":"browser-fixture-1","sessionId":"s","action":"browser.capture","ok":true,"data":{"base64":"AA=="}}"#
+        assert b.start(command("capture","{}"),0,false).is_ok()
+        assert b.post(path,body.replace("capture","snapshot"),.Hub(true)).status == 403
+        assert b.post(path,body,.Hub(false)).status == 403
+        assert b.post(fallback,body,.Hub(true)).status == 403
+        let .Some(done) = b.post(path,body,.Hub(true)).completion else { assert(false); return }
+        assert text(done.outcome.data,"path") == ".openchamber/screenshots/page.jpg"
+        assert done.outcome.data.get_view("base64").is_none()
+        assert b.start(command("capture","{}"),0,false).is_ok()
+        let error = r#"{"requestId":"browser-fixture-2","sessionId":"s","action":"browser.capture","ok":false}"#
+        let .Some(refused) = b.post(fallback,error,.Hub(false)).completion else { assert(false); return }
+        assert refused.outcome.error == blocked()
+    }
+}
+
+test "upload snapshots bytes, rejects escaped realpaths and expires at two minutes" {
+    provide { Windows, Memory, Page } {
+        let b = Broker.new("fixture")
+        let path = "/api/browser-control/uploads/fixture-token/0"
+        let input = r#"{"ref":"e1","paths":["file"]}"#
+        assert b.start(command("upload",input.replace("file","link")),0,false).is_err()
+        assert b.start(command("upload",input),0,false).is_ok()
+        assert b.get(path,.Hub(false),1).status == 403
+        let .Some(bytes) = b.get(path,.Local,119999).download else { assert(false); return }
+        assert bytes.len() == 2 && bytes[1] == 255
+        assert b.get(path,.Local,120000).status == 404
+    }
+}
+
+test "client receives only the parameters of the selected action" {
+    provide { Memory, Page } {
+        let b = Broker.new("fixture")
+        let input = r#"{"ref":"e2","to":"e3","tabId":" t ","value":"","key":"Enter","accept":false,"viewport":"fill","dialog":"accept","unexpected":true}"#
+        for name in ["snapshot","click","hover","type","press","select","drag","dialog","scroll","back","forward","inspect","capture","resize","close"] {
+            let .Ok(p) = parameters(mut b,command(name,input),0) else { assert(false); return }
+            assert raw(p,"tabId") == "t" && p.get_view("unexpected").is_none()
+        }
+        let wait = command("wait",r#"{"text":"ready","ref":"bad","timeoutMs":25000}"#)
+        let .Ok(p) = parameters(mut b,wait,0) else { assert(false); return }
+        assert field(p,"timeoutMs").as_f64() == .Some(15000.0) && p.get_view("ref").is_none()
+        assert parameters(mut b,command("click",r#"{"ref":"e1234567"}"#),0).is_err()
+        assert parameters(mut b,command("select",r#"{"ref":"e1","value":"","label":"x"}"#),0).is_err()
+        assert parameters(mut b,command("evaluate","{}"),0).is_err()
+    }
+}

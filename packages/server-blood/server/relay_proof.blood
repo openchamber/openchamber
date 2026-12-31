@@ -1,0 +1,104 @@
+namespace server
+
+// Tunneled requests reach this server from 127.0.0.1, like the owner's own
+// window. Only this secret tells them apart. The Relay host adds it to what it
+// forwards, and it exists in the memory of this process alone. The old
+// x-openchamber-relay-connection header proves nothing: anyone can send it.
+priv const RELAY_PROOF: str = "x-openchamber-relay-proof"
+priv const RELAY_MARKER: str = "x-openchamber-relay-connection"
+// Request.allow is filled by the router for a 405 alone and never from the
+// wire, so it can carry the verdict once the headers are gone.
+priv const RELAY_SEEN: str = "relay"
+
+priv fn relay_proof_new() -> str needs { std.sys.Random } {
+    let raw = std.sys.Random.bytes(32) ?? return ""
+    std.enc.base64_str(raw,.UrlNoPad)
+}
+
+/// What the Relay host stamps on a request. Empty: this process has none and must not start a host.
+/// Never log, store or answer with it.
+priv fn relay_proof(config: Access) -> str { config.relay_proof.clone() }
+
+priv fn relay_matches(value: str, config: Access) -> bool {
+    config.relay_proof.len() == 43 && std.crypto.ct_eq(value,config.relay_proof)
+}
+
+priv fn relay_proved(fields: http.ClientHeaders, config: Access) -> bool {
+    fields.get_all(RELAY_PROOF).len() == 1 && relay_matches(fields.get(RELAY_PROOF) ?? "",config)
+}
+
+/// Whether this request came through this server's own Relay host.
+priv fn relayed(req: http.Request, config: Access) -> bool {
+    if req.match_status != 405 && req.allow == RELAY_SEEN { return true }
+    relay_matches(req.header(RELAY_PROOF) ?? "",config)
+}
+
+// Runs before any handler, so none can log the proof or pass it on.
+priv fn relay_strip(mut req: http.Request, config: Access) {
+    if req.header(RELAY_PROOF).is_none() && req.header(RELAY_MARKER).is_none() { return }
+    let seen = relayed(req,config)
+    let start = req.head.headers.off.to_u64()
+    let size = req.head.headers.len.to_u64()
+    let kept = std.bytes.Bytes.with_capacity(size)
+    let gone: u32 = 0
+    loop (at: u64 = 0) {
+        if at >= size { break }
+        let end = at
+        while end < size && req.rx.byte(start + end) != '\n' { end += 1 }
+        let next = std.num.min(end + 1,size)
+        let line = req.rx.view_range(start + at,start + next)
+        if relay_line(line) { gone += 1 } else { kept.push_bytes(line) }
+        continue(next)
+    }
+    let room = req.rx.slice_mut(start,start + size)
+    for i in 0..size { room[i] = if i < kept.len() { kept.byte(i) } else { ' ' } }
+    req.head.headers.len = kept.len().to_u32()
+    req.head.header_count -= gone
+    if seen { req.allow = RELAY_SEEN.clone() }
+}
+
+priv fn relay_line(line: [u8]) -> bool {
+    for name in [RELAY_PROOF,RELAY_MARKER] {
+        if line.len <= name.len() || line[name.len()] != ':' { continue }
+        let same = true
+        for i in 0..name.len() {
+            let byte = line[i]
+            if byte >= 'A' && byte <= 'Z' { byte += 32 }
+            if byte != name.byte(i) { same = false; break }
+        }
+        if same { return true }
+    }
+    false
+}
+
+// Relay reaches this computer from anywhere, so only a device's or a paired
+// computer's own key counts here: no cookie, no key of the local owner, and no
+// "this server has no password". A direct request is never refused by this.
+// `keyed` says the address carries a live URL token, or that the caller checks it next.
+priv fn relay_refused(req: http.Request, fields: http.ClientHeaders, config: Access, keyed: bool) -> Option<http.Response>
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if !relayed(req,config) { return .None }
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    let locked = if path == "/auth/session" { json(401,r#"{"authenticated":false,"locked":true,"clientAuthRequired":true}"#) }
+        else { json(401,r#"{"error":"Client authentication required","locked":true,"clientAuthRequired":true}"#) }
+    if fields.get("cookie").is_some() { return .Some(move locked) }
+    let .Some(auth) = fields.get("authorization") else {
+        // Health, whether passkeys exist, and redeeming an invitation need no key directly either.
+        let open = req.route_id == 201 || req.route_id == 43 || (path == "/health" && req.method() == .Get)
+        return if keyed || open { .None } else { .Some(move locked) }
+    }
+    if !auth.starts_with("Bearer oc_client_") || authorized(fields,config.token) { return .Some(move locked) }
+    if device_key(auth,config,true).is_some() || hub_bearer(auth,config,true).is_some() { return .None }
+    .Some(move locked)
+}
+
+/// Whether this device may use Relay. A URL token names its device, not its key.
+priv fn relay_client(id: str, config: Access) -> bool
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    let store = device_store(config) ?? return false
+    for row in store.clients() ?? return false {
+        if row.lookup("id") != .Some(.Str(id.clone())) { continue }
+        return row.lookup("usesRelay") == .Some(.Bool(true)) && row.lookup("localOnly") == .Some(.Bool(false))
+    }
+    false
+}

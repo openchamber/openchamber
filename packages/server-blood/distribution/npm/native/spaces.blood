@@ -1,0 +1,97 @@
+namespace core
+
+// Each limiter owns its clock and Map. Binding them to the returned callback
+// keeps them in the caller's isolate and lets V8 reclaim the entire group.
+pub fn spaces_event_rate(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.object()?
+    c.set(state, "max", c.arg(0))?
+    c.set(state, "now", c.arg(1))?
+    c.set(state, "windows", core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?)?
+    c.closure("spaces.acceptEvent", state)?
+}
+
+priv fn spaces_num(c: Call, obj: u64, key: str) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_f64(c.env, c.get(obj, key)?)?
+}
+
+pub fn spaces_accept_event(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let stamp = c.call(c.get(state, "now")?, c.undefined(), [])?
+    let windows = c.get(state, "windows")?
+    let entry = c.method(windows, "get", [c.arg(0)])?
+    if core.napi.js_type(c.env, entry)? == .Undefined ||
+        core.napi.js_f64(c.env, stamp)? - spaces_num(c, entry, "at")? >= 1000.0 {
+        let next = c.object()?
+        c.set(next, "at", stamp)?
+        c.set(next, "count", c.number(1.0)?)?
+        c.set(next, "chars", c.arg(1))?
+        let _ = c.method(windows, "set", [c.arg(0), next])?
+        return c.boolean(true)
+    }
+    let count = spaces_num(c, entry, "count")? + 1.0
+    let chars = spaces_num(c, entry, "chars")? + core.napi.js_f64(c.env, c.arg(1))?
+    c.set(entry, "count", c.number(count)?)?
+    c.set(entry, "chars", c.number(chars)?)?
+    let max = c.get(state, "max")?
+    c.boolean(count <= spaces_num(c, max, "events")? && chars <= spaces_num(c, max, "chars")?)
+}
+
+priv fn spaces_optional(c: Call, obj: u64, field: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let kind = core.napi.js_type(c.env, obj)?
+    if kind == .Null || kind == .Undefined { return c.undefined() }
+    c.get(obj, field)?
+}
+
+// Task limits count UTF-16 code units after JS whitespace trimming. Keep the
+// original task, including any prototypes and getters, on the Node heap.
+priv fn task_length(c: Call, obj: u64, key: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let text = spaces_optional(c, obj, key)?
+    if core.napi.js_type(c.env, text)? != .Text { return 0 }
+    spaces_num(c, c.method(text, "trim", [])?, "length")?.to_u64()
+}
+
+priv fn task_limit(c: Call, field: str, length: u64, max: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if length > max {
+        core.napi.js_raise(c.env, "Error", "$field is invalid: at most $max characters, got $length")?
+    }
+}
+
+pub fn spaces_task_limits(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let task = c.arg(0)
+    let execution = spaces_optional(c, task, "execution")?
+    let name = task_length(c, task, "name")?
+    let prompt = task_length(c, execution, "prompt")?
+    let check = task_length(c, execution, "check")?
+    task_limit(c, "task.name", name, 80)?
+    task_limit(c, "execution.prompt", prompt, 20000)?
+    task_limit(c, "execution.check", check, 4000)?
+    task
+}
+
+pub fn spaces_worktree_setup(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let setup = c.arg(0)
+    let shared = c.get(c.get(setup, "shared")?, "setupWorktree")?
+    let personal = c.get(setup, "personal")?
+    let skip = core.napi.js_len(c.env, shared)? > 0 &&
+        !core.napi.js_is(c.env, c.get(personal, "setupWorktreeMode")?, "replace")? &&
+        !core.napi.js_truthy(c.env, c.get(c.get(setup, "trust")?, "trusted")?)?
+    let commands = c.get(if skip { personal } else { setup }, "setupWorktree")?
+    let pattern = core.napi.js_global(c.env, "RegExp")?
+    let flags = c.string("g")?
+    let project = core.napi.js_new(c.env, pattern, [c.string(r"\$\{?ROOT_PROJECT_PATH\}?")?, flags])?
+    let worktree = core.napi.js_new(c.env, pattern, [c.string(r"\$\{?ROOT_WORKTREE_PATH\}?")?, flags])?
+    let launch: Vec<u64> = []
+    let count = core.napi.js_len(c.env, commands)?.to_u64()
+    for i in 0..count {
+        let command = core.napi.js_at(c.env, commands, i.to_u32())?
+        let expanded = c.method(command, "replace", [project, c.arg(1)])?
+        launch.push(c.method(expanded, "replace", [worktree, c.arg(1)])?)
+    }
+    let result = c.object()?
+    c.set(result, "startCommand", c.method(core.napi.js_list(c.env, launch)?, "join", [c.string(" && ")?])?)?
+    let create = c.get(personal, "createWorktreeCommand")?
+    let kind = core.napi.js_type(c.env, create)?
+    c.set(result, "createCommand", if kind == .Undefined || kind == .Null { c.string("")? } else { create })?
+    c.set(result, "untrustedSkipped", if skip { shared } else { core.napi.js_list(c.env, [])? })?
+    result
+}

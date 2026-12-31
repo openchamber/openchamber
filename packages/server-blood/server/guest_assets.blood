@@ -1,0 +1,119 @@
+namespace server
+
+priv fn panel_segment(name: str) -> bool {
+    !name.is_empty() && name.len() <= 255 && !name.starts_with(".") &&
+        name != "node_modules" && release_word(name,"._-")
+}
+
+priv fn panel_asset(path: str) -> bool {
+    if path == "index.html" || path == "package.json" || path.len() > 1024 { return false }
+    let parts = path.split("/")
+    if parts.len() > 16 { return false }
+    for name in parts { if !panel_segment(name) { return false } }
+    let lower = std.text.ascii_lower_str(path)
+    for ext in [".js",".css",".svg",".png",".html",".json"] {
+        if lower.ends_with(ext) { return true }
+    }
+    false
+}
+
+priv fn directory_assets(root: str) -> Option<Map<str,Vec<u8>>> needs { std.sys.Fs } {
+    let result = Map.new<str,Vec<u8>>()
+    let pending: Vec<(str,u64)> = [("",0)]
+    let total: u64 = 0
+    let seen: u64 = 0
+    let folder = root.clone()
+    while !pending.is_empty() {
+        let (prefix,depth) = pending.pop() ?? return .None
+        if !prefix.is_empty() { folder = "$root/$prefix" }
+        if resolved_path(folder) != folder { return .None }
+        for entry in (std.sys.Fs.list(folder) ?? return .None) {
+            seen += 1
+            if seen > 4096 { return .None }
+            if !panel_segment(entry.name) { continue }
+            let name = if prefix.is_empty() { entry.name.clone() } else { "$prefix/${entry.name}" }
+            if entry.kind == .Dir && depth < 15 { pending.push((name.clone(),depth + 1)); continue }
+            if !panel_asset(name) { continue }
+            let path = "$root/$name"
+            if entry.kind != .File || resolved_path(path) != path || result.len() >= 1021 { return .None }
+            let bytes = std.sys.Fs.read_regular_bounded_nofollow(path,8388608) ?? return .None
+            total += bytes.len()
+            if total > 33554432 { return .None }
+            result.insert(name.clone(),std.bytes.Bytes.into_vec(move bytes))
+        }
+    }
+    .Some(move result)
+}
+
+priv fn write_panel_asset(root: std.os.DirFd, path: str, bytes: Vec<u8>) -> bool needs { std.os.Libc } {
+    if !panel_asset(path) { return false }
+    let parts = path.split("/")
+    let file = parts.pop() ?? return false
+    let dir = root.open_dir_at_nofollow(".") ?? return false
+    defer dir.close_quiet()
+    for part in parts {
+        dir.mkdir_at_bytes(std.bytes.of_str(part),0o700) catch {
+            std.os.Errno { code } => { if code != std.os.EEXIST { return false } }
+        }
+        dir.sync() ?? return false
+        std.os.DirFd.close_quiet(std.mem.replace(mut dir,dir.open_dir_at_nofollow(part) ?? return false))
+    }
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let fd = dir.open_at_bytes(std.bytes.of_str(file),flags,0o600) ?? return false
+    defer std.os.close_quiet(move fd)
+    std.os.write_all(fd,bytes) ?? return false
+    std.os.sync(fd) ?? return false
+    dir.sync() ?? return false
+    true
+}
+
+priv fn package_assets(data: PackageBytes) -> Vec<BuiltinAsset> {
+    let assets: Vec<BuiltinAsset> = []
+    data.assets.for_each { path, bytes =>
+        assets.push(BuiltinAsset { path: path.clone(), digest: std.enc.hex_32(std.crypto.sha256(bytes)), size: bytes.len() })
+    }
+    assets.sort_by { a,b => a.path.cmp(b.path) }
+    move assets
+}
+
+priv fn panel_policy(source: str) -> str {
+    let local = "'self' $source data: blob:"
+    "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' $local; style-src 'unsafe-inline' $local; img-src $local; font-src $local; media-src $local; worker-src $local; frame-src $local; connect-src $source; object-src 'none'; form-action 'none'"
+}
+
+priv fn package_file(item: LocalGuest, image: Option<BuiltinImage>, name: str, source: str, theme: str)
+    -> Result<GuestAsset,u16> needs { std.sys.Fs } {
+    let root = item.pin.directory.clone()
+    let bytes: Vec<u8> = []
+    if name == "index.html" {
+        let html = local_read("$root/index.html") ?? return .Err(404)
+        if local_hash(html) != item.pin.panel { return .Err(404) }
+        bytes = std.bytes.of_str(html)
+    } else {
+        let found = false
+        for asset in item.assets {
+            if asset.path != name { continue }
+            bytes = builtin_bytes(root,asset) ?? return .Err(404)
+            found = true
+            break
+        }
+        if !found { return .Err(404) }
+    }
+    let policy = panel_policy(source)
+    let lower = std.text.ascii_lower_str(name)
+    if image is .Some(style) && !style.policy.is_empty() {
+        policy = style.policy.replace("{source}",source)
+        if lower.ends_with(".html") {
+            let html = std.text.from_utf8(bytes) ?? return .Err(404)
+            let end = if std.text.ascii_lower_str(html.trim()).starts_with("<!doctype") {
+                (html.find(">") ?? return .Err(404)) + 1
+            } else { 0 }
+            bytes = std.bytes.of_str("${html[0..end]}${style.head}${html[end..]}${style.tail}")
+        }
+    }
+    if lower.ends_with(".svg") {
+        if theme == "light" { bytes = colored_svg(bytes,"#111111") }
+        if theme == "dark" { bytes = colored_svg(bytes,"#f5f5f5") }
+    }
+    .Ok(GuestAsset { root: root.clone(), resolved: "$root/$name", policy, bytes })
+}

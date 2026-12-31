@@ -1,0 +1,127 @@
+namespace ocsquad
+
+// The host supplies the authenticated caller and the scheduler identity.
+@derive(std.Json)
+pub struct Scope {
+    pub enabled: bool
+    pub lead: bool = false
+    pub session: str
+    pub fence: Option<str>
+    pub receipt: str
+    pub scheduler: bool
+    pub directory: str
+    pub pid: u64
+    pub now: u64
+    pub nonce: str
+    pub machine: Option<ocplacement.Machine>
+    pub temp: str
+    pub node: str = ""
+    pub hub_owner: str = ""
+    pub agent_key: str = ""
+    pub captured: Vec<str> = []
+    // Authenticated capability probes for this one transaction retry.
+    pub peer_nodes: Vec<str> = []
+    pub outdated_nodes: Vec<str> = []
+}
+
+priv struct Reply {
+    status: u16
+    route: str
+    key: str
+}
+
+priv fn reply(status: u16, route: str) -> Reply {
+    Reply { status, route: route.clone(), key: "" }
+}
+
+priv fn shared(action: str) -> bool {
+    match action {
+        "squad.status" | "squad.result" | "squad.knowledge" | "squad.message" | "squad.messages" => true,
+        _ => false,
+    }
+}
+
+priv fn management(action: str) -> bool {
+    match action {
+        "squad.answer" | "squad.close" | "squad.configure" | "squad.enqueue" | "squad.accept" | "squad.rework" |
+        "squad.resolve" | "squad.pause" | "squad.resume" | "squad.stop" => true,
+        _ => false,
+    }
+}
+
+priv fn denied(report: bool) -> Reply {
+    if report { return reply(403, "Only the active worker may report for this attempt") }
+    reply(403, "Squad not found. Access requires the owner or a current claim")
+}
+
+priv fn control(db: ocorchestrator.Db, scope: Scope, action: str, id: str) -> Reply needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    if !scope.enabled || scope.session == "" {
+        return reply(403, "A squad needs an enabled control tool and a calling session")
+    }
+    let report = action == "report.send"
+    if report && (scope.fence ?? "") == "" || units(scope.receipt) > 512 { return denied(true) }
+    if scope.fence is .Some(fence) && fence == "" { return denied(report) }
+    let owner_only = !report && !shared(action)
+    if owner_only && scope.fence.is_some() { return reply(403, "Only the owner can manage this squad") }
+    if action == "squad.create" { return reply(200, "create") }
+    if action == "squad.list" {
+        // The list checks the profile after decoding each row. SQLite's
+        // json_extract would abort the entire scan on a damaged body.
+        return reply(200, "list")
+    }
+    if owner_only && !management(action) { return reply(400, "Unknown squad action") }
+    let pools = db.all("SELECT owner,json_extract(body,'$.state'),json_extract(body,'$.revision') FROM pools WHERE id=? AND json_extract(body,'$.directory')=?",
+        [.Text(id.clone()),.Text(scope.directory.clone())])?
+    if pools.is_empty() {
+        if owner_only { return reply(404, "Squad not found for this owner") }
+        return denied(report)
+    }
+    let .Text(owner) = pools[0][0] else { fail .Invalid }
+    let .Text(state) = pools[0][1] else { fail .Invalid }
+    let .Integer(_) = pools[0][2] else { fail .Invalid }
+    if !report && owner == scope.session && scope.fence.is_none() {
+        if owner_only { return reply(200, "mutate") }
+        return reply(200, "shared")
+    }
+    if owner_only { return reply(404, "Squad not found for this owner") }
+    if state != "running" && state != "paused" { return denied(report) }
+    let rows = db.all("""
+        SELECT t.value->>'key',
+          (t.value->'attempt'->'report') IS NOT NULL OR (t.value->'attempt'->'delivered') IS NOT NULL,
+          EXISTS(SELECT 1 FROM json_each(t.value->'attempt'->'reportIds') WHERE value=?),
+          (t.value->'attempt'->'resolution') IS NOT NULL
+        FROM pools p, json_each(p.body,'$.tasks') t
+        WHERE p.id=? AND t.value->>'state'='running'
+          AND t.value->'attempt'->>'sessionId'=?
+          AND ((?='' AND t.value->'attempt'->'placed' IS NULL) OR
+               (?<>'' AND t.value->'attempt'->'placed'->>'nodeId'=? AND t.value->>'key'=? AND p.owner=?))
+          AND (coalesce(t.value->'attempt'->>'admitted',0)=1 OR NOT coalesce(t.value->'attempt'->>'reportRequired',0))
+          AND (t.value->'attempt'->>'fence'=? OR
+            (?=1 AND NOT coalesce(t.value->'attempt'->>'reportRequired',0)
+              AND t.value->'attempt'->'afterIdleId' IS NULL))
+        """, [.Text(scope.receipt.clone()), .Text(id.clone()), .Text(scope.session.clone()),
+            .Text(scope.node.clone()), .Text(scope.node.clone()), .Text(scope.node.clone()),
+            .Text(scope.agent_key.clone()), .Text(scope.hub_owner.clone()),
+            .Text((scope.fence ?? "").clone()), .Integer(if action == "squad.knowledge" && scope.fence.is_none() { 1 } else { 0 })])?
+    if rows.len() != 1 { return denied(report) }
+    let .Text(key) = rows[0][0] else { fail .Invalid }
+    if report && scope.receipt != "" && rows[0][2] is .Integer(1) { return reply(200, "duplicate") }
+    if !(rows[0][1] is .Integer(0)) {
+        return reply(403,"Your final report for this attempt is already accepted, so this claim has ended. End your turn.")
+    }
+    if report && !(rows[0][3] is .Integer(0)) { return denied(report) }
+    Reply { status: 200, route: if report { "report" } else { "shared" }, key: key.clone() }
+}
+
+// The role is a property of the fenced attempt, not a worker-supplied key.
+// The report transaction repeats control after the host reads live jobs.
+pub fn member_wait(db: ocorchestrator.Db, scope: Scope, squad: str, body: std.json.Value = .Null) -> Option<bool>
+    needs { ocorchestrator.Native } fails { ocorchestrator.Error } {
+    let id = stored(squad)
+    let decision = control(db,scope,"report.send",id)?
+    if decision.route == "duplicate" { return .Some(false) }
+    if decision.route != "report" { return .None }
+    let p = load(db,id)?
+    if decision.key == "coordinator" && has(p,"requests") { return .Some(false) }
+    .Some(!peer_wait(p,decision.key,strings(body,"waitingOn")))
+}

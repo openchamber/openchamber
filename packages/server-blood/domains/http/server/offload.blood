@@ -1,0 +1,627 @@
+/// Bounded offload admission gate, completion queue, shard wake, and zero-allocation
+/// `503 Service Unavailable` shedding helpers for HTTP reactor shards.
+///
+/// Single-threaded reactor shards must keep blocking work (such as database or filesystem calls)
+/// off the readiness loop and must reject excess work *before* handing it to [[std.tasks.Tasks]]
+/// so overloaded callers shed immediately instead of stalling the shard.
+///
+/// - [[OffloadGate]] and `linear` [[OffloadPermit]] enforce a lock-free `max_in_flight` ceiling
+///   backed by a cache-line-padded atomic counter inside [[std.sync.Shared]]. Permits cannot be
+///   dropped silently, double-released, or returned to a different gate, and acquire/release
+///   perform zero heap allocations.
+/// - [[OffloadQueue]] and `linear` [[OffloadJob]] pair an [[OffloadGate]] with a bounded
+///   [[std.sync.Channel]] of [[OffloadResult]] values (tagged with the caller's generational
+///   [[ConnId]], which already carries both `slot` and `gen`) and an optional [[OffloadWake]]
+///   ([[std.sys.Waker]] for [[std.sys.Poll]] or shared [[std.sys.UringWake]] for `io_uring`).
+///   `in_flight` counts both running jobs and un-drained completions, so [[OffloadJob.complete]]
+///   never hits full-queue backpressure.
+/// - [[OVERLOADED_503_WIRE]], [[write_overloaded_503]], and [[Overloaded.to_response]] emit
+///   RFC 9112 `503 Service Unavailable` replies with optional `Retry-After` (RFC 9110 section
+///   10.2.3). [[Overloaded]] also implements [[Status]] (`503`) and [[IntoResponse]].
+///
+/// Covers [[DEFAULT_OFFLOAD_MAX_IN_FLIGHT]], [[DEFAULT_OFFLOAD_RETRY_AFTER_SECS]],
+/// [[OVERLOADED_503_WIRE]], [[OffloadOptions]], [[Overloaded]], [[Overloaded.to_response]],
+/// [[OffloadGate]], [[OffloadPermit]], [[OffloadWake]], [[OffloadResult]], [[OffloadJob]],
+/// [[OffloadQueue]], [[write_overloaded_503]].
+namespace http
+
+/// Default maximum concurrent in-flight offload operations admitted by [[OffloadOptions]].
+pub const DEFAULT_OFFLOAD_MAX_IN_FLIGHT: u64 = 64u64
+
+/// Default `Retry-After` delay in seconds reported by [[OffloadOptions]] on overload.
+pub const DEFAULT_OFFLOAD_RETRY_AFTER_SECS: u64 = 1u64
+
+priv const OVERLOADED_503_HEAD: str = "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain\r\nContent-Length: 19\r\n"
+priv const OVERLOADED_503_BODY: str = "Service Unavailable"
+priv const OVERLOADED_503_FIXED_LEN: u64 = 101u64
+priv const OVERLOADED_CLOSE_LEN: u64 = 19u64
+priv const OVERLOADED_RETRY_PREFIX_LEN: u64 = 15u64
+
+/// Pre-rendered RFC 9112 `503 Service Unavailable` response with `Connection: close` and
+/// `Retry-After: 1` (136 bytes; matches [[write_overloaded_503]] with empty `date`,
+/// `.Some(1)`, and `close: true`).
+pub const OVERLOADED_503_WIRE: [u8; 136] = b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain\r\nContent-Length: 19\r\nConnection: close\r\nRetry-After: 1\r\n\r\nService Unavailable"
+
+/// Admission and shedding limits for an [[OffloadGate]] or [[OffloadQueue]].
+///
+/// Setting `max_in_flight` to `0` is a fail-closed configuration that rejects every submission
+/// immediately with [[Overloaded]].
+@derive(Copy, Eq, Show)
+pub struct OffloadOptions {
+    /// Maximum concurrent in-flight operations admitted (`0` rejects every submission).
+    pub max_in_flight: u64 = DEFAULT_OFFLOAD_MAX_IN_FLIGHT,
+    /// Optional `Retry-After` delay in seconds attached to [[Overloaded]] responses
+    /// (RFC 9110 section 10.2.3). `.None` omits the header; `.Some(0)` emits `Retry-After: 0`.
+    pub retry_after_secs: Option<u64> = Option.Some(DEFAULT_OFFLOAD_RETRY_AFTER_SECS),
+}
+
+/// Admission refusal returned when an [[OffloadGate]] or [[OffloadQueue]] is at capacity or
+/// when an [[OffloadQueue]] has been closed for draining.
+@derive(Copy, Eq, Show)
+pub struct Overloaded {
+    /// In-flight count observed when the submission was rejected.
+    pub in_flight: u64,
+    /// Configured `max_in_flight` ceiling of the rejecting gate or queue.
+    pub max_in_flight: u64,
+    /// Optional `Retry-After` delay in seconds to include on the `503` response.
+    pub retry_after_secs: Option<u64>,
+}
+
+impl Status for Overloaded {
+    fn status(_e: Self) -> u16 { 503u16 }
+}
+
+impl IntoResponse for Overloaded {
+    fn into_response(move value: Self) -> Response {
+        value.to_response()
+    }
+}
+
+/// Builds a `503 Service Unavailable` `text/plain` [[Response]] for `err`, setting
+/// `Retry-After` when `err.retry_after_secs` is `.Some`.
+pub fn Overloaded.to_response(err: Overloaded) -> Response {
+    let resp: Response = Response.text(503u16, move OVERLOADED_503_BODY)
+    match err.retry_after_secs {
+        .Some(secs) => {
+            let text: str = ""
+            text.push_u64(secs)
+            Response.with_header(move resp, "Retry-After", text)
+        },
+        .None => resp,
+    }
+}
+
+priv struct OffloadInner {
+    priv in_flight: std.sync.CachePadded<std.sync.Atomic<u64>>,
+    priv max_in_flight: u64,
+    priv retry_after_secs: Option<u64>,
+}
+
+priv fn offload_check_underflow(ok: bool) requires ok {}
+
+priv fn inner_try_acquire(inner: OffloadInner) -> (bool, u64, u64, Option<u64>) {
+    let limit: u64 = inner.max_in_flight
+    let retry: Option<u64> = inner.retry_after_secs
+    let cur: u64 = inner.in_flight.value.load(std.sync.Ordering.Acquire)
+    loop {
+        if cur >= limit {
+            return (false, cur, limit, retry)
+        }
+        let (prev, ok): (u64, bool) = inner.in_flight.value.compare_exchange(
+            cur,
+            cur + 1u64,
+            std.sync.Ordering.AcqRel,
+            std.sync.Ordering.Acquire,
+        )
+        if ok {
+            return (true, cur + 1u64, limit, retry)
+        }
+        cur = prev
+    }
+}
+
+priv fn inner_release_many(inner: OffloadInner, count: u64) {
+    if count == 0u64 { return }
+    let prev: u64 = inner.in_flight.value.fetch_sub(count, std.sync.Ordering.AcqRel)
+    offload_check_underflow(prev >= count)
+}
+
+/// Lock-free, bounded admission gate shareable across reactor shards and worker tasks.
+///
+/// Backed by a cache-line-padded atomic counter in [[std.sync.Shared]], so it is
+/// `Portable + Shareable` (borrowable directly across scoped `fork` blocks), structurally
+/// non-`Discard` (cannot be dropped silently, matching [[std.sys.Waker]]), and performs zero
+/// heap allocations on [[OffloadGate.try_acquire]] and [[OffloadPermit.release]]. Call
+/// [[OffloadGate.share]] to clone a handle for another shard or worker and consume every
+/// handle with [[OffloadGate.release]].
+pub struct OffloadGate {
+    priv inner: std.sync.Shared<OffloadInner>,
+}
+
+/// Linear proof of one admitted slot on an [[OffloadGate]].
+///
+/// Carries its own reference to the originating gate, so it cannot be dropped without releasing,
+/// double-released, or released against a different gate. Consume it with
+/// [[OffloadPermit.release]] (or `defer permit.release()` inside fallible blocks).
+pub linear struct OffloadPermit {
+    priv inner: std.sync.Shared<OffloadInner>,
+}
+
+/// Creates a new [[OffloadGate]] enforcing `options`.
+pub fn OffloadGate.new(options: OffloadOptions) -> OffloadGate {
+    let inner = OffloadInner {
+        in_flight: std.sync.CachePadded.new<std.sync.Atomic<u64>>(std.sync.Atomic.new<u64>(0u64)),
+        max_in_flight: options.max_in_flight,
+        retry_after_secs: options.retry_after_secs,
+    }
+    OffloadGate { inner: std.sync.Shared.new<OffloadInner>(move inner) }
+}
+
+/// Mints another owned handle to the same underlying gate state; release each with
+/// [[OffloadGate.release]].
+pub fn OffloadGate.share(gate: OffloadGate) -> OffloadGate {
+    OffloadGate { inner: std.sync.Shared.share<OffloadInner>(gate.inner) }
+}
+
+/// Drops this handle to `gate`, freeing the shared counter once the last gate handle and
+/// [[OffloadPermit]] are released.
+pub fn OffloadGate.release(move gate: OffloadGate) {
+    let OffloadGate { inner } = move gate
+    std.sync.Shared.release<OffloadInner>(move inner)
+}
+
+/// Configured `max_in_flight` ceiling of `gate`.
+pub fn OffloadGate.max_in_flight(gate: OffloadGate) -> u64 {
+    std.sync.Shared.with<OffloadInner, u64>(gate.inner, |st: OffloadInner| -> u64 { st.max_in_flight })
+}
+
+/// Current number of admitted slots on `gate` (`Acquire` ordering).
+pub fn OffloadGate.in_flight(gate: OffloadGate) -> u64 {
+    std.sync.Shared.with<OffloadInner, u64>(
+        gate.inner,
+        |st: OffloadInner| -> u64 { st.in_flight.value.load(std.sync.Ordering.Acquire) },
+    )
+}
+
+/// Configured optional `Retry-After` hint in seconds for `gate`.
+pub fn OffloadGate.retry_after_secs(gate: OffloadGate) -> Option<u64> {
+    std.sync.Shared.with<OffloadInner, Option<u64>>(gate.inner, |st: OffloadInner| -> Option<u64> { st.retry_after_secs })
+}
+
+/// Atomically claims one slot on `gate` without blocking or allocating, or fails with
+/// [[Overloaded]] when `in_flight >= max_in_flight`.
+pub fn OffloadGate.try_acquire(gate: OffloadGate) -> OffloadPermit fails { Overloaded } {
+    let (ok, cur, limit, retry): (bool, u64, u64, Option<u64>) = std.sync.Shared.with<OffloadInner, (bool, u64, u64, Option<u64>)>(
+        gate.inner,
+        |st: OffloadInner| -> (bool, u64, u64, Option<u64>) { inner_try_acquire(st) },
+    )
+    if !ok {
+        fail Overloaded { in_flight: cur, max_in_flight: limit, retry_after_secs: retry }
+    }
+    OffloadPermit { inner: std.sync.Shared.share<OffloadInner>(gate.inner) }
+}
+
+/// Acquires one slot on `gate`, runs `body`, and releases the slot before returning.
+///
+/// For fallible bodies, call [[OffloadGate.try_acquire]] and pair it with
+/// `defer permit.release()`.
+@inline
+pub fn OffloadGate.try_run<R: ?Discard>(gate: OffloadGate, body: || -> R from { body }) -> R fails { Overloaded } {
+    let permit: OffloadPermit = gate.try_acquire()?
+    defer permit.release()
+    body()
+}
+
+/// Releases this permit's admitted slot back to its originating [[OffloadGate]].
+pub fn OffloadPermit.release(move permit: OffloadPermit) {
+    let OffloadPermit { inner } = move permit
+    std.sync.Shared.with<OffloadInner, ()>(inner, |st: OffloadInner| { inner_release_many(st, 1u64) })
+    std.sync.Shared.release<OffloadInner>(move inner)
+}
+
+/// Drops the shared reference without decrementing `in_flight`, transferring accounting for this
+/// slot to a newly enqueued [[OffloadQueue]] entry.
+priv fn OffloadPermit.into_queued(move permit: OffloadPermit) {
+    let OffloadPermit { inner } = move permit
+    std.sync.Shared.release<OffloadInner>(move inner)
+}
+
+/// Optional cross-thread wake handle signaled when an [[OffloadJob]] publishes a completion.
+///
+/// Structurally non-`Discard` and `Portable + Shareable` via [[std.sys.Waker]] and
+/// [[std.sync.Shared]]. Consume every handle with [[OffloadWake.release]].
+pub enum OffloadWake {
+    /// No wake notification is sent on completion.
+    None,
+    /// Signals a [[std.sys.Poller]] via its [[std.sys.Waker]] (such as [[Reactor.waker]]).
+    Poll { waker: std.sys.Waker },
+    /// Signals a Linux `io_uring` shard polling a shared [[std.sys.UringWake]].
+    Uring { wake: std.sync.Shared<std.sys.UringWake> },
+}
+
+/// Returns an empty [[OffloadWake]] that performs no wake on completion.
+pub fn OffloadWake.none() -> OffloadWake {
+    OffloadWake.None
+}
+
+/// Wraps a [[std.sys.Waker]] (for example from [[Reactor.waker]]) as an [[OffloadWake]].
+pub fn OffloadWake.from_waker(move waker: std.sys.Waker) -> OffloadWake {
+    OffloadWake.Poll { waker }
+}
+
+/// Wraps an owned [[std.sys.UringWake]] inside [[std.sync.Shared]] so worker jobs can share it
+/// and close the underlying descriptor only after the last handle is released.
+pub fn OffloadWake.from_uring(move wake: std.sys.UringWake) -> OffloadWake {
+    OffloadWake.Uring { wake: std.sync.Shared.new<std.sys.UringWake>(move wake) }
+}
+
+/// Wraps an already-shared [[std.sys.UringWake]] so the owning shard can retain a handle while
+/// workers signal it, keeping the descriptor alive until all rings and jobs release it.
+pub fn OffloadWake.from_shared_uring(move wake: std.sync.Shared<std.sys.UringWake>) -> OffloadWake {
+    OffloadWake.Uring { wake }
+}
+
+/// Signals the attached wake handle, if any. Call without holding any tracked mutex.
+pub fn OffloadWake.signal(wake: OffloadWake) {
+    match wake {
+        .None => (),
+        .Poll { waker } => waker.wake(),
+        .Uring { wake: shared } => std.sync.Shared.with<std.sys.UringWake, ()>(
+            shared,
+            |u: std.sys.UringWake| { u.signal() },
+        ),
+    }
+}
+
+/// Drains pending level-triggered wake readiness so the shard can re-arm without spinning.
+///
+/// Clears the underlying [[std.sys.UringWake]] `eventfd` for `.Uring`; no-op for `.None` and
+/// `.Poll` ([[std.sys.Poll]] drains its waker internally). Call *before* draining completions
+/// and re-arming `push_poll_wake` so concurrent signals are not lost.
+pub fn OffloadWake.drain(wake: OffloadWake) {
+    match wake {
+        .None => (),
+        .Poll { .. } => (),
+        .Uring { wake: shared } => std.sync.Shared.with<std.sys.UringWake, ()>(
+            shared,
+            |u: std.sys.UringWake| { u.drain() },
+        ),
+    }
+}
+
+/// Clones `wake` by bumping its reference count (or returning `.None`). Release each clone
+/// with [[OffloadWake.release]].
+pub fn OffloadWake.share(wake: OffloadWake) -> OffloadWake {
+    match wake {
+        .None => OffloadWake.None,
+        .Poll { waker } => OffloadWake.Poll { waker: waker.share() },
+        .Uring { wake: shared } => OffloadWake.Uring { wake: std.sync.Shared.share<std.sys.UringWake>(shared) },
+    }
+}
+
+/// Drops this [[OffloadWake]] handle, closing the underlying wake descriptor when the final
+/// reference is released. Call without holding any tracked mutex.
+pub fn OffloadWake.release(move wake: OffloadWake) {
+    match move wake {
+        .None => (),
+        .Poll { waker } => waker.release(),
+        .Uring { wake: shared } => std.sync.Shared.release_with<std.sys.UringWake>(
+            move shared,
+            |move u: std.sys.UringWake| { std.sys.UringWake.close(move u) },
+        ),
+    }
+}
+
+/// Completed offload payload paired with the originating generational [[ConnId]] (`slot` and
+/// `gen`), allowing the reactor shard to discard stale completions after a slot closes or
+/// detaches.
+@derive(Copy, Eq, Show)
+pub struct OffloadResult<T> {
+    /// Originating connection identifier (carries both slot index and generation).
+    pub conn: ConnId,
+    /// Owned result produced by the offload worker.
+    pub value: T,
+}
+
+/// Linear handle representing one admitted offload operation for a single [[ConnId]].
+///
+/// Pass into a worker task (such as a `fork` or work channel under [[std.tasks.Tasks]]) and
+/// finish with [[OffloadJob.complete]] to enqueue the result and wake the shard, or
+/// [[OffloadJob.cancel]] to release the slot immediately without sending a result.
+pub linear struct OffloadJob<T> {
+    priv conn: ConnId,
+    priv permit: OffloadPermit,
+    priv sink: std.sync.Sink<OffloadResult<T>>,
+    priv wake: OffloadWake,
+}
+
+/// Returns the generational [[ConnId]] associated with `job`.
+pub fn OffloadJob.conn<T: ?Discard>(job: OffloadJob<T>) -> ConnId {
+    job.conn
+}
+
+/// Publishes `value` to the originating [[OffloadQueue]] without waiting on queue capacity
+/// and signals its [[OffloadWake]].
+///
+/// Because `in_flight` caps active jobs plus queued completions at `max_in_flight`, the
+/// underlying [[std.sync.Channel]] never rejects a live completion for backpressure; however,
+/// `Channel.try_send` is not strictly wait-free (it may briefly spin/park if a peer is
+/// preempted between claiming a ring slot and publishing its sequence stamp, or take the
+/// channel mutex if demoted to the slow path).
+///
+/// Returns `Ok(())` once enqueued; the admitted slot stays counted in `in_flight` until the
+/// shard harvests it with [[OffloadQueue.try_recv]] or [[OffloadQueue.drain_into]] (or drops it
+/// via [[OffloadQueue.release]] / [[OffloadQueue.close_drain]]). If the queue was already
+/// closed, releases the slot immediately and returns `Err(value)` without waking.
+pub fn OffloadJob.complete<T: ?Discard + std.Portable>(move job: OffloadJob<T>, move value: T) -> Result<(), T> {
+    let OffloadJob { conn, permit, sink, wake } = move job
+    let res: Result<(), T> = match sink.try_send(OffloadResult<T> { conn, value }) {
+        .Ok(_) => {
+            permit.into_queued()
+            wake.signal()
+            Result.Ok(())
+        },
+        .Err(err) => {
+            permit.release()
+            match err {
+                .Closed { item } => {
+                    let OffloadResult { conn: _, value: back } = move item
+                    Result.Err(back)
+                },
+                .Full { item } => {
+                    let OffloadResult { conn: _, value: back } = move item
+                    Result.Err(back)
+                },
+            }
+        },
+    }
+    sink.release()
+    wake.release()
+    res
+}
+
+/// Abandons `job` without enqueueing a completion and releases its admitted slot immediately.
+pub fn OffloadJob.cancel<T: ?Discard + std.Portable>(move job: OffloadJob<T>) {
+    let OffloadJob { conn: _, permit, sink, wake } = move job
+    permit.release()
+    sink.release()
+    wake.release()
+}
+
+/// Bounded admission gate paired with a capacity-bounded completion channel and optional shard wake.
+///
+/// `in_flight` tracks both active [[OffloadJob]]s and completed [[OffloadResult]]s still waiting
+/// in the channel, so the channel (bounded to `max_in_flight`, or `1` when `max_in_flight == 0`
+/// since [[std.sync.Channel.new]] treats `0` as unbounded) cannot overflow on completion. Call
+/// [[OffloadQueue.try_submit]] before dispatching onto [[std.tasks.Tasks]], harvest results on
+/// the shard with [[OffloadQueue.try_recv]] or [[OffloadQueue.drain_into]], and release with
+/// [[OffloadQueue.release]] (or [[OffloadQueue.close_drain]] for linear payloads).
+pub struct OffloadQueue<T> {
+    priv gate: OffloadGate,
+    priv ch: std.sync.Channel<OffloadResult<T>>,
+    priv anchor: std.sync.Sink<OffloadResult<T>>,
+    priv wake: OffloadWake,
+}
+
+/// Creates a new [[OffloadQueue]] with no attached shard wake.
+pub fn OffloadQueue.new<T: ?Discard + std.Portable>(options: OffloadOptions) -> OffloadQueue<T> {
+    OffloadQueue.with_wake<T>(options, OffloadWake.None)
+}
+
+/// Creates a new [[OffloadQueue]] that signals `wake` whenever an [[OffloadJob]] completes.
+pub fn OffloadQueue.with_wake<T: ?Discard + std.Portable>(
+    options: OffloadOptions,
+    move wake: OffloadWake,
+) -> OffloadQueue<T> {
+    let cap: u64 = if options.max_in_flight == 0u64 { 1u64 } else { options.max_in_flight }
+    let ch: std.sync.Channel<OffloadResult<T>> = std.sync.Channel.new<OffloadResult<T>>(cap)
+    // Retain one anchor sink so the channel stays open across idle periods when no job is live.
+    let anchor: std.sync.Sink<OffloadResult<T>> = std.sync.Channel.sink<OffloadResult<T>>(ch)
+    OffloadQueue<T> {
+        gate: OffloadGate.new(options),
+        ch,
+        anchor,
+        wake,
+    }
+}
+
+/// Configured `max_in_flight` ceiling of `queue`.
+pub fn OffloadQueue.max_in_flight<T: ?Discard>(queue: OffloadQueue<T>) -> u64 {
+    queue.gate.max_in_flight()
+}
+
+/// Current number of admitted slots (active jobs plus un-drained completions) on `queue`.
+pub fn OffloadQueue.in_flight<T: ?Discard>(queue: OffloadQueue<T>) -> u64 {
+    queue.gate.in_flight()
+}
+
+/// Configured optional `Retry-After` hint in seconds for `queue`.
+pub fn OffloadQueue.retry_after_secs<T: ?Discard>(queue: OffloadQueue<T>) -> Option<u64> {
+    queue.gate.retry_after_secs()
+}
+
+/// Approximate number of completed results currently buffered and waiting to be drained.
+pub fn OffloadQueue.pending<T: ?Discard + std.Portable>(queue: OffloadQueue<T>) -> u64 {
+    queue.ch.len()
+}
+
+/// Whether `queue` has been closed via [[OffloadQueue.close]].
+pub fn OffloadQueue.is_closed<T: ?Discard + std.Portable>(queue: OffloadQueue<T>) -> bool {
+    queue.ch.is_closed()
+}
+
+/// Mints a shared handle to `queue`'s underlying [[OffloadGate]]; release with
+/// [[OffloadGate.release]].
+pub fn OffloadQueue.share_gate<T: ?Discard>(queue: OffloadQueue<T>) -> OffloadGate {
+    queue.gate.share()
+}
+
+/// Reserves one slot for `conn` without blocking and returns a `linear` [[OffloadJob]] to hand
+/// to a worker. Fails with [[Overloaded]] when `queue` is closed or at `max_in_flight`.
+pub fn OffloadQueue.try_submit<T: ?Discard + std.Portable>(
+    queue: OffloadQueue<T>,
+    conn: ConnId,
+) -> OffloadJob<T> fails { Overloaded } {
+    if queue.ch.is_closed() {
+        fail Overloaded {
+            in_flight: queue.gate.in_flight(),
+            max_in_flight: queue.gate.max_in_flight(),
+            retry_after_secs: queue.gate.retry_after_secs(),
+        }
+    }
+    let permit: OffloadPermit = queue.gate.try_acquire()?
+    if queue.ch.is_closed() {
+        permit.release()
+        fail Overloaded {
+            in_flight: queue.gate.in_flight(),
+            max_in_flight: queue.gate.max_in_flight(),
+            retry_after_secs: queue.gate.retry_after_secs(),
+        }
+    }
+    let sink: std.sync.Sink<OffloadResult<T>> = std.sync.Sink.share<OffloadResult<T>>(queue.anchor)
+    let wake: OffloadWake = queue.wake.share()
+    OffloadJob<T> { conn, permit, sink, wake }
+}
+
+/// Drains pending level-triggered readiness on `queue`'s attached [[OffloadWake]].
+///
+/// Call *before* harvesting completions with [[OffloadQueue.try_recv]] or
+/// [[OffloadQueue.drain_into]] and re-arming `io_uring` `push_poll_wake`.
+pub fn OffloadQueue.drain_wake<T: ?Discard>(queue: OffloadQueue<T>) {
+    queue.wake.drain()
+}
+
+/// Pops one already-queued [[OffloadResult]] without waiting for new items and releases its
+/// admitted slot. Note that `std.sync.Channel.try_recv` is not strictly wait-free: it may
+/// briefly spin/park behind a producer preempted mid-slot-publish, or acquire the channel
+/// mutex if demoted.
+pub fn OffloadQueue.try_recv<T: ?Discard + std.Portable>(queue: OffloadQueue<T>) -> Option<OffloadResult<T>> {
+    match queue.ch.try_recv() {
+        .Ok(item) => {
+            std.sync.Shared.with<OffloadInner, ()>(queue.gate.inner, |st: OffloadInner| { inner_release_many(st, 1u64) })
+            Option.Some(item)
+        },
+        .Err(_) => Option.None,
+    }
+}
+
+/// Drains all currently queued completions into `out` without waiting for new items, releases
+/// their admitted slots, and returns the number of items appended. Uses `std.sync.Channel.drain`,
+/// which briefly acquires the channel mutex.
+pub fn OffloadQueue.drain_into<T: ?Discard + std.Portable>(
+    queue: OffloadQueue<T>,
+    mut out: Vec<OffloadResult<T>>,
+) -> u64 {
+    let count: u64 = queue.ch.drain(mut out)
+    if count > 0u64 {
+        std.sync.Shared.with<OffloadInner, ()>(queue.gate.inner, |st: OffloadInner| { inner_release_many(st, count) })
+    }
+    count
+}
+
+/// Closes `queue` against new submissions and completions while leaving already-buffered
+/// completions readable via [[OffloadQueue.try_recv]] or [[OffloadQueue.drain_into]].
+///
+/// Any already-running [[OffloadJob]] calling [[OffloadJob.complete]] afterwards releases its
+/// slot and receives `Err(value)`.
+pub fn OffloadQueue.close<T: ?Discard + std.Portable>(queue: OffloadQueue<T>) {
+    queue.ch.close()
+}
+
+/// Closes `queue`, drains every buffered completion in FIFO order, releases their admitted
+/// slots and the queue's handles, and passes each drained completion to `drop_item` so linear
+/// (`?Discard`) payloads cannot leak on teardown.
+@inline
+pub fn OffloadQueue.close_drain<T: ?Discard + std.Portable>(
+    move queue: OffloadQueue<T>,
+    drop_item: |move OffloadResult<T>| -> () from { drop_item },
+) {
+    let OffloadQueue { gate, ch, anchor, wake } = move queue
+    let items: Vec<OffloadResult<T>> = std.sync.Channel.into_vec<OffloadResult<T>>(move ch)
+    let dropped: u64 = items.len_linear()
+    if dropped > 0u64 {
+        std.sync.Shared.with<OffloadInner, ()>(gate.inner, |st: OffloadInner| { inner_release_many(st, dropped) })
+    }
+    anchor.release()
+    wake.release()
+    gate.release()
+    for item in move items {
+        drop_item(move item)
+    }
+}
+
+/// Closes `queue`, releases slots for any remaining buffered completions, discards those
+/// completions, and frees the queue's handles. Use [[OffloadQueue.close_drain]] for linear
+/// (`?Discard`) payloads.
+pub fn OffloadQueue.release<T: std.Portable>(move queue: OffloadQueue<T>) {
+    let OffloadQueue { gate, ch, anchor, wake } = move queue
+    let items: Vec<OffloadResult<T>> = std.sync.Channel.into_vec<OffloadResult<T>>(move ch)
+    let dropped: u64 = items.len()
+    if dropped > 0u64 {
+        std.sync.Shared.with<OffloadInner, ()>(gate.inner, |st: OffloadInner| { inner_release_many(st, dropped) })
+    }
+    anchor.release()
+    wake.release()
+    gate.release()
+}
+
+@inline
+priv fn valid_offload_date(date: [u8]) -> bool {
+    let n: u64 = date.len()
+    if n < 7u64 || date[4u64] != ':' || date[n - 2u64] != 13u8 || date[n - 1u64] != 10u8 {
+        return false
+    }
+    if (std.bytes.load_u32_le(date, 0u64) | 0x2020_2020u32) != 0x6574_6164u32 {
+        return false
+    }
+    let body_end: u64 = n - 2u64
+    if http.field_value_end(date, 5u64, body_end) != body_end {
+        return false
+    }
+    let has_vchar: bool = false
+    for i: u64 in 5u64..body_end {
+        if !http.is_ows(date[i]) {
+            has_vchar = true
+            break
+        }
+    }
+    has_vchar
+}
+
+/// Appends a complete RFC 9112 `503 Service Unavailable` response (`text/plain`,
+/// `Content-Length: 19`, body `"Service Unavailable"`) directly into `tx`.
+///
+/// `date` must be empty or a single validated `Date: <IMF-fixdate>\r\n` header line (such as
+/// from [[DateCache.header]] or [[date_header]]); malformed values are skipped so callers
+/// cannot inject extra header lines. When `date` is empty, `retry_after_secs` is `.Some(1)`,
+/// and `close` is `true`, the written bytes match [[OVERLOADED_503_WIRE]] byte for byte.
+/// Performs zero heap allocations when `tx` already has enough spare capacity.
+pub fn write_overloaded_503(
+    mut tx: std.bytes.Bytes,
+    date: [u8],
+    retry_after_secs: Option<u64>,
+    close: bool,
+) {
+    let has_date: bool = valid_offload_date(date)
+    let date_len: u64 = if has_date { date.len() } else { 0u64 }
+    let close_len: u64 = if close { OVERLOADED_CLOSE_LEN } else { 0u64 }
+    let retry_len: u64 = match retry_after_secs {
+        .Some(secs) => OVERLOADED_RETRY_PREFIX_LEN + std.text.decimal_len(secs),
+        .None => 0u64,
+    }
+    tx.reserve(OVERLOADED_503_FIXED_LEN + date_len + close_len + retry_len)
+    tx.push_str(OVERLOADED_503_HEAD)
+    if has_date {
+        tx.push_bytes(date)
+    }
+    if close {
+        tx.push_str("Connection: close\r\n")
+    }
+    if retry_after_secs is .Some(secs) {
+        tx.push_str("Retry-After: ")
+        tx.push_u64(secs)
+        tx.push_str("\r\n")
+    }
+    tx.push_str("\r\n")
+    tx.push_str(OVERLOADED_503_BODY)
+}

@@ -1,0 +1,58 @@
+namespace server
+
+// Reserve the slot before dispatch. A disconnected worker cannot publish
+// into a later request even when the reactor has already reused its slot.
+priv struct GitOutput {
+    priv tickets: Map<u32, u64> = Map.new(),
+    priv bodies: Map<u64, GitBody> = Map.new(),
+    priv bytes: u64 = 0,
+}
+
+priv struct GitBody {
+    priv body: http.Body,
+    priv offset: u64 = 0,
+}
+
+priv fn git_release(mut output: GitOutput, id: u64) {
+    if output.bodies.remove(id) is .Some(entry) { output.bytes -= entry.body.as_bytes().len() }
+}
+
+priv fn git_reserve(mut output: GitOutput, meta: http.RequestMeta) {
+    if output.tickets.remove(meta.conn_id.slot) is .Some(old) { git_release(mut output, old) }
+    output.tickets.insert(meta.conn_id.slot, meta.request_id)
+}
+
+priv fn git_close(mut output: GitOutput, meta: http.RequestMeta) {
+    if output.tickets.lookup(meta.conn_id.slot) == .Some(meta.request_id) {
+        let _ = output.tickets.remove(meta.conn_id.slot)
+        git_release(mut output, meta.request_id)
+    }
+}
+
+priv fn git_send(mut output: GitOutput, meta: http.RequestMeta, head_only: bool, move outcome: http.Outcome, whole: bool = false) -> http.Outcome {
+    if output.tickets.lookup(meta.conn_id.slot) != .Some(meta.request_id) { return .Abort }
+    let .Reply(response) = move outcome else { return .Abort }
+    let size = response.body.as_bytes().len()
+    // Leave room for serialized headers below the pool's 32 MiB ceiling.
+    if size <= 31 * 1048576 { return .Reply(move response) }
+    let head = http.ResponseHead.new(response.status).with_content_type(response.content_type) ?? return .Abort
+    if head_only { return .Pull { head, flight: http.FlightId.new(meta.request_id) } }
+    if !whole && size + output.bytes > 320 * 1048576 { return .Reply(problem(503, "Git response capacity exceeded")) }
+    output.bodies.insert(meta.request_id, GitBody { body: move response.body })
+    output.bytes += size
+    .Pull { head, flight: http.FlightId.new(meta.request_id) }
+}
+
+priv fn git_pull(mut output: GitOutput, id: u64, mut out: std.bytes.Bytes) -> http.PullStep {
+    let .Some(entry) = output.bodies.remove(id) else { return .Abort }
+    let size = entry.body.as_bytes().len()
+    let end = std.num.min(size, entry.offset + 32768)
+    out.push_bytes(entry.body.as_bytes()[entry.offset..end])
+    if end == size {
+        output.bytes -= size
+        return .Done
+    }
+    entry.offset = end
+    output.bodies.insert(id, move entry)
+    .More
+}

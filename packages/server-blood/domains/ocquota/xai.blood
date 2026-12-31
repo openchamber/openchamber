@@ -1,0 +1,148 @@
+namespace ocquota
+
+// Grok billing returns either a bare protobuf or gRPC-web data and trailer frames.
+priv struct GrokMeter {
+    used: Option<f64> = .None,
+    nested: Option<f64> = .None,
+    fixed: bool = false,
+    period: bool = false,
+    preferred: Option<u64> = .None,
+    reset: Option<u64> = .None,
+}
+
+priv fn grok_varint(bytes: [u8], mut i: u64) -> Option<u64> {
+    let value: u64 = 0
+    for shift in 0..10 {
+        if i >= bytes.len() { return .None }
+        let b = bytes[i].to_u64()
+        i += 1
+        if shift == 9 && b > 1 { return .None }
+        value |= (b & 127) << (shift * 7)
+        if b < 128 { return .Some(value) }
+    }
+    .None
+}
+
+priv fn grok_scan(bytes: [u8], path: Vec<u64>, at: At, mut meter: GrokMeter) -> bool {
+    let i: u64 = 0
+    while i < bytes.len() {
+        let key = grok_varint(bytes, mut i) ?? return false
+        let field = key >> 3
+        if field == 0 || field > 0x1fffffff { return false }
+        let next = path.clone()
+        next.push(field)
+        match key & 7 {
+            0 => {
+                let n = grok_varint(bytes, mut i) ?? return false
+                if next.len() >= 2 && next[0] == 1 && next[1] == 6 ||
+                    next == [1, 8, 1] && (n == 1 || n == 2) { meter.period = true }
+                if n >= 1700000000 && n <= 2100000000 && n * 1000 > at.ms {
+                    if next == [1, 5, 1] { meter.preferred = .Some(std.num.min(n, meter.preferred ?? n)) }
+                    meter.reset = .Some(std.num.min(n, meter.reset ?? n))
+                }
+            },
+            1 => {
+                if bytes.len() - i < 8 { return false }
+                i += 8
+            },
+            2 => {
+                let len = grok_varint(bytes, mut i) ?? return false
+                if len > bytes.len() - i { return false }
+                if len != 0 && (path.len() >= 4 || !grok_scan(bytes[i..i + len], next, at, mut meter)) { return false }
+                i += len
+            },
+            5 => {
+                if bytes.len() - i < 4 { return false }
+                meter.fixed = true
+                let bits = bytes[i].to_u32() | bytes[i + 1].to_u32() << 8 | bytes[i + 2].to_u32() << 16 | bytes[i + 3].to_u32() << 24
+                i += 4
+                let n = std.f32.from_bits(bits).to_f64()
+                if n.is_finite() && n >= 0.0 && n <= 100.0 {
+                    if next == [1] && meter.used.is_none() { meter.used = .Some(n) }
+                    if next == [1, 1] && meter.nested.is_none() { meter.nested = .Some(n) }
+                }
+            },
+            _ => return false,
+        }
+    }
+    true
+}
+
+priv fn grok_status(raw: str) -> Option<u64> {
+    let s = raw.trim()
+    if s.is_empty() { return .None }
+    for i in 0..s.len() { if s.byte(i) < 48 || s.byte(i) > 57 { return .None } }
+    let n = std.num.parse_u64(s) ?? return .None
+    if n > 9007199254740991 { .None } else { .Some(n) }
+}
+
+priv fn grok_trailer(bytes: [u8]) -> Option<u64> {
+    let raw = std.text.from_utf8_slice(bytes) ?? return .None
+    let code: Option<u64> = .None
+    for line in raw.lines() {
+        if line.is_empty() { continue }
+        let split = line.find(":") ?? return .None
+        let key = std.text.ascii_lower_str(line[0..split].trim())
+        if key.is_empty() { return .None }
+        if key == "grpc-status" {
+            if code.is_some() { return .None }
+            code = .Some(grok_status(line[split + 1..line.len()])?)
+        }
+    }
+    code
+}
+
+pub fn xai_usage(status: u16, header: Option<str>, bytes: [u8], at: At) -> Response {
+    if header is .Some(raw) {
+        let code = grok_status(raw) ?? return failed("xAI billing returned malformed gRPC status")
+        if code != 0 { return failed("xAI billing RPC failed with status $code") }
+    }
+    if status < 200 || status >= 300 { return failed("xAI billing request failed with HTTP $status") }
+    let meter = GrokMeter {}
+    let malformed = failed("xAI billing returned malformed gRPC-web framing")
+    let empty = failed("xAI billing returned an empty protobuf response")
+    let invalid = failed("xAI billing returned malformed protobuf")
+    if bytes.len() >= 5 && (bytes[0] & 127) == 0 {
+        let i: u64 = 0
+        let trailer = false
+        let message = false
+        let valid = true
+        let rpc: u64 = 0
+        while i < bytes.len() {
+            if bytes.len() - i < 5 { return malformed }
+            let flag = bytes[i]
+            if (flag & 127) != 0 || trailer && flag == 0 { return malformed }
+            let size: u64 = 0
+            for j in 1..5 { size = size * 256 + bytes[i + j].to_u64() }
+            i += 5
+            if size > bytes.len() - i { return malformed }
+            if flag == 128 {
+                trailer = true
+                let code = grok_trailer(bytes[i..i + size]) ?? return malformed
+                if rpc == 0 { rpc = code }
+            } else {
+                message = true
+                valid = valid && grok_scan(bytes[i..i + size], [], at, mut meter)
+            }
+            i += size
+        }
+        if rpc != 0 { return failed("xAI billing RPC failed with status $rpc") }
+        if !message { return empty }
+        if !valid { return invalid }
+    } else {
+        if bytes.is_empty() || bytes[0] < 8 { return empty }
+        let wire = bytes[0] & 7
+        if wire > 2 && wire != 5 { return empty }
+        if !grok_scan(bytes, [], at, mut meter) { return invalid }
+    }
+    let window = Window { used: if meter.used.is_some() { meter.used } else { meter.nested } }
+    if meter.preferred.is_some() { meter.reset = meter.preferred }
+    if meter.reset is .Some(seconds) { window.reset = .Some(seconds.to_f64() * 1000.0) }
+    if window.used.is_none() {
+        if meter.fixed || !meter.period || meter.reset.is_none() {
+            return failed("xAI billing response had no usable current-period usage")
+        }
+        window.used = .Some(0.0)
+    }
+    .Success(Sample { windows: windows_json([Row { key: "billing_cycle", window }], at) })
+}

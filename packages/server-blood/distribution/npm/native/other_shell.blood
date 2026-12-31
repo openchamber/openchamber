@@ -1,0 +1,85 @@
+namespace core
+
+pub fn shell_helpers(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.string(shell_text_0())?
+}
+
+pub fn shell_setup(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.string(shell_text_1())?, "concat", [c.arg(0), c.string(shell_text_2())?, c.arg(1), c.string(shell_text_3())?])?
+}
+
+pub fn shell_plugin(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(shell_helpers(c)?, "concat", [c.string(shell_text_4())?, c.arg(0), c.string(shell_text_5())?])?
+}
+
+pub fn shell_local(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let keys = c.method(core.napi.js_global(c.env, "Object")?, "keys", [c.arg(0)])?
+    for i in 0..other_length(c, keys)? {
+        let key = core.napi.js_at(c.env, keys, i.to_u32())?
+        if core.napi.js_is(c.env, c.method(key, "toUpperCase", [])?, "PATH")? { return c.boolean(true) }
+    }
+    c.boolean(false)
+}
+
+priv fn shell_text_0() -> str {
+    r#"const AGENT_SHELL_ENVIRONMENT_ROUTE = "/api/openchamber/agent-shell-environment"
+const AGENT_SHELL_HOOK_TIMEOUT_MS = 20000
+
+const askProjectEnvironment = async (target, invocation, base, shell) => {
+  const response = await fetch(target.url, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: "Bearer " + target.token },
+    body: JSON.stringify({ directory: invocation.cwd, base, env: invocation.env, shell }),
+    signal: AbortSignal.timeout(AGENT_SHELL_HOOK_TIMEOUT_MS),
+  })
+  if (!response.ok) return null
+  return await response.json()
+}
+"#
+}
+
+priv fn shell_text_1() -> str {
+    r#"    if (ctx.shell?.hook) await ctx.shell.hook("create.before", async (invocation) => {
+      if (typeof invocation?.cwd !== "string" || !invocation.env || typeof invocation.env !== "object") return
+      try {
+        const target = ("#
+}
+
+priv fn shell_text_2() -> str {
+    r#")
+        if (!target) return
+        const useStorePowerShell = "#
+}
+
+priv fn shell_text_3() -> str {
+    r#" && process.platform === "win32" && !process.env.SHELL
+        const answer = await askProjectEnvironment(target, invocation, ctx.location?.directory, useStorePowerShell ? invocation.shell : undefined)
+        if (useStorePowerShell && typeof answer?.shell === "string") invocation.shell = answer.shell
+        const changes = answer?.env
+        if (!changes || typeof changes !== "object") return
+        for (const [name, value] of Object.entries(changes)) if (typeof value === "string") invocation.env[name] = value
+      } catch {}
+    })"#
+}
+
+priv fn shell_text_4() -> str {
+    r#"
+const agentShellCallback = () => {
+  const base = process.env.OPENCHAMBER_AGENT_TOOL_URL
+  const token = process.env.OPENCHAMBER_AGENT_TOOL_TOKEN
+  if (!base || !token || !URL.canParse(base)) return null
+  return { url: new URL(AGENT_SHELL_ENVIRONMENT_ROUTE, base).href, token }
+}
+
+export default {
+  id: "openchamber-agent-shell-env",
+  setup: async (ctx) => {
+"#
+}
+
+priv fn shell_text_5() -> str {
+    r#"
+  },
+}
+"#
+}

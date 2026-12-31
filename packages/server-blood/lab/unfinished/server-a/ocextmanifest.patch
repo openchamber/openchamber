@@ -1,0 +1,1109 @@
+diff --git a/packages/server-blood/domains/ocextmanifest/check.blood b/packages/server-blood/domains/ocextmanifest/check.blood
+new file mode 100644
+--- /dev/null
++++ b/packages/server-blood/domains/ocextmanifest/check.blood
+@@ -0,0 +1,105 @@
++namespace ocextmanifest
++
++priv struct Bad { path: str }
++
++priv fn at(path: str, key: str) -> str { if path.is_empty() { key.clone() } else { "$path.$key" } }
++
++priv fn number(text: str) -> u64 { std.num.parse_u64(text) ?? 0 }
++
++priv fn scalar(value: std.json.Value, kind: str, path: str) -> std.json.Value fails { Bad } {
++    let parts = kind.split(":")
++    let name = parts[0].clone()
++    match name {
++        "any" => return value.clone(),
++        "true" => { if value.as_bool() != .Some(true) { fail Bad { path } }; return .Bool(true) },
++        "false" => { if value.as_bool() != .Some(false) { fail Bad { path } }; return .Bool(false) },
++        "bool" => return .Bool(value.as_bool() ?? fail Bad { path }),
++        "number" => { if value.as_f64().is_none() { fail Bad { path } }; return value.clone() },
++        "int" => {
++            let n = value.as_u64() ?? fail Bad { path }
++            if n < number(parts[1]) || n > number(parts[2]) { fail Bad { path } }
++            return std.json.Value.from_u64(n)
++        },
++        _ => {},
++    }
++    let raw = value.as_str() ?? fail Bad { path }
++    if name == "raw" {
++        let size = units(raw)
++        if size < number(parts[1]) || size > number(parts[2]) { fail Bad { path } }
++        return .Str(raw)
++    }
++    if name == "enum" {
++        if !kind[5..].clone().split("|").contains(raw) { fail Bad { path } }
++        return .Str(raw)
++    }
++    if exact_format(name,raw) is .Some(ok) {
++        if !ok { fail Bad { path } }
++        return .Str(raw)
++    }
++    let text = raw.trim()
++    if name == "text" {
++        let size = units(text)
++        let max = number(parts[2])
++        if size < number(parts[1]) || (max != 0 && size > max) { fail Bad { path } }
++    } else if text.is_empty() || !trimmed_format(name,text) { fail Bad { path } }
++    .Str(text)
++}
++
++priv fn limit(rule: std.json.Value, key: str, fallback: u64) -> u64 { (rule.get(key) ?? .Null).as_u64() ?? fallback }
++
++// Returns the value the SDK's parser would, trimmed and without unknown keys.
++priv fn check(value: std.json.Value, rule: std.json.Value, path: str) -> std.json.Value fails { Bad } {
++    if rule.as_str() is .Some(kind) { return scalar(value,kind,path)? }
++    if rule.get("any") is .Some(options) {
++        let .List(items) = options else { fail Bad { path } }
++        for item in items {
++            if (try check(value,item,path)) is .Ok(found) { return found.clone() }
++        }
++        fail Bad { path }
++    }
++    if rule.get("list") is .Some(item) {
++        let .List(items) = value else { fail Bad { path } }
++        if items.len() < limit(rule,"min",0) || items.len() > limit(rule,"max",100000) { fail Bad { path } }
++        let out: buf<std.json.Value> = std.buf.new()
++        let seen = Set.new<str>()
++        for i in 0..items.len() {
++            let entry = check(items[i],item,"$path[$i]")?
++            if rule.get("unique") is .Some(key) {
++                let name = key.as_str() ?? ""
++                let mark = if name.is_empty() { entry.encode() } else { (entry.get(name) ?? .Null).encode() }
++                if !seen.insert(mark) { fail Bad { path } }
++            }
++            out.push(entry)
++        }
++        return .List(move out)
++    }
++    let .Object { keys, values } = value else { fail Bad { path } }
++    let out = std.json.object()
++    if rule.get("map") is .Some(item) {
++        if keys.len() < limit(rule,"min",0) || keys.len() > limit(rule,"max",100000) { fail Bad { path } }
++        let name = (rule.get("key") ?? .Null).as_str() ?? ""
++        for i in 0..keys.len() {
++            let key = scalar(.Str(keys[i].clone()),name,path)?
++            out.push(key.as_str() ?? "",check(values[i],item,at(path,keys[i]))?)
++        }
++        return out.finish()
++    }
++    let strict = rule.get("strict")
++    let fields = strict ?? (rule.get("obj") ?? fail Bad { path })
++    let .Object { keys: names, values: rules } = fields else { fail Bad { path } }
++    let known = Set.new<str>()
++    for i in 0..names.len() {
++        let optional = names[i].ends_with("?")
++        let name = if optional { names[i][0..names[i].len() - 1].clone() } else { names[i].clone() }
++        let _ = known.insert(name.clone())
++        let .Some(field) = value.get(name) else {
++            if !optional { fail Bad { path: at(path,name) } }
++            continue
++        }
++        out.push(name,check(field,rules[i],at(path,name))?)
++    }
++    if strict.is_some() {
++        for key in keys { if !known.contains(key) { fail Bad { path } } }
++    }
++    out.finish()
++}
+diff --git a/packages/server-blood/domains/ocextmanifest/format.blood b/packages/server-blood/domains/ocextmanifest/format.blood
+new file mode 100644
+--- /dev/null
++++ b/packages/server-blood/domains/ocextmanifest/format.blood
+@@ -0,0 +1,307 @@
++namespace ocextmanifest
++
++priv fn units(text: str) -> u64 {
++    let n: u64 = 0
++    for c in text.chars() { n += if c > 65535 { 2 } else { 1 } }
++    n
++}
++
++priv fn lower(c: u32) -> bool { c >= 'a' && c <= 'z' }
++priv fn upper(c: u32) -> bool { c >= 'A' && c <= 'Z' }
++priv fn digit(c: u32) -> bool { c >= '0' && c <= '9' }
++
++// ASCII letters and digits, and the characters of extra.
++priv fn word(text: str, extra: str) -> bool {
++    if text.is_empty() { return false }
++    for c in text.chars() {
++        if lower(c) || upper(c) || digit(c) { continue }
++        let known = false
++        for e in extra.chars() { if e == c { known = true } }
++        if !known { return false }
++    }
++    true
++}
++
++pub fn panel_id(id: str) -> bool {
++    !id.is_empty() && lower(id.byte(0).to_u32()) && word(id,"-") && std.text.ascii_lower_str(id) == id
++}
++
++pub fn asset_path(path: str) -> bool {
++    if path.is_empty() || path.starts_with(".") || path.starts_with("_") || path.starts_with("-") || !word(path,"._/-") { return false }
++    for part in path.split("/") { if part.is_empty() || part == "." || part == ".." { return false } }
++    true
++}
++
++priv fn ends(path: str, ext: str) -> bool { std.text.ascii_lower_str(path).ends_with(ext) }
++
++priv fn provider(id: str) -> bool {
++    id.len() <= 64 && word(id,"._-") && std.text.ascii_lower_str(id) == id &&
++        !id.starts_with(".") && !id.starts_with("_") && !id.starts_with("-")
++}
++
++priv fn api_path(path: str) -> bool {
++    if !path.starts_with("/") || path.contains("\0") || path.contains("\\") || path.contains("://") { return false }
++    for part in path.split("/") { if part == "." || part == ".." { return false } }
++    true
++}
++
++pub fn request_path(path: str) -> bool { api_path(path) && units(path) <= 2000 }
++
++// A URL that a browser reads as https to a named host, with no credentials.
++priv fn https_url(url: str) -> bool {
++    if !std.text.ascii_lower_str(url).starts_with("https://") || url.contains("\\") { return false }
++    for c in url.chars() { if c <= 32 || c == 127 { return false } }
++    let rest = url[8..].clone()
++    let end = rest.len()
++    for mark in ["/","?","#"] { if (try rest.find(mark)) is .Ok(at) { end = std.num.min(end,at) } }
++    let host = rest[0..end].clone()
++    if host.is_empty() || host.contains("@") { return false }
++    let parts = host.split(":")
++    if parts.len() > 2 || !word(parts[0],".-_") { return false }
++    if parts.len() == 2 && !parts[1].is_empty() {
++        let port = std.num.parse_u64(parts[1]) ?? return false
++        if port > 65535 { return false }
++    }
++    true
++}
++
++priv fn https_origin(origin: str) -> bool {
++    if !origin.starts_with("https://") || !https_url(origin) || std.text.ascii_lower_str(origin) != origin { return false }
++    let host = origin[8..].clone()
++    if host.contains("/") || host.contains("?") || host.contains("#") { return false }
++    let parts = host.split(":")
++    if parts.len() == 1 { return true }
++    let port = std.num.parse_u64(parts[1]) ?? return false
++    port != 443 && "$port" == parts[1]
++}
++
++priv fn numeric_host(host: str) -> bool {
++    for part in host.split(".") {
++        if part.is_empty() { return false }
++        for c in part.chars() { if !digit(c) { return false } }
++    }
++    true
++}
++
++priv fn public_origin(origin: str) -> bool {
++    if !https_origin(origin) { return false }
++    let host = origin[8..].clone().split(":")[0].clone()
++    if !word(host,".-") { return false }
++    let labels = host.split(".")
++    if labels.len() < 2 { return false }
++    for label in labels { if label.is_empty() { return false } }
++    true
++}
++
++priv fn link_origin(origin: str) -> bool {
++    let wildcard = origin.starts_with("https://*.")
++    let exact = if wildcard { "https://${origin[10..]}" } else { origin.clone() }
++    if !public_origin(exact) || (wildcard && exact[8..].contains(":")) { return false }
++    !numeric_host(exact[8..].clone().split(":")[0])
++}
++
++priv fn url_scheme(name: str) -> bool {
++    if name.len() < 2 || name.len() > 32 || !lower(name.byte(0).to_u32()) || !word(name,"+.-") ||
++        std.text.ascii_lower_str(name) != name { return false }
++    let reserved: Vec<str> = ["http","https","mailto","tel","sms","callto","cid","xmpp","irc","news","nntp","feed","webcal",
++        "javascript","data","vbscript","blob","filesystem","about","chrome","chrome-extension","devtools","moz-extension",
++        "ms-browser-extension","file","ws","wss","ftp","ftps","smb","cifs","intent","ms-msdt","ms-officecmd","search-ms",
++        "search","shell","openchamber","openchamber-ui","capacitor"]
++    !reserved.contains(name)
++}
++
++priv fn folder_pattern(path: str) -> bool {
++    if path.is_empty() || units(path) > 256 || path.contains("\0") || path.contains("\\") ||
++        (!path.starts_with("/") && !path.starts_with("~/")) { return false }
++    let parts = path.split("/")
++    for i in 1..parts.len() { if parts[i].is_empty() || parts[i] == ".." { return false } }
++    true
++}
++
++pub fn tracker_url(template: str) -> bool {
++    if !template.starts_with("/") || template.len() > 256 { return false }
++    let halves = template.split("?")
++    if halves.len() > 2 { return false }
++    let ids: u64 = 0
++    let many: u64 = 0
++    if halves[0] != "/" {
++        for part in halves[0][1..].clone().split("/") {
++            if part == "{id}" { ids += 1; continue }
++            if part == "{segments+}" { many += 1; continue }
++            if part != "{segment}" && (part == "." || part == ".." || !word(part,"._~-")) { return false }
++        }
++    }
++    if many > 1 { return false }
++    if halves.len() == 1 { return ids == 1 }
++    if ids != 0 || !halves[1].ends_with("={id}") { return false }
++    let name = halves[1][0..halves[1].len() - 5].clone()
++    name.len() <= 64 && word(name,"_.-")
++}
++
++// The {root.path} placeholders of a tool template, in order.
++priv struct Hole { root: str, path: str, start: u64, end: u64 }
++
++priv fn holes(text: str) -> Vec<Hole> {
++    let out: Vec<Hole> = []
++    let at: u64 = 0
++    while at < text.len() {
++        let start = text.find_from("{",at) ?? break
++        at = start + 1
++        let end = text.find_from("}",at) ?? break
++        let inner = text[at..end].clone()
++        let parts = inner.split(".")
++        if parts[0] != "input" && parts[0] != "output" && parts[0] != "metadata" && parts[0] != "settings" { continue }
++        let valid = true
++        for i in 1..parts.len() { if !word(parts[i],"_-") { valid = false } }
++        if !valid { continue }
++        let path = if parts.len() > 1 { inner[parts[0].len() + 1..].clone() } else { "" }
++        out.push(Hole { root: parts[0].clone(), path, start, end: end + 1 })
++        at = end + 1
++    }
++    out
++}
++
++priv fn output_template(text: str) -> bool {
++    if text.is_empty() || units(text) > 200 { return false }
++    let found = holes(text)
++    for h in found { if h.root != "output" { return false } }
++    !found.is_empty()
++}
++
++priv fn link_template(text: str) -> bool {
++    if text.is_empty() || units(text) > 200 { return false }
++    let found = holes(text)
++    let read = false
++    let filled = ""
++    let at: u64 = 0
++    for h in found {
++        if h.root == "settings" { if !panel_id(h.path) { return false } }
++        else if h.root == "output" { read = true }
++        else { return false }
++        filled.push(text[at..h.start])
++        filled.push("x")
++        at = h.end
++    }
++    if !read { return false }
++    if found.len() == 1 && found[0].start == 0 && found[0].end == text.len() { return true }
++    filled.push(text[at..])
++    if !https_url(filled) || !text.starts_with("https://") { return false }
++    let host_end = text.len()
++    for mark in ["/","?","#","\\"] { if (try text.find_from(mark,8)) is .Ok(end) { host_end = std.num.min(host_end,end) } }
++    for h in found {
++        if h.start >= host_end { continue }
++        if (h.start > 8 && text.byte(h.start - 1) != '.') || (h.end < host_end && text.byte(h.end) != '.') { return false }
++    }
++    true
++}
++
++priv fn named(text: str, first_upper: bool, max: u64) -> bool {
++    if text.is_empty() || text.len() > max || !word(text,"") { return false }
++    let c = text.byte(0).to_u32()
++    if first_upper { upper(c) } else { lower(c) }
++}
++
++priv fn cron(text: str) -> bool {
++    if text.len() > 64 { return false }
++    let count: u64 = 0
++    for part in text.split(" ") {
++        if part.is_empty() { if count == 0 { return false }; continue }
++        if !word(part,"*/,-?") { return false }
++        count += 1
++    }
++    count == 5 && !text.ends_with(" ")
++}
++
++priv fn keyed(text: str, max: u64) -> bool {
++    text.len() <= max && word(text,"._-") && !text.starts_with(".") && !text.starts_with("_") && !text.starts_with("-")
++}
++
++priv fn accent(text: str) -> bool {
++    if units(text) > 200 || !text.starts_with("input.") { return false }
++    for part in text.split(".") { if !word(part,"_-") { return false } }
++    true
++}
++
++priv fn account_name(text: str) -> bool {
++    for part in text.split(".") {
++        if !word(part,"_") || digit(part.byte(0).to_u32()) || part.starts_with("_") { return false }
++    }
++    true
++}
++
++pub fn icon(text: str) -> bool { panel_id(text) || (asset_path(text) && ends(text,".svg")) }
++
++priv fn tool_match(text: str) -> bool {
++    if text.is_empty() || text.len() > 128 { return false }
++    word(if text.ends_with("*") { text[0..text.len() - 1].clone() } else { text.clone() },"_.:-")
++}
++
++priv fn file_match(text: str) -> bool {
++    if text.is_empty() || units(text) > 128 || text.contains("/") || text.contains("\\") || text.contains("\0") { return false }
++    for c in text.chars() { if c != '*' && c != '?' { return true } }
++    false
++}
++
++priv fn repository_file(path: str) -> bool {
++    if path.is_empty() || path.len() > 256 { return false }
++    for part in path.split("/") { if !word(part,"._-") || part == "." || part == ".." { return false } }
++    true
++}
++
++priv fn pack_path(path: str) -> bool {
++    path.len() <= 500 && asset_path(path) && path.split("/").len() <= 17 && !path.contains("/.")
++}
++
++// Formats that are checked after trimming.
++priv fn trimmed_format(kind: str, text: str) -> bool {
++    match kind {
++        "id" => panel_id(text), "id64" => panel_id(text) && text.len() <= 64,
++        "icon" => icon(text), "asset" => asset_path(text),
++        "html" => asset_path(text) && ends(text,".html"),
++        "logo" => asset_path(text) && (ends(text,".svg") || ends(text,".png")),
++        "provider" => provider(text), "api" => api_path(text), "request" => request_path(text),
++        "https" => https_url(text), "origin" => https_origin(text), "public" => public_origin(text),
++        "linkorigin" => link_origin(text), "account" => account_name(text),
++        "endpoint" => units(text) <= 2048 && (https_url(text) || api_path(text)),
++        "command" => panel_id(text) && text.len() <= 24, "tool" => tool_match(text), "editor" => file_match(text),
++        "output" => output_template(text), "linkoutput" => link_template(text), "trackerurl" => tracker_url(text),
++        "cron" => cron(text), "repofile" => repository_file(text), "block" => named(text,true,32) && text.len() >= 2,
++        "arg" => named(text,false,32), "state" => text.len() <= 32 && word(text,"-") && lower(text.byte(0).to_u32()),
++        "linkkey" => text.len() <= 32 && word(text,"_") && upper(text.byte(0).to_u32()) && std.text.ascii_upper_str(text) == text,
++        "option" => text.len() <= 64 && word(text,"_.-") && (lower(std.text.ascii_lower(text.byte(0)).to_u32())) &&
++            text != "constructor" && text != "prototype" && text != "__proto__",
++        "choice" => !text.is_empty() && units(text) <= 128 && !text.contains("{file:") && !text.contains("{env:"),
++        _ => false,
++    }
++}
++
++// Formats of values the SDK takes as they are.
++priv fn exact_format(kind: str, text: str) -> Option<bool> {
++    match kind {
++        "key64" => .Some(panel_id(text) && text.len() <= 64 && text != "constructor" && text != "prototype"),
++        "scheme" => .Some(url_scheme(text)), "pattern" => .Some(folder_pattern(text)),
++        "packjson" => .Some(pack_path(text) && ends(text,".json")),
++        "packpng" => .Some(pack_path(text) && ends(text,".png")),
++        "packkey" => .Some(keyed(text,128)),
++        "wait" => .Some(panel_id(text) && text.len() <= 32),
++        "param" => .Some(text.len() <= 32 && word(text,"_") && !digit(text.byte(0).to_u32()) && !text.starts_with("_")),
++        "accent" => .Some(accent(text)),
++        "field" => .Some(!text.trim().is_empty() && units(text) <= 128 && text != "__proto__"),
++        "username" => .Some(text.len() <= 64 && word(text,"._-")),
++        "prefix" => {
++            if text.is_empty() || units(text) > 4 { return .Some(false) }
++            for c in text.chars() { if std.text.is_whitespace(c) { return .Some(false) } }
++            .Some(true)
++        },
++        "svgpath" => {
++            if text.is_empty() || text.len() > 8192 { return .Some(false) }
++            for c in text.chars() {
++                let known = digit(c) || std.text.is_whitespace(c)
++                for e in "MmLlHhVvCcSsQqTtAaZzeE.,+-".chars() { if e == c { known = true } }
++                if !known { return .Some(false) }
++            }
++            .Some(true)
++        },
++        _ => .None,
++    }
++}
+diff --git a/packages/server-blood/domains/ocextmanifest/manifest.blood b/packages/server-blood/domains/ocextmanifest/manifest.blood
+new file mode 100644
+--- /dev/null
++++ b/packages/server-blood/domains/ocextmanifest/manifest.blood
+@@ -0,0 +1,245 @@
++namespace ocextmanifest
++
++pub struct Manifest {
++    pub id: str,
++    pub name: str,
++    pub icon: str,
++    pub version: str,
++    /// contributes as the SDK's parser returns it. iconPacks hold the packs.
++    pub contributes: std.json.Value,
++}
++
++priv fn release(value: str) -> Option<Vec<u64>> {
++    let core = value.trim()
++    if core.starts_with("v") || core.starts_with("V") { core = core[1..].clone() }
++    core = core.split("+")[0].split("-")[0].clone()
++    let out: Vec<u64> = []
++    for part in core.split(".") { out.push(std.num.parse_u64(part) ?? return .None) }
++    if out.len() != 3 { return .None }
++    .Some(move out)
++}
++
++priv fn semver(value: str) -> bool {
++    if value.is_empty() || value.len() > 64 || !digit(value.byte(0).to_u32()) || !word(value,".+-") { return false }
++    let halves = value.split("+")
++    if halves.len() > 2 || (halves.len() == 2 && halves[1].is_empty()) || release(value).is_none() { return false }
++    let dash = (try halves[0].find("-")) ?? return true
++    dash + 1 < halves[0].len()
++}
++
++// The oldest OpenChamber the package asks for, when this one is older.
++priv fn too_old(engine: str, host: str) -> Option<str> {
++    let minimum = engine.trim()
++    if minimum.starts_with(">=") { minimum = minimum[2..].clone() }
++    let need = release(minimum)?
++    if minimum.contains("-") || minimum.contains("+") || minimum.starts_with("v") { return .None }
++    let .Some(have) = release(host) else { return .Some(minimum) }
++    for i in 0..3 {
++        if have[i] != need[i] { return if have[i] < need[i] { .Some(minimum) } else { .None } }
++    }
++    .None
++}
++
++// The page folder joined with a relative address, as the browser would.
++priv fn joined(entry: str, href: str) -> Option<str> {
++    let raw = href.split("#")[0].split("?")[0].clone()
++    if raw.is_empty() || raw.contains("\\") || raw.contains("\0") { return .None }
++    let parts = entry.split("/")
++    let _ = parts.pop() ?? ""
++    for part in raw.split("/") { parts.push(part.clone()) }
++    let out: Vec<str> = []
++    for part in parts {
++        if part.is_empty() || part == "." { continue }
++        if part == ".." { let _ = out.pop() ?? return .None; continue }
++        out.push(part.clone())
++    }
++    .Some(std.text.join(out,"/"))
++}
++
++// Addresses of the page's own scripts.
++priv fn scripts(html: str) -> Vec<str> {
++    let out: Vec<str> = []
++    let view = std.text.ascii_lower_str(html)
++    let at: u64 = 0
++    while at < html.len() {
++        let start = view.find_from("<script",at) ?? break
++        let end = view.find_from(">",start) ?? break
++        at = end + 1
++        let src: u64 = start
++        while src < end {
++            let next = view.find_from("src=",src) ?? break
++            if next >= end { break }
++            src = next + 4
++            if !std.text.is_whitespace(view.byte(next - 1).to_u32()) { continue }
++            let quote = view.byte(src)
++            if quote != '"' && quote != '\'' { break }
++            let close = html.find_from(if quote == '"' { "\"" } else { "'" },src + 1) ?? break
++            let href = html[src + 1..close].clone()
++            let low = std.text.ascii_lower_str(href)
++            if !href.is_empty() && !low.starts_with("http:") && !low.starts_with("https:") && !low.starts_with("//") &&
++                !low.starts_with("data:") && !low.starts_with("#") { out.push(href) }
++            break
++        }
++    }
++    out
++}
++
++priv fn page_problem(entry: str, files: Map<str,Vec<u8>>) -> str {
++    let .Some(bytes) = files.get_view(entry) else { return "invalid-manifest" }
++    let html = std.text.from_utf8_slice(bytes) ?? return "missing-build"
++    for href in scripts(html) {
++        let path = joined(entry,href) ?? return "missing-build"
++        if !path.ends_with(".js") || !files.contains(path) { return "missing-build" }
++    }
++    ""
++}
++
++priv fn folder(path: str, files: Map<str,Vec<u8>>) -> bool {
++    for name in files.keys_view() { if name.starts_with("$path/") { return true } }
++    false
++}
++
++priv fn exported(value: std.json.Value) -> str {
++    if value.as_str() is .Some(file) { return file }
++    let .Object { keys, values } = value else { return "" }
++    for i in 0..keys.len() {
++        if keys[i] != "bun" && keys[i] != "node" && keys[i] != "import" && keys[i] != "default" { continue }
++        let file = exported(values[i])
++        if !file.is_empty() { return file }
++    }
++    ""
++}
++
++priv fn plugin_folder(path: str, files: Map<str,Vec<u8>>) -> bool {
++    let names: Vec<str> = []
++    let doc: std.json.Value = .Null
++    if files.get_view("$path/package.json") is .Some(raw) { doc = std.json.Value.parse_bytes(raw) ?? .Null }
++    if !text(doc,"name").is_empty() && has(doc,"exports") {
++        let exports = field(doc,"exports")
++        let dotted = false
++        if exports is .Object { keys, .. } { for key in keys { if key.starts_with(".") { dotted = true } } }
++        for sub in ["./server","."] {
++            let value = if dotted { field(exports,sub) } else if sub == "." { exports.clone() } else { .Null }
++            let file = exported(value)
++            if !file.is_empty() { names.push(file) }
++        }
++    } else {
++        for base in ["server","index"] {
++            for ext in [".ts",".tsx",".js",".jsx",".mts",".mjs",".cts",".cjs"] { names.push("$base$ext") }
++        }
++    }
++    for name in names { if joined("$path/x",name) is .Some(file) && file.starts_with("$path/") && files.contains(file) { return true } }
++    false
++}
++
++priv const PACK: str = r#"{"obj":{"id":"packkey","name":"text:1:128","tint?":"bool","icons":{"map":"packpng","key":"packkey","min":1,"max":256},"details?":{"map":"packpng","key":"packkey","max":256}}}"#
++
++priv fn png(bytes: [u8]) -> bool {
++    let start: [u8; 16] = [0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0,0,0,13,0x49,0x48,0x44,0x52]
++    if bytes.len < 24 || bytes.len > 1048576 { return false }
++    for i in 0..16 { if bytes[i] != start[i] { return false } }
++    for at in [16,20] {
++        let side = bytes[at].to_u64() * 16777216 + bytes[at + 1].to_u64() * 65536 + bytes[at + 2].to_u64() * 256 + bytes[at + 3].to_u64()
++        if side == 0 || side > 512 { return false }
++    }
++    true
++}
++
++// Pack images are named from the pack's folder. The app reads package paths.
++priv fn icon_pack(path: str, files: Map<str,Vec<u8>>) -> Option<std.json.Value> {
++    let raw = files.get_view(path)?
++    if raw.len == 0 || raw.len > 131072 { return .None }
++    let rule = std.json.Value.parse(PACK) ?? return .None
++    let pack = check(std.json.Value.parse_bytes(raw) ?? return .None,rule,"") catch { Bad { .. } => return .None }
++    let icons = field(pack,"icons")
++    let out = std.json.object()
++    for key in ["id","name","tint"] { if pack.get(key) is .Some(value) { out.push(key,value) } }
++    for group in ["icons","details"] {
++        let .Object { keys, values } = field(pack,group) else { continue }
++        let images = std.json.object()
++        for i in 0..keys.len() {
++            if group == "details" && !has(icons,keys[i]) { return .None }
++            let image = joined(path,values[i].as_str() ?? "") ?? return .None
++            if !png(files.get_view(image)?) { return .None }
++            images.push(keys[i],.Str(image))
++        }
++        out.push(group,images.finish())
++    }
++    .Some(out.finish())
++}
++
++priv fn replaced(doc: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {
++    let out = std.json.object()
++    if doc is .Object { keys, values } {
++        for i in 0..keys.len() { if keys[i] != key { out.push(keys[i],values[i].clone()) } }
++    }
++    out.push(key,value)
++    out.finish()
++}
++
++// Identity may be written beside contributes instead of in the panel.
++priv fn lifted(block: std.json.Value) -> std.json.Value {
++    let contributes = field(block,"contributes")
++    let panel = field(contributes,"panel")
++    for key in ["id","name","icon"] { if block.get(key) is .Some(value) { panel = replaced(panel,key,value) } }
++    replaced(contributes,"panel",panel)
++}
++
++/// Read one package. files holds every file but package.json.
++pub fn read(raw: str, host: str, files: Map<str,Vec<u8>>) -> Result<Manifest,Refusal> {
++    let doc = std.json.Value.parse(raw) ?? return .Err(invalid("Manifest must be a plain object."))
++    if !(doc is .Object { .. }) { return .Err(invalid("Manifest must be a plain object.")) }
++    let block = field(doc,"openchamber")
++    if !(block is .Object { .. }) { return .Err(invalid("package.json openchamber must be a plain object.")) }
++    let version = text(doc,"version").trim()
++    let engine = text(field(block,"engines"),"openchamber")
++    if too_old(engine,host) is .Some(required) { return .Err(Refusal { code: "host-too-old", required }) }
++    if field(block,"apiVersion").as_u64() != .Some(1) { return .Err(invalid("Unsupported apiVersion. This host accepts 1.")) }
++    if has(block,"engines") {
++        let minimum = engine.trim().replace(">=","")
++        if release(minimum).is_none() || !word(minimum,".") { return .Err(invalid("engines.openchamber must be a version like 1.22.0 or >=1.22.0.")) }
++    }
++    if !semver(version) { return .Err(invalid("package.json version must be semver like 1.0.0.")) }
++    let shape = std.json.Value.parse(SHAPE) ?? return .Err(invalid(""))
++    let c = check(lifted(block),shape,"") catch { Bad { path } => return .Err(invalid(shape_reason(path))) }
++    let reason = rule_reason(c)
++    if !reason.is_empty() { return .Err(invalid(reason)) }
++
++    let panel = field(c,"panel")
++    let icon_path = text(panel,"icon")
++    if ends(icon_path,".svg") && !files.contains(icon_path) { return .Err(invalid("$icon_path is not in the package.")) }
++    let pages: Vec<str> = [text(panel,"entry"),text(field(c,"background"),"entry"),text(field(c,"attach"),"entry"),
++        text(field(c,"page"),"entry"),text(field(c,"statusSection"),"entry")]
++    for key in ["fileEditors","blocks"] { for item in rows(field(c,key)) { pages.push(text(item,"entry")) } }
++    for entry in pages {
++        if entry.is_empty() { continue }
++        let code = page_problem(entry,files)
++        if !code.is_empty() { return .Err(Refusal { code, reason: if code == "invalid-manifest" { "$entry is not in the package." } else { "" } }) }
++    }
++    if field(c,"providerLogos") is .Object { values, .. } {
++        for value in values {
++            let logo = value.as_str() ?? ""
++            let size = if files.get_view(logo) is .Some(bytes) { bytes.len } else { 0 }
++            if size == 0 || size > 1048576 { return .Err(invalid("$logo must be an image inside the extension folder, at most 1 MB.")) }
++        }
++    }
++    if has(c,"iconPacks") {
++        let packs: buf<std.json.Value> = std.buf.new()
++        let ids = Set.new<str>()
++        for path in words(field(c,"iconPacks")) {
++            let .Some(pack) = icon_pack(path,files) else { return .Err(invalid("Invalid or duplicate icon pack manifest.")) }
++            if !ids.insert(text(pack,"id")) { return .Err(invalid("Invalid or duplicate icon pack manifest.")) }
++            packs.push(pack)
++        }
++        c = replaced(c,"iconPacks",.List(move packs))
++    }
++    if has(c,"service") && !files.contains(text(field(c,"service"),"entry")) { return .Err(Refusal { code: "missing-build" }) }
++    if has(c,"skills") && !folder(text(c,"skills"),files) { return .Err(invalid(shape_reason("skills"))) }
++    if has(c,"opencodePlugin") && !plugin_folder(plugin_entry(c),files) { return .Err(Refusal { code: "invalid-opencode-plugin" }) }
++    .Ok(Manifest { id: text(panel,"id"), name: text(panel,"name"), icon: icon_path, version, contributes: c })
++}
++
++pub fn plugin_entry(c: std.json.Value) -> str {
++    let plugin = field(c,"opencodePlugin")
++    plugin.as_str() ?? text(plugin,"entry")
++}
+diff --git a/packages/server-blood/domains/ocextmanifest/manifest_tests.blood b/packages/server-blood/domains/ocextmanifest/manifest_tests.blood
+new file mode 100644
+--- /dev/null
++++ b/packages/server-blood/domains/ocextmanifest/manifest_tests.blood
+@@ -0,0 +1,47 @@
++namespace ocextmanifest
++
++priv fn package(contributes: str) -> str {
++    "{\"version\":\"1.2.0\",\"openchamber\":{\"apiVersion\":1,\"id\":\"demo\",\"name\":\" Demo \",\"icon\":\"star\",\"contributes\":$contributes}}"
++}
++
++priv fn files(names: Vec<str>) -> Map<str,Vec<u8>> {
++    let out = Map.new<str,Vec<u8>>()
++    for name in names { out.insert(name.clone(),std.bytes.of_str("x")) }
++    out
++}
++
++priv fn code(contributes: str, names: Vec<str>) -> str {
++    match read(package(contributes),"2.11.2",files(names)) { .Ok(_) => "", .Err(why) => why.code.clone() }
++}
++
++test "a package keeps the shape of the SDK parser" {
++    let page = r#"{"panel":{"entry":"panel/index.html","unknown":1},"service":{"entry":"service/main.js","runtime":"host"},"capabilities":["notify"]}"#
++    let .Ok(found) = read(package(page),"2.11.2",files(["panel/index.html","service/main.js"])) else { fail std.NotFound {} }
++    assert found.id == "demo" && found.name == "Demo" && found.version == "1.2.0"
++    assert text(field(found.contributes,"panel"),"entry") == "panel/index.html"
++    assert !has(field(found.contributes,"panel"),"unknown")
++    assert requested(found.contributes) == ["notify","service"] && frame(found.contributes)
++    assert code(page,["panel/index.html"]) == "missing-build"
++    assert code(page,["service/main.js"]) == "invalid-manifest"
++}
++
++test "unsafe or unusable packages are refused" {
++    assert code(r#"{"panel":{"entry":"../index.html"}}"#,["index.html"]) == "invalid-manifest"
++    assert code(r#"{"panel":{},"service":{"entry":"main.js","runtime":"host"}}"#,["main.js"]) == "invalid-manifest"
++    assert code(r#"{"panel":{"entry":"i.html"},"urlSchemes":["javascript"]}"#,["i.html"]) == "invalid-manifest"
++    assert code(r#"{"panel":{"entry":"i.html"},"origins":["https://127.0.0.1/x"]}"#,["i.html"]) == "invalid-manifest"
++    assert code(r#"{"panel":{"entry":"i.html"},"filesystem":["~/../etc"]}"#,["i.html"]) == "invalid-manifest"
++    assert code(r#"{"panel":{"entry":"i.html"},"service":{"entry":"main.js","runtime":"host","provides":["tracker"]}}"#,["i.html","main.js"]) == "invalid-manifest"
++    let html = files(["panel/i.html"])
++    html.insert("panel/i.html",std.bytes.of_str("<script type=\"module\" src=\"./main.js\"></script>"))
++    let raw = package(r#"{"panel":{"entry":"panel/i.html"}}"#)
++    assert match read(raw,"2.11.2",html) { .Err(why) => why.code == "missing-build", .Ok(_) => false }
++    html.insert("panel/main.js",std.bytes.of_str("1"))
++    assert read(raw,"2.11.2",html).is_ok()
++}
++
++test "a package that needs a newer OpenChamber names the version" {
++    let raw = package(r#"{"panel":{}}"#).replace("\"apiVersion\":1,","\"apiVersion\":1,\"engines\":{\"openchamber\":\">=3.0.0\"},")
++    assert match read(raw,"2.11.2",files([])) { .Err(why) => why.code == "host-too-old" && why.required == "3.0.0", .Ok(_) => false }
++    assert read(raw,"3.0.0-canary.1",files([])).is_ok()
++}
+diff --git a/packages/server-blood/domains/ocextmanifest/package.blood b/packages/server-blood/domains/ocextmanifest/package.blood
+new file mode 100644
+--- /dev/null
++++ b/packages/server-blood/domains/ocextmanifest/package.blood
+@@ -0,0 +1,1 @@
++Package { name: "ocextmanifest" }
+diff --git a/packages/server-blood/domains/ocextmanifest/rules.blood b/packages/server-blood/domains/ocextmanifest/rules.blood
+new file mode 100644
+--- /dev/null
++++ b/packages/server-blood/domains/ocextmanifest/rules.blood
+@@ -0,0 +1,325 @@
++namespace ocextmanifest
++
++pub struct Refusal {
++    pub code: str,
++    pub reason: str = "",
++    pub required: str = "",
++}
++
++priv fn invalid(reason: str) -> Refusal { Refusal { code: "invalid-manifest", reason: reason.clone() } }
++
++priv fn field(value: std.json.Value, key: str) -> std.json.Value { value.get(key) ?? .Null }
++
++priv fn text(value: std.json.Value, key: str) -> str { field(value,key).as_str() ?? "" }
++
++priv fn truth(value: std.json.Value, key: str) -> bool { field(value,key).as_bool() ?? false }
++
++pub fn rows(value: std.json.Value) -> Vec<std.json.Value> {
++    let .List(items) = value else { return [] }
++    let out: Vec<std.json.Value> = []
++    for item in items { out.push(item.clone()) }
++    out
++}
++
++pub fn words(value: std.json.Value) -> Vec<str> {
++    let out: Vec<str> = []
++    for item in rows(value) { if item.as_str() is .Some(s) { out.push(s) } }
++    out
++}
++
++priv fn has(value: std.json.Value, key: str) -> bool { value.get_view(key).is_some() }
++
++// What the person reads when a field has the wrong shape.
++priv fn shape_reason(path: str) -> str {
++    let root = path.split(".")[0].split("[")[0].clone()
++    match path {
++        "panel.id" => return "id must be kebab-case starting with a letter.",
++        "panel.name" => return "name must be a non-empty string.",
++        "panel.icon" => return "icon must be a Remixicon name or a package .svg path.",
++        "panel.entry" => return "panel.entry must be a relative path inside the package.",
++        "panel.dock" => return "panel.dock is one of top, bottom, left, right.",
++        "panel.size" => return "panel.size is a whole number of CSS pixels from 24 to 480.",
++        "panel.mobile" => return "panel.mobile is true or left out.",
++        _ => {},
++    }
++    let at = "contributes.$path"
++    match root {
++        "panel" => "The manifest needs id, name and icon.",
++        "page" => "contributes.page must be true or { entry: \"<package HTML>\", title?: \"Page title\", mobile?: true }.",
++        "statusSection" => "contributes.statusSection must be true or { entry?: \"<package .html>\", source?: { path: \"/status\", interval?: 1000 to 60000 }, title?: \"1 to 60 characters\", height?: 24 to 480 } with entry, source, or both.",
++        "background" => "contributes.background needs an entry ending in .html inside the package.",
++        "attach" => "contributes.attach must be true, false, \"panel\", \"dialog\", or { \"mode\": \"panel\" | \"dialog\", \"entry\"?: \"<html inside the package, dialog only>\" }.",
++        "capabilities" => "contributes.capabilities may list \"prompt\", \"sessions\", \"files\", \"model\", \"shells\", \"knowledge\", \"workflows\", \"microphone\", \"notify\".",
++        "filesystem" => "contributes.filesystem lists 1 to 16 patterns starting with \"/\" or \"~/\", without \"..\", empty segments, or backslashes.",
++        "origins" => "contributes.origins lists 1 to 8 unique https origins like \"https://fonts.example.com\", without a path.",
++        "urlSchemes" => "contributes.urlSchemes lists 1 to 8 unique lowercase URL schemes without \":\", like \"slack\". http, https, mailto, file, javascript and other schemes a browser or OpenChamber reserves are refused.",
++        "actions" => "contributes.actions lists up to 8 entries with a unique kebab-case id, a label of 1 to 40 characters, where \"message\", \"session\", \"selection\", \"file\" or \"diff\", optional roles (message only), optional payload [\"messages\"] (session only), and optional display \"label\", \"icon\" or \"both\" (selection only).",
++        "commands" => "contributes.commands lists up to 8 entries with a unique lowercase name of up to 24 characters and an optional description of 1 to 80 characters.",
++        "tools" => "contributes.tools lists up to 16 entries with a match of 1 to 128 characters ([A-Za-z0-9_.:-], \"*\" only at the end). $at is invalid.",
++        "providerLogos" => "contributes.providerLogos maps 1 to 256 OpenCode provider ids, like \"openrouter\", to a .svg or .png file inside the package.",
++        "iconPacks" => "contributes.iconPacks lists 1 to 8 distinct JSON paths inside the package.",
++        "fileEditors" => "contributes.fileEditors lists 1 to 8 editors with a unique kebab-case id, a title of 1 to 60 characters, match: 1 to 16 file-name patterns (no \"/\", not only wildcards, like \"*.excalidraw\"), an entry ending in .html inside the package, and optional content \"text\" or \"binary\".",
++        "skills" => "contributes.skills is a folder inside the package.",
++        "integration" => "contributes.integration needs a name, description, and oauth, token, or host.",
++        "service" => "contributes.service needs entry, runtime \"host\", optional permissions, optional provides (\"browser\", \"source-control\", \"notifications\", \"tracker\", \"quota\", \"opencode\"), optional surface (true), optional keepRunning (true), and optional schedule (up to 8 of { id, cron, timezone? }).",
++        "blocks" => "contributes.blocks lists 1 to 4 components, each with a unique PascalCase name, a description of 1 to 120 characters, up to 8 unique camelCase args, an entry ending in .html inside the package, and an optional height.",
++        "instructions" | "marks" | "providerAccounts" => "$at is true.",
++        "mentions" => "contributes.mentions is { label: 1 to 40 characters }.",
++        "sessionControl" => "contributes.sessionControl is { content?: true, answers?: true }.",
++        _ => "$at is invalid.",
++    }
++}
++
++priv const CAPABILITIES: [str; 27] = ["prompt","sessions","files","model","shells","knowledge","workflows","microphone","notify",
++    "conversation","service","network","filesystem","origins","urlSchemes","transcript","sessionControl","sessionAnswers",
++    "instructions","skills","opencodePlugin","opencode","links","inlineWidgets","wake","marks","providerAccounts"]
++
++pub fn requested(c: std.json.Value) -> Vec<str> {
++    let asked = words(field(c,"capabilities"))
++    for action in rows(field(c,"actions")) {
++        if words(field(action,"payload")).contains("messages") { asked.push("conversation") }
++    }
++    let service = field(c,"service")
++    let control = field(c,"sessionControl")
++    if has(c,"service") { asked.push("service") }
++    if words(field(service,"provides")).contains("opencode") { asked.push("opencode") }
++    if has(c,"integration") { asked.push("network") }
++    if truth(field(c,"sessionEvents"),"content") || truth(control,"content") { asked.push("transcript") }
++    if truth(control,"answers") { asked.push("sessionAnswers") }
++    if has(c,"waits") { asked.push("wake") }
++    for name in ["filesystem","origins","urlSchemes","sessionControl","instructions","skills","opencodePlugin","links",
++        "inlineWidgets","marks","providerAccounts"] { if has(c,name) { asked.push(name) } }
++    let out: Vec<str> = []
++    for name in CAPABILITIES { if asked.contains(name) { out.push(name) } }
++    out
++}
++
++pub fn frame(c: std.json.Value) -> bool {
++    has(field(c,"panel"),"entry") || has(c,"background") || has(field(c,"page"),"entry") || has(field(c,"statusSection"),"entry") ||
++        has(c,"fileEditors") || has(c,"blocks")
++}
++
++priv fn setting_rules(c: std.json.Value) -> bool {
++    let ids = Set.new<str>()
++    for section in rows(field(c,"settings")) {
++        for item in rows(field(section,"fields")) {
++            if !ids.insert(text(item,"id")) || ids.len() > 64 { return false }
++            if truth(item,"secret") && has(item,"default") { return false }
++            if text(item,"type") == "select" && has(item,"default") {
++                let found = false
++                for option in rows(field(item,"options")) { if text(option,"value") == text(item,"default") { found = true } }
++                if !found { return false }
++            }
++        }
++    }
++    for item in rows(field(field(c,"integration"),"settings")) { if ids.contains(text(item,"id")) { return false } }
++    true
++}
++
++priv fn token_rule(token: std.json.Value) -> bool {
++    (text(token,"header") == "private-token") == (text(token,"scheme") == "none") &&
++        (text(token,"scheme") == "basic") == truth(token,"username")
++}
++
++priv fn tool_rules(c: std.json.Value) -> bool {
++    let plain = Set.new<str>()
++    for item in rows(field(field(c,"integration"),"settings")) {
++        if !truth(item,"secret") { let _ = plain.insert(text(item,"id")) }
++    }
++    for tool in rows(field(c,"tools")) {
++        let output = text(tool,"output")
++        if (has(tool,"language") && output != "code") || (output == "table") != has(tool,"columns") ||
++            (output == "card") != has(tool,"card") { return false }
++        let card = field(tool,"card")
++        if !has(tool,"card") { continue }
++        if !has(card,"label") && !has(card,"title") && !has(card,"status") && !has(card,"fields") { return false }
++        if has(card,"open") && !has(field(c,"panel"),"entry") { return false }
++        for h in holes(text(field(card,"link"),"url")) { if h.root == "settings" && !plain.contains(h.path) { return false } }
++    }
++    true
++}
++
++priv fn repository_template(url: str, owner: str, other: str) -> bool {
++    if !url.starts_with("/") || url.len() > 256 { return false }
++    let seen: Vec<str> = []
++    for part in url[1..].clone().split("/") {
++        if part.starts_with("{") {
++            if part == other || (part != owner && part != "{repo}" && part != "{number}") || seen.contains(part) { return false }
++            seen.push(part.clone())
++        } else if part == "." || part == ".." || !word(part,"._~-") { return false }
++    }
++    seen.len() == 3
++}
++
++priv fn source_rules(s: std.json.Value) -> bool {
++    let instances = field(s,"instances")
++    if !truth(instances,"custom") && rows(field(instances,"defaultInstances")).is_empty() { return false }
++    if !has(s,"login") && !has(s,"token") { return false }
++    if has(s,"token") && !token_rule(field(s,"token")) { return false }
++    let methods = words(field(field(field(s,"capabilities"),"merge"),"methods"))
++    if methods.contains("submit") && methods.len() != 1 { return false }
++    let single = text(s,"repositoryPath") == "owner/name"
++    let owner = if single { "{owner}" } else { "{namespace+}" }
++    let other = if single { "{namespace+}" } else { "{owner}" }
++    let urls = field(field(s,"presentation"),"urls")
++    let changes = words(field(urls,"changeRequest"))
++    for url in changes { if !repository_template(url,owner,other) { return false } }
++    for url in words(field(urls,"issue")) { if !repository_template(url,owner,other) || changes.contains(url) { return false } }
++    true
++}
++
++priv fn plugin_rules(plugin: std.json.Value) -> bool {
++    for item in rows(field(plugin,"options")) {
++        let kind = text(item,"type")
++        let secret = truth(item,"secret")
++        let value = field(item,"default")
++        if secret && (kind != "string" || has(item,"default")) { return false }
++        if has(item,"placeholder") && kind != "string" && kind != "number" { return false }
++        if (kind == "select") != has(item,"choices") { return false }
++        if kind != "number" && (has(item,"min") || has(item,"max") || has(item,"step")) { return false }
++        if has(item,"step") && (field(item,"step").as_f64() ?? 0.0) <= 0.0 { return false }
++        let min = field(item,"min").as_f64()
++        let max = field(item,"max").as_f64()
++        if min is .Some(a) && max is .Some(b) && a > b { return false }
++        if !has(item,"default") { continue }
++        match kind {
++            "boolean" => { if value.as_bool().is_none() { return false } },
++            "number" => {
++                let n = value.as_f64() ?? return false
++                if min is .Some(a) && n < a { return false }
++                if max is .Some(b) && n > b { return false }
++            },
++            _ => {
++                let s = value.as_str() ?? return false
++                if s.contains("{file:") || s.contains("{env:") { return false }
++                if kind == "select" {
++                    let found = false
++                    for choice in rows(field(item,"choices")) { if text(choice,"value") == s { found = true } }
++                    if !found { return false }
++                }
++            },
++        }
++    }
++    true
++}
++
++priv fn link_rules(links: std.json.Value) -> str {
++    let urls = field(links,"urls")
++    if !has(links,"identifier") && !has(links,"urls") { return "contributes.links: declare identifier, urls or both" }
++    if text(links,"action") != "attach" { return "" }
++    let exact = false
++    for url in words(field(urls,"item")) { if !url.contains("{segment}") && !url.contains("{segments+}") { exact = true } }
++    if !exact { return "contributes.links.urls: action \"attach\" needs urls with at least one template without {segment} or {segments+}, so a chip can name its link." }
++    if has(links,"identifier") && (text(urls,"identifier") == "number" || text(urls,"origin").starts_with("https://*.")) {
++        return "contributes.links.urls: action \"attach\" with identifier keys needs urls.identifier \"key-number\" or \"short-code\" and an exact origin."
++    }
++    ""
++}
++
++// Rules between contributions. The empty string accepts.
++priv fn rule_reason(c: std.json.Value) -> str {
++    let panel = field(c,"panel")
++    let service = field(c,"service")
++    let entry = has(panel,"entry")
++    let provides = words(field(service,"provides"))
++    let page = field(c,"page")
++    let status = field(c,"statusSection")
++    if !setting_rules(c) { return "contributes.settings: Declare at most 64 fields with unique ids across sections. Secrets cannot have defaults. Select values must be unique and include the default. Field ids must differ from integration.settings ids." }
++    if has(c,"integration") {
++        let kinds: u64 = 0
++        for kind in ["oauth","token","host"] { if has(field(c,"integration"),kind) { kinds += 1 } }
++        if kinds != 1 { return shape_reason("integration") }
++    }
++    if text(field(c,"attach"),"mode") == "panel" && has(field(c,"attach"),"entry") { return shape_reason("attach") }
++    if !tool_rules(c) { return "contributes.tools: language is for code, columns for table and card for card; a card needs label, title, status or fields, its link reads only declared public settings, and open needs panel.entry." }
++    for action in rows(field(c,"actions")) {
++        let place = text(action,"where")
++        if (has(action,"roles") && place != "message") || (has(action,"payload") && place != "session") ||
++            (has(action,"display") && place != "selection") { return shape_reason("actions") }
++    }
++    for block in rows(field(c,"blocks")) {
++        let args = words(field(block,"args"))
++        for name in words(field(block,"jsonArgs")) { if !args.contains(name) { return "contributes.blocks: jsonArgs must list unique names from args." } }
++    }
++    for item in rows(field(field(service,"permissions"),"sockets")) {
++        if item.as_str().is_none() && !has(item,"path") && !has(item,"candidates") { return shape_reason("service") }
++    }
++    if has(status,"title") && !has(status,"entry") && !has(status,"source") { return shape_reason("statusSection") }
++    if status is .Object { .. } && !has(status,"entry") && !has(status,"source") { return shape_reason("statusSection") }
++    for (role,key,noun) in [("source-control","sourceControl","Git host"),("notifications","notifications","channel"),
++        ("tracker","tracker","tracker"),("quota","quota","usage provider")] {
++        if provides.contains(role) != has(c,key) {
++            return "service.provides \"$role\" and contributes.$key come together: declare both or neither."
++        }
++        if provides.contains(role) && text(panel,"id").len() > 28 {
++            return "panel.id is at most 28 characters: OpenChamber names its $noun \"ext-<panel.id>\"."
++        }
++    }
++    if provides.contains("tracker") && provides.contains("source-control") {
++        return "An extension is a Git host (\"source-control\") or a tracker (\"tracker\"), never both: the two roles would share the id \"ext-<panel.id>\"."
++    }
++    if has(c,"sourceControl") && !source_rules(field(c,"sourceControl")) { return "contributes.sourceControl is invalid: see \"contributes.sourceControl\" in GUEST_SERVICES.md for every field." }
++    if has(c,"notifications") && !token_rule(field(field(c,"notifications"),"token")) { return "contributes.notifications.token: private-token takes the bare token; authorization takes a bearer, token or basic scheme, and basic needs username: true." }
++    if has(c,"tracker") {
++        let auth = field(field(c,"tracker"),"auth")
++        let filters = words(field(field(c,"tracker"),"stateFilters"))
++        if !has(auth,"token") && !has(auth,"oauth") && !has(auth,"login") { return "contributes.tracker.auth: declare token, oauth, login or a combination" }
++        if has(auth,"token") && !token_rule(field(auth,"token")) { return "contributes.tracker.auth.token: private-token takes the bare token; authorization takes a bearer, token or basic scheme, and basic needs username: true." }
++        if filters.len() < 2 || filters[0] != "open" || filters[1] != "all" { return "contributes.tracker.stateFilters: state filters start with \"open\", \"all\"" }
++    }
++    if !plugin_rules(field(c,"opencodePlugin")) { return "contributes.opencodePlugin.options: an option does not match its type." }
++    if (has(panel,"dock") || has(panel,"size")) && !(truth(service,"surface") && entry) {
++        return "panel.dock and panel.size place panel.entry beside service.surface; they need both."
++    }
++    if status.as_bool() == .Some(true) && !entry {
++        return "contributes.statusSection: true reuses panel.entry; without a panel page, name its own { \"entry\": \"<package .html>\" }."
++    }
++    if has(status,"source") && !has(c,"service") { return "contributes.statusSection.source is read from the extension's service; declare contributes.service." }
++    if has(c,"sessionEvents") && !has(c,"service") { return "contributes.sessionEvents are posted to the extension's service; declare contributes.service." }
++    if has(c,"links") {
++        if text(field(c,"links"),"action") == "open" && !entry {
++            return "contributes.links action \"open\" opens panel.entry with the link; declare panel.entry, or use action \"attach\"."
++        }
++        let reason = link_rules(field(c,"links"))
++        if !reason.is_empty() { return reason }
++    }
++    for key in ["sessionControl","instructions","marks","mentions","waits","providerAccounts"] {
++        if has(c,key) && !has(c,"service") { return "contributes.$key is served by the extension's service; declare contributes.service." }
++    }
++    if entry { return "" }
++    let attach = has(c,"attach") && field(c,"attach").as_bool() != .Some(false)
++    let missing: Vec<str> = []
++    if has(c,"background") {
++        if page.as_bool() == .Some(true) { missing.push("page: true") }
++        if attach { missing.push("attach") }
++        for action in rows(field(c,"actions")) {
++            if text(action,"mode") != "background" { missing.push("actions with mode \"open\""); break }
++        }
++        if missing.is_empty() { return "" }
++        return "${std.text.join(missing,", ")} needs panel.entry; background-only actions must declare mode \"background\"."
++    }
++    if has(status,"entry") || has(c,"fileEditors") || has(c,"blocks") || has(page,"entry") {
++        if page.as_bool() == .Some(true) { missing.push("contributes.page") }
++        if attach { missing.push("contributes.attach") }
++        for key in ["actions","commands"] { if has(c,key) { missing.push("contributes.$key") } }
++        if missing.is_empty() { return "" }
++        return "${std.text.join(missing,", ")} needs panel.entry or background.entry; a status section, file editor or block only hosts itself."
++    }
++    if has(c,"page") { missing.push("contributes.page") }
++    if attach { missing.push("contributes.attach") }
++    if !rows(field(c,"capabilities")).is_empty() { missing.push("contributes.capabilities") }
++    if has(c,"integration") { missing.push("contributes.integration") }
++    let serves = !provides.is_empty() || truth(service,"surface") || truth(service,"keepRunning") || has(service,"schedule") ||
++        has(status,"source") || has(c,"sessionEvents") || has(c,"mentions") || has(c,"waits") || widgets_serve(c)
++    if has(c,"service") && !serves { missing.push("contributes.service") }
++    for key in ["filesystem","origins","urlSchemes","actions","commands"] { if has(c,key) { missing.push("contributes.$key") } }
++    if missing.is_empty() { return "" }
++    "${std.text.join(missing,", ")} needs panel.entry or background.entry; an extension without either may only declare tools, tool accents, provider logos and icon packs."
++}
++
++priv fn widgets_serve(c: std.json.Value) -> bool {
++    for widget in rows(field(c,"inlineWidgets")) {
++        if has(widget,"content") || field(widget,"widget").encode().contains("\"service\":") { return true }
++    }
++    false
++}
+diff --git a/packages/server-blood/domains/ocextmanifest/shape.blood b/packages/server-blood/domains/ocextmanifest/shape.blood
+new file mode 100644
+--- /dev/null
++++ b/packages/server-blood/domains/ocextmanifest/shape.blood
+@@ -0,0 +1,44 @@
++namespace ocextmanifest
++
++// The public shape of contributes in a package.json, the SDK's schemas as data.
++// "?" marks an optional key. "strict" refuses unknown keys, "obj" drops them.
++// Rules between two contributions are in rules.blood.
++priv const SHAPE: str = """
++{"obj":{
++"panel":{"obj":{"id":"id","name":"text:1:0","icon":"icon","entry?":"asset","dock?":"enum:top|bottom|left|right","size?":"int:24:480","mobile?":"true"}},
++"background?":{"obj":{"entry":"html"}},
++"attach?":{"any":["bool","enum:panel|dialog",{"obj":{"mode":"enum:panel|dialog","entry?":"asset"}}]},
++"page?":{"any":["true",{"obj":{"entry":"asset","title?":"text:1:200","mobile?":"true"}}]},
++"statusSection?":{"any":["true",{"obj":{"entry?":"html","source?":{"strict":{"path":"request","interval?":"int:1000:60000"}},"title?":"text:1:60","height?":"int:24:480","defaultExpanded?":"bool","requiresProject?":"bool"}}]},
++"capabilities?":{"list":"enum:prompt|sessions|files|model|shells|knowledge|workflows|microphone|notify","max":9},
++"integration?":{"obj":{"name":"text:1:0","description":"text:1:0","oauth?":{"obj":{"authorizeUrl":"https","tokenUrl":"https","apiOrigin":"origin","scopes?":{"list":"text:1:0"},"account?":{"obj":{"path":"api","name":"account"}}}},"token?":{"obj":{"apiOrigin":"origin","account?":{"obj":{"path":"api","name":"account"}},"scheme?":"enum:raw|bearer|basic","usernameLabel?":"text:1:64"}},"host?":{"obj":{"provider":"enum:linear"}},"settings?":{"list":{"obj":{"id":"id","label":"text:1:0","secret?":"true"}}}}},
++"settings?":{"list":{"strict":{"title":"text:1:120","fields":{"list":{"any":[{"strict":{"id":"key64","label":"text:1:120","description?":"text:1:500","type":"enum:text","secret?":"true","default?":"raw:0:2000"}},{"strict":{"id":"key64","label":"text:1:120","description?":"text:1:500","type":"enum:boolean","default?":"bool"}},{"strict":{"id":"key64","label":"text:1:120","description?":"text:1:500","type":"enum:select","options":{"list":{"strict":{"value":"text:1:120","label":"text:1:120"}},"min":1,"max":50,"unique":"value"},"default?":"text:1:120"}}]},"min":1,"max":32}}},"min":1,"max":8},
++"service?":{"obj":{"entry":"asset","runtime":"enum:host","permissions?":{"strict":{"sockets?":{"list":{"any":["text:1:512",{"strict":{"id":"id64","path?":"text:1:512","candidates?":{"strict":{"linux?":{"list":"text:1:512","max":16},"darwin?":{"list":"text:1:512","max":16},"win32?":{"list":"text:1:512","max":16}}}}}]},"max":32},"exec?":{"list":"text:1:128","max":32}}},"provides?":{"list":"enum:browser|source-control|notifications|tracker|quota|opencode","min":1,"max":6,"unique":""},"surface?":"true","keepRunning?":"true","schedule?":{"list":{"strict":{"id":"id64","cron":"cron","timezone?":"text:1:64"}},"min":1,"max":8,"unique":"id"}}},
++"filesystem?":{"list":"pattern","min":1,"max":16},
++"origins?":{"list":"public","min":1,"max":8,"unique":""},
++"urlSchemes?":{"list":"scheme","min":1,"max":8,"unique":""},
++"actions?":{"list":{"obj":{"id":"id64","label":"text:1:40","icon?":"icon","where":"enum:message|session|selection|file|diff","mode?":"enum:open|background","roles?":{"list":"enum:user|assistant","min":1,"max":2},"payload?":{"list":"enum:messages","max":1},"display?":"enum:label|icon|both"}},"min":1,"max":8,"unique":"id"},
++"commands?":{"list":{"obj":{"name":"command","description?":"text:1:80"}},"min":1,"max":8,"unique":"name"},
++"tools?":{"list":{"obj":{"match":"tool","name?":"text:1:40","icon?":"icon","title?":"text:1:200","subtitle?":"text:1:200","inputCode?":{"strict":{"field":"field","language":"text:1:32"}},"hideInputPreview?":"bool","output?":"enum:auto|text|json|markdown|code|table|card","language?":"text:1:32","columns?":{"list":"text:1:64","min":1,"max":16},"card?":{"strict":{"label?":"output","title?":"output","status?":{"strict":{"value":"output","tones?":{"map":"enum:neutral|info|success|warning|error","key":"raw:1:64","max":16}}},"fields?":{"list":{"strict":{"label":"text:1:40","value":"output"}},"min":1,"max":8},"link?":{"strict":{"label":"text:1:40","url":"linkoutput"}},"open?":{"strict":{"label":"text:1:40","item":"output"}}}}}},"min":1,"max":16},
++"toolAccents?":{"list":{"any":[{"strict":{"match":"tool","agent":"accent"}},{"strict":{"match":"tool","value":"accent","tones":{"map":"enum:neutral|info|success|warning|error","key":"raw:1:64","max":16,"min":1}}}]},"min":1,"max":16},
++"providerLogos?":{"map":"logo","key":"provider","min":1,"max":256},
++"iconPacks?":{"list":"packjson","min":1,"max":8,"unique":""},
++"fileEditors?":{"list":{"obj":{"id":"id","title":"text:1:60","match":{"list":"editor","min":1,"max":16},"entry":"html","content?":"enum:text|binary"}},"min":1,"max":8,"unique":"id"},
++"sourceControl?":{"strict":{"wire":"int:1:1","label":"text:1:64","terminology":{"strict":{"changeRequest":"enum:pullRequest|mergeRequest|change","ci":"enum:checks|pipeline"}},"referencePrefix":{"strict":{"changeRequest":"prefix","issue":"prefix"}},"repositoryPath":"enum:owner/name|namespace/name","instances":{"strict":{"defaultInstances":{"list":"origin","max":4,"unique":""},"custom":"bool","allowLoopbackHttp":"bool","allowPort":"bool","placeholder":"text:0:256"}},"capabilities":{"strict":{"projects?":"bool","issues?":"bool","changeRequests?":"bool","draftChangeRequests?":"bool","draftConversion?":"bool","ci?":"bool","comments?":"bool","commentEdit?":"bool","reviews?":"bool","state?":"bool","labels?":"bool","reviewers?":"bool","reviewUndismiss?":"bool","changeRequestPatch?":"bool","liveSummaries?":"bool","revisions?":"bool","merge?":{"any":["false",{"strict":{"methods":{"list":"enum:merge|squash|rebase|submit","min":1,"max":3,"unique":""}}}]},"reviewThreads?":{"strict":{"reply?":"bool","resolve?":"bool"}},"reviewDrafts?":{"strict":{"fileComments?":"bool"}},"reviewDismiss?":"enum:others|own","reviewModel?":"enum:verdict|votes"}},"login?":{"strict":{"kind":"enum:service","hint":"text:1:2000"}},"token?":{"strict":{"header":"enum:authorization|private-token","scheme":"enum:bearer|token|basic|none","username?":"bool","createPath?":"api","scopes":{"list":"text:1:64","max":32}}},"transport":{"strict":{"httpsUsername":{"any":[{"strict":{"kind":"enum:login"}},{"strict":{"kind":"enum:fixed","value":"username"}}]},"appendDotGitToHttpsClone":"bool"}},"limits":{"strict":{"commentMaxLength":"int:1:1000000","reviewerId":"enum:numeric|login","labelsMax":"int:0:100","reviewersMax":"int:0:50"}},"trackedItems":{"strict":{"batchLimit":"int:1:50"}},"presentation":{"strict":{"abbreviation":"text:1:8","promptNoun":"text:1:64","sharedNumberSpace":"bool","iconPath?":"svgpath","urls":{"strict":{"changeRequest":{"list":"text:1:256","max":8},"issue":{"list":"text:1:256","max":8},"resolve?":"request"}},"features":{"strict":{"authorCanReview?":"bool","issueCloseReason?":"bool","issueAssignees?":"bool","issueEdit?":"bool","changeRequestEdit?":"bool","baseChange?":"bool","updateBranch?":"bool","rebase?":"bool","submitRequirements?":"bool"}},"changeRequestTemplates":{"list":"repofile","max":8}}}}},
++"sessionEvents?":{"strict":{"events":{"list":"enum:turn-finished|turn-failed|permission-asked|question-asked|turn-started|session-created|session-archived|session-deleted","min":1,"max":8,"unique":""},"content?":"true"}},
++"waits?":{"list":{"strict":{"id":"wait","title":"text:1:40","description":"text:1:200","params?":{"map":{"strict":{"type":"enum:string|number|boolean","description?":"text:1:200","required?":"true"}},"key":"param","max":8},"interval?":"int:10000:3600000","stop?":"true"}},"min":1,"max":8,"unique":"id"},
++"notifications?":{"strict":{"label":"text:1:64","instances":{"any":[{"strict":{"kind":"enum:fixed","origin":"origin"}},{"strict":{"kind":"enum:user","label":"text:1:64","placeholder?":"text:0:256"}}]},"token":{"strict":{"header":"enum:authorization|private-token","scheme":"enum:bearer|token|basic|none","username?":"bool","scopes?":{"list":"text:1:64","max":32},"createPath?":"api"}}}},
++"tracker?":{"strict":{"wire":"int:1:1","label":"text:1:64","instances":{"any":[{"strict":{"kind":"enum:fixed","origin":"origin"}},{"strict":{"kind":"enum:user","label":"text:1:64","placeholder?":"text:0:256"}}]},"auth":{"strict":{"token?":{"strict":{"header":"enum:authorization|private-token","scheme":"enum:bearer|token|basic|none","username?":"bool","scopes?":{"list":"text:1:64","max":32},"createPath?":"api"}},"oauth?":{"strict":{"authorizeUrl":"endpoint","tokenUrl":"endpoint","scopes?":{"list":"text:1:64","max":32}}},"login?":{"strict":{"kind":"enum:service","hint":"text:1:2000"}}}},"capabilities":{"strict":{"multipleAccounts?":"bool","stateUpdate?":"bool","children?":"bool","labels?":"bool","priority?":"bool","fields?":"bool","projectMapping?":"bool","sessionComments?":"bool","comments?":"bool","filters?":{"strict":{"people?":"bool","priority?":"bool","saved?":"bool"}}}},"stateFilters":{"list":"state","min":2,"max":16,"unique":""},"identifier":"enum:key-number|number|short-code","urls":{"strict":{"item":{"list":"trackerurl","min":1,"max":8,"unique":""}}}}},
++"quota?":{"strict":{"providers":{"list":"provider","max":16,"unique":""}}},
++"sessionControl?":{"strict":{"content?":"true","answers?":"true"}},
++"instructions?":"true",
++"marks?":"true",
++"providerAccounts?":"true",
++"skills?":"asset",
++"opencodePlugin?":{"any":["asset",{"strict":{"entry":"asset","options?":{"list":{"strict":{"id":"option","label":"text:1:64","type":"enum:string|number|boolean|select","description?":"text:1:240","placeholder?":"text:1:128","default?":{"any":["raw:0:4096","number","bool"]},"secret?":"true","min?":"number","max?":"number","step?":"number","choices?":{"list":{"strict":{"value":"choice","label":"text:1:64"}},"min":1,"max":32,"unique":"value"}}},"max":32,"unique":"id"}}}]},
++"mentions?":{"strict":{"label":"text:1:40"}},
++"blocks?":{"list":{"strict":{"name":"block","description":"text:1:120","args":{"list":"arg","max":8,"unique":""},"jsonArgs?":{"list":"arg","max":8,"unique":""},"entry":"html","height?":"int:24:960","answers?":"bool"}},"min":1,"max":4,"unique":"name"},
++"links?":{"strict":{"action":"enum:open|attach","identifier?":{"strict":{"keys":{"list":"linkkey","min":1,"max":8,"unique":""}}},"urls?":{"strict":{"origin":"linkorigin","identifier":"enum:key-number|number|short-code","item":{"list":"trackerurl","min":1,"max":8,"unique":""}}}}},
++"inlineWidgets?":"any"
++}}
++"""

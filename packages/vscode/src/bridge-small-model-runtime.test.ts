@@ -5,7 +5,7 @@ import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { createOpenCodeTrust } from '../../web/server/lib/opencode-trust/index.js';
+import { createOpenCodeTrust } from '../../host-shared/lib/opencode-trust/index.js';
 import { handleSmallModelBridgeMessage, readOpenCodeSmallModelCatalog } from './bridge-small-model-runtime';
 
 // A stand-in OpenCode answering the two reads the Small Model picker needs,

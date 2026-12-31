@@ -1,0 +1,132 @@
+namespace ocqueue
+
+/// Only entirely unsent sessions may be handed back to a reader that
+/// dispatches every head on startup. Keep dependent tails in order.
+pub fn Queue.portable(q: Queue) -> (str, std.json.Value) {
+    let private = q.state.clone()
+    let sessions = std.json.object()
+    private.sessions.clear()
+    for session in q.state.sessions {
+        let items: buf<std.json.Value> = std.buf.new()
+        for row in session.rows {
+            if row.uncertain || row.item.manual || row.item.task.is_some() { break }
+            let item = std.json.Value.parse(row.item.payload) ?? break
+            items.push(move item)
+        }
+        if items.len() != session.rows.len() {
+            private.sessions.push(session.clone())
+            continue
+        }
+        let entry = std.json.object()
+        entry.push("directory", .Str(session.directory.clone()))
+        // Main reconstructs entries from directory and items on every write.
+        // Even a reorder followed by its inverse must invalidate our digest.
+        if session.rows[0].item.compact { entry.push("compactBarrier", .Bool(true)) }
+        entry.push("items", .List { items: move items })
+        sessions.push(session.id, entry.finish())
+    }
+    (std.json.encode(private), sessions.finish())
+}
+
+/// Import never evicts an existing row, consumes an early cancel, or
+/// interprets an identifier generated during migration as delivery evidence.
+pub fn Queue.import_shared(mut q: Queue, session: str, directory: str, item: Item, reserved: bool) fails { Error } {
+    if item.manual && item.compact || reserved && !item.compact || !item.manual && item.task.is_some()
+        || !valid(item) || !token(session, 4) || directory.trim().is_empty()
+        || existing(q, session, item)?.is_some() { fail .Corrupt }
+    if index(q, session).is_none() {
+        if q.state.sessions.len() >= 50 { fail .Conflict }
+        q.state.sessions.push(Session { id: session.clone(), directory: directory.clone(), rows: [] })
+    }
+    let i = index(q, session) ?? fail .Corrupt
+    if q.state.sessions[i].directory != directory || q.state.sessions[i].rows.len() >= 20 { fail .Conflict }
+    q.state.sessions[i].rows.push(Row { item: item.clone(), uncertain: reserved, cancelled: false })
+    q.state.revision += 1
+}
+
+/// Older checkpoints also contain imported tasks in the manual queue. They
+/// cannot be taken, so move them into the same confirmation flow as a task
+/// interrupted during delivery. The adapter supplies the scheduler journal.
+pub fn Queue.recover_imports(mut q: Queue, journal: (str, Item) -> str) -> bool {
+    let pending: Vec<Doubt> = []
+    for session in q.state.sessions {
+        for row in session.rows {
+            if !row.item.manual || row.item.task.is_none() { continue }
+            let item = row.item.clone()
+            item.payload = journal(session.id, row.item)
+            pending.push(Doubt { session: session.id.clone(), item })
+        }
+    }
+    if pending.is_empty() { return false }
+    for i in 0..q.state.sessions.len() {
+        q.state.sessions[i].rows.retain { row => !row.item.manual || row.item.task.is_none() }
+    }
+    for d in pending { q.state.doubts.push(d.clone()) }
+    q.state.revision += 1
+    q.state.sessions.retain { session => !session.rows.is_empty() }
+    true
+}
+
+// Only the last ordinary prompt can be settled without taking over web's
+// dispatch policy. Never discard an unsent tail or infer delivery from text.
+pub struct WebPrompt {
+    pub session: str
+    pub directory: str
+    pub message: str
+    priv key: str
+    priv id: str
+    priv revision: u64
+    priv receipts: buf<std.json.Value>
+}
+
+priv fn web_text(row: std.json.Value, name: str) -> str {
+    let .Some(value) = row.get_view(name) else { return "" }
+    value.as_str() ?? ""
+}
+
+pub fn web_prompt(doc: std.json.Value) -> Option<WebPrompt> {
+    if doc.len() != 4 { return .None }
+    let version = doc.get("version") ?? return .None
+    let revision = doc.get("revision") ?? return .None
+    let rev = revision.as_u64() ?? return .None
+    if version.as_u64() != .Some(1) || rev >= 9007199254740991 { return .None }
+    let .Some(sessions) = doc.get_view("sessions") else { return .None }
+    if !sessions.is_object() || sessions.len() != 1 { return .None }
+    let .Object { keys, values } = sessions else { return .None }
+    let session = keys[0].clone()
+    let directory = web_text(values[0],"directory")
+    let .Some(items) = values[0].get_view("items") else { return .None }
+    if values[0].len() != 2 || directory.is_empty() || !items.is_array() || items.len() != 1 { return .None }
+    let .Some(item) = items.at_view(0) else { return .None }
+    let message = web_text(item,"promptId")
+    let key = web_text(item,"clientKey")
+    let id = web_text(item,"id")
+    if !valid_id(message) || key.is_empty() || id.is_empty() || item.get_view("action").is_some() ||
+        item.get_view("scheduledTask").is_some() { return .None }
+    let .Some(rows) = doc.get_view("receipts") else { return .None }
+    if !rows.is_array() || rows.len() >= 500 { return .None }
+    let receipts: buf<std.json.Value> = std.buf.new()
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { return .None }
+        if web_text(row,"session") == session && (web_text(row,"key") == key || web_text(row,"id") == id) { return .None }
+        receipts.push(row.to_owned())
+    }
+    .Some(WebPrompt { session, directory, message, key, id, revision: rev, receipts })
+}
+
+pub fn WebPrompt.settle(p: WebPrompt, row: std.json.Value) -> Option<std.json.Value> {
+    if web_text(row,"type") != "user" || web_text(row,"id") != p.message ||
+        row.get_view("sessionID").is_some() && web_text(row,"sessionID") != p.session { return .None }
+    let receipt = std.json.object()
+    receipt.push("session", .Str(p.session.clone()))
+    receipt.push("key", .Str(p.key.clone()))
+    receipt.push("id", .Str(p.id.clone()))
+    let receipts = p.receipts.clone()
+    receipts.push(receipt.finish())
+    let next = std.json.object()
+    next.push("version", std.json.Value.from_u64(1))
+    next.push("revision", std.json.Value.from_u64(p.revision + 1))
+    next.push("sessions", std.json.object().finish())
+    next.push("receipts", .List { items: move receipts })
+    .Some(next.finish())
+}

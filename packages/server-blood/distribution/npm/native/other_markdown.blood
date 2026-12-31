@@ -1,0 +1,177 @@
+namespace core
+
+struct MarkdownLink {
+    source: str,
+    end: u64,
+}
+
+priv fn mdown_space(line: str, at: u64) -> u64 {
+    if at >= line.len() { return 0 }
+    let first = line.byte(at)
+    if first == 32 || (first >= 9 && first <= 13) { return 1 }
+    if first < 0xc2 || at + 1 >= line.len() { return 0 }
+    let second = line.byte(at + 1)
+    if first == 0xc2 { return if second == 0xa0 { 2 } else { 0 } }
+    if at + 2 >= line.len() { return 0 }
+    let third = line.byte(at + 2)
+    if first == 0xe2 && second == 0x80 && ((third >= 0x80 && third <= 0x8a) || third == 0xa8 || third == 0xa9 || third == 0xaf) { return 3 }
+    if first == 0xe2 && second == 0x81 && third == 0x9f { return 3 }
+    if (first == 0xe3 && second == 0x80 && third == 0x80) || (first == 0xef && second == 0xbb && third == 0xbf) || (first == 0xe1 && second == 0x9a && third == 0x80) { return 3 }
+    0
+}
+
+priv fn mdown_skip(line: str, start: u64) -> u64 {
+    let at = start
+    while mdown_space(line, at) > 0 { at += mdown_space(line, at) }
+    at
+}
+
+priv fn mdown_escaped(line: str, at: u64) -> bool {
+    let slashes: u64 = 0
+    while slashes < at && line.byte(at - slashes - 1) == 92 { slashes += 1 }
+    slashes % 2 == 1
+}
+
+priv fn mdown_find(line: str, start: u64, wanted: u8) -> Option<u64> {
+    for at in start..line.len() {
+        if line.byte(at) == wanted && !mdown_escaped(line, at) { return .Some(at) }
+    }
+    .None
+}
+
+priv fn mdown_image_end(line: str, start: u64) -> Option<u64> {
+    let at = mdown_skip(line, start)
+    if at >= line.len() { return .None }
+    let opener = line.byte(at)
+    if opener == 41 { return .Some(at) }
+    if opener != 34 && opener != 39 && opener != 40 { return .None }
+    let .Some(close) = mdown_find(line, at + 1, if opener == 40 { 41 } else { opener }) else { return .None }
+    let end = mdown_skip(line, close + 1)
+    if end < line.len() && line.byte(end) == 41 { .Some(end) } else { .None }
+}
+
+priv fn mdown_destination(line: str, start: u64) -> Option<MarkdownLink> {
+    let begin = mdown_skip(line, start)
+    if begin >= line.len() { return .None }
+    if line.byte(begin) == 60 {
+        for close in begin + 1..line.len() {
+            if line.byte(close) != 62 { continue }
+            let .Some(end) = mdown_image_end(line, close + 1) else { return .None }
+            return .Some(MarkdownLink { source: line[begin + 1..close].clone(), end: end })
+        }
+        return .None
+    }
+    let depth: u64 = 0
+    let at = begin
+    while at < line.len() {
+        let byte = line.byte(at)
+        if byte == 92 && at + 1 < line.len() { at += 2; continue }
+        if byte == 40 { depth += 1 }
+        if byte == 41 {
+            if depth == 0 { return .Some(MarkdownLink { source: line[begin..at].clone(), end: at }) }
+            depth -= 1
+        }
+        if depth == 0 && mdown_space(line, at) > 0 {
+            let .Some(end) = mdown_image_end(line, at) else { return .None }
+            return .Some(MarkdownLink { source: line[begin..at].clone(), end: end })
+        }
+        at += 1
+    }
+    .None
+}
+
+priv fn mdown_unescape(c: Call, value: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.string(value)?, "replace", [tunnel_pattern(c, r##"\\([!"#$%&'()*+,\-./:;<=>?@[\]^_`{|}~\\])"##, "g")?, c.string("$$1")?])?
+}
+
+priv fn mdown_label(c: Call, value: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let label = c.method(c.method(value, "trim", [])?, "replace", [tunnel_pattern(c, r"\s+", "g")?, c.string(" ")?])?
+    c.method(label, "toLowerCase", [])?
+}
+
+priv fn mdown_prose(c: Call, texts: u64) -> Vec<str> needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let marker = tunnel_pattern(c, r"^\s{0,3}(`{3,}|~{3,})", "")?
+    let code = tunnel_pattern(c, "`+[^`]*`+", "g")?
+    let lines: Vec<str> = []
+    for i in 0..other_length(c, texts)? {
+        let rows = c.method(core.napi.js_at(c.env, texts, i.to_u32())?, "split", [c.string("\n")?])?
+        let fence = ""
+        for j in 0..other_length(c, rows)? {
+            let row = core.napi.js_at(c.env, rows, j.to_u32())?
+            let found = c.method(marker, "exec", [row])?
+            if core.napi.js_truthy(c.env, found)? {
+                let mark = c.text(core.napi.js_at(c.env, found, 1)?)?
+                if fence == "" { fence = mark } else if mark.starts_with(fence) { fence = "" }
+                continue
+            }
+            if fence == "" { lines.push(c.text(c.method(row, "replace", [code, c.string("")?])?)?) }
+        }
+    }
+    lines
+}
+
+pub fn markdown_images(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let lines = mdown_prose(c, c.arg(0))?
+    let definitions = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    let sources = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    let definition = tunnel_pattern(c, r"^\s{0,3}\[([^\]]+)]\s*:\s*(?:<([^>]*)>|((?!<)(?:\\.|\S)+))", "")?
+    for line in lines {
+        if !line.contains("]") { continue }
+        let found = c.method(definition, "exec", [c.string(line)?])?
+        if !core.napi.js_truthy(c.env, found)? { continue }
+        let target = dispatch_default(c, core.napi.js_at(c.env, found, 2)?, core.napi.js_at(c.env, found, 3)?)?
+        if !core.napi.js_truthy(c.env, target)? { continue }
+        let label = mdown_label(c, core.napi.js_at(c.env, found, 1)?)?
+        let _ = c.method(definitions, "set", [label, mdown_unescape(c, c.text(target)?)?])?
+    }
+    for line in lines {
+        let at: u64 = 0
+        while at + 1 < line.len() {
+            let start = at
+            at += 1
+            if line.byte(start) != 33 || line.byte(start + 1) != 91 || mdown_escaped(line, start) { continue }
+            let .Some(close) = mdown_find(line, start + 2, 93) else { continue }
+            let next: u8 = if close + 1 < line.len() { line.byte(close + 1) } else { 0 }
+            if next == 40 {
+                at = close + 1
+                let .Some(link) = mdown_destination(line, close + 2) else { continue }
+                at = link.end + 1
+                if link.source != "" { let _ = c.method(sources, "add", [mdown_unescape(c, link.source)?])? }
+                continue
+            }
+            let label = line[start + 2..close].clone()
+            if next == 91 {
+                let .Some(end) = mdown_find(line, close + 2, 93) else { continue }
+                if end > close + 2 { label = line[close + 2..end].clone() }
+                at = end + 1
+            } else { at = close + 1 }
+            let source = c.method(definitions, "get", [mdown_label(c, c.string(label)?)?])?
+            if core.napi.js_truthy(c.env, source)? { let _ = c.method(sources, "add", [source])? }
+        }
+    }
+    sources
+}
+
+priv fn mdown_absolute(c: Call, list: str, separator: str, count: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows: Vec<str> = []
+    if separator == "" { rows.push(list.clone()) } else { rows = list.split(separator) }
+    if rows.len() != count { return c.null() }
+    let paths: Vec<u64> = []
+    for row in rows {
+        if !origin_test(c, row, r"^(?:\/|[a-zA-Z]:[\\/])")? { return c.null() }
+        paths.push(c.string(row)?)
+    }
+    core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [core.napi.js_list(c.env, paths)?])?
+}
+
+pub fn markdown_saved(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let video = core.napi.js_is(c.env, c.arg(0), "generate_video")?
+    if !video && !core.napi.js_is(c.env, c.arg(0), "generate_image")? && !core.napi.js_is(c.env, c.arg(0), "experimental_image_generate")? { return c.null() }
+    let pattern = if video { r"Saved (?:video|(\d+) videos): (.+)\.$" } else { r"Saved (?:image|(\d+)(?: of \d+)? images): (.+?) \([^()\r\n]+\)(?:\.$|; stopped at )" }
+    let found = c.method(tunnel_pattern(c, pattern, "m")?, "exec", [c.arg(1)])?
+    if !core.napi.js_truthy(c.env, found)? { return c.null() }
+    let many = core.napi.js_at(c.env, found, 1)?
+    let single = !core.napi.js_truthy(c.env, many)?
+    let count = if single { 1 } else { core.napi.js_f64(c.env, c.call(core.napi.js_global(c.env, "Number")?, c.undefined(), [many])?)?.to_u64() }
+    mdown_absolute(c, c.text(core.napi.js_at(c.env, found, 2)?)?, if video && single { "" } else { ", " }, count)?
+}

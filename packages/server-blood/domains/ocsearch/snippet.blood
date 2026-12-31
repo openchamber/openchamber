@@ -1,0 +1,186 @@
+namespace ocsearch
+
+priv fn space(c: std.text.Char) -> bool {
+    c == 0xfeff || (c != 0x85 && std.text.is_whitespace(c))
+}
+
+priv fn words(q: str) -> Vec<str> {
+    let terms: Vec<str> = []
+    let word = ""
+    let length: u64 = 0
+    for c in q.chars() {
+        if space(c) {
+            if length >= 3 { terms.push(word.clone()) }
+            word = ""
+            length = 0
+        } else {
+            std.text.push_char(mut word, c)
+            length += 1
+        }
+    }
+    if length >= 3 { terms.push(move word) }
+    terms
+}
+
+priv fn expression(terms: Vec<str>) -> str {
+    let quoted: Vec<str> = []
+    for term in terms {
+        let safe = term.replace("\"", "\"\"")
+        quoted.push("\"$safe\"")
+    }
+    std.text.join(quoted, " AND ")
+}
+
+priv fn units(text: str) -> u64 {
+    let count: u64 = 0
+    for c in text.chars() {
+        count += if c > 65535 { 2 } else { 1 }
+    }
+    count
+}
+
+priv fn lower(text: str) -> str {
+    let expanded = text.replace("İ", "i̇")
+    if !expanded.contains("Σ") { return std.text.lower(expanded) }
+    // JS folds the final sigma according to surrounding cased characters.
+    let out = ""
+    let previous_cased = false
+    let pending = false
+    let marks = ""
+    for c in expanded.chars() {
+        let lower_c = std.text.lower_char(c)
+        let cased = lower_c != std.text.upper_char(c)
+        if c == 39 || c == 46 || c == 58 || c == 8217 || (c >= 768 && c <= 879) {
+            if pending { std.text.push_char(mut marks, c) }
+            else { std.text.push_char(mut out, c) }
+            continue
+        }
+        if pending {
+            out.push(if cased { "σ" } else { "ς" })
+            out.push(marks)
+            marks = ""
+        }
+        pending = c == 931 && previous_cased
+        if !pending { std.text.push_char(mut out, lower_c) }
+        previous_cased = cased
+    }
+    if pending {
+        out.push("ς")
+        out.push(marks)
+    }
+    out
+}
+
+priv fn collapse(text: str) -> str {
+    let result = ""
+    let prev = false
+    for c in text.chars() {
+        if space(c) {
+            if !prev { result.push(" ") }
+            prev = true
+        } else {
+            std.text.push_char(mut result, c)
+            prev = false
+        }
+    }
+    result
+}
+
+@derive(Copy)
+priv struct Span { start: u64, end: u64 }
+priv struct Snippet { text: str, count: i64 }
+
+// JS measures the window in UTF-16. Keep source byte boundaries separately
+// because even a length-preserving fold can change the number of UTF-8 bytes.
+priv fn offsets(text: str) -> Vec<u64> {
+    let result: Vec<u64> = [0]
+    let offset: u64 = 0
+    for c in text.chars() {
+        if c > 65535 { result.push(offset) }
+        offset += if c < 128 { 1 } else if c < 2048 { 2 } else if c < 65536 { 3 } else { 4 }
+        result.push(offset)
+    }
+    result
+}
+
+priv fn snippet(text: str, terms: Vec<str>) -> Snippet {
+    let folded = lower(text)
+    let bounds = offsets(text)
+    let length = bounds.len() - 1
+    let spans: Vec<Span> = []
+    let longest: u64 = 0
+    let anchor = std.u64.MAX
+    for term in terms {
+        let needle = lower(term)
+        let width = units(needle)
+        let size = units(term)
+        let pos: u64 = 0
+        let index: u64 = 0
+        if size > longest { anchor = std.u64.MAX }
+        while pos < folded.len() {
+            let at = folded.find_from(needle, pos) ?? folded.len()
+            if at == folded.len() { break }
+            index += units(folded[pos..at])
+            if size > longest && pos == 0 { anchor = index }
+            spans.push(Span { start: index, end: index + width })
+            pos = at + needle.len()
+            index += width
+        }
+        longest = std.num.max(longest, size)
+    }
+    let count = spans.len().to_i64()
+    if spans.is_empty() || units(folded) != length {
+        return Snippet { text: text[0..bounds[std.num.min(length, 180)]].clone(), count }
+    }
+    spans.sort_by { a, b => a.start.cmp(b.start) }
+    let merged: Vec<Span> = []
+    let span = spans[0]
+    for item in spans {
+        if item.start <= span.end {
+            span.end = std.num.max(span.end, item.end)
+        } else {
+            merged.push(span)
+            span = item
+        }
+    }
+    merged.push(span)
+    let focus = merged[0]
+    for hit in merged {
+        if hit.start <= anchor && anchor < hit.end { focus = hit }
+    }
+    let start = std.num.max(focus.start, 90) - 90
+    let end = std.num.min(length, focus.end + 90)
+    if start > 0 {
+        for i in 0..20 {
+            if i > start {
+                start = 0
+                break
+            }
+            if text.byte(bounds[start - i]) == 32 {
+                start = start - i + 1
+                break
+            }
+        }
+    }
+    for i in end..std.num.min(length, end + 20) {
+        if text.byte(bounds[i]) == 32 {
+            end = i
+            break
+        }
+    }
+    let out = if start > 0 { "…" } else { "" }
+    let cursor = start
+    for hit in merged {
+        if hit.end <= start || hit.start >= end { continue }
+        let left = std.num.max(cursor, hit.start)
+        let right = std.num.min(hit.end, end)
+        out.push(text[bounds[cursor]..bounds[left]])
+        out.push("")
+        out.push(text[bounds[left]..bounds[right]])
+        out.push("")
+        cursor = right
+    }
+    out.push(text[bounds[cursor]..bounds[end]])
+    if end < length { out.push("…") }
+    Snippet { text: collapse(out), count }
+}

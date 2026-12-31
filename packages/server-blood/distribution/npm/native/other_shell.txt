@@ -1,0 +1,4 @@
+environment.helpers shell_helpers call
+environment.setup shell_setup call
+environment.plugin shell_plugin call
+environment.local shell_local call

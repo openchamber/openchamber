@@ -62,6 +62,7 @@ const context = (): NativeContext => {
         device: getDeviceInfo(),
         directory: '/project',
         sessionId: 'session',
+        agents: [{ name: 'build', displayName: 'Race Engineer', native: true }],
         settings: { timeFormatPreference: 'auto' },
         assistant: {
             controls: {
@@ -101,6 +102,29 @@ test('a mounted native footer recovers after the initial retries fail', async ()
         expect(requests).toBe(4);
         expect(mark()?.getAttribute('style')).toContain(`data:image/png;base64,${btoa('decoded mark')}`);
         expect(root.querySelector('use')).toBeNull();
+    } finally {
+        facts.dispose();
+        root.remove();
+    }
+});
+
+test('the footer names the agent the way the composer does, not by its runtime id', async () => {
+    const root = document.createElement('div');
+    document.body.append(root);
+    const facts = createAssistantFacts(root);
+    const agentText = () => root.querySelector('[data-fact-priority="1"]')?.textContent;
+    try {
+        facts.update({ provider: 'native-retry', agentName: 'build', timestamp: null }, context());
+        await settle();
+        expect(agentText()).toContain('Race Engineer');
+
+        facts.update({ provider: 'native-retry', agentName: 'plan', timestamp: null }, context());
+        await settle();
+        expect(agentText()).toContain('plan');
+
+        facts.update({ provider: 'native-retry', agentName: 'incident', timestamp: null }, context());
+        await settle();
+        expect(agentText()).toContain('incident');
     } finally {
         facts.dispose();
         root.remove();

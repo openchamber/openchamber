@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { format } from 'node:util';
-import { parseJsonFileText } from '@openchamber/web/server/lib/shared/json-values.js';
+import { parseJsonFileText } from '../../host-shared/lib/shared/json-values.js';
 import { applyLoginShellEnvironment } from '../login-shell-environment.mjs';
 import { createShellEnvironmentLoader } from '../shell-environment.mjs';
 import { backgroundServerBlockedReason } from './background.mjs';

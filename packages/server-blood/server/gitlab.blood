@@ -1,0 +1,698 @@
+namespace server
+
+// A local profile pins both the remote path and the numeric GitLab project.
+// Only numeric ids from that grant and validated request fields enter API paths.
+priv struct GlQuery {
+    priv route: str
+    priv pull: bool
+    priv number: u64
+    priv filter: str
+    priv page: u64
+    priv key: str
+    priv target: std.json.Value
+    priv payload: std.json.Value
+    priv note: u64
+    priv viewer_review: bool = false
+}
+
+priv fn gl_id(value: std.json.Value, key: str) -> u64 {
+    let id = (value.get(key) ?? .Null).as_u64() ?? 0
+    if id > 9007199254740991 { 0 } else { id }
+}
+
+priv fn gl_number(s: str) -> Option<u64> {
+    let n = std.num.parse_u64(s) ?? return .None
+    if n == 0 || n > 9007199254740991 || s != "$n" { return .None }
+    .Some(n)
+}
+
+priv fn gl_units(s: str) -> u64 {
+    let units: u64 = 0
+    for c in s.chars() { units += if c > 65535 { 2 } else { 1 } }
+    units
+}
+
+priv fn gl_names(v: std.json.Value, labels: bool) -> Option<Vec<str>> {
+    if !v.is_array() || v.len() > (if labels { 100 } else { 50 }) { return .None }
+    let names: Vec<str> = []
+    for i in 0..v.len() {
+        let name = (v.at(i) ?? .Null).as_str()?
+        if gl_units(name) > 256 || scm_key(name).is_empty() || name.contains(",") ||
+            (!labels && gl_number(name).is_none()) { return .None }
+        if !names.contains(name) { names.push(name.clone()) }
+    }
+    names.sort()
+    .Some(move names)
+}
+
+priv fn gl_payload(route: str, doc: std.json.Value) -> Option<std.json.Value> {
+    let obj = std.json.object()
+    let count = doc.len()
+    if route.ends_with("/state") {
+        let state = field_text(doc,"state")
+        if count != 10 || (state != "closed" && state != "open") { return .None }
+        obj.push("state_event",.Str(if state == "closed" { "close" } else { "reopen" }))
+    } else if route.ends_with("/labels") {
+        if count != 12 || gl_names(doc.get("add") ?? .Null,true).is_none() || gl_names(doc.get("remove") ?? .Null,true).is_none() { return .None }
+        let names = gl_names(doc.get("labels") ?? .Null,true)?
+        obj.push("labels",.Str(std.text.join(names,",")))
+    } else if route == "issues/assignees" || route == "pr/reviewers" {
+        if count != 10 { return .None }
+        let issue = route == "issues/assignees"
+        let names = gl_names(doc.get(if issue { "assignees" } else { "reviewers" }) ?? .Null,false)?
+        let ids: buf<std.json.Value> = std.buf.new()
+        for name in names { ids.push(std.json.Value.from_u64(gl_number(name)?)) }
+        obj.push(if issue { "assignee_ids" } else { "reviewer_ids" },.List { items: ids })
+    } else if route == "issues/update" {
+        let title = scm_key(field_text(doc,"title"))
+        if title.is_empty() || count < 10 || count > 11 { return .None }
+        obj.push("title",.Str(title))
+        if count == 11 { obj.push("description",.Str((doc.get("body") ?? .Null).as_str()?)) }
+    } else if route.ends_with("/comment/delete") {
+        if count != 10 { return .None }
+    } else {
+        let body = field_text(doc,"body")
+        if count != (if route.ends_with("/comment/update") { 11 } else { 10 }) || scm_key(body).is_empty() || gl_units(body) > 1000000 { return .None }
+        obj.push("body",.Str(body))
+    }
+    .Some(obj.finish())
+}
+
+priv fn gl_query(query: Map<str,str>, doc: std.json.Value, b: ScmBinding, route: str, write: bool) -> Option<GlQuery> {
+    let pull = route.starts_with("pr/") || route.starts_with("pulls/")
+    let number: u64 = 0
+    let filter = ""
+    let page: u64 = 1
+    let key = ""
+    let note: u64 = 0
+    let target = std.json.Value.Null
+    let payload = std.json.Value.Null
+    if write {
+        if query.len() != 1 { return .None }
+        if field_text(doc,"provider") != "gitlab" || field_text(doc,"instance") != b.instance ||
+            field_text(doc,"repositoryId") != b.repositoryId || field_text(doc,"directory") != b.directory ||
+            field_text(doc,"accountId") != b.accountId || field_text(doc,"primaryRemote") != b.primaryRemote ||
+            gl_id(doc,"bindingRevision") != b.bindingRevision { return .None }
+        target = doc.get("target") ?? return .None
+        let project = target.get("project") ?? return .None
+        if project.len() != 2 || field_text(project,"owner") != b.owner || field_text(project,"name") != b.repo ||
+            target.len() != (if pull { 5 } else { 2 }) { return .None }
+        if pull {
+            for name in ["head","base","headSha"] {
+                if scm_key(field_text(target,name)).is_empty() { return .None }
+            }
+        }
+        number = gl_id(target,"number")
+        key = scm_key(field_text(doc,"idempotencyKey"))
+        if key.is_empty() || gl_units(key) > 256 || number == 0 { return .None }
+        if route.contains("/comment/") { note = gl_number(field_text(doc,"commentId"))? }
+        payload = gl_payload(route,doc)?
+    } else {
+        if query.lookup("directory")? != b.directory || query.lookup("repositoryId")? != b.repositoryId ||
+            query.lookup("accountId")? != b.accountId || query.lookup("primaryRemote")? != b.primaryRemote ||
+            gl_number(query.lookup("bindingRevision")?)? != b.bindingRevision { return .None }
+        let expected: u64 = 6
+        if route == "pr/status" {
+            filter = query.lookup("branch")?
+            if filter.len() > 1024 || filter.is_empty() || filter != scm_key(filter) { return .None }
+            expected += 1
+            if query.lookup("force") is .Some(force) {
+                if force != "1" && force != "true" { return .None }
+                expected += 1
+            }
+        } else if route.ends_with("/list") {
+            page = gl_number(query.lookup("page") ?? "1")?
+            if query.contains("page") { expected += 1 }
+            let state = query.lookup("state") ?? "open"
+            if query.contains("state") { expected += 1 }
+            let status = match state {
+                "open" => "opened",
+                "closed" => "closed",
+                "merged" => if pull { "merged" } else { "closed" },
+                "all" => "all",
+                _ => return .None,
+            }
+            let scope = match query.lookup("people") ?? "any" {
+                "created" => "created_by_me", "assigned" => "assigned_to_me", _ => "all",
+            }
+            if query.contains("people") { expected += 1 }
+            filter = "?page=$page&per_page=20&state=$status&scope=$scope&with_labels_details=true"
+            if query.lookup("query") is .Some(search) {
+                expected += 1
+                if !search.trim().is_empty() { filter.push("&search=${gr_encoded(search.trim())}") }
+            }
+            if query.lookup("labels") is .Some(text) {
+                let labels = std.json.decode<Vec<str>>(text) ?? return .None
+                for label in labels { if label.contains(",") { return .None } }
+                expected += 1
+                filter.push("&labels=${gr_encoded(std.text.join(labels,","))}")
+            }
+            if pull { filter.push("&order_by=updated_at&sort=desc") }
+        } else {
+            if route == "issues/get" || route == "issues/comments" || route == "pulls/context" || route == "pr/review/state" {
+                number = gl_number(query.lookup("number")?)?
+                expected += 1
+            }
+            if route == "pulls/context" {
+                for flag in ["diff","checkDetails","timeline","references"] {
+                    if query.lookup(flag) is .Some(value) {
+                        if value != "1" { return .None }
+                        expected += 1
+                        filter.push(flag)
+                    }
+                }
+            }
+            if query.contains("owner") || route == "pr/review/state" || route == "repo/branches" || route.starts_with("references/") {
+                if query.lookup("owner")? != b.owner || query.lookup("repo")? != b.repo { return .None }
+                expected += 2
+            }
+        }
+        if expected != query.len() { return .None }
+    }
+    .Some(GlQuery { route: route.clone(), pull, number, filter, page, key, target, payload, note,
+        viewer_review: route == "pulls/list" && query.lookup("people") == .Some("reviewRequested") })
+}
+
+priv fn gl_identity(g: ScmGrant) -> std.json.ObjectBuilder {
+    let obj = std.json.object()
+    obj.push("provider",.Str("gitlab"))
+    obj.push("instance",.Str(g.binding.instance.clone()))
+    obj
+}
+
+priv fn gl_copy(mut obj: std.json.ObjectBuilder, row: std.json.Value, key: str, name: str) {
+    let text = field_text(row,key)
+    if !text.is_empty() { obj.push(name,.Str(text)) }
+}
+
+priv fn gl_project(g: ScmGrant, raw: std.json.Value) -> Option<std.json.Value> {
+    let b = g.binding
+    let path = "${b.owner}/${b.repo}"
+    let url = "${b.instance}/$path"
+    if gl_id(raw,"id") != g.projectId || field_text(raw,"path_with_namespace") != path || field_text(raw,"web_url") != url { return .None }
+    let obj = gl_identity(g)
+    obj.push("id",.Str("${g.projectId}"))
+    obj.push("owner",.Str(b.owner.clone()))
+    obj.push("name",.Str(b.repo.clone()))
+    obj.push("url",.Str(url.clone()))
+    obj.push("remoteName",.Str(b.primaryRemote.clone()))
+    if !(raw.get("http_url_to_repo") ?? .Null).is_null() {
+        if field_text(raw,"http_url_to_repo") != "$url.git" { return .None }
+        obj.push("cloneUrl",.Str("$url.git"))
+    }
+    if !(raw.get("ssh_url_to_repo") ?? .Null).is_null() {
+        let ssh = field_text(raw,"ssh_url_to_repo")
+        if up_gitlab_project(b,raw).is_none() { return .None }
+        obj.push("sshUrl",.Str(ssh))
+    }
+    gl_copy(mut obj,raw,"default_branch","defaultBranch")
+    .Some(obj.finish())
+}
+
+priv fn gl_access(mut obj: std.json.ObjectBuilder, project: std.json.Value, pull: bool) {
+    let permissions = project.get("permissions") ?? .Null
+    let level: u64 = 0
+    for role in ["project_access","group_access"] {
+        level = std.num.max(level,gl_id(permissions.get(role) ?? .Null,"access_level"))
+    }
+    if level != 0 {
+        if pull { obj.push("branchWriteAccess",.Bool(level >= 30)) }
+        else { obj.push("writeAccess",.Bool(level >= 15)) }
+    }
+}
+
+priv fn gl_user(g: ScmGrant, row: std.json.Value, choice: bool = false) -> Option<std.json.Value> {
+    let id = gl_id(row,"id")
+    let login = field_text(row,"username")
+    if id == 0 || scm_key(login).is_empty() { return .None }
+    let obj = if choice { std.json.object() } else { gl_identity(g) }
+    obj.push("id",.Str("$id"))
+    obj.push(if choice { "login" } else { "username" },.Str(login))
+    gl_copy(mut obj,row,"avatar_url","avatarUrl")
+    if !choice {
+        gl_copy(mut obj,row,"name","name")
+        gl_copy(mut obj,row,if field_text(row,"public_email").is_empty() { "email" } else { "public_email" },"email")
+    }
+    .Some(obj.finish())
+}
+
+priv fn gl_labels(rows: std.json.Value) -> Option<std.json.Value> {
+    let items: buf<std.json.Value> = std.buf.new()
+    if !rows.is_array() && !rows.is_null() { return .None }
+    for i in 0..rows.len() {
+        let row = rows.at(i) ?? return .None
+        let name = row.as_str() ?? field_text(row,"name")
+        if scm_key(name).is_empty() { return .None }
+        let obj = std.json.object()
+        obj.push("name",.Str(name))
+        if !(row.get("color") ?? .Null).is_null() {
+            let color = field_text(row,"color")
+            if scm_key(color).is_empty() { return .None }
+            obj.push("color",.Str(if color.starts_with("#") { color[1..].clone() } else { color.clone() }))
+        }
+        items.push(obj.finish())
+    }
+    .Some(.List { items })
+}
+
+// Only a read may show a request from a fork. Writes stay on this project.
+priv fn gl_item(g: ScmGrant, project: std.json.Value, row: std.json.Value, pull: bool,
+    detail: std.json.Value = .Null, fork: bool = false) -> Option<std.json.Value> {
+    let number = gl_id(row,"iid")
+    let title = field_text(row,"title")
+    let kind = if pull { "merge_requests" } else { "issues" }
+    let url = "${field_text(project,"url")}/-/$kind/$number"
+    if number == 0 || scm_key(title).is_empty() || field_text(row,"web_url") != url ||
+        (row.get_view("project_id").is_some() && gl_id(row,"project_id") != g.projectId) { return .None }
+    let state = match field_text(row,"state") {
+        "opened" | "open" | "locked" => "open",
+        "closed" => "closed",
+        "merged" if pull => "merged",
+        _ => return .None,
+    }
+    let obj = gl_identity(g)
+    obj.push("id",.Str("${g.projectId}#$number"))
+    obj.push("number",std.json.Value.from_u64(number))
+    obj.push("project",project)
+    obj.push("url",.Str(url))
+    obj.push("title",.Str(title))
+    obj.push("state",.Str(state))
+    if (row.get("description") ?? .Null).as_str() is .Some(body) { obj.push("body",.Str(body.clone())) }
+    if !(row.get("author") ?? .Null).is_null() { obj.push("author",gl_user(g,row.get("author") ?? .Null)?) }
+    obj.push("labels",gl_labels(row.get("labels") ?? .Null)?)
+    gl_copy(mut obj,row,"created_at","createdAt")
+    gl_copy(mut obj,row,"updated_at","updatedAt")
+    if pull {
+        let source = gl_id(row,"source_project_id")
+        if gl_id(row,"target_project_id") != g.projectId || source == 0 || (!fork && source != g.projectId) ||
+            field_text(row,"source_branch").is_empty() || field_text(row,"target_branch").is_empty() { return .None }
+        let draft = (row.get("draft") ?? .Null).as_bool() ?? (row.get("work_in_progress") ?? .Null).as_bool()?
+        obj.push("draft",.Bool(draft || (row.get("work_in_progress") ?? .Null) == .Bool(true)))
+        gl_copy(mut obj,row,"source_branch","head")
+        gl_copy(mut obj,row,"target_branch","base")
+        gl_copy(mut obj,row,"sha","headSha")
+        gl_copy(mut obj,row.get("references") ?? .Null,"full","headLabel")
+        let status = if field_text(row,"detailed_merge_status").is_empty() { field_text(row,"merge_status") } else { field_text(row,"detailed_merge_status") }
+        if !status.is_empty() {
+            obj.push("mergeable",.Bool(status == "mergeable" || status == "can_be_merged"))
+            obj.push("mergeableState",.Str(status))
+        }
+    } else {
+        let issue_type = field_text(row,"issue_type")
+        if issue_type == "incident" || issue_type == "test_case" { return .None }
+        if !(row.get("assignees") ?? .Null).is_null() {
+            let people = row.get("assignees") ?? return .None
+            if !people.is_array() { return .None }
+            let items: buf<std.json.Value> = std.buf.new()
+            for i in 0..people.len() { items.push(gl_user(g,people.at(i) ?? .Null)?) }
+            obj.push("assignees",.List { items })
+        }
+        gl_access(mut obj,detail,false)
+    }
+    .Some(obj.finish())
+}
+
+priv struct GlPage {
+    priv doc: std.json.Value
+    priv more: bool
+}
+
+// An answer with another page is incomplete unless the caller asks for pages.
+priv fn gl_call(g: ScmGrant, path: str, method: http.Method, data: std.json.Value,
+    dir: std.os.DirFd, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> Option<std.json.Value>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let page = gl_page(g,path,method,data,dir,config,meta,pages)?
+    if page.more { return .None }
+    .Some(move page.doc)
+}
+
+// The path already carries per_page. Web reads at most 2000 rows of one collection and then refuses the list.
+priv fn gl_collect(g: ScmGrant, path: str, size: u64, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<std.json.Value>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let rows: buf<std.json.Value> = std.buf.new()
+    let number: u64 = 1
+    let complete = false
+    while !complete && (number - 1) * size < 2000 {
+        let page = gl_page(g,"$path&page=$number",.Get,.Null,dir,config,meta,pages)?
+        if !page.doc.is_array() || page.doc.len() > size { return .None }
+        for i in 0..page.doc.len() { rows.push(page.doc.at(i) ?? return .None) }
+        complete = !page.more
+        number += 1
+    }
+    if !complete { return .None }
+    .Some(.List { items: rows })
+}
+
+priv fn gl_current(g: ScmGrant, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> bool
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    if !repo_live(config,meta,pages) || !writer_dir(config,dir) { return false }
+    if !config.scm_fixture { return so_access(g,dir,config).is_some() }
+    if !scm_bound(config,g.binding) { return false }
+    let raw = result_raw(dir,"scm-local-account.json") ?? return false
+    answer_unique(std.json.Value.parse(raw) ?? return false) &&
+        std.json.encode(std.json.decode<ScmGrant>(raw) ?? return false) == std.json.encode(g)
+}
+
+priv fn gl_page(g: ScmGrant, path: str, method: http.Method, data: std.json.Value,
+    dir: std.os.DirFd, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>)
+    -> Option<GlPage>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let refused: u64 = 0
+    gl_exchange(g,path,method,data,dir,config,meta,pages,mut refused)
+}
+
+priv fn gl_exchange(g: ScmGrant, path: str, method: http.Method, data: std.json.Value,
+    dir: std.os.DirFd, config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut refused: u64)
+    -> Option<GlPage>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let b = g.binding
+    let url = if path == "viewer" && method == .Get { "${b.instance}/api/v4/user" }
+        else if path == "/api/graphql" && method == .Post { "${b.instance}/api/graphql" }
+        else { "${b.instance}/api/v4/projects/$path" }
+    let request = http.ClientRequest.new(method,url)
+    if method == .Put || method == .Post { request = request.with_json_body(std.json.encode(data)) }
+    if !gl_current(g,dir,config,meta,pages) { return .None }
+    let reply = so_send(g,dir,config,request.with_max_response_bytes(1048576).with_timeout(http.ClientTimeout {
+        total_ms: 5000, connect_ms: 1000, headers_ms: 4000
+    })) ?? return .None
+    if reply.status >= 400 && reply.status < 500 { refused = reply.status.to_u64() }
+    if reply.status < 200 || reply.status >= 300 { return .None }
+    let more = !(reply.headers.get("x-next-page") ?? "").is_empty() ||
+        (reply.headers.get("link") ?? "").contains("rel=\"next\"")
+    if method == .Delete {
+        if reply.status != 204 { return .None }
+        return .Some(GlPage { doc: .Null, more })
+    }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .None
+    if !answer_unique(doc) { return .None }
+    .Some(GlPage { doc, more })
+}
+
+priv fn gl_ok(doc: std.json.Value) -> ScmReply {
+    ScmReply { status: 200, json: std.json.encode(doc) }
+}
+
+priv fn gl_read(q: GlQuery, g: ScmGrant, project: std.json.Value, raw: std.json.Value, dir: std.os.DirFd,
+    config: Access, meta: http.RequestMeta, pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> Option<ScmReply>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let obj = std.json.object()
+    let kind = if q.pull { "merge_requests" } else { "issues" }
+    let root = "${g.projectId}"
+    if q.route == "pr/status" {
+        return gl_status(g,project,q.filter,dir,config,meta,pages)
+    }
+    if q.number == 0 {
+        let suffix = match q.route {
+            "repo/branches" => "repository/branches?per_page=100",
+            "references/labels" => "labels?per_page=100",
+            "references/reviewers" => "members/all?per_page=100",
+            _ => "$kind${q.filter}",
+        }
+        if q.viewer_review {
+            let user = gl_call(g,"viewer",.Get,.Null,dir,config,meta,pages)?
+            let login = field_text(user,"username")
+            if login.is_empty() || "${g.binding.instance}#${gl_id(user,"id")}" != g.providerUserId { return .None }
+            suffix.push("&reviewer_username=${gr_encoded(login)}")
+        }
+        if q.route == "repo/branches" {
+            let branches = gl_collect(g,"$root/$suffix",100,dir,config,meta,pages)?
+            return .Some(ScmReply { status: 200, json: scm_branches("gitlab",std.json.encode(branches))? })
+        }
+        // The pickers offer the first hundred entries, as web does.
+        let page = gl_page(g,"$root/$suffix",.Get,.Null,dir,config,meta,pages)?
+        let more = page.more
+        let rows = page.doc.clone()
+        if !rows.is_array() || rows.len() > 100 { return .None }
+        if q.route.starts_with("references/") {
+            obj.push("connected",.Bool(true))
+            if q.route == "references/labels" {
+                obj.push("items",gl_labels(rows)?)
+            } else {
+                let items: buf<std.json.Value> = std.buf.new()
+                for i in 0..rows.len() {
+                    let row = rows.at(i) ?? return .None
+                    if field_text(row,"state") == "active" { items.push(gl_user(g,row,true)?) }
+                }
+                obj.push("items",.List { items })
+            }
+        } else {
+            if rows.len() > 20 { return .None }
+            let items: buf<std.json.Value> = std.buf.new()
+            for i in 0..rows.len() {
+                let row = rows.at(i) ?? return .None
+                let t = field_text(row,"issue_type")
+                if !q.pull && (t == "incident" || t == "test_case") { continue }
+                items.push(gl_item(g,project,row,q.pull,.Null,true)?)
+            }
+            obj.push("page",std.json.Value.from_u64(q.page))
+            obj.push("hasMore",.Bool(more))
+            obj.push("items",.List { items })
+        }
+        return .Some(gl_ok(obj.finish()))
+    }
+    let path = "$root/$kind/${q.number}"
+    let row = gl_call(g,path,.Get,.Null,dir,config,meta,pages)?
+    if gl_id(row,"iid") != q.number { return .None }
+    // The context has no source project to show for a fork, so it stays refused.
+    let item = gl_item(g,project,row,q.pull,raw,q.route == "pr/review/state")?
+    if q.route == "pr/review/state" {
+        return gl_review(g,path,row,dir,config,meta,pages)
+    }
+    if q.route == "issues/get" { return .Some(gl_ok(item)) }
+    // Discussions hold the same notes and also say which thread each one is in.
+    let timeline = q.pull && q.filter.contains("timeline")
+    let source = if timeline { "discussions" } else { "notes" }
+    let notes = gl_collect(g,"$path/$source?per_page=100",100,dir,config,meta,pages)?
+    if timeline {
+        let head = field_text(change_field(row,"diff_refs"),"head_sha")
+        if head.is_empty() { head = field_text(row,"sha") }
+        notes = gl_thread_notes(notes,head)?
+    }
+    let mapped = gl_notes(g,notes,field_text(item,"url"))?
+    if !q.pull {
+        if mapped.review.len() > 0 { return .None }
+        return .Some(gl_ok(mapped.issue))
+    }
+    let ci = gl_checks(g,row,q.filter.contains("checkDetails"),dir,config,meta,pages)
+    let diffs = if q.filter.contains("diff") {
+        gl_collect(g,"$path/diffs?per_page=30",30,dir,config,meta,pages)?
+    } else { std.json.Value.List { items: std.buf.new() } }
+    gl_files(mut obj,diffs)?
+    // An unread stack is left out. It does not hide the merge request.
+    if gl_chain(g,row,field_text(raw,"default_branch"),dir,config,meta,pages) is .Some(stack) { obj.push("stack",stack) }
+    obj.push("identity",gl_identity(g).finish())
+    obj.push("project",project)
+    obj.push("canDismissReviews",.Bool(field_text(item,"state") == "open"))
+    obj.push("changeRequest",item)
+    obj.push("issueComments",mapped.issue)
+    obj.push("reviewComments",mapped.review)
+    obj.push("verdicts",mapped.verdicts)
+    obj.push("reviewers",gl_people(g,change_field(row,"reviewers")))
+    obj.push("ci",ci)
+    gl_access(mut obj,raw,true)
+    if timeline {
+        gl_timeline(mut obj,g,path,dir,config,meta,pages)?
+        if q.filter.contains("references") { gl_references(mut obj,g.binding,notes) }
+    }
+    // A revoked grant looks like a failed optional read. Check it once more.
+    if !gl_current(g,dir,config,meta,pages) { return .None }
+    .Some(gl_ok(obj.finish()))
+}
+
+priv fn gl_matches(q: GlQuery, item: std.json.Value) -> bool {
+    if gl_id(item,"number") != q.number { return false }
+    if q.pull {
+        for key in ["head","base","headSha"] {
+            if field_text(item,key) != field_text(q.target,key) { return false }
+        }
+    }
+    true
+}
+
+priv fn gl_state(q: GlQuery) -> str {
+    if field_text(q.payload,"state_event") == "close" { "closed" } else { "open" }
+}
+
+priv fn gl_receipt(g: ScmGrant, q: GlQuery, replay: bool) -> ScmReply {
+    let b = g.binding
+    let actor = gl_identity(g)
+    actor.push("providerAccountId",.Str(g.providerUserId.clone()))
+    let project = std.json.object()
+    project.push("id",.Str("${g.projectId}"))
+    project.push("owner",.Str(b.owner.clone()))
+    project.push("name",.Str(b.repo.clone()))
+    let target = std.json.object()
+    target.push("repositoryId",.Str(b.repositoryId.clone()))
+    target.push("bindingRevision",std.json.Value.from_u64(b.bindingRevision))
+    target.push("primaryRemote",.Str(b.primaryRemote.clone()))
+    target.push("project",project.finish())
+    target.push("number",std.json.Value.from_u64(q.number))
+    if q.pull {
+        for key in ["head","base","headSha"] { gl_copy(mut target,q.target,key,key) }
+    }
+    let result = std.json.object()
+    if q.route.ends_with("/state") { result.push("state",.Str(gl_state(q))) }
+    let receipt = std.json.object()
+    receipt.push("actor",actor.finish())
+    receipt.push("target",target.finish())
+    receipt.push("result",result.finish())
+    receipt.push("replayed",.Bool(replay))
+    receipt.push("status",.Str("succeeded"))
+    gl_ok(receipt.finish())
+}
+
+priv fn gl_applied(q: GlQuery, g: ScmGrant, project: std.json.Value, row: std.json.Value) -> bool {
+    if q.route.ends_with("/delete") { return row.is_null() }
+    if q.route.ends_with("/comment") { return gl_id(row,"id") > 0 }
+    if q.note > 0 { return gl_id(row,"id") == q.note && field_text(row,"body") == field_text(q.payload,"body") }
+    let item = gl_item(g,project,row,q.pull) ?? return false
+    if !gl_matches(q,item) { return false }
+    if q.route.ends_with("/state") { return field_text(item,"state") == gl_state(q) }
+    if q.route == "issues/update" {
+        return field_text(item,"title") == field_text(q.payload,"title") &&
+            (q.payload.get_view("description").is_none() || field_text(item,"body") == field_text(q.payload,"description"))
+    }
+    if q.route.ends_with("/labels") {
+        let labels = item.get("labels") ?? return false
+        let names: Vec<str> = []
+        for i in 0..labels.len() {
+            let name = field_text(labels.at(i) ?? .Null,"name")
+            if name.contains(",") { return false }
+            names.push(name.clone())
+        }
+        names.sort()
+        return std.text.join(names,",") == field_text(q.payload,"labels")
+    }
+    let people = row.get(if q.pull { "reviewers" } else { "assignees" }) ?? return false
+    let ids = q.payload.get(if q.pull { "reviewer_ids" } else { "assignee_ids" }) ?? return false
+    if !people.is_array() || people.len() != ids.len() { return false }
+    for i in 0..ids.len() {
+        let id = (ids.at(i) ?? .Null).as_u64() ?? return false
+        let found = false
+        for j in 0..people.len() {
+            if gl_id(people.at(j) ?? .Null,"id") == id { found = true }
+        }
+        if !found { return false }
+    }
+    true
+}
+
+priv fn gl_execute(req: http.Request, dir: std.os.DirFd, config: Access, meta: http.RequestMeta,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> ScmReply
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process, http.Client } {
+    let denied = scm_error(401,"SOURCE_CONTROL_ACCOUNT_UNAVAILABLE")
+    let mismatch = scm_error(409,"SOURCE_CONTROL_BINDING_CONTEXT_MISMATCH")
+    let failed = scm_error(502,"MALFORMED_PROVIDER_RESPONSE")
+    let busy = scm_error(503,"SOURCE_CONTROL_MUTATIONS_UNAVAILABLE")
+    let unknown = scm_error(409,"SOURCE_CONTROL_MUTATION_OUTCOME_UNKNOWN")
+    let write = req.method() == .Post
+    let invalid = scm_error(400,if write { "INVALID_SOURCE_CONTROL_MUTATION_CONTEXT" } else { "INVALID_SOURCE_CONTROL_READ_CONTEXT" })
+    let path = std.text.from_utf8_slice(req.path()) ?? return invalid
+    let prefix = "/api/source-control/gitlab/"
+    if !path.starts_with(prefix) { return invalid }
+    let route = path[prefix.len()..].clone()
+    let g = so_grant(so_input(req,"gitlab") ?? return invalid,dir,config) ?? return denied
+    let b = g.binding
+    if b.provider != "gitlab" ||
+        !g.ready || g.credentialRevision == 0 || g.projectId == 0 || g.projectId > 9007199254740991 ||
+        b.accountId.is_empty() || b.bindingRevision == 0 || !scm_project_part(b.repo) { return denied }
+    for part in b.owner.split("/") { if !scm_project_part(part) { return denied } }
+    let actor = g.providerUserId.split("#")
+    if actor.len() != 2 || actor[0] != b.instance || gl_number(actor[1]).is_none() { return denied }
+    let query = so_list(req) ?? return invalid
+    let doc = if write { request_body(std.json.Value.parse_bytes(req.body_bytes()) ?? return invalid) } else { std.json.Value.Null }
+    if !answer_unique(doc) { return invalid }
+    let revision = if write { gl_id(doc,"bindingRevision") } else { gl_number(query.lookup("bindingRevision") ?? "") ?? 0 }
+    if revision == 0 { return invalid }
+    if revision != b.bindingRevision { return scm_error(409,"SOURCE_CONTROL_BINDING_STALE") }
+    if (query.lookup("instance") ?? "") != b.instance || !gl_current(g,dir,config,meta,pages) { return mismatch }
+    let q = gl_query(query,doc,b,route,write) ?? return invalid
+    let file = "scm-local-ledger.json"
+    let ledger: Vec<ScmRow> = []
+    let previous = ""
+    let key = fetch_digest(q.key)
+    let coords: Vec<str> = [field_text(q.target,"head"),field_text(q.target,"base"),field_text(q.target,"headSha")]
+    let digest = fetch_digest("${std.json.encode(g)}\0$route\0${q.number}\0${std.json.encode(coords)}\0${q.note}\0${std.json.encode(q.payload)}")
+    if write {
+        if !g.writable { return scm_error(403,"METHOD_NOT_ALLOWED") }
+        previous = result_raw(dir,file) ?? return busy
+        ledger = so_ledger(previous) ?? return busy
+        if ledger.len() > 4096 { return busy }
+        for row in ledger {
+            if row.key == key {
+                if scm_refusal(row,digest) is .Some(error) { return error }
+                if row.digest != digest { return scm_error(409,"SOURCE_CONTROL_MUTATION_CONFLICT") }
+                if row.succeeded { return gl_receipt(g,q,true) }
+                return unknown
+            }
+        }
+        if ledger.len() == 4096 { return busy }
+    }
+    let encoded = ""
+    std.enc.push_percent(mut encoded,"${b.owner}/${b.repo}",.Component)
+    let info = gl_call(g,encoded,.Get,.Null,dir,config,meta,pages) ?? return failed
+    if !write && route == "repo/upstream" {
+        return ScmReply { status: 200, json: up_gitlab(g,info,dir,config,meta,pages) ?? return failed }
+    }
+    let project = gl_project(g,info) ?? return failed
+    if !write { return gl_read(q,g,project,info,dir,config,meta,pages) ?? failed }
+    let kind = if q.pull { "merge_requests" } else { "issues" }
+    let endpoint = "${g.projectId}/$kind/${q.number}"
+    let current = gl_call(g,endpoint,.Get,.Null,dir,config,meta,pages) ?? return failed
+    let item = gl_item(g,project,current,q.pull) ?? return failed
+    if !gl_matches(q,item) { return scm_error(409,"SOURCE_CONTROL_MUTATION_TARGET_MISMATCH") }
+    let method = http.Method.Put
+    if q.note > 0 {
+        endpoint.push("/notes/${q.note}")
+        let note = gl_call(g,endpoint,.Get,.Null,dir,config,meta,pages) ?? return failed
+        if gl_id(note,"id") != q.note || gl_id(note,"noteable_iid") != q.number ||
+            field_text(note,"noteable_type") != (if q.pull { "MergeRequest" } else { "Issue" }) ||
+            gl_id(note.get("author") ?? .Null,"id") != (gl_number(actor[1]) ?? 0) { return mismatch }
+        if route.ends_with("/delete") { method = .Delete }
+    } else if route.ends_with("/comment") {
+        endpoint.push("/notes")
+        method = .Post
+    }
+    ledger.push(ScmRow { key, digest, succeeded: false })
+    let reserved = std.json.encode(ledger)
+    if !checkpoint(dir,config,file,previous,reserved) { return busy }
+    let refused: u64 = 0
+    let answer = gl_exchange(g,endpoint,method,q.payload,dir,config,meta,pages,mut refused)
+    if refused != 0 { return scm_refused(dir,config,reserved,mut ledger,refused) }
+    let .Some(page) = answer else { return unknown }
+    if page.more || !gl_applied(q,g,project,page.doc) { return unknown }
+    let last = ledger.len() - 1
+    ledger[last].succeeded = true
+    if !checkpoint(dir,config,file,reserved,std.json.encode(ledger)) { return unknown }
+    gl_receipt(g,q,false)
+}
+
+priv fn gl_http(req: http.Request, meta: http.RequestMeta, original: Access,
+    pages: std.sync.Shared<std.sync.Mutex<Pages>>) -> http.Response
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, ocrepo.Native, FetchNative, std.sys.Env, std.sys.Process,
+        std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+    let config = so_scope(original)
+    if !repo_live(config,meta,pages) || !request_header(req,config) { return problem(403,"Repository access denied") }
+    let dir = std.os.DirFd.open_dir(config.profile.path) ?? return problem(503,"Profile unavailable")
+    defer dir.close_quiet()
+    let name = "scm-local.lock"
+    let flags = std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_RDWR
+    let fd = dir.open_at_bytes(std.bytes.of_str(name),flags | std.os.O_CREAT,0o600) ?? return problem(401,"Account unavailable")
+    defer std.os.close_quiet(move fd)
+    std.os.flock(fd,.ExclusiveNonBlocking) ?? return problem(503,"Source control busy")
+    let st = fd.fstat() ?? return problem(503,"Profile unavailable")
+    let pin = Profile { path: name.clone(), dev: std.sys.stat_dev(st), inode: std.sys.stat_ino(st) }
+    if !writer_stat(st,pin) || !writer_dir(config,dir) ||
+        !writer_stat(dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW) ?? return problem(503,"Profile unavailable"),pin) {
+        return problem(503,"Profile unavailable")
+    }
+    let local = so_local(req,config) || config.scm_fixture
+    let result = provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: local, allow_private_ips: local }) } {
+        if req.route_id == 716 { return gl_upload(req,dir,config,meta,pages) }
+        gl_execute(req,dir,config,meta,pages)
+    }
+    json(result.status.to_u16(),move result.json)
+}

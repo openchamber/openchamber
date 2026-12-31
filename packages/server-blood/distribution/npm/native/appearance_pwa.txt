@@ -1,0 +1,6 @@
+appearance.pwaSessions appearance_pwa_sessions call
+appearance.pwaShortcuts appearance_pwa_shortcuts call
+appearance.pwaManifest appearance_pwa_manifest call
+appearance.themePath appearance_theme_path call
+appearance.themeLayer appearance_theme_layer call
+appearance.plainJson appearance_plain_json call

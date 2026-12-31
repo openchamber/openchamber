@@ -1,0 +1,229 @@
+namespace core
+
+priv fn memory_limit(c: Call, scope: u64) -> f64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_is(c.env, scope, "global")? { 60.0 } else { 200.0 }
+}
+
+priv fn memory_kind(c: Call, value: u64) -> bool needs { core.napi.Napi } fails { core.napi.Thrown } {
+    core.napi.js_is(c.env, value, "fact")? || core.napi.js_is(c.env, value, "preference")? || core.napi.js_is(c.env, value, "reference")?
+}
+
+priv fn memory_field(c: Call, input: u64, key: str, edit: bool) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let value = event_field(c, input, key)?
+    if !delta_string(c, value)? { return c.string("")? }
+    if key == "title" && !edit { value = c.method(value, "trim", [])? }
+    let limit = if key == "title" { 60.0 } else { 2000.0 }
+    let clipped = c.method(value, "slice", [c.number(0.0)?, c.number(limit)?])?
+    if key == "title" && !edit { return clipped }
+    c.method(clipped, "trim", [])?
+}
+
+pub fn core_memory_input(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let input = c.arg(0)
+    let edit = core.napi.js_is_true(c.env, c.arg(1))?
+    let out = c.object()?
+    let size = delta_count(c, wire_trim(c, input, "body")?, "length")?
+    if size > 2000.0 {
+        let n = size.to_u64()
+        return mcp_refuse(c, "body holds at most 2000 characters, and this one is ${n}")?
+    }
+    for key in ["title", "body"] {
+        if edit && !delta_string(c, event_field(c, input, key)?)? { continue }
+        let field = memory_field(c, input, key, edit)?
+        if !event_text(c, field)? { return mcp_refuse(c, "${key} is required")? }
+        c.set(out, key, field)?
+    }
+    let kind = event_field(c, input, "type")?
+    if memory_kind(c, kind)? { c.set(out, "type", kind)? }
+    if folder_keys(c, out)?.is_empty() { return mcp_refuse(c, "title, body or type is required")? }
+    let session = wire_trim(c, input, "sessionId")?
+    if !edit && event_text(c, session)? { c.set(out, "sessionId", session)? }
+    out
+}
+
+priv fn memory_text(c: Call, row: u64, sep: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.method(c.get(row, "title")?, "concat", [c.string(sep)?, c.get(row, "body")?])?
+}
+
+priv fn memory_flag(c: Call, row: u64, detect: u64) needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let pattern = c.call(detect, c.undefined(), [memory_text(c, row, "\n")?])?
+    if event_text(c, pattern)? { c.set(row, "flagged", c.boolean(true))? }
+    else if core_has(c, row, "flagged")? {
+        let _ = c.method(core.napi.js_global(c.env, "Reflect")?, "deleteProperty", [row, c.string("flagged")?])?
+    }
+}
+
+priv fn memory_entry(c: Call, input: u64, id: u64, now: u64, detect: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = c.object()?
+    c.set(row, "id", id)?
+    for key in ["title", "body"] {
+        let value = memory_field(c, input, key, false)?
+        if !event_text(c, value)? { return c.null() }
+        c.set(row, key, value)?
+    }
+    let kind = c.get(input, "type")?
+    c.set(row, "type", if memory_kind(c, kind)? { kind } else { c.string("fact")? })?
+    let time = now
+    for key in ["createdAt", "updatedAt"] {
+        let value = c.get(input, key)?
+        if stream_number(c, value, -1.0)? >= 0.0 { time = value }
+        c.set(row, key, time)?
+    }
+    memory_flag(c, row, detect)?
+    let session = wire_trim(c, input, "sessionId")?
+    if event_text(c, session)? { c.set(row, "sessionId", session)? }
+    row
+}
+
+pub fn core_memory_clean(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let seen = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    let limit = memory_limit(c, c.arg(2))?
+    let rows = Vec.new<u64>()
+    for input in folder_rows(c, c.arg(0))? {
+        if rows.len().to_f64() >= limit { break }
+        let id = wire_trim(c, input, "id")?
+        if !event_text(c, id)? || folder_has(c, seen, id)? { continue }
+        let row = memory_entry(c, input, id, c.arg(1), c.arg(3))?
+        if missing_value(c, row)? { continue }
+        let _ = c.method(seen, "add", [id])?
+        rows.push(row)
+    }
+    c.method(core.napi.js_list(c.env, rows)?, "sort", [c.arg(4)])?
+}
+
+priv fn memory_tokens(c: Call, row: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let words = c.method(memory_text(c, row, " ")?, "toLowerCase", [])?
+    let tokens = core.napi.js_new(c.env, core.napi.js_global(c.env, "Set")?, [])?
+    for word in folder_rows(c, c.method(words, "split", [c.arg(6)])?)? {
+        if delta_count(c, word, "length")? < 3.0 { continue }
+        match c.text(word)? {
+            "and" | "are" | "but" | "for" | "from" | "has" | "have" | "into" | "its" | "not" | "that" |
+            "the" | "their" | "them" | "they" | "this" | "was" | "were" | "when" | "with" => continue,
+            _ => { let _ = c.method(tokens, "add", [word])? },
+        }
+    }
+    tokens
+}
+
+priv fn memory_best(c: Call, rows: u64, input: u64, related: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let title = c.method(c.get(input, "title")?, "toLowerCase", [])?
+    for row in folder_rows(c, rows)? {
+        if core.napi.js_same(c.env, c.method(c.get(row, "title")?, "toLowerCase", [])?, title)? { return row }
+    }
+    let tokens = memory_tokens(c, input)?
+    let size = delta_count(c, tokens, "size")?
+    if size < 4.0 { return c.null() }
+    let words = c.method(core.napi.js_global(c.env, "Array")?, "from", [tokens])?
+    let scores = core.napi.js_list(c.env, Vec.new<u64>())?
+    let best = c.null()
+    let high: f64 = 0.0
+    for row in folder_rows(c, rows)? {
+        let current = memory_tokens(c, row)?
+        let count: f64 = 0.0
+        for word in folder_rows(c, words)? {
+            if folder_has(c, current, word)? { count += 1.0 }
+        }
+        let score = count / size
+        if score >= 0.75 && score > high { high = score; best = row }
+        if score < 0.4 { continue }
+        let pos: f64 = 0.0
+        for other in folder_rows(c, scores)? {
+            if core.napi.js_f64(c.env, other)? < score { break }
+            pos += 1.0
+        }
+        if pos >= 3.0 { continue }
+        let _ = c.method(scores, "splice", [c.number(pos)?, c.number(0.0)?, c.number(score)?])?
+        let _ = c.method(related, "splice", [c.number(pos)?, c.number(0.0)?, row])?
+        if activity_size(c, related)? > 3 { let _ = c.method(related, "pop", [])? }
+    }
+    best
+}
+
+pub fn core_memory_create(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let input = c.arg(1)
+    let related = core.napi.js_list(c.env, Vec.new<u64>())?
+    let old = memory_best(c, rows, input, related)?
+    let out = c.object()?
+    let replaced = !missing_value(c, old)?
+    let row = c.null()
+    if replaced {
+        row = delta_copy(c, old)?
+        for key in ["title", "body", "type"] {
+            if core_has(c, input, key)? { c.set(row, key, c.get(input, key)?)? }
+        }
+        c.set(row, "updatedAt", c.arg(2))?
+        let index = c.method(rows, "indexOf", [old])?
+        let _ = c.method(rows, "splice", [index, c.number(1.0)?, row])?
+    } else {
+        let limit = memory_limit(c, c.arg(3))?.to_u64()
+        let length = activity_size(c, rows)?
+        if length >= limit {
+            let scope = c.text(c.arg(3))?
+            let text = "${scope} memory is full (${length}/${limit} entries). Consolidate before saving anything else: merge overlapping entries by rewriting one with its memoryId, and delete what is stale or wrong. Then retry this save, all in this turn. Current entries:".clone()
+            for entry in folder_rows(c, rows)? { text.push("\n- "); text.push(c.text(c.get(entry, "title")?)?) }
+            return mcp_refuse(c, text)?
+        }
+        let id = c.call(c.arg(4), c.undefined(), [])?
+        row = memory_entry(c, input, id, c.arg(2), c.arg(5))?
+        c.set(row, "title", c.get(input, "title")?)?
+        let _ = c.method(rows, "unshift", [row])?
+    }
+    c.set(out, "entry", row)?
+    c.set(out, "entries", rows)?
+    c.set(out, "replaced", c.boolean(replaced))?
+    if !replaced { c.set(out, "related", related)? }
+    out
+}
+
+pub fn core_memory_edit(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let row = delta_copy(c, c.arg(0))?
+    let step = if core.napi.js_is_true(c.env, c.arg(3))? { 1.0 } else { 0.0 }
+    let time = std.num.max(core.napi.js_f64(c.env, c.arg(2))?, delta_count(c, row, "updatedAt")? + step)
+    c.set(row, "updatedAt", c.number(time)?)?
+    let _ = folder_object(c, "assign", [row, c.arg(1)])?
+    memory_flag(c, row, c.arg(4))?
+    row
+}
+
+priv fn memory_index(c: Call, rows: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let map = core.napi.js_new(c.env, core.napi.js_global(c.env, "Map")?, [])?
+    for row in folder_rows(c, rows)? { let _ = c.method(map, "set", [c.get(row, "id")?, row])? }
+    map
+}
+
+pub fn core_memory_merge(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let map = memory_index(c, c.arg(0))?
+    for row in folder_rows(c, c.arg(1))? {
+        let id = c.get(row, "id")?
+        let old = c.method(map, "get", [id])?
+        if missing_value(c, old)? || delta_count(c, row, "updatedAt")? >= delta_count(c, old, "updatedAt")? {
+            let _ = c.method(map, "set", [id, row])?
+        }
+    }
+    let list = c.method(core.napi.js_global(c.env, "Array")?, "from", [c.method(map, "values", [])?])?
+    c.method(list, "sort", [c.arg(2)])?
+}
+
+pub fn core_memory_undo(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let before = memory_index(c, c.arg(1))?
+    let after = memory_index(c, c.arg(2))?
+    let current = memory_index(c, c.arg(0))?
+    let result = Vec.new<u64>()
+    for row in folder_rows(c, c.arg(0))? {
+        let id = c.get(row, "id")?
+        let left = c.method(after, "get", [id])?
+        let was = c.method(before, "get", [id])?
+        if !missing_value(c, was)? && !missing_value(c, left)? {
+            let time = delta_count(c, left, "updatedAt")?
+            if time != delta_count(c, was, "updatedAt")? && time == delta_count(c, row, "updatedAt")? { result.push(was); continue }
+        }
+        result.push(row)
+    }
+    for row in folder_rows(c, c.arg(1))? {
+        let id = c.get(row, "id")?
+        if !folder_has(c, after, id)? && !folder_has(c, current, id)? { result.push(row) }
+    }
+    let list = c.method(core.napi.js_list(c.env, result)?, "sort", [c.arg(4)])?
+    c.method(list, "slice", [c.number(0.0)?, c.number(memory_limit(c, c.arg(3))?)?])?
+}

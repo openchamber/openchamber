@@ -1,0 +1,96 @@
+namespace core
+
+priv fn q_string(c: Call, value: u64) -> str needs { core.napi.Napi } fails { core.napi.Thrown } {
+    c.text(c.call(core.napi.js_global(c.env, "String")?, c.undefined(), [value])?)?
+}
+
+pub fn quota_settings(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let result = c.object()?
+    for key in ["usageDisplayMode", "usageResetDisplay"] {
+        let value = c.get(c.arg(0), key)?
+        let mode = key == "usageDisplayMode"
+        if core.napi.js_is(c.env, value, if mode { "usage" } else { "absolute" })? ||
+            core.napi.js_is(c.env, value, if mode { "remaining" } else { "relative" })? {
+            c.set(result, key, value)?
+        }
+    }
+    result
+}
+
+pub fn quota_label(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if core.napi.js_type(c.env, c.arg(0))? != .Text {
+        core.napi.js_raise(c.env, "TypeError", "${q_string(c, c.arg(1))?}.toLowerCase is not a function")?
+    }
+    c.method(c.arg(0), "toLowerCase", [])?
+}
+
+pub fn quota_filename(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    for id in ["cursor", "exe-dev", "zenmux"] {
+        if core.napi.js_is(c.env, c.arg(0), id)? { return c.string("$id.json")? }
+    }
+    core.napi.js_raise(c.env, "Error", "Unsupported credential provider")?
+    c.undefined()
+}
+
+pub fn quota_normalize(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let raw = c.arg(1)
+    if core.napi.js_type(c.env, raw)? != .Object || core.napi.js_is_array(c.env, raw)? { return c.null() }
+    let keys: Vec<str> = match c.text(c.arg(0))? {
+        "cursor" => ["accessToken", "refreshToken"],
+        "exe-dev" => ["usageToken"],
+        "zenmux" => ["platformApiKey"],
+        _ => return c.null(),
+    }
+    let result = c.object()?
+    let valid = false
+    for key in keys {
+        let value = c.get(raw, key)?
+        let text = if core.napi.js_type(c.env, value)? == .Text { c.text(value)? } else { "" }
+        let clean = if text.contains("\r") || text.contains("\n") || text.is_empty() { c.string("")? } else { c.method(value, "trim", [])? }
+        if core.napi.js_truthy(c.env, clean)? { valid = true }
+        c.set(result, key, clean)?
+    }
+    if valid { result } else { c.null() }
+}
+
+pub fn quota_status(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let status = c.object()?
+    let configured = core.napi.js_truthy(c.env, c.arg(1))?
+    c.set(status, "configured", c.boolean(configured))?
+    if configured {
+        if core.napi.js_is(c.env, c.arg(0), "cursor")? {
+            c.set(status, "hasRefreshToken", c.boolean(core.napi.js_truthy(c.env, c.get(c.arg(1), "refreshToken")?)?))?
+        }
+        c.set(status, "secretMasked", c.string("••••••••")?)?
+    }
+    status
+}
+
+pub fn quota_attach(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let provider = c.arg(1)
+    let id = if core.napi.js_truthy(c.env, provider)? { c.get(provider, "providerId")? } else { c.undefined() }
+    if !core.napi.js_truthy(c.env, c.call(c.arg(2), c.undefined(), [id])?)? {
+        core.napi.js_raise(c.env, "Error", "Extension quota registration is invalid (${q_string(c, id)?}): not an extension provider id")?
+    }
+    let _ = c.method(c.arg(0), "set", [id, provider])?
+    c.undefined()
+}
+
+pub fn quota_list(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let rows = c.arg(0)
+    let result: Vec<u64> = []
+    for i in 0..core.napi.js_len(c.env, rows)?.to_u64() {
+        let row = core.napi.js_at(c.env, rows, i.to_u32())?
+        let item = c.object()?
+        c.set(item, "id", c.get(row, "providerId")?)?
+        c.set(item, "name", c.get(row, "providerName")?)?
+        for key in ["icon", "guestId"] { c.set(item, key, c.get(row, key)?)? }
+        let providers = c.get(row, "providers")?
+        let copy = if core.napi.js_is_array(c.env, providers)? {
+            c.method(core.napi.js_global(c.env, "Array")?, "from", [providers])?
+        } else { core.napi.js_list(c.env, [])? }
+        c.set(item, "providers", copy)?
+        result.push(item)
+    }
+    core.napi.js_list(c.env, result)?
+}

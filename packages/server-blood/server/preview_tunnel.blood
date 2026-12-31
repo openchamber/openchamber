@@ -1,0 +1,216 @@
+namespace server
+
+@derive(Copy)
+priv struct PreviewTicket {
+    port: u16,
+    browser: u64,
+    expires: u64,
+    // This server's end of a tunnel to a paired machine, or -1.
+    away: i32 = -1,
+}
+
+priv struct PreviewBridge {
+    peer: Peer,
+    wire: PreviewWire,
+    deadline: u64,
+    fragmented: bool = false,
+    // The key of a paired computer. Its tunnel ends when the key does.
+    hub: str = "",
+    check: u64 = 0,
+}
+
+priv struct PreviewTunnels {
+    waiting: Map<u64,PreviewTicket> = Map.new(),
+    hubs: Map<u64,str> = Map.new(),
+    live: Vec<PreviewBridge>,
+    buf: std.bytes.Bytes = std.bytes.Bytes.new(),
+}
+
+priv fn preview_admit(req: http.Request, fields: http.ClientHeaders, config: Access, valid: bool) -> http.ExchangeHeadVerdict {
+    if config.supervised.is_some() || !config.move_session.is_empty() || !config.satellite.is_empty() {
+        return .Reply(problem(404,"Not found"))
+    }
+    if fields.get_all("cookie").len() > 1 || (fields.get("cookie").is_some() && fields.get("authorization").is_some()) {
+        return .Reply(problem(400,"Ambiguous credentials"))
+    }
+    if !valid { return .Reply(problem(401,"UI authentication required")) }
+    let pairs = parameters(req) ?? return .Reply(problem(400,"Invalid query"))
+    for (name,value) in pairs {
+        if name == "directory" && value != config.root { return .Reply(problem(403,"Directory not authorized")) }
+    }
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    if path != (if req.route_id == 831 { "/api/dev-servers" } else { "/api/dev-tunnel" }) {
+        return .Reply(problem(404,"Not found"))
+    }
+    .Proceed
+}
+
+priv fn preview_upgrade(req: http.Request, id: u64, browser: u64, pages: std.sync.Shared<std.sync.Mutex<Pages>>,
+    config: Access, tunnels: std.sync.Mutex<PreviewTunnels>) -> http.Outcome
+    needs { std.sys.Clock, std.sys.Fs, PreviewIO, occapabilities.Idna, ocpairing.Native, std.os.Libc } {
+    let query = parameters(req) ?? return .Reply(problem(400,"Invalid port"))
+    let port: u64 = 0
+    for (name,value) in query {
+        if name == "port" { port = std.num.parse_u64(value) ?? 0 }
+    }
+    if port == 0 || port > 65535 { return .Reply(problem(400,"Invalid port")) }
+    let result = upgrade(req,id)
+    if !(result is .Upgrade) { return move result }
+    if tunnels.with({ mut t => t.waiting.len()+t.live.len() >= 64 }) {
+        return .Reply(problem(503,"Too many tunnel connections"))
+    }
+    if node_preview_away(req) {
+        match node_preview_tunnel(req,port.to_u16(),config,pages) {
+            .Err(answer) => return .Reply(answer),
+            .Ok(away) => tunnels.with { mut t =>
+                t.waiting.insert(id,PreviewTicket { browser,port:port.to_u16(),expires:std.sys.Clock.now()+5000000000,away })
+            },
+        }
+        return move result
+    }
+    let allowed = false
+    if preview_list(pages,config) is .Some(rows) {
+        for row in rows { if row.port == port { allowed = true; break } }
+    }
+    if !allowed { return .Reply(problem(403,"That port is not an available dev server")) }
+    tunnels.with { mut t =>
+        t.waiting.insert(id,PreviewTicket { browser, port: port.to_u16(), expires: std.sys.Clock.now()+5000000000 })
+        if node_preview_paired(req,config) { t.hubs.insert(id,(req.header("authorization") ?? "").clone()) }
+    }
+    move result
+}
+
+priv fn preview_attach(tunnels: std.sync.Mutex<PreviewTunnels>, id: u64, move detached: http.DetachedConn,
+    session: std.sync.Mutex<BrowserSession>) needs { std.sys.Net, std.sys.Clock, PreviewIO } {
+    let (fd,rx): (std.os.Fd,std.bytes.Bytes) = detached.into_fd()
+    let now = std.sys.Clock.now()
+    let (ticket,hub) = tunnels.with { mut t => (t.waiting.remove(id),t.hubs.remove(id) ?? "") }
+    let .Some(grant) = ticket else { std.sys.Net.close_quiet(move fd); return }
+    let valid = session.with { mut s =>
+        if grant.browser == 0 { return true }
+        for g in s.active { if g.id == grant.browser && g.until > now { return true } }
+        false
+    }
+    if !valid || grant.expires <= now {
+        PreviewIO.close(grant.away)
+        std.sys.Net.close_quiet(move fd)
+        return
+    }
+    let pending = Vec.new_linear<PreviewBridge>()
+    pending.push_linear(PreviewBridge { peer: Peer { fd, rx, client: 0, browser: grant.browser },
+        wire: PreviewWire { port: grant.port, fd: grant.away, connected: grant.away >= 0 }, deadline: now+5000000000, hub })
+    tunnels.with { mut t =>
+        let next: Option<PreviewBridge> = try pending.pop_linear()
+        if move next is .Some(bridge) { t.live.push_linear(move bridge) }
+    }
+    pending.drain_with { move bridge => std.sys.Net.close_quiet(move bridge.peer.fd) }
+}
+
+priv fn preview_read(mut b: PreviewBridge) -> bool needs { std.sys.Net } {
+    if b.wire.out.len() >= 1000000 { return true }
+    let n = std.sys.Net.recv_upto(b.peer.fd,mut b.peer.rx,65536) catch {
+        std.sys.IoError { kind, .. } => if kind == std.sys.IoKind.WouldBlock { 1 } else { 0 }
+    }
+    if n == 0 || b.peer.rx.len() - b.peer.consumed > 8454144 { return false }
+    let at = b.peer.consumed
+    for _ in 0..64 {
+        match http.ws_decode_frame(b.peer.rx.view_range(at,b.peer.rx.len()),8388608) {
+            .Incomplete => break,
+            .Frame { frame,consumed } => {
+                if !frame.masked { return false }
+                at += consumed
+                match frame.opcode {
+                    0 | 1 | 2 => {
+                        if (frame.opcode == 0) != b.fragmented { return false }
+                        b.fragmented = !frame.fin
+                        b.wire.out.push_bytes(frame.payload)
+                        if !b.wire.connected && b.wire.out.len() > 262144 { return false }
+                        if b.wire.out.len() >= 1000000 { break }
+                    },
+                    8 => {
+                        http.ws_encode_frame_into(mut b.peer.tx,true,8,frame.payload,.None)
+                        b.peer.closing = true
+                        break
+                    },
+                    9 => http.ws_encode_frame_into(mut b.peer.tx,true,10,frame.payload,.None),
+                    10 => (),
+                    _ => return false,
+                }
+            },
+            _ => return false,
+        }
+    }
+    b.peer.consumed = at
+    if at > 0 && at >= b.peer.rx.len()-at {
+        let left = b.peer.rx.len()-at
+        b.peer.rx.copy_within(0,at,left)
+        b.peer.rx.truncate(left)
+        b.peer.consumed = 0
+    }
+    true
+}
+
+priv fn preview_pump(mut b: PreviewBridge, now: u64, mut buf: std.bytes.Bytes) -> bool needs { PreviewIO, std.sys.Net } {
+    if !b.wire.connected && now >= b.deadline { return false }
+    if !b.peer.closing {
+        if b.peer.tx.len() < 1000000 && !preview_read(mut b) { return false }
+        if !preview_write(mut b.wire) { return false }
+        if !b.peer.closing && b.wire.connected && b.peer.tx.is_empty() {
+            if buf.is_empty() { buf = std.bytes.Bytes.zeroed(65536) }
+            for _ in 0..16 {
+                let n = PreviewIO.recv(b.wire.fd,mut buf.slice_mut(0,65536))
+                if n == 0 { break }
+                if n < 0 {
+                    http.ws_encode_frame_into(mut b.peer.tx,true,8,b"",.None)
+                    b.peer.closing = true
+                    break
+                }
+                http.ws_encode_frame_into(mut b.peer.tx,true,2,buf.view_range(0,n.to_u64()),.None)
+                if b.peer.tx.len() > 1000000 { break }
+            }
+        }
+    }
+    flush(mut b.peer)
+}
+
+priv fn preview_close(move b: PreviewBridge) needs { std.sys.Net, PreviewIO } {
+    PreviewIO.close(b.wire.fd)
+    std.sys.Net.close_quiet(move b.peer.fd)
+}
+
+// Asked once a second, as a paired computer's event stream is.
+priv fn preview_paired(mut b: PreviewBridge, config: Access, now: u64) -> bool
+    needs { occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc, std.sys.Clock } {
+    if b.hub.is_empty() || now < b.check { return true }
+    b.check = now + 1000000000
+    hub_bearer(b.hub,config).is_some()
+}
+
+priv fn preview_tick(tunnels: std.sync.Mutex<PreviewTunnels>, expired: Vec<u64>, pump_io: bool, config: Access)
+    needs { std.sys.Net, std.sys.Clock, PreviewIO, occapabilities.Idna, ocpairing.Native, std.sys.Fs, std.os.Libc } {
+        let now = std.sys.Clock.now()
+        tunnels.with { mut t =>
+            let stale: Vec<u64> = []
+            for id in t.waiting.keys_view() {
+                let ticket = t.waiting.lookup(id) ?? continue
+                if now >= ticket.expires || expired.contains(ticket.browser) { stale.push(id) }
+            }
+            for id in stale {
+                if t.waiting.remove(id) is .Some(ticket) { PreviewIO.close(ticket.away) }
+                let _ = t.hubs.remove(id)
+            }
+            if t.live.is_empty() { return }
+            let old = std.mem.replace(mut t.live,Vec.new_linear<PreviewBridge>())
+            old.drain_with { move b =>
+                if !expired.contains(b.peer.browser) && preview_paired(mut b,config,now) && (!pump_io || preview_pump(mut b,now,mut t.buf)) {
+                    t.live.push_linear(move b)
+                } else { preview_close(move b) }
+            }
+        }
+}
+
+priv fn preview_shutdown(move tunnels: std.sync.Mutex<PreviewTunnels>) needs { std.sys.Net, PreviewIO } {
+        let state = tunnels.into_inner()
+        for ticket in state.waiting.values_view() { PreviewIO.close(ticket.away) }
+        state.live.drain_with { move b => preview_close(move b) }
+}

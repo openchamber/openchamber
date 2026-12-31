@@ -1,0 +1,232 @@
+namespace server
+
+priv const OPERATOR_RULES: str = r#"[{"action":"question","resource":"*","effect":"deny"},{"action":"openchamber_secret","resource":"*","effect":"deny"},{"action":"openchamber_report","resource":"*","effect":"allow"}]"#
+
+priv fn detach_fork(config: Access, id: str, child: DispatchSession, operator: bool, source: str) -> bool
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let meta = child.row.get("metadata") ?? .Null
+    let oc = meta.get("openchamber") ?? .Null
+    let drop: Vec<str> = ["btwSessionID", "reviewSessionID", "lead", "report", "movedTo", "chosenByAuto", "turnSigns", "kind", "parentID", "authority"]
+    let rules = child.row.get("permissions") ?? .Null
+    let .Some(kept) = fork_rules(rules) else { return false }
+    let strip = operator && (!child.parent.is_empty() || kept.len() != rules.len())
+    let inherited = oc.clone()
+    if !source.is_empty() && !fork_detached(oc, ["goal", "context_obligatory_messages"]) {
+        inherited = fork_inheritance(config, source, id, oc, child.row) ?? return false
+    }
+    if inherited == oc && fork_detached(oc, drop) && !strip { return true }
+    let cleaned = std.json.object()
+    if inherited is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if !drop.contains(keys.get(i)) { cleaned.push(keys.get(i), values.get(i)) }
+        }
+    }
+    let metadata = std.json.object()
+    if meta is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys.get(i) != "openchamber" { metadata.push(keys.get(i), values.get(i)) }
+        }
+    }
+    let namespace_data = cleaned.finish()
+    if namespace_data.len() != 0 { metadata.push("openchamber", namespace_data) }
+    let patch = std.json.object()
+    let expected = metadata.finish()
+    patch.push("metadata", expected)
+    if strip { patch.push("permissions", kept) }
+    if !dispatch_allowed(config) { return false }
+    let .Some(req) = signed_request(config, "/api/session/$id", .Some(patch.finish().encode()), false, true) else { return false }
+    let reply = opencode_execute(req.with_max_response_bytes(16777216)) ?? return false
+    if reply.status != 204 { return false }
+    let .Some(after) = dispatch_session(config, id) else { return false }
+    let current = (after.row.get("metadata") ?? .Null).get("openchamber") ?? .Null
+    if after.archived || !fork_detached(current, drop) { return false }
+    if !config.fork_root.path.is_empty() {
+        let actual = after.row.get("metadata") ?? .Null
+        if actual != expected && !(actual.is_null() && expected.len() == 0) { return false }
+        if !strip && (after.row.get("permissions") ?? .Null) != rules { return false }
+    }
+    if !strip { return true }
+    let actual = after.row.get("permissions") ?? .Null
+    actual == kept || (actual.is_null() && kept.len() == 0)
+}
+
+priv fn compensate_fork(config: Access, id: str, original: DispatchSession, scope: ocdispatch.Scope) -> bool
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let .Some(active) = dispatch_active(config) else { return false }
+    if active.get_view(id).is_some() { return false }
+    let .Some(current) = dispatch_session(config, id) else { return false }
+    if current.row != original.row || (!current.parent.is_empty() && current.parent != scope.owner) ||
+        current.archived || !dispatch_allowed(config) { return false }
+    let path = "/api/session/$id"
+    let .Some(req) = signed_request(config, path, .None, true) else { return false }
+    // A lost DELETE response is ambiguous. Only a fresh 404 confirms removal.
+    if (try opencode_execute(req.with_max_response_bytes(16777216))) is .Ok(response) {
+        if response.status != 204 && response.status != 404 { return false }
+    }
+    if !dispatch_allowed(config) { return false }
+    let .Some(reply) = execute(config, path, .None) else { return false }
+    reply.status == 404 && dispatch_allowed(config)
+}
+
+priv fn dispatch_create(config: Access, scope: ocdispatch.Scope, args: std.json.Value, own: bool, lead: bool, forked: bool,
+    mut owner: ResultOwner, fence: str = "", inherit: bool = false, initial: std.json.Value = .Null, reserved: bool = false,
+    remote: Option<RemoteWork> = .None)
+    -> Option<str> needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let path = "/api/session"
+    let body = std.json.object()
+    let existing: Set<str> = Set.new()
+    let control = !fence.is_empty()
+    if control {
+        let .Some(ids) = fork_inventory(config) else { return .None }
+        existing = ids.clone()
+    }
+    if forked {
+        let .Some(ids) = fork_inventory(config) else { return .None }
+        existing = ids.clone()
+        if !existing.contains(scope.target) { return .None }
+        let .Some(source) = dispatch_session(config, scope.target) else { return .None }
+        if source.parent != scope.owner || source.archived { return .None }
+        path.push("/${scope.target}/fork")
+        let key = field_text(args, "messageId")
+        if !key.is_empty() {
+            if !safe_id(key) { return .None }
+            body.push("before", .Str(key))
+        }
+        // A crash or an ambiguous create response cannot authorize an unknown copy.
+        owner.file.fork_pending = true
+        if !save_results(mut owner, config) { return .None }
+    } else {
+        let location = std.json.object()
+        location.push("directory", .Str(config.root.clone()))
+        body.push("location", location.finish())
+        if (control || scope.caller == .Plugin) && !initial.is_null() { body.push("model",initial) }
+        let title = field_text(args, "title")
+        let oc = std.json.object()
+        if !title.is_empty() { body.push("title", .Str(title)) }
+        if lead {
+            let stamp = std.json.object()
+            stamp.push("at", std.json.Value.from_u64(scope.now))
+            oc.push("lead", stamp.finish())
+        }
+        let away = if remote is .Some(work) { work.own } else { false }
+        if own || away {
+            oc.push("kind", .Str("operator-child"))
+            if remote is .Some(work) { oc.push("remoteOwner",work.owner.metadata()) }
+            else { oc.push("parentID", .Str(scope.session.clone())) }
+            let authority = if remote is .Some(work) { work.authority.clone() } else { field_text(args,"authority") }
+            if !authority.is_empty() { oc.push("authority",.Str(authority)) }
+            let rules = std.json.Value.parse(OPERATOR_RULES) ?? return .None
+            body.push("permissions", rules)
+        }
+        let namespace_data = oc.finish()
+        if namespace_data.len() != 0 {
+            let metadata = std.json.object()
+            metadata.push("openchamber", namespace_data)
+            body.push("metadata", metadata.finish())
+        }
+    }
+    if !dispatch_allowed(config) { return .None }
+    if reserved && (!control || !session_tree_reserved(owner,fence)) { return .None }
+    if control && ((!reserved && !control_fence(owner,config,fence,true)) || !dispatch_allowed(config)) { return .None }
+    let .Some(reply) = execute(config, path, .Some(body.finish().encode())) else { return .None }
+    if reply.status != 200 { return .None }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return .None
+    let receipt = doc.get("data") ?? .Null
+    let id = field_text(receipt, "id")
+    if control && (!work_id(id) || !answer_unique(doc) ||
+        (doc.get("complete") ?? .Bool(true)) != .Bool(true) || (doc.get("partial") ?? .Bool(false)) != .Bool(false) ||
+        field_text(receipt.get("location") ?? .Null,"directory") != config.root) { return .None }
+    if forked && !config.fork_root.path.is_empty() && (!id.starts_with("ses_") || id.len() <= 4) { return .None }
+    if !safe_id(id) || id == scope.session || id == scope.target || existing.contains(id) || owner.file.quarantined.contains(id) { return .None }
+    let .Some(child) = dispatch_session(config, id) else { return .None }
+    if control {
+        if !initial.is_null() && ((receipt.get("model") ?? .Null) != initial || (child.row.get("model") ?? .Null) != initial) {
+            return .None
+        }
+        for key in ["id","location","time","metadata","permissions","parentID","title"] {
+            if (receipt.get(key) ?? .Null) != (child.row.get(key) ?? .Null) { return .None }
+        }
+    }
+    if forked {
+        if child.archived || (!child.parent.is_empty() && child.parent != scope.owner) ||
+            field_text(receipt.get("location") ?? .Null, "directory") != config.root ||
+            ((receipt.get("time") ?? .Null).get("created") ?? .Null).as_u64().is_none() { return .None }
+        for key in ["id", "location", "time", "metadata", "permissions", "parentID"] {
+            if (receipt.get(key) ?? .Null) == (child.row.get(key) ?? .Null) { continue }
+            if key != "time" || !inherit || config.fork_root.path.is_empty() ||
+                !control_fork_copied(receipt, child.row, scope.target) { return .None }
+        }
+        let .Some(source) = dispatch_session(config, scope.target) else { return .None }
+        if source.archived || source.parent != scope.owner { return .None }
+        let clean = detach_fork(config, id, child, !scope.owner.is_empty() || !config.fork_root.path.is_empty(),
+            if inherit { scope.target.clone() } else { "" })
+        let blocked = !clean && !compensate_fork(config, id, child, scope)
+        if blocked { owner.file.quarantined.push(id.clone()) }
+        owner.file.fork_pending = false
+        if !save_results(mut owner, config) || blocked {
+            owner.file.fork_pending = true
+            return .None
+        }
+        if !clean { return .None }
+        return .Some(id)
+    }
+    if remote is .Some(work) {
+        if child.archived || child.parent != RemoteWork.parent(work) { return .None }
+        remote_note(config,work,id)
+        return .Some(id)
+    }
+    if child.archived || child.parent != (if own { scope.session.clone() } else { "" }) { return .None }
+    if own {
+        let meta = std.json.object()
+        meta.push("source", .Str("openchamber-operator-child"))
+        meta.push("parentSessionID", .Str(scope.session.clone()))
+        let note = std.json.object()
+        note.push("metadata", meta.finish())
+        note.push("text", .Str("Your parent agent runs this session. Send questions to the parent with openchamber_report. End every turn with a report."))
+        note.push("description", .Str("Part of another session's work"))
+        note.push("resume", .Bool(false))
+        if !dispatch_allowed(config) { return .None }
+        let .Some(sent) = execute(config, "/api/session/$id/synthetic", .Some(note.finish().encode())) else { return .None }
+        if sent.status != 200 && sent.status != 204 { return .None }
+    }
+    .Some(id)
+}
+
+priv fn dispatch_report(config: Access, call: occaller.Call, scope: ocdispatch.Scope, mut owner: ResultOwner) -> ocdispatch.Reply
+    needs { DispatchGate, http.Client, std.sys.Fs, std.os.Libc } {
+    let denied = dispatch_failure(403, "Report requires an owned session")
+    let unavailable = dispatch_failure(503, "Report unavailable")
+    if scope.caller != .Plugin || !safe_id(scope.session) { return denied }
+    let .Some(child) = dispatch_session(config, scope.session) else { return denied }
+    if child.archived || child.parent.is_empty() { return denied }
+    if ocdispatch.remote_owner(queue_value(squad_link(child.row),"remoteOwner")).is_none() {
+        let .Some(parent) = dispatch_session(config, child.parent) else { return denied }
+        if parent.archived { return denied }
+    }
+    let .Some(baseline) = dispatch_baseline(config, scope.session) else { return unavailable }
+    let trusted = scope.clone()
+    trusted.owner = child.parent.clone()
+    trusted.baseline = baseline.clone()
+    trusted.previous_report = child.report.clone()
+    let plan = ocdispatch.plan(trusted, call.action, call.input)
+    if plan is .Denied(error) { return error.clone() }
+    let .Report { session, patch, answer } = plan else { return denied }
+    let first = ocsession.start(ocsession.Input { op: .SetMetadata, id: session.clone(), directory: config.root.clone(),
+        caller: scope.session.clone(), now: scope.now, body: "{\"patch\":$patch}" })
+    let .Call { call: read, continuation } = first else { return unavailable }
+    if read.kind != .Read || read.id != scope.session { return denied }
+    let .Some(fresh) = dispatch_session(config, session) else { return denied }
+    if fresh.archived || fresh.parent != child.parent || fresh.report != child.report { return denied }
+    let change = ocsession.resume(continuation, ocsession.Reply { status: 200, body: fresh.row.encode() })
+    let .Call { call: write, continuation: finish } = change else { return unavailable }
+    if write.kind != .Update || write.id != scope.session || write.directory != config.root || !dispatch_allowed(config) { return denied }
+    let .Some(req) = signed_request(config, "/api/session/$session", .Some(write.body.clone()), false, true) else { return unavailable }
+    let result = opencode_execute(req.with_max_response_bytes(16777216)) ?? return unavailable
+    if result.status != 204 { return unavailable }
+    let .Done(saved) = ocsession.resume(finish, ocsession.Reply { status: 204, body: "" }) else { return unavailable }
+    if saved.status != 200 { return unavailable }
+    let update = std.json.Value.parse(patch) ?? return unavailable
+    let report = (update.get("openchamber") ?? .Null).get("report") ?? return unavailable
+    if owner.file.journal.open_report(child.parent,session,report) && !save_results(mut owner,config) { return unavailable }
+    answer.clone()
+}

@@ -1,0 +1,2 @@
+core.shellPage core_shell_page call
+core.messageReply core_message_reply call

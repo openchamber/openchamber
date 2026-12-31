@@ -1,0 +1,6 @@
+frame.start frame_start call
+frame.tunnel frame_tunnel call
+frame.event frame_event call
+frame.tree frame_tree call
+frame.inside frame_inside call
+frame.directoryKind frame_directory_kind call

@@ -1,0 +1,8 @@
+namespace server
+
+priv fn owned_session_membership(target: ocauthority.Scope, instance: str, generation: str, epoch: u64) -> Option<u64>
+    needs { ocruntimebinding.Wire, ocsessionmembership.Wire } {
+    let m = ocruntimebinding.membership()?
+    if m.instance != instance || m.generation != generation || m.epoch != epoch { return .None }
+    .Some(ocsessionmembership.current(target,generation)?.revision)
+}

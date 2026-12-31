@@ -1,0 +1,109 @@
+namespace ocdispatch
+
+// Keep the assignment with the follower. A prompt intent survives a lost
+// acknowledgement, including the switch to a different child.
+@derive(std.Json)
+pub struct Provider {
+    pub assignment: str,
+    pub authority: str = "",
+    pub model: str = "",
+    pub agent: str = "",
+    pub progress: u64,
+    pub digest: str = "",
+    pub attempt: u64 = 0,
+    pub since: u64 = 0,
+    pub at: u64 = 0,
+    pub error: str = "",
+    pub reason: str = "",
+    pub continuation: str = "",
+    pub previous: str = "",
+    pub prompt: str = "",
+}
+
+// What the newest record shows of the work done so far. Empty while a step has
+// produced nothing: retries rewrite such a record without any model output.
+pub fn output_key(head: std.json.Value) -> str {
+    let kind = text(head,"type")
+    let content = head.get("content") ?? .Null
+    let seen = if kind != "" && kind != "assistant" { "$kind:${text(head,"id")}:${text(head,"status")}" }
+        else if content.len() == 0 { return "" } else { content.encode() }
+    std.enc.hex_32(std.crypto.sha256(seen))
+}
+
+// The record holds no text until a part ends. Only live events show progress
+// inside a long one. True when the new time is worth a write.
+pub fn Provider.heard(mut p: Provider, at: u64, now: u64) -> bool {
+    if at <= p.progress || at > now { return false }
+    let save = p.since != 0 || at-p.progress >= 60000
+    p.progress = at
+    p.clear_stall()
+    save
+}
+
+pub fn Provider.observe(mut p: Provider, head: std.json.Value, now: u64) -> bool {
+    let digest = output_key(head)
+    if digest == p.digest { return false }
+    p.digest = digest.clone()
+    if digest != "" { p.progress = now }
+    p.clear_stall()
+    true
+}
+
+pub fn Provider.clear_stall(mut p: Provider) {
+    p.since = 0
+    p.at = 0
+    p.error = ""
+    p.reason = ""
+    p.continuation = ""
+}
+
+priv fn public_stall(p: Provider) -> std.json.Value {
+    let stall = std.json.object()
+    stall.push("since",std.json.Value.from_u64(p.since))
+    stall.push("at",std.json.Value.from_u64(p.at))
+    if p.error != "" { stall.push("error",.Str(p.error.clone())) }
+    let out = std.json.object()
+    out.push("stall",stall.finish())
+    out.finish()
+}
+
+pub fn Provider.due(p: Provider, now: u64, report: std.json.Value) -> bool {
+    now >= p.progress && now-p.progress >= 600000 && ((report.get("at") ?? .Null).as_u64() ?? 0) < p.progress
+}
+
+pub fn Provider.interrupted(p: Provider, live: Live) -> bool {
+    p.since != 0 && live.outcome == "interrupted" && live.turn != "" && live.turn != live.previous &&
+        ((live.report.get("at") ?? .Null).as_u64() ?? 0) < p.since
+}
+
+pub fn Journal.track(mut j: Journal, parent: str, child: str, state: Option<Provider>) -> bool {
+    for e in mut j.entries {
+        if e.parent != parent || e.child != child || !e.follow || e.message != "" { continue }
+        e.provider = state.clone()
+        j.revision = next_revision(j.revision)
+        return true
+    }
+    false
+}
+
+pub fn Journal.recover(mut j: Journal, live: Live, next: str) -> bool {
+    if !live.allowed || !live.idle || live.owner != live.parent || live.archived || live.parent_archived ||
+        next == "" || next == live.parent || !live.message.starts_with("msg_") { return false }
+    if next != live.child {
+        for e in j.entries { if e.child == next { return false } }
+    }
+    for e in mut j.entries {
+        if e.parent != live.parent || e.child != live.child || e.cursor != live.previous || !e.follow || e.message != "" { continue }
+        let .Some(p) = e.provider else { return false }
+        if !p.interrupted(live) || p.prompt != "" || p.attempt >= 2 || (p.attempt == 0) != (next == live.child) { return false }
+        e.child = next.clone()
+        e.cursor = if next == live.child { live.turn.clone() } else { "" }
+        e.standing = .Some(new_standing())
+        e.provider = .Some(Provider { assignment: p.assignment.clone(), authority: p.authority.clone(),
+            model: p.model.clone(), agent: p.agent.clone(), progress: live.now, attempt: p.attempt+1,
+            prompt: live.message.clone(), previous: live.child.clone(), continuation: p.continuation.clone() })
+        j.revision = next_revision(j.revision)
+        return true
+    }
+    false
+}

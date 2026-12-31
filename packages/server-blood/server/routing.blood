@@ -1,0 +1,271 @@
+namespace server
+
+priv struct PendingTurn {
+    pub user: str,
+    pub after: i64,
+    pub model: ocrouting.Model,
+}
+
+priv struct Routing {
+    pub router: ocrouting.Router,
+    pub turns: Map<str, PendingTurn>,
+}
+
+priv fn new_routing() -> Routing {
+    Routing { router: ocrouting.Router.new(), turns: Map.new() }
+}
+
+priv fn field_text(value: std.json.Value, key: str) -> str {
+    let .Some(item) = value.get_view(key) else { return "" }
+    item.as_str() ?? ""
+}
+
+// A 200 on prompt is inbox admission, not a model commitment. Check the
+// descending history only when another operation would change the selection.
+priv fn committed(config: Access, id: str, turn: PendingTurn) -> bool needs { http.Client } {
+    let .Some(req) = signed_request(config, "/api/session/$id/message?limit=32", .None) else { return false }
+    let reply = opencode_execute(req.with_timeout(http.ClientTimeout { total_ms: 750 })) ?? return false
+    if reply.status != 200 { return false }
+    let doc = std.json.Value.parse_bytes(reply.body) ?? return false
+    let .Some(data) = doc.get_view("data") else { return false }
+    let matched = false
+    let interrupted = false
+    for i in 0..data.len() {
+        let .Some(msg) = data.at_view(i) else { return false }
+        let kind = field_text(msg, "type")
+        if kind == "user" {
+            if field_text(msg, "id") == turn.user { return matched || interrupted }
+            matched = false
+            interrupted = false
+        } else if kind == "idle" && field_text(msg, "outcome") == "interrupted" {
+            interrupted = true
+        } else if kind == "assistant" {
+            interrupted = false
+            let model = msg.get("model") ?? .Null
+            matched = field_text(model, "id") == turn.model.id && field_text(model, "providerID") == turn.model.provider
+            if turn.user.is_empty() && matched {
+                let time = msg.get("time") ?? .Null
+                let created = time.get("created") ?? .Null
+                if (created.as_i64() ?? 0) > turn.after { return true }
+            }
+        }
+    }
+    false
+}
+
+// Reclaim only proved completions. Rotate unresolved turns so a single
+// stalled session cannot indefinitely prevent collection of later entries.
+priv fn reclaim(config: Access, mut routing: Routing) needs { http.Client } {
+    if routing.turns.len() < 900 { return }
+    for _ in 0..2 {
+        let id = routing.turns.keys_view()[0].clone()
+        let .Some(turn) = routing.turns.shift_remove(id) else { break }
+        if committed(config, id, turn) { break }
+        routing.turns.insert(id, move turn)
+    }
+}
+
+priv fn settle(config: Access, mut routing: Routing, id: str) -> bool needs { http.Client, std.sys.Clock } {
+    let .Some(turn) = routing.turns.lookup(id) else { return true }
+    let start = std.sys.Clock.now()
+    while std.sys.Clock.now() - start < 4000000000 {
+        if committed(config, id, turn) {
+            let _ = routing.turns.remove(id)
+            return true
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 50000000 })
+    }
+    false
+}
+
+priv fn routing_config(config: Access) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    if !valid_profile(config) { return .None }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("${config.profile.path}/routing.json", 1048576) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound { return .Some("") }
+            return .None
+        }
+    }
+    try bytes.to_str()
+}
+
+// Asks the classifier the user chose. The question holds conversation text, so
+// the choice, its key and the enterprise policy are read right before sending.
+// Routing stays locked for as long as this takes.
+priv fn routing_ask(config: Access, question: str) -> Option<str>
+    needs { http.Client, std.sys.Fs, std.os.Libc, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Clock, std.sys.Random } {
+    let state = classification_load(config)?
+    if !state.auto() { return .None }
+    let target = state.target()?
+    let .Answered(reply) = classification_ask(target, question, 4000) else { return .None }
+    let result = std.json.object()
+    result.push("answers", target.answers(question, reply)?)
+    .Some(result.finish().encode())
+}
+
+priv fn recent(config: Access, id: str, mut context: ocrouting.Context) -> Option<http.Response>
+    needs { std.sys.Fs, std.os.Libc, http.Client, std.sys.Clock } {
+    let history = ocproxy.History.new()
+    let start = std.sys.Clock.now()
+    let query = "order=desc"
+    for _ in 0..8 {
+        if refusal(config, config.root, false) is .Some(denied) { return .Some(denied) }
+        let .Some(req) = signed_request(config, "/api/session/$id/message?limit=50&$query", .None) else { return .None }
+        let elapsed = (std.sys.Clock.now() - start) / 1000000
+        if elapsed >= 2500 { return .None }
+        let remaining = 2500 - elapsed
+        let reply = opencode_execute(req.with_max_response_bytes(16777216).with_timeout(http.ClientTimeout {
+            connect_ms: remaining, total_ms: remaining, idle_ms: remaining, headers_ms: remaining,
+        })) ?? return .None
+        if reply.status != 200 { return .None }
+        match history.page(std.text.from_utf8_slice(reply.body) ?? return .None) {
+            .Next(cursor) => query = "cursor=$cursor",
+            .Done => break,
+            .Empty => return .None,
+        }
+    }
+    let .Some(snapshot) = history.finish() else { return .None }
+    for turn in snapshot.turns {
+        context.turns.push(ocrouting.Turn { user: turn.user.clone(), assistant: turn.assistant.clone() })
+    }
+    if !snapshot.provider.is_empty() && !snapshot.model.is_empty() && snapshot.completed > 0 {
+        context.last = .Some(ocrouting.Model { provider: snapshot.provider.clone(), id: snapshot.model.clone() })
+        let now = (std.sys.Clock.wall().ns / 1000000).to_u64()
+        context.idle_ms = now - std.num.min(now, snapshot.completed)
+    }
+    .None
+}
+
+priv fn routing_begin(router: ocrouting.Router, id: str, body: str, raw: str, context: ocrouting.Context) -> Result<ocrouting.Attempt, http.Response> {
+    .Ok(router.begin(id, body, raw, context) catch {
+        ocrouting.Error.NoFallback => return .Err(problem(400, "Auto routing is selected but no fallback model is configured")),
+        ocrouting.Error.InvalidBody => return .Err(problem(400, "Invalid routing request")),
+        ocrouting.Error.InvalidConfig => return .Err(problem(500, "Invalid routing configuration")),
+        ocrouting.Error.NotAuto => return .Err(problem(409, "Routing selection changed")),
+        ocrouting.Error.Stale => return .Err(problem(409, "Routing selection changed")),
+    })
+}
+
+// A send waits for its turn and then for the classifier. Meanwhile its caller
+// can sign out, a queued message can be cancelled and the folder can lose its
+// trust. `live` says whether the sender still wants this send.
+priv fn select_auto(config: Access, mut router: ocrouting.Router, id: str, body: str, mut selected: Option<ocrouting.Model>,
+    pages:std.sync.Shared<std.sync.Mutex<Pages>>,live: () -> bool) -> Option<http.Outcome>
+    needs { std.sys.Fs, std.os.Libc, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Clock, std.sys.Random } {
+    let .Some(raw) = routing_config(config) else { return .Some(.Reply(problem(503, "Routing profile unavailable"))) }
+    let attempt = match routing_begin(router, id, body, raw, ocrouting.Context { available: true }) {
+        .Ok(value) => move value,
+        .Err(denied) => return .Some(.Reply(move denied)),
+    }
+    let answer: Option<str> = .None
+    // Without a classifier to ask the history is not read either.
+    if attempt.question().is_some() && classification_load(config) is .Some(state) && state.auto() {
+        let context = ocrouting.Context { available: true }
+        if recent(config, id, mut context) is .Some(denied) { return .Some(.Reply(denied)) }
+        attempt = match routing_begin(router, id, body, raw, context) {
+            .Ok(value) => move value,
+            .Err(denied) => return .Some(.Reply(move denied)),
+        }
+        if !live() { return .Some(.Reply(problem(401, "Authentication required"))) }
+        if refusal(config, config.root, false) is .Some(denied) { return .Some(.Reply(denied)) }
+        if attempt.question() is .Some(question) { answer = routing_ask(config, question) }
+        if !live() { return .Some(.Reply(problem(401, "Authentication required"))) }
+        if refusal(config, config.root, false) is .Some(denied) { return .Some(.Reply(denied)) }
+    }
+    let choice = router.finish(move attempt, answer) ?? return .Some(.Reply(problem(409, "Routing selection changed")))
+    selected = .Some(choice.model.clone())
+    let send = choice.send()
+    loop {
+        let step = send.next(true)
+        let (target, payload) = match move step {
+            .ModelSwitch(data) => ("model", move data),
+            .AgentSwitch(data) => ("agent", move data),
+            .Forward => return .None,
+            .Stop => return .Some(.Reply(problem(502, "Model selection failed"))),
+        }
+        if refusal(config, config.root, false) is .Some(denied) { return .Some(.Reply(denied)) }
+        let .Some(reply) = execute(config, "/api/session/$id/$target", .Some(payload.clone())) else {
+            return .Some(.Reply(problem(502, "Model selection failed")))
+        }
+        if reply.status < 200 || reply.status >= 300 { return .Some(upstream_response(move reply)) }
+        if target == "agent" && !knowledge(id, config, payload, encoded_root(config),pages,live) {
+            return .Some(.Reply(problem(500, "Agent synchronization failed")))
+        }
+    }
+}
+
+// The routing mutex serializes selection and delivery through the final upstream
+// response. Interrupt stays on the live pipe and never queues behind a send.
+priv fn route_send(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut routing: Routing) -> http.Outcome
+    needs { std.sys.Fs, std.os.Libc, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Clock, std.sys.Random } {
+    if !config.fork_root.path.is_empty() {
+        let owner = result_owner(config) ?? return .Reply(problem(503, "Dispatch unavailable"))
+        defer release_results(move owner)
+        if owner.file.fork_pending || owner.file.quarantined.contains(req.param(0) ?? "") {
+            return .Reply(problem(503, "Fork cleanup required"))
+        }
+        return route_unlocked(req, meta, config, pages, mut routing)
+    }
+    route_unlocked(req, meta, config, pages, mut routing)
+}
+
+priv fn route_unlocked(req: http.Request, meta: http.RequestMeta, config: Access, pages: std.sync.Shared<std.sync.Mutex<Pages>>, mut routing: Routing) -> http.Outcome
+    needs { std.sys.Fs, std.os.Libc, http.Client, occapabilities.Idna, std.sys.Net, std.sys.Poll, occlassify.Resolver, std.sys.TlsRoots, std.sys.Clock, std.sys.Random } {
+    if directory(config.root).is_empty() { return .Reply(problem(403, "Directory not authorized")) }
+    let id = req.param(0) ?? ""
+    let path = std.text.from_utf8_slice(req.path()) ?? ""
+    if !safe_id(id) || !id.starts_with("ses_") || id.len() <= 4 || req.query().len != 0 ||
+        (req.route_id == 30 && !safe_id(req.param(1) ?? "")) || path.contains("%") {
+        return .Reply(problem(400, "Invalid OpenCode request"))
+    }
+    if !(req.header("content-type") ?? "").split(";")[0].trim().eq_ignore_ascii_case("application/json") {
+        return .Reply(problem(415, "Expected application/json"))
+    }
+    let body = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+    let doc = std.json.Value.parse(body) ?? .Null
+    if !doc.is_object() { return .Reply(problem(400, "Invalid JSON")) }
+    if req.route_id == 27 && ocproxy.auto_selection(body) {
+        if !valid_profile(config) { return .Reply(problem(501, "Automatic model routing unavailable")) }
+        if !(routing.router.note(id, body) ?? false) { return .Reply(problem(400, "Invalid model")) }
+        return .Reply(http.Response.no_content())
+    }
+    if req.route_id == 27 || req.route_id == 28 {
+        if ocproxy.post(config.upstream, config.root, ocproxy.Read { path: path.clone() }, body).is_none() {
+            return .Reply(problem(400, "Invalid OpenCode request"))
+        }
+    } else if doc.get_view("location").is_some() || doc.get_view("directory").is_some() ||
+        doc.get_view("model").is_some() {
+        return .Reply(problem(400, "Invalid OpenCode selector"))
+    }
+    let selected: Option<ocrouting.Model> = .None
+    if !settle(config, mut routing, id) { return .Reply(problem(409, "Previous turn has not committed its model")) }
+    if req.route_id == 27 {
+        if routing.router.note(id, body) ?? true { return .Reply(problem(400, "Invalid model")) }
+    } else if req.route_id == 31 {
+        if !knowledge(id, config, body, if directory_present(req) { encoded_root(config) } else { "" },pages,{ => call_live(pages,meta) }) { return .Reply(problem(400, "Invalid agent")) }
+    } else if routing.router.auto(id) {
+        reclaim(config, mut routing)
+        if routing.turns.len() >= 1000 { return .Reply(problem(503, "Too many pending turns")) }
+        if select_auto(config, mut routing.router, id, body, mut selected, pages,{ => call_live(pages, meta) }) is .Some(stop) { return stop }
+    }
+    if refusal(config, config.root, false) is .Some(denied) { return .Reply(denied) }
+    let after = std.sys.Clock.wall().ns / 1000000
+    let .Some(reply) = execute(config, path, .Some(body.clone())) else {
+        return .Reply(problem(502, "OpenCode request failed"))
+    }
+    if req.route_id == 28 && reply.status >= 200 && reply.status < 300 {
+        let data = (std.json.Value.parse_bytes(reply.body) ?? .Null).get("data") ?? .Null
+        let sent = message_admitted(data, after)
+        if !sent.is_empty() { pages.with_mutex { mut p => message_confirmed(mut p.places, sent, std.sys.Clock.now()) } }
+    }
+    if selected is .Some(model) && reply.status >= 200 && reply.status < 300 {
+        let response = std.json.Value.parse_bytes(reply.body) ?? .Null
+        let data = response.get("data") ?? .Null
+        let user = field_text(data, "id")
+        if (req.route_id == 28 && !user.is_empty() && field_text(data, "type") == "user") ||
+            (req.route_id != 28 && reply.status == 204) {
+            routing.turns.insert(id.clone(), PendingTurn { user, after, model: model.clone() })
+        }
+    }
+    upstream_response(move reply)
+}

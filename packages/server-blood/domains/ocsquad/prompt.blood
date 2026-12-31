@@ -1,0 +1,136 @@
+namespace ocsquad
+
+// The assignment text a worker receives. The wording, field order and length
+// limits follow web pools/queue.ts, so either server can finish the other's
+// attempt. Call it for a queued task, before the attempt is attached.
+priv fn assignment(mut p: std.json.Value, t: std.json.Value, profile: std.json.Value, recent: std.json.Value, fence: str, now: u64 = 0, resumed: bool = false) -> str fails { ocorchestrator.Error } {
+    let lines: Vec<str> = []
+    let managed = has(p,"requests")
+    if managed && text(t,"key") == "coordinator" {
+        lines.push(manager_prompt(p,t,now,resumed))
+        lines.push(text(profile,"instructions"))
+        lines.push(correspondence(mut p,t))
+        lines.push(text(t,"continuation"))
+        return std.text.join(lines.filter { line => !line.is_empty() },"\n")
+    }
+    if managed {
+        lines.push("Finish only your task. The coordinator arranges checks, answers questions and assigns help. Use the supplied inputs. Read squad data only for missing information. Batch related operations and keep tool output short. Your task is the whole brief: one passing command or a cleared blocker does not finish it; if part remains, report partial and name what remains. Stay inside your part: files of other parts belong to their authors, so ask the coordinator before you change one.")
+    } else {
+        lines.push("You are a squad worker, and this assignment is yours to finish. Decide what it leaves open the way its outcome points, and name each choice that matters in your report. Keep a question for a real fork: a choice the owner would judge differently from you, or one the assignment says is not yours; it goes to the owner, never the user. Do not launch subagents, sessions, leads, squads or workflows. Tell the owner in your report when repository rules require a review. The owner arranges that review once.")
+    }
+    if has(p,"authority") { lines.push("Squad authority: ${text(p,"authority")}") }
+    if !managed { for line in strings(p,"instructions") { lines.push(line.clone()) } }
+    let title = r#"title is three to six words the user will read, in the language of the outcome, naming what the task delivers: "Project transfer between machines", not "Task 2" and not the key."#
+    lines.push("Call openchamber_report directly with summary. When the work is finished: done with evidence and outcome pass, fail (negative finding) or partial. A command you leave running on purpose (a server or an emulator others will use) is named in the summary. Technical failure: failed without outcome. For decisions use needs-decision and question or help:{task,title,reason}. $title On older machines use question:\"[squad-help] task\" and summary for the reason.")
+    lines.push(r#"If you cannot go on until someone gives you something (a build from a teammate, a path, a decision that is not yours), report state:"waiting" with a summary of exactly what you need and from whom, and end your turn. You are resumed when a message for you arrives or the task you named in waitingOn finishes. Do not start watchers or poll files to wait."#)
+    if !managed {
+        lines.push(if has(t,"replyTo") { "This is a read-only reply. Answer from the prior result. Ask only the owner for any additional work. Do not assign tasks or target another role." } else {
+            "In the final report add knowledge as facts and put what landed, status, unchecked work and commit messages in summary or evidence. Add planned tasks as [{key,title,brief,role,dependsOn,acceptance}]. $title Use unique keys. For synthesis set dependsOn:[\"audit\"] and dependencyConditions:{audit:\"result\"} to include negative conclusions. Missing conditions require acceptance. Use target only for a planned role question. Neither tasks nor target belongs in a help request."
+        })
+    }
+    if !has(t,"verifies") && !has(t,"replyTo") {
+        let review = if flag(t,"requireAcceptance") { "The owner judges your result before it counts. Report done with your verdict and wait for nothing." } else { "If finished changes count only after the owner acts, such as arranging a review, ask for it with state needs-decision and question. Do not report them as partial." }
+        for check in items(p,"tasks") {
+            if text(check,"verifies") == text(t,"key") && text(check,"state") != "cancelled" {
+                review = "Your result is checked by task ${text(check,"key")}, which starts only after you report done. That check is the review of your work: do not ask for another."
+                break
+            }
+        }
+        lines.push(review)
+    }
+    if has(t,"verifies") { lines.push("Independently verify ${text(t,"verifies")}. Require direct evidence for pass. Give reproducible findings for fail.") }
+    let index = num(t,"phaseIndex")
+    let phase = get(t,"phases").at(index) ?? .Null
+    if !phase.is_null() {
+        let rest = if index+1 < get(t,"phases").len() { "Report outcome ready with evidence when this phase ends. The scheduler starts the next phase." } else { "This is the final phase." }
+        lines.push("Only perform phase ${text(phase,"name")}: ${text(phase,"brief")}. $rest")
+    }
+    if text(t,"reason") != "" { lines.push("Reason for this attempt: ${text(t,"reason")}") }
+    if has(t,"followUp") {
+        let ref = pick(get(t,"followUp"),"squadId key attempt findingId")
+        if has(t,"linkedFinding") { put(mut ref,"finding",pick(get(t,"linkedFinding"),"id title detail")) }
+        lines.push("Finding to address: ${ref.encode()}")
+    }
+    lines.push(correspondence(mut p,t))
+    lines.push(artifact_prompt(fence))
+    lines.push("Goal: ${text(p,"goal")}")
+    lines.push("Role: ${text(profile,"name")}. ${text(profile,"instructions")}")
+    if !managed {
+        let roles: Vec<str> = []
+        for r in items(p,"roles") { roles.push(text(r,"name")) }
+        let names: Vec<str> = []
+        for other in items(p,"tasks") { names.push(text(other,"key")) }
+        lines.push("Available roles: ${std.text.join(roles,", ")}. Existing keys: ${std.text.join(names,", ")}")
+    }
+    lines.push("Task ${text(t,"key")}: ${text(t,"brief")}")
+    if has(t,"authority") { lines.push("You decide: ${text(t,"authority")}") }
+    if has(t,"acceptance") { lines.push("Acceptance: ${text(t,"acceptance")}") }
+    if has(t,"answer") { lines.push("Owner answer: ${text(t,"answer")}") }
+    if get(t,"dependsOn").len() > 0 || has(t,"verifies") || has(t,"replyTo") { lines.push(inputs(p,t)?) }
+    if get(recent,"facts").len() > 0 { lines.push("Shared facts: ${recent.encode()}") }
+    lines.push(text(t,"continuation"))
+    std.text.join(lines.filter { line => !line.is_empty() },"\n")
+}
+
+priv fn artifact_prompt(fence: str) -> str {
+    let digest = std.enc.hex_32(std.crypto.sha256(fence))
+    let files = r#"Optional openchamber_report artifacts: up to 8 {kind,label,name or text,pair?}. For screenshot, before or after use a PNG, JPEG or WebP, share pair across comparisons. For test, measurement or file use text or a file. For name "proof.png" write a private regular file named "oc-squad-"#
+    files.push(digest[0..32])
+    files.push(r#"-proof.png" directly in the worker's OS temp directory (Node os.tmpdir()), send only "proof.png". Use letters, digits, dots, underscores and hyphens, starting with a letter or digit. Max 4 MiB each, 5 MiB total. Staged files are removed after acceptance."#)
+    files
+}
+
+// attempt 0 reads the latest result of the task.
+priv fn result_entry(t: std.json.Value, attempt: u64) -> std.json.Value fails { ocorchestrator.Error } {
+    let row: std.json.Value = .Null
+    if attempt > 0 {
+        for h in items(t,"history") { if num(h,"attempt") == attempt { row = h.clone(); break } }
+        if row.is_null() && (attempt != num(t,"attempts") || has(t,"attempt")) { fail .Invalid }
+    }
+    let source = if row.is_null() { t.clone() } else { get(row,"report") }
+    let out = pick(t,"key")
+    put(mut out,"attempt",if attempt > 0 { attempt } else { num(t,"attempts") })
+    out = merge(out,pick(if row.is_null() { t.clone() } else { row.clone() },"outcome"))
+    out = merge(out,pick(source,"summary evidence"))
+    for (field, order) in [("findings","id title detail"),("artifacts","kind label pair id name size mime")] {
+        if !has(source,field) { continue }
+        let list = items(source,field)
+        for entry in mut list { entry = pick(entry,order) }
+        put(mut out,field,list)
+    }
+    out
+}
+
+priv fn inputs(p: std.json.Value, t: std.json.Value) -> str fails { ocorchestrator.Error } {
+    let more = "Read full reports and evidence with squad.result and squad:{key,attempt?}. For pages use squad:{after:0,limit:5} and continue with the returned after while hasMore."
+    let reply = text(t,"replyTo")
+    let wanted: Vec<str> = []
+    add(mut wanted,reply)
+    for k in dependencies(p,t) { wanted.push(k.clone()) }
+    let used = units(std.json.encode(wanted))+units(more)+100
+    let results: Vec<std.json.Value> = []
+    let truncated = false
+    for other in items(p,"tasks") {
+        let key = text(other,"key")
+        if !wanted.contains(key) { continue }
+        let entry = result_entry(other,if key == reply { num(t,"replyAttempt") } else { 0 })?
+        let size = units(entry.encode())+1
+        if used+size > 32000 {
+            truncated = true
+            let preview = pick(entry,"key attempt outcome")
+            if has(entry,"summary") { put(mut preview,"summary",clip(text(entry,"summary"),240)) }
+            put(mut preview,"truncated",true)
+            entry = preview
+            size = units(entry.encode())+1
+            if used+size > 32000 { continue }
+        }
+        results.push(entry.clone())
+        used += size
+    }
+    let out = obj()
+    put(mut out,"keys",wanted)
+    put(mut out,"results",results)
+    put(mut out,"truncated",truncated)
+    if truncated { put(mut out,"read",more) }
+    "Inputs: ${out.encode()}"
+}

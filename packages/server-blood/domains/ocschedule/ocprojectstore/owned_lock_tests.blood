@@ -1,0 +1,68 @@
+namespace ocprojectstore
+
+test "only the supervisor's original ticket can release an abandoned lock" {
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("schedule-lock")?
+        defer temp.close_quiet()
+        let profile = std.os.DirFd.open_dir(temp.path())?
+        defer profile.close_quiet()
+        profile.mkdir_at_bytes(std.bytes.of_str("projects"), 0o700)?
+        let dir = profile.open_dir_at_nofollow("projects")?
+        defer dir.close_quiet()
+        let src = Source { projects: "${temp.path()}/projects", home: "${temp.path()}/home",
+            worktree: "${temp.path()}/root", id: "p", machine: "fixture", timezone: "UTC" }
+        let scope = ocschedule.Scope { owner: "owner", access: ocdispatch.Scope {
+            caller: .Human, allowed: true, project: "p", directory: src.worktree.clone(), now: 1,
+        } }
+        let proof = LockProof { profile: temp.path(), ticket: std.enc.hex_str(std.sys.Random.bytes(32)?),
+            generation: "first", exclusive: true }
+        let anchor = anchor_name(src)
+        let name = "p.json.lock"
+        let expected = {
+            let held = exclusive(profile, anchor)?
+            defer std.os.close_quiet(move held)
+            std.os.flock(held, .ExclusiveNonBlocking)?
+            let data = marker(src, scope, proof, profile, dir, held) ?? ""
+            assert !data.is_empty()
+            std.os.write_all(held, data)?
+            profile.link_at_bytes(std.bytes.of_str(anchor), dir, std.bytes.of_str(name), 0)?
+            assert recover_lock(src, scope, proof).status == 409
+            data
+        }
+        let wrong = proof.clone()
+        wrong.exclusive = false
+        assert recover_lock(src, scope, wrong).status == 403
+        wrong.exclusive = true
+        wrong.generation = "next"
+        assert recover_lock(src, scope, wrong).status == 409
+        wrong.generation = "first"
+        wrong.ticket = std.enc.hex_str(std.sys.Random.bytes(32)?)
+        assert recover_lock(src, scope, wrong).status == 409
+        assert std.sys.Fs.read_text("${src.projects}/$name")? == expected
+        dir.rename_at_bytes(std.bytes.of_str(name), profile, std.bytes.of_str("$anchor.pending"))?
+        if std.os.target() is .Linux {
+            // The child owns the actual inode. Reading its marker proves it
+            // acquired the lock before cat waits on the still-open stdin.
+            let cmd = std.sys.command("/usr/bin/flock")
+            cmd.cwd = temp.path()
+            cmd.env = .Some([])
+            cmd.args = ["-n", "-F", anchor.clone(), "/bin/cat", anchor.clone(), "-"]
+            let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+            defer std.sys.IoChild.abort(move child)
+            let bytes = std.bytes.Bytes.new()
+            while bytes.len() < expected.len() {
+                assert child.read_stdout_within(mut bytes, 2000000000)? > 0
+            }
+            assert bytes.to_str()? == expected
+            assert recover_lock(src, scope, proof).status == 409
+            std.sys.Process.kill(child.pid().to_u64(), std.sys.SIGKILL)?
+            assert child.wait_within(2000000000)?.is_some()
+        }
+        assert recover_lock(src, scope, proof).status == 200
+        assert absent(profile, "$anchor.pending") && absent(profile, anchor)
+        assert recover_lock(src, scope, proof).status == 200
+        std.sys.write_text("${src.projects}/$name", "foreign")?
+        assert recover_lock(src, scope, proof).status == 409
+        assert std.sys.Fs.read_text("${src.projects}/$name")? == "foreign"
+    }
+}

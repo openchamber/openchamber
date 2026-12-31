@@ -1,0 +1,3 @@
+namespace server
+
+priv const LOCAL_EVENTS: bool = true

@@ -1,0 +1,37 @@
+namespace occapabilities
+
+priv fn check_consent() needs { std.sys.Fs, std.sys.Env, Idna } fails { std.sys.IoError } {
+    let tmp = std.r#test.TempDir.with_prefix("oc-consent")?
+    defer tmp.close_quiet()
+    check_consent_file(tmp.join("policy.json")?)?
+}
+
+priv fn check_consent_file(path: str) needs { std.sys.Fs, Idna } fails { std.sys.IoError } {
+    let env = fixture_env()
+    let defaults = read_account_policy(path, env)
+    assert(defaults.accountSync && defaults.accountSyncSecrets)
+    let vars = std.sys.EnvMap.empty()
+    for key in ["OPENCHAMBER_ENTERPRISE_MODE", "OPENCHAMBER_ALLOW_ACCOUNT_SYNC"] {
+        vars = vars.set(key, "1") ?? std.sys.EnvMap.empty()
+    }
+    let partial = provide { std.sys.Env.Fixed(vars.clone()) } { PolicyEnv.capture() }
+    let limited = read_account_policy(path, partial)
+    assert(limited.accountSync && !limited.accountSyncSecrets)
+    vars = vars.set("OPENCHAMBER_ALLOW_ACCOUNT_SYNC_SECRETS", "1") ?? std.sys.EnvMap.empty()
+    let host = provide { std.sys.Env.Fixed(move vars) } { PolicyEnv.capture() }
+    assert(read_account_policy(path, host).accountSyncSecrets)
+    std.sys.write_text(path, r#"{"enterpriseMode":true,"accountSync":true}"#)?
+    let managed = read_account_policy(path, host)
+    assert(managed.accountSync && !managed.accountSyncSecrets)
+    std.sys.write_text(path, r#"{"accountSync":false,"accountSyncSecrets":true}"#)?
+    let blocked = read_account_policy(path, env)
+    assert(!blocked.accountSync && blocked.accountSyncSecrets)
+    assert(!std.json.encode(blocked.policy).contains("accountSync"))
+    std.sys.write_text(path, r#"{"accountSyncSecrets":null}"#)?
+    let bad = read_account_policy(path, env)
+    assert(!bad.accountSync && !bad.accountSyncSecrets && bad.policy.policyError.is_some())
+}
+
+test "account sync policy respects file, environment, malformed input and defaults" {
+    provide { std.sys.Host, Idna } { assert((try check_consent()).is_ok()) }
+}

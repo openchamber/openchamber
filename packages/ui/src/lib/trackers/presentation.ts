@@ -4,7 +4,6 @@ import type { I18nKey } from '@/lib/i18n';
 type TrackerPresentation = {
   icon: IconName;
   copy: TrackerCopyKeys;
-  branchName: (item: { identifier: string }) => string;
   settingsSearch?: TrackerSettingsSearch;
 };
 
@@ -43,8 +42,6 @@ const GENERIC_COPY: TrackerCopyKeys = {
   containerMeta: 'references.picker.preview.container',
 };
 
-const issueBranchName = (item: { identifier: string }): string => `issue-${item.identifier}`;
-
 const LINEAR_SETTINGS_SEARCH: TrackerSettingsSearch = {
   title: 'settings.integrations.linear.title',
   description: 'settings.integrations.linear.description',
@@ -58,10 +55,10 @@ const LINEAR_SETTINGS_SEARCH: TrackerSettingsSearch = {
 };
 
 const PRESENTATIONS = new Map<string, TrackerPresentation>([
-  ['linear', { icon: 'linear', copy: LINEAR_COPY, branchName: issueBranchName, settingsSearch: LINEAR_SETTINGS_SEARCH }],
+  ['linear', { icon: 'linear', copy: LINEAR_COPY, settingsSearch: LINEAR_SETTINGS_SEARCH }],
 ]);
 
-const GENERIC_PRESENTATION: TrackerPresentation = { icon: 'record-circle', copy: GENERIC_COPY, branchName: issueBranchName };
+const GENERIC_PRESENTATION: TrackerPresentation = { icon: 'record-circle', copy: GENERIC_COPY };
 
 export const trackerPresentation = (id: string | null | undefined): TrackerPresentation => (
   (id ? PRESENTATIONS.get(id) : undefined) ?? GENERIC_PRESENTATION

@@ -1,0 +1,78 @@
+namespace ocgitnet
+
+@derive(Copy)
+pub enum Storage { Unsafe, Stale, Invalid, Io }
+
+// One private directory per owner and runtime. Lock the directory, not
+// the record inode: rename replaces the latter on every transition.
+priv fn locked(root: str) -> ocdirlock.Held needs { std.os.Libc } fails { Storage, std.os.Errno } {
+    ocdirlock.acquire(root,0o077,true) catch {
+        ocdirlock.Refused { .. } => fail .Unsafe,
+        _ => ?
+    }
+}
+
+priv fn previous(dir: std.os.DirFd, id: str) -> Option<str> needs { std.os.Libc } fails { Storage, std.os.Errno } {
+    if !valid_id(id) { fail .Invalid }
+    let flags = std.os.o_nofollow() | std.os.O_CLOEXEC | std.os.O_NONBLOCK
+    let fd = dir.open_at_bytes(std.bytes.of_str("$id.json"),flags,0) catch {
+        std.os.Errno { code } => {
+            if code == std.os.ENOENT { return .None }
+            fail .Io
+        }
+    }
+    defer std.os.close_quiet(move fd)
+    let st = fd.fstat()?
+    let info = std.sys.stat_meta(st)
+    if !ocdirlock.owned(fd.borrow(),st,0o077) || info.kind != .File { fail .Unsafe }
+    if info.len == 0 || info.len > 131072 { fail .Invalid }
+    let bytes = std.bytes.Bytes.zeroed(info.len)
+    let offset: u64 = 0
+    while offset < info.len {
+        let n = fd.read(mut bytes.slice_mut(offset,info.len))?
+        if n == 0 { fail .Io }
+        offset += n
+    }
+    .Some(bytes.to_str() ?? fail .Invalid)
+}
+
+priv fn write(dir: std.os.DirFd, id: str, raw: str) needs { std.os.Libc } fails { Storage, std.os.Errno } {
+    if raw.len() > 131072 { fail .Invalid }
+    let tmp = ".$id.pending"
+    // A previous crash may leave this operation's uncommitted file.
+    dir.unlink_at(tmp,0) ?? ()
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC
+    let fd = dir.open_at_bytes(std.bytes.of_str(tmp),flags,0o600)?
+    defer std.os.close_quiet(move fd)
+    errdefer dir.unlink_at(tmp,0) ?? ()
+    std.os.write_all(fd,raw)?
+    std.os.sync(fd) ?? fail .Io
+    ocdirlock.rename_at(dir, tmp, dir, "$id.json")?
+    dir.sync() ?? fail .Io
+}
+
+pub fn Operation.save(mut op: Operation, root: str) needs { std.os.Libc } fails { Storage, std.os.Errno } {
+    let held = locked(root)?
+    defer held.close_quiet()
+    if previous(held.dir,op.record.id)? != op.persisted { fail .Stale }
+    if op.persisted.is_none() && op.record.state != "planned" { fail .Stale }
+    let raw = op.checkpoint()
+    if op.persisted == .Some(raw.clone()) { return }
+    write(held.dir,op.record.id,raw)?
+    op.persisted = .Some(raw)
+}
+
+// The host first fences the previous owner. There is no automatic retry.
+pub fn restart(root: str, runtime: str, id: str, repository: str = "") -> Operation needs { std.os.Libc } fails { Storage, std.os.Errno } {
+    let held = locked(root)?
+    defer held.close_quiet()
+    let .Some(raw) = previous(held.dir,id)? else { fail .Invalid }
+    let .Some(op) = recover(id,raw) else { fail .Invalid }
+    if op.record.target.runtime != runtime || (!repository.is_empty() && op.record.target.repository != repository) { fail .Unsafe }
+    let next = op.checkpoint()
+    if next != raw {
+        write(held.dir,id,next)?
+        op.persisted = .Some(next)
+    }
+    op
+}

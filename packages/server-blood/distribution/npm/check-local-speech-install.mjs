@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+const root = await mkdtemp(join(tmpdir(), 'speech-test-'));
+const local = resolve(process.argv[2], 'lib/dictation/local');
+const catalog = await import(`${local}/model-catalog.js`);
+const install = await import(`${local}/model-downloader.js`);
+const hash = data => createHash('sha256').update(data).digest('hex');
+const dataUrl = data => `data:application/octet-stream;base64,${Buffer.from(data).toString('base64')}`;
+const modelId = 'offline';
+const modelsDir = join(root, 'models');
+const entry = { type: 'whisper', files: { tokens: 'tokens.txt' }, archiveUrl: 'https://offline.invalid/archive.tar.bz2',
+  extractedDir: 'new', replacesDirs: ['old'] };
+const options = { modelId, modelsDir };
+catalog.LOCAL_STT_MODEL_CATALOG[modelId] = entry;
+try {
+  const old = join(modelsDir, 'old');
+  await mkdir(old, { recursive: true });
+  await writeFile(join(old, 'tokens.txt'), 'original');
+  assert.equal(await install.installedLocalSttModelDir(modelsDir, modelId), old);
+  assert(!await install.isLocalSttModelCurrent(modelsDir, modelId));
+  await install.removeReplacedLocalSttModelDirs(modelsDir, modelId);
+  assert(await install.isLocalSttModelInstalled(modelsDir, modelId));
+  const dir = join(root, 'new');
+  await mkdir(dir);
+  await writeFile(join(dir, 'tokens.txt'), 'verified');
+  const archive = join(modelsDir, '.downloads', 'archive.tar.bz2');
+  await mkdir(join(modelsDir, '.downloads'));
+  execFileSync('tar', ['cjf', archive, '-C', root, 'new']);
+  const contents = await readFile(archive);
+  entry.archiveSha256 = hash('wrong');
+  await assert.rejects(install.ensureLocalSttModel(options), /checksum/);
+  assert.equal(await install.installedLocalSttModelDir(modelsDir, modelId), old);
+  await writeFile(archive, contents);
+  entry.archiveSha256 = hash(contents);
+  assert.equal(await install.ensureLocalSttModel(options), join(modelsDir, 'new'));
+  assert(!((await readdir(modelsDir)).includes('old')));
+  assert.deepEqual(await readdir(join(modelsDir, '.downloads')), []);
+  assert.match(install.describeTarFailure(1, 'bzip2'), /install bzip2/);
+  assert.equal(install.describeTarFailure(2, 'bad\nlast'), 'tar exited with code 2: last');
+
+  const assets = (await import(`${local}/speech-assets.js`)).speechAssets;
+  const bytes = Buffer.alloc(140000, 13);
+  const file = [dataUrl(bytes), bytes.length, hash('wrong')];
+  const kokoro = assets.kokoro;
+  assets.kokoro = { 'data.bin': file, 'next.bin': [dataUrl('x'), 1, hash('x')] };
+  catalog.LOCAL_STT_MODEL_CATALOG[modelId] = { type: 'kokoro', bundle: 'kokoro', files: { data: 'data.bin' }, extractedDir: 'files' };
+  const events = [];
+  options.onProgress = (actual, total) => events.push([actual, total]);
+  assert.equal(install.speechDownloadBytes(modelId), bytes.length + 1);
+  await assert.rejects(install.ensureLocalSttModel(options), /checksum/);
+  assert(!((await readdir(modelsDir)).some(name => name.startsWith('.staging'))));
+  file[2] = hash(bytes);
+  const interruption = new Error('cancel');
+  await assert.rejects(install.ensureLocalSttModel({ ...options, onProgress() { throw interruption; } }), error => error === interruption);
+  events.length = 0;
+  const output = await install.ensureLocalSttModel(options);
+  assert.deepEqual(await readFile(join(output, 'data.bin')), bytes);
+  assert.deepEqual(events.at(-1), [bytes.length + 1, bytes.length + 1]);
+  const count = events.length;
+  assert.equal(await install.ensureLocalSttModel(options), output);
+  assert.equal(events.length, count);
+  assets.kokoro = kokoro;
+  const { preparePiperModel } = await import(`${local}/piper-model.js`);
+  const config = Buffer.from(JSON.stringify({ audio: { sample_rate: 22050 }, espeak: { voice: 'uk' },
+    phoneme_type: 'espeak', phoneme_id_map: { я: [42] }, num_speakers: 1 }));
+  const onnx = join(root, 'test.onnx');
+  await preparePiperModel(onnx, join(root, 'tokens'), config);
+  assert.equal(await readFile(join(root, 'tokens'), 'utf8'), 'я 42\n');
+  assert((await readFile(onnx)).includes(Buffer.from('sample_rate\x12\x0522050')));
+  const { japaneseReadings } = await import(`${local}/japanese-readings.js`);
+  assets.kokoro = { 'test.csv': [] };
+  const row = Buffer.from('c6fccbdc', 'hex');
+  await writeFile(join(root, 'test.csv'), Buffer.concat([row, Buffer.from(',,,20,,,,,,,,,wrong\n'), row, Buffer.from(',,,1,,,,,,,,,nihon\n')]));
+  assert.equal(japaneseReadings(root)('日本!'), 'nihon!');
+  assets.kokoro = kokoro;
+  console.log('Offline archive, stream, cancellation, checksum, Piper and Japanese OK');
+} finally {
+  delete catalog.LOCAL_STT_MODEL_CATALOG[modelId];
+  await rm(root, { recursive: true, force: true });
+}

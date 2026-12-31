@@ -1,0 +1,135 @@
+namespace core
+
+priv fn md_entry(c: Call, layers: u64, layer: str) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let entry = md_apply(c, c.arg(3), [c.get(layers, layer)?, c.string("providers")?, c.arg(0)])?
+    md_apply(c, c.arg(4), [c.get(entry, "value")?])?
+}
+priv fn md_url(c: Call, provider: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { md_get(c, c.get(provider, "settings")?, "baseURL")? }
+pub fn md_owner(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let global = md_apply(c, c.arg(2), [c.null()])?
+    let selected = if md_yes(c, c.arg(1))? { md_apply(c, c.arg(2), [c.arg(1)])? } else { global }
+    let url = md_url(c, md_entry(c, global, "mergedConfig")?)?
+    let effective = md_entry(c, selected, "mergedConfig")?
+    let selected_url = md_url(c, effective)?
+    let readable = core.napi.js_len(c.env, c.get(global, "layerErrors")?)? == 0 && core.napi.js_len(c.env, c.get(selected, "layerErrors")?)? == 0
+    let allowed = readable && md_yes(c, url)? && md_eq(c, url, selected_url)?
+    let out = c.object()?
+    c.set(out, "url", url)?
+    c.set(out, "selectedURL", selected_url)?
+    c.set(out, "readable", c.boolean(readable))?
+    c.set(out, "authorized", c.boolean(allowed))?
+    let key = c.undefined()
+    let env = core.napi.js_list(c.env, [])?
+    let seen_key = false
+    let seen_env = false
+    for name in ["customConfig", "userOverrideConfig", "userConfig"] {
+        let source = md_entry(c, global, name)?
+        let settings = c.get(source, "settings")?
+        let same = allowed && md_eq(c, md_url(c, source)?, url)?
+        if !seen_key && md_record(c, settings)? && core.napi.js_own(c.env, settings, "apiKey")? {
+            seen_key = true
+            let candidate = c.get(settings, "apiKey")?
+            if same && md_eq(c, candidate, md_get(c, c.get(effective, "settings")?, "apiKey")?)? && md_yes(c, candidate)? {
+                if core.napi.js_type(c.env, candidate)? is .Text { key = candidate }
+            }
+        }
+        let names = c.get(source, "env")?
+        if !seen_env && md_defined(c, names)? {
+            seen_env = true
+            let active = c.get(effective, "env")?
+            if same && md_yes(c, active)? && md_yes(c, md_apply(c, c.arg(5), [names, active])?)? { env = active }
+        }
+    }
+    c.set(out, "inlineKey", key)?
+    c.set(out, "env", env)?
+    out
+}
+priv fn md_service(c: Call, state: u64, name: str, args: [u64]) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    md_apply(c, c.get(c.get(state, "services")?, name)?, args)?
+}
+priv fn md_discover_now(c: Call, state: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if md_yes(c, md_service(c, state, "isEnterpriseMode", [])?)? {
+        let error = core.napi.js_new(c.env, md_global(c, "Error")?, [c.string("Discovery is disabled by policy.")?])?
+        c.set(error, "statusCode", c.number(403.0)?)?
+        core.napi.js_throw(c.env, error)?
+    }
+    let promise = md_service(c, state, "discoverProviderModels", [c.get(state, "body")?, c.get(state, "options")?])?
+    c.method(promise, "then", [c.closure("models.confirm", state)?])?
+}
+pub fn md_confirm(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    if !md_yes(c, md_service(c, state, "isEnterpriseMode", [])?)? {
+        let confirm = c.get(state, "confirm")?
+        if md_yes(c, confirm)? { let _ = md_apply(c, confirm, [])? }
+    }
+    c.arg(0)
+}
+pub fn md_discover(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let body = c.arg(0)
+    let directory = c.arg(1)
+    let state = c.object()?
+    c.set(state, "body", body)?
+    c.set(state, "services", c.arg(2))?
+    c.set(state, "options", c.arg(3))?
+    let id = c.get(body, "providerID")?
+    if !md_yes(c, id)? { return md_discover_now(c, state)? }
+    let owner = md_service(c, state, "providerDiscoveryOwner", [id, directory])?
+    let url = c.get(body, "baseURL")?
+    if !md_keys(c, c.get(body, "headers")?)?.is_empty() { return md_discover_now(c, state)? }
+    if md_yes(c, c.get(owner, "readable")?)? && md_yes(c, directory)? && md_eq(c, c.get(owner, "selectedURL")?, url)? && !md_yes(c, c.get(owner, "url")?)? {
+        let project = md_service(c, state, "projectProviderEndpoint", [directory, id, url])?
+        let failure = if md_yes(c, c.get(body, "apiKey")?)? { c.closure("models.authFallback", state)? } else { c.undefined() }
+        return c.method(project, "then", [c.closure("models.projectRead", state)?, failure])?
+    }
+    if !md_yes(c, c.get(body, "apiKey")?)? && md_yes(c, c.get(owner, "authorized")?)? && md_eq(c, c.get(owner, "url")?, url)? {
+        let launch = md_service(c, state, "readLaunchEnvironment", [])?
+        let env = if md_yes(c, launch)? { launch } else { c.object()? }
+        let inline = c.get(owner, "inlineKey")?
+        let key = inline
+        if !md_yes(c, key)? {
+            for name in md_rows(c, c.get(owner, "env")?)? {
+                let value = c.get(env, c.text(name)?)?
+                if md_yes(c, value)? { key = value
+                    break
+                }
+            }
+        }
+        c.set(state, "env", env)?
+        c.set(state, "key", key)?
+        c.set(state, "inline", inline)?
+        let failure = if md_yes(c, key)? { c.closure("models.authFallback", state)? } else { c.undefined() }
+        return c.method(md_service(c, state, "getProviderAuth", [id])?, "then", [c.closure("models.authRead", state)?, failure])?
+    }
+    md_discover_now(c, state)?
+}
+pub fn md_project_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let endpoint = c.arg(0)
+    if md_yes(c, endpoint)? {
+        let body = c.get(state, "body")?
+        let key = c.get(body, "apiKey")?
+        if md_eq(c, key, c.get(endpoint, "key")?)? { c.set(state, "confirm", c.get(endpoint, "confirm")?)? }
+        else if !md_yes(c, key)? && md_yes(c, c.method(endpoint, "matches", [])?)? {
+            let options = c.get(state, "options")?
+            c.set(options, "storedBaseURL", c.get(body, "baseURL")?)?
+            c.set(options, "storedApiKey", c.get(endpoint, "key")?)?
+            c.set(options, "storedKeyIsLiteral", c.boolean(true))?
+        }
+    }
+    md_discover_now(c, state)?
+}
+priv fn md_auth_options(c: Call, auth: u64) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    let state = c.receiver()
+    let options = c.get(state, "options")?
+    let api = core.napi.js_is(c.env, md_get(c, auth, "type")?, "api")?
+    c.set(options, "storedBaseURL", c.get(c.get(state, "body")?, "baseURL")?)?
+    c.set(options, "storedApiKey", if api { c.get(auth, "key")? } else { c.get(state, "key")? })?
+    c.set(options, "storedKeyIsLiteral", c.boolean(api || !md_yes(c, c.get(state, "inline")?)?))?
+    c.set(options, "env", c.get(state, "env")?)?
+    md_discover_now(c, state)?
+}
+pub fn md_auth_read(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } { md_auth_options(c, c.arg(0))? }
+pub fn md_auth_fallback(c: Call) -> u64 needs { core.napi.Napi } fails { core.napi.Thrown } {
+    if md_defined(c, c.get(c.receiver(), "env")?)? { return md_auth_options(c, c.null())? }
+    md_discover_now(c, c.receiver())?
+}

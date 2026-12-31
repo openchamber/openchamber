@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { AGENT_SCOPE, getJsonWriteTarget, readConfigLayers, writeConfig } from './opencodeConfig';
 import { writeExperimentalFlag, type ExperimentalConfigFlag } from './opencode-config-v2';
-import { createSkillClientFactory } from '../../web/server/lib/opencode/skill-body.js';
-import { applyExperimentalFlag } from '../../web/server/lib/opencode/experimental-flag-apply.js';
+import { createSkillClientFactory } from '../../host-shared/lib/opencode/skill-body.js';
+import { applyExperimentalFlag } from '../../host-shared/lib/opencode/experimental-flag-apply.js';
 import type { BridgeContext, BridgeRequest, BridgeResponse } from './bridge';
 
 const FLAG_BY_TYPE = new Map<string, ExperimentalConfigFlag>([

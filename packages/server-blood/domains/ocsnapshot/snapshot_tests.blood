@@ -1,0 +1,55 @@
+namespace ocsnapshot
+
+test "failed coverage retains one directory while another completes and settles" {
+    let a = ocsync.Directory.new("local", "/a", 1)
+    let b = ocsync.Directory.new("local", "/b", 1)
+    let sa = a.stream()
+    let sb = b.stream()
+    assert(a.apply_at(sa, "a", .Some(1), .Started(50), 100))
+    assert(b.apply_at(sb, "b", .Some(1), .Started(60), 100))
+    let first = a.begin()
+    let second = b.begin()
+    assert(a.finish_at(first, .None, 110).is_none())
+    assert(b.finish_at(second, .Some([]), 110).is_some())
+    let frame = Frame.new(120, [])
+    frame.add(a)
+    frame.add(b)
+    let json = frame.render() ?? ""
+    let rows = std.json.Cursor.new(json).field("statusSessions")?
+    assert(rows.field("a")?.field("status")?.as_str()? == "busy")
+    assert(rows.field("b")?.field("status")?.as_str()? == "idle")
+    assert(!json.contains("complete"))
+}
+
+test "fresh visibility, no profile crossover, no stale callbacks" {
+    let d = ocsync.Directory.new("one", "/repo", 1)
+    let other = ocsync.Directory.new("two", "/repo", 1)
+    let stream = d.stream()
+    assert(!other.apply_at(stream, "archived", .Some(1), .Started(1), 2))
+    assert(d.apply_at(stream, "archived", .Some(1), .Started(1), 2))
+    assert(d.apply_at(stream, "private", .Some(1), .Started(2), 3))
+    let old = d.begin()
+    let current = d.reconnect()
+    assert(d.finish_at(old, .Some([]), 4).is_none())
+    assert(!d.apply_at(stream, "archived", .Some(2), .Deleted, 4))
+    let json = render(d, 5, ["private"]) ?? ""
+    assert(json.contains("archived") && !json.contains("private"))
+    assert(render(other, 5, []) == .Some("{\"statusSessions\":{},\"serverTime\":5}"))
+    let _ = d.apply_at(current, "archived", .Some(3), .Deleted, 6)
+    assert(render(d, 7, ["private"]) == .Some("{\"statusSessions\":{},\"serverTime\":7}"))
+    assert((render(d, 7, []) ?? "").contains("private"))
+}
+
+test "no page cap and expiry after exactly one day" {
+    let d = ocsync.Directory.new("local", "/repo", 1)
+    let stream = d.stream()
+    for i in 0..513 {
+        assert(d.apply_at(stream, "s$i", .None, .Started(99), 100))
+    }
+    let json = render(d, 86400100, []) ?? ""
+    let rows = std.json.Cursor.new(json).field("statusSessions")?
+    for i in 0..513 {
+        assert(rows.field("s$i")?.field("turnStartedAt")?.as_u64()? == 99)
+    }
+    assert(render(d, 86400101, []) == .Some("{\"statusSessions\":{},\"serverTime\":86400101}"))
+}

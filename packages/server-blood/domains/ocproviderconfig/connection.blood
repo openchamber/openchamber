@@ -1,0 +1,128 @@
+namespace ocproviderconfig
+
+priv fn machine_id(v: std.json.Value) -> bool {
+    let id = v.as_str() ?? ""
+    provider_id(id) && id != "constructor" && id != "prototype"
+}
+
+priv fn machine_key(v: std.json.Value) -> bool {
+    let key = v.as_str() ?? ""
+    !key.is_empty() && !refers(key)
+}
+
+priv fn attempt_id(v: std.json.Value) -> bool {
+    let id = std.text.ascii_lower_str(v.as_str() ?? "")
+    if id.len() != 36 { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if c != '-' { return false }
+        } else if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false }
+    }
+    if id == "00000000-0000-0000-0000-000000000000" || id == "ffffffff-ffff-ffff-ffff-ffffffffffff" { return true }
+    id.byte(14) >= '1' && id.byte(14) <= '8' && "89ab".contains(id[19..20])
+}
+
+priv fn connection_config(v: std.json.Value) -> bool {
+    if !only(v, ["discovery", "name", "package", "canonical", "settings", "models", "headers"]) || refers(v.encode()) { return false }
+    if !get(v, "name").is_str() || !get(v, "package").is_str() || !get(v, "canonical").is_null() { return false }
+    if has(v, "discovery") && !discovery(get(v, "discovery")) { return false }
+    let settings = get(v, "settings")
+    if !only(settings, ["baseURL", "tls"]) || !get(settings, "baseURL").is_str() || !get(settings, "tls").is_null() { return false }
+    let models = get(v, "models")
+    if !models.is_object() { return false }
+    for id in keys(models) { if !get(models, id).is_object() { return false } }
+    if !has(v, "headers") { return true }
+    let headers = get(v, "headers")
+    if !headers.is_object() { return false }
+    for k in keys(headers) { if !get(headers, k).is_str() { return false } }
+    true
+}
+
+/// Whether a body may create a provider on this machine. The host still
+/// checks that the address is an http(s) URL.
+pub fn machine_create(body: std.json.Value) -> bool {
+    only(body, ["providerID", "attempt", "scope", "hasCredential", "key", "config"]) && machine_id(get(body, "providerID")) &&
+        attempt_id(get(body, "attempt")) && get(body, "scope").as_str() == .Some("user") &&
+        get(body, "hasCredential").as_bool() == .Some(true) && machine_key(get(body, "key")) && connection_config(get(body, "config"))
+}
+
+/// Whether a body moves a provider to another address. The host checks the URL.
+pub fn machine_endpoint(body: std.json.Value) -> bool {
+    only(body, ["providerID", "version", "key", "baseURL", "copyID", "attempt"]) && machine_id(get(body, "providerID")) &&
+        units(get(body, "version").as_str() ?? "") == 64 && machine_key(get(body, "key")) && attempt_id(get(body, "attempt")) &&
+        get(body, "baseURL").is_str() && !refers(get(body, "baseURL").as_str() ?? "") &&
+        (!has(body, "copyID") || machine_id(get(body, "copyID")))
+}
+
+/// The entry of one configuration file as stored, or null.
+pub fn stored_entry(source: std.json.Value, id: str) -> std.json.Value { entry(source, id) }
+
+/// Whether another file adds connection details to this provider, so that a
+/// new key would travel with them.
+pub fn adds_connection(source: std.json.Value, id: str) -> bool {
+    let row = provider_entity(entry(source, id))
+    for k in ["discovery", "headers", "env", "body", "canonical"] { if has(row, k) { return true } }
+    if get(row, "settings").len() > 0 { return true }
+    let models = get(row, "models")
+    for mid in keys(models) {
+        for k in ["settings", "headers", "body", "variants"] { if has(get(models, mid), k) { return true } }
+    }
+    false
+}
+
+pub struct Move {
+    /// The configuration for the new address, without settings, headers or
+    /// bodies that belong to the old one.
+    pub config: std.json.Value
+    pub compatibility: std.json.Value = .Null
+}
+
+priv fn model_details(row: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    for k in ["modelID", "name", "type", "family", "releaseDate", "capabilities", "compatibility", "limit", "cost", "disabled", "package"] {
+        if has(row, k) { out.push(k, get(row, k)) }
+    }
+    let choices = get(row, "variants")
+    if choices.is_array() {
+        let ids: Vec<std.json.Value> = []
+        for i in 0..choices.len() { ids.push(put(.Null, "id", get(choices.at(i) ?? .Null, "id"))) }
+        out.push("variants", list(ids))
+    }
+    out.finish()
+}
+
+/// Plans the move for the reply `labels` gave. `.None` when the stored entry
+/// has no address of its own to change.
+pub fn move_endpoint(source: std.json.Value, id: str, view: std.json.Value, address: str) -> Option<Move> {
+    let raw = entry(source, id)
+    let row = provider_entity(raw)
+    if !truthy(get(get(row, "settings"), "baseURL")) { return .None }
+    let details = if section(source, id) == "provider" { row.clone() } else { raw }
+    let models = std.json.object()
+    let shown = get(view, "models")
+    for i in 0..shown.len() {
+        let item = shown.at(i) ?? .Null
+        let mid = get(item, "id").as_str() ?? ""
+        models.push(mid, put(model_details(get(get(details, "models"), mid)), "name", get(item, "name")))
+    }
+    let pkg = text(row, "package")
+    let config = std.json.object()
+    if has(row, "discovery") { config.push("discovery", get(row, "discovery")) }
+    config.push("name", get(view, "name"))
+    config.push("package", .Str(if pkg.is_empty() { "aisdk:@ai-sdk/openai-compatible" } else { pkg }))
+    config.push("settings", put(.Null, "baseURL", .Str(address.clone())))
+    config.push("models", models.finish())
+    let built = config.finish()
+    if !connection_config(built) { return .None }
+    .Some(Move { config: built, compatibility: get(details, "compatibility") })
+}
+
+/// One file with the provider's entry replaced, or removed for `.Null`.
+pub fn with_entry(source: std.json.Value, id: str, value: std.json.Value) -> std.json.Value {
+    let bare = without(without(source, id, "providers"), id, "provider")
+    if value.is_null() { return bare }
+    let group = get(source, "providers")
+    let kept = if group.is_object() { drop(group, id) } else { empty() }
+    put(bare, "providers", put(kept, id, value))
+}
